@@ -120,6 +120,7 @@ var
 begin
   { a day of January 2001, whose first is a Monday }
   FillChar(Time, SizeOf(Time), 0);
+  { years count from 1900 }
   Time.Year := 101;
   Time.Mon := Mon;
   Time.MDay := 1;
@@ -136,6 +137,7 @@ end;
 function DayIndex(Day: Integer): Integer;
 begin
   { DOWNPORT: raise -> error code }
+  { a negative index counts from the end }
   if (Day < -7) or (Day > 6) then
     raise ECalendarIndexError.Create('list index out of range');
   Result := (Day + 7) mod 7;
@@ -144,6 +146,7 @@ end;
 { C counts the days from Sunday }
 function LocaleDayName(Day: Integer): string;
 begin
+  { Monday is 0 here, but 1 in C }
   Day := (DayIndex(Day) + 1) mod 7;
   {$IFDEF WINDOWS}
   Result := TimeName('%A', Day, 0);
@@ -184,6 +187,7 @@ end;
 
 function TDifferentLocale.Enter: Pointer;
 begin
+  { only asks for the setting that is there now }
   FOldLocale := Locale.SetLocale(Locale.LC_TIME);
   FEntered := True;
   Locale.SetLocale(Locale.LC_TIME, FLocale);
@@ -194,6 +198,7 @@ function TDifferentLocale.Exit(const Exc: TContextExcInfo): Boolean;
 begin
   Result := False;
   if FEntered then
+    { back to the setting from before }
     Locale.SetLocale(Locale.LC_TIME, FOldLocale);
 end;
 
@@ -201,12 +206,14 @@ function GetDefaultTimeLocale: string;
 var
   Default: TDifferentLocale;
 begin
+  { what the program has set itself }
   Result := Locale.SetLocale(Locale.LC_TIME);
   if Result <> 'C' then
     Exit;
   { The LC_TIME locale does not seem to be configured: get the user
     preferred locale. }
   Default := TDifferentLocale.Create('');
+  { an empty name means the setting of the user }
   try
     Default.Enter;
     try
@@ -232,6 +239,7 @@ type
 function NameIn(const Loc: string; Kind: TNameKind; Index: Integer): string;
 var
   Other: TDifferentLocale;
+{ switch the locale only for this one name }
 begin
   Other := TDifferentLocale.Create(Loc);
   try
@@ -259,6 +267,8 @@ var
 begin
   Result := 0;
   for I := 1 to Length(S) do
+    { the later bytes of a UTF-8 character start with the bits 10 and do not
+      count }
     if Ord(S[I]) and $C0 <> $80 then
       Inc(Result);
 end;
@@ -268,11 +278,13 @@ function FirstChars(const S: string; Count: Integer): string;
 var
   I: Integer;
 begin
+  { a negative length counts from the end }
   if Count < 0 then
     Count := CharCount(S) + Count;
   I := 1;
   while I <= Length(S) do
   begin
+    { a new character starts here }
     if Ord(S[I]) and $C0 <> $80 then
     begin
       if Count <= 0 then
@@ -292,6 +304,8 @@ begin
   Margin := Width - CharCount(S);
   if Margin <= 0 then
     Exit(S);
+  { an odd space goes to the left only when the width is odd too, as in Python
+    }
   Left := Margin div 2 + (Margin and Width and 1);
   Result := StringOfChar(' ', Left) + S + StringOfChar(' ', Margin - Left);
 end;
@@ -300,6 +314,7 @@ end;
 
 constructor TLocaleTextCalendar.Create(AFirstWeekday: Integer);
 begin
+  { the locale of the user }
   Create(AFirstWeekday, GetDefaultTimeLocale);
 end;
 
@@ -318,6 +333,7 @@ end;
 
 function TLocaleTextCalendar.FormatWeekday(Day, Width: Integer): string;
 begin
+  { the long name only fits from 9 characters on }
   if Width >= 9 then
     Result := NameIn(FLocale, nkDay, Day)
   else
@@ -376,6 +392,7 @@ function AddOption(Group: TActionsContainer; const Short, Long,
   Help: string; ArgType: TArgumentType = atString;
   const Default: string = ''): TArgument;
 begin
+  { a short and a long name for each option }
   Result := Group.AddArgument([Short, Long]);
   Result.ArgType := ArgType;
   Result.HelpText := Help;
@@ -391,7 +408,9 @@ var
   TextGroup, HtmlGroup: TArgumentGroup;
   A: TArgument;
 begin
+  { the name of the program in the help text }
   Result := TArgumentParser.Create('calendar.py');
+  { the groups only sort the options in the help text }
   TextGroup := Result.AddArgumentGroup('text only arguments');
   HtmlGroup := Result.AddArgumentGroup('html only arguments');
   AddOption(TextGroup, '-w', '--width',
@@ -411,6 +430,7 @@ begin
     atString, 'text');
   A.Choices := ['text', 'html'];
   A := Result.AddArgument(['year']);
+  { year and month may be left out }
   A.Nargs := anOptional;
   A.ArgType := atInteger;
   A.HelpText := 'year number';
@@ -425,6 +445,7 @@ function HtmlOutput(const Loc: TLocaleName; Year: Integer;
 var
   Cal: THTMLCalendar;
 begin
+  { without a locale the English names are used }
   if Loc.Language <> '' then
     Cal := TLocaleHTMLCalendar.Create(0, Loc)
   else
@@ -450,6 +471,7 @@ begin
   try
     W := Options.GetInteger('width');
     L := Options.GetInteger('lines');
+    { the check comes before anything is written }
     if HasMonth and ((Month < 1) or (Month > 12)) then
       { DOWNPORT: raise -> error code }
       raise ECalendarIllegalMonthError.Create(Month);
@@ -461,6 +483,7 @@ begin
   finally
     Cal.Free;
   end;
+  { no encoding given: the text stays UTF-8 }
   if Loc.Encoding = '' then
     Exit;
   Data := Codecs.CodecEncodeText(Result, Loc.Encoding);
@@ -487,11 +510,13 @@ begin
     Options := Parser.ParseArgs(List);
     Loc.Language := Options.GetString('locale');
     Loc.Encoding := Options.GetString('encoding');
+    { the text of the locale cannot be written without knowing its encoding }
     if (Loc.Language <> '') and (Loc.Encoding = '') then
       Parser.Error('if --locale is specified --encoding is required');
     HasMonth := Options.GetData('month').Kind <> jkNull;
     if Options.GetData('year').Kind = jkNull then
     begin
+      { the year of today, unless the caller gave one }
       Year := ThisYear;
       if Year = 0 then
         Year := CurrentYear;
@@ -503,6 +528,7 @@ begin
         Options)
     else
     begin
+      { the page always shows a whole year }
       if HasMonth then
         Parser.Error('incorrect number of arguments');
       Result := HtmlOutput(Loc, Year, Options.GetString('css'));
@@ -520,14 +546,18 @@ begin
   try
     Text := CalendarOutput(Args);
   except
+    { the help text is normal output }
     on E: EArgParseHelp do
       Text := E.Message;
     on E: EArgumentError do
     begin
+      { a wrong option: the message goes to the error output, and the exit
+        code is 2 }
       Write(ErrOutput, E.StderrText);
       Halt(2);
     end;
   end;
+  { write the bytes as they are }
   SetTextCodePage(Output, CP_NONE);
   Write(Text);
 end;
@@ -540,6 +570,7 @@ begin
   Args := nil;
   SetLength(Args, ParamCount);
   for I := 1 to ParamCount do
+    { parameter 0 is the program itself }
     Args[I - 1] := ParamStr(I);
   CalendarMain(Args);
 end;

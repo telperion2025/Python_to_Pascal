@@ -215,6 +215,7 @@ uses
 constructor TLogSocketHandler.CreateSocketHandler(const AHost: string;
   APort: Integer);
 begin
+  { the empty handler first, with its lock }
   Create;
   Host := AHost;
   Port := APort;
@@ -239,6 +240,7 @@ end;
 
 function TLogSocketHandler.Address: TSockAddress;
 begin
+  { without a port, the host is the path of a Unix socket }
   if Port = NoPort then
     Result := SocketX.UnixAddr(Host)
   else
@@ -248,11 +250,13 @@ end;
 function TLogSocketHandler.MakeSocket: TPySocket;
 begin
   if Port <> NoPort then
+    { one second at most, as the program waits for it }
     Exit(SocketX.CreateConnection(Host, Port, 1));
   Result := NewUnixSocket(SOCK_STREAM);
   try
     Result.SetTimeout(1);
     Result.Connect(Address);
+  { do not leave the socket open after an error }
   except
     Result.Free;
     raise;
@@ -275,10 +279,12 @@ begin
   except
     on EPyOSError do
     begin
+      { the first failure of a row }
       if not FHasRetryTime then
         RetryPeriod := RetryStart
       else
       begin
+        { wait twice as long each time, up to the limit }
         RetryPeriod := RetryPeriod * RetryFactor;
         if RetryPeriod > RetryMax then
           RetryPeriod := RetryMax;
@@ -299,6 +305,7 @@ procedure TLogSocketHandler.DropSocket;
 var
   Old: TPySocket;
 begin
+  { the field is nil before the socket goes }
   Old := Sock;
   Sock := nil;
   Old.Free;
@@ -315,6 +322,7 @@ begin
   try
     Sock.SendAll(Data);
   except
+    { the next message connects again }
     on EPyOSError do
       DropSocket;
   end;
@@ -330,6 +338,7 @@ begin
     jkBool: Result := Pickle.PickleBool(V.BoolValue);
     jkNumber:
       if V.IsInt then
+        { a whole number stays whole }
         Result := Pickle.PickleInt(V.IntValue)
       else
         Result := Pickle.PickleFloat(V.NumberValue);
@@ -341,6 +350,7 @@ begin
         else
           Result := Pickle.PickleList;
         SetLength(Result.Items, Length(V.Items));
+        { one level deeper }
         for I := 0 to High(V.Items) do
           Result.Items[I] := PickleOf(V.Items[I]);
       end;
@@ -354,6 +364,7 @@ begin
   else
     Result := Pickle.PickleNone;
   end;
+  { nothing in here was seen before }
   Result.Fresh := True;
 end;
 
@@ -375,7 +386,9 @@ begin
   for I := 0 to High(Names) do
     case Names[I] of
       'msg': Pickle.PickleDictSet(D, Pickle.PickleStr('msg'),
+          { the finished text in place of the format }
           PickleOf(Json.JsonString(Logging.LogRecordGetMessage(Rec))));
+      { the text already has them in it }
       'args', 'exc_info': Pickle.PickleDictSet(D,
           Pickle.PickleStr(Names[I]), Pickle.PickleNone);
       'message': ;
@@ -383,10 +396,12 @@ begin
       Pickle.PickleDictSet(D, Pickle.PickleStr(Names[I]),
         PickleOf(Values[I]));
     end;
+  { protocol 1, which all versions of Python can read }
   Data := Pickle.PickleDumps(D, 1);
   N := Length(Data);
   Result := nil;
   SetLength(Result, N + 4);
+  { the length in 4 bytes, the highest byte first }
   for I := 0 to 3 do
     Result[I] := (N shr (24 - 8 * I)) and $FF;
   Move(Data[0], Result[4], N);
@@ -415,6 +430,7 @@ procedure TLogSocketHandler.Close;
 begin
   Acquire;
   try
+    { the socket is closed under the lock, as others may write }
     DropSocket;
     inherited Close;
   finally
@@ -427,6 +443,7 @@ end;
 function TLogDatagramHandler.MakeSocket: TPySocket;
 begin
   if Port = NoPort then
+    { a message in one packet, without a connection }
     Result := NewUnixSocket(SOCK_DGRAM)
   else
     Result := TPySocket.Create(AF_INET, SOCK_DGRAM);
@@ -440,6 +457,7 @@ begin
     { DOWNPORT: raise -> error code }
     raise EPyAttributeError.Create('''NoneType'' object has no attribute ' +
       '''sendto''');
+  { each packet names its goal }
   Sock.SendTo(Data, Address);
 end;
 
@@ -451,6 +469,7 @@ type
     Code: Integer;
   end;
 
+{ names as in the C header, with their numbers }
 const
   PriorityNames: array[0..11] of TSysLogName = (
     (Name: 'alert'; Code: LOG_ALERT),
@@ -512,6 +531,7 @@ begin
   FPort := APort;
   Facility := AFacility;
   FKind := AKind;
+  { some servers want a zero at the end }
   AppendNul := True;
   CreateSocket;
 end;
@@ -534,6 +554,7 @@ procedure TLogSysLogHandler.ConnectUnix;
 
 begin
   try
+    { packets first, then a stream }
     if FKind = 0 then
       Attempt(SOCK_DGRAM)
     else
@@ -541,6 +562,7 @@ begin
   except
     on EPyOSError do
     begin
+      { no half made socket }
       FreeAndNil(FSock);
       if FKind <> 0 then
         { the user did not ask to fall back }
@@ -564,6 +586,7 @@ begin
   begin
     { The server may not be there yet. openlog() of C ignores that as well. }
     try
+      { the first message tries again }
       ConnectUnix;
     except
       on EPyOSError do ;
@@ -571,16 +594,19 @@ begin
     Exit;
   end;
   Kind := FKind;
+  { the usual way of syslog is UDP }
   if Kind = 0 then
     Kind := SOCK_DGRAM;
   Infos := SocketX.GetAddrInfo(FHost, FPort, 0, Kind);
   if Infos = nil then
     { DOWNPORT: raise -> error code }
     raise EPyOSError.Create('getaddrinfo returns an empty list');
+  { the host can have more than one address }
   for I := 0 to High(Infos) do
     try
       FSock := TPySocket.Create(Infos[I].Family, Infos[I].Kind,
         Infos[I].Proto);
+      { UDP needs no connection }
       if Infos[I].Kind = SOCK_STREAM then
         FSock.Connect(Infos[I].Addr);
       FKind := Infos[I].Kind;
@@ -589,6 +615,7 @@ begin
       on EPyOSError do
       begin
         FreeAndNil(FSock);
+        { none of them has worked }
         if I = High(Infos) then
           raise;
       end;
@@ -598,6 +625,7 @@ end;
 function TLogSysLogHandler.EncodePriority(AFacility, Priority: Integer):
   Integer;
 begin
+  { the place in the upper bits, the priority in the lower three }
   Result := (AFacility shl 3) or Priority;
 end;
 
@@ -616,6 +644,7 @@ begin
     'ERROR': Result := 'error';
     'CRITICAL': Result := 'critical';
   else
+    { all other levels, also those of the program }
     Result := 'warning';
   end;
 end;
@@ -625,14 +654,17 @@ var
   Msg: string;
 begin
   try
+    { the name of the program can stand in front }
     Msg := Ident + FormatRecord(Rec);
     if AppendNul then
       Msg := Msg + #0;
+    { the number in angle brackets comes first }
     Msg := '<' + IntToStr(EncodePriority(Facility, CodeOf(PriorityNames,
       MapPriority(Rec.LevelName)))) + '>' + Msg;
     if FPort = NoPort then
     begin
       { a socket that went away is made again, once }
+      { try the old socket, and fall through to a new one on an error }
       if FSock <> nil then
         try
           FSock.SendStr(Msg);
@@ -648,11 +680,13 @@ begin
     if FSock = nil then
       CreateSocket;
     if FKind = SOCK_DGRAM then
+      { the goal must be named in each packet }
       FSock.SendToStr(Msg, SocketX.InetAddr(FHost, FPort))
     else
       FSock.SendAllStr(Msg);
   except
     on E: Exception do
+      { a log message must never stop the program }
       HandleError(Rec);
   end;
 end;
@@ -699,6 +733,7 @@ var
   Msg: TEmailMessage;
   TlsContext: TSSLContext;
 begin
+  { so that the end can free what is there }
   Client := nil;
   Msg := nil;
   TlsContext := nil;
@@ -707,11 +742,13 @@ begin
       Client := TSMTPClient.Create(MailHost, MailPort, '', Timeout);
       Msg := TEmailMessage.Create;
       Msg.SetItem('From', FromAddr);
+      { all receivers in one line }
       Msg.SetItem('To', string.Join(',', ToAddrs));
       Msg.SetItem('Subject', GetSubject(Rec));
       { email.utils.localtime() }
       Msg.SetItem('Date', Email.FormatDate(Logging.LogTime, True));
       Msg.SetContent(Email.ContentStr(FormatRecord(Rec)));
+      { log in only when a name is given }
       if UserName <> '' then
       begin
         if Secure then
@@ -722,6 +759,7 @@ begin
             raise EPyValueError.Create('certfile must be specified');
           if CertFile <> '' then
             TlsContext.LoadCertChain(CertFile, KeyFile);
+          { greet again, as the first greeting was not encrypted }
           Client.Ehlo;
           Client.StartTls(TlsContext);
           Client.Ehlo;
@@ -732,6 +770,7 @@ begin
       Client.Quit;
     finally
       Client.Free;
+      { the client goes first, as it still uses this }
       TlsContext.Free;
       Msg.Free;
     end;
@@ -772,6 +811,7 @@ end;
 procedure TLogHTTPHandler.MapLogRecord(var Rec: TLogRecord;
   out Names: TStringArray; out Values: TLogValueArray);
 begin
+  { a class below can choose other fields }
   Logging.LogRecordDict(Rec, Names, Values);
 end;
 
@@ -794,6 +834,7 @@ var
   Raw: TByteArray;
   I: Integer;
 begin
+  { so that the end can free what is there }
   Conn := nil;
   try
     try
@@ -804,6 +845,7 @@ begin
       for I := 0 to High(Names) do
       begin
         Pairs[I].Name := Names[I];
+        { the arguments have a form of their own }
         if Names[I] = 'args' then
           Pairs[I].Value := Logging.LogArgsStr(Values[I])
         else
@@ -811,6 +853,7 @@ begin
       end;
       Data := UrlParser.UrlEncode(Pairs);
       Target := Url;
+      { with GET the data stands in the address }
       if Method = 'GET' then
         if Pos('?', Target) > 0 then
           Target := Target + '&' + Data
@@ -826,18 +869,22 @@ begin
       if HasCredentials then
       begin
         Raw := PyIO.BytesOf(UserName + ':' + Password);
+        { name and password in one text, as Base64 }
         Conn.PutHeader('Authorization', 'Basic ' +
           Base64X.B64Encode(Raw));
       end;
       Conn.EndHeaders;
+      { with POST it follows after the headers }
       if Method = 'POST' then
         Conn.Send(HttpClient.BytesBody(Data));
       { nothing can be done with the answer }
+      { read it, so that the server can finish }
       Conn.GetResponse.Free;
     finally
       Conn.Free;
     end;
   except
+    { a log message must never stop the program }
     on E: Exception do
       HandleError(Rec);
   end;

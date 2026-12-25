@@ -78,6 +78,8 @@ type
 
 function PriceColumns(const Close: string): TPriceColumns;
 begin
+  { The names of columns in the tables of this library; only that of the close
+    changes, as some tables have an adjusted one }
   Result.Open := 'open';
   Result.High := 'high';
   Result.Low := 'low';
@@ -90,6 +92,7 @@ function TableBars(const T: TTable; const Columns: TPriceColumns):
 
   function Values(const Name: string): TDoubleArray;
   begin
+    { A missing column gives nil, for indicators that do not need it }
     if Tables.TableFindColumn(T, Name) < 0 then
       Exit(nil);
     Result := TDoubleArray(Tables.TableColumnValues(T, Name));
@@ -121,6 +124,8 @@ var
   Part: TTable;
   G, I, J: Integer;
 begin
+  { First the new columns, all missing, so that a group may leave rows without
+    a value }
   SetLength(New, Length(Names));
   for J := 0 to High(Names) do
   begin
@@ -132,10 +137,13 @@ begin
       C.Data[I] := MathX.NaN;
     New[J] := C;
   end;
+  { With keys, the rows of each group, such as each share, are a series of
+    their own }
   if Length(Keys) > 0 then
     Rows := Tables.TableGroupRows(T, Keys)
   else
   begin
+    { Without keys all rows are one group }
     Rows := nil;
     SetLength(Rows, 1, Tables.TableRowCount(T));
     for I := 0 to High(Rows[0]) do
@@ -143,12 +151,16 @@ begin
   end;
   for G := 0 to High(Rows) do
   begin
+    { The rows of the group in their order make up a series of prices }
     Part := Tables.TableTakeRows(T, Rows[G]);
     Found := F(TableBars(Part, Columns), Numbers);
     for J := 0 to High(Names) do
       for I := 0 to High(Rows[G]) do
+        { Each value goes back to the row of the table that its bar came from
+          }
         New[J].Data[Rows[G][I]] := Found[J][I];
   end;
+  { Only now is the table changed; an error above leaves it as it was }
   for J := 0 to High(Names) do
     Tables.TablePutColumn(T, New[J]);
 end;
@@ -159,6 +171,8 @@ var
   P: Integer;
   R: TDoubleArray;
 begin
+  { The numbers come as Double: the kind of the indicator first, then the
+    period }
   P := Round(Numbers[1]);
   case TIndicatorKind(Round(Numbers[0])) of
     ikSma: R := Indicators.Sma(Bars.Close, P);
@@ -186,6 +200,7 @@ begin
       Bars.Volume, P);
     ikObv: R := Indicators.Obv(Bars.Close, Bars.Volume);
   end;
+  { One new column only; the list is for indicators with several }
   Result := nil;
   SetLength(Result, 1);
   Result[0] := R;
@@ -198,6 +213,8 @@ begin
   { an absent column would give nil, which is a series without bars }
   if Kind in [ikAtr .. ikParkinson, ikMfi] then
   begin
+    { These calls are there for their check only: they raise when the column
+      is missing }
     Tables.TableColumnOf(T, Columns.High);
     Tables.TableColumnOf(T, Columns.Low);
   end;
@@ -218,10 +235,12 @@ function RunMacd(const Bars: TPriceBars;
 var
   R: TMacdResult;
 begin
+  { The numbers in the order in which TableAddMacd gives them }
   R := Indicators.Macd(Bars.Close, Round(Numbers[0]), Round(Numbers[1]),
     Round(Numbers[2]));
   Result := nil;
   SetLength(Result, 3);
+  { In the order of the names in TableAddMacd }
   Result[0] := R.Macd;
   Result[1] := R.Signal;
   Result[2] := R.Hist;
@@ -242,6 +261,7 @@ begin
   R := Indicators.Bollinger(Bars.Close, Round(Numbers[0]), Numbers[1]);
   Result := nil;
   SetLength(Result, 3);
+  { In the order of the names in TableAddBollinger }
   Result[0] := R.Upper;
   Result[1] := R.Middle;
   Result[2] := R.Lower;
@@ -271,6 +291,7 @@ procedure TableAddStochastic(var T: TTable; const Prefix: string;
   const Keys: array of string; KPeriod, KSmooth, DSmooth: Integer);
   { entry point }
 begin
+  { Raises if one of the two is missing }
   Tables.TableColumnOf(T, 'high');
   Tables.TableColumnOf(T, 'low');
   AddColumns(T, [Prefix + 'k', Prefix + 'd'], @RunStochastic,
@@ -288,6 +309,7 @@ begin
   Result := nil;
   SetLength(Result, 2, Length(R.Trend));
   Result[0] := R.Trend;
+  { The direction becomes Double, as all new columns hold such numbers }
   for I := 0 to High(R.Direction) do
     Result[1][I] := R.Direction[I];
 end;
@@ -296,6 +318,7 @@ procedure TableAddSuperTrend(var T: TTable; const Prefix: string;
   const Keys: array of string; Period: Integer; Multiplier: Double);
   { entry point }
 begin
+  { Raises if one of the two is missing }
   Tables.TableColumnOf(T, 'high');
   Tables.TableColumnOf(T, 'low');
   AddColumns(T, [Prefix + 'trend', Prefix + 'direction'], @RunSuperTrend,

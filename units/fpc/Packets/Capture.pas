@@ -136,6 +136,7 @@ implementation
 
 type
   PPcapHeader = ^TPcapHeader;
+  { as in pcap.h; the time stamp has another size on each system }
   TPcapHeader = record
     {$IFDEF WINDOWS}
     Seconds, Micros: LongInt;
@@ -148,10 +149,12 @@ type
     Micros: PtrInt;
     {$ENDIF}
     {$ENDIF}
+    { how much was captured, and how long the packet was }
     Kept, Length: LongWord;
   end;
   PPcapDevice = ^TPcapDevice;
   TPcapDevice = record
+    { a linked list, as the C library gives it }
     Next: PPcapDevice;
     Name, Description: PAnsiChar;
     Addresses: Pointer;
@@ -160,6 +163,7 @@ type
 
 var
   PcapLib: TLibHandle = NilHandle;
+  { loaded when needed, so that programs start without libpcap }
   pcap_open_live: function(Device: PAnsiChar; SnapLen, Promisc, Ms: LongInt;
     Error: PAnsiChar): Pointer; cdecl;
   pcap_next_ex: function(P: Pointer; out Header: PPcapHeader; out Data:
@@ -188,9 +192,11 @@ var
   Name: string;
   Lib: TLibHandle;
 begin
+  { loaded already }
   if PcapLib <> NilHandle then
     Exit;
   Lib := NilHandle;
+  { the names under which the systems have it }
   for Name in TStringArray.Create(
     {$IF DEFINED(WINDOWS)}
     SysUtils.GetEnvironmentVariable('SystemRoot') +
@@ -209,6 +215,7 @@ begin
     raise EPyImportError.Create('libpcap is not installed' +
       {$IFDEF WINDOWS} ' (on Windows it comes with Npcap)' {$ELSE} ''
       {$ENDIF});
+  { kept from now on; the variables below point into it }
   PcapLib := Lib;
   Pointer(pcap_open_live) := Entry('pcap_open_live');
   Pointer(pcap_next_ex) := Entry('pcap_next_ex');
@@ -225,6 +232,7 @@ end;
 
 {$IFDEF LINUX}
 const
+  { the numbers from the headers of the kernel }
   ETH_P_ALL = 3;
   SOL_PACKET = 263;
   PACKET_ADD_MEMBERSHIP = 1;
@@ -234,6 +242,7 @@ const
   ARPHRD_LOOPBACK = 772;
 
 type
+  { sockaddr_ll, the address of an interface }
   TLinkAddress = packed record
     Family, Protocol: Word;
     Index: LongInt;
@@ -241,6 +250,7 @@ type
     PacketType, Size: Byte;
     Address: array[0..7] of Byte;
   end;
+  { packet_mreq, which asks for a mode of an interface }
   TMembership = packed record
     Index: LongInt;
     Kind, Size: Word;
@@ -252,6 +262,7 @@ var
   Code: LongInt;
 begin
   Code := FpGetErrNo;
+  { the usual reason, so it gets an exception of its own }
   if (Code = ESysEPERM) or (Code = ESysEACCES) then
     raise EPyPermissionError.CreateFmt('[Errno %d] Operation not' +
       ' permitted: %s needs administrator rights', [Code, What]);
@@ -265,6 +276,7 @@ var
   Line: string;
 begin
   Result := -1;
+  { no such interface, or it has no such value }
   if not FileExists('/sys/class/net/' + Device + '/' + Name) then
     Exit;
   AssignFile(F, '/sys/class/net/' + Device + '/' + Name);
@@ -276,9 +288,11 @@ end;
 
 function LinkOf(Hardware: LongInt): Integer;
 begin
+  { the loopback puts an empty Ethernet head in front }
   if (Hardware = ARPHRD_ETHER) or (Hardware = ARPHRD_LOOPBACK) then
     Result := LINK_ETHERNET
   else
+    { others, such as tunnels, give the IP packet itself }
     Result := LINK_RAW;
 end;
 {$ENDIF}
@@ -294,14 +308,17 @@ var
   {$ENDIF}
 begin
   inherited Create;
+  { so that Destroy knows what is open, whatever happens here }
   FFd := -1;
   FDevice := Device;
   FSnapLen := SnapLen;
   if SnapLen < 1 then
     raise EPyValueError.Create('the snap length must be positive');
   {$IFDEF LINUX}
+  { the kernel does it alone; libpcap is only used when asked for }
   if Backend = cbDefault then
   begin
+    { 0 stands for all interfaces }
     FIndex := 0;
     FLinkType := LINK_ETHERNET;
     if Device <> ANY_DEVICE then
@@ -312,15 +329,18 @@ begin
           [Device]);
       FLinkType := LinkOf(DeviceValue(Device, 'type'));
     end;
+    { the protocol in the byte order of the network }
     FFd := fpSocket(AF_PACKET, SOCK_RAW, htons(ETH_P_ALL));
     if FFd < 0 then
       Refused('capturing packets');
+    { no byte may be left to chance }
     FillChar(Address, SizeOf(Address), 0);
     Address.Family := AF_PACKET;
     Address.Protocol := htons(ETH_P_ALL);
     Address.Index := FIndex;
     if FIndex > 0 then
     begin
+      { only the packets of this interface }
       if fpBind(FFd, @Address, SizeOf(Address)) <> 0 then
         Refused(Device);
       if Promiscuous then
@@ -333,16 +353,19 @@ begin
           SizeOf(Member));
       end;
     end;
+    { the socket is all that is needed }
     Exit;
   end;
   {$ENDIF}
   NeedPcap;
   FillChar(Error, SizeOf(Error), 0);
+  { waits 10 ms at most before it hands packets over }
   FPcap := pcap_open_live(PAnsiChar(Device), SnapLen, Ord(Promiscuous), 10,
     @Error[0]);
   if FPcap = nil then
   begin
     Text := string(PAnsiChar(@Error[0]));
+    { the words differ from version to version, their endings do not }
     if (Pos('ermission', Text) > 0) or (Pos('ermitted', Text) > 0) then
       raise EPyPermissionError.Create(Text);
     raise ECaptureError.Create(Text);
@@ -350,6 +373,7 @@ begin
   { its own timeout does not end a wait on every system }
   if pcap_setnonblock(FPcap, 1, @Error[0]) <> 0 then
     raise ECaptureError.Create(string(PAnsiChar(@Error[0])));
+  { what each packet begins with }
   FLinkType := pcap_datalink(FPcap);
   { the numbers of raw IP differ from system to system }
   if (FLinkType = 12) or (FLinkType = 14) then
@@ -369,6 +393,7 @@ end;
 
 function Clock: Double;
 begin
+  { a clock that is never set back }
   Result := SocketX.MonotonicNs / 1e9;
 end;
 
@@ -388,6 +413,7 @@ var
 begin
   Rec := Default(TPcapRecord);
   Result := False;
+  { one limit for the whole wait }
   Deadline := Clock + Timeout;
   repeat
     Rest := Deadline - Clock;
@@ -399,6 +425,7 @@ begin
       Poll.fd := FFd;
       Poll.events := POLLIN;
       Poll.revents := 0;
+      { no limit: wait again and again, a second each time }
       if Timeout < 0 then
         Got := fpPoll(@Poll, 1, 1000)
       else
@@ -409,10 +436,12 @@ begin
         Buffer := '';
         SetLength(Buffer, 65536);
         Size := SizeOf(Address);
+        { MSG_TRUNC: tells the whole length, even if it does not fit }
         Got := fpRecvFrom(FFd, @Buffer[1], Length(Buffer), MSG_TRUNC,
           @Address, @Size);
         if Got < 0 then
         begin
+          { an interface that goes down is no reason to stop }
           if FpGetErrNo <> ESysENETDOWN then
             Refused(FDevice);
           Got := 0;
@@ -421,14 +450,17 @@ begin
         else if (Address.Hardware <> ARPHRD_LOOPBACK) or
           (Address.PacketType <> PACKET_OUTGOING) then
         begin
+          { the length on the wire, before anything is cut off }
           Rec.WireLength := Got;
           if Got > Length(Buffer) then
             Got := Length(Buffer);
           if Got > FSnapLen then
             Got := FSnapLen;
           Rec.Data := Copy(Buffer, 1, Got);
+          { the time of day, as Wireshark shows it }
           fpGetTimeOfDay(@Stamp, nil);
           Rec.Time := Stamp.tv_sec + Stamp.tv_usec / 1e6;
+          { with all interfaces, each packet may begin differently }
           Rec.LinkType := LinkOf(Address.Hardware);
           Exit(True);
         end;
@@ -437,17 +469,20 @@ begin
     else
     {$ENDIF}
     begin
+      { 1: a packet, 0: none yet, below 0: an error }
       Got := pcap_next_ex(FPcap, Header, Data);
       if Got < 0 then
         raise ECaptureError.Create(string(pcap_geterr(FPcap)));
       if Got = 1 then
       begin
         SetString(Rec.Data, Data, Header^.Kept);
+        { the memory belongs to libpcap, so SetString has copied it }
         Rec.WireLength := Header^.Length;
         Rec.Time := Header^.Seconds + Header^.Micros / 1e6;
         Rec.LinkType := FLinkType;
         Exit(True);
       end;
+      { a short rest, as this capture does not wait itself }
       if (Timeout < 0) or (Clock < Deadline) then
         Sleep(1);
     end;
@@ -459,10 +494,12 @@ var
   Rec: TPcapRecord;
 begin
   Result := nil;
+  { nothing came in time }
   if not Next(Rec, Timeout) then
     Exit;
   Result := TPacket.FromBytes(Rec.Data, Rec.LinkType);
   Result.Time := Rec.Time;
+  { the packet itself may be shorter }
   Result.WireLength := Rec.WireLength;
   Result.Device := FDevice;
 end;
@@ -476,6 +513,7 @@ begin
   {$IFDEF LINUX}
   if FFd >= 0 then
   begin
+    { the capture listens on all of them }
     if FIndex = 0 then
       raise ECaptureError.Create('a frame needs one interface to go out on');
     FillChar(Address, SizeOf(Address), 0);
@@ -502,6 +540,7 @@ var
 begin
   Result := nil;
   N := 0;
+  { the kernel shows each interface as a directory }
   if FindFirst('/sys/class/net/*', faAnyFile, Found) = 0 then
   begin
     repeat
@@ -514,6 +553,7 @@ begin
     until FindNext(Found) <> 0;
     SysUtils.FindClose(Found);
   end;
+  { sorted by number, so the loopback mostly comes first }
   for I := 1 to N - 1 do
     for J := I downto 1 do
       if DeviceValue(Result[J], 'ifindex') < DeviceValue(Result[J - 1],
@@ -533,6 +573,7 @@ var
 begin
   NeedPcap;
   FillChar(Error, SizeOf(Error), 0);
+  { the list belongs to libpcap until it is given back }
   if pcap_findalldevs(First, @Error[0]) <> 0 then
     raise ECaptureError.Create(string(PAnsiChar(@Error[0])));
   Result := nil;
@@ -556,11 +597,13 @@ var
 {$ENDIF}
 begin
   {$IFDEF LINUX}
+  { Linux can listen on all at once }
   Result := ANY_DEVICE;
   {$ELSE}
   All := ListDevices;
   if All = nil then
     raise ECaptureError.Create('there is no interface to capture from');
+  { the first one, which libpcap thinks most useful }
   Result := All[0];
   {$ENDIF}
 end;
@@ -583,13 +626,16 @@ var
 begin
   Name := Device;
   if Name = '' then
+    { no name given }
     Name := DefaultDevice;
   C := nil;
   F := TPacketFilter.Create(Filter);
+  { the filter is checked before the capture needs any rights }
   try
     C := TCapture.Create(Name);
     Deadline := Clock + Timeout;
     repeat
+      { below 0: wait without a limit }
       Rest := -1;
       if Timeout >= 0 then
       begin
@@ -600,6 +646,7 @@ begin
       P := C.NextPacket(Rest);
       if P = nil then
         Continue;
+      { what does not fit is thrown away at once }
       if not F.Matches(P) then
       begin
         P.Free;
@@ -607,12 +654,14 @@ begin
       end;
       if Collector <> nil then
       begin
+        { the list owns it now }
         Collector.List.Add(P);
         if Collector.List.Count = Collector.Count then
           Exit;
       end
       else
         try
+          { False from the handler ends the loop }
           if not Handler(P) then
             Exit;
         finally
@@ -630,6 +679,7 @@ function Sniff(const Device, Filter: string; Count: Integer;
 var
   C: TCollector;
 begin
+  { the packets of the loop below come here }
   C := TCollector.Create;
   C.List := TPacketList.Create;
   C.Count := Count;
@@ -637,6 +687,7 @@ begin
     try
       Run(Device, Filter, Timeout, nil, C);
     except
+      { an error must not leave the packets behind }
       C.List.Free;
       raise;
     end;
@@ -661,14 +712,17 @@ var
 begin
   if not Packet.Has('IP') then
     raise ECaptureError.Create('only IPv4 packets can be sent by route');
+  { may fill in the source address, so before the socket }
   Wire := Packet.Build;
   Dst := Packet.FieldBytes('IP.dst');
+  { the packet has an IP head of its own, so the kernel adds none }
   Fd := fpSocket(AF_INET, SOCK_RAW, IPPROTO_RAW);
   if Fd < 0 then
     Refused('sending packets');
   try
     FillChar(Address, SizeOf(Address), 0);
     Address.sin_family := AF_INET;
+    { the four bytes are in the order of the network already }
     Move(Dst[1], Address.sin_addr, 4);
     if fpSendTo(Fd, PAnsiChar(Wire), Length(Wire), 0, @Address,
       SizeOf(Address)) < 0 then
@@ -688,14 +742,17 @@ procedure SendPacket(Packet: TPacket; const Device: string);
 var
   C: TCapture;
 begin
+  { from IP on the kernel finds the way itself }
   if not Packet.Has('Ethernet') then
   begin
     SendRaw(Packet);
     Exit;
   end;
+  { an Ethernet frame does not know where to go out }
   if Device = '' then
     raise EPyValueError.Create('a packet with an Ethernet layer needs an' +
       ' interface');
+  { nothing is received here, so no special mode is needed }
   C := TCapture.Create(Device, 65535, False);
   try
     C.Send(Packet.Build);
@@ -737,6 +794,7 @@ begin
       P := C.NextPacket(Rest);
       if P = nil then
         Continue;
+      { all other traffic is passed over }
       if P.Answers(Packet) then
         Exit(P);
       P.Free;
@@ -748,6 +806,7 @@ end;
 
 function RandomNumber: Word;
 begin
+  { never 0, which often means that none is set }
   Result := Secrets.RandBelow(65535) + 1;
 end;
 
@@ -756,9 +815,11 @@ var
   P, Reply: TPacket;
   Started: Double;
 begin
+  { -1: no answer }
   Result := -1;
   Reply := nil;
   P := TPacket.Create.IP(Host).Icmp(ICMP_ECHO_REQUEST, 0, RandomNumber,
+    { some data, as some hosts do not answer empty questions }
     1).Raw('ping from Pascal');
   try
     P.Num['IP.id'] := RandomNumber;
@@ -766,6 +827,7 @@ begin
     P.Build;
     Started := Clock;
     Reply := SendReceive(P, Timeout);
+    { an error message is also an answer, but not this one }
     if (Reply <> nil) and (Reply.Num['ICMP.type'] = ICMP_ECHO_REPLY) then
       Result := (Clock - Started) * 1000;
   finally
@@ -783,19 +845,23 @@ var
   Target: string;
 begin
   Result := nil;
+  { one address for all steps, even if the name has several }
   Target := SocketX.GetHostByName(Host);
   for Hop := 1 to MaxHops do
   begin
+    { one step more each time; the packet dies there and we are told }
     SetLength(Result, Hop);
     Result[Hop - 1] := Default(THop);
     Result[Hop - 1].Number := Hop;
     Reply := nil;
+    { a port that hardly anyone uses, another one for each step }
     P := TPacket.Create.IP(Target, '', Hop).Udp(33433 + Hop, 1024 +
       RandomNumber mod 60000).Raw('trace');
     try
       P.Num['IP.id'] := RandomNumber;
       Started := Clock;
       Reply := SendReceive(P, Timeout);
+      { a step without an answer stays empty }
       if Reply <> nil then
       begin
         Result[Hop - 1].Address := Reply['IP.src'];
@@ -845,6 +911,7 @@ begin
   Result := '';
   Mac := OwnMac(Device);
   Reply := nil;
+  { the question goes to all, the answer only to us }
   P := TPacket.Create.Ether(BROADCAST_MAC, Mac).Arp(Address, '', Mac);
   try
     Reply := SendReceive(P, Timeout, Device);
@@ -872,15 +939,18 @@ begin
   Result := nil;
   Net := IpAddress.ParseIpv4Network(Network, False);
   Count := 0;
+  { a larger network would take long and be a nuisance }
   if IpAddress.NetNumAddresses64(Net) <= 1024 then
     Count := IpAddress.NetNumAddresses64(Net);
   if Count = 0 then
     raise EPyValueError.Create('a network of more than 1024 addresses');
   First := IpAddress.NetNetworkAddress(Net);
   Base := 0;
+  { the first address as a number, so that the others follow by adding }
   for Address in IpAddress.IpToString(First).Split(['.']) do
     Base := Base shl 8 or StrToInt(Address);
   Mac := OwnMac(Device);
+  { listening before the first question goes out }
   C := TCapture.Create(Device, 65535, False);
   try
     for I := 0 to Count - 1 do
@@ -900,18 +970,22 @@ begin
     Deadline := Clock + Timeout;
     while Clock < Deadline do
     begin
+      { only as long as there is time left }
       P := C.NextPacket(Deadline - Clock);
       if P = nil then
         Break;
       try
+        { 2 is an answer }
         if not P.Has('ARP') or (P.Num['ARP.op'] <> 2) then
           Continue;
         Address := P['ARP.psrc'];
         A := IpAddress.ParseIpv4Address(Address);
+        { an answer to someone else }
         if not IpAddress.NetContainsAddr(Net, A) then
           Continue;
         Known := False;
         for J := 0 to High(Result) do
+          { several answers of the same host count once }
           if Result[J].Address = Address then
             Known := True;
         if Known then
@@ -935,8 +1009,10 @@ var
   I: Integer;
 begin
   for I := 0 to High(FKnown) do
+    { a known address gets the new hardware address }
     if FKnown[I].Address = Address then
     begin
+      { small letters, so that both can be compared }
       FKnown[I].Mac := LowerCase(Mac);
       Exit;
     end;
@@ -967,13 +1043,16 @@ begin
   { a question that only asks whether an address is free }
   if Address = '0.0.0.0' then
     Exit;
+  { the frame comes from another card than the one it praises }
   if Packet.Has('Ethernet') and (Packet['Ethernet.src'] <> Mac) and
     (Packet.Num['ARP.op'] = 2) then
     Exit(Format('%s says that %s has %s', [Packet['Ethernet.src'], Address,
       Mac]));
   Known := MacOf(Address);
+  { the first claim is believed }
   if Known = '' then
     Add(Address, Mac)
+  { the same address at another card: a new device, or an attack }
   else if Known <> Mac then
     Result := Format('%s had %s and now claims %s', [Address, Known, Mac]);
 end;

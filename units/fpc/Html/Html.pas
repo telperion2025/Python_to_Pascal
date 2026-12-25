@@ -43,6 +43,7 @@ begin
   I := 1;
   while I <= Length(S) do
   begin
+    { skip the old text, so that the new one is not looked at again }
     if Copy(S, I, N) = Old then
     begin
       Result := Result + New;
@@ -61,6 +62,7 @@ begin
   Result := ReplaceAll(S, '&', '&amp;');  { Must be done first! }
   Result := ReplaceAll(Result, '<', '&lt;');
   Result := ReplaceAll(Result, '>', '&gt;');
+  { the quotes matter only within the value of an attribute }
   if Quote then
   begin
     Result := ReplaceAll(Result, '"', '&quot;');
@@ -73,10 +75,12 @@ function Utf8EncodeCPs(const CPs: array of Integer;
 var
   I, CP, NBytes, Pos: Integer;
 begin
+  { first count the bytes, then write them }
   NBytes := 0;
   for I := StartIdx to StartIdx + Count - 1 do
   begin
     CP := CPs[I];
+    { -1 fills places that are not used }
     if CP < 0 then
       CP := 0;
     if CP < $80 then
@@ -95,6 +99,7 @@ begin
     CP := CPs[I];
     if CP < 0 then
       CP := 0;
+    { one to four bytes, depending on the size }
     if CP < $80 then
     begin
       Result[Pos] := AnsiChar(CP);
@@ -131,6 +136,7 @@ begin
   Lo := 0;
   Hi := HTML5_COUNT - 1;
   while Lo <= Hi do
+  { the names are sorted, so take half of them each time }
   begin
     Mid := (Lo + Hi) div 2;
     if Name < HTML5_NAMES[Mid] then
@@ -139,6 +145,7 @@ begin
       Lo := Mid + 1
     else
     begin
+      { one name can stand for two characters }
       Value := Utf8EncodeCPs(HTML5_CPS, HTML5_STARTS[Mid],
         HTML5_STARTS[Mid + 1] - HTML5_STARTS[Mid]);
       Exit(True);
@@ -152,6 +159,7 @@ function InvalidCharref(Num: Integer; out Value: string): Boolean;
 var
   I: Integer;
 begin
+  { numbers that old pages use for characters of Windows }
   for I := 0 to HTML5_INVALID_COUNT - 1 do
     if HTML5_INVALID_NUMS[I] = Num then
     begin
@@ -164,16 +172,19 @@ end;
 
 function IsInvalidCodepoint(Num: Integer): Boolean;
 begin
+  { control characters, but not tab and the ends of lines }
   if (Num >= 1) and (Num <= 8) then
     Exit(True);
   if (Num >= $E) and (Num <= $1F) then
     Exit(True);
   if (Num >= $7F) and (Num <= $9F) then
     Exit(True);
+  { numbers that will never be characters }
   if (Num >= $FDD0) and (Num <= $FDEF) then
     Exit(True);
   if Num = $B then
     Exit(True);
+  { the last two of each block of 65536 }
   Result := (Num and $FFFF) >= $FFFE;
 end;
 
@@ -184,6 +195,7 @@ end;
 
 function HexValByte(B: Byte): Integer;
 begin
+  { the caller passes only such digits }
   if (B >= Ord('0')) and (B <= Ord('9')) then
     Result := B - Ord('0')
   else if (B >= Ord('a')) and (B <= Ord('f')) then
@@ -223,10 +235,13 @@ function NumericReplacement(Num: Integer): string;
 var
   Value: string;
 begin
+  { old numbers first, as some would be left out below }
   if InvalidCharref(Num, Value) then
     Exit(Value);
+  { not a character at all, so the usual sign for a fault }
   if ((Num >= $D800) and (Num <= $DFFF)) or (Num > $10FFFF) then
     Exit(AppendCodepoint('', $FFFD));
+  { these are left out }
   if IsInvalidCodepoint(Num) then
     Exit('');
   Result := AppendCodepoint('', Num);
@@ -242,6 +257,7 @@ begin
   I := 1;
   while I <= Length(S) do
   begin
+    { only this sign can begin one }
     if S[I] <> '&' then
     begin
       Result := Result + S[I];
@@ -249,9 +265,11 @@ begin
       Continue;
     end;
     { Try to match a character reference at I (the '&'). }
+    { a number }
     if (I + 1 <= Length(S)) and (S[I + 1] = '#') then
     begin
       Num := 0;
+      { in hexadecimal form }
       if (I + 2 <= Length(S)) and ((S[I + 2] = 'x') or (S[I + 2] = 'X')) then
       begin
         J := I + 3;
@@ -260,12 +278,15 @@ begin
            ((S[J] >= 'a') and (S[J] <= 'f')) or
            ((S[J] >= 'A') and (S[J] <= 'F'))) do
         begin
+          { stop counting when it is too large, but skip all digits }
           if Num <= $10FFFF then
             Num := Num * 16 + HexValByte(Byte(Ord(S[J])));
           Inc(J);
         end;
+        { there was at least one digit }
         if J > I + 3 then
         begin
+          { the semicolon may be missing }
           if (J <= Length(S)) and (S[J] = ';') then
             Inc(J);
           Result := Result + NumericReplacement(Num);
@@ -299,6 +320,7 @@ begin
     while (CandEnd <= Length(S)) and (CandEnd < CandStart + 32) and
       IsNameCharByte(Byte(Ord(S[CandEnd]))) do
       Inc(CandEnd);
+    { nothing that could be a name }
     if CandEnd = CandStart then
     begin
       Result := Result + '&';
@@ -307,6 +329,7 @@ begin
     end;
     if (CandEnd <= Length(S)) and (S[CandEnd] = ';') then
       Inc(CandEnd);
+    { with the semicolon, as some names are known only with it }
     C := Copy(S, CandStart, CandEnd - CandStart);
     if FindEntity(C, Value) then
     begin
@@ -314,6 +337,7 @@ begin
     end
     else
     begin
+      { some old names need no semicolon, so try shorter ones }
       Found := False;
       for X := Length(C) - 1 downto 2 do
         if FindEntity(Copy(C, 1, X), Value) then
@@ -322,6 +346,7 @@ begin
           Found := True;
           Break;
         end;
+      { not known, so keep the text }
       if not Found then
         Result := Result + '&' + C;
     end;

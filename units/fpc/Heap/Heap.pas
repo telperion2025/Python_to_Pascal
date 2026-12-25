@@ -195,6 +195,7 @@ var
   Q: QWord;
 begin
   Move(D, Q, SizeOf(Q));
+  { all bits of the exponent set, but something else too }
   Result := ((Q and QWord($7FF0000000000000)) = QWord($7FF0000000000000)) and
     ((Q and QWord($000FFFFFFFFFFFFF)) <> 0);
 end;
@@ -222,12 +223,15 @@ var
   ParentPos: Integer;
   Parent, NewItem: Double;
 begin
+  { keep the item, and move the larger parents down }
   NewItem := Heap[Pos];
   while Pos > StartPos do
   begin
+    { the parent of two children }
     ParentPos := (Pos - 1) shr 1;
     Parent := Heap[ParentPos];
     if PyLess(NewItem, Parent) then
+    { the parent goes one step down }
     begin
       Heap[Pos] := Parent;
       Pos := ParentPos;
@@ -235,6 +239,7 @@ begin
     else
       Break;
   end;
+  { the place that is free now }
   Heap[Pos] := NewItem;
 end;
 
@@ -246,16 +251,20 @@ begin
   EndPos := Length(Heap);
   StartPos := Pos;
   NewItem := Heap[Pos];
+  { the first of the two children }
   ChildPos := 2 * Pos + 1;
   while ChildPos < EndPos do
   begin
     RightPos := ChildPos + 1;
+    { take the smaller child; the right one if they are equal }
     if (RightPos < EndPos) and not PyLess(Heap[ChildPos], Heap[RightPos]) then
       ChildPos := RightPos;
+    { the child goes one step up }
     Heap[Pos] := Heap[ChildPos];
     Pos := ChildPos;
     ChildPos := 2 * Pos + 1;
   end;
+  { it is at the bottom now, so move it up to its right place }
   Heap[Pos] := NewItem;
   SiftDown(Heap, StartPos, Pos);
 end;
@@ -265,6 +274,7 @@ var
   ParentPos: Integer;
   Parent, NewItem: Double;
 begin
+  { as SiftDown, but the largest item comes first }
   NewItem := Heap[Pos];
   while Pos > StartPos do
   begin
@@ -289,6 +299,7 @@ begin
   EndPos := Length(Heap);
   StartPos := Pos;
   NewItem := Heap[Pos];
+  { as SiftUp, but with the larger child }
   ChildPos := 2 * Pos + 1;
   while ChildPos < EndPos do
   begin
@@ -316,6 +327,7 @@ type
 
 function EntryLess(const L, R: THeapEntry): Boolean;
 begin
+  { with equal keys the one that came first wins }
   if not PyEqual(L.KeyVal, R.KeyVal) then
     Result := PyLess(L.KeyVal, R.KeyVal)
   else
@@ -329,6 +341,7 @@ var
   Parent, NewItem: THeapEntry;
   ShouldMove: Boolean;
 begin
+  { as SiftDown, for entries and for both orders }
   NewItem := E[Pos];
   while Pos > StartPos do
   begin
@@ -338,6 +351,7 @@ begin
       ShouldMove := EntryLess(Parent, NewItem)
     else
       ShouldMove := EntryLess(NewItem, Parent);
+    { this is the right place }
     if not ShouldMove then
       Break;
     E[Pos] := Parent;
@@ -354,6 +368,7 @@ begin
   EndPos := Length(E);
   StartPos := Pos;
   NewItem := E[Pos];
+  { as SiftUp, for entries and for both orders }
   ChildPos := 2 * Pos + 1;
   while ChildPos < EndPos do
   begin
@@ -383,6 +398,7 @@ procedure HeapifyDec(var E: TEntryArray; MaxHeap: Boolean);
 var
   I: Integer;
 begin
+  { all below the middle have no children, so begin there }
   for I := (Length(E) div 2) - 1 downto 0 do
     SiftUpDec(E, I, MaxHeap);
 end;
@@ -391,6 +407,7 @@ end;
 function PopEntryDec(var E: TEntryArray; MaxHeap: Boolean): THeapEntry;
 begin
   Result := E[0];
+  { the last one goes to the front, and then to its right place }
   E[0] := E[High(E)];
   SetLength(E, Length(E) - 1);
   if Length(E) > 0 then
@@ -403,6 +420,7 @@ begin
   Result.Elem := Value;
   Result.Order := Order;
   Result.Src := Src;
+  { the key is worked out only once for each value }
   if Assigned(Key) then
     Result.KeyVal := Key(Value)
   else
@@ -415,6 +433,7 @@ procedure Heapify(var Heap: TDoubleArray);
 var
   I: Integer;
 begin
+  { all below the middle have no children, so begin there }
   for I := (Length(Heap) div 2) - 1 downto 0 do
     SiftUp(Heap, I);
 end;
@@ -423,6 +442,7 @@ procedure Heappush(var Heap: TDoubleArray; Item: Double);
 begin
   SetLength(Heap, Length(Heap) + 1);
   Heap[High(Heap)] := Item;
+  { at the end first, then up }
   SiftDown(Heap, 0, High(Heap));
 end;
 
@@ -432,6 +452,7 @@ var
 begin
   if Length(Heap) = 0 then
     raise EHeapError.Create('index out of range');
+  { the last one takes the place of the first one }
   LastElt := Heap[High(Heap)];
   SetLength(Heap, Length(Heap) - 1);
   if Length(Heap) > 0 then
@@ -441,12 +462,14 @@ begin
     SiftUp(Heap, 0);
   end
   else
+    { it was the only one }
     Result := LastElt;
 end;
 
 function Heappushpop(var Heap: TDoubleArray; Item: Double): Double;
 begin
   Result := Item;
+  { the item itself is the smallest, so the heap stays as it is }
   if (Length(Heap) > 0) and PyLess(Heap[0], Item) then
   begin
     Result := Heap[0];
@@ -459,6 +482,7 @@ function Heapreplace(var Heap: TDoubleArray; Item: Double): Double;
 begin
   if Length(Heap) = 0 then
     raise EHeapError.Create('index out of range');
+  { always the old one, even if the new one is smaller }
   Result := Heap[0];
   Heap[0] := Item;
   SiftUp(Heap, 0);
@@ -468,6 +492,7 @@ procedure HeapifyMax(var Heap: TDoubleArray);
 var
   I: Integer;
 begin
+  { as Heapify, with the largest item first }
   for I := (Length(Heap) div 2) - 1 downto 0 do
     SiftUpMax(Heap, I);
 end;
@@ -513,31 +538,37 @@ begin
   if N <= 0 then
     Exit;
   Take := N;
+  { there may be fewer than the caller wants }
   if Take > Length(Data) then
     Take := Length(Data);
   if Take = 0 then
     Exit;
+  { the worst of the best ones stands at the front }
   MaxHeap := not Largest;
   SetLength(E, Take);
   for I := 0 to Take - 1 do
   begin
+    { the numbers fall, so that the first of equal ones wins }
     if Largest then
       E[I] := Decorate(Data[I], -I, 0, Key)
     else
       E[I] := Decorate(Data[I], I, 0, Key);
   end;
   HeapifyDec(E, MaxHeap);
+  { the value that a new one has to beat }
   TopKey := E[0].KeyVal;
   if Largest then
     OrdCounter := -Take
   else
     OrdCounter := Take;
+  { look at all others }
   for I := Take to High(Data) do
   begin
     if Assigned(Key) then
       KV := Key(Data[I])
     else
       KV := Data[I];
+    { better than the worst one, so it takes its place }
     if (not Largest and PyLess(KV, TopKey)) or (Largest and PyLess(TopKey, KV)) then
     begin
       E[0] := Decorate(Data[I], OrdCounter, 0, Key);
@@ -553,6 +584,7 @@ begin
     result.sort()/sort(reverse=True) would produce. }
   SetLength(Result, Length(E));
   for I := High(Result) downto 0 do
+    { the worst one comes out first, so fill from the end }
     Result[I] := PopEntryDec(E, MaxHeap).Elem;
 end;
 
@@ -580,17 +612,20 @@ begin
   Merged := nil;
   Total := 0;
   for I := 0 to High(Inputs) do
+    { all inputs together }
     Inc(Total, Length(Inputs[I]));
   if Total = 0 then
     Exit;
   SetLength(Merged, Total);
   SetLength(Cursors, Length(Inputs));
   SetLength(E, 0);
+  { the first value of each list goes into the heap }
   for I := 0 to High(Inputs) do
   begin
     if Length(Inputs[I]) > 0 then
     begin
       SetLength(E, Length(E) + 1);
+      { so that equal values keep the order of the lists }
       if Reverse then
         E[High(E)] := Decorate(Inputs[I][0], -I, I, Key)
       else
@@ -599,16 +634,19 @@ begin
   end;
   HeapifyDec(E, Reverse);
   OutPos := 0;
+  { while there are at least two lists }
   while Length(E) > 1 do
   begin
     Idx := E[0].Src;
     Merged[OutPos] := E[0].Elem;
     Inc(OutPos);
     Inc(Cursors[Idx]);
+    { this list is at its end }
     if Cursors[Idx] >= Length(Inputs[Idx]) then
       PopEntryDec(E, Reverse)
     else
     begin
+      { the next value of the same list }
       E[0] := Decorate(Inputs[Idx][Cursors[Idx]],
         E[0].Order, Idx, Key);
       SiftUpDec(E, 0, Reverse);
@@ -638,6 +676,7 @@ var
   ParentPos: Integer;
   Parent, NewItem: T;
 begin
+  { the same as above, for any type and with a function to compare }
   NewItem := H[Pos];
   while Pos > StartPos do
   begin
@@ -662,6 +701,7 @@ var
 begin
   EndPos := Length(H);
   StartPos := Pos;
+  { see SiftUp above }
   NewItem := H[Pos];
   ChildPos := 2 * Pos + 1;
   while ChildPos < EndPos do
@@ -682,6 +722,7 @@ generic procedure HeapifyG<T>(var H: specialize THeapArray<T>;
 var
   I: Integer;
 begin
+  { all below the middle have no children, so begin there }
   for I := (Length(H) div 2) - 1 downto 0 do
     specialize HeapSiftUpG<T>(H, I, Cmp);
 end;
@@ -689,6 +730,7 @@ end;
 generic procedure HeappushG<T>(var H: specialize THeapArray<T>;
   const Item: T; Cmp: specialize THeapCompare<T>);
 begin
+  { at the end first, then up }
   SetLength(H, Length(H) + 1);
   H[High(H)] := Item;
   specialize HeapSiftDownG<T>(H, 0, High(H), Cmp);
@@ -701,6 +743,7 @@ var
 begin
   if Length(H) = 0 then
     raise EHeapError.Create('index out of range');
+  { the last one takes the place of the first one }
   LastElt := H[High(H)];
   SetLength(H, Length(H) - 1);
   if Length(H) > 0 then
@@ -717,6 +760,7 @@ generic function HeappushpopG<T>(var H: specialize THeapArray<T>;
   const Item: T; Cmp: specialize THeapCompare<T>): T;
 begin
   Result := Item;
+  { the item itself is the smallest, so the heap stays as it is }
   if (Length(H) > 0) and (Cmp(H[0], Item) < 0) then
   begin
     Result := H[0];
@@ -730,6 +774,7 @@ generic function HeapreplaceG<T>(var H: specialize THeapArray<T>;
 begin
   if Length(H) = 0 then
     raise EHeapError.Create('index out of range');
+  { always the old one, even if the new one is smaller }
   Result := H[0];
   H[0] := Item;
   specialize HeapSiftUpG<T>(H, 0, Cmp);
@@ -741,6 +786,7 @@ var
   ParentPos: Integer;
   Parent, NewItem: T;
 begin
+  { as above, with the largest item first }
   NewItem := H[Pos];
   while Pos > StartPos do
   begin
@@ -785,6 +831,7 @@ generic procedure HeapifyMaxG<T>(var H: specialize THeapArray<T>;
 var
   I: Integer;
 begin
+  { all below the middle have no children, so begin there }
   for I := (Length(H) div 2) - 1 downto 0 do
     specialize HeapSiftUpMaxG<T>(H, I, Cmp);
 end;
@@ -796,6 +843,7 @@ var
 begin
   if Length(H) = 0 then
     raise EHeapError.Create('index out of range');
+  { the last one takes the place of the first one }
   LastElt := H[High(H)];
   SetLength(H, Length(H) - 1);
   if Length(H) > 0 then
@@ -826,6 +874,7 @@ var
 begin
   C := Cmp(L.Elem, R.Elem);
   if C <> 0 then
+    { the function gives a number below, equal to or above 0 }
     Result := C < 0
   else
     Result := L.Order < R.Order;
@@ -840,6 +889,7 @@ var
   Parent, NewItem: specialize THeapEntryG<T>;
   ShouldMove: Boolean;
 begin
+  { as SiftDownDec, for any type }
   NewItem := E[Pos];
   while Pos > StartPos do
   begin
@@ -865,6 +915,7 @@ var
   NewItem: specialize THeapEntryG<T>;
   TakeRight: Boolean;
 begin
+  { as SiftUpDec, for any type }
   EndPos := Length(E);
   StartPos := Pos;
   NewItem := E[Pos];
@@ -895,6 +946,7 @@ generic procedure HeapifyEntG<T>(
 var
   I: Integer;
 begin
+  { all below the middle have no children, so begin there }
   for I := (Length(E) div 2) - 1 downto 0 do
     specialize SiftUpEntG<T>(E, I, MaxHeap, Cmp);
 end;
@@ -905,6 +957,7 @@ generic function PopEntG<T>(
   MaxHeap: Boolean; Cmp: specialize THeapCompare<T>): specialize THeapEntryG<T>;
 begin
   Result := E[0];
+  { the last one goes to the front, and then to its right place }
   E[0] := E[High(E)];
   SetLength(E, Length(E) - 1);
   if Length(E) > 0 then
@@ -933,11 +986,13 @@ begin
   Res := nil;
   if N <= 0 then
     Exit;
+  { the same steps as in ExtremeN }
   Take := N;
   if Take > Length(Data) then
     Take := Length(Data);
   if Take = 0 then
     Exit;
+  { the worst of the best ones stands at the front }
   MaxHeap := not Largest;
   SetLength(E, Take);
   for I := 0 to Take - 1 do
@@ -946,6 +1001,7 @@ begin
     else
       E[I] := specialize MakeEntG<T>(Data[I], I, 0);
   specialize HeapifyEntG<T>(E, MaxHeap, Cmp);
+  { the value that a new one has to beat }
   Top := E[0].Elem;
   if Largest then
     OrdCounter := -Take
@@ -957,6 +1013,7 @@ begin
       C := Cmp(Top, Data[I])
     else
       C := Cmp(Data[I], Top);
+    { better than the worst one, so it takes its place }
     if C < 0 then
     begin
       E[0] := specialize MakeEntG<T>(Data[I], OrdCounter, 0);
@@ -998,12 +1055,14 @@ var
 begin
   Merged := nil;
   Total := 0;
+  { the same steps as in Merge }
   for I := 0 to High(Inputs) do
     Inc(Total, Length(Inputs[I]));
   if Total = 0 then
     Exit;
   SetLength(Merged, Total);
   SetLength(Cursors, Length(Inputs));
+  { the first value of each list goes into the heap }
   for I := 0 to High(Inputs) do
     if Length(Inputs[I]) > 0 then
     begin
@@ -1021,6 +1080,7 @@ begin
     Merged[OutPos] := E[0].Elem;
     Inc(OutPos);
     Inc(Cursors[Idx]);
+    { this list is at its end }
     if Cursors[Idx] >= Length(Inputs[Idx]) then
       specialize PopEntG<T>(E, Reverse, Cmp)
     else
@@ -1030,6 +1090,7 @@ begin
       specialize SiftUpEntG<T>(E, 0, Reverse, Cmp);
     end;
   end;
+  { one list is left, so copy the rest of it }
   if Length(E) = 1 then
   begin
     Idx := E[0].Src;

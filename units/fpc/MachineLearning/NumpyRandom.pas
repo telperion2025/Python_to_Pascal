@@ -66,12 +66,15 @@ procedure Seed(var R: TNumpyRandom; Value: UInt32);
 var
   I: Integer;
 begin
+  { the start of the Mersenne Twister as numpy does it, not as Python does }
   R.MT[0] := Value;
   for I := 1 to High(R.MT) do
     R.MT[I] := UInt32((UInt64(1812433253) *
       UInt64(R.MT[I - 1] xor (R.MT[I - 1] shr 30)) + UInt64(I))
       and UInt64($FFFFFFFF));
+  { all numbers count as used, so the first draw makes new ones }
   R.Index := Length(R.MT);
+  { no normal number is kept yet }
   R.GaussNext := 0.0;
   R.HasGaussNext := False;
 end;
@@ -98,6 +101,7 @@ var
 begin
   if Largest = 0 then
     Exit(0);
+  { fill all bits below the highest one: 100 becomes 127 }
   Mask := Largest;
   Mask := Mask or (Mask shr 1);
   Mask := Mask or (Mask shr 2);
@@ -106,6 +110,8 @@ begin
   Mask := Mask or (Mask shr 16);
   Mask := Mask or (Mask shr 32);
   if Largest <= UInt64($FFFFFFFF) then
+    { a number that is too large is thrown away, so that all stay equally
+      likely }
     repeat
       Result := UInt64(NextUInt32(R)) and Mask;
     until Result <= Largest
@@ -120,6 +126,7 @@ function RandInt(var R: TNumpyRandom; Low, High: Int64): Int64;  { entry point }
 begin
   if Low >= High then
     raise ENumpyRandomError.Create('low >= high');
+  { High itself does not occur }
   Result := Low + Int64(BoundedMasked(R, UInt64(High - Low - 1)));
 end;
 
@@ -138,6 +145,7 @@ function StandardNormal(var R: TNumpyRandom): Double;
 var
   X1, X2, Square, F: Double;
 begin
+  { the numbers come in pairs; the second one was kept }
   if R.HasGaussNext then
   begin
     Result := R.GaussNext;
@@ -145,11 +153,13 @@ begin
     R.HasGaussNext := False;
     Exit;
   end;
+  { a random point in the circle with radius 1 (Marsaglia) }
   repeat
     X1 := 2.0 * RandomX.Random(R) - 1.0;
     X2 := 2.0 * RandomX.Random(R) - 1.0;
     Square := X1 * X1 + X2 * X2;
   until (Square < 1.0) and (Square <> 0.0);
+  { this factor turns the point into two independent normal numbers }
   F := Sqrt(-2.0 * Ln(Square) / Square);
   R.GaussNext := F * X1;
   R.HasGaussNext := True;
@@ -165,6 +175,8 @@ procedure Shuffle(var R: TNumpyRandom; var A: TIntArray);
 var
   I, J, Held: Integer;
 begin
+  { from the end, each value changes places with a random one before it or
+    itself }
   for I := High(A) downto 1 do
   begin
     J := Integer(BoundedMasked(R, UInt64(I)));
@@ -196,6 +208,7 @@ function ChoiceDistinct(var R: TNumpyRandom; Count, Size: Integer):
   TIntArray;  { entry point }
 begin
   CheckSize(Count, Size);
+  { the first Size values of a random order }
   Result := Permutation(R, Count);
   SetLength(Result, Size);
 end;
@@ -214,13 +227,16 @@ begin
   Total := 0.0;
   for I := 0 to System.High(P) do
   begin
+    { also refuses NaN }
     if not (P[I] >= 0.0) then
       raise ENumpyRandomError.Create('probabilities are not non-negative');
     Total := Total + P[I];
     Sums[I] := Total;
   end;
+  { a small rounding error is allowed }
   if not (Abs(Total - 1.0) < 1e-6) then
     raise ENumpyRandomError.Create('probabilities do not sum to 1');
+  { now the last sum is exactly 1 }
   for I := 0 to System.High(Sums) do
     Sums[I] := Sums[I] / Total;
   Result := nil;
@@ -255,9 +271,11 @@ begin
   if Size = 0 then
     Exit;
   Ratio := Size / Count;
+  { the methods and limits are those of sklearn.utils.random }
   if (Ratio > 0.01) and (Ratio < 0.99) then
     Exit(ChoiceDistinct(R, Count, Size));
   SetLength(Result, Size);
+  { few of many: draw again when a number was taken before }
   if Ratio < 0.2 then
   begin
     Used := nil;
@@ -272,6 +290,7 @@ begin
     end;
     Exit;
   end;
+  { nearly all: a reservoir, in which later numbers replace earlier ones }
   for I := 0 to Size - 1 do
     Result[I] := I;
   for I := Size to Count - 1 do

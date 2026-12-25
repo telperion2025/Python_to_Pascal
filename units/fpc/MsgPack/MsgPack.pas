@@ -123,6 +123,7 @@ end;
 
 { ---- TMsgWriter }
 
+{ room for Count more bytes; it grows by doubling }
 procedure TMsgWriter.Reserve(Count: Integer);
 begin
   if Count > Length(FData) - FSize then
@@ -136,6 +137,7 @@ begin
   Inc(FSize);
 end;
 
+{ a number with the high byte first, as the format wants it }
 procedure TMsgWriter.PutNumber(V: QWord; Size: Integer);
 var
   I: Integer;
@@ -163,14 +165,17 @@ begin
 end;
 
 procedure TMsgWriter.WriteBool(Value: Boolean);
+{ $C2 is false, $C3 true }
 begin
   PutByte($C2 + Ord(Value));
 end;
 
+{ each number is written in the shortest form that holds it }
 procedure TMsgWriter.WriteInt(Value: Int64);
 begin
   if Value >= 0 then
     WriteUInt(QWord(Value))
+  { -32 to -1 are a single byte, $E0 to $FF }
   else if Value >= -32 then
     PutByte(Byte(Value and $FF))
   else if Value >= Low(ShortInt) then
@@ -197,6 +202,7 @@ end;
 
 procedure TMsgWriter.WriteUInt(Value: QWord);
 begin
+  { 0 to 127 stand for themselves }
   if Value < 128 then
     PutByte(Value)
   else if Value <= $FF then
@@ -221,12 +227,14 @@ begin
   end;
 end;
 
+{ always 8 bytes, as Python has only Double }
 procedure TMsgWriter.WriteFloat(Value: Double);
 var
   Bits: QWord;
 begin
   Bits := 0;
   Move(Value, Bits, 8);
+  { the bits go out as a whole number, which puts the high byte first }
   PutByte($CB);
   PutNumber(Bits, 8);
 end;
@@ -241,11 +249,13 @@ begin
   PutNumber(Bits, 4);
 end;
 
+{ the length counts bytes, not letters }
 procedure TMsgWriter.WriteText(const Value: string);
 var
   N: Integer;
 begin
   N := Length(Value);
+  { up to 31 bytes the length is in the first byte }
   if N < 32 then
     PutByte($A0 or N)
   else if N <= $FF then
@@ -292,6 +302,7 @@ begin
   PutRaw(Value);
 end;
 
+{ only the head: the caller writes Count values after it }
 procedure TMsgWriter.WriteArray(Count: Integer);
 begin
   if Count < 16 then
@@ -308,6 +319,7 @@ begin
   end;
 end;
 
+{ only the head: the caller writes Count pairs after it, key first }
 procedure TMsgWriter.WriteMap(Count: Integer);
 begin
   if Count < 16 then
@@ -324,6 +336,8 @@ begin
   end;
 end;
 
+{ a type of an application: its code and any bytes. Five sizes have a head of
+  their own }
 procedure TMsgWriter.WriteExt(Code: ShortInt; const Value: TByteArray);
 var
   N: Integer;
@@ -356,6 +370,8 @@ begin
   PutRaw(Value);
 end;
 
+{ the time since 1970 is the only type that the format itself defines, with
+  the code -1 }
 procedure TMsgWriter.WriteTime(Seconds: Int64; Nanoseconds: LongWord);
 var
   Value: TByteArray;
@@ -368,14 +384,18 @@ begin
   { in 32 bits, in 30 + 34, or in 32 + 64 }
   V := QWord(Seconds);
   Size := 8;
+  { seconds that fit into 32 bits, and no fraction }
   if (V shr 32 = 0) and (Nanoseconds = 0) then
     Size := 4
   else if V shr 34 = 0 then
+    { the nanoseconds in the upper 30 bits, the seconds in the lower 34 }
     V := V or (QWord(Nanoseconds) shl 34)
   else
     Size := 12;
   SetLength(Value, Size);
   for I := Size - 1 downto 0 do
+    { the last 8 bytes are V; in the longest form 4 bytes of nanoseconds stand
+      in front of them }
     if I >= Size - 8 then
     begin
       Value[I] := V and $FF;
@@ -386,6 +406,7 @@ begin
   WriteExt(-1, Value);
 end;
 
+{ a value of JSON with all that is in it }
 procedure TMsgWriter.WriteJson(const Value: TJsonValue);
 var
   I: Integer;
@@ -430,6 +451,7 @@ begin
   FData := Data;
 end;
 
+{ a number with the high byte first }
 function TMsgReader.TakeNumber(Size: Integer): QWord;
 var
   I: Integer;
@@ -442,6 +464,7 @@ begin
   Inc(FPos, Size);
 end;
 
+{ the length of a text or of bytes, which has to be in the data that follow }
 procedure TMsgReader.TakeLength(Size: Integer);
 var
   N: QWord;
@@ -462,6 +485,7 @@ begin
   Limit := Length(FData);
   if Name = 'map' then
     Limit := Limit div 2;
+  { the message and the limit are those of msgpack for Python }
   if N > Limit then
     Error(Format('%u exceeds max_%s_len(%d)', [N, Name, Limit]));
   FCount := N;
@@ -475,12 +499,15 @@ begin
   Inc(FPos, FCount);
 end;
 
+{ reads the head of the next value, and all of it unless it is a list or a
+  map; their items come with the next calls. False at the end }
 function TMsgReader.Next: Boolean;
 var
   Code: Byte;
   Single_: Single;
   Bits: LongWord;
 
+  { the length is in FCount already }
   procedure TakeText;
   begin
     FKind := mkText;
@@ -507,6 +534,7 @@ begin
   Inc(FPos);
   FInt := 0;
   FKind := mkInt;
+  { the first byte says what follows, and in small values also how much }
   case Code of
     $00..$7F: FInt := Code;
     $80..$8F:
@@ -533,6 +561,7 @@ begin
     end;
     $C4, $C5, $C6:
     begin
+      { 1, 2 or 4 bytes of length, one after the other in the table of codes }
       TakeLength(1 shl (Code - $C4));
       FKind := mkBytes;
       FBytes := TakeBytes;
@@ -559,6 +588,7 @@ begin
     $CC..$CF:
     begin
       FUInt := TakeNumber(1 shl (Code - $CC));
+      { only numbers beyond Int64 are kept apart }
       if FUInt > QWord(High(Int64)) then
         FKind := mkUInt
       else
@@ -570,6 +600,7 @@ begin
     $D3: FInt := Int64(TakeNumber(8));
     $D4..$D8:
     begin
+      { the sizes 1, 2, 4, 8 and 16 }
       FCount := 1 shl (Code - $D4);
       TakeExt;
     end;
@@ -580,6 +611,7 @@ begin
     end;
     $DC, $DD:
     begin
+      { there is no form with one byte here: 2 or 4 }
       TakeCount(2 shl (Code - $DC), 'array');
       FKind := mkArray;
     end;
@@ -589,10 +621,12 @@ begin
       FKind := mkMap;
     end;
   else
+    { $E0 to $FF are -32 to -1 }
     FInt := Integer(Code) - 256;
   end;
 end;
 
+{ whether the value just read is a point in time, and which one }
 function TMsgReader.IsTime(out Seconds: Int64; out Nanoseconds: LongWord):
   Boolean;
 var
@@ -608,6 +642,7 @@ begin
   V := 0;
   for I := 0 to High(FBytes) do
   begin
+    { in the longest form the first four bytes are the nanoseconds }
     if I = Length(FBytes) - 8 then
     begin
       Nanoseconds := V;
@@ -615,6 +650,7 @@ begin
     end;
     V := (V shl 8) or FBytes[I];
   end;
+  { in the middle form both share the 8 bytes }
   if Length(FBytes) = 8 then
   begin
     Nanoseconds := V shr 34;
@@ -623,6 +659,7 @@ begin
   Seconds := Int64(V);
 end;
 
+{ the value just read, and for lists and maps all that belong to it }
 function TMsgReader.ReadJson: TJsonValue;
 const
   cNames: array[TMsgKind] of string = ('NoneType', 'bool', 'int', 'int',
@@ -643,11 +680,13 @@ begin
     mkNil: Result := Json.JsonNull;
     mkBool: Result := Json.JsonBool(FInt <> 0);
     mkInt: Result := Json.JsonInt(FInt);
+    { as a real number, because JSON values have no whole ones beyond Int64 }
     mkUInt: Result := Json.JsonNumber(FUInt);
     mkFloat: Result := Json.JsonNumber(FFloat);
     mkText: Result := Json.JsonString(FText);
     mkArray:
     begin
+      { FCount changes while the items are read }
       N := FCount;
       Result := Json.JsonArray([]);
       SetLength(Result.Items, N);
@@ -667,9 +706,12 @@ begin
       for I := 1 to N do
       begin
         Following;
+        { JSON only knows texts as keys, and Python refuses others in the same
+          way }
         if FKind <> mkText then
           Error(cNames[FKind] +
             ' is not allowed for map key when strict_map_key=True');
+        { a key that came before keeps its place and gets the new value }
         K := 0;
         while (K < Used) and (Result.Keys[K] <> FText) do
           Inc(K);
@@ -682,6 +724,7 @@ begin
       SetLength(Result.Keys, Used);
       SetLength(Result.Values, Used);
     end;
+  { bytes and types of applications }
   else
     Result := Json.JsonNull;
     Error('JSON has no ' + cNames[FKind] + '; use TMsgReader');
@@ -703,6 +746,7 @@ begin
   end;
 end;
 
+{ one value, and nothing behind it }
 function UnpackB(const Data: TByteArray): TJsonValue;
 var
   Reader: TMsgReader;

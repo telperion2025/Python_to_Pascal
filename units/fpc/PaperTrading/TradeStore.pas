@@ -74,12 +74,14 @@ implementation
 uses
   MathX, TablesSql;
 
+{ The texts that the tables hold for the states and sides of an order }
 const
   cStatus: array[TOrderStatus] of string = ('open', 'filled', 'cancelled');
   cSides: array[Boolean] of string = ('SELL', 'BUY');
 
 function OrderTypeName(const Order: TPortfolioOrder): string;
 begin
+  { 0 means that the order has no such price }
   if (Order.Limit > 0.0) and (Order.Stop > 0.0) then
     Result := 'STP LMT'
   else if Order.Limit > 0.0 then
@@ -91,6 +93,7 @@ begin
 end;
 
 { NULL for 0 }
+{ In the tables NULL says "none", where the account has 0 }
 function PriceOrNull(Price: Double): TSqlValue;
 begin
   if Price = 0.0 then
@@ -99,6 +102,8 @@ begin
     Result := Sqlite3.SqlFloat(Price);
 end;
 
+{ The text that Python's sqlite3 writes for a datetime, with milliseconds;
+  NULL for an order from before the first quote }
 function TimeText(Time: TDateTime): TSqlValue;
 begin
   if Time = 0.0 then
@@ -111,6 +116,7 @@ end;
 constructor TTradeStore.Create(const FileName: string);
 begin
   inherited Create;
+  { The connection was opened here, so Destroy must close it }
   FOwned := True;
   FConnection := Sqlite3.SqliteConnect(FileName);
   CreateTables;
@@ -119,12 +125,15 @@ end;
 constructor TTradeStore.Create(Connection: TSqliteConnection);
 begin
   inherited Create;
+  { FOwned stays False: the caller closes the connection }
   FConnection := Connection;
   CreateTables;
 end;
 
 destructor TTradeStore.Destroy;
 begin
+  { Writes the rows of the last, unfinished transaction. FConnection is nil
+    when opening the file failed in Create. }
   if (FConnection <> nil) and (FWaiting > 0) then
     FConnection.Commit;
   if FOwned then
@@ -134,6 +143,7 @@ end;
 
 procedure TTradeStore.CreateTables;
 begin
+  { IF NOT EXISTS: a file from an earlier day is continued, not overwritten }
   FConnection.Execute('CREATE TABLE IF NOT EXISTS bid_ask_data (' +
     'timestamp TIMESTAMP, symbol TEXT, bid_price REAL, ask_price REAL, ' +
     'bid_size REAL, ask_size REAL)');
@@ -145,14 +155,18 @@ begin
     'timestamp TIMESTAMP, order_id INTEGER, symbol TEXT, action TEXT, ' +
     'quantity INTEGER, price REAL, commission REAL, placed TIMESTAMP, ' +
     'placed_price REAL)');
+  { The tables are there even if no row follows }
   FConnection.Commit;
 end;
 
 procedure TTradeStore.Run(const Statement: string;
   const Values: array of TSqlValue);
+{ Runs a statement that adds one row. The values go in through the question
+  marks, so no name of an asset can break the SQL. }
 begin
   FConnection.Execute(Statement, Sqlite3.SqlTuple(Values));
   Inc(FWaiting);
+  { A transaction for each row would wait for the disk each time }
   if FWaiting >= 1000 then
     Commit;
 end;
@@ -166,6 +180,8 @@ end;
 procedure TTradeStore.Attach(Account: TPaperAccount; Quotes: Boolean);
 begin
   if Quotes then
+    { Account keeps only the methods and this object, not a copy; that is why
+      the store must live long enough }
     Account.OnTick := @AddTick;
   Account.OnOrder := @AddOrder;
   Account.OnFill := @AddFill;
@@ -175,6 +191,8 @@ procedure TTradeStore.AddTick(Account: TPaperAccount; Asset: Integer;
   const Tick: TTick);
 begin
   Run('INSERT INTO bid_ask_data VALUES (?, ?, ?, ?, ?, ?)',
+    { In the order of the columns in CreateTables, here and in the two methods
+      below }
     [TimeText(Tick.Time), Sqlite3.SqlStr(Account.Assets[Asset]),
     Sqlite3.SqlFloat(Tick.Bid), Sqlite3.SqlFloat(Tick.Ask),
     Sqlite3.SqlFloat(Tick.BidSize), Sqlite3.SqlFloat(Tick.AskSize)]);
@@ -185,6 +203,8 @@ procedure TTradeStore.AddOrder(Account: TPaperAccount;
 var
   I: Integer;
 begin
+  { The numbers of the orders are the places in FPlaced. New places are NaN,
+    which stands for "price not known". }
   I := Length(FPlaced);
   if Order.Id >= I then
   begin
@@ -192,13 +212,19 @@ begin
     for I := I to High(FPlaced) do
       FPlaced[I] := MathX.NaN;
   end;
+  { This event comes for a new order, but also when it is filled or cancelled.
+    Only the first one has the price at the time of placing. }
   if (Order.Status = osOpen) and (Order.Filled = 0) and
     Account.CanTrade(Order.Asset) then
     FPlaced[Order.Id] := PaperTrading.MidPrice(
       Account.LastTick(Order.Asset));
+  { A row for each change, not one for each order: the table shows how the
+    order went on }
   Run('INSERT INTO open_orders VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     [TimeText(Account.Time), Sqlite3.SqlInt(Order.Id),
     Sqlite3.SqlStr(Account.Assets[Order.Asset]),
+    { The sign of the amount is the side, so the amount itself is written
+      without it }
     Sqlite3.SqlStr(cSides[Order.Amount > 0]),
     Sqlite3.SqlStr(OrderTypeName(Order)),
     Sqlite3.SqlInt(Abs(Order.Amount)), PriceOrNull(Order.Limit),
@@ -210,11 +236,14 @@ procedure TTradeStore.AddFill(Account: TPaperAccount; const Fill: TFill);
 var
   Placed, Price: TSqlValue;
 begin
+  { NULL unless the order of the fill is known }
   Placed := Sqlite3.SqlNone;
   Price := Sqlite3.SqlNone;
   if Fill.Order >= 0 then
   begin
+    { Bar of the order is the number of the tick at which it was placed }
     Placed := TimeText(Account.TimeOf(Account.OrderAt(Fill.Order).Bar));
+    { The order can be from before the store was attached }
     if Fill.Order <= High(FPlaced) then
       if not MathX.IsNaN(FPlaced[Fill.Order]) then
         Price := Sqlite3.SqlFloat(FPlaced[Fill.Order]);
@@ -229,7 +258,9 @@ end;
 
 function TTradeStore.Read(const Name: string): TTable;
 begin
+  { The table must include the rows that still wait }
   Commit;
+  { rowid keeps the order in which the rows came }
   Result := TablesSql.TableReadSql(FConnection, 'SELECT * FROM ' +
     TablesSql.SqlName(Name) + ' ORDER BY rowid', ['timestamp', 'placed']);
 end;

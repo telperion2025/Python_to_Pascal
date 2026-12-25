@@ -812,6 +812,7 @@ type
     FWakeup: TThrLock;
     FName: string;
     FOwner: TThreadID;
+    { how often the owner has it, and how many wait }
     FCount, FWaiters: Integer;
     FRefs: Integer;                { of the users of _get_module_lock }
   public
@@ -824,6 +825,7 @@ type
 
   TBlockedThread = record
     Tid: TThreadID;
+    { a thread can wait for a lock while it is about to wait for another }
     Locks: array of TModuleLock;
   end;
 
@@ -856,11 +858,14 @@ var
   StateGuard: TRTLCriticalSection;
   { every TModule there is }
   AllModules: TFPList = nil;
+  { needed to give up cycles of modules at the end }
   {$IFDEF WINDOWS}
   PathLib: TPathLib;
   {$ENDIF}
+  { goes up when the caches are dropped, so that paths are looked at again }
   { _NamespacePath._epoch }
   NamespaceEpoch: Integer = 0;
+  { these keep the three finders alive }
   KeepBuiltin, KeepFrozen, KeepPath: IUnknown;
 
 { ---- small helpers ---- }
@@ -871,6 +876,7 @@ var
 begin
   if (A = nil) or (B = nil) then
     Exit((A = nil) and (B = nil));
+  { one object can have many interfaces, but only one IUnknown }
   X := A as IUnknown;
   Y := B as IUnknown;
   Result := Pointer(X) = Pointer(Y);
@@ -907,6 +913,7 @@ begin
   begin
     L := Length(Suffixes[I]);
     if (Length(S) >= L) and
+      { the end of the text }
       (Copy(S, Length(S) - L + 1, L) = Suffixes[I]) then
       Exit(True);
   end;
@@ -929,6 +936,7 @@ var
 begin
   Result := S <> '';
   for I := 1 to Length(S) do
+    { every byte of a letter beyond ASCII counts as one }
     if not (S[I] in ['0'..'9', 'A'..'Z', 'a'..'z', #128..#255]) then
       Exit(False);
 end;
@@ -961,6 +969,7 @@ end;
 
 procedure AddString(var L: TStringArray; const S: string);
 begin
+  { a copy, as others may still use the old array }
   L := Copy(L);
   SetLength(L, Length(L) + 1);
   L[High(L)] := S;
@@ -978,6 +987,7 @@ function BytesToRaw(const B: TByteArray; First, Count: Integer):
   RawByteString;
 begin
   Result := '';
+  { no more than there is }
   if First + Count > Length(B) then
     Count := Length(B) - First;
   if Count <= 0 then
@@ -988,6 +998,7 @@ end;
 
 function UInt32At(const B: TByteArray; First: Integer): LongWord;
 begin
+  { the low byte comes first in these files }
   Result := LongWord(B[First]) or LongWord(B[First + 1]) shl 8 or
     LongWord(B[First + 2]) shl 16 or LongWord(B[First + 3]) shl 24;
 end;
@@ -1045,6 +1056,7 @@ begin
   if SysVerbose < Verbosity then
     Exit;
   S := Message;
+  { all lines get a number sign, but not those with "import" }
   if (Copy(S, 1, 1) <> '#') and (Copy(S, 1, 7) <> 'import ') then
     S := '# ' + S;
   if Assigned(ImportVerbose) then
@@ -1057,6 +1069,7 @@ end;
 
 function ModuleNone: TModuleValue;
 begin
+  { all fields are set, as the result may hold old values }
   Result.Kind := mvNone;
   Result.Str := '';
   Result.Int := 0;
@@ -1097,6 +1110,7 @@ end;
 function SameValue(const A, B: TModuleValue): Boolean;
 begin
   if A.Kind <> B.Kind then
+    { True and 1 are the same here, but not 1 and '1' }
     Exit(False);
   case A.Kind of
     mvStr:
@@ -1127,6 +1141,7 @@ begin
     mvList:
       Result := ListRepr(V.List);
     mvObject:
+      { ask the object what it can do }
       if Supports(V.Obj, IModule, M) then
         Result := M.Repr
       else if Supports(V.Obj, IModuleSpec, S) then
@@ -1215,6 +1230,7 @@ begin
   if SameObject(A, B) then
     Exit(True);
   if (A = nil) or (B = nil) or not (A is TPathList) or
+    { only plain lists compare by what is in them }
     not (B is TPathList) then
     Exit(False);
   Result := SameStrings(A.Items, B.Items);
@@ -1228,6 +1244,7 @@ begin
   inherited Create;
   FName := AName;
   FPath := APath;
+  { later a change of this path tells to search again }
   FLastParentPath := GetParentPath;
   FLastEpoch := NamespaceEpoch;
 end;
@@ -1247,6 +1264,7 @@ begin
   if M = nil then
     raise EPyAttributeError.Create(
       '''NoneType'' object has no attribute ''__path__''');
+  { raises an error when the parent is no package }
   M.GetAttr('__path__');
   P := M.Path;
   if P = nil then
@@ -1297,8 +1315,10 @@ constructor TModule.Create(const AName: string);
 begin
   inherited Create;
   EnterCriticalSection(StateGuard);
+  { so that the end of the program can empty each one }
   AllModules.Add(Self);
   LeaveCriticalSection(StateGuard);
+  { the five attributes that every module has }
   SetAttr('__name__', ModuleStr(AName));
   SetAttr('__doc__', ModuleNone);
   SetAttr('__package__', ModuleNone);
@@ -1310,6 +1330,7 @@ destructor TModule.Destroy;
 begin
   EnterCriticalSection(StateGuard);
   if AllModules <> nil then
+    { the list is gone already at the end of the program }
     AllModules.Remove(Self);
   LeaveCriticalSection(StateGuard);
   FLazyLock.Free;
@@ -1343,6 +1364,7 @@ end;
 { __class__ = _LazyModule }
 procedure TModule.MakeLazy;
 begin
+  { remember all attributes, to see later which ones have changed }
   FLazyNames := Copy(FNames);
   FLazyValues := Copy(FValues);
   FIsLoading := False;
@@ -1365,6 +1387,7 @@ var
   Changed: Boolean;
 begin
   Result := False;
+  { not a lazy module }
   if FLazyLock = nil then
     Exit;
   Me := Self;
@@ -1372,6 +1395,7 @@ begin
   try
     { Only the first thread to get the lock should trigger the load and reset
       the module's class. The rest can now getattr(). }
+    { another thread has done it while this one was waiting }
     if FLazyNames = nil then
       Exit;
     if FIsLoading then
@@ -1388,6 +1412,7 @@ begin
     NewValues := nil;
     for I := 0 to High(FNames) do
     begin
+      { a name that was not there is new }
       Changed := True;
       for J := 0 to High(FLazyNames) do
         if FLazyNames[J] = FNames[I] then
@@ -1423,6 +1448,7 @@ end;
 function TModule.TryGetAttr(const Name: string; out Value: TModuleValue):
   Boolean;
 begin
+  { any look at a lazy module loads it }
   LoadLazy;
   Result := Find(Name, Value);
 end;
@@ -1441,9 +1467,11 @@ var
   Spec: IModuleSpec;
   Quoted: string;
 begin
+  { the load is going on, so the module is not complete }
   if LoadLazy and not Find(Name, Result) then
     raise EPyAttributeError.Create(
       '''_LazyModule'' object has no attribute ''' + Name + '''');
+  { the usual case }
   if Find(Name, Result) then
     Exit;
   Quoted := '''' + Name + '''';
@@ -1451,6 +1479,7 @@ begin
     raise EPyAttributeError.Create('module has no attribute ' + Quoted);
   if Find('__spec__', S) and Supports(S.Obj, IModuleSpec, Spec) then
   begin
+    { give a hint when the module is only half loaded }
     if Spec.Initializing then
       raise EPyAttributeError.Create('partially initialized module ''' +
         V.Str + ''' has no attribute ' + Quoted +
@@ -1485,6 +1514,7 @@ begin
   finally
     LeaveCriticalSection(StateGuard);
   end;
+  { outside the lock, as this may run a destructor }
   Old := ModuleNone;
 end;
 
@@ -1496,6 +1526,7 @@ begin
   if (FLazyLock <> nil) and (FLazyNames <> nil) then
     { To trigger the load and raise an exception if the attribute doesn't
       exist. }
+    { loads the module first }
     GetAttr(Name);
   Old := ModuleNone;
   EnterCriticalSection(StateGuard);
@@ -1505,6 +1536,7 @@ begin
       raise EPyAttributeError.Create('''module'' object has no attribute ''' +
         Name + '''');
     Old := FValues[I];
+    { close the gap, so that the order stays }
     for J := I + 1 to High(FNames) do
     begin
       FNames[J - 1] := FNames[J];
@@ -1542,6 +1574,7 @@ begin
   finally
     LeaveCriticalSection(StateGuard);
   end;
+  { the values die here, where no lock is held }
   Old := nil;
 end;
 
@@ -1554,6 +1587,7 @@ begin
   Name := PythonReprStr(Spec.Name);
   if Spec.HasOrigin then
   begin
+    { a file, or else a word such as built-in }
     if Spec.HasLocation then
       Exit('<module ' + Name + ' from ' + PythonReprStr(Spec.Origin) + '>');
     Exit('<module ' + Name + ' (' + Spec.Origin + ')>');
@@ -1561,6 +1595,7 @@ begin
   Loader := Spec.Loader;
   if Loader = nil then
     Exit('<module ' + Name + '>');
+  { a package without a file of its own }
   if Loader is TNamespaceLoader then
     Exit('<module ' + Name + ' (namespace) from ' +
       ListRepr((Loader as TNamespaceLoader).FPath.Items) + '>');
@@ -1621,6 +1656,7 @@ var
   V: TModuleValue;
 begin
   TryGetAttr('__path__', V);
+  { the attribute can be a plain list }
   if V.Kind = mvList then
     Result := TPathList.Create(V.List)
   else if not Supports(V.Obj, ISearchPath, Result) then
@@ -1636,6 +1672,7 @@ begin
   FName := AName;
   FLoader := ALoader;
   if AIsPackage then
+    { not nil, so that it counts as a package }
     FLocations := TPathList.Create([]);
 end;
 
@@ -1708,11 +1745,13 @@ begin
   if EndsWithAny(Filename, SourceSuffixes) then
   begin
     Result := SysCacheTag <> '';
+    { without a tag Python writes no .pyc files }
     if Result then
       Cached := CacheFromSource(Filename);
   end
   else
   begin
+    { a .pyc file is its own cached file }
     Result := EndsWithAny(Filename, BytecodeSuffixes);
     if Result then
       Cached := Filename;
@@ -1721,6 +1760,7 @@ end;
 
 function TModuleSpec.HasCached: Boolean;
 begin
+  { found out at the first question only }
   if not FHasCached and FHasOrigin and FSetFileattr then
     FHasCached := CachedName(FOrigin, FCached);
   Result := FHasCached;
@@ -1740,6 +1780,7 @@ begin
   FHasCached := Value <> '';
 end;
 
+{ the file name is a real place, not only a word }
 function TModuleSpec.GetHasLocation: Boolean;
 begin
   Result := FSetFileattr;
@@ -1771,6 +1812,7 @@ begin
 end;
 
 procedure TModuleSpec.PopSubmodule;
+{ only for a module that is being imported now }
 begin
   EnterCriticalSection(StateGuard);
   try
@@ -1797,6 +1839,7 @@ end;
 
 function TModuleSpec.Parent: string;
 begin
+  { a package is its own parent, another module has the one above }
   if FLocations = nil then
     Result := ParentName(FName)
   else
@@ -1811,6 +1854,7 @@ begin
     Exit(False);
   L := Other.Loader;
   Result := (FName = Other.Name) and
+    { two missing loaders are equal, or both must say so }
     (((FLoader = nil) and (L = nil)) or
     ((FLoader <> nil) and (L <> nil) and FLoader.EqualTo(L))) and
     (FHasOrigin = Other.HasOrigin) and (FOrigin = Other.Origin) and
@@ -1854,6 +1898,7 @@ begin
   try
     I := IndexOf(Name);
     Result := I >= 0;
+    { nil can be the value, so the result tells whether the name is there }
     if Result then
       Module := FModules[I];
   finally
@@ -1893,6 +1938,7 @@ begin
   finally
     LeaveCriticalSection(StateGuard);
   end;
+  { outside the lock, as this may run a destructor }
   Old := nil;
 end;
 
@@ -1905,6 +1951,7 @@ begin
   try
     I := IndexOf(Name);
     if I < 0 then
+      { no error, as other code may have taken it out }
       Exit;
     Old := FModules[I];
     for J := I + 1 to High(FNames) do
@@ -2061,6 +2108,7 @@ begin
     K := High(BlockingOn);
     while (K >= 0) and (BlockingOn[K].Tid <> Candidates[I]) do
       Dec(K);
+    { this thread waits for nothing }
     if (K < 0) or (Length(BlockingOn[K].Locks) = 0) then
       Continue;
     for J := 0 to High(Seen) do
@@ -2071,6 +2119,7 @@ begin
     SetLength(Seen, Length(Seen) + 1);
     Seen[High(Seen)] := Candidates[I];
     { Follow the edges out from this thread. }
+    { the owners of the locks that it waits for }
     Edges := nil;
     for J := 0 to High(BlockingOn[K].Locks) do
       if BlockingOn[K].Locks[J].FCount > 0 then
@@ -2078,6 +2127,7 @@ begin
         SetLength(Edges, Length(Edges) + 1);
         Edges[High(Edges)] := BlockingOn[K].Locks[J].FOwner;
       end;
+    { go on from these owners }
     if HasDeadlocked(Target, Seen, Edges) then
       Exit(True);
   end;
@@ -2098,6 +2148,7 @@ begin
     SetLength(BlockingOn, K + 1);
     BlockingOn[K].Tid := Tid;
   end;
+  { one thread can wait for more than one lock }
   SetLength(BlockingOn[K].Locks, Length(BlockingOn[K].Locks) + 1);
   BlockingOn[K].Locks[High(BlockingOn[K].Locks)] := Lock;
 end;
@@ -2117,6 +2168,7 @@ begin
   SetLength(BlockingOn[K].Locks, Length(BlockingOn[K].Locks) - 1);
   if Length(BlockingOn[K].Locks) > 0 then
     Exit;
+  { the last one fills the gap, as the order does not matter }
   BlockingOn[K] := BlockingOn[High(BlockingOn)];
   SetLength(BlockingOn, Length(BlockingOn) - 1);
 end;
@@ -2155,10 +2207,12 @@ begin
   Tid := GetCurrentThreadId;
   EnterCriticalSection(LockGuard);
   try
+    { tell the others what this thread waits for }
     AddBlocking(Tid, Self);
     try
       while True do
       begin
+        { the same thread may take it again }
         if (FCount = 0) or (FOwner = Tid) then
         begin
           { Either the lock is not owned or the current thread owns it. }
@@ -2175,6 +2229,7 @@ begin
         { Check to see if we're going to be able to acquire the lock. If we
           are going to have to wait, then increment the waiters so
           self.release will know to unblock us later on. }
+        { the first who has to wait takes this one, so that all others block }
         if FWakeup.Acquire(False) then
           Inc(FWaiters);
         LeaveCriticalSection(LockGuard);
@@ -2199,9 +2254,11 @@ procedure TModuleLock.Release;
 begin
   EnterCriticalSection(LockGuard);
   try
+    { only the owner can give it back }
     if (FCount = 0) or (FOwner <> GetCurrentThreadId) then
       raise EPyRuntimeError.Create('cannot release un-acquired lock');
     Dec(FCount);
+    { the last release of the owner wakes one that waits }
     if (FCount = 0) and (FWaiters > 0) then
     begin
       Dec(FWaiters);
@@ -2226,6 +2283,7 @@ begin
   EnterCriticalSection(LockGuard);
   try
     for I := 0 to High(ModuleLocks) do
+      { the lock exists, so count one more user }
       if ModuleLocks[I].FName = Name then
       begin
         Result := ModuleLocks[I];
@@ -2248,6 +2306,7 @@ begin
   EnterCriticalSection(LockGuard);
   try
     Dec(Lock.FRefs);
+    { somebody else still uses it }
     if Lock.FRefs > 0 then
       Exit;
     for I := 0 to High(ModuleLocks) do
@@ -2270,6 +2329,7 @@ begin
   try
     Result.Acquire;
   except
+    { no lock, so do not count as a user either }
     DropModuleLock(Result);
     raise;
   end;
@@ -2291,6 +2351,7 @@ begin
   Lock := GetModuleLock(Name);
   try
     try
+      { taking it means waiting until the other import is done }
       Lock.Acquire;
       Lock.Release;
     except
@@ -2325,6 +2386,7 @@ begin
     T := PathLib.SplitRoot(Parts[I]);
     NewRoot := T.Drive + T.Root;
     Tail := T.Tail;
+    { a part with a root replaces all before it }
     if (NewRoot <> '') and ((NewRoot[1] in PathSeparators) or
       (NewRoot[Length(NewRoot)] in PathSeparators)) then
     begin
@@ -2334,6 +2396,7 @@ begin
       Path := nil;
       AddString(Path, PathSep + Tail);
     end
+    { a drive without a root }
     else if (NewRoot <> '') and (NewRoot[Length(NewRoot)] = ':') then
     begin
       if not SameText(Root, NewRoot) then
@@ -2354,6 +2417,7 @@ begin
   end;
   N := 0;
   for I := 0 to High(Path) do
+    { close the gaps of empty parts }
     if Path[I] <> '' then
     begin
       Path[N] := StripSeps(Path[I]);
@@ -2381,11 +2445,13 @@ begin
   First := True;
   for I := 0 to High(Parts) do
   begin
+    { empty parts leave no separator }
     if Parts[I] = '' then
       Continue;
     if not First then
       Result := Result + PathSep;
     First := False;
+    { this drops a separator at the start of a path too, as in Python }
     Result := Result + StripSeps(Parts[I]);
   end;
 end;
@@ -2399,6 +2465,7 @@ var
 begin
   S := Path;
   I := Length(S);
+  { back to the last separator }
   while (I > 0) and not (S[I] in PathSeparators) do
     Dec(I);
   Head := Copy(S, 1, I - 1);
@@ -2411,6 +2478,7 @@ var
 begin
   try
     St := OsStat(Path);
+    { the bits that tell the kind of the file }
     Result := St.st_mode and $F000 = Mode;
   except
     on EPyOSError do
@@ -2426,6 +2494,7 @@ end;
 function PathIsDir(const Path: string): Boolean;
 begin
   if Path = '' then
+    { empty means the folder of the program }
     Result := PathIsModeType(OsGetcwd, $4000)
   else
     Result := PathIsModeType(Path, $4000);
@@ -2455,6 +2524,7 @@ end;
 function PathAbspath(const Path: string): string;
 begin
   Result := Path;
+  { nothing to do }
   if PathIsAbs(Result) then
     Exit;
   if Copy(Result, 1, 2) = '.' + PathSep then
@@ -2473,6 +2543,7 @@ var
 begin
   Result := nil;
   {$IFDEF UNIX}
+  { opening a folder works on Unix, but reading it does not }
   if PathIsDir(Path) then
     raise PyOSError(21, PythonReprStr(Path));
   {$ENDIF}
@@ -2499,8 +2570,11 @@ var
   Fd, N: Integer;
 begin
   { id() is used to generate a pseudo-random filename. }
+  { the address of a variable, which differs between threads }
   Tmp := Path + '.' + IntToStr(PtrUInt(@Fd));
+  { fails when the file exists, so two writers do not mix }
   Fd := OsOpen(Tmp, O_EXCL or O_CREAT or O_WRONLY
+    { $1B6 is rw for all, so no right to run stays }
     {$IFDEF WINDOWS} or O_BINARY{$ENDIF}, Mode and $1B6);
   try
     try
@@ -2512,11 +2586,13 @@ begin
       { Raise an OSError so the 'except' below cleans up the partially
         written file. }
       raise EPyOSError.Create('os.write() didn''t write the full pyc file');
+    { other programs see the old file or the new one, never half of it }
     OsReplace(Tmp, Path);
   except
     on EPyOSError do
     begin
       try
+        { the file may not even exist }
         OsUnlink(Tmp);
       except
         on EPyOSError do ;
@@ -2531,6 +2607,7 @@ function RelaxCase: Boolean;
 var
   V: string;
 begin
+  { only Windows lets the user turn this on }
   Result := not SysIgnoreEnvironment and OsGetenvHas('PYTHONCASEOK', V);
 end;
 {$ELSE}
@@ -2551,6 +2628,7 @@ function DefaultOptimization: string;
 begin
   if SysOptimize = 0 then
     Result := ''
+  { level 0 leaves no mark in the name }
   else
     Result := IntToStr(SysOptimize);
 end;
@@ -2577,10 +2655,12 @@ var
   I: Integer;
 begin
   ImportPathSplit(Path, Head, Tail);
+  { no tag, so there is no name to make }
   if SysCacheTag = '' then
     raise EPyNotImplementedError.Create(
       'sys.implementation.cache_tag is None');
   I := RFind(Tail, '.');
+  { a name such as .bashrc has its only dot in front }
   if I > 1 then
     Name := Copy(Tail, 1, I - 1)
   else
@@ -2588,6 +2668,7 @@ begin
   if I > 0 then
     Name := Name + '.';
   Name := Name + SysCacheTag;
+  { the level is part of the name, so that both files can stay }
   if Optimization <> '' then
   begin
     if not IsAlnum(Optimization) then
@@ -2597,6 +2678,7 @@ begin
   end;
   Name := Name + BytecodeSuffixes[0];
   if SysPycachePrefix = '' then
+    { the usual place, next to the source }
     Exit(ImportPathJoin([Head, PycacheDir, Name]));
   { We need an absolute path to the py file to avoid the possibility of
     collisions within sys.pycache_prefix, if someone has two different
@@ -2633,6 +2715,7 @@ begin
   ImportPathSplit(Path, Head, Name);
   InPrefix := False;
   if SysPycachePrefix <> '' then
+  { the file may be in the common folder for all .pyc files }
   begin
     Prefix := StripSeps(SysPycachePrefix);
     if Copy(Head, 1, Length(Prefix) + 1) = Prefix + PathSep then
@@ -2643,6 +2726,7 @@ begin
   end;
   if not InPrefix then
   begin
+    { else it must be in a folder __pycache__ }
     ImportPathSplit(Head, Prefix, Dir);
     Head := Prefix;
     if Dir <> PycacheDir then
@@ -2653,6 +2737,7 @@ begin
   for I := 1 to Length(Name) do
     if Name[I] = '.' then
       Inc(Dots);
+  { name.tag.pyc, or with the level between }
   if (Dots <> 2) and (Dots <> 3) then
     raise EPyValueError.Create('expected only 2 or 3 dots in ' +
       PythonReprStr(Name));
@@ -2673,6 +2758,7 @@ end;
 { ---- the contents of .pyc files ---- }
 
 {$PUSH}{$Q-}{$R-}
+{ the sums must be able to go over 64 bits }
 { _Py_KeyedHash of Python/pyhash.c: siphash13 }
 function SipHash13(Key: QWord; const Data: TByteArray): QWord;
 var
@@ -2694,11 +2780,13 @@ var
   end;
 
 begin
+  { the constants spell "somepseudorandomlygeneratedbytes" }
   V0 := Key xor QWord($736F6D6570736575);
   V1 := QWord($646F72616E646F6D);
   V2 := Key xor QWord($6C7967656E657261);
   V3 := QWord($7465646279746573);
   Blocks := Length(Data) div 8;
+  { one round for each 8 bytes }
   for I := 0 to Blocks - 1 do
   begin
     M := 0;
@@ -2709,12 +2797,14 @@ begin
     V0 := V0 xor M;
   end;
   M := 0;
+  { the rest, with the length in the highest byte }
   for J := High(Data) downto Blocks * 8 do
     M := (M shl 8) or Data[J];
   M := M or (QWord(Length(Data)) shl 56);
   V3 := V3 xor M;
   Round;
   V0 := V0 xor M;
+  { marks the end, and three more rounds mix it }
   V2 := V2 xor $FF;
   Round;
   Round;
@@ -2742,6 +2832,7 @@ var
   Msg: string;
 begin
   Magic := BytesToRaw(Data, 0, 4);
+  { bytecode of another version of Python }
   if Magic <> BytesToRaw(MagicNumber, 0, 4) then
   begin
     Msg := 'bad magic number in ' + PythonReprStr(Name) + ': ' +
@@ -2749,6 +2840,7 @@ begin
     VerboseMessage(Msg);
     raise NewImportError(Msg, Name, Path);
   end;
+  { magic number, flags, and 8 bytes for time and size or hash }
   if Length(Data) < 16 then
   begin
     Msg := 'reached EOF while reading pyc header of ' + PythonReprStr(Name);
@@ -2769,6 +2861,7 @@ var
   Msg: string;
 begin
   Msg := 'bytecode is stale for ' + PythonReprStr(Name);
+  { only the low 32 bits are in the file }
   if UInt32At(Data, 8) <> SourceMtime and $FFFFFFFF then
   begin
     VerboseMessage(Msg);
@@ -2791,8 +2884,10 @@ begin
   { only the type of the object is looked at }
   if Data = nil then
     raise EPyEOFError.Create('EOF read where object expected');
+  { bit 7 is a flag of the format; c stands for code }
   if Chr(Data[0] and $7F) = 'c' then
     Exit(TPyCode.Create(Filename, nil, Data));
+  { a good object, but no code }
   if not (Chr(Data[0] and $7F) in ['N', 'F', 'T', 'S', '.', 'i', 'I', 'f',
     'g', 'x', 'y', 'l', 's', 't', 'r', '(', '[', '{', 'u', '<', '>', 'a',
     'A', ')', 'z', 'Z']) then
@@ -2803,6 +2898,7 @@ end;
 function CompileBytecode(const Data: TByteArray; const Name, BytecodePath,
   SourcePath: string): ICode;
 begin
+  { errors should show the name of the source }
   if SourcePath <> '' then
     Result := UnmarshalCode(Data, SourcePath)
   else
@@ -2816,6 +2912,7 @@ end;
 function CompileSource(const Source: TByteArray; const Filename: string):
   ICode;
 begin
+  { without this hook the code is only the source }
   if Assigned(ImportCompile) then
     Result := ImportCompile(Source, Filename)
   else
@@ -2833,6 +2930,7 @@ end;
 
 function DecodeSource(const Bytes: TByteArray): string;
 begin
+  { the text itself can name its encoding }
   Result := CodecDecodeBytes(Bytes,
     DetectEncoding(BytesToRaw(Bytes, 0, Length(Bytes))), 'strict');
   Result := StringReplace(Result, #13#10, #10, [rfReplaceAll]);
@@ -2853,6 +2951,7 @@ function SupportedFileLoaders: TLoaderDetailsArray;
 begin
   Result := nil;
   SetLength(Result, 3);
+  { extensions first, then source, then bytecode alone }
   Result[0].LoaderClass := TExtensionFileLoader;
   Result[0].Suffixes := ExtensionSuffixes;
   Result[1].LoaderClass := TSourceFileLoader;
@@ -2885,6 +2984,7 @@ begin
         Head := Loader.GetFilename(Name);
         Location := Head;
       except
+        { some loaders do not know the name before they have loaded }
         on EPyImportError do ;
       end;
   end
@@ -2892,6 +2992,7 @@ begin
     try
       Location := PathAbspath(Location);
     except
+      { the current folder may be gone }
       on EPyOSError do ;
     end;
   { If the location is on the filesystem, but doesn't actually exist, we could
@@ -2907,6 +3008,7 @@ begin
   begin
     Details := SupportedFileLoaders;
     for I := 0 to High(Details) do
+      { the suffix tells which loader fits }
       if EndsWithAny(Location, Details[I].Suffixes) then
       begin
         Loader := Details[I].LoaderClass.Create(Name, Location);
@@ -2914,6 +3016,7 @@ begin
         Break;
       end;
     if Loader = nil then
+      { no loader for such a file }
       Exit(nil);
   end;
   { Set submodule_search_paths appropriately. }
@@ -2928,6 +3031,7 @@ begin
       on EPyImportError do ;
     end;
   Path := Result.SubmoduleSearchLocations;
+  { an empty list means a package whose folder is not known yet }
   if (Path <> nil) and (Path is TPathList) and (Path.Items = nil) and
     (Location <> '') then
   begin
@@ -2968,8 +3072,10 @@ var
   Search: ISearchPath;
 begin
   Origin := AOrigin;
+  { some loaders, such as the built-in one, have a fixed text }
   if (Origin = '') and (Loader <> nil) then
     Origin := Loader.Origin;
+  { a loader with files knows more than this unit can guess }
   if (Origin = '') and LoaderHas(Loader, lmGetFilename) then
   begin
     if AIsPackage = obTrue then
@@ -3015,6 +3121,7 @@ function IsNoneAttr(const Module: IModule; const Name: string): Boolean;
 var
   V: TModuleValue;
 begin
+  { a missing attribute counts as None too }
   Module.TryGetAttr(Name, V);
   Result := V.Kind = mvNone;
 end;
@@ -3026,6 +3133,7 @@ var
   Path: ISearchPath;
 begin
   { __name__ }
+  { a value that is there stays, unless all shall be written again }
   if Override_ or IsNoneAttr(Module, '__name__') then
     Module.SetAttr('__name__', ModuleStr(Spec.Name));
   { __loader__ }
@@ -3060,6 +3168,7 @@ begin
       Module.SetAttr('__path__', ModuleObj(Path));
   end;
   { __file__/__cached__ }
+  { the rest is only for modules that come from a file }
   if not Spec.HasLocation then
     Exit;
   if Override_ or IsNoneAttr(Module, '__file__') then
@@ -3083,6 +3192,7 @@ begin
   else if LoaderHas(Loader, lmExecModule) then
     raise EPyImportError.Create('loaders that define exec_module() must ' +
       'also define create_module()');
+  { the loader leaves it to this unit }
   if Result = nil then
     Result := TModule.Create(Spec.Name);
   InitModuleAttrs(Spec, Result, False);
@@ -3097,6 +3207,7 @@ end;
 { sys.modules.pop(name) and sys.modules[name] = module }
 function MoveToEnd(const Name: string): IModule;
 begin
+  { it goes to the end of the table, as the table keeps the order }
   Result := SysModules.Pop(Name);
   SysModules.SetItem(Name, Result);
 end;
@@ -3111,6 +3222,7 @@ begin
   Name := Spec.Name;
   Lock := EnterModuleLock(Name);
   try
+    { the table must have this very module }
     if (Module = nil) or not SameObject(SysModules.Get(Name), Module) then
       raise NewImportError('module ' + PythonReprStr(Name) +
         ' not in sys.modules', Name);
@@ -3126,6 +3238,7 @@ begin
       else
       begin
         InitModuleAttrs(Spec, Module, True);
+        { a loader of the old kind }
         if not Loader.Has(lmExecModule) then
         begin
           WarnLoadModule(Loader);
@@ -3137,6 +3250,7 @@ begin
     finally
       { Update the order of insertion into sys.modules for module clean-up at
         shutdown. }
+      { this may be another module now, as a module can replace itself }
       Result := MoveToEnd(Spec.Name);
     end;
   finally
@@ -3155,6 +3269,7 @@ begin
   Name := Spec.Name;
   try
     Loader.LoadModule(Name);
+  { also after an error, since the module may be in the table }
   except
     if SysModules.Contains(Name) then
       MoveToEnd(Name);
@@ -3188,6 +3303,7 @@ begin
   { A helper for direct use by the import system. }
   Loader := Spec.Loader;
   { Not a namespace package. }
+  { a loader of the old kind }
   if (Loader <> nil) and not Loader.Has(lmExecModule) then
   begin
     WarnLoadModule(Loader);
@@ -3207,6 +3323,7 @@ begin
         raise NewImportError('missing loader', Spec.Name);
         { A namespace package so do nothing. }
     except
+      { a broken module must not stay in the table }
       SysModules.Remove(Spec.Name);
       raise;
     end;
@@ -3223,6 +3340,7 @@ begin
       VerboseMessage('import ' + PythonReprStr(Spec.Name) + ' # ' + Text);
     end;
   finally
+    { also after an error, or others would wait for it }
     Spec.Initializing := False;
   end;
 end;
@@ -3249,6 +3367,7 @@ begin
     'removal in Python 3.15; use exec_module() instead',
     EDeprecationWarning);
   Spec := SpecFromLoader(Fullname, Loader);
+  { the module exists, so load it once more into the same object }
   if not SysModules.TryGet(Fullname, Result) then
     Exit(LoadSpec(Spec));
   ExecSpec(Spec, Result);
@@ -3267,6 +3386,7 @@ var
   E: procedure(const Module: IModule) of object;
 begin
   Result := True;
+  { a method counts as there when a class below has written its own }
   case Method of
     lmExecModule:
       begin
@@ -3298,6 +3418,7 @@ begin
         D := @Self.GetData;
         Result := TMethod(D).Code <> Pointer(@TLoader.GetData);
       end;
+  { the methods that are not listed always exist }
   end;
 end;
 
@@ -3320,6 +3441,7 @@ end;
 
 function TLoader.LoadModule(const Fullname: string): IModule;
 begin
+  { no way to load anything }
   if not Has(lmExecModule) then
     raise EPyImportError.Create('');
   { Warning implemented in _load_module_shim(). }
@@ -3371,6 +3493,7 @@ end;
 function TLoader.TypeName: string;
 begin
   Result := ClassName;
+  { Python knows the class without the T }
   if (Length(Result) > 1) and (Result[1] = 'T') then
     Delete(Result, 1, 1);
 end;
@@ -3379,6 +3502,7 @@ function TLoader.Repr: string;
 begin
   if Self is TLazyLoader then
     Result := '<importlib.util.'
+  { loaders of other units belong to the main program }
   else if SameText(UnitName, 'Importlib') then
     Result := '<_frozen_importlib_external.'
   else
@@ -3400,6 +3524,7 @@ begin
   I := RFind(Tail, '.');
   if I > 0 then
     Tail := Copy(Tail, 1, I - 1);
+  { a module that is itself called __init__ is no package }
   Result := (Tail = '__init__') and (TailName(Fullname) <> '__init__');
 end;
 
@@ -3435,6 +3560,7 @@ end;
   handle. }
 procedure TFileLoader.CheckName(const Fullname: string);
 begin
+  { empty names fit everything }
   if (Fullname <> '') and (FName <> '') and (Fullname <> FName) then
     raise NewImportError('loader for ' + FName + ' cannot handle ' +
       Fullname, Fullname);
@@ -3443,6 +3569,7 @@ end;
 function TFileLoader.LoadModule(const Fullname: string): IModule;
 begin
   CheckName(Fullname);
+  { the name is known from the start }
   if Fullname = '' then
     Result := inherited LoadModule(FName)
   else
@@ -3467,6 +3594,7 @@ begin
   if (Other = nil) or not (Other is TFileLoader) then
     Exit(False);
   O := Other as TFileLoader;
+  { the same class, the same module and the same file }
   Result := (O.ClassType = ClassType) and (TFileLoader(O).FName = FName) and
     (TFileLoader(O).FPath = FPath);
 end;
@@ -3481,6 +3609,7 @@ end;
 function TSourceLoader.PathMtime(const APath: string): Double;
 begin
   Result := 0;
+  { a class below can tell the time of a file }
   raise EPyOSError.Create('');
 end;
 
@@ -3512,6 +3641,7 @@ begin
     Data := GetData(GetFilename(Fullname));
   except
     on EPyOSError do
+      { the reason is lost, as in Python }
       raise NewImportError('source not available through get_data()',
         Fullname);
   end;
@@ -3546,6 +3676,7 @@ begin
   HashBased := False;
   CheckSource := True;
   BytecodePath := '';
+  { is there a .pyc file that is still good }
   if SysCacheTag <> '' then
   begin
     BytecodePath := CacheFromSource(SourcePath);
@@ -3558,6 +3689,7 @@ begin
   end;
   if HasMtime then
   begin
+    { the file has whole seconds only }
     Mtime := Trunc(St.Mtime);
     HasData := False;
     try
@@ -3570,6 +3702,7 @@ begin
     if HasData then
       try
         Flags := ClassifyPyc(Data, Fullname, BytecodePath);
+        { bit 0: a hash in place of the time; bit 1: check it }
         HashBased := Flags and 1 <> 0;
         if HashBased then
         begin
@@ -3577,6 +3710,7 @@ begin
           if (CheckHashBasedPycs <> 'never') and
             (CheckSource or (CheckHashBasedPycs = 'always')) then
           begin
+            { the source is needed for the check, so keep it }
             Source := GetData(SourcePath);
             HasSource := True;
             Hash := SourceHash(Source);
@@ -3591,12 +3725,14 @@ begin
         end;
         Valid := True;
       except
+        { a bad or old file is only passed over }
         on EPyImportError do ;
         on EPyEOFError do ;
       end;
     if Valid then
     begin
       VerboseMessage(BytecodePath + ' matches ' + SourcePath);
+      { the code starts after the 16 bytes of the header }
       Exit(CompileBytecode(Copy(Data, 16, MaxInt), Fullname, BytecodePath,
         SourcePath));
     end;
@@ -3605,10 +3741,12 @@ begin
     Source := GetData(SourcePath);
   Result := SourceToCode(Source, SourcePath);
   VerboseMessage('code object from ' + SourcePath);
+  { nobody wants a .pyc file, or it could not be checked later }
   if SysDontWriteBytecode or (BytecodePath = '') or not HasMtime then
     Exit;
   Marshalled := Result.Marshalled;
   if Marshalled = nil then
+    { there is nothing that could be written }
     Exit;
   Data := MagicNumber;
   if HashBased then
@@ -3616,12 +3754,14 @@ begin
     { _code_to_hash_pyc }
     if Hash = nil then
       Hash := SourceHash(Source);
+    { the flags, as they were read above }
     AddUInt32(Data, 1 or Ord(CheckSource) shl 1);
     AddBytes(Data, Hash);
   end
   else
   begin
     { _code_to_timestamp_pyc }
+    { no flags: time and size follow }
     AddUInt32(Data, 0);
     AddUInt32(Data, Mtime);
     AddUInt32(Data, Length(Source));
@@ -3659,6 +3799,7 @@ begin
     Mode := St.st_mode;
   except
     on EPyOSError do
+      { rw for all when the source tells nothing }
       Mode := $1B6;
   end;
   { We always ensure write access so we can update cached files later even
@@ -3697,9 +3838,11 @@ begin
   begin
     ImportPathSplit(Parent, Rest, Part);
     Parent := Rest;
+    { the deepest folder comes first }
     AddString(Parts, Part);
   end;
   { Create needed directories. }
+  { so begin with the last one }
   for I := High(Parts) downto 0 do
   begin
     Parent := ImportPathJoin([Parent, Parts[I]]);
@@ -3754,6 +3897,7 @@ end;
 
 function TExtensionFileLoader.CreateModule(const Spec: IModuleSpec): IModule;
 begin
+  { a Pascal program has to say how to load such a library }
   if not Assigned(ImportCreateDynamic) then
     raise NewImportError('ImportCreateDynamic is not set: cannot load ' +
       'extension modules', Spec.Name, FPath);
@@ -3847,6 +3991,7 @@ begin
   I := 0;
   while (I < Length(Builtins)) and (Builtins[I].Name <> Name) do
     Inc(I);
+  { a new one, or a new procedure for the old one }
   if I = Length(Builtins) then
     SetLength(Builtins, I + 1);
   Builtins[I].Name := Name;
@@ -3865,6 +4010,7 @@ end;
 
 function BuiltinIndex(const Name: string): Integer;
 begin
+  { a short list, so just look at each }
   for Result := 0 to High(Builtins) do
     if Builtins[Result].Name = Name then
       Exit;
@@ -3893,6 +4039,7 @@ end;
 
 function TBuiltinImporter.CreateModule(const Spec: IModuleSpec): IModule;
 begin
+  { only for the names in the list }
   Check(Spec.Name);
   Result := TModule.Create(Spec.Name);
 end;
@@ -3982,12 +4129,15 @@ var
 begin
   Filename := '';
   PkgDir := '';
+  { the files of the library are not at hand }
   if (AFullname = '') or (SysStdlibDir = '') then
     Exit;
   Fullname := AFullname;
   IsPackage := AIsPackage;
+  { an alias has the file of another module }
   if Fullname <> Alias then
   begin
+    { the mark says that the file is the __init__ of a package }
     if Fullname[1] = '<' then
     begin
       Delete(Fullname, 1, 1);
@@ -3997,6 +4147,7 @@ begin
     else
       IsPackage := False;
   end;
+  { a.b lies in a/b }
   RelFile := StringReplace(Fullname, '.', PathSep, [rfReplaceAll]);
   if IsPackage then
   begin
@@ -4021,6 +4172,7 @@ begin
     importer), instead of here (the finder part). The loader is the usual
     place to get the data that will be loaded into the module. }
   Result := SpecFromLoader(Fullname, Self, Origin, Frozens[I].IsPackage);
+  { the file is only for the user to see }
   ResolveFrozen(Frozens[I].OrigName, Fullname, Frozens[I].IsPackage,
     Filename, PkgDir);
   Result.LoaderState := TFrozenState.Create(Filename, Frozens[I].OrigName);
@@ -4064,6 +4216,7 @@ var
   Locations: ISearchPath;
 begin
   Spec := Module.Spec;
+  { the loader has left the original name here }
   V := Module.GetAttr('__origname__');
   Module.DelAttr('__origname__');
   OrigName := V.Str;
@@ -4091,6 +4244,7 @@ begin
   Result := LoadModuleShim(Self, Fullname);
   I := FrozenIndex(Fullname);
   Result.SetAttr('__origname__', ModuleStr(Frozens[I].OrigName));
+  { the next call sets it again if the file is known }
   if Result.HasAttr('__file__') then
     Result.DelAttr('__file__');
   if Frozens[I].IsPackage then
@@ -4146,6 +4300,7 @@ begin
       Continue;
     { Drop entry if finder name is a relative path. The current working
       directory may have changed. }
+    { nil is stored for places without a finder; ask the hooks again }
     if (Finder = nil) or not PathIsAbs(Names[I]) then
       SysPathImporterCache.Remove(Names[I])
     else
@@ -4168,6 +4323,7 @@ begin
     try
       Exit(Hooks[I].Hook(Path));
     except
+      { this hook is not for such a path }
       on EPyImportError do ;
     end;
   Result := nil;
@@ -4187,6 +4343,7 @@ begin
   if SysPathImporterCache.TryGet(Path, Result) then
     Exit;
   Result := FinderFromHooks(Path);
+  { nil too, so that the hooks are not asked again }
   SysPathImporterCache.SetItem(Path, Result);
 end;
 
@@ -4211,6 +4368,7 @@ begin
     Spec := Finder.FindSpec(Fullname, Target);
     if Spec = nil then
       Continue;
+    { the first real module wins }
     if Spec.Loader <> nil then
       Exit(Spec);
     Portions := Spec.SubmoduleSearchLocations;
@@ -4235,6 +4393,7 @@ var
   Portions: TStringArray;
   Locations: ISearchPath;
 begin
+  { a top module is searched in sys.path }
   if Path = nil then
     Portions := SysPath
   else
@@ -4244,11 +4403,13 @@ begin
     Exit;
   Locations := Result.SubmoduleSearchLocations;
   Portions := Locations.Items;
+  { not found anywhere }
   if Portions = nil then
     Exit(nil);
   { We found at least one namespace path. Return a spec which can create the
     namespace package. }
   Result.ClearOrigin;
+  { this one follows changes of sys.path }
   Result.SubmoduleSearchLocations := TNamespacePath.Create(Fullname,
     Portions);
 end;
@@ -4258,6 +4419,7 @@ end;
 function NewNameSet: TStringList;
 begin
   Result := TStringList.Create;
+  { names on Linux differ in the case of letters }
   Result.CaseSensitive := True;
   Result.UseLocale := False;
 end;
@@ -4268,12 +4430,14 @@ begin
   inherited Create;
   FCache := NewNameSet;
   FRelaxedCache := NewNameSet;
+  { the loaders and suffixes that belong to it }
   FDetails := Details;
   { Base (directory) path }
   if (APath = '') or (APath = '.') then
     FPath := OsGetcwd
   else
     FPath := PathAbspath(APath);
+  { no real time, so the first search reads the folder }
   FPathMtime := -1;
 end;
 
@@ -4286,6 +4450,7 @@ end;
 
 procedure TFileFinder.InvalidateCaches;
 begin
+  { the next search reads the folder again }
   FPathMtime := -1;
 end;
 
@@ -4310,6 +4475,7 @@ begin
   end;
   FCache.Clear;
   FRelaxedCache.Clear;
+  { faster than keeping the order while adding }
   FCache.Sorted := False;
   FRelaxedCache.Sorted := False;
   { We store two cached versions, to handle runtime changes of the
@@ -4331,6 +4497,7 @@ begin
     FCache.Add(Contents[I]);
     {$ENDIF}
   end;
+  { now a name is found by halves }
   FCache.Sorted := True;
   FRelaxedCache.Sorted := True;
 end;
@@ -4353,6 +4520,7 @@ var
   begin
     Loader := FDetails[I].LoaderClass.Create(Fullname, FullPath);
     if FDetails[I].Lazy then
+      { this one loads at the first use only }
       Loader := TLazyLoader.Create(Loader);
     Result := SpecFromFileLocation(Fullname, FullPath, Loader, Locations);
   end;
@@ -4364,9 +4532,11 @@ begin
     St := OsStat(FPath);
     Mtime := St.st_mtime;
   except
+    { the folder is gone }
     on EPyOSError do
       Mtime := -1;
   end;
+  { a file was added or removed, so read the names again }
   if Mtime <> FPathMtime then
   begin
     FillCache;
@@ -4384,6 +4554,7 @@ begin
     CacheModule := TailModule;
   end;
   { Check if the module is the name of a directory (and thus a package). }
+  { most names are not there, so the list saves many calls }
   if Cache.IndexOf(CacheModule) >= 0 then
   begin
     BasePath := ImportPathJoin([FPath, TailModule]);
@@ -4392,6 +4563,7 @@ begin
       begin
         FullPath := ImportPathJoin([BasePath,
           '__init__' + FDetails[I].Suffixes[J]]);
+        { a package needs one of these files }
         if PathIsFile(FullPath) then
           Exit(Found(TPathList.Create([BasePath])));
       end;
@@ -4406,6 +4578,7 @@ begin
       FullPath := ImportPathJoin([FPath, TailModule +
         FDetails[I].Suffixes[J]]);
       VerboseMessage('trying ' + FullPath, 2);
+      { look into the list before asking the system }
       if (Cache.IndexOf(CacheModule + FDetails[I].Suffixes[J]) >= 0) and
         PathIsFile(FullPath) then
         Exit(Found(nil));
@@ -4432,6 +4605,7 @@ end;
 function TFileFinderHook.Hook(const Path: string): IPathEntryFinder;
 begin
   if not PathIsDir(Path) then
+    { other hooks may know what to do with a file }
     raise NewImportError('only directories are supported', '', Path);
   Result := TFileFinder.Create(Path, FDetails);
 end;
@@ -4441,6 +4615,7 @@ end;
 constructor TLazyLoader.Create(const ALoader: ILoader);
 begin
   inherited Create;
+  { without exec_module there is nothing to put off }
   if not LoaderHas(ALoader, lmExecModule) then
     raise EPyTypeError.Create('loader must define exec_module()');
   FLoader := ALoader;
@@ -4461,6 +4636,7 @@ begin
     raise EPyTypeError.Create('__class__ assignment only supported for ' +
       'mutable types or ModuleType subclasses');
   Spec := Module.Spec;
+  { the module gets the real loader, as if nothing was special }
   Spec.Loader := FLoader;
   Module.SetAttr('__loader__', ModuleObj(FLoader));
   (Module as TModule).MakeLazy;
@@ -4475,6 +4651,7 @@ var
 begin
   { package.rsplit('.', level - 1)[0] }
   Result := Package;
+  { one dot is the package itself, each other goes up by one }
   for N := 2 to Level do
   begin
     I := RFind(Result, '.');
@@ -4508,6 +4685,7 @@ begin
   begin
     EnterCriticalSection(ImportLock);
     try
+      { finders run one at a time }
       Result := Finders[I].FindSpec(Name, Path, Target);
     finally
       LeaveCriticalSection(ImportLock);
@@ -4541,11 +4719,13 @@ var
 begin
   Parent := ParentName(Name);
   Child := '';
+  { the parent has to be there first }
   if RFind(Name, '.') > 1 then
   begin
     if not SysModules.Contains(Parent) then
       FindAndLoad(Parent);
     { Crazy side-effects! }
+    { the parent may have imported it on the way }
     if SysModules.TryGet(Name, Result) then
       Exit;
     if not SysModules.TryGet(Parent, ParentModule) then
@@ -4561,6 +4741,7 @@ begin
   end;
   Spec := SearchSpec(Name, Path, nil);
   if Spec = nil then
+    { no finder knows the name }
     raise NewModuleNotFound(ErrMsgPrefix + PythonReprStr(Name), Name);
   { Temporarily add child we are currently importing to parent's
     _uninitialized_submodules for circular import tracking. }
@@ -4573,6 +4754,7 @@ begin
       ParentSpec.PopSubmodule;
   end;
   if Child = '' then
+    { a top module has no parent }
     Exit;
   { Set the module as an attribute on its parent. }
   if not SysModules.TryGet(Parent, ParentModule) then
@@ -4606,6 +4788,7 @@ begin
   begin
     Lock := EnterModuleLock(Name);
     try
+      { another thread may have loaded it while this one was waiting }
       if not SysModules.TryGet(Name, Result) then
         Exit(FindAndLoadUnlocked(Name));
     finally
@@ -4615,6 +4798,7 @@ begin
       module.__spec__._initializing is True. }
     LockUnlockModule(Name);
   end;
+  { None in the table forbids the import }
   if Result = nil then
     raise NewModuleNotFound('import of ' + Name +
       ' halted; None in sys.modules', Name);
@@ -4668,6 +4852,7 @@ begin
   for I := 0 to High(FromList) do
     if FromList[I] = '*' then
     begin
+      { the names of __all__, but a star in there is passed over }
       if not Recursive and Module.TryGetAttr('__all__', V) then
         HandleFromList(Module, V.List, True);
     end
@@ -4681,6 +4866,7 @@ begin
         on E: EPyModuleNotFoundError do
           { Backwards-compatibility dictates we ignore failed imports
             triggered by fromlist. }
+          { only this very module may be missing }
           if (E.ImportName <> FromName) or
             (SysModules.TryGet(FromName, M) and (M = nil)) then
             raise;
@@ -4707,6 +4893,7 @@ begin
     if (Spec <> nil) and ((V.Kind <> mvStr) or (V.Str <> Spec.Parent)) then
       WarnImport('__package__ != __spec__.parent (' + ValueRepr(V) +
         ' != ' + PythonReprStr(Spec.Parent) + ')', EDeprecationWarning);
+    { any other value is a mistake of the program }
     if V.Kind <> mvStr then
       raise EPyTypeError.Create('__package__ not set to a string');
     Exit(V.Str);
@@ -4715,9 +4902,11 @@ begin
     Exit(Spec.Parent);
   WarnImport('can''t resolve package from __spec__ or __package__, falling ' +
     'back on __name__ and __path__', EImportWarning);
+  { without globals nothing is known }
   if (Globals = nil) or not Globals.TryGetAttr('__name__', V) then
     raise EPyKeyError.Create('''__name__''');
   Result := V.Str;
+  { a module lies in the package above it, a package in itself }
   if not Globals.HasAttr('__path__') then
     Result := ParentName(Result);
 end;
@@ -4732,12 +4921,14 @@ begin
     Result := ImportAbsolute(Name)
   else
   begin
+    { a relative name needs the package of the caller }
     Full := CalcPackage(Globals);
     if (Level > 0) and (Full <> '') then
       Result := ImportAbsolute(ResolveLevel(Name, Full, Level))
     else
       Result := GcdImport(Name, Full, Level);
   end;
+  { "from a.b import c" needs a.b }
   if FromList <> nil then
   begin
     if Result.HasAttr('__path__') then
@@ -4750,12 +4941,14 @@ begin
   if Pos('.', First) > 0 then
     First := Copy(First, 1, Pos('.', First) - 1);
   if Level = 0 then
+    { "import a.b" binds a }
     Exit(ImportAbsolute(First));
   if Name = '' then
     Exit;
   { Figure out where to slice the module's name up to the first dot in
     'name'. }
   V := Result.GetAttr('__name__');
+  { cut off as many letters as the name has after the first part }
   Full := Copy(V.Str, 1, Length(V.Str) - (Length(Name) - Length(First)));
   { Slice end needs to be positive to alleviate need to special-case when
     '.' not in name. }
@@ -4771,6 +4964,7 @@ var
   Sub: IModule;
   Msg, PkgName: string;
 begin
+  { the usual case: a name inside the module }
   if Module.TryGetAttr(Name, Result) then
     Exit;
   { Issue #17636: in case this failed because of a circular relative import,
@@ -4805,6 +4999,7 @@ begin
     if Package = '' then
       raise EPyTypeError.Create('the ''package'' argument is required to ' +
         'perform a relative import for ' + PythonReprStr(Name));
+    { one level for each dot }
     while (Level < Length(Name)) and (Name[Level + 1] = '.') do
       Inc(Level);
   end;
@@ -4824,6 +5019,7 @@ var
   I, J: Integer;
 begin
   for I := 0 to High(Reloading) do
+    { found, so close the gap }
     if Reloading[I].Name = Name then
     begin
       for J := I + 1 to High(Reloading) do
@@ -4845,6 +5041,7 @@ begin
   if Module <> nil then
     Spec := Module.Spec;
   if Spec <> nil then
+    { the name that the finders know }
     Name := Spec.Name
   else
   begin
@@ -4852,8 +5049,10 @@ begin
       raise EPyTypeError.Create('reload() argument must be a module');
     Name := V.Str;
   end;
+  { a module that was taken out cannot be loaded again }
   if not SameObject(SysModules.Get(Name), Module) then
     raise NewImportError('module ' + Name + ' not in sys.modules', Name);
+  { it is being loaded already, so do not start again }
   for I := 0 to High(Reloading) do
     if Reloading[I].Name = Name then
       Exit(Reloading[I].Module);
@@ -4867,6 +5066,7 @@ begin
       if not SysModules.TryGet(Parent, ParentModule) then
         raise NewImportError('parent ' + PythonReprStr(Parent) +
           ' not in sys.modules', Parent);
+      { raises an error when the parent is no package }
       ParentModule.GetAttr('__path__');
       Path := ParentModule.Path;
     end;
@@ -4880,6 +5080,7 @@ begin
     if not SysModules.TryGet(Name, Result) then
       raise EPyKeyError.Create(PythonReprStr(Name));
   finally
+    { after an error it can be tried again }
     EndReloading(Name);
   end;
 end;
@@ -4890,6 +5091,7 @@ function ResolveName(const Name, Package: string): string;
 var
   Level: Integer;
 begin
+  { no dot: the name is complete }
   if Copy(Name, 1, 1) <> '.' then
     Exit(Name);
   if Package = '' then
@@ -4909,6 +5111,7 @@ var
   V: TModuleValue;
 begin
   Fullname := ResolveName(Name, Package);
+  { it is loaded, so take its own spec }
   if SysModules.TryGet(Fullname, Module) then
   begin
     if Module = nil then
@@ -4922,6 +5125,7 @@ begin
   Parent := ParentName(Fullname);
   if Parent <> '' then
   begin
+    { the parent tells where to look, so it must be imported }
     ParentModule := GcdImport(Parent, '', 0);
     if not ParentModule.HasAttr('__path__') then
       raise NewModuleNotFound('__path__ attribute not found on ' +
@@ -4945,6 +5149,7 @@ begin
   begin
     if Spec <> nil then
       Loader := Spec.Loader
+    { equal names mean that there is no source file }
     else if Pathname = CPathname then
       Loader := TSourcelessFileLoader.Create(Name, Pathname)
     else
@@ -4968,6 +5173,7 @@ end;
 { ---- the start ---- }
 
 procedure AddStandardPathHook(const Hook: IPathHook);
+{ the newest hook is asked first }
 begin
   Insert(Hook, StandardHooks, 0);
   Insert(Hook, SysPathHooks, 0);
@@ -4977,11 +5183,13 @@ procedure ResetImportSystem;
 begin
   SysMetaPath := nil;
   SetLength(SysMetaPath, 3);
+  { the three finders of CPython, in its order }
   SysMetaPath[0] := BuiltinImporter;
   SysMetaPath[1] := FrozenImporter;
   SysMetaPath[2] := PathFinder;
   SysPathHooks := Copy(StandardHooks);
   SetLength(SysPathHooks, Length(StandardHooks) + 1);
+  { the hook for folders comes last }
   SysPathHooks[High(SysPathHooks)] :=
     TFileFinderHook.Create(SupportedFileLoaders);
 end;
@@ -4994,6 +5202,7 @@ begin
   Living := nil;
   EnterCriticalSection(StateGuard);
   try
+    { hold all of them, so that none dies while others are emptied }
     SetLength(Living, AllModules.Count);
     for I := 0 to High(Living) do
       Living[I] := TModule(AllModules[I]);
@@ -5001,6 +5210,7 @@ begin
     LeaveCriticalSection(StateGuard);
   end;
   for I := 0 to High(Living) do
+    { modules point to each other, so counting alone would not free them }
     Living[I].Clear;
   SysModules.Clear;
 end;
@@ -5011,6 +5221,7 @@ begin
   InitCriticalSection(ImportLock);
   InitCriticalSection(StateGuard);
   {$IFDEF WINDOWS}
+  { the rules for paths of Windows }
   PathLib := NtPathLib;
   {$ENDIF}
   AllModules := TFPList.Create;
@@ -5030,6 +5241,7 @@ begin
   AddString(ExtensionSuffixes, '.so');
   {$ENDIF}
   AddString(BytecodeSuffixes, '.pyc');
+  { the unit keeps an interface to each, so that none is freed too early }
   BuiltinImporter := TBuiltinImporter.Create;
   KeepBuiltin := BuiltinImporter as IMetaPathFinder;
   FrozenImporter := TFrozenImporter.Create;
@@ -5041,6 +5253,7 @@ end;
 
 procedure TearDown;
 begin
+  { first the modules, as they still use the rest }
   FinalizeModules;
   SysPathImporterCache.Clear;
   SysMetaPath := nil;

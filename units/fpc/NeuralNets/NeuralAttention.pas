@@ -134,6 +134,7 @@ var
   I, J: Integer;
 begin
   Result := G.Zeros([Size, Size]);
+  { 1 marks what must not be seen: every later step }
   for I := 0 to Size - 1 do
     for J := I + 1 to Size - 1 do
       Result.Data[I * Size + J] := 1.0;
@@ -142,8 +143,10 @@ end;
 function ScaledDotProduct(G: TGraph; Q, K, V, Mask: TTensor; Dropout: Double;
   out Weights: TTensor): TTensor;  { entry point }
 begin
+  { the root keeps the products from growing with the width }
   Weights := G.Scale(G.MatMul(Q, G.Transpose(K)), 1.0 / Sqrt(Q.Dim(-1)));
   if Mask <> nil then
+    { minus infinity becomes a weight of exactly 0 }
     Weights := G.MaskedFill(Weights, Mask, NegInfinity);
   Weights := G.Dropout(G.Softmax(Weights), Dropout);
   Result := G.MatMul(Weights, V);
@@ -160,15 +163,18 @@ begin
   N := X.Dim(-1);
   Kept := G.Zeros(X.Shape);
   Counts := G.Zeros([X.Size div N, 1]);
+  { look for the K largest values of each row }
   for R := 0 to X.Size div N - 1 do
   begin
     Row := Copy(X.Data, R * N, N);
+    { ascending, so the loop runs from the end }
     specialize TArrayHelper<Double>.Sort(Row);
     Total := 0.0;
     K := 0;
     for I := N - 1 downto 0 do
     begin
       Total := Total + Row[I];
+      { this value would get a negative weight, so it is left out }
       if 1.0 + (N - I) * Row[I] <= Total then
       begin
         Total := Total - Row[I];
@@ -176,12 +182,16 @@ begin
       end;
       Inc(K);
     end;
+    { the amount that all weights are lowered by, so that they add up to 1 }
     V := (Total - 1.0) / K;
     for I := 0 to N - 1 do
+      { only the choice is found here; the result below is computed in the
+        graph for its slopes }
       Kept.Data[R * N + I] := Ord(X.Data[R * N + I] > V);
     Counts.Data[R] := 1.0 / K;
   end;
   Counts := G.Reshape(Counts, G.Sum(X, -1, True).Shape);
+  { the same formula again: x - (sum of the kept ones - 1) / K, and 0 below }
   Result := G.Relu(G.Sub(X, G.Mul(G.Scale(G.Sum(G.Mul(X, Kept), -1, True),
     1.0, -1.0), Counts)));
 end;
@@ -195,6 +205,7 @@ begin
   for Place := 0 to Count - 1 do
     for I := 0 to Width - 1 do
     begin
+      { pairs of columns share a frequency, from 1 down to about 1 / 10000 }
       Angle := Place * Exp(-Ln(10000.0) * (I - I mod 2) / Width);
       if I mod 2 = 0 then
         Result.Data[Place * Width + I] := Sin(Angle)
@@ -217,12 +228,14 @@ begin
           'encoder and a decoder of the same width');
     scGeneral:
       begin
+        { a full matrix joins both widths, so they may differ }
         FMatrix := NewParameter('W', [DecoderWidth, EncoderWidth]);
         NeuralLayers.InitUniform(FMatrix, -0.1, 0.1);
       end;
     scAdditive:
       begin
         FScale := NewParameter('v', [DecoderWidth]);
+        { the kinds with tanh compare in the width of the decoder }
         NeuralLayers.InitUniform(FScale, -0.1, 0.1);
         FQuery := TLinear.Create(DecoderWidth, DecoderWidth);
         Own('W_q', FQuery);
@@ -252,26 +265,33 @@ begin
   case FScoring of
     scDot, scScaledDot, scGeneral:
       begin
+        { one query for each row of the batch }
         Column := Query;
         if FScoring = scGeneral then
           Column := G.MatMul(Query, FMatrix);
+        { the product of the query with each step }
         Scores := G.Squeeze(G.MatMul(Values, G.Unsqueeze(Column, 2)), 2);
         if FScoring = scScaledDot then
           Scores := G.Scale(Scores, 1.0 / Sqrt(Query.Shape[1]));
       end;
     scAdditive, scConcat:
       begin
+        { the query joins each step }
         Column := G.Unsqueeze(Query, 1);
         if FScoring = scAdditive then
           Scores := G.Add(FQuery.Forward(G, Column), FValues.Forward(G,
+            { repeated along the steps by Add itself }
             Values))
         else
           Scores := FQuery.Forward(G, G.Concat([G.Expand(Column,
             [Query.Shape[0], Values.Shape[1], Query.Shape[1]]), Values], 2));
+        { v tells how much each part of the width counts }
         Scores := G.Sum(G.Mul(G.Tanh(Scores), FScale), 2);
       end;
   end;
+  { the weights of all steps add up to 1 }
   Weights := G.Softmax(Scores);
+  { the mean of the values with these weights }
   Result := G.Squeeze(G.MatMul(G.Unsqueeze(Weights, 1), Values), 1);
 end;
 
@@ -284,13 +304,16 @@ var
   I: Integer;
 begin
   inherited Create;
+  { the heads share the width equally }
   if (Heads < 1) or (Width < 1) or (Width mod Heads <> 0) then
     raise ENeuralError.Create('TMultiHeadAttention: the width has to be a ' +
       'multiple of the number of heads');
   FWidth := Width;
   FHeads := Heads;
   FDropout := Dropout;
+  { one matrix for queries, keys and values, as PyTorch stores it }
   FInWeight := NewParameter('in_proj_weight', [3 * Width, Width]);
+  { the distribution of Xavier for the whole matrix of 3 * Width rows }
   Bound := Sqrt(6.0 / (4 * Width));
   NeuralLayers.InitUniform(FInWeight, -Bound, Bound);
   FInBias := NewParameter('in_proj_bias', [3 * Width]);
@@ -306,8 +329,10 @@ function TMultiHeadAttention.Forward(G: TGraph; Query, Key, Value, Mask:
   { [batch, heads, places, width of a head] }
   function Heads(X: TTensor; Index: Integer): TTensor;
   begin
+    { the third of the matrix for this use }
     Result := G.Linear(X, G.Slice(FInWeight, 0, Index * FWidth, FWidth),
       G.Slice(FInBias, 0, Index * FWidth, FWidth));
+    { cut the width into heads and move them before the steps }
     Result := G.Transpose(G.Reshape(Result, [X.Shape[0], X.Shape[1], FHeads,
       FWidth div FHeads]), 1, 2);
   end;
@@ -315,7 +340,9 @@ function TMultiHeadAttention.Forward(G: TGraph; Query, Key, Value, Mask:
 begin
   Result := NeuralAttention.ScaledDotProduct(G, Heads(Query, 0), Heads(Key,
     1), Heads(Value, 2), Mask, FDropout, Weights);
+  { the mean over the heads, as PyTorch reports it }
   Weights := G.Mean(Weights, 1);
+  { the heads side by side again }
   Result := G.Reshape(G.Transpose(Result, 1, 2), [Query.Shape[0],
     Query.Shape[1], FWidth]);
   Result := FOut.Forward(G, Result);
@@ -328,6 +355,7 @@ constructor TPositionalEncoding.Create(Width, MaxLength: Integer;
 begin
   inherited Create;
   FDropout := Dropout;
+  { the table is no parameter, so it is freed here }
   FTable := NeuralAttention.SinusoidTable(MaxLength, Width);
 end;
 
@@ -339,6 +367,7 @@ end;
 
 function TPositionalEncoding.Forward(G: TGraph; X: TTensor): TTensor;
 begin
+  { as many rows as the input has steps }
   Result := G.Dropout(G.Add(X, G.Slice(FTable, 0, 0, X.Shape[1])),
     FDropout);
 end;
@@ -370,12 +399,14 @@ function TEncoderLayer.Forward(G: TGraph; X, Mask: TTensor): TTensor;
   var
     Weights: TTensor;
   begin
+    { queries, keys and values are all the same: the layer looks at itself }
     Result := G.Dropout(FAttention.Forward(G, A, A, A, Mask, Weights),
       FDropout);
   end;
 
   function Think(A: TTensor): TTensor;
   begin
+    { two dense layers for each step by itself }
     Result := G.Dropout(G.Unary(FLinear1.Forward(G, A), FKind), FDropout);
     Result := G.Dropout(FLinear2.Forward(G, Result), FDropout);
   end;
@@ -383,11 +414,13 @@ function TEncoderLayer.Forward(G: TGraph; X, Mask: TTensor): TTensor;
 begin
   if FNormFirst then
   begin
+    { normalised before each part: the sum itself is never normalised }
     Result := G.Add(X, Look(FNorm1.Forward(G, X)));
     Result := G.Add(Result, Think(FNorm2.Forward(G, Result)));
   end
   else
   begin
+    { normalised after each part, as in the first transformers }
     Result := FNorm1.Forward(G, G.Add(X, Look(X)));
     Result := FNorm2.Forward(G, G.Add(Result, Think(Result)));
   end;
@@ -413,6 +446,7 @@ var
   Layer: TEncoderLayer;
 begin
   Result := X;
+  { each layer works on what the one before made }
   for Layer in FLayers do
     Result := Layer.Forward(G, Result, Mask);
 end;
@@ -454,6 +488,7 @@ function TDecoderLayer.Forward(G: TGraph; X, Memory, Mask: TTensor):
   var
     Weights: TTensor;
   begin
+    { the queries come from the decoder, keys and values from the encoder }
     Result := G.Dropout(FCross.Forward(G, A, Memory, Memory, nil, Weights),
       FDropout);
   end;
@@ -467,6 +502,7 @@ function TDecoderLayer.Forward(G: TGraph; X, Memory, Mask: TTensor):
 begin
   if FNormFirst then
   begin
+    { three parts here: look at itself, look at the encoder, think }
     Result := G.Add(X, Look(FNorm1.Forward(G, X)));
     Result := G.Add(Result, LookBack(FNorm2.Forward(G, Result)));
     Result := G.Add(Result, Think(FNorm3.Forward(G, Result)));

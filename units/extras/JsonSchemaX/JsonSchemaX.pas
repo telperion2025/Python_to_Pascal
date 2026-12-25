@@ -140,6 +140,7 @@ uses
 
 function JsonRepr(const V: TJsonValue): string;
 begin
+  { values in messages look as Python writes them }
   Result := PyArgs.PyRepr(PyArgs.PyFromJson(V));
 end;
 
@@ -153,6 +154,7 @@ var
   I: Integer;
 begin
   if V.Kind = jkObject then
+    { from the end: when a key comes twice the last one counts, as in Python }
     for I := High(V.Keys) downto 0 do
       if V.Keys[I] = Key then
         Exit(I);
@@ -187,6 +189,7 @@ begin
     jkNull: Result := True;
     jkBool: Result := A.BoolValue = B.BoolValue;
     jkNumber:
+      { whole numbers exactly, all others as floats, so 1 and 1.0 are equal }
       if A.IsInt and B.IsInt then
         Result := A.IntValue = B.IntValue
       else
@@ -194,6 +197,7 @@ begin
     jkString: Result := A.StringValue = B.StringValue;
     jkArray:
       begin
+        { the same length and the same items in the same order }
         if Length(A.Items) <> Length(B.Items) then
           Exit;
         for I := 0 to High(A.Items) do
@@ -203,6 +207,7 @@ begin
       end;
     jkObject:
       begin
+        { the order of the keys does not matter }
         if Length(A.Keys) <> Length(B.Keys) then
           Exit;
         for I := 0 to High(A.Keys) do
@@ -220,6 +225,7 @@ end;
 function CompareNumbers(const A, B: TJsonValue): Integer;
 begin
   if A.IsInt and B.IsInt then
+    { a comparison is 1 or 0, so the difference is the sign }
     Result := Ord(A.IntValue > B.IntValue) - Ord(A.IntValue < B.IntValue)
   else
     Result := Ord(A.NumberValue > B.NumberValue) -
@@ -232,6 +238,7 @@ var
 begin
   Result := 0;
   for I := 1 to Length(S) do
+    { all bytes but the following ones of UTF-8, so characters are counted }
     if Ord(S[I]) and $C0 <> $80 then
       Inc(Result);
 end;
@@ -240,6 +247,7 @@ function Found(const Pattern, S: string): Boolean;
 var
   M: TReMatch;
 begin
+  { somewhere in the text, not only from its start }
   M := Re.ReSearch(Pattern, S);
   Result := M <> nil;
   M.Free;
@@ -251,6 +259,7 @@ begin
     'null': Result := V.Kind = jkNull;
     'boolean': Result := V.Kind = jkBool;
     'number': Result := V.Kind = jkNumber;
+    { 1.0 is an integer, too }
     'integer': Result := (V.Kind = jkNumber) and (V.IsInt or
       (not IsNan(V.NumberValue) and not IsInfinite(V.NumberValue) and
       (Frac(V.NumberValue) = 0)));
@@ -258,6 +267,7 @@ begin
     'array': Result := V.Kind = jkArray;
     'object': Result := V.Kind = jkObject;
   else
+    { a name that no draft knows }
     raise ESchemaRefError.Create('Unknown type ' + Quoted(Name));
   end;
 end;
@@ -273,6 +283,7 @@ var
   I: Integer;
 begin
   Result := nil;
+  { one name, or a list of them }
   if V.Kind = jkString then
   begin
     SetLength(Result, 1);
@@ -293,6 +304,7 @@ var
   S: string;
 begin
   Sorted := Copy(Names);
+  { sorted by insertion, for these lists are short }
   if Sort then
     for I := 1 to High(Sorted) do
     begin
@@ -342,6 +354,7 @@ procedure Prepend(var Path: TSchemaPath; const Step: TSchemaStep);
 var
   I: Integer;
 begin
+  { the path is made from the inside out, so each step goes to the front }
   SetLength(Path, Length(Path) + 1);
   for I := High(Path) downto 1 do
     Path[I] := Path[I - 1];
@@ -353,6 +366,7 @@ var
   E: TSchemaError;
 begin
   E := Default(TSchemaError);
+  { where it is and what was checked is added later, on the way back }
   E.Message := Message;
   SetLength(List, Length(List) + 1);
   List[High(List)] := E;
@@ -361,6 +375,7 @@ end;
 procedure AddFalse(var List: TSchemaErrors; const Instance,
   Schema: TJsonValue);
 begin
+  { there is no keyword to name here, so all is filled at once }
   Add(List, 'False schema does not allow ' + JsonRepr(Instance));
   List[High(List)].Instance := Instance;
   List[High(List)].Schema := Schema;
@@ -394,6 +409,7 @@ var
 begin
   Result := '$';
   for I := 0 to High(Path) do
+    { $[0].name, and ['odd name'] for names that are not plain }
     if Path[I].IsIndex then
       Result := Result + '[' + IntToStr(Path[I].Index) + ']'
     else
@@ -407,6 +423,7 @@ begin
         Result := Result + '.' + Key
       else
         Result := Result + '[''' + StringReplace(StringReplace(Key, '\',
+          { backslashes first, then quotes }
           '\\', [rfReplaceAll]), '''', '\''', [rfReplaceAll]) + ''']';
     end;
 end;
@@ -423,6 +440,7 @@ var
 begin
   for I := 0 to Min(High(A), High(B)) do
   begin
+    { numbers as numbers, names as texts }
     if A[I].IsIndex and B[I].IsIndex then
       Result := A[I].Index - B[I].Index
     else
@@ -430,6 +448,7 @@ begin
     if Result <> 0 then
       Exit;
   end;
+  { one is the start of the other: the shorter one first }
   Result := Length(A) - Length(B);
 end;
 
@@ -438,6 +457,7 @@ var
   Name: string;
 begin
   Result := False;
+  { one name is enough }
   for Name in NamesOf(Item(E.Schema, 'type')) do
     if IsType(E.Instance, Name) then
       Exit(True);
@@ -448,16 +468,21 @@ function CompareRelevance(const A, B: TSchemaError): Integer;
 
   function Weak(const E: TSchemaError): Integer;
   begin
+    { an anyOf or oneOf says little, its inner errors say more }
     Result := Ord((E.Validator <> 'anyOf') and (E.Validator <> 'oneOf'));
   end;
 
 begin
+  { an error near the top is better than one deep inside }
   Result := Length(B.Path) - Length(A.Path);
   if Result = 0 then
+    { then the path that comes later }
     Result := ComparePaths(A.Path, B.Path);
   if Result = 0 then
+    { then the keyword }
     Result := Weak(A) - Weak(B);
   if Result = 0 then
+    { then the one whose instance does not even have the type }
     Result := Ord(not MatchesType(A)) - Ord(not MatchesType(B));
 end;
 
@@ -474,6 +499,7 @@ begin
     Exit;
   First := 0;
   for I := 1 to High(Errors) do
+    { the best at the top level; of equal ones the first }
     if CompareRelevance(Errors[I], Errors[First]) > 0 then
       First := I;
   Best := Errors[First];
@@ -486,12 +512,14 @@ begin
       Inner[I] := Best.Context[I];
     First := 0;
     for I := 1 to High(Inner) do
+      { but inside of an anyOf the deepest one: it came closest to a fit }
       if CompareRelevance(Inner[I], Inner[First]) < 0 then
         First := I;
     Same := False;
     for I := 0 to High(Inner) do
       if (I <> First) and (CompareRelevance(Inner[I], Inner[First]) = 0) then
         Same := True;
+    { no clear winner: the error of the anyOf itself is the answer }
     if Same then
       Exit;
     Best := Inner[First];
@@ -506,6 +534,7 @@ begin
   inherited Create;
   FSchema := ASchema;
   FDraft := ADraft;
+  { the schema itself has the empty address }
   AddDoc('', ASchema);
   Index(ASchema, '', True);
 end;
@@ -530,6 +559,7 @@ procedure TSchemaValidator.AddSchema(const Uri: string;
 var
   Plain: string;
 begin
+  { without the part after # }
   Plain := UrlParser.UrlDefrag(Uri).Url;
   AddDoc(Plain, Schema);
   Index(Schema, Plain, True);
@@ -543,10 +573,12 @@ begin
   Result := Base;
   Id := Item(Schema, '$id');
   { in draft 7 what stands beside "$ref" does not count }
+  { a # alone in $id is an anchor of draft 7 and no address }
   if (Id.Kind <> jkString) or
     ((FDraft = sdDraft7) and HasKey(Schema, '$ref')) or
     (Copy(Id.StringValue, 1, 1) = '#') then
     Exit;
+  { a relative $id counts from the address around it }
   Result := UrlParser.UrlDefrag(UrlParser.UrlJoin(Base,
     Id.StringValue)).Url;
 end;
@@ -559,18 +591,22 @@ var
   Own: string;
   Anchor: TJsonValue;
 begin
+  { schemas can stand in lists, such as in allOf }
   if Schema.Kind = jkArray then
     for I := 0 to High(Schema.Items) do
       Index(Schema.Items[I], Base, False)
   else if Schema.Kind = jkObject then
   begin
     Own := BaseOf(Schema, Base);
+    { a new address starts here }
     if Own <> Base then
       AddDoc(Own, Schema);
     Anchor := Item(Schema, '$id');
+    { the anchor of draft 7 }
     if (FDraft = sdDraft7) and (Anchor.Kind = jkString) and
       (Copy(Anchor.StringValue, 1, 1) = '#') then
       AddDoc(Own + Anchor.StringValue, Schema);
+    { the anchors of the newer draft }
     Anchor := Item(Schema, '$anchor');
     if Anchor.Kind = jkString then
       AddDoc(Own + '#' + Anchor.StringValue, Schema);
@@ -578,9 +614,12 @@ begin
     if Anchor.Kind = jkString then
       AddDoc(Own + '#' + Anchor.StringValue, Schema);
     for I := 0 to High(Schema.Keys) do
+      { the values of enum and const are data, not schemas }
       if (Schema.Keys[I] <> 'enum') and (Schema.Keys[I] <> 'const') then
         Index(Schema.Values[I], Own, False);
   end;
+  { only the whole schema is checked, for inner values can be keywords of any
+    kind }
   if Top and (Schema.Kind <> jkObject) and (Schema.Kind <> jkBool) then
     raise ESchemaRefError.Create('A schema is an object, true or false');
 end;
@@ -604,16 +643,19 @@ var
 
   procedure Missing;
   begin
+    { the text as it stands in the schema }
     raise ESchemaRefError.Create('Unresolvable: ' + Ref);
   end;
 
 begin
+  { within the same document }
   if Copy(Ref, 1, 1) = '#' then
     Uri := Base
   else
     Uri := UrlParser.UrlDefrag(UrlParser.UrlJoin(Base, Ref)).Url;
   Fragment := UrlParser.UrlDefrag(Ref).Fragment;
   NewBase := Uri;
+  { a fragment without a slash is an anchor }
   if (Fragment <> '') and (Fragment[1] <> '/') then
   begin
     N := FindDoc(Uri + '#' + Fragment);
@@ -621,17 +663,22 @@ begin
       Missing;
     Exit(FDocs[N]);
   end;
+  { the document itself }
   N := FindDoc(Uri);
   if N < 0 then
     Missing;
   Result := FDocs[N];
+  { without a fragment it is the whole document }
   if Fragment = '' then
     Exit;
+  { a JSON pointer: one step for each part between slashes }
   Steps := UrlParser.Unquote(Copy(Fragment, 2, MaxInt)).Split(['/']);
   for I := 0 to High(Steps) do
   begin
+    { ~1 stands for a slash and ~0 for a tilde, in this order }
     Step := StringReplace(StringReplace(Steps[I], '~1', '/',
       [rfReplaceAll]), '~0', '~', [rfReplaceAll]);
+    { in a list the step is a number from 0 on }
     if Result.Kind = jkArray then
     begin
       N := StrToIntDef(Step, -1);
@@ -646,6 +693,7 @@ begin
         Missing;
       Result := Result.Values[N];
     end;
+    { an $id on the way changes the address for what is below it }
     if I < High(Steps) then
       NewBase := BaseOf(Result, NewBase);
   end;
@@ -659,6 +707,7 @@ var
   List: TSchemaErrors;
 begin
   List := nil;
+  { all errors are collected only to see whether there are any }
   Descend(List, Instance, Schema, Base);
   Result := List = nil;
 end;
@@ -668,6 +717,7 @@ procedure TSchemaValidator.Descend(var List: TSchemaErrors; const Instance,
 var
   I, J, First: Integer;
 begin
+  { true allows everything, false nothing }
   if Schema.Kind = jkBool then
   begin
     if not Schema.BoolValue then
@@ -679,15 +729,19 @@ begin
   Base := BaseOf(Schema, Base);
   for I := 0 to High(Schema.Keys) do
   begin
+    { in draft 7 a $ref hides its neighbours }
     if (FDraft = sdDraft7) and (Schema.Keys[I] <> '$ref') and
       HasKey(Schema, '$ref') then
       Continue;
     First := Length(List);
     Keyword(List, Schema.Keys[I], Schema.Values[I], Instance, Schema, Base);
+    { only the errors that this keyword has added }
     for J := First to High(List) do
     begin
+      { errors from deeper inside are filled already }
       if not List[J].Filled then
       begin
+        { some keywords have set another name themselves }
         if List[J].Validator = '' then
         begin
           List[J].Validator := Schema.Keys[I];
@@ -697,6 +751,7 @@ begin
         List[J].Schema := Schema;
         List[J].Filled := True;
       end;
+      { if and $ref do not show in the path, as in jsonschema }
       if (Schema.Keys[I] <> 'if') and (Schema.Keys[I] <> '$ref') then
         Prepend(List[J].SchemaPath, KeyStep(Schema.Keys[I]));
     end;
@@ -707,15 +762,18 @@ function IsFormat(const S, Name: string): Boolean;
 var
   I: Integer;
 begin
+  { a format that is not known allows everything }
   Result := True;
   case Name of
     'email', 'idn-email':
+      { the same simple check as in jsonschema }
       Result := Pos('@', S) > 0;
     'date', 'ipv4', 'ipv6', 'regex':
       try
         case Name of
           'date':
             begin
+              { the plain form only, not the other forms of ISO 8601 }
               if (Length(S) <> 10) or (S[5] <> '-') or (S[8] <> '-') then
                 Exit(False);
               DateTimeX.DateFromIsoFormat(S);
@@ -728,6 +786,7 @@ begin
               Result := Pos('%', S) = 0;
             end;
         else
+          { it is a pattern if it can be compiled }
           Re.ReCompile(S);
         end;
       except
@@ -739,6 +798,7 @@ begin
         if Length(S) <> 36 then
           Exit(False);
         for I := 1 to 36 do
+          { the four dashes }
           if I in [9, 14, 19, 24] then
           begin
             if S[I] <> '-' then
@@ -754,11 +814,13 @@ function IsMultiple(const V, Step: TJsonValue): Boolean;
 var
   Quotient: Double;
 begin
+  { whole numbers without rounding }
   if V.IsInt and Step.IsInt then
     Exit(V.IntValue mod Step.IntValue = 0);
   if Step.IsInt then
     { the % of Python with a float }
     Exit(Math.FMod(V.NumberValue, Step.NumberValue) = 0);
+  { how it is checked otherwise: the quotient must be a whole number }
   Quotient := V.NumberValue / Step.NumberValue;
   Result := not IsNan(Quotient) and not IsInfinite(Quotient) and
     (Int(Quotient) = Quotient);
@@ -781,6 +843,7 @@ var
 begin
   case Name of
     '$ref', '$dynamicRef':
+      { $dynamicRef is new in 2020-12; here it is resolved like $ref }
       if (Name = '$ref') or (FDraft = sdDraft202012) then
       begin
         Target := Resolve(Base, Value.StringValue, NewBase);
@@ -789,6 +852,7 @@ begin
     'type':
       begin
         Good := False;
+        { one type is enough; NewBase is only a name for the loop }
         for NewBase in NamesOf(Value) do
           Good := Good or IsType(Instance, NewBase);
         if not Good then
@@ -806,9 +870,11 @@ begin
       if not JsonEqual(Instance, Value) then
         Add(List, JsonRepr(Value) + ' was expected');
     'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum',
+    { other kinds than numbers are allowed by these keywords }
     'multipleOf':
       if Instance.Kind = jkNumber then
       begin
+        { the sign says which one is larger }
         N := CompareNumbers(Instance, Value);
         case Name of
           'minimum':
@@ -831,6 +897,7 @@ begin
         end;
       end;
     'minLength':
+      { the length is in characters, not in bytes }
       if (Instance.Kind = jkString) and
         (CharCount(Instance.StringValue) < Value.NumberValue) then
         if Value.NumberValue = 1 then
@@ -845,15 +912,18 @@ begin
         else
           Fail('is too long');
     'pattern':
+      { the pattern can be anywhere in the text }
       if (Instance.Kind = jkString) and
         not Found(Value.StringValue, Instance.StringValue) then
         Fail('does not match ' + JsonRepr(Value));
     'format':
+      { formats are checked only on request }
       if FCheckFormats and (Instance.Kind = jkString) and
         ((FDraft = sdDraft202012) or (Value.StringValue <> 'uuid')) and
         not IsFormat(Instance.StringValue, Value.StringValue) then
         Fail('is not a ' + JsonRepr(Value));
     'items', 'prefixItems', 'additionalItems', 'contains', 'minItems',
+    { lists have their own routine; other instances are allowed }
     'maxItems', 'uniqueItems', 'unevaluatedItems':
       if Instance.Kind = jkArray then
         ArrayKeyword(List, Name, Value, Instance, Schema, Base);
@@ -864,6 +934,7 @@ begin
       if Instance.Kind = jkObject then
         ObjectKeyword(List, Name, Value, Instance, Schema, Base);
     'allOf', 'anyOf', 'oneOf', 'not', 'if':
+      { these take the instance as a whole }
       CombineKeyword(List, Name, Value, Instance, Schema, Base);
   end;
 end;
@@ -881,7 +952,9 @@ var
   begin
     First := Length(List);
     Descend(List, Instance.Items[At], S, Base);
+    { the place in the instance }
     StepPath(List, First, IndexStep(At));
+    { and in the schema, when each item has a schema of its own }
     if WithIndex then
       StepSchema(List, First, IndexStep(At));
   end;
@@ -906,6 +979,7 @@ begin
     'items':
       if FDraft = sdDraft7 then
       begin
+        { draft 7: a list of schemas for the first items, or one for all }
         if Value.Kind = jkArray then
           for I := 0 to Min(Total, Length(Value.Items)) - 1 do
             CheckItem(I, Value.Items[I], True)
@@ -915,11 +989,14 @@ begin
       end
       else
       begin
+        { here items is for those after prefixItems only }
         Prefix := Length(Item(Schema, 'prefixItems').Items);
         if Total <= Prefix then
           Exit;
+        { false: no more items are allowed }
         if IsFalse(Value) then
         begin
+          { a single one is shown without a list around it }
           if Total - Prefix = 1 then
             Rest := Instance.Items[Prefix]
           else
@@ -936,19 +1013,23 @@ begin
             [Prefix, Text, Total - Prefix]) + JsonRepr(Rest));
         end
         else
+          { each of the rest against the same schema }
           for I := Prefix to Total - 1 do
             CheckItem(I, Value, False);
       end;
     'prefixItems':
       if FDraft = sdDraft202012 then
+        { items that are not there are no error }
         for I := 0 to Min(Total, Length(Value.Items)) - 1 do
           CheckItem(I, Value.Items[I], True);
     'additionalItems':
       begin
         Rest := Item(Schema, 'items');
+        { draft 7 only, and only when items is a list }
         if (FDraft <> sdDraft7) or (Rest.Kind <> jkArray) then
           Exit;
         Prefix := Length(Rest.Items);
+        { a schema for all the rest }
         if Value.Kind = jkObject then
           for I := Prefix to Total - 1 do
             CheckItem(I, Value, False)
@@ -958,6 +1039,7 @@ begin
       end;
     'contains':
       begin
+        { without limits one is enough }
         Least := 1;
         Most := Total;
         if FDraft = sdDraft202012 then
@@ -972,15 +1054,18 @@ begin
           if Fits(Instance.Items[I], Value, Base) then
           begin
             Inc(Matches);
+            { no need to look at the others }
             if Matches > Most then
             begin
               Add(List, 'Too many items match the given schema ' +
                 '(expected at most ' + IntToStr(Most) + ')');
+              { the keyword that has failed is maxContains, not contains }
               List[High(List)].Validator := 'maxContains';
               List[High(List)].ValidatorValue := Json.JsonInt(Most);
               Exit;
             end;
           end;
+        { enough of them }
         if Matches >= Least then
           Exit;
         if FDraft = sdDraft7 then
@@ -998,6 +1083,7 @@ begin
         end;
       end;
     'minItems':
+      { a limit can be written as 2.0, so it is compared as a float }
       if Total < Value.NumberValue then
         if Value.NumberValue = 1 then
           Add(List, JsonRepr(Instance) + ' should be non-empty')
@@ -1012,10 +1098,12 @@ begin
     'uniqueItems':
       if Value.BoolValue then
         for I := 1 to Total - 1 do
+          { each with all those before it }
           for J := 0 to I - 1 do
             if JsonEqual(Instance.Items[I], Instance.Items[J]) then
             begin
               Add(List, JsonRepr(Instance) + ' has non-unique elements');
+              { one message is enough }
               Exit;
             end;
     'unevaluatedItems':
@@ -1023,9 +1111,11 @@ begin
       begin
         Seen := nil;
         SetLength(Seen, Total);
+        { marks what the other keywords have looked at }
         FindEvaluated(Instance, Schema, Base, Seen);
         Text := '';
         Matches := 0;
+        { the others are in the message }
         for I := 0 to Total - 1 do
           if not Seen[I] then
           begin
@@ -1050,6 +1140,7 @@ begin
   if HasKey(Item(Schema, 'properties'), Key) then
     Exit;
   for Pattern in Item(Schema, 'patternProperties').Keys do
+    { one pattern that is found is enough }
     if Found(Pattern, Key) then
       Exit;
   Result := False;
@@ -1069,6 +1160,7 @@ var
     const Under: string; HasUnder: Boolean);
   begin
     First := Length(List);
+    { the value against the schema of its key }
     Descend(List, Instance.Values[Place], S, Base);
     StepPath(List, First, KeyStep(Instance.Keys[Place]));
     if HasUnder then
@@ -1088,24 +1180,29 @@ begin
       for I := 0 to High(Value.Keys) do
       begin
         At := KeyIndex(Instance, Value.Keys[I]);
+        { a key that is not there is no error here }
         if At >= 0 then
           CheckValue(At, Value.Values[I], Value.Keys[I], True);
       end;
     'patternProperties':
       for I := 0 to High(Value.Keys) do
         for J := 0 to High(Instance.Keys) do
+          { a key can fit more than one pattern, then all of them count }
           if Found(Value.Keys[I], Instance.Keys[J]) then
             CheckValue(J, Value.Values[I], Value.Keys[I], True);
     'additionalProperties':
       begin
         for I := 0 to High(Instance.Keys) do
           if not IsKnownKey(Schema, Instance.Keys[I]) then
+            { a schema for the others, or false }
             if Value.Kind = jkObject then
               CheckValue(I, Value, '', False)
             else
               AddExtra(Instance.Keys[I]);
+        { true allows them }
         if (Extras = nil) or not IsFalse(Value) then
           Exit;
+        { with patterns the message is another one }
         if HasKey(Schema, 'patternProperties') then
         begin
           Verb := ' do';
@@ -1122,9 +1219,11 @@ begin
       end;
     'propertyNames':
       for I := 0 to High(Instance.Keys) do
+        { the names are checked like texts }
         Descend(List, Json.JsonString(Instance.Keys[I]), Value, Base);
     'required':
       for I := 0 to High(Value.Items) do
+        { one message for each missing key }
         if not HasKey(Instance, Value.Items[I].StringValue) then
           Add(List, JsonRepr(Value.Items[I]) + ' is a required property');
     'minProperties':
@@ -1142,13 +1241,16 @@ begin
           Add(List, JsonRepr(Instance) + ' has too many properties');
     'dependencies', 'dependentRequired', 'dependentSchemas':
       begin
+        { dependencies is draft 7, the other two came later }
         if (Name = 'dependencies') <> (FDraft = sdDraft7) then
           Exit;
         for I := 0 to High(Value.Keys) do
         begin
+          { the rule counts only when the key is there }
           if not HasKey(Instance, Value.Keys[I]) then
             Continue;
           Dependency := Value.Values[I];
+          { a list: these keys have to be there, too }
           if Dependency.Kind = jkArray then
           begin
             for J := 0 to High(Dependency.Items) do
@@ -1159,6 +1261,7 @@ begin
           else
           begin
             First := Length(List);
+            { a schema: the whole object has to fit it }
             Descend(List, Instance, Dependency, Base);
             StepSchema(List, First, KeyStep(Value.Keys[I]));
           end;
@@ -1171,6 +1274,7 @@ begin
         SetLength(Seen, Length(Instance.Keys));
         FindEvaluated(Instance, Schema, Base, Seen);
         for I := 0 to High(Instance.Keys) do
+          { keys that no other keyword has looked at must fit this schema }
           if not Seen[I] and not Fits(Instance.Values[I], Value, Base) then
             AddExtra(Instance.Keys[I]);
         if Extras = nil then
@@ -1196,6 +1300,7 @@ var
   More: string;
 begin
   case Name of
+    { all of them; each error is kept }
     'allOf':
       for I := 0 to High(Value.Items) do
       begin
@@ -1206,6 +1311,7 @@ begin
     'anyOf', 'oneOf':
       begin
         All := nil;
+        { -1: none has fitted yet }
         Valid := -1;
         for I := 0 to High(Value.Items) do
         begin
@@ -1214,8 +1320,10 @@ begin
           if Inner = nil then
           begin
             Valid := I;
+            { one is enough for anyOf; oneOf looks at the others below }
             Break;
           end;
+          { the number of the alternative }
           StepSchema(Inner, 0, IndexStep(I));
           First := Length(All);
           SetLength(All, First + Length(Inner));
@@ -1226,14 +1334,17 @@ begin
         begin
           Add(List, JsonRepr(Instance) +
             ' is not valid under any of the given schemas');
+          { the errors of all alternatives are kept with this one }
           SetLength(List[High(List)].Context, Length(All));
           for J := 0 to High(All) do
             List[High(List)].Context[J] := All[J];
         end
+        { one has fitted; no other may }
         else if Name = 'oneOf' then
         begin
           More := '';
           for I := Valid + 1 to High(Value.Items) do
+            { those before Valid did not fit, so only later ones are tried }
             if Fits(Instance, Value.Items[I], Base) then
               More := More + JsonRepr(Value.Items[I]) + ', ';
           if More <> '' then
@@ -1247,9 +1358,11 @@ begin
           JsonRepr(Value));
     'if':
       begin
+        { the errors of the if itself are not reported, it only decides }
         More := 'else';
         if Fits(Instance, Value, Base) then
           More := 'then';
+        { a missing branch allows everything }
         if HasKey(Schema, More) then
         begin
           First := Length(List);
@@ -1269,6 +1382,7 @@ var
   NewBase, Name, Pattern: string;
   IsList: Boolean;
 begin
+  { true and false look at nothing }
   if Schema.Kind <> jkObject then
     Exit;
   IsList := Instance.Kind = jkArray;
@@ -1284,6 +1398,7 @@ begin
           FindEvaluated(Instance, Target, NewBase, Seen);
         end;
       'items':
+        { Seen has one mark for each item, or for each property }
         if IsList then
           for I := 0 to High(Seen) do
             Seen[I] := True;
@@ -1294,6 +1409,7 @@ begin
       'contains', 'unevaluatedItems':
         if IsList then
           for I := 0 to High(Seen) do
+            { only those that fit count as looked at }
             if Fits(Instance.Items[I], Value, Base) then
               Seen[I] := True;
       'properties':
@@ -1313,17 +1429,20 @@ begin
               if Found(Pattern, Instance.Keys[I]) then
                 Seen[I] := True;
       'dependentSchemas':
+        { only the schemas whose key is there }
         for J := 0 to High(Value.Keys) do
           if HasKey(Instance, Value.Keys[J]) then
             FindEvaluated(Instance, Value.Values[J], Base, Seen);
       'allOf', 'oneOf', 'anyOf':
         for J := 0 to High(Value.Items) do
+          { only alternatives that fit }
           if Fits(Instance, Value.Items[J], Base) then
             FindEvaluated(Instance, Value.Items[J], Base, Seen);
       'if':
         if Fits(Instance, Value, Base) then
         begin
           FindEvaluated(Instance, Value, Base, Seen);
+          { the condition holds, so its own marks count, too }
           FindEvaluated(Instance, Item(Schema, 'then'), Base, Seen);
         end
         else
@@ -1340,6 +1459,7 @@ end;
 function TSchemaValidator.Errors(const Instance: TJsonValue): TSchemaErrors;
 begin
   Result := nil;
+  { the empty base is the schema itself }
   Descend(Result, Instance, FSchema, '');
 end;
 
@@ -1349,6 +1469,7 @@ var
 begin
   List := Errors(Instance);
   if List <> nil then
+    { the first error; the function Validate below gives the best one }
     raise ESchemaValidationError.CreateError(List[0]);
 end;
 
@@ -1356,6 +1477,7 @@ end;
 
 function DraftFor(const Schema: TJsonValue): TSchemaDraft;
 begin
+  { any other draft, or none, is taken as the newest }
   if Pos('json-schema.org/draft-07/', Item(Schema, '$schema').StringValue)
     > 0 then
     Result := sdDraft7
@@ -1370,6 +1492,7 @@ var
 begin
   Validator := TSchemaValidator.Create(Schema, DraftFor(Schema));
   try
+    { False when there are no errors }
     if BestMatch(Validator.Errors(Instance), Best) then
       raise ESchemaValidationError.CreateError(Best);
   finally

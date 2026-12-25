@@ -342,6 +342,7 @@ uses
 const
   CRLF = #13#10;
   { an argument that is None }
+  { a character that no real argument has }
   NoneArg = #0'None';
   AllowedVersions: array[0..1] of string = ('IMAP4REV1', 'IMAP4');
   Months: array[1..12] of string = ('Jan', 'Feb', 'Mar', 'Apr', 'May',
@@ -379,6 +380,7 @@ begin
   Result.IsNone := False;
   Result.IsTuple := False;
   Result.IsList := False;
+  { a new text clears all other fields }
   Result.Text := S;
   Result.Literal := '';
   Result.SubList := nil;
@@ -424,6 +426,7 @@ begin
   Result := '[';
   for I := 0 to High(Data) do
   begin
+    { as Python shows the list }
     if I > 0 then
       Result := Result + ', ';
     Result := Result + ItemRepr(Data[I]);
@@ -447,6 +450,7 @@ end;
 { bool(data[-1]) }
 function LastIsTrue(const Data: TImapDataArray): Boolean;
 begin
+  { only the last item counts }
   with Data[High(Data)] do
     Result := IsTuple or IsList or (not IsNone and (Text <> ''));
 end;
@@ -478,6 +482,7 @@ end;
 { S in parentheses, if it has none }
 function Parenthesized(const S: string): string;
 begin
+  { Python looks at the first character, so an empty text fails }
   if S = '' then
     raise EPyIndexError.Create('string index out of range');
   if (S[1] = '(') and (S[Length(S)] = ')') then
@@ -488,6 +493,7 @@ end;
 
 function Quote(const S: string): string;
 begin
+  { the backslash first, or the new ones would be doubled }
   Result := StringReplace(S, '\', '\\', [rfReplaceAll]);
   Result := '"' + StringReplace(Result, '"', '\"', [rfReplaceAll]) + '"';
 end;
@@ -504,6 +510,7 @@ procedure TIMAP4Client.Init(const TagPrefix: string);
 begin
   FDebug := ImapDefaultDebug;
   FOnDebug := ImapDefaultOnDebug;
+  { the state before the login, too }
   FState := 'LOGOUT';
   FEncoding := 'ascii';
   FTagPre := TagPrefix;
@@ -514,6 +521,7 @@ constructor TIMAP4Client.Create(const AHost: string; APort: Integer;
 begin
   inherited Create;
   Init(TagPrefix);
+  { open the line, then read the welcome }
   Open(AHost, APort, Timeout);
   InitConnection;
 end;
@@ -522,6 +530,7 @@ constructor TIMAP4Client.Create(Stream: TStream; const TagPrefix: string);
 begin
   inherited Create;
   Init(TagPrefix);
+  { any stream can stand for the network, as in the tests }
   FSock := TStreamSocket.Create(Stream);
   FFile := FSock.MakeBinary('rb');
   InitConnection;
@@ -529,6 +538,7 @@ end;
 
 destructor TIMAP4Client.Destroy;
 begin
+  { it may not have been closed yet }
   if (FSock <> nil) and not FSock.Closed then
     try
       Shutdown;
@@ -536,6 +546,7 @@ begin
       on E: EPyOSError do
         { a destructor does not raise };
     end;
+  { the file reads from the socket, so it goes first }
   FFile.Free;
   FSock.Free;
   FOwnContext.Free;
@@ -551,6 +562,7 @@ begin
   { a unique tag for this session }
   if FTagPre = '' then
   begin
+    { a number from 4096 on always has four letters }
     Randomize;
     FTagPre := Int2AP(4096 + Random(65536 - 4096));
   end;
@@ -564,6 +576,7 @@ begin
     Version := PythonReprBytes(FWelcome)
   else
     Version := 'None';
+  { the server knows the user already }
   if UntaggedIndex('PREAUTH') >= 0 then
     FState := 'AUTH'
   else if UntaggedIndex('OK') >= 0 then
@@ -580,11 +593,13 @@ begin
         Version := Version + ', ';
       Version := Version + PythonReprStr(FCapabilities[I]);
     end;
+    { Python shows a tuple of one with a comma }
     if Length(FCapabilities) = 1 then
       Version := Version + ',';
     Mesg('CAPABILITIES: (' + Version + ')');
   end;
   for Version in AllowedVersions do
+    { the newest version that both know }
     if Contains(FCapabilities, Version) then
     begin
       FProtocolVersion := Version;
@@ -595,6 +610,7 @@ end;
 
 procedure TIMAP4Client.CloseWithLogout;
 begin
+  { nothing to do }
   if FState = 'LOGOUT' then
     Exit;
   try
@@ -609,6 +625,7 @@ function TIMAP4Client.CreateSocket(const Timeout: Double): TPySocket;
 var
   Name: string;
 begin
+  { 0 would mean not to wait at all }
   if Timeout = 0 then
     raise EPyValueError.Create(
       'Non-blocking socket (timeout=0) is not supported');
@@ -643,6 +660,7 @@ var
 begin
   Result := '';
   Count := 0;
+  { one read may give less than asked for }
   repeat
     Data := FFile.Read(Min(Size - Count, SafeBufSize));
     if Data = nil then
@@ -655,6 +673,7 @@ end;
 
 function TIMAP4Client.ReadLine: string;
 begin
+  { one byte more than allowed shows that the line is too long }
   Result := StrOf(FFile.ReadLine(ImapMaxLine + 1));
   if Length(Result) > ImapMaxLine then
     raise EIMAP4Error.CreateFmt('got more than %d bytes', [ImapMaxLine]);
@@ -672,6 +691,7 @@ begin
   FFile.Close;
   try
     try
+      { tell the server that nothing more comes }
       FSock.Shutdown(SHUT_RDWR);
     except
       { The server might already have closed the connection. On Windows,
@@ -711,6 +731,7 @@ end;
 
 procedure TIMAP4Client.Log(const S: string);
 begin
+  { the oldest line is written over }
   FLogged[FLogIndex].Used := True;
   FLogged[FLogIndex].Line := S;
   FLogged[FLogIndex].Time := Now;
@@ -726,6 +747,7 @@ begin
     Inc(Count, Ord(FLogged[I].Used));
   Mesg(Format('last %d IMAP4 interactions:', [Count]));
   for I := 0 to High(FLogged) do
+    { start with the oldest one }
     with FLogged[(FLogIndex + I) mod Length(FLogged)] do
       if Used then
         Mesg(Line, Time);
@@ -803,6 +825,7 @@ begin
   Tag := '';
   Typ := '';
   Data := '';
+  { only our own tags count }
   if Copy(S, 1, Length(FTagPre)) <> FTagPre then
     Exit;
   P := Length(FTagPre) + 1;
@@ -814,8 +837,10 @@ begin
   Typ := Take(S, P, ['A'..'Z']);
   if (Typ = '') or (Copy(S, P, 1) <> ' ') then
     Exit;
+  { all the rest, spaces too }
   Data := Copy(S, P + 1, MaxInt);
   Result := True;
+  { the groups are for the debug output only }
   if FDebug < 5 then
     Exit;
   for P := 0 to 2 do
@@ -840,6 +865,7 @@ begin
   Typ := '';
   Data.Found := False;
   Data.Text := '';
+  { a response without a tag begins with a star }
   if Copy(S, 1, 2) <> '* ' then
     Exit;
   P := 3;
@@ -853,6 +879,7 @@ begin
   Typ := Take(S, P, UpperOrDash);
   if Typ = '' then
     Exit;
+  { the data may be missing }
   Data.Found := Copy(S, P, 1) = ' ';
   if Data.Found then
     Data.Text := Copy(S, P + 1, MaxInt);
@@ -881,6 +908,7 @@ begin
     Exit;
   { None and b'' are the same to all who read it }
   FContinuation := '';
+  { the text after the plus sign }
   if Copy(S, 2, 1) = ' ' then
     FContinuation := Copy(S, 3, MaxInt);
   if FDebug < 5 then
@@ -901,9 +929,11 @@ var
 begin
   Result := False;
   Size := 0;
+  { the line must end with the size in braces }
   if (S = '') or (S[Length(S)] <> '}') then
     Exit;
   P := Length(S) - 1;
+  { go back over the digits }
   while (P > 0) and (S[P] in Digits) do
     Dec(P);
   if (P = 0) or (S[P] <> '{') then
@@ -932,6 +962,7 @@ begin
   Result := False;
   Typ := '';
   Data := '';
+  { a code in brackets, such as [READ-ONLY] }
   if Copy(S, 1, 1) <> '[' then
     Exit;
   P := 2;
@@ -943,6 +974,7 @@ begin
   begin
     { up to the last bracket }
     Last := Length(S);
+    { from the end, as the data can have brackets too }
     while S[Last] <> ']' do
     begin
       Dec(Last);
@@ -968,6 +1000,7 @@ end;
 
 function TIMAP4Client.UntaggedIndex(const Typ: string): Integer;
 begin
+  { the newest are at the end, but each type is there only once }
   Result := High(FUntagged);
   while (Result >= 0) and (FUntagged[Result].Typ <> Typ) do
     Dec(Result);
@@ -993,12 +1026,14 @@ begin
     Mesg(Format('untagged_responses[%s] %d += ["%s"]', [Typ, Count,
       ItemRepr(Item)]));
   end;
+  { the first response of this type }
   if I < 0 then
   begin
     I := Length(FUntagged);
     SetLength(FUntagged, I + 1);
     FUntagged[I].Typ := Typ;
   end;
+  { more responses of one type are kept in order }
   Count := Length(FUntagged[I].Data);
   SetLength(FUntagged[I].Data, Count + 1);
   FUntagged[I].Data[Count] := Item;
@@ -1027,11 +1062,13 @@ begin
   Result := ReadLine;
   if Result = '' then
     raise EIMAP4Abort.Create('socket error: EOF');
+  { without it the line was cut off }
   { Protocol mandates all lines terminated by CRLF }
   if Copy(Result, Length(Result) - 1, 2) <> CRLF then
     raise EIMAP4Abort.Create('socket error: unterminated line: ' +
       PythonReprBytes(Result));
   SetLength(Result, Length(Result) - 2);
+  { without debugging it is kept for later }
   if FDebug >= 4 then
     Mesg('< ' + PythonReprBytes(Result))
   else
@@ -1052,6 +1089,7 @@ begin
   { Command completion response? }
   if MatchTagged(Line, Tag, Typ, Dat) then
   begin
+    { a tag that nobody waits for }
     I := TaggedIndex(Tag);
     if I < 0 then
       raise EIMAP4Abort.Create('unexpected tagged response: ' +
@@ -1066,6 +1104,7 @@ begin
     { '*' (untagged) responses? }
     if MatchUntagged(Line, False, Tag, Typ, Data) then
       Dat := Data.Text
+    { a number before the type, as in 3 EXISTS }
     else if MatchUntagged(Line, True, Dat, Typ, Data) then
     begin
       if Data.Text <> '' then
@@ -1094,6 +1133,7 @@ begin
     AppendUntagged(Typ, Item);
   end;
   { Bracketed response information? }
+  { the code is stored like a response of its own }
   if ((Typ = 'OK') or (Typ = 'NO') or (Typ = 'BAD')) and
     MatchResponseCode(Dat, Code, Tag) then
   begin
@@ -1112,9 +1152,11 @@ var
   Line: string;
 begin
   repeat
+    { read until the answer to this tag is there }
     I := TaggedIndex(Tag);
     if FTagged[I].Done then
     begin
+      { give it to the caller and forget it }
       Result := FTagged[I].Answer;
       System.Delete(FTagged, I, 1);
       Exit;
@@ -1133,6 +1175,7 @@ begin
     end;
     { If we've seen a BYE at this point, the socket will be closed, so
       report the BYE now. }
+    { the server has closed the line }
     CheckBye;
     { Some have reported "unexpected response" exceptions. Note that
       ignoring them here causes loops. }
@@ -1158,6 +1201,7 @@ begin
   if (Length(R.Data) = 1) and R.Data[0].IsNone then
     raise EIMAP4Error.Create('no CAPABILITY response from server');
   Text := CodecDecodeBytes(BytesOf(R.Data[High(R.Data)].Text), FEncoding);
+  { split at spaces }
   FCapabilities := PythonSplit(UpperCase(Text), True);
 end;
 
@@ -1170,6 +1214,7 @@ begin
   Result := FTagPre + IntToStr(FTagNum);
   Inc(FTagNum);
   I := Length(FTagged);
+  { the tag waits for its answer from now on }
   SetLength(FTagged, I + 1);
   FTagged[I].Tag := Result;
   FTagged[I].Done := False;
@@ -1197,6 +1242,7 @@ begin
       Result := 'SELECTED';
   else
     Result := '';
+    { commands that Xatom has added }
     for I := 0 to High(FExtensions) do
       if FExtensions[I].Name = Name then
         Result := FExtensions[I].State;
@@ -1208,6 +1254,7 @@ var
   States: string;
 begin
   States := StatesOf(Name);
+  { with commas on both sides, so that AUTH does not match NONAUTH }
   if Pos(', ' + FState + ',', ', ' + States + ',') = 0 then
     raise EIMAP4Error.CreateFmt('command %s illegal in state %s, ' +
       'only allowed in states %s', [Name, FState, States]);
@@ -1236,6 +1283,7 @@ var
 begin
   Text := '';
   if Challenge <> '' then
+    { the challenge comes in base 64 }
     Text := StrOf(A2bBase64(BytesOf(Challenge)));
   Answer := '';
   Abort := False;
@@ -1258,23 +1306,29 @@ begin
   try
     CheckState(Name);
   except
+    { the literal of this command must not go with the next one }
     FLiteralKind := lkNone;
     raise;
   end;
+  { old results must not be taken for the new one }
   DropUntagged(UntaggedIndex('OK'));
   DropUntagged(UntaggedIndex('NO'));
   DropUntagged(UntaggedIndex('BAD'));
+  { the server has taken away the right to write }
   if (UntaggedIndex('READ-ONLY') >= 0) and not FIsReadonly then
     raise EIMAP4ReadOnly.Create('mailbox status changed to READ-ONLY');
   Result := NewTag;
   Data := Result + ' ' + Encoded(Name);
   for Arg in Args do
+    { an argument that is None is left out }
     if Arg <> NoneArg then
       Data := Data + ' ' + Encoded(Arg);
   Kind := FLiteralKind;
   Literal := FLiteral;
+  { used up now }
   FLiteralKind := lkNone;
   if Kind = lkBytes then
+    { the server learns the size before the bytes }
     Data := Data + ' {' + IntToStr(Length(Literal)) + '}';
   if FDebug >= 4 then
     Mesg('> ' + PythonReprBytes(Data))
@@ -1295,6 +1349,7 @@ begin
       Mesg('write literal size ' + IntToStr(Length(Literal)));
     SendOrAbort(Literal);
     SendOrAbort(CRLF);
+  { a login may take several rounds, a literal only one }
   until Kind = lkBytes;
 end;
 
@@ -1305,11 +1360,13 @@ var
 begin
   IsLogout := Name = 'LOGOUT';
   { BYE is expected after LOGOUT }
+  { for any other command it means that the line is closed }
   if not IsLogout then
     CheckBye;
   try
     Result := GetTaggedResponse(Tag, IsLogout);
   except
+    { the message tells which command it was }
     on E: EIMAP4Abort do
       raise EIMAP4Abort.Create('command: ' + Name + ' => ' + E.Message);
     on E: EIMAP4Error do
@@ -1317,6 +1374,7 @@ begin
   end;
   if not IsLogout then
     CheckBye;
+  { the server has not understood the command }
   if Result.Typ = 'BAD' then
     raise EIMAP4Error.CreateFmt('%s command error: %s %s', [Name,
       Result.Typ, ImapDataRepr(Result.Data)]);
@@ -1335,14 +1393,17 @@ var
 begin
   Result.Typ := Typ;
   Result.Data := Dat;
+  { refused, so there is no data }
   if Typ = 'NO' then
     Exit;
   I := UntaggedIndex(Name);
+  { it worked, but there was no such response }
   if I < 0 then
   begin
     Result.Data := NoData;
     Exit;
   end;
+  { each response is given out once }
   Result.Data := FUntagged[I].Data;
   DropUntagged(I);
   if FDebug >= 5 then
@@ -1375,6 +1436,7 @@ var
   R: TImapResult;
 begin
   Result := UntaggedResponse('OK', NoData, 'RECENT');
+  { the server has told it already }
   if LastIsTrue(Result.Data) then
     Exit;
   R := Noop;  { Prod server for response }
@@ -1392,14 +1454,17 @@ var
   Name, FlagArg, DateArg, Data: string;
 begin
   Name := Mailbox;
+  { the mailbox that always exists }
   if Name = '' then
     Name := 'INBOX';
   FlagArg := NoneArg;
+  { the flags must stand in parentheses }
   if Flags <> '' then
     FlagArg := Parenthesized(Flags);
   DateArg := NoneArg;
   if DateTimeStr <> '' then
     DateArg := Time2Internaldate(DateTimeStr);
+  { mail always has CRLF at the end of its lines }
   Data := MapCRLF(Message);
   if FUtf8Enabled then
     Data := 'UTF8 (' + Data + ')';
@@ -1411,6 +1476,7 @@ function TIMAP4Client.Authenticate(const Mechanism: string;
   AuthObject: TImapAuthMethod): TImapResult;
 begin
   FLiteralKind := lkAuthenticator;
+  { the method gives an answer to each question of the server }
   FAuthObject := AuthObject;
   Result := SimpleCommand('AUTHENTICATE', [UpperCase(Mechanism)]);
   if Result.Typ <> 'OK' then
@@ -1465,6 +1531,7 @@ begin
     raise EIMAP4Error.Create('Server does not support ENABLE');
   Result := SimpleCommand('ENABLE', [CapabilityName]);
   if (Result.Typ = 'OK') and
+    { from now on all texts go out as UTF-8 }
     (Pos('UTF8=ACCEPT', UpperCase(CapabilityName)) > 0) then
   begin
     FUtf8Enabled := True;
@@ -1505,6 +1572,7 @@ var
   R, Quota, Roots: TImapResult;
 begin
   R := SimpleCommand('GETQUOTAROOT', [Mailbox]);
+  { two kinds of response belong to this command }
   Quota := UntaggedResponse(R.Typ, R.Data, 'QUOTA');
   Roots := UntaggedResponse(Quota.Typ, R.Data, 'QUOTAROOT');
   Result.Typ := Roots.Typ;
@@ -1522,6 +1590,7 @@ end;
 
 function TIMAP4Client.Login(const User, Password: string): TImapResult;
 begin
+  { only the password gets quotes, as in Python }
   Result := SimpleCommand('LOGIN', [User, Quote(Password)]);
   if Result.Typ <> 'OK' then
     raise EIMAP4Error.Create(ItemRepr(Result.Data[High(Result.Data)]));
@@ -1542,6 +1611,7 @@ var
   H: THmac;
 begin
   Abort := False;
+  { the password itself never goes over the network }
   H := THmac.Create(BytesOf(FPassword), haMd5);
   try
     H.Update(BytesOf(Challenge));
@@ -1553,6 +1623,7 @@ end;
 
 function TIMAP4Client.Logout: TImapResult;
 begin
+  { the state changes even when the server does not answer }
   FState := 'LOGOUT';
   Result := SimpleCommand('LOGOUT', []);
   Shutdown;
@@ -1619,6 +1690,7 @@ function TIMAP4Client.Search(const Charset: string;
 begin
   if Charset = '' then
     Exit(UntaggedCommand('SEARCH', Criteria, 'SEARCH'));
+  { all text is UTF-8 then }
   if FUtf8Enabled then
     raise EIMAP4Error.Create('Non-None charset not valid in UTF8 mode');
   Result := UntaggedCommand('SEARCH', Joined('CHARSET', Charset, Criteria),
@@ -1635,6 +1707,7 @@ begin
   FIsReadonly := Readonly;
   Name := 'SELECT';
   if Readonly then
+    { this opens it without the right to change }
     Name := 'EXAMINE';
   Result := SimpleCommand(Name, [Mailbox]);
   if Result.Typ <> 'OK' then
@@ -1649,6 +1722,7 @@ begin
       DumpUntagged;
     raise EIMAP4ReadOnly.Create(Mailbox + ' is not writable');
   end;
+  { how many messages there are }
   I := UntaggedIndex('EXISTS');
   if I >= 0 then
     Result.Data := Copy(FUntagged[I].Data)
@@ -1694,6 +1768,7 @@ begin
   if Context = nil then
   begin
     if FOwnContext = nil then
+      { as in Python, the certificate is not checked }
       FOwnContext := CreateUnverifiedContext;
     Context := FOwnContext;
   end;
@@ -1703,12 +1778,14 @@ begin
   { Discard received state before TLS was established since data could
     have been injected by a MITM. The old file goes too. }
   FUntagged := nil;
+  { the same line, from now on encrypted }
   Wrapped := Context.WrapSocket(FSock, False, FHost);
   FreeAndNil(FFile);
   FSock.Free;
   FSock := Wrapped;
   FFile := FSock.MakeBinary('rb');
   FTlsEstablished := True;
+  { the server may offer more after this }
   ReadCapabilities;
   Result := UntaggedResponse(R.Typ, R.Data, 'STARTTLS');
 end;
@@ -1754,6 +1831,7 @@ begin
   All[0] := Name;
   for I := 0 to High(Args) do
     All[I + 1] := Args[I];
+  { the answer comes under the name FETCH, except for these three }
   Answer := 'FETCH';
   if (Name = 'SEARCH') or (Name = 'SORT') or (Name = 'THREAD') then
     Answer := Name;
@@ -1781,6 +1859,7 @@ var
   I: Integer;
 begin
   Upper := UpperCase(Name);
+  { a name that is not known is allowed in the state of now }
   if StatesOf(Upper) = '' then
   begin
     I := Length(FExtensions);
@@ -1811,6 +1890,7 @@ var
 begin
   Plain := inherited CreateSocket(Timeout);
   try
+    { the encryption starts at once, before the welcome }
     Result := FContext.WrapSocket(Plain, False, FHost);
   finally
     Plain.Free;
@@ -1826,10 +1906,12 @@ var
 begin
   N := QWord(Num);
   if Num < 0 then
+    { the lowest number has no positive form, so go by its bits }
     N := QWord(not Num) + 1;
   Result := '';
   while N <> 0 do
   begin
+    { one letter for each 4 bits, the highest first }
     Result := Chr(Ord('A') + Integer(N and 15)) + Result;
     N := N shr 4;
   end;
@@ -1847,6 +1929,7 @@ begin
   Limit := Pos(#10, S);
   if Limit = 0 then
     Limit := Length(S) + 1;
+  { from the end, as .* takes as much as it can }
   for Result := Limit downto 1 do
     if (Copy(S, Result, Length(Key)) = Key) and
       Fits(S, Result + Length(Key)) then
@@ -1870,6 +1953,7 @@ begin
   if P = 0 then
     Exit;
   Inc(P, Length(Key));
+  { between the parentheses }
   Result := PythonSplit(Copy(Resp, P, Pos(')', Resp, P) - P));
 end;
 
@@ -1877,6 +1961,7 @@ function Time2Internaldate(const DateTimeStr: string): string;
 begin
   if DateTimeStr = '' then
     raise EPyIndexError.Create('string index out of range');
+  { only a text in quotes is taken as a date }
   if (DateTimeStr[1] <> '"') or
     (DateTimeStr[Length(DateTimeStr)] <> '"') then
     raise EPyValueError.Create('date_time not of a known type');
@@ -1892,6 +1977,7 @@ begin
   Result := Format('"%.2d-%s-%.4d %.2d:%.2d:%.2d %s%.2d%.2d', [D,
     Months[Mo], Y, H, Mi, S, BoolToStr(OffsetSeconds < 0, '-', '+'),
     A div 3600, A div 60 mod 60]);
+  { seconds appear only when the zone has some }
   if A mod 60 <> 0 then
     Result := Result + Format('%.2d', [A mod 60]);
   Result := Result + '"';
@@ -1900,6 +1986,7 @@ end;
 function FloorDivI(A, B: Int64): Int64;
 begin
   Result := A div B;
+  { round down, not towards zero }
   if ((A mod B) <> 0) and
     ((A < 0) <> (B < 0)) then
     Dec(Result);
@@ -1911,6 +1998,7 @@ var
   Yy, Era, Yoe, Mp, Doy, Doe: Int64;
 begin
   Yy := Y;
+  { count from March, so that a leap day comes last }
   if M <= 2 then
     Dec(Yy);
   Era := FloorDivI(Yy, 400);
@@ -1961,6 +2049,7 @@ begin
   Result.Hour := Tm^.Hour_;
   Result.Minute := Tm^.Min_;
   Result.Second := Tm^.Sec_;
+  { Sunday is 0 in C and 6 in Python }
   Result.WeekDay := (Tm^.Wday_ + 6) mod 7;
   Result.YearDay := Tm^.Yday_ + 1;
   Result.IsDst := Tm^.Isdst_;
@@ -1985,6 +2074,7 @@ begin
     Inc(Whole);
   P := LocalParts(Whole);
   Result := Time2InternaldateParts(P.Year, P.Month, P.Day, P.Hour,
+    { the zone: the local time read as UT, less the real time }
     P.Minute, P.Second, TimeGm(P.Year, P.Month, P.Day, P.Hour, P.Minute,
     P.Second) - Whole);
 end;
@@ -2000,10 +2090,12 @@ var
   C: Char;
 begin
   Result := False;
+  { too short }
   if Length(S) < P + Length(DateShape) - 1 then
     Exit;
   for I := 1 to Length(DateShape) do
   begin
+    { each character must fit its place in the shape }
     C := S[P + I - 1];
     case DateShape[I] of
       '0': Result := C in ['0'..'9'];
@@ -2038,11 +2130,13 @@ begin
   if not Result then
     Exit;
   Text := Copy(Resp, P + Length(DateKey), Length(DateShape));
+  { the number of the month }
   Mon := 12;
   while (Mon > 0) and (Months[Mon] <> Copy(Text, 4, 3)) do
     Dec(Mon);
   if Mon = 0 then
     raise EPyKeyError.Create(PythonReprBytes(Copy(Text, 4, 3)));
+  { the server gives hours and minutes }
   { INTERNALDATE timezone must be subtracted to get UT }
   Zone := (Number(23, 2) * 60 + Number(25, 2)) * 60;
   if Text[22] = '-' then

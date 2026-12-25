@@ -158,6 +158,7 @@ function Fields(const NamesAndValues: array of string): TFields;
 
 implementation
 
+{ pairs of a name and a value, as an array }
 function Fields(const NamesAndValues: array of string): TFields;
 var
   I: Integer;
@@ -175,6 +176,7 @@ begin
   Result := SameText(Copy(S, 1, Length(Start)), Start);
 end;
 
+{ a whole address, unlike a path below the base }
 function IsWhole(const Url: string): Boolean;
 begin
   Result := StartsText('http://', Url) or StartsText('https://', Url);
@@ -191,6 +193,8 @@ begin
   Q := P + 3;
   while (Q <= Length(Url)) and not (Url[Q] in ['/', '?', '#']) do
     Inc(Q);
+  { capitals do not count in scheme and server, and the usual port is the same
+    as none }
   Result := LowerCase(Copy(Url, 1, Q - 1));
   if StartsText('http://', Result) and
     (Copy(Result, Length(Result) - 2, 3) = ':80') then
@@ -201,17 +205,21 @@ begin
 end;
 
 { path and query }
+{ what stands in the first line of the request, which Digest signs }
 function TargetOf(const Url: string): string;
 var
   P: Integer;
 begin
+  { the caller has checked that there is a scheme }
   P := Pos('://', Url) + 3;
   while (P <= Length(Url)) and not (Url[P] in ['/', '?', '#']) do
     Inc(P);
   Result := Copy(Url, P, Length(Url));
+  { the part after # stays in the browser }
   P := Pos('#', Result);
   if P > 0 then
     SetLength(Result, P - 1);
+  { an address without a path, perhaps with a query }
   if (Result = '') or (Result[1] <> '/') then
     Result := '/' + Result;
 end;
@@ -224,6 +232,7 @@ begin
   Result := Json.JsonParse(Text);
 end;
 
+{ any 2xx }
 function TApiReply.Ok: Boolean;
 begin
   Result := (Status >= 200) and (Status < 300);
@@ -234,6 +243,7 @@ begin
   Result := Parsed(Text);
 end;
 
+{ as raise_for_status in requests }
 procedure TApiReply.Check;
 var
   E: EApiError;
@@ -241,6 +251,7 @@ begin
   if Ok then
     Exit;
   E := EApiError.CreateFmt('%d %s for %s', [Status, Reason, Url]);
+  { the answer goes along, since most servers explain the error there }
   E.Status := Status;
   E.Body := Text;
   raise E;
@@ -248,6 +259,7 @@ end;
 
 { ---- TApiClient ---- }
 
+{ the base ends without a slash, since the paths begin with one }
 constructor TApiClient.Create(const BaseUrl: string);
 begin
   inherited Create;
@@ -259,6 +271,7 @@ begin
   Timeout := 30;
 end;
 
+{ the opener owns its handlers }
 destructor TApiClient.Destroy;
 begin
   DropOpener;
@@ -266,11 +279,13 @@ begin
   inherited Destroy;
 end;
 
+{ made again at the next request, with the new settings }
 procedure TApiClient.DropOpener;
 begin
   FreeAndNil(FOpener);
 end;
 
+{ none switches off the proxies of the environment, '' uses them }
 procedure TApiClient.SetProxy(const Value: string);
 begin
   FProxy := Value;
@@ -283,6 +298,7 @@ begin
   DropOpener;
 end;
 
+{ made at the first request }
 function TApiClient.Opener: TOpenerDirector;
 var
   Proxies: TUrlDict;
@@ -291,10 +307,12 @@ begin
   if FOpener = nil then
   begin
     Handlers := nil;
+    { Insert puts each handler in front }
     if FContext <> nil then
       Insert(THTTPSHandler.Create(FContext), Handlers, 0);
     if FProxy <> '' then
     begin
+      { an empty dictionary means no proxy at all }
       Proxies := Default(TUrlDict);
       if FProxy <> 'none' then
       begin
@@ -302,6 +320,7 @@ begin
           Proxies.SetItem('http', FProxy)
         else
           Proxies.SetItem('http', 'http://' + FProxy);
+        { the same proxy for both schemes }
         Proxies.SetItem('https', Proxies.Get('http'));
       end;
       Insert(TProxyHandler.Create(Proxies), Handlers, 0);
@@ -311,6 +330,7 @@ begin
   Result := FOpener;
 end;
 
+{ a path may be a whole address, for links in an answer }
 function TApiClient.FullUrl(const Path: string): string;
 begin
   if IsWhole(Path) then
@@ -323,11 +343,14 @@ begin
     Result := FBase + '/' + Path;
 end;
 
+{ the login goes only to the server of the base address. A link in an answer
+  can lead to another server, which must not see the password }
 function TApiClient.Trusted(const Url: string): Boolean;
 begin
   Result := (FBase = '') or (OriginOf(FBase) = OriginOf(Url));
 end;
 
+{ each kind of login begins by dropping the one before }
 procedure TApiClient.Forget;
 begin
   FLogin := NoLogin;
@@ -374,11 +397,13 @@ begin
   FLogin := WithOAuth1;
 end;
 
+{ a token that the program has already; with a TokenUrl it can be renewed }
 procedure TApiClient.UseToken(const AToken: TOAuth2Token;
   const TokenUrl, ClientId, ClientSecret: string);
 var
   Keep: TOAuth2Token;
 begin
+  { a copy, as AToken can be the field that Forget clears }
   Keep := AToken;
   Forget;
   FToken := Keep;
@@ -388,6 +413,7 @@ begin
   FLogin := WithOAuth2;
 end;
 
+{ the client logs in for itself, so there is always a way to a new token }
 procedure TApiClient.UseClientCredentials(const TokenUrl, ClientId,
   ClientSecret: string; const Scope: TStringArray);
 begin
@@ -410,6 +436,7 @@ begin
   FLogin := WithAws;
 end;
 
+{ asks a token server and uses the token from then on }
 function TApiClient.FetchToken(const TokenUrl: string; const Form: TFields;
   const ClientId, ClientSecret: string): TOAuth2Token;
 var
@@ -419,28 +446,34 @@ begin
   Head := Fields(['Accept', 'application/json',
     'Content-Type', 'application/x-www-form-urlencoded']);
   Login := Default(TFields);
+  { the login of the client goes into a header, not into the form }
   if ClientSecret <> '' then
     Login.Add('Authorization', WebAuth.BasicAuth(ClientId, ClientSecret));
   Reply := Once('POST', FullUrl(TokenUrl), Form.Encoded, Head, Login);
+  { for 4xx the text has the reason, which ReadToken puts into its exception }
   if Reply.Status >= 500 then
     Reply.Check;
   try
     Result := WebAuth.ReadToken(Reply.Text);
   except
+    { the server has said what is wrong }
     on EOAuth2 do
       raise;
+    { no JSON: the status says more, if it is an error }
     on Exception do
     begin
       Reply.Check;
       raise;
     end;
   end;
+  { not when called by Renew, which has set all that already }
   if FLogin <> WithOAuth2 then
     UseToken(Result, TokenUrl, ClientId, ClientSecret)
   else
     FToken := Result;
 end;
 
+{ a new token if the old one ends within ten seconds }
 procedure TApiClient.Renew;
 var
   Old: string;
@@ -448,28 +481,34 @@ var
 begin
   if (FToken.AccessToken <> '') and not FToken.Expired(10) then
     Exit;
+  { without an address it is used until the server refuses it }
   if FTokenUrl = '' then
     Exit;
   Old := FToken.RefreshToken;
+  { there is no refresh token in this case, the login is just done again }
   if FOwnLogin then
     Form := WebAuth.ClientCredentialsForm(FScope)
   else if Old <> '' then
   begin
     Form := WebAuth.RefreshForm(Old);
+    { a client without a secret has to say who it is }
     if FClientSecret = '' then
       Form.Add('client_id', FClientId);
   end
   else
     Exit;
   FetchToken(FTokenUrl, Form, FClientId, FClientSecret);
+  { a server may leave it out if the old one is still good }
   if FToken.RefreshToken = '' then
     FToken.RefreshToken := Old;
 end;
 
 { one request, without a second try }
+{ Head goes along to a redirect, Login does not }
 function TApiClient.Once(const Method, Url, Body: string; const Head, Login:
   TFields): TApiReply;
 
+  { copies all out of the response, which is freed after it }
   procedure TakeFrom(Resp: TUrlResponse);
   var
     I: Integer;
@@ -495,14 +534,18 @@ begin
   Result := Default(TApiReply);
   Req := TUrlRequest.Create(Url, Method);
   try
+    { an empty body still needs a Content-Length with these methods }
     if (Body <> '') or (Method = 'POST') or (Method = 'PUT') or
       (Method = 'PATCH') then
       Req.Data := HttpClient.BytesBody(Body);
+    { those of the client for all requests, then those of this one, which win
+      }
     for I := 0 to Headers.Count - 1 do
       Req.AddHeader(Headers.Names[I], Headers.Values[I]);
     for I := 0 to Head.Count - 1 do
       Req.AddHeader(Head.Names[I], Head.Values[I]);
     for I := 0 to Login.Count - 1 do
+      { a redirect can lead to another server, which must not get the login }
       Req.AddUnredirectedHeader(Login.Names[I], Login.Values[I]);
     try
       Resp := Opener.Open(Req, Timeout);
@@ -512,6 +555,7 @@ begin
         Resp.Free;
       end;
     except
+      { also an answer: whether it is an error decides the caller with Check }
       on E: EHTTPError do
       begin
         TakeFrom(E.Fp);
@@ -526,6 +570,7 @@ begin
   end;
 end;
 
+{ the login for one request, which can depend on the address and the body }
 function TApiClient.LoginFor(const Method, Url, Body, ContentType: string):
   TFields;
 var
@@ -536,10 +581,12 @@ begin
     WithBasic, WithBearer:
       Result.Add('Authorization', FFixed);
     WithDigest:
+      { the first request goes out without one; the 401 brings the challenge }
       if FDigest.Ready then
         Result.Add('Authorization', FDigest.Header(Method, TargetOf(Url)));
     WithOAuth1:
       begin
+        { only the fields of a form are a part of the signature }
         Form := Default(TFields);
         if StartsText('application/x-www-form-urlencoded', ContentType) then
           Form := WebAuth.ReadForm(Body);
@@ -553,6 +600,7 @@ begin
       end;
     WithAws:
       begin
+        { the headers that AWS wants signed if they are there }
         Form := Default(TFields);
         if ContentType <> '' then
           Form.Add('Content-Type', ContentType);
@@ -565,6 +613,7 @@ begin
   end;
 end;
 
+{ all requests go through here }
 function TApiClient.Send(const Method, Path: string; const Body: string;
   const ContentType: string): TApiReply;
 var
@@ -580,9 +629,11 @@ begin
   if ContentType <> '' then
     Head.Add('Content-Type', ContentType);
   Login := Default(TFields);
+  { to another server without a login }
   if May then
     Login := LoginFor(Verb, Url, Body, ContentType);
   Result := Once(Verb, Url, Body, Head, Login);
+  { once more with the answer to the challenge, but only once }
   if (Result.Status = 401) and May and (FLogin = WithDigest) then
     { also when the server wants a new nonce }
     for I := 0 to Result.Headers.Count - 1 do
@@ -602,6 +653,7 @@ function TApiClient.Get(const Path: string; const Query: TFields):
 begin
   if Query.Count = 0 then
     Result := Send('GET', Path)
+  { the path may have a query already }
   else if Pos('?', Path) > 0 then
     Result := Send('GET', Path + '&' + Query.Encoded)
   else
@@ -638,6 +690,8 @@ begin
     'application/x-www-form-urlencoded');
 end;
 
+{ one value on each line, as Elasticsearch and others want it for many
+  documents at once }
 function TApiClient.PostLines(const Path: string; const Values: array of
   TJsonValue): TApiReply;
 var

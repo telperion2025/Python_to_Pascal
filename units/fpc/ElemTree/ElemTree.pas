@@ -513,6 +513,7 @@ end;
 
 function NoneStr: TXmlStr;
 begin
+  { None and an empty text are not the same in this module }
   Result.Has := False;
   Result.S := '';
 end;
@@ -527,6 +528,7 @@ function PairsOf(const A: array of string): TStringArray;
 var
   I: Integer;
 begin
+  { an open array cannot be kept, so copy it }
   Result := nil;
   SetLength(Result, Length(A));
   for I := 0 to High(A) do
@@ -536,12 +538,15 @@ end;
 { ==== ElementPath ==== }
 
 type
+  { TType is the text of an operator, Tag that of a name }
   TToken = record
     TType, Tag: string;
   end;
   TTokenArray = array of TToken;
 
+  { how much of a name is left open: all, no namespace, any or one }
   TWildKind = (wkAll, wkNoNs, wkAnyNs, wkNs);
+  { one kind for each step that a path can have }
   TSelKind = (skNone, skChild, skChildWild, skStar, skSelf, skDescendant,
     skDescendantWild, skParent, skAttrExists, skAttrEq, skAttrNe,
     skHasChild, skChildText, skChildTextNe, skText, skTextNe, skPosition);
@@ -596,6 +601,7 @@ type
 
 function KeyOf(P: Pointer): string;
 begin
+  { the address as text, since the table has texts as keys }
   Result := HexStr(P);
 end;
 
@@ -615,6 +621,7 @@ procedure TParentMap.AddOrSetValue(K, V: Pointer);
 var
   N: THTDataNode;
 begin
+  { a key may stand in the table only once }
   N := THTDataNode(FTable.Find(KeyOf(K)));
   if N <> nil then
     N.Data := V
@@ -633,6 +640,7 @@ var
 begin
   N := THTDataNode(FTable.Find(KeyOf(K)));
   Result := N <> nil;
+  { V must have a value in any case }
   if Result then
     V := N.Data
   else
@@ -675,6 +683,7 @@ end;
 
 destructor TSelectorContext.Destroy;
 begin
+  { may be nil if no step has needed it }
   ParentMap.Free;
   inherited Destroy;
 end;
@@ -700,6 +709,7 @@ var
   T: TToken;
   Matched: Boolean;
 begin
+  { the parts of the path, also white space as an empty part }
   Result := nil;
   N := 0;
   L := Length(Pattern);
@@ -711,9 +721,11 @@ begin
     Matched := True;
     J := I;
     { '[^']*' and "[^"]*" }
+    { a text in quotes, as in [@name='value'] }
     if (Pattern[I] = '''') or (Pattern[I] = '"') then
     begin
       J := I + 1;
+      { up to the same quote again }
       while (J <= L) and (Pattern[J] <> Pattern[I]) do
         Inc(J);
       if J <= L then
@@ -721,11 +733,13 @@ begin
         T.TType := System.Copy(Pattern, I, J - I + 1);
         J := J + 1;
       end
+      { never closed, so the quote is no part of its own }
       else
         Matched := False;
     end
     else
       Matched := False;
+    { the longer operators come before the shorter ones }
     if not Matched then
     begin
       Matched := True;
@@ -759,6 +773,7 @@ begin
         T.TType := '!=';
         J := I + 2;
       end
+      { one of the signs that stand alone }
       else if InSet(Pattern[I], SINGLES) then
       begin
         T.TType := Pattern[I];
@@ -771,17 +786,20 @@ begin
     begin
       // ((?:\{[^}]+\})?[^/\[\]\(\)@!=\s]+)
       J := I;
+      { the namespace in curly brackets belongs to the name }
       if Pattern[I] = '{' then
       begin
         J := I + 1;
         while (J <= L) and (Pattern[J] <> '}') do
           Inc(J);
+        { at least one character between the brackets }
         if (J <= L) and (J > I + 1) then
           J := J + 1
         else
           J := I;
       end;
       N := J;
+      { the name goes on up to a sign or a blank }
       while (N <= L) and not InSet(Pattern[N], EXCLUDED) and
         not IsSpace(Pattern[N]) do
         Inc(N);
@@ -805,6 +823,7 @@ begin
           Matched := True;
         end;
       end
+      { blanks make a part of their own, which is dropped later }
       else if IsSpace(Pattern[I]) then
       begin
         J := I;
@@ -819,6 +838,7 @@ begin
       Result[High(Result)] := T;
       I := J;
     end
+    { nothing fits, so skip this character, as findall() does }
     else
       Inc(I);
   end;
@@ -830,6 +850,7 @@ var
   I: Integer;
 begin
   I := 0;
+  { the list holds prefix and address in turn }
   while I < High(Names) do
   begin
     if Names[I] = Prefix then
@@ -852,8 +873,10 @@ begin
   T := Raw[Pos];
   Inc(Pos);
   Result := True;
+  { a name without its namespace }
   if (T.Tag <> '') and (T.Tag[1] <> '{') then
   begin
+    { with a prefix: it must be known }
     if System.Pos(':', T.Tag) > 0 then
     begin
       P := System.Pos(':', T.Tag);
@@ -864,16 +887,19 @@ begin
           ' not found in prefix map');
       T.Tag := '{' + Uri + '}' + Rest;
     end
+    { the default namespace is not used for attributes }
     else if (DefaultNamespace <> '') and not ParsingAttribute then
       T.Tag := '{' + DefaultNamespace + '}' + T.Tag;
     ParsingAttribute := False;
   end
   else
+    { the next name is that of an attribute }
     ParsingAttribute := T.TType = '@';
 end;
 
 procedure AddTo(var List: TElementArray; var N: Integer; E: TElement);
 begin
+  { grow in larger steps, so that adding stays cheap }
   if N >= Length(List) then
     SetLength(List, N * 2 + 4);
   List[N] := E;
@@ -886,9 +912,11 @@ var
   P: TElement;
   I: Integer;
 begin
+  { made only once, when a step asks for a parent }
   if Context.ParentMap = nil then
   begin
     Context.ParentMap := TParentMap.Create;
+    { all elements below the root know their children }
     All := Context.Root.Iter;
     for P in All do
       for I := 0 to P.FCount - 1 do
@@ -899,6 +927,7 @@ end;
 
 function IsWildcardTag(const ATag: string): Boolean;
 begin
+  { any namespace, or any name within one namespace }
   Result := (System.Copy(ATag, 1, 3) = '{*}') or
     ((Length(ATag) >= 2) and (System.Copy(ATag, Length(ATag) - 1, 2) = '}*'));
 end;
@@ -906,17 +935,21 @@ end;
 { _prepare_tag }
 procedure PrepareTag(var S: TSelector; const ATag: string);
 begin
+  { every element }
   if ATag = '{*}*' then
     S.Wild := wkAll
+  { every element without a namespace }
   else if ATag = '{}*' then
     S.Wild := wkNoNs
   else if System.Copy(ATag, 1, 3) = '{*}' then
+  { this name in any namespace, or in none }
   begin
     S.Wild := wkAnyNs;
     S.Suffix := System.Copy(ATag, 3, MaxInt);
     S.Tag := System.Copy(ATag, 4, MaxInt);
   end
   else if System.Copy(ATag, Length(ATag) - 1, 2) = '}*' then
+  { every name in this namespace }
   begin
     S.Wild := wkNs;
     S.Tag := System.Copy(ATag, 1, Length(ATag) - 1);
@@ -929,6 +962,7 @@ function TagSelects(const S: TSelector; E: TElement): Boolean;
 var
   T: string;
 begin
+  { comments and the like have no name }
   if E.FKind <> ekTag then
     Exit(False);
   T := E.FTag;
@@ -938,16 +972,19 @@ begin
     wkNoNs:
       Result := (T = '') or (T[1] <> '{');
     wkAnyNs:
+      { the suffix begins with the closing bracket }
       Result := (T = S.Tag) or ((Length(T) >= Length(S.Suffix)) and
         (System.Copy(T, Length(T) - Length(S.Suffix) + 1, MaxInt) =
         S.Suffix));
   else
+    { the tag is the namespace with its brackets here }
     Result := System.Copy(T, 1, Length(S.Tag)) = S.Tag;
   end;
 end;
 
 function TagEquals(E: TElement; const ATag: string): Boolean;
 begin
+  { comments and the like have no name }
   Result := (E.FKind = ekTag) and (E.FTag = ATag);
 end;
 
@@ -962,6 +999,7 @@ begin
   if Start > Length(S) then
     Exit(False);
   for I := Start to Length(S) do
+    { a digit is needed in each place }
     if not (S[I] in ['0'..'9']) then
     begin
       { $ matches before a final newline }
@@ -978,6 +1016,7 @@ var
   I: Integer;
 begin
   T := Trim(S);
+  { the signs and underscores that int() of Python allows }
   if (T <> '') and (T[1] = '+') then
     T := System.Copy(T, 2, MaxInt);
   T := StringReplace(T, '_', '', [rfReplaceAll]);
@@ -1005,6 +1044,7 @@ begin
   S.Index := 0;
   S.Wild := wkAll;
   Result := True;
+  { a name selects the children with that name }
   if Token.TType = '' then
   begin
     { prepare_child }
@@ -1016,12 +1056,14 @@ begin
     end
     else
     begin
+      { empty brackets mean "no namespace" }
       if System.Copy(ATag, 1, 2) = '{}' then
         ATag := System.Copy(ATag, 3, MaxInt);
       S.Kind := skChild;
       S.Tag := ATag;
     end;
   end
+  { the operators that stand for a step }
   else if Token.TType = '*' then
     S.Kind := skStar
   else if Token.TType = '.' then
@@ -1031,6 +1073,7 @@ begin
   else if Token.TType = '//' then
   begin
     { prepare_descendant }
+    { nothing follows the slashes }
     if not Tok.Next(T) then
       Exit(False);
     if T.TType = '*' then
@@ -1055,16 +1098,20 @@ begin
   else if Token.TType = '[' then
   begin
     { prepare_predicate }
+    { the shape of the condition: its operators, and - for names }
     Signature := '';
     Predicate := nil;
     while True do
     begin
+      { the bracket was never closed }
       if not Tok.Next(T) then
         Exit(False);
       if T.TType = ']' then
         Break;
+      { white space }
       if (T.TType = '') and (T.Tag = '') then
         Continue;
+      { a text in quotes counts as one quote in the shape }
       if (T.TType <> '') and ((T.TType[1] = '''') or (T.TType[1] = '"'))
       then
       begin
@@ -1075,15 +1122,18 @@ begin
         Signature := Signature + T.TType
       else
         Signature := Signature + '-';
+      { one entry for each part, operators have an empty one }
       SetLength(Predicate, Length(Predicate) + 1);
       Predicate[High(Predicate)] := T.Tag;
     end;
+    { [@name] }
     if Signature = '@-' then
     begin
       S.Kind := skAttrExists;
       S.Key := Predicate[1];
       Exit;
     end;
+    { [@name='value'] and [@name!='value'] }
     if (Signature = '@-=''') or (Signature = '@-!=''') then
     begin
       S.Key := Predicate[1];
@@ -1094,18 +1144,21 @@ begin
         S.Kind := skAttrEq;
       Exit;
     end;
+    { [tag] }
     if (Signature = '-') and not IsPositionText(Predicate[0]) then
     begin
       S.Kind := skHasChild;
       S.Tag := Predicate[0];
       Exit;
     end;
+    { [.='text'] and [tag='text'] }
     if (Signature = '.=''') or (Signature = '.!=''') or
       (((Signature = '-=''') or (Signature = '-!=''')) and
       not IsPositionText(Predicate[0])) then
     begin
       S.Tag := Predicate[0];
       S.Value := Predicate[High(Predicate)];
+      { with a tag the text is that of a child }
       if S.Tag <> '' then
       begin
         if System.Pos('!=', Signature) > 0 then
@@ -1119,6 +1172,7 @@ begin
         S.Kind := skText;
       Exit;
     end;
+    { [3], [last()] and [last()-1] }
     if (Signature = '-') or (Signature = '-()') or (Signature = '-()-') then
     begin
       if Signature = '-' then
@@ -1126,6 +1180,7 @@ begin
         if not PyInt(Predicate[0], Index) then
           raise EPyValueError.Create('invalid literal for int() with base 10: '
             + PythonReprStr(Predicate[0]));
+        { positions count from 1 in a path }
         Index := Index - 1;
         if Index < 0 then
           raise ESyntaxError.Create('XPath position >= 1 expected');
@@ -1136,8 +1191,10 @@ begin
           raise ESyntaxError.Create('unsupported function');
         if Signature = '-()-' then
         begin
+          { the part after "last()" holds the minus sign }
           if not PyInt(Predicate[2], Index) then
             raise ESyntaxError.Create('unsupported expression');
+          { -1 is the last one, -2 the one before it }
           Index := Index - 1;
           if Index > -2 then
             raise ESyntaxError.Create(
@@ -1152,6 +1209,7 @@ begin
     end;
     raise ESyntaxError.Create('invalid predicate');
   end
+  { an operator that cannot begin a step }
   else
     raise EPyKeyError.Create(PythonReprStr(Token.TType));
 end;
@@ -1167,6 +1225,7 @@ var
 begin
   Selectors := nil;
   P := Path;
+  { an element does not know what lies above it }
   if System.Copy(P, 1, 1) = '/' then
     raise ESyntaxError.Create('cannot use absolute path on element');
   Tok := TTokenizer.Create;
@@ -1175,6 +1234,7 @@ begin
     Tok.Names := PairsOf(Namespaces);
     Tok.HasNamespaces := Length(Namespaces) > 0;
     Tok.DefaultNamespace := '';
+    { the entry with an empty prefix is the default namespace }
     if Tok.HasNamespaces then
     begin
       I := 0;
@@ -1185,8 +1245,10 @@ begin
         Inc(I, 2);
       end;
     end;
+    { an empty path has no step }
     if not Tok.Next(T) then
       Exit(False);
+    { one selector for each step }
     while True do
     begin
       if not PrepareSelector(Tok, T, S) then
@@ -1195,6 +1257,7 @@ begin
       Selectors[High(Selectors)] := S;
       if not Tok.Next(T) then
         Break;
+      { the slash between two steps }
       if T.TType = '/' then
         if not Tok.Next(T) then
         begin
@@ -1216,6 +1279,7 @@ var
 begin
   Result := '';
   Parts := E.IterText;
+  { the text of the element and of all below it }
   for P in Parts do
     Result := Result + P;
 end;
@@ -1233,6 +1297,7 @@ var
 begin
   Result := nil;
   N := 0;
+  { each step turns the elements so far into new ones }
   case S.Kind of
     skNone:
       raise EPyTypeError.Create('''NoneType'' object is not callable');
@@ -1258,6 +1323,7 @@ begin
       begin
         Sub := E.Iter(S.Tag);
         for C in Sub do
+          { the element itself is no descendant of its own }
           if C <> E then
             AddTo(Result, N, C);
       end;
@@ -1271,9 +1337,11 @@ begin
       end;
     skParent:
       begin
+        { needs to know the parents }
         PMap := GetParentMap(Context);
         Seen := TParentMap.Create;
         try
+          { each parent only once, even if several children are given }
           for E in Input do
             if PMap.TryGetValue(E, Pp) then
               if not Seen.ContainsKey(Pp) then
@@ -1286,6 +1354,7 @@ begin
         end;
       end;
     skAttrExists:
+      { the conditions keep an element or drop it }
       for E in Input do
         if E.HasAttr(S.Key) then
           AddTo(Result, N, E);
@@ -1298,6 +1367,7 @@ begin
         if E.HasAttr(S.Key) and (E.Get(S.Key) <> S.Value) then
           AddTo(Result, N, E);
     skHasChild:
+      { at least one child with that name }
       for E in Input do
         if E.Find(S.Tag) <> nil then
           AddTo(Result, N, E);
@@ -1305,6 +1375,7 @@ begin
       for E in Input do
       begin
         Sub := E.FindAll(S.Tag);
+        { one child with that text is enough }
         for C in Sub do
           if JoinText(C) = S.Value then
           begin
@@ -1336,9 +1407,11 @@ begin
         PMap := GetParentMap(Context);
         for E in Input do
         begin
+          { the root has no parent, so no position either }
           if not PMap.TryGetValue(E, Pp) then
             Continue;
           Parent := TElement(Pp);
+          { only elements with a name can be counted }
           case E.FKind of
             ekNone:
               raise EPyTypeError.Create(
@@ -1347,6 +1420,7 @@ begin
               raise EPyTypeError.Create(
                 '''function'' object is not subscriptable');
           end;
+          { the position among the brothers with the same name }
           Sub := Parent.FindAll(E.FTag);
           Idx := S.Index;
           if Idx < 0 then
@@ -1369,11 +1443,13 @@ var
   I: Integer;
 begin
   P := Path;
+  { a slash at the end means all children }
   if System.Copy(P, Length(P), 1) = '/' then
     P := P + '*';
   if not CompilePath(P, Namespaces, Selectors) then
     Exit(nil);
   Result := nil;
+  { the first step begins with the element itself }
   SetLength(Result, 1);
   Result[0] := Elem;
   Context := TSelectorContext.Create;
@@ -1399,10 +1475,12 @@ var
   I: Integer;
 begin
   inherited Create;
+  { the one who creates an element holds the first reference }
   FRefCount := 1;
   FKind := ekTag;
   FTag := ATag;
   I := 0;
+  { name and value in turn }
   while I < High(Attrib) do
   begin
     SetAttr(Attrib[I], Attrib[I + 1]);
@@ -1426,6 +1504,7 @@ destructor TElement.Destroy;
 var
   I: Integer;
 begin
+  { give back the references to the children }
   for I := 0 to FCount - 1 do
     FChildren[I].Release;
   FCount := 0;
@@ -1439,15 +1518,18 @@ end;
 
 procedure TElement.Release;
 begin
+  { so the caller need not test for nil }
   if Self = nil then
     Exit;
   Dec(FRefCount);
+  { nobody uses it any more }
   if FRefCount <= 0 then
     Destroy;
 end;
 
 function TElement.GetText: string;
 begin
+  { '' for None as well }
   Result := FText.S;
 end;
 
@@ -1469,6 +1551,7 @@ end;
 procedure TElement.SetHasText(V: Boolean);
 begin
   FText.Has := V;
+  { without a text there is nothing to keep }
   if not V then
     FText.S := '';
 end;
@@ -1483,6 +1566,7 @@ end;
 function TElement.MakeElement(const ATag: string;
   const Attrib: TStringArray): TElement;
 begin
+  { makes an element of the same class as this one }
   Result := TElement(ClassType.NewInstance);
   Result.Create(ATag, Attrib);
 end;
@@ -1500,6 +1584,7 @@ begin
   SetLength(Result.FChildren, FCount);
   for I := 0 to FCount - 1 do
   begin
+    { the copy shares the children }
     FChildren[I].AddRef;
     Result.FChildren[I] := FChildren[I];
   end;
@@ -1518,6 +1603,7 @@ begin
   Result.FTail := FTail;
   SetLength(Result.FChildren, FCount);
   for I := 0 to FCount - 1 do
+    { each child is copied with all that lies below it }
     Result.FChildren[I] := FChildren[I].DeepCopy;
   Result.FCount := FCount;
 end;
@@ -1532,6 +1618,7 @@ var
   I: Integer;
 begin
   I := Index;
+  { a negative index counts from the end }
   if I < 0 then
     I := I + FCount;
   if (I < 0) or (I >= FCount) then
@@ -1553,6 +1640,7 @@ begin
     I := I + FCount;
   if (I < 0) or (I >= FCount) then
     raise EPyIndexError.Create('list assignment index out of range');
+  { first the new one, in case that both are the same }
   Element.AddRef;
   FChildren[I].Release;
   FChildren[I] := Element;
@@ -1560,6 +1648,7 @@ end;
 
 procedure TElement.SliceBounds(Start, Stop: Int64; out Lo, Hi: Integer);
 begin
+  { the rules of Python: negative from the end, then into the range }
   if Start < 0 then
   begin
     Start := Start + FCount;
@@ -1578,6 +1667,7 @@ begin
     Stop := FCount;
   Lo := Start;
   Hi := Stop;
+  { a range cannot be shorter than empty }
   if Hi < Lo then
     Hi := Lo;
 end;
@@ -1600,11 +1690,13 @@ var
   Old, New_: TElementArray;
 begin
   SliceBounds(Start, Stop, Lo, Hi);
+  { hold the new ones before the old ones are given back }
   for I := 0 to High(Elements) do
     Elements[I].AddRef;
   Old := System.Copy(FChildren, Lo, Hi - Lo);
   New_ := nil;
   SetLength(New_, FCount - (Hi - Lo) + Length(Elements));
+  { what stays in front, the new ones, what stays behind }
   for I := 0 to Lo - 1 do
     New_[I] := FChildren[I];
   for I := 0 to High(Elements) do
@@ -1613,6 +1705,7 @@ begin
     New_[Lo + Length(Elements) + I - Hi] := FChildren[I];
   FChildren := New_;
   FCount := Length(New_);
+  { last, since this may destroy elements }
   for I := 0 to High(Old) do
     Old[I].Release;
 end;
@@ -1628,6 +1721,7 @@ begin
   if (I < 0) or (I >= FCount) then
     raise EPyIndexError.Create('list assignment index out of range');
   E := FChildren[I];
+  { close the gap }
   if I < FCount - 1 then
     System.Move(FChildren[I + 1], FChildren[I],
       (FCount - 1 - I) * SizeOf(TElement));
@@ -1644,6 +1738,7 @@ end;
 procedure TElement.Append(Subelement: TElement);
 begin
   Subelement.AddRef;
+  { grow in larger steps, so that adding stays cheap }
   if FCount >= Length(FChildren) then
     SetLength(FChildren, FCount * 2 + 4);
   FChildren[FCount] := Subelement;
@@ -1675,6 +1770,7 @@ begin
   Subelement.AddRef;
   if FCount >= Length(FChildren) then
     SetLength(FChildren, FCount * 2 + 4);
+  { make room at the place }
   if I < FCount then
     System.Move(FChildren[I], FChildren[I + 1],
       (FCount - I) * SizeOf(TElement));
@@ -1687,12 +1783,14 @@ var
   I: Integer;
 begin
   for I := 0 to FCount - 1 do
+    { the same object, not one with the same contents }
     if FChildren[I] = Subelement then
     begin
       Delete(I);
       Exit;
     end;
   raise EPyValueError.Create('list.remove(x): x not in list');
+{ finds the first element for a path, or nil }
 end;
 
 function TElement.Find(const Path: string): TElement;
@@ -1705,6 +1803,7 @@ function TElement.Find(const Path: string;
 var
   R: TElementArray;
 begin
+  { without the slice, all are looked for }
   R := PathIterFind(Self, Path, Namespaces);
   if Length(R) > 0 then
     Result := R[0]
@@ -1718,8 +1817,10 @@ var
   R: TElementArray;
 begin
   R := PathIterFind(Self, Path, Namespaces);
+  { nothing found }
   if Length(R) = 0 then
     Exit(Default);
+  { found, but without a text }
   if not R[0].FText.Has then
     Exit(SomeStr(''));
   Result := R[0].FText;
@@ -1761,6 +1862,7 @@ var
 begin
   FNames := nil;
   FValues := nil;
+  { the children are given back at the end }
   Old := System.Copy(FChildren, 0, FCount);
   FChildren := nil;
   FCount := 0;
@@ -1774,6 +1876,7 @@ function TElement.AttrIndex(const Key: string): Integer;
 var
   I: Integer;
 begin
+  { the attributes are few, so a plain search will do }
   for I := 0 to High(FNames) do
     if FNames[I] = Key then
       Exit(I);
@@ -1781,6 +1884,7 @@ begin
 end;
 
 function TElement.GetValue(const Key: string): TXmlStr;
+{ differs from Get: tells an empty value from none }
 var
   I: Integer;
 begin
@@ -1810,6 +1914,7 @@ var
   I: Integer;
 begin
   I := AttrIndex(Key);
+  { a known name keeps its place }
   if I >= 0 then
     FValues[I] := Value
   else
@@ -1859,6 +1964,7 @@ procedure TElement.IterInto(var List: TElementArray; var N: Integer;
 var
   I: Integer;
 begin
+  { first the element, then all below it, in the order of the text }
   if All or TagEquals(Self, ATag) then
     AddTo(List, N, Self);
   for I := 0 to FCount - 1 do
@@ -1881,6 +1987,7 @@ var
 begin
   Result := nil;
   N := 0;
+  { a star stands for all elements }
   IterInto(Result, N, ATag, ATag = '*');
   SetLength(Result, N);
 end;
@@ -1897,6 +2004,7 @@ var
     Inc(N);
   end;
 begin
+  { comments and instructions do not count as text }
   if (FKind = ekComment) or (FKind = ekPI) then
     Exit;
   if FText.S <> '' then
@@ -1905,6 +2013,7 @@ begin
   begin
     E := FChildren[I];
     E.IterTextInto(List, N);
+    { the tail lies behind the child, but within this element }
     if E.FTail.S <> '' then
       Add(E.FTail.S);
   end;
@@ -1928,8 +2037,10 @@ end;
 function SubElement(Parent: TElement; const ATag: string;
   const Attrib: array of string): TElement;
 begin
+  { a child has the class of its parent }
   Result := Parent.MakeElement(ATag, PairsOf(Attrib));
   Parent.Append(Result);
+  { from here on, only the parent holds it }
   Result.Release;
 end;
 
@@ -1954,6 +2065,7 @@ function ProcessingInstruction(const Target, AText: string): TElement;
 begin
   Result := TElement.CreateKind(ekPI);
   Result.Text := Target;
+  { target and text are parted by a blank }
   if AText <> '' then
     Result.Text := Result.Text + ' ' + AText;
 end;
@@ -1965,6 +2077,7 @@ end;
 
 function QName(const TextOrUri: string; const ATag: string): string;
 begin
+  { with one argument it is a complete name already }
   if ATag <> '' then
     Result := '{' + TextOrUri + '}' + ATag
   else
@@ -1983,6 +2096,7 @@ var
 
 procedure InitNamespaceMap;
 const
+  { the prefixes that Python knows from the start }
   INIT: array[0..13] of string = (
     'http://www.w3.org/XML/1998/namespace', 'xml',
     'http://www.w3.org/1999/xhtml', 'html',
@@ -2038,6 +2152,7 @@ var
 begin
   { re.match(r"ns\d+$", prefix) }
   if (System.Copy(Prefix, 1, 2) = 'ns') and (Length(Prefix) > 2) then
+  { ns0, ns1 and so on are made up while writing }
   begin
     Digits := True;
     for J := 3 to Length(Prefix) do
@@ -2048,6 +2163,7 @@ begin
       raise EPyValueError.Create('Prefix format reserved for internal use');
   end;
   I := 0;
+  { each address and each prefix may stand there only once }
   while I <= High(NsUris) do
     if (NsUris[I] = Uri) or (NsPrefixes[I] = Prefix) then
     begin
@@ -2065,7 +2181,9 @@ end;
 function EscapeCdata(const Text: string): string;
 begin
   Result := Text;
+  { looking first is cheaper, as most texts have none of them }
   if System.Pos('&', Result) > 0 then
+    { the & must be the first, or it would hit the others }
     Result := StringReplace(Result, '&', '&amp;', [rfReplaceAll]);
   if System.Pos('<', Result) > 0 then
     Result := StringReplace(Result, '<', '&lt;', [rfReplaceAll]);
@@ -2075,6 +2193,7 @@ end;
 
 function EscapeAttrib(const Text: string): string;
 begin
+  { the same as for text, and some more }
   Result := EscapeCdata(Text);
   if System.Pos('"', Result) > 0 then
     Result := StringReplace(Result, '"', '&quot;', [rfReplaceAll]);
@@ -2088,6 +2207,7 @@ end;
 
 function EscapeAttribHtml(const Text: string): string;
 begin
+  { no change for <, since HTML allows it in attributes }
   Result := Text;
   if System.Pos('&', Result) > 0 then
     Result := StringReplace(Result, '&', '&amp;', [rfReplaceAll]);
@@ -2107,6 +2227,7 @@ type
 
   { qnames and namespaces of _namespaces }
   TSerializer = class
+    { the names as in the tree, and as they are written }
     QKeys, QValues: TStringArray;
     NsUris, NsPrefixes: TStringArray;
     Write: TWriteProc;
@@ -2135,6 +2256,7 @@ function TSerializer.QName(const Key: string): string;
 var
   I: Integer;
 begin
+  { the prefixed form of a name }
   for I := 0 to High(QKeys) do
     if QKeys[I] = Key then
       Exit(QValues[I]);
@@ -2147,10 +2269,12 @@ var
   P, I: Integer;
   Found: Boolean;
 begin
+  { the entry is taken back if the name is wrong }
   SetLength(QKeys, Length(QKeys) + 1);
   SetLength(QValues, Length(QValues) + 1);
   QKeys[High(QKeys)] := AQName;
   if System.Copy(AQName, 1, 1) = '{' then
+  { a name with its namespace }
   begin
     // qname[1:].rsplit('}', 1)
     P := 0;
@@ -2170,6 +2294,7 @@ begin
     Uri := System.Copy(AQName, 2, P - 2);
     ATag := System.Copy(AQName, P + 1, MaxInt);
     Found := False;
+    { was this namespace used before }
     for I := 0 to High(NsUris) do
       if NsUris[I] = Uri then
       begin
@@ -2179,8 +2304,10 @@ begin
       end;
     if not Found then
     begin
+      { a known prefix, or a new one with a number }
       if not NamespaceMapGet(Uri, Prefix) then
         Prefix := 'ns' + IntToStr(Length(NsUris));
+      { xml needs no declaration }
       if Prefix <> 'xml' then
       begin
         SetLength(NsUris, Length(NsUris) + 1);
@@ -2189,6 +2316,7 @@ begin
         NsPrefixes[High(NsPrefixes)] := Prefix;
       end;
     end;
+    { the default namespace has no prefix }
     if Prefix <> '' then
       QValues[High(QValues)] := Prefix + ':' + ATag
     else
@@ -2196,6 +2324,7 @@ begin
   end
   else
   begin
+    { such a name would fall into the default namespace }
     if DefaultNamespace <> '' then
     begin
       SetLength(QKeys, Length(QKeys) - 1);
@@ -2218,6 +2347,7 @@ begin
   QValues := nil;
   NsUris := nil;
   NsPrefixes := nil;
+  { the default namespace is always declared }
   if DefaultNamespace <> '' then
   begin
     SetLength(NsUris, 1);
@@ -2225,6 +2355,7 @@ begin
     NsUris[0] := DefaultNamespace;
     NsPrefixes[0] := '';
   end;
+  { collect all names in the tree }
   All := Elem.Iter;
   for E in All do
   begin
@@ -2248,6 +2379,7 @@ begin
   SetLength(Order, Length(NsUris));
   for I := 0 to High(Order) do
     Order[I] := I;
+  { a simple sort of the few entries }
   for I := 1 to High(Order) do
   begin
     T := Order[I];
@@ -2263,6 +2395,7 @@ begin
   begin
     K := NsPrefixes[Order[I]];
     if K <> '' then
+      { without a prefix this is the default namespace }
       K := ':' + K;
     Write(' xmlns' + K + '="' + EscapeAttrib(NsUris[Order[I]]) + '"');
   end;
@@ -2276,6 +2409,7 @@ var
 begin
   if Elem.FKind = ekComment then
   begin
+    { the texts are written as they are, as in Python }
     if Elem.FText.Has then
       TextStr := Elem.FText.S
     else
@@ -2290,6 +2424,7 @@ begin
       TextStr := 'None';
     Write('<?' + TextStr + '?>');
   end
+  { an element without a name: only its contents }
   else if Elem.FKind = ekNone then
   begin
     if Elem.FText.S <> '' then
@@ -2301,6 +2436,7 @@ begin
   begin
     ATag := QName(Elem.FTag);
     Write('<' + ATag);
+    { the namespaces are declared at the root only }
     if (Length(Elem.FNames) > 0) or (WithNs and (Length(NsUris) > 0)) then
     begin
       if WithNs and (Length(NsUris) > 0) then
@@ -2309,6 +2445,7 @@ begin
         Write(' ' + QName(Elem.FNames[I]) + '="' +
           EscapeAttrib(Elem.FValues[I]) + '"');
     end;
+    { with contents there is a start and an end }
     if (Elem.FText.S <> '') or (Elem.FCount > 0) or not ShortEmpty then
     begin
       Write('>');
@@ -2318,15 +2455,18 @@ begin
         SerializeXml(Elem.FChildren[I], False);
       Write('</' + ATag + '>');
     end
+    { the short form for an empty element }
     else
       Write(' />');
   end;
+  { the text after the element belongs to it }
   if Elem.FTail.S <> '' then
     Write(EscapeCdata(Elem.FTail.S));
 end;
 
 function IsHtmlEmpty(const T: string): Boolean;
 const
+  { these elements never have an end tag }
   HTML_EMPTY: array[0..16] of string = ('area', 'base', 'basefont', 'br',
     'col', 'embed', 'frame', 'hr', 'img', 'input', 'isindex', 'link',
     'meta', 'param', 'source', 'track', 'wbr');
@@ -2385,6 +2525,7 @@ begin
     LTag := PyLower(ATag);
     if Elem.FText.S <> '' then
     begin
+      { the contents of these two are no HTML }
       if (LTag = 'script') or (LTag = 'style') then
         Write(Elem.FText.S)
       else
@@ -2392,6 +2533,7 @@ begin
     end;
     for I := 0 to Elem.FCount - 1 do
       SerializeHtml(Elem.FChildren[I], False);
+    { no end tag for those that are always empty }
     if not IsHtmlEmpty(LTag) then
       Write('</' + ATag + '>');
   end;
@@ -2413,6 +2555,7 @@ end;
 
 type
   { _ListDataStream }
+  { takes pieces of data and puts each into a list }
   TListDataStream = class(TBufferedIOBase)
   public
     Lst: TStringList;
@@ -2424,6 +2567,7 @@ type
   end;
 
   { the write of _get_writer }
+  { one of the two is in use }
   TWriter = class
     Text: TTextIOBase;
     List: TStringList;
@@ -2453,6 +2597,7 @@ var
 begin
   S := '';
   SetLength(S, Count);
+  { a list entry holds the bytes as they are }
   if Count > 0 then
     System.Move(Buf^, S[1], Count);
   Lst.Add(S);
@@ -2461,6 +2606,7 @@ end;
 
 function TListDataStream.Tell: Int64;
 begin
+  { the number of pieces, not of bytes }
   Result := Lst.Count;
 end;
 
@@ -2488,6 +2634,7 @@ var
   Write: TWriteProc;
 begin
   Method := AMethod;
+  { the default is xml }
   if Method = '' then
     Method := 'xml'
   else if (Method <> 'xml') and (Method <> 'html') and (Method <> 'text')
@@ -2496,6 +2643,7 @@ begin
   Encoding := AEncoding;
   if Encoding = '' then
   begin
+    { only plain ASCII, all else as numbers }
     if Method = 'c14n' then
       Encoding := 'utf-8'
     else
@@ -2508,6 +2656,7 @@ begin
   Buffered := nil;
   try
     { _get_writer }
+    { a file of that name }
     if Stream = nil then
     begin
       if LowerCase(Encoding) = 'unicode' then
@@ -2517,6 +2666,7 @@ begin
       Write := @Writer.WriteText;
       Declared := Encoding;
     end
+    { the caller wants text, not bytes }
     else if LowerCase(Encoding) = 'unicode' then
     begin
       if Stream is TTextIOBase then
@@ -2538,11 +2688,13 @@ begin
         Declared := 'utf-8';
     end
     else
+    { the caller wants bytes, so a text layer is put on top }
     begin
       if Stream is TTextIOBase then
         raise EPyTypeError.Create(
           'string argument expected, got ''bytes''');
       Binary := TBinaryIOBase(Stream);
+      { a raw file may write less than asked, so buffer it }
       if Binary is TRawIOBase then
       begin
         Buffered := TBufferedWriter.Create(Binary);
@@ -2556,15 +2708,18 @@ begin
     end;
     Ser.Write := Write;
     Ser.ShortEmpty := ShortEmptyElements;
+    { a declaration only if it is wanted or needed }
     if (Method = 'xml') and ((XmlDeclaration = xdYes) or
       ((XmlDeclaration = xdDefault) and (LowerCase(Encoding) <> 'unicode')
       and (LowerCase(Declared) <> 'utf-8') and
       (LowerCase(Declared) <> 'us-ascii'))) then
       Write('<?xml version=''1.0'' encoding=''' + Declared + '''?>'#10);
+    { text only, without any tags }
     if Method = 'text' then
       Ser.SerializeText(Root)
     else
     begin
+      { the prefixes must be known before the first tag }
       Ser.Namespaces(Root, DefaultNamespace);
       if Method = 'xml' then
         Ser.SerializeXml(Root, True)
@@ -2574,6 +2729,7 @@ begin
   finally
     Ser.Free;
     Writer.Free;
+    { take the layers off again, the stream belongs to the caller }
     if Wrapper <> nil then
     begin
       Wrapper.Detach;
@@ -2608,6 +2764,7 @@ end;
 
 procedure TElementTree.SetRoot(Element: TElement);
 begin
+  { the new one first, in case that both are the same }
   if Element <> nil then
     Element.AddRef;
   FRoot.Release;
@@ -2624,6 +2781,7 @@ var
   Source: TBinaryIOBase;
 begin
   Source := OpenBinary(FileName, 'rb');
+  { the file is read in pieces }
   try
     Result := Parse(Source);
   finally
@@ -2653,6 +2811,7 @@ begin
     end;
     R := P.Close;
     SetRoot(R);
+    { the tree holds the root from here on }
     R.Release;
   finally
     P.Free;
@@ -2668,6 +2827,7 @@ end;
 function FixPath(const Path: string): string;
 begin
   Result := Path;
+  { the path would begin at the root, which Python only warns about }
   if System.Copy(Result, 1, 1) = '/' then
   begin
     Result := '.' + Result;
@@ -2745,6 +2905,7 @@ begin
   Result := '';
   Tree := TElementTree.Create(Element);
   try
+    { text, as the caller asked for a string }
     if Encoding = 'unicode' then
     begin
       SIO := TStringIO.Create;
@@ -2756,6 +2917,7 @@ begin
         SIO.Free;
       end;
     end
+    { bytes, returned in a string }
     else
     begin
       BIO := TBytesIO.Create;
@@ -2791,6 +2953,7 @@ begin
   try
     Tree.Write(Stream, Encoding, XmlDeclaration, DefaultNamespace, Method,
       ShortEmptyElements);
+    { each piece of the output on its own }
     Result := nil;
     SetLength(Result, Lst.Count);
     for I := 0 to Lst.Count - 1 do
@@ -2810,6 +2973,7 @@ var
 begin
   StdOut := nil;
   Out_ := Output;
+  { the standard output, which must stay open }
   if Out_ = nil then
   begin
     StdOut := TTextIOWrapper.Create(TFileIO.CreateFd(1, 'w', False),
@@ -2819,6 +2983,7 @@ begin
   try
     Tree.Write(Out_, 'unicode');
     ATail := Tree.GetRoot.Tail;
+    { end with a line feed }
     if (ATail = '') or (ATail[Length(ATail)] <> #10) then
       Out_.Write(#10);
   finally
@@ -2858,6 +3023,7 @@ var
     ChildIndentation: string;
     Child: TElement;
   begin
+    { the texts for the levels are made once and used again }
     ChildLevel := ALevel + 1;
     if ChildLevel <= High(Indentations) then
       ChildIndentation := Indentations[ChildLevel]
@@ -2867,10 +3033,12 @@ var
       SetLength(Indentations, Length(Indentations) + 1);
       Indentations[High(Indentations)] := ChildIndentation;
     end;
+    { only white space may be replaced }
     if (Elem.FText.S = '') or (Trim(Elem.FText.S) = '') then
       Elem.Text := ChildIndentation;
     Child := nil;
     for K := 0 to Elem.FCount - 1 do
+    { the children one level deeper }
     begin
       Child := Elem.FChildren[K];
       if Child.FCount > 0 then
@@ -2878,6 +3046,7 @@ var
       if (Child.FTail.S = '') or (Trim(Child.FTail.S) = '') then
         Child.Tail := ChildIndentation;
     end;
+    { after the last child the level goes back by one }
     if Trim(Child.FTail.S) = '' then
       Child.Tail := Indentations[ALevel];
   end;
@@ -2886,11 +3055,13 @@ begin
   if Level < 0 then
     raise EPyValueError.Create(
       'Initial indentation level must be >= 0, got ' + IntToStr(Level));
+  { nothing to indent }
   if Tree.FCount = 0 then
     Exit;
   Indentations := nil;
   SetLength(Indentations, 1);
   Indentations[0] := #10;
+  { the first level may lie deeper already }
   for I := 1 to Level do
     Indentations[0] := Indentations[0] + Space;
   IndentChildren(Tree, 0);
@@ -2917,8 +3088,10 @@ var
 begin
   Result := TElementTree.Create;
   try
+    { a parser of its own }
     if AParser = nil then
       Result.Parse(Source)
+    { the parser of the caller }
     else
     begin
       while True do
@@ -2936,6 +3109,7 @@ begin
       R.Release;
     end;
   except
+    { no half read tree for the caller }
     Result.Free;
     raise;
   end;
@@ -2943,6 +3117,7 @@ end;
 
 { ==== the parser ==== }
 
+{ the methods of the base class do nothing; Methods tells which count }
 function TXmlTarget.Methods: TTargetMethods;
 begin
   Result := [];
@@ -2999,6 +3174,7 @@ constructor TTreeBuilder.Create(ElementFactory: TElementFactory;
   AInsertComments: Boolean; AInsertPIs: Boolean);
 begin
   inherited Create;
+  { all elements that were made here, to give them back in the end }
   FMade := TList.Create;
   FCommentFactory := CommentFactory;
   InsertComments := AInsertComments;
@@ -3012,6 +3188,7 @@ var
   I: Integer;
 begin
   for I := 0 to FMade.Count - 1 do
+    { what is still in use elsewhere stays alive }
     TElement(FMade[I]).Release;
   FMade.Free;
   inherited Destroy;
@@ -3024,15 +3201,18 @@ end;
 
 procedure TTreeBuilder.Made(E: TElement);
 begin
+  { this list holds the first reference }
   FMade.Add(E);
 end;
 
 function TTreeBuilder.Close: TElement;
 begin
+  { some elements are still open }
   if Length(FElem) <> 0 then
     raise EPyAssertionError.Create('missing end tags');
   if FRoot = nil then
     raise EPyAssertionError.Create('missing toplevel element');
+  { the caller gets a reference of its own }
   FRoot.AddRef;
   Result := FRoot;
 end;
@@ -3041,6 +3221,7 @@ procedure TTreeBuilder.Flush;
 var
   AText, P: string;
 begin
+  { the text in several pieces belongs to one place }
   if Length(FData) > 0 then
   begin
     if FLast <> nil then
@@ -3048,6 +3229,7 @@ begin
       AText := '';
       for P in FData do
         AText := AText + P;
+      { behind the last element, or inside it }
       if FTail then
       begin
         if FLast.FTail.Has then
@@ -3065,6 +3247,7 @@ begin
   end;
 end;
 
+{ only collect, as more pieces may follow }
 procedure TTreeBuilder.Data(const S: string);
 begin
   SetLength(FData, Length(FData) + 1);
@@ -3076,6 +3259,7 @@ function TTreeBuilder.Start(const ATag: string;
 var
   Elem: TElement;
 begin
+  { the text before this tag is complete now }
   Flush;
   if Assigned(FFactory) then
     Elem := FFactory(ATag, Attrib)
@@ -3083,12 +3267,14 @@ begin
     Elem := TElement.Create(ATag, Attrib);
   Made(Elem);
   FLast := Elem;
+  { a child of the element that is open, or the root }
   if Length(FElem) > 0 then
     FElem[High(FElem)].Append(Elem)
   else if FRoot = nil then
     FRoot := Elem;
   SetLength(FElem, Length(FElem) + 1);
   FElem[High(FElem)] := Elem;
+  { text that follows lies inside }
   FTail := False;
   Result := Elem;
 end;
@@ -3096,11 +3282,13 @@ end;
 function TTreeBuilder.EndTag(const ATag: string): TElement;
 begin
   Flush;
+  { the element that was opened last }
   FLast := FElem[High(FElem)];
   SetLength(FElem, Length(FElem) - 1);
   if not TagEquals(FLast, ATag) then
     raise EPyAssertionError.Create('end tag mismatch (expected ' +
       FLast.FTag + ', got ' + ATag + ')');
+  { text that follows lies behind it }
   FTail := True;
   Result := FLast;
 end;
@@ -3108,6 +3296,7 @@ end;
 function TTreeBuilder.HandleSingle(E: TElement; Insert: Boolean): TElement;
 begin
   Made(E);
+  { otherwise it is made, but not put into the tree }
   if Insert then
   begin
     Flush;
@@ -3123,6 +3312,7 @@ function TTreeBuilder.Comment(const AText: TXmlStr): TElement;
 var
   E: TElement;
 begin
+  { the function of the caller, or the usual kind }
   if Assigned(FCommentFactory) then
     E := FCommentFactory(AText)
   else
@@ -3151,6 +3341,7 @@ destructor TEventQueue.Destroy;
 var
   I: Integer;
 begin
+  { errors that nobody has read }
   for I := FHead to FCount - 1 do
     FItems[I].Error.Free;
   inherited Destroy;
@@ -3159,6 +3350,7 @@ end;
 procedure TEventQueue.Append(const Ev: TEtEvent);
 begin
   if FCount >= Length(FItems) then
+    { grow in larger steps }
     SetLength(FItems, FCount * 2 + 8);
   FItems[FCount] := Ev;
   Inc(FCount);
@@ -3169,6 +3361,7 @@ var
   Ev: TEtEvent;
 begin
   Ev.Event := '';
+  { an entry with nothing but the error }
   Ev.Elem := nil;
   Ev.Prefix := '';
   Ev.Uri := '';
@@ -3180,6 +3373,7 @@ function TEventQueue.PopLeft(out Ev: TEtEvent): Boolean;
 var
   E: Exception;
 begin
+  { empty, so begin at the front again }
   if FHead >= FCount then
   begin
     FHead := 0;
@@ -3189,8 +3383,10 @@ begin
   Ev := FItems[FHead];
   E := Ev.Error;
   Ev.Error := nil;
+  { the error goes to the caller, who frees it by handling it }
   FItems[FHead].Error := nil;
   Inc(FHead);
+  { errors come out in their place between the events }
   if E <> nil then
     raise E;
   Result := True;
@@ -3205,6 +3401,7 @@ end;
 
 constructor TXMLParser.Create(Target: TXmlTarget);
 begin
+  { #0 stands for "no encoding given" }
   Create(Target, #0);
 end;
 
@@ -3215,6 +3412,7 @@ var
 begin
   inherited Create;
   if Encoding = #0 then
+    { the bracket sets the namespace apart from the name }
     FParser := TExpatParser.CreateParser('', False, '}', True)
   else
     FParser := TExpatParser.CreateParser(Encoding, True, '}', True);
@@ -3226,8 +3424,10 @@ begin
   FTarget := Target;
   FNames := TNameMap.Create;
   FKeep := TList.Create;
+  { also gets entities that the parser does not know }
   FParser.DefaultHandlerExpand := @HDefault;
   M := Target.Methods;
+  { only what the target can deal with }
   if tmStart in M then
     FParser.StartElementHandler := @HStart;
   if tmEnd in M then
@@ -3242,6 +3442,7 @@ begin
     FParser.CommentHandler := @HComment;
   if tmPI in M then
     FParser.ProcessingInstructionHandler := @HPI;
+  { text comes in one piece, attributes as a list }
   FParser.BufferText := True;
   FParser.OrderedAttributes := True;
   FInDoctype := False;
@@ -3261,6 +3462,7 @@ end;
 
 procedure TXMLParser.NeedParser;
 begin
+  { closed already }
   if FParser = nil then
     raise EPyAttributeError.Create(
       '''XMLParser'' object has no attribute ''parser''');
@@ -3276,6 +3478,7 @@ begin
   Ev.Prefix := Prefix;
   Ev.Uri := Uri;
   Ev.Error := nil;
+  { an event keeps its element alive }
   if E <> nil then
   begin
     E.AddRef;
@@ -3291,6 +3494,7 @@ var
 begin
   FQueue := Queue;
   for Name in EventsToReport do
+    { the parser calls the methods with events from now on }
     if Name = 'start' then
     begin
       FParser.OrderedAttributes := True;
@@ -3328,9 +3532,11 @@ end;
 
 function TXMLParser.FixName(const Key: string): string;
 begin
+  { most names occur more than once, so keep the result }
   if TNameMap(FNames).TryGetValue(Key, Result) then
     Exit;
   Result := Key;
+  { the parser leaves out the opening bracket }
   if System.Pos('}', Result) > 0 then
     Result := '{' + Result;
   TNameMap(FNames).Add(Key, Result);
@@ -3347,11 +3553,13 @@ begin
   Attrib := nil;
   N := 0;
   I := 0;
+  { name and value in turn }
   while I < High(Attrs) do
   begin
     K := FixName(Attrs[I]);
     Found := False;
     J := 0;
+    { a name that came before gets the new value }
     while J < N do
     begin
       if Attrib[J] = K then
@@ -3381,6 +3589,7 @@ end;
 
 procedure TXMLParser.HEnd(const Name: string);
 begin
+  { nothing to do with the result here }
   FTarget.EndTag(FixName(Name));
 end;
 
@@ -3411,6 +3620,7 @@ end;
 
 procedure TXMLParser.EvStart(const Name: string; const Attrs: TStringArray);
 begin
+  { the event is noted after the target has made the element }
   Push(FEvStart, DoStart(Name, Attrs));
 end;
 
@@ -3421,6 +3631,7 @@ end;
 
 procedure TXMLParser.EvStartNs(const Prefix, Uri: TXmlStr);
 begin
+  { the target may not want to know about it }
   if tmStartNs in FTarget.Methods then
     FTarget.StartNs(Prefix.S, Uri.S);
   Push(FEvStartNs, nil, Prefix.S, Uri.S);
@@ -3447,6 +3658,7 @@ procedure TXMLParser.SetEntity(const Name, Value: string);
 var
   I: Integer;
 begin
+  { replace the value of a known entity }
   for I := 0 to High(FEntityNames) do
     if FEntityNames[I] = Name then
     begin
@@ -3466,11 +3678,14 @@ var
   I, N: Integer;
   Err: EExpatError;
 begin
+  { the first character tells what it is }
   Prefix := System.Copy(S, 1, 1);
   if Prefix = '&' then
   begin
+    { nobody would get the text }
     if not (tmData in FTarget.Methods) then
       Exit;
+    { the name between & and ; }
     Name := System.Copy(S, 2, Length(S) - 2);
     for I := 0 to High(FEntityNames) do
       if FEntityNames[I] = Name then
@@ -3478,6 +3693,7 @@ begin
         FTarget.Data(FEntityValues[I]);
         Exit;
       end;
+    { not declared in the text and not given by the caller }
     Err := EExpatError.Create(Format('undefined entity %s: line %d, column %d',
       [S, FParser.ErrorLineNumber, FParser.ErrorColumnNumber]));
     Err.Code := 11;
@@ -3490,6 +3706,7 @@ begin
     FDoctype := nil;
     FInDoctype := True;
   end
+  { the parts of the declaration come one after the other }
   else if FInDoctype then
   begin
     if Prefix = '>' then
@@ -3506,12 +3723,14 @@ begin
     N := Length(FDoctype);
     if N > 2 then
     begin
+      { the word after the name }
       AType := FDoctype[1];
       if (AType = 'PUBLIC') and (N = 4) then
       begin
         Name := FDoctype[0];
         PubId := SomeStr(FDoctype[2]);
         if PubId.S <> '' then
+          { without the quotes }
           PubId.S := System.Copy(PubId.S, 2, Length(PubId.S) - 2);
         System_ := FDoctype[3];
       end
@@ -3521,6 +3740,7 @@ begin
         System_ := FDoctype[2];
         PubId := NoneStr;
       end
+      { not complete yet }
       else
         Exit;
       if tmDoctype in FTarget.Methods then
@@ -3536,6 +3756,7 @@ procedure RaiseParseError(V: EExpatError);
 var
   Err: EParseError;
 begin
+  { the same message, as an error of this unit }
   Err := EParseError.Create(V.Message);
   Err.Code := V.Code;
   Err.Line := V.Lineno;
@@ -3571,6 +3792,7 @@ begin
   NeedParser;
   try
     try
+      { an empty last piece ends the text }
       FParser.ParseBytes('', True);
     except
       on V: EExpatError do
@@ -3579,6 +3801,7 @@ begin
     if tmClose in FTarget.Methods then
       Result := FTarget.Close;
   finally
+    { the parser cannot be used again }
     { del self.parser, self._parser; del self.target, self._target }
     FreeAndNil(FParser);
     if FOwnsTarget then
@@ -3596,6 +3819,7 @@ begin
   WasEnabled := FParser.GetReparseDeferralEnabled;
   try
     try
+      { parse now what was held back to wait for more }
       FParser.SetReparseDeferralEnabled(False);
       FParser.ParseBytes('', False);
     except
@@ -3611,6 +3835,7 @@ end;
 
 constructor TXMLPullParser.Create;
 begin
+  { only the end of elements, when they are complete }
   Create(['end']);
 end;
 
@@ -3621,6 +3846,7 @@ begin
   FQueue := TEventQueue.Create;
   if AParser = nil then
   begin
+    { the parser makes elements and owns their builder }
     AParser := TXMLParser.Create(TTreeBuilder.Create);
     AParser.FOwnsTarget := True;
     FOwnsParser := True;
@@ -3639,12 +3865,14 @@ var
 begin
   Keep := nil;
   if FParser <> nil then
+  { the elements may only be given back after the parser is gone }
   begin
     Keep := FParser.FKeep;
     FParser.FKeep := nil;
     if FOwnsParser then
       FParser.Free;
   end;
+  { the root was returned without a reference for the caller }
   FRoot.Release;
   if Keep <> nil then
   begin
@@ -3658,12 +3886,14 @@ end;
 
 procedure TXMLPullParser.Feed(const Data: string);
 begin
+  { the end was reached }
   if FRoot <> nil then
     raise EPyValueError.Create('feed() called after end of stream');
   if Data <> '' then
     try
       FParser.Feed(Data);
     except
+      { an error waits in the queue until its turn comes }
       on E: ESyntaxError do
         FQueue.AppendError(Exception(AcquireExceptionObject));
     end;
@@ -3687,6 +3917,7 @@ begin
   if FRoot <> nil then
     raise EPyAttributeError.Create(
       '''NoneType'' object has no attribute ''close''');
+  { the root becomes known only now }
   FRoot := FParser.Close;
   Result := FRoot;
 end;
@@ -3713,6 +3944,7 @@ end;
 constructor TIterParse.Create(const FileName: string;
   const Events: array of string; AParser: TXMLParser);
 begin
+  { opening the file can fail, and the parser is freed then }
   FPull := TXMLPullParser.Create(Events, AParser);
   FSource := OpenBinary(FileName, 'rb');
   FCloseSource := True;
@@ -3728,6 +3960,7 @@ end;
 
 destructor TIterParse.Destroy;
 begin
+  { only a file that was opened here }
   if FCloseSource and (FSource <> nil) then
   begin
     FSource.Close;
@@ -3745,8 +3978,10 @@ var
 begin
   while True do
   begin
+    { events that are waiting come first }
     if FPull.ReadEvent(Ev) then
       Exit(True);
+    { the text has ended and all events are read }
     if FDone then
     begin
       if FCloseSource and (FSource <> nil) then
@@ -3757,6 +3992,7 @@ begin
       Exit(False);
     end;
     Data := FSource.Read(16 * 1024);
+    { the end of the file; the last events may follow now }
     if Length(Data) = 0 then
     begin
       R := FPull.CloseAndReturnRoot;
@@ -3780,10 +4016,12 @@ function LooksLikePrefixName(const S: string): Boolean;
 var
   M: TReMatch;
 begin
+  { made on first use }
   if LooksLikePrefixNameRe = nil then
     LooksLikePrefixNameRe := ReCompile('^\w+:\w+$', RE_UNICODE);
   M := LooksLikePrefixNameRe.Match(S);
   Result := M <> nil;
+  { Match gives an object, or nil }
   M.Free;
 end;
 
@@ -3796,6 +4034,7 @@ end;
 
 function EscapeAttribC14N(const Text: string): string;
 begin
+  { the canonical form writes these as numbers in hexadecimal }
   Result := Text;
   if System.Pos('&', Result) > 0 then
     Result := StringReplace(Result, '&', '&amp;', [rfReplaceAll]);
@@ -3823,6 +4062,7 @@ end;
 
 function C14NOptions: TC14NOptions;
 begin
+  { the defaults of canonicalize() }
   Result.WithComments := False;
   Result.StripText := False;
   Result.RewritePrefixes := False;
@@ -3854,6 +4094,7 @@ begin
   FRewritePrefixes := Options.RewritePrefixes;
   FQNameAwareTags := System.Copy(Options.QNameAwareTags);
   FQNameAwareAttrs := System.Copy(Options.QNameAwareAttrs);
+  { the innermost element is at the end of each stack }
   { Stack with globally and newly declared namespaces as (uri, prefix)
     pairs. }
   SetLength(FDeclaredNsStack, 1);
@@ -3861,17 +4102,21 @@ begin
     'xml');
   { Stack with user declared namespace prefixes as (uri, prefix) pairs. }
   FNsStack := nil;
+  { with new prefixes the known ones are not needed }
   if not FRewritePrefixes then
   begin
     SetLength(FNsStack, 1);
     for I := 0 to High(NsUris) do
       NsAppend(FNsStack[0], NsUris[I], NsPrefixes[I]);
   end;
+  { a place for what is declared at the root }
   SetLength(FNsStack, Length(FNsStack) + 1);
   FPrefixUris := nil;
   FPrefixNames := nil;
+  { white space may be stripped at first }
   SetLength(FPreserveSpace, 1);
   FPreserveSpace[0] := False;
+  { no element is waiting for its text }
   FPending := False;
   FRootSeen := False;
   FRootDone := False;
@@ -3892,6 +4137,7 @@ begin
   P := System.Pos(':', PrefixedName);
   Prefix := System.Copy(PrefixedName, 1, P - 1);
   Name := System.Copy(PrefixedName, P + 1, MaxInt);
+  { the innermost declaration wins }
   for I := High(FNsStack) downto 0 do
     for J := 0 to High(FNsStack[I]) do
       if FNsStack[I][J].Prefix = Prefix then
@@ -3911,6 +4157,7 @@ begin
   if System.Copy(AQName, 1, 1) = '{' then
   begin
     K := 0;
+    { the last bracket ends the namespace }
     for I := Length(AQName) downto 2 do
       if AQName[I] = '}' then
       begin
@@ -3929,6 +4176,7 @@ begin
     ATag := AQName;
   end;
   Seen := nil;
+  { a prefix may be declared anew further inside }
   for I := High(FDeclaredNsStack) downto 0 do
     for J := 0 to High(FDeclaredNsStack[I]) do
     begin
@@ -3941,6 +4189,7 @@ begin
           Full := ATag;
         Exit;
       end;
+      { this prefix is taken by an inner declaration }
       SetLength(Seen, Length(Seen) + 1);
       Seen[High(Seen)] := Prefix;
     end;
@@ -3948,6 +4197,7 @@ begin
   if FRewritePrefixes then
   begin
     Found := False;
+    { each namespace gets one new prefix for the whole text }
     for I := 0 to High(FPrefixUris) do
       if FPrefixUris[I] = Uri then
       begin
@@ -3962,6 +4212,7 @@ begin
       FPrefixUris[High(FPrefixUris)] := Uri;
       FPrefixNames[High(FPrefixNames)] := Prefix;
     end;
+    { noted as declared at the current element }
     NsAppend(FDeclaredNsStack[High(FDeclaredNsStack)], Uri, Prefix);
     Full := Prefix + ':' + ATag;
     Exit;
@@ -3972,6 +4223,7 @@ begin
     Full := ATag;
     Exit;
   end;
+  { the prefix that the text itself uses }
   for I := High(FNsStack) downto 0 do
     for J := 0 to High(FNsStack[I]) do
       if FNsStack[I][J].Uri = Uri then
@@ -3997,6 +4249,7 @@ end;
 
 procedure TC14NWriterTarget.Data(const S: string);
 begin
+  { the contents of excluded elements are dropped }
   if FIgnoredDepth = 0 then
   begin
     SetLength(FData, Length(FData) + 1);
@@ -4009,12 +4262,14 @@ var
   AData, P: string;
   QNameText: TXmlStr;
 begin
+  { put the pieces together }
   AData := '';
   for P in FData do
     AData := AData + P;
   FData := nil;
   if FStripText and not FPreserveSpace[High(FPreserveSpace)] then
     AData := Trim(AData);
+  { the start tag had to wait for this text }
   if FPending then
   begin
     FPending := False;
@@ -4023,9 +4278,11 @@ begin
     else
       QNameText := NoneStr;
     DoStart(FPendingTag, FPendingAttrs, FPendingNs, QNameText);
+    { the text was written together with the tag }
     if QNameText.Has then
       Exit;
   end;
+  { no text outside of the root }
   if (AData <> '') and FRootSeen then
     FWrite(EscapeCdataC14N(AData));
 end;
@@ -4044,6 +4301,7 @@ function TC14NWriterTarget.Start(const ATag: string;
   const Attrib: TStringArray): TElement;
 begin
   Result := nil;
+  { count the depth to find the matching end tag }
   if (FExcludeTags <> nil) and ((FIgnoredDepth > 0) or
     InList(FExcludeTags, ATag)) then
   begin
@@ -4052,6 +4310,7 @@ begin
   end;
   if Length(FData) > 0 then
     Flush;
+  { what this element declares }
   SetLength(FDeclaredNsStack, Length(FDeclaredNsStack) + 1);
   if (FQNameAwareTags <> nil) and InList(FQNameAwareTags, ATag) then
   begin
@@ -4066,6 +4325,7 @@ begin
   DoStart(ATag, Attrib, High(FDeclaredNsStack), NoneStr);
 end;
 
+{ names without a namespace are sorted by their name alone }
 // sorted(..., key=lambda n: n.split('}', 1))
 function SplitKeyLess(const A, B: string): Boolean;
 var
@@ -4091,6 +4351,7 @@ begin
   end
   else
     B1 := B;
+  { first the namespace, then the name }
   if A1 <> B1 then
     Exit(A1 < B1);
   if not HasA2 then
@@ -4116,6 +4377,7 @@ var
 
   procedure AddQName(const S: string);
   begin
+    { each name once }
     if not InList(QNames, S) then
     begin
       SetLength(QNames, Length(QNames) + 1);
@@ -4136,6 +4398,7 @@ var
   function Resolved(const S: string; out R: string): Boolean;
   var
     X: Integer;
+  { text with a prefix, and what it stands for }
   begin
     for X := 0 to High(ResolvedFrom) do
       if ResolvedFrom[X] = S then
@@ -4160,6 +4423,7 @@ var
 
 begin
   Attrs := nil;
+  { leave out the attributes that are not wanted }
   if (FExcludeAttrs <> nil) and (Length(AttrsIn) > 0) then
   begin
     I := 0;
@@ -4176,6 +4440,7 @@ begin
   end
   else
     Attrs := System.Copy(AttrsIn);
+  { all names that need a prefix here }
   QNames := nil;
   AddQName(ATag);
   I := 0;
@@ -4186,6 +4451,7 @@ begin
   end;
   ResolvedFrom := nil;
   ResolvedTo := nil;
+  { the text of the element holds a name with a prefix }
   if QNameText.Has then
   begin
     Q := ResolvePrefixName(QNameText.S);
@@ -4194,6 +4460,7 @@ begin
   end;
   HasQAttrs := False;
   QAttrs := nil;
+  { and so may some attributes }
   if (FQNameAwareAttrs <> nil) and (Length(Attrs) > 0) then
   begin
     I := 0;
@@ -4219,6 +4486,7 @@ begin
             V := Attrs[I + 1];
           Inc(I, 2);
         end;
+        { only what looks like a prefix and a name }
         if LooksLikePrefixName(V) then
         begin
           Q := ResolvePrefixName(V);
@@ -4229,6 +4497,7 @@ begin
     end;
   end;
   // parsed_qnames = {n: parse_qname(n) for n in sorted(qnames, ...)}
+  { a simple sort of the few names }
   for I := 1 to High(QNames) do
   begin
     T := QNames[I];
@@ -4246,6 +4515,7 @@ begin
   SetLength(Parsed, Length(QNames));
   SetLength(ParsedTag, Length(QNames));
   SetLength(ParsedUri, Length(QNames));
+  { this also notes the namespaces that have to be declared }
   for I := 0 to High(QNames) do
   begin
     QName(QNames[I], Full, PTag, PUri);
@@ -4270,6 +4540,7 @@ begin
       AttrV[I] := FDeclaredNsStack[NewNs][I].Uri;
     end;
     { attr_list.sort() }
+    { sorted by name, then by value }
     for I := 1 to N - 1 do
     begin
       K := AttrK[I];
@@ -4305,16 +4576,19 @@ begin
       Attrs[J + 3] := V;
       Inc(I, 2);
     end;
+    { the attributes follow after the declarations }
     I := 0;
     while I < High(Attrs) do
     begin
       K := Attrs[I];
       V := Attrs[I + 1];
+      { the value is a name itself, so write its new prefix }
       if HasQAttrs and InList(QAttrs, K) and Resolved(V, Q) then
         V := Parsed[ParsedIndex(Q)];
       J := ParsedIndex(K);
       SetLength(AttrK, Length(AttrK) + 1);
       SetLength(AttrV, Length(AttrV) + 1);
+      { attributes without a namespace never have a prefix }
       if ParsedUri[J] <> '' then
         AttrK[High(AttrK)] := Parsed[J]
       else
@@ -4333,6 +4607,7 @@ begin
     Inc(I, 2);
   end;
   SetLength(FPreserveSpace, Length(FPreserveSpace) + 1);
+  { counts for this element and all below it }
   if Space <> '' then
     FPreserveSpace[High(FPreserveSpace)] := Space = 'preserve'
   else
@@ -4356,6 +4631,7 @@ begin
     FWrite(EscapeCdataC14N(Parsed[ParsedIndex(Q)]));
   end;
   FRootSeen := True;
+  { a place for what is declared at the children }
   SetLength(FNsStack, Length(FNsStack) + 1);
 end;
 
@@ -4364,6 +4640,7 @@ var
   Full, T, U: string;
 begin
   Result := nil;
+  { the end of an excluded element or of one inside it }
   if FIgnoredDepth > 0 then
   begin
     Dec(FIgnoredDepth);
@@ -4373,6 +4650,7 @@ begin
     Flush;
   QName(ATag, Full, T, U);
   FWrite('</' + Full + '>');
+  { take back all that belongs to this element }
   SetLength(FPreserveSpace, Length(FPreserveSpace) - 1);
   FRootDone := Length(FPreserveSpace) = 1;
   SetLength(FDeclaredNsStack, Length(FDeclaredNsStack) - 1);
@@ -4386,11 +4664,13 @@ begin
     Exit;
   if FIgnoredDepth > 0 then
     Exit;
+  { behind the root each comment has a line of its own }
   if FRootDone then
     FWrite(#10)
   else if FRootSeen and (Length(FData) > 0) then
     Flush;
   FWrite('<!--' + EscapeCdataC14N(AText.S) + '-->');
+  { and also in front of it }
   if not FRootSeen then
     FWrite(#10);
 end;
@@ -4414,6 +4694,7 @@ begin
 end;
 
 type
+  { writes to a stream, or collects the text }
   TC14NSink = class
     Output: TTextIOBase;
     Text: string;
@@ -4446,6 +4727,7 @@ begin
   Target := TC14NWriterTarget.Create(@Sink.Write, Options);
   P := TXMLParser.Create(Target);
   try
+    { the target writes while the text is parsed }
     P.Feed(XmlData);
     P.Close;
     Result := Sink.Text;
@@ -4469,6 +4751,7 @@ begin
   Target := TC14NWriterTarget.Create(@Sink.Write, Options);
   P := TXMLParser.Create(Target);
   try
+    { the tree is empty, since the target makes no elements }
     Tree := Parse(FileName, P);
     Tree.Free;
     Result := Sink.Text;
@@ -4486,12 +4769,14 @@ var
   P: TXMLParser;
 begin
   P := AParser;
+  { a parser for this call only }
   if P = nil then
     P := TXMLParser.Create;
   try
     P.Feed(Text);
     Result := P.Close;
   finally
+    { the one of the caller stays }
     if AParser = nil then
       P.Free;
   end;
@@ -4535,6 +4820,7 @@ begin
   begin
     Id := E.Get('id');
     if Id <> '' then
+    { the last element with an id counts }
     begin
       Found := False;
       for I := 0 to High(Ids) do
@@ -4564,6 +4850,7 @@ begin
   if P = nil then
     P := TXMLParser.Create;
   try
+    { the text may be cut at any place }
     for T in Sequence do
       P.Feed(T);
     Result := P.Close;
@@ -4576,5 +4863,6 @@ end;
 initialization
   InitNamespaceMap;
 finalization
+  { may be nil, which is fine }
   LooksLikePrefixNameRe.Free;
 end.

@@ -639,6 +639,7 @@ end;
 
 function IndexOfStr(const A: array of string; const S: string): Integer;
 begin
+  { from the end, so that -1 is left when S is not there }
   Result := High(A);
   while (Result >= 0) and (A[Result] <> S) do
     Dec(Result);
@@ -663,6 +664,7 @@ var
   I: Integer;
 begin
   Result := nil;
+  { a range past the end is cut off, as in Python }
   if Last > Length(A) then
     Last := Length(A);
   if First >= Last then
@@ -692,6 +694,7 @@ begin
   At := 0;
   while (At <= High(A)) and (A[At] <> Arg) do
     Inc(At);
+  { not in the list }
   if At > High(A) then
     Exit;
   for I := At to High(A) - 1 do
@@ -708,6 +711,7 @@ begin
   if Index > Length(S) then
     Exit;
   N := 1;
+  { the later bytes of a character start with the bits 10 }
   while (Index + N <= Length(S)) and (Ord(S[Index + N]) and $C0 = $80) do
     Inc(N);
   Result := Copy(S, Index, N);
@@ -720,6 +724,7 @@ var
 begin
   Result := 0;
   for I := 1 to Length(S) do
+    { only the first byte of each character counts }
     if Ord(S[I]) and $C0 <> $80 then
       Inc(Result);
 end;
@@ -740,6 +745,7 @@ function PartitionEquals(const S: string; out Head, Tail: string): Boolean;
 var
   P: Integer;
 begin
+  { only the first = divides }
   P := Pos('=', S);
   Result := P > 0;
   if Result then
@@ -773,6 +779,7 @@ begin
   I := 1;
   while I <= Length(S) do
   begin
+    { bytes that are no valid UTF-8 are copied as they are }
     if StringX.FmtUtf8Decode(S, I, Cp, Len) then
     begin
       Cp := ReVM.ReUniUpper(Cp);
@@ -820,6 +827,7 @@ var
 begin
   Result := '';
   for I := 1 to Length(S) do
+    { a run of white space gives one space }
     if not (S[I] in [#9..#13, ' ']) then
       Result := Result + S[I]
     else if (I = 1) or not (S[I - 1] in [#9..#13, ' ']) then
@@ -838,6 +846,8 @@ begin
   while I <= Length(S) do
   begin
     Len := 0;
+    { the characters that end a line in Python; the last ones are written as
+      UTF-8 }
     case S[I] of
       #13:
         if Copy(S, I + 1, 1) = #10 then
@@ -858,6 +868,7 @@ begin
       Inc(I);
       Continue;
     end;
+    { the line with or without its end }
     if KeepEnds then
       Push(Result, Copy(S, Start, I - Start + Len))
     else
@@ -865,6 +876,7 @@ begin
     Inc(I, Len);
     Start := I;
   end;
+  { a last line without an end }
   if Start <= Length(S) then
     Push(Result, Copy(S, Start, MaxInt));
 end;
@@ -885,6 +897,7 @@ end;
 { Format % dict(prog=Prog) }
 function FormatProg(const Format, Prog: string): string;
 begin
+  { only %(prog)s can be used here }
   Result := PercentFormat(Format, Json.JsonObject(Strings(['prog']),
     [Json.JsonString(Prog)]));
 end;
@@ -897,6 +910,7 @@ var
   WS: TWinSize;
   {$ENDIF}
 begin
+  { the variable COLUMNS comes first, then the size of the terminal, then 80 }
   if StringX.PythonInt(GetEnvironmentVariable('COLUMNS'), V) and (V > 0) and
     (V <= High(Integer)) then
     Exit(Integer(V));
@@ -912,6 +926,7 @@ end;
 
 function IsSuppress(const V: TArgData): Boolean;
 begin
+  { this text switches a default, a help text or a metavar off }
   Result := (V.Kind = jkString) and (V.StringValue = ARG_SUPPRESS);
 end;
 
@@ -935,6 +950,7 @@ end;
 function DataText(const V: TArgData): string;
 begin
   case V.Kind of
+    { None gives an empty text }
     jkNull: Result := '';
     jkBool:
       if V.BoolValue then
@@ -951,6 +967,7 @@ var
   I: Integer;
 begin
   if V.Kind = jkArray then
+    { nested lists become one flat list }
     for I := 0 to High(V.Items) do
       CollectTexts(V.Items[I], Texts)
   else
@@ -973,6 +990,7 @@ var
   end;
 
 begin
+  { True = 1 and 1 = 1.0, as in Python }
   if (A.Kind in [jkBool, jkNumber]) and (B.Kind in [jkBool, jkNumber]) then
   begin
     if (A.Kind = jkNumber) and (B.Kind = jkNumber) and A.IsInt and B.IsInt then
@@ -989,6 +1007,7 @@ begin
     jkArray:
       begin
         if (Length(A.Items) <> Length(B.Items)) or
+          { a tuple never equals a list }
           (StringX.IsPyTuple(A) <> StringX.IsPyTuple(B)) then
           Exit(False);
         for I := 0 to High(A.Items) do
@@ -1001,6 +1020,7 @@ begin
           Exit(False);
         for I := 0 to High(A.Keys) do
         begin
+          { the order of the keys does not matter }
           J := IndexOfStr(B.Keys, A.Keys[I]);
           if (J < 0) or not SameData(A.Values[I], B.Values[J]) then
             Exit(False);
@@ -1016,6 +1036,7 @@ begin
   try
     Value := Csv.PyFloatFromStr(S);
     Result := True;
+  { the unit Csv has the reading of numbers of Python }
   except
     on Csv.ECsvError do
       Result := False;
@@ -1028,6 +1049,7 @@ begin
   try
     Result := StringX.PythonInt(S, Value);
   except
+    { Python has no limit here, but this port stores Int64 }
     on EPyOverflowError do
       Result := False;
   end;
@@ -1038,6 +1060,7 @@ var
   L: string;
 begin
   L := LowerCase(S);
+  { also some words that Python does not know }
   Value := IndexOfStr(['1', 'true', 'yes', 'on', 'y', 't'], L) >= 0;
   Result := Value or
     (IndexOfStr(['0', 'false', 'no', 'off', 'n', 'f'], L) >= 0);
@@ -1051,10 +1074,12 @@ begin
   Result := '';
   if A = nil then
     Exit;
+  { an option is named by its strings: -f/--file }
   if A.Optional and (Length(A.Names) > 0) then
     Result := JoinStr(A.Names, '/')
   else if Length(A.Metavars) > 0 then
   begin
+    { the two names for a repeated argument }
     if (Length(A.Metavars) = 2) and (A.Nargs in [anZeroOrMore, anOneOrMore])
     then
       Result := A.Metavars[0] + '[, ' + A.Metavars[1] + ']'
@@ -1065,6 +1090,7 @@ begin
     Result := A.Metavar
   else if (A.Dest <> '') and (A.Dest <> ARG_SUPPRESS) then
     Result := A.Dest
+  { without any name the choices stand for the argument }
   else if Length(A.Choices) > 0 then
     Result := '{' + JoinStr(A.Choices, ',') + '}';
 end;
@@ -1073,6 +1099,7 @@ constructor EArgumentError.CreateFor(Arg: TArgument; const AMessage: string);
 begin
   ArgumentName := GetActionName(Arg);
   BareMessage := AMessage;
+  { no argument is to blame, only the text counts }
   if ArgumentName = '' then
     inherited Create(AMessage)
   else
@@ -1092,10 +1119,12 @@ begin
   FNames := CopyStrings(Names);
   FGivenNames := FNames;
   FOptional := Optional;
+  { one value is expected unless the program says something else }
   FNargs := anOne;
   FNargsCount := 1;
   FDefaultData := Json.JsonNull;
   FConstData := Json.JsonNull;
+  { in no group yet }
   FGroupID := -1;
   FExclusiveGroupID := -1;
 end;
@@ -1104,6 +1133,7 @@ end;
 function TArgument.NargsOf(out Count: Integer): TArgumentNargs;
 begin
   Count := FNargsCount;
+  { these actions never take a value from the command line }
   if FAction in [aaStoreConst, aaStoreTrue, aaStoreFalse, aaAppendConst,
     aaCount, aaHelp, aaVersion, aaBooleanOptional] then
   begin
@@ -1124,6 +1154,7 @@ end;
 { the required= that _get_positional_kwargs gives }
 procedure TArgument.RefreshRequired;
 begin
+  { a positional argument is needed unless its nargs allow none at all }
   if not FOptional and (FAction <> aaParsers) then
     FRequired := (FNargs in [anOne, anOneOrMore, anCount, anParser]) and
       not ((FNargs = anCount) and (FNargsCount = 0));
@@ -1153,16 +1184,20 @@ begin
     FHelp := 'show program''s version number and exit';
   if not FOptional then
     Exit;
+  { work out the option strings again from the ones that were given }
   Full := nil;
   for I := 0 to High(FGivenNames) do
   begin
     Push(Full, FGivenNames[I]);
+    { --color also gives --no-color }
     if (Value = aaBooleanOptional) and StartsWith(FGivenNames[I], '--') then
       Push(Full, '--no-' + Copy(FGivenNames[I], 3, MaxInt));
   end;
+  { nothing changed, or not added to a parser yet }
   if (Length(Full) = Length(FNames)) or (FContainer = nil) then
     Exit;
   Root := FContainer.FRoot;
+  { replace the old strings in the index of the parser by the new ones }
   for I := 0 to High(FNames) do
     Root.UnindexOption(FNames[I]);
   FNames := Full;
@@ -1178,6 +1213,7 @@ var
 begin
   if FContainer = nil then
     Exit;
+  { set_defaults comes before the argument_default of the parser }
   I := FContainer.FRoot.FindDefault(FDest);
   if I >= 0 then
     SetDefaultData(FContainer.FRoot.FDefaultDatas[I])
@@ -1188,6 +1224,7 @@ end;
 procedure TArgument.SetDest(const Value: string);
 begin
   FDest := Value;
+  { a default that the program has set is kept }
   if not FDefaultSet and not FDefaultSuppress then
     TakeContainerDefault;
 end;
@@ -1208,6 +1245,7 @@ procedure TArgument.SetDefaultSet(Value: Boolean);
 begin
   FDefaultSet := Value;
   if not Value then
+    { the text forms count again }
     FDefaultDataSet := False;
 end;
 
@@ -1218,6 +1256,7 @@ end;
 
 procedure TArgument.SetDefaultData(const Value: TArgData);
 begin
+  { the text for suppress means that there is no default at all }
   FDefaultSuppress := IsSuppress(Value);
   FDefaultSet := not FDefaultSuppress;
   FDefaultDataSet := FDefaultSet;
@@ -1226,6 +1265,7 @@ begin
   FDefaultValues := nil;
   if not FDefaultSet then
     Exit;
+  { keep the default as text too, for the properties that work with strings }
   if Value.Kind = jkArray then
     CollectTexts(Value, FDefaultValues)
   else
@@ -1247,6 +1287,7 @@ begin
       Exit(FDefaultData);
   if FDefaultSet then
   begin
+    { several default texts give a list, each converted to the type }
     if Length(FDefaultValues) > 0 then
     begin
       Result := Json.JsonArray([]);
@@ -1254,6 +1295,7 @@ begin
         PushData(Result, ConvertText(FDefaultValues[I]));
       Exit;
     end;
+    { the text of a default means something else for these actions }
     case FAction of
       aaStoreTrue, aaStoreFalse, aaBooleanOptional:
         if ParseBool(FDefaultValue, B) then
@@ -1269,8 +1311,10 @@ begin
           Exit;
         end;
     end;
+    { any other text is only converted when the argument is missing }
     Exit(Json.JsonString(FDefaultValue));
   end;
+  { without a default of the program each action has its own }
   case FAction of
     aaStoreTrue: Result := Json.JsonBool(False);
     aaStoreFalse: Result := Json.JsonBool(True);
@@ -1298,6 +1342,7 @@ end;
 
 function TArgument.GetHelpSuppressed: Boolean;
 begin
+  { the help is hidden when its text is the mark for suppress }
   Result := FHelp = ARG_SUPPRESS;
 end;
 
@@ -1323,6 +1368,7 @@ end;
 procedure TArgument.CheckDefinition;
 var
   N, Count, Want: Integer;
+  { the message comes from argparse }
   Kind: TArgumentNargs;
 
   procedure Fail(const Msg: string);
@@ -1333,15 +1379,18 @@ var
 
 begin
   Kind := NargsOf(Count);
+  { append needs something to append }
   if FAction in [aaAppend, aaExtend] then
   begin
     if TakesNothing then
       Fail('nargs for append actions must be != 0; if arg strings are not ' +
         'supplying the value to append, the append const action may be ' +
         'more appropriate');
+    { const is only used when a value may be left out }
     if FConstSet and (Kind <> anOptional) then
       Fail('nargs must be ''?'' to supply const');
   end
+  { a class of its own checks its values itself }
   else if (FAction = aaStore) and (ClassType = TArgument) then
   begin
     if TakesNothing then
@@ -1351,6 +1400,7 @@ begin
     if FConstSet and (Kind <> anOptional) then
       Fail('nargs must be ''?'' to supply const');
   end;
+  { the number of names in the help must fit the number of values }
   N := Length(FMetavars);
   if N > 0 then
   begin
@@ -1369,6 +1419,7 @@ begin
     if N <> Want then
       Fail('length of metavar tuple does not match nargs');
   end;
+  { one of them would always be missing }
   if (FExclusiveGroupID >= 0) and FRequired then
     Fail('mutually exclusive arguments must be optional');
 end;
@@ -1376,6 +1427,7 @@ end;
 function TArgument.FormatUsage: string;
 begin
   if FAction = aaBooleanOptional then
+    { an option with a --no- form shows both }
     Result := JoinStr(FNames, ' | ')
   else
     Result := FNames[0];
@@ -1386,6 +1438,7 @@ var
   I: Int64;
   D: Double;
 begin
+  { a function of the program does the conversion }
   if Assigned(FTypeFunc) then
     Exit(FTypeFunc(Text));
   Result := Json.JsonString(Text);
@@ -1406,6 +1459,7 @@ begin
             Quote(Text));
         Result := Json.JsonNumber(D);
       end;
+    { bool('False') is True in Python too, only the empty text is False }
     atBoolean: Result := Json.JsonBool(Text <> '');
   end;
 end;
@@ -1414,6 +1468,7 @@ end;
 function TypeNameOf(A: TArgument): string;
 begin
   Result := A.TypeName;
+  { the names that Python gives to its types }
   if Result = '' then
     case A.ArgType of
       atInteger: Result := 'int';
@@ -1434,6 +1489,7 @@ var
   procedure CopyItems;
   begin
     Items := Namespace.GetData(FDest);
+    { no list yet: start an empty one }
     if Items.Kind = jkNull then
       Items := Json.JsonArray([])
     else if (Items.Kind <> jkArray) or StringX.IsPyTuple(Items) then
@@ -1445,6 +1501,7 @@ var
 
 begin
   case FAction of
+    { one value, or the list when nargs asks for several }
     aaStore: Namespace.SetData(FDest, Values);
     aaStoreConst:
       if FConstSet then
@@ -1456,6 +1513,7 @@ begin
     aaAppend:
       begin
         CopyItems;
+        { the new list replaces the old one, so the default stays as it was }
         PushData(Items, Values);
         Namespace.SetData(FDest, Items);
       end;
@@ -1473,6 +1531,7 @@ begin
         CopyItems;
         case Values.Kind of
           jkArray:
+            { add the items and not the list itself }
             for I := 0 to High(Values.Items) do
               PushData(Items, Values.Items[I]);
           jkString:
@@ -1495,6 +1554,7 @@ begin
       end;
     aaCount:
       begin
+        { the default is the number to count from }
         Items := Namespace.GetData(FDest);
         case Items.Kind of
           jkNull: Items := Json.JsonInt(0);
@@ -1513,9 +1573,11 @@ begin
       end;
     aaHelp:
       { DOWNPORT: raise -> error code }
+      { the caller writes the help and ends the program }
       raise EArgParseHelp.Create(Parser.FormatHelp);
     aaVersion:
       begin
+        { the text of the version is wrapped like any other text }
         F := Parser.NewFormatter;
         try
           F.AddText(FVersion);
@@ -1523,6 +1585,7 @@ begin
         finally
           F.Free;
         end;
+        { without the last line end }
         if (Version <> '') and (Version[Length(Version)] = #10) then
           SetLength(Version, Length(Version) - 1);
         { DOWNPORT: raise -> error code }
@@ -1530,6 +1593,7 @@ begin
       end;
     aaBooleanOptional:
       Namespace.SetData(FDest,
+        { the form that was typed gives the value }
         Json.JsonBool(not StartsWith(OptionString, '--no-')));
   end;
 end;
@@ -1545,6 +1609,7 @@ end;
 
 function TParsedArguments.FindIndex(const Name: string): Integer;
 begin
+  { the last item with this name }
   Result := High(FItems);
   while (Result >= 0) and (FItems[Result].Name <> Name) do
     Dec(Result);
@@ -1555,6 +1620,7 @@ var
   I: Integer;
 begin
   I := FindIndex(Name);
+  { a new name goes to the end, so that the order is kept }
   if I < 0 then
   begin
     SetLength(FItems, Length(FItems) + 1);
@@ -1570,6 +1636,7 @@ var
   I: Integer;
 begin
   I := FindIndex(Name);
+  { the value comes from the command line and not from a default }
   if I >= 0 then
     FItems[I].IsSet := True;
 end;
@@ -1580,6 +1647,7 @@ var
 begin
   I := FindIndex(Name);
   if I < 0 then
+    { a missing name gives None }
     Result := Json.JsonNull
   else
     Result := FItems[I].Data;
@@ -1600,11 +1668,13 @@ end;
 procedure TParsedArguments.Put(const Name: string; const Values: array of string;
   Present, IsSet: Boolean);
 begin
+  { not there: also remove an old value }
   if not Present then
   begin
     Delete(Name);
     Exit;
   end;
+  { one text is a value, several are a list }
   if Length(Values) = 1 then
     SetData(Name, Json.JsonString(Values[0]))
   else
@@ -1618,6 +1688,7 @@ var
 begin
   if Other = nil then
     Exit;
+  { the values of the subcommand win }
   for I := 0 to High(Other.FItems) do
   begin
     SetData(Other.FItems[I].Name, Other.FItems[I].Data);
@@ -1653,6 +1724,7 @@ var
 begin
   Result := nil;
   I := FindIndex(Name);
+  { None gives an empty list }
   if (I >= 0) and (FItems[I].Data.Kind <> jkNull) then
     CollectTexts(FItems[I].Data, Result);
 end;
@@ -1667,6 +1739,7 @@ var
   L: TStringArray;
 begin
   L := GetList(Name);
+  { the first value of a list stands for all }
   if Length(L) = 0 then
     Result := DefaultValue
   else
@@ -1683,6 +1756,7 @@ var
   Raw: string;
 begin
   Raw := GetRaw(Name, '');
+  { empty or missing: the default }
   if Raw = '' then
     Result := DefaultValue
   else if not ParseInt(Raw, Result) then
@@ -1722,6 +1796,7 @@ begin
   if Result then
     for I := 0 to High(FItems) do
     begin
+      { the order of the names does not matter }
       J := Other.FindIndex(FItems[I].Name);
       if (J < 0) or not SameData(FItems[I].Data, Other.FItems[J].Data) then
         Exit(False);
@@ -1747,6 +1822,8 @@ begin
     for J := 1 to Length(Name) do
       if not (Name[J] in ['A'..'Z', 'a'..'z', '0'..'9', '_', #128..#255]) then
         Plain := False;
+    { names that cannot be written before an = go into a dictionary at the end
+      }
     if Plain then
       Push(Parts, Name + '=' + StringX.PythonReprOf(FItems[I].Data))
     else
@@ -1770,6 +1847,7 @@ destructor TActionsContainer.Destroy;
 var
   I: Integer;
 begin
+  { the arguments belong to the parser, the groups only point to them }
   for I := 0 to High(FActionGroups) do
     FActionGroups[I].Free;
   inherited Destroy;
@@ -1794,6 +1872,7 @@ var
 begin
   Names := nil;
   Others := nil;
+  { look for options with the same strings }
   for I := 0 to High(A.FNames) do
     if A.FOptional then
     begin
@@ -1806,6 +1885,7 @@ begin
     end;
   if Length(Names) = 0 then
     Exit;
+  { the usual case: two options with the same string are a mistake }
   if FConflictHandler = 'error' then
   begin
     { DOWNPORT: raise -> error code }
@@ -1821,12 +1901,14 @@ begin
   begin
     Other := Others[I];
     Kept := nil;
+    { the new option takes the string away from the old one }
     N := IndexOfStr(Other.FNames, Names[I]);
     for K := 0 to High(Other.FNames) do
       if K <> N then
         Push(Kept, Other.FNames[K]);
     Other.FNames := Kept;
     FRoot.UnindexOption(Names[I]);
+    { the old option has no string left, so it goes }
     if Length(Kept) = 0 then
       Other.FContainer.RemoveAction(Other);
   end;
@@ -1838,6 +1920,7 @@ var
   M: Re.TReMatch;
 begin
   CheckConflict(A);
+  { all arguments are in one list of the parser, whatever their group }
   PushArg(FRoot.FActions, A);
   A.FContainer := Self;
   if not A.FOptional then
@@ -1845,6 +1928,8 @@ begin
   for I := 0 to High(A.FNames) do
   begin
     FRoot.IndexOption(A.FNames[I], A);
+    { an option that looks like a negative number changes how the parser reads
+      numbers }
     M := Re.ReMatch('^-\d+$|^-\d*\.\d+$', A.FNames[I]);
     if M <> nil then
       FRoot.FHasNegativeNumberOptionals := True;
@@ -1854,6 +1939,7 @@ end;
 
 procedure TActionsContainer.RemoveAction(A: TArgument);
 begin
+  { it stays in the list of owned objects and is freed with the parser }
   DropArg(FRoot.FActions, A);
 end;
 
@@ -1868,6 +1954,7 @@ begin
     { DOWNPORT: raise -> error code }
     raise EArgParseError.Create('add_argument requires a name');
   First := CharAt(Names[0], 1);
+  { several names or a dash at the front make an option }
   Optional := (Length(Names) > 1) or CharIn(First, FPrefixChars);
   DestName := Dest;
   if not Optional then
@@ -1876,10 +1963,12 @@ begin
       { DOWNPORT: raise -> error code }
       raise EArgParseError.Create(
         'dest supplied twice for positional argument');
+    { the name itself is the place where the value goes }
     DestName := Names[0];
   end
   else
   begin
+    { the first long name gives the place for the value }
     LongName := '';
     for I := 0 to High(Names) do
     begin
@@ -1889,15 +1978,18 @@ begin
         raise EArgParseError.Create('invalid option string ' +
           Quote(Names[I]) + ': must start with a character ' +
           Quote(FPrefixChars));
+      { the second character is a prefix character too: a long option }
       if (LongName = '') and CharIn(CharAt(Names[I], Length(C) + 1),
         FPrefixChars) then
         LongName := Names[I];
     end;
     if DestName = '' then
     begin
+      { only short names: take the first }
       if LongName = '' then
         LongName := Names[0];
       { lstrip(prefix_chars) }
+      { --dry-run becomes dry_run }
       P := 1;
       while CharIn(CharAt(LongName, P), FPrefixChars) do
         Inc(P, Length(CharAt(LongName, P)));
@@ -1917,9 +2009,11 @@ begin
     Result.TakeContainerDefault;
     AddAction(Result);
   except
+    { not in any list that would free it }
     Result.Free;
     raise;
   end;
+  { the parser frees it }
   PushArg(FRoot.FOwned, Result);
 end;
 
@@ -1954,9 +2048,11 @@ end;
 
 function TActionsContainer.AddMutuallyExclusiveGroup(ARequired: Boolean): TMutuallyExclusiveGroup;
 begin
+  { a group that allows only one of its arguments }
   Result := TMutuallyExclusiveGroup.Create(Self, '', '');
   Result.FOwner := Self;
   Result.FRequired := ARequired;
+  { the number is its place in the list of the parser }
   Result.FExclusiveGroupID := Length(FRoot.FExclusiveGroups);
   SetLength(FRoot.FExclusiveGroups, Length(FRoot.FExclusiveGroups) + 1);
   FRoot.FExclusiveGroups[High(FRoot.FExclusiveGroups)] := Result;
@@ -1968,6 +2064,7 @@ var
   I: Integer;
   Norm: string;
 begin
+  { --dry-run and dry_run mean the same }
   Norm := Underscore(Name);
   I := FRoot.FindDefault(Norm);
   if I < 0 then
@@ -1977,6 +2074,7 @@ begin
     SetLength(FRoot.FDefaultDatas, I + 1);
   end;
   FRoot.FDefaultDatas[I] := Value;
+  { also for the arguments that are there already }
   for I := 0 to High(FRoot.FActions) do
     if FRoot.FActions[I].FDest = Norm then
       FRoot.FActions[I].SetDefaultData(Value);
@@ -1992,6 +2090,7 @@ var
   I: Integer;
 begin
   I := 0;
+  { name and value by turns }
   while I + 1 <= High(Defaults) do
   begin
     SetDefault(Defaults[I], Defaults[I + 1]);
@@ -2014,11 +2113,13 @@ begin
     if FRoot.FActions[I].FDest = Norm then
     begin
       FRoot.FActions[I].SetDefaultData(Json.JsonNull);
+      { back to the default of the action }
       FRoot.FActions[I].FDefaultSet := False;
     end;
   I := FRoot.FindDefault(Norm);
   if I < 0 then
     Exit;
+  { also forget it for arguments that come later }
   for I := I to High(FRoot.FDefaultNames) - 1 do
   begin
     FRoot.FDefaultNames[I] := FRoot.FDefaultNames[I + 1];
@@ -2034,6 +2135,7 @@ var
   Norm: string;
 begin
   Norm := Underscore(Name);
+  { the first argument with a default that is not None }
   for I := 0 to High(FRoot.FActions) do
     if FRoot.FActions[I].FDest = Norm then
     begin
@@ -2056,6 +2158,7 @@ end;
 procedure TActionsContainer.SetArgumentDefaultData(const Value: TArgData);
 begin
   FArgumentDefault := Value;
+  { None is the same as no default }
   FArgumentDefaultSet := Value.Kind <> jkNull;
 end;
 
@@ -2075,6 +2178,7 @@ constructor TArgumentGroup.Create(AContainer: TActionsContainer;
   const ATitle: string; const ADescription: string);
 begin
   inherited Create;
+  { all groups work on the lists of the parser }
   FRoot := AContainer.FRoot;
   FTitle := ATitle;
   FDescription := ADescription;
@@ -2082,6 +2186,7 @@ begin
   FConflictHandler := AContainer.FConflictHandler;
   FArgumentDefault := AContainer.FArgumentDefault;
   FArgumentDefaultSet := AContainer.FArgumentDefaultSet;
+  { every group gets a number of its own }
   FGroupID := FRoot.FNextGroupID;
   Inc(FRoot.FNextGroupID);
 end;
@@ -2090,6 +2195,7 @@ procedure TArgumentGroup.AddAction(A: TArgument);
 begin
   inherited AddAction(A);
   A.FGroupID := FGroupID;
+  { the list of the group is only for the help }
   PushArg(FGroupActions, A);
 end;
 
@@ -2101,6 +2207,7 @@ end;
 
 procedure TMutuallyExclusiveGroup.AddAction(A: TArgument);
 begin
+  { the owner adds it to the parser; this group remembers it as well }
   FOwner.AddAction(A);
   A.FExclusiveGroupID := FExclusiveGroupID;
   PushArg(FGroupActions, A);
@@ -2119,10 +2226,12 @@ constructor TSubparsers.CreateFor(Parent: TArgumentParser; const ADest: string;
 begin
   Create([], False);
   FParser := Parent;
+  { subcommands get a parser of the same class }
   FParserClass := TArgumentParserClass(Parent.ClassType);
   FAction := aaParsers;
   FNargs := anParser;
   FDest := ADest;
+  { without a name the chosen command is not stored }
   if FDest = '' then
     FDest := ARG_SUPPRESS;
   FRequired := ARequired;
@@ -2135,6 +2244,7 @@ var
   I: Integer;
 begin
   for I := 0 to High(FParsers) do
+    { the parsers of the subcommands belong to this object }
     FParsers[I].Free;
   for I := 0 to High(FChoiceActions) do
     FChoiceActions[I].Free;
@@ -2171,12 +2281,14 @@ var
 
 begin
   { DOWNPORT: raise -> error code }
+  { a name can be used only once }
   if IndexOfStr(FMapNames, Name) >= 0 then
     raise EArgumentError.CreateFor(Self, 'conflicting subparser: ' + Name);
   for I := 0 to High(Aliases) do
     if IndexOfStr(FMapNames, Aliases[I]) >= 0 then
       raise EArgumentError.CreateFor(Self, 'conflicting subparser alias: ' +
         Aliases[I]);
+  { only commands with a help text are listed one by one }
   if AHelpText <> '' then
   begin
     Choice := TArgument.Create([Name], False);
@@ -2185,8 +2297,10 @@ begin
     Choice.FHelp := AHelpText;
     Choice.FMetavar := Name;
     if Length(Aliases) > 0 then
+      { the aliases stand behind the name }
       Choice.FMetavar := Name + ' (' + JoinStr(Aliases, ', ') + ')';
   end;
+  { the usage of the subcommand starts with that of the main command }
   Result := FParserClass.Create(FProgPrefix + ' ' + Name, ADescription,
     '', '', FParser.FPrefixChars, True, FParser.FAllowAbbrev);
   SetLength(FParsers, Length(FParsers) + 1);
@@ -2196,6 +2310,7 @@ begin
     { a repeated alias is one key of the dict }
     if IndexOfStr(FMapNames, Aliases[I]) < 0 then
       Map(Aliases[I], Result);
+  { the choices are all names and aliases }
   FChoices := FMapNames;
 end;
 
@@ -2208,6 +2323,7 @@ var
   Rest: TStringArray;
   Sub: TParsedArguments;
 begin
+  { the first value is the command, the rest belongs to its parser }
   Name := Values.Items[0].StringValue;
   Rest := nil;
   for I := 1 to High(Values.Items) do
@@ -2219,9 +2335,11 @@ begin
     { DOWNPORT: raise -> error code }
     raise EArgumentError.CreateFor(Self, 'unknown parser ' + Quote(Name) +
       ' (choices: ' + JoinStr(FMapNames, ', ') + ')');
+  { the parser of the command reads the rest }
   Sub := FMapParsers[I].ParseKnownArgs(Rest);
   try
     Namespace.MergeFrom(Sub);
+    { what it does not know is reported by the main parser }
     PushAll(Namespace.FUnrecognized, Sub.Unknown);
   finally
     Sub.Free;
@@ -2244,6 +2362,7 @@ var
   I: Integer;
   Body: string;
 begin
+  { everything in a section is indented one step }
   if FParent <> nil then
     Inc(FFormatter.FCurrentIndent, FFormatter.FIndentIncrement);
   Body := '';
@@ -2263,8 +2382,10 @@ begin
       end;
   if FParent <> nil then
     Dec(FFormatter.FCurrentIndent, FFormatter.FIndentIncrement);
+  { a section without content is left out, with its heading }
   if Body = '' then
     Exit('');
+  { empty lines around it; too many of them are removed at the end }
   Result := #10;
   if (FHeading <> '') and (FHeading <> ARG_SUPPRESS) then
     Result := Result + StringOfChar(' ', FFormatter.FCurrentIndent) +
@@ -2278,10 +2399,12 @@ var
   Room: Integer;
 begin
   inherited Create;
+  { leave two columns free at the right edge }
   if Width = 0 then
     Width := TerminalColumns - 2;
   FProg := AProg;
   FIndentIncrement := IndentIncrement;
+  { at least 20 columns are for the help texts }
   Room := Width - 20;
   if Room < IndentIncrement * 2 then
     Room := IndentIncrement * 2;
@@ -2289,6 +2412,7 @@ begin
   if FMaxHelpPosition > Room then
     FMaxHelpPosition := Room;
   FWidth := Width;
+  { the outermost section has no heading }
   FRootSection := THelpSection.Create;
   FRootSection.FFormatter := Self;
   FCurrentSection := FRootSection;
@@ -2306,6 +2430,7 @@ var
   I, N: Integer;
 begin
   N := Length(FCurrentSection.FItems);
+  { the items are only collected here; the text is made at the end }
   SetLength(FCurrentSection.FItems, N + 1);
   FCurrentSection.FItems[N].Kind := Kind;
   FCurrentSection.FItems[N].Text := Text;
@@ -2322,6 +2447,7 @@ begin
   S.FFormatter := Self;
   S.FParent := FCurrentSection;
   S.FHeading := Heading;
+  { the section is an item of the one around it }
   AddItem(hiSection, '', []);
   FCurrentSection.FItems[High(FCurrentSection.FItems)].Section := S;
   FCurrentSection := S;
@@ -2353,8 +2479,10 @@ procedure THelpFormatter.AddUsage(const Usage: string;
   const Prefix: string);
 begin
   if Usage = ARG_SUPPRESS then
+    { a mark for suppress hides the usage }
     Exit;
   AddUsage(Usage, Actions, Parser);
+  { also an empty prefix counts as given }
   FCurrentSection.FItems[High(FCurrentSection.FItems)].HasPrefix := True;
   FCurrentSection.FItems[High(FCurrentSection.FItems)].Prefix := Prefix;
 end;
@@ -2366,6 +2494,7 @@ procedure THelpFormatter.AddArgument(A: TArgument);
     N: Integer;
   begin
     N := TextLen(FormatActionInvocation(X)) + FCurrentIndent;
+    { the longest name decides where the help texts start }
     if N > FActionMaxLength then
       FActionMaxLength := N;
   end;
@@ -2377,6 +2506,7 @@ begin
     Exit;
   Measure(A);
   Inc(FCurrentIndent, FIndentIncrement);
+  { the subcommands stand one step further in }
   for I := 0 to A.SubActionCount - 1 do
     Measure(A.SubAction(I));
   Dec(FCurrentIndent, FIndentIncrement);
@@ -2396,6 +2526,7 @@ begin
   Result := FRootSection.FormatHelp;
   if Result = '' then
     Exit;
+  { at most one empty line between two parts }
   while Pos(#10#10#10, Result) > 0 do
     Result := StringReplace(Result, #10#10#10, #10#10, [rfReplaceAll]);
   Result := StripNewlines(Result) + #10;
@@ -2405,6 +2536,7 @@ function THelpFormatter.FormatUsageItem(const Usage: string;
   const Actions: TArgumentArray; Parser: TArgumentParser;
   const Prefix: string): string;
 const
+  { one part of the usage: something in round or square brackets, or a word }
   PartPattern = '\(.*?\)+(?=\s|$)|\[.*?\]+(?=\s|$)|\S+';
 var
   I, TextWidth: Integer;
@@ -2423,11 +2555,14 @@ var
     Line := '';
     Empty := True;
     if HasFirst then
+      { the first line starts with the program name in place of the
+        indentation }
       LineLen := TextLen(Prefix) - 1
     else
       LineLen := Length(Indent) - 1;
     for K := 0 to High(Items) do
     begin
+      { the part does not fit into the line any more }
       if (LineLen + 1 + TextLen(Items[K]) > TextWidth) and not Empty then
       begin
         Push(Lines, Indent + Line);
@@ -2444,6 +2579,7 @@ var
     if not Empty then
       Push(Lines, Indent + Line);
     if HasFirst then
+      { the first line has no indentation, the prefix stands there }
       Lines[First] := Copy(Lines[First], Length(Indent) + 1, MaxInt);
   end;
 
@@ -2454,6 +2590,7 @@ var
   end;
 
 begin
+  { a usage text of the program }
   if Usage <> '' then
     Text := FormatProg(Usage, FProg)
   else if Length(Actions) = 0 then
@@ -2462,6 +2599,7 @@ begin
   begin
     Optionals := nil;
     Positionals := nil;
+    { options come first, then the positional arguments }
     for I := 0 to High(Actions) do
       if Actions[I].Optional then
         PushArg(Optionals, Actions[I])
@@ -2478,6 +2616,7 @@ begin
     else
       Text := FProg + ' ' + Text;
     TextWidth := FWidth - FCurrentIndent;
+    { too long for one line }
     if TextLen(Prefix) + TextLen(Text) > TextWidth then
     begin
       OptParts := Re.ReFindAll(PartPattern,
@@ -2485,12 +2624,14 @@ begin
       PosParts := Re.ReFindAll(PartPattern,
         FormatActionsUsage(Positionals, Parser));
       Lines := nil;
+      { a short program name: indent up to its end }
       if TextLen(Prefix) + TextLen(FProg) <= 0.75 * TextWidth then
       begin
         Indent := StringOfChar(' ', TextLen(Prefix) + TextLen(FProg) + 1);
         if Length(OptParts) > 0 then
         begin
           GetLines(WithProg(OptParts), True);
+          { the positional arguments begin a new line }
           GetLines(PosParts, False);
         end
         else if Length(PosParts) > 0 then
@@ -2499,12 +2640,14 @@ begin
           Push(Lines, FProg);
       end
       else
+      { a long program name gets a line of its own }
       begin
         Indent := StringOfChar(' ', TextLen(Prefix));
         Parts := Copy(OptParts);
         PushAll(Parts, PosParts);
         Push(Lines, FProg);
         GetLines(Parts, False);
+        { more than one line: options and positional arguments apart }
         if Length(Lines) > 2 then
         begin
           Lines := Strings([FProg]);
@@ -2522,6 +2665,7 @@ function THelpFormatter.FormatActionsUsage(const Actions: TArgumentArray;
   Parser: TArgumentParser): string;
 var
   GroupActions: TArgumentArray;
+  { what stands before each argument: a bracket or a bar }
   Inserts: TStringArray;        { '' = no key }
   Parts: TStringArray;
   Present: array of Boolean;
@@ -2533,6 +2677,7 @@ var
 
   procedure Insert(At: Integer; const Text, More: string);
   begin
+    { two groups can meet here }
     if Inserts[At] <> '' then
       Inserts[At] := Inserts[At] + More
     else
@@ -2549,6 +2694,7 @@ begin
     if Length(G.FGroupActions) = 0 then
       { DOWNPORT: raise -> error code }
       raise EArgParseError.Create('empty group');
+    { are the arguments of the group next to each other in the list? }
     First := 0;
     while (First <= High(Actions)) and (Actions[First] <> G.FGroupActions[0])
     do
@@ -2561,17 +2707,20 @@ begin
       for J := First to Last - 1 do
         if Actions[J] <> G.FGroupActions[J - First] then
           Same := False;
+    { only then can they be shown as a group }
     if not Same then
       Continue;
     Shown := 0;
     for J := 0 to High(G.FGroupActions) do
     begin
       PushArg(GroupActions, G.FGroupActions[J]);
+      { hidden arguments are not shown }
       if not G.FGroupActions[J].HelpSuppressed then
         Inc(Shown);
     end;
     if Shown = 0 then
       Continue;
+    { square brackets: may be left out; round ones: one is needed }
     if not G.FRequired then
     begin
       Insert(First, '[', ' [');
@@ -2582,6 +2731,7 @@ begin
       Insert(First, '(', ' (');
       Insert(Last, ')', ')');
     end;
+    { a bar between two arguments }
     for J := First + 1 to Last - 1 do
       Inserts[J] := '|';
   end;
@@ -2594,6 +2744,7 @@ begin
   begin
     A := Actions[I];
     Present[I] := not A.HelpSuppressed;
+    { a hidden argument takes its bar with it }
     if not Present[I] then
     begin
       if Inserts[I] = '|' then
@@ -2605,6 +2756,7 @@ begin
     if not A.Optional then
     begin
       Part := FormatArgs(A, GetDefaultMetavarForPositional(A));
+      { the group has brackets already }
       if (IndexOfArg(GroupActions, A) >= 0) and (Part <> '') and
         (Part[1] = '[') and (Part[Length(Part)] = ']') then
         Part := Copy(Part, 2, Length(Part) - 2);
@@ -2616,6 +2768,7 @@ begin
       else
         Part := A.Names[0] + ' ' +
           FormatArgs(A, GetDefaultMetavarForOptional(A));
+      { an option in brackets may be left out }
       if not A.Required and (IndexOfArg(GroupActions, A) < 0) then
         Part := '[' + Part + ']';
     end;
@@ -2624,6 +2777,7 @@ begin
 
   Result := '';
   First := 0;
+  { put everything together, with one more round for the last bracket }
   for I := 0 to Length(Actions) do
   begin
     if Inserts[I] <> '' then
@@ -2641,6 +2795,7 @@ begin
       Inc(First);
     end;
   end;
+  { no space inside of brackets, and no empty brackets }
   Result := Re.ReSub('([\[(]) ', '\1', Result);
   Result := Re.ReSub(' ([\])])', '\1', Result);
   Result := Re.ReSub('[\[(] *[\])]', '', Result);
@@ -2653,9 +2808,12 @@ var
   Width: Integer;
 begin
   T := Text;
+  { texts without the name need no formatting, so a lone % does no harm there
+    }
   if Pos('%(prog)', T) > 0 then
     T := FormatProg(T, FProg);
   Width := FWidth - FCurrentIndent;
+  { a terminal that is too narrow still gets 11 columns }
   if Width < 11 then
     Width := 11;
   Result := FillText(T, Width, StringOfChar(' ', FCurrentIndent)) + #10#10;
@@ -2667,21 +2825,26 @@ var
   Header, HelpText: string;
   Lines: TStringArray;
 begin
+  { the column where the help text starts }
   HelpPosition := FActionMaxLength + 2;
   if HelpPosition > FMaxHelpPosition then
     HelpPosition := FMaxHelpPosition;
   HelpWidth := FWidth - HelpPosition;
   if HelpWidth < 11 then
     HelpWidth := 11;
+  { the room for the name }
   ActionWidth := HelpPosition - FCurrentIndent - 2;
   Header := FormatActionInvocation(A);
   IndentFirst := 0;
+  { only the name }
   if A.HelpText = '' then
     Header := StringOfChar(' ', FCurrentIndent) + Header + #10
+  { the name fits: the help starts in the same line }
   else if TextLen(Header) <= ActionWidth then
     Header := StringOfChar(' ', FCurrentIndent) + Header +
       StringOfChar(' ', ActionWidth - TextLen(Header) + 2)
   else
+  { the name is too long: the help starts in the next line }
   begin
     Header := StringOfChar(' ', FCurrentIndent) + Header + #10;
     IndentFirst := HelpPosition;
@@ -2697,13 +2860,16 @@ begin
         { DOWNPORT: raise -> error code }
         raise EArgParseError.Create('list index out of range');
       Result := Result + StringOfChar(' ', IndentFirst) + Lines[0] + #10;
+      { all other lines start in the column of the help }
       for I := 1 to High(Lines) do
         Result := Result + StringOfChar(' ', HelpPosition) + Lines[I] + #10;
     end;
   end
+  { a help text of only spaces }
   else if Header[Length(Header)] <> #10 then
     Result := Result + #10;
   Inc(FCurrentIndent, FIndentIncrement);
+  { the subcommands follow }
   for I := 0 to A.SubActionCount - 1 do
     Result := Result + FormatAction(A.SubAction(I));
   Dec(FCurrentIndent, FIndentIncrement);
@@ -2715,10 +2881,12 @@ var
   I: Integer;
   S: string;
 begin
+  { names for each value, given by the program }
   if Length(A.Metavars) > 0 then
     Exit(A.Metavars);
   if A.Metavar <> '' then
     S := A.Metavar
+  { the choices in braces }
   else if (Length(A.Choices) > 0) or (A.Action = aaParsers) then
     S := '{' + JoinStr(A.Choices, ',') + '}'
   else
@@ -2735,10 +2903,12 @@ var
 begin
   if not A.Optional then
     Exit(JoinStr(MetavarOf(A, GetDefaultMetavarForPositional(A), 1), ' '));
+  { -v, --verbose }
   if A.TakesNothing then
     Exit(JoinStr(A.Names, ', '));
   Args := FormatArgs(A, GetDefaultMetavarForOptional(A));
   Result := '';
+  { -f FILE, --file FILE }
   for I := 0 to High(A.Names) do
   begin
     if I > 0 then
@@ -2773,6 +2943,7 @@ begin
     anRemainder: Result := '...';
     anParser: Result := MetavarOf(A, DefaultMetavar, 1)[0] + ' ...';
     anSuppress: Result := '';
+  { a fixed number: the name so many times }
   else
     Result := JoinStr(MetavarOf(A, DefaultMetavar, Count), ' ');
   end;
@@ -2812,6 +2983,7 @@ var
   Tuple: TArgData;
 
   procedure Add(const Name: string; const V: TArgData);
+  { a suppressed value cannot be used in a help text }
   begin
     if IsSuppress(V) then
       Exit;
@@ -2821,6 +2993,7 @@ var
   end;
 
 begin
+  { everything that a help text can use, as in %(default)s }
   Params := Json.JsonObject(nil, []);
   if A.Optional then
     Add('option_strings', StringList(A.Names))
@@ -2828,6 +3001,7 @@ begin
     Add('option_strings', Json.JsonArray([]));
   Add('dest', Json.JsonString(A.Dest));
   Add('nargs', NargsData(A));
+  { these actions have a const of their own }
   if A.Action = aaStoreTrue then
     Add('const', Json.JsonBool(True))
   else if A.Action = aaStoreFalse then
@@ -2871,6 +3045,7 @@ var
   W: TextWrap.TTextWrapper;
 begin
   TextWrap.TextWrapperInit(W);
+  { the same indentation for all lines }
   W.Width := Width;
   W.InitialIndent := Indent;
   W.SubsequentIndent := Indent;
@@ -2897,6 +3072,7 @@ function TRawDescriptionHelpFormatter.FillText(const Text: string;
 var
   I: Integer;
   Lines: TStringArray;
+{ the lines stay as they are, only indented }
 begin
   Result := '';
   if Width < 0 then
@@ -2911,6 +3087,7 @@ function TRawTextHelpFormatter.SplitLines(const Text: string;
 begin
   Result := nil;
   if Width > 0 then
+    { the lines stay as they are }
     Result := SplitTextLines(Text, False);
 end;
 
@@ -2919,6 +3096,7 @@ var
   Count: Integer;
 begin
   Result := A.HelpText;
+  { not when the text shows the default already, or there is none }
   if (Pos('%(default)', Result) = 0) and not IsSuppress(A.DefaultData) and
     (A.Optional or (A.NargsOf(Count) in [anOptional, anZeroOrMore])) then
     Result := Result + ' (default: %(default)s)';
@@ -2954,9 +3132,11 @@ var
   C: string;
 begin
   inherited Create;
+  { the parser is the root of all its groups }
   FRoot := Self;
   FProg := AProg;
   if FProg = '' then
+    { the name of the program that runs }
     FProg := ExtractFileName(ParamStr(0));
   FDescription := ADescription;
   FEpilog := AEpilog;
@@ -2969,13 +3149,18 @@ begin
   FAddHelp := AAddHelp;
   FAllowAbbrev := AAllowAbbrev;
   FFormatterClass := THelpFormatter;
+  { the help texts start in column 24 at the latest }
   FMaxHelpPosition := 24;
   FIndentIncrement := 2;
+  { these two groups are always there and are left out of the help when empty
+    }
   FPositionals := AddArgumentGroup('positional arguments');
   FOptionals := AddArgumentGroup('options');
   if FAddHelp then
   begin
     C := '-';
+    { the help option uses the first prefix character when the dash is not
+      allowed }
     if not CharIn(C, FPrefixChars) then
       C := CharAt(FPrefixChars, 1);
     A := AddArgument([C + 'h', C + C + 'help']);
@@ -2989,6 +3174,7 @@ destructor TArgumentParser.Destroy;
 var
   I: Integer;
 begin
+  { groups first, then every argument that this parser made }
   for I := 0 to High(FExclusiveGroups) do
     FExclusiveGroups[I].Free;
   for I := 0 to High(FOwned) do
@@ -3014,6 +3200,7 @@ var
   I: Integer;
 begin
   I := FindOptionString(S);
+  { the string belongs to another option now }
   if I >= 0 then
     FOptionActions[I] := A
   else
@@ -3030,6 +3217,7 @@ begin
   I := FindOptionString(S);
   if I < 0 then
     Exit;
+  { close the gap in both lists }
   for I := I to High(FOptionStrings) - 1 do
   begin
     FOptionStrings[I] := FOptionStrings[I + 1];
@@ -3046,6 +3234,7 @@ end;
 
 procedure TArgumentParser.AddAction(A: TArgument);
 begin
+  { an argument without a group goes into one of the two standard groups }
   if A.Optional then
     FOptionals.AddAction(A)
   else
@@ -3071,6 +3260,7 @@ var
     Result := nil;
   end;
 
+  { remember for each argument of the parent where it goes }
   procedure MapActions(const Actions: TArgumentArray; C: TActionsContainer);
   var
     K, At: Integer;
@@ -3084,6 +3274,7 @@ var
   end;
 
 begin
+  { the title finds the group, so it must be unique }
   for I := 0 to High(FActionGroups) do
     for J := 0 to I - 1 do
       if FActionGroups[I].FTitle = FActionGroups[J].FTitle then
@@ -3094,6 +3285,7 @@ begin
   SetLength(GroupOf, Length(Parent.FActions));
   for I := 0 to High(Parent.FActionGroups) do
   begin
+    { a group with the same title takes the arguments }
     Group := ByTitle(Parent.FActionGroups[I].FTitle);
     if Group = nil then
     begin
@@ -3105,6 +3297,7 @@ begin
   end;
   for I := 0 to High(Parent.FExclusiveGroups) do
   begin
+    { the exclusive group may stand in one of the groups }
     Into := Self;
     if Parent.FExclusiveGroups[I].FOwner <> Parent then
       Into := ByTitle(TArgumentGroup(Parent.FExclusiveGroups[I].FOwner).FTitle);
@@ -3115,11 +3308,13 @@ begin
       Parent.FExclusiveGroups[I].FRequired);
     MapActions(Parent.FExclusiveGroups[I].FGroupActions, Mutex);
   end;
+  { the arguments are shared: the parent must live as long as this parser }
   for I := 0 to High(GroupOf) do
     if GroupOf[I] <> nil then
       GroupOf[I].AddAction(Parent.FActions[I])
     else
       AddAction(Parent.FActions[I]);
+  { the defaults of the parent win }
   for I := 0 to High(Parent.FDefaultNames) do
   begin
     J := FindDefault(Parent.FDefaultNames[I]);
@@ -3145,6 +3340,7 @@ function TArgumentParser.AddSubparsersGroup(const Title, ADescription: string;
 var
   F: THelpFormatter;
 begin
+  { only once in a parser }
   if FSubparsersGroup <> nil then
     { DOWNPORT: raise -> error code }
     raise EArgumentError.CreateFor(nil,
@@ -3157,10 +3353,13 @@ begin
       FSubparsersGroup := AddArgumentGroup('subcommands', ADescription);
   end
   else
+    { without a title among the positional arguments }
     FSubparsersGroup := FPositionals;
   Result := TSubparsers.CreateFor(Self, Dest, Required, HelpText, Metavar);
   PushArg(FOwned, Result);
   Result.FProgPrefix := AProg;
+  { the usage of the main parser up to here is the start of that of the
+    commands }
   if AProg = '' then
   begin
     F := NewFormatter;
@@ -3196,6 +3395,7 @@ var
 begin
   for I := 0 to High(FActions) do
     FActions[I].CheckDefinition;
+{ checked here and not when added, because the properties are set later }
 end;
 
 function TArgumentParser.FormatUsage: string;
@@ -3222,6 +3422,7 @@ begin
   try
     F.AddUsage(FUsage, FActions, Self);
     F.AddText(FDescription);
+    { one section for each group; empty ones disappear }
     for I := 0 to High(FActionGroups) do
     begin
       F.StartSection(FActionGroups[I].FTitle);
@@ -3251,6 +3452,7 @@ end;
 function TArgumentParser.ConvertArgLineToArgs(const Line: string):
   TStringArray;
 begin
+  { a line is one argument; override this to split it }
   Result := Strings([Line]);
 end;
 
@@ -3266,6 +3468,7 @@ begin
   Result := nil;
   for I := 0 to High(ArgStrings) do
   begin
+    { only arguments with the prefix name a file }
     if not CharIn(CharAt(ArgStrings[I], 1), FFromFilePrefixChars) then
     begin
       Push(Result, ArgStrings[I]);
@@ -3273,6 +3476,7 @@ begin
     end;
     Text := '';
     try
+      { the name without the prefix }
       F := PyIO.OpenBinary(Copy(ArgStrings[I],
         Length(CharAt(ArgStrings[I], 1)) + 1, MaxInt));
       try
@@ -3290,6 +3494,7 @@ begin
     Args := nil;
     for J := 0 to High(Lines) do
       PushAll(Args, ConvertArgLineToArgs(Lines[J]));
+    { the file can name other files }
     PushAll(Result, ReadArgsFromFiles(Args));
   end;
 end;
@@ -3300,6 +3505,7 @@ var
 begin
   Result := '';
   case A.NargsOf(Count) of
+    { a positional argument may have a -- around it, an option may not }
     anOne: if A.Optional then Result := '([A])' else Result := '(-*A-*)';
     anOptional:
       if A.Optional then Result := '(A?)' else Result := '(-*A?-*)';
@@ -3310,6 +3516,7 @@ begin
     anRemainder:
       if A.Optional then Result := '([AO]*)' else Result := '(.*)';
     anParser:
+      { the command first, then anything }
       if A.Optional then Result := '(A[AO]*)' else Result := '(-*A[-AO]*)';
     anSuppress: if A.Optional then Result := '()' else Result := '(-*)';
     anCount:
@@ -3327,6 +3534,7 @@ var
   Msg: string;
   Count: Integer;
 begin
+  { the letters stand for the arguments: A for a value, O for an option }
   M := Re.ReMatch(NargsPattern(A), Pattern);
   if M <> nil then
   begin
@@ -3334,6 +3542,7 @@ begin
     M.Free;
     Exit;
   end;
+  { not enough values }
   case A.NargsOf(Count) of
     anOne: Msg := 'expected one argument';
     anOptional: Msg := 'expected at most one argument';
@@ -3357,6 +3566,7 @@ var
   M: Re.TReMatch;
 begin
   Result := nil;
+  { first try all positional arguments, then one less each time }
   for I := Length(Actions) downto 1 do
   begin
     P := '';
@@ -3367,9 +3577,12 @@ begin
       Continue;
     SetLength(Result, I);
     for J := 0 to I - 1 do
+      { the length of each group is the number of values }
       Result[J] := Length(M.Group(J + 1));
     Last := M.EndOf(0);
     M.Free;
+    { an option follows: arguments that took nothing here can still get their
+      values after it }
     if (Last < Length(Pattern)) and (Pattern[Last + 1] = 'O') then
       while (Length(Result) > 0) and (Result[High(Result)] = 0) do
         SetLength(Result, Length(Result) - 1);
@@ -3396,8 +3609,10 @@ var
   HasEquals: Boolean;
 begin
   Result := nil;
+  { --file=name has its value attached }
   HasEquals := PartitionEquals(S, Prefix, Arg);
   N := Length(CharAt(S, 1));
+  { a long option: the start of its name is enough }
   if CharIn(CharAt(S, N + 1), FPrefixChars) then
   begin
     if FAllowAbbrev then
@@ -3408,8 +3623,10 @@ begin
     Exit;
   end;
   { a single character option may have its argument attached }
+  { the prefix and one character }
   Inc(N, Length(CharAt(S, N + 1)));
   for I := 0 to High(FOptionStrings) do
+    { -fname: the rest is the value, or more short options }
     if FOptionStrings[I] = Copy(S, 1, N) then
       PushTuple(Result, FOptionActions[I], FOptionStrings[I], False, True,
         Copy(S, N + 1, MaxInt))
@@ -3428,16 +3645,20 @@ begin
   Tuples := nil;
   Result := False;
   First := CharAt(S, 1);
+  { no prefix character, so it is a value }
   if not CharIn(First, FPrefixChars) then
     Exit;
   I := FindOptionString(S);
+  { the whole string is a known option }
   if I >= 0 then
   begin
     PushTuple(Tuples, FOptionActions[I], S, False, False, '');
     Exit(True);
   end;
+  { a dash alone is a value, often standard input }
   if First = S then
     Exit;
+  { a known option and its value in one string }
   if PartitionEquals(S, Head, Arg) then
   begin
     I := FindOptionString(Head);
@@ -3447,9 +3668,12 @@ begin
       Exit(True);
     end;
   end;
+  { the start of an option, or short options together }
   Tuples := GetOptionTuples(S);
+  { more than one is reported later, when the option is used }
   if Length(Tuples) > 0 then
     Exit(True);
+  { a negative number is a value, as long as no option looks like one }
   M := Re.ReMatch('^-\d+$|^-\d*\.\d+$', S);
   if M <> nil then
   begin
@@ -3457,8 +3681,10 @@ begin
     if not FHasNegativeNumberOptionals then
       Exit;
   end;
+  { with a space in it, it is probably a value }
   if Pos(' ', S) > 0 then
     Exit;
+  { an option that nobody knows }
   PushTuple(Tuples, nil, S, False, False, '');
   Result := True;
 end;
@@ -3483,6 +3709,7 @@ begin
   Result := Json.JsonNull;
   try
     Result := A.ConvertText(S);
+  { all errors of the conversion become errors of the argument }
   except
     on E: EArgumentTypeError do
       { DOWNPORT: raise -> error code }
@@ -3507,16 +3734,19 @@ var
   N: Int64;
   D: Double;
 begin
+  { without choices everything is allowed }
   if (Length(A.Choices) = 0) and (A.Action <> aaParsers) then
     Exit;
   for I := 0 to High(A.Choices) do
   begin
+    { a type of the program: compare the texts }
     if Assigned(A.TypeFunc) or (A.ClassType <> TArgument) then
     begin
       if StringX.PythonStrOf(V) = A.Choices[I] then
         Exit;
       Continue;
     end;
+    { else compare after the conversion, so that 01 is found among 1, 2, 3 }
     Choice := Json.JsonString(A.Choices[I]);
     if (A.ArgType = atInteger) and ParseInt(A.Choices[I], N) then
       Choice := Json.JsonInt(N)
@@ -3539,8 +3769,10 @@ var
 begin
   Suppressed := False;
   Kind := A.NargsOf(Count);
+  { the value was left out }
   if (Length(ArgStrings) = 0) and (Kind = anOptional) then
   begin
+    { a positional argument takes its default, an option its const }
     if not A.Optional then
       Result := A.DefaultData
     else if A.ConstSet then
@@ -3548,12 +3780,14 @@ begin
     else
       Result := Json.JsonNull;
     Suppressed := IsSuppress(Result);
+    { a default text is converted like a typed one }
     if (Result.Kind = jkString) and not Suppressed then
     begin
       Result := GetValue(A, Result.StringValue);
       CheckValue(A, Result);
     end;
   end
+  { nothing given for a list: the default or an empty list }
   else if (Length(ArgStrings) = 0) and (Kind = anZeroOrMore) and
     not A.Optional then
   begin
@@ -3564,11 +3798,13 @@ begin
       Result := Json.JsonArray([]);
     Suppressed := IsSuppress(Result);
   end
+  { one value, not a list }
   else if (Length(ArgStrings) = 1) and (Kind in [anOne, anOptional]) then
   begin
     Result := GetValue(A, ArgStrings[0]);
     CheckValue(A, Result);
   end
+  { this argument is switched off }
   else if Kind = anSuppress then
   begin
     Result := Json.JsonNull;
@@ -3576,9 +3812,11 @@ begin
   end
   else
   begin
+    { everything else gives a list }
     Result := Json.JsonArray([]);
     for I := 0 to High(ArgStrings) do
       PushData(Result, GetValue(A, ArgStrings[I]));
+    { only the command must be one of the choices }
     if Kind = anParser then
       CheckValue(A, Result.Items[0])
     else if Kind <> anRemainder then
@@ -3607,14 +3845,17 @@ var
     K, L: Integer;
     G: TMutuallyExclusiveGroup;
   begin
+    { for the check of the required arguments }
     if IndexOfArg(SeenActions, A) < 0 then
       PushArg(SeenActions, A);
     Values := GetValues(A, Args, Suppressed);
+    { a positional argument without a value only sets its default }
     Given := A.Optional or (Length(Args) > 0);
     if Given then
     begin
       if IndexOfArg(SeenNonDefault, A) < 0 then
         PushArg(SeenNonDefault, A);
+      { no other argument of its exclusive group may have been given }
       for K := 0 to High(FExclusiveGroups) do
       begin
         G := FExclusiveGroups[K];
@@ -3628,6 +3869,7 @@ var
               GetActionName(G.FGroupActions[L]));
       end;
     end;
+    { nothing to store }
     if Suppressed then
       Exit;
     A.Call(Self, Namespace, Values, OptionString);
@@ -3663,6 +3905,7 @@ var
     end;
 
   begin
+    { the start of a name fits several options }
     if Length(Options[StartIndex]) > 1 then
     begin
       Matches := nil;
@@ -3673,19 +3916,24 @@ var
         ArgStrings[StartIndex] + ' could match ' + JoinStr(Matches, ', '));
     end;
     T := Options[StartIndex][0];
+    { the actions to take, done only when the whole argument was read }
     Takes := nil;
     while True do
     begin
+      { an unknown option is kept for the caller }
       if T.Action = nil then
       begin
         Push(Extras, ArgStrings[StartIndex]);
         ExtrasPattern := ExtrasPattern + 'O';
         Exit(StartIndex + 1);
       end;
+      { a value is attached to the option }
       if T.HasArg then
       begin
         ArgCount := MatchArgument(T.Action, 'A');
         N := Length(CharAt(T.OptionString, 1));
+        { the option takes no value, so the rest can be more short options, as
+          in -xvf }
         if (ArgCount = 0) and (T.ExplicitArg <> '') and
           not CharIn(CharAt(T.OptionString, N + 1), FPrefixChars) then
         begin
@@ -3694,10 +3942,12 @@ var
             Ignored;
           Add(nil);
           C := CharAt(T.OptionString, 1);
+          { the next character as an option }
           T.OptionString := C + CharAt(T.ExplicitArg, 1);
           K := FindOptionString(T.OptionString);
           if K >= 0 then
           begin
+            { go on with the rest of the characters }
             T.Action := FOptionActions[K];
             T.ExplicitArg := Copy(T.ExplicitArg,
               Length(CharAt(T.ExplicitArg, 1)) + 1, MaxInt);
@@ -3712,12 +3962,14 @@ var
           end
           else
           begin
+            { not an option: the rest is unknown }
             Push(Extras, C + T.ExplicitArg);
             ExtrasPattern := ExtrasPattern + 'O';
             Result := StartIndex + 1;
             Break;
           end;
         end
+        { the rest is the value }
         else if ArgCount = 1 then
         begin
           Result := StartIndex + 1;
@@ -3725,10 +3977,12 @@ var
           Break;
         end
         else
+          { a long option that takes no value }
           Ignored;
       end
       else
       begin
+        { the values are in the arguments that follow }
         ArgCount := MatchArgument(T.Action,
           Copy(Pattern, StartIndex + 2, MaxInt));
         Result := StartIndex + 1 + ArgCount;
@@ -3736,6 +3990,7 @@ var
         Break;
       end;
     end;
+    { now take the actions in their order }
     for K := 0 to High(Takes) do
       TakeAction(Takes[K].A, Takes[K].Args, Takes[K].OptionString);
   end;
@@ -3745,6 +4000,7 @@ var
   var
     K, At: Integer;
   begin
+    { only the first one goes }
     At := 0;
     while (At <= High(Args)) and (Args[At] <> '--') do
       Inc(At);
@@ -3762,6 +4018,7 @@ var
     Args: TStringArray;
     A: TArgument;
   begin
+    { as many positional arguments as can be filled now }
     Counts := MatchArgumentsPartial(Positionals,
       Copy(Pattern, StartIndex + 1, MaxInt));
     Result := StartIndex;
@@ -3769,6 +4026,8 @@ var
     begin
       A := Positionals[K];
       Args := Slice(ArgStrings, Result, Result + Counts[K]);
+      { the -- only ends the options and is no value, except for the remainder
+        }
       case A.NargsOf(Unused) of
         anRemainder: ;
         anParser:
@@ -3781,6 +4040,7 @@ var
       Inc(Result, Counts[K]);
       TakeAction(A, Args, '');
     end;
+    { the others wait for more values }
     Positionals := Copy(Positionals, Length(Counts), MaxInt);
   end;
 
@@ -3803,6 +4063,7 @@ begin
   MaxOption := -1;
   Found := False;
   for I := 0 to High(ArgStrings) do
+    { after the -- everything is a value }
     if Found then
       Pattern := Pattern + 'A'
     else if ArgStrings[I] = '--' then
@@ -3818,27 +4079,33 @@ begin
     else
       Pattern := Pattern + 'A';
 
+  { seen at all, and given with a value of their own }
   SeenActions := nil;
   SeenNonDefault := nil;
   Positionals := PositionalActions;
   Extras := nil;
   ExtrasPattern := '';
   StartIndex := 0;
+  { by turns the values up to the next option, and the option }
   while StartIndex <= MaxOption do
   begin
+    { where the next option stands }
     NextOption := StartIndex;
     while Options[NextOption] = nil do
       Inc(NextOption);
+    { intermixed parsing leaves the values for later }
     if not Intermixed and (StartIndex <> NextOption) then
     begin
       StopIndex := ConsumePositionals(StartIndex);
       if StopIndex > StartIndex then
       begin
+        { it took some; look again from there }
         StartIndex := StopIndex;
         Continue;
       end;
       StartIndex := StopIndex;
     end;
+    { values that no argument wanted }
     if Options[StartIndex] = nil then
     begin
       PushAll(Extras, Slice(ArgStrings, StartIndex, NextOption));
@@ -3851,22 +4118,26 @@ begin
 
   if not Intermixed then
   begin
+    { the values after the last option }
     StopIndex := ConsumePositionals(StartIndex);
     PushAll(Extras, Slice(ArgStrings, StopIndex, Length(ArgStrings)));
   end
   else
   begin
+    { only now the values, from all places in the command line }
     PushAll(Extras, Slice(ArgStrings, StartIndex, Length(ArgStrings)));
     ExtrasPattern := ExtrasPattern + Copy(Pattern, StartIndex + 1, MaxInt);
     ArgStrings := nil;
     for I := 0 to High(Extras) do
       if ExtrasPattern[I + 1] <> 'O' then
         Push(ArgStrings, Extras[I]);
+    { the same pattern without the options }
     Pattern := StringReplace(ExtrasPattern, 'O', '', [rfReplaceAll]);
     StopIndex := ConsumePositionals(0);
     { what the positionals took is no longer an extra }
     Kept := nil;
     for I := 0 to High(Extras) do
+      { values that were used, from the front }
       if (StopIndex > 0) and (ExtrasPattern[I + 1] <> 'O') then
         Dec(StopIndex)
       else
@@ -3879,6 +4150,7 @@ begin
   for I := 0 to High(FActions) do
   begin
     A := FActions[I];
+    { it got its value above }
     if IndexOfArg(SeenActions, A) >= 0 then
       Continue;
     if A.Required then
@@ -3890,11 +4162,14 @@ begin
           IntToStr(High(Missing)) + ': expected str instance, NoneType found');
       Continue;
     end;
+    { a default text is converted only now, because it may be wrong and not
+      needed }
     D := A.DefaultData;
     if (D.Kind <> jkString) or not Namespace.Has(A.Dest) or
       Namespace.IsSet(A.Dest) then
       Continue;
     V := Namespace.GetData(A.Dest);
+    { still the default that was set at the start }
     if (V.Kind = jkString) and (V.StringValue = D.StringValue) then
       Namespace.SetData(A.Dest, GetValue(A, D.StringValue));
   end;
@@ -3903,6 +4178,7 @@ begin
     raise EArgumentError.CreateFor(nil,
       'the following arguments are required: ' + JoinStr(Missing, ', '));
 
+  { a required group needs one of its arguments }
   for I := 0 to High(FExclusiveGroups) do
   begin
     G := FExclusiveGroups[I];
@@ -3933,6 +4209,7 @@ var
 begin
   CheckDefinitions;
   if Intermixed then
+    { these take everything that follows, so they cannot be mixed }
     for I := 0 to High(FActions) do
       if not FActions[I].Optional and
         (FActions[I].NargsOf(Count) in [anParser, anRemainder]) then
@@ -3943,6 +4220,7 @@ begin
   if Result = nil then
     Result := TParsedArguments.Create;
   try
+    { first all defaults, so that every name exists }
     for I := 0 to High(FActions) do
       if (FActions[I].Dest <> ARG_SUPPRESS) and
         not Result.Has(FActions[I].Dest) then
@@ -3951,6 +4229,7 @@ begin
         if not IsSuppress(D) then
           Result.SetData(FActions[I].Dest, D);
       end;
+    { then the ones from set_defaults }
     for I := 0 to High(FDefaultNames) do
       { a suppressed default of the parser is only a mark here }
       if not Result.Has(FDefaultNames[I]) and
@@ -3962,6 +4241,7 @@ begin
       on E: EArgumentError do
       begin
         { error() is that of the parser which met the mistake }
+        { the message shows the usage of the subcommand }
         if E.Prog = '' then
         begin
           E.UsageText := FormatUsage;
@@ -3970,9 +4250,11 @@ begin
         raise;
       end;
     end;
+    { what the subcommand did not know }
     PushAll(Result.FUnknown, Result.FUnrecognized);
     Result.FUnrecognized := nil;
   except
+    { only free what was made here }
     if Namespace = nil then
       Result.Free;
     raise;
@@ -3998,6 +4280,7 @@ begin
   Result := DoParse(ArgList, Namespace, Intermixed);
   if Length(Result.Unknown) = 0 then
     Exit;
+  { make the text before the values are freed }
   Rest := JoinStr(Result.Unknown, ' ');
   if Namespace = nil then
     FreeAndNil(Result);
@@ -4012,6 +4295,7 @@ end;
 
 function TArgumentParser.ParseKnownArgs(const ArgList: TStringArray;
   Namespace: TParsedArguments): TParsedArguments;
+{ the arguments nobody knows stay in Unknown }
 begin
   Result := DoParse(ArgList, Namespace, False);
 end;
@@ -4034,6 +4318,7 @@ var
   I: Integer;
 begin
   A := nil;
+  { parameter 0 is the program itself }
   for I := 1 to ParamCount do
     Push(A, ParamStr(I));
   Result := ParseArgs(A);
@@ -4045,6 +4330,7 @@ begin
   try
     Result := ParseArgs(ArgList);
   except
+    { help and version are normal output and end the program well }
     on H: EArgParseHelp do
     begin
       Write(H.Message);
@@ -4055,6 +4341,7 @@ begin
       WriteLn(V.Message);
       Halt(0);
     end;
+    { a wrong command line: the error output and exit code 2, as in Python }
     on E: EArgumentError do
     begin
       Write(ErrOutput, E.StderrText);

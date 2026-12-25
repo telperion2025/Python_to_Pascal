@@ -415,6 +415,8 @@ function SshAuditText(const Report: TSshAuditReport): string;
 implementation
 
 const
+  { the message numbers of RFC 4253 (transport), 4252 (login) and 4254
+    (channels) }
   MSG_DISCONNECT = 1;
   MSG_IGNORE = 2;
   MSG_UNIMPLEMENTED = 3;
@@ -450,19 +452,30 @@ const
   MSG_CHANNEL_SUCCESS = 99;
   MSG_CHANNEL_FAILURE = 100;
 
+  { RFC 4253 demands 35000 bytes; far more is only a sign of a wrong length }
   MAX_PACKET = 256 * 1024;
+  { bytes that the other side may send in a channel before it must wait for
+    room }
   CHANNEL_WINDOW = 2 * 1024 * 1024;
+  { bytes in one packet of a channel }
   CHANNEL_PACKET = 32768;
+  { channels that a client may have open in a server }
   MAX_CHANNELS = 100;
+  { failed logins before the server hangs up }
   MAX_LOGINS = 6;
+  { 1 GB under one key, the advice of RFC 4253, 9 }
   REKEY_BYTES = Int64(1) shl 30;
   { packets under one key, far below the 2^32 after which numbers repeat }
   REKEY_PACKETS = LongWord(1) shl 30;
 
+  { names in the list of key exchanges that turn on the defence against the
+    Terrapin attack (CVE-2023-48795) }
   STRICT_CLIENT = 'kex-strict-c-v00@openssh.com';
   STRICT_SERVER = 'kex-strict-s-v00@openssh.com';
 
   { RFC 2409 and 3526 }
+  { the primes of 1024, 2048 and 4096 bits share their beginnings: 2^n -
+    2^(n-64) - 1 + 2^64 * (some digits of pi). The generator is 2 for all }
   PRIME_HEAD = 'ffffffffffffffffc90fdaa22168c234c4c6628b80dc1cd129024e08' +
     '8a67cc74020bbea63b139b22514a08798e3404ddef9519b3cd3a431b302b0a6df25f' +
     '14374fe1356d6d51c245e485b576625e7ec6f44c42e9a637ed6b0bff5cb6f406b7ed' +
@@ -486,13 +499,16 @@ const
 
 { ---- Small helpers ---- }
 
+{ nanoseconds of a clock that never goes back }
 function NowNs: Int64;
 begin
   Result := SocketX.MonotonicNs;
 end;
 
+{ the moment that is Seconds from now; High(Int64) stands for no limit }
 function DeadlineIn(Seconds: Double): Int64;
 begin
+  { a negative number is SSH_WAIT_FOREVER }
   if (Seconds < 0) or (Seconds > 1e9) then
     Result := High(Int64)
   else
@@ -509,13 +525,16 @@ begin
   Result := False;
 end;
 
+{ all of A, then what B has besides, without repeating a name }
 function JoinLists(const A, B: TStringArray): TStringArray;
 var
   I, N: Integer;
 begin
+  { a copy, as assigning a dynamic array would only share it }
   Result := System.Copy(A, 0, Length(A));
   for I := 0 to High(B) do
     if not Has(Result, B[I]) then
+    { at the end, since the order is the preference }
     begin
       N := Length(Result);
       SetLength(Result, N + 1);
@@ -551,6 +570,7 @@ begin
         Left := 1000000000;
     end;
     {$IFDEF UNIX}
+    { poll has no limit on the number of a descriptor, unlike select }
     P.fd := Fd;
     P.events := 0;
     P.revents := 0;
@@ -559,6 +579,8 @@ begin
     if Writing then
       P.events := P.events or POLLOUT;
     N := FpPoll(@P, 1, Left);
+    { a hang-up or an error counts as readable and writable, so that the next
+      call to the socket reports it }
     if N > 0 then
     begin
       CanRead := Reading and
@@ -569,8 +591,10 @@ begin
         raise ESshClosed.Create('the connection is closed');
       Exit(True);
     end;
+    { a signal may interrupt the wait: then it starts again }
     if (N < 0) and (FpGetErrno <> ESysEINTR) then
       raise ESshClosed.CreateFmt('poll failed: %d', [FpGetErrno]);
+    { Windows has no poll here, so the selector unit is used }
     {$ELSE}
     Events := 0;
     if Reading then
@@ -594,10 +618,12 @@ begin
       S.Free;
     end;
     {$ENDIF}
+  { a wait can be cut to a million seconds, hence the look at the clock }
   until (Left = 0) or ((Deadline <> High(Int64)) and (NowNs >= Deadline));
   Result := False;
 end;
 
+{ leading zeros do not count }
 { A < B for big-endian numbers }
 function LessThan(A, B: string): Boolean;
 begin
@@ -605,13 +631,17 @@ begin
     System.Delete(A, 1, 1);
   while (B <> '') and (B[1] = #0) do
     System.Delete(B, 1, 1);
+  { without zeros in front the longer number is larger }
   if Length(A) <> Length(B) then
     Exit(Length(A) < Length(B));
+  { strings of the same length compare byte by byte, from the front }
   Result := A < B;
 end;
 
 { ---- Algorithms ---- }
 
+{ what is offered by default, best first: nothing with SHA-1, CBC or small
+  groups }
 function DefaultAlgorithms: TSshAlgorithms;
 begin
   Result.Kex := TStringArray.Create('curve25519-sha256',
@@ -628,6 +658,7 @@ begin
     'hmac-sha2-512-etm@openssh.com', 'hmac-sha2-256', 'hmac-sha2-512');
 end;
 
+{ what old devices need and AllowLegacy adds at the end of the lists }
 function LegacyAlgorithms: TSshAlgorithms;
 begin
   Result.Kex := TStringArray.Create('diffie-hellman-group-exchange-sha1',
@@ -638,11 +669,14 @@ begin
   Result.Macs := TStringArray.Create('hmac-sha1');
 end;
 
+{ what is wrong with an algorithm, for the audit; '' if nothing is }
 function AlgorithmProblem(const Name: string): string;
 begin
   Result := '';
+  { checked before SHA-1, as the small group is the worse problem }
   if Pos('group1-sha1', Name) > 0 then
     Exit('1024-bit group, broken (Logjam)');
+  { key exchanges with Kerberos are left without a verdict }
   if Copy(Name, 1, 4) = 'gss-' then
     Exit;
   if (Name = 'ssh-dss') or (Copy(Name, 1, 8) = 'ssh-dss-') then
@@ -669,12 +703,15 @@ begin
     Exit('a tag of 64 bits');
 end;
 
+{ the parts of the name of a cipher: aes128-ctr is AES with 16 bytes of key,
+  in counter mode }
 procedure CipherData(const Name: string; out Alg: TCipherAlgorithm;
   out Mode: TCipherMode; out KeySize, Block: Integer);
 begin
   Alg := caAES;
   Block := 16;
   case Name of
+    { for GCM the key size is read from the name below }
     'aes128-gcm@openssh.com', 'aes256-gcm@openssh.com': Mode := cmGCM;
     '3des-cbc':
       begin
@@ -685,14 +722,18 @@ begin
         Exit;
       end;
   else
+    { the letters from the eighth on are the mode: aes256-cbc }
     if Copy(Name, 8, 3) = 'cbc' then
       Mode := cmCBC
     else
       Mode := cmCTR;
   end;
+  { the digits after aes are the bits of the key }
   KeySize := StrToInt(Copy(Name, 4, 3)) div 8;
 end;
 
+{ the hash of a MAC, the length of its tag, and whether it covers the
+  encrypted bytes (encrypt-then-mac) }
 procedure MacData(const Name: string; out Hash: THashName; out Size: Integer;
   out Etm: Boolean);
 begin
@@ -708,6 +749,7 @@ end;
 
 { ---- Transport: bytes and packets ---- }
 
+{ one direction before the first key exchange: no cipher and no MAC }
 procedure ClearDirection(var D: TSshDirection);
 begin
   D.Cipher := '';
@@ -720,7 +762,9 @@ begin
   D.MacKey := '';
   D.MacHash := hnSHA256;
   D.MacSize := 0;
+  { packets are padded to 8 bytes even without a cipher }
   D.Block := 8;
+  { the packet number goes into the MAC and is never sent }
   D.Seq := 0;
   D.Bytes := 0;
 end;
@@ -731,15 +775,18 @@ begin
   FSock := Sock;
   FOffer := DefaultAlgorithms;
   FLocalVersion := SSH_CLIENT_VERSION;
+  { where the unread bytes of FIn start }
   FInPos := 1;
   FTimeout := SSH_WAIT_FOREVER;
   FRekeyBytes := REKEY_BYTES;
   FFirstKex := True;
   ClearDirection(FRecv);
   ClearDirection(FSend);
+  { the socket does not block; WaitSocket waits with a deadline of its own }
   FSock.SetTimeout(0);
   if FSock.Fileno >= 0 then
     try
+      { small packets, such as keys typed in a shell, go out at once }
       FSock.SetSockOpt(IPPROTO_TCP, TCP_NODELAY, 1);
     except
       { a socket of another family }
@@ -754,6 +801,7 @@ begin
   Close;
   for I := 0 to High(FChannels) do
     FChannels[I].Free;
+  { the transport owns the socket, the channels and the ciphers }
   FRecv.Ctx.Free;
   FSend.Ctx.Free;
   FSock.Free;
@@ -766,6 +814,8 @@ var
 begin
   FLegacy := True;
   More := LegacyAlgorithms;
+  { at the end of each list, so that a good algorithm wins if both sides have
+    one }
   FOffer.Kex := JoinLists(FOffer.Kex, More.Kex);
   FOffer.HostKeys := JoinLists(FOffer.HostKeys, More.HostKeys);
   FOffer.Ciphers := JoinLists(FOffer.Ciphers, More.Ciphers);
@@ -774,16 +824,20 @@ end;
 
 procedure TSshTransport.Close;
 begin
+  { closing twice does nothing }
   if FClosed then
     Exit;
+  { there is a goodbye only once the other side is known to speak SSH }
   if FRemoteVersion <> '' then
     try
+      { 11 is SSH_DISCONNECT_BY_APPLICATION }
       WritePacket(Chr(MSG_DISCONNECT) + SshKeys.PutUInt32(11) +
         SshKeys.PutString('closed by the user') + SshKeys.PutString(''));
     except
       { the other side may be gone already }
       on E: Exception do;
     end;
+  { set after the message, for WritePacket refuses on a closed connection }
   FClosed := True;
   FSock.Close;
 end;
@@ -805,6 +859,7 @@ begin
   try
     N := FSock.RecvBuf(@Buf[0], SizeOf(Buf));
   except
+    { nothing there: not an error, just no bytes }
     on E: EPyBlockingIOError do
       Exit;
     on E: EPyOSError do
@@ -814,12 +869,15 @@ begin
       raise ESshClosed.CreateFmt('the connection was lost: %s', [E.Message]);
     end;
   end;
+  { zero bytes from a socket mean that the other side has closed it }
   if N = 0 then
   begin
     FClosed := True;
     FSock.Close;
     raise ESshClosed.Create('the other side closed the connection');
   end;
+  { used bytes are dropped only now and then, since moving the rest each time
+    would cost more than the memory }
   if FInPos > 65536 then
   begin
     System.Delete(FIn, 1, FInPos - 1);
@@ -835,6 +893,7 @@ procedure TSshTransport.Fill(Count: SizeInt; Deadline: Int64);
 var
   CanRead, CanWrite: Boolean;
 begin
+  { the unread bytes are those from FInPos to the end }
   while Length(FIn) - FInPos + 1 < Count do
   begin
     if FClosed then
@@ -858,12 +917,15 @@ begin
   Done := 0;
   while Done < Length(Bytes) do
     try
+      { may take less than all of it }
       N := FSock.SendBuf(@Bytes[Done + 1], Length(Bytes) - Done);
       Inc(Done, N);
     except
       on E: EPyBlockingIOError do
       begin
+        { waits for both: for room to send, and for bytes that could be read }
         WaitSocket(FSock.Fileno, True, True, High(Int64), CanRead, CanWrite);
+        { the bytes stay in FIn until somebody asks for a packet }
         if CanRead then
           ReadSome;
       end;
@@ -877,12 +939,16 @@ begin
     end;
 end;
 
+{ RFC 5647: the first 4 of the 12 bytes stay, the last 8 are a big-endian
+  counter that goes up by one for each packet }
 procedure NextGcmIv(var Iv: string);
 var
   I: Integer;
 begin
+  { the string may be shared, and is changed in place }
   UniqueString(Iv);
   for I := 12 downto 5 do
+    { a carry into the next byte on the left }
     if Iv[I] = #255 then
       Iv[I] := #0
     else
@@ -899,26 +965,38 @@ var
   Len, Head, Tail: SizeInt;
   Data, Mac: string;
 
+  { four bytes as a big-endian number }
   function Length32(const S: string): SizeInt;
   begin
     Result := SizeInt(Ord(S[1])) shl 24 or SizeInt(Ord(S[2])) shl 16 or
       SizeInt(Ord(S[3])) shl 8 or SizeInt(Ord(S[4]));
   end;
 
+  { before anything of that length is waited for, since the length may be
+    forged }
   procedure CheckLength(Multiple: Integer);
   begin
+    { at least 5: a byte for the length of the padding and 4 bytes of padding
+      }
     if (Len < 5) or (Len > MAX_PACKET) or (Multiple mod FRecv.Block <> 0)
       then
       Fail('Invalid packet length');
   end;
 
+  { the MAC is over the packet number and the packet }
   procedure CheckMac(const Text: string);
   begin
+    { compared in a time that does not depend on where the first difference is
+      }
     if not Cryptography.BytesEqual(Mac, Cryptography.Hmac(FRecv.MacKey,
       SshKeys.PutUInt32(FRecv.Seq) + Text, FRecv.MacHash)) then
       Fail('Mismatched MAC');
   end;
 
+{ There are two forms. With GCM and the etm MACs the length is readable and
+  the tag is checked before anything is decrypted. With the old form the first
+  block must be decrypted to learn the length, and the MAC is over the plain
+  text }
 begin
   Tail := FRecv.MacSize;
   Mac := '';
@@ -926,25 +1004,32 @@ begin
   begin
     { the length is not encrypted }
     Fill(4, Deadline);
+    { read without taking it out of the buffer: if the rest does not come in
+      time, the next call starts over }
     Len := Length32(Copy(FIn, FInPos, 4));
     CheckLength(Len);
     Fill(4 + Len + Tail, Deadline);
+    { the length and the encrypted part }
     Data := Copy(FIn, FInPos, 4 + Len);
     if FRecv.Gcm then
     begin
       try
+        { the length goes in as additional data, so changing it breaks the tag
+          too }
         Data := Cryptography.AeadDecrypt(aaAESGCM, FRecv.Key, FRecv.Iv,
           Copy(FIn, FInPos + 4, Len + Tail), Copy(Data, 1, 4));
       except
         on E: EInvalidTag do
           Fail('Mismatched MAC');
       end;
+      { the counter goes up once for each packet, on both sides alike }
       NextGcmIv(FRecv.Iv);
     end
     else
     begin
       Mac := Copy(FIn, FInPos + 4 + Len, Tail);
       CheckMac(Data);
+      { decrypted only after the MAC was right; bytes 1 to 4 are the length }
       Data := FRecv.Ctx.Update(Copy(Data, 5, Len));
     end;
     Inc(FInPos, 4 + Len + Tail);
@@ -952,18 +1037,25 @@ begin
   end
   else
   begin
+    { the first block is kept in FFirst, because a cipher cannot decrypt it a
+      second time when a timeout interrupts the packet here }
     if FFirst = '' then
     begin
       Fill(FRecv.Block, Deadline);
       FFirst := Copy(FIn, FInPos, FRecv.Block);
       if FRecv.Ctx <> nil then
         FFirst := FRecv.Ctx.Update(FFirst);
+      { taken out at once, unlike the rest }
       Inc(FInPos, FRecv.Block);
     end;
     Len := Length32(FFirst);
     CheckLength(Len + 4);
+    { the bytes after the first block; the 4 bytes of the length are part of
+      the encrypted text here }
     Head := Len + 4 - FRecv.Block;
     Fill(Head + Tail, Deadline);
+    { not decrypted before all of it has arrived, so that a timeout does no
+      harm }
     Data := Copy(FIn, FInPos, Head);
     if FRecv.Ctx <> nil then
       Data := FRecv.Ctx.Update(Data);
@@ -975,44 +1067,58 @@ begin
       CheckMac(Data);
     end;
     Inc(FInPos, Head + Tail);
+    { the text without the length in front }
     Data := Copy(Data, 5, Len);
   end;
+  { the buffer is used up: start again at its beginning }
   if FInPos > Length(FIn) then
   begin
     FIn := '';
     FInPos := 1;
   end;
   {$PUSH}{$R-}{$Q-}
+  { the packet number wraps around at 2^32 by design }
   FRecv.Seq := FRecv.Seq + 1;
   {$POP}
   Inc(FRecv.Bytes, Len + 4);
   { Data: the length of the padding, the payload, the padding }
+  { the length byte itself, the padding and at least one byte of payload have
+    to fit }
   if Ord(Data[1]) + 2 > Len then
     Fail('Invalid padding');
   Result := Copy(Data, 2, Len - 1 - Ord(Data[1]));
 end;
 
+{ encrypts one packet and sends it }
 procedure TSshTransport.WritePacket(const Payload: string);
 var
   Pad, Fixed: Integer;
   Body, Head: string;
 begin
+  { what goes into the padding besides the payload: 4 bytes of length and 1 of
+    padding length; in the forms with a readable length only the 1 }
   Fixed := 5;
   if FSend.Gcm or FSend.Etm then
     Fixed := 1;
+  { up to a multiple of the block, and at least 4 bytes }
   Pad := FSend.Block - (Fixed + Length(Payload)) mod FSend.Block;
   if Pad < 4 then
     Inc(Pad, FSend.Block);
+  { the padding is random, as RFC 4253 advises }
   Body := Chr(Pad) + Payload + Cryptography.RandomBytes(Pad);
   Head := SshKeys.PutUInt32(Length(Body));
   if FSend.Gcm then
   begin
+    { the tag of 16 bytes comes at the end of what AeadEncrypt returns }
     Body := Head + Cryptography.AeadEncrypt(aaAESGCM, FSend.Key, FSend.Iv,
       Body, Head);
     NextGcmIv(FSend.Iv);
   end
+  { before the first NEWKEYS all is plain }
   else if FSend.Ctx = nil then
     Body := Head + Body
+  { encrypt-then-mac: the MAC is over the readable length and the encrypted
+    rest }
   else if FSend.Etm then
   begin
     Body := Head + FSend.Ctx.Update(Body);
@@ -1021,6 +1127,7 @@ begin
   end
   else
   begin
+    { encrypt-and-mac: the MAC is over the plain text and is sent as it is }
     Body := Head + Body;
     Head := Cryptography.Hmac(FSend.MacKey, SshKeys.PutUInt32(FSend.Seq) +
       Body, FSend.MacHash);
@@ -1038,11 +1145,14 @@ procedure SendMessage(T: TSshTransport; const Msg: string);
 begin
   if T.FInKex then
   begin
+    { kept back; KeyExchange sends them when the new keys are in use }
     SetLength(T.FHeld, Length(T.FHeld) + 1);
     T.FHeld[High(T.FHeld)] := Msg;
     Exit;
   end;
   T.WritePacket(Msg);
+  { new keys after 1 GB or 2^30 packets in either direction. Not before the
+    login, which some servers do not take }
   if T.FAuthenticated and ((T.FSend.Bytes > T.FRekeyBytes) or
     (T.FRecv.Bytes > T.FRekeyBytes) or (T.FSend.Seq > REKEY_PACKETS) or
     (T.FRecv.Seq > REKEY_PACKETS)) then
@@ -1056,25 +1166,30 @@ var
   Line: string;
   Count: Integer;
 
+  { a line without its CR LF; I counts the bytes looked at so far }
   function ReadLine: string;
   var
     I: SizeInt;
   begin
     I := 0;
     repeat
+      { one more byte than was looked at }
       Fill(I + 1, Deadline);
       while (FInPos + I <= Length(FIn)) and (FIn[FInPos + I] <> #10) do
         Inc(I);
+      { no line is that long, so it is something else that answers }
       if I > 8192 then
         Fail('the other side does not speak SSH');
     until FInPos + I <= Length(FIn);
     Result := Copy(FIn, FInPos, I);
     Inc(FInPos, I + 1);
+    { some old servers send only LF }
     if (Result <> '') and (Result[Length(Result)] = #13) then
       SetLength(Result, Length(Result) - 1);
   end;
 
 begin
+  { both sides send their version at once, without waiting }
   RawSend(FLocalVersion + #13#10);
   Count := 0;
   repeat
@@ -1085,28 +1200,38 @@ begin
       then
       Fail('the other side does not speak SSH');
   until Copy(Line, 1, 4) = 'SSH-';
+  { 1.99 means that a server speaks both 1 and 2 }
   if (Copy(Line, 1, 8) <> 'SSH-2.0-') and (Copy(Line, 1, 9) <> 'SSH-1.99-')
     then
     raise EIncompatiblePeer.CreateFmt('Incompatible version (%s instead of' +
       ' 2.0)', [Copy(Line, 5, 3)]);
+  { kept as it is, for it goes into the hash of the key exchange }
   FRemoteVersion := Line;
 end;
 
+{ the lists of what this side can do, RFC 4253, 7.1 }
 function TSshTransport.KexInitMessage: string;
 var
   Kex: TStringArray;
 begin
   Kex := FOffer.Kex;
+  { these are no key exchanges, only signals, and count just in the first
+    message }
   if FFirstKex then
     if FServer = nil then
+      { ext-info-c: this client reads EXT_INFO }
       Kex := JoinLists(Kex, TStringArray.Create('ext-info-c', STRICT_CLIENT))
     else
       Kex := JoinLists(Kex, TStringArray.Create(STRICT_SERVER));
+  { 16 random bytes, which make every hash of a key exchange different }
   Result := Chr(MSG_KEXINIT) + Cryptography.RandomBytes(16) +
     SshKeys.PutNames(Kex) + SshKeys.PutNames(FOffer.HostKeys) +
+    { twice, once for each direction; the same for the MACs }
     SshKeys.PutNames(FOffer.Ciphers) + SshKeys.PutNames(FOffer.Ciphers) +
     SshKeys.PutNames(FOffer.Macs) + SshKeys.PutNames(FOffer.Macs) +
+    { no compression, and no languages }
     SshKeys.PutNames(['none']) + SshKeys.PutNames(['none']) +
+    { no guess follows, and the last number is reserved }
     SshKeys.PutNames([]) + SshKeys.PutNames([]) + SshKeys.PutBool(False) +
     SshKeys.PutUInt32(0);
 end;
@@ -1117,15 +1242,19 @@ procedure TSshTransport.Agree(const Mine: string; out Kex, HostKey,
 type
   TLists = array[0..7] of TStringArray;
 
+  { the eight lists of a message that matter: key exchanges, host keys,
+    ciphers and MACs in both directions, compression in both }
   function Lists(const Msg: string; out Follows: Boolean): TLists;
   var
     R: TSshReader;
     I: Integer;
   begin
     R := SshKeys.NewSshReader(Msg);
+    { the type of the message and the 16 random bytes }
     R.ReadBytes(17);
     for I := 0 to 7 do
       Result[I] := R.ReadNames;
+    { the languages }
     R.ReadNames;
     R.ReadNames;
     Follows := R.ReadBool;
@@ -1136,7 +1265,9 @@ type
   var
     S: string;
   begin
+    { the order of the client decides, not that of the server }
     for S in ClientSide do
+      { the signals are in the lists but are no algorithms }
       if Has(ServerSide, S) and (S <> 'ext-info-c') and
         (S <> 'ext-info-s') and (Pos('kex-strict-', S) <> 1) then
         Exit(S);
@@ -1149,6 +1280,7 @@ type
     Result := Common(A[I], B[I]);
     if Result <> '' then
       Exit;
+    { closed without a further word: without an algorithm there is no way on }
     Close;
     if FServer = nil then
       raise EIncompatiblePeer.CreateFmt('Incompatible ssh peer (no' +
@@ -1165,6 +1297,7 @@ var
   Follows, Dummy: Boolean;
   First: Integer;
 begin
+  { C is always the client and S the server, whoever we are }
   if FServer = nil then
   begin
     C := Lists(Mine, Dummy);
@@ -1192,6 +1325,7 @@ begin
   end;
   MacOut := '';
   MacIn := '';
+  { GCM has its own tag, so there is no MAC to agree on }
   if Pos('gcm', CipherOut) = 0 then
     MacOut := CommonOf(4 + First, 'macs', C, S);
   if Pos('gcm', CipherIn) = 0 then
@@ -1199,6 +1333,8 @@ begin
   { the other side may have sent the first message of an algorithm that it
     guessed; if it guessed wrong, that message is to be ignored }
   SkipNext := Follows and ((Length(C[0]) = 0) or (Length(S[0]) = 0) or
+    { the guess is right only if the first key exchange and the first host key
+      are the same on both sides }
     (C[0][0] <> S[0][0]) or (C[1][0] <> S[1][0]));
 end;
 
@@ -1207,6 +1343,7 @@ function TSshTransport.KexReply(Kind: Byte; Deadline: Int64): string;
 var
   R: TSshReader;
 begin
+  { returns only with the wanted message; all others are dealt with here }
   repeat
     Result := ReadPacket(Deadline);
     if Result = '' then
@@ -1215,6 +1352,7 @@ begin
       Exit;
     case Ord(Result[1]) of
       MSG_DISCONNECT:
+        { a reason number of 4 bytes follows the type, then the text }
         begin
           R := SshKeys.NewSshReader(Result);
           R.ReadBytes(5);
@@ -1252,6 +1390,7 @@ var
   function Shared: string;
   var
     Raw: string;
+  { curves: ECDH with the key pair Own }
   begin
     if Elliptic then
     begin
@@ -1263,6 +1402,7 @@ var
         try
           Raw := Own.Exchange(Peer);
         finally
+          { the key of the other side is used once only }
           Peer.Free;
         end;
       except
@@ -1272,11 +1412,14 @@ var
     end
     else
     begin
+      { 1 and P - 1 would make the secret known to everybody }
       { 1 < Theirs < P - 1 }
       if not LessThan(#1, Theirs) or
+        { P is odd, so P - 1 has the same bytes except for the last bit }
         not LessThan(Theirs, Copy(P, 1, Length(P) - 1) +
         Chr(Ord(P[Length(P)]) and $FE)) then
         Fail('the other side sent an invalid key');
+      { Theirs ^ X mod P }
       Raw := Cryptography.ModExp(Theirs, X, P);
       if not LessThan(#1, Raw) then
         Fail('the other side sent an invalid key');
@@ -1284,6 +1427,7 @@ var
     Result := SshKeys.PutMpint(Raw);
   end;
 
+  { a public number: a string of bytes for curves, a number for the groups }
   function Encoded(const Number: string): string;
   begin
     if Elliptic then
@@ -1301,6 +1445,7 @@ var
   end;
 
 begin
+  { the hash belongs to the key exchange and is also used to make the keys }
   HashKind := hnSHA256;
   if Pos('sha1', Kex) > 0 then
     HashKind := hnSHA1
@@ -1310,14 +1455,19 @@ begin
     HashKind := hnSHA512;
   InitKind := MSG_KEX_INIT;
   ReplyKind := MSG_KEX_REPLY;
+  { Middle is what a group exchange adds to the hash }
   Middle := '';
   P := '';
+  { the generator of all fixed groups }
   G := #2;
   X := '';
   Own := nil;
+  { there is a secret key object only with curves; with groups the secret is X
+    }
   Peer := nil;
   Elliptic := (Pos('curve25519', Kex) = 1) or (Pos('ecdh-', Kex) = 1);
   try
+    { the key pair or the prime of the method that was agreed on }
     if Pos('curve25519', Kex) = 1 then
       Own := Cryptography.GenerateX25519Key
     else if Kex = 'ecdh-sha2-nistp256' then
@@ -1334,12 +1484,15 @@ begin
       P := Cryptography.FromHex(PRIME_16)
     else
     begin
+      { the client says which sizes it takes, the server answers with P and G
+        }
       { a group that the server picks, RFC 4419 }
       InitKind := MSG_GEX_INIT;
       ReplyKind := MSG_GEX_REPLY;
       if FServer = nil then
       begin
         Minimum := 2048;
+        { old devices may have nothing larger than 1024 bits }
         if FLegacy then
           Minimum := 1024;
         Size := 3072;
@@ -1350,6 +1503,8 @@ begin
         R.ReadByte;
         P := R.ReadMpint;
         G := R.ReadMpint;
+        { a server could send a group that is easy to break: at least the size
+          is checked, P must be odd and 1 < G < P }
         if (Length(P) * 8 < Minimum) or (Length(P) * 8 > Maximum) or
           not Odd(Ord(P[Length(P)])) or not LessThan(#1, G) or
           not LessThan(G, P) then
@@ -1362,6 +1517,7 @@ begin
         Minimum := R.ReadUInt32;
         Size := R.ReadUInt32;
         Maximum := R.ReadUInt32;
+        { this server has the groups of 2048 and 4096 bits }
         if (Minimum > 4096) or (Maximum < 2048) or (Minimum > Maximum) then
           Fail('no group of the size the client wants');
         if (Minimum > 2048) or ((Size > 2048) and (Maximum >= 4096)) then
@@ -1371,10 +1527,14 @@ begin
         WritePacket(Chr(MSG_KEX_REPLY) + SshKeys.PutMpint(P) +
           SshKeys.PutMpint(G));
       end;
+      { RFC 4419: the sizes that were asked for and the group are part of the
+        hash, so that nobody on the way can change them }
       Middle := SshKeys.PutUInt32(Minimum) + SshKeys.PutUInt32(Size) +
         SshKeys.PutUInt32(Maximum) + SshKeys.PutMpint(P) +
         SshKeys.PutMpint(G);
     end;
+    { the number for the other side: the public half of our key, or G ^ X mod
+      P }
     if Own <> nil then
     begin
       OwnPublic := Own.PublicKey;
@@ -1388,6 +1548,9 @@ begin
       Mine := Cryptography.ModExp(G, X, P);
     end;
 
+    { the order in the hash is always client first, then server. The hash
+      covers all that was said so far, so a change on the way shows up in the
+      signature }
     if FServer = nil then
     begin
       Opening := SshKeys.PutString(FLocalVersion) +
@@ -1397,6 +1560,7 @@ begin
       Msg := KexReply(ReplyKind, Deadline);
       R := SshKeys.NewSshReader(Msg);
       R.ReadByte;
+      { the host key, the number of the server and its signature of the hash }
       KeyBlob := R.ReadString;
       Theirs := ReadNumber(R);
       Signature := R.ReadString;
@@ -1405,9 +1569,11 @@ begin
         Middle + Encoded(Mine) + Encoded(Theirs) + Secret, HashKind);
       Key := SshKeys.KeyFromBlob(KeyBlob);
       try
+        { the signature must be right for this key and of the agreed kind }
         if not Has(Key.Algorithms, HostKey) or
           not Key.Verify(Hash, Signature, HostKey) then
           Fail('Signature verification (' + HostKey + ') failed.');
+        { short RSA keys are refused unless old algorithms are allowed }
         if (Key.KeyType = 'ssh-rsa') and (Key.Bits < 2048) and
           not FLegacy then
           Fail(Format('the RSA key of the server has only %d bits',
@@ -1415,12 +1581,15 @@ begin
       finally
         Key.Free;
       end;
+      { at a later exchange of keys the server must still be the same }
       if (FHostKeyBlob <> '') and (FHostKeyBlob <> KeyBlob) then
         Fail('the server changed its key during the connection');
       FHostKeyBlob := KeyBlob;
     end
     else
     begin
+      { the versions the other way round, as the other side is the client here
+        }
       Opening := SshKeys.PutString(FRemoteVersion) +
         SshKeys.PutString(FLocalVersion) + SshKeys.PutString(ClientInit) +
         SshKeys.PutString(ServerInit);
@@ -1430,11 +1599,13 @@ begin
       Theirs := ReadNumber(R);
       Secret := Shared;
       Signer := nil;
+      { the last key that can sign with the agreed algorithm }
       for I := 0 to High(FHostKeys) do
         if Has(FHostKeys[I].Algorithms, HostKey) then
           Signer := FHostKeys[I];
       if Signer = nil then
         Fail('no host key for ' + HostKey);
+      { the key itself goes along, for the client to check it }
       KeyBlob := Signer.Blob;
       Hash := Cryptography.Digest(Opening + SshKeys.PutString(KeyBlob) +
         Middle + Encoded(Theirs) + Encoded(Mine) + Secret, HashKind);
@@ -1442,6 +1613,7 @@ begin
         Encoded(Mine) + SshKeys.PutString(Signer.Sign(Hash, HostKey)));
     end;
   finally
+    { the secret key is of no use after this and is forgotten }
     Own.Free;
   end;
 end;
@@ -1456,6 +1628,8 @@ var
   KeySize: Integer;
   C: TCipher;
 
+  { K1 = hash(K, H, letter, session id), and K2 = hash(K, H, K1) and so on
+    until there are enough bytes }
   function Derive(Letter: Char; Size: Integer): string;
   begin
     Result := Cryptography.Digest(Secret + Hash + Letter + FSessionId,
@@ -1466,6 +1640,8 @@ var
     SetLength(Result, Size);
   end;
 
+  { each direction has letters of its own: A, C, E from client to server, B,
+    D, F back }
   function Letter(ForServer, ForClient: Char): Char;
   begin
     if ToServer then
@@ -1480,10 +1656,12 @@ begin
   D.Cipher := Cipher;
   D.Mac := Mac;
   D.Etm := False;
+  { the count for the next change of keys starts again }
   D.Bytes := 0;
   CipherData(Cipher, Alg, Mode, KeySize, D.Block);
   D.Gcm := Mode = cmGCM;
   D.Key := Derive(Letter('C', 'D'), KeySize);
+  { GCM: no MAC key, and a start value of 12 bytes that is counted on }
   if D.Gcm then
   begin
     D.Iv := Derive(Letter('A', 'B'), 12);
@@ -1494,6 +1672,8 @@ begin
   D.Iv := Derive(Letter('A', 'B'), D.Block);
   C := TCipher.Create(Alg, D.Key, Mode, D.Iv);
   try
+    { the context keeps its state from packet to packet: the packets are one
+      long stream for the cipher }
     if Sending then
       D.Ctx := C.Encryptor
     else
@@ -1502,6 +1682,7 @@ begin
     C.Free;
   end;
   MacData(Mac, D.MacHash, D.MacSize, D.Etm);
+  { the MAC key is as long as the hash }
   D.MacKey := Derive(Letter('E', 'F'), D.MacSize);
 end;
 
@@ -1515,12 +1696,15 @@ var
   Held: TStringArray;
   I: Integer;
 begin
+  { from here on SendMessage keeps back what the layers above send }
   FInKex := True;
   Mine := KexInitMessage;
+  { also the answer if the other side began }
   WritePacket(Mine);
   FPeerKexInit := Theirs;
   while FPeerKexInit = '' do
     if FFirstKex then
+    { before the first keys nothing but the KEXINIT may come }
     begin
       FPeerKexInit := KexReply(MSG_KEXINIT, Deadline);
     end
@@ -1537,18 +1721,23 @@ begin
         Close;
         raise ESshClosed.Create('the other side disconnected');
       end
+      { data of channels that were already sent; they are handled as usual }
       else if Ord(Msg[1]) >= MSG_GLOBAL_REQUEST then
         DispatchChannel(Msg);
     end;
   R := SshKeys.NewSshReader(FPeerKexInit);
+  { the type and the random bytes, then the lists }
   R.ReadBytes(17);
   FPeer.Kex := R.ReadNames;
   FPeer.HostKeys := R.ReadNames;
   FPeer.Ciphers := R.ReadNames;
+  { the ciphers from server to client are not kept, as they are hardly ever
+    different }
   R.ReadNames;
   FPeer.Macs := R.ReadNames;
   if FFirstKex then
   begin
+    { both sides must have the signal, and ours was sent in KexInitMessage }
     if FServer = nil then
       FStrict := Has(FPeer.Kex, STRICT_SERVER)
     else
@@ -1561,29 +1750,40 @@ begin
       Fail('a message before the key exchange');
   end;
   Agree(Mine, Kex, HostKey, COut, CIn, MOut, MIn, Skip);
+  { the wrong guess of the other side }
   if Skip then
     ReadPacket(Deadline);
   if FServer = nil then
+    { the messages always go in as client, then server }
     RunKex(Kex, HostKey, Mine, FPeerKexInit, Deadline, Secret, Hash,
       HashKind)
   else
     RunKex(Kex, HostKey, FPeerKexInit, Mine, Deadline, Secret, Hash,
       HashKind);
+  { the hash of the first exchange names the connection for good; logins sign
+    it }
   if FSessionId = '' then
     FSessionId := Hash;
   FKexName := Kex;
   FHostKeyName := HostKey;
 
+  { the last packet under the old keys. After it all that we send uses the new
+    ones }
   WritePacket(Chr(MSG_NEWKEYS));
   NewDirection(FSend, COut, MOut, Secret, Hash, HashKind, FServer = nil,
     True);
+  { strict: the numbers start again at each change of keys, so that packets
+    lost before it cannot be hidden }
   if FStrict then
     FSend.Seq := 0;
+  { the other direction changes only when their NEWKEYS arrives }
   KexReply(MSG_NEWKEYS, Deadline);
   NewDirection(FRecv, CIn, MIn, Secret, Hash, HashKind, FServer <> nil,
     False);
   if FStrict then
     FRecv.Seq := 0;
+  { the server tells the client which signatures it takes, RFC 8308; old
+    clients know only ssh-rsa otherwise }
   if FFirstKex and FPeerExtInfo then
     WritePacket(Chr(MSG_EXT_INFO) + SshKeys.PutUInt32(1) +
       SshKeys.PutString('server-sig-algs') + SshKeys.PutNames(
@@ -1592,6 +1792,8 @@ begin
   FFirstKex := False;
   FInKex := False;
   Inc(FKexCount);
+  { the array is emptied first, since sending may fill it again if keys change
+    once more }
   Held := FHeld;
   FHeld := nil;
   for I := 0 to High(Held) do
@@ -1602,9 +1804,11 @@ procedure TSshTransport.Rekey;
 begin
   if FInKex then
     Exit;
+  { without a deadline: the connection cannot be used until it is over }
   KeyExchange('', High(Int64));
 end;
 
+{ a packet without a meaning, to keep a connection alive }
 procedure TSshTransport.SendIgnore;
 begin
   SendMessage(Self, Chr(MSG_IGNORE) + SshKeys.PutString(''));
@@ -1617,6 +1821,7 @@ begin
     KeyExchange('', Deadline);
   except
     Close;
+    { after a failed start the connection is of no use }
     raise;
   end;
 end;
@@ -1628,6 +1833,7 @@ end;
 
 function TSshTransport.RemoteKey: TSshKey;
 begin
+  { there is a host key only after the first exchange }
   if FHostKeyBlob = '' then
     raise ESshError.Create('No existing session');
   Result := SshKeys.KeyFromBlob(FHostKeyBlob);
@@ -1644,6 +1850,7 @@ var
   Seq: LongWord;
 begin
   repeat
+    { the number of this packet, which UNIMPLEMENTED has to name }
     Seq := FRecv.Seq;
     Result := ReadPacket(Deadline);
     if Result = '' then
@@ -1652,6 +1859,7 @@ begin
     case R.ReadByte of
       MSG_DISCONNECT:
         begin
+          { the reason as a number }
           R.ReadUInt32;
           Name := R.ReadString;
           Close;
@@ -1666,16 +1874,21 @@ begin
           begin
             Name := R.ReadString;
             if Name = 'server-sig-algs' then
+              { the signatures that the server takes, used by AuthPublicKey }
               FServerSigAlgs := R.ReadNames
             else
+              { an extension that is not known is skipped }
               R.ReadString;
             Inc(I);
           end;
         end;
+      { the other side wants new keys: it is done here, unseen by the caller }
       MSG_KEXINIT: KeyExchange(Result, High(Int64));
+      { messages of the login }
       MSG_SERVICE_REQUEST, MSG_SERVICE_ACCEPT, 50..79: Exit;
       80..127:
         begin
+          { channels are closed to everybody before the login }
           if not FAuthenticated then
             Fail('a message before the login');
           Exit;
@@ -1686,6 +1899,7 @@ begin
   until False;
 end;
 
+{ handles one message, or returns False if none came in time }
 function TSshTransport.Pump(Timeout: Double): Boolean;
 var
   Msg: string;
@@ -1696,6 +1910,7 @@ begin
     on E: EPyTimeoutError do
       Exit(False);
   end;
+  { messages of the login that come late are dropped }
   if Ord(Msg[1]) >= MSG_GLOBAL_REQUEST then
     DispatchChannel(Msg);
   Result := True;
@@ -1709,6 +1924,7 @@ var
 begin
   WritePacket(Chr(MSG_SERVICE_REQUEST) + SshKeys.PutString(Name));
   Msg := NextMessage(Deadline);
+  { the server may also have disconnected, which NextMessage raises }
   if Ord(Msg[1]) <> MSG_SERVICE_ACCEPT then
     Fail('the server does not offer ' + Name);
 end;
@@ -1726,6 +1942,7 @@ begin
     Msg := NextMessage(Deadline);
     R := SshKeys.NewSshReader(Msg);
     case R.ReadByte of
+      { a text for the user, sent before the result }
       MSG_USERAUTH_BANNER: FBannerText := FBannerText + R.ReadString;
       MSG_USERAUTH_SUCCESS:
         begin
@@ -1735,7 +1952,9 @@ begin
         end;
       MSG_USERAUTH_FAILURE:
         begin
+          { the methods that could go on, separated by commas }
           Methods := R.ReadString;
+          { the method was right, but the server wants a second one }
           Partial := R.ReadBool;
           if Partial then
             Error := ESshAuthError.Create('Partial authentication: the' +
@@ -1745,6 +1964,8 @@ begin
           Error.AllowedMethods := Methods;
           raise Error;
         end;
+    { PK_OK, INFO_REQUEST or PASSWD_CHANGEREQ, whose meaning depends on the
+      method }
     else
       Exit;
     end;
@@ -1760,12 +1981,15 @@ begin
     T.RequestService('ssh-userauth', DeadlineIn(T.FTimeout));
 end;
 
+{ the head that all requests have: the user, the service after the login, the
+  method }
 function AuthRequest(const User, Method: string): string;
 begin
   Result := Chr(MSG_USERAUTH_REQUEST) + SshKeys.PutString(User) +
     SshKeys.PutString('ssh-connection') + SshKeys.PutString(Method);
 end;
 
+{ asks to be let in without anything; the refusal names the methods }
 procedure TSshTransport.AuthNone(const User: string);
 var
   Msg: string;
@@ -1782,9 +2006,11 @@ var
 begin
   NeedService(Self);
   FUser := User;
+  { False: this is not a change of the password }
   WritePacket(AuthRequest(User, 'password') + SshKeys.PutBool(False) +
     SshKeys.PutString(Password));
   AuthResult(DeadlineIn(FTimeout), Msg);
+  { 60 would be a request to change an expired password }
   if Msg <> '' then
     raise ESshAuthError.Create('the server wants a new password');
 end;
@@ -1798,6 +2024,8 @@ begin
   NeedService(Self);
   FUser := User;
   Algorithm := '';
+  { the first algorithm of the key that the server takes; if it did not say
+    which, the best one }
   for Name in Key.Algorithms do
     if (Name <> 'ssh-rsa') and ((Length(FServerSigAlgs) = 0) or
       Has(FServerSigAlgs, Name)) then
@@ -1812,8 +2040,11 @@ begin
   if Algorithm = '' then
     raise ESshAuthError.CreateFmt('the server takes no signatures of %s',
       [Key.KeyType]);
+  { True: a signature is included, with no question before }
   Msg := AuthRequest(User, 'publickey') + SshKeys.PutBool(True) +
     SshKeys.PutString(Algorithm) + SshKeys.PutString(Key.Blob);
+  { signed is the session id and the whole request, so the signature is of no
+    use in another connection }
   WritePacket(Msg + SshKeys.PutString(Key.Sign(
     SshKeys.PutString(FSessionId) + Msg, Algorithm)));
   AuthResult(DeadlineIn(FTimeout), Msg);
@@ -1821,6 +2052,7 @@ begin
     raise ESshAuthError.Create('Authentication failed.');
 end;
 
+{ the server asks questions; each one without echo gets the password }
 procedure TSshTransport.AuthInteractive(const User, Password: string);
 var
   Msg, Answers: string;
@@ -1836,19 +2068,24 @@ begin
     if Msg = '' then
       Exit;
     R := SshKeys.NewSshReader(Msg);
+    { 60 is INFO_REQUEST here }
     if R.ReadByte <> MSG_USERAUTH_PK_OK then
       raise ESshAuthError.Create('Authentication failed.');
+    { a title, an instruction and a language, for people }
     R.ReadString;
     R.ReadString;
     R.ReadString;
     Count := R.ReadUInt32;
+    { the number comes from the other side and must have a limit }
     if Count > 32 then
       Fail('too many questions');
     Answers := '';
     I := 0;
     while I < Count do
     begin
+      { the question itself }
       R.ReadString;
+      { a question with echo asks for no secret, so it gets no password }
       if R.ReadBool then
         Answers := Answers + SshKeys.PutString('')
       else
@@ -1857,11 +2094,13 @@ begin
     end;
     WritePacket(Chr(MSG_USERAUTH_INFO_RESPONSE) + SshKeys.PutUInt32(Count) +
       Answers);
+  { a server may ask again, even with no questions, before it decides }
   until False;
 end;
 
 { ---- Transport: channels ---- }
 
+{ by our number for the channel }
 function TSshTransport.FindChannel(Id: LongWord): TSshChannel;
 var
   I: Integer;
@@ -1873,12 +2112,14 @@ begin
   Fail(Format('a message for channel %d, which does not exist', [Id]));
 end;
 
+{ a channel of our side, with the number that we give it }
 function NewChannel(T: TSshTransport): TSshChannel;
 begin
   Result := TSshChannel.Create;
   Result.FTransport := T;
   Result.FLocalId := T.FNextId;
   Inc(T.FNextId);
+  { how much the other side may send before the first WINDOW_ADJUST }
   Result.FLocalWindow := CHANNEL_WINDOW;
   Result.FTimeout := SSH_WAIT_FOREVER;
   Result.FStatus := SSH_NO_STATUS;
@@ -1886,6 +2127,7 @@ begin
   T.FChannels[High(T.FChannels)] := Result;
 end;
 
+{ opens a channel and waits for the answer }
 function TSshTransport.OpenChannel(const Kind, Fields: string): TSshChannel;
 var
   Deadline: Int64;
@@ -1893,10 +2135,12 @@ begin
   if not FAuthenticated then
     raise ESshError.Create('SSH session not active');
   Result := NewChannel(Self);
+  { our number, our window and the largest packet we take }
   SendMessage(Self, Chr(MSG_CHANNEL_OPEN) + SshKeys.PutString(Kind) +
     SshKeys.PutUInt32(Result.FLocalId) + SshKeys.PutUInt32(CHANNEL_WINDOW) +
     SshKeys.PutUInt32(CHANNEL_PACKET) + Fields);
   Deadline := DeadlineIn(FTimeout);
+  { messages for other channels are handled while waiting }
   { a wait below zero would never end, so look at the clock first }
   while not (Result.FOpen or Result.FOpenFailed) do
     if Deadline = High(Int64) then
@@ -1914,14 +2158,17 @@ begin
   Result := OpenChannel('session', '');
 end;
 
+{ a connection from the server to another host, as ssh -L makes it }
 function TSshTransport.OpenDirectTcpip(const Host: string; Port: Integer):
   TSshChannel;
 begin
   Result := OpenChannel('direct-tcpip', SshKeys.PutString(Host) +
+    { the address that the connection claims to come from }
     SshKeys.PutUInt32(Port) + SshKeys.PutString('127.0.0.1') +
     SshKeys.PutUInt32(0));
 end;
 
+{ messages from 80 on: requests about the connection and all about channels }
 procedure TSshTransport.DispatchChannel(const Msg: string);
 var
   R: TSshReader;
@@ -1934,6 +2181,8 @@ begin
   R := SshKeys.NewSshReader(Msg);
   Kind := R.ReadByte;
   case Kind of
+    { this unit knows none, such as the keepalive of OpenSSH; a refusal is the
+      answer that OpenSSH expects }
     MSG_GLOBAL_REQUEST:
       begin
         R.ReadString;
@@ -1948,6 +2197,7 @@ begin
         Sender := R.ReadUInt32;
         Window := R.ReadUInt32;
         Size := R.ReadUInt32;
+        { only a server lets the other side open channels, and only sessions }
         if (FServer = nil) or (Name <> 'session') or
           (Length(FChannels) >= MAX_CHANNELS) or (Size < 1) then
         begin
@@ -1957,6 +2207,8 @@ begin
           Exit;
         end;
         C := NewChannel(Self);
+        { each side has its own number for the channel and uses the other one
+          in messages }
         C.FRemoteId := Sender;
         C.FRemoteWindow := Window;
         C.FRemotePacket := Size;
@@ -1978,6 +2230,7 @@ begin
   case Kind of
     MSG_CHANNEL_OPEN_CONFIRMATION:
       begin
+        { a second confirmation would change the numbers of a channel in use }
         if C.FOpen then
           Fail('a channel that is open was opened again');
         C.FRemoteId := R.ReadUInt32;
@@ -1991,19 +2244,25 @@ begin
       begin
         Code := R.ReadUInt32;
         C.FFailure := R.ReadString;
+        { the text may be empty, the number is always there }
         if C.FFailure = '' then
           C.FFailure := 'reason ' + IntToStr(Code);
         C.FOpenFailed := True;
+        { both ends count as closed, so nobody waits for this channel }
         C.FCloseIn := True;
         C.FCloseOut := True;
       end;
     MSG_CHANNEL_WINDOW_ADJUST:
       begin
+        { room for more data }
         Inc(C.FRemoteWindow, R.ReadUInt32);
+        { RFC 4254 allows 2^32 - 1 at most }
         if C.FRemoteWindow > High(LongWord) then
           Fail('a window above 4 GB');
       end;
+    { output of the program }
     MSG_CHANNEL_DATA: C.Data(R.ReadString, False);
+    { 1 is the error output; no other kind is defined }
     MSG_CHANNEL_EXTENDED_DATA:
       begin
         Code := R.ReadUInt32;
@@ -2011,17 +2270,20 @@ begin
         C.Data(Text, True);
         if Code <> 1 then
           { of a kind that nobody reads }
+          { taken out again, so that the window opens for it }
           C.Take(Length(Text), True);
       end;
     MSG_CHANNEL_EOF: C.FEofIn := True;
     MSG_CHANNEL_CLOSE:
       begin
         C.FEofIn := True;
+        { answered with a CLOSE of our own if there was none yet }
         C.FCloseIn := True;
         C.Close;
       end;
     MSG_CHANNEL_SUCCESS, MSG_CHANNEL_FAILURE:
       begin
+        { answers have no number; they come in the order of the requests }
         C.FLastReply := Kind = MSG_CHANNEL_SUCCESS;
         Inc(C.FReplies);
       end;
@@ -2029,6 +2291,7 @@ begin
       begin
         Name := R.ReadString;
         Reply := R.ReadBool;
+        { the server side has more requests to answer }
         if FServer <> nil then
           ServerRequest(C, Name, R.Rest, Reply)
         else
@@ -2036,6 +2299,7 @@ begin
           if Name = 'exit-status' then
           begin
             Code := R.ReadUInt32;
+            { an exit code comes without a sign, and may be above 2^31 }
             {$PUSH}{$R-}
             C.FStatus := Integer(Code);
             {$POP}
@@ -2043,10 +2307,12 @@ begin
           end
           else if Name = 'exit-signal' then
           begin
+            { a signal ended the program, so there is no exit code }
             C.FSignal := R.ReadString;
             C.FHasStatus := True;
           end;
           if Reply then
+            { a request that this client does not know }
             SendMessage(Self, Chr(MSG_CHANNEL_FAILURE) +
               SshKeys.PutUInt32(C.FRemoteId));
         end;
@@ -2056,10 +2322,13 @@ end;
 
 { ---- Channels ---- }
 
+{ puts what arrived into the buffer for reading }
 procedure TSshChannel.Data(const Bytes: string; Error: Boolean);
 begin
   if FEofIn or FCloseIn then
     FTransport.Fail('data after the end of a channel');
+  { the window is a promise of the other side; without this check it could
+    fill the memory }
   if Length(Bytes) > FLocalWindow then
     FTransport.Fail('more data than the window of the channel allows');
   Dec(FLocalWindow, Length(Bytes));
@@ -2075,17 +2344,23 @@ var
   N: Int64;
 begin
   Inc(FConsumed, Count);
+  { not for every few bytes: the message goes out when a quarter of the window
+    is used }
   if (FConsumed < CHANNEL_WINDOW div 4) or FEofIn or FCloseOut then
     Exit;
   N := FConsumed;
   FConsumed := 0;
   Inc(FLocalWindow, N);
+  { for the other side to send that much more }
   SendMessage(FTransport, Chr(MSG_CHANNEL_WINDOW_ADJUST) +
     SshKeys.PutUInt32(FRemoteId) + SshKeys.PutUInt32(N));
 end;
 
+{ up to Count bytes out of a buffer, without waiting }
 function TSshChannel.Take(Count: SizeInt; Error: Boolean): string;
 
+  { Position is the number of bytes already read, so that not every read moves
+    the rest }
   procedure From(var Buffer: string; var Position: SizeInt);
   begin
     if Count > Length(Buffer) - Position then
@@ -2097,6 +2372,7 @@ function TSshChannel.Take(Count: SizeInt; Error: Boolean): string;
       Buffer := '';
       Position := 0;
     end
+    { now and then the used part is dropped }
     else if Position > 65536 then
     begin
       System.Delete(Buffer, 1, Position);
@@ -2124,6 +2400,7 @@ begin
   Result := Length(FErr) > FErrPos;
 end;
 
+{ waits until there is something, or the end }
 function TSshChannel.DoRecv(Count: SizeInt; Error: Boolean): string;
 var
   Deadline: Int64;
@@ -2142,8 +2419,11 @@ begin
   Deadline := DeadlineIn(FTimeout);
   while not Ready do
   begin
+    { '' stands for the end of the stream, as in Python }
     if FEofIn then
       Exit('');
+    { Pump gives True for every message, also for one of another channel, so
+      the loop looks again each time }
     if Deadline = High(Int64) then
       FTransport.Pump(SSH_WAIT_FOREVER)
     else if (NowNs >= Deadline) or
@@ -2185,6 +2465,7 @@ begin
   until Part = '';
 end;
 
+{ what comes within some seconds, and '' if nothing does; no exception }
 function TSshChannel.RecvAvailable(Seconds: Double): string;
 var
   Deadline: Int64;
@@ -2198,6 +2479,7 @@ begin
   Result := Take(MaxInt, False);
 end;
 
+{ cuts the bytes into packets and waits for room in the window }
 procedure TSshChannel.DoSend(const Bytes: string; Error: Boolean);
 var
   Done, N: Int64;
@@ -2212,14 +2494,18 @@ begin
   while Done < Length(Bytes) do
   begin
     Deadline := DeadlineIn(FTimeout);
+    { the window opens with a WINDOW_ADJUST, which Pump handles }
     while (FRemoteWindow = 0) and not FCloseIn do
       if Deadline = High(Int64) then
         FTransport.Pump(SSH_WAIT_FOREVER)
       else if (NowNs >= Deadline) or
         not FTransport.Pump((Deadline - NowNs) / 1e9) then
         raise EPyTimeoutError.Create('timed out');
+    { checked here, as the other side may close while we wait }
     if FCloseIn or FCloseOut or FEofOut then
       raise ESshClosed.Create('Socket is closed');
+    { the least of: what is left, the window, the largest packet of the other
+      side and our own limit }
     N := Length(Bytes) - Done;
     if N > FRemoteWindow then
       N := FRemoteWindow;
@@ -2244,6 +2530,7 @@ begin
   DoSend(Bytes, True);
 end;
 
+{ no more input: a program such as cat then ends. Reading goes on }
 procedure TSshChannel.ShutdownWrite;
 begin
   if FEofOut or FCloseOut then
@@ -2255,6 +2542,7 @@ end;
 
 procedure TSshChannel.Close;
 begin
+  { a channel that was never opened needs no message }
   if FCloseOut or not FOpen then
     Exit;
   FCloseOut := True;
@@ -2264,6 +2552,8 @@ begin
       SshKeys.PutUInt32(FRemoteId));
 end;
 
+{ a request about a channel, such as exec; with WantReply it waits for the
+  answer }
 procedure TSshChannel.Request(const Kind, Fields: string;
   WantReply: Boolean);
 var
@@ -2276,6 +2566,7 @@ begin
     SshKeys.PutBool(WantReply) + Fields);
   if not WantReply then
     Exit;
+  { the answers are counted, since they only say yes or no }
   Inc(FWanted);
   Deadline := DeadlineIn(FTimeout);
   while (FReplies < FWanted) and not FCloseIn do
@@ -2284,17 +2575,22 @@ begin
     else if (NowNs >= Deadline) or
       not FTransport.Pump((Deadline - NowNs) / 1e9) then
       raise EPyTimeoutError.Create('timed out');
+  { a closed channel without an answer is a refusal as well }
   if (FReplies < FWanted) or not FLastReply then
     raise ESshError.CreateFmt('the server refused the request %s', [Kind]);
 end;
 
 procedure TSshChannel.GetPty(const Term: string; Columns, Rows: Integer);
 begin
+  { columns and rows; the sizes in pixels are 0, which means that they are not
+    known }
   Request('pty-req', SshKeys.PutString(Term) + SshKeys.PutUInt32(Columns) +
     SshKeys.PutUInt32(Rows) + SshKeys.PutUInt32(0) + SshKeys.PutUInt32(0) +
+    { the modes of the terminal: only the byte that ends the list }
     SshKeys.PutString(#0), True);
 end;
 
+{ no answer is expected for this, RFC 4254, 6.7 }
 procedure TSshChannel.ResizePty(Columns, Rows: Integer);
 begin
   Request('window-change', SshKeys.PutUInt32(Columns) +
@@ -2302,6 +2598,7 @@ begin
     False);
 end;
 
+{ most servers allow only LANG and LC_* }
 procedure TSshChannel.SetEnvironment(const Name, Value: string);
 begin
   Request('env', SshKeys.PutString(Name) + SshKeys.PutString(Value), True);
@@ -2324,6 +2621,7 @@ end;
 
 function TSshChannel.ExitStatusReady: Boolean;
 begin
+  { a server may close without a status }
   Result := FHasStatus or FCloseIn;
 end;
 
@@ -2338,6 +2636,7 @@ begin
     else if (NowNs >= Deadline) or
       not FTransport.Pump((Deadline - NowNs) / 1e9) then
       raise EPyTimeoutError.Create('timed out');
+  { SSH_NO_STATUS if none came }
   Result := FStatus;
 end;
 
@@ -2348,6 +2647,7 @@ begin
   {$POP}
 end;
 
+{ the value of a variable that the client has sent }
 function TSshChannel.Environment(const Name: string): string;
 var
   I: Integer;
@@ -2355,6 +2655,7 @@ begin
   Result := '';
   for I := 0 to High(FEnvNames) do
     if FEnvNames[I] = Name then
+      { no Exit: the last one counts if a name was sent twice }
       Result := FEnvValues[I];
 end;
 
@@ -2363,6 +2664,8 @@ end;
 constructor TSshClient.Create;
 begin
   inherited Create;
+  { two lists, as in paramiko: that of the system is never written, the other
+    one is }
   FSystemKeys := THostKeys.Create;
   FHostKeys := THostKeys.Create;
   FConnectTimeout := 30;
@@ -2378,6 +2681,7 @@ end;
 
 procedure TSshClient.LoadSystemHostKeys(const FileName: string);
 begin
+  { without a name: the file of the user in .ssh }
   if FileName <> '' then
     FSystemKeys.Load(FileName)
   else if FileExists(SshKeys.DefaultKnownHosts) then
@@ -2397,25 +2701,33 @@ begin
   Result := FTransport;
 end;
 
+{ raises if the host key is not the one that is known. This is what stops
+  somebody in between }
 procedure TSshClient.CheckHost(const Host: string; Port: Integer);
 var
   Key: TSshKey;
   Name: string;
   S1, S2: THostKeyState;
 begin
+  { the host, or [host]:port for a port other than 22 }
   Name := SshKeys.HostKeyName(Host, Port);
   Key := FTransport.RemoteKey;
   try
     S1 := FSystemKeys.Check(Name, Key);
     S2 := FHostKeys.Check(Name, Key);
+    { a revoked key is refused whatever else is in the lists }
     if (S1 = hkRevoked) or (S2 = hkRevoked) then
       raise EBadHostKey.CreateFmt('Host key for server %s is revoked: %s',
         [Name, Key.Fingerprint]);
+    { one list with this key is enough }
     if (S1 = hkGood) or (S2 = hkGood) then
       Exit;
+    { another key of the same type is known: the server was changed, or
+      somebody pretends to be it. No policy allows that }
     if (S1 = hkChanged) or (S2 = hkChanged) then
       raise EBadHostKey.CreateFmt('Host key for server %s does not match:' +
         ' got %s', [Name, Key.Fingerprint]);
+    { the host is not known at all }
     case FPolicy of
       hpReject:
         raise EBadHostKey.CreateFmt('Server %s not found in known_hosts' +
@@ -2425,6 +2737,7 @@ begin
           [Key.KeyType, Name, Key.Fingerprint]);
       hpAutoAdd:
         begin
+          { kept in memory, and in the file if one was loaded }
           FHostKeys.Add(Name, Key);
           if FHostKeys.FileName <> '' then
             FHostKeys.Save(FHostKeys.FileName);
@@ -2435,6 +2748,8 @@ begin
   end;
 end;
 
+{ in the order of paramiko: the key given, the key file, the keys of the user,
+  the password }
 procedure TSshClient.Login(const User, Password: string; Key: TSshKey;
   const KeyFile: string);
 var
@@ -2459,12 +2774,14 @@ var
   end;
 
 begin
+  { the error if nothing could be tried }
   Last := 'No authentication methods available';
   if Key <> nil then
     if Tried(Key) then
       Exit;
   if KeyFile <> '' then
   begin
+    { the password may be that of the key file }
     Loaded := SshKeys.LoadPrivateKey(KeyFile, Password);
     try
       if Tried(Loaded) then
@@ -2473,6 +2790,7 @@ begin
       Loaded.Free;
     end;
   end;
+  { the usual files are tried only if the caller named nothing }
   if (Key = nil) and (KeyFile = '') and (Password = '') then
   begin
     Dir := ExtractFilePath(SshKeys.DefaultKnownHosts);
@@ -2504,6 +2822,8 @@ begin
     except
       on E: ESshAuthError do
       begin
+        { not if the password itself was wrong: trying it again another way
+          would count as one more failed login }
         if (Pos('keyboard-interactive', E.AllowedMethods) = 0) or
           (Pos('password', E.AllowedMethods) > 0) then
           raise;
@@ -2512,6 +2832,7 @@ begin
         Exit;
       end;
     end;
+  { the last refusal }
   raise ESshAuthError.Create(Last);
 end;
 
@@ -2530,6 +2851,7 @@ var
   end;
 
 begin
+  { a client can be used again for another connection }
   FreeAndNil(FTransport);
   FWarning := '';
   FTransport := TSshTransport.Create(Sock);
@@ -2538,13 +2860,16 @@ begin
   { ask for a key of a type that is known, or a host with several keys would
     look unknown }
   Name := SshKeys.HostKeyName(Host, Port);
+  { the types of the keys that known_hosts has for this host }
   Known := JoinLists(FSystemKeys.KeyTypes(Name), FHostKeys.KeyTypes(Name));
   if Length(Known) > 0 then
   begin
+    { the types that are known first, all others behind them }
     Offered := FTransport.Offer;
     First := nil;
     Rest := nil;
     for Item in Offered.HostKeys do
+      { a key ssh-rsa makes the signatures rsa-sha2-256 and 512 as well }
       if Has(Known, Item) or ((Pos('rsa', Item) > 0) and
         Has(Known, 'ssh-rsa')) then
         Put(First, Item)
@@ -2555,6 +2880,7 @@ begin
   end;
   try
     FTransport.StartClient(FConnectTimeout);
+    { before the login, or the password would go to a stranger }
     CheckHost(Host, Port);
     FTransport.Timeout := FConnectTimeout;
     Login(User, Password, Key, KeyFile);
@@ -2572,12 +2898,14 @@ begin
     Port, User, Password, Key, KeyFile);
 end;
 
+{ starts the command and returns its channel, to read from while it runs }
 function TSshClient.ExecCommand(const Command: string): TSshChannel;
 begin
   Result := NeedTransport.OpenSession;
   Result.ExecCommand(Command);
 end;
 
+{ runs a command to its end; Timeout is for each wait, not for the whole }
 function TSshClient.Exec(const Command: string; const Input: string;
   Timeout: Double): TSshOutput;
 var
@@ -2591,13 +2919,18 @@ begin
         C.SendAll(Input);
       except
         { a command may end before it has read everything }
+        { the channel was closed but the connection still works }
         on E: ESshClosed do
           if FTransport.Closed then
             raise;
       end;
     if not C.Closed then
+      { the command sees the end of its input }
       C.ShutdownWrite;
     Result.StdOut := C.ReadAll;
+    { error output is kept while the other output is read. More than a window
+      of it (2 MB) would stop the command, since the window opens only when it
+      is taken }
     Result.StdErr := C.ReadAllStderr;
     Result.ExitStatus := C.RecvExitStatus;
   finally
@@ -2605,6 +2938,7 @@ begin
   end;
 end;
 
+{ a login shell in a terminal, for programs that talk to it }
 function TSshClient.InvokeShell(const Term: string; Columns, Rows: Integer):
   TSshChannel;
 begin
@@ -2621,6 +2955,7 @@ end;
 
 { ---- Server: login ---- }
 
+{ the server side of the login, up to MAX_LOGINS failures }
 procedure TSshTransport.ServeAuth(Deadline: Int64);
 var
   Msg, Name, Service, Method, Algorithm, Blob, Signature, Signed: string;
@@ -2629,12 +2964,14 @@ var
   Ok, HasSignature: Boolean;
   Key: TSshKey;
 begin
+  { a client first asks for the service }
   Msg := NextMessage(Deadline);
   R := SshKeys.NewSshReader(Msg);
   if (R.ReadByte <> MSG_SERVICE_REQUEST) or
     (R.ReadString <> 'ssh-userauth') then
     Fail('a login was expected');
   WritePacket(Chr(MSG_SERVICE_ACCEPT) + SshKeys.PutString('ssh-userauth'));
+  { shown by the client before it asks for a password }
   if FServer.Banner <> '' then
     WritePacket(Chr(MSG_USERAUTH_BANNER) + SshKeys.PutString(FServer.Banner)
       + SshKeys.PutString(''));
@@ -2647,12 +2984,16 @@ begin
     Name := R.ReadString;
     Service := R.ReadString;
     Method := R.ReadString;
+    { the only service there is after the login }
     if Service <> 'ssh-connection' then
       Fail('no such service: ' + Service);
+    { each check is a virtual method, and all of them refuse unless a class
+      overrides them }
     Ok := False;
     case Method of
       'none': Ok := FServer.CheckNone(Name);
       'password':
+        { True would be a request to change the password }
         if not R.ReadBool then
           Ok := FServer.CheckPassword(Name, R.ReadString);
       'publickey':
@@ -2660,6 +3001,7 @@ begin
           HasSignature := R.ReadBool;
           Algorithm := R.ReadString;
           Blob := R.ReadString;
+          { the key stays nil if it cannot be read, and the login is refused }
           Key := nil;
           try
             Key := SshKeys.KeyFromBlob(Blob);
@@ -2669,12 +3011,16 @@ begin
           end;
           if Key <> nil then
             try
+              { the algorithm must fit the key; SHA-1 signatures only if old
+                algorithms are allowed }
               if Has(Key.Algorithms, Algorithm) and
                 ((Algorithm <> 'ssh-rsa') or FLegacy) and
                 FServer.CheckPublicKey(Name, Key) then
                 if HasSignature then
                 begin
                   Signature := R.ReadString;
+                  { the session id and the request without the signature and
+                    its length of 4 bytes }
                   Signed := SshKeys.PutString(FSessionId) +
                     Copy(Msg, 1, Length(Msg) - Length(Signature) - 4);
                   Ok := Key.Verify(Signed, Signature, Algorithm);
@@ -2684,6 +3030,7 @@ begin
                   { only a question whether this key would do }
                   WritePacket(Chr(MSG_USERAUTH_PK_OK) +
                     SshKeys.PutString(Algorithm) + SshKeys.PutString(Blob));
+                  { not counted as a failure }
                   Continue;
                 end;
             finally
@@ -2698,16 +3045,20 @@ begin
       WritePacket(Chr(MSG_USERAUTH_SUCCESS));
       Exit;
     end;
+    { a first request with none is how clients learn the methods }
     if Method <> 'none' then
       Inc(Tries);
     if Tries >= MAX_LOGINS then
       Fail('too many failed logins');
+    { the methods that can go on; False: there was no partial success }
     WritePacket(Chr(MSG_USERAUTH_FAILURE) +
       SshKeys.PutString(FServer.AllowedMethods(Name)) +
       SshKeys.PutBool(False));
   until False;
 end;
 
+{ a request about a channel of a client. A program is only noted here and
+  started by Serve, since it must not run inside of the message loop }
 procedure TSshTransport.ServerRequest(Channel: TSshChannel;
   const Kind: string; const Fields: string; WantReply: Boolean);
 var
@@ -2723,6 +3074,7 @@ begin
     'pty-req':
       begin
         Channel.FTerm := R.ReadString;
+        { the sizes are cut to 16 bits, which is all that a terminal has }
         Channel.FColumns := R.ReadUInt32 and $FFFF;
         Channel.FRows := R.ReadUInt32 and $FFFF;
         Ok := True;
@@ -2734,6 +3086,7 @@ begin
         Ok := True;
       end;
     'env':
+      { a limit, for the client decides how many come }
       if Length(Channel.FEnvNames) < 100 then
       begin
         N := Length(Channel.FEnvNames);
@@ -2752,6 +3105,7 @@ begin
         Ok := (Kind <> 'subsystem') or FServer.HasSubsystem(Argument);
       end;
   end;
+  { the answer goes out before the program can write anything }
   if WantReply then
     if Ok then
       SendMessage(Self, Chr(MSG_CHANNEL_SUCCESS) +
@@ -2784,6 +3138,7 @@ destructor TSshServer.Destroy;
 var
   I: Integer;
 begin
+  { the threads must have ended before the keys are freed }
   Stop;
   for I := 0 to High(FKeys) do
     FKeys[I].Free;
@@ -2791,6 +3146,7 @@ begin
   inherited Destroy;
 end;
 
+{ the server owns the key from now on }
 procedure TSshServer.AddHostKey(Key: TSshKey);
 begin
   if not Key.CanSign then
@@ -2799,6 +3155,8 @@ begin
   FKeys[High(FKeys)] := Key;
 end;
 
+{ the answers below are for classes to override; as they are, nobody gets in
+  and nothing runs }
 function TSshServer.CheckNone(const User: string): Boolean;
 begin
   Result := False;
@@ -2844,10 +3202,13 @@ begin
   Result := 1;
 end;
 
+{ a place to write a log; an error of one client must not stop the server }
 procedure TSshServer.ConnectionError(E: Exception);
 begin
 end;
 
+{ one connection from the first byte to the last, in the thread of the caller.
+  Sock belongs to this method }
 procedure TSshServer.Serve(Sock: TPySocket);
 var
   T: TSshTransport;
@@ -2868,6 +3229,7 @@ begin
     SetLength(T.FHostKeys, Length(FKeys));
     Names := nil;
     for I := 0 to High(FKeys) do
+    { the algorithms that the keys can sign with, over all keys }
     begin
       T.FHostKeys[I] := FKeys[I];
       Names := JoinLists(Names, FKeys[I].Algorithms);
@@ -2875,18 +3237,25 @@ begin
     Offered := T.Offer;
     Offered.HostKeys := nil;
     for I := 0 to High(Names) do
+      { without SHA-1 signatures, whatever the keys can do }
       if Names[I] <> 'ssh-rsa' then
         Offered.HostKeys := JoinLists(Offered.HostKeys,
           TStringArray.Create(Names[I]));
     T.Offer := Offered;
     try
+      { one deadline for the key exchange and the login together, so that idle
+        connections do not pile up }
       Deadline := DeadlineIn(FLoginSeconds);
       T.Start(Deadline);
       T.ServeAuth(Deadline);
+      { programs of one connection run one after the other; Pump collects the
+        requests in FStarts }
       repeat
         while Length(T.FStarts) > 0 do
         begin
           Item := T.FStarts[0];
+          { taken out before it runs, for the program pumps messages and may
+            add to the list }
           System.Delete(T.FStarts, 0, 1);
           Status := 1;
           case Item.Kind of
@@ -2894,8 +3263,11 @@ begin
             'shell': Status := Shell(Item.Channel);
             'subsystem': Status := Subsystem(Item.Channel, Item.Argument);
           end;
+          { the program may have closed the channel itself }
           if not (Item.Channel.FCloseIn or Item.Channel.FCloseOut) then
           begin
+            { the order that clients expect: status, end of the output,
+              closing }
             Item.Channel.SendExitStatus(Status);
             Item.Channel.ShutdownWrite;
             Item.Channel.Close;
@@ -2904,6 +3276,7 @@ begin
         T.Pump(SSH_WAIT_FOREVER);
         { channels that both sides have closed make room }
         if Length(T.FStarts) = 0 then
+          { from the end, as items are deleted on the way }
           for I := High(T.FChannels) downto 0 do
             if T.FChannels[I].FCloseIn and T.FChannels[I].FCloseOut then
             begin
@@ -2918,6 +3291,7 @@ begin
         ConnectionError(E);
     end;
   finally
+    { Stop must not touch a socket that is being freed, hence the lock }
     EnterCriticalSection(FLock);
     try
       for I := High(FSocks) downto 0 do
@@ -2930,6 +3304,7 @@ begin
   end;
 end;
 
+{ what a new thread needs to know, as BeginThread passes only one pointer }
 type
   TSshJob = class
     Server: TSshServer;
@@ -2944,6 +3319,7 @@ begin
   try
     Job.Server.ServeOne(Job.Sock);
   finally
+    { the thread frees the job, the transport frees the socket }
     Job.Free;
   end;
   Result := 0;
@@ -2959,6 +3335,7 @@ procedure TSshServer.ServeOne(Sock: TPySocket);
 begin
   try
     Serve(Sock);
+  { an exception that leaves a thread would end the whole program }
   except
     on E: Exception do
       ConnectionError(E);
@@ -2970,12 +3347,14 @@ var
   Sock: TPySocket;
   Job: TSshJob;
 begin
+  { Accept waits a tenth of a second at a time, set in Start }
   while not FStopping do
   begin
     Sock := nil;
     try
       Sock := FListener.Accept;
     except
+      { no client yet: look whether to stop }
       on E: EPyTimeoutError do;
       on E: EPyOSError do
         if not FStopping then
@@ -2987,11 +3366,13 @@ begin
     Job := TSshJob.Create;
     Job.Server := Self;
     Job.Sock := Sock;
+    { the lists are also used by the threads that end }
     EnterCriticalSection(FLock);
     try
       SetLength(FSocks, Length(FSocks) + 1);
       FSocks[High(FSocks)] := Sock;
       SetLength(FThreads, Length(FThreads) + 1);
+      { one thread for each connection }
       FThreads[High(FThreads)] := BeginThread(@RunConnection, Job);
     finally
       LeaveCriticalSection(FLock);
@@ -2999,6 +3380,7 @@ begin
   end;
 end;
 
+{ returns the port, which matters if 0 was given and the system picks one }
 function TSshServer.Start(const Host: string; Port: Integer): Integer;
 begin
   if FRunning then
@@ -3014,6 +3396,7 @@ begin
   FThread := BeginThread(@RunAccept, Self);
 end;
 
+{ ends all connections and waits for their threads }
 procedure TSshServer.Stop;
 var
   I: Integer;
@@ -3021,6 +3404,7 @@ begin
   if not FRunning then
     Exit;
   FStopping := True;
+  { first the thread that accepts, so that no new connection comes }
   WaitForThreadTerminate(FThread, 0);
   CloseThread(FThread);
   FreeAndNil(FListener);
@@ -3028,6 +3412,8 @@ begin
   try
     for I := 0 to High(FSocks) do
       try
+        { only shut down, not closed: it wakes a thread that waits for the
+          socket, and that thread frees it }
         FSocks[I].Shutdown(SHUT_RDWR);
       except
         on E: EPyOSError do;
@@ -3035,6 +3421,7 @@ begin
   finally
     LeaveCriticalSection(FLock);
   end;
+  { without the lock, as the threads need it to end }
   for I := 0 to High(FThreads) do
   begin
     WaitForThreadTerminate(FThreads[I], 0);
@@ -3046,6 +3433,8 @@ end;
 
 { ---- Audit ---- }
 
+{ connects, reads the greeting and the lists of a server, and leaves before
+  any keys are made. No login is needed }
 function SshAudit(const Host: string; Port: Integer; Timeout: Double):
   TSshAuditReport;
 var
@@ -3053,6 +3442,7 @@ var
   Deadline: Int64;
   R: TSshReader;
 
+  { adds the names of one list with their problems }
   procedure Look(const Kind: string; const Names: TStringArray);
   var
     Name: string;
@@ -3060,6 +3450,7 @@ var
   begin
     for Name in Names do
     begin
+      { signals, not algorithms }
       if (Pos('kex-strict-', Name) = 1) or (Pos('ext-info-', Name) = 1) then
         Continue;
       N := Length(Result.Items);
@@ -3077,11 +3468,13 @@ begin
     Deadline := DeadlineIn(Timeout);
     T.ExchangeVersions(Deadline);
     Result.Version := T.RemoteVersion;
+    { the first message has all that is wanted }
     R := SshKeys.NewSshReader(T.KexReply(MSG_KEXINIT, Deadline));
     R.ReadBytes(17);
     Result.Offer.Kex := R.ReadNames;
     Result.Offer.HostKeys := R.ReadNames;
     Result.Offer.Ciphers := R.ReadNames;
+    { the lists for the two directions, joined }
     Result.Offer.Ciphers := JoinLists(Result.Offer.Ciphers, R.ReadNames);
     Result.Offer.Macs := R.ReadNames;
     Result.Offer.Macs := JoinLists(Result.Offer.Macs, R.ReadNames);
@@ -3095,6 +3488,7 @@ begin
   Look('mac', Result.Offer.Macs);
 end;
 
+{ the report as text, in the manner of ssh-audit }
 function SshAuditText(const Report: TSshAuditReport): string;
 var
   I: Integer;
@@ -3107,6 +3501,7 @@ begin
   begin
     Line := Format('(%s) %s', [Report.Items[I].Kind, Report.Items[I].Name]);
     if Report.Items[I].Problem <> '' then
+      { the problems start in the same column }
       Line := Format('%-52s -- [weak] %s', [Line, Report.Items[I].Problem]);
     Result := Result + Line + #10;
     { the ciphers that CVE-2023-48795 is about }
@@ -3114,6 +3509,8 @@ begin
       (Report.Items[I].Name = 'chacha20-poly1305@openssh.com') then
       Open := True;
   end;
+  { the other combination that can be attacked: an etm MAC with a cipher in
+    CBC mode }
   for I := 0 to High(Report.Offer.Macs) do
     if Pos('-etm@', Report.Offer.Macs[I]) > 0 then
       Open := Open or (Pos('-cbc',

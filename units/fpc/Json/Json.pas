@@ -105,6 +105,7 @@ uses
 
 function JsonNull: TJsonValue;
 begin
+  { set all fields, as none of them has a start value }
   Result.Kind := jkNull;
   Result.BoolValue := False;
   Result.NumberValue := 0.0;
@@ -136,6 +137,7 @@ begin
   Result.Kind := jkNumber;
   Result.IntValue := V;
   Result.IsInt := True;
+  { both forms, so that a reader can use either }
   Result.NumberValue := Double(V);
 end;
 
@@ -181,6 +183,7 @@ var
 begin
   if V.Kind <> jkObject then
     raise EJsonError.Create('JsonGet: value is not an object');
+  { the first key that fits; there is only one of each }
   for I := 0 to High(V.Keys) do
     if V.Keys[I] = Key then
     begin
@@ -205,6 +208,7 @@ var
 begin
   Line := 1;
   Col := 1;
+  { count the lines up to the place of the error }
   for I := 1 to AtPos - 1 do
   begin
     if P.Text[I] = #10 then
@@ -216,6 +220,7 @@ begin
       Inc(Col);
   end;
   Result := EJsonError.Create(Format(
+    { Python counts characters from 0 }
     '%s: line %d column %d (char %d)', [Msg, Line, Col, AtPos - 1]));
   Result.Position := AtPos - 1;
 end;
@@ -229,6 +234,7 @@ end;
 
 procedure AppendUtf8(var S: string; CP: LongWord);
 begin
+  { one byte for ASCII, up to four for others }
   if CP < $80 then
     S := S + Char(CP)
   else if CP < $800 then
@@ -272,6 +278,7 @@ begin
   for I := 1 to 4 do
   begin
     if P.Pos > Length(P.Text) then
+      { the text ends too early }
       raise JsonFail(P, 'Invalid \uXXXX escape', EscPos);
     H := HexVal(P.Text[P.Pos]);
     if H < 0 then
@@ -288,6 +295,7 @@ var
   EscPos: Integer;
   CP, CP2: LongWord;
 begin
+  { the loop ends at the closing quote }
   { P.Pos at opening quote }
   StartPos := P.Pos;
   Inc(P.Pos);
@@ -302,6 +310,7 @@ begin
       Inc(P.Pos);
       Exit;
     end;
+    { a tab or a line end must be written with a backslash }
     if Ord(C) < $20 then
       raise JsonFail(P, 'Invalid control character at', P.Pos);
     if C = '\' then
@@ -310,6 +319,7 @@ begin
       Inc(P.Pos);
       if P.Pos > Length(P.Text) then
         raise JsonFail(P, 'Unterminated string starting at', StartPos);
+      { the letter after the backslash }
       C := P.Text[P.Pos];
       Inc(P.Pos);
       case C of
@@ -324,16 +334,19 @@ begin
         'u':
           begin
             CP := ParseHex4(P, EscPos);
+            { the first half of a pair: a letter beyond 16 bits }
             if (CP >= $D800) and (CP <= $DBFF) and
                 (P.Pos + 1 <= Length(P.Text)) and
                 (P.Text[P.Pos] = '\') and (P.Text[P.Pos + 1] = 'u') then
             begin
               Inc(P.Pos, 2);
               CP2 := ParseHex4(P, EscPos);
+              { both halves together make one letter }
               if (CP2 >= $DC00) and (CP2 <= $DFFF) then
                 CP := $10000 + ((CP - $D800) shl 10) + (CP2 - $DC00)
               else
               begin
+                { no pair, so both stay as they are }
                 AppendUtf8(Result, CP);
                 CP := CP2;
               end;
@@ -361,6 +374,7 @@ function CmpValToPow2(const Num, Den: TBigNum;
   K: Integer): Integer;
 begin
   if K >= 0 then
+    { bring the power of two to the side where it is a whole number }
     Result := BigCompare(Num, BigShl(Den, UInt32(K)))
   else
     Result := BigCompare(BigShl(Num, UInt32(-K)), Den);
@@ -377,6 +391,7 @@ var
 begin
   I := 1;
   Neg := False;
+  { the parts of the number: sign, digits, fraction, exponent }
   if (I <= Length(Tok)) and (Tok[I] = '-') then
   begin
     Neg := True;
@@ -405,6 +420,7 @@ begin
     ((Tok[I] = 'e') or (Tok[I] = 'E')) then
   begin
     Inc(I);
+    { this variable holds the sign of the exponent for now }
     FracDigits := 1;
     if (I <= Length(Tok)) and (Tok[I] = '-') then
     begin
@@ -416,6 +432,7 @@ begin
     while (I <= Length(Tok)) and (Tok[I] >= '0') and
       (Tok[I] <= '9') do
     begin
+      { stop here, as this is far too big in any case }
       if ExpPart < 1000000 then
         ExpPart := ExpPart * 10 + (Ord(Tok[I]) - Ord('0'));
       Inc(I);
@@ -423,6 +440,7 @@ begin
     ExpPart := ExpPart * FracDigits;
   end;
   FracDigits := Length(FracStr);
+  { the number is now DigitsStr times a power of ten }
   DigitsStr := IntDigits + FracStr;
   IsZero := True;
   for I := 1 to Length(DigitsStr) do
@@ -433,6 +451,7 @@ begin
     SignBit := UInt64(1) shl 63;
   if IsZero then
   begin
+    { zero keeps its sign }
     Bits := SignBit;
     Move(Bits, Result, SizeOf(Result));
     Exit;
@@ -444,6 +463,7 @@ begin
     Dec(NumDigits);
   end;
   E10 := ExpPart - FracDigits;
+  { too big: infinity, with all bits of the exponent set }
   if E10 > 320 then
   begin
     Bits := SignBit or (UInt64($7FF) shl 52);
@@ -452,6 +472,7 @@ begin
   end;
   if E10 < 0 then
   begin
+    { too small: zero }
     if -E10 > NumDigits + 330 then
     begin
       Bits := SignBit;
@@ -459,6 +480,7 @@ begin
       Exit;
     end;
   end;
+  { the number as a fraction of two whole numbers }
   D := BigFromString(DigitsStr);
   if E10 >= 0 then
   begin
@@ -470,11 +492,13 @@ begin
     Num := D;
     Den := BigPow(BigFromInt64(10), UInt64(-E10));
   end;
+  { a first guess for the power of two, then the exact one }
   E2 := BigBitLength(Num) - BigBitLength(Den);
   while CmpValToPow2(Num, Den, E2) < 0 do
     Dec(E2);
   while CmpValToPow2(Num, Den, E2 + 1) >= 0 do
     Inc(E2);
+  { the size of the last bit, for normal and for tiny numbers }
   if E2 >= -1022 then
     QuantumExp := E2 - 52
   else
@@ -489,30 +513,38 @@ begin
     Nscaled := BigShl(Num, UInt32(-QuantumExp));
     Dd := Den;
   end;
+  { the 53 bits, and what is left of the number }
   BigFloorDivMod(Nscaled, Dd, Q, R);
+  { compare the rest with one half }
   RR := BigAdd(R, R);
   CmpRes := BigCompare(RR, Dd);
+  { more than a half goes up; a half goes to the even number }
   if (CmpRes > 0) or ((CmpRes = 0) and (Length(Q.Limbs) > 0) and
     ((Q.Limbs[0] and 1) <> 0)) then
     Q := BigAdd(Q, BigFromInt64(1));
   Mant := UInt64(BigToInt64(Q));
   if E2 >= -1022 then
   begin
+    { rounding has made one bit too many }
     if Mant = (UInt64(1) shl 53) then
     begin
       Mant := UInt64(1) shl 52;
       Inc(E2);
     end;
+    { now it is too big after all }
     if E2 > 1023 then
       Bits := SignBit or (UInt64($7FF) shl 52)
     else
     begin
+      { the exponent is stored with 1023 added }
       ExpBits := UInt64(UInt32(E2 + 1023)) shl 52;
+      { the first bit is always one, so it is not stored }
       FracBits := Mant - (UInt64(1) shl 52);
       Bits := SignBit or ExpBits or FracBits;
     end;
   end
   else
+    { a tiny number has the exponent 0 }
     Bits := SignBit or Mant;
   Move(Bits, Result, SizeOf(Result));
 end;
@@ -532,6 +564,7 @@ begin
   end;
   if P.Pos > Length(P.Text) then
     raise JsonFail(P, 'Expecting value', StartPos);
+  { nothing may follow a zero before the point }
   if P.Text[P.Pos] = '0' then
     Inc(P.Pos)
   else if (P.Text[P.Pos] >= '1') and (P.Text[P.Pos] <= '9') then
@@ -542,6 +575,7 @@ begin
   end
   else
     raise JsonFail(P, 'Expecting value', StartPos);
+  { the point only counts with a digit after it }
   if (P.Pos + 1 <= Length(P.Text)) and (P.Text[P.Pos] = '.') and
       (P.Text[P.Pos + 1] >= '0') and (P.Text[P.Pos + 1] <= '9') then
   begin
@@ -553,6 +587,7 @@ begin
   if (P.Pos <= Length(P.Text)) and
       ((P.Text[P.Pos] = 'e') or (P.Text[P.Pos] = 'E')) then
   begin
+    { without a digit the "e" does not belong to the number }
     SavePos := P.Pos;
     Inc(P.Pos);
     if (P.Pos <= Length(P.Text)) and
@@ -570,6 +605,7 @@ begin
   end;
   Tok := Copy(P.Text, StartPos, P.Pos - StartPos);
   Result := JsonNumber(0.0);
+  { a whole number that fits stays exact }
   if (Pos('.', Tok) = 0) and (Pos('e', LowerCase(Tok)) = 0) and
       TryStrToInt64(Tok, Result.IntValue) then
   begin
@@ -589,6 +625,7 @@ begin
   StartPos := P.Pos;
   for I := 1 to Length(Lit) do
   begin
+    { letter by letter, so the error can name the start }
     if (P.Pos > Length(P.Text)) or (P.Text[P.Pos] <> Lit[I]) then
       raise JsonFail(P, 'Expecting value', StartPos);
     Inc(P.Pos);
@@ -604,6 +641,7 @@ begin
   Result.Kind := jkArray;
   Inc(P.Pos); { opening bracket }
   SkipWs(P);
+  { an empty array }
   if (P.Pos <= Length(P.Text)) and (P.Text[P.Pos] = ']') then
   begin
     Inc(P.Pos);
@@ -614,6 +652,7 @@ begin
     SetLength(Result.Items, Length(Result.Items) + 1);
     Result.Items[High(Result.Items)] := ParseValue(P, Depth + 1);
     SkipWs(P);
+    { the array has no end }
     if P.Pos > Length(P.Text) then
       raise JsonFail(P, 'Expecting '','' delimiter', P.Pos);
     if P.Text[P.Pos] = ']' then
@@ -626,6 +665,7 @@ begin
     CommaPos := P.Pos;
     Inc(P.Pos);
     SkipWs(P);
+    { Python has a message of its own for this mistake }
     if (P.Pos <= Length(P.Text)) and (P.Text[P.Pos] = ']') then
       raise JsonFail(P,
         'Illegal trailing comma before end of array', CommaPos);
@@ -637,6 +677,7 @@ procedure ObjectPut(var Obj: TJsonValue; const Key: string;
 var
   I: Integer;
 begin
+  { the last value for a key wins, as in Python }
   for I := 0 to High(Obj.Keys) do
     if Obj.Keys[I] = Key then
     begin
@@ -658,6 +699,7 @@ begin
   Result.Kind := jkObject;
   Inc(P.Pos); { opening brace }
   SkipWs(P);
+  { an empty object }
   if (P.Pos <= Length(P.Text)) and (P.Text[P.Pos] = '}') then
   begin
     Inc(P.Pos);
@@ -688,6 +730,7 @@ begin
     CommaPos := P.Pos;
     Inc(P.Pos);
     SkipWs(P);
+    { Python has a message of its own for this mistake }
     if (P.Pos <= Length(P.Text)) and (P.Text[P.Pos] = '}') then
       raise JsonFail(P,
         'Illegal trailing comma before end of object', CommaPos);
@@ -699,6 +742,7 @@ var
   C: Char;
   StartPos: Integer;
 begin
+  { a stop before the stack runs over }
   if Depth > 1000 then
     raise JsonFail(P, 'maximum recursion depth exceeded', P.Pos);
   SkipWs(P);
@@ -713,6 +757,7 @@ begin
     't': Result := MatchLiteral(P, 'true', JsonBool(True));
     'f': Result := MatchLiteral(P, 'false', JsonBool(False));
     'n': Result := MatchLiteral(P, 'null', JsonNull);
+    { these two are no JSON, but Python takes them }
     'N': Result := MatchLiteral(P, 'NaN', JsonNumber(MathX.NaN));
     'I': Result := MatchLiteral(P, 'Infinity', JsonNumber(MathX.Inf));
     '-':
@@ -738,6 +783,7 @@ begin
   P.Pos := 1;
   Result := ParseValue(P, 0);
   SkipWs(P);
+  { only white space may follow }
   if P.Pos <= Length(Text) then
     raise JsonFail(P, 'Extra data', P.Pos);
 end;
@@ -751,6 +797,7 @@ var
   I: Integer;
 begin
   Result := '';
+  { the highest four bits first }
   for I := 3 downto 0 do
     Result := Result + HexDigits[(V shr (I * 4)) and $F];
 end;
@@ -791,6 +838,7 @@ var
 
 function Pow10(N: Integer): TBigNum;
 var
+  { a power is made only once and kept for later calls }
   Ten: TBigNum;
 begin
   if Pow10Cache = nil then
@@ -799,6 +847,7 @@ begin
     Pow10Cache[0] := BigFromInt64(1);
   end;
   Ten := BigFromInt64(10);
+  { fill the table up to this place }
   while Length(Pow10Cache) <= N do
   begin
     SetLength(Pow10Cache, Length(Pow10Cache) + 1);
@@ -823,12 +872,14 @@ var
   Emin: Integer;
   A, B, S: TBigNum;
 begin
+  { bring both numbers to the same power of two }
   Emin := E1;
   if E2 < Emin then
     Emin := E2;
   A := BigShl(BigFromUInt64(M1), UInt32(E1 - Emin));
   B := BigShl(BigFromUInt64(M2), UInt32(E2 - Emin));
   S := BigAdd(A, B);
+  { half of the sum: one power of two less }
   Dec(Emin);
   if Emin >= 0 then
   begin
@@ -859,6 +910,7 @@ var
   var
     A0, A1, B0, B1, P00, P01, P10, P11, Middle, Lo, Hi: UInt64;
   begin
+    { a product of 128 bits, made of four products of 64 bits }
     A0 := Factor and $FFFFFFFF;
     A1 := Factor shr 32;
     B0 := Pow5 and $FFFFFFFF;
@@ -867,9 +919,11 @@ var
     P01 := A0 * B1;
     P10 := A1 * B0;
     P11 := A1 * B1;
+    { the part in the middle can have a carry }
     Middle := (P00 shr 32) + (P01 and $FFFFFFFF) + (P10 and $FFFFFFFF);
     Lo := (P00 and $FFFFFFFF) or (Middle shl 32);
     Hi := P11 + (P01 shr 32) + (P10 shr 32) + (Middle shr 32);
+    { all bits that fall out count as the rest }
     if Shift >= 64 then
     begin
       Value := Hi shr (Shift - 64);
@@ -885,19 +939,24 @@ var
 begin
   Digits := '';
   DecExp := 0;
+  { the number is M times 2 to this power }
   Exp2 := Integer((Bits shr 52) and $7FF) - 1075;
+  { outside of this range 64 bits are not enough }
   if (Exp2 < -88) or (Exp2 > 3) then
     Exit(False);
   M := (Bits and ((UInt64(1) shl 52) - 1)) or (UInt64(1) shl 52);
   { 18 or 19 digits before the point, one more than the longest result }
   K := 17 - Trunc((Exp2 + 52) * 0.30102999566398 + 100) + 100;
+  { how many bits the product has too much }
   Shift := 2 - Exp2 - K;
   if (K < 0) or (K > 27) or (Shift < 1) or (Shift > 126) then
     Exit(False);
   Pow5 := 1;
   for I := 1 to K do
     Pow5 := Pow5 * 5;
+  { an even number also owns the borders of its interval }
   Accept := not Odd(M);
+  { four times as big, so that the borders are whole numbers }
   Scale(4 * M, Mid, MidRest);
   Scale(4 * M + 2, High, HighRest);
   if Bits and ((UInt64(1) shl 52) - 1) = 0 then
@@ -907,12 +966,15 @@ begin
     Scale(4 * M - 2, Low, LowRest);
   LowZeros := Accept and (LowRest = 0);
   MidZeros := MidRest = 0;
+  { the upper border itself does not belong to it }
   if not Accept and (HighRest = 0) then
     Dec(High);
   Removed := 0;
   Last := 0;
+  { take digits away while both borders still differ }
   while High div 10 > Low div 10 do
   begin
+    { remember if only zeros have been taken away }
     LowZeros := LowZeros and (Low mod 10 = 0);
     MidZeros := MidZeros and (Last = 0);
     Last := Mid mod 10;
@@ -921,6 +983,7 @@ begin
     Low := Low div 10;
     Inc(Removed);
   end;
+  { the lower border is allowed, so more zeros can go }
   if LowZeros then
     while Low mod 10 = 0 do
     begin
@@ -930,12 +993,15 @@ begin
       Low := Low div 10;
       Inc(Removed);
     end;
+  { exactly a half: stay on the even digit }
   if MidZeros and (Last = 5) and not Odd(Mid) then
     Last := 4;
+  { below the border, or rounded up }
   if ((Mid = Low) and not LowZeros) or (Last >= 5) then
     Inc(Mid);
   SetLength(Digits, 20);
   I := 20;
+  { the digits from the last to the first }
   repeat
     Digit := Mid mod 10;
     Mid := Mid div 10;
@@ -943,6 +1009,7 @@ begin
     Dec(I);
   until Mid = 0;
   Delete(Digits, 1, I);
+  { the power of ten of the first digit }
   DecExp := Length(Digits) - 1 + Removed - K;
   Result := True;
 end;
@@ -964,10 +1031,13 @@ var
   CS, CandIdx: Integer;
   FirstIsQ: Boolean;
 begin
+  { most numbers can take the short way }
   if FastShortestDigits(Bits, Digits, DecExp) then
     Exit;
+  { the exponent and the fraction of the number }
   E := (Bits shr 52) and $7FF;
   F := Bits and ((UInt64(1) shl 52) - 1);
+  { a tiny number has no hidden first bit }
   if E = 0 then
   begin
     M := F;
@@ -978,6 +1048,7 @@ begin
     M := F or (UInt64(1) shl 52);
     Exp2 := Integer(E) - 1075;
   end;
+  { the number as a fraction of two whole numbers }
   if Exp2 >= 0 then
   begin
     Num := BigShl(BigFromUInt64(M), UInt32(Exp2));
@@ -988,11 +1059,13 @@ begin
     Num := BigFromUInt64(M);
     Den := BigShl(BigFromInt64(1), UInt32(-Exp2));
   end;
+  { the number below this one }
   if (E = 0) and (M = 1) then
   begin
     PrevM := 0;
     PrevE := Exp2;
   end
+  { at a power of two the one below is half as far away }
   else if (F = 0) and (E >= 1) then
   begin
     PrevM := (M shl 1) - 1;
@@ -1004,19 +1077,23 @@ begin
     PrevE := Exp2;
   end;
   NextM := M + 1;
+  { between the borders all texts lead back to this number }
   MidpointRational(PrevM, PrevE, M, Exp2, LowN, LowD);
   MidpointRational(M, Exp2, NextM, Exp2, HighN, HighD);
   EvenMant := (M and 1) = 0;
   BitLenM := BigBitLength(BigFromUInt64(M));
   TotalExp2 := (BitLenM - 1) + Exp2;
+  { a guess from the logarithm, then the exact power of ten }
   DecExp := Integer((Int64(TotalExp2) * 30103) div 100000);
   while CmpXToPow10(Num, Den, DecExp) < 0 do
     Dec(DecExp);
   while CmpXToPow10(Num, Den, DecExp + 1) >= 0 do
     Inc(DecExp);
   Digits := '';
+  { try with one digit, then with two and so on }
   for P := 1 to 17 do
   begin
+    { the last digit stands for this power of ten }
     S := DecExp - P + 1;
     if S >= 0 then
     begin
@@ -1028,6 +1105,7 @@ begin
       Nscaled := BigMul(Num, Pow10(-S));
       Dd := Den;
     end;
+    { the first P digits, and the rest }
     BigFloorDivMod(Nscaled, Dd, Q, R);
     RR := BigAdd(R, R);
     CmpRes := BigCompare(RR, Dd);
@@ -1054,12 +1132,14 @@ begin
         CQ := BigAdd(Q, BigFromInt64(1));
       CS := S;
       CurDecExp := DecExp;
+      { 99 can become 100, which is one digit again }
       if BigEqual(CQ, Pow10(P)) then
       begin
         CQ := Pow10(P - 1);
         Inc(CurDecExp);
         Inc(CS);
       end;
+      { the candidate as a fraction too }
       if CS >= 0 then
       begin
         Cnum := BigMul(CQ, Pow10(CS));
@@ -1070,6 +1150,7 @@ begin
         Cnum := CQ;
         Cden := Pow10(-CS);
       end;
+      { is it between the two borders }
       CmpLow := BigCompare(BigMul(Cnum, LowD),
         BigMul(LowN, Cden));
       CmpHigh := BigCompare(BigMul(Cnum, HighD),
@@ -1100,6 +1181,7 @@ var
   ResultDigits: string;
 begin
   Bits := BitsOf(V);
+  { all bits of the exponent set: infinity or no number }
   if ((Bits shr 52) and $7FF) = $7FF then
   begin
     if (Bits and ((UInt64(1) shl 52) - 1)) <> 0 then
@@ -1113,6 +1195,7 @@ begin
       Result := 'inf';
     Exit;
   end;
+  { zero with a sign, which = does not see }
   if Bits = UInt64($8000000000000000) then
   begin
     Result := '-0.0';
@@ -1128,6 +1211,7 @@ begin
     Sign := '-';
   ShortestDigits(Bits and UInt64($7FFFFFFFFFFFFFFF),
     Digits, DecExpV);
+  { the place of the point, counted from the first digit }
   DecPt := DecExpV + 1;
   { strip leading zeros (adjust DecPt) and trailing zeros }
   while (Length(Digits) > 1) and (Digits[1] = '0') do
@@ -1137,15 +1221,19 @@ begin
   end;
   while (Length(Digits) > 1) and (Digits[Length(Digits)] = '0') do
     Delete(Digits, Length(Digits), 1);
+  { very small and very big numbers are written with an "e" }
   Sci := (DecPt <= -4) or (DecPt >= 17);
   if not Sci then
   begin
+    { a whole number: fill up with zeros }
     if DecPt >= Length(Digits) then
       Result := Sign + Digits +
         StringOfChar('0', DecPt - Length(Digits)) + '.0'
+    { the point is inside the digits }
     else if DecPt > 0 then
       Result := Sign + Copy(Digits, 1, DecPt) + '.' +
         Copy(Digits, DecPt + 1, Length(Digits))
+    { the point is in front of all digits }
     else
       Result := Sign + '0.' + StringOfChar('0', -DecPt) + Digits;
   end
@@ -1178,9 +1266,11 @@ begin
     Result := True;
     Exit;
   end;
+  { C0 and C1 are never valid, so begin at C2 }
   if (B0 >= $C2) and (B0 <= $DF) and (Pos + 1 <= Length(S)) then
   begin
     B1 := Ord(S[Pos + 1]);
+    { the second byte must begin with the bits 10 }
     if (B1 and $C0) = $80 then
     begin
       CP := ((B0 and $1F) shl 6) or (B1 and $3F);
@@ -1217,6 +1307,7 @@ begin
       Exit;
     end;
   end;
+  { no UTF-8: take a single byte and show the usual sign }
   CP := $FFFD;
   Len := 1;
   Result := False;
@@ -1236,9 +1327,11 @@ begin
   while I <= Length(S) do
   begin
     B0 := Ord(S[I]);
+    { letters that cannot stay as they are }
     if (B0 = Ord('"')) or (B0 = Ord('\')) or (B0 < $20) or
        (EnsureAscii and (B0 >= $80)) then
     begin
+      { copy all good letters before it at once }
       if I > RunStart then
         SBAppend(OutStr, Copy(S, RunStart, I - RunStart));
       case B0 of
@@ -1255,6 +1348,7 @@ begin
         else
         begin
           DecodeUtf8At(S, I, CP, Len);
+          { letters beyond 16 bits need two halves }
           if CP <= $FFFF then
             SBAppend(OutStr, '\u' + Hex4(CP))
           else
@@ -1263,6 +1357,7 @@ begin
             SBAppend(OutStr, '\u' + Hex4($D800 + (CP shr 10)) +
               '\u' + Hex4($DC00 + (CP and $3FF)));
           end;
+          { the other bytes of this letter are done }
           Inc(I, Len - 1);
         end;
       end;
@@ -1272,6 +1367,7 @@ begin
     else
       Inc(I);
   end;
+  { what is left at the end }
   if Length(S) >= RunStart then
     SBAppend(OutStr, Copy(S, RunStart, Length(S) - RunStart + 1));
   SBAppend(OutStr, '"');
@@ -1297,6 +1393,7 @@ var
   Order: array of Integer;
   TmpI: Integer;
 begin
+  { one text for each kind of value }
   case V.Kind of
     jkNull: SBAppend(OutStr, 'null');
     jkBool:
@@ -1306,6 +1403,7 @@ begin
         SBAppend(OutStr, 'false');
     jkNumber:
       begin
+        { whole numbers first, as they need no point }
         if V.IsInt then
           SBAppend(OutStr, IntToStr(V.IntValue))
         else if MathX.IsNaN(V.NumberValue) then
@@ -1333,6 +1431,7 @@ begin
       AppendEscapedString(OutStr, V.StringValue, EnsureAscii);
     jkArray:
       begin
+        { no line ends inside of an empty array }
         if Length(V.Items) = 0 then
         begin
           SBAppend(OutStr, '[]');
@@ -1340,12 +1439,14 @@ begin
         end;
         if IndentEnabled then
         begin
+          { each item stands in a line of its own }
           SBAppend(OutStr, '[' + #10);
           for I := 0 to High(V.Items) do
           begin
             if I > 0 then
               SBAppend(OutStr, ',' + #10);
             SBAppend(OutStr, IndentStr(Level + 1));
+            { one level deeper }
             AppendJsonValue(OutStr, V.Items[I], Level + 1, IndentUnit,
               IndentEnabled, Compact, EnsureAscii, SortKeys, AllowNan);
           end;
@@ -1375,10 +1476,12 @@ begin
           SBAppend(OutStr, '{}');
           Exit;
         end;
+        { the space after the colon falls away }
         if Compact then
           KeySep := ':'
         else
           KeySep := ': ';
+        { sort the numbers, not the values themselves }
         SetLength(Order, Length(V.Keys));
         for I := 0 to High(V.Keys) do
           Order[I] := I;
@@ -1438,6 +1541,7 @@ var
   B: PyTypes.TStringBuilder;
 begin
   PyTypes.SBInit(B);
+  { -1 means one line, 0 means lines without an indent }
   if Indent >= 0 then
     UnitStr := StringOfChar(' ', Indent)
   else

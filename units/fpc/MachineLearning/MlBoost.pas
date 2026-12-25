@@ -157,12 +157,14 @@ type
 
 function NextShort(var R: TBoostRandom): Integer;
 begin
+  { the generator of LightGBM, whose numbers must agree }
   R.State := UInt32((UInt64(214013) * R.State + 2531011) and $FFFFFFFF);
   Result := Integer((R.State shr 16) and $7FFF);
 end;
 
 function NextFraction(var R: TBoostRandom): Double;
 begin
+  { 15 bits, so the fraction is below 1 }
   Result := NextShort(R) / 32768.0;
 end;
 
@@ -189,9 +191,11 @@ begin
       Marked[I] := 1;
     Exit;
   end;
+  { many of them: go through all and decide for each }
   if (K > 1) and (K > N / Math.Log2(K)) then
   begin
     for I := 0 to N - 1 do
+      { the chance adjusts, so that exactly K are taken in the end }
       if NextFraction(R) < (K - Taken) / (N - I) then
       begin
         Marked[I] := 1;
@@ -199,6 +203,7 @@ begin
       end;
     Exit;
   end;
+  { few of them: the method of Floyd, where each draw gives a new number }
   for I := N - K to N - 1 do
   begin
     V := NextLong(R) mod (I + 1);
@@ -213,6 +218,7 @@ end;
 
 function RoundUp(X: Double): Integer;
 begin
+  { halves up, unlike Round of Pascal }
   Result := Trunc(X + 0.5);
 end;
 
@@ -231,7 +237,9 @@ procedure AppendLimit(var A: TDoubleArray; Low, High: Double);
 var
   Value: Double;
 begin
+  { a little above the middle, so that a value at the middle belongs below }
   Value := JustAbove((Low + High) / 2.0);
+  { only if it differs from the last limit by more than rounding }
   if (Length(A) = 0) or not (Value <= JustAbove(A[System.High(A)])) then
     Append(A, Value);
 end;
@@ -247,10 +255,12 @@ var
 begin
   Result := nil;
   InBin := 0;
+  { few values: one range for each of them, if it has enough rows }
   if ValueCount <= MaxBins then
   begin
     for I := First to First + ValueCount - 2 do
     begin
+      { collect rows until there are enough }
       InBin := InBin + Counts[I];
       if InBin >= MinSamples then
       begin
@@ -260,11 +270,13 @@ begin
           InBin := 0;
       end;
     end;
+    { the last range is open }
     Append(Result, MathX.Inf);
     Exit;
   end;
   if MinSamples > 0 then
     MaxBins := Math.Max(1, Math.Min(MaxBins, Total div MinSamples));
+  { the number of rows that a range should have }
   Mean := Total / MaxBins;
   RestBins := MaxBins;
   RestRows := Total;
@@ -278,6 +290,7 @@ begin
       Dec(RestBins);
       RestRows := RestRows - Counts[First + I];
     end;
+  { the other values share the ranges that are left }
   if RestBins > 0 then
     Mean := RestRows / RestBins
   else
@@ -293,17 +306,21 @@ begin
     if not Frequent[I] then
       RestRows := RestRows - Counts[First + I];
     InBin := InBin + Counts[First + I];
+    { close the range: the value is frequent, there are enough rows, or a
+      frequent value comes next and half is enough }
     if Frequent[I] or (InBin >= Mean) or
       (Frequent[I + 1] and (InBin >= Math.Max(1.0, Mean * 0.5))) then
     begin
       Uppers[Used] := Values[First + I];
       Inc(Used);
+      { the limit will lie between these two }
       Lowers[Used] := Values[First + I + 1];
       if Used >= MaxBins - 1 then
         Break;
       InBin := 0;
       if not Frequent[I] then
       begin
+        { adjust to what is really left }
         Dec(RestBins);
         if RestBins > 0 then
           Mean := RestRows / RestBins
@@ -312,6 +329,7 @@ begin
       end;
     end;
   end;
+  { the limits lie halfway between the ranges }
   for I := 0 to Used - 1 do
     AppendLimit(Result, Uppers[I], Lowers[I + 1]);
   Append(Result, MathX.Inf);
@@ -347,6 +365,7 @@ begin
   N := 0;
   Sorted := nil;
   SetLength(Sorted, Length(Column));
+  { count the missing and the zeros apart, and sort the rest }
   for I := 0 to High(Column) do
     if Math.IsNan(Column[I]) then
       Inc(Missing)
@@ -360,22 +379,27 @@ begin
   SetLength(Sorted, N);
   Order := StatsModels.StatsArgSort(Sorted);
   Sorted := MachineLearning.TakeValues(Sorted, Order);
+  { zero comes before positive values }
   if (N = 0) or ((Sorted[0] > 0.0) and (Zeros > 0)) then
     Add(0.0, Zeros);
   if N > 0 then
     Add(Sorted[0], 1);
   for I := 1 to N - 1 do
+    { a value that differs from the one before by more than rounding }
     if not (Sorted[I] <= JustAbove(Sorted[I - 1])) then
     begin
+      { here the sign changes, so zero has its place in between }
       if (Sorted[I - 1] < 0.0) and (Sorted[I] > 0.0) then
         Add(0.0, Zeros);
       Add(Sorted[I], 1);
     end
     else
     begin
+      { the same value for LightGBM; the larger one stays }
       Values[Used - 1] := Sorted[I];
       Inc(Counts[Used - 1]);
     end;
+  { zero comes after negative values }
   if (N > 0) and (Sorted[N - 1] < 0.0) and (Zeros > 0) then
     Add(0.0, Zeros);
   SetLength(Values, Used);
@@ -389,10 +413,12 @@ var
   Right: TDoubleArray;
   LeftRows, ZeroRows, RightRows, LeftEnd, RightStart, I, Room: Integer;
 begin
+  { how many rows lie below, at and above zero }
   Result := nil;
   LeftRows := 0;
   ZeroRows := 0;
   RightRows := 0;
+  { the end of the negative values and the start of the positive ones }
   LeftEnd := Length(Values);
   RightStart := -1;
   for I := High(Values) downto 0 do
@@ -409,12 +435,14 @@ begin
       else
         ZeroRows := ZeroRows + Counts[I];
     end;
+  { the negative values get their part of the ranges }
   if (LeftEnd > 0) and (MaxBins > 1) then
   begin
     Room := Math.Max(1,
       Trunc(LeftRows / (Total - ZeroRows) * (MaxBins - 1)));
     Result := CutEvenly(Values, Counts, 0, LeftEnd, Room, LeftRows,
       MinSamples);
+    { their last range ends just below zero }
     Result[High(Result)] := -cNearZero;
   end;
   Room := MaxBins - 1 - Length(Result);
@@ -422,6 +450,7 @@ begin
   begin
     Right := CutEvenly(Values, Counts, RightStart,
       Length(Values) - RightStart, Room, RightRows, MinSamples);
+    { the range of zero itself }
     Append(Result, cNearZero);
     for I := 0 to High(Right) do
       Append(Result, Right[I]);
@@ -440,6 +469,7 @@ begin
   if MaxBins < 2 then
     raise EMlError.Create('MaxBins must be at least 2');
   CountValues(Values, Distinct, Counts, Missing);
+  { missing values take one range for themselves }
   Result := CutAroundZero(Distinct, Counts, MaxBins - Ord(Missing > 0),
     Length(Values) - Missing, MinSamplesBin);
 end;
@@ -457,6 +487,7 @@ begin
   for I := 1 to High(InBin) do
     if InBin[I] > InBin[Most] then
       Most := I;
+  { no range has most of the rows }
   if InBin[Most] / Total < 0.7 then
     Most := BinOf(Bins, 0.0);
   Result := Most = 0;
@@ -479,6 +510,7 @@ begin
   InBin := nil;
   if not IsCategory then
   begin
+    { numbers: cut into ranges and count the rows in each }
     Result.HasMissing := Missing > 0;
     Result.Limits := CutAroundZero(Values, Counts,
       MaxBins - Ord(Missing > 0), Total - Missing, MinSamplesBin);
@@ -487,6 +519,7 @@ begin
     J := 0;
     for I := 0 to High(Values) do
     begin
+      { both lists ascend, so one way through is enough }
       while (J < High(Result.Limits)) and (Values[I] > Result.Limits[J]) do
         Inc(J);
       InBin[J] := InBin[J] + Counts[I];
@@ -495,6 +528,7 @@ begin
       InBin[Result.Count - 1] := Missing;
   end
   else
+  { categories: whole numbers from 0 on }
   begin
     Whole := nil;
     WholeCounts := nil;
@@ -505,12 +539,14 @@ begin
     begin
       if Values[I] >= 2147483647.0 then
         raise EMlError.Create('a category must be a number below 2147483647');
+      { negative ones count as missing }
       if Values[I] <= -1.0 then
       begin
         Missing := Missing + Counts[I];
         Continue;
       end;
       V := Trunc(Values[I]);
+      { 1.2 and 1.7 are the same category }
       if (N = 0) or (Whole[N - 1] <> V) then
       begin
         Whole[N] := V;
@@ -539,13 +575,17 @@ begin
     Wanted := RoundUp(Single(Single(Total - Missing) * Single(0.99)));
     MaxBins := Math.Min(MaxBins, N + Ord(Missing > 0));
     SetLength(Result.Categories, N + 1);
+    { range 0 has no category of its own }
     Result.Categories[0] := -1;
     SetLength(InBin, N + 1);
     Result.Count := 1;
     Used := 0;
     I := 0;
+    { take categories until 99 percent of the rows are covered }
     while (I < N) and ((Used < Wanted) or (Result.Count < MaxBins)) do
     begin
+      { the first two are always taken, later ones only if they are frequent
+        enough }
       if (WholeCounts[I] < MinSamplesBin) and (I > 1) then
         Break;
       Result.Categories[Result.Count] := Whole[I];
@@ -556,9 +596,11 @@ begin
     end;
     SetLength(Result.Categories, Result.Count);
     SetLength(InBin, Result.Count);
+    { all other rows: missing or rare }
     InBin[0] := Total - Used;
     Result.HasMissing := (I < N) or (Missing > 0);
   end;
+  { one range cannot be split }
   if Result.Count <= 1 then
     Exit;
   { A feature that no split can use is left out }
@@ -568,6 +610,7 @@ begin
     Exit;
   end;
   Result.FirstImplied := IsFirstImplied(Result, InBin, Total);
+  { is there a split with enough rows on both sides? }
   Left := 0;
   for I := 0 to Result.Count - 2 do
   begin
@@ -583,6 +626,7 @@ var
 begin
   if Bins.IsCategory then
   begin
+    { missing and unknown categories go to range 0 }
     if Math.IsNan(Value) or (Value <= -1.0) then
       Exit(0);
     Category := Trunc(Value);
@@ -591,12 +635,14 @@ begin
         Exit;
     Exit(0);
   end;
+  { a missing value has the last range, if there were any in the training }
   if Math.IsNan(Value) then
   begin
     if Bins.HasMissing then
       Exit(Bins.Count - 1);
     Value := 0.0;
   end;
+  { search the first limit that is not below the value }
   Low := 0;
   High := System.High(Bins.Limits);
   while Low < High do
@@ -625,13 +671,16 @@ begin
     Exit(Values[0]);
   Order := StatsModels.StatsArgSort(Values);
   { from the largest value downwards }
+  { LightGBM counts from the top, which matters for the rounding }
   Place := (N - 1) * (1.0 - Alpha);
   I := Trunc(Place) + 1;
+  { the lowest value }
   if I >= N then
     Exit(Values[Order[0]]);
   Part := Place - (I - 1);
   Upper := Values[Order[N - I]];
   Lower := Values[Order[N - 1 - I]];
+  { the target is stored in single precision there }
   if Rounded then
     Result := Single(Upper - Single(Upper - Lower) * Part)
   else
@@ -652,9 +701,11 @@ begin
   Order := StatsModels.StatsArgSort(Values);
   Sums := nil;
   SetLength(Sums, N);
+  { the running sums of the weights }
   Sums[0] := Weights[Order[0]];
   for I := 1 to N - 1 do
     Sums[I] := Sums[I - 1] + Weights[Order[I]];
+  { the place where the sum passes the wanted share }
   Limit := Sums[N - 1] * Alpha;
   I := 0;
   while (I < N - 1) and (Sums[I] <= Limit) do
@@ -664,6 +715,7 @@ begin
   Below := Values[Order[I - 1]];
   Above := Values[Order[I]];
   Result := Below;
+  { between two values only if there is enough weight, as in LightGBM }
   if Sums[I] - Sums[I - 1] >= 1.0 then
     Result := (Limit - Sums[I - 1]) / (Sums[I] - Sums[I - 1]) *
       (Above - Below) + Below;
@@ -729,6 +781,7 @@ begin
   O := AOwner;
   SetLength(FY, Length(Y));
   for I := 0 to High(Y) do
+    { LightGBM stores targets and weights in single precision }
     FY[I] := Single(Y[I]);
   if W <> nil then
   begin
@@ -741,6 +794,7 @@ begin
   SetLength(FHessian, Length(Y));
   SetLength(FRows, Length(Y));
   SetLength(FHeld, Length(Y));
+  { its default seeds; another Seed gives new ones by the same rule }
   RowSeed := 3;
   FeatureSeed := 2;
   if O.Seed >= 0 then
@@ -752,6 +806,7 @@ begin
     FeatureSeed := NextShort(R) mod 32767;
   end;
   FFeatureRandom.State := UInt32(FeatureSeed);
+  { each block of rows has its own generator, for the threads of LightGBM }
   SetLength(FRowRandoms, (Length(Y) + cBlock - 1) div cBlock);
   for I := 0 to High(FRowRandoms) do
     FRowRandoms[I].State := UInt32(RowSeed + I);
@@ -782,17 +837,21 @@ begin
   FHistogramSize := 0;
   N := 0;
   for J := 0 to High(X) do
+  { the ranges are found once, before the first tree }
   begin
     FBins[J] := MakeBins(X[J], IsCategory[J], O.MaxBins, O.MinSamplesBin,
       O.MinSamplesLeaf);
+    { no tree can use this feature, so it takes no room }
     if not FBins[J].Usable then
       Continue;
     FUsable[N] := J;
     Inc(N);
     FStart[J] := FHistogramSize;
+    { two numbers for each range: the sums of slope and curvature }
     FHistogramSize := FHistogramSize + 2 * FBins[J].Count;
     SetLength(FBinOf[J], Length(X[J]));
     for I := 0 to High(X[J]) do
+      { from now on only the numbers of the ranges are needed }
       FBinOf[J][I] := BinOf(FBins[J], X[J][I]);
   end;
   SetLength(FUsable, N);
@@ -800,6 +859,7 @@ end;
 
 function TBooster.IsSettled: Boolean;
 begin
+  { the next try would use the same rows and features }
   Result := (Length(FUsable) = 0) or ((O.FeatureShare >= 1.0) and
     not ((O.RowShare < 1.0) and (O.RowEvery > 0)));
 end;
@@ -808,6 +868,7 @@ procedure TBooster.DrawRows(Iteration: Integer);
 var
   I: Integer;
 begin
+  { all rows, in their order }
   if (O.RowShare >= 1.0) or (O.RowEvery <= 0) then
   begin
     for I := 0 to High(FRows) do
@@ -821,6 +882,7 @@ begin
   begin
     FRowCount := 0;
     for I := 0 to High(FHeld) do
+      { each row is taken by its own chance, so their number varies }
       if NextFraction(FRowRandoms[I div cBlock]) < O.RowShare then
       begin
         FHeld[FRowCount] := I;
@@ -835,9 +897,11 @@ var
   Marked: TIntArray;
   I, N: Integer;
 begin
+  { all of them, if there is no share }
   FTaken := FUsable;
   if (O.FeatureShare >= 1.0) or (Length(FUsable) = 0) then
     Exit;
+  { other features for each tree }
   DrawSome(FFeatureRandom, Length(FUsable),
     Math.Max(1, RoundUp(Length(FUsable) * O.FeatureShare)), Marked);
   FTaken := nil;
@@ -860,6 +924,7 @@ var
 begin
   if O.Objective in [boSquared, boHuber] then
   begin
+    { the squared error is smallest at the mean }
     Result := 0.0;
     Total := 0.0;
     for I := 0 to High(FY) do
@@ -879,6 +944,7 @@ begin
   end
   else
   begin
+    { the others start from their quantile, the median for absolute errors }
     Total := 0.5;
     if O.Objective = boQuantile then
       Total := Single(O.QuantileLevel);
@@ -889,6 +955,7 @@ begin
   end;
   if Abs(Result) <= cTiny then
     Result := 0.0;
+  { all rows start from the same forecast }
   for I := 0 to High(FScore) do
     FScore[I] := Result;
 end;
@@ -906,27 +973,33 @@ begin
   begin
     if FW <> nil then
       Weight := FW[I];
+    { how far the forecast lies above the target }
     Difference := FScore[I] - FY[I];
+    { the rounding in each case follows LightGBM }
     case O.Objective of
       boSquared:
         if FW = nil then
           Slope := Difference
         else
           Slope := Single(Single(Difference) * Weight);
+      { only the direction counts }
       boAbsolute:
         Slope := Math.Sign(Difference) * Weight;
       boHuber:
+        { like the squared error near 0, like the absolute one further away }
         if Abs(Difference) <= O.HuberLimit then
           Slope := Difference * Weight
         else
           Slope := Math.Sign(Difference) * Weight * O.HuberLimit;
     else
       if Single(Difference) >= 0.0 then
+        { for a quantile, errors above and below have different prices }
         Slope := Single(1.0 - Level) * Weight
       else
         Slope := -Level * Weight;
     end;
     FGradient[I] := Single(Slope);
+    { the curvature is the weight, also where the loss has none }
     FHessian[I] := Weight;
   end;
 end;
@@ -941,18 +1014,21 @@ var
 begin
   if Leaf.Histogram = nil then
     SetLength(Leaf.Histogram, FHistogramSize);
+  { pointers, since most of the time is spent in the loop below }
   Gradient := @FGradient[0];
   Hessian := @FHessian[0];
   for U := 0 to High(Used) do
   begin
     F := Used[U];
     Target := @Leaf.Histogram[FStart[F]];
+    { the features of this leaf only, the others keep old numbers }
     for I := 0 to 2 * FBins[F].Count - 1 do
       Target[I] := 0.0;
     Bin := @FBinOf[F][0];
     Row := @FRows[Leaf.First];
     for I := 0 to Leaf.Count - 1 do
     begin
+      { each range has its slope first, then its curvature }
       Slot := 2 * Integer(Bin[Row[I]]);
       Target[Slot] := Target[Slot] + Gradient[Row[I]];
       Target[Slot + 1] := Target[Slot + 1] + Hessian[Row[I]];
@@ -972,6 +1048,7 @@ function TBooster.LeafGain(Gradient, Hessian, L2: Double): Double;
 begin
   if O.L1 > 0.0 then
     Gradient := Shrunk(Gradient, O.L1);
+  { the larger, the more the loss falls when this leaf gets its best value }
   Result := Gradient * Gradient / (Hessian + L2);
 end;
 
@@ -979,6 +1056,7 @@ function TBooster.LeafOutput(Gradient, Hessian, L2: Double): Double;
 begin
   if O.L1 > 0.0 then
     Gradient := Shrunk(Gradient, O.L1);
+  { a step against the slope, shorter for a high curvature or penalty }
   Result := -Gradient / (Hessian + L2);
 end;
 
@@ -987,6 +1065,7 @@ procedure FinishSplit(var Best: TSplitInfo; Booster: TBooster;
 begin
   Best.Gain := Gain;
   Best.LeftOutput := Booster.LeafOutput(LeftGradient, LeftHessian, L2);
+  { cTiny was added to avoid a division by 0 and is taken out again }
   Best.LeftGradient := LeftGradient;
   Best.LeftHessian := LeftHessian - cTiny;
   Best.RightGradient := Gradient - LeftGradient;
@@ -1008,6 +1087,8 @@ var
   T, Last, Step, Rows, BestLimit: Integer;
 begin
   H := @Leaf.Histogram[FStart[F]];
+  { LightGBM does not count rows in a range but estimates them by the
+    curvature }
   PerRow := Leaf.Count / Hessian;
   SideGradient := 0.0;
   SideHessian := cTiny;
@@ -1018,6 +1099,7 @@ begin
   BestHessian := 0.0;
   if FromRight then
   begin
+    { start behind the missing values, which lie in the last range }
     T := FBins[F].Count - 1 - Ord(MissingApart);
     Last := 1;
     Step := -1;
@@ -1036,27 +1118,34 @@ begin
       BestLimit := -1;
     end;
   end;
+  { the last range of either side is left out, or the other side would be
+    empty }
   while (Last - T) * Step >= 0 do
   begin
     SideGradient := SideGradient + H[2 * T];
     SideHessian := SideHessian + H[2 * T + 1];
     Rows := Rows + RoundUp(H[2 * T + 1] * PerRow);
     T := T + Step;
+    { too few rows on this side yet }
     if (Rows < O.MinSamplesLeaf) or (SideHessian < O.MinWeightLeaf) then
       Continue;
     OtherHessian := Hessian - SideHessian;
+    { too few on the other side, and it only gets worse from here }
     if (Leaf.Count - Rows < O.MinSamplesLeaf) or
       (OtherHessian < O.MinWeightLeaf) then
       Break;
     OtherGradient := Leaf.Gradient - SideGradient;
+    { the same sum, but in the order of LightGBM for equal rounding }
     if FromRight then
       Gain := LeafGain(OtherGradient, OtherHessian, O.L2) +
         LeafGain(SideGradient, SideHessian, O.L2)
     else
       Gain := LeafGain(SideGradient, SideHessian, O.L2) +
         LeafGain(OtherGradient, OtherHessian, O.L2);
+    { no better than not splitting at all }
     if Gain <= Shift then
       Continue;
+    { the children need to look at this feature, too }
     Leaf.Splittable[F] := True;
     if Gain > Highest then
     begin
@@ -1075,6 +1164,7 @@ begin
       end;
     end;
   end;
+  { keep the better one of both directions }
   if (BestLimit >= 0) and (Highest > Best.Gain + Shift) then
   begin
     Best.Limit := BestLimit;
@@ -1108,6 +1198,7 @@ begin
   Order := nil;
   N := 0;
   if FBins[F].Count <= O.MaxOneHot then
+  { few categories: a simple question }
   begin
     { one category against the others }
     for T := 1 to FBins[F].Count - 1 do
@@ -1134,6 +1225,7 @@ begin
   end
   else
   begin
+    { too rare in this leaf, so they are left out }
     { the categories in the order of their mean, some from either end }
     SetLength(Order, FBins[F].Count);
     for T := 1 to FBins[F].Count - 1 do
@@ -1146,8 +1238,10 @@ begin
     Keys := nil;
     SetLength(Keys, N);
     for I := 0 to N - 1 do
+      { the slope per curvature, smoothed for rare categories }
       Keys[I] := H[2 * Order[I]] /
         (H[2 * Order[I] + 1] + O.CategorySmooth);
+    { insertion sort, which keeps the order of equal ones }
     for I := 1 to N - 1 do
     begin
       Gain := Keys[I];
@@ -1162,10 +1256,13 @@ begin
       Keys[T + 1] := Gain;
       Order[T + 1] := Bin;
     end;
+    { a stronger penalty, as so many choices overfit easily }
     L2 := L2 + O.CategoryL2;
+    { the smaller half at most; the others go right }
     Most := Math.Min(O.CategoryMax, (N + 1) div 2);
     for I := 0 to 1 do
     begin
+      { 1: from the lowest mean on, -1: from the highest one }
       Direction := 1 - 2 * I;
       SideGradient := 0.0;
       SideHessian := cTiny;
@@ -1187,6 +1284,7 @@ begin
           (Leaf.Count - Rows < O.MinSamplesGroup) or
           (OtherHessian < O.MinWeightLeaf) then
           Break;
+        { try a limit only after enough new rows }
         if Group < O.MinSamplesGroup then
           Continue;
         Group := 0;
@@ -1208,6 +1306,7 @@ begin
   Leaf.Splittable[F] := True;
   Best.MissingLeft := False;
   Best.Chosen := nil;
+  { the ranges that go left }
   if BestBin >= 0 then
   begin
     SetLength(Best.Chosen, 1);
@@ -1216,6 +1315,7 @@ begin
   else
   begin
     SetLength(Best.Chosen, BestEnd + 1);
+    { the same end of the list that was found above }
     for I := 0 to BestEnd do
       if BestDirection > 0 then
         Best.Chosen[I] := Order[I]
@@ -1228,6 +1328,7 @@ end;
 
 function NothingFound: TSplitInfo;
 begin
+  { any real feature wins against this number }
   Result.Feature := MaxInt;
   Result.Limit := 0;
   Result.Chosen := nil;
@@ -1250,6 +1351,7 @@ var
 begin
   FLeaves[Index].Best := NothingFound;
   Hessian := FLeaves[Index].Hessian + 2.0 * cTiny;
+  { what the leaf gains as it is, and the least improvement }
   Shift := LeafGain(FLeaves[Index].Gradient, Hessian, O.L2) + O.MinGain;
   for U := 0 to High(Used) do
   begin
@@ -1258,6 +1360,7 @@ begin
     Trial.Feature := F;
     if FBins[F].IsCategory then
       SearchCategories(FLeaves[Index], F, Shift, Hessian, Trial)
+    { missing values: try them on either side }
     else if FBins[F].HasMissing and (FBins[F].Count > 2) then
     begin
       SearchNumbers(FLeaves[Index], F, True, True, Shift, Hessian, Trial);
@@ -1265,6 +1368,7 @@ begin
     end
     else
       SearchNumbers(FLeaves[Index], F, True, False, Shift, Hessian, Trial);
+    { the first one of equal features stays }
     if Trial.Gain > FLeaves[Index].Best.Gain then
       FLeaves[Index].Best := Trial;
   end;
@@ -1281,8 +1385,10 @@ begin
   FLeaves[Left].Best := NothingFound;
   if Right >= 0 then
     FLeaves[Right].Best := NothingFound;
+  { the tree is deep enough }
   if (O.MaxDepth > 0) and (FLeaves[Left].Depth >= O.MaxDepth) then
     Exit;
+  { no room for a split on either side }
   if (FLeaves[Left].Count < 2 * O.MinSamplesLeaf) and
     ((Right < 0) or (FLeaves[Right].Count < 2 * O.MinSamplesLeaf)) then
     Exit;
@@ -1300,6 +1406,7 @@ begin
   SetLength(FLeaves[Left].Splittable, Length(FBins));
   for F := 0 to High(FBins) do
     FLeaves[Left].Splittable[F] := False;
+  { the root has no other side }
   if Right < 0 then
   begin
     FillHistogram(FLeaves[Left], Used);
@@ -1333,6 +1440,7 @@ begin
       Whole[I] := Whole[I] - FLeaves[Small].Histogram[I];
   FLeaves[Large].Histogram := Whole;
   SearchLeaf(Small, Used);
+  { both searches add to what is marked as splittable }
   SearchLeaf(Large, Used);
 end;
 
@@ -1347,9 +1455,11 @@ var
   First, Count, I, J, Row, N, M, Fresh, Node: Integer;
 begin
   Best := FLeaves[Index].Best;
+  { before the search below overwrites it }
   Parent := Copy(FLeaves[Index].Splittable);
   First := FLeaves[Index].First;
   Count := FLeaves[Index].Count;
+  { the side of each range }
   GoLeft := nil;
   SetLength(GoLeft, FBins[Best.Feature].Count);
   if FBins[Best.Feature].IsCategory then
@@ -1359,9 +1469,11 @@ begin
   begin
     for I := 0 to Best.Limit do
       GoLeft[I] := True;
+    { the last range does not follow the limit }
     if FBins[Best.Feature].HasMissing then
       GoLeft[FBins[Best.Feature].Count - 1] := Best.MissingLeft;
   end;
+  { keep the order of the rows on both sides }
   Held := nil;
   SetLength(Held, Count);
   N := 0;
@@ -1406,9 +1518,12 @@ begin
   else
   begin
     Value := FBins[Best.Feature].Limits[Best.Limit];
+    { no limit above: 1e300 is written by LightGBM as well }
     if Math.IsInfinite(Value) then
       Value := 1e300;
     FTree[Node].Threshold := Value;
+    { no missing values in the training: later ones count as 0, as in LightGBM
+      }
     if not FBins[Best.Feature].HasMissing then
       FTree[Node].Missing := mrAsZero
     else if Best.MissingLeft then
@@ -1419,6 +1534,7 @@ begin
   FTree[Node].Left := FNodeCount;
   FTree[Node].Right := FNodeCount + 1;
   { its leaves }
+  { the left side stays in the place of the old leaf }
   Fresh := FLeafCount;
   Inc(FLeafCount);
   FLeaves[Fresh].First := First + N;
@@ -1434,6 +1550,7 @@ begin
   FLeaves[Index].Gradient := Best.LeftGradient;
   FLeaves[Index].Hessian := Best.LeftHessian;
   FLeaves[Index].Output := Best.LeftOutput;
+  { both start as leaves without a value }
   for I := FNodeCount to FNodeCount + 1 do
   begin
     FTree[I].Feature := -1;
@@ -1443,6 +1560,7 @@ begin
     FTree[I].Categories := nil;
   end;
   FTree[FNodeCount].Count := N;
+  { the number of rows, for the means and for SHAP }
   FTree[FNodeCount].Cover := N;
   FTree[FNodeCount + 1].Count := M;
   FTree[FNodeCount + 1].Cover := M;
@@ -1471,6 +1589,7 @@ begin
     for I := 0 to FLeaves[L].Count - 1 do
     begin
       Row := FRows[FLeaves[L].First + I];
+      { what the trees so far leave over }
       Errors[I] := FY[Row] - FScore[Row];
       if FW <> nil then
         Weights[I] := FW[Row];
@@ -1482,6 +1601,7 @@ begin
   end;
 end;
 
+{ equal gains: the feature with the lower number }
 function Better(const A, B: TSplitInfo): Boolean;
 begin
   if A.Gain <> B.Gain then
@@ -1498,6 +1618,7 @@ var
 begin
   SetGradients;
   DrawRows(Iteration);
+  { the drawn rows go to the front, FHeld keeps them for the next tree }
   if (O.RowShare < 1.0) and (O.RowEvery > 0) then
   begin
     Rows := FHeld;
@@ -1508,6 +1629,7 @@ begin
   if (Length(FUsable) = 0) or (FRowCount = 0) then
     Exit;
   DrawFeatures;
+  { the sums of the root }
   Gradient := 0.0;
   Hessian := 0.0;
   for I := 0 to FRowCount - 1 do
@@ -1518,6 +1640,7 @@ begin
   if Length(FLeaves) < O.LeafCount then
     SetLength(FLeaves, O.LeafCount);
   FTree := nil;
+  { a tree with N leaves has 2 N - 1 nodes }
   SetLength(FTree, 2 * O.LeafCount - 1);
   FTree[0].Feature := -1;
   FTree[0].Left := -1;
@@ -1533,21 +1656,25 @@ begin
   FLeaves[0].Gradient := Gradient;
   FLeaves[0].Hessian := Hessian;
   SearchChildren(0, -1, []);
+  { always split the leaf that gains most, not level by level }
   while FLeafCount < O.LeafCount do
   begin
     Best := 0;
     for L := 1 to FLeafCount - 1 do
       if Better(FLeaves[L].Best, FLeaves[Best].Best) then
         Best := L;
+    { no split is worth it }
     if not (FLeaves[Best].Best.Gain > 0.0) then
       Break;
     SplitLeaf(Best);
   end;
+  { nothing was split, so there is no tree }
   if FLeafCount = 1 then
     Exit;
   if O.Objective in [boAbsolute, boQuantile] then
     RenewOutputs;
   for L := 0 to FLeafCount - 1 do
+    { only a part of the best step, against overfitting }
     FTree[FLeaves[L].Node].Value := FLeaves[L].Output * O.LearningRate;
   SetLength(FTree, FNodeCount);
   { the value of a node is the mean over its leaves: MlInspect uses it }
@@ -1565,6 +1692,7 @@ var
   I: Integer;
 begin
   for I := 0 to High(FScore) do
+    { the new tree learns from what is left over after this one }
     FScore[I] := FScore[I] +
       Tree[MlTree.TreeLeaf(Tree, X, I, False)].Value;
 end;
@@ -1575,6 +1703,7 @@ constructor TGradientBoosting.Create(ATreeCount: Integer;
   ALearningRate: Double);
 begin
   inherited Create;
+  { the defaults of LightGBM }
   Objective := boSquared;
   QuantileLevel := 0.9;
   HuberLimit := 0.9;
@@ -1601,6 +1730,7 @@ begin
   if Patience < 1 then
     raise EMlError.Create('Patience must be at least 1');
   MachineLearning.CheckData(X, Y, nil);
+  { kept until Fit, which looks at the loss of these rows after each tree }
   FValidX := X;
   FValidY := Y;
   FPatience := Patience;
@@ -1616,6 +1746,7 @@ begin
   for I := 0 to High(Y) do
   begin
     Difference := Forecast[I] - Single(Y[I]);
+    { the measures that LightGBM reports for each objective }
     case O.Objective of
       boSquared:
         Result := Result + Sqr(Difference);
@@ -1649,6 +1780,7 @@ begin
   MachineLearning.CheckData(X, Y, W);
   if (TreeCount < 1) or (LeafCount < 2) then
     raise EMlError.Create('TreeCount must be at least 1 and LeafCount 2');
+  { the number of a range must fit into a Word }
   if (MaxBins < 2) or (MaxBins > 65535) then
     raise EMlError.Create('MaxBins must lie between 2 and 65535');
   if (MinSamplesLeaf < 1) or (MinWeightLeaf < 0.0) or (L1 < 0.0) or
@@ -1673,7 +1805,9 @@ begin
   Lowest := MathX.Inf;
   Booster := TBooster.Create(Self, X, Y, W);
   try
+    { the forecast before the first tree }
     FBase := Booster.FirstGuess;
+    { the forecasts for the other rows are carried on tree by tree }
     SetLength(Valid, Length(FValidY));
     for I := 0 to High(Valid) do
       Valid[I] := FBase;
@@ -1709,12 +1843,14 @@ begin
           Break;
         end;
       end
+      { without other rows or features, every later try would fail as well }
       else if (Tree = nil) and Booster.IsSettled then
         Break;
     end;
   finally
     Booster.Free;
   end;
+  { the trees after the best round are dropped }
   if FPatience > 0 then
     Used := Math.Min(Used, Best + 1);
   SetLength(FTrees, Used);
@@ -1731,6 +1867,7 @@ begin
   for T := 0 to High(FTrees) do
     for I := 0 to High(FTrees[T]) do
       if FTrees[T][I].Feature >= 0 then
+        { by the gain, or by the number of splits }
         if ImportanceByGain then
           Result[FTrees[T][I].Feature] := Result[FTrees[T][I].Feature] +
             FTrees[T][I].Gain
@@ -1767,6 +1904,7 @@ begin
   R.MinSamplesGroup := MinSamplesGroup;
   R.Seed := Seed;
   R.ImportanceByGain := ImportanceByGain;
+  { also what StopEarly has set, for cross-validation }
   R.FValidX := FValidX;
   R.FValidY := FValidY;
   R.FPatience := FPatience;

@@ -323,6 +323,7 @@ const
       'hrSWRunName'),
     (Oid: '1.3.6.1'; Module: 'SNMPv2-SMI'; Name: 'internet'));
 
+  { the names of RFC 3416 by their number }
   STATUS_NAMES: array[0..18] of string = ('noError', 'tooBig', 'noSuchName',
     'badValue', 'readOnly', 'genErr', 'noAccess', 'wrongType', 'wrongLength',
     'wrongEncoding', 'wrongValue', 'noCreation', 'inconsistentValue',
@@ -354,6 +355,7 @@ begin
     Result := Result * 10 + Ord(Oid[P]) - Ord('0');
     Inc(P);
   end;
+  { behind the dot }
   Inc(P);
 end;
 
@@ -366,6 +368,7 @@ begin
   Q := 1;
   while (P <= Length(A)) and (Q <= Length(B)) do
   begin
+    { number by number, as 10 comes after 9 }
     X := NextArc(A, P);
     Y := NextArc(B, Q);
     if X < Y then
@@ -373,11 +376,13 @@ begin
     if X > Y then
       Exit(1);
   end;
+  { if one is the beginning of the other, the shorter one comes first }
   Result := Ord(P <= Length(A)) - Ord(Q <= Length(B));
 end;
 
 function IsBelow(const Oid, Root: string): Boolean;
 begin
+  { with the dot, so that 1.3.61 is not below 1.3.6 }
   Result := (Oid = Root) or (System.Copy(Oid, 1, Length(Root) + 1)
     = Root + '.');
 end;
@@ -391,6 +396,7 @@ begin
   if S = '' then
     Exit(False);
   for Part in S.Split(['.']) do
+    { a sign or a space would pass the conversion, so the first digit counts }
     if (Length(Part) = 0) or (Length(Part) > 10) or not (Part[1] in
       ['0'..'9']) or not TryStrToInt64(Part, N) or (N > High(UInt32)) then
       Exit(False);
@@ -407,19 +413,23 @@ begin
   if (Result <> '') and (Result[1] = '.') then
     Delete(Result, 1, 1);
   P := Pos('::', Result);
+  { IF-MIB::ifDescr: the module adds nothing, as the names are unique }
   if P > 0 then
     Delete(Result, 1, P + 1);
   P := Pos('.', Result);
   if P = 0 then
     P := Length(Result) + 1;
+  { the name before the first dot, and the rest behind it }
   Head := System.Copy(Result, 1, P - 1);
   Rest := System.Copy(Result, P, MaxInt);
+  { the root of the tree }
   if Head = 'iso' then
     Result := '1' + Rest
   else
     for I := Low(NAMES) to High(NAMES) do
       if NAMES[I].Name = Head then
         Result := NAMES[I].Oid + Rest;
+  { anything but 1 alone needs at least two numbers }
   if not IsNumeric(Result) or ((Pos('.', Result) = 0) and (Result <> '1')) then
     raise ESnmpError.CreateFmt('unknown object identifier: %s', [Name]);
 end;
@@ -431,6 +441,7 @@ var
 begin
   Plain := OidOf(Oid);
   Best := -1;
+  { the longest name that fits says most }
   for I := Low(NAMES) to High(NAMES) do
     if IsBelow(Plain, NAMES[I].Oid) and ((Best < 0) or (Length(NAMES[I].Oid)
       > Length(NAMES[Best].Oid))) then
@@ -439,6 +450,7 @@ begin
     Result := NAMES[Best].Module + '::' + NAMES[Best].Name
       + System.Copy(Plain, Length(NAMES[Best].Oid) + 1, MaxInt)
   else
+    { iso stands for the 1 }
     Result := 'iso' + System.Copy(Plain, 2, MaxInt);
 end;
 
@@ -454,6 +466,7 @@ end;
 
 constructor ESnmpStatus.Create(AStatus, AIndex: Integer; const AOid: string);
 begin
+  { the words of pysnmp }
   if AOid = '' then
     inherited CreateFmt('%s at ?', [StatusName(AStatus)])
   else
@@ -478,6 +491,7 @@ var
   Bytes: TByteArray;
   I: Integer;
 begin
+  { four bytes in the order of the network }
   Bytes := IpAddress.IpPacked(IpAddress.ParseIpv4Address(Address));
   Result := '';
   for I := 0 to High(Bytes) do
@@ -489,6 +503,7 @@ function ContentsOf(const Tlv: string): string;
 var
   Tag: Byte;
 begin
+  { the bind keeps kind and contents apart }
   Result := Asn1.NewReader(Tlv).Next(Tag);
 end;
 
@@ -542,6 +557,7 @@ end;
 
 function TSnmpBind.Exists: Boolean;
 begin
+  { version 2c answers these instead of an error }
   Result := not (Kind in [SNMP_NO_SUCH_OBJECT, SNMP_NO_SUCH_INSTANCE,
     SNMP_END_OF_MIB_VIEW]);
 end;
@@ -551,6 +567,7 @@ var
   U: UInt64;
 begin
   if Kind = SNMP_INTEGER then
+    { with sign }
     Exit(Asn1.IntegerValue(Data));
   U := AsUInt;
   if U > High(Int64) then
@@ -562,6 +579,7 @@ function TSnmpBind.AsUInt: UInt64;
 var
   I: Integer;
 begin
+  { all counters are without sign }
   if Kind in [SNMP_COUNTER32, SNMP_GAUGE32, SNMP_TIMETICKS,
     SNMP_COUNTER64] then
   begin
@@ -573,6 +591,7 @@ begin
     for I := 1 to Length(Data) do
       Result := (Result shl 8) or Ord(Data[I]);
   end
+  { an INTEGER counts as well, if it is not negative }
   else if (Kind = SNMP_INTEGER) and (Asn1.IntegerValue(Data) >= 0) then
     Result := UInt64(Asn1.IntegerValue(Data))
   else
@@ -590,6 +609,7 @@ end;
 
 function TSnmpBind.Text: string;
 begin
+  { the kinds as pysnmp prints them }
   case Kind of
     SNMP_INTEGER: Result := IntToStr(AsInt);
     SNMP_COUNTER32, SNMP_GAUGE32, SNMP_TIMETICKS, SNMP_COUNTER64:
@@ -602,6 +622,7 @@ begin
       Result := 'No Such Instance currently exists at this OID';
     SNMP_END_OF_MIB_VIEW: Result := 'No more variables left in this MIB View';
   else
+    { texts and opaque data as they are }
     Result := Data;
   end;
 end;
@@ -617,6 +638,7 @@ begin
     Exit('""');
   Printable := True;
   for C in Data do
+    { also tabs and line ends }
     if not (C in [#9..#13, ' '..'~']) then
       Printable := False;
   if Printable then
@@ -624,6 +646,7 @@ begin
     Result := '';
     for C in Data do
     begin
+      { the quote and the backslash get one in front }
       if C in ['"', '\'] then
         Result := Result + '\';
       Result := Result + C;
@@ -634,6 +657,7 @@ begin
   for I := 1 to Length(Data) do
   begin
     Result := Result + IntToHex(Ord(Data[I]), 2) + ' ';
+    { 16 bytes in a line }
     if (I mod 16 = 0) and (I < Length(Data)) then
       Result := Result + #10;
   end;
@@ -644,6 +668,7 @@ function TicksText(Ticks: UInt64): string;
 var
   Days: UInt64;
 begin
+  { the ticks are hundredths of a second }
   Days := Ticks div 8640000;
   Result := Format('%d:%.2d:%.2d.%.2d', [Ticks div 360000 mod 24,
     Ticks div 6000 mod 60, Ticks div 100 mod 60, Ticks mod 100]);
@@ -656,6 +681,7 @@ end;
 
 function TSnmpBind.TypedText: string;
 begin
+  { the words of the program snmpget }
   case Kind of
     SNMP_INTEGER: Result := 'INTEGER: ' + Text;
     SNMP_STRING: Result := OctetsText(Data);
@@ -689,6 +715,7 @@ var
   I: Integer;
   Body, Value: string;
 begin
+  { a list of pairs, each a name and a value }
   Body := '';
   for I := 0 to High(Binds) do
   begin
@@ -702,6 +729,7 @@ function TSnmpMessage.ToWire: string;
 var
   Body: string;
 begin
+  { a trap of version 1 has a head of its own }
   if Kind = SNMP_TRAP_V1 then
   begin
     Body := Asn1.EncodeOid(Enterprise);
@@ -713,6 +741,7 @@ begin
   end
   else
   begin
+    { all others: number, error and its place }
     Body := Asn1.EncodeInteger(RequestId);
     Body := Body + Asn1.EncodeInteger(ErrorStatus);
     Body := Body + Asn1.EncodeInteger(ErrorIndex);
@@ -720,6 +749,7 @@ begin
   Body := Asn1.EncodeTlv(Kind, Body + EncodeBinds(Binds));
   Result := Asn1.EncodeInteger(Ord(Version));
   Result := Result + Asn1.EncodeOctets(Community);
+  { around it the version and the community }
   Result := Asn1.EncodeSequence(Result + Body);
 end;
 
@@ -729,10 +759,13 @@ var
 begin
   if Kind = SNMP_TRAP_V1 then
   begin
+    { 6 means a trap of the company itself }
     if GenericTrap = 6 then
       Exit(Format('%s.0.%d', [Enterprise, SpecificTrap]));
+    { 0 to 5 are those of the standard, which count from 1 in version 2c }
     Exit(Format('%s.%d', [SNMP_TRAPS, GenericTrap + 1]));
   end;
+  { version 2c sends its name as a value }
   for I := 0 to High(Binds) do
     if (Binds[I].Oid = SNMP_TRAP_OID) and (Binds[I].Kind = SNMP_OID) then
       Exit(Binds[I].Text);
@@ -753,6 +786,7 @@ end;
 { raises an error if the contents do not fit the kind }
 procedure CheckValue(const Bind: TSnmpBind);
 begin
+  { Text converts and so finds what is wrong }
   case Bind.Kind of
     SNMP_INTEGER, SNMP_COUNTER32, SNMP_GAUGE32, SNMP_TIMETICKS,
       SNMP_COUNTER64, SNMP_OID, SNMP_IPADDRESS: Bind.Text;
@@ -779,11 +813,14 @@ begin
   Whole := Asn1.NewReader(Wire);
   Outer := Whole.Enter;
   Version := Outer.ReadInteger;
+  { 0 is version 1, and 1 is version 2c }
   if (Version <> 0) and (Version <> 1) then
     raise ESnmpFormError.CreateFmt('version %d is not known here', [Version]);
   Result.Version := TSnmpVersion(Version);
+  { the community is a kind of password, sent in the open }
   Result.Community := Outer.Expect(ASN1_OCTET_STRING);
   Result.Kind := Outer.PeekTag;
+  { the tag tells what the message wants }
   if not (Result.Kind in [SNMP_GET..SNMP_TRAP]) then
     raise ESnmpFormError.CreateFmt('unknown kind of message 0x%.2x',
       [Result.Kind]);
@@ -794,6 +831,7 @@ begin
     Result.AgentAddress := AddressText(Pdu.Expect(SNMP_IPADDRESS));
     Result.GenericTrap := ReadInt32(Pdu);
     Result.SpecificTrap := ReadInt32(Pdu);
+    { through a bind, as its conversion allows a missing zero }
     Ticks := Default(TSnmpBind);
     Ticks.Kind := SNMP_TIMETICKS;
     Ticks.Data := Pdu.Expect(SNMP_TIMETICKS);
@@ -809,19 +847,23 @@ begin
   end;
   List := Pdu.Enter;
   Count := 0;
+  { the pairs of name and value }
   while not List.AtEnd do
   begin
     One := List.Enter;
+    { room for more, so that not every pair copies the array }
     if Count = Length(Result.Binds) then
       SetLength(Result.Binds, Count * 2 + 4);
     Result.Binds[Count].Oid := One.ReadOid;
     Result.Binds[Count].Data := One.Next(Tag);
     Result.Binds[Count].Kind := Tag;
+    { so that a wrong value does not show up only later }
     CheckValue(Result.Binds[Count]);
     One.Finish;
     Inc(Count);
   end;
   SetLength(Result.Binds, Count);
+  { nothing may be left over in the message }
   Pdu.Finish;
   Outer.Finish;
 end;
@@ -832,6 +874,7 @@ begin
     Result := DecodeParts(Wire);
   except
     on E: EAsn1Error do
+      { one kind of error for the caller }
       raise ESnmpFormError.Create(E.Message);
   end;
 end;
@@ -856,9 +899,12 @@ begin
   FCommunity := Community;
   FVersion := Version;
   FPort := Port;
+  { the defaults of Net-SNMP }
   FTimeout := 1;
   FRetries := 5;
+  { so many rows with each GETBULK }
   FMaxRepetitions := 25;
+  { a random start, so that old or forged answers do not fit }
   FNextId := Secrets.RandBelow(1 shl 30);
 end;
 
@@ -871,6 +917,7 @@ end;
 function SecondsLeft(Deadline: Int64): Double;
 begin
   Result := (Deadline - Int64(GetTickCount64)) / 1000;
+  { 0 would mean not to wait at all }
   if Result < 0.001 then
     Result := 0.001;
 end;
@@ -884,6 +931,7 @@ var
   Attempt: Integer;
   Deadline: Int64;
 begin
+  { the socket is made with the first question and kept }
   if FSocket = nil then
   begin
     Address := Default(TSockAddress);
@@ -896,21 +944,25 @@ begin
       raise;
     end;
   end;
+  { the number stays positive and below 2 to the power of 30 }
   FNextId := (FNextId + 1) and $3FFFFFFF;
   Question := Default(TSnmpMessage);
   Question.Version := FVersion;
   Question.Community := FCommunity;
   Question.Kind := Kind;
   Question.RequestId := FNextId;
+  { GETBULK uses these two places for its own numbers }
   Question.ErrorStatus := NonRepeaters;
   Question.ErrorIndex := MaxRepetitions;
   Question.Binds := Binds;
   Wire := Question.ToWire;
+  { nobody answers a trap }
   if Kind = SNMP_TRAP then
   begin
     FSocket.SendStr(Wire);
     Exit(Question);
   end;
+  { a datagram can get lost, so ask again }
   for Attempt := 0 to FRetries do
   begin
     Deadline := Int64(GetTickCount64) + Round(FTimeout * 1000);
@@ -918,19 +970,24 @@ begin
       FSocket.SetTimeout(FTimeout);
       FSocket.SendStr(Wire);
       repeat
+        { what is left of this attempt }
         FSocket.SetTimeout(SecondsLeft(Deadline));
         try
           Result := DecodeMessage(FSocket.RecvStr(65535));
         except
           on E: ESnmpFormError do
+            { not a message, so go on waiting }
             Continue;
         end;
+        { a late answer to an earlier question has another number }
         if (Result.Kind = SNMP_RESPONSE)
           and (Result.RequestId = Question.RequestId) then
         begin
+          { a walk of version 1 ends with an error, so it looks itself }
           if (Result.ErrorStatus = 0) or AcceptErrors then
             Exit;
           Oid := '';
+          { counts from 1; 0 names no value }
           if (Result.ErrorIndex >= 1)
             and (Result.ErrorIndex <= Length(Result.Binds)) then
             Oid := Result.Binds[Result.ErrorIndex - 1].Oid;
@@ -940,6 +997,7 @@ begin
           Break;
       until False;
     except
+      { the next attempt }
       on E: EPyTimeoutError do;
       { nobody listens on the port; the agent may be starting }
       on E: EPyConnectionError do
@@ -947,6 +1005,7 @@ begin
           Sleep(Round(SecondsLeft(Deadline) * 1000));
     end;
   end;
+  { the words of pysnmp }
   raise ESnmpTimeout.CreateFmt('No SNMP response received from %s before '
     + 'timeout', [FHost]);
 end;
@@ -958,6 +1017,7 @@ begin
   Result := nil;
   SetLength(Result, Length(Oids));
   for I := 0 to High(Oids) do
+    { a question needs names only }
     Result[I] := NullBind(Oids[I]);
 end;
 
@@ -971,6 +1031,7 @@ var
   Binds: TSnmpBinds;
 begin
   Binds := Get([Oid]);
+  { an agent may answer anything }
   if Length(Binds) <> 1 then
     raise ESnmpFormError.Create('the answer does not fit the question');
   Result := Binds[0];
@@ -991,6 +1052,7 @@ function TSnmpClient.GetBulk(NonRepeaters, MaxRepetitions: Integer;
   const Oids: array of string): TSnmpBinds;
 begin
   NeedVersion2(FVersion);
+  { the first oids once, the others again and again }
   Result := Ask(SNMP_GETBULK, NullBinds(Oids), NonRepeaters,
     MaxRepetitions).Binds;
 end;
@@ -1004,12 +1066,16 @@ begin
   Result := nil;
   Count := 0;
   Top := OidOf(Root);
+  { each question begins behind the last answer }
   Last := Top;
   repeat
     if Bulk then
+      { many rows at once }
       Answer := Ask(SNMP_GETBULK, NullBinds([Last]), 0, FMaxRepetitions)
     else
+      { one after the other }
       Answer := Ask(SNMP_GETNEXT, NullBinds([Last]), 0, 0, True);
+    { version 1 says so at its end }
     if Answer.ErrorStatus = ERR_NO_SUCH_NAME then
       Break;
     if Answer.ErrorStatus <> 0 then
@@ -1018,6 +1084,7 @@ begin
       Break;
     for I := 0 to High(Answer.Binds) do
     begin
+      { the end of the tree, or an object behind it }
       if not Answer.Binds[I].Exists or not IsBelow(Answer.Binds[I].Oid, Top)
         then
       begin
@@ -1029,6 +1096,7 @@ begin
         raise ESnmpError.CreateFmt('OID not increasing: %s after %s',
           [Answer.Binds[I].Oid, Last]);
       Last := Answer.Binds[I].Oid;
+      { room for more }
       if Count = Length(Result) then
         SetLength(Result, Count * 2 + 16);
       Result[Count] := Answer.Binds[I];
@@ -1074,6 +1142,7 @@ var
 begin
   NeedVersion2(FVersion);
   SetLength(All, Length(Binds) + 2);
+  { a trap of version 2c begins with these two }
   All[0] := TimeTicksBind(SYS_UP_TIME, UpTime);
   All[1] := OidBind(SNMP_TRAP_OID, TrapOid);
   for I := 0 to High(Binds) do
@@ -1108,11 +1177,13 @@ begin
   inherited Destroy;
 end;
 
+{ the values stand in the order of the tree }
 { Index is where Oid stands or would stand }
 function TSnmpAgent.Find(const Oid: string; out Index: Integer): Boolean;
 var
   Low, High, Order: Integer;
 begin
+  { a binary search }
   Low := 0;
   High := Length(FBinds) - 1;
   while Low <= High do
@@ -1126,6 +1197,7 @@ begin
     else
       High := Index - 1;
   end;
+  { the place where it belongs }
   Index := Low;
   Result := False;
 end;
@@ -1134,6 +1206,7 @@ procedure TSnmpAgent.Put(const Bind: TSnmpBind; Writable: Boolean);
 var
   Index: Integer;
 begin
+  { a known value is replaced }
   if not Find(Bind.Oid, Index) then
   begin
     System.Insert(Bind, FBinds, Index);
@@ -1160,6 +1233,7 @@ var
   { version 1 refuses the whole question and gives it back }
   procedure Refuse(Status, Index: Integer);
   begin
+    { the first error counts }
     if Answer.ErrorStatus <> 0 then
       Exit;
     Answer.ErrorStatus := Status;
@@ -1172,12 +1246,14 @@ var
   var
     Index: Integer;
   begin
+    { the value itself, or the place where it would stand }
     if Find(Oid, Index) then
       Inc(Index);
     { version 1 has no Counter64 }
     while (Question.Version = svV1) and (Index < Length(FBinds))
       and (FBinds[Index].Kind = SNMP_COUNTER64) do
       Inc(Index);
+    { nothing behind it: the end of the view }
     if Index < Length(FBinds) then
       Exit(FBinds[Index]);
     Result.Oid := Oid;
@@ -1189,6 +1265,7 @@ var
   function Sibling(Index: Integer; const Oid: string): Boolean;
   begin
     Result := (Index >= 0) and (Index < Length(FBinds))
+      { the same object up to the last dot }
       and IsBelow(FBinds[Index].Oid, System.Copy(Oid, 1,
       Oid.LastIndexOf('.')));
   end;
@@ -1198,10 +1275,12 @@ var
     I, Index: Integer;
   begin
     for I := 0 to High(Question.Binds) do
+      { version 1 cannot read a Counter64, so it does not exist there }
       if Find(Question.Binds[I].Oid, Index) and ((Question.Version <> svV1)
         or (FBinds[Index].Kind <> SNMP_COUNTER64)) then
         Answer.Binds[I] := FBinds[Index]
       else if Question.Version = svV1 then
+        { the place counts from 1 }
         Refuse(ERR_NO_SUCH_NAME, I + 1)
       else
       begin
@@ -1236,7 +1315,9 @@ var
     { False if the answer is full }
     function Append: Boolean;
     begin
+      { about the size in the message }
       Inc(Size, Length(Bind.Oid) + Length(Bind.Data) + 8);
+      { at least one value, however large it is }
       Result := (Size <= MAX_ANSWER) or (Answer.Binds = nil);
       if Result then
         System.Insert(Bind, Answer.Binds, Length(Answer.Binds));
@@ -1245,18 +1326,22 @@ var
   begin
     Answer.Binds := nil;
     Size := 0;
+    { in GETBULK the places of the error hold the two numbers }
     Fixed := Question.ErrorStatus;
+    { numbers from outside, so they are brought into range }
     if Fixed < 0 then
       Fixed := 0;
     if Fixed > Length(Question.Binds) then
       Fixed := Length(Question.Binds);
     Repeats := Question.ErrorIndex;
+    { the first ones are asked once }
     for I := 0 to Fixed - 1 do
     begin
       Bind := Following(Question.Binds[I].Oid);
       if not Append then
         Exit;
     end;
+    { the others go on, each from its last answer }
     Last := nil;
     SetLength(Last, Length(Question.Binds));
     for I := Fixed to High(Last) do
@@ -1272,6 +1357,7 @@ var
         if not Append then
           Exit;
       end;
+      { all have reached the end, so more rows would be the same }
       if not Alive then
         Exit;
     end;
@@ -1284,14 +1370,17 @@ var
     { an error of version 2c, and what version 1 calls it }
     procedure RefuseSet(Status: Integer);
     begin
+      { version 1 has fewer names for errors }
       if Question.Version = svV1 then
         if Status = ERR_WRONG_TYPE then
+          { badValue }
           Status := 3
         else
           Status := ERR_NO_SUCH_NAME;
       Refuse(Status, I + 1);
     end;
   begin
+    { first all checks, then all changes }
     for I := 0 to High(Question.Binds) do
       if (FWriteCommunity = '') or (Question.Community <> FWriteCommunity) then
         RefuseSet(ERR_NO_ACCESS)
@@ -1311,17 +1400,21 @@ begin
     Question := DecodeMessage(Wire);
   except
     on E: ESnmpFormError do
+      { what is no message gets no answer }
       Exit('');
   end;
   { who does not know the community gets no answer }
   if (Question.Community <> FReadCommunity) and ((FWriteCommunity = '')
     or (Question.Community <> FWriteCommunity)) then
     Exit('');
+  { answers and traps are not for an agent }
   if not (Question.Kind in [SNMP_GET, SNMP_GETNEXT, SNMP_SET, SNMP_GETBULK])
     or ((Question.Kind = SNMP_GETBULK) and (Question.Version = svV1)) then
     Exit('');
+  { the program can bring its values up to date }
   if Assigned(FOnRefresh) then
     FOnRefresh(Self);
+  { number, version and community go back as they came }
   Answer := Question;
   Answer.Binds := System.Copy(Question.Binds);
   Answer.Kind := SNMP_RESPONSE;
@@ -1335,6 +1428,7 @@ begin
     AnswerSet;
   end;
   Result := Answer.ToWire;
+  { more does not fit into a datagram }
   if Length(Result) > 65000 then
   begin
     Answer.ErrorStatus := ERR_TOO_BIG;
@@ -1347,6 +1441,7 @@ procedure TSnmpAgent.Listen(const Address: string; APort: Integer);
 var
   Place: TSockAddress;
 begin
+  { an agent can move to another place }
   FreeAndNil(FSocket);
   Place := Default(TSockAddress);
   FSocket := TPySocket.Create(FamilyOf(Address, APort, Place), SOCK_DGRAM);
@@ -1362,6 +1457,7 @@ function TSnmpAgent.PortNumber: Integer;
 begin
   if FSocket = nil then
     raise ESnmpError.Create('the agent does not listen');
+  { with port 0 the system has chosen one }
   Result := FSocket.GetSockName.Port;
 end;
 
@@ -1375,11 +1471,13 @@ begin
   FSocket.SetTimeout(Timeout);
   try
     Answer := Handle(FSocket.RecvFromStr(65535, From));
+    { an empty answer means to stay silent }
     if Answer <> '' then
       FSocket.SendToStr(Answer, From);
     Result := True;
   except
     on E: EPyTimeoutError do
+      { nothing has come }
       Result := False;
   end;
 end;

@@ -58,8 +58,11 @@ uses
 {$I servercerts.inc}
 
 const
+  { seconds that any one wait may take, so that a broken test fails and does
+    not hang }
   WAIT = 20;
 
+{ ends a script without an error }
 type
   EKitStop = class(Exception);
 
@@ -96,7 +99,9 @@ type
   end;
 
 var
+  { one server at a time; the steps of a table share it }
   Server: TKitServer;
+  { what the handler printed during the current step }
   Printed: string;
 
 function SplitAt(const S: string; Sep: Char): TStringArray;
@@ -105,6 +110,7 @@ var
 begin
   Result := nil;
   Start := 1;
+  { one position past the end counts as a separator too, for the last part }
   for I := 1 to Length(S) + 1 do
     if (I > Length(S)) or (S[I] = Sep) then
     begin
@@ -131,9 +137,11 @@ begin
         'r': Result := Result + #13;
         'n': Result := Result + #10;
         't': Result := Result + #9;
+        { a bar separates the arguments of a step, so it needs an escape }
         'p': Result := Result + '|';
         'x':
           begin
+            { two digits, as in Python }
             Result := Result + Chr(StrToInt('$' + Copy(S, I + 1, 2)));
             Inc(I, 2);
           end;
@@ -168,6 +176,7 @@ end;
 
 { ---- the server ---- }
 
+{ the function that a thread can start with; it only passes on to the object }
 function RunServer(P: Pointer): PtrInt;
 begin
   TKitServer(P).Execute;
@@ -178,6 +187,7 @@ function TKitServer.Listen: TPySocket;
 begin
   if Pos(':', FHost) > 0 then
     Result := CreateServer(Inet6Addr(FHost, 0), AF_INET6)
+  { port 0: the system picks a free one }
   else
     Result := CreateServer(InetAddr(FHost, 0));
 end;
@@ -185,12 +195,14 @@ end;
 constructor TKitServer.Create(const Script: string; Tls: Boolean;
   const APath, AHost: string);
 begin
+  { a script has one operation on each line }
   FOps := SplitAt(Script, #10);
   FTls := Tls;
   Path := APath;
   FHost := AHost;
   {$IFNDEF WINDOWS}
   if Path <> '' then
+  { AF_UNIX: a path in place of an address and a port }
   begin
     FListener := TPySocket.Create(AF_UNIX, SOCK_STREAM);
     FListener.Bind(UnixAddr(Path));
@@ -202,7 +214,9 @@ begin
     FListener := Listen;
     Port := FListener.GetSockName.Port;
   end;
+  { a client that never comes must not hold the test forever }
   FListener.SetTimeout(WAIT);
+  { last, because the thread uses all of the fields above }
   FThread := BeginThread(@RunServer, Self);
 end;
 
@@ -214,17 +228,20 @@ begin
   if FThread <> TThreadID(0) then
     CloseThread(FThread);
   {$ENDIF}
+  { so that a second call does nothing }
   FThread := TThreadID(0);
 end;
 
 destructor TKitServer.Destroy;
 begin
+  { the thread must have ended before its sockets are freed }
   WaitFor;
   FSock.Free;
   FData.Free;
   FDListener.Free;
   FListener.Free;
   FContext.Free;
+  { the file of a Unix socket is not removed by closing it }
   if Path <> '' then
     DeleteFile(Path);
   inherited Destroy;
@@ -235,6 +252,7 @@ var
   Name: string;
   F: TFileStream;
 begin
+  { made for the first TLS connection only, and used for all of them }
   if FContext = nil then
   begin
     { a certificate chain can only come from a file }
@@ -249,6 +267,8 @@ begin
       DeleteFile(Name);
     end;
   end;
+  { the new socket has taken over the connection, so the old object is only a
+    shell }
   Result := FContext.WrapSocket(Sock, True);
   FreeAndNil(Sock);
 end;
@@ -273,10 +293,12 @@ begin
         Break;
       P := P + J - 1;
       J := P + Length(Key);
+      { 127.0.0.1:80 inside of 127.0.0.1:8080 is another port }
       if (J <= Length(Result)) and (Result[J] in ['0'..'9']) then
         Continue;
       Result := Copy(Result, 1, P - 1) + HOSTS[I] + '<port>' +
         Copy(Result, J, MaxInt);
+      { 6 is the length of <port> }
       J := P + Length(HOSTS[I]) + 6;
     end;
   end;
@@ -286,6 +308,8 @@ procedure TKitServer.Note(S: string; const Mark: string);
 var
   P: Integer;
 begin
+  { the FTP client names its own port, which differs in each run: it is kept
+    for dconnect, and the log gets a word in its place }
   if (Copy(S, 1, 5) = 'PORT ') or (Copy(S, 1, 5) = 'EPRT ') then
   begin
     P := Pos(#13, S);
@@ -307,6 +331,7 @@ var
   More: string;
   Have: Integer;
 begin
+  { look in what is there, and read more only when that is not enough }
   while True do
   begin
     Have := 0;
@@ -316,6 +341,7 @@ begin
       'bytes':
         if Length(FBuf) >= N then
           Have := N;
+      { the end of a message in SMTP and POP3: a point alone on its line }
       'dot':
         if Copy(FBuf, 1, 3) = '.'#13#10 then
           Have := 3
@@ -325,6 +351,7 @@ begin
           if Have > 0 then
             Inc(Have, 4);
         end;
+      { the head of an HTTP request ends with an empty line }
       'head':
         begin
           Have := Pos(#13#10#13#10, FBuf);
@@ -338,15 +365,18 @@ begin
             Inc(Have, Length(Stop) - 1);
         end;
     end;
+    { eof has no case above: it always reads on until the client closes }
     if Have = 0 then
     begin
       More := FSock.RecvStr(65536);
       FBuf := FBuf + More;
+      { the client closed: what is left is the answer, whole or not }
       if More = '' then
         Have := Length(FBuf)
       else
         Continue;
     end;
+    { the rest stays for the next operation }
     Result := Copy(FBuf, 1, Have);
     Delete(FBuf, 1, Have);
     Exit;
@@ -358,9 +388,11 @@ var
   P: Integer;
 begin
   Result := S;
+  { the address of the data connection, for the answers to PASV and EPSV }
   if FDListener <> nil then
   begin
     P := FDListener.GetSockName.Port;
+    { PASV gives the port as two bytes, the higher one first }
     Result := StringReplace(Result, '%P', Format('127,0,0,1,%d,%d',
       [P shr 8, P and 255]), []);
     Result := StringReplace(Result, '%E', IntToStr(P), []);
@@ -380,6 +412,7 @@ begin
   P := Pos(' ', Op + ' ');
   Verb := Copy(Op, 1, P - 1);
   Arg := Copy(Op, P + 1, MaxInt);
+  { the operations are those of netscript.py, under the same names }
   case Verb of
     'send':
       FSock.SendAllStr(Text(Arg));
@@ -402,9 +435,11 @@ begin
       (FSock as TSSLSocket).Unwrap;
     'accept':
       begin
+        { a script can take several connections, one after the other }
         FreeAndNil(FSock);
         FBuf := '';
         FSock := FListener.Accept(Peer);
+        { not a client but EndServer, see there }
         if (FPoke > 0) and (Peer.Port = FPoke) then
           raise EKitStop.Create('');
         FSock.SetTimeout(WAIT);
@@ -414,10 +449,12 @@ begin
     'pause':
       Sleep(StrToInt(Arg));
     'reset':
+      { the client sees a connection that breaks and does not end properly }
       begin
         { struct linger: two ints, or two shorts on Windows }
         Linger := nil;
         SetLength(Linger, {$IFDEF WINDOWS} 4 {$ELSE} 8 {$ENDIF});
+        { on, with a time of 0: closing sends a reset }
         Linger[0] := 1;
         FSock.SetSockOpt(SOL_SOCKET, SO_LINGER, Linger);
         FSock.Close;
@@ -425,6 +462,7 @@ begin
       end;
     'listen':
       begin
+        { a second port for the data, as FTP servers in passive mode have it }
         FreeAndNil(FDListener);
         FDListener := Listen;
         FDListener.SetTimeout(WAIT);
@@ -435,8 +473,10 @@ begin
         FData := FDListener.Accept;
         FData.SetTimeout(WAIT);
       end;
+    { active mode: the server connects to the port that the client named }
     'dconnect':
       begin
+        { EPRT |1|address|port| against PORT a,b,c,d,high,low }
         if Pos('|', FAddress) > 0 then
           N := StrToInt(SplitAt(FAddress, '|')[3])
         else
@@ -467,6 +507,8 @@ begin
       end;
     'dclose':
       begin
+        { FData is nil before anything can fail, so the destructor will not
+          free it again }
         Old := FData;
         FData := nil;
         try
@@ -486,18 +528,23 @@ var
   I: Integer;
   Rest: string;
 begin
+  { every script begins with a client }
   Perform('accept');
   for I := 0 to High(FOps) do
     if FOps[I] <> '' then
       Perform(FOps[I]);
+  { the client sees the end, and may still send something }
   FSock.Shutdown(SHUT_WR);
   if FSock is TSSLSocket then
+    { with TLS the rest is only the shutdown message; what a client may still
+      send is not logged }
     repeat
       Rest := FSock.RecvStr(65536);
     until Rest = ''
   else
   begin
     Rest := Take('eof');
+    { a rest that nobody expected is shown, so that the test fails }
     if (Rest <> '') and not FQuiet then
       Note(Rest, 'rest ');
   end;
@@ -513,6 +560,7 @@ begin
         { the client may leave when it likes };
       on E: EKitStop do
         { reset };
+      { into the log and not out of the thread, where nobody would see it }
       on E: Exception do
         FLog := FLog + #10'the server failed: ' + E.Message;
     end;
@@ -539,6 +587,7 @@ end;
 
 function KitPath: string;
 begin
+  { there must be a server }
   Result := Server.Path;
 end;
 
@@ -606,6 +655,7 @@ var
   Poke: TPySocket;
   Addr: TSockAddress;
 begin
+  { '' closes the client first, because the server waits for its end }
   try
     Handler('', nil);
   except
@@ -613,6 +663,7 @@ begin
       { it may be closed already };
   end;
   Result := '';
+  { nothing to end }
   if Server = nil then
     Exit;
   if (Server.FSock = nil) and (Server.Path = '') then
@@ -633,6 +684,8 @@ begin
           Poke.Bind(InetAddr(Server.FHost, 0));
           Addr := InetAddr(Server.FHost, Server.Port);
         end;
+        { its port is known before it connects, so the server can tell it from
+          a client that comes at the same time }
         Server.FPoke := Poke.GetSockName.Port;
         Poke.SetTimeout(WAIT);
         Poke.Connect(Addr);
@@ -644,6 +697,7 @@ begin
       Poke.Free;
     end;
   end;
+  { the log is only complete when the thread is done }
   Server.WaitFor;
   Result := Server.FLog;
   FreeAndNil(Server);
@@ -664,6 +718,7 @@ begin
   if (Verb = 'server') or (Verb = 'tlsserver') or (Verb = 'unixserver') or
     (Verb = 'server6') then
   begin
+    { a step for a new server ends the old one }
     EndServer(Handler);
     if Verb = 'unixserver' then
       Server := TKitServer.Create(Rest, False, GetTempFileName)
@@ -676,14 +731,18 @@ begin
     Result := EndServer(Handler)
   else
   begin
+    { a verb without a bar gets no arguments at all }
     Args := nil;
     if Rest <> '' then
       Args := SplitAt(Rest, '|');
     for I := 0 to High(Args) do
+      { after the split, so that \p can stand for a bar inside of an argument
+        }
       Args[I] := Unescape(Args[I]);
     try
       Result := Handler(Verb, Args);
     except
+      { an exception is an answer too, written as Python shows it }
       on E: Exception do
       begin
         { what the handler had already put into its result }
@@ -692,6 +751,7 @@ begin
           Result := ErrorText(E);
         if Result = '' then
           if E is EPyError then
+            { the name that Python gives the error }
             Result := EPyError(E).PyName + ': ' + E.Message
           else if Copy(E.ClassName, 1, 7) = 'ECodecs' then
             Result := Copy(E.ClassName, 8, 100) + ': ' + E.Message
@@ -699,6 +759,7 @@ begin
             Result := E.ClassName + ': ' + E.Message;
       end;
     end;
+    { what was printed comes before the result, as on a screen }
     Result := Printed + Result;
   end;
 end;
@@ -706,6 +767,7 @@ end;
 function HaveIPv6: Boolean;
 begin
   try
+    { the only sure test is to listen there }
     CreateServer(Inet6Addr('::1', 0), AF_INET6).Free;
     Result := True;
   except
@@ -720,6 +782,7 @@ var
   I: Integer;
   Title, Got: string;
 begin
+  { a title says for which systems the steps after it are meant }
   Title := '';
   for I := 0 to High(Steps) do
     if Steps[I].C = '' then

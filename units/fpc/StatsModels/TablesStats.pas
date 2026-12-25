@@ -59,6 +59,7 @@ var
 begin
   X := nil;
   Names := nil;
+  { 1 with a constant, else 0: where the given columns begin }
   First := Ord(AddConst);
   SetLength(X, First + Length(XCols));
   SetLength(Names, First + Length(XCols));
@@ -90,6 +91,8 @@ begin
   Columns[0] := YCol;
   for I := 0 to High(XCols) do
     Columns[I + 1] := XCols[I];
+  { the rows with a value in every column; missing ones would spoil the
+    regression }
   Complete := Tables.TableDropMissing(T, Columns);
   TakeRegressors(Complete, XCols, AddConst, X, Names);
   Result := StatsModels.Ols(
@@ -104,6 +107,8 @@ begin
   if Length(R.Names) <> Length(R.Params) then
     raise EStatsError.Create('TableOlsCoefs needs a name for every ' +
       'coefficient, as TableOls gives them');
+  { the interval belongs to the same coefficients, so it goes into the same
+    table }
   StatsModels.OlsConfInt(R, Lower, Upper, Alpha);
   Result := Tables.TableCreate;
   Tables.TableAddStringColumn(Result, 'term', TTableStringData(R.Names));
@@ -142,11 +147,13 @@ var
   R: TRollingOlsResult;
   G, I, J, K, Row: Integer;
 begin
+  { the columns with their gaps, which RollingOls skips }
   Y := TDoubleArray(Tables.TableColumnValues(T, YCol));
   TakeRegressors(T, XCols, AddConst, X, Names);
   if Length(Keys) > 0 then
     Series := Tables.TableGroupRows(T, Keys)
   else
+  { without keys the whole table is one series }
   begin
     Series := nil;
     SetLength(Series, 1, Length(Y));
@@ -158,11 +165,13 @@ begin
     for K := 0 to 2 do
     begin
       SetLength(Found[J][K], Length(Y));
+      { rows without a full window stay missing }
       for I := 0 to High(Y) do
         Found[J][K][I] := MathX.NaN;
     end;
   for G := 0 to High(Series) do
   begin
+    { the rows of this group, close together and in order }
     PartY := nil;
     PartX := nil;
     SetLength(PartY, Length(Series[G]));
@@ -176,6 +185,7 @@ begin
     end;
     R := StatsModels.RollingOls(PartY, PartX, Window);
     StatsModels.RollingOlsConfInt(R, Lower, Upper, Alpha);
+    { back to the places in the table }
     for I := 0 to High(Series[G]) do
     begin
       Row := Series[G][I];
@@ -187,6 +197,7 @@ begin
       end;
     end;
   end;
+  { a column for each regressor, and two for its bounds }
   for J := 0 to High(X) do
   begin
     PutFloats(T, Prefix + Names[J], Found[J][0]);
@@ -208,6 +219,8 @@ begin
     raise EStatsError.CreateFmt('the decomposition has %d values and the ' +
       'table %d rows', [Length(D.Trend), Tables.TableRowCount(T)]);
   PutFloats(T, Prefix + 'trend', D.Trend);
+  { one season needs no number in its name; several are told apart by their
+    period }
   if Length(D.Seasonal) = 1 then
     PutFloats(T, Prefix + 'seasonal', D.Seasonal[0])
   else

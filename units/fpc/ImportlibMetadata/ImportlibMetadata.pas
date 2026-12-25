@@ -330,6 +330,7 @@ uses
 { ---- helpers ---- }
 
 var
+  { made at the first use and freed at the end of the program }
   GHost: TPathLib = nil;
   GPosix: TPathLib = nil;
 
@@ -387,15 +388,18 @@ begin
   I := 1;
   while I <= Length(Text) do
   begin
+    { the line ends below 128 that Python knows }
     if Text[I] in [#10, #13, #11, #12, #28, #29, #30] then
     begin
       Result := Result + [Copy(Text, Start, I - Start)];
+      { CR and LF together are one line end }
       if (Text[I] = #13) and (I < Length(Text)) and (Text[I + 1] = #10) then
         Inc(I);
       Start := I + 1;
     end;
     Inc(I);
   end;
+  { the last line has no line end }
   if Start <= Length(Text) then
     Result := Result + [Copy(Text, Start, MaxInt)];
 end;
@@ -403,6 +407,7 @@ end;
 { str.strip() of ASCII white space }
 function PyStrip(const S: string): string;
 begin
+  { Trim also takes away control characters }
   Result := Trim(S);
   while (Result <> '') and (Result[1] in [#9..#13, ' ', #28..#31]) do
     Delete(Result, 1, 1);
@@ -420,6 +425,7 @@ begin
   I := 1;
   while I <= Length(S) do
   begin
+    { skip the white space before the next word }
     while (I <= Length(S)) and (S[I] in [#9..#13, ' ', #28..#31]) do
       Inc(I);
     if I > Length(S) then
@@ -444,6 +450,7 @@ var
   I, J: Integer;
   S: string;
 begin
+  { insertion sort: the lists are short }
   for I := 1 to High(A) do
   begin
     S := A[I];
@@ -463,6 +470,7 @@ var
 begin
   Result := nil;
   Start := 1;
+  { one step past the end closes the last part }
   for I := 1 to Length(S) + 1 do
     if (I > Length(S)) or (S[I] = '.') then
     begin
@@ -477,6 +485,7 @@ constructor EPackageNotFoundError.CreateName(const AName: string);
 begin
   inherited Create('No package metadata was found for ' + AName);
   FName := AName;
+  { this field belongs to the import error above }
   ImportName := AName;
 end;
 
@@ -510,6 +519,7 @@ function PairParse(const Text: string): TPair;
 var
   I: Integer;
 begin
+  { only the first equals sign divides }
   I := Pos('=', Text);
   if I = 0 then
     raise EPyTypeError.Create('Pair.__new__() missing 1 required ' +
@@ -539,6 +549,7 @@ begin
   begin
     Value := PyStrip(Lines[I]);
     { filter(filter_, ...): None keeps what is true }
+    { either skip empty lines and comments, or only empty lines }
     if Valid then
     begin
       if not ValidLine(Value) then
@@ -570,6 +581,7 @@ begin
   Result := nil;
   Sections := SectionedRead(Text, True);
   for I := 0 to High(Sections) do
+    { lines before the first section do not count }
     if Sections[I].HasName then
     begin
       P.Name := Sections[I].Name;
@@ -590,6 +602,7 @@ type
   private
     FName, FValue, FGroup: string;
     FDist: IDistribution;
+    { the match belongs to the caller, who has to free it }
     function MatchValue: TReMatch;
   public
     constructor Create(const AName, AValue, AGroup: string);
@@ -666,6 +679,7 @@ begin
   M := MatchValue;
   try
     ModuleName := M.Group('module');
+    { group 3 is the attribute, and may be missing }
     if M.Start(3) >= 0 then
       Attrs := M.Group('attr')
     else
@@ -673,6 +687,7 @@ begin
   finally
     M.Free;
   end;
+  { load the module, then walk down its attributes }
   Current := ImportModule(ModuleName);
   Result := ModuleObj(Current);
   Parts := SplitDots(Attrs);
@@ -682,6 +697,7 @@ begin
     { filter(None, ...) }
     if Part = '' then
       Continue;
+    { only a module has attributes here }
     if not ((Result.Kind = mvObject) and Supports(Result.Obj, IModule, Obj))
       then
       raise EPyAttributeError.Create('''' + ModuleName + ''' has no ' +
@@ -727,6 +743,7 @@ var
 begin
   M := MatchValue;
   try
+    { group 5 is the text in square brackets }
     if M.Start(5) >= 0 then
       E := M.Group('extras')
     else
@@ -739,6 +756,7 @@ end;
 
 function TEntryPoint.ForDist(const ADist: IDistribution): IEntryPoint;
 begin
+  { a cycle of references is no danger: the distribution keeps no list }
   FDist := ADist;
   Result := Self;
 end;
@@ -759,11 +777,13 @@ begin
       'group': Got := FGroup;
       'module': Got := Module;
       'attr':
+        { None is not equal to any text }
         if not Attr(Got) then
           Exit(False);
       'extras':
         begin
           E := Extras;
+          { the extras as one text, with commas }
           Got := '';
           for J := 0 to High(E) do
           begin
@@ -776,6 +796,7 @@ begin
       raise EPyAttributeError.Create('''EntryPoint'' object has no ' +
         'attribute ''' + Keys[I] + '''');
     end;
+    { all given values must fit }
     if Got <> Values[I] then
       Exit(False);
   end;
@@ -795,6 +816,7 @@ begin
   Warn('EntryPoint tuple interface is deprecated. Access members by name.',
     EDeprecationWarning);
   K := Key;
+  { -1 is the last one, as in Python }
   if I < 0 then
     I := I + Length(K);
   if (I < 0) or (I > High(K)) then
@@ -808,6 +830,7 @@ var
 begin
   for I := 0 to High(A) do
     if A[I] <> B[I] then
+      { the first difference decides }
       Exit(A[I] < B[I]);
   Result := False;
 end;
@@ -862,6 +885,7 @@ function UniqueSorted(A: TStringArray): TStringArray;
 var
   I: Integer;
 begin
+  { after sorting, equal names stand side by side }
   SortStrings(A);
   Result := nil;
   for I := 0 to High(A) do
@@ -898,6 +922,7 @@ begin
   Result.Items := nil;
   Pairs := SectionPairs(Text);
   for I := 0 to High(Pairs) do
+    { the section is the group, the pair is name and value }
     Result.Items := Result.Items + [NewEntryPoint(Pairs[I].Value.Name,
       Pairs[I].Value.Value, Pairs[I].Name).ForDist(Dist)];
 end;
@@ -909,6 +934,7 @@ var
   I: Integer;
 begin
   I := Pos('=', Spec);
+  { no equals sign: all of it is the mode }
   if I = 0 then
   begin
     Result.Mode := Spec;
@@ -985,6 +1011,7 @@ end;
 
 function TFileSimplePath.JoinPath(const Child: string): ISimplePath;
 begin
+  { PathLib has a routine for this, and so has the class here }
   Result := TFileSimplePath.Create(PathLib.PathJoin(FPath, Child));
 end;
 
@@ -1018,6 +1045,7 @@ constructor TZipSimplePath.Create(APath: TZipPath);
 begin
   inherited Create;
   FPath := APath;
+  { the reference keeps the object alive as long as this one lives }
   FRef := APath;
 end;
 
@@ -1031,14 +1059,17 @@ function TZipSimplePath.Parent: ISimplePath;
 var
   ParentAt: string;
 begin
+  { the root of the archive: the parent is the folder of the zip file }
   if FPath.At = '' then
     { self.filename.parent }
     Exit(TFileSimplePath.Create(PathFromPure(PurePathParent(PathCreate(
       FPath.Root.Filename).Pure))));
   ParentAt := FPath.At;
+  { a folder in a zip file ends with a slash }
   while (ParentAt <> '') and (ParentAt[Length(ParentAt)] = '/') do
     Delete(ParentAt, Length(ParentAt), 1);
   ParentAt := PosixPath.DirName(ParentAt);
+  { the result is a folder too }
   if ParentAt <> '' then
     ParentAt := ParentAt + '/';
   Result := TZipSimplePath.Create(TZipPath.Create(FPath.Root, ParentAt));
@@ -1090,8 +1121,10 @@ const
 { Correct for RFC822 indentation }
 function Redent(const Value: string): string;
 begin
+  { only a value with more than one line has an indent }
   if (Value = '') or (Pos(#10, Value) = 0) then
     Exit(Value);
+  { the first line gets the same indent, then all of them lose it }
   Result := Dedent(StringOfChar(' ', 8) + Value);
 end;
 
@@ -1109,9 +1142,11 @@ begin
   for I := 0 to High(Headers) do
   begin
     FNames := FNames + [Headers[I].Name];
+    { the lines of a value go in by 8 spaces in the file }
     FValues := FValues + [Redent(Headers[I].Value.S)];
   end;
   Payload := Orig.GetPayload;
+  { the text after the headers is the long description }
   if Payload.Has and (Payload.S <> '') then
   begin
     FNames := FNames + ['Description'];
@@ -1129,6 +1164,7 @@ var
   I: Integer;
 begin
   for I := 0 to High(FNames) do
+    { case does not matter in the names of headers }
     if LowerCase(FNames[I]) = LowerCase(Item) then
       Exit(True);
   Result := False;
@@ -1162,6 +1198,7 @@ begin
   for I := 0 to High(FNames) do
     if LowerCase(FNames[I]) = LowerCase(Name) then
       Values := Values + [FValues[I]];
+  { False stands for None }
   Result := Values <> nil;
 end;
 
@@ -1202,6 +1239,7 @@ begin
     Key := FNames[I];
     if IsMultipleUse(Key) then
     begin
+      { all values of this name, as a list }
       GetAll(Key, All);
       V := StrArrayJson(All);
     end
@@ -1209,10 +1247,12 @@ begin
     begin
       Item := GetItem(Key);
       if Key = 'Keywords' then
+        { keywords are divided by white space }
         V := StrArrayJson(ReSplit('\s+', Item.S))
       else
         V := JsonString(Item.S);
     end;
+    { the names in JSON have small letters and underscores }
     TK := StringReplace(LowerCase(Key), '-', '_', [rfReplaceAll]);
     { dict(...): a later key replaces the value in its place }
     J := IndexOfStr(Result.Keys, TK);
@@ -1238,12 +1278,14 @@ var
   Text: string;
   Msg: TMessage;
 begin
+  { the file METADATA of a wheel, or PKG-INFO of an egg }
   if not (ReadText('METADATA', Text) and (Text <> '')) then
     if not (ReadText('PKG-INFO', Text) and (Text <> '')) then
       { This last clause is here to support old egg-info files. }
       if not ReadText('', Text) then
         raise EPyTypeError.Create('initial_value must be str or None, ' +
           'not NoneType');
+  { the format is that of an e-mail header }
   Msg := MessageFromString(Text);
   try
     Result := TPackageMetadata.Create(Msg);
@@ -1288,6 +1330,7 @@ var
 begin
   Lines := nil;
   Result := ReadText('RECORD', Text) and (Text <> '');
+  { RECORD is a CSV file with name, hash and size }
   if Result then
     Lines := SplitLines(Text);
 end;
@@ -1304,17 +1347,22 @@ begin
   Lines := nil;
   Result := ReadText('installed-files.txt', Text) and (Text <> '');
   Sub := SubDir;
+  { without the folder the names cannot be resolved }
   if not Result or (Sub = nil) then
     Exit(False);
+  { a folder in a zip file cannot do this }
   if not ((Sub as TObject) is TFileSimplePath) then
     raise EPyAttributeError.Create('''Path'' object has no attribute ' +
       '''resolve''');
+  { the folder where the packages are installed }
   Base := PathResolve((LocateFile('') as TObject as TFileSimplePath).FPath);
   Names := SplitLines(Text);
   for I := 0 to High(Names) do
   begin
+    { the names are relative to the folder of the metadata }
     P := PathResolve(PathLib.PathJoin(TFileSimplePath(Sub as TObject).FPath,
       Names[I]));
+    { quoted, as the result is read as CSV }
     Lines := Lines + ['"' + PurePathAsPosix(PurePathRelativeTo(P.Pure,
       Base.Pure, True)) + '"'];
   end;
@@ -1332,6 +1380,7 @@ begin
   begin
     Lines := SplitLines(Text);
     for I := 0 to High(Lines) do
+      { quoted, as the result is read as CSV }
       Lines[I] := '"' + Lines[I] + '"';
   end;
 end;
@@ -1346,6 +1395,7 @@ var
   F: TPackagePath;
 begin
   List := nil;
+  { three places, tried in this order }
   if not ReadFilesDistinfo(Lines) then
     if not ReadFilesEgginfoInstalled(Lines) then
       if not ReadFilesEgginfoSources(Lines) then
@@ -1362,6 +1412,7 @@ begin
         'make_file() takes from 1 to 3 positional arguments but %d were ' +
         'given', [Length(Rows[I])]));
     F.Path := PurePosixPath(Rows[I][0]);
+    { an empty field counts as missing }
     F.HasHash := (Length(Rows[I]) > 1) and (Rows[I][1] <> '');
     if F.HasHash then
       F.Hash := FileHashOf(Rows[I][1]);
@@ -1391,6 +1442,7 @@ var
   I: Integer;
   Conditions: TStringArray;
 begin
+  { the form is extra:marker, and both parts can be empty }
   I := Pos(':', Section);
   if I = 0 then
   begin
@@ -1402,6 +1454,7 @@ begin
     Extra := Copy(Section, 1, I - 1);
     Markers := Copy(Section, I + 1, MaxInt);
   end;
+  { the brackets keep an "or" inside the marker together }
   if (Extra <> '') and (Markers <> '') then
     Markers := '(' + Markers + ')';
   Conditions := nil;
@@ -1442,6 +1495,7 @@ var
   Source: string;
 begin
   { _read_dist_info_reqs, then _read_egg_info_reqs }
+  { a wheel lists them in the metadata, an egg in its own file }
   Result := Metadata.GetAll('Requires-Dist', Reqs) and (Reqs <> nil);
   if Result then
     Exit;
@@ -1454,6 +1508,7 @@ end;
 
 function TDistribution.TypeName: string;
 begin
+  { without the T of Pascal }
   Result := Copy(ClassName, 2, MaxInt);
 end;
 
@@ -1465,11 +1520,13 @@ begin
   if AName = '' then
     raise EPyValueError.Create('A distribution name is required.');
   C := NewContext;
+  { look on the whole search path for this name }
   C.Name := AName;
   C.HasName := True;
   Found := Discover(C);
   if Length(Found) = 0 then
     raise EPackageNotFoundError.CreateName(AName);
+  { the first one on the path wins }
   Result := Found[0];
 end;
 
@@ -1489,6 +1546,7 @@ begin
     else
     begin
       Obj := SysMetaPath[I] as TObject;
+      { the path finder of Importlib does not know of metadata itself }
       if Obj is TPathFinder then
         Result := Result + MetadataFindDistributions(Context);
     end;
@@ -1520,6 +1578,7 @@ begin
   try
     Text := FPath.JoinPath(Filename).ReadText('utf-8');
   except
+    { a missing file is no error, the caller only gets False }
     on EPyFileNotFoundError do
       Result := False;
     on EPyIsADirectoryError do
@@ -1531,6 +1590,7 @@ begin
     on EZipKeyError do
       Result := False;
     on E: EPathLibOSError do
+      { EPERM, ENOENT, EACCES, ENOTDIR, EISDIR }
       if E.Errno in [1, 2, 13, 20, 21] then
         Result := False
       else
@@ -1540,6 +1600,7 @@ end;
 
 function TPathDistribution.LocateFile(const Path: string): ISimplePath;
 begin
+  { the metadata lies next to the packages }
   Result := FPath.Parent.JoinPath(Path);
 end;
 
@@ -1550,9 +1611,11 @@ var
 begin
   Parts := HostOsPath.SplitExt(Stem);
   Name := '';
+  { other folders tell nothing by their names }
   if (Parts.Tail <> '.dist-info') and (Parts.Tail <> '.egg-info') then
     Exit(False);
   Name := Parts.Head;
+  { the version follows the first minus }
   I := Pos('-', Name);
   if I > 0 then
     Name := Copy(Name, 1, I - 1);
@@ -1570,6 +1633,7 @@ begin
     Result := PreparedNormalize(StemName)
   else
     Result := '';
+  { the name of the folder did not help, so read the file }
   if Result = '' then
     Result := inherited NormalizedName;
 end;
@@ -1608,6 +1672,7 @@ begin
   begin
     if Name[I] in ['-', '_', '.'] then
     begin
+      { a run of signs becomes one underscore }
       while (I <= Length(Name)) and (Name[I] in ['-', '_', '.']) do
         Inc(I);
       Result := Result + '_';
@@ -1622,6 +1687,7 @@ end;
 
 function PreparedLegacyNormalize(const Name: string): string;
 begin
+  { old eggs keep the dots }
   Result := StringReplace(LowerCase(Name), '-', '_', [rfReplaceAll]);
 end;
 
@@ -1638,6 +1704,7 @@ begin
 end;
 
 { __bool__ }
+{ an empty name means all distributions }
 function PreparedTrue(const P: TPrepared): Boolean;
 begin
   Result := P.HasName and (P.Name <> '');
@@ -1694,6 +1761,7 @@ var
   I: Integer;
 begin
   I := IndexOfStr(G.Keys, Key);
+  { a new key, with an empty list }
   if I < 0 then
   begin
     G.Keys := G.Keys + [Key];
@@ -1713,6 +1781,7 @@ begin
   if I < 0 then
     Exit;
   for J := 0 to High(G.Paths[I]) do
+    { a distribution is only made when it is asked for }
     Result := Result + [IDistribution(TPathDistribution.Create(
       G.Paths[I][J]))];
 end;
@@ -1728,6 +1797,7 @@ end;
 
 function EndsWith(const S, Suffix: string): Boolean;
 begin
+  { long enough, and the same end }
   Result := (Length(S) >= Length(Suffix)) and
     (Copy(S, Length(S) - Length(Suffix) + 1, MaxInt) = Suffix);
 end;
@@ -1738,6 +1808,7 @@ var
   I: Integer;
 begin
   Result := Low;
+  { the ending of the folder first, then the version }
   I := LastDelimiter('.', Result);
   if I > 0 then
     Result := Copy(Result, 1, I - 1)
@@ -1758,12 +1829,14 @@ var
 begin
   inherited Create;
   FP := TFastPath(Path);
+  { the path itself can be an egg }
   Base := LowerCase(HostOsPath.BaseName(FP.Root));
   BaseIsEgg := EndsWith(Base, '.egg');
   Children := FP.Children;
   for I := 0 to High(Children) do
   begin
     Low := LowerCase(Children[I]);
+    { metadata next to the packages }
     if EndsWith(Low, '.dist-info') or EndsWith(Low, '.egg-info') then
     begin
       { rpartition is faster than splitext and suitable for this
@@ -1771,6 +1844,7 @@ begin
       Name := StemName(Low);
       GroupAdd(FInfos, PreparedNormalize(Name), FP.JoinPath(Children[I]));
     end
+    { metadata inside an egg, which has its name outside }
     else if BaseIsEgg and (Low = 'egg-info') then
     begin
       Name := StemName(Base);
@@ -1782,6 +1856,7 @@ end;
 
 function TLookup.Search(const Prepared: TPrepared): TDistributionArray;
 begin
+  { both kinds, or everything without a name }
   if PreparedTrue(Prepared) then
     Result := GroupGet(FInfos, Prepared.Normalized) +
       GroupGet(FEggs, Prepared.LegacyNormalized)
@@ -1812,6 +1887,7 @@ end;
 
 function TFastPath.JoinPath(const Child: string): ISimplePath;
 begin
+  { set once the root has turned out to be a zip file }
   if FZip <> nil then
     Result := TZipSimplePath.Create(FZip.JoinPath([Child]) as TObject as
       TZipPath)
@@ -1824,9 +1900,11 @@ var
   Dir: string;
 begin
   Dir := FRoot;
+  { an empty entry is the current folder }
   if Dir = '' then
     Dir := '.';
   try
+    { a folder in most cases, then a zip file, else nothing }
     Exit(OsListdir(Dir));
   except
     on Exception do ;
@@ -1846,6 +1924,7 @@ var
   I, J: Integer;
   Child: string;
 begin
+  { fails when it is no zip file }
   ZipPath := TZipPath.Create(TZipRoot.Create(FRoot));
   FZipRef := ZipPath;
   FZip := ZipPath;
@@ -1854,6 +1933,7 @@ begin
   for I := 0 to High(Names) do
   begin
     Child := Names[I];
+    { only the first part of each name, and once only }
     J := Pos('/', Child);
     if J > 0 then
       Child := Copy(Child, 1, J - 1);
@@ -1867,6 +1947,7 @@ var
   I: Integer;
   E: TLookupEntry;
 begin
+  { the same time of change means the same content }
   for I := 0 to High(FLookups) do
     if (FLookups[I].HasMtime = HasMtime) and
       (not HasMtime or (FLookups[I].Mtime = Mtime)) then
@@ -1896,6 +1977,7 @@ begin
     end;
   end;
   Result := Lookup(Has, Mtime).Search(Prepared);
+{ a new look at the folder only when its time has changed }
 end;
 
 { FastPath(root): one object for each root }
@@ -1905,6 +1987,7 @@ var
 begin
   if FastPaths = nil then
   begin
+    { kept for the whole program, as in Python }
     FastPaths := TStringList.Create;
     FastPaths.CaseSensitive := True;
     FastPaths.OwnsObjects := True;
@@ -1929,12 +2012,14 @@ begin
   Paths := ContextPath(Context);
   Result := nil;
   for I := 0 to High(Paths) do
+    { in the order of the search path }
     Result := Result + FastPathOf(Paths[I]).Search(Prepared);
 end;
 
 procedure InvalidateMetadataCaches;
 begin
   if FastPaths <> nil then
+    { the list owns the objects, so this frees them }
     FastPaths.Clear;
 end;
 
@@ -1984,6 +2069,7 @@ begin
   for I := 0 to High(Dists) do
   begin
     K := Dists[I].NormalizedName;
+    { the first one on the path hides the others }
     if IndexOfStr(Seen, K) < 0 then
     begin
       Seen := Seen + [K];
@@ -1999,6 +2085,7 @@ var
   All: TEntryPoints;
 begin
   All.Items := nil;
+  { a hidden older version must not add its entries }
   Dists := Unique(Distributions);
   for I := 0 to High(Dists) do
     All.Items := All.Items + Dists[I].EntryPoints.Items;
@@ -2045,12 +2132,14 @@ begin
   for I := 0 to High(List) do
   begin
     Parts := PurePathParts(List[I].Path);
+    { inside a folder: the folder is the package }
     if Length(Parts) > 1 then
     begin
       Name := Parts[0];
       Found := True;
     end
     else
+      { a single file: its name without the ending }
       Name := GetModuleName(PurePathToString(List[I].Path), Found);
     { importable_name, and None filtered out }
     if Found and (Pos('.', Name) = 0) and (IndexOfStr(Result, Name) < 0) then
@@ -2071,17 +2160,20 @@ begin
   for I := 0 to High(All) do
   begin
     Pkgs := TopLevelDeclared(All[I]);
+    { no such file, so guess from the list of files }
     if Pkgs = nil then
       Pkgs := TopLevelInferred(All[I]);
     for J := 0 to High(Pkgs) do
     begin
       K := IndexOfStr(Packages, Pkgs[J]);
+      { a package that no other distribution has shown so far }
       if K < 0 then
       begin
         Packages := Packages + [Pkgs[J]];
         SetLength(Dists, Length(Packages));
         K := High(Packages);
       end;
+      { more than one distribution can give the same package }
       Dists[K] := Dists[K] + [All[I].Metadata['Name'].S];
     end;
   end;

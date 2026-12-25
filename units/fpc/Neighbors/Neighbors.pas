@@ -176,12 +176,14 @@ uses
   Math, Tables;
 
 const
+  { a branch with fewer rows is searched row by row }
   cLeafRows = 16;
   { with more columns than this, a tree looks at almost all rows }
   cTreeColumns = 20;
 
 procedure CheckCount(Count, Rows: Integer);
 begin
+  { the same messages as scikit-learn }
   if Count < 1 then
     raise EMlError.CreateFmt('Expected n_neighbors > 0. Got %d', [Count]);
   if Count > Rows then
@@ -203,8 +205,11 @@ begin
     raise EMlError.Create('There are no rows to search in');
   FPoints := Prepared(X);
   SetLength(FOrder, Length(FPoints));
+  { the tree orders the numbers of the rows; the rows stay where they are }
   for I := 0 to High(FOrder) do
     FOrder[I] := I;
+  { the border of a branch says nothing about an angle, so no tree for
+    nmCosine }
   if (Metric <> nmCosine) and (FColumns <= cTreeColumns) then
     Grow(0, High(FOrder));
 end;
@@ -227,9 +232,11 @@ begin
       Result[Row][C] := X[C][Row];
     if FMetric = nmCosine then
     begin
+      { all rows with the length 1, so that only their direction counts }
       Size := 0;
       for C := 0 to FColumns - 1 do
         Size := Size + Sqr(Result[Row][C]);
+      { a row of zeros has no direction and stays as it is }
       if Size > 0 then
         for C := 0 to FColumns - 1 do
           Result[Row][C] := Result[Row][C] / Sqrt(Size);
@@ -253,15 +260,19 @@ var
   end;
 
 begin
+  { the number is taken before the branches below take theirs }
   Result := FBranchCount;
   Inc(FBranchCount);
+  { room for more than one, so that the array rarely moves }
   if FBranchCount > Length(FBranches) then
     SetLength(FBranches, 2 * FBranchCount + 8);
   B := Default(TBranch);
   B.First := First;
   B.Last := Last;
+  { no column: a leaf }
   B.Column := -1;
   Width := 0;
+  { split by the column with the widest range of values }
   if Last - First >= cLeafRows then
     for C := 0 to FColumns - 1 do
     begin
@@ -275,6 +286,7 @@ begin
         else if Value > Most then
           Most := Value;
       end;
+      { when all rows are equal, no column has a width, and this is a leaf }
       if Most - Least > Width then
       begin
         Width := Most - Least;
@@ -287,6 +299,8 @@ begin
     Middle := (First + Last) div 2;
     Low_ := First;
     High_ := Last;
+    { quickselect: only the part that holds the middle place is ordered
+      further }
     while Low_ < High_ do
     begin
       Best := (Low_ + High_) div 2;
@@ -305,17 +319,23 @@ begin
           Dec(J);
         end;
       until I > J;
+      { the middle place lies in the lower part }
       if Middle <= J then
         High_ := J
+      { or in the upper part }
       else if Middle >= I then
         Low_ := I
+      { or between them, where all values are equal }
       else
         Break;
     end;
+    { the lower half goes up to this value, equal ones may stand on both sides
+      }
     B.Border := FPoints[FOrder[Middle]][B.Column];
     B.Left := Self.Grow(First, Middle);
     B.Right := Self.Grow(Middle + 1, Last);
   end;
+  { only now, as the calls above may have moved the array }
   FBranches[Result] := B;
 end;
 
@@ -325,6 +345,8 @@ var
   C: Integer;
 begin
   Result := 0;
+  { the square root of the Euclidean distance is left out: it keeps the order
+    }
   case FMetric of
     nmEuclidean:
       for C := 0 to FColumns - 1 do
@@ -338,7 +360,9 @@ begin
     nmCosine:
     begin
       for C := 0 to FColumns - 1 do
+        { the rows have the length 1, so this is the cosine of their angle }
         Result := Result + A[C] * B[C];
+      { rounding can give a little less than 0 }
       Result := Max(0, 1 - Result);
     end;
   end;
@@ -353,6 +377,7 @@ begin
     Result := Abs(Difference);
 end;
 
+{ from the rank to the distance itself }
 function TNeighborSearch.Finished(Rank: Double): Double;
 begin
   if FMetric = nmEuclidean then
@@ -379,9 +404,12 @@ var
     if Row = Without then
       Exit;
     Rank := RankOf(Point, FPoints[Row]);
+    { the list is full: only a better row gets in, in the place of the last
+      one }
     if Used = Count then
     begin
       I := Count - 1;
+      { of rows at the same distance the first one wins }
       if (Rank > Ranks[I]) or ((Rank = Ranks[I]) and (Row > Best[I])) then
         Exit;
     end
@@ -390,6 +418,7 @@ var
       I := Used;
       Inc(Used);
     end;
+    { insertion into the sorted list }
     while (I > 0) and ((Ranks[I - 1] > Rank) or
       ((Ranks[I - 1] = Rank) and (Best[I - 1] > Row))) do
     begin
@@ -412,6 +441,7 @@ var
         Try_(FOrder[I]);
       Exit;
     end;
+    { on which side of the border the point lies, and how far from it }
     Difference := Point[FBranches[Index].Column] - FBranches[Index].Border;
     Near := FBranches[Index].Left;
     Far := FBranches[Index].Right;
@@ -420,6 +450,8 @@ var
       Near := Far;
       Far := FBranches[Index].Left;
     end;
+    { the near side first, as it soon gives a good last place to compare with
+      }
     Visit(Near);
     { a row at the same distance may have a lower number }
     if (Used < Count) or (PartOf(Difference) <= Ranks[Count - 1]) then
@@ -437,6 +469,7 @@ begin
   if FBranchCount > 0 then
     Visit(0)
   else
+    { without a tree, every row is tried }
     for I := 0 to High(FPoints) do
       Try_(I);
   for I := 0 to Count - 1 do
@@ -451,6 +484,7 @@ var
   Points: TDistanceLists;
   I: Integer;
 begin
+  { each point may find itself among the rows }
   CheckCount(Count, Length(FPoints));
   Points := Prepared(X);
   SetLength(Rows, Length(Points));
@@ -464,6 +498,7 @@ procedure TNeighborSearch.NearestOthers(Count: Integer; out Rows: TRowLists;
 var
   I: Integer;
 begin
+  { one less, as no row counts for itself }
   CheckCount(Count, High(FPoints));
   SetLength(Rows, Length(FPoints));
   SetLength(Distances, Length(FPoints));
@@ -485,6 +520,7 @@ begin
     SetLength(Result[I], Length(FPoints));
     N := 0;
     for Row := 0 to High(FPoints) do
+      { every row is compared, as the tree only looks for a fixed number }
       if Finished(RankOf(Points[I], FPoints[Row])) <= Radius then
       begin
         Result[I][N] := Row;
@@ -537,11 +573,13 @@ begin
   inherited Destroy;
 end;
 
+{ the weights W are checked but not used, as in scikit-learn }
 procedure TKnnRegressor.Fit(const X: TMlMatrix; const Y: TDoubleArray;
   const W: TDoubleArray);
 begin
   MachineLearning.CheckData(X, Y, W);
   FreeAndNil(FSearch);
+  { to fit is only to store the rows; the work is done by Predict }
   FSearch := TNeighborSearch.Create(X, Metric);
   FY := Copy(Y);
 end;
@@ -562,6 +600,7 @@ begin
   for I := 0 to High(Rows) do
   begin
     Shares := WeightsOf(Distances[I], Weights);
+    { the mean of the values of the neighbours by their weights }
     Sum := 0;
     Whole := 0;
     for K := 0 to High(Shares) do
@@ -577,6 +616,7 @@ function TKnnRegressor.Clone: TRegressor;
 var
   Copy_: TKnnRegressor;
 begin
+  { the settings, but not the rows it has learnt }
   Copy_ := TKnnRegressor.Create(Neighbors);
   Copy_.Weights := Weights;
   Copy_.Metric := Metric;
@@ -607,6 +647,7 @@ begin
   FreeAndNil(FSearch);
   FSearch := TNeighborSearch.Create(X, Metric);
   FClasses := nil;
+  { the sorted list of the different classes }
   for I := 0 to High(Y) do
   begin
     K := Length(FClasses);
@@ -616,6 +657,7 @@ begin
       Insert(Y[I], FClasses, K);
   end;
   SetLength(FY, Length(Y));
+  { each row gets the place of its class in that list }
   for I := 0 to High(Y) do
   begin
     K := 0;
@@ -644,6 +686,7 @@ begin
     Whole := 0;
     for K := 0 to High(Shares) do
       Whole := Whole + Shares[K];
+    { each neighbour gives its share to its own class }
     for K := 0 to High(Shares) do
       Result[FY[Rows[I][K]]][I] := Result[FY[Rows[I][K]]][I] +
         Shares[K] / Whole;
@@ -662,6 +705,7 @@ begin
   begin
     Best := 0;
     for K := 1 to High(Shares) do
+      { of equal shares the lower class wins }
       { sums of the same shares in another order are equal }
       if Shares[K][I] > Shares[Best][I] + 1E-12 then
         Best := K;
@@ -674,6 +718,7 @@ end;
 constructor TKnnOutliers.Create(AContamination: Double);
 begin
   inherited Create;
+  { as in PyOD }
   Neighbors := 5;
   Contamination := AContamination;
 end;
@@ -689,6 +734,7 @@ var
   I: Integer;
 begin
   case Score of
+    { half of the neighbours are closer than this }
     ksMedian: Result := MachineLearning.Quantile(Distances, 0.5);
     ksMean:
     begin
@@ -698,6 +744,7 @@ begin
       Result := Result / Length(Distances);
     end;
   else
+    { the distance of the farthest of the neighbours }
     Result := Distances[High(Distances)];
   end;
 end;
@@ -708,15 +755,18 @@ var
   Distances: TDistanceLists;
   I: Integer;
 begin
+  { at least half of the rows have to be normal }
   if not ((Contamination > 0) and (Contamination <= 0.5)) then
     raise EMlError.CreateFmt('contamination must be in (0, 0.5], got: %g',
       [Contamination]);
   FreeAndNil(FSearch);
   FSearch := TNeighborSearch.Create(X, Metric);
+  { without the row itself, which would have the distance 0 }
   FSearch.NearestOthers(Neighbors, Rows, Distances);
   SetLength(FScores, Length(Rows));
   for I := 0 to High(Rows) do
     FScores[I] := ScoreOf(Distances[I]);
+  { so many rows lie above it as the contamination says }
   FThreshold := MachineLearning.Quantile(FScores, 1 - Contamination);
   SetLength(FOutliers, Length(Rows));
   for I := 0 to High(Rows) do
@@ -732,6 +782,7 @@ begin
   Result := nil;
   if FSearch = nil then
     raise EMlError.Create('The model is not fitted');
+  { for new rows, where all the learnt ones count }
   FSearch.Nearest(X, Neighbors, Rows, Distances);
   SetLength(Result, Length(Rows));
   for I := 0 to High(Rows) do
@@ -772,8 +823,10 @@ begin
   SetLength(FMeans, Length(X));
   for C := 0 to High(X) do
   begin
+    { the rows are kept, as the neighbours come from them }
     FX[C] := Copy(X[C]);
     FMeans[C] := 0;
+    { the mean of a column stands in when there is no neighbour }
     N := 0;
     for I := 0 to High(X[C]) do
       if not Tables.TableIsNaN(X[C][I]) then
@@ -784,6 +837,7 @@ begin
     if N > 0 then
       FMeans[C] := FMeans[C] / N
     else
+      { a column without any value stays missing }
       FMeans[C] := Tables.TableNaN;
   end;
 end;
@@ -814,6 +868,7 @@ begin
   for C := 0 to High(X) do
   begin
     Result[C] := Copy(X[C]);
+    { which values the learnt rows have, and which the new ones }
     for I := 0 to High(Known[C]) do
       Known[C][I] := not Tables.TableIsNaN(FX[C][I]);
     for I := 0 to High(Has[C]) do
@@ -828,8 +883,10 @@ begin
     for C := 0 to High(X) do
       Any := Any or not Has[C][Row];
     if not Any then
+      { a complete row needs no neighbours }
       Continue;
     { -1: no column that both rows have }
+    { the distance to each learnt row, by the columns that both have }
     for I := 0 to High(Distances) do
     begin
       Both := 0;
@@ -842,20 +899,24 @@ begin
         end;
       Distances[I] := -1;
       if Both > 0 then
+        { scaled up, as if the other columns differed as much as these }
         Distances[I] := Sqrt(Sum * (Length(X) / Both));
     end;
     for C := 0 to High(X) do
     begin
       if Has[C][Row] then
+        { each missing value looks for its own neighbours }
         Continue;
       Used := 0;
       for I := 0 to High(Distances) do
       begin
         D := Distances[I];
+        { a neighbour must have a value in this very column }
         if (D < 0) or not Known[C][I] then
           Continue;
         if Used = Neighbors then
         begin
+          { not closer than the last one of a full list }
           if D >= Near[Used - 1] then
             Continue;
           K := Used - 1;
@@ -865,6 +926,7 @@ begin
           K := Used;
           Inc(Used);
         end;
+        { insertion by the distance, the closest first }
         while (K > 0) and (Near[K - 1] > D) do
         begin
           Near[K] := Near[K - 1];
@@ -876,6 +938,7 @@ begin
       end;
       if Used = 0 then
       begin
+        { no row with a distance has this column }
         Result[C][Row] := FMeans[C];
         Continue;
       end;

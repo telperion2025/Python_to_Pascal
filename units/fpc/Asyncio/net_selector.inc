@@ -27,6 +27,8 @@ type
   private
     FProtocol: IAsyncProtocol;
     FProtocolPaused: Boolean;
+    { above the first the protocol is asked to wait, below the second to go on
+      }
     FHighWater, FLowWater: Int64;
     procedure SetLimits(High, Low: Int64);
     procedure MaybePauseProtocol;
@@ -49,10 +51,12 @@ type
   _SelectorTransport = class(TFlowTransport)
   private
     FSock: TPySocket;
+    { kept for the texts, as the socket forgets it when closed }
     FSockFd: Integer;
     FSockName, FPeerName: TSockAddress;
     FServer: TNetServer;
     FServerKeep: IAsyncServer;
+    { above 0: the connection is over; it also counts the writes since then }
     FConnLost: Integer;
     FClosed, FClosing, FPaused: Boolean;
     { sendfile works on the socket itself }
@@ -90,7 +94,9 @@ type
 
   _SelectorSocketTransport = class(_SelectorTransport)
   private
+    { WriteEof was called }
     FEof: Boolean;
+    { done when the buffer is empty; sendfile waits for it }
     FEmptyWaiter: IAsyncFuture;
     procedure OnEof(const P: IAsyncProtocol);
     procedure WriteReady(const Fut: IAsyncFuture);
@@ -113,6 +119,7 @@ type
   end;
 
   TDatagram = record
+    { one datagram that is waiting to be sent }
     Data: RawByteString;
     Addr: TSockAddress;
   end;
@@ -175,6 +182,7 @@ constructor TNetTransport.CreateNet(ALoop: TAsyncNetLoop);
 begin
   inherited Create;
   FLoop := ALoop;
+  { the loop knows its transports, so that it can end them }
   ALoop.FTransports.Add(Self);
 end;
 
@@ -187,6 +195,7 @@ end;
 
 procedure TNetTransport.SetReader(Fd: Integer; Fn: TAsyncDoneCallback);
 begin
+  { the handle holds a reference, so the transport lives while it is watched }
   FLoop.SetEvents(Fd, EVENT_READ, TAsyncMethodCallable.Create(Fn,
     ClassName + '._read_ready', Self));
 end;
@@ -237,12 +246,14 @@ end;
 constructor TFlowTransport.CreateFlow(ALoop: TAsyncNetLoop);
 begin
   inherited CreateNet(ALoop);
+  { the limits that Python has as defaults, 16 and 64 KiB }
   SetLimits(-1, -1);
 end;
 
 procedure TFlowTransport.SetLimits(High, Low: Int64);
 begin
   WaterMarks(High, Low, 64);
+  { the values that were filled in are checked too }
   if not ((High >= Low) and (Low >= 0)) then
     raise EPyValueError.CreateFmt('high (%d) must be >= low (%d) must be ' +
       '>= 0', [High, Low]);
@@ -255,6 +266,7 @@ procedure TFlowTransport.ReportError(const Message: string;
 var
   Context: TAsyncErrorContext;
 begin
+  { nobody to report to }
   if FLoop = nil then
     Exit;
   Context := AsyncErrorContext(Message, Exc.Exc);
@@ -268,6 +280,7 @@ procedure TFlowTransport.MaybePauseProtocol;
 var
   P: IAsyncProtocol;
 begin
+  { low enough, or the protocol knows already }
   if (GetWriteBufferSize <= FHighWater) or FProtocolPaused then
     Exit;
   FProtocolPaused := True;
@@ -277,6 +290,7 @@ begin
   try
     P.PauseWriting;
   except
+    { an error of the protocol is reported; the write itself went well }
     on E: Exception do
     begin
       if AsyncIsBaseError(E) then
@@ -290,6 +304,7 @@ procedure TFlowTransport.MaybeResumeProtocol;
 var
   P: IAsyncProtocol;
 begin
+  { wait until much has gone out, so that it does not switch all the time }
   if not FProtocolPaused or (GetWriteBufferSize > FLowWater) then
     Exit;
   FProtocolPaused := False;
@@ -318,6 +333,7 @@ var
   P: IAsyncProtocol;
 begin
   inherited Abandon;
+  { let go first, as the protocol may drop the transport }
   P := FProtocol;
   FProtocol := nil;
   if P <> nil then
@@ -343,6 +359,7 @@ end;
 procedure TFlowTransport.SetWriteBufferLimits(High: Int64; Low: Int64);
 begin
   SetLimits(High, Low);
+  { the lower limit may be passed already }
   MaybePauseProtocol;
 end;
 
@@ -356,12 +373,14 @@ begin
   FSock := ASock;
   inherited CreateFlow(ALoop);
   try
+    { now, as it cannot be asked once the socket is closed }
     FSockName := ASock.GetSockName;
   except
     on E: EPyOSError do
       FSockName := NoAddr;
   end;
   FPeerName := APeerName;
+  { the server knows the address from accept }
   if APeerName.Shape = asNone then
     try
       FPeerName := ASock.GetPeerName;
@@ -373,12 +392,14 @@ begin
   SetProtocol(AProtocol);
   FServer := AServer;
   FServerKeep := AServer;
+  { the server counts its connections }
   if FServer <> nil then
     FServer.Attach;
 end;
 
 destructor _SelectorTransport.Destroy;
 begin
+  { only when it was not told before }
   if not FClosed and (FServer <> nil) then
     FServer.Detach;
   FSock.Free;
@@ -388,6 +409,7 @@ end;
 function _SelectorTransport.UsedFd: Integer;
 begin
   Result := -1;
+  { sendfile may use the socket while the transport is hidden }
   if not FHidden then
     Result := FSockFd;
 end;
@@ -397,6 +419,7 @@ begin
   FClosing := True;
   Inc(FConnLost);
   ClearBuffer;
+  { no message to the protocol by ConnectionLost, as the loop is gone }
   FSock.Close;
   FServer := nil;
   FServerKeep := nil;
@@ -449,6 +472,7 @@ begin
   if FClosing or not FPaused then
     Exit;
   FPaused := False;
+  { watch the socket again }
   AddReader(nil);
 end;
 
@@ -501,8 +525,10 @@ procedure _SelectorTransport.Close;
 begin
   if FClosing then
     Exit;
+  { no more reading; what is waiting still goes out }
   FClosing := True;
   RemoveReader(FSockFd);
+  { otherwise the end comes after the last byte }
   if not HasBuffer then
   begin
     Inc(FConnLost);
@@ -514,6 +540,7 @@ end;
 procedure _SelectorTransport.FatalError(const Exc: IAsyncExc;
   const Message: string);
 begin
+  { an error of the system only means that the connection broke }
   if not (Exc.Exc is EPyOSError) then
     ReportError(Message, Exc);
   ForceClose(Exc);
@@ -523,8 +550,10 @@ procedure _SelectorTransport.ForceClose(const Exc: IAsyncExc);
 var
   C: TLostCall;
 begin
+  { over already }
   if FConnLost > 0 then
     Exit;
+  { what is waiting is thrown away }
   if HasBuffer then
   begin
     ClearBuffer;
@@ -536,6 +565,7 @@ begin
     RemoveReader(FSockFd);
   end;
   Inc(FConnLost);
+  { the protocol hears of it in the next round, not from inside a call }
   C := TLostCall.Create;
   C.Transport := Self;
   C.Keep := Self;
@@ -549,10 +579,12 @@ var
 begin
   if FClosed then
     Exit;
+  { the field is cleared below }
   P := FProtocol;
   try
     if P <> nil then
       P.ConnectionLost(Exc);
+  { closed in any case, even when the protocol raised an exception }
   finally
     FSock.Close;
     FClosed := True;
@@ -562,6 +594,7 @@ begin
       FLoop.FTransports.Remove(Self);
       FLoop := nil;
     end;
+    { a server that is closed may be waiting for the last connection }
     if FServer <> nil then
       FServer.Detach;
     FServer := nil;
@@ -593,6 +626,7 @@ end;
 
 procedure SetNoDelay(Sock: TPySocket);
 begin
+  { send small pieces at once; asyncio gathers them itself }
   if ((Sock.Family = AF_INET) or (Sock.Family = AF_INET6)) and
     (Sock.Kind = SOCK_STREAM) and (Sock.Proto = IPPROTO_TCP) then
     Sock.SetSockOpt(IPPROTO_TCP, TCP_NODELAY, 1);
@@ -604,6 +638,7 @@ constructor _SelectorSocketTransport.CreateStream(ALoop: TAsyncNetLoop;
   AServer: TNetServer);
 begin
   inherited CreateSock(ALoop, ASock, AProtocol, APeerName, AServer);
+  { ConnectionMade first, then the reading, then the one who waits }
   SetNoDelay(ASock);
   CallSoon(MadeCall(FProtocol, Self));
   CallMethod(@AddReader);
@@ -618,6 +653,7 @@ end;
 
 function _SelectorSocketTransport.SendfileCompatible: TAsyncSendfileMode;
 begin
+  { the system can send a file to a plain socket by itself }
   Result := smTryNative;
 end;
 
@@ -630,10 +666,13 @@ var
   What: string;
 begin
   P := FProtocol;
+  { closed in the meantime }
   if (FConnLost > 0) or (P = nil) then
     Exit;
+  { changed as it goes, so that the message fits the place of an error }
   What := 'Fatal read error on socket transport';
   try
+    { the protocol gives the memory to read into }
     if P.Buffered then
     begin
       What := 'Fatal error: protocol.get_buffer() call failed.';
@@ -644,6 +683,7 @@ begin
       try
         N := FSock.RecvBuf(Buf, Size);
       except
+        { no data after all; come again later }
         on E: EPyBlockingIOError do Exit;
         on E: EPyInterruptedError do Exit;
       end;
@@ -673,6 +713,7 @@ begin
       Exit;
     end;
   end;
+  { no bytes: the other side has ended its stream }
   if N = 0 then
     OnEof(P);
 end;
@@ -682,6 +723,7 @@ var
   KeepOpen: Boolean;
 begin
   try
+    { the protocol says whether it still wants to write }
     KeepOpen := P.EofReceived;
   except
     on E: Exception do
@@ -694,6 +736,7 @@ begin
     end;
   end;
   if KeepOpen then
+    { half open: only writing from now on }
     RemoveReader(FSockFd)
   else
     Close;
@@ -710,6 +753,7 @@ begin
       'unable to write; sendfile is in progress');
   if Data = '' then
     Exit;
+  { what is written to a dead connection is dropped }
   if FConnLost > 0 then
   begin
     if FConnLost >= LOG_THRESHOLD_FOR_CONNLOST_WRITES then
@@ -718,11 +762,13 @@ begin
     Exit;
   end;
   N := 0;
+  { try at once; most of the time everything goes out }
   if FBuffer.Count = 0 then
   begin
     try
       N := FSock.SendStr(Data);
     except
+      { the socket is full, which is no error }
       on E: EPyBlockingIOError do ;
       on E: EPyInterruptedError do ;
       on E: Exception do
@@ -734,10 +780,12 @@ begin
         Exit;
       end;
     end;
+    { all of it went out }
     if N = Length(Data) then
       Exit;
     SetWriter(FSockFd, @WriteReady);
   end;
+  { the rest goes out when the socket is ready again }
   QueueAdd(FBuffer, PByte(Data) + N, Length(Data) - N);
   MaybePauseProtocol;
 end;
@@ -755,6 +803,7 @@ begin
       'unable to writelines; sendfile is in progress');
   if FConnLost > 0 then
   begin
+    { one write is enough to count and to warn }
     if Length(Data) > 0 then
       Write(Data[0]);
     Exit;
@@ -763,6 +812,7 @@ begin
     QueueAdd(FBuffer, PByte(Data[I]), Length(Data[I]));
   if FBuffer.Count = 0 then
     Exit;
+  { try at once }
   DoWrite;
   if FBuffer.Count > 0 then
   begin
@@ -785,6 +835,7 @@ begin
   if (FConnLost > 0) or (FBuffer.Count = 0) then
     Exit;
   try
+    { all that is waiting in one call }
     N := FSock.SendBuf(QueuePtr(FBuffer), FBuffer.Count);
   except
     on E: EPyBlockingIOError do Exit;
@@ -794,23 +845,29 @@ begin
       if AsyncIsBaseError(E) then
         raise;
       Exc := AsyncCaptureExc;
+      { or the loop would call this again and again }
       RemoveWriter(FSockFd);
       QueueClear(FBuffer);
       FatalError(Exc, 'Fatal write error on socket transport');
+      { sendfile must not wait for ever }
       if FEmptyWaiter <> nil then
         FEmptyWaiter.SetExc(Exc);
       Exit;
     end;
   end;
+  { the socket may take only a part }
   QueueSkip(FBuffer, N);
   MaybeResumeProtocol;
   if FBuffer.Count > 0 then
     Exit;
+  { empty: nothing to wait for }
   RemoveWriter(FSockFd);
   if FEmptyWaiter <> nil then
     FEmptyWaiter.SetResult(JsonNull);
+  { Close was called while there was still something to write }
   if FClosing then
     CallConnectionLost(nil)
+  { the same for WriteEof }
   else if FEof then
     FSock.Shutdown(SHUT_WR);
 end;
@@ -820,6 +877,7 @@ begin
   if FClosing or FEof then
     Exit;
   FEof := True;
+  { otherwise DoWrite does it after the last byte }
   if FBuffer.Count = 0 then
     FSock.Shutdown(SHUT_WR);
 end;
@@ -845,6 +903,7 @@ begin
   if FEmptyWaiter <> nil then
     raise EPyRuntimeError.Create('Empty waiter is already set');
   FEmptyWaiter := FLoop.CreateFuture;
+  { nothing is waiting, so sendfile can start at once }
   if FBuffer.Count = 0 then
     FEmptyWaiter.SetResult(JsonNull);
   Result := FEmptyWaiter;
@@ -865,6 +924,7 @@ begin
   FAddress := Address;
   CallSoon(MadeCall(FProtocol, Self));
   CallMethod(@AddReader);
+  { no waiter when the caller does not wait }
   if Waiter <> nil then
     CallSoon(WaiterCall(Waiter));
 end;
@@ -897,6 +957,7 @@ begin
   except
     on E: EPyBlockingIOError do Exit;
     on E: EPyInterruptedError do Exit;
+    { for datagrams an error does not end anything }
     on E: EPyOSError do
     begin
       P.ErrorReceived(AsyncCaptureExc);
@@ -916,6 +977,7 @@ end;
 
 procedure _SelectorDatagramTransport.SendData(const D: TDatagram);
 begin
+  { a connected socket knows where to }
   if FPeerName.Shape <> asNone then
     FSock.SendStr(D.Data)
   else
@@ -931,6 +993,7 @@ begin
     Exit;
   D.Data := Data;
   D.Addr := Addr;
+  { a fixed address was given when the endpoint was made }
   if FAddress.Shape <> asNone then
   begin
     if (Addr.Shape <> asNone) and not SameAddr(Addr, FAddress) then
@@ -948,15 +1011,18 @@ begin
   { Python fails with a TypeError here, on a socket that is None }
   if FClosed then
     Exit;
+  { keep the order: send now only when nothing is waiting }
   if FQueue = nil then
     try
       SendData(D);
       Exit;
     except
+      { full: put it into the queue below }
       on E: EPyBlockingIOError do
         SetWriter(FSockFd, @SendtoReady);
       on E: EPyInterruptedError do
         SetWriter(FSockFd, @SendtoReady);
+      { for example, no process listens there }
       on E: EPyOSError do
       begin
         if FProtocol <> nil then
@@ -978,12 +1044,14 @@ begin
   MaybePauseProtocol;
 end;
 
+{ the socket has room again }
 procedure _SelectorDatagramTransport.SendtoReady(const Fut: IAsyncFuture);
 var
   D: TDatagram;
 begin
   while FQueue <> nil do
   begin
+    { the oldest one first }
     D := FQueue[0];
     try
       SendData(D);
@@ -994,6 +1062,7 @@ begin
       begin
         if AsyncIsBaseError(E) then
           raise;
+        { this one cannot be sent, so go on with the next one later }
         Delete(FQueue, 0, 1);
         Dec(FBufferSize, Length(D.Data));
         if not (E is EPyOSError) then
@@ -1007,10 +1076,12 @@ begin
     Delete(FQueue, 0, 1);
     Dec(FBufferSize, Length(D.Data));
   end;
+  { there is room again }
   MaybeResumeProtocol;
   if FQueue = nil then
   begin
     RemoveWriter(FSockFd);
+    { Close was called while some were waiting }
     if FClosing then
       CallConnectionLost(nil);
   end;

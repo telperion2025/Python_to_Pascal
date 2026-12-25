@@ -236,6 +236,8 @@ uses
 
 function MatrixRows(const X: TMlMatrix): Integer;
 begin
+  { a matrix is a list of columns, so the first column knows the number of
+    rows }
   if Length(X) = 0 then
     Result := 0
   else
@@ -270,6 +272,7 @@ begin
   Result := nil;
   SetLength(Result, Length(Columns));
   for J := 0 to High(Columns) do
+    { the columns are shared, not copied; the models never write into them }
     Result[J] := X[Columns[J]];
 end;
 
@@ -301,11 +304,15 @@ begin
   if (W <> nil) and (Length(W) <> Length(Y)) then
     raise EMlError.CreateFmt('%d weights for %d rows',
       [Length(W), Length(Y)]);
+  { a missing target cannot teach anything; missing features are the matter of
+    the model }
   for I := 0 to High(Y) do
     if Math.IsNan(Y[I]) or Math.IsInfinite(Y[I]) then
       raise EMlError.CreateFmt('row %d of the target has no finite value',
         [I]);
   for I := 0 to High(W) do
+    { written so that a weight of 0 is allowed: such a row counts for nothing
+      }
     if Math.IsNan(W[I]) or Math.IsInfinite(W[I]) or (W[I] < 0.0) then
       raise EMlError.CreateFmt('weight %d is not a finite number from 0 on',
         [I]);
@@ -334,12 +341,15 @@ begin
   if not ((Q >= 0.0) and (Q <= 1.0)) then
     raise EMlError.Create('a quantile lies between 0 and 1');
   Order := StatsModels.StatsArgSort(Values);
+  { the place may lie between two values, as in numpy }
   Position := Q * High(Values);
   I := Trunc(Position);
   Low := Values[Order[I]];
   if I = High(Values) then
+    { the largest value has no neighbour above }
     Exit(Low);
   Part := Position - I;
+  { start from the closer end, as numpy does, so that the digits agree }
   if Part < 0.5 then
     Result := Low + (Values[Order[I + 1]] - Low) * Part
   else
@@ -389,6 +399,7 @@ begin
   SetLength(FScale, Length(X));
   for J := 0 to High(X) do
   begin
+    { without a change by default: (x - 0) / 1 }
     FCenter[J] := 0.0;
     FScale[J] := 1.0;
     Values := Present(X[J]);
@@ -402,6 +413,7 @@ begin
           for I := 0 to High(Values) do
             Sum := Sum + Sqr(Values[I] - Mean);
           FCenter[J] := Mean;
+          { divided by N, not N - 1, as in scikit-learn }
           FScale[J] := Sqrt(Sum / Length(Values));
         end;
       skMinMax:
@@ -421,11 +433,14 @@ begin
       skRobust:
         begin
           FCenter[J] := StatsModels.StatsMedian(Values);
+          { the middle half of the values, on which outliers have no influence
+            }
           FScale[J] := Quantile(Values, 0.75) - Quantile(Values, 0.25);
         end;
     end;
     { rounding leaves a constant column with a tiny deviation }
     if FScale[J] <= 1e-15 * Math.Max(1.0, Abs(FCenter[J])) then
+      { a constant column becomes 0 and is not divided by 0 }
       FScale[J] := 1.0;
   end;
 end;
@@ -479,6 +494,7 @@ constructor TCategoryEncoder.Create(AKind: TEncoderKind);
 begin
   inherited Create;
   FKind := AKind;
+  { the defaults of the category_encoders package }
   MinSamplesLeaf := 20.0;
   Smoothing := 10.0;
 end;
@@ -495,6 +511,7 @@ begin
   Result := nil;
   SetLength(Result, Length(Values));
   Count := Length(List);
+  { a hash map from the text to its number, so that long lists stay fast }
   HashMap.HashMapInit(Map);
   for I := 0 to High(List) do
     HashMap.HashMapPutString(Map, List[I], I);
@@ -508,6 +525,8 @@ begin
       if Grow then
       begin
         Code := Count;
+        { more room than needed, so that the list is not copied for each new
+          entry }
         if Count = Length(List) then
           SetLength(List, 2 * Count + 8);
         List[Count] := Values[I];
@@ -517,6 +536,7 @@ begin
     end;
     Result[I] := Code;
   end;
+  { cut the spare room off }
   SetLength(List, Count);
 end;
 
@@ -535,10 +555,12 @@ begin
       'the %d rows', [Length(Values)]);
   if (FKind = ekTarget) and not (Smoothing > 0.0) then
     raise EMlError.Create('Smoothing must be above 0');
+  { the numbers follow the order in which the categories appear }
   FCategories := nil;
   Codes := CategoryCodes(Values, FCategories, True);
   FValues := nil;
   SetLength(FValues, Length(FCategories));
+  { stands for a category that Fit has not seen }
   FUnknown := 0.0;
   Counts := nil;
   SetLength(Counts, Length(FCategories));
@@ -549,6 +571,7 @@ begin
       begin
         FUnknown := -1.0;
         for I := 0 to High(FValues) do
+          { the numbers start at 1 }
           FValues[I] := I + 1;
       end;
     ekOneHot: ;
@@ -568,6 +591,8 @@ begin
           Sums[Codes[I]] := Sums[Codes[I]] + Y[I];
         for I := 0 to High(FValues) do
         begin
+          { the more rows a category has, the more its own mean counts; the
+            rest comes from the overall mean }
           Share := 1.0 / (1.0 + Exp(Math.Min(700.0,
             (MinSamplesLeaf - Counts[I]) / Smoothing)));
           FValues[I] := Mean * (1.0 - Share) + Sums[I] / Counts[I] * Share;
@@ -586,16 +611,19 @@ begin
   if Length(FCategories) = 0 then
     raise EMlError.Create('the encoder is not fitted yet');
   Known := FCategories;
+  { without Grow, what is not in the list gets -1 }
   Codes := CategoryCodes(Values, Known, False);
   Result := nil;
   if FKind = ekOneHot then
   begin
+    { the first column can be left out, as it follows from the others }
     First := Ord(DropFirst);
     SetLength(Result, Length(FCategories) - First);
     for J := 0 to High(Result) do
     begin
       SetLength(Result[J], Length(Values));
       for I := 0 to High(Values) do
+        { an unknown category gives 0 in every column }
         Result[J][I] := Ord(Codes[I] = J + First);
     end;
     Exit;
@@ -636,6 +664,7 @@ begin
   inherited Create;
   FModel := AModel;
   FScaling := AScaling;
+  { the pipeline owns the model and the scaler and frees both }
   FScaler := TScaler.Create(AScaling);
   SetLength(FFills, Length(AFills));
   for I := 0 to High(AFills) do
@@ -655,6 +684,7 @@ var
   Last: Double;
   I, J: Integer;
 begin
+  { the means exist only after Fit, one for each column }
   if Length(X) <> Length(FMeans) then
     raise EMlError.CreateFmt('the model was fitted to %d columns, not %d',
       [Length(FMeans), Length(X)]);
@@ -663,6 +693,7 @@ begin
   for J := 0 to High(X) do
   begin
     Kind := fkNone;
+    { one kind of filling is meant for all columns }
     if Length(FFills) = 1 then
       Kind := FFills[0]
     else if Length(FFills) > 1 then
@@ -672,20 +703,25 @@ begin
       Result[J] := X[J];
       Continue;
     end;
+    { a copy, so that the matrix of the caller stays as it is }
     Result[J] := Copy(X[J]);
     Last := MathX.NaN;
+    { carry the last known value on }
     if Kind = fkForward then
       for I := 0 to High(Result[J]) do
         if Math.IsNan(Result[J][I]) then
           Result[J][I] := Last
         else
           Last := Result[J][I];
+    { the same, from the end }
     if Kind = fkBackward then
       for I := High(Result[J]) downto 0 do
         if Math.IsNan(Result[J][I]) then
           Result[J][I] := Last
         else
           Last := Result[J][I];
+    { what is still missing: the start of a forward filling, or a filling with
+      the mean or 0 }
     if Kind = fkZero then
       Last := 0.0
     else
@@ -712,13 +748,17 @@ begin
   begin
     Values := Present(X[J]);
     if Length(Values) = 0 then
+      { a column without any value is filled with 0 }
       FMeans[J] := 0.0
     else
       FMeans[J] := StatsModels.StatsMean(Values);
   end;
+  { fill first, then scale: the scaler must see what the model will see }
   Ready := Prepare(X);
   if FScaling <> skNone then
   begin
+    { the scale comes from the training rows only, so nothing leaks from the
+      test }
     FScaler.Fit(Ready);
     Ready := FScaler.Transform(Ready);
   end;
@@ -729,6 +769,7 @@ function TPipeline.Predict(const X: TMlMatrix): TDoubleArray;
 var
   Ready: TMlMatrix;
 begin
+  { the means and scales of the training, not those of the new rows }
   Ready := Prepare(X);
   if FScaling <> skNone then
     Ready := FScaler.Transform(Ready);
@@ -742,6 +783,7 @@ end;
 
 function TPipeline.Clone: TRegressor;
 begin
+  { a copy with the same settings, but not fitted }
   Result := TPipeline.Create(FModel.Clone, FScaling, FFills);
 end;
 
@@ -768,6 +810,7 @@ begin
   SetLength(Errors, Length(Actual));
   for I := 0 to High(Actual) do
     Errors[I] := Abs(Actual[I] - Forecast[I]);
+  { the median is no sum, so it goes its own way }
   if Measure = emMedianAe then
     Exit(StatsModels.StatsMedian(Errors));
   Sum := 0.0;
@@ -780,6 +823,7 @@ begin
         Sum := Sum + Errors[I] /
           Math.Max(Abs(Actual[I]), 2.220446049250313e-16);
     else
+      { the root and R squared are taken at the end }
       Sum := Sum + Sqr(Errors[I]);
     end;
   if Measure = emR2 then
@@ -789,6 +833,7 @@ begin
     for I := 0 to High(Actual) do
       Spread := Spread + Sqr(Actual[I] - Mean);
     if Spread = 0.0 then
+      { constant values: perfect or useless }
       Exit(Ord(Sum = 0.0));
     Exit(1.0 - Sum / Spread);
   end;
@@ -810,6 +855,7 @@ begin
   for I := 0 to High(Actual) do
   begin
     Difference := Actual[I] - Forecast[I];
+    { a forecast below the value costs Q, one above it 1 - Q }
     if Difference >= 0.0 then
       Result := Result + Q * Difference
     else
@@ -834,6 +880,7 @@ begin
   Start := 0;
   for F := 0 to Splits - 1 do
   begin
+    { the first parts take one row more if the division leaves a rest }
     Size := Count div Splits + Ord(F < Count mod Splits);
     InTest := nil;
     SetLength(InTest, Count);
@@ -843,6 +890,7 @@ begin
     SetLength(Result[F].Train, Count - Size);
     A := 0;
     B := 0;
+    { both lists stay in ascending order, also after shuffling }
     for I := 0 to Count - 1 do
       if InTest[I] then
       begin
@@ -899,6 +947,7 @@ begin
   if (MaxTrain < 0) or (TestSize < 0) or (Gap < 0) then
     raise EMlError.Create('sizes must not be below 0');
   if TestSize = 0 then
+    { all parts are equally long, and the first one is only for training }
     TestSize := Count div (Splits + 1);
   if (TestSize = 0) or (Count - Gap - TestSize * Splits <= 0) then
     raise EMlError.CreateFmt('%d rows are too few for %d splits with %d ' +
@@ -907,7 +956,9 @@ begin
   SetLength(Result, Splits);
   for F := 0 to Splits - 1 do
   begin
+    { the tests are the last rows; each split trains on all that lies before }
     Start := Count - (Splits - F) * TestSize;
+    { the gap keeps rows out that share information with the test }
     Last := Start - Gap;
     First := 0;
     if (MaxTrain > 0) and (Last > MaxTrain) then
@@ -922,6 +973,7 @@ function FoldForecast(Model: TRegressor; const X: TMlMatrix;
 var
   Copied: TRegressor;
 begin
+  { a fresh model for each part, so that nothing is left from the one before }
   Copied := Model.Clone;
   try
     Copied.Fit(TakeRows(X, Fold.Train), TakeValues(Y, Fold.Train));
@@ -954,6 +1006,7 @@ begin
   CheckData(X, Y, nil);
   Result := nil;
   SetLength(Result, Length(Y));
+  { rows that are in no test stay missing }
   for I := 0 to High(Result) do
     Result[I] := MathX.NaN;
   for F := 0 to High(Folds) do

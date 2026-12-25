@@ -239,6 +239,7 @@ uses
 
 procedure CheckDays(const Days: TDayArray; Count: Integer);  { entry point }
 begin
+  { The routines that work with dates need one for each bar }
   if Length(Days) <> Count then
     raise EPortfolioError.CreateFmt('%d days for %d bars', [Length(Days),
       Count]);
@@ -252,6 +253,8 @@ begin
   Result := A / B;
 end;
 
+{ The mean and, below, the median of an empty list are NaN: there is just
+  nothing to show }
 function MeanOf(const X: TDoubleArray): Double;
 begin
   if Length(X) = 0 then
@@ -266,6 +269,7 @@ begin
   Result := StatsModels.StatsMedian(X);
 end;
 
+{ Lengthens the list by one; the lists in this unit are short }
 procedure Append(var X: TDoubleArray; Value: Double);
 begin
   SetLength(X, Length(X) + 1);
@@ -291,12 +295,16 @@ begin
   for J := 0 to High(R.Value) do
   begin
     for I := 0 to High(R.Holdings) do
+      { Holdings of short positions are below 0 }
       if R.Holdings[I][J] > 0.0 then
         Result.Longs[J] := Result.Longs[J] + R.Holdings[I][J]
       else
         Result.Shorts[J] := Result.Shorts[J] + R.Holdings[I][J];
+    { As parts of the account, whose value counts the cash too }
     Result.Longs[J] := Quotient(Result.Longs[J], R.Value[J]);
     Result.Shorts[J] := Quotient(Result.Shorts[J], R.Value[J]);
+    { Longs and shorts cancel out in the net and add up in the gross exposure;
+      Shorts is below 0 }
     Result.Net[J] := Result.Longs[J] + Result.Shorts[J];
     Result.Gross[J] := Result.Longs[J] - Result.Shorts[J];
   end;
@@ -310,6 +318,8 @@ begin
   SetLength(Result, Length(R.Value));
   for I := 0 to High(R.Holdings) do
     for J := 0 to High(R.Value) do
+      { Long positions unless only short ones are asked for, and the other way
+        round. A holding of 0 counts for neither. }
       if ((R.Holdings[I][J] > 0.0) and (Kind <> tpShort)) or
         ((R.Holdings[I][J] < 0.0) and (Kind <> tpLong)) then
         Inc(Result[J]);
@@ -325,6 +335,7 @@ begin
   begin
     SetLength(Result[I], Length(R.Value));
     for J := 0 to High(R.Value) do
+      { NaN on a bar on which the account is worth nothing }
       Result[I][J] := Quotient(R.Holdings[I][J], R.Value[J]);
   end;
 end;
@@ -340,6 +351,7 @@ var
 begin
   Parts := PercentAllocation(R);
   Extreme := NewValues(Length(Parts));
+  { For each asset the largest part it ever had }
   for I := 0 to High(Parts) do
   begin
     for J := 0 to High(Parts[I]) do
@@ -347,15 +359,18 @@ begin
       if Math.IsNan(Parts[I][J]) then
         Continue;
       X := Parts[I][J];
+      { Turned so that the largest number is always the most extreme one }
       case Kind of
         tpShort: X := -X;
         tpBoth: X := Abs(X);
       end;
       Extreme[I] := Math.Max(Extreme[I], X);
     end;
+    { Never held in the way that was asked for: NaN keeps it out of the list }
     if Extreme[I] = 0.0 then
       Extreme[I] := MathX.NaN;
   end;
+  { The largest first; assets without a value are left out }
   Order := Factors.TopAssets(Extreme, Count);
   Result := nil;
   SetLength(Result, Length(Order));
@@ -363,6 +378,7 @@ begin
   begin
     Result[I].Asset := Order[I];
     Result[I].Part := Extreme[Order[I]];
+    { Back to the sign of a short position }
     if Kind = tpShort then
       Result[I].Part := -Result[I].Part;
   end;
@@ -380,6 +396,7 @@ begin
   Result.MedianShort := NewValues(Length(R.Value));
   Result.MaxShort := NewValues(Length(R.Value));
   for J := 0 to High(R.Value) do
+  { The long and the short positions of this bar }
   begin
     Longs := nil;
     Shorts := nil;
@@ -393,6 +410,8 @@ begin
     Result.MedianShort[J] := MedianOf(Shorts);
     Result.MaxLong[J] := MathX.NaN;
     Result.MaxShort[J] := MathX.NaN;
+    { Without any the value stays NaN; the largest short position is the
+      lowest number }
     if Longs <> nil then
       Result.MaxLong[J] := Math.MaxValue(Longs);
     if Shorts <> nil then
@@ -415,6 +434,7 @@ var
 begin
   CheckSectors(SectorOf, Length(R.Holdings));
   Result := nil;
+  { One series more than sectors, for the assets without one }
   SetLength(Result, SectorCount + 1);
   for I := 0 to SectorCount do
     SetLength(Result[I], Length(R.Value));
@@ -423,6 +443,7 @@ begin
     Sector := SectorOf[I];
     if Sector >= SectorCount then
       raise EPortfolioError.CreateFmt('there is no sector %d', [Sector]);
+    { Below 0 stands for unknown }
     if Sector < 0 then
       Sector := SectorCount;
     for J := 0 to High(R.Value) do
@@ -437,6 +458,8 @@ var
   I: Integer;
 begin
   Result := NewValues(Length(R.Value));
+  { Purchases and sales both count, so the amount is taken without its sign; a
+    multiplier makes contracts into money }
   for I := 0 to High(R.Fills) do
     Result[R.Fills[I].Bar] := Result[R.Fills[I].Bar] +
       Abs(R.Fills[I].Amount) * R.Fills[I].Price *
@@ -450,6 +473,7 @@ var
   I, J: Integer;
   Divisor: Double;
 begin
+  { The money that changed hands, over the money that was there }
   Result := TradedValue(R);
   Gross := NewValues(Length(R.Value));
   for I := 0 to High(R.Holdings) do
@@ -457,13 +481,18 @@ begin
       Gross[J] := Gross[J] + Abs(R.Holdings[I][J]);
   for J := 0 to High(Result) do
   begin
+    { Either the value of the account, or the mean of the positions before and
+      after the bar. Before the first bar there were none, so that is half of
+      those after it. }
     if Base = tbValue then
       Divisor := R.Value[J]
     else if J = 0 then
       Divisor := Gross[0] / 2.0
     else
       Divisor := (Gross[J - 1] + Gross[J]) / 2.0;
+    { No trade stays 0, whatever the divisor is }
     if Result[J] <> 0.0 then
+      { Everything was sold on a bar between two without positions }
       if Divisor = 0.0 then
         Result[J] := Math.Infinity
       else
@@ -477,6 +506,7 @@ var
   Traded: TDoubleArray;
   J: Integer;
 begin
+  { A basis point is 0.0001 of the money that changed hands }
   Traded := TradedValue(R);
   Result := NewValues(Length(R.Value));
   for J := 0 to High(Result) do
@@ -503,30 +533,39 @@ begin
     raise EPortfolioError.Create('the market data do not fit the result');
   { the money at the start of the simulation }
   Start := R.Value[0] / (1.0 + R.Returns[0]);
+  { How many times larger the account is than the simulated one, and with it
+    each order }
   Scale := InitCash / Start;
   Shares := nil;
   SetLength(Shares, Length(R.Holdings));
   for I := 0 to High(Shares) do
     SetLength(Shares[I], Length(R.Value));
+  { How many shares of each asset were traded on each bar }
   for I := 0 to High(R.Fills) do
     Shares[R.Fills[I].Asset][R.Fills[I].Bar] :=
       Shares[R.Fills[I].Asset][R.Fills[I].Bar] + Abs(R.Fills[I].Amount);
+  { The value of the larger account without the extra costs }
   Growth := RiskMetrics.CumReturns(R.Returns, InitCash);
   Result := NewValues(Length(R.Value));
   for J := 0 to High(Result) do
   begin
+    { The cost of all trades on this bar, in money }
     Penalty := 0.0;
     for I := 0 to High(Shares) do
     begin
       Traded := Scale * Shares[I][J];
       Price := Market.Close[I][J];
+      { Nothing was traded, or price or volume is not known }
       if (Traded = 0.0) or Math.IsNan(Price) or
         Math.IsNan(Market.Volume[I][J]) then
         Continue;
+      { The price moves with the square of the share in the volume; the
+        product is that part of the money traded }
       if Market.Volume[I][J] > 0.0 then
         Penalty := Penalty + Sqr(Traded / Market.Volume[I][J]) * Impact *
           Price * R.Multipliers[I] * Traded;
     end;
+    { The cost as a part of the account }
     Result[J] := R.Returns[J] - Quotient(Penalty, Growth[J]);
   end;
 end;
@@ -540,6 +579,8 @@ var
   Year, Month, Day: Word;
   Thursday: TDateTime;
 begin
+  { Each day falls into a span with a year and a number; days that follow each
+    other in the same span are compounded }
   CheckDays(Days, Length(Returns));
   Result := nil;
   SetLength(Result, Length(Returns));
@@ -551,6 +592,7 @@ begin
     NumberNow := 0;
     case Span of
       rsMonth: NumberNow := Month;
+      { Months 1 to 3 are quarter 1, and so on }
       rsQuarter: NumberNow := (Month + 2) div 3;
       rsWeek:
         begin
@@ -558,9 +600,11 @@ begin
           Thursday := Int(Days[I]) + 3.0 - (DayOfWeek(Days[I]) + 5) mod 7;
           DecodeDate(Thursday, Year, Month, Day);
           YearNow := Year;
+          { Whole weeks since the start of the year of that Thursday }
           NumberNow := Trunc(Thursday - EncodeDate(Year, 1, 1)) div 7 + 1;
         end;
     end;
+    { A new span starts when year or number changes }
     if (Count = 0) or (Result[Count - 1].Year <> YearNow) or
       (Result[Count - 1].Number <> NumberNow) then
     begin
@@ -569,6 +613,7 @@ begin
       Result[Count].Return := 0.0;
       Inc(Count);
     end;
+    { A missing return changes nothing }
     if not Math.IsNan(Returns[I]) then
       Result[Count - 1].Return :=
         (1.0 + Result[Count - 1].Return) * (1.0 + Returns[I]) - 1.0;
@@ -579,18 +624,21 @@ end;
 function FindBars(const Days: TDayArray; First, Last: TDateTime;
   out FirstBar, LastBar: Integer): Boolean;
 begin
+  { The first bar on or after First, the last one on or before Last }
   FirstBar := 0;
   while (FirstBar <= High(Days)) and (Days[FirstBar] < First) do
     Inc(FirstBar);
   LastBar := High(Days);
   while (LastBar >= 0) and (Days[LastBar] > Last) do
     Dec(LastBar);
+  { False when the days do not reach into the period at all }
   Result := FirstBar <= LastBar;
 end;
 
 function FindBars(const Days: TDayArray; const Period: TMarketPeriod;
   out FirstBar, LastBar: Integer): Boolean;
 
+  { A number yyyymmdd as a date }
   function DateOf(Number: Integer): TDateTime;
   begin
     Result := EncodeDate(Number div 10000, Number div 100 mod 100,
@@ -616,12 +664,14 @@ begin
   Squares := 0.0;
   for I := 0 to High(X) do
     Squares := Squares + Sqr(X[I] - Mean);
+  { Below this value a return falls only rarely, if they are spread normally }
   Result := Mean - 2.0 * Sqrt(Squares / (Length(X) - 1));
 end;
 
 function Measure(const Returns, Benchmark: TDoubleArray;
   Field: TPerformanceField): Double;
 begin
+  { Stays NaN for measures that need more than the returns }
   Result := MathX.NaN;
   if Length(Returns) = 0 then
     Exit;
@@ -639,6 +689,7 @@ begin
     pfKurtosis: Result := RiskMetrics.ReturnKurtosis(Returns);
     pfTailRatio: Result := RiskMetrics.TailRatio(Returns);
     pfDailyValueAtRisk: Result := DailyRisk(Returns);
+    { These two compare with a benchmark and need one }
     pfAlpha:
       if Benchmark <> nil then
         Result := RiskMetrics.Alpha(Returns, Benchmark);
@@ -659,6 +710,7 @@ end;
 function Performance(const Returns,
   Benchmark: TDoubleArray): TPerformance;
 begin
+  { First the measures that the returns alone decide }
   CheckBenchmark(Returns, Benchmark);
   Result.AnnualReturn := Measure(Returns, nil, pfAnnualReturn);
   Result.CumulativeReturn := Measure(Returns, nil, pfCumulativeReturn);
@@ -673,6 +725,8 @@ begin
   Result.Kurtosis := Measure(Returns, nil, pfKurtosis);
   Result.TailRatio := Measure(Returns, nil, pfTailRatio);
   Result.DailyValueAtRisk := Measure(Returns, nil, pfDailyValueAtRisk);
+  { Not known from the returns; the version that takes a result fills them in
+    }
   Result.GrossLeverage := MathX.NaN;
   Result.DailyTurnover := MathX.NaN;
   Result.Alpha := Measure(Returns, Benchmark, pfAlpha);
@@ -682,6 +736,7 @@ end;
 function Performance(const R: TPortfolioResult;
   const Benchmark: TDoubleArray): TPerformance;
 begin
+  { All bars }
   Result := Performance(R, 0, High(R.Value), Benchmark);
 end;
 
@@ -691,6 +746,7 @@ function PartOf(const R: TPortfolioResult; First, Last: Integer):
 var
   I, Count: Integer;
 begin
+  { Everything that belongs to a bar is cut to those from First to Last }
   Count := Last - First + 1;
   Result := Default(TPortfolioResult);
   Result.Assets := R.Assets;
@@ -701,6 +757,7 @@ begin
   SetLength(Result.Holdings, Length(R.Holdings));
   for I := 0 to High(R.Holdings) do
     Result.Holdings[I] := Copy(R.Holdings[I], First, Count);
+  { The fills in that time, their bars counted from the new start }
   SetLength(Result.Fills, Length(R.Fills));
   Count := 0;
   for I := 0 to High(R.Fills) do
@@ -724,10 +781,12 @@ begin
     raise EPortfolioError.CreateFmt('there are no bars from %d to %d',
       [First, Last]);
   Part := PartOf(R, First, Last);
+  { Copy of a missing benchmark is nil again, which means none }
   Result := Performance(Part.Returns, Copy(Benchmark, First,
     Last - First + 1));
   Exposed := Exposure(Part);
   Result.GrossLeverage := MeanOf(Exposed.Gross);
+  { Without any trade the turnover is not known rather than 0 }
   if Part.Fills <> nil then
     Result.DailyTurnover := MeanOf(Turnover(Part));
 end;
@@ -735,6 +794,7 @@ end;
 function PerformanceValue(const P: TPerformance;
   Field: TPerformanceField): Double;
 begin
+  { The record by the name of a field, for loops over all of them }
   Result := MathX.NaN;
   case Field of
     pfAnnualReturn: Result := P.AnnualReturn;
@@ -766,6 +826,7 @@ var
   I, J, Row: Integer;
 begin
   CheckBenchmark(Returns, Benchmark);
+  { These measures can not be worked out from drawn returns }
   if Field in [pfGrossLeverage, pfDailyTurnover] then
     raise EPortfolioError.Create('Bootstrap: this measure needs the ' +
       'positions, not the returns');
@@ -774,19 +835,24 @@ begin
       'benchmark');
   if (Count < 0) or (Length(Returns) = 0) then
     raise EPortfolioError.Create('Bootstrap: there is nothing to draw');
+  { The same seed gives the same samples }
   RandomX.SeedInt(State, Seed);
   X := NewValues(Length(Returns));
   B := NewValues(Length(Benchmark));
   Result := NewValues(Count);
   for I := 0 to Count - 1 do
   begin
+    { Draws as many bars as there are, each of them any number of times }
     for J := 0 to High(X) do
     begin
+      { Return and benchmark are taken from the same bar, so that they still
+        belong together }
       Row := RandomX.RandBelow(State, Length(X));
       X[J] := Returns[Row];
       if Benchmark <> nil then
         B[J] := Benchmark[Row];
     end;
+    { The spread of these results shows how much the measure owes to chance }
     Result[I] := Measure(X, B, Field);
   end;
 end;
@@ -794,6 +860,7 @@ end;
 { ---- Round trips ---- }
 
 type
+  { Shares that were bought or sold at one price and are still there }
   TLot = record
     Shares: Int64;               { below 0 when sold short }
     Price: Double;
@@ -810,15 +877,20 @@ var
   Profit, Invested: Double;
   Trip: TRoundTrip;
 begin
+  { The open lots are those from First to LotCount - 1, the oldest first }
   First := 0;
   LotCount := 0;
   SetLength(Lots, Count);
   for I := 0 to Count - 1 do
   begin
+    { What is left of this trade once it has closed older lots }
     Left := Trades[I].Shares;
+    { The other direction than the open lots: it closes some of them, and that
+      is one round trip }
     if (First < LotCount) and ((Lots[First].Shares > 0) <> (Left > 0)) then
     begin
       Trip.Asset := Asset;
+      { Sold now, so what is closed was bought before }
       Trip.IsLong := Left < 0;
       Trip.OpenBar := Lots[First].Bar;
       Trip.CloseBar := Trades[I].Bar;
@@ -829,19 +901,26 @@ begin
         { above 0 for a long lot }
         Part := Math.Min(Abs(Left), Abs(Lots[First].Shares)) *
           Math.Sign(Lots[First].Shares);
+        { Part has the sign of the lot, so a fall in price is a profit for a
+          short one }
         Profit := Profit + Part * (Trades[I].Price - Lots[First].Price);
         Invested := Invested + Abs(Part) * Lots[First].Price;
         Lots[First].Shares := Lots[First].Shares - Part;
+        { Left goes towards 0, as Part has the other sign }
         Left := Left + Part;
+        { The lot is used up; go on with the next one }
         if Lots[First].Shares = 0 then
           Inc(First);
       end;
       Trip.Profit := Profit * Multiplier;
+      { Over the money that the lots took at the start }
       Trip.Return := Profit / Invested;
       Trip.AccountReturn := Quotient(Trip.Profit, Value[Trip.CloseBar]);
       SetLength(Trips, Length(Trips) + 1);
       Trips[High(Trips)] := Trip;
     end;
+    { A trade in the same direction, or more than there was to close: the rest
+      is a new lot }
     if Left <> 0 then
     begin
       Lots[LotCount] := Trades[I];
@@ -863,9 +942,11 @@ var
   var
     Money: Double;
   begin
+    { Purchases and sales on the same bar stay apart }
     if (Count > 0) and (Trades[Count - 1].Bar = Bar) and
       ((Trades[Count - 1].Shares > 0) = (Shares > 0)) then
     begin
+      { The mean price of both, weighted by their shares }
       Money := Trades[Count - 1].Shares * Trades[Count - 1].Price +
         Shares * Price;
       Trades[Count - 1].Shares := Trades[Count - 1].Shares + Shares;
@@ -883,6 +964,7 @@ begin
   Last := High(R.Value);
   if Last < 0 then
     Exit;
+  { One place more, for the sale at the end that closes what is open }
   SetLength(Trades, Length(R.Fills) + 1);
   for Asset := 0 to High(R.Holdings) do
   begin
@@ -891,9 +973,12 @@ begin
     for I := 0 to High(R.Fills) do
       if R.Fills[I].Asset = Asset then
       begin
+        { The position after all fills }
         Held := Held + R.Fills[I].Amount;
         AddTrade(R.Fills[I].Bar, R.Fills[I].Amount, R.Fills[I].Price);
       end;
+    { Closes what is still open with a trade at the last price, which follows
+      from the value of the position }
     if WithOpen and (Held <> 0) then
       AddTrade(Last, -Held, R.Holdings[Asset][Last] /
         (Held * R.Multipliers[Asset]));
@@ -926,6 +1011,7 @@ begin
     if Trips[I].Asset > High(SectorOf) then
       raise EPortfolioError.CreateFmt('asset %d has no sector',
         [Trips[I].Asset]);
+    { Asset has been checked just before }
     if SectorOf[Trips[I].Asset] = Sector then
     begin
       SetLength(Result, Length(Result) + 1);
@@ -959,9 +1045,11 @@ begin
   WinReturns := nil;
   LossReturns := nil;
   Durations := nil;
+  { So that the first trip is shorter in any case }
   Result.ShortestDuration := High(Integer);
   for I := 0 to High(Trips) do
   begin
+    { The other side than the one asked for }
     if (Filter <> tfAll) and (Trips[I].IsLong <> (Filter = tfLong)) then
       Continue;
     Append(Profits, Trips[I].Profit);
@@ -970,6 +1058,7 @@ begin
     Append(Durations, Lasted);
     Result.LongestDuration := Math.Max(Result.LongestDuration, Lasted);
     Result.ShortestDuration := Math.Min(Result.ShortestDuration, Lasted);
+    { A trip that earned exactly 0 is neither won nor lost }
     if Trips[I].Profit > 0.0 then
     begin
       Append(Wins, Trips[I].Profit);
@@ -984,11 +1073,13 @@ begin
   Result.Count := Length(Profits);
   Result.Winning := Length(Wins);
   Result.Losing := Length(Losses);
+  { What is neither }
   Result.Even := Result.Count - Result.Winning - Result.Losing;
   Result.PercentProfitable := Quotient(Result.Winning, Result.Count);
   Result.TotalProfit := SumOf(Profits);
   Result.GrossProfit := SumOf(Wins);
   Result.GrossLoss := SumOf(Losses);
+  { The losses are below 0, so the sign is turned. NaN without any loss. }
   Result.ProfitFactor := Quotient(Result.GrossProfit, -Result.GrossLoss);
   Result.AvgProfit := MeanOf(Profits);
   Result.AvgWinning := MeanOf(Wins);
@@ -1004,15 +1095,19 @@ begin
   Result.MedianLosingReturn := MedianOf(LossReturns);
   Result.AvgDuration := MeanOf(Durations);
   Result.MedianDuration := MedianOf(Durations);
+  { Stay NaN when there are no trips }
   Result.LargestWinning := MathX.NaN;
   Result.LargestLosing := MathX.NaN;
   Result.BestReturn := MathX.NaN;
   Result.WorstReturn := MathX.NaN;
+  { Do not show the number that ShortestDuration began with }
   if Result.Count = 0 then
   begin
     Result.ShortestDuration := 0;
     Exit;
   end;
+  { Over all trips, so the "largest winning" one can be a loss if there are
+    only losses }
   Result.LargestWinning := Math.MaxValue(Profits);
   Result.LargestLosing := Math.MinValue(Profits);
   Result.BestReturn := Math.MaxValue(Returns);

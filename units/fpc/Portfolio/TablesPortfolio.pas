@@ -93,6 +93,7 @@ implementation
 uses
   Math, MathX, TablesBacktest;
 
+{ A copy, so that the table can be changed without changing the result }
 function ToColumn(const X: TDoubleArray): TTableColumnData;
 begin
   Result := TTableColumnData(Copy(X));
@@ -109,6 +110,7 @@ begin
     Result[I] := I;
 end;
 
+{ TableAddBars knows how to show numbers below 0 as missing }
 procedure AddInts(var T: TTable; const Name: string; const X: TIntArray);
 begin
   TablesBacktest.TableAddBars(T, Name, X, T, '');
@@ -130,12 +132,15 @@ var
 begin
   Result := nil;
   Count := 0;
+  { No names given: all columns that hold numbers }
   if Names = nil then
     Found := Tables.TableColumnNames(T)
   else
     Found := TTableStringData(Names);
   SetLength(Result, Length(Found));
   for I := 0 to High(Found) do
+    { A column that was asked for by name is taken in any case;
+      TableColumnValues raises if it has no numbers }
     if (Names <> nil) or (Tables.TableColumnKindOf(T, Found[I]) in
       [tckFloat, tckInt]) then
     begin
@@ -152,10 +157,13 @@ var
   Columns: TTableStringData;
   I: Integer;
 begin
+  { From one row for each day and symbol to one column for each symbol, the
+    days in order }
   Wide := Tables.TableSortBy(Tables.TablePivot(T, [DateCol], SymbolCol,
     ValueCol), DateCol, True);
   Columns := Tables.TableColumnNames(Wide);
   Names := nil;
+  { All columns but the dates are symbols }
   for I := 0 to High(Columns) do
     if Columns[I] <> DateCol then
     begin
@@ -172,6 +180,7 @@ begin
   Result := nil;
   SetLength(Result, Tables.TableRowCount(T));
   for I := 0 to High(Result) do
+    { The time of the day is cut off }
     Result[I] := Int(Tables.TableGetDateTime(T, I, DateCol));
 end;
 
@@ -186,11 +195,14 @@ begin
   SetLength(Result, Length(Assets));
   for I := 0 to High(Assets) do
   begin
+    { -1 stands for unknown }
     Result[I] := -1;
     Row := Tables.TableFindRow(T, SymbolCol, Assets[I]);
+    { The first row with the symbol decides }
     if (Row < 0) or Tables.TableIsMissing(T, Row, GroupCol) then
       Continue;
     Name := Tables.TableCellText(T, Row, GroupCol);
+    { Groups get their numbers in the order in which they are first seen }
     Number := 0;
     while (Number <= High(Groups)) and (Groups[Number] <> Name) do
       Inc(Number);
@@ -222,6 +234,7 @@ end;
 
 function TablePanel(const P: TPanel; const Names: TStringArray): TTable;
 begin
+  { An empty table and no column of dates: the numbers of the bars }
   Result := TablePanel(P, Names, Tables.TableCreate, '');
 end;
 
@@ -230,6 +243,7 @@ function TablePortfolio(const R: TPortfolioResult; const Prices: TTable;
 var
   X: TExposure;
 begin
+  { The exposures are worked out here, the rest is in the result as it is }
   X := PortfolioReport.Exposure(R);
   Result := Tables.TableCreate;
   TablesBacktest.TableAddBars(Result, 'bar', AllBars(Length(R.Value)),
@@ -261,6 +275,7 @@ begin
   SetLength(Amount, Count);
   SetLength(Price, Count);
   SetLength(Fee, Count);
+  { A record for each fill becomes a value in each column }
   for I := 0 to Count - 1 do
   begin
     Bars[I] := R.Fills[I].Bar;
@@ -290,6 +305,7 @@ var
   Columns: array[0..4] of TDoubleArray;
   I, K: Integer;
 
+  { 0 means that there is no such price; show that as missing }
   function NoZero(X: Double): Double;
   begin
     Result := X;
@@ -301,6 +317,7 @@ begin
   SetLength(Bars, Length(R.Orders));
   SetLength(Names, Length(R.Orders));
   SetLength(Status, Length(R.Orders));
+  { The five columns of numbers, in the order in which they are added below }
   for K := 0 to 4 do
   begin
     Columns[K] := nil;
@@ -350,6 +367,7 @@ begin
     Columns[K] := nil;
     SetLength(Columns[K], Length(Trips));
   end;
+  { A record for each round trip becomes a value in each column }
   for I := 0 to High(Trips) do
   begin
     Names[I] := R.Assets[Trips[I].Asset];
@@ -358,6 +376,7 @@ begin
       Sides[I] := 'long';
     First[I] := Trips[I].OpenBar;
     Last[I] := Trips[I].CloseBar;
+    { How many bars it lasted }
     Lasted[I] := Trips[I].CloseBar - Trips[I].OpenBar;
     Columns[0][I] := Trips[I].Profit;
     Columns[1][I] := Trips[I].Return;
@@ -382,6 +401,7 @@ var
   S: TRoundTripStats;
 begin
   Result := Tables.TableCreate;
+  { The names here and the numbers below stand in the same order }
   Tables.TableAddStringColumn(Result, 'measure', TTableStringData.Create(
     'round trips', 'percent profitable', 'winning', 'losing', 'even',
     'total profit', 'gross profit', 'gross loss', 'profit factor',
@@ -390,6 +410,7 @@ begin
     'avg. return winning', 'avg. return losing', 'median return',
     'median return winning', 'median return losing', 'best return',
     'worst return', 'avg. bars', 'median bars', 'longest', 'shortest'));
+  { One column for all trips, one for the long and one for the short ones }
   for Side in TTripFilter do
   begin
     S := PortfolioReport.RoundTripStats(Trips, Side);
@@ -414,6 +435,7 @@ var
 begin
   SetLength(Names, Ord(High(TPerformanceField)) + 1);
   SetLength(Values, Length(Names));
+  { Goes over all measures, so that a new one appears by itself }
   for Field in TPerformanceField do
   begin
     Names[Ord(Field)] := cPerformanceNames[Field];
@@ -432,6 +454,7 @@ var
   Parts: TTableColumnData = nil;
   I: Integer;
 begin
+  { Ordered by size already }
   Top := PortfolioReport.TopPositions(R, Kind, Count);
   SetLength(Names, Length(Top));
   SetLength(Parts, Length(Top));
@@ -457,6 +480,7 @@ begin
   SetLength(Years, Length(Spans));
   SetLength(Numbers, Length(Spans));
   SetLength(Returns, Length(Spans));
+  { A record for each span becomes a value in each column }
   for I := 0 to High(Spans) do
   begin
     Years[I] := Spans[I].Year;
@@ -465,6 +489,7 @@ begin
   end;
   Result := Tables.TableCreate;
   AddInts(Result, 'year', Years);
+  { A year has no number within the year }
   if Span <> rsYear then
     AddInts(Result, cNames[Span], Numbers);
   AddFloats(Result, 'return', Returns);
@@ -478,11 +503,14 @@ var
   Columns: array[1..12] of TDoubleArray;
   I, K: Integer;
 begin
+  { One return for each month }
   Spans := PortfolioReport.ReturnsBySpan(Returns, Days, rsMonth);
   for K := 1 to 12 do
     Columns[K] := nil;
   for I := 0 to High(Spans) do
   begin
+    { The first month of a year opens a new row; its months stay NaN until
+      they come }
     if (I = 0) or (Spans[I].Year <> Spans[I - 1].Year) then
     begin
       SetLength(Years, Length(Years) + 1);
@@ -493,6 +521,7 @@ begin
         Columns[K][High(Years)] := MathX.NaN;
       end;
     end;
+    { The number of the month is that of the column }
     Columns[Spans[I].Number][High(Years)] := Spans[I].Return;
   end;
   Result := Tables.TableCreate;
@@ -511,6 +540,7 @@ var
   I: Integer;
 begin
   SetLength(Names, Length(Data.Assets));
+  { The numbers of the assets become their names }
   for I := 0 to High(Names) do
   begin
     if Data.Assets[I] > High(Assets) then
@@ -523,8 +553,10 @@ begin
   Tables.TableAddStringColumn(Result, 'asset', Names);
   AddFloats(Result, 'factor', Data.Values);
   AddInts(Result, 'quantile', Data.Quantiles);
+  { Only if there are any }
   if Data.Groups <> nil then
     AddInts(Result, 'group', Data.Groups);
+  { One column for each period, named after its length }
   for I := 0 to High(Data.Periods) do
     AddFloats(Result, IntToStr(Data.Periods[I]), Data.Forward[I]);
 end;
@@ -544,6 +576,7 @@ begin
     Columns[K] := nil;
     SetLength(Columns[K], Length(Info));
   end;
+  { A record for each period becomes a value in each column }
   for I := 0 to High(Info) do
   begin
     Periods[I] := Info[I].Period;
@@ -568,6 +601,7 @@ var
 begin
   Result := Tables.TableCreate;
   TablesBacktest.TableAddBars(Result, 'bar', S.Bars, Prices, DateCol);
+  { One column for each period }
   for I := 0 to High(S.Periods) do
     AddFloats(Result, IntToStr(S.Periods[I]), S.Values[I]);
 end;
@@ -578,12 +612,15 @@ var
   I: Integer;
 begin
   Numbers := nil;
+  { Without a period there are no quantiles either }
   if Q.Means <> nil then
     Numbers := AllBars(Length(Q.Means[0]));
+  { Quantiles count from 1 }
   for I := 0 to High(Numbers) do
     Numbers[I] := I + 1;
   Result := Tables.TableCreate;
   AddInts(Result, 'quantile', Numbers);
+  { The mean and its error side by side }
   for I := 0 to High(Q.Periods) do
   begin
     AddFloats(Result, IntToStr(Q.Periods[I]), Q.Means[I]);
@@ -600,11 +637,15 @@ begin
   C.Name := 'date';
   C.Kind := tckDate;
   SetLength(C.Ints, Length(F.Dates));
+  { The dates are numbers: yyyymmdd, yyyymm or yyyy, depending on the
+    frequency }
   for I := 0 to High(F.Dates) do
   begin
     Year := F.Dates[I];
+    { A month is shown by its first day, a year by January 1 }
     Month := 1;
     Day := 1;
+    { Take the day off the end, then the month }
     if F.Frequency = ffDaily then
     begin
       Day := Year mod 100;

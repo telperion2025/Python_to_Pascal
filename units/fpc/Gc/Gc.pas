@@ -266,6 +266,7 @@ threadvar
 
 procedure ListInit(List: PGcHead);
 begin
+  { a ring: the head points to itself when there is nothing else }
   List^.Next := List;
   List^.Prev := List;
 end;
@@ -277,6 +278,7 @@ end;
 
 procedure ListAppend(Node, List: PGcHead);
 begin
+  { the place before the head is the end }
   Node^.Prev := List^.Prev;
   Node^.Next := List;
   List^.Prev^.Next := Node;
@@ -288,6 +290,7 @@ procedure ListRemove(Node: PGcHead);
 begin
   Node^.Prev^.Next := Node^.Next;
   Node^.Next^.Prev := Node^.Prev;
+  { nil tells that it is in no list }
   Node^.Next := nil;
   Node^.Prev := nil;
 end;
@@ -301,6 +304,7 @@ end;
 { append list From onto list Into; From becomes an empty list }
 procedure ListMerge(From, Into: PGcHead);
 begin
+  { hook the first and the last one of the other ring in }
   if not ListIsEmpty(From) then
   begin
     Into^.Prev^.Next := From^.Next;
@@ -332,6 +336,7 @@ begin
   Node := List^.Next;
   while Node <> List do
   begin
+    { grow to double size, so that many objects stay cheap }
     if Count = Length(Objs) then
       SetLength(Objs, Count * 2 + 16);
     Objs[Count] := Node^.Owner;
@@ -348,6 +353,7 @@ var
   P: Pointer;
 begin
   P := nil;
+  { an interface of the compiler can tell its object }
   if Ref.QueryInterface(IObjectInstance, P) <> S_OK then
     P := nil;
   Result := TObject(P);
@@ -358,6 +364,7 @@ var
   Obj: TObject;
 begin
   Obj := ObjectOf(Ref);
+  { other objects cannot be part of a cycle that is found here }
   if Obj is TGcObject then
     Result := TGcObject(Obj)
   else
@@ -384,10 +391,12 @@ var
   I: Integer;
 begin
   Init := DataOf(Info);
+  { newer compilers put a second table before this one }
   if Init^.Terminator <> nil then
     { the information about the record, whose first field is this }
     Init := DataOf(PTypeInfo(Init^.Terminator));
   Field := PInitManagedField(PByte(Init) + SizeOf(TRecInitData));
+  { each field that holds something the compiler counts }
   for I := 1 to Init^.ManagedFieldCount do
   begin
     Walk(PByte(Data) + Field^.FldOffset, Field^.TypeRef, Visit);
@@ -409,16 +418,19 @@ var
 begin
   case Info^.Kind of
     tkInterface:
+      { an interface, unless it is nil }
       if PPointer(Data)^ <> nil then
         if Assigned(Visit) then
           Visit(IUnknown(PPointer(Data)^))
         else
         begin
+          { take it over without counting, so that it is released once }
           Pointer(Ref) := PPointer(Data)^;
           PPointer(Data)^ := nil;
           Ref := nil;
         end;
     tkVariant:
+      { a variant can hold an interface too }
       if (PVarData(Data)^.VType = varUnknown) and
         (PVarData(Data)^.VUnknown <> nil) then
         if Assigned(Visit) then
@@ -427,12 +439,14 @@ begin
         begin
           TVarData(Value) := PVarData(Data)^;
           PVarData(Data)^.VType := varEmpty;
+          { this releases the interface }
           Value := Unassigned;
         end;
     tkArray:
     begin
       Arr := DataOf(Info);
       Element := Arr^.ElType;
+      { elements without references need no visit }
       if (Arr^.ElCount > 0) and (Element <> nil) then
       begin
         Size := Arr^.Size div Arr^.ElCount;
@@ -441,11 +455,13 @@ begin
       end;
     end;
     tkDynArray:
+    { nil for an array without elements }
     begin
       Items := PPointer(Data)^;
       Element := GetTypeData(Info)^.ElType;
       { of a shared array nobody knows who has the references }
       if (Items <> nil) and (Element <> nil) and
+        { the count of the array stands two places before the elements }
         (PPtrInt(Items)[-2] = 1) then
       begin
         Size := GetTypeData(Info)^.ElSize;
@@ -465,6 +481,7 @@ begin
   C := Obj.ClassType;
   while C <> TGcObject do
   begin
+    { a class may have no field that counts }
     if PVmt(C)^.vInitTable <> nil then
       WalkFields(Obj, PVmt(C)^.vInitTable, Visit);
     C := C.ClassParent;
@@ -482,6 +499,7 @@ begin
   { We're only interested in gc_refs for objects in the generation being
     collected }
   if (Obj <> nil) and Obj.FGc.Collecting then
+    { one reference comes from within, so take it off }
     Dec(Obj.FGc.Refs);
 end;
 
@@ -517,6 +535,7 @@ var
   Obj: TGcObject;
 begin
   Obj := GcObjectOf(Ref);
+  { all that a finalizer can reach has to stay too }
   if (Obj <> nil) and Obj.FGc.Collecting then
   begin
     ListMove(@Obj.FGc, Target);
@@ -530,6 +549,7 @@ var
   Obj: TObject;
   I: Integer;
 begin
+  { one of the objects that the caller asks for }
   Obj := ObjectOf(Ref);
   if Obj <> nil then
     for I := 0 to High(Objs) do
@@ -558,11 +578,13 @@ var
   Weakly: IWeakRef;
 begin
   Obj := ObjectOf(Ref);
+  { only objects that are weak references are wanted }
   if (Obj = nil) or (Obj is TGcObject) or
     not Supports(Ref, IWeakRef, Weakly) then
     Exit;
   if WeakCount = Length(Weak) then
     SetLength(Weak, WeakCount * 2 + 16);
+  { not counted, as it would change the numbers looked at }
   Weak[WeakCount].Obj := Obj;
   Weak[WeakCount].Ref := Pointer(Weakly);
   Weak[WeakCount].Seen := 1;
@@ -575,6 +597,7 @@ end;
 { ---- the parts of a collection ---- }
 
 procedure DebugWrite(const Text: string);
+{ the caller may take the text }
 begin
   if Assigned(GcDebugWrite) then
     GcDebugWrite(Text)
@@ -591,6 +614,7 @@ end;
 procedure AppendGarbage(Obj: TGcObject);
 begin
   SetLength(GcGarbage, Length(GcGarbage) + 1);
+  { the list holds a reference, so the object stays alive }
   GcGarbage[High(GcGarbage)] := Obj as IUnknown;
 end;
 
@@ -603,6 +627,7 @@ begin
   Node := Containers^.Next;
   while Node <> Containers do
   begin
+    { as if all references came from outside }
     Node^.Refs := Node^.Owner.FRefCount;
     if Node^.Refs <= 0 then
       { no interface has it yet, so that a variable must have it }
@@ -718,6 +743,7 @@ var
   T: TWeakSeen;
 begin
   while Left < Right do
+  { the usual quick sort, by address }
   begin
     I := Left;
     J := Right;
@@ -748,16 +774,19 @@ var
   Node: PGcHead;
   I, N: Integer;
 begin
+  { begin with an empty list }
   Visitor.WeakCount := 0;
   Node := List^.Next;
   while Node <> List do
   begin
+    { one entry for each reference to a weak reference }
     Node^.Owner.Traverse(@Visitor.WeakRefs);
     Node := Node^.Next;
   end;
   if Visitor.WeakCount = 0 then
     Exit;
   SortWeak(Visitor, 0, Visitor.WeakCount - 1);
+  { put entries for the same one together and count them }
   N := 0;
   for I := 1 to Visitor.WeakCount - 1 do
     if Visitor.Weak[I].Obj = Visitor.Weak[N].Obj then
@@ -769,6 +798,7 @@ begin
     end;
   Visitor.WeakCount := 0;
   for I := 0 to N do
+    { all references come from objects of the list, so it is trash too }
     if Visitor.Weak[I].Seen >= Visitor.Weak[I].Count then
     begin
       Visitor.Weak[Visitor.WeakCount] := Visitor.Weak[I];
@@ -784,6 +814,7 @@ begin
   Obj := ObjectOf(Ref);
   Low := 0;
   High := Visitor.WeakCount - 1;
+  { half the part that is left, as the entries are sorted }
   while Low <= High do
   begin
     I := (Low + High) div 2;
@@ -840,11 +871,13 @@ begin
   finally
     Visitor.Free;
   end;
+  { the callbacks run without the lock }
   { they can't reference unreachable objects }
   for I := 0 to Count - 1 do
   begin
     CallForgotten(ToCall[I]);
     ToCall[I]._AddRef;
+    { only this list still has it }
     if ToCall[I]._Release = 1 then
       Inc(Result);
     ToCall[I] := nil;
@@ -867,6 +900,7 @@ begin
     Obj := Node^.Owner;
     ListMove(Node, @Seen);
     if not Node^.Finalized and Obj.HasDel then
+    { the object must stay while its finalizer runs }
     begin
       Obj._AddRef;
       Obj.CallDel;
@@ -886,6 +920,7 @@ var
 begin
   Node := Unreachable^.Next;
   while Node <> Unreachable do
+  { look at them once more, as a finalizer may have saved some }
   begin
     Node^.Collecting := False;
     Node := Node^.Next;
@@ -897,6 +932,7 @@ begin
     Node^.Unreachable := False;
     Node := Node^.Next;
   end;
+  { what is reachable again goes back to the living ones }
   ListMerge(Unreachable, Old);
 end;
 
@@ -912,9 +948,11 @@ begin
   begin
     Node := Collectable^.Next;
     Obj := Node^.Owner;
+    { for a look at the trash, nothing is freed }
     if Debug and GC_DEBUG_SAVEALL <> 0 then
       AppendGarbage(Obj)
     else
+    { it must stay while its fields are given up }
     begin
       Obj._AddRef;
       try
@@ -951,6 +989,7 @@ var
   Settings: TFormatSettings;
 begin
   Settings := DefaultFormatSettings;
+  { with a dot, whatever the country of the user }
   Settings.DecimalSeparator := '.';
   Result := FloatToStrF(Seconds, ffFixed, 18, 4, Settings);
 end;
@@ -1064,6 +1103,7 @@ begin
     Node := Node^.Next;
   end;
   if Debug and GC_DEBUG_STATS <> 0 then
+    { the time counts milliseconds only }
     DebugWrite('gc: done, ' + IntToStr(N + M) + ' unreachable, ' +
       IntToStr(N) + ' uncollectable, ' +
       ElapsedText((GetTickCount64 - T1) / 1000) + 's elapsed' + LineEnding);
@@ -1098,12 +1138,14 @@ var
   I: Integer;
 begin
   Info.Generation := Generation;
+  { the same record for all of them }
   Info.Collected := Collected;
   Info.Uncollectable := Uncollectable;
   I := 0;
   { it may change }
   while I < Length(GcCallbacks) do
   begin
+    { a copy, as the callback may take itself out }
     Callback := GcCallbacks[I];
     try
       Callback(Phase, Info);
@@ -1183,6 +1225,7 @@ var
 begin
   Result := inherited NewInstance;
   Obj := TGcObject(Result);
+  { the reference of the one who makes it }
   Obj.FRefCount := 1;
   Obj.FGc.Owner := Obj;
   { _PyObject_GC_Link }
@@ -1190,6 +1233,7 @@ begin
   Inc(Generations[0].Count);
   LeaveCriticalSection(Lock);
   Track(@Obj.FGc);
+  { too many new objects: a good time to look for trash }
   if (Generations[0].Count > Generations[0].Threshold) and Enabled and
     (Generations[0].Threshold <> 0) and
     (GcAutoWithThreads or not IsMultiThread) and BeginCollecting then
@@ -1202,6 +1246,7 @@ end;
 
 procedure TGcObject.AfterConstruction;
 begin
+  { all is made, so the counting belongs to the interfaces now }
   FConstructed := True;
   InterlockedDecrement(FRefCount);
 end;
@@ -1209,29 +1254,35 @@ end;
 procedure TGcObject.FreeInstance;
 begin
   Untrack(@FGc);
+  { give up the fields while the lists no longer know the object }
   ClearFields;
   EnterCriticalSection(Lock);
   if Generations[0].Count > 0 then
     Dec(Generations[0].Count);
+  { one new object less }
   LeaveCriticalSection(Lock);
   inherited FreeInstance;
 end;
 
 procedure TGcObject.BeforeDestruction;
 begin
+  { False if the constructor has failed }
   if FConstructed then
   begin
+    { Free is only right when no interface has the object }
     if FRefCount <> 0 then
       raise EGcError.Create('TGcObject.Free: an interface still has ' +
         'the object');
     if HasDel then
       CallDel;
+    { the method has stored a reference to the object }
     if FRefCount <> 0 then
       raise EGcError.Create('TGcObject.Free: Del has kept the ' +
         'object');
   end;
   FDying := True;
   Untrack(@FGc);
+{ nobody may find it any more }
 end;
 
 function TGcObject.QueryInterface({$IFDEF FPC_HAS_CONSTREF} constref {$ELSE}
@@ -1253,6 +1304,7 @@ end;
 function TGcObject._Release: LongInt;
   {$IFDEF WINDOWS} stdcall {$ELSE} cdecl {$ENDIF};
 begin
+  { the last reference is gone, so the object dies }
   Result := InterlockedDecrement(FRefCount);
   if (Result = 0) and not FDying then
     Deallocate;
@@ -1260,6 +1312,7 @@ end;
 
 procedure TGcObject.Del;
 begin
+{ empty: a class below may put its last work here }
 end;
 
 procedure TGcObject.Traverse(Visit: TGcVisit);
@@ -1274,6 +1327,7 @@ end;
 
 procedure TGcObject.ClearFields;
 begin
+  { without a visitor the references are given up }
   WalkObject(Self, nil);
 end;
 
@@ -1288,14 +1342,17 @@ var
   Mine: procedure of object;
 begin
   Mine := @Del;
+  { a class below has put its own method in this place }
   Result := TMethod(Mine).Code <> CodePointer(@TGcObject.Del);
 end;
 
 { PyObject_CallFinalizerFromDealloc: whether the object is still dead }
 function TGcObject.CallDel: Boolean;
 begin
+  { the method may use references to the object }
   InterlockedIncrement(FRefCount);
   if not FGc.Finalized then
+  { it runs only once }
   begin
     FGc.Finalized := True;
     try
@@ -1314,6 +1371,7 @@ var
   Node: PGcHead;
 begin
   Untrack(@FGc);
+  { too many objects die within each other, so put this one aside }
   if TrashNesting >= TrashLevel then
   begin
     { _PyTrash_thread_deposit_object }
@@ -1323,9 +1381,11 @@ begin
   end;
   Inc(TrashNesting);
   try
+    { this may lead to the end of other objects }
     Bury;
   finally
     Dec(TrashNesting);
+    { back at the first one, so now those that were put aside }
     if (TrashNesting = 0) and (TrashLater <> nil) then
     begin
       { _PyTrash_thread_destroy_chain }
@@ -1349,6 +1409,7 @@ procedure TGcObject.Bury;
 begin
   if HasDel then
   begin
+    { the method may keep the object, so it has to be in a list }
     Track(@FGc);
     if not CallDel then
       { resurrected }
@@ -1380,6 +1441,7 @@ begin
   if (Generation < 0) or (Generation >= GC_NUM_GENERATIONS) then
     raise EPyValueError.Create('invalid generation');
   { already collecting, don't do anything }
+  { one collection at a time }
   if not BeginCollecting then
     Exit(0);
   try
@@ -1393,6 +1455,7 @@ function GcGetCount: TGcTriple;
 var
   I: Integer;
 begin
+  { without the lock, as the numbers are only a hint }
   for I := 0 to GC_NUM_GENERATIONS - 1 do
     Result[I] := Generations[I].Count;
 end;
@@ -1452,6 +1515,7 @@ begin
     raise EPyValueError.Create('generation parameter cannot be negative');
   EnterCriticalSection(Lock);
   try
+    { -1 stands for all generations }
     for I := 0 to GC_NUM_GENERATIONS - 1 do
       if (Generation = -1) or (Generation = I) then
         ListAppendObjects(@Generations[I].Head, Result, Count);
@@ -1469,12 +1533,14 @@ var
 begin
   Result := nil;
   Count := 0;
+  { only objects that this unit knows can be found }
   All := GcGetObjects;
   Visitor := TVisitor.Create;
   try
     SetLength(Visitor.Objs, Length(Objs));
     for I := 0 to High(Objs) do
       Visitor.Objs[I] := Objs[I];
+    { there cannot be more than these }
     SetLength(Result, Length(All));
     for I := 0 to High(All) do
     begin
@@ -1500,6 +1566,7 @@ begin
   Visitor := TVisitor.Create;
   try
     for I := 0 to High(Objs) do
+      { all other objects do not tell what they hold }
       if Objs[I] is TGcObject then
         TGcObject(Objs[I]).Traverse(@Visitor.Referents);
     Result := Visitor.Found;
@@ -1511,6 +1578,7 @@ end;
 
 function GcIsTracked(Obj: TObject): Boolean;
 begin
+  { it is in some list }
   Result := (Obj is TGcObject) and (TGcObject(Obj).FGc.Next <> nil);
 end;
 
@@ -1534,6 +1602,7 @@ var
   I: Integer;
 begin
   EnterCriticalSection(Lock);
+  { a frozen object is never looked at again }
   for I := 0 to GC_NUM_GENERATIONS - 1 do
   begin
     ListMerge(@Generations[I].Head, @Permanent);
@@ -1545,6 +1614,7 @@ end;
 procedure GcUnfreeze;
 begin
   EnterCriticalSection(Lock);
+  { back to the oldest generation }
   ListMerge(@Permanent, @Generations[GC_NUM_GENERATIONS - 1].Head);
   LeaveCriticalSection(Lock);
 end;
@@ -1567,6 +1637,7 @@ var
   I, J: Integer;
 begin
   for I := 0 to High(GcCallbacks) do
+    { the same method of the same object }
     if (TMethod(GcCallbacks[I]).Code = TMethod(Callback).Code) and
       (TMethod(GcCallbacks[I]).Data = TMethod(Callback).Data) then
     begin
@@ -1587,6 +1658,7 @@ begin
   for I := 0 to GC_NUM_GENERATIONS - 1 do
     ListInit(@Generations[I].Head);
   ListInit(@Permanent);
+  { the numbers of CPython }
   GcSetThreshold(700, 10, 10);
 end;
 
@@ -1596,9 +1668,11 @@ procedure LastCollection;
 var
   Collected, Uncollectable: PtrInt;
 begin
+  { no code of the user at the end }
   GcCallbacks := nil;
   if BeginCollecting then
     CollectMain(GC_NUM_GENERATIONS - 1, Collected, Uncollectable);
+  { let go of all that was kept for a look }
   GcGarbage := nil;
   Enabled := False;
 end;

@@ -86,8 +86,10 @@ implementation
 
 {$I exif_tags.inc}
 
+{ the mark in front of EXIF data in a JPEG }
 const
   EXIF_MARK = 'Exif'#0#0;
+  { a tag with more numbers than this is not read, as in exifread }
   MAX_NUMBERS = 1000;
 
 type
@@ -98,6 +100,8 @@ type
     Big: Boolean;
     { directories that were read, against going in circles }
     Seen: array of Int64;
+    { whole numbers without and with a sign, and real ones, at an offset that
+      counts from the start of the TIFF part }
     function U(Offset: Int64; Size: Integer): Int64;
     function S(Offset: Int64; Size: Integer): Int64;
     function F(Offset: Int64; Size: Integer): Double;
@@ -106,6 +110,7 @@ type
 
 { ---- the bytes ---- }
 
+{ whether the text S stands at the place P }
 function MatchAt(const Data: TByteArray; P: Integer; const S: string):
   Boolean;
 var
@@ -125,15 +130,18 @@ var
   I: Integer;
 begin
   Result := 0;
+  { an offset from a damaged file can point anywhere }
   if (Offset < 0) or (Start + Offset + Size > Stop) then
     Exit;
   for I := 0 to Size - 1 do
+    { cameras write either order; the header says which }
     if Big then
       Result := Result shl 8 or Data[Start + Offset + I]
     else
       Result := Result or Int64(Data[Start + Offset + I]) shl (8 * I);
 end;
 
+{ the same with a sign: from half of the range on it is negative }
 function TReader.S(Offset: Int64; Size: Integer): Int64;
 begin
   Result := U(Offset, Size);
@@ -141,12 +149,14 @@ begin
     Result := Result - Int64(1) shl (8 * Size);
 end;
 
+{ a real number of 4 or 8 bytes; U has put the bytes in order }
 function TReader.F(Offset: Int64; Size: Integer): Double;
 var
   Bits: Int64;
   Low: UInt32;
   Small: Single;
 begin
+  { both sizes are copied bit by bit, not converted }
   Bits := U(Offset, Size);
   if Size = 8 then
     Move(Bits, Result, 8)
@@ -158,6 +168,7 @@ begin
   end;
 end;
 
+{ false when this directory was read before }
 function TReader.IsNew(Directory: Int64): Boolean;
 var
   I: Integer;
@@ -172,17 +183,20 @@ end;
 
 { ---- TExifTag and TExif ---- }
 
+{ a tag has either fractions or real numbers, so one of the two is empty }
 function TExifTag.Count: Integer;
 begin
   Result := Max(Length(Top), Length(Floats));
 end;
 
+{ one value of a tag; a fraction is worked out here }
 function TExifTag.Number(I: Integer): Double;
 begin
   if (I < 0) or (I >= Count) then
     raise EExif.CreateFmt('%s has no number %d', [Name, I]);
   if Floats <> nil then
     Result := Floats[I]
+  { 0/0 is what cameras write for "unknown" }
   else if Bottom[I] = 0 then
     Result := NaN
   else
@@ -194,6 +208,7 @@ begin
   Result := Length(Tags);
 end;
 
+{ FullName is the section, a blank and the name: Image Make }
 function TExif.IndexOf(const FullName: string): Integer;
 begin
   for Result := 0 to High(Tags) do
@@ -215,6 +230,8 @@ end;
 
 function TExif.Position(out Latitude, Longitude: Double): Boolean;
 
+  { degrees, minutes and seconds as one number; Negative is the letter that
+    stands for the south or the west }
   function Degrees(const What, Negative: string; out Value: Double):
     Boolean;
   var
@@ -227,6 +244,7 @@ function TExif.Position(out Latitude, Longitude: Double): Boolean;
     if (I < 0) or (IndexOf('GPS ' + What + 'Ref') < 0) or
       (Tags[I].Count < 3) then
       Exit(False);
+    { from the seconds up: each part is a sixtieth of the one before }
     for K := 2 downto 0 do
     begin
       Part := Tags[I].Number(K);
@@ -256,11 +274,13 @@ begin
     Result := not IsNan(Tags[I].Number);
   if not Result then
     Exit;
+  { Ref 1 says that it is below the sea }
   Metres := Tags[I].Number;
   if Get('GPS GPSAltitudeRef') = '1' then
     Metres := -Metres;
 end;
 
+{ when the picture was taken, by the clock of the camera, so without a zone }
 function TExif.TakenAt(out Time: TDateTime): Boolean;
 var
   S: string;
@@ -274,13 +294,17 @@ var
 begin
   Time := 0;
   S := Get('EXIF DateTimeOriginal');
+  { without the original time, the time of the last change is better than
+    nothing }
   if S = '' then
     S := Get('Image DateTime');
   { 2002:10:28 11:05:09 }
+  { cameras without a clock leave blanks or zeros here, which are no date }
   Result := (Length(S) >= 19) and (Part(1, 4) > 0) and (Part(6, 2) > 0) and
     (Part(9, 2) > 0) and (Part(12, 2) >= 0) and (Part(15, 2) >= 0) and
     (Part(18, 2) >= 0);
   if Result then
+    { this also refuses the 30th of February }
     Result := TryEncodeDate(Part(1, 4), Part(6, 2), Part(9, 2), Date) and
       TryEncodeTime(Part(12, 2), Part(15, 2), Part(18, 2), 0, Clock);
   if Result then
@@ -304,6 +328,7 @@ begin
       Chr($80 or Code shr 6 and $3F) + Chr($80 or Code and $3F);
 end;
 
+{ texts of a fixed length are filled up with zeros or blanks }
 function StripZeros(const S: string): string;
 var
   A, B: Integer;
@@ -324,9 +349,12 @@ var
   AllZero: Boolean;
 begin
   Result := '';
+  { only what can be printed, read as Latin-1 }
   for I := First to High(Values) do
     if (Values[I] >= 32) and (Values[I] < 256) then
       Result := Result + Utf8Of(Values[I]);
+  { nothing to print: the numbers one after the other, or nothing if all are
+    zero }
   if Result = '' then
   begin
     AllZero := True;
@@ -341,6 +369,7 @@ begin
   Result := StripZeros(Result);
 end;
 
+{ the bytes come as numbers, two for each unit of UTF-16 }
 function Utf16Text(const Values: TInt64Array; First: Integer; Big: Boolean):
   string;
 var
@@ -359,11 +388,13 @@ begin
     { two halves make one letter }
     if (Code >= $D800) and (Code < $DC00) then
     begin
+      { the first half is kept until the second comes }
       High_ := Code;
       Continue;
     end;
     if (Code >= $DC00) and (Code < $E000) then
     begin
+      { a second half without a first is left out }
       if High_ = 0 then
         Continue;
       Code := $10000 + (High_ - $D800) shl 10 + Code - $DC00;
@@ -379,6 +410,7 @@ function CommentText(const Values: TInt64Array; Big: Boolean): string;
 var
   Code: string;
 begin
+  { the code is a name with zeros behind it: ASCII, JIS, UNICODE or nothing }
   Code := UpperCase(MakeString(Copy(Values, 0, 8), 0));
   if (Code = 'UNICODE') and (Length(Values) > 8) then
     Result := Utf16Text(Values, 8, Big)
@@ -386,13 +418,16 @@ begin
     (Code = 'UNICODE') then
     Result := MakeString(Values, 8)
   else
+    { no name that is known, so the first 8 bytes belong to the text }
     Result := MakeString(Values, 0);
 end;
 
+{ one value as text: a real number, a whole one, or a fraction such as 1/125 }
 function NumberText(const Tag: TExifTag; I: Integer): string;
 begin
   if Tag.Floats <> nil then
   begin
+    { six digits, and then without the zeros at the end }
     Str(Tag.Floats[I]:0:6, Result);
     while Result[Length(Result)] = '0' do
       SetLength(Result, Length(Result) - 1);
@@ -405,6 +440,7 @@ begin
     Result := IntToStr(Tag.Top[I]) + '/' + IntToStr(Tag.Bottom[I]);
 end;
 
+{ one value as it is, several in brackets as Python prints a list }
 function PlainText(const Tag: TExifTag): string;
 var
   I, N: Integer;
@@ -412,6 +448,7 @@ begin
   N := Tag.Count;
   if N = 1 then
     Exit(NumberText(Tag, 0));
+  { of a long list only the first 20 are shown }
   if N > 50 then
     N := 20;
   Result := '[';
@@ -426,6 +463,8 @@ begin
   Result := Result + ']';
 end;
 
+{ whether the numbers of this tag stand for words, such as 1 for "Horizontal
+  (normal)" }
 function HasMeaning(Id: Word): Boolean;
 var
   I: Integer;
@@ -436,6 +475,7 @@ begin
   Result := False;
 end;
 
+{ the words for the numbers of a tag, one after the other }
 function MeaningText(const Tag: TExifTag): string;
 var
   I, K, Found: Integer;
@@ -444,6 +484,7 @@ begin
   for K := 0 to Tag.Count - 1 do
   begin
     Found := -1;
+    { only whole numbers have a meaning; a fraction is written as it is }
     if (Tag.Floats = nil) and (Tag.Bottom[K] = 1) then
       for I := 0 to High(MEANINGS) do
         if (MEANINGS[I].Id = Tag.Id) and (MEANINGS[I].Value = Tag.Top[K])
@@ -458,6 +499,7 @@ end;
 
 { ---- directories ---- }
 
+{ the name of a tag, or its number if the table does not have it }
 function NameIn(const Names: array of TTagName; Id: Word): string;
 var
   I: Integer;
@@ -468,6 +510,7 @@ begin
   Result := 'Tag 0x' + HexStr(Id, 4);
 end;
 
+{ makes a fraction as simple as possible; the sign ends up above the line }
 procedure Reduce(var Top, Bottom: Int64);
 var
   A, B, C: Int64;
@@ -475,6 +518,7 @@ begin
   if Bottom = 0 then
     Exit;
   A := Abs(Top);
+  { the greatest common divisor, after Euclid }
   B := Abs(Bottom);
   while B <> 0 do
   begin
@@ -483,23 +527,31 @@ begin
     B := C;
   end;
   if Bottom < 0 then
+    { dividing both by a negative number turns the signs around }
     A := -A;
   Top := Top div A;
   Bottom := Bottom div A;
 end;
 
+{ how many bytes one value of a kind takes; 0 for a kind that does not exist }
 function SizeOfKind(Kind: Integer): Integer;
 begin
   case Kind of
+    { byte, text, signed byte, and raw bytes }
     1, 2, 6, 7: Result := 1;
+    { short, with and without a sign }
     3, 8: Result := 2;
+    { long with and without a sign, real of 4 bytes, and the offset of a
+      directory }
     4, 9, 11, 13: Result := 4;
+    { two longs as a fraction with and without a sign, and real of 8 bytes }
     5, 10, 12: Result := 8;
   else
     Result := 0;
   end;
 end;
 
+{ reads one directory: the number of entries, and 12 bytes for each of them }
 procedure ReadDirectory(var R: TReader; At: Int64; const Section: string;
   var Info: TExif);
 var
@@ -508,22 +560,27 @@ var
   Tag: TExifTag;
   Signed: Boolean;
 begin
+  { a directory that points to itself would never end }
   if not R.IsNew(At) then
     Exit;
   Entries := R.U(At, 2);
   for I := 0 to Entries - 1 do
   begin
+    { number of the tag, kind, how many values, and the values or where they
+      are }
     Entry := At + 2 + 12 * I;
     if R.Start + Entry + 12 > R.Stop then
       Exit;
     Kind := R.U(Entry + 2, 2);
     Size := SizeOfKind(Kind);
+    { one entry of an unknown kind does not spoil the others }
     if Size = 0 then
       Continue;
     Tag := Default(TExifTag);
     Tag.Section := Section;
     Tag.Kind := Kind;
     Tag.Id := R.U(Entry, 2);
+    { the same numbers have other names in these two sections }
     if Section = 'GPS' then
       Tag.Name := NameIn(GPS_NAMES, Tag.Id)
     else if Section = 'Interoperability' then
@@ -532,8 +589,10 @@ begin
       Tag.Name := NameIn(EXIF_NAMES, Tag.Id);
     N := R.U(Entry + 4, 4);
     Offset := Entry + 8;
+    { up to four bytes stand in the entry itself; more are somewhere else }
     if N * Size > 4 then
       Offset := R.U(Offset, 4);
+    { a text goes up to the first zero, whatever its length says }
     if Kind = 2 then
     begin
       if R.Start + Offset + N > R.Stop then
@@ -548,10 +607,13 @@ begin
     else
     begin
       { what is longer is left out, but not notes }
+      { $927C is the maker note, which is raw bytes and often long }
       if (N < MAX_NUMBERS) or (Tag.Id = $927C) or (Kind in [1, 7]) then
       begin
+        { more values than there are bytes in the file: the entry is damaged }
         if N * Size > R.Stop - R.Start then
           N := 0;
+        { the kinds with a sign }
         Signed := Kind in [6, 8, 9, 10];
         if Kind in [11, 12] then
         begin
@@ -565,6 +627,7 @@ begin
           SetLength(Tag.Bottom, N);
           for K := 0 to N - 1 do
           begin
+            { whole numbers are fractions with 1 below the line }
             Tag.Bottom[K] := 1;
             if Size = 8 then
             begin
@@ -587,12 +650,18 @@ begin
           end;
         end;
       end;
+      { the tags of these sections have no words for their numbers }
       if (Section = 'GPS') or (Section = 'Interoperability') then
         Tag.Text := PlainText(Tag)
       else
         case Tag.Id of
+          { version numbers such as 0230, written as raw bytes but meant as
+            text }
           $011D, $9000, $A000: Tag.Text := MakeString(Tag.Top, 0);
+          { the comment of the user, with the name of its code in front }
           $9286: Tag.Text := CommentText(Tag.Top, R.Big);
+          { the title, comment, author, keywords and subject from Windows, in
+            UTF-16 }
           $9C9B..$9C9F: Tag.Text := Utf16Text(Tag.Top, 0, False);
         else
           if HasMeaning(Tag.Id) then
@@ -601,6 +670,7 @@ begin
             Tag.Text := PlainText(Tag);
         end;
       { directories inside }
+      { these tags hold the offset of another directory }
       if (Tag.Top <> nil) and (Section <> 'GPS') then
         if Tag.Id = $8825 then
           ReadDirectory(R, Tag.Top[0], 'GPS', Info)
@@ -628,21 +698,26 @@ begin
   Result := Default(TExif);
   if Stop > Length(Data) then
     Stop := Length(Data);
+  { the section EXIF comes later, from the tag that points to it }
   { some write the mark once more }
   if MatchAt(Data, Start, EXIF_MARK) then
     Inc(Start, 6);
+  { II for the low byte first, MM for the high one, and then the number 42 }
   if not MatchAt(Data, Start, 'II*'#0) and
     not MatchAt(Data, Start, 'MM'#0'*') then
     Exit;
+  { all offsets count from the letters II or MM }
   R := Default(TReader);
   R.Data := Data;
   R.Start := Start;
   R.Stop := Stop;
   R.Big := Data[Start] = Ord('M');
+  { the first directory; each one ends with the offset of the next }
   At := R.U(4, 4);
   N := 0;
   while (At <> 0) and (Start + At + 2 <= Stop) and (N < 100) do
   begin
+    { the first describes the picture, the second the small preview }
     case N of
       0: Section := 'Image';
       1: Section := 'Thumbnail';
@@ -651,14 +726,18 @@ begin
     end;
     I := Length(R.Seen);
     ReadDirectory(R, At, Section, Result);
+    { nothing new was read, so the chain goes in a circle }
     if Length(R.Seen) = I then
       Break;
+    { behind the entries: two bytes for the count and 12 for each }
     At := R.U(At + 2 + 12 * R.U(At, 2), 4);
     Inc(N);
   end;
+  { the settings of the camera have a directory of their own }
   I := Result.IndexOf('Image ExifOffset');
   if (I >= 0) and (Result.Tags[I].Top <> nil) then
     ReadDirectory(R, Result.Tags[I].Top[0], 'EXIF', Result);
+  { raw formats keep the full pictures in further directories }
   I := Result.IndexOf('Image SubIFDs');
   if I >= 0 then
     for K := 0 to High(Result.Tags[I].Top) do
@@ -668,6 +747,7 @@ end;
 
 { ---- files ---- }
 
+{ a whole number with the high byte first, as JPEG and PNG write it }
 function BigEndian(const Data: TByteArray; P, Size: Integer): Int64;
 var
   I: Integer;
@@ -691,8 +771,10 @@ begin
   while (After + 3 <= Length(Data)) and (Data[After + 1] = $FF) do
     Inc(After);
   Kind := Data[After + 1];
+  { $DA is where the picture begins, $D9 is the end }
   if Kind in [$D9, $DA] then
     Exit(False);
+  { these marks stand alone, without a length }
   if (Kind = 1) or (Kind in [$D0..$D8]) then
     Inc(After, 2)
   else
@@ -700,11 +782,13 @@ begin
     if After + 4 > Length(Data) then
       Exit(False);
     Content := After + 4;
+    { the length counts its own two bytes, but not the mark }
     Inc(After, 2 + BigEndian(Data, After + 2, 2));
   end;
   Result := After <= Length(Data);
 end;
 
+{ finds the EXIF part by the kind of the file and reads it }
 function ReadExifBytes(const Data: TByteArray): TExif;
 var
   P, Content, After: Integer;
@@ -712,6 +796,8 @@ var
   Size: Int64;
 begin
   Result := Default(TExif);
+  { JPEG: one segment after the other; EXIF is in one called APP1, which XMP
+    uses as well }
   if MatchAt(Data, 0, #$FF#$D8) then
   begin
     P := 2;
@@ -724,6 +810,7 @@ begin
   end
   else if MatchAt(Data, 0, #$89'PNG'#13#10#26#10) then
   begin
+    { PNG: blocks of length, name, content and check sum }
     P := 8;
     while P + 8 <= Length(Data) do
     begin
@@ -735,6 +822,7 @@ begin
       Inc(P, 12 + Size);
     end;
   end
+  { WebP: a RIFF file with blocks of name, length and content }
   else if MatchAt(Data, 0, 'RIFF') and MatchAt(Data, 8, 'WEBP') then
   begin
     P := 12;
@@ -747,9 +835,12 @@ begin
         Exit;
       if MatchAt(Data, P, 'EXIF') then
         Exit(ReadTiff(Data, P + 8, P + 8 + Size));
+      { the blocks begin at even places }
       Inc(P, 8 + Size + Size mod 2);
     end;
   end
+  { HEIC and AVIF: finding the block takes several tables, so the mark is
+    looked for, together with the header that has to follow it }
   else if MatchAt(Data, 4, 'ftyp') then
   begin
     for P := 8 to Length(Data) - 14 do
@@ -758,6 +849,7 @@ begin
       then
         Exit(ReadTiff(Data, P + 6, Length(Data)));
   end
+  { anything else can only be a TIFF or a raw file built like one }
   else
     Result := ReadTiff(Data, 0, Length(Data));
 end;
@@ -779,12 +871,15 @@ begin
   Result := ReadExifBytes(Data);
 end;
 
+{ the same picture without what tells about the person: place, time, camera,
+  comments. The picture itself is copied byte by byte, not packed again }
 function CleanJpeg(const Data: TByteArray): TByteArray;
 var
   P, Content, After, N: Integer;
   Kind: Byte;
   Keep: Boolean;
 
+  { copies a part of the file to the result }
   procedure Take(First, Last: Integer);
   begin
     if Last > First then
@@ -796,6 +891,7 @@ begin
   if not MatchAt(Data, 0, #$FF#$D8) then
     raise EExif.Create('this is no JPEG');
   Result := nil;
+  { the result never gets longer than the file }
   SetLength(Result, Length(Data));
   N := 0;
   Take(0, 2);
@@ -812,7 +908,9 @@ begin
         Take(P, After);
       P := After;
     end;
+    { the loop above ended at one of the two marks, or at damage }
     if Kind = $DA then
+    { a progressive JPEG has several of these, with tables between them }
     begin
       { the picture itself, up to the next mark; $FF00 is a byte of it }
       After := P + 2;
@@ -830,6 +928,7 @@ begin
       Take(P, After + 2)
     else if P < Length(Data) then
       raise EExif.Create('the JPEG is damaged');
+  { Kind is still that of the end, or everything was copied }
   until (Kind = $D9) or (P >= Length(Data));
   SetLength(Result, N);
 end;

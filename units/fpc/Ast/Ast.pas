@@ -220,6 +220,7 @@ implementation
 uses
   Math, StringX, ReTables;
 
+{ the table of node types with their fields, made from Python's own }
 {$I ast_fields.inc}
 
 type
@@ -236,6 +237,7 @@ begin
   Result := ESyntaxError.Create(Msg);
   Result.Msg := Msg;
   Result.Lineno := Line;
+  { the parser counts columns from 0 and a SyntaxError from 1 }
   Result.Offset := Col + 1;
   Result.EndLineno := Line;
   Result.EndOffset := Col + 1;
@@ -244,6 +246,7 @@ end;
 
 function MakeIndentationError(E: ESyntaxError): EIndentationError;
 begin
+  { the same error in the class that Python uses for indentation }
   Result := EIndentationError.Create(E.Msg);
   Result.Msg := E.Msg;
   Result.Lineno := E.Lineno;
@@ -261,6 +264,7 @@ var
   P: Integer;
 begin
   Result := False;
+  { look for the type in the table, then for the field in its list }
   for I := 0 to High(AST_NODE_INFO) do
     if AST_NODE_INFO[I].Name = NodeType then
     begin
@@ -289,6 +293,7 @@ begin
   for I := 0 to High(AST_NODE_INFO) do
     if AST_NODE_INFO[I].Name = NodeType then
     begin
+      { the fields are one string with spaces between them }
       S := AST_NODE_INFO[I].Fields;
       P := 1;
       while P <= Length(S) do
@@ -313,6 +318,7 @@ begin
   for I := 0 to High(AST_NODE_INFO) do
     if AST_NODE_INFO[I].Name = NodeType then
     begin
+      { the position attributes of the type, stored in the same way }
       S := AST_NODE_ATTRS[I];
       P := 1;
       while P <= Length(S) do
@@ -331,6 +337,7 @@ end;
 function NodeTypeOf(const V: TJsonValue): string;
 begin
   Result := '';
+  { every node is a JSON object with its type under "_node" }
   if V.Kind = jkObject then
     Result := JsonGet(V, '_node').StringValue;
 end;
@@ -356,6 +363,8 @@ procedure FindSyllable(const S: string; Start: Integer;
 var
   I, L1: Integer;
 begin
+  { the longest entry that fits at Start wins; an empty entry fits everywhere
+    }
   Len := -1;
   Index := -1;
   for I := 0 to High(Table) do
@@ -369,6 +378,7 @@ begin
       Index := I;
     end;
   end;
+  { no entry fits: nothing is consumed and Index stays -1 }
   if Len = -1 then
     Len := 0;
 end;
@@ -393,9 +403,12 @@ var
   Ch: Char;
 begin
   Result := -1;
+  { two of the three kinds of name are compared with their case, so both
+    spellings are needed }
   U := UpperCase(Name);
   if Copy(Name, 1, 16) = 'HANGUL SYLLABLE ' then
   begin
+    { a syllable's name is its lead, vowel and tail one after the other }
     P := 17;
     FindSyllable(Name, P, HangulL, Len, LI);
     Inc(P, Len);
@@ -405,11 +418,13 @@ begin
     Inc(P, Len);
     if (LI <> -1) and (VI <> -1) and (TI <> -1) and
       (P = Length(Name) + 1) then
+      { the syllables stand in Unicode in the order of these three parts }
       Exit($AC00 + (LI * 21 + VI) * 28 + TI);
     Exit(-1);
   end;
   if Copy(Name, 1, 22) = 'CJK UNIFIED IDEOGRAPH-' then
   begin
+    { four or five hex digits after the hyphen }
     if (Length(Name) <> 26) and (Length(Name) <> 27) then
       Exit(-1);
     V := 0;
@@ -436,11 +451,14 @@ begin
       if ((V >= $F900) and (V <= $FA6D)) or
         ((V >= $FA70) and (V <= $FAD9)) or
         ((V >= $2F800) and (V <= $2FA1D)) then
+        { writing the number again refuses other spellings, such as extra
+          zeros }
         if UpperCase(Format('%.4x', [V])) = Copy(U, 29, Length(U)) then
           Exit(V);
     end;
     Exit(-1);
   end;
+  { the listed names have the form NAME=hex }
   for I := 0 to High(RE_UNICODE_NAMES) do
   begin
     EqPos := Pos('=', RE_UNICODE_NAMES[I]);
@@ -482,6 +500,7 @@ begin
   begin
     V := B[I];
     if (V = Ord(Quote)) or (V = 92) then
+      { the quote itself and the backslash get a backslash in front }
       Result := Result + Chr(92) + Chr(V)
     else if V = 9 then
       Result := Result + Chr(92) + 't'
@@ -504,6 +523,7 @@ var
 begin
   Result := nil;
   SetLength(Result, Length(S));
+  { a string of bytes, copied one by one }
   for I := 1 to Length(S) do
     Result[I - 1] := Byte(S[I]);
 end;
@@ -579,6 +599,7 @@ var
   CK: string;
 begin
   LV := Level;
+  { with an indent each level starts on a new line }
   if HasIndent then
   begin
     Inc(LV);
@@ -593,6 +614,7 @@ begin
     Sep := ', ';
   end;
 
+  { a node: its type and then its fields in brackets }
   if IsAstNode(V) then
   begin
     Args := nil;
@@ -613,6 +635,8 @@ begin
             Break;
           end;
       end;
+      { after a field that is left out, the rest must be named, because their
+        place no longer says which they are }
       if not HasField then
       begin
         Keywords := True;
@@ -624,6 +648,8 @@ begin
         Keywords := True;
         Continue;
       end;
+      { the value of a constant is written as Python would write it, by the
+        kind that was noted }
       if (NodeTypeOf(V) = 'Constant') and
         (Fields[I] = 'value') then
       begin
@@ -656,6 +682,7 @@ begin
       else
         Args[High(Args)] := ValText;
     end;
+    { lineno and the like, always by name }
     if IncludeAttributes then
     begin
       Attrs := NodeAttrs(NodeTypeOf(V));
@@ -666,6 +693,7 @@ begin
         FieldVal := JsonNull;
         if V.Kind = jkObject then
         begin
+          { the parser stores the positions under short keys of its own }
           StoreKey := AttrName;
           if AttrName = 'lineno' then
             StoreKey := '_lineno'
@@ -695,6 +723,7 @@ begin
         Keywords := True;
       end;
     end;
+    { up to three simple parts stay on one line, even with an indent }
     if AllSimple and (Length(Args) <= 3) then
     begin
       Text := NodeTypeOf(V) + '(' + JoinWith(Args, ', ') + ')';
@@ -706,6 +735,7 @@ begin
     Exit;
   end;
 
+  { a list, with each item on a line of its own when there is an indent }
   if V.Kind = jkArray then
   begin
     if Length(V.Items) = 0 then
@@ -866,6 +896,8 @@ var
   CurLine: string;
 begin
   inherited Create;
+  { build the text anew with every line end turned into a newline, and keep
+    the lines for error messages }
   Src := '';
   CurLine := '';
   Lines := nil;
@@ -874,6 +906,7 @@ begin
   begin
     if Source[I] = #13 then
     begin
+      { a carriage return and a newline together are one line end }
       if (I < Length(Source)) and (Source[I + 1] = #10) then
         Inc(I);
       Inc(I);
@@ -896,6 +929,7 @@ begin
       Inc(I);
     end;
   end;
+  { the last line has no newline }
   if CurLine <> '' then
   begin
     SetLength(Lines, Length(Lines) + 1);
@@ -903,6 +937,8 @@ begin
     Src := Src + CurLine;
   end;
   ExecInput := AExecInput;
+  { LexError and Run need to know this, because exec mode acts as if the
+    newline were there }
   FNoNl := (Src <> '') and (Src[Length(Src)] <> #10);
   ErrAtEnd := False;
   EofIndents := 0;
@@ -912,6 +948,7 @@ begin
   BStackLine := nil;
   BStackCol := nil;
   Indents := nil;
+  { column 0 is always the outermost level }
   SetLength(Indents, 1);
   Indents[0] := 0;
   AltIndents := nil;
@@ -928,6 +965,7 @@ end;
 
 function TLexer.ColAt(P: Integer): Integer;
 var
+  { a column counts bytes from the start of the line, 0 for the first }
   I, C: Integer;
 begin
   C := 0;
@@ -942,6 +980,7 @@ end;
 
 function TLexer.Cur: Char;
 begin
+  { #0 stands for the end of the source, so callers need no range check }
   if Pos > Length(Src) then
     Result := #0
   else
@@ -963,6 +1002,7 @@ end;
 
 procedure TLexer.AdvanceLine;
 begin
+  { Pos is on the newline: step past it and note where the new line starts }
   Inc(Line);
   Inc(Pos);
   LineStart := Pos;
@@ -974,16 +1014,19 @@ procedure TLexer.AddTok(AKind: TTokKind;
   const AText: string;
   SLine, SCol, ELine, ECol: Integer);
 begin
+  { the parser's error rules look at whether a comma came just before }
   LastWasComma := (AKind = tkOp) and (AText = ',');
   SetLength(Toks, Length(Toks) + 1);
   Toks[High(Toks)].Kind := AKind;
   Toks[High(Toks)].Text := AText;
   Toks[High(Toks)].Prefix := '';
   Toks[High(Toks)].QuoteLen := 1;
+  { the start is inclusive, the end is the column after the last character }
   Toks[High(Toks)].Line := SLine;
   Toks[High(Toks)].Col := SCol;
   Toks[High(Toks)].EndLine := ELine;
   Toks[High(Toks)].EndCol := ECol;
+  { the depth of open brackets, for the errors about unclosed brackets }
   Toks[High(Toks)].Level := Depth;
   { a name, number or operator is ended by reading the character after
     it, which is the end itself when no newline follows }
@@ -1022,6 +1065,8 @@ begin
   else if (Copy(Msg, 1, 27) = 'unterminated string literal') and AtEof then
   begin
     if ExecInput and FNoNl then
+    { count the backslashes at the end: an odd number escapes the newline that
+      the tokenizer adds }
     begin
       N := 0;
       I := Length(Src);
@@ -1045,6 +1090,8 @@ begin
   else if Msg = 'unexpected character after line continuation character'
     then
     E.EndOffset := 0;
+  { the exception carries the text of the line, as Python shows it under the
+    message }
   if (ELine >= 1) and (ELine <= Length(Lines)) then
     E.SourceText := Lines[ELine - 1] + #10;
   raise E;
@@ -1058,8 +1105,10 @@ begin
   Result := EByteCol;
   if (ELine < 1) or (ELine > Length(Lines)) or (EByteCol <= 0) then
     Exit;
+  { count the bytes that start a character; UTF-8 follow bytes are 10xxxxxx }
   Result := 0;
   for I := 1 to EByteCol do
+    { a column past the end of the line counts one for each byte }
     if (I > Length(Lines[ELine - 1])) or
       ((Byte(Lines[ELine - 1][I]) and $C0) <> $80) then
       Inc(Result);
@@ -1095,6 +1144,7 @@ begin
     tabs to multiples of 8 and AltCol to multiples of 1; the two must
     order the indentation levels alike, or the indentation mixes tabs
     and spaces inconsistently. A form feed starts the count again. }
+  { P reads ahead over the white space while Pos stays at the line start }
   StartPos := Pos;
   P := Pos;
   Col := 0;
@@ -1118,6 +1168,7 @@ begin
     end;
     Inc(P);
   end;
+  { the first character after the indentation tells what kind of line it is }
   Rest := #0;
   if P <= Length(Src) then
     Rest := Src[P];
@@ -1135,11 +1186,13 @@ begin
   end;
   if Col = Indents[High(Indents)] then
   begin
+    { the same level: both ways of counting must agree }
     if AltCol <> AltIndents[High(AltIndents)] then
       TabError;
   end
   else if Col > Indents[High(Indents)] then
   begin
+    { deeper: both counts must have grown, then a new level opens }
     if AltCol <= AltIndents[High(AltIndents)] then
       TabError;
     SetLength(Indents, Length(Indents) + 1);
@@ -1154,6 +1207,7 @@ begin
   end
   else
   begin
+    { shallower: close levels until one is not deeper than this line }
     while (Length(Indents) > 1) and
       (Indents[High(Indents)] > Col) do
     begin
@@ -1163,6 +1217,7 @@ begin
       AddTok(tkDedent, Copy(Src, StartPos, P - StartPos), Line, 0, Line, 0);
       Toks[High(Toks)].AtEnd := Rest = #0;
     end;
+    { the line lies between two open levels }
     if Indents[High(Indents)] <> Col then
     begin
       E := EIndentationError.Create(
@@ -1183,6 +1238,7 @@ begin
     if AltCol <> AltIndents[High(AltIndents)] then
       TabError;
   end;
+  { step past the indentation; the first token is next }
   Pos := P;
   AtLineStart := False;
 end;
@@ -1197,6 +1253,7 @@ begin
   L := BStackLine[K];
   C := 0;
   if (L >= 1) and (L <= Length(Lines)) then
+    { the stack holds a column of bytes and the message needs characters }
     for I := 1 to BStackCol[K] do
       if (I > Length(Lines[L - 1])) or
         ((Byte(Lines[L - 1][I]) and $C0) <> $80) then
@@ -1267,6 +1324,8 @@ begin
   Q := Cur;
   Tri := (Peek(1) = Q) and (Peek(2) = Q);
   NestF := False;
+  { the letters just copied are the prefix; an "f" among them makes this an
+    f-string too }
   K := Length(Content);
   while (K >= 1) and (Content[K] in ['a'..'z', 'A'..'Z']) do
   begin
@@ -1274,6 +1333,7 @@ begin
       NestF := True;
     Dec(K);
   end;
+  { where the string starts, for the errors below }
   SL := Line;
   SC := ColAt(Pos);
   if Tri then
@@ -1286,6 +1346,7 @@ begin
     Content := Content + Q;
     Inc(Pos);
   end;
+  { an f-string inside the field has fields of its own }
   if NestF then
   begin
     FStrScanBody(Content, Q, Tri, SL, SC);
@@ -1338,6 +1399,7 @@ begin
       Continue;
     end;
     Content := Content + Cur;
+    { the character after a backslash never ends the string }
     if Cur = '\' then
     begin
       Inc(Pos);
@@ -1367,6 +1429,7 @@ var
 
   procedure PushOpen(C: Char; L, Col: Integer);
   begin
+    { the open brackets as a string, with their positions beside it }
     StCh := StCh + C;
     SetLength(StLine, Length(StCh));
     SetLength(StCol, Length(StCh));
@@ -1381,6 +1444,7 @@ var
   begin
     { tokenizer.c at EOF with open brackets }
     ErrAtEnd := True;
+    { the innermost bracket is the one to report }
     K := Length(StCh);
     E := MakeSyntaxError(Format('''%s'' was never closed',
       [StCh[K]]), StLine[K - 1], LineCharCol(StLine[K - 1], StCol[K - 1]));
@@ -1412,6 +1476,7 @@ begin
   begin
     if AtEof then
     begin
+      { the end of the source inside a format specification }
       if InSpec then
         FStrUnterminated(Triple, StartLine, StartCol);
       NeverClosed;
@@ -1423,6 +1488,7 @@ begin
         Exit;
       if Cur = '{' then
       begin
+        { two braces stand for one brace as text }
         if Peek(1) = '{' then
         begin
           Content := Content + '{{';
@@ -1431,6 +1497,7 @@ begin
         end;
         Content := Content + Cur;
         Inc(Pos);
+        { a field inside the specification }
         FStrScanField(Content, Quote, Triple, StartLine, StartCol);
         Continue;
       end;
@@ -1485,6 +1552,7 @@ begin
       Continue;
     end;
     { expression part }
+    { a string inside the field may hold brackets and colons of its own }
     if (Cur = Chr(39)) or (Cur = '"') then
     begin
       FStrNestedString(Content, Quote, Triple);
@@ -1496,6 +1564,7 @@ begin
       AdvanceLine;
       Continue;
     end;
+    { brackets must match before the field can end }
     if Cur in ['(', '[', '{'] then
       PushOpen(Cur, Line, ColAt(Pos))
     else if Cur in [')', ']', '}'] then
@@ -1508,6 +1577,7 @@ begin
       SetLength(StCh, Length(StCh) - 1);
       SetLength(StLine, Length(StCh));
       SetLength(StCol, Length(StCh));
+      { the field's own brace was closed }
       if StCh = '' then
       begin
         Content := Content + Cur;
@@ -1515,6 +1585,7 @@ begin
         Exit;
       end;
     end
+    { a colon outside all inner brackets starts the format specification }
     else if (Cur = ':') and (Length(StCh) = 1) then
       InSpec := True;
     Content := Content + Cur;
@@ -1539,6 +1610,7 @@ begin
         Inc(Pos);
       Exit;
     end;
+    { only triple quotes may go over several lines }
     if Cur = #10 then
     begin
       if not Triple then
@@ -1547,6 +1619,7 @@ begin
       AdvanceLine;
       Continue;
     end;
+    { copy the backslash and the next character; they are decoded later }
     if Cur = '\' then
     begin
       Content := Content + Cur;
@@ -1563,6 +1636,7 @@ begin
     end;
     if (Cur = '{') or (Cur = '}') then
     begin
+      { a doubled brace is text }
       if Peek(1) = Cur then
       begin
         Content := Content + Cur + Cur;
@@ -1571,6 +1645,8 @@ begin
       end;
       Content := Content + Cur;
       Inc(Pos);
+      { a single opening brace starts a field; a single closing one is left
+        for the parser to report }
       if Content[Length(Content)] = '{' then
         FStrScanField(Content, Quote, Triple, StartLine, StartCol);
       Continue;
@@ -1591,6 +1667,7 @@ var
   BDepth, PI: Integer;
   Q2: Char;
 begin
+  { Pos is on the opening quote and StartPos on the prefix }
   Quote := Src[Pos];
   StartLine := Line;
   StartCol := ColAt(StartPos);
@@ -1605,6 +1682,8 @@ begin
   else
     Inc(Pos);
   Content := '';
+  { an f-string is scanned by its own routines, and the token holds its raw
+    text }
   if IsF then
   begin
     FStrScanBody(Content, Quote, Triple, StartLine, StartCol);
@@ -1619,6 +1698,8 @@ begin
     AtLineStart := False;
     Exit;
   end;
+  { an ordinary string: copy up to the closing quote, with the escapes
+    untouched }
   while True do
   begin
     if AtEof then
@@ -1671,6 +1752,7 @@ begin
       end;
       Continue;
     end;
+    { with triple quotes a single quote is just text }
     if Cur = Quote then
     begin
       if Triple then
@@ -1689,6 +1771,7 @@ begin
         Break;
       end;
     end
+    { a newline ends a single-quoted string too early }
     else if Cur = #10 then
     begin
       if (not Triple) and
@@ -1699,6 +1782,8 @@ begin
       Content := Content + Cur;
       AdvanceLine;
     end
+    { the character after a backslash is always copied, so an escaped quote
+      does not end the string }
     else if Cur = '\' then
     begin
       Content := Content + Cur;
@@ -1714,6 +1799,7 @@ begin
     end
     else
     begin
+      { IsF is always False here, so this part does nothing }
       if IsF and (not Triple) then
       begin
         if Cur = '{' then
@@ -1746,6 +1832,7 @@ begin
       Inc(Pos);
     end;
   end;
+  { the token spans the prefix and both quotes }
   AddTok(tkString, Content, StartLine, StartCol,
     Line, ColAt(Pos));
   Toks[High(Toks)].Prefix := Prefix;
@@ -1776,6 +1863,7 @@ var
   function NextC: Char;
   begin
     if Pos > Length(Src) then
+      { at the end no character was read, so Backup must not step back }
       Exit(#0);
     Result := Src[Pos];
     Inc(Pos);
@@ -1821,6 +1909,7 @@ var
   begin
     while True do
     begin
+      { digits with single underscores between them }
       repeat
         Result := NextC;
       until not IsDigit(Result);
@@ -1839,6 +1928,8 @@ var
   var
     R: Boolean;
   begin
+    { the letter starts a keyword such as "and" or "else", which may follow a
+      number }
     case Ch of
       'a': R := LookAhead('nd');
       'e': R := LookAhead('lse');
@@ -1851,6 +1942,7 @@ var
     end;
     if R then
       Exit;
+    { any other letter right after the number is an error }
     if (Byte(Ch) < 128) and IsIdentChar(Ch) then
     begin
       Backup(Ch);
@@ -1864,6 +1956,7 @@ var
   begin
     C := NextC;
     repeat
+      { one underscore may stand before each group of digits }
       if C = '_' then
         C := NextC;
       if not (C in Digits) then
@@ -1916,11 +2009,14 @@ begin
             Error('invalid decimal literal');
           end;
         end;
+        { zeros in front, as in 00 or 0_0 }
         if C <> '0' then
           Break;
         C := NextC;
       end;
       ZerosEnd := Pos;
+      { a digit other than 0 follows: right only as part of a float or an
+        imaginary number }
       if IsDigit(C) then
       begin
         NonZero := True;
@@ -1962,6 +2058,7 @@ begin
     else
       State := nsAfterFraction;
   end;
+  { the digits after the period may be missing }
   if State = nsFraction then
   begin
     if IsDigit(C) then
@@ -1982,6 +2079,7 @@ begin
   end;
   if State = nsExponent then
   begin
+    { E keeps the letter, in case it is not an exponent after all }
     E := C;
     C := NextC;
     if C in ['+', '-'] then
@@ -2019,6 +2117,7 @@ begin
     C := NextC;
     VerifyEnd(C, 'imaginary');
   end;
+  { the character after the number belongs to the next token }
   Backup(C);
   AddTokHere(tkNumber,
     Copy(Src, StartPos, Pos - StartPos), StartPos);
@@ -2048,6 +2147,7 @@ var
 begin
   StartPos := Pos;
   Name := '';
+  { bytes from 128 on are parts of letters outside ASCII }
   while not AtEof do
   begin
     C := Cur;
@@ -2062,6 +2162,7 @@ begin
     else
       Break;
   end;
+  { a quote right after a short name may make it a string prefix }
   Lower := Name;
   for I := 1 to Length(Lower) do
     if (Lower[I] >= 'A') and (Lower[I] <= 'Z') then
@@ -2091,6 +2192,7 @@ var
   I: Integer;
   Three, Two: string;
 begin
+  { the longest operator that fits is taken }
   StartPos := Pos;
   Three := Copy(Src, Pos, 3);
   Two := Copy(Src, Pos, 2);
@@ -2103,6 +2205,7 @@ begin
       AtLineStart := False;
       Exit;
     end;
+  { three periods are the ellipsis }
   if Three = '...' then
   begin
     Inc(Pos, 3);
@@ -2158,6 +2261,7 @@ begin
     '@', '+', '-', '*', '/', '%', '<', '>', '=', '!',
     '~', '&', '|', '^':
     begin
+      { remember where the bracket was opened }
       if (Cur = '(') or (Cur = '[') or (Cur = '{') then
       begin
         Inc(Depth);
@@ -2170,6 +2274,7 @@ begin
       end
       else if (Cur = ')') or (Cur = ']') or (Cur = '}') then
       begin
+        { a closing bracket with none open }
         if Length(BStackCh) = 0 then
           LexErrorB(Format('unmatched ''%s''', [Cur]),
             Line, ColAt(Pos));
@@ -2181,6 +2286,7 @@ begin
           Want := '{';
         if BStackCh[High(BStackCh)] <> Want then
         begin
+          { the message names the line when it is another one }
           if BStackLine[High(BStackLine)] <> Line then
             LexError(Format('closing parenthesis ''%s'' does not match ' +
               'opening parenthesis ''%s'' on line %d',
@@ -2226,6 +2332,7 @@ var
     C0: Integer;
   begin
     C0 := ColAt(Pos);
+    { after a comment the newline token starts where the comment does }
     if CommentCol >= 0 then
       C0 := CommentCol;
     AddTok(tkNewline, '', Line, C0, Line, ColAt(Pos) + 1);
@@ -2236,6 +2343,7 @@ begin
   Had := False;
   while True do
   begin
+    { at the start of a line, outside brackets, the indentation counts }
     if AtLineStart and (Depth = 0) and
       (not InContinuation) and (not AtEof) then
     begin
@@ -2257,6 +2365,7 @@ begin
       end;
       if LineHasTokens and (Depth = 0) then
         AddNewline;
+      { close the levels that are still open }
       while Length(Indents) > 1 do
       begin
         SetLength(Indents, Length(Indents) - 1);
@@ -2272,6 +2381,7 @@ begin
     C := Cur;
     if C = #10 then
     begin
+      { no newline token for an empty line or inside brackets }
       if (Depth = 0) and LineHasTokens then
         AddNewline;
       CommentCol := -1;
@@ -2319,6 +2429,7 @@ begin
         Line, CharCol(Pos + 1));
     end;
     AtLineStart := False;
+    { the first character tells the kind of token }
     if (C = '''') or (C = '"') then
       ScanString('', Pos)
     else if ((C >= '0') and (C <= '9')) or
@@ -2546,19 +2657,23 @@ constructor TParser.Create(const AToks: TTokenArray;
   const ALines: TStringArray);
 begin
   inherited Create;
+  { the parser takes all tokens at once and moves with an index }
   Toks := AToks;
   Lines := ALines;
   P := 0;
+  { ":=" is allowed until a rule forbids it }
   FAllowWalrus := True;
   FErrTok := -1;
 end;
 
 function TParser.Cur: TToken;
 begin
+  { note how far the parser has looked, for the choice of the error message }
   if P > FSeenAll then
     FSeenAll := P;
   if (P > FSeen) and (FFrozen = 0) then
     FSeen := P;
+  { past the end the last token repeats }
   if P <= High(Toks) then
     Result := Toks[P]
   else
@@ -2595,6 +2710,7 @@ end;
 
 procedure TParser.Advance;
 begin
+  { one step past the last token is allowed }
   if P <= High(Toks) then
     Inc(P);
   if P > FMaxP then
@@ -2635,6 +2751,7 @@ begin
   if (L < 1) or (L > Length(Lines)) or (ByteCol <= 0) then
     Exit;
   Result := 0;
+  { count the bytes that start a character }
   for I := 1 to ByteCol do
     if (I > Length(Lines[L - 1])) or
       ((Byte(Lines[L - 1][I]) and $C0) <> $80) then
@@ -2692,6 +2809,7 @@ end;
 
 procedure TParser.PushBracket(const Tok: TToken);
 begin
+  { the parser keeps its own list of open brackets for "was never closed" }
   SetLength(BCh, Length(BCh) + 1);
   SetLength(BLine, Length(BLine) + 1);
   SetLength(BCol, Length(BCol) + 1);
@@ -2724,6 +2842,7 @@ procedure TParser.RaiseUnclosed;
 var
   E: ESyntaxError;
 begin
+  { the outermost open bracket is reported }
   E := MakeSyntaxError(Format('''%s'' was never closed',
     [BCh[0]]), BLine[0], CharCol(BLine[0], BCol[0]));
   if (BLine[0] >= 1) and
@@ -2736,10 +2855,12 @@ procedure TParser.ExpectOp(const S: string);
 begin
   if AcceptOp(S) then
   begin
+    { a closing bracket also leaves the list }
     if (S = ')') or (S = ']') or (S = '}') then
       PopBracketIfMatches(S);
     Exit;
   end;
+  { the source ended inside a bracket }
   if (Cur.Kind = tkEOF) and (Length(BCh) > 0) then
     RaiseUnclosed;
   raise ErrHere('invalid syntax');
@@ -2760,6 +2881,7 @@ var
   Ks: TStringArray;
   Vs: TJsonValueArray;
 begin
+  { one JSON object: the type, the fields, then the four positions }
   Ks := nil;
   Vs := nil;
   SetLength(Ks, 1 + Length(Keys) + 4);
@@ -2790,6 +2912,8 @@ var
   E: TToken;
   K: Integer;
 begin
+  { the node ends at the last token that has text, not at a line end or a
+    DEDENT }
   E := Prev;
   K := P - 1;
   while (K > 0) and
@@ -2806,6 +2930,8 @@ end;
 
 function TParser.CtxNode(const Name: string): TJsonValue;
 begin
+  { a context has no position in Python; the current token only fills the
+    place }
   Result := MkNode(Name, nil, nil, Cur.Line, Cur.Col,
     Cur.EndLine, Cur.EndCol);
 end;
@@ -2832,11 +2958,14 @@ begin
   Ks[1] := 'value';
   Vs[1] := V;
   Ks[2] := 'kind';
+  { only the "u" prefix is kept as Python's kind field }
   if CKind = 'u' then
     Vs[2] := JsonString('u')
   else
     Vs[2] := JsonNull;
   Basic := JsonObject(Ks, Vs);
+  { "_ckind" notes what JSON cannot tell apart: bytes, complex numbers, big
+    integers and the ellipsis }
   if CKind <> '' then
   begin
     SetLength(Ks, 4);
@@ -2886,6 +3015,7 @@ begin
   Acc := nil;
   SetLength(Acc, 1);
   Acc[0] := 0;
+  { multiply the number so far by the base and add the digit }
   for I := 1 to Length(Digits) do
   begin
     if Digits[I] = '_' then
@@ -2929,6 +3059,7 @@ begin
   T := Tok.Text;
   IsImag := (T[Length(T)] = 'j') or (T[Length(T)] = 'J');
   Clean := StripUnderscores(T);
+  { an imaginary number is kept as the text that repr would give }
   if IsImag then
   begin
     F := PythonFloatParse(
@@ -2939,6 +3070,7 @@ begin
     SRep := SRep + 'j';
     Exit(ConstNode(JsonString(SRep), 'complex', Tok));
   end;
+  { a prefix gives the base }
   if (Length(Clean) >= 2) and (Clean[1] = '0') and
     ((Clean[2] = 'x') or (Clean[2] = 'X') or
     (Clean[2] = 'o') or (Clean[2] = 'O') or
@@ -2976,18 +3108,21 @@ begin
         raise ErrAt(Tok, 'invalid syntax');
       if Digit >= Base then
         raise ErrAt(Tok, 'invalid syntax');
+      { stop before the value gets too big for an Int64 }
       if (not Overflow) and
         (Val > (9223372036854775807 - Digit) div Base) then
         Overflow := True;
       if not Overflow then
         Val := Val * Base + Digit;
     end;
+    { a big integer is kept as decimal text }
     if Overflow then
       Exit(ConstNode(
         JsonString(BigDecFromNat(Copy(Clean, 3, Length(Clean) - 2), Base)),
         'bigint', Tok));
     Exit(ConstNode(JsonInt(Val), '', Tok));
   end;
+  { a period or an exponent makes it a float }
   IsFloatForm := False;
   for I := 1 to Length(Clean) do
     if (Clean[I] = '.') or (Clean[I] = 'e') or (Clean[I] = 'E') then
@@ -3030,6 +3165,7 @@ end;
 
 function Utf8OfCpAst(Cp: Integer): string;
 begin
+  { one to four bytes, by the size of the code point }
   if Cp < $80 then
     Result := Chr(Cp)
   else if Cp < $800 then
@@ -3069,6 +3205,7 @@ var
 
 begin
   Result := '';
+  { in a raw string the backslash is an ordinary character }
   if IsRaw then
   begin
     Result := '\';
@@ -3089,10 +3226,13 @@ begin
     '\': begin Result := '\'; Inc(I); end;
     '''': begin Result := ''''; Inc(I); end;
     '"': begin Result := '"'; Inc(I); end;
+    { a backslash at the end of a line joins it to the next, with nothing
+      between }
     #10: Inc(I);
   else
     if (C >= '0') and (C <= '7') then
     begin
+      { one to three octal digits }
       V := 0;
       Digits := 0;
       while (Digits < 3) and (I <= Length(Content)) and
@@ -3102,6 +3242,7 @@ begin
         Inc(I);
         Inc(Digits);
       end;
+      { bytes keep only the low eight bits }
       if IsBytes then
         Result := Chr(V and $FF)
       else
@@ -3145,6 +3286,7 @@ begin
       Digits := 0;
       while Digits < Need do
       begin
+        { all the digits must be there }
         if (I > Length(Content)) or
           (HexDigitVal(Content[I]) < 0) then
           raise EscErr(Msg, I);
@@ -3152,6 +3294,7 @@ begin
         Inc(I);
         Inc(Digits);
       end;
+      { past the last code point of Unicode }
       if V > $10FFFF then
         raise EscErr('illegal Unicode character', I);
       Result := Utf8OfCpAst(V);
@@ -3162,6 +3305,7 @@ begin
       Msg := 'malformed \N character escape';
       if I > Length(Content) then
         raise EscErr(Msg, I);
+      { the name stands in braces }
       if Content[I] = '{' then
       begin
         Inc(I);
@@ -3184,6 +3328,7 @@ begin
     end
     else
     begin
+      { not an escape: the backslash stays, as in Python }
       Result := '\' + C;
       Inc(I);
     end;
@@ -3199,6 +3344,7 @@ begin
   Result := False;
   for I := 1 to Length(Prefix) do
   begin
+    { the prefix may be in either case }
     LC := Prefix[I];
     if (LC >= 'A') and (LC <= 'Z') then
       LC := Chr(Ord(LC) + 32);
@@ -3230,6 +3376,7 @@ begin
   IsRaw := HasPrefixChar(Tok.Prefix, 'r');
   IsF := HasPrefixChar(Tok.Prefix, 'f');
   IsU := HasPrefixChar(Tok.Prefix, 'u');
+  { positions in escape errors count from here }
   FEscBase := 1;
   if IsF and (not IsBytes) then
   begin
@@ -3244,6 +3391,7 @@ begin
     begin
       if Tok.Text[I] = '\' then
       begin
+        { I moves to the character after the backslash }
         Inc(I);
         if I > Length(Tok.Text) then
         begin
@@ -3254,6 +3402,7 @@ begin
           IsRaw, True, Tok);
       end
       else
+      { an ordinary character; bytes take only ASCII }
       begin
         if Byte(Tok.Text[I]) >= 128 then
           raise ErrAt(Tok,
@@ -3309,12 +3458,14 @@ var
   C, Q: Char;
 begin
   Result := False;
+  { one brace is open }
   Depth := 1;
   I := Start;
   FieldEnd := -1;
   while I <= Length(S) do
   begin
     C := S[I];
+    { braces inside a string do not count }
     if (C = '''') or (C = '"') then
     begin
       Q := C;
@@ -3335,6 +3486,7 @@ begin
       end;
       Continue;
     end;
+    { inner braces are those of dicts, sets and nested fields }
     if C = '{' then
       Inc(Depth)
     else if C = '}' then
@@ -3381,9 +3533,13 @@ var
   procedure PosOf(Idx: Integer; out Ln, Cl: Integer);
   var
     A, AbsEnd, N: Integer;
+  { turn an index into Content into a line and a byte column of the source }
   begin
     Ln := Tok.Line;
+    { the text starts after the prefix and the quotes }
     Cl := Tok.Col + Length(Tok.Prefix) + Tok.QuoteLen;
+    { a format specification is a part of the string, so its own start is
+      added }
     AbsEnd := BaseIdx + Idx - 1;
     N := AbsEnd;
     if N > Length(Tok.Text) then
@@ -3407,6 +3563,7 @@ var
   var
     Ln, Cl, ELn, ECl: Integer;
   begin
+    { an error at the source between two indexes }
     PosOf(SIdx, Ln, Cl);
     PosOf(EIdx, ELn, ECl);
     Result := MakeSyntaxError(Msg, Ln, CharCol(Ln, Cl));
@@ -3422,6 +3579,7 @@ var
   begin
     for T := 0 to High(SubToks) do
     begin
+      { only tokens on the first line of the field are moved to the right }
       if SubToks[T].Line = 1 then
         Inc(SubToks[T].Col, FCl);
       Inc(SubToks[T].Line, FLn - 1);
@@ -3433,6 +3591,7 @@ var
 
   procedure FlushLiteral;
   begin
+    { the text between two fields becomes one constant }
     if Literal <> '' then
     begin
       PosOf(RunStart, SL, SC);
@@ -3456,6 +3615,7 @@ begin
   begin
     if Content[I] = '{' then
     begin
+      { a doubled brace is one brace of text }
       if (I < Length(Content)) and (Content[I + 1] = '{') then
       begin
         if not RunOpen then
@@ -3469,6 +3629,7 @@ begin
       end;
       FlushLiteral;
       BraceIdx := I;
+      { no closing brace: find out what is missing, for the right message }
       if not FindFieldEnd(Content, I + 1, FieldEnd) then
       begin
         Depth := 1;
@@ -3478,6 +3639,7 @@ begin
         K := I + 1;
         while K <= Length(Content) do
         begin
+          { skip strings }
           if (Content[K] = Chr(39)) or (Content[K] = '"') then
           begin
             Q := Content[K];
@@ -3515,6 +3677,7 @@ begin
             SpecStarted := True;
           Inc(K);
         end;
+        { inside a specification Python names it as well }
         if IsSpec or
           (SpecStarted and ((not NestedOpen) or NestedClosed)) then
           raise FErrAt(Length(Content) + 1, Length(Content) + 2,
@@ -3537,6 +3700,7 @@ begin
       J := 1;
       while J <= Length(FieldText) do
       begin
+        { skip strings, which may hold a colon or an exclamation mark }
         if (FieldText[J] = Chr(39)) or
           (FieldText[J] = '"') then
         begin
@@ -3558,6 +3722,7 @@ begin
           end;
           Continue;
         end;
+        { only a mark outside inner brackets splits the field }
         if FieldText[J] in ['{', '[', '('] then
           Inc(Depth)
         else if FieldText[J] in ['}', ']', ')'] then
@@ -3568,6 +3733,7 @@ begin
             raise FErrAt(FieldEnd, FieldEnd + 1,
               'f-string: missing conversion character');
           NX := FieldText[J + 1];
+          { "!=" is the operator, not a conversion }
           if NX = '=' then
             Inc(J)
           else if NX in [' ', #9, #10, #13] then
@@ -3591,6 +3757,8 @@ begin
             raise FErrAt(FieldStartIdx + J,
               FieldStartIdx + J + 1,
               'f-string: missing conversion character')
+          { one of the three conversions; the numbers are the codes of the
+            letters }
           else if (NX = 's') or (NX = 'r') or (NX = 'a') then
           begin
             ExprPart := Copy(FieldText, 1, J - 1);
@@ -3602,6 +3770,7 @@ begin
             else
               Conversion := 97;
             FoundConv := True;
+            { after the letter only the end, a space or a colon may follow }
             K2 := J + 2;
             if K2 > Length(FieldText) then
               Break;
@@ -3631,6 +3800,8 @@ begin
               SpecStartInField := J + 3;
               Break;
             end;
+            { the rest of this branch only builds the error for a longer name
+              }
             if FieldText[K2] = '!' then
               raise FErrAt(FieldStartIdx + K2 - 1,
                 FieldStartIdx + K2,
@@ -3702,6 +3873,8 @@ begin
               FieldStartIdx + J + 1,
               'f-string: invalid conversion character');
         end
+        { a colon starts the specification, and the rest of the field belongs
+          to it }
         else if (Depth = 0) and (FieldText[J] = ':') then
         begin
           ExprPart := Copy(FieldText, 1, J - 1);
@@ -3713,10 +3886,13 @@ begin
         end;
         Inc(J);
       end;
+      { the colon as an index into the whole string }
       if FoundSpec then
         ColonIdx := FieldStartIdx + SpecStartInField - 2;
       if FoundSpec then
       begin
+        { the colon of a lambda without brackets was taken for the one that
+          starts the specification }
         WPos := 1;
         while (WPos <= Length(ExprPart)) and
           (ExprPart[WPos] in [' ', #9, #10, #13]) do
@@ -3746,6 +3922,7 @@ begin
       ExprToParse := ExprPart;
       if IsDebug then
       begin
+        { "=" at the end of the field: its text is shown as well }
         PosOf(FieldStartIdx, SL, SC);
         PosOf(FieldStartIdx + Length(ExprPart), EL, EC);
         SetLength(Parts, Length(Parts) + 1);
@@ -3753,9 +3930,11 @@ begin
           ['value', 'kind'],
           [JsonString(ExprPart), JsonNull], SL, SC, EL, EC);
         ExprToParse := Copy(ExprPart, 1, TrimEnd - 1);
+        { without anything else the value is shown with repr }
         if (not FoundConv) and (not FoundSpec) then
           Conversion := 114;
       end;
+      { an empty expression has its own message for what follows it }
       WOnly := True;
       for K := 1 to Length(ExprToParse) do
         if not (ExprToParse[K] in [' ', #9, #10, #13]) then
@@ -3815,6 +3994,7 @@ begin
             FieldStartIdx + TEnd,
             'f-string: expecting ''='', or ''!'', or '':'', or ''}''');
       end;
+      { white space in front would be an indentation error }
       WPos := 1;
       while (WPos <= Length(ExprToParse)) and
         (ExprToParse[WPos] in [' ', #9, #10, #13]) do
@@ -3834,14 +4014,17 @@ begin
           Inc(K);
         end;
       SetLength(SubToks, K);
+      { the tokens of the field get their true positions in the source }
       PosOf(FieldStartIdx + WPos - 1, FLn, FCl);
       AdjustToks;
+      { a field is parsed on its own, by a parser of its own }
       SubParser := TParser.Create(SubToks, Lines);
       SubParser.FBarry := FBarry;
       try
         ExprNode := SubParser.ParseYieldOrStarExpressions;
         if SubParser.Cur.Kind = tkNewline then
           SubParser.Advance;
+        { something is left behind the expression }
         if not SubParser.AtEofTok then
           raise ErrAt(SubParser.Cur, 'invalid syntax');
       finally
@@ -3852,6 +4035,8 @@ begin
         { the spec of a single-quoted f-string ends at a newline }
         if (Tok.QuoteLen <> 3) and (System.Pos(#10, SpecText) > 0) then
           SpecText := Copy(SpecText, 1, System.Pos(#10, SpecText) - 1);
+        { the specification is parsed like an f-string, because it may hold
+          fields }
         SpecNode := Self.ParseFStringAt(SpecText, IsRaw, Tok,
           BaseIdx + ColonIdx, True);
         SpecValues := JsonGet(SpecNode, 'values');
@@ -3865,6 +4050,7 @@ begin
       PosOf(BraceIdx, SL, SC);
       PosOf(FieldEnd + 1, EL, EC);
       SetLength(Parts, Length(Parts) + 1);
+      { one field: its value, conversion and specification }
       Parts[High(Parts)] := MkNode('FormattedValue',
         ['value', 'conversion', 'format_spec'],
         [ExprNode, JsonInt(Conversion), SpecNode],
@@ -3885,6 +4071,7 @@ begin
         Inc(I, 2);
         Continue;
       end;
+      { a closing brace alone }
       raise FErrAt(I, I, 'f-string: single ''}'' is not allowed');
     end;
     if not RunOpen then
@@ -3901,6 +4088,7 @@ begin
         Break;
       end;
       FEscBase := RunStart;
+      { positions in escape errors count from the start of this run of text }
       Literal := Literal + EvalEscapeAt(Content, I,
         IsRaw, False, Tok);
       Continue;
@@ -3936,6 +4124,7 @@ end;
 { a NAME token: an identifier that is not a keyword }
 function TParser.AtIdent: Boolean;
 begin
+  { soft keywords such as "match" are ordinary names here }
   Result := (Cur.Kind = tkName) and not IsHardKeyword(Cur.Text);
 end;
 
@@ -4002,6 +4191,7 @@ begin
     Exit(MkNodeSpan('Starred', ['value', 'ctx'],
       [V, CtxNode('Load')], StarTok));
   end;
+  { inside a display ":=" needs no brackets of its own }
   Saved := FAllowWalrus;
   FAllowWalrus := True;
   try
@@ -4033,11 +4223,13 @@ begin
   Items[0] := First;
   while AcceptOp(',') do
   begin
+    { a comma at the end, with nothing behind it }
     if not StartsExpr(Cur) then
       Break;
     SetLength(Items, Length(Items) + 1);
     Items[High(Items)] := ParseStarExpression;
   end;
+  { commas without brackets make a tuple }
   Result := MkNodeSpan('Tuple', ['elts', 'ctx'],
     [JsonArray(Items), CtxNode('Load')], StartTok);
 end;
@@ -4061,11 +4253,13 @@ begin
   if AtName('yield') then
   begin
     Advance;
+    { "yield from" takes one value }
     if AcceptName('from') then
     begin
       Val := Self.ParseExpr;
       Exit(MkNodeSpan('YieldFrom', ['value'], [Val], StartTok));
     end;
+    { "yield" may have a list of values or none }
     if StartsExpr(Cur) then
     begin
       Val := Self.ParseStarExpressions;
@@ -4096,6 +4290,7 @@ begin
     SetLength(Items, Length(Items) + 1);
     Items[High(Items)] := ParseExpr;
   end;
+  { a comma makes it a tuple, even with one item }
   if (Length(Items) = 1) and (not SawComma) then
     Exit(Items[0]);
   Result := MkNodeSpan('Tuple', ['elts', 'ctx'],
@@ -4116,6 +4311,7 @@ var
 begin
   Inc(FFrozen);
   try
+  { first see whether the current token can start another expression }
   StartTok := Toks[StartP];
   case Cur.Kind of
     tkNumber, tkString:
@@ -4132,10 +4328,12 @@ begin
   end;
   if not Starts then
     Exit;
+  { "print x" and "exec x" from Python 2 get a message of their own }
   Legacy := (P = StartP + 1) and (StartTok.Kind = tkName) and
     ((StartTok.Text = 'print') or (StartTok.Text = 'exec'));
   if not Legacy then
   begin
+    { outside brackets two expressions side by side are an ordinary error }
     if (P = 0) or (Toks[P - 1].Level = 0) or (Cur.Text = '*') then
       Exit;
     if (StartTok.Kind = tkName) and ((Toks[StartP + 1].Kind = tkString) or
@@ -4147,6 +4345,7 @@ begin
   Fires := False;
   B := JsonNull;
   try
+    { only a whole second expression proves that a comma is missing }
     if Legacy then
       B := ParseStarExpressions
     else
@@ -4156,6 +4355,7 @@ begin
     on ESyntaxError do
       Fires := False;
   end;
+  { go back; this was only a look ahead }
   P := SaveP;
   if not Fires then
     Exit;
@@ -4175,6 +4375,7 @@ var
 begin
   Inc(FFrozen);
   try
+  { start at the first node and end at the second }
   Result := NodeError(A, Msg);
   EB := NodeError(B, Msg);
   try
@@ -4237,12 +4438,14 @@ begin
   if AtName('lambda') then
     Exit(ParseLambda);
   { walrus: NAME ':=' expr (not for keywords) }
+  { "name := value" is a named expression where the rules allow it }
   if FAllowWalrus and AtIdent and
     (PeekTok(1).Kind = tkOp) and (PeekTok(1).Text = ':=') then
   begin
     Target := MkNode('Name', ['id', 'ctx'],
       [JsonString(Cur.Text), CtxNode('Store')],
       Cur.Line, Cur.Col, Cur.EndLine, Cur.EndCol);
+    { past the name and the ":=" }
     Advance;
     Advance;
     { NAME ':=' ~ expression }
@@ -4258,8 +4461,10 @@ begin
   end;
   StartP := P;
   Body := ParseDisjunction;
+  { the node starts at the body, which stands before its condition }
   BodyTok := StartTok;
   CheckMissingComma(StartP, Body);
+  { "a if test else b" }
   if AcceptName('if') then
   begin
     Test := ParseDisjunction;
@@ -4281,6 +4486,7 @@ function TParser.TryAfterOp: Boolean;
 var
   SaveP, SaveMax: Integer;
 begin
+  { the place and the furthest token are put back, as if nothing was read }
   SaveP := P;
   SaveMax := FMaxP;
   Inc(FFrozen);
@@ -4292,6 +4498,7 @@ begin
     except
       on E: ESyntaxError do
         if IsGenericError(E) then
+          { a general error only means that the expression does not fit }
           Result := False
         else
           raise;
@@ -4330,6 +4537,7 @@ var
   StartTok: TToken;
 begin
   StartTok := Cur;
+  { all parts of "a or b or c" go into one node }
   Items := nil;
   SetLength(Items, 1);
   Items[0] := ParseConjunction;
@@ -4374,6 +4582,7 @@ begin
   begin
     StartTok := Cur;
     Advance;
+    { "not not x" nests }
     Operand := Self.ParseInversion;
     Exit(MkNodeSpan('UnaryOp', ['op', 'operand'],
       [OpNode('Not', StartTok), Operand], StartTok));
@@ -4419,9 +4628,11 @@ begin
   Left := ParseBitOr;
   Ops := nil;
   Comparators := nil;
+  { "a < b < c" is one node with two operators }
   while True do
   begin
     OpTok := Cur;
+    { "not in" and "is not" are two tokens }
     if (Cur.Kind = tkName) and (Cur.Text = 'not') and
       (PeekTok(1).Kind = tkName) and
       (PeekTok(1).Text = 'in') then
@@ -4475,6 +4686,7 @@ begin
     3: Result := ParseBinChain(3);
     4: Result := ParseBinChain(4);
     5: Result := ParseBinChain(5);
+  { past the last level come the signs }
   else
     Result := Self.ParseFactor;
   end;
@@ -4489,6 +4701,7 @@ var
   Ops: array of TBinOpInfo;
 begin
   Result := JsonNull;
+  { the operators of each level, from the loosest to the tightest }
   case Level of
     0:
     begin
@@ -4540,6 +4753,7 @@ begin
     end;
   end;
   StartTok := Cur;
+  { each operand is made of the tighter levels }
   Left := ParseLevel(Level + 1);
   while True do
   begin
@@ -4547,11 +4761,14 @@ begin
     OpTok := Cur;
     for I := 0 to High(Ops) do
       if AtOp(Ops[I].Tok) then
+        { an operator of this level goes on with the chain }
         Matched := Ops[I].Node;
     if Matched = '' then
       Break;
     Advance;
     Right := ParseLevel(Level + 1);
+    { the node so far becomes the left side, so equal operators group from the
+      left }
     Left := MkNodeSpan('BinOp', ['left', 'op', 'right'],
       [Left, OpNode(Matched, OpTok), Right], StartTok);
   end;
@@ -4606,6 +4823,7 @@ begin
     else
       OpName := 'Invert';
     Advance;
+    { "- -x" nests }
     Operand := Self.ParseFactor;
     Exit(MkNodeSpan('UnaryOp', ['op', 'operand'],
       [OpNode(OpName, OpTok), Operand], StartTok));
@@ -4624,6 +4842,7 @@ begin
   begin
     OpTok := Cur;
     Advance;
+    { the right side may have a sign, and "**" groups from the right }
     Right := Self.ParseFactor;
     Exit(MkNodeSpan('BinOp', ['left', 'op', 'right'],
       [Left, OpNode('Pow', OpTok), Right], StartTok));
@@ -4656,6 +4875,7 @@ var
 begin
   StartTok := Cur;
   Node := ParseAtom;
+  { attributes, indexes and calls follow one another in any order }
   while True do
   begin
     if AtOp('.') then
@@ -4684,6 +4904,7 @@ begin
     begin
       PushBracket(Cur);
       Advance;
+      { the brackets of a call allow ":=" again }
       Saved := FAllowWalrus;
       FAllowWalrus := True;
       try
@@ -4712,6 +4933,7 @@ var
 
   function ParsePart: TJsonValue;
   begin
+    { the parts of a slice may be left out }
     if AtOp(':') or AtOp(']') or AtOp(',') then
       Exit(JsonNull);
     Result := ParseConditional;
@@ -4723,6 +4945,7 @@ begin
   Items := nil;
   SawComma := False;
   SawStar := False;
+  { inside square brackets ":=" is allowed }
   Saved := FAllowWalrus;
   FAllowWalrus := True;
   try
@@ -4741,6 +4964,7 @@ begin
       begin
         IsSlice := False;
         Lower := JsonNull;
+        { a colon, first or after an expression, makes it a slice }
         if AtOp(':') then
           IsSlice := True
         else
@@ -4774,6 +4998,7 @@ begin
   finally
     FAllowWalrus := Saved;
   end;
+  { one plain index stays as it is; a comma or a star makes a tuple }
   if (Length(Items) = 1) and (not SawComma) and (not SawStar) then
     Exit(Items[0]);
   Result := MkNodeSpan('Tuple', ['elts', 'ctx'],
@@ -4814,6 +5039,7 @@ begin
   Result := True;
   Args := nil;
   Keywords := nil;
+  { a bare generator starts at this bracket }
   ParenTok := Prev;
   SawKeyword := False;
   SawDoubleStar := False;
@@ -4826,6 +5052,7 @@ begin
   begin
     ArgTok := Cur;
     IsGen := False;
+    { "**mapping" is a keyword without a name }
     if AtOp('**') then
     begin
       Advance;
@@ -4854,6 +5081,7 @@ begin
       if (Length(Args) = 1) and (Length(Keywords) = 0) then
         InvalidComprehension(Args[0]);
     end
+    { "name=value" }
     else if AtIdent and
       (PeekTok(1).Kind = tkOp) and
       (PeekTok(1).Text = '=') then
@@ -4865,6 +5093,7 @@ begin
         raise TokRangeError(ArgTok, Prev,
           'expected argument value expression');
       Item := ParseExpr;
+      { "f(a=b for b in c)" was probably meant as a comparison }
       if AtName('for') or AtName('async') then
         raise TokRangeError(ArgTok, PeekTokBack(ArgTok),
           'invalid syntax. Maybe you meant ''=='' or '':='' instead of ''=''?');
@@ -4902,11 +5131,13 @@ begin
           Cur.EndLine, Cur.EndCol);
         IsGen := True;
       end;
+      { noted now and reported after the list, as in Python }
       if SawKeyword or SawDoubleStar then
         PositionalAfter := True;
       SetLength(Args, Length(Args) + 1);
       Args[High(Args)] := Item;
     end;
+    { a bare generator must be the only argument }
     if IsGen then
       Break;
     CommaTok := Cur;
@@ -4983,6 +5214,7 @@ begin
         raise ErrHere('invalid syntax');
     end;
     Advance; { for }
+    { each "for" has a target, a source and any number of conditions }
     Target := ParseCompTarget;
     ExpectName('in');
     Iter := ParseDisjunction;
@@ -5029,9 +5261,11 @@ begin
       Break;
     SawComma := True;
     Advance;
+    { a comma before "in" is allowed }
     if AtName('in') then
       Break;
   end;
+  { one target without a comma is not a tuple }
   if (Length(Items) = 1) and (not SawComma) then
     Exit(Items[0]);
   Result := MkNodeSpan('Tuple', ['elts', 'ctx'],
@@ -5079,6 +5313,7 @@ begin
     Result := 'f-string expression'
   else if T = 'Constant' then
   begin
+    { a constant is named by its value }
     V := JsonGet(E, 'value');
     if HasNodeKey(E, '_ckind') then
     begin
@@ -5122,6 +5357,7 @@ var
   var
     J: Integer;
   begin
+    { replace the field in the node itself }
     for J := 0 to High(Node.Keys) do
       if Node.Keys[J] = K then
       begin
@@ -5131,6 +5367,7 @@ var
   end;
 
 begin
+  { Name, Attribute and Subscript can be targets as they are }
   NT := NodeTypeOf(Node);
   if NT = 'Name' then
   begin
@@ -5147,6 +5384,7 @@ begin
     SetF('ctx', CtxNode(Ctx));
     Exit(Node);
   end;
+  { every item of a tuple or a list must be a target too }
   if (NT = 'Tuple') or (NT = 'List') then
   begin
     Elts := JsonGet(Node, 'elts');
@@ -5156,6 +5394,7 @@ begin
     SetF('ctx', CtxNode(Ctx));
     Exit(Node);
   end;
+  { a starred target is fine in an assignment but not in "del" }
   if (NT = 'Starred') and (Ctx <> 'Del') then
   begin
     SetF('value', RebuildCtx(GetF('value'), Ctx));
@@ -5180,6 +5419,7 @@ function TParser.NodeError(const Node: TJsonValue;
   var
     I: Integer;
   begin
+    { a column outside the known lines stays as it is }
     Result := ByteCol;
     if (L < 1) or (L > Length(Lines)) then
       Exit;
@@ -5226,14 +5466,17 @@ begin
   Inc(FFrozen);
   try
   A := Chunks[0];
+  { a tuple without brackets starts where its first item does }
   Bare := (NodeTypeOf(A) = 'Tuple') and (Length(JsonGet(A, 'elts').Items) > 0)
     and (JsonGet(A, '_col').IntValue =
     JsonGet(JsonGet(A, 'elts').Items[0], '_col').IntValue) and
     (JsonGet(A, '_lineno').IntValue =
     JsonGet(JsonGet(A, 'elts').Items[0], '_lineno').IntValue);
   if Bare then
+    { then only its last item stands next to the "=" }
     A := JsonGet(A, 'elts').Items[High(JsonGet(A, 'elts').Items)];
   NT := NodeTypeOf(A);
+  { only an operand of the bitwise level can be meant here }
   IsBitOr := (Toks[ChunkToks[0]].Text <> 'yield') and
     (NT <> 'Compare') and (NT <> 'BoolOp') and (NT <> 'IfExp') and
     (NT <> 'Lambda') and (NT <> 'Starred') and
@@ -5270,6 +5513,7 @@ begin
       end;
       { !(list|tuple|genexp|'True'|'None'|'False') at its start }
       Left := A;
+      { go down to the leftmost part of the expression }
       while True do
       begin
         NT := NodeTypeOf(Left);
@@ -5291,6 +5535,7 @@ begin
           'meant ''=='' instead of ''=''?', [ExprName(A)]));
     end;
   end;
+  { no such message: report the first target that is not allowed }
   for I := 0 to High(Chunks) - 1 do
   begin
     if Toks[ChunkToks[I]].Text = 'yield' then
@@ -5310,6 +5555,7 @@ begin
   StartTok := Cur;
   if AcceptOp('*') then
   begin
+    { the starred part must be a target as well }
     Result := MkNodeSpan('Starred', ['value', 'ctx'],
       [RebuildCtx(Self.ParseTargetSingle(Ctx), Ctx),
       CtxNode(Ctx)], StartTok);
@@ -5338,6 +5584,7 @@ begin
       Break;
     SawComma := True;
     Advance;
+    { a comma at the end, with nothing behind it }
     if (Cur.Kind = tkNewline) or (Cur.Kind = tkEOF) or
       ((Cur.Kind = tkOp) and
       ((Cur.Text = ']') or (Cur.Text = ')') or
@@ -5384,6 +5631,7 @@ begin
   while Cur.Kind = tkString do
   begin
     Item := StringConstant(Cur);
+    { the first string decides whether all must be bytes }
     if Length(Strings) = 0 then
       FirstIsBytes := CKindOfNode(Item) = 'bytes'
     else if (CKindOfNode(Item) = 'bytes') <> FirstIsBytes then
@@ -5399,6 +5647,7 @@ begin
     Strings[High(Strings)] := Item;
     Advance;
   end;
+  { the whole runs from the first string to the last }
   WholeTok := FirstTok;
   WholeTok.EndLine := Prev.EndLine;
   WholeTok.EndCol := Prev.EndCol;
@@ -5406,6 +5655,7 @@ begin
   begin
     if Length(Strings) = 1 then
       Exit(Strings[0]);
+    { bytes are simply joined }
     Concat := '';
     for I := 0 to High(Strings) do
       Concat := Concat + JsonGet(Strings[I], 'value').StringValue;
@@ -5439,6 +5689,7 @@ begin
     Elem := Flat[I];
     if IsConst(Elem) then
     begin
+      { two or more constants side by side become one }
       if (I + 1 < N) and IsConst(Flat[I + 1]) then
       begin
         FirstElem := Elem;
@@ -5451,6 +5702,7 @@ begin
           LastElem := Flat[J];
           Inc(J);
         end;
+        { the last one that was used; the loop adds one }
         I := J - 1;
         SpanTok := FirstTok;
         SpanTok.Line := JsonGet(FirstElem, '_lineno').IntValue;
@@ -5465,6 +5717,7 @@ begin
         Inc(I);
         Continue;
       end;
+    { an f-string's fields are kept as they are }
     end;
     SetLength(Values, Length(Values) + 1);
     Values[High(Values)] := Elem;
@@ -5485,6 +5738,7 @@ begin
   SaveMax := FMaxP;
   Generic := False;
   Inc(FFrozen);
+  { look ahead without counting it as read }
   try
     Advance;
     try
@@ -5510,6 +5764,7 @@ var
   SaveP, SaveMax: Integer;
 begin
   Result := False;
+  { no comprehension can start here }
   if not (AtName('for') or AtName('async')) then
     Exit;
   SaveP := P;
@@ -5565,6 +5820,7 @@ var
   SaveP, SaveMax: Integer;
   Matched: Boolean;
 begin
+  { a number, a string, a name or a bracket }
   StartTok := Cur;
   Tok := Cur;
   if Tok.Kind = tkNumber then
@@ -5576,6 +5832,7 @@ begin
     Exit(ParseStringConcat(Tok));
   if Tok.Kind = tkName then
   begin
+    { a keyword cannot be a value, but for the three constants }
     if IsHardKeyword(Tok.Text) and (Tok.Text <> 'True') and
       (Tok.Text <> 'False') and (Tok.Text <> 'None') then
       raise ErrHere('invalid syntax');
@@ -5595,8 +5852,10 @@ begin
   Tok := Cur;
   if AcceptOp('(') then
   begin
+    { round brackets: a group, a tuple or a generator }
     PushBracket(Tok);
     SavedWalrus := FAllowWalrus;
+    { inside brackets ":=" is allowed again }
     FAllowWalrus := True;
     if AcceptOp(')') then
     begin
@@ -5604,6 +5863,7 @@ begin
       Exit(MkNodeSpan('Tuple', ['elts', 'ctx'],
         [JsonArray(EmptyJsonArr), CtxNode('Load')], StartTok));
     end;
+    { a yield needs brackets inside an expression }
     if AtName('yield') then
     begin
       { group: '(' yield_expr ')' }
@@ -5647,6 +5907,7 @@ begin
       AtOp(')') then
       raise NodeError(First, 'cannot use starred expression here');
     InvalidComprehension(First);
+    { a "for" after the first item makes a generator }
     if AtName('for') or AtName('async') then
     begin
       Comps := ParseComprehensions(False);
@@ -5658,6 +5919,7 @@ begin
     Items := nil;
     SetLength(Items, 1);
     Items[0] := First;
+    { without a comma the brackets only group }
     SawComma := AcceptOp(',');
     while SawComma and StartsExpr(Cur) do
     begin
@@ -5667,6 +5929,7 @@ begin
     end;
     ExpectOp(')');
     FAllowWalrus := SavedWalrus;
+    { the group itself leaves no node }
     if (Length(Items) = 1) and (not SawComma) then
       Exit(Items[0]);
     Exit(MkNodeSpan('Tuple', ['elts', 'ctx'],
@@ -5675,6 +5938,7 @@ begin
   Tok := Cur;
   if AcceptOp('[') then
   begin
+    { square brackets: a list or a list comprehension }
     PushBracket(Tok);
     if AcceptOp(']') then
       Exit(MkNodeSpan('List', ['elts', 'ctx'],
@@ -5705,12 +5969,14 @@ begin
   Tok := Cur;
   if AcceptOp('{') then
   begin
+    { braces: a dict, a set or a comprehension of either }
     PushBracket(Tok);
     if AcceptOp('}') then
       Exit(MkNodeSpan('Dict', ['keys', 'values'],
         [JsonArray(EmptyJsonArr), JsonArray(EmptyJsonArr)], StartTok));
     { dict or set (or comp variants) }
     Tok := Cur;
+    { "**mapping" first: it must be a dict }
     if AcceptOp('**') then
     begin
       Keys := nil;
@@ -5741,6 +6007,8 @@ begin
       Exit(MkNodeSpan('Dict', ['keys', 'values'],
         [JsonArray(Keys), JsonArray(Vals)], StartTok));
     end;
+    { the first item could be a key or a member of a set; the next token tells
+      }
     First := ParseStarNamedExpression;
     InvalidComprehension(First);
     if AtName('for') or AtName('async') then
@@ -5756,11 +6024,13 @@ begin
       CheckKvValue;
       Value := ParseConditional;
       Keys := nil;
+      { the first pair is already read; the rest go behind it }
       Vals := nil;
       SetLength(Keys, 1);
       SetLength(Vals, 1);
       Keys[0] := First;
       Vals[0] := Value;
+      { one pair and then a "for" makes a dict comprehension }
       if AtName('for') or AtName('async') then
       begin
         Comps := ParseComprehensions(False);
@@ -5771,10 +6041,12 @@ begin
       end;
       while AcceptOp(',') do
       begin
+        { a comma before the closing brace is allowed }
         if AtOp('}') then
           Break;
         SetLength(Keys, Length(Keys) + 1);
         SetLength(Vals, Length(Vals) + 1);
+        { "**mapping" is stored with an empty key }
         if AcceptOp('**') then
         begin
           Keys[High(Keys)] := JsonNull;
@@ -5802,6 +6074,7 @@ begin
     Exit(MkNodeSpan('Set', ['elts'],
       [JsonArray(Items)], StartTok));
   end;
+  { a bracket still open at the end is a better message than the general one }
   if (Cur.Kind = tkEOF) and (Length(BCh) > 0) then
     RaiseUnclosed;
   raise ErrHere('invalid syntax');
@@ -5822,6 +6095,8 @@ var
     const ATok: TToken;
     const AAnnot: TJsonValue): TJsonValue;
   begin
+    { the node ends at the token before the current one: the name or its
+      annotation }
     Result := MkNode('arg',
       ['arg', 'annotation', 'type_comment'],
       [JsonString(AName), AAnnot, JsonNull],
@@ -5832,12 +6107,15 @@ var
     HasDef: Boolean;
     const ADef: TJsonValue);
   begin
+    { every parameter after a "*" can only be given by keyword }
     if SeenStar then
     begin
       SetLength(KwOnly, Length(KwOnly) + 1);
       KwOnly[High(KwOnly)] := ArgNode;
       SetLength(KwDefaults, Length(KwDefaults) + 1);
       if HasDef then
+        { each keyword-only parameter needs an entry here, None when it has no
+          default }
         KwDefaults[High(KwDefaults)] := ADef
       else
         KwDefaults[High(KwDefaults)] := JsonNull;
@@ -5848,6 +6126,8 @@ var
       Args[High(Args)] := ArgNode;
       if HasDef then
       begin
+        { defaults belong to the last parameters, so only the given ones are
+          kept }
         SetLength(Defaults, Length(Defaults) + 1);
         Defaults[High(Defaults)] := ADef;
       end;
@@ -5856,6 +6136,7 @@ var
 
   function AtEnd: Boolean;
   begin
+    { a lambda's list ends at its colon, a function's at the bracket }
     Result := AtOp(')') or (IsLambda and AtOp(':'));
   end;
 
@@ -5896,12 +6177,15 @@ begin
         end;
         RealSlash := True;
         Advance;
+        { the parameters so far become positional-only and the list starts
+          again }
         PosOnly := Args;
         Args := nil;
         SeenSlash := True;
       end
       else if AtOp('**') then
       begin
+        { "**kwargs" must be the last parameter }
         Advance;
         if not AtIdent then
           raise ErrHere('invalid syntax');
@@ -5909,6 +6193,7 @@ begin
         PName := Cur.Text;
         Advance;
         AnnotNode := JsonNull;
+        { a lambda cannot have annotations, because its colon ends the list }
         if (not IsLambda) and AcceptOp(':') then
           AnnotNode := ParseConditional;
         Kwarg := MakeArg(PName, ParamTok, AnnotNode);
@@ -5925,12 +6210,16 @@ begin
         { invalid_star_etc }
         if SeenStar then
           raise ErrHere('* argument may appear only once');
+        { a "*" alone needs a named parameter after it }
         StarTok := Cur;
         Advance;
+        { nothing named follows: the end, or a comma and then "**" or the end
+          }
         if AtEnd or (AtOp(',') and ((PeekTok(1).Kind = tkOp) and
           ((PeekTok(1).Text = '**') or (PeekTok(1).Text = ')') or
           (IsLambda and (PeekTok(1).Text = ':'))))) then
         begin
+          { the two forms report the error at different places }
           if not IsLambda then
             raise ErrAt(StarTok, 'named arguments must follow bare *');
           if AtOp(',') then
@@ -5939,6 +6228,8 @@ begin
         end;
         SeenStar := True;
         SeenSlash := True;
+        { a name right after the star collects the extra positional arguments
+          }
         if AtIdent and (not AtEnd) then
         begin
           ParamTok := Cur;
@@ -5954,6 +6245,8 @@ begin
       end
       else
       begin
+        { an ordinary parameter, with an annotation and a default if they are
+          there }
         if not AtIdent then
           raise ErrHere('invalid syntax');
         ParamTok := Cur;
@@ -5971,6 +6264,7 @@ begin
         DefaultNode := JsonNull;
         if AtOp('=') then
         begin
+          { "=" with nothing after it }
           if (PeekTok(1).Kind = tkOp) and ((PeekTok(1).Text = ',') or
             (PeekTok(1).Text = ')') or (PeekTok(1).Text = ':')) then
           begin
@@ -5986,6 +6280,7 @@ begin
           HasDefault := True;
           DefaultNode := ParseConditional;
         end;
+        { keyword-only parameters may mix the two kinds freely }
         if HasDefault and not SeenStar then
           SawDefault := True
         else if SawDefault and not SeenStar then
@@ -5997,10 +6292,12 @@ begin
         Break;
       if not AcceptOp(',') then
         Break;
+      { a comma before the end is allowed }
       if AtEnd then
         Break;
     end;
   end;
+  { the seven lists of Python's arguments node, in its order }
   ResultNode := MkNodeSpan('arguments',
     ['posonlyargs', 'args', 'vararg', 'kwonlyargs',
     'kw_defaults', 'kwarg', 'defaults'],
@@ -6024,10 +6321,14 @@ function TParser.TryBlockError: ESyntaxError;
 var
   K: Integer;
 begin
+  { looking ahead must not count as reading: FFrozen stops the record of the
+    furthest token }
   Inc(FFrozen);
   try
   if AtSourceEnd then
     Exit(ErrLast(Cur, 'expected ''except'' or ''finally'' block'));
+  { skip the DEDENTs that close the block, to report the error at the next
+    real token }
   K := P;
   while Toks[K].Kind = tkDedent do
     Inc(K);
@@ -6068,11 +6369,13 @@ begin
   if Forced then
     ForceColon;
   if AcceptOp(':') then
+  { a block on lines of its own, or simple statements on the same line }
   begin
     ColonLine := Prev.Line;
     if Cur.Kind = tkNewline then
     begin
       Advance;
+      { the line after the header must be deeper }
       if Cur.Kind <> tkIndent then
       begin
         if KwLine = 0 then
@@ -6087,6 +6390,7 @@ begin
           end of the source it stands at the end of the last line }
         if AtSourceEnd then
         begin
+          { build a throw-away error at the last token and take its position }
           with ErrLast(Cur, '') do
           begin
             E.Lineno := Lineno;
@@ -6114,6 +6418,7 @@ begin
           E.SourceText := Lines[Cur.Line - 1] + #10;
         raise E;
       end;
+      { past the INDENT }
       Advance;
       Result := ParseStatements;
       { block: NEWLINE INDENT statements DEDENT, statements: statement+ }
@@ -6123,6 +6428,7 @@ begin
     end
     else
     begin
+      { "if x: a; b" and the like: statements split by semicolons }
       while True do
       begin
         Simple := ParseSimpleStatement;
@@ -6130,6 +6436,7 @@ begin
         Result[High(Result)] := Simple;
         if not AcceptOp(';') then
           Break;
+        { a semicolon at the end of the line is allowed }
         if (Cur.Kind = tkNewline) or (Cur.Kind = tkEOF) then
           Break;
       end;
@@ -6154,6 +6461,7 @@ function TParser.ParseWithItems: TJsonValueArray;
     Item, Target: TJsonValue;
     ItemTok: TToken;
   begin
+    { one "expression as target" }
     ItemTok := Cur;
     Item := ParseConditional;
     Target := JsonNull;
@@ -6170,6 +6478,7 @@ begin
   Result := nil;
   if AtOp('(') then
   begin
+    { try the form with brackets and come back here if it does not fit }
     SaveP := P;
     try
       Advance;
@@ -6178,6 +6487,7 @@ begin
         if not AcceptOp(',') then
           Break;
       until AtOp(')');
+      { only ")" followed by ":" proves that the brackets hold the item list }
       if AtOp(')') and (PeekTok(1).Kind = tkOp) and
         (PeekTok(1).Text = ':') then
       begin
@@ -6185,12 +6495,14 @@ begin
         Exit;
       end;
     except
+      { a failure only means that the bracket starts an expression }
       on ESyntaxError do
         ;
     end;
     P := SaveP;
     Result := nil;
   end;
+  { the form without brackets, or a single item that starts with one }
   repeat
     AddItem(Result);
   until not AcceptOp(',');
@@ -6202,18 +6514,21 @@ var
   I: Integer;
 begin
   Result := nil;
+  { the statements of one block, up to the DEDENT that closes it or the end }
   while (Cur.Kind <> tkEOF) and (Cur.Kind <> tkDedent) do
   begin
     { no statement starts with the NEWLINE that single mode reads for
       the ENDMARKER }
     if (Cur.Kind = tkNewline) and (Cur.Col = -1) then
       Break;
+    { an empty line between statements }
     if Cur.Kind = tkNewline then
     begin
       Advance;
       Continue;
     end;
     Stmts := ParseStatement;
+    { one line can hold several statements }
     for I := 0 to High(Stmts) do
     begin
       SetLength(Result, Length(Result) + 1);
@@ -6238,6 +6553,8 @@ var
   C1, C2: TJsonValue;
   OpName: string;
 begin
+  { a literal in a pattern: a number with an optional minus sign, a complex
+    number such as 1+2j, or a string }
   StartTok := Cur;
   Neg := False;
   if AtOp('-') then
@@ -6258,6 +6575,7 @@ begin
   else if Cur.Kind = tkString then
   begin
     C1 := ParseStringConcat(Cur);
+    { an f-string is not a constant, so it cannot be a pattern }
     if NodeTypeOf(C1) <> 'Constant' then
       raise ErrHere('invalid syntax');
     Exit(C1);
@@ -6266,6 +6584,7 @@ begin
     raise ErrHere('invalid syntax');
   if AtOp('+') or AtOp('-') then
   begin
+    { the part after the sign must be imaginary }
     if (PeekTok(1).Kind = tkNumber) and
       (not IsImagTok(PeekTok(1))) then
       raise ErrAt(PeekTok(1),
@@ -6281,6 +6600,7 @@ begin
       Advance;
       C2 := NumberConstant(Cur);
       Advance;
+      { the minus belongs to the real part only }
       if Neg then
         C1 := MkNodeSpan('UnaryOp', ['op', 'operand'],
           [OpNode('USub', NegTok), C1], NegTok);
@@ -6288,6 +6608,7 @@ begin
         [C1, OpNode(OpName, OpTok), C2], StartTok));
     end;
   end;
+  { no complex part follows }
   if Neg then
     Exit(MkNodeSpan('UnaryOp', ['op', 'operand'],
       [OpNode('USub', NegTok), C1], NegTok));
@@ -6299,6 +6620,7 @@ var
   StartTok: TToken;
   Node: TJsonValue;
 begin
+  { a dotted name as nested attribute nodes, the first name innermost }
   StartTok := Cur;
   Node := MkNode('Name', ['id', 'ctx'],
     [JsonString(Cur.Text), CtxNode('Load')],
@@ -6310,6 +6632,7 @@ begin
     if not AtIdent then
       raise ErrHere('invalid syntax');
     Advance;
+    { each node starts at the first name and wraps the one before }
     Node := MkNodeSpan('Attribute', ['value', 'attr', 'ctx'],
       [Node, JsonString(Prev.Text), CtxNode('Load')],
       StartTok);
@@ -6335,6 +6658,7 @@ var
     ETok: TToken;
     NM: string;
   begin
+    { "*rest" or an ordinary pattern }
     ETok := Cur;
     if AcceptOp('*') then
     begin
@@ -6342,6 +6666,7 @@ var
         raise ErrHere('invalid syntax');
       NM := Cur.Text;
       Advance;
+      { "_" matches without keeping the value, so the node has no name }
       if NM = '_' then
         Exit(MkNodeSpan('MatchStar', ['name'],
           [JsonNull], ETok));
@@ -6354,6 +6679,7 @@ var
 begin
   StartTok := Cur;
   Tok := Cur;
+  { a sequence in square brackets, a group or a sequence in round ones }
   if AtOp('[') or AtOp('(') then
   begin
     IsList := AtOp('[');
@@ -6386,16 +6712,19 @@ begin
         [JsonArray(EmptyJsonArr)], StartTok));
     end;
     First := ParseSeqElement;
+    { no comma: the brackets only group, so the inner pattern is the result }
     if not AtOp(',') then
     begin
       ExpectOp(')');
       Exit(First);
     end;
+    { one comma or more makes it a sequence }
     Items := nil;
     SetLength(Items, 1);
     Items[0] := First;
     while AcceptOp(',') do
     begin
+      { "(a,)" is a sequence of one }
       if AtOp(')') then
         Break;
       SetLength(Items, Length(Items) + 1);
@@ -6405,6 +6734,7 @@ begin
     Exit(MkNodeSpan('MatchSequence', ['patterns'],
       [JsonArray(Items)], StartTok));
   end;
+  { a mapping: key and pattern pairs, with "**rest" as the last entry }
   if AtOp('{') then
   begin
     Advance;
@@ -6419,12 +6749,14 @@ begin
         if AtOp('**') then
         begin
           Advance;
+          { "**_" is not allowed, because ignored keys need no mention }
           if not AtIdent or (Cur.Text = '_') then
             raise ErrHere('invalid syntax');
           RestName := Cur.Text;
           Advance;
           if AcceptOp(',') then
           begin
+            { only a comma may follow "**rest" }
             if not AtOp('}') then
               raise ErrHere('invalid syntax');
           end;
@@ -6444,6 +6776,7 @@ begin
       end;
     end;
     ExpectOp('}');
+    { the rest field is present only when it was given }
     if RestName <> '' then
       Exit(MkNodeSpan('MatchMapping',
         ['keys', 'patterns', 'rest'],
@@ -6452,29 +6785,34 @@ begin
     Exit(MkNodeSpan('MatchMapping', ['keys', 'patterns'],
       [JsonArray(Keys), JsonArray(Vals)], StartTok));
   end;
+  { a literal is compared by value }
   if (Cur.Kind = tkNumber) or (Cur.Kind = tkString) or
     AtOp('-') then
   begin
     Exit(MkNodeSpan('MatchValue', ['value'],
       [ParseLiteralExpr], StartTok));
   end;
+  { a star is only allowed inside a sequence, so this is always an error }
   if AtOp('*') then
   begin
     Advance;
     if Cur.Kind = tkName then
     begin
+      { Python marks the end of the name here, not its start }
       SErr := ErrAt(Cur, 'invalid syntax');
       SErr.Offset := Cur.EndCol + 1;
       raise SErr;
     end;
     raise ErrHere('invalid syntax');
   end;
+  { a keyword cannot be a name to bind }
   if (Cur.Kind = tkName) and IsHardKeyword(Cur.Text) and
     (Cur.Text <> 'True') and (Cur.Text <> 'False') and
     (Cur.Text <> 'None') then
     raise ErrHere('invalid syntax');
   if Cur.Kind = tkName then
   begin
+    { the three singletons are compared by identity }
     if (Cur.Text = 'True') or (Cur.Text = 'False') or
       (Cur.Text = 'None') then
     begin
@@ -6486,6 +6824,7 @@ begin
       Exit(MkNodeSpan('MatchSingleton', ['value'],
         [JsonBool(Tok.Text = 'True')], StartTok));
     end;
+    { "_" matches everything and binds nothing }
     if Cur.Text = '_' then
     begin
       Advance;
@@ -6493,6 +6832,7 @@ begin
         [JsonNull, JsonNull], StartTok));
     end;
     Dotted := ParseDottedExpr;
+    { "Name(...)": a class pattern }
     if AtOp('(') then
     begin
       Advance;
@@ -6505,6 +6845,7 @@ begin
       begin
         while True do
         begin
+          { "name=pattern" fills a named attribute }
           if AtIdent and
             (PeekTok(1).Kind = tkOp) and
             (PeekTok(1).Text = '=') and
@@ -6515,6 +6856,7 @@ begin
             SeenKw := True;
             SetLength(KwAttrs, Length(KwAttrs) + 1);
             KwAttrs[High(KwAttrs)] := Cur.Text;
+            { past the name and the "=" }
             Advance;
             Advance;
             SetLength(KwPatterns, Length(KwPatterns) + 1);
@@ -6522,6 +6864,7 @@ begin
           end
           else
           begin
+            { after the first named one, all must be named }
             if SeenKw then
               raise ErrHere(
                 'positional patterns follow keyword patterns');
@@ -6541,6 +6884,8 @@ begin
         JsonArrayOfStrings(KwAttrs),
         JsonArray(KwPatterns)], StartTok));
     end;
+    { a plain name binds the value; a dotted name is a constant to compare
+      with }
     if NodeTypeOf(Dotted) = 'Name' then
       Exit(MkNodeSpan('MatchAs', ['pattern', 'name'],
         [JsonNull,
@@ -6557,6 +6902,7 @@ var
   Tok: TToken;
 begin
   Tok := Cur;
+  { a mapping key is a literal, a singleton or a dotted name }
   if (Cur.Kind = tkNumber) or (Cur.Kind = tkString) or
     (AtOp('-') and (PeekTok(1).Kind = tkNumber)) then
     Exit(ParseLiteralExpr);
@@ -6582,6 +6928,7 @@ var
   First: TJsonValue;
 begin
   StartTok := Cur;
+  { a single alternative is returned as it is }
   First := ParseClosedPattern;
   if not AtOp('|') then
     Exit(First);
@@ -6605,6 +6952,7 @@ var
 begin
   StartTok := Cur;
   Pat := ParseOrPattern;
+  { "pattern as name" also keeps the matched value }
   if AcceptName('as') then
   begin
     if not AtIdent then
@@ -6648,6 +6996,7 @@ var
     Result := ParsePattern;
   end;
 
+{ the pattern of a case may be a sequence without brackets }
 begin
   StartTok := Cur;
   Items := nil;
@@ -6655,12 +7004,15 @@ begin
   Items[0] := Element;
   if not AtOp(',') then
   begin
+    { a star pattern alone needs a comma: "case *a," is right, "case *a" is
+      not }
     if NodeTypeOf(Items[0]) = 'MatchStar' then
       raise ErrHere('invalid syntax');
     Exit(Items[0]);
   end;
   while AcceptOp(',') do
   begin
+    { a comma at the end, then the guard or the colon }
     if AtOp(':') or AtName('if') then
       Break;
     SetLength(Items, Length(Items) + 1);
@@ -6678,9 +7030,13 @@ var
   Bound: TJsonValue;
   PName: string;
 begin
+  { CtxKind says who asks: 0 a function, 1 a class, 2 a type alias. Python's
+    messages differ between them, because its parser gives up on a function's
+    list and then misses the "(" }
   Result := nil;
   StartTok := Cur;
   Advance; { '[' }
+  { for the message about a bracket that is never closed }
   PushBracket(StartTok);
   if AtOp(']') then
   begin
@@ -6691,6 +7047,7 @@ begin
   while True do
   begin
     NameTok := Cur;
+    { "**P" is a ParamSpec }
     if AtOp('**') then
     begin
       Advance;
@@ -6706,6 +7063,7 @@ begin
       Result[High(Result)] := MkNodeSpan('ParamSpec',
         ['name'], [JsonString(PName)], NameTok);
     end
+    { "*Ts" is a TypeVarTuple }
     else if AtOp('*') then
     begin
       Advance;
@@ -6721,6 +7079,7 @@ begin
       Result[High(Result)] := MkNodeSpan('TypeVarTuple',
         ['name'], [JsonString(PName)], NameTok);
     end
+    { a plain name is a TypeVar, with an optional bound after the colon }
     else if AtIdent then
     begin
       PName := Cur.Text;
@@ -6759,6 +7118,8 @@ begin
           'invalid syntax. Maybe you meant ''=='' or '':='' instead of ''=''?');
       raise ErrHere('invalid syntax');
     end;
+    { defaults for type parameters came with Python 3.13, so "=" is an error
+      here }
     if AcceptOp('=') then
     begin
       if CtxKind = 0 then
@@ -6793,6 +7154,8 @@ var
   ColonLine: Integer;
 begin
   Result := nil;
+  { this is called after "match subject", with the colon as the current token
+    }
   ColonLine := Cur.Line;
   ExpectOp(':');
   if Cur.Kind = tkNewline then
@@ -6813,13 +7176,16 @@ begin
       E.SourceText := Lines[Cur.Line - 1] + #10;
     raise E;
   end;
+  { past the INDENT }
   Advance;
   Cases := nil;
+  { every statement of the block must be a case }
   while AtName('case') do
   begin
     CaseTok := Cur;
     Advance;
     Pat := ParseCasePatterns;
+    { "if" after the pattern adds a condition }
     Guard := JsonNull;
     if AcceptName('if') then
       Guard := ParseExpr;
@@ -6831,6 +7197,7 @@ begin
   end;
   if Length(Cases) = 0 then
     raise ErrHere('invalid syntax');
+  { something other than a case in the block }
   if Cur.Kind <> tkDedent then
     raise ErrHere('invalid syntax');
   Advance;
@@ -6861,6 +7228,8 @@ begin
       IE.SourceText := Lines[Cur.Line - 1] + #10;
     raise IE;
   end;
+  { "match" is only a keyword in front of a subject and a colon; elsewhere it
+    is an ordinary name, so try and go back when it does not fit }
   if AtName('match') then
   begin
     SavePos := P;
@@ -6880,8 +7249,10 @@ begin
       Result := ParseMatchRest(Subject, StartTokM);
       Exit;
     end;
+    { not a match statement: read it again as an expression }
     P := SavePos;
   end;
+  { the keywords that start a statement with a block }
   if AtName('if') or AtName('while') or AtName('for') or
     AtName('def') or AtName('class') or AtName('with') or
     AtName('try') or AtName('async') or AtOp('@') then
@@ -6890,6 +7261,8 @@ begin
   begin
     SetLength(Result, 1);
     Result[0] := ParseSimpleStatement;
+    { a simple statement ends at the line end, at a semicolon or with its
+      block }
     if (Cur.Kind = tkNewline) or (Cur.Kind = tkEOF) or
       (Cur.Kind = tkDedent) then
     begin
@@ -6976,14 +7349,18 @@ var
   StartP, FirstEq, I: Integer;
   NT: string;
 begin
+  { each branch below handles one keyword; what is left is an expression or an
+    assignment }
   StartTok := Cur;
   StartP := P;
   if AtName('return') then
   begin
     Advance;
+    { "return" without a value }
     if (Cur.Kind = tkNewline) or (Cur.Kind = tkEOF) or
       AtOp(';') or (Cur.Kind = tkDedent) then
       Exit(MkNodeSpan('Return', ['value'], [JsonNull], StartTok));
+    { ":=" needs brackets at the top level of a statement }
     FAllowWalrus := False;
     Value := ParseStarExpressions;
     FAllowWalrus := True;
@@ -6994,6 +7371,7 @@ begin
     Advance;
     Exc := JsonNull;
     Cause := JsonNull;
+    { "raise" alone raises the current exception again }
     if not ((Cur.Kind = tkNewline) or (Cur.Kind = tkEOF) or
       AtOp(';') or (Cur.Kind = tkDedent)) then
     begin
@@ -7041,12 +7419,16 @@ begin
     Advance;
     { import_from: 'from' ('.' | '...')* dotted_name 'import' ... |
       'from' ('.' | '...')+ 'import' ... }
+    { count the dots of a relative import; the tokenizer reads three as one
+      "..." }
     Level := 0;
     while AtOp('.') or AtOp('...') do
     begin
+      { "..." counts for three }
       Level := Level + Length(Cur.Text);
       Advance;
     end;
+    { the module is None in "from . import x" }
     Value := JsonNull;
     if (Level = 0) and not AtIdent then
       raise ErrHere('invalid syntax');
@@ -7075,6 +7457,7 @@ begin
     end
     else
     begin
+      { brackets around the names allow several lines and a comma at the end }
       SawParen := AcceptOp('(');
       while True do
       begin
@@ -7083,6 +7466,7 @@ begin
         AliasTok := Cur;
         NameStr := Cur.Text;
         Advance;
+        { Exc holds the "as" name here, or None }
         Exc := JsonNull;
         if AcceptName('as') then
         begin
@@ -7104,6 +7488,7 @@ begin
         ExpectOp(')');
     end;
     { _PyPegen_checked_future_import }
+    { this joke import swaps "!=" for "<>", and the parser must know at once }
     if (Level = 0) and (Value.Kind = jkString) and
       (Value.StringValue = '__future__') then
       for I := 0 to High(Targets) do
@@ -7114,6 +7499,7 @@ begin
   end;
   if AtName('global') or AtName('nonlocal') then
   begin
+    { the two statements differ only in the node's name }
     IsGlobal := AtName('global');
     Advance;
     Names := nil;
@@ -7154,6 +7540,7 @@ begin
   end;
 
   { type alias statement (soft keyword 'type') }
+  { "type X = ..." is tried first, because "type" can also be a name }
   if AtName('type') then
   begin
     SavePos := P;
@@ -7167,6 +7554,7 @@ begin
       Advance;
       if AtOp('[') then
         TypeParams := ParseTypeParams(2);
+      { only the "=" proves that this is a type alias }
       TrialOk := AtOp('=');
     end;
     if TrialOk then
@@ -7182,6 +7570,7 @@ begin
           AliasNameTok.EndLine, AliasNameTok.EndCol),
         JsonArray(TypeParams), Value], StartTok));
     end;
+    { an ordinary use of the name "type" }
     P := SavePos;
   end;
 
@@ -7193,11 +7582,14 @@ begin
     if (Cur.Kind = tkOp) and IsAugOp(Cur.Text) then
     begin
       OpTok := Cur;
+      { only these three can be changed in place, not a tuple or a list }
       NT := NodeTypeOf(First);
       if (NT <> 'Name') and (NT <> 'Attribute') and (NT <> 'Subscript') then
         raise NodeError(First, Format('''%s'' is an illegal expression ' +
           'for augmented assignment', [ExprName(First)]));
       Advance;
+      { the target was parsed as a value; its context changes from Load to
+        Store }
       Target := RebuildCtx(First, 'Store');
       Value := ParseYieldOrStarExpressions;
       Exit(MkNodeSpan('AugAssign', ['target', 'op', 'value'],
@@ -7210,6 +7602,7 @@ begin
       if (NT = 'List') or (NT = 'Tuple') then
       begin
         AnnotationAfterBadTarget;
+        { a tuple without brackets: Python marks its first item }
         if (NT = 'Tuple') and (StartTok.Kind <> tkOp) then
           raise NodeError(JsonGet(First, 'elts').Items[0],
             'only single target (not tuple) can be annotated');
@@ -7222,9 +7615,11 @@ begin
         raise NodeError(First, 'illegal target for annotation');
       end;
       Advance;
+      { "target: annotation" with an optional value }
       Target := RebuildCtx(First, 'Store');
       Test := ParseConditional;
       Value := JsonNull;
+      { the simple flag is 1 for a plain name without brackets }
       SimpleFlag := 1;
       if (NodeTypeOf(Target) <> 'Name') or
         (StartTok.Kind = tkOp) then
@@ -7238,6 +7633,8 @@ begin
     end;
     if AtOp('=') then
     begin
+      { a = b = value: collect the parts between the "=" signs, with the token
+        where each starts }
       Chunks := nil;
       ChunkToks := nil;
       SetLength(Chunks, 1);
@@ -7252,18 +7649,22 @@ begin
         SetLength(Chunks, Length(Chunks) + 1);
         Chunks[High(Chunks)] := ParseYieldOrStarExpressions;
       end;
+      { the last part is the value and all before it are targets }
       Value := Chunks[High(Chunks)];
       Targets := nil;
       SetLength(Targets, Length(Chunks) - 1);
       try
         for I := 0 to High(Targets) do
           Targets[I] := RebuildCtx(Chunks[I], 'Store');
+        { "yield" cannot be a target; the message itself is chosen below }
         for I := 0 to High(Targets) do
           if Toks[ChunkToks[I]].Text = 'yield' then
             raise NodeError(Chunks[I], 'yield');
       except
         on ESyntaxError do
         begin
+          { this finds the message that Python gives for a wrong target, and
+            raises it }
           CheckAssignTargets(Chunks, ChunkToks, FirstEq);
           raise;
         end;
@@ -7272,6 +7673,7 @@ begin
         ['targets', 'value', 'type_comment'],
         [JsonArray(Targets), Value, JsonNull], StartTok));
     end;
+    { an expression used as a statement }
     Exit(MkNodeSpan('Expr', ['value'], [First], StartTok));
   finally
     FAllowWalrus := True;
@@ -7290,12 +7692,14 @@ begin
   Names := nil;
   StartTok := Cur;
   while True do
+  { "import a.b as c, d": each entry becomes one alias node }
   begin
     if not AtIdent then
       raise ErrHere('invalid syntax');
     StartTok := Cur;
     NameStr := Cur.Text;
     Advance;
+    { the dotted parts are joined into one name }
     while AcceptOp('.') do
     begin
       if not AtIdent then
@@ -7328,6 +7732,7 @@ var
   Test: TJsonValue;
   Body, Rest: TJsonValueArray;
 begin
+  { "elif" is an if statement inside the else branch of the one before it }
   Result := nil;
   if AtName('elif') then
   begin
@@ -7340,6 +7745,7 @@ begin
     Result[0] := MkNodeSpan('If', ['test', 'body', 'orelse'],
       [Test, JsonArray(Body), JsonArray(Rest)], StartTok);
   end
+  { the "else" that ends the chain }
   else if AcceptName('else') then
     Result := ParseSuite('''else'' statement', Prev.Line, True);
 end;
@@ -7354,6 +7760,7 @@ var
   HTok: TToken;
 begin
   StartTok := Cur;
+  { decorators, one on each line, belong to the def or class that follows }
   Deco := nil;
   while AtOp('@') do
   begin
@@ -7368,6 +7775,7 @@ begin
   if AtName('async') then
   begin
     Advance;
+    { async is allowed before def, for and with only }
     if AtName('def') then
     begin
       Result := ParseDefStatement(True, Deco);
@@ -7381,6 +7789,7 @@ begin
       Iter := ParseStarExpressions;
       Body := ParseSuite('''for'' statement', StartTok.Line);
       OrElse := nil;
+      { the else of a loop runs when the loop ends without break }
       if AcceptName('else') then
         OrElse := ParseSuite('''else'' statement', Prev.Line, True);
       SetLength(Result, 1);
@@ -7473,11 +7882,13 @@ begin
   begin
     Advance;
     Body := ParseSuite('''try'' statement', StartTok.Line, True);
+    { a try needs at least one handler or a finally }
     if not AtName('except') and not AtName('finally') then
       raise TryBlockError;
     Handlers := nil;
     IsStar := False;
     SawPlain := False;
+    { "except" and "except*" cannot be mixed in one statement }
     while AtName('except') do
     begin
       HTok := Cur;
@@ -7489,6 +7900,7 @@ begin
             'on the same ''try''');
         IsStar := True;
         Advance;
+        { "except*" needs a type }
         if AtOp(':') then
           raise ErrHere('expected one or more exception types');
       end
@@ -7499,9 +7911,11 @@ begin
         SawPlain := True;
       TypeNode := JsonNull;
       HandlerName := JsonNull;
+      { a bare "except:" has no type and no name }
       if not AtOp(':') then
       begin
         TypeNode := ParseConditional;
+        { "except A, B:" was Python 2; now the types need brackets }
         if AtOp(',') then
           raise NodeError(TypeNode,
             'multiple exception types must be parenthesized');
@@ -7529,6 +7943,7 @@ begin
     if AcceptName('finally') then
       FinalBody := ParseSuite('''finally'' statement', Prev.Line, True);
     SetLength(Result, 1);
+    { the two kinds of try share their fields and differ in the node's name }
     if IsStar then
       Result[0] := MkNodeSpan('TryStar',
         ['body', 'handlers', 'orelse', 'finalbody'],
@@ -7557,6 +7972,8 @@ begin
   StartTok := Cur;
   if IsAsync then
     StartTok := Prev; { the 'async' keyword starts the node }
+  { the name, type parameters, arguments, return annotation and body, in the
+    order in which they are written }
   ExpectName('def');
   if not AtIdent then
     raise ErrHere('invalid syntax');
@@ -7572,6 +7989,7 @@ begin
   ArgsNode := ParseParamList(False);
   ExpectOp(')');
   RetNode := JsonNull;
+  { "-> type" before the colon }
   if AcceptOp('->') then
     RetNode := ParseConditional;
   Body := ParseSuite('function definition', StartTok.Line, True);
@@ -7603,6 +8021,7 @@ var
 begin
   Result := nil;
   StartTok := Cur;
+  { the bases and keywords use the grammar of call arguments }
   ExpectName('class');
   if not AtIdent then
     raise ErrHere('invalid syntax');
@@ -7622,6 +8041,8 @@ begin
     ParseCallArgs(Bases, Keywords, KTok);
     for I := 0 to High(Bases) do
       if (NodeTypeOf(Bases[I]) = 'GeneratorExp') and
+        { a generator that starts at the bracket itself has no brackets of its
+          own }
         (JsonGet(Bases[I], '_col').IntValue = KTok.Col) and
         (JsonGet(Bases[I], '_lineno').IntValue = KTok.Line) then
         raise NodeError(JsonGet(Bases[I], 'generators').Items[0],
@@ -7644,6 +8065,7 @@ var
   StartTok: TToken;
 begin
   StartTok := Cur;
+  { the whole file: statements up to the end }
   Body := ParseStatements;
   if Cur.Kind <> tkEOF then
     raise ErrHere('invalid syntax');
@@ -7668,6 +8090,7 @@ begin
   Items[0] := First;
   while AcceptOp(',') do
   begin
+    { a comma at the end, with nothing behind it }
     if not StartsExpr(Cur) then
       Break;
     SetLength(Items, Length(Items) + 1);
@@ -7690,6 +8113,7 @@ begin
   finally
     FAllowWalrus := True;
   end;
+  { empty lines after the expression are allowed }
   while Cur.Kind = tkNewline do
     Advance;
   if Cur.Kind <> tkEOF then
@@ -7711,6 +8135,7 @@ begin
   if Cur.Kind = tkEOF then
     raise ErrHere('invalid syntax');
   if Cur.Kind = tkNewline then
+  { an empty line gives a "pass" }
   begin
     SetLength(Body, 1);
     Body[0] := MkNode('Pass', [], [], Cur.Line, Cur.Col, Cur.EndLine,
@@ -7720,6 +8145,8 @@ begin
   else
   begin
     Body := ParseStatement;
+    { a compound statement must be followed by an empty line, as in the
+      interactive shell }
     Kind := '';
     if (Length(Body) = 1) and HasNodeKey(Body[0], '_node') then
       Kind := JsonGet(Body[0], '_node').StringValue;
@@ -7779,8 +8206,10 @@ begin
           Advance;
           Add(ParseConditional);
           SawDStar := True;
+          { "**" ends the list }
           Break;
         end;
+        { only "**" may follow the "*" entry }
         if SawStar then
           raise ErrHere('invalid syntax');
         if AtOp('*') then
@@ -7825,6 +8254,7 @@ function ByteColOf(const Lines: TStringArray; L, C: Integer): Integer;
 var
   I, N: Integer;
 begin
+  { the reverse of LineCharCol: step over C characters and count their bytes }
   Result := C;
   if (L < 1) or (L > Length(Lines)) or (C <= 0) then
     Exit;
@@ -7833,11 +8263,13 @@ begin
   while (I <= Length(Lines[L - 1])) and (N < C) do
   begin
     Inc(I);
+    { the follow bytes belong to the same character }
     while (I <= Length(Lines[L - 1])) and
       ((Byte(Lines[L - 1][I]) and $C0) = $80) do
       Inc(I);
     Inc(N);
   end;
+  { a column past the end of the line counts one byte for each character }
   Result := I - 1 + (C - N);
 end;
 
@@ -7855,6 +8287,7 @@ var
   function ParseMode: TJsonValue;
   begin
     Parser.FExecInput := Mode = 'exec';
+    { the flag of "from __future__ import barry_as_FLUFL" }
     Parser.FBarry := (Flags and $400000) <> 0;
     Parser.FSrcEndsNl := (Source <> '') and
       (Source[Length(Source)] in [#10, #13]);
@@ -7880,9 +8313,11 @@ var
       Exit;
     if PE.Msg = MultipleStatementsMsg then
       Exit;
+    { the furthest token that the parser has looked at }
     S := Parser.FSeen;
     if S > High(Parser.Toks) then
       S := High(Parser.Toks);
+    { N is the place of the tokenizer's error behind the good tokens }
     if (LexErr <> nil) and (S >= N) then
       AtEnd := LexAtEnd
     else
@@ -7901,6 +8336,7 @@ var
     S: Integer;
     IE: ESyntaxError;
   begin
+    { only the general message is replaced, never one that says more }
     if (PE.ClassType <> ESyntaxError) or (PE.Msg <> 'invalid syntax') then
       Exit;
     S := Parser.FSeen;
@@ -7935,12 +8371,15 @@ begin
       'compile() mode must be ''exec'', ''eval'', ''single'' or ' +
       '''func_type''');
   LexErr := nil;
+  { all tokens are read before the parser starts; an error is kept for later,
+    because the parser may find an earlier one }
   Lx := TLexer.Create(Source, Mode = 'exec');
   try
     try
       Lx.Run;
     except
       on ESyntaxError do
+        { keep the exception alive after this except block }
         LexErr := ESyntaxError(AcquireExceptionObject);
     end;
     Toks := Lx.Tokens;
@@ -7959,6 +8398,7 @@ begin
     N := High(Toks);
     if (Mode = 'single') and (N > 0) then
     begin
+      { the number of blocks still open at the end }
       K := EofIndents;
       if (Flags and PyCF_DONT_IMPLY_DEDENT) <> 0 then
         K := 0;
@@ -7986,6 +8426,7 @@ begin
       except
         on PE: ESyntaxError do
         begin
+          { either of these may raise a better error than the parser's own }
           CheckIncomplete(PE);
           CheckUnindent(PE);
           raise;
@@ -8003,6 +8444,7 @@ begin
     The errors that only end the tokenizer (E_DEDENT, E_TABSPACE,
     E_LINECONT, E_EOF) do not, except an unclosed bracket opened on a
     line before the parser's error. }
+  { put a token at the end that stands for the tokenizer's error }
   N := Length(Toks);
   SetLength(Toks, N + 1);
   Toks[N].Kind := tkEOF;
@@ -8041,6 +8483,7 @@ begin
     Toks[N].EndCol := -1;
   Parser := TParser.Create(Toks, Lines);
   try
+    { the parser notes when it reaches this token }
     Parser.FErrTok := N;
     try
       Result := ParseMode;
@@ -8053,6 +8496,7 @@ begin
           error was reached }
         if PE.Msg = MultipleStatementsMsg then
         begin
+          { the parser's error wins, so the tokenizer's is released }
           LexErr.Free;
           raise;
         end;
@@ -8085,6 +8529,7 @@ begin
         end;
       end;
     end;
+  { done with the parser; what is left is the tokenizer's error }
   finally
     Parser.Free;
   end;
@@ -8103,6 +8548,7 @@ begin
       Parser.Free;
     end;
   end;
+  { no better error was found }
   raise LexErr;
 end;
 
@@ -8116,6 +8562,8 @@ var
   I: Integer;
   InAttrs: Boolean;
 begin
+  { only the four position attributes are stored under other names, and only
+    for node types that have them }
   Result := Name;
   Attrs := NodeAttrs(TypeName);
   InAttrs := False;
@@ -8138,6 +8586,7 @@ function KeyIndex(const Node: TJsonValue; const Key: string): Integer;
 var
   I: Integer;
 begin
+  { -1 when the node has no such key }
   Result := -1;
   if Node.Kind <> jkObject then
     Exit;
@@ -8189,6 +8638,7 @@ function AstHasField(const Node: TJsonValue; const Name: string): Boolean;
 var
   T: string;
 begin
+  { a field that may be None always counts as present, as in Python }
   T := NodeTypeOf(Node);
   Result := (KeyIndex(Node, AttrStoreKey(T, Name)) >= 0) or
     HasNoneDefault(T, Name);
@@ -8202,6 +8652,7 @@ var
 begin
   T := NodeTypeOf(Node);
   K := KeyIndex(Node, AttrStoreKey(T, Name));
+  { the stored value, then the None default, then an error }
   if K >= 0 then
     Exit(Node.Values[K]);
   if HasNoneDefault(T, Name) then
@@ -8216,6 +8667,7 @@ var
   K: Integer;
   Key: string;
 begin
+  { replace the value, or add the field at the end }
   Key := AttrStoreKey(NodeTypeOf(Node), Name);
   K := KeyIndex(Node, Key);
   if K >= 0 then
@@ -8245,6 +8697,7 @@ begin
       '''%s'' object has no attribute ''%s''', [NodeTypeOf(Node), Name]);
   NK := nil;
   NV := nil;
+  { copy everything but the one field into new arrays }
   for I := 0 to High(Node.Keys) do
     if I <> K then
     begin
@@ -8279,6 +8732,7 @@ begin
       '%s constructor takes at most %d positional argument%s',
       [TypeName, Length(Fields), Copy('s', 1, Ord(Length(Fields) <> 1))]);
   Result := JsonObject(['_node'], [JsonString(TypeName)]);
+  { fields first by position, then by name }
   for I := 0 to High(Positional) do
     AstSetField(Result, Fields[I], Positional[I]);
   for I := 0 to High(Names) do
@@ -8289,6 +8743,8 @@ function AstConstant(const Value: TJsonValue;
   const CKind: string): TJsonValue;
 begin
   Result := AstNew('Constant', [Value]);
+  { "u" is Python's own kind field; other kinds are this unit's note on how
+    the value is stored }
   if CKind = 'u' then
     AstSetField(Result, 'kind', JsonString('u'))
   else if CKind <> '' then
@@ -8310,6 +8766,7 @@ begin
   for I := 0 to High(Fields) do
   begin
     K := KeyIndex(Node, Fields[I]);
+    { a field that is missing and not optional is skipped, as in Python }
     if (K < 0) and (not IsOptionalField(T, Fields[I])) then
       Continue;
     SetLength(Names, Length(Names) + 1);
@@ -8330,6 +8787,7 @@ var
 begin
   Result := nil;
   AstIterFields(Node, Names, Vals);
+  { a field holds one node, a list of nodes, or something else }
   for I := 0 to High(Vals) do
     if IsAstNode(Vals[I]) then
     begin
@@ -8356,6 +8814,7 @@ begin
   SetLength(Todo, 1);
   Todo[0] := Node;
   Head := 0;
+  { Todo grows while Head moves on, so it is a queue and no item is moved }
   while Head < Length(Todo) do
   begin
     Kids := AstIterChildNodes(Todo[Head]);
@@ -8371,6 +8830,7 @@ begin
 end;
 
 function AstCopyLocation(var NewNode: TJsonValue;
+  { the four position attributes }
   const OldNode: TJsonValue): TJsonValue;
 const
   AttrNames: array[0..3] of string = ('lineno', 'col_offset',
@@ -8384,6 +8844,7 @@ begin
   OldAttrs := NodeAttrs(NodeTypeOf(OldNode));
   NewAttrs := NodeAttrs(NodeTypeOf(NewNode));
   for I := 0 to High(AttrNames) do
+    { both node types must have the attribute }
     if InList(OldAttrs, AttrNames[I]) and InList(NewAttrs, AttrNames[I]) then
     begin
       K := KeyIndex(OldNode, AttrStoreKey(NodeTypeOf(OldNode),
@@ -8393,6 +8854,7 @@ begin
         V := OldNode.Values[K]
       else
         V := JsonNull;
+      { None is copied only for the two end attributes, which allow it }
       if (V.Kind <> jkNull) or
         (Has and (Copy(AttrNames[I], 1, 4) = 'end_')) then
         AstSetField(NewNode, AttrNames[I], V);
@@ -8409,6 +8871,8 @@ var
   Attrs, Fields: TStringArray;
   K, I, J: Integer;
 begin
+  { a missing position is taken from the parent; one that is there is passed
+    down to the children }
   T := NodeTypeOf(Node);
   Attrs := NodeAttrs(T);
   if InList(Attrs, 'lineno') then
@@ -8422,6 +8886,7 @@ begin
   if InList(Attrs, 'end_lineno') then
   begin
     K := KeyIndex(Node, '_endlineno');
+    { the end positions may also be there as None }
     if (K < 0) or (Node.Values[K].Kind = jkNull) then
       AstSetField(Node, 'end_lineno', JsonInt(EndLineno))
     else
@@ -8483,6 +8948,7 @@ end;
 
 function AstFixMissingLocations(var Node: TJsonValue): TJsonValue;
 begin
+  { own copies first, because the helper changes the arrays in place }
   Unshare(Node);
   FixLocations(Node, 1, 0, 1, 0);
   Result := Node;
@@ -8495,6 +8961,7 @@ var
   K, I, J: Integer;
 begin
   T := NodeTypeOf(Node);
+  { every line number grows by N; a missing one counts as 0 }
   if T = 'TypeIgnore' then
   begin
     { lineno is a field of TypeIgnore }
@@ -8554,6 +9021,7 @@ function CpAt(const S: string; I: Integer; out Cp, L: Integer): Boolean;
 var
   B: Integer;
 begin
+  { B decides the length: one byte below $80, else 2, 3 or 4 }
   B := Byte(S[I]);
   Cp := B;
   L := 1;
@@ -8573,6 +9041,7 @@ begin
   begin
     Cp := ((B and $0F) shl 12) or ((Byte(S[I + 1]) and $3F) shl 6) or
       (Byte(S[I + 2]) and $3F);
+    { a shorter form exists for these values, so the bytes are not valid }
     if Cp >= $800 then
     begin
       L := 3;
@@ -8587,6 +9056,7 @@ begin
   begin
     Cp := ((B and $07) shl 18) or ((Byte(S[I + 1]) and $3F) shl 12) or
       ((Byte(S[I + 2]) and $3F) shl 6) or (Byte(S[I + 3]) and $3F);
+    { only values above $FFFF and inside Unicode are valid with four bytes }
     if (Cp >= $10000) and (Cp <= $10FFFF) then
     begin
       L := 4;
@@ -8594,6 +9064,7 @@ begin
     end;
     Cp := B;
   end;
+  { not valid UTF-8: one byte that stands for itself }
   Result := False;
 end;
 
@@ -8626,6 +9097,7 @@ end;
 { str.lstrip() }
 function PyLStrip(const S: string): string;
 var
+  { skip white space by code points, because some of it takes several bytes }
   I, Cp, L: Integer;
 begin
   I := 1;
@@ -8666,6 +9138,7 @@ begin
   begin
     CpAt(S, I, Cp, L);
     if Cp = 9 then
+    { fill up to the next multiple of 8 }
     begin
       K := 8 - (Col mod 8);
       Result := Result + StringOfChar(' ', K);
@@ -8689,6 +9162,7 @@ var
 begin
   Result := nil;
   Start := 1;
+  { a newline at the end gives an empty last line, as split does }
   for I := 1 to Length(S) do
     if S[I] = #10 then
     begin
@@ -8708,6 +9182,8 @@ begin
   { Lib/inspect.py cleandoc }
   Lines := SplitOnLF(PyExpandTabs(Doc));
   Margin := High(Integer);
+  { the smallest indentation of all lines but the first, not counting empty
+    ones }
   for I := 1 to High(Lines) do
   begin
     Content := CpLen(PyLStrip(Lines[I]));
@@ -8718,11 +9194,13 @@ begin
         Margin := Indent;
     end;
   end;
+  { the first line stands behind the quotes, so its indentation says nothing }
   if Length(Lines) > 0 then
     Lines[0] := PyLStrip(Lines[0]);
   if Margin < High(Integer) then
     for I := 1 to High(Lines) do
       Lines[I] := CpSliceFrom(Lines[I], Margin);
+  { drop the empty lines at both ends }
   Last := High(Lines);
   while (Last >= 0) and (Lines[Last] = '') do
     Dec(Last);
@@ -8740,6 +9218,8 @@ end;
 
 function IsStrConstant(const V: TJsonValue): Boolean;
 begin
+  { bytes, complex numbers and big integers are stored as strings too, so the
+    kind must be looked at }
   Result := (NodeTypeOf(V) = 'Constant') and
     (AstGetField(V, 'value').Kind = jkString) and
     (CKindOfNode(V) <> 'bytes') and (CKindOfNode(V) <> 'complex') and
@@ -8752,6 +9232,7 @@ var
   T: string;
   Body, First, Value: TJsonValue;
 begin
+  { only these four node types have a docstring }
   T := NodeTypeOf(Node);
   if (T <> 'AsyncFunctionDef') and (T <> 'FunctionDef') and
     (T <> 'ClassDef') and (T <> 'Module') then
@@ -8765,6 +9246,7 @@ begin
   Body := AstGetField(Node, 'body');
   if (Body.Kind <> jkArray) or (Length(Body.Items) = 0) then
     Exit;
+  { it must be a string that stands alone as the first statement }
   First := Body.Items[0];
   if NodeTypeOf(First) <> 'Expr' then
     Exit;
@@ -8790,9 +9272,11 @@ begin
   begin
     if (Source[I] = #13) or (Source[I] = #10) then
     begin
+      { a carriage return and a newline together are one line end }
       if (Source[I] = #13) and (I < Length(Source)) and
         (Source[I + 1] = #10) then
         Inc(I);
+      { enough lines for the caller }
       if (MaxLines >= 0) and (Length(Result) >= MaxLines) then
         Exit;
       SetLength(Result, Length(Result) + 1);
@@ -8817,6 +9301,8 @@ end;
 function PadWhitespace(const S: string): string;
 var
   I, Cp, L: Integer;
+{ tabs and form feeds stay, all else becomes a space, so the columns still
+  line up }
 begin
   Result := '';
   I := 1;
@@ -8845,6 +9331,7 @@ var
     K: Integer;
   begin
     K := KeyIndex(Node, AttrStoreKey(T, Name));
+    { False when the position is missing or None }
     Result := (K >= 0) and (Node.Values[K].Kind = jkNumber);
     if Result then
       V := Node.Values[K].IntValue
@@ -8854,6 +9341,7 @@ var
 
   function LineAt(Idx: Integer): string;
   begin
+    { a negative index counts from the end, as in Python }
     if Idx < 0 then
       Idx := Idx + Length(Lines);
     if (Idx < 0) or (Idx > High(Lines)) then
@@ -8865,22 +9353,26 @@ begin
   Found := False;
   Result := '';
   T := NodeTypeOf(Node);
+  { without a full position there is no text to give }
   if (not IntAttr('end_lineno', EndLineno)) or
     (not IntAttr('end_col_offset', EndColOffset)) then
     Exit;
   if (not IntAttr('lineno', Lineno)) or
     (not IntAttr('col_offset', ColOffset)) then
     Exit;
+  { from 1-based lines to indexes }
   Dec(Lineno);
   Dec(EndLineno);
   Lines := SplitLinesNoFF(Source, EndLineno + 1);
   Found := True;
+  { on one line: cut out the columns; they count bytes }
   if EndLineno = Lineno then
   begin
     Result := Copy(LineAt(Lineno), ColOffset + 1,
       EndColOffset - ColOffset);
     Exit;
   end;
+  { padding keeps the first line at its old column }
   if Padded then
     Padding := PadWhitespace(Copy(LineAt(Lineno), 1, ColOffset))
   else
@@ -8889,6 +9381,7 @@ begin
     Length(LineAt(Lineno)));
   Last := Copy(LineAt(EndLineno), 1, EndColOffset);
   Result := First;
+  { the lines between are taken whole }
   for I := Lineno + 1 to EndLineno - 1 do
     Result := Result + LineAt(I);
   Result := Result + Last;
@@ -8898,6 +9391,8 @@ end;
 
 function LitTag(const V: TJsonValue): string;
 begin
+  { a value that JSON has no kind for is an object with a "_lit" key: int,
+    bytes, complex, set, dict or ellipsis }
   Result := '';
   if V.Kind = jkObject then
     Result := JsonGet(V, '_lit').StringValue;
@@ -8910,6 +9405,7 @@ var
   Vs: TJsonValueArray;
   I: Integer;
 begin
+  { an object with the tag first and then the given keys }
   Ks := nil;
   Vs := nil;
   SetLength(Ks, Length(Keys) + 1);
@@ -8960,6 +9456,7 @@ end;
 { the int value of an int (or bool) literal as decimal text }
 function LitIntText(const V: TJsonValue): string;
 begin
+  { True and False count as 1 and 0 }
   if V.Kind = jkBool then
     Result := IntToStr(Ord(V.BoolValue))
   else if LitTag(V) = 'int' then
@@ -8988,6 +9485,8 @@ var
   Mant: Int64;
   Digits: string;
 begin
+  { below 9e15 the integer part fits an Int64 exactly; above it the digits are
+    worked out by hand }
   Neg := F < 0;
   if Neg then
     F := -F;
@@ -9003,6 +9502,7 @@ begin
   Mant := Trunc(M * 9007199254740992.0); { 2^53 }
   E := E - 53;
   Digits := IntToStr(Mant);
+  { double the decimal digits E times }
   for I := 1 to E do
   begin
     Carry := 0;
@@ -9033,6 +9533,7 @@ begin
     Exit(Ord(V.BoolValue));
   if LitTag(V) = 'int' then
   begin
+    { too big for an Int64: read the digits as a float }
     Result := PythonFloatParse(JsonGet(V, 'v').StringValue);
     if IsInfinite(Result) then
       raise EOverflowError.Create('int too large to convert to float');
@@ -9055,6 +9556,7 @@ begin
     ((A.Kind = jkNumber) and A.IsInt);
   BInt := (B.Kind = jkBool) or (LitTag(B) = 'int') or
     ((B.Kind = jkNumber) and B.IsInt);
+  { two integers: their decimal texts are equal when they are }
   if AInt and BInt then
     Exit(LitIntText(A) = LitIntText(B));
   if (not AInt) and (not BInt) then
@@ -9069,8 +9571,11 @@ begin
     F := A.NumberValue;
     IT := LitIntText(B);
   end;
+  { a number with a fraction, NaN or infinity never equals an integer }
   if IsNan(F) or IsInfinite(F) or (Frac(F) <> 0) then
     Exit(False);
+  { compare the exact digits, because turning the integer into a float could
+    round it }
   Result := IntegralDoubleText(F) = IT;
 end;
 
@@ -9081,6 +9586,7 @@ var
 begin
   TA := LitTag(A);
   TB := LitTag(B);
+  { a complex number equals a real one when its imaginary part is 0 }
   if (TA = 'complex') or (TB = 'complex') then
   begin
     if (TA = 'complex') and (TB = 'complex') then
@@ -9098,10 +9604,13 @@ begin
     Exit((JsonGet(B, 'im').NumberValue = 0) and
       RealEq(A, JsonGet(B, 're')));
   end;
+  { a number never equals something that is not a number }
   if LitIsNumber(A) and LitIsNumber(B) then
     Exit(RealEq(A, B));
   if LitIsNumber(A) or LitIsNumber(B) then
     Exit(False);
+  { bytes and the ellipsis; sets and dicts are never compared here, because
+    they cannot be keys }
   if (TA <> '') or (TB <> '') then
   begin
     if TA <> TB then
@@ -9117,6 +9626,7 @@ begin
     jkString: Result := A.StringValue = B.StringValue;
     jkArray:
       begin
+        { a tuple never equals a list }
         if IsPyTuple(A) <> IsPyTuple(B) then
           Exit(False);
         if Length(A.Items) <> Length(B.Items) then
@@ -9138,12 +9648,14 @@ var
   I: Integer;
 begin
   T := LitTag(V);
+  { only what Python can hash may be a key or a member of a set }
   if (T = 'set') or (T = 'dict') then
     raise ETypeError.CreateFmt('unhashable type: ''%s''', [T]);
   if V.Kind = jkArray then
   begin
     if not IsPyTuple(V) then
       raise ETypeError.Create('unhashable type: ''list''');
+    { a tuple is only hashable when all its items are }
     for I := 0 to High(V.Items) do
       LitCheckHashable(V.Items[I]);
   end;
@@ -9157,6 +9669,8 @@ begin
       Exit('None');
     Exit(AstLiteralRepr(Node));
   end;
+  { Python prints the address of the object; the address of the values stands
+    in for it }
   Result := Format('<ast.%s object at 0x%s>', [NodeTypeOf(Node),
     LowerCase(IntToHex(PtrUInt(Pointer(Node.Values)), 12))]);
 end;
@@ -9167,6 +9681,7 @@ var
   K: Integer;
 begin
   Msg := 'malformed node or string';
+  { the line number is added when the node has one }
   K := KeyIndex(Node, AttrStoreKey(NodeTypeOf(Node), 'lineno'));
   if (K >= 0) and (Node.Values[K].Kind = jkNumber) and
     (Node.Values[K].IntValue <> 0) then
@@ -9182,6 +9697,7 @@ var
 begin
   CK := CKindOfNode(Node);
   V := AstGetField(Node, 'value');
+  { the kind says how to read the stored text }
   if CK = 'bytes' then
     Exit(LitObj('bytes', ['v'], [JsonString(V.StringValue)]));
   if CK = 'bigint' then
@@ -9202,6 +9718,7 @@ function ConvertNum(const Node: TJsonValue): TJsonValue;
 var
   V: TJsonValue;
 begin
+  { only a number literal is allowed; a bool is not one }
   if NodeTypeOf(Node) <> 'Constant' then
     RaiseMalformed(Node);
   V := ConstantValue(Node);
@@ -9215,6 +9732,7 @@ function NegateNum(const V: TJsonValue): TJsonValue;
 var
   S: string;
 begin
+  { both parts change sign }
   if LitTag(V) = 'complex' then
     Exit(LitObj('complex', ['re', 'im'],
       [JsonNumber(-JsonGet(V, 're').NumberValue),
@@ -9222,8 +9740,10 @@ begin
   if (V.Kind = jkNumber) and (not V.IsInt) then
     Exit(JsonNumber(-V.NumberValue));
   S := LitIntText(V);
+  { there is no negative integer zero }
   if S = '0' then
     Exit(JsonInt(0));
+  { the sign is changed in the text, so the size does not matter }
   if S[1] = '-' then
     S := Copy(S, 2, Length(S))
   else
@@ -9236,6 +9756,7 @@ var
   Op: string;
   Operand: TJsonValue;
 begin
+  { a sign may stand in front of a number once }
   if NodeTypeOf(Node) = 'UnaryOp' then
   begin
     Op := NodeTypeOf(AstGetField(Node, 'op'));
@@ -9260,6 +9781,7 @@ var
   Found: Boolean;
   L, Re, Im: Double;
 begin
+  { the node types that literal_eval allows; anything else is malformed }
   T := NodeTypeOf(Node);
   if T = 'Constant' then
     Exit(ConstantValue(Node));
@@ -9285,6 +9807,7 @@ begin
       V := Convert(Elts.Items[I]);
       LitCheckHashable(V);
       Found := False;
+      { a member that is already there is not added again }
       for J := 0 to High(SetItems) do
         if LitEq(SetItems[J], V) then
           Found := True;
@@ -9296,6 +9819,7 @@ begin
     end;
     Exit(LitObj('set', ['items'], [JsonArray(SetItems)]));
   end;
+  { "set()" is allowed, because an empty set has no literal }
   if (T = 'Call') and (NodeTypeOf(AstGetField(Node, 'func')) = 'Name') and
     (AstGetField(AstGetField(Node, 'func'), 'id').StringValue = 'set') and
     (Length(AstGetField(Node, 'args').Items) = 0) and
@@ -9305,6 +9829,7 @@ begin
   begin
     Keys := AstGetField(Node, 'keys');
     Vals := AstGetField(Node, 'values');
+    { unequal lengths can only come from a tree made by hand }
     if Length(Keys.Items) <> Length(Vals.Items) then
       RaiseMalformed(Node);
     DKeys := nil;
@@ -9316,6 +9841,8 @@ begin
       LitCheckHashable(K);
       Found := False;
       for J := 0 to High(DKeys) do
+        { a repeated key keeps its place and takes the new value, as in a dict
+          }
         if LitEq(DKeys[J], K) then
         begin
           DVals[J] := V;
@@ -9333,6 +9860,7 @@ begin
     Exit(LitObj('dict', ['keys', 'values'],
       [JsonArray(DKeys), JsonArray(DVals)]));
   end;
+  { "1+2j" is a sum of a real and an imaginary number }
   if T = 'BinOp' then
   begin
     Op := NodeTypeOf(AstGetField(Node, 'op'));
@@ -9346,6 +9874,7 @@ begin
         if Op = 'Add' then
         begin
           Re := L + JsonGet(Right, 're').NumberValue;
+          { adding to 0.0 turns -0.0 into 0.0, as Python's sum does }
           Im := 0.0 + JsonGet(Right, 'im').NumberValue;
         end
         else
@@ -9360,6 +9889,7 @@ begin
   end;
   if Node.Kind = jkNull then
     RaiseMalformed(Node);
+  { a number with or without a sign, or an error }
   Result := ConvertSignedNum(Node);
 end;
 
@@ -9367,6 +9897,8 @@ function LStripSpTab(const S: string): string;
 var
   I: Integer;
 begin
+  { literal_eval drops spaces and tabs in front, which would be an indentation
+    error }
   I := 1;
   while (I <= Length(S)) and ((S[I] = ' ') or (S[I] = #9)) do
     Inc(I);
@@ -9380,6 +9912,7 @@ end;
 
 function AstLiteralEvalNode(const Node: TJsonValue): TJsonValue;
 begin
+  { the tree may be a whole expression or a node inside it }
   if NodeTypeOf(Node) = 'Expression' then
     Result := Convert(AstGetField(Node, 'body'))
   else
@@ -9392,18 +9925,21 @@ begin
   Result := PythonFloatRepr(F);
   if (Length(Result) > 2) and (Copy(Result, Length(Result) - 1, 2) = '.0') then
     Result := Copy(Result, 1, Length(Result) - 2);
+  { the imaginary part needs a sign after the real part }
   if WithSign and (Result[1] <> '-') then
     Result := '+' + Result;
 end;
 
 function SignBitSet(D: Double): Boolean;
 begin
+  { the sign bit also shows -0.0, which equals 0 }
   Result := PInt64(@D)^ < 0;
 end;
 
 function ComplexRepr(Re, Im: Double): string;
 begin
   { Objects/complexobject.c complex_repr }
+  { without a real part there are no brackets }
   if (Re = 0) and (not SignBitSet(Re)) then
     Result := ComplexPart(Im, False) + 'j'
   else
@@ -9435,6 +9971,7 @@ var
     A, B: Integer;
     Tmp: string;
   begin
+    { insertion sort; the lists are short }
     for A := 1 to High(P) do
     begin
       Tmp := P[A];
@@ -9449,6 +9986,7 @@ var
   end;
 
 begin
+  { the tagged values first }
   T := LitTag(V);
   if T = 'int' then
     Exit(JsonGet(V, 'v').StringValue);
@@ -9462,12 +10000,15 @@ begin
   if T = 'set' then
   begin
     Items := JsonGet(V, 'items');
+    { braces alone would be a dict }
     if Length(Items.Items) = 0 then
       Exit('set()');
     Parts := nil;
     SetLength(Parts, Length(Items.Items));
     for I := 0 to High(Items.Items) do
       Parts[I] := AstLiteralRepr(Items.Items[I], SortSets);
+    { a set has no fixed order, so sorting gives a result that can be compared
+      }
     if SortSets then
       SortParts(Parts);
     Exit('{' + Join(Parts) + '}');
@@ -9504,6 +10045,7 @@ begin
           Parts[I] := AstLiteralRepr(V.Items[I], SortSets);
         if IsPyTuple(V) then
         begin
+          { a tuple of one keeps its comma }
           if Length(Parts) = 1 then
             Result := '(' + Parts[0] + ',)'
           else
@@ -9525,6 +10067,8 @@ var
 begin
   { visitor = getattr(self, 'visit_' + node.__class__.__name__,
     self.generic_visit) }
+  { a published method called visit_Type handles that type; this finds it by
+    name }
   M.Code := MethodAddress('visit_' + NodeTypeOf(Node));
   if M.Code = nil then
     Exit(GenericVisit(Node));
@@ -9538,6 +10082,7 @@ var
   Vals: TAstNodeArray;
   I, J: Integer;
 begin
+  { visit every child, in a list or alone, in the order of the fields }
   AstIterFields(Node, Names, Vals);
   for I := 0 to High(Vals) do
     if Vals[I].Kind = jkArray then
@@ -9594,6 +10139,7 @@ var
   V: TJsonValue;
 begin
   Result := Node;
+  { work on copies, so that the tree passed in stays as it is }
   Result.Keys := Copy(Node.Keys, 0, Length(Node.Keys));
   Result.Values := Copy(Node.Values, 0, Length(Node.Values));
   AstIterFields(Node, Names, Vals);
@@ -9605,12 +10151,14 @@ begin
       begin
         V := Vals[I].Items[J];
         if IsAstNode(V) then
+        { what the visit returned decides: None removes the item }
         begin
           V := Visit(V);
           if V.Kind = jkNull then
             Continue;
           if not IsAstNode(V) then
           begin
+            { a list puts all its items in the place of the one }
             if V.Kind = jkArray then
               for K := 0 to High(V.Items) do
               begin
@@ -9620,6 +10168,7 @@ begin
             Continue;
           end;
         end;
+        { a changed node, or a value that is not a node }
         SetLength(NewValues, Length(NewValues) + 1);
         NewValues[High(NewValues)] := V;
       end;
@@ -9628,6 +10177,7 @@ begin
     else if IsAstNode(Vals[I]) then
     begin
       V := Visit(Vals[I]);
+      { a single field is removed or replaced in the same way }
       if V.Kind = jkNull then
         AstDelField(Result, Names[I])
       else
@@ -9638,6 +10188,8 @@ end;
 { ---- unparse: Lib/ast.py _Unparser ---- }
 
 const
+  { how tightly each kind of expression binds; an operand that binds less
+    tightly than its place asks for gets brackets }
   PREC_NAMED_EXPR = 1;
   PREC_TUPLE = 2;
   PREC_YIELD = 3;
@@ -9673,14 +10225,19 @@ type
 
   TUnparser = class
   private
+    { the pieces of the output, joined at the end }
     FSource: TStringArray;
     FCount: Integer;
+    { a hash table from a node to the precedence that its place asks for;
+      without an entry it is PREC_TEST }
     FPrecKeys: array of PtrUInt;
     FPrecVals: array of Integer;
     FPrecUsed: Integer;
+    { the lines of the "type: ignore" comments and their texts }
     FIgnoreLines: array of Int64;
     FIgnoreTexts: TStringArray;
     FIndent: Integer;
+    { True inside text where a backslash may not be written }
     FAvoidBackslashes: Boolean;
     FInTryStar: Boolean;
     procedure Write(const S: string);
@@ -9761,6 +10318,7 @@ end;
 
 function NodeKey(const N: TJsonValue): PtrUInt;
 begin
+  { the address of the values array serves as the identity of the node }
   Result := PtrUInt(Pointer(N.Values));
 end;
 
@@ -9782,6 +10340,7 @@ begin
         Result := V.NumberValue <> 0;
     jkString: Result := V.StringValue <> '';
     jkArray: Result := Length(V.Items) > 0;
+  { a node is always true }
   else
     Result := True;
   end;
@@ -9796,6 +10355,7 @@ end;
   parser keeps }
 function CpPrintable(Cp: Integer; Valid: Boolean): Boolean;
 begin
+  { a byte that is not valid UTF-8 and half a surrogate pair must be escaped }
   if not Valid then
     Exit(False);
   if (Cp >= $D800) and (Cp <= $DFFF) then
@@ -9813,6 +10373,7 @@ begin
     92: Result := '\\';
   else
     if Cp < $100 then
+      { the shortest escape that can hold the value }
       Result := '\x' + LowerCase(IntToHex(Cp, 2))
     else if Cp < $10000 then
       Result := '\u' + LowerCase(IntToHex(Cp, 4))
@@ -9830,11 +10391,14 @@ var
   Escaped, R, Q: string;
   Possible, Front, Back: TQuoteList;
 begin
+  { escape what cannot be shown, and find the quotes that can go around the
+    result }
   Escaped := '';
   I := 1;
   while I <= Length(S) do
   begin
     Valid := CpAt(S, I, Cp, L);
+    { a newline or a tab may stay when the text can have several lines }
     if (not EscapeSpecialWhitespace) and ((Cp = 10) or (Cp = 9)) then
       Escaped := Escaped + Chr(Cp)
     else if (Cp = 92) or not CpPrintable(Cp, Valid) then
@@ -9844,6 +10408,7 @@ begin
     Inc(I, L);
   end;
   Possible := Copy(QuoteTypes, 0, Length(QuoteTypes));
+  { only triple quotes can hold a newline }
   if Pos(#10, Escaped) > 0 then
   begin
     Front := nil;
@@ -9855,6 +10420,7 @@ begin
       end;
     Possible := Front;
   end;
+  { keep the quotes that do not occur in the text }
   Front := nil;
   for K := 0 to High(Possible) do
     if Pos(Possible[K], Escaped) = 0 then
@@ -9877,6 +10443,7 @@ begin
     Quotes := nil;
     SetLength(Quotes, 1);
     Quotes[0] := Q;
+    { without the quotes that repr put around it }
     Exit(Copy(R, 2, Length(R) - 2));
   end;
   if Escaped <> '' then
@@ -9901,6 +10468,7 @@ begin
       SetLength(Possible, Length(Possible) + 1);
       Possible[High(Possible)] := Back[K];
     end;
+    { the text ends in the quote that is left: escape that last one }
     if Possible[0][1] = Escaped[Length(Escaped)] then
       Escaped := Copy(Escaped, 1, Length(Escaped) - 1) + '\' +
         Escaped[Length(Escaped)];
@@ -9911,6 +10479,7 @@ end;
 
 procedure TUnparser.Write(const S: string);
 begin
+  { the array doubles, so that adding stays cheap }
   if FCount >= Length(FSource) then
     SetLength(FSource, 2 * FCount + 16);
   FSource[FCount] := S;
@@ -9921,6 +10490,7 @@ function TUnparser.Joined: string;
 var
   I, N, P: Integer;
 begin
+  { add up the length first, so the result is made only once }
   N := 0;
   for I := 0 to FCount - 1 do
     Inc(N, Length(FSource[I]));
@@ -9936,6 +10506,7 @@ end;
 
 procedure TUnparser.MaybeNewline;
 begin
+  { the output does not start with an empty line }
   if FCount > 0 then
     Write(#10);
 end;
@@ -9943,6 +10514,7 @@ end;
 procedure TUnparser.Fill(const Text: string);
 begin
   MaybeNewline;
+  { four spaces for each level }
   Write(StringOfChar(' ', 4 * FIndent) + Text);
 end;
 
@@ -9968,8 +10540,10 @@ begin
   K := NodeKey(N);
   if (K = 0) or (Length(FPrecKeys) = 0) then
     Exit;
+  { the size is a power of two, so a mask picks the slot }
   Mask := High(FPrecKeys);
   H := Integer((K shr 4) and PtrUInt(Mask));
+  { step on until the key or an empty slot is found }
   while FPrecKeys[H] <> 0 do
   begin
     if FPrecKeys[H] = K then
@@ -9988,6 +10562,7 @@ begin
   K := NodeKey(N);
   if K = 0 then
     Exit;
+  { grow when the table is half full, and put all entries in again }
   if 2 * (FPrecUsed + 1) > Length(FPrecKeys) then
   begin
     OldK := FPrecKeys;
@@ -10035,6 +10610,7 @@ end;
 
 function TUnparser.RequireParens(P: Integer; const N: TJsonValue): Boolean;
 begin
+  { the caller passes the answer to CloseParens }
   Result := GetPrec(N) > P;
   if Result then
     Write('(');
@@ -10054,6 +10630,7 @@ var
 begin
   Result := False;
   Doc := JsonNull;
+  { like AstGetDocstring, but it gives the node itself }
   T := NodeTypeOf(N);
   if (T <> 'AsyncFunctionDef') and (T <> 'FunctionDef') and
     (T <> 'ClassDef') and (T <> 'Module') then
@@ -10079,6 +10656,7 @@ var
   TC: TJsonValue;
 begin
   Result := '';
+  { a "type: ignore" on this line goes before the node's own comment }
   Line := F(N, 'lineno').IntValue;
   for I := 0 to High(FIgnoreLines) do
     if (FIgnoreLines[I] = Line) and (FIgnoreTexts[I] <> '') then
@@ -10102,6 +10680,7 @@ end;
 
 procedure TUnparser.ItemsView(const L: TJsonValue);
 begin
+  { a tuple of one needs its comma }
   if Length(L.Items) = 1 then
   begin
     Traverse(L.Items[0]);
@@ -10118,6 +10697,7 @@ var
 begin
   Body := F(N, 'body');
   if GetRawDocstring(N, Doc) then
+  { the docstring is written with triple quotes, then the rest of the body }
   begin
     WriteDocstring(Doc);
     for I := 1 to High(Body.Items) do
@@ -10132,6 +10712,8 @@ var
   R: string;
   I: Integer;
 begin
+  { infinity has no literal, so it is written as a number too big for a float,
+    and NaN as the difference of two of those }
   if CK = 'complex' then
   begin
     Write(StrReplace(StrReplace(V.StringValue, 'inf', INFSTR), 'nan',
@@ -10194,6 +10776,7 @@ var
   Body: string;
 begin
   Body := StrLiteralHelper(S, QuoteTypes, False, Quotes);
+  { the first of the possible quotes is the preferred one }
   Write(Quotes[0] + Body + Quotes[0]);
 end;
 
@@ -10221,19 +10804,23 @@ var
   Deco: TJsonValue;
   I: Integer;
 begin
+  { an empty line in front of each function }
   MaybeNewline;
   Deco := F(N, 'decorator_list');
   for I := 0 to High(Deco.Items) do
   begin
+    { each decorator on a line of its own }
     Fill('@');
     Traverse(Deco.Items[I]);
   end;
   Fill(FillSuffix + ' ' + F(N, 'name').StringValue);
+  { trees from before Python 3.12 have no such field }
   if AstHasField(N, 'type_params') then
     TypeParamsHelper(F(N, 'type_params'));
   Write('(');
   Traverse(F(N, 'args'));
   Write(')');
+  { the return annotation }
   if Truthy(F(N, 'returns')) then
   begin
     Write(' -> ');
@@ -10247,6 +10834,7 @@ end;
 procedure TUnparser.ForHelper(const FillText: string; const N: TJsonValue);
 begin
   Fill(FillText);
+  { "for a, b in" needs no brackets around the target }
   SetPrec(PREC_TUPLE, F(N, 'target'));
   Traverse(F(N, 'target'));
   Write(' in ');
@@ -10254,6 +10842,7 @@ begin
   BlockOpen(GetTypeComment(N));
   Traverse(F(N, 'body'));
   BlockClose;
+  { the else of the loop }
   if Truthy(F(N, 'orelse')) then
   begin
     Fill('else');
@@ -10272,6 +10861,8 @@ begin
   BlockOpen;
   Traverse(F(N, 'body'));
   BlockClose;
+  { an error in the order of the fields would change the meaning, so handlers
+    come before else and finally }
   H := F(N, 'handlers');
   for I := 0 to High(H.Items) do
     Traverse(H.Items[I]);
@@ -10303,6 +10894,8 @@ var
   Fallback, Disjoint: Boolean;
   V, R: string;
 begin
+  { each part is written on its own first, and then a kind of quote is found
+    that suits them all }
   Write('f');
   Values := F(N, 'values');
   Parts := nil;
@@ -10323,6 +10916,7 @@ begin
     IsConst[I] := NodeTypeOf(Values.Items[I]) = 'Constant';
   end;
   NewParts := nil;
+  { the choice gets smaller with each part }
   QuoteTypes := AllQuotes;
   Fallback := False;
   for I := 0 to High(Parts) do
@@ -10331,6 +10925,7 @@ begin
     if IsConst[I] then
     begin
       V := StrLiteralHelper(V, QuoteTypes, True, NewQuoteTypes);
+      { no quote is left that suits this part as well }
       Disjoint := True;
       for K := 0 to High(NewQuoteTypes) do
         if QuoteIn(QuoteTypes, NewQuoteTypes[K]) then
@@ -10344,6 +10939,7 @@ begin
     end
     else
     begin
+      { an expression with a newline needs triple quotes }
       if Pos(#10, V) > 0 then
       begin
         Filtered := nil;
@@ -10355,6 +10951,8 @@ begin
           end;
         QuoteTypes := Filtered;
       end;
+      { before Python 3.12 an expression could not hold the quote of its own
+        string }
       Filtered := nil;
       for K := 0 to High(QuoteTypes) do
         if Pos(QuoteTypes[K], V) = 0 then
@@ -10368,6 +10966,7 @@ begin
     SetLength(NewParts, Length(NewParts) + 1);
     NewParts[High(NewParts)] := V;
   end;
+  { nothing fits: use triple single quotes and escape the text like repr }
   if Fallback then
   begin
     QuoteTypes := nil;
@@ -10401,6 +11000,7 @@ var
   I: Integer;
 begin
   T := NodeTypeOf(N);
+  { a format specification can be an f-string itself }
   if T = 'JoinedStr' then
   begin
     Values := F(N, 'values');
@@ -10409,8 +11009,10 @@ begin
   end
   else if (T = 'Constant') and IsStrConstant(N) then
   begin
+    { braces are doubled so that they stay text }
     V := StrReplace(StrReplace(F(N, 'value').StringValue, '{', '{{'),
       '}', '}}');
+    { the specification is not escaped later, so do it here }
     if IsFormatSpec then
     begin
       V := StrReplace(V, '\', '\\');
@@ -10434,6 +11036,8 @@ var
   Conv: Int64;
 begin
   Write('{');
+  { the expression is written by an unparser of its own, so that nothing of
+    this one gets mixed in }
   Inner := TUnparser.Create;
   try
     Inner.SetPrec(PrecNext(PREC_TEST), F(N, 'value'));
@@ -10441,10 +11045,12 @@ begin
   finally
     Inner.Free;
   end;
+  { a space, because two braces would mean a brace as text }
   if Copy(Expr, 1, 1) = '{' then
     Write(' ');
   Write(Expr);
   Conv := F(N, 'conversion').IntValue;
+  { the conversion is stored as the code of r, s or a }
   if Conv <> -1 then
     Write('!' + Chr(Conv));
   if Truthy(F(N, 'format_spec')) then
@@ -10463,6 +11069,7 @@ var
 begin
   V := F(N, 'value');
   CK := CKindOfNode(N);
+  { a tuple constant comes from an optimised tree, not from the parser }
   if (CK = '') and IsPyTuple(V) then
   begin
     Write('(');
@@ -10505,6 +11112,7 @@ begin
   begin
     if I > 0 then
       Write(', ');
+    { no key means "**mapping" }
     if Keys.Items[I].Kind = jkNull then
     begin
       Write('**');
@@ -10532,6 +11140,7 @@ begin
   PosOnly := F(N, 'posonlyargs');
   Args := F(N, 'args');
   Defaults := F(N, 'defaults');
+  { positional-only and ordinary parameters share one list of defaults }
   AllArgs := nil;
   for I := 0 to High(PosOnly.Items) do
   begin
@@ -10568,11 +11177,13 @@ begin
       Write('=');
       Traverse(D);
     end;
+    { the slash follows the last positional-only parameter }
     if Idx = Length(PosOnly.Items) then
       Write(', /');
   end;
   Vararg := F(N, 'vararg');
   KwOnly := F(N, 'kwonlyargs');
+  { a star alone also starts the keyword-only parameters }
   if Truthy(Vararg) or Truthy(KwOnly) then
   begin
     if First then
@@ -10590,6 +11201,7 @@ begin
       end;
     end;
   end;
+  { a keyword-only parameter without a default has None in its place }
   if Truthy(KwOnly) then
   begin
     KwDefaults := F(N, 'kw_defaults');
@@ -10628,6 +11240,8 @@ var
   Keys, Pats, Rest: TJsonValue;
   I: Integer;
 begin
+  { Python's code pairs the two lists strictly, so unequal lengths are an
+    error }
   Write('{');
   Keys := F(N, 'keys');
   Pats := F(N, 'patterns');
@@ -10646,6 +11260,7 @@ begin
   Rest := F(N, 'rest');
   if Rest.Kind <> jkNull then
   begin
+    { no comma when "**rest" stands alone }
     if Truthy(Keys) then
       Write(', ');
     Write('**' + Rest.StringValue);
@@ -10658,6 +11273,7 @@ var
   Pats, Attrs, KwPats: TJsonValue;
   I: Integer;
 begin
+  { the class name, the patterns by position and then those by name }
   SetPrec(PREC_ATOM, F(N, 'cls'));
   Traverse(F(N, 'cls'));
   Write('(');
@@ -10698,6 +11314,8 @@ begin
 end;
 
 const
+  { the operator tables: node name, text and precedence, at the same index in
+    each }
   UNOP_NAMES: array[0..3] of string = ('Invert', 'Not', 'UAdd', 'USub');
   UNOP_TEXT: array[0..3] of string = ('~', 'not', '+', '-');
   UNOP_PREC: array[0..3] of Integer = (PREC_FACTOR, PREC_NOT, PREC_FACTOR,
@@ -10737,9 +11355,12 @@ var
   SavedCount: Integer;
   Buf: string;
 begin
+  { one branch for each node type, in the order of the methods in Lib/ast.py }
   T := NodeTypeOf(N);
   if T = 'Module' then
   begin
+    { the comments must be known before the body is written, because they go
+      on its lines }
     Ignores := F(N, 'type_ignores');
     FIgnoreLines := nil;
     FIgnoreTexts := nil;
@@ -10775,6 +11396,7 @@ begin
   end
   else if T = 'NamedExpr' then
   begin
+    { brackets where the place of the node asks for them }
     Opened := RequireParens(PREC_NAMED_EXPR, N);
     SetPrec(PREC_ATOM, F(N, 'target'));
     SetPrec(PREC_ATOM, F(N, 'value'));
@@ -10791,6 +11413,7 @@ begin
   else if T = 'ImportFrom' then
   begin
     Fill('from ');
+    { one dot for each level }
     V := F(N, 'level');
     if V.Kind = jkNumber then
       Write(StringOfChar('.', V.IntValue))
@@ -10827,6 +11450,7 @@ begin
   else if T = 'AnnAssign' then
   begin
     Fill;
+    { "(x): int" keeps its brackets, as they change the meaning }
     Opened := (not Truthy(F(N, 'simple'))) and
       (NodeTypeOf(F(N, 'target')) = 'Name');
     if Opened then
@@ -10923,6 +11547,7 @@ begin
   else if T = 'Raise' then
   begin
     Fill('raise');
+    { a cause without an exception cannot be written }
     if not Truthy(F(N, 'exc')) then
     begin
       if Truthy(F(N, 'cause')) then
@@ -10940,6 +11565,8 @@ begin
   end
   else if (T = 'Try') or (T = 'TryStar') then
   begin
+    { Opened keeps the old value here; it says how the handlers of this try
+      are written }
     Opened := FInTryStar;
     try
       FInTryStar := T = 'TryStar';
@@ -10982,6 +11609,7 @@ begin
       TypeParamsHelper(F(N, 'type_params'));
     Bases := F(N, 'bases');
     Kws := F(N, 'keywords');
+    { no brackets for a class without bases and keywords }
     Opened := Truthy(Bases) or Truthy(Kws);
     if Opened then
       Write('(');
@@ -11043,6 +11671,7 @@ begin
     BlockOpen;
     Traverse(F(N, 'body'));
     BlockClose;
+    { an if alone in the else branch is written as "elif" }
     Cur := N;
     Orelse := F(Cur, 'orelse');
     while (Length(Orelse.Items) = 1) and
@@ -11104,6 +11733,7 @@ begin
     InterleaveComma(F(N, 'elts'));
     Write(']');
   end
+  { the three differ only in their brackets }
   else if (T = 'ListComp') or (T = 'GeneratorExp') or (T = 'SetComp') then
   begin
     if T = 'ListComp' then
@@ -11140,6 +11770,8 @@ begin
       Write(' async for ')
     else
       Write(' for ');
+    { the target needs no brackets, but a conditional expression after "in" or
+      "if" does }
     SetPrec(PREC_TUPLE, F(N, 'target'));
     Traverse(F(N, 'target'));
     Write(' in ');
@@ -11175,12 +11807,14 @@ begin
       Write('}');
     end
     else
+      { empty braces would be a dict, so an empty set unpacks an empty tuple }
       Write('{*()}');
   end
   else if T = 'Dict' then
     VisitDict(N)
   else if T = 'Tuple' then
   begin
+    { an empty tuple always needs its brackets }
     Opened := (Length(F(N, 'elts').Items) = 0) or
       (GetPrec(N) > PREC_TUPLE);
     if Opened then
@@ -11195,6 +11829,7 @@ begin
     P := UNOP_PREC[Idx];
     Opened := RequireParens(P, N);
     Write(Op);
+    { only "not" is a word and needs a space }
     if P <> PREC_FACTOR then
       Write(' ');
     SetPrec(P, F(N, 'operand'));
@@ -11207,6 +11842,8 @@ begin
     Op := BINOP_TEXT[Idx];
     P := BINOP_PREC[Idx];
     Opened := RequireParens(P, N);
+    { "**" groups from the right and the others from the left, so the other
+      side needs brackets for an equal operator }
     if Op = '**' then
     begin
       LeftP := PrecNext(P);
@@ -11226,6 +11863,7 @@ begin
   end
   else if T = 'Compare' then
   begin
+    { "a < b < c" is one node, so an inner comparison needs brackets }
     Opened := RequireParens(PREC_CMP, N);
     SetPrec(PrecNext(PREC_CMP), F(N, 'left'));
     SetPrecList(PrecNext(PREC_CMP), F(N, 'comparators'));
@@ -11262,6 +11900,8 @@ begin
     begin
       if I > 0 then
         Write(' ' + Op + ' ');
+      { each operand asks for more, so a nested one of the same kind keeps its
+        brackets }
       P := PrecNext(P);
       SetPrec(P, L.Items[I]);
       Traverse(L.Items[I]);
@@ -11273,6 +11913,7 @@ begin
     V := F(N, 'value');
     SetPrec(PREC_ATOM, V);
     Traverse(V);
+    { "1.real" would read as a float, so a space goes before the dot }
     if (NodeTypeOf(V) = 'Constant') and
       (((F(V, 'value').Kind = jkNumber) and F(V, 'value').IsInt and
       (CKindOfNode(V) = '')) or (CKindOfNode(V) = 'bigint') or
@@ -11285,6 +11926,7 @@ begin
   begin
     SetPrec(PREC_ATOM, F(N, 'func'));
     Traverse(F(N, 'func'));
+    { positional arguments first, then keywords }
     Write('(');
     Comma := False;
     L := F(N, 'args');
@@ -11313,6 +11955,7 @@ begin
     Traverse(F(N, 'value'));
     Write('[');
     Sl := F(N, 'slice');
+    { "a[1, 2]" needs no brackets around the tuple }
     if (NodeTypeOf(Sl) = 'Tuple') and Truthy(F(Sl, 'elts')) then
       ItemsView(F(Sl, 'elts'))
     else
@@ -11364,6 +12007,7 @@ begin
     VisitArguments(N)
   else if T = 'keyword' then
   begin
+    { a keyword without a name is "**mapping" }
     if F(N, 'arg').Kind = jkNull then
       Write('**')
     else
@@ -11377,6 +12021,8 @@ begin
   begin
     Opened := RequireParens(PREC_TEST, N);
     Write('lambda');
+    { write the parameters aside, because the space after "lambda" is only
+      there when there are some }
     Saved := FSource;
     SavedCount := FCount;
     FSource := nil;

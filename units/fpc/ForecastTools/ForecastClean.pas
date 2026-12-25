@@ -102,6 +102,7 @@ var
   I: Integer;
 begin
   Result := 0;
+  { a missing value is NaN here, so this counts the values that are there }
   for I := 0 to High(Y) do
     if not Math.IsNan(Y[I]) then
       Inc(Result);
@@ -115,6 +116,7 @@ var
   I, N: Integer;
 begin
   Result := nil;
+  { only the known values, in their order; their places are lost }
   SetLength(Result, CheckRows(Y, What));
   N := 0;
   for I := 0 to High(Y) do
@@ -132,6 +134,7 @@ begin
   Result := nil;
   SetLength(Result, Length(Y));
   for I := 0 to High(Y) do
+    { a missing value is not marked: it is a gap and not an outlier }
     if not Math.IsNan(Y[I]) then
       Result[I] := (Y[I] < Lower) or (Y[I] > Upper);
 end;
@@ -146,6 +149,7 @@ begin
   Mean := StatsModels.StatsMean(X);
   Result := 0.0;
   for V in X do
+    { High(X) is N - 1 }
     Result := Result + Sqr(V - Mean) / High(X);
   Result := Sqrt(Result);
 end;
@@ -158,6 +162,7 @@ var
 begin
   Seen := Known(Y, 'DeviationOutliers');
   Mean := StatsModels.StatsMean(Seen);
+  { this far from the mean is still normal }
   Spread := Limit * SampleDeviation(Seen);
   Result := MarkOutside(Y, Mean - Spread, Mean + Spread);
 end;
@@ -171,6 +176,8 @@ begin
   Seen := Known(Y, 'QuartileOutliers');
   Low := MachineLearning.Quantile(Seen, 0.25);
   High := MachineLearning.Quantile(Seen, 0.75);
+  { the middle half of the values sets the scale, so outliers do not widen it
+    }
   Spread := Factor * (High - Low);
   Result := MarkOutside(Y, Low - Spread, High + Spread);
 end;
@@ -191,15 +198,19 @@ begin
   Rows := nil;
   X := nil;
   SetLength(X, Width);
+  { each row holds a value and the ones before it; the first values have too
+    few before them }
   for I := Width - 1 to High(Y) do
   begin
     Whole := True;
     for K := 0 to Width - 1 do
+      { a window with a gap is left out, as the forest needs whole rows }
       Whole := Whole and not Math.IsNan(Y[I - K]);
     if not Whole then
       Continue;
     N := Length(Rows);
     SetLength(Rows, N + 1);
+    { the place of the row in the series }
     Rows[N] := I;
     for K := 0 to Width - 1 do
     begin
@@ -219,6 +230,8 @@ begin
   finally
     Forest.Free;
   end;
+  { the forest gives 1 for an outlier; the values of incomplete windows stay
+    unmarked }
   for I := 0 to High(Rows) do
     Result[Rows[I]] := Found[I] = 1;
 end;
@@ -238,12 +251,15 @@ begin
     raise ECleanError.Create('EsdOutliers: at least one outlier is looked ' +
       'for, and Alpha lies between 0 and 1');
   Rest := Known(Y, 'EsdOutliers');
+  { N stays the number of values at the start, as the limits below need it }
   N := Length(Rest);
+  { the t distribution needs a degree of freedom at the last step }
   if MaxCount > N - 3 then
     raise ECleanError.Create('EsdOutliers: too many outliers for the series');
   Rows := nil;
   SetLength(Rows, N);
   K := 0;
+  { where each known value stands in the series }
   for I := 0 to High(Y) do
     if not Math.IsNan(Y[I]) then
     begin
@@ -253,10 +269,14 @@ begin
   Order := nil;
   Found := 0;
   Away := nil;
+  { take the value furthest away, one at a time, and measure the rest again
+    without it }
   for K := 1 to MaxCount do
   begin
     if Robust then
     begin
+      { the median and the MAD: outliers move them far less than the mean and
+        the deviation }
       Middle := StatsModels.StatsMedian(Rest);
       SetLength(Away, Length(Rest));
       for I := 0 to High(Rest) do
@@ -268,17 +288,22 @@ begin
       Middle := StatsModels.StatsMean(Rest);
       Spread := SampleDeviation(Rest);
     end;
+    { all the rest is equal, so nothing is far away }
     if Spread = 0.0 then
       Break;
     Worst := 0;
     for I := 1 to High(Rest) do
       if Abs(Rest[I] - Middle) > Abs(Rest[Worst] - Middle) then
         Worst := I;
+    { how many deviations the furthest value lies away }
     Far := Abs(Rest[Worst] - Middle) / Spread;
     SetLength(Order, K);
+    { noted in order; how many of them count is known only at the end }
     Order[K - 1] := Rows[Worst];
     Delete(Rest, Worst, 1);
     Delete(Rows, Worst, 1);
+    { the limit of Rosner for the generalized ESD test: Alpha is shared among
+      all values and both sides }
     P := 1.0 - Alpha / (2.0 * (N - K + 1));
     T := StatsModels.StudentPpf(P, N - K - 1);
     Limit := (N - K) * T / Sqrt((N - K - 1 + Sqr(T)) * (N - K + 1));
@@ -301,7 +326,9 @@ var
   I: Integer;
 begin
   StatsModels.StatsCheckFinite(Y, 2 * Period, 'SeasonalEsdOutliers');
+  { the robust form of STL, so that the outliers do not bend the season }
   Season := StatsTime.Stl(Y, Period, 7, True).Seasonal[0];
+  { the median stands for the trend, as in the seasonal hybrid ESD test }
   Middle := StatsModels.StatsMedian(Y);
   Rest := nil;
   SetLength(Rest, Length(Y));
@@ -328,6 +355,7 @@ begin
     raise ECleanError.Create('WithoutMarked: one mark for each value');
   Result := Copy(Y);
   for I := 0 to High(Y) do
+    { the marked values become gaps, for one of the functions that fill them }
     if Marks[I] then
       Result[I] := MathX.NaN;
 end;
@@ -347,9 +375,13 @@ var
 begin
   CheckPeriod(Period, 'FillFromPeriodBefore');
   Result := Copy(Y);
+  { forward, so that a value filled in here can fill the gap one period later
+    }
   for I := Period to High(Y) do
     if Math.IsNan(Result[I]) then
       Result[I] := Result[I - Period];
+  { gaps in the first period have nothing before them; they take the value
+    after }
   for I := High(Y) - Period downto 0 do
     if Math.IsNan(Result[I]) then
       Result[I] := Result[I + Period];
@@ -369,6 +401,7 @@ begin
   Counts := nil;
   SetLength(Result, Period);
   SetLength(Counts, Period);
+  { add up and count the known values of each place in the period }
   for I := 0 to High(Y) do
     if not Math.IsNan(Y[I]) then
     begin
@@ -406,6 +439,7 @@ var
   Rest: TTableColumnData;
   I, First, Last: Integer;
 begin
+  { fill the gaps in what the season leaves over, and add the season again }
   Profile := ProfileOf(Y, Period, 'SeasonalInterpolate');
   Rest := nil;
   SetLength(Rest, Length(Y));
@@ -426,12 +460,14 @@ begin
     Rest[I] := Rest[First];
   for I := Last + 1 to High(Y) do
     Rest[I] := Rest[Last];
+  { the interpolation is one for tables, so a small table holds the series }
   T := Tables.TableCreate;
   Tables.TableAddColumn(T, 'rest', Rest);
   TablesTime.TableInterpolate(T, 'rest', 'rest', cMethods[Line], []);
   Rest := Tables.TableColumnValues(T, 'rest');
   Result := Copy(Y);
   for I := 0 to High(Y) do
+    { only the gaps change }
     if Math.IsNan(Y[I]) then
       Result[I] := Rest[I] + Profile[I mod Period];
 end;
@@ -465,6 +501,8 @@ begin
     raise ECleanError.Create('RedNoise: Tau lies between -1 and 1');
   Result := WhiteNoise(R, Count, Noise);
   { the spread stays Noise }
+  { a share of the value before and new noise; the root keeps the variance the
+    same }
   for I := 1 to High(Result) do
     Result[I] := Tau * Result[I - 1] + Sqrt(1.0 - Sqr(Tau)) * Result[I];
 end;
@@ -493,6 +531,8 @@ begin
   SetLength(Result, Count);
   for I := 0 to Count - 1 do
   begin
+    { each value draws its own height and pace, so the wave is only roughly
+      regular }
     Height := NumpyRandom.Normal(R, Amplitude, AmplitudeNoise);
     Pace := NumpyRandom.Normal(R, Frequency, FrequencyNoise);
     Result[I] := Height * Sin(2.0 * Pi * Pace * I);
@@ -506,6 +546,8 @@ var
   I, K: Integer;
 begin
   Result := WhiteNoise(R, Count, Noise);
+  { the noise is in Result already; earlier values are complete when they are
+    read }
   for I := 1 to High(Result) do
     for K := 0 to Math.Min(High(Params), I - 1) do
       Result[I] := Result[I] + Params[K] * Result[I - 1 - K];

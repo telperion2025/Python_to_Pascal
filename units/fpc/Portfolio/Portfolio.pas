@@ -272,6 +272,7 @@ uses
 
 function PortfolioOptions(InitCash: Double): TPortfolioOptions;
 begin
+  { The kinds left at their defaults mean no costs and no slippage }
   Result := Default(TPortfolioOptions);
   Result.InitCash := InitCash;
 end;
@@ -307,6 +308,8 @@ end;
 
 function VolumeShareSlippage(VolumeLimit, Impact: Double): TSlippage;
 begin
+  { Default clears the numbers that this kind does not use, here and in the
+    two routines below }
   Result := Default(TSlippage);
   Result.Kind := slVolumeShare;
   Result.VolumeLimit := VolumeLimit;
@@ -337,6 +340,7 @@ begin
   Result.Multipliers := nil;
 end;
 
+{ Finite, not below 0, and above 0 if Positive }
 procedure CheckNumber(Value: Double; Positive: Boolean; const Name: string);
   { entry point }
 begin
@@ -352,6 +356,8 @@ begin
   CheckNumber(O.Commission.Minimum, False, 'Commission.Minimum');
   CheckNumber(O.Slippage.Spread, False, 'Slippage.Spread');
   CheckNumber(O.Slippage.Impact, False, 'Slippage.Impact');
+  { The limit counts only for the two kinds that use it, and must allow
+    something then }
   CheckNumber(O.Slippage.VolumeLimit,
     O.Slippage.Kind in [slBasisPoints, slVolumeShare],
     'Slippage.VolumeLimit');
@@ -367,6 +373,8 @@ var
 begin
   inherited Create;
   CheckOptions(AOptions);
+  { Multipliers are the units of a contract, such as 100 shares for one
+    option; without any each is 1 }
   if (Multipliers <> nil) and
     (Length(Multipliers) <> Length(AssetNames)) then
     raise EPortfolioError.CreateFmt('%d multipliers for %d assets',
@@ -374,6 +382,7 @@ begin
   FAssets := Copy(AssetNames);
   FOptions := AOptions;
   FCash := AOptions.InitCash;
+  { No bar has been seen yet }
   FBar := -1;
   SetLength(FMultipliers, Length(FAssets));
   SetLength(FPositions, Length(FAssets));
@@ -386,6 +395,7 @@ begin
       CheckNumber(Multipliers[I], True, 'Multipliers');
       FMultipliers[I] := Multipliers[I];
     end;
+    { NaN: no price is known, so the asset can not be traded }
     FPositions[I].LastPrice := MathX.NaN;
   end;
 end;
@@ -399,6 +409,7 @@ end;
 function TPortfolioAccount.AssetNumber(const Name: string): Integer;
   { entry point }
 begin
+  { Leaves the loop with the number in Result once the name is found }
   for Result := 0 to High(FAssets) do
     if FAssets[Result] = Name then
       Exit;
@@ -407,6 +418,7 @@ end;
 
 function TPortfolioAccount.GetFills: TFills;
 begin
+  { The list has room for more at its end; only the part in use is copied }
   Result := Copy(FFills, 0, FFillCount);
 end;
 
@@ -432,20 +444,28 @@ begin
   CheckAsset(Asset);
   if Math.IsNan(Shares) or Math.IsInfinite(Shares) then
     raise EPortfolioError.Create('an order needs a number of shares');
+  { A bound that is far above all real orders and keeps the sums within Int64
+    }
   if Abs(Shares) > cMost then
     raise EPortfolioError.Create('an order can not have more than ' +
       '100 billion shares');
   CheckNumber(Limit, False, 'Limit');
   CheckNumber(Stop, False, 'Stop');
+  { Orders are for whole shares and are cut off. A number that is a whole one
+    but for its rounding, such as 9.99999, counts as that; Zipline does the
+    same. }
   Near := Int(Shares + Math.Sign(Shares) * 0.5);
   if Abs(Shares - Near) <= 0.0001 then
     Shares := Near;
   New := Default(TPortfolioOrder);
   New.Amount := Trunc(Shares);
+  { Less than one share: there is nothing to order }
   if New.Amount = 0 then
     Exit(-1);
+  { The number of an order is its place in the list }
   New.Id := FOrderCount;
   New.Asset := Asset;
+  { The bar in which it was placed; it is filled by a later one }
   New.Bar := FBar;
   New.Limit := Limit;
   New.Stop := Stop;
@@ -453,6 +473,8 @@ begin
     SetLength(FOrders, 2 * FOrderCount + 64);
   FOrders[FOrderCount] := New;
   Inc(FOrderCount);
+  { The open orders of each asset are listed apart, so that Trade need not
+    look through all orders }
   SetLength(FOpen[Asset], Length(FOpen[Asset]) + 1);
   FOpen[Asset][High(FOpen[Asset])] := New.Id;
   Result := New.Id;
@@ -467,6 +489,7 @@ begin
   Price := FPositions[Asset].LastPrice;
   if Math.IsNan(Price) then
     raise EPortfolioError.CreateFmt('%s has no price yet', [FAssets[Asset]]);
+  { How many shares the money buys at the last price }
   Result := Order(Asset, Money / (Price * FMultipliers[Asset]), Limit, Stop);
 end;
 
@@ -480,6 +503,8 @@ function TPortfolioAccount.OrderTarget(Asset: Integer; Shares, Limit,
   Stop: Double): Integer;
 begin
   CheckAsset(Asset);
+  { The difference between what should be there and what is there. Open orders
+    are not counted, so a caller with some still open would order twice. }
   Result := Order(Asset, Shares - FPositions[Asset].Amount, Limit, Stop);
 end;
 
@@ -508,10 +533,12 @@ var
 begin
   if (OrderId < 0) or (OrderId >= FOrderCount) then
     raise EPortfolioError.CreateFmt('there is no order %d', [OrderId]);
+  { A filled or cancelled order stays as it is }
   if FOrders[OrderId].Status <> osOpen then
     Exit;
   FOrders[OrderId].Status := osCancelled;
   Asset := FOrders[OrderId].Asset;
+  { Closes the gap in the list and keeps the order of the others }
   J := 0;
   for I := 0 to High(FOpen[Asset]) do
     if FOpen[Asset][I] <> OrderId then
@@ -525,6 +552,7 @@ end;
 procedure TPortfolioAccount.CancelAll(Asset: Integer);
 begin
   CheckAsset(Asset);
+  { Each call takes the first one off the list }
   while FOpen[Asset] <> nil do
     Cancel(FOpen[Asset][0]);
 end;
@@ -538,6 +566,7 @@ end;
 function TPortfolioAccount.CanTrade(Asset: Integer): Boolean;
 begin
   CheckAsset(Asset);
+  { The price is known from the first bar with one }
   Result := not Math.IsNan(FPositions[Asset].LastPrice);
 end;
 
@@ -559,6 +588,7 @@ end;
 function TPortfolioAccount.PositionValue(Asset: Integer): Double;
 begin
   CheckAsset(Asset);
+  { Comes first, because the last price may still be NaN }
   if FPositions[Asset].Amount = 0 then
     Exit(0.0);
   Result := FPositions[Asset].Amount * FPositions[Asset].LastPrice *
@@ -569,6 +599,7 @@ function TPortfolioAccount.Value: Double;
 var
   I: Integer;
 begin
+  { Cash and positions together; a short position counts against it }
   Result := FCash;
   for I := 0 to High(FPositions) do
     Result := Result + PositionValue(I);
@@ -581,12 +612,15 @@ begin
   Result := 0.0;
   for I := 0 to High(FPositions) do
     if FPositions[I].Amount <> 0 then
+      { What the open positions would bring over what they have cost. The sign
+        of Amount makes it right for short ones too. }
       Result := Result + FPositions[I].Amount * FMultipliers[I] *
         (FPositions[I].LastPrice - FPositions[I].CostBasis);
 end;
 
 function TPortfolioAccount.RealizedProfit: Double;
 begin
+  { All that was gained, less what is still open }
   Result := Value - FOptions.InitCash - UnrealizedProfit;
 end;
 
@@ -594,10 +628,13 @@ function TPortfolioAccount.GrossLeverage: Double;
 var
   I: Integer;
 begin
+  { Of nothing or less there is no leverage }
   if Value <= 0.0 then
     Exit(MathX.NaN);
   Result := 0.0;
   for I := 0 to High(FPositions) do
+    { Long and short positions add up here, in the net leverage below they
+      cancel out }
     Result := Result + Abs(PositionValue(I));
   Result := Result / Value;
 end;
@@ -618,6 +655,7 @@ begin
   Result := 0.0;
   case FOptions.Commission.Kind of
     cmPerTrade:
+      { Only with the first part that is filled }
       if Order.Commission = 0.0 then
         Result := FOptions.Commission.Cost;
     cmPerDollar:
@@ -626,6 +664,9 @@ begin
     cmPerShare:
       begin
         { of the whole order so far, less what it has paid }
+        { The minimum is for the order as a whole. So work out what the whole
+          of it costs until now and subtract what was paid with the parts
+          before. }
         Total := Abs(Order.Filled + Amount) * FOptions.Commission.Cost;
         Result := Math.Max(Total, FOptions.Commission.Minimum) -
           Order.Commission;
@@ -644,18 +685,27 @@ begin
   Before := FPositions[Asset].Amount;
   After := Before + Amount;
   Basis := FPositions[Asset].CostBasis;
+  { Nothing is left, so there is no price that it has cost }
   if After = 0 then
     Basis := 0.0
   else
   begin
+    { A new position, or one that has turned from long to short or back: only
+      this price counts }
     if (Before = 0) or ((Before > 0) <> (After > 0)) then
       Basis := Price
+    { More of the same side: the mean of both prices, weighted by the shares.
+      When a part is closed, the basis of the rest stays. }
     else if (Before > 0) = (Amount > 0) then
       Basis := (Basis * Before + Price * Amount) / After;
+    { The commission is part of the cost, spread over the shares that are
+      there now. Below 0 for a short position, which lowers the price that was
+      gained. }
     Basis := Basis + Fee / (FMultipliers[Asset] * After);
   end;
   FPositions[Asset].CostBasis := Basis;
   FPositions[Asset].Amount := After;
+  { Buying takes cash and selling brings it; the commission always goes }
   FCash := FCash - Amount * Price * FMultipliers[Asset] - Fee;
   Fill.Order := Id;
   Fill.Bar := FBar;
@@ -681,6 +731,9 @@ var
   Price, Quote, Fee, Share: Double;
 
   { Whether the price allows the order to be filled }
+  { A stop order waits for its price; then it is triggered for good and goes
+    on as a plain or a limit order. Side turns the comparisons around for
+    sales: a stop to sell waits for the price to fall. }
   function Reached(var O: TPortfolioOrder): Boolean;
   begin
     if (O.Stop > 0.0) and not O.Triggered then
@@ -690,53 +743,70 @@ var
   end;
 
 begin
+  { A copy, because the list of open orders is written anew at the end }
   Ids := Copy(FOpen[Asset]);
+  { A bar in which nothing was traded can fill no order }
   if (Ids = nil) or (Volume = 0.0) then
     Exit;
+  { Taken counts the shares of all orders in this bar, Most is how many there
+    may be }
   Taken := 0;
   Most := High(Int64);
+  { These kinds of slippage allow only a part of the volume of the bar }
   if (Volume > 0.0) and
     (FOptions.Slippage.Kind in [slBasisPoints, slVolumeShare]) then
     Most := Trunc(FOptions.Slippage.VolumeLimit * Volume);
   for I := 0 to High(Ids) do
   begin
     Side := Math.Sign(FOrders[Ids[I]].Amount);
+    { A buyer and a seller can meet different prices }
     if Side > 0 then
       Quote := BuyPrice
     else
       Quote := SellPrice;
     if not Reached(FOrders[Ids[I]]) then
       Continue;
+    { As much as is left, both of the bar and of the order; the rest waits for
+      the next bar }
     Amount := Math.Min(Most - Taken,
       Abs(FOrders[Ids[I]].Amount - FOrders[Ids[I]].Filled));
     if Amount < 1 then
       Break;                     { the volume is used up }
     Price := Quote;
+    { Side makes the price higher for a buyer and lower for a seller }
     case FOptions.Slippage.Kind of
       slSpread:
+        { Half of the spread for each side }
         Price := Quote + Side * FOptions.Slippage.Spread / 2.0;
       slBasisPoints:
+        { A basis point is a hundredth of a percent }
         Price := Quote + Side * Quote * (FOptions.Slippage.Spread / 10000.0);
       slVolumeShare:
         if Volume > 0.0 then
         begin
+          { The more of the volume the orders take, the more they move the
+            price: by the square of their share }
           Share := Math.Min((Taken + Amount) / Volume,
             FOptions.Slippage.VolumeLimit);
           Price := Quote + Side * Sqr(Share) * FOptions.Slippage.Impact *
             Quote;
         end;
     end;
+    { The slippage has moved the price beyond the limit, so the order stays
+      open }
     if (FOrders[Ids[I]].Limit > 0.0) and
       (Side * (Price - FOrders[Ids[I]].Limit) > 0.0) then
       Continue;                  { worse than the limit }
     Fee := FeeOf(FOrders[Ids[I]], Side * Amount, Price);
     Settle(Asset, Ids[I], Side * Amount, Price, Fee);
     Taken := Taken + Amount;
+    { Amount is without a sign, what is filled has that of the order }
     FOrders[Ids[I]].Filled := FOrders[Ids[I]].Filled + Side * Amount;
     FOrders[Ids[I]].Commission := FOrders[Ids[I]].Commission + Fee;
     if FOrders[Ids[I]].Filled = FOrders[Ids[I]].Amount then
       FOrders[Ids[I]].Status := osFilled;
   end;
+  { Keeps the orders that are still open, in their order }
   Left := 0;
   for I := 0 to High(Ids) do
     if FOrders[Ids[I]].Status = osOpen then
@@ -754,8 +824,10 @@ end;
 
 procedure TPortfolioAccount.CloseAt(Asset: Integer; Price: Double);
 begin
+  { Orders for an asset that is no longer traded would wait for ever }
   CancelAll(Asset);
   if FPositions[Asset].Amount <> 0 then
+    { Order -1: this sale was not ordered by anyone. It costs no commission. }
     Settle(Asset, -1, -FPositions[Asset].Amount, Price, 0.0);
 end;
 
@@ -772,10 +844,13 @@ begin
   if Length(Market.Close) <> Length(Market.Assets) then
     raise EPortfolioError.CreateFmt('%d series of prices for %d assets',
       [Length(Market.Close), Length(Market.Assets)]);
+  { The volume may be missing as a whole, but not in part }
   if (Market.Volume <> nil) and
     ((Length(Market.Volume) <> Length(Market.Close)) or
     (Factors.PanelBars(Market.Volume) <> FBarCount)) then
     raise EPortfolioError.Create('prices and volumes differ in size');
+  { The last bar with a price for each asset. After it the asset is gone,
+    unlike in a gap. }
   SetLength(FLastPriced, Length(Market.Close));
   for I := 0 to High(Market.Close) do
   begin
@@ -791,9 +866,11 @@ begin
   end;
   FResult.Assets := FAssets;
   FResult.Multipliers := FMultipliers;
+  { Room for all bars from the start; Outcome cuts it to those that have run }
   SetLength(FResult.Value, FBarCount);
   SetLength(FResult.Cash, FBarCount);
   SetLength(FResult.Returns, FBarCount);
+  { One series for each asset }
   FResult.Holdings := Factors.NewPanel(Length(FAssets), FBarCount);
   FResult.Shares := Factors.NewPanel(Length(FAssets), FBarCount);
 end;
@@ -803,28 +880,38 @@ var
   I: Integer;
   Price, Volume, Before: Double;
 begin
+  { False after the last bar, which ends the loop of the caller }
   Result := FBar < FBarCount - 1;
   if not Result then
     Exit;
+  { Orders of the caller from the last bar are filled in this one, so no order
+    uses a price that it has seen }
   Inc(FBar);
   for I := 0 to High(FAssets) do
   begin
     Price := FMarket.Close[I][FBar];
     if Math.IsNan(Price) then
     begin
+      { The first bar after the last price: the asset has been taken off the
+        market and is sold at that price. In a mere gap it is kept. }
       if (FLastPriced[I] >= 0) and (FBar = FLastPriced[I] + 1) then
         CloseAt(I, FPositions[I].LastPrice);
       Continue;
     end;
+    { Below 0 stands for no limit, when the volume is not known at all }
     Volume := -1.0;
     if FMarket.Volume <> nil then
       Volume := FMarket.Volume[I][FBar];
+    { A missing volume in a series that has them: nothing was traded }
     if Math.IsNan(Volume) then
       Volume := 0.0;
+    { The open orders first, with the old position, then the new price for its
+      value }
     Trade(I, Price, Price, Volume);
     Mark(I, Price);
   end;
   Before := FOptions.InitCash;
+  { The first return is measured from the cash at the start }
   if FBar > 0 then
     Before := FResult.Value[FBar - 1];
   FResult.Value[FBar] := Value;
@@ -833,6 +920,7 @@ begin
     FResult.Returns[FBar] := 0.0
   else
     FResult.Returns[FBar] := FResult.Value[FBar] / Before - 1.0;
+  { What there is of each asset at the end of the bar }
   for I := 0 to High(FAssets) do
   begin
     FResult.Holdings[I][FBar] := PositionValue(I);
@@ -844,6 +932,8 @@ function TPortfolioSimulation.Outcome: TPortfolioResult;
 var
   I: Integer;
 begin
+  { Copies, so that the simulation can go on without changing them; only the
+    bars until now }
   Result.Assets := Copy(FAssets);
   Result.Multipliers := Copy(FMultipliers);
   Result.Value := Copy(FResult.Value, 0, FBar + 1);
@@ -871,8 +961,12 @@ begin
     if (Length(Weights) <> Length(Market.Close)) or
       (Factors.PanelBars(Weights) <> Sim.BarCount) then
       raise EPortfolioError.Create('prices and weights differ in size');
+    { At each bar the weights are turned into orders, which the next bar fills
+      }
     while Sim.NextBar do
       for I := 0 to High(Weights) do
+        { NaN: keep what there is. An order that is still open is not placed
+          again, or it would be counted twice. }
         if not Math.IsNan(Weights[I][Sim.Bar]) and Sim.CanTrade(I) and
           not Sim.HasOpenOrders(I) then
           Sim.OrderTargetPercent(I, Weights[I][Sim.Bar]);

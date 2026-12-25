@@ -136,6 +136,7 @@ begin
   if (Width < 1) or (Layers < 1) then
     raise ENeuralError.Create('a block has one layer or more');
   Block := TSequential.Create([TLinear.Create(Inputs, Width)]);
+  { the number of the block, as in the names of neuralforecast }
   Own('blocks.' + IntToStr(Length(FBlocks)) + '.layers', Block);
   SetLength(FBlocks, Length(FBlocks) + 1);
   FBlocks[High(FBlocks)] := Block;
@@ -146,6 +147,7 @@ begin
     if Dropout > 0.0 then
       Block.Append(TDropout.Create(Dropout));
   end;
+  { no activation at the end, as the block may give negative numbers }
   Block.Append(TLinear.Create(Width, Outputs));
 end;
 
@@ -157,21 +159,27 @@ var
   I, W: Integer;
 begin
   W := SeriesShape.Window;
+  { the original shows the past to its blocks in reverse, the latest value
+    first }
   Order := nil;
   SetLength(Order, W);
   for I := 0 to W - 1 do
     Order[I] := W - 1 - I;
   Residual := G.Select(Batch.History, 1, Order);
   Static := StaticInputs(G, Batch);
+  { the first forecast is the last known value, for every step ahead }
   Result := G.Expand(G.Unsqueeze(G.Slice(Batch.History, 1, W - 1, 1), 2),
     [Batch.Rows, SeriesShape.Horizon, Loss.Width]);
   FParts := TTensors.Create(Result);
   for I := 0 to High(FBlocks) do
   begin
+    { a block explains a part of the past and says what follows from it }
     Explain(G, I, FBlocks[I].Forward(G, Seen(G, I, Residual, Batch.Past,
       Batch.Known, Static)), Batch.Known, Static, Back, Ahead);
+    { the next block sees only what is left over }
     Residual := G.Sub(Residual, Back);
     Result := G.Add(Result, Ahead);
+    { the parts are kept, so that the forecast can be taken apart }
     FParts := Concat(FParts, TTensors.Create(Ahead));
   end;
   if Loss.Width = 1 then
@@ -189,6 +197,7 @@ end;
 function NewBeatsOptions: TBeatsOptions;
 begin
   Result := Default(TBeatsOptions);
+  { the usual order: anything, then a trend, then a season }
   SetLength(Result.Stacks, 3);
   Result.Stacks[0] := stIdentity;
   Result.Stacks[1] := stTrend;
@@ -210,9 +219,11 @@ begin
   Result := TTensor.Create([Degree + 1, Count]);
   for I := 0 to Count - 1 do
   begin
+    { the time from 0 to just below 1 }
     X := I / Count;
     if Legendre then
     begin
+      { the polynomials of Legendre belong to the range from -1 to 1 }
       X := -1.0;
       if Count > 1 then
         X := -1.0 + 2.0 * I / (Count - 1);
@@ -221,8 +232,10 @@ begin
     Now := 1.0;
     for K := 0 to Degree do
     begin
+      { row K holds the power K of the time }
       Result.Data[K * Count + I] := Now;
       if Legendre then
+        { the next polynomial of Legendre from the two before }
         Next := ((2 * K + 1) * X * Now - K * Before) / (K + 1)
       else
         Next := Now * X;
@@ -243,10 +256,13 @@ begin
   for K := 0 to Frequencies - 1 do
   begin
     Frequency := 0.0;
+    { the first pair is constant: a cosine of 1 and a sine of 0 }
     if K > 0 then
       Frequency := (Harmonics + K - 1) / Harmonics;
     for I := 0 to Count - 1 do
     begin
+      { one period is as long as the horizon; the past runs in the other
+        direction }
       Angle := Direction * 2.0 * Pi * I / Horizon * Frequency;
       Result.Data[K * Count + I] := Cos(Angle);
       Result.Data[(Frequencies + K) * Count + I] := Sin(Angle);
@@ -269,6 +285,7 @@ begin
     raise ENeuralError.Create('TBeatsForecaster: a setting is out of range');
   MakeEmbeddings;
   Fixed := StaticWidth;
+  { all that a block can see, in one row }
   FInputs := Form.Window * (1 + Form.Past) + Form.Known * (Form.Window +
     Form.Horizon) + Fixed;
   for Kind in Options.Stacks do
@@ -282,6 +299,7 @@ begin
       Outputs := 0;
       case Kind of
         stIdentity:
+          { every step of the past and the future gets its own number }
           Outputs := Form.Window + Form.Horizon * Loss.Width;
         stTrend:
           begin
@@ -289,10 +307,13 @@ begin
               Options.Legendre);
             FAhead[N] := TrendRows(Form.Horizon, Options.Degree,
               Options.Legendre);
+            { the numbers for the past, and those for each number of the loss
+              }
             Outputs := (Options.Degree + 1) * (1 + Loss.Width);
           end;
         stSeasonality:
           begin
+            { as many frequencies as the horizon can tell apart }
             Count := (Options.Harmonics * Form.Horizon + 1) div 2 -
               (Options.Harmonics - 1);
             if Count < 1 then
@@ -310,6 +331,8 @@ begin
               raise ENeuralError.Create('TBeatsForecaster: an exogenous ' +
                 'stack needs known or static features and a loss with one ' +
                 'number');
+            { a factor for each feature, one set for the past and one for the
+              future }
             Outputs := 2 * (Form.Known + Fixed);
           end;
       end;
@@ -324,6 +347,7 @@ var
 begin
   for I := 0 to High(FBack) do
   begin
+    { the rows of functions are fixed, so they are no parameters }
     FBack[I].Free;
     FAhead[I].Free;
   end;
@@ -337,6 +361,7 @@ var
   T: TTensor;
 begin
   Parts := nil;
+  { a kind of feature that is missing is left out }
   for T in Tables do
     if T <> nil then
       Parts := Concat(Parts, TTensors.Create(G.Reshape(T, [T.Shape[0],
@@ -366,12 +391,14 @@ begin
     stIdentity:
       begin
         Backcast := G.Slice(Theta, 1, 0, Form.Window);
+        { the first numbers belong to the past, the rest to the horizon }
         Forecast := G.Reshape(G.Slice(Theta, 1, Form.Window, Form.Horizon *
           Loss.Width), [Rows, Form.Horizon, Loss.Width]);
       end;
     stTrend, stSeasonality:
       begin
         N := FBack[Block].Shape[0];
+        { a sum of the functions, with the numbers of the block as factors }
         Backcast := G.MatMul(G.Slice(Theta, 1, 0, N), FBack[Block]);
         Forecast := G.Reshape(G.Slice(Theta, 1, N, N * Loss.Width), [Rows,
           N, Loss.Width]);
@@ -383,12 +410,15 @@ begin
         Table := Known;
         if Static <> nil then
         begin
+          { static features are the same at every step }
           Table := G.Expand(G.Unsqueeze(Static, 1), [Rows, Form.Window +
             Form.Horizon, Static.Shape[1]]);
           if Known <> nil then
             Table := G.Concat([Known, Table], 2);
         end;
         N := Table.Shape[2];
+        { the first set of numbers belongs to the horizon, the second one to
+          the past }
         Table := G.MatMul(Table, G.Stack([G.Slice(Theta, 1, N, N),
           G.Slice(Theta, 1, 0, N)], 2));
         Backcast := G.Squeeze(G.Slice(G.Slice(Table, 1, 0, Form.Window), 2,
@@ -404,6 +434,7 @@ end;
 function NewHitsOptions: THitsOptions;
 begin
   Result := Default(THitsOptions);
+  { coarse pools first, so that the first stacks see only slow changes }
   Result.Pool := TIntArray.Create(2, 2, 1);
   Result.Every := TIntArray.Create(4, 2, 1);
   Result.Interpolation := ipLinear;
@@ -423,6 +454,7 @@ var
 
   procedure Put(Index: Integer; Weight: Double);
   begin
+    { a place beyond the ends takes the value at the end }
     Index := Math.EnsureRange(Index, 0, From - 1) * Into + I;
     Result.Data[Index] := Result.Data[Index] + Weight;
   end;
@@ -430,6 +462,7 @@ var
   function Cubic(X: Double): Double;
   begin
     X := Abs(X);
+    { the usual curve through four neighbours, by their distance }
     if X <= 1.0 then
       Result := ((cBend + 2.0) * X - (cBend + 3.0)) * X * X + 1.0
     else
@@ -442,14 +475,17 @@ begin
   Result := TTensor.Create([From, Into]);
   for I := 0 to Into - 1 do
   begin
+    { the middle of each new place in units of the old ones }
     Place := (I + 0.5) * From / Into - 0.5;
     case Kind of
       ipNearest:
         Put(I * From div Into, 1.0);
       ipLinear:
         begin
+          { before the middle of the first place its value goes on }
           Place := Math.Max(Place, 0.0);
           First := Floor(Place);
+          { the closer neighbour gets the larger share }
           Put(First, 1.0 - (Place - First));
           Put(First + 1, Place - First);
         end;
@@ -457,6 +493,7 @@ begin
         begin
           First := Floor(Place);
           Share := Place - First;
+          { two neighbours on either side }
           Put(First - 1, Cubic(Share + 1.0));
           Put(First, Cubic(Share));
           Put(First + 1, Cubic(1.0 - Share));
@@ -487,13 +524,16 @@ begin
     if (Options.Pool[Stack] < 1) or (Options.Every[Stack] < 1) then
       raise ENeuralError.Create('THitsForecaster: Pool and Every are 1 or ' +
         'more');
+    { rounded up, as the last pool may be shorter }
     Past := (Form.Window - 1) div Options.Pool[Stack] + 1;
     Ahead := (Form.Window + Form.Horizon - 1) div Options.Pool[Stack] + 1;
+    { so few numbers describe the whole horizon; the rest is interpolated }
     Numbers := Math.Max(1, Form.Horizon div Options.Every[Stack]);
     FSpread[Stack] := NeuralBeats.InterpolationMatrix(Numbers, Form.Horizon,
       Options.Interpolation);
     for I := 1 to Options.Blocks do
     begin
+      { which stack each block belongs to }
       FStackOf := Concat(FStackOf, TIntArray.Create(Stack));
       AddBlock(Past * (1 + Form.Past) + Ahead * Form.Known + StaticWidth,
         Form.Window + Numbers * Loss.Width, Options.Width, Options.Layers,
@@ -506,6 +546,7 @@ destructor THitsForecaster.Destroy;
 var
   T: TTensor;
 begin
+  { fixed tables, not parameters }
   for T in FSpread do
     T.Free;
   inherited Destroy;
@@ -518,8 +559,10 @@ var
   Weights: TTensor;
   I, Steps, Last: Integer;
 begin
+  { nothing to do for a width of 1 }
   if (X = nil) or (Width = 1) then
     Exit(X);
+  { the pools run along the last axis }
   X := G.Transpose(X);
   if not FOptions.AveragePool then
     Exit(G.Transpose(G.MaxPool1d(X, Width, Width, 0, 1, True)));
@@ -527,7 +570,9 @@ begin
   Weights := G.Zeros([Steps, (Steps - 1) div Width + 1]);
   for I := 0 to Steps - 1 do
   begin
+    { the end of this pool, at most the end of the steps }
     Last := Math.Min(Steps, (I div Width + 1) * Width);
+    { every step in a pool counts the same }
     Weights.Data[I * Weights.Shape[1] + I div Width] := 1.0 / (Last - I div
       Width * Width);
   end;
@@ -553,6 +598,7 @@ begin
   Backcast := G.Slice(Theta, 1, 0, SeriesShape.Window);
   Forecast := G.Reshape(G.Slice(Theta, 1, SeriesShape.Window, Spread.Shape[0]
     * Loss.Width), [Theta.Shape[0], Loss.Width, Spread.Shape[0]]);
+  { from the few numbers to all steps of the horizon }
   Forecast := G.Transpose(G.MatMul(Forecast, Spread));
 end;
 

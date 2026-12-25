@@ -165,11 +165,16 @@ uses
   Math, SysUtils, MathX, StatsTime, ForecastOptim;
 
 const
+  { the variance at the start of what is not known at all: the values that the
+    differences subtract }
   cDiffuse = 1e6;
   { a variance from here on is one of the start, not of the series }
   cLargeGain = 1e4;
+  { the search ends when a step gains less than this part of the value }
   cTolerance = 1e-8;
   cMaxIterations = 100;
+  { the search visits models that overflow. These masks let such a result
+    become infinite or NaN, which the code tests, instead of an exception. }
   cAllExceptions = [exInvalidOp, exDenormalized, exZeroDivide, exOverflow,
     exUnderflow, exPrecision];
 
@@ -209,11 +214,15 @@ function Difference(const X: TDoubleArray; Lag, Times: Integer):
 var
   I, K: Integer;
 begin
+  { a copy, since the loop writes in place }
   Result := Copy(X);
   for K := 1 to Times do
   begin
+    { forward through the series: X[I + Lag] still has its old value when it
+      is read }
     for I := 0 to High(Result) - Lag do
       Result[I] := Result[I + Lag] - Result[I];
+    { each difference costs Lag values at the start }
     SetLength(Result, Math.Max(0, Length(Result) - Lag));
   end;
 end;
@@ -221,6 +230,8 @@ end;
 function AllDifferences(const X: TDoubleArray; const Order: TArimaOrder):
   TDoubleArray;
 begin
+  { the plain differences first, then the seasonal ones; the order does not
+    change the result, only its rounding }
   Result := Difference(Difference(X, 1, Order.D), Order.Period, Order.SD);
 end;
 
@@ -232,8 +243,12 @@ var
   Work: TDoubleArray;
   J, K: Integer;
 begin
+  { tanh brings every number between -1 and 1; read as partial
+    autocorrelations these always make a stationary model }
   for J := First to First + Count - 1 do
     C[J] := Math.TanH(C[J]);
+  { the recursion of Durbin and Levinson: from the model with J coefficients
+    to the one with J + 1 }
   for J := 1 to Count - 1 do
   begin
     Work := Copy(C, First, J);
@@ -250,9 +265,13 @@ var
   J, K: Integer;
   A: Double;
 begin
+  { the same recursion backwards, from the last coefficient to the first }
   for J := Count - 1 downto 0 do
   begin
+    { the last coefficient of each model is its partial autocorrelation }
     A := C[First + J];
+    { a partial autocorrelation of 1 or more means a root on or inside the
+      unit circle }
     if Math.IsNan(A) or (System.Abs(A) >= 1.0) then
       Exit(False);
     Work := Copy(C, First, J);
@@ -272,10 +291,13 @@ var
 begin
   Given := Copy(C, First, Count);
   Result := True;
+  { a model that is not stationary has no free form }
   while not PartialsOf(C, First, Count) do
   begin
     Result := False;
     Factor := 1.0;
+    { lag J + 1 times 0.95^(J + 1): every root moves away from 0 by the factor
+      1 / 0.95 }
     for J := 0 to Count - 1 do
     begin
       Factor := Factor * 0.95;
@@ -283,6 +305,7 @@ begin
         Given[J] := Given[J] * Factor
       else
         Given[J] := 0.0;
+      { PartialsOf has changed C, so all of it is set again }
       C[First + J] := Given[J];
     end;
   end;
@@ -299,17 +322,21 @@ var
   Power: Double;
 begin
   Last := High(C);
+  { coefficients of about 0 at the end add no root }
   while (Last >= 0) and (System.Abs(C[Last]) <= 1e-8) do
     Dec(Last);
+  { none left, or a single one }
   if Last <= 0 then
     Exit(False);
   Scaled := Copy(C, 0, Last + 1);
   Power := 1.0;
+  { lag J + 1 times 1.01^(J + 1) moves every root closer to 0 by that factor }
   for J := 0 to Last do
   begin
     Power := Power * 1.01;
     Scaled[J] := Scaled[J] * Power;
   end;
+  { stationary after that means that all roots were beyond 1.01 }
   Result := not PartialsOf(Scaled, 0, Last + 1);
 end;
 
@@ -324,6 +351,7 @@ var
     Old: TDoubleArray;
     I: Integer;
   begin
+    { Full times (1 - B^Lag): the old polynomial less itself, Lag places on }
     Old := Copy(Full);
     SetLength(Full, Length(Old) + Lag);
     for I := Length(Old) to High(Full) do
@@ -335,6 +363,7 @@ var
 var
   I: Integer;
 begin
+  { start with the polynomial 1 }
   Full := nil;
   SetLength(Full, 1);
   Full[0] := 1.0;
@@ -342,6 +371,8 @@ begin
     Multiply(1);
   for I := 1 to Order.SD do
     Multiply(Order.Period);
+  { without the leading 1, and with the sign turned: the filter adds these
+    terms to the difference to get the value back }
   Result := Copy(Full, 1, High(Full));
   for I := 0 to High(Result) do
     Result[I] := -Result[I];
@@ -354,6 +385,8 @@ function ImpulseOf(const Phi, Theta: TDoubleArray): TDoubleArray;
 var
   I: Integer;
 begin
+  { the state needs a place for each autoregressive lag, and for the error
+    with each moving average lag }
   Result := Zeros(Math.Max(Length(Phi), Length(Theta) + 1));
   Result[0] := 1.0;
   for I := 0 to High(Theta) do
@@ -370,28 +403,35 @@ var
 begin
   for K := 0 to High(B) do
   begin
+    { the row with the largest number in this column is the pivot }
     Best := K;
     for I := K + 1 to High(B) do
       if System.Abs(A[I][K]) > System.Abs(A[Best][K]) then
         Best := I;
+    { no pivot: the rows depend on each other, or the numbers are spoilt }
     if (A[Best][K] = 0.0) or not IsUsual(A[Best][K]) then
       Exit(False);
+    { swapping two rows only moves references }
     Row := A[K];
     A[K] := A[Best];
     A[Best] := Row;
     C := B[K];
     B[K] := B[Best];
     B[Best] := C;
+    { remove unknown K from the rows below }
     for I := K + 1 to High(B) do
     begin
       C := A[I][K] / A[K][K];
+      { the matrix has many zeros, which need no work }
       if C = 0.0 then
         Continue;
+      { column K itself is not cleared, since nothing reads it again }
       for J := K + 1 to High(B) do
         A[I][J] := A[I][J] - C * A[K][J];
       B[I] := B[I] - C * B[K];
     end;
   end;
+  { the last unknown first, then the ones before it from those known }
   for K := High(B) downto 0 do
   begin
     for J := K + 1 to High(B) do
@@ -427,14 +467,20 @@ begin
   { the autocovariances }
   Gamma := Zeros(Length(Phi) + 1);
   SetLength(A, Length(Gamma), Length(Gamma));
+  { the equation of lag I: Gamma[I] less the sum of Phi[K] Gamma[|I - K|],
+    with K a lag, is what the errors shared by both values give }
   for I := 0 to High(Gamma) do
   begin
+    { the side of the errors }
     for J := I to R - 1 do
       Gamma[I] := Gamma[I] + Impulse[J] * Psi[J - I];
     A[I][I] := 1.0;
     for K := 0 to High(PhiUsed) do
     begin
+      { autocovariances are the same forwards and backwards, so negative lags
+        fold back }
       J := System.Abs(I - PhiUsed[K] - 1);
+      { two lags can fold to the same column, so this adds up }
       A[I][J] := A[I][J] - Phi[PhiUsed[K]];
     end;
   end;
@@ -445,24 +491,32 @@ begin
   for I := 0 to R - 1 do
   begin
     S := 0.0;
+    { the covariance of the series with element I of the state: the errors
+      that they share }
     for K := I to R - 1 do
       S := S + Impulse[K] * Psi[K - I];
+    { and the earlier values of the series that they share }
     for K := I to High(Phi) do
       S := S + Phi[K] * Gamma[K - I + 1];
     if not IsUsual(S) then
       Exit(False);
     Row[I] := S;
   end;
+  { the series must have a variance above 0 }
   if Row[0] <= 0.0 then
     Exit(False);
   P := nil;
   SetLength(P, R, R);
+  { from the last element back, as each needs the one down and right of it }
   for I := R - 1 downto 1 do
     for J := R - 1 downto I do
     begin
+      { the error of this step, in both elements }
       S := Impulse[I] * Impulse[J];
+      { what element I and J take over from I + 1 and J + 1 }
       if J < R - 1 then
         S := S + P[I + 1][J + 1];
+      { beyond the last lag the coefficient is 0 }
       if I < Length(Phi) then
         S := S + Phi[I] * Row[J + 1];
       if J < Length(Phi) then
@@ -517,6 +571,7 @@ begin
   FPhiUsed := Used(Phi);
   FDeltaUsed := Used(Delta);
   FImpulse := ImpulseOf(Phi, Theta);
+  { the state: the ARMA part first, then the last FD values of the series }
   FState := Zeros(FR + FD);
   FNewState := Zeros(FR + FD);
   FM := Zeros(FR + FD);
@@ -529,16 +584,21 @@ procedure TFilter.PredictState;
 var
   I, K: Integer;
 begin
+  { each element of the ARMA part moves up one place }
   for I := 0 to FR - 2 do
     FNewState[I] := FState[I + 1];
   FNewState[FR - 1] := 0.0;
+  { the value of the series now, times the coefficient of each lag }
   for K := 0 to High(FPhiUsed) do
     FNewState[FPhiUsed[K]] := FNewState[FPhiUsed[K]] +
       FPhi[FPhiUsed[K]] * FState[0];
   if FD = 0 then
     Exit;
+  { the known values of the series move down one place }
   for I := FR + 1 to FR + FD - 1 do
     FNewState[I] := FState[I - 1];
+  { the newest one is the difference plus the values that it subtracts, which
+    undoes the differences }
   FNewState[FR] := FState[0];
   for K := 0 to High(FDeltaUsed) do
     FNewState[FR] := FNewState[FR] + FDelta[FDeltaUsed[K]] *
@@ -554,9 +614,11 @@ var
 begin
   Size := FSize;
   { T FP, row by row }
+  { T moves rows up, as PredictState moves elements }
   for I := 0 to FR - 2 do
     Move(FP[I + 1][0], FWork[I][0], Size * SizeOf(Double));
   FillChar(FWork[FR - 1][0], Size * SizeOf(Double), 0);
+  { row 0, times the coefficient, into the row of each lag }
   for K := 0 to High(FPhiUsed) do
   begin
     C := FPhi[FPhiUsed[K]];
@@ -567,6 +629,7 @@ begin
   end;
   if Size > FR then
   begin
+    { the rows for the past values move down }
     for I := FR + 1 to Size - 1 do
       Move(FP[I - 1][0], FWork[I][0], Size * SizeOf(Double));
     Move(FP[0][0], FWork[FR][0], Size * SizeOf(Double));
@@ -580,6 +643,7 @@ begin
     end;
   end;
   { times T' }
+  { the same moves again, now along the columns of each row }
   for I := 0 to Size - 1 do
   begin
     From := @FWork[I][0];
@@ -602,7 +666,9 @@ begin
       Target[FR] := C;
     end;
   end;
+  { V: the covariance of the new error, which only the ARMA part gets }
   for I := 0 to FR - 1 do
+    { many elements are 0 in a seasonal model }
     if FImpulse[I] <> 0.0 then
       for J := 0 to FR - 1 do
         FNewP[I][J] := FNewP[I][J] + FImpulse[I] * FImpulse[J];
@@ -613,6 +679,7 @@ var
   I, K: Integer;
   S: Double;
 begin
+  { without differences the value is the first element of the state }
   if FSize = FR then
   begin
     for I := 0 to FR - 1 do
@@ -622,12 +689,14 @@ begin
   end;
   for I := 0 to High(FM) do
   begin
+    { otherwise it is the first element plus the past values times FDelta }
     S := FNewP[I][0];
     for K := 0 to High(FDeltaUsed) do
       S := S + FNewP[I][FR + FDeltaUsed[K]] * FDelta[FDeltaUsed[K]];
     FM[I] := S;
   end;
   FGain := FM[0];
+  { the variance of the value: the same sum once more over the covariances }
   for K := 0 to High(FDeltaUsed) do
     FGain := FGain + FDelta[FDeltaUsed[K]] * FM[FR + FDeltaUsed[K]];
 end;
@@ -647,12 +716,15 @@ procedure TFilter.Reduce;
 var
   I: Integer;
 begin
+  { from now on only the ARMA part has a covariance }
   FSize := FR;
   for I := 0 to FR + FD - 1 do
     if I < FR then
+      { the ARMA part with the past values }
       FillChar(FP[I][FR], FD * SizeOf(Double), 0)
     else
     begin
+      { the past values with everything }
       FillChar(FP[I][0], Length(FP[I]) * SizeOf(Double), 0);
       FM[I] := 0.0;
     end;
@@ -665,31 +737,39 @@ var
   E, C: Double;
 begin
   Result := Zeros(Length(Y));
+  { before the first value the ARMA part has its long-run covariance }
   if not StationaryCovariance(FPhi, FImpulse, Start) then
     Exit(nil);
   for I := 0 to FR - 1 do
     for J := 0 to FR - 1 do
       FNewP[I][J] := Start[I][J];
+  { nothing is known of the values before the start }
   for I := FR to FR + FD - 1 do
     FNewP[I][I] := cDiffuse;
   for L := 0 to High(Y) do
   begin
+    { after FD values all that the differences subtract is known }
     if Fast and (FD > 0) and (L = FD) then
       Reduce;
     PredictState;
+    { FNewP is already set for the first value }
     if L > 0 then
       PredictCovariance;
     FindGain;
+    { the error of the forecast of this value }
     E := Y[L] - Observed;
+    { divided by its standard deviation, so that all have the same scale }
     Result[L] := E / System.Sqrt(FGain);
     if not IsUsual(Result[L]) then
       Exit(nil);
     for I := 0 to High(FState) do
     begin
+      { the Kalman gain: how far each element follows the error }
       C := FM[I] / FGain;
       FState[I] := FNewState[I] + C * E;
       if I < FSize then
         for J := 0 to FSize - 1 do
+          { what is known of the value reduces the covariance }
           FP[I][J] := FNewP[I][J] - C * FM[J];
     end;
   end;
@@ -701,6 +781,8 @@ var
   SwapState: TDoubleArray;
   SwapP: TStatsMatrix;
 begin
+  { without new values the prediction of each step is the state of the next,
+    and the variance only grows }
   for H := 0 to Horizon - 1 do
   begin
     PredictState;
@@ -708,6 +790,7 @@ begin
     FindGain;
     Mean[H] := Observed;
     Variance[H] := FGain;
+    { swap the arrays instead of copying them }
     SwapState := FState;
     FState := FNewState;
     FNewState := SwapState;
@@ -733,26 +816,34 @@ var
   E, F, C, Limit: Double;
 begin
   Squares := 0.0;
+  { the sum of the logarithms of the variances }
   SumLog := 0.0;
   Count := 0;
   if not StationaryCovariance(Phi, Impulse, P) then
     Exit(False);
   R := Length(Impulse);
   PhiUsed := Used(Phi);
+  { one element more, always 0, for the last one to take over }
   State := Zeros(R + 1);
+  { the covariance of the value with the state }
   Row := Copy(P[0]);
   V := nil;
   SetLength(V, R, R);
   for I := 0 to R - 1 do
+    { V: what a new error adds to the covariance }
     for J := 0 to R - 1 do
       V[I][J] := Impulse[I] * Impulse[J];
+  { for how many steps the row has not changed }
   Same := 0;
   for L := 0 to High(W) do
   begin
     F := Row[0];
+    { the variance of the forecast must be above 0 }
     if Math.IsNan(F) or (F <= 0.0) then
       Exit(False);
     E := W[L] - State[0];
+    { a variance this large says that the value was not predictable; it is no
+      part of the likelihood }
     if F < cLargeGain then
     begin
       Inc(Count);
@@ -761,32 +852,40 @@ begin
     end;
     C := E / F;
     for I := 0 to R - 2 do
+      { correct each element by the error and move it up }
       State[I] := State[I + 1] + C * Row[I + 1];
     State[R - 1] := 0.0;
     for I := 0 to High(PhiUsed) do
+      { the value itself is known, so it is used and not its prediction }
       State[PhiUsed[I]] := State[PhiUsed[I]] + Phi[PhiUsed[I]] * W[L];
+    { the covariance has settled; only the state goes on }
     if Same >= R then
       Continue;
     { only the part right of the diagonal is kept }
     for I := 0 to R - 2 do
     begin
+      { the part of the covariance that the value explains }
       C := Row[I + 1] / F;
       Target := @P[I][0];
       From := @P[I + 1][0];
       for J := I to R - 2 do
         Target[J] := V[I][J] + From[J + 1] - C * Row[J + 1];
+      { the element after the last is 0 }
       Target[R - 1] := V[I][R - 1];
     end;
     P[R - 1][R - 1] := V[R - 1][R - 1];
+    { up to rounding the same as before }
     Limit := 1e-15 * F;
     Inc(Same);
     for J := 0 to R - 1 do
     begin
+      { written with "not" so that NaN counts as a change }
       if not (System.Abs(P[0][J] - Row[J]) <= Limit) then
         Same := 0;
       Row[J] := P[0][J];
     end;
   end;
+  { False when the sums overflowed, or when no value counted }
   Result := (Count > 0) and IsUsual(Squares) and IsUsual(SumLog);
 end;
 
@@ -804,10 +903,12 @@ var
 begin
   Gamma := nil;
   Partials := Copy(Phi);
+  { the variance of the series is the product of 1 / (1 - partial^2) }
   if not PartialsOf(Partials, 0, Length(Partials)) then
     Exit(False);
   Variance := 1.0;
   for J := 0 to High(Partials) do
+    { the two factors apart keep more digits than 1 - partial^2 near 1 }
     Variance := Variance / ((1.0 - Partials[J]) * (1.0 + Partials[J]));
   Gamma := Zeros(Last + 1);
   Gamma[0] := Variance;
@@ -818,19 +919,25 @@ begin
   for J := 1 to Math.Min(Last, Length(Phi)) do
   begin
     C := Partials[J - 1];
+    { the part of this autocovariance that the newest lag adds }
     S := C * Variance;
     for I := 0 to J - 2 do
       S := S + Coefs[I] * Gamma[J - 1 - I];
     Gamma[J] := S;
+    { a partial autocorrelation of 0 changes neither the predictor nor its
+      error }
     if C <> 0.0 then
     begin
       Move(Coefs[0], Old[0], (J - 1) * SizeOf(Double));
+      { Durbin and Levinson again: the predictor with one lag more }
       for I := 0 to J - 2 do
         Coefs[I] := Old[I] - C * Old[J - 2 - I];
       Coefs[J - 1] := C;
       Variance := Variance * (1.0 - C) * (1.0 + C);
     end;
   end;
+  { beyond the last coefficient each follows from those before by the equation
+    of the model itself }
   for J := Length(Phi) + 1 to Last do
     for I := 0 to High(PhiUsed) do
       Gamma[J] := Gamma[J] + Phi[PhiUsed[I]] * Gamma[J - PhiUsed[I] - 1];
@@ -847,11 +954,14 @@ var
 begin
   Row := nil;
   R := Length(Impulse);
+  { the series with the errors alone, without a moving average }
   if not AutoCovariances(Phi, PhiUsed, Length(Phi) + R, Pure) then
     Exit(False);
   ImpulseUsed := Used(Impulse);
   { the moving average of the autoregressive series }
   Gamma := Zeros(Length(Phi) + 1);
+  { the errors that the moving average mixes: each pair of lags adds the
+    autocovariance at their distance }
   for I := 0 to High(ImpulseUsed) do
     for J := 0 to High(ImpulseUsed) do
     begin
@@ -860,15 +970,18 @@ begin
         Gamma[K] := Gamma[K] + Impulse[ImpulseUsed[I]] *
           Impulse[ImpulseUsed[J]] * Pure[System.Abs(K + L)];
     end;
+  { what an error of 1 adds to the series I steps later }
   Psi := Copy(Impulse);
   for I := 1 to R - 1 do
     for K := 0 to High(PhiUsed) do
       if PhiUsed[K] < I then
         Psi[I] := Psi[I] + Phi[PhiUsed[K]] * Psi[I - PhiUsed[K] - 1];
   Row := Zeros(R);
+  { the covariance of the value with the errors in each element }
   for K := 0 to High(ImpulseUsed) do
     for I := 0 to ImpulseUsed[K] do
       Row[I] := Row[I] + Impulse[ImpulseUsed[K]] * Psi[ImpulseUsed[K] - I];
+  { and with the earlier values in each element }
   for K := 0 to High(PhiUsed) do
     for I := 0 to PhiUsed[K] do
       Row[I] := Row[I] + Phi[PhiUsed[K]] * Gamma[PhiUsed[K] - I + 1];
@@ -882,6 +995,7 @@ var
   First: Double;
   I: Integer;
 begin
+  { element 0 is overwritten by the move but still needed }
   First := X[0];
   if Length(X) > 1 then
     Move(X[1], X[0], High(X) * SizeOf(Double));
@@ -907,11 +1021,16 @@ begin
   SumLog := 0.0;
   Count := 0;
   PhiUsed := Used(Phi);
+  { the first row of the covariance is the covariance of the value with the
+    state }
   if not StationaryRow(Phi, Impulse, PhiUsed, Gain) then
     Exit(False);
+  { its first element is the variance of the first forecast }
   F := Gain[0];
+  { a gain is for the next state, so it moves with it }
   Advance(Gain, Phi, PhiUsed);
   Change := Copy(Gain);
+  { after the first value the covariance falls by Gain Gain' / F }
   Scale := -1.0 / F;
   State := Zeros(Length(Impulse));
   for L := 0 to High(W) do
@@ -919,12 +1038,14 @@ begin
     if Math.IsNan(F) or (F <= 0.0) then
       Exit(False);
     E := W[L] - State[0];
+    { the same three sums as in Likelihood }
     if F < cLargeGain then
     begin
       Inc(Count);
       Squares := Squares + E * E / F;
       SumLog := SumLog + System.Ln(F);
     end;
+    { predict, then correct by the error }
     Advance(State, Phi, PhiUsed);
     C := E / F;
     for I := 0 to High(State) do
@@ -932,16 +1053,20 @@ begin
     { the next variance and gain }
     First := Change[0];
     C := Scale * First;
+    { no change in the value itself: the variance and the gain stay }
     if C = 0.0 then
     begin
       Advance(Change, Phi, PhiUsed);
       Continue;
     end;
+    { all of these use the F before this step, so the order matters }
     Scale := Scale + C * C / F;
+    { the variance falls towards that of the errors }
     F := F + C * First;
     Advance(Change, Phi, PhiUsed);
     for I := 0 to High(Gain) do
       Gain[I] := Gain[I] + C * Change[I];
+    { with the new F and the new gain }
     C := First / F;
     for I := 0 to High(Gain) do
       Change[I] := Change[I] - C * Gain[I];
@@ -1002,16 +1127,20 @@ var
 begin
   inherited Create;
   FFast := Fast;
+  { the arrays are shared, not copied: nothing here writes to them }
   FY := Y;
   FOrder := Order;
   FRegressors := Regressors;
   FArma := Order.P + Order.Q + Order.SP + Order.SQ;
   FDelta := DeltaOf(Order);
+  { at least one value must be left after the differences }
   if Length(Y) <= Length(FDelta) then
     raise EForecastError.Create('the series is too short for these ' +
       'differences');
   FW := AllDifferences(Y, Order);
   SetLength(FZ, Length(Regressors));
+  { a regressor goes through the same differences as the series, so that its
+    coefficient keeps its meaning }
   for J := 0 to High(FZ) do
     FZ[J] := AllDifferences(Regressors[J], Order);
 end;
@@ -1022,8 +1151,10 @@ var
   I, J, S, First: Integer;
 begin
   S := FOrder.Period;
+  { (1 - Phi)(1 - seasonal Phi) has terms up to the sum of both lags }
   Phi := Zeros(FOrder.P + S * FOrder.SP);
   Theta := Zeros(FOrder.Q + S * FOrder.SQ);
+  { lag I + 1 is at index I }
   for I := 0 to FOrder.P - 1 do
     Phi[I] := Coefs[I];
   for I := 0 to FOrder.Q - 1 do
@@ -1031,13 +1162,17 @@ begin
   First := FOrder.P + FOrder.Q;
   for J := 0 to FOrder.SP - 1 do
   begin
+    { the seasonal lag alone }
     Phi[(J + 1) * S - 1] := Phi[(J + 1) * S - 1] + Coefs[First + J];
     for I := 0 to FOrder.P - 1 do
+      { the products of both; for Phi their sign turns, as both factors
+        subtract }
       Phi[(J + 1) * S + I] := Phi[(J + 1) * S + I] -
         Coefs[I] * Coefs[First + J];
   end;
   Inc(First, FOrder.SP);
   for J := 0 to FOrder.SQ - 1 do
+  { the moving average adds in both factors, so the products add as well }
   begin
     Theta[(J + 1) * S - 1] := Theta[(J + 1) * S - 1] + Coefs[First + J];
     for I := 0 to FOrder.Q - 1 do
@@ -1048,6 +1183,8 @@ end;
 
 procedure TArimaSearch.Stationary(var Coefs: TDoubleArray);
 begin
+  { the coefficients lie in the order ar, ma, sar, sma; only ar and sar need
+    this }
   MakeStationary(Coefs, 0, FOrder.P);
   MakeStationary(Coefs, FOrder.P + FOrder.Q, FOrder.SP);
 end;
@@ -1060,6 +1197,7 @@ begin
   Result := Copy(Y);
   for J := 0 to High(X) do
     for I := 0 to High(Result) do
+      { the coefficients of the regressors follow those of the ARMA part }
       Result[I] := Result[I] - Coefs[FArma + J] * X[J][I];
 end;
 
@@ -1075,17 +1213,22 @@ begin
   PhiUsed := Used(Phi);
   ThetaUsed := Used(Theta);
   W := Rest(FW, Coefs, FZ);
+  { the first values have no complete past and only serve as the past of
+    others }
   Skip := FOrder.P + FOrder.Period * FOrder.SP;
   Resid := Zeros(Length(W));
   Sum := 0.0;
   N := 0;
   for L := Skip to High(W) do
   begin
+    { the error is the value less what its past predicts }
     E := W[L];
     for K := 0 to High(PhiUsed) do
       E := E - Phi[PhiUsed[K]] * W[L - PhiUsed[K] - 1];
     for K := 0 to High(ThetaUsed) do
     begin
+      { the errors before the first one count as 0. The lags rise, so the rest
+        is out of reach too. }
       if ThetaUsed[K] >= L - Skip then
         Break;
       E := E - Theta[ThetaUsed[K]] * Resid[L - ThetaUsed[K] - 1];
@@ -1098,8 +1241,11 @@ begin
     raise EForecastError.Create('the series is too short for this model');
   FCssVariance := Sum / N;
   if not IsUsual(Sum) then
+    { the search needs a number it can compare, so a model that overflows gets
+      a very large one }
     Result := Math.MaxDouble
   else if Sum = 0.0 then
+    { a perfect fit }
     Result := -MathX.Inf
   else
     Result := 0.5 * System.Ln(FCssVariance);
@@ -1112,17 +1258,21 @@ var
   Squares, SumLog: Double;
   Count: Integer;
 begin
+  { the search moves freely; the model gets the stationary coefficients }
   Coefs := Copy(Raw);
   Stationary(Coefs);
   Expand(Coefs, Phi, Theta);
   W := Rest(FW, Coefs, FZ);
   Impulse := ImpulseOf(Phi, Theta);
+  { the slow filter takes over when the fast one gives up }
   if not (FFast and FastLikelihood(W, Phi, Impulse, Squares, SumLog,
     Count)) then
     if not Likelihood(W, Phi, Impulse, Squares, SumLog, Count) then
       Exit(MathX.Inf);
   if Squares = 0.0 then
     Exit(-MathX.Inf);
+  { the best variance for these coefficients is Squares / Count, which leaves
+    this }
   Result := 0.5 * (System.Ln(Squares / Count) + SumLog / Count);
 end;
 
@@ -1132,12 +1282,15 @@ var
   Coefs: TDoubleArray;
   J, Rank: Integer;
 begin
+  { 0 for the ARMA part; also a good start when there is no regressor }
   Result := Zeros(FArma + Length(FZ));
   if Length(FZ) = 0 then
     Exit;
   if Length(FW) < Length(FZ) then
     raise EForecastError.Create('the series is too short for its ' +
       'regressors');
+  { least squares ignores that the errors are correlated, which is near enough
+    for a start }
   Coefs := StatsModels.LeastSquares(FW, FZ, Rank);
   if Rank < Length(FZ) then
     raise EForecastError.Create('the regressors depend on each other');
@@ -1153,6 +1306,8 @@ begin
   Model.Delta := FDelta;
   Model.Count := Length(FY);
   Model.NObs := Length(FW);
+  { Value is half the logarithm of the variance and so on, per value; this
+    adds the constant of the normal distribution }
   Model.LogLik := -0.5 * Model.NObs * (2.0 * Value + 1.0 +
     System.Ln(2.0 * System.Pi));
 end;
@@ -1165,9 +1320,13 @@ var
 begin
   Filter := TFilter.Create(Model.Phi, Model.Theta, FDelta);
   try
+    { the filter runs over the series itself, not its differences, and so
+      gives a residual for each value }
     Model.Resid := Filter.Run(Rest(FY, Model.Coefs, FRegressors), FFast);
     if Model.Resid = nil then
       raise EForecastError.Create('the model does not fit the series');
+    { the filter keeps the state after the last value, from which
+      ArimaForecast starts }
     Model.State := Filter.FState;
     Model.Covariance := Filter.FP;
   finally
@@ -1177,9 +1336,11 @@ begin
   Sum := 0.0;
   for I := 0 to High(FY) do
   begin
+    { the standardized residual is taken as the error, as in Python }
     Model.Fitted[I] := FY[I] - Model.Resid[I];
     Sum := Sum + Sqr(Model.Resid[I]);
   end;
+  { the variance with a correction for the coefficients }
   if Model.NObs > Estimated then
     Model.Sigma2 := Sum / (Model.NObs - Estimated)
   else
@@ -1189,8 +1350,11 @@ end;
 { The criteria from -2 log(likelihood), with K parameters }
 procedure SetCriteria(var Model: TArimaModel; Deviance: Double; K: Integer);
 begin
+  { smaller is better: each parameter must gain more likelihood than it costs
+    }
   Model.Aic := Deviance + 2.0 * K;
   Model.Bic := Deviance + K * System.Ln(Model.NObs);
+  { the correction of the AIC for short series }
   if Model.NObs - K - 1 > 0 then
     Model.Aicc := Model.Aic + 2.0 * K * (K + 1) / (Model.NObs - K - 1)
   else
@@ -1202,6 +1366,7 @@ function TArimaSearch.Maximize(const Start: TDoubleArray; Usual: Boolean):
 var
   Other: TMinimum;
 begin
+  { no coefficients: there is nothing to search for }
   if Length(Start) = 0 then
   begin
     Result := Default(TMinimum);
@@ -1210,8 +1375,11 @@ begin
   end;
   Result := ForecastOptim.Bfgs(@MlObjective, Start, cTolerance,
     cMaxIterations, FFast);
+  { one start is enough after a normal first step }
   if Usual then
     Exit;
+  { the start was moved to a stationary model nearby, which may be a bad
+    place, so try zeros too }
   Other := ForecastOptim.Bfgs(@MlObjective, StartValues, cTolerance,
     cMaxIterations, FFast);
   if Other.Value < Result.Value then
@@ -1233,25 +1401,32 @@ begin
   Usual := True;
   if Length(Start) > 0 then
   begin
+    { the first step: the quick sum of squares brings the start close }
     Best := ForecastOptim.Bfgs(@CssObjective, Start, cTolerance,
       cMaxIterations);
+    { status 1 means out of iterations; then the plain start is kept }
     if Best.Status <> 1 then
       Start := Best.X;
+    { from coefficients to the free numbers that the second step moves }
     Usual := FreeForm(Start, 0, FOrder.P);
     if not FreeForm(Start, FOrder.P + FOrder.Q, FOrder.SP) then
       Usual := False;
     if Strict and not Usual then
       raise EForecastError.Create('the model is not stationary');
   end;
+  { the second step: the exact likelihood }
   Best := Maximize(Start, Usual);
   if FFast then
   begin
+    { check the value of the fast likelihood with the slow one }
     FFast := False;
     Slow := MlObjective(Best.X);
     if IsUsual(Slow) and (System.Abs(Slow - Best.Value) <= cAgree) then
       Best.Value := Slow
+    { the slow one exists but differs: go on from here with it }
     else if IsUsual(Slow) then
       Best := Maximize(Best.X, True)
+    { the slow one does not exist here: search from the start with it }
     else
       Best := Maximize(Start, Usual);
     FFast := True;
@@ -1259,8 +1434,10 @@ begin
   if Math.IsNan(Best.Value) or (Best.Value = MathX.Inf) then
     raise EForecastError.Create('the likelihood of the model does not ' +
       'exist');
+  { back from the free numbers to the coefficients }
   Stationary(Best.X);
   SetResult(Best.X, Best.Value, Model);
+  { one parameter more for the variance }
   SetCriteria(Model, -2.0 * Model.LogLik, Length(Best.X) + 1);
 end;
 
@@ -1272,6 +1449,7 @@ begin
   if Length(Best.X) > 0 then
     Best := ForecastOptim.Bfgs(@CssObjective, Best.X, cTolerance,
       cMaxIterations);
+  { once more at the best point, as FCssVariance is that of the last call }
   CssObjective(Best.X);
   Model.Coefs := Best.X;
   Expand(Best.X, Model.Phi, Model.Theta);
@@ -1279,6 +1457,7 @@ begin
   Model.Sigma2 := FCssVariance;
   if (FCssVariance <= 0.0) or not IsUsual(FCssVariance) then
     raise EForecastError.Create('the model does not fit the series');
+  { not a true likelihood, but enough to compare models with each other }
   SetCriteria(Model, Model.NObs * System.Ln(FCssVariance),
     Length(Best.X) + 1);
 end;
@@ -1286,8 +1465,10 @@ end;
 procedure TArimaSearch.UseFixed(const Coefs: TDoubleArray;
   var Model: TArimaModel);
 begin
+  { only the coefficients are given; there is no search and no likelihood }
   SetResult(Coefs, 0.0, Model);
   Finish(0, Model);
+  { so what follows from the likelihood is not known }
   Model.LogLik := MathX.NaN;
   Model.Aic := MathX.NaN;
   Model.Aicc := MathX.NaN;
@@ -1335,6 +1516,7 @@ var
 begin
   Result := nil;
   Model.Names := nil;
+  { the names in the order of the coefficients }
   for I := 1 to Model.Order.P do
     AddName('ar' + IntToStr(I));
   for I := 1 to Model.Order.Q do
@@ -1343,8 +1525,10 @@ begin
     AddName('sar' + IntToStr(I));
   for I := 1 to Model.Order.SQ do
     AddName('sma' + IntToStr(I));
+  { a mean is a regressor of ones }
   if Model.HasMean then
     AddColumn('intercept', 1.0, 0.0);
+  { the drift is the regressor 1, 2, 3 ... }
   if Model.HasDrift then
     AddColumn('drift', 1.0, 1.0);
   for I := 0 to High(X) do
@@ -1362,6 +1546,7 @@ begin
     raise EForecastError.Create('an order cannot be negative');
   if Order.Period < 1 then
     raise EForecastError.Create('the period must be at least 1');
+  { with a period of 1 the seasonal lags are the plain ones }
   if (Order.Period = 1) and (Order.SP + Order.SD + Order.SQ > 0) then
     raise EForecastError.Create('seasonal terms need a period above 1');
 end;
@@ -1372,6 +1557,7 @@ var
 begin
   for J := 0 to High(X) do
   begin
+    { a matrix here is a list of columns, one for each regressor }
     if Length(X[J]) <> N then
       raise EForecastError.CreateFmt('regressor %d has %d values, not %d',
         [J, Length(X[J]), N]);
@@ -1391,6 +1577,9 @@ var
 begin
   Result := Default(TArimaModel);
   Result.Order := Order;
+  { a constant is the mean of a series without differences and the slope of
+    one with a single difference; with two it would be a curve and is left out
+    }
   Result.HasMean := Constant and (Order.D + Order.SD = 0);
   Result.HasDrift := Constant and (Order.D + Order.SD = 1);
   Search := TArimaSearch.Create(Y, Order,
@@ -1413,6 +1602,8 @@ begin
   Search := TArimaSearch.Create(Y, Model.Order,
     AllRegressors(Model, Length(Y), X), Fast);
   try
+    { the regressors are the same as in FitModel, so the names are set to the
+      same }
     Search.Finish(Length(Model.Coefs), Model);
   finally
     Search.Free;
@@ -1432,6 +1623,7 @@ begin
   Result.Order := Order;
   Result.HasMean := Constant and (Order.D + Order.SD = 0);
   Result.HasDrift := Constant and (Order.D + Order.SD = 1);
+  { the coefficients of the regressors stay 0 }
   SetLength(Coefs, Ord(Constant) + Length(X));
   if Constant then
     Coefs[0] := Value;
@@ -1454,9 +1646,12 @@ begin
   CheckOrder(Order);
   Forecast.CheckSeries(Y, 2, 'ArimaFit');
   CheckRegressors(X, Length(Y));
+  { the caller has two switches, of which the differences choose one }
   Constant := IncludeDrift;
   if Order.D + Order.SD = 0 then
     Constant := IncludeMean;
+  { a constant series has a variance of 0 and no likelihood; its mean says it
+    all }
   if Forecast.IsConstantSeries(Y) then
     Exit(FixedModel(Y, ArimaOrder(0, 0, 0), True, Y[0], X));
   Mask := Math.SetExceptionMask(cAllExceptions);
@@ -1464,6 +1659,7 @@ begin
     Result := FitModel(Y, Order, Constant, X, fmFull, Fast);
     FinishModel(Y, X, Fast, Result);
   finally
+    { clear what the search left behind before the exceptions are on again }
     Math.ClearExceptions(False);
     Math.SetExceptionMask(Mask);
   end;
@@ -1492,6 +1688,7 @@ begin
       Result := Result + Format('(%d,%d,%d)[%d]', [SP, SD, SQ, Period]);
   end;
   if Length(Model.Names) > 0 then
+    { the regressors come last, so the last name tells }
     if Copy(Model.Names[High(Model.Names)], 1, 3) = 'ex_' then
       Exit('Regression with ' + Result + ' errors');
   if Model.HasMean then
@@ -1513,7 +1710,9 @@ var
   I, J, K: Integer;
 begin
   Forecast.CheckHorizon(Horizon);
+  { K: the coefficients without those of the regressors }
   K := Length(Model.Coefs) - Length(X);
+  { the count must match, or a coefficient would go to the wrong column }
   if (K < 0) or (K <> Model.Order.P + Model.Order.Q + Model.Order.SP +
     Model.Order.SQ + Ord(Model.HasMean) + Ord(Model.HasDrift)) then
     raise EForecastError.Create('the forecast needs the same regressors ' +
@@ -1523,27 +1722,33 @@ begin
   StdErr := Zeros(Horizon);
   Filter := TFilter.Create(Model.Phi, Model.Theta, Model.Delta);
   try
+    { start where the series ended }
     for I := 0 to High(Model.State) do
     begin
       Filter.FState[I] := Model.State[I];
       for J := 0 to High(Model.State) do
+        { copied, since the filter writes to it }
         Filter.FP[I][J] := Model.Covariance[I][J];
     end;
     Filter.Forecast(@Mean[0], @StdErr[0], Horizon);
   finally
     Filter.Free;
   end;
+  { K is now the place of the mean or drift }
   if Model.HasMean or Model.HasDrift then
     Dec(K);
   for I := 0 to Horizon - 1 do
   begin
+    { no estimate of the variance: every interval is infinite }
     if Math.IsInfinite(Model.Sigma2) then
       StdErr[I] := Model.Sigma2
     else
+      { the filter works with errors of variance 1 }
       StdErr[I] := System.Sqrt(StdErr[I] * Model.Sigma2);
     if Model.HasMean then
       Mean[I] := Mean[I] + Model.Coefs[K]
     else if Model.HasDrift then
+      { the drift goes on counting where the series stopped }
       Mean[I] := Mean[I] + Model.Coefs[K] * (Model.Count + I + 1);
     for J := 0 to High(X) do
       Mean[I] := Mean[I] + X[J][I] *
@@ -1561,6 +1766,8 @@ var
 
   function Wandering: Boolean;
   begin
+    { the KPSS test takes the series as stationary; below 0.05 it rejects
+      that. The number of lags is the one of the R package forecast. }
     Result := (Length(X) > 1) and (StatsTime.Kpss(X, atConstant,
       Math.Floor(3.0 * System.Sqrt(Length(X)) / 13.0)).PValue < 0.05);
   end;
@@ -1571,6 +1778,7 @@ begin
   Result := 0;
   if Forecast.IsConstantSeries(X) then
     Exit;
+  { difference until the test no longer rejects }
   while (Result < MaxD) and Wandering do
   begin
     Inc(Result);
@@ -1598,17 +1806,21 @@ var
     Result := 0.0;
     for K := 0 to High(V) do
       Result := Result + Sqr(V[K] - Mean);
+  { a sum of squares; the count cancels in the quotient }
   end;
 
 begin
+  { 11 is the window of the season; degree 0 makes it a moving average }
   Options := StatsTime.StlOptions(Period, 11);
   Options.SeasonalDeg := 0;
   D := StatsTime.Stl(X, Options);
+  { the season and the rest together, without the trend }
   Both := Copy(D.Resid);
   for I := 0 to High(Both) do
     Both[I] := Both[I] + D.Seasonal[0][I];
   Result := Variance(Both);
   if Result > 0.0 then
+    { near 1 when the rest is small next to the season }
     Result := 1.0 - Variance(D.Resid) / Result;
 end;
 
@@ -1623,8 +1835,10 @@ begin
     raise EForecastError.Create('the period must be at least 2');
   Result := 0;
   X := Copy(Y);
+  { two whole seasons are needed to see one }
   while (Result < MaxD) and (Length(X) >= 2 * Period) and
     not Forecast.IsConstantSeries(X) and
+    { 0.64 is the limit of the R package forecast }
     (SeasonalStrength(X, Period) > 0.64) do
   begin
     Inc(Result);
@@ -1638,6 +1852,7 @@ function AutoArimaOptions(Period: Integer): TAutoArimaOptions;
 begin
   Result := Default(TAutoArimaOptions);
   Result.Period := Period;
+  { -1 stands for "find out by a test" }
   Result.D := -1;
   Result.SD := -1;
   Result.MaxP := 5;
@@ -1693,6 +1908,7 @@ var
   Negative: TDoubleArray;
   I: Integer;
 begin
+  { in the search a model that is not stationary is left out }
   Mode := fmStrict;
   if Css then
     Mode := fmCss;
@@ -1703,12 +1919,18 @@ begin
       FOptions.Fast);
   except
     on EForecastError do
+      { a model that cannot be fitted keeps the value infinity and is never
+        chosen }
       Exit;
   end;
+  { roots near the unit circle make a model unstable, and its likelihood
+    doubtful }
   if (Model.NObs <= Length(Model.Coefs)) or RootTooNear(Model.Phi) then
     Exit;
   Negative := Copy(Model.Theta);
   for I := 0 to High(Negative) do
+    { RootTooNear expects 1 - C[0] z ..., while the moving average is 1 +
+      Theta[0] z ... }
     Negative[I] := -Negative[I];
   if RootTooNear(Negative) then
     Exit;
@@ -1718,6 +1940,7 @@ begin
   else
     Result := Model.Aicc;
   end;
+  { NaN compares as neither better nor worse; infinity is always worse }
   if Math.IsNan(Result) then
     Result := MathX.Inf;
   { the rest is only needed for the best }
@@ -1741,13 +1964,16 @@ var
   I: Integer;
 begin
   Result := False;
+  { outside of the limits }
   if (P < 0) or (P > FOptions.MaxP) or (Q < 0) or (Q > FOptions.MaxQ) or
     (SP < 0) or (SP > FOptions.MaxSP) or (SQ < 0) or
     (SQ > FOptions.MaxSQ) then
     Exit;
+  { enough models tried }
   if FOptions.Stepwise and
     (Length(FTried) >= Math.Max(cFirstModels, FOptions.MaxModels)) then
     Exit;
+  { a model that was tried before cannot be better than the best }
   for I := 0 to High(FTried) do
     if (FTried[I].P = P) and (FTried[I].Q = Q) and (FTried[I].SP = SP) and
       (FTried[I].SQ = SQ) and (FTried[I].Constant = Constant) then
@@ -1758,8 +1984,10 @@ begin
   C.SQ := SQ;
   C.Constant := Constant;
   C.Value := Assess(C, FOptions.Approximation, Model);
+  { kept also when it did not suit, so that it is not tried again }
   SetLength(FTried, Length(FTried) + 1);
   FTried[High(FTried)] := C;
+  { only a strictly better value wins, so the first of two equal ones stays }
   if C.Value < FBestValue then
   begin
     FBestValue := C.Value;
@@ -1778,6 +2006,7 @@ begin
       for SP := 0 to FOptions.MaxSP do
         for SQ := 0 to FOptions.MaxSQ do
           if P + Q + SP + SQ <= FOptions.MaxOrder then
+            { without the constant first, then with it }
             for Constant := False to MayBeConstant do
               TryModel(P, Q, SP, SQ, Constant);
 end;
@@ -1804,6 +2033,7 @@ var
 
   procedure Consider(NewP, NewQ, NewSP, NewSQ: Integer; C: Boolean);
   begin
+    { a better model becomes the centre of the search }
     if TryModel(NewP, NewQ, NewSP, NewSQ, C) then
     begin
       P := NewP;
@@ -1814,6 +2044,8 @@ var
   end;
 
 begin
+  { the five first models: the start, nothing, only ar, only ma, and nothing
+    without a constant }
   P := Math.Min(FOptions.StartP, FOptions.MaxP);
   Q := Math.Min(FOptions.StartQ, FOptions.MaxQ);
   SP := Math.Min(FOptions.StartSP, FOptions.MaxSP);
@@ -1828,6 +2060,7 @@ begin
     model without it was the best }
   repeat
     Improved := False;
+    { try the neighbours; at the first better one, move there and start over }
     for I := 0 to High(cMoves) do
       if TryModel(P + cMoves[I].P, Q + cMoves[I].Q, SP + cMoves[I].SP,
         SQ + cMoves[I].SQ, Constant) then
@@ -1839,6 +2072,8 @@ begin
         Improved := True;
         Break;
       end;
+    { no neighbour is better: try the same orders with or without the constant
+      }
     if not Improved and MayBeConstant and
       TryModel(P, Q, SP, SQ, not Constant) then
     begin
@@ -1856,13 +2091,16 @@ var
   I: Integer;
 begin
   SetLength(Values, Length(FTried));
+  { rank the models by the approximate value }
   for I := 0 to High(FTried) do
     Values[I] := FTried[I].Value;
   Order := StatsModels.StatsArgSort(Values);
+  { none has an exact value yet }
   FBestValue := MathX.Inf;
   for I := 0 to High(Order) do
   begin
     FBestValue := Assess(FTried[Order[I]], False, Model);
+    { the first with an exact value is taken, as in the R package }
     if FBestValue < MathX.Inf then
     begin
       FBest := Model;
@@ -1879,6 +2117,8 @@ var
   Fit: TOlsResult;
   J: Integer;
 begin
+  { a constant regressor says the same as the mean and would make the
+    regression singular }
   for J := 0 to High(X) do
     if not Forecast.IsConstantSeries(X[J]) then
     begin
@@ -1887,7 +2127,9 @@ begin
     end;
   if Length(Varying) = 0 then
     Exit(Y);
+  { a plain regression with a constant }
   Fit := StatsModels.Ols(Y, StatsModels.AddConstant(Varying));
+  { fewer degrees of freedom than regressors: one follows from the others }
   if Fit.DfModel < Length(Varying) then
     raise EForecastError.Create('the regressors depend on each other');
   Result := Fit.Resid;
@@ -1912,8 +2154,10 @@ function SimpleModel(const Y, Differenced: TDoubleArray; D, SD,
 var
   Drift: Double;
 begin
+  { all differences are the same, so the first is the drift }
   Drift := Differenced[0];
   if SD > 0 then
+    { a seasonal difference spans Period steps }
     Drift := Drift / Period;
   if SD = 0 then
     Period := 1;
@@ -1933,31 +2177,38 @@ var
 begin
   Forecast.CheckSeries(Y, 3, 'AutoArima');
   CheckRegressors(X, Length(Y));
+  { the caller's options are kept; O is a copy }
   O := Options;
   if (O.Period < 1) or (O.MaxP < 0) or (O.MaxQ < 0) or (O.MaxSP < 0) or
     (O.MaxSQ < 0) or (O.MaxModels < 1) or (O.StartP < 0) or
     (O.StartQ < 0) or (O.StartSP < 0) or (O.StartSQ < 0) then
     raise EForecastError.Create('AutoArima: an option is out of range');
+  { a constant series needs no search }
   if Forecast.IsConstantSeries(Y) then
     Exit(FixedModel(Y, ArimaOrder(0, 0, 0), O.AllowMean, Y[0], X));
   if Length(Y) <= Length(X) + 1 then
     raise EForecastError.Create('the series is too short for its regressors');
 
   { the differences }
+  { the tests look at what is left after the regressors }
   Rest := WithoutRegressors(Y, X);
+  { without a season there is no seasonal difference }
   if O.Period = 1 then
     O.SD := 0
+  { a negative number asks for the test }
   else if O.SD < 0 then
   begin
     O.SD := 0;
     if Length(Rest) > 2 * O.Period then
       O.SD := SeasonalDifferencesNeeded(Rest, O.Period, O.MaxSD);
   end;
+  { only a tested number is reduced; one that the caller gave stays }
   if (Options.SD < 0) and (O.SD > 0) and
     RegressorVanishes(X, O.Period, O.SD, 0) then
     Dec(O.SD);
   if O.SD > 0 then
     Rest := Difference(Rest, O.Period, O.SD);
+  { the plain differences are tested after the seasonal ones }
   if O.D < 0 then
   begin
     O.D := 0;
@@ -1969,18 +2220,23 @@ begin
   Rest := Difference(Rest, 1, O.D);
   if Length(Rest) = 0 then
     raise EForecastError.Create('AutoArima: the series is too short');
+  { nothing is left to model but a constant step }
   if (Length(X) = 0) and Forecast.IsConstantSeries(Rest) then
     Exit(SimpleModel(Y, Rest, O.D, O.SD, O.Period));
 
   { the limits }
+  { too short for the correction of the AICc }
   if Length(Y) <= 3 then
     O.Criterion := acAic;
+  { no more lags than the series can support }
   O.MaxP := Math.Min(O.MaxP, Length(Y) div 3);
   O.MaxQ := Math.Min(O.MaxQ, Length(Y) div 3);
   O.MaxSP := Math.Min(O.MaxSP, Length(Y) div (3 * O.Period));
   O.MaxSQ := Math.Min(O.MaxSQ, Length(Y) div (3 * O.Period));
   if O.Period > 1 then
   begin
+    { a plain lag as long as the season would be the same as the seasonal one
+      }
     O.MaxP := Math.Min(O.MaxP, O.Period - 1);
     O.MaxQ := Math.Min(O.MaxQ, O.Period - 1);
   end
@@ -1989,6 +2245,7 @@ begin
     O.MaxSP := 0;
     O.MaxSQ := 0;
   end;
+  { a short series starts with small models }
   if Length(Y) < 10 then
   begin
     O.StartP := Math.Min(O.StartP, 1);
@@ -1996,9 +2253,11 @@ begin
     O.StartSP := 0;
     O.StartSQ := 0;
   end;
+  { the constant is a mean or a drift, by the number of differences }
   MayBeConstant := (O.AllowMean and (O.D + O.SD = 0)) or
     (O.AllowDrift and (O.D + O.SD = 1));
 
+  { the search meets models that overflow; see cAllExceptions }
   Mask := Math.SetExceptionMask(cAllExceptions);
   Search := TOrderSearch.Create;
   try
@@ -2010,6 +2269,7 @@ begin
       Search.SearchSteps(MayBeConstant, MayBeConstant)
     else
       Search.SearchAll(MayBeConstant);
+    { the search used the sum of squares; the best must have a likelihood }
     if O.Approximation then
       Search.Refit;
     if Search.FBestValue = MathX.Inf then

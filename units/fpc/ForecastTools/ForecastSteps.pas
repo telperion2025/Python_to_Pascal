@@ -80,6 +80,7 @@ constructor TStepForecaster.Create(AModel: TRegressor;
 begin
   inherited Create;
   FModel := AModel;
+  { owned from here on, so Destroy frees it when the constructor raises }
   if AModel = nil then
     raise EStepsError.Create('TStepForecaster: no model');
   if (AWindow < 1) or (AHorizon < 1) or (ABlock < 1) then
@@ -95,6 +96,7 @@ begin
 end;
 
 destructor TStepForecaster.Destroy;
+{ the trained models, then the one that they were cloned from }
 begin
   Clear;
   FModel.Free;
@@ -119,6 +121,7 @@ var
 begin
   Result := nil;
   SetLength(Result, FWindow, Rows);
+  { a column for each lag, the newest value first }
   for K := 0 to FWindow - 1 do
     for I := 0 to Rows - 1 do
       Result[K][I] := Y[I + FWindow - 1 - K];
@@ -132,14 +135,18 @@ var
   Part: TMlMatrix;
   Rows, K: Integer;
 begin
+  { so many windows have a value Step steps later }
   Rows := Length(Y) - FWindow - Step + 1;
   Part := nil;
+  { the last rows have no answer yet, so they are cut off }
   SetLength(Part, Length(X));
   for K := 0 to High(X) do
     Part[K] := Copy(X[K], 0, Rows);
+  { a model of its own, so that the others stay as they are }
   Result := FModel.Clone;
   try
     Result.Fit(Part, Copy(Y, FWindow + Step - 1, Rows));
+  { the clone is not lost when the training fails }
   except
     Result.Free;
     raise;
@@ -155,10 +162,12 @@ var
 begin
   Result := nil;
   SetLength(Result, Steps);
+  { the window starts with known values and fills up with forecasts }
   Moved := X;
   for Step := 0 to Steps - 1 do
   begin
     Result[Step] := Model.Predict(Moved);
+    { the forecast becomes the newest lag, and the oldest one drops out }
     Moved := Concat(TMlMatrix.Create(Result[Step]), Copy(Moved, 0,
       FWindow - 1));
   end;
@@ -173,8 +182,11 @@ begin
   if Length(Y) <= FWindow + FHorizon then
     raise EStepsError.CreateFmt('TStepForecaster: %d values are too few for ' +
       'a window of %d and %d steps', [Length(Y), FWindow, FHorizon]);
+  { forget the models of an earlier Fit }
   Clear;
+  { a row for each window that has at least one value after it }
   X := Lags(Y, Length(Y) - FWindow);
+  { how many models the strategy needs }
   case FStrategy of
     ssRecursive:
       Count := 1;
@@ -183,22 +195,28 @@ begin
   else
     Count := FHorizon;
   end;
+  { a recursive forecast first, which the other models then correct }
   if FStrategy = ssRectify then
   begin
     FRecursive := Learn(X, Y, 1);
     Path := Recursion(FRecursive, X, FHorizon);
   end;
   SetLength(FModels, Count);
+  { one model for each step }
   for Step := 1 to Count do
     if FStrategy = ssRectify then
+      { the forecast of the recursion is one more column }
       FModels[Step - 1] := Learn(Concat(X, TMlMatrix.Create(Path[Step - 1])),
         Y, Step)
     else
     begin
       FModels[Step - 1] := Learn(X, Y, Step);
+      { the forecasts of this step are a column for the models of the later
+        ones }
       if (FStrategy = ssDirRec) and (Step < Count) then
         X := Concat(X, TMlMatrix.Create(FModels[Step - 1].Predict(X)));
     end;
+  { kept for Predict without a history }
   FLast := Copy(Y, Length(Y) - FWindow, FWindow);
 end;
 
@@ -219,10 +237,12 @@ begin
   if FModels = nil then
     raise EStepsError.Create('TStepForecaster: Fit comes first');
   StatsModels.StatsCheckFinite(History, FWindow, 'TStepForecaster');
+  { only the last window counts }
   Seen := Copy(History, Length(History) - FWindow, FWindow);
   X := Lags(Seen, 1);
   Result := nil;
   SetLength(Result, FHorizon);
+  { the path of one model that feeds on its own forecasts }
   if FStrategy in [ssRecursive, ssRectify] then
   begin
     if FStrategy = ssRectify then
@@ -231,6 +251,7 @@ begin
       Path := Recursion(FModels[0], X, FHorizon);
     for Step := 0 to FHorizon - 1 do
       Result[Step] := Path[Step][0];
+    { the recursion is the whole answer }
     if FStrategy = ssRecursive then
       Exit;
   end;
@@ -239,6 +260,7 @@ begin
       ssRectify:
         Result[Step] := FModels[Step].Predict(Concat(X, TMlMatrix.Create(
           Path[Step])))[0];
+      { each forecast is a column for the next model, as in Fit }
       ssDirRec:
         begin
           Result[Step] := FModels[Step].Predict(X)[0];
@@ -246,7 +268,9 @@ begin
             Result[Step])));
         end;
     else
+      { a model for each step, or the models of a block again and again }
       Result[Step] := FModels[Step mod Length(FModels)].Predict(X)[0];
+      { at the end of a block the window moves over the values just forecast }
       if (FStrategy = ssBlocks) and ((Step + 1) mod FBlock = 0) then
       begin
         Seen := Concat(Seen, Copy(Result, Step + 1 - FBlock, FBlock));

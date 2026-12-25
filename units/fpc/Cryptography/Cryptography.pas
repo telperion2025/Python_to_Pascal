@@ -252,6 +252,7 @@ function FromHex(const S: string): string;
 implementation
 
 const
+  { numbers from the headers of OpenSSL 1.1 and 3 }
   EVP_CTRL_AEAD_SET_IVLEN = $9;
   EVP_CTRL_AEAD_GET_TAG = $10;
   EVP_CTRL_AEAD_SET_TAG = $11;
@@ -260,6 +261,7 @@ const
   EVP_PKEY_X25519 = 1034;
   EVP_PKEY_ED25519 = 1087;
 
+  { the names that OpenSSL has for the hashes, the ciphers and the curves }
   HASH_NAMES: array[THashName] of string = ('md5', 'sha1', 'sha224',
     'sha256', 'sha384', 'sha512');
   HASH_SIZES: array[THashName] of Integer = (16, 20, 28, 32, 48, 64);
@@ -269,17 +271,21 @@ const
     'cfb8', 'ofb', 'gcm');
   MODE_LABELS: array[TCipherMode] of string = ('', 'ECB', 'CBC', 'CTR',
     'CFB', 'CFB8', 'OFB', 'GCM');
+  { P-256, P-384 and P-521 under the names of OpenSSL }
   CURVE_NAMES: array[TCurve] of string = ('prime256v1', 'secp384r1',
     'secp521r1');
   CURVE_OIDS: array[TCurve] of string = ('1.2.840.10045.3.1.7',
     '1.3.132.0.34', '1.3.132.0.35');
+  { the bytes of one coordinate; 521 bits need 66 bytes }
   CURVE_BYTES: array[TCurve] of Integer = (32, 48, 66);
+  { what stands for each kind of key in ASN.1 }
   OID_RSA = '1.2.840.113549.1.1.1';
   OID_EC = '1.2.840.10045.2.1';
   OID_X25519 = '1.3.101.110';
   OID_ED25519 = '1.3.101.112';
 
 type
+  { called by OpenSSL when a PEM file needs a password }
   TPasswordCallback = function(Buf: PAnsiChar; Size, RwFlag: LongInt;
     UserData: Pointer): LongInt; cdecl;
 
@@ -291,9 +297,12 @@ type
   PPasswordData = ^TPasswordData;
 
 var
+  { the library is loaded at the first use, and by one thread only }
   LoadLock: TRTLCriticalSection;
   Loaded: Boolean;
 
+  { the functions are found by name at run time, so that a program with this
+    unit starts also without OpenSSL }
   EVP_CIPHER_CTX_new: function: Pointer; cdecl;
   EVP_CIPHER_CTX_free: procedure(Ctx: Pointer); cdecl;
   EVP_CIPHER_CTX_ctrl: function(Ctx: Pointer; Kind, Arg: LongInt;
@@ -387,15 +396,18 @@ var
 
 { ---- Loading ---- }
 
+{ looks for a function; Older is its name in versions before 3.0 }
 procedure Bind(var Entry; const Name: string; const Older: string = '');
 var
   P: Pointer;
 begin
   P := Ssl.CryptoEntryPoint(Name);
+  { only if the new name is not there }
   if (P = nil) and (Older <> '') then
     P := Ssl.CryptoEntryPoint(Older);
   if P = nil then
     raise EPyImportError.CreateFmt('libcrypto has no function %s', [Name]);
+  { a variable of a procedural type is filled as a plain pointer }
   Pointer(Entry) := P;
 end;
 
@@ -454,6 +466,8 @@ begin
   Bind(ERR_reason_error_string, 'ERR_reason_error_string');
   Bind(CRYPTO_memcmp, 'CRYPTO_memcmp');
   Bind(BN_new, 'BN_new');
+  { the variant that wipes the number before it frees it, as these numbers can
+    be secret }
   Bind(BN_free, 'BN_clear_free');
   Bind(BN_CTX_new, 'BN_CTX_new');
   Bind(BN_CTX_free, 'BN_CTX_free');
@@ -465,6 +479,8 @@ end;
 
 procedure NeedCrypto;
 begin
+  { the lock is taken every time, as reading Loaded without it would not be
+    safe on all processors }
   EnterCriticalSection(LoadLock);
   try
     if not Loaded then
@@ -485,15 +501,18 @@ var
 begin
   Result := 'unknown error';
   Code := ERR_get_error();
+  { each thread has its own queue, and the oldest error says most }
   if Code <> 0 then
   begin
     P := ERR_reason_error_string(Code);
     if P <> nil then
       Result := P;
   end;
+  { or the next failure would report an old one }
   ERR_clear_error();
 end;
 
+{ for calls of OpenSSL that should not fail }
 procedure Need(Ok: Boolean; const What: string);
 begin
   if not Ok then
@@ -502,6 +521,8 @@ end;
 
 function HashOf(Hash: THashName): Pointer;
 begin
+  { nil for a hash that this build of OpenSSL leaves out, such as MD5 in FIPS
+    mode }
   Result := EVP_get_digestbyname(PAnsiChar(HASH_NAMES[Hash]));
   if Result = nil then
     raise EUnsupportedAlgorithm.CreateFmt(
@@ -552,6 +573,7 @@ begin
   end;
 end;
 
+{ the other way round, with small or capital letters }
 function FromHex(const S: string): string;
 var
   I: SizeInt;
@@ -566,11 +588,15 @@ end;
 
 function BytesEqual(const A, B: string): Boolean;
 begin
+  { the length is no secret }
   if Length(A) <> Length(B) then
     Exit(False);
   if A = '' then
+    { an empty string has nothing to point at }
     Exit(True);
   NeedCrypto;
+  { the time does not depend on where the first difference is, as it would
+    with = }
   Result := CRYPTO_memcmp(PAnsiChar(A), PAnsiChar(B), Length(A)) = 0;
 end;
 
@@ -578,25 +604,32 @@ function RandomBytes(Count: Integer): string;
 begin
   if Count = 0 then
     Exit('');
+  { from OpenSSL, good enough for keys }
   Result := StrOf(Ssl.RandBytes(Count));
 end;
 
 { ---- Ciphers ---- }
 
+{ the name for EVP_get_cipherbyname, such as aes-256-cbc or des-ede3-cbc }
 function CipherName(Algorithm: TCipherAlgorithm; KeyBits: Integer;
   Mode: TCipherMode): string;
 begin
   case Algorithm of
     caAES: Result := Format('aes-%d-%s', [KeyBits, MODE_NAMES[Mode]]);
     caChaCha20: Result := 'chacha20';
+  { DES runs as 3DES with the same key three times, since OpenSSL 3 has plain
+    DES only in an extra module }
   else
     if Mode = cmECB then
+      { without a mode in its name it is ECB }
       Result := 'des-ede3'
     else
       Result := 'des-ede3-' + MODE_NAMES[Mode];
   end;
 end;
 
+{ checks everything here, so that Encryptor and Decryptor cannot fail because
+  of wrong sizes }
 constructor TCipher.Create(Algorithm: TCipherAlgorithm; const Key: string;
   Mode: TCipherMode; const Iv: string; const ATag: string);
 var
@@ -615,6 +648,7 @@ begin
   if not Good then
     raise EPyValueError.CreateFmt('Invalid key size (%d) for %s.',
       [Bits, ALGORITHM_NAMES[Algorithm]]);
+  { ChaCha20 is a stream cipher and has no mode; all others need one }
   if (Algorithm = caChaCha20) <> (Mode = cmNone) then
     raise EUnsupportedAlgorithm.CreateFmt(
       'cipher %s in %s mode is not supported',
@@ -628,9 +662,11 @@ begin
     Block := 8;
   case Mode of
     cmNone:
+      { for OpenSSL these are 4 bytes of counter and 12 of nonce }
       if Length(Iv) <> 16 then
         raise EPyValueError.Create('nonce must be 128-bits (16 bytes)');
     cmECB:
+      { every block is on its own, so there is nothing to start with }
       if Iv <> '' then
         raise EPyValueError.Create('ECB has no initialization vector');
     cmGCM:
@@ -638,6 +674,8 @@ begin
         if (Length(Iv) < 8) or (Length(Iv) > 128) then
           raise EPyValueError.Create('initialization_vector must be between' +
             ' 8 and 128 bytes (64 and 1024 bits).');
+        { a short tag is easy to guess; the lower limit is that of the Python
+          library }
         if (ATag <> '') and ((Length(ATag) < 12) or (Length(ATag) > 16)) then
           raise EPyValueError.Create(
             'Authentication tag must be 12 bytes or longer.');
@@ -647,6 +685,7 @@ begin
         raise EPyValueError.CreateFmt('Invalid nonce size (%d) for CTR.',
           [Length(Iv)]);
   else
+    { CBC, CFB and OFB start with one block }
     if Length(Iv) <> Block then
       raise EPyValueError.CreateFmt('Invalid IV size (%d) for %s.',
         [Length(Iv), MODE_LABELS[Mode]]);
@@ -661,10 +700,12 @@ begin
   { one key for all three passes is single DES }
   if (Algorithm in [caTripleDES, caDES]) and (Bits = 64) then
     FKey := Key + Key + Key
+  { two keys: the first one is used again as the third }
   else if (Algorithm = caTripleDES) and (Bits = 128) then
     FKey := Key + System.Copy(Key, 1, 8);
 end;
 
+{ a context for one message. The same cipher can start any number of them }
 function TCipher.Start(Encrypt: Boolean): TCipherContext;
 var
   Kind: Pointer;
@@ -684,6 +725,7 @@ begin
     Result.FTag := '';
     Result.FMinTag := 12;
     Result.FBlockSize := 1;
+    { only these two work on whole blocks; the others take any length }
     if FMode in [cmECB, cmCBC] then
     begin
       Result.FBlockSize := 16;
@@ -692,6 +734,8 @@ begin
     end;
     Result.FCtx := EVP_CIPHER_CTX_new();
     Need(Result.FCtx <> nil, 'EVP_CIPHER_CTX_new');
+    { two steps, because the length of the nonce must be set between the
+      choice of the cipher and the key }
     Need(EVP_CipherInit_ex(Result.FCtx, Kind, nil, nil, nil, Ord(Encrypt)) =
       1, 'cipher ' + Name);
     if FMode = cmGCM then
@@ -700,9 +744,13 @@ begin
     Iv := nil;
     if FIv <> '' then
       Iv := PAnsiChar(FIv);
+    { now the key and the nonce }
     Need(EVP_CipherInit_ex(Result.FCtx, nil, nil, PAnsiChar(FKey), Iv,
       Ord(Encrypt)) = 1, 'cipher ' + Name);
+    { OpenSSL would add a padding of its own; as in Python this is left to the
+      caller }
     EVP_CIPHER_CTX_set_padding(Result.FCtx, 0);
+    { needed only at the end of a decryption }
     if (not Encrypt) and (FTag <> '') then
       Result.FTag := FTag;
   except
@@ -711,6 +759,7 @@ begin
   end;
 end;
 
+{ the tag comes out of an encryption, it does not go in }
 function TCipher.Encryptor: TCipherContext;
 begin
   if FTag <> '' then
@@ -724,10 +773,12 @@ begin
   Result := Start(False);
 end;
 
+{ all of a message in one call }
 function TCipher.Encrypt(const Data: string): string;
 var
   Ctx: TCipherContext;
 begin
+  { the tag would be lost }
   if FMode = cmGCM then
     raise EPyValueError.Create('use AeadEncrypt, which returns the tag');
   Ctx := Encryptor;
@@ -759,6 +810,7 @@ begin
   inherited Destroy;
 end;
 
+{ data that are protected by the tag but not encrypted, such as a header }
 procedure TCipherContext.AuthenticateAdditionalData(const Data: string);
 var
   N: LongInt;
@@ -767,17 +819,20 @@ begin
     raise EPyAttributeError.Create('only GCM has additional data');
   if FDone then
     raise ECipherState.Create('Context was already finalized.');
+  { GCM wants them before the message }
   if FStarted then
     raise ECipherState.Create('Update has been called on this context');
   if Data = '' then
     Exit;
   N := 0;
+  { without a place for output the bytes count as additional data }
   Need(EVP_CipherUpdate(FCtx, nil, N, PAnsiChar(Data), Length(Data)) = 1,
     'additional data');
 end;
 
 function TCipherContext.Update(const Data: string): string;
 const
+  { the length is passed as 32 bits, so longer data go in pieces }
   CHUNK = 1 shl 30;
 var
   N: LongInt;
@@ -789,6 +844,7 @@ begin
   Result := '';
   if Data = '' then
     Exit;
+  { some room more than the data, as a block may still be waiting inside }
   SetLength(Result, Length(Data) + 32);
   Offset := 0;
   Written := 0;
@@ -803,6 +859,7 @@ begin
     Inc(Written, N);
     Inc(Offset, Count);
   end;
+  { counted for the check in Finish }
   Inc(FTotal, Length(Data));
   SetLength(Result, Written);
 end;
@@ -817,15 +874,20 @@ begin
   Rest := '';
   if FDone then
     raise ECipherState.Create('Context was already finalized.');
+  { a rest that does not fill a block can only be a mistake, as there is no
+    padding }
   if FTotal mod FBlockSize <> 0 then
     raise EPyValueError.Create('The length of the provided data is not a' +
       ' multiple of the block length.');
+  { the tag must be known before the last step }
   if FAead and not FEncrypt then
   begin
     if not HasTag then
       raise EPyValueError.Create('Authentication tag must be provided when' +
         ' decrypting.');
     Copied := Tag;
+    { OpenSSL takes a pointer that is not constant, so the string must not be
+      shared }
     UniqueString(Copied);
     Need(EVP_CIPHER_CTX_ctrl(FCtx, EVP_CTRL_AEAD_SET_TAG, Length(Copied),
       PAnsiChar(Copied)) = 1, 'tag');
@@ -835,25 +897,31 @@ begin
   FillChar(Buf, SizeOf(Buf), 0);
   if EVP_CipherFinal_ex(FCtx, @Buf[0], N) <> 1 then
   begin
+    { the reason would not say more than that it failed }
     ERR_clear_error();
     if FAead then
+      { the text decrypted so far must not be used: this is why a caller
+        should wait for Finalize }
       raise EInvalidTag.Create('the data or its tag was changed');
     raise ECryptoError.Create('the cipher could not be finished');
   end;
   SetString(Rest, PAnsiChar(@Buf[0]), N);
   if FAead and FEncrypt then
   begin
+    { always the full 16 bytes; the caller may cut them }
     SetLength(FTag, 16);
     Need(EVP_CIPHER_CTX_ctrl(FCtx, EVP_CTRL_AEAD_GET_TAG, 16,
       PAnsiChar(FTag)) = 1, 'tag');
   end;
 end;
 
+{ with the tag that was given to the cipher, if there is one }
 function TCipherContext.Finalize: string;
 begin
   Finish(FTag, FTag <> '', Result);
 end;
 
+{ for a tag that stands behind the data and is known only at the end }
 function TCipherContext.FinalizeWithTag(const Tag: string): string;
 begin
   if (not FAead) or FEncrypt then
@@ -867,6 +935,7 @@ begin
   Finish(Tag, True, Result);
 end;
 
+{ only after the end, for it covers all of the message }
 function TCipherContext.Tag: string;
 begin
   if not (FAead and FEncrypt) then
@@ -879,6 +948,8 @@ end;
 
 { ---- One-call ciphers ---- }
 
+{ the common start of both directions: checks the sizes, sets nonce, tag and
+  key in the order that OpenSSL demands }
 function AeadStart(Algorithm: TAeadAlgorithm; const Key, Nonce: string;
   TagLength: Integer; Encrypt: Boolean; Tag: PAnsiChar): Pointer;
 var
@@ -899,6 +970,7 @@ begin
     aaAESGCM:
       if (Length(Nonce) < 8) or (Length(Nonce) > 128) then
         raise EPyValueError.Create('Nonce must be between 8 and 128 bytes');
+    { CCM shares 15 bytes between the nonce and the length of the message }
     aaAESCCM:
       begin
         if (Length(Nonce) < 7) or (Length(Nonce) > 13) then
@@ -910,6 +982,7 @@ begin
       if Length(Nonce) <> 12 then
         raise EPyValueError.Create('Nonce must be 12 bytes');
   end;
+  { only CCM lets the caller choose }
   if (Algorithm <> aaAESCCM) and (TagLength <> 16) then
     raise EPyValueError.Create('Invalid tag_length');
   NeedCrypto;
@@ -942,6 +1015,7 @@ begin
   end;
 end;
 
+{ returns the encrypted data with the tag behind them }
 function AeadEncrypt(Algorithm: TAeadAlgorithm; const Key, Nonce, Data: string;
   const AssociatedData: string; TagLength: Integer): string;
 var
@@ -949,6 +1023,7 @@ var
   N, Total: LongInt;
   Rest: array[0..31] of AnsiChar;
 begin
+  { a nonce of 12 bytes leaves 3 bytes for the length, one of 13 leaves 2 }
   if (Algorithm = aaAESCCM) and (Length(Nonce) in [7..13]) and
     (Length(Nonce) > 11) and
     (Int64(Length(Data)) >= Int64(1) shl (8 * (15 - Length(Nonce)))) then
@@ -959,6 +1034,7 @@ begin
   Ctx := AeadStart(Algorithm, Key, Nonce, TagLength, True, nil);
   try
     N := 0;
+    { CCM has to know the length of the message before it starts }
     if Algorithm = aaAESCCM then
       Need(EVP_CipherUpdate(Ctx, nil, N, nil, Length(Data)) = 1, 'length');
     if AssociatedData <> '' then
@@ -974,6 +1050,7 @@ begin
     N := 0;
     FillChar(Rest, SizeOf(Rest), 0);
     Need(EVP_CipherFinal_ex(Ctx, @Rest[0], N) = 1, 'cipher');
+    { the tag goes right behind the text }
     Need(EVP_CIPHER_CTX_ctrl(Ctx, EVP_CTRL_AEAD_GET_TAG, TagLength,
       PAnsiChar(Result) + Total) = 1, 'tag');
     SetLength(Result, Total + TagLength);
@@ -982,6 +1059,7 @@ begin
   end;
 end;
 
+{ Data has its tag at the end. Nothing is returned if the tag is wrong }
 function AeadDecrypt(Algorithm: TAeadAlgorithm; const Key, Nonce, Data: string;
   const AssociatedData: string; TagLength: Integer): string;
 var
@@ -994,6 +1072,7 @@ begin
   if (Length(Data) > MaxInt - 64) or (Length(AssociatedData) > MaxInt) then
     raise EPyOverflowError.Create('Data or associated data too long. Max' +
       ' 2**31 - 1 bytes');
+  { not a wrong use but data that were cut, hence the same exception }
   if Length(Data) < TagLength then
     raise EInvalidTag.Create('the data is shorter than its tag');
   Count := Length(Data) - TagLength;
@@ -1022,6 +1101,8 @@ begin
     if not Ok then
     begin
       ERR_clear_error();
+      { the text that failed the check is wiped, so that it does not stay in
+        memory }
       FillChar(Result[1], Length(Result), 0);
       Result := '';
       raise EInvalidTag.Create('the data or its tag was changed');
@@ -1034,12 +1115,15 @@ end;
 
 { ---- Padding ---- }
 
+{ how many bytes a padding needs: 1 up to a whole block. Full data get one
+  block more, or the padding could not be told from data }
 function PadCount(const Data: string; BlockBits: Integer): Integer;
 begin
   if (BlockBits < 0) or (BlockBits > 2040) then
     raise EPyValueError.Create('block_size must be in range(0, 2041).');
   if (BlockBits mod 8 <> 0) or (BlockBits = 0) then
     raise EPyValueError.Create('block_size must be a multiple of 8.');
+  { the block size is given in bits, as in Python }
   Result := BlockBits div 8 - Length(Data) mod (BlockBits div 8);
 end;
 
@@ -1048,6 +1132,7 @@ var
   N: Integer;
 begin
   N := PadCount(Data, BlockBits);
+  { N bytes with the value N }
   Result := Data + StringOfChar(Chr(N), N);
 end;
 
@@ -1056,6 +1141,7 @@ var
   N: Integer;
 begin
   N := PadCount(Data, BlockBits);
+  { zeros, and N as the last byte }
   Result := Data + StringOfChar(#0, N - 1) + Chr(N);
 end;
 
@@ -1065,11 +1151,15 @@ function Unpad(const Data: string; BlockBits: Integer; Zeros: Boolean):
 var
   Block, N, I, Bad, Want, Inside: Integer;
 begin
+  { only for its check of the block size }
   PadCount(Data, BlockBits);
   Block := BlockBits div 8;
   if (Data = '') or (Length(Data) mod Block <> 0) then
     raise EPyValueError.Create('Invalid padding bytes.');
+  { the last byte says how many there are }
   N := Ord(Data[Length(Data)]);
+  { collected with or and not left at once: how long the check takes must not
+    tell where the padding is wrong }
   Bad := Ord(N = 0) or Ord(N > Block);
   for I := 1 to Block - 1 do
   begin
@@ -1080,6 +1170,7 @@ begin
       Want := 0;
     Bad := Bad or (Inside and (Ord(Data[Length(Data) - I]) xor Want));
   end;
+  { one message for all mistakes }
   if Bad <> 0 then
     raise EPyValueError.Create('Invalid padding bytes.');
   Result := System.Copy(Data, 1, Length(Data) - N);
@@ -1102,6 +1193,7 @@ begin
   Result := HASH_SIZES[Hash];
 end;
 
+{ the hash of a string as raw bytes }
 function Digest(const Data: string; Hash: THashName): string;
 begin
   NeedCrypto;
@@ -1120,6 +1212,8 @@ begin
     Length(Data), PAnsiChar(Result), nil) <> nil, 'HMAC');
 end;
 
+{ many rounds of HMAC make guessing passwords slow. The parameter Length hides
+  the function of the same name, hence System.Length }
 function Pbkdf2(const Password, Salt: string; Iterations: Integer;
   Length: Integer; Hash: THashName): string;
 begin
@@ -1135,6 +1229,7 @@ begin
     PAnsiChar(Result)) = 1, 'PBKDF2');
 end;
 
+{ the key is computed again and compared }
 procedure Pbkdf2Verify(const Password, Key, Salt: string;
   Iterations: Integer; Hash: THashName);
 begin
@@ -1143,9 +1238,12 @@ begin
     raise EInvalidKey.Create('Keys do not match.');
 end;
 
+{ needs much memory too, about 128 * N * R bytes, which makes it dear to guess
+  on special hardware }
 function Scrypt(const Password, Salt: string; Length: Integer; N: Int64;
   R: Int64; P: Int64): string;
 begin
+  { a power of 2 has just one bit set }
   if (N < 2) or (N and (N - 1) <> 0) then
     raise EPyValueError.Create('n must be greater than 1 and be a power of' +
       ' 2.');
@@ -1159,6 +1257,7 @@ begin
   Result := '';
   SetLength(Result, Length);
   if EVP_PBE_scrypt(PAnsiChar(Password), System.Length(Password),
+    { the limit for the memory of OpenSSL, which is only 32 MB otherwise }
     PAnsiChar(Salt), System.Length(Salt), N, R, P, High(Int64) div 2,
     PAnsiChar(Result), Length) <> 1 then
     raise EPyMemoryError.CreateFmt('Not enough memory to derive key (%s).',
@@ -1173,6 +1272,8 @@ begin
     raise EInvalidKey.Create('Keys do not match.');
 end;
 
+{ RFC 5869: first one strong key from the material, then as many bytes as
+  wanted from that key }
 function Hkdf(const KeyMaterial, Salt, Info: string; Length: Integer;
   Hash: THashName): string;
 var
@@ -1184,15 +1285,18 @@ begin
       'Cannot derive keys larger than %d octets.', [255 * HASH_SIZES[Hash]]);
   if Length < 1 then
     raise EPyValueError.Create('length must be positive');
+  { without a salt it is zeros, as the RFC says }
   UseSalt := Salt;
   if UseSalt = '' then
     UseSalt := StringOfChar(#0, HASH_SIZES[Hash]);
+  { the step Extract }
   Key := Hmac(UseSalt, KeyMaterial, Hash);
   Result := '';
   Part := '';
   I := 1;
   while System.Length(Result) < Length do
   begin
+    { the step Expand: T(i) = HMAC(key, T(i-1) + info + i) }
     Part := Hmac(Key, Part + Info + Chr(I), Hash);
     Result := Result + Part;
     Inc(I);
@@ -1200,10 +1304,13 @@ begin
   SetLength(Result, Length);
 end;
 
+{ Base ^ Exponent mod Modulus over big-endian bytes, in a time that does not
+  depend on the exponent }
 function ModExp(const Base, Exponent, Modulus: string): string;
 var
   A, E, M, R, Ctx: Pointer;
 begin
+  { the Montgomery method works only for odd numbers }
   if (Modulus = '') or not Odd(Ord(Modulus[Length(Modulus)])) then
     raise EPyValueError.Create('the modulus must be odd');
   NeedCrypto;
@@ -1215,6 +1322,7 @@ begin
   try
     Need(BN_mod_exp_mont_consttime(R, A, E, M, Ctx, nil) = 1, 'ModExp');
     Result := '';
+    { as many bytes as the result needs, without zeros in front }
     SetLength(Result, (BN_num_bits(R) + 7) div 8);
     if Result <> '' then
       BN_bn2bin(R, PAnsiChar(Result));
@@ -1229,6 +1337,8 @@ end;
 
 { ---- Keys: reading and writing ---- }
 
+{ without a password it answers 0, which makes the reading fail, instead of
+  asking at the terminal as OpenSSL would }
 function GivePassword(Buf: PAnsiChar; Size, RwFlag: LongInt;
   UserData: Pointer): LongInt; cdecl;
 var
@@ -1237,6 +1347,7 @@ begin
   P := PPasswordData(UserData);
   if P = nil then
     Exit(0);
+  { so the caller can tell a wrong password from a damaged file }
   P^.Asked := True;
   Result := Length(P^.Password);
   if (Result = 0) or (Result > Size) then
@@ -1244,6 +1355,7 @@ begin
   Move(P^.Password[1], Buf^, Result);
 end;
 
+{ all bytes out of a memory BIO }
 function BioText(Bio: Pointer): string;
 var
   Buf: array[0..4095] of AnsiChar;
@@ -1261,6 +1373,7 @@ begin
   until N <= 0;
 end;
 
+{ takes over the key, which is freed with the object }
 constructor TKeyBase.CreateFrom(AKey: Pointer);
 begin
   inherited Create;
@@ -1275,6 +1388,7 @@ begin
   inherited Destroy;
 end;
 
+{ the key as DER. The first call without a buffer gives the length }
 function DerOf(Key: Pointer; Secret: Boolean): string;
 var
   N: LongInt;
@@ -1287,6 +1401,7 @@ begin
   Need(N > 0, 'key');
   Result := '';
   SetLength(Result, N);
+  { the call moves the pointer on, so it gets a copy }
   P := PAnsiChar(Result);
   if Secret then
     i2d_PrivateKey(Key, @P)
@@ -1294,6 +1409,7 @@ begin
     i2d_PUBKEY(Key, @P);
 end;
 
+{ the kind of a key, and for EC the curve }
 procedure TKeyBase.FindKind;
 var
   Id: LongInt;
@@ -1309,9 +1425,12 @@ begin
     EVP_PKEY_EC:
       begin
         FKind := kkEC;
+        { the curve is read out of the DER form, as the functions for it
+          differ between the versions of OpenSSL }
         R := Asn1.NewReader(DerOf(FKey, False));
         R := R.Enter;
         Alg := R.Enter;
+        { the first name says EC, the second one which curve }
         Alg.ReadOid;
         Oid := '';
         if Alg.PeekTag = ASN1_OID then
@@ -1325,16 +1444,19 @@ begin
         raise EUnsupportedAlgorithm.CreateFmt('Curve %s is not supported',
           [Oid]);
       end;
+  { such as DSA or Ed448 }
   else
     raise EUnsupportedAlgorithm.CreateFmt('Unsupported key type (%d)', [Id]);
   end;
 end;
 
+{ in bits }
 function TKeyBase.KeySize: Integer;
 begin
   Result := EVP_PKEY_bits(FKey);
 end;
 
+{ a key file in any of the PEM forms, encrypted or not }
 function LoadPemPrivateKey(const Pem: string; const Password: string):
   TPrivateKey;
 var
@@ -1353,6 +1475,8 @@ begin
   if Key = nil then
   begin
     Reason := OpenSslReason;
+    { the same exceptions as in Python, where a missing password is a
+      TypeError }
     if Data.Asked and (Password = '') then
       raise EPyTypeError.Create('Password was not given but private key is' +
         ' encrypted');
@@ -1361,6 +1485,8 @@ begin
     raise EPyValueError.CreateFmt('Could not deserialize key data (%s)',
       [Reason]);
   end;
+  { in Python this is an error as well: the caller believes that the file is
+    protected }
   if (Password <> '') and not Data.Asked then
   begin
     EVP_PKEY_free(Key);
@@ -1370,6 +1496,7 @@ begin
   Result := TPrivateKey.CreateFrom(Key);
 end;
 
+{ finds out by itself if it is PKCS #1, SEC1 or PKCS #8 }
 function LoadDerPrivateKey(const Der: string): TPrivateKey;
 var
   P: PAnsiChar;
@@ -1384,6 +1511,7 @@ begin
   Result := TPrivateKey.CreateFrom(Key);
 end;
 
+{ a public key has no password }
 function LoadPemPublicKey(const Pem: string): TPublicKey;
 var
   Bio, Key: Pointer;
@@ -1429,14 +1557,18 @@ begin
     Asn1.EncodeOctets(Key));
 end;
 
+{ keys are made from numbers by writing them as DER and reading that back;
+  this works with every version of OpenSSL }
 function RsaPublicKey(const N, E: string): TPublicKey;
 begin
   Result := LoadDerPublicKey(PublicInfo(OID_RSA, Asn1.EncodeNull,
+    { first N, then E }
     Asn1.EncodeSequence(Asn1.EncodeUnsigned(N) + Asn1.EncodeUnsigned(E))));
 end;
 
 function RsaPrivateKey(const Numbers: TRsaNumbers): TPrivateKey;
 begin
+  { the version 0 and the eight numbers of PKCS #1 }
   Result := LoadDerPrivateKey(PrivateInfo(OID_RSA, Asn1.EncodeNull,
     Asn1.EncodeSequence(Asn1.EncodeInteger(0) +
     Asn1.EncodeUnsigned(Numbers.N) + Asn1.EncodeUnsigned(Numbers.E) +
@@ -1447,11 +1579,14 @@ end;
 
 function EcPublicKey(Curve: TCurve; const Point: string): TPublicKey;
 begin
+  { 4 means that both coordinates follow; the short form with one of them is
+    not taken }
   if (Length(Point) <> 2 * CURVE_BYTES[Curve] + 1) or (Point[1] <> #4) then
     raise EPyValueError.Create('Unsupported elliptic curve point type');
   try
     Result := LoadDerPublicKey(PublicInfo(OID_EC,
       Asn1.EncodeOid(CURVE_OIDS[Curve]), Point));
+  { OpenSSL checks that the point is on the curve }
   except
     on E: EPyValueError do
       raise EPyValueError.Create('Invalid EC key. Key is not on the curve' +
@@ -1475,6 +1610,7 @@ function EcPrivateKey(Curve: TCurve; const Number, Point: string):
 begin
   Result := LoadDerPrivateKey(PrivateInfo(OID_EC,
     Asn1.EncodeOid(CURVE_OIDS[Curve]),
+    { SEC1: version 1, the number, and in the field [1] the public point }
     Asn1.EncodeSequence(Asn1.EncodeInteger(1) +
     Asn1.EncodeOctets(FixedSize(Number, CURVE_BYTES[Curve])) +
     Asn1.EncodeTlv(ASN1_CONTEXT or ASN1_CONSTRUCTED or 1,
@@ -1487,6 +1623,7 @@ begin
     raise EPyValueError.CreateFmt('An %s key is 32 bytes long', [What]);
 end;
 
+{ the public key is 32 bytes and has no parameters }
 function Ed25519PublicKey(const Raw: string): TPublicKey;
 begin
   Need32(Raw, 'Ed25519 public');
@@ -1496,6 +1633,7 @@ end;
 function Ed25519PrivateKey(const Raw: string): TPrivateKey;
 begin
   Need32(Raw, 'Ed25519 private');
+  { PKCS #8 wraps the 32 bytes in an octet string twice }
   Result := LoadDerPrivateKey(PrivateInfo(OID_ED25519, '',
     Asn1.EncodeOctets(Raw)));
 end;
@@ -1513,6 +1651,7 @@ begin
     Asn1.EncodeOctets(Raw)));
 end;
 
+{ makes a key of any kind; the two options are given as text }
 function Generate(Id: LongInt; const Name, Value, Name2, Value2: string):
   TPrivateKey;
 var
@@ -1537,6 +1676,7 @@ begin
   Result := TPrivateKey.CreateFrom(Key);
 end;
 
+{ 3 is allowed for old programs only }
 function GenerateRsaKey(KeySize: Integer; PublicExponent: Integer):
   TPrivateKey;
 begin
@@ -1552,6 +1692,8 @@ end;
 
 function GenerateEcKey(Curve: TCurve): TPrivateKey;
 begin
+  { the curve is stored by its name, not by its numbers, as many programs read
+    nothing else }
   Result := Generate(EVP_PKEY_EC, 'ec_paramgen_curve', CURVE_NAMES[Curve],
     'ec_param_enc', 'named_curve');
 end;
@@ -1568,6 +1710,8 @@ end;
 
 { ---- Keys: signatures ---- }
 
+{ the options for a signature or an encryption. Salt is a word of OpenSSL:
+  digest, max or auto }
 procedure SetRsaPadding(Ctx: Pointer; Padding: TRsaPadding; Hash: THashName;
   const Salt: string);
 begin
@@ -1579,6 +1723,7 @@ begin
       begin
         Need(EVP_PKEY_CTX_ctrl_str(Ctx, 'rsa_padding_mode', 'pss') > 0,
           'padding');
+        { the mask uses the same hash as the message }
         Need(EVP_PKEY_CTX_ctrl_str(Ctx, 'rsa_mgf1_md',
           PAnsiChar(HASH_NAMES[Hash])) > 0, 'MGF1');
         Need(EVP_PKEY_CTX_ctrl_str(Ctx, 'rsa_pss_saltlen',
@@ -1605,6 +1750,8 @@ begin
       ' signatures');
 end;
 
+{ hashes the data and signs the hash; Ed25519 has its hash built in and must
+  not be given one }
 function TPrivateKey.Sign(const Data: string; Hash: THashName;
   Padding: TRsaPadding; SaltAsHash: Boolean): string;
 var
@@ -1620,23 +1767,28 @@ begin
       Md := HashOf(Hash);
     PCtx := nil;
     Need(EVP_DigestSignInit(Ctx, @PCtx, Md, nil, FKey) = 1, 'signature');
+    { the length of the salt: as long as the hash is what JWT and TLS demand,
+      the longest possible is the usual choice in Python }
     if (FKind = kkRSA) and SaltAsHash then
       SetRsaPadding(PCtx, Padding, Hash, 'digest')
     else if FKind = kkRSA then
       SetRsaPadding(PCtx, Padding, Hash, 'max');
     N := 0;
+    { the first call gives the largest length }
     Need(EVP_DigestSign(Ctx, nil, N, PAnsiChar(Data), Length(Data)) = 1,
       'signature');
     Result := '';
     SetLength(Result, N);
     Need(EVP_DigestSign(Ctx, PAnsiChar(Result), N, PAnsiChar(Data),
       Length(Data)) = 1, 'signature');
+    { an ECDSA signature may be shorter }
     SetLength(Result, N);
   finally
     EVP_MD_CTX_free(Ctx);
   end;
 end;
 
+{ raises if the signature is wrong and returns otherwise, as in Python }
 procedure TPublicKey.Verify(const Signature, Data: string; Hash: THashName;
   Padding: TRsaPadding);
 var
@@ -1653,9 +1805,11 @@ begin
     PCtx := nil;
     Need(EVP_DigestVerifyInit(Ctx, @PCtx, Md, nil, FKey) = 1, 'signature');
     if FKind = kkRSA then
+      { any length of the salt will do }
       SetRsaPadding(PCtx, Padding, Hash, 'auto');
     Ok := EVP_DigestVerify(Ctx, PAnsiChar(Signature), Length(Signature),
       PAnsiChar(Data), Length(Data)) = 1;
+    { a wrong signature leaves an error behind }
     ERR_clear_error();
   finally
     EVP_MD_CTX_free(Ctx);
@@ -1667,6 +1821,8 @@ end;
 
 { ---- Keys: encryption and exchange ---- }
 
+{ RSA takes only a little: the size of the key less the padding. For more one
+  encrypts a random key with it }
 function TPublicKey.Encrypt(const Data: string; Padding: TRsaPadding;
   Hash: THashName): string;
 var
@@ -1688,6 +1844,7 @@ begin
     Result := '';
     SetLength(Result, N);
     if EVP_PKEY_encrypt(Ctx, PAnsiChar(Result), N, PAnsiChar(Data),
+      { the data are too long }
       Length(Data)) <> 1 then
     begin
       ERR_clear_error();
@@ -1709,6 +1866,7 @@ begin
     raise EUnsupportedAlgorithm.Create('only RSA keys decrypt');
   if Padding = rpPSS then
     raise EUnsupportedAlgorithm.Create('PSS is a padding for signatures');
+  { no other length can be right }
   if Length(Data) <> (KeySize + 7) div 8 then
     raise EPyValueError.Create('Ciphertext length must be equal to key size.');
   Ctx := EVP_PKEY_CTX_new(FKey, nil);
@@ -1732,6 +1890,7 @@ begin
   end;
 end;
 
+{ the same secret from our private key and the public key of the other side }
 function TPrivateKey.Exchange(Peer: TPublicKey): string;
 var
   Ctx: Pointer;
@@ -1739,6 +1898,7 @@ var
 begin
   if not (FKind in [kkEC, kkX25519]) then
     raise EUnsupportedAlgorithm.Create('only EC and X25519 keys exchange');
+  { different curves have nothing in common }
   if (Peer.Kind <> FKind) or ((FKind = kkEC) and (Peer.Curve <> FCurve)) then
     raise EPyValueError.Create('peer_public_key and self are not on the same' +
       ' curve');
@@ -1751,6 +1911,7 @@ begin
     Need(EVP_PKEY_derive(Ctx, nil, N) = 1, 'key exchange');
     Result := '';
     SetLength(Result, N);
+    { fails for a point that leads to a secret of zeros }
     if EVP_PKEY_derive(Ctx, PAnsiChar(Result), N) <> 1 then
     begin
       ERR_clear_error();
@@ -1768,6 +1929,7 @@ function TPublicKey.ToPem: string;
 var
   Bio: Pointer;
 begin
+  { OpenSSL writes into memory and not into a file }
   Bio := BIO_new(BIO_s_mem());
   Need(Bio <> nil, 'BIO_new');
   try
@@ -1783,16 +1945,19 @@ begin
   Result := DerOf(FKey, False);
 end;
 
+{ the key itself, without the names around it }
 function PublicBits(Key: Pointer): string;
 var
   R: TAsn1Reader;
 begin
   R := Asn1.NewReader(DerOf(Key, False));
   R := R.Enter;
+  { skips the algorithm }
   R.Enter;
   Result := R.ReadBitString;
 end;
 
+{ 32 bytes for 25519; for EC a 4 and both coordinates }
 function TPublicKey.RawBytes: string;
 begin
   if FKind = kkRSA then
@@ -1800,6 +1965,7 @@ begin
   Result := PublicBits(FKey);
 end;
 
+{ a public key has only N and E, and the rest is '' }
 procedure ClearNumbers(out Numbers: TRsaNumbers);
 begin
   Numbers.N := '';
@@ -1825,11 +1991,13 @@ begin
   Result.E := R.ReadUnsigned;
 end;
 
+{ the DER form of a key is unique }
 function TPublicKey.SameAs(Other: TPublicKey): Boolean;
 begin
   Result := ToDer = Other.ToDer;
 end;
 
+{ base64 in lines of 64 characters between the two marks }
 function PemBlock(const Name, Der: string): string;
 const
   ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz' +
@@ -1855,6 +2023,7 @@ begin
   I := 1;
   while I <= Length(Der) do
   begin
+    { three bytes become four characters of 6 bits }
     V := Ord(Der[I]) shl 16;
     if I + 1 <= Length(Der) then
       V := V or Ord(Der[I + 1]) shl 8;
@@ -1865,6 +2034,7 @@ begin
     if I + 1 <= Length(Der) then
       Put(ALPHABET[(V shr 6) and 63 + 1])
     else
+      { the = stand for bytes that are missing }
       Put('=');
     if I + 2 <= Length(Der) then
       Put(ALPHABET[V and 63 + 1])
@@ -1887,6 +2057,7 @@ begin
   Pass := nil;
   if Password <> '' then
   begin
+    { the password is turned into a key by PBKDF2, which PKCS #8 describes }
     Cipher := EVP_get_cipherbyname('aes-256-cbc');
     Pass := PAnsiChar(Password);
   end;
@@ -1901,6 +2072,8 @@ begin
   end;
 end;
 
+{ the old forms that some programs still want; these are never encrypted here
+  }
 function TPrivateKey.ToTraditionalPem: string;
 begin
   case FKind of
@@ -1919,9 +2092,11 @@ end;
 
 function TPrivateKey.PublicKey: TPublicKey;
 begin
+  { written and read again, so that the new object owns a key of its own }
   Result := LoadDerPublicKey(DerOf(FKey, False));
 end;
 
+{ the secret number of an EC key, or the 32 bytes of 25519 }
 function TPrivateKey.RawBytes: string;
 var
   R: TAsn1Reader;
@@ -1930,10 +2105,13 @@ begin
     raise EUnsupportedAlgorithm.Create('an RSA key has no raw form');
   R := Asn1.NewReader(ToDer);
   R := R.Enter;
+  { the version }
   R.ReadInteger;
   if FKind = kkEC then
+    { SEC1 has the number right after it }
     Exit(R.Expect(ASN1_OCTET_STRING));
   R.Enter;
+  { PKCS #8: an octet string within an octet string }
   R := Asn1.NewReader(R.Expect(ASN1_OCTET_STRING));
   Result := R.Expect(ASN1_OCTET_STRING);
 end;
@@ -1946,6 +2124,7 @@ begin
     raise EUnsupportedAlgorithm.Create('not an RSA key');
   R := Asn1.NewReader(ToDer);
   R := R.Enter;
+  { the version, then the eight numbers in the order of PKCS #1 }
   R.ReadInteger;
   ClearNumbers(Result);
   Result.N := R.ReadUnsigned;

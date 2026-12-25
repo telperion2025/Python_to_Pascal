@@ -142,6 +142,7 @@ uses
   {$IFDEF UNIX}BaseUnix,{$ENDIF} StringX;
 
 const
+  { values begin at a multiple of this size, as in dumb.py }
   DBM_BLOCKSIZE = 512;
 
 { ---- byte helpers ---- }
@@ -152,6 +153,7 @@ var
 begin
   Result := nil;
   SetLength(Result, System.Length(S));
+  { every character of a string is one byte here }
   for I := 1 to System.Length(S) do
     Result[I - 1] := Byte(S[I]);
 end;
@@ -170,6 +172,7 @@ function BytesReprDbm(const B: string): string; forward;
 function OSErrorText(ErrNo: Integer;
   const Msg, Path: string): string;
 begin
+  { the same text as str() of an OSError, with and without a file }
   if Path = '' then
     Result := Format('[Errno %d] %s', [ErrNo, Msg])
   else
@@ -179,6 +182,7 @@ end;
 
 function Hex2Lower(V: Integer): string;
 begin
+  { the high four bits first }
   Result := '0123456789abcdef'[(V shr 4) + 1] +
     '0123456789abcdef'[(V and 15) + 1];
 end;
@@ -191,6 +195,7 @@ var
 begin
   HasSq := False;
   HasDq := False;
+  { look which quotes occur in the text }
   for I := 1 to System.Length(B) do
   begin
     if B[I] = Chr(39) then
@@ -198,6 +203,7 @@ begin
     if B[I] = '"' then
       HasDq := True;
   end;
+  { double quotes only if that saves escaping, as Python does }
   if HasSq and (not HasDq) then
     Q := '"'
   else
@@ -206,6 +212,7 @@ begin
   for I := 1 to System.Length(B) do
   begin
     V := Byte(B[I]);
+    { the quote itself, the backslash and three control characters }
     if (V = Byte(Q)) then
       Result := Result + '\' + Q
     else if V = 92 then
@@ -216,6 +223,7 @@ begin
       Result := Result + '\r'
     else if V = 9 then
       Result := Result + '\t'
+    { what can be printed in ASCII stands for itself }
     else if (V >= 32) and (V < 127) then
       Result := Result + Chr(V)
     else
@@ -226,6 +234,7 @@ end;
 
 constructor EDbmKeyError.CreateKey(const K: string);
 begin
+  { the key is kept for the caller, the message shows it as bytes }
   Key := K;
   inherited Create(BytesReprDbm(K));
 end;
@@ -236,6 +245,7 @@ var
 begin
   Result := '';
   for I := 1 to System.Length(S) do
+    { ASCII stays as it is, the rest takes two bytes in UTF-8 }
     if Byte(S[I]) < $80 then
       Result := Result + S[I]
     else
@@ -253,6 +263,7 @@ begin
   I := 1;
   while I <= System.Length(S) do
   begin
+    { two bytes make one code point up to U+00FF }
     if (Byte(S[I]) and $E0 = $C0) and (I < System.Length(S)) then
     begin
       Result := Result + Chr(((Byte(S[I]) and $1F) shl 6) or
@@ -275,6 +286,7 @@ var
 begin
   HasSq := False;
   HasDq := False;
+  { look which quotes occur in the text }
   for I := 1 to System.Length(B) do
   begin
     if B[I] = Chr(39) then
@@ -282,6 +294,7 @@ begin
     if B[I] = '"' then
       HasDq := True;
   end;
+  { double quotes only if that saves escaping, as Python does }
   if HasSq and (not HasDq) then
     Q := '"'
   else
@@ -290,6 +303,7 @@ begin
   for I := 1 to System.Length(B) do
   begin
     V := Byte(B[I]);
+    { the quote itself, the backslash and three control characters }
     if (V = Byte(Q)) then
       Result := Result + '\' + Q
     else if V = 92 then
@@ -302,6 +316,7 @@ begin
       Result := Result + '\t'
     else if (V >= 32) and (V < 127) and (V <> 173) then
       Result := Result + Chr(V)
+    { Latin-1 letters and signs; U+00AD, the soft hyphen, is escaped }
     else if (V >= 160) and (V <> 173) then
       Result := Result + Chr(V)
     else
@@ -319,6 +334,7 @@ begin
   FS := TFileStream.Create(Path, fmOpenRead or fmShareDenyNone);
   try
     N := FS.Size;
+    { an empty file gives an empty array }
     if N > 0 then
     begin
       SetLength(Result, N);
@@ -336,6 +352,7 @@ var
 begin
   Result := False;
   Size := 0;
+  { no exception for a missing file }
   if not SysUtils.FileExists(Path) then
     Exit;
   FS := TFileStream.Create(Path, fmOpenRead or fmShareDenyNone);
@@ -362,6 +379,7 @@ function AdjustedMode(Mode: Integer): Integer;
 var
   Um: Integer;
 begin
+  { the mask can only be read by setting it, so set it back at once }
   Um := libc_umask_h(0);
   libc_umask_h(Um);
   Result := Mode and (not Um);
@@ -373,6 +391,7 @@ procedure ChmodRaise(const Path: string; Mode: Integer);
 var
   Attr: LongInt;
 begin
+  { -1: there is no such file }
   Attr := FileGetAttr(Path);
   if Attr = -1 then
     raise EDbmOSError.Create(OSErrorText(2,
@@ -403,8 +422,10 @@ var
   Magic: UInt32;
   I: Integer;
 begin
+  { '' with Known = True: a file is there, but its kind is unknown }
   Result := '';
   Known := True;
+  { the names that the different kinds of databases use }
   FDat := Filename + '.dat';
   FDir := Filename + '.dir';
   FPag := Filename + '.pag';
@@ -416,11 +437,14 @@ begin
     CPython falls through when ndbm cannot open it }
   if SysUtils.FileExists(FDat) then
   begin
+    { the dumb kind has an index next to the data }
     if FileSizeDbm(FDir, Sz) then
     begin
+      { a new database without any key }
       if Sz = 0 then
         Exit('dbm.dumb');
       try
+        { each line of the index begins with the repr of a key }
         Data := ReadAllBytes(FDir);
       except
         Data := nil;
@@ -435,18 +459,22 @@ begin
     Known := False;
     Exit('');
   end;
+  { one file with exactly this name: look at its first bytes }
   try
     Data := ReadAllBytes(Filename);
   except
     Known := False;
     Exit('');
   end;
+  { too short to tell }
   if System.Length(Data) < 4 then
     Exit('');
+  { the first four bytes as a number, lowest byte first }
   Magic := UInt32(Data[0]) or
     (UInt32(Data[1]) shl 8) or
     (UInt32(Data[2]) shl 16) or
     (UInt32(Data[3]) shl 24);
+  { the three magic numbers of GNU dbm }
   if (Magic = $13579ACE) or (Magic = $13579ACD) or
     (Magic = $13579ACF) then
     Exit('dbm.gnu');
@@ -454,6 +482,7 @@ begin
     no-op returning "" in 3.12) }
   if System.Length(Data) >= 16 then
   begin
+    { the place where Berkeley DB has its magic number }
     Magic := UInt32(Data[12]) or
       (UInt32(Data[13]) shl 8) or
       (UInt32(Data[14]) shl 16) or
@@ -471,8 +500,10 @@ constructor TDumbDbm.Create(const FileBasename: string;
   Mode: Integer; const Flag: string);
 begin
   inherited Create;
+  { the rights for new files, already without those of the umask }
   FMode := Mode;
   FReadOnly := Flag = 'r';
+  { the index, the data and the last copy of the index }
   FDirFile := FileBasename + '.dir';
   FDatFile := FileBasename + '.dat';
   FBakFile := FileBasename + '.bak';
@@ -481,12 +512,14 @@ begin
   FIndexSiz := nil;
   FModified := False;
   FClosed := False;
+  { the data file must be there before the index is read }
   CreateFiles(Flag);
   UpdateIndex(Flag);
 end;
 
 destructor TDumbDbm.Destroy;
 begin
+  { writes the index if something was changed }
   Close;
   inherited Destroy;
 end;
@@ -508,14 +541,17 @@ var
 begin
   if Flag = 'n' then
   begin
+    { 'n' always begins with an empty database }
     for P in [FDatFile, FBakFile, FDirFile] do
       SysUtils.DeleteFile(P);
   end;
   if not SysUtils.FileExists(FDatFile) then
   begin
+    { only 'c' and 'n' may create the files }
     if (Flag <> 'c') and (Flag <> 'n') then
       raise EDbmOSError.Create(OSErrorText(2,
         'No such file or directory', FDatFile));
+    { an empty file with the right permissions }
     FS := TFileStream.Create(FDatFile,
       fmCreate or fmShareDenyNone);
     FS.Free;
@@ -536,19 +572,23 @@ begin
   FIndexKeys := nil;
   FIndexPos := nil;
   FIndexSiz := nil;
+  { no index yet }
   if not SysUtils.FileExists(FDirFile) then
   begin
     if (Flag <> 'c') and (Flag <> 'n') then
       raise EDbmOSError.Create(OSErrorText(2,
         'No such file or directory', FDirFile));
+    { so the index is written when the database is closed }
     FModified := True;
     Exit;
   end;
   Data := ReadAllBytes(FDirFile);
   Text := BytesToStrDbm(Data);
   Rest := Text;
+  { one line for each key }
   while Rest <> '' do
   begin
+    { the last line may lack its line feed }
     K := Pos(#10, Rest);
     if K < 1 then
     begin
@@ -560,6 +600,7 @@ begin
       Line := Copy(Rest, 1, K - 1);
       Rest := Copy(Rest, K + 1, System.Length(Rest) - K);
     end;
+    { rstrip() of Python }
     while (System.Length(Line) > 0) and
       (Line[System.Length(Line)] in [' ', #9, #13]) do
       SetLength(Line, System.Length(Line) - 1);
@@ -568,15 +609,18 @@ begin
     { dumb.py reads the index as Latin-1 text and encodes each key back
       with Latin-1; the Ast parser takes UTF-8 source }
     Node := AstParse(Latin1ToUtf8Dbm(Line));
+    { the line is a tuple: a key, and a pair of position and size }
     Elts := JsonGet(JsonGet(JsonGet(Node, 'body').Items[0],
       'value'), 'elts');
     KeyNode := Elts.Items[0];
     PairNode := Elts.Items[1];
+    { back to one byte for each character }
     KeyStr := Utf8ToLatin1Dbm(JsonGet(KeyNode, 'value').StringValue);
     PosNode := JsonGet(PairNode, 'elts').Items[0];
     SizNode := JsonGet(PairNode, 'elts').Items[1];
     PosV := JsonGet(PosNode, 'value').IntValue;
     SizV := JsonGet(SizNode, 'value').IntValue;
+    { a key that was written again: the later line counts }
     P2 := FindIndex(KeyStr);
     if P2 >= 0 then
     begin
@@ -595,6 +639,7 @@ begin
   end;
 end;
 
+{ writes the whole index anew }
 procedure TDumbDbm.CommitInternal;
 var
   FS: TFileStream;
@@ -602,8 +647,10 @@ var
   Entry: string;
   Data: TByteArray;
 begin
+  { nothing to do, or no longer allowed }
   if FClosed or (not FModified) then
     Exit;
+  { the old index is kept as a copy with the ending .bak }
   SysUtils.DeleteFile(FBakFile);
   SysUtils.RenameFile(FDirFile, FBakFile);
   FS := TFileStream.Create(FDirFile,
@@ -612,6 +659,7 @@ begin
     ChmodFile(FDirFile);
     for I := 0 to High(FIndexKeys) do
     begin
+      { for example 'key', (512, 20) }
       Entry := Format('%s, (%d, %d)' + #10,
         [Latin1Repr(FIndexKeys[I]),
         FIndexPos[I], FIndexSiz[I]]);
@@ -634,6 +682,7 @@ begin
     Exit;
   try
     CommitInternal;
+  { closed in any case, even if writing failed }
   finally
     FClosed := True;
     FIndexKeys := nil;
@@ -653,6 +702,7 @@ function TDumbDbm.FindIndex(const Key: string): Integer;
 var
   I: Integer;
 begin
+  { -1: no such key; a plain search from the front }
   Result := -1;
   for I := 0 to High(FIndexKeys) do
     if FIndexKeys[I] = Key then
@@ -670,14 +720,17 @@ begin
   Idx := FindIndex(Key);
   if Idx < 0 then
     raise EDbmKeyError.CreateKey(Key);
+  { the data file is opened for each access, as in dumb.py }
   FS := TFileStream.Create(FDatFile,
     fmOpenRead or fmShareDenyNone);
   try
+    { the index knows where the value begins and how long it is }
     FS.Seek(FIndexPos[Idx], soFromBeginning);
     SetLength(Buf, FIndexSiz[Idx]);
     if FIndexSiz[Idx] > 0 then
     begin
       Got := FS.Read(Buf[0], FIndexSiz[Idx]);
+      { a damaged file may be shorter than the index says }
       SetLength(Buf, Got);
     end;
   finally
@@ -697,12 +750,16 @@ begin
   FS := TFileStream.Create(FDatFile,
     fmOpenReadWrite or fmShareDenyNone);
   try
+    { a new value goes to the end of the file }
     Cur := FS.Seek(0, soFromEnd);
+    { round up to the next full block }
     NPos := ((Cur + DBM_BLOCKSIZE - 1) div
       DBM_BLOCKSIZE) * DBM_BLOCKSIZE;
     Pad := NPos - Cur;
+    { fill up the gap with zeros }
     if Pad > 0 then
     begin
+      { a new array is filled with zeros already }
       SetLength(Zeros, Pad);
       FS.Write(Zeros[0], Pad);
     end;
@@ -725,6 +782,7 @@ begin
   FS := TFileStream.Create(FDatFile,
     fmOpenReadWrite or fmShareDenyNone);
   try
+    { overwrite the old value; the rest of its last block stays }
     FS.Seek(Pos, soFromBeginning);
     VB := StrToBytesDbm(Val);
     if System.Length(VB) > 0 then
@@ -743,6 +801,7 @@ var
   Data: TByteArray;
   Idx: Integer;
 begin
+  { the index in memory first }
   Idx := FindIndex(Key);
   if Idx >= 0 then
   begin
@@ -758,6 +817,7 @@ begin
     FIndexPos[High(FIndexPos)] := Pos;
     FIndexSiz[High(FIndexSiz)] := Siz;
   end;
+  { then one line at the end of the index file }
   if SysUtils.FileExists(FDirFile) then
     FS := TFileStream.Create(FDirFile,
       fmOpenWrite or fmShareDenyNone)
@@ -785,8 +845,10 @@ begin
     raise EDbmOSError.Create(
       'The database is opened for reading only');
   VerifyOpen;
+  { the index on disk is out of date until the next commit }
   FModified := True;
   Idx := FindIndex(Key);
+  { a new key }
   if Idx < 0 then
   begin
     AddVal(Val, Pos, Siz);
@@ -796,15 +858,18 @@ begin
   begin
     Pos := FIndexPos[Idx];
     Siz := FIndexSiz[Idx];
+    { the number of blocks of the old and of the new value }
     OldBlocks := (Siz + DBM_BLOCKSIZE - 1) div DBM_BLOCKSIZE;
     NewBlocks := (System.Length(Val) + DBM_BLOCKSIZE - 1) div
       DBM_BLOCKSIZE;
+    { fits into the old place }
     if NewBlocks <= OldBlocks then
     begin
       SetVal(Pos, Val, NewSiz);
       FIndexPos[Idx] := Pos;
       FIndexSiz[Idx] := NewSiz;
     end
+    { too long: put it at the end; the old place is lost }
     else
     begin
       AddVal(Val, NewPos, NewSiz);
@@ -826,6 +891,7 @@ begin
   Idx := FindIndex(Key);
   if Idx < 0 then
     raise EDbmKeyError.CreateKey(Key);
+  { close the gap in the three lists }
   for I := Idx to System.Length(FIndexKeys) - 2 do
   begin
     FIndexKeys[I] := FIndexKeys[I + 1];
@@ -835,6 +901,7 @@ begin
   SetLength(FIndexKeys, System.Length(FIndexKeys) - 1);
   SetLength(FIndexPos, System.Length(FIndexPos) - 1);
   SetLength(FIndexSiz, System.Length(FIndexSiz) - 1);
+  { written at once, as in dumb.py }
   CommitInternal;
 end;
 
@@ -849,6 +916,7 @@ begin
   if FClosed then
     raise EDbmOSError.Create(
       'DBM object has already been closed');
+  { a copy, since the list may change while the caller uses it }
   Result := System.Copy(FIndexKeys);
 end;
 
@@ -862,6 +930,7 @@ begin
   for I := 0 to High(FIndexKeys) do
   begin
     Result[I].Key := FIndexKeys[I];
+    { reads each value from the file }
     Result[I].Value := GetItem(FIndexKeys[I]);
   end;
 end;
@@ -878,6 +947,7 @@ function DumbOpen(const Filename: string;
   const Flag: string = 'c';
   Mode: Integer = $1A6): TDumbDbm;
 begin
+  { only the first letter would count elsewhere; here it must be exact }
   if (Flag <> 'r') and (Flag <> 'w') and
     (Flag <> 'c') and (Flag <> 'n') then
     raise EDbmValueError.Create(
@@ -893,12 +963,14 @@ var
   Known: Boolean;
   Res: string;
 begin
+  { 'n' does not look at what is there }
   if Pos('n', Flag) > 0 then
     Res := ''
   else
     Res := DbmWhichDb(Filename, Known);
   if Pos('n', Flag) > 0 then
     Known := False;
+  { no database under this name }
   if not Known then
   begin
     if (Pos('c', Flag) > 0) or (Pos('n', Flag) > 0) then
@@ -908,9 +980,11 @@ begin
         'db file doesn''t exist; use ''c'' or ''n'' flag to create a new db');
     Exit;
   end;
+  { there is a file, but of no known kind }
   if Res = '' then
     raise EDbmError.Create(
       'db type could not be determined');
+  { a kind that needs a library }
   if Res <> 'dbm.dumb' then
     raise EDbmError.Create(Format(
       'db type is %s, but the module is not available', [Res]));
@@ -924,9 +998,11 @@ constructor TShelf.Create(D: TDumbDbm;
   Writeback: Boolean = False);
 begin
   inherited Create;
+  { the shelf owns the database from now on }
   FDict := D;
   FClosed := False;
   FProtocol := Protocol;
+  { with writeback, values that were read are written again on closing }
   FWriteback := Writeback;
   FCacheKeys := nil;
   FCacheVals := nil;
@@ -939,6 +1015,7 @@ begin
   except
     { like Shelf.__del__ during shutdown: errors are dropped }
   end;
+  { only when Close did not get as far as freeing it }
   if FDict <> nil then
     FDict.Free;
   inherited Destroy;
@@ -966,6 +1043,7 @@ procedure TShelf.CacheSet(const Key: string;
 var
   Idx: Integer;
 begin
+  { replace the value of a known key }
   Idx := CacheFind(Key);
   if Idx >= 0 then
   begin
@@ -985,6 +1063,7 @@ begin
   Idx := CacheFind(Key);
   if Idx < 0 then
     Exit;
+  { close the gap in both lists }
   for I := Idx to System.Length(FCacheKeys) - 2 do
   begin
     FCacheKeys[I] := FCacheKeys[I + 1];
@@ -999,10 +1078,12 @@ var
   Idx: Integer;
   Raw: string;
 begin
+  { without writeback the cache is always empty }
   Idx := CacheFind(Key);
   if Idx >= 0 then
     Exit(FCacheVals[Idx]);
   CheckOpen;
+  { the value is the text of a pickle }
   Raw := FDict.GetItem(Key);
   Result := PickleLoads(StrToBytesDbm(Raw));
   if FWriteback then
@@ -1014,8 +1095,10 @@ procedure TShelf.SetItem(const Key: string;
 var
   Data: TByteArray;
 begin
+  { the cache gets the value too, as the caller may change it later }
   if FWriteback then
     CacheSet(Key, V);
+  { pickled before the check, so its error comes first }
   Data := PickleDumps(V, FProtocol);
   CheckOpen;
   FDict.SetItem(Key, BytesToStrDbm(Data));
@@ -1024,6 +1107,7 @@ end;
 procedure TShelf.DelItem(const Key: string);
 begin
   CheckOpen;
+  { raises when the key is missing, then the cache stays as it was }
   FDict.DelItem(Key);
   CacheRemove(Key);
 end;
@@ -1039,6 +1123,7 @@ function TShelf.GetOr(const Key: string;
   out V: TPickleValue): Boolean;
 begin
   CheckOpen;
+  { no exception for a missing key }
   if FDict.Contains(Key) then
   begin
     V := GetItem(Key);
@@ -1073,15 +1158,19 @@ begin
     off and the cache in place, as in CPython }
   if FWriteback and (System.Length(FCacheKeys) > 0) then
   begin
+    { copies, because SetItem works on the same lists }
     SavedKeys := System.Copy(FCacheKeys);
     SavedVals := Copy(FCacheVals);
+    { otherwise SetItem would fill the cache again }
     FWriteback := False;
     for I := 0 to High(SavedKeys) do
       SetItem(SavedKeys[I], SavedVals[I]);
     FWriteback := True;
+    { everything is on disk now }
     FCacheKeys := nil;
     FCacheVals := nil;
   end;
+  { the database writes its index }
   if not FClosed then
     FDict.Sync;
 end;
@@ -1095,6 +1184,7 @@ begin
     if not FClosed then
       FDict.Close;
   finally
+    { also after an error, so that the files are released }
     if not FClosed then
     begin
       FDict.Free;
@@ -1111,6 +1201,7 @@ function ShelfOpen(const Filename: string;
 var
   D: TDumbDbm;
 begin
+  { finds out the kind of the database, or makes a new one }
   D := DbmOpenFile(Filename, Flag);
   Result := TShelf.Create(D, Protocol, Writeback);
 end;

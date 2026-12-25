@@ -231,14 +231,17 @@ begin
   Result := '''';
   for I := 1 to Length(S) do
   begin
+    { the text is taken byte by byte }
     B := Byte(Ord(S[I]));
     case B of
+      { a quote gets a backslash in front }
       39: Result := Result + '\''';
       92: Result := Result + '\\';
       10: Result := Result + '\n';
       13: Result := Result + '\r';
       9: Result := Result + '\t';
     else
+      { other control characters as hex numbers }
       if (B < 32) or (B = 127) then
         Result := Result + Format('\x%.2x', [B])
       else
@@ -281,6 +284,7 @@ begin
   Result := nil;
   Start := 1;
   for I := 1 to Length(S) + 1 do
+    { one step past the end closes the last part }
     if (I > Length(S)) or (S[I] = Sep) then
     begin
       SetLength(Result, Length(Result) + 1);
@@ -297,6 +301,7 @@ begin
   Start := 1;
   Count := 0;
   for I := 1 to Length(S) do
+    { after so many cuts the rest stays in one piece }
     if (S[I] = Sep) and (Count < MaxSplit) then
     begin
       SetLength(Result, Length(Result) + 1);
@@ -333,6 +338,7 @@ procedure Shl128(var Hi, Lo: UInt64; N: Integer);
 begin
   if N = 0 then
     Exit;
+  { the low half moves into the high half }
   if N >= 64 then
   begin
     Hi := Lo shl (N - 64);
@@ -340,6 +346,7 @@ begin
   end
   else
   begin
+    { the bits that leave Lo come in at the bottom of Hi }
     Hi := (Hi shl N) or (Lo shr (64 - N));
     Lo := Lo shl N;
   end;
@@ -363,6 +370,7 @@ end;
 
 function Cmp128(AHi, ALo, BHi, BLo: UInt64): Integer;
 begin
+  { the high half decides first }
   if AHi < BHi then
     Exit(-1);
   if AHi > BHi then
@@ -378,20 +386,25 @@ function ExtractBits(Hi, Lo: UInt64; Shift, Width: Integer): UInt64;
 var
   Mask: UInt64;
 begin
+  { a shift by 64 would do nothing, so take all ones at once }
   if Width >= 64 then
     Mask := High(UInt64)
   else
     Mask := (UInt64(1) shl Width) - 1;
+  { only bits from the high half }
   if Shift >= 64 then
     Result := (Hi shr (Shift - 64)) and Mask
+  { only bits from the low half }
   else if Shift + Width <= 64 then
     Result := (Lo shr Shift) and Mask
   else
+    { some of both }
     Result := ((Lo shr Shift) or (Hi shl (64 - Shift))) and Mask;
 end;
 
 function V4Mask(PrefixLen: Integer): UInt32;
 begin
+  { a shift by 32 would do nothing at all }
   if PrefixLen = 0 then
     Result := 0
   else if PrefixLen >= 32 then
@@ -402,11 +415,13 @@ end;
 
 procedure Mask128For(Version, PrefixLen: Integer; out MHi, MLo: UInt64);
 begin
+  { an IPv4 address only uses the low half }
   if Version = 4 then
   begin
     MHi := 0;
     MLo := UInt64(V4Mask(PrefixLen));
   end
+  { the same for shifts by 64 and more }
   else if PrefixLen = 0 then
   begin
     MHi := 0;
@@ -453,6 +468,7 @@ function ParseOctet(const OctetStr: string; out Msg: string): Integer;
 var
   I, V: Integer;
 begin
+  { a negative result means an error, with the text in Msg }
   Result := -1;
   Msg := '';
   if OctetStr = '' then
@@ -471,6 +487,7 @@ begin
     Msg := Format('At most 3 characters permitted in %s', [ReprStr(OctetStr)]);
     Exit;
   end;
+  { some systems read a leading zero as octal, so it is not allowed }
   if (OctetStr <> '0') and (OctetStr[1] = '0') then
   begin
     Msg := Format('Leading zeros are not permitted in %s', [ReprStr(OctetStr)]);
@@ -479,6 +496,7 @@ begin
   V := 0;
   for I := 1 to Length(OctetStr) do
     V := V * 10 + (Ord(OctetStr[I]) - Ord('0'));
+  { three digits can still be too much }
   if V > 255 then
   begin
     Msg := Format('Octet %d (> 255) not permitted', [V]);
@@ -506,6 +524,7 @@ begin
     if V < 0 then
       raise EAddressValueError.Create(
         Format('%s in %s', [Msg, ReprStr(IpStr)]));
+    { the first number is the highest byte }
     Result := (Result shl 8) or UInt32(V);
   end;
 end;
@@ -537,6 +556,7 @@ begin
       '%d (< 0) is not permitted as an IPv%d address', [V, Version]));
   if Version = 4 then
   begin
+    { more than 32 bits }
     if UInt64(V) > UInt64($FFFFFFFF) then
       raise EAddressValueError.Create(Format(
         '%d (>= 2**%d) is not permitted as an IPv%d address',
@@ -566,6 +586,7 @@ begin
       Msg := Format('Only hex digits permitted in %s', [ReprStr(HS)]);
       Exit;
     end;
+  { one part has 16 bits }
   if Length(HS) > 4 then
   begin
     Msg := Format('At most 4 characters permitted in %s', [ReprStr(HS)]);
@@ -592,8 +613,10 @@ begin
   Lo := 0;
   if IpStr = '' then
     raise EAddressValueError.Create('Address cannot be empty');
+  { the longest valid form has 45 characters }
   if Length(IpStr) > 45 then
   begin
+    { show only both ends of a very long text }
     if Length(IpStr) > 100 then
       raise EAddressValueError.Create(Format(
         'At most 45 characters expected in %s',
@@ -604,10 +627,12 @@ begin
       raise EAddressValueError.Create(Format(
         'At most 45 characters expected in %s', [ReprStr(IpStr)]));
   end;
+  { one more than allowed, so that too many can be noticed }
   Parts := SplitMax(IpStr, ':', 9);
   if Length(Parts) < 3 then
     raise EAddressValueError.Create(Format(
       'At least 3 parts expected in %s', [ReprStr(IpStr)]));
+  { the last part can be written like an IPv4 address }
   if Pos('.', Parts[High(Parts)]) > 0 then
   begin
     LastPart := Parts[High(Parts)];
@@ -619,6 +644,7 @@ begin
         raise EAddressValueError.Create(
           Format('%s in %s', [E.Message, ReprStr(IpStr)]));
     end;
+    { turn it into two normal parts }
     SetLength(Parts, Length(Parts) + 2);
     Parts[Length(Parts) - 2] := Format('%x', [(V4Int shr 16) and $FFFF]);
     Parts[Length(Parts) - 1] := Format('%x', [V4Int and $FFFF]);
@@ -626,6 +652,7 @@ begin
   if Length(Parts) > 9 then
     raise EAddressValueError.Create(Format(
       'At most 8 colons permitted in %s', [ReprStr(IpStr)]));
+  { an empty part inside stands for :: }
   SkipIndex := -1;
   for I := 1 to Length(Parts) - 2 do
     if Parts[I] = '' then
@@ -639,6 +666,7 @@ begin
   begin
     PartsHi := SkipIndex;
     PartsLo := Length(Parts) - SkipIndex - 1;
+    { the text begins with :: }
     if Parts[0] = '' then
     begin
       Dec(PartsHi);
@@ -647,6 +675,7 @@ begin
           'Leading '':'' only permitted as part of ''::'' in %s',
           [ReprStr(IpStr)]));
     end;
+    { the text ends with :: }
     if Parts[High(Parts)] = '' then
     begin
       Dec(PartsLo);
@@ -655,6 +684,7 @@ begin
           'Trailing '':'' only permitted as part of ''::'' in %s',
           [ReprStr(IpStr)]));
     end;
+    { so many zeros does the sign stand for }
     PartsSkipped := 8 - (PartsHi + PartsLo);
     if PartsSkipped < 1 then
       raise EAddressValueError.Create(Format(
@@ -679,6 +709,7 @@ begin
     PartsSkipped := 0;
   end;
   try
+    { the parts before the :: }
     for I := 0 to PartsHi - 1 do
     begin
       V := ParseHextet(Parts[I], Msg);
@@ -688,7 +719,9 @@ begin
       Shl128(Hi, Lo, 16);
       Lo := Lo or UInt64(V);
     end;
+    { the zeros between }
     Shl128(Hi, Lo, 16 * PartsSkipped);
+    { the parts after the :: }
     for I := Length(Parts) - PartsLo to High(Parts) do
     begin
       V := ParseHextet(Parts[I], Msg);
@@ -716,10 +749,12 @@ begin
   PctPos := Pos('%', S);
   AddrStr := S;
   ScopeId := '';
+  { after the percent sign comes the name of a network card }
   if PctPos > 0 then
   begin
     AddrStr := Copy(S, 1, PctPos - 1);
     ScopeId := Copy(S, PctPos + 1, Length(S));
+    { it must be there, and only once }
     if (ScopeId = '') or (Pos('%', ScopeId) > 0) then
       raise EAddressValueError.Create(Format(
         'Invalid IPv6 address: "%s"', [ReprStr(S)]));
@@ -746,6 +781,7 @@ begin
       '%s (len %d != %d) is not permitted as an IPv%d address',
       [BytesRepr(B), Length(B), 4, 4]));
   V := 0;
+  { the first byte is the highest one }
   for I := 0 to 3 do
     V := (V shl 8) or UInt32(B[I]);
   Result := MakeAddr(4, 0, UInt64(V));
@@ -787,6 +823,7 @@ begin
   if A.Version = 4 then
   begin
     SetLength(Result, 4);
+    { the highest byte goes first }
     for I := 0 to 3 do
       Result[I] := Byte((A.Lo shr (24 - I * 8)) and $FF);
   end
@@ -821,6 +858,7 @@ begin
   BestLen := 0;
   CurStart := -1;
   CurLen := 0;
+  { look for the longest row of zeros }
   for I := 0 to High(Hextets) do
   begin
     if Hextets[I] = '0' then
@@ -828,6 +866,7 @@ begin
       Inc(CurLen);
       if CurStart = -1 then
         CurStart := I;
+      { a later row of the same length does not count }
       if CurLen > BestLen then
       begin
         BestLen := CurLen;
@@ -835,16 +874,19 @@ begin
       end;
     end
     else
+    { the row ends here }
     begin
       CurLen := 0;
       CurStart := -1;
     end;
   end;
   Result := Hextets;
+  { a single zero is not made shorter }
   if BestLen > 1 then
   begin
     Work := Hextets;
     BestEnd := BestStart + BestLen;
+    { at the end, one more colon is needed }
     if BestEnd = Length(Work) then
     begin
       SetLength(Work, Length(Work) + 1);
@@ -856,6 +898,7 @@ begin
       SetLength(Rebuilt, Length(Rebuilt) + 1);
       Rebuilt[High(Rebuilt)] := Work[I];
     end;
+    { an empty part gives the two colons }
     SetLength(Rebuilt, Length(Rebuilt) + 1);
     Rebuilt[High(Rebuilt)] := '';
     for I := BestEnd to High(Work) do
@@ -863,6 +906,7 @@ begin
       SetLength(Rebuilt, Length(Rebuilt) + 1);
       Rebuilt[High(Rebuilt)] := Work[I];
     end;
+    { the same at the start }
     if BestStart = 0 then
     begin
       SetLength(Rebuilt, Length(Rebuilt) + 1);
@@ -898,6 +942,7 @@ begin
     Exit('0');
   N := 0;
   while V > 0 do
+  { the lowest digit comes first, so turn them round later }
   begin
     Inc(N);
     Tmp[N] := DigitsHex[(V and 15) + 1];
@@ -935,6 +980,7 @@ end;
 
 function Ipv4MappedAddr(const A: TIpAddress; out V4: TIpAddress): Boolean;
 begin
+  { the form ::ffff:1.2.3.4 }
   Result := (A.Version = 6) and (A.Hi = 0) and
     ((A.Lo shr 32) = UInt64($FFFF));
   if Result then
@@ -955,6 +1001,7 @@ begin
     Exit(Ipv4ToString(UInt32(A.Lo)));
   if Ipv4MappedAddr(A, V4) then
   begin
+    { the first 96 bits as usual, then the IPv4 form }
     Hi96Hi := A.Hi;
     Hi96Lo := A.Lo shr 32;
     Result := V6StringFromHiLo(Hi96Hi, Hi96Lo) + ':' + IpToString(V4);
@@ -988,6 +1035,7 @@ begin
       replicate (the exception message comes from that parse). }
     V6IntFromString(IpToString(A), DummyHi, DummyLo);
   if Ipv4MappedAddr(A, V4) then
+    { the first six parts with their colons are 30 characters }
     Result := Copy(V6ExplodedPlain(A), 1, 30) + IpToString(V4)
   else
     Result := V6ExplodedPlain(A);
@@ -1001,6 +1049,7 @@ var
   Chars: string;
 begin
   if A.Version = 4 then
+    { the last number comes first in the DNS }
     Exit(Format('%d.%d.%d.%d.in-addr.arpa', [
       Integer(A.Lo and $FF), Integer((A.Lo shr 8) and $FF),
       Integer((A.Lo shr 16) and $FF), Integer((A.Lo shr 24) and $FF)]));
@@ -1011,6 +1060,7 @@ begin
   else
     S := V6ExplodedPlain(A);
   Chars := '';
+  { one digit after the other, from the end }
   for I := Length(S) downto 1 do
     if S[I] <> ':' then
       Chars := Chars + S[I];
@@ -1032,6 +1082,7 @@ end;
 
 function IpCompare(const A, B: TIpAddress): Integer;
 begin
+  { only the same version can be compared }
   if A.Version <> B.Version then
     raise EIpTypeError.Create(Format(
       '%s and %s are not of the same version',
@@ -1042,10 +1093,12 @@ end;
 function IpTeredo(const A: TIpAddress; out Server, Client: TIpAddress): Boolean;
 begin
   Result := (A.Version = 6) and
+    { 2001:0::/32 }
     (ExtractBits(A.Hi, A.Lo, 96, 32) = UInt64($20010000));
   if Result then
   begin
     Server := MakeAddr(4, 0, ExtractBits(A.Hi, A.Lo, 64, 32));
+    { the client is stored with all bits turned }
     Client := MakeAddr(4, 0, UInt64(UInt32(not A.Lo)));
   end;
 end;
@@ -1053,6 +1106,7 @@ end;
 function IpSixtoFour(const A: TIpAddress; out V4: TIpAddress): Boolean;
 begin
   Result := (A.Version = 6) and
+    { 2002::/16, and then 32 bits of IPv4 }
     (ExtractBits(A.Hi, A.Lo, 112, 16) = UInt64($2002));
   if Result then
     V4 := MakeAddr(4, 0, ExtractBits(A.Hi, A.Lo, 80, 32));
@@ -1061,6 +1115,7 @@ end;
 { ---- special-registry properties ---- }
 
 type
+  { a network as constants of this unit }
   TIP4NetConst = record
     Net: UInt32;
     PrefixLen: Integer;
@@ -1071,6 +1126,7 @@ type
     PrefixLen: Integer;
   end;
 
+{ the lists follow the registries of the IANA }
 const
   V4_PRIVATE: array[0..13] of TIP4NetConst = (
     (Net: $00000000; PrefixLen: 8),
@@ -1088,6 +1144,7 @@ const
     (Net: $F0000000; PrefixLen: 4),
     (Net: $FFFFFFFF; PrefixLen: 32)
   );
+  { parts of a private network that are public again }
   V4_PRIVATE_EXC: array[0..1] of TIP4NetConst = (
     (Net: $C0000009; PrefixLen: 32),
     (Net: $C000000A; PrefixLen: 32)
@@ -1133,6 +1190,7 @@ const
 
 function V4InNet(V: UInt32; Net: UInt32; PrefixLen: Integer): Boolean;
 begin
+  { the part under the mask must be the same }
   Result := (V and V4Mask(PrefixLen)) = (Net and V4Mask(PrefixLen));
 end;
 
@@ -1172,6 +1230,7 @@ end;
 
 function V4IsGlobal(V: UInt32): Boolean;
 begin
+  { 100.64.0.0/10 is shared, so it is neither private nor global }
   Result := (not V4InNet(V, UInt32($64400000), 10)) and not V4IsPrivate(V);
 end;
 
@@ -1181,6 +1240,7 @@ var
 begin
   if A.Version = 4 then
     Exit(V4IsPrivate(UInt32(A.Lo)));
+  { an IPv4 address inside: its own rules count }
   if Ipv4MappedAddr(A, V4) then
     Exit(V4IsPrivate(UInt32(V4.Lo)));
   Result := V6InAny(A.Hi, A.Lo, V6_PRIVATE) and
@@ -1203,6 +1263,7 @@ var
   V4: TIpAddress;
 begin
   if A.Version = 4 then
+    { 127.0.0.0/8 }
     Exit(V4InNet(UInt32(A.Lo), UInt32($7F000000), 8));
   if Ipv4MappedAddr(A, V4) then
     Exit(V4InNet(UInt32(V4.Lo), UInt32($7F000000), 8));
@@ -1215,9 +1276,11 @@ var
   N: TIP6NetConst;
 begin
   if A.Version = 4 then
+    { 169.254.0.0/16 }
     Exit(V4InNet(UInt32(A.Lo), UInt32($A9FE0000), 16));
   if Ipv4MappedAddr(A, V4) then
     Exit(V4InNet(UInt32(V4.Lo), UInt32($A9FE0000), 16));
+  { fe80::/10 }
   N.PrefixLen := 10;
   N.Hi := UInt64($FE800000) shl 32;
   N.Lo := 0;
@@ -1230,9 +1293,11 @@ var
   N: TIP6NetConst;
 begin
   if A.Version = 4 then
+    { 224.0.0.0/4 }
     Exit(V4InNet(UInt32(A.Lo), UInt32($E0000000), 4));
   if Ipv4MappedAddr(A, V4) then
     Exit(V4InNet(UInt32(V4.Lo), UInt32($E0000000), 4));
+  { ff00::/8 }
   N.PrefixLen := 8;
   N.Hi := UInt64($FF000000) shl 32;
   N.Lo := 0;
@@ -1244,6 +1309,7 @@ var
   V4: TIpAddress;
 begin
   if A.Version = 4 then
+    { 240.0.0.0/4 }
     Exit(V4InNet(UInt32(A.Lo), UInt32($F0000000), 4));
   if Ipv4MappedAddr(A, V4) then
     Exit(V4InNet(UInt32(V4.Lo), UInt32($F0000000), 4));
@@ -1267,6 +1333,7 @@ var
 begin
   if A.Version <> 6 then
     Exit(False);
+  { fec0::/10, no longer in use }
   N.PrefixLen := 10;
   N.Hi := UInt64($FEC00000) shl 32;
   N.Lo := 0;
@@ -1291,6 +1358,7 @@ begin
   Big := False;
   for I := 1 to Length(S) do
   begin
+    { stop counting once it is too big, so nothing overflows }
     if V <= MaxPrefixLen then
       V := V * 10 + (Ord(S[I]) - Ord('0'))
     else
@@ -1315,6 +1383,7 @@ begin
   SeenZero := False;
   for I := 0 to MaxBits - 1 do
   begin
+    { from the highest bit down }
     BitPos := MaxBits - 1 - I;
     if BitPos >= 64 then
       B := Integer((Hi shr (BitPos - 64)) and 1)
@@ -1322,6 +1391,7 @@ begin
       B := Integer((Lo shr BitPos) and 1);
     if B = 1 then
     begin
+      { a one after a zero is no valid mask }
       if SeenZero then
         Exit;
       Inc(PrefixLen);
@@ -1344,9 +1414,11 @@ begin
       raise ENetmaskValueError.Create(Format(
         '%s is not a valid netmask', [ReprStr(S)]));
   end;
+  { a normal mask, such as 255.255.255.0 }
   if PrefixLenFromIpInt128(0, UInt64(V), 32, Plen) then
     Exit(Plen);
   Inv := not V;
+  { or the opposite, such as 0.0.0.255 }
   if PrefixLenFromIpInt128(0, UInt64(Inv), 32, Plen) then
     Exit(Plen);
   raise ENetmaskValueError.Create(Format(
@@ -1359,6 +1431,7 @@ var
   Parts: TStringArray;
 begin
   Parts := SplitChar(S, '/');
+  { one slash at most }
   if Length(Parts) > 2 then
     raise EAddressValueError.Create(Format(
       'Only one ''/'' permitted in %s', [ReprStr(S)]));
@@ -1377,9 +1450,11 @@ end;
 
 function NetMaskPrefixV4(const MaskStr: string; HasMask: Boolean): Integer;
 begin
+  { without a mask the network is a single address }
   if not HasMask then
     Exit(32);
   try
+    { first try a plain number, then the form with dots }
     Exit(PrefixFromPrefixString(MaskStr, 32));
   except
     on E: ENetmaskValueError do
@@ -1403,8 +1478,10 @@ begin
   Mask128For(Addr.Version, PrefixLen, MHi, MLo);
   MaskedHi := Addr.Hi and MHi;
   MaskedLo := Addr.Lo and MLo;
+  { some bits after the prefix are set }
   if (MaskedHi <> Addr.Hi) or (MaskedLo <> Addr.Lo) then
   begin
+    { only a mistake when the caller wants it to be one }
     if Strict then
       raise EIpError.Create(Format('%s/%d has host bits set',
         [IpToString(Addr), PrefixLen]));
@@ -1472,6 +1549,7 @@ begin
   try
     Exit(ParseIpv4Network(S, Strict));
   except
+    { not this version, so try the other one }
     on E: EAddressValueError do ;
     on E: ENetmaskValueError do ;
   end;
@@ -1523,6 +1601,7 @@ begin
       '%s and %s are not of the same version',
       [IpNetworkToString(A), IpNetworkToString(B)]));
   Result := IpCompare(A.Addr, B.Addr);
+  { the same start: the masks decide }
   if Result <> 0 then
     Exit;
   MaskA := NetNetmask(A);
@@ -1548,7 +1627,9 @@ var
   MHi, MLo: UInt64;
 begin
   Mask128For(N.Addr.Version, N.PrefixLen, MHi, MLo);
+  { the opposite of the net mask }
   Result := MakeAddr(N.Addr.Version, not MHi, not MLo);
+  { the upper half is not used here }
   if N.Addr.Version = 4 then
   begin
     Result.Hi := 0;
@@ -1561,6 +1642,7 @@ var
   H: TIpAddress;
 begin
   H := NetHostmask(N);
+  { all host bits set to one }
   Result := MakeAddr(N.Addr.Version, N.Addr.Hi or H.Hi, N.Addr.Lo or H.Lo);
 end;
 
@@ -1569,6 +1651,7 @@ var
   I, Carry, D: Integer;
 begin
   Carry := 0;
+  { from the last digit, as on paper }
   for I := Length(S) downto 1 do
   begin
     D := (Ord(S[I]) - Ord('0')) * 2 + Carry;
@@ -1590,6 +1673,7 @@ begin
   else
     HostBits := 128 - N.PrefixLen;
   Result := '1';
+  { 2 to the power of the host bits, as a text }
   for I := 1 to HostBits do
     Result := DoubleDecimalStr(Result);
 end;
@@ -1602,6 +1686,7 @@ begin
     HostBits := 32 - N.PrefixLen
   else
     HostBits := 128 - N.PrefixLen;
+  { no longer fits into 64 bits }
   if HostBits >= 64 then
     raise EIpError.Create(
       'num_addresses exceeds UInt64 range; use NetNumAddresses');
@@ -1636,6 +1721,7 @@ end;
 
 function NetOverlaps(const A, B: TIpNetwork): Boolean;
 begin
+  { one end of either network lies in the other }
   Result := NetContainsAddr(B, A.Addr) or
     NetContainsAddr(B, NetBroadcastAddress(A)) or
     NetContainsAddr(A, B.Addr) or
@@ -1668,6 +1754,7 @@ var
   Bcast: TIpAddress;
   InPriv, InExc: Boolean;
 begin
+  { both ends must lie in the same private network }
   Bcast := NetBroadcastAddress(N);
   InPriv := False;
   InExc := False;
@@ -1678,6 +1765,7 @@ begin
         AddrInV4ConstNet(UInt32(Bcast.Lo), V4_PRIVATE[I]) then
         InPriv := True;
     for I := 0 to High(V4_PRIVATE_EXC) do
+      { one end in a public part is enough }
       if AddrInV4ConstNet(UInt32(N.Addr.Lo), V4_PRIVATE_EXC[I]) or
         AddrInV4ConstNet(UInt32(Bcast.Lo), V4_PRIVATE_EXC[I]) then
         InExc := True;
@@ -1700,6 +1788,7 @@ function NetIsGlobal(const N: TIpNetwork): Boolean;
 begin
   if N.Addr.Version = 4 then
   begin
+    { the shared range is neither private nor global }
     if V4InNet(UInt32(N.Addr.Lo), UInt32($64400000), 10) and
       V4InNet(UInt32(NetBroadcastAddress(N).Lo), UInt32($64400000), 10) then
       Exit(False);
@@ -1753,6 +1842,7 @@ begin
   {$PUSH}{$Q-}{$R-}  { modular 128-bit addition; callers test the carry }
   OL := Lo + SLo;
   OH := Hi + SHi;
+  { the low half has gone past its end }
   if OL < Lo then
     Inc(OH);
   {$POP}
@@ -1767,6 +1857,7 @@ var
   Child: TIpNetwork;
 begin
   Result := nil;
+  { a single address cannot be cut any further }
   if N.PrefixLen = MaxPrefixOf(N) then
   begin
     SetLength(Result, 1);
@@ -1774,6 +1865,7 @@ begin
     Exit;
   end;
   Diff := PrefixlenDiff;
+  { the new length is given instead of the difference }
   if NewPrefix >= 0 then
   begin
     if NewPrefix < N.PrefixLen then
@@ -1789,9 +1881,11 @@ begin
     raise EIpError.Create(Format(
       'prefix length diff %d is invalid for netblock %s',
       [NewPlen, IpNetworkToString(N)]));
+  { this many networks would fill the memory }
   if Diff > 20 then
     raise EIpError.Create('subnets materialization limit exceeded (2^20)');
   Count := 1 shl Diff;
+  { the distance from one network to the next is one bit }
   BitPos := MaxPrefixOf(N) - N.PrefixLen - Diff;
   StepHi := 0;
   StepLo := 0;
@@ -1819,6 +1913,7 @@ var
   Diff, NewPlen: Integer;
   MHi, MLo, NHi, NLo: UInt64;
 begin
+  { the whole space has nothing above it }
   if N.PrefixLen = 0 then
     Exit(N);
   Diff := PrefixlenDiff;
@@ -1835,6 +1930,7 @@ begin
     raise EIpError.Create(Format(
       'current prefixlen is %d, cannot have a prefixlen_diff of %d',
       [N.PrefixLen, Diff]));
+  { cut the address to the shorter prefix }
   Mask128For(N.Addr.Version, NewPlen, MHi, MLo);
   NHi := N.Addr.Hi and MHi;
   NLo := N.Addr.Lo and MLo;
@@ -1857,9 +1953,11 @@ begin
   if not NetSubnetOf(Other, N) then
     raise EIpError.Create(Format('%s not contained in %s',
       [IpNetworkToString(Other), IpNetworkToString(N)]));
+  { nothing is left }
   if NetEqual(Other, N) then
     Exit;
   Oth := MakeNetworkFromAddr(Other.Addr, Other.PrefixLen, True);
+  { cut into halves until one of them is the network itself }
   S1 := NetSubnets(N);
   Cur1 := S1[0];
   Cur2 := S1[1];
@@ -1869,6 +1967,7 @@ begin
     Inc(Guard);
     if Guard > 10000 then
       raise EIpError.Create('Error performing exclusion');
+    { it lies in the first half, so the second one stays whole }
     if NetSubnetOf(Oth, Cur1) then
     begin
       SetLength(Result, Length(Result) + 1);
@@ -1888,6 +1987,7 @@ begin
     else
       raise EIpError.Create('Error performing exclusion');
   end;
+  { of the last two, keep the other one }
   if NetEqual(Cur1, Oth) then
   begin
     SetLength(Result, Length(Result) + 1);
@@ -1939,6 +2039,7 @@ begin
   try
     Exit(ParseIpv4Interface(S));
   except
+    { not this version, so try the other one }
     on E: EAddressValueError do ;
     on E: ENetmaskValueError do ;
   end;
@@ -1955,6 +2056,7 @@ end;
 function IfaceIp(const I: TIpInterface): TIpAddress;
 begin
   Result := I.Addr;
+  { the address without the name of the network card }
   Result.ScopeId := '';
 end;
 
@@ -1962,6 +2064,7 @@ function IfaceNetwork(const I: TIpInterface): TIpNetwork;
 var
   MHi, MLo: UInt64;
 begin
+  { the interface keeps its host bits, the network does not }
   Mask128For(I.Addr.Version, I.PrefixLen, MHi, MLo);
   Result.Addr := MakeAddr(I.Addr.Version, I.Addr.Hi and MHi, I.Addr.Lo and MLo);
   Result.PrefixLen := I.PrefixLen;
@@ -2017,6 +2120,7 @@ var
 begin
   Result := '';
   repeat
+    { one round divides the whole number by 10 }
     Rem := 0;
     AllZero := True;
     for I := 0 to High(Limbs) do
@@ -2025,6 +2129,7 @@ begin
       Limbs[I] := LongWord(Cur div 10);
       Rem := Cur mod 10;
       if Limbs[I] <> 0 then
+        { the rest is the next digit from the right }
         AllZero := False;
     end;
     Result := Chr(Ord('0') + Rem) + Result;
@@ -2035,6 +2140,7 @@ function Dec129(Carry: Boolean; Hi, Lo: UInt64): string;
 var
   L: array[0..4] of LongWord;
 begin
+  { the 129th bit }
   L[0] := Ord(Carry);
   L[1] := LongWord(Hi shr 32);
   L[2] := LongWord(Hi);
@@ -2061,6 +2167,7 @@ begin
     raise EAddressValueError.Create(Format(
       '%s (< 0) is not permitted as an IPv%d address', [Txt, Version]));
   end;
+  { too big for this version }
   if Carry or ((Version = 4) and ((Hi <> 0) or (Lo > $FFFFFFFF))) then
     raise EAddressValueError.Create(Format(
       '%s (>= 2**%d) is not permitted as an IPv%d address',
@@ -2079,11 +2186,13 @@ begin
   {$PUSH}{$Q-}{$R-}
   if D >= 0 then
   begin
+    { a sum that is smaller than before has gone past the end }
     Lo := A.Lo + UInt64(D);
     Hi := A.Hi;
     if Lo < A.Lo then
     begin
       Inc(Hi);
+      { even the upper half has gone past its end }
       if Hi = 0 then
         Carry := True;
     end;
@@ -2091,6 +2200,7 @@ begin
   else
   begin
     M := UInt64(-(D + 1)) + 1;  { |D| without overflowing Low(Int64) }
+    { the result is below zero }
     if (A.Hi = 0) and (A.Lo < M) then
     begin
       Neg := True;
@@ -2101,6 +2211,7 @@ begin
     begin
       Lo := A.Lo - M;
       Hi := A.Hi;
+      { borrow one from the upper half }
       if Lo > A.Lo then
         Dec(Hi);
     end;
@@ -2123,6 +2234,7 @@ var
   Hi, Lo, M: UInt64;
 begin
   if Delta <> Low(Int64) then
+    { the lowest number has no positive partner }
     Exit(IpAddInt(A, -Delta));
   { int(A) + 2**63 }
   M := UInt64(1) shl 63;
@@ -2163,6 +2275,7 @@ begin
   Result.CurLo := FLo;
   Result.LastHi := LHi;
   Result.LastLo := LLo;
+  { an empty range is done from the start }
   Result.Done := Cmp128(FHi, FLo, LHi, LLo) > 0;
 end;
 
@@ -2201,6 +2314,7 @@ begin
   if It.Done then
     Exit(False);
   A := MakeAddr(It.Version, It.CurHi, It.CurLo);
+  { the end is tested before the step, as the step could go past it }
   if (It.CurHi = It.LastHi) and (It.CurLo = It.LastLo) then
     It.Done := True
   else
@@ -2219,6 +2333,7 @@ var
   Hi, Lo: UInt64;
 begin
   B := NetBroadcastAddress(N);
+  { a negative index counts from the end }
   if Index >= 0 then
   begin
     { network + n > broadcast }
@@ -2274,6 +2389,7 @@ begin
       'prefix length diff %d is invalid for netblock %s',
       [NewPlen, IpNetworkToString(N)]));
   Result.NewPrefixLen := NewPlen;
+  { the distance from one network to the next is one bit }
   BitPos := MaxPrefixOf(N) - NewPlen;
   Result.StepHi := 0;
   Result.StepLo := 0;
@@ -2284,6 +2400,7 @@ begin
   Result.CurHi := N.Addr.Hi;
   Result.CurLo := N.Addr.Lo;
   B := NetBroadcastAddress(N);
+  { the last network, cut to the new length }
   Mask128For(N.Addr.Version, NewPlen, MHi, MLo);
   Result.LastHi := B.Hi and MHi;
   Result.LastLo := B.Lo and MLo;
@@ -2296,6 +2413,7 @@ var
 begin
   Net.Addr := MakeAddr(It.Version, It.CurHi, It.CurLo);
   Net.PrefixLen := It.NewPrefixLen;
+  { the first value is set above, even when nothing is left }
   if It.Done then
     Exit(False);
   if (It.CurHi = It.LastHi) and (It.CurLo = It.LastLo) then
@@ -2336,6 +2454,7 @@ begin
   if (Hi = 0) and (Lo = 0) then
     Exit(Bits);
   Result := 0;
+  { all in the upper half }
   if Lo = 0 then
   begin
     Result := 64;
@@ -2388,8 +2507,10 @@ begin
       L := 128  { the whole IPv6 space: 2**128 }
     else
       L := BitLength128(DHi, DLo) - 1;
+    { a block must begin at a multiple of its size }
     Z := CountRighthandZeroBits(FHi, FLo, IpBits);
     NBits := Z;
+    { and it must not be longer than the rest }
     if L < NBits then
       NBits := L;
     Net.Addr := MakeAddr(First.Version, FHi, FLo);
@@ -2398,6 +2519,7 @@ begin
     SHi := 0;
     SLo := 0;
     if NBits >= 128 then
+      { a shift that big is not possible }
       Break;  { first_int - 1 == _ALL_ONES after the whole space }
     if NBits >= 64 then
       SHi := UInt64(1) shl (NBits - 64)
@@ -2410,6 +2532,7 @@ begin
     { first_int - 1 == ip._ALL_ONES }
     if Wrapped then
       Break;
+    { the end of the IPv4 space }
     if (First.Version = 4) and (FHi = 0) and (FLo = UInt64($100000000)) then
       Break;
   end;
@@ -2430,14 +2553,17 @@ begin
   Vals := nil;
   while Length(ToMerge) > 0 do
   begin
+    { take the last one from the list }
     Net := ToMerge[High(ToMerge)];
     SetLength(ToMerge, Length(ToMerge) - 1);
+    { the network that is twice as big }
     Sup := NetSupernet(Net);
     Found := False;
     for I := 0 to High(Keys) do
       if NetEqual(Keys[I], Sup) then
       begin
         Found := True;
+        { both halves are there, so the bigger one takes their place }
         if not NetEqual(Vals[I], Net) then
         begin
           for J := I to High(Keys) - 1 do
@@ -2447,10 +2573,12 @@ begin
           end;
           SetLength(Keys, Length(Keys) - 1);
           SetLength(Vals, Length(Vals) - 1);
+          { it may join with others again }
           AppendNet(ToMerge, Sup);
         end;
         Break;
       end;
+    { the first half: wait for the other one }
     if not Found then
     begin
       AppendNet(Keys, Sup);
@@ -2475,6 +2603,7 @@ begin
   for I := 0 to High(Sorted) do
   begin
     B := NetBroadcastAddress(Sorted[I]);
+    { it lies inside the one before }
     if HaveLast and (Cmp128(LastB.Hi, LastB.Lo, B.Hi, B.Lo) >= 0) then
       Continue;
     AppendNet(Result, Sorted[I]);
@@ -2493,12 +2622,14 @@ begin
   NetList := nil;
   Addrs := nil;
   for I := 0 to High(Nets) do
+    { single addresses and networks are kept apart }
     if Nets[I].PrefixLen = MaxPrefixOf(Nets[I]) then
     begin
       if (Length(Ips) > 0) and
         (Ips[High(Ips)].Version <> Nets[I].Addr.Version) then
         raise EIpTypeError.Create(Format(
           '%s and %s are not of the same version',
+          { only the last one is compared, as all others were the same }
           [IpNetworkToString(Nets[I]), IpToString(Ips[High(Ips)])]));
       SetLength(Ips, Length(Ips) + 1);
       Ips[High(Ips)] := MakeAddr(Nets[I].Addr.Version, Nets[I].Addr.Hi,
@@ -2526,6 +2657,7 @@ begin
     Ips[K + 1] := Tmp;
   end;
   J := 0;
+  { drop equal ones, which stand side by side now }
   for I := 0 to High(Ips) do
     if (J = 0) or not IpEqual(Ips[I], Ips[J - 1]) then
     begin
@@ -2538,8 +2670,10 @@ begin
   begin
     First := Ips[0];
     Last := Ips[0];
+    { one round more, to close the last range }
     for I := 1 to High(Ips) + 1 do
       if (I > High(Ips)) or
+        { not the address right after the last one }
         not (((Last.Lo <> High(UInt64)) and (Ips[I].Hi = Last.Hi) and
               (Ips[I].Lo = Last.Lo + 1)) or
              ((Last.Lo = High(UInt64)) and (Ips[I].Lo = 0) and
@@ -2555,6 +2689,7 @@ begin
         end;
       end
       else
+        { the range goes on }
         Last := Ips[I];
   end;
   for I := 0 to High(NetList) do
@@ -2567,6 +2702,7 @@ begin
   Result.IsNetwork := False;
   Result.Addr := A;
   Result.NetMask := A;
+  { no mask for an address }
   Result.PrefixLen := -1;
 end;
 
@@ -2580,6 +2716,7 @@ end;
 
 function IpMixedCompare(const A, B: TIpMixedKey): Integer;
 begin
+  { IPv4 before IPv6 }
   Result := A.Addr.Version - B.Addr.Version;
   if Result = 0 then
     Result := IpCompare(A.Addr, B.Addr);

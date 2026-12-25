@@ -249,9 +249,11 @@ function Num(const S: string; Position, Size: SizeInt): UInt64;
 var
   I: SizeInt;
 begin
+  { every read goes through here, so no packet leads beyond its end }
   Need((Position >= 1) and (Position + Size - 1 <= Length(S)),
     'the packet ends too early');
   Result := 0;
+  { the highest byte first }
   for I := Position to Position + Size - 1 do
     Result := (Result shl 8) or Ord(S[I]);
 end;
@@ -261,6 +263,7 @@ var
   I: Integer;
 begin
   Result := '';
+  { the same back again }
   for I := Size - 1 downto 0 do
     Result := Result + Chr((Value shr (8 * I)) and 255);
 end;
@@ -271,6 +274,7 @@ function ElementIndex(Id: Word): Integer;
 var
   Low, High, Middle: Integer;
 begin
+  { the table is sorted by number }
   Low := System.Low(ELEMENTS);
   High := System.High(ELEMENTS);
   while Low <= High do
@@ -300,6 +304,7 @@ function FieldId(const Name: string): Word;
 var
   I: Integer;
 begin
+  { by name the table is not sorted, but this is rarely needed }
   for I := Low(ELEMENTS) to High(ELEMENTS) do
     if ELEMENTS[I].Name = Name then
       Exit(ELEMENTS[I].Id);
@@ -311,11 +316,13 @@ end;
 function TFlowField.Name: string;
 begin
   Result := '';
+  { the way back uses the same numbers as the way there }
   if (Enterprise = 0) or (Enterprise = REVERSE) then
     Result := FieldName(Id);
   if (Result <> '') and (Enterprise = REVERSE) then
     Result := 'reverse' + UpCase(Result[1]) + System.Copy(Result, 2, MaxInt);
   if Result = '' then
+    { a field of a company, or one that is too new }
     Result := Format('field %d.%d', [Enterprise, Id]);
 end;
 
@@ -323,6 +330,7 @@ function TFlowField.Kind: TFlowKind;
 var
   I: Integer;
 begin
+  { what is not known is shown as bytes }
   Result := fkBytes;
   if (Enterprise = 0) or (Enterprise = REVERSE) then
   begin
@@ -334,6 +342,7 @@ end;
 
 function TFlowField.AsUInt: UInt64;
 begin
+  { more than eight bytes would not fit }
   if (Data = '') or (Length(Data) > 8) then
     raise EPyValueError.CreateFmt('%s is not a number', [Name]);
   Result := Num(Data, 1, Length(Data));
@@ -360,6 +369,7 @@ begin
   Bytes := nil;
   SetLength(Bytes, Length(S));
   for I := 1 to Length(S) do
+    { a string counts from 1, the array from 0 }
     Bytes[I - 1] := Ord(S[I]);
   Result := IpAddress.IpToString(IpAddress.IpFromPacked(Bytes));
 end;
@@ -370,8 +380,10 @@ var
   Value: UInt64;
 begin
   Value := Num(S, 1, Length(S));
+  { the bits to the left of a shortened negative number are set again }
   if (Length(S) < 8) and (Ord(S[1]) >= 128) then
     Value := Value or (High(UInt64) shl (8 * Length(S)));
+  { only the meaning of the bits changes }
   {$PUSH}{$R-}{$Q-}
   Result := IntToStr(Int64(Value));
   {$POP}
@@ -381,9 +393,11 @@ function FloatText(const S: string): string;
 var
   Bits32: UInt32;
   Bits64: UInt64;
+  { the same bytes, read as a fraction }
   F32: Single absolute Bits32;
   F64: Double absolute Bits64;
 begin
+  { a fraction may be sent in short form }
   if Length(S) = 4 then
   begin
     Bits32 := UInt32(Num(S, 1, 4));
@@ -399,8 +413,10 @@ var
   Days: UInt64;
 begin
   Days := Seconds div 86400;
+  { beyond the calendar of FormatDateTime }
   if Days > 2000000 then
     Exit(UIntToStr(Seconds) + Fraction);
+  { day 25569 of Pascal is the first of January 1970 }
   Result := FormatDateTime('yyyy"-"mm"-"dd', 25569 + Int64(Days))
     + Format('T%.2d:%.2d:%.2d', [Seconds div 3600 mod 24,
     Seconds div 60 mod 60, Seconds mod 60]) + Fraction;
@@ -410,6 +426,7 @@ function TFlowField.Text: string;
 var
   Seconds: UInt64;
 begin
+  { a length that does not fit the kind leads to the hex text at the end }
   case Kind of
     fkUnsigned:
       if (Length(Data) >= 1) and (Length(Data) <= 8) then
@@ -421,6 +438,7 @@ begin
       if (Length(Data) = 4) or (Length(Data) = 8) then
         Exit(FloatText(Data));
     fkBoolean:
+      { 1 and 2 as in SNMP, not 0 and 1 }
       if Data = #1 then
         Exit('true')
       else if Data = #2 then
@@ -445,6 +463,8 @@ begin
         { from 1968 on the first bit is set; after 2036 it is not }
         if Seconds < 2208988800 then
           Seconds := Seconds + (UInt64(1) shl 32);
+        { from 1900 to 1970; the fraction counts parts of 2 to the power of 32
+          }
         Exit(TimeText(Seconds - 2208988800, Format('.%.6d', [(Num(Data, 5, 4)
           * 1000000) shr 32])));
       end;
@@ -456,6 +476,7 @@ end;
 
 function TFlow.IndexOf(Id: Word; Enterprise: UInt32): Integer;
 begin
+  { the first field of this number counts }
   for Result := 0 to High(Fields) do
     if (Fields[Result].Id = Id) and (Fields[Result].Enterprise = Enterprise)
       then
@@ -503,6 +524,7 @@ end;
 function TFlow.Source: string;
 begin
   Result := Text(FLOW_SOURCE_IPV4);
+  { an exporter that writes both kinds leaves the one it does not use at 0 }
   if (Result = '') or ((Result = '0.0.0.0') and Has(FLOW_SOURCE_IPV6)) then
     Result := Text(FLOW_SOURCE_IPV6);
 end;
@@ -530,11 +552,13 @@ end;
 
 function TFlow.SourcePort: Integer;
 begin
+  { 180 and 182 are the source ports of UDP and TCP }
   Result := PortOf(Self, FLOW_SOURCE_PORT, 180, 182);
 end;
 
 function TFlow.DestinationPort: Integer;
 begin
+  { 181 and 183 the same for the destination }
   Result := PortOf(Self, FLOW_DESTINATION_PORT, 181, 183);
 end;
 
@@ -545,6 +569,7 @@ end;
 
 function TFlow.ProtocolName: string;
 begin
+  { the names of IANA for the common ones }
   case Protocol of
     1: Result := 'icmp';
     2: Result := 'igmp';
@@ -576,11 +601,13 @@ end;
 
 function TFlow.Packets: UInt64;
 begin
+  { the counters since the last export, the totals, or those of the way out }
   Result := FirstOf(Self, [FLOW_PACKETS, 86, 24]);
 end;
 
 function TFlow.Octets: UInt64;
 begin
+  { the same for bytes }
   Result := FirstOf(Self, [FLOW_OCTETS, 85, 23]);
 end;
 
@@ -593,12 +620,15 @@ begin
     { the clock of the exporter may have started again }
     First := Num(FLOW_FIRST);
     Last := Num(FLOW_LAST);
+    { it counts milliseconds in 32 bits, about 49 days }
     if Last < First then
       Last := Last + (UInt64(1) shl 32);
     Exit((Last - First) / 1000);
   end;
+  { 152 and 153 are the start and end in milliseconds since 1970 }
   if Has(152) and Has(153) and (Num(153) >= Num(152)) then
     Exit((Num(153) - Num(152)) / 1000);
+  { 150 and 151 the same in seconds }
   if Has(150) and Has(151) and (Num(151) >= Num(150)) then
     Exit(Num(151) - Num(150));
   Result := 0;
@@ -606,6 +636,7 @@ end;
 
 function Endpoint(const Address: string; Port: Integer): string;
 begin
+  { an IPv6 address needs brackets before the port }
   if Pos(':', Address) > 0 then
     Result := Format('[%s]:%d', [Address, Port])
   else
@@ -616,6 +647,7 @@ function TFlow.ToString: string;
 var
   I: Integer;
 begin
+  { a flow in one line; options and flows without IPv4 or IPv6 as a list }
   if not IsOption and (Source <> '') then
   begin
     Result := Endpoint(Source, SourcePort) + ' -> ';
@@ -639,6 +671,7 @@ begin
   N := Length(Fields);
   SetLength(Fields, N + 1);
   Fields[N].Id := Id;
+  { 0 is the list of IANA }
   Fields[N].Enterprise := 0;
   Fields[N].Scope := False;
   Fields[N].Data := Data;
@@ -661,6 +694,7 @@ begin
     { 0 is for bytes that mean nothing }
     if Ids[I] <> 0 then
       Flow.Add(Ids[I], System.Copy(Data, Position, Sizes[I]));
+    { skipped bytes still take their place }
     Inc(Position, Sizes[I]);
   end;
 end;
@@ -670,6 +704,7 @@ var
   Count, I: Integer;
   Head, Size: SizeInt;
 begin
+  { the head is the same up to here }
   Count := Integer(Num(Data, 3, 2));
   Packet.SysUpTime := UInt32(Num(Data, 5, 4));
   Packet.UnixSeconds := UInt32(Num(Data, 9, 4));
@@ -691,15 +726,18 @@ begin
     Packet.EngineId := Num(Data, 22, 1);
     Packet.SamplingInterval := Num(Data, 23, 2);
   end;
+  { before the array gets its length, as Count comes from the packet }
   Need(Length(Data) >= Head + Count * Size, 'the packet ends too early');
   SetLength(Packet.Flows, Count);
   for I := 0 to Count - 1 do
   begin
     Packet.Flows[I] := Default(TFlow);
+    { both versions begin with the same fields }
     AddFixed(Packet.Flows[I], Data, Head + I * Size + 1, [FLOW_SOURCE_IPV4,
       FLOW_DESTINATION_IPV4, FLOW_NEXT_HOP_IPV4, FLOW_INPUT, FLOW_OUTPUT,
       FLOW_PACKETS, FLOW_OCTETS, FLOW_FIRST, FLOW_LAST, FLOW_SOURCE_PORT,
       FLOW_DESTINATION_PORT], [4, 4, 4, 2, 2, 4, 4, 4, 4, 2, 2]);
+    { behind them the order differs }
     if Packet.Version = 1 then
       AddFixed(Packet.Flows[I], Data, Head + I * Size + 37, [0, FLOW_PROTOCOL,
         FLOW_TOS, FLOW_TCP_FLAGS], [2, 1, 1, 1])
@@ -727,6 +765,7 @@ function TFlowDecoder.FindTemplate(const Packet: TFlowPacket; Id: Word):
   Integer;
 begin
   for Result := 0 to High(FTemplates) do
+    { the same number can mean something else at another exporter or source }
     if (FTemplates[Result].Id = Id)
       and (FTemplates[Result].SourceId = Packet.SourceId)
       and (FTemplates[Result].Version = Packet.Version)
@@ -752,6 +791,7 @@ begin
       System.Delete(FTemplates, I, 1);
   end
   else if I >= 0 then
+    { a new template of the same number replaces the old one }
     FTemplates[I] := Template
   else
     System.Insert(Template, FTemplates, Length(FTemplates));
@@ -770,6 +810,7 @@ begin
   { what is shorter than the head of a template fills up the set }
   while Length(Data) - P + 1 >= 4 do
   begin
+    { the origin of the template belongs to its key }
     Template := Default(TTemplate);
     Template.Exporter := Packet.Exporter;
     Template.Version := Packet.Version;
@@ -783,6 +824,7 @@ begin
     if (Packet.Version = 10) and (Id in [2, 3]) and (Num(Data, P + 2, 2) = 0)
       then
     begin
+      { from the end, as deleting moves the ones behind }
       for I := High(FTemplates) downto 0 do
         if (FTemplates[I].SourceId = Packet.SourceId)
           and (FTemplates[I].Exporter = Packet.Exporter)
@@ -792,6 +834,7 @@ begin
       Inc(P, 4);
       Continue;
     end;
+    { the lower numbers mark the sets of templates }
     Need(Id >= 256, Format('a template must not have the number %d', [Id]));
     Template.Id := Id;
     Count := Integer(Num(Data, P + 2, 2));
@@ -804,22 +847,27 @@ begin
       { version 9 tells the length of the scopes and of the options }
       if Packet.Version = 9 then
       begin
+        { four bytes for each field: number and length }
         Need((Count mod 4 = 0) and (Scopes mod 4 = 0),
           'a template of options with a wrong length');
         I := Count;
+        { version 9 gives both parts in bytes, IPFIX the sum and the scopes }
         Count := (I + Scopes) div 4;
         Scopes := I div 4;
       end;
       Need(Scopes <= Count, 'a template with more scopes than fields');
     end;
+    { checked before the array gets its length }
     Need(Count <= Length(Data) div 4, 'the packet ends too early');
     SetLength(Template.Fields, Count);
     for I := 0 to Count - 1 do
     begin
       Template.Fields[I].Id := Num(Data, P, 2);
       Template.Fields[I].Size := Num(Data, P + 2, 2);
+      { the scopes come first: what the options are about }
       Template.Fields[I].Scope := I < Scopes;
       Inc(P, 4);
+      { the first bit says that the number of a company follows }
       if (Packet.Version = 10) and (Template.Fields[I].Id >= $8000) then
       begin
         Template.Fields[I].Id := Template.Fields[I].Id and $7FFF;
@@ -842,19 +890,24 @@ var
 begin
   T := FindTemplate(Packet, Id);
   if T < 0 then
+  { its template may still come; the caller sees how many were lost }
   begin
     Inc(Packet.Unknown);
     Exit;
   end;
+  { the shortest possible record }
   Least := 0;
   for I := 0 to High(FTemplates[T].Fields) do
     if (FTemplates[T].Fields[I].Size = VARIABLE) and (Packet.Version = 10) then
+      { one byte for a length of 0 }
       Inc(Least)
     else
       Inc(Least, FTemplates[T].Fields[I].Size);
+  { the loop below would never end }
   Need(Least > 0, 'a template whose records are empty');
   P := 1;
   Count := Length(Packet.Flows);
+  { what is shorter fills up the set }
   while Length(Data) - P + 1 >= Least do
   begin
     Flow := Default(TFlow);
@@ -863,6 +916,7 @@ begin
     for I := 0 to High(Flow.Fields) do
     begin
       Size := FTemplates[T].Fields[I].Size;
+      { the length stands before the value: one byte, or 255 and two more }
       if (Size = VARIABLE) and (Packet.Version = 10) then
       begin
         Size := Num(Data, P, 1);
@@ -873,6 +927,7 @@ begin
           Inc(P, 2);
         end;
       end;
+      { the length may lead beyond the set }
       Need(P + Size - 1 <= Length(Data), 'the packet ends too early');
       Flow.Fields[I].Id := FTemplates[T].Fields[I].Id;
       Flow.Fields[I].Enterprise := FTemplates[T].Fields[I].Enterprise;
@@ -880,11 +935,13 @@ begin
       Flow.Fields[I].Data := System.Copy(Data, P, Size);
       Inc(P, Size);
     end;
+    { room for more, so that not every flow copies the array }
     if Count = Length(Packet.Flows) then
       SetLength(Packet.Flows, Count * 2 + 8);
     Packet.Flows[Count] := Flow;
     Inc(Count);
   end;
+  { without the room that was not needed }
   SetLength(Packet.Flows, Count);
 end;
 
@@ -898,15 +955,19 @@ begin
   while P <= Length(Data) do
   begin
     Id := Num(Data, P, 2);
+    { with the head of four bytes }
     Size := Num(Data, P + 2, 2);
     Need((Size >= 4) and (P + Size - 1 <= Length(Data)),
       'a set with a wrong length');
     Body := System.Copy(Data, P + 4, Size - 4);
     Inc(P, Size);
+    { a number from 256 on is the one of a template }
     if Id >= 256 then
       ReadRecords(Packet, Body, Id)
+    { templates have the number 0 in version 9 and 2 in IPFIX }
     else if Id = 2 * Ord(Packet.Version = 10) then
       ReadTemplates(Packet, Body, False)
+    { templates of options have 1 and 3 }
     else if Id = 2 * Ord(Packet.Version = 10) + 1 then
       ReadTemplates(Packet, Body, True);
     { other numbers are kept for later versions }
@@ -929,10 +990,12 @@ begin
         Result.UnixSeconds := UInt32(Num(Data, 9, 4));
         Result.Sequence := UInt32(Num(Data, 13, 4));
         Result.SourceId := UInt32(Num(Data, 17, 4));
+        { the sets begin behind the head of 20 bytes }
         ReadSets(Result, System.Copy(Data, 21, MaxInt));
       end;
     10:
       begin
+        { IPFIX gives its whole length in the head }
         Size := Num(Data, 3, 2);
         Need((Size >= 16) and (Size <= Length(Data)),
           'the packet ends too early');
@@ -974,6 +1037,7 @@ end;
 
 function EncodeVersion5(const Packet: TFlowPacket): string;
 const
+  { the order of a record; 0 marks bytes that mean nothing }
   IDS: array[0..19] of Integer = (FLOW_SOURCE_IPV4, FLOW_DESTINATION_IPV4,
     FLOW_NEXT_HOP_IPV4, FLOW_INPUT, FLOW_OUTPUT, FLOW_PACKETS, FLOW_OCTETS,
     FLOW_FIRST, FLOW_LAST, FLOW_SOURCE_PORT, FLOW_DESTINATION_PORT, 0,
@@ -986,6 +1050,7 @@ var
   Value: UInt64;
 begin
   if Length(Packet.Flows) > 30 then
+    { more would not fit into a packet of the network }
     raise EPyValueError.Create('a packet of version 5 holds 30 flows');
   Result := NumText(5, 2) + NumText(Length(Packet.Flows), 2);
   Result := Result + NumText(Packet.SysUpTime, 4);
@@ -997,7 +1062,9 @@ begin
   for I := 0 to High(Packet.Flows) do
     for J := 0 to High(IDS) do
     begin
+      { a field that the flow lacks is 0 }
       Value := Packet.Flows[I].Num(IDS[J]);
+      { rather an error than a wrong number }
       if Value >= UInt64(1) shl (8 * SIZES[J]) then
         raise EPyValueError.CreateFmt('%s does not fit version 5',
           [FieldName(IDS[J])]);
@@ -1011,6 +1078,7 @@ constructor TFlowCollector.Create(APort: Integer; const Address: string);
 begin
   inherited Create;
   FDecoder := TFlowDecoder.Create;
+  { a colon only stands in IPv6 addresses }
   if Pos(':', Address) > 0 then
   begin
     FSocket := TPySocket.Create(AF_INET6, SOCK_DGRAM);
@@ -1032,6 +1100,7 @@ end;
 
 function TFlowCollector.GetPort: Integer;
 begin
+  { with port 0 the system has chosen one }
   Result := FSocket.GetSockName.Port;
 end;
 
@@ -1043,12 +1112,14 @@ var
   Deadline, Left: Int64;
 begin
   Packet := Default(TFlowPacket);
+  { one limit for the whole wait, also when wrong packets arrive }
   Deadline := SocketX.MonotonicNs + Round(Timeout * 1e9);
   repeat
     Left := Deadline - SocketX.MonotonicNs;
     if Left <= 0 then
       Exit(False);
     try
+      { only the time that is left }
       FSocket.SetTimeout(Left / 1e9);
       Data := FSocket.RecvFromStr(65535, From);
     except
@@ -1056,10 +1127,12 @@ begin
         Exit(False);
     end;
     try
+      { the address of the sender separates the templates of the exporters }
       Packet := FDecoder.Decode(Data, From.Host);
       Exit(True);
     except
       on E: EFlowError do
+        { anyone can send to an open port, so a wrong packet is only counted }
         Inc(FMalformed);
     end;
   until False;
@@ -1083,6 +1156,7 @@ procedure TFlowTable.AddTotal(const Key: string; Octets, Packets: UInt64);
 var
   Low, High, Middle, Order: Integer;
 begin
+  { a binary search }
   { sorted by key }
   Low := 0;
   High := FCount - 1;
@@ -1093,6 +1167,7 @@ begin
     if Order = 0 then
     begin
       Inc(FTotals[Middle].Octets, Octets);
+      { Inc for each part: the key is there already }
       Inc(FTotals[Middle].Packets, Packets);
       Inc(FTotals[Middle].Flows);
       Exit;
@@ -1102,6 +1177,7 @@ begin
     else
       High := Middle - 1;
   end;
+  { Low is the place where the new key belongs }
   System.Insert(Default(TFlowTotal), FTotals, Low);
   Inc(FCount);
   FTotals[Low].Key := Key;
@@ -1114,11 +1190,13 @@ procedure TFlowTable.Add(const Flow: TFlow);
 var
   Key: string;
 begin
+  { options say something about the exporter, not about traffic }
   if Flow.IsOption then
     Exit;
   case FKey of
     fySource: Key := Flow.Source;
     fyDestination: Key := Flow.Destination;
+    { each direction is a conversation of its own }
     fyConversation:
       begin
         Key := Flow.Source + ' -> ';
@@ -1160,6 +1238,7 @@ begin
     Exit;
   I := First;
   J := Last;
+  { quicksort around the middle value }
   Pivot := T[(First + Last) div 2];
   repeat
     while Before(T[I], Pivot) do
@@ -1181,8 +1260,10 @@ end;
 
 function TFlowTable.Top(Limit: Integer): TFlowTotals;
 begin
+  { a copy, as the table itself is sorted by key }
   Result := System.Copy(FTotals, 0, FCount);
   SortTotals(Result, 0, High(Result));
+  { 0 means all of them }
   if (Limit > 0) and (Limit < Length(Result)) then
     SetLength(Result, Limit);
 end;

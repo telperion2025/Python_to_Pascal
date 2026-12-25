@@ -173,9 +173,11 @@ procedure RegisterPickleReducer(ClassType: TClass;
 var
   I: Integer;
 begin
+  { the nearest thing to "not callable" in Pascal }
   if TMethod(Func).Code = nil then
     raise ECopyRegTypeError.Create(
       'reduction functions must be callable');
+  { a function that exists for the class is replaced }
   for I := 0 to High(GDispatch) do
     if GDispatch[I].ClassType = ClassType then
     begin
@@ -198,6 +200,7 @@ function LookupReducer(ClassType: TClass): TReducerFunc;
 var
   I: Integer;
 begin
+  { no function: both halves of the method pointer are nil }
   FillChar(Result, SizeOf(Result), 0);
   for I := 0 to High(GDispatch) do
     if GDispatch[I].ClassType = ClassType then
@@ -248,15 +251,18 @@ begin
   Key.ObjName := ObjName;
   IdxKey := FindExtensionByKey(ModuleName, ObjName);
   IdxCode := FindExtensionByCode(Code);
+  { the same pair once more }
   if (IdxKey >= 0) and (IdxCode >= 0) and
     (GExtensions[IdxKey].Code = Code) and
     (GExtensions[IdxCode].Key.ModuleName = ModuleName) and
     (GExtensions[IdxCode].Key.ObjName = ObjName) then
     Exit; { redundant registration is benign }
+  { the pair is known under another code }
   if IdxKey >= 0 then
     raise ECopyRegValueError.Create(Format(
       'key %s is already registered with code %d',
       [KeyRepr(Key), GExtensions[IdxKey].Code]));
+  { the code belongs to another pair }
   if IdxCode >= 0 then
     raise ECopyRegValueError.Create(Format(
       'code %d is already in use for key %s',
@@ -295,6 +301,7 @@ begin
   S := CodeStr;
   A := 1;
   B := Length(S);
+  { white space at both ends }
   while (A <= B) and IsWs(S[A]) do
     Inc(A);
   while (B >= A) and IsWs(S[B]) do
@@ -307,6 +314,7 @@ begin
     Neg := S[I] = '-';
     Inc(I);
   end;
+  { nothing but a sign, or nothing at all }
   if I > B then
     Invalid;
   PrevDigit := False;
@@ -314,12 +322,14 @@ begin
   begin
     if S[I] = '_' then
     begin
+      { an underscore has to stand between two digits }
       if (not PrevDigit) or (I = B) then
         Invalid;
       PrevDigit := False;
     end
     else if (S[I] >= '0') and (S[I] <= '9') then
     begin
+      { the limit keeps the number within Int64; it is out of range anyway }
       if Code < 1000000000000 then
         Code := Code * 10 + (Ord(S[I]) - Ord('0'));
       PrevDigit := True;
@@ -343,16 +353,20 @@ begin
   Key.ObjName := ObjName;
   IdxKey := FindExtensionByKey(ModuleName, ObjName);
   IdxCode := FindExtensionByCode(Code);
+  { name and code must belong to the same entry }
   if (IdxKey < 0) or (IdxCode < 0) or (IdxKey <> IdxCode) then
     raise ECopyRegValueError.Create(Format(
       'key %s is not registered with code %d',
       [KeyRepr(Key), Code]));
+  { close the gap }
   for I := IdxKey to High(GExtensions) - 1 do
     GExtensions[I] := GExtensions[I + 1];
   SetLength(GExtensions, Length(GExtensions) - 1);
+  { the object in the cache goes with its code }
   for I := 0 to High(GCache) do
     if GCache[I].Code = Code then
     begin
+      { the order does not matter, so the last one fills the gap }
       GCache[I] := GCache[High(GCache)];
       SetLength(GCache, Length(GCache) - 1);
       Break;
@@ -413,6 +427,7 @@ procedure CacheExtensionObject(Code: Int64;
 var
   I: Integer;
 begin
+  { an object that exists for the code is replaced }
   for I := 0 to High(GCache) do
     if GCache[I].Code = Code then
     begin
@@ -464,6 +479,7 @@ end;
 
 function Truth(O: TPyObj): Boolean;
 begin
+  { the same rules as bool() in Python }
   if (O = nil) or IsNone(O) then
     Exit(False);
   if O.Kind = okData then
@@ -479,6 +495,7 @@ begin
     Exit(Length(O.Items) > 0);
   if O.Kind in [okDict, okMappingProxy] then
     Exit(Length(O.Dict.Names) > 0);
+  { any other object counts as true }
   Result := True;
 end;
 
@@ -490,6 +507,7 @@ end;
 
 procedure EnsureModule;
 begin
+  { loaded for the first time, or again after a reset of the model }
   if (CrMod = nil) or (CrGeneration <> PyObjectsGeneration) then
     PyModule('copyreg');
 end;
@@ -513,6 +531,7 @@ var
   I: Integer;
 begin
   EnsureModule;
+  { compared by identity, as each class exists once }
   for I := 0 to High(DispatchKeys) do
     if DispatchKeys[I] = ObType then
       Exit(DispatchFuncs[I]);
@@ -523,6 +542,7 @@ procedure DispatchSet(ObType, Func: TPyObj);
 var
   I: Integer;
 begin
+  { a function that exists for the class is replaced }
   for I := 0 to High(DispatchKeys) do
     if DispatchKeys[I] = ObType then
     begin
@@ -595,6 +615,7 @@ begin
   end;
   if not MroLookup(Cls, '__new__', New) then
     raise ModelErr('no __new__');
+  { the class uses the __new__ of object }
   if New = ObjectAttr('__new__') then
   begin
     { object_new: excess arguments need an __init__ of the class }
@@ -607,8 +628,10 @@ begin
   if New.Kind = okBuiltin then
     raise ModelErr(Format('the model cannot make instances of %s',
       [Cls.Name]));
+  { __new__ is a static method, so take the function out }
   if New.Kind = okStaticMethod then
     New := New.Func;
+  { the class itself is the first argument }
   All := TPyObjArray.Create(Cls);
   for I := 0 to High(Args) do
     AddObj(All, Args[I]);
@@ -646,6 +669,7 @@ function NewObj_(const Args: TPyObjArray;
   const Kwargs: TPyNamespace): TPyObj;
 begin
   PyCheckArgs('__newobj__', Args, Kwargs, ['cls'], 1, True);
+  { all arguments but the class }
   Result := CrNewObj(Args[0], Copy(Args, 1, MaxInt));
 end;
 
@@ -658,12 +682,14 @@ begin
   PyCheckArgs('__newobj_ex__', Args, Kwargs, ['cls', 'args', 'kwargs'], 3,
     False);
   Kw := Default(TPyNamespace);
+  { the keywords may be a dict of the model or a plain value }
   if Args[2].Kind = okDict then
     Kw := Args[2].Dict
   else if (Args[2].Kind = okData) and (Args[2].Value.Kind = jkObject) then
     for I := 0 to High(Args[2].Value.Keys) do
       NsSet(Kw, Args[2].Value.Keys[I], PyData(Args[2].Value.Values[I]))
   else
+    { the message Python gives for a wrong "**" }
     raise TypeErr(Format('argument after ** must be a mapping, not %s',
       [Args[2].TypeName]));
   Result := CrNewObjEx(Args[0], ItemsOf(Args[1]), Kw);
@@ -681,6 +707,7 @@ begin
     if Cls.Kind <> okClass then
       raise TypeErr(Format('object.__new__(X): X is not a type object (%s)',
         [PyTypeOf(Cls).Name]));
+    { a built-in type with a __new__ of its own needs that one }
     if MroLookup(Cls, '__new__', New) and (New.Kind = okBuiltin) and
       (New <> ObjectAttr('__new__')) then
       raise TypeErr(Format('object.__new__(%s) is not safe, use %s.__new__()',
@@ -721,6 +748,7 @@ begin
     { Slots found -- gather slot names from all base classes }
     Mro := ComputeMro(Cls);
     for C in Mro do
+      { only a class with __slots__ of its own }
       if NsFind(C.Dict, '__slots__', S) then
       begin
         { if class has a single slot, it can be given as a string }
@@ -738,13 +766,16 @@ begin
           else if Name.StartsWith('__') and not Name.EndsWith('__') then
           begin
             Stripped := C.Name;
+            { the name of the class without the underscores in front }
             while (Stripped <> '') and (Stripped[1] = '_') do
               Delete(Stripped, 1, 1);
+            { as Python stores a private name: _Class__name }
             if Stripped <> '' then
             begin
               SetLength(Names, Length(Names) + 1);
               Names[High(Names)] := JsonString('_' + Stripped + Name);
             end
+            { a class named with underscores only: the name stays as it is }
             else
             begin
               SetLength(Names, Length(Names) + 1);
@@ -796,20 +827,24 @@ begin
     slots are its __dict__ }
   if Obj.Kind <> okInstance then
     Exit(PyNone);
+  { the names of all slots, whose values also lie in the dict here }
   SlotNames := ItemsOf(CrSlotNames(Obj.Cls));
   Dict := Default(TPyNamespace);
   Slots := Default(TPyNamespace);
   for I := 0 to High(Obj.Dict.Names) do
     if not InNames(SlotNames, Obj.Dict.Names[I]) then
       NsSet(Dict, Obj.Dict.Names[I], Obj.Dict.Objs[I]);
+  { as in Python, None in place of an empty dict }
   if Length(Dict.Names) = 0 then
     State := PyNone
   else
     State := PyDictOf(Dict);
+  { the slots that have a value }
   for I := 0 to High(SlotNames) do
     if NsFind(Obj.Dict, SlotNames[I].Value.StringValue, V) then
       NsSet(Slots, SlotNames[I].Value.StringValue, V);
   if Length(Slots.Names) > 0 then
+    { a pair tells the state of the slots from that of the dict }
     State := PyTupleOf(TPyObjArray.Create(State, PyDictOf(Slots)));
   Result := State;
 end;
@@ -821,6 +856,7 @@ var
   Found: Boolean;
 begin
   EnsureModule;
+  { protocols 2 and up are not for this function }
   if not (Proto < 2) then
     raise EPyAssertionError.Create('');
   Cls := PyTypeOf(Obj);
@@ -835,6 +871,7 @@ begin
       Found := True;
       Break;
     end;
+    { also found where the base has __new__ of its own }
     New := PyGetAttr(Base, '__new__');
     if (New.Kind = okBuiltin) and (New.SelfObj = Base) then
     begin
@@ -869,6 +906,7 @@ begin
       Default(TPyNamespace));
   Own := PyTupleOf(TPyObjArray.Create(Cls, Base, State));
   Rec := ModFunc('_reconstructor');
+  { a state that is empty or false is left out }
   if Truth(Dict) then
     Result := PyTupleOf(TPyObjArray.Create(Rec, Own, Dict))
   else
@@ -890,6 +928,7 @@ begin
     raise ModelErr(Format('the model cannot reduce a %s', [Obj.TypeName]));
   end;
   Cls := Obj.Cls;
+  { their arguments for __new__ are beyond the model }
   if MroLookup(Cls, '__getnewargs_ex__', G) or
     MroLookup(Cls, '__getnewargs__', G) then
     raise ModelErr(Format('the model cannot call %s', [PyRepr(G)]));
@@ -901,6 +940,7 @@ begin
   else
     State := PyCall(PyGetAttr(Obj, '__getstate__'), nil,
       Default(TPyNamespace));
+  { func, args, state, and no items of a list or a dict }
   Result := PyTupleOf(TPyObjArray.Create(ModFunc('__newobj__'),
     PyTupleOf(TPyObjArray.Create(Cls)), State, PyNone, PyNone));
 end;
@@ -915,6 +955,7 @@ begin
     Exit(PyTupleOf(TPyObjArray.Create(PyGetAttr(PyBuiltins, 'getattr'),
       PyTupleOf(TPyObjArray.Create(Obj.SelfObj, PyStr(Obj.Func.Name))))));
   { a class's own __reduce__ is called }
+  { object.__reduce_ex__ respects a __reduce__ of the class }
   if (Obj.Kind = okInstance) and MroLookup(Obj.Cls, '__reduce__', R) and
     (R <> ObjectAttr('__reduce__')) then
     Exit(PyCall(PyGetAttr(Obj, '__reduce__'), nil, Default(TPyNamespace)));
@@ -928,6 +969,7 @@ function ReduceEx_(const Args: TPyObjArray;
   const Kwargs: TPyNamespace): TPyObj;
 begin
   PyCheckArgs('_reduce_ex', Args, Kwargs, ['self', 'proto'], 2, False);
+  { the assertion on the protocol needs a number }
   if (Args[1].Kind <> okData) or (Args[1].Value.Kind <> jkNumber) then
     raise ModelErr('the model compares only numbers');
   Result := CrReduceEx(Args[0], Trunc(Args[1].Value.NumberValue));
@@ -942,6 +984,7 @@ var
 begin
   if not NsFind(Owner.Dict, Name, F) then
     raise ModelErr(Format('no %s in %s', [Name, Owner.Name]));
+  { the Python body stays for its source; calls go to the Pascal function }
   F.Native := Func;
 end;
 
@@ -950,7 +993,9 @@ var
   IntNew: TPyObj;
 begin
   CrMod := M;
+  { remembered, to notice a reset of the model }
   CrGeneration := PyObjectsGeneration;
+  { the table begins empty with each load }
   DispatchKeys := nil;
   DispatchFuncs := nil;
   SetNative(M, 'pickle', @Pickle_);

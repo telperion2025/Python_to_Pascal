@@ -204,6 +204,7 @@ var
   I, N, B, Need, CP: Integer;
 begin
   CPs := nil;
+  { there are never more characters than bytes }
   SetLength(CPs, Length(S));
   N := 0;
   I := 1;
@@ -215,6 +216,7 @@ begin
       CP := B;
       Need := 0;
     end
+    { the first byte tells how many follow }
     else if B >= $F0 then
     begin
       CP := B and $07;
@@ -231,6 +233,7 @@ begin
       Need := 1;
     end;
     Inc(I);
+    { each following byte brings 6 bits }
     while (Need > 0) and (I <= Length(S)) do
     begin
       CP := (CP shl 6) or (Ord(S[I]) and $3F);
@@ -259,6 +262,7 @@ end;
 
 function IsCasedCP(CP: Integer): Boolean;
 begin
+  { a letter with two forms is one of them now }
   Result := (ReUniLower(CP) <> CP) or (ReUniUpper(CP) <> CP);
 end;
 
@@ -280,6 +284,7 @@ var
   Final: Boolean;
 begin
   Result := '';
+  { only text beyond ASCII needs the slow way }
   for I := 1 to Length(S) do
     if Ord(S[I]) >= $80 then
     begin
@@ -287,15 +292,19 @@ begin
       for J := 0 to High(CPs) do
       begin
         C := CPs[J];
+        { a capital I with a dot becomes two characters }
         if C = $130 then
           Result := Result + 'i' + EncodeUtf8($307)
+        { a capital sigma has another small form at the end of a word }
         else if C = $3A3 then
         begin
           { unicodeobject.c handle_capital_sigma }
           K := J - 1;
+          { what may stand inside a word does not count }
           while (K >= 0) and IsCaseIgnorableCP(CPs[K]) do
             Dec(K);
           Final := (K >= 0) and IsCasedCP(CPs[K]);
+          { a letter before it, and none after it }
           if Final then
           begin
             K := J + 1;
@@ -330,11 +339,14 @@ function PyStrip(const S: string): string;
     B := Ord(S[I]);
     if B in [9..13, 28..32] then
       Exit(1);
+    { a no-break space or the next-line character }
     if (B = $C2) and (I < Length(S)) and
       (Ord(S[I + 1]) in [$85, $A0]) then
       Exit(2);
+    { the Ogham space mark }
     if (B = $E1) and (Copy(S, I, 3) = #$E1#$9A#$80) then
       Exit(3);
+    { the spaces from U+2000 on, and the separators of lines }
     if (B = $E2) and (I + 2 <= Length(S)) then
     begin
       if (Ord(S[I + 1]) = $80) and
@@ -343,6 +355,7 @@ function PyStrip(const S: string): string;
       if (Ord(S[I + 1]) = $81) and (Ord(S[I + 2]) = $9F) then
         Exit(3);
     end;
+    { the wide space of East Asian text }
     if (B = $E3) and (Copy(S, I, 3) = #$E3#$80#$80) then
       Exit(3);
   end;
@@ -350,6 +363,7 @@ function PyStrip(const S: string): string;
 var
   A, Z, L, P: Integer;
 begin
+  { skip the white space in front }
   A := 1;
   while (A <= Length(S)) and (WsLenAt(A) > 0) do
     Inc(A, WsLenAt(A));
@@ -363,9 +377,11 @@ begin
       Inc(P, WsLenAt(P))
     else
     begin
+      { a character that is no space: go to its end }
       Inc(P);
       while (P <= Z) and ((Ord(S[P]) and $C0) = $80) do
         Inc(P);
+      { the last place that has to stay }
       L := P - 1;
     end;
   end;
@@ -386,6 +402,7 @@ end;
 procedure THTMLParser.Reset;
 begin
   FRaw := '';
+  { the value before the first tag in Python }
   FLastTag := '???';
   FCDataElem := '';
   FSupportCData := True;
@@ -413,6 +430,7 @@ end;
 
 procedure THTMLParser.Feed(const S: string);
 begin
+  { text may come in any parts, so keep what is not worked off yet }
   FRaw := FRaw + S;
   Goahead(False);
 end;
@@ -451,6 +469,7 @@ end;
 procedure THTMLParser.SetCDataMode(const Elem: string;
   Escapable: Boolean = False);
 begin
+  { up to its end tag, all is text now }
   FCDataElem := PyStrLower(Elem);
   FEscapable := Escapable;
 end;
@@ -476,6 +495,7 @@ procedure THTMLParser.HandleStartEndTag(const Tag: string;
   const AttrNames, AttrValues: TStringArray;
   const AttrHasValues: array of Boolean);
 begin
+  { by default <br/> is told as a start and an end }
   HandleStartTag(Tag, AttrNames, AttrValues, AttrHasValues);
   HandleEndTag(Tag);
 end;
@@ -548,9 +568,11 @@ var
   begin
     { </elem(?=[\t\n\r\f />]) with IGNORECASE|ASCII }
     Result := False;
+    { the tag, and one more character after it, must be there }
     if (Q + 2 + L >= N) or (Ch(Q) <> '<') or (Ch(Q + 1) <> '/') then
       Exit;
     for K := 1 to L do
+      { the case of the letters does not matter }
       if LowerCase(Ch(Q + 1 + K)) <> Pat[K] then
         Exit;
     Result := Ch(Q + 2 + L) in (HtmlWs + ['/', '>']);
@@ -562,18 +584,22 @@ begin
   begin
     { interesting_normal = [&<] }
     for P := I to N - 1 do
+      { text ends where a tag or a reference may begin }
       if FRaw[P + 1] in ['&', '<'] then
         Exit(P);
     Exit(-1);
   end;
+  { nothing ends this one, not even its own end tag }
   if FCDataElem = 'plaintext' then
     Exit(N);  { \Z }
   Pat := FCDataElem;
   L := Length(Pat);
   for P := I to N - 1 do
   begin
+    { in a title or textarea, references count }
     if FEscapable and not FConvertCharrefs and (FRaw[P + 1] = '&') then
       Exit(P);
+    { in a script or style, only its own end tag counts }
     if EndTagAt(P) then
       Exit(P);
   end;
@@ -589,6 +615,7 @@ begin
   NLines := 0;
   LastNl := -1;
   for K := I to J - 1 do
+    { count the lines, and remember where the last one ends }
     if FRaw[K + 1] = #10 then
     begin
       Inc(NLines);
@@ -599,6 +626,7 @@ begin
     FLineNo := FLineNo + NLines;
     Cps := 0;
     for K := LastNl + 1 to J - 1 do
+      { the bytes that continue a character do not count }
       if (Ord(FRaw[K + 1]) and $C0) <> $80 then
         Inc(Cps);
     FOffset := Cps;
@@ -609,6 +637,7 @@ begin
     for K := I to J - 1 do
       if (Ord(FRaw[K + 1]) and $C0) <> $80 then
         Inc(Cps);
+    { still the same line, so the column goes on }
     FOffset := FOffset + Cps;
   end;
   Result := J;
@@ -624,8 +653,10 @@ begin
   N := Length(FRaw);
   while I < N do
   begin
+    { references are turned into text here, so only a tag stops the text }
     if FConvertCharrefs and (FCDataElem = '') then
     begin
+      { no tag in the rest: is there a reference that is not all here }
       J := FindAt('<', I);
       if J < 0 then
       begin
@@ -645,6 +676,7 @@ begin
         if Lim < I then
           Lim := I;
         AmpPos := -1;
+        { search backwards for the last ampersand }
         for P := N - 1 downto Lim do
           if FRaw[P + 1] = '&' then
           begin
@@ -652,6 +684,7 @@ begin
             Break;
           end;
         Wait := False;
+        { the reference is complete when something has ended it }
         if AmpPos >= 0 then
         begin
           Wait := True;
@@ -670,6 +703,7 @@ begin
     else
     begin
       J := InterestingSearch(I);
+      { no end tag yet, so wait for more text }
       if J < 0 then
       begin
         if FCDataElem <> '' then
@@ -677,6 +711,7 @@ begin
         J := N;
       end;
     end;
+    { the text in front of the place that was found }
     if I < J then
     begin
       if FConvertCharrefs and FEscapable then
@@ -689,6 +724,7 @@ begin
       Break;
     if StartsAt('<', I) then
     begin
+      { what follows the < tells what it is }
       if Ch(I + 1) in AsciiLetters then
         K := ParseStartTag(I)
       else if StartsAt('</', I) then
@@ -699,17 +735,22 @@ begin
         K := ParsePi(I)
       else if StartsAt('<!', I) then
         K := ParseHtmlDeclaration(I)
+      { only a < that starts nothing is text }
       else if (I + 1 < N) or AtEnd then
       begin
         HandleData('<');
         K := I + 1;
       end
       else
+        { a < at the end may be the start of a tag that comes later }
         Break;
+      { the construct has no end yet }
       if K < 0 then
       begin
+        { more text may still come }
         if not AtEnd then
           Break;
+        { at the end of all text, an open tag is dropped }
         if (I + 1 < N) and (Ch(I + 1) in AsciiLetters) then
           { < + letter }
         else if StartsAt('</', I) then
@@ -723,6 +764,7 @@ begin
         end
         else if StartsAt('<!--', I) then
         begin
+          { cut off what is there of the end of the comment }
           J := N;
           for Suffix in CommentSuffixes do
             if (N - Length(Suffix) >= I + 4) and
@@ -743,6 +785,7 @@ begin
           HandlePi(Copy(FRaw, I + 3, MaxInt))
         else
           raise EAssertionFailed.Create('we should not get here!');
+        { all that is left has been used }
         K := N;
       end;
       I := UpdatePos(I, K);
@@ -752,12 +795,14 @@ begin
       { charref = &#(?:[0-9]+|[xX][0-9a-fA-F]+)[^0-9a-fA-F] }
       Found := False;
       P := I + 2;
+      { a decimal number }
       if Ch(P) in ['0'..'9'] then
       begin
         while (P < N) and (FRaw[P + 1] in ['0'..'9']) do
           Inc(P);
         Found := (P < N) and not (FRaw[P + 1] in HexDigits);
       end
+      { a number with the digits 0 to 9 and a to f }
       else if (Ch(P) in ['x', 'X']) and (P + 1 < N) and
         (FRaw[P + 2] in HexDigits) then
       begin
@@ -769,7 +814,10 @@ begin
       if Found then
       begin
         { P is the start of the terminating character }
+        { the name is what stands between &# and the end }
         HandleCharRef(Copy(FRaw, I + 3, P - (I + 2)));
+        { the semicolon belongs to the reference, any other character does not
+          }
         if FRaw[P + 1] = ';' then
           K := P + 1
         else
@@ -792,12 +840,14 @@ begin
       { entityref = &([a-zA-Z][-.a-zA-Z0-9]*)[^a-zA-Z0-9], with the
         backtracking that lets a '-' or '.' end the name }
       Found := False;
+      { a name begins with a letter }
       if Ch(I + 1) in AsciiLetters then
       begin
         P := I + 2;
         while (P < N) and (FRaw[P + 1] in (AsciiAlnum + ['-', '.'])) do
           Inc(P);
         T := P;  { candidate terminator position }
+        { go back until a character stands there that can end the name }
         while T > I + 1 do
         begin
           if (T < N) and not (FRaw[T + 1] in AsciiAlnum) then
@@ -818,6 +868,7 @@ begin
         I := UpdatePos(I, K);
         Continue;
       end;
+      { it could still become a reference }
       { incomplete = &[a-zA-Z#] }
       if Ch(I + 1) in (AsciiLetters + ['#']) then
       begin
@@ -833,11 +884,13 @@ begin
         I := UpdatePos(I, I + 1);
       end
       else
+        { one & at the end, so wait for more }
         Break;
     end
     else
       raise EAssertionFailed.Create('interesting.search() lied');
   end;
+  { at the end, what is left is plain text }
   if AtEnd and (I < N) then
   begin
     if FConvertCharrefs and FEscapable then
@@ -846,6 +899,7 @@ begin
       HandleData(Copy(FRaw, I + 1, N - I));
     I := UpdatePos(I, N);
   end;
+  { keep the rest for the next call }
   FRaw := Copy(FRaw, I + 1, MaxInt);
 end;
 
@@ -854,6 +908,7 @@ var
   J: Integer;
 begin
   if StartsAt('<!--', I) then
+    { a real comment }
     Exit(ParseComment(I));
   if StartsAt('<![CDATA[', I) and FSupportCData then
   begin
@@ -863,6 +918,7 @@ begin
     UnknownDecl(Copy(FRaw, I + 4, J - (I + 3)));
     Exit(J + 3);
   end;
+  { the document type, in any case of the letters }
   if LowerCase(Copy(FRaw, I + 1, 9)) = '<!doctype' then
   begin
     J := FindAt('>', I + 9);
@@ -871,6 +927,7 @@ begin
     HandleDecl(Copy(FRaw, I + 3, J - (I + 2)));
     Exit(J + 1);
   end;
+  { a marked section of old documents }
   if StartsAt('<![', I) then
   begin
     J := FindAt('>', I + 3);
@@ -882,6 +939,7 @@ begin
       HandleComment(Copy(FRaw, I + 3, J - (I + 2)));
     Exit(J + 1);
   end;
+  { anything else that begins with <! is taken as a comment }
   Result := ParseBogusComment(I);
 end;
 
@@ -898,12 +956,14 @@ begin
   begin
     if (FRaw[P + 1] = '-') and (FRaw[P + 2] = '-') then
     begin
+      { the usual end of a comment }
       if FRaw[P + 3] = '>' then
       begin
         MStart := P;
         MEnd := P + 3;
         Break;
       end;
+      { browsers take this as an end as well }
       if (FRaw[P + 3] = '!') and (P + 3 < N) and (FRaw[P + 4] = '>') then
       begin
         MStart := P;
@@ -915,6 +975,7 @@ begin
   end;
   if MStart < 0 then
   begin
+    { <!--> and <!---> are empty comments }
     { commentabruptclose = -?> matched at i+4 }
     if Ch(I + 4) = '>' then
     begin
@@ -929,6 +990,7 @@ begin
     else
       Exit(-1);
   end;
+  { the text begins after the four characters <!-- }
   HandleComment(Copy(FRaw, I + 5, MStart - (I + 4)));
   Result := MEnd;
 end;
@@ -964,6 +1026,7 @@ var
   N, Q, Q3, E: Integer;
 begin
   N := Length(FRaw);
+  { spaces may stand before the equals sign }
   Q := I;
   while (Q < N) and (FRaw[Q + 1] in HtmlWs) do
     Inc(Q);
@@ -971,9 +1034,11 @@ begin
     Exit(-1);
   Inc(Q);
   Q3 := Q;
+  { and after it }
   while (Q3 < N) and (FRaw[Q3 + 1] in HtmlWs) do
     Inc(Q3);
   if (Q3 < N) and (FRaw[Q3 + 1] in ['''', '"']) then
+  { the value has quotes, so it goes up to the same quote }
   begin
     E := FindAt(FRaw[Q3 + 1], Q3 + 1);
     if E >= 0 then
@@ -992,6 +1057,7 @@ begin
     end;
     Exit(-1);
   end;
+  { a value without quotes ends at a space or > }
   ValStart := Q3;
   E := Q3;
   while (E < N) and not (FRaw[E + 1] in (HtmlWs + ['>'])) do
@@ -1009,17 +1075,22 @@ begin
   P := I;
   if not (Ch(P) in AsciiLetters) or (P >= N) then
     Exit(I);  { callers only use it after starttagopen/endtagopen }
+  { the name of the tag }
   Inc(P);
   while (P < N) and not (FRaw[P + 1] in (HtmlWs + ['/', '>'])) do
     Inc(P);
+  { slashes between the attributes do not matter }
   while (P < N) and (FRaw[P + 1] in (HtmlWs + ['/'])) do
     Inc(P);
+  { one round for each attribute }
   while (P < N) and (FRaw[P] in ['''', '"', #9, #10, #12, #13, ' ', '/']) and
     not (FRaw[P + 1] in (HtmlWs + ['/', '>'])) do
   begin
+    { the first character may even be an equals sign }
     Inc(P);
     while (P < N) and not (FRaw[P + 1] in (HtmlWs + ['/', '=', '>'])) do
       Inc(P);
+    { the value, if it has one }
     Q := ValueIndicator(P, VS, VE);
     if Q >= 0 then
       P := Q;
@@ -1045,6 +1116,7 @@ begin
   begin
     if FRaw[P + 1] in HtmlWs then
       Inc(P)
+    { a slash just before the > belongs to the end of the tag }
     else if (FRaw[P + 1] = '/') and not ((P + 1 < N) and (FRaw[P + 2] = '>')) then
       Inc(P)
     else
@@ -1063,6 +1135,7 @@ begin
   Name := '';
   Value := '';
   HasRest := False;
+  { an attribute needs a space, a slash or a quote before it }
   if (I < 1) or (I >= N) or
     not (FRaw[I] in ['''', '"', #9, #10, #12, #13, ' ', '/']) or
     (FRaw[I + 1] in (HtmlWs + ['/', '>'])) then
@@ -1075,6 +1148,7 @@ begin
   if Q >= 0 then
   begin
     HasRest := Q > P;  { group 2 is never empty when it matches }
+    { there is a value, although it may be empty }
     HasRest := True;
     Value := Copy(FRaw, VS + 1, VE - VS);
     P := Q;
@@ -1096,6 +1170,7 @@ var
   J: Integer;
 begin
   J := LocateTagEnd(I + 1);
+  { the end of the text came before the > }
   if Ch(J - 1) <> '>' then
     Exit(-1);
   Result := J;
@@ -1114,6 +1189,7 @@ begin
   EndPos := CheckForWholeStartTag(I);
   if EndPos < 0 then
     Exit(EndPos);
+  { GetStartTagText gives this later }
   FStartTagText := Copy(FRaw, I + 1, EndPos - I);
   FHasStartTagText := True;
   Names := nil;
@@ -1122,6 +1198,7 @@ begin
   K := TagFindTolerant(I + 1, Tag);
   Tag := PyStrLower(Tag);
   FLastTag := Tag;
+  { one attribute after the other }
   while K < EndPos do
   begin
     M := AttrFindTolerant(K, AttrName, HasRest, AttrValue);
@@ -1131,6 +1208,7 @@ begin
     SetLength(Values, Length(Values) + 1);
     SetLength(Has, Length(Has) + 1);
     Names[High(Names)] := PyStrLower(AttrName);
+    { a name without a value is not the same as an empty value }
     if not HasRest then
     begin
       Values[High(Values)] := '';
@@ -1138,10 +1216,12 @@ begin
     end
     else
     begin
+      { take off the quotes }
       if (Length(AttrValue) >= 1) and
         (((AttrValue[1] = '''') and (AttrValue[Length(AttrValue)] = '''')) or
          ((AttrValue[1] = '"') and (AttrValue[Length(AttrValue)] = '"'))) then
         AttrValue := Copy(AttrValue, 2, Length(AttrValue) - 2);
+      { references in a value count too }
       if AttrValue <> '' then
         AttrValue := HtmlUnescape(AttrValue);
       Values[High(Values)] := AttrValue;
@@ -1149,9 +1229,11 @@ begin
     end;
     K := M;
   end;
+  { what is left must be the end of the tag }
   EndS := PyStrip(Copy(FRaw, K + 1, EndPos - K));
   if (EndS <> '>') and (EndS <> '/>') then
   begin
+    { it is not, so pass the tag on as text }
     HandleData(Copy(FRaw, I + 1, EndPos - I));
     Exit(EndPos);
   end;
@@ -1160,10 +1242,12 @@ begin
   else
   begin
     HandleStartTag(Tag, Names, Values, Has);
+    { what is in these is not HTML, so it is read as text }
     if (Tag = 'script') or (Tag = 'style') or (Tag = 'xmp') or
       (Tag = 'iframe') or (Tag = 'noembed') or (Tag = 'noframes') or
       (FScripting and (Tag = 'noscript')) or (Tag = 'plaintext') then
       SetCDataMode(Tag, False)
+    { text as well, but with references }
     else if (Tag = 'textarea') or (Tag = 'title') then
       SetCDataMode(Tag, True);
   end;
@@ -1177,6 +1261,7 @@ var
 begin
   if FindAt('>', I + 2) < 0 then  { fast check }
     Exit(-1);
+  { an end tag must begin with a letter }
   if not (Ch(I + 2) in AsciiLetters) or (I + 2 >= Length(FRaw)) then
   begin
     if Ch(I + 2) = '>' then  { </> is ignored }
@@ -1188,6 +1273,7 @@ begin
     Exit(-1);
   TagFindTolerant(I + 2, Tag);
   HandleEndTag(PyStrLower(Tag));
+  { back to normal reading, whichever tag it was }
   ClearCDataMode;
   Result := J;
 end;
@@ -1221,6 +1307,7 @@ destructor THtmlNode.Destroy;
 var
   I: Integer;
 begin
+  { a node owns the nodes below it }
   for I := 0 to High(FChildren) do
     FChildren[I].Free;
   inherited Destroy;
@@ -1242,6 +1329,7 @@ var
   Idx: Integer;
 begin
   Idx := Index;
+  { -1 is the last one, as in Python }
   if Idx < 0 then
     Idx := Idx + Length(FChildren);
   if (Idx < 0) or (Idx > High(FChildren)) then
@@ -1256,6 +1344,7 @@ var
   LowerName: string;
 begin
   Result := Default;
+  { the names are stored in small letters }
   LowerName := LowerAsciiStr(Name);
   for I := 0 to High(FAttrNames) do
     if FAttrNames[I] = LowerName then
@@ -1294,6 +1383,7 @@ begin
     if (FChildren[I].Kind = hnElement) and
       (FChildren[I].Tag = LowerAsciiStr(TagName)) then
       Exit(FChildren[I]);
+    { look below this one before going on to the next }
     Result := FChildren[I].FindFirst(TagName);
     if Result <> nil then
       Exit;
@@ -1314,9 +1404,11 @@ begin
       (FChildren[I].Tag = LowerTag) then
     begin
       SetLength(Result, Length(Result) + 1);
+      { a node comes before those below it, as in the text }
       Result[High(Result)] := FChildren[I];
     end;
     ChildMatches := FChildren[I].FindAll(TagName);
+    { add all the ones from below at once }
     SetLength(Result, Length(Result) + Length(ChildMatches));
     if Length(ChildMatches) > 0 then
       Move(ChildMatches[0], Result[Length(Result) - Length(ChildMatches)],
@@ -1341,6 +1433,7 @@ begin
   FRoot := THtmlNode.Create(hnElement, '#document');
   FStack := nil;
   SetLength(FStack, 1);
+  { the root is always at the bottom of the stack }
   FStack[0] := FRoot;
 end;
 
@@ -1404,6 +1497,7 @@ begin
   Node := THtmlNode.Create(hnElement, Tag);
   CopyAttrs(Node, AttrNames, AttrValues, AttrHasValues);
   AppendNode(Node);
+  { tags such as <br> have no end tag, so nothing goes into them }
   if not IsVoidTag(Tag) then
   begin
     SetLength(FStack, Length(FStack) + 1);
@@ -1419,6 +1513,7 @@ var
 begin
   Node := THtmlNode.Create(hnElement, Tag);
   CopyAttrs(Node, AttrNames, AttrValues, AttrHasValues);
+  { closed at once, so it is not put onto the stack }
   AppendNode(Node);
 end;
 
@@ -1426,8 +1521,10 @@ procedure THtmlTreeBuilder.HandleEndTag(const Tag: string);
 var
   I: Integer;
 begin
+  { the nearest open tag with this name; the ones inside it end too }
   for I := High(FStack) downto 1 do
     if FStack[I].Tag = Tag then
+    { an end tag without a start is passed over, as 0 is the root }
     begin
       SetLength(FStack, I);
       Exit;
@@ -1442,6 +1539,7 @@ begin
   if Data = '' then
     Exit;
   Parent := TopNode;
+  { join pieces of text that follow each other }
   if (Parent.ChildCount > 0) and
     (Parent.ChildAt(-1).Kind = hnText) then
   begin
@@ -1481,6 +1579,7 @@ begin
     Builder.Feed(S);
     Builder.Close;
     Result := Builder.FRoot;
+    { the caller has the tree now }
     Builder.FRoot := nil;
   finally
     Builder.Free;

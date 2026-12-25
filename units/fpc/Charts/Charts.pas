@@ -266,8 +266,10 @@ type
 
 procedure TTextParts.Append(const S: string);
 begin
+  { S[1] would not exist }
   if S = '' then
     Exit;
+  { twice as long each time, so that many pieces cost few copies }
   if FUsed + Length(S) > Length(FText) then
     SetLength(FText, 2 * (FUsed + Length(S)) + 1000);
   Move(S[1], FText[FUsed + 1], Length(S));
@@ -283,6 +285,7 @@ end;
 
 function EscapeText(const S: string): string;
 begin
+  { the & first, as the others put new ones in }
   Result := StringReplace(S, '&', '&amp;', [rfReplaceAll]);
   Result := StringReplace(Result, '<', '&lt;', [rfReplaceAll]);
   Result := StringReplace(Result, '>', '&gt;', [rfReplaceAll]);
@@ -293,19 +296,23 @@ end;
 function Settings: TFormatSettings;
 begin
   Result := SysUtils.DefaultFormatSettings;
+  { whatever the settings of the computer are }
   Result.DecimalSeparator := '.';
   Result.ThousandSeparator := ',';
 end;
 
 { A place in the picture }
+{ one digit after the point is enough for the eye and keeps the file small }
 function P(Value: Double): string;
 var
   Tenths: Int64;
 begin
   Tenths := Math.Floor64(Value * 10.0 + 0.5);
   Result := IntToStr(Abs(Tenths) div 10);
+  { no point when nothing follows it }
   if Tenths mod 10 <> 0 then
     Result := Result + '.' + IntToStr(Abs(Tenths) mod 10);
+  { IntToStr would lose the sign of -0.5 }
   if Tenths < 0 then
     Result := '-' + Result;
 end;
@@ -321,6 +328,7 @@ begin
     Result := SysUtils.Format('%.2n', [Value], Settings)
   else
     Result := SysUtils.Format('%.5g', [Value], Settings);
+  { whole numbers without two zeros }
   if (Abs(Value) >= 1000.0) and (Copy(Result, Length(Result) - 2, 3) =
     '.00') then
     SetLength(Result, Length(Result) - 3);
@@ -340,6 +348,7 @@ begin
   Suffix := '';
   Largest := 0.0;
   for I := 0 to High(Places) do
+    { the largest number decides the unit of all }
     Largest := Math.Max(Largest, Abs(Places[I]));
   if Style = nsPercent then
   begin
@@ -361,6 +370,7 @@ begin
     Scale := 1e-3;
     Suffix := 'K';
   end;
+  { the distance between the labels decides the decimals }
   Step := 1.0;
   if Length(Places) > 1 then
     Step := (Places[1] - Places[0]) * Scale
@@ -368,10 +378,12 @@ begin
     if Places[0] <> 0.0 then
       Step := Abs(Places[0] * Scale);
   Decimals := 0;
+  { as few decimals as show the step exactly }
   while (Decimals < 9) and (Abs(Step - Round(Step * Math.IntPower(10.0,
     Decimals)) / Math.IntPower(10.0, Decimals)) > 1e-6 * Step) do
     Inc(Decimals);
   for I := 0 to High(Places) do
+    { rounding may leave a tiny number instead of 0 }
     if Abs(Places[I] * Scale) < 1e-9 * Step then
       Labels[I] := '0' + IfThen(Suffix = '%', '%')
     else
@@ -389,11 +401,13 @@ begin
     { not the second and later bytes of a UTF-8 sign }
     if Ord(S[I]) and $C0 <> $80 then
       Inc(N);
+  { 0.58 of the height is the mean width of a letter }
   Result := N * Size * 0.58;
 end;
 
 function TextAt(X, Y: Double; const S, Style: string): string;
 begin
+  { the style is a class of the style sheet }
   Result := '<text class="' + Style + '" x="' + P(X) + '" y="' + P(Y) +
     '">' + EscapeText(S) + '</text>';
 end;
@@ -406,6 +420,7 @@ end;
 
 function TitleOf(const S: string): string;
 begin
+  { the browser shows it below the mouse }
   Result := '<title>' + EscapeText(S) + '</title>';
 end;
 
@@ -417,6 +432,7 @@ var
 begin
   Result := 0;
   Shift := 0;
+  { the three colours one after another }
   while Shift <= 16 do
   begin
     Low := (A shr Shift) and $FF;
@@ -435,6 +451,7 @@ end;
 { White or near black, whichever is easier to read on the colour }
 function InkOn(Colour: LongWord): string;
 begin
+  { how bright the eye sees the colour }
   if 0.299 * (Colour shr 16) + 0.587 * ((Colour shr 8) and $FF) + 0.114 *
     (Colour and $FF) > 150 then
     Result := '#191919'
@@ -452,6 +469,7 @@ begin
   Result := '';
   for I := 0 to cSteps do
   begin
+    { where the step lies between the colours of the ramp }
     Place := I / cSteps * High(cRamp);
     { near the background is little, in the dark as well }
     if Dark then
@@ -460,6 +478,7 @@ begin
     Colour := Blend(cRamp[K], cRamp[K + 1], Place - K);
     Result := Result + SysUtils.Format('.q%d{fill:%s}.tq%d{fill:%s}',
       [I, Hex(Colour), I, InkOn(Colour)]);
+    { from -1 below the middle to 1 above it }
     Place := 2.0 * I / cSteps - 1.0;
     if Place < 0.0 then
       Colour := Blend(cGrey[Dark], cBelow[Dark], -Place)
@@ -480,6 +499,7 @@ const
 var
   I: Integer;
 begin
+  { the rules use classes, so one drawing fits light and dark }
   Result := '.bg{fill:' + cInks[Dark, 0] + '}.dot,.patch,.halo{stroke:' +
     cInks[Dark, 0] + '}.h1,.tag{fill:' + cInks[Dark, 1] +
     '}.t,.te,.tm,.at{fill:' + cInks[Dark, 2] + '}.g{stroke:' +
@@ -504,6 +524,7 @@ begin
     '.b:hover{fill-opacity:.7}.violin{stroke-width:1}' + ModeRules(False);
   if WithScales then
     Result := Result + ScaleRules(False);
+  { the browser chooses by the setting of the reader }
   Result := Result + '@media(prefers-color-scheme:dark){' + ModeRules(True);
   if WithScales then
     Result := Result + ScaleRules(True);
@@ -516,6 +537,7 @@ function Whole(const Title: string; Width, Height: Integer; const Body:
 begin
   Result := '<svg xmlns="http://www.w3.org/2000/svg" width="' +
     IntToStr(Width) + '" height="' + IntToStr(Height) + '" viewBox="0 0 ' +
+    { the title is read aloud by a screen reader }
     IntToStr(Width) + ' ' + IntToStr(Height) + '" role="img" aria-label="' +
     EscapeText(Title) + '">' + StyleText(WithScales, More) +
     '<rect class="bg" width="100%" height="100%"/>';
@@ -543,6 +565,7 @@ end;
 
 function PlaceOf(const Scale: TChart.TScale; Value: Double): Double;
 begin
+  { a straight line from Lo and Hi to A and B, in pixels }
   Result := Scale.A + (Value - Scale.Lo) / (Scale.Hi - Scale.Lo) *
     (Scale.B - Scale.A);
 end;
@@ -555,6 +578,7 @@ begin
   for I := 0 to High(X) do
   begin
     if Math.IsNan(X[I]) then
+      { a gap in the values does not matter for the ends }
       Continue;
     if Math.IsInfinite(X[I]) then
       raise EChartError.Create('an infinite value');
@@ -568,11 +592,13 @@ procedure Widen(var Scale: TChart.TScale; Part: Double);
 var
   Room: Double;
 begin
+  { nothing has been added yet }
   if Scale.Lo > Scale.Hi then
   begin
     Scale.Lo := 0.0;
     Scale.Hi := 1.0;
   end
+  { all values are equal, or nearly }
   else if Scale.Hi - Scale.Lo <= 1e-9 * Math.Max(Abs(Scale.Lo),
     Abs(Scale.Hi)) then
   begin
@@ -593,6 +619,7 @@ end;
 function EmptyScale: TChart.TScale;
 begin
   Result := Default(TChart.TScale);
+  { any value is below the one and above the other }
   Result.Lo := Math.Infinity;
   Result.Hi := Math.NegInfinity;
 end;
@@ -613,6 +640,7 @@ begin
         Fresh := True
       else
       begin
+        { M moves the pen, L draws }
         if Fresh then
           Parts.Append('M')
         else
@@ -636,6 +664,7 @@ var
 
   function Whole(Index: Integer): Boolean;
   begin
+    { all three numbers are needed at a place }
     Result := not (Math.IsNan(X[Index]) or Math.IsNan(Low[Index]) or
       Math.IsNan(High[Index]));
   end;
@@ -653,6 +682,7 @@ begin
         Inc(First);
         Continue;
       end;
+      { the end of the run without a gap }
       Last := First;
       while Last < Length(X) - 1 do
       begin
@@ -660,6 +690,7 @@ begin
           Break;
         Inc(Last);
       end;
+      { forth along the upper line, back along the lower one }
       for I := First to Last do
         Parts.Append(IfThen(I = First, 'M', 'L') + P(PlaceOf(SX, X[I])) +
           ' ' + P(PlaceOf(SY, High[I])));
@@ -680,13 +711,16 @@ function BarPath(Left, Width, Base, Tip: Double): string;
 var
   R, Turn: Double;
 begin
+  { a low or narrow bar has no room for round corners }
   R := Math.Min(Math.Min(4.0, Width / 2.0), Abs(Base - Tip));
   if Width < 3.0 then
     R := 0.0;
   Turn := R;
+  { a bar below 0 has its corners at the bottom }
   if Tip > Base then
     Turn := -R;
   Result := 'M' + P(Left) + ' ' + P(Base) + 'V' + P(Tip + Turn);
+  { Q is a curve; its first point is the corner itself }
   if R > 0.0 then
     Result := Result + 'Q' + P(Left) + ' ' + P(Tip) + ' ' + P(Left + R) +
       ' ' + P(Tip);
@@ -702,6 +736,7 @@ end;
 constructor TChart.Create(const ATitle: string; AWidth, AHeight: Integer);
 begin
   inherited Create;
+  { below that there is no room for the axes }
   if (AWidth < 120) or (AHeight < 100) then
     raise EChartError.Create('a chart needs 120 by 100 pixels or more');
   FTitle := ATitle;
@@ -723,6 +758,7 @@ begin
     raise EChartError.CreateFmt('%d labels for %d points',
       [Length(Labels), Length(X)]);
   { the same name has the same colour }
+  { the colours are given in the order of the names }
   Slot := -1;
   for I := 0 to High(FSeries) do
     if FSeries[I].Name = Name then
@@ -733,6 +769,7 @@ begin
     for I := 0 to High(FSeries) do
       Slot := Math.Max(Slot, FSeries[I].Slot + 1);
   end;
+  { more colours could not be told apart }
   if Slot >= MaxSeries then
     raise EChartError.CreateFmt('more than %d series: put the smaller ones ' +
       'together, or make several charts', [MaxSeries]);
@@ -740,6 +777,7 @@ begin
   S.Kind := Kind;
   S.Name := Name;
   S.Slot := Slot;
+  { copies, so that the caller may use the arrays again }
   S.X := Copy(X);
   S.Y := Copy(Y);
   S.Y2 := Copy(Y2);
@@ -784,6 +822,7 @@ var
   Upper: TDoubleArray;
 begin
   B := ChartData.Histogram(X, Bins);
+  { one more edge than counts: each bin has a lower and an upper one }
   Upper := Copy(B.Edges, 1, Bins);
   SetLength(B.Edges, Bins);
   { X the lower edges, Y2 the upper ones }
@@ -807,6 +846,7 @@ begin
   else if Look = blSwarm then
   begin
     B.Values := ChartData.Present(X);
+    { a swarm is drawn from the lowest value up }
     for I := 1 to High(B.Values) do
     begin
       V := B.Values[I];
@@ -830,6 +870,7 @@ begin
     if (FBoxes[I].Name = Name) and (FBoxes[I].Look <> Look) then
       B.Place := FBoxes[I].Place;
   end;
+  { a new category comes at the end }
   if B.Place < 0 then
     B.Place := K;
   SetLength(FBoxes, Length(FBoxes) + 1);
@@ -861,6 +902,7 @@ begin
   if Length(Sizes) <> Length(X) then
     raise EChartError.CreateFmt('%d sizes for %d points', [Length(Sizes),
       Length(X)]);
+  { the area of a circle cannot be negative or missing }
   for I := 0 to High(Sizes) do
     if Math.IsNan(Sizes[I]) or Math.IsInfinite(Sizes[I]) then
       raise EChartError.Create('a size has to be a number')
@@ -875,6 +917,7 @@ var
   R: TRegressionLine;
 begin
   R := ChartData.Regression(X, Y);
+  { the band first, so that it lies below; one name gives one colour }
   AddBand(R.X, R.Low, R.High, Name);
   AddPoints(X, Y, Name);
   AddLine(R.X, R.Y, Name);
@@ -942,10 +985,12 @@ var
   I: Integer;
 begin
   Result := Math.Infinity;
+  { the order of X does not matter, but only neighbours are compared }
   for I := 1 to High(X) do
     if not Math.IsNan(X[I]) and not Math.IsNan(X[I - 1]) then
       if X[I] <> X[I - 1] then
         Result := Math.Min(Result, Abs(X[I] - X[I - 1]));
+  { a single bar }
   if Math.IsInfinite(Result) then
     Result := 1.0;
 end;
@@ -958,7 +1003,9 @@ var
 begin
   X := EmptyScale;
   Y := EmptyScale;
+  { bars and areas must begin at 0 to be honest }
   FromZero := False;
+  { lines may go to the edges, points need room }
   Tight := True;
   Step := 0.0;
   for I := 0 to High(FSeries) do
@@ -982,12 +1029,14 @@ begin
     end;
   end;
   for I := 0 to High(FBoxes) do
+  { also the outliers and the ends of the violins must fit }
   begin
     Extend(Y, TDoubleArray.Create(FBoxes[I].Numbers.Low,
       FBoxes[I].Numbers.High));
     Extend(Y, FBoxes[I].Numbers.Outliers);
     Extend(Y, FBoxes[I].Curve.X);
   end;
+  { a reference line must be seen, too }
   for I := 0 to High(FReferences) do
     if FReferences[I].Upright then
       Extend(X, TDoubleArray.Create(FReferences[I].Value))
@@ -995,11 +1044,13 @@ begin
       Extend(Y, TDoubleArray.Create(FReferences[I].Value));
   if FromZero then
     Extend(Y, TDoubleArray.Create(0.0));
+  { categories stand at 0, 1, 2 and so on, with half a place around }
   if FCategories <> nil then
   begin
     X.Lo := -0.5;
     X.Hi := High(FCategories) + 0.5;
   end
+  { half a bar on both sides }
   else if Step > 0.0 then
   begin
     X.Lo := X.Lo - Step / 2.0;
@@ -1015,6 +1066,7 @@ begin
   Widen(Y, 0.05);
   if Tight then
     Y.Lo := 0.0;
+  { limits that were asked for replace all of this }
   if FXLimits <> nil then
   begin
     X.Lo := FXLimits[0];
@@ -1040,6 +1092,7 @@ begin
     { every label, or every second one... when they are too wide }
     Widest := 0.0;
     for I := 0 to High(FCategories) do
+      { upright, the labels are never too wide }
       Widest := Math.Max(Widest, TextWidth(FCategories[I]));
     Skip := Math.Max(1, Math.Ceil((Widest + 8.0) * Length(FCategories) /
       Abs(Scale.B - Scale.A)));
@@ -1047,6 +1100,7 @@ begin
     SetLength(Places, Length(FCategories));
     SetLength(Labels, Length(FCategories));
     for I := 0 to High(FCategories) do
+      { only those within the limits }
       if (I mod Skip = 0) and (I >= Scale.Lo) and (I <= Scale.Hi) then
       begin
         Places[N] := I;
@@ -1056,6 +1110,7 @@ begin
     SetLength(Places, N);
     SetLength(Labels, N);
   end
+  { dates have their own steps and labels }
   else if not Vertical and FDates then
     Places := ChartData.DateTicks(Scale.Lo, Scale.Hi, Count, Labels)
   else
@@ -1078,13 +1133,16 @@ var
   At, Widest: Double;
 begin
   Result := '';
+  { the picture counts from the top, so the values run upwards }
   Y.A := Bottom;
   Y.B := Top;
+  { a line about every 45 pixels }
   Count := Math.Max(2, Trunc((Bottom - Top) / 45.0));
   Ticks(Y, True, Count, Places, Labels);
   Widest := 0.0;
   for I := 0 to High(Labels) do
     Widest := Math.Max(Widest, TextWidth(Labels[I]));
+  { the labels decide how much room the axis needs }
   if not Small then
     Left := Left + Widest + 8.0;
   X.A := Left;
@@ -1095,10 +1153,12 @@ begin
     Result := Result + LineAt(Left, At, Right, At, 'g') +
       TextAt(Left - 6.0, At + 4.0, Labels[I], 'te');
   end;
+  { the axis lies at 0 if that can be seen, otherwise at the bottom }
   At := Bottom;
   if (Y.Lo < 0.0) and (Y.Hi > 0.0) then
     At := PlaceOf(Y, 0.0);
   Result := Result + LineAt(Left, At, Right, At, 'ax');
+  { a label about every 85 pixels }
   Count := Math.Max(2, Trunc((Right - Left) / 85.0));
   if Small then
     Count := 3;
@@ -1110,6 +1170,7 @@ begin
     Result := Result + TextAt((Left + Right) / 2.0, Bottom + 34.0, FXTitle,
       'at');
   if FYTitle <> '' then
+    { turned to read upwards }
     Result := Result + '<text class="at" transform="translate(' +
       P(Left - Widest - 16.0) + ' ' + P((Top + Bottom) / 2.0) +
       ') rotate(-90)">' + EscapeText(FYTitle) + '</text>';
@@ -1119,11 +1180,13 @@ function TChart.XText(Value: Double): string;
 begin
   if Math.IsNan(Value) then
     Exit('missing');
+  { the name of the category at a whole place }
   if (FCategories <> nil) and (Value = Int(Value)) and (Value >= 0.0) and
     (Value <= High(FCategories)) then
     Exit(FCategories[Trunc(Value)]);
   if FDates then
   begin
+    { the time only if there is one }
     if Frac(Value) = 0.0 then
       Exit(FormatDateTime('yyyy"-"mm"-"dd', Value));
     Exit(FormatDateTime('yyyy"-"mm"-"dd" "hh":"nn', Value));
@@ -1152,16 +1215,20 @@ var
 begin
   Parts := TTextParts.Create;
   try
+    { bars grow from 0, or from the edge if 0 cannot be seen }
     Base := PlaceOf(Y, Math.Max(Y.Lo, Math.Min(Y.Hi, 0.0)));
     for I := 0 to High(FSeries[Index].X) do
     begin
+      { no bar for a missing value }
       if Math.IsNan(FSeries[Index].X[I]) or
         Math.IsNan(FSeries[Index].Y[I]) then
         Continue;
+      { a bin is as wide as its edges are apart }
       if FSeries[Index].Kind = skBins then
       begin
         Left := PlaceOf(X, FSeries[Index].X[I]);
         Width := PlaceOf(X, FSeries[Index].Y2[I]) - Left;
+        { a gap of two pixels, if there is room }
         if Width > 6.0 then
         begin
           Left := Left + 1.0;
@@ -1170,20 +1237,24 @@ begin
       end
       else
       begin
+        { the bars of several series share the step between two places }
         Slot := StepOf(FSeries[Index].X) / (X.Hi - X.Lo) * (X.B - X.A);
         Width := Slot / Count * 0.8;
         if Width > 6.0 then
           Width := Math.Min(24.0, Width - 2.0);
         Width := Math.Max(Width, 0.8);
+        { side by side around the middle }
         Left := PlaceOf(X, FSeries[Index].X[I]) + (Place - Count / 2.0) *
           (Width + IfThen(Width > 6.0, 2.0, 0.0));
         if Width > 6.0 then
           Left := Left + 1.0;
       end;
+      { a bar without a height is not drawn }
       if FSeries[Index].Y[I] = 0.0 then
         Continue;
       Parts.Append('<path class="b f' + IntToStr(FSeries[Index].Slot) +
         '" d="' + BarPath(Left, Width, Base, PlaceOf(Y,
+        { cut off at the limits }
         Math.Max(Y.Lo, Math.Min(Y.Hi, FSeries[Index].Y[I])))) + '">');
       if FSeries[Index].Kind = skBins then
         Parts.Append(TitleOf(Named(FSeries[Index].Name,
@@ -1209,12 +1280,14 @@ var
 
   function PointAt(Side: Integer): string;
   begin
+    { the density to the left or right, the widest violin fills the place }
     Result := P(Middle + Side * Half * B.Curve.Y[I] / Widest) + ' ' +
       P(PlaceOf(Y, B.Curve.X[I]));
   end;
 
 begin
   Middle := PlaceOf(X, B.Place);
+  { 0.4 of a place on each side, so that violins do not touch }
   Half := 0.4 * (X.B - X.A) / (X.Hi - X.Lo);
   Parts := TTextParts.Create;
   try
@@ -1223,10 +1296,12 @@ begin
       '%d values', [B.Name, YText(B.Numbers.Q3), YText(B.Numbers.Median),
       YText(B.Numbers.Q1), B.Numbers.Count])) +
       '<path class="violin f0 l0 boxed" d="');
+    { up on the left side, down on the right one }
     for I := 0 to High(B.Curve.X) do
       Parts.Append(IfThen(I = 0, 'M', 'L') + PointAt(-1));
     for I := High(B.Curve.X) downto 0 do
       Parts.Append('L' + PointAt(1));
+    { the whiskers, the box of the quartiles and the median inside }
     Parts.Append('Z"/>' + LineAt(Middle, PlaceOf(Y, B.Numbers.Low), Middle,
       PlaceOf(Y, B.Numbers.High), 'l0') +
       '<rect class="f0" x="' + P(Middle - 3.0) + '" y="' +
@@ -1256,6 +1331,7 @@ var
   var
     J: Integer;
   begin
+    { a tiny tolerance, so that points that just touch are allowed }
     for J := First to I - 1 do
       if Sqr(Ups[J] - Up) + Sqr(Offsets[J] - Offset) <
         Sqr(cApart) - 1E-6 then
@@ -1265,6 +1341,7 @@ var
 
 begin
   Middle := PlaceOf(X, B.Place);
+  { how far a point may go to the side }
   Room := 0.45 * (X.B - X.A) / (X.Hi - X.Lo);
   Ups := nil;
   Offsets := nil;
@@ -1277,6 +1354,7 @@ begin
     begin
       Up := PlaceOf(Y, B.Values[I]);
       Ups[I] := Up;
+      { the values rise, so points far below cannot be touched any more }
       while Abs(Ups[First] - Up) >= cApart do
         Inc(First);
       { in the middle, or beside one of the points near it }
@@ -1284,9 +1362,11 @@ begin
       Free_ := not Touches(0.0);
       if not Free_ then
       begin
+        { if no place is free, the point goes to the edge of its room }
         Best := Room;
         for K := First to I - 1 do
         begin
+          { so far to the side that it just touches point K }
           Reach := Sqrt(Sqr(cApart) - Sqr(Ups[K] - Up));
           for Side := 0 to 1 do
           begin
@@ -1297,6 +1377,7 @@ begin
         end;
       end;
       Offsets[I] := Best;
+      { a point outside of the limits is not drawn, but keeps its place }
       if (B.Values[I] >= Y.Lo) and (B.Values[I] <= Y.Hi) then
         Parts.Append('<circle class="swarm f0" cx="' + P(Middle + Best) +
           '" cy="' + P(Up) + '" r="' + P(cRadius) + '">' + TitleOf(B.Name +
@@ -1314,6 +1395,7 @@ var
   Width, Middle, Widest: Double;
 begin
   Result := '';
+  { one scale for all violins, so that their areas can be compared }
   Widest := 0.0;
   for I := 0 to High(FBoxes) do
     for J := 0 to High(FBoxes[I].Curve.Y) do
@@ -1321,11 +1403,13 @@ begin
   for I := 0 to High(FBoxes) do
     if FBoxes[I].Look = blViolin then
       Result := Result + ViolinMarks(X, Y, FBoxes[I], Widest);
+  { a box takes 0.6 of its place, but at most 48 pixels }
   Width := Math.Min(48.0, 0.6 * (X.B - X.A) / Math.Max(1,
     Length(FCategories)));
   for I := 0 to High(FBoxes) do
     with FBoxes[I].Numbers do
     begin
+      { violins are drawn above, swarms below }
       if FBoxes[I].Look <> blBox then
         Continue;
       Middle := PlaceOf(X, FBoxes[I].Place);
@@ -1334,6 +1418,7 @@ begin
         'lower quartile %s'#10'low %s'#10'%d outliers of %d',
         [FBoxes[I].Name, YText(High), YText(Q3), YText(Median), YText(Q1),
         YText(Low), Length(Outliers), Count])) +
+        { the whiskers, their ends, the box and the median }
         LineAt(Middle, PlaceOf(Y, High), Middle, PlaceOf(Y, Q3), 'l0') +
         LineAt(Middle, PlaceOf(Y, Q1), Middle, PlaceOf(Y, Low), 'l0') +
         LineAt(Middle - Width / 4.0, PlaceOf(Y, High), Middle + Width / 4.0,
@@ -1350,6 +1435,7 @@ begin
           '" cy="' + P(PlaceOf(Y, Outliers[J])) + '" r="3">' +
           TitleOf(FBoxes[I].Name + #10 + YText(Outliers[J])) + '</circle>';
     end;
+  { the swarms last, so that they lie on the boxes }
   for I := 0 to High(FBoxes) do
     if FBoxes[I].Look = blSwarm then
       Result := Result + SwarmMarks(X, Y, FBoxes[I]);
@@ -1373,6 +1459,7 @@ var
     U, V: Double;
   begin
     Result := 0;
+    { out of the drawing is as bad as a point }
     if (Left < X.A) or (Left + Width > X.B + 12.0) then
       Inc(Result);
     for K := 0 to Length(S.X) - 1 do
@@ -1381,10 +1468,12 @@ var
         Continue;
       U := PlaceOf(X, S.X[K]);
       V := PlaceOf(Y, S.Y[K]);
+      { within the width of the text and near its line }
       if (U > Left - 5.0) and (U < Left + Width + 5.0) and
         (Abs(V - Middle) < 10.0) then
         Inc(Result);
     end;
+    { the labels that are there already }
     for K := 0 to High(Taken) do
       if (Taken[K][0] < Left + Width) and (Left < Taken[K][0] +
         Taken[K][2]) and (Abs(Taken[K][1] - Middle) < 12.0) then
@@ -1395,6 +1484,7 @@ var
   function RadiusOf(Index: Integer): Double;
   begin
     Result := 5.0;
+    { the area shows the size, so the radius follows its square root }
     if S.Y2 <> nil then
       Result := 2.5 + 21.5 * Sqrt(S.Y2[Index] / Largest);
   end;
@@ -1420,6 +1510,7 @@ var
     Middles[3] := V + Away + 5.0;
     Best := 0;
     Fewest := MaxInt;
+    { the first of the best places wins, so right is preferred }
     for K := 0 to 3 do
     begin
       Count := Hits(Lefts[K], Middles[K], Width);
@@ -1429,6 +1520,7 @@ var
         Best := K;
       end;
     end;
+    { later labels must avoid this one }
     SetLength(Taken, Length(Taken) + 1);
     Taken[High(Taken)][0] := Lefts[Best];
     Taken[High(Taken)][1] := Middles[Best];
@@ -1440,8 +1532,10 @@ var
 begin
   Look := 'dot';
   Radius := '5';
+  { bubbles are see-through, as they may cover one another }
   if S.Y2 <> nil then
     Look := 'dot many'
+  { many points: smaller, see-through and without an outline }
   else if Length(S.X) > 150 then
   begin
     Look := 'many';
@@ -1456,6 +1550,7 @@ begin
     if S.Y2 <> nil then
     begin
       Largest := Math.Max(Largest, S.Y2[I]);
+      { insertion by the size, the largest first }
       while K > 0 do
       begin
         if S.Y2[Order[K - 1]] >= S.Y2[I] then
@@ -1466,6 +1561,7 @@ begin
     end;
     Order[K] := I;
   end;
+  { all sizes are 0; avoid a division by 0 }
   if Largest = 0.0 then
     Largest := 1.0;
   Parts := TTextParts.Create;
@@ -1478,6 +1574,7 @@ begin
       if (S.X[I] < X.Lo) or (S.X[I] > X.Hi) or (S.Y[I] < Y.Lo) or
         (S.Y[I] > Y.Hi) then
         Continue;
+      { the text below the mouse: a name, the place and the size }
       Text := S.Name;
       if S.Labels <> nil then
         Text := S.Labels[I];
@@ -1512,6 +1609,7 @@ var
   Next: array of Integer = nil;
   Parts: TTextParts;
 begin
+  { the longest line decides where the stripes stand }
   Main := -1;
   for I := 0 to High(FSeries) do
     if FSeries[I].Kind in [skLine, skArea] then
@@ -1521,12 +1619,14 @@ begin
         Main := I;
   if Main < 0 then
     Exit('');
+  { one point needs no stripes }
   if Length(FSeries[Main].X) < 2 then
     Exit('');
   SetLength(Next, Length(FSeries));
   Parts := TTextParts.Create;
   try
     { three pixels each, or more }
+    { narrower stripes would be hard to hit and make the file large }
     Every := Math.Max(1, Math.Ceil(3.0 * Length(FSeries[Main].X) /
       (X.B - X.A)));
     I := 0;
@@ -1540,6 +1640,7 @@ begin
           if FSeries[J].Kind in [skLine, skArea, skBand] then
           begin
             { the value at the same X, if the series has one }
+            { each series is searched on from where it was, as X rises }
             K := Next[J];
             while K < Length(FSeries[J].X) do
             begin
@@ -1559,6 +1660,7 @@ begin
                     YText(FSeries[J].Y[K]));
           end;
         At := PlaceOf(X, At);
+        { a stripe goes halfway to its neighbours }
         Left := X.A;
         Right := X.B;
         if I >= Every then
@@ -1603,6 +1705,7 @@ begin
       Result := Result + '<path class="wash f' + Slot + '" d="' +
         BandPath(X, Y, FSeries[I].X, FSeries[I].Y, FSeries[I].Y2) + '"/>'
     else if FSeries[I].Kind = skArea then
+    { an area is a band from 0 up }
     begin
       Zero := nil;
       SetLength(Zero, Length(FSeries[I].X));
@@ -1638,11 +1741,13 @@ begin
   for I := 0 to High(FSeries) do
     if FSeries[I].Kind = skPoints then
       Result := Result + PointMarks(X, Y, FSeries[I]);
+  { the lines on top of the points }
   for I := 0 to High(FSeries) do
     if FSeries[I].Kind in [skLine, skArea] then
       Result := Result + '<path class="line l' + IntToStr(FSeries[I].Slot) +
         '" d="' + PathOf(X, Y, FSeries[I].X, FSeries[I].Y) + '"/>';
   { the stripes would lie over the texts of points and bars }
+  { the mouse should find the bars themselves }
   if Bars = 0 then
   begin
     for I := 0 to High(FSeries) do
@@ -1659,6 +1764,7 @@ begin
   Result := 0;
   for I := 0 to High(FSeries) do
     if FSeries[I].Name <> '' then
+      { so many colours as there are names }
       Result := Math.Max(Result, FSeries[I].Slot + 1);
 end;
 
@@ -1669,6 +1775,7 @@ var
 begin
   Result := '';
   Left := 12.0;
+  { each colour once, even if several series share it }
   for Slot := 0 to MaxSeries - 1 do
     for I := 0 to High(FSeries) do
       if (FSeries[I].Slot = Slot) and (FSeries[I].Name <> '') then
@@ -1677,6 +1784,7 @@ begin
           P(Left) + '" y="' + P(Top - 9.0) +
           '" width="10" height="10" rx="2"/>' + TextAt(Left + 15.0, Top,
           FSeries[I].Name, 't');
+        { the box, the gap and the next entry }
         Left := Left + TextWidth(FSeries[I].Name) + 33.0;
         Break;
       end;
@@ -1704,6 +1812,7 @@ begin
         with FBoxes[I].Numbers do
         begin
           { a second look at the same values }
+          { the look is different, but the numbers are the same }
           Seen := False;
           for J := 0 to I - 1 do
             Seen := Seen or ((FBoxes[J].Place = FBoxes[I].Place) and
@@ -1720,6 +1829,7 @@ begin
         IfThen(FReferences[I].Upright, XText(FReferences[I].Value),
         YText(FReferences[I].Value))), False));
     { series in the order of X share their rows }
+    { only if every X rises without gaps }
     Sorted := True;
     for I := 0 to High(FSeries) do
     begin
@@ -1743,6 +1853,7 @@ begin
         Cells[I + 1] := IfThen(FSeries[I].Name <> '', FSeries[I].Name,
           IfThen(FYTitle <> '', FYTitle, 'y'));
       Parts.Append(RowOf(Cells, True));
+      { like merging sorted lists: the lowest X that is left comes next }
       repeat
         At := Math.Infinity;
         for I := 0 to High(FSeries) do
@@ -1750,6 +1861,7 @@ begin
             At := Math.Min(At, FSeries[I].X[Next[I]]);
         if Math.IsInfinite(At) then
           Break;
+        { a series without this X has an empty cell }
         Cells[0] := XText(At);
         for I := 0 to High(FSeries) do
         begin
@@ -1764,6 +1876,7 @@ begin
         Parts.Append(RowOf(Cells, False));
       until False;
     end
+    { otherwise each series gets its own rows }
     else
       for I := 0 to High(FSeries) do
         with FSeries[I] do
@@ -1780,6 +1893,7 @@ begin
             Cells[0] := FXTitle;
           if (FYTitle <> '') and not (Kind in [skBins, skBand]) then
             Cells[1] := FYTitle;
+          { the number of columns before the labels are added }
           Column := Length(Cells);
           if Labels <> nil then
             Insert('', Cells, 0);
@@ -1804,6 +1918,7 @@ begin
               Cells := TStringArray.Create(XText(X[J]), YText(Y[J]));
             if Labels <> nil then
               Insert(Labels[J], Cells, 0);
+            { one row for each point }
             Parts.Append(RowOf(Cells, False));
           end;
         end;
@@ -1820,17 +1935,20 @@ var
   Top, Left, Bottom: Double;
   Body: string;
 begin
+  { what is above and beside the drawing takes away from its room }
   Ranges(X, Y);
   Top := 14.0;
   if FTitle <> '' then
     Top := 40.0;
   Body := '';
+  { a single series needs no legend }
   if LegendCount > 1 then
   begin
     Body := Legend(Top + 4.0);
     Top := Top + 20.0;
   end;
   Left := 12.0;
+  { room for the title of the axis }
   if FYTitle <> '' then
     Left := 30.0;
   Bottom := FHeight - 26.0;
@@ -1859,8 +1977,10 @@ end;
 { The colour step of a value }
 function StepAt(Value, Lo, Hi: Double): string;
 begin
+  { all values are equal: the middle of the scale }
   if Hi <= Lo then
     Exit(IntToStr(cSteps div 2));
+  { the nearest step; values beyond the ends get the outermost colour }
   Result := IntToStr(Math.EnsureRange(Trunc((Value - Lo) / (Hi - Lo) *
     cSteps + 0.5), 0, cSteps));
 end;
@@ -1907,6 +2027,7 @@ begin
   Lo := Range.Lo;
   Hi := Range.Hi;
   Look := 'q';
+  { the colours go both ways from 0, equally far }
   if Diverging then
   begin
     if not (Limit > 0.0) then
@@ -1915,12 +2036,14 @@ begin
     Hi := Limit;
     Look := 'd';
   end;
+  { the longest name of a row decides the left edge }
   Left := 0.0;
   for I := 0 to High(Rows) do
     Left := Math.Max(Left, TextWidth(Rows[I]));
   Left := Left + 20.0;
   Top := 40.0;
   CellWidth := (Width - Left - 76.0) / Length(Columns);
+  { nearly square, but neither flat nor high }
   CellHeight := Math.EnsureRange(CellWidth, 18.0, 44.0);
   Height := Math.Ceil(Top + CellHeight * Length(Rows) + 28.0);
   Body := '';
@@ -1937,6 +2060,7 @@ begin
     for J := 0 to High(Columns) do
     begin
       Cells[J + 1] := '';
+      { the upper half of a correlation matrix only repeats the lower one }
       if Math.IsNan(Values[I][J]) or (LowerOnly and (J >= I)) then
         Continue;
       Cells[J + 1] := Number(Values[I][J], nsPlain);
@@ -1946,6 +2070,7 @@ begin
         P(CellWidth - 2.0) + '" height="' + P(CellHeight - 2.0) +
         '" rx="2">' + TitleOf(Rows[I] + ', ' + Columns[J] + #10 +
         Cells[J + 1]) + '</rect>';
+      { the number itself only if it fits into the cell }
       if CellWidth >= 38.0 then
         Body := Body + '<text class="t' + Shade + '" text-anchor="middle" ' +
           'pointer-events="none" x="' + P(Left + (J + 0.5) * CellWidth) +
@@ -1956,6 +2081,7 @@ begin
     Result.Table := Result.Table + RowOf(Cells, False);
   end;
   Result.Table := Result.Table + '</table>';
+  { every label, or every second one and so on }
   At := 0.0;
   for J := 0 to High(Columns) do
     At := Math.Max(At, TextWidth(Columns[J]));
@@ -1965,6 +2091,7 @@ begin
       Body := Body + TextAt(Left + (J + 0.5) * CellWidth, Height - 12.0,
         Columns[J], 'tm');
   { the key at the right }
+  { the highest value at the top }
   At := Math.Min(12.0, (Height - Top - 28.0) / (cSteps + 1));
   for I := 0 to cSteps do
     Body := Body + '<rect class="' + Look + IntToStr(cSteps - I) + '" x="' +
@@ -1973,6 +2100,7 @@ begin
   TickLabels(TDoubleArray.Create(Lo, Hi), nsPlain, KeyLabels);
   Body := Body + TextAt(Width - 45.0, Top + 9.0, Number(Hi, nsPlain), 't') +
     TextAt(Width - 45.0, Top + (cSteps + 1) * At, Number(Lo, nsPlain), 't');
+  { the middle is always 0 here }
   if Diverging and (At >= 5.0) then
     Body := Body + TextAt(Width - 45.0, Top + (cSteps / 2.0 + 0.5) * At +
       4.0, '0', 't');
@@ -1990,6 +2118,7 @@ var
   Sum, Radius, Angle, Turn, Middle, X, Y, Out_, Share: Double;
   Body, Shape, Text: string;
 begin
+  { more than eight slices could not be told apart }
   if (Values = nil) or (Length(Values) > MaxSeries) or
     (Length(Labels) <> Length(Values)) or
     ((Explode <> nil) and (Length(Explode) <> Length(Values))) then
@@ -2007,22 +2136,26 @@ begin
   end;
   if not (Sum > 0.0) or Math.IsInfinite(Sum) then
     raise EChartError.Create('a pie needs something to divide');
+  { half of the width for the pie, the rest for the labels }
   Radius := Width * 0.25;
   Height := Math.Ceil(2.0 * Radius + 110.0);
   Body := '';
   Result := Default(TPicture);
   Result.Table := '<table>'#10 + RowOf(TStringArray.Create('', 'Value',
     'Share'), True);
+  { from degrees, counted from the right against the clock }
   Angle := Start * Pi / 180.0;
   for I := 0 to High(Values) do
   begin
     Share := Values[I] / Sum;
     Turn := 2.0 * Pi * Share;
     Middle := Angle + Turn / 2.0;
+    { an exploded slice moves out along its middle }
     Out_ := 0.0;
     if Explode <> nil then
       Out_ := Explode[I] * Radius;
     X := Width / 2.0 + Out_ * Cos(Middle);
+    { minus, as the picture counts from the top }
     Y := Height / 2.0 + 10.0 - Out_ * Sin(Middle);
     Text := SysUtils.Format('%.1f%%', [Share * 100.0], Settings);
     if Share > 0.9999 then
@@ -2033,6 +2166,7 @@ begin
       Shape := '<path class="b dot f' + IntToStr(I) + '" d="M' + P(X) + ' ' +
         P(Y) + 'L' + P(X + Radius * Cos(Angle)) + ' ' +
         P(Y - Radius * Sin(Angle)) + 'A' + P(Radius) + ' ' + P(Radius) +
+        { the first 1 is for an arc of more than half a circle }
         ' 0 ' + IntToStr(Ord(Share > 0.5)) + ' 0 ' +
         P(X + Radius * Cos(Angle + Turn)) + ' ' +
         P(Y - Radius * Sin(Angle + Turn)) + 'Z">';
@@ -2043,8 +2177,10 @@ begin
     else
       Body := Body + '</path>';
     { the label outside, on the side where the slice is }
+    { a slice of nothing has no label }
     if Share > 0.0 then
     begin
+      { above and below the pie the label is centred }
       Side := 0;
       if Abs(Cos(Middle)) > 0.2 then
         Side := Math.Sign(Cos(Middle));
@@ -2082,17 +2218,21 @@ begin
   Cell := (Width - 60.0) / N;
   if Cell < 60.0 then
     raise EChartError.Create('too many columns for this width');
+  { the cells are a little wider than high }
   Height := Math.Ceil(44.0 + N * Cell * 0.8 + 30.0);
   Body := '';
   for I := 0 to N - 1 do
+    { every column against every other one }
     for J := 0 to N - 1 do
     begin
       Chart := TChart.Create('');
       try
+        { the diagonal shows the distribution of one column }
         if I = J then
           Chart.AddHistogram(Columns[I], 20)
         else
           Chart.AddPoints(Columns[J], Columns[I]);
+        { each cell is a chart without an axis of its own }
         Chart.Ranges(X, Y);
         Left := 44.0 + J * Cell + 5.0;
         Top := 44.0 + I * Cell * 0.8 + 5.0;
@@ -2105,6 +2245,7 @@ begin
       finally
         Chart.Free;
       end;
+      { names only along the lower and the left edge }
       if I = N - 1 then
         Body := Body + TextAt((X.A + X.B) / 2.0, Height - 12.0, Names[J],
           'at');
@@ -2153,12 +2294,14 @@ var
     K: Integer;
     Tallest, Total, A, C, Size: Double;
   begin
+    { the counts become a density, to share one scale with the curve }
     B := ChartData.Histogram(V, 25);
     Curve := ChartData.Density(V);
     Tallest := 0.0;
     Total := 0.0;
     for K := 0 to High(B.Counts) do
       Total := Total + B.Counts[K];
+    { the area of all bars together }
     Total := Total * (B.Edges[1] - B.Edges[0]);
     for K := 0 to High(B.Counts) do
       Tallest := Math.Max(Tallest, B.Counts[K] / Total);
@@ -2168,9 +2311,11 @@ var
     begin
       if B.Counts[K] = 0.0 then
         Continue;
+      { where the bar begins and ends along the axis }
       A := PlaceOf(Along, B.Edges[K]);
       C := PlaceOf(Along, B.Edges[K + 1]);
       Size := B.Counts[K] / Total / Tallest * (Side - 6.0);
+      { above the drawing, or to the right of it }
       if Upright then
         Body := Body + '<rect class="b f0 boxed" x="' + P(A + 1.0) +
           '" y="' + P(SY.B - 6.0 - Size) + '" width="' + P(Math.Max(0.5,
@@ -2186,6 +2331,7 @@ var
     Path := '';
     for K := 0 to High(Curve.X) do
     begin
+      { the curve goes beyond the axis; that part is left out }
       if (Curve.X[K] < Along.Lo) or (Curve.X[K] > Along.Hi) then
         Continue;
       A := PlaceOf(Along, Curve.X[K]);
@@ -2211,10 +2357,12 @@ begin
     Chart.AddPoints(X, Y, 'points');
     Chart.AddLine(R.X, R.Y, 'line');
     { the points in the first colour, the line in the second }
+    { the same colour for the band and the line }
     Chart.FSeries[0].Slot := 1;
     Chart.FSeries[1].Slot := 0;
     Chart.FSeries[2].Slot := 1;
     Chart.Ranges(SX, SY);
+    { AddSide needs the scales with the ends that Frame sets }
     Up := SX;
     Body := Chart.Frame(SX, SY, 30.0, 40.0 + Side, Width - 16.0 - Side,
       Width - 44.0, False);
@@ -2228,6 +2376,7 @@ begin
     Result := Default(TPicture);
     Result.Title := Title;
     Result.Svg := Whole(Title, Width, Width, Body);
+    { the table should not repeat the line and the band }
     { the points alone }
     Delete(Chart.FSeries, 2, 1);
     Delete(Chart.FSeries, 0, 1);
@@ -2254,12 +2403,15 @@ const
 begin
   B := ChartData.BootstrapSamples(X, Seed, Size, Samples);
   Height := 440;
+  { three charts side by side, in two rows }
   Cell := (Width - 12.0) / 3.0;
   Body := '';
   Table := '<table>'#10 + RowOf(TStringArray.Create('', 'low',
     'lower quartile', 'median', 'upper quartile', 'high'), True);
+  { above, the value of each sample; below, how they are distributed }
   for I := 0 to 5 do
   begin
+    { the three figures one after another }
     case I mod 3 of
       0: V := B.Means;
       1: V := B.Medians;
@@ -2293,6 +2445,7 @@ begin
       Chart.Free;
     end;
     if I < 3 then
+      { whiskers that reach everything, so low and high are the extremes }
       with ChartData.BoxNumbers(V, 1e9) do
         Table := Table + RowOf(TStringArray.Create(cNames[I], Number(Low,
           Style), Number(Q1, Style), Number(Median, Style), Number(Q3,
@@ -2327,11 +2480,13 @@ var
   { The place of a corner of the box of -0.5 to 0.5, 0.7 high }
   function U(A, B: Double): Double;
   begin
+    { the box is turned, then seen from the side }
     Result := CentreU + Size * (-A * SinTurn + B * CosTurn);
   end;
 
   function V(A, B, C: Double): Double;
   begin
+    { the height, and how far the tilt moves the floor }
     Result := CentreV - Size * (C * 0.7 * CosTilt - (A * CosTurn + B *
       SinTurn) * SinTilt);
   end;
@@ -2351,6 +2506,7 @@ var
   var
     A1, A2, B1, B2, C1, C2, C3, C4, Mean: Double;
   begin
+    { a patch needs all four of its corners }
     if Math.IsNan(Z[Row][Column]) or Math.IsNan(Z[Row + 1][Column]) or
       Math.IsNan(Z[Row + 1][Column + 1]) or Math.IsNan(Z[Row][Column + 1])
       then
@@ -2363,10 +2519,12 @@ var
     C2 := PlaceOf(SZ, Z[Row + 1][Column]);
     C3 := PlaceOf(SZ, Z[Row + 1][Column + 1]);
     C4 := PlaceOf(SZ, Z[Row][Column + 1]);
+    { the mean of the corners gives the colour }
     Mean := (Z[Row][Column] + Z[Row + 1][Column] + Z[Row + 1][Column + 1] +
       Z[Row][Column + 1]) / 4.0;
     { how near the eye the middle of the patch is; the height does not
       matter for patches beside one another }
+    { where the patch lies along the line of sight }
     Patches[N].Depth := (A1 + A2) * CosTurn + (B1 + B2) * SinTurn;
     Patches[N].Text := '<path class="patch b q' + StepAt(Mean, SZ.Lo,
       SZ.Hi) + '" d="M' + Corner(A1, B1, C1) + 'L' + Corner(A2, B1, C2) +
@@ -2388,6 +2546,7 @@ var
     begin
       if Math.IsNan(S[K]) or Math.IsInfinite(S[K]) then
         raise EChartError.Create('X and Y have to be numbers');
+      { the order of the patches depends on it }
       if K > 0 then
         if S[K] <= S[K - 1] then
           raise EChartError.Create('X and Y have to rise');
@@ -2398,6 +2557,7 @@ begin
   Check(X);
   Check(Y);
   CheckGrid(Z, Length(X), Length(Y));
+  { within these the two walls behind are always the same ones }
   if not (Turn > -90.0) or not (Turn < 0.0) or not (Tilt >= 0.0) or
     not (Tilt < 90.0) then
     raise EChartError.Create('Turn must lie between -90 and 0, Tilt from 0 ' +
@@ -2416,12 +2576,14 @@ begin
   for I := 0 to High(Z) do
     Extend(SZ, Z[I]);
   Widen(SZ, 0.0);
+  { the box has the side 1, with its middle at 0 }
   SX.A := -0.5;
   SX.B := 0.5;
   SY.A := -0.5;
   SY.B := 0.5;
   SZ.A := -0.5;
   SZ.B := 0.5;
+  { as large as the turned box fits into the width }
   Size := (Width - 170.0) / (CosTurn - SinTurn);
   Height := Math.Ceil(Size * (0.7 * CosTilt + (CosTurn - SinTurn) *
     SinTilt) + 110.0);
@@ -2433,6 +2595,7 @@ begin
   TickLabels(Places, nsPlain, Labels);
   for I := 0 to High(Places) do
   begin
+    { a line on the floor and one up the wall }
     Rule(PlaceOf(SX, Places[I]), -0.5, -0.5, PlaceOf(SX, Places[I]), 0.5,
       -0.5);
     Rule(PlaceOf(SX, Places[I]), 0.5, -0.5, PlaceOf(SX, Places[I]), 0.5,
@@ -2468,11 +2631,13 @@ begin
   end;
   Body := Body + TextAt(12.0, V(-0.5, -0.5, 0.5) - 14.0, ZTitle, 't');
   { from the back to the front }
+  { one patch less than points in both directions }
   SetLength(Patches, High(X) * High(Y));
   N := 0;
   for I := 0 to High(X) - 1 do
     for J := 0 to High(Y) - 1 do
       AddPatch(I, J);
+  { insertion by the depth, so that near patches cover far ones }
   for I := 1 to N - 1 do
   begin
     Swap := Patches[I];
@@ -2502,6 +2667,7 @@ begin
     Row := Z[I];
     Cells[0] := Number(X[I], nsPlain);
     for J := 0 to High(Y) do
+      { a hole in the surface is an empty cell }
       if Math.IsNan(Row[J]) then
         Cells[J + 1] := ''
       else
@@ -2513,11 +2679,13 @@ end;
 
 { ---- Movement ---- }
 
+{ all frames are in the file; the style sheet shows one at a time }
 function MovingLine(const Title, XTitle, YTitle: string; const Categories,
   FrameTitles: TStringArray; const Frames: TGrid; const Marked:
   TMarks; const MarkText: string; Seconds: Double; Width,
   Height: Integer): TPicture;  { entry point }
 const
+  { the first colour, and the red of the last slot }
   cSlot: array[Boolean] of Integer = (0, 7);
 var
   Chart: TChart;
@@ -2534,12 +2702,14 @@ begin
   if not (Seconds > 0.0) then
     raise EChartError.Create('Seconds must be above 0');
   Places := Counting(Length(Categories));
+  { one scale for all frames, or the axis would jump }
   All := EmptyScale;
   for I := 0 to High(Frames) do
     Extend(All, Frames[I]);
   { from 0, if no value is below it }
   if All.Lo > 0.0 then
     All.Lo := 0.0;
+  { here: does the axis begin at 0 }
   Red := All.Lo = 0.0;
   Widen(All, 0.05);
   if Red then
@@ -2550,6 +2720,7 @@ begin
     Chart.SetYLimits(All.Lo, All.Hi);
     Chart.XTitle := XTitle;
     Chart.YTitle := YTitle;
+    { the axes are drawn once, below all frames }
     Chart.Ranges(X, Y);
     Body := Chart.Frame(X, Y, 30.0, 62.0, Width - 16.0, Height - 44.0,
       False);
@@ -2562,6 +2733,7 @@ begin
   Result.Table := '<table>'#10 + RowOf(Cells, True);
   for I := 0 to High(Frames) do
   begin
+    { here: is this frame marked }
     Red := False;
     if Marked <> nil then
       Red := Marked[I];
@@ -2581,12 +2753,15 @@ begin
     Result.Table := Result.Table + RowOf(Cells, False);
   end;
   Result.Table := Result.Table + '</table>';
+  { visible for one part of the round, then hidden for the rest }
   Rules := SysUtils.Format('@keyframes turn{0%%{visibility:visible}' +
     '%.5f%%{visibility:hidden}100%%{visibility:hidden}}.fr{' +
     'visibility:hidden;animation:turn %.3fs step-end infinite}svg:hover ' +
+    { who wants no movement sees the last frame }
     '.fr{animation-play-state:paused}@media(prefers-reduced-motion:' +
     'reduce){.fr{animation:none}.fr:last-of-type{visibility:visible}}',
     [100.0 / Length(Frames), Length(Frames) * Seconds], Settings);
+  { a single frame just stays }
   if Length(Frames) = 1 then
     Rules := '';
   Result.Title := Title;
@@ -2603,6 +2778,7 @@ var
 begin
   Parts := TTextParts.Create;
   try
+    { one file without anything from outside, so it opens everywhere }
     Parts.Append('<!DOCTYPE html>'#10'<html lang="en"><head>' +
       '<meta charset="utf-8">'#10'<meta name="viewport" ' +
       'content="width=device-width,initial-scale=1">'#10'<title>' +
@@ -2626,7 +2802,9 @@ begin
     for I := 0 to High(Pictures) do
     begin
       Parts.Append('<figure>');
+      { the drawing is SVG already and must not be escaped }
       Parts.Append(Pictures[I].Svg);
+      { the same numbers as text, closed at first }
       Parts.Append('<details><summary>Numbers</summary><div>');
       Parts.Append(Pictures[I].Table);
       Parts.Append('</div></details></figure>'#10);
@@ -2644,10 +2822,12 @@ var
   Text: string;
 begin
   Text := Picture.Svg;
+  { a page for .html, the bare drawing for anything else }
   if SameText(ExtractFileExt(FileName), '.html') then
     Text := ChartPage(Picture.Title, [Picture]);
   Stream := TFileStream.Create(FileName, fmCreate);
   try
+    { Text[1] would not exist }
     if Text <> '' then
       Stream.WriteBuffer(Text[1], Length(Text));
   finally

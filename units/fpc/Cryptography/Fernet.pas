@@ -85,14 +85,18 @@ function KeyFromPassword(const Password, Salt: string;
 implementation
 
 const
+  { seconds that the clocks of two computers may differ }
   MAX_CLOCK_SKEW = 60;
 
+{ 32 random bytes: the first half signs, the second half encrypts }
 function GenerateKey: string;
 begin
   Result := Base64X.UrlsafeB64Encode(Cryptography.BytesOf(
     Cryptography.RandomBytes(32)));
 end;
 
+{ the salt must be stored, as the same password with another one gives another
+  key }
 function KeyFromPassword(const Password, Salt: string; Iterations: Integer):
   string;
 begin
@@ -102,8 +106,10 @@ end;
 
 function CurrentTime(Now: Int64): Int64;
 begin
+  { a negative Now stands for the clock; tests give a fixed time }
   if Now >= 0 then
     Exit(Now);
+  { False: Now is local time and is turned into UTC }
   Result := DateUtils.DateTimeToUnix(SysUtils.Now, False);
 end;
 
@@ -128,11 +134,14 @@ begin
   FEncryptionKey := Copy(Raw, 17, 16);
 end;
 
+{ a new random start for every token, so that the same text never gives the
+  same token }
 function TFernet.Encrypt(const Data: string; Now: Int64): string;
 begin
   Result := EncryptWith(Data, Now, Cryptography.RandomBytes(16));
 end;
 
+{ with a start that is given, only for tests }
 function TFernet.EncryptWith(const Data: string; Now: Int64;
   const Iv: string): string;
 var
@@ -143,8 +152,10 @@ var
 begin
   Stamp := CurrentTime(Now);
   Text := '';
+  { the time in 8 bytes, the highest first }
   for I := 0 to 7 do
     Text := Chr((Stamp shr (8 * I)) and $FF) + Text;
+  { the version, always 128 }
   Text := Chr($80) + Text + Iv;
   Cipher := TCipher.Create(caAES, FEncryptionKey, cmCBC, Iv);
   try
@@ -152,10 +163,13 @@ begin
   finally
     Cipher.Free;
   end;
+  { the signature is over all that stands before it }
   Text := Text + Cryptography.Hmac(FSigningKey, Text);
   Result := Base64X.UrlsafeB64Encode(Cryptography.BytesOf(Text));
 end;
 
+{ checks a token without decrypting it. False for every mistake, and without
+  telling which one }
 function TFernet.Open(const Token: string; out Stamp: Int64;
   out Body: string): Boolean;
 var
@@ -174,9 +188,11 @@ begin
   { version, time, vector, HMAC }
   if (Length(Raw) < 1 + 8 + 16 + 32) or (Raw[1] <> Chr($80)) then
     Exit;
+  { a time in the far future would come out negative }
   if Ord(Raw[2]) >= $80 then
     Exit;
   Body := Copy(Raw, 1, Length(Raw) - 32);
+  { the signature before anything else is believed }
   if not Cryptography.BytesEqual(Cryptography.Hmac(FSigningKey, Body),
     Copy(Raw, Length(Raw) - 31, 32)) then
     Exit;
@@ -192,8 +208,11 @@ var
   Body: string;
   Cipher: TCipher;
 begin
+  { no message says what was wrong }
   if not Open(Token, Stamp, Body) then
     raise EInvalidToken.Create('the token is not valid for this key');
+  { without Ttl the age does not matter, and neither does a time in the future
+    }
   if Ttl >= 0 then
   begin
     Current := CurrentTime(Now);
@@ -202,12 +221,15 @@ begin
     if Stamp > Current + MAX_CLOCK_SKEW then
       raise EInvalidToken.Create('the token comes from the future');
   end;
+  { the start stands behind the version and the time }
   Cipher := TCipher.Create(caAES, FEncryptionKey, cmCBC, Copy(Body, 10, 16));
   try
     try
       Result := Cryptography.Pkcs7Unpad(Cipher.Decrypt(
         Copy(Body, 26, Length(Body))));
     except
+      { cannot happen with a right signature, unless the key was used for
+        something else }
       on E: EPyValueError do
         raise EInvalidToken.Create('the token is not valid for this key');
     end;
@@ -216,6 +238,7 @@ begin
   end;
 end;
 
+{ the time is checked by the signature too, so it can be trusted }
 function TFernet.ExtractTimestamp(const Token: string): Int64;
 var
   Body: string;
@@ -226,6 +249,7 @@ end;
 
 { ---- Several keys ---- }
 
+{ to change keys: the first one encrypts, all of them decrypt }
 constructor TMultiFernet.Create(const Keys: array of string);
 var
   I: Integer;
@@ -263,12 +287,15 @@ begin
       Exit(FFernets[I].Decrypt(Token, Ttl, Now));
     except
       on E: EInvalidToken do
+        { another key may fit; the exception of the last one goes out }
         if I = High(FFernets) then
           raise;
     end;
   Result := '';
 end;
 
+{ the same content under the first key; the time stays, so that a token does
+  not get younger }
 function TMultiFernet.Rotate(const Token: string): string;
 var
   I: Integer;

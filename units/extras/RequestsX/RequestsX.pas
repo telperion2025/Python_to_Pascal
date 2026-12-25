@@ -203,6 +203,7 @@ var
 begin
   Result := S;
   for I := 1 to Length(Result) do
+    { only A to Z, for names of headers are ASCII }
     if (Result[I] >= 'A') and (Result[I] <= 'Z') then
       Result[I] := Chr(Ord(Result[I]) + 32);
 end;
@@ -213,6 +214,8 @@ var
 begin
   Lo := 1;
   Hi := Length(S);
+  { every character up to the blank counts as white space, so CR, LF and tabs
+    go too }
   while (Lo <= Hi) and (S[Lo] <= ' ') do
     Inc(Lo);
   while (Hi >= Lo) and (S[Hi] <= ' ') do
@@ -257,6 +260,8 @@ end;
 
 function FormatTimeoutVal(V: Double): string;
 begin
+  { fifteen digits without zeros at the end, so 5 is shown as 5 and not as 5.0
+    }
   Result := Format('%.15g', [V]);
 end;
 
@@ -274,6 +279,8 @@ var
   LowerName: string;
 begin
   LowerName := LowerAsciiStr(Name);
+  { the same name in another spelling is the same entry; the new spelling is
+    kept }
   for I := 0 to High(D.Entries) do
     if LowerAsciiStr(D.Entries[I].Name) = LowerName then
     begin
@@ -281,6 +288,7 @@ begin
       D.Entries[I].Value := Value;
       Exit;
     end;
+  { a new name goes to the end, so the order of the first setting stays }
   SetLength(D.Entries, Length(D.Entries) + 1);
   D.Entries[High(D.Entries)].Name := Name;
   D.Entries[High(D.Entries)].Value := Value;
@@ -289,6 +297,7 @@ end;
 procedure CIDAppend(var D: TCaseInsensitiveDict;
   const Name, Value: string);
 begin
+  { no search: the same header can come several times, such as Set-Cookie }
   SetLength(D.Entries, Length(D.Entries) + 1);
   D.Entries[High(D.Entries)].Name := Name;
   D.Entries[High(D.Entries)].Value := Value;
@@ -303,6 +312,7 @@ begin
   Result := False;
   Value := '';
   LowerName := LowerAsciiStr(Name);
+  { from the end, so that the last value of a repeated header counts }
   for I := High(D.Entries) downto 0 do
     if LowerAsciiStr(D.Entries[I].Name) = LowerName then
     begin
@@ -331,6 +341,7 @@ var
   I, W: Integer;
   LowerName: string;
 begin
+  { the entries that stay move forward over those that go }
   LowerName := LowerAsciiStr(Name);
   W := 0;
   for I := 0 to High(D.Entries) do
@@ -368,6 +379,8 @@ var
   LastName: string;
 begin
   Keys := nil;
+  { each name once, in the order of the first one, with the spelling of the
+    last one }
   for I := 0 to High(D.Entries) do
   begin
     LowerName := LowerAsciiStr(D.Entries[I].Name);
@@ -417,12 +430,15 @@ var
   Q: Char;
 begin
   Q := Chr(39);
+  { double quotes only if there are single ones and no double ones, as Python
+    does }
   if (Pos(Chr(39), S) > 0) and (Pos(Chr(34), S) = 0) then
     Q := Chr(34);
   Result := Q;
   for I := 1 to Length(S) do
   begin
     B := Byte(Ord(S[I]));
+    { the quote that is used and the backslash are written with a backslash }
     if S[I] = Q then
       Result := Result + Chr(92) + Q
     else if B = 92 then
@@ -433,6 +449,7 @@ begin
       Result := Result + Chr(92) + 'r'
     else if B = 9 then
       Result := Result + Chr(92) + 't'
+    { other control characters as two hex digits }
     else if (B < 32) or (B = 127) then
       Result := Result + Format('\x%.2x', [B])
     else
@@ -472,18 +489,22 @@ begin
   Result.JsonText := '';
   Result.HasJson := False;
   Result.ExtraHeaders := CIDNew;
+  { -1: the limit of the session counts }
   Result.TimeoutSec := -1;
   Result.AllowRedirectsSet := False;
+  { used only when AllowRedirectsSet is True }
   Result.AllowRedirects := True;
 end;
 
 function TResponse.GetOk: Boolean;
 begin
+  { redirects are fine, too, as in requests }
   Result := (StatusCode >= 200) and (StatusCode < 400);
 end;
 
 function TResponse.GetText: string;
 begin
+  { the text is made once, at the first question }
   if FText = '' then
     FText := BytesToStrA(Content);
   Result := FText;
@@ -492,6 +513,8 @@ end;
 function TResponse.Json: TJsonValue;
 begin
   try
+    { the text may come from anywhere, so a fault in it becomes an error of
+      this unit }
     Result := JsonParse(GetText);
   except
     on E: Exception do
@@ -523,14 +546,17 @@ procedure TResponse.RaiseForStatus;
 var
   R: string;
 begin
+  { 4xx: the request was wrong }
   if (StatusCode >= 400) and (StatusCode < 500) then
   begin
     R := Reason;
+    { the server may leave the text out }
     if R = '' then
       R := ReasonDefault(StatusCode);
     raise EHTTPError.Create(Format(
       '%d Client Error: %s for url: %s', [StatusCode, R, Url]));
   end;
+  { 5xx: the server has failed; all other codes raise nothing }
   if (StatusCode >= 500) and (StatusCode < 600) then
   begin
     R := Reason;
@@ -563,6 +589,7 @@ var
   HostPart: string;
 begin
   try
+    { a port or a bracket that is wrong is noticed here }
     Parts := UrlSplit(Url);
     HostPart := NetlocHostname(Parts.Netloc);
   except
@@ -571,6 +598,7 @@ begin
         'Invalid URL ''%s'': %s', [Url, E.Message]));
   end;
   LowerScheme := LowerAsciiStr(Parts.Scheme);
+  { the checks come in the order of requests, for each has its own error }
   if LowerScheme = '' then
     raise EMissingSchema.Create(Format(
       'Invalid URL ''%s'': No scheme supplied. Perhaps you meant https://%s?',
@@ -600,6 +628,7 @@ begin
   for I := 0 to High(Names) do
   begin
     Pairs[I].Name := Names[I];
+    { a name without a value gets an empty one }
     if I <= High(Values) then
       Pairs[I].Value := Values[I]
     else
@@ -607,10 +636,12 @@ begin
   end;
   Encoded := UrlEncode(Pairs);
   Parts := UrlSplit(Url);
+  { what the address has already stays in front }
   if Parts.Query <> '' then
     Parts.Query := Parts.Query + '&' + Encoded
   else
     Parts.Query := Encoded;
+  { the fragment is for the browser and is not sent }
   Parts.Fragment := '';
   Result := UrlUnsplit(Parts);
 end;
@@ -627,12 +658,14 @@ begin
   HasUserinfo := False;
   AtPos := 0;
   { last '@' }
+  { the last one, for a password may hold an @ itself }
   for I := 1 to Length(Parts.Netloc) do
     if Parts.Netloc[I] = '@' then
       AtPos := I;
   if AtPos > 0 then
   begin
     Userinfo := Copy(Parts.Netloc, 1, AtPos - 1);
+    { the address goes on without the name and the password }
     Parts.Netloc := Copy(Parts.Netloc, AtPos + 1,
       Length(Parts.Netloc) - AtPos);
     HasUserinfo := True;
@@ -650,15 +683,18 @@ var
   Bytes: TByteArray;
   I, A, B, C, N: Integer;
 begin
+  { %40 and the like are the characters they stand for }
   Decoded := Unquote(Userinfo);
   Bytes := StrToBytesA(Decoded);
   Result := '';
   I := 0;
+  { three bytes become four characters of six bits each }
   while I < Length(Bytes) do
   begin
     A := Bytes[I];
     B := 0;
     C := 0;
+    { N counts the bytes that are there in this group }
     N := 1;
     if I + 1 < Length(Bytes) then
     begin
@@ -674,6 +710,7 @@ begin
       B64[(((A and 3) shl 4) or (B shr 4)) + 1];
     if N >= 2 then
       Result := Result + B64[(((B and 15) shl 2) or (C shr 6)) + 1]
+    { the last group is filled up with = signs }
     else
       Result := Result + '=';
     if N >= 3 then
@@ -740,12 +777,15 @@ var
   R: cint;
 begin
   fpFD_ZERO(Fds);
+  { both cases put the descriptor into the set; which way is chosen below }
   if WantWrite then
     fpFD_SET(Fd, Fds)
   else
     fpFD_SET(Fd, Fds);
   TV.tv_sec := TimeoutMs div 1000;
   TV.tv_usec := (TimeoutMs mod 1000) * 1000;
+  { select tells whether one can write, or whether there is something to read
+    }
   if WantWrite then
     R := fpSelect(Fd + 1, nil, @Fds, nil, @TV)
   else
@@ -757,6 +797,7 @@ procedure PlainCheckDeadline(HasDeadline: Boolean;
   Deadline: QWord; TimeoutSec: Double;
   const What: string);
 begin
+  { the limit is for the whole exchange, not for each step }
   if HasDeadline and (GetTickCount64 >= Deadline) then
     raise ERequestTimeout.Create(Format(
       '%s timed out. (timeout=%.15g)', [What, TimeoutSec]));
@@ -773,18 +814,22 @@ begin
   Rem := 0;
   while Off < Length(Data) do
   begin
+    { the system may take only a part of the data }
     Sent := fpSend(Fd, @Data[Off], Length(Data) - Off, 0);
     if Sent > 0 then
     begin
       Inc(Off, Sent);
       Continue;
     end;
+    { a signal came in between: try again }
     if (Sent < 0) and (fpGetErrno = ESysEINTR) then
       Continue;
+    { the buffer of the system is full: wait until it has room }
     if (Sent < 0) and (fpGetErrno = ESysEAGAIN) then
     begin
       PlainCheckDeadline(HasDeadline, Deadline, TimeoutSec,
         'Write operation');
+      { at most 50 ms, so that the deadline is checked often }
       WaitMs := 50;
       if HasDeadline then
       begin
@@ -819,6 +864,7 @@ var
 begin
   while True do
   begin
+    { also when the server sends a little now and then }
     PlainCheckDeadline(R.HasDeadline, R.Deadline,
       R.TimeoutSec, 'Read operation');
     WaitMs := 50;
@@ -831,6 +877,7 @@ begin
       if Rem < UInt64(WaitMs) then
         WaitMs := Integer(Rem);
     end;
+    { nothing yet: look at the deadline again }
     if not PlainWaitFd(R.Fd, False, WaitMs) then
       Continue;
     N := fpRecv(R.Fd, @Chunk[0], SizeOf(Chunk), 0);
@@ -840,8 +887,10 @@ begin
       Move(Chunk[0], R.Buf[Length(R.Buf) - N], N);
       Exit(True);
     end;
+    { the server has closed the connection }
     if N = 0 then
       Exit(False);
+    { a signal, or a wake-up without data: try again }
     if fpGetErrno = ESysEINTR then
       Continue;
     if fpGetErrno = ESysEAGAIN then
@@ -870,20 +919,24 @@ begin
   Line := '';
   while True do
   begin
+    { look first at what is there already }
     Idx := PlainFindLF(R.Buf);
     if Idx >= 0 then
     begin
       Take := Idx;
+      { the CR before the LF does not belong to the line }
       if (Take > 0) and (R.Buf[Take - 1] = 13) then
         Dec(Take);
       SetLength(Line, Take);
       if Take > 0 then
         Move(R.Buf[0], Line[1], Take);
+      { the rest stays for the next reading }
       Delete(R.Buf, 0, Idx + 1);
       Exit(True);
     end;
     if not PlainFill(R) then
     begin
+      { the end of the data; a last line without an end still counts }
       if Length(R.Buf) = 0 then
         Exit(False);
       SetLength(Line, Length(R.Buf));
@@ -903,11 +956,13 @@ begin
   begin
     if Length(R.Buf) = 0 then
     begin
+      { less than was announced is an error }
       if not PlainFill(R) then
         raise EConnectionError.Create(
           'Connection closed while reading response body');
     end;
     Take := Length(R.Buf);
+    { what is too much belongs to the next part }
     if Take > Count - Length(Result) then
       Take := Count - Length(Result);
     SetLength(Result, Length(Result) + Take);
@@ -918,6 +973,7 @@ end;
 
 function PlainReadToEOF(var R: TPlainReader): TByteArray;
 begin
+  { without a length the body goes on until the server closes }
   Result := R.Buf;
   R.Buf := nil;
   while PlainFill(R) do
@@ -938,15 +994,18 @@ begin
   Result := False;
   Code := 0;
   Reason := '';
+  { the version, the code and the reason, with blanks between them }
   P1 := Pos(' ', Line);
   if P1 = 0 then
     Exit;
   P2 := Pos(' ', Copy(Line, P1 + 1, Length(Line) - P1));
+  { a line without a reason and without its blank is refused }
   if P2 = 0 then
     Exit;
   CodeStr := Copy(Line, P1 + 1, P2 - 1);
   if not TryStrToInt(CodeStr, Code) then
     Exit;
+  { the reason may hold blanks itself }
   Reason := Copy(Line, P1 + 1 + P2, Length(Line));
   Result := True;
 end;
@@ -988,6 +1047,7 @@ begin
   Result.Body := nil;
   Parts := UrlSplit(Url);
   Host := NetlocHostname(Parts.Netloc);
+  { the socket below is an IPv4 one }
   if Pos(':', Host) > 0 then
     raise EConnectionError.Create(
       'IPv6 literals are not supported by the plain HTTP backend');
@@ -998,6 +1058,7 @@ begin
       raise EInvalidURL.Create(Format(
         'Invalid URL ''%s'': %s', [Url, E.Message]));
   end;
+  { no port in the address: the usual one for http }
   if Port <= 0 then
     Port := 80;
   if not PlainResolveIPv4(Host, AddrBytes) then
@@ -1005,11 +1066,13 @@ begin
       'Failed to resolve host ''%s''', [Host]));
 
   StartTick := GetTickCount64;
+  { a negative limit means none }
   HasDeadline := TimeoutSec >= 0;
   if HasDeadline then
     Deadline := StartTick + QWord(Trunc(TimeoutSec * 1000))
   else
     Deadline := 0;
+  { even without a limit the connecting does not wait for ever }
   if HasDeadline then
     ConnectTimeoutSec := TimeoutSec
   else
@@ -1018,14 +1081,17 @@ begin
   FillChar(SA, SizeOf(SA), 0);
   SA.sin_family := AF_INET;
   SA.sin_port := htons(Word(Port));
+  { the bytes are in the order of the network already }
   Move(AddrBytes[0], SA.sin_addr.s_addr, 4);
   Fd := fpSocket(AF_INET, SOCK_STREAM, 0);
   if Fd < 0 then
     raise EConnectionError.Create(Format(
       'socket: %s', [SysErrorMessage(fpGetErrno)]));
   try
+    { so that the waiting can be ended by the deadline }
     PlainSetNonBlocking(Fd);
     R := fpConnect(Fd, PSockAddr(@SA), SizeOf(SA));
+    { in progress is the usual answer of a socket that does not block }
     if (R <> 0) and (fpGetErrno <> ESysEINPROGRESS) then
       raise EConnectionError.Create(Format(
         'Connection to %s:%d failed: %s',
@@ -1039,12 +1105,14 @@ begin
         if Rem < UInt64(WaitMs) then
           WaitMs := Integer(Rem);
       end;
+      { ready for writing means connected or failed }
       if (WaitMs <= 0) or not PlainWaitFd(Fd, True, WaitMs) then
         raise ERequestTimeout.Create(Format(
           'Connect timed out. (connect timeout=%.15g)',
           [ConnectTimeoutSec]));
       ErrVal := 0;
       LenV := SizeOf(ErrVal);
+      { this tells which of the two it was }
       fpGetSockOpt(Fd, SOL_SOCKET, SO_ERROR, @ErrVal, @LenV);
       if ErrVal <> 0 then
         raise EConnectionError.Create(Format(
@@ -1053,15 +1121,18 @@ begin
     end;
 
     { request head }
+    { only the path and the query go into the first line }
     Target := Parts.Path;
     if Target = '' then
       Target := '/';
     if Parts.Query <> '' then
       Target := Target + '?' + Parts.Query;
     HostHeaderVal := Host;
+    { the usual port is not named }
     if Port <> 80 then
       HostHeaderVal := HostHeaderVal + ':' + IntToStr(Port);
     HeadStr := Method + ' ' + Target + ' HTTP/1.1' + #13#10;
+    { a Host of the caller goes first }
     if not CIDContains(Headers, 'Host') then
       HeadStr := HeadStr + 'Host: ' + HostHeaderVal + #13#10;
     for I := 0 to High(Headers.Entries) do
@@ -1069,13 +1140,16 @@ begin
         Headers.Entries[I].Value + #13#10;
     if Length(Body) > 0 then
     begin
+      { the server has to know where the body ends }
       if not CIDContains(Headers, 'Content-Length') then
         HeadStr := HeadStr + 'Content-Length: ' +
           IntToStr(Length(Body)) + #13#10;
     end;
+    { one exchange for each connection }
     HeadStr := HeadStr + 'Connection: close' + #13#10 + #13#10;
     PlainSendAll(Fd, StrToBytesA(HeadStr), HasDeadline, Deadline,
       TimeoutSec);
+    { the body in a second step }
     if Length(Body) > 0 then
       PlainSendAll(Fd, Body, HasDeadline, Deadline, TimeoutSec);
 
@@ -1093,6 +1167,7 @@ begin
         'Invalid response status line: %s', [StatusLine]));
     Result.StatusCode := CodeTmp;
     Result.Headers := CIDNew;
+    { the headers go on until an empty line }
     while PlainReadLine(Reader, Line) do
     begin
       if Line = '' then
@@ -1102,6 +1177,8 @@ begin
         CIDAppend(Result.Headers,
           TrimSpaceStr(Copy(Line, 1, Colon - 1)),
           TrimSpaceStr(Copy(Line, Colon + 1, Length(Line) - Colon)))
+      { a line that starts with a blank goes on with the header before it, an
+        old custom }
       else if (Length(Line) >= 1) and (Line[1] = ' ') and
         (Length(Result.Headers.Entries) > 0) then
         Result.Headers.Entries[High(Result.Headers.Entries)].Value :=
@@ -1110,15 +1187,18 @@ begin
     end;
 
     BodyOut := nil;
+    { -1: not announced }
     ContentLength := -1;
     if CIDTryGet(Result.Headers, 'Content-Length', Line) then
       ContentLength := StrToIntDef(TrimSpaceStr(Line), -1);
+    { these answers never have a body, whatever their headers say }
     if (UpperCase(Method) = 'HEAD') or
       ((Result.StatusCode >= 100) and (Result.StatusCode < 200)) or
       (Result.StatusCode = 204) or (Result.StatusCode = 304) then
     begin
       BodyOut := nil;
     end
+    { the body comes in pieces, each with its size in front }
     else if Pos('chunked',
       LowerAsciiStr(CIDGet(Result.Headers, 'Transfer-Encoding'))) > 0 then
     begin
@@ -1128,13 +1208,16 @@ begin
           raise EConnectionError.Create(
             'Connection closed while reading chunked body');
         HexStr := ChunkSizeLine;
+        { after a semicolon come extensions, which are not used }
         Semi := Pos(';', HexStr);
         if Semi > 0 then
           HexStr := Copy(HexStr, 1, Semi - 1);
+        { the size is a hex number }
         ChunkLeft := StrToIntDef('$' + TrimSpaceStr(HexStr), -1);
         if ChunkLeft < 0 then
           raise ERequestException.Create(Format(
             'Invalid chunk size: %s', [ChunkSizeLine]));
+        { the last piece has the size 0 }
         if ChunkLeft = 0 then
         begin
           { trailers until blank line }
@@ -1152,10 +1235,12 @@ begin
     end
     else if ContentLength >= 0 then
       BodyOut := PlainReadExact(Reader, ContentLength)
+    { neither pieces nor a length: up to the end of the connection }
     else
       BodyOut := PlainReadToEOF(Reader);
     Result.Body := BodyOut;
   finally
+    { also after an error }
     fpClose(Fd);
   end;
 end;
@@ -1182,15 +1267,18 @@ begin
   RespStream := TMemoryStream.Create;
   BodyStream := TMemoryStream.Create;
   try
+    { the session follows redirects itself }
     C.AllowRedirect := False;
     if TimeoutSec >= 0 then
     begin
+      { here the limit is for each step, not for all of them together }
       C.ConnectTimeout := Cardinal(Trunc(TimeoutSec * 1000));
       C.IOTimeout := Cardinal(Trunc(TimeoutSec * 1000));
     end;
     for I := 0 to High(Headers.Entries) do
     begin
       Entry := Headers.Entries[I];
+      { the client makes Host itself, and gives the body as it comes }
       if (LowerAsciiStr(Entry.Name) = 'host') or
         (LowerAsciiStr(Entry.Name) = 'accept-encoding') then
         Continue;
@@ -1199,11 +1287,13 @@ begin
     if Length(Body) > 0 then
       BodyStream.WriteBuffer(Body[0], Length(Body));
     BodyStream.Position := 0;
+    { no body at all is not the same as an empty one }
     if Length(Body) > 0 then
       C.RequestBody := BodyStream
     else
       C.RequestBody := nil;
     try
+      { an empty list of allowed codes: all of them are fine }
       C.HTTPMethod(Method, Url, RespStream, []);
       Result.StatusCode := C.ResponseStatusCode;
       Result.Reason := C.ResponseStatusText;
@@ -1243,6 +1333,8 @@ begin
           Result.Body := nil;
           Exit;
         end;
+        { the client has no class of its own for a timeout, only its text
+          tells }
         if (TimeoutSec >= 0) and
           ((Pos('reading data', E.Message) > 0) or
            (Pos('timed out', LowerAsciiStr(E.Message)) > 0) or
@@ -1255,6 +1347,7 @@ begin
       end;
     end;
   finally
+    { the client must not free a stream that is freed here }
     C.RequestBody := nil;
     C.Free;
     RespStream.Free;
@@ -1270,6 +1363,7 @@ begin
   Headers := CIDNew;
   CIDSet(Headers, 'User-Agent', DefaultUserAgent);
   CIDSet(Headers, 'Accept', '*/*');
+  { the bodies are not unpacked here, so ask for plain ones }
   CIDSet(Headers, 'Accept-Encoding', 'identity');
   FCookieNames := nil;
   FCookieValues := nil;
@@ -1287,9 +1381,11 @@ begin
   CIDAllValues(Resp.Headers, 'Set-Cookie', Values);
   for I := 0 to High(Values) do
   begin
+    { only name and value; path, domain and lifetime are not looked at }
     Pair := TrimSpaceStr(Copy(Values[I], 1,
       Pos(';', Values[I] + ';') - 1));
     EqPos := Pos('=', Pair);
+    { a cookie needs a name }
     if EqPos <= 0 then
       Continue;
     Name := TrimSpaceStr(Copy(Pair, 1, EqPos - 1));
@@ -1298,6 +1394,7 @@ begin
     J := 0;
     while J < Length(FCookieNames) do
     begin
+      { a new value replaces the old one }
       if FCookieNames[J] = Name then
       begin
         FCookieValues[J] := Val;
@@ -1305,6 +1402,7 @@ begin
       end;
       Inc(J);
     end;
+    { not found: a new cookie }
     if J >= Length(FCookieNames) then
     begin
       SetLength(FCookieNames, Length(FCookieNames) + 1);
@@ -1322,6 +1420,7 @@ begin
   Result := '';
   for I := 0 to High(FCookieNames) do
   begin
+    { all in one header, separated by a semicolon and a blank }
     if I > 0 then
       Result := Result + '; ';
     Result := Result + FCookieNames[I] + '=' + FCookieValues[I];
@@ -1330,6 +1429,7 @@ end;
 
 function IsRedirectStatus(Code: Integer): Boolean;
 begin
+  { 300 and 304 have no place to go to }
   Result := (Code = 301) or (Code = 302) or (Code = 303) or
     (Code = 307) or (Code = 308);
 end;
@@ -1397,11 +1497,13 @@ var
 begin
   StartTick := GetTickCount64;
   Scheme := '';
+  { first of all, so that a wrong address raises before anything is sent }
   ValidateUrl(Url, Scheme);
   CurUrl := AppendParams(Url, Opts.ParamNames, Opts.ParamValues);
   CurMethod := UpperCase(Method);
   Body := nil;
   CurCT := '';
+  { JSON first, then a plain body, then a form; only one of them is sent }
   if Opts.HasJson then
   begin
     Body := StrToBytesA(Opts.JsonText);
@@ -1421,6 +1523,7 @@ begin
     Body := StrToBytesA(UrlEncode(Pairs));
     CurCT := 'application/x-www-form-urlencoded';
   end;
+  { the option of this request goes before that of the session }
   if Opts.TimeoutSec >= 0 then
     EffectiveTimeout := Opts.TimeoutSec
   else
@@ -1434,15 +1537,19 @@ begin
   Result := nil;
   PrevUrl := '';
   DropAuth := False;
+  { one round for each address, the first and those of the redirects }
   while True do
   begin
     HopTick := GetTickCount64;
     ValidateUrl(CurUrl, Scheme);
+    { a password for one computer must not go to another one }
     if (PrevUrl <> '') and not KeepsAuthorization(PrevUrl, CurUrl) then
       DropAuth := True;
     PrevUrl := CurUrl;
+    { name and password become a header and leave the address }
     EffUrl := StripUserinfo(CurUrl, Userinfo, HasUserinfo);
 
+    { the headers of the session, then those of the request, which win }
     FinalHeaders := CIDNew;
     for I := 0 to High(Headers.Entries) do
       CIDSet(FinalHeaders, Headers.Entries[I].Name,
@@ -1452,12 +1559,14 @@ begin
         Opts.ExtraHeaders.Entries[I].Value);
     if DropAuth then
       CIDDel(FinalHeaders, 'Authorization');
+    { a type that the caller has set stays }
     if (CurCT <> '') and not CIDContains(FinalHeaders, 'Content-Type') then
       CIDSet(FinalHeaders, 'Content-Type', CurCT);
     if HasUserinfo and
       not CIDContains(FinalHeaders, 'Authorization') then
       CIDSet(FinalHeaders, 'Authorization',
         'Basic ' + BasicAuthValue(Userinfo));
+    { a Cookie header of the caller stays, too }
     if (Length(FCookieNames) > 0) and
       not CIDContains(FinalHeaders, 'Cookie') then
       CIDSet(FinalHeaders, 'Cookie', CookieHeader);
@@ -1481,12 +1590,15 @@ begin
     Resp.Reason := Raw.Reason;
     Resp.Headers := Raw.Headers;
     Resp.Content := Raw.Body;
+    { the address with the name and the password, as it was asked for }
     Resp.Url := CurUrl;
     Resp.ElapsedMs := Int64(GetTickCount64 - HopTick);
     Resp.History := nil;
     Resp.CookieNames := nil;
     Resp.CookieValues := nil;
     CIDAllValues(Resp.Headers, 'Set-Cookie', SCValues);
+    { the cookies of this answer alone; those of the session are kept in
+      StoreCookiesFrom }
     for SCI := 0 to High(SCValues) do
     begin
       SCPair := TrimSpaceStr(Copy(SCValues[SCI], 1,
@@ -1506,6 +1618,7 @@ begin
     if AllowRedir and IsRedirectStatus(Resp.StatusCode) then
     begin
       Location := CIDGet(Resp.Headers, 'Location');
+      { a redirect without a place is an answer like any other }
       if Location <> '' then
       begin
         if Length(Hist) >= MaxRedirects then
@@ -1514,22 +1627,29 @@ begin
           raise ETooManyRedirects.Create(Format(
             'Exceeded %d redirects.', [MaxRedirects]));
         end;
+        { the answer with the redirect goes into the history }
         SetLength(Hist, Length(Hist) + 1);
         Hist[High(Hist)] := Resp;
+        { 303 always becomes GET; after 301 and 302 only a POST does, as
+          browsers do it }
         if (Resp.StatusCode = 303) or
           (((Resp.StatusCode = 301) or (Resp.StatusCode = 302)) and
            (CurMethod = 'POST')) then
         begin
+          { a HEAD stays one }
           if CurMethod <> 'HEAD' then
             CurMethod := 'GET';
+          { 307 and 308 keep the method and the body }
           Body := nil;
           CurCT := '';
         end;
+        { the place can be relative to the present address }
         CurUrl := UrlJoin(CurUrl, Location);
         Continue;
       end;
     end;
     Resp.History := Hist;
+    { the time for all rounds together }
     Resp.ElapsedMs := Int64(GetTickCount64 - StartTick);
     Result := Resp;
     Break;
@@ -1620,6 +1740,7 @@ function HttpRequest(const Method, Url: string;
 var
   Sess: TRequestSession;
 begin
+  { a session for one request, so no cookies stay }
   Sess := TRequestSession.Create;
   try
     Result := Sess.Request(Method, Url, Opts);

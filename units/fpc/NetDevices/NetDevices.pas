@@ -247,12 +247,17 @@ function StripAnsi(const Text: string): string;
 implementation
 
 const
+  { what IOS and its relatives answer to a wrong line; all start with a
+    percent sign }
   IOS_ERRORS = '^% ?(?:Invalid|Incomplete|Ambiguous|Unknown|Error|' +
     'Bad|Unrecognized)[^\n]*|^%[^\n]*(?:[Ii]nvalid|[Rr]ejected)[^\n]*';
 
 var
+  { the table of device kinds, filled at the start and by NewDeviceKind }
   Kinds: array of TDeviceKind;
 
+{ a kind with the fields that most kinds set; the others get the usual values
+  }
 function MakeKind(const Name, PromptEnd, Prepare, EnableCommand,
   ConfigCommand, ConfigExit, ConfigPrompt, SaveCommand,
   ErrorPattern: string): TDeviceKind;
@@ -261,17 +266,21 @@ begin
   Result.PromptEnd := PromptEnd;
   Result.Prepare := Prepare;
   Result.EnableCommand := EnableCommand;
+  { a prompt that ends with # has all rights }
   Result.EnableEnd := '#';
   Result.ConfigCommand := ConfigCommand;
   Result.ConfigExit := ConfigExit;
   Result.ConfigPrompt := ConfigPrompt;
+  { the answer to a question about uncommitted changes when leaving }
   Result.ConfigExitAnswer := 'no';
+  { no commit: lines work as soon as they are entered }
   Result.CommitCommand := '';
   Result.CommitOk := '';
   Result.SaveCommand := SaveCommand;
   Result.ErrorPattern := ErrorPattern;
 end;
 
+{ adds a kind, or replaces the one with the same name }
 procedure NewDeviceKind(const Kind: TDeviceKind);
 var
   I: Integer;
@@ -288,28 +297,36 @@ end;
 
 procedure StandardKinds;
 const
+  { a line wide enough that nothing is broken, and no stops after each page }
   WIDE = 'terminal width 511|terminal length 0';
 var
   K: TDeviceKind;
 begin
+  { generic knows neither configuration nor errors }
   NewDeviceKind(MakeKind('generic', '[>#$%]', '', '', '', '', '', '', ''));
+  { the prompt of IOS while configuring ends with )#, such as r1(config-if)# }
   K := MakeKind('cisco_ios', '[>#]', WIDE, 'enable', 'configure terminal',
     'end', '\)#$', 'write memory', IOS_ERRORS);
   NewDeviceKind(K);
+  { XE and NX-OS are IOS with small differences, so K is changed and added
+    again }
   K.Name := 'cisco_xe';
   NewDeviceKind(K);
   K.Name := 'cisco_nxos';
   K.SaveCommand := 'copy running-config startup-config';
   NewDeviceKind(K);
+  { IOS XR has no enable, and changes work only after a commit }
   K := MakeKind('cisco_xr', '[>#]', WIDE, '', 'configure terminal', 'end',
     '\)#$', '', IOS_ERRORS);
   K.CommitCommand := 'commit';
   K.ErrorPattern := K.ErrorPattern + '|^% Failed to commit[^\n]*';
   NewDeviceKind(K);
+  { an ASA writes its errors without the percent sign }
   K := MakeKind('cisco_asa', '[>#]', 'terminal pager 0', 'enable',
     'configure terminal', 'end', '\)#$', 'write memory',
     '^ERROR:[^\n]*');
   NewDeviceKind(K);
+  { EOS behaves just like IOS }
   K := MakeKind('arista_eos', '[>#]', WIDE, 'enable', 'configure terminal',
     'end', '\)#$', 'write memory', IOS_ERRORS);
   NewDeviceKind(K);
@@ -317,6 +334,8 @@ begin
     'enable', 'configure terminal', 'end', '\)#$', 'write memory',
     '^(?:Invalid|Ambiguous|Incomplete) input[^\n]*');
   NewDeviceKind(K);
+  { % is the prompt of the shell, > that of the command line, # that of the
+    configuration }
   K := MakeKind('juniper_junos', '[%>$#]', 'set cli screen-width 511|' +
     'set cli complete-on-space off|set cli screen-length 0', '',
     'configure', 'exit configuration-mode', '#$', '',
@@ -324,14 +343,18 @@ begin
     'invalid value|error:)[^\n]*');
   K.CommitCommand := 'commit';
   K.CommitOk := 'commit complete';
+  { Junos asks when there are uncommitted changes; they stay in the candidate,
+    so leaving loses nothing }
   K.ConfigExitAnswer := 'yes';
   NewDeviceKind(K);
+  { VyOS is Linux: $ for a user, # when configuring }
   K := MakeKind('vyos', '[>#$]', 'set terminal width 512|' +
     'set terminal length 0', '', 'configure', 'exit', '#$', 'save',
     '^\s*(?:Configuration path:[^\n]*(?:not valid|is empty)|' +
     'Set failed|Commit failed|Invalid command:)[^\n]*');
   K.CommitCommand := 'commit';
   NewDeviceKind(K);
+  { no configuration mode, and enable is a root shell }
   K := MakeKind('linux', '[$#]', '', 'sudo -s', '', '', '', '', '');
   NewDeviceKind(K);
 end;
@@ -343,6 +366,7 @@ begin
   for I := 0 to High(Kinds) do
     if Kinds[I].Name = Name then
       Exit(Kinds[I]);
+  { the message lists all names, for typing errors are the usual reason }
   raise ENetDeviceError.Create('Unsupported device type: ' + Name +
     '. There are: ' + string.Join(', ', DeviceKindNames));
 end;
@@ -357,17 +381,20 @@ begin
     Result[I] := Kinds[I].Name;
 end;
 
+{ parameters with the usual values; the caller changes what differs }
 function DeviceParams(const DeviceType, Host, User, Password: string):
   TDeviceParams;
 begin
   Result.DeviceType := DeviceType;
   Result.Host := Host;
+  { 0 stands for the port of the protocol }
   Result.Port := 0;
   Result.User := User;
   Result.Password := Password;
   Result.Secret := '';
   Result.KeyFile := '';
   Result.Protocol := dpSsh;
+  { a host that is not in known_hosts is refused }
   Result.HostKeyPolicy := hpReject;
   Result.KnownHosts := '';
   Result.AllowLegacy := False;
@@ -387,11 +414,15 @@ begin
     Exit(0);
   if P = Length(S) then
     Exit(-1);
+  { the character after ESC tells the form of the sequence }
   case S[P + 1] of
+    { CSI, such as ESC [ 2 J: numbers and separators, then one letter that
+      ends it }
     '[':
       begin
         I := P + 2;
         while (I <= Length(S)) and (S[I] in [' '..'?']) do
+          { parameters and intermediate characters are all from space to ? }
           Inc(I);
         if I > Length(S) then
           Exit(-1);
@@ -403,17 +434,20 @@ begin
         I := P + 2;
         while (I <= Length(S)) and not (S[I] in [#7, #27]) do
           Inc(I);
+        { the ESC of the end may be there without its backslash yet }
         if (I > Length(S)) or ((S[I] = #27) and (I = Length(S))) then
           Exit(-1);
         Result := I - P + 1;
         if S[I] = #27 then
           Inc(Result);
       end;
+    { choosing a character set, and two more: one character follows }
     '(', ')', '#', ' ':
       if P + 2 > Length(S) then
         Result := -1
       else
         Result := 3;
+  { all others are ESC and one character }
   else
     Result := 2;
   end;
@@ -434,11 +468,14 @@ begin
     L := EscapeLength(S, I);
     if L < 0 then
     begin
+      { the sequence was cut by the end of what has arrived; it is put in
+        front of the next piece }
       Rest := Copy(S, I, MaxInt);
       Break;
     end;
     if L = 0 then
     begin
+      { lines end with CR LF, sometimes with CR CR LF }
       if S[I] <> #13 then
       begin
         Inc(Used);
@@ -451,6 +488,8 @@ begin
   SetLength(Result, Used);
 end;
 
+{ for a whole text: here CR stays, and a sequence that is not complete at the
+  end is dropped }
 function StripAnsi(const Text: string): string;
 var
   I, L, Start: Integer;
@@ -461,6 +500,7 @@ begin
   while I <= Length(Text) do
   begin
     L := EscapeLength(Text, I);
+    { ordinary text is copied in one piece, once the next sequence is found }
     if L = 0 then
     begin
       Inc(I);
@@ -476,6 +516,7 @@ begin
   Result := Result + Copy(Text, Start, MaxInt);
 end;
 
+{ whether the pattern occurs anywhere in the text }
 function Fits(const Pattern, Text: string; Flags: Integer = 0): Boolean;
 var
   M: TReMatch;
@@ -485,6 +526,7 @@ begin
   M.Free;
 end;
 
+{ a client that is logged in; also used by Netconf, with another port }
 function OpenSsh(const Params: TDeviceParams; DefaultPort: Integer):
   TSshClient;
 var
@@ -498,6 +540,7 @@ begin
     Result.ConnectTimeout := Params.ConnectTimeout;
     Result.AllowLegacy := Params.AllowLegacy;
     Result.MissingHostKeyPolicy := Params.HostKeyPolicy;
+    { known_hosts of the caller, or that of the user }
     if Params.KnownHosts <> '' then
       Result.LoadHostKeys(Params.KnownHosts)
     else
@@ -505,6 +548,8 @@ begin
     Result.Connect(Params.Host, Port, Params.User, Params.Password, nil,
       Params.KeyFile);
   except
+    { a login that failed gets an exception of its own, as the caller can do
+      something about it }
     on E: ESshAuthError do
     begin
       Result.Free;
@@ -521,6 +566,7 @@ end;
 
 { ---- TNetDevice ---- }
 
+{ the constructor connects, logs in, finds the prompt and turns off paging }
 constructor TNetDevice.Create(const Params: TDeviceParams);
 begin
   inherited Create;
@@ -528,6 +574,7 @@ begin
   FKind := DeviceKind(Params.DeviceType);
   { a device gets its lines when it is ready for them }
   DelayBeforeSend := 0;
+  { the start may take longer than a command }
   Timeout := Params.ConnectTimeout;
   if Params.Protocol = dpSsh then
     ConnectSsh
@@ -545,6 +592,7 @@ end;
 
 procedure TNetDevice.Disconnect;
 begin
+  { the client owns the channel, so it is only forgotten }
   FChannel := nil;
   FreeAndNil(FClient);
   FreeAndNil(FTelnet);
@@ -555,12 +603,16 @@ begin
   Result := 'device: ' + FParams.Host + ' (' + FKind.Name + ')';
 end;
 
+{ a shell in a terminal that is very wide and high, so that a device that
+  takes its size from SSH does not page }
 procedure TNetDevice.ConnectSsh;
 begin
   FClient := OpenSsh(FParams);
   FChannel := FClient.InvokeShell('vt100', 511, 1000);
 end;
 
+{ Telnet has no login of its own: the user name and the password are typed at
+  the prompts }
 procedure TNetDevice.ConnectTelnet;
 const
   USER_PROMPT = '(?i)(?:user ?name|login|user)[^\n]*:\s*$';
@@ -585,7 +637,9 @@ begin
   FTelnet := TTelnet.Create(FParams.Host, Port, FParams.ConnectTimeout);
   UserSent := False;
   PasswordSent := False;
+  { a limit, so that a device which asks on and on ends as a failure }
   for Tries := 1 to 8 do
+    { which one of these came first }
     case Expect([REFUSED, USER_PROMPT, PASSWORD_PROMPT,
       '(?:^|\n)[^\n]*' + FKind.PromptEnd + '\s*$', EXPECT_EOF,
       EXPECT_TIMEOUT]) of
@@ -594,6 +648,8 @@ begin
           { it asks again: the first try was wrong }
           if UserSent then
             Refuse;
+          { a user name after the first question; a second one means that the
+            login was wrong }
           UserSent := True;
           SendLine(FParams.User);
         end;
@@ -604,19 +660,24 @@ begin
           PasswordSent := True;
           SendLine(FParams.Password);
         end;
+      { the prompt of the device: logged in }
       3: Exit;
       5:
+        { nothing came in time }
         { some wait for a key }
         if Tries < 3 then
           SendLine
         else
           Refuse;
+    { a refusal or the end of the connection }
     else
       Refuse;
     end;
+  { eight steps without a prompt }
   Refuse;
 end;
 
+{ takes out escape sequences, over the borders between two pieces }
 function TNetDevice.Clean(const Bytes: string): string;
 var
   Rest: string;
@@ -625,6 +686,8 @@ begin
   FPartial := Rest;
 end;
 
+{ the way in which the base class gets its bytes: what is there within
+  Seconds, '' if nothing }
 function TNetDevice.ReadSome(Max: Integer; Seconds: Double;
   out AtEnd: Boolean): string;
 const
@@ -636,6 +699,7 @@ begin
   Result := '';
   AtEnd := False;
   Deadline := 0;
+  { NO_TIMEOUT is waited for in steps of a minute }
   if Seconds <> NO_TIMEOUT then
     Deadline := TimeX.Monotonic + Seconds;
   repeat
@@ -649,9 +713,11 @@ begin
         Left := STEP;
     end;
     Bytes := '';
+    { SSH or Telnet, whichever is open }
     if FChannel <> nil then
       try
         Bytes := FChannel.RecvAvailable(Left);
+        { nothing came and nothing can come any more }
         AtEnd := (Bytes = '') and (FChannel.EofReceived or
           FChannel.Closed);
       except
@@ -659,6 +725,7 @@ begin
           AtEnd := True;
       end
     else if FTelnet <> nil then
+      { Telnet does not wait, so there is a short sleep between two looks }
       try
         Bytes := FTelnet.ReadVeryEager;
         if (Bytes = '') and (Left > 0) then
@@ -670,6 +737,8 @@ begin
     else
       raise ENetDeviceError.Create('The device is not connected: ' +
         FParams.Host);
+    { only escape sequences may have come; then it is still nothing and the
+      loop goes on }
     Result := Clean(Bytes);
     if (Result <> '') or AtEnd then
       Exit;
@@ -693,9 +762,12 @@ var
   AtEnd: Boolean;
 begin
   Buffer := '';
+  { zero seconds: only what is there already }
   while ReadSome(MaxRead, 0, AtEnd) <> '' do;
 end;
 
+{ a pattern for the prompt of this device: some text, the lasting part of the
+  prompt, more text for the mode, then the end character }
 function TNetDevice.PromptPattern: string;
 begin
   { a prompt may be followed by nothing but blanks, or be written twice in
@@ -704,6 +776,8 @@ begin
     FKind.PromptEnd + '[ \t]*$';
 end;
 
+{ any prompt of the configuration mode. The $ at the end is taken off, to
+  allow blanks before the end }
 function TNetDevice.ConfigPattern: string;
 begin
   Result := '(?:^|\n)[^\n]*' + FKind.ConfigPrompt;
@@ -713,12 +787,14 @@ begin
 end;
 
 { takes the lasting part of FPrompt }
+{ r1(config)# and r1# share r1, and that is what PromptPattern looks for }
 procedure TNetDevice.LearnPrompt;
 var
   Cut: Integer;
 begin
   FBase := FPrompt;
   if Length(FBase) > 1 then
+    { without the end character, as > turns into # with enable }
     SetLength(FBase, Length(FBase) - 1);
   Cut := 0;
   if FKind.Name = 'linux' then
@@ -738,9 +814,11 @@ var
   AtEnd: Boolean;
   Tries: Integer;
 begin
+  { what is left from before would be taken for the prompt }
   Drain;
   for Tries := 1 to 3 do
   begin
+    { an empty line makes the device write its prompt again }
     SendLine;
     case Expect(['[^\n]*' + FKind.PromptEnd + '[ \t]*$', EXPECT_TIMEOUT],
       Timeout / 3) of
@@ -752,6 +830,7 @@ begin
             More := ReadSome(MaxRead, 0.05, AtEnd);
             Text := Text + More;
           until More = '';
+          { only the last line, if the text has several }
           Text := Trim(Copy(Text, LastDelimiter(#10, TrimRight(Text)) + 1,
             MaxInt));
           if Text <> '' then
@@ -762,10 +841,12 @@ begin
         end;
     end;
   end;
+  { Before is what came without fitting }
   raise ENetDeviceError.Create('Unable to find the prompt of ' +
     FParams.Host + '. It said: ' + Copy(Before, 1, 200));
 end;
 
+{ after the login: read the greeting, learn the prompt, turn off paging }
 procedure TNetDevice.Prepare;
 var
   Command, More: string;
@@ -775,8 +856,10 @@ begin
   begin
     { the greeting may be long: wait for something like a prompt }
     Expect([FKind.PromptEnd + '\s*$', EXPECT_TIMEOUT], Timeout);
+    { a device that waits for a key }
     if MatchIndex = 1 then
       SendLine;
+    { until nothing has come for a tenth of a second }
     repeat
       More := ReadSome(MaxRead, 0.1, AtEnd);
     until More = '';
@@ -786,29 +869,37 @@ begin
   end;
   FindPrompt;
   LearnPrompt;
+  { the commands of the kind are separated by bars }
   for Command in FKind.Prepare.Split(['|']) do
     if Command <> '' then
       RunRaw(Command, '', Timeout);
 end;
 
+{ sends a line and returns all until the prompt, with the echo and the prompt
+  itself }
 function TNetDevice.RunRaw(const Command, ExpectString: string;
   Seconds: Double): string;
 var
   Pattern: string;
 begin
+  { so that an old prompt does not end the wait at once }
   Drain;
   Pattern := ExpectString;
   if Pattern = '' then
     Pattern := PromptPattern;
   SendLine(Command);
+  { 1 is the end of the connection }
   if (Expect([Pattern, EXPECT_EOF], Seconds) = 1) then
     raise ENetDeviceError.Create('The device closed the connection after "' +
       Command + '". It said: ' + Copy(Before, 1, 200));
+  { with a pattern of the caller, After may be any text }
   if ExpectString = '' then
     FPrompt := Trim(After);
+  { backspaces are left from devices that redraw a long line }
   Result := StringReplace(Before + After, #8, '', [rfReplaceAll]);
 end;
 
+{ takes off the first line if it is the echo of the command }
 function WithoutCommand(const Text, Command: string): string;
 var
   Line: string;
@@ -821,10 +912,12 @@ begin
   if Cut = 0 then
     Cut := Length(Text) + 1;
   Line := Copy(Text, 1, Cut - 1);
+  { the command need not be the whole line: the prompt can be in front of it }
   if Pos(Trim(Command), Line) > 0 then
     Result := Copy(Text, Cut + 1, MaxInt);
 end;
 
+{ takes off the last line if it is a prompt }
 function WithoutPrompt(const Text, Base: string): string;
 var
   Cut: Integer;
@@ -847,6 +940,7 @@ begin
   if FKind.Name <> 'juniper_junos' then
     Exit;
   Cut := LastDelimiter(#10, TrimRight(Text));
+  { [edit interfaces], or the role in a cluster such as master:0 in braces }
   if Fits('^(?:\[edit.*\]|\{(?:master|backup|primary|secondary|' +
     'line ?card)(?::(?:node)?\d+)?\})\s*$', Copy(Text, Cut + 1, MaxInt)) then
     if Cut > 0 then
@@ -855,6 +949,7 @@ begin
       Result := '';
 end;
 
+{ the usual way to run a command: until the prompt comes back }
 function TNetDevice.SendCommand(const Command, ExpectString: string;
   Seconds: Double; StripPrompt, StripCommand: Boolean): string;
 begin
@@ -865,6 +960,8 @@ begin
     Result := WithoutContext(WithoutPrompt(Result, FBase));
 end;
 
+{ for commands that end without a prompt, or ask something: until it is quiet
+  for some time }
 function TNetDevice.SendCommandTiming(const Command: string; Quiet: Double;
   StripPrompt, StripCommand: Boolean): string;
 var
@@ -885,6 +982,7 @@ begin
     Result := WithoutContext(WithoutPrompt(Result, FBase));
 end;
 
+{ asks for a new prompt and looks at its last character }
 function TNetDevice.CheckEnableMode: Boolean;
 begin
   Result := FindPrompt.EndsWith(FKind.EnableEnd);
@@ -898,18 +996,22 @@ begin
   Result := Fits(FKind.ConfigPrompt, FPrompt);
 end;
 
+{ to the mode with all rights }
 procedure TNetDevice.Enable;
 const
   ASKS = '(?i)password[^\n]*:\s*$';
 var
   Secret: string;
 begin
+  { the kind has no such mode }
   if FKind.EnableCommand = '' then
     Exit;
   if CheckEnableMode then
     Exit;
+  { without a secret of its own the password is used, as in many setups }
   Secret := FParams.Secret;
   if Secret = '' then
+    { sudo asks for the password of the user anyway }
     Secret := FParams.Password;
   Drain;
   SendLine(FKind.EnableCommand);
@@ -927,9 +1029,11 @@ begin
     LearnPrompt;
     Exit;
   end;
+  { 0 is a question for the password, 1 a prompt, as if none was needed }
   if Expect([ASKS, PromptPattern, EXPECT_TIMEOUT]) = 0 then
   begin
     SendLine(Secret);
+    { asked once more: the secret was wrong }
     if Expect([ASKS, PromptPattern, EXPECT_TIMEOUT]) = 0 then
     begin
       { it asks again: end the questions }
@@ -943,6 +1047,7 @@ begin
       FParams.Host + '. Is the secret right?');
 end;
 
+{ back to the mode without the rights }
 procedure TNetDevice.ExitEnable;
 begin
   if (FKind.EnableCommand = '') or not CheckEnableMode then
@@ -951,6 +1056,7 @@ begin
   begin
     SendLine('exit');
     Expect(FKind.PromptEnd + '\s*$');
+    { the name of the user in the prompt has changed }
     FindPrompt;
     LearnPrompt;
   end
@@ -963,6 +1069,7 @@ end;
 
 procedure TNetDevice.ConfigMode;
 begin
+  { not a second time, since some devices take that for an error }
   if (FKind.ConfigCommand = '') or CheckConfigMode then
     Exit;
   RunRaw(FKind.ConfigCommand, '', DEFAULT_TIMEOUT);
@@ -971,11 +1078,14 @@ begin
       FParams.Host);
 end;
 
+{ leaves the configuration, answering a question about changes that were not
+  committed }
 function TNetDevice.LeaveConfig: string;
 begin
   Drain;
   SendLine(FKind.ConfigExit);
   Result := '';
+  { the question ends with a prompt such as [cancel]: or (yes/no)? }
   if Expect(['(?i)uncommitted changes[^\n]*[?)\]:]\s*$', PromptPattern]) = 0
   then
   begin
@@ -985,6 +1095,7 @@ begin
   end;
   Result := Result + Before + After;
   FPrompt := Trim(After);
+  { VyOS refuses to leave with changes; discard throws them away }
   if Pos('Cannot exit', Result) > 0 then
     { VyOS }
     Result := Result + RunRaw(FKind.ConfigExit + ' discard', '',
@@ -1000,6 +1111,8 @@ begin
     LeaveConfig;
 end;
 
+{ enters the configuration, sends the lines, stops at the first that is
+  refused, and leaves }
 function TNetDevice.SendConfigSet(const Commands: array of string;
   ExitConfig: Boolean): string;
 var
@@ -1024,6 +1137,7 @@ begin
           'on ' + FParams.Host + ': ' + Result);
     end;
   Pattern := nil;
+  { multiline: each line of an answer can be an error }
   if FKind.ErrorPattern <> '' then
     Pattern := Re.ReCompile(FKind.ErrorPattern, RE_MULTILINE);
   for I := 0 to High(Commands) do
@@ -1031,30 +1145,38 @@ begin
     if FKind.ConfigCommand = '' then
       Text := RunRaw(Commands[I], '', DEFAULT_TIMEOUT)
     else
+      { the prompt can change completely, for instance after a new hostname;
+        then the pattern of the configuration mode finds it }
       Text := RunRaw(Commands[I], '(?:' + PromptPattern + ')|(?:' +
         ConfigPattern + ')', DEFAULT_TIMEOUT);
     FPrompt := Trim(After);
+    { the name has changed }
     if Pos(FBase, FPrompt) = 0 then
       LearnPrompt;
     Add(Text);
     if Pattern = nil then
       Continue;
+    { without the echo, which may contain words that look like an error }
     M := Pattern.Search(WithoutCommand(Text, Commands[I]));
     if M <> nil then
       try
         Text := Trim(M.Group(0));
+        { leave first, so that the device is not left in the configuration }
         if ExitConfig then
           ExitConfigMode;
         raise EConfigRefused.Create(FParams.Host + ' refused "' +
           Commands[I] + '": ' + Text);
+      { also runs when the exception goes out }
       finally
         M.Free;
       end;
   end;
+  { only if the mode exists }
   if ExitConfig and (FKind.ConfigCommand <> '') then
     Add(LeaveConfig);
 end;
 
+{ the lines of a file, as they are }
 function TNetDevice.SendConfigFile(const FileName: string): string;
 var
   F: TextFile;
@@ -1077,6 +1199,7 @@ begin
   Result := SendConfigSet(Lines);
 end;
 
+{ for kinds where changes wait for a commit }
 function TNetDevice.Commit: string;
 begin
   if FKind.CommitCommand = '' then
@@ -1084,11 +1207,14 @@ begin
   ConfigMode;
   { this takes its time }
   Result := RunRaw(FKind.CommitCommand, ConfigPattern, 120);
+  { a new hostname works from here on }
   if Pos(FBase, Trim(After)) = 0 then
   begin
     FPrompt := Trim(After);
     LearnPrompt;
   end;
+  { refused if there is an error, or if the line that reports success is
+    missing }
   if Fits(FKind.ErrorPattern, Result, RE_MULTILINE) or ((FKind.CommitOk <> '') and
     (Pos(FKind.CommitOk, Result) = 0)) then
     raise EConfigRefused.Create('Commit failed on ' + FParams.Host + ': ' +
@@ -1096,10 +1222,12 @@ begin
       FBase)));
 end;
 
+{ writes the running configuration to where it survives a restart }
 function TNetDevice.SaveConfig: string;
 begin
   if FKind.SaveCommand = '' then
     raise ENetDeviceError.Create(FKind.Name + ' has no command to save');
+  { save is a command of the configuration in VyOS }
   if FKind.Name = 'vyos' then
     ConfigMode
   else
@@ -1110,6 +1238,7 @@ end;
 
 { ---- Hosts ---- }
 
+{ a value that belongs to a host, such as its site }
 function HostData(const Host: TNetHost; const Key, Default: string): string;
 var
   I: Integer;
@@ -1123,6 +1252,7 @@ end;
 constructor TInventory.Create;
 begin
   inherited Create;
+  { the number of connections at the same time }
   FWorkers := 20;
 end;
 
@@ -1145,6 +1275,7 @@ begin
   Add(H);
 end;
 
+{ a field of an object; False also if it is null, which counts as not set }
 function Field(const V: TJsonValue; const Name: string;
   out Found: TJsonValue): Boolean;
 var
@@ -1161,6 +1292,7 @@ begin
   Result := False;
 end;
 
+{ numbers and True or False become text, as all data of a host are strings }
 function AsText(const V: TJsonValue): string;
 begin
   if V.Kind = jkString then
@@ -1169,6 +1301,8 @@ begin
     Result := Json.JsonDump(V);
 end;
 
+{ the files of Nornir: hosts, groups and defaults. What a host does not set
+  comes from its groups, then from the defaults }
 procedure TInventory.Load(const Hosts, Groups, Defaults: TJsonValue);
 var
   H: TNetHost;
@@ -1177,6 +1311,8 @@ var
   I, J: Integer;
   V: TJsonValue;
 
+  { adds the groups of an entry, and the groups of these, in the order in
+    which they are searched }
   procedure AddGroups(const Entry: TJsonValue);
   var
     List, G: TJsonValue;
@@ -1191,19 +1327,23 @@ var
       Name := AsText(List.Items[K]);
       Known := False;
       for L := 0 to High(H.Groups) do
+        { each group once: this also ends a circle of groups }
         Known := Known or (H.Groups[L] = Name);
       if Known then
         Continue;
       SetLength(H.Groups, Length(H.Groups) + 1);
       H.Groups[High(H.Groups)] := Name;
+      { a group without data is just a name }
       if not Field(Groups, Name, G) then
         Continue;
       SetLength(Chain, Length(Chain) + 1);
       Chain[High(Chain)] := G;
+      { a group before those that it belongs to, so that the nearer one wins }
       AddGroups(G);
     end;
   end;
 
+  { the first value along the chain }
   function First(const Name, Default: string): string;
   var
     K: Integer;
@@ -1215,11 +1355,13 @@ var
     Result := Default;
   end;
 
+  { the data of an entry, without replacing what is there already }
   procedure AddData(const Data: TJsonValue);
   var
     K: Integer;
   begin
     for K := 0 to High(Data.Keys) do
+      { #0 cannot be a real value, so it means that there is none }
       if HostData(H, Data.Keys[K], #0) = #0 then
       begin
         SetLength(H.Keys, Length(H.Keys) + 1);
@@ -1240,10 +1382,13 @@ begin
     H.Values := nil;
     Chain := nil;
     SetLength(Chain, 1);
+    { the host itself is the first link }
     Chain[0] := Hosts.Values[I];
     AddGroups(Hosts.Values[I]);
+    { and the defaults the last }
     SetLength(Chain, Length(Chain) + 1);
     Chain[High(Chain)] := Defaults;
+    { hostname is the address; the name of the host is used if there is none }
     H.Params := DeviceParams(First('platform', 'generic'),
       First('hostname', H.Name), First('username', ''),
       First('password', ''));
@@ -1270,6 +1415,7 @@ begin
   raise ENetDeviceError.Create('There is no host ' + Name);
 end;
 
+{ a new inventory with some of the hosts; the caller frees it }
 function TInventory.Filter(Wanted: TNetHostFilter): TInventory;
 var
   I: Integer;
@@ -1283,6 +1429,7 @@ end;
 
 function TInventory.InGroup(const Group: string): TInventory;
 
+  { a nested function, which can see the parameter Group }
   function Wanted(const Host: TNetHost): Boolean;
   var
     Name: string;
@@ -1310,6 +1457,8 @@ end;
 { ---- Running ---- }
 
 type
+  { one run over all hosts, shared by the threads. Each one takes the next
+    index and writes only to its own result, so no lock is needed }
   TRun = class
     Hosts: TNetHosts;
     Results: TNetResults;
@@ -1320,6 +1469,7 @@ type
     procedure Work;
   end;
 
+  { a command or lines to send, as methods that fit TNetTaskMethod }
   TCommandTask = class
     Command: string;
     Lines: TStringArray;
@@ -1338,6 +1488,8 @@ begin
   Result := Device.SendConfigSet(Lines);
 end;
 
+{ one host: connect, do the task, disconnect. An exception becomes the result
+  }
 procedure TRun.One(Index: Integer);
 var
   Device: TNetDevice;
@@ -1349,10 +1501,12 @@ begin
   try
     Device := TNetDevice.Create(Hosts[Index].Params);
     try
+      { either a method or a plain function was given }
       if Assigned(Method) then
         Results[Index].Output := Method(Device, Hosts[Index])
       else
         Results[Index].Output := Task(Device, Hosts[Index]);
+    { frees also when the task raises }
     finally
       Device.Free;
     end;
@@ -1372,6 +1526,7 @@ var
   Index: LongInt;
 begin
   repeat
+    { atomic, so that no two threads get the same host }
     Index := InterlockedIncrement(Next);
     if Index > High(Hosts) then
       Exit;
@@ -1397,11 +1552,14 @@ begin
     Job.Hosts := FHosts;
     Job.Task := Task;
     Job.Method := Method;
+    { the first increment gives 0 }
     Job.Next := -1;
     SetLength(Job.Results, Length(FHosts));
     Count := FWorkers;
+    { no more threads than hosts }
     if Count > Length(FHosts) then
       Count := Length(FHosts);
+    { with one worker there is no need for a thread }
     if Count <= 1 then
       Job.Work
     else
@@ -1416,6 +1574,7 @@ begin
         CloseThread(Threads[I]);
       end;
     end;
+    { in the order of the hosts, however long each one took }
     Result := Job.Results;
   finally
     Job.Free;
@@ -1458,6 +1617,7 @@ begin
   end;
 end;
 
+{ the results as Nornir prints them }
 function ResultsText(const Results: TNetResults; const Title: string):
   string;
 const
@@ -1465,6 +1625,7 @@ const
 var
   R: TNetResult;
 
+  { a line filled up to 80 characters }
   procedure Line(const Text: string; Fill: Char);
   var
     Rest: Integer;

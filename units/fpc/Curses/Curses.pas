@@ -566,6 +566,7 @@ var
   V: Integer;
 begin
   V := ReadU16LE(Data, Off);
+  { the sign lies in the highest of 16 bits }
   if V >= 32768 then
     V := V - 65536;
   Result := V;
@@ -576,6 +577,7 @@ function ReadI32LE(const Data: TByteArray;
 var
   U: UInt32;
 begin
+  { the lowest byte first }
   U := UInt32(Data[Off]) or
     (UInt32(Data[Off + 1]) shl 8) or
     (UInt32(Data[Off + 2]) shl 16) or
@@ -590,6 +592,7 @@ var
 begin
   Result := '';
   I := Base + Off;
+  { the text ends at a zero byte }
   while (I < System.Length(Data)) and (Data[I] <> 0) do
   begin
     Result := Result + Chr(Data[I]);
@@ -633,6 +636,7 @@ var
       S := S + Chr(Data[P]);
       Inc(P);
     end;
+    { step over the zero byte }
     Inc(P);
     Result := S;
   end;
@@ -640,10 +644,12 @@ begin
   if System.Length(Data) < 12 then
     raise ECursesError.Create('invalid terminfo data');
   Magic := ReadU16LE(Data, 0);
+  { octal 432 is the old format, 542 the one with 32-bit numbers }
   if (Magic <> 282) and (Magic <> 542) then
     raise ECursesError.Create(
       'invalid terminfo magic number');
   Wide := Ord(Magic = 542);
+  { the header: sizes of the sections that follow }
   NameSize := ReadU16LE(Data, 2);
   BoolCount := ReadU16LE(Data, 4);
   NumCount := ReadU16LE(Data, 6);
@@ -654,6 +660,7 @@ begin
   RawNames := '';
   for I := 0 to NameSize - 1 do
   begin
+    { the names end with a zero byte }
     if Data[12 + I] = 0 then
       Break;
     RawNames := RawNames + Chr(Data[12 + I]);
@@ -664,6 +671,7 @@ begin
   for I := 0 to BoolCount - 1 do
     FBools[I] := Data[Pos2 + I];
   Pos2 := Pos2 + BoolCount;
+  { numbers begin at an even place }
   if (Pos2 mod 2) <> 0 then
     Inc(Pos2);
   if Wide <> 0 then
@@ -680,12 +688,14 @@ begin
     else
       FNums[I] := ReadI16LE(Data, Pos2 + I * 2);
   Pos2 := Pos2 + NumCount * NumSize;
+  { the table of texts follows the offsets into it }
   StrBase := Pos2 + StrCount * 2;
   SetLength(FStrVals, StrCount);
   SetLength(FStrPresent, StrCount);
   for I := 0 to StrCount - 1 do
   begin
     Off := Integer(ReadI16LE(Data, Pos2 + I * 2));
+    { a negative offset: absent or cancelled }
     if Off >= 0 then
     begin
       FStrPresent[I] := True;
@@ -705,6 +715,7 @@ begin
   FExtStrNames := nil;
   FExtStrVals := nil;
   FExtStrPresent := nil;
+  { the extended section of ncurses is not always there }
   if Pos2 + 10 > System.Length(Data) then
     Exit;
   ExtBoolCount := ReadU16LE(Data, Pos2);
@@ -713,6 +724,7 @@ begin
   ExtOffCount := ReadU16LE(Data, Pos2 + 6);
   ExtTableSize := ReadU16LE(Data, Pos2 + 8);
   ExtBoolBase := Pos2 + 10;
+  { its parts follow one another in the same order as above }
   Pos2 := ExtBoolBase + ExtBoolCount;
   if (Pos2 mod 2) <> 0 then
     Inc(Pos2);
@@ -722,6 +734,7 @@ begin
   Pos2 := Pos2 + ExtOffCount * 2;
   ExtTableBase := Pos2;
   Pos2 := Pos2 + ExtTableSize;
+  { a damaged extension is ignored, the standard part stays }
   if ExtBoolBase + ExtBoolCount > System.Length(Data) then
     Exit;
   SetLength(FExtBoolVals, ExtBoolCount);
@@ -749,6 +762,7 @@ begin
       FExtStrVals[I] := '';
     end;
   end;
+  { the names come after the texts, for all three kinds }
   NamesBase := Pos2;
   P := NamesBase;
   SetLength(FExtBoolNames, ExtBoolCount);
@@ -769,6 +783,7 @@ var
 begin
   Result := -1;
   for I := 0 to Count - 1 do
+    { the place in the table is the place in the file }
     if Table[I] = Cap then
       Exit(I);
 end;
@@ -779,6 +794,7 @@ var
 begin
   Result := '';
   for I := 0 to CapAliasCount - 1 do
+    { from the short name to the long one that the tables use }
     if CapAliasCodes[I] = Cap then
       Exit(CapAliasNames[I]);
 end;
@@ -789,6 +805,7 @@ var
   Canonical: string;
 begin
   Canonical := LookupCode(Cap);
+  { unknown there, so it can only be an extended one }
   if Canonical = '' then
     Exit(-1);
   case Section of
@@ -825,6 +842,7 @@ begin
   Idx := FindStd(Cap, 2);
   if Idx >= 0 then
   begin
+    { older entries may hold fewer strings than the table }
     if (Idx < System.Length(FStrPresent)) and
       FStrPresent[Idx] then
     begin
@@ -850,6 +868,7 @@ begin
   Idx := FindStd(Cap, 1);
   if Idx >= 0 then
   begin
+    { -2 is what tigetnum() gives for something that is no number }
     if Idx < System.Length(FNums) then
       Exit(FNums[Idx]);
     Exit(-2);
@@ -867,6 +886,7 @@ begin
   Idx := FindStd(Cap, 0);
   if Idx >= 0 then
   begin
+    { -1 is what tigetflag() gives for something that is no flag }
     if Idx < System.Length(FBools) then
       Exit(Integer(FBools[Idx]));
     Exit(-1);
@@ -884,6 +904,7 @@ begin
   try
     Result.Parse(Data);
   except
+    { do not leak the object when the data is bad }
     Result.Free;
     raise;
   end;
@@ -914,6 +935,7 @@ begin
   T := S;
   I := 1;
   Neg := False;
+  { white space, sign, digits; anything behind them is ignored }
   while (I <= System.Length(T)) and (T[I] = ' ') do
     Inc(I);
   if (I <= System.Length(T)) and
@@ -945,6 +967,7 @@ begin
   if V < 0 then
   begin
     Sign := '-';
+    { the largest negative number keeps its value as unsigned }
     AV := UInt64(-V);
   end
   else
@@ -961,10 +984,12 @@ begin
       Digits := Chr(48 + Integer(AV mod 10)) + Digits;
       AV := AV div 10;
     end;
+  { the sign counts for the width }
   Pad := Width - (System.Length(Sign) + System.Length(Digits));
   Result := Sign;
   while Pad > 0 do
   begin
+    { zeros go between the sign and the digits }
     if ZeroPad then
       Result := Result + '0'
     else
@@ -985,6 +1010,7 @@ var
   AV: UInt64;
   Pad: Integer;
 begin
+  { a negative number shows its bits, as with printf }
   AV := UInt64(V);
   Digits := '';
   if AV = 0 then
@@ -1028,11 +1054,14 @@ var
   var
     F: TParmFrame;
   begin
+    { outside of all conditions }
     if System.Length(Frames) = 0 then
       Exit(True);
     F := Frames[High(Frames)];
+    { nothing is active within a branch that is not taken }
     if not F.ParentActive then
       Exit(False);
+    { the condition itself is always worked out }
     case F.Phase of
       0: Result := True;
       1: Result := F.CondTrue;
@@ -1062,6 +1091,7 @@ var
     M: Integer;
   begin
     M := System.Length(Stack);
+    { an empty stack gives 0, as in ncurses }
     if M = 0 then
     begin
       Result.IsStr := False;
@@ -1077,6 +1107,7 @@ var
     Cell: TParmCell;
   begin
     Cell := PopCell;
+    { a text is read as a number if one is needed }
     if Cell.IsStr then
       Result := ParseParmInt(Cell.S)
     else
@@ -1093,6 +1124,7 @@ var
       Result := IntToStr(Cell.I);
   end;
 begin
+  { each parameter is kept as text and as number }
   SetLength(Cells, System.Length(Params));
   for I := 0 to High(Params) do
   begin
@@ -1100,6 +1132,7 @@ begin
     Cells[I].S := Params[I];
     Cells[I].I := ParseParmInt(Params[I]);
   end;
+  { the variables a to z and A to Z }
   for I := 0 to 51 do
   begin
     Vars[I].IsStr := False;
@@ -1107,6 +1140,7 @@ begin
     Vars[I].S := '';
   end;
   Stack := nil;
+  { the parameters lie on the stack, for formats without %p }
   for I := High(Params) downto 0 do
     PushCell(Cells[I]);
   Frames := nil;
@@ -1118,12 +1152,14 @@ begin
     C := Fmt[I];
     if C <> '%' then
     begin
+      { plain text only in a branch that is taken }
       if CurActive then
         Out2 := Out2 + C;
       Inc(I);
       Continue;
     end;
     Inc(I);
+    { a single percent sign at the end }
     if I > N then
     begin
       if CurActive then
@@ -1143,6 +1179,7 @@ begin
       Inc(I);
       if I <= N then
       begin
+        { "1" is parameter 0 }
         VI := Ord(Fmt[I]) - 49;
         if Active and (VI >= 0) and (VI <= 8) then
         begin
@@ -1154,6 +1191,7 @@ begin
         Inc(I);
       end;
     end
+    { %i: rows and columns count from 1 in the terminal }
     else if D = 'i' then
     begin
       if Active then
@@ -1163,6 +1201,7 @@ begin
           Inc(Cells[0].I);
           Cells[0].S := IntToStr(Cells[0].I);
         end;
+        { only the first two parameters }
         if System.Length(Cells) > 1 then
         begin
           Inc(Cells[1].I);
@@ -1176,6 +1215,7 @@ begin
       Inc(I);
       if I <= N then
       begin
+        { a to z come first, then A to Z }
         VI := Ord(Fmt[I]);
         if VI >= 97 then
           VI := VI - 97
@@ -1191,6 +1231,7 @@ begin
       Inc(I);
       if I <= N then
       begin
+        { a to z come first, then A to Z }
         VI := Ord(Fmt[I]);
         if VI >= 97 then
           VI := VI - 97
@@ -1201,6 +1242,7 @@ begin
         Inc(I);
       end;
     end
+    { %'c' puts a character on the stack as a number }
     else if D = '''' then
     begin
       Inc(I);
@@ -1213,6 +1255,7 @@ begin
           Inc(I);
       end;
     end
+    { a number in curly brackets goes onto the stack }
     else if D = '{' then
     begin
       V := 0;
@@ -1228,6 +1271,7 @@ begin
       if Active then
         PushInt(V);
     end
+    { %? begins a condition }
     else if D = '?' then
     begin
       SetLength(Frames, System.Length(Frames) + 1);
@@ -1236,6 +1280,7 @@ begin
       Frames[High(Frames)].Phase := 0;
       Inc(I);
     end
+    { %t ends the test }
     else if D = 't' then
     begin
       if (System.Length(Frames) > 0) and
@@ -1245,12 +1290,14 @@ begin
         Frames[High(Frames)].Phase := 1;
       Inc(I);
     end
+    { %e begins the other branch }
     else if D = 'e' then
     begin
       if System.Length(Frames) > 0 then
         Frames[High(Frames)].Phase := 2;
       Inc(I);
     end
+    { %; ends the condition }
     else if D = ';' then
     begin
       if System.Length(Frames) > 0 then
@@ -1263,12 +1310,14 @@ begin
       (D = '=') or (D = '<') or (D = '>') or
       (D = 'A') or (D = 'O')) then
     begin
+      { the second operand lies on top }
       B2 := PopInt;
       A2 := PopInt;
       case D of
         '+': V := A2 + B2;
         '-': V := A2 - B2;
         '*': V := A2 * B2;
+        { a division by 0 gives 0, as in ncurses }
         '/': if B2 <> 0 then V := A2 div B2 else V := 0;
         'm': if B2 <> 0 then V := A2 mod B2 else V := 0;
         '&': V := A2 and B2;
@@ -1295,6 +1344,7 @@ begin
       PushInt(Ord(PopInt = 0));
       Inc(I);
     end
+    { the length of a text; the tparm() of Python takes only numbers }
     else if D = 'l' then
     begin
       if Active then
@@ -1308,6 +1358,7 @@ begin
     begin
       ZeroPad := False;
       Width := 0;
+      { a width in front of the letter }
       if (D >= '0') and (D <= '9') then
       begin
         DigitsW := '';
@@ -1317,6 +1368,7 @@ begin
           DigitsW := DigitsW + Fmt[I];
           Inc(I);
         end;
+        { a zero in front asks for zeros }
         if (System.Length(DigitsW) > 1) and
           (DigitsW[1] = '0') then
           ZeroPad := True;
@@ -1326,8 +1378,10 @@ begin
         else
           D := #0;
       end;
+      { the directive is read in any case, but written only when active }
       if Active then
       begin
+        { the letter tells the kind of output }
         case D of
           'd':
             Out2 := Out2 + FormatDecimalW(PopInt, Width,
@@ -1351,6 +1405,7 @@ begin
       end;
       Inc(I);
     end
+    { an unknown directive is skipped }
     else
     begin
       Inc(I);

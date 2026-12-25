@@ -112,6 +112,7 @@ function HeaderValue(const Names, Values: TStringArray;
 var
   I: Integer;
 begin
+  { the first one with that name }
   for I := 0 to High(Names) do
     if SameText(Names[I], Name) then
       Exit(Values[I]);
@@ -150,12 +151,15 @@ var
 begin
   CheckHeaders(Request);
   Conn := nil;
+  { all nil first, so that finally can free whatever was made }
   Response := nil;
   Context := nil;
+  { whether an exception comes from the sink; it then goes out unchanged }
   InSink := False;
   try
     try
       Parts := UrlParser.UrlSplit(Request.Url);
+      { the request line needs a path, and the query belongs to it }
       Path := Parts.Path;
       if Path = '' then
         Path := '/';
@@ -163,9 +167,11 @@ begin
         Path := Path + '?' + Parts.Query;
       if Parts.Scheme = 'https' then
       begin
+        { without a file the connection takes the certificates of the system }
         if CaFile <> '' then
           Context := Ssl.CreateDefaultContext(PurposeServerAuth, CaFile);
         Conn := THTTPSConnection.Create(Parts.Netloc, -1, Request.TimeoutSec,
+          { -1: the port is in the address, or is the usual one }
           Context);
       end
       else if Parts.Scheme = 'http' then
@@ -182,6 +188,7 @@ begin
       Response := Conn.GetResponse;
       Response.GetHeaderList(Names, Values);
       InSink := True;
+      { the sink sees the status before any part of the body }
       Sink.Head(Response.Status, Names, Values);
       InSink := False;
       repeat
@@ -190,6 +197,7 @@ begin
           Break;
         SetString(Text, PAnsiChar(@Piece[0]), Length(Piece));
         InSink := True;
+        { the sink has what it wants; the rest is not read }
         if not Sink.Data(Text) then
           Break;
         InSink := False;
@@ -197,6 +205,8 @@ begin
     except
       on E: ELLMError do
         raise;
+      { a timeout is told apart from other errors, because it is not tried
+        again }
       on E: EPyTimeoutError do
         if InSink then
           raise
@@ -211,6 +221,7 @@ begin
             E.Message]);
     end;
   finally
+    { the response first: it reads from the connection }
     Response.Free;
     Conn.Free;
     Context.Free;
@@ -273,6 +284,7 @@ var
 begin
   Result := Host <> '';
   for I := 1 to Length(Host) do
+    { only digits and points: an IPv4 address; a colon can only be in IPv6 }
     if not (Host[I] in ['0'..'9', '.']) then
       Exit(Pos(':', Host) > 0);
 end;
@@ -283,10 +295,13 @@ var
   GetParam: TGetParam;
   Done: LongInt;
 begin
+  { the context is ready here, and the handshake has not begun }
   Result := inherited InitContext(NeedCertificate);
   if not Result then
     Exit;
   Done := 0;
+  { a certificate names addresses in another field than host names, and
+    OpenSSL has another function for them }
   if IsAddress(HostName) then
   begin
     Pointer(GetParam) := GetProcedureAddress(SSLLibHandle, 'SSL_get0_param');
@@ -301,6 +316,8 @@ begin
     if Assigned(SetHost) then
       Done := SetHost(SSL.FSSL, PAnsiChar(HostName));
   end;
+  { no quiet way on without the check: anybody with a valid certificate could
+    pose as the server }
   if Done <> 1 then
     raise ELLMConnectionError.Create(
       'this OpenSSL cannot check host names; 1.1.0 or later is needed');
@@ -313,9 +330,11 @@ var
 begin
   AHandler := nil;
   if not UseSSL then
+    { nil: fphttpclient takes its plain socket }
     Exit;
   Handler := TCheckedHandler.Create;
   Handler.HostName := HostName;
+  { without this the FCL accepts every certificate }
   Handler.VerifyPeerCert := True;
   Handler.CertificateData.CertCA.FileName := CaFile;
   AHandler := Handler;
@@ -327,6 +346,8 @@ var
   I, Colon, N: Integer;
   Line: string;
 begin
+  { only once, before the first piece of the body or, without a body, at the
+    end }
   if FHeadDone then
     Exit;
   FHeadDone := True;
@@ -339,6 +360,7 @@ begin
   begin
     Line := FHttp.ResponseHeaders[I];
     Colon := Pos(':', Line);
+    { a line without a colon is no header }
     if Colon = 0 then
       Continue;
     Names[N] := Trim(Copy(Line, 1, Colon - 1));
@@ -366,12 +388,15 @@ function TSinkStream.Write(const Buffer; Count: LongInt): LongInt;
 var
   Piece: RawByteString;
 begin
+  { the headers are complete when the first piece comes }
   Head;
   SetString(Piece, PAnsiChar(@Buffer), Count);
   InSink := True;
+  { fphttpclient has no other way to end a request early }
   if not FSink.Data(Piece) then
     raise ESinkStop.Create('');
   InSink := False;
+  { the time to the next piece counts from here }
   LastTick := GetTickCount64;
   Result := Count;
 end;
@@ -381,6 +406,7 @@ end;
   version in the list, 0.9.x. }
 procedure FindOpenSsl;
 begin
+  { only while the library is not loaded; later it would change nothing }
   if not openssl.IsSSLloaded then
     openssl.DLLVersions[High(openssl.DLLVersions)] := '.3';
 end;
@@ -396,8 +422,10 @@ const
 var
   I: Integer;
 begin
+  { loaded already, or the program chose a library itself }
   if openssl.IsSSLloaded or (Pos('/', openssl.DLLSSLName) > 0) then
     Exit;
+  { both files have to be in the same place }
   for I := 0 to High(Places) do
     if FileExists(Places[I] + 'libssl.dylib') and
       FileExists(Places[I] + 'libcrypto.dylib') then
@@ -415,13 +443,16 @@ function UrlHost(const Url: string): string;
 var
   P: Integer;
 begin
+  { the part after :// up to the path }
   Result := Copy(Url, Pos('://', Url) + 3, Length(Url));
   P := 1;
   while (P <= Length(Result)) and not (Result[P] in ['/', '?', '#']) do
     Inc(P);
   SetLength(Result, P - 1);
+  { without a user name and a password in front }
   P := LastDelimiter('@', Result);
   Delete(Result, 1, P);
+  { a colon inside of [ ] belongs to an IPv6 address and not to a port }
   P := LastDelimiter(':', Result);
   if (P > 0) and (P > LastDelimiter(']', Result)) then
     SetLength(Result, P - 1);
@@ -444,11 +475,15 @@ begin
   Answer := TSinkStream.Create;
   Answer.LastTick := GetTickCount64;
   try
+    { the outer block frees, the inner one turns exceptions into those of this
+      unit }
     try
       if SameText(Copy(Request.Url, 1, 8), 'https://') then
       begin
         Call.HostName := UrlHost(Request.Url);
         Call.CaFile := CaFile;
+        { first the file of the caller, then the environment, then the usual
+          places }
         if Call.CaFile = '' then
           Call.CaFile := GetEnvironmentVariable('SSL_CERT_FILE');
         for I := 0 to High(CaPlaces) do
@@ -467,6 +502,8 @@ begin
       Answer.FHttp := Http;
       Answer.FSink := Sink;
       Http.OnGetSocketHandler := @Call.MakeHandler;
+      { an API does not redirect; following one could take the key to another
+        server }
       Http.AllowRedirect := False;
       { the FCL waits whole seconds for a connection and drops the rest, so
         that half a second would be no wait at all }
@@ -475,6 +512,7 @@ begin
       for I := 0 to High(Request.HeaderNames) do
         Http.AddHeader(Request.HeaderNames[I], Request.HeaderValues[I]);
       Http.RequestBody := Body;
+      { no list of allowed codes: every status goes to the sink }
       Http.HTTPMethod('POST', Request.Url, Answer, []);
       if Http.ResponseStatusCode = 0 then
         raise ELLMConnectionError.Create(UrlHost(Request.Url) +
@@ -482,17 +520,21 @@ begin
       { an answer without a body }
       Answer.Head;
     except
+      { the sink had enough: this is a normal end }
       on E: ESinkStop do
         ;
       on E: ELLMError do
         raise;
       on E: Exception do
       begin
+        { an exception of the sink or of the program goes out as it is }
         if Answer.InSink then
           raise;
         { a timeout while reading is an ordinary read error here }
         if ((E is ESocketError) and
           (ESocketError(E).Code = seConnectTimeOut)) or
+          { the only sign of a timeout is that the last piece came that long
+            ago }
           (GetTickCount64 - Answer.LastTick >= Request.TimeoutSec * 1000) then
           raise ELLMTimeoutError.CreateFmt('no answer from %s in %g seconds',
             [UrlHost(Request.Url), Request.TimeoutSec]);

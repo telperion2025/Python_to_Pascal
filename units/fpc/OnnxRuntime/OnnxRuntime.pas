@@ -148,6 +148,8 @@ type
   PInt64 = ^Int64;
   PInteger = ^Integer;
   PNativeUInt = ^NativeUInt;
+  { nil means success, anything else is an error object that has to be
+    released }
   TOrtStatus = Pointer;
   TFnStatusVoid = function(P: Pointer): TOrtStatus; cdecl;
   TFnCreateEnv = function(Severity: Integer;
@@ -195,13 +197,17 @@ type
     Count: NativeUInt): TOrtStatus; cdecl;
   TFnIsTensor = function(Val: Pointer;
     OutIs: PInteger): TOrtStatus; cdecl;
+  { all release functions have this form }
   TFnRelease = procedure(P: Pointer); cdecl;
+  { the only function that the library exports by name; the rest hangs on the
+    table it returns }
   TFnGetApiBase = function: Pointer; cdecl;
   TFnGetApi = function(Version: UInt32): Pointer; cdecl;
   TFnGetVersionString = function: PChar; cdecl;
   TAllocatorFree = procedure(Alloc: Pointer;
     P: Pointer); cdecl;
 
+  { the beginning of OrtAllocator in the C header; only FreeFn is used }
   TOrtAllocatorRec = record
     Version: UInt32;
     Alloc: Pointer;
@@ -211,13 +217,17 @@ type
   end;
 
 var
+  { one library, one environment and one memory description for the whole
+    program }
   GLib: TLibHandle = 0;
   GApi: ^TOrtApi = nil;
   GBase: ^TOrtApiBase = nil;
   GEnvHandle: Pointer = nil;
+  { how many TOnnxEnv objects use the environment }
   GEnvRefs: Integer = 0;
   GMemInfo: Pointer = nil;
 
+{ the name of the directory below lib, such as linux-x86_64 }
 function PlatformSubdir: string;
 begin
   Result := '';
@@ -254,10 +264,13 @@ begin
   Result := FileExists(P);
 end;
 
+{ where to look: the path given, ORT_LIB_PATH, beside the program, below the
+  current directory, and at last wherever the system looks }
 function FindLibrary(const ExplicitPath: string): string;
 var
   EnvPath, ExeDir: string;
 
+  { D may name the library itself or its directory }
   function TryDir(const D: string): string;
   begin
     Result := '';
@@ -271,6 +284,7 @@ var
 
 begin
   Result := '';
+  { a path given by the caller is taken as it is }
   if ExplicitPath <> '' then
     Exit(ExplicitPath);
   EnvPath := GetEnvironmentVariable('ORT_LIB_PATH');
@@ -279,6 +293,8 @@ begin
     Result := TryDir(EnvPath);
     if Result <> '' then
       Exit;
+    { not found there: loading it fails, which is better than silently taking
+      another library }
     Exit(EnvPath);
   end;
   ExeDir := ExtractFilePath(ParamStr(0));
@@ -291,6 +307,7 @@ begin
   Result := TryDir('./lib/' + PlatformSubdir);
   if Result <> '' then
     Exit;
+  { the bare name leaves the search to the loader of the system }
   Result := LibFileName;
 end;
 
@@ -301,6 +318,7 @@ var
   Base: ^TOrtApiBase;
   ApiPtr: Pointer;
 begin
+  { loaded already; a second path is ignored }
   Result := GApi <> nil;
   if Result then
     Exit;
@@ -309,12 +327,15 @@ begin
   if GLib = 0 then
     Exit(False);
   GetApiBase := GetProcAddress(GLib, PChar('OrtGetApiBase'));
+  { a library with that name, but not ONNX Runtime }
   if GetApiBase = nil then
     Exit(False);
   Base := TFnGetApiBase(GetApiBase)();
   GBase := Base;
   if Base = nil then
     Exit(False);
+  { the table for version 20 of the API. A newer library gives it too, an
+    older one returns nil }
   ApiPtr := TFnGetApi(Base^.GetApi)(20);
   if ApiPtr = nil then
     Exit(False);
@@ -332,6 +353,7 @@ var
   FP: Pointer;
 begin
   Result := '';
+  { also loads the library }
   if not LoadOnnxRuntime then
     Exit;
   FP := GBase^.GetVersionString;
@@ -339,12 +361,14 @@ begin
     Result := StrPas(TFnGetVersionString(FP)());
 end;
 
+{ raises with the message of the library when St is an error }
 procedure CheckStatus(St: TOrtStatus);
 var
   Msg: string;
 begin
   if St = nil then
     Exit;
+  { copied before the release, which frees the text }
   Msg := StrPas(TFnGetErrorMessage(GApi^.GetErrorMessage)(St));
   TFnRelease(GApi^.ReleaseStatus)(St);
   raise EOnnxError.Create(Msg);
@@ -359,12 +383,14 @@ begin
         'or place libonnxruntime next to the executable)');
 end;
 
+{ describes ordinary memory of the process; made once and kept }
 function MemInfo: Pointer;
 begin
   EnsureLoaded;
   if GMemInfo = nil then
   begin
     CheckStatus(TFnCreateCpuMemoryInfo(
+      { 0 and 0: the device allocator and the default kind of memory }
       GApi^.CreateCpuMemoryInfo)(0, 0, @GMemInfo));
   end;
   Result := GMemInfo;
@@ -382,15 +408,18 @@ begin
   begin
     H := nil;
     CheckStatus(TFnCreateEnv(GApi^.CreateEnv)(
+      { 2 is the level warning; only messages from there on are logged }
       2, PChar('pascal-onnx'), @H));
     GEnvHandle := H;
   end;
   Inc(GEnvRefs);
+{ all TOnnxEnv objects share one environment, as the library recommends }
 end;
 
 destructor TOnnxEnv.Destroy;
 begin
   Dec(GEnvRefs);
+  { the last one releases it }
   if GEnvRefs <= 0 then
   begin
     if GEnvHandle <> nil then
@@ -431,6 +460,7 @@ end;
 
 { ---- values ---- }
 
+{ takes over AVal, which is released with the object }
 constructor TOnnxValue.CreateOwned(AVal: Pointer);
 begin
   inherited Create;
@@ -440,6 +470,7 @@ end;
 
 destructor TOnnxValue.Destroy;
 begin
+  { FBacking, which the tensor may point into, is freed after this }
   if FVal <> nil then
     TFnRelease(GApi^.ReleaseValue)(FVal);
   inherited Destroy;
@@ -468,6 +499,8 @@ var
   I: Integer;
 begin
   EnsureLoaded;
+  { the type information is a copy that has to be released, while the tensor
+    information points into it and must not be }
   TypeInfo := nil;
   CheckStatus(TFnGetTypeInfo(GApi^.GetTypeInfo)(
     FVal, @TypeInfo));
@@ -475,6 +508,7 @@ begin
     TensorInfo := nil;
     CheckStatus(TFnCastTypeInfo(
       GApi^.CastTypeInfoToTensorInfo)(TypeInfo, @TensorInfo));
+    { a sequence or a map }
     if TensorInfo = nil then
       raise EOnnxError.Create('value is not a tensor');
     ElemType := 0;
@@ -484,6 +518,7 @@ begin
     CheckStatus(TFnGetDimCount(GApi^.GetDimensionsCount)(
       TensorInfo, @DimCount));
     Result.ElementType := ElemType;
+    { a tensor without dimensions is a scalar }
     Result.Shape := nil;
     SetLength(Result.Shape, DimCount);
     if DimCount > 0 then
@@ -496,6 +531,7 @@ begin
   end;
 end;
 
+{ bytes for one element; 0 for the types that this unit does not read }
 function ElemSizeOf(ElementType: Integer): Integer;
 begin
   case ElementType of
@@ -518,17 +554,20 @@ var
 begin
   Inf := Info;
   P := nil;
+  { a pointer into the tensor; it stays valid as long as the tensor does }
   CheckStatus(TFnGetTensorData(GApi^.GetTensorMutableData)(
     FVal, @P));
   Total := 1;
   for I := 0 to High(Inf.Shape) do
     Total := Total * Inf.Shape[I];
+  { a scalar has one element }
   if Length(Inf.Shape) = 0 then
     Total := 1;
   Total := Total * ElemSizeOf(Inf.ElementType);
   Result := nil;
   SetLength(Result, Integer(Total));
   if Total > 0 then
+    { copied, so the bytes outlive the tensor }
     Move(P^, Result[0], Integer(Total));
 end;
 
@@ -539,6 +578,7 @@ var
   I, Count: Integer;
 begin
   Inf := Info;
+  { no conversion: the caller has to ask for the type that is there }
   if Inf.ElementType <> OrtFloat then
     raise EOnnxError.Create(
       'tensor element type is not FLOAT');
@@ -546,6 +586,7 @@ begin
   Count := Length(Raw) div 4;
   Result := nil;
   SetLength(Result, Count);
+  { through Move, since the bytes need not lie on a boundary for the type }
   for I := 0 to Count - 1 do
     Move(Raw[I * 4], Result[I], 4);
 end;
@@ -604,6 +645,8 @@ begin
     Move(Raw[I * 4], Result[I], 4);
 end;
 
+{ the library does not copy the data but points into them, so the object keeps
+  a copy of its own }
 function CreateTensorFromBytes(ElementType: Integer;
   const Data: TByteArray;
   const Shape: array of Int64): TOnnxValue;
@@ -620,6 +663,7 @@ begin
     ShapeCopy[I] := Shape[I];
   Result := TOnnxValue.CreateOwned(nil);
   Result.FBacking := System.Copy(Data);
+  { an empty array has no first element to point to }
   if Length(ShapeCopy) > 0 then
     ShapePtr := @ShapeCopy[0]
   else
@@ -628,6 +672,7 @@ begin
     GApi^.CreateTensorWithDataAsOrtValue)(
     MemInfo,
     Pointer(Result.FBacking),
+    { the library checks that the number of bytes fits the shape }
     NativeUInt(Length(Result.FBacking)),
     ShapePtr,
     NativeUInt(Length(ShapeCopy)),
@@ -685,6 +730,7 @@ end;
 
 { ---- session ---- }
 
+{ use CreateFromFile or CreateFromBytes }
 constructor TOnnxSession.CreateOwned(AHandle: Pointer);
 begin
   inherited Create;
@@ -702,6 +748,7 @@ var
   {$ENDIF}
 begin
   EnsureLoaded;
+  { nil stands for the default options }
   if Opts <> nil then
     OptsRaw := Opts.Raw
   else
@@ -709,6 +756,7 @@ begin
   H := nil;
   {$IFDEF WINDOWS}
   WPath := UTF8Decode(Path);
+  { WPath has to live until the call is over }
   CheckStatus(TFnCreateSession(GApi^.CreateSession)(
     Env.RawEnv, PWideChar(WPath), OptsRaw, @H));
   {$ELSE}
@@ -733,6 +781,7 @@ begin
   H := nil;
   CheckStatus(TFnCreateSessionFromArray(
     GApi^.CreateSessionFromArray)(
+    { the model is read during the call; Data may be freed afterwards }
     Env.RawEnv, Pointer(Data), NativeUInt(Length(Data)),
     OptsRaw, @H));
   Result := TOnnxSession.CreateOwned(H);
@@ -770,6 +819,8 @@ begin
   Result := Integer(C);
 end;
 
+{ the library allocates the name, so it is copied and given back to the same
+  allocator }
 function SessionNameOf(Sess: Pointer; Index: Integer;
   IsInput: Boolean): string;
 var
@@ -821,6 +872,8 @@ var
 begin
   EnsureLoaded;
   SetLength(InNamePtrs, Length(InputNames));
+  { the C strings point into NameCopies, which lives until the end of the
+    routine }
   SetLength(NameCopies, Length(InputNames) + Length(OutputNames));
   for I := 0 to High(InputNames) do
   begin
@@ -837,9 +890,11 @@ begin
   for I := 0 to High(Inputs) do
     InVals[I] := Inputs[I].RawValue;
   SetLength(OutVals, Length(OutputNames));
+  { nil asks the library to allocate the outputs }
   for I := 0 to High(OutVals) do
     OutVals[I] := nil;
   CheckStatus(TFnRun(GApi^.Run)(
+    { nil: the default options for a run }
     FHandle, nil,
     Pointer(InNamePtrs), Pointer(InVals),
     NativeUInt(Length(InVals)),
@@ -847,6 +902,7 @@ begin
     Pointer(OutVals)));
   Result := nil;
   SetLength(Result, Length(OutVals));
+  { each result belongs to the caller now, who has to free it }
   for I := 0 to High(OutVals) do
     Result[I] := TOnnxValue.CreateOwned(OutVals[I]);
 end;
@@ -854,6 +910,8 @@ end;
 initialization
 
 finalization
+  { other objects should be freed by now, since nothing of the library can be
+    called once it is unloaded }
   if GMemInfo <> nil then
     TFnRelease(GApi^.ReleaseMemoryInfo)(GMemInfo);
   if GLib <> 0 then
