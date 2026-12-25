@@ -1701,11 +1701,45 @@ begin
     end;
 end;
 
-function TGraph.Slice(A: TTensor; Axis, Start, Count: Integer): TTensor;
+{ FInts: blocks, length of a block, distance between blocks, first place }
+procedure SliceBackward(T: TTensor);
+var
+  G: TDoubleArray;
+  B, I, Long, From, Place: Integer;
 begin
+  G := T.FParents[0].Grad;
+  Long := T.FInts[1];
+  for B := 0 to T.FInts[0] - 1 do
+  begin
+    From := B * Long;
+    Place := T.FInts[3] + B * T.FInts[2];
+    for I := 0 to Long - 1 do
+      G[Place + I] := G[Place + I] + T.Grad[From + I];
+  end;
+end;
+
+function TGraph.Slice(A: TTensor; Axis, Start, Count: Integer): TTensor;
+var
+  Shape: TIntArray;
+  Before, After, N, B: Integer;
+begin
+  Axis := AxisOf(Axis, Length(A.Shape));
+  Around(A.Shape, Axis, Before, After);
+  N := A.Shape[Axis];
   if Start < 0 then
-    Inc(Start, A.Dim(Axis));
-  Result := Select(A, Axis, CountUp(Count, Start));
+    Inc(Start, N);
+  if (Start < 0) or (Count < 0) or (Start > N - Count) then
+    raise ENeuralError.CreateFmt('Slice: %d places from %d of %d', [Count,
+      Start, N]);
+  Shape := Copy(A.Shape);
+  Shape[Axis] := Count;
+  Result := Make(Shape, [A], @SliceBackward);
+  Result.FInts := TIntArray.Create(Before, Count * After, N * After, Start *
+    After);
+  if Result.Data <> nil then
+    for B := 0 to Before - 1 do
+      Move(A.Data[(B * N + Start) * After], Result.Data[B * Count * After],
+        Count * After * SizeOf(Double));
 end;
 
 function TGraph.Expand(A: TTensor; const AShape: array of Integer): TTensor;

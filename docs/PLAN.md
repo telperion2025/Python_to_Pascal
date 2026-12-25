@@ -252,7 +252,15 @@ required before breadth elsewhere but may be revisited when scheduled.
   TablesFeatures, ForecastCombine, ForecastSteps, ForecastConformal and
   ForecastHierarchy): chapters 1 to 7, 9 and 17 to 20 of the forecasting
   book, checked against pandas, SciPy, statsmodels, scikit-learn and
-  hierarchicalforecast 1.5.3. Next: the neural networks of that book.
+  hierarchicalforecast 1.5.3. **Neural networks added 2026-12-25**
+  (NeuralNets with NeuralLayers, NeuralRecurrent, NeuralAttention,
+  NeuralTraining and NeuralSeries; NeuralForecast with NeuralBeats,
+  NeuralMixers, NeuralFormers and NeuralFusion): chapters 11 to 17 of that
+  book, checked against PyTorch 2.16 and neuralforecast 3.4.1. Not covered
+  from that book: its data set and downloads, training on a graphics
+  processor or several machines (Ray, the Auto models), the frameworks
+  around PyTorch (Lightning, PyTorch Tabular, Weights & Biases), and the
+  interactive plots.
   **Trading tools added 2026-12-24** (Indicators, TablesIndicators,
   Backtest, RiskMetrics, TablesBacktest): indicators, backtests from
   signals, walk-forward tests and risk measures of the trading book,

@@ -58,6 +58,9 @@ uses
   ForecastClean, ForecastCombine, ForecastConformal, ForecastErrors,
   ForecastHierarchy, ForecastSteps, ForecastTransform, ForecastValidate,
   TablesFeatures,
+  NeuralNets, NeuralLayers, NeuralRecurrent, NeuralAttention,
+  NeuralTraining, NeuralSeries, NeuralBeats, NeuralMixers, NeuralFormers,
+  NeuralFusion,
   Bz2X, Mock, PyArgs, QueueX, UnitTest,
   ZipImport, ZoneInfo, ImageX, LisaLook, MarkdownX, PlotX, RequestsX,
   TerminalX, TorchX, WebServerX, YamlX;
