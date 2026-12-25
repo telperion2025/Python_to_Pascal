@@ -578,6 +578,9 @@ procedure UseSslLibraries(const SslFile, CryptoFile: string);
 function OpenSSLVersion: string;
 function OpenSSLVersionNumber: QWord;
 function OpenSSLVersionInfo: TIntArray;
+{ The address of a function of libcrypto, nil if it has none of that name;
+  for units that use more of OpenSSL (not in CPython) }
+function CryptoEntryPoint(const Name: string): Pointer;
 
 { ---- contexts ---- }
 
@@ -1429,6 +1432,12 @@ procedure NeedSsl;
 begin
   if not SslAvailable then
     raise EPyImportError.Create('OpenSSL 1.1.1 or later was not found');
+end;
+
+function CryptoEntryPoint(const Name: string): Pointer;
+begin
+  NeedSsl;
+  Result := GetProcAddress(LibCrypto, Name);
 end;
 
 procedure UseSslLibraries(const SslFile, CryptoFile: string);
