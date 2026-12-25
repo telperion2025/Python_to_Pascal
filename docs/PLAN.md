@@ -281,6 +281,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   cookbook, algorithmic thinking, data cleaning, Tkinter, object-oriented
   programming): done 2026-12-25. [BOOKS.md](BOOKS.md) says for each chapter
   which units take its place, and what is left out and why.
+  **LLM client added 2026-12-25** (LLMClient, LLMTransport): chat,
+  streaming and tool calls with Claude, OpenAI and servers that speak Chat
+  Completions, such as Ollama. Not yet covered: images as input, helpers
+  for structured output, embeddings, proxies. Running or training models
+  inside the program is not part of it.
   Mac-Pi Phase 2 harness protocol core (HarnessX session layer over
   NetX/TelnetX/StreamX) also done 2026-12-06 (see NOTICE.md), now
   tested over the NetXSockets TCP backend.

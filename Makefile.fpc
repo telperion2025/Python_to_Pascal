@@ -108,6 +108,8 @@ units=units/fpc/Abc/Abc \
     units/fpc/IpAddress/IpAddress \
     units/fpc/IterUtils/IterUtils \
     units/fpc/Json/Json \
+    units/fpc/LLMClient/LLMClient \
+    units/fpc/LLMClient/LLMTransport \
     units/fpc/LineCache/LineCache \
     units/fpc/Locale/Locale \
     units/fpc/Logging/Logging \
@@ -386,6 +388,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/IpAddress \
     -Fu./units/fpc/IterUtils \
     -Fu./units/fpc/Json \
+    -Fu./units/fpc/LLMClient \
     -Fu./units/fpc/LineCache \
     -Fu./units/fpc/Locale \
     -Fu./units/fpc/Logging \
@@ -519,6 +522,7 @@ options=-Fu./units/fpc/Abc \
     -Fu$(UNITSDIR)/fcl-base \
     -Fu$(UNITSDIR)/fcl-db \
     -Fu$(UNITSDIR)/fcl-image \
+    -Fu$(UNITSDIR)/fcl-net \
     -Fu$(UNITSDIR)/fcl-process \
     -Fu$(UNITSDIR)/fcl-web \
     -Fu$(UNITSDIR)/openssl \
