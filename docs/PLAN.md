@@ -1563,6 +1563,15 @@ required before breadth elsewhere but may be revisited when scheduled.
   Tried against OpenSSH 9.6p1 (each algorithm of both, both ways) and
   paramiko 5.1.0. Not here: agents, encrypted OpenSSH key files, one
   connection used by several threads.
+- **Dns** (2026-12-25): the shape of dnspython: a resolver over UDP and TCP,
+  the messages and records of DNS in both forms, names of addresses and
+  zone transfers. 148 checks against dnspython 2.9.2.
+- **Packets, Pcap, Capture** (2026-12-25): the shape of scapy: packets are
+  built, taken apart, printed and filtered; capture files are read and
+  written; live capture, ping, traceroute, ARP scans and a watch for ARP
+  spoofing use packet sockets on Linux and libpcap elsewhere. 282 checks
+  against scapy 2.8.0 and tcpdump. The attacks that scapy offers as
+  functions are left out on purpose.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations
