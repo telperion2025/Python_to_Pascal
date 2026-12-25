@@ -71,6 +71,7 @@ Notes:
 | `crypto_demo.pas` | `Cryptography`, `Fernet` | A message sealed with Fernet and with AES-GCM under a password, an Ed25519 signature, a key agreed over X25519 (needs libcrypto) |
 | `ssh_demo.pas` | `Ssh`, `SshKeys` | An SSH server and a client in one program: the check of the host key, a login, two commands, and which algorithms the server offers (needs libcrypto) |
 | `packets_demo.pas` | `Packets`, `Pcap`, `Capture`, `Dns` | A small conversation written to a capture file, read again, filtered, taken apart, and a case of ARP spoofing noticed |
+| `monitoring_demo.pas` | `Snmp`, `NetFlow`, `Graphviz` | A made-up router asked over SNMP, the load of its interfaces, the busiest hosts from NetFlow records, and its neighbours as a graph |
 | `web_demo.pas` | `WebServerX` + `RequestsX` (extras) | Routed loopback server (`/hello/<name>`, `/echo`) driven by the requests-style client |
 | `lisa_form.pas` | `Tkinter`, `TkTtk`, `LisaLook` (extras) | A data entry form with menus, checks, a table and a CSV file, in the look of the Apple Lisa; `--plain` for the look of the system |
 

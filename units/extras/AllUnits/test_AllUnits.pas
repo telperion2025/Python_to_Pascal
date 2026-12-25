@@ -65,6 +65,7 @@ uses
   NeuralFusion,
   Asn1, Cryptography, Fernet, Sftp, Ssh, SshKeys,
   Capture, Dns, Packets, Pcap,
+  Graphviz, NetFlow, Nmap, SFlow, Snmp,
   Bz2X, Mock, PyArgs, QueueX, UnitTest,
   Algorithms, EventSourcing, Observables, Resilience,
   ExcelX,
