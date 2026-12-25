@@ -112,6 +112,13 @@ units=units/fpc/Abc/Abc \
     units/fpc/Platform/Platform \
     units/fpc/PlistLib/PlistLib \
     units/fpc/Poplib/Poplib \
+    units/fpc/Portfolio/FactorAnalysis \
+    units/fpc/Portfolio/FactorModels \
+    units/fpc/Portfolio/Factors \
+    units/fpc/Portfolio/MarketCalendar \
+    units/fpc/Portfolio/Portfolio \
+    units/fpc/Portfolio/PortfolioReport \
+    units/fpc/Portfolio/TablesPortfolio \
     units/fpc/PullDom/PullDom \
     units/fpc/PyErrors/PyErrors \
     units/fpc/PyIO/PyIO \
@@ -305,6 +312,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Platform \
     -Fu./units/fpc/PlistLib \
     -Fu./units/fpc/Poplib \
+    -Fu./units/fpc/Portfolio \
     -Fu./units/fpc/PullDom \
     -Fu./units/fpc/PyErrors \
     -Fu./units/fpc/PyIO \
