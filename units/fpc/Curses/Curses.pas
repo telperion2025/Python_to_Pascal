@@ -1238,11 +1238,13 @@ begin
     end
     else if D = 't' then
     begin
-      if (System.Length(Frames) > 0) and
-        Frames[High(Frames)].ParentActive then
+      { in %? a %t A %e b %t B %; the test b does not count once a was true:
+        then nothing is active up to the end }
+      if Active and (System.Length(Frames) > 0) then
+      begin
         Frames[High(Frames)].CondTrue := PopInt <> 0;
-      if System.Length(Frames) > 0 then
         Frames[High(Frames)].Phase := 1;
+      end;
       Inc(I);
     end
     else if D = 'e' then
