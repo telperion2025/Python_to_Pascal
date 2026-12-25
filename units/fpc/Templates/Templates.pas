@@ -624,6 +624,14 @@ begin
   end;
   if Base < 0 then
     Fail('complex numbers are not supported');
+  { a square root is exact on every processor, unlike Exp and Ln in Double }
+  if (Frac(Exponent * 2) = 0) and (Abs(Exponent) < 512) then
+  begin
+    Result := RealPower(Base, Int(Exponent)) * Sqrt(Base);
+    if Exponent < 0 then
+      Result := RealPower(Base, Int(Exponent)) / Sqrt(Base);
+    Exit;
+  end;
   Result := Exp(Exponent * Ln(Base));
 end;
 
