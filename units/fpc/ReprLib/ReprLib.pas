@@ -22,9 +22,11 @@ unit ReprLib;
   (src/reprlib_goldens.py), the values passed pickled.
 
   Documented gaps and adaptations:
-  - No array or deque kind exists in either value model, so
-    maxarray/maxdeque are kept for parity only. Pickled
-    globals (classes, functions) have no repr: EReprError.
+  - array, deque and the other types of collections, types and
+    dataclasses are values of kind pkObject, made by PyDeque,
+    PyArray, PyOrderedDict and so on below; their data is
+    fixed when they are made. Pickled globals (classes,
+    functions) have no repr: EReprError.
   - sorted() is CPython's exact algorithm for fewer than 64
     items; for longer inputs it gives the same result
     whenever the order is total (all but frozenset-subset
@@ -46,7 +48,7 @@ unit ReprLib;
 interface
 
 uses
-  SysUtils, Json, Pickle;
+  SysUtils, PyTypes, Json, Pickle;
 
 type
   EReprError = class(Exception);
@@ -123,10 +125,68 @@ function PyListSort(const Src: TPickleValueArray;
 { str(type(x)), e.g. "<class 'int'>" }
 function PyTypeStr(const V: TPickleValue): string;
 
+{ The other collection types of Python, as values of kind pkObject. They
+  print as Python prints them and may stand anywhere in a value; Pickle
+  does not pickle them. ClassName is for a subclass. The kind is in
+  GlobalModule (OBJ_...), the class name in GlobalName. }
+const
+  OBJ_ORDEREDDICT = 'collections.OrderedDict';
+  OBJ_DEFAULTDICT = 'collections.defaultdict';
+  OBJ_COUNTER = 'collections.Counter';
+  OBJ_CHAINMAP = 'collections.ChainMap';
+  OBJ_DEQUE = 'collections.deque';
+  OBJ_USERDICT = 'collections.UserDict';
+  OBJ_USERLIST = 'collections.UserList';
+  OBJ_USERSTRING = 'collections.UserString';
+  OBJ_NAMESPACE = 'types.SimpleNamespace';
+  OBJ_MAPPINGPROXY = 'types.MappingProxyType';
+  OBJ_DATACLASS = 'dataclass';
+  OBJ_ARRAY = 'array.array';
+
+{ OrderedDict, defaultdict and Counter with the items of the dict D.
+  Factory is None or the class as PickleGlobal('builtins', 'list'). }
+function PyOrderedDict(const D: TPickleValue;
+  const ClassName: string = 'OrderedDict'): TPickleValue;
+function PyDefaultDict(const Factory, D: TPickleValue;
+  const ClassName: string = 'defaultdict'): TPickleValue;
+function PyCounter(const D: TPickleValue;
+  const ClassName: string = 'Counter'): TPickleValue;
+function PyChainMap(const Maps: array of TPickleValue;
+  const ClassName: string = 'ChainMap'): TPickleValue;
+{ deque(Items, MaxLen); a negative MaxLen is None }
+function PyDeque(const Items: array of TPickleValue; MaxLen: Integer = -1;
+  const ClassName: string = 'deque'): TPickleValue;
+{ UserDict, UserList and UserString, which print as their data }
+function PyUserDict(const Data: TPickleValue): TPickleValue;
+function PyUserList(const Data: TPickleValue): TPickleValue;
+function PyUserString(const Data: string): TPickleValue;
+{ types.SimpleNamespace, whose repr says namespace }
+function PySimpleNamespace(const Names: array of string;
+  const Values: array of TPickleValue;
+  const ClassName: string = ''): TPickleValue;
+function PyMappingProxy(const Mapping: TPickleValue): TPickleValue;
+{ An instance of a dataclass with the generated __repr__: QualName is the
+  class's __qualname__, and the fields are those with repr=True. }
+function PyDataclass(const QualName: string; const Names: array of string;
+  const Values: array of TPickleValue): TPickleValue;
+{ array.array(TypeCode, Items) }
+function PyArray(TypeCode: Char;
+  const Items: array of TPickleValue): TPickleValue;
+{ The maxlen of a deque, -1 for None }
+function PyDequeMaxLen(const V: TPickleValue): Integer;
+{ Counter.most_common(): the indices into V.Keys, the highest count
+  first; EPyCompareError where counts cannot be compared }
+function PyMostCommon(const V: TPickleValue): TIntArray;
+{ repr() of a class given as PickleGlobal, such as "<class 'list'>"; of
+  another value its repr }
+function PyClassRepr(const V: TPickleValue): string;
+{ cls.__name__ of an object: the last part of its GlobalName }
+function PyObjectClassName(const V: TPickleValue): string;
+
 implementation
 
 uses
-  StringX, BigNum, PyTypes;
+  StringX, BigNum;
 
 function CpSlice(const S: string; Count: Integer): string;
 { first Count codepoints of S }
@@ -838,7 +898,7 @@ const
   Names: array[TPickleKind] of string = ('NoneType', 'bool', 'int',
     'float', 'str', 'bytes', 'bytearray', 'list', 'tuple', 'dict', 'set',
     'frozenset', 'datetime.datetime', 'datetime.timedelta', '',
-    'datetime.timezone');
+    'datetime.timezone', '');
 begin
   if V.Kind = pkGlobal then
     Result := '<class ''' + PickleTypeName(V) + '''>'
@@ -956,6 +1016,307 @@ begin
   end;
 end;
 
+{ ---- the other collection types ---- }
+
+function MakeObject(const Kind, ClassName: string): TPickleValue;
+begin
+  Result := Pickle.PickleNone;
+  Result.Kind := pkObject;
+  Result.GlobalModule := Kind;
+  Result.GlobalName := ClassName;
+end;
+
+function DictObject(const Kind, ClassName: string;
+  const D: TPickleValue): TPickleValue;
+begin
+  Result := MakeObject(Kind, ClassName);
+  Result.Keys := Copy(D.Keys);
+  Result.DictValues := Copy(D.DictValues);
+end;
+
+function DataObject(const Kind, ClassName: string;
+  const Data: TPickleValue): TPickleValue;
+begin
+  Result := MakeObject(Kind, ClassName);
+  SetLength(Result.Items, 1);
+  Result.Items[0] := Data;
+end;
+
+function FieldsObject(const Kind, ClassName: string;
+  const Names: array of string;
+  const Values: array of TPickleValue): TPickleValue;
+var
+  I: Integer;
+begin
+  Result := MakeObject(Kind, ClassName);
+  SetLength(Result.Keys, Length(Names));
+  SetLength(Result.DictValues, Length(Names));
+  for I := 0 to High(Names) do
+  begin
+    Result.Keys[I] := Pickle.PickleStr(Names[I]);
+    Result.DictValues[I] := Values[I];
+  end;
+end;
+
+function PyOrderedDict(const D: TPickleValue;
+  const ClassName: string): TPickleValue;
+begin
+  Result := DictObject(OBJ_ORDEREDDICT, ClassName, D);
+end;
+
+function PyDefaultDict(const Factory, D: TPickleValue;
+  const ClassName: string): TPickleValue;
+begin
+  Result := DictObject(OBJ_DEFAULTDICT, ClassName, D);
+  SetLength(Result.Items, 1);
+  Result.Items[0] := Factory;
+end;
+
+function PyCounter(const D: TPickleValue;
+  const ClassName: string): TPickleValue;
+begin
+  Result := DictObject(OBJ_COUNTER, ClassName, D);
+end;
+
+function PyChainMap(const Maps: array of TPickleValue;
+  const ClassName: string): TPickleValue;
+var
+  I: Integer;
+begin
+  Result := MakeObject(OBJ_CHAINMAP, ClassName);
+  SetLength(Result.Items, Length(Maps));
+  for I := 0 to High(Maps) do
+    Result.Items[I] := Maps[I];
+  { always at least one map }
+  if Length(Maps) = 0 then
+  begin
+    SetLength(Result.Items, 1);
+    Result.Items[0] := Pickle.PickleDict;
+  end;
+end;
+
+function PyDeque(const Items: array of TPickleValue; MaxLen: Integer;
+  const ClassName: string): TPickleValue;
+var
+  I, First: Integer;
+begin
+  Result := MakeObject(OBJ_DEQUE, ClassName);
+  { a full deque drops items from the other end }
+  First := 0;
+  if (MaxLen >= 0) and (Length(Items) > MaxLen) then
+    First := Length(Items) - MaxLen;
+  SetLength(Result.Items, Length(Items) - First);
+  for I := First to High(Items) do
+    Result.Items[I - First] := Items[I];
+  SetLength(Result.DictValues, 1);
+  Result.DictValues[0] := Pickle.PickleInt(MaxLen);
+end;
+
+function PyDequeMaxLen(const V: TPickleValue): Integer;
+begin
+  Result := Integer(BigToInt64(V.DictValues[0].IntValue));
+end;
+
+function PyUserDict(const Data: TPickleValue): TPickleValue;
+begin
+  Result := DataObject(OBJ_USERDICT, 'UserDict', Data);
+end;
+
+function PyUserList(const Data: TPickleValue): TPickleValue;
+begin
+  Result := DataObject(OBJ_USERLIST, 'UserList', Data);
+end;
+
+function PyUserString(const Data: string): TPickleValue;
+begin
+  Result := DataObject(OBJ_USERSTRING, 'UserString', Pickle.PickleStr(Data));
+end;
+
+function PySimpleNamespace(const Names: array of string;
+  const Values: array of TPickleValue;
+  const ClassName: string): TPickleValue;
+begin
+  Result := FieldsObject(OBJ_NAMESPACE, ClassName, Names, Values);
+  if ClassName = '' then
+    Result.GlobalName := 'SimpleNamespace';
+end;
+
+function PyMappingProxy(const Mapping: TPickleValue): TPickleValue;
+begin
+  Result := DataObject(OBJ_MAPPINGPROXY, 'mappingproxy', Mapping);
+end;
+
+function PyDataclass(const QualName: string; const Names: array of string;
+  const Values: array of TPickleValue): TPickleValue;
+begin
+  Result := FieldsObject(OBJ_DATACLASS, QualName, Names, Values);
+end;
+
+function PyArray(TypeCode: Char;
+  const Items: array of TPickleValue): TPickleValue;
+var
+  I: Integer;
+begin
+  Result := MakeObject(OBJ_ARRAY, 'array');
+  Result.StringValue := TypeCode;
+  SetLength(Result.Items, Length(Items));
+  for I := 0 to High(Items) do
+    Result.Items[I] := Items[I];
+end;
+
+function PyObjectClassName(const V: TPickleValue): string;
+begin
+  Result := Copy(V.GlobalName, LastDelimiter('.', V.GlobalName) + 1, MaxInt);
+end;
+
+function CountLt(const A, B: TPickleValue): Boolean;
+begin
+  Result := PyLt(A.Items[0], B.Items[0]);
+end;
+
+function PyMostCommon(const V: TPickleValue): TIntArray;
+var
+  Pairs, Sorted: TPickleValueArray;
+  I, N: Integer;
+begin
+  { sorted(..., reverse=True) keeps the order of equal counts: the list is
+    reversed before and after }
+  N := Length(V.Keys);
+  Pairs := nil;
+  SetLength(Pairs, N);
+  for I := 0 to N - 1 do
+  begin
+    Pairs[N - 1 - I] := Pickle.PickleTuple;
+    Pickle.PickleListAppend(Pairs[N - 1 - I], V.DictValues[I]);
+    Pickle.PickleListAppend(Pairs[N - 1 - I], Pickle.PickleInt(I));
+  end;
+  Sorted := PyListSort(Pairs, @CountLt);
+  Result := nil;
+  SetLength(Result, N);
+  for I := 0 to N - 1 do
+    Result[I] := Integer(BigToInt64(Sorted[N - 1 - I].Items[1].IntValue));
+end;
+
+{ repr() of a class }
+function PyClassRepr(const V: TPickleValue): string;
+begin
+  if V.Kind <> pkGlobal then
+    Exit(PyBuiltinRepr(V));
+  Result := V.GlobalName;
+  if (V.GlobalModule <> 'builtins') and (V.GlobalModule <> '__builtin__') then
+    Result := V.GlobalModule + '.' + Result;
+  Result := '<class ''' + Result + '''>';
+end;
+
+function DictText(const V: TPickleValue): string;
+var
+  D: TPickleValue;
+begin
+  D := Pickle.PickleDict;
+  D.Keys := V.Keys;
+  D.DictValues := V.DictValues;
+  Result := PyBuiltinRepr(D);
+end;
+
+function CounterRepr(const V: TPickleValue): string;
+var
+  Order: TIntArray;
+  D: TPickleValue;
+  I: Integer;
+begin
+  D := Pickle.PickleDict;
+  D.Keys := V.Keys;
+  D.DictValues := V.DictValues;
+  try
+    Order := PyMostCommon(V);
+    D.Keys := Copy(V.Keys);
+    D.DictValues := Copy(V.DictValues);
+    for I := 0 to High(Order) do
+    begin
+      D.Keys[I] := V.Keys[Order[I]];
+      D.DictValues[I] := V.DictValues[Order[I]];
+    end;
+  except
+    { handle case where values are not orderable }
+    on EPyCompareError do ;
+  end;
+  Result := PyBuiltinRepr(D);
+end;
+
+function FieldsRepr(const V: TPickleValue): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(V.Keys) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + V.Keys[I].StringValue + '=' +
+      PyBuiltinRepr(V.DictValues[I]);
+  end;
+end;
+
+function ObjectRepr(const V: TPickleValue): string;
+var
+  Name, Kind, Text: string;
+  I: Integer;
+begin
+  Name := PyObjectClassName(V);
+  Kind := V.GlobalModule;
+  if (Kind = OBJ_ORDEREDDICT) or (Kind = OBJ_COUNTER) then
+  begin
+    if Length(V.Keys) = 0 then
+      Result := Name + '()'
+    else if Kind = OBJ_COUNTER then
+      Result := Name + '(' + CounterRepr(V) + ')'
+    else
+      Result := Name + '(' + DictText(V) + ')';
+  end
+  else if Kind = OBJ_DEFAULTDICT then
+    Result := Name + '(' + PyClassRepr(V.Items[0]) + ', ' + DictText(V) + ')'
+  else if Kind = OBJ_CHAINMAP then
+    Result := Name + '(' + JoinReprs(V.Items) + ')'
+  else if Kind = OBJ_DEQUE then
+  begin
+    Result := Name + '([' + JoinReprs(V.Items) + ']';
+    if PyDequeMaxLen(V) >= 0 then
+      Result := Result + ', maxlen=' + IntToStr(PyDequeMaxLen(V));
+    Result := Result + ')';
+  end
+  else if Kind = OBJ_NAMESPACE then
+  begin
+    if Name = 'SimpleNamespace' then
+      Name := 'namespace';
+    Result := Name + '(' + FieldsRepr(V) + ')';
+  end
+  else if Kind = OBJ_DATACLASS then
+    Result := V.GlobalName + '(' + FieldsRepr(V) + ')'
+  else if Kind = OBJ_MAPPINGPROXY then
+    Result := 'mappingproxy(' + PyBuiltinRepr(V.Items[0]) + ')'
+  else if Kind = OBJ_ARRAY then
+  begin
+    Result := 'array(''' + V.StringValue + '''';
+    if Length(V.Items) > 0 then
+    begin
+      Result := Result + ', ';
+      if V.StringValue = 'u' then
+      begin
+        Text := '';
+        for I := 0 to High(V.Items) do
+          Text := Text + V.Items[I].StringValue;
+        Result := Result + PythonReprStr(Text);
+      end
+      else
+        Result := Result + '[' + JoinReprs(V.Items) + ']';
+    end;
+    Result := Result + ')';
+  end
+  else
+    { UserDict, UserList and UserString }
+    Result := PyBuiltinRepr(V.Items[0]);
+end;
+
 { builtins.repr }
 function PyBuiltinRepr(const V: TPickleValue): string;
 var
@@ -1003,6 +1364,7 @@ begin
     pkByteArray: Result := 'bytearray(' + PyBytesRepr(V.DataValue, True) + ')';
     pkTimedelta: Result := TimedeltaRepr(V.TDTotalMicros);
     pkTZOffset: Result := TimezoneRepr(V.DTOffsetMicros);
+    pkObject: Result := ObjectRepr(V);
     pkDateTime:
       begin
         Result := Format('datetime.datetime(%d, %d, %d, %d, %d',
@@ -1162,6 +1524,18 @@ begin
       end;
   else
     begin
+      { repr1 goes by the name of the class, so not for a subclass }
+      if (V.Kind = pkObject) and (V.GlobalModule = OBJ_DEQUE) and
+        (V.GlobalName = 'deque') then
+        Exit(ReprIterable(Self, V.Items, Level, 'deque([', '])', MaxDeque,
+          ''));
+      if (V.Kind = pkObject) and (V.GlobalModule = OBJ_ARRAY) then
+      begin
+        if Length(V.Items) = 0 then
+          Exit('array(''' + V.StringValue + ''')');
+        Exit(ReprIterable(Self, V.Items, Level,
+          'array(''' + V.StringValue + ''', [', '])', MaxArray, ''));
+      end;
       S := PyBuiltinRepr(V);
       if CpLen(S) > MaxOther then
         S := TruncMiddleCp(S, MaxOther, FillValue);

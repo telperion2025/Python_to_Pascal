@@ -25,10 +25,11 @@ unit PPrint;
   - Two incomparable values of the same type (for example tuples
     whose elements compare int with str) are ordered by id() in
     CPython; a value tree has no ids, so they keep their order.
-  - No OrderedDict/defaultdict/Counter/ChainMap/deque/UserDict/
-    UserList/UserString/SimpleNamespace/mappingproxy/dataclass
-    kinds exist in the value model; recursion markers cannot arise
-    (value trees are acyclic).
+  - OrderedDict, defaultdict, Counter, ChainMap, deque, UserDict,
+    UserList, UserString, SimpleNamespace, mappingproxy and
+    dataclass instances are values that ReprLib makes
+    (ReprLib.PyOrderedDict and so on). Recursion markers cannot
+    arise (value trees are acyclic).
   - depth=None is Depth 0; CPython's depth=0 ValueError is
     therefore not representable (negative depths raise it).
   - Output is returned as a string (Pp*Print writes it with WriteLn)
@@ -826,6 +827,10 @@ type
       Indent, Allowance, Level: Integer);
     procedure FormatItems(const Items: TPickleValueArray; Indent, Allowance,
       Level: Integer);
+    function PprintObject(const V: TPickleValue; Indent, Allowance,
+      Level: Integer): Boolean;
+    procedure FormatNamespaceItems(const V: TPickleValue; Indent, Allowance,
+      Level: Integer);
     procedure PprintStr(const S: string; Indent, Allowance, Level: Integer);
     procedure PprintBytes(const D: TByteArray; Indent, Allowance,
       Level: Integer);
@@ -1025,8 +1030,147 @@ begin
           W(')');
           Exit;
         end;
+      pkObject:
+        if PprintObject(V, Indent, Allowance, Level + 1) then
+          Exit;
     end;
   W(Rep);
+end;
+
+{ the _dispatch entries of the collection types and _pprint_dataclass;
+  False where there is none and the repr is written }
+function TValFormatter.PprintObject(const V: TPickleValue; Indent, Allowance,
+  Level: Integer): Boolean;
+var
+  Kind, Name: string;
+  I: Integer;
+  List, Pair, D: TPickleValue;
+begin
+  Result := True;
+  Kind := V.GlobalModule;
+  Name := ReprLib.PyObjectClassName(V);
+  if (Kind = OBJ_USERDICT) or (Kind = OBJ_USERLIST) or
+    (Kind = OBJ_USERSTRING) then
+    FormatV(V.Items[0], Indent, Allowance, Level - 1)
+  else if Kind = OBJ_MAPPINGPROXY then
+  begin
+    W('mappingproxy(');
+    FormatV(V.Items[0], Indent + 13, Allowance + 1, Level);
+    W(')');
+  end
+  else if (Kind = OBJ_NAMESPACE) or (Kind = OBJ_DATACLASS) then
+  begin
+    if (Kind = OBJ_NAMESPACE) and (Name = 'SimpleNamespace') then
+      Name := 'namespace';
+    W(Name + '(');
+    FormatNamespaceItems(V, Indent + CpCount(Name) + 1, Allowance, Level);
+    W(')');
+  end
+  else if Kind = OBJ_CHAINMAP then
+  begin
+    W(Name + '(');
+    Indent := Indent + CpCount(Name) + 1;
+    for I := 0 to High(V.Items) do
+      if I = High(V.Items) then
+      begin
+        FormatV(V.Items[I], Indent, Allowance + 1, Level);
+        W(')');
+      end
+      else
+      begin
+        FormatV(V.Items[I], Indent, 1, Level);
+        W(',' + #10 + Spaces(Indent));
+      end;
+  end
+  else if Kind = OBJ_DEQUE then
+  begin
+    if Length(V.Items) = 0 then
+    begin
+      W(ReprLib.PyValueRepr(V));
+      Exit;
+    end;
+    W(Name + '(');
+    Indent := Indent + CpCount(Name) + 1;
+    W('[');
+    if ReprLib.PyDequeMaxLen(V) < 0 then
+    begin
+      FormatItems(V.Items, Indent, Allowance + 2, Level);
+      W('])');
+    end
+    else
+    begin
+      FormatItems(V.Items, Indent, 2, Level);
+      W('],' + #10 + Spaces(Indent) + 'maxlen=' +
+        SafeReprV(Pickle.PickleInt(ReprLib.PyDequeMaxLen(V)), Opts.Depth,
+        Level) + ')');
+    end;
+  end
+  else if (Kind = OBJ_ORDEREDDICT) or (Kind = OBJ_DEFAULTDICT) or
+    (Kind = OBJ_COUNTER) then
+  begin
+    if Length(V.Keys) = 0 then
+    begin
+      W(ReprLib.PyValueRepr(V));
+      Exit;
+    end;
+    if Kind = OBJ_ORDEREDDICT then
+    begin
+      W(Name + '(');
+      List := Pickle.PickleList;
+      for I := 0 to High(V.Keys) do
+      begin
+        Pair := Pickle.PickleTuple;
+        Pickle.PickleListAppend(Pair, V.Keys[I]);
+        Pickle.PickleListAppend(Pair, V.DictValues[I]);
+        Pickle.PickleListAppend(List, Pair);
+      end;
+      FormatV(List, Indent + CpCount(Name) + 1, Allowance + 1, Level);
+      W(')');
+    end
+    else if Kind = OBJ_DEFAULTDICT then
+    begin
+      D := Pickle.PickleDict;
+      D.Keys := V.Keys;
+      D.DictValues := V.DictValues;
+      Indent := Indent + CpCount(Name) + 1;
+      W(Name + '(' + ReprLib.PyClassRepr(V.Items[0]) + ',' + #10 +
+        Spaces(Indent));
+      PprintDict(D, Indent, Allowance + 1, Level);
+      W(')');
+    end
+    else
+    begin
+      W(Name + '({');
+      if Opts.Indent > 1 then
+        W(Spaces(Opts.Indent - 1));
+      FormatDictItems(V, ReprLib.PyMostCommon(V),
+        Indent + CpCount(Name) + 1, Allowance + 2, Level);
+      W('})');
+    end;
+  end
+  else
+    Result := False;
+end;
+
+{ _format_namespace_items }
+procedure TValFormatter.FormatNamespaceItems(const V: TPickleValue;
+  Indent, Allowance, Level: Integer);
+var
+  I, A: Integer;
+begin
+  for I := 0 to High(V.Keys) do
+  begin
+    W(V.Keys[I].StringValue);
+    W('=');
+    if I = High(V.Keys) then
+      A := Allowance
+    else
+      A := 1;
+    FormatV(V.DictValues[I], Indent + CpCount(V.Keys[I].StringValue) + 1, A,
+      Level);
+    if I <> High(V.Keys) then
+      W(',' + #10 + Spaces(Indent));
+  end;
 end;
 
 procedure TValFormatter.PprintDict(const V: TPickleValue; Indent, Allowance,

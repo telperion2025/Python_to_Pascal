@@ -126,6 +126,26 @@ begin
   Result := JsonArray(A);
 end;
 
+var
+  Sequence: UInt64;
+
+{ class Urandom of src/random_goldens.py }
+{$PUSH}{$Q-}{$R-}
+function KnownBytes(N: Integer): TByteArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, N);
+  for I := 0 to N - 1 do
+  begin
+    Sequence := Sequence * UInt64(6364136223846793005) +
+      UInt64(1442695040888963407);
+    Result[I] := Byte(Sequence shr 56);
+  end;
+end;
+{$POP}
+
 procedure SeedFrom(var S: TRandomState; const Tag: string);
 var
   Kind, Body: string;
@@ -135,6 +155,18 @@ begin
   Body := Copy(Tag, 3, MaxInt);
   case Kind of
     'i': SeedInt(S, StrToInt64(Body));
+    'o':
+      begin
+        Sequence := UInt64(StrToInt64(Body));
+        S := RandomX.SystemRandom;
+        { does nothing }
+        RandomX.SeedInt(S, 5);
+      end;
+    'n':
+      begin
+        Sequence := UInt64(StrToInt64(Body));
+        RandomX.SeedNone(S);
+      end;
     's': SeedStr(S, JsonParse(Body).StringValue, 2);
     'S': SeedStr(S, JsonParse(Body).StringValue, 1);
     'b': SeedBytes(S, BytesOfHex(Body), 2);
@@ -246,6 +278,7 @@ var
   Ops, Outs: TJsonValue;
   I: Integer;
 begin
+  S := Default(TRandomState);
   P := Pos('`', C);
   SeedFrom(S, Copy(C, 1, P - 1));
   Ops := JsonParse(Copy(C, P + 1, MaxInt));
@@ -346,6 +379,51 @@ begin
   end;
   WriteLn('random goldens: ', LibmAccepted,
     ' case(s) matched within the libm tolerance (relative 1e-12)');
+end;
+
+{ with the bytes of the system itself }
+procedure TestSystem;
+var
+  S, T: TRandomState;
+  I, Low, High: Integer;
+  X: Double;
+  Raised: string;
+begin
+  S := RandomX.SystemRandom;
+  Low := 0;
+  High := 0;
+  for I := 1 to 2000 do
+  begin
+    X := RandomX.Random(S);
+    Check((X >= 0) and (X < 1), 'SystemRandom.random()');
+    if X < 0.5 then
+      Inc(Low)
+    else
+      Inc(High);
+  end;
+  Check((Low > 800) and (High > 800), 'SystemRandom halves');
+  Raised := '';
+  try
+    RandomX.GetState(S);
+  except
+    on E: ERandomNotImplementedError do
+      Raised := E.Message;
+  end;
+  Check(Raised = 'System entropy source does not have state.', 'getstate');
+  Raised := '';
+  try
+    RandomX.SetState(S, S);
+  except
+    on E: ERandomNotImplementedError do
+      Raised := E.Message;
+  end;
+  Check(Raised = 'System entropy source does not have state.', 'setstate');
+  S := Default(TRandomState);
+  T := Default(TRandomState);
+  RandomX.SeedNone(S);
+  RandomX.SeedNone(T);
+  Check(RandomX.GetRandBits(S, 64) <> RandomX.GetRandBits(T, 64),
+    'two seeds from the system differ');
 end;
 
 var
@@ -661,7 +739,10 @@ begin
       Check(E.Message = 'invalid state', 'setstate invalid index raises');
   end;
 
+  RandomX.RandomEntropyHook := @KnownBytes;
   TestGoldens;
+  RandomX.RandomEntropyHook := nil;
+  TestSystem;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

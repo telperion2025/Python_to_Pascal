@@ -10,7 +10,9 @@ program test_Mimetypes;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, PyTypes, TestKit, Mimetypes, Tempfile;
+  SysUtils, Classes, PyTypes, TestKit, Json, Mimetypes, Tempfile;
+
+{$I mimetypes_goldens.inc}
 
 var
   DB, DB2: TMimeTypes;
@@ -45,6 +47,97 @@ procedure CheckAll(const Typ: string; Strict: Boolean;
 begin
   All := DB.GuessAllExtensions(Typ, Strict);
   CheckStrArray(Expected, All, What);
+end;
+
+function StrOrNone(const S: string): TJsonValue;
+begin
+  if S = '' then
+    Result := Json.JsonNull
+  else
+    Result := Json.JsonString(S);
+end;
+
+{ src/mimetypes_goldens.py }
+function RunCase(const C: string): string;
+var
+  J, R: TJsonValue;
+  Kind, Enc: string;
+  Args: TStringArray;
+  I, Code: Integer;
+begin
+  J := Json.JsonParse(C);
+  if J.Items[0].StringValue = 'type' then
+  begin
+    DB.GuessType(J.Items[1].StringValue, J.Items[2].BoolValue, Kind, Enc);
+    Exit(Json.JsonDump(Json.JsonArray([StrOrNone(Kind), StrOrNone(Enc)])));
+  end;
+  Args := nil;
+  if J.Items[0].StringValue = 'ext' then
+  begin
+    Args := DB.GuessAllExtensions(J.Items[1].StringValue,
+      J.Items[2].BoolValue);
+    R := Json.JsonArray([]);
+    SetLength(R.Items, Length(Args));
+    for I := 0 to High(Args) do
+      R.Items[I] := Json.JsonString(Args[I]);
+    Exit(Json.JsonDump(R));
+  end;
+  SetLength(Args, Length(J.Items[1].Items));
+  for I := 0 to High(Args) do
+    Args[I] := J.Items[1].Items[I].StringValue;
+  Kind := Mimetypes.MimetypesOutput(Args, Code);
+  Result := Json.JsonDump(Json.JsonArray([Json.JsonInt(Code),
+    Json.JsonString(Kind)]));
+end;
+
+procedure TestGoldens;
+var
+  I: Integer;
+begin
+  DB := TMimeTypes.Create;
+  Mimetypes.KnownFiles := nil;
+  Mimetypes.MimetypesInit;
+  for I := 0 to MimeCount - 1 do
+  begin
+{$IFDEF WINDOWS}
+    { the registry has a say there, and a drive is no part of a name }
+    if (Pos('["main"', MimeCases[I]) = 1) or (Pos('"C:', MimeCases[I]) > 0) or
+      (Pos('"//h/', MimeCases[I]) > 0) then
+      Continue;
+{$ENDIF}
+    CheckStr(MimeExpected[I], RunCase(MimeCases[I]), MimeCases[I]);
+  end;
+  DB.Free;
+end;
+
+{ init(files) adds to what is there; the registry of Windows has types }
+procedure TestInit;
+var
+  Lines: TStringList;
+  FileName, Kind, Enc: string;
+begin
+  Mimetypes.MimetypesInit;
+  Mimetypes.MimetypesAddType('text/x-kept', '.keptx');
+  FileName := IncludeTrailingPathDelimiter(GetTempDir) +
+    'fpc_mimetypes_init.types';
+  Lines := TStringList.Create;
+  Lines.Add('text/x-added addedx');
+  Lines.SaveToFile(FileName);
+  Lines.Free;
+  Mimetypes.MimetypesInit([FileName]);
+  Mimetypes.MimetypesGuessType('a.addedx', True, Kind, Enc);
+  CheckStr('text/x-added', Kind, 'init(files) reads the file');
+  Mimetypes.MimetypesGuessType('a.keptx', True, Kind, Enc);
+  CheckStr('text/x-kept', Kind, 'init(files) keeps the database');
+  Mimetypes.MimetypesInit;
+  Mimetypes.MimetypesGuessType('a.keptx', True, Kind, Enc);
+  CheckStr('', Kind, 'init() starts again');
+  SysUtils.DeleteFile(FileName);
+{$IFDEF WINDOWS}
+  { every Windows has these there }
+  Mimetypes.MimetypesGuessType('a.txt', True, Kind, Enc);
+  CheckStr('text/plain', Kind, '.txt in the registry');
+{$ENDIF}
 end;
 
 begin
@@ -195,6 +288,9 @@ begin
   MimetypesAddType('text/x-mod', '.modx', True);
   OK := MimetypesGuessType('a.modx', True, T, E);
   CheckStr('text/x-mod', T, 'module add_type');
+
+  TestGoldens;
+  TestInit;
 
   if TestFinish <> 0 then
     Halt(1);

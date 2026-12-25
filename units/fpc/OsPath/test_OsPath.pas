@@ -61,6 +61,32 @@ var
   Pair: TStringPair;
   Triple: TStringTriple;
 
+function HomeOf(const User: string; out Home: string): Boolean;
+begin
+  Home := '/homes/' + User + '//';
+  Result := User <> 'nosuchuser99';
+  if User = 'root' then
+    Home := '/';
+end;
+
+{ UserHomeHook in the place of the pwd module }
+procedure TestUsers;
+var
+  Old: TUserHomeHook;
+begin
+  Old := OsPath.UserHomeHook;
+  CheckStr('~ann/x', Posix.ExpandUser('~ann/x'), 'expanduser without pwd');
+  OsPath.UserHomeHook := @HomeOf;
+  CheckStr('/homes/ann/x', Posix.ExpandUser('~ann/x'), 'expanduser ~user/x');
+  CheckStr('/homes/ann', Posix.ExpandUser('~ann'), 'expanduser ~user');
+  CheckStr('/', Posix.ExpandUser('~root'), 'expanduser of the home /');
+  CheckStr('/x', Posix.ExpandUser('~root/x'), 'expanduser under the home /');
+  CheckStr('~nosuchuser99/x', Posix.ExpandUser('~nosuchuser99/x'),
+    'expanduser unknown user of pwd');
+  CheckStr('/home/tester/x', Posix.ExpandUser('~/x'), 'HOME comes first');
+  OsPath.UserHomeHook := Old;
+end;
+
 begin
   PassCount := 0;
   FailCount := 0;
@@ -107,7 +133,8 @@ begin
   Check(not Posix.IsAbs('x'), 'posix isabs false');
   CheckStr('AbC', Posix.NormCase('AbC'), 'posix normcase identity');
   CheckStr('/home/tester/x', Posix.ExpandUser('~/x'), 'posix expanduser HOME');
-  CheckStr('~nosuchuser99/x', Posix.ExpandUser('~nosuchuser99/x'), 'posix expanduser ~user unchanged (documented)');
+  CheckStr('~nosuchuser99/x', Posix.ExpandUser('~nosuchuser99/x'), 'posix expanduser unknown user');
+  TestUsers;
   CheckStr('''barval/barval/$UNKNOWN9''', Posix.ExpandVars('''$FOO/${FOO}/$UNKNOWN9''') , 'posix expandvars golden');
   CheckStr('/a', Posix.CommonPath(['/a/b', '/a/c']), 'posix commonpath');
   CheckStr('abc', Posix.CommonPrefix(['abcx', 'abcy']), 'posix commonprefix');

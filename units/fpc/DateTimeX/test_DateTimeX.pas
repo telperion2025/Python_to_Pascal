@@ -13,6 +13,7 @@ uses
   SysUtils, DateTimeX, Json;
 
 {$I datetime_goldens.inc}
+{$I strftime_goldens.inc}
 
 var
   PassCount, FailCount: Integer;
@@ -307,6 +308,23 @@ var
   DT: TDateTimeRec;
   TD: TTimedelta;
 
+{ glibc's flags, widths and modifiers (src/datetimelocal_goldens.py) }
+procedure TestStrftimeFlags;
+var
+  I: Integer;
+  Got: string;
+begin
+  for I := 0 to StrftimeFlagCount - 1 do
+  begin
+    Got := DateTimeFormat(DtParseDT(DtField(StrftimeFlagOps[I], 0, #1)),
+      DtField(StrftimeFlagOps[I], 1, #1));
+    if Length(Got) > 200 then
+      Got := 'LEN ' + IntToStr(Length(Got));
+    CheckStr(StrftimeFlagExpected[I], Got, 'strftime ' +
+      StringReplace(StrftimeFlagOps[I], #1, ' ', []));
+  end;
+end;
+
 begin
   PassCount := 0;
   FailCount := 0;
@@ -552,6 +570,7 @@ begin
   end;
 
   TestGoldens;
+  TestStrftimeFlags;
   TestClock;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
