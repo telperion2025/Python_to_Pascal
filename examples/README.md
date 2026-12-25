@@ -74,6 +74,7 @@ Notes:
 | `monitoring_demo.pas` | `Snmp`, `NetFlow`, `Graphviz` | A made-up router asked over SNMP, the load of its interfaces, the busiest hosts from NetFlow records, and its neighbours as a graph |
 | `automation_demo.pas` | `NetDevices`, `Templates`, `Netconf` | An inventory and a template give the configuration of made-up routers, which take it over SSH at the same time; one more is asked over NETCONF |
 | `web_demo.pas` | `WebServerX` + `RequestsX` (extras) | Routed loopback server (`/hello/<name>`, `/echo`) driven by the requests-style client |
+| `llm_demo.pas` | `LLMClient`, `WebServerX` (extras) | A chat with a language model that calls a tool, streamed. The model is a stand-in inside the program; `llm_demo ollama MODEL`, `claude MODEL` or `openai MODEL` talks to a real one |
 | `trials_form.pas` | `Tkinter`, `TkTtk`, `TkForms`, `TkCharts`, `Csv`, `Json`, `UrlRequest`, `Postgres` (extras) | A complete data entry program: checked fields, a list of the records, a CSV file or a PostgreSQL database, menus, themes, stored settings, charts, and data read and sent over the net by a thread |
 | `lisa_form.pas` | `Tkinter`, `TkTtk`, `LisaLook` (extras) | A data entry form with menus, checks, a table and a CSV file, in the look of the Apple Lisa; `--plain` for the look of the system |
 
