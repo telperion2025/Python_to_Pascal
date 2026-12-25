@@ -4,6 +4,7 @@
 units=units/fpc/Abc/Abc \
     units/fpc/ArgParse/ArgParse \
     units/fpc/ArrayX/ArrayX \
+    units/fpc/Asn1/Asn1 \
     units/fpc/Ast/Ast \
     units/fpc/Asyncio/AsyncNet \
     units/fpc/Asyncio/Asyncio \
@@ -18,6 +19,8 @@ units=units/fpc/Abc/Abc \
     units/fpc/Bz2X/Bz2X \
     units/fpc/CMath/CMath \
     units/fpc/Calendar/Calendar \
+    units/fpc/Charts/ChartData \
+    units/fpc/Charts/Charts \
     units/fpc/Cmd/Cmd \
     units/fpc/Code/Code \
     units/fpc/Codecs/Codecs \
@@ -28,6 +31,8 @@ units=units/fpc/Abc/Abc \
     units/fpc/ContextVars/ContextVars \
     units/fpc/Copy/Copy \
     units/fpc/CopyReg/CopyReg \
+    units/fpc/Cryptography/Cryptography \
+    units/fpc/Cryptography/Fernet \
     units/fpc/Csv/Csv \
     units/fpc/Curses/Curses \
     units/fpc/Dataclasses/Dataclasses \
@@ -35,6 +40,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Dbm/Dbm \
     units/fpc/DecimalX/DecimalX \
     units/fpc/DiffLib/DiffLib \
+    units/fpc/Dns/Dns \
     units/fpc/ElemTree/ElemTree \
     units/fpc/Email/Email \
     units/fpc/EmailAddr/EmailAddr \
@@ -121,13 +127,31 @@ units=units/fpc/Abc/Abc \
     units/fpc/NetX/NetX \
     units/fpc/NetX/NetXSockets \
     units/fpc/Netrc/Netrc \
+    units/fpc/NeuralForecast/NeuralBeats \
+    units/fpc/NeuralForecast/NeuralFormers \
+    units/fpc/NeuralForecast/NeuralFusion \
+    units/fpc/NeuralForecast/NeuralMixers \
+    units/fpc/NeuralNets/NeuralAttention \
+    units/fpc/NeuralNets/NeuralLayers \
+    units/fpc/NeuralNets/NeuralNets \
+    units/fpc/NeuralNets/NeuralRecurrent \
+    units/fpc/NeuralNets/NeuralSeries \
+    units/fpc/NeuralNets/NeuralTraining \
     units/fpc/Nntplib/Nntplib \
     units/fpc/NtUrl2Path/NtUrl2Path \
     units/fpc/Numbers/Numbers \
     units/fpc/OnnxRuntime/OnnxRuntime \
+    units/fpc/Options/Options \
+    units/fpc/Options/TablesOptions \
     units/fpc/Os/Os \
     units/fpc/OsPath/OsPath \
     units/fpc/PPrint/PPrint \
+    units/fpc/Packets/Capture \
+    units/fpc/Packets/Packets \
+    units/fpc/Packets/Pcap \
+    units/fpc/PaperTrading/PaperTrading \
+    units/fpc/PaperTrading/RelativeValue \
+    units/fpc/PaperTrading/TradeStore \
     units/fpc/PascalModules/PasDemoApi \
     units/fpc/PascalModules/PascalModules \
     units/fpc/PathLib/PathLib \
@@ -171,6 +195,9 @@ units=units/fpc/Abc/Abc \
     units/fpc/SocketServer/SocketServer \
     units/fpc/SocketX/SocketX \
     units/fpc/Sqlite3/Sqlite3 \
+    units/fpc/Ssh/Sftp \
+    units/fpc/Ssh/Ssh \
+    units/fpc/Ssh/SshKeys \
     units/fpc/Ssl/Ssl \
     units/fpc/Stat/Stat \
     units/fpc/Statistics/Statistics \
@@ -187,6 +214,8 @@ units=units/fpc/Abc/Abc \
     units/fpc/Tables/Tables \
     units/fpc/Tables/TablesText \
     units/fpc/Tables/TablesTime \
+    units/fpc/TablesSql/TablesSql \
+    units/fpc/TablesSql/TablesSqlDb \
     units/fpc/TarFileX/TarFileX \
     units/fpc/TelnetX/TelnetX \
     units/fpc/Telnetlib/Telnetlib \
@@ -245,6 +274,7 @@ units=units/fpc/Abc/Abc \
 options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/ArgParse \
     -Fu./units/fpc/ArrayX \
+    -Fu./units/fpc/Asn1 \
     -Fu./units/fpc/Ast \
     -Fu./units/fpc/Asyncio \
     -Fu./units/fpc/Backtest \
@@ -255,6 +285,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Bz2X \
     -Fu./units/fpc/CMath \
     -Fu./units/fpc/Calendar \
+    -Fu./units/fpc/Charts \
     -Fu./units/fpc/Cmd \
     -Fu./units/fpc/Code \
     -Fu./units/fpc/Codecs \
@@ -265,6 +296,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/ContextVars \
     -Fu./units/fpc/Copy \
     -Fu./units/fpc/CopyReg \
+    -Fu./units/fpc/Cryptography \
     -Fu./units/fpc/Csv \
     -Fu./units/fpc/Curses \
     -Fu./units/fpc/Dataclasses \
@@ -272,6 +304,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Dbm \
     -Fu./units/fpc/DecimalX \
     -Fu./units/fpc/DiffLib \
+    -Fu./units/fpc/Dns \
     -Fu./units/fpc/ElemTree \
     -Fu./units/fpc/Email \
     -Fu./units/fpc/EmailAddr \
@@ -329,13 +362,18 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/NDArray \
     -Fu./units/fpc/NetX \
     -Fu./units/fpc/Netrc \
+    -Fu./units/fpc/NeuralForecast \
+    -Fu./units/fpc/NeuralNets \
     -Fu./units/fpc/Nntplib \
     -Fu./units/fpc/NtUrl2Path \
     -Fu./units/fpc/Numbers \
     -Fu./units/fpc/OnnxRuntime \
+    -Fu./units/fpc/Options \
     -Fu./units/fpc/Os \
     -Fu./units/fpc/OsPath \
     -Fu./units/fpc/PPrint \
+    -Fu./units/fpc/Packets \
+    -Fu./units/fpc/PaperTrading \
     -Fu./units/fpc/PascalModules \
     -Fu./units/fpc/PathLib \
     -Fu./units/fpc/Pickle \
@@ -367,6 +405,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/SocketServer \
     -Fu./units/fpc/SocketX \
     -Fu./units/fpc/Sqlite3 \
+    -Fu./units/fpc/Ssh \
     -Fu./units/fpc/Ssl \
     -Fu./units/fpc/Stat \
     -Fu./units/fpc/Statistics \
@@ -379,6 +418,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Sys \
     -Fu./units/fpc/Sysconfig \
     -Fu./units/fpc/Tables \
+    -Fu./units/fpc/TablesSql \
     -Fu./units/fpc/TarFileX \
     -Fu./units/fpc/TelnetX \
     -Fu./units/fpc/Telnetlib \
@@ -417,6 +457,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/extras/WebServerX \
     -Fu./units/extras/YamlX \
     -Fu$(UNITSDIR)/fcl-base \
+    -Fu$(UNITSDIR)/fcl-db \
     -Fu$(UNITSDIR)/fcl-image \
     -Fu$(UNITSDIR)/fcl-process \
     -Fu$(UNITSDIR)/fcl-web \

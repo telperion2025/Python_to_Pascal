@@ -272,10 +272,21 @@ Repo units that are not ports of a stdlib module.
 | StatsModels | usable | regression, rolling regression, statistical tests, seasonal decomposition (STL, MSTL), LOWESS, autocorrelation, tests for unit root and stationarity and Box-Cox, checked against statsmodels and SciPy |
 | Forecast | usable | forecasts: exponential smoothing with AutoETS, ARIMA with AutoARIMA, Theta, TBATS, MSTL, waves, Croston and its relatives for intermittent demand, naive ones, for a series or each series of a table, checked against statsforecast and statsmodels |
 | ForecastTools | usable | around a forecast: error measures, backtests and folds, forecastability, outliers and gaps, transformations, features for tables, combining, multi-step strategies, conformal limits, hierarchies; checked against pandas, scipy, statsmodels, scikit-learn and hierarchicalforecast |
+| NeuralNets | usable | neural networks on the processor: tensors with gradients, linear, convolution and normalization layers, RNN, LSTM, GRU, attention, transformers, losses, optimisers, and training over windows of many series; checked against PyTorch |
+| NeuralForecast | usable | forecasting networks: N-BEATS, N-BEATSx, N-HiTS, D-Linear, N-Linear, TiDE, TSMixer, Autoformer, PatchTST, iTransformer, Temporal Fusion Transformer; checked against neuralforecast |
 | MachineLearning | usable | learning from features: linear models, decision trees, random and isolation forests, gradient boosting (LightGBM), NGBoost, scaling and encoding, cross-validation, search for settings, feature importance and SHAP, k-means and t-SNE, checked against scikit-learn, LightGBM, NGBoost, Optuna and shap |
 | Indicators | usable | technical indicators of prices: moving averages, RSI, MACD, Bollinger bands, stochastic oscillator, ATR, ADX, SuperTrend, volatility and crossings, for a series or each series of a table, checked against TA-Lib, VectorBT and pandas |
 | Backtest | usable | backtests of one asset from signals, choice of parameters, walk-forward tests, and the performance and risk of returns (Sharpe, Sortino, drawdowns, value at risk), checked against VectorBT, Empyrical and Pyfolio |
+| Cryptography | usable | encryption, signatures, keys and key derivation over OpenSSL in the shape of Python's cryptography package, with Fernet, checked against cryptography and pycryptodome |
+| Ssh | usable | SSH client and server in the shape of paramiko, with keys, known_hosts, SFTP and an audit of a server's algorithms, tried against OpenSSH and paramiko |
+| Asn1 | usable | ASN.1 values in BER and DER: encoder and reader |
+| Dns | usable | DNS resolver, messages, records and zone transfers in the shape of dnspython |
+| Packets | usable | network packets in the shape of scapy: built, taken apart, filtered, from capture files (pcap, pcapng) and from the network, with ping, traceroute and ARP scans |
 | Portfolio | usable | portfolios of many assets: a simulated account with orders, commissions and slippage, the calendar of the New York exchange, momentum and mean reversion factors, evaluation of factors, principal components and hedging, exposure, turnover, sectors and round trips, checked against Zipline, Alphalens, Pyfolio and scikit-learn |
+| Options | usable | options after Black, Scholes and Merton: prices, Greeks, implied volatility, contract symbols, straddles, strangles and iron condors with their payoff and quotes; written for the trading book, checked against vollib and QuantLib |
+| PaperTrading | usable | a simulated account on quotes as they come, with events, performance on the way and risk alerts; the trade of a refiner against the crack spread; quotes, orders and trades kept in SQLite; written for the trading book |
+| Charts | usable | charts as SVG and HTML: lines, bars, histograms, box plots, points with regression, bands, heatmaps, scatter matrices, joint and bootstrap plots, surfaces, moving lines; written for the trading book after Matplotlib, seaborn and pandas |
+| TablesSql | usable | pandas to_sql and read_sql for Tables, over Sqlite3 and over the sqldb connections of Free Pascal such as PostgreSQL |
 | OnnxRuntime | experimental | binding to ONNX Runtime 1.20 C API; 17 checks |
 | MachineX | experimental | simulated MicroPython machine HAL |
 | HarnessX | experimental | telnet harness session layer |

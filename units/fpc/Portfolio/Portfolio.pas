@@ -137,7 +137,6 @@ type
     FMultipliers: TDoubleArray;
     FOptions: TPortfolioOptions;
     FCash: Double;
-    FBar: Integer;
     FPositions: array of TPosition;
     FOpen: array of TIntArray;   { the open orders of each asset }
     FOrders: TPortfolioOrders;
@@ -152,6 +151,7 @@ type
     function FeeOf(const Order: TPortfolioOrder; Amount: Int64;
       Price: Double): Double;
   protected
+    FBar: Integer;
     procedure Trade(Asset: Integer; BuyPrice, SellPrice, Volume: Double);
     procedure Mark(Asset: Integer; Price: Double);
     procedure CloseAt(Asset: Integer; Price: Double);
@@ -166,7 +166,7 @@ type
       the order, or -1 when there is nothing to trade. Limit and Stop 0
       are none; both together make a stop-limit order. }
     function Order(Asset: Integer; Shares: Double; Limit: Double = 0;
-      Stop: Double = 0): Integer;
+      Stop: Double = 0): Integer; virtual;
     function OrderValue(Asset: Integer; Money: Double; Limit: Double = 0;
       Stop: Double = 0): Integer;
     function OrderPercent(Asset: Integer; Part: Double; Limit: Double = 0;
@@ -180,11 +180,14 @@ type
       Limit: Double = 0; Stop: Double = 0): Integer;
     function OrderTargetPercent(Asset: Integer; Part: Double;
       Limit: Double = 0; Stop: Double = 0): Integer;
-    procedure Cancel(OrderId: Integer);
+    procedure Cancel(OrderId: Integer); virtual;
     procedure CancelAll(Asset: Integer);
     function HasOpenOrders(Asset: Integer): Boolean;
     { It has had a price }
     function CanTrade(Asset: Integer): Boolean;
+    { One of the orders or fills, without a copy of all of them }
+    function OrderAt(OrderId: Integer): TPortfolioOrder;
+    function FillAt(Index: Integer): TFill;
 
     { Shares times price and multiplier, below 0 for short positions }
     function PositionValue(Asset: Integer): Double;
@@ -202,8 +205,10 @@ type
     property Assets: TStringArray read FAssets;
     property Bar: Integer read FBar;         { -1 before the first one }
     property Cash: Double read FCash;
+    property FillCount: Integer read FFillCount;
     property Fills: TFills read GetFills;
     property Options: TPortfolioOptions read FOptions;
+    property OrderCount: Integer read FOrderCount;
     property Orders: TPortfolioOrders read GetOrders;
     property Positions[Asset: Integer]: TPosition read GetPosition;
   end;
@@ -534,6 +539,21 @@ function TPortfolioAccount.CanTrade(Asset: Integer): Boolean;
 begin
   CheckAsset(Asset);
   Result := not Math.IsNan(FPositions[Asset].LastPrice);
+end;
+
+function TPortfolioAccount.OrderAt(OrderId: Integer): TPortfolioOrder;
+  { entry point }
+begin
+  if (OrderId < 0) or (OrderId >= FOrderCount) then
+    raise EPortfolioError.CreateFmt('there is no order %d', [OrderId]);
+  Result := FOrders[OrderId];
+end;
+
+function TPortfolioAccount.FillAt(Index: Integer): TFill;  { entry point }
+begin
+  if (Index < 0) or (Index >= FFillCount) then
+    raise EPortfolioError.CreateFmt('there is no fill %d', [Index]);
+  Result := FFills[Index];
 end;
 
 function TPortfolioAccount.PositionValue(Asset: Integer): Double;
