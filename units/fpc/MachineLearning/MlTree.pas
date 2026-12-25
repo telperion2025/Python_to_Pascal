@@ -236,13 +236,17 @@ var
 begin
   if Math.IsNan(Value) then
   begin
+    { a missing value goes where the split says, or counts as 0 }
     if Node.Missing <> mrAsZero then
       Exit(Node.Missing = mrLeft);
     Value := 0.0;
   end;
   if Node.Categories = nil then
+    { numbers up to the threshold go left }
     Exit(Value <= Node.Threshold);
+  { with categories the listed ones go left, all others right }
   Result := False;
+  { the range of an Integer, so that Trunc cannot fail; -0.5 counts as 0 }
   if (Value > -1.0) and (Value < 2147483647.0) then
   begin
     Category := Trunc(Value);
@@ -258,9 +262,12 @@ var
   Value: Double;
 begin
   Result := 0;
+  { a leaf has no feature }
   while Tree[Result].Feature >= 0 do
   begin
     Value := X[Tree[Result].Feature][Row];
+    { the thresholds were found in single precision, so the comparison needs
+      it, too }
     if SinglePrecision and not Math.IsNan(Value) then
       Value := Single(Value);
     if GoesLeft(Tree[Result], Value) then
@@ -297,9 +304,11 @@ begin
   SetLength(Result, Length(X[0]));
   for T := 0 to High(FTrees) do
     for I := 0 to High(Result) do
+      { a forest and a boosted model both add up their trees }
       Result[I] := Result[I] +
         FTrees[T][TreeLeaf(FTrees[T], X, I, FSingle)].Value;
   for I := 0 to High(Result) do
+    { a forest takes the mean by a factor of 1 / trees }
     Result[I] := FBase + FFactor * Result[I];
 end;
 
@@ -328,6 +337,7 @@ begin
   FY := Y;
   FOptions := Options;
   SetLength(FHasMissing, Length(X));
+  { columns without missing values take a faster way }
   for J := 0 to High(X) do
     for I := 0 to High(X[J]) do
       if Math.IsNan(X[J][I]) then
@@ -343,8 +353,10 @@ end;
 { The generator that scikit-learn has for its trees }
 function TGrower.NextRandom: UInt32;
 begin
+  { the generator would stay at 0 for ever }
   if FRandom = 0 then
     FRandom := 1;
+  { xorshift: 13, 17 and 5 are the numbers of Marsaglia }
   FRandom := FRandom xor UInt32((UInt64(FRandom) shl 13) and $FFFFFFFF);
   FRandom := FRandom xor (FRandom shr 17);
   FRandom := FRandom xor UInt32((UInt64(FRandom) shl 5) and $FFFFFFFF);
@@ -373,11 +385,14 @@ begin
     I := FRows[P];
     if FW <> nil then
       Weight := FW[I];
+    { the sums of the weights, of w y and of w y^2 are enough for every split
+      }
     Value := Weight * FY[I];
     FSum := FSum + Value;
     FSquares := FSquares + Value * FY[I];
     FWeight := FWeight + Weight;
   end;
+  { no row on the left yet }
   MoveTo(First);
 end;
 
@@ -387,6 +402,7 @@ var
   Weight: Double;
   P, I: Integer;
 begin
+  { back to the start }
   if Position = FFirst then
   begin
     FPosition := FFirst;
@@ -395,6 +411,8 @@ begin
     Exit;
   end;
   Weight := 1.0;
+  { go on from the last position, or come back from the end if that is shorter
+    }
   if Position - FPosition <= FLast - Position then
     for P := FPosition to Position - 1 do
     begin
@@ -424,6 +442,7 @@ end;
 { The larger, the smaller the squared error of the two sides }
 function TGrower.Promise: Double;
 begin
+  { the rest of the squared error is the same for all splits }
   Result := FSumLeft * FSumLeft / FWeightLeft +
     Sqr(FSum - FSumLeft) / (FWeight - FWeightLeft);
 end;
@@ -434,6 +453,7 @@ var
   Pivot, Value: Single;
   I, J, Row: Integer;
 begin
+  { small parts are left to the insertion sort below }
   while Last - First > 16 do
   begin
     { the middle one of three }
@@ -453,6 +473,7 @@ begin
       while Values[J] > Pivot do
         Dec(J);
       if I <= J then
+      { the rows move along with their values }
       begin
         Value := Values[I];
         Values[I] := Values[J];
@@ -481,6 +502,7 @@ begin
     Value := Values[I];
     Row := Rows[I];
     J := I - 1;
+    { only a few steps, as the parts are nearly in order }
     while (J >= First) and (Values[J] > Value) do
     begin
       Values[J + 1] := Values[J];
@@ -501,6 +523,7 @@ begin
   FMissing := 0;
   if FHasMissing[Feature] then
   begin
+    { swap missing values to the end, where Last moves down }
     P := FFirst;
     Last := FLast - 1;
     while P <= Last do
@@ -508,6 +531,7 @@ begin
       if Math.IsNan(FX[Feature][FRows[Last]]) then
       begin
         Inc(FMissing);
+        { the value does not matter, but a NaN would disturb the comparisons }
         FValues[Last] := 0.0;
         Dec(Last);
         Continue;
@@ -528,10 +552,12 @@ begin
   else
     for P := FFirst to FLast - 1 do
       FValues[P] := FX[Feature][FRows[P]];
+  { nothing but missing values }
   if FMissing = FLast - FFirst then
     Exit(True);
   Last := FLast - FMissing - 1;
   SortBoth(FValues, FRows, FFirst, Last);
+  { with missing values there still is a split: present against missing }
   Result := (FMissing = 0) and
     (FValues[Last] <= Single(FValues[FFirst] + cSmallestStep));
 end;
@@ -540,6 +566,7 @@ procedure TGrower.MissingToTheLeft;
 var
   P, N: Integer;
 begin
+  { the others are held, and the missing ones move before them }
   N := FLast - FFirst - FMissing;
   for P := 0 to N - 1 do
   begin
@@ -567,6 +594,7 @@ var
 begin
   P := FFirst;
   Last := FLast;
+  { rows for the right side move to the end }
   while P < Last do
   begin
     Value := FX[Split.Feature][FRows[P]];
@@ -593,6 +621,7 @@ var
   P, I: Integer;
 begin
   Partition(Split);
+  { the rows are in another order now, so start from the beginning }
   MoveTo(FFirst);
   MoveTo(Split.Position);
   Squares := 0.0;
@@ -605,9 +634,12 @@ begin
     Squares := Squares + Weight * FY[I] * FY[I];
   end;
   WeightRight := FWeight - FWeightLeft;
+  { the variance on each side: the mean of the squares less the square of the
+    mean }
   Split.LeftImpurity := Squares / FWeightLeft - Sqr(FSumLeft / FWeightLeft);
   Split.RightImpurity := (FSquares - Squares) / WeightRight -
     Sqr((FSum - FSumLeft) / WeightRight);
+  { the fall of the variance, weighted by the share of the rows in this node }
   Split.Gain := FWeight / FTotal * (Impurity -
     WeightRight / FWeight * Split.RightImpurity -
     FWeightLeft / FWeight * Split.LeftImpurity);
@@ -624,6 +656,7 @@ var
   Held: Integer;
 begin
   Result := RandomBelow(Drawn, Unseen - Found);
+  { one of the features that were constant in a node above }
   if Result < Known then
   begin
     Held := FFeatures[Drawn];
@@ -632,6 +665,7 @@ begin
     Inc(Drawn);
     Exit(-1);
   end;
+  { skip those that were found constant in this node }
   Result := Result + Found;
 end;
 
@@ -670,6 +704,7 @@ begin
   Visited := 0;
   Found := 0;
   Drawn := 0;
+  { look at more features than MaxFeatures if the others were constant }
   while (Unseen > Constants) and ((Visited < FOptions.MaxFeatures) or
     (Visited <= Found + Drawn)) do
   begin
@@ -680,13 +715,16 @@ begin
     Feature := FFeatures[Place];
     if LoadSorted(Feature) then
     begin
+      { constant here, so constant in all nodes below as well }
       Exchange(FFeatures, Place, Constants);
       Inc(Found);
       Inc(Constants);
       Continue;
     end;
+    { looked at, so it moves to the end of the list }
     Dec(Unseen);
     Exchange(FFeatures, Unseen, Place);
+    { a second round only if there are missing values }
     Counted := FMissing > 0;
     for Side := 0 to Ord(Counted) do
     begin
@@ -696,15 +734,18 @@ begin
       MoveTo(FFirst);
       Last := FLast;
       if Side = 0 then
+        { the missing ones lie behind Last on the right }
         Last := FLast - FMissing;
       P := FFirst;
       if Side = 1 then
         P := FFirst + FMissing;
       while True do
       begin
+        { one split more for all present values against the missing ones }
         if (Side = 0) and (P = Last) then
           Break;
         Inc(P);
+        { no split between values that count as the same }
         while (P < Last) and
           (FValues[P] <= Single(FValues[P - 1] + cSmallestStep)) do
           Inc(P);
@@ -713,10 +754,12 @@ begin
         Before := P - 1;
         Lefts := P - FFirst;
         Rights := FLast - P;
+        { both sides need enough rows }
         if (Lefts < FOptions.MinSamplesLeaf) or
           (Rights < FOptions.MinSamplesLeaf) then
           Continue;
         MoveTo(P);
+        { weights of 0 do not count as rows }
         if (FWeightLeft <= 0.0) or (FWeight - FWeightLeft <= 0.0) then
           Continue;
         Now := Promise;
@@ -725,11 +768,15 @@ begin
           Highest := Now;
           Best.Feature := Feature;
           Best.Position := P;
+          { this split separates only missing from present }
           if P = Last then
             Middle := MathX.Inf
           else
           begin
+            { halves first, so that the sum cannot overflow }
             Middle := FValues[Before] / 2.0 + FValues[P] / 2.0;
+            { rounding could move the threshold up to the right value, which
+              would go left then }
             if Middle = FValues[P] then
               Middle := FValues[Before];
           end;
@@ -737,6 +784,7 @@ begin
           if Counted then
             Best.MissingLeft := Side = 1
           else
+            { without missing values here, later ones follow the larger side }
             Best.MissingLeft := Lefts > Rights;
         end;
       end;
@@ -745,6 +793,8 @@ begin
   if Best.Position >= 0 then
     FinishSplit(Best, Impurity);
   { The nodes below know the constant features of this one }
+  { the features of the nodes above go back to their places, and those found
+    here are noted }
   for P := 0 to Known - 1 do
     FFeatures[P] := FConstants[P];
   for P := Known to Known + Found - 1 do
@@ -778,6 +828,7 @@ begin
     FMissing := 0;
     Seen := False;
     Low := 0.0;
+    { the smallest and the largest value in the node }
     High := 0.0;
     for P := FFirst to FLast - 1 do
       if Math.IsNan(FX[Trial.Feature][FRows[P]]) then
@@ -791,6 +842,7 @@ begin
           High := Value;
         Seen := True;
       end;
+    { the feature is constant }
     if not Seen or ((FMissing = 0) and (High <= Single(Low +
       cSmallestStep))) then
     begin
@@ -802,12 +854,16 @@ begin
     Dec(Unseen);
     Exchange(FFeatures, Unseen, Place);
     Trial.MissingLeft := False;
+    { missing values go to a random side }
     if FMissing > 0 then
       Trial.MissingLeft := RandomBelow(0, 2) = 1;
+    { a random threshold instead of the best one }
     Trial.Threshold := (High - Low) * NextRandom / cLargestRandom + Low;
+    { with the largest value as threshold nothing would go right }
     if Trial.Threshold = High then
       Trial.Threshold := Low;
     Partition(Trial);
+    { count the rows of the left side }
     Trial.Position := FFirst;
     for P := FFirst to FLast - 1 do
       if Math.IsNan(FX[Trial.Feature][FRows[P]]) then
@@ -824,6 +880,7 @@ begin
     begin
       Highest := Now;
       if FMissing = 0 then
+        { without missing values here, later ones follow the larger side }
         Trial.MissingLeft := Trial.Position - FFirst >
           FLast - Trial.Position;
       Best := Trial;
@@ -831,6 +888,7 @@ begin
   end;
   if Best.Position >= 0 then
     FinishSplit(Best, Impurity);
+  { as in BestSplit }
   for P := 0 to Known - 1 do
     FFeatures[P] := FConstants[P];
   for P := Known to Known + Found - 1 do
@@ -849,6 +907,7 @@ var
   procedure Push(First, Last, Depth, Parent, Constants: Integer;
     IsLeft: Boolean; Impurity: Double);
   begin
+    { a stack of nodes, which grows when it is full }
     if Top = Length(Waiting) then
       SetLength(Waiting, 2 * Top + 8);
     Waiting[Top].First := First;
@@ -863,6 +922,7 @@ var
 
 begin
   NumpyRandom.Seed(Random, ASeed);
+  { scikit-learn draws the start of its own generator from numpy }
   FRandom := UInt32(NumpyRandom.RandInt(Random, 0, cLargestRandom));
   FW := W;
   FRows := nil;
@@ -870,6 +930,7 @@ begin
   N := 0;
   FTotal := 0.0;
   for I := 0 to High(FY) do
+    { rows with a weight of 0 take no part }
     if (W = nil) or (W[I] <> 0.0) then
     begin
       FRows[N] := I;
@@ -889,16 +950,20 @@ begin
   Used := 0;
   Waiting := nil;
   Top := 0;
+  { the root: all rows, no parent }
   Push(0, N, 0, -1, 0, False, 0.0);
+  { until no node is waiting }
   while Top > 0 do
   begin
     Dec(Top);
     Node := Waiting[Top];
     StartNode(Node.First, Node.Last);
+    { the variance of the root; the others know theirs from the split }
     if Node.Parent < 0 then
       Node.Impurity := FSquares / FWeight - Sqr(FSum / FWeight);
     if Used = Length(Result) then
       SetLength(Result, 2 * Used + 7);
+    { every node starts as a leaf }
     Result[Used].Feature := -1;
     Result[Used].Left := -1;
     Result[Used].Right := -1;
@@ -907,11 +972,13 @@ begin
     Result[Used].Cover := FWeight;
     Result[Used].Count := Node.Last - Node.First;
     Result[Used].Impurity := Node.Impurity;
+    { tell the parent where its child is }
     if Node.Parent >= 0 then
       if Node.IsLeft then
         Result[Node.Parent].Left := Used
       else
         Result[Node.Parent].Right := Used;
+    { deep enough, too few rows, or nothing left to explain }
     Leaf := ((FOptions.MaxDepth > 0) and (Node.Depth >= FOptions.MaxDepth))
       or (Node.Last - Node.First < FOptions.MinSamplesSplit)
       or (Node.Last - Node.First < 2 * FOptions.MinSamplesLeaf)
@@ -932,6 +999,8 @@ begin
       Result[Used].Gain := Split.Gain;
       if Split.MissingLeft then
         Result[Used].Missing := mrLeft;
+      { the right side first, so that the left one is taken next: the order of
+        scikit-learn }
       Push(Split.Position, Node.Last, Node.Depth + 1, Used, Node.Constants,
         False, Split.RightImpurity);
       Push(Node.First, Split.Position, Node.Depth + 1, Used, Node.Constants,
@@ -939,6 +1008,7 @@ begin
     end;
     Inc(Used);
   end;
+  { cut the spare room off }
   SetLength(Result, Used);
 end;
 
@@ -953,6 +1023,7 @@ begin
   for J := 0 to High(X) do
   begin
     SetLength(Result[J], Length(X[J]));
+    { the trees of scikit-learn work with single precision }
     for I := 0 to High(X[J]) do
       if Math.IsNan(X[J][I]) then
         Result[J][I] := Math.NaN
@@ -968,6 +1039,7 @@ function FeaturesToTry(Share: Double; Count: Integer): Integer;
 begin
   if not ((Share > 0.0) and (Share <= 1.0)) then
     raise EMlError.Create('MaxFeatures must be above 0 and at most 1');
+  { a share of the features, but at least one }
   Result := Math.Max(1, Trunc(Share * Count));
 end;
 
@@ -994,12 +1066,14 @@ begin
   Total := 0.0;
   for I := 0 to High(Tree) do
     if Tree[I].Feature >= 0 then
+      { what the split takes from the squared error }
       Result[Tree[I].Feature] := Result[Tree[I].Feature] +
         Tree[I].Cover * Tree[I].Impurity -
         Tree[Tree[I].Left].Cover * Tree[Tree[I].Left].Impurity -
         Tree[Tree[I].Right].Cover * Tree[Tree[I].Right].Impurity;
   for I := 0 to High(Result) do
     Total := Total + Result[I];
+  { a tree without splits has no importance }
   if Total > 0.0 then
     for I := 0 to High(Result) do
       Result[I] := Result[I] / Total;
@@ -1031,6 +1105,7 @@ begin
   Options.MinGain := MinGain;
   Options.RandomSplits := RandomSplits;
   Clear;
+  { single precision also for the forecasts }
   FSingle := True;
   FFeatureCount := Length(X);
   Grower := TGrower.Create(ToSingles(X), Y, Options);
@@ -1074,18 +1149,21 @@ var
   begin
     Node := FTrees[0][Index];
     Line := StringOfChar(' ', 2 * Depth) + Condition;
+    { a leaf: its value ends the line }
     if Node.Feature < 0 then
     begin
       Str(Node.Value: 0: 4, Limit);
       Text := Text + Line + Limit + LineEnding;
       Exit;
     end;
+    { a node: its condition without the colon, then both sides deeper }
     if Condition <> '' then
       Text := Text + Copy(Line, 1, Length(Line) - 2) + LineEnding;
     if Length(Names) > Node.Feature then
       Name := Names[Node.Feature]
     else
       Name := 'feature ' + IntToStr(Node.Feature);
+    { this split only separates missing values }
     if Math.IsInfinite(Node.Threshold) then
     begin
       Add(Node.Left, Depth + 1, Name + ' present: ');
@@ -1101,6 +1179,7 @@ begin
   if FTrees = nil then
     raise EMlError.Create('the model is not fitted yet');
   Text := '';
+  { -1, so that the first split is not indented }
   Add(0, -1, '');
   Result := Text;
 end;
@@ -1111,6 +1190,7 @@ constructor TRandomForest.Create(ATreeCount: Integer);
 begin
   inherited Create;
   TreeCount := ATreeCount;
+  { the defaults of scikit-learn }
   MinSamplesSplit := 2;
   MinSamplesLeaf := 1;
   MaxFeatures := 1.0;
@@ -1140,6 +1220,7 @@ begin
   Options.RandomSplits := False;
   Shares := nil;
   if W <> nil then
+  { shares that add up to 1, for the drawing }
   begin
     Total := Math.Sum(W);
     if not (Total > 0.0) then
@@ -1151,8 +1232,10 @@ begin
   Clear;
   FSingle := True;
   FFeatureCount := Length(X);
+  { the forecast is the mean of all trees }
   FFactor := 1.0 / TreeCount;
   NumpyRandom.Seed(Random, Seed);
+  { each tree has its own seed }
   Seeds := NumpyRandom.RandInts(Random, 0, cLargestRandom, TreeCount);
   Grower := TGrower.Create(ToSingles(X), Y, Options);
   try
@@ -1162,6 +1245,7 @@ begin
       Weights := W;
       if Bootstrap then
       begin
+        { draw as many rows as there are, some of them several times }
         NumpyRandom.Seed(Drawing, UInt32(Seeds[T]));
         if W = nil then
           Rows := NumpyRandom.RandInts(Drawing, 0, Length(Y), Length(Y))
@@ -1169,6 +1253,7 @@ begin
           Rows := NumpyRandom.ChoiceWeighted(Drawing, Shares, Length(Y));
         Weights := nil;
         SetLength(Weights, Length(Y));
+        { a row that was drawn twice counts double }
         for I := 0 to High(Rows) do
           Weights[Rows[I]] := Weights[Rows[I]] + 1.0;
       end;
@@ -1195,6 +1280,7 @@ begin
     for J := 0 to High(Result) do
       Result[J] := Result[J] + Part[J];
   end;
+  { the mean over all trees, again adding up to 1 }
   Total := Math.Sum(Result);
   if Total > 0.0 then
     for J := 0 to High(Result) do
@@ -1248,6 +1334,7 @@ begin
   else if Count = 2 then
     Result := 1.0
   else
+    { the harmonic number, approximated by the logarithm }
     Result := 2.0 * (Ln(Count - 1.0) + cEuler) -
       2.0 * (Count - 1.0) / Count;
 end;
@@ -1256,6 +1343,7 @@ constructor TIsolationForest.Create(AContamination: Double);
 begin
   inherited Create;
   Contamination := AContamination;
+  { the defaults of scikit-learn }
   TreeCount := 100;
   MaxSamples := 256;
 end;
@@ -1281,6 +1369,8 @@ begin
     raise EMlError.Create('TreeCount and MaxSamples must be at least 1');
   if not ((Contamination >= 0.0) and (Contamination <= 0.5)) then
     raise EMlError.Create('Contamination must lie between 0 and 0.5');
+  { the trees split at random, so any target will do that differs from row to
+    row }
   NumpyRandom.Seed(Random, Seed);
   Y := nil;
   SetLength(Y, Count);
@@ -1288,6 +1378,7 @@ begin
     Y[I] := NumpyRandom.RandomSample(Random);
   MachineLearning.CheckData(X, Y, nil);
   Samples := Math.Min(MaxSamples, Count);
+  { as deep as a balanced tree would be; outliers end up alone much earlier }
   Options.MaxDepth := 0;
   while (1 shl Options.MaxDepth) < Math.Max(Samples, 2) do
     Inc(Options.MaxDepth);
@@ -1297,10 +1388,12 @@ begin
   Options.MinGain := 0.0;
   Options.RandomSplits := True;
   Forest := TPlainForest.Create;
+  { a second Fit replaces the first forest }
   FreeAndNil(FForest);
   FForest := Forest;
   Forest.FSingle := True;
   Forest.FFeatureCount := Length(X);
+  { the same start again, as in scikit-learn }
   NumpyRandom.Seed(Random, Seed);
   Seeds := NumpyRandom.RandInts(Random, 0, cLargestRandom, TreeCount);
   SetLength(FLengths, TreeCount);
@@ -1310,6 +1403,7 @@ begin
     for T := 0 to TreeCount - 1 do
     begin
       NumpyRandom.Seed(Drawing, UInt32(Seeds[T]));
+      { each tree sees only a small sample, without repetitions }
       Rows := NumpyRandom.SampleDistinct(Drawing, Count, Samples);
       Weights := nil;
       SetLength(Weights, Count);
@@ -1324,6 +1418,7 @@ begin
       SetLength(FLengths[T], Length(Depths));
       for I := 0 to High(Depths) do
       begin
+        { several rows in a leaf: add the depth that they would still need }
         FLengths[T][I] := Depths[I] + MeanDepth(Forest.FTrees[T][I].Count);
         if Forest.FTrees[T][I].Feature >= 0 then
         begin
@@ -1336,6 +1431,7 @@ begin
     Grower.Free;
   end;
   FNormal := TreeCount * MeanDepth(Samples);
+  { the usual limit; with Contamination this share of the rows lies below it }
   FOffset := -0.5;
   if Contamination > 0.0 then
     FOffset := MachineLearning.Quantile(Scores(X), Contamination);
@@ -1356,10 +1452,12 @@ begin
   begin
     Leaf := FForest.Leaves(X, T);
     for I := 0 to High(Result) do
+      { the depths of all trees added up }
       Result[I] := Result[I] + FLengths[T][Leaf[I]];
   end;
   for I := 0 to High(Result) do
     if FNormal > 0.0 then
+      { short ways give values near -1, long ones near 0 }
       Result[I] := -Exp(-Ln(2.0) * Result[I] / FNormal)
     else
       Result[I] := -0.5;
@@ -1371,6 +1469,7 @@ var
 begin
   Result := Scores(X);
   for I := 0 to High(Result) do
+    { below 0 is an outlier }
     Result[I] := Result[I] - FOffset;
 end;
 
