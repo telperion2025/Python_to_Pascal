@@ -1184,7 +1184,7 @@ begin
     begin
       { check closing fence roughly }
       if MatchFence(Virtual[I], FC, FL, Content, FI) and
-        (FC = FenceCh) and (FL >= FenceLen) then
+        (FC = FenceCh) and (FL >= FenceLen) and (Content = '') then
         InFence := False;
       Inc(I);
       Continue;
@@ -1398,7 +1398,7 @@ function TMarkdownParser.ParseBlocks(
 var
   I, J, Lvl, Consumed, CloseLen, TmpI: Integer;
   L, Content, Info, Inner, ParaText: string;
-  FC: Char;
+  FC, CloseCh: Char;
   FL, FIndent: Integer;
   QL, PL, CodeLines: TStringArray;
   SetextLvl: Integer;
@@ -1434,8 +1434,8 @@ begin
       FoundClose := False;
       while I <= High(Lines) do
       begin
-        if MatchFence(Lines[I], FC, CloseLen, Content, TmpI) and
-          (CloseLen >= FL) and (Content = '') then
+        if MatchFence(Lines[I], CloseCh, CloseLen, Content, TmpI) and
+          (CloseCh = FC) and (CloseLen >= FL) and (Content = '') then
         begin
           FoundClose := True;
           Inc(I);
