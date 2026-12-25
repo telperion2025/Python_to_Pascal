@@ -11,7 +11,8 @@ uses
   SysUtils, Math, PyTypes, TestKit, MathX, Json, NumpyRandom, StatsModels,
   StatsTime, Tables, TablesTime, MachineLearning, MlLinear, MlTree, ForecastErrors,
   ForecastValidate, ForecastTransform, ForecastClean, ForecastCombine,
-  ForecastSteps, ForecastConformal, ForecastHierarchy, TablesFeatures;
+  ForecastSteps, ForecastConformal, ForecastHierarchy, TablesFeatures,
+  SeriesFeatures;
 
 {$I forecasttools_goldens.inc}
 
@@ -765,6 +766,74 @@ begin
   TablesFeatures.AddLags(T, 'y', [0], []);
 end;
 
+procedure TestSeriesFeatures;
+var
+  All: array of TDoubleArray;
+  X: SeriesFeatures.TFeatureTable;
+  Parts: SeriesFeatures.TPartition;
+  R: TNumpyRandom;
+  What: TSeriesFeature;
+  Seen: array[0..10] of Integer;
+  I, J: Integer;
+begin
+  All := nil;
+  SetLength(All, Length(Series) + 2);
+  for I := 0 to High(Series) do
+    All[I] := Series[I];
+  SetLength(All[6], 25);
+  for I := 0 to 24 do
+    All[6][I] := Round(Series[0][I] / 8) - 4;
+  All[7] := TDoubleArray.Create(1, 2, -3, 0.5, 9);
+  X := SeriesFeatures.FeatureTable(All, 100);
+  for I := 0 to High(X) do
+    Compare('traits ' + IntToStr(I), X[I]);
+  TestKit.CheckInt(Length(FtFeatures), Length(X[0]), 'traits: number');
+  for What in TSeriesFeature do
+    TestKit.CheckStr(FtFeatures[Ord(What)], SeriesFeatures.FeatureName(What),
+      'traits: name');
+
+  { constant, and without a single value above 0 }
+  X := SeriesFeatures.FeatureTable([TDoubleArray.Create(4, 4, 4, 4),
+    TDoubleArray.Create(0, 0, 0)]);
+  TestKit.CheckNear(0, X[0][Ord(sfSkewness)], 'constant: skewness');
+  TestKit.CheckNear(0, X[0][Ord(sfEntropy)], 'constant: entropy');
+  TestKit.CheckNear(1, X[0][Ord(sfAutocorrelation)], 'constant: lag');
+  TestKit.CheckNear(4, X[0][Ord(sfPercentile80)], 'constant: percentile');
+  TestKit.CheckNear(1.5, X[0][Ord(sfCentroid)], 'constant: centroid');
+  TestKit.CheckNear(0, X[1][Ord(sfCentroid)], 'zeros: centroid');
+
+  NumpyRandom.Seed(R, 4);
+  Parts := SeriesFeatures.RandomPartition(R, 11, 3);
+  TestKit.CheckInt(3, Length(Parts), 'random partition');
+  TestKit.CheckInt(4, Length(Parts[0]), 'random partition: first');
+  TestKit.CheckInt(3, Length(Parts[2]), 'random partition: last');
+  for I := 0 to High(Seen) do
+    Seen[I] := 0;
+  for I := 0 to High(Parts) do
+    for J := 0 to High(Parts[I]) do
+      Inc(Seen[Parts[I][J]]);
+  for I := 0 to High(Seen) do
+    TestKit.CheckInt(1, Seen[I], 'random partition: each once');
+  Parts := SeriesFeatures.PartitionBy([2, 0, 2, 2]);
+  TestKit.CheckInt(3, Length(Parts), 'partition by label');
+  TestKit.CheckInt(1, Parts[0][0], 'partition by label: 0');
+  TestKit.CheckInt(0, Length(Parts[1]), 'partition by label: 1');
+  TestKit.CheckInt(3, Parts[2][2], 'partition by label: 2');
+end;
+
+procedure BadSeries;
+begin
+  SeriesFeatures.FeaturesOf(TDoubleArray.Create(1, MathX.NaN, 2));
+end;
+
+procedure BadParts;
+var
+  R: TNumpyRandom;
+begin
+  NumpyRandom.Seed(R, 1);
+  SeriesFeatures.RandomPartition(R, 2, 3);
+end;
+
 procedure BadNames;
 begin
   ForecastHierarchy.MakeHierarchy([TStringArray.Create('a', 'a')]);
@@ -783,6 +852,8 @@ begin
   Expect(@BadBlocks, EStepsError, 'blocks');
   Expect(@BadWeights, ECombineError, 'weights');
   Expect(@BadLag, EFeatureError, 'lag');
+  Expect(@BadSeries, ESeriesFeatureError, 'missing value');
+  Expect(@BadParts, ESeriesFeatureError, 'too many groups');
   Expect(@BadNames, EHierarchyError, 'names');
 end;
 
@@ -801,6 +872,7 @@ begin
   TestSteps;
   TestConformal;
   TestHierarchy;
+  TestSeriesFeatures;
   TestBad;
   if TestKit.TestFinish > 0 then
     Halt(1);

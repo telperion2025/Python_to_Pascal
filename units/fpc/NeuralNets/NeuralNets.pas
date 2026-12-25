@@ -16,7 +16,9 @@ unit NeuralNets;
   normalization, convolution), NeuralRecurrent (RNN, LSTM, GRU),
   NeuralAttention (attention, transformers), NeuralTraining (losses,
   optimizers, schedules) and NeuralSeries (windows over time series and
-  models that forecast them).
+  models that forecast them). The networks made for forecasting, such as
+  N-BEATS and the Temporal Fusion Transformer, are in the folder
+  NeuralForecast.
 
   A TGraph makes the tensors of one step, owns them and frees them with
   Clear. Parameters belong to the layers and outlive it. While Recording is

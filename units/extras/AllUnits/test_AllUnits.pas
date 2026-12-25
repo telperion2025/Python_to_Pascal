@@ -59,7 +59,7 @@ uses
   MlSearch, MlTree, NumpyRandom, TablesLearn,
   ForecastClean, ForecastCombine, ForecastConformal, ForecastErrors,
   ForecastHierarchy, ForecastSteps, ForecastTransform, ForecastValidate,
-  TablesFeatures,
+  TablesFeatures, SeriesFeatures,
   NeuralNets, NeuralLayers, NeuralRecurrent, NeuralAttention,
   NeuralTraining, NeuralSeries, NeuralBeats, NeuralMixers, NeuralFormers,
   NeuralFusion,

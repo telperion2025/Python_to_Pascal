@@ -67,6 +67,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/ForecastTools/ForecastSteps \
     units/fpc/ForecastTools/ForecastTransform \
     units/fpc/ForecastTools/ForecastValidate \
+    units/fpc/ForecastTools/SeriesFeatures \
     units/fpc/ForecastTools/TablesFeatures \
     units/fpc/FormatX/FormatX \
     units/fpc/Fractions/Fractions \

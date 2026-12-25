@@ -249,10 +249,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   LightGBM 4.7, NGBoost 0.7, Optuna 5.1 and shap 0.54. Not covered:
   classification. **Forecasting tools added 2026-12-25** (ForecastTools
   with ForecastErrors, ForecastValidate, ForecastClean, ForecastTransform,
-  TablesFeatures, ForecastCombine, ForecastSteps, ForecastConformal and
+  TablesFeatures, SeriesFeatures, ForecastCombine, ForecastSteps, ForecastConformal and
   ForecastHierarchy): chapters 1 to 7, 9 and 17 to 20 of the forecasting
-  book, checked against pandas, SciPy, statsmodels, scikit-learn and
-  hierarchicalforecast 1.5.3. **Neural networks added 2026-12-25**
+  book, checked against pandas, SciPy, statsmodels, scikit-learn,
+  tsfel 0.3.0 and hierarchicalforecast 1.5.3. **Neural networks added 2026-12-25**
   (NeuralNets with NeuralLayers, NeuralRecurrent, NeuralAttention,
   NeuralTraining and NeuralSeries; NeuralForecast with NeuralBeats,
   NeuralMixers, NeuralFormers and NeuralFusion): chapters 11 to 17 of that
