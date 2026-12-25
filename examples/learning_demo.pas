@@ -52,7 +52,10 @@ begin
     Heat := 20.0 + 1.5 * Math.Max(0.0, 15.0 - Temperature[I]);
     if I mod 7 >= 5 then
       Heat := Heat * 1.2;
-    Used[I] := Math.RoundTo(Heat + NumpyRandom.Normal(R, 0, 1.5), -2);
+    { Quarters are exact in binary. With other fractions the last digit may
+      differ between processors, which is enough for a tree to choose the
+      other one of two equally good splits. }
+    Used[I] := Round(4.0 * (Heat + NumpyRandom.Normal(R, 0, 1.5))) / 4.0;
     { df['used'].shift(1), shift(7) }
     Lag1[I] := Tables.TableNaN;
     Lag7[I] := Tables.TableNaN;
