@@ -65,6 +65,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Getpass/Getpass \
     units/fpc/Glob/Glob \
     units/fpc/GraphLib/GraphLib \
+    units/fpc/Graphviz/Graphviz \
     units/fpc/GzipX/GzipX \
     units/fpc/HarnessX/HarnessX \
     units/fpc/HashLib/HashLib \
@@ -113,9 +114,12 @@ units=units/fpc/Abc/Abc \
     units/fpc/Mmap/Mmap \
     units/fpc/Multiprocessing/Multiprocessing \
     units/fpc/NDArray/NDArray \
+    units/fpc/NetFlow/NetFlow \
+    units/fpc/NetFlow/SFlow \
     units/fpc/NetX/NetX \
     units/fpc/NetX/NetXSockets \
     units/fpc/Netrc/Netrc \
+    units/fpc/Nmap/Nmap \
     units/fpc/Nntplib/Nntplib \
     units/fpc/NtUrl2Path/NtUrl2Path \
     units/fpc/Numbers/Numbers \
@@ -171,6 +175,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Shutil/Shutil \
     units/fpc/Signal/Signal \
     units/fpc/Smtplib/Smtplib \
+    units/fpc/Snmp/Snmp \
     units/fpc/SocketServer/SocketServer \
     units/fpc/SocketX/SocketX \
     units/fpc/Sqlite3/Sqlite3 \
@@ -304,6 +309,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Getpass \
     -Fu./units/fpc/Glob \
     -Fu./units/fpc/GraphLib \
+    -Fu./units/fpc/Graphviz \
     -Fu./units/fpc/GzipX \
     -Fu./units/fpc/HarnessX \
     -Fu./units/fpc/HashLib \
@@ -339,8 +345,10 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Mmap \
     -Fu./units/fpc/Multiprocessing \
     -Fu./units/fpc/NDArray \
+    -Fu./units/fpc/NetFlow \
     -Fu./units/fpc/NetX \
     -Fu./units/fpc/Netrc \
+    -Fu./units/fpc/Nmap \
     -Fu./units/fpc/Nntplib \
     -Fu./units/fpc/NtUrl2Path \
     -Fu./units/fpc/Numbers \
@@ -379,6 +387,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Shutil \
     -Fu./units/fpc/Signal \
     -Fu./units/fpc/Smtplib \
+    -Fu./units/fpc/Snmp \
     -Fu./units/fpc/SocketServer \
     -Fu./units/fpc/SocketX \
     -Fu./units/fpc/Sqlite3 \

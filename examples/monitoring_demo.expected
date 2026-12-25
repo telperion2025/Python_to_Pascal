@@ -1,0 +1,16 @@
+Router r1.example.net
+  .1.3.6.1.2.1.1.1.0 = STRING: "a made-up router"
+  Gi0/1: 800 kbit/s
+  Gi0/2: 200 kbit/s
+Flows
+  10.0.0.5:40000 -> 192.0.2.8:443 tcp 90 packets 120000 bytes
+Busiest hosts
+  10.0.0.5 124000 bytes
+  10.0.0.7 70 bytes
+graph network {
+	node [shape=box]
+	r1 [label="edge router"]
+	r1 -- r2 [label="Gi0/1"]
+	r1 -- s1 [label="Gi0/2"]
+	r2 -- s1
+}
