@@ -273,6 +273,9 @@ Repo units that are not ports of a stdlib module.
 | Forecast | usable | forecasts: exponential smoothing with AutoETS, ARIMA with AutoARIMA, naive ones, for a series or each series of a table, checked against statsforecast and statsmodels |
 | Indicators | usable | technical indicators of prices: moving averages, RSI, MACD, Bollinger bands, stochastic oscillator, ATR, ADX, SuperTrend, volatility and crossings, for a series or each series of a table, checked against TA-Lib, VectorBT and pandas |
 | Backtest | usable | backtests of one asset from signals, choice of parameters, walk-forward tests, and the performance and risk of returns (Sharpe, Sortino, drawdowns, value at risk), checked against VectorBT, Empyrical and Pyfolio |
+| Cryptography | usable | encryption, signatures, keys and key derivation over OpenSSL in the shape of Python's cryptography package, with Fernet, checked against cryptography and pycryptodome |
+| Ssh | usable | SSH client and server in the shape of paramiko, with keys, known_hosts, SFTP and an audit of a server's algorithms, tried against OpenSSH and paramiko |
+| Asn1 | usable | ASN.1 values in BER and DER: encoder and reader |
 | OnnxRuntime | experimental | binding to ONNX Runtime 1.20 C API; 17 checks |
 | MachineX | experimental | simulated MicroPython machine HAL |
 | HarnessX | experimental | telnet harness session layer |

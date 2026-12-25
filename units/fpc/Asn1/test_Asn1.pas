@@ -115,8 +115,9 @@ begin
       Got := E.Message;
   end;
   TestKit.CheckStr('2 bytes are left over', Got, 'left over');
-  for Bad in ['', '1', '1.', '1.2.x', '3.1', '1.40', '1..2', '1.-2',
-    '1.2.99999999999999999999'] do
+  { not a list in the for itself: FPC cuts its strings to one length }
+  for Bad in TStringArray.Create('', '1', '1.', '1.2.x', '3.1', '1.40',
+    '1..2', '1.-2', '1.2.99999999999999999999') do
   begin
     Got := 'accepted';
     try
@@ -127,7 +128,8 @@ begin
     end;
     TestKit.CheckStr('refused', Got, 'oid ' + Bad);
   end;
-  for Bad in ['', #$86, #$81#$81#$81#$81#$81#$81#$81#$81#$81#$81#1] do
+  for Bad in TStringArray.Create('', #$86,
+    #$81#$81#$81#$81#$81#$81#$81#$81#$81#$81#1) do
   begin
     Got := 'accepted';
     try
