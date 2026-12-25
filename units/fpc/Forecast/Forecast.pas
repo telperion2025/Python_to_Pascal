@@ -81,6 +81,8 @@ var
   I: Integer;
   Largest: Double;
 begin
+  { Every model needs some values to learn from; What names it in the message
+    }
   if Length(Y) < MinCount then
     raise EForecastError.CreateFmt('%s needs at least %d values, not %d',
       [What, MinCount, Length(Y)]);
@@ -90,6 +92,8 @@ begin
     if Math.IsNan(Y[I]) or Math.IsInfinite(Y[I]) then
       raise EForecastError.CreateFmt('%s: value %d is missing or infinite',
         [What, I]);
+    { The size of the series, for the two checks below. Squares of the values
+      must stay within the range of Double. }
     Largest := Math.Max(Largest, System.Abs(Y[I]));
   end;
   if Largest > cLargest then
@@ -108,6 +112,7 @@ function IsConstantSeries(const Y: TDoubleArray): Boolean;
 var
   I: Integer;
 begin
+  { Compared with the first value; one difference is enough }
   for I := 1 to High(Y) do
     if Y[I] <> Y[0] then
       Exit(False);
@@ -120,6 +125,7 @@ var
   I: Integer;
   Q: Double;
 begin
+  { A level of 100 percent would need infinite limits }
   if Math.IsNan(Level) or (Level < 0.0) or (Level >= 100.0) then
     raise EForecastError.Create('the level must lie between 0 and 100');
   Result.Mean := Mean;
@@ -127,8 +133,11 @@ begin
   Result.Lower := nil;
   Result.Upper := nil;
   Result.Level := Level;
+  { 0 means that no limits are wanted }
   if Level = 0.0 then
     Exit;
+  { How many deviations on each side enclose Level percent of a normal
+    distribution, for instance 1.96 for 95 }
   Q := StatsModels.NormPpf(0.5 + Level / 200.0);
   SetLength(Result.Lower, Length(Mean));
   SetLength(Result.Upper, Length(Mean));
@@ -150,6 +159,8 @@ var
 begin
   N := Length(Y);
   Sum := 0.0;
+  { The errors that this method would have made in the past: each value
+    against the one a season before }
   for I := Period to N - 1 do
     Sum := Sum + Sqr(Y[I] - Y[I - Period]);
   Sigma := 0.0;
@@ -159,7 +170,10 @@ begin
   SetLength(StdErr, Horizon);
   for I := 0 to Horizon - 1 do
   begin
+    { The last season once more, as often as needed }
     Mean[I] := Y[N - Period + I mod Period];
+    { A full season further on, one more error of the same size adds to the
+      variance }
     StdErr[I] := Sigma * System.Sqrt(I div Period + 1);
   end;
   Result := MakeForecast(Mean, StdErr, Level);
@@ -171,6 +185,7 @@ function Naive(const Y: TDoubleArray; Horizon: Integer; Level: Double):
 begin
   CheckHorizon(Horizon);
   CheckSeries(Y, 1, 'Naive');
+  { A season of one step: the last value stays }
   Result := RepeatLast(Y, 1, Horizon, Level);
 end;
 
@@ -181,6 +196,7 @@ begin
   CheckHorizon(Horizon);
   if Period < 1 then
     raise EForecastError.Create('the period must be at least 1');
+  { One full season is needed, as it is what gets repeated }
   CheckSeries(Y, Period, 'SeasonalNaive');
   Result := RepeatLast(Y, Period, Horizon, Level);
 end;
@@ -198,6 +214,8 @@ begin
     raise EForecastError.Create('the window must be at least 1');
   CheckSeries(Y, Window, 'MovingAverage');
   N := Length(Y);
+  { The forecasts are written behind the values, since the later windows reach
+    into them }
   Values := Copy(Y);
   SetLength(Values, N + Horizon);
   for I := N to N + Horizon - 1 do
@@ -208,6 +226,7 @@ begin
     Values[I] := Sum / Window;
   end;
   Mean := Copy(Values, N, Horizon);
+  { The method says nothing about its errors, so there are no limits }
   Result := MakeForecast(Mean, nil, 0.0);
 end;
 

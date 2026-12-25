@@ -77,10 +77,13 @@ var
   I: Integer;
 begin
   Result := X[0];
+  { The new value counts Alpha, all before it together the rest }
   for I := 1 to High(X) do
     Result := Alpha * X[I] + (1.0 - Alpha) * Result;
 end;
 
+{ The errors of the same smoothing, one step ahead: each value against the
+  level before it }
 function SquaredErrors(const X: TDoubleArray; Alpha: Double): Double;
 var
   Level: Double;
@@ -104,11 +107,15 @@ var
 begin
   A := 0.1;
   B := 0.3;
+  { The golden section divides the range so that one of the two inner points
+    can be used again after each step }
   C := B - (B - A) / cGolden;
   D := A + (B - A) / cGolden;
   ErrorC := SquaredErrors(X, C);
   ErrorD := SquaredErrors(X, D);
   while Abs(B - A) >= 1e-12 do
+    { The lower error tells which end to give up; the point that stays moves
+      over and only one new error is computed }
     if ErrorC < ErrorD then
     begin
       B := D;
@@ -126,10 +133,13 @@ begin
       ErrorD := SquaredErrors(X, D);
     end
     else
+      { Equal errors: the range can not be narrowed any more }
       Break;
   Result := Smoothed(X, 0.5 * (A + B));
 end;
 
+{ Series with many zeros are easier to forecast in two parts: how much is
+  sold, and how often }
 { The sales, and the steps from one to the next }
 procedure Split(const Y: TDoubleArray; out Sizes, Gaps: TDoubleArray);
 var
@@ -139,6 +149,7 @@ begin
   Gaps := nil;
   SetLength(Sizes, Length(Y));
   SetLength(Gaps, Length(Y));
+  { The first gap counts from before the start of the series }
   Last := -1;
   Count := 0;
   for I := 0 to High(Y) do
@@ -159,11 +170,14 @@ var
   Sums: TDoubleArray;
   First, I: Integer;
 begin
+  { The sums must end with the last value, so the first few values are left
+    out when Size does not fit }
   First := Length(Y) mod Size;
   Sums := nil;
   SetLength(Sums, Length(Y) div Size);
   for I := First to High(Y) do
     Sums[(I - First) div Size] := Sums[(I - First) div Size] + Y[I];
+  { Back from a sum over Size steps to one step }
   Result := BestSmoothed(Sums) / Size;
 end;
 
@@ -184,24 +198,31 @@ var
 begin
   Forecast.CheckHorizon(Horizon);
   CheckDemand(Y);
+  { The conditions are written with "not" to refuse NaN as well }
   if (Method = imTsb) and not ((SizeAlpha > 0.0) and (SizeAlpha <= 1.0) and
     (ChanceAlpha > 0.0) and (ChanceAlpha <= 1.0)) then
     raise EForecastError.Create('the smoothing must be above 0 and at ' +
       'most 1');
   Split(Y, Sizes, Gaps);
+  { Without any sale the forecast is 0 }
   Value := 0.0;
   if Sizes <> nil then
     case Method of
       imCroston, imSba:
       begin
+        { The usual size over the usual distance: the demand per step }
         Value := Smoothed(Sizes, 0.1) / Smoothed(Gaps, 0.1);
         if Method = imSba then
+          { Croston's quotient is a little too high; this is the correction of
+            Syntetos and Boylan for Alpha 0.1 }
           Value := 0.95 * Value;
       end;
       imCrostonOptimized:
         Value := BestSmoothed(Sizes) / BestSmoothed(Gaps);
       imTsb:
       begin
+        { Here the chance of a sale on a day is smoothed, not the distance, so
+          that it falls when no sale comes for a long time }
         Chances := nil;
         SetLength(Chances, Length(Y));
         for I := 0 to High(Y) do
@@ -211,16 +232,20 @@ begin
       end;
       imAdida, imImapa:
       begin
+        { Sums over so many steps hold about one sale each, so few of them are
+          0 }
         Size := Round(StatsModels.StatsMean(Gaps));
         if Method = imAdida then
           Value := FromSums(Y, Size)
         else
+          { IMAPA: the mean of the forecasts from all sizes up to that one }
           for I := 1 to Size do
             Value := Value + FromSums(Y, I) / Size;
       end;
     end;
   Mean := nil;
   SetLength(Mean, Horizon);
+  { The same demand is expected for every step }
   for I := 0 to Horizon - 1 do
     Mean[I] := Value;
   Result := Forecast.MakeForecast(Mean, nil, 0.0);
@@ -237,11 +262,15 @@ begin
   Split(Y, Sizes, Gaps);
   if Length(Sizes) < 2 then
     raise EForecastError.Create('DemandPattern needs two sales or more');
+  { How many steps there are for each sale }
   Interval := Length(Y) / Length(Sizes);
   Mean := StatsModels.StatsMean(Sizes);
   Variation := 0.0;
   for I := 0 to High(Sizes) do
+    { The squared coefficient of variation of the sizes: how unequal the sales
+      are }
     Variation := Variation + Sqr(Sizes[I] / Mean - 1.0) / High(Sizes);
+  { The bounds of Syntetos and Boylan divide the demand into four kinds }
   if Interval < 1.32 then
     if Variation < 0.49 then
       Result := dpSmooth
