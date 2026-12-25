@@ -194,6 +194,8 @@ begin
   Count := 0;
   Mean := 0.0;
   Std := 0.0;
+  { Kept to tell whether all values are the same, which the rounded squares
+    can not do }
   Lowest := Math.Infinity;
   Highest := -Lowest;
   for I := 0 to High(X) do
@@ -204,6 +206,7 @@ begin
       Highest := Math.Max(Highest, X[I]);
       Inc(Count);
     end;
+  { Without a value there is neither a mean nor a deviation }
   if Count = 0 then
   begin
     Mean := MathX.NaN;
@@ -216,6 +219,7 @@ begin
     Std := MathX.NaN;
     Exit;
   end;
+  { All equal: the deviation is exactly 0 }
   if Lowest = Highest then
     Exit;
   for I := 0 to High(X) do
@@ -232,14 +236,17 @@ var
 begin
   Result := nil;
   SetLength(Result, Length(X));
+  { The places of the values in ascending order }
   Order := StatsModels.StatsArgSort(X);
   I := 0;
   while I <= High(X) do
   begin
+    { I to J are the places of equal values }
     J := I;
     while (J < High(X)) and (X[Order[J + 1]] = X[Order[I]]) do
       Inc(J);
     for K := I to J do
+      { The mean of the ranks I + 1 to J + 1 }
       Result[Order[K]] := 0.5 * (I + J) + 1.0;
     I := J + 1;
   end;
@@ -260,12 +267,15 @@ begin
   Sxy := 0.0;
   for I := 0 to High(X) do
   begin
+    { The squares of each side and the products of both, around the means }
     Sxx := Sxx + Sqr(X[I] - MeanX);
     Syy := Syy + Sqr(Y[I] - MeanY);
     Sxy := Sxy + (X[I] - MeanX) * (Y[I] - MeanY);
   end;
+  { A side that does not vary has no direction to compare with }
   if (Sxx = 0.0) or (Syy = 0.0) then
     Exit(MathX.NaN);
+  { Rounding could lead just past 1 }
   Result := EnsureRange(Sxy / (Sqrt(Sxx) * Sqrt(Syy)), -1.0, 1.0);
 end;
 
@@ -273,6 +283,7 @@ end;
 function BarEnd(const Data: TFactorData; First: Integer): Integer;
 begin
   Result := First + 1;
+  { The rows are sorted by bar, so those of one bar stand together }
   while (Result <= High(Data.Bars)) and
     (Data.Bars[Result] = Data.Bars[First]) do
     Inc(Result);
@@ -287,6 +298,7 @@ begin
   SetLength(Result, Length(Data.Bars) + 1);
   Count := 0;
   Row := 0;
+  { From the start of one bar to that of the next }
   while Row <= High(Data.Bars) do
   begin
     Result[Count] := Row;
@@ -300,6 +312,7 @@ end;
 procedure CheckGroups(const Data: TFactorData; Needed: Boolean);
   { entry point }
 begin
+  { Data without rows can not show whether they have groups, so they pass }
   if Needed and (Data.Groups = nil) and (Length(Data.Bars) > 0) then
     raise EFactorError.Create('the factor data have no groups');
 end;
@@ -310,6 +323,8 @@ function CleanOptions(Quantiles: Integer): TCleanOptions;
 begin
   Result := Default(TCleanOptions);
   Result.Quantiles := Quantiles;
+  { The defaults of Alphalens: returns more than 20 deviations away are
+    dropped, and at most 35 percent of the values may get lost }
   Result.FilterZ := 20.0;
   Result.MaxLoss := 0.35;
 end;
@@ -322,14 +337,18 @@ var
   Place, Rest, Step: Double;
   Below: Integer;
 begin
+  { There and back: NumPy is asked for percentiles, and these steps round like
+    it does }
   Q := Q * 100.0;
   Q := Q / 100.0;
+  { Usually between two values }
   Place := (Length(Sorted) - 1) * Q;
   Below := Trunc(Place);
   if Below >= High(Sorted) then
     Exit(Sorted[High(Sorted)]);
   Rest := Place - Below;
   Step := Sorted[Below + 1] - Sorted[Below];
+  { NumPy goes from the nearer side, for the smaller error }
   if Rest >= 0.5 then
     Result := Sorted[Below + 1] - Step * (1.0 - Rest)
   else
@@ -347,6 +366,7 @@ begin
   Step := (Last - First) / N;
   for I := 0 to N do
     Result[I] := I * Step + First;
+  { The last edge exactly, without the rounding of the steps }
   Result[N] := Last;
 end;
 
@@ -359,16 +379,20 @@ var
 begin
   Bins := nil;
   SetLength(Bins, Length(X));
+  { Edges must ascend; equal ones come from many equal values }
   for J := 1 to High(Edges) do
     if Edges[J] <= Edges[J - 1] then
       Exit(False);
   for I := 0 to High(X) do
   begin
     J := 0;
+    { A bin holds its upper edge, but not its lower one }
     while (J <= High(Edges)) and (Edges[J] < X[I]) do
       Inc(J);
+    { Above the last edge: outside }
     if J > High(Edges) then
       J := 0;
+    { Else the lowest value would fall out of the first quantile }
     if WithLowest and (X[I] = Edges[0]) then
       J := 1;
     Bins[I] := J;
@@ -386,6 +410,7 @@ var
   Lowest, Highest: Double;
 begin
   Bins := nil;
+  { No values, or none to split into }
   if (Length(X) = 0) or (Parts < 1) then
     Exit(False);
   Order := StatsModels.StatsArgSort(X);
@@ -393,12 +418,15 @@ begin
   SetLength(Sorted, Length(X));
   for I := 0 to High(X) do
     Sorted[I] := X[Order[I]];
+  { Given edges are used as they are }
   if Options.BinEdges <> nil then
     Exit(PutInBins(X, Options.BinEdges, False, Bins));
+  { Bins of equal width between the lowest and the highest value }
   if Options.Bins > 0 then
   begin
     Lowest := Sorted[0];
     Highest := Sorted[High(Sorted)];
+    { One value only: bins need some room, as in pandas }
     if Lowest = Highest then
     begin
       { a small room around the only value }
@@ -417,10 +445,14 @@ begin
     else
     begin
       Edges := EvenEdges(Lowest, Highest, Parts);
+      { A little more room at the lower end, as the first bin does not hold
+        its lower edge }
       Edges[0] := Edges[0] - (Highest - Lowest) * 0.001;
     end;
     Exit(PutInBins(X, Edges, False, Bins));
   end;
+  { Else quantiles: the edges are parts of the number of values, turned into
+    values below }
   if Options.QuantileEdges <> nil then
     Edges := Copy(Options.QuantileEdges)
   else
@@ -440,15 +472,19 @@ var
 begin
   Result := nil;
   SetLength(Result, Length(X));
+  { Bins, when given, take the place of quantiles }
   Parts := Options.Quantiles;
   if Options.Bins > 0 then
     Parts := Options.Bins;
   if not Options.ZeroAware then
   begin
+    { When the split fails all rows of this day keep 0, which means none }
     if SplitValues(X, Options, Parts, Bins) then
       Result := Bins;
     Exit;
   end;
+  { Values below 0 and the others are split apart, each into half of the
+    quantiles, so that the middle edge is exactly 0 }
   Half := Parts div 2;
   for Side := 0 to 1 do
   begin
@@ -457,6 +493,7 @@ begin
   end;
   for I := 0 to High(X) do
   begin
+    { Rows remembers where each value came from }
     Side := Ord(X[I] >= 0.0);
     SetLength(Rows[Side], Length(Rows[Side]) + 1);
     Rows[Side][High(Rows[Side])] := I;
@@ -474,6 +511,7 @@ begin
     end;
     for I := 0 to High(Bins) do
       if Bins[I] > 0 then
+        { The upper half continues the numbers of the lower one }
         Result[Rows[Side][I]] := Bins[I] + Side * Half;
   end;
 end;
@@ -485,6 +523,7 @@ procedure CheckEdges(const Edges: TDoubleArray; const Name: string);
 var
   I: Integer;
 begin
+  { nil: not given, which is allowed }
   if Edges = nil then
     Exit;
   if Length(Edges) < 2 then
@@ -521,6 +560,8 @@ begin
     raise EFactorError.Create('ByGroup needs groups');
 end;
 
+{ The return from each bar to Period bars later, written beside the earlier
+  bar }
 { prices.ffill().pct_change(Period).shift(-Period), without the values
   that are too far off }
 function ForwardOf(const Close: TDoubleArray; Period: Integer;
@@ -530,6 +571,7 @@ var
   I, Count: Integer;
   Mean, Std: Double;
 begin
+  { A missing price is that of the bar before }
   Filled := Copy(Close);
   for I := 1 to High(Filled) do
     if Math.IsNan(Filled[I]) then
@@ -539,15 +581,19 @@ begin
   for I := 0 to High(Result) do
   begin
     Result[I] := MathX.NaN;
+    { Both ends must exist, and the price must not be 0 }
     if (I + Period <= High(Filled)) and not Math.IsNan(Filled[I]) then
       if Filled[I] <> 0.0 then
         Result[I] := Filled[I + Period] / Filled[I] - 1.0;
   end;
+  { 0 or less turns the filter off }
   if (FilterZ <= 0.0) or (Factor = nil) then
     Exit;
+  { Over all bars of this asset }
   MeanStd(Result, Mean, Std, Count);
   if Count < 2 then
     Exit;
+  { Returns far out are more likely errors in the data than real }
   for I := 0 to High(Result) do
     if not Math.IsNan(Result[I]) then
       if Abs(Result[I] - Mean) > FilterZ * Std then
@@ -571,6 +617,8 @@ var
   Bins, Starts: TIntArray;
   Complete: Boolean;
 
+  { All columns of the data have the same length, so they grow and shrink
+    together }
   procedure Resize(Count: Integer);
   var
     K: Integer;
@@ -600,6 +648,7 @@ begin
     if Periods[I] < 1 then
       raise EFactorError.CreateFmt('a period must be at least 1, not %d',
         [Periods[I]]);
+    { Sorted by insertion while they are copied; there are only a few }
     J := Length(Result.Periods);
     SetLength(Result.Periods, J + 1);
     while (J > 0) and (Result.Periods[J - 1] > Periods[I]) do
@@ -611,6 +660,7 @@ begin
   end;
   SetLength(Forward, Length(Result.Periods));
   SetLength(Result.Forward, Length(Result.Periods));
+  { For each period and each asset the returns that follow each bar }
   for P := 0 to High(Forward) do
   begin
     SetLength(Forward[P], Length(Close));
@@ -619,16 +669,21 @@ begin
         Options.FilterZ, Factor[I]);
   end;
   { the rows that are complete }
+  { Room for every pair of asset and bar; cut later to those in use }
   Resize(Length(Factor) * Bars);
   Row := 0;
   Total := 0;
+  { By bar first, then by asset: the other routines count on this order }
   for J := 0 to Bars - 1 do
     for I := 0 to High(Factor) do
     begin
       if Math.IsNan(Factor[I][J]) then
         Continue;
+      { Only bars with a factor count for the loss }
       Inc(Total);
       Complete := True;
+      { A row needs its return for every period, so the periods all speak of
+        the same rows }
       for P := 0 to High(Forward) do
         Complete := Complete and not Math.IsNan(Forward[P][I][J]);
       if not Complete then
@@ -645,13 +700,16 @@ begin
   Resize(Row);
   { their quantiles }
   LastGroup := 0;
+  { Without groups all assets are group 0 }
   if Options.ByGroup then
     for I := 0 to High(Options.Groups) do
       LastGroup := Math.Max(LastGroup, Options.Groups[I]);
   Starts := BarStarts(Result);
+  { Each bar is split into quantiles by itself, with ByGroup also each group }
   for J := 0 to High(Starts) - 1 do
     for Group := 0 to LastGroup do
     begin
+      { The rows of this bar and group, and their factors }
       SetLength(Members, 0);
       SetLength(Values, 0);
       for I := Starts[J] to Starts[J + 1] - 1 do
@@ -663,11 +721,13 @@ begin
           Values[High(Values)] := Result.Values[I];
         end;
       Bins := SplitAll(Values, Options);
+      { Back to the rows they came from }
       for I := 0 to High(Members) do
         Result.Quantiles[Members[I]] := Bins[I];
     end;
   { without those that have none }
   Kept := 0;
+  { The rows that stay move to the front; Kept is never beyond I }
   for I := 0 to Row - 1 do
     if Result.Quantiles[I] > 0 then
     begin
@@ -684,6 +744,7 @@ begin
   Resize(Kept);
   if Total = 0 then
     raise EFactorError.Create('the factor has no values');
+  { How much was lost: missing returns and days that could not be split }
   Result.Loss := (Total - Kept) / Total;
   if Result.Loss > Options.MaxLoss then
     raise EFactorError.CreateFmt('%d percent of the factor values are ' +
@@ -693,6 +754,7 @@ begin
       Round(100.0 * Options.MaxLoss)]);
 end;
 
+{ The highest number in use, which can be lower than the one asked for }
 function QuantileCount(const Data: TFactorData): Integer;
 var
   I: Integer;
@@ -721,9 +783,12 @@ begin
   Starts := BarStarts(Data);
   for P := 0 to High(Result) do
   begin
+    { The means are always taken from Data, so the copy can be written to }
     Result[P] := Copy(Data.Forward[P]);
     Done := nil;
     SetLength(Done, Length(Data.Bars));
+    { Goes over the rows of each bar; the first one of a group handles all of
+      it }
     for J := 0 to High(Starts) - 1 do
       for I := Starts[J] to Starts[J + 1] - 1 do
       begin
@@ -731,6 +796,7 @@ begin
           Continue;
         Mean := 0.0;
         Count := 0;
+        { First the mean of the bar or group }
         for K := I to Starts[J + 1] - 1 do
           if Same(I, K) then
           begin
@@ -738,6 +804,7 @@ begin
             Inc(Count);
           end;
         Mean := Mean / Count;
+        { Then take it off each member }
         for K := I to Starts[J + 1] - 1 do
           if Same(I, K) then
           begin
@@ -755,10 +822,12 @@ var
   J: Integer;
 begin
   Result.Periods := Copy(Data.Periods);
+  { High(Starts) is the number of bars, as Starts has one entry more }
   Result.Values := Factors.NewPanel(Length(Data.Periods), High(Starts));
   Result.Bars := nil;
   SetLength(Result.Bars, High(Starts));
   for J := 0 to High(Result.Bars) do
+    { The number of the bar is that of its first row }
     Result.Bars[J] := Data.Bars[Starts[J]];
 end;
 
@@ -772,10 +841,12 @@ begin
   for J := 0 to High(S.Bars) do
   begin
     Any := False;
+    { One value in any period is enough to keep the bar }
     for P := 0 to High(S.Values) do
       Any := Any or not Math.IsNan(S.Values[P][J]);
     if not Any then
       Continue;
+    { Moves the bars that stay to the front }
     S.Bars[Kept] := S.Bars[J];
     for P := 0 to High(S.Values) do
       S.Values[P][Kept] := S.Values[P][J];
@@ -801,16 +872,19 @@ begin
   Starts := BarStarts(Data);
   Result := NewSeries(Data, Starts);
   Returns := Data.Forward;
+  { With GroupAdjust each return is compared with those of its own group }
   if GroupAdjust then
     Returns := Demean(Data, True);
   for P := 0 to High(Returns) do
     for J := 0 to High(Result.Bars) do
     begin
+      { The rows of this bar, at most all of them }
       Count := Starts[J + 1] - Starts[J];
       SetLength(X, Count);
       SetLength(Y, Count);
       Count := 0;
       for I := Starts[J] to Starts[J + 1] - 1 do
+        { Group below 0 stands for all groups }
         if (Group < 0) or (Data.Groups[I] = Group) then
         begin
           X[Count] := Data.Values[I];
@@ -819,8 +893,11 @@ begin
         end;
       SetLength(X, Count);
       SetLength(Y, Count);
+      { The correlation of the ranks, which is Spearman's: does a higher
+        factor go with a higher return? }
       Result.Values[P][J] := Correlation(AverageRanks(X), AverageRanks(Y));
     end;
+  { A group need not have rows on each bar }
   if Group >= 0 then
     DropEmpty(Result);
 end;
@@ -836,6 +913,7 @@ begin
   begin
     Result[P].Period := Ic.Periods[P];
     MeanStd(Ic.Values[P], Result[P].Mean, Result[P].Std, Count);
+    { Stay NaN when there are not enough values to say more }
     Result[P].RiskAdjusted := MathX.NaN;
     Result[P].TStat := MathX.NaN;
     Result[P].PValue := MathX.NaN;
@@ -843,8 +921,10 @@ begin
     Result[P].Kurtosis := MathX.NaN;
     if Count < 2 then
       Continue;
+    { Coefficients that are all equal have no deviation to divide by }
     if Result[P].Std = 0.0 then
       Continue;
+    { The values without the gaps, for skew and kurtosis }
     X := nil;
     SetLength(X, Count);
     Count := 0;
@@ -854,8 +934,11 @@ begin
         X[Count] := Ic.Values[P][I];
         Inc(Count);
       end;
+    { The mean over the deviation: how steady the coefficient is }
     Result[P].RiskAdjusted := Result[P].Mean / Result[P].Std;
+    { Whether the mean differs from 0 by more than chance }
     Result[P].TStat := Result[P].RiskAdjusted * Sqrt(Count);
+    { Twice the upper end, as a difference in either direction counts }
     Result[P].PValue := 2.0 * StatsModels.StudentSf(Abs(Result[P].TStat),
       Count - 1);
     Result[P].Skew := RiskMetrics.ReturnSkew(X);
@@ -871,10 +954,12 @@ var
   I: Integer;
   Total: Double;
 begin
+  { The sum without signs is the money that is at work }
   Total := 0.0;
   for I := 0 to High(Rows) do
     Total := Total + Abs(W[Rows[I]]);
   for I := 0 to High(Rows) do
+    { Nothing to hold on this bar }
     if Total = 0.0 then
       W[Rows[I]] := 0.0
     else
@@ -894,15 +979,20 @@ begin
     Exit;
   SetLength(X, Length(Rows));
   Same := True;
+  { W holds the factors of the rows at first and their weights at the end }
   for I := 0 to High(Rows) do
   begin
     X[I] := W[Rows[I]];
     Same := Same and (X[I] = X[0]);
   end;
+  { LongShort takes the middle off, so that about half of the assets are
+    bought and the others sold }
   Middle := 0.0;
   if LongShort then
     if Same then
       Middle := X[0]
+    { For equal weights the median, so that both sides have as many members;
+      else the mean, so that both sides weigh the same }
     else if Equal then
       Middle := StatsModels.StatsMedian(X)
     else
@@ -912,14 +1002,17 @@ begin
   for I := 0 to High(Rows) do
   begin
     X[I] := X[I] - Middle;
+    { The members of each side }
     Above := Above + Ord(X[I] > 0.0);
     Below := Below + Ord(X[I] < 0.0);
   end;
   for I := 0 to High(Rows) do
   begin
+    { Only the side of each asset counts, not how far it is from the middle }
     if Equal then
     begin
       X[I] := Math.Sign(X[I]);
+      { Each side as a whole gets the same weight }
       if LongShort and (X[I] > 0.0) then
         X[I] := X[I] / Above
       else if LongShort and (X[I] < 0.0) then
@@ -940,12 +1033,15 @@ var
 begin
   ByGroup := woGroupNeutral in Options;
   CheckGroups(Data, ByGroup);
+  { Starts with the factors themselves }
   Result := Copy(Data.Values);
   LastGroup := 0;
   if ByGroup then
     for I := 0 to High(Data.Groups) do
       LastGroup := Math.Max(LastGroup, Data.Groups[I]);
   Starts := BarStarts(Data);
+  { The weights are worked out for each bar on its own, and for each group in
+    it if ByGroup }
   for J := 0 to High(Starts) - 1 do
   begin
     for Group := 0 to LastGroup do
@@ -961,6 +1057,7 @@ begin
       SetLength(Rows, Count);
       WeighRows(Result, Rows, woLongShort in Options, woEqual in Options);
     end;
+    { Each group has the sum 1 now; bring the whole bar back to 1 }
     if ByGroup then
     begin
       SetLength(Rows, Starts[J + 1] - Starts[J]);
@@ -984,6 +1081,7 @@ begin
   begin
     SetLength(Result[P], Length(W));
     for I := 0 to High(W) do
+      { What each row adds to the return of the portfolio }
       Result[P][I] := W[I] * Data.Forward[P][I];
   end;
 end;
@@ -1004,6 +1102,7 @@ begin
     begin
       Total := 0.0;
       for I := Starts[J] to Starts[J + 1] - 1 do
+        { The sum over the assets of a bar is the return of the bar }
         Total := Total + Parts[P][I];
       Result.Values[P][J] := Total;
     end;
@@ -1013,6 +1112,7 @@ end;
 function PeriodIndex(const Periods: TIntArray; Period: Integer): Integer;
   { entry point }
 begin
+  { Leaves the loop with the place in Result }
   for Result := 0 to High(Periods) do
     if Periods[Result] = Period then
       Exit;
@@ -1022,6 +1122,7 @@ end;
 function CumulativeFactorReturns(const Returns: TPeriodSeries;
   Period: Integer): TDoubleArray;
 begin
+  { The value of 1 that follows the factor }
   Result := RiskMetrics.CumReturns(
     Returns.Values[PeriodIndex(Returns.Periods, Period)], 1.0);
 end;
@@ -1038,6 +1139,7 @@ begin
   Starts := BarStarts(Data);
   Result := NewSeries(Data, Starts);
   Returns := Data.Forward;
+  { Demeaned: what the quantile earned more than all, or than its group }
   if Demeaned or GroupAdjust then
     Returns := Demean(Data, GroupAdjust);
   for P := 0 to High(Returns) do
@@ -1046,12 +1148,14 @@ begin
       Total := 0.0;
       Count := 0;
       for I := Starts[J] to Starts[J + 1] - 1 do
+        { The rows of this quantile, and of this group if one is given }
         if (Data.Quantiles[I] = Quantile) and
           ((Group < 0) or (Data.Groups[I] = Group)) then
         begin
           Total := Total + Returns[P][I];
           Inc(Count);
         end;
+      { A quantile can be empty on a bar; then it stays NaN }
       if Count > 0 then
         Result.Values[P][J] := Total / Count;
     end;
@@ -1068,6 +1172,7 @@ begin
   Result.Periods := Copy(Data.Periods);
   Result.Means := Factors.NewPanel(Length(Data.Periods), Quantiles);
   Result.Errors := Factors.NewPanel(Length(Data.Periods), Quantiles);
+  { Quantiles count from 1, the columns of the result from 0 }
   for Q := 1 to Quantiles do
   begin
     S := QuantileReturns(Data, Q, Demeaned, GroupAdjust, Group);
@@ -1076,6 +1181,7 @@ begin
       MeanStd(S.Values[P], Mean, Std, Count);
       Result.Means[P][Q - 1] := Mean;
       if Count > 1 then
+        { The standard error: how far the mean could be off by chance }
         Result.Errors[P][Q - 1] := Std / Sqrt(Count);
     end;
   end;
@@ -1096,6 +1202,8 @@ begin
         Result.Values[P][J] := MathX.NaN
       else
         Result.Values[P][J] :=
+          { Half of the capital goes into each side, so the return of both is
+            their half }
           (Result.Values[P][J] - Under.Values[P][J]) / 2.0;
 end;
 
@@ -1117,6 +1225,8 @@ begin
     Result[P].Period := Data.Periods[P];
     Result[P].Alpha := MathX.NaN;
     Result[P].Beta := MathX.NaN;
+    { The returns of the factor are explained by the mean return of all assets
+      on the bar }
     X := nil;
     SetLength(X, 2);
     SetLength(X[0], Length(Returns.Bars));
@@ -1124,15 +1234,19 @@ begin
     for J := 0 to High(Returns.Bars) do
     begin
       X[0][J] := 1.0;
+      { The mean return of the assets, the "market" here }
       for I := Starts[J] to Starts[J + 1] - 1 do
         X[1][J] := X[1][J] + Data.Forward[P][I];
       X[1][J] := X[1][J] / (Starts[J + 1] - Starts[J]);
     end;
+    { A line needs two points }
     if Length(Returns.Bars) < 2 then
       Continue;
     Fit := StatsModels.LeastSquares(Returns.Values[P], X, Rank);
+    { The market did not vary, so there is no slope }
     if Rank < 2 then
       Continue;
+    { The constant is a return per period; compounded to a year of 252 days }
     if Fit[0] > -1.0 then
       Result[P].Alpha := Math.Power(1.0 + Fit[0],
         252.0 / Data.Periods[P]) - 1.0;
@@ -1151,12 +1265,15 @@ var
 begin
   if Lag < 1 then
     raise EFactorError.Create('Lag must be at least 1');
+  { Bars without rows must count, since Lag is a number of bars and not of
+    entries }
   Result := nil;
   if Length(Data.Bars) = 0 then
     Exit;
   SetLength(Result, Data.Bars[High(Data.Bars)] - Data.Bars[0] + 1);
   for I := 0 to High(Result) do
     Result[I] := -1;
+  { Backwards, so that the first row of each bar is written last and stays }
   for I := High(Data.Bars) downto 0 do
     Result[Data.Bars[I] - Data.Bars[0]] := I;
 end;
@@ -1167,6 +1284,7 @@ var
   Rows, Now, Before: TIntArray;
   I, J, New: Integer;
 
+  { The assets of the quantile on the bar that starts with this row }
   function Members(First: Integer): TIntArray;
   var
     K: Integer;
@@ -1189,12 +1307,14 @@ begin
   for J := 0 to High(Rows) do
   begin
     Result[J] := MathX.NaN;
+    { No earlier bar to compare with }
     if J < Lag then
       Continue;
     Now := Members(Rows[J]);
     Before := Members(Rows[J - Lag]);
     if (Now = nil) or (Before = nil) then
       Continue;
+    { Those that are in the quantile now and were not before }
     New := 0;
     for I := 0 to High(Now) do
       New := New + Ord(not Factors.HasAsset(Before, Now[I]));
@@ -1215,6 +1335,7 @@ begin
   Result := nil;
   SetLength(Result, Length(Rows));
   SetLength(Ranks, Length(Rows));
+  { The ranks of each bar are needed twice, so they are worked out once }
   for J := 0 to High(Rows) do
     if Rows[J] >= 0 then
       Ranks[J] := AverageRanks(Copy(Data.Values, Rows[J],
@@ -1231,6 +1352,7 @@ begin
     SetLength(Y, Length(Ranks[J]));
     Count := 0;
     I := 0;
+    { A walks over the assets of this bar, I over those of the earlier one }
     for A := 0 to High(Ranks[J]) do
     begin
       B := Data.Assets[Rows[J] + A];
@@ -1247,6 +1369,8 @@ begin
     end;
     SetLength(X, Count);
     SetLength(Y, Count);
+    { The correlation of the ranks of both bars: 1 when the order has not
+      changed }
     Result[J] := Correlation(X, Y);
   end;
 end;

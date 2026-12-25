@@ -192,6 +192,8 @@ uses
 
 { ---- Private helpers ---- }
 
+{ A series without any values yet; each indicator fills in the bars for which
+  it has enough data }
 function NewSeries(Count: Integer): TDoubleArray;
 var
   I: Integer;
@@ -210,14 +212,18 @@ var
   I, J, Count: Integer;
   Missing: Boolean;
 begin
+  { All series must describe the same bars }
   Count := Length(Series[0]);
   for J := 1 to High(Series) do
     if Length(Series[J]) <> Count then
       raise EIndicatorError.CreateFmt('series of different length: %d and ' +
         '%d values', [Count, Length(Series[J])]);
+  { Count means "nowhere", for series that are never complete; the loops of
+    the callers then have nothing to do }
   Result := Count;
   for I := 0 to Count - 1 do
   begin
+    { The bar counts as missing when one of the series has no value there }
     Missing := False;
     for J := 0 to High(Series) do
     begin
@@ -225,6 +231,8 @@ begin
         raise EIndicatorError.CreateFmt('infinite value at bar %d', [I]);
       Missing := Missing or Math.IsNan(Series[J][I]);
     end;
+    { The first complete bar is remembered; a gap after it is an error, since
+      each average would go on with a wrong window }
     if not Missing then
       Result := Math.Min(Result, I)
     else if Result < I then
@@ -235,6 +243,7 @@ end;
 
 procedure CheckPeriod(Period: Integer; Least: Integer = 1);  { entry point }
 begin
+  { Some indicators need two values, to measure a change or a deviation }
   if Period < Least then
     raise EIndicatorError.CreateFmt('the period must be at least %d, not %d',
       [Least, Period]);
@@ -245,6 +254,8 @@ procedure AddExactly(var Total, Rest: Double; X: Double);
 var
   Sum, Part: Double;
 begin
+  { What the addition has rounded away can be worked out exactly from the
+    three numbers, whichever of the two is larger }
   Sum := Total + X;
   Part := Sum - Total;
   Rest := Rest + ((Total - (Sum - Part)) + (X - Part));
@@ -259,18 +270,25 @@ var
   Total, Rest: Double;
 begin
   Result := NewSeries(Length(X));
+  { The sum moves with the window: the new value is added, the one that leaves
+    is taken away. Done plainly, the rounding of each step would stay in the
+    sum for ever; Rest keeps it. }
   Total := 0.0;
   Rest := 0.0;
   Same := 0;
   for I := First to High(X) do
   begin
+    { Same counts how many values in a row are equal. When they fill the whole
+      window the mean is that value exactly, without a division. }
     if (I > First) and (X[I] = X[I - 1]) then
       Inc(Same)
     else
       Same := 1;
     AddExactly(Total, Rest, X[I]);
+    { The window is longer than Period now, so its oldest value leaves }
     if I - First >= Period then
       AddExactly(Total, Rest, -X[I - Period]);
+    { A mean is given only once the window is full }
     if I - First >= Period - 1 then
       if Same >= Period then
         Result[I] := X[I]
@@ -289,14 +307,18 @@ begin
   Result := NewSeries(Length(X));
   if Length(X) - First < Period then
     Exit;
+  { It starts with the plain mean of the first Period values, as TA-Lib does }
   Value := 0.0;
   for I := First to First + Period - 1 do
     Value := Value + X[I];
   Value := Value / Period;
   Result[First + Period - 1] := Value;
+  { The usual weight of the new value: the average is then as "old" as a plain
+    one over Period bars }
   Weight := 2.0 / (Period + 1);
   for I := First + Period to High(X) do
   begin
+    { Moves a part of the way towards the new value }
     Value := Value + (X[I] - Value) * Weight;
     Result[I] := Value;
   end;
@@ -313,6 +335,7 @@ begin
   Result := NewSeries(Length(X));
   if Length(X) - First < Period then
     Exit;
+  { The same start as in RollingEma }
   Value := 0.0;
   for I := First to First + Period - 1 do
     Value := Value + X[I];
@@ -320,6 +343,7 @@ begin
   Result[First + Period - 1] := Value;
   for I := First + Period to High(X) do
   begin
+    { The old average counts Period - 1 times, the new value once }
     Value := (Value * (Period - 1) + X[I]) / Period;
     Result[I] := Value;
   end;
@@ -332,13 +356,19 @@ var
   I, J, Best: Integer;
 begin
   Result := NewSeries(Length(X));
+  { Best is the place of the extreme in the window; -1 is outside of every
+    window, so the first one is searched in full }
   Best := -1;
   for I := First + Period - 1 to High(X) do
   begin
+    { The extreme has left the window: search all of it again. This is rare,
+      so most bars cost only one comparison. }
     if Best <= I - Period then
     begin
       Best := I - Period + 1;
       for J := Best + 1 to I do
+        { Sign turns the comparison around for the lowest value. Of equal
+          values the last one is taken, as it stays in the window longest. }
         if Sign * X[J] >= Sign * X[Best] then
           Best := J;
     end
@@ -379,11 +409,16 @@ begin
   CheckPeriod(Period);
   First := FirstBar([X]);
   Result := NewSeries(Length(X));
+  { Weights that change with the place can not be carried along like a sum, so
+    each window is worked out anew }
   for I := First + Period - 1 to High(X) do
   begin
     { from the last value, so that equal ones give exactly that value }
     Total := 0.0;
     for J := 1 to Period - 1 do
+      { The newest value has the weight Period and the oldest 1. Summed up are
+        the differences from the newest one; the divisor is the sum of all
+        weights. }
       Total := Total + (X[I - Period + J] - X[I]) * J;
     Result[I] := X[I] + Total / (0.5 * Period * (Period + 1.0));
   end;
@@ -400,6 +435,8 @@ begin
   Result := NewSeries(Length(Price));
   for I := First + Period - 1 to High(Price) do
   begin
+    { The money that changed hands in the window and the shares, both summed
+      up }
     Money := 0.0;
     Total := 0.0;
     for J := I - Period + 1 to I do
@@ -407,6 +444,7 @@ begin
       Money := Money + Price[J] * Volume[J];
       Total := Total + Volume[J];
     end;
+    { Without any volume there is no mean price; the result stays NaN }
     if Total <> 0.0 then
       Result[I] := Money / Total;
   end;
@@ -420,6 +458,7 @@ var
 begin
   CheckPeriod(Period);
   Result := NewSeries(Length(X));
+  { The first bar with another one Period bars before it }
   for I := FirstBar([X]) + Period to High(X) do
     Result[I] := X[I] - X[I - Period];
 end;
@@ -431,6 +470,7 @@ begin
   CheckPeriod(Period);
   Result := NewSeries(Length(X));
   for I := FirstBar([X]) + Period to High(X) do
+    { The change as a percentage of the old price }
     Result[I] := Percent(X[I] - X[I - Period], X[I - Period]);
 end;
 
@@ -443,18 +483,23 @@ begin
   First := FirstBar([X]);
   Gains := NewSeries(Length(X));
   Losses := NewSeries(Length(X));
+  { Splits each change into a gain or a loss, both as numbers of 0 or more.
+    The first bar has none before it. }
   for I := First + 1 to High(X) do
   begin
     Gains[I] := Math.Max(X[I] - X[I - 1], 0.0);
     Losses[I] := Math.Max(X[I - 1] - X[I], 0.0);
   end;
+  { The averages start one bar later, with the first change }
   Gains := WilderAverage(Gains, First + 1, Period);
   Losses := WilderAverage(Losses, First + 1, Period);
   Result := NewSeries(Length(X));
   for I := First + Period to High(X) do
+    { No movement at all: neither strong nor weak }
     if Gains[I] + Losses[I] = 0.0 then
       Result[I] := 50.0
     else
+      { The share of the gains in all movement: 100 when the price only rose }
       Result[I] := Percent(Gains[I], Gains[I] + Losses[I]);
 end;
 
@@ -471,15 +516,22 @@ begin
       '%d and %d', [Fast, Slow]);
   First := FirstBar([X]);
   { both averages have their first value on the same bar }
+  { The first value of the fast average is moved to where the slow one has its
+    first }
   FastLine := RollingEma(X, First + Slow - Fast, Fast);
   SlowLine := RollingEma(X, First, Slow);
   Result.Macd := NewSeries(Length(X));
   Result.Hist := NewSeries(Length(X));
   Start := First + Slow - 1;
   for I := Start to High(X) do
+    { Above 0 when the prices of late are higher than those of a longer time }
     Result.Macd[I] := FastLine[I] - SlowLine[I];
+  { The signal is the average of the difference itself. Math.Min keeps the
+    start inside of a series that is too short. }
   Result.Signal := RollingEma(Result.Macd, Math.Min(Start, Length(X)),
     Signal);
+  { The bars for which the signal is not known yet are cleared, so that all
+    three series start together }
   for I := Start to High(X) do
     if I < Start + Signal - 1 then
       Result.Macd[I] := MathX.NaN
@@ -494,10 +546,13 @@ var
   Top, Bottom: TDoubleArray;
   I: Integer;
 begin
+  { The highest high and the lowest low of the window }
   Top := RollingExtreme(High, First, Period, 1);
   Bottom := RollingExtreme(Low, First, Period, -1);
   Result := NewSeries(Length(Close));
   for I := First + Period - 1 to System.High(Close) do
+    { 0 at the lowest price of the window, 100 at the highest; 0 too if they
+      are equal }
     Result[I] := Percent(Close[I] - Bottom[I], Top[I] - Bottom[I]);
 end;
 
@@ -510,11 +565,15 @@ begin
   CheckPeriod(KSmooth);
   CheckPeriod(DSmooth);
   First := FirstBar([High, Low, Close]);
+  { Start is the first bar with a raw value; each smoothing moves it further
+    on }
   Start := First + KPeriod - 1;
   Result.K := RollingMean(RawStochastic(High, Low, Close, First, KPeriod),
     Start, KSmooth);
   Start := Start + KSmooth - 1;
   Result.D := RollingMean(Result.K, Start, DSmooth);
+  { K is known a few bars before D. TA-Lib starts both together, so these are
+    cleared. }
   for I := Start to Math.Min(Start + DSmooth - 2, System.High(Close)) do
     Result.K[I] := MathX.NaN;
 end;
@@ -531,6 +590,8 @@ begin
   Bottom := RollingExtreme(Low, First, Period, -1);
   Result := NewSeries(Length(Close));
   for I := First + Period - 1 to System.High(Close) do
+    { Like the stochastic oscillator, but measured from the top: 0 at the
+      highest price, -100 at the lowest }
     Result[I] := Percent(Close[I] - Top[I], Top[I] - Bottom[I]);
 end;
 
@@ -548,12 +609,17 @@ begin
   Result := NewSeries(Length(Price));
   for I := First + Period - 1 to System.High(Price) do
   begin
+    { The mean distance of the prices from their mean, not the standard
+      deviation }
     Deviation := 0.0;
     for J := I - Period + 1 to I do
       Deviation := Deviation + Abs(Price[J] - Mean[I]);
+    { All prices are equal, so the last one is not away from the mean either }
     if Deviation = 0.0 then
       Result[I] := 0.0
     else
+      { The factor 0.015 is Lambert's; with it most values lie between -100
+        and 100 }
       Result[I] := (Price[I] - Mean[I]) / (0.015 * (Deviation / Period));
   end;
 end;
@@ -577,14 +643,18 @@ var
 begin
   CheckPeriod(Period, 2);
   First := FirstBar([High, Low, Close]);
+  { The first bar has no true range, as it has no close before it }
   Ranges := TrueRange(High, Low, Close);
   Result.Up := NewSeries(Length(Close));
   Result.Down := NewSeries(Length(Close));
   Result.Range := NewSeries(Length(Close));
+  { The first bar with a full sum }
   Result.First := First + Period;
   Up := 0.0;
   Down := 0.0;
   Range := 0.0;
+  { Up to Result.First the sums only grow; from there on each loses a part
+    before the new value comes in, which is Wilder's smoothing }
   for I := First + 1 to System.High(Close) do
   begin
     Keep := 1.0;
@@ -594,12 +664,14 @@ begin
     Down := Down * Keep;
     Range := Range * Keep + Ranges[I];
     { only the larger of the two movements counts }
+    { How far the bar reaches above and below the one before it }
     Rise := High[I] - High[I - 1];
     Fall := Low[I - 1] - Low[I];
     if (Fall > 0.0) and (Rise < Fall) then
       Down := Down + Fall
     else if (Rise > 0.0) and (Rise > Fall) then
       Up := Up + Rise;
+    { Before that the sums do not cover a whole period yet }
     if I >= Result.First then
     begin
       Result.Up[I] := Up;
@@ -618,6 +690,7 @@ begin
   D := Directional(High, Low, Close, Period);
   Result := NewSeries(Length(Close));
   for I := D.First to System.High(Close) do
+    { The part of the whole range that was a movement upwards }
     Result[I] := Percent(D.Up[I], D.Range[I]);
 end;
 
@@ -647,9 +720,13 @@ begin
   for I := D.First to System.High(Close) do
   begin
     Moved := D.Up[I] + D.Down[I] > 0.0;
+    { The distance between up and down as a part of both: 100 for a movement
+      in one direction only }
     Index := Percent(Abs(D.Up[I] - D.Down[I]), D.Up[I] + D.Down[I]);
+    { The first value is the mean of Period numbers, added up part by part }
     if I < D.First + Period then
       Value := Value + Index / Period
+    { Without any movement the value stays as it is, as in TA-Lib }
     else if Moved then
       Value := (Value * (Period - 1) + Index) / Period;
     if I >= D.First + Period - 1 then
@@ -667,24 +744,31 @@ begin
   if Math.IsNan(Multiplier) or Math.IsInfinite(Multiplier) or
     (Multiplier < 0.0) then
     raise EIndicatorError.Create('the multiplier must be 0 or more');
+  { Checks the period and the series too }
   Range := Atr(High, Low, Close, Period);
   Middle := MedianPrice(High, Low);
   Count := Length(Close);
   Result.Trend := NewSeries(Count);
   Result.Long := NewSeries(Count);
   Result.Short := NewSeries(Count);
+  { Up is the direction before the first value, too }
   Result.Direction := nil;
   SetLength(Result.Direction, Count);
   for I := 0 to Count - 1 do
     Result.Direction[I] := 1;
   Start := FirstBar([High, Low, Close]) + Period;
+  { The bands of the bar before; not looked at on the first bar }
   LastUpper := 0.0;
   LastLower := 0.0;
   for I := Start to Count - 1 do
   begin
+    { The bands lie around the middle of the bar, as far away as the usual
+      range times the multiplier }
     Upper := Middle[I] + Multiplier * Range[I];
     Lower := Middle[I] - Multiplier * Range[I];
     if I > Start then
+      { A close above the upper band turns the trend up, one below the lower
+        band turns it down }
       if Close[I] > LastUpper then
         Result.Direction[I] := 1
       else if Close[I] < LastLower then
@@ -698,6 +782,8 @@ begin
         else
           Upper := Math.Min(Upper, LastUpper);
       end;
+    { In an upward trend the lower band is the line below the prices, in a
+      downward one the upper band above them }
     if Result.Direction[I] > 0 then
     begin
       Result.Trend[I] := Lower;
@@ -708,6 +794,7 @@ begin
       Result.Trend[I] := Upper;
       Result.Short[I] := Upper;
     end;
+    { Remembered for the next bar, after they were held in place }
     LastUpper := Upper;
     LastLower := Lower;
   end;
@@ -725,6 +812,8 @@ begin
   Total := 0.0;
   for I := First to High(Close) do
   begin
+    { The whole volume of a bar counts for the side that won it; an unchanged
+      close counts for neither }
     if (I = First) or (Close[I] > Close[I - 1]) then
       Total := Total + Volume[I]
     else if Close[I] < Close[I - 1] then
@@ -748,11 +837,14 @@ begin
   begin
     Up := 0.0;
     Down := 0.0;
+    { The money of the bars on which the typical price rose, and of those on
+      which it fell }
     for J := I - Period + 1 to I do
       if Price[J] > Price[J - 1] then
         Up := Up + Price[J] * Volume[J]
       else if Price[J] < Price[J - 1] then
         Down := Down + Price[J] * Volume[J];
+    { The share of the money that came in on rising prices }
     Result[I] := Percent(Up, Up + Down);
   end;
 end;
@@ -783,6 +875,8 @@ var
 begin
   Result := NewSeries(Length(Close));
   for I := FirstBar([High, Low, Close]) + 1 to System.High(Close) do
+    { The range of the bar, or the distance to the last close when the price
+      has jumped between the bars }
     Result[I] := Math.Max(High[I] - Low[I], Math.Max(
       Abs(High[I] - Close[I - 1]), Abs(Low[I] - Close[I - 1])));
 end;
@@ -794,6 +888,7 @@ var
 begin
   CheckPeriod(Period);
   First := FirstBar([High, Low, Close]);
+  { The true range starts one bar after the prices }
   Result := WilderAverage(TrueRange(High, Low, Close), First + 1, Period);
 end;
 
@@ -804,6 +899,8 @@ var
 begin
   Result := Atr(High, Low, Close, Period);
   for I := FirstBar([High, Low, Close]) + Period to System.High(Close) do
+    { In percent of the close, so that expensive and cheap shares can be
+      compared }
     Result[I] := Percent(Result[I], Close[I]);
 end;
 
@@ -815,6 +912,7 @@ var
   Total: Double;
 begin
   CheckPeriod(Period);
+  { The divisor Period - Ddof must stay above 0 }
   if (Ddof < 0) or (Ddof >= Period) then
     raise EIndicatorError.CreateFmt('Ddof must be from 0 to %d, not %d',
       [Period - 1, Ddof]);
@@ -825,6 +923,8 @@ begin
   begin
     Total := 0.0;
     for J := I - Period + 1 to I do
+      { Each window anew: that costs time but keeps no rounding from earlier
+        windows }
       Total := Total + Sqr(X[J] - Mean[I]);
     Result[I] := Sqrt(Total / (Period - Ddof));
   end;
@@ -836,12 +936,14 @@ var
   Deviation: TDoubleArray;
   I: Integer;
 begin
+  { With the deviation of all values, Ddof 0, as TA-Lib takes it }
   Deviation := StdDev(X, Period, 0);
   Result.Middle := Sma(X, Period);
   Result.Upper := NewSeries(Length(X));
   Result.Lower := NewSeries(Length(X));
   for I := FirstBar([X]) + Period - 1 to High(X) do
   begin
+    { Wide bands when the prices move much, narrow ones when they are calm }
     Result.Upper[I] := Result.Middle[I] + Width * Deviation[I];
     Result.Lower[I] := Result.Middle[I] - Width * Deviation[I];
   end;
@@ -857,6 +959,7 @@ begin
   Deviation := StdDev(X, Period);
   Result := NewSeries(Length(X));
   for I := FirstBar([X]) + Period - 1 to High(X) do
+    { Without a deviation there is no measure for the distance: NaN }
     if Deviation[I] > 0.0 then
       Result[I] := (X[I] - Mean[I]) / Deviation[I];
 end;
@@ -880,8 +983,10 @@ var
 begin
   CheckPeriod(Period, 2);
   First := FirstBar([X]);
+  { One bar later than the prices, as the first one has no return }
   Result := StdDev(SimpleReturns(X), Period);
   for I := First + Period to High(X) do
+    { The variance grows with the time, so the deviation grows with its root }
     Result[I] := Result[I] * Sqrt(PeriodsPerYear);
 end;
 
@@ -896,8 +1001,11 @@ begin
   Squares := NewSeries(Length(High));
   for I := First to System.High(High) do
   begin
+    { The logarithm needs prices above 0 }
     if (High[I] <= 0.0) or (Low[I] <= 0.0) then
       raise EIndicatorError.CreateFmt('price of 0 or less at bar %d', [I]);
+    { The variance of a day, estimated from its high and low. The divisor 4 *
+      Ln(2) belongs to a price that moves at random. }
     Squares[I] := Sqr(Ln(High[I] / Low[I])) / (4.0 * Ln(2.0));
   end;
   Result := RollingMean(Squares, First, Period);
@@ -914,11 +1022,13 @@ begin
   First := FirstBar([X]);
   Count := Length(X) - First;
   Result := NewSeries(Length(X));
+  { One value has no deviation }
   if Count < 2 then
     Exit;
   { one window over all values }
   Mean := RollingMean(X, First, Count);
   Deviation := StdDev(X, Count);
+  { The last bar holds the mean and the deviation of all values }
   if Deviation[High(X)] > 0.0 then
     for I := First to High(X) do
       Result[I] := (X[I] - Mean[High(X)]) / Deviation[High(X)];
@@ -935,6 +1045,7 @@ begin
   Result := NewSeries(Length(X));
   for I := FirstBar([X]) + Periods to High(X) do
   begin
+    { A return is a part of the old price, and of 0 there is none }
     if X[I - Periods] = 0.0 then
       raise EIndicatorError.CreateFmt('no return on the price 0 at bar %d',
         [I - Periods]);
@@ -954,6 +1065,8 @@ begin
   begin
     if X[I] <= 0.0 then
       raise EIndicatorError.CreateFmt('price of 0 or less at bar %d', [I]);
+    { Every price is checked, but only those with one Periods bars before have
+      a return }
     if I >= First + Periods then
       Result[I] := Ln(X[I] / X[I - Periods]);
   end;
@@ -965,6 +1078,9 @@ var
   Past: TDoubleArray;
   I: Integer;
 begin
+  { The same returns, but written beside the bar at which they start. They
+    look into the future, so they are for judging a signal and not for making
+    one. }
   Past := SimpleReturns(X, Periods);
   Result := NewSeries(Length(X));
   for I := 0 to High(X) - Periods do
@@ -984,22 +1100,28 @@ begin
       '%d values', [Length(A), Length(B)]);
   Result := nil;
   SetLength(Result, Length(A));
+  { Whether A was below B the last time the two differed }
   WasBelow := False;
   for I := 0 to High(A) do
   begin
     Result[I] := False;
+    { A gap starts anew: what was before it says nothing about a crossing }
     if Math.IsNan(A[I]) or Math.IsNan(B[I]) then
       WasBelow := False
+    { Equal values change nothing: a line that touches the other one and goes
+      back has not crossed it }
     else if A[I] < B[I] then
       WasBelow := True
     else if A[I] > B[I] then
     begin
+      { Only when it came from below }
       Result[I] := WasBelow;
       WasBelow := False;
     end;
   end;
 end;
 
+{ A level as a series, so that one function does for both kinds of crossings }
 function Constant(Value: Double; Count: Integer): TDoubleArray;
 var
   I: Integer;
@@ -1017,6 +1139,7 @@ end;
 
 function CrossedBelow(const A, B: TDoubleArray): TSignalArray;
 begin
+  { A falls below B where B rises above A }
   Result := CrossedAbove(B, A);
 end;
 
@@ -1040,12 +1163,14 @@ function ShiftSignals(const S: TSignalArray; Bars: Integer): TSignalArray;
 var
   I: Integer;
 begin
+  { A shift to the front would use knowledge of the future }
   if Bars < 0 then
     raise EIndicatorError.Create('a signal cannot be acted on before it ' +
       'is known');
   Result := nil;
   SetLength(Result, Length(S));
   for I := 0 to High(S) do
+    { The first bars have nothing that could be moved to them }
     Result[I] := (I >= Bars) and S[I - Bars];
 end;
 
@@ -1054,6 +1179,7 @@ end;
 function PriceBars(const Open, High, Low, Close, Volume: TDoubleArray):
   TPriceBars;
 begin
+  { The arrays are shared with the caller, not copied }
   Result.Open := Open;
   Result.High := High;
   Result.Low := Low;
@@ -1066,6 +1192,7 @@ function SliceBars(const Bars: TPriceBars; First, Last: Integer): TPriceBars;
 
   function Part(const X: TDoubleArray): TDoubleArray;
   begin
+    { A column that is not known stays unknown in the slice }
     if X = nil then
       Exit(nil);
     if (First < 0) or (Last > High(X)) or (Last < First) then
