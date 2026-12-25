@@ -1031,12 +1031,23 @@ begin
   Result := At + 2;
 end;
 
+{ UTF8Encode gives a text of another code page on Windows }
+function Utf8Of(Code: Integer): string;
+begin
+  if Code < $80 then
+    Result := Chr(Code)
+  else if Code < $800 then
+    Result := Chr($C0 or Code shr 6) + Chr($80 or Code and $3F)
+  else
+    Result := Chr($E0 or Code shr 12) + Chr($80 or Code shr 6 and $3F) +
+      Chr($80 or Code and $3F);
+end;
+
 procedure TReader.ReadString;
 var
   Quote: Char;
   Start, P, Code, Digits: Integer;
   Text: string;
-  U: UnicodeString;
 begin
   Start := FAt;
   P := Start + 1;
@@ -1065,8 +1076,7 @@ begin
               Digits := 4;
             if not TryStrToInt('$' + Copy(FText, P + 1, Digits), Code) then
               Error('bad escape in a string', FLine);
-            U := WideChar(Code);
-            Text := Text + UTF8Encode(U);
+            Text := Text + Utf8Of(Code);
             Inc(P, Digits);
           end;
       else
