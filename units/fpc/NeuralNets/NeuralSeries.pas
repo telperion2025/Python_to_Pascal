@@ -280,6 +280,7 @@ procedure CheckNumbers(const Column: TDoubleArray);
 var
   V: Double;
 begin
+  { a single NaN would spoil all weights }
   for V in Column do
     if IsNan(V) or IsInfinite(V) then
       raise ENeuralError.Create('TSeriesData: a value is missing or not ' +
@@ -290,6 +291,7 @@ function TSeriesData.AddSeries(const Values: TDoubleArray): Integer;
   { entry point }
 begin
   CheckNumbers(Values);
+  { series that are taken together share their windows }
   if FTogether and (FValues <> nil) and (Length(Values) <> Length(
     FValues[0])) then
     raise ENeuralError.Create('TSeriesData: series that are taken together ' +
@@ -314,6 +316,7 @@ procedure TSeriesData.AddPast(Series: Integer; const Column: TDoubleArray);
 begin
   CheckSeries(Series);
   CheckNumbers(Column);
+  { a longer column is allowed; the rest is not used }
   if Length(Column) < Length(FValues[Series]) then
     raise ENeuralError.Create('AddPast: shorter than the series');
   SetLength(FPast[Series], Length(FPast[Series]) + 1);
@@ -325,6 +328,7 @@ procedure TSeriesData.AddKnown(Series: Integer; const Column: TDoubleArray);
 begin
   CheckSeries(Series);
   CheckNumbers(Column);
+  { known features may reach into the future, where the forecast needs them }
   if Length(Column) < Length(FValues[Series]) then
     raise ENeuralError.Create('AddKnown: shorter than the series');
   SetLength(FKnown[Series], Length(FKnown[Series]) + 1);
@@ -349,6 +353,7 @@ var
 begin
   CheckSeries(Series);
   for Code in Codes do
+    { the numbers are rows in a table }
     if Code < 0 then
       raise ENeuralError.Create('SetCodes: categories count from 0');
   FCodes[Series] := NeuralNets.IntsOf(Codes);
@@ -361,6 +366,7 @@ var
 begin
   if FValues = nil then
     raise ENeuralError.Create('TSeriesData: no series');
+  { a network has a fixed number of inputs }
   for S := 1 to High(FValues) do
     if (Length(FPast[S]) <> Length(FPast[0])) or (Length(FKnown[S]) <>
       Length(FKnown[0])) or (Length(FStatic[S]) <> Length(FStatic[0])) or
@@ -378,16 +384,19 @@ begin
   Result.Window := FWindow;
   Result.Horizon := FHorizon;
   Result.Channels := 1;
+  { together the series are channels of one input, otherwise rows }
   if FTogether then
     Result.Channels := Length(FValues);
   Result.Past := Length(FPast[0]);
   Result.Known := Length(FKnown[0]);
   Result.Static := Length(FStatic[0]);
+  { the logarithm of the spread and the relative centre }
   if AddScale and not FTogether then
     Inc(Result.Static, 2);
   SetLength(Result.Cards, Length(FCodes[0]));
   for S := 0 to High(FValues) do
     for C := 0 to High(Result.Cards) do
+      { the largest code decides how many rows the table needs }
       Result.Cards[C] := Math.Max(Result.Cards[C], FCodes[S][C] + 1);
 end;
 
@@ -403,13 +412,18 @@ begin
   Count := 0;
   for S := 0 to High(FValues) do
   begin
+    { together there is one window for all series }
     if FTogether and (S > 0) then
       Break;
     N := Length(FValues[S]);
     First := 0;
+    { the last start whose horizon still ends before the rows that are held
+      back }
     Last := N - HeldBack - FWindow - FHorizon;
     if Test then
     begin
+      { the test begins where the first forecast falls into the held back
+        rows; its window may reach back }
       First := Math.Max(0, N - HeldBack - FWindow);
       Last := N - FWindow - FHorizon;
     end;
@@ -421,6 +435,7 @@ begin
       Result[Count].Series := S;
       Result[Count].Start := Start;
       Inc(Count);
+      { with a stride the windows overlap less }
       Inc(Start, Stride);
     end;
   end;
@@ -439,6 +454,7 @@ begin
   for S := 0 to High(Result) do
   begin
     Result[S].Series := S;
+    { ends with the last value, so its horizon is the real future }
     Result[S].Start := Length(FValues[S]) - FWindow;
     if Result[S].Start < 0 then
       raise ENeuralError.CreateFmt('LastWindows: series %d is shorter than ' +
@@ -457,6 +473,7 @@ begin
   Spread := 1.0;
   if Scaling = wsNone then
     Exit;
+  { only the window: the scale must not know what comes later }
   Part := Copy(X, Start, FWindow);
   case Scaling of
     wsStandard:
@@ -473,6 +490,7 @@ begin
         Centre := StatsModels.StatsMedian(Part);
         Away := Copy(Part);
         for I := 0 to High(Away) do
+          { the median distance from the median, which outliers do not move }
           Away[I] := Abs(Away[I] - Centre);
         Spread := StatsModels.StatsMedian(Away);
       end;
@@ -485,11 +503,13 @@ begin
           Low := Math.Min(Low, V);
           High_ := Math.Max(High_, V);
         end;
+        { the lowest value becomes 0, the highest 1 }
         Centre := Low;
         Spread := High_ - Low;
       end;
     wsMean:
       begin
+        { only the size is taken out, the centre stays 0 }
         Spread := 0.0;
         for V in Part do
           Spread := Spread + Abs(V) / FWindow;
@@ -527,6 +547,7 @@ var
   { the place of a step of row B and channel N, for Steps steps a row }
   function At(Steps, Step: Integer): Integer;
   begin
+    { rows first, then steps, then channels }
     Result := (B * Steps + Step) * Form.Channels + N;
   end;
 
@@ -543,6 +564,7 @@ begin
     T := Length(FValues[Chosen[B].Series]);
     if (Chosen[B].Start < 0) or (Chosen[B].Start + FWindow > T) then
       raise ENeuralError.Create('Batch: a window outside of its series');
+    { one window without a future is enough to leave the targets out }
     HasTarget := HasTarget and (Chosen[B].Start + FWindow + FHorizon <= T);
   end;
   Result.History := Plain(FWindow);
@@ -550,6 +572,7 @@ begin
     Result.Target := Plain(FHorizon);
   if Form.Past > 0 then
     Result.Past := Table(FWindow, Form.Past);
+  { known features cover the window and the horizon }
   if Form.Known > 0 then
     Result.Known := Table(FWindow + FHorizon, Form.Known);
   if Form.Static > 0 then
@@ -557,6 +580,7 @@ begin
       Result.Static := G.Zeros([Form.Channels, Form.Static])
     else
       Result.Static := G.Zeros([Result.Rows, Form.Static]);
+  { kept to bring the forecasts back to the original scale }
   SetLength(Result.Centre, Result.Rows * Form.Channels);
   SetLength(Result.Spread, Result.Rows * Form.Channels);
   if not FTogether then
@@ -565,6 +589,7 @@ begin
     for N := 0 to Form.Channels - 1 do
     begin
       S := Chosen[B].Series;
+      { together the channels are the series }
       if FTogether then
         S := N;
       Start := Chosen[B].Start;
@@ -575,6 +600,7 @@ begin
           Result.Centre[Scale]) / Result.Spread[Scale];
       if HasTarget then
         for T := 0 to FHorizon - 1 do
+          { the target has the scale of its window }
           Result.Target.Data[At(FHorizon, T)] := (FValues[S][Start + FWindow
             + T] - Result.Centre[Scale]) / Result.Spread[Scale];
       for C := 0 to Form.Past - 1 do
@@ -583,6 +609,7 @@ begin
             FPast[S][C][Start + T];
       for C := 0 to Form.Known - 1 do
       begin
+        { a forecast cannot do without them }
         if Start + FWindow + FHorizon > Length(FKnown[S][C]) then
           raise ENeuralError.CreateFmt('Batch: a known feature of series ' +
             '%d ends before the horizon', [S]);
@@ -590,12 +617,14 @@ begin
           Result.Known.Data[At(FWindow + FHorizon, T) * Form.Known + C] :=
             FKnown[S][C][Start + T];
       end;
+      { together the static numbers are the same for all rows }
       if not FTogether or (B = 0) then
       begin
         for C := 0 to High(FStatic[S]) do
           Result.Static.Data[Scale * Form.Static + C] := FStatic[S][C];
         if AddScale and not FTogether then
         begin
+          { the network sees how large the series was before scaling }
           Result.Static.Data[(Scale + 1) * Form.Static - 2] := Ln(
             Result.Spread[Scale]);
           Result.Static.Data[(Scale + 1) * Form.Static - 1] :=
@@ -625,8 +654,10 @@ begin
     Most := Math.Max(Most, Length(FValues[S]));
   end;
   { a length on a border belongs to the lower group }
+  { the same length everywhere: one group }
   if Most > Least then
     for S := 0 to High(FValues) do
+      { rounded up, so that a border belongs to the group below }
       Result[S] := Math.Max(0, ((Length(FValues[S]) - Least) * Count + Most
         - Least - 1) div (Most - Least) - 1);
 end;
@@ -642,10 +673,12 @@ begin
   Counts := nil;
   SetLength(Counts, Math.MaxIntValue(Groups) + 1);
   for I := 0 to High(Chosen) do
+    { how many windows each group has }
     Inc(Counts[Groups[Chosen[I].Series]]);
   Result := nil;
   SetLength(Result, Length(Chosen));
   for I := 0 to High(Chosen) do
+    { rare groups get a higher weight, so that all count the same }
     Result[I] := 1.0 / Counts[Groups[Chosen[I].Series]];
 end;
 
@@ -665,6 +698,7 @@ begin
   SetLength(FTables, Length(FShape.Cards));
   for I := 0 to High(FTables) do
   begin
+    { half the number of categories, at most 50: a common rule }
     FTables[I] := TEmbedding.Create(FShape.Cards[I], Math.Min(50,
       (FShape.Cards[I] + 1) div 2));
     Own('embeddings.' + IntToStr(I), FTables[I]);
@@ -677,6 +711,7 @@ var
 begin
   Result := FShape.Static;
   for Table in FTables do
+    { each table adds its width }
     Inc(Result, Table.Weight.Shape[1]);
 end;
 
@@ -696,6 +731,7 @@ begin
   begin
     for B := 0 to Batch.Rows - 1 do
       Column[B] := Batch.Codes[B * Length(FTables) + I];
+    { the vector of the category for each row }
     Parts := Concat(Parts, TTensors.Create(FTables[I].Forward(G, Column,
       [Batch.Rows])));
   end;
@@ -707,6 +743,7 @@ end;
 
 function TForecaster.Shaped(G: TGraph; X: TTensor): TTensor;
 begin
+  { with one number per value, the shape is right already }
   if FLoss.Width = 1 then
     Result := X
   else
@@ -739,6 +776,7 @@ begin
   { Point of a row that counts up gives the place of the number }
   Row := nil;
   SetLength(Row, Loss.Width);
+  { 100 is added so that a loss that gives 0 by itself can be told apart }
   for I := 0 to High(Row) do
     Row[I] := I + 100.0;
   Result := Round(Loss.Point(Row)) - 100;
@@ -761,16 +799,20 @@ begin
   FOptions := Options;
   FMiddle := MiddleOf(ALoss);
   MakeEmbeddings;
+  { the value, known features and static numbers, for the encoder and the
+    decoder }
   Common := 1 + FShape.Known + StaticWidth;
   FEncoder := TRecurrent.Create(Options.Kind, Common + FShape.Past,
     Options.Hidden, Options.Layers, Options.Bidirectional, Options.Dropout);
   Own('encoder', FEncoder);
+  { both directions together }
   Wide := Options.Hidden * FEncoder.Directions;
   Outputs := FShape.Horizon * FLoss.Width;
   case Options.Head of
     hdLast:
       FHead := TLinear.Create(Wide, Outputs);
     hdAll:
+      { all steps of the window at once }
       FHead := TLinear.Create(Wide * FShape.Window, Outputs);
     hdRecurrent:
       begin
@@ -778,8 +820,11 @@ begin
         begin
           FAttention := TAttention.Create(Options.Scoring, Wide, Wide);
           Own('attention', FAttention);
+          { the decoder also sees what the attention found }
           Inc(Common, Wide);
         end;
+        { as wide as the encoder with both directions, since it goes on from
+          its state }
         FDecoder := TRecurrent.Create(Options.Kind, Common, Wide,
           Options.Layers, False, Options.Dropout);
         Own('decoder', FDecoder);
@@ -822,14 +867,17 @@ begin
   Static := StaticInputs(G, Batch);
   Parts := TTensors.Create(G.Unsqueeze(Batch.History, 2));
   if Batch.Known <> nil then
+    { the features of the next step, whose value is to be forecast }
     Put(G.Slice(Batch.Known, 1, 1, W));
   if Static <> nil then
+    { the static numbers repeat at each step }
     Put(G.Expand(G.Unsqueeze(Static, 1), [Batch.Rows, W, Static.Shape[1]]));
   Put(Batch.Past);
   Held := NeuralRecurrent.EmptyState;
   X := FEncoder.Forward(G, G.Concat(Parts, 2), Held);
   case FOptions.Head of
     hdLast:
+      { only the last step goes to the head }
       Exit(Shaped(G, FHead.Forward(G, G.Squeeze(G.Slice(X, 1, W - 1, 1),
         1))));
     hdAll:
@@ -837,17 +885,21 @@ begin
   end;
   Held.Hidden := Join(Held.Hidden);
   Held.Cell := Join(Held.Cell);
+  { the decoder starts with the last known value }
   Value := G.Slice(Batch.History, 1, W - 1, 1);
   Seen := nil;
   SetLength(Seen, FShape.Horizon);
+  { step by step, each one from the forecast before }
   for Step := 0 to FShape.Horizon - 1 do
   begin
     Parts := TTensors.Create(Value);
     if Batch.Known <> nil then
+      { the features of the step that is forecast now }
       Put(G.Squeeze(G.Slice(Batch.Known, 1, W + Step, 1), 1));
     Put(Static);
     if FAttention <> nil then
     begin
+      { the last layer asks which steps of the window matter }
       Look := FAttention.Forward(G, Held.Hidden[High(Held.Hidden)], X,
         Weights);
       Put(Look);
@@ -856,10 +908,13 @@ begin
     Value := FDecoder.Forward(G, G.Unsqueeze(G.Concat(Parts, 1), 1), Held);
     Value := FHead.Forward(G, G.Squeeze(Value, 1));
     Seen[Step] := Value;
+    { teacher forcing: sometimes go on from the true value, only while
+      training }
     if G.Training and (Batch.Target <> nil) and (NumpyRandom.RandomSample(
       G.Random) < FOptions.TeacherForcing) then
       Value := G.Slice(Batch.Target, 1, Step, 1)
     else if FLoss.Width > 1 then
+      { of several numbers, only the value itself goes on }
       Value := G.Slice(Value, 1, FMiddle, 1);
   end;
   if FLoss.Width = 1 then
@@ -880,6 +935,7 @@ begin
       'a time');
   MakeEmbeddings;
   FProject := TLinear.Create(1 + FShape.Past + FShape.Known + StaticWidth,
+    { without a bias, as the positions are added right after }
     Width, False);
   Own('input_projection', FProject);
   FPlaces := TPositionalEncoding.Create(Width, FShape.Window, Dropout);
@@ -911,12 +967,15 @@ begin
   Static := StaticInputs(G, Batch);
   Parts := TTensors.Create(G.Unsqueeze(Batch.History, 2));
   if Batch.Known <> nil then
+    { the features of the next step, as above }
     Put(G.Slice(Batch.Known, 1, 1, W));
   if Static <> nil then
     Put(G.Expand(G.Unsqueeze(Static, 1), [Batch.Rows, W, Static.Shape[1]]));
   Put(Batch.Past);
   X := FPlaces.Forward(G, FProject.Forward(G, G.Concat(Parts, 2)));
+  { no step may look at later ones }
   X := FEncoder.Forward(G, X, NeuralAttention.CausalMask(G, W));
+  { the last step has seen the whole window }
   Result := Shaped(G, FHead.Forward(G, G.Squeeze(G.Slice(X, 1, W - 1, 1),
     1)));
 end;
@@ -947,14 +1006,17 @@ begin
   Result := 0.0;
   G := TGraph.Create;
   try
+    { only values are needed, so nothing is recorded }
     G.Recording := False;
     G.Training := False;
     First := 0;
     while First < Length(Chosen) do
     begin
       Part := Copy(Chosen, First, cRows);
+      { weighted by the rows, as the last part is smaller }
       Result := Result + Net.LossOf(G, Data.Batch(G, Part)).Item *
         Length(Part) / Length(Chosen);
+      { the tensors of this part are no longer needed }
       G.Clear;
       Inc(First, cRows);
     end;
@@ -986,7 +1048,9 @@ var
     Low, High_, Middle: Integer;
   begin
     if Ladder = nil then
+      { without weights every window has the same chance }
       Exit(NumpyRandom.RandInt(Random, 0, Length(Train)));
+    { a wider rung is hit more often }
     Height := NumpyRandom.RandomSample(Random) * Ladder[High(Ladder)];
     Low := 0;
     High_ := High(Ladder);
@@ -1015,6 +1079,7 @@ begin
   Ladder := nil;
   if Options.Weights <> nil then
   begin
+    { the running sums of the weights are the rungs }
     SetLength(Ladder, Length(Train));
     Total := 0.0;
     for I := 0 to High(Ladder) do
@@ -1026,19 +1091,23 @@ begin
   Random := Default(TNumpyRandom);
   NumpyRandom.Seed(Random, Options.Seed);
   Parameters := Net.Parameters;
+  { nothing left over from an earlier use }
   Net.ClearGrads;
   Watch := NeuralTraining.NewEarlyStopping(Options.Patience);
   Plateau := NeuralTraining.NewPlateau(0.1, Options.RatePatience);
+  { another seed than for the order of the windows }
   G := TGraph.Create(Options.Seed + 1);
   Optimizer := TOptimizer.Create(Parameters, Options.Optimizer,
     Options.LearningRate);
   try
+    { 0 keeps the default of the optimiser }
     if Options.WeightDecay <> 0.0 then
       Optimizer.WeightDecay := Options.WeightDecay;
     G.Training := True;
     for Epoch := 0 to Options.Epochs - 1 do
     begin
       if (Options.Draws = 0) and (Ladder = nil) then
+        { each window once, in random order }
         Order := NumpyRandom.Permutation(Random, Length(Train))
       else
       begin
@@ -1060,8 +1129,10 @@ begin
         for I := 0 to Rows - 1 do
           Part[I] := Train[Order[First + I]];
         Loss := Net.LossOf(G, Data.Batch(G, Part));
+        { the mean over the whole epoch }
         Total := Total + Loss.Item * Rows / Length(Order);
         G.Backward(Loss);
+        { the gradients are in the parameters now; the rest can go }
         G.Clear;
         if Options.MaxNorm > 0.0 then
           NeuralTraining.ClipNorm(Parameters, Options.MaxNorm);
@@ -1069,6 +1140,7 @@ begin
         Inc(First, Rows);
       end;
       Result.Train := Concat(Result.Train, TDoubleArray.Create(Total));
+      { without windows for validation, the training loss decides }
       Seen := Total;
       if Valid <> nil then
       begin
@@ -1079,6 +1151,7 @@ begin
         raise ENeuralError.CreateFmt('Fit: the loss of epoch %d is not a ' +
           'number; try a lower learning rate', [Epoch]);
       if Watch.Improved(Seen) then
+        { keep the best weights, not the last ones }
         Best := Net.Snapshot;
       if (Options.Patience > 0) and Watch.Stop then
         Break;
@@ -1087,6 +1160,7 @@ begin
           Seen);
     end;
     if Best <> nil then
+      { also when all epochs were used }
       Net.Restore(Best);
     Result.BestEpoch := Watch.BestEpoch;
   finally
@@ -1120,12 +1194,15 @@ begin
   try
     G.Recording := False;
     G.Training := Dropout;
+    { dropout stays on for the spread, while batch normalisation keeps its
+      numbers }
     G.DropoutOnly := Dropout;
     First := 0;
     while First < Length(Chosen) do
     begin
       Part := Copy(Chosen, First, cRows);
       Batch := Data.Batch(G, Part);
+      { a forecast must not see the target }
       Batch.Target := nil;
       Seen := Net.Forward(G, Batch);
       if Seen.Size <> Length(Part) * Values * N then
@@ -1141,7 +1218,9 @@ begin
             V := Net.Loss.Point(Row)
           else
             V := Net.Loss.Quantile(Row, Q);
+          { values alternate between the channels }
           Scale := B * Channels + I mod Channels;
+          { back to the original scale }
           Result[First + B][I] := V * Batch.Spread[Scale] +
             Batch.Centre[Scale];
         end;
@@ -1178,6 +1257,7 @@ begin
   Result := nil;
   SetLength(Result, Count);
   for I := 0 to Count - 1 do
+    { each run drops other values, so the forecasts differ }
     Result[I] := Run(Net, Data, Chosen, -1.0, True, Seed + UInt32(I));
 end;
 
@@ -1203,6 +1283,7 @@ begin
         if Chosen[B].Start + Data.Window + T > High(Data.FValues[S]) then
           raise ENeuralError.Create('Targets: a window past the end of its ' +
             'series');
+        { in the original scale, to be compared with the forecasts }
         Result[B][T * Channels + N] := Data.FValues[S][Chosen[B].Start +
           Data.Window + T];
       end;

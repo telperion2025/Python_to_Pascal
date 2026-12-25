@@ -133,6 +133,7 @@ end;
 constructor TGatedUnit.Create(Inputs, Outputs: Integer);
 begin
   inherited Create;
+  { twice as wide: one half is the content, the other one its gate }
   FLinear := TLinear.Create(Inputs, 2 * Outputs);
   Own('lin', FLinear);
 end;
@@ -144,6 +145,7 @@ begin
   X := FLinear.Forward(G, X);
   Axis := High(X.Shape);
   N := X.Shape[Axis] div 2;
+  { a gate near 0 shuts the content off }
   Result := G.Mul(G.Slice(X, Axis, 0, N), G.Sigmoid(G.Slice(X, Axis, N,
     N)));
 end;
@@ -154,14 +156,17 @@ begin
   inherited Create;
   FDropout := Dropout;
   FActivation := Activation;
+  { a single output is not normalised, as it would always be 0 }
   if Outputs <> 1 then
   begin
+    { Outputs = 0 means as wide as inside }
     FNorm := TLayerNorm.Create([Math.IfThen(Outputs = 0, Hidden, Outputs)],
       cEpsilon);
     Own('layer_norm.ln', FNorm);
   end;
   FFirst := TLinear.Create(Inputs, Hidden);
   Own('lin_a', FFirst);
+  { only a unit with a context needs these weights }
   if Context > 0 then
   begin
     FContext := TLinear.Create(Context, Hidden, False);
@@ -172,6 +177,7 @@ begin
   FGate := TGatedUnit.Create(Hidden, Math.IfThen(Outputs = 0, Hidden,
     Outputs));
   Own('glu', FGate);
+  { a different width needs a way around the unit }
   if Outputs > 0 then
   begin
     FAround := TLinear.Create(Inputs, Outputs);
@@ -183,11 +189,14 @@ function TGatedResidual.Forward(G: TGraph; X, Context: TTensor): TTensor;
 begin
   Result := FFirst.Forward(G, X);
   if (Context <> nil) and (FContext <> nil) then
+    { the context is the same at every step }
     Result := G.Add(Result, G.Unsqueeze(FContext.Forward(G, Context), 1));
   Result := FSecond.Forward(G, G.Unary(Result, FActivation, 1.0));
+  { the gate can close the whole unit }
   Result := FGate.Forward(G, G.Dropout(Result, FDropout));
   if FAround <> nil then
     X := FAround.Forward(G, X);
+  { what goes around is added, so a closed unit changes nothing }
   Result := G.Add(Result, X);
   if FNorm <> nil then
     Result := FNorm.Forward(G, Result);
@@ -199,12 +208,14 @@ var
   I: Integer;
 begin
   inherited Create;
+  { this unit looks at all features and gives a weight to each }
   FJoint := TGatedResidual.Create(Width * Features, Width, Features, Width,
     0.0, Activation);
   Own('joint_grn', FJoint);
   SetLength(FEach, Features);
   for I := 0 to Features - 1 do
   begin
+    { and each feature has a unit of its own }
     FEach[I] := TGatedResidual.Create(Width, Width, 0, 0, Dropout,
       Activation);
     Own('var_grns.' + IntToStr(I), FEach[I]);
@@ -220,13 +231,16 @@ var
 begin
   Axis := High(X.Shape) - 1;
   Shape := Copy(X.Shape, 0, Axis);
+  { the features side by side in one row }
   Shape := Concat(Shape, TIntArray.Create(-1));
+  { the weights of the features add up to 1 }
   Weights := G.Softmax(FJoint.Forward(G, G.Reshape(X, Shape), Context));
   Parts := nil;
   SetLength(Parts, Length(FEach));
   for I := 0 to High(FEach) do
     Parts[I] := FEach[I].Forward(G, G.Squeeze(G.Slice(X, Axis, I, 1), Axis),
       nil);
+  { the features added up by their weights }
   Result := G.Sum(G.Mul(G.Stack(Parts, Axis), G.Unsqueeze(Weights, Axis +
     1)), Axis);
 end;
@@ -242,6 +256,7 @@ var
   begin
     Into[0] := NewParameter('embedding.' + Name + '_vectors', [Features,
       W]);
+    { a vector and a shift for each feature }
     NeuralLayers.InitXavierNormal(Into[0]);
     Into[1] := NewParameter('embedding.' + Name + '_bias', [Features, W]);
   end;
@@ -260,6 +275,7 @@ begin
   FOptions := Options;
   MakeEmbeddings;
   Fixed := StaticWidth;
+  { without known features, the last value takes their place }
   Known := Math.Max(1, Form.Known);
   if Fixed > 0 then
     Numbers(FStaticIn, Fixed, 'stat_exog_embedding');
@@ -269,10 +285,12 @@ begin
   Numbers(FValueIn, 1, 'tgt_embedding');
   if Fixed > 0 then
   begin
+    { which static features matter }
     FStaticChoice := TFeatureChoice.Create(W, Fixed, Options.Dropout,
       Options.Activation);
     Own('static_encoder.vsn', FStaticChoice);
     { for the choice of features, for the attention, and the first states }
+    { an LSTM needs two states for each layer, a GRU one }
     Count := 2 + Options.Layers * (1 + Ord(Options.Kind = rkLstm));
     SetLength(FContexts, Count);
     for I := 0 to Count - 1 do
@@ -282,6 +300,7 @@ begin
       Own('static_encoder.context_grns.' + IntToStr(I), FContexts[I]);
     end;
   end;
+  { the past has known features, past ones and the series itself }
   FPastChoice := TFeatureChoice.Create(W, Known + Form.Past + 1,
     Options.Dropout, Options.Activation);
   Own('temporal_encoder.history_vsn', FPastChoice);
@@ -292,6 +311,7 @@ begin
   FKnownChoice := TFeatureChoice.Create(W, Known, Options.Dropout,
     Options.Activation);
   Own('temporal_encoder.future_vsn', FKnownChoice);
+  { the gate around the encoder and the decoder }
   FGate := TGatedUnit.Create(W, W);
   Own('temporal_encoder.input_gate', FGate);
   FNorm := TLayerNorm.Create([W], cEpsilon);
@@ -299,6 +319,7 @@ begin
   FEnrich := TGatedResidual.Create(W, W, 0, W, Options.Dropout,
     Options.Activation);
   Own('temporal_fusion_decoder.enrichment_grn', FEnrich);
+  { queries and keys for each head, but only one set of values }
   FRoles := TLinear.Create(W, (2 * Options.Heads + 1) * (W div
     Options.Heads), False);
   Own('temporal_fusion_decoder.attention.qkv_linears', FRoles);
@@ -315,6 +336,7 @@ begin
   Own('temporal_fusion_decoder.decoder_gate', FLastGate);
   FLastNorm := TLayerNorm.Create([W], cEpsilon);
   Own('temporal_fusion_decoder.decoder_ln', FLastNorm);
+  { as many numbers as the loss needs }
   FOut := TLinear.Create(W, Loss.Width);
   Own('output_adapter', FOut);
 end;
@@ -323,6 +345,7 @@ end;
 function TFusionForecaster.Spread(G: TGraph; X: TTensor; const Into: array
   of TTensor): TTensor;
 begin
+  { a number times the vector of its feature, plus the shift }
   Result := G.Add(G.Mul(G.Unsqueeze(X, Length(X.Shape)), Into[0]), Into[1]);
 end;
 
@@ -337,6 +360,7 @@ begin
   Steps := X.Shape[1];
   Heads := FOptions.Heads;
   Wide := FOptions.Width div Heads;
+  { one layer for all three, cut into parts }
   All := FRoles.Forward(G, X);
   Q := G.Transpose(G.Reshape(G.Slice(All, 2, 0, Heads * Wide), [Rows, Steps,
     Heads, Wide]), 1, 2);
@@ -344,8 +368,10 @@ begin
     [Rows, Steps, Heads, Wide]), 1, 2);
   V := G.Unsqueeze(G.Slice(All, 2, 2 * Heads * Wide, Wide), 1);
   Result := NeuralAttention.ScaledDotProduct(G, Q, K, V,
+    { no step may look at later ones }
     NeuralAttention.CausalMask(G, Steps), FOptions.AttentionDropout,
     FAttention);
+  { the heads have the same values, so their mean makes sense }
   Result := G.Dropout(FJoin.Forward(G, G.Mean(Result, 1)),
     FOptions.Dropout);
 end;
@@ -371,14 +397,18 @@ begin
   Enrichment := nil;
   FStaticWeights := nil;
   if Static <> nil then
+  { the static features have an influence in four places }
   begin
     X := FStaticChoice.Forward(G, Spread(G, Static, FStaticIn), nil,
       FStaticWeights);
+    { on the choice of features at each step }
     Context := FContexts[0].Forward(G, X, nil);
+    { on what goes into the attention }
     Enrichment := FContexts[1].Forward(G, X, nil);
     N := FOptions.Layers;
     SetLength(Held.Hidden, N);
     for I := 0 to N - 1 do
+      { and on the first states of the encoder }
       Held.Hidden[I] := FContexts[2 + I].Forward(G, X, nil);
     if FOptions.Kind = rkLstm then
     begin
@@ -387,22 +417,27 @@ begin
         Held.Cell[I] := FContexts[2 + N + I].Forward(G, X, nil);
     end;
   end;
+  { the known features of the past and the series side by side }
   Past := G.Concat([G.Slice(Known, 1, 0, W), Spread(G, G.Unsqueeze(
     Batch.History, 2), FValueIn)], 2);
   if Batch.Past <> nil then
     Past := G.Concat([Spread(G, Batch.Past, FPastIn), Past], 2);
   Past := FPastChoice.Forward(G, Past, Context, FPastWeights);
+  { Held goes on into the decoder }
   X := FEncoder.Forward(G, Past, Held);
   Ahead := FKnownChoice.Forward(G, G.Slice(Known, 1, W, H), Context,
     FKnownWeights);
   X := G.Concat([X, FDecoder.Forward(G, Ahead, Held)], 1);
   Joined := G.Concat([Past, Ahead], 1);
+  { the gate decides how much of the recurrent part is added }
   Steps := FNorm.Forward(G, G.Add(FGate.Forward(G, X), Joined));
   Enriched := FEnrich.Forward(G, Steps, Enrichment);
+  { all steps are looked at, but only the horizon is needed }
   X := G.Slice(Attend(G, Enriched), 1, W, H);
   X := FAttentionNorm.Forward(G, G.Add(FAttentionGate.Forward(G, X),
     G.Slice(Enriched, 1, W, H)));
   X := FLastGate.Forward(G, FThink.Forward(G, X, nil));
+  { around the whole attention }
   X := FLastNorm.Forward(G, G.Add(X, G.Slice(Steps, 1, W, H)));
   Result := FOut.Forward(G, X);
   if Loss.Width = 1 then
@@ -430,6 +465,7 @@ var
     if Total = nil then
       SetLength(Total, N);
     for J := 0 to T.Size - 1 do
+      { the mean over rows and steps, weighted by the size of this part }
       Total[J mod N] := Total[J mod N] + T.Data[J] * Share * N / T.Size;
   end;
 
@@ -453,10 +489,12 @@ begin
       Gather(Result.Past, FPastWeights);
       Gather(Result.Known, FKnownWeights);
       Gather(Result.Static, FStaticWeights);
+      { the mean over all windows and heads }
       for Head := 0 to Length(Part) * FOptions.Heads - 1 do
         for I := 0 to H - 1 do
           for K := 0 to W + H - 1 do
             Result.Attention[I][K] := Result.Attention[I][K] +
+              { only the rows of the horizon, which look at all steps }
               FAttention.Data[(Head * (W + H) + W + I) * (W + H) + K] /
               Length(Chosen) / FOptions.Heads;
       G.Clear;
@@ -464,6 +502,7 @@ begin
     end;
   finally
     G.Free;
+    { the tensors are gone with the graph, so forget them }
     FPastWeights := nil;
     FKnownWeights := nil;
     FStaticWeights := nil;

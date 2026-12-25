@@ -208,6 +208,7 @@ var
 
 procedure ManualSeed(Value: UInt32);
 begin
+  { this generator belongs to the unit, so all networks share it }
   NumpyRandom.Seed(Generator, Value);
 end;
 
@@ -234,8 +235,10 @@ begin
   if Length(T.Shape) < 2 then
     raise ENeuralError.Create('this distribution is for weights with two ' +
       'axes or more');
+  { PyTorch puts the outputs first }
   Outs := T.Shape[0];
   Ins := T.Shape[1];
+  { a kernel counts with each of its places }
   for I := 2 to High(T.Shape) do
   begin
     Outs := Outs * T.Shape[I];
@@ -249,6 +252,8 @@ var
   Bound: Double;
 begin
   Fans(T, Ins, Outs);
+  { keeps the variance of values and slopes about the same from layer to layer
+    }
   Bound := Gain * Sqrt(6.0 / (Ins + Outs));
   InitUniform(T, -Bound, Bound);
 end;
@@ -268,6 +273,7 @@ var
   Bound: Double;
 begin
   Fans(T, Ins, Outs);
+  { made for Relu, which drops half of the values }
   Bound := Sqrt(6.0 / ((1.0 + Sqr(NegativeSlope)) * Ins));
   InitUniform(T, -Bound, Bound);
 end;
@@ -287,6 +293,7 @@ destructor TModule.Destroy;
 var
   I: Integer;
 begin
+  { a module owns its tensors and its parts }
   for I := 0 to High(FNames) do
   begin
     FTensors[I].Free;
@@ -298,6 +305,7 @@ end;
 function TModule.AddEntry(const Name: string; Tensor: TTensor; Module:
   TModule; Trained: Boolean): Integer;
 begin
+  { one list for tensors and parts, in the order in which they were made }
   Result := Length(FNames);
   SetLength(FNames, Result + 1);
   SetLength(FTensors, Result + 1);
@@ -313,6 +321,7 @@ function TModule.NewParameter(const Name: string; const Shape: array of
   Integer): TTensor;
 begin
   Result := TTensor.Parameter(Shape);
+  { trained: the optimiser changes it }
   AddEntry(Name, Result, nil, True);
 end;
 
@@ -320,6 +329,7 @@ function TModule.NewBuffer(const Name: string; const Shape: array of
   Integer): TTensor;
 begin
   Result := TTensor.Create(Shape);
+  { kept with the weights, but not trained }
   AddEntry(Name, Result, nil, False);
 end;
 
@@ -336,6 +346,7 @@ var
   I, N: Integer;
   Kind: Boolean;
 begin
+  { first what is trained, then the buffers if All is set }
   for Kind := True downto False do
     for I := 0 to High(FNames) do
       if (FTensors[I] <> nil) and (FTrained[I] = Kind) and (All or Kind) then
@@ -348,6 +359,7 @@ begin
       end;
   for I := 0 to High(FNames) do
     if FModules[I] <> nil then
+      { the names of the parts are joined with points, as in PyTorch }
       FModules[I].Collect(Prefix + FNames[I] + '.', All, Names, Tensors);
 end;
 
@@ -400,6 +412,7 @@ procedure TModule.ClearGrads;
 var
   T: TTensor;
 begin
+  { not left over from an earlier step }
   for T in Parameters do
     T.ClearGrad;
 end;
@@ -409,6 +422,7 @@ var
   T: TTensor;
 begin
   Result := nil;
+  { the buffers too, since they belong to the state of the network }
   for T in State do
     Result := Concat(Result, T.Data);
 end;
@@ -419,6 +433,7 @@ var
   First: Integer;
 begin
   First := 0;
+  { check the number before anything changes }
   for T in State do
     Inc(First, T.Size);
   if First <> Length(Values) then
@@ -442,6 +457,7 @@ var
   I, K: Integer;
 begin
   Settings := DefaultFormatSettings;
+  { JSON wants a point, whatever the country settings say }
   Settings.DecimalSeparator := '.';
   Names := StateNames;
   Tensors := State;
@@ -451,16 +467,19 @@ begin
     Lines.Add('{');
     for I := 0 to High(Names) do
     begin
+      { written by hand, as the files are large and simple }
       Text := '"' + Names[I] + '": {"shape": ' + Tensors[I].ShapeText +
         ', "data": [';
       Lines.Add(Text);
       Text := '';
       for K := 0 to Tensors[I].Size - 1 do
       begin
+        { 17 digits give back exactly the same number }
         Text := Text + FloatToStrF(Tensors[I].Data[K], ffGeneral, 17, 0,
           Settings);
         if K < Tensors[I].Size - 1 then
           Text := Text + ',';
+        { eight numbers in a line, so that the lines do not get too long }
         if (K mod 8 = 7) or (K = Tensors[I].Size - 1) then
         begin
           Lines.Add(Text);
@@ -516,6 +535,7 @@ begin
       on Exception do
         Refuse('is missing');
     end;
+    { compared as text, which has the same form as in the file }
     if Json.JsonDump(Shape) <> Tensors[I].ShapeText then
       Refuse('has another shape');
     if Length(Entry.Items) <> Tensors[I].Size then
@@ -537,6 +557,7 @@ var
 begin
   inherited Create;
   Weight := NewParameter('weight', [Outputs, Inputs]);
+  { the distribution that PyTorch has for dense layers }
   Bound := 1.0 / Sqrt(Math.Max(1, Inputs));
   InitUniform(Weight, -Bound, Bound);
   if WithBias then
@@ -599,12 +620,14 @@ begin
   FEpsilon := Epsilon;
   Weight := NewParameter('weight', Shape);
   Bias := NewParameter('bias', Shape);
+  { the factor starts at 1 and the shift at 0, so at first nothing changes }
   for I := 0 to Weight.Size - 1 do
     Weight.Data[I] := 1.0;
 end;
 
 function TLayerNorm.Forward(G: TGraph; X: TTensor): TTensor;
 begin
+  { after normalising, the network may choose its own scale }
   Result := G.Add(G.Mul(G.LayerNorm(X, FAxes, FEpsilon), Weight), Bias);
 end;
 
@@ -622,6 +645,7 @@ begin
   RunningVar := NewBuffer('running_var', [Channels]);
   for I := 0 to Channels - 1 do
   begin
+    { the same start, and a variance of 1 until data have been seen }
     Weight.Data[I] := 1.0;
     RunningVar.Data[I] := 1.0;
   end;
@@ -637,14 +661,17 @@ begin
     Weight.Size) then
     raise ENeuralError.CreateFmt('TBatchNorm1d: %d channels, but the shape ' +
       '%s', [Weight.Size, X.ShapeText]);
+  { the channels are axis 1, everything else is repeated }
   Shape := NeuralNets.IntsOf([1, Weight.Size]);
   if Length(X.Shape) = 3 then
     Shape := NeuralNets.IntsOf([1, Weight.Size, 1]);
   Factor := G.Reshape(Weight, Shape);
   Shift := G.Reshape(Bias, Shape);
+  { while training, the numbers of this batch count }
   if G.Training and not G.DropoutOnly then
   begin
     Rows := X;
+    { all steps of all rows together give the numbers of a channel }
     if Length(X.Shape) = 3 then
       Rows := G.Transpose(X, 1, 2);
     Flat := G.Reshape(Rows, [-1, Weight.Size]);
@@ -653,6 +680,7 @@ begin
     Spread := G.Variance(Flat, 0, False, False);
     for I := 0 to Weight.Size - 1 do
     begin
+      { moves slowly towards the data; the variance is that of a sample here }
       RunningMean.Data[I] := (1.0 - FMomentum) * RunningMean.Data[I] +
         FMomentum * Mean.Data[I];
       RunningVar.Data[I] := (1.0 - FMomentum) * RunningVar.Data[I] +
@@ -661,10 +689,12 @@ begin
   end
   else
   begin
+    { for forecasts, the numbers collected during training }
     Mean := RunningMean;
     Spread := RunningVar;
   end;
   Mean := G.Reshape(Mean, Shape);
+  { Epsilon keeps a constant channel from a division by 0 }
   Spread := G.Sqrt(G.Scale(G.Reshape(Spread, Shape), 1.0, FEpsilon));
   Result := G.Add(G.Mul(G.Divide(G.Sub(X, Mean), Spread), Factor), Shift);
 end;
@@ -696,6 +726,7 @@ end;
 
 constructor TConv1d.Causal(Inputs, Outputs, Width, Dilation: Integer);
 begin
+  { all padding in front, so that no step sees the future }
   Create(Inputs, Outputs, Width, 1, (Width - 1) * Dilation, Dilation);
   FAfter := 0;
 end;
@@ -705,15 +736,19 @@ var
   Places: TIntArray;
   I, N: Integer;
 begin
+  { zeros are what Conv1d adds itself }
   if (FPadding = pdZeros) or (FBefore + FAfter = 0) then
     Exit(G.Conv1d(X, Weight, Bias, FStride, FBefore, FAfter, FDilation,
       FGroups));
   N := X.Dim(-1);
+  { the places to read, those outside included }
   Places := NeuralNets.CountUp(FBefore + N + FAfter, -FBefore);
   for I := 0 to High(Places) do
     if FPadding = pdReplicate then
+      { replicate: the first and the last value are repeated }
       Places[I] := Math.EnsureRange(Places[I], 0, N - 1)
     else
+      { circular: go on from the other end }
       Places[I] := (Places[I] + N) mod N;
   Result := G.Conv1d(G.Select(X, -1, Places), Weight, Bias, FStride, 0, 0,
     FDilation, FGroups);
@@ -739,6 +774,7 @@ end;
 
 function TFlatten.Forward(G: TGraph; X: TTensor): TTensor;
 begin
+  { everything but the rows in one axis }
   Result := G.Reshape(X, [X.Dim(0), -1]);
 end;
 
@@ -753,6 +789,7 @@ end;
 
 procedure TSequential.Append(Layer: TLayer);
 begin
+  { the layers are named by their numbers, as in PyTorch }
   Own(IntToStr(Length(FLayers)), Layer);
   SetLength(FLayers, Length(FLayers) + 1);
   FLayers[High(FLayers)] := Layer;
@@ -768,5 +805,6 @@ begin
 end;
 
 initialization
+  { the same weights in every run, unless the program sets its own seed }
   ManualSeed(0);
 end.

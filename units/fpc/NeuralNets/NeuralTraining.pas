@@ -192,6 +192,7 @@ uses
 
 procedure SameSize(Output, Target: TTensor);
 begin
+  { without this check, repeated shapes would give a wrong loss unnoticed }
   if not NeuralNets.SameShape(Output.Shape, Target.Shape) then
     raise ENeuralError.CreateFmt('a loss of outputs %s against targets %s',
       [Output.ShapeText, Target.ShapeText]);
@@ -224,6 +225,7 @@ begin
   for I := 0 to High(Values) do
   begin
     Gap := Output.Data[I] - Target.Data[I];
+    { small errors count by their square, large ones by their size }
     if Abs(Gap) <= Delta then
     begin
       Values[I] := 0.5 * Gap * Gap;
@@ -231,10 +233,12 @@ begin
     end
     else
     begin
+      { the line joins the parabola without a jump }
       Values[I] := Delta * (Abs(Gap) - 0.5 * Delta);
       Slopes[I] := Delta * Sign(Gap);
     end;
   end;
+  { the slopes are given, so no further steps are recorded }
   Result := G.Mean(G.Custom(Output, Values, Slopes));
 end;
 
@@ -245,6 +249,7 @@ var
 begin
   Result := G.Zeros(Target.Shape);
   for I := 0 to Target.Size - 1 do
+    { a target of 0 has no relative error and is left out }
     if Target.Data[I] <> 0.0 then
       Result.Data[I] := 1.0 / Abs(Target.Data[I]);
 end;
@@ -262,11 +267,13 @@ var
   I: Integer;
 begin
   SameSize(Output, Target);
+  { the sum of both sizes, with the factor 2 at the end }
   Down := G.Add(G.Abs(Output), G.Abs(Target));
   { 0 / 0 counts as 0 }
   Zero := G.Zeros(Target.Shape);
   for I := 0 to Down.Size - 1 do
     if Down.Data[I] = 0.0 then
+      { then the error is 0 as well, and 0 / 1 is 0 }
       Zero.Data[I] := 1.0;
   Result := G.Scale(G.Mean(G.Divide(G.Abs(G.Sub(Output, Target)),
     G.Add(Down, Zero))), 2.0);
@@ -278,6 +285,7 @@ var
 begin
   SameSize(Output, Target);
   Gap := G.Sub(Target, Output);
+  { too low costs Q, too high 1 - Q }
   Result := G.Mean(G.Maximum(G.Scale(Gap, Q), G.Scale(Gap, Q - 1.0)));
 end;
 
@@ -289,6 +297,7 @@ end;
 
 function TLoss.Point(const Row: TDoubleArray): Double;
 begin
+  { the first number is the value itself unless a class says otherwise }
   Result := Row[0];
 end;
 
@@ -329,6 +338,7 @@ begin
   SetLength(FQuantiles, Length(Quantiles));
   for I := 0 to High(Quantiles) do
   begin
+    { ascending, so that Quantile can look between them }
     if not ((Quantiles[I] > 0.0) and (Quantiles[I] < 1.0)) or (I > 0) and
       (Quantiles[I] <= Quantiles[I - 1]) then
       raise ENeuralError.Create('TQuantileLoss: the quantiles have to rise ' +
@@ -341,6 +351,7 @@ function TQuantileLoss.Value(G: TGraph; Output, Target: TTensor): TTensor;
 var
   Gap, Up: TTensor;
 begin
+  { one target against all quantiles }
   Gap := G.Sub(G.Unsqueeze(Target, Length(Target.Shape)), Output);
   Up := G.Input(FQuantiles, [FWidth]);
   Result := G.Mean(G.Maximum(G.Mul(Gap, Up), G.Mul(Gap, G.Scale(Up, 1.0,
@@ -353,6 +364,7 @@ var
 begin
   Best := 0;
   for I := 1 to High(FQuantiles) do
+    { the quantile closest to the median }
     if Abs(FQuantiles[I] - 0.5) < Abs(FQuantiles[Best] - 0.5) then
       Best := I;
   Result := Row[Best];
@@ -367,10 +379,12 @@ begin
     raise ENeuralError.CreateFmt('TQuantileLoss: %g is outside the learnt ' +
       'quantiles', [Q]);
   I := 0;
+  { the first learnt quantile that is not below Q }
   while (I < High(FQuantiles)) and (FQuantiles[I] < Q - 1e-12) do
     Inc(I);
   Result := Row[I];
   if (I > 0) and (FQuantiles[I] > Q + 1e-12) then
+    { between two of them a straight line }
     Result := Row[I - 1] + (Row[I] - Row[I - 1]) * (Q - FQuantiles[I - 1]) /
       (FQuantiles[I] - FQuantiles[I - 1]);
 end;
@@ -379,6 +393,7 @@ end;
 
 constructor TDistributionLoss.Create(AKind: TDistributionKind);
 const
+  { how many numbers of the output describe one value }
   cWidths: array[TDistributionKind] of Integer = (2, 3, 1, 2);
 begin
   inherited Create(cWidths[AKind]);
@@ -398,6 +413,7 @@ var
 
   function Part(Index: Integer; Positive: Boolean): TTensor;
   begin
+    { the softplus makes any number positive }
     Result := G.Squeeze(G.Slice(Output, Axis, Index, 1), Axis);
     if Positive then
       Result := G.Scale(G.Softplus(Result), 1.0, cLeast);
@@ -405,6 +421,7 @@ var
 
 begin
   Axis := Length(Output.Shape) - 1;
+  { the last axis holds the parameters }
   if (Axis < 1) or (Output.Shape[Axis] <> FWidth) then
     raise ENeuralError.CreateFmt('TDistributionLoss: %d numbers for each ' +
       'value, but the shape %s', [FWidth, Output.ShapeText]);
@@ -415,12 +432,15 @@ begin
         Mu := Part(0, False);
         Sigma := Part(1, True);
         SameSize(Mu, Target);
+        { the distance in units of the deviation }
         Gap := G.Divide(G.Sub(Target, Mu), Sigma);
+        { minus the logarithm of the density }
         Result := G.Scale(G.Add(G.Log(Sigma), G.Scale(G.Square(Gap), 0.5)),
           1.0, 0.5 * Ln(2.0 * Pi));
       end;
     dkStudentT:
       begin
+        { more than 2 degrees of freedom, so that there is a variance }
         Nu := G.Scale(Part(0, True), 1.0, 2.0);
         Mu := Part(1, False);
         Sigma := Part(2, True);
@@ -429,6 +449,7 @@ begin
         { log(1 + gap^2 / nu) * (nu + 1) / 2 }
         Result := G.Mul(G.Scale(Nu, 0.5, 0.5), G.Log(G.Scale(G.Divide(
           G.Square(Gap), Nu), 1.0, 1.0)));
+        { the parts of the density that do not depend on the gap }
         Result := G.Add(Result, G.Add(G.Log(Sigma), G.Scale(G.Log(Nu), 0.5,
           0.5 * Ln(Pi))));
         Result := G.Add(Result, G.Sub(G.Unary(G.Scale(Nu, 0.5), ukLogGamma),
@@ -438,6 +459,7 @@ begin
       begin
         Mu := Part(0, True);
         SameSize(Mu, Target);
+        { ln(y!) does not depend on the network, so it needs no slope }
         Row := G.Zeros(Target.Shape);
         for I := 0 to Row.Size - 1 do
           Row.Data[I] := MathX.Lgamma(Target.Data[I] + 1.0);
@@ -448,6 +470,7 @@ begin
         Mu := Part(0, True);
         Alpha := Part(1, True);
         SameSize(Mu, Target);
+        { the number of successes, which need not be whole }
         R := G.Divide(G.Full([1], 1.0), Alpha);
         Row := G.Zeros(Target.Shape);
         for I := 0 to Row.Size - 1 do
@@ -468,6 +491,7 @@ end;
 function SoftplusOf(X: Double): Double;
 begin
   if X > 0.0 then
+    { the same function as in the graph, but for single numbers }
     Result := X + MathX.Log1p(Exp(-X)) + cLeast
   else
     Result := MathX.Log1p(Exp(X)) + cLeast;
@@ -480,6 +504,7 @@ begin
     raise ENeuralError.CreateFmt('TDistributionLoss: %d numbers, not %d',
       [FWidth, Length(Row)]);
   Result := Copy(Row);
+  { the raw numbers become what the distribution needs }
   case FKind of
     dkNormal:
       Result[1] := SoftplusOf(Row[1]);
@@ -503,6 +528,7 @@ var
   Given: TDoubleArray;
 begin
   Given := Settings(Row);
+  { the centre of Student's t is its second number }
   if FKind = dkStudentT then
     Result := Given[1]
   else
@@ -517,8 +543,10 @@ begin
   Result := 0.0;
   case FKind of
     dkNormal: Result := Given[1];
+    { the variance of Student's t is wider by nu / (nu - 2) }
     dkStudentT: Result := Given[2] * Sqrt(Given[0] / (Given[0] - 2.0));
     dkPoisson: Result := Sqrt(Given[0]);
+    { more than for Poisson, by Alpha times the square of the mean }
     dkNegBinomial: Result := Sqrt(Given[0] + Given[1] * Sqr(Given[0]));
   end;
 end;
@@ -530,6 +558,7 @@ var
 begin
   Mu := Given[0];
   if FKind = dkPoisson then
+    { by logarithms, as the factorial would overflow }
     Exit(Exp(Count * Ln(Mu) - Mu - MathX.Lgamma(Count + 1.0)));
   R := 1.0 / Given[1];
   Result := Exp(MathX.Lgamma(Count + R) - MathX.Lgamma(Count + 1.0) -
@@ -556,8 +585,10 @@ begin
       Result := Given[1] + Given[2] * StatsModels.StudentPpf(Q, Given[0]);
     dkPoisson, dkNegBinomial:
       begin
+        { counts have no formula: add up the chances until Q is reached }
         Count := 0;
         Total := CountChance(Given, 0);
+        { the limit keeps a wild forecast from running for ever }
         while (Total < Q) and (Count < cMostCounts) do
         begin
           Inc(Count);
@@ -575,6 +606,7 @@ var
   T: TTensor;
   V, Total: Double;
 begin
+  { the length of all gradients taken as one vector }
   Total := 0.0;
   for T in Parameters do
     for V in T.Grad do
@@ -589,8 +621,10 @@ var
   I: Integer;
 begin
   Result := NeuralTraining.GradNorm(Parameters);
+  { as in PyTorch, with a little added against a division by 0 }
   Factor := MaxNorm / (Result + 1e-6);
   if Factor < 1.0 then
+    { all gradients shrink by the same factor, so the direction stays }
     for T in Parameters do
       for I := 0 to High(T.Grad) do
         T.Grad[I] := T.Grad[I] * Factor;
@@ -603,6 +637,7 @@ var
 begin
   for T in Parameters do
     for I := 0 to High(T.Grad) do
+      { here each number by itself, which can change the direction }
       T.Grad[I] := Math.EnsureRange(T.Grad[I], -Limit, Limit);
 end;
 
@@ -623,6 +658,7 @@ begin
   FParameters := Copy(Parameters);
   FKind := Kind;
   LearningRate := ALearningRate;
+  { the defaults of PyTorch }
   Beta1 := 0.9;
   Beta2 := 0.999;
   Epsilon := 1e-8;
@@ -642,6 +678,7 @@ var
   D, Fix1, Fix2: Double;
 begin
   Inc(FSteps);
+  { the averages start at 0 and are too small at first; this corrects it }
   Fix1 := 1.0 - Power(Beta1, FSteps);
   Fix2 := 1.0 - Power(Beta2, FSteps);
   for P := 0 to High(FParameters) do
@@ -649,6 +686,7 @@ begin
     T := FParameters[P];
     if T.Grad = nil then
       Continue;                  { took no part, as in PyTorch }
+    { the memory is made when it is first needed }
     if FSecond[P] = nil then
     begin
       SetLength(FFirst[P], T.Size);
@@ -658,13 +696,16 @@ begin
     begin
       D := T.Grad[I];
       if FKind = omAdamW then
+        { AdamW shrinks the weights directly }
         T.Data[I] := T.Data[I] * (1.0 - LearningRate * WeightDecay)
       else
+        { the others add the penalty to the gradient }
         D := D + WeightDecay * T.Data[I];
       case FKind of
         omSgd:
           if Momentum <> 0.0 then
           begin
+            { the speed that was built up goes on }
             FFirst[P][I] := Momentum * FFirst[P][I] + D;
             if Nesterov then
               D := D + Momentum * FFirst[P][I]
@@ -673,8 +714,10 @@ begin
           end;
         omAdam, omAdamW:
           begin
+            { the average direction and the average square }
             FFirst[P][I] := Beta1 * FFirst[P][I] + (1.0 - Beta1) * D;
             FSecond[P][I] := Beta2 * FSecond[P][I] + (1.0 - Beta2) * D * D;
+            { so each weight moves at its own pace }
             D := FFirst[P][I] / Fix1 / (Sqrt(FSecond[P][I] / Fix2) +
               Epsilon);
           end;
@@ -690,13 +733,16 @@ begin
           end;
         omAdagrad:
           begin
+            { all squares so far, so the steps become smaller and smaller }
             FSecond[P][I] := FSecond[P][I] + D * D;
             D := D / (Sqrt(FSecond[P][I]) + Epsilon);
           end;
       end;
+      { downhill }
       T.Data[I] := T.Data[I] - LearningRate * D;
     end;
   end;
+  { the next step starts from empty gradients }
   NeuralTraining.ClearGrads(FParameters);
 end;
 
@@ -705,6 +751,7 @@ end;
 function StepRate(Base: Double; Epoch, Every: Integer; Gamma: Double):
   Double;
 begin
+  { every so many epochs the rate falls by the factor }
   Result := Base * Power(Gamma, Epoch div Every);
 end;
 
@@ -717,6 +764,7 @@ end;
 function CosineRate(Base: Double; Epoch, Period: Integer; MinRate: Double):
   Double;
 begin
+  { half a wave from the first rate down to the least }
   Result := MinRate + (Base - MinRate) * (1.0 + Cos(Pi * Epoch / Period)) /
     2.0;
 end;
@@ -728,14 +776,17 @@ var
 
   function Between(A, B, Share: Double): Double;
   begin
+    { half a wave from A to B }
     Result := B + (A - B) / 2.0 * (1.0 + Cos(Pi * Share));
   end;
 
 begin
   Start := Peak / StartDivisor;
+  { the end lies far below the start }
   Finish := Start / FinalDivisor;
   Top := UpShare * Steps - 1.0;
   Last := Steps - 1.0;
+  { up to the peak, then down until the end }
   if Step <= Top then
     Result := Between(Start, Peak, Step / Top)
   else
@@ -744,6 +795,8 @@ end;
 
 function WarmupRate(Width, Step, Warmup: Integer): Double;
 begin
+  { rises in a line during the warm-up, then falls with the root of the steps
+    }
   Result := Math.Min(1.0 / Sqrt(Step), Step * Power(Warmup, -1.5)) /
     Sqrt(Width);
 end;
@@ -764,6 +817,7 @@ end;
 function TPlateau.Next(Rate, Loss: Double): Double;
 begin
   Result := Rate;
+  { better by more than the threshold }
   if Loss < Best * (1.0 - Threshold) then
   begin
     Best := Loss;
@@ -771,6 +825,7 @@ begin
   end
   else
     Inc(Bad);
+  { too many epochs without progress: lower the rate }
   if Bad > Patience then
   begin
     Result := Math.Max(Rate * Factor, MinRate);
@@ -794,11 +849,13 @@ end;
 
 function TEarlyStopping.Improved(Loss: Double): Boolean;
 begin
+  { NaN is never better }
   Result := not IsNan(Loss) and (Loss < Best - MinDelta);
   if Result then
   begin
     Best := Loss;
     Bad := 0;
+    { so that the best weights can be named later }
     BestEpoch := Epoch;
   end
   else
