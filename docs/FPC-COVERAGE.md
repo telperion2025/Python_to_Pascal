@@ -279,6 +279,9 @@ Repo units that are not ports of a stdlib module.
 | Observables | usable | streams of values over time with the operators of ReactiveX |
 | FakerX (extras) | usable | made-up test data, the same as that of Faker for the same seed |
 | RedisX (extras) | usable | client for Redis servers |
+| Cryptography | usable | encryption, signatures, keys and key derivation over OpenSSL in the shape of Python's cryptography package, with Fernet, checked against cryptography and pycryptodome |
+| Ssh | usable | SSH client and server in the shape of paramiko, with keys, known_hosts, SFTP and an audit of a server's algorithms, tried against OpenSSH and paramiko |
+| Asn1 | usable | ASN.1 values in BER and DER: encoder and reader |
 | Portfolio | usable | portfolios of many assets: a simulated account with orders, commissions and slippage, the calendar of the New York exchange, momentum and mean reversion factors, evaluation of factors, principal components and hedging, exposure, turnover, sectors and round trips, checked against Zipline, Alphalens, Pyfolio and scikit-learn |
 | Options | usable | options after Black, Scholes and Merton: prices, Greeks, implied volatility, contract symbols, straddles, strangles and iron condors with their payoff and quotes; written for the trading book, checked against vollib and QuantLib |
 | PaperTrading | usable | a simulated account on quotes as they come, with events, performance on the way and risk alerts; the trade of a refiner against the crack spread; quotes, orders and trades kept in SQLite; written for the trading book |

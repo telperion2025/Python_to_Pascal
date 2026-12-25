@@ -1,0 +1,7 @@
+Fernet token of 120 characters, opened: Meet me at noon.
+The same token with one bit changed: refused
+AES-256-GCM: cf100acab5d23b417ee33949a25e0e8a6cbbcd2227be6dcb597484f2dea967fa
+Opened: Meet me at noon.
+Ed25519 signature of 64 bytes: good
+The same signature under another text: bad
+Alice and Bob have the same key: TRUE
