@@ -1,0 +1,9 @@
+GET http://127.0.0.1:PORT/
+  200, 3 charts
+  PC1 71.84%, PC2 14.24%, PC3 3.88%
+GET http://127.0.0.1:PORT/?tickers=GAS,OIL,SOFT&components=2&first=2022-01-01&last=2022-12-31
+  200, 3 charts
+  PC1 79.92%, PC2 14.98%
+GET http://127.0.0.1:PORT/?tickers=GOLD,OIL
+  200, 0 charts
+  no share GOLD

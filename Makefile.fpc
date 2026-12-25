@@ -18,6 +18,8 @@ units=units/fpc/Abc/Abc \
     units/fpc/Bz2X/Bz2X \
     units/fpc/CMath/CMath \
     units/fpc/Calendar/Calendar \
+    units/fpc/Charts/ChartData \
+    units/fpc/Charts/Charts \
     units/fpc/Cmd/Cmd \
     units/fpc/Code/Code \
     units/fpc/Codecs/Codecs \
@@ -104,9 +106,14 @@ units=units/fpc/Abc/Abc \
     units/fpc/NtUrl2Path/NtUrl2Path \
     units/fpc/Numbers/Numbers \
     units/fpc/OnnxRuntime/OnnxRuntime \
+    units/fpc/Options/Options \
+    units/fpc/Options/TablesOptions \
     units/fpc/Os/Os \
     units/fpc/OsPath/OsPath \
     units/fpc/PPrint/PPrint \
+    units/fpc/PaperTrading/PaperTrading \
+    units/fpc/PaperTrading/RelativeValue \
+    units/fpc/PaperTrading/TradeStore \
     units/fpc/PascalModules/PasDemoApi \
     units/fpc/PascalModules/PascalModules \
     units/fpc/PathLib/PathLib \
@@ -166,6 +173,8 @@ units=units/fpc/Abc/Abc \
     units/fpc/Tables/Tables \
     units/fpc/Tables/TablesText \
     units/fpc/Tables/TablesTime \
+    units/fpc/TablesSql/TablesSql \
+    units/fpc/TablesSql/TablesSqlDb \
     units/fpc/TarFileX/TarFileX \
     units/fpc/TelnetX/TelnetX \
     units/fpc/Telnetlib/Telnetlib \
@@ -234,6 +243,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Bz2X \
     -Fu./units/fpc/CMath \
     -Fu./units/fpc/Calendar \
+    -Fu./units/fpc/Charts \
     -Fu./units/fpc/Cmd \
     -Fu./units/fpc/Code \
     -Fu./units/fpc/Codecs \
@@ -311,9 +321,11 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/NtUrl2Path \
     -Fu./units/fpc/Numbers \
     -Fu./units/fpc/OnnxRuntime \
+    -Fu./units/fpc/Options \
     -Fu./units/fpc/Os \
     -Fu./units/fpc/OsPath \
     -Fu./units/fpc/PPrint \
+    -Fu./units/fpc/PaperTrading \
     -Fu./units/fpc/PascalModules \
     -Fu./units/fpc/PathLib \
     -Fu./units/fpc/Pickle \
@@ -357,6 +369,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Sys \
     -Fu./units/fpc/Sysconfig \
     -Fu./units/fpc/Tables \
+    -Fu./units/fpc/TablesSql \
     -Fu./units/fpc/TarFileX \
     -Fu./units/fpc/TelnetX \
     -Fu./units/fpc/Telnetlib \
@@ -395,6 +408,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/extras/WebServerX \
     -Fu./units/extras/YamlX \
     -Fu$(UNITSDIR)/fcl-base \
+    -Fu$(UNITSDIR)/fcl-db \
     -Fu$(UNITSDIR)/fcl-image \
     -Fu$(UNITSDIR)/fcl-net \
     -Fu$(UNITSDIR)/fcl-process \

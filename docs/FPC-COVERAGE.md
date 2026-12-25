@@ -275,6 +275,10 @@ Repo units that are not ports of a stdlib module.
 | Backtest | usable | backtests of one asset from signals, choice of parameters, walk-forward tests, and the performance and risk of returns (Sharpe, Sortino, drawdowns, value at risk), checked against VectorBT, Empyrical and Pyfolio |
 | Portfolio | usable | portfolios of many assets: a simulated account with orders, commissions and slippage, the calendar of the New York exchange, momentum and mean reversion factors, evaluation of factors, principal components and hedging, exposure, turnover, sectors and round trips, checked against Zipline, Alphalens, Pyfolio and scikit-learn |
 | LLMClient | usable | chat with large language models: streaming and tool calls over the Claude, OpenAI Responses and Chat Completions APIs, for hosted services and local servers such as Ollama; tested against a scripted server |
+| Options | usable | options after Black, Scholes and Merton: prices, Greeks, implied volatility, contract symbols, straddles, strangles and iron condors with their payoff and quotes; written for the trading book, checked against vollib and QuantLib |
+| PaperTrading | usable | a simulated account on quotes as they come, with events, performance on the way and risk alerts; the trade of a refiner against the crack spread; quotes, orders and trades kept in SQLite; written for the trading book |
+| Charts | usable | charts as SVG and HTML: lines, bars, histograms, box plots, points with regression, bands, heatmaps, scatter matrices, joint and bootstrap plots, surfaces, moving lines; written for the trading book after Matplotlib, seaborn and pandas |
+| TablesSql | usable | pandas to_sql and read_sql for Tables, over Sqlite3 and over the sqldb connections of Free Pascal such as PostgreSQL |
 | OnnxRuntime | experimental | binding to ONNX Runtime 1.20 C API; 17 checks |
 | MachineX | experimental | simulated MicroPython machine HAL |
 | HarnessX | experimental | telnet harness session layer |
