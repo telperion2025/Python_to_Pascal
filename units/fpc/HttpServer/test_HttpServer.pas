@@ -8,7 +8,8 @@ program test_HttpServer;
 {$MINFPCONSTPREC 64}
 uses {$IFDEF UNIX} cthreads, {$ENDIF} SysUtils, Classes, DateUtils, Math, PyTypes,
   PyErrors, PyIO, StringX, Codecs, SocketX, SocketServer, Threading, Os,
-  UrlParser, TestKit, ServerKit, HttpClient, HttpServer;
+  UrlParser, TestKit, ServerKit, HttpClient, Mimetypes,
+  HttpServer;
 
 {$I httpserver_goldens.inc}
 
@@ -723,6 +724,12 @@ begin
   FailCount := 0;
   DefaultFormatSettings.DecimalSeparator := '.';
   InitCriticalSection(LogLock);
+{$IFDEF WINDOWS}
+  { mimetypes reads the registry, as in Python, and a program there may have
+    given .z a type (application/x-compress on the CI machine). The answers
+    come from a system where it has none, which is what guess_type gives. }
+  Mimetypes.MimetypesAddType('application/octet-stream', '.z');
+{$ENDIF}
   KitRun(STEPS, @Step, nil);
   if Tree <> '' then
     RemoveTree(Tree);

@@ -4,16 +4,19 @@ program test_Tokenize;
   have the answers of real CPython 3.12 (src/tokenize_goldens.py): the
   tokens of tokenize.generate_tokens and the error that ends them,
   untokenize in both modes, detect_encoding, tokenize over bytes,
-  exact_type, repr of TokenInfo and the token module. Exits 0 on
-  success, 1 on failure. }
+  exact_type, repr of TokenInfo and the token module. Those of
+  tokenize_main_goldens.inc (src/tokenize_main_goldens.py) are of
+  tokenize.open and the command line. Exits 0 on success, 1 on
+  failure. }
 
 {$mode objfpc}{$H+}
 
 uses
   SysUtils, PyTypes, PyErrors, Json, StringX, TestKit, ServerKit, Ast,
-  Tokenize;
+  ArgParse, Codecs, PyIO, Tempfile, Tokenize;
 
 {$I tokenize_goldens.inc}
+{$I tokenize_main_goldens.inc}
 
 { a field of the answer: control characters, '\' and '|' as \xNN }
 function Esc(const S: string): string;
@@ -297,6 +300,90 @@ begin
   end;
 end;
 
+function OpenCase: TJsonValue;
+var
+  F: TTextIOWrapper;
+begin
+  F := nil;
+  try
+    try
+      F := Tokenize.TokenizeOpen('x.py');
+      Result := Json.JsonArray([Json.JsonString(F.Encoding),
+        Json.JsonString(F.Mode), Json.JsonString(F.Read)]);
+    except
+      on E: ESyntaxError do
+        Result := Json.JsonArray([Json.JsonString('SyntaxError'),
+          Json.JsonString(E.Msg)]);
+      on E: ECodecsUnicodeDecodeError do
+        Result := Json.JsonArray([Json.JsonString('UnicodeDecodeError'),
+          Json.JsonString(E.Message)]);
+    end;
+  finally
+    F.Free;
+  end;
+end;
+
+function MainCase(const Args: TStringArray; const Data: string): TJsonValue;
+var
+  Text, ErrorText: string;
+  Code: Integer;
+begin
+  ErrorText := '';
+  Code := 0;
+  try
+    Text := Tokenize.TokenizeOutput(Args, Data, ErrorText, Code);
+  except
+    on E: EArgParseHelp do
+      Text := E.Message;
+    on E: EArgumentError do
+    begin
+      Text := '';
+      ErrorText := E.StderrText;
+      Code := 2;
+    end;
+  end;
+  Result := Json.JsonArray([Json.JsonInt(Code), Json.JsonString(Text),
+    Json.JsonString(ErrorText)]);
+end;
+
+procedure TestMain;
+var
+  Tmp, Home, Data: string;
+  J, Res: TJsonValue;
+  Bytes: TByteArray;
+  Args: TStringArray;
+  F: TBinaryIOBase;
+  I, K: Integer;
+begin
+  Home := GetCurrentDir;
+  Tmp := Tempfile.Mkdtemp;
+  Check(SetCurrentDir(Tmp), 'the directory of the files');
+  for I := 0 to MainCount - 1 do
+  begin
+    J := Json.JsonParse(MainCases[I]);
+    Bytes := Codecs.CodecEncodeText(J.Items[High(J.Items)].StringValue,
+      'latin-1');
+    F := TBinaryIOBase(PyIO.IoOpen('x.py', 'wb'));
+    F.Write(Bytes);
+    F.Free;
+    if J.Items[0].StringValue = 'open' then
+      Res := OpenCase
+    else
+    begin
+      Args := nil;
+      SetLength(Args, Length(J.Items[1].Items));
+      for K := 0 to High(Args) do
+        Args[K] := J.Items[1].Items[K].StringValue;
+      SetString(Data, PChar(Bytes), Length(Bytes));
+      Res := MainCase(Args, Data);
+    end;
+    CheckStr(MainExpected[I], Json.JsonDump(Res), MainCases[I]);
+  end;
+  DeleteFile('x.py');
+  SetCurrentDir(Home);
+  RemoveDir(Tmp);
+end;
+
 function ErrorText(E: Exception): string;
 begin
   Result := '';
@@ -310,6 +397,7 @@ end;
 
 begin
   TestApi;
+  TestMain;
   KitRun(STEPS, @Step, @ErrorText);
   WriteLn('passed: ', TestKit.PassCount, ' failed: ', TestKit.FailCount);
   if TestKit.FailCount > 0 then

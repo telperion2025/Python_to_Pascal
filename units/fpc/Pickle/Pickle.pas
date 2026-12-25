@@ -88,7 +88,10 @@ type
   TPickleKind = (pkNone, pkBool, pkInt, pkFloat, pkStr,
     pkBytes, pkByteArray, pkList, pkTuple, pkDict, pkSet,
     pkFrozenSet, pkDateTime, pkTimedelta, pkGlobal,
-    pkTZOffset);
+    pkTZOffset,
+    { an object of another class, made by the ReprLib unit for
+      reprlib and pprint; it cannot be pickled }
+    pkObject);
 
   TPickleValue = record
     Kind: TPickleKind;
@@ -1871,6 +1874,7 @@ begin
     pkDateTime: Result := 'datetime.datetime';
     pkTimedelta: Result := 'datetime.timedelta';
     pkTZOffset: Result := 'datetime.timezone';
+    pkObject: Result := V.GlobalName;
   else
     Result := 'type';
   end;

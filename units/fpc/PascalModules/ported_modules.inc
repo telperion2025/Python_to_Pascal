@@ -1,9 +1,9 @@
 { The modules of the standard library that units of units/fpc
   port, and the unit of each; written by src/pascal_modules.py
-  from src/fpc_coverage.py and CPython 3.12.3. Do not edit. }
+  from src/fpc_coverage.py and CPython 3.12.13. Do not edit. }
 
 const
-  PORTED_MODULES: array[0..135] of TPortedModule = (
+  PORTED_MODULES: array[0..138] of TPortedModule = (
     (Name: 'abc'; UnitName: 'Abc'; IsPackage: False),
     (Name: 'argparse'; UnitName: 'ArgParse'; IsPackage: False),
     (Name: 'array'; UnitName: 'ArrayX'; IsPackage: False),
@@ -44,9 +44,11 @@ const
     (Name: 'functools'; UnitName: 'FunctUtils'; IsPackage: False),
     (Name: 'gc'; UnitName: 'Gc'; IsPackage: False),
     (Name: 'genericpath'; UnitName: 'GenericPath'; IsPackage: False),
+    (Name: 'getopt'; UnitName: 'GetOptX'; IsPackage: False),
     (Name: 'getpass'; UnitName: 'Getpass'; IsPackage: False),
     (Name: 'glob'; UnitName: 'Glob'; IsPackage: False),
     (Name: 'graphlib'; UnitName: 'GraphLib'; IsPackage: False),
+    (Name: 'grp'; UnitName: 'GrpX'; IsPackage: False),
     (Name: 'gzip'; UnitName: 'GzipX'; IsPackage: False),
     (Name: 'hashlib'; UnitName: 'HashLib'; IsPackage: False),
     (Name: 'heapq'; UnitName: 'Heap'; IsPackage: False),
@@ -87,6 +89,7 @@ const
     (Name: 'poplib'; UnitName: 'Poplib'; IsPackage: False),
     (Name: 'posixpath'; UnitName: 'OsPath'; IsPackage: False),
     (Name: 'pprint'; UnitName: 'PPrint'; IsPackage: False),
+    (Name: 'pwd'; UnitName: 'PwdX'; IsPackage: False),
     (Name: 'pyexpat'; UnitName: 'Expat'; IsPackage: False),
     (Name: 'queue'; UnitName: 'QueueX'; IsPackage: False),
     (Name: 'quopri'; UnitName: 'Quopri'; IsPackage: False),
@@ -121,7 +124,7 @@ const
     (Name: 'threading'; UnitName: 'Threading'; IsPackage: False),
     (Name: 'time'; UnitName: 'TimeX'; IsPackage: False),
     (Name: 'timeit'; UnitName: 'TimeIt'; IsPackage: False),
-    (Name: 'tkinter'; UnitName: 'Tkinter'; IsPackage: False),
+    (Name: 'tkinter'; UnitName: 'Tkinter'; IsPackage: True),
     (Name: 'token'; UnitName: 'Tokenize'; IsPackage: False),
     (Name: 'tokenize'; UnitName: 'Tokenize'; IsPackage: False),
     (Name: 'tomllib'; UnitName: 'TomlLib'; IsPackage: True),

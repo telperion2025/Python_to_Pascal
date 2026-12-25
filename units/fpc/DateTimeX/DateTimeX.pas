@@ -28,8 +28,10 @@ unit DateTimeX;
       remaining codes as glibc's strftime does in the C locale (CPython
       passes them to the platform): unpadded %Y/%G/%C, space-padded
       %e/%k/%l, %c/%x/%X/%D/%F/%T/%R/%r, %n/%t; unknown codes are copied
-      through. Not covered: glibc flags and widths (%-d, %_d, %5Y, %^a),
-      the E/O modifiers, and %s (it depends on the host time zone).
+      through. glibc's flags, widths and modifiers are there too (%-d,
+      %_H, %05Y, %^a, %#p, %Ey), on every platform. %s is the local time's
+      count of seconds: it needs the DateTimeLocal unit, and is copied
+      through without it.
     - strptime is _strptime.py over the Re unit: the same per-directive
       regexes (C locale names, %c/%x/%X), IGNORECASE matching and the
       same resolution rules. %Z matches the names time.tzname gives on a
@@ -39,12 +41,14 @@ unit DateTimeX;
     - Also ported: isocalendar/fromisocalendar, ctime, combine,
       time.fromisoformat, timestamp() of aware values, fromtimestamp
       with a fixed offset, utcfromtimestamp (no DeprecationWarning),
-      now()/now(tz)/utcnow()/date.today(). Naive timestamp() and
-      fromtimestamp() without tz need the host's local-time rules and
-      are not ported (naive timestamp() raises). The clock behind now()
-      is DateTimeClockHook; the default reads SysUtils.Now and
-      GetLocalTimeOffset, so it has millisecond resolution and uses the
-      current local offset. replace() is a record copy with the field
+      now()/now(tz)/utcnow()/date.today(). What needs the host's rules
+      for local time (timestamp() of a naive datetime, fromtimestamp()
+      without tz, astimezone(), fold) is in the DateTimeLocal unit, which
+      calls the C library; here a naive timestamp() raises. The clock
+      behind now() is DateTimeClockHook; the default reads SysUtils.Now
+      and GetLocalTimeOffset, so it has millisecond resolution and uses
+      the current local offset (DateTimeLocal sets one with microseconds).
+      replace() is a record copy with the field
       changed (re-check with DateTimeCreate if needed).
     - Errors map to EDateTimeError with CPython 3.12 messages; the
       Python exception class (ValueError, OverflowError, TypeError,
@@ -169,8 +173,8 @@ function DateTimeCombine(const D: TDateRec;
   const T: TTimeRec): TDateTimeRec;
 function DateTimeCombineWithOffset(const D: TDateRec; const T: TTimeRec;
   OffsetSeconds: Integer): TDateTimeRec;
-{ timestamp() of an aware datetime; a naive one raises (local time is
-  not ported). }
+{ timestamp() of an aware datetime; a naive one raises (see
+  DateTimeLocal.LocalTimestamp). }
 function DateTimeTimestamp(const DT: TDateTimeRec): Double;
 { fromtimestamp(ts, timezone(timedelta(seconds=OffsetSeconds))) }
 function DateTimeFromTimestamp(Timestamp: Double;
@@ -193,6 +197,15 @@ type
 
 var
   DateTimeClockHook: TDateTimeClock = nil;
+
+type
+  { time.mktime of the fields of a datetime, as local time }
+  TDateTimeLocalSeconds = function(const DT: TDateTimeRec): Int64;
+
+var
+  { What strftime's %s shows. The DateTimeLocal unit sets it; while it is
+    nil, %s is copied through. }
+  DateTimeLocalSecondsHook: TDateTimeLocalSeconds = nil;
 
 { ---- timedelta ---- }
 function TimedeltaMake(Days: Int64 = 0; Seconds: Int64 = 0;
@@ -1502,7 +1515,7 @@ function DateTimeTimestamp(const DT: TDateTimeRec): Double;
 begin
   if not DT.HasTz then
     raise EDateTimeError.Create('timestamp() of a naive datetime needs ' +
-      'the local time zone, which DateTimeX does not port');
+      'the local time zone: use DateTimeLocal.LocalTimestamp');
   Result := TimedeltaTotalSeconds(DateTimeDiff(DT, UtcEpoch));
 end;
 
@@ -1775,17 +1788,108 @@ begin
   IsoWeek := (Ordinal - Week1Monday) div 7 + 1;
 end;
 
-{ wrap_strftime (%z, %:z, %Z, %f) over glibc strftime in the C locale }
-function FormatWithCodes(const DT: TDateTimeRec;
-  const Fmt: string): string;
+{ __strftime_internal of glibc (time/strftime_l.c) in the C locale: a
+  directive is '%', any flags of '_', '-', '0', '^' and '#', a width,
+  a modifier E or O, and the letter. A directive that is not known is
+  copied as it stands. }
+function GlibcStrftime(const DT: TDateTimeRec; const Fmt: string): string;
 var
-  I, WD, H12, IsoY, IsoWk: Integer;
-  Code: Char;
+  I, Start, Width, WD, H12, IsoY, IsoWk, Limit: Integer;
+  Code, Pad, Modifier: Char;
+  ToLow, ToUp, ChangeCase: Boolean;
   D: TDateRec;
+  Seconds: Int64;
 
-  function Sub(const F: string): string;
+  { the macros add and cpy: the text at the right of the width }
+  procedure Cpy(const Text: string);
+  var
+    Fill: Char;
   begin
-    Result := FormatWithCodes(DT, F);
+    if Width > Length(Text) then
+    begin
+      Fill := ' ';
+      if Pad = '0' then
+        Fill := '0';
+      Result := Result + StringOfChar(Fill, Width - Length(Text));
+    end;
+    if ToLow then
+      Result := Result + LowerCase(Text)
+    else if ToUp then
+      Result := Result + UpperCase(Text)
+    else
+      Result := Result + Text;
+  end;
+
+  procedure BadFormat;
+  begin
+    Cpy(Copy(Fmt, Start, I - Start));
+  end;
+
+  { do_number, with the digits the directive has at least; Bad is the
+    modifier it does not take }
+  procedure Number(Digits: Integer; Value: Int64; const Bad: string = 'E');
+  var
+    Text: string;
+    Padding: Integer;
+  begin
+    if (Modifier <> #0) and (Pos(Modifier, Bad) > 0) then
+    begin
+      BadFormat;
+      Exit;
+    end;
+    if Width > Digits then
+      Digits := Width;
+    Text := IntToStr(Value);
+    Padding := Digits - Length(Text);
+    if (Pad <> '-') and (Padding > 0) then
+    begin
+      if Pad = '_' then
+        Text := StringOfChar(' ', Padding) + Text
+      else if Value < 0 then
+        Text := '-' + StringOfChar('0', Padding) + Copy(Text, 2, MaxInt)
+      else
+        Text := StringOfChar('0', Padding) + Text;
+    end;
+    Cpy(Text);
+  end;
+
+  { do_number_spacepad }
+  procedure NumberSpacePad(Digits: Integer; Value: Int64);
+  begin
+    if (Pad <> '0') and (Pad <> '-') then
+      Pad := '_';
+    Number(Digits, Value);
+  end;
+
+  procedure Name(const Text, Bad: string);
+  begin
+    if ChangeCase then
+      ToUp := True;
+    if (Modifier <> #0) and (Pos(Modifier, Bad) > 0) then
+      BadFormat
+    else
+      Cpy(Text);
+  end;
+
+  procedure SubFormat(const F, Bad: string);
+  begin
+    if (Modifier <> #0) and (Pos(Modifier, Bad) > 0) then
+      BadFormat
+    else
+      Cpy(GlibcStrftime(DT, F));
+  end;
+
+  procedure AmPm;
+  begin
+    if ChangeCase then
+    begin
+      ToUp := False;
+      ToLow := True;
+    end;
+    if DT.Time.Hour < 12 then
+      Cpy('AM')
+    else
+      Cpy('PM');
   end;
 
 begin
@@ -1796,6 +1900,11 @@ begin
   H12 := DT.Time.Hour mod 12;
   if H12 = 0 then
     H12 := 12;
+  { the largest buffer that time.strftime tries; a text that does not fit
+    comes back as '' }
+  Limit := 1024;
+  while Limit < 256 * Int64(Length(Fmt)) do
+    Limit := Limit * 2;
   I := 1;
   while I <= Length(Fmt) do
   begin
@@ -1805,79 +1914,177 @@ begin
       Inc(I);
       Continue;
     end;
+    Start := I;
     Inc(I);
+    Pad := #0;
+    Modifier := #0;
+    ToLow := False;
+    ToUp := False;
+    ChangeCase := False;
+    while At(Fmt, I - 1) in ['_', '-', '0', '^', '#'] do
+    begin
+      case Fmt[I] of
+        '^': ToUp := True;
+        '#': ChangeCase := True;
+        else
+          Pad := Fmt[I];
+      end;
+      Inc(I);
+    end;
+    Width := -1;
+    if IsDigitCh(At(Fmt, I - 1)) then
+    begin
+      Width := 0;
+      while IsDigitCh(At(Fmt, I - 1)) do
+      begin
+        if Width > (MaxInt - 9) div 10 then
+          Width := MaxInt
+        else
+          Width := Width * 10 + Ord(Fmt[I]) - Ord('0');
+        Inc(I);
+      end;
+      if Width >= Limit then
+        Exit('');
+    end;
+    if At(Fmt, I - 1) in ['E', 'O'] then
+    begin
+      Modifier := Fmt[I];
+      Inc(I);
+    end;
     if I > Length(Fmt) then
     begin
-      Result := Result + '%';
+      { % at the end of the format }
+      BadFormat;
       Break;
     end;
     Code := Fmt[I];
     Inc(I);
     case Code of
-      '%': Result := Result + '%';
-      'a': Result := Result + WeekdayNamesShort[WD];
-      'A': Result := Result + WeekdayNamesLong[WD];
-      'b', 'h': Result := Result + MonthNamesShort[D.Month];
-      'B': Result := Result + MonthNamesLong[D.Month];
-      'c': Result := Result + Sub('%a %b %e %H:%M:%S %Y');
-      'C': Result := Result + IntToStr(D.Year div 100);
-      'd': Result := Result + PadNum(D.Day, 2);
-      'D': Result := Result + Sub('%m/%d/%y');
-      'e': Result := Result + SpacePad(D.Day, 2);
-      'f': Result := Result + PadNum(DT.Time.Microsecond, 6);
-      'F': Result := Result + Sub('%Y-%m-%d');
-      'g': Result := Result + PadNum(IsoY mod 100, 2);
-      'G': Result := Result + IntToStr(IsoY);
-      'H': Result := Result + PadNum(DT.Time.Hour, 2);
-      'I': Result := Result + PadNum(H12, 2);
-      'j': Result := Result + PadNum(DateDayOfYear(D), 3);
-      'k': Result := Result + SpacePad(DT.Time.Hour, 2);
-      'l': Result := Result + SpacePad(H12, 2);
-      'm': Result := Result + PadNum(D.Month, 2);
-      'M': Result := Result + PadNum(DT.Time.Minute, 2);
-      'n': Result := Result + #10;
-      'p':
-        if DT.Time.Hour < 12 then
-          Result := Result + 'AM'
-        else
-          Result := Result + 'PM';
+      { with a modifier it is not known, and copied from the last % on }
+      '%': Cpy('%');
+      'a': Name(WeekdayNamesShort[WD], 'EO');
+      'A': Name(WeekdayNamesLong[WD], 'EO');
+      'b', 'h': Name(MonthNamesShort[D.Month], 'E');
+      'B': Name(MonthNamesLong[D.Month], 'E');
+      'c': SubFormat('%a %b %e %H:%M:%S %Y', 'O');
+      'C': Number(1, D.Year div 100, '');
+      'd': Number(2, D.Day);
+      'D': SubFormat('%m/%d/%y', 'EO');
+      'e': NumberSpacePad(2, D.Day);
+      'F': SubFormat('%Y-%m-%d', 'EO');
+      'g': Number(2, IsoY mod 100);
+      'G': Number(1, IsoY);
+      'H': Number(2, DT.Time.Hour);
+      'I': Number(2, H12);
+      'j': Number(3, DateDayOfYear(D));
+      'k': NumberSpacePad(2, DT.Time.Hour);
+      'l': NumberSpacePad(2, H12);
+      'm': Number(2, D.Month);
+      'M': Number(2, DT.Time.Minute);
+      'n': Cpy(#10);
+      'p': AmPm;
       'P':
-        if DT.Time.Hour < 12 then
-          Result := Result + 'am'
+        begin
+          ToLow := True;
+          AmPm;
+        end;
+      'r': SubFormat('%I:%M:%S %p', '');
+      'R': SubFormat('%H:%M', '');
+      's':
+        if Assigned(DateTimeLocalSecondsHook) then
+        begin
+          Seconds := DateTimeLocalSecondsHook(DT);
+          { do_number_sign_and_padding, whose digits are 1 here }
+          Cpy(IntToStr(Seconds));
+        end
         else
-          Result := Result + 'pm';
-      'r': Result := Result + Sub('%I:%M:%S %p');
-      'R': Result := Result + Sub('%H:%M');
-      'S': Result := Result + PadNum(DT.Time.Second, 2);
-      't': Result := Result + #9;
-      'T', 'X': Result := Result + Sub('%H:%M:%S');
-      'u': Result := Result + IntToStr(WD + 1);
-      'U': Result := Result + PadNum(WeekNumberU(D), 2);
-      'V': Result := Result + PadNum(IsoWk, 2);
-      'w': Result := Result + IntToStr((WD + 1) mod 7);
-      'W': Result := Result + PadNum(WeekNumberW(D), 2);
-      'x': Result := Result + Sub('%m/%d/%y');
-      'y': Result := Result + PadNum(D.Year mod 100, 2);
-      'Y': Result := Result + IntToStr(D.Year);
+          BadFormat;
+      'S': Number(2, DT.Time.Second);
+      't': Cpy(#9);
+      'T': SubFormat('%H:%M:%S', '');
+      'u': Number(1, WD + 1, '');
+      'U': Number(2, WeekNumberU(D));
+      'V': Number(2, IsoWk);
+      'w': Number(1, (WD + 1) mod 7);
+      'W': Number(2, WeekNumberW(D));
+      'x': SubFormat('%m/%d/%y', 'O');
+      'X': SubFormat('%H:%M:%S', 'O');
+      'y': Number(2, D.Year mod 100, '');
+      'Y': Number(1, D.Year, 'O');
+      { a plain %z or %Z is not left here; with a flag, struct_time has
+        no zone to show }
+      'z': ;
+      'Z':
+        if Pad <> '-' then
+          Cpy('');
+      else
+        BadFormat;
+    end;
+  end;
+  if Length(Result) >= Limit then
+    Result := '';
+end;
+
+{ time.strftime: ASCII is formatted, the rest is copied up to a % }
+function TimeStrftime(const DT: TDateTimeRec; const Fmt: string): string;
+var
+  I, Start: Integer;
+begin
+  Result := '';
+  I := 1;
+  while I <= Length(Fmt) do
+  begin
+    Start := I;
+    while (I <= Length(Fmt)) and (Fmt[I] in [#1..#127]) do
+      Inc(I);
+    if I > Start then
+      Result := Result + GlibcStrftime(DT, Copy(Fmt, Start, I - Start));
+    Start := I;
+    while (I <= Length(Fmt)) and (Fmt[I] <> '%') do
+      Inc(I);
+    Result := Result + Copy(Fmt, Start, I - Start);
+  end;
+end;
+
+{ wrap_strftime: %z, %:z, %Z and %f are replaced in the format, and the
+  rest is for time.strftime }
+function FormatWithCodes(const DT: TDateTimeRec;
+  const Fmt: string): string;
+var
+  I: Integer;
+  NewFmt: string;
+begin
+  NewFmt := '';
+  I := 1;
+  while I <= Length(Fmt) do
+  begin
+    if (Fmt[I] <> '%') or (I = Length(Fmt)) then
+    begin
+      NewFmt := NewFmt + Fmt[I];
+      Inc(I);
+      Continue;
+    end;
+    Inc(I, 2);
+    case Fmt[I - 1] of
       'z':
         if DT.HasTz then
-          Result := Result + FormatOffset(OffsetUs(DT), '');
+          NewFmt := NewFmt + FormatOffset(OffsetUs(DT), '');
       'Z':
         if DT.HasTz then
-          Result := Result + TimezoneName(OffsetUs(DT));
-      ':':
-        if (I <= Length(Fmt)) and (Fmt[I] = 'z') then
+          NewFmt := NewFmt + TimezoneName(OffsetUs(DT));
+      'f': NewFmt := NewFmt + PadNum(DT.Time.Microsecond, 6);
+      else
+        if (Fmt[I - 1] = ':') and (At(Fmt, I - 1) = 'z') then
         begin
           Inc(I);
           if DT.HasTz then
-            Result := Result + FormatOffset(OffsetUs(DT), ':');
+            NewFmt := NewFmt + FormatOffset(OffsetUs(DT), ':');
         end
         else
-          Result := Result + '%:';
-      else
-        Result := Result + '%' + Code;
+          NewFmt := NewFmt + '%' + Fmt[I - 1];
     end;
   end;
+  Result := TimeStrftime(DT, NewFmt);
 end;
 
 function DateTimeFormat(const DT: TDateTimeRec;
