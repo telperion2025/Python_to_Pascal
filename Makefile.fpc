@@ -249,6 +249,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/TimeIt/TimeIt \
     units/fpc/TimeX/TimeX \
     units/fpc/Tkinter/TclTk \
+    units/fpc/Tkinter/TkCharts \
     units/fpc/Tkinter/TkColorChooser \
     units/fpc/Tkinter/TkCommonDialog \
     units/fpc/Tkinter/TkConstants \
@@ -256,6 +257,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Tkinter/TkDnd \
     units/fpc/Tkinter/TkFileDialog \
     units/fpc/Tkinter/TkFont \
+    units/fpc/Tkinter/TkForms \
     units/fpc/Tkinter/TkMessageBox \
     units/fpc/Tkinter/TkScrolledText \
     units/fpc/Tkinter/TkSimpleDialog \

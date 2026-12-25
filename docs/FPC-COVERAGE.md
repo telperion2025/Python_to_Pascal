@@ -314,6 +314,8 @@ Repo units that are not ports of a stdlib module.
 | DataPrep | usable | steps that make a table ready for a model: columns, categories, bins, scales, gaps, pipelines |
 | StatsChecks | usable | Shapiro-Wilk test, quantile plots, influence of rows on a regression |
 | StatsCharts | usable | quantile and influence plots |
+| TkForms | usable | form fields for Tkinter that check what is typed |
+| TkCharts | usable | charts on a Tkinter canvas |
 | OnnxRuntime | experimental | binding to ONNX Runtime 1.20 C API; 17 checks |
 | MachineX | experimental | simulated MicroPython machine HAL |
 | HarnessX | experimental | telnet harness session layer |

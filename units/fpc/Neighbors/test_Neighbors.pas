@@ -168,6 +168,7 @@ var
   Again: TRegressor;
   Classifier: TKnnClassifier;
   Mixed: TMlMatrix;
+  Head: TDoubleArray;
   Labels: TIntArray;
   I, C: Integer;
 begin
@@ -177,7 +178,10 @@ begin
   for C := 0 to High(Test) do
   begin
     Mixed[C] := Copy(Test[C]);
-    Insert(Copy(Train[C], 0, 2), Mixed[C], Length(Mixed[C]));
+    { not Insert(Copy(...), ...), which FPC 3.2.2 compiles wrongly for
+      64-bit Windows }
+    Head := Copy(Train[C], 0, 2);
+    Insert(Head, Mixed[C], Length(Mixed[C]));
   end;
   SetLength(Labels, Length(Target));
   for I := 0 to High(Target) do
