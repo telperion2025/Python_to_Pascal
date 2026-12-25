@@ -93,6 +93,16 @@ units=units/fpc/Abc/Abc \
     units/fpc/LoggingConfig/LoggingConfig \
     units/fpc/LoggingHandlers/LoggingHandlers \
     units/fpc/Lzma/Lzma \
+    units/fpc/MachineLearning/MachineLearning \
+    units/fpc/MachineLearning/MlBoost \
+    units/fpc/MachineLearning/MlCluster \
+    units/fpc/MachineLearning/MlInspect \
+    units/fpc/MachineLearning/MlLinear \
+    units/fpc/MachineLearning/MlNgboost \
+    units/fpc/MachineLearning/MlSearch \
+    units/fpc/MachineLearning/MlTree \
+    units/fpc/MachineLearning/NumpyRandom \
+    units/fpc/MachineLearning/TablesLearn \
     units/fpc/MachineX/MachineX \
     units/fpc/Mailbox/Mailbox \
     units/fpc/MathX/MathX \
@@ -317,6 +327,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/LoggingConfig \
     -Fu./units/fpc/LoggingHandlers \
     -Fu./units/fpc/Lzma \
+    -Fu./units/fpc/MachineLearning \
     -Fu./units/fpc/MachineX \
     -Fu./units/fpc/Mailbox \
     -Fu./units/fpc/MathX \
