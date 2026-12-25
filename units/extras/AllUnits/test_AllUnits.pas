@@ -67,6 +67,7 @@ uses
   Capture, Dns, Packets, Pcap,
   Graphviz, NetFlow, Nmap, SFlow, Snmp,
   Netconf, NetDevices, PExpect, Templates,
+  ApiClient, Cvss, DeviceApi, Jwt, Nvd, WebAuth,
   Bz2X, Mock, PyArgs, QueueX, UnitTest,
   Algorithms, EventSourcing, Observables, Resilience,
   ExcelX, StatFiles, RFiles,

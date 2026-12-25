@@ -1,0 +1,9 @@
+without a login: 401 Unauthorized, log in first
+wrong password: 401
+the token says: {"sub": "ann", "role": "operator"}
+device leaf1, DCS-7050QX-32-F
+device leaf2, DCS-7050QX-32-F
+leaf1 runs EOS 4.16.6M
+leaf1 says: CLI command 1 of 1 failed: invalid command
+a changed token: 401
+score of the hole in it: 9.8 Critical

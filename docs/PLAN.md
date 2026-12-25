@@ -1614,6 +1614,14 @@ required before breadth elsewhere but may be revisited when scheduled.
   153 checks.
 - **Templates** (2026-12-25): the template language of jinja2 3.1.6 over
   TJsonValue. 708 checks.
+- **Jwt** (2026-12-25): JSON Web Tokens and key sets in the shape of PyJWT.
+  164 checks.
+- **WebAuth** and **ApiClient** (2026-12-25): Basic, Bearer, Digest, OAuth 1
+  and 2 and the signature of AWS, and a client for web APIs that uses them.
+  123 and 52 checks.
+- **DeviceApi** (2026-12-25): Arista eAPI and Cisco NX-API. 21 checks.
+- **Nvd** and **Cvss** (2026-12-25): known vulnerabilities and their scores.
+  29 and 413 checks.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations
