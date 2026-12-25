@@ -246,9 +246,14 @@ required before breadth elsewhere but may be revisited when scheduled.
   Backtest, RiskMetrics, TablesBacktest): indicators, backtests from
   signals, walk-forward tests and risk measures of the trading book,
   checked against TA-Lib 0.8.4, VectorBT 1.2.3 and empyrical-reloaded
-  0.7.3. Not yet covered: portfolios of several assets by weight or rank
-  (chapter 7), factor evaluation (chapter 8), stop orders; live trading is
-  out of scope.
+  0.7.3. **Portfolios added 2026-12-25** (Portfolio, MarketCalendar,
+  Factors, FactorAnalysis, FactorModels, PortfolioReport,
+  TablesPortfolio): chapters 5 and 7 to 9 of the same book, checked
+  against zipline-reloaded 3.2.1, alphalens-reloaded 0.5.1,
+  pyfolio-reloaded 0.10.3, exchange_calendars 4.13.4, scikit-learn 1.10.0
+  and statsmodels 0.15.0. Next: a simulated account in place of a broker,
+  options, charts and storage in databases; live trading is out of
+  scope.
   **The six remaining Python books, begun 2026-12-25** (design patterns,
   cookbook, algorithmic thinking, data cleaning, Tkinter, object-oriented
   programming): UnitTest with Mock, QueueX and Bz2X first.

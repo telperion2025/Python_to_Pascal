@@ -1,0 +1,96 @@
+part of the variance in the first three components: 0.334 0.055 0.054
+
+the last days of the account
+bar              value        cash  returns  longs  shorts     net  gross
+2023-12-26  175157.324  178177.834   -0.011  0.982  -0.999  -0.017  1.981
+2023-12-27  176392.972  182575.362    0.007  0.964  -0.999  -0.035  1.963
+2023-12-28  176309.770  178017.210    0.000  0.997  -1.006  -0.010  2.003
+2023-12-29  174633.000  178017.210   -0.010  0.990  -1.010  -0.019  2.000
+
+the first trades
+bar         asset    amount   price  commission  order
+2021-07-07  SHARE01   609.0   27.67        0.46      1
+2021-07-07  SHARE03   508.0   49.34        0.38      2
+2021-07-07  SHARE09  -296.0   84.10        0.22      6
+2021-07-07  SHARE10  -202.0  102.98        0.15      5
+2021-07-07  SHARE13   151.0  164.45        0.11      3
+
+mean return by quantile of the factor
+quantile         5  5_error        21  21_error
+       1  -0.00165  0.00044  -0.00691   0.00101
+       2  -0.00137  0.00043  -0.00590   0.00086
+       3   0.00020  0.00047   0.00084   0.00097
+       4   0.00282  0.00043   0.01197   0.00094
+
+information coefficient
+period   mean    std  risk_adjusted  t_stat  p_value    skew  kurtosis
+     5  0.058  0.248          0.234   5.763      0.0  -0.097    -0.257
+    21  0.136  0.257          0.528  13.002      0.0  -0.069    -0.608
+
+performance from the first trade on
+measure               value
+Annual return         0.252
+Cumulative returns    0.746
+Annual volatility     0.128
+Sharpe ratio          1.824
+Calmar ratio          1.769
+Stability             0.962
+Max drawdown         -0.142
+Omega ratio           1.332
+Sortino ratio         2.838
+Skew                  0.025
+Kurtosis             -0.124
+Tail ratio            1.165
+Daily value at risk  -0.015
+Gross leverage        1.987
+Daily turnover        0.107
+Alpha                 0.260
+Beta                  0.120
+
+returns by month
+year      1       2      3       4       5       6       7       8       9     10      11     12
+2021  0.000   0.000  0.000   0.000   0.000   0.000  -0.013  -0.051  -0.070  0.081   0.086  0.074
+2022  0.012   0.019  0.045  -0.042   0.007  -0.010   0.091   0.005   0.003  0.050  -0.013  0.051
+2023  0.019  -0.003  0.078   0.020  -0.009   0.033  -0.008   0.055   0.036  0.050  -0.013  0.003
+
+largest positions
+asset     part
+SHARE15  0.277
+SHARE04  0.272
+SHARE03  0.270
+
+  Energy   -43832.06
+  Health    84471.65
+    Tech   -44023.80
+
+round trips
+measure                        all        long       short
+round trips                693.000     308.000     385.000
+percent profitable           0.557       0.659       0.475
+winning                    386.000     203.000     183.000
+losing                     307.000     105.000     202.000
+even                         0.000       0.000       0.000
+total profit             72751.226   44599.427   28151.799
+gross profit            198917.589  103737.845   95179.744
+gross loss             -126166.363  -59138.418  -67027.945
+profit factor                1.577       1.754       1.420
+avg. profit                104.980     144.803      73.122
+avg. winning               515.331     511.024     520.108
+avg. losing               -410.965    -563.223    -331.822
+ratio win/loss               1.254       0.907       1.567
+largest winning           6675.947    6675.947    5696.898
+largest losing           -5947.273   -5947.273   -4438.801
+avg. return                  0.001       0.001       0.001
+avg. return winning          0.004       0.004       0.004
+avg. return losing          -0.003      -0.004      -0.003
+median return                0.000       0.000       0.000
+median return winning        0.001       0.001       0.002
+median return losing        -0.001      -0.002      -0.001
+best return                  0.058       0.058       0.037
+worst return                -0.053      -0.053      -0.049
+avg. bars                   25.697      29.555      22.610
+median bars                 14.000      15.000      11.000
+longest                    206.000     206.000     172.000
+shortest                     3.000       4.000       3.000
+
+beta 0.094, after the hedge 0.000

@@ -41,8 +41,8 @@ unit Backtest;
     - A position is always closed as a whole, even if the fees take more
       cash than there is.
 
-  Not here: several assets in one account, orders by weight, stop orders,
-  interest and the cost of borrowing shares.
+  Not here: interest and the cost of borrowing shares. The unit Portfolio
+  has several assets in one account, orders by weight and stop orders.
 
   Goldens: src/backtest_goldens.py. }
 
