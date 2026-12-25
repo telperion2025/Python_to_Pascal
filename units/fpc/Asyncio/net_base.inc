@@ -1,6 +1,8 @@
 { protocols.py, transports.py, trsock.py and helpers }
 
 const
+  { a warning is logged once this many writes to a dead connection were
+    dropped }
   LOG_THRESHOLD_FOR_CONNLOST_WRITES = 5;
   ACCEPT_RETRY_DELAY = 1;
   SENDFILE_FALLBACK_READBUFFER_SIZE = 256 * 1024;
@@ -10,6 +12,7 @@ const
 
 function IsNone(T: Double): Boolean;
 begin
+  { ASYNC_NONE stands for None }
   Result := T < -1e299;
 end;
 
@@ -42,17 +45,22 @@ procedure QueueAdd(var Q: TByteQueue; Buf: PByte; Len: SizeInt);
 begin
   if Len = 0 then
     Exit;
+  { the string may be shared, and the bytes are changed in place below }
   UniqueString(Q.Data);
+  { no room behind the last byte }
   if Q.Head + Q.Count + Len > Length(Q.Data) then
   begin
+    { first use the free part at the front }
     if Q.Head > 0 then
     begin
       Move(PByte(Q.Data)[Q.Head], PByte(Q.Data)[0], Q.Count);
       Q.Head := 0;
     end;
+    { still too small: make it twice as big, so that adding stays quick }
     if Q.Count + Len > Length(Q.Data) then
       SetLength(Q.Data, 2 * (Q.Count + Len));
   end;
+  { behind the bytes that are waiting }
   Move(Buf^, PByte(Q.Data)[Q.Head + Q.Count], Len);
   Inc(Q.Count, Len);
 end;
@@ -64,6 +72,7 @@ end;
 
 procedure QueueSkip(var Q: TByteQueue; Len: SizeInt);
 begin
+  { only the head moves; the bytes stay where they are }
   Inc(Q.Head, Len);
   Dec(Q.Count, Len);
   if Q.Count = 0 then
@@ -78,6 +87,7 @@ end;
 function QueueTake(var Q: TByteQueue; Len: SizeInt): RawByteString;
 begin
   Result := '';
+  { at most what is there }
   if Len > Q.Count then
     Len := Q.Count;
   if Len = 0 then
@@ -105,6 +115,7 @@ begin
     Result := FFixed
   else if FClass <> nil then
     Result := FClass.Create
+  { the class came first, then a method, then a nested function }
   else if Assigned(FMethod) then
     Result := FMethod()
   else
@@ -151,9 +162,11 @@ end;
 
 function AsyncOptions: TAsyncNetOptions;
 begin
+  { every field starts at zero, which means "not given" for most }
   Result := Default(TAsyncNetOptions);
   Result.SslHandshakeTimeout := ASYNC_NONE;
   Result.SslShutdownTimeout := ASYNC_NONE;
+  { 0 is a real port, so another number stands for None }
   Result.LocalPort := NO_PORT;
   Result.HappyEyeballsDelay := ASYNC_NONE;
   Result.Backlog := 100;
@@ -162,6 +175,7 @@ end;
 
 function AsyncProcOptions: TAsyncProcOptions;
 begin
+  { all three streams are pipes }
   Result := AsyncProcOptions(ASYNC_PIPE, ASYNC_PIPE, ASYNC_PIPE);
 end;
 
@@ -176,6 +190,7 @@ end;
 
 function AsyncNetLoop: TAsyncNetLoop;
 begin
+  { a loop of another class has no connections }
   Result := AsyncGetRunningLoop as TAsyncNetLoop;
 end;
 
@@ -209,6 +224,7 @@ begin
 end;
 
 {$PUSH}{$WARN 5024 OFF}
+{ the methods below do nothing; a protocol overrides those it needs }
 procedure TAsyncProtocol.ConnectionMade(const Transport: IAsyncTransport);
 begin
 end;
@@ -231,6 +247,7 @@ end;
 
 function TAsyncProtocol.EofReceived: Boolean;
 begin
+  { False: the transport may close itself }
   Result := False;
 end;
 
@@ -274,6 +291,7 @@ end;
 
 { ---- transports ---- }
 
+{ the transports override what they can do; the rest raises, as in Python }
 procedure TAsyncTransport.ForceClose(const Exc: IAsyncExc);
 begin
   NotImplemented;
@@ -287,6 +305,7 @@ end;
 function TAsyncTransport.SendfileCompatible: TAsyncSendfileMode;
 begin
   Result := smUnsupported;
+{ a sendfile through this transport is not possible }
 end;
 
 function TAsyncTransport.ProtocolPaused: Boolean;
@@ -363,6 +382,7 @@ var
   All: RawByteString;
   I: Integer;
 begin
+  { one string, so that it goes out in one call }
   All := '';
   for I := 0 to High(Data) do
     All := All + Data[I];
@@ -443,16 +463,19 @@ end;
 { high and low of _set_write_buffer_limits and add_flowcontrol_defaults }
 procedure WaterMarks(var High, Low: Int64; Kb: Int64);
 begin
+  { -1 stands for None; when neither is given the default counts }
   if High = -1 then
     if Low = -1 then
       High := Kb * 1024
     else
+      { only the lower mark is given }
       High := 4 * Low;
   if Low = -1 then
     { // }
     if High >= 0 then
       Low := High div 4
     else
+      { the quotient is rounded down for negative numbers too, as in Python }
       Low := -((3 - High) div 4);
 end;
 
@@ -552,6 +575,7 @@ var
 
   procedure Add(const Name: string);
   begin
+    { an address that does not exist or is empty is left out }
     if (A.Shape <> asNone) and not ((A.Shape = asUnix) and (A.Path = '')) then
       Result := Result + ', ' + Name + '=' + AddrRepr(A);
   end;
@@ -566,6 +590,7 @@ begin
       A := Sock.GetSockName;
       Add('laddr');
     except
+      { a socket without this address }
       on E: EPyOSError do ;
     end;
     try

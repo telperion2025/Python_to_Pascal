@@ -12,9 +12,11 @@ type
     Fd: Integer;
     Data: RawByteString;
     Buf: PByte;
+    { Pos counts the bytes that were received or sent }
     Count, Pos: SizeInt;
     Addr: TSockAddress;
     Conn: TPySocket;
+    { set while the operation waits }
     Fut: IAsyncFuture;
     Handle: IAsyncHandle;
     destructor Destroy; override;
@@ -28,6 +30,7 @@ type
 
 destructor TSockOp.Destroy;
 begin
+  { nil when the caller has taken it }
   Conn.Free;
   inherited Destroy;
 end;
@@ -47,15 +50,18 @@ begin
       soSendAll:
         begin
           if Pos < Length(Data) then
+            { the socket may take only a part }
             Inc(Pos, Sock.SendBuf(PByte(Data) + Pos, Length(Data) - Pos));
           Result := Pos = Length(Data);
         end;
       soSendTo: Pos := Sock.SendToStr(Data, Addr);
       soConnect:
+        { the first time start it, the second time look how it went }
         if Fut = nil then
           Sock.Connect(Addr)
         else
         begin
+          { the system keeps the error of the attempt here }
           Err := Sock.GetSockOpt(SOL_SOCKET, SO_ERROR);
           if Err <> 0 then
             raise PyOSErrorText(Err, 'Connect call failed ' +
@@ -66,6 +72,7 @@ begin
           Conn := Sock.Accept(Addr);
           Conn.SetBlocking(False);
         end;
+      { only the second time, when the loop says that it is ready }
       soWritable: Result := Fut <> nil;
     end;
   except
@@ -78,9 +85,11 @@ end;
 
 procedure TSockOp.Ready(const F: IAsyncFuture);
 begin
+  { cancelled in the meantime }
   if (Fut = nil) or Fut.Done then
     Exit;
   try
+    { otherwise the loop calls again }
     if Attempt then
       Fut.SetResult(JsonNull);
   except
@@ -95,8 +104,10 @@ end;
 
 procedure TSockOp.Finished(const F: IAsyncFuture);
 begin
+  { another operation has taken the place in the loop }
   if (Handle = nil) or Handle.Cancelled then
     Exit;
+  { stop watching the direction that was used }
   if Kind in [soSendAll, soSendTo, soConnect, soWritable] then
     Loop.RemoveWriter(Fd)
   else
@@ -110,18 +121,22 @@ var
 begin
   Fut := Loop.CreateFuture;
   try
+    { a transport may use the same descriptor }
     Loop.CheckFd(Fd);
     Event := EVENT_READ;
     Name := 'BaseSelectorEventLoop._sock_recv';
+    { these four wait until writing is possible }
     if Kind in [soSendAll, soSendTo, soConnect, soWritable] then
     begin
       Event := EVENT_WRITE;
       Name := 'BaseSelectorEventLoop._sock_send';
     end;
+    { the operation lives as long as the loop watches }
     Handle := Loop.SetEvents(Fd, Event,
       TAsyncMethodCallable.Create(@Ready, Name, Self));
     Fut.AddCallable(TAsyncMethodCallable.Create(@Finished,
       'BaseSelectorEventLoop._sock_done', Self));
+    { let the other coroutines run }
     Await(Fut);
   finally
     Fut := nil;
@@ -130,6 +145,7 @@ end;
 
 procedure TSockOp.Run;
 begin
+  { most operations are done at once }
   if not Attempt then
     Wait;
 end;
@@ -152,8 +168,10 @@ type
 
 procedure TNetJob.Work;
 begin
+  { runs in a thread of the executor, so it may block }
   case Kind of
     njAddrInfo:
+      { an empty host means all addresses of the machine }
       if Host = '' then
         Infos := GetAddrInfoAny(Service, Family, SockKind, Proto, Flags)
       else
@@ -172,6 +190,7 @@ var
 begin
   Fn := AsyncFn(@Work, Names[Kind]);
   Fn.Keep := Self;
+  { nil is the default executor of the loop }
   Await(Loop.RunInExecutor(nil, Fn));
 end;
 
@@ -183,12 +202,15 @@ var
   Old: SigActionRec;
 begin
   { as the interpreter does when it starts }
+  { a write to a closed connection must give an error, not end the program }
   if (fpSigaction(SIGPIPE, nil, @Old) = 0) and
+    { a handler of the program is left alone }
     (PtrUInt(Pointer(Old.sa_handler)) = SIG_DFL) then
     fpSignal(SIGPIPE, SignalHandler(SIG_IGN));
 {$ELSE}
 begin
 {$ENDIF}
+  { the inherited constructor may use it already }
   FTransports := TFPList.Create;
   inherited Create;
 end;
@@ -198,11 +220,14 @@ var
   T: TNetTransport;
   Keep: IAsyncTransport;
 begin
+  { end the connections that are left, the newest first }
   while (FTransports <> nil) and (FTransports.Count > 0) do
   begin
     T := TNetTransport(FTransports[FTransports.Count - 1]);
+    { the transport must live until Abandon has returned }
     Keep := T;
     FTransports.Delete(FTransports.Count - 1);
+    { stop watching the socket before it is closed }
     if not IsClosed and (T.UsedFd >= 0) then
     begin
       ClearEvents(T.UsedFd, EVENT_READ);
@@ -211,6 +236,7 @@ begin
     T.Abandon;
     Keep := nil;
   end;
+  { the inherited one may still use the list }
   inherited Destroy;
   FTransports.Free;
 end;
@@ -219,6 +245,7 @@ function TAsyncNetLoop.FdTransport(Fd: Integer): TAsyncTransport;
 var
   I: Integer;
 begin
+  { the newest is the most likely one }
   for I := FTransports.Count - 1 downto 0 do
   begin
     Result := TAsyncTransport(FTransports[I]);
@@ -236,6 +263,7 @@ begin
   if Fd < 0 then
     Exit;
   T := FdTransport(Fd);
+  { one that is closing does not use it any more }
   if (T <> nil) and not T.IsClosing then
     raise EPyRuntimeError.Create('File descriptor ' + IntToStr(Fd) +
       ' is used by transport ' + T.Repr);
@@ -250,6 +278,7 @@ end;
 procedure TAsyncNetLoop.CheckSock(Sock: TPySocket);
 begin
   CheckSslSocket(Sock);
+  { a socket that blocks would stop the whole loop }
   if Debug and (Sock.GetTimeout <> 0) then
     raise EPyValueError.Create('the socket must be non-blocking');
 end;
@@ -270,6 +299,7 @@ begin
   Job.SockKind := Kind;
   Job.Proto := Proto;
   Job.Flags := Flags;
+  { waits for the thread }
   Job.Run(Self);
   Result := Job.Infos;
   Keep := nil;
@@ -297,6 +327,7 @@ function NewSockOp(Loop: TAsyncNetLoop; Kind: TSockOpKind; Sock: TPySocket;
 begin
   Loop.CheckSock(Sock);
   Result := TSockOp.Create;
+  { the caller holds the operation through this reference }
   Keep := Result;
   Result.Loop := Loop;
   Result.Kind := Kind;
@@ -396,10 +427,12 @@ var
   Infos: TAddrInfoArray;
 begin
   CheckSock(Sock);
+  { look the host up first, so that connect does not block }
   if (Sock.Family = AF_INET) or (Sock.Family = AF_INET6) then
   begin
     Infos := EnsureResolved(Addr.Host, IntToStr(Addr.Port), Sock.Family,
       Sock.Kind, Sock.Proto, 0, Addr.FlowInfo, Addr.ScopeId);
+    { only the first address is tried, as in Python }
     DoSockConnect(Sock, Infos[0].Addr);
   end
   else
@@ -416,6 +449,7 @@ begin
   Op.Run;
   Addr := Op.Addr;
   Result := Op.Conn;
+  { the caller owns the socket from here on }
   Op.Conn := nil;
 end;
 
@@ -424,6 +458,7 @@ var
   Op: TSockOp;
   Keep: IInterface;
 begin
+  { without a socket object, as only the descriptor is known }
   Op := TSockOp.Create;
   Keep := Op;
   Op.Loop := Self;
@@ -453,8 +488,10 @@ begin
   CheckSock(Sock);
   CheckSendfileParams(Sock, Offset, Count);
   try
+    { first let the system do it }
     Exit(SendfileNative(Sock, AFile, Offset, Count));
   except
+    { not with this file or socket; copy the bytes here }
     on E: EAsyncSendfileNotAvailableError do
       if not Fallback then
         raise;
@@ -481,12 +518,15 @@ begin
   try
     InFd := AFile.Fileno;
   except
+    { a file in memory }
     on E: EPyUnsupportedOperation do
       InFd := -1;
   end;
+  { a closed descriptor or the like }
   if (InFd < 0) or (fpFStat(InFd, Info) <> 0) then
     raise EAsyncSendfileNotAvailableError.Create('not a regular file');
   Block := Count;
+  { no count: the whole file }
   if Count <= 0 then
     Block := Info.st_size;
   if Block = 0 then
@@ -495,14 +535,17 @@ begin
   try
     while True do
     begin
+      { only what is still missing }
       if Count > 0 then
       begin
         Block := Count - Result;
         if Block <= 0 then
           Exit;
       end;
+      { the call changes the variable, so give it a copy }
       Start := Offset;
       Sent := c_sendfile(Fd, InFd, @Start, Block);
+      { the end of the file }
       if Sent = 0 then
         Exit;
       if Sent > 0 then
@@ -515,6 +558,7 @@ begin
         Err := c_errno^;
         if (Err <> ESysEAGAIN) and (Err <> ESysEINTR) then
         begin
+          { nothing was sent, so copying is still possible }
           if Result = 0 then
             raise EAsyncSendfileNotAvailableError.Create(
               'os.sendfile call failed');
@@ -524,9 +568,11 @@ begin
           raise PyOSError(Err);
         end;
       end;
+      { wait until the socket has room, also between the pieces }
       WaitWritable(Fd);
     end;
   finally
+    { leave the file behind the last byte that was sent }
     if Result > 0 then
       fpLSeek(InFd, Offset, SEEK_SET);
   end;
@@ -561,9 +607,11 @@ begin
   Offset := AOffset;
   Count := ACount;
   Block := ABlock;
+  { no larger than what was asked for }
   if (Count > 0) and (Count < Block) then
     Block := Count;
   Job := TNetJob.Create;
+  { Keep holds it, as Job is a plain reference }
   Keep := Job;
   Job.Kind := njRead;
   Job.AFile := AFile;
@@ -584,12 +632,14 @@ begin
   end;
   Job.Count := Block;
   Job.Run(Loop);
+  { fewer bytes than asked for at the end of the file }
   if Job.Count > 0 then
     SetString(Result, PAnsiChar(@Job.Buf[0]), Job.Count);
 end;
 
 procedure TFileReader.Finish;
 begin
+  { leave the file behind the last byte that was sent }
   if Total > 0 then
     Job.AFile.Seek(Offset + Total);
 end;
@@ -609,6 +659,7 @@ begin
         Data := Reader.Next(Self);
         if Data = '' then
           Break;
+        { waits until all of it went out }
         SockSendAll(Sock, Data);
         Inc(Reader.Total, Length(Data));
       end;
@@ -622,6 +673,7 @@ begin
 end;
 
 type
+  { stands in for the protocol while a file goes out }
   _SendfileFallbackProtocol = class(TAsyncProtocol)
   private
     FTransport: IAsyncTransport;
@@ -650,6 +702,7 @@ begin
   inherited Create;
   FLoop := ALoop;
   FTransport := ATransport;
+  { remember what has to be set back }
   FProto := ATransport.GetProtocol;
   FResumeReading := ATransport.IsReading;
   FResumeWriting := ATransport.Impl.ProtocolPaused;
@@ -657,8 +710,10 @@ end;
 
 procedure _SendfileFallbackProtocol.Attach;
 begin
+  { answers of the other side wait in the meantime }
   FTransport.PauseReading;
   FTransport.SetProtocol(Self);
+  { the old protocol was asked to wait, so wait here as well }
   if FResumeWriting then
     FReadyFut := FLoop.CreateFuture;
 end;
@@ -669,6 +724,7 @@ var
 begin
   if FTransport.IsClosing then
     raise EPyConnectionError.Create('Connection closed by peer');
+  { set while the transport has too much to send }
   Fut := FReadyFut;
   if Fut <> nil then
     Await(Fut);
@@ -683,12 +739,14 @@ end;
 
 procedure _SendfileFallbackProtocol.ConnectionLost(const Exc: IAsyncExc);
 begin
+  { let Drain end }
   if (FReadyFut <> nil) and not FReadyFut.Done then
     if Exc = nil then
       FReadyFut.SetException(EPyConnectionError.Create(
         'Connection is closed by peer'))
     else
       FReadyFut.SetExc(Exc);
+  { the real protocol has to know it too }
   if FProto <> nil then
     FProto.ConnectionLost(Exc);
 end;
@@ -730,14 +788,17 @@ end;
 
 procedure _SendfileFallbackProtocol.Restore;
 begin
+  { the loop has ended in the meantime }
   if FTransport = nil then
     Exit;
+  { nil when the connection was lost }
   if FTransport.GetProtocol <> nil then
     FTransport.SetProtocol(FProto);
   if FResumeReading then
     FTransport.ResumeReading;
   if FReadyFut <> nil then
     FReadyFut.Cancel;
+  { the old protocol still thinks that it has to wait }
   if FResumeWriting then
     FProto.ResumeWriting;
   FTransport := nil;
@@ -751,6 +812,7 @@ var
   Proto: _SendfileFallbackProtocol;
   Keep: IAsyncProtocol;
 begin
+  { 16 KiB, as for the transport the data is written in pieces }
   Reader := TFileReader.Create(AFile, Offset, Count, 16384);
   try
     Proto := _SendfileFallbackProtocol.CreateFor(Self, Transport);
@@ -763,6 +825,7 @@ begin
         if Data = '' then
           Break;
         Transport.Write(Data);
+        { do not read faster than it goes out }
         Proto.Drain;
         Inc(Reader.Total, Length(Data));
       end;
@@ -793,13 +856,16 @@ begin
   begin
     T := Transport.Impl as _SelectorSocketTransport;
     try
+      { the transport must not stand in the way of its own socket }
       T.FHidden := True;
       Reading := T.IsReading;
       T.PauseReading;
       try
+        { first what is waiting already, or the order would be wrong }
         Await(T.MakeEmptyWaiter);
         Exit(SockSendFile(T.FSock, AFile, Offset, Count, False));
       finally
+        { also when it failed or was cancelled }
         T.ResetEmptyWaiter;
         if Reading then
           T.ResumeReading;

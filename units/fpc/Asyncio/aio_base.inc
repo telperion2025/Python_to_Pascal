@@ -22,6 +22,7 @@ constructor EAsyncIncompleteReadError.CreateRead(
 var
   Text: string;
 begin
+  { Python writes "undefined" when the wanted number is None }
   Text := 'undefined';
   if AExpected >= 0 then
     Text := IntToStr(AExpected);
@@ -79,6 +80,7 @@ begin
   inherited Create(Text_ + ')');
   FText := Msg;
   FItems := Copy(Items);
+{ a copy, so that later changes of the caller's array have no effect }
 end;
 
 function EAsyncExceptionGroup.GetItem(I: Integer): Exception;
@@ -91,10 +93,13 @@ var
   I: Integer;
   Name: string;
 begin
+  { one exception that is no ordinary one changes the name of the whole group
+    }
   Result := 'ExceptionGroup';
   for I := 0 to High(FItems) do
   begin
     Name := AsyncExcName(FItems[I].Exc);
+    { these four are not descendants of Exception in Python }
     if (Name = 'CancelledError') or (Name = 'KeyboardInterrupt') or
       (Name = 'SystemExit') or (Name = 'BaseExceptionGroup') then
       Result := 'BaseExceptionGroup';
@@ -112,6 +117,7 @@ var
 begin
   Result := 0;
   for I := 0 to High(FItems) do
+    { count the exceptions of the class here and in the groups inside }
     if FItems[I].Exc is AClass then
       Inc(Result)
     else if FItems[I].Exc is EAsyncExceptionGroup then
@@ -120,6 +126,7 @@ end;
 
 function AsyncExcName(E: Exception): string;
 begin
+  { most exceptions know their Python name; the others are translated here }
   if E is EPyError then
     Result := EPyError(E).PyName
   else if E is EThreadingError then
@@ -146,6 +153,7 @@ begin
   Result := AsyncExcName(E) + '(';
   if E is EAsyncExceptionGroup then
   begin
+    { a group shows its text and the list of what is in it }
     Group := EAsyncExceptionGroup(E);
     Result := Result + PythonReprStr(Group.Text) + ', [';
     for I := 0 to Group.Count - 1 do
@@ -156,11 +164,14 @@ begin
     end;
     Result := Result + ']';
   end
+  { a system error shows its number and its text }
   else if (E is EPyOSError) and EPyOSError(E).HasErrno then
     Result := Result + IntToStr(EPyOSError(E).Errno) + ', ' +
       PythonReprStr(EPyOSError(E).StrError)
+  { the message of a KeyError is a repr already }
   else if E is EPyKeyError then
     Result := Result + E.Message
+  { CancelledError() and CancelledError('') look different }
   else if (E.Message <> '') or ((E is EAsyncCancelledError) and
     EAsyncCancelledError(E).HasArgs) then
     Result := Result + PythonReprStr(E.Message);
@@ -205,12 +216,16 @@ var
   Item: PInitElement;
   I: Integer;
 begin
+  { the class itself first, then each class above it }
   Vmt := PVmt(E.ClassType);
   while Vmt <> nil do
   begin
+    { the class has no table when it adds no counted fields }
     Table := Vmt^.vInitTable;
     if Table <> nil then
     begin
+      { the table follows a kind byte and the class name, which starts with
+        its length }
       Table := Table + 2 + PByte(Table)[1];
       {$IFDEF FPC_REQUIRES_PROPER_ALIGNMENT}
       Table := Align(Table, 8);
@@ -218,6 +233,7 @@ begin
       Item := PInitElement(Table + SizeOf(TInitHeader));
       for I := 1 to PInitHeader(Table)^.Count do
       begin
+        { one more user for each string, array or interface that was copied }
         AddRefTo(Pointer(E) + Item^.Offset, Item^.TypeInfo^);
         Inc(Item);
       end;
@@ -234,6 +250,8 @@ var
 {$ENDIF}
 begin
   {$IFDEF VER3_2}
+  { only a class without a destructor of its own can be copied byte by byte;
+    another could free the same thing twice }
   if PVmt(E.ClassType)^.vDestroy = PVmt(Exception)^.vDestroy then
   begin
     Made := E.ClassType.NewInstance;
@@ -243,6 +261,7 @@ begin
     Exit;
   end;
   {$ENDIF}
+  { another class: a new exception with the same message }
   Result := ExceptClass(E.ClassType).Create(E.Message);
 end;
 
@@ -265,6 +284,7 @@ end;
 
 procedure TAsyncExc.RaiseIt;
 begin
+  { a copy is raised, because the handler frees what it catches }
   raise AsyncCopyExc(FExc);
 end;
 
@@ -276,8 +296,10 @@ end;
 function AsyncCaptureExc: IAsyncExc;
 begin
   if ExceptObject is Exception then
+    { the exception must live longer than the handler, so take it over }
     Result := TAsyncExc.Create(Exception(AcquireExceptionObject))
   else
+    { something that is no exception was raised: only its class name is kept }
     Result := TAsyncExc.Create(Exception.Create(ExceptObject.ClassName));
 end;
 
@@ -287,10 +309,13 @@ begin
 end;
 
 const
+  { the mark cannot be mistaken for a text, as it starts with a zero byte }
   ExcTag = #0'exception';
 
 function AsyncExcValue(E: Exception): TJsonValue;
 begin
+  { a string that carries the class and the message in Keys, which strings do
+    not use }
   Result := JsonString(AsyncExcRepr(E));
   Result.Keys := TStringArray.Create(ExcTag, AsyncExcName(E), E.Message);
 end;
@@ -307,6 +332,7 @@ var
 begin
   if AsyncIsExcValue(V) then
     Exit(V.StringValue);
+  { a list may hold exceptions as well, so it is written here }
   if V.Kind <> jkArray then
     Exit(PythonReprOf(V));
   Result := '';
@@ -318,6 +344,7 @@ begin
   end;
   if not IsPyTuple(V) then
     Result := '[' + Result + ']'
+  { a tuple of one keeps its comma }
   else if Length(V.Items) = 1 then
     Result := '(' + Result + ',)'
   else
@@ -328,6 +355,7 @@ end;
 function ShortRepr(const Text: string): string;
 begin
   Result := Text;
+  { 13 characters, three periods and 14 characters, as in reprlib }
   if Length(Text) > 30 then
     Result := Copy(Text, 1, 13) + '...' + Copy(Text, Length(Text) - 13, 14);
 end;
@@ -342,6 +370,7 @@ begin
   if V.Kind <> jkArray then
     Exit(ReprOf(V));
   Result := '';
+  { too deep: only show that there is more }
   if (Level = 0) and (V.Items <> nil) then
     Result := '...'
   else
@@ -349,6 +378,7 @@ begin
     begin
       if I > 0 then
         Result := Result + ', ';
+      { at most six items }
       if I = 6 then
       begin
         Result := Result + '...';
@@ -374,6 +404,7 @@ begin
   Items := nil;
   SetLength(Items, Length(Args));
   for I := 0 to High(Args) do
+    { each kind of Pascal value becomes the matching Python value }
     case Args[I].VType of
       vtInteger: Items[I] := JsonInt(Args[I].VInteger);
       vtInt64: Items[I] := JsonInt(Args[I].VInt64^);
@@ -397,6 +428,7 @@ end;
 
 procedure InitFn(out Fn: TAsyncFn; Kind: TAsyncFnKind; const Name: string);
 begin
+  { a clean record; the caller sets the one field that it needs }
   Fn.Kind := Kind;
   Fn.Keep := nil;
   Fn.Proc := nil;
@@ -412,6 +444,7 @@ function MethodText(const M: TMethod): string;
 begin
   Result := '';
   if M.Data <> nil then
+    { only published methods have a name in the program }
     Result := string(TObject(M.Data).ClassType.MethodName(M.Code));
   if Result <> '' then
     Result := TObject(M.Data).ClassName + '.' + Result
@@ -423,6 +456,7 @@ function AsyncFn(Proc: TAsyncProc; const Name: string): TAsyncFn;
 begin
   InitFn(Result, fkProc, Name);
   Result.Proc := Proc;
+  { without a name of its own the method's name is used in texts }
   if Name = '' then
     Result.Name := MethodText(TMethod(Proc));
 end;
@@ -458,6 +492,7 @@ end;
 function AsyncCall(const Fn: TAsyncFn): TJsonValue;
 begin
   Result := JsonNull;
+  { a procedure gives None, a function its result }
   case Fn.Kind of
     fkProc: Fn.Proc();
     fkNestedProc: Fn.NestedProc();
@@ -475,6 +510,7 @@ begin
   for I := 0 to High(Fn.Args.Items) do
   begin
     if I > 0 then
+      { the arguments are shortened, so that the text stays readable }
       Result := Result + ', ';
     Result := Result + ShortValue(Fn.Args.Items[I]);
   end;
@@ -485,6 +521,7 @@ end;
 
 function TAsyncCallable.Same(const Other: IAsyncCallable): Boolean;
 begin
+  { the same object, unless a descendant knows better }
   Result := Other.Obj = Self;
 end;
 
@@ -541,6 +578,7 @@ begin
   FName := Name;
   if Name = '' then
     FName := MethodText(TMethod(Fn));
+  { Keep holds a reference to the object of the method }
   FKeep := Keep;
 end;
 
@@ -558,6 +596,7 @@ begin
   Result := O is TAsyncMethodCallable;
   if not Result then
     Exit;
+  { a method is the same when both its code and its object are }
   A := TMethod(FFn);
   B := TMethod(TAsyncMethodCallable(O).FFn);
   Result := (A.Code = B.Code) and (A.Data = B.Data);
@@ -593,6 +632,7 @@ type
   public
     constructor Create(AContext: TContext);
     destructor Destroy; override;
+    { the context is freed when nobody holds the box any more }
     function Context: TContext;
   end;
 
@@ -621,6 +661,7 @@ end;
 { ---- coroutines ---- }
 
 threadvar
+  { the coroutine whose code runs now in this thread, or nil }
   CurrentCoro: TAsyncCoroutine;
 
 function AsyncInCoroutine: Boolean;
@@ -636,6 +677,7 @@ end;
 
 destructor TAsyncCoroutine.Destroy;
 begin
+  { an object that was made and never used is almost always a mistake }
   if (FState = csCreated) and (FFn.Kind <> fkNone) then
     Warn('coroutine ''' + FFn.Name + ''' was never awaited',
       ERuntimeWarning);
@@ -643,8 +685,10 @@ begin
   Inc(FRefCount);
   try
     try
+      { let the finally blocks run }
       Close;
     except
+      { a destructor must not raise, so the error is only logged }
       on E: Exception do
         LogGetLogger('asyncio').Error('Exception ignored in coroutine ' +
           FFn.Name, [], LogKwExcInfo(LogExcInfo(AsyncExcName(E),
@@ -661,6 +705,7 @@ end;
 procedure TAsyncCoroutine.Body;
 begin
   try
+    { the result or the exception is kept for Step }
     FValue := AsyncCall(FFn);
   except
     FError := AsyncCaptureExc;
@@ -672,8 +717,11 @@ procedure TAsyncCoroutine.Suspend(const Fut: IAsyncFuture);
 var
   Thrown: IAsyncExc;
 begin
+  { Step reads this after the switch }
   FYielded := Fut;
+  { the fiber stops here until the next Step }
   FFiber.Pause;
+  { Step may have left an exception for this coroutine }
   Thrown := FThrown;
   FThrown := nil;
   if Thrown <> nil then
@@ -700,16 +748,20 @@ begin
           FError := Thrown;
           Exit(srRaised);
         end;
+        { the first step makes the stack }
         FFiber := TFiber.Create(@Body);
       end;
     csSuspended: ;
   end;
   FThrown := Thrown;
   FState := csRunning;
+  { coroutines may be stepped inside others, so remember the one before }
   Before := CurrentCoro;
   CurrentCoro := Self;
+  { run until the coroutine waits or ends }
   FFiber.Resume;
   CurrentCoro := Before;
+  { it waits: hand out the future it waits for }
   if not FFiber.Finished then
   begin
     FState := csSuspended;
@@ -717,6 +769,7 @@ begin
     FYielded := nil;
     Exit(srYielded);
   end;
+  { it has ended, so its stack can go }
   FState := csClosed;
   FreeAndNil(FFiber);
   if FError <> nil then
@@ -735,9 +788,11 @@ function TAsyncCoroutine.AwaitIt: TJsonValue;
 var
   Keep: ICoroutine;
 begin
+  { the reference keeps the object alive while its code runs }
   Keep := Self;
   if FState <> csCreated then
     raise EPyRuntimeError.Create('cannot reuse already awaited coroutine');
+  { no new fiber is needed: the code runs on the stack of the caller }
   FState := csRunning;
   try
     Result := AsyncCall(FFn);
@@ -758,17 +813,21 @@ var
   Thrown: IAsyncExc;
   I: Integer;
 begin
+  { one that never started has nothing to clean up }
   if FState = csCreated then
     FState := csClosed;
   if FState = csClosed then
     Exit;
   if FState = csRunning then
     raise EPyValueError.Create('coroutine already executing');
+  { GeneratorExit is raised at the place where the coroutine waits }
   Thrown := TAsyncExc.Create(EAsyncGeneratorExit.Create(''));
   { one that waits again gets the exception again }
   for I := 1 to 100 do
+    { it ended, one way or the other }
     if Step(Thrown, Fut) <> srYielded then
       Break;
+  { after 100 rounds it still waits, so it is given up }
   if FState = csSuspended then
   begin
     FState := csClosed;
@@ -810,6 +869,7 @@ end;
 
 procedure SuspendOn(const Fut: IAsyncFuture);
 begin
+  { only the code of a coroutine can be stopped and go on later }
   if CurrentCoro = nil then
     raise EPyRuntimeError.Create('await outside of a coroutine');
   CurrentCoro.Suspend(Fut);

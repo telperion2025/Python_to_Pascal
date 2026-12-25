@@ -520,5 +520,6 @@ uses
 {$I net_process.inc}
 
 initialization
+  { loading this unit is enough: every new loop knows connections }
   AsyncLoopClass := TAsyncNetLoop;
 end.

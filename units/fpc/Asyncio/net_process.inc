@@ -5,7 +5,9 @@ type
   { what the two pipe transports of unix_events.py share }
   TPipeTransport = class(TFlowTransport)
   private
+    { set to -1 as soon as it is closed }
     FFd: Integer;                { -1 when closed }
+    { the same number, kept for the texts after that }
     FFileno: Integer;
     FClosing: Boolean;
     procedure CheckPipe(const Message: string; out IsPipe: Boolean);
@@ -15,6 +17,7 @@ type
     procedure FatalError(const Exc: IAsyncExc; const Message: string;
       AnyOsError: Boolean);
     function ReprStart: string;
+  { the start of Repr, which both classes share }
   protected
     procedure ForceClose(const Exc: IAsyncExc); override;
     procedure Abandon; override;
@@ -44,6 +47,7 @@ type
   private
     FBuffer: TByteQueue;
     FConnLost: Integer;
+    { true for pipes and sockets, whose other end can go away }
     FWatched: Boolean;
     procedure CloseWith(const Exc: IAsyncExc); override;
     procedure AddReader(const Fut: IAsyncFuture);
@@ -92,10 +96,13 @@ var
   Flags: Integer;
 begin
   if fpFStat(FFileno, Info) <> 0 then
+    { not an open descriptor }
     raise PyLastOSError;
   IsPipe := fpS_ISFIFO(Info.st_mode) or fpS_ISSOCK(Info.st_mode);
+  { a plain file is always ready, so it cannot be waited for }
   if not IsPipe and not fpS_ISCHR(Info.st_mode) then
     raise EPyValueError.Create(Message);
+  { the loop must never block on it }
   Flags := fpFcntl(FFileno, F_GETFL, 0);
   if (Flags < 0) or (fpFcntl(FFileno, F_SETFL, Flags or O_NONBLOCK) < 0) then
     raise PyLastOSError;
@@ -109,6 +116,7 @@ begin
 end;
 
 procedure TPipeTransport.Abandon;
+{ the loop goes away, so nobody closes it later }
 begin
   FClosing := True;
   if FFd >= 0 then
@@ -130,6 +138,7 @@ end;
 function TPipeTransport.ReprStart: string;
 begin
   Result := '<' + ClassName;
+  { the word comes twice for a closed one, as in Python }
   if FFd < 0 then
     Result := Result + ' closed'
   else if FClosing then
@@ -144,6 +153,7 @@ procedure TPipeTransport.FatalError(const Exc: IAsyncExc;
 var
   Context: TAsyncErrorContext;
 begin
+  { a pipe that breaks is normal; all else is reported }
   if not ((Exc.Exc is EPyOSError) and (AnyOsError or
     (EPyOSError(Exc.Exc).Errno = ESysEIO))) and (FLoop <> nil) then
   begin
@@ -165,6 +175,7 @@ procedure TPipeTransport.LostLater(const Exc: IAsyncExc);
 var
   C: TPipeLostCall;
 begin
+  { the protocol hears of it in the next round, not from inside a call }
   C := TPipeLostCall.Create;
   C.Transport := Self;
   C.Keep := Self;
@@ -174,6 +185,7 @@ end;
 
 procedure TPipeTransport.CloseWith(const Exc: IAsyncExc);
 begin
+  { no more reading, and no more data for the protocol }
   FClosing := True;
   RemoveReader(FFileno);
   LostLater(Exc);
@@ -183,17 +195,20 @@ procedure TPipeTransport.CallConnectionLost(const Exc: IAsyncExc);
 var
   P: IAsyncProtocol;
 begin
+  { the field is cleared below }
   P := FProtocol;
   try
     if P <> nil then
       P.ConnectionLost(Exc);
   finally
+    { closed in any case, even when the protocol raised an exception }
     if FFd >= 0 then
       fpClose(FFd);
     FFd := -1;
     FProtocol := nil;
     if FLoop <> nil then
     begin
+      { the loop forgets the transport, which may then be freed }
       FLoop.FTransports.Remove(Self);
       FLoop := nil;
     end;
@@ -207,13 +222,16 @@ constructor _UnixReadPipeTransport.CreatePipe(ALoop: TAsyncNetLoop;
 var
   IsPipe: Boolean;
 begin
+  { the destructor must not close the descriptor of the caller by mistake }
   FFd := -1;
   inherited CreateFlow(ALoop);
   FFileno := Fd;
   CheckPipe('Pipe transport is for pipes/sockets only.', IsPipe);
+  { from here on the transport owns it }
   FFd := Fd;
   FProtocol := AProtocol;
   CallSoon(MadeCall(FProtocol, Self));
+  { read only after ConnectionMade was called }
   CallMethod(@AddReader);
   if Waiter <> nil then
     CallSoon(WaiterCall(Waiter));
@@ -238,6 +256,7 @@ end;
 
 procedure _UnixReadPipeTransport.AddReader(const Fut: IAsyncFuture);
 begin
+  { the protocol may have paused in ConnectionMade }
   if IsReading then
     SetReader(FFileno, @ReadReady);
 end;
@@ -249,6 +268,7 @@ var
   P: IAsyncProtocol;
 begin
   P := FProtocol;
+  { closed in the meantime }
   if (FFd < 0) or (P = nil) then
     Exit;
   Data := '';
@@ -256,6 +276,7 @@ begin
   N := fpRead(FFd, PAnsiChar(Data), MAX_READ);
   if N < 0 then
   begin
+    { anything but "not now" is an error }
     if (fpGetErrno <> ESysEAGAIN) and (fpGetErrno <> ESysEINTR) then
       FatalError(TAsyncExc.Create(PyLastOSError),
         'Fatal read error on pipe transport', False);
@@ -267,6 +288,7 @@ begin
     P.DataReceived(Data);
     Exit;
   end;
+  { no bytes: the other end was closed }
   FClosing := True;
   RemoveReader(FFileno);
   CallSoon(EofCall(P));
@@ -275,6 +297,7 @@ end;
 
 procedure _UnixReadPipeTransport.Close;
 begin
+  { a second call does nothing }
   if not FClosing then
     CloseWith(nil);
 end;
@@ -307,6 +330,7 @@ constructor _UnixWritePipeTransport.CreatePipe(ALoop: TAsyncNetLoop;
 var
   IsPipe: Boolean;
 begin
+  { the destructor must not close the descriptor of the caller by mistake }
   FFd := -1;
   inherited CreateFlow(ALoop);
   FFileno := Fd;
@@ -350,6 +374,7 @@ end;
 
 procedure _UnixWritePipeTransport.ReadReady(const Fut: IAsyncFuture);
 begin
+  { the reader went away before it had everything }
   if FBuffer.Count > 0 then
     CloseWith(TAsyncExc.Create(EPyBrokenPipeError.Create('')))
   else
@@ -362,6 +387,7 @@ var
 begin
   if Data = '' then
     Exit;
+  { what is written to a dead pipe is dropped }
   if (FConnLost > 0) or FClosing then
   begin
     if FConnLost >= LOG_THRESHOLD_FOR_CONNLOST_WRITES then
@@ -371,11 +397,13 @@ begin
     Exit;
   end;
   N := 0;
+  { try at once; most of the time everything goes out }
   if FBuffer.Count = 0 then
   begin
     N := fpWrite(FFd, PAnsiChar(Data), Length(Data));
     if N < 0 then
     begin
+      { "not now" is no error }
       if (fpGetErrno <> ESysEAGAIN) and (fpGetErrno <> ESysEINTR) then
       begin
         Inc(FConnLost);
@@ -387,9 +415,11 @@ begin
     end;
     if N = Length(Data) then
       Exit;
+    { the rest goes out when the pipe is ready again }
     SetWriter(FFileno, @WriteReady);
   end;
   QueueAdd(FBuffer, PByte(Data) + N, Length(Data) - N);
+  { ask the protocol to wait when too much is waiting }
   MaybePauseProtocol;
 end;
 
@@ -408,15 +438,19 @@ begin
     Exc := TAsyncExc.Create(PyLastOSError);
     QueueClear(FBuffer);
     Inc(FConnLost);
+    { or the loop would call this again and again }
     RemoveWriter(FFileno);
     FatalError(Exc, 'Fatal write error on pipe transport', True);
     Exit;
   end;
+  { the pipe may take only a part }
   QueueSkip(FBuffer, N);
   if FBuffer.Count > 0 then
     Exit;
   RemoveWriter(FFileno);
+  { there is room again }
   MaybeResumeProtocol;
+  { Close was called while there were still bytes to write }
   if FClosing then
   begin
     RemoveReader(FFileno);
@@ -434,6 +468,7 @@ begin
   if FClosing then
     Exit;
   FClosing := True;
+  { otherwise WriteReady closes it after the last byte }
   if FBuffer.Count = 0 then
   begin
     RemoveReader(FFileno);
@@ -443,6 +478,7 @@ end;
 
 procedure _UnixWritePipeTransport.Close;
 begin
+  { what is waiting still goes out }
   if (FFd >= 0) and not FClosing then
     WriteEof;
 end;
@@ -454,6 +490,7 @@ end;
 
 procedure _UnixWritePipeTransport.CloseWith(const Exc: IAsyncExc);
 begin
+  { only then the descriptor is watched for writing }
   if FBuffer.Count > 0 then
     RemoveWriter(FFileno);
   QueueClear(FBuffer);
@@ -476,6 +513,7 @@ begin
     Transport := _UnixWritePipeTransport.CreatePipe(Loop, Fd, Protocol,
       Waiter);
   try
+    { until ConnectionMade was called }
     Await(Waiter);
   except
     Transport.Close;
@@ -497,6 +535,7 @@ begin
   ConnectPipe(Self, Factory, Fd, False, Transport, Protocol);
 end;
 
+{ the Subprocess unit is not used, as it waits in its own way }
 { ---- subprocess.Popen, as far as asyncio needs it ---- }
 
 type
@@ -514,7 +553,9 @@ const
   {$ELSE}
   O_CLOEXEC = 0;
   {$ENDIF}
+  { close_range, for a quick close of many descriptors }
   SysCloseRange = 436;
+  { pidfd_open, which gives a descriptor for a process }
   SysPidfdOpen = 434;
 
 { In the child between fork and exec: only system calls. Errors go to
@@ -528,10 +569,12 @@ var
   Saved: LongInt;
 
   procedure Fail(Flag: LongInt);
+  { the parent reads these eight bytes }
   begin
     Err[0] := fpGetErrno;
     Err[1] := Flag;
     fpWrite(ErrFd, PAnsiChar(@Err), SizeOf(Err));
+    { without the exit code of the program, which belongs to the parent }
     fpExit(255);
   end;
 
@@ -545,6 +588,7 @@ begin
         Fail(0);
     end;
   for I := 0 to 2 do
+    { already in place, but it would be closed by exec }
     if Fds[I] = I then
     begin
       if fpFcntl(I, F_SETFD, 0) < 0 then
@@ -552,9 +596,11 @@ begin
     end
     else if (Fds[I] >= 0) and (fpDup2(Fds[I], I) < 0) then
       Fail(0);
+  { 1 marks an error of the working directory }
   if (Cwd <> nil) and (fpChdir(Cwd) < 0) then
     Fail(1);
   { restore_signals }
+  { the parent may ignore these, and exec would keep that }
   FillChar(Sa, SizeOf(Sa), 0);
   Sa.sa_handler := SigActionHandler(SIG_DFL);
   fpSigaction(SIGPIPE, @Sa, nil);
@@ -563,10 +609,12 @@ begin
     fpSetsid;
   { close_fds }
   {$IFDEF LINUX}
+  { all but the first three and the one for errors }
   if ErrFd > 3 then
     I := Do_SysCall(SysCloseRange, 3, ErrFd - 1, 0)
   else
     I := 0;
+  { an old kernel, so close them one by one }
   if (I < 0) or (Do_SysCall(SysCloseRange, ErrFd + 1, $7FFFFFFF, 0) < 0) then
   {$ENDIF}
     for Fd := 3 to 65535 do
@@ -574,8 +622,10 @@ begin
         fpClose(Fd);
   Saved := 0;
   while Exes^ <> nil do
+  { try each folder of PATH }
   begin
     fpExecve(Exes^, Argv, Envp);
+    { a file that is there but cannot be run counts more than a missing one }
     if (fpGetErrno <> ESysENOENT) and (fpGetErrno <> ESysENOTDIR) and
       (Saved = 0) then
       Saved := fpGetErrno;
@@ -583,6 +633,7 @@ begin
   end;
   if Saved <> 0 then
     fpSetErrno(Saved);
+  { exec only returns when it failed }
   Fail(0);
 end;
 
@@ -597,12 +648,14 @@ procedure AddListText(var L: TTextList; const S: RawByteString);
 var
   I: Integer;
 begin
+  { C would end the text there }
   if Pos(#0, S) > 0 then
     raise EPyValueError.Create('embedded null byte');
   SetLength(L.Texts, Length(L.Texts) + 1);
   L.Texts[High(L.Texts)] := S;
   SetLength(L.Ptrs, Length(L.Texts) + 1);
   for I := 0 to High(L.Texts) do
+    { all again, because the strings may have moved }
     L.Ptrs[I] := PChar(L.Texts[I]);
   L.Ptrs[High(L.Ptrs)] := nil;
 end;
@@ -615,6 +668,7 @@ begin
     raise PyLastOSError;
   ReadEnd := P[0];
   WriteEnd := P[1];
+  { other children must not get them }
   fpFcntl(ReadEnd, F_SETFD, FD_CLOEXEC);
   fpFcntl(WriteEnd, F_SETFD, FD_CLOEXEC);
 end;
@@ -641,6 +695,7 @@ begin
   Exes := Default(TTextList);
   Argv := Default(TTextList);
   Envp := Default(TTextList);
+  { -1 until the child exists }
   Result.Pid := -1;
   for I := 0 to 2 do
   begin
@@ -652,16 +707,19 @@ begin
   ErrWrite := -1;
   DevNull := -1;
   if Args = nil then
+    { the text of the error that args[0] gives in Python }
     raise EPyIndexError.Create('list index out of range');
   for I := 0 to High(Args) do
     AddListText(Argv, Args[I]);
   SetLength(Envp.Ptrs, 1);
   Envp.Ptrs[0] := nil;
+  { only what the caller gave }
   if Opt.UseEnv then
     for I := 0 to High(Opt.Env) do
       AddListText(Envp, Opt.Env[I])
   else
   begin
+    { the variables of this process }
     P := System.envp;
     while (P <> nil) and (P^ <> nil) do
     begin
@@ -669,19 +727,23 @@ begin
       Inc(P);
     end;
   end;
+  { with a slash it is a path and is not looked for }
   if Pos('/', Args[0]) > 0 then
     AddListText(Exes, Args[0])
   else
   begin
+    { when there is no PATH }
     Path := '/bin:/usr/bin';
     for I := 0 to High(Envp.Texts) do
       if Copy(Envp.Texts[I], 1, 5) = 'PATH=' then
         Path := Copy(Envp.Texts[I], 6, MaxInt);
+    { a separator at the end makes the loop simple }
     Path := Path + ':';
     while Path <> '' do
     begin
       Item := Copy(Path, 1, Pos(':', Path) - 1);
       Delete(Path, 1, Pos(':', Path));
+      { an empty part means the working directory }
       if (Item <> '') and (Item[Length(Item)] <> '/') then
         Item := Item + '/';
       AddListText(Exes, Item + Args[0]);
@@ -697,9 +759,11 @@ begin
   try
     for I := 0 to 2 do
       case Modes[I] of
+        { the child uses the stream of this process }
         ASYNC_INHERIT: ;
         ASYNC_PIPE:
           begin
+            { the child reads from the first one and writes to the others }
             if I = 0 then
               MakePipe(Ends[I], Result.Pipes[I])
             else
@@ -707,6 +771,7 @@ begin
             Opened[I] := Ends[I];
           end;
         ASYNC_DEVNULL:
+          { opened once for all three }
           begin
             if DevNull < 0 then
               DevNull := fpOpen('/dev/null', O_RDWR or O_CLOEXEC);
@@ -717,15 +782,18 @@ begin
             if I <> 2 then
               raise EPyValueError.Create(
                 'STDOUT can only be used for stderr');
+            { the same as stdout, or stdout of this process }
             Ends[I] := Ends[1];
             if Ends[1] < 0 then
               Ends[I] := 1;
           end;
       else
+        { otherwise the number is a descriptor of the caller }
         if Modes[I] < 0 then
           raise EPyValueError.Create('invalid file descriptor');
         Ends[I] := Modes[I];
       end;
+    { the child tells through this pipe when exec failed }
     MakePipe(ErrRead, ErrWrite);
     { above 2, for the child }
     if ErrWrite < 3 then
@@ -736,19 +804,24 @@ begin
       fpFcntl(ErrWrite, F_SETFD, FD_CLOEXEC);
     end;
     Result.Pid := fpFork;
+    { does not return }
     if Result.Pid = 0 then
       RunChild(@Exes.Ptrs[0], @Argv.Ptrs[0], @Envp.Ptrs[0], CwdPtr, Ends,
         ErrWrite, Opt.StartNewSession);
     if Result.Pid < 0 then
       raise PyLastOSError;
+    { or the read below would never see the end }
     CloseFd(ErrWrite);
     repeat
+      { exec closes the pipe, so no bytes mean that it worked }
       N := fpRead(ErrRead, PAnsiChar(@Err), SizeOf(Err));
     until (N >= 0) or (fpGetErrno <> ESysEINTR);
     if N > 0 then
+    { the child has ended, so take its status away }
     begin
       repeat
       until (fpWaitPid(Result.Pid, N, 0) >= 0) or (fpGetErrno <> ESysEINTR);
+      { the error came from chdir, so name that folder }
       if Err[1] = 1 then
         raise PyOSError(Err[0], PythonReprStr(Cwd));
       raise PyOSError(Err[0], PythonReprStr(Args[0]));
@@ -763,6 +836,7 @@ begin
     CloseFd(DevNull);
     raise;
   end;
+  { the child has its own copies }
   for I := 0 to 2 do
     CloseFd(Opened[I]);
   CloseFd(ErrRead);
@@ -814,6 +888,7 @@ type
     FExitWaiters: TAsyncFutureArray;
     FPending: array of IAsyncCallable;
     FHasPipe: array[0..2] of Boolean;
+    { the ends of this process }
     FFds: array[0..2] of Integer;    { until they are connected }
     FPipes: array[0..2] of TPipeProto;
     FPipeKeep: array[0..2] of IAsyncProtocol;
@@ -850,6 +925,7 @@ type
   end;
 
 procedure TPipeProto.ConnectionMade(const Transport: IAsyncTransport);
+{ the pipe is known only now }
 begin
   FPipe := Transport;
 end;
@@ -859,9 +935,11 @@ var
   Proc: _UnixSubprocessTransport;
   Keep: IInterface;
 begin
+  { TryFinish looks at this }
   FDisconnected := True;
   Proc := FProc;
   Keep := FKeep;
+  { let go first, as the two hold each other }
   FProc := nil;
   FKeep := nil;
   if Proc <> nil then
@@ -870,6 +948,7 @@ begin
 end;
 
 procedure TPipeProto.PauseWriting;
+{ writing to stdin stops and goes on for the whole process }
 begin
   if (FProc <> nil) and (FProc.FProtocol <> nil) then
     FProc.FProtocol.PauseWriting;
@@ -884,6 +963,7 @@ end;
 procedure TPipeProto.DataReceived(const Data: RawByteString);
 begin
   if FProc <> nil then
+    { with the number of the stream }
     FProc.Call(pkData, FFd, Data);
 end;
 
@@ -925,6 +1005,7 @@ var
 begin
   FPid := -1;
   FPidFd := -1;
+  { so that the destructor does nothing when the start fails }
   FClosed := True;
   for I := 0 to 2 do
     FFds[I] := -1;
@@ -939,9 +1020,11 @@ begin
     FHasPipe[I] := FFds[I] >= 0;
   end;
   FWaiter := Waiter;
+  { the pipes are connected in a task, as that has to wait }
   Fn := AsyncFn(@ConnectPipes, 'BaseSubprocessTransport._connect_pipes');
   Fn.Keep := Self as IAsyncTransport;
   ALoop.CreateTask(Coro(Fn));
+  { the end of the child may come at any time }
   WatchChild;
 end;
 
@@ -950,9 +1033,11 @@ var
   I, Status: Integer;
 begin
   { __del__: an unclosed child is killed }
+  { nobody would ever collect it otherwise }
   if not FClosed and not FReaped and (FPid > 0) then
     fpKill(FPid, SIGKILL);
   if (FPid > 0) and not FReaped then
+    { take the status when it is there already }
     fpWaitPid(FPid, Status, WNOHANG);
   for I := 0 to 2 do
     CloseFd(FFds[I]);
@@ -967,6 +1052,7 @@ var
 begin
   if not FReaped and (FPid > 0) then
   begin
+    { the loop is gone, so end the child and wait for it }
     fpKill(FPid, SIGKILL);
     repeat
     until (fpWaitPid(FPid, Status, 0) >= 0) or (fpGetErrno <> ESysEINTR);
@@ -982,6 +1068,7 @@ begin
   for I := 0 to 2 do
   begin
     if FPipes[I] <> nil then
+      { the pipes hold this object }
       FPipes[I].Abandoned;
     FPipes[I] := nil;
     FPipeKeep[I] := nil;
@@ -1010,6 +1097,7 @@ begin
     Result := Result + ' closed';
   if FPid >= 0 then
     Result := Result + ' pid=' + IntToStr(FPid);
+  { a child that has ended shows its code }
   if FHasCode then
     Result := Result + ' returncode=' + IntToStr(FReturnCode)
   else if FPid >= 0 then
@@ -1038,12 +1126,15 @@ begin
         FPipes[I].FProc := Self;
         FPipes[I].FKeep := Self as IAsyncTransport;
         FPipes[I].FFd := I;
+        { stdin is written, the other two are read }
         ConnectPipe(FLoop, FixedFactory(FPipeKeep[I]), FFds[I], I > 0, T, P);
         FFds[I] := -1;
       end;
+    { closed in the meantime }
     if FLoop = nil then
       Exit;
     { connection_made first, then what came in the meantime }
+    { what comes from now on goes to the loop at once }
     FConnected := True;
     Call(pkMade);
     for I := 0 to High(FPending) do
@@ -1054,6 +1145,7 @@ begin
     begin
       if AsyncIsBaseError(E) then
         raise;
+      { tell the one who waits in SubprocessExec }
       W := FWaiter;
       FWaiter := nil;
       if (W <> nil) and not W.Cancelled then
@@ -1082,6 +1174,7 @@ begin
   C.Fd := Fd;
   C.Data := Data;
   C.Exc := Exc;
+  { the protocol must hear of ConnectionMade first }
   if FConnected then
     CallSoon(Fn)
   else
@@ -1103,12 +1196,14 @@ end;
 { PidfdChildWatcher }
 procedure _UnixSubprocessTransport.WatchChild;
 begin
+  { the descriptor is ready to read as soon as the child has ended }
   {$IFDEF LINUX}
   FPidFd := Do_SysCall(SysPidfdOpen, FPid, 0);
   {$ENDIF}
   if FPidFd >= 0 then
     SetReader(FPidFd, @ChildReady)
   else
+    { an older kernel or another system: look again and again }
     FLoop.CallCallableAt(FLoop.Time + 0.005, TAsyncMethodCallable.Create(
       @ChildReady, 'ChildWatcher', Self as IAsyncTransport), nil);
 end;
@@ -1120,8 +1215,10 @@ begin
   if FReaped or (FLoop = nil) then
     Exit;
   repeat
+    { ask without waiting }
     R := fpWaitPid(FPid, Status, WNOHANG);
   until (R >= 0) or (fpGetErrno <> ESysEINTR);
+  { it still runs }
   if R = 0 then
   begin
     if FPidFd < 0 then
@@ -1135,6 +1232,7 @@ begin
     RemoveReader(FPidFd);
     CloseFd(FPidFd);
   end;
+  { somebody else has collected the child }
   if R < 0 then
   begin
     FReturnCode := 255;
@@ -1144,6 +1242,7 @@ begin
   else if WIFEXITED(Status) then
     FReturnCode := WEXITSTATUS(Status)
   else
+    { ended by a signal }
     FReturnCode := -WTERMSIG(Status);
   FLoop.CallCallable(TAsyncMethodCallable.Create(@Exited,
     'BaseSubprocessTransport._process_exited', Self as IAsyncTransport), nil);
@@ -1151,6 +1250,7 @@ end;
 
 procedure _UnixSubprocessTransport.Exited(const Fut: IAsyncFuture);
 begin
+  { the pipes may still hold data }
   FHasCode := True;
   Call(pkExited);
   TryFinish;
@@ -1160,9 +1260,11 @@ procedure _UnixSubprocessTransport.TryFinish;
 var
   I: Integer;
 begin
+  { both the child and its pipes have to be done }
   if FFinished or not FHasCode then
     Exit;
   for I := 0 to 2 do
+    { a pipe that is not connected yet counts as open }
     if FHasPipe[I] and ((FPipes[I] = nil) or not FPipes[I].FDisconnected) then
       Exit;
   FFinished := True;
@@ -1180,6 +1282,7 @@ begin
     if P <> nil then
       P.ConnectionLost(nil);
   finally
+    { wake those that wait for the end }
     W := FExitWaiters;
     FExitWaiters := nil;
     for I := 0 to High(W) do
@@ -1190,6 +1293,7 @@ begin
     FLoop := nil;
     FProtocol := nil;
     FGone := True;
+    { break the last circle of references }
     for I := 0 to 2 do
       if FPipes[I] <> nil then
         FPipes[I].FKeep := nil;
@@ -1200,6 +1304,7 @@ function _UnixSubprocessTransport.Wait: Integer;
 var
   Waiter: IAsyncFuture;
 begin
+  { it has ended already }
   if FHasCode then
     Exit(FReturnCode);
   Waiter := FLoop.CreateFuture;
@@ -1214,10 +1319,12 @@ var
 begin
   if FClosed then
     Exit;
+  { set first, so that a second call does nothing }
   FClosed := True;
   for I := 0 to 2 do
     if (FPipes[I] <> nil) and (FPipes[I].FPipe <> nil) then
       FPipes[I].FPipe.Close;
+  { a process of a closed transport is ended, as in Python }
   if not FReaped then
     fpKill(FPid, SIGKILL);
 end;
@@ -1259,6 +1366,7 @@ end;
 
 procedure _UnixSubprocessTransport.CheckProc;
 begin
+  { the process and its pipes are gone }
   if FGone then
     raise EPyProcessLookupError.Create('');
 end;
@@ -1266,8 +1374,10 @@ end;
 procedure _UnixSubprocessTransport.SendSignal(Signum: Integer);
 begin
   CheckProc;
+  { the number may belong to another process by now }
   if FReaped then
     Exit;
+  { no such process: it has just ended }
   if (fpKill(FPid, Signum) <> 0) and (fpGetErrno <> ESysESRCH) then
     raise PyLastOSError;
 end;
@@ -1303,6 +1413,7 @@ begin
     Waiter);
   Transport := T;
   try
+    { until the pipes are connected }
     Await(Waiter);
   except
     on E: Exception do
@@ -1312,8 +1423,10 @@ begin
       Exc := AsyncBoxCopy(E);
     end;
   end;
+  { the pipes failed: end the child and raise the error }
   if Exc <> nil then
   begin
+    { this kills the child }
     T.Close;
     T.Wait;
     Exc.RaiseIt;
@@ -1324,6 +1437,7 @@ procedure TAsyncNetLoop.SubprocessShell(const Factory: IAsyncFactory;
   const Cmd: string; const Opt: TAsyncProcOptions;
   out Transport: IAsyncProcessTransport; out Protocol: IAsyncProtocol);
 begin
+  { as shell=True does }
   SubprocessExec(Factory, ['/bin/sh', '-c', Cmd], Opt, Transport, Protocol);
 end;
 {$ELSE}
@@ -1442,6 +1556,7 @@ end;
 destructor SubprocessStreamProtocol.Destroy;
 begin
   if FStdinClosed <> nil then
+    { nobody may ever ask for it }
     FStdinClosed.Impl.LogTraceback := False;
   inherited Destroy;
 end;
@@ -1453,6 +1568,7 @@ var
   T: IAsyncTransport;
 begin
   FTransport := Transport as IAsyncProcessTransport;
+  { a reader for each stream that is a pipe }
   for I := 1 to 2 do
   begin
     T := FTransport.GetPipeTransport(I);
@@ -1463,6 +1579,7 @@ begin
       FOpen[I] := True;
     end;
   end;
+  { and a writer for stdin }
   T := FTransport.GetPipeTransport(0);
   if T <> nil then
   begin
@@ -1483,24 +1600,29 @@ procedure SubprocessStreamProtocol.PipeConnectionLost(Fd: Integer;
 begin
   if Fd = 0 then
   begin
+    { nothing can be written any more }
     if FStdin <> nil then
       FStdin.Close;
+    { wake a coroutine that waits in Drain }
     inherited ConnectionLost(Exc);
     if Exc = nil then
       FStdinClosed.SetResult(JsonNull)
     else
     begin
       FStdinClosed.SetExc(Exc);
+      { a broken pipe is no surprise here }
       FStdinClosed.Impl.LogTraceback := False;
     end;
     Exit;
   end;
   if FReaders[Fd] <> nil then
+    { the reader sees the end or the error }
     if Exc = nil then
       FReaders[Fd].FeedEof
     else
       FReaders[Fd].SetExc(Exc);
   FOpen[Fd] := False;
+  { close once both streams and the child have ended }
   MaybeCloseTransport;
 end;
 
@@ -1538,6 +1660,7 @@ function SubprocessStreamProtocol.CloseWaiter(Writer: TStreamWriter):
 begin
   Result := nil;
   if Writer = FStdinRaw then
+    { the writer asks for this in WaitClosed }
     Result := FStdinClosed;
 end;
 
@@ -1576,6 +1699,7 @@ function TAsyncProcess.Wait: Integer;
 var
   Keep: IAsyncProcessTransport;
 begin
+  { the call below may drop the last reference }
   Keep := FTransport;
   Result := (Keep.Impl as _UnixSubprocessTransport).Wait;
 end;
@@ -1618,9 +1742,11 @@ begin
       Process.FStdin.Write(Input);
     Process.FStdin.Drain;
   except
+    { the child did not want all of it }
     on E: EPyBrokenPipeError do ;
     on E: EPyConnectionResetError do ;
   end;
+  { so that the child sees the end of its input }
   Process.FStdin.Close;
 end;
 
@@ -1629,6 +1755,7 @@ var
   T: IAsyncTransport;
 begin
   T := Process.FTransport.GetPipeTransport(Fd);
+  { until the end of the stream }
   Output[Fd] := Process.FReaders[Fd].Read;
   if T <> nil then
     T.Close;
@@ -1659,6 +1786,7 @@ var
   end;
 
 begin
+  { the process must live as long as this call }
   Self_ := Self;
   Job := TCommunicateJob.Create;
   Keep := Job;
@@ -1666,6 +1794,7 @@ begin
   Job.Input := Input;
   Job.HasInput := HasInput;
   What := nil;
+  { all at once, or a full pipe would stop both sides }
   if FStdin <> nil then
     Add(Job.Coroutine(@Job.FeedStdin, 'Process._feed_stdin'));
   if FReaders[1] <> nil then
@@ -1675,6 +1804,7 @@ begin
   if What <> nil then
     Await(AsyncGather(What));
   What := nil;
+  { the streams have ended, so the child ends soon }
   Wait;
   StdoutData := Job.Output[1];
   StderrData := Job.Output[2];
@@ -1702,6 +1832,7 @@ begin
   Result := Process;
   Process.FTransport := T;
   Process.FLoop := Loop;
+  { set in ConnectionMade, which has run by now }
   Process.FStdin := P.FStdin;
   Process.FReaders[1] := P.FReaders[1];
   Process.FReaders[2] := P.FReaders[2];
