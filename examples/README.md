@@ -72,6 +72,8 @@ Notes:
 | `ssh_demo.pas` | `Ssh`, `SshKeys` | An SSH server and a client in one program: the check of the host key, a login, two commands, and which algorithms the server offers (needs libcrypto) |
 | `packets_demo.pas` | `Packets`, `Pcap`, `Capture`, `Dns` | A small conversation written to a capture file, read again, filtered, taken apart, and a case of ARP spoofing noticed |
 | `monitoring_demo.pas` | `Snmp`, `NetFlow`, `Graphviz` | A made-up router asked over SNMP, the load of its interfaces, the busiest hosts from NetFlow records, and its neighbours as a graph |
+| `automation_demo.pas` | `NetDevices`, `Templates`, `Netconf` | An inventory and a template give the configuration of made-up routers, which take it over SSH at the same time; one more is asked over NETCONF |
+| `web_api_demo.pas` | `ApiClient`, `Jwt`, `WebAuth`, `DeviceApi`, `Cvss` | A web service with a login and signed tokens, and a client that asks it for devices and gives one of them commands |
 | `web_demo.pas` | `WebServerX` + `RequestsX` (extras) | Routed loopback server (`/hello/<name>`, `/echo`) driven by the requests-style client |
 | `llm_demo.pas` | `LLMClient`, `WebServerX` (extras) | A chat with a language model that calls a tool, streamed. The model is a stand-in inside the program; `llm_demo ollama MODEL`, `claude MODEL` or `openai MODEL` talks to a real one |
 | `trials_form.pas` | `Tkinter`, `TkTtk`, `TkForms`, `TkCharts`, `Csv`, `Json`, `UrlRequest`, `Postgres` (extras) | A complete data entry program: checked fields, a list of the records, a CSV file or a PostgreSQL database, menus, themes, stored settings, charts, and data read and sent over the net by a thread |

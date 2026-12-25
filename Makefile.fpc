@@ -3,6 +3,7 @@
 [target]
 units=units/fpc/Abc/Abc \
     units/fpc/Algorithms/Algorithms \
+    units/fpc/ApiClient/ApiClient \
     units/fpc/ArgParse/ArgParse \
     units/fpc/ArrayX/ArrayX \
     units/fpc/Arrow/Arrow \
@@ -37,12 +38,14 @@ units=units/fpc/Abc/Abc \
     units/fpc/Cryptography/Fernet \
     units/fpc/Csv/Csv \
     units/fpc/Curses/Curses \
+    units/fpc/Cvss/Cvss \
     units/fpc/DataPrep/DataPrep \
     units/fpc/Dataclasses/Dataclasses \
     units/fpc/DateTimeX/DateTimeX \
     units/fpc/Dbm/Dbm \
     units/fpc/DecimalX/DecimalX \
     units/fpc/DeltaLake/DeltaLake \
+    units/fpc/DeviceApi/DeviceApi \
     units/fpc/DiffLib/DiffLib \
     units/fpc/Dns/Dns \
     units/fpc/ElemTree/ElemTree \
@@ -108,6 +111,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/IpAddress/IpAddress \
     units/fpc/IterUtils/IterUtils \
     units/fpc/Json/Json \
+    units/fpc/Jwt/Jwt \
     units/fpc/LLMClient/LLMClient \
     units/fpc/LLMClient/LLMTransport \
     units/fpc/LineCache/LineCache \
@@ -137,10 +141,12 @@ units=units/fpc/Abc/Abc \
     units/fpc/Multiprocessing/Multiprocessing \
     units/fpc/NDArray/NDArray \
     units/fpc/Neighbors/Neighbors \
+    units/fpc/NetDevices/NetDevices \
     units/fpc/NetFlow/NetFlow \
     units/fpc/NetFlow/SFlow \
     units/fpc/NetX/NetX \
     units/fpc/NetX/NetXSockets \
+    units/fpc/Netconf/Netconf \
     units/fpc/Netrc/Netrc \
     units/fpc/NeuralForecast/NeuralBeats \
     units/fpc/NeuralForecast/NeuralFormers \
@@ -156,12 +162,14 @@ units=units/fpc/Abc/Abc \
     units/fpc/Nntplib/Nntplib \
     units/fpc/NtUrl2Path/NtUrl2Path \
     units/fpc/Numbers/Numbers \
+    units/fpc/Nvd/Nvd \
     units/fpc/Observables/Observables \
     units/fpc/OnnxRuntime/OnnxRuntime \
     units/fpc/Options/Options \
     units/fpc/Options/TablesOptions \
     units/fpc/Os/Os \
     units/fpc/OsPath/OsPath \
+    units/fpc/PExpect/PExpect \
     units/fpc/PPrint/PPrint \
     units/fpc/Packets/Capture \
     units/fpc/Packets/Packets \
@@ -245,6 +253,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/TelnetX/TelnetX \
     units/fpc/Telnetlib/Telnetlib \
     units/fpc/Tempfile/Tempfile \
+    units/fpc/Templates/Templates \
     units/fpc/TestKit/TestKit \
     units/fpc/TextWrap/TextWrap \
     units/fpc/Threading/Threading \
@@ -278,6 +287,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Warnings/Warnings \
     units/fpc/WaveX/WaveX \
     units/fpc/Weakref/Weakref \
+    units/fpc/WebAuth/WebAuth \
     units/fpc/Wsgiref/Wsgiref \
     units/fpc/XmlRpc/XmlEvents \
     units/fpc/XmlRpc/XmlRpc \
@@ -309,6 +319,7 @@ units=units/fpc/Abc/Abc \
 [compiler]
 options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Algorithms \
+    -Fu./units/fpc/ApiClient \
     -Fu./units/fpc/ArgParse \
     -Fu./units/fpc/ArrayX \
     -Fu./units/fpc/Arrow \
@@ -337,12 +348,14 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Cryptography \
     -Fu./units/fpc/Csv \
     -Fu./units/fpc/Curses \
+    -Fu./units/fpc/Cvss \
     -Fu./units/fpc/DataPrep \
     -Fu./units/fpc/Dataclasses \
     -Fu./units/fpc/DateTimeX \
     -Fu./units/fpc/Dbm \
     -Fu./units/fpc/DecimalX \
     -Fu./units/fpc/DeltaLake \
+    -Fu./units/fpc/DeviceApi \
     -Fu./units/fpc/DiffLib \
     -Fu./units/fpc/Dns \
     -Fu./units/fpc/ElemTree \
@@ -388,6 +401,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/IpAddress \
     -Fu./units/fpc/IterUtils \
     -Fu./units/fpc/Json \
+    -Fu./units/fpc/Jwt \
     -Fu./units/fpc/LLMClient \
     -Fu./units/fpc/LineCache \
     -Fu./units/fpc/Locale \
@@ -407,8 +421,10 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Multiprocessing \
     -Fu./units/fpc/NDArray \
     -Fu./units/fpc/Neighbors \
+    -Fu./units/fpc/NetDevices \
     -Fu./units/fpc/NetFlow \
     -Fu./units/fpc/NetX \
+    -Fu./units/fpc/Netconf \
     -Fu./units/fpc/Netrc \
     -Fu./units/fpc/NeuralForecast \
     -Fu./units/fpc/NeuralNets \
@@ -416,11 +432,13 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Nntplib \
     -Fu./units/fpc/NtUrl2Path \
     -Fu./units/fpc/Numbers \
+    -Fu./units/fpc/Nvd \
     -Fu./units/fpc/Observables \
     -Fu./units/fpc/OnnxRuntime \
     -Fu./units/fpc/Options \
     -Fu./units/fpc/Os \
     -Fu./units/fpc/OsPath \
+    -Fu./units/fpc/PExpect \
     -Fu./units/fpc/PPrint \
     -Fu./units/fpc/Packets \
     -Fu./units/fpc/PaperTrading \
@@ -479,6 +497,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/TelnetX \
     -Fu./units/fpc/Telnetlib \
     -Fu./units/fpc/Tempfile \
+    -Fu./units/fpc/Templates \
     -Fu./units/fpc/TestKit \
     -Fu./units/fpc/TextWrap \
     -Fu./units/fpc/Threading \
@@ -496,6 +515,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Warnings \
     -Fu./units/fpc/WaveX \
     -Fu./units/fpc/Weakref \
+    -Fu./units/fpc/WebAuth \
     -Fu./units/fpc/Wsgiref \
     -Fu./units/fpc/XmlRpc \
     -Fu./units/fpc/XmlRpcServer \

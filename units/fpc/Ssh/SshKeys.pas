@@ -1131,4 +1131,10 @@ begin
       Inc(Result);
 end;
 
+initialization
+  { GetUserDir keeps its answer in a global string and fills that without a
+    lock at the first call. Two threads that log in at once would free each
+    other's string, so the first call is made here. }
+  SysUtils.GetUserDir;
+
 end.

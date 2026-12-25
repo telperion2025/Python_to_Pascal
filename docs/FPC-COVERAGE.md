@@ -311,6 +311,16 @@ Repo units that are not ports of a stdlib module.
 | NetFlow | usable | NetFlow v1, v5 and v9, IPFIX and sFlow v5: decoders, collectors, totals |
 | Nmap | usable | runs nmap and reads its XML in the shape of python-nmap; TCP port check without it |
 | Graphviz | usable | graphs in the DOT language and the dot program run on them, port of graphviz 0.21 |
+| PExpect | usable | port of pexpect 4.9.0: expect over a pty or any other talk |
+| NetDevices | usable | routers and switches over SSH and Telnet in the shape of netmiko, inventory and parallel tasks in that of nornir |
+| Netconf | usable | NETCONF 1.0 and 1.1 over SSH in the shape of ncclient |
+| Templates | usable | the template language, filters and tests of jinja2 3.1.6 |
+| Jwt | usable | JSON Web Tokens and key sets in the shape of PyJWT |
+| WebAuth | usable | Basic, Bearer, Digest, OAuth 1 and 2, and AWS Signature Version 4 |
+| ApiClient | usable | a client for web APIs with JSON, a proxy and all logins of WebAuth |
+| DeviceApi | usable | commands for devices over Arista eAPI and Cisco NX-API |
+| Nvd | usable | known vulnerabilities from the CVE API 2.0 of the NVD |
+| Cvss | usable | scores of CVSS 2.0, 3.0 and 3.1 |
 | Neighbors | usable | nearest rows: search, regression, classes, outliers, filling gaps |
 | DataPrep | usable | steps that make a table ready for a model: columns, categories, bins, scales, gaps, pipelines |
 | StatsChecks | usable | Shapiro-Wilk test, quantile plots, influence of rows on a regression |

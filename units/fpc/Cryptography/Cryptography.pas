@@ -160,10 +160,12 @@ type
     function ToDer: string;
     { a new object }
     function PublicKey: TPublicKey;
-    { PSS takes the longest salt, as PSS.MAX_LENGTH. ECDSA signatures are
+    { PSS takes the longest salt, as PSS.MAX_LENGTH, unless SaltAsHash is
+      True, which makes it as long as the hash. ECDSA signatures are
       DER }
     function Sign(const Data: string; Hash: THashName = hnSHA256;
-      Padding: TRsaPadding = rpPSS): string;
+      Padding: TRsaPadding = rpPSS;
+      SaltAsHash: Boolean = False): string;
     function Decrypt(const Data: string; Padding: TRsaPadding = rpOAEP;
       Hash: THashName = hnSHA256): string;
     { ECDH or X25519: the secret shared with the owner of the other key }
@@ -1604,7 +1606,7 @@ begin
 end;
 
 function TPrivateKey.Sign(const Data: string; Hash: THashName;
-  Padding: TRsaPadding): string;
+  Padding: TRsaPadding; SaltAsHash: Boolean): string;
 var
   Ctx, PCtx, Md: Pointer;
   N: PtrUInt;
@@ -1618,7 +1620,9 @@ begin
       Md := HashOf(Hash);
     PCtx := nil;
     Need(EVP_DigestSignInit(Ctx, @PCtx, Md, nil, FKey) = 1, 'signature');
-    if FKind = kkRSA then
+    if (FKind = kkRSA) and SaltAsHash then
+      SetRsaPadding(PCtx, Padding, Hash, 'digest')
+    else if FKind = kkRSA then
       SetRsaPadding(PCtx, Padding, Hash, 'max');
     N := 0;
     Need(EVP_DigestSign(Ctx, nil, N, PAnsiChar(Data), Length(Data)) = 1,
