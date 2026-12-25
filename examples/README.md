@@ -53,6 +53,7 @@ Notes:
 | `learning_demo.pas` | `MachineLearning`, `MlLinear`, `MlTree`, `MlBoost`, `MlNgboost`, `MlSearch`, `MlInspect`, `TablesLearn` | Daily energy use forecast from earlier days, temperature and weekday: ridge regression, random forest and gradient boosting compared, better settings searched for, SHAP shares, and ranges from NGBoost |
 | `longseason_demo.pas` | `ForecastArima`, `Forecast`, `StatsTime` | Daily values with a yearly season: ArimaFitFast, MSTL with ARIMA and Fourier terms predict 90 days held back |
 | `trading_demo.pas` | `Indicators`, `Backtest`, `RiskMetrics`, `TablesIndicators`, `TablesBacktest`, `StatsModels`, `Tables`, `TablesText`, `TablesTime` | A made-up share with moving averages, RSI and MACD, a crossover strategy with fees against holding the share, its worst losses, and a walk-forward test of the averages |
+| `portfolio_demo.pas` | `Portfolio`, `MarketCalendar`, `Factors`, `FactorAnalysis`, `FactorModels`, `PortfolioReport`, `TablesPortfolio` | Sixteen made-up shares: a strategy that buys the best four by momentum and sells the worst four each week, with commissions and slippage, what the factor says about later returns, and a report with exposure, sectors and round trips |
 | `ndstats_demo.pas` | `NDArray`, `Statistics` | Array reductions and row means vs scalar statistics |
 | `torch_demo.pas` | `TorchX` (extras) | Fit `y = 2x + 1` with `TLinear`, MSE loss, SGD+momentum (deterministic, weights start at 0) |
 | `sqlite_demo.pas` | `Sqlite3` | In-memory database: create, parameterized insert, ordered select |

@@ -43,31 +43,46 @@ function TableWalkForward(const Steps: TWalkSteps;
   const ParamNames: array of string; const Prices: TTable;
   const DateCol: string): TTable; overload;
 
+{ Adds a column with the dates of Bars, or with their numbers when DateCol
+  is empty; below 0 is missing }
+procedure TableAddBars(var T: TTable; const Name: string;
+  const Bars: array of Integer; const Prices: TTable;
+  const DateCol: string);
+
 implementation
 
 uses
   MathX;
 
-{ A column with the dates of Bars, or the numbers without a DateCol; -1 is
-  missing }
-procedure AddBars(var T: TTable; const Name: string;
+procedure TableAddBars(var T: TTable; const Name: string;
   const Bars: array of Integer; const Prices: TTable;
-  const DateCol: string);
+  const DateCol: string);  { entry point }
 var
   C, Source: TTableColumn;
   I: Integer;
 begin
   C := Default(TTableColumn);
   C.Name := Name;
-  C.Kind := tckInt;
   SetLength(C.Ints, Length(Bars));
   if DateCol = '' then
   begin
+    C.Kind := tckInt;
     for I := 0 to High(Bars) do
+    begin
+      C.Ints[I] := Bars[I];
       if Bars[I] < 0 then
-        C.Ints[I] := cTableMissing
-      else
-        C.Ints[I] := Bars[I];
+        C.Kind := tckFloat;      { whole numbers can not be missing }
+    end;
+    if C.Kind = tckFloat then
+    begin
+      SetLength(C.Data, Length(Bars));
+      for I := 0 to High(Bars) do
+        if Bars[I] < 0 then
+          C.Data[I] := MathX.NaN
+        else
+          C.Data[I] := Bars[I];
+      C.Ints := nil;
+    end;
   end
   else
   begin
@@ -135,9 +150,9 @@ begin
   Result := Tables.TableCreate;
   Tables.TableAddStringColumn(Result, 'side', Sides);
   Tables.TableAddColumn(Result, 'size', Size);
-  AddBars(Result, 'entry', Opened, Prices, DateCol);
+  TableAddBars(Result, 'entry', Opened, Prices, DateCol);
   Tables.TableAddColumn(Result, 'entry_price', EntryPrice);
-  AddBars(Result, 'exit', Closed, Prices, DateCol);
+  TableAddBars(Result, 'exit', Closed, Prices, DateCol);
   Tables.TableAddColumn(Result, 'exit_price', ExitPrice);
   Tables.TableAddColumn(Result, 'fees', Fees);
   Tables.TableAddColumn(Result, 'profit', Profit);
@@ -213,9 +228,9 @@ begin
   end;
   Result := Tables.TableCreate;
   Tables.TableAddColumn(Result, 'drawdown', Depths);
-  AddBars(Result, 'peak', Peaks, Prices, DateCol);
-  AddBars(Result, 'valley', Valleys, Prices, DateCol);
-  AddBars(Result, 'recovery', Recoveries, Prices, DateCol);
+  TableAddBars(Result, 'peak', Peaks, Prices, DateCol);
+  TableAddBars(Result, 'valley', Valleys, Prices, DateCol);
+  TableAddBars(Result, 'recovery', Recoveries, Prices, DateCol);
 end;
 
 function TableDrawdowns(const R: TDoubleArray; Count: Integer): TTable;
@@ -248,7 +263,7 @@ begin
   end;
   Result := Tables.TableCreate;
   for J := 0 to 3 do
-    AddBars(Result, cEnds[J], Bars[J], Prices, DateCol);
+    TableAddBars(Result, cEnds[J], Bars[J], Prices, DateCol);
   for J := 0 to High(ParamNames) + 2 do
   begin
     Values := nil;

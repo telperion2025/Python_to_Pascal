@@ -217,6 +217,7 @@ SUPPORT_UNITS = [
     ("MachineLearning", "usable", "learning from features: linear models, decision trees, random and isolation forests, gradient boosting (LightGBM), NGBoost, scaling and encoding, cross-validation, search for settings, feature importance and SHAP, k-means and t-SNE, checked against scikit-learn, LightGBM, NGBoost, Optuna and shap"),
     ("Indicators", "usable", "technical indicators of prices: moving averages, RSI, MACD, Bollinger bands, stochastic oscillator, ATR, ADX, SuperTrend, volatility and crossings, for a series or each series of a table, checked against TA-Lib, VectorBT and pandas"),
     ("Backtest", "usable", "backtests of one asset from signals, choice of parameters, walk-forward tests, and the performance and risk of returns (Sharpe, Sortino, drawdowns, value at risk), checked against VectorBT, Empyrical and Pyfolio"),
+    ("Portfolio", "usable", "portfolios of many assets: a simulated account with orders, commissions and slippage, the calendar of the New York exchange, momentum and mean reversion factors, evaluation of factors, principal components and hedging, exposure, turnover, sectors and round trips, checked against Zipline, Alphalens, Pyfolio and scikit-learn"),
     ("OnnxRuntime", "experimental", "binding to ONNX Runtime 1.20 C API; 17 checks"),
     ("MachineX", "experimental", "simulated MicroPython machine HAL"),
     ("HarnessX", "experimental", "telnet harness session layer"),
