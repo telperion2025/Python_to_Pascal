@@ -279,7 +279,8 @@ required before breadth elsewhere but may be revisited when scheduled.
   Twilio, HDF5 files and ArcticDB.
   **The six remaining Python books, begun 2026-12-25** (design patterns,
   cookbook, algorithmic thinking, data cleaning, Tkinter, object-oriented
-  programming): UnitTest with Mock, QueueX and Bz2X first.
+  programming): done 2026-12-25. [BOOKS.md](BOOKS.md) says for each chapter
+  which units take its place, and what is left out and why.
   Mac-Pi Phase 2 harness protocol core (HarnessX session layer over
   NetX/TelnetX/StreamX) also done 2026-12-06 (see NOTICE.md), now
   tested over the NetXSockets TCP backend.

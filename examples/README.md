@@ -74,13 +74,17 @@ Notes:
 | `monitoring_demo.pas` | `Snmp`, `NetFlow`, `Graphviz` | A made-up router asked over SNMP, the load of its interfaces, the busiest hosts from NetFlow records, and its neighbours as a graph |
 | `automation_demo.pas` | `NetDevices`, `Templates`, `Netconf` | An inventory and a template give the configuration of made-up routers, which take it over SSH at the same time; one more is asked over NETCONF |
 | `web_demo.pas` | `WebServerX` + `RequestsX` (extras) | Routed loopback server (`/hello/<name>`, `/echo`) driven by the requests-style client |
+| `trials_form.pas` | `Tkinter`, `TkTtk`, `TkForms`, `TkCharts`, `Csv`, `Json`, `UrlRequest`, `Postgres` (extras) | A complete data entry program: checked fields, a list of the records, a CSV file or a PostgreSQL database, menus, themes, stored settings, charts, and data read and sent over the net by a thread |
 | `lisa_form.pas` | `Tkinter`, `TkTtk`, `LisaLook` (extras) | A data entry form with menus, checks, a table and a CSV file, in the look of the Apple Lisa; `--plain` for the look of the system |
 
-`lisa_form` opens a window, so `run_examples.sh` only compiles it. It needs
-the Tcl/Tk 8.6 libraries (`sudo apt install tk8.6` on Debian and Ubuntu; the
-header of `units/fpc/Tkinter/TclTk.pas` has the other systems):
+`trials_form` and `lisa_form` open windows, so `run_examples.sh` only
+compiles them. They need the Tcl/Tk 8.6 libraries (`sudo apt install tk8.6`
+on Debian and Ubuntu; the header of `units/fpc/Tkinter/TclTk.pas` has the
+other systems):
 
 ![The form, in the look of the Apple Lisa](lisa_form.png)
+
+![Greenhouse Trials, after an attempt to save an incomplete record](trials_form.png)
 
 The look is a homage to the Apple Lisa of 1983, whose applications were
 written mainly in Clascal, the Pascal with classes that Object Pascal came
