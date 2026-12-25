@@ -66,6 +66,7 @@ uses
   Asn1, Cryptography, Fernet, Sftp, Ssh, SshKeys,
   Capture, Dns, Packets, Pcap,
   Graphviz, NetFlow, Nmap, SFlow, Snmp,
+  Netconf, NetDevices, PExpect, Templates,
   Bz2X, Mock, PyArgs, QueueX, UnitTest,
   Algorithms, EventSourcing, Observables, Resilience,
   ExcelX, StatFiles, RFiles,

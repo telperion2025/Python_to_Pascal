@@ -1606,6 +1606,14 @@ required before breadth elsewhere but may be revisited when scheduled.
   python-nmap, and checks TCP ports without it. 243 checks.
 - **Graphviz** (2026-12-25): port of graphviz 0.21: writes DOT and has the
   dot program draw it. 131 checks.
+- **PExpect** (2026-12-25): port of pexpect 4.9.0: talks to programs in a
+  terminal and to anything else that reads and writes. 1,269 checks.
+- **NetDevices** (2026-12-25): routers, switches and servers over SSH and
+  Telnet as netmiko does it, and many at once as nornir. 95 checks.
+- **Netconf** (2026-12-25): NETCONF 1.0 and 1.1 in the shape of ncclient.
+  153 checks.
+- **Templates** (2026-12-25): the template language of jinja2 3.1.6 over
+  TJsonValue. 708 checks.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

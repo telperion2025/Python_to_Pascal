@@ -137,10 +137,12 @@ units=units/fpc/Abc/Abc \
     units/fpc/Multiprocessing/Multiprocessing \
     units/fpc/NDArray/NDArray \
     units/fpc/Neighbors/Neighbors \
+    units/fpc/NetDevices/NetDevices \
     units/fpc/NetFlow/NetFlow \
     units/fpc/NetFlow/SFlow \
     units/fpc/NetX/NetX \
     units/fpc/NetX/NetXSockets \
+    units/fpc/Netconf/Netconf \
     units/fpc/Netrc/Netrc \
     units/fpc/NeuralForecast/NeuralBeats \
     units/fpc/NeuralForecast/NeuralFormers \
@@ -162,6 +164,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Options/TablesOptions \
     units/fpc/Os/Os \
     units/fpc/OsPath/OsPath \
+    units/fpc/PExpect/PExpect \
     units/fpc/PPrint/PPrint \
     units/fpc/Packets/Capture \
     units/fpc/Packets/Packets \
@@ -245,6 +248,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/TelnetX/TelnetX \
     units/fpc/Telnetlib/Telnetlib \
     units/fpc/Tempfile/Tempfile \
+    units/fpc/Templates/Templates \
     units/fpc/TestKit/TestKit \
     units/fpc/TextWrap/TextWrap \
     units/fpc/Threading/Threading \
@@ -407,8 +411,10 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Multiprocessing \
     -Fu./units/fpc/NDArray \
     -Fu./units/fpc/Neighbors \
+    -Fu./units/fpc/NetDevices \
     -Fu./units/fpc/NetFlow \
     -Fu./units/fpc/NetX \
+    -Fu./units/fpc/Netconf \
     -Fu./units/fpc/Netrc \
     -Fu./units/fpc/NeuralForecast \
     -Fu./units/fpc/NeuralNets \
@@ -421,6 +427,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Options \
     -Fu./units/fpc/Os \
     -Fu./units/fpc/OsPath \
+    -Fu./units/fpc/PExpect \
     -Fu./units/fpc/PPrint \
     -Fu./units/fpc/Packets \
     -Fu./units/fpc/PaperTrading \
@@ -479,6 +486,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/TelnetX \
     -Fu./units/fpc/Telnetlib \
     -Fu./units/fpc/Tempfile \
+    -Fu./units/fpc/Templates \
     -Fu./units/fpc/TestKit \
     -Fu./units/fpc/TextWrap \
     -Fu./units/fpc/Threading \

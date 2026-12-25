@@ -1,0 +1,20 @@
+--- bern
+hostname bern
+ip domain name example.com
+interface Loopback0
+ ip address 10.0.0.1 255.255.255.255
+vlan 10
+ name USERS
+vlan 20
+ name VOICE
+--- aarau
+hostname aarau
+ip domain name example.com
+interface Loopback0
+ ip address 10.0.0.2 255.255.255.255
+vlan 10
+ name USERS
+vlan 20
+ name VOICE
+--- NETCONF
+zug is up for 28 days

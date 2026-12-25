@@ -34,7 +34,8 @@ type
     procedure ServeSftp(Channel: TSshChannel);
   public
     UserKey: TSshKey;
-    LastError: string;
+    ErrorLock: TRTLCriticalSection;
+    Errors: string;               { all of them, one on each line }
     constructor Create;
     destructor Destroy; override;
     function CheckNone(const User: string): Boolean; override;
@@ -48,6 +49,9 @@ type
     function Subsystem(Channel: TSshChannel; const Name: string): Integer;
       override;
     procedure ConnectionError(E: Exception); override;
+    { waits for an error: it is reported just after the connection is closed,
+      and errors of earlier connections may come in between }
+    function HadError(const Text: string): Boolean;
   end;
 
 var
@@ -61,6 +65,7 @@ var
 constructor TTestServer.Create;
 begin
   inherited Create;
+  InitCriticalSection(ErrorLock);
   Put('/', True);
 end;
 
@@ -69,12 +74,30 @@ begin
   { no connection may use the key any more }
   Stop;
   UserKey.Free;
+  DoneCriticalSection(ErrorLock);
   inherited Destroy;
 end;
 
 procedure TTestServer.ConnectionError(E: Exception);
 begin
-  LastError := E.Message;
+  EnterCriticalSection(ErrorLock);
+  Errors := Errors + E.Message + #10;
+  LeaveCriticalSection(ErrorLock);
+end;
+
+function TTestServer.HadError(const Text: string): Boolean;
+var
+  Tries: Integer;
+begin
+  for Tries := 1 to 500 do
+  begin
+    EnterCriticalSection(ErrorLock);
+    Result := Pos(#10 + Text + #10, #10 + Errors) > 0;
+    LeaveCriticalSection(ErrorLock);
+    if Result then
+      Exit;
+    Sleep(10);
+  end;
 end;
 
 function TTestServer.CheckNone(const User: string): Boolean;
@@ -911,7 +934,7 @@ begin
   end;
   TestKit.CheckStr('', Got, 'the server hangs up on HTTP');
   S.Free;
-  TestKit.CheckStr('the other side does not speak SSH', Server.LastError,
+  TestKit.Check(Server.HadError('the other side does not speak SSH'),
     'and says why');
 
   Report := Ssh.SshAudit('127.0.0.1', Port);
