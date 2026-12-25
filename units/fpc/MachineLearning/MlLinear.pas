@@ -383,7 +383,9 @@ begin
     for J := 0 to High(CX) do
       SetLength(CX[J], Length(X));
   end;
-  FCoef := StatsModels.LeastSquares(CY, CX, Rank);
+  { the limit of scikit-learn for columns that say nothing new }
+  FCoef := StatsModels.LeastSquares(CY, CX, Rank, 2.220446049250313e-16 *
+    Math.Max(Length(Y), Length(X)));
   FIntercept := InterceptOf(FCoef, MeanX, MeanY);
 end;
 

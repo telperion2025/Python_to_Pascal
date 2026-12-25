@@ -279,15 +279,17 @@ var
   Got: string;
   I: Integer;
 begin
-  { the same port over UDP and TCP; another try if it is taken }
+  { the same port over UDP and TCP; another try if it is taken. TCP chooses:
+    Windows keeps whole ranges of TCP ports for itself, and the ports that
+    UDP gets one after the other can all lie in one of them. }
   for I := 1 to 20 do
   begin
-    UdpSocket := TPySocket.Create(AF_INET, SOCK_DGRAM);
-    UdpSocket.Bind(SocketX.InetAddr('127.0.0.1', 0));
-    Port := UdpSocket.GetSockName.Port;
     TcpSocket := TPySocket.Create(AF_INET, SOCK_STREAM);
+    TcpSocket.Bind(SocketX.InetAddr('127.0.0.1', 0));
+    Port := TcpSocket.GetSockName.Port;
+    UdpSocket := TPySocket.Create(AF_INET, SOCK_DGRAM);
     try
-      TcpSocket.Bind(SocketX.InetAddr('127.0.0.1', Port));
+      UdpSocket.Bind(SocketX.InetAddr('127.0.0.1', Port));
       Break;
     except
       on E: EPyOSError do
@@ -297,6 +299,8 @@ begin
       end;
     end;
   end;
+  if TcpSocket = nil then
+    raise Exception.Create('no port is free over both UDP and TCP');
   TcpSocket.Listen(5);
   Threads[0] := BeginThread(@UdpServer, nil, Ids);
   Threads[1] := BeginThread(@TcpServer, nil, Ids);

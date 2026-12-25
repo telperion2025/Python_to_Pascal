@@ -30,6 +30,8 @@ as CPython compatibility.
   unit header + `NOTICE.md`. Port in full, even where FPC duplicates
   functionality, unless scope explicitly says otherwise; don't trim because
   FPC already has something.
+- **Books.** [docs/BOOKS.md](docs/BOOKS.md) says which units take the place
+  of each chapter of six Python books.
 - **FPC coverage inventory.** See [docs/FPC-COVERAGE.md](docs/FPC-COVERAGE.md)
   for CPython 3.12 stdlib vs FPC / FPC-RTL / repo classifications:
   `full`, `subset`, `missing`, `RTL already`, `needs backend`, `out of scope`.

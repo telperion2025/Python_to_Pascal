@@ -51,8 +51,14 @@ Notes:
 | `statistics_demo.pas` | `StatsModels`, `StatsTime`, `TablesStats`, `Tables`, `TablesText` | The beta of a share against its market, fixed and over a moving window, a test for a unit root, and monthly sales split into trend, season and rest |
 | `forecast_demo.pas` | `Forecast`, `ForecastEts`, `ForecastArima`, `TablesForecast`, `Tables` | A year of airline passengers predicted by a seasonal naive forecast, AutoETS and AutoARIMA, their errors, and the next months with limits |
 | `learning_demo.pas` | `MachineLearning`, `MlLinear`, `MlTree`, `MlBoost`, `MlNgboost`, `MlSearch`, `MlInspect`, `TablesLearn` | Daily energy use forecast from earlier days, temperature and weekday: ridge regression, random forest and gradient boosting compared, better settings searched for, SHAP shares, and ranges from NGBoost |
+| `backtest_demo.pas` | `ForecastClean`, `ForecastTransform`, `ForecastValidate`, `ForecastSteps`, `ForecastCombine`, `ForecastConformal` | Daily sales with a gap and two outliers: repaired, made stationary, forecast by three methods in a backtest, combined, and given conformal limits |
+| `baselines_demo.pas` | `ForecastTheta`, `ForecastTbats`, `ForecastSeasons`, `ForecastIntermittent`, `Forecast` | Hourly use with a daily and a weekly season: a seasonal naive forecast, Theta and MSTL compared on the last two days, TBATS, and Croston's methods for a part that is seldom sold |
+| `networks_demo.pas` | `NeuralNets`, `NeuralSeries`, `NeuralBeats`, `NeuralMixers`, `NeuralFormers`, `NeuralFusion` | Neural networks learn the sales of six shops at once: GRU with attention, N-BEATSx, N-HiTS, the Temporal Fusion Transformer, D-Linear, PatchTST, TSMixer and a network of one's own, each against the week before |
 | `longseason_demo.pas` | `ForecastArima`, `Forecast`, `StatsTime` | Daily values with a yearly season: ArimaFitFast, MSTL with ARIMA and Fourier terms predict 90 days held back |
 | `trading_demo.pas` | `Indicators`, `Backtest`, `RiskMetrics`, `TablesIndicators`, `TablesBacktest`, `StatsModels`, `Tables`, `TablesText`, `TablesTime` | A made-up share with moving averages, RSI and MACD, a crossover strategy with fees against holding the share, its worst losses, and a walk-forward test of the averages |
+| `patterns_demo.pas` | `Resilience`, `EventSourcing`, `Observables`, `PyArgs`, `FakerX` (extras) | Design patterns: factory, strategy, builder, observer, command, state, event sourcing, reactive streams, retry and circuit breaker |
+| `tides_demo.pas` | `InvokeX`, `SoupX`, `DataModels`, `JsonSchemaX` (extras) | A command line program of tasks: a table of a web page read, checked and printed as JSON, and a JSON Schema |
+| `algorithms_demo.pas` | `Algorithms` | Digits, primes, Heron's square root, sorting lists that belong together, binary search, charges by range |
 | `portfolio_demo.pas` | `Portfolio`, `MarketCalendar`, `Factors`, `FactorAnalysis`, `FactorModels`, `PortfolioReport`, `TablesPortfolio` | Sixteen made-up shares: a strategy that buys the best four by momentum and sells the worst four each week, with commissions and slippage, what the factor says about later returns, and a report with exposure, sectors and round trips |
 | `papertrading_demo.pas` | `Options`, `PaperTrading`, `RelativeValue`, `TradeStore`, `TablesSql` | An iron condor with its limits and Greeks, a refiner's share traded against the crack spread on made-up quotes in a simulated account with a risk alert, and its trades read back from SQLite |
 | `charts_demo.pas` | `Charts`, `ChartData`, `Options`, `Indicators` | Ten charts of made-up markets on one page, `charts.html`: prices with bands, returns, box plots, a joint plot, a scatter matrix, correlations, a bootstrap plot, a volatility surface and a moving yield curve |
@@ -68,13 +74,17 @@ Notes:
 | `monitoring_demo.pas` | `Snmp`, `NetFlow`, `Graphviz` | A made-up router asked over SNMP, the load of its interfaces, the busiest hosts from NetFlow records, and its neighbours as a graph |
 | `web_demo.pas` | `WebServerX` + `RequestsX` (extras) | Routed loopback server (`/hello/<name>`, `/echo`) driven by the requests-style client |
 | `llm_demo.pas` | `LLMClient`, `WebServerX` (extras) | A chat with a language model that calls a tool, streamed. The model is a stand-in inside the program; `llm_demo ollama MODEL`, `claude MODEL` or `openai MODEL` talks to a real one |
+| `trials_form.pas` | `Tkinter`, `TkTtk`, `TkForms`, `TkCharts`, `Csv`, `Json`, `UrlRequest`, `Postgres` (extras) | A complete data entry program: checked fields, a list of the records, a CSV file or a PostgreSQL database, menus, themes, stored settings, charts, and data read and sent over the net by a thread |
 | `lisa_form.pas` | `Tkinter`, `TkTtk`, `LisaLook` (extras) | A data entry form with menus, checks, a table and a CSV file, in the look of the Apple Lisa; `--plain` for the look of the system |
 
-`lisa_form` opens a window, so `run_examples.sh` only compiles it. It needs
-the Tcl/Tk 8.6 libraries (`sudo apt install tk8.6` on Debian and Ubuntu; the
-header of `units/fpc/Tkinter/TclTk.pas` has the other systems):
+`trials_form` and `lisa_form` open windows, so `run_examples.sh` only
+compiles them. They need the Tcl/Tk 8.6 libraries (`sudo apt install tk8.6`
+on Debian and Ubuntu; the header of `units/fpc/Tkinter/TclTk.pas` has the
+other systems):
 
 ![The form, in the look of the Apple Lisa](lisa_form.png)
+
+![Greenhouse Trials, after an attempt to save an incomplete record](trials_form.png)
 
 The look is a homage to the Apple Lisa of 1983, whose applications were
 written mainly in Clascal, the Pascal with classes that Object Pascal came

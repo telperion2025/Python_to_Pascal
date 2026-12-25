@@ -1,0 +1,107 @@
+$ tides --list
+Subcommands:
+
+  check     Compare a tide with the JSON Schema.
+  show      Show the tides of a web page.
+  weather   Run another program.
+
+(exit code 0)
+
+$ tides show --help
+Usage: tides [--core-opts] show [--options] [other tasks here ...]
+
+Docstring:
+  Show the tides of a web page.
+
+Options:
+  -j, --json        As JSON
+  -o, --only-high   Only high tides
+
+(exit code 0)
+
+$ tides show
+Norfolk & Hampton
+2024-04-01 04:30:00  -0.19 low
+2024-04-01 10:36:00   2.93 high
+1 validation error for Tide
+Height
+  Input should be a valid number, unable to parse string as a number [type=float_parsing, input_value='about 0', input_type=str]
+1 validation error for Tide
+High/Low
+  Input should be 'H' or 'L' [type=enum, input_value='X', input_type=str]
+(exit code 0)
+
+$ tides show -oj
+Norfolk & Hampton
+{"date":"2024-04-01","time":"10:36:00","height":2.93,"kind":"H"}
+1 validation error for Tide
+Height
+  Input should be a valid number, unable to parse string as a number [type=float_parsing, input_value='about 0', input_type=str]
+1 validation error for Tide
+High/Low
+  Input should be 'H' or 'L' [type=enum, input_value='X', input_type=str]
+(exit code 0)
+
+$ tides show --only-high
+Norfolk & Hampton
+2024-04-01 10:36:00   2.93 high
+1 validation error for Tide
+Height
+  Input should be a valid number, unable to parse string as a number [type=float_parsing, input_value='about 0', input_type=str]
+1 validation error for Tide
+High/Low
+  Input should be 'H' or 'L' [type=enum, input_value='X', input_type=str]
+(exit code 0)
+
+$ tides check {"time": "04:30", "height": 1} check --text={"time": "4.30", "height": 12}
+fits
+$.height: 12 is greater than the maximum of 10
+$.time: '4.30' does not match '^\\d\\d:\\d\\d$'
+(exit code 0)
+
+$ tides weather
+station 8638610
+16 characters, exit code 0
+(exit code 0)
+
+{
+  "$defs": {
+    "HighLow": {
+      "enum": [
+        "H",
+        "L"
+      ],
+      "title": "HighLow",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "Date": {
+      "format": "date",
+      "title": "Date",
+      "type": "string"
+    },
+    "Time": {
+      "format": "time",
+      "title": "Time",
+      "type": "string"
+    },
+    "Height": {
+      "description": "In feet",
+      "title": "Height",
+      "type": "number"
+    },
+    "High/Low": {
+      "$ref": "#/$defs/HighLow"
+    }
+  },
+  "required": [
+    "Date",
+    "Time",
+    "Height",
+    "High/Low"
+  ],
+  "title": "Tide",
+  "type": "object"
+}

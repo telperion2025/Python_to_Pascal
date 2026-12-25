@@ -2,8 +2,10 @@
 # Build: FPCDIR=<fpc lib dir> fpcmake && make
 [target]
 units=units/fpc/Abc/Abc \
+    units/fpc/Algorithms/Algorithms \
     units/fpc/ArgParse/ArgParse \
     units/fpc/ArrayX/ArrayX \
+    units/fpc/Arrow/Arrow \
     units/fpc/Asn1/Asn1 \
     units/fpc/Ast/Ast \
     units/fpc/Asyncio/AsyncNet \
@@ -35,10 +37,12 @@ units=units/fpc/Abc/Abc \
     units/fpc/Cryptography/Fernet \
     units/fpc/Csv/Csv \
     units/fpc/Curses/Curses \
+    units/fpc/DataPrep/DataPrep \
     units/fpc/Dataclasses/Dataclasses \
     units/fpc/DateTimeX/DateTimeX \
     units/fpc/Dbm/Dbm \
     units/fpc/DecimalX/DecimalX \
+    units/fpc/DeltaLake/DeltaLake \
     units/fpc/DiffLib/DiffLib \
     units/fpc/Dns/Dns \
     units/fpc/ElemTree/ElemTree \
@@ -46,6 +50,8 @@ units=units/fpc/Abc/Abc \
     units/fpc/EmailAddr/EmailAddr \
     units/fpc/Encodings/Encodings \
     units/fpc/Enum/Enum \
+    units/fpc/EventSourcing/EventSourcing \
+    units/fpc/ExcelX/ExcelX \
     units/fpc/Expat/Expat \
     units/fpc/FileCmp/FileCmp \
     units/fpc/FileInput/FileInput \
@@ -53,8 +59,22 @@ units=units/fpc/Abc/Abc \
     units/fpc/Forecast/Forecast \
     units/fpc/Forecast/ForecastArima \
     units/fpc/Forecast/ForecastEts \
+    units/fpc/Forecast/ForecastIntermittent \
     units/fpc/Forecast/ForecastOptim \
+    units/fpc/Forecast/ForecastSeasons \
+    units/fpc/Forecast/ForecastTbats \
+    units/fpc/Forecast/ForecastTheta \
     units/fpc/Forecast/TablesForecast \
+    units/fpc/ForecastTools/ForecastClean \
+    units/fpc/ForecastTools/ForecastCombine \
+    units/fpc/ForecastTools/ForecastConformal \
+    units/fpc/ForecastTools/ForecastErrors \
+    units/fpc/ForecastTools/ForecastHierarchy \
+    units/fpc/ForecastTools/ForecastSteps \
+    units/fpc/ForecastTools/ForecastTransform \
+    units/fpc/ForecastTools/ForecastValidate \
+    units/fpc/ForecastTools/SeriesFeatures \
+    units/fpc/ForecastTools/TablesFeatures \
     units/fpc/FormatX/FormatX \
     units/fpc/Fractions/Fractions \
     units/fpc/Ftplib/Ftplib \
@@ -95,6 +115,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Logging/Logging \
     units/fpc/LoggingConfig/LoggingConfig \
     units/fpc/LoggingHandlers/LoggingHandlers \
+    units/fpc/Lz4X/Lz4X \
     units/fpc/Lzma/Lzma \
     units/fpc/MachineLearning/MachineLearning \
     units/fpc/MachineLearning/MlBoost \
@@ -112,17 +133,30 @@ units=units/fpc/Abc/Abc \
     units/fpc/Mimetypes/Mimetypes \
     units/fpc/Minidom/Minidom \
     units/fpc/Mmap/Mmap \
+    units/fpc/MsgPack/MsgPack \
     units/fpc/Multiprocessing/Multiprocessing \
     units/fpc/NDArray/NDArray \
+    units/fpc/Neighbors/Neighbors \
     units/fpc/NetFlow/NetFlow \
     units/fpc/NetFlow/SFlow \
     units/fpc/NetX/NetX \
     units/fpc/NetX/NetXSockets \
     units/fpc/Netrc/Netrc \
+    units/fpc/NeuralForecast/NeuralBeats \
+    units/fpc/NeuralForecast/NeuralFormers \
+    units/fpc/NeuralForecast/NeuralFusion \
+    units/fpc/NeuralForecast/NeuralMixers \
+    units/fpc/NeuralNets/NeuralAttention \
+    units/fpc/NeuralNets/NeuralLayers \
+    units/fpc/NeuralNets/NeuralNets \
+    units/fpc/NeuralNets/NeuralRecurrent \
+    units/fpc/NeuralNets/NeuralSeries \
+    units/fpc/NeuralNets/NeuralTraining \
     units/fpc/Nmap/Nmap \
     units/fpc/Nntplib/Nntplib \
     units/fpc/NtUrl2Path/NtUrl2Path \
     units/fpc/Numbers/Numbers \
+    units/fpc/Observables/Observables \
     units/fpc/OnnxRuntime/OnnxRuntime \
     units/fpc/Options/Options \
     units/fpc/Options/TablesOptions \
@@ -135,6 +169,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/PaperTrading/PaperTrading \
     units/fpc/PaperTrading/RelativeValue \
     units/fpc/PaperTrading/TradeStore \
+    units/fpc/Parquet/Parquet \
     units/fpc/PascalModules/PasDemoApi \
     units/fpc/PascalModules/PascalModules \
     units/fpc/PathLib/PathLib \
@@ -158,6 +193,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/PyTypes/PyTypes \
     units/fpc/QueueX/QueueX \
     units/fpc/Quopri/Quopri \
+    units/fpc/RFiles/RFiles \
     units/fpc/RandomX/RandomX \
     units/fpc/Re/Re \
     units/fpc/Re/ReCompiler \
@@ -165,6 +201,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Re/ReTables \
     units/fpc/Re/ReVM \
     units/fpc/ReprLib/ReprLib \
+    units/fpc/Resilience/Resilience \
     units/fpc/Sax/Sax \
     units/fpc/Sched/Sched \
     units/fpc/Secrets/Secrets \
@@ -175,6 +212,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Shutil/Shutil \
     units/fpc/Signal/Signal \
     units/fpc/Smtplib/Smtplib \
+    units/fpc/SnappyX/SnappyX \
     units/fpc/Snmp/Snmp \
     units/fpc/SocketServer/SocketServer \
     units/fpc/SocketX/SocketX \
@@ -184,7 +222,10 @@ units=units/fpc/Abc/Abc \
     units/fpc/Ssh/SshKeys \
     units/fpc/Ssl/Ssl \
     units/fpc/Stat/Stat \
+    units/fpc/StatFiles/StatFiles \
     units/fpc/Statistics/Statistics \
+    units/fpc/StatsModels/StatsCharts \
+    units/fpc/StatsModels/StatsChecks \
     units/fpc/StatsModels/StatsModels \
     units/fpc/StatsModels/StatsTime \
     units/fpc/StatsModels/TablesStats \
@@ -210,6 +251,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/TimeIt/TimeIt \
     units/fpc/TimeX/TimeX \
     units/fpc/Tkinter/TclTk \
+    units/fpc/Tkinter/TkCharts \
     units/fpc/Tkinter/TkColorChooser \
     units/fpc/Tkinter/TkCommonDialog \
     units/fpc/Tkinter/TkConstants \
@@ -217,6 +259,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Tkinter/TkDnd \
     units/fpc/Tkinter/TkFileDialog \
     units/fpc/Tkinter/TkFont \
+    units/fpc/Tkinter/TkForms \
     units/fpc/Tkinter/TkMessageBox \
     units/fpc/Tkinter/TkScrolledText \
     units/fpc/Tkinter/TkSimpleDialog \
@@ -244,11 +287,20 @@ units=units/fpc/Abc/Abc \
     units/fpc/ZipFileX/ZipFileX \
     units/fpc/ZipImport/ZipImport \
     units/fpc/ZoneInfo/ZoneInfo \
+    units/extras/DataModels/DataModels \
+    units/extras/FakerX/FakerX \
     units/extras/ImageX/ImageX \
+    units/extras/InvokeX/InvokeX \
+    units/extras/JsonSchemaX/JsonSchemaX \
     units/extras/LisaLook/LisaLook \
     units/extras/MarkdownX/MarkdownX \
     units/extras/PlotX/PlotX \
+    units/extras/Postgres/Postgres \
+    units/extras/Postgres/PostgresTables \
+    units/extras/RedisX/RedisX \
     units/extras/RequestsX/RequestsX \
+    units/extras/SoupX/SoupSelect \
+    units/extras/SoupX/SoupX \
     units/extras/TerminalX/TerminalX \
     units/extras/TorchX/TorchX \
     units/extras/WebServerX/WebServerX \
@@ -256,8 +308,10 @@ units=units/fpc/Abc/Abc \
 
 [compiler]
 options=-Fu./units/fpc/Abc \
+    -Fu./units/fpc/Algorithms \
     -Fu./units/fpc/ArgParse \
     -Fu./units/fpc/ArrayX \
+    -Fu./units/fpc/Arrow \
     -Fu./units/fpc/Asn1 \
     -Fu./units/fpc/Ast \
     -Fu./units/fpc/Asyncio \
@@ -283,10 +337,12 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Cryptography \
     -Fu./units/fpc/Csv \
     -Fu./units/fpc/Curses \
+    -Fu./units/fpc/DataPrep \
     -Fu./units/fpc/Dataclasses \
     -Fu./units/fpc/DateTimeX \
     -Fu./units/fpc/Dbm \
     -Fu./units/fpc/DecimalX \
+    -Fu./units/fpc/DeltaLake \
     -Fu./units/fpc/DiffLib \
     -Fu./units/fpc/Dns \
     -Fu./units/fpc/ElemTree \
@@ -294,11 +350,14 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/EmailAddr \
     -Fu./units/fpc/Encodings \
     -Fu./units/fpc/Enum \
+    -Fu./units/fpc/EventSourcing \
+    -Fu./units/fpc/ExcelX \
     -Fu./units/fpc/Expat \
     -Fu./units/fpc/FileCmp \
     -Fu./units/fpc/FileInput \
     -Fu./units/fpc/FnMatch \
     -Fu./units/fpc/Forecast \
+    -Fu./units/fpc/ForecastTools \
     -Fu./units/fpc/FormatX \
     -Fu./units/fpc/Fractions \
     -Fu./units/fpc/Ftplib \
@@ -335,6 +394,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Logging \
     -Fu./units/fpc/LoggingConfig \
     -Fu./units/fpc/LoggingHandlers \
+    -Fu./units/fpc/Lz4X \
     -Fu./units/fpc/Lzma \
     -Fu./units/fpc/MachineLearning \
     -Fu./units/fpc/MachineX \
@@ -343,15 +403,20 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Mimetypes \
     -Fu./units/fpc/Minidom \
     -Fu./units/fpc/Mmap \
+    -Fu./units/fpc/MsgPack \
     -Fu./units/fpc/Multiprocessing \
     -Fu./units/fpc/NDArray \
+    -Fu./units/fpc/Neighbors \
     -Fu./units/fpc/NetFlow \
     -Fu./units/fpc/NetX \
     -Fu./units/fpc/Netrc \
+    -Fu./units/fpc/NeuralForecast \
+    -Fu./units/fpc/NeuralNets \
     -Fu./units/fpc/Nmap \
     -Fu./units/fpc/Nntplib \
     -Fu./units/fpc/NtUrl2Path \
     -Fu./units/fpc/Numbers \
+    -Fu./units/fpc/Observables \
     -Fu./units/fpc/OnnxRuntime \
     -Fu./units/fpc/Options \
     -Fu./units/fpc/Os \
@@ -359,6 +424,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/PPrint \
     -Fu./units/fpc/Packets \
     -Fu./units/fpc/PaperTrading \
+    -Fu./units/fpc/Parquet \
     -Fu./units/fpc/PascalModules \
     -Fu./units/fpc/PathLib \
     -Fu./units/fpc/Pickle \
@@ -375,9 +441,11 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/PyTypes \
     -Fu./units/fpc/QueueX \
     -Fu./units/fpc/Quopri \
+    -Fu./units/fpc/RFiles \
     -Fu./units/fpc/RandomX \
     -Fu./units/fpc/Re \
     -Fu./units/fpc/ReprLib \
+    -Fu./units/fpc/Resilience \
     -Fu./units/fpc/Sax \
     -Fu./units/fpc/Sched \
     -Fu./units/fpc/Secrets \
@@ -387,6 +455,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Shutil \
     -Fu./units/fpc/Signal \
     -Fu./units/fpc/Smtplib \
+    -Fu./units/fpc/SnappyX \
     -Fu./units/fpc/Snmp \
     -Fu./units/fpc/SocketServer \
     -Fu./units/fpc/SocketX \
@@ -394,6 +463,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Ssh \
     -Fu./units/fpc/Ssl \
     -Fu./units/fpc/Stat \
+    -Fu./units/fpc/StatFiles \
     -Fu./units/fpc/Statistics \
     -Fu./units/fpc/StatsModels \
     -Fu./units/fpc/StreamX \
@@ -433,11 +503,18 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/ZipFileX \
     -Fu./units/fpc/ZipImport \
     -Fu./units/fpc/ZoneInfo \
+    -Fu./units/extras/DataModels \
+    -Fu./units/extras/FakerX \
     -Fu./units/extras/ImageX \
+    -Fu./units/extras/InvokeX \
+    -Fu./units/extras/JsonSchemaX \
     -Fu./units/extras/LisaLook \
     -Fu./units/extras/MarkdownX \
     -Fu./units/extras/PlotX \
+    -Fu./units/extras/Postgres \
+    -Fu./units/extras/RedisX \
     -Fu./units/extras/RequestsX \
+    -Fu./units/extras/SoupX \
     -Fu./units/extras/TerminalX \
     -Fu./units/extras/TorchX \
     -Fu./units/extras/WebServerX \
@@ -449,6 +526,7 @@ options=-Fu./units/fpc/Abc \
     -Fu$(UNITSDIR)/fcl-process \
     -Fu$(UNITSDIR)/fcl-web \
     -Fu$(UNITSDIR)/openssl \
+    -Fu$(UNITSDIR)/paszlib \
     -Fu$(UNITSDIR)/rtl-extra \
     -Fu$(UNITSDIR)/rtl-generics \
     -Fu$(UNITSDIR)/rtl-objpas \

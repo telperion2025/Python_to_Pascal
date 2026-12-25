@@ -1,7 +1,7 @@
 #!/bin/sh
 # run_fpc_suite.sh - build and run every FPC reference unit test.
 #
-# Builds each test_<Name>.pas with -Fu pointing at all sibling unit dirs so
+# Builds each test_*.pas of a unit with -Fu pointing at all sibling unit dirs so
 # FPC auto-compiles dependencies from source. Collects failures and exits
 # non-zero if any unit fails to compile or its runner exits non-zero.
 #
@@ -39,21 +39,26 @@ for dir in "$ROOT"/*/; do
         echo "SKIP $name (no test_${name}.pas)"
         continue
     fi
-    echo "== $name =="
-    if (cd "$dir" && fpc -vew -B $FPC_EXTRA_FLAGS $FPC_DEP_FLAGS -Fu../*/ "test_${name}.pas" > /tmp/fpc_out.txt 2>&1); then
-        if (cd "$dir" && "./test_${name}" > /tmp/test_out.txt 2>&1); then
-            tail -n 1 /tmp/test_out.txt
-            BUILT=$((BUILT + 1))
+    # test_<Name>.pas, and tests of further units in the same directory
+    for testfile in "$dir"test_*.pas; do
+        test=$(basename "$testfile" .pas)
+        test=${test#test_}
+        echo "== $test =="
+        if (cd "$dir" && fpc -vew -B $FPC_EXTRA_FLAGS $FPC_DEP_FLAGS -Fu../*/ "test_${test}.pas" > /tmp/fpc_out.txt 2>&1); then
+            if (cd "$dir" && "./test_${test}" > /tmp/test_out.txt 2>&1); then
+                tail -n 1 /tmp/test_out.txt
+                BUILT=$((BUILT + 1))
+            else
+                echo "RUN FAIL: $test"
+                cat /tmp/test_out.txt
+                FAIL=1
+            fi
         else
-            echo "RUN FAIL: $name"
-            cat /tmp/test_out.txt
+            echo "COMPILE FAIL: $test"
+            cat /tmp/fpc_out.txt
             FAIL=1
         fi
-    else
-        echo "COMPILE FAIL: $name"
-        cat /tmp/fpc_out.txt
-        FAIL=1
-    fi
+    done
 done
 
 echo "FPC suite: $BUILT test runner(s) passed, $SKIPPED skipped, FAIL flag = $FAIL"

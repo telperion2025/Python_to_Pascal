@@ -1,7 +1,8 @@
 unit Charts;
 
 { Charts - charts as SVG pictures and as a page of HTML: lines, bars,
-  histograms, box plots, clouds of points with their regression, bands,
+  histograms, box, violin and swarm plots, clouds of points with their
+  regression, bubbles, bands,
   matrices of colours and of clouds, surfaces, and lines that move.
 
   The charts of chapter 3 of "Python for Algorithmic Trading Cookbook",
@@ -60,6 +61,8 @@ type
   TPictures = array of TPicture;
 
   TSeriesKind = (skLine, skPoints, skBars, skBins, skBand, skArea);
+  { How the values of a category are drawn }
+  TBoxLook = (blBox, blViolin, blSwarm);
   { How the numbers of an axis are written }
   TNumberStyle = (nsPlain, nsPercent);
 
@@ -75,11 +78,16 @@ type
       end;
       TBox = record
         Name: string;
+        Look: TBoxLook;
+        Place: Integer;          { the number of its category }
         Numbers: TBoxNumbers;
+        Curve: TCurve;           { of a violin }
+        Values: TDoubleArray;    { of a swarm, sorted }
       end;
       TReference = record
         Value: Double;
         Name: string;
+        Upright: Boolean;
       end;
       TScale = record
         Lo, Hi: Double;
@@ -106,7 +114,12 @@ type
     function Marks(const X, Y: TScale): string;
     function BarMarks(const X, Y: TScale; Index, Place, Count: Integer):
       string;
+    procedure AddPlace(const X: TDoubleArray; const Name: string;
+      Look: TBoxLook);
     function BoxMarks(const X, Y: TScale): string;
+    function ViolinMarks(const X, Y: TScale; const B: TBox; Widest:
+      Double): string;
+    function SwarmMarks(const X, Y: TScale; const B: TBox): string;
     function PointMarks(const X, Y: TScale; const S: TSeries): string;
     function Slices(const X, Y: TScale): string;
     function XText(Value: Double): string;
@@ -119,7 +132,8 @@ type
       AHeight: Integer = 360);
     { df.plot(); a missing Y breaks the line }
     procedure AddLine(const X, Y: TDoubleArray; const Name: string = '');
-    { df.plot.scatter(); Labels are written beside the points }
+    { df.plot.scatter(); Labels are written beside the points, '' for
+      none }
     procedure AddPoints(const X, Y: TDoubleArray; const Name: string = '';
       const Labels: TStringArray = nil);
     { df.plot.bar(); several series stand side by side }
@@ -134,11 +148,24 @@ type
       const Name: string = '');
     { df.plot.box(); the boxes stand beside one another, by their names }
     procedure AddBox(const X: TDoubleArray; const Name: string);
+    { sns.violinplot: how dense the values lie, as wide as that; inside the
+      quartiles and the median. A violin, a box and a swarm of the same
+      name stand at the same place. }
+    procedure AddViolin(const X: TDoubleArray; const Name: string);
+    { sns.swarmplot: a point for each value, side by side where they would
+      cover one another }
+    procedure AddSwarm(const X: TDoubleArray; const Name: string);
+    { ax.scatter(x, y, s=Sizes): circles whose areas follow Sizes, which
+      are not below 0 }
+    procedure AddBubbles(const X, Y, Sizes: TDoubleArray; const Name:
+      string = ''; const Labels: TStringArray = nil);
     { sns.regplot: the points, their line and its band }
     procedure AddRegression(const X, Y: TDoubleArray;
       const Name: string = '');
     { ax.axhline: a limit, a target, a mean }
     procedure AddReference(Value: Double; const Name: string);
+    { ax.axvline }
+    procedure AddUpright(Value: Double; const Name: string);
     { X is a TDateTime }
     procedure DatesOnX;
     { The labels of X = 0, 1, 2... }
@@ -467,7 +494,7 @@ begin
     '.halo{stroke-width:4;paint-order:stroke;stroke-linejoin:round}' +
     '.ref{stroke-width:1.5;stroke-dasharray:6 4}.hit{fill:transparent}' +
     '.hair{stroke-width:1;opacity:0}.h:hover .hair{opacity:1}' +
-    '.b:hover{fill-opacity:.7}' + ModeRules(False);
+    '.b:hover{fill-opacity:.7}.violin{stroke-width:1}' + ModeRules(False);
   if WithScales then
     Result := Result + ScaleRules(False);
   Result := Result + '@media(prefers-color-scheme:dark){' + ModeRules(True);
@@ -756,16 +783,83 @@ begin
   AddSeries(skBins, B.Edges, B.Counts, Upper, Name, nil);
 end;
 
-procedure TChart.AddBox(const X: TDoubleArray; const Name: string);
+procedure TChart.AddPlace(const X: TDoubleArray; const Name: string;
+  Look: TBoxLook);
 var
-  Numbers: TBoxNumbers;
+  B: TBox;
+  I, K: Integer;
+  V: Double;
 begin
-  Numbers := ChartData.BoxNumbers(X);
+  B := Default(TBox);
+  B.Name := Name;
+  B.Look := Look;
+  B.Numbers := ChartData.BoxNumbers(X);
+  if Look = blViolin then
+    { two bandwidths beyond the values, as seaborn does }
+    B.Curve := ChartData.Density(X, 100, 2)
+  else if Look = blSwarm then
+  begin
+    B.Values := ChartData.Present(X);
+    for I := 1 to High(B.Values) do
+    begin
+      V := B.Values[I];
+      K := I;
+      while K > 0 do
+      begin
+        if B.Values[K - 1] <= V then
+          Break;
+        B.Values[K] := B.Values[K - 1];
+        Dec(K);
+      end;
+      B.Values[K] := V;
+    end;
+  end;
+  { another look at the values of a category stands where it is }
+  B.Place := -1;
+  K := 0;
+  for I := 0 to High(FBoxes) do
+  begin
+    K := Math.Max(K, FBoxes[I].Place + 1);
+    if (FBoxes[I].Name = Name) and (FBoxes[I].Look <> Look) then
+      B.Place := FBoxes[I].Place;
+  end;
+  if B.Place < 0 then
+    B.Place := K;
   SetLength(FBoxes, Length(FBoxes) + 1);
-  FBoxes[High(FBoxes)].Name := Name;
-  FBoxes[High(FBoxes)].Numbers := Numbers;
-  SetLength(FCategories, Length(FBoxes));
-  FCategories[High(FBoxes)] := Name;
+  FBoxes[High(FBoxes)] := B;
+  SetLength(FCategories, Math.Max(K, B.Place + 1));
+  FCategories[B.Place] := Name;
+end;
+
+procedure TChart.AddBox(const X: TDoubleArray; const Name: string);
+begin
+  AddPlace(X, Name, blBox);
+end;
+
+procedure TChart.AddViolin(const X: TDoubleArray; const Name: string);
+begin
+  AddPlace(X, Name, blViolin);
+end;
+
+procedure TChart.AddSwarm(const X: TDoubleArray; const Name: string);
+begin
+  AddPlace(X, Name, blSwarm);
+end;
+
+procedure TChart.AddBubbles(const X, Y, Sizes: TDoubleArray; const Name:
+  string; const Labels: TStringArray);  { entry point }
+var
+  I: Integer;
+begin
+  if Length(Sizes) <> Length(X) then
+    raise EChartError.CreateFmt('%d sizes for %d points', [Length(Sizes),
+      Length(X)]);
+  for I := 0 to High(Sizes) do
+    if Math.IsNan(Sizes[I]) or Math.IsInfinite(Sizes[I]) then
+      raise EChartError.Create('a size has to be a number')
+    else if Sizes[I] < 0.0 then
+      raise EChartError.Create('a size below 0');
+  AddSeries(skPoints, X, Y, Sizes, Name, Labels);
 end;
 
 procedure TChart.AddRegression(const X, Y: TDoubleArray;
@@ -787,6 +881,17 @@ begin
   SetLength(FReferences, Length(FReferences) + 1);
   FReferences[High(FReferences)].Value := Value;
   FReferences[High(FReferences)].Name := Name;
+end;
+
+procedure TChart.AddUpright(Value: Double; const Name: string);
+  { entry point }
+begin
+  if Math.IsNan(Value) or Math.IsInfinite(Value) then
+    raise EChartError.Create('a reference line needs a number');
+  SetLength(FReferences, Length(FReferences) + 1);
+  FReferences[High(FReferences)].Value := Value;
+  FReferences[High(FReferences)].Name := Name;
+  FReferences[High(FReferences)].Upright := True;
 end;
 
 procedure TChart.DatesOnX;
@@ -874,9 +979,13 @@ begin
     Extend(Y, TDoubleArray.Create(FBoxes[I].Numbers.Low,
       FBoxes[I].Numbers.High));
     Extend(Y, FBoxes[I].Numbers.Outliers);
+    Extend(Y, FBoxes[I].Curve.X);
   end;
   for I := 0 to High(FReferences) do
-    Extend(Y, TDoubleArray.Create(FReferences[I].Value));
+    if FReferences[I].Upright then
+      Extend(X, TDoubleArray.Create(FReferences[I].Value))
+    else
+      Extend(Y, TDoubleArray.Create(FReferences[I].Value));
   if FromZero then
     Extend(Y, TDoubleArray.Create(0.0));
   if FCategories <> nil then
@@ -1084,17 +1193,135 @@ begin
   end;
 end;
 
+function TChart.ViolinMarks(const X, Y: TScale; const B: TBox; Widest:
+  Double): string;
+var
+  I: Integer;
+  Middle, Half: Double;
+  Parts: TTextParts;
+
+  function PointAt(Side: Integer): string;
+  begin
+    Result := P(Middle + Side * Half * B.Curve.Y[I] / Widest) + ' ' +
+      P(PlaceOf(Y, B.Curve.X[I]));
+  end;
+
+begin
+  Middle := PlaceOf(X, B.Place);
+  Half := 0.4 * (X.B - X.A) / (X.Hi - X.Lo);
+  Parts := TTextParts.Create;
+  try
+    Parts.Append('<g>' + TitleOf(SysUtils.Format(
+      '%s'#10'upper quartile %s'#10'median %s'#10'lower quartile %s'#10 +
+      '%d values', [B.Name, YText(B.Numbers.Q3), YText(B.Numbers.Median),
+      YText(B.Numbers.Q1), B.Numbers.Count])) +
+      '<path class="violin f0 l0 boxed" d="');
+    for I := 0 to High(B.Curve.X) do
+      Parts.Append(IfThen(I = 0, 'M', 'L') + PointAt(-1));
+    for I := High(B.Curve.X) downto 0 do
+      Parts.Append('L' + PointAt(1));
+    Parts.Append('Z"/>' + LineAt(Middle, PlaceOf(Y, B.Numbers.Low), Middle,
+      PlaceOf(Y, B.Numbers.High), 'l0') +
+      '<rect class="f0" x="' + P(Middle - 3.0) + '" y="' +
+      P(PlaceOf(Y, B.Numbers.Q3)) + '" width="6" height="' +
+      P(PlaceOf(Y, B.Numbers.Q1) - PlaceOf(Y, B.Numbers.Q3)) + '"/>' +
+      LineAt(Middle - 8.0, PlaceOf(Y, B.Numbers.Median), Middle + 8.0,
+        PlaceOf(Y, B.Numbers.Median), 'line l0') + '</g>');
+    Result := Parts.Text;
+  finally
+    Parts.Free;
+  end;
+end;
+
+function TChart.SwarmMarks(const X, Y: TScale; const B: TBox): string;
+const
+  cRadius = 3.0;
+  cApart = 2.0 * cRadius + 0.4;
+var
+  I, K, First, Side: Integer;
+  Middle, Room, Up, Best, Try_, Reach: Double;
+  Free_: Boolean;
+  Ups, Offsets: TDoubleArray;
+  Parts: TTextParts;
+
+  { does it touch a point that stands already? }
+  function Touches(Offset: Double): Boolean;
+  var
+    J: Integer;
+  begin
+    for J := First to I - 1 do
+      if Sqr(Ups[J] - Up) + Sqr(Offsets[J] - Offset) <
+        Sqr(cApart) - 1E-6 then
+        Exit(True);
+    Result := False;
+  end;
+
+begin
+  Middle := PlaceOf(X, B.Place);
+  Room := 0.45 * (X.B - X.A) / (X.Hi - X.Lo);
+  Ups := nil;
+  Offsets := nil;
+  SetLength(Ups, Length(B.Values));
+  SetLength(Offsets, Length(B.Values));
+  First := 0;
+  Parts := TTextParts.Create;
+  try
+    for I := 0 to High(B.Values) do
+    begin
+      Up := PlaceOf(Y, B.Values[I]);
+      Ups[I] := Up;
+      while Abs(Ups[First] - Up) >= cApart do
+        Inc(First);
+      { in the middle, or beside one of the points near it }
+      Best := 0.0;
+      Free_ := not Touches(0.0);
+      if not Free_ then
+      begin
+        Best := Room;
+        for K := First to I - 1 do
+        begin
+          Reach := Sqrt(Sqr(cApart) - Sqr(Ups[K] - Up));
+          for Side := 0 to 1 do
+          begin
+            Try_ := Offsets[K] + (2 * Side - 1) * Reach;
+            if (Abs(Try_) < Abs(Best)) and not Touches(Try_) then
+              Best := Try_;
+          end;
+        end;
+      end;
+      Offsets[I] := Best;
+      if (B.Values[I] >= Y.Lo) and (B.Values[I] <= Y.Hi) then
+        Parts.Append('<circle class="swarm f0" cx="' + P(Middle + Best) +
+          '" cy="' + P(Up) + '" r="' + P(cRadius) + '">' + TitleOf(B.Name +
+          #10 + YText(B.Values[I])) + '</circle>');
+    end;
+    Result := Parts.Text;
+  finally
+    Parts.Free;
+  end;
+end;
+
 function TChart.BoxMarks(const X, Y: TScale): string;
 var
   I, J: Integer;
-  Width, Middle: Double;
+  Width, Middle, Widest: Double;
 begin
   Result := '';
-  Width := Math.Min(48.0, 0.6 * (X.B - X.A) / Math.Max(1, Length(FBoxes)));
+  Widest := 0.0;
+  for I := 0 to High(FBoxes) do
+    for J := 0 to High(FBoxes[I].Curve.Y) do
+      Widest := Math.Max(Widest, FBoxes[I].Curve.Y[J]);
+  for I := 0 to High(FBoxes) do
+    if FBoxes[I].Look = blViolin then
+      Result := Result + ViolinMarks(X, Y, FBoxes[I], Widest);
+  Width := Math.Min(48.0, 0.6 * (X.B - X.A) / Math.Max(1,
+    Length(FCategories)));
   for I := 0 to High(FBoxes) do
     with FBoxes[I].Numbers do
     begin
-      Middle := PlaceOf(X, I);
+      if FBoxes[I].Look <> blBox then
+        Continue;
+      Middle := PlaceOf(X, FBoxes[I].Place);
       Result := Result + '<g>' + TitleOf(SysUtils.Format(
         '%s'#10'high %s'#10'upper quartile %s'#10'median %s'#10 +
         'lower quartile %s'#10'low %s'#10'%d outliers of %d',
@@ -1116,6 +1343,9 @@ begin
           '" cy="' + P(PlaceOf(Y, Outliers[J])) + '" r="3">' +
           TitleOf(FBoxes[I].Name + #10 + YText(Outliers[J])) + '</circle>';
     end;
+  for I := 0 to High(FBoxes) do
+    if FBoxes[I].Look = blSwarm then
+      Result := Result + SwarmMarks(X, Y, FBoxes[I]);
 end;
 
 function TChart.PointMarks(const X, Y: TScale; const S: TSeries): string;
@@ -1123,6 +1353,9 @@ var
   I: Integer;
   Look, Radius, Text: string;
   Parts: TTextParts;
+  Order: array of Integer = nil;
+  Largest: Double;
+  N, K: Integer;
   { the left ends, middles and widths of the labels so far }
   Taken: array of array[0..2] of Double = nil;
 
@@ -1151,24 +1384,33 @@ var
         Inc(Result);
   end;
 
+  { of a bubble, in pixels }
+  function RadiusOf(Index: Integer): Double;
+  begin
+    Result := 5.0;
+    if S.Y2 <> nil then
+      Result := 2.5 + 21.5 * Sqrt(S.Y2[Index] / Largest);
+  end;
+
   { Right of the point, left, above or below: where it hits the least }
   function LabelAt(Index: Integer): string;
   var
     K, Best, Fewest, Count: Integer;
-    Width, U, V: Double;
+    Width, U, V, Away: Double;
     Lefts, Middles: array[0..3] of Double;
   begin
     Width := TextWidth(S.Labels[Index]);
     U := PlaceOf(X, S.X[Index]);
     V := PlaceOf(Y, S.Y[Index]);
-    Lefts[0] := U + 8.0;
-    Lefts[1] := U - 8.0 - Width;
+    Away := RadiusOf(Index) + 3.0;
+    Lefts[0] := U + Away;
+    Lefts[1] := U - Away - Width;
     Lefts[2] := U - Width / 2.0;
     Lefts[3] := Lefts[2];
     Middles[0] := V;
     Middles[1] := V;
-    Middles[2] := V - 13.0;
-    Middles[3] := V + 13.0;
+    Middles[2] := V - Away - 5.0;
+    Middles[3] := V + Away + 5.0;
     Best := 0;
     Fewest := MaxInt;
     for K := 0 to 3 do
@@ -1191,15 +1433,39 @@ var
 begin
   Look := 'dot';
   Radius := '5';
-  if Length(S.X) > 150 then
+  if S.Y2 <> nil then
+    Look := 'dot many'
+  else if Length(S.X) > 150 then
   begin
     Look := 'many';
     Radius := '3';
   end;
+  { the large ones below the small ones }
+  Largest := 0.0;
+  SetLength(Order, Length(S.X));
+  for I := 0 to High(Order) do
+  begin
+    K := I;
+    if S.Y2 <> nil then
+    begin
+      Largest := Math.Max(Largest, S.Y2[I]);
+      while K > 0 do
+      begin
+        if S.Y2[Order[K - 1]] >= S.Y2[I] then
+          Break;
+        Order[K] := Order[K - 1];
+        Dec(K);
+      end;
+    end;
+    Order[K] := I;
+  end;
+  if Largest = 0.0 then
+    Largest := 1.0;
   Parts := TTextParts.Create;
   try
-    for I := 0 to High(S.X) do
+    for N := 0 to High(Order) do
     begin
+      I := Order[N];
       if Math.IsNan(S.X[I]) or Math.IsNan(S.Y[I]) then
         Continue;
       if (S.X[I] < X.Lo) or (S.X[I] > X.Hi) or (S.Y[I] < Y.Lo) or
@@ -1212,10 +1478,17 @@ begin
         Text := Text + #10;
       Parts.Append('<circle class="' + Look + ' f' + IntToStr(S.Slot) +
         '" cx="' + P(PlaceOf(X, S.X[I])) + '" cy="' + P(PlaceOf(Y, S.Y[I])) +
-        '" r="' + Radius + '">' + TitleOf(Text + XText(S.X[I]) + ', ' +
-        YText(S.Y[I])) + '</circle>');
+        '" r="');
+      Text := Text + XText(S.X[I]) + ', ' + YText(S.Y[I]);
+      if S.Y2 <> nil then
+      begin
+        Radius := P(RadiusOf(I));
+        Text := Text + #10'size ' + Number(S.Y2[I], nsPlain);
+      end;
+      Parts.Append(Radius + '">' + TitleOf(Text) + '</circle>');
       if S.Labels <> nil then
-        Parts.Append(LabelAt(I));
+        if S.Labels[I] <> '' then
+          Parts.Append(LabelAt(I));
     end;
     Result := Parts.Text;
   finally
@@ -1342,6 +1615,14 @@ begin
   Result := Result + BoxMarks(X, Y);
   for I := 0 to High(FReferences) do
   begin
+    if FReferences[I].Upright then
+    begin
+      At := PlaceOf(X, FReferences[I].Value);
+      Result := Result + LineAt(At, Y.A, At, Y.B, 'ref') + TextAt(At + 4.0,
+        Y.B + 10.0, FReferences[I].Name + ' ' + XText(FReferences[I].Value),
+        'halo');
+      Continue;
+    end;
     At := PlaceOf(Y, FReferences[I].Value);
     Result := Result + LineAt(X.A, At, X.B, At, 'ref') + TextAt(X.B - 2.0,
       At - 5.0, FReferences[I].Name + ' ' + YText(FReferences[I].Value),
@@ -1401,7 +1682,7 @@ var
   I, J, Column: Integer;
   At: Double;
   Next: array of Integer = nil;
-  Sorted: Boolean;
+  Sorted, Seen: Boolean;
   Parts: TTextParts;
 begin
   Cells := nil;
@@ -1414,13 +1695,23 @@ begin
         'median', 'upper quartile', 'high', 'outliers', 'values'), True));
       for I := 0 to High(FBoxes) do
         with FBoxes[I].Numbers do
+        begin
+          { a second look at the same values }
+          Seen := False;
+          for J := 0 to I - 1 do
+            Seen := Seen or ((FBoxes[J].Place = FBoxes[I].Place) and
+              (FBoxes[J].Numbers.Count = Count));
+          if Seen then
+            Continue;
           Parts.Append(RowOf(TStringArray.Create(FBoxes[I].Name, YText(Low),
             YText(Q1), YText(Median), YText(Q3), YText(High),
             IntToStr(Length(Outliers)), IntToStr(Count)), False));
+        end;
     end;
     for I := 0 to High(FReferences) do
       Parts.Append(RowOf(TStringArray.Create(FReferences[I].Name,
-        YText(FReferences[I].Value)), False));
+        IfThen(FReferences[I].Upright, XText(FReferences[I].Value),
+        YText(FReferences[I].Value))), False));
     { series in the order of X share their rows }
     Sorted := True;
     for I := 0 to High(FSeries) do
@@ -1475,6 +1766,8 @@ begin
             skBand: Cells := TStringArray.Create('x', 'low', 'high');
           else
             Cells := TStringArray.Create('x', 'y');
+            if Y2 <> nil then
+              Cells := TStringArray.Create('x', 'y', 'size');
           end;
           if (FXTitle <> '') and (Kind <> skBins) then
             Cells[0] := FXTitle;
@@ -1491,6 +1784,12 @@ begin
             if Kind = skBins then
               Cells := TStringArray.Create(XText(X[J]), XText(Y2[J]),
                 IntToStr(Round(Y[J])))
+            else if Kind = skPoints then
+            begin
+              Cells := TStringArray.Create(XText(X[J]), YText(Y[J]));
+              if Column = 3 then
+                Insert(Number(Y2[J], nsPlain), Cells, 2);
+            end
             else if Column = 3 then
               Cells := TStringArray.Create(XText(X[J]), YText(Y[J]),
                 YText(Y2[J]))

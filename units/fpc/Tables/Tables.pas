@@ -59,7 +59,7 @@ unit Tables;
 
   Time series (shifting, moving windows, resampling, date ranges) are in
   the unit TablesTime. Not here yet: row labels, MultiIndex columns, time
-  zones, Excel files.
+  zones. Excel files are in the unit ExcelX.
 
   Goldens: src/tables_goldens.py (pandas 2.2.3), and the older values
   in the test runner from a pure-Python reference run.

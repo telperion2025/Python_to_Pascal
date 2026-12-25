@@ -240,13 +240,27 @@ required before breadth elsewhere but may be revisited when scheduled.
   SciPy. **Forecasting added 2026-12-24** (Forecast, ForecastEts,
   ForecastArima, TablesForecast): exponential smoothing with AutoETS and
   ARIMA with AutoARIMA, checked against statsforecast 2.1.1 and
-  statsmodels. Not yet covered: Theta, TBATS and MSTL forecasts and the
-  error measures of the time series book. **Machine learning added
+  statsmodels. Theta, TBATS, MSTL, waves and intermittent demand followed on
+  2026-12-25 (ForecastTheta, ForecastTbats, ForecastSeasons,
+  ForecastIntermittent). **Machine learning added
   2026-12-25** (MachineLearning with MlLinear, MlTree, MlBoost, MlNgboost,
   MlCluster, MlSearch, MlInspect, NumpyRandom and TablesLearn): the models of
   chapters 8, 10 and 17 of that book, checked against scikit-learn 1.10,
   LightGBM 4.7, NGBoost 0.7, Optuna 5.1 and shap 0.54. Not covered:
-  classification.
+  classification. **Forecasting tools added 2026-12-25** (ForecastTools
+  with ForecastErrors, ForecastValidate, ForecastClean, ForecastTransform,
+  TablesFeatures, SeriesFeatures, ForecastCombine, ForecastSteps, ForecastConformal and
+  ForecastHierarchy): chapters 1 to 7, 9 and 17 to 20 of the forecasting
+  book, checked against pandas, SciPy, statsmodels, scikit-learn,
+  tsfel 0.3.0 and hierarchicalforecast 1.5.3. **Neural networks added 2026-12-25**
+  (NeuralNets with NeuralLayers, NeuralRecurrent, NeuralAttention,
+  NeuralTraining and NeuralSeries; NeuralForecast with NeuralBeats,
+  NeuralMixers, NeuralFormers and NeuralFusion): chapters 11 to 17 of that
+  book, checked against PyTorch 2.16 and neuralforecast 3.4.1. Not covered
+  from that book: its data set and downloads, training on a graphics
+  processor or several machines (Ray, the Auto models), the frameworks
+  around PyTorch (Lightning, PyTorch Tabular, Weights & Biases), and the
+  interactive plots.
   **Trading tools added 2026-12-24** (Indicators, TablesIndicators,
   Backtest, RiskMetrics, TablesBacktest): indicators, backtests from
   signals, walk-forward tests and risk measures of the trading book,
@@ -265,7 +279,8 @@ required before breadth elsewhere but may be revisited when scheduled.
   Twilio, HDF5 files and ArcticDB.
   **The six remaining Python books, begun 2026-12-25** (design patterns,
   cookbook, algorithmic thinking, data cleaning, Tkinter, object-oriented
-  programming): UnitTest with Mock, QueueX and Bz2X first.
+  programming): done 2026-12-25. [BOOKS.md](BOOKS.md) says for each chapter
+  which units take its place, and what is left out and why.
   **LLM client added 2026-12-25** (LLMClient, LLMTransport): chat,
   streaming and tool calls with Claude, OpenAI and servers that speak Chat
   Completions, such as Ollama. Not yet covered: images as input, helpers

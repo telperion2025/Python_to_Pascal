@@ -280,14 +280,9 @@ uses
   {$IFDEF UNIX}, BaseUnix, Unix, TermIO{$ENDIF}
   {$IFDEF WINDOWS}, Windows{$ENDIF};
 
-function HostPath: TPathLib;
-begin
-  {$IFDEF WINDOWS}
-  Result := NtPathLib;
-  {$ELSE}
-  Result := PosixPathLib;
-  {$ENDIF}
-end;
+var
+  { the path functions of this system }
+  HostPath: TPathLib;
 
 function ShutilPyRepr(const S: string): string;
 begin
@@ -3136,5 +3131,13 @@ begin
 end;
 
 initialization
+  {$IFDEF WINDOWS}
+  HostPath := OsPath.NtPathLib;
+  {$ELSE}
+  HostPath := OsPath.PosixPathLib;
+  {$ENDIF}
   InitRegistries;
+
+finalization
+  HostPath.Free;
 end.
