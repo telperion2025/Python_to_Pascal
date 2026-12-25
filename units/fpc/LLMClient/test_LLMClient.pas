@@ -1478,6 +1478,56 @@ begin
 end;
 {$ENDIF}
 
+{$IFDEF LINUX}
+{ ---- a server that does not take the connection ---- }
+
+procedure TestConnectTimeout;
+var
+  Listener: LongInt;
+  Waiting: LongInt;
+  Addr: TInetSockAddr;
+  Len: TSockLen;
+  C: TLLMClient;
+begin
+  { Linux leaves further connections unanswered once the queue is full }
+  Listener := fpSocket(AF_INET, SOCK_STREAM, 0);
+  Addr := Default(TInetSockAddr);
+  Addr.sin_family := AF_INET;
+  Addr.sin_addr := StrToNetAddr('127.0.0.1');
+  if (fpBind(Listener, @Addr, SizeOf(Addr)) <> 0) or
+    (fpListen(Listener, 0) <> 0) then
+    raise Exception.Create('the full server cannot listen');
+  Len := SizeOf(Addr);
+  fpGetSockName(Listener, @Addr, @Len);
+  Waiting := fpSocket(AF_INET, SOCK_STREAM, 0);
+  fpConnect(Waiting, @Addr, SizeOf(Addr));
+  C := TLLMClient.Create(lpChat, Format('http://127.0.0.1:%d/v1',
+    [ntohs(Addr.sin_port)]), 'm');
+  try
+    C.TimeoutSec := 0.5;
+    C.MaxRetries := 0;
+    if UseFcl then
+      C.Transport := TLLMFclTransport.Create;
+    try
+      C.Ask('Hi');
+      TestKit.Check(False, Backend + 'no connection');
+    except
+      on E: Exception do
+      begin
+        TestKit.CheckStr('ELLMTimeoutError', E.ClassName, Backend +
+          'no connection');
+        TestKit.Check(Pos('in 0.5 seconds', E.Message) > 0, Backend +
+          'no connection: ' + E.Message);
+      end;
+    end;
+  finally
+    C.Free;
+    CloseSocket(Waiting);
+    CloseSocket(Listener);
+  end;
+end;
+{$ENDIF}
+
 procedure TestAll;
 begin
   TestClaude;
@@ -1486,6 +1536,9 @@ begin
   TestChat;
   TestByHand;
   TestNetwork;
+  {$IFDEF LINUX}
+  TestConnectTimeout;
+  {$ENDIF}
 end;
 
 begin

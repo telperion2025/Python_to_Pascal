@@ -96,7 +96,7 @@ uses
   {$IFDEF LLM_SOCKETX}
   PyErrors, UrlParser, SocketX, Ssl, HttpClient,
   {$ENDIF}
-  dynlibs, ssockets, sslsockets, openssl, opensslsockets, fphttpclient;
+  Math, dynlibs, ssockets, sslsockets, openssl, opensslsockets, fphttpclient;
 
 function DefaultTransport: TLLMTransport;
 begin
@@ -468,7 +468,9 @@ begin
       Answer.FSink := Sink;
       Http.OnGetSocketHandler := @Call.MakeHandler;
       Http.AllowRedirect := False;
-      Http.ConnectTimeout := Round(Request.TimeoutSec * 1000);
+      { the FCL waits whole seconds for a connection and drops the rest, so
+        that half a second would be no wait at all }
+      Http.ConnectTimeout := Ceil(Request.TimeoutSec) * 1000;
       Http.IOTimeout := Round(Request.TimeoutSec * 1000);
       for I := 0 to High(Request.HeaderNames) do
         Http.AddHeader(Request.HeaderNames[I], Request.HeaderValues[I]);
@@ -488,8 +490,10 @@ begin
       begin
         if Answer.InSink then
           raise;
-        { a timeout is an ordinary read error here }
-        if GetTickCount64 - Answer.LastTick >= Request.TimeoutSec * 1000 then
+        { a timeout while reading is an ordinary read error here }
+        if ((E is ESocketError) and
+          (ESocketError(E).Code = seConnectTimeOut)) or
+          (GetTickCount64 - Answer.LastTick >= Request.TimeoutSec * 1000) then
           raise ELLMTimeoutError.CreateFmt('no answer from %s in %g seconds',
             [UrlHost(Request.Url), Request.TimeoutSec]);
         Text := E.Message;
