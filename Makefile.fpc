@@ -47,6 +47,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Encodings/Encodings \
     units/fpc/Enum/Enum \
     units/fpc/EventSourcing/EventSourcing \
+    units/fpc/ExcelX/ExcelX \
     units/fpc/Expat/Expat \
     units/fpc/FileCmp/FileCmp \
     units/fpc/FileInput/FileInput \
@@ -285,6 +286,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Encodings \
     -Fu./units/fpc/Enum \
     -Fu./units/fpc/EventSourcing \
+    -Fu./units/fpc/ExcelX \
     -Fu./units/fpc/Expat \
     -Fu./units/fpc/FileCmp \
     -Fu./units/fpc/FileInput \

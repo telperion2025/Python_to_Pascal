@@ -60,6 +60,8 @@ function TableFromCsv(const Text: string;
 function TableReadCsv(const FileName: string): TTable; overload;
 function TableReadCsv(const FileName: string;
   const Options: TTableCsvOptions): TTable; overload;
+{ whether pandas takes this text for a missing value }
+function TableIsMissingWord(const S: string): Boolean;
 { df.to_csv(index=False), lines ending in #10 }
 function TableToCsv(const T: TTable; Delimiter: Char = ','): string;
 procedure TableWriteCsv(const T: TTable; const FileName: string;
@@ -283,6 +285,11 @@ begin
   else
     Result := IndexOfText(More, S) >= 0;
   end;
+end;
+
+function TableIsMissingWord(const S: string): Boolean;
+begin
+  Result := IsMissingWord(S, nil);
 end;
 
 function BoolOf(const S: string; out Value: Int64): Boolean;

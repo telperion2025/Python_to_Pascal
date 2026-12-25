@@ -291,6 +291,7 @@ Repo units that are not ports of a stdlib module.
 | JsonSchemaX (extras) | usable | checks JSON against a JSON Schema, with the messages of jsonschema |
 | DataModels (extras) | usable | typed models that check and convert data, in the shape of pydantic |
 | InvokeX (extras) | usable | command line programs made of tasks, in the shape of invoke |
+| ExcelX | usable | Excel workbooks (.xlsx): cells, formats, formulas and tables in and out |
 | OnnxRuntime | experimental | binding to ONNX Runtime 1.20 C API; 17 checks |
 | MachineX | experimental | simulated MicroPython machine HAL |
 | HarnessX | experimental | telnet harness session layer |
