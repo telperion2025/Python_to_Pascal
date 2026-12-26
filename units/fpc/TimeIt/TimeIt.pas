@@ -95,15 +95,18 @@ uses
   PyErrors, GetOptX, StringX, FormatX, TimeX;
 
 {$IFDEF WINDOWS}
+{ the count of a fast clock, and how often it counts in a second }
 function QueryPerformanceCounter(out Count: Int64): LongBool;
   stdcall; external 'kernel32.dll';
 function QueryPerformanceFrequency(out Freq: Int64): LongBool;
   stdcall; external 'kernel32.dll';
 
+{ perf_counter(): seconds from a clock that never goes back }
 function DefaultTimer: Double;
 var
   C, F: Int64;
 begin
+  { no such clock: 0 }
   if not QueryPerformanceFrequency(F) or (F = 0) or
     not QueryPerformanceCounter(C) then
     Exit(0);
@@ -111,22 +114,27 @@ begin
 end;
 {$ELSE}
 type
+  { struct timespec of C, 64-bit }
   TTimespec = record
     Sec: Int64;
     Nsec: Int64;
   end;
 
+{ time by one of the clocks of the system }
 function libc_clock_gettime(Clk: Integer;
   TS: Pointer): Integer; cdecl;
   external 'c' name 'clock_gettime';
 
+{ perf_counter(): seconds from a clock that never goes back }
 function DefaultTimer: Double;
 var
   TS: TTimespec;
 begin
 {$ifdef darwin}
+  { number 6 is CLOCK_MONOTONIC on macOS }
   if libc_clock_gettime(6, @TS) <> 0 then
 {$else}
+  { and 1 on Linux }
   if libc_clock_gettime(1, @TS) <> 0 then
 {$endif}
     Exit(0);
@@ -134,6 +142,7 @@ begin
 end;
 {$ENDIF}
 
+{ nil for Stmt or Setup means there is nothing to do }
 constructor TTimer.Create(Stmt: TStmtProc;
   Setup: TStmtProc; TimerFunc: TTimerFunc);
 begin
@@ -143,18 +152,22 @@ begin
   FTimer := TimerFunc;
 end;
 
+{ read the clock }
 function TTimer.CallTimer: Double;
 begin
+  { none given: the usual one }
   if TMethod(FTimer).Code = nil then
     Exit(DefaultTimer);
   Result := FTimer();
 end;
 
+{ timeit(): seconds for Number calls of the statement }
 function TTimer.TimeIt(Number: Int64): Double;
 var
   T0, T1: Double;
   I: Int64;
 begin
+  { the preparation is not timed }
   if TMethod(FSetup).Code <> nil then
     FSetup();
   T0 := CallTimer();
@@ -165,6 +178,7 @@ begin
   Result := T1 - T0;
 end;
 
+{ repeat(): measure several times }
 function TTimer.RepeatTimes(RepeatCount: Int64;
   Number: Int64): TTimeResultArray;
 var
@@ -176,6 +190,7 @@ begin
     Result[I] := TimeIt(Number);
 end;
 
+{ autorange(): find a number of calls that takes at least 0.2 seconds }
 function TTimer.AutoRange(out Number: Int64;
   CallBack: TRangeCallback): Double;
 var
@@ -183,6 +198,7 @@ var
   Taken: Double;
 begin
   I := 1;
+  { try 1, 2, 5, 10, 20, 50 and so on }
   while True do
   begin
     for J := 1 to 3 do
@@ -194,8 +210,10 @@ begin
       else
         N := I * 5;
       Taken := TimeIt(N);
+      { tell the caller about each try }
       if TMethod(CallBack).Code <> nil then
         CallBack(N, Taken);
+      { long enough }
       if Taken >= 0.2 then
       begin
         Number := N;
@@ -206,6 +224,7 @@ begin
   end;
 end;
 
+{ the same without an object, as timeit.timeit() }
 function TimeitStmt(Stmt: TStmtProc;
   Setup: TStmtProc; TimerFunc: TTimerFunc;
   Number: Int64): Double;
@@ -220,6 +239,7 @@ begin
   end;
 end;
 
+{ and as timeit.repeat() }
 function RepeatStmt(Stmt: TStmtProc;
   Setup: TStmtProc; TimerFunc: TTimerFunc;
   RepeatCount: Int64; Number: Int64): TTimeResultArray;
@@ -307,6 +327,7 @@ const
 type
   TTimeItCommand = class
     Text: string;
+    { significant digits of the times }
     Precision: Integer;
     { index into UNIT_NAMES, -1 for None }
     TimeUnit: Integer;
@@ -315,16 +336,19 @@ type
     function FormatTime(Dt: Double): string;
   end;
 
+{ format(X, '.Ng') }
 function General(X: Double; Precision: Integer): string;
 begin
   Result := FormatX.FormatFloatGeneral(X, Precision, False, False);
 end;
 
+{ the time the processor worked for this program, without waiting }
 function TTimeItCommand.ProcessTime: Double;
 begin
   Result := TimeX.ProcessTime;
 end;
 
+{ one line for each try, shown with -v }
 procedure TTimeItCommand.OnRange(Number: Int64; TimeTaken: Double);
 var
   Plural: string;
@@ -336,11 +360,13 @@ begin
     General(TimeTaken, Precision) + ' secs'#10;
 end;
 
+{ a time with its unit }
 function TTimeItCommand.FormatTime(Dt: Double): string;
 var
   I: Integer;
 begin
   I := TimeUnit;
+  { no unit given: the largest one that the time reaches }
   if I < 0 then
   begin
     I := 0;
@@ -371,6 +397,8 @@ begin
   Result := Result + #10;
 end;
 
+{ what the command line of timeit.py does; Statement gives the code for a
+  source text }
 function TimeItOutput(const Args: array of string;
   Statement: TStatementFunc; out ErrorText: string; out ExitCode: Integer;
   TimerFunc: TTimerFunc): string;
@@ -389,6 +417,7 @@ var
   Raw: TTimeResultArray;
   Best, Worst: Double;
 
+  { pass is no work, all others come from the caller }
   function ProcOf(const Source: string): TStmtProc;
   begin
     Result := nil;
@@ -407,6 +436,7 @@ begin
     on E: EGetoptError do
     begin
       ExitCode := 2;
+      { this message goes to the output, as in Python }
       Exit(E.Message + #10'use -h/--help for command line help'#10);
     end;
   end;
@@ -414,6 +444,7 @@ begin
   Cmd := TTimeItCommand.Create;
   try
     Clock := nil;
+    { several arguments are the lines of one statement }
     Stmt := string.Join(#10, Rest);
     if Stmt = '' then
       Stmt := 'pass';
@@ -430,6 +461,7 @@ begin
           Number := IntOf(Opt.Value);
         '-s', '--setup':
           begin
+            { several setups are lines too }
             if HasSetup then
               Setup := Setup + #10;
             Setup := Setup + Opt.Value;
@@ -438,6 +470,7 @@ begin
         '-u', '--unit':
           begin
             Cmd.TimeUnit := -1;
+            { look the unit up }
             for I := 0 to High(UNIT_NAMES) do
               if UNIT_NAMES[I] = Opt.Value then
                 Cmd.TimeUnit := I;
@@ -451,6 +484,7 @@ begin
           end;
         '-r', '--repeat':
           begin
+            { at least one round }
             Repeats := IntOf(Opt.Value);
             if Repeats <= 0 then
               Repeats := 1;
@@ -459,16 +493,19 @@ begin
           Clock := @Cmd.ProcessTime;
         '-v', '--verbose':
           begin
+            { each further -v shows one digit more }
             if Verbose > 0 then
               Inc(Cmd.Precision);
             Inc(Verbose);
           end;
         '-h', '--help':
+          { the help text as print() with a comma writes it }
           Exit(DOC + ' ');
       end;
     if Setup = '' then
       Setup := 'pass';
     if TMethod(TimerFunc).Code <> nil then
+      { a timer from the caller wins over -p }
       Clock := TimerFunc;
 
     StmtProc := ProcOf(Stmt);
@@ -488,6 +525,7 @@ begin
       end;
       Raw := T.RepeatTimes(Repeats, Number);
     except
+      { an error in the statement itself }
       on E: Exception do
       begin
         ErrorText := ExcText(E);
@@ -496,6 +534,7 @@ begin
       end;
     end;
 
+    { all times, with -v only }
     if Verbose > 0 then
     begin
       Cmd.Text := Cmd.Text + 'raw times: ';
@@ -507,6 +546,7 @@ begin
       end;
       Cmd.Text := Cmd.Text + #10#10;
     end;
+    { the best and the worst time for one call }
     Best := Raw[0] / Number;
     Worst := Best;
     for I := 1 to High(Raw) do
@@ -522,6 +562,7 @@ begin
     Result := Cmd.Text + IntToStr(Number) + ' loop' + Plural +
       ', best of ' + IntToStr(Repeats) + ': ' + Cmd.FormatTime(Best) +
       ' per loop'#10;
+    { a wide spread means that something else disturbed the test }
     if Worst >= Best * 4 then
       { what warnings.warn_explicit shows }
       ErrorText := ':0: UserWarning: The test results are likely ' +
@@ -534,6 +575,7 @@ begin
   end;
 end;
 
+{ the same with the real command line }
 procedure TimeItMain(Statement: TStatementFunc);
 var
   Args: TStringArray;
@@ -542,6 +584,7 @@ var
 begin
   Args := nil;
   SetLength(Args, ParamCount);
+  { the parameters without the name of the program }
   for I := 1 to ParamCount do
     Args[I - 1] := ParamStr(I);
   Text := TimeItOutput(Args, Statement, ErrorText, Code);
@@ -550,6 +593,7 @@ begin
   Flush(Output);
   Write(ErrOutput, StringReplace(ErrorText, #10, LineEnding,
     [rfReplaceAll]));
+  { end the program with this code }
   if Code <> 0 then
     Halt(Code);
 end;

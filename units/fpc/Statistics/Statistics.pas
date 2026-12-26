@@ -175,6 +175,7 @@ var
 begin
   Count := Length(Data);
   SetLength(Devs, Count);
+  { the squares are summed without rounding errors }
   for I := 0 to Count - 1 do
     Devs[I] := Sqr(Data[I] - Xbar);
   SS := FSum(Devs);
@@ -189,6 +190,7 @@ procedure SSCentred(const Data: array of Double;
   out SS: Double; out C: Double; out Count: Integer);
 begin
   Count := Length(Data);
+  { nothing to divide by }
   if Count = 0 then
   begin
     SS := 0.0;
@@ -225,6 +227,7 @@ begin
   begin
     I := L;
     J := R;
+    { the value in the middle is the limit between the two parts }
     P := A[(L + R) div 2];
     repeat
       while A[I] < P do
@@ -239,6 +242,7 @@ begin
         Inc(I);
         Dec(J);
       end;
+    { all of the left part is now below all of the right part }
     until I > J;
     if (J - L) < (R - I) then
     begin
@@ -289,6 +293,7 @@ begin
   for I := 0 to N - 1 do
     Idx[I] := I;
   { insertion-sort the indices by data value; ties are averaged below }
+  { only the places move, the data stays as it is }
   for I := 1 to N - 1 do
   begin
     TmpIdx := Idx[I];
@@ -300,14 +305,17 @@ begin
     end;
     Idx[J + 1] := TmpIdx;
   end;
+  { the first rank minus one }
   RankBase := Start - 1.0;
   GroupStart := 0;
   while GroupStart < N do
   begin
+    { count how many are equal }
     GroupSize := 1;
     while (GroupStart + GroupSize < N) and
         (Data[Idx[GroupStart + GroupSize]] = Data[Idx[GroupStart]]) do
       Inc(GroupSize);
+    { the middle of the ranks that they cover }
     Rank := RankBase + (GroupSize + 1) / 2.0;
     for K := GroupStart to GroupStart + GroupSize - 1 do
       Result[Idx[K]] := Rank;
@@ -328,6 +336,7 @@ begin
   N := Length(Data);
   if N < 1 then
     raise EStatisticsError.Create('mean requires at least one data point');
+  { the exact sum, rounded only at the end }
   Result := FSum(Data) / N;
 end;
 
@@ -361,8 +370,10 @@ begin
     raise EStatisticsError.Create(
       'geometric mean requires a non-empty dataset containing positive numbers');
   SetLength(Logs, Length(Data));
+  { the sum of the logarithms replaces the product }
   for I := 0 to High(Data) do
   begin
+    { the logarithm needs a number above zero }
     if Data[I] <= 0 then
       raise EStatisticsError.Create(
         'geometric mean requires a non-empty dataset containing positive numbers');
@@ -410,6 +421,7 @@ begin
   SetLength(Recips, Length(Data));
   for I := 0 to High(Data) do
   begin
+    { without weight the value does not matter, not even zero }
     if Weights[I] = 0 then
       Recips[I] := 0.0
     else if Data[I] = 0 then
@@ -435,6 +447,7 @@ begin
   N := Length(S);
   if N = 0 then
     raise EStatisticsError.Create('no median for empty data');
+  { one in the middle, or the middle of two }
   if N mod 2 = 1 then
     Result := S[N div 2]
   else
@@ -487,6 +500,7 @@ begin
   L := X - Interval / 2.0;   { lower limit of the median interval }
   CF := I;                   { cumulative frequency of preceding interval }
   F := J - I;                { number of elements in the median interval }
+  { as if the values were spread evenly over the interval }
   Result := L + Interval * (N / 2 - CF) / F;
 end;
 
@@ -497,6 +511,7 @@ begin
   Multimode(Data, Modes);
   if Length(Modes) = 0 then
     raise EStatisticsError.Create('no mode for empty data');
+  { the first of several }
   Result := Modes[0];
 end;
 
@@ -509,6 +524,7 @@ var
   Distinct, MaxCount, I, J: Integer;
   Found: Boolean;
 begin
+  { the list of different values, in the order they came }
   SetLength(Modes, 0);
   Distinct := 0;
   SetLength(Values, Length(Data));
@@ -530,6 +546,7 @@ begin
       Inc(Distinct);
     end;
   end;
+  { no data at all }
   if Distinct = 0 then
     Exit;
   MaxCount := 0;
@@ -559,6 +576,7 @@ begin
   LD := Length(S);
   if LD < 2 then
     raise EStatisticsError.Create('must have at least two data points');
+  { the smallest and the largest are part of the whole }
   if Method = qmInclusive then
   begin
     M := LD - 1;
@@ -573,6 +591,7 @@ begin
     Exit;
   end;
   { qmExclusive }
+  { larger and smaller values are possible }
   M := LD + 1;
   for I := 1 to N - 1 do
   begin
@@ -599,6 +618,7 @@ begin
   SSCentred(Data, SS, C, Count);
   if Count < 2 then
     raise EStatisticsError.Create('variance requires at least two data points');
+  { one less, as the mean was made from the same data }
   Result := SS / (Count - 1);
 end;
 
@@ -610,6 +630,7 @@ begin
   SSWithCentre(Data, Xbar, SS, Count);
   if Count < 2 then
     raise EStatisticsError.Create('variance requires at least two data points');
+  { the same here, although the mean was given }
   Result := SS / (Count - 1);
 end;
 
@@ -623,6 +644,7 @@ begin
   if Count < 1 then
     raise EStatisticsError.Create(
       'pvariance requires at least one data point');
+  { the data is the whole, so divide by all of it }
   Result := SS / Count;
 end;
 
@@ -640,6 +662,7 @@ end;
 
 function Stdev(const Data: array of Double): Double;
 begin
+  { the root of the spread }
   Result := Sqrt(Variance(Data));
 end;
 
@@ -681,6 +704,7 @@ begin
   SetLength(DY, N);
   for I := 0 to N - 1 do
   begin
+    { how far each value is from the middle }
     DX[I] := X[I] - Xbar;
     DY[I] := Y[I] - Ybar;
   end;
@@ -707,6 +731,7 @@ begin
   if Method = cmRanked then
   begin
     { Spearman: replace data by ranks centred on zero (statistics.py). }
+    { now the middle of both is zero already }
     DX := RankData(X, (N - 1) / -2.0);
     DY := RankData(Y, (N - 1) / -2.0);
   end
@@ -722,6 +747,7 @@ begin
       DY[I] := Y[I] - Ybar;
     end;
   end;
+  { the common spread, divided by both single ones }
   Result := SumProd(DX, DY);
   SXX := SumProd(DX, DX);
   SYY := SumProd(DY, DY);
@@ -749,6 +775,7 @@ begin
   if Proportional then
   begin
     { CPython proportional mode: raw (uncentred) sums, fit through origin. }
+    { the line goes through zero }
     SXY := SumProd(X, Y);
     SXX := SumProd(X, X);
   end
@@ -772,6 +799,7 @@ begin
   if Proportional then
     Result.Intercept := 0.0
   else
+    { the line goes through the middle of the data }
     Result.Intercept := Ybar - Result.Slope * Xbar;
 end;
 
@@ -785,6 +813,7 @@ var
   Q, R, Num, Den: Double;
 begin
   Q := P - 0.5;
+  { near the middle one formula is enough }
   if System.Abs(Q) <= 0.425 then
   begin
     R := 0.180625 - Q * Q;
@@ -793,11 +822,13 @@ begin
     Result := Num / Den;
     Exit;
   end;
+  { use the smaller side, both sides are alike }
   if Q <= 0.0 then
     R := P
   else
     R := 1.0 - P;
   R := System.Sqrt(-System.Ln(R));
+  { two more formulas for the outer parts }
   if R <= 5.0 then
   begin
     R := R - 1.6;
@@ -811,12 +842,14 @@ begin
     Den := (((((((2.04426310338993978564e-15 * r + 1.42151175831644588870e-7) * r + 1.84631831751005468180e-5) * r + 7.86869131145613259100e-4) * r + 1.48753612908506148525e-2) * r + 1.36929880922735805310e-1) * r + 5.99832206555887937690e-1) * r + 1.0);
   end;
   Result := Num / Den;
+  { back to the left side }
   if Q < 0.0 then
     Result := -Result;
 end;
 
 function NormalDist(Mu: Double; Sigma: Double): TNormalDist;
 begin
+  { the comparison would fail for NaN }
   if (not MathX.IsNaN(Sigma)) and (Sigma < 0.0) then
     raise EStatisticsError.Create('sigma must be non-negative');
   Result.Mu := Mu;
@@ -834,6 +867,7 @@ begin
       'stdev requires at least two data points');
   Mu := FSum(Data) / Length(Data);
   SSWithCentre(Data, Mu, SS, Cnt);
+  { the mean and the spread of the data }
   Result.Mu := Mu;
   Result.Sigma := System.Sqrt(SS / (Length(Data) - 1));
 end;
@@ -843,6 +877,7 @@ var
   Var_: Double;
   Diff: Double;
 begin
+  { a very large spread }
   try
     Var_ := D.Sigma * D.Sigma;
   except
@@ -854,6 +889,7 @@ begin
       'pdf() not defined when sigma is zero');
   Diff := X - D.Mu;
   try
+    { the well known bell curve }
     Result := MathX.Exp(Diff * Diff / (-2.0 * Var_)) /
       System.Sqrt(MathX.Tau * Var_);
   except
@@ -869,6 +905,7 @@ begin
   if (not MathX.IsNaN(D.Sigma)) and (D.Sigma = 0.0) then
     raise EStatisticsError.Create(
       'cdf() not defined when sigma is zero');
+  { the distance in units of the spread }
   try
     Arg := (X - D.Mu) / (D.Sigma * System.Sqrt(2.0));
   except
@@ -885,9 +922,11 @@ begin
     Result := MathX.NaN;
     Exit;
   end;
+  { at both ends the value would be infinite }
   if (P <= 0.0) or (P >= 1.0) then
     raise EStatisticsError.Create(
       'p must be in the range 0.0 < p < 1.0');
+  { move and stretch the result for the standard curve }
   Result := D.Mu + NormalDistInvCdfStd(P) * D.Sigma;
 end;
 
@@ -900,6 +939,7 @@ begin
   for I := 1 to N - 1 do
   begin
     SetLength(Cuts, Length(Cuts) + 1);
+    { the ends of N parts that are equally likely }
     Cuts[High(Cuts)] := NormalDistInvCdf(D, I / N);
   end;
 end;
@@ -911,6 +951,7 @@ var
 begin
   XA := A;
   YA := B;
+  { put them into a fixed order, so that A and B may change places }
   if (not MathX.IsNaN(YA.Sigma)) and (not MathX.IsNaN(XA.Sigma)) and
       ((YA.Sigma < XA.Sigma) or
       ((YA.Sigma = XA.Sigma) and (YA.Mu < XA.Mu))) then
@@ -934,6 +975,7 @@ begin
       'overlap() not defined when sigma is zero');
   DV := YVar - XVar;
   DM := System.Abs(YA.Mu - XA.Mu);
+  { the same spread: the curves cross once }
   if DV = 0.0 then
   begin
     Result := 1.0 - MathX.Erf(DM / (2.0 * XA.Sigma *
@@ -943,9 +985,11 @@ begin
   try
     ACoeff := XA.Mu * YVar - YA.Mu * XVar;
     BCoeff := XA.Sigma * YA.Sigma *
+      { else they cross at two points }
       System.Sqrt(DM * DM + DV * MathX.Log(YVar / XVar));
     X1 := (ACoeff + BCoeff) / DV;
     X2 := (ACoeff - BCoeff) / DV;
+    { how much they differ between these points }
     Result := 1.0 - (System.Abs(NormalDistCdf(YA, X1) -
       NormalDistCdf(XA, X1)) +
       System.Abs(NormalDistCdf(YA, X2) - NormalDistCdf(XA, X2)));
@@ -971,6 +1015,7 @@ begin
   Result := nil;
   SetLength(Result, N);
   for I := 0 to N - 1 do
+    { one random number after the other }
     Result[I] := RandomX.Gauss(State, D.Mu, D.Sigma);
 end;
 
@@ -1015,6 +1060,7 @@ end;
 
 function NormalDistAdd(const A, B: TNormalDist): TNormalDist;
 begin
+  { the spreads add up like the sides of a right angle }
   Result := NormalDist(A.Mu + B.Mu, MathX.Hypot(A.Sigma, B.Sigma));
 end;
 
@@ -1036,6 +1082,7 @@ end;
 function NormalDistMul(const D: TNormalDist; C: Double): TNormalDist;
 begin
   try
+    { the spread is never negative }
     Result := NormalDist(D.Mu * C, D.Sigma * System.Abs(C));
   except
     on EOverflow do
@@ -1048,6 +1095,7 @@ end;
 
 function NormalDistDiv(const D: TNormalDist; C: Double): TNormalDist;
 begin
+  { Pascal would raise another error }
   if (not MathX.IsNaN(C)) and (C = 0.0) then
     raise EStatisticsError.Create('division by zero');
   try
@@ -1068,6 +1116,7 @@ end;
 
 function NormalDistEqual(const A, B: TNormalDist): Boolean;
 begin
+  { NaN is not equal to anything }
   if MathX.IsNaN(A.Mu) or MathX.IsNaN(B.Mu) or
       MathX.IsNaN(A.Sigma) or MathX.IsNaN(B.Sigma) then
   begin

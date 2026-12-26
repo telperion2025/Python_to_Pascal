@@ -141,6 +141,7 @@ begin
     FRoot := TToplevel.Create(AMaster, ['class_', AClassName])
   else
     FRoot := TToplevel.Create(AMaster);
+  { the window is the owner of the dialog object }
   SetOwner(FRoot);
   if Title <> '' then
   begin
@@ -148,19 +149,23 @@ begin
     FRoot.IconName(Title);
   end;
   SetupDialogWindow(FRoot);
+  { the text, with a width that fits it }
   FMessage := TMessage.Create(FRoot, ['text', Text, 'aspect', 400]);
   FMessage.Pack(['expand', 1, 'fill', 'both']);
   FFrame := TFrame.Create(FRoot);
   FFrame.Pack;
+  { closing the window in some other way gives the default }
   FNum := ADefault;
   FCancel := ACancel;
   FDefault := ADefault;
   FRoot.Bind('<Return>', @ReturnEvent);
   for N := 0 to High(Buttons) do
   begin
+    { each button knows its number }
     B := TButton.Create(FFrame, ['text', Buttons[N], 'command',
       TkPartial(@ButtonPressed, [N])]);
     if N = ADefault then
+      { a border shows which one the Return key takes }
       B.Config(['relief', 'ridge', 'borderwidth', 8]);
     B.Pack(['side', 'left', 'fill', 'both', 'expand', 1]);
   end;
@@ -183,8 +188,10 @@ end;
 
 function TSimpleDialog.Go: Integer;
 begin
+  { only a visible window can take the grab }
   FRoot.WaitVisibility;
   FRoot.GrabSet;
+  { the loop runs until Done is called }
   FRoot.MainLoop;
   FRoot.DestroyWidget;
   Result := FNum;
@@ -192,6 +199,7 @@ end;
 
 procedure TSimpleDialog.ReturnEvent(Event: TTkEvent);
 begin
+  { no default: Return is not allowed }
   if FDefault < 0 then
     FRoot.Bell
   else
@@ -200,6 +208,7 @@ end;
 
 procedure TSimpleDialog.WmDeleteWindow;
 begin
+  { no button for Cancel: the window cannot be closed }
   if FCancel < 0 then
     FRoot.Bell
   else
@@ -226,6 +235,7 @@ var
 begin
   AMaster := AParent;
   if AMaster = nil then
+  { without a parent, a hidden root is made for the dialog }
   begin
     AMaster := GetTempRoot;
     if TTk(AMaster).Temporary then
@@ -241,9 +251,11 @@ begin
   if ATitle <> '' then
     Title(ATitle);
   SetupDialogWindow(Self);
+  { no answer yet }
   FParent := AParent;
   Value := TkNone;
   BodyFrame := TFrame.Create(Self);
+  { descendants put their widgets into the body }
   FInitialFocus := Body(BodyFrame);
   BodyFrame.Pack(['padx', 5, 'pady', 5]);
   ButtonBox;
@@ -255,6 +267,7 @@ begin
   { wait for window to appear on screen before calling grab_set }
   WaitVisibility;
   GrabSet;
+  { this returns when the dialog has been closed }
   WaitWindow(Self);
 end;
 
@@ -262,6 +275,7 @@ destructor TDialog.Destroy;
 var
   Temp: TTk;
 begin
+  { the root must go after this window, which is its child }
   Temp := FTempRoot;
   FTempRoot := nil;
   inherited Destroy;
@@ -272,6 +286,7 @@ procedure TDialog.DestroyWidget;
 begin
   FInitialFocus := nil;
   inherited DestroyWidget;
+  { a root made for the dialog ends with it }
   if FTempRoot <> nil then
     FTempRoot.DestroyWidget;
 end;
@@ -306,6 +321,7 @@ begin
   Withdraw;
   UpdateIdleTasks;
   try
+    { the window goes in any case }
     Apply;
   finally
     Cancel;
@@ -334,6 +350,7 @@ end;
 { N // 2 }
 function Half(N: Integer): Integer;
 begin
+  { rounds down, also for a negative number }
   Result := SarLongint(N, 1);
 end;
 
@@ -346,6 +363,7 @@ var
 begin
   { Remain invisible while we figure out the geometry }
   W.Withdraw;
+  { the size is known only when Tk has laid out the window }
   { Actualize geometry information }
   W.UpdateIdleTasks;
   MinWidth := W.WinfoReqWidth;
@@ -354,6 +372,7 @@ begin
   MaxHeight := W.WinfoVRootHeight;
   if (Parent <> nil) and Parent.WinfoIsMapped then
   begin
+    { in the middle of the parent, but not over the edge of the screen }
     X := Parent.WinfoRootX + Half(Parent.WinfoWidth - MinWidth);
     Y := Parent.WinfoRootY + Half(Parent.WinfoHeight - MinHeight);
     VRootX := W.WinfoVRootX;
@@ -368,6 +387,7 @@ begin
   end
   else
   begin
+    { in the middle of the screen }
     X := Half(W.WinfoScreenWidth - MinWidth);
     Y := Half(W.WinfoScreenHeight - MinHeight);
   end;
@@ -379,6 +399,7 @@ end;
 
 procedure SetupDialogWindow(W: TToplevel);
 begin
+  { the way to mark a dialog differs among the systems }
   if W.WindowingSystem = 'aqua' then
     W.Tk.Call(['::tk::unsupported::MacWindowStyle', 'style', W,
       'moveableModal', ''])
@@ -394,6 +415,7 @@ var
   Cnf: TTkValue;
   AParent: TMisc;
 
+  { takes an option out of Cnf; None if it is not there }
   function Take(const Key: string): TTkValue;
   begin
     Result := TkNone;
@@ -413,6 +435,7 @@ begin
   if AKind = qkString then
     FShow := Take('show');
   AParent := Take('parent').O as TMisc;
+  { what is left over is not known here }
   if Cnf.Count > 0 then
     raise EPyTypeError.Create('unexpected keyword argument ''' +
       Cnf.KeyAt(0) + '''');
@@ -421,6 +444,7 @@ end;
 
 procedure TQueryDialog.DestroyWidget;
 begin
+  { the widgets are gone after this }
   FEntry := nil;
   inherited DestroyWidget;
 end;
@@ -433,10 +457,12 @@ begin
   FEntry.Grid(['row', 1, 'padx', 5, 'sticky', 'we']);
   if not FInitialValue.IsNone then
   begin
+    { the old value is selected, so that typing replaces it }
     FEntry.Insert(0, FInitialValue.AsStr);
     FEntry.SelectRange(0, 'end');
   end;
   if not FShow.IsNone then
+    { for passwords: this character is shown instead of the text }
     FEntry.Configure(['show', FShow]);
   Result := FEntry;
 end;
@@ -444,6 +470,7 @@ end;
 function TQueryDialog.GetResult: TTkValue;
 begin
   case FKind of
+    { both raise an error for a text that is no number }
     qkInteger: Result := GetInt(FEntry.Get);
     qkFloat: Result := GetDouble(FEntry.Get);
   else
@@ -470,6 +497,7 @@ var
   Res: TTkValue;
 begin
   Result := False;
+  { the dialog stays open after each of these messages }
   try
     Res := GetResult;
   except
@@ -492,6 +520,7 @@ begin
       FMaxValue.AsStr + '. Please try again.', ['parent', Self]);
     Exit;
   end;
+  { the answer, read when the dialog has closed }
   Value := Res;
   Result := True;
 end;
@@ -503,6 +532,7 @@ var
 begin
   D := TQueryDialog.Create(Kind, Title, Prompt, Pairs);
   try
+    { None if the user has cancelled }
     Result := D.Value;
   finally
     D.Free;

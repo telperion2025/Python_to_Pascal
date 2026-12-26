@@ -11,6 +11,8 @@ program datacleaning_demo;
 uses
   SysUtils, Tables, TablesText;
 
+{ every fault here is common: blanks around a name, capitals, words in a
+  column of numbers, empty fields, a row that is there twice }
 const
   Readings =
     'id,Station,Date,Temp,Rain,Status'#10 +
@@ -23,22 +25,26 @@ const
     '6,South,2024-02-05,,0.1,no reading'#10 +
     '7,west,2024-02-06,5.2,0.3,ok'#10 +
     '8,south,2024-02-06,71.0,0.0,ok'#10;
+  { with semicolons, and with dates in words }
   Stations =
     'station;height;opened'#10 +
     'north;240;12 March 1998'#10 +
     'south;15;1 July 2005'#10 +
     'east;80;not known'#10;
+  { one row for each person and the years side by side }
   Wages =
     'person,wage17,wage18,job17,job18'#10 +
     'ann,31000,32500,clerk,clerk'#10 +
     'bob,28000,,cook,'#10;
 
+{ a title and the table below it }
 procedure Show(const Title: string; const T: TTable);
 begin
   WriteLn(Title);
   WriteLn(TablesText.TableToText(T));
 end;
 
+{ a new column from two others, row by row }
 function IsColdAndWet(const T: TTable; Row: Integer): string;
 begin
   Result := 'no';
@@ -47,6 +53,7 @@ begin
     Result := 'yes';
 end;
 
+{ the steps in the order in which they depend on each other }
 procedure CleanReadings(out T: TTable);
 var
   Middle, Spread: Double;
@@ -58,6 +65,7 @@ begin
   Show('As read, df.info():', TablesText.TableInfo(T));
   Show('df.isnull().sum():', Tables.TableMissingCounts(T));
 
+  { names of columns are easier to type in small letters }
   { df.columns = df.columns.str.lower(); df.drop_duplicates() }
   Tables.TableRenameWith(T, @LowerCase);
   T := Tables.TableDropDuplicates(T, []);
@@ -65,6 +73,7 @@ begin
   { df.station.str.strip().str.lower() }
   TablesText.TableTextStrip(T, 'station', 'station');
   TablesText.TableTextLower(T, 'station', 'station');
+  { True: a text that is no number becomes a missing value }
   { pd.to_numeric(df.temp, errors='coerce') }
   Tables.TableToNumeric(T, 'temp', True);
 
@@ -72,6 +81,7 @@ begin
   Spread := Tables.TableColumnQuantile(T, 'temp', 0.75) -
     Tables.TableColumnQuantile(T, 'temp', 0.25);
   Middle := Tables.TableColumnMedian(T, 'temp');
+  { not between the two limits, and not missing }
   Outliers := Tables.MaskNot(Tables.TableBetween(T, 'temp',
     Middle - 2.0 * Spread, Middle + 2.0 * Spread));
   Outliers := Tables.MaskAnd(Outliers, Tables.TableNotNull(T, 'temp'));
@@ -79,14 +89,18 @@ begin
   Tables.TableSetMissingWhere(T, Outliers, 'temp');
 
   { df.temp.fillna(df.groupby('station').temp.transform('mean')) }
+  { the mean of its station goes into a column of its own, which is only
+    needed for the next step }
   Tables.TableGroupTransform(T, 'mean', ['station'], 'temp', gaMean);
   Tables.TableFillMissingFrom(T, 'temp', 'mean');
   Tables.TableDropColumn(T, 'mean');
+  { no rain was written down, so there was none }
   Tables.TableFillMissing(T, 'rain', 0.0);
   Tables.TableApplyText(T, 'coldwet', @IsColdAndWet);
   Show('Cleaned:', T);
 end;
 
+{ four views of the clean table }
 procedure Summarise(const T: TTable);
 var
   Specs: TTableAggs;
@@ -98,16 +112,19 @@ begin
   { df.groupby(['month', 'station']).agg(dict) }
   Monthly := Tables.TableCopy(T);
   Tables.TableAddDatePart(Monthly, 'month', 'date', dpMonth);
+  { each entry: the column, what to do with it, the name of the result }
   Specs := nil;
   Tables.TableAggAdd(Specs, 'temp', gaMean, 'temp');
   Tables.TableAggAdd(Specs, 'rain', gaSum, 'rain');
   Tables.TableAggAdd(Specs, 'id', gaCount, 'days');
   Show('By month and station:',
     Tables.TableGroupAggList(Monthly, ['month', 'station'], Specs));
+  { months side by side }
   Show('df.pivot_table(...):',
     Tables.TablePivotTable(Monthly, ['station'], 'month', 'rain', gaSum));
 end;
 
+{ joins the number of readings with the facts about the stations }
 procedure Combine(const T: TTable);
 var
   Options: TTableCsvOptions;
@@ -117,8 +134,11 @@ begin
   Options.Delimiter := ';';
   Places := TablesText.TableFromCsv(Stations, Options);
   { pd.to_datetime(df.opened, format='%d %B %Y', errors='coerce') }
+  { True: a text that is no date becomes a missing value }
   TablesText.TableToDates(Places, 'opened', '%d %B %Y', True);
   Sizes := Tables.TableGroupSize(T, ['station']);
+  { outer keeps stations that are in one of the tables only; the last column
+    tells in which }
   Places := Tables.TableMerge(Sizes, Places, ['station'],
     jkOuter, True);
   Show('pd.merge(..., how=''outer'', indicator=True):', Places);
@@ -133,6 +153,7 @@ begin
   Combine(T);
   T := TablesText.TableFromCsv(Wages);
   Show('pd.wide_to_long(...):',
+    { a row for each person and year }
     Tables.TableWideToLong(T, ['wage', 'job'], ['person'], 'year'));
   WriteLn('df.to_csv(index=False):');
   Write(TablesText.TableToCsv(T));

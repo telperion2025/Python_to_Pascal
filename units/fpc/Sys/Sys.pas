@@ -322,6 +322,7 @@ uses
 
 {$I sys_tables.inc}
 
+{ the version of Python that this library follows }
 const
   VERSION_MAJOR = 3;
   VERSION_MINOR = 12;
@@ -331,6 +332,7 @@ const
 
 { ---- SystemExit, RecursionError ---- }
 
+{ sys.exit() without a code: status 0 and no message }
 constructor ESystemExit.CreateNone;
 begin
   inherited Create('');
@@ -351,6 +353,7 @@ begin
   Text := AText;
 end;
 
+{ the class name that Python would show }
 function ESystemExit.PyName: string;
 begin
   Result := 'SystemExit';
@@ -361,8 +364,10 @@ begin
   Result := 'RecursionError';
 end;
 
+{ the fields and values that Python shows as named tuples }
 { ---- the struct sequences ---- }
 
+{ -1, 0 or 1 }
 function CompareInt(A, B: Integer): Integer;
 begin
   if A < B then
@@ -371,6 +376,7 @@ begin
     Result := Ord(A > B);
 end;
 
+{ field by field, as Python compares tuples }
 function TVersionInfo.Compare(const Other: TVersionInfo): Integer;
 begin
   Result := CompareInt(Major, Other.Major);
@@ -384,6 +390,7 @@ begin
     Result := CompareInt(Serial, Other.Serial);
 end;
 
+{ the usual test: sys.version_info >= (3, 12) }
 function TVersionInfo.AtLeast(AMajor, AMinor: Integer): Boolean;
 begin
   Result := (Major > AMajor) or ((Major = AMajor) and (Minor >= AMinor));
@@ -400,6 +407,7 @@ function TImplementation.Repr: string;
 var
   Tag: string;
 begin
+  { there is no cache tag here, as nothing is compiled to .pyc files }
   Tag := 'None';
   if HasCacheTag then
     Tag := PythonReprStr(CacheTag);
@@ -445,6 +453,7 @@ begin
     PythonReprStr(Lock) + ', version=' + V + ')';
 end;
 
+{ the numbers and booleans are shown as Python shows them }
 function TSysFlags.Repr: string;
 const
   Bools: array[Boolean] of string = ('False', 'True');
@@ -462,6 +471,7 @@ end;
 
 function SysVersion: string;
 begin
+  { the compiler takes the place of the C compiler in the text }
   Result := Format('%d.%d.%d (default) [Free Pascal ' +
     {$I %FPCVERSION%} + ']', [VERSION_MAJOR, VERSION_MINOR, VERSION_MICRO]);
 end;
@@ -471,6 +481,7 @@ begin
   Result := CopyrightText;
 end;
 
+{ the version of the Python language and library that is followed }
 function SysVersionInfo: TVersionInfo;
 begin
   Result.Major := VERSION_MAJOR;
@@ -480,6 +491,7 @@ begin
   Result.Serial := 0;
 end;
 
+{ the implementation is Free Pascal, with the version of the compiler }
 function SysImplementation: TImplementation;
 const
   Text: string = {$I %FPCVERSION%};
@@ -501,6 +513,7 @@ begin
     LongWord(Result.Version.Micro) shl 8 or $F0;
 end;
 
+{ the constants of float.h for a double }
 function SysFloatInfo: TFloatInfo;
 begin
   Result.Max := 1.7976931348623157e+308;
@@ -516,6 +529,7 @@ begin
   Result.Rounds := 1;
 end;
 
+{ the values of a 64-bit build of CPython }
 function SysIntInfo: TIntInfo;
 begin
   Result.BitsPerDigit := 30;
@@ -527,6 +541,7 @@ end;
 function SysHashInfo: THashInfo;
 begin
   Result.Width := 64;
+  { 2^61 - 1, the prime that hashes of numbers are taken by }
   Result.Modulus := (Int64(1) shl 61) - 1;
   Result.Inf := 314159;
   Result.Nan := 0;
@@ -554,6 +569,7 @@ var
 begin
   Result.HasVersion := False;
   Result.Version := '';
+{ the names that CPython gives to the threads of each system }
 {$IF DEFINED(WINDOWS)}
   Result.Name := 'nt';
   Result.Lock := 'None';
@@ -567,6 +583,7 @@ begin
 {$ENDIF}
 {$IFDEF LINUX}
   Buf[0] := #0;
+  { the C library tells which thread library it has }
   Len := c_confstr(CS_GNU_LIBPTHREAD_VERSION, @Buf[0], SizeOf(Buf));
   if (Len > 1) and (Len < SizeOf(Buf)) then
   begin
@@ -578,6 +595,7 @@ end;
 
 {$IFDEF WINDOWS}
 type
+  { the names and sizes must be those of the Windows header }
   { OSVERSIONINFOEXW }
   TOsVersion = record
     Size, Major, Minor, Build, Platform: LongWord;
@@ -596,6 +614,7 @@ function k_CommandLineToArgv(Line: PWideChar; out Count: LongInt):
 function SysGetWindowsVersion: TWindowsVersion;
 var
   V, Real: TOsVersion;
+{ the version twice: what the program is told, and the real one }
 begin
   V := Default(TOsVersion);
   V.Size := SizeOf(V);
@@ -631,6 +650,7 @@ begin
 end;
 {$ENDIF}
 
+{ a copy, so that the caller cannot change the table }
 function SysStdlibModuleNames: TStringArray;
 var
   I: Integer;
@@ -645,6 +665,7 @@ function SysIsStdlibModule(const Name: string): Boolean;
 var
   Lo, Hi, Mid, C: Integer;
 begin
+  { a binary search, as the names are sorted }
   Lo := 0;
   Hi := High(StdlibNames);
   while Lo <= Hi do
@@ -661,6 +682,7 @@ begin
   Result := False;
 end;
 
+{ texts are UTF-8 everywhere in this library }
 function SysGetDefaultEncoding: string;
 begin
   Result := 'utf-8';
@@ -673,6 +695,7 @@ end;
 
 function SysGetFileSystemEncodeErrors: string;
 begin
+{ the ways to keep names that are no valid text differ by system }
 {$IFDEF WINDOWS}
   Result := 'surrogatepass';
 {$ELSE}
@@ -680,6 +703,7 @@ begin
 {$ENDIF}
 end;
 
+{ text streams on the three descriptors, in place of the RTL's files }
 { ---- the standard streams ---- }
 
 type
@@ -691,10 +715,12 @@ type
     function TryName(out AName, ARepr: string): Boolean; override;
   end;
 
+{ the streams made at the start: input, output, errors }
 var
   Std: array[0..2] of TTextIOWrapper;
   Finalizing: Boolean = False;
 
+{ the stream shows a name such as <stdin>, not its number }
 function TStdFile.TryName(out AName, ARepr: string): Boolean;
 begin
   AName := FStdName;
@@ -703,6 +729,7 @@ begin
 end;
 
 { is_valid_fd }
+{ a program can be started with a standard stream closed }
 function IsValidFd(Fd: Integer): Boolean;
 {$IFDEF WINDOWS}
 const
@@ -711,6 +738,7 @@ const
 var
   H: THandle;
 begin
+  { without a console Windows gives no handle }
   H := GetStdHandle(Numbers[Fd]);
   Result := (H <> 0) and (H <> INVALID_HANDLE_VALUE);
 end;
@@ -720,6 +748,7 @@ begin
 end;
 {$ENDIF}
 
+{ how input and output treat bytes that are no text }
 { config_get_stdio_errors }
 function StdioErrors: string;
 {$IFDEF WINDOWS}
@@ -730,11 +759,13 @@ end;
 var
   Loc: string;
 begin
+  { the first of these that is set names the locale }
   Loc := SysUtils.GetEnvironmentVariable('LC_ALL');
   if Loc = '' then
     Loc := SysUtils.GetEnvironmentVariable('LC_CTYPE');
   if Loc = '' then
     Loc := SysUtils.GetEnvironmentVariable('LANG');
+  { without a real locale, bytes that are no text pass through unchanged }
   case Loc of
     '', 'C', 'POSIX', 'C.UTF-8', 'C.utf8', 'UTF-8':
       Result := 'surrogateescape';
@@ -744,6 +775,7 @@ begin
 end;
 {$ENDIF}
 
+{ one standard stream: file, buffer and text layer; nil if it is not open }
 { create_stdio }
 function CreateStdio(Fd: Integer; WriteMode: Boolean; const Name,
   Errors: string): TTextIOWrapper;
@@ -773,6 +805,7 @@ begin
     { stdin: lines end at '\n'; stdout, stderr: nothing is translated }
     Newline := #10;
 {$ENDIF}
+    { stderr always sends each line at once, the others only to a terminal }
     Result := TTextIOWrapper.Create(Buf, 'utf-8', Errors, Newline,
       (Fd = 2) or Raw.IsATTY);
   except
@@ -780,6 +813,7 @@ begin
     begin
       { such as a directory: Python does not start then; here the program
         goes on without the stream }
+      { the outer layer owns the inner one }
       if Buf <> nil then
         Buf.Free
       else
@@ -793,6 +827,7 @@ begin
     Result.SetMode('r');
 end;
 
+{ the streams of the start, as sys.__stdin__ and the others }
 function SysStdin0: TTextIOWrapper;
 begin
   Result := Std[0];
@@ -808,6 +843,7 @@ begin
   Result := Std[2];
 end;
 
+{ errors while reporting an error are of no use }
 { PySys_WriteStderr }
 procedure WriteStderr(const S: string);
 begin
@@ -820,6 +856,7 @@ begin
   end;
 end;
 
+{ False if something could not be written }
 { flush_std_files }
 function FlushStdFiles: Boolean;
 begin
@@ -839,8 +876,10 @@ begin
     end;
 end;
 
+{ the RTL keeps the exceptions being handled in RaiseList }
 { ---- the exception that is being handled ---- }
 
+{ type name, object and traceback of one entry }
 function ExcInfoOf(P: PExceptObject): TExcInfo;
 var
   Value: TExcValue;
@@ -858,6 +897,7 @@ begin
   end;
 end;
 
+{ the innermost exception that is being handled, or nil }
 function SysException: TObject;
 begin
   Result := nil;
@@ -872,6 +912,7 @@ end;
 
 { ---- exit ---- }
 
+{ the exception unwinds the program, so that finally blocks run }
 procedure SysExit;
 begin
   { DOWNPORT: raise -> error code }
@@ -895,6 +936,7 @@ begin
   Result := Finalizing;
 end;
 
+{ no code means 0, a number is the status, a text is printed and gives 1 }
 { _Py_HandleSystemExit: is it one, and with which status does it end }
 function HandleSystemExit(Obj: TObject; out Status: Integer): Boolean;
 var
@@ -902,9 +944,11 @@ var
   Text: string;
 begin
   Status := 0;
+  { by name, as another unit may have a class of its own for it }
   if not (Obj is EPyError) or (EPyError(Obj).PyName <> 'SystemExit') then
     Exit(False);
   Result := True;
+  { the RTL buffers WriteLn; flush it before the message }
   Flush(Output);
   if Obj is ESystemExit then
   begin
@@ -930,6 +974,7 @@ begin
   Status := 1;
 end;
 
+{ the default hook: the traceback on standard error }
 procedure SysExceptHook0(const Exc: TExcInfo);
 var
   Value: TExcValue;
@@ -958,12 +1003,14 @@ begin
   Value := ExcValueOf(Exception(SysException));
   try
     Last := Value;
+    { the errors raised before the report stay as the context }
     P := RaiseList^.Next;
     while (P <> nil) and (P <> Reported) and (Last.Context <> nil) do
     begin
       Last := Last.Context;
       P := P^.Next;
     end;
+    { cut the chain where the reported exception begins }
     Last.Context := nil;
     PrintException(Value, NoLimit, SysStderr);
     SysStderr.Flush;
@@ -972,6 +1019,7 @@ begin
   end;
 end;
 
+{ decides the exit status and calls the hook }
 { _PyErr_PrintEx for an exception that nothing has caught }
 procedure PrintUnhandled(P: PExceptObject; out Status: Integer);
 var
@@ -982,11 +1030,13 @@ begin
   if HandleSystemExit(TObject(P^.FObject), Status) then
     Exit;
   Status := 1;
+  { as in Python, sys.last_exc keeps the exception }
   Info := ExcInfoOf(P);
   FreeAndNil(LastExc);
   LastExc := ExcValueOf(Exception(Info.Value));
   Hook := SysExceptHook;
   try
+    { audit hooks may stop the report by raising RuntimeError }
     SysAudit('sys.excepthook', [CodePointer(Hook), Info.TypeName,
       Info.Value]);
   except
@@ -1003,6 +1053,7 @@ begin
     Exit;
   end;
   try
+    { a hook that fails is reported, then the first exception as usual }
     Hook(Info);
   except
     if HandleSystemExit(SysException, HookStatus) then
@@ -1018,6 +1069,7 @@ begin
 end;
 
 { takes the place of the run-time library's report of an exception }
+{ ExceptProc of System, called for what no handler has caught }
 procedure UnhandledException(Obj: TObject; Addr: CodePointer;
   FrameCount: LongInt; Frames: PCodePointer);
 var
@@ -1026,6 +1078,7 @@ var
   P: PExceptObject;
 begin
   P := RaiseList;
+  { the list may lack the object, so make an entry for it }
   if (P = nil) or (TObject(P^.FObject) <> Obj) then
   begin
     Dummy := Default(TExceptObject);
@@ -1036,11 +1089,13 @@ begin
     P := @Dummy;
   end;
   PrintUnhandled(P, Status);
+  { ends the program; the finalizations still run }
   Halt(Status);
 end;
 
 { ---- unraisable exceptions ---- }
 
+{ for errors that cannot be raised, such as those in a destructor }
 { write_unraisable_exc_file }
 procedure SysUnraisableHook0(const Args: TUnraisableHookArgs);
 var
@@ -1050,6 +1105,7 @@ begin
   if SysStderr = nil then
     Exit;
   Text := '';
+  { first the line that says where it happened }
   if Args.ObjectRepr <> '' then
   begin
     if Args.ErrMsg <> '' then
@@ -1077,6 +1133,7 @@ begin
   end;
 end;
 
+{ passes the exception being handled to the hook }
 { _PyErr_WriteUnraisableMsg }
 procedure SysWriteUnraisable(const ObjectRepr, ErrMsg: string);
 var
@@ -1090,6 +1147,7 @@ begin
   try
     SysAudit('sys.unraisablehook', [CodePointer(Hook), @Args]);
   except
+    { an audit hook failed: report its error with the default hook }
     Args.Exc := SysExcInfo;
     Args.ErrMsg := 'Exception ignored in audit hook';
     Args.ObjectRepr := '';
@@ -1112,6 +1170,7 @@ begin
   end;
 end;
 
+{ programs can watch events by adding hooks }
 { ---- audit events ---- }
 
 type
@@ -1121,9 +1180,11 @@ type
   end;
 
 var
+  { guards the hooks and the interned strings }
   Lock: TRTLCriticalSection;
   AuditHooks: array of TAuditEntry;
 
+{ calls all hooks; one that raises stops the event }
 procedure SysAudit(const Event: string; const Args: array of const);
 var
   Hooks: array of TAuditEntry;
@@ -1131,6 +1192,7 @@ var
 begin
   if AuditHooks = nil then
     Exit;
+  { only the reference to the array is copied; it is never changed in place }
   EnterCriticalSection(Lock);
   Hooks := AuditHooks;
   LeaveCriticalSection(Lock);
@@ -1141,6 +1203,7 @@ begin
       Hooks[I].Method(Event, Args);
 end;
 
+{ one entry holds a plain procedure or a method }
 procedure AddAuditEntry(const Entry: TAuditEntry);
 var
   Hooks: array of TAuditEntry;
@@ -1191,11 +1254,13 @@ begin
   AddAuditEntry(Entry);
 end;
 
+{ only code that calls the two procedures below is counted }
 { ---- recursion ---- }
 
 var
   RecursionLimit: Integer = 1000;
 
+{ each thread has its own depth }
 threadvar
   RecursionDepth: Integer;
 
@@ -1220,6 +1285,7 @@ begin
   RecursionLimit := Limit;
 end;
 
+{ raises before the depth is counted, so no Leave call is due then }
 procedure SysEnterRecursiveCall(const Where: string);
 begin
   if RecursionDepth >= RecursionLimit then
@@ -1244,6 +1310,7 @@ type
     Next: PInternEntry;
   end;
 
+{ the table of interned strings }
 var
   { a hash table with chains }
   Interned: array of PInternEntry;
@@ -1255,6 +1322,7 @@ var
   P, Next: PInternEntry;
   I, Slot: Integer;
 begin
+  { a table twice as large; the entries move to their new slots }
   Old := Interned;
   Interned := nil;
   SetLength(Interned, 2 * Length(Old) + 256);
@@ -1291,6 +1359,7 @@ begin
   InternCount := 0;
 end;
 
+{ a simple, fast hash with good spread }
 { FNV-1a }
 function HashText(const S: string): LongWord;
 var
@@ -1302,12 +1371,14 @@ begin
       $FFFFFFFF);
 end;
 
+{ the same string for equal texts, so that they share their memory }
 function SysIntern(const S: string): string;
 var
   H: LongWord;
   P: PInternEntry;
   Slot: Integer;
 begin
+  { empty strings use no memory at all }
   if S = '' then
     Exit('');
   H := HashText(S);
@@ -1319,6 +1390,7 @@ begin
     P := Interned[Slot];
     while P <> nil do
     begin
+      { comparing the hash first saves most text comparisons }
       if (P^.Hash = H) and (P^.Text = S) then
         Exit(P^.Text);
       P := P^.Next;
@@ -1335,6 +1407,7 @@ begin
   end;
 end;
 
+{ an estimate from how the compiler lays out strings and objects }
 const
   { TAnsiRec before the characters: code page, element size, reference
     count, length }
@@ -1345,6 +1418,7 @@ begin
   if S = '' then
     Result := SizeOf(Pointer)
   else
+    { the pointer, the header, the characters and the closing zero }
     Result := SizeOf(Pointer) + STRING_HEADER + Length(S) + 1;
 end;
 
@@ -1358,9 +1432,11 @@ end;
 
 function SysGetRefCount(const S: string): SizeInt;
 begin
+  { constants have a negative count and are never freed }
   Result := StringRefCount(S);
   if (S = '') or (Result < 0) then
     Result := IMMORTAL_REFCOUNT
+  { one more for the parameter, as Python counts it }
   else
     Inc(Result);
 end;
@@ -1377,6 +1453,7 @@ end;
 { ---- start and end ---- }
 
 {$IFDEF WINDOWS}
+{ the wide command line, as the RTL's arguments may lose characters }
 function GetArgv: TStringArray;
 var
   Args: PPWideChar;
@@ -1397,6 +1474,7 @@ var
   Buf: array[0..32767] of WideChar;
   Len: DWORD;
 begin
+  { 0 stands for the program itself }
   Len := GetModuleFileNameW(0, @Buf[0], Length(Buf));
   if Len > High(Buf) then
     Len := High(Buf);
@@ -1417,6 +1495,7 @@ end;
 function GetExecutable: string;
 begin
   { on Linux the name that the system has, elsewhere argv[0] }
+  { a name without a path was found through PATH }
   Result := ParamStr(0);
   if (Result <> '') and (Result[1] <> '/') and (Pos('/', Result) = 0) then
     Result := ExeSearch(Result, SysUtils.GetEnvironmentVariable('PATH'));
@@ -1425,6 +1504,7 @@ begin
 end;
 {$ENDIF}
 
+{ sets up the unit when the program starts }
 procedure Start;
 var
   Errors: string;
@@ -1443,6 +1523,7 @@ begin
   SysStdin := Std[0];
   SysStdout := Std[1];
   SysStderr := Std[2];
+  { from here on this unit reports exceptions that nobody caught }
   ExceptProc := @UnhandledException;
 end;
 
@@ -1450,8 +1531,10 @@ end;
 procedure Finish;
 begin
   Finalizing := True;
+  { status 120 says that the last output was lost }
   if not FlushStdFiles then
     ExitCode := 120;
+  { the program may have put in its own streams; those are not freed here }
   SysStdin := nil;
   SysStdout := nil;
   SysStderr := nil;

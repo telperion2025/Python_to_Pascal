@@ -66,12 +66,14 @@ begin
   Result.Buffer := nil;
   SetLength(Result.Buffer, Length(Data));
   for I := 0 to High(Data) do
+    { a copy, so that later changes do not matter }
     Result.Buffer[I] := Data[I];
   Result.ReadPos := 0;
 end;
 
 function StreamAvailable(const S: TByteStream): Integer;
 begin
+  { what was not read yet }
   Result := Length(S.Buffer) - S.ReadPos;
 end;
 
@@ -91,6 +93,7 @@ var
   Base, I: Integer;
 begin
   Base := Length(S.Buffer);
+  { behind the data that is there }
   SetLength(S.Buffer, Base + Length(Data));
   for I := 0 to High(Data) do
     S.Buffer[Base + I] := Data[I];
@@ -103,12 +106,14 @@ var
 begin
   SetLength(Data, Length(Text));
   for I := 1 to Length(Text) do
+    { one byte for each byte of the text }
     Data[I - 1] := Byte(Text[I]);
   StreamWriteBytes(S, Data);
 end;
 
 function StreamReadByte(var S: TByteStream; out B: Byte): Boolean;
 begin
+  { nothing left gives False }
   Result := S.ReadPos < Length(S.Buffer);
   if Result then
   begin
@@ -121,6 +126,7 @@ end;
 
 function StreamPeekByte(const S: TByteStream; out B: Byte): Boolean;
 begin
+  { the same as reading, but the place stays }
   Result := S.ReadPos < Length(S.Buffer);
   if Result then
     B := S.Buffer[S.ReadPos]
@@ -137,11 +143,13 @@ begin
   Result := 0;
   if N <= 0 then
     Exit;
+  { not more than there is }
   if N > StreamAvailable(S) then
     N := StreamAvailable(S);
   SetLength(Data, N);
   for I := 0 to N - 1 do
     Data[I] := S.Buffer[S.ReadPos + I];
+  { the next call goes on here }
   Inc(S.ReadPos, N);
   Result := N;
 end;
@@ -183,6 +191,7 @@ begin
   if S.ReadPos = 0 then
     Exit;
   Remaining := Length(S.Buffer) - S.ReadPos;
+  { move the rest to the front }
   for I := 0 to Remaining - 1 do
     S.Buffer[I] := S.Buffer[S.ReadPos + I];
   SetLength(S.Buffer, Remaining);
@@ -198,6 +207,7 @@ end;
 function StreamToBytes(const S: TByteStream): TByteArray;
 var
   I: Integer;
+{ all of it, also what was read already }
 begin
   Result := nil;
   SetLength(Result, Length(S.Buffer));

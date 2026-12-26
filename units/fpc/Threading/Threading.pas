@@ -386,11 +386,13 @@ uses
   {$IFDEF WINDOWS}Windows,{$ENDIF}
   Math;
 
+{ the RTL has no gettid(), so ask the kernel by the number of the call }
 {$IFDEF LINUX}
 function c_syscall(N: clong): clong; cdecl; varargs;
   external 'c' name 'syscall';
 {$ENDIF}
 
+{ one class for all errors; PyType holds the name that Python uses }
 constructor EThreadingError.CreatePy(const APyType, AMsg: string);
 begin
   inherited Create(AMsg);
@@ -403,11 +405,13 @@ begin
   Result := T < -1.0e299;
 end;
 
+{ raises the error with this Python name }
 procedure PyRaise(const PyType, Msg: string);
 begin
   raise EThreadingError.CreatePy(PyType, Msg);
 end;
 
+{ the name to show for any exception }
 function ThreadingPyTypeOf(E: TObject): string;
 begin
   if E is EThreadingError then
@@ -416,11 +420,13 @@ begin
     Result := E.ClassName;
 end;
 
+{ an address as repr() shows it }
 function AddrOf(O: TObject): string;
 begin
   Result := '0x' + LowerCase(IntToHex(PtrUInt(O), 1));
 end;
 
+{ to the stream that a program has set, or to standard error }
 procedure StderrWrite(const S: string);
 begin
   if S = '' then
@@ -434,6 +440,7 @@ begin
   end;
 end;
 
+{ a clock that never goes back, for the timeouts }
 { ---- time ---- }
 
 function MonoTime: Double;
@@ -441,17 +448,21 @@ begin
   Result := GetTickCount64 / 1000.0;
 end;
 
+{ the locks, which Python has in C }
 { ---- _thread ---- }
 
+{ a number that differs among the running threads }
 function ThreadingGetIdent: QWord;
 begin
   Result := QWord(PtrUInt(GetCurrentThreadId));
 end;
 
+{ the number that the system uses for the thread }
 function ThreadingGetNativeId: Int64;
 begin
 {$IFDEF LINUX}
   {$IFDEF CPUX86_64}
+  { the call has another number on each processor }
   Result := c_syscall(186);
   {$ELSE}
   {$IFDEF CPUAARCH64}
@@ -470,6 +481,7 @@ function ParseAcquire(Blocking: Boolean; Timeout: Double): Int64;
 var
   Ns: Double;
 begin
+  { the same checks in the same order as Python }
   if IsNan(Timeout) then
     PyRaise('ValueError', 'Invalid value NaN (not a number)');
   Ns := Timeout * 1e9;
@@ -489,6 +501,7 @@ begin
     Result := Ceil(Timeout * 1e6);
 end;
 
+{ a flag guarded by a critical section, and an event to wait for changes }
 constructor TThrLock.Create;
 begin
   inherited Create;
@@ -503,6 +516,7 @@ begin
   inherited Destroy;
 end;
 
+{ takes the lock if it is free, without waiting }
 function TryTake(L: TThrLock): Boolean;
 begin
   EnterCriticalSection(L.FCS);
@@ -529,11 +543,13 @@ begin
   while True do
   begin
     if Us < 0 then
+      { look again each second at the latest, in case an event was missed }
       Ms := 1000
     else
     begin
       Left := Deadline - MonoTime;
       if Left <= 0 then
+        { one last try when the time is up }
         Exit(TryTake(L));
       Ms := Ceil(Left * 1000);
       if Ms > 1000 then
@@ -541,6 +557,7 @@ begin
       if Ms < 1 then
         Ms := 1;
     end;
+    { the event only wakes the thread; another may take the lock first }
     RTLEventWaitFor(L.FEvent, Ms);
     if TryTake(L) then
       Exit(True);
@@ -552,6 +569,7 @@ begin
   Result := AcquireTimed(Self, ParseAcquire(Blocking, Timeout));
 end;
 
+{ any thread may release the lock, not only the one that took it }
 procedure TThrLock.Release;
 begin
   EnterCriticalSection(FCS);
@@ -562,6 +580,7 @@ begin
   finally
     LeaveCriticalSection(FCS);
   end;
+  { outside the critical section, as the woken thread enters it at once }
   RTLEventSetEvent(FEvent);
 end;
 
@@ -581,6 +600,7 @@ begin
   Result := Result + ' _thread.lock object at ' + AddrOf(Self) + '>';
 end;
 
+{ a lock that its owner can take again }
 constructor TThrRLock.Create;
 begin
   inherited Create;
@@ -600,6 +620,7 @@ var
 begin
   Us := ParseAcquire(Blocking, Timeout);
   Tid := ThreadingGetIdent;
+  { the owner only counts up }
   if (FCount > 0) and (FOwner = Tid) then
   begin
     if FCount = High(QWord) then
@@ -615,6 +636,7 @@ begin
   end;
 end;
 
+{ the lock is free when each Acquire has had its Release }
 procedure TThrRLock.Release;
 begin
   if (FCount = 0) or (FOwner <> ThreadingGetIdent) then
@@ -627,6 +649,7 @@ begin
   end;
 end;
 
+{ for Condition: takes the lock back with the old count }
 procedure TThrRLock.AcquireRestore(const State: TThrRLockState);
 begin
   AcquireTimed(FLock, -1);
@@ -634,6 +657,7 @@ begin
   FCount := State.Count;
 end;
 
+{ gives the lock up completely and tells how often it was held }
 function TThrRLock.ReleaseSave: TThrRLockState;
 begin
   if FCount = 0 then
@@ -650,6 +674,7 @@ begin
   Result := (FCount > 0) and (FOwner = ThreadingGetIdent);
 end;
 
+{ how often the calling thread holds the lock }
 function TThrRLock.RecursionCount: QWord;
 begin
   if FOwner = ThreadingGetIdent then
@@ -668,6 +693,7 @@ begin
     ' count=' + IntToStr(FCount) + ' at ' + AddrOf(Self) + '>';
 end;
 
+{ both kinds of lock can be used in a condition }
 function LockRepr(L: TObject): string;
 begin
   if L is TThrRLock then
@@ -678,6 +704,7 @@ end;
 
 { ---- Condition ---- }
 
+{ without a lock the condition makes its own RLock }
 constructor TThrCondition.Create(ALock: TObject);
 begin
   inherited Create;
@@ -698,6 +725,7 @@ begin
   inherited Destroy;
 end;
 
+{ the same as for the lock itself }
 function TThrCondition.Acquire(Blocking: Boolean; Timeout: Double): Boolean;
 begin
   if FLock is TThrRLock then
@@ -714,6 +742,7 @@ begin
     TThrLock(FLock).Release;
 end;
 
+{ what to remember of the lock while waiting }
 function TThrCondition.ReleaseSave: TThrRLockState;
 begin
   if FLock is TThrRLock then
@@ -734,6 +763,7 @@ begin
     TThrLock(FLock).Acquire;           { Ignore saved state }
 end;
 
+{ a plain lock has no owner, so being locked must do }
 function TThrCondition.IsOwned: Boolean;
 begin
   if FLock is TThrRLock then
@@ -748,6 +778,7 @@ begin
     Result := True;
 end;
 
+{ takes W out of the list, if it is there }
 procedure TThrCondition.RemoveWaiter(W: TThrLock);
 var
   I, J: Integer;
@@ -769,12 +800,15 @@ var
   GotIt, Found: Boolean;
   I: Integer;
 begin
+  { the lock must be held, or a notification could be lost }
   if not IsOwned then
     PyRaise('RuntimeError', 'cannot wait on un-acquired lock');
+  { each waiting thread has its own lock, already taken; notify frees it }
   Waiter := TThrLock.Create;
   Waiter.Acquire;
   SetLength(FWaiters, Length(FWaiters) + 1);
   FWaiters[High(FWaiters)] := Waiter;
+  { from here on others can take the lock and notify }
   Saved := ReleaseSave;
   GotIt := False;
   try
@@ -788,6 +822,7 @@ begin
     else
       GotIt := Waiter.Acquire(False);
     Result := GotIt;
+  { whatever happens, the caller gets the lock back }
   finally
     AcquireRestore(Saved);
     if not GotIt then
@@ -803,6 +838,7 @@ begin
   end;
 end;
 
+{ waits until Predicate is true; False when the time is up first }
 function TThrCondition.WaitFor(Predicate: TThrPredicate;
   Timeout: Double): Boolean;
 var
@@ -817,6 +853,7 @@ begin
   begin
     if not IsNone(WaitTime) then
     begin
+      { the end is fixed at the first wait }
       if not HasEnd then
       begin
         EndTime := MonoTime + WaitTime;
@@ -834,6 +871,7 @@ begin
   end;
 end;
 
+{ wakes up to N threads, the longest waiting first }
 procedure TThrCondition.Notify(N: Int64);
 var
   Waiter: TThrLock;
@@ -847,6 +885,7 @@ begin
     try
       Waiter.Release;
       Dec(N);
+    { this waiter has been freed already; it does not count }
     except
       on EThreadingError do
         ;
@@ -872,6 +911,7 @@ end;
 
 { ---- Semaphore ---- }
 
+{ the lock of the condition belongs to the semaphore }
 constructor TThrSemaphore.Create(AValue: Int64);
 begin
   inherited Create;
@@ -907,6 +947,7 @@ begin
   FCond.Acquire;
   try
     Done := False;
+    { the loop is needed, as another thread may take the value first }
     while FValue = 0 do
     begin
       if not Blocking then
@@ -916,6 +957,7 @@ begin
       end;
       if not IsNone(Timeout) then
       begin
+        { the remaining time gets less with each round }
         if not HasEnd then
         begin
           EndTime := MonoTime + Timeout;
@@ -933,6 +975,7 @@ begin
       end;
       FCond.Wait(Timeout);
     end;
+    { the value is above 0 and the lock is held }
     if not Done then
     begin
       Dec(FValue);
@@ -956,6 +999,7 @@ begin
   end;
 end;
 
+{ a release too many is an error with this one }
 constructor TThrBoundedSemaphore.Create(AValue: Int64);
 begin
   inherited Create(AValue);
@@ -983,6 +1027,7 @@ begin
   end;
 end;
 
+{ a flag that threads can wait for }
 { ---- Event ---- }
 
 constructor TThrEvent.Create;
@@ -1013,6 +1058,7 @@ begin
   Result := FFlag;
 end;
 
+{ wakes all waiting threads }
 procedure TThrEvent.SetEvent;
 begin
   FCond.Acquire;
@@ -1034,6 +1080,7 @@ begin
   end;
 end;
 
+{ at once if the flag is set, else until it is or the time is up }
 function TThrEvent.Wait(Timeout: Double): Boolean;
 begin
   FCond.Acquire;
@@ -1046,6 +1093,7 @@ begin
   end;
 end;
 
+{ lets the threads go on when all have arrived }
 { ---- Barrier ---- }
 
 constructor TThrBarrier.Create(AParties: Int64; AAction: TThrAction;
@@ -1059,6 +1107,7 @@ begin
   FAction := AAction;
   FTimeout := ATimeout;
   FParties := AParties;
+  { 0 filling, 1 draining, -1 resetting, -2 broken }
   FState := 0;
   FCount := 0;
 end;
@@ -1078,6 +1127,7 @@ begin
       IntToStr(NWaiting) + '/' + IntToStr(Parties) + '>';
 end;
 
+{ used by all threads that find the barrier broken }
 procedure RaiseBroken;
 begin
   raise EBrokenBarrierError.CreatePy('threading.BrokenBarrierError', '');
@@ -1087,11 +1137,13 @@ function TThrBarrier.Wait(Timeout: Double): Int64;
 var
   Index: Int64;
 begin
+  { the timeout of the barrier unless another is given }
   if IsNone(Timeout) then
     Timeout := FTimeout;
   FCond.Acquire;
   try
     Enter; { Block while the barrier drains. }
+    { each thread gets another number, from 0 up }
     Index := FCount;
     Inc(FCount);
     try
@@ -1137,6 +1189,7 @@ begin
   end;
 end;
 
+{ a method, as WaitFor needs a predicate }
 function TThrBarrier.StateNotFilling: Boolean;
 begin
   Result := FState <> 0;
@@ -1154,6 +1207,7 @@ begin
     RaiseBroken;
 end;
 
+{ the last thread to leave opens the barrier again }
 procedure TThrBarrier.DoExit;
 begin
   if FCount = 0 then
@@ -1187,6 +1241,7 @@ begin
   end;
 end;
 
+{ all waiting threads get an error }
 procedure TThrBarrier.Abort;
 begin
   FCond.Acquire;
@@ -1203,11 +1258,13 @@ begin
   FCond.NotifyAll;
 end;
 
+{ how many threads the barrier waits for }
 function TThrBarrier.Parties: Int64;
 begin
   Result := FParties;
 end;
 
+{ only the threads of the filling phase count }
 function TThrBarrier.NWaiting: Int64;
 begin
   if FState = 0 then
@@ -1221,28 +1278,35 @@ begin
   Result := FState = -2;
 end;
 
+{ the lists of all threads, as module variables like in Python }
 { ---- the thread registry ---- }
 
 var
   FCounter: LongInt = 0;
   FActiveLimboLock: TThrRLock = nil;
   FActive: TThrThreadArray;      { _active (by ident) }
+  { threads that Start has made but that do not run yet }
   FLimbo: TThrThreadArray;
   FShutdownLocksLock: TThrLock = nil;
+  { one lock for each thread that the end of the program must wait for }
   FShutdownLocks: array of TThrLock;
   FMainThread: TThrThread = nil;
+  { made for threads that were started by other means }
   FDummies: TThrThreadArray;
   FStackSize: SizeUInt = 0;
   FAtExits: array of TThrTarget;
   FShuttingDown: Boolean = False;
+  { guards the lists of thread-local data }
   FLocalsLock: TRTLCriticalSection;
   FLocals: array of TThrLocal;
 
+{ each default name has a new number }
 function NewName(const Template: string): string;
 begin
   Result := Format(Template, [InterLockedIncrement(FCounter)]);
 end;
 
+{ the order of the others stays }
 procedure RemoveFrom(var A: TThrThreadArray; T: TThrThread);
 var
   I, J: Integer;
@@ -1263,6 +1327,7 @@ begin
   A[High(A)] := T;
 end;
 
+{ nil if no known thread has this number }
 function ActiveByIdent(AIdent: QWord): TThrThread;
 var
   I: Integer;
@@ -1278,6 +1343,7 @@ procedure SetActive(T: TThrThread);
 var
   I: Integer;
 begin
+  { numbers are used again after a thread has ended }
   for I := 0 to High(FActive) do
     if FActive[I].FIdent = T.FIdent then
     begin
@@ -1287,11 +1353,13 @@ begin
   AddTo(FActive, T);
 end;
 
+{ the caller holds FShutdownLocksLock }
 procedure MaintainShutdownLocks;
 var
   I, N: Integer;
 begin
   { If a lock was released, the corresponding thread has exited }
+  { move the others together at the front }
   N := 0;
   for I := 0 to High(FShutdownLocks) do
     if FShutdownLocks[I].Locked then
@@ -1302,6 +1370,7 @@ begin
   SetLength(FShutdownLocks, N);
 end;
 
+{ the lock is about to be freed, so forget it }
 procedure DropShutdownLock(L: TThrLock);
 var
   I, N: Integer;
@@ -1321,8 +1390,10 @@ begin
   end;
 end;
 
+{ data that each thread sees on its own }
 { ---- local ---- }
 
+{ a thread has ended: throw its data away in all the objects }
 procedure LocalsDrop(AIdent: QWord);
 var
   I: Integer;
@@ -1336,6 +1407,7 @@ begin
   end;
 end;
 
+{ the object goes into the list, so that LocalsDrop finds it }
 constructor TThrLocal.Create;
 begin
   inherited Create;
@@ -1368,6 +1440,7 @@ begin
   inherited Destroy;
 end;
 
+{ one entry for each thread that has set something }
 { the calling thread's dictionary (caller holds FLocalsLock) }
 function TThrLocal.Slot(AddIt: Boolean): Integer;
 var
@@ -1378,6 +1451,7 @@ begin
   for I := 0 to High(FIdents) do
     if FIdents[I] = Me then
       Exit(I);
+  { reading does not make an entry }
   if not AddIt then
     Exit(-1);
   Result := Length(FIdents);
@@ -1389,6 +1463,7 @@ begin
   FValues[Result] := nil;
 end;
 
+{ closes the gap in all three arrays }
 procedure TThrLocal.Drop(AIdent: QWord);
 var
   I, J: Integer;
@@ -1421,6 +1496,7 @@ var
 begin
   EnterCriticalSection(FLocalsLock);
   try
+    { no entry means that this thread has set nothing yet }
     S := Slot(False);
     if S >= 0 then
       for I := 0 to High(FNames[S]) do
@@ -1429,6 +1505,7 @@ begin
   finally
     LeaveCriticalSection(FLocalsLock);
   end;
+  { outside the critical section }
   NoAttr(AName);
   Result := JsonNull;
 end;
@@ -1440,6 +1517,7 @@ begin
   EnterCriticalSection(FLocalsLock);
   try
     S := Slot(True);
+    { replace the value, or add it at the end }
     for I := 0 to High(FNames[S]) do
       if FNames[S][I] = AName then
       begin
@@ -1498,8 +1576,10 @@ begin
   end;
 end;
 
+{ the thread object, with a runner that owns the thread of the system }
 { ---- Thread ---- }
 
+{ the procedure that the system starts }
 function RunnerMain(P: Pointer): PtrInt;
 begin
   { _bootstrap_inner hands every exception to excepthook; anything that
@@ -1519,11 +1599,13 @@ begin
   FOwner := AOwner;
   if AStackSize = 0 then
     AStackSize := DefaultStackSize;
+  { BeginThread is used, as TThread would add its own exception handling }
   FHandle := BeginThread(@RunnerMain, Pointer(Self), Id, AStackSize);
   if FHandle = TThreadID(0) then
     raise EThread.Create('Failed to create new thread');
 end;
 
+{ a thread can be waited for only once }
 procedure TThrRunner.WaitFor;
 begin
   if FJoined then
@@ -1532,6 +1614,7 @@ begin
   FJoined := True;
 end;
 
+{ waits for the end, so nothing uses the object afterwards }
 destructor TThrRunner.Destroy;
 begin
   if FHandle <> TThreadID(0) then
@@ -1554,12 +1637,14 @@ begin
     { the thread state goes: its locals, then the sentinel lock that
       join() waits for; O may be freed as soon as that is released }
     LocalsDrop(ThreadingGetIdent);
+    { keep the lock, as the owner may be gone in a moment }
     Sentinel := O.FSentinel;
     if (Sentinel <> nil) and Sentinel.Locked then
       Sentinel.Release;
   end;
 end;
 
+{ the common part of the constructors }
 procedure TThrThread.Init(const AName: string; ADaemon: TThrDaemon;
   const ATargetName: string; HasTarget: Boolean);
 var
@@ -1569,12 +1654,14 @@ begin
     FName := AName
   else
   begin
+    { a default name; with the name of the target, if that is known }
     FName := NewName('Thread-%d');
     if HasTarget then
     begin
       TargetName := ATargetName;
       if TargetName = '' then
       begin
+        { only published methods have a name at run time }
         if Assigned(FTarget) then
           TargetName := TObject(TMethod(FTarget).Data).MethodName(
             TMethod(FTarget).Code)
@@ -1586,6 +1673,7 @@ begin
         FName := FName + ' (' + TargetName + ')';
     end;
   end;
+  { the default is taken from the thread that makes the new one }
   if ADaemon <> tdInherit then
     FDaemonic := ADaemon = tdTrue
   else
@@ -1596,11 +1684,13 @@ begin
   FStarted := TThrEvent.Create;
   FIsStopped := False;
   { _make_invoke_excepthook }
+  { kept, as the variable may be cleared when the program ends }
   FOldExceptHook := ThreadingExceptHook;
   if not Assigned(FOldExceptHook) then
     PyRaise('RuntimeError', 'threading.excepthook is None');
 end;
 
+{ a thread whose class overrides Run }
 constructor TThrThread.Create(const AName: string; ADaemon: TThrDaemon);
 begin
   inherited Create;
@@ -1609,6 +1699,7 @@ begin
   Init(AName, ADaemon, '', False);
 end;
 
+{ a thread that calls a method without arguments }
 constructor TThrThread.CreateTarget(ATarget: TThrTarget; const AName: string;
   ADaemon: TThrDaemon; const ATargetName: string);
 begin
@@ -1619,6 +1710,7 @@ begin
   Init(AName, ADaemon, ATargetName, Assigned(ATarget));
 end;
 
+{ a thread that calls a method with arguments in JSON values }
 constructor TThrThread.CreateArgs(ATarget: TThrArgsTarget; const AArgs,
   AKwargs: TJsonValue; const AName: string; ADaemon: TThrDaemon;
   const ATargetName: string);
@@ -1633,6 +1725,7 @@ begin
   Init(AName, ADaemon, ATargetName, Assigned(ATarget));
 end;
 
+{ waits for the thread, as it uses this object }
 destructor TThrThread.Destroy;
 begin
   if FRunner <> nil then
@@ -1642,6 +1735,7 @@ begin
   end;
   if FSentinel <> nil then
   begin
+    { the lock may still be in the list of the shutdown }
     DropShutdownLock(FSentinel);
     FreeAndNil(FSentinel);
   end;
@@ -1681,6 +1775,7 @@ begin
   finally
     FActiveLimboLock.Release;
   end;
+  { limbo until the thread runs and enters itself }
   try
     FRunner := TThrRunner.CreateFor(Self, FStackSize);
   except
@@ -1692,9 +1787,11 @@ begin
     end;
     PyRaise('RuntimeError', 'can''t start new thread');
   end;
+  { wait until the thread has set its number }
   FStarted.Wait;
 end;
 
+{ descendants override this; the default calls the target }
 procedure TThrThread.Run;
 begin
   if Assigned(FTarget) then
@@ -1718,12 +1815,14 @@ begin
   FNativeId := ThreadingGetNativeId;
 end;
 
+{ join() waits for this lock }
 procedure TThrThread.SetTStateLock;
 begin
   { _set_sentinel: a lock released when the thread state goes }
   FSentinel := TThrLock.Create;
   FTStateLock := FSentinel;
   FTStateLock.Acquire;
+  { the program does not wait for daemon threads }
   if not Daemon then
   begin
     FShutdownLocksLock.Acquire;
@@ -1743,6 +1842,7 @@ begin
     SetIdent;
     SetTStateLock;
     SetNativeId;
+    { lets Start in the other thread return }
     FStarted.SetEvent;
     FActiveLimboLock.Acquire;
     try
@@ -1754,14 +1854,17 @@ begin
     try
       Run;
     except
+      { no exception leaves the thread }
       on E: TObject do
         InvokeExceptHook(E);
     end;
+  { in any case the thread is no longer listed }
   finally
     Delete;
   end;
 end;
 
+{ called by whoever notices first that the thread has ended }
 procedure TThrThread.Stop;
 begin
   FIsStopped := True;
@@ -1781,6 +1884,7 @@ procedure TThrThread.Delete;
 var
   T: TThrThread;
 begin
+  { the entry of this number, not simply Self }
   { Remove current thread from the dict of currently running threads. }
   FActiveLimboLock.Acquire;
   try
@@ -1793,6 +1897,7 @@ begin
   end;
 end;
 
+{ waits for the end of the thread }
 procedure TThrThread.Join(Timeout: Double);
 begin
   if not FStarted.IsSet then
@@ -1810,8 +1915,10 @@ var
   L: TThrLock;
 begin
   L := FTStateLock;
+  { nil: the end has been noticed before }
   if L = nil then
     Exit;
+  { the lock is free, so the thread is gone }
   if L.Acquire(Block, Timeout) then
   begin
     L.Release;
@@ -1828,6 +1935,7 @@ function TThrThread.IsAlive: Boolean;
 begin
   if FIsStopped or not FStarted.IsSet then
     Exit(False);
+  { without waiting: just see if the lock is free }
   WaitForTStateLock(False);
   Result := not FIsStopped;
 end;
@@ -1841,10 +1949,12 @@ end;
 
 { ---- excepthook ---- }
 
+{ there is no traceback here, only the name and the message }
 procedure ThreadingDefaultExceptHook(const Args: TThrExceptHookArgs);
 var
   Name, Line: string;
 begin
+  { ending a thread with sys.exit is no error }
   if Args.ExcType = 'SystemExit' then
     Exit;
   if Args.Thread <> nil then
@@ -1859,6 +1969,7 @@ begin
   StderrWrite(Line + #10);
 end;
 
+{ collects what a hook gets to know }
 function HookArgs(E: TObject; T: TThrThread): TThrExceptHookArgs;
 begin
   Result.Thread := T;
@@ -1883,9 +1994,11 @@ var
 begin
   try
     Hook := ThreadingExceptHook;
+    { the variable was cleared: use the one from the start }
     if not Assigned(Hook) then
       Hook := FOldExceptHook;
     Hook(HookArgs(E, Self));
+  { a hook that fails must not end the program }
   except
     on E2: TObject do
     begin
@@ -1901,6 +2014,7 @@ begin
   end;
 end;
 
+{ a thread that waits, then calls a function }
 { ---- Timer ---- }
 
 constructor TThrTimer.CreateTimer(AInterval: Double; AFunction: TThrTarget);
@@ -1930,6 +2044,7 @@ begin
   FFinished := TThrEvent.Create;
 end;
 
+{ the inherited destructor waits for the thread, which uses the event }
 destructor TThrTimer.Destroy;
 begin
   inherited Destroy;
@@ -1941,6 +2056,7 @@ begin
   Result := 'Timer';
 end;
 
+{ the waiting thread wakes up and sees that it is set }
 procedure TThrTimer.Cancel;
 begin
   FFinished.SetEvent;
@@ -1948,6 +2064,7 @@ end;
 
 procedure TThrTimer.Run;
 begin
+  { True is not needed: the flag tells if Cancel was called }
   FFinished.Wait(FInterval);
   if not FFinished.IsSet then
   begin
@@ -1959,8 +2076,10 @@ begin
   FFinished.SetEvent;
 end;
 
+{ the objects for threads that were not made here }
 { ---- _MainThread, _DummyThread ---- }
 
+{ the thread that loads the unit; it runs already }
 constructor TThrMainThread.CreateMain;
 begin
   inherited Create('MainThread', tdFalse);
@@ -1981,6 +2100,7 @@ begin
   Result := '_MainThread';
 end;
 
+{ a daemon, as nobody knows when such a thread ends }
 constructor TThrDummyThread.CreateDummy;
 begin
   inherited Create(NewName('Dummy-%d'), tdTrue);
@@ -1996,6 +2116,7 @@ begin
   end;
 end;
 
+{ nothing to stop, as its end cannot be seen }
 procedure TThrDummyThread.Stop;
 begin
 end;
@@ -2021,6 +2142,7 @@ function ThreadingCurrentThread: TThrThread;
 begin
   FActiveLimboLock.Acquire;
   try
+    { a thread that was started by other means gets a dummy object }
     Result := ActiveByIdent(ThreadingGetIdent);
   finally
     FActiveLimboLock.Release;
@@ -2034,6 +2156,7 @@ begin
   Result := FMainThread;
 end;
 
+{ threads in limbo count as well }
 function ThreadingActiveCount: Integer;
 begin
   FActiveLimboLock.Acquire;
@@ -2044,6 +2167,7 @@ begin
   end;
 end;
 
+{ a copy; the objects still belong to their owners }
 function ThreadingEnumerate: TThrThreadArray;
 var
   I: Integer;
@@ -2058,6 +2182,7 @@ begin
   end;
 end;
 
+{ the least that CPython accepts }
 const
   THREAD_STACK_MIN = $8000;
 
@@ -2066,6 +2191,7 @@ begin
   Result := FStackSize;
 end;
 
+{ gives the old size; the new one is for threads made from now on }
 function ThreadingStackSize(Size: Int64): Int64;
 begin
   Result := FStackSize;
@@ -2076,6 +2202,7 @@ begin
   FStackSize := Size;
 end;
 
+{ called before the program waits for its threads }
 procedure ThreadingRegisterAtExit(Proc: TThrTarget);
 begin
   if FShuttingDown then
@@ -2084,6 +2211,7 @@ begin
   FAtExits[High(FAtExits)] := Proc;
 end;
 
+{ to be called in the child of a fork }
 procedure ThreadingAfterFork;
 var
   T: TThrThread;
@@ -2095,6 +2223,7 @@ begin
   FShutdownLocks := nil;
   FShuttingDown := False;
   MainThreadID := GetCurrentThreadId;
+  { only the thread that called fork goes on in the child }
   T := ActiveByIdent(ThreadingGetIdent);
   FActive := nil;
   FLimbo := nil;
@@ -2111,9 +2240,11 @@ begin
     end;
     SetActive(T);
   end;
+  { whichever thread it was, it is the main one now }
   FMainThread := T;
 end;
 
+{ called at the end of the program: waits for all threads but daemons }
 procedure ThreadingShutdown;
 var
   I: Integer;
@@ -2123,6 +2254,7 @@ begin
   if FMainThread.FIsStopped then
     Exit;
   FShuttingDown := True;
+  { the last registered comes first }
   for I := High(FAtExits) downto 0 do
     FAtExits[I]();
   if FMainThread.Ident = ThreadingGetIdent then
@@ -2131,6 +2263,7 @@ begin
     TLock.Release;
     FMainThread.Stop;
   end;
+  { threads may start others meanwhile, so look until none is left }
   while True do
   begin
     FShutdownLocksLock.Acquire;
@@ -2144,6 +2277,7 @@ begin
       Break;
     for I := 0 to High(Locks) do
     begin
+      { the lock is free when its thread has ended }
       Locks[I].Acquire;
       Locks[I].Release;
     end;
@@ -2153,6 +2287,7 @@ end;
 var
   I: Integer;
 
+{ the locks come first, as the main thread's object needs them }
 initialization
   InitCriticalSection(FLocalsLock);
   ThreadingExceptHook := @ThreadingDefaultExceptHook;
@@ -2161,6 +2296,7 @@ initialization
   FMainThread := TThrMainThread.CreateMain;
 
 finalization
+  { wait before anything is freed }
   ThreadingShutdown;
   for I := 0 to High(FDummies) do
     FDummies[I].Free;

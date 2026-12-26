@@ -395,16 +395,19 @@ type
     Entries: packed array[0..0] of TMethodNameRec;
   end;
 
+{ the table hangs in the class's method table; nil without published ones }
 function MethodTableOf(C: TClass): PMethodNameTable;
 begin
   Result := PMethodNameTable(PVmt(C)^.vMethodTable);
 end;
 
+{ each entry has the size of the record, so a pointer can step over them }
 function EntryOf(Table: PMethodNameTable; I: Integer): PMethodNameRec;
 begin
   Result := PMethodNameRec(@Table^.Entries) + I;
 end;
 
+{ whether the text is in the list }
 function Contains(const A: TStringArray; const S: string): Boolean;
 var
   I: Integer;
@@ -424,6 +427,7 @@ begin
     Exit;
   I := Length(A);
   SetLength(A, I + 1);
+  { move the larger names up to make room }
   while (I > 0) and (CompareStr(A[I - 1], S) > 0) do
   begin
     A[I] := A[I - 1];
@@ -432,6 +436,7 @@ begin
   A[I] := S;
 end;
 
+{ list_public_methods: also the methods of the ancestors }
 function ListPublicMethods(Obj: TObject): TStringArray;
 var
   C: TClass;
@@ -448,6 +453,7 @@ begin
       for I := 0 to Integer(Table^.Count) - 1 do
       begin
         Name := EntryOf(Table, I)^.Name^;
+        { a name with an underscore in front is private }
         if Name[1] <> '_' then
           Include(Result, Name);
       end;
@@ -468,6 +474,7 @@ begin
   Child := nil;
   Method := nil;
   C := Obj.ClassType;
+  { methods of the class first, then those of its ancestors }
   while C <> nil do
   begin
     Table := MethodTableOf(C);
@@ -475,6 +482,7 @@ begin
       for I := 0 to Integer(Table^.Count) - 1 do
         if EntryOf(Table, I)^.Name^ = Name then
         begin
+          { code and object together make the method }
           M.Code := EntryOf(Table, I)^.Addr;
           M.Data := Obj;
           Method := TXmlRpcFunction(M);
@@ -482,9 +490,11 @@ begin
         end;
     C := C.ClassParent;
   end;
+  { no method: look for an object in a property }
   Prop := nil;
   if Obj.ClassInfo <> nil then
     Prop := GetPropInfo(PTypeInfo(Obj.ClassInfo), Name);
+  { GetPropInfo ignores the case of letters; Python doesn't }
   if (Prop <> nil) and (Prop^.Name = Name) and
     (Prop^.PropType^.Kind = tkClass) then
     Child := GetObjectProp(Obj, Prop);
@@ -494,6 +504,7 @@ begin
 end;
 
 { a method, or an object in Obj }
+{ one attribute after the other, each in the object the last one gave }
 function Resolve(var Obj: TObject; const Attr: string;
   AllowDottedNames: Boolean): TXmlRpcFunction;
 var
@@ -505,13 +516,16 @@ begin
   Rest := Attr;
   repeat
     I := Pos('.', Rest);
+    { without dotted names the whole text is one name }
     if not AllowDottedNames or (I = 0) then
       I := Length(Rest) + 1;
     Name := Copy(Rest, 1, I - 1);
     Rest := Copy(Rest, I, MaxInt);
+    { private names must stay out of reach for a client }
     if Copy(Name, 1, 1) = '_' then
       raise EPyAttributeError.CreateFmt(
         'attempt to access private attribute "%s"', [Name]);
+    { the last name was a method, and there is something behind it }
     if Obj = nil then
       raise EPyAttributeError.CreateFmt('''function'' object has no ' +
         'attribute ''%s''', [Name]);
@@ -523,6 +537,7 @@ begin
   until False;
 end;
 
+{ the public form, for a method only }
 function ResolveDottedAttribute(Obj: TObject; const Attr: string;
   AllowDottedNames: Boolean): TXmlRpcFunction;
 begin
@@ -543,13 +558,16 @@ begin
   Rest := '';
   I := Pos('(', Signature);
   Name := Copy(Signature, 1, I - 1);
+  { count the brackets and leave texts alone, for a default value can hold }
   Depth := 0;
+  { commas and parentheses }
   Quote := #0;
   Start := I + 1;
   while I <= Length(Signature) do
   begin
     if Quote <> #0 then
     begin
+      { a backslash takes the next character with it }
       if Signature[I] = '\' then
         Inc(I)
       else if Signature[I] = Quote then
@@ -559,6 +577,8 @@ begin
       case Signature[I] of
         '''', '"': Quote := Signature[I];
         '(', '[', '{': Inc(Depth);
+        { a comma at the first level or the last parenthesis ends a parameter
+          }
         ')', ']', '}', ',':
           begin
             if Signature[I] <> ',' then
@@ -572,6 +592,7 @@ begin
                 Params[High(Params)] := Item;
               end;
               Start := I + 1;
+              { behind the last parenthesis stands the type of the result }
               if Depth = 0 then
               begin
                 Rest := Copy(Signature, Start, MaxInt);
@@ -592,10 +613,12 @@ var
   I: Integer;
 begin
   if Signature = '' then
+    { as for a function that Python knows nothing about }
     Exit('(...)');
   SplitSignature(Signature, Name, Params, Rest);
   Result := '';
   for I := 0 to High(Params) do
+    { self is bound already, so it is not shown }
     if (I > 0) or (Params[I] <> 'self') then
     begin
       if Result <> '' then
@@ -605,6 +628,7 @@ begin
   Result := '(' + Result + ')' + Rest;
 end;
 
+{ raises the TypeError that Python gives for a wrong number of arguments }
 procedure CheckArguments(const Name, Signature: string; Count: Integer);
 var
   QualName, Rest, Item, Text: string;
@@ -612,6 +636,7 @@ var
   I, J, N, Defaults: Integer;
   HasRest, KwOnly: Boolean;
 
+  { the names in a sentence: 'a', 'b', and 'c' }
   procedure FailMissing(const Names: TStringArray; const Kind: string);
   var
     K: Integer;
@@ -640,13 +665,16 @@ var
   end;
 
 begin
+  { nothing is known about the parameters }
   if Signature = '' then
     Exit;
   SplitSignature(Signature, QualName, Params, Rest);
   if QualName = '' then
     QualName := Name;
+  { the object itself counts in the messages, as in Python }
   if (Params <> nil) and (Params[0] = 'self') then
     Inc(Count);
+  { N counts the parameters by position }
   N := 0;
   Defaults := 0;
   HasRest := False;
@@ -656,17 +684,21 @@ begin
   for I := 0 to High(Params) do
   begin
     Item := Params[I];
+    { these take no argument by position }
     if (Item = '/') or (Copy(Item, 1, 2) = '**') then
       Continue;
+    { *args takes all the rest; after it, or a lone *, only keywords count }
     if Item[1] = '*' then
     begin
       HasRest := Item <> '*';
       KwOnly := True;
       Continue;
     end;
+    { the name ends at the type or the default }
     J := 1;
     while (J <= Length(Item)) and not (Item[J] in [':', '=', ' ']) do
       Inc(J);
+    { a call from outside can't give a keyword, so a default is needed }
     if KwOnly then
     begin
       if Pos('=', Item) = 0 then
@@ -679,6 +711,7 @@ begin
     else if N > Count then
       Push(Missing, Copy(Item, 1, J - 1));
   end;
+  { too many comes first, as in Python }
   if (Count > N) and not HasRest then
   begin
     Text := IntToStr(N);
@@ -694,6 +727,7 @@ begin
     FailMissing(MissingKw, 'keyword-only');
 end;
 
+{ checks the number of arguments, then calls }
 function CallRoutine(const R: TXmlRpcRoutine;
   const Params: TXmlRpcValueArray): TXmlRpcValue;
 begin
@@ -715,6 +749,7 @@ begin
   Column := 0;
   for I := 1 to Length(S) do
     case S[I] of
+      { up to the next multiple of 8 }
       #9:
         repeat
           Result := Result + ' ';
@@ -727,6 +762,7 @@ begin
         end;
     else
       Result := Result + S[I];
+      { a character counts once, however many bytes it has }
       if Ord(S[I]) and $C0 <> $80 then
         Inc(Column);
     end;
@@ -745,6 +781,7 @@ begin
     Lines.TrailingLineBreak := False;
     Lines.Text := ExpandTabs(Doc);
     { Find minimum indentation of any non-blank lines after first line. }
+    { MaxInt: no line has shown an indentation yet }
     Margin := MaxInt;
     for I := 1 to Lines.Count - 1 do
       if TrimLeft(Lines[I]) <> '' then
@@ -768,6 +805,7 @@ begin
   finally
     Lines.Free;
   end;
+  { drop the first line when it has only blanks }
   I := 1;
   while Copy(Result, I, 1) = ' ' do
     Inc(I);
@@ -788,6 +826,7 @@ begin
   Result := '<class ''' + Name + '''>:' + E.Message;
 end;
 
+{ the encoding is utf-8 unless another one is given }
 constructor TXmlRpcDispatcher.Create(AllowNone: Boolean;
   const Encoding: string; UseBuiltinTypes: Boolean);
 begin
@@ -799,6 +838,7 @@ begin
   FUseBuiltinTypes := UseBuiltinTypes;
 end;
 
+{ the number of the function, or -1 }
 function TXmlRpcDispatcher.Find(const Name: string): Integer;
 begin
   Result := High(FFuncs);
@@ -806,6 +846,7 @@ begin
     Dec(Result);
 end;
 
+{ a new function, or a new meaning for a name }
 procedure TXmlRpcDispatcher.Store(const R: TXmlRpcRoutine);
 var
   I: Integer;
@@ -819,6 +860,7 @@ begin
   FFuncs[I] := R;
 end;
 
+{ its published methods can be called; dotted names can reach further }
 procedure TXmlRpcDispatcher.RegisterInstance(Instance: TObject;
   AllowDottedNames: Boolean);
 begin
@@ -826,6 +868,7 @@ begin
   FAllowDottedNames := AllowDottedNames;
 end;
 
+{ a description that has no code yet }
 function Routine(const Name, Signature, Doc: string): TXmlRpcRoutine;
 begin
   Result := Default(TXmlRpcRoutine);
@@ -854,6 +897,7 @@ begin
   Store(R);
 end;
 
+{ Pascal keeps no documentation in the program, so it is given here }
 procedure TXmlRpcDispatcher.DescribeMethod(const Name, Signature,
   Doc: string);
 var
@@ -864,6 +908,7 @@ begin
   FDescribed[N] := Routine(Name, Signature, Doc);
 end;
 
+{ the texts are the documentation strings of Python's methods }
 procedure TXmlRpcDispatcher.RegisterIntrospectionFunctions;
 const
   Owner = 'SimpleXMLRPCDispatcher.';
@@ -902,6 +947,7 @@ function FaultPacket(E: Exception; const Encoding: string;
 var
   F: EXmlRpcFault;
 begin
+  { a fault goes out as it is, any other error as fault 1 }
   if E is EXmlRpcFault then
     Exit(XmlRpcDumps(EXmlRpcFault(E), '', Encoding, AllowNone));
   F := EXmlRpcFault.Create(1, ErrorText(E));
@@ -912,6 +958,7 @@ begin
   end;
 end;
 
+{ _marshaled_dispatch: from the packet of the call to that of the answer }
 function TXmlRpcDispatcher.MarshaledDispatch(const Data: RawByteString;
   DispatchMethod: TXmlRpcDispatchMethod; const Path: string;
   IsText: Boolean): RawByteString;
@@ -937,6 +984,7 @@ begin
       Value := DispatchCall(Method, Params);
     { wrap response in a singleton tuple }
     Response := XmlRpcDumps([Value], '', True, FEncoding, FAllowNone);
+  { whatever goes wrong becomes a fault for the client }
   except
     on E: Exception do
       Response := FaultPacket(E, FEncoding, FAllowNone);
@@ -944,11 +992,13 @@ begin
   Result := XmlRpcEncode(Response, FEncoding);
 end;
 
+{ whether the object has this interface, without taking a reference }
 function HasInterface(Obj: TObject; const Id: string): Boolean;
 begin
   Result := (Obj <> nil) and (Obj.GetInterfaceEntryByStr(Id) <> nil);
 end;
 
+{ the names of all methods, sorted and each once }
 function TXmlRpcDispatcher.SystemListMethods: TStringArray;
 var
   I: Integer;
@@ -986,12 +1036,14 @@ begin
   M := Resolve(Found, Name, AllowDotted);
   Obj := Found;
   Result := Routine(Name, '', '');
+  { the last description of the name counts }
   for I := 0 to High(FDescribed) do
     if FDescribed[I].Name = Name then
       Result := FDescribed[I];
   Result.Method := M;
 end;
 
+{ the documentation of a method, or an empty text }
 function TXmlRpcDispatcher.SystemMethodHelp(const Name: string): string;
 var
   I: Integer;
@@ -1018,6 +1070,7 @@ begin
     end;
 end;
 
+{ the methods below are those that a client can call }
 function TXmlRpcDispatcher.system_listMethods(
   const Params: TXmlRpcValueArray): TXmlRpcValue;
 var
@@ -1041,6 +1094,7 @@ end;
 function TXmlRpcDispatcher.system_methodHelp(
   const Params: TXmlRpcValueArray): TXmlRpcValue;
 begin
+  { a name that isn't a text is just not found, or can't be looked up }
   case Params[0].Kind of
     xrStr: Result := XrMkStr(SystemMethodHelp(Params[0].StrValue));
     xrList, xrStruct, xrBinary, xrDateTime:
@@ -1059,7 +1113,9 @@ var
 begin
   Result := nil;
   case V.Kind of
+    { a list as it is, a struct by its keys, bytes as numbers, a text by }
     xrList: Result := XrItems(V);
+    { its characters }
     xrStruct:
       begin
         SetLength(Result, Length(V.StructKeys));
@@ -1078,6 +1134,7 @@ begin
         N := -1;
         for I := 1 to Length(V.StrValue) do
         begin
+          { the first byte of a character begins a new item }
           if Ord(V.StrValue[I]) and $C0 <> $80 then
           begin
             Inc(N);
@@ -1102,8 +1159,10 @@ begin
   Calls := Iterated(Params[0], '''%s'' object is not iterable');
   for I := 0 to High(Calls) do
   begin
+    { errors in the form of the list end the whole call }
     Name := XrStructItem(Calls[I], 'methodName');
     Item := XrStructItem(Calls[I], 'params');
+    { errors of a single call are part of the answer }
     try
       Args := Iterated(Item, 'Value after * must be an iterable, not %s');
       if Name.Kind <> xrStr then
@@ -1112,6 +1171,7 @@ begin
       { XXX A marshalling error in any response will fail the entire
         multicall. If someone cares they should fix this. }
       Item := DispatchCall(Name.StrValue, Args);
+      { a result is put in a list, so that a fault can be told from it }
       Answer := XrMkList([Item]);
     except
       on E: EXmlRpcFault do
@@ -1134,6 +1194,7 @@ var
   Obj: TObject;
 begin
   { call the matching registered function }
+  { a registered function comes before the instance }
   I := Find(Method);
   R := Routine('', '', '');
   if I >= 0 then
@@ -1148,8 +1209,10 @@ begin
     try
       R := InstanceRoutine(Method, FAllowDottedNames, Obj);
     except
+      { no such method: the error comes below }
       on EPyAttributeError do;
     end;
+    { the name led to an object and not to a method }
     if Obj <> nil then
       raise EPyTypeError.CreateFmt('''%s'' object is not callable',
         [Obj.ClassName]);
@@ -1164,6 +1227,7 @@ end;
 procedure TSimpleXmlRpcRequestHandler.InitAttributes;
 begin
   inherited InitAttributes;
+  { the paths that calls may use, and the style sheet of the pages }
   FRpcPaths := nil;
   SetLength(FRpcPaths, 3);
   FRpcPaths[0] := '/';
@@ -1181,6 +1245,7 @@ begin
   Result := nil;
 end;
 
+{ q of a coding in the Accept-Encoding header; 0 when it isn't there }
 function TSimpleXmlRpcRequestHandler.AcceptEncoding(const Coding: string):
   Double;
 var
@@ -1201,6 +1266,7 @@ begin
     if M = nil then
       Continue;
     try
+      { without q the coding is wanted fully }
       V := 1;
       if M.Start(3) >= 0 then
         try
@@ -1232,6 +1298,7 @@ begin
   Result := XrIntStr(Handler.Headers.Get('content-length', '')).AsInt;
 end;
 
+{ one call: read the body, run it, send the answer }
 procedure TSimpleXmlRpcRequestHandler.do_POST;
 const
   MaxChunkSize = 10 * 1024 * 1024;
@@ -1259,6 +1326,7 @@ begin
       if Size > MaxChunkSize then
         Size := MaxChunkSize;
       Chunk := RFile.Read(Size);
+      { the client has sent less than it promised }
       if Chunk = nil then
         Break;
       SetLength(Data, Length(Data) + Length(Chunk));
@@ -1293,6 +1361,7 @@ begin
   end;
   SendResponse(200);
   SendHeader('Content-type', 'text/xml');
+  { compress a long answer when the client can read it }
   if (FEncodeThreshold >= 0) and (Length(Response) > FEncodeThreshold) and
     (AcceptEncoding('gzip') <> 0) then
   begin
@@ -1304,6 +1373,7 @@ begin
   WFile.WriteStr(Response);
 end;
 
+{ decode_request_content: False when an error has been sent }
 function TSimpleXmlRpcRequestHandler.DecodeRequestContent(
   var Data: RawByteString): Boolean;
 var
@@ -1340,6 +1410,7 @@ begin
   WFile.WriteStr(Response);
 end;
 
+{ quiet unless the server has logging switched on }
 procedure TSimpleXmlRpcRequestHandler.LogRequest(const Code: string;
   const Size: string);
 begin
@@ -1353,6 +1424,7 @@ end;
 procedure TSimpleXmlRpcServer.InitAttributes;
 begin
   inherited InitAttributes;
+  { the port can be used again at once after a restart }
   AllowReuseAddress := True;
   FDispatcher := TXmlRpcDispatcher.Create;
 end;
@@ -1362,6 +1434,7 @@ constructor TSimpleXmlRpcServer.Create(const Address: TSockAddress;
   AllowNone: Boolean; const Encoding: string; BindAndActivate: Boolean;
   UseBuiltinTypes: Boolean);
 begin
+  { the class says which handler belongs to it }
   if HandlerClass = nil then
     HandlerClass := StandardHandler;
   inherited Create(Address, HandlerClass, BindAndActivate);
@@ -1372,6 +1445,7 @@ begin
   FDispatcher.UseBuiltinTypes := UseBuiltinTypes;
 end;
 
+{ the same with host and port apart }
 constructor TSimpleXmlRpcServer.Create(const Host: string; Port: Integer;
   HandlerClass: TRequestHandlerClass; LogRequests: Boolean;
   AllowNone: Boolean; const Encoding: string; BindAndActivate: Boolean;
@@ -1383,6 +1457,7 @@ end;
 
 destructor TSimpleXmlRpcServer.Destroy;
 begin
+  { the server may use the dispatcher until it has stopped }
   inherited Destroy;
   FDispatcher.Free;
 end;
@@ -1392,6 +1467,7 @@ begin
   Result := TSimpleXmlRpcRequestHandler;
 end;
 
+{ what follows is passed on to the dispatcher }
 function TSimpleXmlRpcServer.MarshaledDispatch(const Data: RawByteString;
   DispatchMethod: TXmlRpcDispatchMethod; const Path: string): RawByteString;
 begin
@@ -1426,6 +1502,7 @@ begin
   FDispatcher.RegisterMulticallFunctions;
 end;
 
+{ a dispatcher of its own for each path; a known path gets the new one }
 procedure TMultiPathXmlRpcServer.AddDispatcher(const Path: string;
   ADispatcher: TXmlRpcDispatcher);
 var
@@ -1443,6 +1520,7 @@ begin
   FDispatchers[I] := ADispatcher;
 end;
 
+{ KeyError for an unknown path, which becomes a fault below }
 function TMultiPathXmlRpcServer.GetDispatcher(const Path: string):
   TXmlRpcDispatcher;
 var
@@ -1471,6 +1549,7 @@ end;
 
 { ---- CGI ---- }
 
+{ reads at most Count bytes, or up to the end when Count is negative }
 function TCgiXmlRpcRequestHandler.ReadInput(Count: Int64): RawByteString;
 var
   Used, Got, Room: LongInt;
@@ -1491,6 +1570,7 @@ begin
   SetLength(Result, Used);
 end;
 
+{ a pipe can take less than it is given }
 procedure TCgiXmlRpcRequestHandler.WriteOutput(const Data: RawByteString);
 var
   Done, Put: LongInt;
@@ -1505,6 +1585,7 @@ begin
   end;
 end;
 
+{ the headers, an empty line and the response }
 procedure TCgiXmlRpcRequestHandler.WriteAnswer(
   const Headers: array of string; const Response: RawByteString);
 var
@@ -1519,6 +1600,7 @@ begin
   WriteOutput(Response);
 end;
 
+{ one call, with the packet as a text }
 procedure TCgiXmlRpcRequestHandler.HandleXmlRpc(
   const RequestText: RawByteString);
 var
@@ -1528,6 +1610,7 @@ begin
   WriteAnswer(['Content-Type: text/xml'], Response);
 end;
 
+{ a GET is no call: the error page of http.server, with status 400 }
 procedure TCgiXmlRpcRequestHandler.HandleGet;
 const
   Code = 400;
@@ -1556,6 +1639,7 @@ begin
     try
       Size := XrIntStr(GetEnvironmentVariable('CONTENT_LENGTH')).AsInt;
     except
+      { no length or a bad one: read everything }
       on EPyValueError do
         Size := -1;
     end;
@@ -1571,6 +1655,7 @@ end;
 
 { ---- documentation ---- }
 
+{ cgi.escape without the quotes, as pydoc does it }
 function EscapeText(const S: string): string;
 begin
   Result := HtmlEscape(S, False);
@@ -1595,7 +1680,9 @@ begin
     Result := '0' + Result;
 end;
 
+{ the documentation as HTML, with links for addresses, RFCs, PEPs and the }
 function TXmlRpcHtmlDoc.Markup(const Text: string;
+  { names of functions }
   const Funcs: TStringArray): string;
 var
   Pattern: TRePattern;
@@ -1617,11 +1704,13 @@ begin
     for I := 0 to High(Matches) do
     begin
       M := Matches[I];
+      { the text in front of the match }
       Result := Result + Preformat(Copy(Text, Here + 1,
         M.ByteStart - Here));
       Here := M.ByteEnd;
       All := M.Group(1);
       Name := '';
+      { group 6 is a name, with or without "self." before it }
       if M.Start(6) >= 0 then
         Name := M.Group(6);
       if M.Start(2) >= 0 then
@@ -1635,6 +1724,7 @@ begin
       else if M.Start(4) >= 0 then
         Result := Result + '<a href="https://peps.python.org/pep-' +
           Number(M.Group(4), 4) + '/">' + Preformat(All) + '</a>'
+      { a name with a parenthesis behind it: a link when it is a method here }
       else if Copy(Text, Here + 1, 1) = '(' then
       begin
         if Contains(Funcs, Name) then
@@ -1650,9 +1740,11 @@ begin
     for I := 0 to High(Matches) do
       Matches[I].Free;
   end;
+  { and the text after the last match }
   Result := Result + Preformat(Copy(Text, Here + 1, MaxInt));
 end;
 
+{ docroutine: name, parameters and text of one method }
 function TXmlRpcHtmlDoc.DocRoutine(const Name, Signature, Doc: string;
   const Funcs: TStringArray): string;
 var
@@ -1666,6 +1758,7 @@ begin
   Result := '<dl><dt>' + Result + '</dt>' + Text + '</dl>'#10;
 end;
 
+{ docserver: the heading, the text about the server and its methods }
 function TXmlRpcHtmlDoc.DocServer(const ServerName,
   PackageDocumentation: string; const Methods: array of TXmlRpcRoutine):
   string;
@@ -1702,6 +1795,7 @@ begin
     '<td class="singlecolumn">' + Contents + '</td></tr></table>';
 end;
 
+{ a whole page around the contents }
 function TXmlRpcHtmlDoc.Page(const Title, Contents: string): string;
 begin
   Result := '<!DOCTYPE>'#10'<html lang="en">'#10'<head>'#10 +
@@ -1721,6 +1815,7 @@ begin
   FServerTitle := 'XML-RPC Server Documentation';
 end;
 
+{ generate_html_documentation }
 function TXmlRpcDocGenerator.GenerateHtmlDocumentation: string;
 var
   Names: TStringArray;
@@ -1741,6 +1836,7 @@ begin
     Obj.GetInterface('XmlRpcMethodArgString', ArgString);
   HasHelp := (Obj <> nil) and Obj.GetInterface('XmlRpcMethodHelp', Help);
   for I := 0 to High(Names) do
+  { where the description comes from: registered, or from the instance }
   begin
     J := FDispatcher.Find(Names[I]);
     if J >= 0 then
@@ -1786,6 +1882,7 @@ begin
   end;
 end;
 
+{ the page for a browser, or its style sheet }
 procedure TDocXmlRpcRequestHandler.do_GET;
 var
   ContentType, Response: string;
@@ -1816,6 +1913,7 @@ end;
 procedure TDocXmlRpcServer.InitAttributes;
 begin
   inherited InitAttributes;
+  { the generator asks the dispatcher at each request }
   FDocs := TXmlRpcDocGenerator.Create(Dispatcher);
 end;
 
@@ -1830,6 +1928,7 @@ begin
   Result := TDocXmlRpcRequestHandler;
 end;
 
+{ the CGI handler is a dispatcher itself }
 constructor TDocCgiXmlRpcRequestHandler.Create;
 begin
   inherited Create;

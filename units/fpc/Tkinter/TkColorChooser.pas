@@ -40,6 +40,7 @@ implementation
 uses
   SysUtils, PyTypes;
 
+{ the Tcl command that shows the dialog }
 function TColorChooser.Command: string;
 begin
   Result := 'tk_chooseColor';
@@ -59,6 +60,7 @@ begin
       HexStr(Color[2].AsInt, 2)));
 end;
 
+{ gives the three parts from 0 to 255, and the colour as text }
 function TColorChooser.FixResult(Widget: TMisc;
   const Value: TTkValue): TTkValue;
 var
@@ -69,11 +71,13 @@ begin
   if Value.IsNone or ((Value.Kind = tvTuple) and (Value.Items = nil)) or
     (Value.AsStr = '') then
     Exit(TkTuple([TkNone, TkNone])); { canceled }
+  { also names such as red are turned into numbers }
   C := Widget.WinfoRgb(Value.AsStr);
   Result := TkTuple([TkTuple([C[0] div 256, C[1] div 256, C[2] div 256]),
     Value.AsStr]);
 end;
 
+{ shows the dialog once }
 function AskColor(const Color: TTkValue;
   const Pairs: array of TTkValue): TTkValue;
 var
@@ -81,6 +85,7 @@ var
   Chooser: TColorChooser;
 begin
   Options := TkCnfMerge(Pairs);
+  { no colour is given as None }
   if Color.AsBool then
     Options.Put('initialcolor', Color);
   Chooser := TColorChooser.Create([Options]);
@@ -96,6 +101,7 @@ begin
   Result := AskColor(TkNone, []);
 end;
 
+{ the simple form: True if a colour was chosen }
 function PickColor(var Color: string; Parent: TMisc): Boolean;
 var
   Res: TTkValue;

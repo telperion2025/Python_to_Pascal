@@ -106,6 +106,7 @@ uses
   Classes, OsPath, PathLib, Re, StringX;
 
 var
+  { names in an archive always follow the rules of Unix }
   Posix: TPathLib;
 
 { S.rstrip('/') }
@@ -114,6 +115,7 @@ var
   N: Integer;
 begin
   N := Length(S);
+  { all slashes at the end go }
   while (N > 0) and (S[N] = '/') do
     Dec(N);
   Result := Copy(S, 1, N);
@@ -128,6 +130,7 @@ var
 begin
   L := TStringList.Create;
   try
+    { by bytes, as Python sorts by code points }
     L.CaseSensitive := True;
     L.UseLocale := False;
     for I := 0 to High(Names) do
@@ -142,6 +145,7 @@ begin
   end;
 end;
 
+{ look in a sorted list by halving it }
 function Contains(const Sorted: TStringArray; const S: string): Boolean;
 var
   Lo, Hi, Mid, C: Integer;
@@ -162,6 +166,7 @@ begin
   Result := False;
 end;
 
+{ the names in the archive and the directories that they imply }
 function CompleteNames(Zip: TZipFile): TStringArray;
 var
   Names, Sorted: TStringArray;
@@ -171,10 +176,12 @@ var
 begin
   Zip.NameList(Names);
   Sorted := SortedNames(Names);
+  { the names keep their order; the directories are added behind them }
   Result := Copy(Names);
   Count := Length(Result);
   Seen := TStringList.Create;
   try
+    { the directories found so far, sorted for a fast search }
     Seen.CaseSensitive := True;
     Seen.UseLocale := False;
     Seen.Sorted := True;
@@ -182,15 +189,20 @@ begin
     begin
       { _parents }
       Path := RStripSep(Names[I]);
+      { go up, one directory at a time }
       while RStripSep(Path) <> '' do
       begin
         Path := Posix.Split(Path).Head;
+        { the top of the archive has no name }
         if RStripSep(Path) = '' then
           Break;
+        { a directory ends with a slash }
         Dir := Path + '/';
+        { it has an entry of its own, or another name gave it already }
         if Contains(Sorted, Dir) or Seen.Find(Dir, At) then
           Continue;
         Seen.Add(Dir);
+        { grow in large steps }
         if Count = Length(Result) then
           SetLength(Result, Count * 2 + 4);
         Result[Count] := Dir;
@@ -200,14 +212,17 @@ begin
   finally
     Seen.Free;
   end;
+  { cut off what was not used }
   SetLength(Result, Count);
 end;
 
 function NamesOf(const P: TZipPath): TStringArray;
 begin
+  { an archive that is only read cannot change, so its list was made once }
   if P.Root.Mode = 'r' then
     Result := P.Names
   else
+    { while writing the names change, so make the list each time }
     Result := CompleteNames(P.Root);
 end;
 
@@ -216,18 +231,21 @@ function HasMember(const P: TZipPath; const Member: string): Boolean;
 begin
   if P.Root.Mode = 'r' then
     Result := Contains(P.Lookup, Member)
+  { all three lists are only kept for reading }
   else
     Result := Contains(SortedNames(CompleteNames(P.Root)), Member);
 end;
 
 { ---- Path ---- }
 
+{ Path(root, at) }
 function PathOf(Zip: TZipFile; const At: string): TZipPath;
 begin
   Result.Root := Zip;
   Result.At := At;
   Result.Names := nil;
   Result.Lookup := nil;
+  { make the lists once }
   if Zip.Mode = 'r' then
   begin
     Result.Names := CompleteNames(Zip);
@@ -238,10 +256,12 @@ end;
 { _next }
 function NextPath(const P: TZipPath; const At: string): TZipPath;
 begin
+  { the same archive and the same lists }
   Result := P;
   Result.At := At;
 end;
 
+{ joinpath() and the / operator }
 function JoinPath(const P: TZipPath; const Others: array of string):
   TZipPath;
 var
@@ -251,6 +271,7 @@ var
 begin
   Parts := nil;
   SetLength(Parts, Length(Others) + 1);
+  { the place of this path comes first }
   Parts[0] := P.At;
   for I := 0 to High(Others) do
     Parts[I + 1] := Others[I];
@@ -261,6 +282,7 @@ begin
   Result := NextPath(P, At);
 end;
 
+{ the directory above }
 function Parent(const P: TZipPath): TZipPath;
 var
   At: string;
@@ -275,6 +297,7 @@ begin
   Result := NextPath(P, At);
 end;
 
+{ a path at the top of the archive is named after the archive itself }
 { the errors of pathlib and of os.fspath for a file name that is None }
 procedure CheckArchiveName(const P: TZipPath);
 begin
@@ -284,18 +307,22 @@ begin
       'object where __fspath__ returns a str, not ''NoneType''');
 end;
 
+{ parent of the path at the top: where the archive lies }
 function ParentDir(const P: TZipPath): string;
 begin
   CheckArchiveName(P);
   Result := PathLib.PurePathToString(PathLib.PurePathParent(
+    { this is a real file, so the rules of this system count }
     PathLib.PurePathHost([P.Root.Filename])));
 end;
 
+{ the same open archive and the same place }
 function SamePath(const A, B: TZipPath): Boolean;
 begin
   Result := (A.Root = B.Root) and (A.At = B.At);
 end;
 
+{ str(): the name of the archive and the place in it }
 function ToStr(const P: TZipPath): string;
 begin
   if P.Root.Filename = '' then
@@ -305,11 +332,13 @@ begin
   Result := Posix.Join([P.Root.Filename, P.At]);
 end;
 
+{ repr() }
 function Repr(const P: TZipPath): string;
 var
   Archive: string;
 begin
   Archive := 'None';
+  { an archive in memory has no name }
   if P.Root.Filename <> '' then
     Archive := StringX.PythonReprStr(P.Root.Filename);
   Result := 'Path(' + Archive + ', ' + StringX.PythonReprStr(P.At) + ')';
@@ -318,12 +347,14 @@ end;
 { _base }
 function BasePath(const P: TZipPath): TPurePath;
 begin
+  { the place in the archive, or the archive itself at the top }
   if P.At <> '' then
     Exit(PathLib.PurePosixPath(P.At));
   CheckArchiveName(P);
   Result := PathLib.PurePosixPath(P.Root.Filename);
 end;
 
+{ the parts of the name, as pathlib gives them }
 function Name(const P: TZipPath): string;
 begin
   Result := PathLib.PurePathName(BasePath(P));
@@ -334,16 +365,19 @@ begin
   Result := PathLib.PurePathStem(BasePath(P));
 end;
 
+{ the last ending, with its dot }
 function Suffix(const P: TZipPath): string;
 begin
   Result := PathLib.PurePathSuffix(BasePath(P));
 end;
 
+{ all endings }
 function Suffixes(const P: TZipPath): TStringArray;
 begin
   Result := PathLib.PurePathSuffixes(BasePath(P));
 end;
 
+{ filename }
 function FileName(const P: TZipPath): string;
 begin
   CheckArchiveName(P);
@@ -351,16 +385,19 @@ begin
     [P.Root.Filename, P.At]));
 end;
 
+{ the top and all names with a slash at the end }
 function IsDir(const P: TZipPath): Boolean;
 begin
   Result := (P.At = '') or (P.At[Length(P.At)] = '/');
 end;
 
+{ also for a directory that only follows from other names }
 function Exists(const P: TZipPath): Boolean;
 begin
   Result := HasMember(P, P.At);
 end;
 
+{ a file must exist, and a directory is no file }
 function IsFile(const P: TZipPath): Boolean;
 begin
   Result := Exists(P) and not IsDir(P);
@@ -378,6 +415,7 @@ begin
   List[High(List)] := P;
 end;
 
+{ iterdir(): what lies directly in this directory }
 function IterDir(const P: TZipPath): TZipPathArray;
 var
   Member, Here: string;
@@ -393,11 +431,13 @@ begin
       Append(Result, NextPath(P, Member));
 end;
 
+{ match(): from the right, as in pathlib }
 function Match(const P: TZipPath; const Pattern: string): Boolean;
 begin
   Result := PathLib.PurePathMatch(PathLib.PurePosixPath(P.At), Pattern);
 end;
 
+{ a pattern of glob as a regular expression }
 function TranslateGlob(const Pattern: string): string;
 var
   M: TReMatch;
@@ -413,9 +453,11 @@ begin
   begin
     M := List[I];
     S := M.Group('set');
+    { no set: everything is plain but the stars and the question mark }
     if S = '' then
     begin
       S := Re.ReEscape(M.Group(0));
+      { two stars go through directories, one star does not }
       S := StringReplace(S, '\*\*', '.*', [rfReplaceAll]);
       S := StringReplace(S, '\*', '[^/]*', [rfReplaceAll]);
       S := StringReplace(S, '\?', '.', [rfReplaceAll]);
@@ -427,6 +469,7 @@ begin
   Result := Result + '[/]?';
 end;
 
+{ glob(): all names that match below this path }
 function Glob(const P: TZipPath; const Pattern: string): TZipPathArray;
 var
   Compiled: TRePattern;
@@ -437,9 +480,11 @@ begin
     { DOWNPORT: raise -> error code }
     raise EPyValueError.Create('Unacceptable pattern: ''''');
   Result := nil;
+  { the place itself is plain text }
   Compiled := Re.ReCompile(Re.ReEscape(P.At) + TranslateGlob(Pattern));
   for Member in NamesOf(P) do
   begin
+    { nil when it does not match }
     M := Compiled.FullMatch(Member);
     if M <> nil then
       Append(Result, NextPath(P, Member));
@@ -447,11 +492,13 @@ begin
   end;
 end;
 
+{ rglob(): at any depth }
 function RGlob(const P: TZipPath; const Pattern: string): TZipPathArray;
 begin
   Result := Glob(P, '**/' + Pattern);
 end;
 
+{ relative_to() }
 function RelativeTo(const P, Other: TZipPath): string;
 begin
   Result := RelativeTo(P, Other, []);
@@ -469,6 +516,7 @@ type
   { a ZipExtFile or a _ZipWriteFile as a stream of PyIO }
   TMemberStream = class(TBinaryIOBase)
   private
+    { only one of the two is there }
     FReader: TZipExtFile;
     FWriter: TZipWriteFile;
     FMember: string;
@@ -491,6 +539,7 @@ type
     function WriteBuf(Buf: PByte; Count: SizeInt): SizeInt; override;
   end;
 
+{ the characters as bytes }
 function BytesOf(const S: string): TByteArray;
 begin
   Result := nil;
@@ -499,6 +548,7 @@ begin
     Move(S[1], Result[0], Length(S));
 end;
 
+{ the stream owns the reader or the writer }
 constructor TMemberStream.Create(AReader: TZipExtFile;
   AWriter: TZipWriteFile; const AMember: string);
 begin
@@ -508,6 +558,7 @@ begin
   FMember := AMember;
 end;
 
+{ the inherited part closes the stream, so it comes first }
 destructor TMemberStream.Destroy;
 begin
   inherited Destroy;
@@ -515,6 +566,7 @@ begin
   FWriter.Free;
 end;
 
+{ only a reader has a name in Python }
 function TMemberStream.TryName(out AName, ARepr: string): Boolean;
 begin
   AName := FMember;
@@ -524,6 +576,7 @@ end;
 
 procedure TMemberStream.Close;
 begin
+  { a second Close does nothing }
   if Closed then
     Exit;
   inherited Close;
@@ -533,6 +586,7 @@ begin
     FWriter.Close;
 end;
 
+{ what can be done with the stream depends on which of the two is there }
 function TMemberStream.Readable: Boolean;
 begin
   CheckClosed;
@@ -551,6 +605,7 @@ begin
   Result := (FReader <> nil) and FReader.Seekable;
 end;
 
+{ the writer cannot seek; the inherited method raises the error }
 function TMemberStream.Seek(Offset: Int64; Whence: Integer): Int64;
 begin
   if FReader = nil then
@@ -570,6 +625,7 @@ begin
   Result := True;
 end;
 
+{ True: these streams always have data or are at their end }
 function TMemberStream.TryRead(Size: Int64; out Data: TByteArray): Boolean;
 begin
   CheckReadable;
@@ -577,6 +633,7 @@ begin
   Result := True;
 end;
 
+{ at most one read of the archive }
 function TMemberStream.TryRead1(Size: Int64; out Data: TByteArray): Boolean;
 begin
   CheckReadable;
@@ -584,6 +641,7 @@ begin
   Result := True;
 end;
 
+{ write() takes a string }
 function TMemberStream.WriteBuf(Buf: PByte; Count: SizeInt): SizeInt;
 var
   S: string;
@@ -593,6 +651,7 @@ begin
   Result := FWriter.Write(S);
 end;
 
+{ open(): 'r' or 'w', with 'b' for bytes }
 function Open(const P: TZipPath; const Mode: string;
   const Encoding: string; const Errors: string; const Newline: string;
   const Pwd: string): TIOBase;
@@ -605,10 +664,12 @@ begin
   if (Copy(Mode, 1, 1) = 'r') and not Exists(P) then
     { DOWNPORT: raise -> error code }
     raise EPyFileNotFoundError.Create(ToStr(P));
+  { the letter for the direction }
   case Copy(Mode, 1, 1) of
     'r': Stream := TMemberStream.Create(P.Root.Open(P.At, Pwd), nil, P.At);
     'w':
       begin
+        { the archive can only be read with a password }
         if Pwd <> '' then
           { DOWNPORT: raise -> error code }
           raise EPyValueError.Create('pwd is only supported for reading ' +
@@ -620,6 +681,7 @@ begin
     raise EPyValueError.Create('open() requires mode "r" or "w"');
   end;
   try
+    { bytes: the stream itself }
     if Pos('b', Mode) > 0 then
     begin
       if (Encoding <> '') or (Errors <> '') or
@@ -629,19 +691,23 @@ begin
           'operation');
       Exit(Stream);
     end;
+    { text: the wrapper owns the stream }
     Result := TTextIOWrapper.Create(Stream, Encoding, Errors, Newline);
   except
+    { not used after all }
     Stream.Free;
     { DOWNPORT: raise -> error code }
     raise;
   end;
 end;
 
+{ read_text() }
 function ReadText(const P: TZipPath; const Encoding: string;
   const Errors: string; const Newline: string): string;
 var
   F: TTextIOWrapper;
 begin
+  { mode r always gives a text stream }
   F := TTextIOWrapper(Open(P, 'r', Encoding, Errors, Newline));
   try
     Result := F.Read;
@@ -650,6 +716,7 @@ begin
   end;
 end;
 
+{ read_bytes() }
 function ReadBytes(const P: TZipPath): TByteArray;
 var
   F: TBinaryIOBase;

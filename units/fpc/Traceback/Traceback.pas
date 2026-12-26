@@ -283,6 +283,7 @@ uses
 {$I traceback_tables.inc}
 
 const
+  { after so many equal lines they are only counted }
   RECURSIVE_CUTOFF = 3;
   CAUSE_MESSAGE = #10'The above exception was the direct cause of the ' +
     'following exception:'#10#10;
@@ -300,6 +301,7 @@ end;
 
 { ---- characters ---- }
 
+{ the code points; wrong bytes are taken as they are }
 function Decode(const S: string): TCodePoints;
 var
   I, N, More: Integer;
@@ -310,6 +312,7 @@ begin
   I := 1;
   while I <= Length(S) do
   begin
+    { the lead byte tells how many follow }
     More := 0;
     case Ord(S[I]) of
       $C2..$DF: More := 1;
@@ -318,6 +321,7 @@ begin
     end;
     Result[N] := Ord(S[I]);
     if More > 0 then
+      { take the marker bits off }
       Result[N] := Result[N] and ($3F shr More);
     while (More > 0) and (I < Length(S)) and
       ((Ord(S[I + 1]) and $C0) = $80) do
@@ -332,6 +336,7 @@ begin
   SetLength(Result, N);
 end;
 
+{ the way back }
 function CodePointToUtf8(Cp: LongInt): string;
 begin
   if Cp < $80 then
@@ -356,6 +361,7 @@ begin
   N := -1;
   Start := 0;
   for I := 1 to Length(S) + 1 do
+  { go to the start of each character; one place after the end counts }
   begin
     if (I <= Length(S)) and ((Ord(S[I]) and $C0) = $80) then
       Continue;
@@ -370,6 +376,7 @@ begin
   Result := Copy(S, Start, MaxInt);
 end;
 
+{ all bytes but the further ones of a character }
 function CharCount(const S: string): Integer;
 var
   I: Integer;
@@ -381,6 +388,7 @@ begin
 end;
 
 { _byte_offset_to_character_offset }
+{ from bytes to characters }
 function CharOffset(const S: string; Offset: Integer): Integer;
 begin
   Result := CharCount(Copy(S, 1, Offset));
@@ -392,6 +400,7 @@ var
   Cps: TCodePoints;
   I, L, H, M: Integer;
 begin
+  { ASCII only, so each character has one column }
   if CharCount(S) = Length(S) then
     Exit(Offset);
   Cps := Decode(S);
@@ -399,6 +408,7 @@ begin
     Offset := Length(Cps);
   Result := Offset;
   for I := 0 to Offset - 1 do
+  { binary search in the ranges of wide characters }
   begin
     L := 0;
     H := High(WIDE);
@@ -411,6 +421,7 @@ begin
         L := M + 1
       else
       begin
+        { two columns }
         Inc(Result);
         Break;
       end;
@@ -430,6 +441,7 @@ begin
   end;
 end;
 
+{ white space as Python sees it, also outside ASCII }
 function LStrip(const S: string): string;
 var
   Cps: TCodePoints;
@@ -456,6 +468,7 @@ end;
 
 { ---- frames ---- }
 
+{ a frame without the text of its line }
 function FrameSummary(const FileName: string; LineNo: Integer;
   const Name: string; LookupLine: Boolean): TFrameSummary;
 begin
@@ -466,6 +479,7 @@ begin
   Result.EndLineNo := NoLine;
   Result.ColNo := NoLine;
   Result.EndColNo := NoLine;
+  { read it now, before the file can change }
   if LookupLine then
     FrameLine(Result);
 end;
@@ -478,6 +492,7 @@ begin
   Result.OriginalLine := Line;
 end;
 
+{ read when it is first needed, and kept }
 function FrameLine(var Frame: TFrameSummary): string;
 begin
   if not Frame.HasLine then
@@ -487,6 +502,7 @@ begin
     Frame.OriginalLine := GetLine(Frame.FileName, Frame.LineNo);
     Frame.HasLine := True;
   end;
+  { the line is shown without its indentation }
   Result := LStrip(RStrip(Frame.OriginalLine));
 end;
 
@@ -499,6 +515,7 @@ begin
     Result := Result and (A[I] = B[I]);
 end;
 
+{ the text of the line does not matter }
 function SameFrame(const A, B: TFrameSummary): Boolean;
 begin
   Result := (A.FileName = B.FileName) and (A.LineNo = B.LineNo) and
@@ -520,6 +537,7 @@ begin
     LineText(Frame.LineNo) + ' in ' + Frame.Name + '>';
 end;
 
+{ the frames that the limit leaves, prepared for showing }
 function StackExtract(const Frames: TStackSummary; Limit: Integer;
   LookupLines, CaptureLocals: Boolean): TStackSummary;
 var
@@ -527,6 +545,7 @@ var
 begin
   if Limit = NoLimit then
   begin
+    { the limit of the program, as sys.tracebacklimit }
     Limit := TracebackLimit;
     if (Limit <> NoLimit) and (Limit < 0) then
       Limit := 0;
@@ -534,6 +553,7 @@ begin
   First := 0;
   Count := Length(Frames);
   if Limit <> NoLimit then
+    { a positive limit keeps the first frames, a negative the last }
     if Limit >= 0 then
     begin
       if Count > Limit then
@@ -547,6 +567,7 @@ begin
   Result := Copy(Frames, First, Count);
   for I := 0 to High(Result) do
   begin
+    { the file may have changed since it was read }
     CheckCache(Result[I].FileName);
     if not CaptureLocals then
     begin
@@ -579,9 +600,11 @@ var
   Anchors: Boolean;
 begin
   Result := '';
+  { no columns are known }
   if (Frame.ColNo = NoLine) or (Frame.EndColNo = NoLine) then
     Exit;
   Line := Frame.OriginalLine;
+  { the marks move left with the text }
   Removed := CharCount(Line) - CharCount(Stripped);
   First := CharOffset(Line, Frame.ColNo);
   Last := CharOffset(Line, Frame.EndColNo);
@@ -589,6 +612,7 @@ begin
   if Last > First then
     Segment := Slice(Line, First, Last);
   Anchors := False;
+  { a segment within one line may show its operator }
   if Frame.LineNo = Frame.EndLineNo then
     Anchors := CaretAnchors(Segment, LeftEnd, RightStart)
   else
@@ -605,6 +629,7 @@ begin
   FirstCol := DisplayWidth(Line, First) + 1;
   LastCol := DisplayWidth(Line, Last) + 1;
   Result := '    ' + Repeated(' ', FirstCol - Removed);
+  { marks such as ~~~~^~~~ point to the operator }
   if Anchors then
   begin
     LeftCol := DisplayWidth(Segment, LeftEnd);
@@ -629,6 +654,7 @@ begin
   Line := FrameLine(Frame);
   if Line <> '' then
     Result := Result + '    ' + Line + #10 + MarkLine(Frame, Line);
+  { an insertion sort of the positions }
   { the variables, by name }
   Order := nil;
   SetLength(Order, Length(Frame.LocalNames));
@@ -655,6 +681,7 @@ var
   I, Last, Count: Integer;
   Text: string;
 
+  { the line about the frames that are not shown }
   procedure ShowCount;
   begin
     if Count <= RECURSIVE_CUTOFF then
@@ -673,9 +700,11 @@ begin
   Count := 0;
   for I := 0 to High(Stack) do
   begin
+    { a formatter may leave frames out }
     if Formatter <> nil then
       if not Formatter(Stack[I], Text) then
         Continue;
+    { not the same place as the frame before }
     if (Last < 0) or (Stack[Last].FileName <> Stack[I].FileName) or
       (Stack[I].LineNo = NoLine) or (Stack[Last].LineNo <> Stack[I].LineNo)
       or (Stack[Last].Name <> Stack[I].Name) then
@@ -685,6 +714,7 @@ begin
       Count := 0;
     end;
     Inc(Count);
+    { counted, but not shown }
     if Count > RECURSIVE_CUTOFF then
       Continue;
     if Formatter = nil then
@@ -696,6 +726,7 @@ begin
   ShowCount;
 end;
 
+{ to a file, or to standard error }
 procedure Output(const Lines: TStringArray; Dest: TTextIOBase);
 var
   I: Integer;
@@ -704,6 +735,7 @@ begin
     if Dest <> nil then
       Dest.Write(Lines[I])
     else
+      { no file was given }
       Write(ErrOutput, Lines[I]);
   if Dest = nil then
     Flush(ErrOutput);
@@ -720,6 +752,7 @@ var
   { lnfodwrf has its state in global variables }
   InfoLock: TRTLCriticalSection;
 
+{ stands for a name when there is no debug information }
 function AddressText(Address: CodePointer): string;
 begin
   Result := '0x' + LowerCase(IntToHex(PtrUInt(Address), 1));
@@ -735,6 +768,7 @@ var
 begin
   Func := '';
   Source := '';
+  { GetLineInfo is not safe for threads }
   Line := 0;
   EnterCriticalSection(InfoLock);
   try
@@ -744,7 +778,9 @@ begin
     LeaveCriticalSection(InfoLock);
   end;
   if not Found or (Source = '') then
+    { no debug information: show the program and the address }
     Exit(FrameSummary(ParamStr(0), NoLine, AddressText(Address), False));
+  { the main program has the name that Python uses }
   if (Func = 'main') or (Func = '$main') then
     Func := '<module>';
   if Func = '' then
@@ -768,6 +804,7 @@ begin
   List := nil;
   if First <> nil then
   begin
+    { where the exception was raised }
     SetLength(List, 1);
     List[0] := FrameAt(First, False);
   end;
@@ -784,6 +821,7 @@ begin
   end;
   Result := nil;
   SetLength(Result, Length(List));
+  { turn them round }
   for I := 0 to High(List) do
     Result[High(List) - I] := List[I];
 end;
@@ -794,6 +832,7 @@ procedure NextFrame(var Frame: Pointer; out Address: CodePointer);
 begin
   {$IFDEF CPUAARCH64}
   { get_caller_addr() of FPC 3.2.2 is one frame too far }
+  { the return address lies above the saved frame pointer }
   Address := PPointer(Frame)[1];
   Frame := PPointer(Frame)^;
   {$ELSE}
@@ -820,6 +859,7 @@ var
 begin
   P := RaiseList;
   if (P <> nil) and (P^.Framecount > 0) then
+  { collect all return addresses from here on }
   begin
     Frame := get_frame;
     Count := 0;
@@ -844,12 +884,14 @@ begin
     if First < Count then
     begin
       List := GetMem((P^.Framecount + 1) * SizeOf(CodePointer));
+      { a new list with the missing call in front }
       List[0] := Calls[First - 1];
       Move(P^.Frames^, List[1], P^.Framecount * SizeOf(CodePointer));
       FreeMem(P^.Frames);
       P^.Frames := List;
       Inc(P^.Framecount);
       Frames := List;
+      { the handler before this one gets the corrected list }
       FrameCount := P^.Framecount;
     end;
   end;
@@ -871,6 +913,7 @@ begin
   NextFrame(Frame, Address);
   while (Address <> nil) and (Count < RaiseMaxFrameCount) do
   begin
+    { the array grows by doubling }
     if Count = Length(Addresses) then
       SetLength(Addresses, 2 * Count + 32);
     Addresses[Count] := Address;
@@ -881,9 +924,11 @@ begin
   end;
   if Count = 0 then
     Exit(nil);
+  { the oldest first }
   Newest := FramesOf(nil, @Addresses[0], Count);
   { the limit counts from the newest call }
   Result := nil;
+  { turned round for the limit, and back afterwards }
   SetLength(Result, Length(Newest));
   for I := 0 to High(Newest) do
     Result[I] := Newest[High(Newest) - I];
@@ -895,6 +940,7 @@ end;
 
 function ExtractStack(Limit: Integer): TStackSummary;
 begin
+  { get_frame must be called here, in the public function }
   Result := StackAbove(get_frame, Limit);
 end;
 
@@ -917,6 +963,7 @@ end;
 function ExtractTb(Limit: Integer): TStackSummary;
 begin
   Result := nil;
+  { without an exception the list is empty }
   if RaiseList <> nil then
     Result := StackExtract(FramesOfRaise(RaiseList), Limit);
 end;
@@ -933,6 +980,7 @@ end;
 
 { ---- TExcValue ---- }
 
+{ the exception as Python code sees it, made by hand or from a real one }
 constructor TExcValue.Create(const ATypeName, AText: string);
 begin
   inherited Create;
@@ -948,11 +996,13 @@ destructor TExcValue.Destroy;
 var
   I: Integer;
 begin
+  { the exceptions made by Another }
   for I := 0 to High(FOwned) do
     FOwned[I].Free;
   inherited Destroy;
 end;
 
+{ for causes and contexts; it is freed with this object }
 function TExcValue.Another(const ATypeName, AText: string): TExcValue;
 begin
   Result := TExcValue.Create(ATypeName, AText);
@@ -963,6 +1013,7 @@ end;
 procedure TExcValue.SetCause(ACause: TExcValue);
 begin
   Cause := ACause;
+  { as with raise ... from }
   SuppressContext := True;
 end;
 
@@ -976,6 +1027,7 @@ procedure FillExcValue(Exc: TExcValue; E: TObject);
 var
   S: ESyntaxError;
 begin
+  { the class name, or the Python name if the class has one }
   Exc.TypeName := E.ClassName;
   if E is EPyError then
     Exc.TypeName := EPyError(E).PyName;
@@ -985,6 +1037,7 @@ begin
   begin
     S := ESyntaxError(E);
     Exc.IsSyntaxError := True;
+    { without the E in front }
     Exc.TypeName := Copy(S.ClassName, 2, MaxInt);
     Exc.Msg := S.Msg;
     Exc.FileName := '<unknown>';
@@ -1006,12 +1059,14 @@ var
 begin
   Result := TExcValue.Create;
   FillExcValue(Result, E);
+  { look for the entry of this exception }
   P := RaiseList;
   while (P <> nil) and (TObject(P^.FObject) <> TObject(E)) do
     P := P^.Next;
   if P = nil then
     Exit;
   Result.Stack := FramesOfRaise(P);
+  { the outer ones follow in the list }
   { the exceptions of the except blocks around this one }
   Exc := Result;
   P := P^.Next;
@@ -1025,6 +1080,7 @@ begin
   end;
 end;
 
+{ the one that is being handled now }
 function CurrentExcValue: TExcValue;
 begin
   if (RaiseList = nil) or not (TObject(RaiseList^.FObject) is Exception) then
@@ -1041,6 +1097,7 @@ const
   CASE_COST = 1;
 
 { the lower case of a character }
+{ one character can become several }
 function LowerOf(Cp: LongInt): string;
 begin
   if Cp < $80 then
@@ -1048,6 +1105,7 @@ begin
   Result := PyStrLower(CodePointToUtf8(Cp));
 end;
 
+{ a change of case costs less than another letter }
 function SubstitutionCost(A, B: LongInt): Integer;
 begin
   if A = B then
@@ -1070,16 +1128,19 @@ begin
   Y := Decode(B);
   { Trim away common affixes }
   Pre := 0;
+  { equal at the start }
   while (Pre < Length(X)) and (Pre < Length(Y)) and (X[Pre] = Y[Pre]) do
     Inc(Pre);
   X := Copy(X, Pre, Length(X));
   Y := Copy(Y, Pre, Length(Y));
   Post := 0;
+  { equal at the end }
   while (Post < Length(X)) and (Post < Length(Y)) and
     (X[High(X) - Post] = Y[High(Y) - Post]) do
     Inc(Post);
   SetLength(X, Length(X) - Post);
   SetLength(Y, Length(Y) - Post);
+  { one is within the other: only insertions are left }
   if (X = nil) or (Y = nil) then
     Exit(MOVE_COST * (Length(X) + Length(Y)));
   if (Length(X) > MAX_STRING_SIZE) or (Length(Y) > MAX_STRING_SIZE) then
@@ -1087,6 +1148,7 @@ begin
   { Prefer shorter buffer }
   if Length(Y) < Length(X) then
   begin
+    { the distance is the same in both directions }
     T := X;
     X := Y;
     Y := T;
@@ -1155,6 +1217,7 @@ begin
   if Len > MAX_STRING_SIZE then
     Exit;
   Best := Len;
+  { the closest one, the first of several }
   for Name in Exc.Candidates do
   begin
     if Name = Exc.WrongName then
@@ -1179,12 +1242,14 @@ end;
 { ---- the operator of an expression ---- }
 
 { the end of the node, in bytes }
+{ the parser gives byte offsets }
 function NodeEnd(const Node: TJsonValue): Integer;
 begin
   Result := JsonGet(Node, '_endcol').IntValue;
 end;
 
 function CaretAnchors(const Segment: string; out LeftEnd, RightStart:
+  { where the operator starts and ends, in characters }
   Integer): Boolean;
 var
   Tree, Body, Expr: TJsonValue;
@@ -1197,31 +1262,38 @@ begin
   RightStart := 0;
   try
     Tree := AstParse(Segment);
+  { the segment may be a piece that does not parse alone }
   except
     on E: Exception do
       { SyntaxError, or anything else }
       Exit;
   end;
   Body := JsonGet(Tree, 'body');
+  { only a single expression }
   if Length(Body.Items) <> 1 then
     Exit;
   if JsonGet(Body.Items[0], '_node').StringValue <> 'Expr' then
     Exit;
   Expr := JsonGet(Body.Items[0], 'value');
   Chars := Decode(Segment);
+  { only these two kinds have anchors }
   case JsonGet(Expr, '_node').StringValue of
     'BinOp':
       begin
+        { the text between the operands }
         First := CharOffset(Segment, NodeEnd(JsonGet(Expr, 'left')));
         Last := CharOffset(Segment,
           JsonGet(JsonGet(Expr, 'right'), '_col').IntValue);
         OpText := Slice(Segment, First, Last);
+        { white space before the operator }
         Skip := CharCount(OpText) - CharCount(LStrip(OpText));
         LeftEnd := NodeEnd(JsonGet(Expr, 'left')) + Skip;
         RightStart := LeftEnd + 1;
+        { a second character, such as in ** }
         OpText := Slice(OpText, Skip + 1, Skip + 2);
         if (OpText <> '') and not IsSpace(Decode(OpText)[0]) then
           Inc(RightStart);
+        { brackets and blanks after the left operand }
         while (LeftEnd < Length(Chars)) and (IsSpace(Chars[LeftEnd]) or
           (Chars[LeftEnd] = Ord(')')) or (Chars[LeftEnd] = Ord('#'))) do
         begin
@@ -1234,6 +1306,7 @@ begin
       end;
     'Subscript':
       begin
+        { from the opening bracket to the closing one }
         LeftEnd := CharOffset(Segment, NodeEnd(JsonGet(Expr, 'value')));
         RightStart := CharOffset(Segment,
           NodeEnd(JsonGet(Expr, 'slice')) + 1);
@@ -1251,6 +1324,7 @@ end;
 
 { ---- TTracebackException ---- }
 
+{ the defaults of Python }
 function DefaultOptions(Limit: Integer): TTracebackOptions;
 begin
   Result.Limit := Limit;
@@ -1282,11 +1356,13 @@ begin
   end;
 end;
 
+{ copies what Exc has, but not the exceptions linked to it }
 procedure TTracebackException.Fill(Exc: TExcValue;
   const Options: TTracebackOptions; Seen: TFPList);
 var
   Hint: string;
 begin
+  { so that a loop is not followed for ever }
   Seen.Add(Exc);
   FMaxGroupWidth := Options.MaxGroupWidth;
   FMaxGroupDepth := Options.MaxGroupDepth;
@@ -1294,6 +1370,7 @@ begin
   FEndLineNo := NoLine;
   FOffset := NoLine;
   FEndOffset := NoLine;
+  { no exception at all is shown as NoneType: None }
   if Exc = nil then
   begin
     FTypeName := 'NoneType';
@@ -1322,8 +1399,10 @@ begin
   else if Exc.Suggestion <> skNone then
   begin
     Hint := ComputeSuggestion(Exc);
+    { the words are those of CPython }
     if Hint <> '' then
       FStr := FStr + '. Did you mean: ''' + Hint + '''?';
+    { the name is that of a module of the library }
     if (Exc.Suggestion = skName) and Exc.IsModule then
     begin
       if Hint <> '' then
@@ -1339,6 +1418,7 @@ end;
 function NewException(Exc: TExcValue; const Options: TTracebackOptions;
   Seen: TFPList): TTracebackException;
 begin
+  { without a constructor, as Complete fills in the rest }
   Result := TTracebackException(TTracebackException.NewInstance);
   Result.Fill(Exc, Options, Seen);
 end;
@@ -1359,6 +1439,7 @@ begin
     Excs.Add(Exc);
     while Tes.Count > 0 do
     begin
+      { the lists are used as a stack }
       Te := TTracebackException(Tes.Last);
       E := TExcValue(Excs.Last);
       Tes.Delete(Tes.Count - 1);
@@ -1367,12 +1448,14 @@ begin
         Continue;
       if (E.Cause <> nil) and (Seen.IndexOf(E.Cause) < 0) then
         Te.FCause := NewException(E.Cause, Options, Seen);
+      { compact: no context that would not be shown }
       if (not Options.Compact or ((Te.FCause = nil) and
         not E.SuppressContext)) and (E.Context <> nil) and
         (Seen.IndexOf(E.Context) < 0) then
         Te.FContext := NewException(E.Context, Options,
           Seen);
       Te.FIsGroup := E.IsGroup;
+      { a group has exceptions of its own }
       if E.IsGroup then
       begin
         SetLength(Te.FExceptions, Length(E.Exceptions));
@@ -1380,6 +1463,7 @@ begin
           Te.FExceptions[I] := NewException(
             E.Exceptions[I], Options, Seen);
       end;
+      { look at the new ones later }
       if Te.FCause <> nil then
       begin
         Tes.Add(Te.FCause);
@@ -1402,6 +1486,7 @@ begin
   end;
 end;
 
+{ the linked objects belong to this one }
 destructor TTracebackException.Destroy;
 var
   I: Integer;
@@ -1425,6 +1510,7 @@ end;
 
 function TTracebackException.SameAs(Other: TTracebackException): Boolean;
 
+  { nil is equal to nil only }
   function Same(A, B: TTracebackException): Boolean;
   begin
     Result := ((A = nil) and (B = nil)) or ((A <> nil) and A.SameAs(B));
@@ -1453,6 +1539,7 @@ begin
     Result := Result and Same(FExceptions[I], Other.FExceptions[I]);
 end;
 
+{ one entry for each line of the text }
 procedure AddTextLines(var Res: TStringArray; const Text: string);
 var
   P, Start: Integer;
@@ -1481,8 +1568,10 @@ begin
       Name := '<string>';
     Append(Res, '  File "' + Name + '", line ' + IntToStr(FLineNo) + #10);
   end
+  { no line number: the name of the file goes to the end }
   else if FFileName <> '' then
     Suffix := ' (' + FFileName + ')';
+  { the line with the fault, and marks below it }
   if FHasText then
   begin
     { FText  = "   foo\n"
@@ -1499,6 +1588,7 @@ begin
     if FOffset <> NoLine then
     begin
       LastOffset := FEndOffset;
+      { no end is given: mark one character }
       if (LastOffset = NoLine) or (LastOffset = 0) then
         LastOffset := FOffset;
       if (FOffset = LastOffset) or (LastOffset = -1) then
@@ -1521,6 +1611,7 @@ begin
       end;
     end;
   end;
+  { the last line: type and message }
   Name := FMsg;
   if Name = '' then
     Name := '<no detail available>';
@@ -1538,12 +1629,14 @@ begin
     Append(Result, FTypeName + #10)
   else
     Append(Result, FTypeName + ': ' + FStr + #10);
+  { the notes after the message }
   for Note in FNotes do
     AddTextLines(Result, Note);
   if FNotesRepr <> '' then
     Append(Result, FNotesRepr + #10);
 end;
 
+{ also blank lines get the margin }
 function EveryLine(const Line: string): Boolean;
 begin
   Result := Length(Line) >= 0;
@@ -1552,8 +1645,11 @@ end;
 type
   { _ExceptionPrintContext }
   TPrintContext = class
+    { the output so far }
     Lines: TStringArray;
+    { how deep in groups }
     Depth: Integer;
+    { the frame of the group is still open }
     NeedClose: Boolean;
     function Indentation: string;
     procedure Emit(const Text: string; Margin: Char = '|');
@@ -1567,6 +1663,7 @@ begin
   Result := StringOfChar(' ', 2 * Depth);
 end;
 
+{ the text with the indentation and the margin of the group }
 procedure TPrintContext.Emit(const Text: string; Margin: Char);
 var
   Prefix: string;
@@ -1592,6 +1689,7 @@ var
   Exc: TTracebackException;
   I: Integer;
 begin
+  { the exceptions of the chain, the newest first }
   List := nil;
   Messages := nil;
   Exc := Te;
@@ -1599,11 +1697,13 @@ begin
   begin
     SetLength(List, Length(List) + 1);
     List[High(List)] := Exc;
+    { the chain is not wanted }
     if not Chain then
     begin
       Append(Messages, '');
       Break;
     end;
+    { a cause goes before a context }
     if Exc.FCause <> nil then
     begin
       Append(Messages, CAUSE_MESSAGE);
@@ -1620,6 +1720,7 @@ begin
       Exc := nil;
     end;
   end;
+  { shown from the oldest to the newest }
   for I := High(List) downto 0 do
   begin
     Exc := List[I];
@@ -1634,6 +1735,7 @@ begin
       end;
       EmitAll(Exc.FormatExceptionOnly);
     end
+    { a group too deep is only mentioned }
     else if Depth > Te.FMaxGroupDepth then
       { exception group, but depth exceeds limit }
       Emit('... (max_group_depth is ' + IntToStr(Te.FMaxGroupDepth) +
@@ -1649,12 +1751,14 @@ var
   I, N, Count: Integer;
   Text: string;
 begin
+  { only the outer group has its own margin }
   IsTopLevel := Depth = 0;
   if IsTopLevel then
     Inc(Depth);
   if Te.FStack <> nil then
   begin
     Text := 'Exception Group Traceback (most recent call last):'#10;
+    { the first line starts the frame }
     if IsTopLevel then
       Emit(Text, '+')
     else
@@ -1664,6 +1768,7 @@ begin
   EmitAll(Te.FormatExceptionOnly);
   Count := Length(Te.FExceptions);
   N := Count;
+  { too many: one more line tells how many are left out }
   if Count > Te.FMaxGroupWidth then
     N := Te.FMaxGroupWidth + 1;
   NeedClose := False;
@@ -1674,6 +1779,7 @@ begin
       { The closing frame may be added by a recursive call }
       NeedClose := True;
     Truncated := I >= Te.FMaxGroupWidth;
+    { the line between two exceptions, with its number }
     Text := Indentation;
     if I = 0 then
       Text := Text + '+-'
@@ -1687,6 +1793,7 @@ begin
     Append(Lines, Text + ' ----------------'#10);
     Inc(Depth);
     if not Truncated then
+      { may be a group again }
       Add(Te.FExceptions[I], Chain)
     else
     begin
@@ -1696,6 +1803,7 @@ begin
         Text := Text + 's';
       Emit(Text + #10);
     end;
+    { the lower edge of the frame }
     if IsLast and NeedClose then
     begin
       Append(Lines, Indentation +
@@ -1708,6 +1816,7 @@ begin
     Depth := 0;
 end;
 
+{ the whole text, in pieces that end with a line end }
 function TTracebackException.Format(Chain: Boolean): TStringArray;
 var
   Ctx: TPrintContext;
@@ -1728,6 +1837,7 @@ end;
 
 { ---- functions ---- }
 
+{ like print_exception, with the default options }
 function FormatException(Exc: TExcValue; Limit: Integer; Chain: Boolean):
   TStringArray;
 var
@@ -1750,6 +1860,7 @@ var
   Exc: TExcValue;
 begin
   Exc := nil;
+  { nil is allowed and shows as None }
   if E <> nil then
     Exc := ExcValueOf(E);
   try
@@ -1771,6 +1882,7 @@ begin
   Output(FormatException(E, Limit, Chain), Dest);
 end;
 
+{ only the last lines, without the stack }
 function FormatExceptionOnly(Exc: TExcValue): TStringArray;
 var
   Te: TTracebackException;
@@ -1782,6 +1894,7 @@ begin
   { without the traceback, there is no suggestion for a NameError }
   Stack := nil;
   if Exc <> nil then
+  { taken out for a moment, and put back afterwards }
   begin
     Stack := Exc.Stack;
     Exc.Stack := nil;
@@ -1811,6 +1924,7 @@ begin
   end;
 end;
 
+{ the exception being handled, if there is one }
 function FormatCurrent(Limit: Integer; Chain: Boolean): TStringArray;
 var
   Exc: TExcValue;
@@ -1823,6 +1937,7 @@ begin
   end;
 end;
 
+{ all in one string }
 function FormatExc(Limit: Integer; Chain: Boolean): string;
 var
   S: string;
@@ -1837,6 +1952,7 @@ begin
   Output(FormatCurrent(Limit, Chain), Dest);
 end;
 
+{ LastExc must be set by the program }
 procedure PrintLast(Limit: Integer; Dest: TTextIOBase; Chain: Boolean);
 begin
   if LastExc = nil then
@@ -1846,9 +1962,11 @@ end;
 
 initialization
   InitCriticalSection(InfoLock);
+  { the default of 16 frames is too few for a traceback }
   if RaiseMaxFrameCount < 1000 then
     RaiseMaxFrameCount := 1000;
   {$IFDEF CPUAARCH64}
+  { the handler of before is called too }
   OldRaiseProc := RaiseProc;
   RaiseProc := @AddMissingFrame;
   {$ENDIF}

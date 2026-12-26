@@ -74,8 +74,11 @@ type
   private
     FSrc: string;
     FPos: Integer;  { 1-based }
+    { the document so far }
     FRoot: TTomlValue;
+    { the path of the last header; keys are added below it }
     FHeader: TStringArray;
+    { the characters }
     function AtEnd: Boolean;
     function Ch: Char;
     function ChAt(Offset: Integer): Char;
@@ -84,7 +87,9 @@ type
     procedure SkipWs;
     procedure SkipWsNewlines;
     procedure SkipComment;
+    { white space, line ends and comments, as allowed in arrays }
     procedure SkipArrayWs;
+    { the parts of a document }
     function ParseKey: TStringArray;
     function ParseKeyPart: string;
     function ParseBasicEscaped(InMultiline: Boolean): string;
@@ -99,6 +104,7 @@ type
     function TryParseNumber(out Value: TTomlValue): Boolean;
     function IsLeap(Year: Integer): Boolean;
     function DaysInMonth(Year, Month: Integer): Integer;
+    { the rules for tables }
     procedure InsertKeyVal(TableIdxPath: TStringArray;
       const KeyPath: TStringArray; const Value: TTomlValue);
     procedure ApplyHeader(const Path: TStringArray; IsArray: Boolean);
@@ -134,8 +140,10 @@ var
   I: Integer;
 begin
   Result := -1;
+  { only a table has keys }
   if V.Kind <> tkTable then
     Exit;
+  { the keys are in the order of the document }
   for I := 0 to High(V.Keys) do
     if V.Keys[I] = Key then
     begin
@@ -149,6 +157,7 @@ function TomlGet(const V: TTomlValue; const Key: string;
 var
   Idx: Integer;
 begin
+  { nothing found: an empty value }
   Idx := TomlFindKey(V, Key);
   if Idx < 0 then
   begin
@@ -171,12 +180,14 @@ begin
   end;
 end;
 
+{ a local time; more than 6 digits of the fraction are cut }
 function TomlParseTimeText(const S: string; out T: TTimeRec): Boolean;
 var
   DotPos, FracLen, Micro, I: Integer;
   FracPart: string;
 begin
   Result := False;
+  { hh:mm:ss is the least }
   if Length(S) < 8 then
     Exit;
   if (S[3] <> ':') or (S[6] <> ':') then
@@ -192,6 +203,7 @@ begin
       FracLen := 6;
     for I := 1 to FracLen do
       Micro := Micro * 10 + Ord(FracPart[I]) - Ord('0');
+    { fewer than 6 digits: fill up to microseconds }
     for I := FracLen + 1 to 6 do
       Micro := Micro * 10;
     T := TimeCreate(
@@ -199,6 +211,7 @@ begin
       StrToInt(Copy(S, 4, 2)),
       StrToInt(Copy(S, 7, 2)), Micro);
     Result := True;
+  { a digit that is wrong or a time that does not exist }
   except
     Result := False;
   end;
@@ -211,13 +224,16 @@ begin
   Result := False;
   if V.Kind <> tkDateTime then
     Exit;
+  { the text has been checked, but the years may still be out of range }
   try
+    { a date alone means midnight }
     if Length(V.S) = 10 then
     begin
       D := DateFromIsoFormat(V.S);
       DT := DateTimeCreate(D.Year, D.Month, D.Day, 0, 0, 0, 0);
       Result := True;
     end
+    { a time alone has no date }
     else if Pos('T', V.S) > 0 then
     begin
       DT := DateTimeFromIsoFormat(V.S);
@@ -231,6 +247,7 @@ end;
 function TomlAsDate(const V: TTomlValue; out D: TDateRec): Boolean;
 begin
   Result := False;
+  { the length tells a date from the other forms }
   if (V.Kind <> tkDateTime) or (Length(V.S) <> 10) then
     Exit;
   try
@@ -246,6 +263,7 @@ begin
   Result := False;
   if V.Kind <> tkDateTime then
     Exit;
+  { with a T it is a date with a time }
   if Pos('T', V.S) > 0 then
     Exit;
   if Length(V.S) = 10 then
@@ -253,6 +271,7 @@ begin
   Result := TomlParseTimeText(V.S, T);
 end;
 
+{ a value with all fields set, as a record has no default }
 function NewTable: TTomlValue;
 begin
   Result.Kind := tkTable;
@@ -281,6 +300,7 @@ end;
 constructor TParser.Create(const S: string);
 begin
   inherited Create;
+  { as Python does; the columns of errors count after this }
   FSrc := StringReplace(S, #13#10, #10, [rfReplaceAll]);
   FPos := 1;
   FRoot := NewTable;
@@ -292,6 +312,7 @@ begin
   Result := FPos > Length(FSrc);
 end;
 
+{ #0 at the end, so callers need not check }
 function TParser.Ch: Char;
 begin
   if AtEnd then
@@ -300,6 +321,7 @@ begin
     Result := FSrc[FPos];
 end;
 
+{ looks ahead without moving }
 function TParser.ChAt(Offset: Integer): Char;
 begin
   if (FPos + Offset >= 1) and (FPos + Offset <= Length(FSrc)) then
@@ -313,6 +335,7 @@ begin
   Result := Copy(FSrc, FPos, Length(Sub)) = Sub;
 end;
 
+{ the error with its place; the caller raises it }
 function TParser.Err(const Msg: string): ETomllibError;
 var
   Line, Col, I: Integer;
@@ -322,6 +345,7 @@ begin
     Result := ETomllibError.Create(Msg + ' (at end of document)');
     Exit;
   end;
+  { counted only now, as errors are rare }
   Line := 1;
   Col := 1;
   for I := 1 to FPos - 1 do
@@ -350,6 +374,7 @@ begin
     Exit;
   while not AtEnd and (Ch <> #10) do
   begin
+    { control characters are not allowed, except the tab }
     if ((Ord(Ch) < $20) and (Ch <> #9)) or (Ord(Ch) = $7F) then
       raise Err('Found invalid character in comment');
     Inc(FPos);
@@ -376,11 +401,13 @@ end;
 
 function IsBareKeyChar(C: Char): Boolean;
 begin
+  { the letters allowed in a key without quotes }
   Result := (C in ['A'..'Z', 'a'..'z', '0'..'9', '_', '-']);
 end;
 
 { ---- table navigation helpers (operate on records by index paths) ---- }
 
+{ the records are copied, so changes must be written back }
 procedure TableSet(var_tbl: TTomlValue; Idx: Integer; const Value: TTomlValue);
 begin
   var_tbl.Vals[Idx] := Value;
@@ -400,6 +427,7 @@ end;
   as the table found (by reference problem: Pascal records in arrays are
   copied on access, so we navigate by re-finding each hop at insert time
   instead of holding pointers). }
+{ the path as a dotted text }
 function NavigatePathText(const Path: TStringArray): string;
 var
   I: Integer;
@@ -415,6 +443,7 @@ end;
 
 { ---- key parsing ---- }
 
+{ one part: bare, or a string in one of two forms }
 function TParser.ParseKeyPart: string;
 var
   Start: Integer;
@@ -440,6 +469,7 @@ begin
   Result := Copy(FSrc, Start, FPos - Start);
 end;
 
+{ the parts between the points }
 function TParser.ParseKey: TStringArray;
 begin
   Result := nil;
@@ -456,6 +486,7 @@ end;
 
 { ---- strings ---- }
 
+{ -1 for a character that is no hexadecimal digit }
 function HexVal(C: Char): Integer;
 begin
   if (C >= '0') and (C <= '9') then
@@ -468,6 +499,7 @@ begin
     Result := -1;
 end;
 
+{ no check here; the caller has done it }
 function CpToUtf8(CP: Integer): string;
 begin
   if CP < $80 then
@@ -502,6 +534,7 @@ begin
     'r': begin Result := #13; Inc(FPos); end;
     '"': begin Result := '"'; Inc(FPos); end;
     '\': begin Result := '\'; Inc(FPos); end;
+    { 4 or 8 hexadecimal digits }
     'u', 'U':
       begin
         Inc(FPos);
@@ -520,6 +553,7 @@ begin
           UCP := UCP * 16 + UInt64(HV);
           Inc(FPos);
         end;
+        { halves of surrogate pairs are no characters }
         if (UCP > $10FFFF) or ((UCP >= $D800) and (UCP <= $DFFF)) then
           raise Err('Escaped character is not a Unicode scalar value');
         Result := CpToUtf8(Integer(UCP));
@@ -535,6 +569,7 @@ function TParser.ParseOneLineBasic: string;
 begin
   { FPos at opening '"' }
   Inc(FPos);
+  { the string without its quotes }
   Result := '';
   while True do
   begin
@@ -547,12 +582,14 @@ begin
       Inc(FPos);
       Break;
     end;
+    { an escape }
     if Ch = '\' then
     begin
       Inc(FPos);
       Result := Result + ParseBasicEscaped(False);
       Continue;
     end;
+    { control characters must be written as escapes }
     if ((Ord(Ch) < $20) and (Ch <> #9)) or (Ord(Ch) = $7F) then
       raise Err('Illegal character in string');
     Result := Result + Ch;
@@ -560,6 +597,7 @@ begin
   end;
 end;
 
+{ nothing is an escape here }
 function TParser.ParseLiteral: string;
 begin
   Inc(FPos);  { opening ' }
@@ -593,6 +631,7 @@ begin
   else
     Quote := '"';
   Inc(FPos, 3);  { opening triple }
+  { a line end right after the quotes is left out }
   if Ch = #10 then
     Inc(FPos);
   Result := '';
@@ -615,6 +654,7 @@ begin
       end;
       if RunLen >= 3 then
       begin
+        { one or two quotes may stand before the closing three }
         if RunLen > 3 then
         begin
           if RunLen = 4 then
@@ -623,6 +663,7 @@ begin
             Result := Result + Quote + Quote;
         end;
         Inc(FPos, RunLen);
+        { more than five: the rest is an error later }
         if RunLen > 5 then
           Dec(FPos, RunLen - 5);
         Break;
@@ -636,6 +677,7 @@ begin
     end;
     if (not Literal) and (Ch = '\') then
     begin
+      { it joins the lines, without the white space that follows }
       { line-ending backslash? }
       SavePos := FPos + 1;
       while (SavePos <= Length(FSrc)) and (FSrc[SavePos] in [' ', #9]) do
@@ -652,6 +694,7 @@ begin
       Result := Result + ParseBasicEscaped(True);
       Continue;
     end;
+    { line ends and tabs are allowed as they are }
     if ((Ord(Ch) < $20) and (Ch <> #9) and (Ch <> #10)) or
       (Ord(Ch) = $7F) then
       raise Err('Illegal character in string');
@@ -667,6 +710,7 @@ begin
   Result := (C >= '0') and (C <= '9');
 end;
 
+{ the rule of the Gregorian calendar }
 function TParser.IsLeap(Year: Integer): Boolean;
 begin
   Result := ((Year mod 4 = 0) and (Year mod 100 <> 0)) or (Year mod 400 = 0);
@@ -693,6 +737,7 @@ begin
   Result := (Ord(S[P1]) - Ord('0')) * 10 + (Ord(S[P1 + 1]) - Ord('0'));
 end;
 
+{ are the characters from A to B all digits }
 function AllDigits(const S: string; A, B: Integer): Boolean;
 var
   I: Integer;
@@ -703,6 +748,7 @@ begin
       Exit(False);
 end;
 
+{ False without an error if the text is no date }
 function TParser.TryParseDateTime(out Value: TTomlValue): Boolean;
 var
   P0: Integer;
@@ -719,6 +765,7 @@ begin
   { need at least YYYY-MM-DD }
   if Length(FSrc) - FPos + 1 < 10 then
     Exit;
+  { the first four must be the year }
   if not AllDigits(FSrc, FPos, FPos + 3) then
     Exit;
   if FSrc[FPos + 4] <> '-' then
@@ -732,6 +779,7 @@ begin
   Year := StrToInt(Copy(FSrc, FPos, 4));
   Month := Digits2(FSrc, FPos + 5);
   Day := Digits2(FSrc, FPos + 8);
+  { no such date; it may still be something else }
   if (Month < 1) or (Month > 12) or (Day < 1) or (Day > 31) then
     Exit;
   Inc(FPos, 10);
@@ -742,6 +790,7 @@ begin
   OffSign := #0;
   OffH := 0;
   OffM := 0;
+  { a T, or a blank as RFC 3339 allows it }
   if (not AtEnd) and (Ch in ['T', 't', ' ']) then
   begin
     { lookahead for time: HH:MM:SS }
@@ -763,6 +812,7 @@ begin
         Inc(FPos);
         while (not AtEnd) and IsDigitCh(Ch) do
           Inc(FPos);
+        { a point needs digits after it }
         if FPos = S0 + 1 then
         begin
           FPos := P0;
@@ -770,6 +820,7 @@ begin
         end;
         Frac := Copy(FSrc, S0, FPos - S0);
       end;
+      { the offset is optional }
       if (not AtEnd) and ((Ch = 'Z') or (Ch = 'z')) then
       begin
         HasOffset := True;
@@ -797,6 +848,7 @@ begin
   { validate real calendar date }
   if (Day > DaysInMonth(Year, Month)) then
     raise Err('Invalid date or datetime');
+  { kept as text, always in the same form }
   Value := NewTable;
   Value.Kind := tkDateTime;
   if HasTime then
@@ -818,6 +870,7 @@ begin
   Result := True;
 end;
 
+{ False without an error if the text is no time }
 function TParser.TryParseLocalTime(out Value: TTomlValue): Boolean;
 var
   Hour, Min, Sec: Integer;
@@ -863,6 +916,7 @@ begin
   Result := True;
 end;
 
+{ the pattern of Python allows an underscore between digits only }
 function UnderscoreDigitsOk(const Tok: string; B0: Integer): Boolean;
 { validate underscore placement in numeric token starting at B0 (0-based in Tok slice terms):
   each '_' must be between digits. Tok is the raw token text. }
@@ -912,6 +966,7 @@ begin
   Result := False;
   Start := FPos;
   { scan candidate token characters }
+  { all characters that can be in a number; checked below }
   while not AtEnd and (Ch in ['0'..'9', 'a'..'f', 'A'..'F', 'x', 'o',
         '+', '-', '.', '_']) do
     Inc(FPos);
@@ -923,6 +978,7 @@ begin
   end;
   { validate via RE_NUMBER-equivalent manual parse; on failure rewind }
   { hex/bin/oct }
+  { a number with a base: no sign is allowed }
   if (Length(Tok) >= 3) and (Tok[1] = '0') and (Tok[2] in ['x', 'b', 'o']) then
   begin
     if Tok[2] = 'x' then Base := 16
@@ -934,6 +990,7 @@ begin
     begin
       if Tok[I] = '_' then
       begin
+        { an underscore must have a digit on each side }
         if (I = 3) or (I = Length(Tok)) or (Tok[I - 1] = '_') or
           (Tok[I + 1] = '_') then
         begin
@@ -948,10 +1005,12 @@ begin
         FPos := Start;
         Exit;
       end;
+      { before it overflows }
       if U > (High(UInt64) - UInt64(Hv)) div UInt64(Base) then
         raise Err('Integer out of range');
       U := U * UInt64(Base) + UInt64(Hv);
     end;
+    { only signed values with 64 bits }
     if U > UInt64(High(Int64)) then
       raise Err('Integer out of range');
     Value := NewTable;
@@ -969,6 +1028,7 @@ begin
     Neg := Tok[I] = '-';
     Inc(I);
   end;
+  { the integer part }
   IntPartEnd := I;
   if (I <= Length(Tok)) and (Tok[I] = '0') then
   begin
@@ -998,6 +1058,7 @@ begin
   end;
   IntPartEnd := I;
   HasDotOrExp := False;
+  { the fraction }
   if (I <= Length(Tok)) and (Tok[I] = '.') then
   begin
     HasDotOrExp := True;
@@ -1012,6 +1073,7 @@ begin
     while (I <= Length(Tok)) and (IsDigitCh(Tok[I]) or (Tok[I] = '_')) do
       Inc(I);
   end;
+  { the exponent }
   if (I <= Length(Tok)) and (Tok[I] in ['e', 'E']) then
   begin
     HasDotOrExp := True;
@@ -1023,6 +1085,7 @@ begin
       { exponent incomplete: RE matches up to before e/E }
       FPos := Start + (I - 2);
       if (Tok[I - 1] in ['+', '-']) then
+        { the sign before the digits goes back too }
         Dec(FPos);
       Tok := Copy(Tok, 1, FPos - Start);
       goto IntDone;
@@ -1037,6 +1100,7 @@ begin
     Tok := Copy(Tok, 1, I - 1);
   end;
 IntDone:
+  { the jumps from above meet here }
   if not UnderscoreDigitsOk(Tok, 0) then
   begin
     { CPython RE would match shorter valid prefix; approximate by
@@ -1045,6 +1109,7 @@ IntDone:
     Exit;
   end;
   Clean := StripUnderscores(Tok);
+  { a float }
   if HasDotOrExp then
   begin
     Val(Clean, D, Code);
@@ -1090,9 +1155,11 @@ IntDone:
     U := U * UInt64(10) + UInt64(Ord(Clean[I]) - Ord('0'));
   end;
   if ErrFlag then
+    { Python has no limit here; this unit has Int64 }
     raise Err('Integer out of range');
   if Neg then
   begin
+    { its magnitude does not fit into a positive Int64 }
     if U = UInt64(9223372036854775808) then
       V := Low(Int64)
     else
@@ -1108,6 +1175,7 @@ end;
 
 { ---- values ---- }
 
+{ the first character decides, as in Python }
 function TParser.ParseValue: TTomlValue;
 var
   V: TTomlValue;
@@ -1156,6 +1224,7 @@ begin
     Result := ParseInlineTable;
     Exit;
   end;
+  { dates and times start with digits too, so they come first }
   if TryParseDateTime(V) then
   begin
     Result := V;
@@ -1171,6 +1240,7 @@ begin
     Result := V;
     Exit;
   end;
+  { the special floats, after the numbers }
   if StartsWith('inf') then
   begin
     Inc(FPos, 3);
@@ -1210,6 +1280,7 @@ begin
   raise Err('Invalid value');
 end;
 
+{ values may be of different types }
 function TParser.ParseArray: TTomlValue;
 begin
   Result := NewTable;
@@ -1236,6 +1307,7 @@ begin
     if Ch <> ',' then
       raise Err('Expected ] or , in array');
     Inc(FPos);
+    { a comma may stand before the closing bracket }
     SkipArrayWs;
     if (not AtEnd) and (Ch = ']') then
     begin
@@ -1247,6 +1319,7 @@ end;
 
 function KeyRepr(const Path: TStringArray): string; forward;
 
+{ Python walks through references; here the changed copies go back }
 procedure InsertIntoTable(var Tbl: TTomlValue; const KeyPath: TStringArray;
   const Value: TTomlValue; Parser: TParser;
   HeaderLen: Integer; AbsPos: Integer);
@@ -1255,29 +1328,36 @@ var
   Child, Elem: TTomlValue;
   Rest: TStringArray;
 begin
+  { the last part is the key itself }
   if Length(KeyPath) = 1 then
   begin
+    { a key may be given only once }
     if TomlFindKey(Tbl, KeyPath[0]) >= 0 then
       raise Parser.Err('Cannot overwrite a value');
     TableAdd(Tbl, KeyPath[0], Value);
     Exit;
   end;
   Idx := TomlFindKey(Tbl, KeyPath[0]);
+  { a dotted key makes the tables on its way }
   if Idx < 0 then
   begin
     Child := NewTable;
     Child.Frozen := Tbl.Frozen;
     Child.Explicit := False;
+    { closed for headers when the next header comes }
     Child.DottedPending := True;
     Idx := TableAdd(Tbl, KeyPath[0], Child);
   end
   else
     Child := Tbl.Vals[Idx];
+  { the rest of the path goes to the child }
   SetLength(Rest, Length(KeyPath) - 1);
   for I := 1 to High(KeyPath) do
     Rest[I - 1] := KeyPath[I];
+  { of an array of tables the last one is meant }
   if Child.Kind = tkArray then
   begin
+    { a dotted key may not go into a table that a header has made }
     if (AbsPos >= HeaderLen) and Child.ExplicitNest then
       raise Parser.Err('Cannot redefine namespace ' + KeyRepr(KeyPath));
     if Length(Child.Items) = 0 then
@@ -1288,6 +1368,7 @@ begin
     if Elem.Frozen then
       raise Parser.Err('Cannot mutate immutable namespace');
     InsertIntoTable(Elem, Rest, Value, Parser, HeaderLen, AbsPos + 1);
+    { write the copies back }
     Child.Items[High(Child.Items)] := Elem;
     Tbl.Vals[Idx] := Child;
     Exit;
@@ -1302,6 +1383,7 @@ begin
   Tbl.Vals[Idx] := Child;
 end;
 
+{ makes a value and all below it unchangeable }
 procedure FreezeDeep(var V: TTomlValue);
 var
   I: Integer;
@@ -1336,6 +1418,7 @@ begin
   end;
   while True do
   begin
+    { key = value, separated by commas }
     KeyPath := ParseKey;
     SkipWs;
     if AtEnd or (Ch <> '=') then
@@ -1356,6 +1439,7 @@ begin
       raise Err('Expected , or } in inline table');
     Inc(FPos);
     SkipWs;
+    { other than in an array, no comma before the end }
     if (not AtEnd) and (Ch = '}') then
       raise Err('Invalid initial character for a key part');
   end;
@@ -1376,6 +1460,7 @@ var
   Full: TStringArray;
   I: Integer;
 begin
+  { the path of the header, then that of the key }
   SetLength(Full, Length(TableIdxPath) + Length(KeyPath));
   for I := 0 to High(TableIdxPath) do
     Full[I] := TableIdxPath[I];
@@ -1384,6 +1469,7 @@ begin
   InsertIntoTable(FRoot, Full, Value, Self, Length(TableIdxPath), 0);
 end;
 
+{ a path in the form of a Python tuple }
 function KeyRepr(const Path: TStringArray): string;
 var
   I: Integer;
@@ -1400,6 +1486,7 @@ begin
   Result := Result + ')';
 end;
 
+{ goes along the path, one level for each call }
 procedure TParser.EnsureHeader(var Tbl: TTomlValue;
   const Path: TStringArray; Depth: Integer; IsArray: Boolean);
 var
@@ -1407,8 +1494,10 @@ var
   Child, Elem: TTomlValue;
 begin
   Idx := TomlFindKey(Tbl, Path[Depth]);
+  { the last part: the table that the header names }
   if Depth = High(Path) then
   begin
+    { [[name]]: adds a table to the array }
     if IsArray then
     begin
       if Idx < 0 then
@@ -1422,6 +1511,7 @@ begin
         Child := Tbl.Vals[Idx];
       if Child.Kind <> tkArray then
         raise Err('Cannot overwrite a value');
+      { an array that was written as a value cannot grow }
       if not Child.ExplicitNest then
         raise Err('Cannot mutate immutable namespace ' + KeyRepr(Path));
       SetLength(Child.Items, Length(Child.Items) + 1);
@@ -1429,6 +1519,7 @@ begin
       Child.Items[High(Child.Items)].Explicit := True;
       Tbl.Vals[Idx] := Child;
     end
+    { [name]: each table may have one header }
     else
     begin
       if Idx < 0 then
@@ -1443,8 +1534,10 @@ begin
         Child := Tbl.Vals[Idx];
         if Child.Kind <> tkTable then
           raise Err('Cannot overwrite a value');
+        { it was there already, by a header or as an inline table }
         if Child.Explicit or Child.Frozen then
           raise Err('Cannot declare ' + KeyRepr(Path) + ' twice');
+        { made by a deeper header before; now it has its own }
         Child.Explicit := True;
         Child.ExplicitNest := True;
         Tbl.Vals[Idx] := Child;
@@ -1452,6 +1545,7 @@ begin
     end;
     Exit;
   end;
+  { the tables on the way are made without a header }
   if Idx < 0 then
   begin
     Child := NewTable;
@@ -1469,6 +1563,7 @@ begin
     if Elem.Frozen then
       raise Err('Cannot mutate immutable namespace');
     EnsureHeader(Elem, Path, Depth + 1, IsArray);
+    { write the copies back }
     Child.Items[High(Child.Items)] := Elem;
     Tbl.Vals[Idx] := Child;
     Exit;
@@ -1481,6 +1576,7 @@ begin
   Tbl.Vals[Idx] := Child;
 end;
 
+{ the tables that dotted keys have made can get no header any more }
 procedure FinalizePending(var V: TTomlValue);
 var
   I: Integer;
@@ -1503,11 +1599,13 @@ procedure TParser.ApplyHeader(const Path: TStringArray; IsArray: Boolean);
 begin
   if Length(Path) = 0 then
     raise Err('Invalid header');
+  { they are finished when another header comes }
   FinalizePending(FRoot);
   EnsureHeader(FRoot, Path, 0, IsArray);
   FHeader := Path;
 end;
 
+{ key = value }
 procedure TParser.KeyValueRule;
 var
   KeyPath: TStringArray;
@@ -1529,6 +1627,7 @@ var
   Path: TStringArray;
   IsArr: Boolean;
 begin
+  { one statement for each line }
   FHeader := nil;
   while True do
   begin
@@ -1548,6 +1647,7 @@ begin
     end
     else if C = '[' then
     begin
+      { one bracket or two }
       IsArr := ChAt(1) = '[';
       if IsArr then
         Inc(FPos, 2)
@@ -1557,6 +1657,7 @@ begin
       SkipWs;
       if IsArr then
       begin
+        { the brackets must close in the same way }
         if Ch <> ']' then
           raise Err('Invalid header');
         Inc(FPos);
@@ -1575,6 +1676,7 @@ begin
     end
     else if C <> '#' then
       raise Err('Invalid statement');
+    { a comment may follow each statement }
     SkipComment;
     if AtEnd then
       Break;
@@ -1586,8 +1688,10 @@ begin
 end;
 
 const
+  { not used now }
   TOML_WS = [' ', #9];
 
+{ Python gets a str, so here the bytes must be checked }
 procedure ValidateUTF8(const S: string);
 var
   I, B, CP, Extra, J: Integer;
@@ -1602,6 +1706,7 @@ begin
       Inc(I);
       Continue;
     end;
+    { the lead byte tells the length }
     if (B and $E0) = $C0 then
     begin
       CP := B and $1F;
@@ -1623,6 +1728,7 @@ begin
     if Ok then
       for J := 1 to Extra do
       begin
+        { each further byte must have the marker 10 }
         if (Byte(Ord(S[I + J])) and $C0) <> $80 then
         begin
           Ok := False;
@@ -1632,6 +1738,7 @@ begin
       end;
     if not Ok then
       raise ETomllibError.Create('Invalid UTF-8 encoding');
+    { too long a form, too high, or half of a surrogate pair }
     if ((Extra = 1) and (CP < $80)) or ((Extra = 2) and (CP < $800)) or
       ((Extra = 3) and (CP < $10000)) or (CP > $10FFFF) or
       ((CP >= $D800) and (CP <= $DFFF)) then
@@ -1644,6 +1751,7 @@ function TomlLoads(const S: string): TTomlValue;
 var
   P: TParser;
 begin
+  { the text is checked before the parser sees it }
   ValidateUTF8(S);
   P := TParser.Create(S);
   try

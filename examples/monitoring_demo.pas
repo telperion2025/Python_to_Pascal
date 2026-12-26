@@ -20,10 +20,12 @@ type
     procedure Refresh(Agent: TSnmpAgent);
   end;
 
+{ used by the thread that serves }
 var
   Agent: TSnmpAgent;
   Stopping: Boolean;
 
+{ the counters go up by 1000000 and 250000 bytes each time }
 procedure TRouter.Refresh(Agent: TSnmpAgent);
 begin
   Inc(FReadings);
@@ -31,6 +33,8 @@ begin
   Agent.Put(Snmp.Counter32Bind('ifInOctets.2', 250000 * FReadings));
 end;
 
+{ the thread of the agent: answers one question after the other. It waits 0.05
+  seconds at most, so that it notices Stopping }
 function Serve(Unused: Pointer): PtrInt;
 begin
   while not Stopping do
@@ -38,8 +42,10 @@ begin
   Result := 0;
 end;
 
+{ the part of the management station }
 procedure ReadRouter;
 const
+  { as if so many seconds had passed between the two readings }
   SECONDS = 10;
 var
   Client: TSnmpClient;
@@ -50,11 +56,13 @@ begin
   try
     WriteLn('Router ', Client.Get('sysName.0').Text);
     WriteLn('  ', Client.Get('sysDescr.0').ToString);
+    { all names below ifDescr, one for each interface }
     Names := Client.Walk('ifDescr');
     First := Client.Get(['ifInOctets.1', 'ifInOctets.2']);
     { a real program would wait here }
     Second := Client.Get(['ifInOctets.1', 'ifInOctets.2']);
     for I := 0 to High(Names) do
+      { bytes become bits, and the difference is divided by the time }
       WriteLn('  ', Names[I].Text, ': ',
         (Second[I].AsInt - First[I].AsInt) * 8 div SECONDS div 1000,
         ' kbit/s');
@@ -63,6 +71,7 @@ begin
   end;
 end;
 
+{ what a router would send about its connections }
 procedure ReadFlows;
 var
   Sent, Received: TFlowPacket;
@@ -73,6 +82,7 @@ begin
   Sent := Default(TFlowPacket);
   Sent.Version := 5;
   SetLength(Sent.Flows, 3);
+  { addresses and ports, the protocol (6 TCP, 17 UDP), packets and bytes }
   Sent.Flows[0] := NetFlow.MakeFlow('10.0.0.5', 40000, '192.0.2.8', 443, 6,
     90, 120000);
   Sent.Flows[1] := NetFlow.MakeFlow('10.0.0.7', 40001, '192.0.2.9', 53, 17,
@@ -80,8 +90,10 @@ begin
   Sent.Flows[2] := NetFlow.MakeFlow('10.0.0.5', 40002, '192.0.2.9', 80, 6,
     10, 4000);
   Decoder := TFlowDecoder.Create;
+  { adds up by the address of the sender }
   Table := TFlowTable.Create(fySource);
   try
+    { there and back: packed as a packet of version 5 and taken apart again }
     Received := Decoder.Decode(NetFlow.EncodeVersion5(Sent));
     WriteLn('Flows');
     WriteLn('  ', Received.Flows[0].ToString);
@@ -95,6 +107,7 @@ begin
   end;
 end;
 
+{ only the text for the program dot is made, no picture }
 procedure DrawNeighbours;
 var
   Graph: TGraph;
@@ -103,6 +116,7 @@ begin
   try
     Graph.Attr(agNode, ['shape', 'box']);
     Graph.Node('r1', 'edge router');
+    { the text at a line is the port }
     Graph.Edge('r1', 'r2', 'Gi0/1');
     Graph.Edge('r1', 's1', 'Gi0/2');
     Graph.Edge('r2', 's1');
@@ -123,10 +137,13 @@ begin
     Agent.Put(Snmp.StringBind('sysDescr.0', 'a made-up router'));
     Agent.Put(Snmp.StringBind('ifDescr.1', 'Gi0/1'));
     Agent.Put(Snmp.StringBind('ifDescr.2', 'Gi0/2'));
+    { called before each question is answered, so the counters move }
     Agent.OnRefresh := @Router.Refresh;
+    { 0: the system chooses a free port }
     Agent.Listen('127.0.0.1', 0);
     Thread := BeginThread(@Serve);
     ReadRouter;
+    { the thread ends after the question it is waiting for }
     Stopping := True;
     WaitForThreadTerminate(Thread, 0);
     CloseThread(Thread);

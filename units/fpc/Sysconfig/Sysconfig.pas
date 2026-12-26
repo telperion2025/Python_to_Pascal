@@ -253,22 +253,27 @@ uses
   BaseUnix;
 {$ENDIF}
 
+{ variables that stay strings although they look like numbers }
 const
   ALWAYS_STR: array[0..0] of string = ('MACOSX_DEPLOYMENT_TARGET');
+  { the path names of a scheme }
   SCHEME_KEYS: array[0..6] of string = ('stdlib', 'platstdlib', 'purelib',
     'platlib', 'include', 'scripts', 'data');
 
+{ a scheme is a set of path templates }
 type
   TSchemeEntry = record
     Name: string;
     Dict: TScDict;
   end;
 
+  { inside SubstVars only: a name without a value }
   EFmtKeyError = class(Exception)
   public
     Key: string;
   end;
 
+{ the state of the module, made by ReloadSysconfig }
 var
   FSchemes: array of TSchemeEntry;
   FHasUserBase: Boolean;
@@ -282,6 +287,7 @@ var
   FDefaultScheme: string;
   FRealPathNt: Boolean;          { os.path.realpath bound at import }
 
+{ the names that the exceptions have in Python }
 { ---- exceptions ---- }
 
 function ESysconfigError.PyName: string;
@@ -321,6 +327,7 @@ end;
 
 function ESysconfigOSError.PyName: string;
 begin
+  { 2 is ENOENT }
   if Errno = 2 then
     Result := 'FileNotFoundError'
   else
@@ -332,6 +339,7 @@ begin
   Result := 'NotImplementedError';
 end;
 
+{ the message of a KeyError is the repr of the key }
 procedure RaiseKey(const Key: string);
 begin
   raise ESysconfigKeyError.Create(PyStrRepr(Key));
@@ -339,6 +347,7 @@ end;
 
 { ---- values ---- }
 
+{ the three kinds of values: None, integers kept as digits, strings }
 function ScNone: TScValue;
 begin
   Result.Kind := skNone;
@@ -362,6 +371,7 @@ begin
   Result.S := S;
 end;
 
+{ str() of a value }
 function ScToStr(const V: TScValue): string;
 begin
   case V.Kind of
@@ -371,6 +381,7 @@ begin
   end;
 end;
 
+{ repr() of a string; bytes above 127 are taken as printable }
 function PyStrRepr(const S: string): string;
 var
   Q: Char;
@@ -378,6 +389,7 @@ var
   C: Char;
   Body: string;
 begin
+  { double quotes only if the text has a single quote and no double one }
   if (Pos('''', S) > 0) and (Pos('"', S) = 0) then
     Q := '"'
   else
@@ -425,6 +437,7 @@ end;
 
 { ---- Python string helpers (ASCII) ---- }
 
+{ the white space of str.strip(), ASCII part }
 function IsPySpace(C: Char): Boolean;
 begin
   Result := C in [' ', #9, #10, #11, #12, #13, #28..#31];
@@ -453,12 +466,14 @@ begin
   Result := Copy(S, 1, B);
 end;
 
+{ the length test spares a copy when S is too short }
 function StartsWith(const S, Prefix: string): Boolean;
 begin
   Result := (Length(S) >= Length(Prefix)) and
     (Copy(S, 1, Length(Prefix)) = Prefix);
 end;
 
+{ int(S): False if the text is no integer; the digits have no limit }
 function PyIntParse(const S: string; out Digits: string): Boolean;
 var
   T: string;
@@ -475,6 +490,7 @@ begin
     Inc(I);
   end;
   if (I > Length(T)) or not (T[I] in ['0'..'9']) then
+    { a digit must follow the sign }
     Exit(False);
   while I <= Length(T) do
   begin
@@ -490,6 +506,7 @@ begin
     end;
     Inc(I);
   end;
+  { leading zeros do not count, and there is no -0 }
   I := 1;
   while (I < Length(Digits)) and (Digits[I] = '0') do
     Inc(I);
@@ -499,6 +516,7 @@ begin
   Result := True;
 end;
 
+{ the names in ALWAYS_STR }
 function InAlwaysStr(const N: string): Boolean;
 var
   I: Integer;
@@ -509,6 +527,7 @@ begin
   Result := False;
 end;
 
+{ a small dict that keeps the order of its keys }
 { ---- TScDict ---- }
 
 function TScDict.GetKey(I: Integer): string;
@@ -521,6 +540,7 @@ begin
   Result := FVals[I];
 end;
 
+{ a linear search; the dicts have some hundred entries at most }
 function TScDict.IndexOf(const Key: string): Integer;
 var
   I: Integer;
@@ -536,6 +556,7 @@ begin
   Result := IndexOf(Key) >= 0;
 end;
 
+{ False and None if the key is missing }
 function TScDict.Get(const Key: string; out V: TScValue): Boolean;
 var
   I: Integer;
@@ -548,12 +569,14 @@ begin
     V := ScNone;
 end;
 
+{ a missing key is an error here }
 function TScDict.Item(const Key: string): TScValue;
 begin
   if not Get(Key, Result) then
     RaiseKey(Key);
 end;
 
+{ replaces a value or adds one at the end }
 procedure TScDict.Put(const Key: string; const V: TScValue);
 var
   I: Integer;
@@ -564,6 +587,7 @@ begin
     FVals[I] := V;
     Exit;
   end;
+  { grow in large steps, as many entries are added one by one }
   if FCount = Length(FKeys) then
   begin
     SetLength(FKeys, FCount * 2 + 8);
@@ -586,12 +610,14 @@ begin
   I := IndexOf(Key);
   if I < 0 then
     Exit;
+  { close the gap, so that the order stays }
   for J := I to FCount - 2 do
   begin
     FKeys[J] := FKeys[J + 1];
     FVals[J] := FVals[J + 1];
   end;
   Dec(FCount);
+  { let go of the strings in the free slot }
   FKeys[FCount] := '';
   FVals[FCount] := ScNone;
 end;
@@ -612,6 +638,7 @@ begin
     Put(Src.Keys[I], Src.Values[I]);
 end;
 
+{ the caller frees the copy }
 function TScDict.Clone: TScDict;
 begin
   Result := TScDict.Create;
@@ -632,6 +659,7 @@ begin
   Result := Result + '}';
 end;
 
+{ the answers of the real system; tests put other functions in place }
 { ---- host defaults ---- }
 
 function DefaultEnviron(const Name: string; out Value: string): Boolean;
@@ -639,6 +667,7 @@ var
   I, P: Integer;
   E: string;
 begin
+  { Windows also has names that start with =, which are skipped }
   for I := 1 to GetEnvironmentVariableCount do
   begin
     E := GetEnvironmentString(I);
@@ -654,6 +683,7 @@ begin
 end;
 
 {$IFDEF UNIX}
+{ os.uname() }
 function DefaultUname(out U: TScUname): Boolean;
 var
   N: UtsName;
@@ -681,11 +711,13 @@ begin
   Result := GetCurrentDir;
 end;
 
+{ only plain files, not directories }
 function DefaultIsFile(const Path: string): Boolean;
 begin
   Result := FileExists(Path) and not DirectoryExists(Path);
 end;
 
+{ the endings of extension modules }
 function DefaultExtSuffixes: TStringArray;
 begin
   Result := nil;
@@ -697,6 +729,7 @@ begin
   {$ENDIF}
 end;
 
+{ stands for the variables that a build of CPython leaves in a module }
 function DefaultBuildVars(const ModuleName: string; Vars: TScDict): Boolean;
 begin
   if ModuleName = '' then
@@ -711,6 +744,7 @@ end;
 
 { ---- os.path, as bound by os.name ---- }
 
+{ the paths follow ScOsName, so any system can be asked about }
 function PL: TPathLib;
 begin
   if ScOsName = 'nt' then
@@ -719,6 +753,7 @@ begin
     Result := PosixPathLib;
 end;
 
+{ the environment, through the hook }
 function EnvGet(const Name: string; out Value: string): Boolean;
 begin
   Result := ScEnvironHook(Name, Value);
@@ -731,6 +766,7 @@ begin
   Result := ScEnvironHook(Name, V);
 end;
 
+{ os.path.expanduser for POSIX, with the hooks for the environment }
 function PosixExpandUser(const Path: string): string;
 var
   I: Integer;
@@ -739,25 +775,30 @@ begin
   if not StartsWith(Path, '~') then
     Exit(Path);
   I := 2;
+  { the user name ends at the first slash }
   while (I <= Length(Path)) and (Path[I] <> '/') do
     Inc(I);
   { I is the index of the separator, or Length+1 }
+  { ~name: look the user up; unknown ones leave the path as it is }
   if I <> 2 then
   begin
     if not (Assigned(OsPath.UserHomeHook) and
       OsPath.UserHomeHook(Copy(Path, 2, I - 2), UserHome)) then
       Exit(Path);
   end
+  { ~ alone: HOME first, then the password database }
   else if not EnvGet('HOME', UserHome) then
     if not (Assigned(OsPath.UserHomeHook) and
       OsPath.UserHomeHook('', UserHome)) then
       Exit(Path);
+  { no double slash where the parts meet }
   UserHome := PyRStripChars(UserHome, '/');
   Result := UserHome + Copy(Path, I, MaxInt);
   if Result = '' then
     Result := '/';
 end;
 
+{ the same for Windows, from USERPROFILE or HOMEDRIVE and HOMEPATH }
 function NtExpandUser(const Path: string): string;
 var
   I, N: Integer;
@@ -769,6 +810,7 @@ begin
   N := Length(Path);
   while (I <= N) and not (Path[I] in ['\', '/']) do
     Inc(I);
+  { USERPROFILE is enough by itself }
   if EnvGet('USERPROFILE', UserHome) then
   else if not EnvGet('HOMEPATH', HomePath) then
     Exit(Path)
@@ -778,6 +820,7 @@ begin
       Drive := '';
     UserHome := NtPathLib.Join([Drive, HomePath]);
   end;
+  { ~name: the directory beside the current user's }
   if I <> 2 then
   begin
     Target := Copy(Path, 2, I - 2);
@@ -785,6 +828,7 @@ begin
       Current := #0'None';
     if Target <> Current then
     begin
+      { only if the home directory ends with the name of the user }
       if Current <> NtPathLib.BaseName(UserHome) then
         Exit(Path);
       UserHome := NtPathLib.Join([NtPathLib.DirName(UserHome), Target]);
@@ -793,6 +837,7 @@ begin
   Result := UserHome + Copy(Path, I, MaxInt);
 end;
 
+{ the form for the system that is asked about }
 function ExpandUser(const Path: string): string;
 begin
   if ScOsName = 'nt' then
@@ -802,6 +847,7 @@ begin
 end;
 
 { posixpath._joinrealpath (non-strict) }
+{ follows links part by part; Seen knows the links on the way }
 function PosixJoinRealPath(Path, Rest: string; Seen: TStringList;
   out Ok: Boolean): string;
 var
@@ -814,6 +860,7 @@ var
   {$ENDIF}
 begin
   Ok := True;
+  { an absolute rest starts again at the root }
   if PosixPathLib.IsAbs(Rest) then
   begin
     Rest := Copy(Rest, 2, MaxInt);
@@ -821,6 +868,7 @@ begin
   end;
   while Rest <> '' do
   begin
+    { take the next part of the path }
     P := Pos('/', Rest);
     if P = 0 then
     begin
@@ -832,8 +880,10 @@ begin
       Name := Copy(Rest, 1, P - 1);
       Rest := Copy(Rest, P + 1, MaxInt);
     end;
+    { empty parts and dots change nothing }
     if (Name = '') or (Name = '.') then
       Continue;
+    { one level up; at the start of a relative path it is kept }
     if Name = '..' then
     begin
       if Path <> '' then
@@ -850,6 +900,7 @@ begin
     NewPath := PosixPathLib.Join([Path, Name]);
     IsLink := False;
     {$IFDEF UNIX}
+    { a file that is missing or cannot be read counts as no link }
     if FpLstat(NewPath, St) = 0 then
       IsLink := fpS_ISLNK(St.st_mode);
     {$ENDIF}
@@ -858,23 +909,28 @@ begin
       Path := NewPath;
       Continue;
     end;
+    { a link that was seen before: use its target }
     Idx := Seen.IndexOfName(NewPath);
     if Idx >= 0 then
     begin
       Path := Seen.ValueFromIndex[Idx];
+      { still being resolved, so the links form a circle }
       if Path <> #0 then
         Continue;
       Ok := False;
       Exit(PosixPathLib.Join([NewPath, Rest]));
     end;
+    { #0 marks a link that is being resolved }
     Seen.Add(NewPath + Seen.NameValueSeparator + #0);
     Target := '';
     {$IFDEF UNIX}
     Target := FpReadLink(NewPath);
     {$ENDIF}
+    { the target may hold links itself }
     Path := PosixJoinRealPath(Path, Target, Seen, Ok);
     if not Ok then
       Exit(PosixPathLib.Join([Path, Rest]));
+    { now the target is known }
     Idx := Seen.IndexOfName(NewPath);
     Seen[Idx] := NewPath + Seen.NameValueSeparator + Path;
   end;
@@ -886,6 +942,7 @@ var
   Seen: TStringList;
   Ok: Boolean;
 begin
+  { the list maps links to targets, with #1 between them }
   Seen := TStringList.Create;
   try
     Seen.NameValueSeparator := #1;
@@ -900,6 +957,7 @@ end;
 { os.path.realpath as bound at import; never raises OSError here }
 function SafeRealPath(const P: string): string;
 begin
+  { the choice is made at load time, as in Python }
   if FRealPathNt then
     Result := NtPathLib.AbsPathCwd(P, ScGetCwdHook())
   else
@@ -908,6 +966,7 @@ end;
 
 { ---- str.format (the subset _subst_vars needs) ---- }
 
+{ the number of characters, not bytes }
 function Utf8Len(const S: string): Integer;
 var
   I: Integer;
@@ -918,6 +977,7 @@ begin
       Inc(Result);
 end;
 
+{ the first N characters }
 function Utf8Head(const S: string; N: Integer): string;
 var
   I, K: Integer;
@@ -933,6 +993,7 @@ begin
   Result := S;
 end;
 
+{ the same with all bytes above 127 escaped }
 function AsciiRepr(const S: string): string;
 var
   R: string;
@@ -947,6 +1008,7 @@ begin
       Result := Result + R[I];
 end;
 
+{ puts Sep after each three digits, counted from the right }
 function GroupDigits(const D: string; Sep: Char): string;
 var
   I, K: Integer;
@@ -962,6 +1024,7 @@ begin
   end;
 end;
 
+{ format(V, Spec); options no scheme can need raise an error }
 function ApplySpec(const V: TScValue; const Spec: string): string;
 var
   I: Integer;
@@ -970,6 +1033,7 @@ var
   Width, Prec, Pad, L: Integer;
   Body, SignStr, Digits, TName: string;
 begin
+  { no spec: just str() }
   if Spec = '' then
     Exit(ScToStr(V));
   TName := TypeName(V);
@@ -980,6 +1044,7 @@ begin
   Fill := ' ';
   HasFill := False;
   Align := #0;
+  { a fill character counts only when an align sign follows }
   if (Length(Spec) >= 2) and (Spec[2] in ['<', '>', '=', '^']) then
   begin
     Fill := Spec[1];
@@ -992,6 +1057,7 @@ begin
     Align := Spec[1];
     I := 2;
   end;
+  { the parts follow in a fixed order, each may be missing }
   Sign := #0;
   if (I <= Length(Spec)) and (Spec[I] in ['+', '-', ' ']) then
   begin
@@ -1022,6 +1088,7 @@ begin
   end;
   HasPrec := False;
   Prec := 0;
+  { a point needs digits after it }
   if (I <= Length(Spec)) and (Spec[I] = '.') then
   begin
     Inc(I);
@@ -1035,6 +1102,7 @@ begin
     end;
   end;
   PType := #0;
+  { one letter at most may be left }
   if I <= Length(Spec) then
   begin
     if I < Length(Spec) then
@@ -1042,12 +1110,14 @@ begin
         ''' for object of type ''' + TName + '''');
     PType := Spec[I];
   end;
+  { the 0 flag: zeros between the sign and the number }
   if ZeroPad and not HasFill then
   begin
     Fill := '0';
     if Align = #0 then
       Align := '=';
   end;
+  { strings take fewer options than numbers }
   if V.Kind = skStr then
   begin
     if not (PType in [#0, 's']) then
@@ -1063,12 +1133,14 @@ begin
       raise ESysconfigValueError.Create(
         '''='' alignment not allowed in string format specifier');
     Body := V.S;
+    { the precision cuts a string }
     if HasPrec then
       Body := Utf8Head(Body, Prec);
     SignStr := '';
     if Align = #0 then
       Align := '<';
   end
+  { integers }
   else
   begin
     if PType in ['b', 'c', 'o', 'x', 'X', 'n', 'e', 'E', 'f', 'F', 'g', 'G',
@@ -1080,6 +1152,7 @@ begin
     if HasPrec then
       raise ESysconfigValueError.Create(
         'Precision not allowed in integer format specifier');
+    { take the sign off, so that the padding can go after it }
     Digits := V.S;
     SignStr := '';
     if StartsWith(Digits, '-') then
@@ -1097,6 +1170,7 @@ begin
     if Align = #0 then
       Align := '>';
   end;
+  { no width, no padding }
   if Width < 0 then
     Width := 0;
   L := Utf8Len(SignStr + Body);
@@ -1118,6 +1192,7 @@ end;
 
 { s.format(**Vars) or s.format(**os.environ); a missing key raises
   EFmtKeyError }
+{ replaces each field in braces by its value }
 function FormatMap(const S: string; Vars: TScDict; UseEnv: Boolean): string;
 var
   I, N, Depth, J: Integer;
@@ -1135,6 +1210,7 @@ begin
     C := S[I];
     if C = '{' then
     begin
+      { a doubled brace stands for one }
       if (I < N) and (S[I + 1] = '{') then
       begin
         Result := Result + '{';
@@ -1142,6 +1218,7 @@ begin
         Continue;
       end;
       { find the matching brace }
+      { J stops at the brace that closes the field }
       Depth := 1;
       J := I + 1;
       while (J <= N) and (Depth > 0) do
@@ -1156,6 +1233,7 @@ begin
       if Depth > 0 then
         raise ESysconfigValueError.Create(
           'expected ''}'' before end of string');
+      { the text between the braces }
       Field := Copy(S, I + 1, J - I - 1);
       I := J + 1;
       { split name ! conv : spec }
@@ -1170,6 +1248,7 @@ begin
       Name := Copy(Field, 1, P - 1);
       Conv := '';
       Spec := '';
+      { a conversion is a single letter after the ! }
       if (P <= Length(Field)) and (Field[P] = '!') then
       begin
         if P + 1 > Length(Field) then
@@ -1185,10 +1264,12 @@ begin
         Spec := Copy(Field, P + 1, MaxInt);
       if (Pos('{', Spec) > 0) then
         raise ESysconfigNotImplemented.Create('nested replacement fields');
+      { no positional arguments are ever given }
       if (Name = '') or (Name[1] in ['0'..'9']) then
         raise ESysconfigIndexError.Create('Replacement index ' +
           IntToStr(StrToIntDef(Name, 0)) +
           ' out of range for positional args tuple');
+      { the values come from the environment or from the dict }
       if UseEnv then
       begin
         if not EnvGet(Name, EnvV) then
@@ -1205,6 +1286,7 @@ begin
         E.Key := Name;
         raise E;
       end;
+      { the conversion comes before the format }
       if Conv <> '' then
         case Conv of
           'r': V := ScStr(ScRepr(V));
@@ -1239,6 +1321,7 @@ begin
   end;
 end;
 
+{ looks in the variables first, then in the environment as a whole }
 function SubstVars(const S: string; LocalVars: TScDict): string;
 var
   Missing: string;
@@ -1252,13 +1335,16 @@ begin
   try
     Result := FormatMap(S, nil, True);
   except
+    { the error names the variable that was missing first }
     on E: EFmtKeyError do
       raise ESysconfigAttributeError.Create(PyStrRepr(Missing));
   end;
 end;
 
+{ the lists of paths for each kind of installation }
 { ---- schemes ---- }
 
+{ the arguments are keys and templates in turn }
 function NewScheme(const Pairs: array of string): TScDict;
 var
   I: Integer;
@@ -1282,6 +1368,7 @@ begin
   FSchemes[N].Dict := D;
 end;
 
+{ nil if there is no such scheme }
 function FindScheme(const Name: string): TScDict;
 var
   I: Integer;
@@ -1324,6 +1411,7 @@ begin
     'data', '{base}']);
 end;
 
+{ the names of the variables are those of InitConfigVars }
 function NtScheme: TScDict;
 begin
   Result := NewScheme([
@@ -1337,6 +1425,7 @@ begin
     'data', '{base}']);
 end;
 
+{ the schemes that do not need a home directory }
 procedure BuildSchemes;
 begin
   FreeSchemes;
@@ -1353,12 +1442,14 @@ begin
   AddScheme('nt', NtScheme);
   AddScheme('posix_venv', PosixPrefixScheme);
   AddScheme('nt_venv', NtScheme);
+  { venv is the scheme for the present system }
   if ScOsName = 'nt' then
     AddScheme('venv', FindScheme('nt_venv'))
   else
     AddScheme('venv', FindScheme('posix_venv'));
 end;
 
+{ these need the user base, which some systems do not have }
 procedure AddUserSchemes;
 begin
   AddScheme('nt_user', NewScheme([
@@ -1389,6 +1480,7 @@ end;
 
 { ---- _getuserbase ---- }
 
+{ site.getuserbase(): where packages of the user go }
 function GetUserBase(out Base: string): Boolean;
 var
   EnvBase: string;
@@ -1400,11 +1492,13 @@ var
 
 begin
   Base := '';
+  { the environment can name it }
   if EnvGet('PYTHONUSERBASE', EnvBase) and (EnvBase <> '') then
   begin
     Base := EnvBase;
     Exit(True);
   end;
+  { these systems have no home directories }
   if (SysPlatform = 'emscripten') or (SysPlatform = 'vxworks') or
     (SysPlatform = 'wasi') then
     Exit(False);
@@ -1427,6 +1521,7 @@ end;
 
 { ---- module (re)load ---- }
 
+{ True in a source tree where Python was built, by its setup files }
 function IsPythonBuild: Boolean;
 const
   FNS: array[0..1] of string = ('Setup', 'Setup.local');
@@ -1439,6 +1534,7 @@ begin
   Result := False;
 end;
 
+{ the old dict may still be in use while a new one is made }
 procedure RetireConfigVars;
 begin
   if FConfigVars <> nil then
@@ -1455,6 +1551,7 @@ begin
   FRetired.Clear;
 end;
 
+{ does what importing sysconfig does }
 procedure ReloadSysconfig;
 var
   UB, Home, PB: string;
@@ -1464,11 +1561,13 @@ var
 const
   BUILD_SCHEMES: array[0..1] of string = ('posix_prefix', 'posix_home');
 begin
+  { os.path is chosen now and stays, even if ScOsName changes }
   FRealPathNt := ScOsName = 'nt';
   BuildSchemes;
   FHasUserBase := GetUserBase(UB);
   if FHasUserBase then
     AddUserSchemes;
+  { the version is the first word of sys.version }
   P := Pos(' ', SysVersion);
   if P > 0 then
     FPyVersion := Copy(SysVersion, 1, P - 1)
@@ -1480,16 +1579,19 @@ begin
   FPyVersionShortNoDot := Format('%d%d', [SysVersionMajor, SysVersionMinor]);
   FBasePrefix := PL.NormPath(SysBasePrefix);
   FBaseExecPrefix := PL.NormPath(SysBaseExecPrefix);
+  { no dict of an earlier load is needed any more }
   RetireConfigVars;
   FreeRetired;
   FConfigInitialized := False;
 
+  { the directory of the program, unless something else is set }
   if SysExecutable <> '' then
     FProjectBase := PL.DirName(SafeRealPath(SysExecutable))
   else
     FProjectBase := SafeRealPath(ScGetCwdHook());
   if SysHasHome and (SysHome <> '') then
     FProjectBase := SysHome;
+  { a Windows build tree has its programs in PCbuild }
   if ScOsName = 'nt' then
     if StartsWith(SafeRealPath(FProjectBase),
       SafeRealPath(FBasePrefix + '\PCbuild')) then
@@ -1498,6 +1600,7 @@ begin
     FProjectBase := SafeRealPath(PB);
 
   FPythonBuild := IsPythonBuild;
+  { in a build tree the headers come from the sources }
   if FPythonBuild then
     for I := 0 to High(BUILD_SCHEMES) do
     begin
@@ -1514,6 +1617,7 @@ end;
 
 function ConfigVarsLive: TScDict; forward;
 
+{ the paths of a scheme with all variables filled in }
 function ExpandVarsInto(const Scheme: string; Vars: TScDict): TScDict;
 var
   Local, Use, CV, Sch: TScDict;
@@ -1527,15 +1631,18 @@ begin
     Local := Vars;
   Use := nil;
   try
+    { the given variables win over those of the configuration }
     CV := ConfigVarsLive;
     for I := 0 to CV.Count - 1 do
       if not Local.Has(CV.Keys[I]) then
         Local.Put(CV.Keys[I], CV.Values[I]);
+    { on Windows platlibdir is always lib }
     if ScOsName = 'nt' then
     begin
       Use := Local.Clone;
       Use.PutStr('platlibdir', 'lib');
     end;
+    { an unknown scheme is a KeyError }
     Sch := FindScheme(Scheme);
     if Sch = nil then
       RaiseKey(Scheme);
@@ -1554,6 +1661,7 @@ begin
       FreeAndNil(Result);
       raise;
     end;
+  { a dict that the caller gave is not freed }
   finally
     Use.Free;
     if Vars = nil then
@@ -1561,11 +1669,13 @@ begin
   end;
 end;
 
+{ the caller frees the result }
 function GetPaths(const Scheme: string; Vars: TScDict;
   Expand: Boolean): TScDict;
 var
   Sch: TScDict;
 begin
+  { without Expand the templates are returned as they are }
   if Expand then
     Exit(ExpandVarsInto(Scheme, Vars));
   Sch := FindScheme(Scheme);
@@ -1579,6 +1689,7 @@ begin
   Result := GetPaths(FDefaultScheme);
 end;
 
+{ one path of a scheme }
 function GetPath(const Name, Scheme: string; Vars: TScDict;
   Expand: Boolean): string;
 var
@@ -1597,6 +1708,7 @@ begin
   Result := GetPath(Name, FDefaultScheme);
 end;
 
+{ the module in which a build of Python keeps its variables }
 function GetSysconfigdataName: string;
 var
   Multiarch, Def, V: string;
@@ -1617,6 +1729,7 @@ begin
     Result := Def;
 end;
 
+{ reads the variables of the build }
 procedure InitPosix(Vars: TScDict);
 var
   Name: string;
@@ -1636,6 +1749,7 @@ begin
   end;
 end;
 
+{ on Windows there is no such module; these are worked out }
 procedure InitNonPosix(Vars: TScDict);
 var
   Sfx: TStringArray;
@@ -1652,6 +1766,7 @@ begin
   Vars.PutStr('TZPATH', '');
 end;
 
+{ fills the dict of all variables }
 procedure InitConfigVars;
 var
   CV: TScDict;
@@ -1661,6 +1776,7 @@ var
 begin
   RetireConfigVars;
   CV := TScDict.Create;
+  { stored at once, as GetPath below asks for it again }
   FConfigVars := CV;
   Prefix := PL.NormPath(SysPrefix);
   ExecPrefix := PL.NormPath(SysExecPrefix);
@@ -1675,6 +1791,7 @@ begin
   CV.PutStr('platbase', ExecPrefix);
   CV.PutStr('projectbase', FProjectBase);
   CV.PutStr('platlibdir', SysPlatlibdir);
+  { some systems lack these attributes of sys }
   if SysHasAbiflags then
     CV.PutStr('abiflags', SysAbiflags)
   else
@@ -1699,8 +1816,10 @@ begin
     GetUserBase(UB);
     CV.PutStr('userbase', UB);
   end;
+  { srcdir may come from the build, else it is the project's directory }
   if not CV.Get('srcdir', SrcV) then
     SrcV := ScStr(FProjectBase);
+  { inside a build tree it is relative to the Makefile }
   if ScOsName = 'posix' then
   begin
     if FPythonBuild then
@@ -1731,6 +1850,7 @@ function ConfigVarsLive: TScDict;
 var
   B: TScValue;
 begin
+  { not complete: make it, unless InitConfigVars is at work right now }
   if not FConfigInitialized then
   begin
     if FConfigVars = nil then
@@ -1738,6 +1858,7 @@ begin
   end
   else
   begin
+    { make it again when sys.prefix was changed, as a venv does }
     FConfigVars.Get('base', B);
     if ScToStr(B) <> PL.NormPath(SysPrefix) then
     begin
@@ -1748,11 +1869,13 @@ begin
   Result := FConfigVars;
 end;
 
+{ a copy, which the caller frees }
 function GetConfigVars: TScDict;
 begin
   Result := ConfigVarsLive.Clone;
 end;
 
+{ None for each name that is not known }
 function GetConfigVars(const Names: array of string): TScValueArray;
 var
   CV: TScDict;
@@ -1770,6 +1893,7 @@ begin
   ConfigVarsLive.Get(Name, Result);
 end;
 
+{ False for None; the text of the value otherwise }
 function GetConfigVar(const Name: string; out Value: string): Boolean;
 var
   V: TScValue;
@@ -1798,6 +1922,7 @@ begin
   SetLength(Result, Length(FSchemes));
   for I := 0 to High(FSchemes) do
     Result[I] := FSchemes[I].Name;
+  { an insertion sort, as there are few names }
   for I := 1 to High(Result) do
   begin
     T := Result[I];
@@ -1821,10 +1946,12 @@ begin
     Result[I] := SCHEME_KEYS[I];
 end;
 
+{ the scheme for prefix, home or user on this system }
 function GetPreferredScheme(const Key: string): string;
 var
   Scheme: string;
 begin
+  { inside a virtual environment }
   if (Key = 'prefix') and (SysPrefix <> SysBasePrefix) then
     Exit('venv');
   if ScOsName = 'nt' then
@@ -1848,6 +1975,7 @@ begin
     else if Key = 'user' then Scheme := 'posix_user'
     else RaiseKey(Key);
   end;
+  { such as the user scheme where there is no user base }
   if FindScheme(Scheme) = nil then
     raise ESysconfigValueError.Create(PyStrRepr(Key) + ' returned ' +
       PyStrRepr(Scheme) + ', which is not a valid scheme on this platform');
@@ -1859,6 +1987,7 @@ begin
   Result := GetPreferredScheme('prefix');
 end;
 
+{ the scheme as chosen when the module was loaded }
 function BoundDefaultScheme: string;
 begin
   Result := FDefaultScheme;
@@ -1866,6 +1995,7 @@ end;
 
 { ---- file names ---- }
 
+{ where the Makefile of the build is }
 function GetMakefileFilename: string;
 var
   ConfigDirName: string;
@@ -1881,6 +2011,7 @@ begin
   Result := PL.Join([GetPath('stdlib'), ConfigDirName, 'Makefile']);
 end;
 
+{ where pyconfig.h is }
 function GetConfigHFilename: string;
 var
   IncDir: string;
@@ -1904,12 +2035,14 @@ end;
 
 { ---- get_platform ---- }
 
+{ a name for system and machine, such as linux-x86_64 }
 function GetPlatform: string;
 var
   VL, OsName, Release, Machine, H: string;
   U: TScUname;
   I: Integer;
 begin
+  { on Windows the version text tells the machine }
   if ScOsName = 'nt' then
   begin
     VL := LowerCase(SysVersion);
@@ -1925,14 +2058,17 @@ begin
     Exit(SysPlatform);
   if not ScUnameHook(U) then
     Exit(SysPlatform);
+  { a cross build sets the answer in the environment }
   if EnvGet('_PYTHON_HOST_PLATFORM', H) then
     Exit(H);
+  { make the parts fit for file names }
   OsName := StringReplace(LowerCase(U.SysName), '/', '', [rfReplaceAll]);
   Release := U.Release;
   Machine := StringReplace(U.Machine, ' ', '_', [rfReplaceAll]);
   Machine := StringReplace(Machine, '/', '-', [rfReplaceAll]);
   if Copy(OsName, 1, 5) = 'linux' then
     Exit(OsName + '-' + Machine)
+  { SunOS 5 and later is called Solaris, whose number is 3 lower }
   else if Copy(OsName, 1, 5) = 'sunos' then
   begin
     if Release = '' then
@@ -1954,6 +2090,7 @@ begin
   end
   else if Copy(OsName, 1, 3) = 'aix' then
     raise ESysconfigNotImplemented.Create('_aix_support is not ported')
+  { only the digits of the release }
   else if Copy(OsName, 1, 6) = 'cygwin' then
   begin
     OsName := 'cygwin';
@@ -1977,6 +2114,7 @@ begin
   try
     FS := TFileStream.Create(FileName, fmOpenRead or fmShareDenyNone);
   except
+    { the exceptions of the RTL become those of Python }
     on E: EFOpenError do
     begin
       if not FileExists(FileName) then
@@ -1997,6 +2135,7 @@ begin
 end;
 
 { readlines() of a universal-newline text file }
+{ all three line ends become LF }
 function UniversalLines(const Text: string): TStringArray;
 var
   I, Start, N: Integer;
@@ -2023,12 +2162,14 @@ begin
     else if Text[I] = #13 then
     begin
       Add(Copy(Text, Start, I - Start) + #10);
+      { CR LF is one line end }
       if (I < Length(Text)) and (Text[I + 1] = #10) then
         Inc(I);
       Start := I + 1;
     end;
     Inc(I);
   end;
+  { a last line without an end }
   if Start <= Length(Text) then
     Add(Copy(Text, Start, MaxInt));
 end;
@@ -2045,6 +2186,7 @@ begin
   while (I <= Length(Line)) and (Line[I] in ['a'..'z', 'A'..'Z', '0'..'9',
     '_']) do
     Inc(I);
+  { the name has two characters at least }
   if I < 3 then
     Exit;
   Name := Copy(Line, 1, I - 1);
@@ -2054,6 +2196,7 @@ begin
     Exit;
   Inc(I);
   J := I;
+  { the dot of the pattern does not match a line end }
   while (J <= Length(Line)) and (Line[J] <> #10) do
     Inc(J);
   Value := Copy(Line, I, J - I);
@@ -2066,6 +2209,7 @@ function FindVar(const S: string; Paren: Boolean; out MStart, MEnd: Integer;
 var
   I, J: Integer;
   OpenC, CloseC: Char;
+{ the pair of brackets to look for }
 begin
   if Paren then
   begin
@@ -2085,6 +2229,7 @@ begin
       while (J <= Length(S)) and (S[J] in ['A'..'Z', 'a'..'z', '0'..'9', '_'])
         do
         Inc(J);
+      { no closing bracket: go on searching }
       if (J <= Length(S)) and (S[J] = CloseC) then
       begin
         MStart := I;          { 1-based index of '$' }
@@ -2099,6 +2244,7 @@ begin
   Result := False;
 end;
 
+{ the variables of a Makefile, with references replaced }
 function ParseMakefile(const FileName: string; Vars: TScDict;
   KeepUnresolved: Boolean): TScDict;
 const
@@ -2123,6 +2269,7 @@ var
     Result := False;
   end;
 
+  { takes a name off the list of open ones }
   procedure RemoveVariable(const X: string);
   var
     R, Q: Integer;
@@ -2137,6 +2284,7 @@ var
       end;
   end;
 
+  { a number if it looks like one }
   function ConvertValue(const NameX, ValueX: string): TScValue;
   var
     D: string;
@@ -2159,11 +2307,13 @@ begin
       for I := 0 to High(Lines) do
       begin
         Line := Lines[I];
+        { skip comments and empty lines }
         if StartsWith(Line, '#') or (PyStrip(Line) = '') then
           Continue;
         if not MatchVariable(Line, N, V) then
           Continue;
         V := PyStrip(V);
+        { a value with a reference has to wait; $$ is a plain dollar }
         if Pos('$', StringReplace(V, '$$', '', [rfReplaceAll])) > 0 then
           NotDone.PutStr(N, V)
         else if (not InAlwaysStr(N)) and PyIntParse(V, Digits) then
@@ -2172,6 +2322,7 @@ begin
           Done.PutStr(N, StringReplace(V, '$$', '$', [rfReplaceAll]));
       end;
 
+      { the names still to be worked out }
       Variables := nil;
       SetLength(Variables, NotDone.Count);
       for I := 0 to NotDone.Count - 1 do
@@ -2179,11 +2330,13 @@ begin
 
       while Length(Variables) > 0 do
       begin
+        { a copy, as names are removed during the loop }
         Snapshot := Copy(Variables, 0, Length(Variables));
         for K := 0 to High(Snapshot) do
         begin
           Name := Snapshot[K];
           Value := NotDone.Item(Name).S;
+          { the reference that comes first, in either form }
           M1 := FindVar(Value, True, S1, E1, N1);
           M2 := FindVar(Value, False, S2, E2, N2);
           HasM := M1 or M2;
@@ -2206,16 +2359,19 @@ begin
           begin
             MS := S2; ME := E2; MN := N2;
           end;
+          { find what stands for it }
           if HasM then
           begin
             Found := True;
             Item := '';
             if Done.Get(MN, DV) then
               Item := ScToStr(DV)
+            { not known yet: try again in the next round }
             else if NotDone.Has(MN) then
               Found := False
             else if EnvGet(MN, EnvV) then
               Item := EnvV
+            { these three have a PY_ form in the Makefile }
             else if IsRenamed(MN) then
             begin
               if StartsWith(Name, 'PY_') and
@@ -2226,6 +2382,7 @@ begin
               else
                 Item := ScToStr(Done.Item('PY_' + MN));
             end
+            { an unknown name is empty }
             else
             begin
               Item := '';
@@ -2235,10 +2392,12 @@ begin
             begin
               After := Copy(Value, ME, MaxInt);
               Value := Copy(Value, 1, MS - 1) + Item + After;
+              { more references may follow }
               if Pos('$', After) > 0 then
                 NotDone.PutStr(Name, Value)
               else
               begin
+                { complete: move it to the done ones }
                 DV := ConvertValue(Name, Value);
                 if DV.Kind = skStr then
                   Done.PutStr(Name, PyStrip(Value))
@@ -2247,6 +2406,7 @@ begin
                 RemoveVariable(Name);
                 if StartsWith(Name, 'PY_') and
                   IsRenamed(Copy(Name, 4, MaxInt)) then
+                { PY_CFLAGS also gives CFLAGS, if that is not there }
                 begin
                   Name := Copy(Name, 4, MaxInt);
                   if not Done.Has(Name) then
@@ -2255,6 +2415,7 @@ begin
               end;
             end;
           end
+          { a dollar that is no reference }
           else
           begin
             if KeepUnresolved then
@@ -2264,9 +2425,11 @@ begin
         end;
       end;
 
+      { as the values may have blanks from the replaced parts }
       for I := 0 to Done.Count - 1 do
         if Done.Values[I].Kind = skStr then
           Done.PutStr(Done.Keys[I], PyStrip(Done.Values[I].S));
+      { only a complete run changes the caller's dict }
       for I := 0 to Done.Count - 1 do
         Vars.Put(Done.Keys[I], Done.Values[I]);
       Result := Vars;
@@ -2283,6 +2446,7 @@ end;
 
 { ---- pyconfig.h ---- }
 
+{ the #define lines of pyconfig.h }
 function ParseConfigHText(const Text: string; Vars: TScDict): TScDict;
 var
   Lines: TStringArray;
@@ -2330,6 +2494,7 @@ begin
   begin
     Line := Lines[I];
     { "#define ([A-Z][A-Za-z0-9_]+) (.*)\n" }
+    { a line without a line end does not match, as in Python }
     if StartsWith(Line, '#define ') then
     begin
       J := MatchName(Line, 9);
@@ -2346,6 +2511,7 @@ begin
         Continue;
       end;
     end;
+    { what is not defined counts as 0 }
     { "/[*] #undef ([A-Z][A-Za-z0-9_]+) [*]/\n" }
     if StartsWith(Line, '/* #undef ') then
     begin
@@ -2361,6 +2527,7 @@ begin
   Result := ParseConfigHText(ReadFileText(FileName), Vars);
 end;
 
+{ replaces references until none is left }
 function ExpandMakefileVars(const S: string; Vars: TScDict): string;
 var
   MS, ME: Integer;
@@ -2383,6 +2550,7 @@ end;
 
 { ---- host defaults ---- }
 
+{ what this program knows of itself, in place of a Python installation }
 procedure SetHostDefaults;
 var
   Exe, Dir: string;
@@ -2420,6 +2588,7 @@ begin
   { <prefix>/bin/<program> }
   Dir := ExtractFileDir(Dir);
   {$ENDIF}
+  { the program is in no virtual environment }
   SysPrefix := Dir;
   SysBasePrefix := Dir;
   SysExecPrefix := Dir;
@@ -2434,6 +2603,7 @@ begin
   SysMultiarch := '';
   SysFramework := '';
   SysMaxSize64 := SizeOf(PtrInt) = 8;
+  { the hooks ask the real system }
   ScEnvironHook := @DefaultEnviron;
   ScUnameHook := @DefaultUname;
   ScGetCwdHook := @DefaultGetCwd;

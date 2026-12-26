@@ -29,10 +29,12 @@ const
     340, 318, 362, 348, 363, 435, 491, 505, 404, 359, 310, 337,
     360, 342, 406, 396, 420, 472, 548, 559, 463, 407, 362, 405,
     417, 391, 419, 461, 472, 535, 622, 606, 508, 461, 390, 432);
+  { a year of twelve months, and the last twelve are kept for the comparison }
   cSeason = 12;
   cHeldBack = 12;
 
 { mean_absolute_error(Actual, Forecasts[Name]) }
+{ both tables hold the same months in the same order }
 function MeanAbsoluteError(const Actual, Forecasts: TTable;
   const Name: string): Double;
 var
@@ -44,6 +46,7 @@ begin
       Tables.TableGet(Forecasts, I, Name)) / Tables.TableRowCount(Actual);
 end;
 
+{ the decimal places are of no interest in passengers by the thousand }
 { df.round() }
 procedure RoundAll(var T: TTable);
 var
@@ -54,6 +57,7 @@ begin
   for Name in Tables.TableColumnNames(T) do
   begin
     C := Tables.TableColumnOf(T, Name);
+    { dates and texts stay as they are }
     if C.Kind <> tckFloat then
       Continue;
     for I := 0 to High(C.Data) do
@@ -69,28 +73,34 @@ var
   Arima: TArimaModel;
   Method: TForecastMethod;
 begin
+  { MS: the first day of each month }
   Data := TablesTime.TableDateRange('ds', '1949-01-01', Length(cPassengers),
     'MS');
   Tables.TableAddColumn(Data, 'y', cPassengers);
+  { a negative end counts from the last row, as in Python }
   Train := Tables.TableSlice(Data, 0, -cHeldBack);
   Test := Tables.TableTail(Data, cHeldBack);
 
   { StatsForecast(models=[SeasonalNaive(12), AutoETS(12), AutoARIMA(12)],
     freq='MS').forecast(df=train, h=12) }
+  { no keys: the table is one series. 0 at the end leaves the limits out }
   Forecasts := TablesForecast.TableForecast(Train, [], 'ds', 'y',
     [fmSeasonalNaive, fmAutoEts, fmAutoArima], 'MS', cSeason, cHeldBack, 0);
   Shown := Forecasts;
   Tables.TableAddColumn(Shown, 'actual', Tables.TableColumnValues(Test,
+    { the true values beside the forecasts }
     'y'));
   RoundAll(Shown);
   WriteLn('forecasts for 1960 from the years before');
   WriteLn(TablesText.TableToText(Shown));
   WriteLn('mean absolute error');
+  { which of the three was closest }
   for Method in [fmSeasonalNaive, fmAutoEts, fmAutoArima] do
     WriteLn('  ', cForecastNames[Method], ': ', MeanAbsoluteError(Test,
       Forecasts, cForecastNames[Method]):0:1);
 
   { the models that were chosen, and the next months with their limits }
+  { now with all twelve years }
   Y := Tables.TableColumnValues(Data, 'y');
   Ets := ForecastEts.EtsFit(TDoubleArray(Y), cSeason);
   Arima := ForecastArima.AutoArima(TDoubleArray(Y),
@@ -98,6 +108,7 @@ begin
   WriteLn;
   WriteLn('chosen for all years: ', Ets.Method, ' and ',
     ForecastArima.ArimaName(Arima));
+  { without a level the limits are those of the unit }
   Shown := TablesForecast.TableForecast(Data, [], 'ds', 'y', [fmAutoArima],
     'MS', cSeason, 6);
   RoundAll(Shown);

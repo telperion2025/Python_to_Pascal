@@ -179,9 +179,11 @@ uses
 const
   SEC_TO_NS = Int64(1000000000);
 
+{ the C library works out calendar times and time zones }
 { ---- the C library ---- }
 
 type
+  { the fields must lie as in the C record of each system }
   { struct tm }
   TTm = record
     Sec, Min, Hour, MDay, Mon, Year, WDay, YDay, IsDst: LongInt;
@@ -192,6 +194,7 @@ type
   end;
 
 {$IFDEF WINDOWS}
+{ the functions with 64-bit seconds of the Universal C Runtime }
 type
   TInvalidParameterHandler = procedure(Expression, FunctionName,
     FileName: PWideChar; Line: Cardinal; Reserved: PtrUInt); cdecl;
@@ -216,6 +219,7 @@ function c_set_handler(Handler: TInvalidParameterHandler):
   TInvalidParameterHandler; cdecl; external 'ucrtbase.dll'
   name '_set_thread_local_invalid_parameter_handler';
 
+{ what the RTL's Windows unit lacks or declares otherwise }
 function k_GetTickCount64: QWord; stdcall;
   external 'kernel32.dll' name 'GetTickCount64';
 function k_GetSystemTimeAdjustment(out Adjustment, Increment: DWORD;
@@ -251,6 +255,7 @@ begin
     Exit;
 end;
 {$ELSE}
+{ fits systems with a 64-bit time_t and long }
 type
   TTimeSpec = record
     Sec, NSec: Int64;
@@ -270,6 +275,7 @@ function c_clock_settime(ClkId: LongInt; constref T: TTimeSpec): LongInt;
   cdecl; external 'c' name 'clock_settime';
 function c_clock_getres(ClkId: LongInt; out T: TTimeSpec): LongInt; cdecl;
   external 'c' name 'clock_getres';
+{ macOS has no clock_nanosleep and names errno otherwise }
 {$IFDEF DARWIN}
 function c_nanosleep(constref T: TTimeSpec; Remaining: Pointer): LongInt;
   cdecl; external 'c' name 'nanosleep';
@@ -285,6 +291,7 @@ function c_errno: PLongInt; cdecl; external 'c' name '__errno_location';
 
 { ---- struct_time ---- }
 
+{ 9 fields at least; the zone name cannot be given here }
 function StructTime(const Fields: array of Integer): TStructTime;
 begin
   if Length(Fields) < 9 then
@@ -305,6 +312,7 @@ begin
   Result.TmWday := Fields[6];
   Result.TmYday := Fields[7];
   Result.TmIsdst := Fields[8];
+  { field 9 is the zone, field 10 the offset }
   if Length(Fields) > 10 then
   begin
     Result.HasGmtoff := True;
@@ -314,6 +322,7 @@ end;
 
 function TStructTime.GetItem(Index: Integer): Integer;
 begin
+  { negative numbers count from the end, as in Python }
   if Index < 0 then
     Inc(Index, 9);
   case Index of
@@ -332,6 +341,7 @@ begin
   end;
 end;
 
+{ only the first 9 fields take part }
 function TStructTime.Compare(const Other: TStructTime): Integer;
 var
   I: Integer;
@@ -355,6 +365,7 @@ begin
 end;
 
 { tmtotuple }
+{ C counts years from 1900, months from 0 and weekdays from Sunday }
 function TmToTuple(const T: TTm; const Zone: string;
   GmtOff: Int64): TStructTime;
 begin
@@ -382,10 +393,12 @@ begin
     Result := N - 1;
 end;
 
+{ the way back, with the checks for overflow }
 { gettmarg; the caller's T.TmZone must outlive Tm }
 procedure GetTmArg(const T: TStructTime; out Tm: TTm);
 begin
   Tm := Default(TTm);
+  { the subtraction below must not overflow }
   if T.TmYear < Low(LongInt) + 1900 then
     { DOWNPORT: raise -> error code }
     raise EPyOverflowError.Create('year out of range');
@@ -402,6 +415,7 @@ begin
   Tm.YDay := LessOne(T.TmYday);
   Tm.IsDst := T.TmIsdst;
 {$IFNDEF WINDOWS}
+  { only a pointer to the text is stored }
   if T.HasZone then
     Tm.Zone := PAnsiChar(T.TmZone);
   if T.HasGmtoff then
@@ -415,6 +429,7 @@ begin
   raise EPyValueError.Create(What + ' out of range');
 end;
 
+{ month 0 and day 0 are taken as 1, as Python does }
 { checktm }
 procedure CheckTm(var T: TTm);
 begin
@@ -440,11 +455,13 @@ begin
     RangeError('day of year');
 end;
 
+{ all times are kept as whole nanoseconds in an Int64 }
 { ---- _PyTime ---- }
 
 { _PyTime_AsSecondsDouble }
 function NsToSeconds(T: Int64): Double;
 begin
+  { dividing whole seconds first keeps large values exact }
   if T mod SEC_TO_NS = 0 then
     Result := T div SEC_TO_NS
   else
@@ -458,6 +475,7 @@ begin
     raise EPyValueError.Create('Invalid value NaN (not a number)');
 end;
 
+{ the upper limit itself is 2^63 and does not fit }
 function InInt64Range(D: Double): Boolean;
 begin
   Result := (D >= -9223372036854775808.0) and (D < 9223372036854775808.0);
@@ -465,11 +483,13 @@ end;
 
 { _PyTime_FromSecondsObject with _PyTime_ROUND_FLOOR, or away from zero
   (_PyTime_ROUND_TIMEOUT) }
+{ rounds down, or for timeouts so that no wait gets too short }
 function SecondsToNs(D: Double; Timeout: Boolean): Int64;
 var
   R: Double;
 begin
   CheckNaN(D);
+  { far beyond the range, so the product below cannot overflow }
   if IsInfinite(D) or (Abs(D) > 1e10) then
     { DOWNPORT: raise -> error code }
     raise EPyOverflowError.Create(
@@ -479,6 +499,7 @@ begin
     { DOWNPORT: raise -> error code }
     raise EPyOverflowError.Create(
       'timestamp out of range for platform time_t');
+  { Trunc goes towards zero; put it right for the other direction }
   Result := Trunc(D);
   R := Result;
   if Timeout then
@@ -492,6 +513,7 @@ begin
     Dec(Result);
 end;
 
+{ whole seconds, rounded down }
 { _PyTime_ObjectToTime_t with _PyTime_ROUND_FLOOR }
 function DoubleToTimeT(D: Double): Int64;
 begin
@@ -505,6 +527,7 @@ begin
     Dec(Result);
 end;
 
+{ some functions fail without saying why }
 procedure RaiseErrno(Errno: Integer);
 begin
   if Errno = 0 then
@@ -513,6 +536,7 @@ begin
   raise PyOSError(Errno);
 end;
 
+{ each reader gives the time and, if asked, describes the clock }
 { ---- clocks ---- }
 
 type
@@ -535,12 +559,14 @@ begin
     raise PyWindowsError(GetLastError);
 end;
 
+{ how often Windows moves the system time forward }
 function TimeIncrement: Double;
 var
   Adjustment, Increment: DWORD;
   Disabled: LongBool;
 begin
   CheckWin(k_GetSystemTimeAdjustment(Adjustment, Increment, Disabled));
+  { the unit is 100 ns }
   Result := Increment * 1e-7;
 end;
 
@@ -557,6 +583,7 @@ end;
 
 function ReadMonotonic(Info: PClockInfo): Int64;
 begin
+  { the counter is in milliseconds }
   Result := Int64(k_GetTickCount64) * 1000000;
   if Info <> nil then
     SetInfo(Info, 'GetTickCount64()', True, False, TimeIncrement);
@@ -568,6 +595,7 @@ var
 begin
   CheckWin(k_QueryPerformanceFrequency(Freq));
   k_QueryPerformanceCounter(Ticks);
+  { in two steps, as the product would overflow }
   { _PyTime_MulDiv }
   Result := (Ticks div Freq) * SEC_TO_NS +
     (Ticks mod Freq) * SEC_TO_NS div Freq;
@@ -581,6 +609,7 @@ var
 begin
   CheckWin(k_GetProcessTimes(GetCurrentProcess, Creation, Ending, Kernel,
     User));
+  { time in the kernel and in the program itself }
   Result := (Kernel + User) * 100;
   if Info <> nil then
     SetInfo(Info, 'GetProcessTimes()', True, False, 1e-7);
@@ -597,6 +626,7 @@ begin
     SetInfo(Info, 'GetThreadTimes()', True, False, 1e-7);
 end;
 {$ELSE}
+{ the limits leave room for the nanoseconds }
 function TimeSpecToNs(constref T: TTimeSpec): Int64;
 begin
   if (T.Sec > High(Int64) div SEC_TO_NS - 1) or
@@ -607,6 +637,7 @@ begin
   Result := T.Sec * SEC_TO_NS + T.NSec;
 end;
 
+{ the nanoseconds must be between 0 and 999,999,999 }
 function NsToTimeSpec(Ns: Int64): TTimeSpec;
 begin
   Result.Sec := Ns div SEC_TO_NS;
@@ -618,6 +649,7 @@ begin
   end;
 end;
 
+{ one function for all clocks of clock_gettime }
 function ReadClock(ClkId: Integer; const Name: string; IsMonotonic,
   IsAdjustable: Boolean; Info: PClockInfo): Int64;
 var
@@ -641,6 +673,7 @@ end;
 
 function ReadMonotonic(Info: PClockInfo): Int64;
 begin
+{ macOS has a second clock that stands still while the machine sleeps }
 {$IFDEF DARWIN}
   Result := ReadClock(CLOCK_UPTIME_RAW, 'CLOCK_UPTIME_RAW', True, False,
     Info);
@@ -681,6 +714,7 @@ begin
   Result := ReadClock(ClkId, '', False, False, nil);
 end;
 
+{ needs special rights }
 procedure ClockSetTime(ClkId: Integer; Time: Double);
 begin
   ClockSetTimeNs(ClkId, SecondsToNs(Time, False));
@@ -713,6 +747,7 @@ end;
 {$ENDIF}
 {$ENDIF}
 
+{ each clock in seconds and in nanoseconds }
 function PyTime: Double;
 begin
   Result := NsToSeconds(ReadSystemClock(nil));
@@ -763,6 +798,7 @@ begin
   Result := ReadThreadTime(nil);
 end;
 
+{ the names are those of time.get_clock_info }
 function GetClockInfo(const Name: string): TClockInfo;
 var
   Reader: TClockReader;
@@ -777,6 +813,7 @@ begin
     { DOWNPORT: raise -> error code }
     raise EPyValueError.Create('unknown clock');
   end;
+  { the reader fills in the description; its time is not needed }
   Result := Default(TClockInfo);
   Reader(@Result);
 end;
@@ -790,9 +827,11 @@ begin
     Bools[Adjustable] + ', resolution=' + PythonFloatRepr(Resolution) + ')';
 end;
 
+{ waits as exactly as the system can }
 { ---- sleep ---- }
 
 {$IFDEF WINDOWS}
+{ constants that the Windows unit lacks }
 const
   CREATE_WAITABLE_TIMER_HIGH_RESOLUTION = 2;
   TIMER_ALL_ACCESS = $1F0003;
@@ -806,6 +845,7 @@ begin
   Due := Timeout div 100;
   if Timeout mod 100 <> 0 then
     Inc(Due);
+  { 0 only gives up the rest of the time slice }
   if Due = 0 then
   begin
     Windows.Sleep(0);
@@ -818,6 +858,7 @@ begin
     Timer := k_CreateWaitableTimerEx(nil, nil, 0, TIMER_ALL_ACCESS);
   CheckWin(Timer <> 0);
   try
+    { a negative time is counted from now }
     CheckWin(k_SetWaitableTimer(Timer, -Due, 0, nil, nil, False));
     CheckWin(WaitForSingleObject(Timer, INFINITE) <> WAIT_FAILED);
   finally
@@ -830,6 +871,7 @@ var
   Deadline, Now: Int64;
   Err: Integer;
 begin
+  { a fixed end, so that signals do not make the wait longer }
   Now := MonotonicNs;
   if Timeout > High(Int64) - Now then
     Deadline := High(Int64)
@@ -846,6 +888,7 @@ begin
 {$ENDIF}
     if Err = 0 then
       Break;
+    { a signal came: let the program handle it, then go on waiting }
     if Err <> PY_EINTR then
       RaiseErrno(Err);
     if Assigned(TimeCheckSignals) then
@@ -863,6 +906,7 @@ procedure PySleep(Seconds: Double);
 var
   Timeout: Int64;
 begin
+  { rounded up, so the wait is never too short }
   Timeout := SecondsToNs(Seconds, True);
   if Timeout < 0 then
     { DOWNPORT: raise -> error code }
@@ -878,6 +922,7 @@ begin
   Result := ReadSystemClock(nil) div SEC_TO_NS;
 end;
 
+{ UTC }
 procedure ToGmTime(Seconds: Int64; out T: TTm);
 var
   Err: Integer;
@@ -893,6 +938,7 @@ begin
   if Err <> 0 then
     RaiseErrno(Err);
 {$ELSE}
+  { clear the old error, as the function may not set one }
   c_errno()^ := 0;
   if c_gmtime_r(Seconds, T) = nil then
   begin
@@ -902,6 +948,7 @@ begin
 {$ENDIF}
 end;
 
+{ the same with the time zone of the system }
 procedure ToLocalTime(Seconds: Int64; out T: TTm);
 var
   Err: Integer;
@@ -926,6 +973,7 @@ begin
 {$ENDIF}
 end;
 
+{ the offset and the name come from the C library where it has them }
 function GmTime(Seconds: Int64): TStructTime;
 var
   T: TTm;
@@ -958,10 +1006,12 @@ var
 begin
   ToLocalTime(Seconds, T);
 {$IFDEF WINDOWS}
+  { timegm below may change T }
   Local := T;
   Zone[0] := #0;
   c_strftime(@Zone[0], SizeOf(Zone), '%Z', T);
   Result := TmToTuple(Local, AnsiToUtf8(PAnsiChar(@Zone[0])),
+    { the local time taken as UTC gives the offset }
     c_timegm(T) - Seconds);
 {$ELSE}
   Result := TmToTuple(T, T.Zone, T.GmtOff);
@@ -978,6 +1028,7 @@ begin
   Result := LocalTime(CurrentSeconds);
 end;
 
+{ the reverse of LocalTime }
 function MkTime(const T: TStructTime): Double;
 var
   Tm: TTm;
@@ -1002,6 +1053,7 @@ begin
   Result := Seconds;
 end;
 
+{ always in English, and the day padded with blanks }
 function FormatAscTime(const T: TTm): string;
 const
   WDayName: array[0..6] of string = ('Sun', 'Mon', 'Tue', 'Wed', 'Thu',
@@ -1045,6 +1097,7 @@ begin
   Result := CTime(CurrentSeconds);
 end;
 
+{ one call of the C function, with a buffer that is large enough }
 { time_strftime1: Fmt has no NUL and is not empty }
 function StrFTime1(const Fmt: string; const T: TTm): string;
 var
@@ -1057,9 +1110,11 @@ var
 begin
 {$IFDEF WINDOWS}
   { check that the format string contains only valid directives }
+  { look at each % directive }
   I := Pos('%', Fmt);
   while I > 0 do
   begin
+    { # is a flag of Windows }
     if (I < Length(Fmt)) and (Fmt[I + 1] = '#') then
       Inc(I);
     if I >= Length(Fmt) then
@@ -1071,6 +1126,7 @@ begin
     I := Pos('%', Fmt, I + 2);
   end;
 {$ENDIF}
+  { 0 means the buffer is too small, or that there is no text }
   Size := 1024;
   repeat
     Buf := '';
@@ -1093,12 +1149,14 @@ begin
   until False;
   SetLength(Buf, Len);
 {$IFDEF WINDOWS}
+  { the C library uses the code page of the system }
   Result := AnsiToUtf8(Buf);
 {$ELSE}
   Result := Buf;
 {$ENDIF}
 end;
 
+{ T is a copy, as the DST flag is limited here }
 function FormatTm(const Fmt: string; T: TTm): string;
 var
   I, Start: Integer;
@@ -1146,12 +1204,14 @@ begin
   Result := FormatTm(Format, Tm);
 end;
 
+{ worked out once at the start, and again by TzSet }
 { ---- time zone ---- }
 
 var
   GTimeZone, GAltZone, GDaylight: Integer;
   GTzName: array[0..1] of string;
 
+{ the C library has the offsets, Windows the names }
 {$IFDEF WINDOWS}
 { init_timezone, where the C library has tzname }
 procedure InitTimeZone;
@@ -1171,6 +1231,7 @@ end;
 { init_timezone, where struct tm has tm_zone }
 procedure InitTimeZone;
 const
+  { a year of 365.25 days, so that T is near the first of January }
   YEAR = Int64((365 * 24 + 6) * 3600);
   MAX_TIMEZONE = 48 * 3600;
 var
@@ -1179,7 +1240,9 @@ var
   JanName, JulyName: string;
 begin
   T := (CurrentSeconds div YEAR) * YEAR;
+  { the offsets half a year apart show whether there is DST }
   ToLocalTime(T, P);
+  { a copy, as the C library may use its text again }
   JanName := Copy(string(P.Zone), 1, 9);
   JanZone := -P.GmtOff;
   ToLocalTime(T + YEAR div 2, P);
@@ -1214,6 +1277,7 @@ begin
 end;
 {$ENDIF}
 
+{ seconds west of UTC, without and with DST }
 function TimeZone: Integer;
 begin
   Result := GTimeZone;
@@ -1224,11 +1288,13 @@ begin
   Result := GAltZone;
 end;
 
+{ 1 if there is DST at some time of the year }
 function Daylight: Integer;
 begin
   Result := GDaylight;
 end;
 
+{ the names without and with DST }
 function TzName: TStringArray;
 begin
   Result := nil;
@@ -1237,6 +1303,7 @@ begin
   Result[1] := GTzName[1];
 end;
 
+{ the parser is in DateTimeX }
 { _strptime._strptime_time }
 function StrPTime(const Data, Format: string): TStructTime;
 var
@@ -1246,6 +1313,7 @@ begin
     P := StrptimeParse(Data, Format, GTzName[0], GTzName[1],
       GDaylight <> 0);
   except
+    { the error becomes the one that time.strptime raises }
     on E: EDateTimeError do
       { DOWNPORT: raise -> error code }
       raise EPyValueError.Create(E.Message);

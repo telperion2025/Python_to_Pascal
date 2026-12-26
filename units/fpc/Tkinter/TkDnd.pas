@@ -102,6 +102,7 @@ var
   { root.__dnd }
   Handlers: TFPList = nil;
 
+{ the widget is the owner and frees it }
 constructor TAcceptor.Create(AWidget: TMisc; AnAccept: TDndAccept);
 begin
   inherited Create;
@@ -122,6 +123,7 @@ begin
   Result := Widget.TclName;
 end;
 
+{ nil if the widget takes nothing }
 function FindAcceptor(Widget: TMisc): TAcceptor;
 var
   N: Integer;
@@ -134,11 +136,13 @@ end;
 
 procedure SetDndAccept(Widget: TMisc; Accept: TDndAccept);
 begin
+  { at most one function for each widget }
   FindAcceptor(Widget).Free;
   if Accept <> nil then
     TAcceptor.Create(Widget, Accept);
 end;
 
+{ starts dragging Source with the mouse button of the event }
 function DndStart(Source: TDndSource; Event: TTkEvent): TDndHandler;
 var
   N: Integer;
@@ -157,6 +161,7 @@ var
   Button: string;
 begin
   inherited Create;
+  { the root is the owner, and only one handler may run in it }
   FRoot := Event.Widget.Root;
   Handlers.Add(Self);
   SetOwner(FRoot);
@@ -164,7 +169,9 @@ begin
   FInitialWidget := Event.Widget;
   Button := IntToStr(Event.Num);
   FReleasePattern := '<B' + Button + '-ButtonRelease-' + Button + '>';
+  { to restore it at the end }
   FSaveCursor := FInitialWidget['cursor'].AsStr;
+  { follow the mouse until the button is released }
   FInitialWidget.Bind(FReleasePattern, @OnRelease);
   FInitialWidget.Bind('<Motion>', @OnMotion);
   FInitialWidget['cursor'] := 'hand2';
@@ -187,6 +194,7 @@ var
   NewTarget, OldTarget: TDndTarget;
   A: TAcceptor;
 begin
+  { the widget under the mouse, or the nearest one above it that accepts }
   W := FInitialWidget.WinfoContaining(Event.XRoot, Event.YRoot);
   NewTarget := nil;
   while W <> nil do
@@ -201,6 +209,7 @@ begin
     W := W.Master;
   end;
   OldTarget := FTarget;
+  { still over the same target }
   if OldTarget = NewTarget then
   begin
     if OldTarget <> nil then
@@ -208,6 +217,7 @@ begin
   end
   else
   begin
+    { leave the old target before the new one is entered }
     if OldTarget <> nil then
     begin
       FTarget := nil;
@@ -221,11 +231,13 @@ begin
   end;
 end;
 
+{ dropped on the target }
 procedure TDndHandler.OnRelease(Event: TTkEvent);
 begin
   Finish(Event, True);
 end;
 
+{ given up by the program }
 procedure TDndHandler.Cancel(Event: TTkEvent);
 begin
   Finish(Event, False);
@@ -236,6 +248,7 @@ var
   ATarget: TDndTarget;
   ASource: TDndSource;
 begin
+  { the fields are cleared before the callbacks run }
   ATarget := FTarget;
   ASource := FSource;
   try
@@ -246,6 +259,7 @@ begin
     FTarget := nil;
     FSource := nil;
     FInitialWidget := nil;
+    { nil: released where nothing accepts it }
     if ATarget <> nil then
     begin
       if Commit then
@@ -255,6 +269,7 @@ begin
     end;
   finally
     try
+      { the source is told in any case }
       ASource.DndEnd(ATarget, Event);
     finally
       Free;

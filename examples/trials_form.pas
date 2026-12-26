@@ -34,6 +34,7 @@ uses
 
 { ---- the model ---- }
 
+{ the fields of a record; their places are used instead of names }
 const
   cFieldCount = 17;
   { captions in the form and headings in the file; columns of the database }
@@ -45,6 +46,7 @@ const
     'technician', 'lab', 'plot', 'seed_sample', 'humidity', 'light',
     'temperature', 'fault', 'plants', 'blossoms', 'fruit', 'min_height',
     'max_height', 'med_height', 'notes');
+  { the places of those fields that the program needs one by one }
   cDate = 0;
   cTime = 1;
   cTechnician = 2;
@@ -56,6 +58,7 @@ const
   cFault = 9;
   cFruit = 12;
   cMedHeight = 15;
+  { what the choices in the form offer }
   cPlots = 20;
   cLabs: array[0..3] of string = ('A', 'B', 'C', 'D');
   cTimes: array[0..3] of string = ('08:00', '12:00', '16:00', '20:00');
@@ -69,7 +72,9 @@ type
   { the records, wherever they are kept }
   TStore = class
   protected
+    { the records in memory; the descendants store them as well }
     FRecords: array of TRecordData;
+    { stores one record outside this program, or raises an error }
     procedure Write(Index: Integer; const Data: TRecordData); virtual;
       abstract;
   public
@@ -88,6 +93,7 @@ type
     function LabTotals(Field: Integer): TDoubleArray;
   end;
 
+  { one text file with all records }
   TCsvStore = class(TStore)
   private
     FFileName: string;
@@ -98,6 +104,7 @@ type
     function Place: string; override;
   end;
 
+  { a table in PostgreSQL }
   TDatabaseStore = class(TStore)
   private
     FDb: TPgConnection;
@@ -115,6 +122,7 @@ type
   private
     FFileName: string;
   public
+    { what the user can choose in the menus }
     AutoDate, AutoCarry: Boolean;
     FontSize: Integer;
     FontFamily, Theme, WeatherUrl, ReportUrl: string;
@@ -128,31 +136,37 @@ type
   TWebJob = class(TThread)
   private
     FUrl, FToSend: string;
+    { set last by the thread, read by the window }
     FDone: Boolean;
   protected
     procedure Execute; override;
   public
+    { only read these when Done }
     Answer, Fault: string;
     { ToSend '': only reads }
     constructor Create(const Url, ToSend: string);
     property Done: Boolean read FDone;
   end;
 
+{ how many records there are }
 function TStore.Count: Integer;
 begin
   Result := Length(FRecords);
 end;
 
+{ a copy, so that the caller can change it freely }
 function TStore.Get(Index: Integer): TRecordData;
 begin
   Result := FRecords[Index];
 end;
 
+{ checks, stores, and only then changes the list }
 function TStore.Save(Index: Integer; const Data: TRecordData): Integer;
 var
   I: Integer;
 begin
   { one record for a plot at a time }
+  { the record itself is left out when it is changed }
   for I := 0 to High(FRecords) do
     if (I <> Index) and (FRecords[I][cDate] = Data[cDate]) and
       (FRecords[I][cTime] = Data[cTime]) and (FRecords[I][cLab] =
@@ -160,8 +174,10 @@ begin
       raise EStoreError.CreateFmt('There is a record of lab %s, plot %s ' +
         'at that time already: number %d.', [Data[cLab], Data[cPlot],
         I + 1]);
+  { raises an error if it can not be stored; the list stays as it is then }
   Write(Index, Data);
   Result := Index;
+  { a new one goes to the end }
   if Index < 0 then
   begin
     Result := Length(FRecords);
@@ -170,6 +186,7 @@ begin
   FRecords[Result] := Data;
 end;
 
+{ the same text as in the file: headings first }
 function TStore.ToCsv: string;
 var
   Rows: Csv.TStringsArray;
@@ -184,6 +201,7 @@ begin
       else
         Rows[I][J] := FRecords[I - 1][J];
   Result := Csv.FormatCsv(Rows, Csv.ExcelDialect);
+{ the way Excel writes it }
 end;
 
 procedure TStore.DailyMeans(const Lab: string; Field: Integer; out Days,
@@ -193,10 +211,12 @@ var
   Sum: Double;
   Dates: array of Integer;
 begin
+  { without records nothing is returned }
   Days := nil;
   Means := nil;
   Dates := nil;
   SetLength(Dates, Length(FRecords));
+  { the first and the last day that occur }
   First := MaxInt;
   Last := 0;
   for I := 0 to High(FRecords) do
@@ -205,11 +225,13 @@ begin
     First := Min(First, Dates[I]);
     Last := Max(Last, Dates[I]);
   end;
+  { a day without a value for this lab has no point }
   for Day := First to Last do
   begin
     Number := 0;
     Sum := 0;
     for I := 0 to High(FRecords) do
+      { empty where the station was broken }
       if (Dates[I] = Day) and (FRecords[I][cLab] = Lab) and
         (FRecords[I][Field] <> '') then
       begin
@@ -218,6 +240,7 @@ begin
       end;
     if Number = 0 then
       Continue;
+    { the number of the day, counted from the first }
     Insert(Day - First, Days, Length(Days));
     Insert(Sum / Number, Means, Length(Means));
   end;
@@ -231,10 +254,12 @@ begin
   SetLength(Result, Length(cLabs));
   for Lab := 0 to High(cLabs) do
     for I := 0 to High(FRecords) do
+      { empty values count as 0 }
       if (FRecords[I][cLab] = cLabs[Lab]) and (FRecords[I][Field] <> '') then
         Result[Lab] := Result[Lab] + StrToFloat(FRecords[I][Field]);
 end;
 
+{ a whole file as a text }
 function ReadFile(const FileName: string): string;
 var
   F: TFileStream;
@@ -255,6 +280,7 @@ procedure WriteFile(const FileName, Text: string);
 var
   F: TFileStream;
 begin
+  { under another name first }
   F := TFileStream.Create(FileName + '.new', fmCreate);
   try
     if Text <> '' then
@@ -263,6 +289,7 @@ begin
     F.Free;
   end;
   {$ifdef windows}
+  { Windows does not rename over a file that is there }
   DeleteFile(FileName);
   {$endif}
   if not RenameFile(FileName + '.new', FileName) then
@@ -276,18 +303,23 @@ var
 begin
   inherited Create;
   FFileName := FileName;
+  { a new file comes with the first record }
   if not FileExists(FileName) then
     Exit;
   Csv.ParseCsv(ReadFile(FileName), Csv.ExcelDialect, Rows);
+  { the first row holds the headings }
   for I := 0 to High(Rows) do
   begin
+    { better to stop than to lose something }
     if Length(Rows[I]) <> cFieldCount then
       raise EStoreError.CreateFmt('%s: record %d has %d fields, not %d.',
         [FileName, I, Length(Rows[I]), cFieldCount]);
+    { all rows but the first }
     if I = 0 then
       SetLength(FRecords, High(Rows));
     for J := 0 to cFieldCount - 1 do
       if I > 0 then
+        { a heading that is not ours: the file belongs to something else }
         FRecords[I - 1][J] := Rows[I][J]
       else if Rows[0][J] <> cCaptions[J] then
         raise EStoreError.CreateFmt('%s is not a file of this program: ' +
@@ -296,6 +328,7 @@ begin
   end;
 end;
 
+{ without the folder }
 function TCsvStore.Place: string;
 begin
   Result := ExtractFileName(FFileName);
@@ -310,12 +343,14 @@ begin
     SetLength(FRecords, Length(FRecords) + 1)
   else
     Before := FRecords[Index];
+  { for a moment the list is as it will be, because ToCsv writes the list }
   try
     if Index < 0 then
       FRecords[High(FRecords)] := Data
     else
       FRecords[Index] := Data;
     WriteFile(FFileName, ToCsv);
+  { Save changes the list itself when all went well }
   finally
     if Index < 0 then
       SetLength(FRecords, Length(FRecords) - 1)
@@ -327,6 +362,7 @@ end;
 constructor TDatabaseStore.Create(const Host, Database, User,
   Password: string);
 const
+  { the database checks the same rules as the form }
   cTable = 'CREATE TABLE IF NOT EXISTS trials (day date NOT NULL, ' +
     'hour time NOT NULL, technician text NOT NULL, lab char(1) NOT NULL, ' +
     'plot smallint NOT NULL CHECK (plot BETWEEN 1 AND 20), ' +
@@ -343,9 +379,12 @@ var
 begin
   inherited Create;
   FName := Database + ' on ' + Host;
+  { encrypted if the server can do it, and not longer than 10 seconds }
   FDb := TPgConnection.Create(Host, Database, User, Password,
     Postgres.PG_PORT, psPrefer, 10);
+  { nothing happens if it is there already }
   FDb.Execute(cTable);
+  { the same texts as in the form: hours without seconds, True and False }
   Found := FDb.Execute('SELECT day, to_char(hour, ''HH24:MI'') AS hour, ' +
     'technician, lab, plot, seed_sample, humidity, light, temperature, ' +
     'CASE WHEN fault THEN ''True'' ELSE ''False'' END AS fault, plants, ' +
@@ -357,6 +396,7 @@ begin
       FRecords[I][J] := Found.At(I, J).Text;
 end;
 
+{ also ends the connection }
 destructor TDatabaseStore.Destroy;
 begin
   FDb.Free;
@@ -368,6 +408,8 @@ begin
   Result := FName;
 end;
 
+{ the values are sent apart from the statement, so nothing in them can be
+  taken for SQL }
 procedure TDatabaseStore.Write(Index: Integer; const Data: TRecordData);
 var
   Values: TPgRow;
@@ -380,6 +422,7 @@ begin
   Marks := '';
   for I := 0 to cFieldCount - 1 do
   begin
+    { an empty field is no value }
     if Data[I] = '' then
       Values[I] := Postgres.PgNull
     else
@@ -390,6 +433,7 @@ begin
       Marks := Marks + ', ';
     end;
     Statement := Statement + cColumns[I];
+    { a place for each value }
     Marks := Marks + '%s';
   end;
   Statement := '(' + Statement + ')';
@@ -401,6 +445,7 @@ begin
     { the key that the record had }
     Statement := 'UPDATE trials SET ' + Statement + ' = ' + Marks +
       ' WHERE day = %s AND hour = %s AND lab = %s AND plot = %s';
+    { four more values, for the search }
     SetLength(Values, cFieldCount + 4);
     Values[cFieldCount] := FRecords[Index][cDate];
     Values[cFieldCount + 1] := FRecords[Index][cTime];
@@ -410,6 +455,7 @@ begin
   FDb.Execute(Statement, Values);
 end;
 
+{ what holds until a file says something else }
 constructor TSettings.Create(const FileName: string);
 begin
   inherited Create;
@@ -423,6 +469,7 @@ begin
   ReportUrl := '';
 end;
 
+{ a text of the file; Default if it is missing or not a text }
 function TextSetting(const V: TJsonValue; const Key, Default: string):
   string;
 var
@@ -438,11 +485,14 @@ procedure TSettings.Load;
 var
   V: TJsonValue;
 begin
+  { the first run }
   if not FileExists(FFileName) then
     Exit;
   V := Json.JsonParse(ReadFile(FFileName));
+  { all settings are stored as texts }
   AutoDate := TextSetting(V, 'auto_date', 'yes') = 'yes';
   AutoCarry := TextSetting(V, 'auto_carry', 'yes') = 'yes';
+  { a size that nobody can read is not taken over }
   FontSize := EnsureRange(StrToIntDef(TextSetting(V, 'font_size', ''),
     FontSize), 6, 24);
   FontFamily := TextSetting(V, 'font_family', FontFamily);
@@ -455,8 +505,10 @@ procedure TSettings.Save;
 const
   cYesNo: array[Boolean] of string = ('no', 'yes');
 begin
+  { without a name nothing is stored }
   if FFileName = '' then
     Exit;
+  { the folder may not be there yet }
   ForceDirectories(ExtractFilePath(FFileName));
   WriteFile(FFileName, Json.JsonDump(Json.JsonObject(PyTypes.TStringArray(
     TStringArray.Create('auto_date', 'auto_carry', 'font_size',
@@ -467,6 +519,7 @@ begin
     Json.JsonString(ReportUrl)]), 2));
 end;
 
+{ the thread starts at once, so its data come first }
 constructor TWebJob.Create(const Url, ToSend: string);
 begin
   FUrl := Url;
@@ -474,12 +527,14 @@ begin
   inherited Create(False);
 end;
 
+{ in the thread: no widget may be touched here }
 procedure TWebJob.Execute;
 var
   Request: TUrlRequest;
   Response: TUrlResponse;
 begin
   try
+    { with something to send it becomes a POST }
     if FToSend = '' then
       Request := TUrlRequest.Create(FUrl)
     else
@@ -487,6 +542,7 @@ begin
     try
       if FToSend <> '' then
         Request.AddHeader('Content-Type', 'text/csv; charset=utf-8');
+      { gives up after 15 seconds }
       Response := UrlRequest.UrlOpen(Request, 15);
       try
         Answer := Response.ReadText('replace');
@@ -496,16 +552,19 @@ begin
     finally
       Request.Free;
     end;
+  { an error must not leave the thread; the window shows it }
   except
     on E: Exception do
       Fault := E.Message;
   end;
+  { whatever happened, the job has ended }
   FDone := True;
 end;
 
 { ---- the views ---- }
 
 type
+  { a method that gets the number of a record }
   TIndexMethod = procedure(Index: Integer) of object;
 
   { the form for one record }
@@ -531,6 +590,7 @@ type
   TRecordList = class(TkTtk.TFrame)
   private
     FTable: TTreeview;
+    { called for a row that was opened }
     FOnOpen: TIndexMethod;
     procedure Opened(Event: TTkEvent);
   public
@@ -538,6 +598,7 @@ type
     procedure Fill(Store: TStore);
     { Look: 'added' or 'changed', or '' }
     procedure Mark(Index: Integer; const Data: TRecordData;
+      { empty means without colour }
       const Look: string);
     procedure FocusFirst;
   end;
@@ -545,11 +606,13 @@ type
   { asks for a user and a password }
   TLoginDialog = class(TDialog)
   private
+    { what the two fields hold }
     FUser, FPassword: TStringVar;
     FPlace, FFault: string;
   protected
     function Body(AMaster: Tkinter.TFrame): TMisc; override;
     function Validate: Boolean; override;
+  { what was typed, for the caller }
   public
     User, Password: string;
     Accepted: Boolean;
@@ -557,6 +620,7 @@ type
     destructor Destroy; override;
   end;
 
+{ a frame with a title and three columns of the same width }
 function TRecordForm.Section(const Title: string): TkTtk.TLabelFrame;
 var
   I: Integer;
@@ -567,6 +631,7 @@ begin
     Result.ColumnConfigure(I, ['weight', 1, 'uniform', 'field']);
 end;
 
+{ a field at its place, with the caption that belongs to its number }
 function TRecordForm.Field(Parent: TMisc; Number, Row, Column: Integer;
   const Spec: TFieldSpec; Span: Integer): TLabelInput;
 begin
@@ -585,17 +650,21 @@ var
   I: Integer;
 begin
   inherited Create(AMaster);
+  { the form starts with a new record }
   FIndex := -1;
   FOnSave := OnSave;
   FOnClear := OnClear;
+  { the numbers of the plots as texts }
   Plots := nil;
   SetLength(Plots, cPlots);
   for I := 1 to cPlots do
     Plots[I - 1] := IntToStr(I);
+  { says which record this is }
   FHeading := TkTtk.TLabel.Create(Self, ['text', '', 'style',
     'Heading.TLabel']);
   FHeading.Pack(['anchor', 'w', 'padx', 8, 'pady', 6]);
 
+  { row and column in the frame }
   Box := Section('Record');
   Field(Box, 0, 0, 0, TkForms.DateField);
   Field(Box, 1, 0, 1, TkForms.ChoiceField(cTimes));
@@ -605,6 +674,7 @@ begin
   Field(Box, 5, 1, 2, TkForms.TextField);
 
   Box := Section('Environment');
+  { when the station is broken, its three values can not be entered }
   Fault := Field(Box, cFault, 1, 0, TkForms.CheckField, 3);
   Field(Box, 6, 0, 0, TkForms.DecimalField('0.5', '52.0', '0.01')).
     DisableBy(Fault);
@@ -613,6 +683,7 @@ begin
   Field(Box, 8, 0, 2, TkForms.DecimalField('4', '40', '0.01')).
     DisableBy(Fault);
 
+  { whole numbers and heights }
   Box := Section('Plants');
   Field(Box, 10, 0, 0, TkForms.WholeField('0', '20'));
   Field(Box, 11, 0, 1, TkForms.WholeField('0', '1000'));
@@ -627,9 +698,11 @@ begin
   Middle.Spin.LowerLimitOf(Low.Spin);
   Middle.Spin.UpperLimitOf(High_.Spin);
 
+  { the only field that may stay empty }
   Box := Section('Notes');
   Field(Box, 16, 0, 0, TkForms.LongTextField(60, 4).AsOptional, 3);
 
+  { Save is drawn as the main button }
   Row := TkTtk.TFrame.Create(Self);
   Row.Pack(['fill', 'x', 'padx', 8, 'pady', 6]);
   TkTtk.TButton.Create(Row, ['text', 'Save', 'command', FOnSave,
@@ -638,6 +711,7 @@ begin
     ['side', 'right', 'padx', 6]);
 end;
 
+{ fills the form with a record }
 procedure TRecordForm.ShowRecord(Index: Integer; const Data: TRecordData);
 var
   I: Integer;
@@ -653,6 +727,7 @@ begin
     Index + 1, Data[cLab], Data[cPlot]])]);
 end;
 
+{ an empty form, or one that goes on after the last record }
 procedure TRecordForm.ShowNew(AutoDate: Boolean; const Last: TRecordData);
 var
   I, Plot: Integer;
@@ -660,18 +735,24 @@ begin
   Reset;
   FIndex := -1;
   FHeading.Configure(['text', 'New record']);
+  { today }
   if AutoDate then
     Self[cCaptions[cDate]] := FormatDateTime('yyyy"-"mm"-"dd', Date);
   { the round through a lab goes on at the next plot }
+  { 0 when there is no last one; after the last plot of a lab there is no next
+    }
   Plot := StrToIntDef(Last[cPlot], 0);
   if (Plot < 1) or (Plot >= cPlots) then
     Exit;
+  { date, time, technician and lab stay the same }
   for I := cDate to cLab do
     Self[cCaptions[I]] := Last[I];
   Self[cCaptions[cPlot]] := IntToStr(Plot + 1);
+  { the first field that is still empty }
   Fields[cCaptions[cSeed]].Input.FocusSet;
 end;
 
+{ the texts of all fields }
 function TRecordForm.Data: TRecordData;
 var
   I: Integer;
@@ -684,6 +765,7 @@ begin
       Result[I] := '';
 end;
 
+{ the columns of the list, and their widths }
 const
   cListed: array[0..6] of Integer = (cDate, cTime, cLab, cPlot,
     cTechnician, cSeed, cMedHeight);
@@ -698,14 +780,17 @@ begin
   inherited Create(AMaster);
   FOnOpen := OnOpen;
   Names := nil;
+  { the headings are those of the form }
   for I := 0 to High(cListed) do
     Insert(cCaptions[cListed[I]], Names, I);
+  { the bar and the table move each other }
   Bar := TkTtk.TScrollbar.Create(Self, ['orient', 'vertical']);
   FTable := TTreeview.Create(Self, ['columns', Names, 'selectmode',
     'browse', 'yscrollcommand', @Bar.SetArgs]);
   Bar['command'] := @FTable.YViewArgs;
   Bar.Pack(['side', 'right', 'fill', 'y']);
   FTable.Pack(['side', 'left', 'fill', 'both', 'expand', True]);
+  { the first column holds the number of the record }
   FTable.Heading('#0', ['text', 'Record']);
   FTable.Column('#0', ['width', 70, 'stretch', False]);
   for I := 0 to High(Names) do
@@ -713,18 +798,22 @@ begin
     FTable.Heading(Names[I], ['text', Names[I]]);
     FTable.Column(Names[I], ['width', cWidths[I]]);
   end;
+  { green for new records, blue for changed ones }
   FTable.TagConfigure('added', ['background', '#d8f0d8']);
   FTable.TagConfigure('changed', ['background', '#d8e6f8']);
+  { a double click or the Enter key opens a record }
   FTable.Bind('<Double-1>', @Opened);
   FTable.Bind('<Return>', @Opened);
 end;
 
+{ the name of a row is the number of its record }
 procedure TRecordList.Opened(Event: TTkEvent);
 begin
   if FTable.FocusItem <> '' then
     FOnOpen(StrToInt(FTable.FocusItem));
 end;
 
+{ shows a record, in its row or in a new one }
 procedure TRecordList.Mark(Index: Integer; const Data: TRecordData;
   const Look: string);
 var
@@ -741,6 +830,7 @@ begin
       'values', Values, 'tags', Look]);
 end;
 
+{ empties the list and fills it from the store }
 procedure TRecordList.Fill(Store: TStore);
 var
   I: Integer;
@@ -752,12 +842,14 @@ begin
     Mark(I, Store.Get(I), '');
 end;
 
+{ the keys work at once, without a click }
 procedure TRecordList.FocusFirst;
 var
   Names: PyTypes.TStringArray;
 begin
   FTable.FocusSet;
   Names := FTable.GetChildren;
+  { a row that was chosen before stays chosen }
   if (Names <> nil) and (FTable.FocusItem = '') then
   begin
     FTable.FocusItem(Names[0]);
@@ -768,6 +860,7 @@ end;
 constructor TLoginDialog.Create(AParent: TMisc; const Place, Fault, AUser:
   string);
 begin
+  { set first, because the dialog is built inside the inherited constructor }
   FPlace := Place;
   FFault := Fault;
   User := AUser;
@@ -782,6 +875,7 @@ begin
   inherited Destroy;
 end;
 
+{ the content of the dialog; the result is the field that gets the keys }
 function TLoginDialog.Body(AMaster: Tkinter.TFrame): TMisc;
 var
   Login, Secret: TkTtk.TEntry;
@@ -790,6 +884,7 @@ begin
   FPassword := TStringVar.Create(AMaster);
   TkTtk.TLabel.Create(AMaster, ['text', 'Database ' + FPlace]).Grid(['row',
     0, 'columnspan', 2, 'pady', 6]);
+  { why the last try has failed }
   if FFault <> '' then
     TkTtk.TLabel.Create(AMaster, ['text', FFault, 'foreground', 'dark red',
       'wraplength', 320]).Grid(['row', 1, 'columnspan', 2, 'pady', 6]);
@@ -799,14 +894,17 @@ begin
     'sticky', 'w']);
   Login := TkTtk.TEntry.Create(AMaster, ['textvariable', FUser]);
   Login.Grid(['row', 2, 'column', 1, 'padx', 6, 'pady', 2]);
+  { stars instead of the letters }
   Secret := TkTtk.TEntry.Create(AMaster, ['textvariable', FPassword, 'show',
     '*']);
   Secret.Grid(['row', 3, 'column', 1, 'padx', 6, 'pady', 2]);
   Result := Login;
+  { the name is known already, so the password comes next }
   if User <> '' then
     Result := Secret;
 end;
 
+{ called for OK; without a name the dialog stays open }
 function TLoginDialog.Validate: Boolean;
 begin
   User := FUser.Get;
@@ -818,19 +916,25 @@ end;
 { ---- the program ---- }
 
 type
+  { connects the store, the settings and the views }
   TTrials = class
   private
+    { the window and its look }
     FRoot: TTk;
     FStyle: TStyle;
+    { where the records come from }
     FStore: TStore;
     FSettings: TSettings;
+    { the two pages }
     FBook: TNotebook;
     FForm: TRecordForm;
     FList: TRecordList;
     FStatus: TStringVar;
+    { what the menus show and change }
     FAutoDate, FAutoCarry: TBooleanVar;
     FTheme, FFamily: TStringVar;
     FSize: TIntVar;
+    { the job that is under way, or nil }
     FJob: TWebJob;
     { what to do with its answer }
     FJobDone: TTkCommandMethod;
@@ -860,6 +964,7 @@ type
     procedure ShowYield;
     procedure About;
     procedure Quit;
+    { the shortcut keys: Tk passes the event, which is not needed }
     procedure SaveKey(Event: TTkEvent);
     procedure NewKey(Event: TTkEvent);
     procedure ListKey(Event: TTkEvent);
@@ -875,6 +980,7 @@ type
     procedure Run;
   end;
 
+{ the settings come first, because the look depends on them }
 constructor TTrials.Create(const SettingsFile: string);
 var
   Bottom: TkTtk.TFrame;
@@ -883,16 +989,19 @@ begin
   inherited Create;
   FRoot := TTk.Create;
   FRoot.Title('Greenhouse Trials');
+  { the button that closes the window asks this program }
   FRoot.Protocol('WM_DELETE_WINDOW', @Quit);
   FSettings := TSettings.Create(SettingsFile);
   FStatus := TStringVar.Create(FRoot);
   try
     FSettings.Load;
   except
+    { a broken file of settings is no reason not to start }
     on E: Exception do
       Tell('The settings can not be read: ' + E.Message);
   end;
   FStyle := TStyle.Create(FRoot);
+  { a theme that this system does not have is left out }
   for Theme in FStyle.ThemeNames do
     if Theme = FSettings.Theme then
       FStyle.ThemeUse(Theme);
@@ -904,13 +1013,16 @@ begin
   SetFonts;
   BuildMenus;
 
+  { the line at the bottom: what has just happened }
   Bottom := TkTtk.TFrame.Create(FRoot);
   Bottom.Pack(['side', 'bottom', 'fill', 'x']);
   TkTtk.TLabel.Create(Bottom, ['textvariable', FStatus]).Pack(['side',
     'left', 'padx', 8, 'pady', 4]);
+  { only shown while a job is under way }
   FProgress := TProgressbar.Create(Bottom, ['mode', 'indeterminate',
     'length', 120]);
 
+  { the two pages, which Ctrl+Tab goes through }
   FBook := TNotebook.Create(FRoot);
   FBook.EnableTraversal;
   FBook.Pack(['fill', 'both', 'expand', True, 'padx', 6, 'pady', 6]);
@@ -922,6 +1034,7 @@ end;
 
 destructor TTrials.Destroy;
 begin
+  { the thread must have ended before anything is freed }
   if FJob <> nil then
     FJob.WaitFor;
   FJob.Free;
@@ -934,16 +1047,19 @@ begin
   FSize.Free;
   FStatus.Free;
   FStyle.Free;
+  { the window last, since the variables belong to it }
   FRoot.Free;
   inherited Destroy;
 end;
 
+{ all menus, and the keys for the most frequent commands }
 procedure TTrials.BuildMenus;
 var
   Bar, Files, Options, Go, Tools, Help, Sizes, Families, Themes: TMenu;
   Key, Shown, Name: string;
   Size: Integer;
 
+  { a menu inside another one }
   function Menu(Parent: TMenu; const Text: string): TMenu;
   begin
     Result := TMenu.Create(Parent, ['tearoff', False]);
@@ -954,17 +1070,20 @@ begin
   { the keys that the system uses }
   Key := 'Control';
   Shown := 'Ctrl+';
+  { aqua is the window system of macOS }
   if FRoot.Tk.Call(['tk', 'windowingsystem']).AsStr = 'aqua' then
   begin
     Key := 'Command';
     Shown := 'Command-';
   end;
+  { the bar and its menus, in the order of the screen }
   Bar := TMenu.Create(FRoot, ['tearoff', False]);
   Files := Menu(Bar, 'File');
   Options := Menu(Bar, 'Options');
   Go := Menu(Bar, 'Go');
   Tools := Menu(Bar, 'Tools');
   Help := Menu(Bar, 'Help');
+  { now the window shows the bar }
   FRoot['menu'] := Bar;
 
   Files.AddCommand(['label', 'Select File...', 'command', @SelectFile]);
@@ -985,11 +1104,13 @@ begin
   Help.AddCommand(['label', 'About Greenhouse Trials...', 'command',
     @About]);
 
+  { a check mark changes the variable, and the command stores it }
   Options.AddCheckbutton(['label', 'Fill In Today''s Date', 'variable',
     FAutoDate, 'command', @SettingsChanged]);
   Options.AddCheckbutton(['label', 'Go On With the Next Plot', 'variable',
     FAutoCarry, 'command', @SettingsChanged]);
   Options.AddSeparator;
+  { sizes from 6 to 24 in steps of two }
   Sizes := Menu(Options, 'Font Size');
   Size := 6;
   while Size <= 24 do
@@ -1004,11 +1125,13 @@ begin
   for Name in TStringArray.Create('Helvetica', 'Times', 'Courier') do
     Families.AddRadiobutton(['label', Name, 'value', Name, 'variable',
       FFamily, 'command', @SettingsChanged]);
+  { whatever themes this system has }
   Themes := Menu(Options, 'Theme');
   for Name in FStyle.ThemeNames do
     Themes.AddRadiobutton(['label', Name, 'value', Name, 'variable',
       FTheme, 'command', @SettingsChanged]);
 
+  { the text beside a menu entry is only a hint; this makes the key work }
   FRoot.Bind('<' + Key + '-s>', @SaveKey);
   FRoot.Bind('<' + Key + '-n>', @NewKey);
   FRoot.Bind('<' + Key + '-l>', @ListKey);
@@ -1035,6 +1158,7 @@ begin
   Quit;
 end;
 
+{ changes the named fonts, and with them all widgets that use them }
 procedure TTrials.SetFonts;
 var
   Name: string;
@@ -1043,6 +1167,7 @@ begin
   for Name in TStringArray.Create('TkDefaultFont', 'TkTextFont',
     'TkMenuFont', 'TkHeadingFont') do
   begin
+    { the font belongs to Tk; the object is only a handle to it }
     F := TkFont.NameToFont(Name, FRoot);
     try
       F['size'] := FSettings.FontSize;
@@ -1052,12 +1177,14 @@ begin
       F.Free;
     end;
   end;
+  { the heading above the form }
   FStyle.Configure('Heading.TLabel', ['font', Tkinter.TkTuple([
     'TkDefaultFont', FSettings.FontSize + 4, 'bold'])]);
   { rows as high as their text }
   FStyle.Configure('Treeview', ['rowheight', 2 * FSettings.FontSize + 6]);
 end;
 
+{ one procedure for all options: takes over all, shows and stores them }
 procedure TTrials.SettingsChanged;
 begin
   FSettings.AutoDate := FAutoDate.Get;
@@ -1065,28 +1192,33 @@ begin
   FSettings.FontSize := FSize.Get;
   FSettings.FontFamily := FFamily.Get;
   FSettings.Theme := FTheme.Get;
+  { setting a theme again would only flicker }
   if FStyle.ThemeUse <> FSettings.Theme then
     FStyle.ThemeUse(FSettings.Theme);
   SetFonts;
   try
     FSettings.Save;
   except
+    { the change holds all the same, until the program ends }
     on E: Exception do
       Tell('The settings are not stored: ' + E.Message);
   end;
 end;
 
+{ the line at the bottom of the window }
 procedure TTrials.Tell(const Text: string);
 begin
   FStatus.SetValue(Text);
 end;
 
+{ from here on the records come from this store, which is freed later }
 procedure TTrials.UseStore(Store: TStore);
 begin
   FStore.Free;
   FStore := Store;
   FRoot.Title('Greenhouse Trials: ' + Store.Place);
   FList.Fill(Store);
+  { nothing of the old store goes into the new form }
   FLast := Default(TRecordData);
   NewRecord;
   Tell(Format('%d records', [Store.Count]));
@@ -1097,6 +1229,7 @@ begin
   UseStore(TCsvStore.Create(FileName));
 end;
 
+{ asks until it works or the user gives up; nil if so }
 function TTrials.LogIn(const Host, Database: string): TStore;
 var
   Dialog: TLoginDialog;
@@ -1108,6 +1241,7 @@ begin
   repeat
     Dialog := TLoginDialog.Create(FRoot, Database + ' on ' + Host, Fault,
       User);
+    { the dialog has already been closed here }
     try
       if not Dialog.Accepted then
         Exit;
@@ -1115,6 +1249,7 @@ begin
       try
         Result := TDatabaseStore.Create(Host, Database, User,
           Dialog.Password);
+      { wrong password, no server: the dialog comes again and says why }
       except
         on E: Exception do
           Fault := E.Message;
@@ -1129,6 +1264,7 @@ function TTrials.OpenDatabase(const Host, Database: string): Boolean;
 var
   Store: TStore;
 begin
+  { the window should be there before the dialog }
   FRoot.Update;
   Store := LogIn(Host, Database);
   Result := Store <> nil;
@@ -1140,11 +1276,14 @@ procedure TTrials.SelectFile;
 var
   Name: string;
 begin
+  { a name that does not exist yet is a new file, and an old one is not
+    overwritten }
   Name := TkFileDialog.AskSaveAsFileName(['title', 'File for the records',
     'defaultextension', '.csv', 'confirmoverwrite', False, 'filetypes',
     Tkinter.TkTuple([Tkinter.TkTuple(['CSV files', '*.csv'])])]);
   if Name = '' then
     Exit;
+  { if the file is not ours, the old store stays }
   try
     OpenFile(Name);
   except
@@ -1153,6 +1292,7 @@ begin
   end;
 end;
 
+{ checks the form, stores the record and goes on with the next }
 procedure TTrials.Save;
 var
   Data: TRecordData;
@@ -1165,6 +1305,7 @@ begin
     Exit;
   end;
   Data := FForm.Data;
+  { the fields keep their content when it does not work }
   try
     Index := FStore.Save(FForm.Index, Data);
   except
@@ -1176,6 +1317,7 @@ begin
       Exit;
     end;
   end;
+  { colours show what has changed since the start }
   if FForm.Index < 0 then
     FList.Mark(Index, Data, 'added')
   else
@@ -1186,6 +1328,7 @@ begin
     FStore.Count]));
 end;
 
+{ an empty form, which may go on with the next plot }
 procedure TTrials.NewRecord;
 begin
   if not FSettings.AutoCarry then
@@ -1194,6 +1337,7 @@ begin
   FBook.Select(FForm);
 end;
 
+{ a record from the list }
 procedure TTrials.OpenRecord(Index: Integer);
 begin
   FForm.ShowRecord(Index, FStore.Get(Index));
@@ -1201,6 +1345,7 @@ begin
   Tell('');
 end;
 
+{ the list, ready for the keys }
 procedure TTrials.ShowList;
 begin
   FBook.Select(FList);
@@ -1209,6 +1354,7 @@ end;
 
 { ---- over the net }
 
+{ the text that is there already can be changed or kept }
 { asks for an address; False if the user gives up }
 function AskAddress(const Title, Prompt: string; var Url: string): Boolean;
 var
@@ -1220,9 +1366,11 @@ begin
     Url := Trim(Given.AsStr);
 end;
 
+{ starts a job in a thread, and looks at it ten times a second }
 procedure TTrials.StartJob(const Url, ToSend, Doing: string;
   WhenDone: TTkCommandMethod);
 begin
+  { the address was changed, so it is stored }
   SettingsChanged;
   FJobDone := WhenDone;
   FJob := TWebJob.Create(Url, ToSend);
@@ -1241,9 +1389,11 @@ begin
     FRoot.After(100, @LookAtJob);
     Exit;
   end;
+  { the thread has ended, or will do so at once }
   FJob.WaitFor;
   FProgress.Stop;
   FProgress.PackForget;
+  { nothing is done with an answer that did not come }
   try
     if FJob.Fault <> '' then
       Tell('It did not work: ' + FJob.Fault)
@@ -1254,6 +1404,7 @@ begin
   end;
 end;
 
+{ only one job at a time }
 procedure TTrials.ReadWeather;
 begin
   if (FJob = nil) and AskAddress('Read weather', 'Address of a weather ' +
@@ -1263,6 +1414,7 @@ begin
       @WeatherCame);
 end;
 
+{ puts the values of the answer into the form }
 procedure TTrials.WeatherCame;
 var
   V: TJsonValue;
@@ -1278,6 +1430,7 @@ begin
       Exit;
     end;
   end;
+  { names as in the database; anything else in the answer is ignored }
   for I := 0 to High(V.Keys) do
     for J := cHumidity to cTemperature do
       if (V.Keys[I] = cColumns[J]) and (V.Values[I].Kind = jkNumber) then
@@ -1288,6 +1441,7 @@ begin
   Tell(Format('%d values of the weather station are filled in.', [Found]));
 end;
 
+{ all records as one CSV text }
 procedure TTrials.SendReport;
 begin
   if (FJob = nil) and AskAddress('Send records', 'Address that takes the ' +
@@ -1296,6 +1450,7 @@ begin
       @ReportSent);
 end;
 
+{ the answer itself does not matter }
 procedure TTrials.ReportSent;
 begin
   Tell(Format('%d records are sent.', [FStore.Count]));
@@ -1303,6 +1458,7 @@ end;
 
 { ---- charts }
 
+{ a window with a line for each lab }
 function TTrials.GrowthChart: TToplevel;
 var
   View: TChartView;
@@ -1319,11 +1475,13 @@ begin
   for Lab in cLabs do
   begin
     FStore.DailyMeans(Lab, cMedHeight, Days, Means);
+    { a lab without records has no line }
     if Days <> nil then
       View.AddLine('Lab ' + Lab, Days, Means);
   end;
 end;
 
+{ a window with a bar for each lab }
 function TTrials.YieldChart: TToplevel;
 var
   View: TChartView;
@@ -1335,11 +1493,13 @@ begin
   View.Title := 'Fruit counted';
   View.XTitle := 'Lab';
   View.YTitle := 'Fruit';
+  { a word below each bar instead of a number }
   View.SetCategories(cLabs);
   View.AddBars('Fruit', TDoubleArray.Create(0, 1, 2, 3),
     FStore.LabTotals(cFruit));
 end;
 
+{ an empty chart would not help }
 procedure TTrials.ShowGrowth;
 begin
   if FStore.Count = 0 then
@@ -1362,39 +1522,47 @@ begin
     'detail', 'Data entry with the Tkinter units of this library.']);
 end;
 
+{ ends the main loop, and Run comes back }
 procedure TTrials.Quit;
 begin
   FRoot.Quit;
 end;
 
+{ from here on Tk calls the methods above }
 procedure TTrials.Run;
 begin
   FRoot.MainLoop;
 end;
 
+{ makes records through the form, as a user would, and saves pictures }
 procedure TTrials.Pictures(const Directory: string);
 var
   Data: TRecordData;
   Day, Lab, Plot: Integer;
   Window: TToplevel;
 
+  { one picture of the whole screen }
   procedure Picture(const Name: string);
   begin
     FRoot.Update;
     FRoot.After(300);
     FRoot.Update;
+    { the program import belongs to ImageMagick }
     ExecuteProcess(FileSearch('import', GetEnvironmentVariable('PATH')),
       ['-window', 'root', IncludeTrailingPathDelimiter(Directory) + Name +
       '.png']);
   end;
 
+  { whole numbers of tenths become a text with one decimal place }
   function Tenths(Value: Integer): string;
   begin
     Result := Format('%d.%d', [Value div 10, Value mod 10]);
   end;
 
 begin
+  { the corner of the screen }
   FRoot.Geometry('+0+0');
+  { eight visits, three days apart, with two plots in each lab }
   for Day := 0 to 7 do
     for Lab := 0 to High(cLabs) do
       for Plot := 1 to 2 do
@@ -1407,6 +1575,8 @@ begin
         Data[3] := cLabs[Lab];
         Data[4] := IntToStr(Plot);
         Data[5] := Format('AX4%d%d', [Lab, Plot]);
+        { values within the limits of the form; the heights grow at another
+          pace in each lab }
         Data[6] := Tenths(240 + 3 * Day + Lab);
         Data[7] := Tenths(700 - 10 * Lab);
         Data[8] := Tenths(215 + Day);
@@ -1417,8 +1587,10 @@ begin
         Data[13] := Tenths(40 + (18 + 3 * Lab) * Day);
         Data[14] := Tenths(75 + (31 + 4 * Lab) * Day);
         Data[15] := Tenths(60 + (24 + 4 * Lab) * Day + Plot);
+        { -1: a new record }
         FForm.ShowRecord(-1, Data);
         Save;
+        { day by day two records for each of the four labs }
         if FStore.Count <> 8 * Day + 2 * Lab + Plot then
           raise Exception.Create('a record is not saved: ' + FStatus.Get);
       end;
@@ -1427,6 +1599,7 @@ begin
   { the fields after the humidity are empty: Save complains }
   Save;
   Picture('form');
+  { changes the fourth record }
   OpenRecord(3);
   FForm[cCaptions[cFruit]] := '7';
   Save;
@@ -1445,13 +1618,17 @@ var
   Trials: TTrials;
   FileName, Pictures: string;
 begin
+  { the same decimal point everywhere, because the values are stored as texts
+    }
   DefaultFormatSettings.DecimalSeparator := '.';
   Pictures := '';
+  { the settings of the user stay out of the pictures }
   if ParamStr(1) = '--picture' then
     Pictures := IncludeTrailingPathDelimiter(ParamStr(2));
   if Pictures <> '' then
     Trials := TTrials.Create(Pictures + 'settings.json')
   else
+    { the folder that the system has for the settings of programs }
     Trials := TTrials.Create(GetAppConfigDir(False) + 'settings.json');
   try
     if Pictures <> '' then
@@ -1461,12 +1638,14 @@ begin
     end
     else if ParamStr(1) = '--database' then
     begin
+      { nothing to do when the user gives up }
       if Trials.OpenDatabase(ParamStr(2), ParamStr(3)) then
         Trials.Run;
     end
     else
     begin
       FileName := ParamStr(1);
+      { in the folder the program was started from }
       if FileName = '' then
         FileName := 'trials.csv';
       Trials.OpenFile(FileName);

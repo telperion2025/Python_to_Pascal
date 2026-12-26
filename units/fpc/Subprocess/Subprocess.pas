@@ -373,6 +373,7 @@ uses
 
 { ---- helpers ---- }
 
+{ the bytes of a string, for the binary streams }
 function BytesOf(const S: RawByteString): TByteArray;
 begin
   Result := nil;
@@ -381,6 +382,7 @@ begin
     Move(S[1], Result[0], Length(S));
 end;
 
+{ the way back, from bytes to a string }
 function StrOf(const B: TByteArray): RawByteString;
 begin
   Result := '';
@@ -389,6 +391,7 @@ begin
     Move(B[0], Result[1], Length(B));
 end;
 
+{ for timeouts, as the time of day can be changed }
 { time.monotonic() }
 function MonoTime: Double;
 begin
@@ -406,6 +409,7 @@ var
 begin
   FS := DefaultFormatSettings;
   FS.DecimalSeparator := '.';
+  { the special values, which have no digits }
   if IsNan(V) then
     Exit('nan');
   if IsInfinite(V) then
@@ -414,6 +418,7 @@ begin
     else
       Exit('-inf');
   if V = 0 then
+    { only the division tells -0.0 from 0.0 }
     if 1 / V < 0 then
       Exit('-0.0')
     else
@@ -421,6 +426,7 @@ begin
   Neg := V < 0;
   V := Abs(V);
   S := '';
+  { try more digits until the value reads back the same; 17 always do }
   for P := 1 to 17 do
   begin
     S := FloatToStrF(V, ffExponent, P, 0, FS);
@@ -440,9 +446,11 @@ begin
     Mant := Copy(S, 1, E - 1);
     Exp := StrToInt(Copy(S, E + 1, MaxInt));
   end;
+  { the digits alone; trailing zeros are not significant }
   Digits := StringReplace(Mant, '.', '', []);
   while (Length(Digits) > 1) and (Digits[Length(Digits)] = '0') do
     SetLength(Digits, Length(Digits) - 1);
+  { repr() changes to exponent notation at these limits }
   if (Exp < -4) or (Exp >= 16) then
   begin
     Result := Digits[1];
@@ -452,15 +460,18 @@ begin
       Result := Result + 'e-'
     else
       Result := Result + 'e+';
+    { the exponent has two digits at least }
     K := Abs(Exp);
     if K < 10 then
       Result := Result + '0';
     Result := Result + IntToStr(K);
   end
+  { smaller than 1: zeros after the point }
   else if Exp < 0 then
     Result := '0.' + StringOfChar('0', -Exp - 1) + Digits
   else
   begin
+    { a whole number is filled up with zeros }
     while Length(Digits) < Exp + 1 do
       Digits := Digits + '0';
     Result := Copy(Digits, 1, Exp + 1) + '.';
@@ -473,6 +484,7 @@ begin
     Result := '-' + Result;
 end;
 
+{ str or bytes, by the mode of the process }
 function ReprData(const S: string; IsText: Boolean): string;
 begin
   if IsText then
@@ -481,6 +493,7 @@ begin
     Result := PythonReprBytes(S);
 end;
 
+{ a command as one text, or as a list of arguments }
 function ArgsOf(const S: string): TSubprocessArgs;
 begin
   Result.IsText := True;
@@ -500,6 +513,7 @@ begin
     Result.List[I] := L[I];
 end;
 
+{ repr() of the command: a quoted text or a list }
 function ArgsRepr(const A: TSubprocessArgs): string;
 var
   I: Integer;
@@ -516,6 +530,7 @@ begin
   Result := Result + ']';
 end;
 
+{ str() of it, as the messages show it }
 function ArgsStr(const A: TSubprocessArgs): string;
 begin
   if A.IsText then
@@ -524,6 +539,7 @@ begin
     Result := ArgsRepr(A);
 end;
 
+{ the values for stdin, stdout and stderr: nothing, PIPE, STDOUT, ... }
 function StdNone: TStdArg;
 begin
   Result.Kind := skNone;
@@ -564,6 +580,7 @@ begin
   Result.FileObj := F;
 end;
 
+{ the default arguments of Popen; -1 stands for None }
 function PopenOptions: TPopenOptions;
 begin
   Result := Default(TPopenOptions);
@@ -593,9 +610,11 @@ begin
   Result := 'SubprocessError';
 end;
 
+{ the message for a failed command }
 function CalledMessage(ReturnCode: Int64; const Cmd: TSubprocessArgs):
   string;
 begin
+  { a negative code is the signal that ended the child }
   if (ReturnCode <> 0) and (ReturnCode < 0) then
   begin
     if (-ReturnCode <= High(Integer)) and
@@ -642,6 +661,7 @@ begin
   CreateOutput(ACmd, ATimeout, False, '', False, '');
 end;
 
+{ the output so far goes with the exception }
 constructor ETimeoutExpired.CreateOutput(const ACmd: TSubprocessArgs;
   ATimeout: Double; AHasOutput: Boolean; const AOutput: string;
   AHasStderr: Boolean; const AStderr: string);
@@ -671,6 +691,7 @@ begin
   ReturnCode := AReturnCode;
 end;
 
+{ only the output that was captured is shown }
 function TCompletedProcess.Repr: string;
 begin
   Result := 'CompletedProcess(args=' + ArgsRepr(Args) + ', returncode=' +
@@ -693,6 +714,7 @@ end;
 
 {$IFDEF UNIX}
 const
+  { so many bytes a pipe takes at once without blocking, once it is ready }
   { select.PIPE_BUF }
   PIPE_BUF = 4096;
   SIGKILL_ = 9;
@@ -775,6 +797,7 @@ type
     PreexecFn: TPreexecFn;
   end;
 
+{ for the child only: no exception, just try again after a signal }
 procedure WriteNoRaise(Fd: cint; Buf: PChar; Count: Integer);
 var
   N: ssize_t;
@@ -784,6 +807,7 @@ begin
   until (N >= 0) or (c_errno^ <> C_EINTR);
 end;
 
+{ clears or sets the flag that closes the descriptor at exec }
 function SetInheritable(Fd: cint; Inheritable: Boolean): Boolean;
 var
   Flags: cint;
@@ -798,6 +822,7 @@ begin
   Result := c_fcntl(Fd, C_F_SETFD, Flags) >= 0;
 end;
 
+{ the list is sorted, so a binary search will do }
 function IsFdInSortedFdSequence(Fd: cint; const Seq: TCIntArray): Boolean;
 var
   Lo, Hi, Mid: Integer;
@@ -817,10 +842,12 @@ begin
   Result := False;
 end;
 
+{ closes all from StartFd to EndFd but those to keep }
 { _close_range_except with close_range(), or with close() one by one }
 function CloseRangeExcept(StartFd, EndFd: cint; const FdsToKeep: TCIntArray;
   UseCloseRange: Boolean): Boolean;
 
+  { closes one gap between two descriptors to keep }
   function Closer(First, Last: cint): Boolean;
   var
     I: cint;
@@ -828,6 +855,7 @@ function CloseRangeExcept(StartFd, EndFd: cint; const FdsToKeep: TCIntArray;
     if First > Last then
       Exit(True);
     {$IFDEF LINUX}
+    { one system call for the whole gap; old kernels do not have it }
     if UseCloseRange then
       Exit(c_syscall(SYS_close_range, First, Last, 0) = 0);
     {$ENDIF}
@@ -840,6 +868,7 @@ var
   I: Integer;
   KeepFd: cint;
 begin
+  { FdsToKeep is sorted: close up to each one, then go on after it }
   for I := 0 to High(FdsToKeep) do
   begin
     KeepFd := FdsToKeep[I];
@@ -861,15 +890,18 @@ var
   MaxFd: clong;
 begin
   {$IFDEF LINUX}
+  { try the fast call first, up to the highest number there is }
   if CloseRangeExcept(StartFd, High(cint), FdsToKeep, True) then
     Exit;
   {$ENDIF}
+  { else close every possible number one by one }
   MaxFd := c_sysconf(C_SC_OPEN_MAX);
   if (MaxFd < 0) or (MaxFd > High(cint)) then
     MaxFd := 256;
   CloseRangeExcept(StartFd, MaxFd - 1, FdsToKeep, False);
 end;
 
+{ runs in the child between fork and exec; other threads are gone there }
 { child_exec of _posixsubprocess.c; never returns }
 procedure ChildExec(var A: TChildArgs);
 const
@@ -902,6 +934,7 @@ begin
     if c_close(A.ErrRead) = -1 then goto Error;
   if c_close(A.ErrpipeRead) = -1 then goto Error;
 
+  { so move the write ends out of the way first }
   { When duping fds, if there arises a situation where one of the fds is
     either 0, 1 or 2, it is possible that it is overwritten (#12607). }
   if A.C2PWrite = 0 then
@@ -1005,6 +1038,7 @@ begin
   end;
 
   { close FDs after executing preexec_fn, which might open FDs }
+  { the pipe for errors is kept, as it is in FdsToKeep }
   if A.CloseFds then
     CloseOpenFds(3, A.FdsToKeep);
 
@@ -1015,9 +1049,11 @@ begin
     Envp := @A.Envp[0]
   else
     Envp := System.envp;
+  { execve only comes back when it failed; then try the next path }
   for I := 0 to High(A.ExecArray) do
   begin
     c_execve(A.ExecArray[I], @A.Argv[0], Envp);
+    { a missing file is no surprise, as each directory of PATH is tried }
     if (c_errno^ <> C_ENOENT) and (c_errno^ <> C_ENOTDIR) and
       (SavedErrno = 0) then
       SavedErrno := c_errno^;
@@ -1027,11 +1063,13 @@ begin
     c_errno^ := SavedErrno;
 
 Error:
+  { all goes to the parent as "name:hex errno:message" }
   SavedErrno := c_errno^;
   { Report the posix error to our parent process. }
   if SavedErrno <> 0 then
   begin
     WriteNoRaise(A.ErrpipeWrite, 'OSError:', 8);
+    { write the digits from the end, without any memory allocation }
     Cur := Length(HexErrno);
     while (SavedErrno <> 0) and (Cur > 0) do
     begin
@@ -1047,10 +1085,12 @@ Error:
   else
     WriteNoRaise(A.ErrpipeWrite, 'SubprocessError:0:', 18);
   WriteNoRaise(A.ErrpipeWrite, ErrMsg, StrLen(ErrMsg));
+  { _exit, so that no finalization of the parent's code runs }
   c_exit(255);
 end;
 {$ENDIF}
 
+{ the Windows side: constants and calls the units of FPC lack }
 {$IFDEF WINDOWS}
 const
   SIGTERM_ = 15;
@@ -1089,11 +1129,13 @@ function CompareStringOrdinal(lpString1: PWideChar; cchCount1: Integer;
 function crt_get_osfhandle(Fd: Integer): PtrInt; cdecl;
   external 'msvcrt.dll' name '_get_osfhandle';
 
+{ the wide string that the Windows API takes }
 function WS(const S: string): UnicodeString;
 begin
   Result := UTF8Decode(S);
 end;
 
+{ the Windows handle behind a descriptor of the C library }
 function GetOsfHandle(Fd: PtrInt): THandle;
 var
   H: PtrInt;
@@ -1104,6 +1146,7 @@ begin
   Result := THandle(H);
 end;
 
+{ the last Windows error as an exception }
 function WinErr: EPyOSError;
 begin
   Result := PyWindowsError(GetLastError);
@@ -1119,6 +1162,7 @@ begin
   Result := '';
   if W = '' then
     Exit;
+  { the first call tells the length, the second does the work }
   N := LCMapStringEx('', LCMAP_UPPERCASE_, PWideChar(W), Length(W), nil, 0,
     nil, nil, 0);
   if N = 0 then
@@ -1140,6 +1184,7 @@ var
 begin
   SetLength(Keys, Length(Names));
   SetLength(Up, Length(Names));
+  { sort the indexes by the upper-case names }
   for I := 0 to High(Names) do
   begin
     Keys[I] := I;
@@ -1160,6 +1205,7 @@ begin
       Dec(J);
     end;
   end;
+  { of names that differ only in case the last one stays }
   Kept := nil;
   for I := 0 to High(Keys) do
   begin
@@ -1174,6 +1220,7 @@ begin
     SetLength(Kept, Length(Kept) + 1);
     Kept[High(Kept)] := Keys[I];
   end;
+  { the block is NAME=value with a null after each, and one more at the end }
   Result := '';
   for I := 0 to High(Kept) do
   begin
@@ -1186,6 +1233,7 @@ begin
       raise EPyValueError.Create('illegal environment variable name');
     Result := Result + WS(Names[Kept[I]]) + '=' + WS(Values[Kept[I]]) + #0;
   end;
+  { an empty environment still needs two nulls }
   if Kept = nil then
     Result := #0;
   Result := Result + #0;
@@ -1202,6 +1250,7 @@ type
     procedure Run; override;
   end;
 
+{ reads to the end of the stream, then closes it }
 procedure TReaderThread.Run;
 begin
   Buffer := Owner.ReadStream(Fh);
@@ -1213,12 +1262,14 @@ end;
 { ---- the active list ---- }
 
 {$IFDEF UNIX}
+{ the handler of SIGPIPE when the program started }
 var
   OldPipeAction: PtrInt;
   { the pids of Popen objects freed before their child ended }
   Active: array of Integer;
   ActiveLock: TRTLCriticalSection;
 
+{ collects children whose Popen object is gone, so no zombies stay }
 { _cleanup }
 procedure Cleanup;
 var
@@ -1230,14 +1281,17 @@ begin
     Keep := nil;
     for I := 0 to High(Active) do
     begin
+      { WNOHANG: do not wait, only ask }
       try
         Pid := OsWaitpid(Active[I], WNOHANG, Sts);
       except
         on E: EPyOSError do
+          { no longer our child: forget it too }
           Pid := Active[I];
       end;
       if Pid <> Active[I] then
       begin
+        { still running: ask again next time }
         SetLength(Keep, Length(Keep) + 1);
         Keep[High(Keep)] := Active[I];
       end;
@@ -1282,10 +1336,13 @@ begin
   inherited Create;
   InitCriticalSection(FWaitpidLock);
   FDevnull := -1;
+  { a good moment to collect old children }
   Cleanup;
+  { a copy, as some of the options change below }
   O := Opt;
   BufSize := O.BufSize;
   CloseFds := O.CloseFds;
+  { refuse the options that the platform does not have }
   {$IFDEF WINDOWS}
   if Assigned(O.PreexecFn) then
     raise EPyValueError.Create(
@@ -1300,6 +1357,7 @@ begin
   {$ENDIF}
   O.CloseFds := CloseFds;
 
+  { the state of a process that has not started yet }
   FArgs := AArgs;
   FStdin := nil;
   FStdout := nil;
@@ -1310,12 +1368,14 @@ begin
   FErrors := O.Errors;
   FPipeSize := O.PipeSize;
 
+  { text and universal_newlines are two names of one option }
   if (O.Text <> tsNone) and (O.UniversalNewlines <> tsNone) and
     ((O.UniversalNewlines = tsTrue) <> (O.Text = tsTrue)) then
     raise ESubprocessError.Create('Cannot disambiguate when both text ' +
       'and universal_newlines are supplied but different. Pass one or the ' +
       'other.');
 
+  { any of the four options turns text mode on }
   FTextMode := (O.HasEncoding and (O.Encoding <> '')) or
     (O.HasErrors and (O.Errors <> '')) or (O.Text = tsTrue) or
     (O.UniversalNewlines = tsTrue);
@@ -1327,6 +1387,7 @@ begin
   end;
 
   LineBuffering := False;
+  { buffer size 1 means line buffering, for text only }
   if FTextMode then
     if BufSize = 1 then
     begin
@@ -1334,6 +1395,7 @@ begin
       BufSize := -1;
     end;
 
+  { -1 is "do not change"; a name is looked up in the group database }
   Gid := -1;
   if (O.Group <> -1) or (O.GroupName <> '') then
   begin
@@ -1351,6 +1413,7 @@ begin
         [Gid]);
   end;
 
+  { the extra groups, given by number, by name or both }
   Gids := nil;
   if O.HasExtraGroups then
   begin
@@ -1371,6 +1434,7 @@ begin
           [Gids[I]]);
   end;
 
+  { the user, in the same way }
   Uid := -1;
   if (O.User <> -1) or (O.UserName <> '') then
   begin
@@ -1388,9 +1452,11 @@ begin
         [Uid]);
   end;
 
+  { make the pipes and find the descriptors for the child }
   GetHandles(O.Stdin, O.Stdout, O.Stderr, P2CRead, P2CWrite, C2PRead,
     C2PWrite, ErrRead, ErrWrite);
 
+  { the parent's ends of the pipes become streams, wrapped for text }
   try
     if P2CWrite <> -1 then
     begin
@@ -1414,6 +1480,7 @@ begin
           O.Errors);
     end;
 
+    { start the child }
     ExecuteChild(O, P2CRead, P2CWrite, C2PRead, C2PWrite, ErrRead, ErrWrite,
       Gid, Gids, O.HasExtraGroups, Uid);
   except
@@ -1427,9 +1494,11 @@ begin
           on E: EPyOSError do
             { Ignore EBADF or other errors. };
         end;
+    { the child's ends are still open unless ExecuteChild closed them }
     if not FClosedChildPipeFds then
     begin
       ToClose := nil;
+      { only pipes made here are closed, not the caller's own descriptors }
       if O.Stdin.Kind = skPipe then
         ToClose := Concat(ToClose, [P2CRead]);
       if O.Stdout.Kind = skPipe then
@@ -1440,6 +1509,8 @@ begin
         ToClose := Concat(ToClose, [PtrInt(FDevnull)]);
       for I := 0 to High(ToClose) do
         try
+          { on Windows the pipe ends are handles, only devnull is a descriptor
+            }
           {$IFDEF WINDOWS}
           if (O.Stdin.Kind = skPipe) and (ToClose[I] = P2CRead) or
             (O.Stdout.Kind = skPipe) and (ToClose[I] = C2PWrite) or
@@ -1456,6 +1527,7 @@ begin
   end;
 end;
 
+{ a child that still runs goes to the active list, to be collected later }
 destructor TPopen.Destroy;
 begin
   if FChildCreated and not FHasReturnCode then
@@ -1485,6 +1557,7 @@ begin
   inherited Destroy;
 end;
 
+{ a long text is cut to 80 characters }
 function TPopen.Repr: string;
 var
   RC: string;
@@ -1498,12 +1571,14 @@ begin
     Result := Copy(Result, 1, 76) + '...>';
 end;
 
+{ nothing happens for a stream that is not a pipe }
 procedure TPopen.CloseStream(var F: TIOBase);
 begin
   if F <> nil then
     F.Close;
 end;
 
+{ text or bytes, by the kind of stream }
 procedure TPopen.WriteStream(F: TIOBase; const Data: string);
 begin
   if F is TTextIOBase then
@@ -1520,6 +1595,7 @@ begin
     Result := StrOf(TBinaryIOBase(F).Read);
 end;
 
+{ the end of a with block }
 procedure TPopen.ExitContext;
 begin
   CloseStream(FStdout);
@@ -1532,6 +1608,7 @@ begin
   end;
 end;
 
+{ the null device is opened once and used for all three }
 function TPopen.GetDevnull: Integer;
 begin
   if not FHasDevnull then
@@ -1542,6 +1619,7 @@ begin
   Result := FDevnull;
 end;
 
+{ writes all the input and closes the pipe, so the child sees the end }
 procedure TPopen.StdinWrite(const Input: RawByteString; HasInput: Boolean);
 begin
   if HasInput and (Input <> '') then
@@ -1570,6 +1648,7 @@ begin
   end;
 end;
 
+{ the short forms: without a timeout, with or without input }
 function TPopen.Communicate: TCommunicateResult;
 begin
   Result := Communicate('', False, 0, False);
@@ -1580,6 +1659,7 @@ begin
   Result := Communicate(Input, True, 0, False);
 end;
 
+{ sends the input and reads both outputs until they end }
 function TPopen.Communicate(const Input: string; HasInput: Boolean;
   Timeout: Double; HasTimeout: Boolean): TCommunicateResult;
 var
@@ -1591,6 +1671,7 @@ begin
       'Cannot send input after starting communication');
 
   Result := Default(TCommunicateResult);
+  { how many of the three are not pipes }
   NoneCount := Ord(FStdin = nil) + Ord(FStdout = nil) + Ord(FStderr = nil);
   { Optimization: If we are not worried about timeouts, we haven't started
     communicating, and we have one or zero pipes, using select() or
@@ -1616,13 +1697,16 @@ begin
   else
   begin
     EndTime := 0;
+    { from here on the timeout is a point in time }
     if HasTimeout then
       EndTime := MonoTime + Timeout;
     try
       Result := DoCommunicate(Input, HasInput, EndTime, HasTimeout, Timeout);
     finally
+      { so that another call goes on where this one stopped }
       FCommunicationStarted := True;
     end;
+    { the pipes are closed, but the child may still run }
     if HasTimeout then
       DoWait(True, RemainingTime(EndTime, True))
     else
@@ -1630,6 +1714,7 @@ begin
   end;
 end;
 
+{ True when the child has ended }
 function TPopen.Poll: Boolean;
 begin
   Result := InternalPoll;
@@ -1644,6 +1729,7 @@ begin
     Result := EndTime - MonoTime;
 end;
 
+{ the exception carries the output read so far }
 procedure TPopen.CheckTimeout(EndTime: Double; HasEnd: Boolean;
   OrigTimeout: Double; SkipCheckAndRaise: Boolean);
 begin
@@ -1655,6 +1741,7 @@ begin
       FOutChunks, FOutBuff, FErrChunks, FErrBuff);
 end;
 
+{ without a timeout this waits as long as it takes }
 function TPopen.Wait: Int64;
 begin
   Result := DoWait(False, 0);
@@ -1665,10 +1752,12 @@ begin
   Result := DoWait(True, Timeout);
 end;
 
+{ closes the ends that belong to the child, once it has them }
 procedure TPopen.ClosePipeFds(P2CRead, P2CWrite, C2PRead, C2PWrite, ErrRead,
   ErrWrite: PtrInt);
 var
   DevnullFd: PtrInt;
+  { the first error; the others are closed all the same }
   Failure: Exception;
 
   procedure CloseFd(Fd: PtrInt; Handle: Boolean);
@@ -1689,6 +1778,7 @@ var
 
 begin
   { self._devnull is not always defined. }
+  { -2 is no descriptor, so nothing equals it }
   DevnullFd := -2;
   if FHasDevnull then
     DevnullFd := FDevnull;
@@ -1704,6 +1794,7 @@ begin
   if P2CRead <> -1 then
     CloseFd(P2CRead, True);
   {$ELSE}
+  { only pipes have both ends set; the caller's descriptors stay open }
   if (ErrWrite <> -1) and (ErrRead <> -1) and (ErrWrite <> DevnullFd) then
     CloseFd(ErrWrite, False);
   if (C2PWrite <> -1) and (C2PRead <> -1) and (C2PWrite <> DevnullFd) then
@@ -1718,6 +1809,7 @@ begin
     raise Failure;
 end;
 
+{ decodes the bytes and turns all line ends into LF }
 function TPopen.TranslateNewlines(const Data: RawByteString;
   const Encoding, Errors: string): string;
 begin
@@ -1730,6 +1822,7 @@ end;
 
 { ---- Windows methods ---- }
 
+{ finds or makes the six handles; the child's three are inheritable }
 procedure TPopen.GetHandles(const AStdin, AStdout, AStderr: TStdArg;
   out P2CRead, P2CWrite, C2PRead, C2PWrite, ErrRead, ErrWrite: PtrInt);
 var
@@ -1737,12 +1830,14 @@ var
   R, W: THandle;
   I: Integer;
 
+  { the handles to close if something fails }
   procedure Track(H: THandle);
   begin
     SetLength(ErrCloseFds, Length(ErrCloseFds) + 1);
     ErrCloseFds[High(ErrCloseFds)] := H;
   end;
 
+  { this one is closed already }
   procedure Untrack(H: THandle);
   var
     K: Integer;
@@ -1771,6 +1866,7 @@ var
     Result := PtrInt(Dup);
   end;
 
+  { the handle for a value that is neither nothing nor a pipe }
   function FileHandle(const A: TStdArg): THandle;
   begin
     if A.Kind = skDevnull then
@@ -1793,12 +1889,15 @@ begin
   C2PWrite := -1;
   ErrRead := -1;
   ErrWrite := -1;
+  { nothing is redirected, so the child just uses ours }
   if (AStdin.Kind = skNone) and (AStdout.Kind = skNone) and
     (AStderr.Kind = skNone) then
     Exit;
   ErrCloseFds := nil;
   try
     Owned := False;
+    { no standard input, as in a program without a console: give it an empty
+      pipe }
     if AStdin.Kind = skNone then
     begin
       H := GetStdHandle(STD_INPUT_HANDLE);
@@ -1812,6 +1911,7 @@ begin
         CloseHandle(W);
       end;
     end
+    { the child reads, we write }
     else if AStdin.Kind = skPipe then
     begin
       if not CreatePipe(R, W, nil, 0) then
@@ -1826,6 +1926,7 @@ begin
       H := FileHandle(AStdin);
     P2CRead := MakeInheritable(H, Owned);
 
+    { the same for the output, where the child writes and we read }
     Owned := False;
     if AStdout.Kind = skNone then
     begin
@@ -1854,6 +1955,7 @@ begin
       H := FileHandle(AStdout);
     C2PWrite := MakeInheritable(H, Owned);
 
+    { and for the errors, which may also go to the output }
     Owned := False;
     if AStderr.Kind = skNone then
     begin
@@ -1883,6 +1985,7 @@ begin
     else
       H := FileHandle(AStderr);
     ErrWrite := MakeInheritable(H, Owned);
+  { close all that was opened so far }
   except
     if FHasDevnull then
     begin
@@ -1924,6 +2027,7 @@ begin
   { Execute program (MS Windows version) }
   if Length(Opt.PassFds) > 0 then
     raise EPyAssertionError.Create('pass_fds not supported on Windows.');
+  { Windows takes one command line, not a list }
   if FArgs.IsText then
     CmdLine := FArgs.Text
   else
@@ -1937,8 +2041,10 @@ begin
     SI := Opt.StartupInfo
   else
     SI := Default(TStartupInfo);
+  { the caller's list is not changed }
   SI.HandleList := Copy(SI.HandleList);
 
+  { either all three were set by GetHandles or none }
   UseStdHandles := (P2CRead <> -1) and (C2PWrite <> -1) and (ErrWrite <> -1);
   if UseStdHandles then
   begin
@@ -1953,6 +2059,7 @@ begin
 
   HaveHandleList := Length(SI.HandleList) > 0;
   { If we were given an handle_list or need to create one }
+  { a handle list says exactly which handles the child inherits }
   if HaveHandleList or (UseStdHandles and CloseFds) then
   begin
     HandleList := Copy(SI.HandleList);
@@ -1963,6 +2070,7 @@ begin
       be a special console handle that if passed in lpAttributeList will
       cause it to fail. }
     Filtered := nil;
+    { leave out console handles and doubles }
     for I := 0 to High(HandleList) do
       if ((HandleList[I] and 3) <> 3) or
         (GetFileType(HandleList[I]) <> FILE_TYPE_CHAR_) then
@@ -1982,6 +2090,7 @@ begin
       CloseFds := False;
   end;
 
+  { the shell runs in a hidden window }
   if Opt.Shell then
   begin
     SI.dwFlags := SI.dwFlags or STARTF_USESHOWWINDOW;
@@ -2015,6 +2124,7 @@ begin
     end
     else
       Comspec := Executable;
+    { cmd.exe strips the outer quotes }
     CmdLine := Format('%s /c "%s"', [Comspec, CmdLine]);
   end;
 
@@ -2022,6 +2132,7 @@ begin
   AttrList := nil;
   try
     try
+      { fill the record for CreateProcessW }
       FillChar(SIEx, SizeOf(SIEx), 0);
       SIEx.StartupInfo.cb := SizeOf(SIEx);
       SIEx.StartupInfo.dwFlags := SI.dwFlags;
@@ -2033,6 +2144,7 @@ begin
       if SI.HasStdError then
         SIEx.StartupInfo.hStdError := SI.hStdError;
       PEnv := nil;
+      { without an own environment nil lets the child inherit ours }
       if Opt.HasEnv then
       begin
         Env := GetEnvironment(Opt.EnvNames, Opt.EnvValues);
@@ -2040,6 +2152,7 @@ begin
       end;
       if Length(SI.HandleList) > 0 then
       begin
+        { the first call only tells the size of the list }
         AttrSize := 0;
         InitializeProcThreadAttributeList(nil, 1, 0, AttrSize);
         GetMem(AttrList, AttrSize);
@@ -2059,6 +2172,7 @@ begin
       end;
       if Pos(#0, CmdLine) > 0 then
         raise EPyValueError.Create('embedded null character');
+      { CreateProcessW may change the command line, so it gets its own copy }
       WCmd := WS(CmdLine);
       UniqueString(WCmd);
       PExe := nil;
@@ -2073,6 +2187,7 @@ begin
         WCwd := WS(Opt.Cwd);
         PCwd := PWideChar(WCwd);
       end;
+      { inherit handles unless they were to be closed }
       OK := CreateProcessW(PExe, PWideChar(WCmd), nil, nil, not CloseFds,
         Opt.CreationFlags or EXTENDED_STARTUPINFO_PRESENT or
         CREATE_UNICODE_ENVIRONMENT_, PEnv, PCwd, SIEx.StartupInfo, PI);
@@ -2101,6 +2216,7 @@ begin
   CloseHandle(PI.hThread);
 end;
 
+{ the dead state is not used on Windows, where asking cannot fail }
 function TPopen.InternalPoll(HasDeadState: Boolean; DeadState: Int64):
   Boolean;
 var
@@ -2110,6 +2226,7 @@ begin
     This method is called by __del__, so it can only refer to objects in
     its local scope. }
   if not FHasReturnCode then
+    { a wait of 0 ms only asks }
     if WaitForSingleObject(FHandle, 0) = WAIT_OBJECT_0 then
     begin
       GetExitCodeProcess(FHandle, Code);
@@ -2125,6 +2242,7 @@ var
   Code: DWORD;
 begin
   { Internal implementation of wait() on Windows. }
+  { the wait in milliseconds; a time already past becomes 0 }
   if not HasTimeout then
     TimeoutMillis := INFINITE
   else if Timeout <= 0 then
@@ -2152,6 +2270,7 @@ begin
     unless they've already been started. }
   if (FStdout <> nil) and (FStdoutThread = nil) then
   begin
+    { one thread for each pipe, as Windows cannot wait on pipes }
     T := TReaderThread.Create;
     T.Fh := FStdout;
     T.Owner := Self;
@@ -2177,6 +2296,7 @@ begin
     communicate again. }
   if FStdout <> nil then
   begin
+    { a negative rest means the time is up: just look }
     if HasEnd then
       TReaderThread(FStdoutThread).Join(Max(RemainingTime(EndTime, True), 0))
     else
@@ -2217,6 +2337,7 @@ begin
     already died. }
   if FHasReturnCode then
     Exit;
+  { the only real signal; the two others are console events }
   if Sig = SIGTERM_ then
     Terminate
   else if Sig = CTRL_C_EVENT then
@@ -2236,6 +2357,7 @@ begin
     already died. }
   if FHasReturnCode then
     Exit;
+  { exit code 1 is what Python uses }
   if not TerminateProcess(FHandle, 1) then
   begin
     E := WinErr;
@@ -2255,6 +2377,7 @@ begin
   end;
 end;
 
+{ on Windows there is nothing stronger than Terminate }
 procedure TPopen.Kill;
 begin
   Terminate;
@@ -2264,17 +2387,20 @@ end;
 
 { ---- POSIX methods ---- }
 
+{ -1 means that the stream is not redirected }
 procedure TPopen.GetHandles(const AStdin, AStdout, AStderr: TStdArg;
   out P2CRead, P2CWrite, C2PRead, C2PWrite, ErrRead, ErrWrite: PtrInt);
 var
   ErrCloseFds: array of Integer;
   R, W, I: Integer;
 
+  { both ends, to be closed if something fails }
   procedure Track(A, B: Integer);
   begin
     ErrCloseFds := Concat(ErrCloseFds, [A, B]);
   end;
 
+  { a wish of the caller for the size of the pipe buffer, Linux only }
   procedure SetPipeSize(Fd: Integer);
   begin
     {$IFDEF LINUX}
@@ -2295,6 +2421,7 @@ begin
   ErrWrite := -1;
   ErrCloseFds := nil;
   try
+    { stdin: the child reads, so the write end is ours }
     case AStdin.Kind of
       skNone: ;
       skPipe:
@@ -2312,6 +2439,7 @@ begin
       skStdout: P2CRead := Subprocess.STDOUT;
     end;
 
+    { stdout: the child writes, so the read end is ours }
     case AStdout.Kind of
       skNone: ;
       skPipe:
@@ -2328,6 +2456,7 @@ begin
       skStdout: C2PWrite := Subprocess.STDOUT;
     end;
 
+    { stderr: the same, but it may also go where the output goes }
     case AStderr.Kind of
       skNone: ;
       skPipe:
@@ -2348,6 +2477,7 @@ begin
       skFd: ErrWrite := AStderr.Fd;
       skFile: ErrWrite := AStderr.FileObj.Fileno;
     end;
+  { close all that was opened so far }
   except
     if FHasDevnull then
     begin
@@ -2364,6 +2494,7 @@ begin
   end;
 end;
 
+{ a pointer for the C library, which would stop at a null byte }
 function CStr(const S: string): PChar;
 begin
   if Pos(#0, S) > 0 then
@@ -2393,11 +2524,13 @@ var
   PidOut: pid_t;
 begin
   { Execute program (POSIX version) }
+  { one text is a list with just the program }
   if FArgs.IsText then
     ArgList := TStringArray.Create(FArgs.Text)
   else
     ArgList := Copy(FArgs.List);
 
+  { the shell gets the command as the argument of -c }
   if Opt.Shell then
   begin
     ArgList := Concat(TStringArray.Create('/bin/sh', '-c'), ArgList);
@@ -2405,6 +2538,7 @@ begin
       ArgList[0] := Opt.Executable;
   end;
 
+  { the program to run may differ from the first argument }
   if Opt.HasExecutable then
     Executable := Opt.Executable
   else
@@ -2418,6 +2552,7 @@ begin
   OsPipe(ErrpipeRead, ErrpipeWrite);
   { errpipe_write must not be in the standard io 0, 1, or 2 fd range. }
   LowFdsToClose := nil;
+  { each dup gives a higher number; the low ones are closed afterwards }
   while ErrpipeWrite < 3 do
   begin
     LowFdsToClose := Concat(LowFdsToClose, [ErrpipeWrite]);
@@ -2432,6 +2567,7 @@ begin
         the child process to avoid potential deadlocks, thus we do all
         this here. and pass it to fork_exec() }
       A := Default(TChildArgs);
+      { the environment as NAME=value texts }
       if Opt.HasEnv then
       begin
         EnvList := nil;
@@ -2455,6 +2591,7 @@ begin
       end;
       P := PosixPathLib;
       try
+        { a path with a directory is used as it is, else PATH is searched }
         if P.DirName(Executable) <> '' then
           ExecutableList := TStringArray.Create(Executable)
         else
@@ -2472,6 +2609,7 @@ begin
       finally
         P.Free;
       end;
+      { the descriptors to keep: each once, and sorted }
       { fds_to_keep = set(pass_fds); fds_to_keep.add(errpipe_write) }
       FdsToKeep := nil;
       for I := -1 to High(Opt.PassFds) do
@@ -2489,6 +2627,7 @@ begin
         if not Found then
           FdsToKeep := Concat(FdsToKeep, [cint(Tmp)]);
       end;
+      { an insertion sort, as there are few }
       for I := 1 to High(FdsToKeep) do
       begin
         J := I;
@@ -2502,6 +2641,7 @@ begin
       end;
 
       { what fork_exec converts, and keeps alive until the fork }
+      { lists that end with nil, as execve wants them }
       SetLength(A.Argv, Length(ArgList) + 1);
       for I := 0 to High(ArgList) do
         A.Argv[I] := CStr(ArgList[I]);
@@ -2530,6 +2670,7 @@ begin
       A.CallSetsid := Opt.StartNewSession;
       A.PgidToSet := Opt.ProcessGroup;
       A.Gid := Gid;
+      { -1: leave the groups alone; 0 would remove all of them }
       A.ExtraGroupSize := -1;
       if HasGids then
       begin
@@ -2543,15 +2684,18 @@ begin
       A.FdsToKeep := FdsToKeep;
       A.PreexecFn := Opt.PreexecFn;
 
+      { from here the child runs ChildExec, which never returns }
       PidOut := c_fork;
       if PidOut = 0 then
         ChildExec(A);
+      { no child was made }
       if PidOut = -1 then
         raise PyOSError(c_errno^);
       FPid := PidOut;
       FChildCreated := True;
     finally
       { be sure the FD is closed no matter what }
+      { the pipe must have no writer here, or the read below would never end }
       OsClose(ErrpipeWrite);
     end;
 
@@ -2559,6 +2703,7 @@ begin
 
     { Wait for exec to fail or succeed; possibly raising an exception
       (limited in size) }
+    { a successful exec closes the pipe, so nothing arrives }
     repeat
       B := OsRead(ErrpipeRead, 50000);
       Part := StrOf(B);
@@ -2569,6 +2714,7 @@ begin
     OsClose(ErrpipeRead);
   end;
 
+  { the child told of an error: collect it, then raise the same here }
   if ErrpipeData <> '' then
   begin
     try
@@ -2577,6 +2723,7 @@ begin
         HandleExitStatus(Sts)
       else
       begin
+        { not our child any more, so the code is unknown }
         FReturnCode := High(Int64);
         FHasReturnCode := True;
       end;
@@ -2584,6 +2731,7 @@ begin
       on E: EPyChildProcessError do ;
     end;
 
+    { split at the first two colons; the message may hold more of them }
     { exception_name, hex_errno, err_msg = errpipe_data.split(b':', 2) }
     Parts := nil;
     Part := ErrpipeData;
@@ -2602,6 +2750,7 @@ begin
       { err_msg.decode(): the messages of the child are ASCII }
       ErrMsg := Part;
     end
+    { something else wrote to the pipe }
     else
     begin
       ExceptionName := 'SubprocessError';
@@ -2613,6 +2762,7 @@ begin
     begin
       ErrnoNum := StrToInt('$' + HexErrno);
       HasFilename := True;
+      { a text of the child's own says which step failed }
       if ErrMsg = 'noexec:chdir' then
       begin
         ErrMsg := '';
@@ -2629,6 +2779,8 @@ begin
         ErrFilename := OrigExecutable;
       if ErrnoNum <> 0 then
         ErrMsg := OsStrerror(ErrnoNum);
+      { the class follows the number: FileNotFoundError, PermissionError, ...
+        }
       if HasFilename then
         raise PyOSErrorClass(ErrnoNum).CreateFile(ErrnoNum, ErrMsg,
           PythonReprStr(ErrFilename))
@@ -2639,6 +2791,7 @@ begin
   end;
 end;
 
+{ turns the status of waitpid into a return code }
 procedure TPopen.HandleExitStatus(Sts: Integer);
 begin
   { All callers to this function MUST hold self._waitpid_lock. This method
@@ -2651,6 +2804,7 @@ begin
   FHasReturnCode := True;
 end;
 
+{ asks without waiting; HasDeadState tells what to store on an error }
 function TPopen.InternalPoll(HasDeadState: Boolean; DeadState: Int64):
   Boolean;
 var
@@ -2668,6 +2822,7 @@ begin
     try
       if FHasReturnCode then
         Exit(True);  { Another thread waited. }
+      { WNOHANG: 0 comes back while the child runs }
       try
         WPid := OsWaitpid(FPid, WNOHANG, Sts);
         if WPid = FPid then
@@ -2713,6 +2868,7 @@ begin
   end;
 end;
 
+{ waits for the child, with or without a limit }
 function TPopen.DoWait(HasTimeout: Boolean; Timeout: Double): Int64;
 var
   EndTime, Delay, Remaining: Double;
@@ -2731,6 +2887,7 @@ begin
     Delay := 0.0005;  { 500 us -> initial delay of 1 ms }
     repeat
       Done := False;
+      { when another thread holds the lock, just try again later }
       if TryEnterCriticalSection(FWaitpidLock) <> 0 then
         try
           if FHasReturnCode then
@@ -2749,6 +2906,7 @@ begin
         end;
       if Done then
         Break;
+      { wait twice as long each time, up to 50 ms and never past the end }
       Remaining := RemainingTime(EndTime, True);
       if Remaining <= 0 then
         raise ETimeoutExpired.Create(FArgs, Timeout);
@@ -2776,6 +2934,7 @@ begin
   Result := FReturnCode;
 end;
 
+{ keeps the input and how much of it was sent }
 procedure TPopen.SaveInput(const Input: string; HasInput: Boolean);
 begin
   { This method is called from the _communicate_with_*() methods so that
@@ -2792,6 +2951,7 @@ begin
   end;
 end;
 
+{ moves data on all three pipes at once, so none of them can block }
 function TPopen.DoCommunicate(const Input: string; HasInput: Boolean;
   EndTime: Double; HasEnd: Boolean; OrigTimeout: Double): TCommunicateResult;
 var
@@ -2815,6 +2975,7 @@ begin
       on E: EPyBrokenPipeError do
         { communicate() must ignore BrokenPipeError. };
     end;
+    { no input: closing the pipe tells the child so }
     if not HasInput or (Input = '') then
       try
         FStdin.Close;
@@ -2842,6 +3003,7 @@ begin
   StderrFd := -1;
   Selector := TPollSelector.Create;
   try
+    { wait on each pipe that is still in use }
     if (FStdin <> nil) and HasInput and (Input <> '') then
     begin
       StdinFd := FStdin.Fileno;
@@ -2858,8 +3020,10 @@ begin
       Selector.RegisterFd(StderrFd, EVENT_READ);
     end;
 
+    { each pipe is unregistered when it ends, so this stops by itself }
     while Selector.GetMap.Count > 0 do
     begin
+      { the time that is left for this round }
       Timeout := RemainingTime(EndTime, HasEnd);
       if HasEnd and (Timeout < 0) then
       begin
@@ -2882,16 +3046,19 @@ begin
         Fd := Ready[K].Key.Fd;
         if (Fd = StdinFd) and (FStdin <> nil) then
         begin
+          { never more than the pipe takes at once, or the write could block }
           Chunk := Copy(FInput, FInputOffset + 1, PIPE_BUF);
           try
             N := OsWrite(Fd, BytesOf(Chunk));
             Inc(FInputOffset, N);
+            { all sent: closing the pipe tells the child so }
             if FInputOffset >= Length(FInput) then
             begin
               Selector.Unregister(Fd);
               FStdin.Close;
             end;
           except
+            { the child does not read any more, which is no error }
             on E: EPyBrokenPipeError do
             begin
               Selector.Unregister(Fd);
@@ -2902,6 +3069,7 @@ begin
         else if (Fd = StdoutFd) or (Fd = StderrFd) then
         begin
           Data := OsRead(Fd, 32768);
+          { no data means that the child closed its end }
           if Data = nil then
           begin
             Selector.Unregister(Fd);
@@ -2910,6 +3078,7 @@ begin
             else
               FStderr.Close;
           end;
+          { collect the data; a timeout shows what there is so far }
           if Fd = StdoutFd then
           begin
             FOutBuff := FOutBuff + StrOf(Data);
@@ -2927,6 +3096,7 @@ begin
     Selector.Free;
   end;
 
+  { the pipes are closed, now wait for the end }
   if HasEnd then
     DoWait(True, RemainingTime(EndTime, True))
   else
@@ -2957,6 +3127,7 @@ begin
   end;
 end;
 
+{ a signal goes to the child only while its pid is surely its own }
 procedure TPopen.SendSignal(Sig: Integer);
 begin
   { bpo-38630: Polling reduces the risk of sending a signal to the wrong
@@ -2990,6 +3161,7 @@ end;
 
 { ---- functions ---- }
 
+{ runs the command and gives its return code }
 function Call(const AArgs: TSubprocessArgs; const Opt: TRunOptions): Int64;
 var
   P: TPopen;
@@ -3004,6 +3176,7 @@ begin
           Result := P.Wait;
       except
         { Including KeyboardInterrupt, wait handled that. }
+        { a timeout, for one: do not leave the child running }
         P.Kill;
         { We don't call p.wait() again as p.__exit__ does that for us. }
         raise;
@@ -3016,6 +3189,7 @@ begin
   end;
 end;
 
+{ like Call, but a code other than 0 is an error }
 function CheckCall(const AArgs: TSubprocessArgs;
   const Opt: TRunOptions): Int64;
 var
@@ -3027,6 +3201,7 @@ begin
   Result := 0;
 end;
 
+{ the output as the result; both options below are set here }
 function CheckOutput(const AArgs: TSubprocessArgs;
   const Opt: TRunOptions): string;
 var
@@ -3050,6 +3225,7 @@ begin
   end;
 end;
 
+{ runs the command and collects everything about it }
 function Run(const AArgs: TSubprocessArgs;
   const Opt: TRunOptions): TCompletedProcess;
 var
@@ -3059,6 +3235,7 @@ var
   RetCode: Int64;
 begin
   O := Opt.Popen;
+  { input needs a pipe to go through }
   if Opt.HasInput then
   begin
     if O.Stdin.Kind <> skNone then
@@ -3067,6 +3244,7 @@ begin
     O.Stdin := StdPipe;
   end;
 
+  { capture_output is short for two pipes }
   if Opt.CaptureOutput then
   begin
     if (O.Stdout.Kind <> skNone) or (O.Stderr.Kind <> skNone) then
@@ -3076,6 +3254,7 @@ begin
     O.Stderr := StdPipe;
   end;
 
+  { the child is killed on any error, and waited for in all cases }
   P := TPopen.Create(AArgs, O);
   try
     try
@@ -3114,12 +3293,14 @@ begin
       end;
       P.Poll;
       RetCode := P.ReturnCode;
+      { the exception carries the output as well }
       if Opt.Check and (RetCode <> 0) then
         raise ECalledProcessError.CreateOutput(RetCode, P.Args,
           Res.HasStdout, Res.Stdout, Res.HasStderr, Res.Stderr, P.TextMode);
     finally
       P.ExitContext;
     end;
+    { the caller frees the result }
     Result := TCompletedProcess.Create(P.Args, RetCode);
     Result.Stdout := Res.Stdout;
     Result.HasStdout := Res.HasStdout;
@@ -3131,6 +3312,7 @@ begin
   end;
 end;
 
+{ quotes the arguments as the C library of Microsoft reads them back }
 function List2Cmdline(const Seq: array of string): string;
 var
   I, K: Integer;
@@ -3146,12 +3328,14 @@ begin
   for I := 0 to High(Seq) do
   begin
     Arg := Seq[I];
+    { backslashes wait here until it is known what follows them }
     BsBuf := '';
 
     { Add a space to separate this argument from the others }
     if I > 0 then
       Result := Result + ' ';
 
+    { only blanks, tabs and empty arguments need quotes }
     NeedQuote := (Pos(' ', Arg) > 0) or (Pos(#9, Arg) > 0) or (Arg = '');
     if NeedQuote then
       Result := Result + '"';
@@ -3162,6 +3346,7 @@ begin
       if C = '\' then
         { Don't know if we need to double yet. }
         BsBuf := BsBuf + C
+      { a quote needs a backslash, and those before it must be doubled }
       else if C = '"' then
       begin
         { Double backslashes. }
@@ -3185,6 +3370,7 @@ begin
     if BsBuf <> '' then
       Result := Result + BsBuf;
 
+    { those before the closing quote are doubled as well }
     if NeedQuote then
     begin
       Result := Result + BsBuf;
@@ -3193,6 +3379,7 @@ begin
   end;
 end;
 
+{ runs a command in the shell; output and errors go together }
 function GetStatusOutput(const Cmd: string; const Encoding: string;
   const Errors: string): TStatusOutput;
 var
@@ -3207,6 +3394,7 @@ begin
   O.Popen.HasEncoding := Encoding <> '';
   O.Popen.Errors := Errors;
   O.Popen.HasErrors := Errors <> '';
+  { a failing command is no error here, its code is part of the result }
   try
     Data := CheckOutput(ArgsOf(Cmd), O);
     Result.ExitCode := 0;
@@ -3217,11 +3405,13 @@ begin
       Result.ExitCode := E.ReturnCode;
     end;
   end;
+  { only the last line end is removed }
   if Copy(Data, Length(Data), 1) = #10 then
     SetLength(Data, Length(Data) - 1);
   Result.Output := Data;
 end;
 
+{ the output alone, without the code }
 function GetOutput(const Cmd: string; const Encoding: string;
   const Errors: string): string;
 begin
@@ -3230,6 +3420,7 @@ end;
 
 {$IFDEF UNIX}
 initialization
+  { learn the present handler by setting another, then put it back }
   InitCriticalSection(ActiveLock);
   { a Python process starts with SIGPIPE ignored }
   OldPipeAction := c_signal(C_SIGPIPE, C_SIG_IGN);

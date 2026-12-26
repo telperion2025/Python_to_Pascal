@@ -43,13 +43,16 @@ constructor TTkDialog.Create(AMaster: TMisc;
 var
   Cnf: TTkValue;
 begin
+  { the Tcl command makes the widget, so no Create here }
   CreateBare;
   Cnf := TkCnfMerge(Pairs);
   Setup(AMaster, Cnf);
+  { gives the number of the button that was pressed }
   FNum := FTk.GetInt(FTk.CallArray(TkConcat(['tk_dialog', FW,
     Cnf['title'], Cnf['text'], Cnf['bitmap'], Cnf['default']],
     Cnf['strings'].Items)));
   try
+    { most often it has gone already }
     FTk.Call(['destroy', FW]);
   except
     on ETclError do
