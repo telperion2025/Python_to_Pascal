@@ -23,7 +23,7 @@ uses
   Abc, ArgParse, ArrayX, Ast, AsyncNet, Asyncio, Fibers, Backtest, Base64X,
   BigNum, Binascii, Bisect, CMath, Calendar, Cmd, Code, Codecs,
   CollectionsX, ColorSys, ConfigParserX, ContextLib, ContextVars, Copy,
-  CopyReg, Csv, Curses, Dataclasses, DateTimeLocal, DateTimeX,
+  CopyReg, Csv, Curses, Dataclasses, DateTimeLocal, DateTimeTz, DateTimeX,
   Dbm, DecimalX, DiffLib, ChartData, Charts,
   ElemTree, Email, EmailAddr, Encodings, Enum, Expat, FactorAnalysis,
   FactorModels, Factors, FileCmp,
@@ -82,7 +82,7 @@ uses
   MsgPack, SnappyX, Lz4X, Arrow, Parquet, DeltaLake,
   Neighbors, DataPrep, StatsChecks,
   StatsCharts, TkForms, TkCharts,
-  ZipImport, ZoneInfo, DataModels, FakerX, ImageX, InvokeX, JsonSchemaX,
+  ZipImport, ZoneInfo, ZoneInfoTz, DataModels, FakerX, ImageX, InvokeX, JsonSchemaX,
   LisaLook, MarkdownX, PlotX, Postgres, PostgresTables, RedisX, RequestsX,
   SoupSelect, SoupX,
   TerminalX, TorchX, WebServerX, YamlX;

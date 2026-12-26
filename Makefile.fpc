@@ -45,6 +45,8 @@ units=units/fpc/Abc/Abc \
     units/fpc/DataPrep/DataPrep \
     units/fpc/Dataclasses/Dataclasses \
     units/fpc/DateTimeLocal/DateTimeLocal \
+    units/fpc/DateTimeTz/DateTimeTz \
+    units/fpc/DateTimeTz/ZoneInfoTz \
     units/fpc/DateTimeX/DateTimeX \
     units/fpc/Dbm/Dbm \
     units/fpc/DecimalX/DecimalX \
@@ -377,6 +379,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/DataPrep \
     -Fu./units/fpc/Dataclasses \
     -Fu./units/fpc/DateTimeLocal \
+    -Fu./units/fpc/DateTimeTz \
     -Fu./units/fpc/DateTimeX \
     -Fu./units/fpc/Dbm \
     -Fu./units/fpc/DecimalX \

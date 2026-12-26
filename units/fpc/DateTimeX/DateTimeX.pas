@@ -10,7 +10,8 @@ unit DateTimeX;
 
   Scope / adaptations:
     - Naive and fixed-offset timezones only (timezone(timedelta) without
-      a name); tzinfo subclasses and DST rules live in ZoneInfo. A
+      a name); tzinfo subclasses, names, fold and times with a zone are
+      in the unit DateTimeTz, and DST rules live in ZoneInfo. A
       fixed offset is OffsetSeconds plus OffsetMicroseconds (same sign),
       so offsets such as +05:30:15.5 round-trip as in CPython.
     - timedelta arithmetic follows the C module exactly: totals go
@@ -217,12 +218,28 @@ function TimedeltaAbs(const A: TTimedelta): TTimedelta;
 function TimedeltaMulInt(const A: TTimedelta; N: Int64): TTimedelta;
 function TimedeltaMulFloat(const A: TTimedelta; F: Double): TTimedelta;
 function TimedeltaDivFloat(const A: TTimedelta; F: Double): TTimedelta;
+{ timedelta(days=..., hours=...) with floats, in the order of Python }
+function TimedeltaMakeFloat(Days, Seconds, Microseconds: Double;
+  Milliseconds: Double = 0; Minutes: Double = 0; Hours: Double = 0;
+  Weeks: Double = 0): TTimedelta;
+{ td / int, td // int, td // td, td % td and td / td. A quotient beyond
+  Int64 raises; Python has integers of any size. }
+function TimedeltaDivInt(const A: TTimedelta; N: Int64): TTimedelta;
+function TimedeltaFloorDivInt(const A: TTimedelta; N: Int64): TTimedelta;
+function TimedeltaFloorDiv(const A, B: TTimedelta): Int64;
+function TimedeltaMod(const A, B: TTimedelta): TTimedelta;
+function TimedeltaDivide(const A, B: TTimedelta): Double;
 function TimedeltaTotalSeconds(const A: TTimedelta): Double;
 function TimedeltaCompare(const A, B: TTimedelta): Integer;
 function TimedeltaToString(const A: TTimedelta): string;
 function TimedeltaRepr(const A: TTimedelta): string;
 
 { ---- timezone ---- }
+{ an offset as isoformat() and strftime's %z write it: +01:00 }
+function FormatUtcOffset(const Offset: TTimedelta;
+  const Sep: string): string;
+{ raises the error of timezone() if Offset is not within a day }
+procedure CheckUtcOffset(const Offset: TTimedelta);
 function TimezoneOffsetSeconds(OffsetSeconds: Integer): Integer;
 function UtcOffset: Integer;
 
@@ -794,27 +811,30 @@ begin
   Result := MulDivFloat(A, F, 1);
 end;
 
-{ total_seconds(): microseconds / 10**6 as a correctly rounded int true
-  division (long_true_divide). }
-function TimedeltaTotalSeconds(const A: TTimedelta): Double;
+{ long_true_divide: N / D, correctly rounded }
+function TrueDivide(const N, D: TBigNum): Double;
 var
-  Us, Q, R, Mant, Rest, Half, Q2, R2: TBigNum;
-  Small: Int64;
-  L, Drop, Cmp: Integer;
-  Neg: Boolean;
+  Q, R, Mant, Rest, Half, Q2, R2: TBigNum;
+  SmallN, SmallD: Int64;
+  L, Shift, Drop, Cmp: Integer;
 begin
-  Us := DeltaToMicroseconds(A);
-  if BigTryToInt64(Us, Small) and (Small > -(Int64(1) shl 53)) and
-      (Small < (Int64(1) shl 53)) then
+  if BigIsZero(D) then
+    { DOWNPORT: raise -> error code }
+    raise EDateTimeError.Create('division by zero');
+  if BigTryToInt64(N, SmallN) and (Abs(SmallN) < (Int64(1) shl 53)) and
+      BigTryToInt64(D, SmallD) and (Abs(SmallD) < (Int64(1) shl 53)) then
   begin
     { Both operands are exact doubles, so IEEE division rounds once. }
-    Result := Double(Small) / 1000000.0;
+    Result := Double(SmallN) / Double(SmallD);
     Exit;
   end;
-  { too large for a double: do the division with big integers }
-  Neg := BigSign(Us) < 0;
-  { 64 more bits, so there is enough to round }
-  BigFloorDivMod(BigShl(BigAbs(Us), 64), BigFromInt64(1000000), Q, R);
+  { nothing to divide }
+  if BigIsZero(N) then
+    Exit(0);
+  { too large for a double: do the division with big integers. With these
+    additional bits there is enough to round. }
+  Shift := 64 + BigBitLength(D);
+  BigFloorDivMod(BigShl(BigAbs(N), UInt32(Shift)), BigAbs(D), Q, R);
   L := BigBitLength(Q);
   { a double holds 53 bits }
   Drop := L - 53;
@@ -835,13 +855,147 @@ begin
   end;
   if Cmp > 0 then
     Mant := BigAdd(Mant, BigFromInt64(1));
-  { put the 64 bits and the cut ones back into the exponent }
-  Result := LdExp(Double(BigToInt64(Mant)), Drop - 64);
-  if Neg then
+  { put the additional bits and the cut ones back into the exponent }
+  Result := LdExp(Double(BigToInt64(Mant)), Drop - Shift);
+  if (BigSign(N) < 0) <> (BigSign(D) < 0) then
     Result := -Result;
 end;
 
-{ delta_str }
+{ total_seconds(): microseconds / 10**6 }
+function TimedeltaTotalSeconds(const A: TTimedelta): Double;
+begin
+  Result := TrueDivide(DeltaToMicroseconds(A), BigFromInt64(1000000));
+end;
+
+function TimedeltaDivide(const A, B: TTimedelta): Double;
+begin
+  Result := TrueDivide(DeltaToMicroseconds(A), DeltaToMicroseconds(B));
+end;
+
+{ the integer in F, which has no fraction }
+function BigOfWhole(F: Double): TBigNum;
+var
+  Den: TBigNum;
+begin
+  if IsNan(F) then
+    { DOWNPORT: raise -> error code }
+    raise EDateTimeError.Create('cannot convert float NaN to integer');
+  if IsInfinite(F) then
+    { DOWNPORT: raise -> error code }
+    raise EDateTimeError.Create('cannot convert float infinity to integer');
+  FloatAsIntegerRatio(F, Result, Den);
+end;
+
+{ delta_new }
+function TimedeltaMakeFloat(Days, Seconds, Microseconds, Milliseconds,
+  Minutes, Hours, Weeks: Double): TTimedelta;
+var
+  Sum: TBigNum;
+  { the parts of a microsecond }
+  LeftOver: Double;
+
+  { adds Num units of Factor microseconds }
+  procedure Accum(Num: Double; Factor: Int64);
+  var
+    Whole, Part: Double;
+  begin
+    { this raises for NaN and infinity, which have no parts }
+    if IsNan(Num) or IsInfinite(Num) then
+      BigOfWhole(Num);
+    Whole := Int(Num);
+    Part := Num - Whole;
+    Sum := BigAdd(Sum, BigMul(BigOfWhole(Whole), BigFromInt64(Factor)));
+    if Part = 0 then
+      Exit;
+    Part := Double(Factor) * Part;
+    Whole := Int(Part);
+    LeftOver := LeftOver + (Part - Whole);
+    Sum := BigAdd(Sum, BigOfWhole(Whole));
+  end;
+
+var
+  WholeUs, IsOdd: Double;
+  Q, R: TBigNum;
+begin
+  Sum := BigZero;
+  LeftOver := 0;
+  Accum(Microseconds, 1);
+  Accum(Milliseconds, 1000);
+  Accum(Seconds, 1000000);
+  Accum(Minutes, 60000000);
+  Accum(Hours, Int64(3600) * 1000000);
+  Accum(Days, Int64(86400) * 1000000);
+  Accum(Weeks, Int64(604800) * 1000000);
+  if LeftOver <> 0 then
+  begin
+    { half away from zero, as round() of C }
+    WholeUs := Int(LeftOver);
+    if Abs(LeftOver - WholeUs) >= 0.5 then
+      if LeftOver > 0 then
+        WholeUs := WholeUs + 1
+      else
+        WholeUs := WholeUs - 1;
+    if Abs(WholeUs - LeftOver) = 0.5 then
+    begin
+      { just half: the sum has to become even }
+      BigFloorDivMod(Sum, BigFromInt64(2), Q, R);
+      IsOdd := 0;
+      if not BigIsZero(R) then
+        IsOdd := 1;
+      WholeUs := (LeftOver + IsOdd) * 0.5;
+      if WholeUs >= 0 then
+        WholeUs := Int(WholeUs + 0.5)
+      else
+        WholeUs := Int(WholeUs - 0.5);
+      WholeUs := 2 * WholeUs - IsOdd;
+    end;
+    Sum := BigAdd(Sum, BigOfWhole(WholeUs));
+  end;
+  Result := MicrosecondsToDelta(Sum);
+end;
+
+function TimedeltaDivInt(const A: TTimedelta; N: Int64): TTimedelta;
+begin
+  Result := MicrosecondsToDelta(DivideNearest(DeltaToMicroseconds(A),
+    BigFromInt64(N)));
+end;
+
+{ the microseconds of A divided by D }
+procedure FloorDivMod(const A: TTimedelta; const D: TBigNum;
+  out Q, R: TBigNum);
+begin
+  if BigIsZero(D) then
+    { DOWNPORT: raise -> error code }
+    raise EDateTimeError.Create('integer division or modulo by zero');
+  BigFloorDivMod(DeltaToMicroseconds(A), D, Q, R);
+end;
+
+function TimedeltaFloorDivInt(const A: TTimedelta; N: Int64): TTimedelta;
+var
+  Q, R: TBigNum;
+begin
+  FloorDivMod(A, BigFromInt64(N), Q, R);
+  Result := MicrosecondsToDelta(Q);
+end;
+
+function TimedeltaFloorDiv(const A, B: TTimedelta): Int64;
+var
+  Q, R: TBigNum;
+begin
+  FloorDivMod(A, DeltaToMicroseconds(B), Q, R);
+  if not BigTryToInt64(Q, Result) then
+    { DOWNPORT: raise -> error code }
+    raise EDateTimeError.Create('the quotient is too large for Int64');
+end;
+
+function TimedeltaMod(const A, B: TTimedelta): TTimedelta;
+var
+  Q, R: TBigNum;
+begin
+  FloorDivMod(A, DeltaToMicroseconds(B), Q, R);
+  Result := MicrosecondsToDelta(R);
+end;
+
 function TimedeltaToString(const A: TTimedelta): string;
 var
   Us, Seconds, Minutes, Hours: Int64;
@@ -954,6 +1108,28 @@ begin
     Result := Result + Sep + PadNum(Seconds, 2) + '.' + PadNum(Us, 6)
   else if Seconds <> 0 then
     Result := Result + Sep + PadNum(Seconds, 2);
+end;
+
+function DeltaUs(const A: TTimedelta): Int64;
+begin
+  Result := (A.Days * 86400 + A.Seconds) * 1000000 + A.Microseconds;
+end;
+
+function FormatUtcOffset(const Offset: TTimedelta;
+  const Sep: string): string;
+begin
+  Result := FormatOffset(DeltaUs(Offset), Sep);
+end;
+
+procedure CheckUtcOffset(const Offset: TTimedelta);
+begin
+  { many days would not fit into Int64 }
+  if Abs(Offset.Days) > 2 then
+    { DOWNPORT: raise -> error code }
+    raise EDateTimeError.Create('offset must be a timedelta strictly ' +
+      'between -timedelta(hours=24) and timedelta(hours=24), not ' +
+      TimedeltaRepr(Offset) + '.');
+  CheckTimezoneOffset(DeltaUs(Offset));
 end;
 
 { timezone_str for a nameless fixed offset }
