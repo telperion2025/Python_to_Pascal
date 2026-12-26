@@ -595,6 +595,43 @@ begin
   end;
 end;
 
+type
+  TCodecAlias = record
+    Alias, Name: string;
+  end;
+
+const
+  { the entries of encodings/aliases.py, and the modules of that package, that
+    the codecs of this unit do not name themselves. The charmap codec without
+    a table is latin-1 }
+  MORE_ALIASES: array[0..25] of TCodecAlias = (
+    (Alias: 'ansi_x3.4_1986'; Name: 'ascii'),
+    (Alias: 'ansi_x3_4_1968'; Name: 'ascii'),
+    (Alias: 'cp367'; Name: 'ascii'),
+    (Alias: 'csascii'; Name: 'ascii'),
+    (Alias: 'ibm367'; Name: 'ascii'),
+    (Alias: 'iso_646.irv_1991'; Name: 'ascii'),
+    (Alias: 'iso_ir_6'; Name: 'ascii'),
+    (Alias: 'us'; Name: 'ascii'),
+    (Alias: '1252'; Name: 'cp1252'),
+    (Alias: 'charmap'; Name: 'latin-1'),
+    (Alias: 'base64_codec'; Name: 'base64'),
+    (Alias: 'bz2_codec'; Name: 'bz2'),
+    (Alias: 'hex_codec'; Name: 'hex'),
+    (Alias: 'quopri_codec'; Name: 'quopri'),
+    (Alias: 'quoted_printable'; Name: 'quopri'),
+    (Alias: 'quotedprintable'; Name: 'quopri'),
+    (Alias: 'uu_codec'; Name: 'uu'),
+    (Alias: 'zip'; Name: 'zlib'),
+    (Alias: 'zlib_codec'; Name: 'zlib'),
+    (Alias: 'u7'; Name: 'utf-7'),
+    (Alias: 'unicode_1_1_utf_7'; Name: 'utf-7'),
+    (Alias: 'unicodebigunmarked'; Name: 'utf-16-be'),
+    (Alias: 'unicodelittleunmarked'; Name: 'utf-16-le'),
+    (Alias: 'utf'; Name: 'utf-8'),
+    (Alias: 'utf8_ucs2'; Name: 'utf-8'),
+    (Alias: 'utf8_ucs4'; Name: 'utf-8'));
+
 function LookupCodec(const Name: string): TCodec;
 var
   Norm, Flat: string;
@@ -613,6 +650,12 @@ begin
       if NormalizeEncodingName(Aliases[J]) = Norm then
         Exit(GCodecs[I]);
   end;
+  { the other names in Python's table }
+  for I := 0 to High(MORE_ALIASES) do
+    if MORE_ALIASES[I].Alias = Norm then
+      for J := 0 to High(GCodecs) do
+        if GCodecs[J].Name = MORE_ALIASES[I].Name then
+          Exit(GCodecs[J]);
   { then the functions of the user }
   for I := 0 to High(GSearchFuncs) do
   begin

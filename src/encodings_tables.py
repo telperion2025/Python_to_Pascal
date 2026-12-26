@@ -35,7 +35,11 @@ palmos ptcp154 tis_620'''.split()
 
 # The other codecs the unit registers (canonical CodecInfo names).
 OTHER = ['punycode', 'idna', 'euc_jp', 'shift_jis', 'cp932', 'iso2022_jp',
-         'euc_kr', 'gb2312', 'gbk', 'big5', 'hz', 'johab']
+         'euc_kr', 'gb2312', 'gbk', 'big5', 'hz', 'johab', 'gb18030',
+         'cp949', 'cp950', 'big5hkscs', 'shift_jis_2004', 'euc_jis_2004',
+         'shift_jisx0213', 'euc_jisx0213', 'iso2022_kr', 'iso2022_jp_1',
+         'iso2022_jp_2', 'iso2022_jp_2004', 'iso2022_jp_3',
+         'iso2022_jp_ext']
 
 
 def table_name(canon):

@@ -96,16 +96,17 @@ var
 begin
   C := SocketX.CreateConnection('localhost', Port);
   try
-    if Data <> '' then
-      C.SendAllStr(Data);
-    C.Shutdown(SocketX.SHUT_WR);
     try
+      if Data <> '' then
+        C.SendAllStr(Data);
+      C.Shutdown(SocketX.SHUT_WR);
       { the server closes when it is done }
       while C.Recv(100) <> nil do
         ;
     except
-      { it did not read all of it }
-      on EPyConnectionResetError do ;
+      { it did not read all of it and has closed already, which can show at
+        any of these calls: reset, broken pipe or not connected }
+      on EPyOSError do ;
     end;
   finally
     C.Free;

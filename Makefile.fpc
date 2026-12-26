@@ -25,6 +25,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/CalendarLocale/CalendarLocale \
     units/fpc/Charts/ChartData \
     units/fpc/Charts/Charts \
+    units/fpc/CjkCodecs/CjkCodecs \
     units/fpc/Cmd/Cmd \
     units/fpc/Code/Code \
     units/fpc/Codecs/Codecs \
@@ -352,6 +353,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Calendar \
     -Fu./units/fpc/CalendarLocale \
     -Fu./units/fpc/Charts \
+    -Fu./units/fpc/CjkCodecs \
     -Fu./units/fpc/Cmd \
     -Fu./units/fpc/Code \
     -Fu./units/fpc/Codecs \
