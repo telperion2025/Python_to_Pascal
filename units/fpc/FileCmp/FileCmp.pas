@@ -437,7 +437,7 @@ begin
         Result := Result + '\' + Quote
       { control characters as hexadecimal numbers }
       else if Ord(S[I]) < 32 then
-        Result := Result + Format('\x%02x', [Ord(S[I])])
+        Result := Result + '\x' + LowerCase(IntToHex(Ord(S[I]), 2))
       else
         Result := Result + S[I];
     end;

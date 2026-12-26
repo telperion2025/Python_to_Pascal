@@ -448,6 +448,17 @@ begin
   Check(Caught and (Pos('No such file', EMsg) > 0),
     'missing file raises golden');
 
+  { a 32-bit real has its first byte in front, as everything in the file }
+  W := PlistLib.PlistLoadFromBytes(BytesFromHex('62706c6973743030' +
+    '223fc0000008000000000000010100000000000000010000000000000000' +
+    '000000000000000d'));
+  Check((W.Kind = pkFloat) and (W.FloatValue = 1.5), '32-bit real golden');
+  { the fraction of a second keeps the zeros at its start }
+  W := PlistLib.PlistDate('2020-01-01T00:00:00.050000Z');
+  CheckStr('2020-01-01T00:00:00.05Z', PlistLib.PlistLoadFromBytes(
+    PlistLib.PlistDumpToBytes(W, True, True)).DateValue,
+    'binary date with a small fraction');
+
   if TestFinish <> 0 then
     Halt(1);
 end.
