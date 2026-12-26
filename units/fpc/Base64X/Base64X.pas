@@ -22,8 +22,9 @@ unit Base64X;
       B85Encode/B85Decode transliterate _85encode + wrappers incl.
       foldspaces, wrapcol, pad, adobe framing and CPython error messages.
     - The legacy interface: EncodeBytes, DecodeBytes, and encode and
-      decode of files as EncodeStream and DecodeStream over TStream. The
-      command line (main) is not ported.
+      decode of files as EncodeStream and DecodeStream over TStream.
+    - The command line "python -m base64" is Base64Main, or Base64Output
+      over streams.
     - b64decode lenient mode reproduces binascii.a2b_base64 (CPython
       3.12) streaming semantics: non-alphabet bytes are discarded;
       '=' padding inside a quantum is skipped or completes it; once a
@@ -36,7 +37,7 @@ unit Base64X;
     - Errors map to EBase64Error at the same guard points, carrying
       CPython-style messages where the behaviour matches.
 
-  Layers: this unit is entirely portable core. Down-port seams:
+  Layers: portable core, but for the command line. Down-port seams:
     - exceptions -> error codes (raise sites are marked)
     - dynamic byte arrays (TByteArray) -> caller buffers + count
     - default arguments -> explicit routine variants }
@@ -93,7 +94,20 @@ function DecodeBytes(const S: string): TByteArray;
 procedure EncodeStream(Input, Output: TStream);
 procedure DecodeStream(Input, Output: TStream);
 
+{ main(), the command line: encodes or decodes the file of Args, or Input,
+  to Output. Prog is sys.argv[0], ErrorText what goes to standard error and
+  the result the exit status. An error in the data or in opening the file
+  is raised, as in Python. }
+function Base64Output(const Args: array of string; Input, Output: TStream;
+  out ErrorText: string; const Prog: string = 'base64.py'): Integer;
+{ main() itself, over standard input and output; it ends the program after
+  an error }
+procedure Base64Main;
+
 implementation
+
+uses
+  GetOptX, PyErrors, StringX;
 
 { the order of the characters gives their values }
 const
@@ -102,6 +116,7 @@ const
   B32HexAlphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUV';
   HexAlphabet = '0123456789ABCDEF';
 
+{ the 6 bits that a character stands for, or -1 }
 function B64Value(C: Char): Integer;
 begin
   if (C >= 'A') and (C <= 'Z') then
@@ -118,6 +133,7 @@ begin
     Result := -1;
 end;
 
+{ the 5 bits of a character, or -1; the alphabet is one of the two above }
 function B32Value(C: Char; const Alphabet: string): Integer;
 var
   I: Integer;
@@ -132,6 +148,7 @@ begin
     end;
 end;
 
+{ the 4 bits of a character, or -1 }
 function HexValue(C: Char): Integer;
 begin
   { binascii.unhexlify accepts only uppercase A-F; lowercase is valid
@@ -144,6 +161,7 @@ begin
     Result := -1;
 end;
 
+{ for one ASCII letter; all others stay }
 function UpperChar(C: Char): Char;
 begin
   if (C >= 'a') and (C <= 'z') then
@@ -193,6 +211,7 @@ begin
     if I + 1 < N then
       { the lower 4 bits of the second byte and the upper 2 of the third }
       Result := Result + B64Alphabet[(((B1 and 15) shl 2) or
+        { without a third byte its 2 bits are 0 }
         (B2 shr 6)) + 1]
     else
       { no second byte: the character is only padding }
@@ -339,6 +358,7 @@ begin    { streaming transliteration of binascii_a2b_base64 (3.12);
   Result := Out;
 end;
 
+{ the lenient way: characters outside the alphabet are skipped }
 function B64Decode(const S: string): TByteArray;
 begin
   Result := B64DecodeCore(S, False);
@@ -356,6 +376,7 @@ begin
   Result := B64DecodeCore(T, False);
 end;
 
+{ the strict way of binascii, with validate=True }
 function B64DecodeStrict(const S: string): TByteArray;
 begin
   Result := B64DecodeCore(S, True);
@@ -372,6 +393,7 @@ begin
   Result := B64DecodeCore(T, True);
 end;
 
+{ the two standard names for the usual alphabet }
 function StandardB64Encode(const Data: TByteArray): string;
 begin
   Result := B64Encode(Data);
@@ -382,6 +404,7 @@ begin
   Result := B64Decode(S);
 end;
 
+{ for names of files and web addresses, where + and / have a meaning }
 function UrlsafeB64Encode(const Data: TByteArray): string;
 begin
   Result := B64EncodeAlt(Data, '-_');
@@ -444,11 +467,13 @@ begin
   end;
 end;
 
+{ the usual alphabet: letters first, then 2 to 7 }
 function B32Encode(const Data: TByteArray): string;
 begin
   Result := B32EncodeCore(Data, B32Alphabet);
 end;
 
+{ the extended hex alphabet, which keeps the sort order of the data }
 function B32HexEncode(const Data: TByteArray): string;
 begin
   Result := B32EncodeCore(Data, B32HexAlphabet);
@@ -481,6 +506,7 @@ begin    { raise sites marked }
     raise EBase64Error.Create('Incorrect padding');
 
   L := Length(T);
+  { the text without its padding }
   Data := T;
   { count the padding at the end }
   while (Length(Data) > 0) and (Data[Length(Data)] = '=') do
@@ -567,11 +593,13 @@ begin
   Result := '';
   for I := 0 to Length(Data) - 1 do
   begin
+    { the upper half of the byte, then the lower half }
     Result := Result + HexAlphabet[(Data[I] shr 4) + 1];
     Result := Result + HexAlphabet[(Data[I] and 15) + 1];
   end;
 end;
 
+{ the way back; CaseFold also takes small letters }
 function B16Decode(const S: string; CaseFold: Boolean): TByteArray;
 var
   T: string;
@@ -585,6 +613,7 @@ begin    { raise sites marked }
   for I := 1 to Length(T) do
     if HexValue(T[I]) < 0 then
       raise EBase64Error.Create('Non-base16 digit found');
+  { half a byte is left over }
   if (Length(T) mod 2) <> 0 then
     raise EBase64Error.Create('Odd-length string');
   SetLength(Out, Length(T) div 2);
@@ -618,6 +647,7 @@ var
   I: Integer;
   W2: UInt32;
 begin
+  { work on a copy }
   W2 := W;
   { the last digit comes out first }
   for I := 4 downto 0 do
@@ -647,9 +677,11 @@ begin
     Buf[I] := Data[I];
   for I := N to High(Buf) do
     Buf[I] := 0;
+  { four bytes in each word }
   WordCount := Length(Buf) div 4;
   Chunks := nil;
   for I := 0 to WordCount - 1 do
+  { the first byte is the highest }
   begin
     W := (UInt32(Buf[4 * I]) shl 24) or (UInt32(Buf[4 * I + 1]) shl 16) or
       (UInt32(Buf[4 * I + 2]) shl 8) or UInt32(Buf[4 * I + 3]);
@@ -673,11 +705,13 @@ begin
     SetLength(Chunks[High(Chunks)],
       Length(Chunks[High(Chunks)]) - Padding);
   end;
+  { put the pieces together }
   Result := '';
   for I := 0 to High(Chunks) do
     Result := Result + Chunks[I];
 end;
 
+{ Adobe adds the marks around the text, WrapCol the longest line }
 function A85Encode(const Data: TByteArray; FoldSpaces: Boolean;
   WrapCol: Integer; Pad: Boolean; Adobe: Boolean): string;
 var
@@ -722,6 +756,7 @@ begin
     end;
     R := '';
     for I := 0 to High(Chunks) do
+    { a line end between the lines, not after the last one }
     begin
       if I > 0 then
         R := R + #10;
@@ -738,6 +773,7 @@ function AppendBytes(var Out: TByteArray; const B: array of Byte): Integer;
 var
   I: Integer;
 begin
+  { where the new bytes start }
   Result := Length(Out);
   SetLength(Out, Length(Out) + Length(B));
   for I := 0 to High(B) do
@@ -782,6 +818,7 @@ begin    { raise sites marked }
       C := Byte(Ord('u'));
     if (C >= Byte(Ord('!'))) and (C <= Byte(Ord('u'))) then
     begin
+      { one more digit of the group of five }
       SetLength(Curr, Length(Curr) + 1);
       Curr[High(Curr)] := C;
       if Length(Curr) = 5 then
@@ -815,6 +852,7 @@ begin    { raise sites marked }
       AppendBytes(Out, [$20, $20, $20, $20]);
     end
     else if Pos(Chr(C), IgnoreChars) > 0 then
+      { a character to skip }
       Continue
     else
       raise EBase64Error.CreateFmt('Non-Ascii85 digit found: %s', [Chr(C)]);
@@ -827,16 +865,19 @@ begin    { raise sites marked }
   Result := Out;
 end;
 
+{ the usual list: white space }
 function A85Decode(const S: string; FoldSpaces: Boolean; Adobe: Boolean): TByteArray;
 begin
   Result := A85DecodeIgnore(S, FoldSpaces, Adobe, ' ' + #9 + #10 + #13 + #11);
 end;
 
+{ the way of git and Mercurial, without any short form }
 function B85Encode(const Data: TByteArray; Pad: Boolean): string;
 begin
   Result := Encode85Core(Data, B85Alphabet, Pad, False, False);
 end;
 
+{ the value of a digit in base 85, or -1 }
 function B85Value(C: Char): Integer;
 var
   I: Integer;
@@ -864,6 +905,7 @@ begin    { raise sites marked }
   B := B + StringOfChar('~', Padding);
   Result := nil;
   I := 1;
+  { five digits at a time }
   while I <= Length(B) do
   begin
     Acc := 0;
@@ -876,6 +918,7 @@ begin    { raise sites marked }
       Acc := Acc * 85 + UInt64(V);
     end;
     if Acc > $FFFFFFFF then
+      { the place in the message counts from 0 }
       raise EBase64Error.CreateFmt('base85 overflow in hunk starting at byte %d',
         [I - 1]);
     WordBytes[0] := Byte((Acc shr 24) and $FF);
@@ -885,6 +928,7 @@ begin    { raise sites marked }
     AppendBytes(Result, WordBytes);
     Inc(I, 5);
   end;
+  { cut the bytes that came from the padding }
   if Padding > 0 then
     SetLength(Result, Length(Result) - Padding);
 end;
@@ -903,16 +947,19 @@ begin
   I := 0;
   while I < Length(Data) do
   begin
+    { one line of at most 57 bytes, which are 76 characters }
     Result := Result + B64Encode(Copy(Data, I, MAXBINSIZE)) + #10;
     Inc(I, MAXBINSIZE);
   end;
 end;
 
+{ the line ends in the text are skipped }
 function DecodeBytes(const S: string): TByteArray;
 begin
   Result := B64Decode(S);
 end;
 
+{ write the characters as they are }
 procedure WriteText(Output: TStream; const S: string);
 begin
   if S <> '' then
@@ -952,6 +999,7 @@ var
   var
     Data: TByteArray;
   begin
+    { the line end at its end is no base64 and is skipped }
     Data := B64Decode(Line);
     if Data <> nil then
       Output.WriteBuffer(Data[0], Length(Data));
@@ -963,6 +1011,7 @@ var
   var
     Part: string;
   begin
+    { the bytes from Start on }
     SetString(Part, PChar(@Buffer[Start]), Count);
     Line := Line + Part;
   end;
@@ -986,6 +1035,130 @@ begin
   { the last line has no line end }
   if Line <> '' then
     DecodeLine;
+end;
+
+{ ---- main ---- }
+
+{ open(Path, 'rb'). Not with PyIO: that needs the Codecs unit, and so
+  zlib1.dll on Windows, in every program that uses base64 }
+function OpenSource(const Path: string): THandle;
+const
+  { of a directory: IsADirectoryError, PermissionError on Windows }
+  DirError = {$IFDEF WINDOWS}13{$ELSE}21{$ENDIF};
+begin
+  if DirectoryExists(Path) then
+    { DOWNPORT: raise -> error code }
+    raise PyErrors.PyOSError(DirError, StringX.PythonReprStr(Path));
+  Result := FileOpen(Path, fmOpenRead or fmShareDenyNone);
+  if Result = THandle(-1) then
+    { DOWNPORT: raise -> error code }
+{$IFDEF WINDOWS}
+    { open() of Python gives the errno, not the Windows code }
+    raise PyErrors.PyOSError(PyTypes.PyWinErrToErrno(GetLastOSError),
+      StringX.PythonReprStr(Path));
+{$ELSE}
+    raise PyErrors.PyLastOSError(StringX.PythonReprStr(Path));
+{$ENDIF}
+end;
+
+{ what the command line of base64.py does, with the streams as parameters }
+function Base64Output(const Args: array of string; Input, Output: TStream;
+  out ErrorText: string; const Prog: string): Integer;
+var
+  Opts: TOptPairArray;
+  Opt: TOptPair;
+  Rest: TStringArray;
+  Usage: string;
+  Decoding: Boolean;
+  Source: THandleStream;
+begin
+  Result := 0;
+  ErrorText := '';
+  Usage := 'usage: ' + Prog + ' [-h|-d|-e|-u] [file|-]'#10 +
+    '        -h: print this help message and exit'#10 +
+    '        -d, -u: decode'#10 +
+    '        -e: encode (default)'#10;
+  try
+    Opts := GetOptX.GetOpt(Args, 'hdeu', [], Rest);
+  except
+    on E: EGetoptError do
+    begin
+      { a wrong option: the message and how to use it }
+      ErrorText := E.Message + #10 + Usage;
+      Exit(2);
+    end;
+  end;
+  Decoding := False;
+  for Opt in Opts do
+    { the last one of -e, -d and -u counts }
+    case Opt.Name of
+      '-e': Decoding := False;
+      '-d', '-u': Decoding := True;
+      '-h':
+        begin
+          WriteText(Output, Usage);
+          Exit;
+        end;
+    end;
+  Source := nil;
+  try
+    { a file name; a dash means the input that was given }
+    if (Length(Rest) > 0) and (Rest[0] <> '-') then
+    begin
+      Source := THandleStream.Create(OpenSource(Rest[0]));
+      Input := Source;
+    end;
+    if Decoding then
+      DecodeStream(Input, Output)
+    else
+      EncodeStream(Input, Output);
+  finally
+    { only a file opened here is closed here }
+    if Source <> nil then
+      FileClose(Source.Handle);
+    Source.Free;
+  end;
+end;
+
+{ the same with the real command line }
+procedure Base64Main;
+var
+  Args: TStringArray;
+  Input, Output: THandleStream;
+  ErrorText: string;
+  I, Code: Integer;
+begin
+  Args := nil;
+  SetLength(Args, ParamCount);
+  { the parameters without the name of the program }
+  for I := 1 to ParamCount do
+    Args[I - 1] := ParamStr(I);
+  Input := THandleStream.Create(StdInputHandle);
+  Output := THandleStream.Create(StdOutputHandle);
+  try
+    try
+      Code := Base64Output(Args, Input, Output, ErrorText, ParamStr(0));
+    except
+      on E: EBase64Error do
+      begin
+        { as the last line of a Python traceback }
+        ErrorText := 'binascii.Error: ' + E.Message + #10;
+        Code := 1;
+      end;
+      on E: EPyError do
+      begin
+        ErrorText := E.PyName + ': ' + E.Message + #10;
+        Code := 1;
+      end;
+    end;
+  finally
+    Output.Free;
+    Input.Free;
+  end;
+  Write(ErrOutput, ErrorText);
+  { end the program with this code }
+  if Code <> 0 then
+    Halt(Code);
 end;
 
 end.

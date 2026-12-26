@@ -15,9 +15,10 @@ unit Netrc;
     for missing parts).
   - The default ~/.netrc path uses HOME via SysUtils; the
     POSIX security check runs for the default file only.
-  - No UTF-8-decode fallback: file bytes are used as-is
-    (CPython retries with the locale encoding on decode
-    errors; observable only for non-UTF-8 files).
+  - A file that is not UTF-8 is read again in the encoding of
+    the locale (PyIO.DefaultEncoding), as in CPython; when it
+    is not in that either, the error is the
+    ECodecsUnicodeDecodeError of the Codecs unit.
   - Missing files raise ENetrcError with an errno-style
     message instead of OSError.
   - Pascal-ergonomic addition: TNetrc.CreateFromText parses
@@ -83,10 +84,11 @@ type
 
 implementation
 
-{$IFDEF UNIX}
 uses
-  BaseUnix, UnixType, PyErrors, PwdX;
+{$IFDEF UNIX}
+  BaseUnix, UnixType, PyErrors, PwdX,
 {$ENDIF}
+  Codecs, PyIO;
 
 { ---- helpers ---- }
 
@@ -98,11 +100,13 @@ var
   I, J: Integer;
 begin
   SetLength(Result, Length(S));
+  { I reads and J writes }
   J := 0;
   I := 1;
   while I <= Length(S) do
   begin
     Inc(J);
+    { CR, or CR and LF: one LF }
     if S[I] = #13 then
     begin
       Result[J] := #10;
@@ -113,18 +117,22 @@ begin
       Result[J] := S[I];
     Inc(I);
   end;
+  { cut off what was not used }
   SetLength(Result, J);
 end;
 
+{ the text of a file, as Unicode in UTF-8 }
 function ReadWholeFile(const FileName: string): string;
 var
   FS: TFileStream;
-  Bytes: array of Byte;
+  Bytes: TByteArray;
   N: Integer;
 begin
+  Bytes := nil;
   FS := TFileStream.Create(FileName, fmOpenRead);
   try
     SetLength(Bytes, FS.Size);
+    { an empty array has no first item }
     if FS.Size > 0 then
     begin
       N := FS.Read(Bytes[0], FS.Size);
@@ -133,23 +141,30 @@ begin
   finally
     FS.Free;
   end;
-  SetLength(Result, Length(Bytes));
-  if Length(Bytes) > 0 then
-    Move(Bytes[0], Result[1], Length(Bytes));
+  { UTF-8 first, then the encoding of the system, as netrc does }
+  try
+    Result := Codecs.CodecDecodeBytes(Bytes, 'utf-8');
+  except
+    on ECodecsUnicodeDecodeError do
+      Result := Codecs.CodecDecodeBytes(Bytes, PyIO.DefaultEncoding);
+  end;
   Result := UniversalNewlines(Result);
 end;
 
+{ repr() of a text, for the messages }
 function PyReprStr(const S: string): string;
 var
   I: Integer;
   Quote: Char;
 begin
+  { single quotes, unless only the text itself has some }
   Quote := '''';
   if (Pos('''', S) > 0) and (Pos('"', S) = 0) then
     Quote := '"';
   Result := Quote;
   for I := 1 to Length(S) do
   begin
+    { the characters with a short form }
     case S[I] of
       '\': Result := Result + '\\';
       #10: Result := Result + '\n';
@@ -158,6 +173,7 @@ begin
     else
       if S[I] = Quote then
         Result := Result + '\' + Quote
+      { other control characters }
       else if Ord(S[I]) < 32 then
         Result := Result + Format('\x%02x', [Ord(S[I])])
       else
@@ -169,6 +185,7 @@ end;
 
 { ---- error ---- }
 
+{ the message with the file name and the line, as Python prints it }
 constructor ENetrcParseError.Create(const Msg: string;
   const FileName: string; LineNo: Integer);
 var
@@ -191,12 +208,14 @@ end;
 
 { ---- lexer (transliterated _netrclex) ---- }
 
+{ cuts the text into words }
 type
   TNetrcLexer = class
   private
     FText: string;
     FPos: Integer;
     FLineNo: Integer;
+    { tokens that were given back }
     FPushback: TStringArray;
     function ReadChar: string;
     function IsWhitespace(const Ch: string): Boolean;
@@ -208,6 +227,7 @@ type
     property LineNo: Integer read FLineNo;
   end;
 
+{ lines count from 1 }
 constructor TNetrcLexer.Create(const Text: string);
 begin
   inherited Create;
@@ -217,36 +237,43 @@ begin
   FPushback := nil;
 end;
 
+{ the next character, or '' at the end }
 function TNetrcLexer.ReadChar: string;
 begin
   if FPos > Length(FText) then
     Exit('');
   Result := FText[FPos];
   Inc(FPos);
+  { count the lines on the way }
   if Result = #10 then
     Inc(FLineNo);
 end;
 
+{ only these four separate the words }
 function TNetrcLexer.IsWhitespace(const Ch: string): Boolean;
 begin
   Result := (Ch = #10) or (Ch = #9) or (Ch = #13) or
     (Ch = ' ');
 end;
 
+{ the next word, or '' at the end }
 function TNetrcLexer.GetToken: string;
 var
   Ch: string;
   I: Integer;
 begin
   Result := '';
+  { a token that was given back comes first }
   if Length(FPushback) > 0 then
   begin
     Result := FPushback[0];
+    { move the others up }
     for I := 0 to High(FPushback) - 1 do
       FPushback[I] := FPushback[I + 1];
     SetLength(FPushback, Length(FPushback) - 1);
     Exit;
   end;
+  { skip white space before the word }
   while True do
   begin
     Ch := ReadChar;
@@ -254,8 +281,10 @@ begin
       Exit(Result);
     if IsWhitespace(Ch) then
       Continue;
+    { a word in quotes may hold white space }
     if Ch = '"' then
     begin
+      { up to the closing quote }
       while True do
       begin
         Ch := ReadChar;
@@ -263,6 +292,7 @@ begin
           Exit(Result);
         if Ch = '"' then
           Exit(Result);
+        { the character after a backslash counts as it is }
         if Ch = '\' then
           Ch := ReadChar;
         Result := Result + Ch;
@@ -270,6 +300,7 @@ begin
     end
     else
     begin
+      { a plain word: up to the next white space }
       if Ch = '\' then
         Ch := ReadChar;
       Result := Result + Ch;
@@ -288,16 +319,19 @@ begin
   end;
 end;
 
+{ give a token back }
 procedure TNetrcLexer.PushToken(const Token: string);
 begin
   SetLength(FPushback, Length(FPushback) + 1);
   FPushback[High(FPushback)] := Token;
 end;
 
+{ the rest of the line with its line end; '' at the end of the text }
 function TNetrcLexer.ReadLineRaw: string;
 var
   Start: Integer;
 begin
+  { it goes by the text itself, so the line number stays, as in Python }
   Start := FPos;
   while (FPos <= Length(FText)) and (FText[FPos] <> #10) do
     Inc(FPos);
@@ -308,6 +342,7 @@ end;
 
 { ---- TNetrc ---- }
 
+{ empty lists; the other constructors fill them }
 constructor TNetrc.Create;
 begin
   inherited Create;
@@ -319,11 +354,13 @@ begin
   FMacroLines := nil;
 end;
 
+{ netrc(file) }
 constructor TNetrc.CreateFromFile(const FileName: string);
 var
   Text: string;
 begin
   Create;
+  { the message of FileNotFoundError }
   if not FileExists(FileName) then
     raise ENetrcError.Create(Format(
       '[Errno 2] No such file or directory: ''%s''',
@@ -332,6 +369,7 @@ begin
   ParseText(FileName, Text, False);
 end;
 
+{ netrc(): the file .netrc in the home directory }
 constructor TNetrc.CreateDefault;
 var
   FileName, Text: string;
@@ -344,9 +382,11 @@ begin
       '[Errno 2] No such file or directory: ''%s''',
       [FileName]));
   Text := ReadWholeFile(FileName);
+  { True asks for the check of owner and rights }
   ParseText(FileName, Text, True);
 end;
 
+{ for a text that is in memory already }
 constructor TNetrc.CreateFromText(const Text: string;
   const DisplayFileName: string);
 begin
@@ -354,12 +394,14 @@ begin
   ParseText(DisplayFileName, Text, False);
 end;
 
+{ hosts[Name] = (login, account, password) }
 procedure TNetrc.SetHost(const Name, Login, Account,
   Password: string);
 var
   I: Integer;
 begin
   for I := 0 to High(FHostNames) do
+    { a second entry replaces the first }
     if FHostNames[I] = Name then
     begin
       FHostLogin[I] := Login;
@@ -367,6 +409,7 @@ begin
       FHostPassword[I] := Password;
       Exit;
     end;
+  { a new one goes to the end }
   SetLength(FHostNames, Length(FHostNames) + 1);
   SetLength(FHostLogin, Length(FHostLogin) + 1);
   SetLength(FHostAccount, Length(FHostAccount) + 1);
@@ -377,6 +420,7 @@ begin
   FHostPassword[High(FHostPassword)] := Password;
 end;
 
+{ macros[Name] = [] }
 procedure TNetrc.ResetMacro(const Name: string);
 var
   I: Integer;
@@ -393,6 +437,7 @@ begin
   FMacroLines[High(FMacroLines)] := nil;
 end;
 
+{ macros[Name].append(Line) }
 procedure TNetrc.AddMacroLine(const Name, Line: string);
 var
   I: Integer;
@@ -419,6 +464,7 @@ begin
 end;
 {$ENDIF}
 
+{ a file with passwords must belong to the user, and nobody else may read it }
 procedure TNetrc.SecurityCheck(const FileName: string;
   DefaultNetrc: Boolean; const Login: string);
 {$IFDEF UNIX}
@@ -427,18 +473,22 @@ var
   Rc: cint;
 {$ENDIF}
 begin
+  { only for the file in the home directory }
   if not DefaultNetrc then
     Exit;
+  { this login has no secret }
   if Login = 'anonymous' then
     Exit;
   {$IFDEF UNIX}
   Rc := FpStat(FileName, St);
+  { the file is gone: nothing to check }
   if Rc <> 0 then
     Exit;
   if St.st_uid <> FpGetuid then
     raise ENetrcParseError.Create(Format(
       '~/.netrc file owner (%s, %s) does not match current user',
       [OwnerName(St.st_uid), OwnerName(FpGetuid)]));
+  { any right for the group or for others }
   if (St.st_mode and (S_IRWXG or S_IRWXO)) <> 0 then
     raise ENetrcParseError.Create(
       '~/.netrc access too permissive: access permissions ' +
@@ -446,6 +496,7 @@ begin
   {$ENDIF}
 end;
 
+{ the parser: entries at the top, each with its own words }
 procedure TNetrc.ParseText(const DisplayFile: string;
   const Text: string; DefaultNetrc: Boolean);
 var
@@ -455,12 +506,16 @@ var
 begin
   Lexer := TNetrcLexer.Create(Text);
   try
+    { one entry each time round }
     while True do
     begin
       SavedLineno := Lexer.LineNo;
       Toplevel := Lexer.GetToken;
+      { the end of the text }
       if Toplevel = '' then
         Break;
+      { a comment; its rest is skipped only when # stands alone, as in Python
+        }
       if Toplevel[1] = '#' then
       begin
         if (Lexer.LineNo = SavedLineno) and
@@ -468,6 +523,7 @@ begin
           Lexer.ReadLineRaw;
         Continue;
       end;
+      { machine NAME, default, or macdef NAME }
       if Toplevel = 'machine' then
         EntryName := Lexer.GetToken
       else if Toplevel = 'default' then
@@ -476,9 +532,11 @@ begin
       begin
         EntryName := Lexer.GetToken;
         ResetMacro(EntryName);
+        { the lines of the macro, up to an empty line }
         while True do
         begin
           Line := Lexer.ReadLineRaw;
+          { the text ended first }
           if Line = '' then
             raise ENetrcParseError.Create(
               'Macro definition missing null line terminator.',
@@ -500,16 +558,20 @@ begin
       Login := '';
       Account := '';
       Password := '';
+      { the words of this machine }
       while True do
       begin
         PrevLineno := Lexer.LineNo;
         Tt := Lexer.GetToken;
+        { a comment here; skip the rest of the line, if it was not read
+          already }
         if (Tt <> '') and (Tt[1] = '#') then
         begin
           if Lexer.LineNo = PrevLineno then
             Lexer.ReadLineRaw;
           Continue;
         end;
+        { the next entry starts: keep this one and give the word back }
         if (Tt = '') or (Tt = 'machine') or
           (Tt = 'default') or (Tt = 'macdef') then
         begin
@@ -517,6 +579,7 @@ begin
           Lexer.PushToken(Tt);
           Break;
         end
+        { user is another name for login }
         else if (Tt = 'login') or (Tt = 'user') then
           Login := Lexer.GetToken
         else if Tt = 'account' then
@@ -528,6 +591,7 @@ begin
             'bad follower token %s', [PyReprStr(Tt)]),
             DisplayFile, Lexer.LineNo);
       end;
+      { checked after each entry, with its login }
       SecurityCheck(DisplayFile, DefaultNetrc, Login);
     end;
   finally
@@ -535,6 +599,7 @@ begin
   end;
 end;
 
+{ authenticators(): False stands for None }
 function TNetrc.Authenticators(const Host: string;
   out Login, Account, Password: string): Boolean;
 var
@@ -543,6 +608,7 @@ begin
   Login := '';
   Account := '';
   Password := '';
+  { the machine itself }
   for I := 0 to High(FHostNames) do
     if FHostNames[I] = Host then
     begin
@@ -551,6 +617,7 @@ begin
       Password := FHostPassword[I];
       Exit(True);
     end;
+  { else the entry for all others }
   for I := 0 to High(FHostNames) do
     if FHostNames[I] = 'default' then
     begin
@@ -562,6 +629,7 @@ begin
   Result := False;
 end;
 
+{ the lists, by number }
 function TNetrc.HostCount: Integer;
 begin
   Result := Length(FHostNames);
@@ -584,18 +652,22 @@ end;
 
 function TNetrc.MacroLinesAt(Index: Integer): TStringArray;
 begin
+  { a copy, so the caller cannot change the macro }
   Result := Copy(FMacroLines[Index]);
 end;
 
+{ repr(): the entries written as a netrc file }
 function TNetrc.ToNetrcText: string;
 var
   I, J: Integer;
 begin
   Result := '';
+  { one block for each machine }
   for I := 0 to High(FHostNames) do
   begin
     Result := Result + Format('machine %s'#10#9'login %s'#10,
       [FHostNames[I], FHostLogin[I]]);
+    { only when there is one }
     if FHostAccount[I] <> '' then
       Result := Result + Format(#9'account %s'#10,
         [FHostAccount[I]]);
@@ -606,8 +678,10 @@ begin
   begin
     Result := Result + Format('macdef %s'#10,
       [FMacroNames[I]]);
+    { the lines still have their line ends }
     for J := 0 to High(FMacroLines[I]) do
       Result := Result + FMacroLines[I][J];
+    { the empty line that ends a macro }
     Result := Result + #10;
   end;
 end;

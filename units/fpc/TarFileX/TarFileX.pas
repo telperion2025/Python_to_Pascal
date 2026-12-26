@@ -33,9 +33,12 @@ unit TarFileX;
     not emitted.
   - os.path.realpath(strict=ALLOW_MISSING) is translated from
     posixpath for POSIX hosts; on Windows it falls back to abspath.
-  - TarInfo.tarfile and the main() command line are not ported. }
+  - TarInfo.tarfile is not ported.
+  - The command line "python -m tarfile" is TarFileMain, or
+    TarFileCommand, which gives the texts. }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 interface
 
@@ -568,14 +571,25 @@ function TarPyBytesRepr(const B: string): string;
 { os.path.realpath(P, strict=ALLOW_MISSING) }
 function TarRealPath(const P: string): string;
 
+{ main(), the command line: Text is what it writes to standard output, up to
+  an exception too, and ErrorText what goes to standard error. The result is
+  the exit status. EArgParseHelp for -h, EArgumentError for a mistake in
+  Args; the errors of the archive are raised, as in Python. }
+function TarFileCommand(const Args: array of string; var Text: string;
+  out ErrorText: string): Integer;
+{ main() itself; it ends the program after an error }
+procedure TarFileMain;
+
 implementation
 
 uses
-  Math, zlib, Codecs, Encodings, Lzma, Bz2X, PyErrors, OsPath, Stat, Json
-  {$IFDEF UNIX}, BaseUnix, Unix{$ENDIF};
+  Math, zlib, Codecs, Encodings, Lzma, Bz2X, PyErrors, OsPath, Stat, Json,
+  ArgParse, StringX
+  {$IFDEF UNIX}, BaseUnix, Unix{$ELSE}, TimeX{$ENDIF};
 
 {$IFDEF UNIX}
 type
+  { struct tm of the C library }
   TTarLibcTm = record
     tm_sec, tm_min, tm_hour, tm_mday, tm_mon, tm_year, tm_wday, tm_yday,
       tm_isdst: LongInt;
@@ -583,6 +597,7 @@ type
     tm_zone: PChar;
   end;
 
+{ the local time of an instant, a new device file, and the owner of a link }
 function c_localtime_r(T: PInt64; R: Pointer): Pointer; cdecl;
   external 'c' name 'localtime_r';
 function c_mknod(Path: PChar; Mode: LongWord; Dev: QWord): LongInt; cdecl;
@@ -590,10 +605,28 @@ function c_mknod(Path: PChar; Mode: LongWord; Dev: QWord): LongInt; cdecl;
 function c_lchown(Path: PChar; Owner, Group: LongWord): LongInt; cdecl;
   external 'c' name 'lchown';
 {$ENDIF}
+{$IFDEF WINDOWS}
+{ the values that Windows needs to change the time of a file }
+const
+  TF_FILE_WRITE_ATTRIBUTES = $100;
+  TF_SHARE_ALL = 7;
+  TF_OPEN_EXISTING = 3;
+  { without it a directory cannot be opened }
+  TF_FLAG_BACKUP_SEMANTICS = $02000000;
+
+function TF_CreateFileW(Name: PWideChar; Access, Share: LongWord;
+  Security: Pointer; Disposition, Flags: LongWord; Template: THandle):
+  THandle;
+  stdcall; external 'kernel32.dll' name 'CreateFileW';
+{ a FILETIME is 64 bits, the low half first }
+function TF_SetFileTime(H: THandle; C, A, W: PInt64): LongBool;
+  stdcall; external 'kernel32.dll' name 'SetFileTime';
+{$ENDIF}
 
 const
   DEFAULT_BUFFER_SIZE = 8192;
   GZ_READ_BUFFER_SIZE = 128 * 1024;
+  { the bits of the flags in the header of gzip }
   GZ_FTEXT = 1;
   GZ_FHCRC = 2;
   GZ_FEXTRA = 4;
@@ -621,6 +654,7 @@ begin
   FillChar(Result[1], N, Ord(C));
 end;
 
+{ bytes and strings, which hold bytes too in this unit }
 function BytesToStr(const B: TByteArray): string;
 begin
   Result := '';
@@ -637,6 +671,7 @@ begin
     Move(S[1], Result[0], Length(S));
 end;
 
+{ the same as the methods of Python with these names }
 function StartsStr(const Prefix, S: string): Boolean;
 begin
   Result := Copy(S, 1, Length(Prefix)) = Prefix;
@@ -668,6 +703,7 @@ begin
   Result := Copy(S, I, MaxInt);
 end;
 
+{ white space of Python in ASCII }
 function PyIsSpace(C: Char): Boolean;
 begin
   Result := C in [#9..#13, #28..#32];
@@ -688,16 +724,19 @@ end;
 
 { ---- repr helpers ---- }
 
+{ one character of a UTF-8 text; I moves on behind it }
 function Utf8CodePoint(const S: string; var I: Integer): Integer;
 var
   C, N, K: Integer;
 begin
   C := Ord(S[I]);
+  { ASCII: one byte }
   if C < $80 then
   begin
     Inc(I);
     Exit(C);
   end;
+  { the first byte tells how many follow and holds the upper bits }
   if (C and $E0) = $C0 then
   begin
     N := 1;
@@ -716,24 +755,29 @@ begin
   else
   begin
     Inc(I);
+    { no UTF-8: a number that stands for the single byte }
     Exit($DC00 + C);
   end;
+  { cut off at the end of the text }
   if I + N > Length(S) then
   begin
     Inc(I);
     Exit($DC00 + C);
   end;
+  { six more bits from each of the others }
   for K := 1 to N do
     Result := (Result shl 6) or (Ord(S[I + K]) and $3F);
   Inc(I, N + 1);
 end;
 
+{ repr() of a text }
 function TarPyStrRepr(const S: string): string;
 var
   Quote: Char;
   I, Start, Cp: Integer;
   Body: string;
 begin
+  { single quotes, unless only the text itself has some }
   if (Pos('''', S) > 0) and (Pos('"', S) = 0) then
     Quote := '"'
   else
@@ -754,6 +798,7 @@ begin
       Body := Body + '\n'
     else if Cp = 13 then
       Body := Body + '\r'
+    { control characters have no form that can be seen }
     else if (Cp < 32) or ((Cp >= $7F) and (Cp <= $A0)) or (Cp = $AD) then
       Body := Body + '\x' + LowerCase(IntToHex(Cp, 2))
     else if (Cp >= $D800) and (Cp <= $DFFF) then
@@ -764,6 +809,7 @@ begin
   Result := Quote + Body + Quote;
 end;
 
+{ repr() of bytes }
 function TarPyBytesRepr(const B: string): string;
 var
   Quote: Char;
@@ -788,6 +834,7 @@ begin
       Body := Body + '\n'
     else if C = 13 then
       Body := Body + '\r'
+    { all outside ASCII as numbers }
     else if (C < 32) or (C >= 127) then
       Body := Body + '\x' + LowerCase(IntToHex(C, 2))
     else
@@ -821,7 +868,9 @@ begin
     Neg := S[I] = '-';
     Inc(I);
   end;
+  { an underscore is allowed only after a digit }
   PrevDigit := False;
+  { 0o in front is allowed for base 8 }
   if (Base = 8) and (I + 1 <= Length(S)) and (S[I] = '0') and
     (S[I + 1] in ['o', 'O']) then
   begin
@@ -831,6 +880,7 @@ begin
   end;
   AnyDigit := False;
   Acc := 0;
+  { the lowest number is one further from zero than the highest }
   if Neg then
     Limit := QWord(High(Int64)) + 1
   else
@@ -850,6 +900,7 @@ begin
     D := Ord(S[I]) - Ord('0');
     if D >= Base then
       Exit;
+    { the next digit would go past the limit }
     if Acc > (Limit - QWord(D)) div QWord(Base) then
       Exit;
     Acc := Acc * QWord(Base) + QWord(D);
@@ -857,10 +908,12 @@ begin
     PrevDigit := True;
     Inc(I);
   end;
+  { no digit, or an underscore at the end }
   if (not AnyDigit) or (not PrevDigit) then
     Exit;
   if Neg then
   begin
+    { this one has no positive partner }
     if Acc = QWord(High(Int64)) + 1 then
       V := Low(Int64)
     else
@@ -871,6 +924,7 @@ begin
   Result := True;
 end;
 
+{ the error that int() raises }
 function IntLiteralError(const S: string; Base: Integer;
   IsBytes: Boolean): ETarValueError;
 var
@@ -884,6 +938,7 @@ begin
     'invalid literal for int() with base %d: %s', [Base, R]);
 end;
 
+{ int(S), with the error of Python }
 function PyIntOrRaise(const S: string; IsBytes: Boolean = False): Int64;
 begin
   if not PyParseInt(S, 10, Result) then
@@ -909,6 +964,7 @@ begin
     Neg := Body[1] = '-';
     Delete(Body, 1, 1);
   end;
+  { the names of special values, in any letter case }
   L := LowerCase(Body);
   if (L = 'inf') or (L = 'infinity') then
   begin
@@ -940,6 +996,7 @@ begin
         end;
       '_':
         begin
+          { only between two digits }
           if (not PrevDigit) or (I = Length(Body)) or
             not (Body[I + 1] in ['0'..'9']) then
             Exit;
@@ -947,6 +1004,7 @@ begin
         end;
       '.':
         begin
+          { one point, and not in the exponent }
           if Dot or Expo then
             Exit;
           Dot := True;
@@ -955,6 +1013,7 @@ begin
         end;
       'e', 'E':
         begin
+          { one exponent, and only after digits }
           if Expo or not Digits then
             Exit;
           Expo := True;
@@ -965,6 +1024,7 @@ begin
             Inc(I);
             Clean := Clean + Body[I];
           end;
+          { it needs a digit }
           if (I = Length(Body)) or not (Body[I + 1] in ['0'..'9']) then
             Exit;
         end;
@@ -975,6 +1035,7 @@ begin
   end;
   if not Digits then
     Exit;
+  { the real work is done by the routine that rounds correctly }
   try
     V := PythonFloatParse(Clean);
   except
@@ -987,6 +1048,7 @@ end;
 
 { ---- exceptions ---- }
 
+{ the errors of the filters, with the texts of Python }
 constructor EAbsolutePathError.CreateFor(const AName: string);
 begin
   inherited Create('member ' + TarPyStrRepr(AName) +
@@ -1032,6 +1094,7 @@ begin
   FilterPath := APath;
 end;
 
+{ an OSError with a number and its text }
 constructor ETarOSError.CreateErrno(AErrno: Integer;
   const AStrError: string);
 begin
@@ -1041,6 +1104,7 @@ begin
   HasFilename := False;
 end;
 
+{ the same with the name of the file }
 constructor ETarOSError.CreateErrnoFile(AErrno: Integer;
   const AStrError, AFilename: string);
 begin
@@ -1052,6 +1116,7 @@ begin
   HasFilename := True;
 end;
 
+{ the usual texts, the same on each system }
 function ErrnoText(Code: Integer): string;
 begin
   case Code of
@@ -1100,6 +1165,8 @@ begin
     [Code, ErrnoText(Code), TarPyStrRepr(A), TarPyStrRepr(B)]);
 end;
 
+{ the name of the Python class; a class stands before the ones that it derives
+  from }
 function TarExcName(E: Exception): string;
 begin
   if E is EAbsolutePathError then Exit('AbsolutePathError');
@@ -1147,6 +1214,7 @@ end;
 
 { ---- TTarPaxDict ---- }
 
+{ a dictionary of texts that keeps the order; there are only a few keys }
 function TTarPaxDict.Count: Integer;
 begin
   Result := Length(Keys);
@@ -1178,6 +1246,7 @@ begin
     Result := Values[I];
 end;
 
+{ a known key keeps its place }
 procedure TTarPaxDict.Put(const Key, Value: string);
 var
   I: Integer;
@@ -1194,12 +1263,14 @@ begin
   end;
 end;
 
+{ both arrays change together }
 procedure TTarPaxDict.Clear;
 begin
   Keys := nil;
   Values := nil;
 end;
 
+{ real copies, so that a change here does not reach the other one }
 procedure TTarPaxDict.Assign(Src: TTarPaxDict);
 begin
   Keys := Copy(Src.Keys);
@@ -1214,6 +1285,7 @@ end;
 
 { ---- TTarNum ---- }
 
+{ a number of a header: int, float or None }
 function TarNumInt(V: Int64): TTarNum;
 begin
   Result.Kind := tnInt;
@@ -1235,6 +1307,7 @@ begin
   Result.F := 0;
 end;
 
+{ repr() of the number }
 function TarNumRepr(const N: TTarNum): string;
 begin
   case N.Kind of
@@ -1248,6 +1321,7 @@ end;
 { int(x) of a float }
 function FloatToInt(F: Double): Int64;
 begin
+  { int() refuses these too }
   if IsNan(F) then
     raise ETarValueError.Create('cannot convert float NaN to integer');
   if IsInfinite(F) then
@@ -1258,6 +1332,7 @@ begin
   Result := Trunc(F);
 end;
 
+{ int(N) }
 function NumToInt(const N: TTarNum; const What: string): Int64;
 begin
   case N.Kind of
@@ -1272,6 +1347,7 @@ end;
 
 { ---- module functions ---- }
 
+{ str.encode() and bytes.decode() }
 function EncodeStr(const S, Encoding, Errors: string): string;
 begin
   Result := BytesToStr(CodecEncodeText(S, Encoding, Errors));
@@ -1282,6 +1358,7 @@ begin
   Result := CodecDecodeBytes(StrToBytes(B), Encoding, Errors);
 end;
 
+{ a text for a field of fixed length, cut or filled with zeros }
 function Stn(const S: string; Length_: Integer;
   const Encoding, Errors: string): string;
 var
@@ -1291,6 +1368,7 @@ begin
   Result := Copy(B, 1, Length_) + RepeatChar(#0, Length_ - Length(B));
 end;
 
+{ the text of a field up to the first zero }
 function Nts(const S: string; const Encoding, Errors: string): string;
 var
   P: Integer;
@@ -1303,6 +1381,8 @@ begin
   Result := DecodeStr(B, Encoding, Errors);
 end;
 
+{ the number in a field: octal digits, or bytes when the first one is 128 or
+  255 }
 function Nti(const S: string): Int64;
 var
   I: Integer;
@@ -1318,6 +1398,7 @@ begin
     Neg := Ord(S[1]) = $FF;
     N := 0;
     for I := 2 to Length(S) do
+    { more than fits }
     begin
       if (not Neg) and (N shr 55 <> 0) then
         raise EInvalidHeaderError.Create('invalid header');
@@ -1328,6 +1409,7 @@ begin
       { -(256 ** (len(s) - 1) - n) }
       if Length(S) - 1 >= 8 then
       begin
+        { more than eight bytes: the upper ones may only repeat the sign }
         for I := 2 to Length(S) - 8 do
           if Ord(S[I]) <> $FF then
             raise EInvalidHeaderError.Create('invalid header');
@@ -1338,6 +1420,7 @@ begin
           Result := Int64(N);
       end
       else
+        { a short field: subtract what the sign stands for }
         Result := Int64(N) - (Int64(1) shl (8 * (Length(S) - 1)));
     end
     else
@@ -1349,6 +1432,7 @@ begin
   end
   else
   begin
+    { the usual form: octal digits }
     try
       T := Nts(S, 'ascii', 'strict');
     except
@@ -1356,6 +1440,7 @@ begin
         raise EInvalidHeaderError.Create('invalid header');
     end;
     T := PyStrip(T);
+    { an empty field counts as 0 }
     if T = '' then
       T := '0';
     if not PyParseInt(T, 8, Result) then
@@ -1363,12 +1448,14 @@ begin
   end;
 end;
 
+{ the other way: octal when it fits, else bytes, which only GNU allows }
 function Itn(N: Int64; Digits: Integer; Format: Integer): string;
 var
   I: Integer;
   V: Int64;
   Lim: QWord;
 begin
+  { one place is for the zero at the end }
   if (N >= 0) and ((Digits - 1) * 3 < 63) and
     (N < Int64(1) shl ((Digits - 1) * 3)) then
   begin
@@ -1379,10 +1466,12 @@ begin
   begin
     if (Digits - 1) * 8 < 63 then
     begin
+      { can it be written in the bytes that are left? }
       Lim := QWord(1) shl ((Digits - 1) * 8);
       if not ((N >= -Int64(Lim)) and (N < Int64(Lim))) then
         raise ETarValueError.Create('overflow in number field');
     end;
+    { the first byte marks this form and holds the sign }
     if N >= 0 then
       Result := #$80
     else
@@ -1392,6 +1481,7 @@ begin
     for I := Digits downto 2 do
     begin
       Result[I] := Chr(V and $FF);
+      { keep the sign, so that a negative number fills up with ones }
       V := SarInt64(V, 8);
     end;
     Exit;
@@ -1399,20 +1489,24 @@ begin
   raise ETarValueError.Create('overflow in number field');
 end;
 
+{ the same for a number of a header }
 function ItnNum(const N: TTarNum; Digits: Integer; Format: Integer): string;
 begin
   Result := Itn(NumToInt(N, ''), Digits, Format);
 end;
 
+{ both sums of a header; old programs added signed bytes }
 procedure CalcChksums(const Buf: string; out Unsigned, Signed: Int64);
 var
   I: Integer;
   B: Byte;
 begin
+  { the field of the sum itself counts as eight spaces }
   Unsigned := 256;
   Signed := 256;
   for I := 1 to 512 do
   begin
+    { so skip it }
     if (I >= 149) and (I <= 156) then
       Continue;
     B := Ord(Buf[I]);
@@ -1423,6 +1517,7 @@ end;
 
 { ---- TTarFileObj ---- }
 
+{ what a file object does unless its class knows better }
 procedure TTarFileObj.Write(const S: string);
 begin
   raise ETarUnsupportedOperation.Create('write');
@@ -1464,6 +1559,7 @@ var
   Blocks, Remainder, B: Int64;
   Buf: string;
 
+  { the kind of error is the choice of the caller }
   procedure Fail;
   begin
     if Exc = ekReadError then
@@ -1473,6 +1569,7 @@ var
   end;
 
 begin
+  { the default of Python }
   if BufSize <= 0 then
     BufSize := 16 * 1024;
   if HasLength and (Length_ = 0) then
@@ -1488,6 +1585,7 @@ begin
     until False;
     Exit;
   end;
+  { whole blocks first, then the rest }
   Blocks := Length_ div BufSize;
   Remainder := Length_ mod BufSize;
   B := 0;
@@ -1510,6 +1608,7 @@ end;
 
 { ---- TTarStreamFile ---- }
 
+{ a stream as a file object; AOwns frees it at the end }
 constructor TTarStreamFile.Create(AStream: TStream; AOwns: Boolean;
   const AName: string; AHasName: Boolean);
 begin
@@ -1549,6 +1648,7 @@ begin
   FOwns := True;
   FName := AName;
   FHasName := True;
+  { bytes are the only kind here }
   M := StringReplace(AMode, 'b', '', [rfReplaceAll]);
   if M = 'r' then
     Flags := O_RDONLY
@@ -1560,15 +1660,18 @@ begin
     Flags := O_WRONLY or O_CREAT or O_APPEND
   else
     Flags := O_WRONLY or O_CREAT or O_TRUNC;
+  { the rights 666, less those that umask takes away }
   Fd := fpOpen(AName, Flags, &666);
   if Fd < 0 then
     raise OsErr(fpgeterrno, AName);
+  { a directory can be opened for reading, but Python refuses it }
   if (fpFStat(Fd, St) = 0) and fpS_ISDIR(St.st_mode) then
   begin
     fpClose(Fd);
     raise OsErr(21, AName);
   end;
   FStream := TTarFdStream.Create(Fd);
+  { so that Tell gives the right place }
   if M = 'a' then
     FStream.Seek(0, soEnd);
   FReadable := (M = 'r') or (M = 'r+');
@@ -1613,11 +1716,13 @@ begin
   end
   else
   begin
+    { mode x never replaces a file }
     if (M = 'x') and FileExists(AName) then
       raise OsErr(17, AName);
     if (ExtractFileDir(AName) <> '') and
       not DirectoryExists(ExtractFileDir(AName)) then
       raise OsErr(2, AName);
+    { there is no real mode for appending, so go to the end }
     try
       if (M = 'a') and FileExists(AName) then
       begin
@@ -1639,6 +1744,7 @@ end;
 
 {$ENDIF}
 
+{ the stream goes too if it belongs to this object }
 destructor TTarStreamFile.Destroy;
 begin
   if FOwns then
@@ -1646,12 +1752,14 @@ begin
   inherited Destroy;
 end;
 
+{ the error of Python for a closed file }
 procedure TTarStreamFile.CheckOpen;
 begin
   if FClosed then
     raise ETarValueError.Create('I/O operation on closed file.');
 end;
 
+{ up to Size bytes; a negative number means all }
 function TTarStreamFile.Read(Size: Int64): string;
 var
   Avail, N: Int64;
@@ -1672,6 +1780,7 @@ begin
   SetLength(Result, N);
 end;
 
+{ write at the current place, which may lie behind the end }
 procedure TTarStreamFile.Write(const S: string);
 var
   P, Sz: Int64;
@@ -1713,12 +1822,14 @@ begin
     raise ETarValueError.CreateFmt(
       'invalid whence (%d, should be 0, 1 or 2)', [Whence]);
   end;
+  { a file has no place before its start }
   if Target < 0 then
     raise ETarValueError.CreateFmt('negative seek value %d', [Target]);
   FStream.Position := Target;
   Result := Target;
 end;
 
+{ closing twice is fine }
 procedure TTarStreamFile.Close;
 begin
   if FClosed then
@@ -1747,6 +1858,7 @@ end;
 
 { ---- TTarBufferedReader (Modules/_io/bufferedio.c) ---- }
 
+{ a buffer in front of a slow file; the names are those of the C code }
 constructor TTarBufferedReader.Create(ARaw: TTarFileObj; AOwnsRaw: Boolean;
   ABufSize: Int64);
 begin
@@ -1757,8 +1869,10 @@ begin
   SetLength(FBuf, FBufSize);
   FPos := 0;
   FRawPos := 0;
+  { -1 stands for an empty buffer }
   FReadEnd := -1;
   FAbsPos := -1;
+  { not every file knows its place }
   try
     RawTell;
   except
@@ -1773,6 +1887,7 @@ begin
   inherited Destroy;
 end;
 
+{ bytes in the buffer that were not read yet }
 function TTarBufferedReader.ReadAhead: Int64;
 begin
   if FReadEnd <> -1 then
@@ -1781,6 +1896,7 @@ begin
     Result := 0;
 end;
 
+{ how far the file is ahead of the reader }
 function TTarBufferedReader.RawOffset: Int64;
 begin
   if (FReadEnd <> -1) and (FRawPos >= 0) then
@@ -1789,6 +1905,7 @@ begin
     Result := 0;
 end;
 
+{ ask the file for its place }
 function TTarBufferedReader.RawTell: Int64;
 begin
   Result := FRaw.Tell;
@@ -1797,6 +1914,7 @@ begin
   FAbsPos := Result;
 end;
 
+{ read into Dest from the place At on }
 function TTarBufferedReader.RawRead(var Dest: string; At, Len: Int64): Int64;
 var
   Data: string;
@@ -1806,6 +1924,7 @@ begin
   if Result > Len then
     raise ETarOSError.CreateFmt('raw readinto() returned invalid length ' +
       '%d (should have been between 0 and %d)', [Result, Len]);
+  { zero bytes means the end }
   if Result > 0 then
   begin
     Move(Data[1], Dest[At + 1], Result);
@@ -1814,6 +1933,7 @@ begin
   end;
 end;
 
+{ add what one reading gives behind the data in the buffer }
 function TTarBufferedReader.FillBuffer: Int64;
 var
   Start, Len, N: Int64;
@@ -1831,22 +1951,26 @@ begin
   Result := N;
 end;
 
+{ forget the buffer }
 procedure TTarBufferedReader.ResetBuf;
 begin
   FReadEnd := -1;
 end;
 
+{ what is still in the buffer may be read after closing }
 procedure TTarBufferedReader.CheckOpen;
 begin
   if FClosed and (ReadAhead = 0) then
     raise ETarValueError.Create('read of closed file');
 end;
 
+{ exactly N bytes, unless the file ends before }
 function TTarBufferedReader.ReadGeneric(N: Int64): string;
 var
   CurrentSize, Remaining, Written, R: Int64;
 begin
   CurrentSize := ReadAhead;
+  { all of it is in the buffer }
   if N <= CurrentSize then
   begin
     Result := Copy(FBuf, FPos + 1, N);
@@ -1856,6 +1980,7 @@ begin
   SetLength(Result, N);
   Remaining := N;
   Written := 0;
+  { take what is there }
   if CurrentSize > 0 then
   begin
     Move(FBuf[FPos + 1], Result[1], CurrentSize);
@@ -1864,6 +1989,7 @@ begin
     Inc(FPos, CurrentSize);
   end;
   ResetBuf;
+  { whole blocks go directly to the result }
   while Remaining > 0 do
   begin
     { MINUS_LAST_BLOCK }
@@ -1879,6 +2005,7 @@ begin
     Dec(Remaining, R);
     Inc(Written, R);
   end;
+  { the rest comes through the buffer }
   FPos := 0;
   FRawPos := 0;
   FReadEnd := 0;
@@ -1890,6 +2017,7 @@ begin
       SetLength(Result, Written);
       Exit;
     end;
+    { all of this round is needed }
     if Remaining > R then
     begin
       Move(FBuf[FPos + 1], Result[Written + 1], R);
@@ -1899,6 +2027,7 @@ begin
     end
     else if Remaining > 0 then
     begin
+      { only a part of it }
       Move(FBuf[FPos + 1], Result[Written + 1], Remaining);
       Inc(Written, Remaining);
       Inc(FPos, Remaining);
@@ -1910,6 +2039,7 @@ begin
   SetLength(Result, Written);
 end;
 
+{ the buffer, then all that the file has }
 function TTarBufferedReader.ReadAll: string;
 var
   CurrentSize: Int64;
@@ -1929,6 +2059,7 @@ begin
   Result := Data + Tmp;
 end;
 
+{ -1 stands for all }
 function TTarBufferedReader.Read(Size: Int64): string;
 begin
   if Size < -1 then
@@ -1940,6 +2071,7 @@ begin
     Result := ReadGeneric(Size);
 end;
 
+{ a line with its line end, or at most Limit bytes }
 function TTarBufferedReader.ReadLine(Limit: Int64): string;
 var
   N, I, R: Int64;
@@ -1951,6 +2083,7 @@ begin
   if (Limit >= 0) and (N > Limit) then
     N := Limit;
   Found := -1;
+  { look in the buffer first }
   for I := 0 to N - 1 do
     if FBuf[FPos + I + 1] = #10 then
     begin
@@ -1963,12 +2096,14 @@ begin
     Inc(FPos, Found + 1);
     Exit;
   end;
+  { the limit is reached }
   if N = Limit then
   begin
     Result := Copy(FBuf, FPos + 1, N);
     Inc(FPos, N);
     Exit;
   end;
+  { no line end yet: take all and go on }
   Result := Copy(FBuf, FPos + 1, N);
   Inc(FPos, N);
   if Limit >= 0 then
@@ -1983,6 +2118,7 @@ begin
     if (Limit >= 0) and (N > Limit) then
       N := Limit;
     Found := -1;
+    { look in the new data }
     for I := 0 to N - 1 do
       if FBuf[I + 1] = #10 then
       begin
@@ -2004,6 +2140,7 @@ begin
   end;
 end;
 
+{ what comes next, without moving on; at least one byte unless at the end }
 function TTarBufferedReader.Peek(N: Int64): string;
 var
   Have: Int64;
@@ -2020,6 +2157,7 @@ begin
   Result := Copy(FBuf, 1, FReadEnd);
 end;
 
+{ the place of the reader, not the one of the file }
 function TTarBufferedReader.Tell: Int64;
 begin
   Result := RawTell - RawOffset;
@@ -2027,6 +2165,7 @@ begin
     Result := 0;
 end;
 
+{ a place inside the buffer needs no work on the file }
 function TTarBufferedReader.Seek(Pos: Int64; Whence: Integer): Int64;
 var
   Current, Avail, Off, Target: Int64;
@@ -2038,6 +2177,7 @@ begin
   if not FRaw.Seekable then
     raise ETarUnsupportedOperation.Create('File or stream is not seekable.');
   Target := Pos;
+  { from the end the place is not known, so ask the file }
   if Whence <> 2 then
   begin
     if FAbsPos <> -1 then
@@ -2047,6 +2187,7 @@ begin
     Avail := ReadAhead;
     if Avail > 0 then
     begin
+      { the distance from the current place }
       if Whence = 0 then
         Off := Target - (Current - RawOffset)
       else
@@ -2058,6 +2199,7 @@ begin
       end;
     end;
   end;
+  { the file is ahead of the reader }
   if Whence = 1 then
     Dec(Target, RawOffset);
   Result := FRaw.Seek(Target, Whence);
@@ -2068,6 +2210,7 @@ begin
   ResetBuf;
 end;
 
+{ closes the file below as well }
 procedure TTarBufferedReader.Close;
 begin
   if FClosed then
@@ -2094,6 +2237,7 @@ end;
 { ---- decompressors ---- }
 
 type
+  { the common form of the three decompressors }
   TTarDecompressor = class
   public
     Eof: Boolean;
@@ -2140,12 +2284,14 @@ type
       MaxLength: Int64): string; override;
   end;
 
+{ at the start there is nothing to work on }
 constructor TTarDecompressor.Create;
 begin
   inherited Create;
   NeedsInput := True;
 end;
 
+{ zlib.error with the text of the library, or a text for the number }
 procedure RaiseZlib(Err: Integer; const Msg: string; const Strm: z_stream);
 var
   ZMsg: string;
@@ -2172,6 +2318,7 @@ var
   Err: Integer;
 begin
   inherited Create;
+  { the library wants all fields zero }
   FillChar(FStrm, SizeOf(FStrm), 0);
   Err := inflateInit2_(FStrm, -15, zlibVersion, SizeOf(FStrm));
   if Err <> Z_OK then
@@ -2187,6 +2334,7 @@ begin
   inherited Destroy;
 end;
 
+{ at most MaxLength bytes; input that is left waits for the next call }
 function TTarZlibDecompressor.Decompress(const Data: string;
   MaxLength: Int64): string;
 var
@@ -2197,6 +2345,7 @@ begin
   if Eof then
     raise ETarEOFError.Create('End of stream already reached');
   Result := '';
+  { what the last call left over comes first }
   InStr := FInput + Data;
   FInput := '';
   if InStr <> '' then
@@ -2214,6 +2363,7 @@ begin
   repeat
     if MaxLength >= 0 then
     begin
+      { enough for this call }
       if OutLen >= MaxLength then
         Break;
       Want := Integer(Min64(MaxLength - OutLen, 65536));
@@ -2230,7 +2380,9 @@ begin
       Result := Result + Copy(Buf, 1, Got);
       Inc(OutLen, Got);
     end;
+  { room left in the buffer: there is nothing more }
   until FStrm.avail_out <> 0;
+  { the end of the data }
   if Err = Z_STREAM_END then
   begin
     Eof := True;
@@ -2239,12 +2391,14 @@ begin
   end
   else if (Err <> Z_OK) and (Err <> Z_BUF_ERROR) then
   begin
+    { the text goes away, so the library must not point to it }
     FStrm.next_in := nil;
     RaiseZlib(Err, 'while decompressing data', FStrm);
   end;
   if Eof then
   begin
     NeedsInput := False;
+    { bytes behind the end belong to something else }
     if FStrm.avail_in > 0 then
       UnusedData := Copy(InStr, Length(InStr) - Integer(FStrm.avail_in) + 1,
         FStrm.avail_in);
@@ -2254,11 +2408,13 @@ begin
   else
   begin
     NeedsInput := False;
+    { keep the input that was not used }
     FInput := Copy(InStr, Length(InStr) - Integer(FStrm.avail_in) + 1,
       FStrm.avail_in);
   end;
 end;
 
+{ finds the kind of the data by itself }
 constructor TTarLzmaDecompressor.Create;
 begin
   inherited Create;
@@ -2271,6 +2427,7 @@ begin
   inherited Destroy;
 end;
 
+{ the same through the unit Lzma }
 function TTarLzmaDecompressor.Decompress(const Data: string;
   MaxLength: Int64): string;
 begin
@@ -2308,6 +2465,7 @@ begin
   inherited Destroy;
 end;
 
+{ the same through the unit Bz2X }
 function TTarBz2Decompressor.Decompress(const Data: string;
   MaxLength: Int64): string;
 begin
@@ -2320,6 +2478,7 @@ end;
 { ---- _compression.DecompressReader ---- }
 
 type
+  { a compressed file that reads like a plain one }
   TTarDecompressReader = class(TTarFileObj)
   protected
     FFp: TTarFileObj;
@@ -2353,6 +2512,7 @@ begin
   FFp := AFp;
   FEof := False;
   FPos := 0;
+  { -1: the size is only known after reading to the end }
   FSize := -1;
   FFactory := AFactory;
   FTrailingError := ATrailingError;
@@ -2365,12 +2525,14 @@ begin
   inherited Destroy;
 end;
 
+{ one stream has ended, and another may follow }
 procedure TTarDecompressReader.NewDecompressor;
 begin
   FreeAndNil(FDecomp);
   FDecomp := FFactory.Create;
 end;
 
+{ one piece of data, at most Size bytes }
 function TTarDecompressReader.Read(Size: Int64): string;
 var
   RawBlock, Data: string;
@@ -2384,6 +2546,7 @@ begin
   HaveData := False;
   while True do
   begin
+    { the last stream is complete: is there another one behind it? }
     if FDecomp.Eof then
     begin
       RawBlock := FDecomp.UnusedData;
@@ -2397,6 +2560,7 @@ begin
       except
         on E: Exception do
         begin
+          { what follows is no stream: ignore it, as the caller wants }
           if (FTrailingError <> nil) and (E is FTrailingError) then
             Break;
           raise;
@@ -2405,6 +2569,7 @@ begin
     end
     else
     begin
+      { give new input only when the old is used up }
       if FDecomp.NeedsInput then
       begin
         RawBlock := FFp.Read(DEFAULT_BUFFER_SIZE);
@@ -2422,6 +2587,7 @@ begin
       Break;
     end;
   end;
+  { the end; now the size is known }
   if not HaveData then
   begin
     FEof := True;
@@ -2432,6 +2598,7 @@ begin
   Result := Data;
 end;
 
+{ all that is left, piece by piece }
 function TTarDecompressReader.ReadAllRaw: string;
 var
   Data: string;
@@ -2443,6 +2610,7 @@ begin
   until Data = '';
 end;
 
+{ back to the start }
 procedure TTarDecompressReader.Rewind;
 begin
   FFp.Seek(0);
@@ -2456,6 +2624,7 @@ begin
   Result := FPos;
 end;
 
+{ forwards by reading, backwards by starting again }
 function TTarDecompressReader.Seek(Offset: Int64; Whence: Integer): Int64;
 var
   Data: string;
@@ -2465,6 +2634,7 @@ begin
     1: Offset := FPos + Offset;
     2:
       begin
+        { read to the end to learn the size }
         if FSize < 0 then
           while Read(DEFAULT_BUFFER_SIZE) <> '' do
             ;
@@ -2473,6 +2643,7 @@ begin
   else
     raise ETarValueError.CreateFmt('Invalid value for whence: %d', [Whence]);
   end;
+  { the place lies behind us }
   if Offset < FPos then
     Rewind
   else
@@ -2505,6 +2676,7 @@ end;
 { ---- gzip._PaddedFile ---- }
 
 type
+  { a file with some bytes put back in front }
   TTarPaddedFile = class(TTarFileObj)
   private
     FBuffer: string;
@@ -2531,12 +2703,14 @@ begin
   FReadNone := False;
 end;
 
+{ first the bytes that were put back, then the file }
 function TTarPaddedFile.Read(Size: Int64): string;
 var
   R: Int64;
 begin
   if FReadNone then
     Exit(FFile.Read(Size));
+  { enough of them }
   if FRead + Size <= FLength then
   begin
     R := FRead;
@@ -2548,12 +2722,14 @@ begin
   Result := Copy(FBuffer, R + 1, MaxInt) + FFile.Read(Size - FLength + R);
 end;
 
+{ put bytes back }
 procedure TTarPaddedFile.Prepend(const S: string);
 begin
   if FReadNone then
     FBuffer := S
   else
   begin
+    { the buffer still has them, so only go back }
     Dec(FRead, Length(S));
     Exit;
   end;
@@ -2567,6 +2743,7 @@ begin
   Result := FFile.Tell;
 end;
 
+{ a new place: what was put back is out of date }
 function TTarPaddedFile.Seek(Off: Int64; Whence: Integer): Int64;
 begin
   FReadNone := True;
@@ -2582,6 +2759,7 @@ end;
 { ---- gzip._GzipReader ---- }
 
 type
+  { gzip on top of the common reader }
   TTarGzipReader = class(TTarDecompressReader)
   private
     FPadded: TTarPaddedFile;
@@ -2602,6 +2780,7 @@ type
 constructor TTarGzipReader.Create(AFp: TTarFileObj);
 begin
   FPadded := TTarPaddedFile.Create(AFp);
+  { nil: an error in trailing data is an error }
   inherited Create(FPadded, TTarZlibDecompressor, nil);
   FNewMember := True;
 end;
@@ -2612,6 +2791,7 @@ begin
   inherited Destroy;
 end;
 
+{ exactly N bytes or an error }
 function TTarGzipReader.ReadExact(N: Int64): string;
 var
   B: string;
@@ -2627,6 +2807,7 @@ begin
   end;
 end;
 
+{ the header of one member; False at the end of the file }
 function TTarGzipReader.ReadGzipHeader: Boolean;
 var
   Magic, H, S: string;
@@ -2634,21 +2815,25 @@ var
   XLen: Int64;
 begin
   Magic := FPadded.Read(2);
+  { the end of the file }
   if Magic = '' then
     Exit(False);
   if Magic <> #$1F#$8B then
     raise ETarBadGzipFile.Create('Not a gzipped file (' +
       TarPyBytesRepr(Magic) + ')');
+  { method, flags, time and two bytes that are not needed }
   H := ReadExact(8);
   if Ord(H[1]) <> 8 then
     raise ETarBadGzipFile.Create('Unknown compression method');
   Flag := Ord(H[2]);
+  { extra data with its length in front }
   if (Flag and GZ_FEXTRA) <> 0 then
   begin
     S := ReadExact(2);
     XLen := Ord(S[1]) or (Ord(S[2]) shl 8);
     ReadExact(XLen);
   end;
+  { the name and the comment end with a zero byte }
   if (Flag and GZ_FNAME) <> 0 then
     repeat
       S := FPadded.Read(1);
@@ -2657,11 +2842,13 @@ begin
     repeat
       S := FPadded.Read(1);
     until (S = '') or (S = #0);
+  { a sum of the header; it is not checked, as in Python }
   if (Flag and GZ_FHCRC) <> 0 then
     ReadExact(2);
   Result := True;
 end;
 
+{ behind the data: its sum and its length }
 procedure TTarGzipReader.ReadEof;
 var
   S, C: string;
@@ -2676,15 +2863,19 @@ begin
     raise ETarBadGzipFile.Create('CRC check failed 0x' +
       LowerCase(IntToHex(Crc32_, 1)) + ' != 0x' +
       LowerCase(IntToHex(FCrc, 1)))
+  { the length has only 32 bits }
   else if ISize <> LongWord(FStreamSize and $FFFFFFFF) then
     raise ETarBadGzipFile.Create('Incorrect length of data produced');
+  { zero bytes may fill the file up to a block }
   C := #0;
   while C = #0 do
     C := FPadded.Read(1);
+  { the first other byte starts the next member }
   if C <> '' then
     FPadded.Prepend(C);
 end;
 
+{ the next thing to read is a header again }
 procedure TTarGzipReader.Rewind;
 begin
   inherited Rewind;
@@ -2702,6 +2893,7 @@ begin
   Buf := '';
   while True do
   begin
+    { the member is complete: check its sum, then look for the next one }
     if FDecomp.Eof then
     begin
       ReadEof;
@@ -2712,6 +2904,7 @@ begin
     begin
       FCrc := crc32(0, nil, 0);
       FStreamSize := 0;
+      { no other member, so this is the end }
       if not ReadGzipHeader then
       begin
         FSize := FPos;
@@ -2719,6 +2912,7 @@ begin
       end;
       FNewMember := False;
     end;
+    { give new input only when the old is used up }
     if FDecomp.NeedsInput then
     begin
       Buf := FPadded.Read(GZ_READ_BUFFER_SIZE);
@@ -2726,14 +2920,17 @@ begin
     end
     else
       Uncompress := FDecomp.Decompress('', Size);
+    { bytes behind the data belong to the sum and the next member }
     if FDecomp.UnusedData <> '' then
       FPadded.Prepend(FDecomp.UnusedData);
     if Uncompress <> '' then
       Break;
+    { the file ended in the middle of the data }
     if Buf = '' then
       raise ETarEOFError.Create('Compressed file ended before the ' +
         'end-of-stream marker was reached');
   end;
+  { the sum and the size are those of the plain data }
   FCrc := crc32(FCrc, pBytef(@Uncompress[1]), Length(Uncompress));
   Inc(FStreamSize, Length(Uncompress));
   Inc(FPos, Length(Uncompress));
@@ -2759,6 +2956,7 @@ var
   Err: Integer;
 begin
   inherited Create;
+  { the library wants all fields zero }
   FillChar(FStrm, SizeOf(FStrm), 0);
   Err := deflateInit2_(FStrm, Level, Z_DEFLATED, -15, 8,
     Z_DEFAULT_STRATEGY, zlibVersion, SizeOf(FStrm));
@@ -2774,6 +2972,7 @@ begin
   inherited Destroy;
 end;
 
+{ give the data to the library and collect what comes out }
 function TTarDeflater.Run(const Data: string; FlushMode: Integer): string;
 var
   Chunk: array[0..65535] of Byte;
@@ -2790,6 +2989,7 @@ begin
     FStrm.next_in := nil;
     FStrm.avail_in := 0;
   end;
+  { a full buffer means there may be more }
   repeat
     FStrm.next_out := @Chunk[0];
     FStrm.avail_out := SizeOf(Chunk);
@@ -2805,16 +3005,19 @@ begin
   until FStrm.avail_out <> 0;
 end;
 
+{ a part of the data; the result may be empty }
 function TTarDeflater.Compress(const Data: string): string;
 begin
   Result := Run(Data, Z_NO_FLUSH);
 end;
 
+{ what is left, with the mark for the end }
 function TTarDeflater.Flush: string;
 begin
   Result := Run('', Z_FINISH);
 end;
 
+{ zlib.crc32(); Crc is the sum of the data before }
 function Crc32Str(Crc: LongWord; const S: string): LongWord;
 begin
   if S = '' then
@@ -2822,6 +3025,7 @@ begin
   Result := crc32(Crc, pBytef(@S[1]), Length(S));
 end;
 
+{ a number as four bytes, the lowest first }
 function Le32(V: LongWord): string;
 begin
   Result := Chr(V and $FF) + Chr((V shr 8) and $FF) +
@@ -2829,8 +3033,10 @@ begin
 end;
 
 var
+  { the tests set the time with this }
   GTarTimeHook: function: Int64 = nil;
 
+{ seconds since 1970 }
 function NowUnix: Int64;
 begin
   if Assigned(GTarTimeHook) then
@@ -2841,6 +3047,7 @@ begin
   {$ENDIF}
 end;
 
+{ the rules for paths of this system }
 function HostPath: TPathLib;
 begin
   {$IFDEF WINDOWS}
@@ -2880,6 +3087,7 @@ type
     function GetName(out AName: string): Boolean; override;
   end;
 
+{ from a name or from an open file; AMode as in Python }
 constructor TTarGzipFile.Create(const AFilename: string;
   AHasFilename: Boolean; const AMode: string; CompressLevel: Integer;
   AFileObj: TTarFileObj);
@@ -2899,6 +3107,7 @@ begin
       FMyFileObj := TTarStreamFile.CreateOpen(AFilename, M);
       AFileObj := FMyFileObj;
     end;
+    { the name for the header: the one given, or that of the file }
     if AHasFilename then
       FName_ := AFilename
     else if not AFileObj.GetName(FName_) then
@@ -2914,6 +3123,7 @@ begin
     begin
       FMode := 2;
       FName := FName_;
+      { the start value of the sum }
       FCrc := crc32(0, nil, 0);
       FSize := 0;
       FOffset := 0;
@@ -2936,11 +3146,13 @@ begin
         on ECodecsUnicodeEncodeError do
           N := '';
       end;
+      { a flag tells whether a name follows }
       Flags := 0;
       if N <> '' then
         Flags := GZ_FNAME;
       FFileObj.Write(Chr(Flags));
       FFileObj.Write(Le32(LongWord(NowUnix and $FFFFFFFF)));
+      { one byte for the strongest or the fastest compression }
       if CompressLevel = 9 then
         Xfl := #2
       else if CompressLevel = 1 then
@@ -2948,11 +3160,13 @@ begin
       else
         Xfl := #0;
       FFileObj.Write(Xfl);
+      { 255: the system is not known }
       FFileObj.Write(#$FF);
       if N <> '' then
         FFileObj.Write(N + #0);
     end;
   except
+    { the constructor failed: close what was opened here }
     FFileObj := nil;
     if FMyFileObj <> nil then
     begin
@@ -2971,6 +3185,7 @@ begin
   inherited Destroy;
 end;
 
+{ the error of Python for a closed file }
 procedure TTarGzipFile.CheckNotClosed;
 begin
   if FFileObj = nil then
@@ -2992,6 +3207,7 @@ begin
     raise ETarOSError.CreateErrno(9, 'write() on read-only GzipFile object');
   if S <> '' then
   begin
+    { the sum and the size go to the end of the file }
     FFileObj.Write(FComp.Compress(S));
     Inc(FSize, Length(S));
     FCrc := Crc32Str(FCrc, S);
@@ -3005,6 +3221,7 @@ begin
   Result := Seek(0, 1);
 end;
 
+{ while writing a jump forwards fills up with zeros }
 function TTarGzipFile.Seek(Offset: Int64; Whence: Integer): Int64;
 var
   Count, I: Int64;
@@ -3022,6 +3239,7 @@ begin
     end;
     if Offset < FOffset then
       raise ETarOSError.Create('Negative seek in write mode');
+    { how many zeros are missing }
     Count := Offset - FOffset;
     Chunk := RepeatChar(#0, 4 * DEFAULT_BUFFER_SIZE);
     I := 0;
@@ -3048,6 +3266,7 @@ begin
   if F = nil then
     Exit;
   try
+    { the rest of the data, the sum and the size }
     if FMode = 2 then
     begin
       F.Write(FComp.Flush);
@@ -3058,6 +3277,7 @@ begin
       FBuffer.Close;
   finally
     FFileObj := nil;
+    { only a file opened here is closed here }
     if FMyFileObj <> nil then
       FMyFileObj.Close;
   end;
@@ -3134,12 +3354,14 @@ type
     destructor Destroy; override;
   end;
 
+{ the part that both constructors share }
 procedure TTarPackedFile.Start(const AFilename: string;
   AFileObj: TTarFileObj; const AMode: string;
   AFactory: TTarDecompressorClass; ATrailingError: ExceptClass);
 var
   M: string;
 begin
+  { only a name: open the file }
   if AFileObj = nil then
   begin
     M := AMode;
@@ -3165,6 +3387,7 @@ constructor TTarLzmaFile.Create(const AFilename: string;
 begin
   inherited Create;
   FMode := 0;
+  { reading finds all settings in the file }
   if (AMode = 'r') or (AMode = 'rb') then
   begin
     if Preset <> -1 then
@@ -3181,6 +3404,7 @@ begin
   end
   else
     raise ETarValueError.Create('Invalid mode: ' + TarPyStrRepr(AMode));
+  { an lzma error behind the data ends the reading }
   Start(AFilename, AFileObj, AMode, TTarLzmaDecompressor, ELzmaError);
 end;
 
@@ -3204,6 +3428,7 @@ constructor TTarBz2File.Create(const AFilename: string;
   AFileObj: TTarFileObj; const AMode: string; CompressLevel: Integer);
 begin
   inherited Create;
+  { checked for reading too, as in Python }
   if (CompressLevel < 1) or (CompressLevel > 9) then
     raise ETarValueError.Create('compresslevel must be between 1 and 9');
   if AMode = 'r' then
@@ -3215,6 +3440,7 @@ begin
   end
   else
     raise ETarValueError.Create('Invalid mode: ' + TarPyStrRepr(AMode));
+  { an OSError behind the data ends the reading }
   Start(AFilename, AFileObj, AMode, TTarBz2Decompressor, ETarOSError);
 end;
 
@@ -3241,12 +3467,14 @@ begin
   inherited Destroy;
 end;
 
+{ the error of Python for a closed file }
 procedure TTarPackedFile.CheckNotClosed;
 begin
   if FMode = 0 then
     raise ETarValueError.Create('I/O operation on closed file');
 end;
 
+{ the buffer does the work }
 function TTarPackedFile.Read(Size: Int64): string;
 begin
   CheckNotClosed;
@@ -3255,6 +3483,7 @@ begin
   Result := FBuffer.Read(Size);
 end;
 
+{ FPos counts the plain bytes }
 procedure TTarPackedFile.Write(const S: string);
 begin
   CheckNotClosed;
@@ -3273,6 +3502,7 @@ begin
     Result := FPos;
 end;
 
+{ only for reading }
 function TTarPackedFile.Seek(Offset: Int64; Whence: Integer): Int64;
 begin
   CheckNotClosed;
@@ -3285,6 +3515,7 @@ begin
   Result := FBuffer.Seek(Offset, Whence);
 end;
 
+{ closing twice is fine }
 procedure TTarPackedFile.Close;
 begin
   if FMode = 0 then
@@ -3292,12 +3523,14 @@ begin
   try
     if FMode = 1 then
       FBuffer.Close
+    { the rest of the packed data }
     else if FMode = 3 then
       FFp.Write(FlushData);
   finally
     try
       if FMyFp <> nil then
         FMyFp.Close;
+    { closed in any case }
     finally
       FMode := 0;
     end;
@@ -3317,6 +3550,7 @@ end;
 { ---- _StreamProxy ---- }
 
 type
+  { looks at the first block to find the kind of compression }
   TTarStreamProxy = class(TTarFileObj)
   private
     FFileObj: TTarFileObj;
@@ -3334,11 +3568,13 @@ constructor TTarStreamProxy.Create(AFileObj: TTarFileObj);
 begin
   inherited Create;
   FFileObj := AFileObj;
+  { read once, given to the reader later }
   FBuf := FFileObj.Read(BLOCKSIZE);
 end;
 
 function TTarStreamProxy.Read(Size: Int64): string;
 begin
+  { after the first block all comes from the file }
   if FPassThrough then
     Exit(FFileObj.Read(Size));
   FPassThrough := True;
@@ -3352,6 +3588,7 @@ begin
     '''_StreamProxy'' object has no attribute ''tell''');
 end;
 
+{ the first bytes tell the kind }
 function TTarStreamProxy.GetCompType: string;
 begin
   if StartsStr(#$1F#$8B#$08, FBuf) then
@@ -3373,6 +3610,8 @@ end;
 { ---- _Stream ---- }
 
 type
+  { an archive that is only read forwards, or only written: from a pipe or a
+    socket }
   TTarStream = class(TTarFileObj)
   private
     FExtFileObj: Boolean;
@@ -3422,6 +3661,7 @@ var
   Proxy: TTarStreamProxy;
   CT: string;
 
+  { remember what the destructor must free }
   procedure Own(O: TTarFileObj);
   begin
     SetLength(FOwnedObjs, Length(FOwnedObjs) + 1);
@@ -3431,6 +3671,7 @@ var
 begin
   inherited Create;
   FExtFileObj := True;
+  { no file given: open the name }
   if AFileObj = nil then
   begin
     if AMode = 'r' then
@@ -3441,6 +3682,7 @@ begin
     FExtFileObj := False;
   end;
   CT := ACompType;
+  { find the kind of compression }
   if CT = '*' then
   begin
     Proxy := TTarStreamProxy.Create(AFileObj);
@@ -3456,6 +3698,7 @@ begin
   FBuf := '';
   FPos := 0;
   FClosed := False;
+  { prepare the coder or the decoder }
   try
     if CT = 'gz' then
     begin
@@ -3489,6 +3732,7 @@ begin
     else if CT <> 'tar' then
       raise ECompressionError.Create('unknown compression type ' +
         TarPyStrRepr(CT));
+  { the constructor failed: close what was opened here }
   except
     if not FExtFileObj then
       FFileObj.Close;
@@ -3508,6 +3752,7 @@ begin
   FLzmaComp.Free;
   FBz2Dec.Free;
   FBz2Comp.Free;
+  { the last one first, since it may use the others }
   for I := High(FOwnedObjs) downto 0 do
     FOwnedObjs[I].Free;
   inherited Destroy;
@@ -3517,9 +3762,11 @@ procedure TTarStream.InitWriteGz(CompressLevel: Integer);
 var
   N: string;
 begin
+  { the header is written at once }
   FDeflate := TTarDeflater.Create(CompressLevel);
   RawWrite(#$1F#$8B#$08#$08 + Le32(LongWord(NowUnix and $FFFFFFFF)) +
     #$02#$FF);
+  { the header holds the name without its ending }
   if EndsStr('.gz', FName) then
     FName := Copy(FName, 1, Length(FName) - 3);
   FName := HostPath.BaseName(FName);
@@ -3527,6 +3774,7 @@ begin
   RawWrite(N + #0);
 end;
 
+{ pack the data and hand it on }
 procedure TTarStream.Write(const S: string);
 var
   D: string;
@@ -3544,6 +3792,7 @@ begin
   RawWrite(D);
 end;
 
+{ whole blocks go to the file, the rest waits }
 procedure TTarStream.RawWrite(const S: string);
 begin
   FBuf := FBuf + S;
@@ -3560,6 +3809,7 @@ begin
     Exit;
   FClosed := True;
   try
+    { what the coder still holds }
     if (FMode = 'w') and (FCompType <> 'tar') then
     begin
       if FCompType = 'gz' then
@@ -3569,10 +3819,12 @@ begin
       else if FCompType = 'bz2' then
         FBuf := FBuf + BytesToStr(FBz2Comp.Flush);
     end;
+    { the last block may be short }
     if (FMode = 'w') and (FBuf <> '') then
     begin
       FFileObj.Write(FBuf);
       FBuf := '';
+      { the end of gzip: the sum and the size }
       if FCompType = 'gz' then
       begin
         FFileObj.Write(Le32(FCrc));
@@ -3590,6 +3842,7 @@ begin
   Result := FClosed;
 end;
 
+{ the header of gzip, read byte by byte }
 procedure TTarStream.InitReadGz;
 var
   S: string;
@@ -3602,8 +3855,10 @@ begin
     RaiseZlib(Err, 'while creating decompression object', FInflate);
   FInflateInit := True;
   FDBuf := '';
+  { two bytes that every gzip file starts with }
   if RawRead(2) <> #$1F#$8B then
     raise EReadError.Create('not a gzip file');
+  { 8 is deflate }
   if RawRead(1) <> #$08 then
     raise ECompressionError.Create('unsupported compression method');
   S := RawRead(1);
@@ -3611,7 +3866,9 @@ begin
     raise ETarTypeError.Create(
       'ord() expected a character, but string of length 0 found');
   Flag := Ord(S[1]);
+  { the time and two bytes that are not needed }
   RawRead(6);
+  { extra data with its length in front }
   if (Flag and 4) <> 0 then
   begin
     S := RawRead(1);
@@ -3622,6 +3879,7 @@ begin
     XLen := Ord(S[1]) + 256 * Ord(S[2]);
     Read(XLen);
   end;
+  { the name and the comment end with a zero byte }
   if (Flag and 8) <> 0 then
     repeat
       S := RawRead(1);
@@ -3630,6 +3888,7 @@ begin
     repeat
       S := RawRead(1);
     until (S = '') or (S = #0);
+  { a sum of the header; it is not checked, as in Python }
   if (Flag and 2) <> 0 then
     RawRead(2);
 end;
@@ -3639,6 +3898,7 @@ begin
   Result := FPos;
 end;
 
+{ only forwards, by reading }
 function TTarStream.Seek(Pos: Int64; Whence: Integer): Int64;
 var
   Blocks, Remainder, I: Int64;
@@ -3660,6 +3920,7 @@ begin
   Result := FPos;
 end;
 
+{ FPos counts the plain bytes }
 function TTarStream.Read(Size: Int64): string;
 begin
   Result := DoRead(Size);
@@ -3675,6 +3936,7 @@ var
 begin
   Result := '';
   InStr := Data;
+  { data behind the end is ignored }
   if FInflateEof then
     Exit;
   if InStr <> '' then
@@ -3711,11 +3973,14 @@ var
   T, Buf: string;
 begin
   if FCompType = 'tar' then
+    { no compression: the bytes as they are }
     Exit(RawRead(Size));
   C := Length(FDBuf);
   T := FDBuf;
+  { read and unpack until there is enough }
   while C < Size do
   begin
+    { bytes that were read with the header come first }
     if FBuf <> '' then
     begin
       Buf := FBuf;
@@ -3738,6 +4003,7 @@ begin
           raise ETarEOFError.Create('Already at end of stream');
         Buf := BytesToStr(FLzmaDec.Decompress(StrToBytes(Buf)));
       end;
+    { all errors of the libraries become one }
     except
       on E: ETarZlibError do
         raise EReadError.Create('invalid compressed data');
@@ -3749,15 +4015,18 @@ begin
     T := T + Buf;
     Inc(C, Length(Buf));
   end;
+  { what is too much waits for the next call }
   FDBuf := Copy(T, Size + 1, MaxInt);
   Result := Copy(T, 1, Size);
 end;
 
+{ the packed bytes, in blocks }
 function TTarStream.RawRead(Size: Int64): string;
 var
   C: Int64;
   T, Buf: string;
 begin
+  { what is left from the last call }
   C := Length(FBuf);
   T := FBuf;
   while C < Size do
@@ -3788,12 +4057,14 @@ end;
 { ---- _FileInFile ---- }
 
 type
+  { one part of a file: real data, or a hole that counts as zeros }
   TTarMapEntry = record
     Data: Boolean;
     Start, Stop: Int64;
     Offset: Int64;
   end;
 
+  { the data of one member, seen as a file of its own }
   TTarFileInFile = class(TTarFileObj)
   private
     FFileObj: TTarFileObj;
@@ -3825,6 +4096,7 @@ var
   I: Integer;
   LastPos, RealPos: Int64;
 
+  { one more part, from A up to B; O is its place in the archive }
   procedure AddMap(D: Boolean; A, B, O: Int64);
   begin
     SetLength(FMap, Length(FMap) + 1);
@@ -3842,6 +4114,7 @@ begin
   FPosition := 0;
   FName := AName;
   FClosed := False;
+  { a sparse file has a list of its data; a normal one is a single part }
   if HasBlockInfo then
     Blocks := BlockInfo
   else
@@ -3856,6 +4129,7 @@ begin
   RealPos := FOffset;
   for I := 0 to High(Blocks) do
   begin
+    { a gap in front of the data }
     if Blocks[I].Offset > LastPos then
       AddMap(False, LastPos, Blocks[I].Offset, 0);
     AddMap(True, Blocks[I].Offset, Blocks[I].Offset + Blocks[I].Size,
@@ -3863,6 +4137,7 @@ begin
     Inc(RealPos, Blocks[I].Size);
     LastPos := Blocks[I].Offset + Blocks[I].Size;
   end;
+  { a gap at the end }
   if LastPos < FSize then
     AddMap(False, LastPos, FSize, 0);
 end;
@@ -3874,14 +4149,18 @@ var
   E: TTarMapEntry;
   Guard: Integer;
 begin
+  { never more than the member has }
   if Size < 0 then
     Size := FSize - FPosition
   else
     Size := Min64(Size, FSize - FPosition);
   Result := '';
+  { one part after the other }
   while Size > 0 do
   begin
     Guard := 0;
+    { find the part with the current place; it is mostly the same or the next
+      }
     while True do
     begin
       if Length(FMap) = 0 then
@@ -3899,9 +4178,11 @@ begin
           raise EReadError.Create('unexpected end of data');
       end;
     end;
+    { as far as this part goes }
     Length_ := Min64(Size, E.Stop - FPosition);
     if E.Data then
     begin
+      { other readers use the same file, so go to the place each time }
       FFileObj.Seek(E.Offset + (FPosition - E.Start));
       B := FFileObj.Read(Length_);
       if Length(B) <> Length_ then
@@ -3909,6 +4190,7 @@ begin
       Result := Result + B;
     end
     else
+      { a hole reads as zeros }
       Result := Result + RepeatChar(#0, Length_);
     Dec(Size, Length_);
     Inc(FPosition, Length_);
@@ -3920,6 +4202,7 @@ begin
   Result := FPosition;
 end;
 
+{ never outside the member }
 function TTarFileInFile.Seek(Position: Int64; Whence: Integer): Int64;
 begin
   case Whence of
@@ -3959,6 +4242,7 @@ end;
 
 { ---- ExFileObject ---- }
 
+{ a buffer on top of the data of a member }
 constructor TTarExFile.Create(TarFile: TTarFile; Info: TTarInfo);
 begin
   inherited Create(TTarFileInFile.Create(TarFile.FileObj, Info.OffsetData,
@@ -3973,6 +4257,7 @@ end;
 { ---- a str read-only file object (for AddFileData) ---- }
 
 type
+  { a text in memory as a file }
   TTarStrFile = class(TTarFileObj)
   private
     FData: string;
@@ -3992,6 +4277,7 @@ end;
 
 function TTarStrFile.Read(Size: Int64): string;
 begin
+  { not more than there is }
   if (Size < 0) or (Size > Length(FData) - FPos) then
     Size := Length(FData) - FPos;
   Result := Copy(FData, FPos + 1, Size);
@@ -4021,6 +4307,7 @@ type
     Prefix: string;
   end;
 
+{ the values of a header for which nothing was given }
 function EmptyHdr: TTarHdr;
 begin
   Result.Name := '';
@@ -4040,6 +4327,7 @@ begin
   Result.Prefix := '';
 end;
 
+{ is T one of these types? }
 function InTypes(const T: string; const Types: array of string): Boolean;
 var
   I: Integer;
@@ -4050,6 +4338,7 @@ begin
   Result := False;
 end;
 
+{ the types that this unit knows }
 function IsSupportedType(const T: string): Boolean;
 begin
   Result := InTypes(T, [REGTYPE, AREGTYPE, LNKTYPE, SYMTYPE, DIRTYPE,
@@ -4057,12 +4346,14 @@ begin
     GNUTYPE_LONGLINK, GNUTYPE_SPARSE]);
 end;
 
+{ the types that only GNU tar has }
 function IsGnuType(const T: string): Boolean;
 begin
   Result := InTypes(T, [GNUTYPE_LONGNAME, GNUTYPE_LONGLINK,
     GNUTYPE_SPARSE]);
 end;
 
+{ round up to a whole number of blocks }
 function BlockRound(Count: Int64): Int64;
 var
   Blocks: Int64;
@@ -4075,6 +4366,7 @@ begin
   Result := Blocks * BLOCKSIZE;
 end;
 
+{ fill the data up to a whole block with zeros }
 function CreatePayload(const Payload: string): string;
 var
   R: Integer;
@@ -4085,6 +4377,7 @@ begin
     Result := Result + RepeatChar(#0, BLOCKSIZE - R);
 end;
 
+{ only characters below 128? }
 function IsAsciiStr(const S: string): Boolean;
 var
   I: Integer;
@@ -4095,12 +4388,14 @@ begin
   Result := True;
 end;
 
+{ the 512 bytes of a header; each field has a fixed length }
 function CreateHeader(const Info: TTarHdr; Format: Integer;
   const Encoding, Errors: string): string;
 var
   DevMaj, DevMin, Buf, Ck: string;
   U, S: Int64;
 begin
+  { only devices have these two numbers }
   if (Info.TypeFlag = CHRTYPE) or (Info.TypeFlag = BLKTYPE) then
   begin
     DevMaj := Itn(Info.DevMajor, 8, Format);
@@ -4131,6 +4426,7 @@ begin
   else
     Buf := Buf + RepeatChar(#0, BLOCKSIZE - Length(Buf));
   CalcChksums(Buf, U, S);
+  { the sum with six octal digits goes into its field }
   Ck := OctStr(U, 6);
   if Length(Ck) > 6 then
     Ck := Copy(Ck, Length(Ck) - 5, 6);
@@ -4138,12 +4434,14 @@ begin
   Result := Copy(Buf, 1, 148) + Ck + Copy(Buf, 156, 357);
 end;
 
+{ a long name: a header of its own, with the name as data }
 function CreateGnuLongHeader(const AName, AType, Encoding,
   Errors: string): string;
 var
   Info: TTarHdr;
   N: string;
 begin
+  { the zero at the end belongs to the name }
   N := EncodeStr(AName, Encoding, Errors) + #0;
   Info := EmptyHdr;
   Info.Name := '././@LongLink';
@@ -4154,6 +4452,7 @@ begin
     CreatePayload(N);
 end;
 
+{ can it be written as UTF-8? Bytes that were no text cannot }
 function Utf8Ok(const S: string): Boolean;
 begin
   try
@@ -4165,6 +4464,7 @@ begin
   end;
 end;
 
+{ a block of keywords and values that belongs to the next header or to all }
 function CreatePaxGenericHeader(Pax: TTarPaxDict; const AType,
   Encoding: string): string;
 var
@@ -4174,6 +4474,7 @@ var
   L, N, P: Int64;
   Info: TTarHdr;
 begin
+  { one bad value is enough }
   Binary := False;
   for I := 0 to Pax.Count - 1 do
     if not Utf8Ok(Pax.Values[I]) then
@@ -4182,6 +4483,7 @@ begin
       Break;
     end;
   Records := '';
+  { tell the reader that the values are plain bytes }
   if Binary then
     Records := Records + '21 hdrcharset=BINARY'#10;
   for I := 0 to Pax.Count - 1 do
@@ -4191,9 +4493,11 @@ begin
       Val := EncodeStr(Pax.Values[I], Encoding, 'surrogateescape')
     else
       Val := EncodeStr(Pax.Values[I], 'utf-8', 'strict');
+    { the space, the equals sign and the line end }
     L := Length(Kw) + Length(Val) + 3;
     N := 0;
     P := 0;
+    { the number in front counts its own digits too, so try until it fits }
     while True do
     begin
       N := L + Length(IntToStr(P));
@@ -4212,6 +4516,7 @@ begin
     CreatePayload(Records);
 end;
 
+{ a plain, empty file with the rights 644 }
 constructor TTarInfo.Create(const AName: string);
 begin
   inherited Create;
@@ -4246,6 +4551,7 @@ begin
   inherited Destroy;
 end;
 
+{ all fields; the lists are copied for real }
 procedure TTarInfo.CopyFrom(Src: TTarInfo);
 begin
   Name := Src.Name;
@@ -4285,12 +4591,14 @@ begin
   Result.CopyFrom(Self);
 end;
 
+{ repr() }
 function TTarInfo.Repr: string;
 begin
   Result := '<TarInfo ' + TarPyStrRepr(Name) + ' at 0x' +
     LowerCase(IntToHex(PtrUInt(Self), 1)) + '>';
 end;
 
+{ the time in whole seconds; 0 for None }
 function TTarInfo.GetMtimeInt: Int64;
 begin
   case MtimeNum.Kind of
@@ -4301,6 +4609,7 @@ begin
   end;
 end;
 
+{ the time as int, float or None }
 procedure TTarInfo.SetMtimeInt(V: Int64);
 begin
   MtimeNum := TarNumInt(V);
@@ -4316,6 +4625,7 @@ begin
   MtimeNum := TarNumNone;
 end;
 
+{ get_info(): the fields as they go into a header }
 function GetInfo(Self_: TTarInfo): TTarHdr;
 begin
   Result := EmptyHdr;
@@ -4332,13 +4642,16 @@ begin
   Result.Gname := Self_.Gname;
   Result.DevMajor := Self_.DevMajor;
   Result.DevMinor := Self_.DevMinor;
+  { the name of a directory ends with a slash in the archive }
   if (Result.TypeFlag = DIRTYPE) and not EndsStr('/', Result.Name) then
     Result.Name := Result.Name + '/';
 end;
 
+{ tobuf(): one or more blocks in the wanted format }
 function TTarInfo.ToBuf(Format: Integer; const Encoding,
   Errors: string): string;
 begin
+  { None in one of these fields cannot be written }
   if not HasMode then
     raise ETarValueError.Create('mode may not be None');
   if not HasUid then
@@ -4360,6 +4673,7 @@ begin
   end;
 end;
 
+{ a long name in two fields; it can only be cut at a slash }
 function PosixSplitName(const AName, Encoding, Errors: string;
   out Prefix: string): string;
 var
@@ -4368,6 +4682,7 @@ var
   P, N: string;
 begin
   Comps := AName.Split(['/']);
+  { try each slash, from the left }
   for I := 1 to High(Comps) do
   begin
     P := '';
@@ -4384,6 +4699,7 @@ begin
         N := N + '/';
       N := N + Comps[J];
     end;
+    { both parts fit }
     if (Length(EncodeStr(P, Encoding, Errors)) <= LENGTH_PREFIX) and
       (Length(EncodeStr(N, Encoding, Errors)) <= LENGTH_NAME) then
     begin
@@ -4394,6 +4710,7 @@ begin
   raise ETarValueError.Create('name is too long');
 end;
 
+{ the plain format: names must fit }
 function TTarInfo.CreateUstarHeader(const Encoding, Errors: string): string;
 var
   Info: TTarHdr;
@@ -4411,6 +4728,7 @@ begin
   Result := CreateHeader(Info, USTAR_FORMAT, Encoding, Errors);
 end;
 
+{ GNU: names that are too long get blocks of their own in front }
 function TTarInfo.CreateGnuHeader(const Encoding, Errors: string): string;
 var
   Info: TTarHdr;
@@ -4427,6 +4745,7 @@ begin
   Result := Result + CreateHeader(Info, GNU_FORMAT, Encoding, Errors);
 end;
 
+{ POSIX: all that does not fit goes into a block of keywords in front }
 function TTarInfo.CreatePaxHeader(const Encoding: string): string;
 var
   Info: TTarHdr;
@@ -4438,6 +4757,7 @@ var
   NeedsPax: Boolean;
   ValStr: string;
 
+  { one of the four texts by number }
   function StrField(Idx: Integer): string;
   begin
     case Idx of
@@ -4449,6 +4769,7 @@ var
     end;
   end;
 
+  { a number that needs too many digits goes into the block }
   procedure IntField(const FName: string; var Val: Int64; Digits: Integer);
   begin
     NeedsPax := False;
@@ -4468,6 +4789,7 @@ var
 begin
   Info := GetInfo(Self);
   Info.Magic := POSIX_MAGIC;
+  { a copy, because more keywords are added }
   Pax := PaxHeaders.Clone;
   try
     Names[0] := 'name'; HNames[0] := 'path'; Lengths[0] := LENGTH_NAME;
@@ -4475,8 +4797,10 @@ begin
     Lengths[1] := LENGTH_LINK;
     Names[2] := 'uname'; HNames[2] := 'uname'; Lengths[2] := 32;
     Names[3] := 'gname'; HNames[3] := 'gname'; Lengths[3] := 32;
+    { a text that is too long or not ASCII needs a keyword }
     for I := 0 to 3 do
     begin
+      { the caller gave a value already }
       if Pax.Has(HNames[I]) then
         Continue;
       V := StrField(I);
@@ -4500,6 +4824,7 @@ begin
       if IsInfinite(Info.Mtime.F) then
         raise ETarOverflowError.Create(
           'cannot convert float infinity to integer');
+      { far enough from the limits of Int64 }
       InRange := (Abs(Info.Mtime.F) < 1e18);
       R := 0;
       if InRange then
@@ -4507,6 +4832,7 @@ begin
         R := Round(Info.Mtime.F);
         InRange := (R >= 0) and (R < Int64(1) shl 33);
       end;
+      { the keyword keeps the fraction, the field gets whole seconds }
       ValStr := PythonFloatRepr(Info.Mtime.F);
       if not InRange then
         Info.Mtime := TarNumInt(0)
@@ -4533,11 +4859,13 @@ begin
   end;
 end;
 
+{ one block that holds for the whole archive }
 class function TTarInfo.CreatePaxGlobalHeader(Pax: TTarPaxDict): string;
 begin
   Result := CreatePaxGenericHeader(Pax, XGLTYPE, 'utf-8');
 end;
 
+{ the number of zero bytes }
 function CountNul(const S: string): Integer;
 var
   I: Integer;
@@ -4548,6 +4876,7 @@ begin
       Inc(Result);
 end;
 
+{ frombuf(): read the fields of a header }
 class function TTarInfo.FromBuf(const Buf, Encoding,
   Errors: string): TTarInfo;
 var
@@ -4560,14 +4889,17 @@ begin
     raise EEmptyHeaderError.Create('empty header');
   if Length(Buf) <> BLOCKSIZE then
     raise ETruncatedHeaderError.Create('truncated header');
+  { two such blocks end an archive }
   if CountNul(Buf) = BLOCKSIZE then
     raise EEOFHeaderError.Create('end of file header');
+  { either way to add up the bytes is accepted }
   Ck := Nti(Copy(Buf, 149, 8));
   CalcChksums(Buf, U, S);
   if (Ck <> U) and (Ck <> S) then
     raise EInvalidHeaderError.Create('bad checksum');
   Obj := TTarInfo.Create('');
   try
+    { the fields with their fixed places }
     Obj.Name := Nts(Copy(Buf, 1, 100), Encoding, Errors);
     Obj.Mode := Nti(Copy(Buf, 101, 8));
     Obj.Uid := Nti(Copy(Buf, 109, 8));
@@ -4582,8 +4914,10 @@ begin
     Obj.DevMajor := Nti(Copy(Buf, 330, 8));
     Obj.DevMinor := Nti(Copy(Buf, 338, 8));
     Prefix := Nts(Copy(Buf, 346, 155), Encoding, Errors);
+    { old archives have no type for a directory }
     if (Obj.TypeFlag = AREGTYPE) and EndsStr('/', Obj.Name) then
       Obj.TypeFlag := DIRTYPE;
+    { the first four parts of a sparse file; more may follow in other blocks }
     if Obj.TypeFlag = GNUTYPE_SPARSE then
     begin
       Pos_ := 386;
@@ -4601,8 +4935,10 @@ begin
       Obj.SparseOrigSize := Nti(Copy(Buf, 484, 12));
       Obj.HasSparseStructs := True;
     end;
+    { the slash at the end is only for the archive }
     if Obj.IsDir then
       Obj.Name := RStripChars(Obj.Name, '/');
+    { put a long name together again; GNU uses this field for other things }
     if (Prefix <> '') and not IsGnuType(Obj.TypeFlag) then
       Obj.Name := Prefix + '/' + Obj.Name;
   except
@@ -4614,6 +4950,7 @@ end;
 
 { ---- member processing (TarInfo._proc_*) ---- }
 
+{ the values of a POSIX block replace those of the header }
 procedure ApplyPaxInfo(Self_: TTarInfo; Pax: TTarPaxDict;
   const Encoding, Errors: string);
 var
@@ -4632,17 +4969,20 @@ begin
       Self_.Size := PyIntOrRaise(V)
     else if K = 'GNU.sparse.realsize' then
       Self_.Size := PyIntOrRaise(V)
+    { the usual names of the keywords }
     else if K = 'path' then
       Self_.Name := RStripChars(V, '/')
     else if K = 'linkpath' then
       Self_.LinkName := V
     else if K = 'size' then
     begin
+      { a bad number counts as 0 }
       if not PyParseInt(V, 10, N) then
         N := 0;
       Self_.Size := N;
     end
     else if K = 'mtime' then
+    { a fraction of a second is possible }
     begin
       if PyParseFloat(V, F) then
         Self_.MtimeNum := TarNumFloat(F)
@@ -4674,9 +5014,11 @@ begin
       Self_.HasGname := True;
     end;
   end;
+  { all keywords are kept, also those without a field }
   Self_.PaxHeaders.Assign(Pax);
 end;
 
+{ as UTF-8, or in the encoding of the archive when that fails }
 function DecodePaxField(const Value, Encoding, FallbackEncoding,
   FallbackErrors: string): string;
 begin
@@ -4690,6 +5032,7 @@ end;
 
 function ProcMember(Self_: TTarInfo; TarFile: TTarFile): TTarInfo; forward;
 
+{ the header at the current place, with all blocks that belong to it }
 class function TTarInfo.FromTarFile(TarFile: TTarFile): TTarInfo;
 var
   Buf: string;
@@ -4704,10 +5047,13 @@ begin
     Obj.Free;
     raise;
   end;
+  { a block of its own, such as a long name, was only a help for the next
+    header }
   if Result <> Obj then
     Obj.Free;
 end;
 
+{ the header that a help block belongs to; without it the archive is broken }
 function NextHeader(TarFile: TTarFile): TTarInfo;
 begin
   try
@@ -4718,21 +5064,25 @@ begin
   end;
 end;
 
+{ a normal member: its data follows, and the next header after that }
 function ProcBuiltin(Self_: TTarInfo; TarFile: TTarFile): TTarInfo;
 var
   Off: Int64;
 begin
   Self_.OffsetData := TarFile.FileObj.Tell;
   Off := Self_.OffsetData;
+  { only files have data in the archive }
   if Self_.IsReg or not IsSupportedType(Self_.TypeFlag) then
     Inc(Off, BlockRound(Self_.Size));
   TarFile.Offset := Off;
+  { the values that hold for the whole archive }
   ApplyPaxInfo(Self_, TarFile.PaxHeaders, TarFile.Encoding, TarFile.Errors);
   if Self_.IsDir then
     Self_.Name := RStripChars(Self_.Name, '/');
   Result := Self_;
 end;
 
+{ a long name of GNU: the data is the name of the next member }
 function ProcGnuLong(Self_: TTarInfo; TarFile: TTarFile): TTarInfo;
 var
   Buf: string;
@@ -4741,11 +5091,13 @@ begin
   Buf := TarFile.FileObj.Read(BlockRound(Self_.Size));
   Nxt := NextHeader(TarFile);
   try
+    { the member starts where its first block starts }
     Nxt.Offset := Self_.Offset;
     if Self_.TypeFlag = GNUTYPE_LONGNAME then
       Nxt.Name := Nts(Buf, TarFile.Encoding, TarFile.Errors)
     else if Self_.TypeFlag = GNUTYPE_LONGLINK then
       Nxt.LinkName := Nts(Buf, TarFile.Encoding, TarFile.Errors);
+    { the slash at the end is only for the archive }
     if Nxt.IsDir and EndsStr('/', Nxt.Name) then
       Nxt.Name := Copy(Nxt.Name, 1, Length(Nxt.Name) - 1);
   except
@@ -4755,6 +5107,7 @@ begin
   Result := Nxt;
 end;
 
+{ a file with holes, in the old GNU form }
 function ProcSparse(Self_: TTarInfo; TarFile: TTarFile): TTarInfo;
 var
   Structs: TTarSparseArray;
@@ -4766,8 +5119,10 @@ begin
   Structs := Copy(Self_.SparseStructs);
   IsExt := Self_.SparseIsExtended;
   OrigSize := Self_.SparseOrigSize;
+  { the lists go, their content is kept above }
   Self_.SparseStructs := nil;
   Self_.HasSparseStructs := False;
+  { more parts in further blocks, 21 in each }
   while IsExt do
   begin
     Buf := TarFile.FileObj.Read(BLOCKSIZE);
@@ -4776,6 +5131,7 @@ begin
     begin
       Off := Nti(Copy(Buf, Pos_ + 1, 12));
       Num := Nti(Copy(Buf, Pos_ + 13, 12));
+      { unused places are zero }
       if (Off <> 0) and (Num <> 0) then
       begin
         SetLength(Structs, Length(Structs) + 1);
@@ -4786,16 +5142,19 @@ begin
     end;
     if Length(Buf) < 505 then
       raise ETarIndexError.Create('index out of range');
+    { another block of this kind follows }
     IsExt := Ord(Buf[505]) <> 0;
   end;
   Self_.Sparse := Structs;
   Self_.HasSparse := True;
   Self_.OffsetData := TarFile.FileObj.Tell;
+  { the archive holds only the real data; Size becomes the full size }
   TarFile.Offset := Self_.OffsetData + BlockRound(Self_.Size);
   Self_.Size := OrigSize;
   Result := Self_;
 end;
 
+{ one record of a POSIX block, not decoded yet }
 type
   TRawHeader = record
     Length_: Int64;
@@ -4803,6 +5162,7 @@ type
     Value: string;
   end;
 
+{ version 0.0 of sparse files: a keyword for each number }
 procedure ProcGnuSparse00(Nxt: TTarInfo; const Raw: array of TRawHeader);
 var
   Offs, Nums: array of Int64;
@@ -4837,6 +5197,7 @@ begin
       end;
     end;
   end;
+  { as many pairs as there are, as zip() does }
   SetLength(Nxt.Sparse, Min(Length(Offs), Length(Nums)));
   for I := 0 to High(Nxt.Sparse) do
   begin
@@ -4846,6 +5207,7 @@ begin
   Nxt.HasSparse := True;
 end;
 
+{ version 0.1: all numbers in one keyword, with commas between them }
 procedure ProcGnuSparse01(Nxt: TTarInfo; Pax: TTarPaxDict);
 var
   Parts: TStringArray;
@@ -4853,6 +5215,7 @@ var
   I: Integer;
 begin
   Parts := Pax.Get('GNU.sparse.map').Split([',']);
+  { an empty text gives one empty part, as in Python }
   if Length(Parts) = 0 then
   begin
     SetLength(Parts, 1);
@@ -4870,6 +5233,7 @@ begin
   Nxt.HasSparse := True;
 end;
 
+{ cut the first line off }
 procedure SplitNl(var Buf: string; out Head: string);
 var
   P: Integer;
@@ -4882,6 +5246,7 @@ begin
   Buf := Copy(Buf, P + 1, MaxInt);
 end;
 
+{ version 1.0: the numbers stand in front of the data, one on each line }
 procedure ProcGnuSparse10(Nxt: TTarInfo; TarFile: TTarFile);
 var
   Buf, Head: string;
@@ -4892,15 +5257,18 @@ begin
   Vals := nil;
   Buf := TarFile.FileObj.Read(BLOCKSIZE);
   SplitNl(Buf, Head);
+  { the first line tells how many pairs follow }
   Fields := PyIntOrRaise(Head, True);
   while Length(Vals) < Fields * 2 do
   begin
+    { the line goes on in the next block }
     if Pos(#10, Buf) = 0 then
       Buf := Buf + TarFile.FileObj.Read(BLOCKSIZE);
     SplitNl(Buf, Head);
     SetLength(Vals, Length(Vals) + 1);
     Vals[High(Vals)] := PyIntOrRaise(Head, True);
   end;
+  { the data starts behind the numbers }
   Nxt.OffsetData := TarFile.FileObj.Tell;
   SetLength(Nxt.Sparse, Length(Vals) div 2);
   for I := 0 to High(Nxt.Sparse) do
@@ -4917,6 +5285,7 @@ function MatchLengthPrefix(const Buf: string; Pos_: Integer;
 var
   I: Integer;
 begin
+  { 21 digits are enough to see that there are too many }
   I := Pos_;
   while (I <= Length(Buf)) and (Buf[I] in ['0'..'9']) and
     (I - Pos_ < 21) do
@@ -4927,6 +5296,7 @@ begin
     Digits := Copy(Buf, Pos_, I - Pos_);
 end;
 
+{ a POSIX block: records of the form LENGTH KEYWORD=VALUE }
 function ProcPax(Self_: TTarInfo; TarFile: TTarFile): TTarInfo;
 var
   Buf, Digits, KV, RawKw, RawVal, Enc, Kw, Val: string;
@@ -4941,6 +5311,7 @@ var
   HasEnc: Boolean;
 begin
   Buf := TarFile.FileObj.Read(BlockRound(Self_.Size));
+  { for the whole archive, so change its own dictionary }
   if Self_.TypeFlag = XGLTYPE then
   begin
     Pax := TarFile.PaxHeaders;
@@ -4948,6 +5319,7 @@ begin
   end
   else
   begin
+    { for the next member only, so work on a copy }
     Pax := TarFile.PaxHeaders.Clone;
     OwnPax := True;
   end;
@@ -4956,21 +5328,26 @@ begin
     HasEnc := False;
     Enc := '';
     Raw := nil;
+    { a zero byte ends the records }
     while (Length(Buf) >= Pos_) and (Buf[Pos_] <> #0) do
     begin
       if not MatchLengthPrefix(Buf, Pos_, Digits) then
         raise EInvalidHeaderError.Create('invalid header');
+      { far more than any block has; the test below refuses it }
       if Length(Digits) > 18 then
         Len_ := High(Int64)
       else
         Len_ := StrToInt64(Digits);
+      { the shortest record has five characters }
       if Len_ < 5 then
         raise EInvalidHeaderError.Create('invalid header');
       if (Pos_ - 1) + Len_ > Length(Buf) then
         raise EInvalidHeaderError.Create('invalid header');
+      { the place of the line end }
       EndOff := Pos_ + Integer(Len_) - 1;
       KV := Copy(Buf, Pos_ + Length(Digits) + 1,
         EndOff - (Pos_ + Length(Digits) + 1));
+      { split at the first equals sign }
       EqPos := Pos('=', KV);
       if EqPos > 0 then
       begin
@@ -4982,12 +5359,14 @@ begin
         RawKw := KV;
         RawVal := '';
       end;
+      { no keyword, no equals sign, or no line end at the end }
       if (RawKw = '') or (EqPos = 0) or (Buf[EndOff] <> #10) then
         raise EInvalidHeaderError.Create('invalid header');
       SetLength(Raw, Length(Raw) + 1);
       Raw[High(Raw)].Length_ := Len_;
       Raw[High(Raw)].Keyword := RawKw;
       Raw[High(Raw)].Value := RawVal;
+      { the first of these tells how the names are written }
       if (RawKw = 'hdrcharset') and not HasEnc then
       begin
         if RawVal = 'BINARY' then
@@ -5000,9 +5379,11 @@ begin
     end;
     if not HasEnc then
       Enc := 'utf-8';
+    { now that the encoding is known, decode all }
     for I := 0 to High(Raw) do
     begin
       Kw := DecodePaxField(Raw[I].Keyword, 'utf-8', 'utf-8', TarFile.Errors);
+      { only names can have another encoding than UTF-8 }
       if (Kw = 'path') or (Kw = 'linkpath') or (Kw = 'uname') or
         (Kw = 'gname') then
         Val := DecodePaxField(Raw[I].Value, Enc, TarFile.Encoding,
@@ -5011,8 +5392,10 @@ begin
         Val := DecodePaxField(Raw[I].Value, 'utf-8', 'utf-8', TarFile.Errors);
       Pax.Put(Kw, Val);
     end;
+    { the member that the block belongs to }
     Nxt := NextHeader(TarFile);
     try
+      { the three ways to describe a sparse file }
       if Pax.Has('GNU.sparse.map') then
         ProcGnuSparse01(Nxt, Pax)
       else if Pax.Has('GNU.sparse.size') then
@@ -5022,10 +5405,13 @@ begin
         (Pax.Has('GNU.sparse.minor') and
         (Pax.Get('GNU.sparse.minor') = '0')) then
         ProcGnuSparse10(Nxt, TarFile);
+      { not for a block that holds for the whole archive; ProcBuiltin did that
+        already }
       if (Self_.TypeFlag = XHDTYPE) or (Self_.TypeFlag = SOLARIS_XHDTYPE) then
       begin
         ApplyPaxInfo(Nxt, Pax, TarFile.Encoding, TarFile.Errors);
         Nxt.Offset := Self_.Offset;
+        { the size in the header was wrong, so find the next header again }
         if Pax.Has('size') then
         begin
           Off := Nxt.OffsetData;
@@ -5045,6 +5431,7 @@ begin
   end;
 end;
 
+{ the type decides what follows the header }
 function ProcMember(Self_: TTarInfo; TarFile: TTarFile): TTarInfo;
 var
   T: string;
@@ -5060,6 +5447,7 @@ begin
     Result := ProcBuiltin(Self_, TarFile);
 end;
 
+{ what kind of member it is }
 function TTarInfo.IsReg: Boolean;
 begin
   Result := InTypes(TypeFlag, [REGTYPE, AREGTYPE, CONTTYPE, GNUTYPE_SPARSE]);
@@ -5125,6 +5513,7 @@ begin
   Result := IsLnk;
 end;
 
+{ pax_headers.get() }
 function TTarInfo.PaxGet(const Key: string; const Default: string): string;
 begin
   Result := PaxHeaders.Get(Key, Default);
@@ -5133,6 +5522,8 @@ end;
 { ---- os.path.realpath(strict=ALLOW_MISSING) ---- }
 
 {$IFDEF UNIX}
+{ the type and the rights of a file or a link itself; False when it is missing
+  }
 function LstatMode(const P: string; out Mode: LongWord): Boolean;
 var
   St: BaseUnix.Stat;
@@ -5149,6 +5540,7 @@ begin
   raise OsErr(E, P);
 end;
 
+{ where a link points to }
 function ReadLinkStr(const P: string): string;
 var
   Buf: array[0..4095] of Char;
@@ -5160,6 +5552,7 @@ begin
   SetString(Result, PChar(@Buf[0]), N);
 end;
 
+{ the links that were followed already, with their targets }
 type
   TSeenMap = record
     Keys: array of string;
@@ -5177,6 +5570,7 @@ begin
   Result := -1;
 end;
 
+{ follow all links in Rest, starting from Path; Ok is False for a loop }
 function JoinRealPath(Path, Rest: string; var Seen: TSeenMap;
   out Ok: Boolean): string;
 var
@@ -5189,11 +5583,13 @@ var
   St: BaseUnix.Stat;
 begin
   PL := PosixPathLib;
+  { from the root again }
   if PL.IsAbs(Rest) then
   begin
     Rest := Copy(Rest, 2, MaxInt);
     Path := '/';
   end;
+  { one part of the path after the other }
   while Rest <> '' do
   begin
     P := Pos('/', Rest);
@@ -5207,10 +5603,12 @@ begin
       NameS := Rest;
       Rest := '';
     end;
+    { these two change nothing }
     if (NameS = '') or (NameS = '.') then
       Continue;
     if NameS = '..' then
     begin
+      { go up, but not above a path that starts with two points }
       if Path <> '' then
       begin
         SP := PL.Split(Path);
@@ -5223,6 +5621,7 @@ begin
       Continue;
     end;
     NewPath := PL.Join([Path, NameS]);
+    { a name that is missing counts as a plain one }
     IsLink := LstatMode(NewPath, Mode) and fpS_ISLNK(Mode);
     if not IsLink then
     begin
@@ -5232,6 +5631,7 @@ begin
     Idx := SeenIndex(Seen, NewPath);
     if Idx >= 0 then
     begin
+      { this link was resolved before }
       if Seen.Resolved[Idx] then
       begin
         Path := Seen.Vals[Idx];
@@ -5242,6 +5642,7 @@ begin
         raise OsErr(fpGetErrno, NewPath);
       raise OsErr(40, NewPath);
     end;
+    { not resolved yet: seen again before the end it is a loop }
     SetLength(Seen.Keys, Length(Seen.Keys) + 1);
     SetLength(Seen.Vals, Length(Seen.Vals) + 1);
     SetLength(Seen.Resolved, Length(Seen.Resolved) + 1);
@@ -5264,6 +5665,7 @@ begin
 end;
 {$ENDIF}
 
+{ the path without links, so that no link can lead out of a directory }
 function TarRealPath(const P: string): string;
 {$IFDEF UNIX}
 var
@@ -5284,6 +5686,7 @@ end;
 { ---- extraction filters (PEP 706) ---- }
 
 type
+  { what a filter wants to change in a member }
   TNewAttrs = record
     HasName: Boolean;
     Name: string;
@@ -5296,6 +5699,8 @@ type
     LinkName: string;
   end;
 
+{ the checks of the filters tar and data; raises an error for a dangerous
+  member }
 function GetFilteredAttrs(Member: TTarInfo; DestPath: string;
   ForData: Boolean): TNewAttrs;
 var
@@ -5308,29 +5713,36 @@ begin
   PL := HostPath;
   NameS := Member.Name;
   DestPath := TarRealPath(DestPath);
+  { an absolute name becomes a relative one }
   if StartsStr('/', NameS) or StartsStr(PL.Sep, NameS) then
   begin
     NameS := LStripChars(Member.Name, '/' + PL.Sep);
     Result.HasName := True;
     Result.Name := NameS;
   end;
+  { such as a drive letter }
   if PL.IsAbs(NameS) then
     raise EAbsolutePathError.CreateFor(Member.Name);
   TargetPath := TarRealPath(PL.Join([DestPath, NameS]));
+  { the points in the name, or a link, lead out of the target }
   if PL.CommonPath([TargetPath, DestPath]) <> DestPath then
     raise EOutsideDestinationError.CreateFor(Member.Name, TargetPath);
   if Member.HasMode then
   begin
+    { no write access for others, and no special bits }
     M := Member.Mode and $1ED;
     MNone := False;
     if ForData then
     begin
       if Member.IsReg or Member.IsLnk then
       begin
+        { may the owner run it? If not, nobody may }
         if (M and $40) = 0 then
           M := M and not Int64($49);
+        { the owner can always read and write }
         M := M or $180;
       end
+      { the rights of these are ignored }
       else if Member.IsDir or Member.IsSym then
         MNone := True
       else
@@ -5344,6 +5756,7 @@ begin
     end;
   end;
   if ForData then
+  { the owner of the files is the user who unpacks }
   begin
     Result.ClearUid := Member.HasUid;
     Result.ClearGid := Member.HasGid;
@@ -5351,6 +5764,7 @@ begin
     Result.ClearGname := Member.HasGname;
     if Member.IsLnk or Member.IsSym then
     begin
+      { a link must stay inside the target too }
       if PL.IsAbs(Member.LinkName) then
         raise EAbsoluteLinkError.CreateFor(Member.Name);
       Normalized := PL.NormPath(Member.LinkName);
@@ -5359,6 +5773,7 @@ begin
         Result.HasLinkName := True;
         Result.LinkName := Normalized;
       end;
+      { a symbolic link starts from its own place, a hard link from the top }
       if Member.IsSym then
         TargetPath := PL.Join([DestPath, PL.DirName(NameS), Member.LinkName])
       else
@@ -5371,12 +5786,14 @@ begin
   end;
 end;
 
+{ is there anything to change? }
 function AnyAttrs(const A: TNewAttrs): Boolean;
 begin
   Result := A.HasName or A.HasMode or A.ClearUid or A.ClearGid or
     A.ClearUname or A.ClearGname or A.HasLinkName;
 end;
 
+{ a changed copy; the member itself stays as it is }
 function ApplyAttrs(Member: TTarInfo; const A: TNewAttrs): TTarInfo;
 begin
   Result := Member.Clone;
@@ -5414,12 +5831,14 @@ begin
   end;
 end;
 
+{ the filter that allows everything }
 function FullyTrustedFilter(Member: TTarInfo;
   const DestPath: string): TTarInfo;
 begin
   Result := Member;
 end;
 
+{ the filter for archives that are handled like the program tar does }
 function TarFilter(Member: TTarInfo; const DestPath: string): TTarInfo;
 var
   A: TNewAttrs;
@@ -5431,6 +5850,7 @@ begin
     Result := Member;
 end;
 
+{ the filter for archives that only hold data; the strictest one }
 function DataFilter(Member: TTarInfo; const DestPath: string): TTarInfo;
 var
   A: TNewAttrs;
@@ -5444,6 +5864,7 @@ end;
 
 { ---- pwd / grp (from /etc/passwd and /etc/group) ---- }
 
+{ a line of /etc/passwd or /etc/group, by number or by name }
 function LookupDb(const Path: string; ById: Boolean; Id: Int64;
   const AName: string; out OutName: string; out OutId: Int64): Boolean;
 var
@@ -5467,6 +5888,7 @@ begin
     end;
     for I := 0 to SL.Count - 1 do
     begin
+      { name, password and number are the first three fields of both }
       F := SL[I].Split([':']);
       if Length(F) < 3 then
         Continue;
@@ -5487,6 +5909,7 @@ end;
 
 { ---- operating system helpers ---- }
 
+{ follows links, so a broken link does not exist }
 function PathExists(const P: string): Boolean;
 {$IFDEF UNIX}
 var
@@ -5500,6 +5923,7 @@ begin
   {$ENDIF}
 end;
 
+{ a link itself, even when it is broken }
 function PathLexists(const P: string): Boolean;
 {$IFDEF UNIX}
 var
@@ -5513,6 +5937,7 @@ begin
   {$ENDIF}
 end;
 
+{ also a link to a directory }
 function PathIsDir(const P: string): Boolean;
 {$IFDEF UNIX}
 var
@@ -5526,6 +5951,7 @@ begin
   {$ENDIF}
 end;
 
+{ one directory; an error for one that is there already }
 procedure OsMkdir(const P: string; Mode: LongWord);
 begin
   {$IFDEF UNIX}
@@ -5539,6 +5965,7 @@ begin
   {$ENDIF}
 end;
 
+{ the directory with all above it }
 procedure OsMakeDirs(const P: string);
 var
   PL: TPathLib;
@@ -5549,6 +5976,7 @@ begin
   SP := PL.Split(P);
   Head := SP.Head;
   Tail := SP.Tail;
+  { a slash at the end }
   if Tail = '' then
   begin
     SP := PL.Split(Head);
@@ -5558,6 +5986,7 @@ begin
   if (Head <> '') and (Tail <> '') and not PathExists(Head) then
   begin
     try
+      { another program may have made it since }
       OsMakeDirs(Head);
     except
       on ETarFileExistsError do
@@ -5566,16 +5995,19 @@ begin
   end;
   if Tail = '.' then
     Exit;
+  { 777, less what umask takes away }
   OsMkdir(P, $1FF);
 end;
 
 { ---- TarFile ---- }
 
+{ repr() of an error, for the messages }
 function TarFileExcRepr(E: Exception): string;
 begin
   Result := TarExcName(E) + '(' + TarPyStrRepr(E.Message) + ')';
 end;
 
+{ what all constructors do; -1 stands for a value that was not given }
 procedure TTarFile.Init(const AName: string; AHasName: Boolean;
   const AMode: string; AFileObj: TTarFileObj; AExt: Boolean;
   AFormat: Integer; const AEncoding, AErrors: string;
@@ -5609,8 +6041,10 @@ begin
   else FMode_ := 'xb';
   NameS := AName;
   HasN := AHasName;
+  { no file given: open the name }
   if AFileObj = nil then
   begin
+    { there is nothing to append to }
     if (Mode = 'a') and not PathExists(NameS) then
     begin
       Mode := 'w';
@@ -5622,10 +6056,12 @@ begin
   end
   else
   begin
+    { a file may know its name }
     if not HasN then
       HasN := AFileObj.GetName(NameS);
     FExtFileObj := AExt;
   end;
+  { kept to see later that the archive is not added to itself }
   if HasN and (NameS <> '') then
   begin
     Name := HostPath.AbsPath(NameS);
@@ -5655,8 +6091,10 @@ begin
   CopyBufSize := ACopyBufSize;
   FClosed := False;
   FLoaded := False;
+  { the archive may start in the middle of a file }
   Offset := FileObj.Tell;
   try
+    { read the first header at once, to see whether this is an archive }
     if Mode = 'r' then
     begin
       FHasFirstMember := False;
@@ -5666,6 +6104,7 @@ begin
     end;
     if Mode = 'a' then
     begin
+      { go behind the last member }
       Done := False;
       while not Done do
       begin
@@ -5674,6 +6113,7 @@ begin
           Info := TTarInfo.FromTarFile(Self);
           FMembers.Add(Keep(Info));
         except
+          { the end mark: write over it }
           on E: EEOFHeaderError do
           begin
             FileObj.Seek(Offset);
@@ -5684,9 +6124,11 @@ begin
         end;
       end;
     end;
+    { a new archive has no old members to read }
     if (Mode = 'a') or (Mode = 'w') or (Mode = 'x') then
     begin
       FLoaded := True;
+      { keywords for the whole archive come first }
       if PaxHeaders.Count > 0 then
       begin
         Buf := TTarInfo.CreatePaxGlobalHeader(PaxHeaders);
@@ -5695,6 +6137,7 @@ begin
       end;
     end;
   except
+    { the constructor failed: close what was opened here }
     if not FExtFileObj then
       FileObj.Close;
     FClosed := True;
@@ -5702,6 +6145,7 @@ begin
   end;
 end;
 
+{ for a file name }
 constructor TTarFile.Create(const AName: string; const AMode: string;
   AFormat: Integer; const AEncoding: string; const AErrors: string;
   APax: TTarPaxDict; AIgnoreZeros: Integer; AErrorLevel: Integer;
@@ -5729,12 +6173,14 @@ destructor TTarFile.Destroy;
 var
   I: Integer;
 begin
+  { all members that this archive made or took over }
   if FOwned <> nil then
     for I := FOwned.Count - 1 downto 0 do
       TTarInfo(FOwned[I]).Free;
   FOwned.Free;
   FMembers.Free;
   PaxHeaders.Free;
+  { the file last, since the objects above may use it }
   if FOwnsFileObj then
     FreeAndNil(FileObj);
   for I := High(FExtraObjs) downto 0 do
@@ -5743,12 +6189,14 @@ begin
   inherited Destroy;
 end;
 
+{ remember an object that must live as long as the archive }
 procedure TTarFile.AddOwnedObj(O: TTarFileObj);
 begin
   SetLength(FExtraObjs, Length(FExtraObjs) + 1);
   FExtraObjs[High(FExtraObjs)] := O;
 end;
 
+{ the archive frees this member at the end }
 function TTarFile.Keep(Info: TTarInfo): TTarInfo;
 begin
   if (Info <> nil) and (FOwned.IndexOf(Info) < 0) then
@@ -5774,6 +6222,7 @@ begin
 end;
 
 type
+  { the parameters of open() in one record, so that they pass easily }
   TOpenArgs = record
     Name: string;
     HasName: Boolean;
@@ -5785,6 +6234,7 @@ type
     CompressLevel, Preset: Integer;
   end;
 
+{ taropen(): an archive without compression }
 function DoTarOpen(const A: TOpenArgs; const AMode: string;
   AFileObj: TTarFileObj; AllowLevel, AllowPreset: Boolean;
   OwnsObj: Boolean): TTarFile;
@@ -5793,6 +6243,7 @@ begin
     (AMode <> 'x') then
     raise ETarValueError.Create('mode must be ''r'', ''a'', ''w'' or ''x''');
   CheckKwargs(A.CompressLevel, A.Preset, AllowLevel, AllowPreset);
+  { without a file object the archive opens the name itself }
   if AFileObj = nil then
     Result := TTarFile.Create(A.Name, AMode, A.Format, A.Encoding, A.Errors,
       A.Pax, A.IgnoreZeros, A.ErrorLevel, A.Dereference, A.Debug,
@@ -5803,6 +6254,7 @@ begin
       A.ErrorLevel, A.Dereference, A.Debug, A.CopyBufSize);
 end;
 
+{ gzopen() }
 function DoGzOpen(const A: TOpenArgs; const AMode: string;
   AFileObj: TTarFileObj): TTarFile;
 var
@@ -5815,6 +6267,7 @@ begin
   if Level = -1 then
     Level := 9;
   try
+    { the archive reads and writes through this file }
     G := TTarGzipFile.Create(A.Name, A.HasName, AMode + 'b', Level, AFileObj);
   except
     on E: ETarOSError do
@@ -5826,6 +6279,7 @@ begin
   end;
   try
     Result := DoTarOpen(A, AMode, G, True, False, False);
+  { not an archive, or not packed with gzip }
   except
     on E: ETarOSError do
     begin
@@ -5842,10 +6296,12 @@ begin
       raise;
     end;
   end;
+  { the packed file belongs to the archive }
   Result.FExtFileObj := False;
   Result.FOwnsFileObj := True;
 end;
 
+{ bz2open() }
 function DoBz2Open(const A: TOpenArgs; const AMode: string;
   AFileObj: TTarFileObj): TTarFile;
 var
@@ -5862,6 +6318,7 @@ begin
   B := TTarBz2File.Create(A.Name, AFileObj, AMode, Level);
   try
     Result := DoTarOpen(A, AMode, B, True, False, False);
+  { with the text of Python for data that is not bzip2 }
   except
     on E: Exception do
     begin
@@ -5872,10 +6329,12 @@ begin
       raise;
     end;
   end;
+  { the packed file belongs to the archive }
   Result.FExtFileObj := False;
   Result.FOwnsFileObj := True;
 end;
 
+{ xzopen() }
 function DoXzOpen(const A: TOpenArgs; const AMode: string;
   AFileObj: TTarFileObj): TTarFile;
 var
@@ -5910,10 +6369,12 @@ begin
       raise;
     end;
   end;
+  { the packed file belongs to the archive }
   Result.FExtFileObj := False;
   Result.FOwnsFileObj := True;
 end;
 
+{ the opener for a kind of compression }
 function OpenMeth(const CompType: string; const A: TOpenArgs;
   const AMode: string; AFileObj: TTarFileObj): TTarFile;
 begin
@@ -5927,6 +6388,7 @@ begin
     Result := DoXzOpen(A, AMode, AFileObj);
 end;
 
+{ open(): finds the right opener from the mode }
 class function TTarFile.OpenFileObj(const AName: string; AHasName: Boolean;
   const AMode: string; AFileObj: TTarFileObj; BufSize: Integer;
   AFormat: Integer; const AEncoding: string; const AErrors: string;
@@ -5956,14 +6418,17 @@ begin
   A.CopyBufSize := ACopyBufSize;
   A.CompressLevel := CompressLevel;
   A.Preset := Preset;
+  { no name and no file }
   if ((not AHasName) or (AName = '')) and (AFileObj = nil) then
     raise ETarValueError.Create('nothing to open');
+  { no compression given: try each one until it works }
   if (AMode = 'r') or (AMode = 'r:*') then
   begin
     Msgs := '';
     Saved := 0;
     for I := 0 to High(Order) do
     begin
+      { to go back before the next try }
       if AFileObj <> nil then
         Saved := AFileObj.Tell;
       try
@@ -5971,6 +6436,7 @@ begin
       except
         on E: EReadError do
         begin
+          { collect what went wrong each time }
           if Msgs <> '' then
             Msgs := Msgs + #10;
           Msgs := Msgs + '- method ' + Order[I] + ': ' + TarFileExcRepr(E);
@@ -5990,6 +6456,7 @@ begin
     raise EReadError.Create('file could not be opened successfully:'#10 +
       Msgs);
   end;
+  { a colon: the compression is given }
   P := Pos(':', AMode);
   if P > 0 then
   begin
@@ -6005,6 +6472,7 @@ begin
         TarPyStrRepr(CompType));
     Exit(OpenMeth(CompType, A, FileMode_, AFileObj));
   end;
+  { a bar: the archive is a stream that cannot go back }
   P := Pos('|', AMode);
   if P > 0 then
   begin
@@ -6022,6 +6490,7 @@ begin
     Stream := TTarStream.Create(AName, FileMode_, CompType, AFileObj,
       BufSize, Level);
     try
+      { the stream has used the level already }
       A.CompressLevel := -1;
       Result := DoTarOpen(A, FileMode_, Stream, False, False, False);
     except
@@ -6033,6 +6502,7 @@ begin
     Result.FOwnsFileObj := True;
     Exit;
   end;
+  { only a letter: no compression }
   if (AMode = 'a') or (AMode = 'w') or (AMode = 'x') then
     Exit(DoTarOpen(A, AMode, AFileObj, False, False, False));
   raise ETarValueError.Create('undiscernible mode');
@@ -6049,6 +6519,7 @@ var
   WasOwned: Boolean;
 begin
   W := nil;
+  { a file stream can tell its name }
   if AStream <> nil then
   begin
     if AStream is TFileStream then
@@ -6065,6 +6536,7 @@ begin
     W.Free;
     raise;
   end;
+  { the archive must free the object around the stream }
   if W <> nil then
   begin
     WasOwned := Result.FOwnsFileObj and (Result.FileObj = W);
@@ -6114,6 +6586,7 @@ begin
   Src.Free;
 end;
 
+{ the short forms of open() }
 constructor TTarFile.CreateFromFile(const Filename: string;
   const AMode: string; AFormat: Integer);
 begin
@@ -6132,6 +6605,7 @@ begin
   TakeOver(OpenFileObj('', False, AMode, W, RECORDSIZE, AFormat));
 end;
 
+{ an archive in memory; the copy belongs to this object }
 constructor TTarFile.CreateFromBytes(const Data: TByteArray);
 var
   MS: TMemoryStream;
@@ -6144,6 +6618,7 @@ begin
   CreateFromStream(MS, 'r:');
 end;
 
+{ write the end of the archive and close the file }
 procedure TTarFile.Close;
 var
   R: Int64;
@@ -6154,8 +6629,10 @@ begin
   try
     if (Mode = 'a') or (Mode = 'w') or (Mode = 'x') then
     begin
+      { two empty blocks are the end mark }
       FileObj.Write(RepeatChar(#0, BLOCKSIZE * 2));
       Inc(Offset, BLOCKSIZE * 2);
+      { fill up to a whole record, as tapes needed it }
       R := Offset mod RECORDSIZE;
       if R > 0 then
         FileObj.Write(RepeatChar(#0, RECORDSIZE - R));
@@ -6166,6 +6643,7 @@ begin
   end;
 end;
 
+{ close without writing the end mark, after an error }
 procedure TTarFile.Abandon;
 begin
   if not FExtFileObj then
@@ -6178,6 +6656,7 @@ begin
   Result := FClosed;
 end;
 
+{ is the archive open, and in one of these modes? }
 procedure TTarFile.Check(const AMode: string);
 begin
   if FClosed then
@@ -6186,6 +6665,7 @@ begin
     raise ETarOSError.Create('bad operation for mode ' + TarPyStrRepr(Mode));
 end;
 
+{ getmember(); the last one with this name counts }
 function TTarFile.GetMember(const AName: string): TTarInfo;
 begin
   Result := GetMemberFrom(RStripChars(AName, '/'), nil, False);
@@ -6194,6 +6674,7 @@ begin
       ' not found');
 end;
 
+{ getmembers(): reads the archive to its end first }
 function TTarFile.GetMembers: TTarInfoArray;
 var
   I: Integer;
@@ -6212,6 +6693,7 @@ begin
   Members := GetMembers;
 end;
 
+{ getnames() }
 function TTarFile.GetNames: TStringArray;
 var
   M: TTarInfoArray;
@@ -6229,6 +6711,7 @@ begin
   Names := GetNames;
 end;
 
+{ only those read so far }
 function TTarFile.GetMembersCount: Integer;
 begin
   Result := FMembers.Count;
@@ -6241,6 +6724,7 @@ end;
 
 { ---- gettarinfo / add / addfile ---- }
 
+{ gettarinfo(): a header with the data of a file on disk; nil for a socket }
 function TTarFile.GetTarInfo(const AName: string; const ArcName: string;
   HasArcName: Boolean): TTarInfo;
 var
@@ -6263,11 +6747,13 @@ begin
     Arc := ArcName
   else
     Arc := AName;
+  { no drive, only slashes, and none at the start }
   SP := HostPath.SplitDrive(Arc);
   Arc := SP.Tail;
   Arc := StringReplace(Arc, HostPath.Sep, '/', [rfReplaceAll]);
   Arc := LStripChars(Arc, '/');
   {$IFDEF UNIX}
+  { the link itself, or the file that it points to }
   if not Dereference then
     R := fpLstat(AName, St)
   else
@@ -6287,6 +6773,8 @@ begin
   {$ELSE}
   if DirectoryExists(AName) then
   begin
+    { Windows has no mode, so make one: a directory with 777, or a file with
+      666 }
     StMode := $41FF;
     StSize := 0;
   end
@@ -6315,12 +6803,14 @@ begin
   StRdev := 0;
   {$ENDIF}
   LinkName_ := '';
+  { a normal file; the same inode was added before when it has a second name }
   if (StMode and $F000) = $8000 then
   begin
     InodeKey := IntToStr(StIno) + ':' + IntToStr(StDev);
     I := -1;
     if StIno <> 0 then
     begin
+      { the newest entry for this file }
       I := High(FInodeKeys);
       while (I >= 0) and (FInodeKeys[I] <> InodeKey) do
         Dec(I);
@@ -6328,12 +6818,14 @@ begin
     if (not Dereference) and (StNlink > 1) and (I >= 0) and
       (Arc <> FInodeNames[I]) then
     begin
+      { only a link to the first name }
       T := LNKTYPE;
       LinkName_ := FInodeNames[I];
     end
     else
     begin
       T := REGTYPE;
+      { remember the name for the next one }
       if StIno <> 0 then
       begin
         if I >= 0 then
@@ -6364,6 +6856,7 @@ begin
   else if (StMode and $F000) = $6000 then
     T := BLKTYPE
   else
+    { a socket cannot be stored }
     Exit(nil);
   Info := TTarInfo.Create('');
   Info.Name := Arc;
@@ -6374,6 +6867,7 @@ begin
     Info.Size := StSize
   else
     Info.Size := 0;
+  { with the fraction of a second, if there is one }
   if StMtimeNsec = 0 then
     Info.MtimeNum := TarNumFloat(StMtimeSec)
   else
@@ -6381,6 +6875,7 @@ begin
   Info.TypeFlag := T;
   Info.LinkName := LinkName_;
   {$IFDEF UNIX}
+  { the names of the owner and the group }
   if LookupDb('/etc/passwd', True, Info.Uid, '', Nm, Id) then
     Info.Uname := Nm;
   if LookupDb('/etc/group', True, Info.Gid, '', Nm, Id) then
@@ -6396,6 +6891,7 @@ begin
   Result := Keep(Info);
 end;
 
+{ addfile(): the header and then the data }
 procedure TTarFile.AddFile(Info: TTarInfo; Src: TTarFileObj);
 var
   Copy_: TTarInfo;
@@ -6403,6 +6899,7 @@ var
   Blocks, Remainder: Int64;
 begin
   Check('awx');
+  { a copy, since the caller may change the member later }
   Copy_ := Info.Clone;
   try
     Buf := Copy_.ToBuf(Format, Encoding, Errors);
@@ -6411,6 +6908,7 @@ begin
     if Src <> nil then
     begin
       CopyFileObj(Src, FileObj, Copy_.Size, True, ekOSError, CopyBufSize);
+      { fill the last block with zeros }
       Blocks := Copy_.Size div BLOCKSIZE;
       Remainder := Copy_.Size mod BLOCKSIZE;
       if Remainder > 0 then
@@ -6427,6 +6925,7 @@ begin
   FMembers.Add(Keep(Copy_));
 end;
 
+{ the same for a stream }
 procedure TTarFile.AddFile(Info: TTarInfo; Src: TStream);
 var
   W: TTarStreamFile;
@@ -6444,6 +6943,7 @@ begin
   end;
 end;
 
+{ the same for a text in memory }
 procedure TTarFile.AddFileData(Info: TTarInfo; const Data: string);
 var
   W: TTarStrFile;
@@ -6456,6 +6956,7 @@ begin
   end;
 end;
 
+{ insertion sort by bytes; a directory is mostly small }
 procedure SortStrings(var A: TStringArray);
 var
   I, J: Integer;
@@ -6521,6 +7022,7 @@ begin
 end;
 {$ENDIF}
 
+{ add(): a file, or a directory with all in it }
 procedure TTarFile.Add(const AName: string; const ArcName: string;
   HasArcName: Boolean; Recursive: Boolean; Filter: TTarAddFilterFunc);
 var
@@ -6535,6 +7037,7 @@ begin
     Arc := ArcName
   else
     Arc := AName;
+  { the archive cannot hold itself }
   if HasName and (HostPath.AbsPath(AName) = Name) then
   begin
     Dbg(2, 'tarfile: Skipped ' + TarPyStrRepr(AName));
@@ -6547,6 +7050,7 @@ begin
     Dbg(1, 'tarfile: Unsupported type ' + TarPyStrRepr(AName));
     Exit;
   end;
+  { the filter may change the member or leave it out with nil }
   if Assigned(Filter) then
   begin
     Filtered := Filter(Info);
@@ -6569,6 +7073,7 @@ begin
   else if Info.IsDir then
   begin
     AddFile(Info, TTarFileObj(nil));
+    { the entries in a fixed order }
     if Recursive then
     begin
       Entries := ListDir(AName);
@@ -6582,12 +7087,14 @@ begin
     AddFile(Info, TTarFileObj(nil));
 end;
 
+{ a member with this data }
 procedure TTarFile.AddBytes(const Info: TTarInfo; const Data: TByteArray);
 begin
   Info.Size := Length(Data);
   AddFileData(Info, BytesToStr(Data));
 end;
 
+{ a short form with the path and another name }
 procedure TTarFile.AddFile(const RealPath: string; const ArcName: string);
 begin
   if ArcName = '' then
@@ -6598,16 +7105,16 @@ end;
 
 { ---- list ---- }
 
+{ list(), as text }
 procedure TTarFile.ListTo(Verbose: Boolean; var Acc: string);
 var
   St: TTarIterState;
   Info: TTarInfo;
   S: string;
-  {$IFDEF UNIX}
-  Tm: TTarLibcTm;
-  {$ENDIF}
+  Tm: {$IFDEF UNIX}TTarLibcTm{$ELSE}TStructTime{$ENDIF};
   T: Int64;
 
+  { one column; letters that have no form are shown as numbers }
   procedure SafePrint(const X: string);
   begin
     Acc := Acc + BytesToStr(CodecEncodeText(X, 'utf-8',
@@ -6628,6 +7135,7 @@ begin
         SafePrint('??????????')
       else
         SafePrint(StatFileMode(Integer(Info.Mode)));
+      { the name of the owner, or else the number }
       if Info.HasUname and (Info.Uname <> '') then
         S := Info.Uname
       else if Info.HasUid then
@@ -6642,6 +7150,7 @@ begin
       else
         S := S + 'None';
       SafePrint(S);
+      { a device has two numbers in place of a size }
       if Info.IsChr or Info.IsBlk then
         SafePrint(SysUtils.Format('%10s', [IntToStr(Info.DevMajor) + ',' +
           IntToStr(Info.DevMinor)]))
@@ -6662,11 +7171,14 @@ begin
           [Tm.tm_year + 1900, Tm.tm_mon + 1, Tm.tm_mday, Tm.tm_hour,
           Tm.tm_min, Tm.tm_sec]));
         {$ELSE}
-        SafePrint(FormatDateTime('yyyy-mm-dd hh:nn:ss',
-          EncodeDate(1970, 1, 1) + T / 86400.0));
+        Tm := TimeX.LocalTime(T);
+        SafePrint(SysUtils.Format('%d-%.2d-%.2d %.2d:%.2d:%.2d',
+          [Tm.TmYear, Tm.TmMon, Tm.TmMday, Tm.TmHour, Tm.TmMin,
+          Tm.TmSec]));
         {$ENDIF}
       end;
     end;
+    { a directory is shown with a slash }
     if Info.IsDir then
       SafePrint(Info.Name + '/')
     else
@@ -6698,6 +7210,7 @@ end;
 
 { ---- iteration (TarFile.__iter__) ---- }
 
+{ start a walk over the members; it reads only as far as needed }
 procedure TTarFile.IterInit(out St: TTarIterState);
 begin
   St.Phase := 0;
@@ -6710,6 +7223,7 @@ begin
   case St.Phase of
     0:
       begin
+        { all are read: walk over the list }
         if FLoaded then
         begin
           St.Phase := 1;
@@ -6718,6 +7232,7 @@ begin
         end;
         St.Index := 0;
         St.Phase := 2;
+        { the constructor has read one already }
         if FFirstMember <> nil then
         begin
           Result := Next;
@@ -6726,6 +7241,7 @@ begin
         end;
         Exit(IterNext(St));
       end;
+    { only the list }
     1:
       begin
         if St.Index < FMembers.Count then
@@ -6736,6 +7252,7 @@ begin
         else
           St.Phase := 3;
       end;
+    { the list as far as it goes, then the file }
     2:
       begin
         if St.Index < FMembers.Count then
@@ -6764,6 +7281,7 @@ end;
 
 { ---- extraction ---- }
 
+{ the filter to use: a function, a name, or the choice of the archive }
 function TTarFile.GetFilterFunction(const FilterName: string;
   Filter: TTarFilterFunc): TTarFilterFunc;
 begin
@@ -6773,6 +7291,7 @@ begin
   begin
     if Assigned(ExtractionFilter) then
       Exit(ExtractionFilter);
+    { the default of Python 3.12 }
     Exit(@FullyTrustedFilter);
   end;
   if FilterName = 'fully_trusted' then
@@ -6786,6 +7305,7 @@ begin
       ' not found');
 end;
 
+{ only a warning, unless errorlevel is 2 }
 procedure TTarFile.HandleNonFatalError(E: Exception);
 begin
   if ErrorLevel > 1 then
@@ -6793,6 +7313,7 @@ begin
   Dbg(1, 'tarfile: ' + E.Message);
 end;
 
+{ an error, unless errorlevel is 0 }
 procedure TTarFile.HandleFatalError(E: Exception);
 var
   O: ETarOSError;
@@ -6817,12 +7338,14 @@ begin
   E.Free;
 end;
 
+{ the errors that a filter may raise }
 function IsFilterError(E: Exception): Boolean;
 begin
   Result := (E is EFilterError) or (E is ETarOSError) or
     (E is EExtractError);
 end;
 
+{ the member as the filter returns it; nil when it is left out }
 function TTarFile.GetExtractTarInfo(Member: TTarInfo;
   FilterFunction: TTarFilterFunc; const APath: string;
   out Unfiltered: TTarInfo): TTarInfo;
@@ -6837,6 +7360,8 @@ begin
   except
     on E: Exception do
     begin
+      { which kind it is decides, together with errorlevel, whether it stops
+        the work }
       if (E is ETarOSError) or (E is EFilterError) then
         HandleFatalError(TObject(AcquireExceptionObject) as Exception)
       else if E is EExtractError then
@@ -6851,6 +7376,7 @@ begin
     Unfiltered := nil;
     Exit(nil);
   end;
+  { the place of the other file of a hard link }
   if Filtered.IsLnk then
   begin
     C := Keep(Filtered.Clone);
@@ -6861,6 +7387,7 @@ begin
   Result := Filtered;
 end;
 
+{ a new object from the filter is freed with the archive }
 procedure TTarFile.Keep2(Filtered, Unfiltered: TTarInfo);
 begin
   if (Filtered <> nil) and (Filtered <> Unfiltered) and
@@ -6868,6 +7395,7 @@ begin
     Keep(Filtered);
 end;
 
+{ write one member and handle its errors }
 procedure TTarFile.ExtractOne(Info: TTarInfo; const APath: string;
   SetAttrs, NumericOwner: Boolean; FilterFunction: TTarFilterFunc);
 begin
@@ -6888,6 +7416,7 @@ begin
   end;
 end;
 
+{ extractall() with a list, and for the whole archive }
 procedure TTarFile.ExtractAllMembers(const APath: string;
   const Members: array of TTarInfo; NumericOwner: Boolean;
   const FilterName: string; Filter: TTarFilterFunc);
@@ -6923,6 +7452,7 @@ begin
     IterInit(St);
   while True do
   begin
+    { from the list, or from the file }
     if HasMembers then
     begin
       if K > High(Members) then
@@ -6939,6 +7469,7 @@ begin
     Info := GetExtractTarInfo(Member, FF, APath, Unfiltered);
     if Info = nil then
       Continue;
+    { a directory gets its rights at the end: it could be read-only }
     if Info.IsDir then
     begin
       SetLength(Directories, Length(Directories) + 1);
@@ -6958,6 +7489,7 @@ begin
     end;
     Directories[J + 1] := T;
   end;
+  { the deepest directories first; writing into one changes its time }
   for I := 0 to High(Directories) do
   begin
     Unfiltered := Directories[I];
@@ -6970,6 +7502,7 @@ begin
       except
         on E: Exception do
         begin
+          { the filter refuses it now }
           if IsFilterError(E) then
           begin
             LogNoDirectoryFixup(Unfiltered, TarFileExcRepr(E));
@@ -6981,6 +7514,7 @@ begin
       end;
       if Skip then
         Continue;
+      { left out by the filter }
       if Info = nil then
       begin
         LogNoDirectoryFixup(Unfiltered, 'excluded by filter');
@@ -7014,6 +7548,7 @@ begin
         Continue;
       end;
       {$ENDIF}
+      { now the owner, the time and the rights }
       Chown(Info, DirPath, NumericOwner);
       Utime(Info, DirPath);
       Chmod(Info, DirPath);
@@ -7024,6 +7559,7 @@ begin
   end;
 end;
 
+{ a note that a directory keeps its rights }
 procedure TTarFile.LogNoDirectoryFixup(Member: TTarInfo;
   const Reason: string);
 begin
@@ -7031,6 +7567,7 @@ begin
     ' (' + Reason + ')');
 end;
 
+{ extract() by name, and by member }
 procedure TTarFile.Extract(const MemberName: string; const APath: string;
   SetAttrs: Boolean; NumericOwner: Boolean; const FilterName: string;
   Filter: TTarFilterFunc);
@@ -7061,6 +7598,7 @@ begin
     ExtractOne(Info, APath, SetAttrs, NumericOwner, nil);
 end;
 
+{ extractfile() by name, and by member; nil for a directory or a device }
 function TTarFile.ExtractFile(const MemberName: string): TTarExFile;
 begin
   Check('r');
@@ -7070,10 +7608,12 @@ end;
 function TTarFile.ExtractFile(Member: TTarInfo): TTarExFile;
 begin
   Check('r');
+  { also for a type that is not known }
   if Member.IsReg or not IsSupportedType(Member.TypeFlag) then
     Result := TTarExFile.Create(Self, Member)
   else if Member.IsLnk or Member.IsSym then
   begin
+    { a stream cannot go back to the other file }
     if FileObj is TTarStream then
       raise EStreamError.Create('cannot extract (sym)link as file object');
     Result := ExtractFile(FindLinkTarget(Member));
@@ -7082,6 +7622,7 @@ begin
     Result := nil;
 end;
 
+{ _extract_member(): write a member to this path }
 procedure TTarFile.ExtractMember(Info: TTarInfo; TargetPath: string;
   SetAttrs: Boolean; NumericOwner: Boolean; FilterFunction: TTarFilterFunc;
   const ExtractionRoot: string; HasRoot: Boolean);
@@ -7090,6 +7631,7 @@ var
 begin
   TargetPath := RStripChars(TargetPath, '/');
   TargetPath := StringReplace(TargetPath, '/', HostPath.Sep, [rfReplaceAll]);
+  { make the directories above }
   UpperDirs := HostPath.DirName(TargetPath);
   if (UpperDirs <> '') and not PathExists(UpperDirs) then
     OsMakeDirs(UpperDirs);
@@ -7097,6 +7639,7 @@ begin
     Dbg(1, Info.Name + ' -> ' + Info.LinkName)
   else
     Dbg(1, Info.Name);
+  { one routine for each kind }
   if Info.IsReg then
     MakeFile(Info, TargetPath)
   else if Info.IsDir then
@@ -7112,6 +7655,7 @@ begin
     MakeUnknown(Info, TargetPath)
   else
     MakeFile(Info, TargetPath);
+  { a link has no rights and no time of its own here }
   if SetAttrs then
   begin
     Chown(Info, TargetPath, NumericOwner);
@@ -7123,6 +7667,7 @@ begin
   end;
 end;
 
+{ the real rights come later; until then only the owner may use it }
 procedure TTarFile.MakeDir(Info: TTarInfo; const TargetPath: string);
 begin
   try
@@ -7131,12 +7676,14 @@ begin
     else
       OsMkdir(TargetPath, $1C0);
   except
+    { a directory that is there already is fine }
     on E: ETarFileExistsError do
       if not PathIsDir(TargetPath) then
         raise;
   end;
 end;
 
+{ a file with the data of the member }
 procedure TTarFile.MakeFile(Info: TTarInfo; const TargetPath: string);
 var
   Target: TTarStreamFile;
@@ -7147,11 +7694,13 @@ var
 begin
   FileObj.Seek(Info.OffsetData);
   {$IFDEF UNIX}
+  { a directory cannot be opened for writing }
   if (fpStat(TargetPath, St) = 0) and fpS_ISDIR(St.st_mode) then
     raise OsErr(21, TargetPath);
   {$ENDIF}
   Target := TTarStreamFile.CreateOpen(TargetPath, 'wb');
   try
+    { only the real parts; the gaps become holes }
     if Info.HasSparse then
     begin
       for I := 0 to High(Info.Sparse) do
@@ -7161,6 +7710,7 @@ begin
           CopyBufSize);
       end;
       Target.Seek(Info.Size);
+      { a hole at the end needs the right size }
       Target.Stream.Size := Info.Size;
     end
     else
@@ -7171,6 +7721,7 @@ begin
   end;
 end;
 
+{ write what is there and say so }
 procedure TTarFile.MakeUnknown(Info: TTarInfo; const TargetPath: string);
 begin
   MakeFile(Info, TargetPath);
@@ -7178,6 +7729,7 @@ begin
     ', extracted as regular file.');
 end;
 
+{ 666, less what umask takes away }
 procedure TTarFile.MakeFifo(Info: TTarInfo; const TargetPath: string);
 begin
   {$IFDEF UNIX}
@@ -7188,6 +7740,7 @@ begin
   {$ENDIF}
 end;
 
+{ a device file; only root may make one }
 procedure TTarFile.MakeDev(Info: TTarInfo; const TargetPath: string);
 {$IFDEF UNIX}
 var
@@ -7199,8 +7752,10 @@ begin
   if Info.HasMode then
     M := LongWord(Info.Mode)
   else
+    { no rights given: 600 }
     M := $180;
   if Info.IsBlk then
+    { the type stands in the upper bits }
     M := M or $6000
   else
     M := M or $2000;
@@ -7216,11 +7771,13 @@ begin
   {$ENDIF}
 end;
 
+{ without a filter }
 procedure TTarFile.MakeLink(Info: TTarInfo; const TargetPath: string);
 begin
   MakeLinkWithFilter(Info, TargetPath, nil, '', False);
 end;
 
+{ a link, or a copy of the file when links do not work }
 procedure TTarFile.MakeLinkWithFilter(Info: TTarInfo;
   const TargetPath: string; FilterFunction: TTarFilterFunc;
   const ExtractionRoot: string; HasRoot: Boolean);
@@ -7234,6 +7791,7 @@ begin
     {$IFDEF UNIX}
     if Info.IsSym then
     begin
+      { replace what is there }
       if PathLexists(TargetPath) then
         if fpUnlink(TargetPath) <> 0 then
           raise OsErr(fpGetErrno, TargetPath);
@@ -7243,6 +7801,7 @@ begin
     end
     else
     begin
+      { the other file was unpacked already }
       if PathExists(Info.LinkTarget) then
       begin
         if fpLink(Info.LinkTarget, TargetPath) <> 0 then
@@ -7254,12 +7813,14 @@ begin
     raise ETarOSError.Create('symbolic links are not supported');
     {$ENDIF}
   except
+    { go on and copy the file from the archive }
     on E: ETarOSError do
       KeyErrorToExtractError := True;
   end;
   if Done then
     Exit;
   try
+    { the member that the link means }
     Unfiltered := FindLinkTarget(Info);
   except
     on E: ETarKeyError do
@@ -7269,6 +7830,7 @@ begin
       raise;
     end;
   end;
+  { the copy must pass the filter as well }
   if not Assigned(FilterFunction) then
     Filtered := Unfiltered
   else
@@ -7293,6 +7855,7 @@ begin
       ExtractionRoot, HasRoot);
 end;
 
+{ only root may give files to others }
 function IsRoot: Boolean;
 begin
   {$IFDEF UNIX}
@@ -7302,6 +7865,7 @@ begin
   {$ENDIF}
 end;
 
+{ -1 leaves the owner or the group as it is }
 procedure TTarFile.Chown(Info: TTarInfo; const TargetPath: string;
   NumericOwner: Boolean);
 var
@@ -7313,6 +7877,7 @@ begin
     Exit;
   if Info.HasGid then G := Info.Gid else G := -1;
   if Info.HasUid then U := Info.Uid else U := -1;
+  { the names count first, since the numbers differ between computers }
   if not NumericOwner then
   begin
     if Info.HasGname and (Info.Gname <> '') and
@@ -7336,6 +7901,7 @@ begin
   {$ENDIF}
 end;
 
+{ only the lower twelve bits: the rights and the special bits }
 procedure TTarFile.Chmod(Info: TTarInfo; const TargetPath: string);
 begin
   if not Info.HasMode then
@@ -7346,11 +7912,15 @@ begin
   {$ENDIF}
 end;
 
+{ the time of the last change, in whole seconds }
 procedure TTarFile.Utime(Info: TTarInfo; const TargetPath: string);
 var
   T: Int64;
   {$IFDEF UNIX}
   Buf: TUTimBuf;
+  {$ELSE}
+  H: THandle;
+  Done: Boolean;
   {$ENDIF}
 begin
   if Info.MtimeNum.Kind = tnNone then
@@ -7362,26 +7932,36 @@ begin
   if fpUtime(TargetPath, @Buf) <> 0 then
     raise EExtractError.Create('could not change modification time');
   {$ELSE}
-  if FileSetDate(TargetPath, DateTimeToFileDate(EncodeDate(1970, 1, 1) +
-    T / 86400.0)) <> 0 then
+  { 100 ns since 1601 }
+  T := T * 10000000 + 116444736000000000;
+  H := TF_CreateFileW(PWideChar(UnicodeString(TargetPath)),
+    TF_FILE_WRITE_ATTRIBUTES, TF_SHARE_ALL, nil, TF_OPEN_EXISTING,
+    TF_FLAG_BACKUP_SEMANTICS, 0);
+  Done := (H <> THandle(-1)) and TF_SetFileTime(H, nil, @T, @T);
+  if H <> THandle(-1) then
+    FileClose(H);
+  if not Done then
     raise EExtractError.Create('could not change modification time');
   {$ENDIF}
 end;
 
 { ---- next / lookup ---- }
 
+{ the next member of the file; nil at the end }
 function TTarFile.Next: TTarInfo;
 var
   Info: TTarInfo;
   Retry: Boolean;
 begin
   Check('ra');
+  { the one that the constructor has read }
   if FFirstMember <> nil then
   begin
     Result := FFirstMember;
     FFirstMember := nil;
     Exit;
   end;
+  { the last byte before the header must be there, or the file is cut off }
   if Offset <> FileObj.Tell then
   begin
     if Offset = 0 then
@@ -7395,9 +7975,12 @@ begin
     Retry := False;
     try
       Info := TTarInfo.FromTarFile(Self);
+    { which errors matter depends on the place: at the start this is no
+      archive }
     except
       on E: EEOFHeaderError do
       begin
+        { skip the empty block and go on }
         if IgnoreZeros then
         begin
           Dbg(2, SysUtils.Format('0x%X: %s', [Offset, E.Message]));
@@ -7413,6 +7996,7 @@ begin
           Inc(Offset, BLOCKSIZE);
           Retry := True;
         end
+        { behind the first member a bad header counts as the end }
         else if Offset = 0 then
           raise EReadError.Create(E.Message);
       end;
@@ -7430,11 +8014,13 @@ begin
   until not Retry;
   if Info <> nil then
     FMembers.Add(Keep(Info))
+  { nothing more to read }
   else
     FLoaded := True;
   Result := Info;
 end;
 
+{ look from the end; Limit means only those in front of this member }
 function TTarFile.GetMemberFrom(const AName: string; Limit: TTarInfo;
   Normalize: Boolean): TTarInfo;
 var
@@ -7455,6 +8041,7 @@ begin
         Idx := I;
         Break;
       end;
+    { not the same object: look for its place in the file }
     if Idx < 0 then
       Skipping := True
     else
@@ -7471,6 +8058,7 @@ begin
         Skipping := False;
       Continue;
     end;
+    { compare the paths in their simplest form }
     if Normalize then
       MN := HostPath.NormPath(M[I].Name)
     else
@@ -7483,6 +8071,7 @@ begin
   Result := nil;
 end;
 
+{ read all headers }
 procedure TTarFile.Load;
 begin
   while Next <> nil do
@@ -7490,11 +8079,13 @@ begin
   FLoaded := True;
 end;
 
+{ the member that a link points to }
 function TTarFile.FindLinkTarget(Info: TTarInfo): TTarInfo;
 var
   LinkName_, D: string;
   Limit: TTarInfo;
 begin
+  { a symbolic link starts from its own directory }
   if Info.IsSym then
   begin
     D := HostPath.DirName(Info.Name);
@@ -7506,6 +8097,7 @@ begin
   end
   else
   begin
+    { a hard link names a member that comes before it }
     LinkName_ := Info.LinkName;
     Limit := Info;
   end;
@@ -7515,6 +8107,7 @@ begin
       ' not found');
 end;
 
+{ a message for the debug level, to the errors or to the caller }
 procedure TTarFile.Dbg(Level: Integer; const Msg: string);
 begin
   if Level <= Debug then
@@ -7528,6 +8121,7 @@ end;
 
 { ---- legacy helpers ---- }
 
+{ all data of a member; nil when it has none }
 function TTarFile.ExtractFileBytes(const AName: string): TByteArray;
 var
   F: TTarExFile;
@@ -7558,6 +8152,7 @@ end;
 
 { ---- is_tarfile ---- }
 
+{ is_tarfile() for a name; an error when the file is missing }
 function IsTarFile(const AName: string): Boolean;
 var
   T: TTarFile;
@@ -7576,6 +8171,7 @@ begin
   end;
 end;
 
+{ the same for a stream, which stays at its place }
 function IsTarFile(AStream: TStream): Boolean;
 var
   T: TTarFile;
@@ -7595,6 +8191,216 @@ begin
     on ETarError do
       Result := False;
   end;
+end;
+
+{ ---- main ---- }
+
+{ what the command line of tarfile does; Text gets the output }
+function TarFileCommand(const Args: array of string; var Text: string;
+  out ErrorText: string): Integer;
+var
+  Parser: TArgumentParser;
+  Options: TParsedArguments;
+  Group: TMutuallyExclusiveGroup;
+  A: TArgument;
+  List, Names: TStringArray;
+  Tar: TTarFile;
+  Infos: TTarInfoArray;
+  Src, Dir, Filter, Mode, Reprs: string;
+  Verbose: Boolean;
+  I: Integer;
+
+  { is_tarfile(Src), with the message for one that is not }
+  function IsTar: Boolean;
+  begin
+    Result := IsTarFile(Src);
+    if not Result then
+    begin
+      ErrorText := StringX.PythonReprStr(Src) + ' is not a tar archive.'#10;
+      TarFileCommand := 1;
+    end;
+  end;
+
+begin
+  Result := 0;
+  ErrorText := '';
+  List := nil;
+  SetLength(List, Length(Args));
+  for I := 0 to High(Args) do
+    List[I] := Args[I];
+  Options := nil;
+  Tar := nil;
+  Parser := TArgumentParser.Create('tarfile.py');
+  try
+    Parser.Description :=
+      'A simple command-line interface for tarfile module.';
+    { the options, in the order of the help }
+    A := Parser.AddArgument(['-v', '--verbose']);
+    A.Action := aaStoreTrue;
+    A.HelpText := 'Verbose output';
+    A := Parser.AddArgument('--filter');
+    A.Metavar := '<filtername>';
+    A.Choices := ['fully_trusted', 'tar', 'data'];
+    A.HelpText := 'Filter for extraction';
+    { exactly one of these four must be given }
+    Group := Parser.AddMutuallyExclusiveGroup(True);
+    A := Group.AddArgument(['-l', '--list']);
+    A.Metavar := '<tarfile>';
+    A.HelpText := 'Show listing of a tarfile';
+    A := Group.AddArgument(['-e', '--extract']);
+    A.Nargs := anOneOrMore;
+    A.Metavars := ['<tarfile>', '<output_dir>'];
+    A.HelpText := 'Extract tarfile into target dir';
+    A := Group.AddArgument(['-c', '--create']);
+    A.Nargs := anOneOrMore;
+    A.Metavars := ['<name>', '<file>'];
+    A.HelpText := 'Create tarfile from sources';
+    A := Group.AddArgument(['-t', '--test']);
+    A.Metavar := '<tarfile>';
+    A.HelpText := 'Test if a tarfile is valid';
+
+    Options := Parser.ParseArgs(List);
+    Verbose := Options.GetBoolean('verbose');
+    Filter := Options.GetString('filter');
+
+    { only useful for -e }
+    if (Filter <> '') and not Options.IsSet('extract') then
+    begin
+      ErrorText := '--filter is only valid for extraction'#10;
+      Exit(1);
+    end;
+
+    { -t: read all headers }
+    if Options.IsSet('test') then
+    begin
+      Src := Options.GetString('test');
+      if not IsTar then
+        Exit;
+      Tar := TTarFile.Open(Src, 'r');
+      Infos := Tar.GetMembers;
+      Reprs := '';
+      for I := 0 to High(Infos) do
+      begin
+        if I > 0 then
+          Reprs := Reprs + ', ';
+        Reprs := Reprs + Infos[I].Repr;
+      end;
+      { Python prints the members to the errors }
+      ErrorText := '[' + Reprs + ']'#10;
+      if Verbose then
+        Text := Text + StringX.PythonReprStr(Src) + ' is a tar archive.'#10;
+    end
+    { -l }
+    else if Options.IsSet('list') then
+    begin
+      Src := Options.GetString('list');
+      if not IsTar then
+        Exit;
+      { with any compression }
+      Tar := TTarFile.Open(Src, 'r:*');
+      Tar.ListTo(Verbose, Text);
+    end
+    { -e: without a directory into the current one }
+    else if Options.IsSet('extract') then
+    begin
+      Names := Options.GetList('extract');
+      Src := Names[0];
+      Dir := '.';
+      if Length(Names) = 2 then
+        Dir := Names[1]
+      else if Length(Names) > 2 then
+      begin
+        ErrorText := Parser.FormatHelp;
+        Exit(1);
+      end;
+      if not IsTar then
+        Exit;
+      Tar := TTarFile.Open(Src, 'r:*');
+      Tar.ExtractAll(Dir, False, Filter);
+      if Verbose then
+      begin
+        Text := Text + StringX.PythonReprStr(Src) + ' file is extracted';
+        if Dir <> '.' then
+          Text := Text + ' into ' + StringX.PythonReprStr(Dir) +
+            ' directory';
+        Text := Text + '.'#10;
+      end;
+    end
+    { -c: the ending of the name decides on the compression }
+    else
+    begin
+      Names := Options.GetList('create');
+      case HostPath.SplitExt(Names[0]).Tail of
+        '.gz', '.tgz': Mode := 'w:gz';
+        '.xz', '.txz': Mode := 'w:xz';
+        '.bz2', '.tbz', '.tbz2', '.tb2': Mode := 'w:bz2';
+      else
+        Mode := 'w';
+      end;
+      Tar := TTarFile.Open(Names[0], Mode);
+      { on an error the archive is closed without its end mark }
+      try
+        for I := 1 to High(Names) do
+          Tar.Add(Names[I]);
+      except
+        Tar.Abandon;
+        { DOWNPORT: raise -> error code }
+        raise;
+      end;
+      Tar.Close;
+      if Verbose then
+        Text := Text + StringX.PythonReprStr(Names[0]) + ' file created.'#10;
+    end;
+  finally
+    Tar.Free;
+    Options.Free;
+    Parser.Free;
+  end;
+end;
+
+{ the same with the real command line }
+procedure TarFileMain;
+var
+  Args: TStringArray;
+  Text, ErrorText: string;
+  I, Code: Integer;
+begin
+  Args := nil;
+  { the parameters without the name of the program }
+  SetLength(Args, ParamCount);
+  for I := 1 to ParamCount do
+    Args[I - 1] := ParamStr(I);
+  Text := '';
+  try
+    Code := TarFileCommand(Args, Text, ErrorText);
+  except
+    { -h: the help is the output }
+    on E: EArgParseHelp do
+    begin
+      Text := E.Message;
+      Code := 0;
+    end;
+    { wrong options: code 2, as argparse does it }
+    on E: EArgumentError do
+    begin
+      ErrorText := E.StderrText;
+      Code := 2;
+    end;
+    { all others as the last line of a traceback }
+    on E: Exception do
+    begin
+      ErrorText := TarExcName(E) + ': ' + E.Message + #10;
+      Code := 1;
+    end;
+  end;
+  { print() to a text file has the line ends of the system }
+  Write(StringReplace(Text, #10, LineEnding, [rfReplaceAll]));
+  Flush(Output);
+  Write(ErrOutput, StringReplace(ErrorText, #10, LineEnding,
+    [rfReplaceAll]));
+  { end the program with this code }
+  if Code <> 0 then
+    Halt(Code);
 end;
 
 end.

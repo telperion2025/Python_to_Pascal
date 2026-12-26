@@ -8,9 +8,10 @@ program test_TimeIt;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Json, TimeIt;
+  SysUtils, PyTypes, PyErrors, Json, TimeIt;
 
 {$I timeit_goldens.inc}
+{$I timeit_main_goldens.inc}
 
 type
   TFakeClock = class
@@ -247,6 +248,93 @@ begin
   end;
 end;
 
+{ ---- the command line, against src/timeit_main_goldens.py ---- }
+
+type
+  TMainTimeit = class(TGoldenTimeit)
+    procedure Call;
+    procedure Twice;
+    function Statement(const Source: string): TStmtProc;
+  end;
+
+procedure TMainTimeit.Call;
+begin
+  try
+    Stmt;
+  except
+    on E: EGoldenBoom do
+      raise EPyRuntimeError.Create(E.Message);
+  end;
+end;
+
+procedure TMainTimeit.Twice;
+begin
+  Call;
+  Call;
+end;
+
+function TMainTimeit.Statement(const Source: string): TStmtProc;
+begin
+  case Source of
+    'stmt()': Result := @Call;
+    'stmt()'#10'stmt()': Result := @Twice;
+    'setup()': Result := @Setup;
+    'setup()'#10'pass', 'pass'#10'setup()': Result := @Setup;
+  else
+    Result := nil;
+    SetupAdvance := SetupAdvance * Length(Source.Split(['setup()'])) -
+      SetupAdvance;
+    if SetupAdvance <> 0 then
+      Result := @Setup;
+  end;
+end;
+
+procedure TestMain;
+var
+  I, K, Code: Integer;
+  C, A: TJsonValue;
+  G: TMainTimeit;
+  Args: TStringArray;
+  Text, ErrorText, Got: string;
+begin
+  for I := 0 to MainCount - 1 do
+  begin
+    C := JsonParse(MainCases[I]);
+    G := TMainTimeit.Create;
+    try
+      A := JsonGet(C, 'd');
+      SetLength(G.D, Length(A.Items));
+      for K := 0 to High(A.Items) do
+        G.D[K] := NumF(A.Items[K]);
+      G.SetupAdvance := NumF(JsonGet(C, 's'));
+      if JsonGet(C, 'boom').Kind <> jkNull then
+        G.Boom := JsonGet(C, 'boom').IntValue;
+      A := JsonGet(C, 'args');
+      Args := nil;
+      SetLength(Args, Length(A.Items));
+      for K := 0 to High(Args) do
+        Args[K] := A.Items[K].StringValue;
+      try
+        Text := TimeIt.TimeItOutput(Args, @G.Statement, ErrorText, Code,
+          @G.Now);
+      except
+        on E: EPyError do
+        begin
+          Text := '';
+          Code := 1;
+          ErrorText := E.PyName + ': ' + E.Message + #10;
+        end;
+      end;
+      Got := JsonDump(JsonArray([JsonInt(Code), JsonString(Text),
+        JsonString(ErrorText)]));
+      Check(Got = MainExpected[I], MainCases[I] + ' got ' + Got +
+        ' expected ' + MainExpected[I]);
+    finally
+      G.Free;
+    end;
+  end;
+end;
+
 begin
   PassCount := 0;
   FailCount := 0;
@@ -329,6 +417,7 @@ begin
   Ctr.Free;
 
   TestGoldens;
+  TestMain;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then
