@@ -203,10 +203,10 @@ begin
   end;
 end;
 
-{ other characters that count as the same letter when case is ignored }
-function CasefixContains(LoKey, CP: Integer): Boolean;
+{ the place of a small letter in the pairs of _casefix, or -1 }
+function CasefixIndex(LoKey: Integer): Integer;
 var
-  Lo, Hi, Mid, I: Integer;
+  Lo, Hi, Mid: Integer;
 begin
   Lo := 0;
   Hi := High(RE_CASEFIX_KEYS);
@@ -218,21 +218,29 @@ begin
     else if LoKey > RE_CASEFIX_KEYS[Mid] then
       Lo := Mid + 1
     else
-    begin
-      { the values of one key stand side by side }
-      for I := RE_CASEFIX_STARTS[Mid] to RE_CASEFIX_STARTS[Mid + 1] - 1 do
-        if RE_CASEFIX_VALS[I] = CP then
-          Exit(True);
-      Exit(False);
-    end;
+      Exit(Mid);
   end;
+  Result := -1;
+end;
+
+{ is CP one of those that count as equal to the small letter LoKey? }
+function CasefixContains(LoKey, CP: Integer): Boolean;
+var
+  Index, I: Integer;
+begin
+  Index := CasefixIndex(LoKey);
+  if Index >= 0 then
+    { the values of one key stand side by side }
+    for I := RE_CASEFIX_STARTS[Index] to RE_CASEFIX_STARTS[Index + 1] - 1 do
+      if RE_CASEFIX_VALS[I] = CP then
+        Exit(True);
   Result := False;
 end;
 
 { are the two the same character? Mode says how to treat case }
 function FoldEq(PatCP, SubjCP, Mode: Integer): Boolean;
 var
-  LoPat: Integer;
+  LoPat, LoSubj: Integer;
 begin
   if Mode = 0 then
     Exit(PatCP = SubjCP);
@@ -242,9 +250,10 @@ begin
   { Unicode ignorecase (CPython LITERAL_UNI_IGNORE): tolower equality
     plus _casefix extras for the lowercased pattern char. }
   LoPat := ReUniLower(PatCP);
-  if ReUniLower(SubjCP) = LoPat then
+  LoSubj := ReUniLower(SubjCP);
+  if LoSubj = LoPat then
     Exit(True);
-  Result := CasefixContains(LoPat, SubjCP);
+  Result := CasefixContains(LoPat, LoSubj);
 end;
 
 { the same for a character of a group that has to come again: CPython only
@@ -279,10 +288,50 @@ begin
   Result := False;
 end;
 
+{ is CP one of the characters or ranges of the set? Categories do not count:
+  \w asks for the character itself, not for one that is equal to it }
+function CharsetHasLetter(const CS: TReCharset; CP: Integer): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(CS.RangesLo) do
+    if (CP >= CS.RangesLo[I]) and (CP <= CS.RangesHi[I]) then
+      Exit(True);
+  Result := False;
+end;
+
+{ does the set have Low or a character whose small letter is Low? }
+function AnyWithLower(const CS: TReCharset; Low: Integer): Boolean;
+var
+  Lo, Hi, Mid: Integer;
+begin
+  if CharsetHasLetter(CS, Low) then
+    Exit(True);
+  { the first pair of Low }
+  Lo := 0;
+  Hi := Length(RE_LOWER_BACK) div 2;
+  while Lo < Hi do
+  begin
+    Mid := (Lo + Hi) div 2;
+    if RE_LOWER_BACK[Mid * 2] < Low then
+      Lo := Mid + 1
+    else
+      Hi := Mid;
+  end;
+  while (Lo < Length(RE_LOWER_BACK) div 2) and
+    (RE_LOWER_BACK[Lo * 2] = Low) do
+  begin
+    if CharsetHasLetter(CS, RE_LOWER_BACK[Lo * 2 + 1]) then
+      Exit(True);
+    Inc(Lo);
+  end;
+  Result := False;
+end;
+
 { the full answer for one character }
 function CharsetMatch(const CS: TReCharset; CP: Integer): Boolean;
 var
-  I, J, Key: Integer;
+  J, Key, Low: Integer;
   Found: Boolean;
 begin
   if CP < 128 then
@@ -313,25 +362,20 @@ begin
       CharsetRawMatch(CS, CP - 32))
   else if (not Found) and CS.IgnoreCase then
   begin
-    if CharsetRawMatch(CS, ReUniLower(CP)) or
-      CharsetRawMatch(CS, ReUniUpper(CP)) then
-      Found := True
-    else
+    { every character with the same small letter, and those of the small
+      letters that count as equal to it }
+    Low := ReUniLower(CP);
+    Found := AnyWithLower(CS, Low);
+    if not Found then
     begin
-      { reverse extras: CP is a casefix alternate of some key K }
-      for I := 0 to High(RE_CASEFIX_KEYS) do
-      begin
-        Key := RE_CASEFIX_KEYS[I];
-        for J := RE_CASEFIX_STARTS[I] to RE_CASEFIX_STARTS[I + 1] - 1 do
-          if RE_CASEFIX_VALS[J] = CP then
+      Key := CasefixIndex(Low);
+      if Key >= 0 then
+        for J := RE_CASEFIX_STARTS[Key] to RE_CASEFIX_STARTS[Key + 1] - 1 do
+          if AnyWithLower(CS, RE_CASEFIX_VALS[J]) then
           begin
-            if CharsetRawMatch(CS, Key) then
-              Found := True;
+            Found := True;
             Break;
           end;
-        if Found then
-          Break;
-      end;
     end;
   end;
   { [^...] turns the answer round }

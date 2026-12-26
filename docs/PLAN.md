@@ -1695,7 +1695,15 @@ required before breadth elsewhere but may be revisited when scheduled.
   unit. HttpServer has the command line. PlistLib has integers of any size.
   str.isidentifier follows Unicode in StringX, and so in CollectionsX,
   PyObjects and ZipApp. TarFileX warns about a missing filter, and Html
-  counts characters. The command line of zipapp is still to do.
+  counts characters.
+- **re.DEBUG, zipapp and html.entities** (2026-12-26), against CPython
+  3.12.13. The new unit ReDebug prints a pattern with re.DEBUG as Python
+  does: the parsed pattern and the code that CPython would run. Matching
+  without regard to case uses the letters of Unicode 15.0 and agrees with
+  Python for every character. ZipApp has its command line, and HtmlEntities
+  the tables of HTML 4. FileType of argparse and URLopener of
+  urllib.request stay out: Python 3.14 deprecates the one and has dropped
+  the other.
 
 ## Roadmap priorities (2026-12-11 review)
 

@@ -15,8 +15,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| full | 29 | repo port documents complete in-scope API |
-| subset | 108 | partial repo port; documented gaps remain |
+| full | 31 | repo port documents complete in-scope API |
+| subset | 106 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 6 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 0 | portable core possible; OS/external backend needed |
@@ -107,7 +107,7 @@ Total inventoried public module names: **212**.
 | `hashlib` | subset | solid | HashLib | MD5/SHA family/SHA3/SHAKE/BLAKE2 cores, pbkdf2, scrypt; no OpenSSL-only digests | units/fpc + per-unit NOTICE/header |
 | `heapq` | full | solid | Heap | Double core + generic veneer (any type, comparator for key=) incl. merge/nlargest/nsmallest; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `hmac` | subset | solid | HashLib | HMAC + compare_digest over THashState | units/fpc + per-unit NOTICE/header |
-| `html` | subset | solid | Html | escape/unescape with the full html5 table; html.entities has only that table | units/fpc + per-unit NOTICE/header |
+| `html` | full | solid | Html | escape/unescape with the full html5 table; html.entities whole (HtmlEntities) | units/fpc + per-unit NOTICE/header |
 | `http` | subset | solid | Http/HttpClient/HttpServer/CookieJar | HTTPStatus/HTTPMethod + cookies (Http); http.client over real sockets and TLS (HttpClient); http.server HTTPServer/ThreadingHTTPServer/BaseHTTPRequestHandler/SimpleHTTPRequestHandler/CGIHTTPRequestHandler (HttpServer); http.cookiejar (CookieJar), 673 CPython scripts; the command line of http.server | units/fpc + per-unit NOTICE/header |
 | `idlelib` | out of scope | — | — | not currently targeted | curated scope |
 | `imaplib` | subset | solid | Imaplib | IMAP4, IMAP4_SSL and STARTTLS over real sockets, every command, literals, UTF-8 mode, debug log | units/fpc + per-unit NOTICE/header |
@@ -170,7 +170,7 @@ Total inventoried public module names: **212**.
 | `queue` | full | usable | QueueX | Queue, LifoQueue, PriorityQueue and SimpleQueue as generic classes, with timeouts, task_done and join | units/fpc + per-unit NOTICE/header |
 | `quopri` | full | solid | Quopri | b2a_qp/a2b_qp transliteration over TByteArray, streams and the command line; istext=False is in Binascii | units/fpc + per-unit NOTICE/header |
 | `random` | full | solid | RandomX | MT19937 bit-identical streams; int/str/bytes/float/None seeds; SystemRandom; any-size getrandbits; every distribution; generic sequences; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `re` | subset | solid | Re | parser+compiler+backtracking VM; str and bytes patterns; Scanner; function replacements; \N with every name through UnicodeDataX; no DEBUG dump | units/fpc + per-unit NOTICE/header |
+| `re` | subset | solid | Re | parser+compiler+backtracking VM; str and bytes patterns; Scanner; function replacements; \N with every name through UnicodeDataX; re.DEBUG output (ReDebug); LOCALE knows only ASCII letters | units/fpc + per-unit NOTICE/header |
 | `readline` | out of scope | — | — | not currently targeted | curated scope |
 | `reprlib` | full | solid | ReprLib | Repr over the full value model (tuple/set/frozenset/bytes/datetime/array/deque/collections) and TJsonValue; recursive_repr over Pascal objects; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `resource` | out of scope | — | — | not currently targeted | curated scope |
@@ -244,7 +244,7 @@ Total inventoried public module names: **212**.
 | `xdrlib` | out of scope | — | — | not currently targeted | curated scope |
 | `xml` | subset | solid | ElemTree | xml.etree.ElementTree and ElementPath translated over the Expat unit (xml.parsers.expat): Element, ElementTree, serializers, iterparse, XMLPullParser, TreeBuilder, XMLParser, C14N 2.0; 382 CPython steps; xml.sax translated over Expat (Sax unit: readers, handlers, saxutils, XMLGenerator, XMLFilterBase; 319 CPython steps); xml.dom.minidom translated over Expat (Minidom unit: the node tree, toxml, parse/parseString via expatbuilder; 486 CPython steps); xml.dom.pulldom translated over Sax and Minidom (PullDom unit: DOMEventStream, expandNode, SAX2DOM; 52 CPython steps); no xmlbuilder DOMBuilder, parseFragment or domreg | units/fpc + per-unit NOTICE/header |
 | `xmlrpc` | subset | solid | XmlRpc | XmlRpc and XmlRpcServer: client.py and server.py translated: dumps, loads, Transport, SafeTransport, ServerProxy, MultiCall, the servers, documentation and CGI; own XML event parser after expat; struct keys are strings | units/fpc + per-unit NOTICE/header |
-| `zipapp` | subset | solid | ZipApp | create_archive/get_interpreter over ZipFileX; PurePath member order; 600 CPython goldens; no command line | units/fpc + per-unit NOTICE/header |
+| `zipapp` | full | solid | ZipApp | create_archive/get_interpreter over ZipFileX; PurePath member order; 600 CPython goldens; the command line | units/fpc + per-unit NOTICE/header |
 | `zipfile` | subset | solid | ZipFileX/ZipPath | ZipFile/ZipInfo/ZipExtFile translated: stored/deflated/bzip2/lzma, zip64 read+write, ZipCrypto reads, extract; CPython goldens; warnings, output that cannot seek; the command line; zipfile.Path (ZipPath); no PyZipFile | units/fpc + per-unit NOTICE/header |
 | `zipimport` | subset | usable | ZipImport | Lib/zipimport.py translated: zipimporter as path hook, finder and loader, the directory cache, .pyc checks against the source; running code as in importlib | units/fpc + per-unit NOTICE/header |
 | `zlib` | RTL already | — | zlib | FPC shipped unit name match; API parity not claimed | curated FPC RTL/FCL |

@@ -52,8 +52,10 @@ unit Re;
       a Unit Separator character (FindAllGroups gives the structured
       form); unmatched groups read as '' (CPython: None).
     - subn returns (string, count) via out parameters.
-    - re.purge cache internals beyond RePurge, DEBUG flag dumping, and
-      TEMPLATE flag semantics are not reproduced.
+    - The flag DEBUG prints what Python prints if the unit ReDebug is in
+      the program, and does nothing without it.
+    - re.purge cache internals beyond RePurge and TEMPLATE flag semantics
+      are not reproduced.
     - Exception type for all re errors is EReError (CPython's
       IndexError for bad group references in Match methods raises
       EReError here).
@@ -289,6 +291,11 @@ function ReSkip(const Phrase: string): TReLexiconItem;
   not propagate to units, so a define-gated hook could silently
   vanish from manual test builds. Only the test runner calls it. }
 function ReTestWorkspacePoolFallback: Boolean;
+
+var
+  { set by the unit ReDebug: called for each pattern with RE_DEBUG }
+  ReDebugHook: procedure(const Pattern: string; Flags: Integer;
+    IsBytes: Boolean) = nil;
 
 implementation
 
@@ -1609,6 +1616,9 @@ var
   Idx, StartIdx: Integer;
   Created: TRePattern;
 begin
+  { Python does not keep such a pattern, so it prints each time }
+  if (Flags and RE_DEBUG <> 0) and Assigned(ReDebugHook) then
+    ReDebugHook(Pattern, Flags and not BYTES_MARK, Flags and BYTES_MARK <> 0);
   AcquireReLock;
   try
     { the same string as last time: no need to search }

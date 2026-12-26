@@ -7796,6 +7796,7921 @@ begin
     'aBcA',
     '2',
     '0:a:1;T(;3:A:1|');
+  Golden('fold',
+    '\w',
+    '',
+    '2',
+    '137936 defb0f3c4b75c8a3f138ea0a71f8517b');
+  Golden('fold',
+    '\d',
+    '',
+    '2',
+    '680 7e8af0aa33aacf0b393b34adea227cbc');
+  Golden('fold',
+    '\s',
+    '',
+    '2',
+    '29 4fc2be1630a82b7a02d3e43508875893');
+  Golden('fold',
+    '[a-z]',
+    '',
+    '2',
+    '56 121e925219df2b380ada343e56fd8a1e');
+  Golden('fold',
+    '[A-Z]',
+    '',
+    '2',
+    '56 121e925219df2b380ada343e56fd8a1e');
+  Golden('fold',
+    '['#196#176']',
+    '',
+    '2',
+    '4 87cac00f3f7238bd17b41e7de2f6a826');
+  Golden('fold',
+    'i',
+    '',
+    '2',
+    '4 87cac00f3f7238bd17b41e7de2f6a826');
+  Golden('fold',
+    #196#176,
+    '',
+    '2',
+    '4 87cac00f3f7238bd17b41e7de2f6a826');
+  Golden('fold',
+    '['#195#159'-'#195#191']',
+    '',
+    '2',
+    '66 5d9e7d58cdb91994ea853218a7d625a5');
+  Golden('fold',
+    '[^'#208#128'-'#211#191']',
+    '',
+    '2',
+    '1111800 6e14a6bf4bf2d1fa644e5c3807e587e8');
+  Golden('fold',
+    '['#206#163']',
+    '',
+    '2',
+    '3 95fefbca8b0463c610c104cfc368116c');
+  Golden('fold',
+    #207#131,
+    '',
+    '2',
+    '3 95fefbca8b0463c610c104cfc368116c');
+  Golden('fold',
+    '['#225#178#128'-'#225#178#136']',
+    '',
+    '2',
+    '25 c3056411fc9e329e1c45e14699cbad1c');
+  Golden('fold',
+    '['#240#144#144#128'-'#240#144#144#167']',
+    '',
+    '2',
+    '80 2aac4220c6daee31b619498844bc20ea');
+  Golden('fold',
+    #199#133,
+    '',
+    '2',
+    '3 914c515844403f6c17f1d13cc765ab06');
+  Golden('fold',
+    '['#225#190#128'-'#225#191#191']',
+    '',
+    '2',
+    '147 a412c14be0cd5832e33de86ebf27eed3');
+  Golden('fold',
+    '['#196#128'-'#201#143']',
+    '',
+    '2',
+    '366 2cae203215b53330046d59db211f46c2');
+  Golden('fold',
+    #197#191,
+    '',
+    '2',
+    '3 997904807d96203d107510e4d388f7b2');
+  Golden('fold',
+    '['#226#132#170']',
+    '',
+    '2',
+    '3 bfd52d14b798f5f8f7f8f48946bdf75c');
+  Golden('fold',
+    #207#180,
+    '',
+    '2',
+    '4 0c12032c7890d7201f1493bfbfafc254');
+  Golden('fold',
+    '[^'#225#186#158']',
+    '',
+    '2',
+    '1112062 9980505d8fb4d7106f058e962b58e38d');
+  Golden('fold',
+    #239#172#133,
+    '',
+    '2',
+    '2 397d044a37f75c1563bf5b5c2760a390');
+  Golden('fold',
+    '['#239#172#134']',
+    '',
+    '2',
+    '2 397d044a37f75c1563bf5b5c2760a390');
+  Golden('fold',
+    #206#144,
+    '',
+    '2',
+    '2 6963ee38d01140aca842f0f1620fec56');
+  Golden('fold',
+    '[k-s]',
+    '',
+    '258',
+    '18 d8c416ca44d7fe1bea668c1e35a5d07d');
+  Golden('fold',
+    '[^A-F]',
+    '',
+    '258',
+    '1112052 c938fea9526d87382db59b3d3a4a5214');
+  Golden('debug',
+    '',
+    '',
+    '0',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '2',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '256',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '258',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '24',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    'a',
+    '',
+    '0',
+    'LITERAL 97'#10#10' 0. INFO 8 0b11 1 1 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0x61] ('#39'a'#39')'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x61 ('#39'a'#39')'#10 +
+    '11. SUCCESS'#10);
+  Golden('debug',
+    'a',
+    '',
+    '2',
+    'LITERAL 97'#10#10'0. INFO 4 0b0 1 1 (to 5)'#10 +
+    '5: LITERAL_UNI_IGNORE 0x61 ('#39'a'#39')'#10'7. SUCCESS'#10);
+  Golden('debug',
+    'a',
+    '',
+    '256',
+    'LITERAL 97'#10#10' 0. INFO 8 0b11 1 1 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0x61] ('#39'a'#39')'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x61 ('#39'a'#39')'#10 +
+    '11. SUCCESS'#10);
+  Golden('debug',
+    'a',
+    '',
+    '258',
+    'LITERAL 97'#10#10'0. INFO 4 0b0 1 1 (to 5)'#10 +
+    '5: LITERAL_IGNORE 0x61 ('#39'a'#39')'#10'7. SUCCESS'#10);
+  Golden('debug',
+    'a',
+    '',
+    '24',
+    'LITERAL 97'#10#10' 0. INFO 8 0b11 1 1 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0x61] ('#39'a'#39')'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x61 ('#39'a'#39')'#10 +
+    '11. SUCCESS'#10);
+  Golden('debug',
+    'abcabd',
+    '',
+    '0',
+    'LITERAL 97'#10'LITERAL 98'#10'LITERAL 99'#10'LITERAL 97'#10 +
+    'LITERAL 98'#10'LITERAL 100'#10#10' 0. INFO 18 0b11 6 6 (to 19)' +
+    #10'      prefix_skip 6'#10 +
+    '      prefix [0x61, 0x62, 0x63, 0x61, 0x62, 0x64] ('#39'abcabd' +
+    #39')'#10'      overlap [0, 0, 0, 1, 2, 0]'#10'19: LITERAL 0x61 (' +
+    #39'a'#39')'#10'21. LITERAL 0x62 ('#39'b'#39')'#10 +
+    '23. LITERAL 0x63 ('#39'c'#39')'#10'25. LITERAL 0x61 ('#39'a'#39 +
+    ')'#10'27. LITERAL 0x62 ('#39'b'#39')'#10'29. LITERAL 0x64 ('#39 +
+    'd'#39')'#10'31. SUCCESS'#10);
+  Golden('debug',
+    'abcabd',
+    '',
+    '2',
+    'LITERAL 97'#10'LITERAL 98'#10'LITERAL 99'#10'LITERAL 97'#10 +
+    'LITERAL 98'#10'LITERAL 100'#10#10' 0. INFO 4 0b0 6 6 (to 5)'#10 +
+    ' 5: LITERAL_UNI_IGNORE 0x61 ('#39'a'#39')'#10 +
+    ' 7. LITERAL_UNI_IGNORE 0x62 ('#39'b'#39')'#10 +
+    ' 9. LITERAL_UNI_IGNORE 0x63 ('#39'c'#39')'#10 +
+    '11. LITERAL_UNI_IGNORE 0x61 ('#39'a'#39')'#10 +
+    '13. LITERAL_UNI_IGNORE 0x62 ('#39'b'#39')'#10 +
+    '15. LITERAL_UNI_IGNORE 0x64 ('#39'd'#39')'#10'17. SUCCESS'#10);
+  Golden('debug',
+    'abcabd',
+    '',
+    '256',
+    'LITERAL 97'#10'LITERAL 98'#10'LITERAL 99'#10'LITERAL 97'#10 +
+    'LITERAL 98'#10'LITERAL 100'#10#10' 0. INFO 18 0b11 6 6 (to 19)' +
+    #10'      prefix_skip 6'#10 +
+    '      prefix [0x61, 0x62, 0x63, 0x61, 0x62, 0x64] ('#39'abcabd' +
+    #39')'#10'      overlap [0, 0, 0, 1, 2, 0]'#10'19: LITERAL 0x61 (' +
+    #39'a'#39')'#10'21. LITERAL 0x62 ('#39'b'#39')'#10 +
+    '23. LITERAL 0x63 ('#39'c'#39')'#10'25. LITERAL 0x61 ('#39'a'#39 +
+    ')'#10'27. LITERAL 0x62 ('#39'b'#39')'#10'29. LITERAL 0x64 ('#39 +
+    'd'#39')'#10'31. SUCCESS'#10);
+  Golden('debug',
+    'abcabd',
+    '',
+    '258',
+    'LITERAL 97'#10'LITERAL 98'#10'LITERAL 99'#10'LITERAL 97'#10 +
+    'LITERAL 98'#10'LITERAL 100'#10#10' 0. INFO 4 0b0 6 6 (to 5)'#10 +
+    ' 5: LITERAL_IGNORE 0x61 ('#39'a'#39')'#10 +
+    ' 7. LITERAL_IGNORE 0x62 ('#39'b'#39')'#10 +
+    ' 9. LITERAL_IGNORE 0x63 ('#39'c'#39')'#10 +
+    '11. LITERAL_IGNORE 0x61 ('#39'a'#39')'#10 +
+    '13. LITERAL_IGNORE 0x62 ('#39'b'#39')'#10 +
+    '15. LITERAL_IGNORE 0x64 ('#39'd'#39')'#10'17. SUCCESS'#10);
+  Golden('debug',
+    'abcabd',
+    '',
+    '24',
+    'LITERAL 97'#10'LITERAL 98'#10'LITERAL 99'#10'LITERAL 97'#10 +
+    'LITERAL 98'#10'LITERAL 100'#10#10' 0. INFO 18 0b11 6 6 (to 19)' +
+    #10'      prefix_skip 6'#10 +
+    '      prefix [0x61, 0x62, 0x63, 0x61, 0x62, 0x64] ('#39'abcabd' +
+    #39')'#10'      overlap [0, 0, 0, 1, 2, 0]'#10'19: LITERAL 0x61 (' +
+    #39'a'#39')'#10'21. LITERAL 0x62 ('#39'b'#39')'#10 +
+    '23. LITERAL 0x63 ('#39'c'#39')'#10'25. LITERAL 0x61 ('#39'a'#39 +
+    ')'#10'27. LITERAL 0x62 ('#39'b'#39')'#10'29. LITERAL 0x64 ('#39 +
+    'd'#39')'#10'31. SUCCESS'#10);
+  Golden('debug',
+    'aa(ab)c',
+    '',
+    '0',
+    'LITERAL 97'#10'LITERAL 97'#10'SUBPATTERN 1 0 0'#10'  LITERAL 97' +
+    #10'  LITERAL 98'#10'LITERAL 99'#10#10 +
+    ' 0. INFO 16 0b1 5 5 (to 17)'#10'      prefix_skip 2'#10 +
+    '      prefix [0x61, 0x61, 0x61, 0x62, 0x63] ('#39'aaabc'#39')'#10 +
+    '      overlap [0, 1, 2, 0, 0]'#10'17: LITERAL 0x61 ('#39'a'#39')' +
+    #10'19. LITERAL 0x61 ('#39'a'#39')'#10'21. MARK 0'#10 +
+    '23. LITERAL 0x61 ('#39'a'#39')'#10'25. LITERAL 0x62 ('#39'b'#39 +
+    ')'#10'27. MARK 1'#10'29. LITERAL 0x63 ('#39'c'#39')'#10 +
+    '31. SUCCESS'#10);
+  Golden('debug',
+    'aa(ab)c',
+    '',
+    '2',
+    'LITERAL 97'#10'LITERAL 97'#10'SUBPATTERN 1 0 0'#10'  LITERAL 97' +
+    #10'  LITERAL 98'#10'LITERAL 99'#10#10' 0. INFO 4 0b0 5 5 (to 5)' +
+    #10' 5: LITERAL_UNI_IGNORE 0x61 ('#39'a'#39')'#10 +
+    ' 7. LITERAL_UNI_IGNORE 0x61 ('#39'a'#39')'#10' 9. MARK 0'#10 +
+    '11. LITERAL_UNI_IGNORE 0x61 ('#39'a'#39')'#10 +
+    '13. LITERAL_UNI_IGNORE 0x62 ('#39'b'#39')'#10'15. MARK 1'#10 +
+    '17. LITERAL_UNI_IGNORE 0x63 ('#39'c'#39')'#10'19. SUCCESS'#10);
+  Golden('debug',
+    'aa(ab)c',
+    '',
+    '256',
+    'LITERAL 97'#10'LITERAL 97'#10'SUBPATTERN 1 0 0'#10'  LITERAL 97' +
+    #10'  LITERAL 98'#10'LITERAL 99'#10#10 +
+    ' 0. INFO 16 0b1 5 5 (to 17)'#10'      prefix_skip 2'#10 +
+    '      prefix [0x61, 0x61, 0x61, 0x62, 0x63] ('#39'aaabc'#39')'#10 +
+    '      overlap [0, 1, 2, 0, 0]'#10'17: LITERAL 0x61 ('#39'a'#39')' +
+    #10'19. LITERAL 0x61 ('#39'a'#39')'#10'21. MARK 0'#10 +
+    '23. LITERAL 0x61 ('#39'a'#39')'#10'25. LITERAL 0x62 ('#39'b'#39 +
+    ')'#10'27. MARK 1'#10'29. LITERAL 0x63 ('#39'c'#39')'#10 +
+    '31. SUCCESS'#10);
+  Golden('debug',
+    'aa(ab)c',
+    '',
+    '258',
+    'LITERAL 97'#10'LITERAL 97'#10'SUBPATTERN 1 0 0'#10'  LITERAL 97' +
+    #10'  LITERAL 98'#10'LITERAL 99'#10#10' 0. INFO 4 0b0 5 5 (to 5)' +
+    #10' 5: LITERAL_IGNORE 0x61 ('#39'a'#39')'#10 +
+    ' 7. LITERAL_IGNORE 0x61 ('#39'a'#39')'#10' 9. MARK 0'#10 +
+    '11. LITERAL_IGNORE 0x61 ('#39'a'#39')'#10 +
+    '13. LITERAL_IGNORE 0x62 ('#39'b'#39')'#10'15. MARK 1'#10 +
+    '17. LITERAL_IGNORE 0x63 ('#39'c'#39')'#10'19. SUCCESS'#10);
+  Golden('debug',
+    'aa(ab)c',
+    '',
+    '24',
+    'LITERAL 97'#10'LITERAL 97'#10'SUBPATTERN 1 0 0'#10'  LITERAL 97' +
+    #10'  LITERAL 98'#10'LITERAL 99'#10#10 +
+    ' 0. INFO 16 0b1 5 5 (to 17)'#10'      prefix_skip 2'#10 +
+    '      prefix [0x61, 0x61, 0x61, 0x62, 0x63] ('#39'aaabc'#39')'#10 +
+    '      overlap [0, 1, 2, 0, 0]'#10'17: LITERAL 0x61 ('#39'a'#39')' +
+    #10'19. LITERAL 0x61 ('#39'a'#39')'#10'21. MARK 0'#10 +
+    '23. LITERAL 0x61 ('#39'a'#39')'#10'25. LITERAL 0x62 ('#39'b'#39 +
+    ')'#10'27. MARK 1'#10'29. LITERAL 0x63 ('#39'c'#39')'#10 +
+    '31. SUCCESS'#10);
+  Golden('debug',
+    '(?:ab)c',
+    '',
+    '0',
+    'LITERAL 97'#10'LITERAL 98'#10'LITERAL 99'#10#10 +
+    ' 0. INFO 12 0b11 3 3 (to 13)'#10'      prefix_skip 3'#10 +
+    '      prefix [0x61, 0x62, 0x63] ('#39'abc'#39')'#10 +
+    '      overlap [0, 0, 0]'#10'13: LITERAL 0x61 ('#39'a'#39')'#10 +
+    '15. LITERAL 0x62 ('#39'b'#39')'#10'17. LITERAL 0x63 ('#39'c'#39 +
+    ')'#10'19. SUCCESS'#10);
+  Golden('debug',
+    '(?:ab)c',
+    '',
+    '2',
+    'LITERAL 97'#10'LITERAL 98'#10'LITERAL 99'#10#10 +
+    ' 0. INFO 4 0b0 3 3 (to 5)'#10' 5: LITERAL_UNI_IGNORE 0x61 ('#39 +
+    'a'#39')'#10' 7. LITERAL_UNI_IGNORE 0x62 ('#39'b'#39')'#10 +
+    ' 9. LITERAL_UNI_IGNORE 0x63 ('#39'c'#39')'#10'11. SUCCESS'#10);
+  Golden('debug',
+    '(?:ab)c',
+    '',
+    '256',
+    'LITERAL 97'#10'LITERAL 98'#10'LITERAL 99'#10#10 +
+    ' 0. INFO 12 0b11 3 3 (to 13)'#10'      prefix_skip 3'#10 +
+    '      prefix [0x61, 0x62, 0x63] ('#39'abc'#39')'#10 +
+    '      overlap [0, 0, 0]'#10'13: LITERAL 0x61 ('#39'a'#39')'#10 +
+    '15. LITERAL 0x62 ('#39'b'#39')'#10'17. LITERAL 0x63 ('#39'c'#39 +
+    ')'#10'19. SUCCESS'#10);
+  Golden('debug',
+    '(?:ab)c',
+    '',
+    '258',
+    'LITERAL 97'#10'LITERAL 98'#10'LITERAL 99'#10#10 +
+    ' 0. INFO 4 0b0 3 3 (to 5)'#10' 5: LITERAL_IGNORE 0x61 ('#39'a'#39 +
+    ')'#10' 7. LITERAL_IGNORE 0x62 ('#39'b'#39')'#10 +
+    ' 9. LITERAL_IGNORE 0x63 ('#39'c'#39')'#10'11. SUCCESS'#10);
+  Golden('debug',
+    '(?:ab)c',
+    '',
+    '24',
+    'LITERAL 97'#10'LITERAL 98'#10'LITERAL 99'#10#10 +
+    ' 0. INFO 12 0b11 3 3 (to 13)'#10'      prefix_skip 3'#10 +
+    '      prefix [0x61, 0x62, 0x63] ('#39'abc'#39')'#10 +
+    '      overlap [0, 0, 0]'#10'13: LITERAL 0x61 ('#39'a'#39')'#10 +
+    '15. LITERAL 0x62 ('#39'b'#39')'#10'17. LITERAL 0x63 ('#39'c'#39 +
+    ')'#10'19. SUCCESS'#10);
+  Golden('debug',
+    '[ab]c',
+    '',
+    '0',
+    'IN'#10'  LITERAL 97'#10'  LITERAL 98'#10'LITERAL 99'#10#10 +
+    ' 0. INFO 8 0b100 2 2 (to 9)'#10'      in'#10 +
+    ' 5.     RANGE 0x61 0x62 ('#39'a'#39'-'#39'b'#39')'#10 +
+    ' 8.     FAILURE'#10' 9: IN 5 (to 15)'#10'11.   RANGE 0x61 0x62 (' +
+    #39'a'#39'-'#39'b'#39')'#10'14.   FAILURE'#10'15: LITERAL 0x63 (' +
+    #39'c'#39')'#10'17. SUCCESS'#10);
+  Golden('debug',
+    '[ab]c',
+    '',
+    '2',
+    'IN'#10'  LITERAL 97'#10'  LITERAL 98'#10'LITERAL 99'#10#10 +
+    ' 0. INFO 4 0b0 2 2 (to 5)'#10' 5: IN_UNI_IGNORE 5 (to 11)'#10 +
+    ' 7.   RANGE 0x61 0x62 ('#39'a'#39'-'#39'b'#39')'#10 +
+    '10.   FAILURE'#10'11: LITERAL_UNI_IGNORE 0x63 ('#39'c'#39')'#10 +
+    '13. SUCCESS'#10);
+  Golden('debug',
+    '[ab]c',
+    '',
+    '256',
+    'IN'#10'  LITERAL 97'#10'  LITERAL 98'#10'LITERAL 99'#10#10 +
+    ' 0. INFO 8 0b100 2 2 (to 9)'#10'      in'#10 +
+    ' 5.     RANGE 0x61 0x62 ('#39'a'#39'-'#39'b'#39')'#10 +
+    ' 8.     FAILURE'#10' 9: IN 5 (to 15)'#10'11.   RANGE 0x61 0x62 (' +
+    #39'a'#39'-'#39'b'#39')'#10'14.   FAILURE'#10'15: LITERAL 0x63 (' +
+    #39'c'#39')'#10'17. SUCCESS'#10);
+  Golden('debug',
+    '[ab]c',
+    '',
+    '258',
+    'IN'#10'  LITERAL 97'#10'  LITERAL 98'#10'LITERAL 99'#10#10 +
+    ' 0. INFO 4 0b0 2 2 (to 5)'#10' 5: IN_IGNORE 5 (to 11)'#10 +
+    ' 7.   RANGE 0x61 0x62 ('#39'a'#39'-'#39'b'#39')'#10 +
+    '10.   FAILURE'#10'11: LITERAL_IGNORE 0x63 ('#39'c'#39')'#10 +
+    '13. SUCCESS'#10);
+  Golden('debug',
+    '[ab]c',
+    '',
+    '24',
+    'IN'#10'  LITERAL 97'#10'  LITERAL 98'#10'LITERAL 99'#10#10 +
+    ' 0. INFO 8 0b100 2 2 (to 9)'#10'      in'#10 +
+    ' 5.     RANGE 0x61 0x62 ('#39'a'#39'-'#39'b'#39')'#10 +
+    ' 8.     FAILURE'#10' 9: IN 5 (to 15)'#10'11.   RANGE 0x61 0x62 (' +
+    #39'a'#39'-'#39'b'#39')'#10'14.   FAILURE'#10'15: LITERAL 0x63 (' +
+    #39'c'#39')'#10'17. SUCCESS'#10);
+  Golden('debug',
+    'a|b|cd',
+    '',
+    '0',
+    'BRANCH'#10'  LITERAL 97'#10'OR'#10'  LITERAL 98'#10'OR'#10 +
+    '  LITERAL 99'#10'  LITERAL 100'#10#10 +
+    ' 0. INFO 8 0b100 1 2 (to 9)'#10'      in'#10 +
+    ' 5.     RANGE 0x61 0x63 ('#39'a'#39'-'#39'c'#39')'#10 +
+    ' 8.     FAILURE'#10' 9: BRANCH 5 (to 15)'#10 +
+    '11.   LITERAL 0x61 ('#39'a'#39')'#10'13.   JUMP 14 (to 28)'#10 +
+    '15: branch 5 (to 20)'#10'16.   LITERAL 0x62 ('#39'b'#39')'#10 +
+    '18.   JUMP 9 (to 28)'#10'20: branch 7 (to 27)'#10 +
+    '21.   LITERAL 0x63 ('#39'c'#39')'#10'23.   LITERAL 0x64 ('#39'd' +
+    #39')'#10'25.   JUMP 2 (to 28)'#10'27: FAILURE'#10'28: SUCCESS'#10);
+  Golden('debug',
+    'a|b|cd',
+    '',
+    '2',
+    'BRANCH'#10'  LITERAL 97'#10'OR'#10'  LITERAL 98'#10'OR'#10 +
+    '  LITERAL 99'#10'  LITERAL 100'#10#10' 0. INFO 4 0b0 1 2 (to 5)' +
+    #10' 5: BRANCH 5 (to 11)'#10' 7.   LITERAL_UNI_IGNORE 0x61 ('#39 +
+    'a'#39')'#10' 9.   JUMP 14 (to 24)'#10'11: branch 5 (to 16)'#10 +
+    '12.   LITERAL_UNI_IGNORE 0x62 ('#39'b'#39')'#10 +
+    '14.   JUMP 9 (to 24)'#10'16: branch 7 (to 23)'#10 +
+    '17.   LITERAL_UNI_IGNORE 0x63 ('#39'c'#39')'#10 +
+    '19.   LITERAL_UNI_IGNORE 0x64 ('#39'd'#39')'#10 +
+    '21.   JUMP 2 (to 24)'#10'23: FAILURE'#10'24: SUCCESS'#10);
+  Golden('debug',
+    'a|b|cd',
+    '',
+    '256',
+    'BRANCH'#10'  LITERAL 97'#10'OR'#10'  LITERAL 98'#10'OR'#10 +
+    '  LITERAL 99'#10'  LITERAL 100'#10#10 +
+    ' 0. INFO 8 0b100 1 2 (to 9)'#10'      in'#10 +
+    ' 5.     RANGE 0x61 0x63 ('#39'a'#39'-'#39'c'#39')'#10 +
+    ' 8.     FAILURE'#10' 9: BRANCH 5 (to 15)'#10 +
+    '11.   LITERAL 0x61 ('#39'a'#39')'#10'13.   JUMP 14 (to 28)'#10 +
+    '15: branch 5 (to 20)'#10'16.   LITERAL 0x62 ('#39'b'#39')'#10 +
+    '18.   JUMP 9 (to 28)'#10'20: branch 7 (to 27)'#10 +
+    '21.   LITERAL 0x63 ('#39'c'#39')'#10'23.   LITERAL 0x64 ('#39'd' +
+    #39')'#10'25.   JUMP 2 (to 28)'#10'27: FAILURE'#10'28: SUCCESS'#10);
+  Golden('debug',
+    'a|b|cd',
+    '',
+    '258',
+    'BRANCH'#10'  LITERAL 97'#10'OR'#10'  LITERAL 98'#10'OR'#10 +
+    '  LITERAL 99'#10'  LITERAL 100'#10#10' 0. INFO 4 0b0 1 2 (to 5)' +
+    #10' 5: BRANCH 5 (to 11)'#10' 7.   LITERAL_IGNORE 0x61 ('#39'a'#39 +
+    ')'#10' 9.   JUMP 14 (to 24)'#10'11: branch 5 (to 16)'#10 +
+    '12.   LITERAL_IGNORE 0x62 ('#39'b'#39')'#10'14.   JUMP 9 (to 24)' +
+    #10'16: branch 7 (to 23)'#10'17.   LITERAL_IGNORE 0x63 ('#39'c'#39 +
+    ')'#10'19.   LITERAL_IGNORE 0x64 ('#39'd'#39')'#10 +
+    '21.   JUMP 2 (to 24)'#10'23: FAILURE'#10'24: SUCCESS'#10);
+  Golden('debug',
+    'a|b|cd',
+    '',
+    '24',
+    'BRANCH'#10'  LITERAL 97'#10'OR'#10'  LITERAL 98'#10'OR'#10 +
+    '  LITERAL 99'#10'  LITERAL 100'#10#10 +
+    ' 0. INFO 8 0b100 1 2 (to 9)'#10'      in'#10 +
+    ' 5.     RANGE 0x61 0x63 ('#39'a'#39'-'#39'c'#39')'#10 +
+    ' 8.     FAILURE'#10' 9: BRANCH 5 (to 15)'#10 +
+    '11.   LITERAL 0x61 ('#39'a'#39')'#10'13.   JUMP 14 (to 28)'#10 +
+    '15: branch 5 (to 20)'#10'16.   LITERAL 0x62 ('#39'b'#39')'#10 +
+    '18.   JUMP 9 (to 28)'#10'20: branch 7 (to 27)'#10 +
+    '21.   LITERAL 0x63 ('#39'c'#39')'#10'23.   LITERAL 0x64 ('#39'd' +
+    #39')'#10'25.   JUMP 2 (to 28)'#10'27: FAILURE'#10'28: SUCCESS'#10);
+  Golden('debug',
+    '()',
+    '',
+    '0',
+    'SUBPATTERN 1 0 0'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10'5: MARK 0' +
+    #10'7. MARK 1'#10'9. SUCCESS'#10);
+  Golden('debug',
+    '()',
+    '',
+    '2',
+    'SUBPATTERN 1 0 0'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10'5: MARK 0' +
+    #10'7. MARK 1'#10'9. SUCCESS'#10);
+  Golden('debug',
+    '()',
+    '',
+    '256',
+    'SUBPATTERN 1 0 0'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10'5: MARK 0' +
+    #10'7. MARK 1'#10'9. SUCCESS'#10);
+  Golden('debug',
+    '()',
+    '',
+    '258',
+    'SUBPATTERN 1 0 0'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10'5: MARK 0' +
+    #10'7. MARK 1'#10'9. SUCCESS'#10);
+  Golden('debug',
+    '()',
+    '',
+    '24',
+    'SUBPATTERN 1 0 0'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10'5: MARK 0' +
+    #10'7. MARK 1'#10'9. SUCCESS'#10);
+  Golden('debug',
+    'ab|ac',
+    '',
+    '0',
+    'LITERAL 97'#10'IN'#10'  LITERAL 98'#10'  LITERAL 99'#10#10 +
+    ' 0. INFO 8 0b1 2 2 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0x61] ('#39'a'#39')'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0x61 ('#39'a'#39')'#10'11. IN 5 (to 17)'#10 +
+    '13.   RANGE 0x62 0x63 ('#39'b'#39'-'#39'c'#39')'#10 +
+    '16.   FAILURE'#10'17: SUCCESS'#10);
+  Golden('debug',
+    'ab|ac',
+    '',
+    '2',
+    'LITERAL 97'#10'IN'#10'  LITERAL 98'#10'  LITERAL 99'#10#10 +
+    ' 0. INFO 4 0b0 2 2 (to 5)'#10' 5: LITERAL_UNI_IGNORE 0x61 ('#39 +
+    'a'#39')'#10' 7. IN_UNI_IGNORE 5 (to 13)'#10 +
+    ' 9.   RANGE 0x62 0x63 ('#39'b'#39'-'#39'c'#39')'#10 +
+    '12.   FAILURE'#10'13: SUCCESS'#10);
+  Golden('debug',
+    'ab|ac',
+    '',
+    '256',
+    'LITERAL 97'#10'IN'#10'  LITERAL 98'#10'  LITERAL 99'#10#10 +
+    ' 0. INFO 8 0b1 2 2 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0x61] ('#39'a'#39')'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0x61 ('#39'a'#39')'#10'11. IN 5 (to 17)'#10 +
+    '13.   RANGE 0x62 0x63 ('#39'b'#39'-'#39'c'#39')'#10 +
+    '16.   FAILURE'#10'17: SUCCESS'#10);
+  Golden('debug',
+    'ab|ac',
+    '',
+    '258',
+    'LITERAL 97'#10'IN'#10'  LITERAL 98'#10'  LITERAL 99'#10#10 +
+    ' 0. INFO 4 0b0 2 2 (to 5)'#10' 5: LITERAL_IGNORE 0x61 ('#39'a'#39 +
+    ')'#10' 7. IN_IGNORE 5 (to 13)'#10' 9.   RANGE 0x62 0x63 ('#39'b' +
+    #39'-'#39'c'#39')'#10'12.   FAILURE'#10'13: SUCCESS'#10);
+  Golden('debug',
+    'ab|ac',
+    '',
+    '24',
+    'LITERAL 97'#10'IN'#10'  LITERAL 98'#10'  LITERAL 99'#10#10 +
+    ' 0. INFO 8 0b1 2 2 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0x61] ('#39'a'#39')'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0x61 ('#39'a'#39')'#10'11. IN 5 (to 17)'#10 +
+    '13.   RANGE 0x62 0x63 ('#39'b'#39'-'#39'c'#39')'#10 +
+    '16.   FAILURE'#10'17: SUCCESS'#10);
+end;
+
+procedure RunReGoldens8;
+begin
+  Golden('debug',
+    'a*',
+    '',
+    '0',
+    'MAX_REPEAT 0 MAXREPEAT'#10'  LITERAL 97'#10#10 +
+    ' 0. INFO 4 0b0 0 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT_ONE 6 0 MAXREPEAT (to 12)'#10' 9.   LITERAL 0x61 ('#39 +
+    'a'#39')'#10'11.   SUCCESS'#10'12: SUCCESS'#10);
+  Golden('debug',
+    'a*',
+    '',
+    '2',
+    'MAX_REPEAT 0 MAXREPEAT'#10'  LITERAL 97'#10#10 +
+    ' 0. INFO 4 0b0 0 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT_ONE 6 0 MAXREPEAT (to 12)'#10 +
+    ' 9.   LITERAL_UNI_IGNORE 0x61 ('#39'a'#39')'#10'11.   SUCCESS'#10 +
+    '12: SUCCESS'#10);
+  Golden('debug',
+    'a*',
+    '',
+    '256',
+    'MAX_REPEAT 0 MAXREPEAT'#10'  LITERAL 97'#10#10 +
+    ' 0. INFO 4 0b0 0 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT_ONE 6 0 MAXREPEAT (to 12)'#10' 9.   LITERAL 0x61 ('#39 +
+    'a'#39')'#10'11.   SUCCESS'#10'12: SUCCESS'#10);
+  Golden('debug',
+    'a*',
+    '',
+    '258',
+    'MAX_REPEAT 0 MAXREPEAT'#10'  LITERAL 97'#10#10 +
+    ' 0. INFO 4 0b0 0 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT_ONE 6 0 MAXREPEAT (to 12)'#10 +
+    ' 9.   LITERAL_IGNORE 0x61 ('#39'a'#39')'#10'11.   SUCCESS'#10 +
+    '12: SUCCESS'#10);
+  Golden('debug',
+    'a*',
+    '',
+    '24',
+    'MAX_REPEAT 0 MAXREPEAT'#10'  LITERAL 97'#10#10 +
+    ' 0. INFO 4 0b0 0 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT_ONE 6 0 MAXREPEAT (to 12)'#10' 9.   LITERAL 0x61 ('#39 +
+    'a'#39')'#10'11.   SUCCESS'#10'12: SUCCESS'#10);
+  Golden('debug',
+    '(?:a|b)*?c',
+    '',
+    '0',
+    'MIN_REPEAT 0 MAXREPEAT'#10'  IN'#10'    LITERAL 97'#10 +
+    '    LITERAL 98'#10'LITERAL 99'#10#10 +
+    ' 0. INFO 4 0b0 1 MAXREPEAT (to 5)'#10 +
+    ' 5: MIN_REPEAT_ONE 10 0 MAXREPEAT (to 16)'#10' 9.   IN 5 (to 15)' +
+    #10'11.     RANGE 0x61 0x62 ('#39'a'#39'-'#39'b'#39')'#10 +
+    '14.     FAILURE'#10'15:   SUCCESS'#10'16: LITERAL 0x63 ('#39'c' +
+    #39')'#10'18. SUCCESS'#10);
+  Golden('debug',
+    '(?:a|b)*?c',
+    '',
+    '2',
+    'MIN_REPEAT 0 MAXREPEAT'#10'  IN'#10'    LITERAL 97'#10 +
+    '    LITERAL 98'#10'LITERAL 99'#10#10 +
+    ' 0. INFO 4 0b0 1 MAXREPEAT (to 5)'#10 +
+    ' 5: MIN_REPEAT_ONE 10 0 MAXREPEAT (to 16)'#10 +
+    ' 9.   IN_UNI_IGNORE 5 (to 15)'#10'11.     RANGE 0x61 0x62 ('#39 +
+    'a'#39'-'#39'b'#39')'#10'14.     FAILURE'#10'15:   SUCCESS'#10 +
+    '16: LITERAL_UNI_IGNORE 0x63 ('#39'c'#39')'#10'18. SUCCESS'#10);
+  Golden('debug',
+    '(?:a|b)*?c',
+    '',
+    '256',
+    'MIN_REPEAT 0 MAXREPEAT'#10'  IN'#10'    LITERAL 97'#10 +
+    '    LITERAL 98'#10'LITERAL 99'#10#10 +
+    ' 0. INFO 4 0b0 1 MAXREPEAT (to 5)'#10 +
+    ' 5: MIN_REPEAT_ONE 10 0 MAXREPEAT (to 16)'#10' 9.   IN 5 (to 15)' +
+    #10'11.     RANGE 0x61 0x62 ('#39'a'#39'-'#39'b'#39')'#10 +
+    '14.     FAILURE'#10'15:   SUCCESS'#10'16: LITERAL 0x63 ('#39'c' +
+    #39')'#10'18. SUCCESS'#10);
+  Golden('debug',
+    '(?:a|b)*?c',
+    '',
+    '258',
+    'MIN_REPEAT 0 MAXREPEAT'#10'  IN'#10'    LITERAL 97'#10 +
+    '    LITERAL 98'#10'LITERAL 99'#10#10 +
+    ' 0. INFO 4 0b0 1 MAXREPEAT (to 5)'#10 +
+    ' 5: MIN_REPEAT_ONE 10 0 MAXREPEAT (to 16)'#10 +
+    ' 9.   IN_IGNORE 5 (to 15)'#10'11.     RANGE 0x61 0x62 ('#39'a'#39 +
+    '-'#39'b'#39')'#10'14.     FAILURE'#10'15:   SUCCESS'#10 +
+    '16: LITERAL_IGNORE 0x63 ('#39'c'#39')'#10'18. SUCCESS'#10);
+  Golden('debug',
+    '(?:a|b)*?c',
+    '',
+    '24',
+    'MIN_REPEAT 0 MAXREPEAT'#10'  IN'#10'    LITERAL 97'#10 +
+    '    LITERAL 98'#10'LITERAL 99'#10#10 +
+    ' 0. INFO 4 0b0 1 MAXREPEAT (to 5)'#10 +
+    ' 5: MIN_REPEAT_ONE 10 0 MAXREPEAT (to 16)'#10' 9.   IN 5 (to 15)' +
+    #10'11.     RANGE 0x61 0x62 ('#39'a'#39'-'#39'b'#39')'#10 +
+    '14.     FAILURE'#10'15:   SUCCESS'#10'16: LITERAL 0x63 ('#39'c' +
+    #39')'#10'18. SUCCESS'#10);
+  Golden('debug',
+    '(a)|b(?(1)c)',
+    '',
+    '0',
+    'BRANCH'#10'  SUBPATTERN 1 0 0'#10'    LITERAL 97'#10'OR'#10 +
+    '  LITERAL 98'#10'  GROUPREF_EXISTS 1'#10'    LITERAL 99'#10#10 +
+    ' 0. INFO 4 0b0 1 2 (to 5)'#10' 5: BRANCH 9 (to 15)'#10 +
+    ' 7.   MARK 0'#10' 9.   LITERAL 0x61 ('#39'a'#39')'#10 +
+    '11.   MARK 1'#10'13.   JUMP 12 (to 26)'#10'15: branch 10 (to 25)' +
+    #10'16.   LITERAL 0x62 ('#39'b'#39')'#10 +
+    '18.   GROUPREF_EXISTS 0 4 (to 23)'#10'21.   LITERAL 0x63 ('#39'c' +
+    #39')'#10'23:   JUMP 2 (to 26)'#10'25: FAILURE'#10'26: SUCCESS'#10);
+  Golden('debug',
+    '(a)|b(?(1)c)',
+    '',
+    '2',
+    'BRANCH'#10'  SUBPATTERN 1 0 0'#10'    LITERAL 97'#10'OR'#10 +
+    '  LITERAL 98'#10'  GROUPREF_EXISTS 1'#10'    LITERAL 99'#10#10 +
+    ' 0. INFO 4 0b0 1 2 (to 5)'#10' 5: BRANCH 9 (to 15)'#10 +
+    ' 7.   MARK 0'#10' 9.   LITERAL_UNI_IGNORE 0x61 ('#39'a'#39')'#10 +
+    '11.   MARK 1'#10'13.   JUMP 12 (to 26)'#10'15: branch 10 (to 25)' +
+    #10'16.   LITERAL_UNI_IGNORE 0x62 ('#39'b'#39')'#10 +
+    '18.   GROUPREF_EXISTS 0 4 (to 23)'#10 +
+    '21.   LITERAL_UNI_IGNORE 0x63 ('#39'c'#39')'#10 +
+    '23:   JUMP 2 (to 26)'#10'25: FAILURE'#10'26: SUCCESS'#10);
+  Golden('debug',
+    '(a)|b(?(1)c)',
+    '',
+    '256',
+    'BRANCH'#10'  SUBPATTERN 1 0 0'#10'    LITERAL 97'#10'OR'#10 +
+    '  LITERAL 98'#10'  GROUPREF_EXISTS 1'#10'    LITERAL 99'#10#10 +
+    ' 0. INFO 4 0b0 1 2 (to 5)'#10' 5: BRANCH 9 (to 15)'#10 +
+    ' 7.   MARK 0'#10' 9.   LITERAL 0x61 ('#39'a'#39')'#10 +
+    '11.   MARK 1'#10'13.   JUMP 12 (to 26)'#10'15: branch 10 (to 25)' +
+    #10'16.   LITERAL 0x62 ('#39'b'#39')'#10 +
+    '18.   GROUPREF_EXISTS 0 4 (to 23)'#10'21.   LITERAL 0x63 ('#39'c' +
+    #39')'#10'23:   JUMP 2 (to 26)'#10'25: FAILURE'#10'26: SUCCESS'#10);
+  Golden('debug',
+    '(a)|b(?(1)c)',
+    '',
+    '258',
+    'BRANCH'#10'  SUBPATTERN 1 0 0'#10'    LITERAL 97'#10'OR'#10 +
+    '  LITERAL 98'#10'  GROUPREF_EXISTS 1'#10'    LITERAL 99'#10#10 +
+    ' 0. INFO 4 0b0 1 2 (to 5)'#10' 5: BRANCH 9 (to 15)'#10 +
+    ' 7.   MARK 0'#10' 9.   LITERAL_IGNORE 0x61 ('#39'a'#39')'#10 +
+    '11.   MARK 1'#10'13.   JUMP 12 (to 26)'#10'15: branch 10 (to 25)' +
+    #10'16.   LITERAL_IGNORE 0x62 ('#39'b'#39')'#10 +
+    '18.   GROUPREF_EXISTS 0 4 (to 23)'#10 +
+    '21.   LITERAL_IGNORE 0x63 ('#39'c'#39')'#10'23:   JUMP 2 (to 26)' +
+    #10'25: FAILURE'#10'26: SUCCESS'#10);
+  Golden('debug',
+    '(a)|b(?(1)c)',
+    '',
+    '24',
+    'BRANCH'#10'  SUBPATTERN 1 0 0'#10'    LITERAL 97'#10'OR'#10 +
+    '  LITERAL 98'#10'  GROUPREF_EXISTS 1'#10'    LITERAL 99'#10#10 +
+    ' 0. INFO 4 0b0 1 2 (to 5)'#10' 5: BRANCH 9 (to 15)'#10 +
+    ' 7.   MARK 0'#10' 9.   LITERAL 0x61 ('#39'a'#39')'#10 +
+    '11.   MARK 1'#10'13.   JUMP 12 (to 26)'#10'15: branch 10 (to 25)' +
+    #10'16.   LITERAL 0x62 ('#39'b'#39')'#10 +
+    '18.   GROUPREF_EXISTS 0 4 (to 23)'#10'21.   LITERAL 0x63 ('#39'c' +
+    #39')'#10'23:   JUMP 2 (to 26)'#10'25: FAILURE'#10'26: SUCCESS'#10);
+  Golden('debug',
+    '(?!)',
+    '',
+    '0',
+    'ASSERT_NOT 1'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10 +
+    '5: ASSERT_NOT 3 0 (to 9)'#10'8.   SUCCESS'#10'9: SUCCESS'#10);
+  Golden('debug',
+    '(?!)',
+    '',
+    '2',
+    'ASSERT_NOT 1'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10 +
+    '5: ASSERT_NOT 3 0 (to 9)'#10'8.   SUCCESS'#10'9: SUCCESS'#10);
+  Golden('debug',
+    '(?!)',
+    '',
+    '256',
+    'ASSERT_NOT 1'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10 +
+    '5: ASSERT_NOT 3 0 (to 9)'#10'8.   SUCCESS'#10'9: SUCCESS'#10);
+  Golden('debug',
+    '(?!)',
+    '',
+    '258',
+    'ASSERT_NOT 1'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10 +
+    '5: ASSERT_NOT 3 0 (to 9)'#10'8.   SUCCESS'#10'9: SUCCESS'#10);
+  Golden('debug',
+    '(?!)',
+    '',
+    '24',
+    'ASSERT_NOT 1'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10 +
+    '5: ASSERT_NOT 3 0 (to 9)'#10'8.   SUCCESS'#10'9: SUCCESS'#10);
+  Golden('debug',
+    'a{2}b{3,}',
+    '',
+    '0',
+    'MAX_REPEAT 2 2'#10'  LITERAL 97'#10'MAX_REPEAT 3 MAXREPEAT'#10 +
+    '  LITERAL 98'#10#10' 0. INFO 4 0b0 5 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT_ONE 6 2 2 (to 12)'#10' 9.   LITERAL 0x61 ('#39'a'#39 +
+    ')'#10'11.   SUCCESS'#10'12: REPEAT_ONE 6 3 MAXREPEAT (to 19)'#10 +
+    '16.   LITERAL 0x62 ('#39'b'#39')'#10'18.   SUCCESS'#10 +
+    '19: SUCCESS'#10);
+  Golden('debug',
+    'a{2}b{3,}',
+    '',
+    '2',
+    'MAX_REPEAT 2 2'#10'  LITERAL 97'#10'MAX_REPEAT 3 MAXREPEAT'#10 +
+    '  LITERAL 98'#10#10' 0. INFO 4 0b0 5 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT_ONE 6 2 2 (to 12)'#10' 9.   LITERAL_UNI_IGNORE 0x61 (' +
+    #39'a'#39')'#10'11.   SUCCESS'#10 +
+    '12: REPEAT_ONE 6 3 MAXREPEAT (to 19)'#10 +
+    '16.   LITERAL_UNI_IGNORE 0x62 ('#39'b'#39')'#10'18.   SUCCESS'#10 +
+    '19: SUCCESS'#10);
+  Golden('debug',
+    'a{2}b{3,}',
+    '',
+    '256',
+    'MAX_REPEAT 2 2'#10'  LITERAL 97'#10'MAX_REPEAT 3 MAXREPEAT'#10 +
+    '  LITERAL 98'#10#10' 0. INFO 4 0b0 5 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT_ONE 6 2 2 (to 12)'#10' 9.   LITERAL 0x61 ('#39'a'#39 +
+    ')'#10'11.   SUCCESS'#10'12: REPEAT_ONE 6 3 MAXREPEAT (to 19)'#10 +
+    '16.   LITERAL 0x62 ('#39'b'#39')'#10'18.   SUCCESS'#10 +
+    '19: SUCCESS'#10);
+  Golden('debug',
+    'a{2}b{3,}',
+    '',
+    '258',
+    'MAX_REPEAT 2 2'#10'  LITERAL 97'#10'MAX_REPEAT 3 MAXREPEAT'#10 +
+    '  LITERAL 98'#10#10' 0. INFO 4 0b0 5 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT_ONE 6 2 2 (to 12)'#10' 9.   LITERAL_IGNORE 0x61 ('#39 +
+    'a'#39')'#10'11.   SUCCESS'#10 +
+    '12: REPEAT_ONE 6 3 MAXREPEAT (to 19)'#10 +
+    '16.   LITERAL_IGNORE 0x62 ('#39'b'#39')'#10'18.   SUCCESS'#10 +
+    '19: SUCCESS'#10);
+  Golden('debug',
+    'a{2}b{3,}',
+    '',
+    '24',
+    'MAX_REPEAT 2 2'#10'  LITERAL 97'#10'MAX_REPEAT 3 MAXREPEAT'#10 +
+    '  LITERAL 98'#10#10' 0. INFO 4 0b0 5 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT_ONE 6 2 2 (to 12)'#10' 9.   LITERAL 0x61 ('#39'a'#39 +
+    ')'#10'11.   SUCCESS'#10'12: REPEAT_ONE 6 3 MAXREPEAT (to 19)'#10 +
+    '16.   LITERAL 0x62 ('#39'b'#39')'#10'18.   SUCCESS'#10 +
+    '19: SUCCESS'#10);
+  Golden('debug',
+    'x*+y',
+    '',
+    '0',
+    'POSSESSIVE_REPEAT 0 MAXREPEAT'#10'  LITERAL 120'#10'LITERAL 121' +
+    #10#10' 0. INFO 4 0b0 1 MAXREPEAT (to 5)'#10 +
+    ' 5: POSSESSIVE_REPEAT_ONE 6 0 MAXREPEAT (to 12)'#10 +
+    ' 9.   LITERAL 0x78 ('#39'x'#39')'#10'11.   SUCCESS'#10 +
+    '12: LITERAL 0x79 ('#39'y'#39')'#10'14. SUCCESS'#10);
+  Golden('debug',
+    'x*+y',
+    '',
+    '2',
+    'POSSESSIVE_REPEAT 0 MAXREPEAT'#10'  LITERAL 120'#10'LITERAL 121' +
+    #10#10' 0. INFO 4 0b0 1 MAXREPEAT (to 5)'#10 +
+    ' 5: POSSESSIVE_REPEAT_ONE 6 0 MAXREPEAT (to 12)'#10 +
+    ' 9.   LITERAL_UNI_IGNORE 0x78 ('#39'x'#39')'#10'11.   SUCCESS'#10 +
+    '12: LITERAL_UNI_IGNORE 0x79 ('#39'y'#39')'#10'14. SUCCESS'#10);
+  Golden('debug',
+    'x*+y',
+    '',
+    '256',
+    'POSSESSIVE_REPEAT 0 MAXREPEAT'#10'  LITERAL 120'#10'LITERAL 121' +
+    #10#10' 0. INFO 4 0b0 1 MAXREPEAT (to 5)'#10 +
+    ' 5: POSSESSIVE_REPEAT_ONE 6 0 MAXREPEAT (to 12)'#10 +
+    ' 9.   LITERAL 0x78 ('#39'x'#39')'#10'11.   SUCCESS'#10 +
+    '12: LITERAL 0x79 ('#39'y'#39')'#10'14. SUCCESS'#10);
+  Golden('debug',
+    'x*+y',
+    '',
+    '258',
+    'POSSESSIVE_REPEAT 0 MAXREPEAT'#10'  LITERAL 120'#10'LITERAL 121' +
+    #10#10' 0. INFO 4 0b0 1 MAXREPEAT (to 5)'#10 +
+    ' 5: POSSESSIVE_REPEAT_ONE 6 0 MAXREPEAT (to 12)'#10 +
+    ' 9.   LITERAL_IGNORE 0x78 ('#39'x'#39')'#10'11.   SUCCESS'#10 +
+    '12: LITERAL_IGNORE 0x79 ('#39'y'#39')'#10'14. SUCCESS'#10);
+  Golden('debug',
+    'x*+y',
+    '',
+    '24',
+    'POSSESSIVE_REPEAT 0 MAXREPEAT'#10'  LITERAL 120'#10'LITERAL 121' +
+    #10#10' 0. INFO 4 0b0 1 MAXREPEAT (to 5)'#10 +
+    ' 5: POSSESSIVE_REPEAT_ONE 6 0 MAXREPEAT (to 12)'#10 +
+    ' 9.   LITERAL 0x78 ('#39'x'#39')'#10'11.   SUCCESS'#10 +
+    '12: LITERAL 0x79 ('#39'y'#39')'#10'14. SUCCESS'#10);
+  Golden('debug',
+    '(?<=ab|cd)e',
+    '',
+    '0',
+    'ASSERT -1'#10'  BRANCH'#10'    LITERAL 97'#10'    LITERAL 98'#10 +
+    '  OR'#10'    LITERAL 99'#10'    LITERAL 100'#10'LITERAL 101'#10 +
+    #10' 0. INFO 4 0b0 1 1 (to 5)'#10' 5: ASSERT 19 2 (to 25)'#10 +
+    ' 8.   BRANCH 7 (to 16)'#10'10.     LITERAL 0x61 ('#39'a'#39')'#10 +
+    '12.     LITERAL 0x62 ('#39'b'#39')'#10'14.     JUMP 9 (to 24)'#10 +
+    '16:   branch 7 (to 23)'#10'17.     LITERAL 0x63 ('#39'c'#39')'#10 +
+    '19.     LITERAL 0x64 ('#39'd'#39')'#10'21.     JUMP 2 (to 24)'#10 +
+    '23:   FAILURE'#10'24:   SUCCESS'#10'25: LITERAL 0x65 ('#39'e'#39 +
+    ')'#10'27. SUCCESS'#10);
+  Golden('debug',
+    '(?<=ab|cd)e',
+    '',
+    '2',
+    'ASSERT -1'#10'  BRANCH'#10'    LITERAL 97'#10'    LITERAL 98'#10 +
+    '  OR'#10'    LITERAL 99'#10'    LITERAL 100'#10'LITERAL 101'#10 +
+    #10' 0. INFO 4 0b0 1 1 (to 5)'#10' 5: ASSERT 19 2 (to 25)'#10 +
+    ' 8.   BRANCH 7 (to 16)'#10'10.     LITERAL_UNI_IGNORE 0x61 ('#39 +
+    'a'#39')'#10'12.     LITERAL_UNI_IGNORE 0x62 ('#39'b'#39')'#10 +
+    '14.     JUMP 9 (to 24)'#10'16:   branch 7 (to 23)'#10 +
+    '17.     LITERAL_UNI_IGNORE 0x63 ('#39'c'#39')'#10 +
+    '19.     LITERAL_UNI_IGNORE 0x64 ('#39'd'#39')'#10 +
+    '21.     JUMP 2 (to 24)'#10'23:   FAILURE'#10'24:   SUCCESS'#10 +
+    '25: LITERAL_UNI_IGNORE 0x65 ('#39'e'#39')'#10'27. SUCCESS'#10);
+  Golden('debug',
+    '(?<=ab|cd)e',
+    '',
+    '256',
+    'ASSERT -1'#10'  BRANCH'#10'    LITERAL 97'#10'    LITERAL 98'#10 +
+    '  OR'#10'    LITERAL 99'#10'    LITERAL 100'#10'LITERAL 101'#10 +
+    #10' 0. INFO 4 0b0 1 1 (to 5)'#10' 5: ASSERT 19 2 (to 25)'#10 +
+    ' 8.   BRANCH 7 (to 16)'#10'10.     LITERAL 0x61 ('#39'a'#39')'#10 +
+    '12.     LITERAL 0x62 ('#39'b'#39')'#10'14.     JUMP 9 (to 24)'#10 +
+    '16:   branch 7 (to 23)'#10'17.     LITERAL 0x63 ('#39'c'#39')'#10 +
+    '19.     LITERAL 0x64 ('#39'd'#39')'#10'21.     JUMP 2 (to 24)'#10 +
+    '23:   FAILURE'#10'24:   SUCCESS'#10'25: LITERAL 0x65 ('#39'e'#39 +
+    ')'#10'27. SUCCESS'#10);
+  Golden('debug',
+    '(?<=ab|cd)e',
+    '',
+    '258',
+    'ASSERT -1'#10'  BRANCH'#10'    LITERAL 97'#10'    LITERAL 98'#10 +
+    '  OR'#10'    LITERAL 99'#10'    LITERAL 100'#10'LITERAL 101'#10 +
+    #10' 0. INFO 4 0b0 1 1 (to 5)'#10' 5: ASSERT 19 2 (to 25)'#10 +
+    ' 8.   BRANCH 7 (to 16)'#10'10.     LITERAL_IGNORE 0x61 ('#39'a' +
+    #39')'#10'12.     LITERAL_IGNORE 0x62 ('#39'b'#39')'#10 +
+    '14.     JUMP 9 (to 24)'#10'16:   branch 7 (to 23)'#10 +
+    '17.     LITERAL_IGNORE 0x63 ('#39'c'#39')'#10 +
+    '19.     LITERAL_IGNORE 0x64 ('#39'd'#39')'#10 +
+    '21.     JUMP 2 (to 24)'#10'23:   FAILURE'#10'24:   SUCCESS'#10 +
+    '25: LITERAL_IGNORE 0x65 ('#39'e'#39')'#10'27. SUCCESS'#10);
+  Golden('debug',
+    '(?<=ab|cd)e',
+    '',
+    '24',
+    'ASSERT -1'#10'  BRANCH'#10'    LITERAL 97'#10'    LITERAL 98'#10 +
+    '  OR'#10'    LITERAL 99'#10'    LITERAL 100'#10'LITERAL 101'#10 +
+    #10' 0. INFO 4 0b0 1 1 (to 5)'#10' 5: ASSERT 19 2 (to 25)'#10 +
+    ' 8.   BRANCH 7 (to 16)'#10'10.     LITERAL 0x61 ('#39'a'#39')'#10 +
+    '12.     LITERAL 0x62 ('#39'b'#39')'#10'14.     JUMP 9 (to 24)'#10 +
+    '16:   branch 7 (to 23)'#10'17.     LITERAL 0x63 ('#39'c'#39')'#10 +
+    '19.     LITERAL 0x64 ('#39'd'#39')'#10'21.     JUMP 2 (to 24)'#10 +
+    '23:   FAILURE'#10'24:   SUCCESS'#10'25: LITERAL 0x65 ('#39'e'#39 +
+    ')'#10'27. SUCCESS'#10);
+  Golden('debug',
+    '(?<=a+)b',
+    '',
+    '0',
+    'error|look-behind requires fixed-width pattern');
+  Golden('debug',
+    '(?<=a+)b',
+    '',
+    '2',
+    'error|look-behind requires fixed-width pattern');
+  Golden('debug',
+    '(?<=a+)b',
+    '',
+    '256',
+    'error|look-behind requires fixed-width pattern');
+  Golden('debug',
+    '(?<=a+)b',
+    '',
+    '258',
+    'error|look-behind requires fixed-width pattern');
+  Golden('debug',
+    '(?<=a+)b',
+    '',
+    '24',
+    'error|look-behind requires fixed-width pattern');
+  Golden('debug',
+    '[]',
+    '',
+    '0',
+    'error|unterminated character set at position 0|0');
+  Golden('debug',
+    '[]',
+    '',
+    '2',
+    'error|unterminated character set at position 0|0');
+  Golden('debug',
+    '[]',
+    '',
+    '256',
+    'error|unterminated character set at position 0|0');
+  Golden('debug',
+    '[]',
+    '',
+    '258',
+    'error|unterminated character set at position 0|0');
+  Golden('debug',
+    '[]',
+    '',
+    '24',
+    'error|unterminated character set at position 0|0');
+  Golden('debug',
+    'a)',
+    '',
+    '0',
+    'error|unbalanced parenthesis at position 1|1');
+  Golden('debug',
+    'a)',
+    '',
+    '2',
+    'error|unbalanced parenthesis at position 1|1');
+  Golden('debug',
+    'a)',
+    '',
+    '256',
+    'error|unbalanced parenthesis at position 1|1');
+  Golden('debug',
+    'a)',
+    '',
+    '258',
+    'error|unbalanced parenthesis at position 1|1');
+  Golden('debug',
+    'a)',
+    '',
+    '24',
+    'error|unbalanced parenthesis at position 1|1');
+  Golden('debug',
+    '\1',
+    '',
+    '0',
+    'error|invalid group reference 1 at position 1|1');
+  Golden('debug',
+    '\1',
+    '',
+    '2',
+    'error|invalid group reference 1 at position 1|1');
+  Golden('debug',
+    '\1',
+    '',
+    '256',
+    'error|invalid group reference 1 at position 1|1');
+  Golden('debug',
+    '\1',
+    '',
+    '258',
+    'error|invalid group reference 1 at position 1|1');
+  Golden('debug',
+    '\1',
+    '',
+    '24',
+    'error|invalid group reference 1 at position 1|1');
+  Golden('debug',
+    '(?i)k',
+    '',
+    '0',
+    'LITERAL 107'#10#10'0. INFO 4 0b0 1 1 (to 5)'#10 +
+    '5: LITERAL_UNI_IGNORE 0x6b ('#39'k'#39')'#10'7. SUCCESS'#10);
+  Golden('debug',
+    '(?i)k',
+    '',
+    '2',
+    'LITERAL 107'#10#10'0. INFO 4 0b0 1 1 (to 5)'#10 +
+    '5: LITERAL_UNI_IGNORE 0x6b ('#39'k'#39')'#10'7. SUCCESS'#10);
+  Golden('debug',
+    '(?i)k',
+    '',
+    '256',
+    'LITERAL 107'#10#10'0. INFO 4 0b0 1 1 (to 5)'#10 +
+    '5: LITERAL_IGNORE 0x6b ('#39'k'#39')'#10'7. SUCCESS'#10);
+  Golden('debug',
+    '(?i)k',
+    '',
+    '258',
+    'LITERAL 107'#10#10'0. INFO 4 0b0 1 1 (to 5)'#10 +
+    '5: LITERAL_IGNORE 0x6b ('#39'k'#39')'#10'7. SUCCESS'#10);
+  Golden('debug',
+    '(?i)k',
+    '',
+    '24',
+    'LITERAL 107'#10#10'0. INFO 4 0b0 1 1 (to 5)'#10 +
+    '5: LITERAL_UNI_IGNORE 0x6b ('#39'k'#39')'#10'7. SUCCESS'#10);
+  Golden('debug',
+    '(?i)abc',
+    '',
+    '0',
+    'LITERAL 97'#10'LITERAL 98'#10'LITERAL 99'#10#10 +
+    ' 0. INFO 4 0b0 3 3 (to 5)'#10' 5: LITERAL_UNI_IGNORE 0x61 ('#39 +
+    'a'#39')'#10' 7. LITERAL_UNI_IGNORE 0x62 ('#39'b'#39')'#10 +
+    ' 9. LITERAL_UNI_IGNORE 0x63 ('#39'c'#39')'#10'11. SUCCESS'#10);
+  Golden('debug',
+    '(?i)abc',
+    '',
+    '2',
+    'LITERAL 97'#10'LITERAL 98'#10'LITERAL 99'#10#10 +
+    ' 0. INFO 4 0b0 3 3 (to 5)'#10' 5: LITERAL_UNI_IGNORE 0x61 ('#39 +
+    'a'#39')'#10' 7. LITERAL_UNI_IGNORE 0x62 ('#39'b'#39')'#10 +
+    ' 9. LITERAL_UNI_IGNORE 0x63 ('#39'c'#39')'#10'11. SUCCESS'#10);
+  Golden('debug',
+    '(?i)abc',
+    '',
+    '256',
+    'LITERAL 97'#10'LITERAL 98'#10'LITERAL 99'#10#10 +
+    ' 0. INFO 4 0b0 3 3 (to 5)'#10' 5: LITERAL_IGNORE 0x61 ('#39'a'#39 +
+    ')'#10' 7. LITERAL_IGNORE 0x62 ('#39'b'#39')'#10 +
+    ' 9. LITERAL_IGNORE 0x63 ('#39'c'#39')'#10'11. SUCCESS'#10);
+  Golden('debug',
+    '(?i)abc',
+    '',
+    '258',
+    'LITERAL 97'#10'LITERAL 98'#10'LITERAL 99'#10#10 +
+    ' 0. INFO 4 0b0 3 3 (to 5)'#10' 5: LITERAL_IGNORE 0x61 ('#39'a'#39 +
+    ')'#10' 7. LITERAL_IGNORE 0x62 ('#39'b'#39')'#10 +
+    ' 9. LITERAL_IGNORE 0x63 ('#39'c'#39')'#10'11. SUCCESS'#10);
+  Golden('debug',
+    '(?i)abc',
+    '',
+    '24',
+    'LITERAL 97'#10'LITERAL 98'#10'LITERAL 99'#10#10 +
+    ' 0. INFO 4 0b0 3 3 (to 5)'#10' 5: LITERAL_UNI_IGNORE 0x61 ('#39 +
+    'a'#39')'#10' 7. LITERAL_UNI_IGNORE 0x62 ('#39'b'#39')'#10 +
+    ' 9. LITERAL_UNI_IGNORE 0x63 ('#39'c'#39')'#10'11. SUCCESS'#10);
+  Golden('debug',
+    '(?m)^a$',
+    '',
+    '0',
+    'AT AT_BEGINNING'#10'LITERAL 97'#10'AT AT_END'#10#10 +
+    ' 0. INFO 4 0b0 1 1 (to 5)'#10' 5: AT BEGINNING_LINE'#10 +
+    ' 7. LITERAL 0x61 ('#39'a'#39')'#10' 9. AT END_LINE'#10 +
+    '11. SUCCESS'#10);
+  Golden('debug',
+    '(?m)^a$',
+    '',
+    '2',
+    'AT AT_BEGINNING'#10'LITERAL 97'#10'AT AT_END'#10#10 +
+    ' 0. INFO 4 0b0 1 1 (to 5)'#10' 5: AT BEGINNING_LINE'#10 +
+    ' 7. LITERAL_UNI_IGNORE 0x61 ('#39'a'#39')'#10' 9. AT END_LINE'#10 +
+    '11. SUCCESS'#10);
+  Golden('debug',
+    '(?m)^a$',
+    '',
+    '256',
+    'AT AT_BEGINNING'#10'LITERAL 97'#10'AT AT_END'#10#10 +
+    ' 0. INFO 4 0b0 1 1 (to 5)'#10' 5: AT BEGINNING_LINE'#10 +
+    ' 7. LITERAL 0x61 ('#39'a'#39')'#10' 9. AT END_LINE'#10 +
+    '11. SUCCESS'#10);
+  Golden('debug',
+    '(?m)^a$',
+    '',
+    '258',
+    'AT AT_BEGINNING'#10'LITERAL 97'#10'AT AT_END'#10#10 +
+    ' 0. INFO 4 0b0 1 1 (to 5)'#10' 5: AT BEGINNING_LINE'#10 +
+    ' 7. LITERAL_IGNORE 0x61 ('#39'a'#39')'#10' 9. AT END_LINE'#10 +
+    '11. SUCCESS'#10);
+  Golden('debug',
+    '(?m)^a$',
+    '',
+    '24',
+    'AT AT_BEGINNING'#10'LITERAL 97'#10'AT AT_END'#10#10 +
+    ' 0. INFO 4 0b0 1 1 (to 5)'#10' 5: AT BEGINNING_LINE'#10 +
+    ' 7. LITERAL 0x61 ('#39'a'#39')'#10' 9. AT END_LINE'#10 +
+    '11. SUCCESS'#10);
+  Golden('debug',
+    '(?s).',
+    '',
+    '0',
+    'ANY None'#10#10'0. INFO 4 0b0 1 1 (to 5)'#10'5: ANY_ALL'#10 +
+    '6. SUCCESS'#10);
+  Golden('debug',
+    '(?s).',
+    '',
+    '2',
+    'ANY None'#10#10'0. INFO 4 0b0 1 1 (to 5)'#10'5: ANY_ALL'#10 +
+    '6. SUCCESS'#10);
+  Golden('debug',
+    '(?s).',
+    '',
+    '256',
+    'ANY None'#10#10'0. INFO 4 0b0 1 1 (to 5)'#10'5: ANY_ALL'#10 +
+    '6. SUCCESS'#10);
+  Golden('debug',
+    '(?s).',
+    '',
+    '258',
+    'ANY None'#10#10'0. INFO 4 0b0 1 1 (to 5)'#10'5: ANY_ALL'#10 +
+    '6. SUCCESS'#10);
+  Golden('debug',
+    '(?s).',
+    '',
+    '24',
+    'ANY None'#10#10'0. INFO 4 0b0 1 1 (to 5)'#10'5: ANY_ALL'#10 +
+    '6. SUCCESS'#10);
+  Golden('debug',
+    '(?x) a b # c',
+    '',
+    '0',
+    'LITERAL 97'#10'LITERAL 98'#10#10' 0. INFO 10 0b11 2 2 (to 11)'#10 +
+    '      prefix_skip 2'#10'      prefix [0x61, 0x62] ('#39'ab'#39')' +
+    #10'      overlap [0, 0]'#10'11: LITERAL 0x61 ('#39'a'#39')'#10 +
+    '13. LITERAL 0x62 ('#39'b'#39')'#10'15. SUCCESS'#10);
+  Golden('debug',
+    '(?x) a b # c',
+    '',
+    '2',
+    'LITERAL 97'#10'LITERAL 98'#10#10'0. INFO 4 0b0 2 2 (to 5)'#10 +
+    '5: LITERAL_UNI_IGNORE 0x61 ('#39'a'#39')'#10 +
+    '7. LITERAL_UNI_IGNORE 0x62 ('#39'b'#39')'#10'9. SUCCESS'#10);
+  Golden('debug',
+    '(?x) a b # c',
+    '',
+    '256',
+    'LITERAL 97'#10'LITERAL 98'#10#10' 0. INFO 10 0b11 2 2 (to 11)'#10 +
+    '      prefix_skip 2'#10'      prefix [0x61, 0x62] ('#39'ab'#39')' +
+    #10'      overlap [0, 0]'#10'11: LITERAL 0x61 ('#39'a'#39')'#10 +
+    '13. LITERAL 0x62 ('#39'b'#39')'#10'15. SUCCESS'#10);
+  Golden('debug',
+    '(?x) a b # c',
+    '',
+    '258',
+    'LITERAL 97'#10'LITERAL 98'#10#10'0. INFO 4 0b0 2 2 (to 5)'#10 +
+    '5: LITERAL_IGNORE 0x61 ('#39'a'#39')'#10 +
+    '7. LITERAL_IGNORE 0x62 ('#39'b'#39')'#10'9. SUCCESS'#10);
+  Golden('debug',
+    '(?x) a b # c',
+    '',
+    '24',
+    'LITERAL 97'#10'LITERAL 98'#10#10' 0. INFO 10 0b11 2 2 (to 11)'#10 +
+    '      prefix_skip 2'#10'      prefix [0x61, 0x62] ('#39'ab'#39')' +
+    #10'      overlap [0, 0]'#10'11: LITERAL 0x61 ('#39'a'#39')'#10 +
+    '13. LITERAL 0x62 ('#39'b'#39')'#10'15. SUCCESS'#10);
+  Golden('debug',
+    #0#127#194#173#226#128#168,
+    '',
+    '0',
+    'LITERAL 0'#10'LITERAL 127'#10'LITERAL 173'#10'LITERAL 8232'#10#10 +
+    ' 0. INFO 14 0b11 4 4 (to 15)'#10'      prefix_skip 4'#10 +
+    '      prefix [0x0, 0x7f, 0xad, 0x2028] ('#39'\x00\x7f\xad\u2028' +
+    #39')'#10'      overlap [0, 0, 0, 0]'#10'15: LITERAL 0x0 ('#39 +
+    '\x00'#39')'#10'17. LITERAL 0x7f ('#39'\x7f'#39')'#10 +
+    '19. LITERAL 0xad ('#39'\xad'#39')'#10'21. LITERAL 0x2028 ('#39 +
+    '\u2028'#39')'#10'23. SUCCESS'#10);
+  Golden('debug',
+    #0#127#194#173#226#128#168,
+    '',
+    '2',
+    'LITERAL 0'#10'LITERAL 127'#10'LITERAL 173'#10'LITERAL 8232'#10#10 +
+    ' 0. INFO 14 0b11 4 4 (to 15)'#10'      prefix_skip 4'#10 +
+    '      prefix [0x0, 0x7f, 0xad, 0x2028] ('#39'\x00\x7f\xad\u2028' +
+    #39')'#10'      overlap [0, 0, 0, 0]'#10'15: LITERAL 0x0 ('#39 +
+    '\x00'#39')'#10'17. LITERAL 0x7f ('#39'\x7f'#39')'#10 +
+    '19. LITERAL 0xad ('#39'\xad'#39')'#10'21. LITERAL 0x2028 ('#39 +
+    '\u2028'#39')'#10'23. SUCCESS'#10);
+  Golden('debug',
+    #0#127#194#173#226#128#168,
+    '',
+    '256',
+    'LITERAL 0'#10'LITERAL 127'#10'LITERAL 173'#10'LITERAL 8232'#10#10 +
+    ' 0. INFO 14 0b11 4 4 (to 15)'#10'      prefix_skip 4'#10 +
+    '      prefix [0x0, 0x7f, 0xad, 0x2028] ('#39'\x00\x7f\xad\u2028' +
+    #39')'#10'      overlap [0, 0, 0, 0]'#10'15: LITERAL 0x0 ('#39 +
+    '\x00'#39')'#10'17. LITERAL 0x7f ('#39'\x7f'#39')'#10 +
+    '19. LITERAL 0xad ('#39'\xad'#39')'#10'21. LITERAL 0x2028 ('#39 +
+    '\u2028'#39')'#10'23. SUCCESS'#10);
+  Golden('debug',
+    #0#127#194#173#226#128#168,
+    '',
+    '258',
+    'LITERAL 0'#10'LITERAL 127'#10'LITERAL 173'#10'LITERAL 8232'#10#10 +
+    ' 0. INFO 14 0b11 4 4 (to 15)'#10'      prefix_skip 4'#10 +
+    '      prefix [0x0, 0x7f, 0xad, 0x2028] ('#39'\x00\x7f\xad\u2028' +
+    #39')'#10'      overlap [0, 0, 0, 0]'#10'15: LITERAL 0x0 ('#39 +
+    '\x00'#39')'#10'17. LITERAL 0x7f ('#39'\x7f'#39')'#10 +
+    '19. LITERAL 0xad ('#39'\xad'#39')'#10'21. LITERAL 0x2028 ('#39 +
+    '\u2028'#39')'#10'23. SUCCESS'#10);
+  Golden('debug',
+    #0#127#194#173#226#128#168,
+    '',
+    '24',
+    'LITERAL 0'#10'LITERAL 127'#10'LITERAL 173'#10'LITERAL 8232'#10#10 +
+    ' 0. INFO 14 0b11 4 4 (to 15)'#10'      prefix_skip 4'#10 +
+    '      prefix [0x0, 0x7f, 0xad, 0x2028] ('#39'\x00\x7f\xad\u2028' +
+    #39')'#10'      overlap [0, 0, 0, 0]'#10'15: LITERAL 0x0 ('#39 +
+    '\x00'#39')'#10'17. LITERAL 0x7f ('#39'\x7f'#39')'#10 +
+    '19. LITERAL 0xad ('#39'\xad'#39')'#10'21. LITERAL 0x2028 ('#39 +
+    '\u2028'#39')'#10'23. SUCCESS'#10);
+  Golden('debug',
+    '[\s\S]',
+    '',
+    '0',
+    'IN'#10'  CATEGORY CATEGORY_SPACE'#10 +
+    '  CATEGORY CATEGORY_NOT_SPACE'#10#10 +
+    ' 0. INFO 9 0b100 1 1 (to 10)'#10'      in'#10 +
+    ' 5.     CATEGORY UNI_SPACE'#10' 7.     CATEGORY UNI_NOT_SPACE'#10 +
+    ' 9.     FAILURE'#10'10: IN 6 (to 17)'#10 +
+    '12.   CATEGORY UNI_SPACE'#10'14.   CATEGORY UNI_NOT_SPACE'#10 +
+    '16.   FAILURE'#10'17: SUCCESS'#10);
+  Golden('debug',
+    '[\s\S]',
+    '',
+    '2',
+    'IN'#10'  CATEGORY CATEGORY_SPACE'#10 +
+    '  CATEGORY CATEGORY_NOT_SPACE'#10#10 +
+    ' 0. INFO 9 0b100 1 1 (to 10)'#10'      in'#10 +
+    ' 5.     CATEGORY UNI_SPACE'#10' 7.     CATEGORY UNI_NOT_SPACE'#10 +
+    ' 9.     FAILURE'#10'10: IN 6 (to 17)'#10 +
+    '12.   CATEGORY UNI_SPACE'#10'14.   CATEGORY UNI_NOT_SPACE'#10 +
+    '16.   FAILURE'#10'17: SUCCESS'#10);
+  Golden('debug',
+    '[\s\S]',
+    '',
+    '256',
+    'IN'#10'  CATEGORY CATEGORY_SPACE'#10 +
+    '  CATEGORY CATEGORY_NOT_SPACE'#10#10 +
+    ' 0. INFO 9 0b100 1 1 (to 10)'#10'      in'#10 +
+    ' 5.     CATEGORY SPACE'#10' 7.     CATEGORY NOT_SPACE'#10 +
+    ' 9.     FAILURE'#10'10: IN 6 (to 17)'#10'12.   CATEGORY SPACE'#10 +
+    '14.   CATEGORY NOT_SPACE'#10'16.   FAILURE'#10'17: SUCCESS'#10);
+  Golden('debug',
+    '[\s\S]',
+    '',
+    '258',
+    'IN'#10'  CATEGORY CATEGORY_SPACE'#10 +
+    '  CATEGORY CATEGORY_NOT_SPACE'#10#10 +
+    ' 0. INFO 9 0b100 1 1 (to 10)'#10'      in'#10 +
+    ' 5.     CATEGORY SPACE'#10' 7.     CATEGORY NOT_SPACE'#10 +
+    ' 9.     FAILURE'#10'10: IN 6 (to 17)'#10'12.   CATEGORY SPACE'#10 +
+    '14.   CATEGORY NOT_SPACE'#10'16.   FAILURE'#10'17: SUCCESS'#10);
+  Golden('debug',
+    '[\s\S]',
+    '',
+    '24',
+    'IN'#10'  CATEGORY CATEGORY_SPACE'#10 +
+    '  CATEGORY CATEGORY_NOT_SPACE'#10#10 +
+    ' 0. INFO 9 0b100 1 1 (to 10)'#10'      in'#10 +
+    ' 5.     CATEGORY UNI_SPACE'#10' 7.     CATEGORY UNI_NOT_SPACE'#10 +
+    ' 9.     FAILURE'#10'10: IN 6 (to 17)'#10 +
+    '12.   CATEGORY UNI_SPACE'#10'14.   CATEGORY UNI_NOT_SPACE'#10 +
+    '16.   FAILURE'#10'17: SUCCESS'#10);
+  Golden('debug',
+    '[^\n]',
+    '',
+    '0',
+    'NOT_LITERAL 10'#10#10'0. INFO 4 0b0 1 1 (to 5)'#10 +
+    '5: NOT_LITERAL 0xa ('#39'\n'#39')'#10'7. SUCCESS'#10);
+  Golden('debug',
+    '[^\n]',
+    '',
+    '2',
+    'NOT_LITERAL 10'#10#10'0. INFO 4 0b0 1 1 (to 5)'#10 +
+    '5: NOT_LITERAL 0xa ('#39'\n'#39')'#10'7. SUCCESS'#10);
+  Golden('debug',
+    '[^\n]',
+    '',
+    '256',
+    'NOT_LITERAL 10'#10#10'0. INFO 4 0b0 1 1 (to 5)'#10 +
+    '5: NOT_LITERAL 0xa ('#39'\n'#39')'#10'7. SUCCESS'#10);
+  Golden('debug',
+    '[^\n]',
+    '',
+    '258',
+    'NOT_LITERAL 10'#10#10'0. INFO 4 0b0 1 1 (to 5)'#10 +
+    '5: NOT_LITERAL 0xa ('#39'\n'#39')'#10'7. SUCCESS'#10);
+  Golden('debug',
+    '[^\n]',
+    '',
+    '24',
+    'NOT_LITERAL 10'#10#10'0. INFO 4 0b0 1 1 (to 5)'#10 +
+    '5: NOT_LITERAL 0xa ('#39'\n'#39')'#10'7. SUCCESS'#10);
+  Golden('debug',
+    'a{0,65536}',
+    '',
+    '0',
+    'MAX_REPEAT 0 65536'#10'  LITERAL 97'#10#10 +
+    ' 0. INFO 4 0b0 0 65536 (to 5)'#10 +
+    ' 5: REPEAT_ONE 6 0 65536 (to 12)'#10' 9.   LITERAL 0x61 ('#39'a' +
+    #39')'#10'11.   SUCCESS'#10'12: SUCCESS'#10);
+  Golden('debug',
+    'a{0,65536}',
+    '',
+    '2',
+    'MAX_REPEAT 0 65536'#10'  LITERAL 97'#10#10 +
+    ' 0. INFO 4 0b0 0 65536 (to 5)'#10 +
+    ' 5: REPEAT_ONE 6 0 65536 (to 12)'#10 +
+    ' 9.   LITERAL_UNI_IGNORE 0x61 ('#39'a'#39')'#10'11.   SUCCESS'#10 +
+    '12: SUCCESS'#10);
+  Golden('debug',
+    'a{0,65536}',
+    '',
+    '256',
+    'MAX_REPEAT 0 65536'#10'  LITERAL 97'#10#10 +
+    ' 0. INFO 4 0b0 0 65536 (to 5)'#10 +
+    ' 5: REPEAT_ONE 6 0 65536 (to 12)'#10' 9.   LITERAL 0x61 ('#39'a' +
+    #39')'#10'11.   SUCCESS'#10'12: SUCCESS'#10);
+  Golden('debug',
+    'a{0,65536}',
+    '',
+    '258',
+    'MAX_REPEAT 0 65536'#10'  LITERAL 97'#10#10 +
+    ' 0. INFO 4 0b0 0 65536 (to 5)'#10 +
+    ' 5: REPEAT_ONE 6 0 65536 (to 12)'#10' 9.   LITERAL_IGNORE 0x61 (' +
+    #39'a'#39')'#10'11.   SUCCESS'#10'12: SUCCESS'#10);
+  Golden('debug',
+    'a{0,65536}',
+    '',
+    '24',
+    'MAX_REPEAT 0 65536'#10'  LITERAL 97'#10#10 +
+    ' 0. INFO 4 0b0 0 65536 (to 5)'#10 +
+    ' 5: REPEAT_ONE 6 0 65536 (to 12)'#10' 9.   LITERAL 0x61 ('#39'a' +
+    #39')'#10'11.   SUCCESS'#10'12: SUCCESS'#10);
+  Golden('debug',
+    '(?:(?:(a)))b',
+    '',
+    '0',
+    'SUBPATTERN 1 0 0'#10'  LITERAL 97'#10'LITERAL 98'#10#10 +
+    ' 0. INFO 10 0b1 2 2 (to 11)'#10'      prefix_skip 0'#10 +
+    '      prefix [0x61, 0x62] ('#39'ab'#39')'#10 +
+    '      overlap [0, 0]'#10'11: MARK 0'#10'13. LITERAL 0x61 ('#39'a' +
+    #39')'#10'15. MARK 1'#10'17. LITERAL 0x62 ('#39'b'#39')'#10 +
+    '19. SUCCESS'#10);
+  Golden('debug',
+    '(?:(?:(a)))b',
+    '',
+    '2',
+    'SUBPATTERN 1 0 0'#10'  LITERAL 97'#10'LITERAL 98'#10#10 +
+    ' 0. INFO 4 0b0 2 2 (to 5)'#10' 5: MARK 0'#10 +
+    ' 7. LITERAL_UNI_IGNORE 0x61 ('#39'a'#39')'#10' 9. MARK 1'#10 +
+    '11. LITERAL_UNI_IGNORE 0x62 ('#39'b'#39')'#10'13. SUCCESS'#10);
+  Golden('debug',
+    '(?:(?:(a)))b',
+    '',
+    '256',
+    'SUBPATTERN 1 0 0'#10'  LITERAL 97'#10'LITERAL 98'#10#10 +
+    ' 0. INFO 10 0b1 2 2 (to 11)'#10'      prefix_skip 0'#10 +
+    '      prefix [0x61, 0x62] ('#39'ab'#39')'#10 +
+    '      overlap [0, 0]'#10'11: MARK 0'#10'13. LITERAL 0x61 ('#39'a' +
+    #39')'#10'15. MARK 1'#10'17. LITERAL 0x62 ('#39'b'#39')'#10 +
+    '19. SUCCESS'#10);
+  Golden('debug',
+    '(?:(?:(a)))b',
+    '',
+    '258',
+    'SUBPATTERN 1 0 0'#10'  LITERAL 97'#10'LITERAL 98'#10#10 +
+    ' 0. INFO 4 0b0 2 2 (to 5)'#10' 5: MARK 0'#10 +
+    ' 7. LITERAL_IGNORE 0x61 ('#39'a'#39')'#10' 9. MARK 1'#10 +
+    '11. LITERAL_IGNORE 0x62 ('#39'b'#39')'#10'13. SUCCESS'#10);
+  Golden('debug',
+    '(?:(?:(a)))b',
+    '',
+    '24',
+    'SUBPATTERN 1 0 0'#10'  LITERAL 97'#10'LITERAL 98'#10#10 +
+    ' 0. INFO 10 0b1 2 2 (to 11)'#10'      prefix_skip 0'#10 +
+    '      prefix [0x61, 0x62] ('#39'ab'#39')'#10 +
+    '      overlap [0, 0]'#10'11: MARK 0'#10'13. LITERAL 0x61 ('#39'a' +
+    #39')'#10'15. MARK 1'#10'17. LITERAL 0x62 ('#39'b'#39')'#10 +
+    '19. SUCCESS'#10);
+  Golden('bdebug',
+    'ab'#233,
+    '',
+    '0',
+    'LITERAL 97'#10'LITERAL 98'#10'LITERAL 233'#10#10 +
+    ' 0. INFO 12 0b11 3 3 (to 13)'#10'      prefix_skip 3'#10 +
+    '      prefix [0x61, 0x62, 0xe9] ('#39'ab'#195#169#39')'#10 +
+    '      overlap [0, 0, 0]'#10'13: LITERAL 0x61 ('#39'a'#39')'#10 +
+    '15. LITERAL 0x62 ('#39'b'#39')'#10'17. LITERAL 0xe9 ('#39#195#169 +
+    #39')'#10'19. SUCCESS'#10);
+  Golden('bdebug',
+    'ab'#233,
+    '',
+    '2',
+    'LITERAL 97'#10'LITERAL 98'#10'LITERAL 233'#10#10 +
+    ' 0. INFO 4 0b0 3 3 (to 5)'#10' 5: LITERAL_IGNORE 0x61 ('#39'a'#39 +
+    ')'#10' 7. LITERAL_IGNORE 0x62 ('#39'b'#39')'#10 +
+    ' 9. LITERAL 0xe9 ('#39#195#169#39')'#10'11. SUCCESS'#10);
+  Golden('bdebug',
+    'ab'#233,
+    '',
+    '4',
+    'LITERAL 97'#10'LITERAL 98'#10'LITERAL 233'#10#10 +
+    ' 0. INFO 12 0b11 3 3 (to 13)'#10'      prefix_skip 3'#10 +
+    '      prefix [0x61, 0x62, 0xe9] ('#39'ab'#195#169#39')'#10 +
+    '      overlap [0, 0, 0]'#10'13: LITERAL 0x61 ('#39'a'#39')'#10 +
+    '15. LITERAL 0x62 ('#39'b'#39')'#10'17. LITERAL 0xe9 ('#39#195#169 +
+    #39')'#10'19. SUCCESS'#10);
+  Golden('bdebug',
+    'ab'#233,
+    '',
+    '6',
+    'LITERAL 97'#10'LITERAL 98'#10'LITERAL 233'#10#10 +
+    ' 0. INFO 4 0b0 3 3 (to 5)'#10' 5: LITERAL_LOC_IGNORE 0x61 ('#39 +
+    'a'#39')'#10' 7. LITERAL_LOC_IGNORE 0x62 ('#39'b'#39')'#10 +
+    ' 9. LITERAL_LOC_IGNORE 0xe9 ('#39#195#169#39')'#10'11. SUCCESS' +
+    #10);
+  Golden('bdebug',
+    'ab'#233,
+    '',
+    '8',
+    'LITERAL 97'#10'LITERAL 98'#10'LITERAL 233'#10#10 +
+    ' 0. INFO 12 0b11 3 3 (to 13)'#10'      prefix_skip 3'#10 +
+    '      prefix [0x61, 0x62, 0xe9] ('#39'ab'#195#169#39')'#10 +
+    '      overlap [0, 0, 0]'#10'13: LITERAL 0x61 ('#39'a'#39')'#10 +
+    '15. LITERAL 0x62 ('#39'b'#39')'#10'17. LITERAL 0xe9 ('#39#195#169 +
+    #39')'#10'19. SUCCESS'#10);
+  Golden('bdebug',
+    '[a-z'#233']+',
+    '',
+    '0',
+    'MAX_REPEAT 1 MAXREPEAT'#10'  IN'#10'    RANGE (97, 122)'#10 +
+    '    LITERAL 233'#10#10' 0. INFO 4 0b0 1 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT_ONE 12 1 MAXREPEAT (to 18)'#10' 9.   IN 7 (to 17)'#10 +
+    '11.     RANGE 0x61 0x7a ('#39'a'#39'-'#39'z'#39')'#10 +
+    '14.     LITERAL 0xe9 ('#39#195#169#39')'#10'16.     FAILURE'#10 +
+    '17:   SUCCESS'#10'18: SUCCESS'#10);
+  Golden('bdebug',
+    '[a-z'#233']+',
+    '',
+    '2',
+    'MAX_REPEAT 1 MAXREPEAT'#10'  IN'#10'    RANGE (97, 122)'#10 +
+    '    LITERAL 233'#10#10' 0. INFO 4 0b0 1 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT_ONE 12 1 MAXREPEAT (to 18)'#10 +
+    ' 9.   IN_IGNORE 7 (to 17)'#10'11.     RANGE 0x61 0x7a ('#39'a'#39 +
+    '-'#39'z'#39')'#10'14.     LITERAL 0xe9 ('#39#195#169#39')'#10 +
+    '16.     FAILURE'#10'17:   SUCCESS'#10'18: SUCCESS'#10);
+  Golden('bdebug',
+    '[a-z'#233']+',
+    '',
+    '4',
+    'MAX_REPEAT 1 MAXREPEAT'#10'  IN'#10'    RANGE (97, 122)'#10 +
+    '    LITERAL 233'#10#10' 0. INFO 4 0b0 1 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT_ONE 12 1 MAXREPEAT (to 18)'#10' 9.   IN 7 (to 17)'#10 +
+    '11.     RANGE 0x61 0x7a ('#39'a'#39'-'#39'z'#39')'#10 +
+    '14.     LITERAL 0xe9 ('#39#195#169#39')'#10'16.     FAILURE'#10 +
+    '17:   SUCCESS'#10'18: SUCCESS'#10);
+  Golden('bdebug',
+    '[a-z'#233']+',
+    '',
+    '6',
+    'MAX_REPEAT 1 MAXREPEAT'#10'  IN'#10'    RANGE (97, 122)'#10 +
+    '    LITERAL 233'#10#10' 0. INFO 4 0b0 1 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT_ONE 12 1 MAXREPEAT (to 18)'#10 +
+    ' 9.   IN_LOC_IGNORE 7 (to 17)'#10'11.     RANGE 0x61 0x7a ('#39 +
+    'a'#39'-'#39'z'#39')'#10'14.     LITERAL 0xe9 ('#39#195#169#39')' +
+    #10'16.     FAILURE'#10'17:   SUCCESS'#10'18: SUCCESS'#10);
+  Golden('bdebug',
+    '[a-z'#233']+',
+    '',
+    '8',
+    'MAX_REPEAT 1 MAXREPEAT'#10'  IN'#10'    RANGE (97, 122)'#10 +
+    '    LITERAL 233'#10#10' 0. INFO 4 0b0 1 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT_ONE 12 1 MAXREPEAT (to 18)'#10' 9.   IN 7 (to 17)'#10 +
+    '11.     RANGE 0x61 0x7a ('#39'a'#39'-'#39'z'#39')'#10 +
+    '14.     LITERAL 0xe9 ('#39#195#169#39')'#10'16.     FAILURE'#10 +
+    '17:   SUCCESS'#10'18: SUCCESS'#10);
+  Golden('bdebug',
+    '(?i)'#233'k\w',
+    '',
+    '0',
+    'LITERAL 233'#10'LITERAL 107'#10'IN'#10'  CATEGORY CATEGORY_WORD' +
+    #10#10' 0. INFO 8 0b1 3 3 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0xe9] ('#39#195#169#39')'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0xe9 ('#39#195#169#39')'#10 +
+    '11. LITERAL_IGNORE 0x6b ('#39'k'#39')'#10'13. IN 4 (to 18)'#10 +
+    '15.   CATEGORY WORD'#10'17.   FAILURE'#10'18: SUCCESS'#10);
+  Golden('bdebug',
+    '(?i)'#233'k\w',
+    '',
+    '2',
+    'LITERAL 233'#10'LITERAL 107'#10'IN'#10'  CATEGORY CATEGORY_WORD' +
+    #10#10' 0. INFO 8 0b1 3 3 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0xe9] ('#39#195#169#39')'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0xe9 ('#39#195#169#39')'#10 +
+    '11. LITERAL_IGNORE 0x6b ('#39'k'#39')'#10'13. IN 4 (to 18)'#10 +
+    '15.   CATEGORY WORD'#10'17.   FAILURE'#10'18: SUCCESS'#10);
+  Golden('bdebug',
+    '(?i)'#233'k\w',
+    '',
+    '4',
+    'LITERAL 233'#10'LITERAL 107'#10'IN'#10'  CATEGORY CATEGORY_WORD' +
+    #10#10' 0. INFO 4 0b0 3 3 (to 5)'#10 +
+    ' 5: LITERAL_LOC_IGNORE 0xe9 ('#39#195#169#39')'#10 +
+    ' 7. LITERAL_LOC_IGNORE 0x6b ('#39'k'#39')'#10 +
+    ' 9. IN_LOC_IGNORE 4 (to 14)'#10'11.   CATEGORY LOC_WORD'#10 +
+    '13.   FAILURE'#10'14: SUCCESS'#10);
+  Golden('bdebug',
+    '(?i)'#233'k\w',
+    '',
+    '6',
+    'LITERAL 233'#10'LITERAL 107'#10'IN'#10'  CATEGORY CATEGORY_WORD' +
+    #10#10' 0. INFO 4 0b0 3 3 (to 5)'#10 +
+    ' 5: LITERAL_LOC_IGNORE 0xe9 ('#39#195#169#39')'#10 +
+    ' 7. LITERAL_LOC_IGNORE 0x6b ('#39'k'#39')'#10 +
+    ' 9. IN_LOC_IGNORE 4 (to 14)'#10'11.   CATEGORY LOC_WORD'#10 +
+    '13.   FAILURE'#10'14: SUCCESS'#10);
+  Golden('bdebug',
+    '(?i)'#233'k\w',
+    '',
+    '8',
+    'LITERAL 233'#10'LITERAL 107'#10'IN'#10'  CATEGORY CATEGORY_WORD' +
+    #10#10' 0. INFO 8 0b1 3 3 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0xe9] ('#39#195#169#39')'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0xe9 ('#39#195#169#39')'#10 +
+    '11. LITERAL_IGNORE 0x6b ('#39'k'#39')'#10'13. IN 4 (to 18)'#10 +
+    '15.   CATEGORY WORD'#10'17.   FAILURE'#10'18: SUCCESS'#10);
+  Golden('bdebug',
+    '\b(a)\1$',
+    '',
+    '0',
+    'AT AT_BOUNDARY'#10'SUBPATTERN 1 0 0'#10'  LITERAL 97'#10 +
+    'GROUPREF 1'#10'AT AT_END'#10#10' 0. INFO 4 0b0 2 2 (to 5)'#10 +
+    ' 5: AT BOUNDARY'#10' 7. MARK 0'#10' 9. LITERAL 0x61 ('#39'a'#39 +
+    ')'#10'11. MARK 1'#10'13. GROUPREF 0'#10'15. AT END'#10 +
+    '17. SUCCESS'#10);
+  Golden('bdebug',
+    '\b(a)\1$',
+    '',
+    '2',
+    'AT AT_BOUNDARY'#10'SUBPATTERN 1 0 0'#10'  LITERAL 97'#10 +
+    'GROUPREF 1'#10'AT AT_END'#10#10' 0. INFO 4 0b0 2 2 (to 5)'#10 +
+    ' 5: AT BOUNDARY'#10' 7. MARK 0'#10' 9. LITERAL_IGNORE 0x61 ('#39 +
+    'a'#39')'#10'11. MARK 1'#10'13. GROUPREF_IGNORE 0'#10'15. AT END' +
+    #10'17. SUCCESS'#10);
+  Golden('bdebug',
+    '\b(a)\1$',
+    '',
+    '4',
+    'AT AT_BOUNDARY'#10'SUBPATTERN 1 0 0'#10'  LITERAL 97'#10 +
+    'GROUPREF 1'#10'AT AT_END'#10#10' 0. INFO 4 0b0 2 2 (to 5)'#10 +
+    ' 5: AT LOC_BOUNDARY'#10' 7. MARK 0'#10' 9. LITERAL 0x61 ('#39'a' +
+    #39')'#10'11. MARK 1'#10'13. GROUPREF 0'#10'15. AT END'#10 +
+    '17. SUCCESS'#10);
+  Golden('bdebug',
+    '\b(a)\1$',
+    '',
+    '6',
+    'AT AT_BOUNDARY'#10'SUBPATTERN 1 0 0'#10'  LITERAL 97'#10 +
+    'GROUPREF 1'#10'AT AT_END'#10#10' 0. INFO 4 0b0 2 2 (to 5)'#10 +
+    ' 5: AT LOC_BOUNDARY'#10' 7. MARK 0'#10 +
+    ' 9. LITERAL_LOC_IGNORE 0x61 ('#39'a'#39')'#10'11. MARK 1'#10 +
+    '13. GROUPREF_LOC_IGNORE 0'#10'15. AT END'#10'17. SUCCESS'#10);
+  Golden('bdebug',
+    '\b(a)\1$',
+    '',
+    '8',
+    'AT AT_BOUNDARY'#10'SUBPATTERN 1 0 0'#10'  LITERAL 97'#10 +
+    'GROUPREF 1'#10'AT AT_END'#10#10' 0. INFO 4 0b0 2 2 (to 5)'#10 +
+    ' 5: AT BOUNDARY'#10' 7. MARK 0'#10' 9. LITERAL 0x61 ('#39'a'#39 +
+    ')'#10'11. MARK 1'#10'13. GROUPREF 0'#10'15. AT END_LINE'#10 +
+    '17. SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '26',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    #195#159'['#196#128'-'#200#128'x]a',
+    '',
+    '0',
+    'LITERAL 223'#10'IN'#10'  RANGE (256, 512)'#10'  LITERAL 120'#10 +
+    'LITERAL 97'#10#10' 0. INFO 8 0b1 3 3 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0xdf] ('#39#195#159#39')' +
+    #10'      overlap [0]'#10' 9: LITERAL 0xdf ('#39#195#159#39')'#10 +
+    '11. IN 7 (to 19)'#10'13.   RANGE 0x100 0x200 ('#39#196#128#39'-' +
+    #39#200#128#39')'#10'16.   LITERAL 0x78 ('#39'x'#39')'#10 +
+    '18.   FAILURE'#10'19: LITERAL 0x61 ('#39'a'#39')'#10'21. SUCCESS' +
+    #10);
+  Golden('debug',
+    '\Z',
+    '',
+    '8',
+    'AT AT_END_STRING'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10 +
+    '5: AT END_STRING'#10'7. SUCCESS'#10);
+  Golden('debug',
+    #207#131'[aeiou'#196#129#196#131#200#133']\b',
+    '',
+    '0',
+    '1547 ebee0a1a01c9466645f44fcd1ba9fc25');
+  Golden('debug',
+    '(?i:[^\W\d])',
+    '',
+    '10',
+    'SUBPATTERN None 2 0'#10'  IN'#10'    NEGATE None'#10 +
+    '    CATEGORY CATEGORY_NOT_WORD'#10'    CATEGORY CATEGORY_DIGIT' +
+    #10#10' 0. INFO 10 0b100 1 1 (to 11)'#10'      in'#10 +
+    ' 5.     NEGATE'#10' 6.     CATEGORY UNI_NOT_WORD'#10 +
+    ' 8.     CATEGORY UNI_DIGIT'#10'10.     FAILURE'#10 +
+    '11: IN 7 (to 19)'#10'13.   NEGATE'#10 +
+    '14.   CATEGORY UNI_NOT_WORD'#10'16.   CATEGORY UNI_DIGIT'#10 +
+    '18.   FAILURE'#10'19: SUCCESS'#10);
+  Golden('debug',
+    #195#169'[^a]|'#207#131'|',
+    '',
+    '0',
+    'BRANCH'#10'  LITERAL 233'#10'  NOT_LITERAL 97'#10'OR'#10 +
+    '  LITERAL 963'#10'OR'#10#10' 0. INFO 4 0b0 0 2 (to 5)'#10 +
+    ' 5: BRANCH 7 (to 13)'#10' 7.   LITERAL 0xe9 ('#39#195#169#39')' +
+    #10' 9.   NOT_LITERAL 0x61 ('#39'a'#39')'#10 +
+    '11.   JUMP 10 (to 22)'#10'13: branch 5 (to 18)'#10 +
+    '14.   LITERAL 0x3c3 ('#39#207#131#39')'#10'16.   JUMP 5 (to 22)' +
+    #10'18: branch 3 (to 21)'#10'19.   JUMP 2 (to 22)'#10'21: FAILURE' +
+    #10'22: SUCCESS'#10);
+  Golden('debug',
+    '7[^a]',
+    '',
+    '0',
+    'LITERAL 55'#10'NOT_LITERAL 97'#10#10' 0. INFO 8 0b1 2 2 (to 9)' +
+    #10'      prefix_skip 1'#10'      prefix [0x37] ('#39'7'#39')'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x37 ('#39'7'#39')'#10 +
+    '11. NOT_LITERAL 0x61 ('#39'a'#39')'#10'13. SUCCESS'#10);
+  Golden('debug',
+    '\ZB',
+    '',
+    '10',
+    'AT AT_END_STRING'#10'LITERAL 66'#10#10'0. INFO 4 0b0 1 1 (to 5)' +
+    #10'5: AT END_STRING'#10'7. LITERAL_UNI_IGNORE 0x62 ('#39'b'#39')' +
+    #10'9. SUCCESS'#10);
+  Golden('debug',
+    #39'a\A',
+    '',
+    '26',
+    'LITERAL 39'#10'LITERAL 97'#10'AT AT_BEGINNING_STRING'#10#10 +
+    ' 0. INFO 8 0b1 2 2 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0x27] ("'#39'")'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0x27 ("'#39'")'#10'11. LITERAL_UNI_IGNORE 0x61 ('#39 +
+    'a'#39')'#10'13. AT BEGINNING_STRING'#10'15. SUCCESS'#10);
+  Golden('debug',
+    '\Z\n^[abc]',
+    '',
+    '24',
+    'AT AT_END_STRING'#10'LITERAL 10'#10'AT AT_BEGINNING'#10'IN'#10 +
+    '  LITERAL 97'#10'  LITERAL 98'#10'  LITERAL 99'#10#10 +
+    ' 0. INFO 4 0b0 2 2 (to 5)'#10' 5: AT END_STRING'#10 +
+    ' 7. LITERAL 0xa ('#39'\n'#39')'#10' 9. AT BEGINNING_LINE'#10 +
+    '11. IN 5 (to 17)'#10'13.   RANGE 0x61 0x63 ('#39'a'#39'-'#39'c' +
+    #39')'#10'16.   FAILURE'#10'17: SUCCESS'#10);
+  Golden('debug',
+    '(?:([aeiou'#196#129#196#131#200#133']^a)?(?(1)\b[abc]\D|))*',
+    '',
+    '26',
+    '2155 248a51b2aa2a905741bcc87da949ee6f');
+  Golden('debug',
+    '\n',
+    '',
+    '258',
+    'LITERAL 10'#10#10' 0. INFO 8 0b11 1 1 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0xa] ('#39'\n'#39')'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0xa ('#39'\n'#39')'#10 +
+    '11. SUCCESS'#10);
+  Golden('debug',
+    '(.7[x'#240#144#144#128'-'#240#144#144#144 +
+    '])?(?(1)([a-f0-9_][^a])\1|\Z)',
+    '',
+    '258',
+    '827 e245f3a70594936af193ebfa73c68cc4');
+  Golden('debug',
+    '(?:(?:\A[aeiou'#196#129#196#131#200#133'])*)+?',
+    '',
+    '266',
+    '1695 7c467be9b6f3adbe1702b0185f0bfbed');
+  Golden('debug',
+    '(?:\n[^'#226#130#172'-'#227#128#128'k]|(['#196#128'-'#200#128'x]' +
+    #207#131#207#131')(?(1))|(?:B){3})',
+    '',
+    '10',
+    '4157 c8d961c4927695fc4e55765a3a6e1c1e');
+  Golden('debug',
+    '(?-i:'#240#144#144#128'.[aeiou'#196#129#196#131#200#133'])',
+    '',
+    '258',
+    '1581 a0468c8bba755dc8c5d5cf4d056d7e06');
+  Golden('debug',
+    '',
+    '',
+    '0',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '(?i:'#195#169'\b)',
+    '',
+    '258',
+    'SUBPATTERN None 2 0'#10'  LITERAL 233'#10'  AT AT_BOUNDARY'#10#10 +
+    ' 0. INFO 8 0b1 1 1 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0xe9] ('#39#195#169#39')'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0xe9 ('#39#195#169#39')'#10'11. AT BOUNDARY'#10 +
+    '13. SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '258',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    #195#169'['#196#128'-'#200#128'x]',
+    '',
+    '2',
+    '1385 9bab870db418de55c55810ab745f1589');
+  Golden('debug',
+    '['#196#128'-'#200#128'x]',
+    '',
+    '0',
+    'IN'#10'  RANGE (256, 512)'#10'  LITERAL 120'#10#10 +
+    ' 0. INFO 10 0b100 1 1 (to 11)'#10'      in'#10 +
+    ' 5.     RANGE 0x100 0x200 ('#39#196#128#39'-'#39#200#128#39')'#10 +
+    ' 8.     LITERAL 0x78 ('#39'x'#39')'#10'10.     FAILURE'#10 +
+    '11: IN 7 (to 19)'#10'13.   RANGE 0x100 0x200 ('#39#196#128#39'-' +
+    #39#200#128#39')'#10'16.   LITERAL 0x78 ('#39'x'#39')'#10 +
+    '18.   FAILURE'#10'19: SUCCESS'#10);
+  Golden('debug',
+    '(?:){3}',
+    '',
+    '256',
+    'MAX_REPEAT 3 3'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: REPEAT 3 3 3 (to 9)'#10' 9: MAX_UNTIL'#10'10. SUCCESS'#10);
+  Golden('debug',
+    '(?s:[a-f0-9_]['#196#128'-'#200#128'x])',
+    '',
+    '264',
+    'SUBPATTERN None 16 0'#10'  IN'#10'    RANGE (97, 102)'#10 +
+    '    RANGE (48, 57)'#10'    LITERAL 95'#10'  IN'#10 +
+    '    RANGE (256, 512)'#10'    LITERAL 120'#10#10 +
+    ' 0. INFO 14 0b100 2 2 (to 15)'#10'      in'#10 +
+    ' 5.     CHARSET [0x00000000, 0x03ff0000, 0x80000000, 0x00000' +
+    '07e, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '14.     FAILURE'#10'15: IN 11 (to 27)'#10 +
+    '17.   CHARSET [0x00000000, 0x03ff0000, 0x80000000, 0x0000007' +
+    'e, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '26.   FAILURE'#10'27: IN 7 (to 35)'#10'29.   RANGE 0x100 0x200 (' +
+    #39#196#128#39'-'#39#200#128#39')'#10'32.   LITERAL 0x78 ('#39'x' +
+    #39')'#10'34.   FAILURE'#10'35: SUCCESS'#10);
+  Golden('debug',
+    '\D[x'#240#144#144#128'-'#240#144#144#144']',
+    '',
+    '256',
+    'IN'#10'  CATEGORY CATEGORY_NOT_DIGIT'#10'IN'#10'  LITERAL 120'#10 +
+    '  RANGE (66560, 66576)'#10#10' 0. INFO 7 0b100 2 2 (to 8)'#10 +
+    '      in'#10' 5.     CATEGORY NOT_DIGIT'#10' 7.     FAILURE'#10 +
+    ' 8: IN 4 (to 13)'#10'10.   CATEGORY NOT_DIGIT'#10'12.   FAILURE' +
+    #10'13: IN 7 (to 21)'#10'15.   LITERAL 0x78 ('#39'x'#39')'#10 +
+    '17.   RANGE 0x10400 0x10410 ('#39#240#144#144#128#39'-'#39#240 +
+    #144#144#144#39')'#10'20.   FAILURE'#10'21: SUCCESS'#10);
+  Golden('debug',
+    '(\D[a-f0-9_])(?(1)\w\s)',
+    '',
+    '280',
+    'SUBPATTERN 1 0 0'#10'  IN'#10'    CATEGORY CATEGORY_NOT_DIGIT'#10 +
+    '  IN'#10'    RANGE (97, 102)'#10'    RANGE (48, 57)'#10 +
+    '    LITERAL 95'#10'GROUPREF_EXISTS 1'#10'  IN'#10 +
+    '    CATEGORY CATEGORY_WORD'#10'  IN'#10 +
+    '    CATEGORY CATEGORY_SPACE'#10#10' 0. INFO 7 0b100 2 4 (to 8)' +
+    #10'      in'#10' 5.     CATEGORY NOT_DIGIT'#10' 7.     FAILURE' +
+    #10' 8: MARK 0'#10'10. IN 4 (to 15)'#10'12.   CATEGORY NOT_DIGIT' +
+    #10'14.   FAILURE'#10'15: IN 11 (to 27)'#10 +
+    '17.   CHARSET [0x00000000, 0x03ff0000, 0x80000000, 0x0000007' +
+    'e, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '26.   FAILURE'#10'27: MARK 1'#10 +
+    '29. GROUPREF_EXISTS 0 12 (to 42)'#10'32. IN 4 (to 37)'#10 +
+    '34.   CATEGORY WORD'#10'36.   FAILURE'#10'37: IN 4 (to 42)'#10 +
+    '39.   CATEGORY SPACE'#10'41.   FAILURE'#10'42: SUCCESS'#10);
+  Golden('debug',
+    '[a-z]',
+    '',
+    '2',
+    '1206 ca8ca2326bc98d187957a8c2094fac14');
+  Golden('debug',
+    '(?i:'#39')',
+    '',
+    '18',
+    'SUBPATTERN None 2 0'#10'  LITERAL 39'#10#10 +
+    ' 0. INFO 8 0b11 1 1 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0x27] ("'#39'")'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0x27 ("'#39'")'#10'11. SUCCESS'#10);
+  Golden('debug',
+    '(?=(?:[^\W\d][aeiou13][a-z])?)|(?<=\B$)',
+    '',
+    '10',
+    '3216 d4a2c908494dcab19ac5e5cb409ca3ba');
+  Golden('debug',
+    '',
+    '',
+    '16',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '(?:\b(\Z'#195#169'\b))',
+    '',
+    '0',
+    'AT AT_BOUNDARY'#10'SUBPATTERN 1 0 0'#10'  AT AT_END_STRING'#10 +
+    '  LITERAL 233'#10'  AT AT_BOUNDARY'#10#10 +
+    ' 0. INFO 4 0b0 1 1 (to 5)'#10' 5: AT UNI_BOUNDARY'#10' 7. MARK 0' +
+    #10' 9. AT END_STRING'#10'11. LITERAL 0xe9 ('#39#195#169#39')'#10 +
+    '13. AT UNI_BOUNDARY'#10'15. MARK 1'#10'17. SUCCESS'#10);
+  Golden('debug',
+    '(?:|\B|['#206#177'-'#207#137'A-Z\s])?',
+    '',
+    '8',
+    'MAX_REPEAT 0 1'#10'  BRANCH'#10'  OR'#10'    AT AT_NON_BOUNDARY' +
+    #10'  OR'#10'    IN'#10'      RANGE (945, 969)'#10 +
+    '      RANGE (65, 90)'#10'      CATEGORY CATEGORY_SPACE'#10#10 +
+    ' 0. INFO 4 0b0 0 1 (to 5)'#10' 5: REPEAT 27 0 1 (to 33)'#10 +
+    ' 9.   BRANCH 3 (to 13)'#10'11.     JUMP 21 (to 33)'#10 +
+    '13:   branch 5 (to 18)'#10'14.     AT UNI_NON_BOUNDARY'#10 +
+    '16.     JUMP 16 (to 33)'#10'18:   branch 14 (to 32)'#10 +
+    '19.     IN 10 (to 30)'#10'21.       RANGE 0x3b1 0x3c9 ('#39#206 +
+    #177#39'-'#39#207#137#39')'#10'24.       RANGE 0x41 0x5a ('#39'A' +
+    #39'-'#39'Z'#39')'#10'27.       CATEGORY UNI_SPACE'#10 +
+    '29.       FAILURE'#10'30:     JUMP 2 (to 33)'#10'32:   FAILURE' +
+    #10'33: MAX_UNTIL'#10'34. SUCCESS'#10);
+  Golden('debug',
+    '(?P<n14>[^'#226#130#172'-'#227#128#128'k])|([^'#226#130#172'-' +
+    #227#128#128'k][x'#240#144#144#128'-'#240#144#144#144 +
+    '])\1|[a-f0-9_]B',
+    '',
+    '2',
+    '5043 4eb555c63f2ec740fdd66226d50d3464');
+  Golden('debug',
+    '(?:(?:[aeiou'#196#129#196#131#200#133']['#196#128'-'#200#128 +
+    'x])?)+?(?!(?:\Z'#240#144#144#128'-){2,5}+)(?:['#206#177'-'#207 +
+    #137'A-Z\s]\A[^'#226#130#172'-'#227#128#128'k]['#206#177'-'#207 +
+    #137'A-Z\s]7){3}',
+    '',
+    '16',
+    '2820 82beb9f1bacf8c47bfea419e3e2fed56');
+  Golden('debug',
+    '[x'#240#144#144#128'-'#240#144#144#144']['#206#177'-'#207#137 +
+    'A-Z\s]\\',
+    '',
+    '0',
+    'IN'#10'  LITERAL 120'#10'  RANGE (66560, 66576)'#10'IN'#10 +
+    '  RANGE (945, 969)'#10'  RANGE (65, 90)'#10 +
+    '  CATEGORY CATEGORY_SPACE'#10'LITERAL 92'#10#10 +
+    ' 0. INFO 10 0b100 3 3 (to 11)'#10'      in'#10 +
+    ' 5.     LITERAL 0x78 ('#39'x'#39')'#10 +
+    ' 7.     RANGE 0x10400 0x10410 ('#39#240#144#144#128#39'-'#39#240 +
+    #144#144#144#39')'#10'10.     FAILURE'#10'11: IN 7 (to 19)'#10 +
+    '13.   LITERAL 0x78 ('#39'x'#39')'#10 +
+    '15.   RANGE 0x10400 0x10410 ('#39#240#144#144#128#39'-'#39#240 +
+    #144#144#144#39')'#10'18.   FAILURE'#10'19: IN 10 (to 30)'#10 +
+    '21.   RANGE 0x3b1 0x3c9 ('#39#206#177#39'-'#39#207#137#39')'#10 +
+    '24.   RANGE 0x41 0x5a ('#39'A'#39'-'#39'Z'#39')'#10 +
+    '27.   CATEGORY UNI_SPACE'#10'29.   FAILURE'#10 +
+    '30: LITERAL 0x5c ('#39'\\'#39')'#10'32. SUCCESS'#10);
+  Golden('debug',
+    '(?=\w^)',
+    '',
+    '2',
+    'ASSERT 1'#10'  IN'#10'    CATEGORY CATEGORY_WORD'#10 +
+    '  AT AT_BEGINNING'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: ASSERT 10 0 (to 16)'#10' 8.   IN 4 (to 13)'#10 +
+    '10.     CATEGORY UNI_WORD'#10'12.     FAILURE'#10 +
+    '13:   AT BEGINNING'#10'15.   SUCCESS'#10'16: SUCCESS'#10);
+  Golden('debug',
+    '(?=[abc]\D\n)',
+    '',
+    '258',
+    'ASSERT 1'#10'  IN'#10'    LITERAL 97'#10'    LITERAL 98'#10 +
+    '    LITERAL 99'#10'  IN'#10'    CATEGORY CATEGORY_NOT_DIGIT'#10 +
+    '  LITERAL 10'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: ASSERT 16 0 (to 22)'#10' 8.   IN_IGNORE 5 (to 14)'#10 +
+    '10.     RANGE 0x61 0x63 ('#39'a'#39'-'#39'c'#39')'#10 +
+    '13.     FAILURE'#10'14:   IN 4 (to 19)'#10 +
+    '16.     CATEGORY NOT_DIGIT'#10'18.     FAILURE'#10 +
+    '19:   LITERAL 0xa ('#39'\n'#39')'#10'21.   SUCCESS'#10 +
+    '22: SUCCESS'#10);
+  Golden('debug',
+    '(?:('#240#144#144#128'[^\W\d]\Z[aeiou'#196#129#196#131#200#133 +
+    '])\1)*',
+    '',
+    '256',
+    '1899 5cc96d9c91b41f92ed1b17153bccee2d');
+  Golden('debug',
+    '(?:(?P<n73>(?:){2,5}+))+?',
+    '',
+    '2',
+    'MIN_REPEAT 1 MAXREPEAT'#10'  SUBPATTERN 1 0 0'#10 +
+    '    POSSESSIVE_REPEAT 2 5'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: REPEAT 12 1 MAXREPEAT (to 18)'#10' 9.   MARK 0'#10 +
+    '11.   POSSESSIVE_REPEAT 3 2 5 (to 15)'#10'15:   SUCCESS'#10 +
+    '16.   MARK 1'#10'18: MIN_UNTIL'#10'19. SUCCESS'#10);
+  Golden('debug',
+    '[^'#226#130#172'-'#227#128#128'k][a-f0-9_]$',
+    '',
+    '8',
+    'IN'#10'  NEGATE None'#10'  RANGE (8364, 12288)'#10'  LITERAL 107' +
+    #10'IN'#10'  RANGE (97, 102)'#10'  RANGE (48, 57)'#10 +
+    '  LITERAL 95'#10'AT AT_END'#10#10' 0. INFO 11 0b100 2 2 (to 12)' +
+    #10'      in'#10' 5.     NEGATE'#10' 6.     RANGE 0x20ac 0x3000 (' +
+    #39#226#130#172#39'-'#39'\u3000'#39')'#10' 9.     LITERAL 0x6b (' +
+    #39'k'#39')'#10'11.     FAILURE'#10'12: IN 8 (to 21)'#10 +
+    '14.   NEGATE'#10'15.   RANGE 0x20ac 0x3000 ('#39#226#130#172#39 +
+    '-'#39'\u3000'#39')'#10'18.   LITERAL 0x6b ('#39'k'#39')'#10 +
+    '20.   FAILURE'#10'21: IN 11 (to 33)'#10 +
+    '23.   CHARSET [0x00000000, 0x03ff0000, 0x80000000, 0x0000007' +
+    'e, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '32.   FAILURE'#10'33: AT END_LINE'#10'35. SUCCESS'#10);
+  Golden('debug',
+    '([x'#240#144#144#128'-'#240#144#144#144']^$)(?(1)\w)',
+    '',
+    '16',
+    'SUBPATTERN 1 0 0'#10'  IN'#10'    LITERAL 120'#10 +
+    '    RANGE (66560, 66576)'#10'  AT AT_BEGINNING'#10'  AT AT_END' +
+    #10'GROUPREF_EXISTS 1'#10'  IN'#10'    CATEGORY CATEGORY_WORD'#10 +
+    #10' 0. INFO 10 0b100 1 2 (to 11)'#10'      in'#10 +
+    ' 5.     LITERAL 0x78 ('#39'x'#39')'#10 +
+    ' 7.     RANGE 0x10400 0x10410 ('#39#240#144#144#128#39'-'#39#240 +
+    #144#144#144#39')'#10'10.     FAILURE'#10'11: MARK 0'#10 +
+    '13. IN 7 (to 21)'#10'15.   LITERAL 0x78 ('#39'x'#39')'#10 +
+    '17.   RANGE 0x10400 0x10410 ('#39#240#144#144#128#39'-'#39#240 +
+    #144#144#144#39')'#10'20.   FAILURE'#10'21: AT BEGINNING'#10 +
+    '23. AT END'#10'25. MARK 1'#10'27. GROUPREF_EXISTS 0 7 (to 35)'#10 +
+    '30. IN 4 (to 35)'#10'32.   CATEGORY UNI_WORD'#10'34.   FAILURE' +
+    #10'35: SUCCESS'#10);
+  Golden('debug',
+    '[a-z]['#196#128'-'#200#128'x]',
+    '',
+    '2',
+    '2510 020c3b5705c5e6f732872cd468c2f7d5');
+  Golden('debug',
+    '(?<!((?P<n68>\A'#39')))',
+    '',
+    '0',
+    'ASSERT_NOT -1'#10'  SUBPATTERN 1 0 0'#10'    SUBPATTERN 2 0 0'#10 +
+    '      AT AT_BEGINNING_STRING'#10'      LITERAL 39'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: ASSERT_NOT 15 1 (to 21)'#10 +
+    ' 8.   MARK 0'#10'10.   MARK 2'#10'12.   AT BEGINNING_STRING'#10 +
+    '14.   LITERAL 0x27 ("'#39'")'#10'16.   MARK 3'#10'18.   MARK 1' +
+    #10'20.   SUCCESS'#10'21: SUCCESS'#10);
+  Golden('debug',
+    #196#176#240#144#144#128'\\|\\a'#195#159,
+    '',
+    '8',
+    'BRANCH'#10'  LITERAL 304'#10'  LITERAL 66560'#10'  LITERAL 92'#10 +
+    'OR'#10'  LITERAL 92'#10'  LITERAL 97'#10'  LITERAL 223'#10#10 +
+    ' 0. INFO 9 0b100 3 3 (to 10)'#10'      in'#10 +
+    ' 5.     LITERAL 0x130 ('#39#196#176#39')'#10 +
+    ' 7.     LITERAL 0x5c ('#39'\\'#39')'#10' 9.     FAILURE'#10 +
+    '10: BRANCH 9 (to 20)'#10'12.   LITERAL 0x130 ('#39#196#176#39')' +
+    #10'14.   LITERAL 0x10400 ('#39#240#144#144#128#39')'#10 +
+    '16.   LITERAL 0x5c ('#39'\\'#39')'#10'18.   JUMP 11 (to 30)'#10 +
+    '20: branch 9 (to 29)'#10'21.   LITERAL 0x5c ('#39'\\'#39')'#10 +
+    '23.   LITERAL 0x61 ('#39'a'#39')'#10'25.   LITERAL 0xdf ('#39#195 +
+    #159#39')'#10'27.   JUMP 2 (to 30)'#10'29: FAILURE'#10 +
+    '30: SUCCESS'#10);
+  Golden('debug',
+    '(?:[^'#226#130#172'-'#227#128#128'k]\D7){3}',
+    '',
+    '10',
+    '2355 89db5726158c37bcde2edbcbc554e047');
+  Golden('debug',
+    '',
+    '',
+    '16',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    #207#131,
+    '',
+    '2',
+    'LITERAL 963'#10#10' 0. INFO 4 0b0 1 1 (to 5)'#10 +
+    ' 5: IN_UNI_IGNORE 6 (to 12)'#10' 7.   LITERAL 0x3c3 ('#39#207#131 +
+    #39')'#10' 9.   LITERAL 0x3c2 ('#39#207#130#39')'#10 +
+    '11.   FAILURE'#10'12: SUCCESS'#10);
+  Golden('debug',
+    '(?!\b)',
+    '',
+    '8',
+    'ASSERT_NOT 1'#10'  AT AT_BOUNDARY'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: ASSERT_NOT 5 0 (to 11)'#10 +
+    ' 8.   AT UNI_BOUNDARY'#10'10.   SUCCESS'#10'11: SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '264',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '(?!)(?:'#240#144#144#128'$){3}[a-f0-9_]\s\n'#195#159'\\',
+    '',
+    '0',
+    'ASSERT_NOT 1'#10'MAX_REPEAT 3 3'#10'  LITERAL 66560'#10 +
+    '  AT AT_END'#10'IN'#10'  RANGE (97, 102)'#10'  RANGE (48, 57)'#10 +
+    '  LITERAL 95'#10'IN'#10'  CATEGORY CATEGORY_SPACE'#10'LITERAL 10' +
+    #10'LITERAL 223'#10'LITERAL 92'#10#10' 0. INFO 4 0b0 8 8 (to 5)' +
+    #10' 5: ASSERT_NOT 3 0 (to 9)'#10' 8.   SUCCESS'#10 +
+    ' 9: REPEAT 7 3 3 (to 17)'#10'13.   LITERAL 0x10400 ('#39#240#144 +
+    #144#128#39')'#10'15.   AT END'#10'17: MAX_UNTIL'#10 +
+    '18. IN 11 (to 30)'#10 +
+    '20.   CHARSET [0x00000000, 0x03ff0000, 0x80000000, 0x0000007' +
+    'e, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '29.   FAILURE'#10'30: IN 4 (to 35)'#10'32.   CATEGORY UNI_SPACE' +
+    #10'34.   FAILURE'#10'35: LITERAL 0xa ('#39'\n'#39')'#10 +
+    '37. LITERAL 0xdf ('#39#195#159#39')'#10'39. LITERAL 0x5c ('#39 +
+    '\\'#39')'#10'41. SUCCESS'#10);
+  Golden('debug',
+    #39'['#206#177'-'#207#137'A-Z\s]['#206#177'-'#207#137'A-Z\s]',
+    '',
+    '256',
+    'LITERAL 39'#10'IN'#10'  RANGE (945, 969)'#10'  RANGE (65, 90)'#10 +
+    '  CATEGORY CATEGORY_SPACE'#10'IN'#10'  RANGE (945, 969)'#10 +
+    '  RANGE (65, 90)'#10'  CATEGORY CATEGORY_SPACE'#10#10 +
+    ' 0. INFO 8 0b1 3 3 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0x27] ("'#39'")'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0x27 ("'#39'")'#10'11. IN 10 (to 22)'#10 +
+    '13.   RANGE 0x3b1 0x3c9 ('#39#206#177#39'-'#39#207#137#39')'#10 +
+    '16.   RANGE 0x41 0x5a ('#39'A'#39'-'#39'Z'#39')'#10 +
+    '19.   CATEGORY SPACE'#10'21.   FAILURE'#10'22: IN 10 (to 33)'#10 +
+    '24.   RANGE 0x3b1 0x3c9 ('#39#206#177#39'-'#39#207#137#39')'#10 +
+    '27.   RANGE 0x41 0x5a ('#39'A'#39'-'#39'Z'#39')'#10 +
+    '30.   CATEGORY SPACE'#10'32.   FAILURE'#10'33: SUCCESS'#10);
+  Golden('debug',
+    '(?:(?=)){2,5}+',
+    '',
+    '0',
+    'POSSESSIVE_REPEAT 2 5'#10'  ASSERT 1'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: POSSESSIVE_REPEAT 7 2 5 (to 13)'#10' 9.   ASSERT 3 0 (to 13)' +
+    #10'12.     SUCCESS'#10'13: SUCCESS'#10'14. SUCCESS'#10);
+  Golden('debug',
+    '(()\1)\1',
+    '',
+    '26',
+    'error|cannot refer to an open group at position 3|3');
+  Golden('debug',
+    '[^a]\Z',
+    '',
+    '2',
+    'NOT_LITERAL 97'#10'AT AT_END_STRING'#10#10 +
+    '0. INFO 4 0b0 1 1 (to 5)'#10'5: NOT_LITERAL_UNI_IGNORE 0x61 ('#39 +
+    'a'#39')'#10'7. AT END_STRING'#10'9. SUCCESS'#10);
+  Golden('debug',
+    '(?-i:(?:'#195#159'^['#206#177'-'#207#137'A-Z\s]){3}\\\s['#206#177 +
+    '-'#207#137'A-Z\s][^\W\d][aeiou13])',
+    '',
+    '272',
+    '1153 4c44efa17e6f56a51a0cc509435e1101');
+  Golden('debug',
+    '',
+    '',
+    '274',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '(?a:\\\Z)',
+    '',
+    '24',
+    'SUBPATTERN None 256 0'#10'  LITERAL 92'#10'  AT AT_END_STRING'#10 +
+    #10' 0. INFO 8 0b1 1 1 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0x5c] ('#39'\\'#39')'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0x5c ('#39'\\'#39')'#10'11. AT END_STRING'#10 +
+    '13. SUCCESS'#10);
+  Golden('debug',
+    '(?>\b'#195#159')',
+    '',
+    '8',
+    'ATOMIC_GROUP'#10'  AT AT_BOUNDARY'#10'  LITERAL 223'#10#10 +
+    ' 0. INFO 4 0b0 1 1 (to 5)'#10' 5: ATOMIC_GROUP 6 (to 12)'#10 +
+    ' 7.   AT UNI_BOUNDARY'#10' 9.   LITERAL 0xdf ('#39#195#159#39')' +
+    #10'11.   SUCCESS'#10'12: SUCCESS'#10);
+  Golden('debug',
+    '(?P<n64>['#206#177'-'#207#137'A-Z\s]|-|\B['#206#177'-'#207#137 +
+    'A-Z\s][x'#240#144#144#128'-'#240#144#144#144']|(?:.['#206#177'-' +
+    #207#137'A-Z\s][^a])*)',
+    '',
+    '0',
+    '1369 6f1b9d280130b69a6e245f673a59f290');
+  Golden('debug',
+    #195#169'$7[abc]\s',
+    '',
+    '8',
+    'LITERAL 233'#10'AT AT_END'#10'LITERAL 55'#10'IN'#10'  LITERAL 97' +
+    #10'  LITERAL 98'#10'  LITERAL 99'#10'IN'#10 +
+    '  CATEGORY CATEGORY_SPACE'#10#10' 0. INFO 8 0b1 4 4 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0xe9] ('#39#195#169#39')' +
+    #10'      overlap [0]'#10' 9: LITERAL 0xe9 ('#39#195#169#39')'#10 +
+    '11. AT END_LINE'#10'13. LITERAL 0x37 ('#39'7'#39')'#10 +
+    '15. IN 5 (to 21)'#10'17.   RANGE 0x61 0x63 ('#39'a'#39'-'#39'c' +
+    #39')'#10'20.   FAILURE'#10'21: IN 4 (to 26)'#10 +
+    '23.   CATEGORY UNI_SPACE'#10'25.   FAILURE'#10'26: SUCCESS'#10);
+  Golden('debug',
+    '\n',
+    '',
+    '16',
+    'LITERAL 10'#10#10' 0. INFO 8 0b11 1 1 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0xa] ('#39'\n'#39')'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0xa ('#39'\n'#39')'#10 +
+    '11. SUCCESS'#10);
+  Golden('debug',
+    '-',
+    '',
+    '16',
+    'LITERAL 45'#10#10' 0. INFO 8 0b11 1 1 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0x2d] ('#39'-'#39')'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x2d ('#39'-'#39')'#10 +
+    '11. SUCCESS'#10);
+  Golden('debug',
+    '(\w)?(?(1)B\s7|\s)^\A',
+    '',
+    '274',
+    'MAX_REPEAT 0 1'#10'  SUBPATTERN 1 0 0'#10'    IN'#10 +
+    '      CATEGORY CATEGORY_WORD'#10'GROUPREF_EXISTS 1'#10 +
+    '  LITERAL 66'#10'  IN'#10'    CATEGORY CATEGORY_SPACE'#10 +
+    '  LITERAL 55'#10'ELSE'#10'  IN'#10'    CATEGORY CATEGORY_SPACE' +
+    #10'AT AT_BEGINNING'#10'AT AT_BEGINNING_STRING'#10#10 +
+    ' 0. INFO 4 0b0 1 4 (to 5)'#10' 5: REPEAT 12 0 1 (to 18)'#10 +
+    ' 9.   MARK 0'#10'11.   IN 4 (to 16)'#10'13.     CATEGORY WORD'#10 +
+    '15.     FAILURE'#10'16:   MARK 1'#10'18: MAX_UNTIL'#10 +
+    '19. GROUPREF_EXISTS 0 13 (to 33)'#10'22. LITERAL_IGNORE 0x62 (' +
+    #39'b'#39')'#10'24. IN 4 (to 29)'#10'26.   CATEGORY SPACE'#10 +
+    '28.   FAILURE'#10'29: LITERAL 0x37 ('#39'7'#39')'#10 +
+    '31. JUMP 6 (to 38)'#10'33: IN 4 (to 38)'#10'35.   CATEGORY SPACE' +
+    #10'37.   FAILURE'#10'38: AT BEGINNING'#10 +
+    '40. AT BEGINNING_STRING'#10'42. SUCCESS'#10);
+  Golden('debug',
+    '('#39'[x'#240#144#144#128'-'#240#144#144#144']\n\b)',
+    '',
+    '16',
+    'SUBPATTERN 1 0 0'#10'  LITERAL 39'#10'  IN'#10'    LITERAL 120' +
+    #10'    RANGE (66560, 66576)'#10'  LITERAL 10'#10 +
+    '  AT AT_BOUNDARY'#10#10' 0. INFO 8 0b1 3 3 (to 9)'#10 +
+    '      prefix_skip 0'#10'      prefix [0x27] ("'#39'")'#10 +
+    '      overlap [0]'#10' 9: MARK 0'#10'11. LITERAL 0x27 ("'#39'")' +
+    #10'13. IN 7 (to 21)'#10'15.   LITERAL 0x78 ('#39'x'#39')'#10 +
+    '17.   RANGE 0x10400 0x10410 ('#39#240#144#144#128#39'-'#39#240 +
+    #144#144#144#39')'#10'20.   FAILURE'#10'21: LITERAL 0xa ('#39'\n' +
+    #39')'#10'23. AT UNI_BOUNDARY'#10'25. MARK 1'#10'27. SUCCESS'#10);
+  Golden('debug',
+    #240#144#144#128'B',
+    '',
+    '18',
+    'LITERAL 66560'#10'LITERAL 66'#10#10'0. INFO 4 0b0 2 2 (to 5)'#10 +
+    '5: LITERAL_UNI_IGNORE 0x10428 ('#39#240#144#144#168#39')'#10 +
+    '7. LITERAL_UNI_IGNORE 0x62 ('#39'b'#39')'#10'9. SUCCESS'#10);
+  Golden('debug',
+    '[abc]',
+    '',
+    '264',
+    'IN'#10'  LITERAL 97'#10'  LITERAL 98'#10'  LITERAL 99'#10#10 +
+    ' 0. INFO 8 0b100 1 1 (to 9)'#10'      in'#10 +
+    ' 5.     RANGE 0x61 0x63 ('#39'a'#39'-'#39'c'#39')'#10 +
+    ' 8.     FAILURE'#10' 9: IN 5 (to 15)'#10'11.   RANGE 0x61 0x63 (' +
+    #39'a'#39'-'#39'c'#39')'#10'14.   FAILURE'#10'15: SUCCESS'#10);
+  Golden('debug',
+    '\D',
+    '',
+    '2',
+    'IN'#10'  CATEGORY CATEGORY_NOT_DIGIT'#10#10 +
+    ' 0. INFO 7 0b100 1 1 (to 8)'#10'      in'#10 +
+    ' 5.     CATEGORY UNI_NOT_DIGIT'#10' 7.     FAILURE'#10 +
+    ' 8: IN 4 (to 13)'#10'10.   CATEGORY UNI_NOT_DIGIT'#10 +
+    '12.   FAILURE'#10'13: SUCCESS'#10);
+  Golden('debug',
+    '((?s:a)(?!))\1',
+    '',
+    '2',
+    'SUBPATTERN 1 0 0'#10'  SUBPATTERN None 16 0'#10'    LITERAL 97' +
+    #10'  ASSERT_NOT 1'#10'GROUPREF 1'#10#10 +
+    ' 0. INFO 4 0b0 2 2 (to 5)'#10' 5: MARK 0'#10 +
+    ' 7. LITERAL_UNI_IGNORE 0x61 ('#39'a'#39')'#10 +
+    ' 9. ASSERT_NOT 3 0 (to 13)'#10'12.   SUCCESS'#10'13: MARK 1'#10 +
+    '15. GROUPREF_UNI_IGNORE 0'#10'17. SUCCESS'#10);
+  Golden('debug',
+    '[a-f0-9_]',
+    '',
+    '2',
+    'IN'#10'  RANGE (97, 102)'#10'  RANGE (48, 57)'#10'  LITERAL 95' +
+    #10#10' 0. INFO 4 0b0 1 1 (to 5)'#10' 5: IN_UNI_IGNORE 11 (to 17)' +
+    #10' 7.   CHARSET [0x00000000, 0x03ff0000, 0x80000000, 0x0000007' +
+    'e, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '16.   FAILURE'#10'17: SUCCESS'#10);
+  Golden('debug',
+    '^',
+    '',
+    '8',
+    'AT AT_BEGINNING'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10 +
+    '5: AT BEGINNING_LINE'#10'7. SUCCESS'#10);
+  Golden('debug',
+    '(?!()(?(1)))',
+    '',
+    '264',
+    'ASSERT_NOT 1'#10'  SUBPATTERN 1 0 0'#10'  GROUPREF_EXISTS 1'#10 +
+    #10' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: ASSERT_NOT 10 0 (to 16)'#10 +
+    ' 8.   MARK 0'#10'10.   MARK 1'#10 +
+    '12.   GROUPREF_EXISTS 0 2 (to 15)'#10'15:   SUCCESS'#10 +
+    '16: SUCCESS'#10);
+  Golden('debug',
+    '(?:(?:a)+?){3}',
+    '',
+    '16',
+    'MAX_REPEAT 3 3'#10'  MIN_REPEAT 1 MAXREPEAT'#10'    LITERAL 97' +
+    #10#10' 0. INFO 4 0b0 3 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT 10 3 3 (to 16)'#10 +
+    ' 9.   MIN_REPEAT_ONE 6 1 MAXREPEAT (to 16)'#10 +
+    '13.     LITERAL 0x61 ('#39'a'#39')'#10'15.     SUCCESS'#10 +
+    '16: MAX_UNTIL'#10'17. SUCCESS'#10);
+  Golden('debug',
+    '\w',
+    '',
+    '256',
+    'IN'#10'  CATEGORY CATEGORY_WORD'#10#10 +
+    ' 0. INFO 7 0b100 1 1 (to 8)'#10'      in'#10 +
+    ' 5.     CATEGORY WORD'#10' 7.     FAILURE'#10' 8: IN 4 (to 13)' +
+    #10'10.   CATEGORY WORD'#10'12.   FAILURE'#10'13: SUCCESS'#10);
+  Golden('debug',
+    '(?-i:(?:\A[^'#226#130#172'-'#227#128#128'k]))',
+    '',
+    '8',
+    'SUBPATTERN None 0 2'#10'  AT AT_BEGINNING_STRING'#10'  IN'#10 +
+    '    NEGATE None'#10'    RANGE (8364, 12288)'#10'    LITERAL 107' +
+    #10#10' 0. INFO 4 0b0 1 1 (to 5)'#10' 5: AT BEGINNING_STRING'#10 +
+    ' 7. IN 8 (to 16)'#10' 9.   NEGATE'#10 +
+    '10.   RANGE 0x20ac 0x3000 ('#39#226#130#172#39'-'#39'\u3000'#39 +
+    ')'#10'13.   LITERAL 0x6b ('#39'k'#39')'#10'15.   FAILURE'#10 +
+    '16: SUCCESS'#10);
+  Golden('debug',
+    '(?<!(?a:(?:'#207#131#195#169')*))',
+    '',
+    '0',
+    'error|look-behind requires fixed-width pattern');
+  Golden('debug',
+    '(?s:k['#206#177'-'#207#137'A-Z\s])',
+    '',
+    '266',
+    'SUBPATTERN None 16 0'#10'  LITERAL 107'#10'  IN'#10 +
+    '    RANGE (945, 969)'#10'    RANGE (65, 90)'#10 +
+    '    CATEGORY CATEGORY_SPACE'#10#10' 0. INFO 4 0b0 2 2 (to 5)'#10 +
+    ' 5: LITERAL_IGNORE 0x6b ('#39'k'#39')'#10 +
+    ' 7. IN_IGNORE 10 (to 18)'#10' 9.   RANGE 0x61 0x7a ('#39'a'#39'-' +
+    #39'z'#39')'#10'12.   RANGE 0x3b1 0x3c9 ('#39#206#177#39'-'#39#207 +
+    #137#39')'#10'15.   CATEGORY SPACE'#10'17.   FAILURE'#10 +
+    '18: SUCCESS'#10);
+end;
+
+procedure RunReGoldens9;
+begin
+  Golden('debug',
+    '(?s:(\b-'#240#144#144#128')(?(1)\n\s'#207#131'))',
+    '',
+    '2',
+    'SUBPATTERN None 16 0'#10'  SUBPATTERN 1 0 0'#10 +
+    '    AT AT_BOUNDARY'#10'    LITERAL 45'#10'    LITERAL 66560'#10 +
+    '  GROUPREF_EXISTS 1'#10'    LITERAL 10'#10'    IN'#10 +
+    '      CATEGORY CATEGORY_SPACE'#10'    LITERAL 963'#10#10 +
+    ' 0. INFO 4 0b0 2 5 (to 5)'#10' 5: MARK 0'#10' 7. AT UNI_BOUNDARY' +
+    #10' 9. LITERAL 0x2d ('#39'-'#39')'#10 +
+    '11. LITERAL_UNI_IGNORE 0x10428 ('#39#240#144#144#168#39')'#10 +
+    '13. MARK 1'#10'15. GROUPREF_EXISTS 0 16 (to 32)'#10 +
+    '18. LITERAL 0xa ('#39'\n'#39')'#10'20. IN 4 (to 25)'#10 +
+    '22.   CATEGORY UNI_SPACE'#10'24.   FAILURE'#10 +
+    '25: IN_UNI_IGNORE 6 (to 32)'#10'27.   LITERAL 0x3c3 ('#39#207#131 +
+    #39')'#10'29.   LITERAL 0x3c2 ('#39#207#130#39')'#10 +
+    '31.   FAILURE'#10'32: SUCCESS'#10);
+  Golden('debug',
+    '(?<!(?:'#195#159#39'[a-f0-9_]){3})',
+    '',
+    '10',
+    'ASSERT_NOT -1'#10'  MAX_REPEAT 3 3'#10'    LITERAL 223'#10 +
+    '    LITERAL 39'#10'    IN'#10'      RANGE (97, 102)'#10 +
+    '      RANGE (48, 57)'#10'      LITERAL 95'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: ASSERT_NOT 24 9 (to 30)'#10 +
+    ' 8.   REPEAT 19 3 3 (to 28)'#10 +
+    '12.     LITERAL_UNI_IGNORE 0xdf ('#39#195#159#39')'#10 +
+    '14.     LITERAL 0x27 ("'#39'")'#10 +
+    '16.     IN_UNI_IGNORE 11 (to 28)'#10 +
+    '18.       CHARSET [0x00000000, 0x03ff0000, 0x80000000, 0x000' +
+    '0007e, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '27.       FAILURE'#10'28:   MAX_UNTIL'#10'29.   SUCCESS'#10 +
+    '30: SUCCESS'#10);
+  Golden('debug',
+    '(((?:)?)\1)',
+    '',
+    '258',
+    'error|cannot refer to an open group at position 8|8');
+  Golden('debug',
+    '(?>\n[aeiou13])(?s:'#207#131')',
+    '',
+    '0',
+    'ATOMIC_GROUP'#10'  LITERAL 10'#10'  IN'#10'    LITERAL 97'#10 +
+    '    LITERAL 101'#10'    LITERAL 105'#10'    LITERAL 111'#10 +
+    '    LITERAL 117'#10'    LITERAL 49'#10'    LITERAL 51'#10 +
+    'SUBPATTERN None 16 0'#10'  LITERAL 963'#10#10 +
+    ' 0. INFO 4 0b0 3 3 (to 5)'#10' 5: ATOMIC_GROUP 16 (to 22)'#10 +
+    ' 7.   LITERAL 0xa ('#39'\n'#39')'#10' 9.   IN 11 (to 21)'#10 +
+    '11.     CHARSET [0x00000000, 0x000a0000, 0x00000000, 0x00208' +
+    '222, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '20.     FAILURE'#10'21:   SUCCESS'#10'22: LITERAL 0x3c3 ('#39#207 +
+    #131#39')'#10'24. SUCCESS'#10);
+  Golden('debug',
+    '(?!7\\B)',
+    '',
+    '272',
+    'ASSERT_NOT 1'#10'  LITERAL 55'#10'  LITERAL 92'#10'  LITERAL 66' +
+    #10#10' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: ASSERT_NOT 9 0 (to 15)' +
+    #10' 8.   LITERAL 0x37 ('#39'7'#39')'#10'10.   LITERAL 0x5c ('#39 +
+    '\\'#39')'#10'12.   LITERAL 0x42 ('#39'B'#39')'#10'14.   SUCCESS' +
+    #10'15: SUCCESS'#10);
+  Golden('debug',
+    '\\\w',
+    '',
+    '16',
+    'LITERAL 92'#10'IN'#10'  CATEGORY CATEGORY_WORD'#10#10 +
+    ' 0. INFO 8 0b1 2 2 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0x5c] ('#39'\\'#39')'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0x5c ('#39'\\'#39')'#10'11. IN 4 (to 16)'#10 +
+    '13.   CATEGORY UNI_WORD'#10'15.   FAILURE'#10'16: SUCCESS'#10);
+  Golden('debug',
+    '(?i:[aeiou13])',
+    '',
+    '16',
+    '1319 69188935a20cba85eb3cdde76da2f3ef');
+  Golden('debug',
+    '\b',
+    '',
+    '10',
+    'AT AT_BOUNDARY'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10 +
+    '5: AT UNI_BOUNDARY'#10'7. SUCCESS'#10);
+  Golden('debug',
+    '(?:(?:'#207#131'\B|.[^\W\d])*)',
+    '',
+    '10',
+    'MAX_REPEAT 0 MAXREPEAT'#10'  BRANCH'#10'    LITERAL 963'#10 +
+    '    AT AT_NON_BOUNDARY'#10'  OR'#10'    ANY None'#10'    IN'#10 +
+    '      NEGATE None'#10'      CATEGORY CATEGORY_NOT_WORD'#10 +
+    '      CATEGORY CATEGORY_DIGIT'#10#10 +
+    ' 0. INFO 4 0b0 0 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT 29 0 MAXREPEAT (to 35)'#10' 9.   BRANCH 12 (to 22)'#10 +
+    '11.     IN_UNI_IGNORE 6 (to 18)'#10'13.       LITERAL 0x3c3 ('#39 +
+    #207#131#39')'#10'15.       LITERAL 0x3c2 ('#39#207#130#39')'#10 +
+    '17.       FAILURE'#10'18:     AT UNI_NON_BOUNDARY'#10 +
+    '20.     JUMP 14 (to 35)'#10'22:   branch 12 (to 34)'#10 +
+    '23.     ANY'#10'24.     IN 7 (to 32)'#10'26.       NEGATE'#10 +
+    '27.       CATEGORY UNI_NOT_WORD'#10'29.       CATEGORY UNI_DIGIT' +
+    #10'31.       FAILURE'#10'32:     JUMP 2 (to 35)'#10 +
+    '34:   FAILURE'#10'35: MAX_UNTIL'#10'36. SUCCESS'#10);
+  Golden('debug',
+    '(-\Z)?(?(1)[^'#226#130#172'-'#227#128#128'k][x'#240#144#144#128 +
+    '-'#240#144#144#144'][^a]|'#39')',
+    '',
+    '272',
+    'MAX_REPEAT 0 1'#10'  SUBPATTERN 1 0 0'#10'    LITERAL 45'#10 +
+    '    AT AT_END_STRING'#10'GROUPREF_EXISTS 1'#10'  IN'#10 +
+    '    NEGATE None'#10'    RANGE (8364, 12288)'#10'    LITERAL 107' +
+    #10'  IN'#10'    LITERAL 120'#10'    RANGE (66560, 66576)'#10 +
+    '  NOT_LITERAL 97'#10'ELSE'#10'  LITERAL 39'#10#10 +
+    ' 0. INFO 4 0b0 1 4 (to 5)'#10' 5: REPEAT 11 0 1 (to 17)'#10 +
+    ' 9.   MARK 0'#10'11.   LITERAL 0x2d ('#39'-'#39')'#10 +
+    '13.   AT END_STRING'#10'15.   MARK 1'#10'17: MAX_UNTIL'#10 +
+    '18. GROUPREF_EXISTS 0 23 (to 42)'#10'21. IN 8 (to 30)'#10 +
+    '23.   NEGATE'#10'24.   RANGE 0x20ac 0x3000 ('#39#226#130#172#39 +
+    '-'#39'\u3000'#39')'#10'27.   LITERAL 0x6b ('#39'k'#39')'#10 +
+    '29.   FAILURE'#10'30: IN 7 (to 38)'#10'32.   LITERAL 0x78 ('#39 +
+    'x'#39')'#10'34.   RANGE 0x10400 0x10410 ('#39#240#144#144#128#39 +
+    '-'#39#240#144#144#144#39')'#10'37.   FAILURE'#10 +
+    '38: NOT_LITERAL 0x61 ('#39'a'#39')'#10'40. JUMP 3 (to 44)'#10 +
+    '42: LITERAL 0x27 ("'#39'")'#10'44: SUCCESS'#10);
+  Golden('debug',
+    '(?>(?-i:[^'#226#130#172'-'#227#128#128'k]'#207#131'))',
+    '',
+    '18',
+    'ATOMIC_GROUP'#10'  SUBPATTERN None 0 2'#10'    IN'#10 +
+    '      NEGATE None'#10'      RANGE (8364, 12288)'#10 +
+    '      LITERAL 107'#10'    LITERAL 963'#10#10 +
+    ' 0. INFO 4 0b0 2 2 (to 5)'#10' 5: ATOMIC_GROUP 13 (to 19)'#10 +
+    ' 7.   IN 8 (to 16)'#10' 9.     NEGATE'#10 +
+    '10.     RANGE 0x20ac 0x3000 ('#39#226#130#172#39'-'#39'\u3000'#39 +
+    ')'#10'13.     LITERAL 0x6b ('#39'k'#39')'#10'15.     FAILURE'#10 +
+    '16:   LITERAL 0x3c3 ('#39#207#131#39')'#10'18.   SUCCESS'#10 +
+    '19: SUCCESS'#10);
+  Golden('debug',
+    '^[^a]',
+    '',
+    '0',
+    'AT AT_BEGINNING'#10'NOT_LITERAL 97'#10#10 +
+    '0. INFO 4 0b0 1 1 (to 5)'#10'5: AT BEGINNING'#10 +
+    '7. NOT_LITERAL 0x61 ('#39'a'#39')'#10'9. SUCCESS'#10);
+  Golden('debug',
+    '(?:(?=\Z[^'#226#130#172'-'#227#128#128'k].|[^\W\d]\D))+?',
+    '',
+    '0',
+    '941 0a84e7aae41c4584491820876e3a8a08');
+  Golden('debug',
+    '(?:[aeiou'#196#129#196#131#200#133']){2,5}+',
+    '',
+    '16',
+    '1517 6fe2c09f297d58b2ab459c63444963fe');
+  Golden('debug',
+    'a',
+    '',
+    '0',
+    'LITERAL 97'#10#10' 0. INFO 8 0b11 1 1 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0x61] ('#39'a'#39')'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x61 ('#39'a'#39')'#10 +
+    '11. SUCCESS'#10);
+  Golden('debug',
+    '(?<=7\b[aeiou13][^a]\w\Z[^a])',
+    '',
+    '258',
+    'ASSERT -1'#10'  LITERAL 55'#10'  AT AT_BOUNDARY'#10'  IN'#10 +
+    '    LITERAL 97'#10'    LITERAL 101'#10'    LITERAL 105'#10 +
+    '    LITERAL 111'#10'    LITERAL 117'#10'    LITERAL 49'#10 +
+    '    LITERAL 51'#10'  NOT_LITERAL 97'#10'  IN'#10 +
+    '    CATEGORY CATEGORY_WORD'#10'  AT AT_END_STRING'#10 +
+    '  NOT_LITERAL 97'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: ASSERT 30 5 (to 36)'#10' 8.   LITERAL 0x37 ('#39'7'#39')'#10 +
+    '10.   AT BOUNDARY'#10'12.   IN_IGNORE 11 (to 24)'#10 +
+    '14.     CHARSET [0x00000000, 0x000a0000, 0x00000000, 0x00208' +
+    '222, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '23.     FAILURE'#10'24:   NOT_LITERAL_IGNORE 0x61 ('#39'a'#39')' +
+    #10'26.   IN 4 (to 31)'#10'28.     CATEGORY WORD'#10 +
+    '30.     FAILURE'#10'31:   AT END_STRING'#10 +
+    '33.   NOT_LITERAL_IGNORE 0x61 ('#39'a'#39')'#10'35.   SUCCESS'#10 +
+    '36: SUCCESS'#10);
+  Golden('debug',
+    '\A',
+    '',
+    '2',
+    'AT AT_BEGINNING_STRING'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10 +
+    '5: AT BEGINNING_STRING'#10'7. SUCCESS'#10);
+  Golden('debug',
+    '\B$'#207#131'[^'#226#130#172'-'#227#128#128'k]',
+    '',
+    '0',
+    'AT AT_NON_BOUNDARY'#10'AT AT_END'#10'LITERAL 963'#10'IN'#10 +
+    '  NEGATE None'#10'  RANGE (8364, 12288)'#10'  LITERAL 107'#10#10 +
+    ' 0. INFO 4 0b0 2 2 (to 5)'#10' 5: AT UNI_NON_BOUNDARY'#10 +
+    ' 7. AT END'#10' 9. LITERAL 0x3c3 ('#39#207#131#39')'#10 +
+    '11. IN 8 (to 20)'#10'13.   NEGATE'#10 +
+    '14.   RANGE 0x20ac 0x3000 ('#39#226#130#172#39'-'#39'\u3000'#39 +
+    ')'#10'17.   LITERAL 0x6b ('#39'k'#39')'#10'19.   FAILURE'#10 +
+    '20: SUCCESS'#10);
+  Golden('debug',
+    '[a-f0-9_]',
+    '',
+    '0',
+    'IN'#10'  RANGE (97, 102)'#10'  RANGE (48, 57)'#10'  LITERAL 95' +
+    #10#10' 0. INFO 14 0b100 1 1 (to 15)'#10'      in'#10 +
+    ' 5.     CHARSET [0x00000000, 0x03ff0000, 0x80000000, 0x00000' +
+    '07e, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '14.     FAILURE'#10'15: IN 11 (to 27)'#10 +
+    '17.   CHARSET [0x00000000, 0x03ff0000, 0x80000000, 0x0000007' +
+    'e, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '26.   FAILURE'#10'27: SUCCESS'#10);
+  Golden('debug',
+    '\n($)?(?(1)\s|)',
+    '',
+    '0',
+    'LITERAL 10'#10'MAX_REPEAT 0 1'#10'  SUBPATTERN 1 0 0'#10 +
+    '    AT AT_END'#10'GROUPREF_EXISTS 1'#10'  IN'#10 +
+    '    CATEGORY CATEGORY_SPACE'#10#10' 0. INFO 8 0b1 1 2 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0xa] ('#39'\n'#39')'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0xa ('#39'\n'#39')'#10 +
+    '11. REPEAT 9 0 1 (to 21)'#10'15.   MARK 0'#10'17.   AT END'#10 +
+    '19.   MARK 1'#10'21: MAX_UNTIL'#10 +
+    '22. GROUPREF_EXISTS 0 7 (to 30)'#10'25. IN 4 (to 30)'#10 +
+    '27.   CATEGORY UNI_SPACE'#10'29.   FAILURE'#10'30: SUCCESS'#10);
+  Golden('debug',
+    '[aeiou'#196#129#196#131#200#133']',
+    '',
+    '2',
+    '1415 a20c949e1747f41142c8a629f8e7df22');
+  Golden('debug',
+    '.[x'#240#144#144#128'-'#240#144#144#144']',
+    '',
+    '10',
+    'ANY None'#10'IN'#10'  LITERAL 120'#10'  RANGE (66560, 66576)'#10 +
+    #10' 0. INFO 4 0b0 2 2 (to 5)'#10' 5: ANY'#10 +
+    ' 6. IN_UNI_IGNORE 7 (to 14)'#10' 8.   LITERAL 0x78 ('#39'x'#39')' +
+    #10'10.   RANGE_UNI_IGNORE 0x10400 0x10410 ('#39#240#144#144#128 +
+    #39'-'#39#240#144#144#144#39')'#10'13.   FAILURE'#10'14: SUCCESS' +
+    #10);
+  Golden('debug',
+    '\B'#195#169#195#169,
+    '',
+    '2',
+    'AT AT_NON_BOUNDARY'#10'LITERAL 233'#10'LITERAL 233'#10#10 +
+    ' 0. INFO 4 0b0 2 2 (to 5)'#10' 5: AT UNI_NON_BOUNDARY'#10 +
+    ' 7. LITERAL_UNI_IGNORE 0xe9 ('#39#195#169#39')'#10 +
+    ' 9. LITERAL_UNI_IGNORE 0xe9 ('#39#195#169#39')'#10'11. SUCCESS' +
+    #10);
+  Golden('debug',
+    '((?s:()\1))',
+    '',
+    '2',
+    'error|cannot refer to an open group at position 7|7');
+  Golden('debug',
+    '(?i:(?-i:('#195#169#195#159')))',
+    '',
+    '16',
+    'SUBPATTERN None 2 0'#10'  SUBPATTERN None 0 2'#10 +
+    '    SUBPATTERN 1 0 0'#10'      LITERAL 233'#10'      LITERAL 223' +
+    #10#10' 0. INFO 10 0b1 2 2 (to 11)'#10'      prefix_skip 0'#10 +
+    '      prefix [0xe9, 0xdf] ('#39#195#169#195#159#39')'#10 +
+    '      overlap [0, 0]'#10'11: MARK 0'#10'13. LITERAL 0xe9 ('#39 +
+    #195#169#39')'#10'15. LITERAL 0xdf ('#39#195#159#39')'#10 +
+    '17. MARK 1'#10'19. SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '8',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '(?>(?<!(?<=\s\b'#207#131')))',
+    '',
+    '0',
+    'ATOMIC_GROUP'#10'  ASSERT_NOT -1'#10'    ASSERT -1'#10'      IN' +
+    #10'        CATEGORY CATEGORY_SPACE'#10'      AT AT_BOUNDARY'#10 +
+    '      LITERAL 963'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: ATOMIC_GROUP 19 (to 25)'#10' 7.   ASSERT_NOT 16 0 (to 24)'#10 +
+    '10.     ASSERT 12 2 (to 23)'#10'13.       IN 4 (to 18)'#10 +
+    '15.         CATEGORY UNI_SPACE'#10'17.         FAILURE'#10 +
+    '18:       AT UNI_BOUNDARY'#10'20.       LITERAL 0x3c3 ('#39#207 +
+    #131#39')'#10'22.       SUCCESS'#10'23:     SUCCESS'#10 +
+    '24:   SUCCESS'#10'25: SUCCESS'#10);
+  Golden('debug',
+    '(?:()?(?(1)\D|))+?',
+    '',
+    '0',
+    'MIN_REPEAT 1 MAXREPEAT'#10'  MAX_REPEAT 0 1'#10 +
+    '    SUBPATTERN 1 0 0'#10'  GROUPREF_EXISTS 1'#10'    IN'#10 +
+    '      CATEGORY CATEGORY_NOT_DIGIT'#10#10 +
+    ' 0. INFO 4 0b0 0 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT 20 1 MAXREPEAT (to 26)'#10' 9.   REPEAT 7 0 1 (to 17)' +
+    #10'13.     MARK 0'#10'15.     MARK 1'#10'17:   MAX_UNTIL'#10 +
+    '18.   GROUPREF_EXISTS 0 7 (to 26)'#10'21.   IN 4 (to 26)'#10 +
+    '23.     CATEGORY UNI_NOT_DIGIT'#10'25.     FAILURE'#10 +
+    '26: MIN_UNTIL'#10'27. SUCCESS'#10);
+  Golden('debug',
+    #195#159'\bB',
+    '',
+    '282',
+    'LITERAL 223'#10'AT AT_BOUNDARY'#10'LITERAL 66'#10#10 +
+    ' 0. INFO 8 0b1 2 2 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0xdf] ('#39#195#159#39')'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0xdf ('#39#195#159#39')'#10'11. AT BOUNDARY'#10 +
+    '13. LITERAL_IGNORE 0x62 ('#39'b'#39')'#10'15. SUCCESS'#10);
+  Golden('debug',
+    #240#144#144#128'[a-z]',
+    '',
+    '16',
+    'LITERAL 66560'#10'IN'#10'  RANGE (97, 122)'#10#10 +
+    ' 0. INFO 8 0b1 2 2 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0x10400] ('#39#240#144#144#128#39')'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x10400 ('#39#240#144#144#128 +
+    #39')'#10'11. IN 5 (to 17)'#10'13.   RANGE 0x61 0x7a ('#39'a'#39 +
+    '-'#39'z'#39')'#10'16.   FAILURE'#10'17: SUCCESS'#10);
+  Golden('debug',
+    '('#195#169')\1',
+    '',
+    '18',
+    'SUBPATTERN 1 0 0'#10'  LITERAL 233'#10'GROUPREF 1'#10#10 +
+    ' 0. INFO 4 0b0 2 2 (to 5)'#10' 5: MARK 0'#10 +
+    ' 7. LITERAL_UNI_IGNORE 0xe9 ('#39#195#169#39')'#10' 9. MARK 1'#10 +
+    '11. GROUPREF_UNI_IGNORE 0'#10'13. SUCCESS'#10);
+  Golden('debug',
+    '(?:)*',
+    '',
+    '16',
+    'MAX_REPEAT 0 MAXREPEAT'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: REPEAT 3 0 MAXREPEAT (to 9)'#10' 9: MAX_UNTIL'#10 +
+    '10. SUCCESS'#10);
+  Golden('debug',
+    '(?:'#39'){2,5}+',
+    '',
+    '24',
+    'POSSESSIVE_REPEAT 2 5'#10'  LITERAL 39'#10#10 +
+    ' 0. INFO 4 0b0 2 5 (to 5)'#10 +
+    ' 5: POSSESSIVE_REPEAT_ONE 6 2 5 (to 12)'#10 +
+    ' 9.   LITERAL 0x27 ("'#39'")'#10'11.   SUCCESS'#10'12: SUCCESS' +
+    #10);
+  Golden('debug',
+    #195#169#196#176#196#176,
+    '',
+    '10',
+    'LITERAL 233'#10'LITERAL 304'#10'LITERAL 304'#10#10 +
+    ' 0. INFO 4 0b0 3 3 (to 5)'#10' 5: LITERAL_UNI_IGNORE 0xe9 ('#39 +
+    #195#169#39')'#10' 7. IN_UNI_IGNORE 6 (to 14)'#10 +
+    ' 9.   LITERAL 0x69 ('#39'i'#39')'#10'11.   LITERAL 0x131 ('#39 +
+    #196#177#39')'#10'13.   FAILURE'#10'14: IN_UNI_IGNORE 6 (to 21)' +
+    #10'16.   LITERAL 0x69 ('#39'i'#39')'#10'18.   LITERAL 0x131 ('#39 +
+    #196#177#39')'#10'20.   FAILURE'#10'21: SUCCESS'#10);
+  Golden('debug',
+    '(?=(?a:(?:\B){2,5}+))',
+    '',
+    '2',
+    'ASSERT 1'#10'  SUBPATTERN None 256 0'#10 +
+    '    POSSESSIVE_REPEAT 2 5'#10'      AT AT_NON_BOUNDARY'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: ASSERT 10 0 (to 16)'#10 +
+    ' 8.   POSSESSIVE_REPEAT 5 2 5 (to 14)'#10 +
+    '12.     AT NON_BOUNDARY'#10'14:   SUCCESS'#10'15.   SUCCESS'#10 +
+    '16: SUCCESS'#10);
+  Golden('debug',
+    '(?:(?!a[^a][^\W\d])){2,5}+',
+    '',
+    '258',
+    'POSSESSIVE_REPEAT 2 5'#10'  ASSERT_NOT 1'#10'    LITERAL 97'#10 +
+    '    NOT_LITERAL 97'#10'    IN'#10'      NEGATE None'#10 +
+    '      CATEGORY CATEGORY_NOT_WORD'#10 +
+    '      CATEGORY CATEGORY_DIGIT'#10#10' 0. INFO 4 0b0 0 0 (to 5)' +
+    #10' 5: POSSESSIVE_REPEAT 19 2 5 (to 25)'#10 +
+    ' 9.   ASSERT_NOT 15 0 (to 25)'#10'12.     LITERAL_IGNORE 0x61 (' +
+    #39'a'#39')'#10'14.     NOT_LITERAL_IGNORE 0x61 ('#39'a'#39')'#10 +
+    '16.     IN 7 (to 24)'#10'18.       NEGATE'#10 +
+    '19.       CATEGORY NOT_WORD'#10'21.       CATEGORY DIGIT'#10 +
+    '23.       FAILURE'#10'24:     SUCCESS'#10'25: SUCCESS'#10 +
+    '26. SUCCESS'#10);
+  Golden('debug',
+    '(?:[aeiou'#196#129#196#131#200#133'])',
+    '',
+    '26',
+    '1415 a20c949e1747f41142c8a629f8e7df22');
+  Golden('debug',
+    #39,
+    '',
+    '0',
+    'LITERAL 39'#10#10' 0. INFO 8 0b11 1 1 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0x27] ("'#39'")'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x27 ("'#39'")'#10'11. SUCCESS' +
+    #10);
+  Golden('debug',
+    '(?P<n29>'#39'\w)',
+    '',
+    '10',
+    'SUBPATTERN 1 0 0'#10'  LITERAL 39'#10'  IN'#10 +
+    '    CATEGORY CATEGORY_WORD'#10#10' 0. INFO 8 0b1 2 2 (to 9)'#10 +
+    '      prefix_skip 0'#10'      prefix [0x27] ("'#39'")'#10 +
+    '      overlap [0]'#10' 9: MARK 0'#10'11. LITERAL 0x27 ("'#39'")' +
+    #10'13. IN 4 (to 18)'#10'15.   CATEGORY UNI_WORD'#10 +
+    '17.   FAILURE'#10'18: MARK 1'#10'20. SUCCESS'#10);
+  Golden('debug',
+    '(\A'#240#144#144#128')?(?(1)^[abc]['#206#177'-'#207#137'A-Z\s]|' +
+    #39#207#131')',
+    '',
+    '2',
+    '2121 3e0bad5c12a7d0187745929e7f0b0d92');
+  Golden('debug',
+    '',
+    '',
+    '282',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '(?a:(?:(?!)){3})',
+    '',
+    '0',
+    'SUBPATTERN None 256 0'#10'  MAX_REPEAT 3 3'#10'    ASSERT_NOT 1' +
+    #10#10' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: REPEAT 7 3 3 (to 13)'#10 +
+    ' 9.   ASSERT_NOT 3 0 (to 13)'#10'12.     SUCCESS'#10 +
+    '13: MAX_UNTIL'#10'14. SUCCESS'#10);
+  Golden('debug',
+    '(?:(?:(?:\B'#240#144#144#128')*){2,5}+)',
+    '',
+    '0',
+    'POSSESSIVE_REPEAT 2 5'#10'  MAX_REPEAT 0 MAXREPEAT'#10 +
+    '    AT AT_NON_BOUNDARY'#10'    LITERAL 66560'#10#10 +
+    ' 0. INFO 4 0b0 0 MAXREPEAT (to 5)'#10 +
+    ' 5: POSSESSIVE_REPEAT 12 2 5 (to 18)'#10 +
+    ' 9.   REPEAT 7 0 MAXREPEAT (to 17)'#10 +
+    '13.     AT UNI_NON_BOUNDARY'#10'15.     LITERAL 0x10400 ('#39#240 +
+    #144#144#128#39')'#10'17:   MAX_UNTIL'#10'18: SUCCESS'#10 +
+    '19. SUCCESS'#10);
+  Golden('debug',
+    '(?:(\Z)){2,5}+',
+    '',
+    '256',
+    'POSSESSIVE_REPEAT 2 5'#10'  SUBPATTERN 1 0 0'#10 +
+    '    AT AT_END_STRING'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: POSSESSIVE_REPEAT 9 2 5 (to 15)'#10' 9.   MARK 0'#10 +
+    '11.   AT END_STRING'#10'13.   MARK 1'#10'15: SUCCESS'#10 +
+    '16. SUCCESS'#10);
+  Golden('debug',
+    #195#169'\D\n',
+    '',
+    '0',
+    'LITERAL 233'#10'IN'#10'  CATEGORY CATEGORY_NOT_DIGIT'#10 +
+    'LITERAL 10'#10#10' 0. INFO 8 0b1 3 3 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0xe9] ('#39#195#169#39')' +
+    #10'      overlap [0]'#10' 9: LITERAL 0xe9 ('#39#195#169#39')'#10 +
+    '11. IN 4 (to 16)'#10'13.   CATEGORY UNI_NOT_DIGIT'#10 +
+    '15.   FAILURE'#10'16: LITERAL 0xa ('#39'\n'#39')'#10'18. SUCCESS' +
+    #10);
+  Golden('debug',
+    '(?:-\s7|\s[a-f0-9_]|\Z'#39'){2,5}+',
+    '',
+    '8',
+    '886 80479191df930f613b60203eb073462d');
+  Golden('debug',
+    '(?P<n18>(?=(?:B[x'#240#144#144#128'-'#240#144#144#144']'#195#159 +
+    ')*))',
+    '',
+    '0',
+    'SUBPATTERN 1 0 0'#10'  ASSERT 1'#10'    MAX_REPEAT 0 MAXREPEAT' +
+    #10'      LITERAL 66'#10'      IN'#10'        LITERAL 120'#10 +
+    '        RANGE (66560, 66576)'#10'      LITERAL 223'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: MARK 0'#10 +
+    ' 7. ASSERT 20 0 (to 28)'#10'10.   REPEAT 15 0 MAXREPEAT (to 26)' +
+    #10'14.     LITERAL 0x42 ('#39'B'#39')'#10'16.     IN 7 (to 24)' +
+    #10'18.       LITERAL 0x78 ('#39'x'#39')'#10 +
+    '20.       RANGE 0x10400 0x10410 ('#39#240#144#144#128#39'-'#39 +
+    #240#144#144#144#39')'#10'23.       FAILURE'#10 +
+    '24:     LITERAL 0xdf ('#39#195#159#39')'#10'26:   MAX_UNTIL'#10 +
+    '27.   SUCCESS'#10'28: MARK 1'#10'30. SUCCESS'#10);
+  Golden('debug',
+    '7^\b',
+    '',
+    '10',
+    'LITERAL 55'#10'AT AT_BEGINNING'#10'AT AT_BOUNDARY'#10#10 +
+    ' 0. INFO 8 0b1 1 1 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0x37] ('#39'7'#39')'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0x37 ('#39'7'#39')'#10'11. AT BEGINNING_LINE'#10 +
+    '13. AT UNI_BOUNDARY'#10'15. SUCCESS'#10);
+  Golden('debug',
+    '(?i:[^'#226#130#172'-'#227#128#128'k])',
+    '',
+    '18',
+    '2140 df4f126daf67d9c137bd18b73ef78471');
+  Golden('debug',
+    #195#159'\b',
+    '',
+    '2',
+    'LITERAL 223'#10'AT AT_BOUNDARY'#10#10'0. INFO 4 0b0 1 1 (to 5)' +
+    #10'5: LITERAL_UNI_IGNORE 0xdf ('#39#195#159#39')'#10 +
+    '7. AT UNI_BOUNDARY'#10'9. SUCCESS'#10);
+  Golden('debug',
+    '(?<=(?![^a]))',
+    '',
+    '16',
+    'ASSERT -1'#10'  ASSERT_NOT 1'#10'    NOT_LITERAL 97'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: ASSERT 9 0 (to 15)'#10 +
+    ' 8.   ASSERT_NOT 5 0 (to 14)'#10'11.     NOT_LITERAL 0x61 ('#39 +
+    'a'#39')'#10'13.     SUCCESS'#10'14:   SUCCESS'#10'15: SUCCESS'#10);
+  Golden('debug',
+    '(?s:[aeiou'#196#129#196#131#200#133']\n[^a])',
+    '',
+    '16',
+    '2781 a145a10a9f7505ef5627fc0aab336ee1');
+  Golden('debug',
+    '(?i:(?:k[^\W\d])+?)',
+    '',
+    '0',
+    'SUBPATTERN None 2 0'#10'  MIN_REPEAT 1 MAXREPEAT'#10 +
+    '    LITERAL 107'#10'    IN'#10'      NEGATE None'#10 +
+    '      CATEGORY CATEGORY_NOT_WORD'#10 +
+    '      CATEGORY CATEGORY_DIGIT'#10#10 +
+    ' 0. INFO 4 0b0 2 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT 13 1 MAXREPEAT (to 19)'#10 +
+    ' 9.   LITERAL_UNI_IGNORE 0x6b ('#39'k'#39')'#10 +
+    '11.   IN 7 (to 19)'#10'13.     NEGATE'#10 +
+    '14.     CATEGORY UNI_NOT_WORD'#10'16.     CATEGORY UNI_DIGIT'#10 +
+    '18.     FAILURE'#10'19: MIN_UNTIL'#10'20. SUCCESS'#10);
+  Golden('debug',
+    #207#131#195#169,
+    '',
+    '10',
+    'LITERAL 963'#10'LITERAL 233'#10#10' 0. INFO 4 0b0 2 2 (to 5)'#10 +
+    ' 5: IN_UNI_IGNORE 6 (to 12)'#10' 7.   LITERAL 0x3c3 ('#39#207#131 +
+    #39')'#10' 9.   LITERAL 0x3c2 ('#39#207#130#39')'#10 +
+    '11.   FAILURE'#10'12: LITERAL_UNI_IGNORE 0xe9 ('#39#195#169#39')' +
+    #10'14. SUCCESS'#10);
+  Golden('debug',
+    'kB[a-z]',
+    '',
+    '2',
+    '1308 b29dafc050ccea9bd9a34c9cc145d2a5');
+  Golden('debug',
+    '('#196#176'a)\1',
+    '',
+    '274',
+    'SUBPATTERN 1 0 0'#10'  LITERAL 304'#10'  LITERAL 97'#10 +
+    'GROUPREF 1'#10#10' 0. INFO 8 0b1 4 4 (to 9)'#10 +
+    '      prefix_skip 0'#10'      prefix [0x130] ('#39#196#176#39')' +
+    #10'      overlap [0]'#10' 9: MARK 0'#10'11. LITERAL 0x130 ('#39 +
+    #196#176#39')'#10'13. LITERAL_IGNORE 0x61 ('#39'a'#39')'#10 +
+    '15. MARK 1'#10'17. GROUPREF_IGNORE 0'#10'19. SUCCESS'#10);
+  Golden('debug',
+    '(?<![^\W\d])',
+    '',
+    '258',
+    'ASSERT_NOT -1'#10'  IN'#10'    NEGATE None'#10 +
+    '    CATEGORY CATEGORY_NOT_WORD'#10'    CATEGORY CATEGORY_DIGIT' +
+    #10#10' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: ASSERT_NOT 11 1 (to 17)' +
+    #10' 8.   IN 7 (to 16)'#10'10.     NEGATE'#10 +
+    '11.     CATEGORY NOT_WORD'#10'13.     CATEGORY DIGIT'#10 +
+    '15.     FAILURE'#10'16:   SUCCESS'#10'17: SUCCESS'#10);
+  Golden('debug',
+    '((?a:a'#240#144#144#128'\n))',
+    '',
+    '0',
+    'SUBPATTERN 1 0 0'#10'  SUBPATTERN None 256 0'#10'    LITERAL 97' +
+    #10'    LITERAL 66560'#10'    LITERAL 10'#10#10 +
+    ' 0. INFO 12 0b1 3 3 (to 13)'#10'      prefix_skip 0'#10 +
+    '      prefix [0x61, 0x10400, 0xa] ('#39'a'#240#144#144#128'\n'#39 +
+    ')'#10'      overlap [0, 0, 0]'#10'13: MARK 0'#10 +
+    '15. LITERAL 0x61 ('#39'a'#39')'#10'17. LITERAL 0x10400 ('#39#240 +
+    #144#144#128#39')'#10'19. LITERAL 0xa ('#39'\n'#39')'#10 +
+    '21. MARK 1'#10'23. SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '258',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '(?s:)',
+    '',
+    '16',
+    'SUBPATTERN None 16 0'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10 +
+    '5: SUCCESS'#10);
+  Golden('debug',
+    '([aeiou13]'#240#144#144#128'\A)(?(1)['#196#128'-'#200#128'x])(?:' +
+    #195#169'['#206#177'-'#207#137'A-Z\s][aeiou'#196#129#196#131#200 +
+    #133'])?',
+    '',
+    '0',
+    '2481 3ecb33c2aaea106406de5603a09797f0');
+  Golden('debug',
+    '(?:(?-i:\\))*',
+    '',
+    '24',
+    'MAX_REPEAT 0 MAXREPEAT'#10'  SUBPATTERN None 0 2'#10 +
+    '    LITERAL 92'#10#10' 0. INFO 4 0b0 0 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT_ONE 6 0 MAXREPEAT (to 12)'#10' 9.   LITERAL 0x5c ('#39 +
+    '\\'#39')'#10'11.   SUCCESS'#10'12: SUCCESS'#10);
+  Golden('debug',
+    '[abc]',
+    '',
+    '2',
+    'IN'#10'  LITERAL 97'#10'  LITERAL 98'#10'  LITERAL 99'#10#10 +
+    ' 0. INFO 4 0b0 1 1 (to 5)'#10' 5: IN_UNI_IGNORE 5 (to 11)'#10 +
+    ' 7.   RANGE 0x61 0x63 ('#39'a'#39'-'#39'c'#39')'#10 +
+    '10.   FAILURE'#10'11: SUCCESS'#10);
+  Golden('debug',
+    '(?P<n45>(?:(?=\\\A\\)))',
+    '',
+    '0',
+    'SUBPATTERN 1 0 0'#10'  ASSERT 1'#10'    LITERAL 92'#10 +
+    '    AT AT_BEGINNING_STRING'#10'    LITERAL 92'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: MARK 0'#10 +
+    ' 7. ASSERT 9 0 (to 17)'#10'10.   LITERAL 0x5c ('#39'\\'#39')'#10 +
+    '12.   AT BEGINNING_STRING'#10'14.   LITERAL 0x5c ('#39'\\'#39')' +
+    #10'16.   SUCCESS'#10'17: MARK 1'#10'19. SUCCESS'#10);
+  Golden('debug',
+    #240#144#144#128,
+    '',
+    '256',
+    'LITERAL 66560'#10#10' 0. INFO 8 0b11 1 1 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0x10400] ('#39#240#144#144 +
+    #128#39')'#10'      overlap [0]'#10' 9: LITERAL 0x10400 ('#39#240 +
+    #144#144#128#39')'#10'11. SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '258',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '[a-f0-9_]',
+    '',
+    '18',
+    'IN'#10'  RANGE (97, 102)'#10'  RANGE (48, 57)'#10'  LITERAL 95' +
+    #10#10' 0. INFO 4 0b0 1 1 (to 5)'#10' 5: IN_UNI_IGNORE 11 (to 17)' +
+    #10' 7.   CHARSET [0x00000000, 0x03ff0000, 0x80000000, 0x0000007' +
+    'e, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '16.   FAILURE'#10'17: SUCCESS'#10);
+  Golden('debug',
+    '[^'#226#130#172'-'#227#128#128'k]',
+    '',
+    '0',
+    'IN'#10'  NEGATE None'#10'  RANGE (8364, 12288)'#10'  LITERAL 107' +
+    #10#10' 0. INFO 11 0b100 1 1 (to 12)'#10'      in'#10 +
+    ' 5.     NEGATE'#10' 6.     RANGE 0x20ac 0x3000 ('#39#226#130#172 +
+    #39'-'#39'\u3000'#39')'#10' 9.     LITERAL 0x6b ('#39'k'#39')'#10 +
+    '11.     FAILURE'#10'12: IN 8 (to 21)'#10'14.   NEGATE'#10 +
+    '15.   RANGE 0x20ac 0x3000 ('#39#226#130#172#39'-'#39'\u3000'#39 +
+    ')'#10'18.   LITERAL 0x6b ('#39'k'#39')'#10'20.   FAILURE'#10 +
+    '21: SUCCESS'#10);
+  Golden('debug',
+    '[abc]',
+    '',
+    '18',
+    'IN'#10'  LITERAL 97'#10'  LITERAL 98'#10'  LITERAL 99'#10#10 +
+    ' 0. INFO 4 0b0 1 1 (to 5)'#10' 5: IN_UNI_IGNORE 5 (to 11)'#10 +
+    ' 7.   RANGE 0x61 0x63 ('#39'a'#39'-'#39'c'#39')'#10 +
+    '10.   FAILURE'#10'11: SUCCESS'#10);
+  Golden('debug',
+    '('#240#144#144#128'k)\1',
+    '',
+    '2',
+    'SUBPATTERN 1 0 0'#10'  LITERAL 66560'#10'  LITERAL 107'#10 +
+    'GROUPREF 1'#10#10' 0. INFO 4 0b0 4 4 (to 5)'#10' 5: MARK 0'#10 +
+    ' 7. LITERAL_UNI_IGNORE 0x10428 ('#39#240#144#144#168#39')'#10 +
+    ' 9. LITERAL_UNI_IGNORE 0x6b ('#39'k'#39')'#10'11. MARK 1'#10 +
+    '13. GROUPREF_UNI_IGNORE 0'#10'15. SUCCESS'#10);
+  Golden('debug',
+    '()?(?(1)(?a:\B)|(?a:k\\))',
+    '',
+    '26',
+    'MAX_REPEAT 0 1'#10'  SUBPATTERN 1 0 0'#10'GROUPREF_EXISTS 1'#10 +
+    '  SUBPATTERN None 256 0'#10'    AT AT_NON_BOUNDARY'#10'ELSE'#10 +
+    '  SUBPATTERN None 256 0'#10'    LITERAL 107'#10'    LITERAL 92' +
+    #10#10' 0. INFO 4 0b0 0 2 (to 5)'#10' 5: REPEAT 7 0 1 (to 13)'#10 +
+    ' 9.   MARK 0'#10'11.   MARK 1'#10'13: MAX_UNTIL'#10 +
+    '14. GROUPREF_EXISTS 0 6 (to 21)'#10'17. AT NON_BOUNDARY'#10 +
+    '19. JUMP 5 (to 25)'#10'21: LITERAL_IGNORE 0x6b ('#39'k'#39')'#10 +
+    '23. LITERAL 0x5c ('#39'\\'#39')'#10'25: SUCCESS'#10);
+  Golden('debug',
+    '(?-i:.)',
+    '',
+    '2',
+    'SUBPATTERN None 0 2'#10'  ANY None'#10#10 +
+    '0. INFO 4 0b0 1 1 (to 5)'#10'5: ANY'#10'6. SUCCESS'#10);
+  Golden('debug',
+    '(?=(?<=\\))',
+    '',
+    '0',
+    'ASSERT 1'#10'  ASSERT -1'#10'    LITERAL 92'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: ASSERT 9 0 (to 15)'#10 +
+    ' 8.   ASSERT 5 1 (to 14)'#10'11.     LITERAL 0x5c ('#39'\\'#39')' +
+    #10'13.     SUCCESS'#10'14:   SUCCESS'#10'15: SUCCESS'#10);
+  Golden('debug',
+    '(?:'#207#131'-B){3}',
+    '',
+    '8',
+    'MAX_REPEAT 3 3'#10'  LITERAL 963'#10'  LITERAL 45'#10 +
+    '  LITERAL 66'#10#10' 0. INFO 4 0b0 9 9 (to 5)'#10 +
+    ' 5: REPEAT 9 3 3 (to 15)'#10' 9.   LITERAL 0x3c3 ('#39#207#131#39 +
+    ')'#10'11.   LITERAL 0x2d ('#39'-'#39')'#10'13.   LITERAL 0x42 (' +
+    #39'B'#39')'#10'15: MAX_UNTIL'#10'16. SUCCESS'#10);
+  Golden('debug',
+    '.\w',
+    '',
+    '274',
+    'ANY None'#10'IN'#10'  CATEGORY CATEGORY_WORD'#10#10 +
+    ' 0. INFO 4 0b0 2 2 (to 5)'#10' 5: ANY_ALL'#10' 6. IN 4 (to 11)' +
+    #10' 8.   CATEGORY WORD'#10'10.   FAILURE'#10'11: SUCCESS'#10);
+  Golden('debug',
+    '(?:'#195#159'\b)*',
+    '',
+    '0',
+    'MAX_REPEAT 0 MAXREPEAT'#10'  LITERAL 223'#10'  AT AT_BOUNDARY'#10 +
+    #10' 0. INFO 4 0b0 0 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT 7 0 MAXREPEAT (to 13)'#10' 9.   LITERAL 0xdf ('#39#195 +
+    #159#39')'#10'11.   AT UNI_BOUNDARY'#10'13: MAX_UNTIL'#10 +
+    '14. SUCCESS'#10);
+  Golden('debug',
+    '\s',
+    '',
+    '8',
+    'IN'#10'  CATEGORY CATEGORY_SPACE'#10#10 +
+    ' 0. INFO 7 0b100 1 1 (to 8)'#10'      in'#10 +
+    ' 5.     CATEGORY UNI_SPACE'#10' 7.     FAILURE'#10 +
+    ' 8: IN 4 (to 13)'#10'10.   CATEGORY UNI_SPACE'#10'12.   FAILURE' +
+    #10'13: SUCCESS'#10);
+  Golden('debug',
+    '(?P<n75>(?s:[abc]))',
+    '',
+    '24',
+    'SUBPATTERN 1 0 0'#10'  SUBPATTERN None 16 0'#10'    IN'#10 +
+    '      LITERAL 97'#10'      LITERAL 98'#10'      LITERAL 99'#10#10 +
+    ' 0. INFO 8 0b100 1 1 (to 9)'#10'      in'#10 +
+    ' 5.     RANGE 0x61 0x63 ('#39'a'#39'-'#39'c'#39')'#10 +
+    ' 8.     FAILURE'#10' 9: MARK 0'#10'11. IN 5 (to 17)'#10 +
+    '13.   RANGE 0x61 0x63 ('#39'a'#39'-'#39'c'#39')'#10 +
+    '16.   FAILURE'#10'17: MARK 1'#10'19. SUCCESS'#10);
+  Golden('debug',
+    '(?<=[a-z]B'#195#169')',
+    '',
+    '258',
+    'ASSERT -1'#10'  IN'#10'    RANGE (97, 122)'#10'  LITERAL 66'#10 +
+    '  LITERAL 233'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: ASSERT 13 3 (to 19)'#10' 8.   IN_IGNORE 5 (to 14)'#10 +
+    '10.     RANGE 0x61 0x7a ('#39'a'#39'-'#39'z'#39')'#10 +
+    '13.     FAILURE'#10'14:   LITERAL_IGNORE 0x62 ('#39'b'#39')'#10 +
+    '16.   LITERAL 0xe9 ('#39#195#169#39')'#10'18.   SUCCESS'#10 +
+    '19: SUCCESS'#10);
+  Golden('debug',
+    '(?<=(?:\w\n){3})',
+    '',
+    '2',
+    'ASSERT -1'#10'  MAX_REPEAT 3 3'#10'    IN'#10 +
+    '      CATEGORY CATEGORY_WORD'#10'    LITERAL 10'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: ASSERT 15 6 (to 21)'#10 +
+    ' 8.   REPEAT 10 3 3 (to 19)'#10'12.     IN 4 (to 17)'#10 +
+    '14.       CATEGORY UNI_WORD'#10'16.       FAILURE'#10 +
+    '17:     LITERAL 0xa ('#39'\n'#39')'#10'19:   MAX_UNTIL'#10 +
+    '20.   SUCCESS'#10'21: SUCCESS'#10);
+  Golden('debug',
+    '\\'#196#176,
+    '',
+    '16',
+    'LITERAL 92'#10'LITERAL 304'#10#10' 0. INFO 10 0b11 2 2 (to 11)' +
+    #10'      prefix_skip 2'#10'      prefix [0x5c, 0x130] ('#39'\\' +
+    #196#176#39')'#10'      overlap [0, 0]'#10'11: LITERAL 0x5c ('#39 +
+    '\\'#39')'#10'13. LITERAL 0x130 ('#39#196#176#39')'#10 +
+    '15. SUCCESS'#10);
+  Golden('debug',
+    #207#131#240#144#144#128'k',
+    '',
+    '16',
+    'LITERAL 963'#10'LITERAL 66560'#10'LITERAL 107'#10#10 +
+    ' 0. INFO 12 0b11 3 3 (to 13)'#10'      prefix_skip 3'#10 +
+    '      prefix [0x3c3, 0x10400, 0x6b] ('#39#207#131#240#144#144#128 +
+    'k'#39')'#10'      overlap [0, 0, 0]'#10'13: LITERAL 0x3c3 ('#39 +
+    #207#131#39')'#10'15. LITERAL 0x10400 ('#39#240#144#144#128#39')' +
+    #10'17. LITERAL 0x6b ('#39'k'#39')'#10'19. SUCCESS'#10);
+  Golden('debug',
+    '[abc][a-z]',
+    '',
+    '18',
+    '1334 a9783f02a336c4a405a757035ba87013');
+  Golden('debug',
+    '\Zk',
+    '',
+    '2',
+    'AT AT_END_STRING'#10'LITERAL 107'#10#10'0. INFO 4 0b0 1 1 (to 5)' +
+    #10'5: AT END_STRING'#10'7. LITERAL_UNI_IGNORE 0x6b ('#39'k'#39')' +
+    #10'9. SUCCESS'#10);
+  Golden('debug',
+    '(?:((?s:'#39'.[x'#240#144#144#128'-'#240#144#144#144']))\1)',
+    '',
+    '8',
+    'SUBPATTERN 1 0 0'#10'  SUBPATTERN None 16 0'#10'    LITERAL 39' +
+    #10'    ANY None'#10'    IN'#10'      LITERAL 120'#10 +
+    '      RANGE (66560, 66576)'#10'GROUPREF 1'#10#10 +
+    ' 0. INFO 8 0b1 6 6 (to 9)'#10'      prefix_skip 0'#10 +
+    '      prefix [0x27] ("'#39'")'#10'      overlap [0]'#10 +
+    ' 9: MARK 0'#10'11. LITERAL 0x27 ("'#39'")'#10'13. ANY_ALL'#10 +
+    '14. IN 7 (to 22)'#10'16.   LITERAL 0x78 ('#39'x'#39')'#10 +
+    '18.   RANGE 0x10400 0x10410 ('#39#240#144#144#128#39'-'#39#240 +
+    #144#144#144#39')'#10'21.   FAILURE'#10'22: MARK 1'#10 +
+    '24. GROUPREF 0'#10'26. SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '274',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '((?P<n36>\w))(?(1)'#207#131')',
+    '',
+    '0',
+    'SUBPATTERN 1 0 0'#10'  SUBPATTERN 2 0 0'#10'    IN'#10 +
+    '      CATEGORY CATEGORY_WORD'#10'GROUPREF_EXISTS 1'#10 +
+    '  LITERAL 963'#10#10' 0. INFO 7 0b100 1 2 (to 8)'#10'      in'#10 +
+    ' 5.     CATEGORY UNI_WORD'#10' 7.     FAILURE'#10' 8: MARK 0'#10 +
+    '10. MARK 2'#10'12. IN 4 (to 17)'#10'14.   CATEGORY UNI_WORD'#10 +
+    '16.   FAILURE'#10'17: MARK 3'#10'19. MARK 1'#10 +
+    '21. GROUPREF_EXISTS 0 4 (to 26)'#10'24. LITERAL 0x3c3 ('#39#207 +
+    #131#39')'#10'26: SUCCESS'#10);
+  Golden('debug',
+    '(\\7)(?(1)[^'#226#130#172'-'#227#128#128'k][x'#240#144#144#128'-' +
+    #240#144#144#144']\B)',
+    '',
+    '18',
+    '2589 31f42f467a799514e466b1e86739416e');
+  Golden('debug',
+    '\D[^a]',
+    '',
+    '0',
+    'IN'#10'  CATEGORY CATEGORY_NOT_DIGIT'#10'NOT_LITERAL 97'#10#10 +
+    ' 0. INFO 7 0b100 2 2 (to 8)'#10'      in'#10 +
+    ' 5.     CATEGORY UNI_NOT_DIGIT'#10' 7.     FAILURE'#10 +
+    ' 8: IN 4 (to 13)'#10'10.   CATEGORY UNI_NOT_DIGIT'#10 +
+    '12.   FAILURE'#10'13: NOT_LITERAL 0x61 ('#39'a'#39')'#10 +
+    '15. SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '24',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '[x'#240#144#144#128'-'#240#144#144#144']',
+    '',
+    '256',
+    'IN'#10'  LITERAL 120'#10'  RANGE (66560, 66576)'#10#10 +
+    ' 0. INFO 10 0b100 1 1 (to 11)'#10'      in'#10 +
+    ' 5.     LITERAL 0x78 ('#39'x'#39')'#10 +
+    ' 7.     RANGE 0x10400 0x10410 ('#39#240#144#144#128#39'-'#39#240 +
+    #144#144#144#39')'#10'10.     FAILURE'#10'11: IN 7 (to 19)'#10 +
+    '13.   LITERAL 0x78 ('#39'x'#39')'#10 +
+    '15.   RANGE 0x10400 0x10410 ('#39#240#144#144#128#39'-'#39#240 +
+    #144#144#144#39')'#10'18.   FAILURE'#10'19: SUCCESS'#10);
+  Golden('debug',
+    '(?=(?!'#240#144#144#128#207#131'\B))',
+    '',
+    '256',
+    'ASSERT 1'#10'  ASSERT_NOT 1'#10'    LITERAL 66560'#10 +
+    '    LITERAL 963'#10'    AT AT_NON_BOUNDARY'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: ASSERT 13 0 (to 19)'#10 +
+    ' 8.   ASSERT_NOT 9 0 (to 18)'#10'11.     LITERAL 0x10400 ('#39 +
+    #240#144#144#128#39')'#10'13.     LITERAL 0x3c3 ('#39#207#131#39 +
+    ')'#10'15.     AT NON_BOUNDARY'#10'17.     SUCCESS'#10 +
+    '18:   SUCCESS'#10'19: SUCCESS'#10);
+  Golden('debug',
+    '['#196#128'-'#200#128'x]\w\s',
+    '',
+    '256',
+    'IN'#10'  RANGE (256, 512)'#10'  LITERAL 120'#10'IN'#10 +
+    '  CATEGORY CATEGORY_WORD'#10'IN'#10'  CATEGORY CATEGORY_SPACE'#10 +
+    #10' 0. INFO 10 0b100 3 3 (to 11)'#10'      in'#10 +
+    ' 5.     RANGE 0x100 0x200 ('#39#196#128#39'-'#39#200#128#39')'#10 +
+    ' 8.     LITERAL 0x78 ('#39'x'#39')'#10'10.     FAILURE'#10 +
+    '11: IN 7 (to 19)'#10'13.   RANGE 0x100 0x200 ('#39#196#128#39'-' +
+    #39#200#128#39')'#10'16.   LITERAL 0x78 ('#39'x'#39')'#10 +
+    '18.   FAILURE'#10'19: IN 4 (to 24)'#10'21.   CATEGORY WORD'#10 +
+    '23.   FAILURE'#10'24: IN 4 (to 29)'#10'26.   CATEGORY SPACE'#10 +
+    '28.   FAILURE'#10'29: SUCCESS'#10);
+  Golden('debug',
+    '(?!|([a-z])|)',
+    '',
+    '18',
+    '1550 67c24b537f98f1985c2889c3d68350a5');
+  Golden('debug',
+    '\A\B\w',
+    '',
+    '0',
+    'AT AT_BEGINNING_STRING'#10'AT AT_NON_BOUNDARY'#10'IN'#10 +
+    '  CATEGORY CATEGORY_WORD'#10#10' 0. INFO 4 0b0 1 1 (to 5)'#10 +
+    ' 5: AT BEGINNING_STRING'#10' 7. AT UNI_NON_BOUNDARY'#10 +
+    ' 9. IN 4 (to 14)'#10'11.   CATEGORY UNI_WORD'#10'13.   FAILURE' +
+    #10'14: SUCCESS'#10);
+  Golden('debug',
+    '$'#196#176#39,
+    '',
+    '24',
+    'AT AT_END'#10'LITERAL 304'#10'LITERAL 39'#10#10 +
+    ' 0. INFO 4 0b0 2 2 (to 5)'#10' 5: AT END_LINE'#10 +
+    ' 7. LITERAL 0x130 ('#39#196#176#39')'#10' 9. LITERAL 0x27 ("'#39 +
+    '")'#10'11. SUCCESS'#10);
+  Golden('debug',
+    '((?<!(?:){2,5}+))',
+    '',
+    '258',
+    'SUBPATTERN 1 0 0'#10'  ASSERT_NOT -1'#10 +
+    '    POSSESSIVE_REPEAT 2 5'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: MARK 0'#10' 7. ASSERT_NOT 8 0 (to 16)'#10 +
+    '10.   POSSESSIVE_REPEAT 3 2 5 (to 14)'#10'14:   SUCCESS'#10 +
+    '15.   SUCCESS'#10'16: MARK 1'#10'18. SUCCESS'#10);
+  Golden('debug',
+    '(?P<n95>a'#195#159'['#196#128'-'#200#128'x])',
+    '',
+    '2',
+    '1482 222c7e727e029b6513d64819cf33e33f');
+  Golden('debug',
+    '',
+    '',
+    '2',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '((?-i:\B))\1',
+    '',
+    '16',
+    'SUBPATTERN 1 0 0'#10'  SUBPATTERN None 0 2'#10 +
+    '    AT AT_NON_BOUNDARY'#10'GROUPREF 1'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: MARK 0'#10 +
+    ' 7. AT UNI_NON_BOUNDARY'#10' 9. MARK 1'#10'11. GROUPREF 0'#10 +
+    '13. SUCCESS'#10);
+  Golden('debug',
+    '(?>(?:)*)',
+    '',
+    '8',
+    'ATOMIC_GROUP'#10'  MAX_REPEAT 0 MAXREPEAT'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: ATOMIC_GROUP 7 (to 13)'#10 +
+    ' 7.   REPEAT 3 0 MAXREPEAT (to 11)'#10'11:   MAX_UNTIL'#10 +
+    '12.   SUCCESS'#10'13: SUCCESS'#10);
+  Golden('debug',
+    '-[a-f0-9_]B',
+    '',
+    '272',
+    'LITERAL 45'#10'IN'#10'  RANGE (97, 102)'#10'  RANGE (48, 57)'#10 +
+    '  LITERAL 95'#10'LITERAL 66'#10#10' 0. INFO 8 0b1 3 3 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0x2d] ('#39'-'#39')'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x2d ('#39'-'#39')'#10 +
+    '11. IN 11 (to 23)'#10 +
+    '13.   CHARSET [0x00000000, 0x03ff0000, 0x80000000, 0x0000007' +
+    'e, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '22.   FAILURE'#10'23: LITERAL 0x42 ('#39'B'#39')'#10'25. SUCCESS' +
+    #10);
+  Golden('debug',
+    '(?!(?:'#195#169'))',
+    '',
+    '16',
+    'ASSERT_NOT 1'#10'  LITERAL 233'#10#10' 0. INFO 4 0b0 0 0 (to 5)' +
+    #10' 5: ASSERT_NOT 5 0 (to 11)'#10' 8.   LITERAL 0xe9 ('#39#195 +
+    #169#39')'#10'10.   SUCCESS'#10'11: SUCCESS'#10);
+  Golden('debug',
+    '['#206#177'-'#207#137'A-Z\s][aeiou'#196#129#196#131#200#133']a',
+    '',
+    '2',
+    '2918 710bbdf42955c643c3181d99f566236c');
+  Golden('debug',
+    '(?-i:)',
+    '',
+    '2',
+    'SUBPATTERN None 0 2'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10 +
+    '5: SUCCESS'#10);
+  Golden('debug',
+    'a',
+    '',
+    '0',
+    'LITERAL 97'#10#10' 0. INFO 8 0b11 1 1 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0x61] ('#39'a'#39')'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x61 ('#39'a'#39')'#10 +
+    '11. SUCCESS'#10);
+  Golden('debug',
+    '[a-f0-9_]',
+    '',
+    '0',
+    'IN'#10'  RANGE (97, 102)'#10'  RANGE (48, 57)'#10'  LITERAL 95' +
+    #10#10' 0. INFO 14 0b100 1 1 (to 15)'#10'      in'#10 +
+    ' 5.     CHARSET [0x00000000, 0x03ff0000, 0x80000000, 0x00000' +
+    '07e, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '14.     FAILURE'#10'15: IN 11 (to 27)'#10 +
+    '17.   CHARSET [0x00000000, 0x03ff0000, 0x80000000, 0x0000007' +
+    'e, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '26.   FAILURE'#10'27: SUCCESS'#10);
+  Golden('debug',
+    '('#39'[x'#240#144#144#128'-'#240#144#144#144'])',
+    '',
+    '8',
+    'SUBPATTERN 1 0 0'#10'  LITERAL 39'#10'  IN'#10'    LITERAL 120' +
+    #10'    RANGE (66560, 66576)'#10#10' 0. INFO 8 0b1 2 2 (to 9)'#10 +
+    '      prefix_skip 0'#10'      prefix [0x27] ("'#39'")'#10 +
+    '      overlap [0]'#10' 9: MARK 0'#10'11. LITERAL 0x27 ("'#39'")' +
+    #10'13. IN 7 (to 21)'#10'15.   LITERAL 0x78 ('#39'x'#39')'#10 +
+    '17.   RANGE 0x10400 0x10410 ('#39#240#144#144#128#39'-'#39#240 +
+    #144#144#144#39')'#10'20.   FAILURE'#10'21: MARK 1'#10 +
+    '23. SUCCESS'#10);
+  Golden('debug',
+    '(a['#206#177'-'#207#137'A-Z\s]['#206#177'-'#207#137 +
+    'A-Z\s])?(?(1)\Z|\D)',
+    '',
+    '10',
+    '3398 d8e4ef4c21be7ad9cc817f9dcc080896');
+  Golden('debug',
+    '(?<!(?:(?:\Z){2,5}+))',
+    '',
+    '0',
+    'ASSERT_NOT -1'#10'  POSSESSIVE_REPEAT 2 5'#10 +
+    '    AT AT_END_STRING'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: ASSERT_NOT 10 0 (to 16)'#10 +
+    ' 8.   POSSESSIVE_REPEAT 5 2 5 (to 14)'#10'12.     AT END_STRING' +
+    #10'14:   SUCCESS'#10'15.   SUCCESS'#10'16: SUCCESS'#10);
+  Golden('debug',
+    '(?:(?a:(?-i:7\s.)))*',
+    '',
+    '2',
+    'MAX_REPEAT 0 MAXREPEAT'#10'  SUBPATTERN None 256 0'#10 +
+    '    SUBPATTERN None 0 2'#10'      LITERAL 55'#10'      IN'#10 +
+    '        CATEGORY CATEGORY_SPACE'#10'      ANY None'#10#10 +
+    ' 0. INFO 4 0b0 0 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT 11 0 MAXREPEAT (to 17)'#10' 9.   LITERAL 0x37 ('#39'7' +
+    #39')'#10'11.   IN 4 (to 16)'#10'13.     CATEGORY SPACE'#10 +
+    '15.     FAILURE'#10'16:   ANY'#10'17: MAX_UNTIL'#10'18. SUCCESS' +
+    #10);
+  Golden('debug',
+    '(?-i:(?-i:\Da\n))',
+    '',
+    '264',
+    'SUBPATTERN None 0 2'#10'  SUBPATTERN None 0 2'#10'    IN'#10 +
+    '      CATEGORY CATEGORY_NOT_DIGIT'#10'    LITERAL 97'#10 +
+    '    LITERAL 10'#10#10' 0. INFO 7 0b100 3 3 (to 8)'#10'      in' +
+    #10' 5.     CATEGORY NOT_DIGIT'#10' 7.     FAILURE'#10 +
+    ' 8: IN 4 (to 13)'#10'10.   CATEGORY NOT_DIGIT'#10'12.   FAILURE' +
+    #10'13: LITERAL 0x61 ('#39'a'#39')'#10'15. LITERAL 0xa ('#39'\n' +
+    #39')'#10'17. SUCCESS'#10);
+  Golden('debug',
+    '(?i:\A[^'#226#130#172'-'#227#128#128'k])',
+    '',
+    '8',
+    '2190 43d45f63886f7155544be6f52c40df8f');
+  Golden('debug',
+    '([abc]'#195#169'[a-z])',
+    '',
+    '2',
+    '1437 a7bdba2761a7419194f42701b99c9c61');
+  Golden('debug',
+    '(?<![^'#226#130#172'-'#227#128#128'k])',
+    '',
+    '256',
+    'ASSERT_NOT -1'#10'  IN'#10'    NEGATE None'#10 +
+    '    RANGE (8364, 12288)'#10'    LITERAL 107'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: ASSERT_NOT 12 1 (to 18)'#10 +
+    ' 8.   IN 8 (to 17)'#10'10.     NEGATE'#10 +
+    '11.     RANGE 0x20ac 0x3000 ('#39#226#130#172#39'-'#39'\u3000'#39 +
+    ')'#10'14.     LITERAL 0x6b ('#39'k'#39')'#10'16.     FAILURE'#10 +
+    '17:   SUCCESS'#10'18: SUCCESS'#10);
+  Golden('debug',
+    '[a-f0-9_][^a]',
+    '',
+    '24',
+    'IN'#10'  RANGE (97, 102)'#10'  RANGE (48, 57)'#10'  LITERAL 95' +
+    #10'NOT_LITERAL 97'#10#10' 0. INFO 14 0b100 2 2 (to 15)'#10 +
+    '      in'#10 +
+    ' 5.     CHARSET [0x00000000, 0x03ff0000, 0x80000000, 0x00000' +
+    '07e, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '14.     FAILURE'#10'15: IN 11 (to 27)'#10 +
+    '17.   CHARSET [0x00000000, 0x03ff0000, 0x80000000, 0x0000007' +
+    'e, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '26.   FAILURE'#10'27: NOT_LITERAL 0x61 ('#39'a'#39')'#10 +
+    '29. SUCCESS'#10);
+  Golden('debug',
+    '\n\n[^a]',
+    '',
+    '8',
+    'LITERAL 10'#10'LITERAL 10'#10'NOT_LITERAL 97'#10#10 +
+    ' 0. INFO 10 0b1 3 3 (to 11)'#10'      prefix_skip 2'#10 +
+    '      prefix [0xa, 0xa] ('#39'\n\n'#39')'#10 +
+    '      overlap [0, 1]'#10'11: LITERAL 0xa ('#39'\n'#39')'#10 +
+    '13. LITERAL 0xa ('#39'\n'#39')'#10'15. NOT_LITERAL 0x61 ('#39'a' +
+    #39')'#10'17. SUCCESS'#10);
+  Golden('debug',
+    '(?a:(?:k)*)',
+    '',
+    '0',
+    'SUBPATTERN None 256 0'#10'  MAX_REPEAT 0 MAXREPEAT'#10 +
+    '    LITERAL 107'#10#10' 0. INFO 4 0b0 0 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT_ONE 6 0 MAXREPEAT (to 12)'#10' 9.   LITERAL 0x6b ('#39 +
+    'k'#39')'#10'11.   SUCCESS'#10'12: SUCCESS'#10);
+  Golden('debug',
+    '(?s:[^\W\d]'#207#131')',
+    '',
+    '26',
+    'SUBPATTERN None 16 0'#10'  IN'#10'    NEGATE None'#10 +
+    '    CATEGORY CATEGORY_NOT_WORD'#10'    CATEGORY CATEGORY_DIGIT' +
+    #10'  LITERAL 963'#10#10' 0. INFO 10 0b100 2 2 (to 11)'#10 +
+    '      in'#10' 5.     NEGATE'#10' 6.     CATEGORY UNI_NOT_WORD'#10 +
+    ' 8.     CATEGORY UNI_DIGIT'#10'10.     FAILURE'#10 +
+    '11: IN 7 (to 19)'#10'13.   NEGATE'#10 +
+    '14.   CATEGORY UNI_NOT_WORD'#10'16.   CATEGORY UNI_DIGIT'#10 +
+    '18.   FAILURE'#10'19: IN_UNI_IGNORE 6 (to 26)'#10 +
+    '21.   LITERAL 0x3c3 ('#39#207#131#39')'#10'23.   LITERAL 0x3c2 (' +
+    #39#207#130#39')'#10'25.   FAILURE'#10'26: SUCCESS'#10);
+  Golden('debug',
+    '(?!(?<!))',
+    '',
+    '0',
+    'ASSERT_NOT 1'#10'  ASSERT_NOT -1'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: ASSERT_NOT 7 0 (to 13)'#10 +
+    ' 8.   ASSERT_NOT 3 0 (to 12)'#10'11.     SUCCESS'#10 +
+    '12:   SUCCESS'#10'13: SUCCESS'#10);
+  Golden('debug',
+    '(?<![^'#226#130#172'-'#227#128#128'k][abc]||^'#207#131')',
+    '',
+    '258',
+    'error|look-behind requires fixed-width pattern');
+  Golden('debug',
+    '(?i:k)',
+    '',
+    '8',
+    'SUBPATTERN None 2 0'#10'  LITERAL 107'#10#10 +
+    '0. INFO 4 0b0 1 1 (to 5)'#10'5: LITERAL_UNI_IGNORE 0x6b ('#39'k' +
+    #39')'#10'7. SUCCESS'#10);
+  Golden('debug',
+    '((?:(?-i:7)){2,5}+)',
+    '',
+    '2',
+    'SUBPATTERN 1 0 0'#10'  POSSESSIVE_REPEAT 2 5'#10 +
+    '    SUBPATTERN None 0 2'#10'      LITERAL 55'#10#10 +
+    ' 0. INFO 4 0b0 2 5 (to 5)'#10' 5: MARK 0'#10 +
+    ' 7. POSSESSIVE_REPEAT_ONE 6 2 5 (to 14)'#10'11.   LITERAL 0x37 (' +
+    #39'7'#39')'#10'13.   SUCCESS'#10'14: MARK 1'#10'16. SUCCESS'#10);
+  Golden('debug',
+    '[a-f0-9_]',
+    '',
+    '16',
+    'IN'#10'  RANGE (97, 102)'#10'  RANGE (48, 57)'#10'  LITERAL 95' +
+    #10#10' 0. INFO 14 0b100 1 1 (to 15)'#10'      in'#10 +
+    ' 5.     CHARSET [0x00000000, 0x03ff0000, 0x80000000, 0x00000' +
+    '07e, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '14.     FAILURE'#10'15: IN 11 (to 27)'#10 +
+    '17.   CHARSET [0x00000000, 0x03ff0000, 0x80000000, 0x0000007' +
+    'e, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '26.   FAILURE'#10'27: SUCCESS'#10);
+  Golden('debug',
+    '(?:(?-i:))+?',
+    '',
+    '0',
+    'MIN_REPEAT 1 MAXREPEAT'#10'  SUBPATTERN None 0 2'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: REPEAT 3 1 MAXREPEAT (to 9)'#10 +
+    ' 9: MIN_UNTIL'#10'10. SUCCESS'#10);
+  Golden('debug',
+    '7'#195#169'\n',
+    '',
+    '24',
+    'LITERAL 55'#10'LITERAL 233'#10'LITERAL 10'#10#10 +
+    ' 0. INFO 12 0b11 3 3 (to 13)'#10'      prefix_skip 3'#10 +
+    '      prefix [0x37, 0xe9, 0xa] ('#39'7'#195#169'\n'#39')'#10 +
+    '      overlap [0, 0, 0]'#10'13: LITERAL 0x37 ('#39'7'#39')'#10 +
+    '15. LITERAL 0xe9 ('#39#195#169#39')'#10'17. LITERAL 0xa ('#39'\n' +
+    #39')'#10'19. SUCCESS'#10);
+  Golden('debug',
+    '[^\W\d]-a',
+    '',
+    '10',
+    'IN'#10'  NEGATE None'#10'  CATEGORY CATEGORY_NOT_WORD'#10 +
+    '  CATEGORY CATEGORY_DIGIT'#10'LITERAL 45'#10'LITERAL 97'#10#10 +
+    ' 0. INFO 10 0b100 3 3 (to 11)'#10'      in'#10' 5.     NEGATE'#10 +
+    ' 6.     CATEGORY UNI_NOT_WORD'#10' 8.     CATEGORY UNI_DIGIT'#10 +
+    '10.     FAILURE'#10'11: IN 7 (to 19)'#10'13.   NEGATE'#10 +
+    '14.   CATEGORY UNI_NOT_WORD'#10'16.   CATEGORY UNI_DIGIT'#10 +
+    '18.   FAILURE'#10'19: LITERAL 0x2d ('#39'-'#39')'#10 +
+    '21. LITERAL_UNI_IGNORE 0x61 ('#39'a'#39')'#10'23. SUCCESS'#10);
+  Golden('debug',
+    '[aeiou'#196#129#196#131#200#133']\B'#195#159,
+    '',
+    '256',
+    '2737 f25ccbe518d52a76dde4311dc7a695c4');
+  Golden('debug',
+    #207#131'\b'#195#159,
+    '',
+    '272',
+    'LITERAL 963'#10'AT AT_BOUNDARY'#10'LITERAL 223'#10#10 +
+    ' 0. INFO 8 0b1 2 2 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0x3c3] ('#39#207#131#39')'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0x3c3 ('#39#207#131#39')'#10'11. AT BOUNDARY'#10 +
+    '13. LITERAL 0xdf ('#39#195#159#39')'#10'15. SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '0',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    'a',
+    '',
+    '10',
+    'LITERAL 97'#10#10'0. INFO 4 0b0 1 1 (to 5)'#10 +
+    '5: LITERAL_UNI_IGNORE 0x61 ('#39'a'#39')'#10'7. SUCCESS'#10);
+  Golden('debug',
+    '^[a-z]',
+    '',
+    '16',
+    'AT AT_BEGINNING'#10'IN'#10'  RANGE (97, 122)'#10#10 +
+    ' 0. INFO 4 0b0 1 1 (to 5)'#10' 5: AT BEGINNING'#10 +
+    ' 7. IN 5 (to 13)'#10' 9.   RANGE 0x61 0x7a ('#39'a'#39'-'#39'z' +
+    #39')'#10'12.   FAILURE'#10'13: SUCCESS'#10);
+  Golden('debug',
+    '\s\\\s',
+    '',
+    '16',
+    'IN'#10'  CATEGORY CATEGORY_SPACE'#10'LITERAL 92'#10'IN'#10 +
+    '  CATEGORY CATEGORY_SPACE'#10#10' 0. INFO 7 0b100 3 3 (to 8)'#10 +
+    '      in'#10' 5.     CATEGORY UNI_SPACE'#10' 7.     FAILURE'#10 +
+    ' 8: IN 4 (to 13)'#10'10.   CATEGORY UNI_SPACE'#10'12.   FAILURE' +
+    #10'13: LITERAL 0x5c ('#39'\\'#39')'#10'15. IN 4 (to 20)'#10 +
+    '17.   CATEGORY UNI_SPACE'#10'19.   FAILURE'#10'20: SUCCESS'#10);
+  Golden('debug',
+    '[aeiou'#196#129#196#131#200#133'][x'#240#144#144#128'-'#240#144 +
+    #144#144']['#196#128'-'#200#128'x]',
+    '',
+    '2',
+    '2878 fe9967c2e361ec3e20d30477a109264c');
+  Golden('debug',
+    #207#131,
+    '',
+    '10',
+    'LITERAL 963'#10#10' 0. INFO 4 0b0 1 1 (to 5)'#10 +
+    ' 5: IN_UNI_IGNORE 6 (to 12)'#10' 7.   LITERAL 0x3c3 ('#39#207#131 +
+    #39')'#10' 9.   LITERAL 0x3c2 ('#39#207#130#39')'#10 +
+    '11.   FAILURE'#10'12: SUCCESS'#10);
+  Golden('debug',
+    '7[^'#226#130#172'-'#227#128#128'k]-',
+    '',
+    '10',
+    '2249 b1928cf77199198ae004c38055b09e0f');
+  Golden('debug',
+    '(?-i:(?=([a-f0-9_]['#206#177'-'#207#137'A-Z\s])))',
+    '',
+    '10',
+    'SUBPATTERN None 0 2'#10'  ASSERT 1'#10'    SUBPATTERN 1 0 0'#10 +
+    '      IN'#10'        RANGE (97, 102)'#10'        RANGE (48, 57)' +
+    #10'        LITERAL 95'#10'      IN'#10'        RANGE (945, 969)' +
+    #10'        RANGE (65, 90)'#10'        CATEGORY CATEGORY_SPACE'#10 +
+    #10' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: ASSERT 30 0 (to 36)'#10 +
+    ' 8.   MARK 0'#10'10.   IN 11 (to 22)'#10 +
+    '12.     CHARSET [0x00000000, 0x03ff0000, 0x80000000, 0x00000' +
+    '07e, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '21.     FAILURE'#10'22:   IN 10 (to 33)'#10 +
+    '24.     RANGE 0x3b1 0x3c9 ('#39#206#177#39'-'#39#207#137#39')'#10 +
+    '27.     RANGE 0x41 0x5a ('#39'A'#39'-'#39'Z'#39')'#10 +
+    '30.     CATEGORY UNI_SPACE'#10'32.     FAILURE'#10'33:   MARK 1' +
+    #10'35.   SUCCESS'#10'36: SUCCESS'#10);
+  Golden('debug',
+    #196#176'[x'#240#144#144#128'-'#240#144#144#144']',
+    '',
+    '0',
+    'LITERAL 304'#10'IN'#10'  LITERAL 120'#10'  RANGE (66560, 66576)' +
+    #10#10' 0. INFO 8 0b1 2 2 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0x130] ('#39#196#176#39')'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0x130 ('#39#196#176#39')'#10'11. IN 7 (to 19)'#10 +
+    '13.   LITERAL 0x78 ('#39'x'#39')'#10 +
+    '15.   RANGE 0x10400 0x10410 ('#39#240#144#144#128#39'-'#39#240 +
+    #144#144#144#39')'#10'18.   FAILURE'#10'19: SUCCESS'#10);
+  Golden('debug',
+    '(?>(?:'#240#144#144#128'\A))',
+    '',
+    '272',
+    'ATOMIC_GROUP'#10'  LITERAL 66560'#10'  AT AT_BEGINNING_STRING'#10 +
+    #10' 0. INFO 4 0b0 1 1 (to 5)'#10' 5: ATOMIC_GROUP 6 (to 12)'#10 +
+    ' 7.   LITERAL 0x10400 ('#39#240#144#144#128#39')'#10 +
+    ' 9.   AT BEGINNING_STRING'#10'11.   SUCCESS'#10'12: SUCCESS'#10);
+  Golden('debug',
+    '((?:[a-z])?)(?(1)(?:[aeiou13]B\w)+?)',
+    '',
+    '18',
+    '2927 1816dda6019b93c2f1392181a9a965c2');
+  Golden('debug',
+    '^',
+    '',
+    '0',
+    'AT AT_BEGINNING'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10 +
+    '5: AT BEGINNING'#10'7. SUCCESS'#10);
+  Golden('debug',
+    #207#131'\b',
+    '',
+    '18',
+    'LITERAL 963'#10'AT AT_BOUNDARY'#10#10' 0. INFO 4 0b0 1 1 (to 5)' +
+    #10' 5: IN_UNI_IGNORE 6 (to 12)'#10' 7.   LITERAL 0x3c3 ('#39#207 +
+    #131#39')'#10' 9.   LITERAL 0x3c2 ('#39#207#130#39')'#10 +
+    '11.   FAILURE'#10'12: AT UNI_BOUNDARY'#10'14. SUCCESS'#10);
+  Golden('debug',
+    '(?:7){3}',
+    '',
+    '2',
+    'MAX_REPEAT 3 3'#10'  LITERAL 55'#10#10' 0. INFO 4 0b0 3 3 (to 5)' +
+    #10' 5: REPEAT_ONE 6 3 3 (to 12)'#10' 9.   LITERAL 0x37 ('#39'7' +
+    #39')'#10'11.   SUCCESS'#10'12: SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '256',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '10',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    #39'\s',
+    '',
+    '24',
+    'LITERAL 39'#10'IN'#10'  CATEGORY CATEGORY_SPACE'#10#10 +
+    ' 0. INFO 8 0b1 2 2 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0x27] ("'#39'")'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0x27 ("'#39'")'#10'11. IN 4 (to 16)'#10 +
+    '13.   CATEGORY UNI_SPACE'#10'15.   FAILURE'#10'16: SUCCESS'#10);
+  Golden('debug',
+    '(?:)',
+    '',
+    '0',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '[^'#226#130#172'-'#227#128#128'k][a-z]'#196#176,
+    '',
+    '0',
+    'IN'#10'  NEGATE None'#10'  RANGE (8364, 12288)'#10'  LITERAL 107' +
+    #10'IN'#10'  RANGE (97, 122)'#10'LITERAL 304'#10#10 +
+    ' 0. INFO 11 0b100 3 3 (to 12)'#10'      in'#10' 5.     NEGATE'#10 +
+    ' 6.     RANGE 0x20ac 0x3000 ('#39#226#130#172#39'-'#39'\u3000'#39 +
+    ')'#10' 9.     LITERAL 0x6b ('#39'k'#39')'#10'11.     FAILURE'#10 +
+    '12: IN 8 (to 21)'#10'14.   NEGATE'#10 +
+    '15.   RANGE 0x20ac 0x3000 ('#39#226#130#172#39'-'#39'\u3000'#39 +
+    ')'#10'18.   LITERAL 0x6b ('#39'k'#39')'#10'20.   FAILURE'#10 +
+    '21: IN 5 (to 27)'#10'23.   RANGE 0x61 0x7a ('#39'a'#39'-'#39'z' +
+    #39')'#10'26.   FAILURE'#10'27: LITERAL 0x130 ('#39#196#176#39')' +
+    #10'29. SUCCESS'#10);
+  Golden('debug',
+    '((?:)*)',
+    '',
+    '2',
+    'SUBPATTERN 1 0 0'#10'  MAX_REPEAT 0 MAXREPEAT'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: MARK 0'#10 +
+    ' 7. REPEAT 3 0 MAXREPEAT (to 11)'#10'11: MAX_UNTIL'#10 +
+    '12. MARK 1'#10'14. SUCCESS'#10);
+  Golden('debug',
+    '(?:(?i:(?<![^\W\d]\n\n)))?',
+    '',
+    '8',
+    'MAX_REPEAT 0 1'#10'  SUBPATTERN None 2 0'#10'    ASSERT_NOT -1' +
+    #10'      IN'#10'        NEGATE None'#10 +
+    '        CATEGORY CATEGORY_NOT_WORD'#10 +
+    '        CATEGORY CATEGORY_DIGIT'#10'      LITERAL 10'#10 +
+    '      LITERAL 10'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: REPEAT 19 0 1 (to 25)'#10' 9.   ASSERT_NOT 15 3 (to 25)'#10 +
+    '12.     IN 7 (to 20)'#10'14.       NEGATE'#10 +
+    '15.       CATEGORY UNI_NOT_WORD'#10'17.       CATEGORY UNI_DIGIT' +
+    #10'19.       FAILURE'#10'20:     LITERAL 0xa ('#39'\n'#39')'#10 +
+    '22.     LITERAL 0xa ('#39'\n'#39')'#10'24.     SUCCESS'#10 +
+    '25: MAX_UNTIL'#10'26. SUCCESS'#10);
+  Golden('debug',
+    '((?<=(?!a\Z)))\1',
+    '',
+    '0',
+    'SUBPATTERN 1 0 0'#10'  ASSERT -1'#10'    ASSERT_NOT 1'#10 +
+    '      LITERAL 97'#10'      AT AT_END_STRING'#10'GROUPREF 1'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: MARK 0'#10 +
+    ' 7. ASSERT 11 0 (to 19)'#10'10.   ASSERT_NOT 7 0 (to 18)'#10 +
+    '13.     LITERAL 0x61 ('#39'a'#39')'#10'15.     AT END_STRING'#10 +
+    '17.     SUCCESS'#10'18:   SUCCESS'#10'19: MARK 1'#10 +
+    '21. GROUPREF 0'#10'23. SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '256',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '(?s:(?=))(?:'#196#176'\D)?[^a]Bk|',
+    '',
+    '2',
+    'BRANCH'#10'  SUBPATTERN None 16 0'#10'    ASSERT 1'#10 +
+    '  MAX_REPEAT 0 1'#10'    LITERAL 304'#10'    IN'#10 +
+    '      CATEGORY CATEGORY_NOT_DIGIT'#10'  NOT_LITERAL 97'#10 +
+    '  LITERAL 66'#10'  LITERAL 107'#10'OR'#10#10 +
+    ' 0. INFO 4 0b0 0 5 (to 5)'#10' 5: BRANCH 30 (to 36)'#10 +
+    ' 7.   ASSERT 3 0 (to 11)'#10'10.     SUCCESS'#10 +
+    '11:   REPEAT 15 0 1 (to 27)'#10'15.     IN_UNI_IGNORE 6 (to 22)' +
+    #10'17.       LITERAL 0x69 ('#39'i'#39')'#10 +
+    '19.       LITERAL 0x131 ('#39#196#177#39')'#10'21.       FAILURE' +
+    #10'22:     IN 4 (to 27)'#10'24.       CATEGORY UNI_NOT_DIGIT'#10 +
+    '26.       FAILURE'#10'27:   MAX_UNTIL'#10 +
+    '28.   NOT_LITERAL_UNI_IGNORE 0x61 ('#39'a'#39')'#10 +
+    '30.   LITERAL_UNI_IGNORE 0x62 ('#39'b'#39')'#10 +
+    '32.   LITERAL_UNI_IGNORE 0x6b ('#39'k'#39')'#10 +
+    '34.   JUMP 5 (to 40)'#10'36: branch 3 (to 39)'#10 +
+    '37.   JUMP 2 (to 40)'#10'39: FAILURE'#10'40: SUCCESS'#10);
+  Golden('debug',
+    '[^a]'#195#169,
+    '',
+    '10',
+    'NOT_LITERAL 97'#10'LITERAL 233'#10#10'0. INFO 4 0b0 2 2 (to 5)' +
+    #10'5: NOT_LITERAL_UNI_IGNORE 0x61 ('#39'a'#39')'#10 +
+    '7. LITERAL_UNI_IGNORE 0xe9 ('#39#195#169#39')'#10'9. SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '0',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '(?:(?='#196#176'))*',
+    '',
+    '0',
+    'MAX_REPEAT 0 MAXREPEAT'#10'  ASSERT 1'#10'    LITERAL 304'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: REPEAT 9 0 MAXREPEAT (to 15)' +
+    #10' 9.   ASSERT 5 0 (to 15)'#10'12.     LITERAL 0x130 ('#39#196 +
+    #176#39')'#10'14.     SUCCESS'#10'15: MAX_UNTIL'#10'16. SUCCESS' +
+    #10);
+  Golden('debug',
+    '\n'#195#159'[aeiou'#196#129#196#131#200#133']'#195#159,
+    '',
+    '10',
+    '1613 c3582ce485311a41ccedc8236d26d7b8');
+  Golden('debug',
+    'B',
+    '',
+    '2',
+    'LITERAL 66'#10#10'0. INFO 4 0b0 1 1 (to 5)'#10 +
+    '5: LITERAL_UNI_IGNORE 0x62 ('#39'b'#39')'#10'7. SUCCESS'#10);
+  Golden('debug',
+    '()(?(1)\n)',
+    '',
+    '24',
+    'SUBPATTERN 1 0 0'#10'GROUPREF_EXISTS 1'#10'  LITERAL 10'#10#10 +
+    ' 0. INFO 4 0b0 0 1 (to 5)'#10' 5: MARK 0'#10' 7. MARK 1'#10 +
+    ' 9. GROUPREF_EXISTS 0 4 (to 14)'#10'12. LITERAL 0xa ('#39'\n'#39 +
+    ')'#10'14: SUCCESS'#10);
+  Golden('debug',
+    '(?i:)',
+    '',
+    '18',
+    'SUBPATTERN None 2 0'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10 +
+    '5: SUCCESS'#10);
+  Golden('debug',
+    '(?a:[abc][a-z]\A'#195#159'[abc])',
+    '',
+    '0',
+    'SUBPATTERN None 256 0'#10'  IN'#10'    LITERAL 97'#10 +
+    '    LITERAL 98'#10'    LITERAL 99'#10'  IN'#10 +
+    '    RANGE (97, 122)'#10'  AT AT_BEGINNING_STRING'#10 +
+    '  LITERAL 223'#10'  IN'#10'    LITERAL 97'#10'    LITERAL 98'#10 +
+    '    LITERAL 99'#10#10' 0. INFO 8 0b100 4 4 (to 9)'#10'      in' +
+    #10' 5.     RANGE 0x61 0x63 ('#39'a'#39'-'#39'c'#39')'#10 +
+    ' 8.     FAILURE'#10' 9: IN 5 (to 15)'#10'11.   RANGE 0x61 0x63 (' +
+    #39'a'#39'-'#39'c'#39')'#10'14.   FAILURE'#10'15: IN 5 (to 21)'#10 +
+    '17.   RANGE 0x61 0x7a ('#39'a'#39'-'#39'z'#39')'#10 +
+    '20.   FAILURE'#10'21: AT BEGINNING_STRING'#10'23. LITERAL 0xdf (' +
+    #39#195#159#39')'#10'25. IN 5 (to 31)'#10'27.   RANGE 0x61 0x63 (' +
+    #39'a'#39'-'#39'c'#39')'#10'30.   FAILURE'#10'31: SUCCESS'#10);
+  Golden('debug',
+    #39,
+    '',
+    '8',
+    'LITERAL 39'#10#10' 0. INFO 8 0b11 1 1 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0x27] ("'#39'")'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x27 ("'#39'")'#10'11. SUCCESS' +
+    #10);
+  Golden('debug',
+    '(?a:)',
+    '',
+    '26',
+    'SUBPATTERN None 256 0'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10 +
+    '5: SUCCESS'#10);
+  Golden('debug',
+    #39'7',
+    '',
+    '0',
+    'LITERAL 39'#10'LITERAL 55'#10#10' 0. INFO 10 0b11 2 2 (to 11)'#10 +
+    '      prefix_skip 2'#10'      prefix [0x27, 0x37] ("'#39'7")'#10 +
+    '      overlap [0, 0]'#10'11: LITERAL 0x27 ("'#39'")'#10 +
+    '13. LITERAL 0x37 ('#39'7'#39')'#10'15. SUCCESS'#10);
+  Golden('debug',
+    #240#144#144#128'7[abc]',
+    '',
+    '0',
+    'LITERAL 66560'#10'LITERAL 55'#10'IN'#10'  LITERAL 97'#10 +
+    '  LITERAL 98'#10'  LITERAL 99'#10#10' 0. INFO 10 0b1 3 3 (to 11)' +
+    #10'      prefix_skip 2'#10'      prefix [0x10400, 0x37] ('#39#240 +
+    #144#144#128'7'#39')'#10'      overlap [0, 0]'#10 +
+    '11: LITERAL 0x10400 ('#39#240#144#144#128#39')'#10 +
+    '13. LITERAL 0x37 ('#39'7'#39')'#10'15. IN 5 (to 21)'#10 +
+    '17.   RANGE 0x61 0x63 ('#39'a'#39'-'#39'c'#39')'#10 +
+    '20.   FAILURE'#10'21: SUCCESS'#10);
+  Golden('debug',
+    '(?>(?<=[^\W\d]\D\A))',
+    '',
+    '2',
+    'ATOMIC_GROUP'#10'  ASSERT -1'#10'    IN'#10'      NEGATE None'#10 +
+    '      CATEGORY CATEGORY_NOT_WORD'#10 +
+    '      CATEGORY CATEGORY_DIGIT'#10'    IN'#10 +
+    '      CATEGORY CATEGORY_NOT_DIGIT'#10'    AT AT_BEGINNING_STRING' +
+    #10#10' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: ATOMIC_GROUP 21 (to 27)' +
+    #10' 7.   ASSERT 18 2 (to 26)'#10'10.     IN 7 (to 18)'#10 +
+    '12.       NEGATE'#10'13.       CATEGORY UNI_NOT_WORD'#10 +
+    '15.       CATEGORY UNI_DIGIT'#10'17.       FAILURE'#10 +
+    '18:     IN 4 (to 23)'#10'20.       CATEGORY UNI_NOT_DIGIT'#10 +
+    '22.       FAILURE'#10'23:     AT BEGINNING_STRING'#10 +
+    '25.     SUCCESS'#10'26:   SUCCESS'#10'27: SUCCESS'#10);
+  Golden('debug',
+    '-[^\W\d]',
+    '',
+    '10',
+    'LITERAL 45'#10'IN'#10'  NEGATE None'#10 +
+    '  CATEGORY CATEGORY_NOT_WORD'#10'  CATEGORY CATEGORY_DIGIT'#10#10 +
+    ' 0. INFO 8 0b1 2 2 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0x2d] ('#39'-'#39')'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0x2d ('#39'-'#39')'#10'11. IN 7 (to 19)'#10 +
+    '13.   NEGATE'#10'14.   CATEGORY UNI_NOT_WORD'#10 +
+    '16.   CATEGORY UNI_DIGIT'#10'18.   FAILURE'#10'19: SUCCESS'#10);
+  Golden('debug',
+    '(?:(?!)|\sa){2,5}+',
+    '',
+    '10',
+    'POSSESSIVE_REPEAT 2 5'#10'  BRANCH'#10'    ASSERT_NOT 1'#10'  OR' +
+    #10'    IN'#10'      CATEGORY CATEGORY_SPACE'#10'    LITERAL 97' +
+    #10#10' 0. INFO 4 0b0 0 10 (to 5)'#10 +
+    ' 5: POSSESSIVE_REPEAT 22 2 5 (to 28)'#10' 9.   BRANCH 7 (to 17)' +
+    #10'11.     ASSERT_NOT 3 0 (to 15)'#10'14.       SUCCESS'#10 +
+    '15:     JUMP 12 (to 28)'#10'17:   branch 10 (to 27)'#10 +
+    '18.     IN 4 (to 23)'#10'20.       CATEGORY UNI_SPACE'#10 +
+    '22.       FAILURE'#10'23:     LITERAL_UNI_IGNORE 0x61 ('#39'a'#39 +
+    ')'#10'25.     JUMP 2 (to 28)'#10'27:   FAILURE'#10'28: SUCCESS' +
+    #10'29. SUCCESS'#10);
+  Golden('debug',
+    '\ZB',
+    '',
+    '2',
+    'AT AT_END_STRING'#10'LITERAL 66'#10#10'0. INFO 4 0b0 1 1 (to 5)' +
+    #10'5: AT END_STRING'#10'7. LITERAL_UNI_IGNORE 0x62 ('#39'b'#39')' +
+    #10'9. SUCCESS'#10);
+  Golden('debug',
+    '(?i:\D)',
+    '',
+    '10',
+    'SUBPATTERN None 2 0'#10'  IN'#10'    CATEGORY CATEGORY_NOT_DIGIT' +
+    #10#10' 0. INFO 7 0b100 1 1 (to 8)'#10'      in'#10 +
+    ' 5.     CATEGORY UNI_NOT_DIGIT'#10' 7.     FAILURE'#10 +
+    ' 8: IN 4 (to 13)'#10'10.   CATEGORY UNI_NOT_DIGIT'#10 +
+    '12.   FAILURE'#10'13: SUCCESS'#10);
+  Golden('debug',
+    '(?a:'#39'\B[^a])',
+    '',
+    '16',
+    'SUBPATTERN None 256 0'#10'  LITERAL 39'#10'  AT AT_NON_BOUNDARY' +
+    #10'  NOT_LITERAL 97'#10#10' 0. INFO 8 0b1 2 2 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0x27] ("'#39'")'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x27 ("'#39'")'#10 +
+    '11. AT NON_BOUNDARY'#10'13. NOT_LITERAL 0x61 ('#39'a'#39')'#10 +
+    '15. SUCCESS'#10);
+  Golden('debug',
+    '[abc]k[aeiou13]',
+    '',
+    '10',
+    '1458 a9d2d9b1a5234da0ddfb5f66131e38ce');
+  Golden('debug',
+    '('#39'\n[^'#226#130#172'-'#227#128#128'k])?(?(1)|)',
+    '',
+    '0',
+    'MAX_REPEAT 0 1'#10'  SUBPATTERN 1 0 0'#10'    LITERAL 39'#10 +
+    '    LITERAL 10'#10'    IN'#10'      NEGATE None'#10 +
+    '      RANGE (8364, 12288)'#10'      LITERAL 107'#10 +
+    'GROUPREF_EXISTS 1'#10#10' 0. INFO 4 0b0 0 3 (to 5)'#10 +
+    ' 5: REPEAT 20 0 1 (to 26)'#10' 9.   MARK 0'#10 +
+    '11.   LITERAL 0x27 ("'#39'")'#10'13.   LITERAL 0xa ('#39'\n'#39 +
+    ')'#10'15.   IN 8 (to 24)'#10'17.     NEGATE'#10 +
+    '18.     RANGE 0x20ac 0x3000 ('#39#226#130#172#39'-'#39'\u3000'#39 +
+    ')'#10'21.     LITERAL 0x6b ('#39'k'#39')'#10'23.     FAILURE'#10 +
+    '24:   MARK 1'#10'26: MAX_UNTIL'#10 +
+    '27. GROUPREF_EXISTS 0 2 (to 30)'#10'30: SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '10',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '(?!\\\B\B['#206#177'-'#207#137'A-Z\s])',
+    '',
+    '258',
+    'ASSERT_NOT 1'#10'  LITERAL 92'#10'  AT AT_NON_BOUNDARY'#10 +
+    '  AT AT_NON_BOUNDARY'#10'  IN'#10'    RANGE (945, 969)'#10 +
+    '    RANGE (65, 90)'#10'    CATEGORY CATEGORY_SPACE'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: ASSERT_NOT 20 0 (to 26)'#10 +
+    ' 8.   LITERAL 0x5c ('#39'\\'#39')'#10'10.   AT NON_BOUNDARY'#10 +
+    '12.   AT NON_BOUNDARY'#10'14.   IN_IGNORE 10 (to 25)'#10 +
+    '16.     RANGE 0x61 0x7a ('#39'a'#39'-'#39'z'#39')'#10 +
+    '19.     RANGE 0x3b1 0x3c9 ('#39#206#177#39'-'#39#207#137#39')'#10 +
+    '22.     CATEGORY SPACE'#10'24.     FAILURE'#10'25:   SUCCESS'#10 +
+    '26: SUCCESS'#10);
+  Golden('debug',
+    'a-',
+    '',
+    '0',
+    'LITERAL 97'#10'LITERAL 45'#10#10' 0. INFO 10 0b11 2 2 (to 11)'#10 +
+    '      prefix_skip 2'#10'      prefix [0x61, 0x2d] ('#39'a-'#39')' +
+    #10'      overlap [0, 0]'#10'11: LITERAL 0x61 ('#39'a'#39')'#10 +
+    '13. LITERAL 0x2d ('#39'-'#39')'#10'15. SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '258',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '((?<!))\1',
+    '',
+    '0',
+    'SUBPATTERN 1 0 0'#10'  ASSERT_NOT -1'#10'GROUPREF 1'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: MARK 0'#10 +
+    ' 7. ASSERT_NOT 3 0 (to 11)'#10'10.   SUCCESS'#10'11: MARK 1'#10 +
+    '13. GROUPREF 0'#10'15. SUCCESS'#10);
+  Golden('debug',
+    '(?:(?i:\Z[^a]))',
+    '',
+    '0',
+    'SUBPATTERN None 2 0'#10'  AT AT_END_STRING'#10'  NOT_LITERAL 97' +
+    #10#10'0. INFO 4 0b0 1 1 (to 5)'#10'5: AT END_STRING'#10 +
+    '7. NOT_LITERAL_UNI_IGNORE 0x61 ('#39'a'#39')'#10'9. SUCCESS'#10);
+  Golden('debug',
+    '(.'#195#169'\B)?(?(1)[a-z]|'#39'\D)',
+    '',
+    '16',
+    'MAX_REPEAT 0 1'#10'  SUBPATTERN 1 0 0'#10'    ANY None'#10 +
+    '    LITERAL 233'#10'    AT AT_NON_BOUNDARY'#10'GROUPREF_EXISTS 1' +
+    #10'  IN'#10'    RANGE (97, 122)'#10'ELSE'#10'  LITERAL 39'#10 +
+    '  IN'#10'    CATEGORY CATEGORY_NOT_DIGIT'#10#10 +
+    ' 0. INFO 4 0b0 1 4 (to 5)'#10' 5: REPEAT 12 0 1 (to 18)'#10 +
+    ' 9.   MARK 0'#10'11.   ANY_ALL'#10'12.   LITERAL 0xe9 ('#39#195 +
+    #169#39')'#10'14.   AT UNI_NON_BOUNDARY'#10'16.   MARK 1'#10 +
+    '18: MAX_UNTIL'#10'19. GROUPREF_EXISTS 0 10 (to 30)'#10 +
+    '22. IN 5 (to 28)'#10'24.   RANGE 0x61 0x7a ('#39'a'#39'-'#39'z' +
+    #39')'#10'27.   FAILURE'#10'28: JUMP 8 (to 37)'#10 +
+    '30: LITERAL 0x27 ("'#39'")'#10'32. IN 4 (to 37)'#10 +
+    '34.   CATEGORY UNI_NOT_DIGIT'#10'36.   FAILURE'#10'37: SUCCESS' +
+    #10);
+  Golden('debug',
+    '[a-f0-9_]',
+    '',
+    '0',
+    'IN'#10'  RANGE (97, 102)'#10'  RANGE (48, 57)'#10'  LITERAL 95' +
+    #10#10' 0. INFO 14 0b100 1 1 (to 15)'#10'      in'#10 +
+    ' 5.     CHARSET [0x00000000, 0x03ff0000, 0x80000000, 0x00000' +
+    '07e, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '14.     FAILURE'#10'15: IN 11 (to 27)'#10 +
+    '17.   CHARSET [0x00000000, 0x03ff0000, 0x80000000, 0x0000007' +
+    'e, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '26.   FAILURE'#10'27: SUCCESS'#10);
+  Golden('debug',
+    '[aeiou13][a-f0-9_][aeiou13]',
+    '',
+    '16',
+    '857 57afacf8c13062b5842c4cfa577380d6');
+  Golden('debug',
+    'k',
+    '',
+    '280',
+    'LITERAL 107'#10#10' 0. INFO 8 0b11 1 1 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0x6b] ('#39'k'#39')'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x6b ('#39'k'#39')'#10 +
+    '11. SUCCESS'#10);
+  Golden('debug',
+    '(?:(?P<n72>)(?i:[aeiou13][x'#240#144#144#128'-'#240#144#144#144 +
+    '])){2,5}+',
+    '',
+    '0',
+    '1668 fd5f9f4d23db175caea27099d04168db');
+  Golden('debug',
+    '(?:[a-z]|\B|){3}',
+    '',
+    '258',
+    'MAX_REPEAT 3 3'#10'  BRANCH'#10'    IN'#10'      RANGE (97, 122)' +
+    #10'  OR'#10'    AT AT_NON_BOUNDARY'#10'  OR'#10#10 +
+    ' 0. INFO 4 0b0 0 3 (to 5)'#10' 5: REPEAT 22 3 3 (to 28)'#10 +
+    ' 9.   BRANCH 9 (to 19)'#10'11.     IN_IGNORE 5 (to 17)'#10 +
+    '13.       RANGE 0x61 0x7a ('#39'a'#39'-'#39'z'#39')'#10 +
+    '16.       FAILURE'#10'17:     JUMP 10 (to 28)'#10 +
+    '19:   branch 5 (to 24)'#10'20.     AT NON_BOUNDARY'#10 +
+    '22.     JUMP 5 (to 28)'#10'24:   branch 3 (to 27)'#10 +
+    '25.     JUMP 2 (to 28)'#10'27:   FAILURE'#10'28: MAX_UNTIL'#10 +
+    '29. SUCCESS'#10);
+  Golden('debug',
+    '(?i:(?=B\w|[^\W\d]))',
+    '',
+    '256',
+    'SUBPATTERN None 2 0'#10'  ASSERT 1'#10'    BRANCH'#10 +
+    '      LITERAL 66'#10'      IN'#10'        CATEGORY CATEGORY_WORD' +
+    #10'    OR'#10'      IN'#10'        NEGATE None'#10 +
+    '        CATEGORY CATEGORY_NOT_WORD'#10 +
+    '        CATEGORY CATEGORY_DIGIT'#10#10' 0. INFO 4 0b0 0 0 (to 5)' +
+    #10' 5: ASSERT 26 0 (to 32)'#10' 8.   BRANCH 10 (to 19)'#10 +
+    '10.     LITERAL_IGNORE 0x62 ('#39'b'#39')'#10 +
+    '12.     IN 4 (to 17)'#10'14.       CATEGORY WORD'#10 +
+    '16.       FAILURE'#10'17:     JUMP 13 (to 31)'#10 +
+    '19:   branch 11 (to 30)'#10'20.     IN 7 (to 28)'#10 +
+    '22.       NEGATE'#10'23.       CATEGORY NOT_WORD'#10 +
+    '25.       CATEGORY DIGIT'#10'27.       FAILURE'#10 +
+    '28:     JUMP 2 (to 31)'#10'30:   FAILURE'#10'31:   SUCCESS'#10 +
+    '32: SUCCESS'#10);
+  Golden('debug',
+    '[^\W\d]B',
+    '',
+    '0',
+    'IN'#10'  NEGATE None'#10'  CATEGORY CATEGORY_NOT_WORD'#10 +
+    '  CATEGORY CATEGORY_DIGIT'#10'LITERAL 66'#10#10 +
+    ' 0. INFO 10 0b100 2 2 (to 11)'#10'      in'#10' 5.     NEGATE'#10 +
+    ' 6.     CATEGORY UNI_NOT_WORD'#10' 8.     CATEGORY UNI_DIGIT'#10 +
+    '10.     FAILURE'#10'11: IN 7 (to 19)'#10'13.   NEGATE'#10 +
+    '14.   CATEGORY UNI_NOT_WORD'#10'16.   CATEGORY UNI_DIGIT'#10 +
+    '18.   FAILURE'#10'19: LITERAL 0x42 ('#39'B'#39')'#10'21. SUCCESS' +
+    #10);
+  Golden('debug',
+    '(?a:(?i:(?:[aeiou'#196#129#196#131#200#133']^[^\W\d]){2,5}+))',
+    '',
+    '2',
+    '1846 ede607b0cc742ae8063bab71f4b13f5e');
+  Golden('debug',
+    '(?:)?',
+    '',
+    '256',
+    'MAX_REPEAT 0 1'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: REPEAT 3 0 1 (to 9)'#10' 9: MAX_UNTIL'#10'10. SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '24',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '\\',
+    '',
+    '2',
+    'LITERAL 92'#10#10' 0. INFO 8 0b11 1 1 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0x5c] ('#39'\\'#39')'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x5c ('#39'\\'#39')'#10 +
+    '11. SUCCESS'#10);
+  Golden('debug',
+    #195#169'\w',
+    '',
+    '256',
+    'LITERAL 233'#10'IN'#10'  CATEGORY CATEGORY_WORD'#10#10 +
+    ' 0. INFO 8 0b1 2 2 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0xe9] ('#39#195#169#39')'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0xe9 ('#39#195#169#39')'#10'11. IN 4 (to 16)'#10 +
+    '13.   CATEGORY WORD'#10'15.   FAILURE'#10'16: SUCCESS'#10);
+  Golden('debug',
+    '\w\B',
+    '',
+    '2',
+    'IN'#10'  CATEGORY CATEGORY_WORD'#10'AT AT_NON_BOUNDARY'#10#10 +
+    ' 0. INFO 7 0b100 1 1 (to 8)'#10'      in'#10 +
+    ' 5.     CATEGORY UNI_WORD'#10' 7.     FAILURE'#10 +
+    ' 8: IN 4 (to 13)'#10'10.   CATEGORY UNI_WORD'#10'12.   FAILURE' +
+    #10'13: AT UNI_NON_BOUNDARY'#10'15. SUCCESS'#10);
+  Golden('debug',
+    #240#144#144#128'\A\s\D[aeiou'#196#129#196#131#200#133']a-'#196 +
+    #176,
+    '',
+    '2',
+    '1894 24966f1521f53f42c069c257ab18f243');
+  Golden('debug',
+    '',
+    '',
+    '0',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '((?P<n0>\D))\1',
+    '',
+    '2',
+    'SUBPATTERN 1 0 0'#10'  SUBPATTERN 2 0 0'#10'    IN'#10 +
+    '      CATEGORY CATEGORY_NOT_DIGIT'#10'GROUPREF 1'#10#10 +
+    ' 0. INFO 7 0b100 2 2 (to 8)'#10'      in'#10 +
+    ' 5.     CATEGORY UNI_NOT_DIGIT'#10' 7.     FAILURE'#10 +
+    ' 8: MARK 0'#10'10. MARK 2'#10'12. IN 4 (to 17)'#10 +
+    '14.   CATEGORY UNI_NOT_DIGIT'#10'16.   FAILURE'#10'17: MARK 3'#10 +
+    '19. MARK 1'#10'21. GROUPREF_UNI_IGNORE 0'#10'23. SUCCESS'#10);
+  Golden('debug',
+    '(?a:||(?a:'#195#169')|(?!['#206#177'-'#207#137'A-Z\s].[^a]))',
+    '',
+    '2',
+    '724 78a45ed36f88a6ceabefcee69653ddac');
+  Golden('debug',
+    '(?>\Z)',
+    '',
+    '8',
+    'ATOMIC_GROUP'#10'  AT AT_END_STRING'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: ATOMIC_GROUP 4 (to 10)'#10 +
+    ' 7.   AT END_STRING'#10' 9.   SUCCESS'#10'10: SUCCESS'#10);
+  Golden('debug',
+    '(?a:\B\s)',
+    '',
+    '0',
+    'SUBPATTERN None 256 0'#10'  AT AT_NON_BOUNDARY'#10'  IN'#10 +
+    '    CATEGORY CATEGORY_SPACE'#10#10' 0. INFO 4 0b0 1 1 (to 5)'#10 +
+    ' 5: AT NON_BOUNDARY'#10' 7. IN 4 (to 12)'#10 +
+    ' 9.   CATEGORY SPACE'#10'11.   FAILURE'#10'12: SUCCESS'#10);
+  Golden('debug',
+    #196#176'\B',
+    '',
+    '274',
+    'LITERAL 304'#10'AT AT_NON_BOUNDARY'#10#10 +
+    ' 0. INFO 8 0b1 1 1 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0x130] ('#39#196#176#39')'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0x130 ('#39#196#176#39')'#10'11. AT NON_BOUNDARY'#10 +
+    '13. SUCCESS'#10);
+end;
+
+procedure RunReGoldens10;
+begin
+  Golden('debug',
+    '',
+    '',
+    '258',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '\\[^a]B',
+    '',
+    '0',
+    'LITERAL 92'#10'NOT_LITERAL 97'#10'LITERAL 66'#10#10 +
+    ' 0. INFO 8 0b1 3 3 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0x5c] ('#39'\\'#39')'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0x5c ('#39'\\'#39')'#10'11. NOT_LITERAL 0x61 ('#39'a' +
+    #39')'#10'13. LITERAL 0x42 ('#39'B'#39')'#10'15. SUCCESS'#10);
+  Golden('debug',
+    #195#159'['#206#177'-'#207#137'A-Z\s]',
+    '',
+    '10',
+    '1546 8ed57e8d588282530c982469bc780709');
+  Golden('debug',
+    '[a-z]\w',
+    '',
+    '0',
+    'IN'#10'  RANGE (97, 122)'#10'IN'#10'  CATEGORY CATEGORY_WORD'#10 +
+    #10' 0. INFO 8 0b100 2 2 (to 9)'#10'      in'#10 +
+    ' 5.     RANGE 0x61 0x7a ('#39'a'#39'-'#39'z'#39')'#10 +
+    ' 8.     FAILURE'#10' 9: IN 5 (to 15)'#10'11.   RANGE 0x61 0x7a (' +
+    #39'a'#39'-'#39'z'#39')'#10'14.   FAILURE'#10'15: IN 4 (to 20)'#10 +
+    '17.   CATEGORY UNI_WORD'#10'19.   FAILURE'#10'20: SUCCESS'#10);
+  Golden('debug',
+    '(?:(?!))+?',
+    '',
+    '0',
+    'MIN_REPEAT 1 MAXREPEAT'#10'  ASSERT_NOT 1'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: REPEAT 7 1 MAXREPEAT (to 13)' +
+    #10' 9.   ASSERT_NOT 3 0 (to 13)'#10'12.     SUCCESS'#10 +
+    '13: MIN_UNTIL'#10'14. SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '266',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '\w',
+    '',
+    '256',
+    'IN'#10'  CATEGORY CATEGORY_WORD'#10#10 +
+    ' 0. INFO 7 0b100 1 1 (to 8)'#10'      in'#10 +
+    ' 5.     CATEGORY WORD'#10' 7.     FAILURE'#10' 8: IN 4 (to 13)' +
+    #10'10.   CATEGORY WORD'#10'12.   FAILURE'#10'13: SUCCESS'#10);
+  Golden('debug',
+    '[^a]',
+    '',
+    '0',
+    'NOT_LITERAL 97'#10#10'0. INFO 4 0b0 1 1 (to 5)'#10 +
+    '5: NOT_LITERAL 0x61 ('#39'a'#39')'#10'7. SUCCESS'#10);
+  Golden('debug',
+    '\w[^'#226#130#172'-'#227#128#128'k]',
+    '',
+    '258',
+    'IN'#10'  CATEGORY CATEGORY_WORD'#10'IN'#10'  NEGATE None'#10 +
+    '  RANGE (8364, 12288)'#10'  LITERAL 107'#10#10 +
+    ' 0. INFO 7 0b100 2 2 (to 8)'#10'      in'#10 +
+    ' 5.     CATEGORY WORD'#10' 7.     FAILURE'#10' 8: IN 4 (to 13)' +
+    #10'10.   CATEGORY WORD'#10'12.   FAILURE'#10 +
+    '13: IN_IGNORE 8 (to 22)'#10'15.   NEGATE'#10 +
+    '16.   LITERAL 0x6b ('#39'k'#39')'#10'18.   RANGE 0x20ac 0x3000 (' +
+    #39#226#130#172#39'-'#39'\u3000'#39')'#10'21.   FAILURE'#10 +
+    '22: SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '16',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '(?i:)',
+    '',
+    '26',
+    'SUBPATTERN None 2 0'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10 +
+    '5: SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '10',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '(?a:)((?:[a-z])?)\1(?:(?:-[aeiou'#196#129#196#131#200#133 +
+    ']$){3})+?',
+    '',
+    '8',
+    '1948 2a2285650d76709a20e589d095d29df8');
+  Golden('debug',
+    '(?<!(?:['#206#177'-'#207#137'A-Z\s])?)',
+    '',
+    '10',
+    'error|look-behind requires fixed-width pattern');
+  Golden('debug',
+    '(?:-[^a]){3}',
+    '',
+    '256',
+    'MAX_REPEAT 3 3'#10'  LITERAL 45'#10'  NOT_LITERAL 97'#10#10 +
+    ' 0. INFO 4 0b0 6 6 (to 5)'#10' 5: REPEAT 7 3 3 (to 13)'#10 +
+    ' 9.   LITERAL 0x2d ('#39'-'#39')'#10'11.   NOT_LITERAL 0x61 ('#39 +
+    'a'#39')'#10'13: MAX_UNTIL'#10'14. SUCCESS'#10);
+  Golden('debug',
+    '(?:(?P<n64>7))',
+    '',
+    '256',
+    'SUBPATTERN 1 0 0'#10'  LITERAL 55'#10#10 +
+    ' 0. INFO 8 0b1 1 1 (to 9)'#10'      prefix_skip 0'#10 +
+    '      prefix [0x37] ('#39'7'#39')'#10'      overlap [0]'#10 +
+    ' 9: MARK 0'#10'11. LITERAL 0x37 ('#39'7'#39')'#10'13. MARK 1'#10 +
+    '15. SUCCESS'#10);
+  Golden('debug',
+    '(?:)*',
+    '',
+    '2',
+    'MAX_REPEAT 0 MAXREPEAT'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: REPEAT 3 0 MAXREPEAT (to 9)'#10' 9: MAX_UNTIL'#10 +
+    '10. SUCCESS'#10);
+  Golden('debug',
+    '(?:k[abc]B)',
+    '',
+    '0',
+    'LITERAL 107'#10'IN'#10'  LITERAL 97'#10'  LITERAL 98'#10 +
+    '  LITERAL 99'#10'LITERAL 66'#10#10' 0. INFO 8 0b1 3 3 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0x6b] ('#39'k'#39')'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x6b ('#39'k'#39')'#10 +
+    '11. IN 5 (to 17)'#10'13.   RANGE 0x61 0x63 ('#39'a'#39'-'#39'c' +
+    #39')'#10'16.   FAILURE'#10'17: LITERAL 0x42 ('#39'B'#39')'#10 +
+    '19. SUCCESS'#10);
+  Golden('debug',
+    '([^a]'#195#169')(?(1)['#196#128'-'#200#128'x]7[a-f0-9_])['#196 +
+    #128'-'#200#128'x]'#207#131'\A7$\b(\Z\\a)\1',
+    '',
+    '256',
+    '1057 e4487b5badfb53695896a3614a506a4e');
+  Golden('debug',
+    '(?:^a\b)',
+    '',
+    '0',
+    'AT AT_BEGINNING'#10'LITERAL 97'#10'AT AT_BOUNDARY'#10#10 +
+    ' 0. INFO 4 0b0 1 1 (to 5)'#10' 5: AT BEGINNING'#10 +
+    ' 7. LITERAL 0x61 ('#39'a'#39')'#10' 9. AT UNI_BOUNDARY'#10 +
+    '11. SUCCESS'#10);
+  Golden('debug',
+    '[^\W\d]a['#206#177'-'#207#137'A-Z\s]|'#196#176,
+    '',
+    '2',
+    '2006 764499c51aea23ae79c0e5d023bf4b44');
+  Golden('debug',
+    '\B'#39,
+    '',
+    '0',
+    'AT AT_NON_BOUNDARY'#10'LITERAL 39'#10#10 +
+    '0. INFO 4 0b0 1 1 (to 5)'#10'5: AT UNI_NON_BOUNDARY'#10 +
+    '7. LITERAL 0x27 ("'#39'")'#10'9. SUCCESS'#10);
+  Golden('debug',
+    '(?i:B\Z)',
+    '',
+    '256',
+    'SUBPATTERN None 2 0'#10'  LITERAL 66'#10'  AT AT_END_STRING'#10 +
+    #10'0. INFO 4 0b0 1 1 (to 5)'#10'5: LITERAL_IGNORE 0x62 ('#39'b' +
+    #39')'#10'7. AT END_STRING'#10'9. SUCCESS'#10);
+  Golden('debug',
+    '(?:'#195#169')',
+    '',
+    '0',
+    'LITERAL 233'#10#10' 0. INFO 8 0b11 1 1 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0xe9] ('#39#195#169#39')' +
+    #10'      overlap [0]'#10' 9: LITERAL 0xe9 ('#39#195#169#39')'#10 +
+    '11. SUCCESS'#10);
+  Golden('debug',
+    '\b\w',
+    '',
+    '0',
+    'AT AT_BOUNDARY'#10'IN'#10'  CATEGORY CATEGORY_WORD'#10#10 +
+    ' 0. INFO 4 0b0 1 1 (to 5)'#10' 5: AT UNI_BOUNDARY'#10 +
+    ' 7. IN 4 (to 12)'#10' 9.   CATEGORY UNI_WORD'#10'11.   FAILURE' +
+    #10'12: SUCCESS'#10);
+  Golden('debug',
+    '(?:(?i:(?:)?))?',
+    '',
+    '8',
+    'MAX_REPEAT 0 1'#10'  SUBPATTERN None 2 0'#10'    MAX_REPEAT 0 1' +
+    #10#10' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: REPEAT 8 0 1 (to 14)'#10 +
+    ' 9.   REPEAT 3 0 1 (to 13)'#10'13:   MAX_UNTIL'#10'14: MAX_UNTIL' +
+    #10'15. SUCCESS'#10);
+  Golden('debug',
+    '(?>((['#196#128'-'#200#128'x]\s)(?(1)[^\W\d]'#195#159 +
+    '\s))?(?(1)()?(?(1)'#196#176'-|[x'#240#144#144#128'-'#240#144#144 +
+    #144']'#207#131')|(?:'#196#176#207#131')))',
+    '',
+    '2',
+    '3241 c1feb03f6c9406119bb4eb67af9e427e');
+  Golden('debug',
+    '((?<=[a-z]))(?(1)(?P<n77>(?:\w)?))',
+    '',
+    '2',
+    '1595 42ccf5ca428ad8b9c02d9fe5d9d24814');
+  Golden('debug',
+    '(7[x'#240#144#144#128'-'#240#144#144#144'])(?(1)[a-f0-9_])',
+    '',
+    '0',
+    'SUBPATTERN 1 0 0'#10'  LITERAL 55'#10'  IN'#10'    LITERAL 120' +
+    #10'    RANGE (66560, 66576)'#10'GROUPREF_EXISTS 1'#10'  IN'#10 +
+    '    RANGE (97, 102)'#10'    RANGE (48, 57)'#10'    LITERAL 95'#10 +
+    #10' 0. INFO 8 0b1 2 3 (to 9)'#10'      prefix_skip 0'#10 +
+    '      prefix [0x37] ('#39'7'#39')'#10'      overlap [0]'#10 +
+    ' 9: MARK 0'#10'11. LITERAL 0x37 ('#39'7'#39')'#10 +
+    '13. IN 7 (to 21)'#10'15.   LITERAL 0x78 ('#39'x'#39')'#10 +
+    '17.   RANGE 0x10400 0x10410 ('#39#240#144#144#128#39'-'#39#240 +
+    #144#144#144#39')'#10'20.   FAILURE'#10'21: MARK 1'#10 +
+    '23. GROUPREF_EXISTS 0 14 (to 38)'#10'26. IN 11 (to 38)'#10 +
+    '28.   CHARSET [0x00000000, 0x03ff0000, 0x80000000, 0x0000007' +
+    'e, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '37.   FAILURE'#10'38: SUCCESS'#10);
+  Golden('debug',
+    '(?!)',
+    '',
+    '0',
+    'ASSERT_NOT 1'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10 +
+    '5: ASSERT_NOT 3 0 (to 9)'#10'8.   SUCCESS'#10'9: SUCCESS'#10);
+  Golden('debug',
+    '\D\s\n',
+    '',
+    '26',
+    'IN'#10'  CATEGORY CATEGORY_NOT_DIGIT'#10'IN'#10 +
+    '  CATEGORY CATEGORY_SPACE'#10'LITERAL 10'#10#10 +
+    ' 0. INFO 7 0b100 3 3 (to 8)'#10'      in'#10 +
+    ' 5.     CATEGORY UNI_NOT_DIGIT'#10' 7.     FAILURE'#10 +
+    ' 8: IN 4 (to 13)'#10'10.   CATEGORY UNI_NOT_DIGIT'#10 +
+    '12.   FAILURE'#10'13: IN 4 (to 18)'#10'15.   CATEGORY UNI_SPACE' +
+    #10'17.   FAILURE'#10'18: LITERAL 0xa ('#39'\n'#39')'#10 +
+    '20. SUCCESS'#10);
+  Golden('debug',
+    '(?:(?:(?s:[^a])){3})*',
+    '',
+    '256',
+    'MAX_REPEAT 0 MAXREPEAT'#10'  MAX_REPEAT 3 3'#10 +
+    '    SUBPATTERN None 16 0'#10'      NOT_LITERAL 97'#10#10 +
+    ' 0. INFO 4 0b0 0 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT 10 0 MAXREPEAT (to 16)'#10 +
+    ' 9.   REPEAT_ONE 6 3 3 (to 16)'#10'13.     NOT_LITERAL 0x61 ('#39 +
+    'a'#39')'#10'15.     SUCCESS'#10'16: MAX_UNTIL'#10'17. SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '2',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '\n\Z',
+    '',
+    '8',
+    'LITERAL 10'#10'AT AT_END_STRING'#10#10' 0. INFO 8 0b1 1 1 (to 9)' +
+    #10'      prefix_skip 1'#10'      prefix [0xa] ('#39'\n'#39')'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0xa ('#39'\n'#39')'#10 +
+    '11. AT END_STRING'#10'13. SUCCESS'#10);
+  Golden('debug',
+    '(?:[^a][a-z])?',
+    '',
+    '24',
+    'MAX_REPEAT 0 1'#10'  NOT_LITERAL 97'#10'  IN'#10 +
+    '    RANGE (97, 122)'#10#10' 0. INFO 4 0b0 0 2 (to 5)'#10 +
+    ' 5: REPEAT 11 0 1 (to 17)'#10' 9.   NOT_LITERAL 0x61 ('#39'a'#39 +
+    ')'#10'11.   IN 5 (to 17)'#10'13.     RANGE 0x61 0x7a ('#39'a'#39 +
+    '-'#39'z'#39')'#10'16.     FAILURE'#10'17: MAX_UNTIL'#10 +
+    '18. SUCCESS'#10);
+  Golden('debug',
+    '((?:\D[abc]){2,5}+)',
+    '',
+    '0',
+    'SUBPATTERN 1 0 0'#10'  POSSESSIVE_REPEAT 2 5'#10'    IN'#10 +
+    '      CATEGORY CATEGORY_NOT_DIGIT'#10'    IN'#10 +
+    '      LITERAL 97'#10'      LITERAL 98'#10'      LITERAL 99'#10#10 +
+    ' 0. INFO 4 0b0 4 10 (to 5)'#10' 5: MARK 0'#10 +
+    ' 7. POSSESSIVE_REPEAT 14 2 5 (to 22)'#10'11.   IN 4 (to 16)'#10 +
+    '13.     CATEGORY UNI_NOT_DIGIT'#10'15.     FAILURE'#10 +
+    '16:   IN 5 (to 22)'#10'18.     RANGE 0x61 0x63 ('#39'a'#39'-'#39 +
+    'c'#39')'#10'21.     FAILURE'#10'22: SUCCESS'#10'23. MARK 1'#10 +
+    '25. SUCCESS'#10);
+  Golden('debug',
+    '(?!(?<=))',
+    '',
+    '18',
+    'ASSERT_NOT 1'#10'  ASSERT -1'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: ASSERT_NOT 7 0 (to 13)'#10' 8.   ASSERT 3 0 (to 12)'#10 +
+    '11.     SUCCESS'#10'12:   SUCCESS'#10'13: SUCCESS'#10);
+  Golden('debug',
+    '[aeiou'#196#129#196#131#200#133']'#240#144#144#128'[abc]',
+    '',
+    '0',
+    '2813 f06fd2c928e8641ed661cf471044fa7e');
+  Golden('debug',
+    '(?:){2,5}+',
+    '',
+    '10',
+    'POSSESSIVE_REPEAT 2 5'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: POSSESSIVE_REPEAT 3 2 5 (to 9)'#10' 9: SUCCESS'#10 +
+    '10. SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '8',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '(?:(?P<n9>(?>)))',
+    '',
+    '8',
+    'SUBPATTERN 1 0 0'#10'  ATOMIC_GROUP'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: MARK 0'#10 +
+    ' 7. ATOMIC_GROUP 2 (to 10)'#10' 9.   SUCCESS'#10'10: MARK 1'#10 +
+    '12. SUCCESS'#10);
+  Golden('debug',
+    '(-7[^\W\d])\1|',
+    '',
+    '8',
+    'BRANCH'#10'  SUBPATTERN 1 0 0'#10'    LITERAL 45'#10 +
+    '    LITERAL 55'#10'    IN'#10'      NEGATE None'#10 +
+    '      CATEGORY CATEGORY_NOT_WORD'#10 +
+    '      CATEGORY CATEGORY_DIGIT'#10'  GROUPREF 1'#10'OR'#10#10 +
+    ' 0. INFO 4 0b0 0 6 (to 5)'#10' 5: BRANCH 21 (to 27)'#10 +
+    ' 7.   MARK 0'#10' 9.   LITERAL 0x2d ('#39'-'#39')'#10 +
+    '11.   LITERAL 0x37 ('#39'7'#39')'#10'13.   IN 7 (to 21)'#10 +
+    '15.     NEGATE'#10'16.     CATEGORY UNI_NOT_WORD'#10 +
+    '18.     CATEGORY UNI_DIGIT'#10'20.     FAILURE'#10'21:   MARK 1' +
+    #10'23.   GROUPREF 0'#10'25.   JUMP 5 (to 31)'#10 +
+    '27: branch 3 (to 30)'#10'28.   JUMP 2 (to 31)'#10'30: FAILURE'#10 +
+    '31: SUCCESS'#10);
+  Golden('debug',
+    '((?:(?<=)))',
+    '',
+    '274',
+    'SUBPATTERN 1 0 0'#10'  ASSERT -1'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: MARK 0'#10 +
+    ' 7. ASSERT 3 0 (to 11)'#10'10.   SUCCESS'#10'11: MARK 1'#10 +
+    '13. SUCCESS'#10);
+  Golden('debug',
+    '(?>[aeiou'#196#129#196#131#200#133'])',
+    '',
+    '258',
+    '1502 1ca58e5b65957f2de1d2ed546add5296');
+  Golden('debug',
+    'k[^\W\d][^\W\d]',
+    '',
+    '264',
+    'LITERAL 107'#10'IN'#10'  NEGATE None'#10 +
+    '  CATEGORY CATEGORY_NOT_WORD'#10'  CATEGORY CATEGORY_DIGIT'#10 +
+    'IN'#10'  NEGATE None'#10'  CATEGORY CATEGORY_NOT_WORD'#10 +
+    '  CATEGORY CATEGORY_DIGIT'#10#10' 0. INFO 8 0b1 3 3 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0x6b] ('#39'k'#39')'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x6b ('#39'k'#39')'#10 +
+    '11. IN 7 (to 19)'#10'13.   NEGATE'#10'14.   CATEGORY NOT_WORD'#10 +
+    '16.   CATEGORY DIGIT'#10'18.   FAILURE'#10'19: IN 7 (to 27)'#10 +
+    '21.   NEGATE'#10'22.   CATEGORY NOT_WORD'#10 +
+    '24.   CATEGORY DIGIT'#10'26.   FAILURE'#10'27: SUCCESS'#10);
+  Golden('debug',
+    '\\.\\',
+    '',
+    '0',
+    'LITERAL 92'#10'ANY None'#10'LITERAL 92'#10#10 +
+    ' 0. INFO 8 0b1 3 3 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0x5c] ('#39'\\'#39')'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0x5c ('#39'\\'#39')'#10'11. ANY'#10 +
+    '12. LITERAL 0x5c ('#39'\\'#39')'#10'14. SUCCESS'#10);
+  Golden('debug',
+    '['#206#177'-'#207#137'A-Z\s][^'#226#130#172'-'#227#128#128'k]\Z',
+    '',
+    '0',
+    'IN'#10'  RANGE (945, 969)'#10'  RANGE (65, 90)'#10 +
+    '  CATEGORY CATEGORY_SPACE'#10'IN'#10'  NEGATE None'#10 +
+    '  RANGE (8364, 12288)'#10'  LITERAL 107'#10'AT AT_END_STRING'#10 +
+    #10' 0. INFO 13 0b100 2 2 (to 14)'#10'      in'#10 +
+    ' 5.     RANGE 0x3b1 0x3c9 ('#39#206#177#39'-'#39#207#137#39')'#10 +
+    ' 8.     RANGE 0x41 0x5a ('#39'A'#39'-'#39'Z'#39')'#10 +
+    '11.     CATEGORY UNI_SPACE'#10'13.     FAILURE'#10 +
+    '14: IN 10 (to 25)'#10'16.   RANGE 0x3b1 0x3c9 ('#39#206#177#39'-' +
+    #39#207#137#39')'#10'19.   RANGE 0x41 0x5a ('#39'A'#39'-'#39'Z'#39 +
+    ')'#10'22.   CATEGORY UNI_SPACE'#10'24.   FAILURE'#10 +
+    '25: IN 8 (to 34)'#10'27.   NEGATE'#10 +
+    '28.   RANGE 0x20ac 0x3000 ('#39#226#130#172#39'-'#39'\u3000'#39 +
+    ')'#10'31.   LITERAL 0x6b ('#39'k'#39')'#10'33.   FAILURE'#10 +
+    '34: AT END_STRING'#10'36. SUCCESS'#10);
+  Golden('debug',
+    '(?:(?<!([a-z]'#240#144#144#128#207#131')?(?(1)|))){3}',
+    '',
+    '258',
+    'error|cannot refer to group defined in the same lookbehind s' +
+    'ubpattern at position 22|22');
+  Golden('debug',
+    '(?:|[x'#240#144#144#128'-'#240#144#144#144']a){3}',
+    '',
+    '0',
+    'MAX_REPEAT 3 3'#10'  BRANCH'#10'  OR'#10'    IN'#10 +
+    '      LITERAL 120'#10'      RANGE (66560, 66576)'#10 +
+    '    LITERAL 97'#10#10' 0. INFO 4 0b0 0 6 (to 5)'#10 +
+    ' 5: REPEAT 21 3 3 (to 27)'#10' 9.   BRANCH 3 (to 13)'#10 +
+    '11.     JUMP 15 (to 27)'#10'13:   branch 13 (to 26)'#10 +
+    '14.     IN 7 (to 22)'#10'16.       LITERAL 0x78 ('#39'x'#39')'#10 +
+    '18.       RANGE 0x10400 0x10410 ('#39#240#144#144#128#39'-'#39 +
+    #240#144#144#144#39')'#10'21.       FAILURE'#10 +
+    '22:     LITERAL 0x61 ('#39'a'#39')'#10'24.     JUMP 2 (to 27)'#10 +
+    '26:   FAILURE'#10'27: MAX_UNTIL'#10'28. SUCCESS'#10);
+  Golden('debug',
+    '(?P<n45>k'#195#159')',
+    '',
+    '2',
+    'SUBPATTERN 1 0 0'#10'  LITERAL 107'#10'  LITERAL 223'#10#10 +
+    ' 0. INFO 4 0b0 2 2 (to 5)'#10' 5: MARK 0'#10 +
+    ' 7. LITERAL_UNI_IGNORE 0x6b ('#39'k'#39')'#10 +
+    ' 9. LITERAL_UNI_IGNORE 0xdf ('#39#195#159#39')'#10'11. MARK 1'#10 +
+    '13. SUCCESS'#10);
+  Golden('debug',
+    '^['#206#177'-'#207#137'A-Z\s].',
+    '',
+    '8',
+    'AT AT_BEGINNING'#10'IN'#10'  RANGE (945, 969)'#10 +
+    '  RANGE (65, 90)'#10'  CATEGORY CATEGORY_SPACE'#10'ANY None'#10 +
+    #10' 0. INFO 4 0b0 2 2 (to 5)'#10' 5: AT BEGINNING_LINE'#10 +
+    ' 7. IN 10 (to 18)'#10' 9.   RANGE 0x3b1 0x3c9 ('#39#206#177#39'-' +
+    #39#207#137#39')'#10'12.   RANGE 0x41 0x5a ('#39'A'#39'-'#39'Z'#39 +
+    ')'#10'15.   CATEGORY UNI_SPACE'#10'17.   FAILURE'#10'18: ANY'#10 +
+    '19. SUCCESS'#10);
+  Golden('debug',
+    '\n\B',
+    '',
+    '258',
+    'LITERAL 10'#10'AT AT_NON_BOUNDARY'#10#10 +
+    ' 0. INFO 8 0b1 1 1 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0xa] ('#39'\n'#39')'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0xa ('#39'\n'#39')'#10'11. AT NON_BOUNDARY'#10 +
+    '13. SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '0',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '[aeiou13]\\|\D'#195#159'|k\A(?![aeiou'#196#129#196#131#200#133']' +
+    #196#176'\s)',
+    '',
+    '266',
+    '2416 4b7afecb94943b711152ae7bc449781f');
+  Golden('debug',
+    '7['#206#177'-'#207#137'A-Z\s]',
+    '',
+    '8',
+    'LITERAL 55'#10'IN'#10'  RANGE (945, 969)'#10'  RANGE (65, 90)'#10 +
+    '  CATEGORY CATEGORY_SPACE'#10#10' 0. INFO 8 0b1 2 2 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0x37] ('#39'7'#39')'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x37 ('#39'7'#39')'#10 +
+    '11. IN 10 (to 22)'#10'13.   RANGE 0x3b1 0x3c9 ('#39#206#177#39'-' +
+    #39#207#137#39')'#10'16.   RANGE 0x41 0x5a ('#39'A'#39'-'#39'Z'#39 +
+    ')'#10'19.   CATEGORY UNI_SPACE'#10'21.   FAILURE'#10'22: SUCCESS' +
+    #10);
+  Golden('debug',
+    'Bk[aeiou13]',
+    '',
+    '0',
+    'LITERAL 66'#10'LITERAL 107'#10'IN'#10'  LITERAL 97'#10 +
+    '  LITERAL 101'#10'  LITERAL 105'#10'  LITERAL 111'#10 +
+    '  LITERAL 117'#10'  LITERAL 49'#10'  LITERAL 51'#10#10 +
+    ' 0. INFO 10 0b1 3 3 (to 11)'#10'      prefix_skip 2'#10 +
+    '      prefix [0x42, 0x6b] ('#39'Bk'#39')'#10 +
+    '      overlap [0, 0]'#10'11: LITERAL 0x42 ('#39'B'#39')'#10 +
+    '13. LITERAL 0x6b ('#39'k'#39')'#10'15. IN 11 (to 27)'#10 +
+    '17.   CHARSET [0x00000000, 0x000a0000, 0x00000000, 0x0020822' +
+    '2, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '26.   FAILURE'#10'27: SUCCESS'#10);
+  Golden('debug',
+    '(?:(?:|\\|'#39'[abc])?)?',
+    '',
+    '256',
+    'MAX_REPEAT 0 1'#10'  MAX_REPEAT 0 1'#10'    BRANCH'#10'    OR'#10 +
+    '      LITERAL 92'#10'    OR'#10'      LITERAL 39'#10'      IN'#10 +
+    '        LITERAL 97'#10'        LITERAL 98'#10'        LITERAL 99' +
+    #10#10' 0. INFO 4 0b0 0 2 (to 5)'#10' 5: REPEAT 29 0 1 (to 35)'#10 +
+    ' 9.   REPEAT 24 0 1 (to 34)'#10'13.     BRANCH 3 (to 17)'#10 +
+    '15.       JUMP 18 (to 34)'#10'17:     branch 5 (to 22)'#10 +
+    '18.       LITERAL 0x5c ('#39'\\'#39')'#10 +
+    '20.       JUMP 13 (to 34)'#10'22:     branch 11 (to 33)'#10 +
+    '23.       LITERAL 0x27 ("'#39'")'#10'25.       IN 5 (to 31)'#10 +
+    '27.         RANGE 0x61 0x63 ('#39'a'#39'-'#39'c'#39')'#10 +
+    '30.         FAILURE'#10'31:       JUMP 2 (to 34)'#10 +
+    '33:     FAILURE'#10'34:   MAX_UNTIL'#10'35: MAX_UNTIL'#10 +
+    '36. SUCCESS'#10);
+  Golden('debug',
+    '(?<=['#206#177'-'#207#137'A-Z\s])(?>$'#207#131'\s)',
+    '',
+    '2',
+    '1882 fc9bb6d7a1fbda42ea21b81daf8a588b');
+  Golden('debug',
+    '(?:\b)',
+    '',
+    '0',
+    'AT AT_BOUNDARY'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10 +
+    '5: AT UNI_BOUNDARY'#10'7. SUCCESS'#10);
+  Golden('debug',
+    '|-[aeiou'#196#129#196#131#200#133']|(?:(?<!)){3}',
+    '',
+    '264',
+    '1776 5e0ed0cc76b3072a8db0a54b474eae48');
+  Golden('debug',
+    '(?P<n26>())|([aeiou'#196#129#196#131#200#133']$)\1',
+    '',
+    '2',
+    '1797 d6df70cecec52684ef9e1fb77655e0c3');
+  Golden('debug',
+    '(?a:(?>[^\W\d]'#196#176'[a-f0-9_]))',
+    '',
+    '0',
+    'SUBPATTERN None 256 0'#10'  ATOMIC_GROUP'#10'    IN'#10 +
+    '      NEGATE None'#10'      CATEGORY CATEGORY_NOT_WORD'#10 +
+    '      CATEGORY CATEGORY_DIGIT'#10'    LITERAL 304'#10'    IN'#10 +
+    '      RANGE (97, 102)'#10'      RANGE (48, 57)'#10 +
+    '      LITERAL 95'#10#10' 0. INFO 4 0b0 3 3 (to 5)'#10 +
+    ' 5: ATOMIC_GROUP 24 (to 30)'#10' 7.   IN 7 (to 15)'#10 +
+    ' 9.     NEGATE'#10'10.     CATEGORY NOT_WORD'#10 +
+    '12.     CATEGORY DIGIT'#10'14.     FAILURE'#10 +
+    '15:   LITERAL 0x130 ('#39#196#176#39')'#10'17.   IN 11 (to 29)' +
+    #10'19.     CHARSET [0x00000000, 0x03ff0000, 0x80000000, 0x00000' +
+    '07e, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '28.     FAILURE'#10'29:   SUCCESS'#10'30: SUCCESS'#10);
+  Golden('debug',
+    '(\w[x'#240#144#144#128'-'#240#144#144#144']\B)',
+    '',
+    '18',
+    'SUBPATTERN 1 0 0'#10'  IN'#10'    CATEGORY CATEGORY_WORD'#10 +
+    '  IN'#10'    LITERAL 120'#10'    RANGE (66560, 66576)'#10 +
+    '  AT AT_NON_BOUNDARY'#10#10' 0. INFO 7 0b100 2 2 (to 8)'#10 +
+    '      in'#10' 5.     CATEGORY UNI_WORD'#10' 7.     FAILURE'#10 +
+    ' 8: MARK 0'#10'10. IN 4 (to 15)'#10'12.   CATEGORY UNI_WORD'#10 +
+    '14.   FAILURE'#10'15: IN_UNI_IGNORE 7 (to 23)'#10 +
+    '17.   LITERAL 0x78 ('#39'x'#39')'#10 +
+    '19.   RANGE_UNI_IGNORE 0x10400 0x10410 ('#39#240#144#144#128#39 +
+    '-'#39#240#144#144#144#39')'#10'22.   FAILURE'#10 +
+    '23: AT UNI_NON_BOUNDARY'#10'25. MARK 1'#10'27. SUCCESS'#10);
+  Golden('debug',
+    '[a-z]'#240#144#144#128,
+    '',
+    '272',
+    'IN'#10'  RANGE (97, 122)'#10'LITERAL 66560'#10#10 +
+    ' 0. INFO 8 0b100 2 2 (to 9)'#10'      in'#10 +
+    ' 5.     RANGE 0x61 0x7a ('#39'a'#39'-'#39'z'#39')'#10 +
+    ' 8.     FAILURE'#10' 9: IN 5 (to 15)'#10'11.   RANGE 0x61 0x7a (' +
+    #39'a'#39'-'#39'z'#39')'#10'14.   FAILURE'#10 +
+    '15: LITERAL 0x10400 ('#39#240#144#144#128#39')'#10'17. SUCCESS' +
+    #10);
+  Golden('debug',
+    '(?<![aeiou'#196#129#196#131#200#133']\n)',
+    '',
+    '0',
+    '1535 7ca1ced21604f536131d54ce609ca324');
+  Golden('debug',
+    '(?<=['#196#128'-'#200#128'x]\b)',
+    '',
+    '2',
+    '1449 184b3008afb381e83989496a5b54c1bd');
+  Golden('debug',
+    '(?-i:(?:k[^'#226#130#172'-'#227#128#128'k])*)',
+    '',
+    '24',
+    'SUBPATTERN None 0 2'#10'  MAX_REPEAT 0 MAXREPEAT'#10 +
+    '    LITERAL 107'#10'    IN'#10'      NEGATE None'#10 +
+    '      RANGE (8364, 12288)'#10'      LITERAL 107'#10#10 +
+    ' 0. INFO 4 0b0 0 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT 14 0 MAXREPEAT (to 20)'#10' 9.   LITERAL 0x6b ('#39'k' +
+    #39')'#10'11.   IN 8 (to 20)'#10'13.     NEGATE'#10 +
+    '14.     RANGE 0x20ac 0x3000 ('#39#226#130#172#39'-'#39'\u3000'#39 +
+    ')'#10'17.     LITERAL 0x6b ('#39'k'#39')'#10'19.     FAILURE'#10 +
+    '20: MAX_UNTIL'#10'21. SUCCESS'#10);
+  Golden('debug',
+    #195#169,
+    '',
+    '0',
+    'LITERAL 233'#10#10' 0. INFO 8 0b11 1 1 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0xe9] ('#39#195#169#39')' +
+    #10'      overlap [0]'#10' 9: LITERAL 0xe9 ('#39#195#169#39')'#10 +
+    '11. SUCCESS'#10);
+  Golden('debug',
+    '[aeiou13][x'#240#144#144#128'-'#240#144#144#144'][abc]',
+    '',
+    '258',
+    'IN'#10'  LITERAL 97'#10'  LITERAL 101'#10'  LITERAL 105'#10 +
+    '  LITERAL 111'#10'  LITERAL 117'#10'  LITERAL 49'#10 +
+    '  LITERAL 51'#10'IN'#10'  LITERAL 120'#10'  RANGE (66560, 66576)' +
+    #10'IN'#10'  LITERAL 97'#10'  LITERAL 98'#10'  LITERAL 99'#10#10 +
+    ' 0. INFO 4 0b0 3 3 (to 5)'#10' 5: IN_IGNORE 11 (to 17)'#10 +
+    ' 7.   CHARSET [0x00000000, 0x000a0000, 0x00000000, 0x0020822' +
+    '2, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '16.   FAILURE'#10'17: IN_IGNORE 7 (to 25)'#10 +
+    '19.   LITERAL 0x78 ('#39'x'#39')'#10 +
+    '21.   RANGE 0x10400 0x10410 ('#39#240#144#144#128#39'-'#39#240 +
+    #144#144#144#39')'#10'24.   FAILURE'#10'25: IN_IGNORE 5 (to 31)' +
+    #10'27.   RANGE 0x61 0x63 ('#39'a'#39'-'#39'c'#39')'#10 +
+    '30.   FAILURE'#10'31: SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '2',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '[^\W\d]^\n',
+    '',
+    '0',
+    'IN'#10'  NEGATE None'#10'  CATEGORY CATEGORY_NOT_WORD'#10 +
+    '  CATEGORY CATEGORY_DIGIT'#10'AT AT_BEGINNING'#10'LITERAL 10'#10 +
+    #10' 0. INFO 10 0b100 2 2 (to 11)'#10'      in'#10' 5.     NEGATE' +
+    #10' 6.     CATEGORY UNI_NOT_WORD'#10' 8.     CATEGORY UNI_DIGIT' +
+    #10'10.     FAILURE'#10'11: IN 7 (to 19)'#10'13.   NEGATE'#10 +
+    '14.   CATEGORY UNI_NOT_WORD'#10'16.   CATEGORY UNI_DIGIT'#10 +
+    '18.   FAILURE'#10'19: AT BEGINNING'#10'21. LITERAL 0xa ('#39'\n' +
+    #39')'#10'23. SUCCESS'#10);
+  Golden('debug',
+    #39,
+    '',
+    '8',
+    'LITERAL 39'#10#10' 0. INFO 8 0b11 1 1 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0x27] ("'#39'")'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x27 ("'#39'")'#10'11. SUCCESS' +
+    #10);
+  Golden('debug',
+    '\b$',
+    '',
+    '16',
+    'AT AT_BOUNDARY'#10'AT AT_END'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10 +
+    '5: AT UNI_BOUNDARY'#10'7. AT END'#10'9. SUCCESS'#10);
+  Golden('debug',
+    '\n^',
+    '',
+    '272',
+    'LITERAL 10'#10'AT AT_BEGINNING'#10#10' 0. INFO 8 0b1 1 1 (to 9)' +
+    #10'      prefix_skip 1'#10'      prefix [0xa] ('#39'\n'#39')'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0xa ('#39'\n'#39')'#10 +
+    '11. AT BEGINNING'#10'13. SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '0',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '(?=(?:(?a:'#39'B))+?)',
+    '',
+    '2',
+    'ASSERT 1'#10'  MIN_REPEAT 1 MAXREPEAT'#10 +
+    '    SUBPATTERN None 256 0'#10'      LITERAL 39'#10 +
+    '      LITERAL 66'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: ASSERT 12 0 (to 18)'#10' 8.   REPEAT 7 1 MAXREPEAT (to 16)' +
+    #10'12.     LITERAL 0x27 ("'#39'")'#10 +
+    '14.     LITERAL_IGNORE 0x62 ('#39'b'#39')'#10'16:   MIN_UNTIL'#10 +
+    '17.   SUCCESS'#10'18: SUCCESS'#10);
+  Golden('debug',
+    '(?a:(?:(?:'#207#131'[^a][x'#240#144#144#128'-'#240#144#144#144 +
+    ']){2,5}+)+?)',
+    '',
+    '282',
+    'SUBPATTERN None 256 0'#10'  MIN_REPEAT 1 MAXREPEAT'#10 +
+    '    POSSESSIVE_REPEAT 2 5'#10'      LITERAL 963'#10 +
+    '      NOT_LITERAL 97'#10'      IN'#10'        LITERAL 120'#10 +
+    '        RANGE (66560, 66576)'#10#10 +
+    ' 0. INFO 4 0b0 6 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT 20 1 MAXREPEAT (to 26)'#10 +
+    ' 9.   POSSESSIVE_REPEAT 15 2 5 (to 25)'#10 +
+    '13.     LITERAL 0x3c3 ('#39#207#131#39')'#10 +
+    '15.     NOT_LITERAL_IGNORE 0x61 ('#39'a'#39')'#10 +
+    '17.     IN_IGNORE 7 (to 25)'#10'19.       LITERAL 0x78 ('#39'x' +
+    #39')'#10'21.       RANGE 0x10400 0x10410 ('#39#240#144#144#128#39 +
+    '-'#39#240#144#144#144#39')'#10'24.       FAILURE'#10 +
+    '25:   SUCCESS'#10'26: MIN_UNTIL'#10'27. SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '266',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '(?<!\\[x'#240#144#144#128'-'#240#144#144#144'])',
+    '',
+    '8',
+    'ASSERT_NOT -1'#10'  LITERAL 92'#10'  IN'#10'    LITERAL 120'#10 +
+    '    RANGE (66560, 66576)'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: ASSERT_NOT 13 2 (to 19)'#10' 8.   LITERAL 0x5c ('#39'\\'#39 +
+    ')'#10'10.   IN 7 (to 18)'#10'12.     LITERAL 0x78 ('#39'x'#39')' +
+    #10'14.     RANGE 0x10400 0x10410 ('#39#240#144#144#128#39'-'#39 +
+    #240#144#144#144#39')'#10'17.     FAILURE'#10'18:   SUCCESS'#10 +
+    '19: SUCCESS'#10);
+  Golden('debug',
+    '(?![aeiou13]'#196#176')',
+    '',
+    '16',
+    'ASSERT_NOT 1'#10'  IN'#10'    LITERAL 97'#10'    LITERAL 101'#10 +
+    '    LITERAL 105'#10'    LITERAL 111'#10'    LITERAL 117'#10 +
+    '    LITERAL 49'#10'    LITERAL 51'#10'  LITERAL 304'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: ASSERT_NOT 17 0 (to 23)'#10 +
+    ' 8.   IN 11 (to 20)'#10 +
+    '10.     CHARSET [0x00000000, 0x000a0000, 0x00000000, 0x00208' +
+    '222, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '19.     FAILURE'#10'20:   LITERAL 0x130 ('#39#196#176#39')'#10 +
+    '22.   SUCCESS'#10'23: SUCCESS'#10);
+  Golden('debug',
+    #240#144#144#128,
+    '',
+    '16',
+    'LITERAL 66560'#10#10' 0. INFO 8 0b11 1 1 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0x10400] ('#39#240#144#144 +
+    #128#39')'#10'      overlap [0]'#10' 9: LITERAL 0x10400 ('#39#240 +
+    #144#144#128#39')'#10'11. SUCCESS'#10);
+  Golden('debug',
+    #195#169'-',
+    '',
+    '24',
+    'LITERAL 233'#10'LITERAL 45'#10#10' 0. INFO 10 0b11 2 2 (to 11)' +
+    #10'      prefix_skip 2'#10'      prefix [0xe9, 0x2d] ('#39#195 +
+    #169'-'#39')'#10'      overlap [0, 0]'#10'11: LITERAL 0xe9 ('#39 +
+    #195#169#39')'#10'13. LITERAL 0x2d ('#39'-'#39')'#10'15. SUCCESS' +
+    #10);
+  Golden('debug',
+    '((?:){2,5}+'#196#176'('#39'))\1',
+    '',
+    '272',
+    'SUBPATTERN 1 0 0'#10'  POSSESSIVE_REPEAT 2 5'#10'  LITERAL 304' +
+    #10'  SUBPATTERN 2 0 0'#10'    LITERAL 39'#10'GROUPREF 1'#10#10 +
+    ' 0. INFO 4 0b0 4 4 (to 5)'#10' 5: MARK 0'#10 +
+    ' 7. POSSESSIVE_REPEAT 3 2 5 (to 11)'#10'11: SUCCESS'#10 +
+    '12. LITERAL 0x130 ('#39#196#176#39')'#10'14. MARK 2'#10 +
+    '16. LITERAL 0x27 ("'#39'")'#10'18. MARK 3'#10'20. MARK 1'#10 +
+    '22. GROUPREF 0'#10'24. SUCCESS'#10);
+  Golden('debug',
+    '(?:a[a-f0-9_])',
+    '',
+    '0',
+    'LITERAL 97'#10'IN'#10'  RANGE (97, 102)'#10'  RANGE (48, 57)'#10 +
+    '  LITERAL 95'#10#10' 0. INFO 8 0b1 2 2 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0x61] ('#39'a'#39')'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x61 ('#39'a'#39')'#10 +
+    '11. IN 11 (to 23)'#10 +
+    '13.   CHARSET [0x00000000, 0x03ff0000, 0x80000000, 0x0000007' +
+    'e, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '22.   FAILURE'#10'23: SUCCESS'#10);
+  Golden('debug',
+    '\A7^',
+    '',
+    '0',
+    'AT AT_BEGINNING_STRING'#10'LITERAL 55'#10'AT AT_BEGINNING'#10#10 +
+    ' 0. INFO 4 0b0 1 1 (to 5)'#10' 5: AT BEGINNING_STRING'#10 +
+    ' 7. LITERAL 0x37 ('#39'7'#39')'#10' 9. AT BEGINNING'#10 +
+    '11. SUCCESS'#10);
+  Golden('debug',
+    '(?a:(?:\B\n\B))',
+    '',
+    '2',
+    'SUBPATTERN None 256 0'#10'  AT AT_NON_BOUNDARY'#10'  LITERAL 10' +
+    #10'  AT AT_NON_BOUNDARY'#10#10' 0. INFO 4 0b0 1 1 (to 5)'#10 +
+    ' 5: AT NON_BOUNDARY'#10' 7. LITERAL 0xa ('#39'\n'#39')'#10 +
+    ' 9. AT NON_BOUNDARY'#10'11. SUCCESS'#10);
+  Golden('debug',
+    '\B^',
+    '',
+    '0',
+    'AT AT_NON_BOUNDARY'#10'AT AT_BEGINNING'#10#10 +
+    '0. INFO 4 0b0 0 0 (to 5)'#10'5: AT UNI_NON_BOUNDARY'#10 +
+    '7. AT BEGINNING'#10'9. SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '0',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '(?:$^){3}',
+    '',
+    '18',
+    'MAX_REPEAT 3 3'#10'  AT AT_END'#10'  AT AT_BEGINNING'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: REPEAT 7 3 3 (to 13)'#10 +
+    ' 9.   AT END'#10'11.   AT BEGINNING'#10'13: MAX_UNTIL'#10 +
+    '14. SUCCESS'#10);
+  Golden('debug',
+    '(?!(?!\Aa7))',
+    '',
+    '0',
+    'ASSERT_NOT 1'#10'  ASSERT_NOT 1'#10'    AT AT_BEGINNING_STRING' +
+    #10'    LITERAL 97'#10'    LITERAL 55'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: ASSERT_NOT 13 0 (to 19)'#10 +
+    ' 8.   ASSERT_NOT 9 0 (to 18)'#10'11.     AT BEGINNING_STRING'#10 +
+    '13.     LITERAL 0x61 ('#39'a'#39')'#10'15.     LITERAL 0x37 ('#39 +
+    '7'#39')'#10'17.     SUCCESS'#10'18:   SUCCESS'#10'19: SUCCESS'#10);
+  Golden('debug',
+    '(?=\b'#39')',
+    '',
+    '26',
+    'ASSERT 1'#10'  AT AT_BOUNDARY'#10'  LITERAL 39'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: ASSERT 7 0 (to 13)'#10 +
+    ' 8.   AT UNI_BOUNDARY'#10'10.   LITERAL 0x27 ("'#39'")'#10 +
+    '12.   SUCCESS'#10'13: SUCCESS'#10);
+  Golden('debug',
+    '(?:(?a:[^\W\d]\D))',
+    '',
+    '16',
+    'SUBPATTERN None 256 0'#10'  IN'#10'    NEGATE None'#10 +
+    '    CATEGORY CATEGORY_NOT_WORD'#10'    CATEGORY CATEGORY_DIGIT' +
+    #10'  IN'#10'    CATEGORY CATEGORY_NOT_DIGIT'#10#10 +
+    ' 0. INFO 10 0b100 2 2 (to 11)'#10'      in'#10' 5.     NEGATE'#10 +
+    ' 6.     CATEGORY UNI_NOT_WORD'#10' 8.     CATEGORY UNI_DIGIT'#10 +
+    '10.     FAILURE'#10'11: IN 7 (to 19)'#10'13.   NEGATE'#10 +
+    '14.   CATEGORY NOT_WORD'#10'16.   CATEGORY DIGIT'#10 +
+    '18.   FAILURE'#10'19: IN 4 (to 24)'#10'21.   CATEGORY NOT_DIGIT' +
+    #10'23.   FAILURE'#10'24: SUCCESS'#10);
+  Golden('debug',
+    '|\Z|\\k[^\W\d]',
+    '',
+    '258',
+    'BRANCH'#10'OR'#10'  AT AT_END_STRING'#10'OR'#10'  LITERAL 92'#10 +
+    '  LITERAL 107'#10'  IN'#10'    NEGATE None'#10 +
+    '    CATEGORY CATEGORY_NOT_WORD'#10'    CATEGORY CATEGORY_DIGIT' +
+    #10#10' 0. INFO 4 0b0 0 3 (to 5)'#10' 5: BRANCH 3 (to 9)'#10 +
+    ' 7.   JUMP 22 (to 30)'#10' 9: branch 5 (to 14)'#10 +
+    '10.   AT END_STRING'#10'12.   JUMP 17 (to 30)'#10 +
+    '14: branch 15 (to 29)'#10'15.   LITERAL 0x5c ('#39'\\'#39')'#10 +
+    '17.   LITERAL_IGNORE 0x6b ('#39'k'#39')'#10'19.   IN 7 (to 27)' +
+    #10'21.     NEGATE'#10'22.     CATEGORY NOT_WORD'#10 +
+    '24.     CATEGORY DIGIT'#10'26.     FAILURE'#10 +
+    '27:   JUMP 2 (to 30)'#10'29: FAILURE'#10'30: SUCCESS'#10);
+  Golden('debug',
+    '\A.\b',
+    '',
+    '264',
+    'AT AT_BEGINNING_STRING'#10'ANY None'#10'AT AT_BOUNDARY'#10#10 +
+    ' 0. INFO 4 0b0 1 1 (to 5)'#10' 5: AT BEGINNING_STRING'#10 +
+    ' 7. ANY'#10' 8. AT BOUNDARY'#10'10. SUCCESS'#10);
+  Golden('debug',
+    '(?:[a-z]\b[aeiou13])?|(?:)?',
+    '',
+    '0',
+    'BRANCH'#10'  MAX_REPEAT 0 1'#10'    IN'#10'      RANGE (97, 122)' +
+    #10'    AT AT_BOUNDARY'#10'    IN'#10'      LITERAL 97'#10 +
+    '      LITERAL 101'#10'      LITERAL 105'#10'      LITERAL 111'#10 +
+    '      LITERAL 117'#10'      LITERAL 49'#10'      LITERAL 51'#10 +
+    'OR'#10'  MAX_REPEAT 0 1'#10#10' 0. INFO 4 0b0 0 2 (to 5)'#10 +
+    ' 5: BRANCH 28 (to 34)'#10' 7.   REPEAT 23 0 1 (to 31)'#10 +
+    '11.     IN 5 (to 17)'#10'13.       RANGE 0x61 0x7a ('#39'a'#39'-' +
+    #39'z'#39')'#10'16.       FAILURE'#10'17:     AT UNI_BOUNDARY'#10 +
+    '19.     IN 11 (to 31)'#10 +
+    '21.       CHARSET [0x00000000, 0x000a0000, 0x00000000, 0x002' +
+    '08222, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '30.       FAILURE'#10'31:   MAX_UNTIL'#10'32.   JUMP 10 (to 43)' +
+    #10'34: branch 8 (to 42)'#10'35.   REPEAT 3 0 1 (to 39)'#10 +
+    '39:   MAX_UNTIL'#10'40.   JUMP 2 (to 43)'#10'42: FAILURE'#10 +
+    '43: SUCCESS'#10);
+  Golden('debug',
+    '(?a:\A)',
+    '',
+    '16',
+    'SUBPATTERN None 256 0'#10'  AT AT_BEGINNING_STRING'#10#10 +
+    '0. INFO 4 0b0 0 0 (to 5)'#10'5: AT BEGINNING_STRING'#10 +
+    '7. SUCCESS'#10);
+  Golden('debug',
+    '(?:'#195#169')',
+    '',
+    '16',
+    'LITERAL 233'#10#10' 0. INFO 8 0b11 1 1 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0xe9] ('#39#195#169#39')' +
+    #10'      overlap [0]'#10' 9: LITERAL 0xe9 ('#39#195#169#39')'#10 +
+    '11. SUCCESS'#10);
+  Golden('debug',
+    '(\A)\1',
+    '',
+    '18',
+    'SUBPATTERN 1 0 0'#10'  AT AT_BEGINNING_STRING'#10'GROUPREF 1'#10 +
+    #10' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: MARK 0'#10 +
+    ' 7. AT BEGINNING_STRING'#10' 9. MARK 1'#10 +
+    '11. GROUPREF_UNI_IGNORE 0'#10'13. SUCCESS'#10);
+  Golden('debug',
+    '(?a:(?:(?i:))?)',
+    '',
+    '282',
+    'SUBPATTERN None 256 0'#10'  MAX_REPEAT 0 1'#10 +
+    '    SUBPATTERN None 2 0'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: REPEAT 3 0 1 (to 9)'#10' 9: MAX_UNTIL'#10'10. SUCCESS'#10);
+  Golden('debug',
+    '[abc][abc]',
+    '',
+    '0',
+    'IN'#10'  LITERAL 97'#10'  LITERAL 98'#10'  LITERAL 99'#10'IN'#10 +
+    '  LITERAL 97'#10'  LITERAL 98'#10'  LITERAL 99'#10#10 +
+    ' 0. INFO 8 0b100 2 2 (to 9)'#10'      in'#10 +
+    ' 5.     RANGE 0x61 0x63 ('#39'a'#39'-'#39'c'#39')'#10 +
+    ' 8.     FAILURE'#10' 9: IN 5 (to 15)'#10'11.   RANGE 0x61 0x63 (' +
+    #39'a'#39'-'#39'c'#39')'#10'14.   FAILURE'#10'15: IN 5 (to 21)'#10 +
+    '17.   RANGE 0x61 0x63 ('#39'a'#39'-'#39'c'#39')'#10 +
+    '20.   FAILURE'#10'21: SUCCESS'#10);
+  Golden('debug',
+    '(?:(?P<n78>\s))*',
+    '',
+    '24',
+    'MAX_REPEAT 0 MAXREPEAT'#10'  SUBPATTERN 1 0 0'#10'    IN'#10 +
+    '      CATEGORY CATEGORY_SPACE'#10#10 +
+    ' 0. INFO 4 0b0 0 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT 12 0 MAXREPEAT (to 18)'#10' 9.   MARK 0'#10 +
+    '11.   IN 4 (to 16)'#10'13.     CATEGORY UNI_SPACE'#10 +
+    '15.     FAILURE'#10'16:   MARK 1'#10'18: MAX_UNTIL'#10 +
+    '19. SUCCESS'#10);
+  Golden('debug',
+    '.'#240#144#144#128#196#176'\A',
+    '',
+    '10',
+    'ANY None'#10'LITERAL 66560'#10'LITERAL 304'#10 +
+    'AT AT_BEGINNING_STRING'#10#10' 0. INFO 4 0b0 3 3 (to 5)'#10 +
+    ' 5: ANY'#10' 6. LITERAL_UNI_IGNORE 0x10428 ('#39#240#144#144#168 +
+    #39')'#10' 8. IN_UNI_IGNORE 6 (to 15)'#10'10.   LITERAL 0x69 ('#39 +
+    'i'#39')'#10'12.   LITERAL 0x131 ('#39#196#177#39')'#10 +
+    '14.   FAILURE'#10'15: AT BEGINNING_STRING'#10'17. SUCCESS'#10);
+  Golden('debug',
+    '['#196#128'-'#200#128'x]'#196#176'|(?:){2,5}+|'#240#144#144#128 +
+    '\A\D|\D'#240#144#144#128,
+    '',
+    '256',
+    '843 4b8580d4bc519101e745e6a7d0dc788e');
+  Golden('debug',
+    '[aeiou'#196#129#196#131#200#133']|[^'#226#130#172'-'#227#128#128 +
+    'k]\D',
+    '',
+    '2',
+    '3784 0e0cdb6bf79bd453cf1bae772c9b9e16');
+  Golden('debug',
+    '(\n\Z)\1',
+    '',
+    '10',
+    'SUBPATTERN 1 0 0'#10'  LITERAL 10'#10'  AT AT_END_STRING'#10 +
+    'GROUPREF 1'#10#10' 0. INFO 8 0b1 2 2 (to 9)'#10 +
+    '      prefix_skip 0'#10'      prefix [0xa] ('#39'\n'#39')'#10 +
+    '      overlap [0]'#10' 9: MARK 0'#10'11. LITERAL 0xa ('#39'\n'#39 +
+    ')'#10'13. AT END_STRING'#10'15. MARK 1'#10 +
+    '17. GROUPREF_UNI_IGNORE 0'#10'19. SUCCESS'#10);
+  Golden('debug',
+    '((?:)?)?(?(1)(?:'#240#144#144#128'[abc])?|(?:7k'#207#131')+?)',
+    '',
+    '0',
+    '714 7c41e34297ed32bbe9c5f49ff70e0b66');
+  Golden('debug',
+    '[aeiou13]'#195#169'[^a]',
+    '',
+    '8',
+    'IN'#10'  LITERAL 97'#10'  LITERAL 101'#10'  LITERAL 105'#10 +
+    '  LITERAL 111'#10'  LITERAL 117'#10'  LITERAL 49'#10 +
+    '  LITERAL 51'#10'LITERAL 233'#10'NOT_LITERAL 97'#10#10 +
+    ' 0. INFO 14 0b100 3 3 (to 15)'#10'      in'#10 +
+    ' 5.     CHARSET [0x00000000, 0x000a0000, 0x00000000, 0x00208' +
+    '222, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '14.     FAILURE'#10'15: IN 11 (to 27)'#10 +
+    '17.   CHARSET [0x00000000, 0x000a0000, 0x00000000, 0x0020822' +
+    '2, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '26.   FAILURE'#10'27: LITERAL 0xe9 ('#39#195#169#39')'#10 +
+    '29. NOT_LITERAL 0x61 ('#39'a'#39')'#10'31. SUCCESS'#10);
+  Golden('debug',
+    #195#159'\w'#39,
+    '',
+    '10',
+    'LITERAL 223'#10'IN'#10'  CATEGORY CATEGORY_WORD'#10'LITERAL 39' +
+    #10#10' 0. INFO 4 0b0 3 3 (to 5)'#10 +
+    ' 5: LITERAL_UNI_IGNORE 0xdf ('#39#195#159#39')'#10 +
+    ' 7. IN 4 (to 12)'#10' 9.   CATEGORY UNI_WORD'#10'11.   FAILURE' +
+    #10'12: LITERAL 0x27 ("'#39'")'#10'14. SUCCESS'#10);
+  Golden('debug',
+    '(?!'#195#159'^'#195#169')',
+    '',
+    '16',
+    'ASSERT_NOT 1'#10'  LITERAL 223'#10'  AT AT_BEGINNING'#10 +
+    '  LITERAL 233'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: ASSERT_NOT 9 0 (to 15)'#10' 8.   LITERAL 0xdf ('#39#195#159 +
+    #39')'#10'10.   AT BEGINNING'#10'12.   LITERAL 0xe9 ('#39#195#169 +
+    #39')'#10'14.   SUCCESS'#10'15: SUCCESS'#10);
+  Golden('debug',
+    '\w['#196#128'-'#200#128'x]',
+    '',
+    '258',
+    'IN'#10'  CATEGORY CATEGORY_WORD'#10'IN'#10'  RANGE (256, 512)'#10 +
+    '  LITERAL 120'#10#10' 0. INFO 7 0b100 2 2 (to 8)'#10'      in'#10 +
+    ' 5.     CATEGORY WORD'#10' 7.     FAILURE'#10' 8: IN 4 (to 13)' +
+    #10'10.   CATEGORY WORD'#10'12.   FAILURE'#10 +
+    '13: IN_IGNORE 7 (to 21)'#10'15.   LITERAL 0x78 ('#39'x'#39')'#10 +
+    '17.   RANGE 0x100 0x200 ('#39#196#128#39'-'#39#200#128#39')'#10 +
+    '20.   FAILURE'#10'21: SUCCESS'#10);
+  Golden('debug',
+    '[aeiou13][x'#240#144#144#128'-'#240#144#144#144 +
+    ']\s(?s:)(?<!B)(?:'#195#169')+?|(?!)',
+    '',
+    '264',
+    '976 54ebbcbcb24d504e5acb4be7a5524d41');
+  Golden('debug',
+    '(?:\A)*|(?=k\A\b)',
+    '',
+    '2',
+    'BRANCH'#10'  MAX_REPEAT 0 MAXREPEAT'#10 +
+    '    AT AT_BEGINNING_STRING'#10'OR'#10'  ASSERT 1'#10 +
+    '    LITERAL 107'#10'    AT AT_BEGINNING_STRING'#10 +
+    '    AT AT_BOUNDARY'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: BRANCH 10 (to 16)'#10' 7.   REPEAT 5 0 MAXREPEAT (to 13)'#10 +
+    '11.     AT BEGINNING_STRING'#10'13:   MAX_UNTIL'#10 +
+    '14.   JUMP 15 (to 30)'#10'16: branch 13 (to 29)'#10 +
+    '17.   ASSERT 9 0 (to 27)'#10'20.     LITERAL_UNI_IGNORE 0x6b (' +
+    #39'k'#39')'#10'22.     AT BEGINNING_STRING'#10 +
+    '24.     AT UNI_BOUNDARY'#10'26.     SUCCESS'#10 +
+    '27:   JUMP 2 (to 30)'#10'29: FAILURE'#10'30: SUCCESS'#10);
+  Golden('debug',
+    '\A'#195#169,
+    '',
+    '0',
+    'AT AT_BEGINNING_STRING'#10'LITERAL 233'#10#10 +
+    '0. INFO 4 0b0 1 1 (to 5)'#10'5: AT BEGINNING_STRING'#10 +
+    '7. LITERAL 0xe9 ('#39#195#169#39')'#10'9. SUCCESS'#10);
+  Golden('debug',
+    '(?:((?=))?(?(1)(?=7[^a])|(?:){2,5}+))?',
+    '',
+    '16',
+    'MAX_REPEAT 0 1'#10'  MAX_REPEAT 0 1'#10'    SUBPATTERN 1 0 0'#10 +
+    '      ASSERT 1'#10'  GROUPREF_EXISTS 1'#10'    ASSERT 1'#10 +
+    '      LITERAL 55'#10'      NOT_LITERAL 97'#10'  ELSE'#10 +
+    '    POSSESSIVE_REPEAT 2 5'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: REPEAT 34 0 1 (to 40)'#10' 9.   REPEAT 11 0 1 (to 21)'#10 +
+    '13.     MARK 0'#10'15.     ASSERT 3 0 (to 19)'#10 +
+    '18.       SUCCESS'#10'19:     MARK 1'#10'21:   MAX_UNTIL'#10 +
+    '22.   GROUPREF_EXISTS 0 12 (to 35)'#10'25.   ASSERT 7 0 (to 33)' +
+    #10'28.     LITERAL 0x37 ('#39'7'#39')'#10 +
+    '30.     NOT_LITERAL 0x61 ('#39'a'#39')'#10'32.     SUCCESS'#10 +
+    '33:   JUMP 6 (to 40)'#10'35:   POSSESSIVE_REPEAT 3 2 5 (to 39)' +
+    #10'39:   SUCCESS'#10'40: MAX_UNTIL'#10'41. SUCCESS'#10);
+  Golden('debug',
+    #240#144#144#128'[aeiou13]|^'#195#159,
+    '',
+    '10',
+    '1590 9b90913a5700b88bc6d811da6a59e7de');
+  Golden('debug',
+    #39,
+    '',
+    '2',
+    'LITERAL 39'#10#10' 0. INFO 8 0b11 1 1 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0x27] ("'#39'")'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x27 ("'#39'")'#10'11. SUCCESS' +
+    #10);
+  Golden('debug',
+    '(?i:(?:(?:[x'#240#144#144#128'-'#240#144#144#144']'#207#131 +
+    '\s)?){3})',
+    '',
+    '0',
+    'SUBPATTERN None 2 0'#10'  MAX_REPEAT 3 3'#10'    MAX_REPEAT 0 1' +
+    #10'      IN'#10'        LITERAL 120'#10 +
+    '        RANGE (66560, 66576)'#10'      LITERAL 963'#10'      IN' +
+    #10'        CATEGORY CATEGORY_SPACE'#10#10 +
+    ' 0. INFO 4 0b0 0 9 (to 5)'#10' 5: REPEAT 28 3 3 (to 34)'#10 +
+    ' 9.   REPEAT 23 0 1 (to 33)'#10'13.     IN_UNI_IGNORE 7 (to 21)' +
+    #10'15.       LITERAL 0x78 ('#39'x'#39')'#10 +
+    '17.       RANGE_UNI_IGNORE 0x10400 0x10410 ('#39#240#144#144#128 +
+    #39'-'#39#240#144#144#144#39')'#10'20.       FAILURE'#10 +
+    '21:     IN_UNI_IGNORE 6 (to 28)'#10'23.       LITERAL 0x3c3 ('#39 +
+    #207#131#39')'#10'25.       LITERAL 0x3c2 ('#39#207#130#39')'#10 +
+    '27.       FAILURE'#10'28:     IN 4 (to 33)'#10 +
+    '30.       CATEGORY UNI_SPACE'#10'32.       FAILURE'#10 +
+    '33:   MAX_UNTIL'#10'34: MAX_UNTIL'#10'35. SUCCESS'#10);
+  Golden('debug',
+    #195#159,
+    '',
+    '8',
+    'LITERAL 223'#10#10' 0. INFO 8 0b11 1 1 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0xdf] ('#39#195#159#39')' +
+    #10'      overlap [0]'#10' 9: LITERAL 0xdf ('#39#195#159#39')'#10 +
+    '11. SUCCESS'#10);
+  Golden('debug',
+    '(?<!)',
+    '',
+    '0',
+    'ASSERT_NOT -1'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10 +
+    '5: ASSERT_NOT 3 0 (to 9)'#10'8.   SUCCESS'#10'9: SUCCESS'#10);
+  Golden('debug',
+    '[^'#226#130#172'-'#227#128#128'k]',
+    '',
+    '0',
+    'IN'#10'  NEGATE None'#10'  RANGE (8364, 12288)'#10'  LITERAL 107' +
+    #10#10' 0. INFO 11 0b100 1 1 (to 12)'#10'      in'#10 +
+    ' 5.     NEGATE'#10' 6.     RANGE 0x20ac 0x3000 ('#39#226#130#172 +
+    #39'-'#39'\u3000'#39')'#10' 9.     LITERAL 0x6b ('#39'k'#39')'#10 +
+    '11.     FAILURE'#10'12: IN 8 (to 21)'#10'14.   NEGATE'#10 +
+    '15.   RANGE 0x20ac 0x3000 ('#39#226#130#172#39'-'#39'\u3000'#39 +
+    ')'#10'18.   LITERAL 0x6b ('#39'k'#39')'#10'20.   FAILURE'#10 +
+    '21: SUCCESS'#10);
+  Golden('debug',
+    #240#144#144#128'\Z',
+    '',
+    '16',
+    'LITERAL 66560'#10'AT AT_END_STRING'#10#10 +
+    ' 0. INFO 8 0b1 1 1 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0x10400] ('#39#240#144#144#128#39')'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x10400 ('#39#240#144#144#128 +
+    #39')'#10'11. AT END_STRING'#10'13. SUCCESS'#10);
+  Golden('debug',
+    '(B)?(?(1)'#207#131'\D|)',
+    '',
+    '10',
+    'MAX_REPEAT 0 1'#10'  SUBPATTERN 1 0 0'#10'    LITERAL 66'#10 +
+    'GROUPREF_EXISTS 1'#10'  LITERAL 963'#10'  IN'#10 +
+    '    CATEGORY CATEGORY_NOT_DIGIT'#10#10' 0. INFO 4 0b0 0 3 (to 5)' +
+    #10' 5: REPEAT 9 0 1 (to 15)'#10' 9.   MARK 0'#10 +
+    '11.   LITERAL_UNI_IGNORE 0x62 ('#39'b'#39')'#10'13.   MARK 1'#10 +
+    '15: MAX_UNTIL'#10'16. GROUPREF_EXISTS 0 14 (to 31)'#10 +
+    '19. IN_UNI_IGNORE 6 (to 26)'#10'21.   LITERAL 0x3c3 ('#39#207#131 +
+    #39')'#10'23.   LITERAL 0x3c2 ('#39#207#130#39')'#10 +
+    '25.   FAILURE'#10'26: IN 4 (to 31)'#10 +
+    '28.   CATEGORY UNI_NOT_DIGIT'#10'30.   FAILURE'#10'31: SUCCESS' +
+    #10);
+  Golden('debug',
+    #240#144#144#128'\w',
+    '',
+    '256',
+    'LITERAL 66560'#10'IN'#10'  CATEGORY CATEGORY_WORD'#10#10 +
+    ' 0. INFO 8 0b1 2 2 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0x10400] ('#39#240#144#144#128#39')'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x10400 ('#39#240#144#144#128 +
+    #39')'#10'11. IN 4 (to 16)'#10'13.   CATEGORY WORD'#10 +
+    '15.   FAILURE'#10'16: SUCCESS'#10);
+  Golden('debug',
+    #196#176#240#144#144#128#196#176,
+    '',
+    '0',
+    'LITERAL 304'#10'LITERAL 66560'#10'LITERAL 304'#10#10 +
+    ' 0. INFO 12 0b11 3 3 (to 13)'#10'      prefix_skip 3'#10 +
+    '      prefix [0x130, 0x10400, 0x130] ('#39#196#176#240#144#144 +
+    #128#196#176#39')'#10'      overlap [0, 0, 1]'#10 +
+    '13: LITERAL 0x130 ('#39#196#176#39')'#10'15. LITERAL 0x10400 (' +
+    #39#240#144#144#128#39')'#10'17. LITERAL 0x130 ('#39#196#176#39')' +
+    #10'19. SUCCESS'#10);
+  Golden('debug',
+    '((?:[^\W\d]'#195#169'){2,5}+)?(?(1)(?i:(?>))|(?:(?:[^'#226#130 +
+    #172'-'#227#128#128'k]'#195#159')?){2,5}+)',
+    '',
+    '10',
+    '3021 37421bd73d64b04d749f1259534c07a0');
+  Golden('debug',
+    '(?=)',
+    '',
+    '256',
+    'ASSERT 1'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10 +
+    '5: ASSERT 3 0 (to 9)'#10'8.   SUCCESS'#10'9: SUCCESS'#10);
+  Golden('debug',
+    '\n-',
+    '',
+    '0',
+    'LITERAL 10'#10'LITERAL 45'#10#10' 0. INFO 10 0b11 2 2 (to 11)'#10 +
+    '      prefix_skip 2'#10'      prefix [0xa, 0x2d] ('#39'\n-'#39')' +
+    #10'      overlap [0, 0]'#10'11: LITERAL 0xa ('#39'\n'#39')'#10 +
+    '13. LITERAL 0x2d ('#39'-'#39')'#10'15. SUCCESS'#10);
+  Golden('debug',
+    '(?P<n24>(k[^a][a-f0-9_]B)(?(1)B[^a]\w))',
+    '',
+    '0',
+    '744 ec82b6122b6928be90d13fd26aa24422');
+  Golden('debug',
+    '\B$'#196#176,
+    '',
+    '18',
+    'AT AT_NON_BOUNDARY'#10'AT AT_END'#10'LITERAL 304'#10#10 +
+    ' 0. INFO 4 0b0 1 1 (to 5)'#10' 5: AT UNI_NON_BOUNDARY'#10 +
+    ' 7. AT END'#10' 9. IN_UNI_IGNORE 6 (to 16)'#10 +
+    '11.   LITERAL 0x69 ('#39'i'#39')'#10'13.   LITERAL 0x131 ('#39 +
+    #196#177#39')'#10'15.   FAILURE'#10'16: SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '8',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '(?=(k[a-z][aeiou'#196#129#196#131#200#133 +
+    '])?(?(1)[aeiou13]\w[aeiou'#196#129#196#131#200#133']|))(?:(?>' +
+    #207#131'[a-z][x'#240#144#144#128'-'#240#144#144#144 +
+    '])){2,5}+(?P<n41>(['#196#128'-'#200#128'x]\b))',
+    '',
+    '0',
+    '4402 509ca5899dde3fdc57f13bdc7bd07667');
+  Golden('debug',
+    '',
+    '',
+    '10',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '[aeiou13]',
+    '',
+    '2',
+    '1283 7bbe2f3e1a59e638a3bb289a8533ecdd');
+  Golden('debug',
+    '(?:[a-z][a-f0-9_])?',
+    '',
+    '10',
+    '1513 f0d0e5070f891fdc4d38b6554f47de96');
+  Golden('debug',
+    'a^'#207#131,
+    '',
+    '0',
+    'LITERAL 97'#10'AT AT_BEGINNING'#10'LITERAL 963'#10#10 +
+    ' 0. INFO 8 0b1 2 2 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0x61] ('#39'a'#39')'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0x61 ('#39'a'#39')'#10'11. AT BEGINNING'#10 +
+    '13. LITERAL 0x3c3 ('#39#207#131#39')'#10'15. SUCCESS'#10);
+  Golden('debug',
+    '([aeiou13])',
+    '',
+    '274',
+    'SUBPATTERN 1 0 0'#10'  IN'#10'    LITERAL 97'#10'    LITERAL 101' +
+    #10'    LITERAL 105'#10'    LITERAL 111'#10'    LITERAL 117'#10 +
+    '    LITERAL 49'#10'    LITERAL 51'#10#10 +
+    ' 0. INFO 4 0b0 1 1 (to 5)'#10' 5: MARK 0'#10 +
+    ' 7. IN_IGNORE 11 (to 19)'#10 +
+    ' 9.   CHARSET [0x00000000, 0x000a0000, 0x00000000, 0x0020822' +
+    '2, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '18.   FAILURE'#10'19: MARK 1'#10'21. SUCCESS'#10);
+  Golden('debug',
+    #39#195#159,
+    '',
+    '274',
+    'LITERAL 39'#10'LITERAL 223'#10#10' 0. INFO 10 0b11 2 2 (to 11)' +
+    #10'      prefix_skip 2'#10'      prefix [0x27, 0xdf] ("'#39#195 +
+    #159'")'#10'      overlap [0, 0]'#10'11: LITERAL 0x27 ("'#39'")' +
+    #10'13. LITERAL 0xdf ('#39#195#159#39')'#10'15. SUCCESS'#10);
+  Golden('debug',
+    '(?<!)',
+    '',
+    '2',
+    'ASSERT_NOT -1'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10 +
+    '5: ASSERT_NOT 3 0 (to 9)'#10'8.   SUCCESS'#10'9: SUCCESS'#10);
+  Golden('debug',
+    '\B7',
+    '',
+    '0',
+    'AT AT_NON_BOUNDARY'#10'LITERAL 55'#10#10 +
+    '0. INFO 4 0b0 1 1 (to 5)'#10'5: AT UNI_NON_BOUNDARY'#10 +
+    '7. LITERAL 0x37 ('#39'7'#39')'#10'9. SUCCESS'#10);
+  Golden('debug',
+    '(?-i:|\Z\\B|[a-f0-9_]|[a-f0-9_]|'#195#169'\w\D)',
+    '',
+    '0',
+    '1116 4ed4802cf2b6d054fd557ba0d8cb588e');
+  Golden('debug',
+    '\\\n['#196#128'-'#200#128'x]',
+    '',
+    '0',
+    'LITERAL 92'#10'LITERAL 10'#10'IN'#10'  RANGE (256, 512)'#10 +
+    '  LITERAL 120'#10#10' 0. INFO 10 0b1 3 3 (to 11)'#10 +
+    '      prefix_skip 2'#10'      prefix [0x5c, 0xa] ('#39'\\\n'#39 +
+    ')'#10'      overlap [0, 0]'#10'11: LITERAL 0x5c ('#39'\\'#39')' +
+    #10'13. LITERAL 0xa ('#39'\n'#39')'#10'15. IN 7 (to 23)'#10 +
+    '17.   RANGE 0x100 0x200 ('#39#196#128#39'-'#39#200#128#39')'#10 +
+    '20.   LITERAL 0x78 ('#39'x'#39')'#10'22.   FAILURE'#10 +
+    '23: SUCCESS'#10);
+  Golden('debug',
+    '\s',
+    '',
+    '0',
+    'IN'#10'  CATEGORY CATEGORY_SPACE'#10#10 +
+    ' 0. INFO 7 0b100 1 1 (to 8)'#10'      in'#10 +
+    ' 5.     CATEGORY UNI_SPACE'#10' 7.     FAILURE'#10 +
+    ' 8: IN 4 (to 13)'#10'10.   CATEGORY UNI_SPACE'#10'12.   FAILURE' +
+    #10'13: SUCCESS'#10);
+  Golden('debug',
+    '(?<=([^\W\d]['#206#177'-'#207#137'A-Z\s]'#195#159')(?(1)))',
+    '',
+    '264',
+    'error|cannot refer to group defined in the same lookbehind s' +
+    'ubpattern at position 29|29');
+  Golden('debug',
+    '[a-z]'#195#169'[^\W\d]',
+    '',
+    '16',
+    'IN'#10'  RANGE (97, 122)'#10'LITERAL 233'#10'IN'#10 +
+    '  NEGATE None'#10'  CATEGORY CATEGORY_NOT_WORD'#10 +
+    '  CATEGORY CATEGORY_DIGIT'#10#10' 0. INFO 8 0b100 3 3 (to 9)'#10 +
+    '      in'#10' 5.     RANGE 0x61 0x7a ('#39'a'#39'-'#39'z'#39')' +
+    #10' 8.     FAILURE'#10' 9: IN 5 (to 15)'#10 +
+    '11.   RANGE 0x61 0x7a ('#39'a'#39'-'#39'z'#39')'#10 +
+    '14.   FAILURE'#10'15: LITERAL 0xe9 ('#39#195#169#39')'#10 +
+    '17. IN 7 (to 25)'#10'19.   NEGATE'#10 +
+    '20.   CATEGORY UNI_NOT_WORD'#10'22.   CATEGORY UNI_DIGIT'#10 +
+    '24.   FAILURE'#10'25: SUCCESS'#10);
+  Golden('debug',
+    '(.[^a]\na)(?(1)[a-f0-9_]'#39'k'#39')',
+    '',
+    '258',
+    'SUBPATTERN 1 0 0'#10'  ANY None'#10'  NOT_LITERAL 97'#10 +
+    '  LITERAL 10'#10'  LITERAL 97'#10'GROUPREF_EXISTS 1'#10'  IN'#10 +
+    '    RANGE (97, 102)'#10'    RANGE (48, 57)'#10'    LITERAL 95'#10 +
+    '  LITERAL 39'#10'  LITERAL 107'#10'  LITERAL 39'#10#10 +
+    ' 0. INFO 4 0b0 4 8 (to 5)'#10' 5: MARK 0'#10' 7. ANY'#10 +
+    ' 8. NOT_LITERAL_IGNORE 0x61 ('#39'a'#39')'#10'10. LITERAL 0xa (' +
+    #39'\n'#39')'#10'12. LITERAL_IGNORE 0x61 ('#39'a'#39')'#10 +
+    '14. MARK 1'#10'16. GROUPREF_EXISTS 0 20 (to 37)'#10 +
+    '19. IN_IGNORE 11 (to 31)'#10 +
+    '21.   CHARSET [0x00000000, 0x03ff0000, 0x80000000, 0x0000007' +
+    'e, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '30.   FAILURE'#10'31: LITERAL 0x27 ("'#39'")'#10 +
+    '33. LITERAL_IGNORE 0x6b ('#39'k'#39')'#10'35. LITERAL 0x27 ("'#39 +
+    '")'#10'37: SUCCESS'#10);
+  Golden('debug',
+    '(?s:\Z\s[^\W\d])',
+    '',
+    '10',
+    'SUBPATTERN None 16 0'#10'  AT AT_END_STRING'#10'  IN'#10 +
+    '    CATEGORY CATEGORY_SPACE'#10'  IN'#10'    NEGATE None'#10 +
+    '    CATEGORY CATEGORY_NOT_WORD'#10'    CATEGORY CATEGORY_DIGIT' +
+    #10#10' 0. INFO 4 0b0 2 2 (to 5)'#10' 5: AT END_STRING'#10 +
+    ' 7. IN 4 (to 12)'#10' 9.   CATEGORY UNI_SPACE'#10'11.   FAILURE' +
+    #10'12: IN 7 (to 20)'#10'14.   NEGATE'#10 +
+    '15.   CATEGORY UNI_NOT_WORD'#10'17.   CATEGORY UNI_DIGIT'#10 +
+    '19.   FAILURE'#10'20: SUCCESS'#10);
+  Golden('debug',
+    '(?:(?<='#196#176'$'#195#159'))*',
+    '',
+    '0',
+    'MAX_REPEAT 0 MAXREPEAT'#10'  ASSERT -1'#10'    LITERAL 304'#10 +
+    '    AT AT_END'#10'    LITERAL 223'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: REPEAT 13 0 MAXREPEAT (to 19)' +
+    #10' 9.   ASSERT 9 2 (to 19)'#10'12.     LITERAL 0x130 ('#39#196 +
+    #176#39')'#10'14.     AT END'#10'16.     LITERAL 0xdf ('#39#195 +
+    #159#39')'#10'18.     SUCCESS'#10'19: MAX_UNTIL'#10'20. SUCCESS' +
+    #10);
+  Golden('debug',
+    '^[aeiou'#196#129#196#131#200#133'].',
+    '',
+    '256',
+    '1456 075a03432e5e88b0bf4c3e63f72d0452');
+  Golden('debug',
+    '(?=[aeiou13]\n\Z)(\nk)\1',
+    '',
+    '0',
+    'ASSERT 1'#10'  IN'#10'    LITERAL 97'#10'    LITERAL 101'#10 +
+    '    LITERAL 105'#10'    LITERAL 111'#10'    LITERAL 117'#10 +
+    '    LITERAL 49'#10'    LITERAL 51'#10'  LITERAL 10'#10 +
+    '  AT AT_END_STRING'#10'SUBPATTERN 1 0 0'#10'  LITERAL 10'#10 +
+    '  LITERAL 107'#10'GROUPREF 1'#10#10' 0. INFO 4 0b0 4 4 (to 5)'#10 +
+    ' 5: ASSERT 19 0 (to 25)'#10' 8.   IN 11 (to 20)'#10 +
+    '10.     CHARSET [0x00000000, 0x000a0000, 0x00000000, 0x00208' +
+    '222, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '19.     FAILURE'#10'20:   LITERAL 0xa ('#39'\n'#39')'#10 +
+    '22.   AT END_STRING'#10'24.   SUCCESS'#10'25: MARK 0'#10 +
+    '27. LITERAL 0xa ('#39'\n'#39')'#10'29. LITERAL 0x6b ('#39'k'#39 +
+    ')'#10'31. MARK 1'#10'33. GROUPREF 0'#10'35. SUCCESS'#10);
+  Golden('debug',
+    '[a-f0-9_][abc][aeiou'#196#129#196#131#200#133']',
+    '',
+    '0',
+    '1854 857813bd0ea1a487932a7f7e5a19ea0b');
+  Golden('debug',
+    '(?s:\D\B)',
+    '',
+    '0',
+    'SUBPATTERN None 16 0'#10'  IN'#10 +
+    '    CATEGORY CATEGORY_NOT_DIGIT'#10'  AT AT_NON_BOUNDARY'#10#10 +
+    ' 0. INFO 7 0b100 1 1 (to 8)'#10'      in'#10 +
+    ' 5.     CATEGORY UNI_NOT_DIGIT'#10' 7.     FAILURE'#10 +
+    ' 8: IN 4 (to 13)'#10'10.   CATEGORY UNI_NOT_DIGIT'#10 +
+    '12.   FAILURE'#10'13: AT UNI_NON_BOUNDARY'#10'15. SUCCESS'#10);
+  Golden('debug',
+    'a',
+    '',
+    '16',
+    'LITERAL 97'#10#10' 0. INFO 8 0b11 1 1 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0x61] ('#39'a'#39')'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x61 ('#39'a'#39')'#10 +
+    '11. SUCCESS'#10);
+  Golden('debug',
+    '\Z[abc][aeiou13]',
+    '',
+    '16',
+    'AT AT_END_STRING'#10'IN'#10'  LITERAL 97'#10'  LITERAL 98'#10 +
+    '  LITERAL 99'#10'IN'#10'  LITERAL 97'#10'  LITERAL 101'#10 +
+    '  LITERAL 105'#10'  LITERAL 111'#10'  LITERAL 117'#10 +
+    '  LITERAL 49'#10'  LITERAL 51'#10#10' 0. INFO 4 0b0 2 2 (to 5)' +
+    #10' 5: AT END_STRING'#10' 7. IN 5 (to 13)'#10 +
+    ' 9.   RANGE 0x61 0x63 ('#39'a'#39'-'#39'c'#39')'#10 +
+    '12.   FAILURE'#10'13: IN 11 (to 25)'#10 +
+    '15.   CHARSET [0x00000000, 0x000a0000, 0x00000000, 0x0020822' +
+    '2, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '24.   FAILURE'#10'25: SUCCESS'#10);
+  Golden('debug',
+    '\\'#196#176'$',
+    '',
+    '272',
+    'LITERAL 92'#10'LITERAL 304'#10'AT AT_END'#10#10 +
+    ' 0. INFO 10 0b1 2 2 (to 11)'#10'      prefix_skip 2'#10 +
+    '      prefix [0x5c, 0x130] ('#39'\\'#196#176#39')'#10 +
+    '      overlap [0, 0]'#10'11: LITERAL 0x5c ('#39'\\'#39')'#10 +
+    '13. LITERAL 0x130 ('#39#196#176#39')'#10'15. AT END'#10 +
+    '17. SUCCESS'#10);
+  Golden('debug',
+    '(?P<n35>)|\\',
+    '',
+    '18',
+    'BRANCH'#10'  SUBPATTERN 1 0 0'#10'OR'#10'  LITERAL 92'#10#10 +
+    ' 0. INFO 4 0b0 0 1 (to 5)'#10' 5: BRANCH 7 (to 13)'#10 +
+    ' 7.   MARK 0'#10' 9.   MARK 1'#10'11.   JUMP 7 (to 19)'#10 +
+    '13: branch 5 (to 18)'#10'14.   LITERAL 0x5c ('#39'\\'#39')'#10 +
+    '16.   JUMP 2 (to 19)'#10'18: FAILURE'#10'19: SUCCESS'#10);
+  Golden('debug',
+    '['#196#128'-'#200#128'x][abc]\b',
+    '',
+    '16',
+    'IN'#10'  RANGE (256, 512)'#10'  LITERAL 120'#10'IN'#10 +
+    '  LITERAL 97'#10'  LITERAL 98'#10'  LITERAL 99'#10 +
+    'AT AT_BOUNDARY'#10#10' 0. INFO 10 0b100 2 2 (to 11)'#10'      in' +
+    #10' 5.     RANGE 0x100 0x200 ('#39#196#128#39'-'#39#200#128#39')' +
+    #10' 8.     LITERAL 0x78 ('#39'x'#39')'#10'10.     FAILURE'#10 +
+    '11: IN 7 (to 19)'#10'13.   RANGE 0x100 0x200 ('#39#196#128#39'-' +
+    #39#200#128#39')'#10'16.   LITERAL 0x78 ('#39'x'#39')'#10 +
+    '18.   FAILURE'#10'19: IN 5 (to 25)'#10'21.   RANGE 0x61 0x63 (' +
+    #39'a'#39'-'#39'c'#39')'#10'24.   FAILURE'#10'25: AT UNI_BOUNDARY' +
+    #10'27. SUCCESS'#10);
+  Golden('debug',
+    '(?s:a'#39')',
+    '',
+    '258',
+    'SUBPATTERN None 16 0'#10'  LITERAL 97'#10'  LITERAL 39'#10#10 +
+    '0. INFO 4 0b0 2 2 (to 5)'#10'5: LITERAL_IGNORE 0x61 ('#39'a'#39 +
+    ')'#10'7. LITERAL 0x27 ("'#39'")'#10'9. SUCCESS'#10);
+  Golden('debug',
+    '\n$[^a]',
+    '',
+    '264',
+    'LITERAL 10'#10'AT AT_END'#10'NOT_LITERAL 97'#10#10 +
+    ' 0. INFO 8 0b1 2 2 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0xa] ('#39'\n'#39')'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0xa ('#39'\n'#39')'#10'11. AT END_LINE'#10 +
+    '13. NOT_LITERAL 0x61 ('#39'a'#39')'#10'15. SUCCESS'#10);
+  Golden('debug',
+    '(?:\Z'#195#169'[a-z]'#39'\D(?P<n48>)){3}',
+    '',
+    '0',
+    'MAX_REPEAT 3 3'#10'  AT AT_END_STRING'#10'  LITERAL 233'#10'  IN' +
+    #10'    RANGE (97, 122)'#10'  LITERAL 39'#10'  IN'#10 +
+    '    CATEGORY CATEGORY_NOT_DIGIT'#10'  SUBPATTERN 1 0 0'#10#10 +
+    ' 0. INFO 4 0b0 12 12 (to 5)'#10' 5: REPEAT 24 3 3 (to 30)'#10 +
+    ' 9.   AT END_STRING'#10'11.   LITERAL 0xe9 ('#39#195#169#39')'#10 +
+    '13.   IN 5 (to 19)'#10'15.     RANGE 0x61 0x7a ('#39'a'#39'-'#39 +
+    'z'#39')'#10'18.     FAILURE'#10'19:   LITERAL 0x27 ("'#39'")'#10 +
+    '21.   IN 4 (to 26)'#10'23.     CATEGORY UNI_NOT_DIGIT'#10 +
+    '25.     FAILURE'#10'26:   MARK 0'#10'28.   MARK 1'#10 +
+    '30: MAX_UNTIL'#10'31. SUCCESS'#10);
+  Golden('debug',
+    '(?:['#196#128'-'#200#128'x]\A[^'#226#130#172'-'#227#128#128'k])*',
+    '',
+    '16',
+    'MAX_REPEAT 0 MAXREPEAT'#10'  IN'#10'    RANGE (256, 512)'#10 +
+    '    LITERAL 120'#10'  AT AT_BEGINNING_STRING'#10'  IN'#10 +
+    '    NEGATE None'#10'    RANGE (8364, 12288)'#10'    LITERAL 107' +
+    #10#10' 0. INFO 4 0b0 0 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT 22 0 MAXREPEAT (to 28)'#10' 9.   IN 7 (to 17)'#10 +
+    '11.     RANGE 0x100 0x200 ('#39#196#128#39'-'#39#200#128#39')'#10 +
+    '14.     LITERAL 0x78 ('#39'x'#39')'#10'16.     FAILURE'#10 +
+    '17:   AT BEGINNING_STRING'#10'19.   IN 8 (to 28)'#10 +
+    '21.     NEGATE'#10'22.     RANGE 0x20ac 0x3000 ('#39#226#130#172 +
+    #39'-'#39'\u3000'#39')'#10'25.     LITERAL 0x6b ('#39'k'#39')'#10 +
+    '27.     FAILURE'#10'28: MAX_UNTIL'#10'29. SUCCESS'#10);
+  Golden('debug',
+    #240#144#144#128'\D',
+    '',
+    '16',
+    'LITERAL 66560'#10'IN'#10'  CATEGORY CATEGORY_NOT_DIGIT'#10#10 +
+    ' 0. INFO 8 0b1 2 2 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0x10400] ('#39#240#144#144#128#39')'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x10400 ('#39#240#144#144#128 +
+    #39')'#10'11. IN 4 (to 16)'#10'13.   CATEGORY UNI_NOT_DIGIT'#10 +
+    '15.   FAILURE'#10'16: SUCCESS'#10);
+  Golden('debug',
+    '(\n[abc])(?(1)7\n.)|(?:[aeiou13]\B){2,5}+',
+    '',
+    '8',
+    '930 567e2ab8791a469435b690bafa889d2b');
+  Golden('debug',
+    '\s'#207#131'[a-f0-9_]',
+    '',
+    '0',
+    'IN'#10'  CATEGORY CATEGORY_SPACE'#10'LITERAL 963'#10'IN'#10 +
+    '  RANGE (97, 102)'#10'  RANGE (48, 57)'#10'  LITERAL 95'#10#10 +
+    ' 0. INFO 7 0b100 3 3 (to 8)'#10'      in'#10 +
+    ' 5.     CATEGORY UNI_SPACE'#10' 7.     FAILURE'#10 +
+    ' 8: IN 4 (to 13)'#10'10.   CATEGORY UNI_SPACE'#10'12.   FAILURE' +
+    #10'13: LITERAL 0x3c3 ('#39#207#131#39')'#10'15. IN 11 (to 27)'#10 +
+    '17.   CHARSET [0x00000000, 0x03ff0000, 0x80000000, 0x0000007' +
+    'e, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '26.   FAILURE'#10'27: SUCCESS'#10);
+  Golden('debug',
+    '(?<!(?:\n'#240#144#144#128'[abc])?)',
+    '',
+    '2',
+    'error|look-behind requires fixed-width pattern');
+  Golden('debug',
+    '(?P<n56>(?:(?:'#195#169#196#176'\Z)?))',
+    '',
+    '0',
+    'SUBPATTERN 1 0 0'#10'  MAX_REPEAT 0 1'#10'    LITERAL 233'#10 +
+    '    LITERAL 304'#10'    AT AT_END_STRING'#10#10 +
+    ' 0. INFO 4 0b0 0 2 (to 5)'#10' 5: MARK 0'#10 +
+    ' 7. REPEAT 9 0 1 (to 17)'#10'11.   LITERAL 0xe9 ('#39#195#169#39 +
+    ')'#10'13.   LITERAL 0x130 ('#39#196#176#39')'#10 +
+    '15.   AT END_STRING'#10'17: MAX_UNTIL'#10'18. MARK 1'#10 +
+    '20. SUCCESS'#10);
+  Golden('debug',
+    '(?:7)?',
+    '',
+    '8',
+    'MAX_REPEAT 0 1'#10'  LITERAL 55'#10#10' 0. INFO 4 0b0 0 1 (to 5)' +
+    #10' 5: REPEAT_ONE 6 0 1 (to 12)'#10' 9.   LITERAL 0x37 ('#39'7' +
+    #39')'#10'11.   SUCCESS'#10'12: SUCCESS'#10);
+  Golden('debug',
+    '\s|[aeiou13]B['#206#177'-'#207#137'A-Z\s]|[aeiou13][a-z]',
+    '',
+    '0',
+    '1155 4b783fb3557ae5010493591b81e0ca22');
+  Golden('debug',
+    #39'[a-z]\D',
+    '',
+    '16',
+    'LITERAL 39'#10'IN'#10'  RANGE (97, 122)'#10'IN'#10 +
+    '  CATEGORY CATEGORY_NOT_DIGIT'#10#10' 0. INFO 8 0b1 3 3 (to 9)' +
+    #10'      prefix_skip 1'#10'      prefix [0x27] ("'#39'")'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x27 ("'#39'")'#10 +
+    '11. IN 5 (to 17)'#10'13.   RANGE 0x61 0x7a ('#39'a'#39'-'#39'z' +
+    #39')'#10'16.   FAILURE'#10'17: IN 4 (to 22)'#10 +
+    '19.   CATEGORY UNI_NOT_DIGIT'#10'21.   FAILURE'#10'22: SUCCESS' +
+    #10);
+  Golden('debug',
+    '(?:()?(?(1)[^a]\A[aeiou13]|B$))',
+    '',
+    '0',
+    'MAX_REPEAT 0 1'#10'  SUBPATTERN 1 0 0'#10'GROUPREF_EXISTS 1'#10 +
+    '  NOT_LITERAL 97'#10'  AT AT_BEGINNING_STRING'#10'  IN'#10 +
+    '    LITERAL 97'#10'    LITERAL 101'#10'    LITERAL 105'#10 +
+    '    LITERAL 111'#10'    LITERAL 117'#10'    LITERAL 49'#10 +
+    '    LITERAL 51'#10'ELSE'#10'  LITERAL 66'#10'  AT AT_END'#10#10 +
+    ' 0. INFO 4 0b0 1 2 (to 5)'#10' 5: REPEAT 7 0 1 (to 13)'#10 +
+    ' 9.   MARK 0'#10'11.   MARK 1'#10'13: MAX_UNTIL'#10 +
+    '14. GROUPREF_EXISTS 0 20 (to 35)'#10'17. NOT_LITERAL 0x61 ('#39 +
+    'a'#39')'#10'19. AT BEGINNING_STRING'#10'21. IN 11 (to 33)'#10 +
+    '23.   CHARSET [0x00000000, 0x000a0000, 0x00000000, 0x0020822' +
+    '2, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '32.   FAILURE'#10'33: JUMP 5 (to 39)'#10'35: LITERAL 0x42 ('#39 +
+    'B'#39')'#10'37. AT END'#10'39: SUCCESS'#10);
+  Golden('debug',
+    '(?:\Z\D\b)',
+    '',
+    '2',
+    'AT AT_END_STRING'#10'IN'#10'  CATEGORY CATEGORY_NOT_DIGIT'#10 +
+    'AT AT_BOUNDARY'#10#10' 0. INFO 4 0b0 1 1 (to 5)'#10 +
+    ' 5: AT END_STRING'#10' 7. IN 4 (to 12)'#10 +
+    ' 9.   CATEGORY UNI_NOT_DIGIT'#10'11.   FAILURE'#10 +
+    '12: AT UNI_BOUNDARY'#10'14. SUCCESS'#10);
+  Golden('debug',
+    '(?:[^\W\d]\s['#196#128'-'#200#128'x])?',
+    '',
+    '280',
+    'MAX_REPEAT 0 1'#10'  IN'#10'    NEGATE None'#10 +
+    '    CATEGORY CATEGORY_NOT_WORD'#10'    CATEGORY CATEGORY_DIGIT' +
+    #10'  IN'#10'    CATEGORY CATEGORY_SPACE'#10'  IN'#10 +
+    '    RANGE (256, 512)'#10'    LITERAL 120'#10#10 +
+    ' 0. INFO 4 0b0 0 3 (to 5)'#10' 5: REPEAT 24 0 1 (to 30)'#10 +
+    ' 9.   IN 7 (to 17)'#10'11.     NEGATE'#10 +
+    '12.     CATEGORY NOT_WORD'#10'14.     CATEGORY DIGIT'#10 +
+    '16.     FAILURE'#10'17:   IN 4 (to 22)'#10 +
+    '19.     CATEGORY SPACE'#10'21.     FAILURE'#10 +
+    '22:   IN 7 (to 30)'#10'24.     RANGE 0x100 0x200 ('#39#196#128#39 +
+    '-'#39#200#128#39')'#10'27.     LITERAL 0x78 ('#39'x'#39')'#10 +
+    '29.     FAILURE'#10'30: MAX_UNTIL'#10'31. SUCCESS'#10);
+  Golden('debug',
+    '[aeiou'#196#129#196#131#200#133']\D',
+    '',
+    '24',
+    '2757 06f7c738ce058ed7f64d371cc606f0f7');
+  Golden('debug',
+    '(?P<n30>\w\s)|[a-z]|',
+    '',
+    '258',
+    'BRANCH'#10'  SUBPATTERN 1 0 0'#10'    IN'#10 +
+    '      CATEGORY CATEGORY_WORD'#10'    IN'#10 +
+    '      CATEGORY CATEGORY_SPACE'#10'OR'#10'  IN'#10 +
+    '    RANGE (97, 122)'#10'OR'#10#10' 0. INFO 4 0b0 0 2 (to 5)'#10 +
+    ' 5: BRANCH 17 (to 23)'#10' 7.   MARK 0'#10' 9.   IN 4 (to 14)'#10 +
+    '11.     CATEGORY WORD'#10'13.     FAILURE'#10'14:   IN 4 (to 19)' +
+    #10'16.     CATEGORY SPACE'#10'18.     FAILURE'#10'19:   MARK 1' +
+    #10'21.   JUMP 14 (to 36)'#10'23: branch 9 (to 32)'#10 +
+    '24.   IN_IGNORE 5 (to 30)'#10'26.     RANGE 0x61 0x7a ('#39'a'#39 +
+    '-'#39'z'#39')'#10'29.     FAILURE'#10'30:   JUMP 5 (to 36)'#10 +
+    '32: branch 3 (to 35)'#10'33.   JUMP 2 (to 36)'#10'35: FAILURE'#10 +
+    '36: SUCCESS'#10);
+  Golden('debug',
+    '(?:(?:(?i:B))?)*',
+    '',
+    '0',
+    'MAX_REPEAT 0 MAXREPEAT'#10'  MAX_REPEAT 0 1'#10 +
+    '    SUBPATTERN None 2 0'#10'      LITERAL 66'#10#10 +
+    ' 0. INFO 4 0b0 0 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT 10 0 MAXREPEAT (to 16)'#10 +
+    ' 9.   REPEAT_ONE 6 0 1 (to 16)'#10 +
+    '13.     LITERAL_UNI_IGNORE 0x62 ('#39'b'#39')'#10 +
+    '15.     SUCCESS'#10'16: MAX_UNTIL'#10'17. SUCCESS'#10);
+  Golden('debug',
+    '(?s:k)',
+    '',
+    '258',
+    'SUBPATTERN None 16 0'#10'  LITERAL 107'#10#10 +
+    '0. INFO 4 0b0 1 1 (to 5)'#10'5: LITERAL_IGNORE 0x6b ('#39'k'#39 +
+    ')'#10'7. SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '8',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '(?a:(?:^[abc]^){2,5}+)',
+    '',
+    '2',
+    'SUBPATTERN None 256 0'#10'  POSSESSIVE_REPEAT 2 5'#10 +
+    '    AT AT_BEGINNING'#10'    IN'#10'      LITERAL 97'#10 +
+    '      LITERAL 98'#10'      LITERAL 99'#10'    AT AT_BEGINNING'#10 +
+    #10' 0. INFO 4 0b0 2 5 (to 5)'#10 +
+    ' 5: POSSESSIVE_REPEAT 13 2 5 (to 19)'#10' 9.   AT BEGINNING'#10 +
+    '11.   IN_IGNORE 5 (to 17)'#10'13.     RANGE 0x61 0x63 ('#39'a'#39 +
+    '-'#39'c'#39')'#10'16.     FAILURE'#10'17:   AT BEGINNING'#10 +
+    '19: SUCCESS'#10'20. SUCCESS'#10);
+  Golden('debug',
+    '(?i:(?:){2,5}+)',
+    '',
+    '274',
+    'SUBPATTERN None 2 0'#10'  POSSESSIVE_REPEAT 2 5'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: POSSESSIVE_REPEAT 3 2 5 (to 9)' +
+    #10' 9: SUCCESS'#10'10. SUCCESS'#10);
+  Golden('debug',
+    '(?:'#207#131'.)*(?<=(?<!\\))((?<=))?(?(1)7[^'#226#130#172'-'#227 +
+    #128#128'k][aeiou13]|(?:[aeiou'#196#129#196#131#200#133 +
+    '][a-f0-9_]\n)+?)',
+    '',
+    '266',
+    '2836 82a4ae0326d8053b7a58749f8f804d68');
+  Golden('debug',
+    '(?:(?P<n68>(?:\D\s)))*',
+    '',
+    '8',
+    'MAX_REPEAT 0 MAXREPEAT'#10'  SUBPATTERN 1 0 0'#10'    IN'#10 +
+    '      CATEGORY CATEGORY_NOT_DIGIT'#10'    IN'#10 +
+    '      CATEGORY CATEGORY_SPACE'#10#10 +
+    ' 0. INFO 4 0b0 0 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT 17 0 MAXREPEAT (to 23)'#10' 9.   MARK 0'#10 +
+    '11.   IN 4 (to 16)'#10'13.     CATEGORY UNI_NOT_DIGIT'#10 +
+    '15.     FAILURE'#10'16:   IN 4 (to 21)'#10 +
+    '18.     CATEGORY UNI_SPACE'#10'20.     FAILURE'#10'21:   MARK 1' +
+    #10'23: MAX_UNTIL'#10'24. SUCCESS'#10);
+  Golden('debug',
+    '(?<=(?:k))',
+    '',
+    '18',
+    'ASSERT -1'#10'  LITERAL 107'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: ASSERT 5 1 (to 11)'#10' 8.   LITERAL_UNI_IGNORE 0x6b ('#39'k' +
+    #39')'#10'10.   SUCCESS'#10'11: SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '0',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '(?:.)*',
+    '',
+    '2',
+    'MAX_REPEAT 0 MAXREPEAT'#10'  ANY None'#10#10 +
+    ' 0. INFO 4 0b0 0 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT_ONE 5 0 MAXREPEAT (to 11)'#10' 9.   ANY'#10 +
+    '10.   SUCCESS'#10'11: SUCCESS'#10);
+  Golden('debug',
+    '[a-f0-9_]\n',
+    '',
+    '0',
+    'IN'#10'  RANGE (97, 102)'#10'  RANGE (48, 57)'#10'  LITERAL 95' +
+    #10'LITERAL 10'#10#10' 0. INFO 14 0b100 2 2 (to 15)'#10'      in' +
+    #10' 5.     CHARSET [0x00000000, 0x03ff0000, 0x80000000, 0x00000' +
+    '07e, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '14.     FAILURE'#10'15: IN 11 (to 27)'#10 +
+    '17.   CHARSET [0x00000000, 0x03ff0000, 0x80000000, 0x0000007' +
+    'e, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '26.   FAILURE'#10'27: LITERAL 0xa ('#39'\n'#39')'#10'29. SUCCESS' +
+    #10);
+  Golden('debug',
+    '\B[^'#226#130#172'-'#227#128#128'k]\s',
+    '',
+    '24',
+    'AT AT_NON_BOUNDARY'#10'IN'#10'  NEGATE None'#10 +
+    '  RANGE (8364, 12288)'#10'  LITERAL 107'#10'IN'#10 +
+    '  CATEGORY CATEGORY_SPACE'#10#10' 0. INFO 4 0b0 2 2 (to 5)'#10 +
+    ' 5: AT UNI_NON_BOUNDARY'#10' 7. IN 8 (to 16)'#10' 9.   NEGATE'#10 +
+    '10.   RANGE 0x20ac 0x3000 ('#39#226#130#172#39'-'#39'\u3000'#39 +
+    ')'#10'13.   LITERAL 0x6b ('#39'k'#39')'#10'15.   FAILURE'#10 +
+    '16: IN 4 (to 21)'#10'18.   CATEGORY UNI_SPACE'#10'20.   FAILURE' +
+    #10'21: SUCCESS'#10);
+  Golden('debug',
+    '(?!(?-i:$'#196#176'[a-f0-9_]))',
+    '',
+    '2',
+    'ASSERT_NOT 1'#10'  SUBPATTERN None 0 2'#10'    AT AT_END'#10 +
+    '    LITERAL 304'#10'    IN'#10'      RANGE (97, 102)'#10 +
+    '      RANGE (48, 57)'#10'      LITERAL 95'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: ASSERT_NOT 19 0 (to 25)'#10 +
+    ' 8.   AT END'#10'10.   LITERAL 0x130 ('#39#196#176#39')'#10 +
+    '12.   IN 11 (to 24)'#10 +
+    '14.     CHARSET [0x00000000, 0x03ff0000, 0x80000000, 0x00000' +
+    '07e, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '23.     FAILURE'#10'24:   SUCCESS'#10'25: SUCCESS'#10);
+  Golden('debug',
+    '(?![aeiou'#196#129#196#131#200#133']$'#195#159'B[a-f0-9_][x'#240 +
+    #144#144#128'-'#240#144#144#144']'#195#169'-)',
+    '',
+    '10',
+    '2134 433a0c0b29471f8492997f18577b4b6e');
+  Golden('debug',
+    '(?s:\w)',
+    '',
+    '18',
+    'SUBPATTERN None 16 0'#10'  IN'#10'    CATEGORY CATEGORY_WORD'#10 +
+    #10' 0. INFO 7 0b100 1 1 (to 8)'#10'      in'#10 +
+    ' 5.     CATEGORY UNI_WORD'#10' 7.     FAILURE'#10 +
+    ' 8: IN 4 (to 13)'#10'10.   CATEGORY UNI_WORD'#10'12.   FAILURE' +
+    #10'13: SUCCESS'#10);
+  Golden('debug',
+    '(?>)',
+    '',
+    '18',
+    'ATOMIC_GROUP'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10 +
+    '5: ATOMIC_GROUP 2 (to 8)'#10'7.   SUCCESS'#10'8: SUCCESS'#10);
+  Golden('debug',
+    '(?:(?:(\D\w\w)){3}){2,5}+',
+    '',
+    '18',
+    'POSSESSIVE_REPEAT 2 5'#10'  MAX_REPEAT 3 3'#10 +
+    '    SUBPATTERN 1 0 0'#10'      IN'#10 +
+    '        CATEGORY CATEGORY_NOT_DIGIT'#10'      IN'#10 +
+    '        CATEGORY CATEGORY_WORD'#10'      IN'#10 +
+    '        CATEGORY CATEGORY_WORD'#10#10 +
+    ' 0. INFO 4 0b0 18 45 (to 5)'#10 +
+    ' 5: POSSESSIVE_REPEAT 27 2 5 (to 33)'#10 +
+    ' 9.   REPEAT 22 3 3 (to 32)'#10'13.     MARK 0'#10 +
+    '15.     IN 4 (to 20)'#10'17.       CATEGORY UNI_NOT_DIGIT'#10 +
+    '19.       FAILURE'#10'20:     IN 4 (to 25)'#10 +
+    '22.       CATEGORY UNI_WORD'#10'24.       FAILURE'#10 +
+    '25:     IN 4 (to 30)'#10'27.       CATEGORY UNI_WORD'#10 +
+    '29.       FAILURE'#10'30:     MARK 1'#10'32:   MAX_UNTIL'#10 +
+    '33: SUCCESS'#10'34. SUCCESS'#10);
+  Golden('debug',
+    #240#144#144#128'7',
+    '',
+    '0',
+    'LITERAL 66560'#10'LITERAL 55'#10#10' 0. INFO 10 0b11 2 2 (to 11)' +
+    #10'      prefix_skip 2'#10'      prefix [0x10400, 0x37] ('#39#240 +
+    #144#144#128'7'#39')'#10'      overlap [0, 0]'#10 +
+    '11: LITERAL 0x10400 ('#39#240#144#144#128#39')'#10 +
+    '13. LITERAL 0x37 ('#39'7'#39')'#10'15. SUCCESS'#10);
+  Golden('debug',
+    '((?>(a[^'#226#130#172'-'#227#128#128'k])?(?(1)[^a]|)))\1',
+    '',
+    '2',
+    '2644 f38dcfedecd54febf88b89c172e3b140');
+  Golden('debug',
+    '(?<='#195#159'k)',
+    '',
+    '256',
+    'ASSERT -1'#10'  LITERAL 223'#10'  LITERAL 107'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: ASSERT 7 2 (to 13)'#10 +
+    ' 8.   LITERAL 0xdf ('#39#195#159#39')'#10'10.   LITERAL 0x6b (' +
+    #39'k'#39')'#10'12.   SUCCESS'#10'13: SUCCESS'#10);
+  Golden('debug',
+    '(?<=()?(?(1)[abc]'#196#176'['#196#128'-'#200#128'x]|))(?<!)',
+    '',
+    '0',
+    'error|cannot refer to group defined in the same lookbehind s' +
+    'ubpattern at position 12|12');
+  Golden('debug',
+    '.$[abc]',
+    '',
+    '274',
+    'ANY None'#10'AT AT_END'#10'IN'#10'  LITERAL 97'#10'  LITERAL 98' +
+    #10'  LITERAL 99'#10#10' 0. INFO 4 0b0 2 2 (to 5)'#10' 5: ANY_ALL' +
+    #10' 6. AT END'#10' 8. IN_IGNORE 5 (to 14)'#10 +
+    '10.   RANGE 0x61 0x63 ('#39'a'#39'-'#39'c'#39')'#10 +
+    '13.   FAILURE'#10'14: SUCCESS'#10);
+  Golden('debug',
+    '((?s:))?(?(1)|(?=[aeiou13][^\W\d]))',
+    '',
+    '256',
+    '753 323a146cfd9bde29149e73e98e62fb0d');
+  Golden('debug',
+    '(?:((?P<n0>))\1){3}',
+    '',
+    '256',
+    'MAX_REPEAT 3 3'#10'  SUBPATTERN 1 0 0'#10'    SUBPATTERN 2 0 0' +
+    #10'  GROUPREF 1'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: REPEAT 13 3 3 (to 19)'#10' 9.   MARK 0'#10'11.   MARK 2'#10 +
+    '13.   MARK 3'#10'15.   MARK 1'#10'17.   GROUPREF 0'#10 +
+    '19: MAX_UNTIL'#10'20. SUCCESS'#10);
+  Golden('debug',
+    '[a-f0-9_]B|[a-f0-9_]\s|[a-f0-9_]B\A',
+    '',
+    '272',
+    '745 034140c441f562eac78555e5b772fc73');
+  Golden('debug',
+    '7B\D',
+    '',
+    '2',
+    'LITERAL 55'#10'LITERAL 66'#10'IN'#10 +
+    '  CATEGORY CATEGORY_NOT_DIGIT'#10#10' 0. INFO 8 0b1 3 3 (to 9)' +
+    #10'      prefix_skip 1'#10'      prefix [0x37] ('#39'7'#39')'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x37 ('#39'7'#39')'#10 +
+    '11. LITERAL_UNI_IGNORE 0x62 ('#39'b'#39')'#10'13. IN 4 (to 18)' +
+    #10'15.   CATEGORY UNI_NOT_DIGIT'#10'17.   FAILURE'#10 +
+    '18: SUCCESS'#10);
+  Golden('debug',
+    '((?:){2,5}+)',
+    '',
+    '26',
+    'SUBPATTERN 1 0 0'#10'  POSSESSIVE_REPEAT 2 5'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: MARK 0'#10 +
+    ' 7. POSSESSIVE_REPEAT 3 2 5 (to 11)'#10'11: SUCCESS'#10 +
+    '12. MARK 1'#10'14. SUCCESS'#10);
+end;
+
+procedure RunReGoldens11;
+begin
+  Golden('debug',
+    '(?:(?a:$[^\W\d]'#39'))',
+    '',
+    '8',
+    'SUBPATTERN None 256 0'#10'  AT AT_END'#10'  IN'#10 +
+    '    NEGATE None'#10'    CATEGORY CATEGORY_NOT_WORD'#10 +
+    '    CATEGORY CATEGORY_DIGIT'#10'  LITERAL 39'#10#10 +
+    ' 0. INFO 4 0b0 2 2 (to 5)'#10' 5: AT END_LINE'#10 +
+    ' 7. IN 7 (to 15)'#10' 9.   NEGATE'#10'10.   CATEGORY NOT_WORD'#10 +
+    '12.   CATEGORY DIGIT'#10'14.   FAILURE'#10'15: LITERAL 0x27 ("' +
+    #39'")'#10'17. SUCCESS'#10);
+  Golden('debug',
+    '(?a:'#195#159#240#144#144#128')',
+    '',
+    '18',
+    'SUBPATTERN None 256 0'#10'  LITERAL 223'#10'  LITERAL 66560'#10 +
+    #10' 0. INFO 10 0b11 2 2 (to 11)'#10'      prefix_skip 2'#10 +
+    '      prefix [0xdf, 0x10400] ('#39#195#159#240#144#144#128#39')' +
+    #10'      overlap [0, 0]'#10'11: LITERAL 0xdf ('#39#195#159#39')' +
+    #10'13. LITERAL 0x10400 ('#39#240#144#144#128#39')'#10 +
+    '15. SUCCESS'#10);
+  Golden('debug',
+    '^'#195#169'^\D',
+    '',
+    '274',
+    'AT AT_BEGINNING'#10'LITERAL 233'#10'AT AT_BEGINNING'#10'IN'#10 +
+    '  CATEGORY CATEGORY_NOT_DIGIT'#10#10' 0. INFO 4 0b0 2 2 (to 5)' +
+    #10' 5: AT BEGINNING'#10' 7. LITERAL 0xe9 ('#39#195#169#39')'#10 +
+    ' 9. AT BEGINNING'#10'11. IN 4 (to 16)'#10 +
+    '13.   CATEGORY NOT_DIGIT'#10'15.   FAILURE'#10'16: SUCCESS'#10);
+  Golden('debug',
+    '(?<![^'#226#130#172'-'#227#128#128'k]k\D)',
+    '',
+    '8',
+    'ASSERT_NOT -1'#10'  IN'#10'    NEGATE None'#10 +
+    '    RANGE (8364, 12288)'#10'    LITERAL 107'#10'  LITERAL 107'#10 +
+    '  IN'#10'    CATEGORY CATEGORY_NOT_DIGIT'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: ASSERT_NOT 19 3 (to 25)'#10 +
+    ' 8.   IN 8 (to 17)'#10'10.     NEGATE'#10 +
+    '11.     RANGE 0x20ac 0x3000 ('#39#226#130#172#39'-'#39'\u3000'#39 +
+    ')'#10'14.     LITERAL 0x6b ('#39'k'#39')'#10'16.     FAILURE'#10 +
+    '17:   LITERAL 0x6b ('#39'k'#39')'#10'19.   IN 4 (to 24)'#10 +
+    '21.     CATEGORY UNI_NOT_DIGIT'#10'23.     FAILURE'#10 +
+    '24:   SUCCESS'#10'25: SUCCESS'#10);
+  Golden('debug',
+    '(?:){2,5}+',
+    '',
+    '0',
+    'POSSESSIVE_REPEAT 2 5'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: POSSESSIVE_REPEAT 3 2 5 (to 9)'#10' 9: SUCCESS'#10 +
+    '10. SUCCESS'#10);
+  Golden('debug',
+    '(?:(?!\s[^a]k)){3}',
+    '',
+    '18',
+    'MAX_REPEAT 3 3'#10'  ASSERT_NOT 1'#10'    IN'#10 +
+    '      CATEGORY CATEGORY_SPACE'#10'    NOT_LITERAL 97'#10 +
+    '    LITERAL 107'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: REPEAT 16 3 3 (to 22)'#10' 9.   ASSERT_NOT 12 0 (to 22)'#10 +
+    '12.     IN 4 (to 17)'#10'14.       CATEGORY UNI_SPACE'#10 +
+    '16.       FAILURE'#10'17:     NOT_LITERAL_UNI_IGNORE 0x61 ('#39 +
+    'a'#39')'#10'19.     LITERAL_UNI_IGNORE 0x6b ('#39'k'#39')'#10 +
+    '21.     SUCCESS'#10'22: MAX_UNTIL'#10'23. SUCCESS'#10);
+  Golden('debug',
+    '('#207#131'-\\\B)?(?(1)[^a]|(?:['#196#128'-'#200#128'x]\b){3})',
+    '',
+    '2',
+    '1962 d4eea5383fee2d8ddd51bcc6ab278174');
+  Golden('debug',
+    '((\A\n)(?(1))|(?:[a-f0-9_]['#196#128'-'#200#128'x]))\1',
+    '',
+    '16',
+    '781 f28d3c4e759aa99397f7104f2f9d3464');
+  Golden('debug',
+    '(?-i:|'#39'\Ak)',
+    '',
+    '264',
+    'SUBPATTERN None 0 2'#10'  BRANCH'#10'  OR'#10'    LITERAL 39'#10 +
+    '    AT AT_BEGINNING_STRING'#10'    LITERAL 107'#10#10 +
+    ' 0. INFO 4 0b0 0 2 (to 5)'#10' 5: BRANCH 3 (to 9)'#10 +
+    ' 7.   JUMP 11 (to 19)'#10' 9: branch 9 (to 18)'#10 +
+    '10.   LITERAL 0x27 ("'#39'")'#10'12.   AT BEGINNING_STRING'#10 +
+    '14.   LITERAL 0x6b ('#39'k'#39')'#10'16.   JUMP 2 (to 19)'#10 +
+    '18: FAILURE'#10'19: SUCCESS'#10);
+  Golden('debug',
+    '(?:[aeiou13][abc])?',
+    '',
+    '256',
+    'MAX_REPEAT 0 1'#10'  IN'#10'    LITERAL 97'#10'    LITERAL 101' +
+    #10'    LITERAL 105'#10'    LITERAL 111'#10'    LITERAL 117'#10 +
+    '    LITERAL 49'#10'    LITERAL 51'#10'  IN'#10'    LITERAL 97'#10 +
+    '    LITERAL 98'#10'    LITERAL 99'#10#10 +
+    ' 0. INFO 4 0b0 0 2 (to 5)'#10' 5: REPEAT 21 0 1 (to 27)'#10 +
+    ' 9.   IN 11 (to 21)'#10 +
+    '11.     CHARSET [0x00000000, 0x000a0000, 0x00000000, 0x00208' +
+    '222, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '20.     FAILURE'#10'21:   IN 5 (to 27)'#10 +
+    '23.     RANGE 0x61 0x63 ('#39'a'#39'-'#39'c'#39')'#10 +
+    '26.     FAILURE'#10'27: MAX_UNTIL'#10'28. SUCCESS'#10);
+  Golden('debug',
+    'B',
+    '',
+    '272',
+    'LITERAL 66'#10#10' 0. INFO 8 0b11 1 1 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0x42] ('#39'B'#39')'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x42 ('#39'B'#39')'#10 +
+    '11. SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '8',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '(?a:(?='#240#144#144#128'))||()\1',
+    '',
+    '272',
+    'BRANCH'#10'  SUBPATTERN None 256 0'#10'    ASSERT 1'#10 +
+    '      LITERAL 66560'#10'OR'#10'OR'#10'  SUBPATTERN 1 0 0'#10 +
+    '  GROUPREF 1'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: BRANCH 9 (to 15)'#10' 7.   ASSERT 5 0 (to 13)'#10 +
+    '10.     LITERAL 0x10400 ('#39#240#144#144#128#39')'#10 +
+    '12.     SUCCESS'#10'13:   JUMP 14 (to 28)'#10 +
+    '15: branch 3 (to 18)'#10'16.   JUMP 11 (to 28)'#10 +
+    '18: branch 9 (to 27)'#10'19.   MARK 0'#10'21.   MARK 1'#10 +
+    '23.   GROUPREF 0'#10'25.   JUMP 2 (to 28)'#10'27: FAILURE'#10 +
+    '28: SUCCESS'#10);
+  Golden('debug',
+    '((?<=\w['#196#128'-'#200#128'x]))?(?(1)(?:[aeiou'#196#129#196#131 +
+    #200#133']\\[a-f0-9_]){2,5}+|(?>\A))',
+    '',
+    '18',
+    '3627 8ee7b4dc5c1a0ffcd124c5b9bb541608');
+  Golden('debug',
+    '[x'#240#144#144#128'-'#240#144#144#144']\b'#195#169,
+    '',
+    '0',
+    'IN'#10'  LITERAL 120'#10'  RANGE (66560, 66576)'#10 +
+    'AT AT_BOUNDARY'#10'LITERAL 233'#10#10 +
+    ' 0. INFO 10 0b100 2 2 (to 11)'#10'      in'#10 +
+    ' 5.     LITERAL 0x78 ('#39'x'#39')'#10 +
+    ' 7.     RANGE 0x10400 0x10410 ('#39#240#144#144#128#39'-'#39#240 +
+    #144#144#144#39')'#10'10.     FAILURE'#10'11: IN 7 (to 19)'#10 +
+    '13.   LITERAL 0x78 ('#39'x'#39')'#10 +
+    '15.   RANGE 0x10400 0x10410 ('#39#240#144#144#128#39'-'#39#240 +
+    #144#144#144#39')'#10'18.   FAILURE'#10'19: AT UNI_BOUNDARY'#10 +
+    '21. LITERAL 0xe9 ('#39#195#169#39')'#10'23. SUCCESS'#10);
+  Golden('debug',
+    '\B'#240#144#144#128,
+    '',
+    '2',
+    'AT AT_NON_BOUNDARY'#10'LITERAL 66560'#10#10 +
+    '0. INFO 4 0b0 1 1 (to 5)'#10'5: AT UNI_NON_BOUNDARY'#10 +
+    '7. LITERAL_UNI_IGNORE 0x10428 ('#39#240#144#144#168#39')'#10 +
+    '9. SUCCESS'#10);
+  Golden('debug',
+    '(?<=()(?(1)(?=)))',
+    '',
+    '2',
+    'error|cannot refer to group defined in the same lookbehind s' +
+    'ubpattern at position 11|11');
+  Golden('debug',
+    '',
+    '',
+    '0',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '\D',
+    '',
+    '0',
+    'IN'#10'  CATEGORY CATEGORY_NOT_DIGIT'#10#10 +
+    ' 0. INFO 7 0b100 1 1 (to 8)'#10'      in'#10 +
+    ' 5.     CATEGORY UNI_NOT_DIGIT'#10' 7.     FAILURE'#10 +
+    ' 8: IN 4 (to 13)'#10'10.   CATEGORY UNI_NOT_DIGIT'#10 +
+    '12.   FAILURE'#10'13: SUCCESS'#10);
+  Golden('debug',
+    '\s',
+    '',
+    '0',
+    'IN'#10'  CATEGORY CATEGORY_SPACE'#10#10 +
+    ' 0. INFO 7 0b100 1 1 (to 8)'#10'      in'#10 +
+    ' 5.     CATEGORY UNI_SPACE'#10' 7.     FAILURE'#10 +
+    ' 8: IN 4 (to 13)'#10'10.   CATEGORY UNI_SPACE'#10'12.   FAILURE' +
+    #10'13: SUCCESS'#10);
+  Golden('debug',
+    '(?='#240#144#144#128'-\Z)',
+    '',
+    '2',
+    'ASSERT 1'#10'  LITERAL 66560'#10'  LITERAL 45'#10 +
+    '  AT AT_END_STRING'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: ASSERT 9 0 (to 15)'#10' 8.   LITERAL_UNI_IGNORE 0x10428 ('#39 +
+    #240#144#144#168#39')'#10'10.   LITERAL 0x2d ('#39'-'#39')'#10 +
+    '12.   AT END_STRING'#10'14.   SUCCESS'#10'15: SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '2',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '(?:'#207#131')?',
+    '',
+    '274',
+    'MAX_REPEAT 0 1'#10'  LITERAL 963'#10#10 +
+    ' 0. INFO 4 0b0 0 1 (to 5)'#10' 5: REPEAT_ONE 6 0 1 (to 12)'#10 +
+    ' 9.   LITERAL 0x3c3 ('#39#207#131#39')'#10'11.   SUCCESS'#10 +
+    '12: SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '0',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '\wk',
+    '',
+    '16',
+    'IN'#10'  CATEGORY CATEGORY_WORD'#10'LITERAL 107'#10#10 +
+    ' 0. INFO 7 0b100 2 2 (to 8)'#10'      in'#10 +
+    ' 5.     CATEGORY UNI_WORD'#10' 7.     FAILURE'#10 +
+    ' 8: IN 4 (to 13)'#10'10.   CATEGORY UNI_WORD'#10'12.   FAILURE' +
+    #10'13: LITERAL 0x6b ('#39'k'#39')'#10'15. SUCCESS'#10);
+  Golden('debug',
+    '(?s:(?:'#240#144#144#128'\B'#240#144#144#128')+?)|(?<=\sk'#240 +
+    #144#144#128')|\b(.[aeiou13]\b)'#196#176'\w'#195#169'7B',
+    '',
+    '256',
+    '1373 dcbb01db879b1771c50e2f81cac7b696');
+  Golden('debug',
+    'ak7',
+    '',
+    '264',
+    'LITERAL 97'#10'LITERAL 107'#10'LITERAL 55'#10#10 +
+    ' 0. INFO 12 0b11 3 3 (to 13)'#10'      prefix_skip 3'#10 +
+    '      prefix [0x61, 0x6b, 0x37] ('#39'ak7'#39')'#10 +
+    '      overlap [0, 0, 0]'#10'13: LITERAL 0x61 ('#39'a'#39')'#10 +
+    '15. LITERAL 0x6b ('#39'k'#39')'#10'17. LITERAL 0x37 ('#39'7'#39 +
+    ')'#10'19. SUCCESS'#10);
+  Golden('debug',
+    '((?:[^'#226#130#172'-'#227#128#128'k]){3})(?(1)7)',
+    '',
+    '266',
+    'SUBPATTERN 1 0 0'#10'  MAX_REPEAT 3 3'#10'    IN'#10 +
+    '      NEGATE None'#10'      RANGE (8364, 12288)'#10 +
+    '      LITERAL 107'#10'GROUPREF_EXISTS 1'#10'  LITERAL 55'#10#10 +
+    ' 0. INFO 4 0b0 3 4 (to 5)'#10' 5: MARK 0'#10 +
+    ' 7. REPEAT_ONE 13 3 3 (to 21)'#10'11.   IN_IGNORE 8 (to 20)'#10 +
+    '13.     NEGATE'#10'14.     LITERAL 0x6b ('#39'k'#39')'#10 +
+    '16.     RANGE 0x20ac 0x3000 ('#39#226#130#172#39'-'#39'\u3000'#39 +
+    ')'#10'19.     FAILURE'#10'20:   SUCCESS'#10'21: MARK 1'#10 +
+    '23. GROUPREF_EXISTS 0 4 (to 28)'#10'26. LITERAL 0x37 ('#39'7'#39 +
+    ')'#10'28: SUCCESS'#10);
+  Golden('debug',
+    '(\Z\\)',
+    '',
+    '2',
+    'SUBPATTERN 1 0 0'#10'  AT AT_END_STRING'#10'  LITERAL 92'#10#10 +
+    ' 0. INFO 4 0b0 1 1 (to 5)'#10' 5: MARK 0'#10' 7. AT END_STRING' +
+    #10' 9. LITERAL 0x5c ('#39'\\'#39')'#10'11. MARK 1'#10 +
+    '13. SUCCESS'#10);
+  Golden('debug',
+    '.\Z\w',
+    '',
+    '16',
+    'ANY None'#10'AT AT_END_STRING'#10'IN'#10 +
+    '  CATEGORY CATEGORY_WORD'#10#10' 0. INFO 4 0b0 2 2 (to 5)'#10 +
+    ' 5: ANY_ALL'#10' 6. AT END_STRING'#10' 8. IN 4 (to 13)'#10 +
+    '10.   CATEGORY UNI_WORD'#10'12.   FAILURE'#10'13: SUCCESS'#10);
+  Golden('debug',
+    '(?!'#195#169'['#206#177'-'#207#137'A-Z\s]['#206#177'-'#207#137 +
+    'A-Z\s])',
+    '',
+    '8',
+    'ASSERT_NOT 1'#10'  LITERAL 233'#10'  IN'#10'    RANGE (945, 969)' +
+    #10'    RANGE (65, 90)'#10'    CATEGORY CATEGORY_SPACE'#10'  IN' +
+    #10'    RANGE (945, 969)'#10'    RANGE (65, 90)'#10 +
+    '    CATEGORY CATEGORY_SPACE'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: ASSERT_NOT 27 0 (to 33)'#10' 8.   LITERAL 0xe9 ('#39#195#169 +
+    #39')'#10'10.   IN 10 (to 21)'#10'12.     RANGE 0x3b1 0x3c9 ('#39 +
+    #206#177#39'-'#39#207#137#39')'#10'15.     RANGE 0x41 0x5a ('#39 +
+    'A'#39'-'#39'Z'#39')'#10'18.     CATEGORY UNI_SPACE'#10 +
+    '20.     FAILURE'#10'21:   IN 10 (to 32)'#10 +
+    '23.     RANGE 0x3b1 0x3c9 ('#39#206#177#39'-'#39#207#137#39')'#10 +
+    '26.     RANGE 0x41 0x5a ('#39'A'#39'-'#39'Z'#39')'#10 +
+    '29.     CATEGORY UNI_SPACE'#10'31.     FAILURE'#10'32:   SUCCESS' +
+    #10'33: SUCCESS'#10);
+  Golden('debug',
+    '(?a:([a-z]'#196#176')(?(1)(?s:[^'#226#130#172'-'#227#128#128 +
+    'k]-\B)))',
+    '',
+    '8',
+    'SUBPATTERN None 256 0'#10'  SUBPATTERN 1 0 0'#10'    IN'#10 +
+    '      RANGE (97, 122)'#10'    LITERAL 304'#10 +
+    '  GROUPREF_EXISTS 1'#10'    SUBPATTERN None 16 0'#10'      IN'#10 +
+    '        NEGATE None'#10'        RANGE (8364, 12288)'#10 +
+    '        LITERAL 107'#10'      LITERAL 45'#10 +
+    '      AT AT_NON_BOUNDARY'#10#10' 0. INFO 8 0b100 2 4 (to 9)'#10 +
+    '      in'#10' 5.     RANGE 0x61 0x7a ('#39'a'#39'-'#39'z'#39')' +
+    #10' 8.     FAILURE'#10' 9: MARK 0'#10'11. IN 5 (to 17)'#10 +
+    '13.   RANGE 0x61 0x7a ('#39'a'#39'-'#39'z'#39')'#10 +
+    '16.   FAILURE'#10'17: LITERAL 0x130 ('#39#196#176#39')'#10 +
+    '19. MARK 1'#10'21. GROUPREF_EXISTS 0 15 (to 37)'#10 +
+    '24. IN 8 (to 33)'#10'26.   NEGATE'#10 +
+    '27.   RANGE 0x20ac 0x3000 ('#39#226#130#172#39'-'#39'\u3000'#39 +
+    ')'#10'30.   LITERAL 0x6b ('#39'k'#39')'#10'32.   FAILURE'#10 +
+    '33: LITERAL 0x2d ('#39'-'#39')'#10'35. AT NON_BOUNDARY'#10 +
+    '37: SUCCESS'#10);
+  Golden('debug',
+    '(?i:$)',
+    '',
+    '258',
+    'SUBPATTERN None 2 0'#10'  AT AT_END'#10#10 +
+    '0. INFO 4 0b0 0 0 (to 5)'#10'5: AT END'#10'7. SUCCESS'#10);
+  Golden('debug',
+    #39,
+    '',
+    '18',
+    'LITERAL 39'#10#10' 0. INFO 8 0b11 1 1 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0x27] ("'#39'")'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x27 ("'#39'")'#10'11. SUCCESS' +
+    #10);
+  Golden('debug',
+    '(?>(?:())*)',
+    '',
+    '0',
+    'ATOMIC_GROUP'#10'  MAX_REPEAT 0 MAXREPEAT'#10 +
+    '    SUBPATTERN 1 0 0'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: ATOMIC_GROUP 11 (to 17)'#10 +
+    ' 7.   REPEAT 7 0 MAXREPEAT (to 15)'#10'11.     MARK 0'#10 +
+    '13.     MARK 1'#10'15:   MAX_UNTIL'#10'16.   SUCCESS'#10 +
+    '17: SUCCESS'#10);
+  Golden('debug',
+    '(?s:(?!(?a:[aeiou'#196#129#196#131#200#133']'#196#176'-)))',
+    '',
+    '0',
+    '1669 740205b9e4d82ac7743c25174e66f231');
+  Golden('debug',
+    '\Z7',
+    '',
+    '256',
+    'AT AT_END_STRING'#10'LITERAL 55'#10#10'0. INFO 4 0b0 1 1 (to 5)' +
+    #10'5: AT END_STRING'#10'7. LITERAL 0x37 ('#39'7'#39')'#10 +
+    '9. SUCCESS'#10);
+  Golden('debug',
+    '[^'#226#130#172'-'#227#128#128'k][aeiou'#196#129#196#131#200#133 +
+    '][^'#226#130#172'-'#227#128#128'k][aeiou13]',
+    '',
+    '2',
+    '6808 a54c4077fccd3ce73da64e696ea2a858');
+  Golden('debug',
+    '(?P<n22>(?<!'#195#169'[^\W\d]$['#196#128'-'#200#128'x]))',
+    '',
+    '16',
+    'SUBPATTERN 1 0 0'#10'  ASSERT_NOT -1'#10'    LITERAL 233'#10 +
+    '    IN'#10'      NEGATE None'#10 +
+    '      CATEGORY CATEGORY_NOT_WORD'#10 +
+    '      CATEGORY CATEGORY_DIGIT'#10'    AT AT_END'#10'    IN'#10 +
+    '      RANGE (256, 512)'#10'      LITERAL 120'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: MARK 0'#10 +
+    ' 7. ASSERT_NOT 23 3 (to 31)'#10'10.   LITERAL 0xe9 ('#39#195#169 +
+    #39')'#10'12.   IN 7 (to 20)'#10'14.     NEGATE'#10 +
+    '15.     CATEGORY UNI_NOT_WORD'#10'17.     CATEGORY UNI_DIGIT'#10 +
+    '19.     FAILURE'#10'20:   AT END'#10'22.   IN 7 (to 30)'#10 +
+    '24.     RANGE 0x100 0x200 ('#39#196#128#39'-'#39#200#128#39')'#10 +
+    '27.     LITERAL 0x78 ('#39'x'#39')'#10'29.     FAILURE'#10 +
+    '30:   SUCCESS'#10'31: MARK 1'#10'33. SUCCESS'#10);
+  Golden('debug',
+    '(?<=(?:\wa'#240#144#144#128')+?)',
+    '',
+    '2',
+    'error|look-behind requires fixed-width pattern');
+  Golden('debug',
+    '(?:){3}',
+    '',
+    '18',
+    'MAX_REPEAT 3 3'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: REPEAT 3 3 3 (to 9)'#10' 9: MAX_UNTIL'#10'10. SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '0',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '(B)(?(1)[^'#226#130#172'-'#227#128#128'k]7)',
+    '',
+    '256',
+    'SUBPATTERN 1 0 0'#10'  LITERAL 66'#10'GROUPREF_EXISTS 1'#10'  IN' +
+    #10'    NEGATE None'#10'    RANGE (8364, 12288)'#10 +
+    '    LITERAL 107'#10'  LITERAL 55'#10#10 +
+    ' 0. INFO 8 0b1 1 3 (to 9)'#10'      prefix_skip 0'#10 +
+    '      prefix [0x42] ('#39'B'#39')'#10'      overlap [0]'#10 +
+    ' 9: MARK 0'#10'11. LITERAL 0x42 ('#39'B'#39')'#10'13. MARK 1'#10 +
+    '15. GROUPREF_EXISTS 0 13 (to 29)'#10'18. IN 8 (to 27)'#10 +
+    '20.   NEGATE'#10'21.   RANGE 0x20ac 0x3000 ('#39#226#130#172#39 +
+    '-'#39'\u3000'#39')'#10'24.   LITERAL 0x6b ('#39'k'#39')'#10 +
+    '26.   FAILURE'#10'27: LITERAL 0x37 ('#39'7'#39')'#10'29: SUCCESS' +
+    #10);
+  Golden('debug',
+    '',
+    '',
+    '0',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '(?-i:(?:(?:['#206#177'-'#207#137'A-Z\s]'#195#169'){3}){2,5}+)',
+    '',
+    '0',
+    'SUBPATTERN None 0 2'#10'  POSSESSIVE_REPEAT 2 5'#10 +
+    '    MAX_REPEAT 3 3'#10'      IN'#10'        RANGE (945, 969)'#10 +
+    '        RANGE (65, 90)'#10'        CATEGORY CATEGORY_SPACE'#10 +
+    '      LITERAL 233'#10#10' 0. INFO 4 0b0 12 30 (to 5)'#10 +
+    ' 5: POSSESSIVE_REPEAT 21 2 5 (to 27)'#10 +
+    ' 9.   REPEAT 16 3 3 (to 26)'#10'13.     IN 10 (to 24)'#10 +
+    '15.       RANGE 0x3b1 0x3c9 ('#39#206#177#39'-'#39#207#137#39')' +
+    #10'18.       RANGE 0x41 0x5a ('#39'A'#39'-'#39'Z'#39')'#10 +
+    '21.       CATEGORY UNI_SPACE'#10'23.       FAILURE'#10 +
+    '24:     LITERAL 0xe9 ('#39#195#169#39')'#10'26:   MAX_UNTIL'#10 +
+    '27: SUCCESS'#10'28. SUCCESS'#10);
+  Golden('debug',
+    '(?-i:(?P<n31>\n[aeiou13]\D[a-f0-9_]B['#206#177'-'#207#137 +
+    'A-Z\s][^'#226#130#172'-'#227#128#128'k]'#196#176'[abc]))',
+    '',
+    '256',
+    '1365 2f259ab2c65aeb351c3fb9aa55bc09ff');
+  Golden('debug',
+    '(?-i:\n'#195#159'[aeiou'#196#129#196#131#200#133'])',
+    '',
+    '16',
+    '1598 9df62d920a23f872abad70902130ea9b');
+  Golden('debug',
+    '(?i:B)',
+    '',
+    '0',
+    'SUBPATTERN None 2 0'#10'  LITERAL 66'#10#10 +
+    '0. INFO 4 0b0 1 1 (to 5)'#10'5: LITERAL_UNI_IGNORE 0x62 ('#39'b' +
+    #39')'#10'7. SUCCESS'#10);
+  Golden('debug',
+    '()?(?(1)[x'#240#144#144#128'-'#240#144#144#144']'#195#169#195#169 +
+    '|\\\b)',
+    '',
+    '258',
+    'MAX_REPEAT 0 1'#10'  SUBPATTERN 1 0 0'#10'GROUPREF_EXISTS 1'#10 +
+    '  IN'#10'    LITERAL 120'#10'    RANGE (66560, 66576)'#10 +
+    '  LITERAL 233'#10'  LITERAL 233'#10'ELSE'#10'  LITERAL 92'#10 +
+    '  AT AT_BOUNDARY'#10#10' 0. INFO 4 0b0 1 3 (to 5)'#10 +
+    ' 5: REPEAT 7 0 1 (to 13)'#10' 9.   MARK 0'#10'11.   MARK 1'#10 +
+    '13: MAX_UNTIL'#10'14. GROUPREF_EXISTS 0 16 (to 31)'#10 +
+    '17. IN_IGNORE 7 (to 25)'#10'19.   LITERAL 0x78 ('#39'x'#39')'#10 +
+    '21.   RANGE 0x10400 0x10410 ('#39#240#144#144#128#39'-'#39#240 +
+    #144#144#144#39')'#10'24.   FAILURE'#10'25: LITERAL 0xe9 ('#39#195 +
+    #169#39')'#10'27. LITERAL 0xe9 ('#39#195#169#39')'#10 +
+    '29. JUMP 5 (to 35)'#10'31: LITERAL 0x5c ('#39'\\'#39')'#10 +
+    '33. AT BOUNDARY'#10'35: SUCCESS'#10);
+  Golden('debug',
+    '((?!))?(?(1)(?s:['#196#128'-'#200#128'x][abc])|(?s:[x'#240#144 +
+    #144#128'-'#240#144#144#144']))',
+    '',
+    '26',
+    '1958 e19bb5879910e456782aa29d73518a32');
+  Golden('debug',
+    '.'#207#131'['#196#128'-'#200#128'x]',
+    '',
+    '0',
+    'ANY None'#10'LITERAL 963'#10'IN'#10'  RANGE (256, 512)'#10 +
+    '  LITERAL 120'#10#10' 0. INFO 4 0b0 3 3 (to 5)'#10' 5: ANY'#10 +
+    ' 6. LITERAL 0x3c3 ('#39#207#131#39')'#10' 8. IN 7 (to 16)'#10 +
+    '10.   RANGE 0x100 0x200 ('#39#196#128#39'-'#39#200#128#39')'#10 +
+    '13.   LITERAL 0x78 ('#39'x'#39')'#10'15.   FAILURE'#10 +
+    '16: SUCCESS'#10);
+  Golden('debug',
+    '(?>(?!'#196#176'))',
+    '',
+    '274',
+    'ATOMIC_GROUP'#10'  ASSERT_NOT 1'#10'    LITERAL 304'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: ATOMIC_GROUP 8 (to 14)'#10 +
+    ' 7.   ASSERT_NOT 5 0 (to 13)'#10'10.     LITERAL 0x130 ('#39#196 +
+    #176#39')'#10'12.     SUCCESS'#10'13:   SUCCESS'#10'14: SUCCESS' +
+    #10);
+  Golden('debug',
+    '(?s:()(?(1)[abc][x'#240#144#144#128'-'#240#144#144#144']'#207#131 +
+    '))',
+    '',
+    '258',
+    'SUBPATTERN None 16 0'#10'  SUBPATTERN 1 0 0'#10 +
+    '  GROUPREF_EXISTS 1'#10'    IN'#10'      LITERAL 97'#10 +
+    '      LITERAL 98'#10'      LITERAL 99'#10'    IN'#10 +
+    '      LITERAL 120'#10'      RANGE (66560, 66576)'#10 +
+    '    LITERAL 963'#10#10' 0. INFO 4 0b0 0 3 (to 5)'#10' 5: MARK 0' +
+    #10' 7. MARK 1'#10' 9. GROUPREF_EXISTS 0 18 (to 28)'#10 +
+    '12. IN_IGNORE 5 (to 18)'#10'14.   RANGE 0x61 0x63 ('#39'a'#39'-' +
+    #39'c'#39')'#10'17.   FAILURE'#10'18: IN_IGNORE 7 (to 26)'#10 +
+    '20.   LITERAL 0x78 ('#39'x'#39')'#10 +
+    '22.   RANGE 0x10400 0x10410 ('#39#240#144#144#128#39'-'#39#240 +
+    #144#144#144#39')'#10'25.   FAILURE'#10'26: LITERAL 0x3c3 ('#39 +
+    #207#131#39')'#10'28: SUCCESS'#10);
+  Golden('debug',
+    '(?i:[a-f0-9_]\Dk)',
+    '',
+    '258',
+    'SUBPATTERN None 2 0'#10'  IN'#10'    RANGE (97, 102)'#10 +
+    '    RANGE (48, 57)'#10'    LITERAL 95'#10'  IN'#10 +
+    '    CATEGORY CATEGORY_NOT_DIGIT'#10'  LITERAL 107'#10#10 +
+    ' 0. INFO 4 0b0 3 3 (to 5)'#10' 5: IN_IGNORE 11 (to 17)'#10 +
+    ' 7.   CHARSET [0x00000000, 0x03ff0000, 0x80000000, 0x0000007' +
+    'e, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '16.   FAILURE'#10'17: IN 4 (to 22)'#10'19.   CATEGORY NOT_DIGIT' +
+    #10'21.   FAILURE'#10'22: LITERAL_IGNORE 0x6b ('#39'k'#39')'#10 +
+    '24. SUCCESS'#10);
+  Golden('debug',
+    '['#206#177'-'#207#137'A-Z\s]'#240#144#144#128'[^a]',
+    '',
+    '2',
+    '1607 8659060252a9bb1bc0c140537bafaf53');
+  Golden('debug',
+    '(?:)',
+    '',
+    '256',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '(?i:([a-z])(?(1)(?-i:[a-f0-9_].)))',
+    '',
+    '2',
+    '1611 1852bbf787886bac996c4ae5c465d6d8');
+  Golden('debug',
+    '(?!(?P<n35>k))(?-i:(?-i:\D[^a]\B))',
+    '',
+    '8',
+    'ASSERT_NOT 1'#10'  SUBPATTERN 1 0 0'#10'    LITERAL 107'#10 +
+    'SUBPATTERN None 0 2'#10'  SUBPATTERN None 0 2'#10'    IN'#10 +
+    '      CATEGORY CATEGORY_NOT_DIGIT'#10'    NOT_LITERAL 97'#10 +
+    '    AT AT_NON_BOUNDARY'#10#10' 0. INFO 4 0b0 2 2 (to 5)'#10 +
+    ' 5: ASSERT_NOT 9 0 (to 15)'#10' 8.   MARK 0'#10 +
+    '10.   LITERAL 0x6b ('#39'k'#39')'#10'12.   MARK 1'#10 +
+    '14.   SUCCESS'#10'15: IN 4 (to 20)'#10 +
+    '17.   CATEGORY UNI_NOT_DIGIT'#10'19.   FAILURE'#10 +
+    '20: NOT_LITERAL 0x61 ('#39'a'#39')'#10'22. AT UNI_NON_BOUNDARY' +
+    #10'24. SUCCESS'#10);
+  Golden('debug',
+    '\\[x'#240#144#144#128'-'#240#144#144#144']',
+    '',
+    '0',
+    'LITERAL 92'#10'IN'#10'  LITERAL 120'#10'  RANGE (66560, 66576)' +
+    #10#10' 0. INFO 8 0b1 2 2 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0x5c] ('#39'\\'#39')'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0x5c ('#39'\\'#39')'#10'11. IN 7 (to 19)'#10 +
+    '13.   LITERAL 0x78 ('#39'x'#39')'#10 +
+    '15.   RANGE 0x10400 0x10410 ('#39#240#144#144#128#39'-'#39#240 +
+    #144#144#144#39')'#10'18.   FAILURE'#10'19: SUCCESS'#10);
+  Golden('debug',
+    '\Z-',
+    '',
+    '8',
+    'AT AT_END_STRING'#10'LITERAL 45'#10#10'0. INFO 4 0b0 1 1 (to 5)' +
+    #10'5: AT END_STRING'#10'7. LITERAL 0x2d ('#39'-'#39')'#10 +
+    '9. SUCCESS'#10);
+  Golden('debug',
+    '(?:(?i:\s.^)){2,5}+',
+    '',
+    '10',
+    'POSSESSIVE_REPEAT 2 5'#10'  SUBPATTERN None 2 0'#10'    IN'#10 +
+    '      CATEGORY CATEGORY_SPACE'#10'    ANY None'#10 +
+    '    AT AT_BEGINNING'#10#10' 0. INFO 4 0b0 4 10 (to 5)'#10 +
+    ' 5: POSSESSIVE_REPEAT 11 2 5 (to 17)'#10' 9.   IN 4 (to 14)'#10 +
+    '11.     CATEGORY UNI_SPACE'#10'13.     FAILURE'#10'14:   ANY'#10 +
+    '15.   AT BEGINNING_LINE'#10'17: SUCCESS'#10'18. SUCCESS'#10);
+  Golden('debug',
+    '(?:(?>(7[aeiou13]'#240#144#144#128'))){3}',
+    '',
+    '0',
+    'MAX_REPEAT 3 3'#10'  ATOMIC_GROUP'#10'    SUBPATTERN 1 0 0'#10 +
+    '      LITERAL 55'#10'      IN'#10'        LITERAL 97'#10 +
+    '        LITERAL 101'#10'        LITERAL 105'#10 +
+    '        LITERAL 111'#10'        LITERAL 117'#10 +
+    '        LITERAL 49'#10'        LITERAL 51'#10 +
+    '      LITERAL 66560'#10#10' 0. INFO 4 0b0 9 9 (to 5)'#10 +
+    ' 5: REPEAT 26 3 3 (to 32)'#10' 9.   ATOMIC_GROUP 22 (to 32)'#10 +
+    '11.     MARK 0'#10'13.     LITERAL 0x37 ('#39'7'#39')'#10 +
+    '15.     IN 11 (to 27)'#10 +
+    '17.       CHARSET [0x00000000, 0x000a0000, 0x00000000, 0x002' +
+    '08222, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '26.       FAILURE'#10'27:     LITERAL 0x10400 ('#39#240#144#144 +
+    #128#39')'#10'29.     MARK 1'#10'31.     SUCCESS'#10 +
+    '32: MAX_UNTIL'#10'33. SUCCESS'#10);
+  Golden('debug',
+    '[^'#226#130#172'-'#227#128#128'k]',
+    '',
+    '8',
+    'IN'#10'  NEGATE None'#10'  RANGE (8364, 12288)'#10'  LITERAL 107' +
+    #10#10' 0. INFO 11 0b100 1 1 (to 12)'#10'      in'#10 +
+    ' 5.     NEGATE'#10' 6.     RANGE 0x20ac 0x3000 ('#39#226#130#172 +
+    #39'-'#39'\u3000'#39')'#10' 9.     LITERAL 0x6b ('#39'k'#39')'#10 +
+    '11.     FAILURE'#10'12: IN 8 (to 21)'#10'14.   NEGATE'#10 +
+    '15.   RANGE 0x20ac 0x3000 ('#39#226#130#172#39'-'#39'\u3000'#39 +
+    ')'#10'18.   LITERAL 0x6b ('#39'k'#39')'#10'20.   FAILURE'#10 +
+    '21: SUCCESS'#10);
+  Golden('debug',
+    '(?i:((?:))\1)',
+    '',
+    '10',
+    'SUBPATTERN None 2 0'#10'  SUBPATTERN 1 0 0'#10'  GROUPREF 1'#10 +
+    #10' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: MARK 0'#10' 7. MARK 1'#10 +
+    ' 9. GROUPREF_UNI_IGNORE 0'#10'11. SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '16',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '(?<!.)',
+    '',
+    '0',
+    'ASSERT_NOT -1'#10'  ANY None'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: ASSERT_NOT 4 1 (to 10)'#10' 8.   ANY'#10' 9.   SUCCESS'#10 +
+    '10: SUCCESS'#10);
+  Golden('debug',
+    '(?<!(?>'#240#144#144#128'))',
+    '',
+    '0',
+    'ASSERT_NOT -1'#10'  ATOMIC_GROUP'#10'    LITERAL 66560'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: ASSERT_NOT 8 1 (to 14)'#10 +
+    ' 8.   ATOMIC_GROUP 4 (to 13)'#10'10.     LITERAL 0x10400 ('#39 +
+    #240#144#144#128#39')'#10'12.     SUCCESS'#10'13:   SUCCESS'#10 +
+    '14: SUCCESS'#10);
+  Golden('debug',
+    '\B',
+    '',
+    '256',
+    'AT AT_NON_BOUNDARY'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10 +
+    '5: AT NON_BOUNDARY'#10'7. SUCCESS'#10);
+  Golden('debug',
+    '[^'#226#130#172'-'#227#128#128'k]k\A',
+    '',
+    '2',
+    '2207 a8cb02cc4e7e3de8e702f413609abf6f');
+  Golden('debug',
+    '(?P<n95>)',
+    '',
+    '16',
+    'SUBPATTERN 1 0 0'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10'5: MARK 0' +
+    #10'7. MARK 1'#10'9. SUCCESS'#10);
+  Golden('debug',
+    '(?=(?a:\Z7))|\\'#195#169'[aeiou'#196#129#196#131#200#133'][x'#240 +
+    #144#144#128'-'#240#144#144#144']|[a-z]\D[aeiou13]|^[abc]['#206 +
+    #177'-'#207#137'A-Z\s][a-z]['#196#128'-'#200#128'x]\s'#240#144#144 +
+    #128,
+    '',
+    '8',
+    '3312 42953c122573486d749e0d12a99b209e');
+  Golden('debug',
+    '(?a:[a-f0-9_]'#240#144#144#128'B[a-f0-9_]|()\1)',
+    '',
+    '0',
+    '773 9dc00b322661468771c98da74362b818');
+  Golden('debug',
+    '(\\\A)(?(1))',
+    '',
+    '0',
+    'SUBPATTERN 1 0 0'#10'  LITERAL 92'#10'  AT AT_BEGINNING_STRING' +
+    #10'GROUPREF_EXISTS 1'#10#10' 0. INFO 8 0b1 1 1 (to 9)'#10 +
+    '      prefix_skip 0'#10'      prefix [0x5c] ('#39'\\'#39')'#10 +
+    '      overlap [0]'#10' 9: MARK 0'#10'11. LITERAL 0x5c ('#39'\\' +
+    #39')'#10'13. AT BEGINNING_STRING'#10'15. MARK 1'#10 +
+    '17. GROUPREF_EXISTS 0 2 (to 20)'#10'20: SUCCESS'#10);
+  Golden('debug',
+    #207#131'\\',
+    '',
+    '10',
+    'LITERAL 963'#10'LITERAL 92'#10#10' 0. INFO 4 0b0 2 2 (to 5)'#10 +
+    ' 5: IN_UNI_IGNORE 6 (to 12)'#10' 7.   LITERAL 0x3c3 ('#39#207#131 +
+    #39')'#10' 9.   LITERAL 0x3c2 ('#39#207#130#39')'#10 +
+    '11.   FAILURE'#10'12: LITERAL 0x5c ('#39'\\'#39')'#10 +
+    '14. SUCCESS'#10);
+  Golden('debug',
+    '(?s:B.)',
+    '',
+    '18',
+    'SUBPATTERN None 16 0'#10'  LITERAL 66'#10'  ANY None'#10#10 +
+    '0. INFO 4 0b0 2 2 (to 5)'#10'5: LITERAL_UNI_IGNORE 0x62 ('#39'b' +
+    #39')'#10'7. ANY_ALL'#10'8. SUCCESS'#10);
+  Golden('debug',
+    '(?>[aeiou'#196#129#196#131#200#133']'#207#131')',
+    '',
+    '256',
+    '1537 aaf9f21abb1365648ee444e47f46e850');
+  Golden('debug',
+    '(?=(?!(?>\B)))',
+    '',
+    '18',
+    'ASSERT 1'#10'  ASSERT_NOT 1'#10'    ATOMIC_GROUP'#10 +
+    '      AT AT_NON_BOUNDARY'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: ASSERT 12 0 (to 18)'#10' 8.   ASSERT_NOT 8 0 (to 17)'#10 +
+    '11.     ATOMIC_GROUP 4 (to 16)'#10'13.       AT UNI_NON_BOUNDARY' +
+    #10'15.       SUCCESS'#10'16:     SUCCESS'#10'17:   SUCCESS'#10 +
+    '18: SUCCESS'#10);
+  Golden('debug',
+    '[abc]-['#196#128'-'#200#128'x]',
+    '',
+    '0',
+    'IN'#10'  LITERAL 97'#10'  LITERAL 98'#10'  LITERAL 99'#10 +
+    'LITERAL 45'#10'IN'#10'  RANGE (256, 512)'#10'  LITERAL 120'#10#10 +
+    ' 0. INFO 8 0b100 3 3 (to 9)'#10'      in'#10 +
+    ' 5.     RANGE 0x61 0x63 ('#39'a'#39'-'#39'c'#39')'#10 +
+    ' 8.     FAILURE'#10' 9: IN 5 (to 15)'#10'11.   RANGE 0x61 0x63 (' +
+    #39'a'#39'-'#39'c'#39')'#10'14.   FAILURE'#10'15: LITERAL 0x2d (' +
+    #39'-'#39')'#10'17. IN 7 (to 25)'#10'19.   RANGE 0x100 0x200 ('#39 +
+    #196#128#39'-'#39#200#128#39')'#10'22.   LITERAL 0x78 ('#39'x'#39 +
+    ')'#10'24.   FAILURE'#10'25: SUCCESS'#10);
+  Golden('debug',
+    '-|'#240#144#144#128'|^\na|(?>\s'#39')|($'#195#159')\1',
+    '',
+    '0',
+    '835 300bb89b2f58fcc58c10167846b91e64');
+  Golden('debug',
+    '[aeiou13]'#196#176,
+    '',
+    '10',
+    '1402 e3dfe284cd69aa149b363103cb75fbd0');
+  Golden('debug',
+    '(?:(?!\B'#195#159'[a-z])){3}',
+    '',
+    '0',
+    'MAX_REPEAT 3 3'#10'  ASSERT_NOT 1'#10'    AT AT_NON_BOUNDARY'#10 +
+    '    LITERAL 223'#10'    IN'#10'      RANGE (97, 122)'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: REPEAT 17 3 3 (to 23)'#10 +
+    ' 9.   ASSERT_NOT 13 0 (to 23)'#10'12.     AT UNI_NON_BOUNDARY'#10 +
+    '14.     LITERAL 0xdf ('#39#195#159#39')'#10'16.     IN 5 (to 22)' +
+    #10'18.       RANGE 0x61 0x7a ('#39'a'#39'-'#39'z'#39')'#10 +
+    '21.       FAILURE'#10'22:     SUCCESS'#10'23: MAX_UNTIL'#10 +
+    '24. SUCCESS'#10);
+  Golden('debug',
+    '((?=[a-f0-9_]))\1',
+    '',
+    '0',
+    'SUBPATTERN 1 0 0'#10'  ASSERT 1'#10'    IN'#10 +
+    '      RANGE (97, 102)'#10'      RANGE (48, 57)'#10 +
+    '      LITERAL 95'#10'GROUPREF 1'#10#10' 0. INFO 4 0b0 0 0 (to 5)' +
+    #10' 5: MARK 0'#10' 7. ASSERT 15 0 (to 23)'#10 +
+    '10.   IN 11 (to 22)'#10 +
+    '12.     CHARSET [0x00000000, 0x03ff0000, 0x80000000, 0x00000' +
+    '07e, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '21.     FAILURE'#10'22:   SUCCESS'#10'23: MARK 1'#10 +
+    '25. GROUPREF 0'#10'27. SUCCESS'#10);
+  Golden('debug',
+    '(?:[^'#226#130#172'-'#227#128#128'k])+?',
+    '',
+    '8',
+    'MIN_REPEAT 1 MAXREPEAT'#10'  IN'#10'    NEGATE None'#10 +
+    '    RANGE (8364, 12288)'#10'    LITERAL 107'#10#10 +
+    ' 0. INFO 4 0b0 1 MAXREPEAT (to 5)'#10 +
+    ' 5: MIN_REPEAT_ONE 13 1 MAXREPEAT (to 19)'#10' 9.   IN 8 (to 18)' +
+    #10'11.     NEGATE'#10'12.     RANGE 0x20ac 0x3000 ('#39#226#130 +
+    #172#39'-'#39'\u3000'#39')'#10'15.     LITERAL 0x6b ('#39'k'#39')' +
+    #10'17.     FAILURE'#10'18:   SUCCESS'#10'19: SUCCESS'#10);
+  Golden('debug',
+    '((?>B))?(?(1)(?>'#207#131')|B7[abc][abc]\B[a-z]-\s)',
+    '',
+    '2',
+    '2220 dfd874f7c311076495859ca665392986');
+  Golden('debug',
+    '',
+    '',
+    '18',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '(?P<n80>(?s:['#196#128'-'#200#128'x]))(?P<n16>)'#207#131,
+    '',
+    '10',
+    '1567 35d1abbdbc5da7b9d6b5a83119af9315');
+  Golden('debug',
+    'a[^'#226#130#172'-'#227#128#128'k]',
+    '',
+    '0',
+    'LITERAL 97'#10'IN'#10'  NEGATE None'#10'  RANGE (8364, 12288)'#10 +
+    '  LITERAL 107'#10#10' 0. INFO 8 0b1 2 2 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0x61] ('#39'a'#39')'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x61 ('#39'a'#39')'#10 +
+    '11. IN 8 (to 20)'#10'13.   NEGATE'#10 +
+    '14.   RANGE 0x20ac 0x3000 ('#39#226#130#172#39'-'#39'\u3000'#39 +
+    ')'#10'17.   LITERAL 0x6b ('#39'k'#39')'#10'19.   FAILURE'#10 +
+    '20: SUCCESS'#10);
+  Golden('debug',
+    '\Z['#206#177'-'#207#137'A-Z\s][aeiou'#196#129#196#131#200#133']|' +
+    #195#169'\s\B|',
+    '',
+    '0',
+    '2045 4290814e871439142a14707e1a6f48ac');
+  Golden('debug',
+    '((?:\b)*)',
+    '',
+    '280',
+    'SUBPATTERN 1 0 0'#10'  MAX_REPEAT 0 MAXREPEAT'#10 +
+    '    AT AT_BOUNDARY'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: MARK 0'#10' 7. REPEAT 5 0 MAXREPEAT (to 13)'#10 +
+    '11.   AT BOUNDARY'#10'13: MAX_UNTIL'#10'14. MARK 1'#10 +
+    '16. SUCCESS'#10);
+  Golden('debug',
+    '([aeiou13]\B'#207#131'[a-z])(?(1)(?<!a))',
+    '',
+    '16',
+    '796 cb8d0b66949990ea0d8e2d1bd98beade');
+  Golden('debug',
+    '[^a]-'#195#169,
+    '',
+    '0',
+    'NOT_LITERAL 97'#10'LITERAL 45'#10'LITERAL 233'#10#10 +
+    ' 0. INFO 4 0b0 3 3 (to 5)'#10' 5: NOT_LITERAL 0x61 ('#39'a'#39')' +
+    #10' 7. LITERAL 0x2d ('#39'-'#39')'#10' 9. LITERAL 0xe9 ('#39#195 +
+    #169#39')'#10'11. SUCCESS'#10);
+  Golden('debug',
+    '((?-i:[aeiou13]['#196#128'-'#200#128'x]'#39'))',
+    '',
+    '282',
+    'SUBPATTERN 1 0 0'#10'  SUBPATTERN None 0 2'#10'    IN'#10 +
+    '      LITERAL 97'#10'      LITERAL 101'#10'      LITERAL 105'#10 +
+    '      LITERAL 111'#10'      LITERAL 117'#10'      LITERAL 49'#10 +
+    '      LITERAL 51'#10'    IN'#10'      RANGE (256, 512)'#10 +
+    '      LITERAL 120'#10'    LITERAL 39'#10#10 +
+    ' 0. INFO 14 0b100 3 3 (to 15)'#10'      in'#10 +
+    ' 5.     CHARSET [0x00000000, 0x000a0000, 0x00000000, 0x00208' +
+    '222, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '14.     FAILURE'#10'15: MARK 0'#10'17. IN 11 (to 29)'#10 +
+    '19.   CHARSET [0x00000000, 0x000a0000, 0x00000000, 0x0020822' +
+    '2, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '28.   FAILURE'#10'29: IN 7 (to 37)'#10'31.   RANGE 0x100 0x200 (' +
+    #39#196#128#39'-'#39#200#128#39')'#10'34.   LITERAL 0x78 ('#39'x' +
+    #39')'#10'36.   FAILURE'#10'37: LITERAL 0x27 ("'#39'")'#10 +
+    '39. MARK 1'#10'41. SUCCESS'#10);
+  Golden('debug',
+    '(?-i:(?:'#195#169'\D)*)|(?-i:[aeiou'#196#129#196#131#200#133']' +
+    #195#169'['#206#177'-'#207#137'A-Z\s])|(?>([a-f0-9_][^'#226#130 +
+    #172'-'#227#128#128'k])(?(1)\B\n))',
+    '',
+    '264',
+    '2902 53f3d42fc55abf94348f7ac0f878fa59');
+  Golden('debug',
+    '\b',
+    '',
+    '8',
+    'AT AT_BOUNDARY'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10 +
+    '5: AT UNI_BOUNDARY'#10'7. SUCCESS'#10);
+  Golden('debug',
+    '\\'#196#176'-'#195#159,
+    '',
+    '18',
+    'LITERAL 92'#10'LITERAL 304'#10'LITERAL 45'#10'LITERAL 223'#10#10 +
+    ' 0. INFO 8 0b1 4 4 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0x5c] ('#39'\\'#39')'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0x5c ('#39'\\'#39')'#10'11. IN_UNI_IGNORE 6 (to 18)' +
+    #10'13.   LITERAL 0x69 ('#39'i'#39')'#10'15.   LITERAL 0x131 ('#39 +
+    #196#177#39')'#10'17.   FAILURE'#10'18: LITERAL 0x2d ('#39'-'#39 +
+    ')'#10'20. LITERAL_UNI_IGNORE 0xdf ('#39#195#159#39')'#10 +
+    '22. SUCCESS'#10);
+  Golden('debug',
+    '[aeiou'#196#129#196#131#200#133']',
+    '',
+    '16',
+    '2660 66e014322cb7e51f7e8f3567aa1be69d');
+  Golden('debug',
+    '(|)',
+    '',
+    '8',
+    'SUBPATTERN 1 0 0'#10'  BRANCH'#10'  OR'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: MARK 0'#10 +
+    ' 7. BRANCH 3 (to 11)'#10' 9.   JUMP 5 (to 15)'#10 +
+    '11: branch 3 (to 14)'#10'12.   JUMP 2 (to 15)'#10'14: FAILURE'#10 +
+    '15: MARK 1'#10'17. SUCCESS'#10);
+  Golden('debug',
+    '('#207#131'['#206#177'-'#207#137'A-Z\s]$(k\Z[x'#240#144#144#128 +
+    '-'#240#144#144#144'])\1)\1',
+    '',
+    '2',
+    'error|cannot refer to an open group at position 24|24');
+  Golden('debug',
+    '(?<='#39'^)',
+    '',
+    '272',
+    'ASSERT -1'#10'  LITERAL 39'#10'  AT AT_BEGINNING'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: ASSERT 7 1 (to 13)'#10 +
+    ' 8.   LITERAL 0x27 ("'#39'")'#10'10.   AT BEGINNING'#10 +
+    '12.   SUCCESS'#10'13: SUCCESS'#10);
+  Golden('debug',
+    '(?:)',
+    '',
+    '16',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '()\1',
+    '',
+    '0',
+    'SUBPATTERN 1 0 0'#10'GROUPREF 1'#10#10' 0. INFO 4 0b0 0 0 (to 5)' +
+    #10' 5: MARK 0'#10' 7. MARK 1'#10' 9. GROUPREF 0'#10'11. SUCCESS' +
+    #10);
+  Golden('debug',
+    '(?:){2,5}+',
+    '',
+    '0',
+    'POSSESSIVE_REPEAT 2 5'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: POSSESSIVE_REPEAT 3 2 5 (to 9)'#10' 9: SUCCESS'#10 +
+    '10. SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '8',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '18',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '(?:(?!(?:[abc]){2,5}+)){3}',
+    '',
+    '256',
+    'MAX_REPEAT 3 3'#10'  ASSERT_NOT 1'#10'    POSSESSIVE_REPEAT 2 5' +
+    #10'      IN'#10'        LITERAL 97'#10'        LITERAL 98'#10 +
+    '        LITERAL 99'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: REPEAT 18 3 3 (to 24)'#10' 9.   ASSERT_NOT 14 0 (to 24)'#10 +
+    '12.     POSSESSIVE_REPEAT_ONE 10 2 5 (to 23)'#10 +
+    '16.       IN 5 (to 22)'#10'18.         RANGE 0x61 0x63 ('#39'a' +
+    #39'-'#39'c'#39')'#10'21.         FAILURE'#10'22:       SUCCESS' +
+    #10'23:     SUCCESS'#10'24: MAX_UNTIL'#10'25. SUCCESS'#10);
+  Golden('debug',
+    '(?:\w'#39'\A)+?',
+    '',
+    '274',
+    'MIN_REPEAT 1 MAXREPEAT'#10'  IN'#10'    CATEGORY CATEGORY_WORD' +
+    #10'  LITERAL 39'#10'  AT AT_BEGINNING_STRING'#10#10 +
+    ' 0. INFO 4 0b0 2 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT 12 1 MAXREPEAT (to 18)'#10' 9.   IN 4 (to 14)'#10 +
+    '11.     CATEGORY WORD'#10'13.     FAILURE'#10 +
+    '14:   LITERAL 0x27 ("'#39'")'#10'16.   AT BEGINNING_STRING'#10 +
+    '18: MIN_UNTIL'#10'19. SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '2',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '(?:'#195#159'\A)*',
+    '',
+    '8',
+    'MAX_REPEAT 0 MAXREPEAT'#10'  LITERAL 223'#10 +
+    '  AT AT_BEGINNING_STRING'#10#10 +
+    ' 0. INFO 4 0b0 0 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT 7 0 MAXREPEAT (to 13)'#10' 9.   LITERAL 0xdf ('#39#195 +
+    #159#39')'#10'11.   AT BEGINNING_STRING'#10'13: MAX_UNTIL'#10 +
+    '14. SUCCESS'#10);
+  Golden('debug',
+    'a'#39'B',
+    '',
+    '16',
+    'LITERAL 97'#10'LITERAL 39'#10'LITERAL 66'#10#10 +
+    ' 0. INFO 12 0b11 3 3 (to 13)'#10'      prefix_skip 3'#10 +
+    '      prefix [0x61, 0x27, 0x42] ("a'#39'B")'#10 +
+    '      overlap [0, 0, 0]'#10'13: LITERAL 0x61 ('#39'a'#39')'#10 +
+    '15. LITERAL 0x27 ("'#39'")'#10'17. LITERAL 0x42 ('#39'B'#39')'#10 +
+    '19. SUCCESS'#10);
+  Golden('debug',
+    '[x'#240#144#144#128'-'#240#144#144#144'][x'#240#144#144#128'-' +
+    #240#144#144#144']'#207#131,
+    '',
+    '16',
+    'IN'#10'  LITERAL 120'#10'  RANGE (66560, 66576)'#10'IN'#10 +
+    '  LITERAL 120'#10'  RANGE (66560, 66576)'#10'LITERAL 963'#10#10 +
+    ' 0. INFO 10 0b100 3 3 (to 11)'#10'      in'#10 +
+    ' 5.     LITERAL 0x78 ('#39'x'#39')'#10 +
+    ' 7.     RANGE 0x10400 0x10410 ('#39#240#144#144#128#39'-'#39#240 +
+    #144#144#144#39')'#10'10.     FAILURE'#10'11: IN 7 (to 19)'#10 +
+    '13.   LITERAL 0x78 ('#39'x'#39')'#10 +
+    '15.   RANGE 0x10400 0x10410 ('#39#240#144#144#128#39'-'#39#240 +
+    #144#144#144#39')'#10'18.   FAILURE'#10'19: IN 7 (to 27)'#10 +
+    '21.   LITERAL 0x78 ('#39'x'#39')'#10 +
+    '23.   RANGE 0x10400 0x10410 ('#39#240#144#144#128#39'-'#39#240 +
+    #144#144#144#39')'#10'26.   FAILURE'#10'27: LITERAL 0x3c3 ('#39 +
+    #207#131#39')'#10'29. SUCCESS'#10);
+  Golden('debug',
+    '\D'#240#144#144#128,
+    '',
+    '272',
+    'IN'#10'  CATEGORY CATEGORY_NOT_DIGIT'#10'LITERAL 66560'#10#10 +
+    ' 0. INFO 7 0b100 2 2 (to 8)'#10'      in'#10 +
+    ' 5.     CATEGORY NOT_DIGIT'#10' 7.     FAILURE'#10 +
+    ' 8: IN 4 (to 13)'#10'10.   CATEGORY NOT_DIGIT'#10'12.   FAILURE' +
+    #10'13: LITERAL 0x10400 ('#39#240#144#144#128#39')'#10 +
+    '15. SUCCESS'#10);
+  Golden('debug',
+    '(?s:(?i:-))',
+    '',
+    '258',
+    'SUBPATTERN None 16 0'#10'  SUBPATTERN None 2 0'#10 +
+    '    LITERAL 45'#10#10' 0. INFO 8 0b11 1 1 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0x2d] ('#39'-'#39')'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x2d ('#39'-'#39')'#10 +
+    '11. SUCCESS'#10);
+  Golden('debug',
+    '(?:(?>^.'#196#176'))+?|[abc][abc]',
+    '',
+    '266',
+    'BRANCH'#10'  MIN_REPEAT 1 MAXREPEAT'#10'    ATOMIC_GROUP'#10 +
+    '      AT AT_BEGINNING'#10'      ANY None'#10'      LITERAL 304' +
+    #10'OR'#10'  IN'#10'    LITERAL 97'#10'    LITERAL 98'#10 +
+    '    LITERAL 99'#10'  IN'#10'    LITERAL 97'#10'    LITERAL 98'#10 +
+    '    LITERAL 99'#10#10' 0. INFO 4 0b0 2 MAXREPEAT (to 5)'#10 +
+    ' 5: BRANCH 16 (to 22)'#10' 7.   REPEAT 11 1 MAXREPEAT (to 19)'#10 +
+    '11.     ATOMIC_GROUP 7 (to 19)'#10'13.       AT BEGINNING_LINE' +
+    #10'15.       ANY'#10'16.       LITERAL 0x130 ('#39#196#176#39')' +
+    #10'18.       SUCCESS'#10'19:   MIN_UNTIL'#10 +
+    '20.   JUMP 17 (to 38)'#10'22: branch 15 (to 37)'#10 +
+    '23.   IN_IGNORE 5 (to 29)'#10'25.     RANGE 0x61 0x63 ('#39'a'#39 +
+    '-'#39'c'#39')'#10'28.     FAILURE'#10'29:   IN_IGNORE 5 (to 35)' +
+    #10'31.     RANGE 0x61 0x63 ('#39'a'#39'-'#39'c'#39')'#10 +
+    '34.     FAILURE'#10'35:   JUMP 2 (to 38)'#10'37: FAILURE'#10 +
+    '38: SUCCESS'#10);
+  Golden('debug',
+    '(\b)',
+    '',
+    '272',
+    'SUBPATTERN 1 0 0'#10'  AT AT_BOUNDARY'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: MARK 0'#10' 7. AT BOUNDARY'#10 +
+    ' 9. MARK 1'#10'11. SUCCESS'#10);
+  Golden('debug',
+    '(7[x'#240#144#144#128'-'#240#144#144#144 +
+    '])(?(1)(?:\n\b){2,5}+)(?:(?:'#39'){2,5}+){2,5}+',
+    '',
+    '2',
+    '746 4192395671677cf31fbcd863aecefa13');
+  Golden('debug',
+    '',
+    '',
+    '24',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '(?:\B\\)?',
+    '',
+    '2',
+    'MAX_REPEAT 0 1'#10'  AT AT_NON_BOUNDARY'#10'  LITERAL 92'#10#10 +
+    ' 0. INFO 4 0b0 0 1 (to 5)'#10' 5: REPEAT 7 0 1 (to 13)'#10 +
+    ' 9.   AT UNI_NON_BOUNDARY'#10'11.   LITERAL 0x5c ('#39'\\'#39')' +
+    #10'13: MAX_UNTIL'#10'14. SUCCESS'#10);
+  Golden('debug',
+    '(?<=(?a:))(?!($\B\D))',
+    '',
+    '2',
+    'ASSERT -1'#10'  SUBPATTERN None 256 0'#10'ASSERT_NOT 1'#10 +
+    '  SUBPATTERN 1 0 0'#10'    AT AT_END'#10'    AT AT_NON_BOUNDARY' +
+    #10'    IN'#10'      CATEGORY CATEGORY_NOT_DIGIT'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: ASSERT 3 0 (to 9)'#10 +
+    ' 8.   SUCCESS'#10' 9: ASSERT_NOT 16 0 (to 26)'#10'12.   MARK 0' +
+    #10'14.   AT END'#10'16.   AT UNI_NON_BOUNDARY'#10 +
+    '18.   IN 4 (to 23)'#10'20.     CATEGORY UNI_NOT_DIGIT'#10 +
+    '22.     FAILURE'#10'23:   MARK 1'#10'25.   SUCCESS'#10 +
+    '26: SUCCESS'#10);
+  Golden('debug',
+    '(?!(?s:('#39')\1))',
+    '',
+    '2',
+    'ASSERT_NOT 1'#10'  SUBPATTERN None 16 0'#10'    SUBPATTERN 1 0 0' +
+    #10'      LITERAL 39'#10'    GROUPREF 1'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: ASSERT_NOT 11 0 (to 17)'#10 +
+    ' 8.   MARK 0'#10'10.   LITERAL 0x27 ("'#39'")'#10'12.   MARK 1' +
+    #10'14.   GROUPREF_UNI_IGNORE 0'#10'16.   SUCCESS'#10'17: SUCCESS' +
+    #10);
+  Golden('debug',
+    '[a-z]-',
+    '',
+    '10',
+    '1249 1dddd2c3bd2b0bc369c41a5f5e9c2b7f');
+  Golden('debug',
+    '\nB',
+    '',
+    '272',
+    'LITERAL 10'#10'LITERAL 66'#10#10' 0. INFO 10 0b11 2 2 (to 11)'#10 +
+    '      prefix_skip 2'#10'      prefix [0xa, 0x42] ('#39'\nB'#39')' +
+    #10'      overlap [0, 0]'#10'11: LITERAL 0xa ('#39'\n'#39')'#10 +
+    '13. LITERAL 0x42 ('#39'B'#39')'#10'15. SUCCESS'#10);
+  Golden('debug',
+    '-',
+    '',
+    '2',
+    'LITERAL 45'#10#10' 0. INFO 8 0b11 1 1 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0x2d] ('#39'-'#39')'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x2d ('#39'-'#39')'#10 +
+    '11. SUCCESS'#10);
+  Golden('debug',
+    '(?-i:(?:-)+?)',
+    '',
+    '18',
+    'SUBPATTERN None 0 2'#10'  MIN_REPEAT 1 MAXREPEAT'#10 +
+    '    LITERAL 45'#10#10' 0. INFO 4 0b0 1 MAXREPEAT (to 5)'#10 +
+    ' 5: MIN_REPEAT_ONE 6 1 MAXREPEAT (to 12)'#10 +
+    ' 9.   LITERAL 0x2d ('#39'-'#39')'#10'11.   SUCCESS'#10 +
+    '12: SUCCESS'#10);
+  Golden('debug',
+    '(?:(?a:\w))*',
+    '',
+    '2',
+    'MAX_REPEAT 0 MAXREPEAT'#10'  SUBPATTERN None 256 0'#10'    IN'#10 +
+    '      CATEGORY CATEGORY_WORD'#10#10 +
+    ' 0. INFO 4 0b0 0 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT_ONE 9 0 MAXREPEAT (to 15)'#10' 9.   IN 4 (to 14)'#10 +
+    '11.     CATEGORY WORD'#10'13.     FAILURE'#10'14:   SUCCESS'#10 +
+    '15: SUCCESS'#10);
+  Golden('debug',
+    '['#206#177'-'#207#137'A-Z\s][aeiou13]',
+    '',
+    '280',
+    'IN'#10'  RANGE (945, 969)'#10'  RANGE (65, 90)'#10 +
+    '  CATEGORY CATEGORY_SPACE'#10'IN'#10'  LITERAL 97'#10 +
+    '  LITERAL 101'#10'  LITERAL 105'#10'  LITERAL 111'#10 +
+    '  LITERAL 117'#10'  LITERAL 49'#10'  LITERAL 51'#10#10 +
+    ' 0. INFO 13 0b100 2 2 (to 14)'#10'      in'#10 +
+    ' 5.     RANGE 0x3b1 0x3c9 ('#39#206#177#39'-'#39#207#137#39')'#10 +
+    ' 8.     RANGE 0x41 0x5a ('#39'A'#39'-'#39'Z'#39')'#10 +
+    '11.     CATEGORY SPACE'#10'13.     FAILURE'#10'14: IN 10 (to 25)' +
+    #10'16.   RANGE 0x3b1 0x3c9 ('#39#206#177#39'-'#39#207#137#39')' +
+    #10'19.   RANGE 0x41 0x5a ('#39'A'#39'-'#39'Z'#39')'#10 +
+    '22.   CATEGORY SPACE'#10'24.   FAILURE'#10'25: IN 11 (to 37)'#10 +
+    '27.   CHARSET [0x00000000, 0x000a0000, 0x00000000, 0x0020822' +
+    '2, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '36.   FAILURE'#10'37: SUCCESS'#10);
+  Golden('debug',
+    '(?:$\s['#206#177'-'#207#137'A-Z\s]){3}',
+    '',
+    '2',
+    '1707 7c151d8202a634305bdc800b1205ddc2');
+  Golden('debug',
+    '7',
+    '',
+    '10',
+    'LITERAL 55'#10#10' 0. INFO 8 0b11 1 1 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0x37] ('#39'7'#39')'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x37 ('#39'7'#39')'#10 +
+    '11. SUCCESS'#10);
+  Golden('debug',
+    '(?:[^\W\d]'#195#159#240#144#144#128')',
+    '',
+    '10',
+    'IN'#10'  NEGATE None'#10'  CATEGORY CATEGORY_NOT_WORD'#10 +
+    '  CATEGORY CATEGORY_DIGIT'#10'LITERAL 223'#10'LITERAL 66560'#10 +
+    #10' 0. INFO 10 0b100 3 3 (to 11)'#10'      in'#10' 5.     NEGATE' +
+    #10' 6.     CATEGORY UNI_NOT_WORD'#10' 8.     CATEGORY UNI_DIGIT' +
+    #10'10.     FAILURE'#10'11: IN 7 (to 19)'#10'13.   NEGATE'#10 +
+    '14.   CATEGORY UNI_NOT_WORD'#10'16.   CATEGORY UNI_DIGIT'#10 +
+    '18.   FAILURE'#10'19: LITERAL_UNI_IGNORE 0xdf ('#39#195#159#39')' +
+    #10'21. LITERAL_UNI_IGNORE 0x10428 ('#39#240#144#144#168#39')'#10 +
+    '23. SUCCESS'#10);
+  Golden('debug',
+    '(?:)+?',
+    '',
+    '2',
+    'MIN_REPEAT 1 MAXREPEAT'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: REPEAT 3 1 MAXREPEAT (to 9)'#10' 9: MIN_UNTIL'#10 +
+    '10. SUCCESS'#10);
+  Golden('debug',
+    '(?-i:^.'#207#131'(?P<n8>[^\W\d]))',
+    '',
+    '16',
+    'SUBPATTERN None 0 2'#10'  AT AT_BEGINNING'#10'  ANY None'#10 +
+    '  LITERAL 963'#10'  SUBPATTERN 1 0 0'#10'    IN'#10 +
+    '      NEGATE None'#10'      CATEGORY CATEGORY_NOT_WORD'#10 +
+    '      CATEGORY CATEGORY_DIGIT'#10#10' 0. INFO 4 0b0 3 3 (to 5)' +
+    #10' 5: AT BEGINNING'#10' 7. ANY_ALL'#10' 8. LITERAL 0x3c3 ('#39 +
+    #207#131#39')'#10'10. MARK 0'#10'12. IN 7 (to 20)'#10 +
+    '14.   NEGATE'#10'15.   CATEGORY UNI_NOT_WORD'#10 +
+    '17.   CATEGORY UNI_DIGIT'#10'19.   FAILURE'#10'20: MARK 1'#10 +
+    '22. SUCCESS'#10);
+  Golden('debug',
+    '(?:7\D\A){2,5}+',
+    '',
+    '266',
+    'POSSESSIVE_REPEAT 2 5'#10'  LITERAL 55'#10'  IN'#10 +
+    '    CATEGORY CATEGORY_NOT_DIGIT'#10'  AT AT_BEGINNING_STRING'#10 +
+    #10' 0. INFO 4 0b0 4 10 (to 5)'#10 +
+    ' 5: POSSESSIVE_REPEAT 12 2 5 (to 18)'#10' 9.   LITERAL 0x37 ('#39 +
+    '7'#39')'#10'11.   IN 4 (to 16)'#10'13.     CATEGORY NOT_DIGIT'#10 +
+    '15.     FAILURE'#10'16:   AT BEGINNING_STRING'#10'18: SUCCESS'#10 +
+    '19. SUCCESS'#10);
+  Golden('debug',
+    '\w[^'#226#130#172'-'#227#128#128'k]',
+    '',
+    '8',
+    'IN'#10'  CATEGORY CATEGORY_WORD'#10'IN'#10'  NEGATE None'#10 +
+    '  RANGE (8364, 12288)'#10'  LITERAL 107'#10#10 +
+    ' 0. INFO 7 0b100 2 2 (to 8)'#10'      in'#10 +
+    ' 5.     CATEGORY UNI_WORD'#10' 7.     FAILURE'#10 +
+    ' 8: IN 4 (to 13)'#10'10.   CATEGORY UNI_WORD'#10'12.   FAILURE' +
+    #10'13: IN 8 (to 22)'#10'15.   NEGATE'#10 +
+    '16.   RANGE 0x20ac 0x3000 ('#39#226#130#172#39'-'#39'\u3000'#39 +
+    ')'#10'19.   LITERAL 0x6b ('#39'k'#39')'#10'21.   FAILURE'#10 +
+    '22: SUCCESS'#10);
+  Golden('debug',
+    '[^\W\d]',
+    '',
+    '256',
+    'IN'#10'  NEGATE None'#10'  CATEGORY CATEGORY_NOT_WORD'#10 +
+    '  CATEGORY CATEGORY_DIGIT'#10#10' 0. INFO 10 0b100 1 1 (to 11)' +
+    #10'      in'#10' 5.     NEGATE'#10' 6.     CATEGORY NOT_WORD'#10 +
+    ' 8.     CATEGORY DIGIT'#10'10.     FAILURE'#10'11: IN 7 (to 19)' +
+    #10'13.   NEGATE'#10'14.   CATEGORY NOT_WORD'#10 +
+    '16.   CATEGORY DIGIT'#10'18.   FAILURE'#10'19: SUCCESS'#10);
+  Golden('debug',
+    '\\^',
+    '',
+    '16',
+    'LITERAL 92'#10'AT AT_BEGINNING'#10#10' 0. INFO 8 0b1 1 1 (to 9)' +
+    #10'      prefix_skip 1'#10'      prefix [0x5c] ('#39'\\'#39')'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x5c ('#39'\\'#39')'#10 +
+    '11. AT BEGINNING'#10'13. SUCCESS'#10);
+  Golden('debug',
+    #195#159,
+    '',
+    '24',
+    'LITERAL 223'#10#10' 0. INFO 8 0b11 1 1 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0xdf] ('#39#195#159#39')' +
+    #10'      overlap [0]'#10' 9: LITERAL 0xdf ('#39#195#159#39')'#10 +
+    '11. SUCCESS'#10);
+  Golden('debug',
+    '(?a:(?:-['#206#177'-'#207#137'A-Z\s]\D))(?!(?:['#206#177'-'#207 +
+    #137'A-Z\s]\b){2,5}+)(?!'#195#159')',
+    '',
+    '0',
+    '943 f30321f13df2e1ce2c20d6fb9f33e1b8');
+  Golden('debug',
+    #207#131'[aeiou13][abc]',
+    '',
+    '0',
+    'LITERAL 963'#10'IN'#10'  LITERAL 97'#10'  LITERAL 101'#10 +
+    '  LITERAL 105'#10'  LITERAL 111'#10'  LITERAL 117'#10 +
+    '  LITERAL 49'#10'  LITERAL 51'#10'IN'#10'  LITERAL 97'#10 +
+    '  LITERAL 98'#10'  LITERAL 99'#10#10' 0. INFO 8 0b1 3 3 (to 9)' +
+    #10'      prefix_skip 1'#10'      prefix [0x3c3] ('#39#207#131#39 +
+    ')'#10'      overlap [0]'#10' 9: LITERAL 0x3c3 ('#39#207#131#39')' +
+    #10'11. IN 11 (to 23)'#10 +
+    '13.   CHARSET [0x00000000, 0x000a0000, 0x00000000, 0x0020822' +
+    '2, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '22.   FAILURE'#10'23: IN 5 (to 29)'#10'25.   RANGE 0x61 0x63 (' +
+    #39'a'#39'-'#39'c'#39')'#10'28.   FAILURE'#10'29: SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '256',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '(?:)',
+    '',
+    '258',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '0',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '()(?(1)|'#195#169'[abc])',
+    '',
+    '274',
+    'SUBPATTERN 1 0 0'#10'GROUPREF_EXISTS 1'#10'ELSE'#10 +
+    '  LITERAL 233'#10'  IN'#10'    LITERAL 97'#10'    LITERAL 98'#10 +
+    '    LITERAL 99'#10#10' 0. INFO 4 0b0 0 2 (to 5)'#10' 5: MARK 0' +
+    #10' 7. MARK 1'#10' 9. GROUPREF_EXISTS 0 4 (to 14)'#10 +
+    '12. JUMP 9 (to 22)'#10'14: LITERAL 0xe9 ('#39#195#169#39')'#10 +
+    '16. IN_IGNORE 5 (to 22)'#10'18.   RANGE 0x61 0x63 ('#39'a'#39'-' +
+    #39'c'#39')'#10'21.   FAILURE'#10'22: SUCCESS'#10);
+  Golden('debug',
+    #240#144#144#128'^'#195#169,
+    '',
+    '256',
+    'LITERAL 66560'#10'AT AT_BEGINNING'#10'LITERAL 233'#10#10 +
+    ' 0. INFO 8 0b1 2 2 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0x10400] ('#39#240#144#144#128#39')'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x10400 ('#39#240#144#144#128 +
+    #39')'#10'11. AT BEGINNING'#10'13. LITERAL 0xe9 ('#39#195#169#39 +
+    ')'#10'15. SUCCESS'#10);
+  Golden('debug',
+    '(?:\B\w[aeiou13])*',
+    '',
+    '256',
+    'MAX_REPEAT 0 MAXREPEAT'#10'  AT AT_NON_BOUNDARY'#10'  IN'#10 +
+    '    CATEGORY CATEGORY_WORD'#10'  IN'#10'    LITERAL 97'#10 +
+    '    LITERAL 101'#10'    LITERAL 105'#10'    LITERAL 111'#10 +
+    '    LITERAL 117'#10'    LITERAL 49'#10'    LITERAL 51'#10#10 +
+    ' 0. INFO 4 0b0 0 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT 22 0 MAXREPEAT (to 28)'#10' 9.   AT NON_BOUNDARY'#10 +
+    '11.   IN 4 (to 16)'#10'13.     CATEGORY WORD'#10'15.     FAILURE' +
+    #10'16:   IN 11 (to 28)'#10 +
+    '18.     CHARSET [0x00000000, 0x000a0000, 0x00000000, 0x00208' +
+    '222, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '27.     FAILURE'#10'28: MAX_UNTIL'#10'29. SUCCESS'#10);
+  Golden('debug',
+    'B\D',
+    '',
+    '0',
+    'LITERAL 66'#10'IN'#10'  CATEGORY CATEGORY_NOT_DIGIT'#10#10 +
+    ' 0. INFO 8 0b1 2 2 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0x42] ('#39'B'#39')'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0x42 ('#39'B'#39')'#10'11. IN 4 (to 16)'#10 +
+    '13.   CATEGORY UNI_NOT_DIGIT'#10'15.   FAILURE'#10'16: SUCCESS' +
+    #10);
+  Golden('debug',
+    '(?<=((?a:[a-z]))?(?(1)(?<=)|\Z\w))',
+    '',
+    '16',
+    'error|cannot refer to group defined in the same lookbehind s' +
+    'ubpattern at position 22|22');
+  Golden('debug',
+    '(?<=.\Z'#207#131')',
+    '',
+    '0',
+    'ASSERT -1'#10'  ANY None'#10'  AT AT_END_STRING'#10 +
+    '  LITERAL 963'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: ASSERT 8 2 (to 14)'#10' 8.   ANY'#10' 9.   AT END_STRING'#10 +
+    '11.   LITERAL 0x3c3 ('#39#207#131#39')'#10'13.   SUCCESS'#10 +
+    '14: SUCCESS'#10);
+  Golden('debug',
+    '(?:()){2,5}+',
+    '',
+    '10',
+    'POSSESSIVE_REPEAT 2 5'#10'  SUBPATTERN 1 0 0'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: POSSESSIVE_REPEAT 7 2 5 (to 13)'#10' 9.   MARK 0'#10 +
+    '11.   MARK 1'#10'13: SUCCESS'#10'14. SUCCESS'#10);
+  Golden('debug',
+    '((?s:[a-z]))',
+    '',
+    '258',
+    'SUBPATTERN 1 0 0'#10'  SUBPATTERN None 16 0'#10'    IN'#10 +
+    '      RANGE (97, 122)'#10#10' 0. INFO 4 0b0 1 1 (to 5)'#10 +
+    ' 5: MARK 0'#10' 7. IN_IGNORE 5 (to 13)'#10 +
+    ' 9.   RANGE 0x61 0x7a ('#39'a'#39'-'#39'z'#39')'#10 +
+    '12.   FAILURE'#10'13: MARK 1'#10'15. SUCCESS'#10);
+  Golden('debug',
+    '(?>\n)',
+    '',
+    '0',
+    'ATOMIC_GROUP'#10'  LITERAL 10'#10#10' 0. INFO 4 0b0 1 1 (to 5)' +
+    #10' 5: ATOMIC_GROUP 4 (to 10)'#10' 7.   LITERAL 0xa ('#39'\n'#39 +
+    ')'#10' 9.   SUCCESS'#10'10: SUCCESS'#10);
+  Golden('debug',
+    '(?:(?=\b['#206#177'-'#207#137'A-Z\s]))',
+    '',
+    '2',
+    '1615 33315fc24c07c70a648051e2e5e87465');
+  Golden('debug',
+    '\wB',
+    '',
+    '0',
+    'IN'#10'  CATEGORY CATEGORY_WORD'#10'LITERAL 66'#10#10 +
+    ' 0. INFO 7 0b100 2 2 (to 8)'#10'      in'#10 +
+    ' 5.     CATEGORY UNI_WORD'#10' 7.     FAILURE'#10 +
+    ' 8: IN 4 (to 13)'#10'10.   CATEGORY UNI_WORD'#10'12.   FAILURE' +
+    #10'13: LITERAL 0x42 ('#39'B'#39')'#10'15. SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '24',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '(?a:'#195#169')',
+    '',
+    '0',
+    'SUBPATTERN None 256 0'#10'  LITERAL 233'#10#10 +
+    ' 0. INFO 8 0b11 1 1 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0xe9] ('#39#195#169#39')'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0xe9 ('#39#195#169#39')'#10'11. SUCCESS'#10);
+  Golden('debug',
+    '(?>)',
+    '',
+    '0',
+    'ATOMIC_GROUP'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10 +
+    '5: ATOMIC_GROUP 2 (to 8)'#10'7.   SUCCESS'#10'8: SUCCESS'#10);
+  Golden('debug',
+    '\B\A[x'#240#144#144#128'-'#240#144#144#144']['#206#177'-'#207#137 +
+    'A-Z\s][a-z]'#39,
+    '',
+    '2',
+    '2965 a134b0b88bb04368ef0730e3d2ac14a5');
+  Golden('debug',
+    '[^\W\d]',
+    '',
+    '0',
+    'IN'#10'  NEGATE None'#10'  CATEGORY CATEGORY_NOT_WORD'#10 +
+    '  CATEGORY CATEGORY_DIGIT'#10#10' 0. INFO 10 0b100 1 1 (to 11)' +
+    #10'      in'#10' 5.     NEGATE'#10' 6.     CATEGORY UNI_NOT_WORD' +
+    #10' 8.     CATEGORY UNI_DIGIT'#10'10.     FAILURE'#10 +
+    '11: IN 7 (to 19)'#10'13.   NEGATE'#10 +
+    '14.   CATEGORY UNI_NOT_WORD'#10'16.   CATEGORY UNI_DIGIT'#10 +
+    '18.   FAILURE'#10'19: SUCCESS'#10);
+  Golden('debug',
+    '[^\W\d]'#39,
+    '',
+    '272',
+    'IN'#10'  NEGATE None'#10'  CATEGORY CATEGORY_NOT_WORD'#10 +
+    '  CATEGORY CATEGORY_DIGIT'#10'LITERAL 39'#10#10 +
+    ' 0. INFO 10 0b100 2 2 (to 11)'#10'      in'#10' 5.     NEGATE'#10 +
+    ' 6.     CATEGORY NOT_WORD'#10' 8.     CATEGORY DIGIT'#10 +
+    '10.     FAILURE'#10'11: IN 7 (to 19)'#10'13.   NEGATE'#10 +
+    '14.   CATEGORY NOT_WORD'#10'16.   CATEGORY DIGIT'#10 +
+    '18.   FAILURE'#10'19: LITERAL 0x27 ("'#39'")'#10'21. SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '0',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '(?a:'#196#176'['#206#177'-'#207#137'A-Z\s]\B)',
+    '',
+    '0',
+    'SUBPATTERN None 256 0'#10'  LITERAL 304'#10'  IN'#10 +
+    '    RANGE (945, 969)'#10'    RANGE (65, 90)'#10 +
+    '    CATEGORY CATEGORY_SPACE'#10'  AT AT_NON_BOUNDARY'#10#10 +
+    ' 0. INFO 8 0b1 2 2 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0x130] ('#39#196#176#39')'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0x130 ('#39#196#176#39')'#10'11. IN 10 (to 22)'#10 +
+    '13.   RANGE 0x3b1 0x3c9 ('#39#206#177#39'-'#39#207#137#39')'#10 +
+    '16.   RANGE 0x41 0x5a ('#39'A'#39'-'#39'Z'#39')'#10 +
+    '19.   CATEGORY SPACE'#10'21.   FAILURE'#10'22: AT NON_BOUNDARY' +
+    #10'24. SUCCESS'#10);
+  Golden('debug',
+    '(?:[^'#226#130#172'-'#227#128#128'k]||'#39'[aeiou13]){3}',
+    '',
+    '8',
+    '797 07dcf0fa349334dda3c913575409e9bc');
+  Golden('debug',
+    '(?<!)',
+    '',
+    '2',
+    'ASSERT_NOT -1'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10 +
+    '5: ASSERT_NOT 3 0 (to 9)'#10'8.   SUCCESS'#10'9: SUCCESS'#10);
+  Golden('debug',
+    '\b['#206#177'-'#207#137'A-Z\s][^\W\d]',
+    '',
+    '2',
+    '1709 65ee2ec49f3440cf8087d6d14c130487');
+  Golden('debug',
+    '(?<!(?:))',
+    '',
+    '8',
+    'ASSERT_NOT -1'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10 +
+    '5: ASSERT_NOT 3 0 (to 9)'#10'8.   SUCCESS'#10'9: SUCCESS'#10);
+  Golden('debug',
+    '(?:(?:)+?)',
+    '',
+    '2',
+    'MIN_REPEAT 1 MAXREPEAT'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: REPEAT 3 1 MAXREPEAT (to 9)'#10' 9: MIN_UNTIL'#10 +
+    '10. SUCCESS'#10);
+  Golden('debug',
+    '(?:(?-i:[^'#226#130#172'-'#227#128#128'k][^a]7))+?',
+    '',
+    '256',
+    'MIN_REPEAT 1 MAXREPEAT'#10'  SUBPATTERN None 0 2'#10'    IN'#10 +
+    '      NEGATE None'#10'      RANGE (8364, 12288)'#10 +
+    '      LITERAL 107'#10'    NOT_LITERAL 97'#10'    LITERAL 55'#10 +
+    #10' 0. INFO 4 0b0 3 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT 16 1 MAXREPEAT (to 22)'#10' 9.   IN 8 (to 18)'#10 +
+    '11.     NEGATE'#10'12.     RANGE 0x20ac 0x3000 ('#39#226#130#172 +
+    #39'-'#39'\u3000'#39')'#10'15.     LITERAL 0x6b ('#39'k'#39')'#10 +
+    '17.     FAILURE'#10'18:   NOT_LITERAL 0x61 ('#39'a'#39')'#10 +
+    '20.   LITERAL 0x37 ('#39'7'#39')'#10'22: MIN_UNTIL'#10 +
+    '23. SUCCESS'#10);
+  Golden('debug',
+    '(?i:(?>('#195#169')\1))',
+    '',
+    '256',
+    'SUBPATTERN None 2 0'#10'  ATOMIC_GROUP'#10'    SUBPATTERN 1 0 0' +
+    #10'      LITERAL 233'#10'    GROUPREF 1'#10#10 +
+    ' 0. INFO 4 0b0 2 2 (to 5)'#10' 5: ATOMIC_GROUP 10 (to 16)'#10 +
+    ' 7.   MARK 0'#10' 9.   LITERAL 0xe9 ('#39#195#169#39')'#10 +
+    '11.   MARK 1'#10'13.   GROUPREF_IGNORE 0'#10'15.   SUCCESS'#10 +
+    '16: SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '0',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '\s['#206#177'-'#207#137'A-Z\s]',
+    '',
+    '8',
+    'IN'#10'  CATEGORY CATEGORY_SPACE'#10'IN'#10'  RANGE (945, 969)' +
+    #10'  RANGE (65, 90)'#10'  CATEGORY CATEGORY_SPACE'#10#10 +
+    ' 0. INFO 7 0b100 2 2 (to 8)'#10'      in'#10 +
+    ' 5.     CATEGORY UNI_SPACE'#10' 7.     FAILURE'#10 +
+    ' 8: IN 4 (to 13)'#10'10.   CATEGORY UNI_SPACE'#10'12.   FAILURE' +
+    #10'13: IN 10 (to 24)'#10'15.   RANGE 0x3b1 0x3c9 ('#39#206#177#39 +
+    '-'#39#207#137#39')'#10'18.   RANGE 0x41 0x5a ('#39'A'#39'-'#39'Z' +
+    #39')'#10'21.   CATEGORY UNI_SPACE'#10'23.   FAILURE'#10 +
+    '24: SUCCESS'#10);
+  Golden('debug',
+    '\w',
+    '',
+    '258',
+    'IN'#10'  CATEGORY CATEGORY_WORD'#10#10 +
+    ' 0. INFO 7 0b100 1 1 (to 8)'#10'      in'#10 +
+    ' 5.     CATEGORY WORD'#10' 7.     FAILURE'#10' 8: IN 4 (to 13)' +
+    #10'10.   CATEGORY WORD'#10'12.   FAILURE'#10'13: SUCCESS'#10);
+  Golden('debug',
+    '\b\sB',
+    '',
+    '0',
+    'AT AT_BOUNDARY'#10'IN'#10'  CATEGORY CATEGORY_SPACE'#10 +
+    'LITERAL 66'#10#10' 0. INFO 4 0b0 2 2 (to 5)'#10 +
+    ' 5: AT UNI_BOUNDARY'#10' 7. IN 4 (to 12)'#10 +
+    ' 9.   CATEGORY UNI_SPACE'#10'11.   FAILURE'#10 +
+    '12: LITERAL 0x42 ('#39'B'#39')'#10'14. SUCCESS'#10);
+  Golden('debug',
+    '(?s:)',
+    '',
+    '0',
+    'SUBPATTERN None 16 0'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10 +
+    '5: SUCCESS'#10);
+  Golden('debug',
+    '(?s:(?>|\\[^a]))',
+    '',
+    '258',
+    'SUBPATTERN None 16 0'#10'  ATOMIC_GROUP'#10'    BRANCH'#10 +
+    '    OR'#10'      LITERAL 92'#10'      NOT_LITERAL 97'#10#10 +
+    ' 0. INFO 4 0b0 0 2 (to 5)'#10' 5: ATOMIC_GROUP 14 (to 20)'#10 +
+    ' 7.   BRANCH 3 (to 11)'#10' 9.     JUMP 9 (to 19)'#10 +
+    '11:   branch 7 (to 18)'#10'12.     LITERAL 0x5c ('#39'\\'#39')' +
+    #10'14.     NOT_LITERAL_IGNORE 0x61 ('#39'a'#39')'#10 +
+    '16.     JUMP 2 (to 19)'#10'18:   FAILURE'#10'19:   SUCCESS'#10 +
+    '20: SUCCESS'#10);
+  Golden('debug',
+    '-\w\\',
+    '',
+    '18',
+    'LITERAL 45'#10'IN'#10'  CATEGORY CATEGORY_WORD'#10'LITERAL 92'#10 +
+    #10' 0. INFO 8 0b1 3 3 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0x2d] ('#39'-'#39')'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0x2d ('#39'-'#39')'#10'11. IN 4 (to 16)'#10 +
+    '13.   CATEGORY UNI_WORD'#10'15.   FAILURE'#10'16: LITERAL 0x5c (' +
+    #39'\\'#39')'#10'18. SUCCESS'#10);
+  Golden('debug',
+    '[aeiou'#196#129#196#131#200#133']$',
+    '',
+    '0',
+    '2682 9af552c1dfc7c3a4a4e7ee0b2ed5b6e1');
+  Golden('debug',
+    '\\',
+    '',
+    '0',
+    'LITERAL 92'#10#10' 0. INFO 8 0b11 1 1 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0x5c] ('#39'\\'#39')'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0x5c ('#39'\\'#39')'#10 +
+    '11. SUCCESS'#10);
+  Golden('debug',
+    '^',
+    '',
+    '0',
+    'AT AT_BEGINNING'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10 +
+    '5: AT BEGINNING'#10'7. SUCCESS'#10);
+  Golden('debug',
+    '7['#196#128'-'#200#128'x]',
+    '',
+    '264',
+    'LITERAL 55'#10'IN'#10'  RANGE (256, 512)'#10'  LITERAL 120'#10#10 +
+    ' 0. INFO 8 0b1 2 2 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0x37] ('#39'7'#39')'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0x37 ('#39'7'#39')'#10'11. IN 7 (to 19)'#10 +
+    '13.   RANGE 0x100 0x200 ('#39#196#128#39'-'#39#200#128#39')'#10 +
+    '16.   LITERAL 0x78 ('#39'x'#39')'#10'18.   FAILURE'#10 +
+    '19: SUCCESS'#10);
+  Golden('debug',
+    '([a-z][^'#226#130#172'-'#227#128#128'k])?(?(1)|'#39')',
+    '',
+    '274',
+    'MAX_REPEAT 0 1'#10'  SUBPATTERN 1 0 0'#10'    IN'#10 +
+    '      RANGE (97, 122)'#10'    IN'#10'      NEGATE None'#10 +
+    '      RANGE (8364, 12288)'#10'      LITERAL 107'#10 +
+    'GROUPREF_EXISTS 1'#10'ELSE'#10'  LITERAL 39'#10#10 +
+    ' 0. INFO 4 0b0 0 3 (to 5)'#10' 5: REPEAT 22 0 1 (to 28)'#10 +
+    ' 9.   MARK 0'#10'11.   IN_IGNORE 5 (to 17)'#10 +
+    '13.     RANGE 0x61 0x7a ('#39'a'#39'-'#39'z'#39')'#10 +
+    '16.     FAILURE'#10'17:   IN_IGNORE 8 (to 26)'#10'19.     NEGATE' +
+    #10'20.     LITERAL 0x6b ('#39'k'#39')'#10 +
+    '22.     RANGE 0x20ac 0x3000 ('#39#226#130#172#39'-'#39'\u3000'#39 +
+    ')'#10'25.     FAILURE'#10'26:   MARK 1'#10'28: MAX_UNTIL'#10 +
+    '29. GROUPREF_EXISTS 0 4 (to 34)'#10'32. JUMP 3 (to 36)'#10 +
+    '34: LITERAL 0x27 ("'#39'")'#10'36: SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '2',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '\s[^'#226#130#172'-'#227#128#128'k]'#196#176,
+    '',
+    '0',
+    'IN'#10'  CATEGORY CATEGORY_SPACE'#10'IN'#10'  NEGATE None'#10 +
+    '  RANGE (8364, 12288)'#10'  LITERAL 107'#10'LITERAL 304'#10#10 +
+    ' 0. INFO 7 0b100 3 3 (to 8)'#10'      in'#10 +
+    ' 5.     CATEGORY UNI_SPACE'#10' 7.     FAILURE'#10 +
+    ' 8: IN 4 (to 13)'#10'10.   CATEGORY UNI_SPACE'#10'12.   FAILURE' +
+    #10'13: IN 8 (to 22)'#10'15.   NEGATE'#10 +
+    '16.   RANGE 0x20ac 0x3000 ('#39#226#130#172#39'-'#39'\u3000'#39 +
+    ')'#10'19.   LITERAL 0x6b ('#39'k'#39')'#10'21.   FAILURE'#10 +
+    '22: LITERAL 0x130 ('#39#196#176#39')'#10'24. SUCCESS'#10);
+  Golden('debug',
+    '(?a:^)',
+    '',
+    '0',
+    'SUBPATTERN None 256 0'#10'  AT AT_BEGINNING'#10#10 +
+    '0. INFO 4 0b0 0 0 (to 5)'#10'5: AT BEGINNING'#10'7. SUCCESS'#10);
+  Golden('debug',
+    #39'\D',
+    '',
+    '2',
+    'LITERAL 39'#10'IN'#10'  CATEGORY CATEGORY_NOT_DIGIT'#10#10 +
+    ' 0. INFO 8 0b1 2 2 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0x27] ("'#39'")'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0x27 ("'#39'")'#10'11. IN 4 (to 16)'#10 +
+    '13.   CATEGORY UNI_NOT_DIGIT'#10'15.   FAILURE'#10'16: SUCCESS' +
+    #10);
+  Golden('debug',
+    '(?a:(?:){2,5}+)',
+    '',
+    '16',
+    'SUBPATTERN None 256 0'#10'  POSSESSIVE_REPEAT 2 5'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: POSSESSIVE_REPEAT 3 2 5 (to 9)' +
+    #10' 9: SUCCESS'#10'10. SUCCESS'#10);
+  Golden('debug',
+    '(())?(?(1)|(?-i:))',
+    '',
+    '258',
+    'MAX_REPEAT 0 1'#10'  SUBPATTERN 1 0 0'#10'    SUBPATTERN 2 0 0' +
+    #10'GROUPREF_EXISTS 1'#10'ELSE'#10'  SUBPATTERN None 0 2'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: REPEAT 11 0 1 (to 17)'#10 +
+    ' 9.   MARK 0'#10'11.   MARK 2'#10'13.   MARK 3'#10'15.   MARK 1' +
+    #10'17: MAX_UNTIL'#10'18. GROUPREF_EXISTS 0 4 (to 23)'#10 +
+    '21. JUMP 1 (to 23)'#10'23: SUCCESS'#10);
+  Golden('debug',
+    '[^a]',
+    '',
+    '2',
+    'NOT_LITERAL 97'#10#10'0. INFO 4 0b0 1 1 (to 5)'#10 +
+    '5: NOT_LITERAL_UNI_IGNORE 0x61 ('#39'a'#39')'#10'7. SUCCESS'#10);
+  Golden('debug',
+    '()(?(1)['#196#128'-'#200#128'x][x'#240#144#144#128'-'#240#144#144 +
+    #144']\B)',
+    '',
+    '256',
+    'SUBPATTERN 1 0 0'#10'GROUPREF_EXISTS 1'#10'  IN'#10 +
+    '    RANGE (256, 512)'#10'    LITERAL 120'#10'  IN'#10 +
+    '    LITERAL 120'#10'    RANGE (66560, 66576)'#10 +
+    '  AT AT_NON_BOUNDARY'#10#10' 0. INFO 4 0b0 0 2 (to 5)'#10 +
+    ' 5: MARK 0'#10' 7. MARK 1'#10' 9. GROUPREF_EXISTS 0 20 (to 30)' +
+    #10'12. IN 7 (to 20)'#10'14.   RANGE 0x100 0x200 ('#39#196#128#39 +
+    '-'#39#200#128#39')'#10'17.   LITERAL 0x78 ('#39'x'#39')'#10 +
+    '19.   FAILURE'#10'20: IN 7 (to 28)'#10'22.   LITERAL 0x78 ('#39 +
+    'x'#39')'#10'24.   RANGE 0x10400 0x10410 ('#39#240#144#144#128#39 +
+    '-'#39#240#144#144#144#39')'#10'27.   FAILURE'#10 +
+    '28: AT NON_BOUNDARY'#10'30: SUCCESS'#10);
+  Golden('debug',
+    '(?s:^[^\W\d]\D|[aeiou'#196#129#196#131#200#133'][x'#240#144#144 +
+    #128'-'#240#144#144#144']\n)',
+    '',
+    '24',
+    '2159 376df864af370d50179bb3f5e2ddc01f');
+  Golden('debug',
+    '\D$[abc]',
+    '',
+    '256',
+    'IN'#10'  CATEGORY CATEGORY_NOT_DIGIT'#10'AT AT_END'#10'IN'#10 +
+    '  LITERAL 97'#10'  LITERAL 98'#10'  LITERAL 99'#10#10 +
+    ' 0. INFO 7 0b100 2 2 (to 8)'#10'      in'#10 +
+    ' 5.     CATEGORY NOT_DIGIT'#10' 7.     FAILURE'#10 +
+    ' 8: IN 4 (to 13)'#10'10.   CATEGORY NOT_DIGIT'#10'12.   FAILURE' +
+    #10'13: AT END'#10'15. IN 5 (to 21)'#10'17.   RANGE 0x61 0x63 (' +
+    #39'a'#39'-'#39'c'#39')'#10'20.   FAILURE'#10'21: SUCCESS'#10);
+  Golden('debug',
+    '(?=(?:(?=)){3})',
+    '',
+    '2',
+    'ASSERT 1'#10'  MAX_REPEAT 3 3'#10'    ASSERT 1'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: ASSERT 12 0 (to 18)'#10 +
+    ' 8.   REPEAT 7 3 3 (to 16)'#10'12.     ASSERT 3 0 (to 16)'#10 +
+    '15.       SUCCESS'#10'16:   MAX_UNTIL'#10'17.   SUCCESS'#10 +
+    '18: SUCCESS'#10);
+  Golden('debug',
+    '(?-i:(?:'#195#169'))',
+    '',
+    '256',
+    'SUBPATTERN None 0 2'#10'  LITERAL 233'#10#10 +
+    ' 0. INFO 8 0b11 1 1 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0xe9] ('#39#195#169#39')'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0xe9 ('#39#195#169#39')'#10'11. SUCCESS'#10);
+  Golden('debug',
+    '((\n7['#196#128'-'#200#128'x])\1)',
+    '',
+    '0',
+    'error|cannot refer to an open group at position 12|12');
+  Golden('debug',
+    '(?:a'#39')*',
+    '',
+    '258',
+    'MAX_REPEAT 0 MAXREPEAT'#10'  LITERAL 97'#10'  LITERAL 39'#10#10 +
+    ' 0. INFO 4 0b0 0 MAXREPEAT (to 5)'#10 +
+    ' 5: REPEAT 7 0 MAXREPEAT (to 13)'#10' 9.   LITERAL_IGNORE 0x61 (' +
+    #39'a'#39')'#10'11.   LITERAL 0x27 ("'#39'")'#10'13: MAX_UNTIL'#10 +
+    '14. SUCCESS'#10);
+  Golden('debug',
+    '(?-i:7)',
+    '',
+    '0',
+    'SUBPATTERN None 0 2'#10'  LITERAL 55'#10#10 +
+    ' 0. INFO 8 0b11 1 1 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0x37] ('#39'7'#39')'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0x37 ('#39'7'#39')'#10'11. SUCCESS'#10);
+  Golden('debug',
+    '\D\Z'#207#131,
+    '',
+    '0',
+    'IN'#10'  CATEGORY CATEGORY_NOT_DIGIT'#10'AT AT_END_STRING'#10 +
+    'LITERAL 963'#10#10' 0. INFO 7 0b100 2 2 (to 8)'#10'      in'#10 +
+    ' 5.     CATEGORY UNI_NOT_DIGIT'#10' 7.     FAILURE'#10 +
+    ' 8: IN 4 (to 13)'#10'10.   CATEGORY UNI_NOT_DIGIT'#10 +
+    '12.   FAILURE'#10'13: AT END_STRING'#10'15. LITERAL 0x3c3 ('#39 +
+    #207#131#39')'#10'17. SUCCESS'#10);
+  Golden('debug',
+    '$[^\W\d][^'#226#130#172'-'#227#128#128'k]'#195#159'['#196#128'-' +
+    #200#128'x](?<=)\A',
+    '',
+    '0',
+    'AT AT_END'#10'IN'#10'  NEGATE None'#10 +
+    '  CATEGORY CATEGORY_NOT_WORD'#10'  CATEGORY CATEGORY_DIGIT'#10 +
+    'IN'#10'  NEGATE None'#10'  RANGE (8364, 12288)'#10'  LITERAL 107' +
+    #10'LITERAL 223'#10'IN'#10'  RANGE (256, 512)'#10'  LITERAL 120' +
+    #10'ASSERT -1'#10'AT AT_BEGINNING_STRING'#10#10 +
+    ' 0. INFO 4 0b0 4 4 (to 5)'#10' 5: AT END'#10' 7. IN 7 (to 15)'#10 +
+    ' 9.   NEGATE'#10'10.   CATEGORY UNI_NOT_WORD'#10 +
+    '12.   CATEGORY UNI_DIGIT'#10'14.   FAILURE'#10'15: IN 8 (to 24)' +
+    #10'17.   NEGATE'#10'18.   RANGE 0x20ac 0x3000 ('#39#226#130#172 +
+    #39'-'#39'\u3000'#39')'#10'21.   LITERAL 0x6b ('#39'k'#39')'#10 +
+    '23.   FAILURE'#10'24: LITERAL 0xdf ('#39#195#159#39')'#10 +
+    '26. IN 7 (to 34)'#10'28.   RANGE 0x100 0x200 ('#39#196#128#39'-' +
+    #39#200#128#39')'#10'31.   LITERAL 0x78 ('#39'x'#39')'#10 +
+    '33.   FAILURE'#10'34: ASSERT 3 0 (to 38)'#10'37.   SUCCESS'#10 +
+    '38: AT BEGINNING_STRING'#10'40. SUCCESS'#10);
+  Golden('debug',
+    '^',
+    '',
+    '0',
+    'AT AT_BEGINNING'#10#10'0. INFO 4 0b0 0 0 (to 5)'#10 +
+    '5: AT BEGINNING'#10'7. SUCCESS'#10);
+  Golden('debug',
+    '(?![abc]'#195#169'\w)',
+    '',
+    '16',
+    'ASSERT_NOT 1'#10'  IN'#10'    LITERAL 97'#10'    LITERAL 98'#10 +
+    '    LITERAL 99'#10'  LITERAL 233'#10'  IN'#10 +
+    '    CATEGORY CATEGORY_WORD'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: ASSERT_NOT 16 0 (to 22)'#10' 8.   IN 5 (to 14)'#10 +
+    '10.     RANGE 0x61 0x63 ('#39'a'#39'-'#39'c'#39')'#10 +
+    '13.     FAILURE'#10'14:   LITERAL 0xe9 ('#39#195#169#39')'#10 +
+    '16.   IN 4 (to 21)'#10'18.     CATEGORY UNI_WORD'#10 +
+    '20.     FAILURE'#10'21:   SUCCESS'#10'22: SUCCESS'#10);
+  Golden('debug',
+    '[aeiou13]',
+    '',
+    '0',
+    'IN'#10'  LITERAL 97'#10'  LITERAL 101'#10'  LITERAL 105'#10 +
+    '  LITERAL 111'#10'  LITERAL 117'#10'  LITERAL 49'#10 +
+    '  LITERAL 51'#10#10' 0. INFO 14 0b100 1 1 (to 15)'#10'      in' +
+    #10' 5.     CHARSET [0x00000000, 0x000a0000, 0x00000000, 0x00208' +
+    '222, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '14.     FAILURE'#10'15: IN 11 (to 27)'#10 +
+    '17.   CHARSET [0x00000000, 0x000a0000, 0x00000000, 0x0020822' +
+    '2, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '26.   FAILURE'#10'27: SUCCESS'#10);
+  Golden('debug',
+    #195#169,
+    '',
+    '8',
+    'LITERAL 233'#10#10' 0. INFO 8 0b11 1 1 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0xe9] ('#39#195#169#39')' +
+    #10'      overlap [0]'#10' 9: LITERAL 0xe9 ('#39#195#169#39')'#10 +
+    '11. SUCCESS'#10);
+  Golden('debug',
+    '[a-f0-9_]'#39'\D',
+    '',
+    '0',
+    'IN'#10'  RANGE (97, 102)'#10'  RANGE (48, 57)'#10'  LITERAL 95' +
+    #10'LITERAL 39'#10'IN'#10'  CATEGORY CATEGORY_NOT_DIGIT'#10#10 +
+    ' 0. INFO 14 0b100 3 3 (to 15)'#10'      in'#10 +
+    ' 5.     CHARSET [0x00000000, 0x03ff0000, 0x80000000, 0x00000' +
+    '07e, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '14.     FAILURE'#10'15: IN 11 (to 27)'#10 +
+    '17.   CHARSET [0x00000000, 0x03ff0000, 0x80000000, 0x0000007' +
+    'e, 0x00000000, 0x00000000, 0x00000000, 0x00000000]'#10 +
+    '26.   FAILURE'#10'27: LITERAL 0x27 ("'#39'")'#10 +
+    '29. IN 4 (to 34)'#10'31.   CATEGORY UNI_NOT_DIGIT'#10 +
+    '33.   FAILURE'#10'34: SUCCESS'#10);
+end;
+
+procedure RunReGoldens12;
+begin
+  Golden('debug',
+    '(?<!\b'#196#176'7)',
+    '',
+    '18',
+    'ASSERT_NOT -1'#10'  AT AT_BOUNDARY'#10'  LITERAL 304'#10 +
+    '  LITERAL 55'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: ASSERT_NOT 14 2 (to 20)'#10' 8.   AT UNI_BOUNDARY'#10 +
+    '10.   IN_UNI_IGNORE 6 (to 17)'#10'12.     LITERAL 0x69 ('#39'i' +
+    #39')'#10'14.     LITERAL 0x131 ('#39#196#177#39')'#10 +
+    '16.     FAILURE'#10'17:   LITERAL 0x37 ('#39'7'#39')'#10 +
+    '19.   SUCCESS'#10'20: SUCCESS'#10);
+  Golden('debug',
+    '(()(?(1)'#195#159'))?(?(1)(?!)|('#39'[aeiou'#196#129#196#131#200 +
+    #133']['#196#128'-'#200#128'x]))',
+    '',
+    '258',
+    '2073 bb9f29e2013c6d43996ab37c4540405f');
+  Golden('debug',
+    '(?:(?i:(?:){2,5}+)){2,5}+',
+    '',
+    '2',
+    'POSSESSIVE_REPEAT 2 5'#10'  SUBPATTERN None 2 0'#10 +
+    '    POSSESSIVE_REPEAT 2 5'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: POSSESSIVE_REPEAT 8 2 5 (to 14)'#10 +
+    ' 9.   POSSESSIVE_REPEAT 3 2 5 (to 13)'#10'13:   SUCCESS'#10 +
+    '14: SUCCESS'#10'15. SUCCESS'#10);
+  Golden('debug',
+    '((?i:$\s))?(?(1)(\A\w['#206#177'-'#207#137 +
+    'A-Z\s])(?(1).)|[a-f0-9_])',
+    '',
+    '0',
+    '1035 16826884f601a7c66a447b79e8a1d73b');
+  Golden('debug',
+    '(?s:|)',
+    '',
+    '258',
+    'SUBPATTERN None 16 0'#10'  BRANCH'#10'  OR'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: BRANCH 3 (to 9)'#10 +
+    ' 7.   JUMP 5 (to 13)'#10' 9: branch 3 (to 12)'#10 +
+    '10.   JUMP 2 (to 13)'#10'12: FAILURE'#10'13: SUCCESS'#10);
+  Golden('debug',
+    'k.'#195#169,
+    '',
+    '2',
+    'LITERAL 107'#10'ANY None'#10'LITERAL 233'#10#10 +
+    ' 0. INFO 4 0b0 3 3 (to 5)'#10' 5: LITERAL_UNI_IGNORE 0x6b ('#39 +
+    'k'#39')'#10' 7. ANY'#10' 8. LITERAL_UNI_IGNORE 0xe9 ('#39#195#169 +
+    #39')'#10'10. SUCCESS'#10);
+  Golden('debug',
+    '^\b'#207#131,
+    '',
+    '2',
+    'AT AT_BEGINNING'#10'AT AT_BOUNDARY'#10'LITERAL 963'#10#10 +
+    ' 0. INFO 4 0b0 1 1 (to 5)'#10' 5: AT BEGINNING'#10 +
+    ' 7. AT UNI_BOUNDARY'#10' 9. IN_UNI_IGNORE 6 (to 16)'#10 +
+    '11.   LITERAL 0x3c3 ('#39#207#131#39')'#10'13.   LITERAL 0x3c2 (' +
+    #39#207#130#39')'#10'15.   FAILURE'#10'16: SUCCESS'#10);
+  Golden('debug',
+    '(?<!([aeiou'#196#129#196#131#200#133']a\B)\1)',
+    '',
+    '0',
+    'error|cannot refer to group defined in the same lookbehind s' +
+    'ubpattern at position 21|21');
+  Golden('debug',
+    '(?!((?<!\s\\)))',
+    '',
+    '2',
+    'ASSERT_NOT 1'#10'  SUBPATTERN 1 0 0'#10'    ASSERT_NOT -1'#10 +
+    '      IN'#10'        CATEGORY CATEGORY_SPACE'#10 +
+    '      LITERAL 92'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: ASSERT_NOT 18 0 (to 24)'#10' 8.   MARK 0'#10 +
+    '10.   ASSERT_NOT 10 2 (to 21)'#10'13.     IN 4 (to 18)'#10 +
+    '15.       CATEGORY UNI_SPACE'#10'17.       FAILURE'#10 +
+    '18:     LITERAL 0x5c ('#39'\\'#39')'#10'20.     SUCCESS'#10 +
+    '21:   MARK 1'#10'23.   SUCCESS'#10'24: SUCCESS'#10);
+  Golden('debug',
+    '[a-z]',
+    '',
+    '10',
+    '1206 ca8ca2326bc98d187957a8c2094fac14');
+  Golden('debug',
+    '(?<!(?a:[aeiou13]|B[^\W\d]|))',
+    '',
+    '0',
+    'error|look-behind requires fixed-width pattern');
+  Golden('debug',
+    '(?>(?:)*)',
+    '',
+    '274',
+    'ATOMIC_GROUP'#10'  MAX_REPEAT 0 MAXREPEAT'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: ATOMIC_GROUP 7 (to 13)'#10 +
+    ' 7.   REPEAT 3 0 MAXREPEAT (to 11)'#10'11:   MAX_UNTIL'#10 +
+    '12.   SUCCESS'#10'13: SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '10',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '(?-i:(?P<n51>))|(?=k)|(?:){3}',
+    '',
+    '0',
+    'BRANCH'#10'  SUBPATTERN None 0 2'#10'    SUBPATTERN 1 0 0'#10'OR' +
+    #10'  ASSERT 1'#10'    LITERAL 107'#10'OR'#10'  MAX_REPEAT 3 3'#10 +
+    #10' 0. INFO 4 0b0 0 0 (to 5)'#10' 5: BRANCH 7 (to 13)'#10 +
+    ' 7.   MARK 0'#10' 9.   MARK 1'#10'11.   JUMP 19 (to 31)'#10 +
+    '13: branch 9 (to 22)'#10'14.   ASSERT 5 0 (to 20)'#10 +
+    '17.     LITERAL 0x6b ('#39'k'#39')'#10'19.     SUCCESS'#10 +
+    '20:   JUMP 10 (to 31)'#10'22: branch 8 (to 30)'#10 +
+    '23.   REPEAT 3 3 3 (to 27)'#10'27:   MAX_UNTIL'#10 +
+    '28.   JUMP 2 (to 31)'#10'30: FAILURE'#10'31: SUCCESS'#10);
+  Golden('debug',
+    '(?a:(^))[aeiou13]['#206#177'-'#207#137'A-Z\s](()?(?(1)'#39 +
+    '|[^a][^'#226#130#172'-'#227#128#128'k]'#39'))',
+    '',
+    '0',
+    '1094 a28e1cf10302b49c22aac79a6da96222');
+  Golden('debug',
+    '(?:(?-i:(?:){3}))+?',
+    '',
+    '2',
+    'MIN_REPEAT 1 MAXREPEAT'#10'  SUBPATTERN None 0 2'#10 +
+    '    MAX_REPEAT 3 3'#10#10' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: REPEAT 8 1 MAXREPEAT (to 14)'#10' 9.   REPEAT 3 3 3 (to 13)' +
+    #10'13:   MAX_UNTIL'#10'14: MIN_UNTIL'#10'15. SUCCESS'#10);
+  Golden('debug',
+    '[^a]-\D',
+    '',
+    '258',
+    'NOT_LITERAL 97'#10'LITERAL 45'#10'IN'#10 +
+    '  CATEGORY CATEGORY_NOT_DIGIT'#10#10' 0. INFO 4 0b0 3 3 (to 5)' +
+    #10' 5: NOT_LITERAL_IGNORE 0x61 ('#39'a'#39')'#10 +
+    ' 7. LITERAL 0x2d ('#39'-'#39')'#10' 9. IN 4 (to 14)'#10 +
+    '11.   CATEGORY NOT_DIGIT'#10'13.   FAILURE'#10'14: SUCCESS'#10);
+  Golden('debug',
+    '\B['#206#177'-'#207#137'A-Z\s]a(?s:(?<=))(?:(?>))?',
+    '',
+    '258',
+    'AT AT_NON_BOUNDARY'#10'IN'#10'  RANGE (945, 969)'#10 +
+    '  RANGE (65, 90)'#10'  CATEGORY CATEGORY_SPACE'#10'LITERAL 97'#10 +
+    'SUBPATTERN None 16 0'#10'  ASSERT -1'#10'MAX_REPEAT 0 1'#10 +
+    '  ATOMIC_GROUP'#10#10' 0. INFO 4 0b0 2 2 (to 5)'#10 +
+    ' 5: AT NON_BOUNDARY'#10' 7. IN_IGNORE 10 (to 18)'#10 +
+    ' 9.   RANGE 0x61 0x7a ('#39'a'#39'-'#39'z'#39')'#10 +
+    '12.   RANGE 0x3b1 0x3c9 ('#39#206#177#39'-'#39#207#137#39')'#10 +
+    '15.   CATEGORY SPACE'#10'17.   FAILURE'#10 +
+    '18: LITERAL_IGNORE 0x61 ('#39'a'#39')'#10'20. ASSERT 3 0 (to 24)' +
+    #10'23.   SUCCESS'#10'24: REPEAT 6 0 1 (to 31)'#10 +
+    '28.   ATOMIC_GROUP 2 (to 31)'#10'30.     SUCCESS'#10 +
+    '31: MAX_UNTIL'#10'32. SUCCESS'#10);
+  Golden('debug',
+    '(?i:7)',
+    '',
+    '8',
+    'SUBPATTERN None 2 0'#10'  LITERAL 55'#10#10 +
+    ' 0. INFO 8 0b11 1 1 (to 9)'#10'      prefix_skip 1'#10 +
+    '      prefix [0x37] ('#39'7'#39')'#10'      overlap [0]'#10 +
+    ' 9: LITERAL 0x37 ('#39'7'#39')'#10'11. SUCCESS'#10);
+  Golden('debug',
+    '(?:['#206#177'-'#207#137'A-Z\s]\Z\Z){2,5}+',
+    '',
+    '0',
+    'POSSESSIVE_REPEAT 2 5'#10'  IN'#10'    RANGE (945, 969)'#10 +
+    '    RANGE (65, 90)'#10'    CATEGORY CATEGORY_SPACE'#10 +
+    '  AT AT_END_STRING'#10'  AT AT_END_STRING'#10#10 +
+    ' 0. INFO 4 0b0 2 5 (to 5)'#10 +
+    ' 5: POSSESSIVE_REPEAT 18 2 5 (to 24)'#10' 9.   IN 10 (to 20)'#10 +
+    '11.     RANGE 0x3b1 0x3c9 ('#39#206#177#39'-'#39#207#137#39')'#10 +
+    '14.     RANGE 0x41 0x5a ('#39'A'#39'-'#39'Z'#39')'#10 +
+    '17.     CATEGORY UNI_SPACE'#10'19.     FAILURE'#10 +
+    '20:   AT END_STRING'#10'22.   AT END_STRING'#10'24: SUCCESS'#10 +
+    '25. SUCCESS'#10);
+  Golden('debug',
+    '(?:(?:)?){2,5}+',
+    '',
+    '16',
+    'POSSESSIVE_REPEAT 2 5'#10'  MAX_REPEAT 0 1'#10#10 +
+    ' 0. INFO 4 0b0 0 0 (to 5)'#10 +
+    ' 5: POSSESSIVE_REPEAT 8 2 5 (to 14)'#10 +
+    ' 9.   REPEAT 3 0 1 (to 13)'#10'13:   MAX_UNTIL'#10'14: SUCCESS' +
+    #10'15. SUCCESS'#10);
+  Golden('debug',
+    '.',
+    '',
+    '258',
+    'ANY None'#10#10'0. INFO 4 0b0 1 1 (to 5)'#10'5: ANY'#10 +
+    '6. SUCCESS'#10);
+  Golden('debug',
+    '\n',
+    '',
+    '16',
+    'LITERAL 10'#10#10' 0. INFO 8 0b11 1 1 (to 9)'#10 +
+    '      prefix_skip 1'#10'      prefix [0xa] ('#39'\n'#39')'#10 +
+    '      overlap [0]'#10' 9: LITERAL 0xa ('#39'\n'#39')'#10 +
+    '11. SUCCESS'#10);
+  Golden('debug',
+    '',
+    '',
+    '280',
+    #10'0. INFO 4 0b0 0 0 (to 5)'#10'5: SUCCESS'#10);
+  Golden('debug',
+    '(?i:([^'#226#130#172'-'#227#128#128'k]'#207#131')\1)',
+    '',
+    '258',
+    'SUBPATTERN None 2 0'#10'  SUBPATTERN 1 0 0'#10'    IN'#10 +
+    '      NEGATE None'#10'      RANGE (8364, 12288)'#10 +
+    '      LITERAL 107'#10'    LITERAL 963'#10'  GROUPREF 1'#10#10 +
+    ' 0. INFO 4 0b0 4 4 (to 5)'#10' 5: MARK 0'#10 +
+    ' 7. IN_IGNORE 8 (to 16)'#10' 9.   NEGATE'#10 +
+    '10.   LITERAL 0x6b ('#39'k'#39')'#10'12.   RANGE 0x20ac 0x3000 (' +
+    #39#226#130#172#39'-'#39'\u3000'#39')'#10'15.   FAILURE'#10 +
+    '16: LITERAL 0x3c3 ('#39#207#131#39')'#10'18. MARK 1'#10 +
+    '20. GROUPREF_IGNORE 0'#10'22. SUCCESS'#10);
 end;
 
 procedure RunAllReGoldens;
@@ -7808,4 +15723,9 @@ begin
   RunReGoldens5;
   RunReGoldens6;
   RunReGoldens7;
+  RunReGoldens8;
+  RunReGoldens9;
+  RunReGoldens10;
+  RunReGoldens11;
+  RunReGoldens12;
 end;

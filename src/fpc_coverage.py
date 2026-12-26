@@ -99,10 +99,10 @@ REPO_MODULES = {
     "itertools": ("IterUtils", "subset", "every function as a lazy iterator over any element type (TIterTools<T>), 3000 CPython traces; plus eager routines over Double arrays, 3000 CPython goldens; no default accumulate function; see NOTICE"),
     "json": ("Json/JsonTool", "full", "JSONDecoder with all hooks, JSONEncoder, load/loads/dump/dumps, bytes input, integers of any size, json.tool; 2431 CPython goldens"),
     "logging": ("Logging", "subset", "translation of logging/__init__.py; logging.handlers in LoggingHandlers and LoggingNet (no NTEventLogHandler); logging.config (dictConfig, fileConfig) in LoggingConfig, and listen in LoggingListen"),
-    "re": ("Re", "subset", "parser+compiler+backtracking VM; str and bytes patterns; Scanner; function replacements; \\N with every name through UnicodeDataX; no DEBUG dump"),
+    "re": ("Re", "subset", "parser+compiler+backtracking VM; str and bytes patterns; Scanner; function replacements; \\N with every name through UnicodeDataX; re.DEBUG output (ReDebug); LOCALE knows only ASCII letters"),
     "quopri": ("Quopri", "full", "b2a_qp/a2b_qp transliteration over TByteArray, streams and the command line; istext=False is in Binascii"),
     "string": ("StringX", "subset", "constants + capwords + Template + Formatter (PEP 3101 over TJsonValue); see NOTICE"),
-    "html": ("Html", "subset", "escape/unescape with the full html5 table; html.entities has only that table"),
+    "html": ("Html", "full", "escape/unescape with the full html5 table; html.entities whole (HtmlEntities)"),
     "html.parser": ("HtmlParser", "full", "HTMLParser transliterated from 3.12.13 (RAWTEXT/RCDATA, scripting, CDATA toggle, getpos); naive tree builder; see NOTICE"),
     "ipaddress": ("IpAddress", "subset", "addresses, networks, interfaces; lazy iter/hosts/subnets, indexing, address arithmetic, collapse/summarize, get_mixed_type_key; Hi/Lo ints; see NOTICE"),
     "urllib": ("UrlParser/UrlRequest/RobotParser", "subset", "urllib.parse subset (split/parse/join/quote/qsl); urllib.request, error and response with every handler, against 464 CPython steps; urllib.robotparser (RobotParser), 400 CPython files; no URLopener"),
@@ -167,7 +167,7 @@ REPO_MODULES = {
     "typing": ("Typing", "subset", "typing.py on the object model: forms, TypeVar, ParamSpec/Concatenate, TypeVarTuple/Unpack, Generic, runtime-checkable Protocol, TypedDict, NamedTuple, overload, override, no_type_check, NewType, get_origin/get_args/get_type_hints, plus a TExpr data model; no TypeAliasType or dataclass_transform; see NOTICE"),
     "sysconfig": ("Sysconfig", "subset", "sysconfig.py translated: install schemes, get_paths/get_path, config vars with _init_posix/_init_non_posix, get_platform, _parse_makefile, parse_config_h, expand_makefile_vars; interpreter state behind host variables and hooks; 879 CPython goldens; no _osx_support/_aix_support"),
     "stringprep": ("Stringprep", "subset", "RFC3454 tables generated from unicodedata 3.2.0; codepoint API; see NOTICE"),
-    "zipapp": ("ZipApp", "subset", "create_archive/get_interpreter over ZipFileX; PurePath member order; 600 CPython goldens; no command line"),
+    "zipapp": ("ZipApp", "full", "create_archive/get_interpreter over ZipFileX; PurePath member order; 600 CPython goldens; the command line"),
     "zipimport": ("ZipImport", "subset", "Lib/zipimport.py translated: zipimporter as path hook, finder and loader, the directory cache, .pyc checks against the source; running code as in importlib"),
 }
 
