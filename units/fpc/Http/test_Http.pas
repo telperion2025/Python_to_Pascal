@@ -15,6 +15,7 @@ var
   PassCount, FailCount: Integer;
   CJ: TBaseCookie;
   Acc: string;
+  I: Integer;
   Entry: THttpStatusEntry;
 
 procedure Check(Cond: Boolean; const What: string);
@@ -474,6 +475,21 @@ begin
       CheckStr('"x y"' + Chr(2) + '"x y"' + Chr(1) + 'Set-Cookie: a="x y"', Acc + Chr(1) + 'ERROther ' + E.ClassName + ' ' + E.Message, 'cookie case 21 other');
       CJ.Free;
     end;
+  end;
+
+  { only characters up to U+00FF get a number }
+  CheckStr('"'#$E2#$82#$AC'"', Http.CookieQuote(#$E2#$82#$AC), 'quote euro');
+  CheckStr('"'#$C4#$A1'"', Http.CookieQuote(#$C4#$A1), 'quote g with dot');
+  CheckStr('"x'#$E2#$82#$AC'y"', Http.CookieQuote('x'#$E2#$82#$AC'y'),
+    'quote euro inside');
+  CheckStr('"\351"', Http.CookieQuote(#$C3#$A9), 'quote e acute');
+  { days, hours, minutes and seconds always have two digits }
+  for I := 0 to 60 do
+  begin
+    Acc := Http.CookieGetDate(I * 90061);
+    Check((Length(Acc) = 29) and (Acc[6] in ['0'..'3']) and
+      (Acc[18] in ['0'..'2']) and (Acc[21] in ['0'..'5']) and
+      (Acc[24] in ['0'..'5']), 'date with two digits: ' + Acc);
   end;
 
   WriteLn('passed: ', PassCount, ' failed: ', FailCount);

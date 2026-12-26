@@ -8,7 +8,7 @@ program test_FormatX;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, FormatX;
+  SysUtils, MathX, FormatX;
 
 var
   PassCount, FailCount: Integer;
@@ -28,6 +28,28 @@ procedure CheckStr(const Expected, Actual: string; const What: string);
 begin
   Check(Expected = Actual, Format('%s (expected [%s], got [%s])',
     [What, Expected, Actual]));
+end;
+
+{ values from Python 3.12 for faults that were found while commenting }
+procedure TestLaterFixes;
+const
+  Expected: array[0..2] of string = (
+    'inf|     INF|+inf|00000inf| INF',
+    '-inf|    -INF|-inf|-0000inf|-INF',
+    'nan|     NAN|+nan|00000nan| NAN');
+var
+  V: array[0..2] of Double;
+  I: Integer;
+begin
+  V[0] := MathX.Inf;
+  V[1] := -MathX.Inf;
+  V[2] := MathX.NaN;
+  for I := 0 to 2 do
+    CheckStr(Expected[I], FormatX.FormatPercent(
+      '%f|%8.2E|%+g|%08.1f|% G', [FormatX.FmtFloat(V[I]),
+      FormatX.FmtFloat(V[I]), FormatX.FmtFloat(V[I]),
+      FormatX.FmtFloat(V[I]), FormatX.FmtFloat(V[I])]),
+      'infinity and nan ' + IntToStr(I));
 end;
 
 var
@@ -187,6 +209,8 @@ begin
     FormatSettings.DecimalSeparator := SaveDecSep;
     FormatSettings.ThousandSeparator := SaveThouSep;
   end;
+
+  TestLaterFixes;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

@@ -20,9 +20,9 @@ unit UrlParser;
     - unquote decoding supports encoding 'utf-8' with errors
       'replace' (default, maximal-subpart substitution), 'strict'
       and 'ignore'; other codec names raise EUrlParseError.
-    - The NFKC netloc check covers fullwidth ASCII forms and a
-      few common expansions (U+2100, U+2044); full unicodedata
-      normalization is not ported.
+    - The NFKC netloc check knows every single character whose
+      normal form contains / ? # @ or : (and U+2044, the fraction
+      slash); full unicodedata normalization is not ported.
     - urlencode's quote_via is fixed to QuotePlus.
     - Deprecation warnings for the legacy split* helpers and
       to_bytes() are not reproduced (to_bytes itself is omitted).
@@ -432,7 +432,8 @@ begin
   if not HasNonAscii then
     Exit;
   { CPython: drop @ : # ? then NFKC-check for /?#@: reappearing.
-    Lite mapping: fullwidth ASCII forms + U+2100 + U+2044. }
+    Mapping: fullwidth ASCII forms, the characters whose normal form
+    holds one of these signs, and U+2044. }
   N := '';
   { these characters are allowed to stand here }
   for I := 1 to Length(Netloc) do
@@ -473,10 +474,34 @@ begin
       Mapped := Mapped + Chr(CP - $FEE0);
       Changed := True;
     end
-    { the sign for account of }
-    else if CP = $2100 then
+    { signs such as account of; only the forbidden part of the normal form
+      matters here }
+    else if (CP = $2100) or (CP = $2101) or (CP = $2105) or
+      (CP = $2106) then
     begin
-      Mapped := Mapped + 'a/c';
+      Mapped := Mapped + '/';
+      Changed := True;
+    end
+    { signs made of question marks, also small and vertical ones }
+    else if ((CP >= $2047) and (CP <= $2049)) or (CP = $FE16) or
+      (CP = $FE56) then
+    begin
+      Mapped := Mapped + '?';
+      Changed := True;
+    end
+    else if (CP = $2A74) or (CP = $FE13) or (CP = $FE55) then
+    begin
+      Mapped := Mapped + ':';
+      Changed := True;
+    end
+    else if CP = $FE5F then
+    begin
+      Mapped := Mapped + '#';
+      Changed := True;
+    end
+    else if CP = $FE6B then
+    begin
+      Mapped := Mapped + '@';
       Changed := True;
     end
     { the fraction slash }

@@ -737,6 +737,24 @@ end;
 { both ends are possible }
 function RandInt(var State: TRandomState; A, B: Int64): Int64;
 begin
+  { B + 1 would be too large here }
+  if B = High(Int64) then
+  begin
+    {$push}{$OVERFLOWCHECKS OFF}{$RANGECHECKS OFF}
+    if A = Low(Int64) then
+    begin
+      { every number of 64 bits is allowed. Python draws 65 bits for this until
+        the top one is 0; the lower 64 come first }
+      repeat
+        Result := Int64(UInt64(A) + GetRandBits(State, 64));
+      until GetRandBits(State, 1) = 0;
+    end
+    else
+      Result := Int64(UInt64(A) +
+        RandBelow(State, UInt64(B) - UInt64(A) + 1));
+    {$pop}
+    Exit;
+  end;
   Result := RandRange(State, A, B + 1);
 end;
 

@@ -69,6 +69,13 @@ function libc_getenv(Name: PChar): PChar; cdecl;
 
 const
   { the flag that shows what is typed }
+  { where c_lflag starts in termios: a flag field has 8 bytes on macOS and 4
+    on Linux }
+  {$IFDEF DARWIN}
+  LFLAG_OFFSET = 24;
+  {$ELSE}
+  LFLAG_OFFSET = 12;
+  {$ENDIF}
   ECHO_FLAG = 8;
   { set it when all is written, and forget what was typed before }
   TCSAFLUSH = 2;
@@ -233,16 +240,16 @@ begin
     begin
       { a copy, so that the old state can be set again }
       Move(OldTermios, NewTermios, SizeOf(NewTermios));
-      { c_lflag is the 4th tcflag_t at offset 12 (Linux and
-        Darwin/BSD termios layouts agree here) }
-      Move(NewTermios[12], LFlag, 4);
+      { c_lflag is the fourth of the flag fields }
+      Move(NewTermios[LFLAG_OFFSET], LFlag, 4);
       LFlag := LFlag and not UInt32(ECHO_FLAG);
-      Move(LFlag, NewTermios[12], 4);
+      Move(LFlag, NewTermios[LFLAG_OFFSET], 4);
       try
         libc_tcsetattr(Fd, TCSAFLUSH, @NewTermios[0]);
         try
           { the question goes to the terminal, not to the output }
-          FpWrite(Fd, Prompt[1], Length(Prompt));
+          if Prompt <> '' then
+            FpWrite(Fd, Prompt[1], Length(Prompt));
           Result := ReadLineFromFd(Fd, HadAny);
           if not HadAny then
             raise EGetpassError.Create('EOF');

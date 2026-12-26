@@ -994,6 +994,17 @@ begin
   CheckStrings(['a,b', 'c'],
     UserStringRSplitSep(NewUserString('a,b,c'), ',', 1),
     'userstring rsplit-sep maxsplit golden');
+  CheckStrings(['a', ''], CollectionsX.UserStringRSplitSep(
+    CollectionsX.NewUserString('aaa'), 'aa'), 'userstring rsplit-sep overlap');
+  CheckStrings(['a', '', ''], CollectionsX.UserStringRSplitSep(
+    CollectionsX.NewUserString('aaaaa'), 'aa'),
+    'userstring rsplit-sep overlap twice');
+  CheckStrings(['x,', ''], CollectionsX.UserStringRSplitSep(
+    CollectionsX.NewUserString('x,,'), ',', 1),
+    'userstring rsplit-sep empty tail');
+  Check(CollectionsX.UserStringCountRange(
+    CollectionsX.NewUserString('abc'), '', 3, 1) = 0,
+    'userstring count of nothing in an empty range');
   CheckStrings(['a', 'b c'],
     UserStringSplitWS(NewUserString('a b c'), 1),
     'userstring split-ws maxsplit golden');

@@ -39,6 +39,31 @@ begin
     [Length(Actual), Length(Expected)]));
 end;
 
+{ values from Python 3.12 for faults that were found while commenting }
+procedure TestLaterFixes;
+var
+  Raw: TByteArray;
+  Long: TByteArray = nil;
+  EMsg: string;
+begin
+  EMsg := '';
+  try
+    Struct.PackDoubles('<f', [1e300], [], Raw);
+  except
+    on E: EStructError do
+      EMsg := E.Message;
+  end;
+  Check(EMsg = 'float too large to pack with f format', 'f too large');
+  Struct.PackDoubles('<f', [-1.0 / MathX.Inf - MathX.Inf], [], Raw);
+  CheckBytes([0, 0, $80, $FF], Raw, 'f infinity');
+  { more than one byte can count }
+  SetLength(Long, 300);
+  Long[299] := 7;
+  Struct.PackInts('301p', [], [Long], Raw);
+  Check((Length(Raw) = 301) and (Raw[0] = 255) and (Raw[300] = 7),
+    'long pascal string');
+end;
+
 var
   Data, Pkd: TByteArray;
   Ints: TInt64Array;
@@ -296,6 +321,8 @@ begin
     on E: EStructError do
       Check(True, 'float field in PackInts raises');
   end;
+
+  TestLaterFixes;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

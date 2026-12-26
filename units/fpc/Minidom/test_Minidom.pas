@@ -662,6 +662,33 @@ begin
     raise Exception.Create('unknown verb ' + Verb);
 end;
 
+{ elements a and A have rules of their own, and the ids x and X are two }
+procedure CheckNamesByCase;
+var
+  D: TDocument;
+
+  function PlaceOf(const Id: string): Integer;
+  var
+    Found: TElement;
+  begin
+    Result := -1;
+    Found := D.GetElementById(Id);
+    if Found <> nil then
+      Result := D.DocumentElement.ChildNodes.IndexOf(Found);
+  end;
+
+begin
+  D := Minidom.ParseString('<!DOCTYPE r [<!ATTLIST a k ID #IMPLIED>' +
+    '<!ATTLIST A k CDATA #IMPLIED>]><r><a k="x"/><a k="X"/><A k="y"/></r>');
+  try
+    CheckInt(-1, PlaceOf('y'), 'an attribute that is no id');
+    CheckInt(0, PlaceOf('x'), 'the id x');
+    CheckInt(1, PlaceOf('X'), 'the id X');
+  finally
+    D.Free;
+  end;
+end;
+
 begin
   Names := TStringList.Create;
   Docs := TObjectList.Create(True);
@@ -671,5 +698,6 @@ begin
     Docs.Free;
     Names.Free;
   end;
+  CheckNamesByCase;
   Halt(TestFinish);
 end.

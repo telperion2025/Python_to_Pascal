@@ -295,6 +295,16 @@ begin
     DC.ReportFullClosureText, 'full closure golden');
   DC.Free;
 
+  {$IFDEF UNIX}
+  { a control character in a name is shown with two digits }
+  WriteTimed(A + '_ctl/'#1'x', 'x');
+  ForceDirectories(B + '_ctl');
+  DC := FileCmp.TDircmp.Create(A + '_ctl', B + '_ctl');
+  CheckStr('diff ' + A + '_ctl ' + B + '_ctl'#10'Only in ' + A +
+    '_ctl : [''\x01x'']'#10, DC.ReportText, 'control character in a name');
+  DC.Free;
+  {$ENDIF}
+
   { cache semantics: same stat signature returns cached
     outcome until clear_cache (CPython filecmp behavior) }
   ClearCache;

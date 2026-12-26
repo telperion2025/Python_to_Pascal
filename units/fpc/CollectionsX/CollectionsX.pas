@@ -3386,7 +3386,11 @@ begin
   Result := 0;
   { an empty text fits before every character and at the end }
   if Sub = '' then
-    Exit(Hi - Lo + 1);
+  begin
+    if Hi >= Lo then
+      Result := Hi - Lo + 1;
+    Exit;
+  end;
   I := Lo;
   while I <= Hi - Length(Sub) do
   begin
@@ -3706,23 +3710,34 @@ end;
 
 function UserStringRSplitSep(const U: TUserString; const Sep: string;
   Maxsplit: Integer = -1): TStringArray;
+{ searched from the right, which matters for a separator that overlaps
+  itself: 'aaa'.rsplit('aa') is ['a', ''] }
 var
-  All: TStringArray;
-  I, Extra: Integer;
+  Parts: TStringArray;
+  I, EndPos: Integer;
 begin
-  All := UserStringSplitSep(U, Sep, -1);
-  { no limit, or not more pieces than allowed }
-  if (Maxsplit < 0) or (Length(All) <= Maxsplit + 1) then
-    Exit(All);
-  { Merge the leading pieces (rejoined with Sep) into one head. }
+  if Sep = '' then
+    raise ECollectionsError.Create('empty separator');
+  Parts := nil;
+  EndPos := Length(U.Data);
+  I := EndPos - Length(Sep) + 1;
+  while (I >= 1) and ((Maxsplit < 0) or (Length(Parts) < Maxsplit)) do
+    if Copy(U.Data, I, Length(Sep)) = Sep then
+    begin
+      SetLength(Parts, Length(Parts) + 1);
+      Parts[High(Parts)] := Copy(U.Data, I + Length(Sep),
+        EndPos - I - Length(Sep) + 1);
+      EndPos := I - 1;
+      I := I - Length(Sep);
+    end
+    else
+      Dec(I);
+  { the head comes first, then the pieces from left to right }
   Result := nil;
-  Extra := Length(All) - (Maxsplit + 1);
-  SetLength(Result, Length(All) - Extra);
-  Result[0] := All[0];
-  for I := 1 to Extra do
-    Result[0] := Result[0] + Sep + All[I];
-  for I := Extra + 1 to High(All) do
-    Result[I - Extra] := All[I];
+  SetLength(Result, Length(Parts) + 1);
+  Result[0] := Copy(U.Data, 1, EndPos);
+  for I := 0 to High(Parts) do
+    Result[Length(Parts) - I] := Parts[I];
 end;
 
 procedure USWSBounds(const S: string; out Lo, Hi: Integer);

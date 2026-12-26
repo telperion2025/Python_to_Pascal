@@ -1541,6 +1541,47 @@ var
     All[High(All)].Key := AKey;
   end;
 
+  { AKey instead of the other places of ACp }
+  procedure Prefer(ACp, AKey: Integer);
+  var
+    K: Integer;
+  begin
+    for K := 0 to High(All) do
+      if All[K].Cp = ACp then
+        All[K].Key := AKey;
+  end;
+
+  { characters that CPython writes, but reads back as others; and those that
+    stand twice in the table, of which it takes the second place }
+  procedure AddOneWay;
+  begin
+    case FKind of
+      ckEucJp, ckShiftJis:
+      begin
+        AddEntry($A5, $5C);
+        AddEntry($203E, $7E);
+      end;
+      ckCp932:
+      begin
+        AddEntry($A2, $8191);
+        AddEntry($A3, $8192);
+        AddEntry($AC, $81CA);
+        AddEntry($2016, $8161);
+        AddEntry($2212, $817C);
+        AddEntry($301C, $8160);
+      end;
+      ckEucKr:
+        AddEntry($3164, $A4D4);
+      ckBig5:
+      begin
+        Prefer($5341, $A451);
+        Prefer($5345, $A4CA);
+        Prefer($FF0F, $A241);
+        Prefer($FF3C, $A242);
+      end;
+    end;
+  end;
+
 begin
   { set it first, since this is done only once }
   FRevBuilt := True;
@@ -1618,7 +1659,7 @@ begin
           AddEntry(Cp, $8F0000 + Ku * 256 + Ten);
         end;
       { the half wide katakana begin with $8E }
-      for I := 0 to 223 do
+      for I := 0 to 62 do
         AddEntry($FF61 + I, $8E00 + $A1 + I);
     end;
     ckHz:
@@ -1640,6 +1681,7 @@ begin
         end;
     end;
   end;
+  AddOneWay;
   if Length(All) = 0 then
   begin
     FRev := nil;

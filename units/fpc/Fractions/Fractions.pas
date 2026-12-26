@@ -318,27 +318,27 @@ end;
 
 function FractionToDouble(const F: TFraction): Double;
 var
-  N, D: TBigNum;
-  ShiftBoth: Integer;
-  BN, BD: Integer;
+  N, Q, R: TBigNum;
+  D: TBigNum;
+  Shift: Integer;
 begin
-  N := F.Num;
+  N := BigNum.BigAbs(F.Num);
   D := F.Den;
-  BN := BigBitLength(N);
-  BD := BigBitLength(D);
-  { cut off the same number of bits, but keep 60 of the smaller one }
-  if BN < BD then
-    ShiftBoth := BN
+  { move the top so far that the quotient has at least 66 bits }
+  Shift := 66 + BigNum.BigBitLength(D) - BigNum.BigBitLength(N);
+  if Shift >= 0 then
+    N := BigNum.BigShl(N, UInt32(Shift))
   else
-    ShiftBoth := BD;
-  ShiftBoth := ShiftBoth - 60;
-  if ShiftBoth > 0 then
-  begin
-    N := BigShr(N, UInt32(ShiftBoth));
-    D := BigShr(D, UInt32(ShiftBoth));
-  end;
-  { large enough for a good result, small enough for a Double }
-  Result := BigToDouble(N) / BigToDouble(D);
+    D := BigNum.BigShl(D, UInt32(-Shift));
+  BigNum.BigFloorDivMod(N, D, Q, R);
+  { a rest makes the value a little larger; one more bit at the end says so,
+    and then it is rounded only once }
+  Q := BigNum.BigShl(Q, 1);
+  if not BigNum.BigIsZero(R) then
+    Q := BigNum.BigAdd(Q, BigNum.BigFromInt64(1));
+  Result := BigNum.BigScaleToDouble(Q, -Shift - 1);
+  if BigNum.BigSign(F.Num) < 0 then
+    Result := -Result;
 end;
 
 // ---- Arithmetic -------------------------------------------------------------------

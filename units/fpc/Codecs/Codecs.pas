@@ -4559,8 +4559,8 @@ begin
       { BZ_STREAM_END }
       if Ret = 4 then
         Break;
-      { any other answer is an error }
-      if Ret <> 1 then
+      { 3 (BZ_FINISH_OK): more output is waiting for the next call }
+      if Ret <> 3 then
         BzRaiseForRet(Ret);
     until False;
   finally

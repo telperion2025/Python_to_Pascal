@@ -486,9 +486,20 @@ begin
               if ParamCount = 0 then
                 Code := 0;
               case Code of
-                0: TerminalClearRange(T, T.CursorY, T.CursorX,
-                  T.Height - 1, T.Width - 1);
-                1: TerminalClearRange(T, 0, 0, T.CursorY, T.CursorX);
+                { the rest of this line, then the whole lines below }
+                0: begin
+                     TerminalClearRange(T, T.CursorY, T.CursorX,
+                       T.CursorY, T.Width - 1);
+                     TerminalClearRange(T, T.CursorY + 1, 0,
+                       T.Height - 1, T.Width - 1);
+                   end;
+                { the whole lines above, then this line up to the cursor }
+                1: begin
+                     TerminalClearRange(T, 0, 0, T.CursorY - 1,
+                       T.Width - 1);
+                     TerminalClearRange(T, T.CursorY, 0, T.CursorY,
+                       T.CursorX);
+                   end;
                 2: TerminalClearRange(T, 0, 0, T.Height - 1,
                   T.Width - 1);
               end;

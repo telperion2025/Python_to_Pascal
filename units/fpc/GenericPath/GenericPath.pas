@@ -366,7 +366,7 @@ function GenericCommonPrefix(
   const Paths: array of string): string;
 var
   MinS, MaxS: string;
-  I, J: Integer;
+  I, J, N: Integer;
 begin
   { no paths, nothing in common }
   if Length(Paths) = 0 then
@@ -384,7 +384,14 @@ begin
   { up to the first difference }
   for J := 1 to Length(MinS) do
     if MinS[J] <> MaxS[J] then
-      Exit(Copy(MinS, 1, J - 1));
+    begin
+      N := J;
+      { not in the middle of a UTF-8 character: go back to its first byte }
+      while (N > 1) and (((Ord(MinS[N]) and $C0) = $80) or
+        ((Ord(MaxS[N]) and $C0) = $80)) do
+        Dec(N);
+      Exit(Copy(MinS, 1, N - 1));
+    end;
   Result := MinS;
 end;
 

@@ -30,6 +30,32 @@ begin
     Format(' (expected [%s], got [%s])', [Expected, Actual]));
 end;
 
+{ values from Python 3.12 for faults that were found while commenting }
+procedure TestLaterFixes;
+
+  { a constant has more digits than a Double until it is passed on }
+  function Same(A, B: Double): Boolean;
+  begin
+    Result := A = B;
+  end;
+
+begin
+  Check(Same(BigNum.BigToDouble(BigNum.BigFromString('9007199254740993')),
+    9007199254740992.0), 'to double: half goes down to even');
+  Check(Same(BigNum.BigToDouble(BigNum.BigFromString('9007199254740995')),
+    9007199254740996.0), 'to double: half goes up to even');
+  Check(Same(BigNum.BigToDouble(BigNum.BigFromString('36028797018963971')),
+    36028797018963968.0), 'to double: below half');
+  Check(Same(BigNum.BigToDouble(BigNum.BigFromString(
+    '-340282366920938500967723587130139836417')),
+    -340282366920938501000000000000000000000.0),
+    'to double: a bit far below decides');
+  Check(Same(BigNum.BigScaleToDouble(BigNum.BigFromInt64(3), -1075),
+    2 * 5e-324), 'scale: the smallest numbers');
+  Check(Same(BigNum.BigScaleToDouble(BigNum.BigFromInt64(1), -1075),
+    0.0), 'scale: half of the smallest number');
+end;
+
 var
   A, B, Q, R, T: TBigNum;
   I: Integer;
@@ -203,6 +229,8 @@ begin
   end;
   S := '';
   S := S;
+
+  TestLaterFixes;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

@@ -31,6 +31,40 @@ begin
     What + Format(' (expected [%s], got [%s])', [Expected, Actual]));
 end;
 
+{ 'Start End Pos' of a search, 'None', or the text of the error }
+procedure CheckSearch(const Expected, Pattern, S: string;
+  Flags: Integer = 0; APos: Integer = 0; AEndPos: Integer = -1);
+var
+  M: TReMatch;
+  Got: string;
+begin
+  M := nil;
+  try
+    M := Re.ReCompile(Pattern, Flags).Search(S, APos, AEndPos);
+    Got := 'None';
+    if M <> nil then
+      Got := Format('%d %d %d', [M.Start, M.EndOf, M.Pos]);
+  except
+    on E: EReError do
+      Got := E.Message;
+  end;
+  M.Free;
+  CheckStr(Expected, Got, 'search ' + Pattern);
+end;
+
+procedure CheckTemplateError(const Expected, Repl: string);
+var
+  Got: string;
+begin
+  try
+    Got := Re.ReSub('a', Repl, 'a');
+  except
+    on E: EReError do
+      Got := E.Message;
+  end;
+  CheckStr(Expected, Got, 'template ' + Repl);
+end;
+
 procedure CheckInt(const Expected, Actual: Integer; const What: string);
 begin
   Check(Expected = Actual,
@@ -1846,6 +1880,45 @@ begin
   CheckStr('bbb', M.Group(0), 'decode cache after clear golden');
   M := NM(P.Search(StringOfChar('a', 1100000) + 'bb'));
   CheckStr('bb', M.Group(0), 'decode over-cap search golden');
+
+  { endpos ends the text for \Z too; pos is where the search began }
+  CheckSearch('0 1 0', 'a\Z', 'ab', 0, 0, 1);
+  CheckSearch('None', 'b\Z', 'abc');
+  CheckSearch('2 3 0', 'b', 'aab');
+  CheckSearch('2 3 1', 'b', 'aab', 0, 1);
+  Matches := Re.ReCompile('b').FindIter('abab');
+  CheckInt(0, Matches[1].Pos, 'finditer pos');
+  Matches[0].Free;
+  Matches[1].Free;
+  { with ASCII only A to Z have two forms, in a class too }
+  CheckSearch('None', '[kx]', #$E2#$84#$AA, RE_IGNORECASE or RE_ASCII);
+  CheckSearch('None', '[sx]', #$C5#$BF, RE_IGNORECASE or RE_ASCII);
+  CheckSearch('0 1 0', '[kx]', #$E2#$84#$AA, RE_IGNORECASE);
+  CheckSearch('0 1 0', '[kx]', 'K', RE_IGNORECASE or RE_ASCII);
+  CheckSearch('0 1 0', '[KX]', 'k', RE_IGNORECASE or RE_ASCII);
+  CheckSearch('None', '[^k]', 'K', RE_IGNORECASE or RE_ASCII);
+  { a group that comes again: the small letters are compared, no more }
+  CheckSearch('None', '('#$CF#$83')\1', #$CF#$83#$CF#$82, RE_IGNORECASE);
+  CheckSearch('0 2 0', '('#$CF#$83')\1', #$CF#$83#$CE#$A3, RE_IGNORECASE);
+  { many look-aheads inside each other }
+  CheckSearch('0 1 0', '(?:(?=(?=(?=(?=(?=(?=(?=(?=(?=(?:xx|b))))))))))|zz)b',
+    'b');
+  CheckSearch('0 1 0', '(?:zz|(?=(?=(?=(?=(?=(?=(?=(?=(?=(?:xx|b))))))))))' +
+    ')b', 'b');
+  { names of characters }
+  CheckSearch('0 1 0', '\N{CJK COMPATIBILITY IDEOGRAPH-F900}', #$EF#$A4#$80);
+  CheckSearch('0 1 0', '\N{digit one}', '1');
+  CheckSearch('0 1 0', '\N{CJK UNIFIED IDEOGRAPH-4E00}', #$E4#$B8#$80);
+  CheckSearch('undefined character name ''CJK UNIFIED IDEOGRAPH-2B73A''' +
+    ' at position 0', '\N{CJK UNIFIED IDEOGRAPH-2B73A}', 'a');
+  CheckTemplateError('octal escape value \400 outside of range 0-0o377' +
+    ' at position 0', '\400');
+  CheckTemplateError('octal escape value \567 outside of range 0-0o377' +
+    ' at position 0', '\567');
+  CheckSearch('invalid group reference 99999999999 at position 3',
+    '(?(99999999999)a)', 'a');
+  CheckTemplateError('invalid group reference 99999999999 at position 3',
+    '\g<99999999999>');
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

@@ -292,6 +292,27 @@ begin
       [ExpClass, EClass]));
 end;
 
+{ More compressed bytes than the 16,384 of one library call. }
+procedure TestBz2Large;
+var
+  Data, Back: TByteArray;
+  Seed: UInt32;
+  I: Integer;
+begin
+  Data := nil;
+  SetLength(Data, 100000);
+  Seed := 12345;
+  for I := 0 to High(Data) do
+  begin
+    Seed := UInt32((UInt64(Seed) * 1103515245 + 12345) and $FFFFFFFF);
+    Data[I] := Byte(Seed shr 16);
+  end;
+  Back := Codecs.CodecDecodeToBytes(
+    Codecs.CodecEncodeBytes(Data, 'bz2'), 'bz2');
+  Check((Length(Back) = Length(Data)) and
+    (CompareByte(Back[0], Data[0], Length(Data)) = 0), 'bz2 large round trip');
+end;
+
 begin
   PassCount := 0;
   FailCount := 0;
@@ -798,6 +819,7 @@ begin
     on E: Exception do Capture(E);
   end;
   Check(Caught and (EMsg = 'Compressed data ended before the end-of-stream marker was reached'), 'bz2 error case');
+  TestBz2Large;
   CheckBytes('626567696e20363636203c646174613e0a200a656e640a', CodecEncodeBytes(SB(''), 'uu'), 'uu enc');
   CheckBytes('', CodecDecodeToBytes(SB('begin 666 <data>' + Chr(10) + ' ' + Chr(10) + 'end' + Chr(10) + ''), 'uu'), 'uu dec');
   CheckBytes('626567696e20363636203c646174613e0a253a26354c3b265c200a200a656e640a', CodecEncodeBytes(SB('hello'), 'uu'), 'uu enc');

@@ -186,7 +186,7 @@ begin
       if S[I] = Quote then
         Result := Result + '\' + Quote
       else if Ord(S[I]) < 32 then
-        Result := Result + Format('\x%02x', [Ord(S[I])])
+        Result := Result + '\x' + LowerCase(IntToHex(Ord(S[I]), 2))
       else
         Result := Result + S[I];
     end;
@@ -550,7 +550,7 @@ begin
   { only when there is one }
   if Frac <> 0 then
   begin
-    FracStr := Format('.%06d', [Frac]);
+    FracStr := Format('.%.6d', [Frac]);
     { no zeros at the end }
     while (Length(FracStr) > 1) and
       (FracStr[Length(FracStr)] = '0') do
@@ -2276,6 +2276,7 @@ var
   KeyVal, ItemVal: TPlistValue;
   F: Double;
   FSingle: Single;
+  SingleBits: UInt32;
   Bits: UInt64;
   Micros, UnixMicros: Int64;
   SignedVal: Int64;
@@ -2363,8 +2364,8 @@ begin
     { a small floating point number }
     else if Token = $22 then
     begin
-      Raw := BinReadBytes(Pos, 4);
-      Move(Raw[0], FSingle, SizeOf(FSingle));
+      SingleBits := UInt32(BinReadUIntBE(Pos, 4));
+      Move(SingleBits, FSingle, SizeOf(FSingle));
       Result := PlistFloat(Double(FSingle));
     end
     { a usual one }
