@@ -64,6 +64,8 @@ type
     function IsSepCh(C: Char): Boolean;
   public
     constructor Create(Flavor: TPathFlavor); reintroduce;
+    { the two that belong to this unit stay until the program ends }
+    procedure FreeInstance; override;
     property Flavor: TPathFlavor read FFlavor;
 
     function Sep: Char;
@@ -101,6 +103,8 @@ type
     function GetMtime(const P: string): TDateTime;
   end;
 
+{ posixpath and ntpath. Each is one object that belongs to this unit; to
+  free it does nothing. }
 function PosixPathLib: TPathLib;
 function NtPathLib: TPathLib;
 
@@ -118,14 +122,33 @@ function CopyStrArray(const A: array of string): TStringArray; forward;
 function MinStrArray(const A: array of TStringArray): TStringArray; forward;
 function MaxStrArray(const A: array of TStringArray): TStringArray; forward;
 
+var
+  SharedPosix, SharedNt: TPathLib;
+
 function PosixPathLib: TPathLib;
 begin
-  Result := TPathLib.Create(pfPosix);
+  Result := SharedPosix;
 end;
 
 function NtPathLib: TPathLib;
 begin
-  Result := TPathLib.Create(pfNt);
+  Result := SharedNt;
+end;
+
+procedure TPathLib.FreeInstance;
+begin
+  { a caller that thinks the object is its own must not take it away }
+  if (Self <> SharedPosix) and (Self <> SharedNt) then
+    inherited FreeInstance;
+end;
+
+procedure FreeShared(var Lib: TPathLib);
+var
+  L: TPathLib;
+begin
+  L := Lib;
+  Lib := nil;
+  L.Free;
 end;
 
 constructor TPathLib.Create(Flavor: TPathFlavor);
@@ -1212,5 +1235,14 @@ begin
   if Result < 0 then
     raise EOsPathError.Create('No such file or directory: ' + P);
 end;
+
+initialization
+  { made here, so that threads do not race to make them }
+  SharedPosix := TPathLib.Create(pfPosix);
+  SharedNt := TPathLib.Create(pfNt);
+
+finalization
+  FreeShared(SharedPosix);
+  FreeShared(SharedNt);
 
 end.
