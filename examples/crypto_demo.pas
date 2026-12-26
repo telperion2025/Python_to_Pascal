@@ -13,6 +13,7 @@ uses
 const
   MESSAGE_TEXT = 'Meet me at noon.';
 
+{ a token holds the time and a check sum, so any change is noticed }
 procedure ShowFernet;
 var
   F: TFernet;
@@ -23,6 +24,7 @@ begin
     Token := F.Encrypt(MESSAGE_TEXT);
     WriteLn('Fernet token of ', Length(Token), ' characters, opened: ',
       F.Decrypt(Token));
+    { one bit of one character in the token }
     Token[30] := Chr(Ord(Token[30]) xor 1);
     Verdict := 'accepted';
     try
@@ -43,8 +45,11 @@ procedure ShowAead;
 var
   Key, Nonce, Sealed: string;
 begin
+  { the key is made of a password by 100000 rounds, so that guessing takes
+    time }
   Key := Cryptography.Pbkdf2('correct horse', 'a salt', 100000, 32);
   Nonce := 'twelve bytes';
+  { the header is not encrypted, but it is protected against changes }
   Sealed := Cryptography.AeadEncrypt(aaAESGCM, Key, Nonce, MESSAGE_TEXT,
     'header');
   WriteLn('AES-256-GCM: ', Cryptography.ToHex(Sealed));
@@ -52,6 +57,7 @@ begin
     'header'));
 end;
 
+{ the private key signs, the public one checks }
 procedure ShowSignature;
 var
   Mine: TPrivateKey;
@@ -62,6 +68,7 @@ begin
   Theirs := Mine.PublicKey;
   try
     Signature := Mine.Sign(MESSAGE_TEXT);
+    { raises EInvalidSignature when the text or the signature was changed }
     Theirs.Verify(Signature, MESSAGE_TEXT);
     WriteLn('Ed25519 signature of ', Length(Signature), ' bytes: good');
     Verdict := 'good';
@@ -78,6 +85,7 @@ begin
   end;
 end;
 
+{ each side only gets the public key of the other }
 procedure ShowExchange;
 var
   Alice, Bob: TPrivateKey;
@@ -89,6 +97,7 @@ begin
   AlicePublic := Alice.PublicKey;
   BobPublic := Bob.PublicKey;
   try
+    { Hkdf turns what both have computed into a key }
     KeyA := Cryptography.Hkdf(Alice.Exchange(BobPublic), '', 'demo');
     KeyB := Cryptography.Hkdf(Bob.Exchange(AlicePublic), '', 'demo');
     WriteLn('Alice and Bob have the same key: ',

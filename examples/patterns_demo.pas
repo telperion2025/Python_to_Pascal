@@ -12,6 +12,7 @@ uses
   SysUtils, PyTypes, PyArgs, Resilience, FunctUtils, EventSourcing,
   Observables, FakerX;
 
+{ a heading between the patterns }
 procedure Title(const S: string);
 begin
   WriteLn;
@@ -20,6 +21,8 @@ end;
 
 { ---- Factory method and strategy: a table of functions ---- }
 
+{ the two ways to pay have the same parameters, so one can stand for the other
+  }
 type
   TPayment = function(Amount: Currency): string;
 
@@ -33,6 +36,8 @@ begin
   Result := Format('transfer of %.2f', [Amount]);
 end;
 
+{ the factory: a name becomes a function. The caller does not know the
+  functions }
 function PaymentFor(const Name: string): TPayment;
 begin
   case Name of
@@ -51,11 +56,14 @@ var
 begin
   Title('Factory and strategy');
   for Name in PAYMENTS do
+    { the first brackets choose the function, the second ones call it }
     WriteLn(Name, ': ', PaymentFor(Name)(100));
 end;
 
 { ---- Builder ---- }
 
+{ On gives a new record each time, so the calls can be written one after the
+  other }
 type
   TPizza = record
     Dough: string;
@@ -67,6 +75,7 @@ type
 function TPizza.On(const Topping: string): TPizza;
 begin
   Result := Self;
+  { an array is shared until it is copied }
   Result.Toppings := Copy(Toppings);
   Insert(Topping, Result.Toppings, Length(Result.Toppings));
 end;
@@ -76,6 +85,7 @@ begin
   Result := Dough + ' dough with ' + string.Join(', ', Toppings);
 end;
 
+{ the start of the chain }
 function PizzaOf(const Dough: string): TPizza;
 begin
   Result := Default(TPizza);
@@ -90,6 +100,7 @@ end;
 
 { ---- Observer: a weather station ---- }
 
+{ the station only knows this interface, not what stands behind it }
 type
   IDisplay = interface
     procedure Update(Temperature, Humidity: Double);
@@ -105,6 +116,7 @@ type
 
   TWeatherStation = class
   private
+    { a reference in the list also keeps the display alive }
     FObservers: array of IDisplay;
   public
     procedure Add(const Observer: IDisplay);
@@ -129,6 +141,7 @@ begin
   Insert(Observer, FObservers, Length(FObservers));
 end;
 
+{ from the end, because Delete moves those behind }
 procedure TWeatherStation.Remove(const Observer: IDisplay);
 var
   I: Integer;
@@ -146,6 +159,7 @@ begin
     Observer.Update(Temperature, Humidity);
 end;
 
+{ two displays at first, then one }
 procedure Observer;
 var
   Station: TWeatherStation;
@@ -168,6 +182,7 @@ end;
 
 { ---- Command with undo ---- }
 
+{ a command knows how to do something and how to take it back }
 type
   TCommand = class
     procedure Execute; virtual; abstract;
@@ -183,6 +198,7 @@ type
     procedure Undo; override;
   end;
 
+{ what the commands change }
 var
   Page: string = '';
 
@@ -197,6 +213,7 @@ begin
   Page := Page + FWord + ' ';
 end;
 
+{ takes off the word and the blank behind it }
 procedure TWriteWord.Undo;
 begin
   SetLength(Page, Length(Page) - Length(FWord) - 1);
@@ -211,6 +228,7 @@ var
   I: Integer;
 begin
   Title('Command');
+  { the list of what was done }
   Done := nil;
   for Word in WORDS do
   begin
@@ -218,6 +236,7 @@ begin
     Done[High(Done)].Execute;
   end;
   WriteLn('written: ', Page);
+  { the last one is taken back }
   Done[High(Done)].Undo;
   WriteLn('undone:  ', Page);
   for I := 0 to High(Done) do
@@ -226,6 +245,8 @@ end;
 
 { ---- State: a process of an operating system ---- }
 
+{ which change is allowed is written down once, and the machine refuses the
+  others }
 procedure State;
 var
   Process: TStateMachine;
@@ -234,6 +255,8 @@ begin
   Process := TStateMachine.Create(['created', 'waiting', 'running',
     'terminated'], 'created');
   try
+    { the name of the event, the states it may start from, the state it leads
+      to }
     Process.AddEvent('wait', ['created', 'running'], 'waiting');
     Process.AddEvent('run', ['waiting'], 'running');
     Process.AddEvent('terminate', ['running'], 'terminated');
@@ -242,6 +265,7 @@ begin
     WriteLn('now ', Process.State);
     Process.Fire('terminate');
     try
+      { a process that has ended can not run again }
       Process.Fire('run');
     except
       on E: EInvalidStateTransition do
@@ -254,16 +278,19 @@ end;
 
 { ---- Event sourcing: an account ---- }
 
+{ the balance is not stored: it follows from the events }
 type
   TAccount = class(TAggregate)
   protected
     procedure Apply(const Event: TDomainEvent); override;
   public
+    { changed by Apply only }
     Balance: Integer;
     constructor Open(const Owner: string);
     procedure Deposit(Amount: Integer);
   end;
 
+{ the first event creates the account }
 constructor TAccount.Open(const Owner: string);
 begin
   inherited Create;
@@ -275,6 +302,7 @@ begin
   TriggerEvent('Deposited', EventSourcing.EventData(['amount', Amount]));
 end;
 
+{ called for new events and again when old ones are read }
 procedure TAccount.Apply(const Event: TDomainEvent);
 begin
   if Event.Name = 'Deposited' then
@@ -289,20 +317,25 @@ var
   N: TNotification;
 begin
   Title('Event sourcing');
+  { so that the application can make an account when it reads events }
   EventSourcing.RegisterAggregate(TAccount);
   Bank := TEventApplication.Create;
   try
     Account := TAccount.Open('Ann');
     Account.Deposit(100);
     Account.Deposit(-30);
+    { stores the events, not the account }
     Bank.Save([Account]);
     Id := Account.Id;
     Account.Free;
+    { all events of the application in their order }
     for N in Bank.NotificationLog.Select(1, 10) do
       WriteLn(N.Id, ' ', N.Event.Name);
+    { made anew from its events }
     Account := Bank.Get(Id) as TAccount;
     WriteLn('balance ', Account.Balance);
     Account.Free;
+    { the account as it was after two events }
     Account := Bank.Get(Id, 2) as TAccount;
     WriteLn('and before the last event ', Account.Balance);
     Account.Free;
@@ -313,29 +346,35 @@ end;
 
 { ---- Reactive streams: which first names come often? ---- }
 
+{ the first word of a name }
 function FirstNameOf(const V: TRxValue): TRxValue;
 begin
   Result := PyArgs.PyAsStr(V).Split([' '])[0];
 end;
 
+{ a group becomes a pair: the name and how often it came }
 function CountOf(const Key: TRxValue; const Group: IRxObservable):
   IRxObservable;
 begin
   Result := Observables.RxCombineLatest([
     Observables.RxBehaviorSubject(Key), Group.Count]).Take(1);
+{ a pair, as the value and the final number both are there }
 end;
 
+{ more than three times }
 function Often(const V: TRxValue): Boolean;
 begin
   Result := PyArgs.PyAsInt(V.Items[1]) > 3;
 end;
 
+{ 200 made-up names go through the stream }
 procedure Streams;
 var
   Fake: TFaker;
   Names: TStringArray;
   I: Integer;
 
+  { called for each pair that arrives at the end }
   procedure Show(const V: TRxValue);
   begin
     WriteLn(PyArgs.PyRepr(V));
@@ -343,6 +382,7 @@ var
 
 begin
   Title('Reactive streams');
+  { the number is the seed: the same names on each run }
   Fake := TFaker.Create(12);
   try
     Names := nil;
@@ -352,23 +392,27 @@ begin
   finally
     Fake.Free;
   end;
+  { groups by first name, counts, keeps the frequent ones }
   Observables.RxFromStrings(Names).GroupBy(@FirstNameOf, @CountOf)
     .Filter(@Often).Run(@Show);
 end;
 
 { ---- Retry and circuit breaker ---- }
 
+{ takes the place of the real pause, so that the demo does not have to wait }
 procedure NoWait(Seconds: Double);
 begin
   WriteLn('  waits ', Seconds:0:0, ' s');
 end;
 
+{ two ways to live with a service that fails }
 procedure Distributed;
 var
   Retry: TRetry;
   Breaker: TCircuitBreaker;
   Calls, I: Integer;
 
+  { fails twice and then works }
   procedure Unreliable;
   begin
     Inc(Calls);
@@ -384,12 +428,15 @@ var
 
 begin
   Title('Retry and circuit breaker');
+  { five attempts, a pause of 1 second, twice as long each time }
   Retry := TRetry.Create(5, 1, 2);
+  { two failures open the circuit for 60 seconds }
   Breaker := TCircuitBreaker.Create(2, 60);
   try
     Retry.Sleep := @NoWait;
     Calls := 0;
     Retry.Call(@Unreliable);
+    { from the third call on the service is not even asked }
     for I := 1 to 4 do
       try
         Breaker.Call(@Broken);

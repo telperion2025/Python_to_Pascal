@@ -13,6 +13,7 @@ program metadata_demo;
 uses
   SysUtils, Classes, PyTypes, Exif, PdfReader, Sqlite3, Charts;
 
+{ a text, byte by byte, as a file }
 procedure Save(const Name, Data: string);
 var
   F: TFileStream;
@@ -28,16 +29,21 @@ end;
 { ---- a photo ---- }
 
 { the numbers of EXIF, the low byte first }
+{ 16 bits }
 function W(N: Integer): string;
 begin
   Result := Chr(N and 255) + Chr(N shr 8);
 end;
 
+{ 32 bits }
 function L(N: Integer): string;
 begin
   Result := W(N and $FFFF) + W(N shr 16);
 end;
 
+{ an entry of 12 bytes: the number of the tag, the kind of its value, how many
+  there are, and the value itself or, if it is longer than 4 bytes, where it
+  stands }
 function Entry(Tag, Kind, Count: Integer; const Data: string): string;
 begin
   Result := W(Tag) + W(Kind) + L(Count) + Data;
@@ -51,24 +57,36 @@ var
 begin
   { 5 entries begin at 8 and 4 of GPS at 74; at 128 come the long values }
   Far := 'Canon'#0 + '2002:10:28 11:05:09'#0 +
+    { 53, 32 and 43.2: degrees, minutes and seconds, each as a fraction }
     L(53) + L(1) + L(32) + L(1) + L(4320) + L(100) +
     L(9) + L(1) + L(58) + L(1) + L(1200) + L(100);
+  { II: the low byte first. The table begins at 8 }
   Tiff := 'II*'#0 + L(8) + W(5) +
+    { the maker of the camera }
     Entry($010F, 2, 6, L(128)) +
+    { how the picture has to be turned }
     Entry($0112, 3, 1, L(6)) +
+    { when it was taken }
     Entry($0132, 2, 20, L(134)) +
+    { the rights, short enough to stand in the entry }
     Entry($8298, 2, 4, 'Ann'#0) +
+    { where the table of GPS begins; the 0 says that there is no further table
+      }
     Entry($8825, 4, 1, L(74)) + L(0) +
     W(4) +
+    { north, the latitude, east, the longitude }
     Entry(1, 2, 2, 'N'#0#0#0) +
     Entry(2, 5, 3, L(154)) +
     Entry(3, 2, 2, 'E'#0#0#0) +
     Entry(4, 5, 3, L(178)) + L(0) + Far;
   Tiff := 'Exif'#0#0 + Tiff;
+  { the start of a JPEG, the segment for EXIF with its length, and the end of
+    the JPEG }
   Result := #$FF#$D8#$FF#$E1 + Chr((Length(Tiff) + 2) div 256) +
     Chr((Length(Tiff) + 2) mod 256) + Tiff + #$FF#$D9;
 end;
 
+{ prints all tags, and the place and the time in a usable form }
 procedure ShowPhoto(const Name: string);
 var
   Info: TExif;
@@ -80,12 +98,14 @@ begin
   for I := 0 to Info.Count - 1 do
     WriteLn('  ', Info.Tags[I].Section, ' ', Info.Tags[I].Name, ' = ',
       Info.Tags[I].Text);
+  { False if the photo has no place }
   if Info.Position(Latitude, Longitude) then
     WriteLn('  taken at ', Latitude:0:5, ' ', Longitude:0:5);
   if Info.TakenAt(Time) then
     WriteLn('  on ', FormatDateTime('yyyy"-"mm"-"dd', Time));
 end;
 
+{ the cleaned photo stays in memory }
 procedure CleanPhoto(const Name: string);
 var
   F: TFileStream;
@@ -105,6 +125,7 @@ end;
 
 { ---- a PDF ---- }
 
+{ a PDF is mostly text: numbered objects that refer to each other }
 const
   { without a table: a reader has to find the objects by itself }
   REPORT = '%PDF-1.4'#10 +
@@ -121,6 +142,7 @@ const
     '/CreationDate (D:20240506070809+02''00'')>> endobj'#10 +
     'trailer <</Root 1 0 R /Info 6 0 R>>'#10;
 
+{ the facts from the Info object, and the text of the page }
 procedure ShowPdf(const Name: string);
 var
   Pdf: TPdfReader;
@@ -133,9 +155,11 @@ begin
     Facts := Pdf.Info;
     for I := 0 to Facts.Count - 1 do
       WriteLn('  ', Facts.Names[I], ' = ', Facts.Values[I]);
+    { the date has its own form, with a time zone at the end }
     if PdfReader.PdfDate(Facts.Get('CreationDate'), Time) then
       WriteLn('  in UTC: ', FormatDateTime('yyyy"-"mm"-"dd hh":"nn', Time));
     WriteLn('  pages: ', Pdf.PageCount);
+    { pages count from 0 }
     WriteLn('  text: ', StringReplace(Pdf.PageText(0), #10, ' | ',
       [rfReplaceAll]));
   finally
@@ -143,6 +167,7 @@ begin
   end;
 end;
 
+{ a file such as Firefox keeps }
 { ---- the history of a browser ---- }
 
 procedure MakeHistory(const Name: string);
@@ -163,6 +188,7 @@ begin
       '(1, ''https://www.freepascal.org/'', ''Free Pascal'', 2), ' +
       '(2, ''https://www.python.org/'', ''Python'', 1)');
     Cur.Execute('INSERT INTO moz_historyvisits VALUES ' +
+      { one page was visited twice }
       '(1, 1, 1340160772000000), (2, 2, 1340160778000000), ' +
       '(3, 1, 1340247189000000)');
     Con.Commit;
@@ -177,6 +203,7 @@ procedure ShowHistory(const Name: string);
 var
   Con: TSqliteConnection;
   Cur: TSqliteCursor;
+  { the two tables are joined by the number of the page }
   Row: TSqlValue;
 begin
   Con := Sqlite3.SqliteConnect(Name);
@@ -197,6 +224,8 @@ begin
 end;
 
 var
+  { a folder of its own, named after the process, so that two runs do not meet
+    }
   Folder: string;
 begin
   Folder := IncludeTrailingPathDelimiter(GetTempDir) + 'metadata_demo_' +
@@ -215,10 +244,12 @@ begin
     WriteLn('places.sqlite');
     ShowHistory(Folder + 'places.sqlite');
     { the traffic as a pie, for a report }
+    { a picture in the form SVG, which is text and needs no library }
     Charts.SaveChart(Folder + 'traffic.svg', Charts.PieChart('Traffic',
       PyTypes.TStringArray.Create('TCP', 'UDP', 'ICMP', 'Others'),
       PyTypes.TDoubleArray.Create(15, 30, 45, 10)));
     WriteLn('traffic.svg is there: ', FileExists(Folder + 'traffic.svg'));
+  { also after an error nothing is left behind }
   finally
     DeleteFile(Folder + 'photo.jpg');
     DeleteFile(Folder + 'report.pdf');

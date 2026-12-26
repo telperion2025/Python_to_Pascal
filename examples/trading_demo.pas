@@ -15,6 +15,7 @@ uses
   Indicators, TablesIndicators, RiskMetrics, Backtest, TablesBacktest;
 
 const
+  { two years of trading days }
   cDays = 504;
 
 { A random walk whose direction changes slowly, in place of
@@ -40,10 +41,14 @@ begin
   Last := 100.0;
   for I := 0 to cDays - 1 do
   begin
+    { the direction goes up and down in waves of 120 days }
     Drift := 0.0005 + 0.004 * Sin(2 * Pi * I / 120);
+    { opens near the last close }
     Open[I] := Math.RoundTo(Last * Exp(RandomX.Gauss(State, 0, 0.003)), -2);
     Close[I] := Math.RoundTo(Open[I] * Exp(RandomX.Gauss(State, Drift,
       0.012)), -2);
+    { the highest price is never below the open and the close, the lowest
+      never above }
     High[I] := Math.RoundTo(Math.Max(Open[I], Close[I]) *
       Exp(Abs(RandomX.Gauss(State, 0, 0.005))), -2);
     Low[I] := Math.RoundTo(Math.Min(Open[I], Close[I]) *
@@ -51,6 +56,7 @@ begin
     Volume[I] := 1000 * RandomX.RandInt(State, 500, 3000);
     Last := Close[I];
   end;
+  { B: business days }
   Result := TablesTime.TableDateRange('date', '2023-01-02', cDays, 'B');
   Tables.TableAddColumn(Result, 'open', Open);
   Tables.TableAddColumn(Result, 'high', High);
@@ -66,6 +72,7 @@ var
   Name: string;
   I: Integer;
 begin
+  { T itself stays as it is, because each column is copied }
   Result := T;
   for Name in Tables.TableColumnNames(T) do
   begin
@@ -74,6 +81,7 @@ begin
       Continue;
     C.Data := Copy(C.Data);
     for I := 0 to High(C.Data) do
+      { missing values stay missing }
       if not (Math.IsNan(C.Data[I]) or Math.IsInfinite(C.Data[I])) then
         C.Data[I] := Math.RoundTo(C.Data[I], -Digits);
     Tables.TablePutColumn(Result, C);
@@ -93,6 +101,7 @@ var
 begin
   Data := MadeUpPrices;
   { talib.SMA(close, 10), talib.RSI(close, 14), talib.MACD(close) ... }
+  { the prices are found by their names in the table }
   TablesIndicators.TableAddIndicator(Data, 'sma10', ikSma, 10, []);
   TablesIndicators.TableAddIndicator(Data, 'sma30', ikSma, 30, []);
   TablesIndicators.TableAddIndicator(Data, 'rsi', ikRsi, 14, []);
@@ -101,17 +110,21 @@ begin
   WriteLn('the last days with their indicators');
   WriteLn(TablesText.TableToText(Rounded(Tables.TableTail(
     Tables.TableSelectColumns(Data, ['date', 'close', 'sma10', 'sma30',
+    { the last five rows }
     'rsi', 'atr', 'macd', 'signal']), 5), 2)));
 
   { entries = fast_ma.ma_crossed_above(slow_ma), exits the opposite; an
     average is known at the close, so the order waits for the next open }
   Bars := TablesIndicators.TableBars(Data);
   Backtest.MaCrossover(Bars, TDoubleArray.Create(10, 30), Entries, Exits);
+  { one day later: the crossing is only known when the day is over }
   Entries := Indicators.ShiftSignals(Entries);
   Exits := Indicators.ShiftSignals(Exits);
   { vbt.Portfolio.from_signals(close, entries, exits, price=open,
     fees=0.001, init_cash=10000) }
+  { a commission of a tenth of a percent }
   Options := Backtest.BacktestOptions(0.001, bdLong, 10000);
+  { the orders are filled at the open }
   Crossover := Backtest.BacktestSignals(Bars.Close, Entries, Exits, Options,
     Bars.Open);
   { vbt.Portfolio.from_holding(...) }
@@ -121,6 +134,7 @@ begin
   WriteLn(TablesText.TableToText(Rounded(Tables.TableSelectColumns(
     TablesBacktest.TableTrades(Crossover, Data, 'date'), ['entry',
     'entry_price', 'exit', 'exit_price', 'profit', 'return', 'open']), 3)));
+  { both results side by side }
   Stats := Tables.TableMerge(TablesBacktest.TableStats(
     Backtest.BacktestStats(Crossover), 'crossover'),
     TablesBacktest.TableStats(Backtest.BacktestStats(Hold), 'hold'),
@@ -135,7 +149,10 @@ begin
 
   { prices.vbt.rolling_split(...), then the best averages of each training
     period on the test period after it }
+  { for the search also falling prices may be used }
   Options.Direction := bdBoth;
+  { all pairs of 5, 10 ... 30 days; five periods of 250 days, the last 80 of
+    each for the test }
   Steps := Backtest.WalkForward(Bars, @Backtest.MaCrossover,
     Backtest.ParamPairs(5, 30, 5), Backtest.RollingSplits(cDays, 5, 250,
     80), Options);
@@ -158,6 +175,8 @@ begin
     end;
   SetLength(Train, Count);
   SetLength(Test, Count);
+  { are the scores of the tests higher than those of the training, as by
+    chance they would not be }
   T := StatsModels.TTestInd(Test, Train, True, altGreater);
   WriteLn('test above training: t = ', T.Statistic:0:2, ', p = ',
     T.PValue:0:3);
