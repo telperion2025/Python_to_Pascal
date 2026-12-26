@@ -67,20 +67,26 @@ implementation
 uses
   GetOptX, PyErrors, PyIO;
 
+{ needsquoting(): must this byte be written as = and two hex digits? }
 function NeedsQuoting(B: Byte; Quotetabs, Header: Boolean): Boolean;
 begin
+  { a space or a tab only when asked for }
   if (B = Ord(' ')) or (B = Ord(#9)) then
     Exit(Quotetabs);
+  { in a header an underscore stands for a space, so a real one is quoted }
   if B = Ord('_') then
     Exit(Header);
+  { the equals sign itself, control characters and everything beyond ASCII }
   Result := (B = QpEscape) or (B < Ord(' ')) or (B > Ord('~'));
 end;
 
+{ the equals sign and two hex digits }
 function QuoteByte(B: Byte): string;
 begin
   Result := '=' + QpHexDigits[(B div 16) + 1] + QpHexDigits[(B mod 16) + 1];
 end;
 
+{ is it a hex digit, large or small? }
 function IsHexByte(B: Byte): Boolean;
 begin
   Result := ((B >= Ord('0')) and (B <= Ord('9'))) or
@@ -88,6 +94,7 @@ begin
     ((B >= Ord('A')) and (B <= Ord('F')));
 end;
 
+{ the value of a hex digit }
 function HexVal(B: Byte): Integer;
 begin
   if (B >= Ord('0')) and (B <= Ord('9')) then
@@ -98,14 +105,17 @@ begin
     Result := B - Ord('A') + 10;
 end;
 
+{ add one byte; OutLen counts the bytes in use, Buf may be longer }
 procedure AppendQpByte(var Buf: TByteArray; var OutLen: Integer; B: Byte);
 begin
   if OutLen >= Length(Buf) then
+    { grow in large steps, so that this happens rarely }
     SetLength(Buf, (Length(Buf) * 2) + 16);
   Buf[OutLen] := B;
   Inc(OutLen);
 end;
 
+{ b2a_qp() of the binascii module }
 function EncodeString(const Data: TByteArray;
   Quotetabs: Boolean = False; Header: Boolean = False): TByteArray;
 var
@@ -120,6 +130,7 @@ begin
   { Upper-bound presize; AppendQpByte grows if ever needed. }
   SetLength(Buf, (DataLen * 3) + (DataLen div 20) + 16);
   Crlf := False;
+  { the first line end decides which kind the new line ends get }
   for I := 0 to DataLen - 1 do
     if Data[I] = Ord(#10) then
     begin
@@ -131,11 +142,15 @@ begin
   LineLen := 0;
   while InPos < DataLen do
   begin
+    { the byte at hand and the one after it }
     B := Data[InPos];
     if InPos + 1 < DataLen then
       NextB := Data[InPos + 1]
     else
       NextB := 0;
+    { the reasons to quote: not ASCII, the equals sign, an underscore in a
+      header, a point alone on a line, white space at the very end, a control
+      character }
     NeedQuote :=
       (B > 126) or
       (B = QpEscape) or
@@ -148,6 +163,7 @@ begin
         (Quotetabs or ((B <> Ord(#9)) and (B <> Ord(' ')))));
     if NeedQuote then
     begin
+      { the line would become too long: end it softly, with = at its end }
       if (LineLen + 3) >= MaxLineSize then
       begin
         AppendQpByte(Buf, OutLen, QpEscape);
@@ -160,14 +176,18 @@ begin
       AppendQpByte(Buf, OutLen, Byte(QpHexDigits[(B div 16) + 1]));
       AppendQpByte(Buf, OutLen, Byte(QpHexDigits[(B mod 16) + 1]));
       Inc(InPos);
+      { three characters for one byte }
       LineLen := LineLen + 3;
     end
     else if (B = Ord(#10)) or
       ((InPos + 1 < DataLen) and (B = Ord(#13)) and (NextB = Ord(#10))) then
     begin
+      { a real line end }
       LineLen := 0;
       if OutLen > 0 then
       begin
+        { white space before a line end gets lost in mail, so it is quoted
+          afterwards }
         Ch := Buf[OutLen - 1];
         if (Ch = Ord(' ')) or (Ch = Ord(#9)) then
         begin
@@ -179,6 +199,7 @@ begin
       if Crlf then
         AppendQpByte(Buf, OutLen, Ord(#13));
       AppendQpByte(Buf, OutLen, Ord(#10));
+      { the line end had two bytes }
       if B = Ord(#13) then
         InPos := InPos + 2
       else
@@ -186,6 +207,7 @@ begin
     end
     else
     begin
+      { a plain byte; is the line full? }
       if (InPos + 1 <> DataLen) and (NextB <> Ord(#10)) and
         ((LineLen + 1) >= MaxLineSize) then
       begin
@@ -198,6 +220,7 @@ begin
       Inc(LineLen);
       if Header and (B = Ord(' ')) then
       begin
+        { the short way to write a space in a header }
         AppendQpByte(Buf, OutLen, Ord('_'));
         Inc(InPos);
       end
@@ -208,10 +231,12 @@ begin
       end;
     end;
   end;
+  { cut off what was not used }
   SetLength(Buf, OutLen);
   Result := Buf;
 end;
 
+{ a2b_qp() of the binascii module }
 function DecodeString(const Data: TByteArray;
   Header: Boolean = False): TByteArray;
 var
@@ -220,6 +245,7 @@ var
   B: Byte;
 begin
   DataLen := Length(Data);
+  { the result is never longer than the text }
   SetLength(Buf, DataLen);
   InPos := 0;
   OutLen := 0;
@@ -227,25 +253,31 @@ begin
   begin
     B := Data[InPos];
     if B = QpEscape then
+    { something quoted follows }
     begin
       Inc(InPos);
+      { an equals sign at the very end is dropped }
       if InPos >= DataLen then
         Break;
       B := Data[InPos];
+      { a soft line end: the line goes on, nothing is written }
       if (B = Ord(#10)) or (B = Ord(#13)) then
       begin
+        { after CR look for the LF }
         if B <> Ord(#10) then
           while (InPos < DataLen) and (Data[InPos] <> Ord(#10)) do
             Inc(InPos);
         if InPos < DataLen then
           Inc(InPos);
       end
+      { a broken coder may write == for one equals sign }
       else if B = QpEscape then
       begin
         Buf[OutLen] := QpEscape;
         Inc(OutLen);
         Inc(InPos);
       end
+      { two hex digits make one byte }
       else if (InPos + 1 < DataLen) and IsHexByte(B) and
         IsHexByte(Data[InPos + 1]) then
       begin
@@ -255,18 +287,21 @@ begin
       end
       else
       begin
+        { not valid: the equals sign stays as it is }
         Buf[OutLen] := QpEscape;
         Inc(OutLen);
       end;
     end
     else if Header and (B = Ord('_')) then
     begin
+      { an underscore in a header is a space }
       Buf[OutLen] := Ord(' ');
       Inc(OutLen);
       Inc(InPos);
     end
     else
     begin
+      { all others are copied }
       Buf[OutLen] := B;
       Inc(OutLen);
       Inc(InPos);
@@ -276,6 +311,7 @@ begin
   Result := Buf;
 end;
 
+{ encode(): everything that is left in Input }
 procedure EncodeStream(var Input, Output: TByteStream;
   Quotetabs: Boolean; Header: Boolean = False);
 var
@@ -286,6 +322,7 @@ begin
   StreamWriteBytes(Output, Encoded);
 end;
 
+{ decode(): the other way }
 procedure DecodeStream(var Input, Output: TByteStream;
   Header: Boolean = False);
 var
@@ -306,6 +343,7 @@ begin
   Result := nil;
   N := 0;
   repeat
+    { room for one more piece }
     SetLength(Result, N + 65536);
     Got := Input.Read(Result[N], 65536);
     if Got > 0 then
@@ -314,6 +352,7 @@ begin
   SetLength(Result, N);
 end;
 
+{ what the command line of quopri.py does, with the streams as parameters }
 function QuopriOutput(const Args: array of string; Input, Output: TStream;
   out ErrorText: string): Integer;
 var
@@ -332,6 +371,7 @@ begin
   except
     on E: EGetoptError do
     begin
+      { a wrong option: the message and how to use it }
       ErrorText := E.Message + #10 +
         'usage: quopri [-t | -d] [file] ...'#10 +
         '-t: quote tabs'#10 +
@@ -352,6 +392,7 @@ begin
     Exit(2);
   end;
   if Length(Files) = 0 then
+    { without a file name read the input }
     Files := ['-'];
   for FileName in Files do
   begin
@@ -359,6 +400,7 @@ begin
       Data := ReadRest(Input)
     else
     begin
+      { a file that cannot be opened is reported, and the others go on }
       try
         F := PyIO.OpenBinary(FileName, 'rb');
       except
@@ -385,6 +427,7 @@ begin
   end;
 end;
 
+{ the same with the real command line }
 procedure QuopriMain;
 var
   Args: TStringArray;
@@ -394,6 +437,7 @@ var
 begin
   Args := nil;
   SetLength(Args, ParamCount);
+  { the parameters without the name of the program }
   for I := 1 to ParamCount do
     Args[I - 1] := ParamStr(I);
   Input := THandleStream.Create(StdInputHandle);
@@ -405,6 +449,7 @@ begin
     Input.Free;
   end;
   Write(ErrOutput, ErrorText);
+  { end the program with this code }
   if Code <> 0 then
     Halt(Code);
 end;
