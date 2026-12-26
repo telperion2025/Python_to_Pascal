@@ -28,6 +28,7 @@ begin
   end;
 end;
 
+{ a keyword argument or its default }
 function KwGet(const Kwargs: TPyNamespace; const Name: string;
   Default: TPyObj): TPyObj;
 begin
@@ -53,6 +54,7 @@ begin
     AddStr(A, S);
 end;
 
+{ closes the gap; nothing happens if S is missing }
 procedure RemoveStr(var A: TStringArray; const S: string);
 var
   I, J: Integer;
@@ -68,6 +70,7 @@ begin
 end;
 
 { setattr(Cls, Name, V) of a class }
+{ these three are fields of the object, not in its dict }
 procedure TySetAttr(Cls: TPyObj; const Name: string; V: TPyObj);
 begin
   if Name = '__doc__' then
@@ -85,6 +88,7 @@ begin
     NsSet(Cls.Dict, Name, V);
 end;
 
+{ always a dict, also when the name is missing }
 function DictOrEmpty(const NS: TPyNamespace; const Name: string): TPyObj;
 begin
   if not NsFind(NS, Name, Result) or (Result.Kind <> okDict) then
@@ -99,6 +103,7 @@ var
 begin
   if O.Kind = okDict then
     Exit(O.Dict);
+  { a dict that was written as a literal }
   if (O.Kind <> okData) or (JGet(O.Value, '_lit').StringValue <> 'dict') then
     raise TyModelErr('the model needs a dict of str keys here');
   Keys := JGet(O.Value, 'keys');
@@ -112,6 +117,7 @@ begin
   end;
 end;
 
+{ a list is a tuple with a mark }
 function PyListOf(const Items: TPyObjArray): TPyObj;
 begin
   Result := PyTupleOf(Items);
@@ -127,6 +133,7 @@ var
   Co, Contra, Infer: Boolean;
   I: Integer;
 begin
+  { the messages of the C code }
   if Length(Args) < 2 then
     raise TyTypeErr('paramspec() missing required argument ''name'' (pos 1)');
   if Length(Args) > 2 then
@@ -150,6 +157,7 @@ begin
       'infer_variance.');
   { bound defaults to None, which type_check makes NoneType }
   Bound := TypeCheck(KwGet(Kwargs, 'bound', PyNone), 'Bound must be a type.');
+  { the object with its attributes }
   Result := PyNewInstance(ParamSpecCls);
   NsSet(Result.Dict, '__name__', Args[1]);
   NsSet(Result.Dict, '__bound__', Bound);
@@ -161,6 +169,7 @@ begin
     NsSet(Result.Dict, '__module__', PyStr(M.Name))
   else
     NsSet(Result.Dict, '__module__', PyStr('typing'));
+  { P.args and P.kwargs know where they come from }
   A := PyNewInstance(ParamSpecArgsCls);
   NsSet(A.Dict, '__origin__', Result);
   NsSet(Result.Dict, 'args', A);
@@ -204,6 +213,7 @@ var
   ModName, K: string;
   I: Integer;
 begin
+  { all bases must be TypedDict classes, or Generic }
   for Base in Bases do
     if (PyTypeOf(Base) <> TypedDictMetaCls) and (Base <> GenericCls) then
       raise TyTypeErr('cannot inherit from both a TypedDict type ' +
@@ -213,9 +223,11 @@ begin
     if IsGenericSubclass(Base) then
       GenericBase := True;
   if GenericBase then
+    { the class itself is only a dict }
     NewBases := TPyObjArray.Create(GenericCls, PyGetAttr(PyBuiltins, 'dict'))
   else
     NewBases := TPyObjArray.Create(PyGetAttr(PyBuiltins, 'dict'));
+  { the module from the class body, else the one that runs now }
   if NsFind(NS, '__module__', V) and IsStrObj(V) then
     ModName := V.Value.StringValue
   else if PyCurrentModule <> nil then
@@ -232,18 +244,22 @@ begin
   Own := DictOrEmpty(NS, '__annotations__');
   Module := PyStr(Result.ModuleName);
   OwnChecked := Default(TPyNamespace);
+  { the types of this class alone }
   for I := 0 to High(Own.Dict.Names) do
     NsSet(OwnChecked, Own.Dict.Names[I], TypeCheck(Own.Dict.Objs[I], MSG,
       True, False, Module));
+  { which keys must be there, and which may be missing }
   RequiredKeys := nil;
   OptionalKeys := nil;
   for Base in Bases do
   begin
+    { the keys of the bases first }
     V := DictOrEmpty(Base.Dict, '__annotations__');
     for I := 0 to High(V.Dict.Names) do
       NsSet(Annotations, V.Dict.Names[I], V.Dict.Objs[I]);
     if NsFind(Base.Dict, '__required_keys__', V) then
       for K in StrItems(V) do
+      { a later base can change what an earlier one says }
       begin
         AddUnique(RequiredKeys, K);
         RemoveStr(OptionalKeys, K);
@@ -255,12 +271,14 @@ begin
         AddUnique(OptionalKeys, K);
       end;
   end;
+  { the own keys come after those of the bases }
   for I := 0 to High(OwnChecked.Names) do
     NsSet(Annotations, OwnChecked.Names[I], OwnChecked.Objs[I]);
   for I := 0 to High(OwnChecked.Names) do
   begin
     Tp := OwnChecked.Objs[I];
     Origin := TyGetOrigin(Tp);
+    { look behind Annotated }
     if Origin = AnnotatedCls then
     begin
       A := SeqItems(TyGetArgs(Tp));
@@ -270,6 +288,7 @@ begin
         Origin := TyGetOrigin(Tp);
       end;
     end;
+    { marked for this key, or as the class says }
     if Origin = RequiredForm then
       IsRequired := True
     else if Origin = NotRequiredForm then
@@ -290,9 +309,11 @@ begin
   end;
   NsSet(Result.Dict, '__annotations__', PyDictOf(Annotations));
   Keys := RequiredKeys;
+  { as frozensets }
   NsSet(Result.Dict, '__required_keys__', StrSetOf(Keys, True));
   Keys := OptionalKeys;
   NsSet(Result.Dict, '__optional_keys__', StrSetOf(Keys, True));
+  { a base can have set it }
   if not PyHasAttr(Result, '__total__') then
     NsSet(Result.Dict, '__total__', TyBool(Total));
 end;
@@ -302,6 +323,7 @@ function TypedDictMetaNew_(const Args: TPyObjArray;
 var
   I: Integer;
 begin
+  { the only keyword it knows }
   for I := 0 to High(Kwargs.Names) do
     if Kwargs.Names[I] <> 'total' then
       raise TyTypeErr(Format('_TypedDictMeta.__new__() got an unexpected ' +
@@ -322,6 +344,7 @@ begin
   Result := PyDictOf(Default(TPyNamespace));
   if Length(Args) = 1 then
   begin
+    { a copy of the dict, or the keyword arguments alone }
     Result := PyDictOf(DictItemsOf(Args[0]));
   end;
   for I := 0 to High(Kwargs.Names) do
@@ -336,6 +359,7 @@ begin
   Result := nil;
 end;
 
+{ the functional form: TypedDict('Name', dict) }
 function TypedDict_(const Args: TPyObjArray;
   const Kwargs: TPyNamespace): TPyObj;
 var
@@ -349,6 +373,7 @@ begin
   if Length(Args) > 2 then
     raise TyTypeErr(Format('TypedDict() takes from 1 to 2 positional ' +
       'arguments but %d were given', [Length(Args)]));
+  { the old form with keyword arguments }
   Kw := Default(TPyNamespace);
   for I := 0 to High(Kwargs.Names) do
     if Kwargs.Names[I] <> 'total' then
@@ -363,6 +388,7 @@ begin
         ' but not both');
   end;
   NS := Default(TPyNamespace);
+  { the annotations are all that the class needs }
   NsSet(NS, '__annotations__', PyDictOf(DictItemsOf(Fields)));
   Module := CallerModule;
   if not IsNone(Module) then
@@ -371,6 +397,7 @@ begin
     NsSet(NS, '__module__', Module);
   Result := TypedDictMetaNew(Args[0].Value.StringValue, nil, NS,
     TyTruth(KwGet(Kwargs, 'total', TyBool(True))));
+  { shows how the class was made }
   NsSet(Result.Dict, '__orig_bases__', PyTupleOf(TPyObjArray.Create(
     TypedDictFn)));
 end;
@@ -399,6 +426,7 @@ begin
   Fields := NtFields(Cls);
   Result := NewObj(okInstance);
   Result.Cls := Cls;
+  { the values as a tuple, and also as attributes }
   Result.Items := Copy(Values);
   for I := 0 to High(Fields) do
     NsSet(Result.Dict, Fields[I], Values[I]);
@@ -449,6 +477,7 @@ begin
     Qual := NewFn.Func.QualName;
   N := Length(Args) - 1;
   NDef := Length(Defaults.Dict.Names);
+  { too many; the defaults change the message }
   if N > Length(Fields) then
   begin
     if NDef = 0 then
@@ -460,10 +489,12 @@ begin
   end;
   SetLength(Values, Length(Fields));
   SetLength(Have, Length(Fields));
+  { first the positional arguments }
   for I := 0 to High(Fields) do
     Have[I] := I < N;
   for I := 0 to N - 1 do
     Values[I] := Args[I + 1];
+  { then those with a name }
   for I := 0 to High(Kwargs.Names) do
   begin
     J := 0;
@@ -472,6 +503,7 @@ begin
     if J > High(Fields) then
       raise TyTypeErr(Format('%s() got an unexpected keyword argument ''%s''',
         [Qual, Kwargs.Names[I]]));
+    { it was given by position too }
     if Have[J] then
       raise TyTypeErr(Format('%s() got multiple values for argument ''%s''',
         [Qual, Kwargs.Names[I]]));
@@ -482,6 +514,7 @@ begin
   for I := 0 to High(Fields) do
     if not Have[I] then
     begin
+      { take the default, or note that it is missing }
       if NsFind(Defaults.Dict, Fields[I], V) then
         Values[I] := V
       else
@@ -494,6 +527,7 @@ begin
   Result := NtMake(Cls, Values);
 end;
 
+{ Name(x=1, y=2) }
 function NtRepr_(const Args: TPyObjArray; const Kwargs: TPyNamespace): TPyObj;
 var
   Fields, Parts: TStringArray;
@@ -526,6 +560,7 @@ var
 begin
   Items := SeqItems(Args[1]);
   N := Length(NtFields(Args[0]));
+  { exactly one value for each field }
   if Length(Items) <> N then
     raise TyTypeErr(Format('Expected %d arguments, got %d', [N,
       Length(Items)]));
@@ -544,6 +579,7 @@ var
 begin
   Fields := NtFields(Args[0].Cls);
   Kw := Kwargs;
+  { copies, as found names are taken out }
   Kw.Names := Copy(Kw.Names);
   Kw.Objs := Copy(Kw.Objs);
   Values := Copy(Args[0].Items);
@@ -553,6 +589,7 @@ begin
       Values[I] := V;
       NsDelete(Kw, Fields[I]);
     end;
+  { what is left is no field }
   if Length(Kw.Names) > 0 then
   begin
     Left := Kw.Names;
@@ -578,6 +615,7 @@ begin
   { Validate the field names. }
   for F in TStringArray(Concat(TStringArray.Create(Name), Fields)) do
   begin
+    { the name of the class is checked in the same way }
     if not PyIsIdentifier(F) then
       raise EPyValueError.Create('Type names and field names must be valid ' +
         'identifiers: ' + PythonReprStr(F));
@@ -585,6 +623,7 @@ begin
       raise EPyValueError.Create('Type names and field names cannot be a ' +
         'keyword: ' + PythonReprStr(F));
   end;
+  { only the fields }
   Seen := nil;
   for F in Fields do
   begin
@@ -596,24 +635,29 @@ begin
         PythonReprStr(F));
     AddStr(Seen, F);
   end;
+  { the names as Python strings }
   FieldObjs := nil;
   for F in Fields do
     AddObj(FieldObjs, PyStr(F));
   FieldDefaults := Default(TPyNamespace);
+  { the defaults belong to the last fields }
   for I := 0 to High(Defaults) do
     NsSet(FieldDefaults, Fields[Length(Fields) - Length(Defaults) + I],
       Defaults[I]);
   ArgList := JoinStr(Fields, ', ');
+  { a tuple with one element needs the comma }
   if Length(Fields) = 1 then
     ArgList := ArgList + ',';
   Globals := PyModule(Module);
   if Globals = nil then
     Globals := TyMod;
+  { the namespace of the class }
   NS := Default(TPyNamespace);
   NsSet(NS, '__doc__', PyStr(Name + '(' + ArgList + ')'));
   NsSet(NS, '__slots__', PyTupleOf(nil));
   NsSet(NS, '_fields', PyTupleOf(FieldObjs));
   NsSet(NS, '_field_defaults', PyDictOf(FieldDefaults));
+  { the texts of the functions are those of Python }
   NewFn := PyMakeNative('def __new__(_cls' + Copy(', ', 1,
     2 * Ord(Length(Fields) > 0)) + JoinStr(Fields, ', ') + '):' + #10 +
     '    ' + PythonReprStr('Create new instance of ' + Name + '(' +
@@ -643,6 +687,7 @@ begin
   Result.ModuleName := Module;
 end;
 
+{ checks the types, then makes the class }
 { _make_nmtuple(name, types, module, defaults) }
 function MakeNmTuple(const Name: string; const Types: TPyNamespace;
   const Module: string; const Defaults: TPyObjArray): TPyObj;
@@ -662,9 +707,11 @@ end;
 function NamedTupleMetaNew_(const Args: TPyObjArray;
   const Kwargs: TPyNamespace): TPyObj;
 const
+  { names that a class body may not set }
   PROHIBITED: array[0..9] of string = ('__new__', '__init__', '__slots__',
     '__getnewargs__', '_fields', '_field_defaults', '_make', '_replace',
     '_asdict', '_source');
+  { names that are handled elsewhere }
   SPECIAL: array[0..2] of string = ('__module__', '__name__',
     '__annotations__');
 var
@@ -680,6 +727,7 @@ begin
   NS := Args[3].Dict;
   HasGeneric := False;
   NewBases := nil;
+  { only NamedTuple and Generic can be bases }
   for Base in Bases do
   begin
     if (Base <> NamedTupleBase) and (Base <> GenericCls) then
@@ -692,11 +740,13 @@ begin
       AddObj(NewBases, Base);
   end;
   Types := DictOrEmpty(NS, '__annotations__');
+  { a field has a default if the body sets it }
   DefaultNames := nil;
   for I := 0 to High(Types.Dict.Names) do
     if NsIndex(NS, Types.Dict.Names[I]) >= 0 then
       AddStr(DefaultNames, Types.Dict.Names[I])
     else if Length(DefaultNames) > 0 then
+    { the fields with defaults must come last }
     begin
       if Length(DefaultNames) > 1 then
         S := 's'
@@ -717,6 +767,7 @@ begin
     Module := V.Value.StringValue;
   Result := MakeNmTuple(Args[1].Value.StringValue, Types.Dict, Module,
     Defaults);
+  { the bases of the class are tuple and perhaps Generic }
   Result.Bases := NewBases;
   if HasGeneric then
     SetClassMethod(Result, '__class_getitem__',
@@ -724,6 +775,7 @@ begin
       @GenericClassGetItem_);
   { update from user namespace without overriding special namedtuple
     attributes }
+  { methods and other attributes of the body }
   Fields := NtFields(Result);
   for I := 0 to High(NS.Names) do
   begin
@@ -738,6 +790,7 @@ begin
     GenericInitSubclass(Result);
 end;
 
+{ the functional form: NamedTuple('Name', pairs) }
 function NamedTuple_(const Args: TPyObjArray;
   const Kwargs: TPyNamespace): TPyObj;
 var
@@ -751,6 +804,7 @@ begin
   if Length(Args) > 2 then
     raise TyTypeErr(Format('NamedTuple() takes from 1 to 2 positional ' +
       'arguments but %d were given', [Length(Args)]));
+  { without a list, the keywords are the fields }
   if (Length(Args) < 2) or IsNone(Args[1]) then
     Types := Kwargs
   else
@@ -793,12 +847,14 @@ const
   PROTO_ALLOWLIST_CONTEXTLIB: array[0..1] of string =
     ('AbstractContextManager', 'AbstractAsyncContextManager');
 
+{ the class itself says that it is a protocol }
 function IsProtocolClass(C: TPyObj): Boolean;
 begin
   Result := TyTruth(PyGetAttrDef(C, '_is_protocol', TyBool(False)));
 end;
 
 { _get_protocol_attrs }
+{ the names that a class must have to match the protocol }
 function GetProtocolAttrs(Cls: TPyObj): TStringArray;
 var
   Mro: TPyObjArray;
@@ -812,12 +868,14 @@ begin
   for I := 0 to High(Mro) - 1 do  { without object }
   begin
     Base := Mro[I];
+    { these two are not part of the protocol }
     if (Base.Name = 'Protocol') or (Base.Name = 'Generic') then
       Continue;
     Names := Copy(Base.Dict.Names);
     if NsFind(Base.Dict, '__annotations__', Ann) and (Ann.Kind = okDict) then
       Names := Concat(Names, Ann.Dict.Names);
     for Attr in Names do
+      { without the internal names }
       if (Copy(Attr, 1, 5) <> '_abc_') and
         not InStrs(EXCLUDED_ATTRIBUTES, Attr) then
         AddUnique(Result, Attr);
@@ -836,6 +894,7 @@ begin
     (V.Kind = okClassMethod) and (V.Func.Native = @ProtoHook_);
 end;
 
+{ 1 if Other has all the attributes, else NotImplemented (nil) }
 function ProtoHook_(const Args: TPyObjArray;
   const Kwargs: TPyNamespace): TPyObj;
 var
@@ -846,6 +905,7 @@ var
 begin
   Cls := Args[0];
   Other := Args[1];
+  { only for the protocol itself, not for classes made from it }
   if not (NsFind(Cls.Dict, '_is_protocol', V) and TyTruth(V)) then
     Exit(nil);
   for Attr in StrItems(PyGetAttr(Cls, '__protocol_attrs__')) do
@@ -856,6 +916,7 @@ begin
       { Check if the members appears in the class dictionary... }
       if NsFind(Base.Dict, Attr, V) then
       begin
+        { set to None: the class says that it does not have it }
         if IsNone(V) then
           Exit(nil);
         Found := True;
@@ -877,6 +938,7 @@ begin
 end;
 
 { inspect.getattr_static, for the attributes of a runtime protocol }
+{ without calling properties or __getattr__ }
 function GetAttrStatic(Obj: TPyObj; const Name: string; out V: TPyObj)
   : Boolean;
 begin
@@ -887,10 +949,12 @@ begin
   Result := MroLookup(PyTypeOf(Obj), Name, V);
 end;
 
+{ the message for a protocol that was not marked }
 const
   NOT_RUNTIME = 'Instance and class checks can only be used with ' +
     '@runtime_checkable protocols';
 
+{ isinstance() with a protocol }
 function ProtocolMetaInstanceCheck_(const Args: TPyObjArray;
   const Kwargs: TPyNamespace): TPyObj;
 var
@@ -900,6 +964,7 @@ var
 begin
   Cls := Args[0];
   Instance := Args[1];
+  { Protocol itself: a normal check }
   if Cls = ProtocolCls then
     Exit(TyBool(InObjs(ComputeMro(PyTypeOf(Instance)), Cls)));
   if not IsProtocolClass(Cls) then
@@ -908,14 +973,17 @@ begin
   if not TyTruth(PyGetAttrDef(Cls, '_is_runtime_protocol', TyBool(False))) and
     not AbcInCheck then
     raise TyTypeErr(NOT_RUNTIME);
+  { a subclass, or registered }
   if AbcInstanceCheck(Cls, Instance) then
     Exit(TyBool(True));
   NonCallable := nil;
+  { else look at the attributes of the instance }
   for Attr in StrItems(PyGetAttr(Cls, '__protocol_attrs__')) do
   begin
     if not GetAttrStatic(Instance, Attr, V) then
       Exit(TyBool(False));
     { this attribute is set by @runtime_checkable: }
+    { a method that is None does not count }
     if IsNone(V) then
     begin
       if NonCallable = nil then
@@ -928,6 +996,7 @@ begin
   Result := TyBool(True);
 end;
 
+{ issubclass() with a protocol }
 function ProtocolMetaSubclassCheck_(const Args: TPyObjArray;
   const Kwargs: TPyNamespace): TPyObj;
 var
@@ -951,6 +1020,7 @@ begin
       TyBool(False))) then
       raise TyTypeErr(NOT_RUNTIME);
     { this attribute is set by @runtime_checkable: }
+    { an attribute can be set in __init__, so the class cannot show it }
     if (Length(SeqItems(PyGetAttr(Cls, '__non_callable_proto_members__')))
       > 0) and HasProtoHook(Cls) then
       raise TyTypeErr('Protocols with non-method members don''t support ' +
@@ -966,6 +1036,7 @@ var
   Base, V: TPyObj;
   Allowed: Boolean;
 begin
+  { a new protocol: look at its bases }
   if InObjs(Cls.Bases, ProtocolCls) then
     for Base in Cls.Bases do
     begin
@@ -1007,6 +1078,7 @@ var
 begin
   PyCheckArgs('runtime_checkable', Args, Kwargs, ['cls'], 1, False);
   Cls := Args[0];
+  { only a protocol can be marked }
   if not PyIsSubclass(Cls, GenericCls) or not IsProtocolClass(Cls) then
     raise TyTypeErr('@runtime_checkable can be only applied to protocol ' +
       'classes, got ' + PyRepr(Cls));
@@ -1014,6 +1086,7 @@ begin
   { PEP 544 prohibits using issubclass() with protocols that have
     non-method members. }
   NonCallable := nil;
+  { the members that are no methods }
   for Attr in StrItems(PyGetAttr(Cls, '__protocol_attrs__')) do
     if not PyCallable(PyGetAttrDef(Cls, Attr, PyNone)) then
       AddStr(NonCallable, Attr);
@@ -1024,6 +1097,7 @@ end;
 
 { ---- overload ---- }
 
+{ the function in the wrapper }
 function UnwrapFunc(F: TPyObj): TPyObj;
 begin
   { classmethod and staticmethod }
@@ -1033,6 +1107,7 @@ begin
     Result := F;
 end;
 
+{ a dict in a dict; it is made at the first use }
 function SubDict(D: TPyObj; const Key: string): TPyObj;
 begin
   if not NsFind(D.Dict, Key, Result) then
@@ -1042,6 +1117,7 @@ begin
   end;
 end;
 
+{ remembers the function by its place, and gives a dummy }
 function Overload_(const Args: TPyObjArray;
   const Kwargs: TPyNamespace): TPyObj;
 var
@@ -1063,6 +1139,7 @@ var
 begin
   PyCheckArgs('get_overloads', Args, Kwargs, ['func'], 1, False);
   F := UnwrapFunc(Args[0]);
+  { nothing was registered for the module or the name }
   if not NsFind(OverloadRegistry.Dict, StrOf(PyGetAttr(F, '__module__')),
     ModDict) then
     Exit(PyListOf(nil));
@@ -1075,6 +1152,7 @@ function ClearOverloads_(const Args: TPyObjArray;
   const Kwargs: TPyNamespace): TPyObj;
 begin
   PyCheckArgs('clear_overloads', Args, Kwargs, [], 0, False);
+  { a new, empty registry }
   OverloadRegistry := PyDictOf(Default(TPyNamespace));
   Result := PyNone;
 end;
@@ -1082,6 +1160,7 @@ end;
 function OverloadDummy_(const Args: TPyObjArray;
   const Kwargs: TPyNamespace): TPyObj;
 begin
+  { the implementation is missing }
   raise EPyNotImplementedError.Create('You should not call an overloaded ' +
     'function. A series of @overload-decorated functions outside a stub ' +
     'module should always be followed by an implementation that is not ' +
