@@ -107,7 +107,7 @@ procedure Base64Main;
 implementation
 
 uses
-  GetOptX, PyErrors, PyIO;
+  GetOptX, PyErrors, StringX;
 
 { the order of the characters gives their values }
 const
@@ -1004,6 +1004,22 @@ end;
 
 { ---- main ---- }
 
+{ open(Path, 'rb'). Not with PyIO: that needs the Codecs unit, and so
+  zlib1.dll on Windows, in every program that uses base64 }
+function OpenSource(const Path: string): THandle;
+const
+  { of a directory: IsADirectoryError, PermissionError on Windows }
+  DirError = {$IFDEF WINDOWS}13{$ELSE}21{$ENDIF};
+begin
+  if DirectoryExists(Path) then
+    { DOWNPORT: raise -> error code }
+    raise PyErrors.PyOSError(DirError, StringX.PythonReprStr(Path));
+  Result := FileOpen(Path, fmOpenRead or fmShareDenyNone);
+  if Result = THandle(-1) then
+    { DOWNPORT: raise -> error code }
+    raise PyErrors.PyLastOSError(StringX.PythonReprStr(Path));
+end;
+
 function Base64Output(const Args: array of string; Input, Output: TStream;
   out ErrorText: string; const Prog: string): Integer;
 var
@@ -1012,9 +1028,7 @@ var
   Rest: TStringArray;
   Usage: string;
   Decoding: Boolean;
-  F: TBinaryIOBase;
-  Data: TByteArray;
-  Source: TMemoryStream;
+  Source: THandleStream;
 begin
   Result := 0;
   ErrorText := '';
@@ -1046,16 +1060,7 @@ begin
   try
     if (Length(Rest) > 0) and (Rest[0] <> '-') then
     begin
-      F := PyIO.OpenBinary(Rest[0], 'rb');
-      try
-        Data := F.Read;
-      finally
-        F.Free;
-      end;
-      Source := TMemoryStream.Create;
-      if Data <> nil then
-        Source.WriteBuffer(Data[0], Length(Data));
-      Source.Position := 0;
+      Source := THandleStream.Create(OpenSource(Rest[0]));
       Input := Source;
     end;
     if Decoding then
@@ -1063,6 +1068,8 @@ begin
     else
       EncodeStream(Input, Output);
   finally
+    if Source <> nil then
+      FileClose(Source.Handle);
     Source.Free;
   end;
 end;
