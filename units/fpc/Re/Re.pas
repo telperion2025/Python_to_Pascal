@@ -13,8 +13,11 @@ unit Re;
   Adaptations / documented gaps (see NOTICE.md for the full list):
     - Patterns and subjects are UTF-8 strings decoded to codepoints;
       match spans are codepoint indices as in CPython str.
-    - Bytes patterns are not supported (str only); the LOCALE flag
-      therefore always raises, as in CPython for str patterns.
+    - A bytes pattern is made by ReCompileBytes. Its pattern, subjects,
+      replacements and results are strings of any bytes, and its places
+      count bytes. \d, \w, \s and IGNORECASE know only ASCII then, also
+      with the LOCALE flag: Python asks the C locale, which has no other
+      letters unless the program sets a locale with one byte a character.
     - EndPos = -1 is the Pascal default meaning end-of-string
       (CPython explicit -1 means 0; other negatives clamp to 0 in both).
     - Match spans are codepoint indices (as in CPython); use
@@ -40,12 +43,17 @@ unit Re;
       predicate); UTF-8 decode/encode are presized single
       allocations. bench/bench_re.pas measures the result. 
     - finditer/findall are materialized arrays (no lazy iterator).
+    - A function as the replacement is a method variable; it gets a
+      match that belongs to Sub. None of a group that took no part is ''
+      there; Matched tells the two apart.
+    - re.Scanner is TReScanner. An action is a method, a text or nothing;
+      the results are strings.
     - findall with more than one group joins each match's groups with
       a Unit Separator character (FindAllGroups gives the structured
       form); unmatched groups read as '' (CPython: None).
     - subn returns (string, count) via out parameters.
-    - re.Scanner, re.purge cache internals beyond RePurge, DEBUG
-      flag dumping, and TEMPLATE flag semantics are not reproduced.
+    - re.purge cache internals beyond RePurge, DEBUG flag dumping, and
+      TEMPLATE flag semantics are not reproduced.
     - Exception type for all re errors is EReError (CPython's
       IndexError for bad group references in Match methods raises
       EReError here).
@@ -71,25 +79,58 @@ type
   TReMatchList = array of TReMatch;
   TReStringMatches = array of TStringArray;
 
+  { a replacement worked out for each match, which the caller frees }
+  TReReplaceFunc = function(M: TReMatch): string of object;
+
+  { what pattern.scanner(string) gives: one match after the other }
+  TRePatternScanner = class
+  private
+    FPattern: TRePattern;
+    FSubject: string;
+    FCPs: TIntArray;
+    FPos, FEndPos, FNext: Integer;
+    FMustAdvance, FDone: Boolean;
+    function Step(M: TReMatch): TReMatch;
+  public
+    { the match at the end of the last one, or nil; the caller frees it }
+    function Match: TReMatch;
+    { the next match anywhere after the last one }
+    function Search: TReMatch;
+    property Pattern: TRePattern read FPattern;
+  end;
+
   TRePattern = class
   public
     PatternStr: string;
+    IsBytes: Boolean;
     Flags: Integer;
     Groups: Integer;
     IndexGroup: TStringArray;  { [gid] -> name or '' (gid 0 unused) }
-    constructor Create(const APattern: string; AFlags: Integer);
+    constructor Create(const APattern: string; AFlags: Integer;
+      AIsBytes: Boolean = False);
+    destructor Destroy; override;
     function Match(const S: string; Pos: Integer = 0;
       EndPos: Integer = -1): TReMatch;
     function Search(const S: string; Pos: Integer = 0;
       EndPos: Integer = -1): TReMatch;
     function FullMatch(const S: string; Pos: Integer = 0;
       EndPos: Integer = -1): TReMatch;
-    function FindIter(const S: string): TReMatchList;
-    function FindAllGroups(const S: string): TReStringMatches;
-    function FindAll(const S: string): TStringArray;
+    function FindIter(const S: string; Pos: Integer = 0;
+      EndPos: Integer = -1): TReMatchList;
+    function FindAllGroups(const S: string; Pos: Integer = 0;
+      EndPos: Integer = -1): TReStringMatches;
+    function FindAll(const S: string; Pos: Integer = 0;
+      EndPos: Integer = -1): TStringArray;
+    function Scanner(const S: string; Pos: Integer = 0;
+      EndPos: Integer = -1): TRePatternScanner;
     function Sub(const Repl, S: string; Count: Integer = 0): string;
+      overload;
+    function Sub(Repl: TReReplaceFunc; const S: string;
+      Count: Integer = 0): string; overload;
     procedure Subn(const Repl, S: string; Count: Integer;
-      out NewString: string; out Num: Integer);
+      out NewString: string; out Num: Integer); overload;
+    procedure Subn(Repl: TReReplaceFunc; const S: string; Count: Integer;
+      out NewString: string; out Num: Integer); overload;
     function Split(const S: string; MaxSplit: Integer = 0): TStringArray;
     { Release the cached decoded subject (the cache otherwise keeps
       the last searched string alive; strings over the cache size
@@ -106,6 +147,11 @@ type
     FPredCharset: Integer;
     FPrefixCPs: TIntArray;    { mandatory literal prefix, len >= 2 }
     FPrefixModes: TIntArray;
+    procedure SetProgram(Tree: TReSubPattern; State: TReParseState);
+    { the text of some characters }
+    function Encode(const CPs: TIntArray; Start, Count: Integer): string;
+    function Replace(const Repl: string; Func: TReReplaceFunc;
+      const S: string; Count: Integer; out Num: Integer): string;
     function DecodeCached(const S: string): TIntArray;
     procedure ComputeFirstPredicate;
     function TryAt(const SubjectCPs: TIntArray; StartPos, Limit: Integer;
@@ -137,8 +183,13 @@ type
     function Group: string; overload;
     function Group(Idx: Integer): string; overload;
     function Group(const Name: string): string; overload;
-    function Groups: TStringArray;
+    function Groups: TStringArray; overload;
+    { with Default for the groups that took no part }
+    function Groups(const Default: string): TStringArray; overload;
     procedure GroupDict(out Names, Values: TStringArray);
+    { False for a group that took no part, which Python shows as None }
+    function Matched(Idx: Integer): Boolean; overload;
+    function Matched(const Name: string): Boolean; overload;
     function Start(Idx: Integer = 0): Integer;
     function EndOf(Idx: Integer = 0): Integer;
     procedure SpanOf(Idx: Integer; out S, E: Integer); overload;
@@ -156,6 +207,38 @@ type
     procedure CheckGroupIdx(Idx: Integer);
   end;
 
+  TReScanner = class;
+
+  { what is done with a text that a phrase found. False means None: the
+    text gives no result. Scanner.Match is the match }
+  TReScanAction = function(Scanner: TReScanner; const Text: string;
+    out Value: string): Boolean of object;
+
+  { a pair of the lexicon: made by ReAction, ReToken and ReSkip }
+  TReLexiconItem = record
+    Phrase: string;
+    Action: TReScanAction;
+    Value: string;
+    Skip: Boolean;
+  end;
+
+  { re.Scanner: cuts a text into pieces, each with the first phrase that
+    matches }
+  TReScanner = class
+  private
+    FLexicon: array of TReLexiconItem;
+    FPattern: TRePattern;
+    FMatch: TReMatch;
+  public
+    constructor Create(const Lexicon: array of TReLexiconItem;
+      Flags: Integer = 0);
+    destructor Destroy; override;
+    { the results, and the rest of the text that no phrase matches }
+    function Scan(const S: string; out Remainder: string): TStringArray;
+    { the match of the action that is running }
+    property Match: TReMatch read FMatch;
+  end;
+
 const
   RE_NOFLAG = 0;
   RE_ASCII = ReParser.RE_FLAG_ASCII;
@@ -169,6 +252,9 @@ const
   RE_DEBUG = ReParser.RE_FLAG_DEBUG;
 
 function ReCompile(const Pattern: string; Flags: Integer = 0): TRePattern;
+{ re.compile of a bytes pattern }
+function ReCompileBytes(const Pattern: RawByteString;
+  Flags: Integer = 0): TRePattern;
 procedure RePurge;
 function ReMatch(const Pattern, S: string; Flags: Integer = 0): TReMatch;
 function ReSearch(const Pattern, S: string; Flags: Integer = 0): TReMatch;
@@ -178,12 +264,24 @@ function ReFindAll(const Pattern, S: string; Flags: Integer = 0): TStringArray;
 function ReFindAllGroups(const Pattern, S: string;
   Flags: Integer = 0): TReStringMatches;
 function ReSub(const Pattern, Repl, S: string; Count: Integer = 0;
-  Flags: Integer = 0): string;
+  Flags: Integer = 0): string; overload;
+function ReSub(const Pattern: string; Repl: TReReplaceFunc;
+  const S: string; Count: Integer = 0; Flags: Integer = 0): string;
+  overload;
 procedure ReSubn(const Pattern, Repl, S: string; Count: Integer;
   Flags: Integer; out NewString: string; out Num: Integer);
 function ReSplit(const Pattern, S: string; MaxSplit: Integer = 0;
   Flags: Integer = 0): TStringArray;
+{ re.escape, of a str or of bytes }
 function ReEscape(const S: string): string;
+
+{ the pairs of a lexicon for TReScanner: the phrase and a method, a text
+  that is always the result, or None }
+function ReAction(const Phrase: string;
+  Action: TReScanAction): TReLexiconItem;
+function ReToken(const Phrase, Value: string): TReLexiconItem;
+function ReSkip(const Phrase: string): TReLexiconItem;
+
 { Diagnostic test hook (not part of the CPython API): exercises the
   workspace-pool reentrancy fallback (second acquire while the pool
   is in use must yield a fresh workspace and leave the first
@@ -193,13 +291,6 @@ function ReEscape(const S: string): string;
 function ReTestWorkspacePoolFallback: Boolean;
 
 implementation
-
-{ what a substitution gives: the new text and how many were replaced }
-type
-  TSubstResult = record
-    Text: string;
-    Num: Integer;
-  end;
 
 { ---- match object ---- }
 
@@ -256,7 +347,7 @@ begin
   E0 := FSaves[Idx * 2 + 1];
   if (S0 < 0) or (E0 < 0) then
     Exit('');
-  Result := ReEncodeCPs(FSubjectCPs, S0, E0 - S0);
+  Result := PatternRef.Encode(FSubjectCPs, S0, E0 - S0);
 end;
 
 { without an argument: the whole match }
@@ -284,6 +375,27 @@ begin
   SetLength(Result, PatternRef.Groups);
   for I := 1 to PatternRef.Groups do
     Result[I - 1] := GroupText(I);
+end;
+
+function TReMatch.Groups(const Default: string): TStringArray;
+var
+  I: Integer;
+begin
+  { with Self, as the name alone is the result of this function }
+  Result := Self.Groups();
+  for I := 1 to PatternRef.Groups do
+    if not Matched(I) then
+      Result[I - 1] := Default;
+end;
+
+function TReMatch.Matched(Idx: Integer): Boolean;
+begin
+  Result := Start(Idx) >= 0;
+end;
+
+function TReMatch.Matched(const Name: string): Boolean;
+begin
+  Result := Start(ResolveGroup(Name)) >= 0;
 end;
 
 { only the groups with names, in the order of their numbers }
@@ -361,7 +473,8 @@ var
   GIds: TIntArray;
 begin
   BuildGroupNameArrays(PatternRef, GNames, GIds);
-  Parts := ReParseTemplate(Template, PatternRef.Groups, GNames, GIds);
+  Parts := ReParseTemplate(Template, PatternRef.Groups, GNames, GIds,
+    PatternRef.IsBytes);
   Result := '';
   { plain text and groups take turns }
   for I := 0 to High(Parts) do
@@ -397,6 +510,8 @@ begin
   S0 := Start(Idx);
   if S0 < 0 then
     Exit(-1);
+  if PatternRef.IsBytes then
+    Exit(S0);
   Result := 0;
   { add up the bytes of all characters in front }
   for I := 0 to S0 - 1 do
@@ -410,6 +525,8 @@ begin
   E0 := EndOf(Idx);
   if E0 < 0 then
     Exit(-1);
+  if PatternRef.IsBytes then
+    Exit(E0);
   Result := 0;
   for I := 0 to E0 - 1 do
     Inc(Result, CPByteLen(FSubjectCPs[I]));
@@ -435,6 +552,30 @@ const
   DECODE_CACHE_MAX_BYTES = 1048576;  { 1 MiB: larger subjects are decoded
     fresh per call and never retained by the cache }
 
+{ each byte is a character }
+function BytesToCPs(const S: RawByteString): TIntArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(S));
+  for I := 1 to Length(S) do
+    Result[I - 1] := Ord(S[I]);
+end;
+
+function TRePattern.Encode(const CPs: TIntArray;
+  Start, Count: Integer): string;
+var
+  I: Integer;
+begin
+  if not IsBytes then
+    Exit(ReEncodeCPs(CPs, Start, Count));
+  Result := '';
+  SetLength(Result, Count);
+  for I := 1 to Count do
+    Result[I] := Char(CPs[Start + I - 1]);
+end;
+
 { the code points of S; the last text is remembered }
 function TRePattern.DecodeCached(const S: string): TIntArray;
 begin
@@ -447,7 +588,10 @@ begin
       Result := FDecodeCPs;
       Exit;
     end;
-    Result := ReDecodeUTF8(S);
+    if IsBytes then
+      Result := BytesToCPs(S)
+    else
+      Result := ReDecodeUTF8(S);
     { a very long text would stay in memory for nothing }
     if Length(S) <= DECODE_CACHE_MAX_BYTES then
     begin
@@ -665,15 +809,30 @@ begin
 end;
 
 { parse the pattern and turn it into a program for the matcher }
-constructor TRePattern.Create(const APattern: string; AFlags: Integer);
+constructor TRePattern.Create(const APattern: string; AFlags: Integer;
+  AIsBytes: Boolean);
 var
   State: TReParseState;
   SubPat: TReSubPattern;
-  I: Integer;
 begin
   inherited Create;
   PatternStr := APattern;
-  SubPat := ReParsePattern(APattern, AFlags, State);
+  IsBytes := AIsBytes;
+  SubPat := ReParsePattern(APattern, AFlags, State, AIsBytes);
+  SetProgram(SubPat, State);
+end;
+
+destructor TRePattern.Destroy;
+begin
+  FProg.Free;
+  inherited Destroy;
+end;
+
+{ turn a parsed pattern into a program, in place of the one that is there }
+procedure TRePattern.SetProgram(Tree: TReSubPattern; State: TReParseState);
+var
+  I: Integer;
+begin
   Flags := State.Flags;
   { the count includes group 0 }
   Groups := State.GroupsCount - 1;
@@ -683,7 +842,8 @@ begin
   { names are kept by the number of their group }
   for I := 0 to High(State.GroupDictNames) do
     IndexGroup[State.GroupDictIds[I]] := State.GroupDictNames[I];
-  FProg := ReCompileProgram(SubPat, State.Flags);
+  FreeAndNil(FProg);
+  FProg := ReCompileProgram(Tree, State.Flags);
   FDecodeValid := False;
   FDecodeCPs := nil;
   FDecodeStr := '';
@@ -699,8 +859,8 @@ begin
 end;
 
 { the text of a group from the bare numbers, without a match object }
-function GroupTextRun(const CPs: TIntArray; const Saves: TIntArray;
-  Idx: Integer): string;
+function GroupTextRun(Pat: TRePattern; const CPs: TIntArray;
+  const Saves: TIntArray; Idx: Integer): string;
 var
   S0, E0: Integer;
 begin
@@ -708,7 +868,7 @@ begin
   E0 := Saves[Idx * 2 + 1];
   if (S0 < 0) or (E0 < 0) then
     Exit('');
-  Result := ReEncodeCPs(CPs, S0, E0 - S0);
+  Result := Pat.Encode(CPs, S0, E0 - S0);
 end;
 
 { one attempt at one place; Saves gets the groups }
@@ -915,10 +1075,11 @@ begin
 end;
 
 { all matches, one after the other }
-function TRePattern.FindIter(const S: string): TReMatchList;
+function TRePattern.FindIter(const S: string; Pos: Integer;
+  EndPos: Integer): TReMatchList;
 var
   CPs, Saves, Owned: TIntArray;
-  Pos, Len, AttemptStart, LastGroup, MStart, MEnd, I: Integer;
+  First, Len, AttemptStart, LastGroup, MStart, MEnd, I: Integer;
   M: TReMatch;
   MustAdv: Boolean;
   WSP: PReVMWorkspace;
@@ -926,8 +1087,9 @@ begin
   Result := nil;
   Saves := nil;
   CPs := DecodeCached(S);
-  Len := Length(CPs);
-  Pos := 0;
+  Len := ResolveEndPos(EndPos, Length(CPs));
+  Pos := ClampPos(Pos, Length(CPs));
+  First := Pos;
   MustAdv := False;
   WSP := AcquireVMWorkspace;
   try
@@ -943,8 +1105,8 @@ begin
       SetLength(Owned, Length(Saves));
       for I := 0 to High(Saves) do
         Owned[I] := Saves[I];
-      { Pos is where the search began, not where this match was found }
-      M := MakeMatch(CPs, Owned, LastGroup, 0, Len);
+      { where the search began, not where this match was found }
+      M := MakeMatch(CPs, Owned, LastGroup, First, Len);
       M.SubjectStr := S;
       SetLength(Result, Length(Result) + 1);
       Result[High(Result)] := M;
@@ -958,18 +1120,19 @@ begin
 end;
 
 { the texts of the groups for every match }
-function TRePattern.FindAllGroups(const S: string): TReStringMatches;
+function TRePattern.FindAllGroups(const S: string; Pos: Integer;
+  EndPos: Integer): TReStringMatches;
 var
   CPs, Saves: TIntArray;
-  Len, Pos, AttemptStart, LastGroup, MStart, MEnd, I, G: Integer;
+  Len, AttemptStart, LastGroup, MStart, MEnd, I, G: Integer;
   MustAdv: Boolean;
   WSP: PReVMWorkspace;
 begin
   Result := nil;
   Saves := nil;
   CPs := DecodeCached(S);
-  Len := Length(CPs);
-  Pos := 0;
+  Len := ResolveEndPos(EndPos, Length(CPs));
+  Pos := ClampPos(Pos, Length(CPs));
   MustAdv := False;
   WSP := AcquireVMWorkspace;
   try
@@ -986,13 +1149,13 @@ begin
       if Groups = 0 then
       begin
         SetLength(Result[I], 1);
-        Result[I][0] := GroupTextRun(CPs, Saves, 0);
+        Result[I][0] := GroupTextRun(Self, CPs, Saves, 0);
       end
       else
       begin
         SetLength(Result[I], Groups);
         for G := 1 to Groups do
-          Result[I][G - 1] := GroupTextRun(CPs, Saves, G);
+          Result[I][G - 1] := GroupTextRun(Self, CPs, Saves, G);
       end;
       MustAdv := MEnd = MStart;
       Pos := MEnd;
@@ -1003,14 +1166,15 @@ begin
 end;
 
 { one text for each match }
-function TRePattern.FindAll(const S: string): TStringArray;
+function TRePattern.FindAll(const S: string; Pos: Integer;
+  EndPos: Integer): TStringArray;
 var
   AllGroups: TReStringMatches;
   I, G: Integer;
   Entry: string;
 begin
   Result := nil;
-  AllGroups := FindAllGroups(S);
+  AllGroups := FindAllGroups(S, Pos, EndPos);
   SetLength(Result, Length(AllGroups));
   for I := 0 to High(AllGroups) do
   begin
@@ -1032,42 +1196,47 @@ begin
 end;
 
 { the replacement for one match }
-function ExpandParts(const CPs: TIntArray; const Saves: TIntArray;
-  const Parts: TReTemplateParts): string;
+function ExpandParts(Pat: TRePattern; const CPs: TIntArray;
+  const Saves: TIntArray; const Parts: TReTemplateParts): string;
 var
   I: Integer;
 begin
   Result := '';
   for I := 0 to High(Parts) do
     if Parts[I].IsGroup then
-      Result := Result + GroupTextRun(CPs, Saves, Parts[I].Group)
+      Result := Result + GroupTextRun(Pat, CPs, Saves, Parts[I].Group)
     else
       Result := Result + Parts[I].Text;
 end;
 
-{ the work of Sub and Subn }
-function DoSub(Pat: TRePattern; const Repl, S: string;
-  Count: Integer): TSubstResult;
+{ the work of Sub and Subn: with a template, or with Func if that is not
+  nil }
+function TRePattern.Replace(const Repl: string; Func: TReReplaceFunc;
+  const S: string; Count: Integer; out Num: Integer): string;
 var
   Parts: TReTemplateParts;
-  CPs, Saves: TIntArray;
-  Len, Pos, Last, Num: Integer;
+  CPs, Saves, Owned: TIntArray;
+  Len, Pos, Last: Integer;
   AttemptStart, LastGroup, MStart, MEnd: Integer;
   MustAdv: Boolean;
   GroupNames: TStringArray;
   GroupIds: TIntArray;
-  I: Integer;
   B: TStringBuilder;
   WSP: PReVMWorkspace;
+  M: TReMatch;
 begin
-  { read the template once, before searching }
-  BuildGroupNameArrays(Pat, GroupNames, GroupIds);
-  Parts := ReParseTemplate(Repl, Pat.Groups, GroupNames, GroupIds);
-  CPs := Pat.DecodeCached(S);
+  Parts := nil;
+  if not Assigned(Func) then
+  begin
+    { read the template once, before searching }
+    BuildGroupNameArrays(Self, GroupNames, GroupIds);
+    Parts := ReParseTemplate(Repl, Groups, GroupNames, GroupIds, IsBytes);
+  end;
+  CPs := DecodeCached(S);
   Len := Length(CPs);
   Saves := nil;
   SBInit(B);
-  Result.Num := 0;
+  Num := 0;
   Pos := 0;
   Last := 0;
   MustAdv := False;
@@ -1076,17 +1245,30 @@ begin
     while Pos <= Len do
     begin
       { a count of 0 means all }
-      if (Count > 0) and (Result.Num >= Count) then
+      if (Count > 0) and (Num >= Count) then
         Break;
-      if not Pat.SearchRunWS(CPs, Len, Pos, MustAdv, WSP^, Saves, AttemptStart,
+      if not SearchRunWS(CPs, Len, Pos, MustAdv, WSP^, Saves, AttemptStart,
         LastGroup) then
         Break;
       MStart := Saves[0];
       MEnd := Saves[1];
       { the text between the matches, then the replacement }
-      SBAppend(B, ReEncodeCPs(CPs, Last, MStart - Last));
-      SBAppend(B, ExpandParts(CPs, Saves, Parts));
-      Inc(Result.Num);
+      PyTypes.SBAppend(B, Encode(CPs, Last, MStart - Last));
+      if Assigned(Func) then
+      begin
+        { a copy, as the function may use this pattern too }
+        Owned := System.Copy(Saves);
+        M := MakeMatch(CPs, Owned, LastGroup, 0, Len);
+        try
+          M.SubjectStr := S;
+          PyTypes.SBAppend(B, Func(M));
+        finally
+          M.Free;
+        end;
+      end
+      else
+        PyTypes.SBAppend(B, ExpandParts(Self, CPs, Saves, Parts));
+      Inc(Num);
       Last := MEnd;
       { as in FindIter }
       MustAdv := MEnd = MStart;
@@ -1096,25 +1278,37 @@ begin
     ReleaseVMWorkspace(WSP);
   end;
   { what is left after the last match }
-  SBAppend(B, ReEncodeCPs(CPs, Last, Len - Last));
-  Result.Text := SBToString(B);
+  PyTypes.SBAppend(B, Encode(CPs, Last, Len - Last));
+  Result := PyTypes.SBToString(B);
 end;
 
 { the new text only }
 function TRePattern.Sub(const Repl, S: string; Count: Integer): string;
+var
+  Num: Integer;
 begin
-  Result := DoSub(Self, Repl, S, Count).Text;
+  Result := Replace(Repl, nil, S, Count, Num);
+end;
+
+function TRePattern.Sub(Repl: TReReplaceFunc; const S: string;
+  Count: Integer): string;
+var
+  Num: Integer;
+begin
+  Result := Replace('', Repl, S, Count, Num);
 end;
 
 { the new text and the number of replacements }
 procedure TRePattern.Subn(const Repl, S: string; Count: Integer;
   out NewString: string; out Num: Integer);
-var
-  R: TSubstResult;
 begin
-  R := DoSub(Self, Repl, S, Count);
-  NewString := R.Text;
-  Num := R.Num;
+  NewString := Replace(Repl, nil, S, Count, Num);
+end;
+
+procedure TRePattern.Subn(Repl: TReReplaceFunc; const S: string;
+  Count: Integer; out NewString: string; out Num: Integer);
+begin
+  NewString := Replace('', Repl, S, Count, Num);
 end;
 
 { cut the text at the matches }
@@ -1147,12 +1341,12 @@ begin
       MStart := Saves[0];
       MEnd := Saves[1];
       SetLength(Result, Length(Result) + 1);
-      Result[High(Result)] := ReEncodeCPs(CPs, Last, MStart - Last);
+      Result[High(Result)] := Encode(CPs, Last, MStart - Last);
       { the groups of the separator are part of the result }
       for G := 1 to Groups do
       begin
         SetLength(Result, Length(Result) + 1);
-        Result[High(Result)] := GroupTextRun(CPs, Saves, G);
+        Result[High(Result)] := GroupTextRun(Self, CPs, Saves, G);
       end;
       Inc(NumSplits);
       Last := MEnd;
@@ -1163,12 +1357,183 @@ begin
     ReleaseVMWorkspace(WSP);
   end;
   SetLength(Result, Length(Result) + 1);
-  Result[High(Result)] := ReEncodeCPs(CPs, Last, Len - Last);
+  Result[High(Result)] := Encode(CPs, Last, Len - Last);
+end;
+
+{ ---- scanners ---- }
+
+function TRePattern.Scanner(const S: string; Pos: Integer;
+  EndPos: Integer): TRePatternScanner;
+begin
+  Result := TRePatternScanner.Create;
+  Result.FPattern := Self;
+  Result.FSubject := S;
+  Result.FCPs := DecodeCached(S);
+  Result.FPos := ClampPos(Pos, Length(Result.FCPs));
+  Result.FEndPos := ResolveEndPos(EndPos, Length(Result.FCPs));
+  Result.FNext := Result.FPos;
+end;
+
+{ go on behind this match; without one the scanner is at its end }
+function TRePatternScanner.Step(M: TReMatch): TReMatch;
+begin
+  Result := M;
+  if M = nil then
+  begin
+    FDone := True;
+    Exit;
+  end;
+  M.SubjectStr := FSubject;
+  M.Pos := FPos;
+  { after an empty match the next one at this place must be longer }
+  FMustAdvance := M.EndOf = M.Start;
+  FNext := M.EndOf;
+end;
+
+function TRePatternScanner.Match: TReMatch;
+begin
+  { also with an end before the start, where an empty match is possible }
+  if FDone then
+    Exit(nil);
+  Result := Step(FPattern.TryAt(FCPs, FNext, FEndPos, False,
+    FMustAdvance));
+end;
+
+function TRePatternScanner.Search: TReMatch;
+begin
+  if FDone or (FNext > FEndPos) then
+    Exit(nil);
+  Result := Step(FPattern.SearchCPs(FCPs, FEndPos, FNext, FMustAdvance));
+end;
+
+function ReAction(const Phrase: string;
+  Action: TReScanAction): TReLexiconItem;
+begin
+  Result.Phrase := Phrase;
+  Result.Action := Action;
+  Result.Value := '';
+  Result.Skip := False;
+end;
+
+function ReToken(const Phrase, Value: string): TReLexiconItem;
+begin
+  Result.Phrase := Phrase;
+  Result.Action := nil;
+  Result.Value := Value;
+  Result.Skip := False;
+end;
+
+function ReSkip(const Phrase: string): TReLexiconItem;
+begin
+  Result.Phrase := Phrase;
+  Result.Action := nil;
+  Result.Value := '';
+  Result.Skip := True;
+end;
+
+{ the phrases become the branches of one pattern, each in a group }
+constructor TReScanner.Create(const Lexicon: array of TReLexiconItem;
+  Flags: Integer);
+var
+  State, PhraseState: TReParseState;
+  Whole, Part: TReSubPattern;
+  Branch, Node: TReNode;
+  I, Gid, Most: Integer;
+begin
+  inherited Create;
+  SetLength(FLexicon, Length(Lexicon));
+  State := TReParseState.Create;
+  State.Flags := Flags;
+  Branch := Default(TReNode);
+  Branch.Op := ReParser.OP_BRANCH;
+  SetLength(Branch.Branches, Length(Lexicon));
+  Most := 0;
+  for I := 0 to High(Lexicon) do
+  begin
+    FLexicon[I] := Lexicon[I];
+    Gid := State.OpenGroup('');
+    Node := Default(TReNode);
+    Node.Op := ReParser.OP_SUBPATTERN;
+    Node.Group := Gid;
+    Node.Child := ReParsePattern(Lexicon[I].Phrase, Flags, PhraseState);
+    { the groups of a phrase have numbers of their own, which begin at 1
+      again }
+    if PhraseState.GroupsCount - 1 > Most then
+      Most := PhraseState.GroupsCount - 1;
+    Part := TReSubPattern.Create(State);
+    Part.Append(Node);
+    State.CloseGroup(Gid, Part);
+    Branch.Branches[I] := Part;
+  end;
+  { DOWNPORT: raise -> error code }
+  if Most > Length(Lexicon) then
+    raise EReError.Create('invalid SRE code', '', -1);
+  Whole := TReSubPattern.Create(State);
+  Whole.Append(Branch);
+  FPattern := TRePattern.Create('', 0);
+  FPattern.SetProgram(Whole, State);
+end;
+
+destructor TReScanner.Destroy;
+begin
+  FPattern.Free;
+  inherited Destroy;
+end;
+
+function TReScanner.Scan(const S: string;
+  out Remainder: string): TStringArray;
+var
+  Walk: TRePatternScanner;
+  M: TReMatch;
+  Item: TReLexiconItem;
+  Value: string;
+  I, J: Integer;
+  Keep: Boolean;
+begin
+  Result := nil;
+  I := 0;
+  Walk := FPattern.Scanner(S);
+  try
+    while True do
+    begin
+      M := Walk.Match;
+      if M = nil then
+        Break;
+      try
+        J := M.EndOf;
+        { an empty match would go on for ever }
+        if I = J then
+          Break;
+        Item := FLexicon[M.LastIndex - 1];
+        Value := Item.Value;
+        Keep := not Item.Skip;
+        if Assigned(Item.Action) then
+        begin
+          FMatch := M;
+          Keep := Item.Action(Self, M.Group, Value);
+        end;
+        if Keep then
+        begin
+          SetLength(Result, Length(Result) + 1);
+          Result[High(Result)] := Value;
+        end;
+        I := J;
+      finally
+        FMatch := nil;
+        M.Free;
+      end;
+    end;
+    Remainder := FPattern.Encode(Walk.FCPs, I, Length(Walk.FCPs) - I);
+  finally
+    Walk.Free;
+  end;
 end;
 
 { ---- module functions + cache ---- }
 
 const
+  { marks a bytes pattern among the flags that the cache looks at }
+  BYTES_MARK = 1 shl 30;
   { a power of two, so that "and" can replace the division }
   CACHE_SIZE = 1024;
   { emptied at this number, so that there are always free places }
@@ -1237,8 +1602,9 @@ begin
   FLastObj := nil;
 end;
 
-{ the compiled pattern, taken from the cache when it is there }
-function ReCompile(const Pattern: string; Flags: Integer): TRePattern;
+{ the compiled pattern, taken from the cache when it is there; Flags may
+  have BYTES_MARK }
+function CachedPattern(const Pattern: string; Flags: Integer): TRePattern;
 var
   Idx, StartIdx: Integer;
   Created: TRePattern;
@@ -1265,7 +1631,8 @@ begin
       Idx := (Idx + 1) and (CACHE_SIZE - 1);
     end;
     { not there: this raises an error for a bad pattern }
-    Created := TRePattern.Create(Pattern, Flags);
+    Created := TRePattern.Create(Pattern, Flags and not BYTES_MARK,
+      (Flags and BYTES_MARK) <> 0);
     { full: start again with an empty table }
     if FHashCount >= CACHE_MAX then
       CacheClearAll;
@@ -1284,6 +1651,17 @@ begin
   finally
     ReleaseReLock;
   end;
+end;
+
+function ReCompile(const Pattern: string; Flags: Integer): TRePattern;
+begin
+  Result := CachedPattern(Pattern, Flags);
+end;
+
+function ReCompileBytes(const Pattern: RawByteString;
+  Flags: Integer): TRePattern;
+begin
+  Result := CachedPattern(Pattern, Flags or BYTES_MARK);
 end;
 
 { re.purge }
@@ -1335,6 +1713,12 @@ begin
   Result := ReCompile(Pattern, Flags).Sub(Repl, S, Count);
 end;
 
+function ReSub(const Pattern: string; Repl: TReReplaceFunc;
+  const S: string; Count: Integer; Flags: Integer): string;
+begin
+  Result := ReCompile(Pattern, Flags).Sub(Repl, S, Count);
+end;
+
 procedure ReSubn(const Pattern, Repl, S: string; Count: Integer;
   Flags: Integer; out NewString: string; out Num: Integer);
 begin
@@ -1350,19 +1734,17 @@ end;
 { a backslash before every character that has a meaning in a pattern }
 function ReEscape(const S: string): string;
 var
-  CPs: TIntArray;
-  I, CP: Integer;
+  I: Integer;
 begin
   Result := '';
-  CPs := ReDecodeUTF8(S);
-  for I := 0 to High(CPs) do
+  { they are all ASCII, so UTF-8 and other bytes stay whole }
+  for I := 1 to Length(S) do
   begin
-    CP := CPs[I];
     { brackets, operators, comment sign, blank and control characters }
-    if CP in [40, 41, 91, 93, 123, 125, 63, 42, 43, 45, 124, 94, 36, 92,
-      46, 38, 126, 35, 32, 9, 10, 13, 11, 12] then
+    if S[I] in ['(', ')', '[', ']', '{', '}', '?', '*', '+', '-', '|',
+      '^', '$', '\', '.', '&', '~', '#', ' ', #9, #10, #13, #11, #12] then
       Result := Result + '\';
-    Result := Result + ReEncodeCP(CP);
+    Result := Result + S[I];
   end;
 end;
 

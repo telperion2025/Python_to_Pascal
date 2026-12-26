@@ -9,7 +9,7 @@ program test_Re;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, PyTypes, Re;
+  SysUtils, PyTypes, ReParser, Re;
 
 var
   PassCount, FailCount: Integer;
@@ -122,6 +122,259 @@ begin
       Result := Result + ';';
     Result := Result + IntToStr(S0) + ',' + IntToStr(E0);
   end;
+end;
+
+{ ---- the goldens of src/re_goldens.py ---- }
+
+type
+  { the replacement function and the actions of the scanners }
+  TGoldenHelper = class
+    Pattern: string;
+    function Replace(M: TReMatch): string;
+    function Action(Scanner: TReScanner; const Text: string;
+      out Value: string): Boolean;
+    function None(Scanner: TReScanner; const Text: string;
+      out Value: string): Boolean;
+  end;
+
+function TGoldenHelper.Replace(M: TReMatch): string;
+var
+  Cps: TIntArray;
+  Back: string;
+  I: Integer;
+begin
+  Cps := ReParser.ReDecodeUTF8(M.Group);
+  Back := '';
+  for I := High(Cps) downto 0 do
+    Back := Back + ReParser.ReEncodeCP(Cps[I]);
+  { the pattern is used again while the substitution runs }
+  Result := Format('<%d:%d:%s:%d>', [M.Start, M.EndOf, Back,
+    Length(Re.ReFindAll(Pattern, M.Group))]);
+end;
+
+function TGoldenHelper.Action(Scanner: TReScanner; const Text: string;
+  out Value: string): Boolean;
+begin
+  Value := Format('%d:%s:%d', [Scanner.Match.Start, Text,
+    Scanner.Match.LastIndex]);
+  Result := True;
+end;
+
+function TGoldenHelper.None(Scanner: TReScanner; const Text: string;
+  out Value: string): Boolean;
+begin
+  Value := Text;
+  Result := Scanner.Match = nil;
+end;
+
+{ all there is to know about a match, which is freed }
+function ShowMatch(M: TReMatch): string;
+var
+  I: Integer;
+begin
+  if M = nil then
+    Exit('None');
+  Result := Format('%d,%d,%d,%d,%d,%s', [M.Start, M.EndOf, M.Pos, M.EndPos,
+    M.LastIndex, M.LastGroup]);
+  for I := 0 to M.PatternRef.Groups do
+    if M.Matched(I) then
+      Result := Result + '|=' + M.Group(I)
+    else
+      Result := Result + '|-';
+  M.Free;
+end;
+
+function ShowMatches(const List: TReMatchList): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(List) do
+  begin
+    if I > 0 then
+      Result := Result + ';';
+    Result := Result + ShowMatch(List[I]);
+  end;
+end;
+
+{ the parts of S between the marks }
+function CutAt(const S: string; Mark: Char): TStringArray;
+var
+  I, First: Integer;
+begin
+  Result := nil;
+  First := 1;
+  for I := 1 to Length(S) + 1 do
+    if (I > Length(S)) or (S[I] = Mark) then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Copy(S, First, I - First);
+      First := I + 1;
+    end;
+end;
+
+function JoinWith(const List: TStringArray; const Mark: string): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(List) do
+  begin
+    if I > 0 then
+      Result := Result + Mark;
+    Result := Result + List[I];
+  end;
+end;
+
+function RunScanner(Helper: TGoldenHelper; const Pattern, Subject: string;
+  Flags: Integer): string;
+var
+  Phrases, Found: TStringArray;
+  Lexicon: array of TReLexiconItem;
+  Scanner: TReScanner;
+  Rest, P: string;
+  I: Integer;
+begin
+  Phrases := CutAt(Pattern, #0);
+  Lexicon := nil;
+  SetLength(Lexicon, Length(Phrases));
+  for I := 0 to High(Phrases) do
+  begin
+    P := Copy(Phrases[I], 2, MaxInt);
+    case Phrases[I][1] of
+      'a': Lexicon[I] := Re.ReAction(P, @Helper.Action);
+      'n': Lexicon[I] := Re.ReAction(P, @Helper.None);
+      't': Lexicon[I] := Re.ReToken(P, 'T' + Copy(P, 1, 1));
+    else
+      Lexicon[I] := Re.ReSkip(P);
+    end;
+  end;
+  Scanner := TReScanner.Create(Lexicon, Flags);
+  try
+    Found := Scanner.Scan(Subject, Rest);
+    Result := JoinWith(Found, ';') + '|' + Rest;
+  finally
+    Scanner.Free;
+  end;
+end;
+
+{ what the generator records for one case }
+function GoldenAnswer(Helper: TGoldenHelper; const Kind, Pattern, Subject,
+  Options: string): string;
+var
+  P: TRePattern;
+  Parts, Two: TStringArray;
+  M: TReMatch;
+  Walk: TRePatternScanner;
+  Text: string;
+  I, Num: Integer;
+begin
+  Parts := CutAt(Options, ',');
+  Result := '';
+  case Kind of
+    'bfinditer', 'bmatch', 'bfullmatch', 'bsplit':
+      begin
+        P := Re.ReCompileBytes(Pattern, StrToInt(Options));
+        case Kind of
+          'bfinditer': Result := ShowMatches(P.FindIter(Subject));
+          'bmatch': Result := ShowMatch(P.Match(Subject));
+          'bfullmatch': Result := ShowMatch(P.FullMatch(Subject));
+        else
+          Result := JoinWith(P.Split(Subject), ';');
+        end;
+      end;
+    'sub', 'bsub':
+      begin
+        Two := CutAt(Pattern, #0);
+        if Kind = 'sub' then
+          P := Re.ReCompile(Two[0])
+        else
+          P := Re.ReCompileBytes(Two[0]);
+        P.Subn(Two[1], Subject, StrToInt(Options), Text, Num);
+        Result := IntToStr(Num) + ' ' + Text;
+      end;
+    'func':
+      begin
+        P := Re.ReCompile(Pattern);
+        Helper.Pattern := Pattern;
+        P.Subn(@Helper.Replace, Subject, StrToInt(Options), Text, Num);
+        Result := IntToStr(Num) + ' ' + Text;
+        if P.Sub(@Helper.Replace, Subject, StrToInt(Options)) <> Text then
+          Result := 'Sub and Subn differ';
+      end;
+    'range': Result := ShowMatches(Re.ReCompile(Pattern).FindIter(Subject,
+      StrToInt(Parts[0]), StrToInt(Parts[1])));
+    'rangeall': Result := JoinWith(Re.ReCompile(Pattern).FindAll(Subject,
+      StrToInt(Parts[0]), StrToInt(Parts[1])), ';');
+    'walk':
+      begin
+        Walk := Re.ReCompile(Pattern).Scanner(Subject, StrToInt(Parts[1]),
+          StrToInt(Parts[2]));
+        for I := 1 to Length(Parts[0]) do
+        begin
+          if Parts[0][I] = 'm' then
+            M := Walk.Match
+          else
+            M := Walk.Search;
+          if I > 1 then
+            Result := Result + ';';
+          Result := Result + ShowMatch(M);
+        end;
+        Walk.Free;
+      end;
+    'scan': Result := RunScanner(Helper, Pattern, Subject,
+      StrToInt(Options));
+  end;
+end;
+
+procedure Golden(const Kind, Pattern, Subject, Options, Expected: string);
+var
+  Helper: TGoldenHelper;
+  Got, Want: string;
+begin
+  Want := Expected;
+  Helper := TGoldenHelper.Create;
+  try
+    try
+      Got := GoldenAnswer(Helper, Kind, Pattern, Subject, Options);
+    except
+      on E: EReError do
+      begin
+        { ValueError, IndexError and RuntimeError are EReError here too }
+        if E.ErrPos >= 0 then
+          Got := Format('error|%s|%d', [E.Message, E.ErrPos])
+        else
+        begin
+          Got := E.Message;
+          Want := Copy(Expected, Pos('|', Expected) + 1, MaxInt);
+        end;
+      end;
+    end;
+  finally
+    Helper.Free;
+  end;
+  { None in a split is '' here }
+  if Kind = 'bsplit' then
+    Want := StringReplace(';' + Want + ';', ';-;', ';;', [rfReplaceAll]);
+  if Kind = 'bsplit' then
+    Got := StringReplace(';' + Got + ';', ';-;', ';;', [rfReplaceAll]);
+  CheckStr(Want, Got, Kind + ' ' + Pattern + ' on ' + Subject + ' ' +
+    Options);
+end;
+
+{$I re_goldens.inc}
+
+{ groups without a part in the match }
+procedure TestMissingGroups;
+var
+  M: TReMatch;
+begin
+  M := Re.ReMatch('(?P<x>a)|(?P<y>b)', 'b');
+  CheckStr('None,b', JoinWith(M.Groups('None'), ','), 'groups(default)');
+  Check(not M.Matched('x') and M.Matched('y') and not M.Matched(1),
+    'matched');
+  M.Free;
+  CheckStr('\ \\\.'#$E9, Re.ReEscape(' \.'#$E9), 'escape of bytes');
 end;
 
 procedure TestGenerated;
@@ -1919,6 +2172,9 @@ begin
     '(?(99999999999)a)', 'a');
   CheckTemplateError('invalid group reference 99999999999 at position 3',
     '\g<99999999999>');
+
+  RunAllReGoldens;
+  TestMissingGroups;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

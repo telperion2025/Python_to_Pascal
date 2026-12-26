@@ -3,9 +3,10 @@ unit HttpServer;
 { HttpServer - Free Pascal port of Python's http.server.
 
   Translated from CPython 3.12 Lib/http/server.py: HTTPServer,
-  ThreadingHTTPServer, BaseHTTPRequestHandler and SimpleHTTPRequestHandler,
-  over the servers and handlers of SocketServer and the header parser of
-  HttpClient. With them is what they use of email.utils: parsedate_to_datetime
+  ThreadingHTTPServer, BaseHTTPRequestHandler, SimpleHTTPRequestHandler and
+  CGIHTTPRequestHandler (deprecated in Python, and gone in 3.13), over the
+  servers and handlers of SocketServer and the header parser of HttpClient.
+  With them is what they use of email.utils: parsedate_to_datetime
   (_parsedate_tz of email/_parseaddr.py) and formatdate(usegmt=True).
 
   Adaptations:
@@ -44,8 +45,17 @@ unit HttpServer;
   - On Windows send_head stats the file by its name, not by the fd of the
     open file: an fd of PyIO is a Win32 handle there, which the fstat() of
     Os does not take.
-  - CGIHTTPRequestHandler (deprecated, and gone in 3.13) and the test()
-    entry point of the command line are not here. }
+  - TCGIHTTPRequestHandler forks where Python does, with everything that the
+    script needs made ready before the fork, because another thread may hold
+    the lock of the heap. HaveFork, which a subclass clears in
+    InitAttributes, is False on Windows, where a script runs through
+    Subprocess.
+  - The variables for a script are kept apart from the environment of the
+    server; Python also changes the one of the process (not os.environ).
+  - Without a fork, a script whose name ends in .py runs with
+    PythonExecutable, for sys.executable: 'python', to be found on the PATH,
+    as this program is not a Python itself.
+  - The test() entry point of the command line is not here. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -232,6 +242,55 @@ type
     procedure do_HEAD;
   end;
 
+  { CGIHTTPRequestHandler: GET, HEAD and POST; GET and HEAD also run CGI
+    scripts, and POST is only for them }
+  TCGIHTTPRequestHandler = class(TSimpleHTTPRequestHandler)
+  private
+    FCgiDirectories: TStringArray;
+    FCgiDir, FCgiRest: string;
+    FHaveFork: Boolean;
+    FPythonExecutable: string;
+    procedure MakeEnviron(const ScriptName, Rest, Query: string;
+      out Names, Values: TStringArray);
+    {$IFDEF UNIX}
+    procedure RunForked(const ScriptFile, Script, Query: string;
+      const Names, Values: TStringArray);
+    {$ENDIF}
+    procedure RunSubprocess(const ScriptFile, Query: string;
+      const Names, Values: TStringArray);
+  protected
+    procedure InitAttributes; override;
+  public
+    { Version of SendHead that supports CGI scripts }
+    function SendHead: TBinaryIOBase; override;
+    { Test whether Path corresponds to a CGI script, and set CgiDir and
+      CgiRest (cgi_info) if so. EPyIndexError for a path that leads out of
+      the root. }
+    function IsCgi: Boolean; virtual;
+    { Test whether the argument is an executable file. }
+    function IsExecutable(const APath: string): Boolean; virtual;
+    { Test whether the argument is a Python script. }
+    function IsPython(const APath: string): Boolean; virtual;
+    { Execute the CGI script of CgiDir and CgiRest. }
+    procedure RunCgi; virtual;
+    { where the scripts are: /cgi-bin and /htbin }
+    property CgiDirectories: TStringArray read FCgiDirectories
+      write FCgiDirectories;
+    property CgiDir: string read FCgiDir write FCgiDir;
+    property CgiRest: string read FCgiRest write FCgiRest;
+    property HaveFork: Boolean read FHaveFork write FHaveFork;
+    property PythonExecutable: string read FPythonExecutable
+      write FPythonExecutable;
+  published
+    procedure do_POST;
+  end;
+
+{ _url_collapse_path: takes the needless slashes and dots out of the path
+  of a URL. EPyIndexError if there are too many '..'. }
+function UrlCollapsePath(const APath: string): string;
+{ the number of the user nobody; -1 where there are no such numbers }
+function NobodyUid: Int64;
+
 { email.utils.formatdate(Timestamp, usegmt=True) }
 function FormatDateGmt(Timestamp: Double): string;
 { email.utils.parsedate_to_datetime: False where Python raises ValueError
@@ -245,7 +304,8 @@ implementation
 
 uses
   {$IFDEF UNIX} BaseUnix, {$ENDIF} Math, DateUtils, StringX, Http, Os, OsPath,
-  UrlParser, Html, HtmlParser, Mimetypes;
+  UrlParser, Html, HtmlParser, Mimetypes, Binascii, Select, Subprocess
+  {$IFDEF UNIX}, PwdX {$ENDIF};
 
 type
   { do_GET and the others }
@@ -263,6 +323,8 @@ const
   {$ELSE}
   COPY_BUFSIZE = 64 * 1024;
   {$ENDIF}
+  { how much of the data of a request is read at first }
+  MIN_READ_BUF_SIZE = 1 shl 20;
 
 { ---- helpers ---- }
 
@@ -1921,6 +1983,570 @@ begin
     Exit(Guess);
   { any bytes }
   Result := 'application/octet-stream';
+end;
+
+{ ---- CGIHTTPRequestHandler ---- }
+
+{ s.partition(sep): what is before the first Sep, and what is after it }
+procedure Partition(const S: string; Sep: Char; out Head, Tail: string);
+var
+  I: Integer;
+begin
+  I := Pos(Sep, S);
+  if I = 0 then
+    I := Length(S) + 1;
+  Head := Copy(S, 1, I - 1);
+  Tail := Copy(S, I + 1, MaxInt);
+end;
+
+{ s.find('/', start) with the positions of Pascal; 0 if there is none }
+function FindSlash(const S: string; Start: Integer): Integer;
+begin
+  for Result := Start to Length(S) do
+    if S[Result] = '/' then
+      Exit;
+  Result := 0;
+end;
+
+function UrlCollapsePath(const APath: string): string;
+var
+  Plain, Query, Part, Tail: string;
+  Parts, Heads: TStringArray;
+  I: Integer;
+
+  procedure PopHead;
+  begin
+    if Heads = nil then
+      { DOWNPORT: raise -> error code }
+      raise EPyIndexError.Create('pop from empty list');
+    SetLength(Heads, Length(Heads) - 1);
+  end;
+
+begin
+  { Query component should not be involved. }
+  Partition(APath, '?', Plain, Query);
+  Plain := UrlParser.Unquote(Plain);
+
+  { Similar to os.path.split(os.path.normpath(path)) but specific to URL
+    path semantics rather than local operating system semantics. }
+  Parts := SplitOn(Plain, '/');
+  Heads := nil;
+  for I := 0 to High(Parts) - 1 do
+  begin
+    Part := Parts[I];
+    if Part = '..' then
+      { one folder up; an error if there is none }
+      PopHead
+    else if (Part <> '') and (Part <> '.') then
+    begin
+      SetLength(Heads, Length(Heads) + 1);
+      Heads[High(Heads)] := Part;
+    end;
+  end;
+  Tail := Parts[High(Parts)];
+  if Tail = '..' then
+  begin
+    PopHead;
+    Tail := '';
+  end
+  else if Tail = '.' then
+    Tail := '';
+  if Query <> '' then
+    Tail := Tail + '?' + Query;
+
+  Result := '/';
+  for I := 0 to High(Heads) do
+  begin
+    if I > 0 then
+      Result := Result + '/';
+    Result := Result + Heads[I];
+  end;
+  { so a path without folders starts with two slashes, as in Python }
+  Result := Result + '/' + Tail;
+end;
+
+{$IFDEF UNIX}
+var
+  { 0 until it is known }
+  Nobody: Int64 = 0;
+
+function NobodyUid: Int64;
+var
+  Entry: TStructPasswd;
+begin
+  if Nobody <> 0 then
+    Exit(Nobody);
+  try
+    Result := PwdX.GetPwNam('nobody').PwUid;
+  except
+    on E: EPyKeyError do
+    begin
+      { a number that no user has }
+      Result := 0;
+      for Entry in PwdX.GetPwAll do
+        Result := Math.Max(Result, Entry.PwUid);
+      Inc(Result);
+    end;
+  end;
+  Nobody := Result;
+end;
+{$ELSE}
+function NobodyUid: Int64;
+begin
+  Result := -1;
+end;
+{$ENDIF}
+
+procedure TCGIHTTPRequestHandler.InitAttributes;
+begin
+  inherited InitAttributes;
+  { Make RFile unbuffered -- we need to read one line and then pass the
+    rest to a subprocess, so we can't use buffered input. }
+  RBufSize := 0;
+  FCgiDirectories := TStringArray.Create('/cgi-bin', '/htbin');
+  FHaveFork := {$IFDEF UNIX} True {$ELSE} False {$ENDIF};
+  FPythonExecutable := 'python';
+end;
+
+procedure TCGIHTTPRequestHandler.do_POST;
+begin
+  { Serve a POST request. This is only implemented for CGI scripts. }
+  if IsCgi then
+    RunCgi
+  else
+    SendError(501, 'Can only POST to CGI scripts');
+end;
+
+function TCGIHTTPRequestHandler.SendHead: TBinaryIOBase;
+begin
+  if not IsCgi then
+    Exit(inherited SendHead);
+  { the script sends the rest itself }
+  RunCgi;
+  Result := nil;
+end;
+
+function TCGIHTTPRequestHandler.IsCgi: Boolean;
+var
+  Collapsed: string;
+  Sep: Integer;
+
+  { is what is before the slash one of the folders of scripts? }
+  function Known: Boolean;
+  var
+    Dir: string;
+  begin
+    for Dir in FCgiDirectories do
+      if Dir = Copy(Collapsed, 1, Sep - 1) then
+        Exit(True);
+    Result := False;
+  end;
+
+begin
+  Collapsed := UrlCollapsePath(FPath);
+  { the first slash after the one at the start }
+  Sep := FindSlash(Collapsed, 2);
+  while (Sep > 0) and not Known do
+    Sep := FindSlash(Collapsed, Sep + 1);
+  Result := Sep > 0;
+  if Result then
+  begin
+    FCgiDir := Copy(Collapsed, 1, Sep - 1);
+    FCgiRest := Copy(Collapsed, Sep + 1, MaxInt);
+  end;
+end;
+
+function TCGIHTTPRequestHandler.IsExecutable(const APath: string): Boolean;
+begin
+  Result := Os.OsAccess(APath, Os.X_OK);
+end;
+
+function TCGIHTTPRequestHandler.IsPython(const APath: string): Boolean;
+var
+  Host: TPathLib;
+  Tail: string;
+begin
+  Host := HostPath;
+  try
+    Tail := HtmlParser.PyStrLower(Host.SplitExt(APath).Tail);
+  finally
+    Host.Free;
+  end;
+  Result := (Tail = '.py') or (Tail = '.pyw');
+end;
+
+procedure TCGIHTTPRequestHandler.RunCgi;
+var
+  Dir, Rest, Query, Whole, Script, ScriptName, ScriptFile, Info: string;
+  Names, Values: TStringArray;
+  I: Integer;
+  Mode: Int64;
+begin
+  Dir := FCgiDir;
+  Rest := FCgiRest;
+  Whole := Dir + '/' + Rest;
+  I := FindSlash(Whole, Length(Dir) + 2);
+  { scripts may also be in folders of that folder }
+  while (I > 0) and IsDirPath(TranslatePath(Copy(Whole, 1, I - 1))) do
+  begin
+    Dir := Copy(Whole, 1, I - 1);
+    Rest := Copy(Whole, I + 1, MaxInt);
+    I := FindSlash(Whole, Length(Dir) + 2);
+  end;
+
+  { find an explicit query string, if present. }
+  Info := Rest;
+  Partition(Info, '?', Rest, Query);
+
+  { dissect the part after the directory name into a script name & a
+    possible additional path, to be stored in PATH_INFO. }
+  Script := Rest;
+  Info := '';
+  I := FindSlash(Rest, 1);
+  if I > 0 then
+  begin
+    Script := Copy(Rest, 1, I - 1);
+    Info := Copy(Rest, I, MaxInt);
+  end;
+
+  ScriptName := Dir + '/' + Script;
+  ScriptFile := TranslatePath(ScriptName);
+  if not StatMode(ScriptFile, True, Mode) then
+  begin
+    SendError(404, 'No such CGI script (' +
+      StringX.PythonReprStr(ScriptName) + ')');
+    Exit;
+  end;
+  if not IsFilePath(ScriptFile) then
+  begin
+    SendError(403, 'CGI script is not a plain file (' +
+      StringX.PythonReprStr(ScriptName) + ')');
+    Exit;
+  end;
+  { without a fork, Python runs its scripts, so they may be plain files }
+  if (FHaveFork or not IsPython(ScriptName)) and
+    not IsExecutable(ScriptFile) then
+  begin
+    SendError(403, 'CGI script is not executable (' +
+      StringX.PythonReprStr(ScriptName) + ')');
+    Exit;
+  end;
+
+  MakeEnviron(ScriptName, Info, Query, Names, Values);
+
+  SendResponse(200, 'Script output follows');
+  FlushHeaders;
+
+  {$IFDEF UNIX}
+  if FHaveFork then
+  begin
+    RunForked(ScriptFile, Script,
+      StringReplace(Query, '+', ' ', [rfReplaceAll]), Names, Values);
+    Exit;
+  end;
+  {$ENDIF}
+  RunSubprocess(ScriptFile, Query, Names, Values);
+end;
+
+procedure TCGIHTTPRequestHandler.MakeEnviron(const ScriptName, Rest,
+  Query: string; out Names, Values: TStringArray);
+var
+  Words, User: TStringArray;
+  Text, Item, Decoded: string;
+  HttpServerOf: THTTPServer;
+  HaveUser: Boolean;
+  I: Integer;
+
+  function Find(const Name: string): Integer;
+  begin
+    for Result := 0 to High(Names) do
+      if Names[Result] = Name then
+        Exit;
+    Result := -1;
+  end;
+
+  { env[Name] = Value }
+  procedure Put(const Name, Value: string);
+  var
+    K: Integer;
+  begin
+    if Pos(#0, Value) > 0 then
+      { DOWNPORT: raise -> error code }
+      raise EPyValueError.Create('embedded null byte');
+    K := Find(Name);
+    if K < 0 then
+    begin
+      K := Length(Names);
+      SetLength(Names, K + 1);
+      SetLength(Values, K + 1);
+      Names[K] := Name;
+    end;
+    Values[K] := Value;
+  end;
+
+  procedure SetDefault(const Name: string);
+  begin
+    if Find(Name) < 0 then
+      Put(Name, '');
+  end;
+
+  { HTTP_... = the header, if there is one that is not empty }
+  procedure SetFromHeader(const Name, Header: string);
+  var
+    Value: string;
+  begin
+    Value := FHeaders.Get(Header);
+    if Value <> '' then
+      Put(Name, Value);
+  end;
+
+begin
+  { Reference: https://www6.uniovi.es/~antonio/ncsa_httpd/cgi/env.html }
+  HttpServerOf := Server as THTTPServer;
+  Os.OsEnviron.Copy(Names, Values);
+  Put('SERVER_SOFTWARE', VersionString);
+  Put('SERVER_NAME', HttpServerOf.ServerName);
+  Put('GATEWAY_INTERFACE', 'CGI/1.1');
+  Put('SERVER_PROTOCOL', FProtocolVersion);
+  Put('SERVER_PORT', IntToStr(HttpServerOf.ServerPort));
+  Put('REQUEST_METHOD', FCommand);
+  Text := UrlParser.Unquote(Rest);
+  Put('PATH_INFO', Text);
+  Put('PATH_TRANSLATED', TranslatePath(Text));
+  Put('SCRIPT_NAME', ScriptName);
+  Put('QUERY_STRING', Query);
+  Put('REMOTE_ADDR', ClientAddress.Host);
+  Words := StringX.PythonSplit(FHeaders.Get('authorization'), True);
+  if Length(Words) = 2 then
+  begin
+    Put('AUTH_TYPE', Words[0]);
+    if HtmlParser.PyStrLower(Words[0]) = 'basic' then
+    begin
+      Decoded := '';
+      HaveUser := True;
+      try
+        Decoded := StrOf(Binascii.A2bBase64(Words[1]));
+      except
+        on E: EBinasciiError do
+          HaveUser := False;
+        on E: EBinasciiValueError do
+          HaveUser := False;
+      end;
+      { the name and the password must be ASCII }
+      for I := 1 to Length(Decoded) do
+        if Decoded[I] > #127 then
+          HaveUser := False;
+      User := SplitOn(Decoded, ':');
+      if HaveUser and (Length(User) = 2) then
+        Put('REMOTE_USER', User[0]);
+    end;
+  end;
+  if FHeaders.Contains('content-type') then
+    Put('CONTENT_TYPE', FHeaders.Get('content-type'))
+  else
+    { what a message is that says nothing about it }
+    Put('CONTENT_TYPE', 'text/plain');
+  SetFromHeader('CONTENT_LENGTH', 'content-length');
+  SetFromHeader('HTTP_REFERER', 'referer');
+  Text := '';
+  for Item in FHeaders.GetAll('accept') do
+    Text := Text + ',' + Item;
+  { without the first comma }
+  Put('HTTP_ACCEPT', Copy(Text, 2, MaxInt));
+  SetFromHeader('HTTP_USER_AGENT', 'user-agent');
+  Text := '';
+  for Item in FHeaders.GetAll('cookie') do
+    { an empty one does not count }
+    if Item <> '' then
+      Text := Text + ', ' + Item;
+  if Text <> '' then
+    Put('HTTP_COOKIE', Copy(Text, 3, MaxInt));
+  { Since we're setting the env in the parent, provide empty values to
+    override previously set values }
+  for Item in TStringArray.Create('QUERY_STRING', 'REMOTE_HOST',
+    'CONTENT_LENGTH', 'HTTP_USER_AGENT', 'HTTP_COOKIE', 'HTTP_REFERER') do
+    SetDefault(Item);
+end;
+
+{$IFDEF UNIX}
+procedure TCGIHTTPRequestHandler.RunForked(const ScriptFile, Script,
+  Query: string; const Names, Values: TStringArray);
+var
+  Args, Env: TStringArray;
+  ArgPtrs, EnvPtrs: array of PChar;
+  I, Pid, Status, ExitCode: Integer;
+  User: Int64;
+  Ready, NoRead, NoWrite: TFdArray;
+
+  { the list of C strings that execve wants, with nil at its end }
+  procedure ToPointers(const Texts: TStringArray; var P: array of PChar);
+  var
+    K: Integer;
+  begin
+    for K := 0 to High(Texts) do
+      P[K] := PChar(Texts[K]);
+    P[High(P)] := nil;
+  end;
+
+  { the child: becomes the script and does not come back }
+  procedure RunChild;
+  begin
+    try
+      { as another user the script can do less harm; only root may do it }
+      FpSetuid(TUid(User));
+      if FpDup2(RFile.Fileno, 0) < 0 then
+        raise PyErrors.PyLastOSError;
+      if FpDup2(WFile.Fileno, 1) < 0 then
+        raise PyErrors.PyLastOSError;
+      FpExecve(PChar(ScriptFile), @ArgPtrs[0], @EnvPtrs[0]);
+      { only after an error }
+      raise PyErrors.PyLastOSError(StringX.PythonReprStr(ScriptFile));
+    except
+      on E: Exception do
+        Server.HandleError(Request, ClientAddress, E);
+    end;
+  end;
+
+begin
+  { Unix -- fork as we should }
+  Args := TStringArray.Create(Script);
+  { a query without = is an argument of the script, even an empty one }
+  if Pos('=', Query) = 0 then
+    Args := TStringArray.Create(Script, Query);
+  User := NobodyUid;
+
+  Env := nil;
+  SetLength(Env, Length(Names));
+  for I := 0 to High(Names) do
+    Env[I] := Names[I] + '=' + Values[I];
+  ArgPtrs := nil;
+  EnvPtrs := nil;
+  SetLength(ArgPtrs, Length(Args) + 1);
+  SetLength(EnvPtrs, Length(Env) + 1);
+  ToPointers(Args, ArgPtrs);
+  ToPointers(Env, EnvPtrs);
+
+  { Always flush before forking }
+  WFile.Flush;
+  Pid := Os.OsFork;
+  if Pid = 0 then
+    try
+      RunChild;
+    finally
+      { at once, without the end of the program that is served }
+      FpExit(127);
+    end;
+
+  { Parent }
+  Os.OsWaitpid(Pid, 0, Status);
+  { throw away additional data [see bug #427345] }
+  repeat
+    Select.SelectFds([RFile.Fileno], [], [], 0, True, Ready, NoRead,
+      NoWrite);
+    if Ready = nil then
+      Break;
+    { it is ready at the end of the data too }
+    if RFile.Read(1) = nil then
+      Break;
+  until False;
+  ExitCode := Os.OsWaitstatusToExitcode(Status);
+  if ExitCode <> 0 then
+    LogError('CGI script exit code ' + IntToStr(ExitCode));
+end;
+{$ENDIF}
+
+procedure TCGIHTTPRequestHandler.RunSubprocess(const ScriptFile,
+  Query: string; const Names, Values: TStringArray);
+var
+  CmdLine: TStringArray;
+  Interp: string;
+  NBytes, CurSize: Int64;
+  Opt: TPopenOptions;
+  P: TPopen;
+  Data: RawByteString;
+  HasData: Boolean;
+  Ready, NoRead, NoWrite: TFdArray;
+  Res: TCommunicateResult;
+
+  { what is there of the next Count bytes }
+  procedure ReadMore(Count: Int64);
+  begin
+    Data := Data + StrOf(RFile.Read(Count));
+  end;
+
+begin
+  { Non-Unix -- use subprocess }
+  CmdLine := TStringArray.Create(ScriptFile);
+  if IsPython(ScriptFile) then
+  begin
+    Interp := FPythonExecutable;
+    if EndsWith(HtmlParser.PyStrLower(Interp), 'w.exe') then
+      { On Windows, use python.exe, not pythonw.exe }
+      Interp := Copy(Interp, 1, Length(Interp) - 5) +
+        Copy(Interp, Length(Interp) - 3, 4);
+    CmdLine := TStringArray.Create(Interp, '-u', ScriptFile);
+  end;
+  if Pos('=', Query) = 0 then
+  begin
+    SetLength(CmdLine, Length(CmdLine) + 1);
+    CmdLine[High(CmdLine)] := Query;
+  end;
+  LogMessage('command: ' + Subprocess.List2Cmdline(CmdLine));
+  if not StringX.PythonInt(FHeaders.Get('content-length'), NBytes) then
+    NBytes := 0;
+  Opt := Subprocess.PopenOptions;
+  Opt.Stdin := Subprocess.StdPipe;
+  Opt.Stdout := Subprocess.StdPipe;
+  Opt.Stderr := Subprocess.StdPipe;
+  Opt.EnvNames := Names;
+  Opt.EnvValues := Values;
+  Opt.HasEnv := True;
+  P := TPopen.Create(CmdLine, Opt);
+  try
+    Data := '';
+    HasData := (HtmlParser.PyStrLower(FCommand) = 'post') and (NBytes > 0);
+    if HasData then
+    begin
+      CurSize := 0;
+      ReadMore(Math.Min(NBytes, MIN_READ_BUF_SIZE));
+      while (Length(Data) < NBytes) and (Length(Data) <> CurSize) do
+      begin
+        CurSize := Length(Data);
+        { This is a geometric increase in read size (never more than
+          doubling out the current length of data per loop iteration). }
+        try
+          ReadMore(Math.Min(CurSize, NBytes - CurSize));
+        except
+          on E: EPyTimeoutError do
+            Break;
+        end;
+      end;
+    end;
+    { throw away additional data [see bug #427345] }
+    repeat
+      Select.SelectFds([Connection.Fileno], [], [], 0, True, Ready,
+        NoRead, NoWrite);
+      if Ready = nil then
+        Break;
+      if Connection.Recv(1) = nil then
+        Break;
+    until False;
+    Res := P.Communicate(Data, HasData, 0, False);
+    WFile.Write(BytesOf(Res.Stdout));
+    if Res.Stderr <> '' then
+      LogError(StringX.PythonReprBytes(Res.Stderr));
+    if P.ReturnCode < 0 then
+      { a signal ended it }
+      LogError('CGI script exit status -0x' +
+        LowerCase(IntToHex(-P.ReturnCode, 1)))
+    else if P.ReturnCode > 0 then
+      LogError('CGI script exit status 0x' +
+        LowerCase(IntToHex(P.ReturnCode, 1)))
+    else
+      LogMessage('CGI script exited OK');
+  finally
+    P.Free;
+  end;
 end;
 
 end.

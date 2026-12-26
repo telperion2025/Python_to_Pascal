@@ -1,6 +1,6 @@
 unit Json;
 
-{ Json - Free Pascal port of Python's json module (parse/dump core).
+{ Json - Free Pascal port of Python's json module.
 
   Translated from CPython Lib/json/decoder.py (scanner semantics,
   including its error messages/positions) and Lib/json/encoder.py
@@ -10,11 +10,25 @@ unit Json;
   attribution and the change summary (PSF-2.0; full license text in
   LICENSE-PSF.txt).
 
-  v0.1 scope / adaptations:
+  Adaptations:
     - Values are the TJsonValue record tree (null/bool/number/string/
-      array/object). Numbers are Double: Python ints beyond 2^53 lose
-      precision (parse_int hooks and arbitrary-precision ints follow
-      the BigNum unit); overflow tokens become +/-Inf as in float().
+      array/object). An int of up to 64 bits is in IntValue; a larger one
+      has IsInt False, its digits in IntText and the nearest Double in
+      NumberValue, and is written with all its digits. Overflow tokens
+      become +/-Inf as in float().
+    - Python's JSONDecoder is TJsonDecoder. Its hooks (object_hook,
+      object_pairs_hook, parse_float, parse_int, parse_constant) are
+      method variables that return a TJsonValue. The object that
+      ObjectPairsHook gets has a key twice if the text has it twice.
+    - RawDecode counts in bytes, as Copy() needs it; the errors count in
+      characters, as Python does.
+    - JSONEncoder is TJsonEncoder. The keys of an object are always
+      strings here, so skipkeys has no use; JsonKey turns a number, a
+      Boolean or null into the key that Python writes for it. A
+      TJsonValue holds nothing that JSON has not and never itself, so
+      default() and check_circular have no use either.
+    - JsonLoadBytes is loads() of bytes: UTF-8, UTF-16 and UTF-32 as
+      detect_encoding finds them. json.tool is the unit JsonTool.
     - NaN/Infinity/-Infinity literals are accepted on parse and
       emitted on dump (AllowNan=True), exactly as CPython defaults.
     - Float dumping uses an exact shortest-round-trip formatter
@@ -43,12 +57,20 @@ unit Json;
 interface
 
 uses
-  SysUtils, PyTypes;
+  SysUtils, Classes, PyTypes;
 
 type
+  { JSONDecodeError, and the other errors of the module }
   EJsonError = class(EArgumentException)
   public
-    Position: Integer; { 0-based char index, as in CPython }
+    { these are set by the parser: the message without the place, the text
+      that was read, and the place as a character index from 0, as a line
+      and as a column }
+    Msg: string;
+    Doc: string;
+    Position: Integer;
+    LineNo: Integer;
+    ColNo: Integer;
   end;
 
   TStringArray = PyTypes.TStringArray;
@@ -61,6 +83,8 @@ type
     NumberValue: Double;
     IntValue: Int64;
     IsInt: Boolean;
+    { the digits of an int that is too big for IntValue, else '' }
+    IntText: string;
     StringValue: string;
     Items: array of TJsonValue;
     Keys: TStringArray;
@@ -71,6 +95,8 @@ function JsonNull: TJsonValue;
 function JsonBool(B: Boolean): TJsonValue;
 function JsonNumber(V: Double): TJsonValue;
 function JsonInt(V: Int64): TJsonValue;
+{ an int of any size, from its decimal digits }
+function JsonBigInt(const Digits: string): TJsonValue;
 function JsonString(const S: string): TJsonValue;
 function JsonArray(const Items: array of TJsonValue): TJsonValue;
 function JsonObject(const Keys: TStringArray;
@@ -78,6 +104,80 @@ function JsonObject(const Keys: TStringArray;
 
 function JsonParse(const Text: string): TJsonValue;
 function JsonGet(const V: TJsonValue; const Key: string): TJsonValue;
+
+{ json.detect_encoding: the name of the encoding of a JSON text }
+function JsonDetectEncoding(const B: RawByteString): string;
+{ json.loads of bytes }
+function JsonLoadBytes(const B: RawByteString): TJsonValue;
+{ json.load: the rest of a stream }
+function JsonLoad(Stream: TStream): TJsonValue;
+{ json.dump with the usual options }
+procedure JsonDumpToStream(const V: TJsonValue; Stream: TStream);
+
+type
+  { gets an object that was read, and gives what stands in its place }
+  TJsonObjectHook = function(const Obj: TJsonValue): TJsonValue of object;
+  { gets the text of a number or of NaN, Infinity and -Infinity }
+  TJsonTextHook = function(const Text: string): TJsonValue of object;
+
+  { JSONDecoder; a hook that is nil is not called }
+  TJsonDecoder = class
+  private
+    FStrict: Boolean;
+    FObjectHook, FObjectPairsHook: TJsonObjectHook;
+    FParseFloat, FParseInt, FParseConstant: TJsonTextHook;
+  public
+    constructor Create;
+    { the value of a whole text }
+    function Decode(const S: string): TJsonValue; virtual;
+    { the value that begins at byte Idx, counted from 0, and the byte
+      after it; white space before it is an error }
+    function RawDecode(const S: string; Idx: Integer;
+      out EndIdx: Integer): TJsonValue; virtual;
+    { False allows control characters inside of strings }
+    property Strict: Boolean read FStrict write FStrict;
+    property ObjectHook: TJsonObjectHook read FObjectHook
+      write FObjectHook;
+    { goes before ObjectHook if both are there }
+    property ObjectPairsHook: TJsonObjectHook read FObjectPairsHook
+      write FObjectPairsHook;
+    property ParseFloat: TJsonTextHook read FParseFloat write FParseFloat;
+    property ParseInt: TJsonTextHook read FParseInt write FParseInt;
+    property ParseConstant: TJsonTextHook read FParseConstant
+      write FParseConstant;
+  end;
+
+  { JSONEncoder }
+  TJsonEncoder = class
+  private
+    FEnsureAscii, FAllowNan, FSortKeys, FHasIndent: Boolean;
+    FIndentUnit, FItemSeparator, FKeySeparator: string;
+    FOwnSeparators: Boolean;
+  public
+    constructor Create;
+    { indent=N and indent='text'; NoIndent is indent=None. The separator of
+      the items loses its space with an indent, unless SetSeparators is
+      called }
+    procedure SetIndent(Count: Integer); overload;
+    procedure SetIndent(const IndentUnit: string); overload;
+    procedure NoIndent;
+    procedure SetSeparators(const ItemSep, KeySep: string);
+    { the text of a value }
+    function Encode(const V: TJsonValue): string; virtual;
+    { the same text in the pieces that Python's iterencode yields }
+    function IterEncode(const V: TJsonValue): TStringArray; virtual;
+    property EnsureAscii: Boolean read FEnsureAscii write FEnsureAscii;
+    property AllowNan: Boolean read FAllowNan write FAllowNan;
+    property SortKeys: Boolean read FSortKeys write FSortKeys;
+    property HasIndent: Boolean read FHasIndent;
+    property IndentUnit: string read FIndentUnit;
+    property ItemSeparator: string read FItemSeparator;
+    property KeySeparator: string read FKeySeparator;
+  end;
+
+{ the key that Python writes for a dict key that is a number, a bool or
+  None }
+function JsonKey(const V: TJsonValue): string;
 
 function JsonDump(const V: TJsonValue; Indent: Integer = -1;
   Compact: Boolean = False; EnsureAscii: Boolean = True;
@@ -99,7 +199,7 @@ function PythonFloatParse(const S: string): Double;
 implementation
 
 uses
-  MathX, BigNum;
+  StrUtils, MathX, BigNum;
 
 // ---- Constructors -----------------------------------------------------
 
@@ -111,6 +211,7 @@ begin
   Result.NumberValue := 0.0;
   Result.IntValue := 0;
   Result.IsInt := False;
+  Result.IntText := '';
   Result.StringValue := '';
   Result.Items := nil;
   Result.Keys := nil;
@@ -139,6 +240,19 @@ begin
   Result.IsInt := True;
   { both forms, so that a reader can use either }
   Result.NumberValue := Double(V);
+end;
+
+function JsonBigInt(const Digits: string): TJsonValue;
+var
+  N: Int64;
+begin
+  if TryStrToInt64(Digits, N) then
+    Exit(JsonInt(N));
+  Result := JsonNull;
+  Result.Kind := jkNumber;
+  { without zeros at the front and without a plus sign }
+  Result.IntText := BigNum.BigToString(BigNum.BigFromString(Digits));
+  Result.NumberValue := PythonFloatParse(Result.IntText);
 end;
 
 function JsonString(const S: string): TJsonValue;
@@ -199,18 +313,30 @@ type
   TParser = record
     Text: string;
     Pos: Integer; { 1-based index into Text }
+    Dec: TJsonDecoder; { the options; nil for the usual ones }
   end;
 
+const
+  { more digits than this are refused (sys.get_int_max_str_digits) }
+  MAX_INT_DIGITS = 4300;
+
+{ an error at the byte AtPos, which counts from 1 }
 function JsonFail(const P: TParser; const Msg: string;
   AtPos: Integer): EJsonError;
 var
-  Line, Col, I: Integer;
+  Line, Col, Chars, I: Integer;
 begin
   Line := 1;
   Col := 1;
+  { Python counts characters from 0 }
+  Chars := 0;
   { count the lines up to the place of the error }
   for I := 1 to AtPos - 1 do
   begin
+    { a byte within a character of UTF-8 does not count }
+    if (Ord(P.Text[I]) and $C0) = $80 then
+      Continue;
+    Inc(Chars);
     if P.Text[I] = #10 then
     begin
       Inc(Line);
@@ -220,9 +346,12 @@ begin
       Inc(Col);
   end;
   Result := EJsonError.Create(Format(
-    { Python counts characters from 0 }
-    '%s: line %d column %d (char %d)', [Msg, Line, Col, AtPos - 1]));
-  Result.Position := AtPos - 1;
+    '%s: line %d column %d (char %d)', [Msg, Line, Col, Chars]));
+  Result.Msg := Msg;
+  Result.Doc := P.Text;
+  Result.Position := Chars;
+  Result.LineNo := Line;
+  Result.ColNo := Col;
 end;
 
 procedure SkipWs(var P: TParser);
@@ -311,7 +440,7 @@ begin
       Exit;
     end;
     { a tab or a line end must be written with a backslash }
-    if Ord(C) < $20 then
+    if (Ord(C) < $20) and ((P.Dec = nil) or P.Dec.Strict) then
       raise JsonFail(P, 'Invalid control character at', P.Pos);
     if C = '\' then
     begin
@@ -333,7 +462,7 @@ begin
         't': Result := Result + #9;
         'u':
           begin
-            CP := ParseHex4(P, EscPos);
+            CP := ParseHex4(P, EscPos + 1);
             { the first half of a pair: a letter beyond 16 bits }
             if (CP >= $D800) and (CP <= $DBFF) and
                 (P.Pos + 1 <= Length(P.Text)) and
@@ -341,7 +470,7 @@ begin
             begin
               SecondPos := P.Pos;
               Inc(P.Pos, 2);
-              CP2 := ParseHex4(P, EscPos);
+              CP2 := ParseHex4(P, SecondPos + 1);
               { both halves together make one letter }
               if (CP2 >= $DC00) and (CP2 <= $DFFF) then
                 CP := $10000 + ((CP - $D800) shl 10) + (CP2 - $DC00)
@@ -465,7 +594,9 @@ begin
   { too big: infinity, with all bits of the exponent set }
   if E10 > 320 then
   begin
-    Bits := SignBit or (UInt64($7FF) shl 52);
+    { in two steps, as FPC takes the constant for a signed number }
+    Bits := UInt64($7FF) shl 52;
+    Bits := Bits or SignBit;
     Move(Bits, Result, SizeOf(Result));
     Exit;
   end;
@@ -532,7 +663,10 @@ begin
     end;
     { now it is too big after all }
     if E2 > 1023 then
-      Bits := SignBit or (UInt64($7FF) shl 52)
+    begin
+      Bits := UInt64($7FF) shl 52;
+      Bits := Bits or SignBit;
+    end
     else
     begin
       { the exponent is stored with 1023 added }
@@ -550,8 +684,8 @@ end;
 
 function ParseNumberValue(var P: TParser): TJsonValue;
 var
-  StartPos, SavePos: Integer;
-  Neg: Boolean;
+  StartPos, SavePos, Digits: Integer;
+  Neg, IsWhole: Boolean;
   Tok: string;
 begin
   StartPos := P.Pos;
@@ -602,15 +736,36 @@ begin
     else
       P.Pos := SavePos;
   end;
-  Tok := Copy(P.Text, StartPos, P.Pos - StartPos);
+  Tok := System.Copy(P.Text, StartPos, P.Pos - StartPos);
+  IsWhole := (System.Pos('.', Tok) = 0) and
+    (System.Pos('e', LowerCase(Tok)) = 0);
+  { the caller may want another value }
+  if P.Dec <> nil then
+  begin
+    if IsWhole and Assigned(P.Dec.ParseInt) then
+      Exit(P.Dec.ParseInt(Tok));
+    if not IsWhole and Assigned(P.Dec.ParseFloat) then
+      Exit(P.Dec.ParseFloat(Tok));
+  end;
   Result := JsonNumber(0.0);
   { a whole number that fits stays exact }
-  if (Pos('.', Tok) = 0) and (Pos('e', LowerCase(Tok)) = 0) and
-      TryStrToInt64(Tok, Result.IntValue) then
+  if IsWhole and TryStrToInt64(Tok, Result.IntValue) then
   begin
     Result.IsInt := True;
     Result.NumberValue := Double(Result.IntValue);
     Exit;
+  end;
+  if IsWhole then
+  begin
+    Digits := Length(Tok) - Ord(Neg);
+    if Digits > MAX_INT_DIGITS then
+      { DOWNPORT: raise -> error code }
+      raise EJsonError.CreateFmt('Exceeds the limit (%d digits) for ' +
+        'integer string conversion: value has %d digits; use ' +
+        'sys.set_int_max_str_digits() to increase the limit',
+        [MAX_INT_DIGITS, Digits]);
+    Result.IntValue := 0;
+    Result.IntText := Tok;
   end;
   Result.NumberValue := ParseExactDecimalFloat(Tok);
 end;
@@ -632,9 +787,18 @@ begin
   Result := Value;
 end;
 
+{ NaN, Infinity and -Infinity }
+function ParseConstant(var P: TParser; const Lit: string;
+  Value: Double): TJsonValue;
+begin
+  Result := MatchLiteral(P, Lit, JsonNumber(Value));
+  if (P.Dec <> nil) and Assigned(P.Dec.ParseConstant) then
+    Result := P.Dec.ParseConstant(Lit);
+end;
+
 function ParseArray(var P: TParser; Depth: Integer): TJsonValue;
 var
-  CommaPos: Integer;
+  Count: Integer;
 begin
   Result := JsonNull;
   Result.Kind := jkArray;
@@ -646,10 +810,14 @@ begin
     Inc(P.Pos);
     Exit;
   end;
+  Count := 0;
   while True do
   begin
-    SetLength(Result.Items, Length(Result.Items) + 1);
-    Result.Items[High(Result.Items)] := ParseValue(P, Depth + 1);
+    { more room than needed, so that a long array does not move often }
+    if Count = Length(Result.Items) then
+      SetLength(Result.Items, 4 + Count * 2);
+    Result.Items[Count] := ParseValue(P, Depth + 1);
+    Inc(Count);
     SkipWs(P);
     { the array has no end }
     if P.Pos > Length(P.Text) then
@@ -657,83 +825,127 @@ begin
     if P.Text[P.Pos] = ']' then
     begin
       Inc(P.Pos);
+      SetLength(Result.Items, Count);
       Exit;
     end;
     if P.Text[P.Pos] <> ',' then
       raise JsonFail(P, 'Expecting '','' delimiter', P.Pos);
-    CommaPos := P.Pos;
     Inc(P.Pos);
     SkipWs(P);
-    { Python has a message of its own for this mistake }
-    if (P.Pos <= Length(P.Text)) and (P.Text[P.Pos] = ']') then
-      raise JsonFail(P,
-        'Illegal trailing comma before end of array', CommaPos);
   end;
 end;
 
-procedure ObjectPut(var Obj: TJsonValue; const Key: string;
-  Val: TJsonValue);
+{$PUSH}{$OVERFLOWCHECKS OFF}{$RANGECHECKS OFF}
+{ FNV-1a over the bytes of a key }
+function KeyHash(const Key: string): LongWord;
 var
   I: Integer;
 begin
-  { the last value for a key wins, as in Python }
+  Result := 2166136261;
+  for I := 1 to Length(Key) do
+    Result := (Result xor Ord(Key[I])) * 16777619;
+end;
+{$POP}
+
+{ dict(pairs): a key keeps its first place and gets its last value }
+procedure DropDuplicates(var Obj: TJsonValue);
+var
+  Table: array of Integer;
+  I, Count, Size, Slot: Integer;
+begin
+  if Length(Obj.Keys) < 2 then
+    Exit;
+  { a power of two, with at least half of the places free }
+  Size := 4;
+  while Size < Length(Obj.Keys) * 2 do
+    Size := Size * 2;
+  Table := nil;
+  { 0 is a free place, else the number of the key plus 1 }
+  SetLength(Table, Size);
+  Count := 0;
   for I := 0 to High(Obj.Keys) do
-    if Obj.Keys[I] = Key then
+  begin
+    Slot := Integer(KeyHash(Obj.Keys[I]) and LongWord(Size - 1));
+    while (Table[Slot] <> 0) and
+        (Obj.Keys[Table[Slot] - 1] <> Obj.Keys[I]) do
+      Slot := (Slot + 1) and (Size - 1);
+    if Table[Slot] <> 0 then
     begin
-      Obj.Values[I] := Val;
-      Exit;
+      Obj.Values[Table[Slot] - 1] := Obj.Values[I];
+      Continue;
     end;
-  SetLength(Obj.Keys, Length(Obj.Keys) + 1);
-  SetLength(Obj.Values, Length(Obj.Values) + 1);
-  Obj.Keys[High(Obj.Keys)] := Key;
-  Obj.Values[High(Obj.Values)] := Val;
+    { a new key; the ones before it may have become fewer }
+    if Count <> I then
+    begin
+      Obj.Keys[Count] := Obj.Keys[I];
+      Obj.Values[Count] := Obj.Values[I];
+    end;
+    Inc(Count);
+    Table[Slot] := Count;
+  end;
+  SetLength(Obj.Keys, Count);
+  SetLength(Obj.Values, Count);
+end;
+
+{ what the caller wants in place of an object }
+function FinishObject(const P: TParser; var Obj: TJsonValue): TJsonValue;
+begin
+  if (P.Dec <> nil) and Assigned(P.Dec.ObjectPairsHook) then
+    Exit(P.Dec.ObjectPairsHook(Obj));
+  DropDuplicates(Obj);
+  if (P.Dec <> nil) and Assigned(P.Dec.ObjectHook) then
+    Exit(P.Dec.ObjectHook(Obj));
+  Result := Obj;
 end;
 
 function ParseObject(var P: TParser; Depth: Integer): TJsonValue;
 var
-  Key: string;
-  CommaPos: Integer;
+  Obj: TJsonValue;
+  Count: Integer;
 begin
-  Result := JsonNull;
-  Result.Kind := jkObject;
+  Obj := JsonNull;
+  Obj.Kind := jkObject;
   Inc(P.Pos); { opening brace }
   SkipWs(P);
   { an empty object }
   if (P.Pos <= Length(P.Text)) and (P.Text[P.Pos] = '}') then
   begin
     Inc(P.Pos);
-    Exit;
+    Exit(FinishObject(P, Obj));
   end;
+  Count := 0;
   while True do
   begin
-    SkipWs(P);
     if (P.Pos > Length(P.Text)) or (P.Text[P.Pos] <> '"') then
       raise JsonFail(P,
         'Expecting property name enclosed in double quotes', P.Pos);
-    Key := ParseStringRaw(P);
+    if Count = Length(Obj.Keys) then
+    begin
+      SetLength(Obj.Keys, 4 + Count * 2);
+      SetLength(Obj.Values, 4 + Count * 2);
+    end;
+    Obj.Keys[Count] := ParseStringRaw(P);
     SkipWs(P);
     if (P.Pos > Length(P.Text)) or (P.Text[P.Pos] <> ':') then
       raise JsonFail(P, 'Expecting '':'' delimiter', P.Pos);
     Inc(P.Pos);
-    ObjectPut(Result, Key, ParseValue(P, Depth + 1));
+    SkipWs(P);
+    Obj.Values[Count] := ParseValue(P, Depth + 1);
+    Inc(Count);
     SkipWs(P);
     if P.Pos > Length(P.Text) then
       raise JsonFail(P, 'Expecting '','' delimiter', P.Pos);
     if P.Text[P.Pos] = '}' then
-    begin
-      Inc(P.Pos);
-      Exit;
-    end;
+      Break;
     if P.Text[P.Pos] <> ',' then
       raise JsonFail(P, 'Expecting '','' delimiter', P.Pos);
-    CommaPos := P.Pos;
     Inc(P.Pos);
     SkipWs(P);
-    { Python has a message of its own for this mistake }
-    if (P.Pos <= Length(P.Text)) and (P.Text[P.Pos] = '}') then
-      raise JsonFail(P,
-        'Illegal trailing comma before end of object', CommaPos);
   end;
+  Inc(P.Pos);
+  SetLength(Obj.Keys, Count);
+  SetLength(Obj.Values, Count);
+  Result := FinishObject(P, Obj);
 end;
 
 function ParseValue(var P: TParser; Depth: Integer): TJsonValue;
@@ -744,7 +956,6 @@ begin
   { a stop before the stack runs over }
   if Depth > 1000 then
     raise JsonFail(P, 'maximum recursion depth exceeded', P.Pos);
-  SkipWs(P);
   StartPos := P.Pos;
   if P.Pos > Length(P.Text) then
     raise JsonFail(P, 'Expecting value', StartPos);
@@ -757,15 +968,12 @@ begin
     'f': Result := MatchLiteral(P, 'false', JsonBool(False));
     'n': Result := MatchLiteral(P, 'null', JsonNull);
     { these two are no JSON, but Python takes them }
-    'N': Result := MatchLiteral(P, 'NaN', JsonNumber(MathX.NaN));
-    'I': Result := MatchLiteral(P, 'Infinity', JsonNumber(MathX.Inf));
+    'N': Result := ParseConstant(P, 'NaN', MathX.NaN);
+    'I': Result := ParseConstant(P, 'Infinity', MathX.Inf);
     '-':
       begin
-        if Copy(P.Text, P.Pos, 9) = '-Infinity' then
-        begin
-          Inc(P.Pos, 9);
-          Result := JsonNumber(-MathX.Inf);
-        end
+        if System.Copy(P.Text, P.Pos, 9) = '-Infinity' then
+          Result := ParseConstant(P, '-Infinity', -MathX.Inf)
         else
           Result := ParseNumberValue(P);
       end;
@@ -774,17 +982,278 @@ begin
   end;
 end;
 
-function JsonParse(const Text: string): TJsonValue;
+{ decode(), with the options of Dec }
+function DecodeWith(Dec: TJsonDecoder; const Text: string): TJsonValue;
 var
   P: TParser;
 begin
   P.Text := Text;
   P.Pos := 1;
+  P.Dec := Dec;
+  SkipWs(P);
   Result := ParseValue(P, 0);
   SkipWs(P);
   { only white space may follow }
   if P.Pos <= Length(Text) then
     raise JsonFail(P, 'Extra data', P.Pos);
+end;
+
+function JsonParse(const Text: string): TJsonValue;
+var
+  P: TParser;
+begin
+  if System.Copy(Text, 1, 3) = #$EF#$BB#$BF then
+  begin
+    P.Text := Text;
+    P.Pos := 1;
+    P.Dec := nil;
+    raise JsonFail(P,
+      'Unexpected UTF-8 BOM (decode using utf-8-sig)', 1);
+  end;
+  Result := DecodeWith(nil, Text);
+end;
+
+constructor TJsonDecoder.Create;
+begin
+  inherited Create;
+  FStrict := True;
+end;
+
+function TJsonDecoder.Decode(const S: string): TJsonValue;
+begin
+  Result := DecodeWith(Self, S);
+end;
+
+function TJsonDecoder.RawDecode(const S: string; Idx: Integer;
+  out EndIdx: Integer): TJsonValue;
+var
+  P: TParser;
+begin
+  EndIdx := Idx;
+  { DOWNPORT: raise -> error code }
+  if Idx < 0 then
+    raise EJsonError.Create('idx cannot be negative');
+  P.Text := S;
+  { beyond the end there is no value; the error names the place asked for }
+  if Idx > Length(S) then
+  begin
+    P.Text := S + StringOfChar(' ', Idx - Length(S));
+    P.Pos := Idx + 1;
+    raise JsonFail(P, 'Expecting value', P.Pos);
+  end;
+  P.Pos := Idx + 1;
+  P.Dec := Self;
+  Result := ParseValue(P, 0);
+  EndIdx := P.Pos - 1;
+end;
+
+// ---- Bytes ------------------------------------------------------------------
+
+function JsonDetectEncoding(const B: RawByteString): string;
+
+  function Has(const Bom: RawByteString): Boolean;
+  begin
+    Result := System.Copy(B, 1, Length(Bom)) = Bom;
+  end;
+
+begin
+  if Has(#0#0#$FE#$FF) or Has(#$FF#$FE#0#0) then
+    Exit('utf-32');
+  if Has(#$FE#$FF) or Has(#$FF#$FE) then
+    Exit('utf-16');
+  if Has(#$EF#$BB#$BF) then
+    Exit('utf-8-sig');
+  { JSON begins with ASCII, so the zero bytes tell the encoding }
+  if Length(B) >= 4 then
+  begin
+    if B[1] = #0 then
+    begin
+      if B[2] <> #0 then
+        Exit('utf-16-be');
+      Exit('utf-32-be');
+    end;
+    if B[2] = #0 then
+    begin
+      if (B[3] <> #0) or (B[4] <> #0) then
+        Exit('utf-16-le');
+      Exit('utf-32-le');
+    end;
+  end
+  else if Length(B) = 2 then
+  begin
+    if B[1] = #0 then
+      Exit('utf-16-be');
+    if B[2] = #0 then
+      Exit('utf-16-le');
+  end;
+  Result := 'utf-8';
+end;
+
+{ UnicodeDecodeError; the places count from 0 and Stop is not included }
+function DecodeFail(const B: RawByteString; const Enc, Reason: string;
+  Start, Stop: Integer): EJsonError;
+begin
+  if Stop = Start + 1 then
+    Result := EJsonError.CreateFmt(
+      '''%s'' codec can''t decode byte 0x%s in position %d: %s',
+      [Enc, LowerCase(IntToHex(Ord(B[Start + 1]), 2)), Start, Reason])
+  else
+    Result := EJsonError.CreateFmt(
+      '''%s'' codec can''t decode bytes in position %d-%d: %s',
+      [Enc, Start, Stop - 1, Reason]);
+end;
+
+{ bytes.decode('utf-8', 'surrogatepass'): the same bytes, if they are
+  UTF-8 }
+procedure CheckUtf8(const B: RawByteString);
+var
+  I, Need, K: Integer;
+  B0, Low, High: Byte;
+begin
+  I := 1;
+  while I <= Length(B) do
+  begin
+    B0 := Ord(B[I]);
+    { the second byte has narrower bounds after some first bytes }
+    Low := $80;
+    High := $BF;
+    case B0 of
+      $00..$7F: Need := 0;
+      $C2..$DF: Need := 1;
+      $E0..$EF: Need := 2;
+      $F0..$F4: Need := 3;
+    else
+      raise DecodeFail(B, 'utf-8', 'invalid start byte', I - 1, I);
+    end;
+    case B0 of
+      $E0: Low := $A0;
+      { a surrogate passes, if all of it is there }
+      $ED:
+        if (I + 2 > Length(B)) or (Ord(B[I + 1]) < $A0) or
+            ((Ord(B[I + 2]) and $C0) <> $80) then
+          High := $9F;
+      $F0: Low := $90;
+      $F4: High := $8F;
+    end;
+    for K := 1 to Need do
+    begin
+      if I + K > Length(B) then
+        raise DecodeFail(B, 'utf-8', 'unexpected end of data', I - 1,
+          Length(B));
+      if (Ord(B[I + K]) < Low) or (Ord(B[I + K]) > High) then
+        raise DecodeFail(B, 'utf-8', 'invalid continuation byte', I - 1,
+          I - 1 + K);
+      Low := $80;
+      High := $BF;
+    end;
+    Inc(I, Need + 1);
+  end;
+end;
+
+{ the number in the bytes from I on, which count from 1 }
+function UnitAt(const B: RawByteString; I, Size: Integer;
+  Big: Boolean): LongWord;
+var
+  K: Integer;
+begin
+  Result := 0;
+  for K := 0 to Size - 1 do
+    if Big then
+      Result := (Result shl 8) or Ord(B[I + K])
+    else
+      Result := Result or (LongWord(Ord(B[I + K])) shl (8 * K));
+end;
+
+{ UTF-16 (Size 2) and UTF-32 (Size 4) from byte Start on, as UTF-8;
+  surrogates pass }
+function DecodeWide(const B: RawByteString; Start, Size: Integer;
+  Big: Boolean): string;
+var
+  I: Integer;
+  CP, CP2: LongWord;
+  Enc: string;
+  Buf: PyTypes.TStringBuilder;
+  Letter: string;
+begin
+  Enc := 'utf-' + IntToStr(Size * 8);
+  if Big then
+    Enc := Enc + '-be'
+  else
+    Enc := Enc + '-le';
+  PyTypes.SBInit(Buf);
+  I := Start;
+  while I <= Length(B) do
+  begin
+    if I + Size - 1 > Length(B) then
+      raise DecodeFail(B, Enc, 'truncated data', I - 1, Length(B));
+    CP := UnitAt(B, I, Size, Big);
+    Inc(I, Size);
+    { two halves of a pair make one letter }
+    if (Size = 2) and (CP >= $D800) and (CP <= $DBFF) and
+        (I + 1 <= Length(B)) then
+    begin
+      CP2 := UnitAt(B, I, 2, Big);
+      if (CP2 >= $DC00) and (CP2 <= $DFFF) then
+      begin
+        CP := $10000 + ((CP - $D800) shl 10) + (CP2 - $DC00);
+        Inc(I, 2);
+      end;
+    end;
+    if CP > $10FFFF then
+      raise DecodeFail(B, Enc, 'code point not in range(0x110000)',
+        I - 1 - Size, I - 1);
+    Letter := '';
+    AppendUtf8(Letter, CP);
+    PyTypes.SBAppend(Buf, Letter);
+  end;
+  Result := PyTypes.SBToString(Buf);
+end;
+
+{ bytes.decode(detect_encoding(b), 'surrogatepass') }
+function DecodeJsonBytes(const B: RawByteString): string;
+var
+  Enc: string;
+begin
+  Enc := JsonDetectEncoding(B);
+  { a byte order mark is left out }
+  case Enc of
+    'utf-8-sig':
+      begin
+        CheckUtf8(System.Copy(B, 4, MaxInt));
+        Result := System.Copy(B, 4, MaxInt);
+      end;
+    'utf-16': Result := DecodeWide(B, 3, 2, B[1] = #$FE);
+    'utf-16-be': Result := DecodeWide(B, 1, 2, True);
+    'utf-16-le': Result := DecodeWide(B, 1, 2, False);
+    'utf-32': Result := DecodeWide(B, 5, 4, B[1] = #0);
+    'utf-32-be': Result := DecodeWide(B, 1, 4, True);
+    'utf-32-le': Result := DecodeWide(B, 1, 4, False);
+  else
+    CheckUtf8(B);
+    Result := B;
+  end;
+end;
+
+function JsonLoadBytes(const B: RawByteString): TJsonValue;
+begin
+  Result := DecodeWith(nil, DecodeJsonBytes(B));
+end;
+
+function JsonLoad(Stream: TStream): TJsonValue;
+var
+  B: RawByteString;
+  Got, Count: LongInt;
+begin
+  B := '';
+  Count := 0;
+  { the stream may not know its size, so read until nothing comes }
+  repeat
+    SetLength(B, Count * 2 + 4096);
+    Got := Stream.Read(B[Count + 1], Length(B) - Count);
+    Inc(Count, Got);
+  until Got <= 0;
+  SetLength(B, Count);
+  Result := JsonLoadBytes(B);
 end;
 
 // ---- Float formatting (CPython repr) ----------------------------------------
@@ -1373,194 +1842,358 @@ begin
   SBAppend(OutStr, '"');
 end;
 
-procedure AppendJsonValue(var OutStr: PyTypes.TStringBuilder; const V: TJsonValue;
-  Level: Integer; const IndentUnit: string; IndentEnabled: Boolean;
-  Compact: Boolean;
-  EnsureAscii: Boolean; SortKeys: Boolean; AllowNan: Boolean);
-
-  function IndentStr(N: Integer): string;
-  var
-    K: Integer;
-  begin
-    Result := '';
-    for K := 1 to N do
-      Result := Result + IndentUnit;
+type
+  { what is written, and how }
+  TWriter = record
+    Text: PyTypes.TStringBuilder;
+    { the pieces of iterencode, if they are wanted }
+    WantChunks: Boolean;
+    Chunks: TStringArray;
+    ChunkCount: Integer;
+    EnsureAscii, SortKeys, AllowNan, HasIndent: Boolean;
+    IndentUnit, ItemSep, KeySep: string;
   end;
 
+{ here Python yields what it has }
+procedure EndChunk(var W: TWriter);
+begin
+  if not W.WantChunks then
+    Exit;
+  if W.ChunkCount = Length(W.Chunks) then
+    SetLength(W.Chunks, 16 + 2 * W.ChunkCount);
+  W.Chunks[W.ChunkCount] := PyTypes.SBToString(W.Text);
+  Inc(W.ChunkCount);
+  PyTypes.SBReset(W.Text);
+end;
+
+function FloatText(V: Double; AllowNan: Boolean): string;
+begin
+  if MathX.IsNaN(V) then
+  begin
+    if not AllowNan then
+      raise EJsonError.Create(
+        'Out of range float values are not JSON compliant: nan');
+    Exit('NaN');
+  end;
+  if MathX.IsInf(V) then
+  begin
+    if not AllowNan then
+      raise EJsonError.Create(
+        'Out of range float values are not JSON compliant: ' +
+        BoolToStr(V > 0, 'inf', '-inf'));
+    if V > 0 then
+      Exit('Infinity');
+    Exit('-Infinity');
+  end;
+  Result := PythonFloatRepr(V);
+end;
+
+function NumberText(const V: TJsonValue; AllowNan: Boolean): string;
+begin
+  { whole numbers first, as they need no point }
+  if V.IsInt then
+    Result := IntToStr(V.IntValue)
+  else if V.IntText <> '' then
+    Result := V.IntText
+  else
+    Result := FloatText(V.NumberValue, AllowNan);
+end;
+
+procedure WriteValue(var W: TWriter; const V: TJsonValue; Level: Integer);
+  forward;
+
+procedure WriteArray(var W: TWriter; const V: TJsonValue; Level: Integer);
 var
-  I, J: Integer;
-  ItemSep, KeySep: string;
-  Order: array of Integer;
-  TmpI: Integer;
+  I: Integer;
+  Before, NewLine: string;
+begin
+  { no line ends inside of an empty array }
+  if Length(V.Items) = 0 then
+  begin
+    PyTypes.SBAppend(W.Text, '[]');
+    EndChunk(W);
+    Exit;
+  end;
+  NewLine := '';
+  { each item stands in a line of its own, one level deeper }
+  if W.HasIndent then
+    NewLine := #10 + StrUtils.DupeString(W.IndentUnit, Level + 1);
+  Before := '[' + NewLine;
+  for I := 0 to High(V.Items) do
+  begin
+    PyTypes.SBAppend(W.Text, Before);
+    Before := W.ItemSep + NewLine;
+    if V.Items[I].Kind in [jkArray, jkObject] then
+      EndChunk(W);
+    WriteValue(W, V.Items[I], Level + 1);
+  end;
+  if W.HasIndent then
+  begin
+    PyTypes.SBAppend(W.Text, #10 +
+      StrUtils.DupeString(W.IndentUnit, Level));
+    EndChunk(W);
+  end;
+  PyTypes.SBAppend(W.Text, ']');
+  EndChunk(W);
+end;
+
+{ the order of the keys: sorts the numbers from First to Last, not the
+  values themselves (merge sort) }
+procedure SortOrder(const Keys: TStringArray; var Order, Help: TIntArray;
+  First, Last: Integer);
+var
+  Mid, A, B, K: Integer;
+begin
+  if First >= Last then
+    Exit;
+  Mid := (First + Last) div 2;
+  SortOrder(Keys, Order, Help, First, Mid);
+  SortOrder(Keys, Order, Help, Mid + 1, Last);
+  for K := First to Last do
+    Help[K] := Order[K];
+  A := First;
+  B := Mid + 1;
+  for K := First to Last do
+    if (B > Last) or
+        ((A <= Mid) and (Keys[Help[A]] <= Keys[Help[B]])) then
+    begin
+      Order[K] := Help[A];
+      Inc(A);
+    end
+    else
+    begin
+      Order[K] := Help[B];
+      Inc(B);
+    end;
+end;
+
+procedure WriteObject(var W: TWriter; const V: TJsonValue; Level: Integer);
+var
+  I: Integer;
+  Order, Help: TIntArray;
+  NewLine: string;
+begin
+  if Length(V.Keys) = 0 then
+  begin
+    PyTypes.SBAppend(W.Text, '{}');
+    EndChunk(W);
+    Exit;
+  end;
+  Order := nil;
+  SetLength(Order, Length(V.Keys));
+  for I := 0 to High(Order) do
+    Order[I] := I;
+  if W.SortKeys then
+  begin
+    Help := nil;
+    SetLength(Help, Length(Order));
+    SortOrder(V.Keys, Order, Help, 0, High(Order));
+  end;
+  PyTypes.SBAppend(W.Text, '{');
+  EndChunk(W);
+  NewLine := '';
+  if W.HasIndent then
+  begin
+    NewLine := #10 + StrUtils.DupeString(W.IndentUnit, Level + 1);
+    PyTypes.SBAppend(W.Text, NewLine);
+    EndChunk(W);
+  end;
+  for I := 0 to High(Order) do
+  begin
+    if I > 0 then
+    begin
+      PyTypes.SBAppend(W.Text, W.ItemSep + NewLine);
+      EndChunk(W);
+    end;
+    AppendEscapedString(W.Text, V.Keys[Order[I]], W.EnsureAscii);
+    EndChunk(W);
+    PyTypes.SBAppend(W.Text, W.KeySep);
+    EndChunk(W);
+    WriteValue(W, V.Values[Order[I]], Level + 1);
+  end;
+  if W.HasIndent then
+  begin
+    PyTypes.SBAppend(W.Text, #10 +
+      StrUtils.DupeString(W.IndentUnit, Level));
+    EndChunk(W);
+  end;
+  PyTypes.SBAppend(W.Text, '}');
+  EndChunk(W);
+end;
+
+procedure WriteValue(var W: TWriter; const V: TJsonValue; Level: Integer);
 begin
   { one text for each kind of value }
   case V.Kind of
-    jkNull: SBAppend(OutStr, 'null');
-    jkBool:
-      if V.BoolValue then
-        SBAppend(OutStr, 'true')
-      else
-        SBAppend(OutStr, 'false');
-    jkNumber:
-      begin
-        { whole numbers first, as they need no point }
-        if V.IsInt then
-          SBAppend(OutStr, IntToStr(V.IntValue))
-        else if MathX.IsNaN(V.NumberValue) then
-        begin
-          if not AllowNan then
-            raise EJsonError.Create(
-              'Out of range float values are not JSON compliant: nan');
-          SBAppend(OutStr, 'NaN');
-        end
-        else if MathX.IsInf(V.NumberValue) then
-        begin
-          if not AllowNan then
-            raise EJsonError.Create(
-              'Out of range float values are not JSON compliant: ' +
-              BoolToStr(V.NumberValue > 0, 'inf', '-inf'));
-          if V.NumberValue > 0 then
-            SBAppend(OutStr, 'Infinity')
-          else
-            SBAppend(OutStr, '-Infinity');
-        end
-        else
-          SBAppend(OutStr, PythonFloatRepr(V.NumberValue));
-      end;
-    jkString:
-      AppendEscapedString(OutStr, V.StringValue, EnsureAscii);
+    jkNull: PyTypes.SBAppend(W.Text, 'null');
+    jkBool: PyTypes.SBAppend(W.Text,
+      BoolToStr(V.BoolValue, 'true', 'false'));
+    jkNumber: PyTypes.SBAppend(W.Text, NumberText(V, W.AllowNan));
+    jkString: AppendEscapedString(W.Text, V.StringValue, W.EnsureAscii);
     jkArray:
       begin
-        { no line ends inside of an empty array }
-        if Length(V.Items) = 0 then
-        begin
-          SBAppend(OutStr, '[]');
-          Exit;
-        end;
-        if IndentEnabled then
-        begin
-          { each item stands in a line of its own }
-          SBAppend(OutStr, '[' + #10);
-          for I := 0 to High(V.Items) do
-          begin
-            if I > 0 then
-              SBAppend(OutStr, ',' + #10);
-            SBAppend(OutStr, IndentStr(Level + 1));
-            { one level deeper }
-            AppendJsonValue(OutStr, V.Items[I], Level + 1, IndentUnit,
-              IndentEnabled, Compact, EnsureAscii, SortKeys, AllowNan);
-          end;
-          SBAppend(OutStr, #10 + IndentStr(Level) + ']');
-        end
-        else
-        begin
-          if Compact then
-            ItemSep := ','
-          else
-            ItemSep := ', ';
-          SBAppend(OutStr, '[');
-          for I := 0 to High(V.Items) do
-          begin
-            if I > 0 then
-              SBAppend(OutStr, ItemSep);
-            AppendJsonValue(OutStr, V.Items[I], Level + 1, IndentUnit,
-              IndentEnabled, Compact, EnsureAscii, SortKeys, AllowNan);
-          end;
-          SBAppend(OutStr, ']');
-        end;
+        WriteArray(W, V, Level);
+        Exit;
       end;
     jkObject:
       begin
-        if Length(V.Keys) = 0 then
-        begin
-          SBAppend(OutStr, '{}');
-          Exit;
-        end;
-        { the space after the colon falls away }
-        if Compact then
-          KeySep := ':'
-        else
-          KeySep := ': ';
-        { sort the numbers, not the values themselves }
-        SetLength(Order, Length(V.Keys));
-        for I := 0 to High(V.Keys) do
-          Order[I] := I;
-        if SortKeys then
-          for I := 0 to High(Order) do
-            for J := I + 1 to High(Order) do
-              if V.Keys[Order[J]] < V.Keys[Order[I]] then
-              begin
-                TmpI := Order[I];
-                Order[I] := Order[J];
-                Order[J] := TmpI;
-              end;
-        if IndentEnabled then
-        begin
-          SBAppend(OutStr, '{' + #10);
-          for I := 0 to High(Order) do
-          begin
-            if I > 0 then
-              SBAppend(OutStr, ',' + #10);
-            SBAppend(OutStr, IndentStr(Level + 1));
-            AppendEscapedString(OutStr, V.Keys[Order[I]], EnsureAscii);
-            SBAppend(OutStr, KeySep);
-            AppendJsonValue(OutStr, V.Values[Order[I]], Level + 1,
-              IndentUnit, IndentEnabled, Compact, EnsureAscii, SortKeys,
-              AllowNan);
-          end;
-          SBAppend(OutStr, #10 + IndentStr(Level) + '}');
-        end
-        else
-        begin
-          if Compact then
-            ItemSep := ','
-          else
-            ItemSep := ', ';
-          SBAppend(OutStr, '{');
-          for I := 0 to High(Order) do
-          begin
-            if I > 0 then
-              SBAppend(OutStr, ItemSep);
-            AppendEscapedString(OutStr, V.Keys[Order[I]], EnsureAscii);
-            SBAppend(OutStr, KeySep);
-            AppendJsonValue(OutStr, V.Values[Order[I]], Level + 1,
-              IndentUnit, IndentEnabled, Compact, EnsureAscii, SortKeys,
-              AllowNan);
-          end;
-          SBAppend(OutStr, '}');
-        end;
+        WriteObject(W, V, Level);
+        Exit;
       end;
   end;
+  EndChunk(W);
+end;
+
+procedure InitWriter(out W: TWriter);
+begin
+  PyTypes.SBInit(W.Text);
+  W.WantChunks := False;
+  W.Chunks := nil;
+  W.ChunkCount := 0;
+  W.EnsureAscii := True;
+  W.SortKeys := False;
+  W.AllowNan := True;
+  W.HasIndent := False;
+  W.IndentUnit := '';
+  W.ItemSep := ', ';
+  W.KeySep := ': ';
 end;
 
 function JsonDump(const V: TJsonValue; Indent: Integer;
   Compact: Boolean; EnsureAscii: Boolean; SortKeys: Boolean;
   AllowNan: Boolean): string;
 var
-  UnitStr: string;
-  B: PyTypes.TStringBuilder;
+  W: TWriter;
 begin
-  PyTypes.SBInit(B);
+  InitWriter(W);
+  W.EnsureAscii := EnsureAscii;
+  W.SortKeys := SortKeys;
+  W.AllowNan := AllowNan;
   { -1 means one line, 0 means lines without an indent }
-  if Indent >= 0 then
-    UnitStr := StringOfChar(' ', Indent)
-  else
-    UnitStr := '';
-  AppendJsonValue(B, V, 0, UnitStr, Indent >= 0, Compact,
-    EnsureAscii, SortKeys, AllowNan);
-  Result := PyTypes.SBToString(B);
+  W.HasIndent := Indent >= 0;
+  if W.HasIndent then
+    W.IndentUnit := StringOfChar(' ', Indent);
+  if W.HasIndent or Compact then
+    W.ItemSep := ',';
+  if Compact then
+    W.KeySep := ':';
+  WriteValue(W, V, 0);
+  Result := PyTypes.SBToString(W.Text);
 end;
 
 function JsonDumpWithIndent(const V: TJsonValue;
   const IndentUnit: string; EnsureAscii: Boolean;
   SortKeys: Boolean; AllowNan: Boolean): string;
 var
-  B: PyTypes.TStringBuilder;
+  W: TWriter;
 begin
-  PyTypes.SBInit(B);
-  AppendJsonValue(B, V, 0, IndentUnit, True, False,
-    EnsureAscii, SortKeys, AllowNan);
-  Result := PyTypes.SBToString(B);
+  InitWriter(W);
+  W.EnsureAscii := EnsureAscii;
+  W.SortKeys := SortKeys;
+  W.AllowNan := AllowNan;
+  W.HasIndent := True;
+  W.IndentUnit := IndentUnit;
+  W.ItemSep := ',';
+  WriteValue(W, V, 0);
+  Result := PyTypes.SBToString(W.Text);
+end;
+
+procedure JsonDumpToStream(const V: TJsonValue; Stream: TStream);
+var
+  S: string;
+begin
+  S := JsonDump(V);
+  { never empty }
+  Stream.WriteBuffer(S[1], Length(S));
+end;
+
+function JsonKey(const V: TJsonValue): string;
+begin
+  { DOWNPORT: raise -> error code }
+  case V.Kind of
+    jkString: Result := V.StringValue;
+    jkNumber: Result := NumberText(V, True);
+    jkBool: Result := BoolToStr(V.BoolValue, 'true', 'false');
+    jkNull: Result := 'null';
+    jkArray: raise EJsonError.Create('keys must be str, int, float, ' +
+      'bool or None, not list');
+  else
+    raise EJsonError.Create('keys must be str, int, float, bool or ' +
+      'None, not dict');
+  end;
+end;
+
+constructor TJsonEncoder.Create;
+begin
+  inherited Create;
+  FEnsureAscii := True;
+  FAllowNan := True;
+  FItemSeparator := ', ';
+  FKeySeparator := ': ';
+end;
+
+procedure TJsonEncoder.SetIndent(Count: Integer);
+begin
+  { ' ' * Count, which is empty for a negative number }
+  if Count < 0 then
+    Count := 0;
+  SetIndent(StringOfChar(' ', Count));
+end;
+
+procedure TJsonEncoder.SetIndent(const IndentUnit: string);
+begin
+  FHasIndent := True;
+  FIndentUnit := IndentUnit;
+  if not FOwnSeparators then
+    FItemSeparator := ',';
+end;
+
+procedure TJsonEncoder.NoIndent;
+begin
+  FHasIndent := False;
+  FIndentUnit := '';
+  if not FOwnSeparators then
+    FItemSeparator := ', ';
+end;
+
+procedure TJsonEncoder.SetSeparators(const ItemSep, KeySep: string);
+begin
+  FOwnSeparators := True;
+  FItemSeparator := ItemSep;
+  FKeySeparator := KeySep;
+end;
+
+{ write V with the options of an encoder }
+procedure EncodeWith(E: TJsonEncoder; const V: TJsonValue;
+  WantChunks: Boolean; out W: TWriter);
+begin
+  InitWriter(W);
+  W.WantChunks := WantChunks;
+  W.EnsureAscii := E.EnsureAscii;
+  W.SortKeys := E.SortKeys;
+  W.AllowNan := E.AllowNan;
+  W.HasIndent := E.HasIndent;
+  W.IndentUnit := E.IndentUnit;
+  W.ItemSep := E.ItemSeparator;
+  W.KeySep := E.KeySeparator;
+  WriteValue(W, V, 0);
+end;
+
+function TJsonEncoder.Encode(const V: TJsonValue): string;
+var
+  W: TWriter;
+begin
+  EncodeWith(Self, V, False, W);
+  Result := PyTypes.SBToString(W.Text);
+end;
+
+function TJsonEncoder.IterEncode(const V: TJsonValue): TStringArray;
+var
+  W: TWriter;
+begin
+  EncodeWith(Self, V, True, W);
+  SetLength(W.Chunks, W.ChunkCount);
+  Result := W.Chunks;
 end;
 
 end.

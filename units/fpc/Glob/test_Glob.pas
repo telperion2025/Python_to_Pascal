@@ -11,7 +11,7 @@ program test_Glob;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, Glob;
+  SysUtils, Classes, Glob {$IFDEF UNIX}, BaseUnix {$ENDIF};
 
 var
   PassCount, FailCount: Integer;
@@ -137,6 +137,30 @@ begin
   RemoveDir(GRoot);
 end;
 
+{$IFDEF UNIX}
+{ a link to nothing is found, as glob uses lexists; from CPython 3.12.13 }
+procedure TestDeadLinks;
+var
+  Dir: string;
+begin
+  Dir := IncludeTrailingPathDelimiter(GetTempDir) + 'glob_links_' +
+    IntToStr(FpGetpid);
+  ForceDirectories(Dir);
+  FpSymlink('nowhere', PChar(Dir + '/dead'));
+  FpSymlink('.', PChar(Dir + '/here'));
+  CheckGlob('dead', Glob.Glob('dead', Dir), 'dead link');
+  CheckGlob('', Glob.Glob('dead/', Dir), 'dead link with a slash');
+  CheckGlob('dead', Glob.Glob('de*', Dir), 'dead link by pattern');
+  CheckGlob('here/dead', Glob.Glob('here/dead', Dir), 'dead link in a link');
+  CheckGlob('here/dead', Glob.Glob('here/de*', Dir),
+    'dead link by pattern in a link');
+  CheckGlob('', Glob.Glob('de*/', Dir), 'dead link as a folder');
+  FpUnlink(Dir + '/dead');
+  FpUnlink(Dir + '/here');
+  RemoveDir(Dir);
+end;
+{$ENDIF}
+
 var
   Root: string;
   Sep: Char;
@@ -185,6 +209,7 @@ begin
 
   {$IFNDEF WINDOWS}
   TestGoldens;
+  TestDeadLinks;
   {$ENDIF}
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');

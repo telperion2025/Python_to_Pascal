@@ -721,8 +721,9 @@ begin
               Inc(N64);
               Inc(TmpSP);
             end;
-            { too few }
-            if N64 < Prog.Code[Cur.PC].MinRep then
+            { too few; an end before the start has no room for a repeat,
+              not even for one of nothing }
+            if (N64 < Prog.Code[Cur.PC].MinRep) or (OrigSP > Limit) then
               Failed := True
             { nothing to come back to }
             else if Prog.Code[Cur.PC].Possessive then

@@ -30,8 +30,7 @@ unit Shutil;
       as in a CPython with the bz2 module.
     - make_archive's logger is not ported; verbose is ignored as in
       CPython.
-    - Extended attributes are not copied by copystat (_copyxattr);
-      st_flags/chflags do not exist on the supported hosts.
+    - st_flags/chflags do not exist on the supported hosts.
     - copyfile copies with read/write (no sendfile/fcopyfile; the
       result is the same file content).
     - os.DirEntry objects are not passed to copy_function; copytree
@@ -280,6 +279,7 @@ implementation
 uses
   StrUtils, Math, OsPath, FnMatch, TarFileX, ZipFileX, Bz2X
   {$IFDEF UNIX}, BaseUnix, Unix, TermIO{$ENDIF}
+  {$IFDEF LINUX}, PyErrors, OsPosix{$ENDIF}
   {$IFDEF WINDOWS}, Windows{$ENDIF};
 
 var
@@ -1509,6 +1509,40 @@ begin
   OsChmod(Dst, S_IMODE_(St.Mode));
 end;
 
+{$IFDEF LINUX}
+{ _copyxattr: the extended attributes, of the links themselves if Follow is
+  False. A file system or a right that is not there is no error }
+procedure CopyXattrs(const Src, Dst: string; Follow: Boolean);
+var
+  Names: TStringArray;
+  I: Integer;
+begin
+  Names := nil;
+  try
+    Names := OsPosix.ListXattr(Src, Follow);
+  except
+    on E: EPyOSError do
+    begin
+      if (E.Errno <> ESysEOPNOTSUPP) and (E.Errno <> ESysENODATA) and
+        (E.Errno <> ESysEINVAL) then
+        raise OsErr(E.Errno, Src);
+      Exit;
+    end;
+  end;
+  for I := 0 to High(Names) do
+    try
+      OsPosix.SetXattr(Dst, Names[I],
+        OsPosix.GetXattr(Src, Names[I], Follow), 0, Follow);
+    except
+      on E: EPyOSError do
+        if (E.Errno <> ESysEPERM) and (E.Errno <> ESysEOPNOTSUPP) and
+          (E.Errno <> ESysENODATA) and (E.Errno <> ESysEINVAL) and
+          (E.Errno <> ESysEACCES) then
+          raise OsErr(E.Errno, Dst);
+    end;
+end;
+{$ENDIF}
+
 procedure CopyStat(const Src, Dst: string; FollowSymlinks: Boolean = True);
 var
   Follow: Boolean;
@@ -1518,7 +1552,10 @@ begin
   Follow := FollowSymlinks or not (PathIsLink(Src) and PathIsLink(Dst));
   OsStat(Src, Follow, St);
   OsUtimeNs(Dst, St.AtimeNs, St.MtimeNs, Follow);
-  { _copyxattr: extended attributes are not copied (see the header) }
+  {$IFDEF LINUX}
+  { before the chmod, as a file may be read-only after it }
+  CopyXattrs(Src, Dst, Follow);
+  {$ENDIF}
   {$IFDEF WINDOWS}
   if Follow then
     OsChmod(Dst, S_IMODE_(St.Mode))

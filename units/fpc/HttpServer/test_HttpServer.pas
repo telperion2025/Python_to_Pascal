@@ -44,6 +44,12 @@ type
   public
     function HandleExpect100: Boolean; override;
   end;
+
+  TCgi = class(TCGIHTTPRequestHandler)
+  protected
+    procedure InitAttributes; override;
+    procedure WriteError(const Text: string); override;
+  end;
   {$M-}
 
   TServeThread = class(TThrThread)
@@ -58,7 +64,7 @@ var
   Serving: TServeThread;
   Client: TPySocket;
   Tree: string;
-  OptP11, OptD10, OptFmt, OptReject: Boolean;
+  OptP11, OptD10, OptFmt, OptReject, OptNoFork: Boolean;
   OptTimeout: Double;
   SysVersionText: string;
 
@@ -357,6 +363,23 @@ begin
   Result := inherited HandleExpect100;
 end;
 
+procedure TCgi.InitAttributes;
+begin
+  inherited InitAttributes;
+  ApplyOptions(Self);
+  Directory := Tree;
+  if OptNoFork then
+  begin
+    HaveFork := False;
+    PythonExecutable := Tree + '/pythonw.exe';
+  end;
+end;
+
+procedure TCgi.WriteError(const Text: string);
+begin
+  Note(Text);
+end;
+
 procedure TServeThread.Run;
 begin
   Server.ServeForever(0.05);
@@ -407,6 +430,74 @@ begin
   OsSymlink(Tree + '/a.txt', Tree + '/links/to-a');
   OsSymlink(Tree + '/sub', Tree + '/links/to-sub');
   {$ENDIF}
+end;
+
+{ the scripts of the CGI server; those that are no .txt and no .py can be
+  run }
+procedure MakeScripts;
+
+  procedure PutScript(const Name, Text: string);
+  begin
+    PutFile(Name, Text);
+    if (ExtractFileExt(Name) <> '.txt') and
+      (ExtractFileExt(Name) <> '.py') then
+      Os.OsChmod(Tree + '/' + Name, &755);
+  end;
+
+begin
+  PutScript('cgi-bin/env.sh',
+    '#!/bin/sh'#10 +
+    'echo ''Content-Type: text/plain'''#10 +
+    'echo'#10 +
+    'echo "$# <$1> <$2>"'#10 +
+    'for v in GATEWAY_INTERFACE SERVER_SOFTWARE SERVER_PROTOCOL \'#10 +
+    '  REQUEST_METHOD PATH_INFO PATH_TRANSLATED SCRIPT_NAME QUERY_STRING REMOTE_HOST \'#10 +
+    '  REMOTE_ADDR AUTH_TYPE REMOTE_USER CONTENT_TYPE CONTENT_LENGTH \'#10 +
+    '  HTTP_REFERER HTTP_ACCEPT HTTP_USER_AGENT HTTP_COOKIE'#10 +
+    'do'#10 +
+    '  eval "echo \"$v=\${$v-unset}\""'#10 +
+    'done'#10);
+  PutScript('cgi-bin/body.sh',
+    '#!/bin/sh'#10 +
+    'echo'#10 +
+    'printf ''got <'''#10 +
+    'cat'#10 +
+    'printf ''>'''#10);
+  PutScript('cgi-bin/skip.sh',
+    '#!/bin/sh'#10 +
+    'echo'#10 +
+    'echo skipped'#10);
+  PutScript('cgi-bin/fail.sh',
+    '#!/bin/sh'#10 +
+    'echo'#10 +
+    'echo failing'#10 +
+    'exit 3'#10);
+  PutScript('cgi-bin/kill.sh',
+    '#!/bin/sh'#10 +
+    'kill -9 $$'#10);
+  PutScript('cgi-bin/err.sh',
+    '#!/bin/sh'#10 +
+    'echo'#10 +
+    'echo "it''s wrong" >&2'#10 +
+    'exit 200'#10);
+  PutScript('cgi-bin/bad',
+    'no script'#10);
+  PutScript('cgi-bin/hi.py',
+    'no matter'#10);
+  PutScript('cgi-bin/inner/x.sh',
+    '#!/bin/sh'#10 +
+    'echo'#10 +
+    'echo "inner $SCRIPT_NAME $PATH_INFO"'#10);
+  PutScript('htbin/y.sh',
+    '#!/bin/sh'#10 +
+    'echo'#10 +
+    'echo "htbin $*"'#10);
+  PutScript('cgi-bin/plain.txt',
+    'text'#10);
+  PutScript('python.exe',
+    '#!/bin/sh'#10 +
+    'echo'#10 +
+    'echo "python $*" | sed "s:${PATH_TRANSLATED%/}:<tree>:"'#10);
 end;
 
 procedure RemoveTree(const Dir: string);
@@ -468,6 +559,8 @@ begin
     end;
   end;
   Result := T;
+  if Tree <> '' then
+    Result := StringReplace(Result, Tree, '<tree>', [rfReplaceAll]);
   if SysVersionText <> '' then
     Result := StringReplace(Result, SysVersionText, '<sys>', [rfReplaceAll]);
 end;
@@ -551,6 +644,7 @@ begin
   OptD10 := False;
   OptFmt := False;
   OptReject := False;
+  OptNoFork := False;
   OptTimeout := 0;
   for O in SplitOn(Options, ',') do
     if O = 'p11' then
@@ -561,6 +655,8 @@ begin
       OptFmt := True
     else if O = 'reject' then
       OptReject := True
+    else if O = 'nofork' then
+      OptNoFork := True
     else if Copy(O, 1, 8) = 'timeout=' then
       OptTimeout := StrToFloat(Copy(O, 9, MaxInt));
   Threaded := Copy(Kind, 1, 7) = 'thread_';
@@ -570,6 +666,8 @@ begin
     Cls := TProbe
   else if Kind = 'plain' then
     Cls := TPlain
+  else if Kind = 'cgi' then
+    Cls := TCgi
   else
     Cls := TSimple;
   if Threaded then
@@ -629,6 +727,26 @@ begin
     Result := 'None';
 end;
 
+function DoCgi(const Verb, Text: string): string;
+var
+  Addr: TSockAddress;
+  H: TCGIHTTPRequestHandler;
+begin
+  Addr := SocketX.InetAddr('127.0.0.1', 0);
+  H := TCGIHTTPRequestHandler.Create(nil, Addr, nil);
+  try
+    if Verb = 'ispython' then
+      Exit(PyBool(H.IsPython(Text)));
+    H.Path := Text;
+    if H.IsCgi then
+      Result := 'True (' + R(H.CgiDir) + ', ' + R(H.CgiRest) + ')'
+    else
+      Result := 'False None';
+  finally
+    H.Free;
+  end;
+end;
+
 function Inner(const Verb: string; const A: TStringArray): string;
 var
   H: TSimpleHTTPRequestHandler;
@@ -664,6 +782,12 @@ begin
   end
   else if Verb = 'tree' then
     MakeTree
+  else if Verb = 'scripts' then
+    MakeScripts
+  else if Verb = 'collapse' then
+    Result := HttpServer.UrlCollapsePath(KitArg(A, 0, ''))
+  else if (Verb = 'iscgi') or (Verb = 'ispython') then
+    Result := DoCgi(Verb, KitArg(A, 0, ''))
   else if Verb = 'translate' then
   begin
     H := NewHandler;
@@ -719,6 +843,26 @@ begin
   Result := Tidy(TakeLog + Got);
 end;
 
+{$IFDEF WINDOWS}
+{ a script that the shell of Windows runs }
+procedure TestWindowsCgi;
+var
+  Answer, Shown: string;
+begin
+  PutFile('cgi-bin/hello.bat', '@echo off'#13#10'echo.'#13#10 +
+    'echo hello %REQUEST_METHOD% %PATH_INFO% %QUERY_STRING%'#13#10);
+  Step('serve', TStringArray.Create('cgi'));
+  Step('client', TStringArray.Create(
+    'GET /cgi-bin/hello.bat/x?a=b HTTP/1.0'#13#10#13#10));
+  Shown := Step('handle', nil);
+  Answer := Step('recv', nil);
+  Step('close', nil);
+  Check(Pos('hello GET /x a=b', Answer) > 0, 'a batch file: ' + Answer);
+  Check(Pos('CGI script exited OK', Shown) > 0,
+    'the log of a batch file: ' + Shown);
+end;
+{$ENDIF}
+
 begin
   PassCount := 0;
   FailCount := 0;
@@ -731,6 +875,9 @@ begin
   Mimetypes.MimetypesAddType('application/octet-stream', '.z');
 {$ENDIF}
   KitRun(STEPS, @Step, nil);
+{$IFDEF WINDOWS}
+  TestWindowsCgi;
+{$ENDIF}
   if Tree <> '' then
     RemoveTree(Tree);
   DoneCriticalSection(LogLock);

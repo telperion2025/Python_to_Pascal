@@ -275,6 +275,7 @@ begin
   end;
 end;
 
+{$PUSH}{$WARN SYMBOL_PLATFORM OFF}
 { all files and folders below Dir, with their paths from the source }
 procedure CollectEntries(const Dir: string;
   const Prefix: string;
@@ -283,7 +284,8 @@ var
   SR: TSearchRec;
   Full, Rel: string;
 begin
-  if FindFirst(Dir + '/*', faAnyFile, SR) <> 0 then
+  { also links to nothing, for which there is an error later }
+  if FindFirst(Dir + '/*', faAnyFile or faSymLink, SR) <> 0 then
     Exit;
   try
     repeat
@@ -291,15 +293,17 @@ begin
         Continue;
       Full := Dir + '/' + SR.Name;
       Rel := Prefix + SR.Name;
-      { folders are entries too, as with rglob }
+      { folders are entries too, as with rglob, which does not go into a
+        link to a folder }
       List.Add(Rel);
-      if (SR.Attr and faDirectory) <> 0 then
+      if (SR.Attr and (faDirectory or faSymLink)) = faDirectory then
         CollectEntries(Full, Rel + '/', List);
     until FindNext(SR) <> 0;
   finally
     FindClose(SR);
   end;
 end;
+{$POP}
 
 { the text of __main__.py that calls Main, which is "module:function" }
 function MainPyText(const Main: string;

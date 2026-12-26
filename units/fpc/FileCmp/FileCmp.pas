@@ -393,7 +393,10 @@ begin
   Result := nil;
   { all entries of the folder }
   Pattern := IncludeTrailingPathDelimiter(Dir) + '*';
-  Rc := FindFirst(Pattern, faAnyFile, SR);
+  { also a link to nothing, which faAnyFile leaves out }
+  {$PUSH}{$WARN SYMBOL_PLATFORM OFF}
+  Rc := FindFirst(Pattern, faAnyFile or faSymLink, SR);
+  {$POP}
   if Rc <> 0 then
     raise EFileCmpError.Create(Format(
       '[Errno 2] No such file or directory: ''%s''', [Dir]));

@@ -153,7 +153,8 @@ function TCompiler.IgnoreMode(Flags: Integer): Integer;
 begin
   if (Flags and RE_FLAG_IGNORECASE) = 0 then
     Result := LITMODE_NONE
-  else if (Flags and RE_FLAG_ASCII) <> 0 then
+  { a bytes pattern has neither of the two flags }
+  else if (Flags and RE_FLAG_UNICODE) = 0 then
     Result := LITMODE_ASCII
   else
     Result := LITMODE_UNI;
@@ -198,7 +199,7 @@ var
 begin
   FillChar(CS, SizeOf(CS), 0);
   CS.IgnoreCase := (Flags and RE_FLAG_IGNORECASE) <> 0;
-  CS.AsciiOnly := (Flags and RE_FLAG_ASCII) <> 0;
+  CS.AsciiOnly := (Flags and RE_FLAG_UNICODE) = 0;
   { the parser puts the mark for [^...] first }
   if (Length(Node.Items) > 0) and (Node.Items[0].Op = ReParser.OP_NEGATE) then
     CS.Negate := True;
@@ -410,7 +411,7 @@ begin
           ((Flags and RE_FLAG_MULTILINE) <> 0) then
           Prog.Code[High(Prog.Code)].X := AT_END_LINE;
         { Y tells \b which letters count }
-        if (Flags and RE_FLAG_ASCII) <> 0 then
+        if (Flags and RE_FLAG_UNICODE) = 0 then
           Prog.Code[High(Prog.Code)].Y := 1;
       end;
     { a|b|c: each split tries its branch, then the next one }

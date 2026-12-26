@@ -27,8 +27,13 @@ unit OsPath;
       system: they expand in a program that uses the PwdX unit (or PathLib,
       which uses it), which sets UserHomeHook. Without it the path is
       returned unchanged, as Python does without its pwd module.
-    - ismount/isjunction/samefile/sameopenfile/samestat/realpath are
-      not ported (need stat dev/ino + symlink resolution backends).
+    - samefile/sameopenfile/samestat and the other times of a file are in
+      the unit GenericPath, where Python has them too.
+    - RealPath of the Windows rules follows the links on Windows only;
+      elsewhere it is abspath(), as in Python. On Windows Python also reads
+      a link that leads nowhere by itself, to resolve the part before it;
+      here such a link stays in the result.
+    - An error of realpath(strict=True) is the EPyOSError of PyErrors.
     - Host queries decode with the host separator regardless of flavour.
     - expandvars treats an empty environment value as unset.
 
@@ -94,7 +99,15 @@ type
 
     { Host queries (host-decoded; SysUtils backend). }
     function Exists(const P: string): Boolean;
+    { True also for a link that leads nowhere }
     function Lexists(const P: string): Boolean;
+    function IsLink(const P: string): Boolean;
+    { a junction of Windows; False on other systems }
+    function IsJunction(const P: string): Boolean;
+    function IsMount(const P: string): Boolean;
+    { the path without links and dots; Strict raises an error for a file
+      that is not there and for links in a circle }
+    function RealPath(const P: string; Strict: Boolean = False): string;
     function IsFile(const P: string): Boolean;
     function IsDir(const P: string): Boolean;
     function GetSize(const P: string): Int64;
@@ -111,6 +124,10 @@ var
   UserHomeHook: TUserHomeHook = nil;
 
 implementation
+
+uses
+  Classes, PyErrors{$IFDEF UNIX}, BaseUnix{$ENDIF}
+  {$IFDEF WINDOWS}, Windows{$ENDIF};
 
 { used before they are written }
 function FilterEmpty(const A: array of string): TStringArray; forward;
@@ -289,7 +306,7 @@ end;
 {$ELSE}
 begin
   { Windows cannot tell an empty value from a missing one here }
-  Value := GetEnvironmentVariable(Name);
+  Value := SysUtils.GetEnvironmentVariable(Name);
   Result := Value <> '';
 end;
 {$ENDIF}
@@ -1205,10 +1222,361 @@ begin
   Result := FileExists(P) or DirectoryExists(P);
 end;
 
+{$IFDEF WINDOWS}
+const
+  OP_REPARSE_POINT = $400;
+  OP_TAG_SYMLINK = $A000000C;
+  OP_TAG_MOUNT_POINT = $A0000003;
+  { GetLastError values that the walk to the real path steps over }
+  OP_ALLOWED_ERRORS: array[0..14] of DWORD = (1, 2, 3, 5, 21, 32, 50, 53,
+    65, 67, 87, 123, 161, 1920, 1921);
+
+function OP_GetFileAttributesW(FileName: PWideChar): DWORD;
+  stdcall; external 'kernel32.dll' name 'GetFileAttributesW';
+function OP_FindFirstFileW(FileName: PWideChar;
+  out FD: WIN32_FIND_DATAW): THandle;
+  stdcall; external 'kernel32.dll' name 'FindFirstFileW';
+function OP_GetFinalPathNameByHandleW(H: THandle; Buf: PWideChar;
+  Size, Flags: DWORD): DWORD;
+  stdcall; external 'kernel32.dll' name 'GetFinalPathNameByHandleW';
+function OP_GetVolumePathNameW(FileName, Buf: PWideChar;
+  Size: DWORD): LongBool;
+  stdcall; external 'kernel32.dll' name 'GetVolumePathNameW';
+
+{ the kind of a link, or 0 for all else }
+function ReparseTag(const P: string): DWORD;
+var
+  FD: WIN32_FIND_DATAW;
+  H: THandle;
+  Attr: DWORD;
+  Name: UnicodeString;
+begin
+  Name := UnicodeString(P);
+  Attr := OP_GetFileAttributesW(PWideChar(Name));
+  if (Attr = DWORD($FFFFFFFF)) or ((Attr and OP_REPARSE_POINT) = 0) then
+    Exit(0);
+  { FindFirstFile takes no separator at the end }
+  while (Length(Name) > 1) and (Name[Length(Name)] in ['\', '/']) do
+    SetLength(Name, Length(Name) - 1);
+  H := OP_FindFirstFileW(PWideChar(Name), FD);
+  if H = INVALID_HANDLE_VALUE then
+    Exit(0);
+  Windows.FindClose(H);
+  Result := FD.dwReserved0;
+end;
+
 function TPathLib.Lexists(const P: string): Boolean;
 begin
-  { Approximation: broken symlinks report False on this backend. }
-  Result := Exists(P);
+  Result := OP_GetFileAttributesW(PWideChar(UnicodeString(P))) <>
+    DWORD($FFFFFFFF);
+end;
+
+function TPathLib.IsLink(const P: string): Boolean;
+begin
+  Result := ReparseTag(P) = OP_TAG_SYMLINK;
+end;
+
+function TPathLib.IsJunction(const P: string): Boolean;
+begin
+  Result := ReparseTag(P) = OP_TAG_MOUNT_POINT;
+end;
+{$ELSE}
+function TPathLib.Lexists(const P: string): Boolean;
+var
+  St: BaseUnix.Stat;
+begin
+  Result := FpLstat(P, St) = 0;
+end;
+
+function TPathLib.IsLink(const P: string): Boolean;
+var
+  St: BaseUnix.Stat;
+begin
+  Result := (FpLstat(P, St) = 0) and FpS_ISLNK(St.st_mode);
+end;
+
+function TPathLib.IsJunction(const P: string): Boolean;
+begin
+  Result := False;
+end;
+{$ENDIF}
+
+{ repr() of a path for a message }
+function PathRepr(const P: string): string;
+var
+  Quote: Char;
+begin
+  Quote := '''';
+  if (Pos('''', P) > 0) and (Pos('"', P) = 0) then
+    Quote := '"';
+  Result := StringReplace(P, '\', '\\', [rfReplaceAll]);
+  if Quote = '''' then
+    Result := StringReplace(Result, '''', '\''', [rfReplaceAll]);
+  Result := Quote + Result + Quote;
+end;
+
+{ _joinrealpath: Path is without links already, Rest is to be added. Ok is
+  False for a circle of links. Seen has each link with its place, or with
+  #0 while that is not known }
+function JoinRealPath(Lib: TPathLib; Path, Rest: string; Strict: Boolean;
+  Seen: TStringList; out Ok: Boolean): string;
+var
+  Name, NewPath, Target: string;
+  P, I: Integer;
+  Pair: TStringPair;
+  Link: Boolean;
+begin
+  Ok := True;
+  if Lib.IsAbs(Rest) then
+  begin
+    { start again from the root }
+    Rest := Copy(Rest, 2, MaxInt);
+    Path := '/';
+  end;
+  while Rest <> '' do
+  begin
+    { take the next part }
+    P := Pos('/', Rest);
+    if P = 0 then
+      P := Length(Rest) + 1;
+    Name := Copy(Rest, 1, P - 1);
+    Rest := Copy(Rest, P + 1, MaxInt);
+    if (Name = '') or (Name = '.') then
+      Continue;
+    if Name = '..' then
+    begin
+      if Path = '' then
+        Path := '..'
+      else
+      begin
+        Pair := Lib.Split(Path);
+        Path := Pair.Head;
+        { there was nothing to go up from, so both stay }
+        if Pair.Tail = '..' then
+          Path := Lib.Join([Path, '..', '..']);
+      end;
+      Continue;
+    end;
+    NewPath := Lib.Join([Path, Name]);
+    Link := Lib.IsLink(NewPath);
+    { DOWNPORT: raise -> error code }
+    {$IFDEF UNIX}
+    if Strict and not Link and not Lib.Lexists(NewPath) then
+      raise PyErrors.PyOSError(FpGetErrno, PathRepr(NewPath));
+    {$ENDIF}
+    if not Link then
+    begin
+      Path := NewPath;
+      Continue;
+    end;
+    I := Seen.IndexOfName(NewPath);
+    if I >= 0 then
+    begin
+      Path := Seen.ValueFromIndex[I];
+      if Path <> #0 then
+        Continue;
+      { it leads to itself }
+      if Strict then
+        raise PyErrors.PyOSError({$IFDEF UNIX}ESysELOOP{$ELSE}40{$ENDIF},
+          PathRepr(NewPath));
+      Ok := False;
+      Exit(Lib.Join([NewPath, Rest]));
+    end;
+    I := Seen.Add(NewPath + Seen.NameValueSeparator + #0);
+    Target := '';
+    {$IFDEF UNIX}
+    Target := FpReadLink(NewPath);
+    {$ENDIF}
+    { what the link holds can be a path with links again }
+    Path := JoinRealPath(Lib, Path, Target, Strict, Seen, Ok);
+    if not Ok then
+      Exit(Lib.Join([Path, Rest]));
+    Seen[I] := NewPath + Seen.NameValueSeparator + Path;
+  end;
+  Result := Path;
+end;
+
+{$IFDEF WINDOWS}
+{ nt._getfinalpathname; False with the Windows error }
+function FinalPathName(const P: string; out Final: string;
+  out Err: DWORD): Boolean;
+var
+  H: THandle;
+  Buf: UnicodeString;
+  Len: DWORD;
+begin
+  Final := '';
+  Err := 0;
+  { FILE_FLAG_BACKUP_SEMANTICS is needed to open a directory }
+  H := CreateFileW(PWideChar(UnicodeString(P)), 0, 0, nil, OPEN_EXISTING,
+    $02000000, 0);
+  if H = INVALID_HANDLE_VALUE then
+  begin
+    Err := GetLastError;
+    Exit(False);
+  end;
+  try
+    Buf := '';
+    SetLength(Buf, 32768);
+    Len := OP_GetFinalPathNameByHandleW(H, PWideChar(Buf), Length(Buf), 0);
+    Result := (Len > 0) and (Len < DWORD(Length(Buf)));
+    if Result then
+    begin
+      SetLength(Buf, Len);
+      Final := string(Buf);
+    end
+    else
+      Err := GetLastError;
+  finally
+    CloseHandle(H);
+  end;
+end;
+
+{ _getfinalpathname_nonstrict: as much of the path as there is }
+function FinalPathNonStrict(Lib: TPathLib; Path: string): string;
+var
+  Tail, Final: string;
+  Pair: TStringPair;
+  Err: DWORD;
+  I: Integer;
+  Allowed: Boolean;
+begin
+  Tail := '';
+  while Path <> '' do
+  begin
+    if FinalPathName(Path, Final, Err) then
+    begin
+      if Tail = '' then
+        Exit(Final);
+      Exit(Lib.Join([Final, Tail]));
+    end;
+    Allowed := False;
+    for I := 0 to High(OP_ALLOWED_ERRORS) do
+      Allowed := Allowed or (OP_ALLOWED_ERRORS[I] = Err);
+    if not Allowed then
+      raise PyErrors.PyWindowsError(Err, PathRepr(Path));
+    Pair := Lib.Split(Path);
+    Path := Pair.Head;
+    if (Path <> '') and (Pair.Tail = '') then
+      Exit(Path + Tail);
+    if Tail = '' then
+      Tail := Pair.Tail
+    else
+      Tail := Lib.Join([Pair.Tail, Tail]);
+  end;
+  Result := Tail;
+end;
+
+{ ntpath.realpath }
+function WinRealPath(Lib: TPathLib; const FileName: string;
+  Strict: Boolean): string;
+const
+  PREFIX = '\\?\';
+  UNC_PREFIX = '\\?\UNC\';
+var
+  Path, Short, Again: string;
+  Err, FirstErr: DWORD;
+  HadPrefix: Boolean;
+begin
+  Path := Lib.NormPath(FileName);
+  if Lib.NormCase(Path) = 'nul' then
+    Exit('\\.\NUL');
+  HadPrefix := Copy(Path, 1, 4) = PREFIX;
+  if not HadPrefix and not Lib.IsAbs(Path) then
+    Path := Lib.Join([GetCurrentDir, Path]);
+  Again := Path;
+  FirstErr := 0;
+  if not FinalPathName(Again, Path, FirstErr) then
+  begin
+    if Strict then
+      raise PyErrors.PyWindowsError(FirstErr, PathRepr(Again));
+    Path := FinalPathNonStrict(Lib, Again);
+  end;
+  if HadPrefix or (Copy(Path, 1, 4) <> PREFIX) then
+    Exit(Path);
+  if Copy(Path, 1, 8) = UNC_PREFIX then
+    Short := '\\' + Copy(Path, 9, MaxInt)
+  else
+    Short := Copy(Path, 5, MaxInt);
+  { the path without the prefix must lead to the same place }
+  if FinalPathName(Short, Again, Err) then
+  begin
+    if Again = Path then
+      Path := Short;
+  end
+  else if Err = FirstErr then
+    Path := Short;
+  Result := Path;
+end;
+{$ENDIF}
+
+function TPathLib.RealPath(const P: string; Strict: Boolean): string;
+var
+  Seen: TStringList;
+  Ok: Boolean;
+begin
+  if FFlavor = pfNt then
+  begin
+    {$IFDEF WINDOWS}
+    Exit(WinRealPath(Self, P, Strict));
+    {$ELSE}
+    Exit(AbsPath(P));
+    {$ENDIF}
+  end;
+  Seen := TStringList.Create;
+  try
+    Seen.NameValueSeparator := #1;
+    Seen.CaseSensitive := True;
+    Result := JoinRealPath(Self, '', P, Strict, Seen, Ok);
+  finally
+    Seen.Free;
+  end;
+  Result := AbsPath(Result);
+end;
+
+function TPathLib.IsMount(const P: string): Boolean;
+var
+  Full: string;
+  Parts: TStringTriple;
+  {$IFDEF UNIX}
+  S1, S2: BaseUnix.Stat;
+  {$ENDIF}
+  {$IFDEF WINDOWS}
+  Buf: UnicodeString;
+  {$ENDIF}
+begin
+  if FFlavor = pfNt then
+  begin
+    { a drive root, the root of a share, or a mounted volume }
+    Full := AbsPath(P);
+    Parts := SplitRoot(Full);
+    if (Parts.Drive <> '') and IsSepCh(Parts.Drive[1]) then
+      Exit(Parts.Tail = '');
+    if (Parts.Root <> '') and (Parts.Tail = '') then
+      Exit(True);
+    Result := False;
+    {$IFDEF WINDOWS}
+    Buf := '';
+    SetLength(Buf, 32768);
+    if not OP_GetVolumePathNameW(PWideChar(UnicodeString(Full)),
+      PWideChar(Buf), Length(Buf)) then
+      raise PyErrors.PyWindowsError(GetLastError, PathRepr(Full));
+    Result := SameText(ExcludeTrailingPathDelimiter(Full),
+      ExcludeTrailingPathDelimiter(string(PWideChar(Buf))));
+    {$ENDIF}
+    Exit;
+  end;
+  Result := False;
+  {$IFDEF UNIX}
+  { a link is never a mount point }
+  if (FpLstat(P, S1) <> 0) or FpS_ISLNK(S1.st_mode) then
+    Exit;
+  Full := RealPath(Join([P, '..']));
+  if FpLstat(Full, S2) <> 0 then
+    Exit;
+  { another disk than the directory above, or the root }
+  Result := (S1.st_dev <> S2.st_dev) or (S1.st_ino = S2.st_ino);
+  {$ENDIF}
 end;
 
 function TPathLib.IsFile(const P: string): Boolean;
@@ -1230,7 +1598,7 @@ begin
   try
     Result := SR.Size;
   finally
-    FindClose(SR);
+    SysUtils.FindClose(SR);
   end;
 end;
 
