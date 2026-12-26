@@ -47,8 +47,9 @@ unit Sysconfig;
     are resolved through lstat/readlink on a UNIX host; elsewhere no
     component is a link); the nt flavour is ntpath's abspath fallback
     over ScGetCwdHook, as on a host without nt._getfinalpathname.
-  - posixpath.expanduser without HOME and '~user' forms need the pwd
-    module; both return the path unchanged here.
+  - posixpath.expanduser without HOME and '~user' forms need the users of
+    the system: they expand in a program that uses the PwdX unit, and are
+    returned unchanged without it (as in OsPath).
   - str.format (used by _subst_vars) supports field names, the !r !s !a
     conversions and the fill/align/sign/zero/width/grouping/precision
     format spec for str and int with types '', 's' and 'd'; positional
@@ -742,9 +743,15 @@ begin
     Inc(I);
   { I is the index of the separator, or Length+1 }
   if I <> 2 then
-    Exit(Path);   { ~user: pwd module not ported }
-  if not EnvGet('HOME', UserHome) then
-    Exit(Path);   { pwd fallback not ported }
+  begin
+    if not (Assigned(OsPath.UserHomeHook) and
+      OsPath.UserHomeHook(Copy(Path, 2, I - 2), UserHome)) then
+      Exit(Path);
+  end
+  else if not EnvGet('HOME', UserHome) then
+    if not (Assigned(OsPath.UserHomeHook) and
+      OsPath.UserHomeHook('', UserHome)) then
+      Exit(Path);
   UserHome := PyRStripChars(UserHome, '/');
   Result := UserHome + Copy(Path, I, MaxInt);
   if Result = '' then

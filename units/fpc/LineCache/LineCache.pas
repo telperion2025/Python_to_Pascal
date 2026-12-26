@@ -67,6 +67,7 @@ uses
 type
   TEntry = class
     { a lazy entry has only these two }
+    { nil once the text has been read }
     Loader: TSourceLoader;
     Name: string;
     Size, MTime: Int64;           { MTime is -1 for a loader's text }
@@ -92,9 +93,11 @@ begin
   Size := 0;
   MTime := 0;
   Result := (Pos(#0, FileName) = 0) and
+    { on Linux a name with #0 would end too early }
     (FpStat(RawByteString(FileName), S) = 0);
   if Result then
   begin
+    { in nanoseconds, as whole seconds are too coarse }
     Size := S.st_size;
     MTime := Int64(S.st_mtime) * 1000000000 + Int64(S.st_mtime_nsec);
   end;
@@ -106,10 +109,13 @@ begin
   Size := 0;
   MTime := 0;
   Result := (Pos(#0, FileName) = 0) and GetFileAttributesExW(
+    { the wide call takes all letters }
     PWideChar(UTF8Decode(FileName)), GetFileExInfoStandard, @D);
   if Result then
   begin
+    { two halves of 32 bits each }
     Size := (Int64(D.nFileSizeHigh) shl 32) or D.nFileSizeLow;
+    { in steps of 100 nanoseconds; only compared, never shown }
     MTime := (Int64(D.ftLastWriteTime.dwHighDateTime) shl 32) or
       D.ftLastWriteTime.dwLowDateTime;
   end;
@@ -126,6 +132,7 @@ procedure Store(const FileName: string; Entry: TEntry);
 var
   I: Integer;
 begin
+  { a name is in the list only once }
   if Cache.Find(FileName, I) then
     DropEntry(I);
   Cache.AddObject(FileName, Entry);
@@ -141,12 +148,14 @@ begin
   { only care about the first 12 characters }
   E := StringReplace(LowerCase(Copy(Encoding, 1, 12)), '_', '-',
     [rfReplaceAll]);
+  { utf-8-unix and the like are the same as utf-8 }
   if (E = 'utf-8') or (Pos('utf-8-', E) = 1) then
     Exit('utf-8');
   if (E = 'latin-1') or (E = 'iso-8859-1') or (E = 'iso-latin-1') or
     (Pos('latin-1-', E) = 1) or (Pos('iso-8859-1-', E) = 1) or
     (Pos('iso-latin-1-', E) = 1) then
     Exit('iso-8859-1');
+  { other names stay as they are }
   Result := Encoding;
 end;
 
@@ -161,6 +170,7 @@ var
     P: Integer;
   begin
     P := Pos(#10, Rest);
+    { the last line may have no line end }
     if P = 0 then
       P := Length(Rest);
     Result := Copy(Rest, 1, P);
@@ -192,6 +202,7 @@ var
         Fail('invalid or missing encoding declaration', ' for ', '');
     end;
     Result := '';
+    { the comment may stand after blanks, nothing else }
     M := ReMatch('^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)', Line, RE_ASCII);
     if M = nil then
       Exit;
@@ -204,10 +215,12 @@ var
         { this behaviour mimics the Python interpreter }
         Fail('unknown encoding', ' for ', ': ' + Result);
     end;
+    { the mark at the start already says UTF-8, so both must agree }
     if Bom then
     begin
       if Result <> 'utf-8' then
         Fail('encoding problem', ' for ', ': utf-8');
+      { this codec drops the mark }
       Result := Result + '-sig';
     end;
   end;
@@ -225,6 +238,7 @@ var
 
 begin
   Rest := Data;
+  { the mark of UTF-8 at the start of a file }
   Bom := Copy(Rest, 1, 3) = #$EF#$BB#$BF;
   if Bom then
     Delete(Rest, 1, 3);
@@ -232,6 +246,7 @@ begin
   Result := '';
   if First <> '' then
     Result := FindCookie(First);
+  { the second line counts only when the first has no code }
   if (Result = '') and (First <> '') and IsBlank(First) then
   begin
     Second := TakeLine;
@@ -251,6 +266,7 @@ procedure ClearCache;
 begin
   EnterCriticalSection(Lock);
   try
+    { from the end, so that nothing has to move }
     while Cache.Count > 0 do
       DropEntry(Cache.Count - 1);
   finally
@@ -272,6 +288,7 @@ var
   Lines: TStringArray;
 begin
   Lines := GetLines(FileName);
+  { no error for a wrong number, as in Python }
   if (LineNo >= 1) and (LineNo <= Length(Lines)) then
     Result := Lines[LineNo - 1]
   else
@@ -284,7 +301,9 @@ var
 begin
   EnterCriticalSection(Lock);
   try
+    { the text is there already }
     if Cache.Find(FileName, I) and
+      { a lazy entry has no lines yet, so it is loaded below }
       (TEntry(Cache.Objects[I]).Loader = nil) then
       Exit(TEntry(Cache.Objects[I]).Lines);
     Result := UpdateCache(FileName);
@@ -301,6 +320,7 @@ var
 begin
   EnterCriticalSection(Lock);
   try
+    { it is not in the cache, so it cannot be old }
     if not Cache.Find(FileName, I) then
       Exit;
     Entry := TEntry(Cache.Objects[I]);
@@ -308,6 +328,7 @@ begin
       loader }
     if (Entry.Loader <> nil) or (Entry.MTime = -1) then
       Exit;
+    { the file is gone or was changed }
     if not Stat(Entry.FullName, Size, MTime) or (Size <> Entry.Size) or
       (MTime <> Entry.MTime) then
       DropEntry(I);
@@ -321,6 +342,7 @@ var
   Names: TStringArray;
   I: Integer;
 begin
+  { take the names first, as the list gets shorter while checking }
   Names := nil;
   EnterCriticalSection(Lock);
   try
@@ -343,6 +365,7 @@ end;
 
 function IsAbsolute(const FileName: string): Boolean;
 begin
+  { the caller has made sure that the name is not empty }
   Result := FileName[1] in AllowDirectorySeparators;
   {$IFDEF WINDOWS}
   Result := Result or (Copy(FileName, 2, 1) = ':');
@@ -368,13 +391,16 @@ begin
           Len := 1;
       #10..#12, #28..#30: Len := 1;
       #$C2:
+        { U+0085, the next line sign }
         if Copy(S, I, 2) = #$C2#$85 then
           Len := 2;
       #$E2:
+        { U+2028 and U+2029, line and paragraph separator }
         if (Copy(S, I, 3) = #$E2#$80#$A8) or (Copy(S, I, 3) = #$E2#$80#$A9)
         then
           Len := 3;
     end;
+    { no line end here }
     if Len = 0 then
     begin
       Inc(I);
@@ -385,6 +411,7 @@ begin
     Inc(I, Len);
     Start := I;
   end;
+  { the last line gets a line end too }
   if Start <= Length(S) then
   begin
     SetLength(Result, Length(Result) + 1);
@@ -409,8 +436,10 @@ begin
   try
     try
       Raw := OpenBinary(FullName, 'rb');
+      { the first two lines are enough to find the encoding }
       Head := BytesToRaw(Raw.ReadLine);
       Head := Head + BytesToRaw(Raw.ReadLine);
+      { read the same lines again, as text }
       Raw.Seek(0);
       Text := TTextIOWrapper.Create(Raw, DetectEncoding(Head, FullName));
       { which owns it now }
@@ -419,6 +448,7 @@ begin
       Line := Text.ReadLine;
       while Line <> '' do
       begin
+        { grow in big steps }
         if N = Length(Lines) then
           SetLength(Lines, 2 * N + 64);
         Lines[N] := Line;
@@ -435,6 +465,7 @@ begin
     Text.Free;
     Raw.Free;
   end;
+  { the last line may lack its line end }
   if Result and (Lines <> nil) and
     (Lines[High(Lines)][Length(Lines[High(Lines)])] <> #10) then
     Lines[High(Lines)] := Lines[High(Lines)] + #10;
@@ -451,12 +482,14 @@ begin
   Result := nil;
   EnterCriticalSection(Lock);
   try
+    { an old text is thrown away, but a lazy entry is still needed }
     if Cache.Find(FileName, I) and (TEntry(Cache.Objects[I]).Loader = nil)
     then
       DropEntry(I);
     if not IsFileName(FileName) then
       Exit;
     FullName := FileName;
+    { no file with this name as it stands }
     if not Stat(FullName, Size, MTime) then
     begin
       { Realise a lazy loader based lookup if there is one }
@@ -469,14 +502,17 @@ begin
         except
           on E: EPyError do
             if (E is EPyImportError) or (E is EPyOSError) then
+              { a mark that is no text: go on with the search path }
               Data := #0
             else
               raise;
         end;
         if Found then
         begin
+          { from now on it is a normal entry }
           Entry.Loader := nil;
           Entry.Size := Length(Data);
+          { the loader has no time, so the entry never gets old }
           Entry.MTime := -1;
           Entry.Lines := SplitLines(Data);
           Entry.FullName := FullName;
@@ -495,6 +531,7 @@ begin
       begin
         FullName := FileName;
         if Dir <> '' then
+          { an empty entry stands for the current folder }
           FullName := IncludeTrailingPathDelimiter(Dir) + FileName;
         Found := Stat(FullName, Size, MTime);
         if Found then
@@ -503,6 +540,7 @@ begin
       if not Found then
         Exit;
     end;
+    { an unreadable file is not stored }
     if not ReadSource(FullName, Result) then
       Exit;
     Entry := TEntry.Create;
@@ -524,6 +562,7 @@ var
 begin
   EnterCriticalSection(Lock);
   try
+    { an entry with its text needs no loader }
     if Cache.Find(FileName, I) then
       Exit(TEntry(Cache.Objects[I]).Loader <> nil);
     Result := IsFileName(FileName) and (Name <> '') and (Loader <> nil);
@@ -538,12 +577,14 @@ begin
   end;
 end;
 
+{ the lock can be taken again by the same thread }
 initialization
   InitCriticalSection(Lock);
   Cache := TStringList.Create;
   Cache.CaseSensitive := True;
   Cache.UseLocale := False;
   Cache.Sorted := True;
+  { one empty entry: the current folder }
   SetLength(SearchPath, 1);
 
 finalization

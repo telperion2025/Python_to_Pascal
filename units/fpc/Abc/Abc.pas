@@ -134,8 +134,11 @@ uses
   Json;
 
 var
+  { goes up with every registration, so that old negative answers are not
+    trusted any more }
   { ABCMeta._abc_invalidation_counter }
   InvalidationCounter: Int64 = 0;
+  { how deep the checks call each other; more than 0 while one is running }
   CheckDepth: Integer = 0;
 
 function AbcInCheck: Boolean;
@@ -153,6 +156,7 @@ begin
   Result := (O <> nil) and (O.Kind = okClass);
 end;
 
+{ whether the class was made by ABCMeta or by a metaclass derived from it }
 function IsABC(Cls: TPyObj): Boolean;
 var
   Mro: TPyObjArray;
@@ -175,11 +179,13 @@ end;
 { _abc_init: the registry and the caches }
 procedure AbcInit(Cls: TPyObj);
 begin
+  { only once for each class }
   if Cls.AbcReady then
     Exit;
   Cls.AbcRegistry := nil;
   Cls.AbcCache := nil;
   Cls.AbcNegativeCache := nil;
+  { the negative cache is empty, but it is up to date }
   Cls.AbcNegativeCacheVersion := InvalidationCounter;
   Cls.AbcReady := True;
 end;
@@ -201,6 +207,7 @@ begin
     { This would create a cycle, which is bad for the algorithm below }
     raise EPyRuntimeError.Create('Refusing to create an inheritance cycle');
   AbcInit(Cls);
+  { a class is registered once only }
   if not InObjs(Cls.AbcRegistry, Subclass) then
     AddObj(Cls.AbcRegistry, Subclass);
   Inc(InvalidationCounter);  { Invalidate negative cache }
@@ -209,11 +216,13 @@ end;
 
 { __instancecheck__ with instance.__class__ = type(instance) = Subclass }
 function InstanceCheckOfType(Cls, Subclass: TPyObj): Boolean;
+{ the answers of earlier checks come first, because a check can take long }
 begin
   AbcInit(Cls);
   { Inline the cache checking }
   if InObjs(Cls.AbcCache, Subclass) then
     Exit(True);
+  { a negative answer only counts when nothing was registered since then }
   if (Cls.AbcNegativeCacheVersion = InvalidationCounter) and
     InObjs(Cls.AbcNegativeCache, Subclass) then
     Exit(False);
@@ -235,6 +244,7 @@ begin
   { object.__subclasshook__ answers NotImplemented }
   if (Hook = nil) or (Hook.Kind = okBuiltin) then
     Exit(nil);
+  { only functions written in Pascal can be called here }
   if not PyIsNative(Hook) then
     raise EPyObjectsError.CreateFmt('the model cannot call %s',
       [PyRepr(Hook)]);
@@ -243,6 +253,7 @@ end;
 
 function SubclassCheck(Cls, Subclass: TPyObj): Boolean; forward;
 
+{ count the check, also when it raises an exception }
 function AbcSubclassCheck(Cls, Subclass: TPyObj): Boolean;
 begin
   Inc(CheckDepth);
@@ -263,6 +274,7 @@ begin
     raise TypeErr('issubclass() arg 1 must be a class');
   AbcInit(Cls);
   { Check cache }
+  { a positive answer stays true for ever }
   if InObjs(Cls.AbcCache, Subclass) then
     Exit(True);
   { Check negative cache; may have to invalidate }
@@ -278,6 +290,7 @@ begin
   Ok := SubclassHook(Cls, Subclass);
   if Ok <> nil then
   begin
+    { the hook answered, but not with True or False }
     if (Ok.Kind <> okData) or (Ok.Value.Kind <> jkBool) then
       raise EPyObjectsError.Create('__subclasshook__ must return a bool ' +
         'or NotImplemented');
@@ -295,6 +308,7 @@ begin
     Exit(True);
   end;
   { Check if it's a subclass of a registered class (recursive) }
+  { a copy, because the calls below can change the list }
   Items := Copy(Cls.AbcRegistry);
   for I := 0 to High(Items) do
     if PyIsSubclass(Subclass, Items[I]) then
@@ -311,6 +325,7 @@ begin
       Exit(True);
     end;
   { No dice; update negative cache }
+  { remember that too; the next registration makes it invalid }
   AddObj(Cls.AbcNegativeCache, Subclass);
   Result := False;
 end;
@@ -343,6 +358,7 @@ begin
   for I := 0 to High(Bases) do
     if Bases[I].HasAbstractMethods then
       for J := 0 to High(Bases[I].AbstractMethods) do
+        { the name may be implemented now, or still be abstract }
         if PyIsAbstract(PyGetAttrDef(Cls, Bases[I].AbstractMethods[J],
           nil)) and not InStrs(Abstracts, Bases[I].AbstractMethods[J]) then
           AddStr(Abstracts, Bases[I].AbstractMethods[J]);
@@ -359,10 +375,12 @@ function AbcAbstractMethods(Cls: TPyObj): TStringArray;
 var
   I, J: Integer;
   T: string;
+{ nothing to do for a class without abstract methods }
 begin
   if not IsType(Cls) or not Cls.HasAbstractMethods then
     raise EPyAttributeError.Create('__abstractmethods__');
   Result := Copy(Cls.AbstractMethods);
+  { sorted by name, because Python keeps them in a set without an order }
   for I := 1 to High(Result) do
   begin
     T := Result[I];
@@ -381,10 +399,12 @@ var
   Globals, F, CM: TPyObj;
 begin
   Globals := PyModule(Cls.ModuleName);
+  { a module that is not known: the builtins do as well }
   if Globals = nil then
     Globals := PyBuiltins;
   F := PyMakeNative('def __subclasshook__(cls, C):' + #10 + '    pass' +
     #10, Globals, Cls.QualName + '.', Hook);
+  { a hook is a class method, so it gets the class as its first argument }
   CM := NewObj(okClassMethod);
   CM.Func := F;
   NsSet(Cls.Dict, '__subclasshook__', CM);
@@ -442,6 +462,7 @@ begin
         (Mro[I].Name = 'ABCMeta')));
 end;
 
+{ only the boolean True counts here }
 function Truth(O: TPyObj): Boolean;
 begin
   Result := (O.Kind = okData) and (O.Value.Kind = jkBool) and
@@ -455,6 +476,7 @@ var
   F: TPyObj;
   I: Integer;
 begin
+  { the quick answer, before anything is called }
   if PyTypeOf(Obj) = ClassInfo then
     Exit(True);
   if ClassInfo.Kind = okTuple then
@@ -464,6 +486,7 @@ begin
         Exit(True);
     Exit(False);
   end;
+  { the metaclass has its own check }
   if MetaCheck(ClassInfo, '__instancecheck__', F) then
     Exit(Truth(PyCall(F, TPyObjArray.Create(ClassInfo, Obj),
       Default(TPyNamespace))));
@@ -485,6 +508,7 @@ begin
   if MetaCheck(ClassInfo, '__subclasscheck__', F) then
     Exit(Truth(PyCall(F, TPyObjArray.Create(ClassInfo, Cls),
       Default(TPyNamespace))));
+  { an abstract base class asks its registry and its caches }
   if IsABC(ClassInfo) then
     Exit(AbcSubclassCheck(ClassInfo, Cls));
   if not IsType(Cls) then
@@ -499,6 +523,7 @@ end;
 
 function ArgCount(const Args: TPyObjArray; N: Integer;
   const Name: string): Boolean;
+{ with the words of Python for a wrong number of arguments }
 begin
   if Length(Args) <> N then
     raise TypeErr(Format('%s() takes %d positional arguments but %d were ' +
@@ -557,6 +582,8 @@ begin
   Result := AbcUpdateAbstractMethods(Args[0]);
 end;
 
+{ the signature and the docstring are given as Python source, so that inspect
+  shows the same as for the real module }
 procedure RegisterNatives;
 const
   NL = #10;
@@ -615,18 +642,22 @@ end;
 
 { ---- the Pascal classes in the model ---- }
 
+{ a Pascal class and its object in the model }
 type
   TClassRow = record
     C: TClass;
     O: TPyObj;
   end;
 
+  { a Pascal class that has a Python class of its own, and the function that
+    finds it }
   TBindRow = record
     C: TClass;
     Resolve: TAbcClassResolver;
   end;
 
 var
+  { every class gets its object only once, so that the caches work }
   ClassRows: array of TClassRow;
   ClassRowsGeneration: Integer = -1;
   BindRows: array of TBindRow;
@@ -645,9 +676,11 @@ var
 begin
   if C = nil then
     Exit(PyNone);
+  { makes sure that the model exists }
   PyBuiltins;
   if C = TObject then
     Exit(PyObjectClass);
+  { the model was built anew: the old objects do not belong to it }
   if ClassRowsGeneration <> PyObjectsGeneration then
   begin
     ClassRows := nil;
@@ -656,6 +689,7 @@ begin
   for I := 0 to High(ClassRows) do
     if ClassRows[I].C = C then
       Exit(ClassRows[I].O);
+  { a class with a counterpart in Python }
   for I := 0 to High(BindRows) do
     if BindRows[I].C = C then
     begin
@@ -665,12 +699,16 @@ begin
       ClassRows[High(ClassRows)].O := Result;
       Exit;
     end;
+  { any other class: its parent first, then an object with the same name and
+    module }
   Base := AbcClassOf(C.ClassParent);
   Result := NewObj(okClass);
   Result.Name := C.ClassName;
   Result.QualName := C.ClassName;
   Result.ModuleName := C.UnitName;
   Result.Bases := TPyObjArray.Create(Base);
+  { all of them are treated as abstract base classes, so that every one can
+    register others }
   Result.MetaClass := PyGetAttr(PyModule('abc'), 'ABCMeta');
   Result.HasAbstractMethods := True;
   SetLength(ClassRows, Length(ClassRows) + 1);
@@ -696,6 +734,7 @@ end;
 
 function ABCIsInstance(Obj: TObject; Base: TClass): Boolean;
 begin
+  { nil stands for None }
   if Obj = nil then
     Exit(PyIsInstance(PyNone, AbcClassOf(Base)));
   Result := IsInstanceOfType(AbcClassOf(Obj.ClassType), AbcClassOf(Base));

@@ -100,8 +100,10 @@ begin
     if W <> nil then
       Weight := W[I];
     Exponent := -2.0 * LogDev[I];
+    { beyond this the exponential or the square would overflow }
     if (Abs(Exponent) > 600.0) or (Abs(Y[I] - Mean[I]) > 1e100) then
       Exit(MathX.Inf);
+    { the negative logarithm of the normal density }
     Sum := Sum + Weight * (0.5 * Sqr(Y[I] - Mean[I]) * Exp(Exponent) +
       LogDev[I] + cHalfLog2Pi);
     Total := Total + Weight;
@@ -124,6 +126,7 @@ begin
   SetLength(Logs, Length(Y));
   for I := 0 to High(Y) do
   begin
+    { also refuses NaN }
     if not (Deviation[I] > 0.0) then
       raise EMlError.Create('a deviation must be above 0');
     Logs[I] := Ln(Deviation[I]);
@@ -147,6 +150,7 @@ var
 begin
   Result := nil;
   SetLength(Result, Length(From));
+  { minus, as the trees learn the slope of the loss }
   for I := 0 to High(From) do
     Result[I] := From[I] - Scale * Step[I];
 end;
@@ -164,6 +168,7 @@ begin
     raise EMlError.Create('Rounds must be at least 1 and LearningRate ' +
       'above 0');
   Target := Y;
+  { log-normal means that the logarithm has a normal distribution }
   if LogNormal then
   begin
     Target := nil;
@@ -176,6 +181,7 @@ begin
       Target[I] := Ln(Y[I]);
     end;
   end;
+  { every forecast starts from the mean and the deviation of all rows }
   Center := StatsModels.StatsMean(Target);
   Spread := 0.0;
   for I := 0 to High(Target) do
@@ -184,6 +190,7 @@ begin
     raise EMlError.Create('the target is the same everywhere: there is no ' +
       'deviation to forecast');
   FFirstMean := Center;
+  { half the logarithm of the variance is that of the deviation }
   FFirstLog := 0.5 * Ln(Spread / Length(Target));
   FFeatureCount := Length(X);
   FMeanTrees := nil;
@@ -211,16 +218,20 @@ begin
       { The natural gradient: the slope, seen through the information that
         the distribution has about its parameters }
       for I := 0 to High(Y) do
+        { for the mean this is just its error }
         Slope[I] := Mean[I] - Target[I];
       Tree.Fit(X, Slope, W);
       FMeanTrees[R] := Tree.Trees[0];
       MeanStep := Tree.Predict(X);
       for I := 0 to High(Y) do
+        { for the logarithm of the deviation: 0 when the error is as large as
+          expected }
         Slope[I] := 0.5 * (1.0 - Sqr(Mean[I] - Target[I]) *
           Exp(-2.0 * LogDev[I]));
       Tree.Fit(X, Slope, W);
       FDeviationTrees[R] := Tree.Trees[0];
       DevStep := Tree.Predict(X);
+      { the mean length of a step, to see whether there is still progress }
       StepLength := 0.0;
       for I := 0 to High(Y) do
         StepLength := StepLength + Sqrt(Sqr(MeanStep[I]) + Sqr(DevStep[I]));
@@ -233,6 +244,7 @@ begin
       begin
         Loss := LossOf(Target, Moved(Mean, MeanStep, Scale),
           Moved(LogDev, DevStep, Scale), W);
+        { the first step that is too long ends the doubling }
         if (Loss > First) or (Scale > 256.0) then
           Break;
         Scale := 2.0 * Scale;
@@ -242,8 +254,10 @@ begin
         Moved(LogDev, DevStep, Scale), W) < First) do
         Scale := 0.5 * Scale;
       FScales[R] := Scale;
+      { only a part of the best step, against overfitting }
       Mean := Moved(Mean, MeanStep, LearningRate * Scale);
       LogDev := Moved(LogDev, DevStep, LearningRate * Scale);
+      { the steps have become tiny, so the later rounds are not needed }
       if StepLength < Tolerance then
       begin
         SetLength(FMeanTrees, R + 1);
@@ -274,6 +288,7 @@ begin
   SetLength(Deviation, Length(X[0]));
   for I := 0 to High(Mean) do
   begin
+    { the same sums as during Fit }
     Mean[I] := FFirstMean;
     Deviation[I] := FFirstLog;
   end;
@@ -282,12 +297,14 @@ begin
     Step := LearningRate * FScales[R];
     for I := 0 to High(Mean) do
     begin
+      { the trees compare in single precision }
       Mean[I] := Mean[I] - Step * FMeanTrees[R][
         MlTree.TreeLeaf(FMeanTrees[R], X, I, True)].Value;
       Deviation[I] := Deviation[I] - Step * FDeviationTrees[R][
         MlTree.TreeLeaf(FDeviationTrees[R], X, I, True)].Value;
     end;
   end;
+  { from the logarithm to the deviation; it is always above 0 }
   for I := 0 to High(Deviation) do
     Deviation[I] := Exp(Deviation[I]);
 end;
@@ -308,11 +325,13 @@ var
 begin
   if not ((Q > 0.0) and (Q < 1.0)) then
     raise EMlError.Create('a quantile lies between 0 and 1');
+  { the quantile of the normal distribution with mean 0 and deviation 1 }
   Z := StatsModels.NormPpf(Q);
   Distribution(X, Result, Deviation);
   for I := 0 to High(Result) do
   begin
     Result[I] := Result[I] + Z * Deviation[I];
+    { the logarithm keeps the order, so quantiles can be converted directly }
     if LogNormal then
       Result[I] := Exp(Result[I]);
   end;
@@ -323,6 +342,7 @@ procedure TNgboost.Interval(const X: TMlMatrix; Level: Double;
 begin
   if not ((Level > 0.0) and (Level < 1.0)) then
     raise EMlError.Create('Level must lie between 0 and 1');
+  { the same share is left out on both sides }
   Lower := PredictQuantile(X, 0.5 - 0.5 * Level);
   Upper := PredictQuantile(X, 0.5 + 0.5 * Level);
 end;
@@ -339,11 +359,13 @@ begin
   { every tree counts by the length of its step }
   for R := 0 to High(FMeanTrees) do
   begin
+    { only the trees for the mean count here }
     Total := 0.0;
     for I := 0 to High(FMeanTrees[R]) do
       if FMeanTrees[R][I].Feature >= 0 then
         Total := Total + FMeanTrees[R][I].Gain;
     if Total > 0.0 then
+      { a leaf has no feature }
       for I := 0 to High(FMeanTrees[R]) do
         if FMeanTrees[R][I].Feature >= 0 then
           Result[FMeanTrees[R][I].Feature] :=

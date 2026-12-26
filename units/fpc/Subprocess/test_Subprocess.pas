@@ -12,7 +12,7 @@ program test_Subprocess;
 uses
   {$IFDEF UNIX}cthreads, BaseUnix,{$ENDIF} {$IFDEF WINDOWS}Windows,{$ENDIF}
   SysUtils, PyTypes, PyErrors, PyIO, StringX, Os, Shutil, Tempfile,
-  TestKit, ServerKit, Subprocess;
+  {$IFDEF UNIX}PwdX, GrpX,{$ENDIF} TestKit, ServerKit, Subprocess;
 
 {$I subprocess_goldens.inc}
 
@@ -451,16 +451,28 @@ begin
       begin
         L := SplitList(V);
         HasExtraGroups := True;
-        SetLength(ExtraGroups, Length(L));
         for I := 0 to High(L) do
-          ExtraGroups[I] := StrToInt(L[I]);
+          if TryStrToInt(L[I], J) then
+            ExtraGroups := System.Concat(ExtraGroups, [Int64(J)])
+          else
+            ExtraGroupNames := System.Concat(ExtraGroupNames, [L[I]]);
       end
       else if K = 'pgroup' then
         ProcessGroup := StrToInt(V)
       else if K = 'group' then
-        Group := StrToInt(V)
+      begin
+        if TryStrToInt(V, J) then
+          Group := J
+        else
+          GroupName := V;
+      end
       else if K = 'user' then
-        User := StrToInt(V)
+      begin
+        if TryStrToInt(V, J) then
+          User := J
+        else
+          UserName := V;
+      end
       else if K = 'creationflags' then
         CreationFlags := StrToInt(V)
       else if K = 'umask' then
@@ -808,6 +820,35 @@ begin
   Result := Norm(Result);
 end;
 
+{$IFDEF UNIX}
+{ the user and the group of this program by their names: what a child runs
+  as needs no rights then; the extra groups need those of root }
+procedure TestNames;
+var
+  O: TRunOptions;
+  R: TCompletedProcess;
+begin
+  O := Subprocess.RunOptions;
+  O.CaptureOutput := True;
+  O.Popen.UserName := PwdX.GetPwUid(FpGetUid).PwName;
+  O.Popen.GroupName := GrpX.GetGrGid(FpGetGid).GrName;
+  R := Subprocess.Run(Subprocess.ArgsOf(['sh', '-c', 'id -u; id -g']), O);
+  CheckStr(IntToStr(FpGetUid) + #10 + IntToStr(FpGetGid) + #10, R.Stdout,
+    'user and group by name');
+  if FpGetUid <> 0 then
+    Exit;
+  O := Subprocess.RunOptions;
+  O.CaptureOutput := True;
+  O.Popen.HasExtraGroups := True;
+  O.Popen.ExtraGroups := [4000000];
+  O.Popen.ExtraGroupNames := [GrpX.GetGrAll[1].GrName];
+  R := Subprocess.Run(Subprocess.ArgsOf(['id', '-G']), O);
+  CheckStr('0 ' + IntToStr(GrpX.GetGrAll[1].GrGid) +
+    ' 4000000'#10, R.Stdout,
+    'extra groups by name');
+end;
+{$ENDIF}
+
 begin
   if ParamStr(1) = '--child' then
     ChildMain;
@@ -815,6 +856,9 @@ begin
   Tmp := Mkdtemp;
   try
     KitRun(STEPS, @Handler, @ErrorText);
+    {$IFDEF UNIX}
+    TestNames;
+    {$ENDIF}
   finally
     FreeAndNil(P);
     RmTree(Tmp, True);

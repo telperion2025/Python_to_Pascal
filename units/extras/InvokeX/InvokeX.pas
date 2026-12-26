@@ -361,6 +361,7 @@ var
 begin
   First := 1;
   Last := Length(Name);
+  { underscores at both ends go away, those inside become dashes }
   while (First <= Last) and (Name[First] = '_') do
     Inc(First);
   while (Last >= First) and (Name[Last] = '_') do
@@ -373,6 +374,7 @@ end;
 function ToFlag(const Name: string): string;
 begin
   Result := Dashed(Name);
+  { one letter has one dash, a longer name two }
   if Length(Result) = 1 then
     Result := '-' + Result
   else
@@ -406,15 +408,18 @@ begin
   I := 1;
   while I <= Length(S) do
   begin
+    { CR, LF, or both together end a line }
     if S[I] in [#10, #13] then
     begin
       Append(Result, System.Copy(S, First, I - First));
+      { CR and LF together are one end }
       if (S[I] = #13) and (I < Length(S)) and (S[I + 1] = #10) then
         Inc(I);
       First := I + 1;
     end;
     Inc(I);
   end;
+  { the last line may have no end; an empty rest is no line }
   if First <= Length(S) then
     Append(Result, System.Copy(S, First, MaxInt));
 end;
@@ -435,6 +440,7 @@ function TTaskValue.Repr: string;
 var
   I: Integer;
 begin
+  { None comes before the kind, for each kind can be None }
   if IsNone then
     Exit('None');
   case Kind of
@@ -458,6 +464,7 @@ end;
 
 function TTaskValue.Same(const Other: TTaskValue): Boolean;
 begin
+  { two values are the same when Python would write them in the same way }
   Result := (IsNone = Other.IsNone) and (IsNone or (Repr = Other.Repr));
 end;
 
@@ -468,6 +475,7 @@ var
   I: Integer;
   Good: Boolean;
 begin
+  { blanks around the number are allowed }
   T := Trim(S);
   Digits := '';
   Good := T <> '';
@@ -475,11 +483,14 @@ begin
     if T[I] in ['0'..'9'] then
       Digits := Digits + T[I]
     else if (T[I] in ['+', '-']) and (I = 1) then
+      { a sign only in front }
       Digits := T[I]
+    { an underscore only between two digits, as in Python }
     else if not ((T[I] = '_') and (I > 1) and (I < Length(T)) and
       (T[I - 1] in ['0'..'9']) and (T[I + 1] in ['0'..'9'])) then
       Good := False;
   Result := 0;
+  { also numbers that need more than 64 bits }
   if not Good or not TryStrToInt64(Digits, Result) then
     raise ETaskParseError.Create(
       'invalid literal for int() with base 10: ' + Csv.PyStrRepr(S));
@@ -490,6 +501,7 @@ var
   Format: TFormatSettings;
 begin
   Format := DefaultFormatSettings;
+  { a point, whatever the settings of the machine }
   Format.DecimalSeparator := '.';
   Result := 0;
   if not TryStrToFloat(Trim(S), Result, Format) then
@@ -508,6 +520,7 @@ end;
 function ValueOf(const Arg: TTaskArgument): TTaskValue;
 begin
   Result := Arg.Value;
+  { a value from the command line goes before the default }
   if Result.IsNone then
     Result := Arg.Default;
 end;
@@ -523,6 +536,7 @@ begin
     akFloat: V.Float := FloatOf(S);
     akList:
       begin
+        { a list grows with each use of its flag }
         V.List := System.Copy(Arg.Value.List);
         Append(V.List, S);
       end;
@@ -534,6 +548,7 @@ end;
 procedure SetFlag(var Arg: TTaskArgument; On_: Boolean);
 begin
   Arg.HasRaw := True;
+  { a counter such as -v counts how often it comes }
   if Arg.Counter then
     Inc(Arg.Value.Int)
   else
@@ -549,6 +564,7 @@ const
   KINDS: array[TArgKind] of string = ('', ' [int]', ' [float]', ' [bool]',
     ' [list]');
 begin
+  { the name in Python, if it is not the same as the flag }
   if Arg.AttrName <> '' then
     Result := Arg.AttrName
   else
@@ -557,6 +573,7 @@ begin
   if Length(Arg.Names) > 1 then
     Result := Result + ' (' + Arg.Names[1] + ')';
   Result := Result + KINDS[Arg.Kind];
+  { the marks of invoke: * for a place, ? for a value that can be left out }
   if Arg.Positional or Arg.Optional then
     Result := Result + ' ';
   if Arg.Positional then
@@ -585,6 +602,7 @@ function TParserContext.FindFlag(const Flag: string): Integer;
 var
   I, J: Integer;
 begin
+  { each argument can have a long name and a short one }
   for I := 0 to High(Args) do
     for J := 0 to High(Args[I].Names) do
       if ToFlag(Args[I].Names[J]) = Flag then
@@ -596,6 +614,7 @@ function TParserContext.FindInverse(const Flag: string): Integer;
 var
   I: Integer;
 begin
+  { only a switch that is on by default has a --no- form }
   for I := 0 to High(Args) do
     if (Args[I].Kind = akBool) and Args[I].Default.Bool and
       (ToFlag('no-' + Args[I].Names[0]) = Flag) then
@@ -609,6 +628,7 @@ var
 begin
   Result := '';
   for I := 0 to High(Args) do
+    { a value or a default is enough }
     if Args[I].Positional and ValueOf(Args[I]).IsNone then
     begin
       if Result <> '' then
@@ -625,14 +645,17 @@ var
 begin
   Best := '';
   for I := 0 to High(Arg.Names) do
+    { the short name, or the first one if there is no short one }
     if (Best = '') or (Length(Arg.Names[I]) = 1) then
       Best := Arg.Names[I];
   Inverse := '';
+  { small and capital letters change places, so that -h stands before -H }
   for J := 1 to Length(Best) do
     if Best[J] in ['A'..'Z'] then
       Inverse := Inverse + LowerCase(Best[J])
     else
       Inverse := Inverse + UpperCase(Best[J]);
+  { long names come first, then the short ones }
   Result := IntToStr(Ord(Length(Best) = 1)) + LowerCase(Best) + #0 + Inverse;
 end;
 
@@ -644,6 +667,7 @@ var
   I, J, N: Integer;
   Text, Part, Kind: string;
 begin
+  { sorted by the key, one after the other }
   SetLength(Order, Length(Args));
   for I := 0 to High(Args) do
   begin
@@ -661,13 +685,16 @@ begin
   for I := 0 to High(Order) do
   begin
     N := Order[I];
+    { a switch, a list and a number with a point show no kind }
     Kind := VALUES[Args[N].Kind];
     Text := '';
     { the short name comes first }
     for J := High(Args[N].Names) downto 0 do
     begin
       Part := ToFlag(Args[N].Names[J]);
+      { a short flag has a blank before its value, a long one an = }
       if (Kind <> '') and (Length(Part) = 2) then
+        { brackets when the value can be left out }
         if Args[N].Optional then
           Part := Part + ' [' + Kind + ']'
         else
@@ -677,6 +704,7 @@ begin
           Part := Part + '[=' + Kind + ']'
         else
           Part := Part + '=' + Kind
+      { a switch that is on shows how to turn it off }
       else if (Args[N].Kind = akBool) and Args[N].Default.Bool and
         (J = 0) then
         Part := '--[no-]' + System.Copy(Part, 3, MaxInt);
@@ -694,6 +722,7 @@ end;
 { get_arguments: the short flags of a task's parameters are the first free
   letters of their names, and those that can be given by place come first }
 function ContextOf(Task: TTask; const CalledAs: string): TParserContext;
+{ names that cannot be used for a short flag any more }
 var
   Taken: TStringArray;
   All: array of TTaskArgument;
@@ -708,10 +737,14 @@ begin
   SetLength(All, Length(Task.FArgs));
   for I := 0 to High(All) do
   begin
+    { the task itself keeps its arguments without values, for it can be called
+      again }
     All[I] := Task.FArgs[I];
     All[I].Names := System.Copy(All[I].Names);
     if not Task.FNoShortFlags then
       for J := 1 to Length(All[I].Names[0]) do
+        { the first letter that is still free; a name of one letter needs none
+          }
         if (All[I].Names[0] <> All[I].Names[0][J]) and
           not Contains(Taken, All[I].Names[0][J]) then
         begin
@@ -721,6 +754,7 @@ begin
     for J := 0 to High(All[I].Names) do
       Append(Taken, All[I].Names[J]);
   end;
+  { in two rounds, so that the order within each group stays }
   for I := 0 to High(All) do
     if All[I].Positional then
       Result.Add(All[I]);
@@ -744,7 +778,9 @@ function CoreContext: TParserContext;
     Arg.Kind := Kind;
     Arg.Optional := Optional;
     Arg.Help := Help;
+    { a switch is False by default, all others are None }
     Arg.Default := NewValue(Kind, Kind <> akBool);
+    { no value was given yet }
     Arg.Value := NewValue(Kind, True);
     Result.Add(Arg);
   end;
@@ -772,9 +808,11 @@ begin
   inherited Create;
   FProgram := AProgram;
   FIgnoreUnknown := IgnoreUnknown;
+  { -1: no flag was seen }
   FFlag := -1;
   FInitial := CoreContext;
   FContext := FInitial;
+  { the options of the program are the first context }
   CompleteContext;
 end;
 
@@ -782,8 +820,10 @@ destructor TTaskParser.Destroy;
 var
   I: Integer;
 begin
+  { contexts that are done }
   for I := 0 to High(Contexts) do
     Contexts[I].Free;
+  { the last one was perhaps not finished because of an error }
   if (Length(Contexts) = 0) or (Contexts[High(Contexts)] <> FContext) then
     FContext.Free;
   inherited Destroy;
@@ -791,16 +831,20 @@ end;
 
 function TTaskParser.WaitingForValue: Boolean;
 begin
+  { only a flag that needs a value can wait for one }
   if (FFlag < 0) or not TakesValue(FFlagContext.Args[FFlag]) then
     Exit(False);
+  { a list has its flag again and again, and needs a value each time }
   Result := not FFlagContext.Args[FFlag].HasRaw or
     ((FFlagContext.Args[FFlag].Kind = akList) and not FFlagGotValue);
 end;
 
 procedure TTaskParser.CompleteFlag;
 begin
+  { no flag, or its value was there }
   if (FFlag < 0) or FFlagContext.Args[FFlag].HasRaw then
     Exit;
+  { a value that was left out makes it a switch }
   if FFlagContext.Args[FFlag].Optional then
     SetFlag(FFlagContext.Args[FFlag], True)
   else if TakesValue(FFlagContext.Args[FFlag]) and
@@ -818,6 +862,7 @@ begin
   if Missing <> '' then
     raise ETaskParseError.CreateFmt('''%s'' did not receive required ' +
       'positional arguments: %s', [FContext.Name, Missing]);
+  { the present context is added once }
   if (Length(Contexts) = 0) or (Contexts[High(Contexts)] <> FContext) then
   begin
     SetLength(Contexts, Length(Contexts) + 1);
@@ -827,9 +872,11 @@ end;
 
 procedure TTaskParser.CheckAmbiguity(const Token: string);
 begin
+  { only for a flag whose value can be left out }
   if (FFlag < 0) or not FFlagContext.Args[FFlag].Optional or
     FFlagContext.Args[FFlag].HasRaw then
     Exit;
+  { the word could be the value, a place of the task or another task }
   if (FContext.MissingPositionals <> '') or
     (not FIgnoreUnknown and (FProgram.Find(Token) <> nil)) then
     raise ETaskParseError.Create(Csv.PyStrRepr(Token) +
@@ -838,6 +885,7 @@ end;
 
 procedure TTaskParser.SwitchToFlag(const Flag: string; Inverse: Boolean);
 begin
+  { the flag before this one has to be finished first }
   CheckAmbiguity(Flag);
   CompleteFlag;
   FFlagContext := FContext;
@@ -845,12 +893,14 @@ begin
     FFlag := FContext.FindInverse(Flag)
   else
     FFlag := FContext.FindFlag(Flag);
+  { not of the task: it must be one of the program }
   if FFlag < 0 then
   begin
     FFlagContext := FInitial;
     FFlag := FInitial.FindFlag(Flag);
   end;
   FFlagGotValue := False;
+  { a switch needs nothing more }
   if not TakesValue(FFlagContext.Args[FFlag]) then
     SetFlag(FFlagContext.Args[FFlag], not Inverse);
 end;
@@ -859,11 +909,13 @@ procedure TTaskParser.Handle(const Token: string);
 var
   I: Integer;
 begin
+  { after the first unknown word all is left to the second parser }
   if FUnknown then
   begin
     Append(Unparsed, Token);
     Exit;
   end;
+  { a flag of the present task goes first }
   if FContext.FindFlag(Token) >= 0 then
     SwitchToFlag(Token, False)
   else if FContext.FindInverse(Token) >= 0 then
@@ -874,6 +926,7 @@ begin
     SetText(FFlagContext.Args[FFlag], Token);
     FFlagGotValue := True;
   end
+  { a word without a flag fills the first free place }
   else if FContext.MissingPositionals <> '' then
   begin
     for I := 0 to High(FContext.Args) do
@@ -884,6 +937,7 @@ begin
         Break;
       end;
   end
+  { the name of a task: the one before it is complete }
   else if not FIgnoreUnknown and (FProgram.Find(Token) <> nil) then
   begin
     CompleteFlag;
@@ -895,6 +949,8 @@ begin
     SetText(FInitial.Args[CORE_HELP], FContext.Name)
   else if FInitial.FindFlag(Token) >= 0 then
     SwitchToFlag(Token, False)
+  { the parser for the program's own options stops here, the other one
+    complains }
   else if not FIgnoreUnknown then
     raise ETaskParseError.Create('No idea what ' + Csv.PyStrRepr(Token) +
       ' is!')
@@ -916,6 +972,7 @@ begin
   Body := nil;
   Remainder := '';
   I := 0;
+  { what stands after -- is not looked at, tasks get it as one text }
   while (I <= High(Args)) and (Args[I] <> '--') do
   begin
     Append(Body, Args[I]);
@@ -933,8 +990,11 @@ begin
     Token := Body[I];
     Original := Token;
     More := nil;
+    { only words with a dash can hold a value, and only as long as they are
+      understood }
     if (System.Copy(Token, 1, 1) = '-') and (Length(Unparsed) = 0) then
     begin
+      { --name=value becomes two words }
       P := Pos('=', Token);
       if P > 0 then
       begin
@@ -954,6 +1014,8 @@ begin
             Append(More, '-' + Original[J]);
       end;
     end;
+    { the flag before still waits: then this word is its value as it stands,
+      dashes and all }
     if WaitingForValue and not (FFlagContext.Args[FFlag].Optional and
       (FContext.FindFlag(Token) >= 0)) then
     begin
@@ -961,10 +1023,12 @@ begin
       More := nil;
     end;
     if More <> nil then
+      { the new words are handled next }
       Insert(More, Body, I + 1);
     Handle(Token);
     Inc(I);
   end;
+  { the last flag and the last task are finished at the end }
   CompleteFlag;
   CompleteContext;
 end;
@@ -991,6 +1055,7 @@ var
   Lines: TStringArray;
   I, First: Integer;
 begin
+  { only the last lines, for the output can be long }
   Lines := SplitLines(Text);
   First := Length(Lines) - Count;
   if First < 0 then
@@ -1018,6 +1083,7 @@ end;
 function StreamTexts(const R: TCommandResult): string;
 begin
   Result := #10#10'Stdout:';
+  { what was not hidden the user has seen already }
   if R.Hide in [hoStdout, hoBoth] then
     Result := Result + R.TailOut
   else
@@ -1045,6 +1111,7 @@ var
 begin
   CommandResult := AResult;
   Timeout := ATimeout;
+  { a whole number of seconds without a point }
   if Frac(ATimeout) = 0 then
     Seconds := IntToStr(Trunc(ATimeout))
   else
@@ -1058,6 +1125,7 @@ constructor ETaskExit.Create(const AMessage: string; ACode: Integer);
 begin
   inherited Create(AMessage);
   Code := ACode;
+  { without a code: 1 when there is a message, else 0 }
   if ACode < 0 then
     Code := Ord(AMessage <> '');
 end;
@@ -1070,6 +1138,7 @@ begin
   FHide := AHide;
   FToStderr := AToStderr;
   FLock := ALock;
+  { last, for the thread starts at once }
   inherited Create(False);
 end;
 
@@ -1080,6 +1149,7 @@ var
 begin
   try
     repeat
+      { as soon as there is something, not only when 4096 bytes are there }
       Chunk := (FStream as TBinaryIOBase).Read1(4096);
       if Length(Chunk) = 0 then
         Break;
@@ -1087,6 +1157,7 @@ begin
       Text := Text + Part;
       if not FHide then
       begin
+        { both streams write to the same place, so one at a time }
         EnterCriticalSection(FLock^);
         try
           FContext.Show(Part, FToStderr);
@@ -1096,6 +1167,7 @@ begin
       end;
     until False;
   except
+    { an error cannot leave the thread; the main program looks at Problem }
     on E: Exception do
       Problem := E.Message;
   end;
@@ -1114,6 +1186,7 @@ begin
     if FInput <> '' then
       (FProcess.Stdin as TBinaryIOBase).WriteBuf(PByte(PChar(FInput)),
         Length(FInput));
+    { so that the command sees the end of its input }
     FProcess.Stdin.Close;
   except
     { the command does not want to read all of it }
@@ -1129,11 +1202,13 @@ end;
 
 procedure TTaskContext.Show(const Text: string; ToStderr: Boolean);
 begin
+  { a handler takes the place of the console }
   if Assigned(FOnOutput) then
     FOnOutput(Text, ToStderr)
   else if ToStderr then
   begin
     Write(StdErr, Text);
+    { at once, or the two streams would be mixed up }
     Flush(StdErr);
   end
   else
@@ -1155,6 +1230,7 @@ begin
   for I := 0 to High(FNames) do
     if FNames[I] = Name then
       Exit(FValues[I]);
+  { a name that the task does not have }
   raise EPyKeyError.Create(Csv.PyStrRepr(Name));
 end;
 
@@ -1168,6 +1244,7 @@ begin
   else if V.Kind = akStr then
     Result := V.Text
   else
+    { other kinds are shown as Python writes them }
     Result := V.Repr;
 end;
 
@@ -1178,6 +1255,7 @@ begin
   V := Value(Name);
   case V.Kind of
     akInt: Result := V.Int;
+    { as in Python, True is 1 }
     akBool: Result := Ord(V.Bool);
     akFloat: Result := Trunc(V.Float);
     akStr: Result := IntOf(V.Text);
@@ -1204,6 +1282,7 @@ var
   V: TTaskValue;
 begin
   V := Value(Name);
+  { None, an empty text, 0 and an empty list are all False }
   if V.IsNone then
     Exit(False);
   case V.Kind of
@@ -1266,6 +1345,7 @@ var
 begin
   Result := '';
   for I := 0 to High(FDirs) do
+    { an absolute path, or one from the home folder, starts anew }
     if (Result = '') or (System.Copy(FDirs[I], 1, 1) = '/') or
       (System.Copy(FDirs[I], 1, 1) = '~') then
       Result := FDirs[I]
@@ -1273,6 +1353,7 @@ begin
       Result := Result + FDirs[I]
     else
       Result := Result + '/' + FDirs[I];
+  { the path goes into a shell command }
   Result := StringReplace(Result, ' ', '\ ', [rfReplaceAll]);
 end;
 
@@ -1289,12 +1370,16 @@ var
 begin
   Full := '';
   if Cwd <> '' then
+    { the folder and the prefixes come first; each has to succeed for the next
+      one to run }
     Full := 'cd ' + Cwd + ' && ';
   for I := 0 to High(FPrefixes) do
     Full := Full + FPrefixes[I] + ' && ';
   Full := Full + Command;
   if AOptions.Dry or AOptions.Echo then
+    { the command in bold white }
     Show(#27'[1;37m' + Full + #27'[0m'#10, False);
+  { a dry run shows the command and reports success }
   if AOptions.Dry then
   begin
     Result := Default(TCommandResult);
@@ -1303,6 +1388,7 @@ begin
     Exit;
   end;
   Result := Start(Full, AOptions);
+  { with Warn the caller looks at the result }
   if Result.Failed and not AOptions.Warn then
     raise EUnexpectedExit.Create(Result);
 end;
@@ -1340,6 +1426,7 @@ var
     if P = 0 then
       raise EPyValueError.Create('an environment variable is ' +
         '''NAME=value'', not ' + Csv.PyStrRepr(Text));
+    { the part before the = is the name }
     Name := System.Copy(Text, 1, P - 1);
     SetVariable(Name, System.Copy(Text, P + 1, MaxInt));
   end;
@@ -1356,19 +1443,23 @@ begin
     Popen.Executable := Options.Shell;
   end
   {$IFDEF UNIX}
+  { bash if it is there, as invoke does; otherwise the usual shell }
   else if Shutil.Which('bash') <> '' then
   begin
     Popen.HasExecutable := True;
     Popen.Executable := 'bash';
   end
   {$ENDIF};
+  { both streams go through this program, also when they are shown }
   Popen.Stdout := Subprocess.StdPipe;
   Popen.Stderr := Subprocess.StdPipe;
+  { without an input the command reads from the console }
   if Options.HasInput then
     Popen.Stdin := Subprocess.StdPipe;
   if Options.ReplaceEnv or (Options.Env <> nil) then
   begin
     Popen.HasEnv := True;
+    { the present variables first, so that those of the caller replace them }
     if not Options.ReplaceEnv then
       for I := 1 to GetEnvironmentVariableCount do
         SetVariables(GetEnvironmentString(I));
@@ -1381,6 +1472,7 @@ begin
     Flush(Output);
     Flush(StdErr);
   end;
+  { nil, so that the end can free them after an error, too }
   OutPump := nil;
   ErrPump := nil;
   Feed := nil;
@@ -1388,6 +1480,7 @@ begin
   InitCriticalSection(Lock);
   Process := TPopen.Create(Subprocess.ArgsOf(Command), Popen);
   try
+    { each stream has a thread, for a full pipe would stop the command }
     OutPump := TPumpThread.Create(Self, Process.Stdout,
       Options.Hide in [hoStdout, hoBoth], False, @Lock);
     ErrPump := TPumpThread.Create(Self, Process.Stderr,
@@ -1401,12 +1494,15 @@ begin
         on E: ETimeoutExpired do
         begin
           TimedOut := True;
+          { the shell is ended; programs that it has started may go on and
+            hold the output open }
           Process.Kill;
           Result.Exited := Process.Wait;
         end;
       end
     else
       Result.Exited := Process.Wait;
+    { all output has to be there before it is used }
     OutPump.WaitFor;
     ErrPump.WaitFor;
     if Feed <> nil then
@@ -1422,6 +1518,7 @@ begin
     Process.Free;
     DoneCriticalSection(Lock);
   end;
+  { after the cleaning up, with the output so far }
   if TimedOut then
     raise ECommandTimedOut.Create(Result, Options.Timeout);
 end;
@@ -1446,12 +1543,14 @@ begin
   Result := High(FArgs);
   FArgs[Result] := Default(TTaskArgument);
   Append(FArgs[Result].Names, Dashed(AName));
+  { the name with underscores is kept for the program }
   if Pos('_', AName) > 0 then
     FArgs[Result].AttrName := AName;
   FArgs[Result].Help := AHelp;
   FArgs[Result].Kind := AKind;
   FArgs[Result].Positional := APositional;
   FArgs[Result].Default := NewValue(AKind, True);
+  { no value was given yet }
   FArgs[Result].Value := NewValue(AKind, True);
 end;
 
@@ -1523,8 +1622,10 @@ var
   I: Integer;
 begin
   I := AddArg(AName, AHelp, akList, False);
+  { a list starts empty, not as None }
   FArgs[I].Default.IsNone := False;
   FArgs[I].Value.IsNone := False;
+  { so nobody complains when the flag never comes }
   FArgs[I].HasRaw := True;
   Result := Self;
 end;
@@ -1548,6 +1649,7 @@ begin
   I := Last;
   FArgs[I].Optional := True;
   { a flag that can have a text, too }
+  { the kind of a switch has no place for a text }
   if FArgs[I].Kind = akBool then
     FArgs[I].Kind := akStr;
   Result := Self;
@@ -1606,6 +1708,7 @@ begin
   inherited Create;
   FName := AName;
   FVersion := AVersion;
+  { as invoke says without a version }
   if FVersion = '' then
     FVersion := 'unknown';
 end;
@@ -1615,15 +1718,18 @@ var
   I: Integer;
 begin
   for I := 0 to High(FTasks) do
+    { the program owns its tasks }
     FTasks[I].Free;
   inherited Destroy;
 end;
 
 function TTaskProgram.NewTask(const AName, ADescription: string): TTask;
 begin
+  { a dot would mean a collection inside of another one }
   if (Dashed(AName) = '') or (Pos('.', AName) > 0) then
     raise EPyValueError.Create('not a name for a task: ' +
       Csv.PyStrRepr(AName));
+  { a name or an alias that is used already }
   if Find(Dashed(AName)) <> nil then
     raise EPyValueError.CreateFmt('A context named/aliased %s is already ' +
       'in this parser!', [Csv.PyStrRepr(Dashed(AName))]);
@@ -1653,6 +1759,7 @@ var
   I: Integer;
 begin
   for I := 0 to High(FTasks) do
+    { the name or one of the aliases }
     if (FTasks[I].FName = AName) or
       Contains(FTasks[I].FAliases, AName) then
       Exit(FTasks[I]);
@@ -1680,6 +1787,7 @@ var
 begin
   Result := 0;
   for I := 1 to Length(S) do
+    { all bytes but the following ones of UTF-8 }
     if Ord(S[I]) and $C0 <> $80 then
       Inc(Result);
 end;
@@ -1695,13 +1803,16 @@ begin
     if CharCount(Names[I]) > Width then
       Width := CharCount(Names[I]);
   Room := FColumns;
+  { without a wish the width of the console counts }
   if Room <= 0 then
     Room := Shutil.GetTerminalSize.Columns;
+  { the width of the first column and the blanks around it }
   Room := Room - Width - 6;
   if Room < 1 then
     Room := 1;
   for I := 0 to High(Names) do
   begin
+    { the blanks bring all texts to the same column }
     Start := '  ' + Names[I] + StringOfChar(' ',
       Width - CharCount(Names[I]) + 3);
     Lines := TextWrap.Wrap(Helps[I], Room);
@@ -1709,6 +1820,7 @@ begin
       Print(TrimRight(Start))
     else
       Print(Start + Lines[0]);
+    { further lines of a text start below the first one }
     for J := 1 to High(Lines) do
       Print(StringOfChar(' ', Width + 5) + Lines[J]);
   end;
@@ -1756,6 +1868,7 @@ begin
   for I := 0 to High(FTasks) do
   begin
     Append(Sorted, FTasks[I].FName);
+    { the last task marked as the default wins }
     if FTasks[I].FIsDefault then
       Usual := FTasks[I].FName;
   end;
@@ -1768,6 +1881,7 @@ begin
     Text := Sorted[I];
     Others := System.Copy(Task.FAliases);
     SortStrings(Others);
+    { the aliases stand in brackets behind the name }
     for J := 0 to High(Others) do
       if J = 0 then
         Text := Text + ' (' + Others[J]
@@ -1811,6 +1925,7 @@ var
   I: Integer;
   Opts: string;
 begin
+  { made as for a call, so the short flags are the same }
   Context := ContextOf(ATask, CalledAs);
   try
     Context.HelpColumns(Names, Helps);
@@ -1830,6 +1945,7 @@ begin
   begin
     Lines := SplitLines(ATask.FDescription);
     for I := 0 to High(Lines) do
+      { empty lines stay, but without blanks }
       if Trim(Lines[I]) <> '' then
         Print('  ' + Lines[I])
       else
@@ -1876,6 +1992,7 @@ var
     Other: TTaskCall;
     Again: Boolean;
   begin
+    { the tasks before and after are called without arguments }
     Other := Default(TTaskCall);
     for J := 0 to High(Call.Task.FPre) do
     begin
@@ -1883,6 +2000,7 @@ var
       Expand(Other);
     end;
     Again := False;
+    { the same task with the same values runs only once }
     if not FNoDedupe then
       for J := 0 to High(Calls) do
         Again := Again or SameCall(Calls[J], Call);
@@ -1904,6 +2022,7 @@ var
   begin
     Result := Default(TTaskCall);
     Result.Task := Context.Task;
+    { the name and the value of each parameter }
     SetLength(Result.Values, Length(Context.Args));
     for J := 0 to High(Context.Args) do
     begin
@@ -1919,6 +2038,7 @@ var
   begin
     Context := TTaskContext.Create;
     try
+      { the options of the program are the defaults for each command }
       Context.FDefaults := Options;
       Context.FRemainder := Remainder;
       Context.FOnOutput := FOnOutput;
@@ -1927,10 +2047,12 @@ var
         Context.FNames := Call.Names;
         Context.FValues := System.Copy(Call.Values);
       end
+      { a call from Before, After or by default has no values }
       else
         { without arguments: every parameter has its default }
         for J := 0 to High(Call.Task.FArgs) do
         begin
+          { a parameter without a default cannot be filled here }
           if Call.Task.FArgs[J].Positional then
             raise EPyTypeError.CreateFmt('%s() needs a value for %s',
               [Call.Task.FName, ArgumentName(Call.Task.FArgs[J])]);
@@ -1950,10 +2072,13 @@ var
 begin
   Result := 0;
   Second := nil;
+  { the first parser takes only the options of the program and leaves the rest
+    }
   First := TTaskParser.Create(Self, True);
   try
     First.Parse(Args);
     Core := First.Contexts[0];
+    { the version goes before all else, even before mistakes in the rest }
     if ValueOf(Core.Args[CORE_VERSION]).Bool then
     begin
       Print(UpperCase(System.Copy(FName, 1, 1)) + LowerCase(System.Copy(FName, 2,
@@ -1964,11 +2089,13 @@ begin
     Second.Parse(First.Unparsed);
     { options of the program can stand after a task, too }
     for I := 0 to High(Core.Args) do
+      { only those that were really given there }
       if not Second.Contexts[0].Args[I].Value.IsNone then
         Core.Args[I].Value := Second.Contexts[0].Args[I].Value;
     Help := ValueOf(Core.Args[CORE_HELP]);
     if not Help.IsNone then
     begin
+      { --help without a name is about the program }
       if Help.Kind = akBool then
         PrintHelp
       else if Find(Help.Text) <> nil then
@@ -1982,6 +2109,7 @@ begin
     Help := ValueOf(Core.Args[CORE_LIST]);
     if not Help.IsNone and ((Help.Kind = akBool) or (Help.Text <> '')) then
     begin
+      { there are no collections here, so no name can fit }
       if Help.Kind <> akBool then
         raise ETaskExit.Create('Sub-collection ''' + Help.Text +
           ''' not found!');
@@ -2005,8 +2133,10 @@ begin
         '''stderr'', ''both'', True)');
     end;
     Calls := nil;
+    { context 0 holds the options of the program }
     for I := 1 to High(Second.Contexts) do
       Expand(CallOf(Second.Contexts[I]));
+    { no task was named: the default one, or the help }
     if Length(Calls) = 0 then
     begin
       Usual := nil;
@@ -2023,6 +2153,7 @@ begin
       Expand(Only);
     end;
     for I := 0 to High(Calls) do
+      { one after the other; an error stops the rest }
       Execute(Calls[I], First.Remainder);
   finally
     First.Free;
@@ -2037,6 +2168,7 @@ begin
   except
     on E: ETaskParseError do
     begin
+      { a wrong command line shows only its message }
       Show(E.Message + #10, True);
       Result := 1;
     end;
@@ -2051,6 +2183,7 @@ begin
       { the user has not seen what the command said }
       if E.CommandResult.Hide <> hoNothing then
         Show(E.Message, True);
+      { the program ends with the code of the command }
       Result := E.CommandResult.Exited;
     end;
     on E: ECommandTimedOut do

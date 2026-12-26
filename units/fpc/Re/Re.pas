@@ -193,6 +193,7 @@ function ReTestWorkspacePoolFallback: Boolean;
 
 implementation
 
+{ what a substitution gives: the new text and how many were replaced }
 type
   TSubstResult = record
     Text: string;
@@ -201,6 +202,7 @@ type
 
 { ---- match object ---- }
 
+{ ASaves has two places for every group: where it starts and ends }
 constructor TReMatch.Create(APattern: TRePattern; const ASubject: string;
   const SubjectCPs: TIntArray; const ASaves: TIntArray;
   APos, AEndPos, ALastIndex: Integer);
@@ -213,18 +215,21 @@ begin
   Pos := APos;
   EndPos := AEndPos;
   LastIndex := ALastIndex;
+  { the name of the last group that took part, if it has one }
   if (ALastIndex >= 1) and (ALastIndex <= High(APattern.IndexGroup)) then
     LastGroup := APattern.IndexGroup[ALastIndex]
   else
     LastGroup := '';
 end;
 
+{ group 0 is the whole match }
 procedure TReMatch.CheckGroupIdx(Idx: Integer);
 begin
   if (Idx < 0) or (Idx > PatternRef.Groups) then
     raise EReError.Create('no such group', '', -1);
 end;
 
+{ the number of a named group }
 function TReMatch.ResolveGroup(const Name: string): Integer;
 var
   I: Integer;
@@ -240,6 +245,7 @@ begin
     Format('unknown group name %s', [RePythonRepr(Name)]), '', -1);
 end;
 
+{ the text of a group, '' when it did not take part }
 function TReMatch.GroupText(Idx: Integer): string;
 var
   S0, E0: Integer;
@@ -252,6 +258,7 @@ begin
   Result := ReEncodeCPs(FSubjectCPs, S0, E0 - S0);
 end;
 
+{ without an argument: the whole match }
 function TReMatch.Group: string;
 begin
   Result := GroupText(0);
@@ -267,6 +274,7 @@ begin
   Result := GroupText(ResolveGroup(Name));
 end;
 
+{ all groups from 1 on }
 function TReMatch.Groups: TStringArray;
 var
   I: Integer;
@@ -277,6 +285,7 @@ begin
     Result[I - 1] := GroupText(I);
 end;
 
+{ only the groups with names, in the order of their numbers }
 procedure TReMatch.GroupDict(out Names, Values: TStringArray);
 var
   I, N: Integer;
@@ -284,6 +293,7 @@ begin
   Names := nil;
   Values := nil;
   N := 0;
+  { count them first, then fill the arrays }
   for I := 1 to PatternRef.Groups do
     if PatternRef.IndexGroup[I] <> '' then
       Inc(N);
@@ -299,6 +309,7 @@ begin
     end;
 end;
 
+{ -1 when the group did not take part }
 function TReMatch.Start(Idx: Integer): Integer;
 begin
   CheckGroupIdx(Idx);
@@ -322,6 +333,7 @@ begin
   SpanOf(0, S, E);
 end;
 
+{ the names and numbers of the named groups, for the template parser }
 procedure BuildGroupNameArrays(Pat: TRePattern;
   out Names: TStringArray; out Ids: TIntArray);
 var
@@ -339,6 +351,7 @@ begin
     end;
 end;
 
+{ fill the groups of this match into a template }
 function TReMatch.Expand(const Template: string): string;
 var
   Parts: TReTemplateParts;
@@ -349,6 +362,7 @@ begin
   BuildGroupNameArrays(PatternRef, GNames, GIds);
   Parts := ReParseTemplate(Template, PatternRef.Groups, GNames, GIds);
   Result := '';
+  { plain text and groups take turns }
   for I := 0 to High(Parts) do
     if Parts[I].IsGroup then
     begin
@@ -361,6 +375,7 @@ begin
       Result := Result + Parts[I].Text;
 end;
 
+{ how many bytes a code point has in UTF-8 }
 function CPByteLen(CP: Integer): Integer;
 begin
   if CP < $80 then
@@ -373,6 +388,7 @@ begin
     Result := 4;
 end;
 
+{ the place counted in bytes, from 0 }
 function TReMatch.ByteStart(Idx: Integer): Integer;
 var
   S0, I: Integer;
@@ -381,6 +397,7 @@ begin
   if S0 < 0 then
     Exit(-1);
   Result := 0;
+  { add up the bytes of all characters in front }
   for I := 0 to S0 - 1 do
     Inc(Result, CPByteLen(FSubjectCPs[I]));
 end;
@@ -417,10 +434,12 @@ const
   DECODE_CACHE_MAX_BYTES = 1048576;  { 1 MiB: larger subjects are decoded
     fresh per call and never retained by the cache }
 
+{ the code points of S; the last text is remembered }
 function TRePattern.DecodeCached(const S: string): TIntArray;
 begin
   AcquireReLock;
   try
+    { the same buffer means the same text, without comparing it }
     if FDecodeValid and (Pointer(S) = Pointer(FDecodeStr)) and
       (Length(S) = Length(FDecodeStr)) then
     begin
@@ -428,6 +447,7 @@ begin
       Exit;
     end;
     Result := ReDecodeUTF8(S);
+    { a very long text would stay in memory for nothing }
     if Length(S) <= DECODE_CACHE_MAX_BYTES then
     begin
       FDecodeCPs := Result;
@@ -439,6 +459,7 @@ begin
   end;
 end;
 
+{ lets go of the last text }
 procedure TRePattern.ClearDecodeCache;
 begin
   AcquireReLock;
@@ -465,6 +486,7 @@ var
   FIdleWS: array[0..MAX_IDLE_WS - 1] of PReVMWorkspace;
   FIdleCount: Integer = 0;
 
+{ take an idle workspace, or make one }
 function AcquireVMWorkspace: PReVMWorkspace;
 begin
   Result := nil;
@@ -485,6 +507,7 @@ begin
   end;
 end;
 
+{ put it back for the next operation }
 procedure ReleaseVMWorkspace(WS: PReVMWorkspace);
 begin
   if WS = nil then
@@ -504,6 +527,7 @@ begin
   Dispose(WS);
 end;
 
+{ for the tests: two operations at once must not share a workspace }
 function ReTestWorkspacePoolFallback: Boolean;
 var
   W1, W2, W3: PReVMWorkspace;
@@ -511,12 +535,14 @@ begin
   Result := False;
   W1 := AcquireVMWorkspace;
   try
+    { leave some numbers in the first one }
     SetLength(W1^.SlotSaves[0], 3);
     W1^.SlotSaves[0][0] := 12345;
     W1^.SlotSaves[0][1] := -7;
     W1^.SlotSaves[0][2] := 99;
     W2 := AcquireVMWorkspace;
     try
+      { the second one must be another one, and empty }
       if (W2 = nil) or (W2 = W1) then
         Exit;
       if (Length(W2^.Stack) <> 0) or (Length(W2^.SlotSaves[0]) <> 0) then
@@ -526,6 +552,7 @@ begin
     finally
       ReleaseVMWorkspace(W2);
     end;
+    { the numbers of the first one must still be there }
     if Length(W1^.SlotSaves[0]) <> 3 then
       Exit;
     if (W1^.SlotSaves[0][0] <> 12345) or (W1^.SlotSaves[0][1] <> -7) or
@@ -536,6 +563,7 @@ begin
     SetLength(W1^.SlotSaves[0], 0);
     ReleaseVMWorkspace(W1);
   end;
+  { the one put back last is taken first }
   W3 := AcquireVMWorkspace;
   try
     Result := Result and (W3 = W1);
@@ -544,11 +572,13 @@ begin
   end;
 end;
 
+{ find what every match must begin with, to skip places quickly }
 procedure TRePattern.ComputeFirstPredicate;
 var
   I: Integer;
   Instr: TReInstr;
 begin
+  { 0: nothing known, 1: a character, 2: a character class }
   FPredKind := 0;
   FPredCharset := -1;
   { Mandatory literal prefix: straight-line OP_LITERAL sequence from
@@ -573,6 +603,7 @@ begin
     else
       Break;
   end;
+  { one character alone is handled by the test below }
   if Length(FPrefixCPs) < 2 then
   begin
     FPrefixCPs := nil;
@@ -587,14 +618,17 @@ begin
         Inc(I);
       OP_REPEAT_LOOP:
         begin
+          { the repeat may be left out, so the match can start with anything }
           if Instr.MinRep = 0 then
             Exit;
+          { go into the body, which runs at least once }
           I := Instr.Y;
         end;
       OP_REPEAT_ONE:
         begin
           if Instr.MinRep = 0 then
             Exit;
+          { the single item that is repeated }
           Instr := FProg.Units[Instr.UnitIdx];
           if Instr.Op = OP_LITERAL then
           begin
@@ -622,12 +656,14 @@ begin
           FPredCharset := Instr.CharsetIdx;
           Exit;
         end;
+    { a branch, an assertion and so on: nothing can be said }
     else
       Exit;
     end;
   end;
 end;
 
+{ parse the pattern and turn it into a program for the matcher }
 constructor TRePattern.Create(const APattern: string; AFlags: Integer);
 var
   State: TReParseState;
@@ -638,10 +674,12 @@ begin
   PatternStr := APattern;
   SubPat := ReParsePattern(APattern, AFlags, State);
   Flags := State.Flags;
+  { the count includes group 0 }
   Groups := State.GroupsCount - 1;
   SetLength(IndexGroup, Groups + 1);
   for I := 0 to High(IndexGroup) do
     IndexGroup[I] := '';
+  { names are kept by the number of their group }
   for I := 0 to High(State.GroupDictNames) do
     IndexGroup[State.GroupDictIds[I]] := State.GroupDictNames[I];
   FProg := ReCompileProgram(SubPat, State.Flags);
@@ -651,6 +689,7 @@ begin
   ComputeFirstPredicate;
 end;
 
+{ the caller sets the text, which only it knows }
 function TRePattern.MakeMatch(const SubjectCPs: TIntArray;
   const Saves: TIntArray; LastGroup, PosParam, EndParam: Integer): TReMatch;
 begin
@@ -658,6 +697,7 @@ begin
     PosParam, EndParam, LastGroup);
 end;
 
+{ the text of a group from the bare numbers, without a match object }
 function GroupTextRun(const CPs: TIntArray; const Saves: TIntArray;
   Idx: Integer): string;
 var
@@ -670,6 +710,7 @@ begin
   Result := ReEncodeCPs(CPs, S0, E0 - S0);
 end;
 
+{ one attempt at one place; Saves gets the groups }
 function TRePattern.TryAtRun(const SubjectCPs: TIntArray;
   StartPos, Limit: Integer; RequireEnd, MustAdvance: Boolean;
   RealLength: Integer; var WS: TReVMWorkspace; var Saves: TIntArray;
@@ -679,6 +720,7 @@ var
 begin
   if Length(Saves) <> 2 * (Groups + 1) then
     SetLength(Saves, 2 * (Groups + 1));
+  { nothing has matched yet }
   for I := 0 to High(Saves) do
     Saves[I] := -1;
   Result := ReVMMatchRangeWS(FProg, SubjectCPs, 0, High(FProg.Code),
@@ -686,6 +728,7 @@ begin
     LastGroup, WS);
 end;
 
+{ one attempt that gives a match object }
 function TRePattern.TryAt(const SubjectCPs: TIntArray;
   StartPos, Limit: Integer; RequireEnd, MustAdvance: Boolean;
   RealLength: Integer): TReMatch;
@@ -715,6 +758,7 @@ begin
   end;
 end;
 
+{ try one place after the other until the pattern matches }
 function TRePattern.SearchRunWS(const SubjectCPs: TIntArray;
   Limit: Integer; FromPos: Integer; MustAdv: Boolean;
   var WS: TReVMWorkspace; var Saves: TIntArray;
@@ -728,6 +772,7 @@ begin
   LastGroup := 0;
   for S := FromPos to Limit do
   begin
+    { the first characters are known: compare them first }
     if Length(FPrefixCPs) >= 2 then
     begin
       { Mandatory literal prefix must occur at S (within Limit). }
@@ -744,6 +789,7 @@ begin
       if not PrefOK then
         Continue;
     end
+    { only the first character or its class is known }
     else if (FPredKind <> 0) and (S < Length(SubjectCPs)) then
     begin
       if FPredKind = 1 then
@@ -755,8 +801,10 @@ begin
         SubjectCPs[S]) then
         Continue;
     end
+    { the end of the text: there is no character left to begin with }
     else if (FPredKind <> 0) and (S >= Length(SubjectCPs)) then
       Continue;
+    { only at the first place must the match be longer than nothing }
     if TryAtRun(SubjectCPs, S, Limit, False,
       MustAdv and (S = FromPos), Length(SubjectCPs), WS, Saves, EndPos,
       LastGroup) then
@@ -768,6 +816,7 @@ begin
   end;
 end;
 
+{ the search that gives a match object }
 function TRePattern.SearchCPs(const SubjectCPs: TIntArray;
   Limit: Integer; FromPos: Integer; MustAdv: Boolean): TReMatch;
 var
@@ -782,6 +831,7 @@ begin
     if SearchRunWS(SubjectCPs, Limit, FromPos, MustAdv, WSP^, Saves,
       AttemptStart, LastGroup) then
     begin
+      { the match gets a copy, as the numbers belong to the workspace }
       Owned := nil;
       SetLength(Owned, Length(Saves));
       for I := 0 to High(Saves) do
@@ -793,6 +843,7 @@ begin
   end;
 end;
 
+{ -1 stands for the end of the text }
 function ResolveEndPos(EndPos, Len: Integer): Integer;
 begin
   if EndPos = -1 then
@@ -805,6 +856,7 @@ begin
     Result := EndPos;
 end;
 
+{ a place outside the text is moved to its nearest end }
 function ClampPos(Pos, Len: Integer): Integer;
 begin
   if Pos < 0 then
@@ -815,6 +867,7 @@ begin
     Result := Pos;
 end;
 
+{ only at Pos }
 function TRePattern.Match(const S: string; Pos: Integer;
   EndPos: Integer): TReMatch;
 var
@@ -830,6 +883,7 @@ begin
     Result.SubjectStr := S;
 end;
 
+{ at Pos or anywhere after it }
 function TRePattern.Search(const S: string; Pos: Integer;
   EndPos: Integer): TReMatch;
 var
@@ -845,6 +899,7 @@ begin
     Result.SubjectStr := S;
 end;
 
+{ from Pos to EndPos completely }
 function TRePattern.FullMatch(const S: string; Pos: Integer;
   EndPos: Integer): TReMatch;
 var
@@ -860,6 +915,7 @@ begin
     Result.SubjectStr := S;
 end;
 
+{ all matches, one after the other }
 function TRePattern.FindIter(const S: string): TReMatchList;
 var
   CPs, Saves, Owned: TIntArray;
@@ -883,6 +939,7 @@ begin
         Break;
       MStart := Saves[0];
       MEnd := Saves[1];
+      { a copy for each match }
       Owned := nil;
       SetLength(Owned, Length(Saves));
       for I := 0 to High(Saves) do
@@ -891,6 +948,7 @@ begin
       M.SubjectStr := S;
       SetLength(Result, Length(Result) + 1);
       Result[High(Result)] := M;
+      { after an empty match the next one at this place must be longer }
       MustAdv := MEnd = MStart;
       Pos := MEnd;
     end;
@@ -899,6 +957,7 @@ begin
   end;
 end;
 
+{ the texts of the groups for every match }
 function TRePattern.FindAllGroups(const S: string): TReStringMatches;
 var
   CPs, Saves: TIntArray;
@@ -923,6 +982,7 @@ begin
       MEnd := Saves[1];
       SetLength(Result, Length(Result) + 1);
       I := High(Result);
+      { without groups: the whole match }
       if Groups = 0 then
       begin
         SetLength(Result[I], 1);
@@ -942,6 +1002,7 @@ begin
   end;
 end;
 
+{ one text for each match }
 function TRePattern.FindAll(const S: string): TStringArray;
 var
   AllGroups: TReStringMatches;
@@ -956,6 +1017,7 @@ begin
     if Length(AllGroups[I]) = 1 then
       Result[I] := AllGroups[I][0]
     else
+    { several groups are joined with the character 31 between them }
     begin
       Entry := '';
       for G := 0 to High(AllGroups[I]) do
@@ -969,6 +1031,7 @@ begin
   end;
 end;
 
+{ the replacement for one match }
 function ExpandParts(const CPs: TIntArray; const Saves: TIntArray;
   const Parts: TReTemplateParts): string;
 var
@@ -982,6 +1045,7 @@ begin
       Result := Result + Parts[I].Text;
 end;
 
+{ the work of Sub and Subn }
 function DoSub(Pat: TRePattern; const Repl, S: string;
   Count: Integer): TSubstResult;
 var
@@ -996,6 +1060,7 @@ var
   B: TStringBuilder;
   WSP: PReVMWorkspace;
 begin
+  { read the template once, before searching }
   BuildGroupNameArrays(Pat, GroupNames, GroupIds);
   Parts := ReParseTemplate(Repl, Pat.Groups, GroupNames, GroupIds);
   CPs := Pat.DecodeCached(S);
@@ -1010,6 +1075,7 @@ begin
   try
     while Pos <= Len do
     begin
+      { a count of 0 means all }
       if (Count > 0) and (Result.Num >= Count) then
         Break;
       if not Pat.SearchRunWS(CPs, Len, Pos, MustAdv, WSP^, Saves, AttemptStart,
@@ -1017,25 +1083,30 @@ begin
         Break;
       MStart := Saves[0];
       MEnd := Saves[1];
+      { the text between the matches, then the replacement }
       SBAppend(B, ReEncodeCPs(CPs, Last, MStart - Last));
       SBAppend(B, ExpandParts(CPs, Saves, Parts));
       Inc(Result.Num);
       Last := MEnd;
+      { as in FindIter }
       MustAdv := MEnd = MStart;
       Pos := MEnd;
     end;
   finally
     ReleaseVMWorkspace(WSP);
   end;
+  { what is left after the last match }
   SBAppend(B, ReEncodeCPs(CPs, Last, Len - Last));
   Result.Text := SBToString(B);
 end;
 
+{ the new text only }
 function TRePattern.Sub(const Repl, S: string; Count: Integer): string;
 begin
   Result := DoSub(Self, Repl, S, Count).Text;
 end;
 
+{ the new text and the number of replacements }
 procedure TRePattern.Subn(const Repl, S: string; Count: Integer;
   out NewString: string; out Num: Integer);
 var
@@ -1046,6 +1117,7 @@ begin
   Num := R.Num;
 end;
 
+{ cut the text at the matches }
 function TRePattern.Split(const S: string; MaxSplit: Integer): TStringArray;
 var
   CPs, Saves: TIntArray;
@@ -1066,6 +1138,7 @@ begin
   try
     while Pos <= Len do
     begin
+      { 0 means no limit }
       if (MaxSplit > 0) and (NumSplits >= MaxSplit) then
         Break;
       if not SearchRunWS(CPs, Len, Pos, MustAdv, WSP^, Saves, AttemptStart,
@@ -1075,6 +1148,7 @@ begin
       MEnd := Saves[1];
       SetLength(Result, Length(Result) + 1);
       Result[High(Result)] := ReEncodeCPs(CPs, Last, MStart - Last);
+      { the groups of the separator are part of the result }
       for G := 1 to Groups do
       begin
         SetLength(Result, Length(Result) + 1);
@@ -1095,7 +1169,9 @@ end;
 { ---- module functions + cache ---- }
 
 const
+  { a power of two, so that "and" can replace the division }
   CACHE_SIZE = 1024;
+  { emptied at this number, so that there are always free places }
   CACHE_MAX = 700;
 
 var
@@ -1114,6 +1190,7 @@ var
   FHashUsed: array of Boolean;
   FHashCount: Integer = 0;
 
+{ the same thread can take the lock several times }
 procedure AcquireReLock;
 begin
   if not FReLockInited then
@@ -1130,6 +1207,7 @@ begin
 end;
 
 {$OVERFLOWCHECKS OFF}{$RANGECHECKS OFF}
+{ FNV-1a over the bytes of the pattern and its flags }
 function HashOf(const Pattern: string; Flags: Integer): Cardinal;
 var
   I: Integer;
@@ -1147,6 +1225,7 @@ begin
 end;
 {$OVERFLOWCHECKS ON}{$RANGECHECKS ON}
 
+{ the objects are not freed, as a program may still use them }
 procedure CacheClearAll;
 var
   I: Integer;
@@ -1158,6 +1237,7 @@ begin
   FLastObj := nil;
 end;
 
+{ the compiled pattern, taken from the cache when it is there }
 function ReCompile(const Pattern: string; Flags: Integer): TRePattern;
 var
   Idx, StartIdx: Integer;
@@ -1165,12 +1245,14 @@ var
 begin
   AcquireReLock;
   try
+    { the same string as last time: no need to search }
     if (FLastObj <> nil) and (FLastFlags = Flags) and
       (Length(FLastPattern) = Length(Pattern)) and
       (Pointer(FLastPattern) = Pointer(Pattern)) then
       Exit(FLastObj);
     StartIdx := Integer(HashOf(Pattern, Flags) and (CACHE_SIZE - 1));
     Idx := StartIdx;
+    { look from this place on until a free one comes }
     while FHashUsed[Idx] do
     begin
       if (FHashPatterns[Idx] = Pattern) and (FHashFlags[Idx] = Flags) then
@@ -1182,7 +1264,9 @@ begin
       end;
       Idx := (Idx + 1) and (CACHE_SIZE - 1);
     end;
+    { not there: this raises an error for a bad pattern }
     Created := TRePattern.Create(Pattern, Flags);
+    { full: start again with an empty table }
     if FHashCount >= CACHE_MAX then
       CacheClearAll;
     Idx := StartIdx;
@@ -1202,6 +1286,7 @@ begin
   end;
 end;
 
+{ re.purge }
 procedure RePurge;
 begin
   AcquireReLock;
@@ -1212,6 +1297,7 @@ begin
   end;
 end;
 
+{ the functions of the module: compile, or take from the cache, and run }
 function ReMatch(const Pattern, S: string; Flags: Integer): TReMatch;
 begin
   Result := ReCompile(Pattern, Flags).Match(S);
@@ -1261,6 +1347,7 @@ begin
   Result := ReCompile(Pattern, Flags).Split(S, MaxSplit);
 end;
 
+{ a backslash before every character that has a meaning in a pattern }
 function ReEscape(const S: string): string;
 var
   CPs: TIntArray;
@@ -1271,6 +1358,7 @@ begin
   for I := 0 to High(CPs) do
   begin
     CP := CPs[I];
+    { brackets, operators, comment sign, blank and control characters }
     if CP in [40, 41, 91, 93, 123, 125, 63, 42, 43, 45, 124, 94, 36, 92,
       46, 38, 126, 35, 32, 9, 10, 13, 11, 12] then
       Result := Result + '\';
@@ -1282,6 +1370,7 @@ end;
 initialization
   InitCriticalSection(FReLock);
   FReLockInited := True;
+  { all places of the table are free at first }
   SetLength(FHashPatterns, CACHE_SIZE);
   SetLength(FHashFlags, CACHE_SIZE);
   SetLength(FHashObjs, CACHE_SIZE);

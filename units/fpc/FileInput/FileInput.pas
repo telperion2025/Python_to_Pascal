@@ -150,9 +150,11 @@ implementation
 uses
   {$IFDEF UNIX}BaseUnix, UnixType,{$ENDIF} GzipX;
 
+{ the object behind the routines that need none }
 var
   FIState: TFileInput = nil;
 
+{ replaces a file that is there, which RenameFile may not do }
 {$IFDEF UNIX}
 function libc_rename(OldPath, NewPath: PChar): Integer; cdecl;
   external 'c' name 'rename';
@@ -168,6 +170,7 @@ const
 function FdHandle(Fd: Integer): THandle;
 begin
   if Fd = 0 then
+    { number 0 is the standard input everywhere }
     Result := StdInputHandle
   else
     Result := THandle(Fd);
@@ -217,6 +220,7 @@ end;
 
 destructor TFdStream.Destroy;
 begin
+  { standard input belongs to the program, so it stays open }
   if FOwnFd and (FFd >= 0) then
     {$IFDEF UNIX}FpClose(FFd){$ELSE}FileClose(FdHandle(FFd)){$ENDIF};
   inherited Destroy;
@@ -246,6 +250,7 @@ var
   Whence: Integer;
 begin
   case Origin of
+    { the numbers that the system uses }
     soBeginning: Whence := 0;
     soCurrent: Whence := 1;
   else
@@ -274,6 +279,7 @@ var
   Cur: Int64;
 begin
   H := FdHandle(FFd);
+  { there is no direct way, so go to the end and back }
   Cur := FileSeek(H, Int64(0), 1);
   Result := FileSeek(H, Int64(0), 2);
   FileSeek(H, Cur, 0);
@@ -288,6 +294,7 @@ begin
   Result := FpOpen(Path, Flags, Mode);
   if Result < 0 then
     raise EFileInputOSError.Create(Format(
+      { the text of Python's OSError }
       '[Errno %d] %s: ''%s''',
       [GetLastOSError, SysErrorMessage(GetLastOSError), Path]));
 end;
@@ -295,12 +302,14 @@ end;
 var
   H: THandle;
 begin
+  { the file is made, or emptied if it is there }
   if (Flags and O_CREAT) <> 0 then
     H := FileCreate(Path)
   else if (Flags and O_WRONLY) <> 0 then
     H := FileOpen(Path, fmOpenWrite or fmShareDenyNone)
   else
     H := FileOpen(Path, fmOpenRead or fmShareDenyNone);
+  { the invalid handle of Windows }
   if H = THandle(-1) then
     raise EFileInputOSError.Create(OpenErrorText(Path));
   Result := Integer(H);
@@ -315,6 +324,7 @@ type
     FStream: TStream;
     FBuf: array[0..8191] of Byte;
     FPos, FLen: Integer;
+    { bytes that were given back, the last one comes first }
     FPush: array of Byte;
     function NextByte: Integer;
     procedure UnreadByte(B: Byte);
@@ -336,6 +346,7 @@ function TLineReader.NextByte: Integer;
 var
   N: Integer;
 begin
+  { bytes that were given back come before all others }
   if Length(FPush) > 0 then
   begin
     Result := FPush[High(FPush)];
@@ -345,6 +356,7 @@ begin
   if FPos >= FLen then
   begin
     N := FStream.Read(FBuf, SizeOf(FBuf));
+    { -1 stands for the end, or for an error }
     if N <= 0 then
       Exit(-1);
     FLen := N;
@@ -368,8 +380,10 @@ begin
   while True do
   begin
     B := NextByte;
+    { a last line without an end is given as it is }
     if B < 0 then
       Exit;
+    { with binary data only LF ends a line }
     if Binary then
     begin
       SetLength(Result, Length(Result) + 1);
@@ -379,11 +393,13 @@ begin
     end
     else
     begin
+      { with text, CR and CR LF become one LF }
       if B = 13 then
       begin
         SetLength(Result, Length(Result) + 1);
         Result[High(Result)] := 10;
         Nb := NextByte;
+        { one byte more tells if an LF belongs to the CR }
         if Nb >= 0 then
           if Nb <> 10 then
             UnreadByte(Byte(Nb))
@@ -426,6 +442,7 @@ function OpenPlainFdStream(const Filename: string): TStream;
 var
   Fd: Integer;
 begin
+  { $1B6 is 0666 octal, but no file is made here }
   Fd := OpenFd(Filename, O_RDONLY, $1B6);
   Result := TFdStream.CreateFd(Fd, True);
 end;
@@ -449,7 +466,9 @@ begin
   Result := '';
   for I := Length(Filename) downto 1 do
     if Filename[I] = '.' then
+      { with the dot }
       Exit(Copy(Filename, I, Length(Filename) - I + 1))
+    { a dot in the name of a folder does not count }
     else if (Filename[I] = '/') or (Filename[I] = '\') then
       Exit('');
 end;
@@ -463,6 +482,7 @@ var
   MS: TMemoryStream;
 begin
   Ext := LowerCase(FileExtOf(Filename));
+  { unpack the whole file into memory }
   if Ext = '.gz' then
   begin
     Gz := TGzipFile.CreateFromFile(Filename, 'rb');
@@ -480,6 +500,7 @@ begin
   else if Ext = '.bz2' then
     raise EFileInputError.Create(
       'hook_compressed: .bz2 files not supported (no bz2 unit)')
+  { any other file is read as it is }
   else
     Result := OpenPlainFdStream(Filename);
 end;
@@ -494,6 +515,7 @@ var
   I: Integer;
 begin
   inherited Create;
+  { as in Python, other modes are refused }
   if Mode <> 'r' then
     if Mode <> 'rb' then
       raise EFileInputValueError.Create(
@@ -501,6 +523,7 @@ begin
   FWriteMode := 'w';
   if Mode = 'rb' then
     FWriteMode := 'wb';
+  { there would be no plain file to replace }
   if Assigned(OpenHook) and Inplace then
     raise EFileInputValueError.Create(
       'FileInput cannot use an opening hook in inplace mode');
@@ -511,6 +534,7 @@ begin
       SetLength(FFiles, Length(FFiles) + 1);
       FFiles[High(FFiles)] := Files[I];
     end;
+  { without names the standard input is read }
   if Length(FFiles) = 0 then
   begin
     SetLength(FFiles, 1);
@@ -538,6 +562,7 @@ end;
 
 destructor TFileInput.Destroy;
 begin
+  { an error here must not stop the rest }
   try
     Close;
   except
@@ -585,17 +610,21 @@ begin
   if Length(FFiles) = 0 then
     Exit;
   Name := FFiles[0];
+  { take the name from the list }
   FFiles := System.Copy(FFiles, 1, Length(FFiles) - 1);
+  { the lines of all files before }
   FStartLineno := Lineno;
   FFileLineno := 0;
   FStream := nil;
   FReader := nil;
   FIsStdin := False;
   FBackupFileName := '';
+  { this name stands for the standard input }
   if Name = '-' then
   begin
     FFileName := '<stdin>';
     FHasFileName := True;
+    { the caller may give a stream in its place }
     if FStdinStream <> nil then
       FStream := FStdinStream
     else
@@ -605,7 +634,9 @@ begin
       FStream := FStdinFd;
     end;
     FOwnsStream := False;
+    { it is not closed, and it has no backup }
     FIsStdin := True;
+    { one reader for all uses, or the bytes in its buffer would be lost }
     if FStdinReader = nil then
       FStdinReader := TLineReader.Create2(FStream);
     FReader := FStdinReader;
@@ -617,11 +648,13 @@ begin
     FHasFileName := True;
     if FInplace then
     begin
+      { without an ending the backup is deleted after use }
       if FBackup <> '' then
         BackupName := Name + FBackup
       else
         BackupName := Name + '.bak';
       FBackupFileName := BackupName;
+      { rename does not replace a file on all systems }
       if FileExists(BackupName) then
         DeleteFile(BackupName);
       {$IFDEF UNIX}
@@ -638,10 +671,13 @@ begin
           [GetLastOSError, PyWinErrorText(GetLastOSError),
            ReprPathW(Name), ReprPathW(BackupName)]));
       {$ENDIF}
+      { read from the backup and write to the old name }
       FStream := OpenPlainFdStream(BackupName);
       FOwnsStream := True;
+      { 0666 octal, if the rights are not known }
       Perm := $1B6;
       {$IFDEF UNIX}
+      { the new file gets the rights of the old one }
       if FpFstat(TFdStream(FStream).FileDescriptor, St) = 0 then
         Perm := Integer(St.st_mode) and $FFF;
       Fd := FpOpen(Name, O_WRONLY or O_CREAT or O_TRUNC, Perm);
@@ -654,6 +690,7 @@ begin
       {$ENDIF}
       FOutput := TFdStream.CreateFd(Fd, True);
       FOutputActive := True;
+      { again, as the system may take some rights away at first }
       {$IFDEF UNIX}
       FpChmod(Name, Perm);
       {$ENDIF}
@@ -679,6 +716,7 @@ var
 begin
   Data := ReadLineFromCurrent;
   Result := '';
+  { the bytes as they are, without a look at the character set }
   SetLength(Result, Length(Data));
   if Length(Data) > 0 then
     Move(Data[0], Result[1], Length(Data));
@@ -690,17 +728,20 @@ var
 begin
   while True do
   begin
+    { no file is open, so take the next one }
     if FReader = nil then
     begin
       if not OpenNextFile then
         Exit('');
     end;
     Line := ReadLineText;
+    { even an empty line has its end, so '' means the end of the file }
     if Line <> '' then
     begin
       Inc(FFileLineno);
       Exit(Line);
     end;
+    { there was no file to read from }
     if FStream = nil then
       Exit('');
     NextFile;
@@ -714,6 +755,7 @@ begin
   Result := nil;
   while True do
   begin
+    { the same as above, for bytes }
     if FReader = nil then
     begin
       if not OpenNextFile then
@@ -742,6 +784,7 @@ var
   F: TStream;
   BN: string;
 begin
+  { first the output, so that all is written }
   FOutputActive := False;
   if FOutput <> nil then
   begin
@@ -750,6 +793,7 @@ begin
   end;
   F := FStream;
   FStream := nil;
+  { the reader of standard input stays for later }
   if FReader <> nil then
   begin
     if FReader <> FStdinReader then
@@ -761,8 +805,10 @@ begin
       F.Free;
     FOwnsStream := False;
   finally
+    { also after an error above }
     BN := FBackupFileName;
     FBackupFileName := '';
+    { the caller did not ask for a backup, so it goes away }
     if (BN <> '') and (FBackup = '') then
     begin
       if FileExists(BN) then
@@ -774,6 +820,7 @@ end;
 
 procedure TFileInput.NextFile;
 begin
+  { the next call of Readline opens the next file }
   CloseCurrent;
 end;
 
@@ -782,6 +829,7 @@ begin
   try
     NextFile;
   finally
+    { no more files after this one }
     FFiles := nil;
   end;
 end;
@@ -801,6 +849,7 @@ end;
 
 function TFileInput.Lineno: Int64;
 begin
+  { counts through all files }
   Result := FStartLineno + FFileLineno;
 end;
 
@@ -811,6 +860,7 @@ end;
 
 function TFileInput.Fileno: Integer;
 begin
+  { -1 if the stream has no number }
   Result := -1;
   if FStream is TFdStream then
     Result := TFdStream(FStream).FileDescriptor
@@ -842,6 +892,7 @@ function FIInput(const Files: TStringArray;
   const Mode: string; OpenHook: TOpenHook;
   StdinStream: TStream; const Encoding: string): TFileInput;
 begin
+  { only one at a time, as in Python }
   if (FIState <> nil) and FIState.HasOpenFile then
     raise EFileInputRuntimeError.Create('input() already active');
   FIState := TFileInput.Create(Files, Inplace, Backup, Mode,
@@ -853,6 +904,7 @@ procedure FIClose;
 var
   S: TFileInput;
 begin
+  { forget it first, even if Close fails }
   S := FIState;
   FIState := nil;
   if S <> nil then

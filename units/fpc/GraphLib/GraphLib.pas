@@ -146,11 +146,13 @@ function IsPrintableCp(CP: LongWord): Boolean;
 var
   Lo, Hi, Mid: Integer;
 begin
+  { the table is sorted, so take half of it each time }
   Lo := 0;
   Hi := UcdPrintableCount - 1;
   while Lo <= Hi do
   begin
     Mid := (Lo + Hi) div 2;
+    { each entry is the first and the last of a range }
     if CP < UcdPrintable[Mid, 0] then
       Hi := Mid - 1
     else if CP > UcdPrintable[Mid, 1] then
@@ -169,6 +171,7 @@ var
   B: Byte;
   Q: Char;
 begin
+  { the double quote only if it saves a backslash }
   Q := '''';
   if (Pos('''', Node) > 0) and (Pos('"', Node) = 0) then
     Q := '"';
@@ -177,6 +180,7 @@ begin
   while I <= Length(Node) do
   begin
     B := Ord(Node[I]);
+    { the first byte tells how long the character is }
     if B < $80 then
     begin
       N := 1;
@@ -197,9 +201,11 @@ begin
       N := 4;
       CP := B and $07;
     end;
+    { six bits come from each byte that follows }
     for K := I + 1 to I + N - 1 do
       if K <= Length(Node) then
         CP := (CP shl 6) or (Ord(Node[K]) and $3F);
+    { the quote and the backslash need one in front }
     if (CP = Ord(Q)) or (CP = Ord('\')) then
       Result := Result + '\' + Chr(CP)
     else if CP = 9 then
@@ -208,12 +214,15 @@ begin
       Result := Result + '\n'
     else if CP = 13 then
       Result := Result + '\r'
+    { control characters as numbers }
     else if (CP < $20) or (CP = $7F) then
       Result := Result + '\x' + LowerCase(IntToHex(CP, 2))
     else if CP < $7F then
       Result := Result + Chr(CP)
+    { the character as it is }
     else if IsPrintableCp(CP) then
       Result := Result + Copy(Node, I, N)
+    { the shortest form that can hold it }
     else if CP <= $FF then
       Result := Result + '\x' + LowerCase(IntToHex(CP, 2))
     else if CP <= $FFFF then
@@ -237,6 +246,7 @@ function StrNodeHash(constref Node: string): LongWord;
 var
   I: Integer;
 begin
+  { the start value of this method }
   Result := 2166136261;
   for I := 1 to Length(Node) do
   begin
@@ -255,6 +265,7 @@ var
   Q: QWord;
 begin
   Q := QWord(Node);
+  { mix the high bits into the low ones }
   Q := (Q xor (Q shr 33)) * QWord($FF51AFD7ED558CCD);
   Q := Q xor (Q shr 33);
   Result := LongWord(Q);
@@ -278,6 +289,7 @@ begin
   FHash := AHash;
   FEqual := AEqual;
   FRepr := ARepr;
+  { -1 stands for an empty slot }
   SetLength(FSlots, 8);
   for I := 0 to High(FSlots) do
     FSlots[I] := -1;
@@ -303,6 +315,7 @@ end;
 
 function TTopologicalSorterG.NodeRepr(constref Node: T): string;
 begin
+  { a caller without a function gets this text }
   if Assigned(FRepr) then
     Result := FRepr(Node)
   else
@@ -315,13 +328,16 @@ function TTopologicalSorterG.Lookup(constref Node: T; H: LongWord): Integer;
 var
   Mask, Slot: LongWord;
 begin
+  { the size is a power of two, so this cuts off the high bits }
   Mask := LongWord(Length(FSlots) - 1);
   Slot := H and Mask;
   while FSlots[Slot] >= 0 do
   begin
+    { the short test first }
     if (FInfos[FSlots[Slot]].Hash = H) and
       FEqual(FInfos[FSlots[Slot]].Node, Node) then
       Exit(FSlots[Slot]);
+    { taken by another one, so look at the next slot }
     Slot := (Slot + 1) and Mask;
   end;
   Result := -1;
@@ -333,6 +349,7 @@ var
 begin
   Mask := LongWord(Length(FSlots) - 1);
   Slot := FInfos[Idx].Hash and Mask;
+  { the next slot that is free }
   while FSlots[Slot] >= 0 do
     Slot := (Slot + 1) and Mask;
   FSlots[Slot] := Idx;
@@ -342,6 +359,7 @@ procedure TTopologicalSorterG.Grow;
 var
   I: Integer;
 begin
+  { the places depend on the size, so set all anew }
   SetLength(FSlots, 2 * Length(FSlots));
   for I := 0 to High(FSlots) do
     FSlots[I] := -1;
@@ -363,12 +381,14 @@ begin
   Result := Lookup(Node, H);
   if Result < 0 then
   begin
+    { the order of the nodes is the order in which they were seen }
     SetLength(FInfos, Length(FInfos) + 1);
     Result := High(FInfos);
     FInfos[Result].Node := Node;
     FInfos[Result].Hash := H;
     FInfos[Result].NPredecessors := 0;
     FInfos[Result].Successors := nil;
+    { too full, so searching would take long }
     if 3 * Length(FInfos) >= 2 * Length(FSlots) then
       Grow
     else
@@ -380,6 +400,7 @@ procedure TTopologicalSorterG.Add(constref Node: T; const Preds: array of T);
 var
   Idx, I, PredIdx: Integer;
 begin
+  { the numbers are in use from then on }
   if FPrepared then
     raise EGraphlibError.Create(
       'Nodes cannot be added after a call to prepare()');
@@ -388,8 +409,10 @@ begin
   FInfos[Idx].NPredecessors := FInfos[Idx].NPredecessors + Length(Preds);
   { Create the predecessor nodes and record the edge. }
   for I := 0 to High(Preds) do
+  { a node that is not known is made here }
   begin
     PredIdx := GetNodeInfoIdx(Preds[I]);
+    { it has to come before Idx }
     SetLength(FInfos[PredIdx].Successors,
       Length(FInfos[PredIdx].Successors) + 1);
     FInfos[PredIdx].Successors[High(FInfos[PredIdx].Successors)] := Idx;
@@ -402,9 +425,11 @@ var
   I: Integer;
 begin
   Err := TCycleError.Create('nodes are in a cycle');
+  { a copy, which belongs to the error }
   Err.Cycle := Copy(Cycle, 0, Length(Cycle));
   SetLength(Err.CycleNodes, Length(Cycle));
   for I := 0 to High(Cycle) do
+    { and as text, for callers that do not know the type }
     Err.CycleNodes[I] := NodeRepr(Cycle[I]);
   raise Err;
 end;
@@ -417,6 +442,7 @@ begin
   if FPrepared then
     raise EGraphlibError.Create('cannot prepare() more than once');
   FReadyNodes := nil;
+  { all that need no other node }
   for I := 0 to High(FInfos) do
     if FInfos[I].NPredecessors = 0 then
     begin
@@ -437,8 +463,10 @@ var
 begin
   if not FPrepared then
     raise EGraphlibError.Create('prepare() must be called first');
+  { a copy, as the list is emptied below }
   Result := Copy(FReadyNodes, 0, Length(FReadyNodes));
   for I := 0 to High(Result) do
+    { mark each one, so that Done can check it }
     FInfos[IndexOfNode(Result[I])].NPredecessors := NODE_OUT;
   FReadyNodes := nil;
   FNPassedOut := FNPassedOut + Length(Result);
@@ -448,6 +476,7 @@ function TTopologicalSorterG.IsActive: Boolean;
 begin
   if not FPrepared then
     raise EGraphlibError.Create('prepare() must be called first');
+  { some are not done yet, or there is more to give }
   Result := (FNFinished < FNPassedOut) or (Length(FReadyNodes) > 0);
 end;
 
@@ -457,8 +486,10 @@ var
 begin
   if not FPrepared then
     raise EGraphlibError.Create('prepare() must be called first');
+  { one after the other, as an error stops here }
   for I := 0 to High(Nodes) do
   begin
+    { a node that nobody has added }
     Idx := IndexOfNode(Nodes[I]);
     if Idx < 0 then
       raise EGraphlibError.Create(Format('node %s was not added using add()',
@@ -466,6 +497,7 @@ begin
     Stat := FInfos[Idx].NPredecessors;
     if Stat <> NODE_OUT then
     begin
+      { it still waits for others }
       if Stat >= 0 then
         raise EGraphlibError.Create(Format(
           'node %s was not passed out (still not ready)',
@@ -478,10 +510,12 @@ begin
           [NodeRepr(Nodes[I]), Stat]));
     end;
     FInfos[Idx].NPredecessors := NODE_DONE;
+    { all that had to wait for this node }
     for SuccPos := 0 to High(FInfos[Idx].Successors) do
     begin
       SuccIdx := FInfos[Idx].Successors[SuccPos];
       FInfos[SuccIdx].NPredecessors := FInfos[SuccIdx].NPredecessors - 1;
+      { nothing left to wait for }
       if FInfos[SuccIdx].NPredecessors = 0 then
       begin
         SetLength(FReadyNodes, Length(FReadyNodes) + 1);
@@ -513,8 +547,10 @@ begin
     Seen[I] := False;
     StackPos[I] := -1;
   end;
+  { begin at each node, as there may be parts without a link }
   for StartIdx := 0 to N - 1 do
   begin
+    { looked at before, without a cycle }
     if Seen[StartIdx] then
       Continue;
     NodeIdx := StartIdx;
@@ -522,10 +558,12 @@ begin
     begin
       if Seen[NodeIdx] then
       begin
+        { it is on the way to here, so the way is closed }
         if StackPos[NodeIdx] >= 0 then
         begin
           PosInStack := StackPos[NodeIdx];
           SetLength(Cycle, Length(Stack) - PosInStack + 1);
+          { the nodes from there on, and the first one once more }
           for I := PosInStack to High(Stack) do
             Cycle[I - PosInStack] := FInfos[Stack[I]].Node;
           Cycle[High(Cycle)] := FInfos[NodeIdx].Node;
@@ -534,6 +572,7 @@ begin
       end
       else
       begin
+        { a new node: put it on the way }
         Seen[NodeIdx] := True;
         SetLength(ItIdx, Length(ItIdx) + 1);
         ItIdx[High(ItIdx)] := 0;
@@ -542,6 +581,7 @@ begin
         Stack[High(Stack)] := NodeIdx;
       end;
       Advanced := False;
+      { go back until there is a node with another way out }
       while Length(Stack) > 0 do
       begin
         TopIdx := Stack[High(Stack)];
@@ -553,6 +593,7 @@ begin
           Advanced := True;
           Break;
         end;
+        { all its ways are done, so it leaves the way }
         StackPos[TopIdx] := -1;
         SetLength(Stack, Length(Stack) - 1);
         SetLength(ItIdx, Length(ItIdx) - 1);
@@ -571,6 +612,7 @@ begin
   Result := nil;
   N := 0;
   Prepare;
+  { group by group; each one waits only for those before }
   while IsActive do
   begin
     Group := GetReady;
@@ -596,6 +638,7 @@ var
 begin
   Create;
   for I := 0 to High(Nodes) do
+    { a node and all that have to come before it }
     Add(Nodes[I], Preds[I]);
 end;
 
@@ -608,6 +651,7 @@ begin
   Err.Cycle := Copy(Cycle, 0, Length(Cycle));
   SetLength(Err.CycleNodes, Length(Cycle));
   for I := 0 to High(Cycle) do
+    { here the nodes are texts, so no quotes are added }
     Err.CycleNodes[I] := Cycle[I];
   raise Err;
 end;

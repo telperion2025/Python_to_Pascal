@@ -72,6 +72,7 @@ uses
 
 { ---- value constructors & accessors ---- }
 
+{ a value of no kind with all fields empty; the others start from it }
 function YNull: TYamlValue;
 begin
   Result.Kind := ykNull;
@@ -79,6 +80,8 @@ begin
   Result.I := 0;
   Result.F := 0;
   Result.S := '';
+  { the values of a list or a mapping; the keys of a mapping are at the same
+    places }
   Result.Items := nil;
   Result.Keys := nil;
 end;
@@ -130,6 +133,7 @@ begin
   V.Items[High(V.Items)] := Item;
 end;
 
+{ equal in kind and content, so 1 and 1.0 differ }
 function YamlEqual(const A, B: TYamlValue): Boolean;
 var
   I: Integer;
@@ -137,6 +141,7 @@ begin
   Result := False;
   if A.Kind <> B.Kind then
     Exit;
+  { a NaN is not equal to itself, as in Python }
   case A.Kind of
     ykNull: Result := True;
     ykBool: Result := A.B = B.B;
@@ -152,6 +157,7 @@ begin
           Exit;
       Result := True;
     end;
+    { mappings are only equal here when their entries come in the same order }
     ykMap:
     begin
       if Length(A.Items) <> Length(B.Items) then
@@ -165,11 +171,13 @@ begin
   end;
 end;
 
+{ set or replace one entry; the order of the entries stays }
 procedure YMapSet(var V: TYamlValue;
   const Key, Val: TYamlValue);
 var
   I: Integer;
 begin
+  { anything else becomes an empty mapping first }
   if V.Kind <> ykMap then
     V := YMapEmpty;
   for I := 0 to High(V.Keys) do
@@ -184,6 +192,7 @@ begin
   V.Items[High(V.Items)] := Val;
 end;
 
+{ find an entry by a text key; False when there is none }
 function YMapGet(const V: TYamlValue;
   const KeyText: string;
   out Val: TYamlValue): Boolean;
@@ -203,6 +212,7 @@ begin
     end;
 end;
 
+{ the default also when the value is no integer }
 function YMapGetInt(const V: TYamlValue;
   const KeyText: string;
   const Default: Int64 = 0): Int64;
@@ -215,6 +225,8 @@ begin
     Result := Default;
 end;
 
+{ a copy that shares no arrays, because dynamic arrays are shared on
+  assignment }
 function DeepCopy(const V: TYamlValue): TYamlValue;
 var
   I: Integer;
@@ -237,6 +249,7 @@ begin
   Result := (C >= '0') and (C <= '9');
 end;
 
+{ 1_000 is a number in YAML 1.1 }
 function StripUnderscores(const S: string): string;
 var
   I: Integer;
@@ -247,6 +260,8 @@ begin
       Result := Result + S[I];
 end;
 
+{ numbers to the base 60, such as 1:30 for 90; PyYAML knows them for times and
+  angles }
 function TryParseSexagesimal(const S: string;
   out IntVal: Int64; out FloatVal: Double;
   out IsFloat: Boolean): Boolean;
@@ -267,6 +282,7 @@ begin
   Groups := 0;
   StartPos := 1;
   FracPart := S;
+  { only the last group can have a fraction }
   DotPos := Pos('.', S);
   if DotPos > 0 then
   begin
@@ -278,6 +294,7 @@ begin
   I := 1;
   IntVal := 0;
   FloatVal := 0;
+  { one step past the end closes the last group }
   while I <= Length(FracPart) + 1 do
   begin
     if (I > Length(FracPart)) or (FracPart[I] = ':') then
@@ -298,6 +315,7 @@ begin
       end;
       if not AllDigits then
         Exit(False);
+      { only the first group may be 60 or more }
       if (Groups > 0) and (GroupVal >= 60) then
         Exit(False);
       IntVal := IntVal * 60 + GroupVal;
@@ -306,6 +324,7 @@ begin
     end;
     Inc(I);
   end;
+  { without a colon it is no such number }
   if Groups < 2 then
     Exit(False);
   FloatVal := IntVal;
@@ -314,6 +333,7 @@ begin
     FracStr := Copy(S, DotPos + 1, Length(S) - DotPos);
     FracVal := 0;
     Divisor := 1;
+    { the digits after the dot, one by one }
     for K := 1 to Length(FracStr) do
     begin
       if not IsDigitCh(FracStr[K]) then
@@ -357,6 +377,8 @@ begin
       Exit(False);
 end;
 
+{ the same test as the regular expression of PyYAML, only less strict; the
+  conversion has already accepted the number }
 function IsYamlFloatShape(const S: string): Boolean;
 { [-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)? with '.' }
 var
@@ -365,12 +387,14 @@ var
 begin
   Result := False;
   DotPos := Pos('.', S);
+  { without a dot it is not a float, so 1e3 is text }
   if DotPos = 0 then
     Exit;
   I := 1;
   if (Length(S) >= 1) and ((S[1] = '-') or (S[1] = '+')) then
     I := 2;
   HasDigit := False;
+  { only these characters, and at least one digit }
   while (I <= Length(S)) and
     (IsDigitCh(S[I]) or (S[I] = '.') or (S[I] = 'e') or
      (S[I] = 'E') or (S[I] = '-') or (S[I] = '+') or
@@ -380,9 +404,11 @@ begin
       HasDigit := True;
     Inc(I);
   end;
+  { the loop must have reached the end }
   Result := HasDigit and (I > Length(S));
 end;
 
+{ the bits of infinity: writing 1/0 could raise an error }
 function InfValue: Double;
 var
   Bits: UInt64;
@@ -407,6 +433,7 @@ begin
   Move(Bits, Result, SizeOf(Result));
 end;
 
+{ the type of a value without quotes, by its look }
 function ResolvePlain(const S: string): TYamlValue;
 var
   Lower: string;
@@ -423,11 +450,13 @@ var
   OkHex: Boolean;
   J, J2, J3, D: Integer;
 begin
+  { nothing or a tilde is null }
   if (S = '') or (S = '~') then
     Exit(YNull);
   Lower := LowerAsciiStr2(S);
   if (Lower = 'null') then
     Exit(YNull);
+  { YAML 1.1 takes yes, no, on and off as booleans }
   if (Lower = 'true') or (Lower = 'yes') or (Lower = 'on') then
     Exit(YBool(True));
   if (Lower = 'false') or (Lower = 'no') or (Lower = 'off') then
@@ -441,6 +470,7 @@ begin
   { sexagesimal (contains ':') }
   if Pos(':', S) > 0 then
   begin
+    { the sign goes first }
     T := S;
     Neg := False;
     if (Length(T) >= 1) and ((T[1] = '-') or (T[1] = '+')) then
@@ -474,12 +504,15 @@ begin
     I := 2;
   end;
   if I <= Length(T) then
+  { the number without its sign }
   begin
     Rest := Copy(T, I, Length(T) - I + 1);
+    { hexadecimal }
     if (Length(Rest) >= 2) and (Rest[1] = '0') and
       ((Rest[2] = 'x') or (Rest[2] = 'X')) then
     begin
       V := 0;
+      { 0x alone is text }
       OkHex := Length(Rest) > 2;
       for J := 3 to Length(Rest) do
       begin
@@ -501,17 +534,21 @@ begin
           Exit(YInt(Int64(V)));
       end;
     end
+    { a leading zero means octal in YAML 1.1 }
     else if (Length(Rest) > 1) and (Rest[1] = '0') and
       IsAllOctalDigits(Rest) then
     begin
       V := 0;
       for J2 := 1 to Length(Rest) do
         V := V * 8 + UInt64(Ord(Rest[J2]) - Ord('0'));
+      { a number over 64 bits wraps around here, where Python has long
+        integers }
       if Neg then
         Exit(YInt(-Int64(V)))
       else
         Exit(YInt(Int64(V)));
     end
+    { decimal }
     else if IsAllDigitsStr(Rest) then
     begin
       V := 0;
@@ -526,9 +563,12 @@ begin
   { floats: PyYAML requires a '.' (so '1e3' stays text) }
   if Pos('.', S) > 0 then
   begin
+    { the dot counts whatever the settings of the computer say }
     FS := DefaultFormatSettings;
     FS.DecimalSeparator := '.';
     FS.ThousandSeparator := #0;
+    { the conversion takes more than YAML allows, so look at the shape as well
+      }
     if TryStrToFloat(StripUnderscores(S), FVal, FS) then
     begin
       { guard: must look like a YAML float, not date-ish text }
@@ -570,6 +610,7 @@ begin
   Result := Copy(S, Lo, Length(S) - Lo + 1);
 end;
 
+{ append one code point as UTF-8 }
 procedure AppendUtf8(var Dest: string; CP: Integer);
 begin
   if CP < $80 then
@@ -588,10 +629,13 @@ end;
 type
   TYamlParser = class
   private
+    { all lines of the text and the next one to be read }
     Lines: TStringArray;
     Idx: Integer;
+    { the anchors (&name) of this document and their values }
     AnchorNames: TStringArray;
     AnchorValues: TYamlArray;
+    { text after --- on the same line belongs to the first node }
     DocFirstText: string;
     HasDocFirst: Boolean;
     function IndentOf(const Line: string): Integer;
@@ -639,6 +683,7 @@ type
     function ParseAllDocs: TYamlArray;
   end;
 
+{ split the text into lines; CR and CR LF count as LF }
 constructor TYamlParser.Create(const S: string);
 var
   Normalized: string;
@@ -661,9 +706,11 @@ begin
   end;
   Lines := nil;
   StartPos := 1;
+  { one step past the end closes the last line }
   for I := 1 to Length(Normalized) + 1 do
   begin
     if (I > Length(Normalized)) or (Normalized[I] = #10) then
+    { the last line has text but no line end }
     begin
       if I > StartPos then
       begin
@@ -671,6 +718,8 @@ begin
         Lines[High(Lines)] :=
           Copy(Normalized, StartPos, I - StartPos);
       end
+      { an empty line in the middle; nothing is added after the last line end
+        }
       else if I <= Length(Normalized) then
       begin
         SetLength(Lines, Length(Lines) + 1);
@@ -686,6 +735,7 @@ begin
   HasDocFirst := False;
 end;
 
+{ only spaces make the indent }
 function TYamlParser.IndentOf(const Line: string): Integer;
 begin
   Result := 0;
@@ -714,6 +764,8 @@ begin
   Result := (I <= Length(Line)) and (Line[I] = '#');
 end;
 
+{ --- starts a document and ... ends one; both must stand at the start of the
+  line }
 function TYamlParser.IsDocMarker(const Line: string;
   out IsEnd: Boolean): Boolean;
 var
@@ -726,6 +778,7 @@ begin
     Delete(T, Length(T), 1);
   if T = '---' then
     Exit(True);
+  { the marker with text behind it }
   if (Length(T) > 3) and (Copy(T, 1, 4) = '--- ') then
     Exit(True);
   if T = '...' then
@@ -741,6 +794,7 @@ begin
   Result := False;
 end;
 
+{ YAML forbids tabs in the indent, because their width is not defined }
 procedure TYamlParser.CheckTabIndent(const Line: string);
 var
   I: Integer;
@@ -756,6 +810,7 @@ begin
   end;
 end;
 
+{ go to the next line that matters }
 procedure TYamlParser.SkipBlankComments;
 var
   IsEnd: Boolean;
@@ -774,6 +829,8 @@ begin
   end;
 end;
 
+{ the number of the next line that matters, or -1 at the end of the document;
+  the position does not change }
 function TYamlParser.PeekSignificant: Integer;
 var
   Saved: Integer;
@@ -790,6 +847,7 @@ begin
   Idx := Saved;
 end;
 
+{ cut a comment off, but not a # inside quotes or inside a word }
 function TYamlParser.StripInlineComment(
   const S: string): string;
 var
@@ -799,6 +857,7 @@ begin
   Q := #0;
   for I := 1 to Length(S) do
   begin
+    { inside quotes only the same quote matters }
     if Q <> #0 then
     begin
       if S[I] = Q then
@@ -806,6 +865,7 @@ begin
     end
     else if (S[I] = '"') or (S[I] = '''') then
       Q := S[I]
+    { a comment needs white space before the # }
     else if (S[I] = '#') and ((I = 1) or
       (S[I - 1] = ' ') or (S[I - 1] = #9)) then
     begin
@@ -816,6 +876,8 @@ begin
   Result := S;
 end;
 
+{ find the colon between key and value: outside quotes and brackets, and
+  followed by white space or the end, so that http://x is no mapping }
 function TYamlParser.FindMappingColon(const S: string;
   out ColonPos: Integer): Boolean;
 var
@@ -860,6 +922,7 @@ var
   I, StartPos, BlankRun: Integer;
   Cur: string;
 begin
+  { split at the line ends first }
   Lines2 := nil;
   StartPos := 1;
   for I := 1 to Length(S) + 1 do
@@ -876,10 +939,12 @@ begin
   BlankRun := 0;
   for I := 0 to High(Lines2) do
   begin
+    { the indent of a line and the spaces at its end do not count }
     Cur := TrimWS2(Lines2[I]);
     if Cur = '' then
     begin
       Inc(BlankRun);
+      { count the blank lines and write them when text follows }
       Continue;
     end;
     if Result <> '' then
@@ -894,6 +959,7 @@ begin
   end;
 end;
 
+{ between single quotes only '' has a meaning: one quote }
 function TYamlParser.DecodeSingleQuoted(const Inner: string): string;
 var
   Folded: string;
@@ -904,6 +970,7 @@ begin
   I := 1;
   while I <= Length(Folded) do
   begin
+    { two quotes make one }
     if (Folded[I] = '''') and (I < Length(Folded)) and
       (Folded[I + 1] = '''') then
     begin
@@ -918,6 +985,7 @@ begin
   end;
 end;
 
+{ -1 for a character that is no hexadecimal digit }
 function HexDigitVal(C: Char): Integer;
 begin
   if (C >= '0') and (C <= '9') then
@@ -930,6 +998,7 @@ begin
     Result := -1;
 end;
 
+{ text between double quotes with its backslash escapes }
 function TYamlParser.DecodeDoubleQuoted(const Inner: string): string;
 var
   I, CP, Digits, J, D: Integer;
@@ -944,6 +1013,8 @@ begin
     if (Inner[I] = '\') and (I < Length(Inner)) and
       (Inner[I + 1] = #10) then
     begin
+      { a backslash at the end of a line joins it to the next without a space;
+        the indent of that line goes as well }
       Inc(I, 2);
       while (I <= Length(Inner)) and
         ((Inner[I] = ' ') or (Inner[I] = #9)) do
@@ -958,6 +1029,7 @@ begin
   S := FoldPlainText(S);
   Result := '';
   I := 1;
+  { now the escapes }
   while I <= Length(S) do
   begin
     if S[I] <> '\' then
@@ -983,10 +1055,13 @@ begin
       '\': Result := Result + '\';
       '/': Result := Result + '/';
       ' ': Result := Result + ' ';
+      { a space that does not break, the next line sign, and the line and
+        paragraph separators }
       '_': AppendUtf8(Result, $A0);
       'N': AppendUtf8(Result, $85);
       'L': AppendUtf8(Result, $2028);
       'P': AppendUtf8(Result, $2029);
+      { a code point with 2, 4 or 8 digits }
       'x', 'u', 'U':
       begin
         if S[I] = 'x' then
@@ -1000,6 +1075,7 @@ begin
         for J := 1 to Digits do
         begin
           D := -1;
+          { too few digits count as a wrong one }
           if J <= Length(HexStr) then
             D := HexDigitVal(HexStr[J]);
           if D < 0 then
@@ -1018,6 +1094,7 @@ begin
   end;
 end;
 
+{ a name can be used again: the newer value replaces the older one }
 procedure TYamlParser.StoreAnchor(const Name: string;
   const V: TYamlValue);
 var
@@ -1028,6 +1105,7 @@ begin
   for I := 0 to High(AnchorNames) do
     if AnchorNames[I] = Name then
     begin
+      { a copy, so that later changes do not reach the anchor }
       AnchorValues[I] := DeepCopy(V);
       Exit;
     end;
@@ -1037,6 +1115,7 @@ begin
   AnchorValues[High(AnchorValues)] := DeepCopy(V);
 end;
 
+{ False when the name is unknown }
 function TYamlParser.LookupAnchor(const Name: string;
   out V: TYamlValue): Boolean;
 var
@@ -1052,6 +1131,7 @@ begin
     end;
 end;
 
+{ a tag such as !!str sets the type; RawScalar is the text as written }
 function TYamlParser.ApplyTag(const TagName: string;
   const V: TYamlValue; const RawScalar: string;
   IsScalar: Boolean): TYamlValue;
@@ -1059,6 +1139,7 @@ begin
   Result := V;
   if TagName = '' then
     Exit;
+  { !!str 12 stays the text 12 }
   if TagName = '!!str' then
   begin
     if not IsScalar then
@@ -1067,6 +1148,8 @@ begin
   end;
   if TagName = '!!null' then
     Exit(YNull);
+  { the other types only look at the text again, so !!int "12" becomes a
+    number }
   if TagName = '!!bool' then
   begin
     if V.Kind = ykBool then
@@ -1090,6 +1173,8 @@ end;
 
 { ---- flow parsing over a joined string ---- }
 
+{ reads lists and mappings in brackets, like JSON; the owner knows the anchors
+  }
 type
   TFlowParser = class
   private
@@ -1098,7 +1183,8 @@ type
     Owner: TYamlParser;
     procedure SkipWsComments;
     function ParseFlowValue: TYamlValue;
-    function ParseFlowPlain(IsKey: Boolean): TYamlValue;
+    function ParseFlowPlain(IsKey: Boolean;
+      out Raw: string): TYamlValue;
     function ParseFlowQuoted(QuoteCh: Char): TYamlValue;
   public
     constructor Create(const AText: string;
@@ -1115,6 +1201,7 @@ begin
   Owner := AOwner;
 end;
 
+{ inside brackets line ends are only white space }
 procedure TFlowParser.SkipWsComments;
 begin
   while P <= Length(S) do
@@ -1132,6 +1219,7 @@ begin
   end;
 end;
 
+{ P is at the quote; it ends after the closing one }
 function TFlowParser.ParseFlowQuoted(QuoteCh: Char): TYamlValue;
 var
   StartPos, I: Integer;
@@ -1139,6 +1227,7 @@ var
 begin
   StartPos := P + 1;
   I := StartPos;
+  { single quotes: '' does not end the text }
   if QuoteCh = '''' then
   begin
     while I <= Length(S) do
@@ -1160,6 +1249,7 @@ begin
     P := I + 1;
     Exit(YText(Owner.DecodeSingleQuoted(Inner)));
   end;
+  { double quotes: a backslash protects the next character }
   while I <= Length(S) do
   begin
     if S[I] = '\' then
@@ -1178,10 +1268,11 @@ begin
   Result := YText(Owner.DecodeDoubleQuoted(Inner));
 end;
 
-function TFlowParser.ParseFlowPlain(IsKey: Boolean): TYamlValue;
+{ a value without quotes, up to a character that has a meaning in brackets }
+function TFlowParser.ParseFlowPlain(IsKey: Boolean;
+  out Raw: string): TYamlValue;
 var
   StartPos: Integer;
-  Raw: string;
 begin
   StartPos := P;
   while P <= Length(S) do
@@ -1190,6 +1281,8 @@ begin
       Break;
     if (S[P] = ':') and IsKey then
       Break;
+    { a colon ends it only when a separator follows, so a time or an address
+      is fine }
     if (S[P] = ':') and (P < Length(S)) and
       ((S[P + 1] = ' ') or (S[P + 1] = ',') or
        (S[P + 1] = '}') or (S[P + 1] = ']') or
@@ -1199,13 +1292,24 @@ begin
       Break;
     Inc(P);
   end;
+  { it may go over several lines }
   Raw := TrimWS2(Owner.FoldPlainText(Copy(S, StartPos, P - StartPos)));
   Result := ResolvePlain(Raw);
 end;
 
 function TFlowParser.ParseFlowValue: TYamlValue;
+
+  { every value ends here, so that its tag and its anchor count }
+  procedure Finish(const AnchorName, TagName, Raw: string;
+    IsScalar: Boolean);
+  begin
+    Result := Owner.ApplyTag(TagName, Result, Raw, IsScalar);
+    if AnchorName <> '' then
+      Owner.StoreAnchor(AnchorName, Result);
+  end;
+
 var
-  AnchorName, TagName, TokEnd, AName: string;
+  AnchorName, TagName, TokEnd, AName, Raw: string;
   Anchored: Boolean;
   TmpPos, AEnd: Integer;
   KeyV, ValV: TYamlValue;
@@ -1214,10 +1318,12 @@ begin
   AnchorName := '';
   TagName := '';
   Anchored := False;
+  { anchors and tags before the value, in any order }
   while (P <= Length(S)) and
     ((S[P] = '&') or (S[P] = '!')) do
   begin
     TokEnd := '';
+    { the name reaches to white space or a separator }
     TmpPos := P;
     while (TmpPos <= Length(S)) and
       (S[TmpPos] <> ' ') and (S[TmpPos] <> #9) and
@@ -1232,7 +1338,9 @@ begin
     SkipWsComments;
     Anchored := True;
   end;
+  { no effect; it only keeps the compiler from noting an unused value }
   Anchored := Anchored;
+  { an alias: a copy of the value of that anchor }
   if (P <= Length(S)) and (S[P] = '*') then
   begin
     AEnd := P + 1;
@@ -1250,6 +1358,7 @@ begin
   end;
   if P > Length(S) then
     raise EYamlError.Create('unexpected end of flow sequence');
+  { a list }
   if S[P] = '[' then
   begin
     Inc(P);
@@ -1258,10 +1367,13 @@ begin
     if (P <= Length(S)) and (S[P] = ']') then
     begin
       Inc(P);
+      Finish(AnchorName, TagName, '', False);
       Exit;
     end;
     while True do
     begin
+      { the empty brackets () make this a call of the function itself, not its
+        result }
       YSeqAppend(Result, ParseFlowValue());
       SkipWsComments;
       if P > Length(S) then
@@ -1271,6 +1383,7 @@ begin
       begin
         Inc(P);
         SkipWsComments;
+        { a comma before the closing bracket is allowed }
         if (P <= Length(S)) and (S[P] = ']') then
         begin
           Inc(P);
@@ -1286,10 +1399,10 @@ begin
       raise EYamlError.Create(
         'while parsing a flow sequence: expected '','' or '']''');
     end;
-    if AnchorName <> '' then
-      Owner.StoreAnchor(AnchorName, Result);
+    Finish(AnchorName, TagName, '', False);
     Exit;
   end;
+  { a mapping }
   if S[P] = '{' then
   begin
     Inc(P);
@@ -1298,6 +1411,7 @@ begin
     if (P <= Length(S)) and (S[P] = '}') then
     begin
       Inc(P);
+      Finish(AnchorName, TagName, '', False);
       Exit;
     end;
     while True do
@@ -1305,10 +1419,12 @@ begin
       SkipWsComments;
       KeyV := ParseFlowValue();
       SkipWsComments;
+      { a key without a colon has the value null }
       if (P <= Length(S)) and (S[P] = ':') then
       begin
         Inc(P);
         SkipWsComments;
+        { the same for a colon without a value }
         if (P <= Length(S)) and
           ((S[P] = ',') or (S[P] = '}')) then
           ValV := YNull
@@ -1317,6 +1433,7 @@ begin
       end
       else
         ValV := YNull;
+      { a key that comes twice keeps the last value }
       YMapSet(Result, KeyV, ValV);
       SkipWsComments;
       if P > Length(S) then
@@ -1341,21 +1458,18 @@ begin
       raise EYamlError.Create(
         'while parsing a flow mapping: expected '','' or ''}''');
     end;
-    if AnchorName <> '' then
-      Owner.StoreAnchor(AnchorName, Result);
+    Finish(AnchorName, TagName, '', False);
     Exit;
   end;
   if (S[P] = '"') or (S[P] = '''') then
   begin
     Result := ParseFlowQuoted(S[P]);
-    if AnchorName <> '' then
-      Owner.StoreAnchor(AnchorName, Result);
+    Finish(AnchorName, TagName, Result.S, True);
     Exit;
   end;
-  Result := ParseFlowPlain(False);
-  if AnchorName <> '' then
-    Owner.StoreAnchor(AnchorName, Result);
-  Result := Owner.ApplyTag(TagName, Result, '', False);
+  { a value without quotes }
+  Result := ParseFlowPlain(False, Raw);
+  Finish(AnchorName, TagName, Raw, True);
 end;
 
 function TFlowParser.Parse: TYamlValue;
@@ -1365,6 +1479,7 @@ end;
 
 { ---- block scalar parsing ---- }
 
+{ text after | (line ends stay) or > (lines are joined) }
 function TYamlParser.ParseBlockScalar(const Header: string;
   ParentIndent: Integer): TYamlValue;
 var
@@ -1372,14 +1487,16 @@ var
   ExplicitIndent, BlockIndent, I, FirstNonBlank: Integer;
   ContentLines: TStringArray;
   LineText: string;
-  Folded, Core: string;
+  Core: string;
   TrailingBlanks, Scan, BRun, LastContent: Integer;
-  CoreStripped: string;
   PrevMore: Boolean;
 begin
   Style := Header[1];
+  { the sign after it: - drops the line ends at the end, + keeps all, without
+    one a single line end stays }
   Chomping := #0;
   ExplicitIndent := -1;
+  { sign and indent can come in any order }
   for I := 2 to Length(Header) do
   begin
     if Header[I] = '+' then
@@ -1387,8 +1504,11 @@ begin
     else if Header[I] = '-' then
       Chomping := '-'
     else if (Header[I] >= '1') and (Header[I] <= '9') then
-      ExplicitIndent := Ord(Header[I]) - Ord('0');
+      ExplicitIndent := Ord(Header[I]) - Ord('0')
+    else
+      Break; { what follows is a comment }
   end;
+  { find the first line with text: its indent is the indent of the block }
   ContentLines := nil;
   FirstNonBlank := -1;
   Scan := Idx;
@@ -1400,14 +1520,16 @@ begin
       FirstNonBlank := Scan;
       Break;
     end;
+    { text further left is outside the block }
     if (not IsBlankLine(Lines[Scan])) then
       Break;
     Inc(Scan);
   end;
+  { the indent was written, needed when the text itself starts with spaces }
   if ExplicitIndent > 0 then
   begin
     if ParentIndent < 0 then
-      BlockIndent := ExplicitIndent - 1
+      BlockIndent := ExplicitIndent
     else
       BlockIndent := ParentIndent + ExplicitIndent;
   end
@@ -1415,9 +1537,11 @@ begin
     BlockIndent := IndentOf(Lines[FirstNonBlank])
   else
     BlockIndent := ParentIndent + 1;
+  { collect the lines without that indent }
   while Idx <= High(Lines) do
   begin
     LineText := Lines[Idx];
+    { a blank line has no indent, but it belongs to the block }
     if IsBlankLine(LineText) then
     begin
       SetLength(ContentLines, Length(ContentLines) + 1);
@@ -1425,9 +1549,11 @@ begin
       Inc(Idx);
       Continue;
     end;
+    { the end of the block }
     if IndentOf(LineText) < BlockIndent then
       Break;
     SetLength(ContentLines, Length(ContentLines) + 1);
+    { indent beyond that of the block is part of the text }
     ContentLines[High(ContentLines)] :=
       Copy(LineText, BlockIndent + 1,
         Length(LineText) - BlockIndent);
@@ -1441,84 +1567,48 @@ begin
     Inc(TrailingBlanks);
     Dec(I);
   end;
-  if Style = '|' then
+  LastContent := High(ContentLines) - TrailingBlanks;
+  Core := '';
+  { blank lines before the text are kept }
+  I := 0;
+  while (I <= LastContent) and (ContentLines[I] = '') do
   begin
-    Core := '';
-    for I := 0 to High(ContentLines) do
-    begin
-      if I > 0 then
-        Core := Core + #10;
-      Core := Core + ContentLines[I];
-    end;
-    if Length(ContentLines) > 0 then
-      Core := Core + #10;
-    { remove trailing blank lines from core for chomping math }
-    while (Length(Core) > 0) and
-      (Copy(Core, Length(Core) - TrailingBlanks, TrailingBlanks) =
-       StringOfChar(#10, TrailingBlanks)) and
-      (TrailingBlanks > 0) do
+    Core := Core + #10;
+    Inc(I);
+  end;
+  while I <= LastContent do
+  begin
+    Core := Core + ContentLines[I];
+    PrevMore := ContentLines[I][1] in [' ', #9];
+    Inc(I);
+    if I > LastContent then
       Break;
-  end
-  else
-  begin
-    Core := '';
-    PrevMore := False;
-    LastContent := High(ContentLines) - TrailingBlanks;
-    I := 0;
-    while I <= LastContent do
+    BRun := 0;
+    while ContentLines[I] = '' do
     begin
-      if ContentLines[I] = '' then
-      begin
-        BRun := 0;
-        while (I <= LastContent) and
-          (ContentLines[I] = '') do
-        begin
-          Inc(BRun);
-          Inc(I);
-        end;
-        Core := Core + StringOfChar(#10, BRun);
-        PrevMore := False;
-        Continue;
-      end;
-      if (Core <> '') and (Core[Length(Core)] <> #10) then
-      begin
-        if PrevMore or
-          ((Length(ContentLines[I]) > 0) and
-           (ContentLines[I][1] = ' ')) then
-          Core := Core + #10
-        else
-          Core := Core + ' ';
-      end;
-      PrevMore := (Length(ContentLines[I]) > 0) and
-        (ContentLines[I][1] = ' ');
-      Core := Core + ContentLines[I];
+      Inc(BRun);
       Inc(I);
     end;
-    if Length(ContentLines) > 0 then
-      Core := Core + #10;
+    { folding joins two lines with a space, or drops the first line end
+      when blank lines follow; lines with more indent keep all of them }
+    if (Style = '|') or PrevMore or (ContentLines[I][1] in [' ', #9]) then
+      Core := Core + #10
+    else if BRun = 0 then
+      Core := Core + ' ';
+    Core := Core + StringOfChar(#10, BRun);
   end;
-  { apply chomping: count trailing newlines in Core }
-  CoreStripped := Core;
-  while (Length(CoreStripped) > 0) and
-    (CoreStripped[Length(CoreStripped)] = #10) do
-    Delete(CoreStripped, Length(CoreStripped), 1);
-  if Length(ContentLines) = 0 then
-    Result := YText('')
-  else if Chomping = '-' then
-    Result := YText(CoreStripped)
-  else if Chomping = '+' then
-    Result := YText(Core)
-  else
-  begin
-    if CoreStripped = '' then
-      Result := YText(#10)
-    else
-      Result := YText(CoreStripped + #10);
-  end;
+  { the last line end: dropped by '-', kept once, or kept with all blank
+    lines after it by '+' }
+  if (Chomping <> '-') and (LastContent >= 0) then
+    Core := Core + #10;
+  if Chomping = '+' then
+    Core := Core + StringOfChar(#10, TrailingBlanks);
+  Result := YText(Core);
 end;
 
 { ---- node parsing ---- }
 
+{ a text in quotes that starts in this line and can go over several }
 function TYamlParser.ParseQuotedBlock(const FirstText: string;
   QuoteCh: Char; ParentIndent: Integer): TYamlValue;
 var
@@ -1526,11 +1616,14 @@ var
   I, ClosePos: Integer;
   Done: Boolean;
 begin
+  { without the opening quote }
   Inner := Copy(FirstText, 2, Length(FirstText) - 1);
   Done := False;
+  { I keeps its place when a line is added, so nothing is looked at twice }
   I := 1;
   while not Done do
   begin
+    { two single quotes in a row do not end the text }
     if QuoteCh = '''' then
     begin
       while I <= Length(Inner) do
@@ -1553,6 +1646,7 @@ begin
     begin
       while I <= Length(Inner) do
       begin
+        { the character after a backslash does not end the text }
         if Inner[I] = '\' then
         begin
           Inc(I, 2);
@@ -1568,6 +1662,7 @@ begin
     end;
     if Done then
       Break;
+    { no lines left and the quote is still open }
     if Idx > High(Lines) then
       raise EYamlError.Create(
         'found unexpected end of stream');
@@ -1575,6 +1670,7 @@ begin
     Inc(Idx);
     Inner := Inner + #10 + RawLine;
   end;
+  { up to the closing quote; what comes after it is not looked at }
   Inner := Copy(Inner, 1, I - 1);
   if QuoteCh = '''' then
     Result := YText(DecodeSingleQuoted(Inner))
@@ -1582,6 +1678,8 @@ begin
     Result := YText(DecodeDoubleQuoted(Inner));
 end;
 
+{ a list or mapping in brackets can go over several lines: join lines until
+  the brackets are balanced }
 function TYamlParser.ParseFlowText(const Text: string;
   ParentIndent: Integer): TYamlValue;
 var
@@ -1593,10 +1691,12 @@ begin
   Joined := Text;
   Depth := 0;
   Q := #0;
+  { no effect; it only keeps the compiler from noting an unused parameter }
   ParentIndent := ParentIndent;
   I := 1;
   while I <= Length(Joined) do
   begin
+    { brackets inside quotes do not count }
     if Q <> #0 then
     begin
       if Joined[I] = Q then
@@ -1610,6 +1710,7 @@ begin
       Dec(Depth);
     Inc(I);
   end;
+  { not closed yet: take the next line and count again }
   while (Depth > 0) and (Idx <= High(Lines)) do
   begin
     Joined := Joined + #10 + Lines[Idx];
@@ -1633,6 +1734,7 @@ begin
       Inc(I);
     end;
   end;
+  { the end of the text came first }
   if Depth > 0 then
     raise EYamlError.Create('unexpected end of flow sequence');
   FP := TFlowParser.Create(Joined, Self);
@@ -1643,6 +1745,7 @@ begin
   end;
 end;
 
+{ the value after the colon of a key; the key is at column MapIndent }
 function TYamlParser.ParseValueRest(const Rest: string;
   MapIndent, Col: Integer): TYamlValue;
 var
@@ -1651,8 +1754,10 @@ var
   IsEnd: Boolean;
   Content: string;
 begin
+  { look without the comment whether anything is on this line }
   T := StripInlineComment(Rest);
   T := TrimWS2(T);
+  { nothing: the value is on the next lines }
   if T = '' then
   begin
     SigIdx := PeekSignificant;
@@ -1661,8 +1766,10 @@ begin
     if IsDocMarker(Lines[SigIdx], IsEnd) then
       Exit(YNull);
     Ind := IndentOf(Lines[SigIdx]);
+    { further right: a block of its own }
     if Ind > MapIndent then
       Exit(ParseBlockNode(MapIndent + 1, MapIndent));
+    { YAML allows the dashes of a list at the column of the key }
     if (Ind = MapIndent) then
     begin
       { indentless sequence as mapping value }
@@ -1671,11 +1778,13 @@ begin
       if (Content = '-') or (Copy(Content, 1, 2) = '- ') then
         Exit(ParseSequence(MapIndent, '', False));
     end;
+    { otherwise the key has no value }
     Exit(YNull);
   end;
   Result := ParseNodeFromFirstLine(Rest, Col, MapIndent);
 end;
 
+{ a node whose text starts on this line, at column Col }
 function TYamlParser.ParseNodeFromFirstLine(const Text: string;
   Col, ParentIndent: Integer): TYamlValue;
 var
@@ -1692,9 +1801,11 @@ begin
   R := TrimLeftWS2(Text);
   AnchorName := '';
   TagName := '';
+  { anchors and tags in front, in any order }
   while (Length(R) > 0) and
     ((R[1] = '&') or (R[1] = '!')) do
   begin
+    { one of them reaches to the next white space }
     AnchorPos := 1;
     while (AnchorPos <= Length(R)) and
       (R[AnchorPos] <> ' ') and (R[AnchorPos] <> #9) do
@@ -1707,6 +1818,7 @@ begin
     R := TrimLeftWS2(Copy(R, AnchorPos,
       Length(R) - AnchorPos + 1));
   end;
+  { an alias stands for the value of its anchor }
   if (Length(R) > 0) and (R[1] = '*') then
   begin
     AnchorPos := 2;
@@ -1725,6 +1837,7 @@ begin
   begin
     { anchored/tagged block on following lines }
     SigIdx := PeekSignificant;
+    { the value must be further right than the parent }
     if (SigIdx >= 0) and
       (IndentOf(Lines[SigIdx]) > ParentIndent) then
       Result := ParseBlockNode(ParentIndent + 1, ParentIndent)
@@ -1736,6 +1849,7 @@ begin
     Exit;
   end;
   FirstCh := R[1];
+  { a block of text; its own lines follow }
   if (FirstCh = '|') or (FirstCh = '>') then
   begin
     Result := ParseBlockScalar(R, ParentIndent);
@@ -1744,6 +1858,7 @@ begin
       StoreAnchor(AnchorName, Result);
     Exit;
   end;
+  { a list or mapping in brackets }
   if (FirstCh = '[') or (FirstCh = '{') then
   begin
     Result := ParseFlowText(R, ParentIndent);
@@ -1752,6 +1867,7 @@ begin
       StoreAnchor(AnchorName, Result);
     Exit;
   end;
+  { text in quotes stays text, whatever it looks like }
   if (FirstCh = '''') or (FirstCh = '"') then
   begin
     Result := ParseQuotedBlock(R, FirstCh, ParentIndent);
@@ -1769,6 +1885,7 @@ begin
     Exit;
   end;
   { mapping starting on this line }
+  { the text holds a key and a colon }
   if FindMappingColon(R, ColonPos) then
   begin
     Result := ParseMapping(Col, R, True);
@@ -1782,6 +1899,7 @@ begin
   SetLength(Segments, 1);
   Segments[0] := IsScalarRaw;
   PendingBlanks := 0;
+  { further lines that are indented more continue the text }
   while True do
   begin
     { peek through blank/comment lines counting blanks }
@@ -1804,23 +1922,29 @@ begin
     if IsDocMarker(Lines[NextIdx], IsEnd2) then
       Break;
     NextInd := IndentOf(Lines[NextIdx]);
+    { a line at the level of the parent does not belong to it }
     if NextInd <= ParentIndent then
       Break;
     NextContent := Copy(Lines[NextIdx], NextInd + 1,
       Length(Lines[NextIdx]) - NextInd);
+    { a key inside a running text is an error, as in PyYAML }
     if FindMappingColon(NextContent, Colon2) then
       raise EYamlError.Create(
         'mapping values are not allowed here');
     NextTrim := TrimWS2(StripInlineComment(NextContent));
     SetLength(Segments, Length(Segments) + 1);
+    { the line ends in front stand for the blank lines before this part }
     Segments[High(Segments)] := StringOfChar(#10, PendingBlanks) +
       NextTrim;
     Idx := NextIdx + 1;
   end;
+  { join the parts: a space for a line end, or one line end for each blank
+    line }
   Folded := Segments[0];
   for SI := 1 to High(Segments) do
   begin
     SegText := Segments[SI];
+    { take the blank lines from the front of the part }
     Blanks := 0;
     while (Length(SegText) > 0) and (SegText[1] = #10) do
     begin
@@ -1832,6 +1956,7 @@ begin
     else
       Folded := Folded + StringOfChar(#10, Blanks) + SegText;
   end;
+  { the type is decided on the whole text }
   IsScalarRaw := Folded;
   Result := ResolvePlain(IsScalarRaw);
   if TagName <> '' then
@@ -1840,6 +1965,8 @@ begin
     StoreAnchor(AnchorName, Result);
 end;
 
+{ the items of a list; all dashes are at column DashIndent; with HasFirst the
+  first item is the text FirstText, which was already read }
 function TYamlParser.ParseSequence(DashIndent: Integer;
   const FirstText: string; HasFirst: Boolean): TYamlValue;
 var
@@ -1867,16 +1994,20 @@ begin
       LineText := Lines[SigIdx];
       CheckTabIndent(LineText);
       Ind := IndentOf(LineText);
+      { another indent: the list ends }
       if Ind <> DashIndent then
         Break;
       Content := Copy(LineText, DashIndent + 1,
         Length(LineText) - DashIndent);
+      { no dash: the list ends, too }
       if not ((Content = '-') or
         (Copy(Content, 1, 2) = '- ')) then
         Break;
       Idx := SigIdx + 1;
     end;
     { item text after '-' }
+    { the column where the text of the item starts, because a mapping in it
+      goes on there }
     ItemCol := DashIndent + 1;
     if Length(Content) >= 2 then
     begin
@@ -1891,6 +2022,7 @@ begin
     else
       ItemText := '';
     ItemText := TrimLeftWS2(ItemText);
+    { a dash alone: the item is on the next lines }
     if TrimWS2(StripInlineComment(ItemText)) = '' then
     begin
       NSig := PeekSignificant;
@@ -1900,11 +2032,14 @@ begin
       else
         Item := YNull;
     end
+    { - - a: a list inside the list on the same line }
     else if (ItemText = '-') or
       (Copy(ItemText, 1, 2) = '- ') then
       Item := ParseSequence(ItemCol, ItemText, True)
     else
     begin
+      { a mapping that starts after the dash; brackets and quotes are read as
+        one value first }
       FirstCh2 := ItemText[1];
       if (FirstCh2 <> '[') and (FirstCh2 <> '{') and
         (FirstCh2 <> '"') and (FirstCh2 <> '''') and
@@ -1918,6 +2053,7 @@ begin
   end;
 end;
 
+{ the entries of a mapping; all keys are at column MapIndent }
 function TYamlParser.ParseMapping(MapIndent: Integer;
   const FirstText: string; HasFirst: Boolean): TYamlValue;
 var
@@ -1928,18 +2064,12 @@ var
   Key, Val, SrcVal: TYamlValue;
   ExplicitKey: Boolean;
 
-  function KeyExistsExplicit(const KK: TYamlValue): Boolean;
-  var
-    I: Integer;
+  function IsMergeKey(const K: TYamlValue): Boolean;
   begin
-    Result := False;
-    for I := 0 to High(EntryKeys) do
-      if not ((EntryKeys[I].Kind = ykText) and
-        (EntryKeys[I].S = '<<')) and
-        YamlEqual(EntryKeys[I], KK) then
-        Exit(True);
+    Result := (K.Kind = ykText) and (K.S = '<<');
   end;
 
+  { take over the entries of another mapping }
   procedure AddMerged(const Src: TYamlValue);
   var
     I: Integer;
@@ -1948,8 +2078,7 @@ var
       raise EYamlError.Create(
         'expected a mapping for merging, but found a non-mapping');
     for I := 0 to High(Src.Keys) do
-      if not KeyExistsExplicit(Src.Keys[I]) then
-        YMapSet(Result, Src.Keys[I], Src.Items[I]);
+      YMapSet(Result, Src.Keys[I], Src.Items[I]);
   end;
 
 begin
@@ -1962,6 +2091,7 @@ begin
     ExplicitKey := False;
     KeyTextRaw := '';
     Rest := '';
+    { the first entry was already read by the caller }
     if HasFirst and not FirstUsed then
     begin
       EntryText := FirstText;
@@ -1974,13 +2104,16 @@ begin
         Break;
       CheckTabIndent(Lines[SigIdx]);
       Ind := IndentOf(Lines[SigIdx]);
+      { further left: the mapping ends }
       if Ind < MapIndent then
         Break;
+      { further right without a reason is an error }
       if Ind > MapIndent then
         raise EYamlError.Create(
           'mapping values are not allowed here');
       Content := Copy(Lines[SigIdx], MapIndent + 1,
         Length(Lines[SigIdx]) - MapIndent);
+      { neither a colon nor the ? of a long key }
       if not FindMappingColon(Content, ColonPos) and
         (Copy(Content, 1, 2) <> '? ') and (Content <> '?') then
         raise EYamlError.Create(
@@ -1988,6 +2121,7 @@ begin
       EntryText := Content;
       Idx := SigIdx + 1;
     end;
+    { ? key, with the value on a line of its own that starts with a colon }
     if (EntryText = '?') or (Copy(EntryText, 1, 2) = '? ') then
     begin
       ExplicitKey := True;
@@ -2007,6 +2141,7 @@ begin
       Rest := Copy(EntryText, ColonPos + 1,
         Length(EntryText) - ColonPos);
       RestCol := MapIndent + ColonPos;
+      { the column where the value starts }
       R := 0;
       while (R < Length(Rest)) and (Rest[R + 1] = ' ') do
         Inc(R);
@@ -2015,6 +2150,7 @@ begin
     if ExplicitKey then
     begin
       { optional ': value' line at same indent }
+      { look for the line with the value; without one it is null }
       S2 := PeekSignificant;
       Val := YNull;
       if S2 >= 0 then
@@ -2042,32 +2178,32 @@ begin
     EntryKeys[High(EntryKeys)] := Key;
     EntryVals[High(EntryVals)] := Val;
     K := 0;
+    { no effect }
     K := K;
   end;
-  { build result with merge-key expansion }
+  { the merged entries first, as in PyYAML, so that the entries written
+    here replace them }
   Result := YMapEmpty;
   for I := 0 to High(EntryKeys) do
-  begin
-    if (EntryKeys[I].Kind = ykText) and
-      (EntryKeys[I].S = '<<') then
+    if IsMergeKey(EntryKeys[I]) then
     begin
       SrcVal := EntryVals[I];
       if SrcVal.Kind = ykMap then
         AddMerged(SrcVal)
       else if SrcVal.Kind = ykSeq then
-      begin
-        for M := 0 to High(SrcVal.Items) do
-          AddMerged(SrcVal.Items[M]);
-      end
+        { the first mapping of a list wins, so it comes last }
+        for M := High(SrcVal.Items) downto 0 do
+          AddMerged(SrcVal.Items[M])
       else
         raise EYamlError.Create(
           'expected a mapping for merging, but found a non-mapping');
-    end
-    else
+    end;
+  for I := 0 to High(EntryKeys) do
+    if not IsMergeKey(EntryKeys[I]) then
       YMapSet(Result, EntryKeys[I], EntryVals[I]);
-  end;
 end;
 
+{ a key can be in quotes or brackets, otherwise it has a type like any value }
 function TYamlParser.ParseKeyToken(const S: string): TYamlValue;
 var
   FP: TFlowParser;
@@ -2087,6 +2223,7 @@ begin
     Result := ResolvePlain(TrimWS2(S));
 end;
 
+{ a node that starts on the next line that matters }
 function TYamlParser.ParseBlockNode(MinIndent,
   ParentIndent: Integer): TYamlValue;
 var
@@ -2094,6 +2231,7 @@ var
   LineText, Content: string;
   ColonPos: Integer;
 begin
+  { text after --- counts as the first line }
   if HasDocFirst then
   begin
     HasDocFirst := False;
@@ -2106,14 +2244,17 @@ begin
   LineText := Lines[SigIdx];
   CheckTabIndent(LineText);
   Ind := IndentOf(LineText);
+  { further left than allowed: there is no value here }
   if Ind < MinIndent then
     Exit(YNull);
   Content := Copy(LineText, Ind + 1, Length(LineText) - Ind);
   if (Content = '-') or (Copy(Content, 1, 2) = '- ') then
   begin
     Idx := SigIdx + 1;
+    { the dash is part of the text, so the list starts with it }
     Exit(ParseSequence(Ind, Content, True));
   end;
+  { a key, or a ? for a long one }
   if FindMappingColon(Content, ColonPos) or
     (Copy(Content, 1, 2) = '? ') or (Content = '?') then
   begin
@@ -2124,6 +2265,7 @@ begin
   Result := ParseNodeFromFirstLine(Content, Ind, ParentIndent);
 end;
 
+{ all documents of the text, one value for each }
 function TYamlParser.ParseAllDocs: TYamlArray;
 var
   IsEnd: Boolean;
@@ -2136,10 +2278,12 @@ begin
   begin
     SkipBlankComments;
     if Idx > High(Lines) then
+      { the end was reached }
       Break;
     LineText := Lines[Idx];
     if IsDocMarker(LineText, IsEnd) then
     begin
+      { ... ends a document; another one can follow without --- }
       if IsEnd then
       begin
         Inc(Idx);
@@ -2147,10 +2291,12 @@ begin
         Continue;
       end;
       Rest := '';
+      { what comes after "--- " }
       if Length(LineText) > 3 then
         Rest := TrimLeftWS2(Copy(LineText, 5,
           Length(LineText) - 4));
       Inc(Idx);
+      { anchors only count inside one document }
       AnchorNames := nil;
       AnchorValues := nil;
       if Rest <> '' then
@@ -2160,11 +2306,13 @@ begin
       end
       else
         HasDocFirst := False;
+      { a document without content is null }
       SetLength(Result, Length(Result) + 1);
       Result[High(Result)] := ParseBlockNode(0, -1);
       AfterDoc := True;
       Continue;
     end;
+    { more text after a complete document needs a --- }
     if AfterDoc then
       raise EYamlError.Create(
         'did not find expected <document start>');
@@ -2174,6 +2322,7 @@ begin
     Result[High(Result)] := ParseBlockNode(0, -1);
     AfterDoc := True;
   end;
+  { an empty text is one document with null }
   if Length(Result) = 0 then
   begin
     SetLength(Result, 1);
@@ -2181,6 +2330,7 @@ begin
   end;
 end;
 
+{ the first document only }
 function ParseYaml(const S: string): TYamlValue;
 var
   ParserImpl: TYamlParser;
@@ -2212,6 +2362,7 @@ end;
 
 { ---- emitter ---- }
 
+{ words that would be read as null or as a boolean }
 function IsYamlBoolNullWord(const S: string): Boolean;
 var
   L: string;
@@ -2222,6 +2373,7 @@ begin
     (L = 'no') or (L = 'on') or (L = 'off');
 end;
 
+{ whether text must be written in quotes to be read back as the same text }
 function NeedsSingleQuote(const S: string): Boolean;
 var
   I: Integer;
@@ -2230,22 +2382,28 @@ begin
   Result := False;
   if S = '' then
     Exit(True);
+  { it looks like a number, a boolean or null }
   if ResolvePlain(S).Kind <> ykText then
     Exit(True);
   if (S = '---') or (S = '...') then
     Exit(True);
   First := S[1];
+  { these characters start something else }
   if Pos(First, '!&*[]{},#|>@`"%') > 0 then
     Exit(True);
   if (First = '''') then
     Exit(True);
+  { -, : and ? only have a meaning before white space }
   if ((First = '-') or (First = ':') or (First = '?')) and
     ((Length(S) = 1) or (S[2] = ' ') or (S[2] = #9)) then
     Exit(True);
+  { spaces at the ends would be lost }
   if (First = ' ') or (S[Length(S)] = ' ') then
     Exit(True);
+  { it would be read as a key }
   if Pos(': ', S) > 0 then
     Exit(True);
+  { it would start a comment }
   if Pos(' #', S) > 0 then
     Exit(True);
   if S[Length(S)] = ':' then
@@ -2255,6 +2413,7 @@ begin
       Exit(True);
 end;
 
+{ text with control characters can only be written between double quotes }
 function DoubleQuoteYaml(const S: string): string;
 var
   I, B: Integer;
@@ -2280,6 +2439,7 @@ begin
   Result := Result + '"';
 end;
 
+{ between single quotes only the quote itself is doubled }
 function SingleQuoteYaml(const S: string): string;
 var
   I: Integer;
@@ -2305,6 +2465,7 @@ begin
       Exit(True);
 end;
 
+{ a value on one line }
 function ScalarRepr(const V: TYamlValue): string;
 begin
   case V.Kind of
@@ -2317,13 +2478,17 @@ begin
     ykInt: Result := IntToStr(V.I);
     ykFloat:
     begin
+      { only a NaN differs from itself }
       if V.F <> V.F then
         Result := '.nan'
+      { larger than the largest number: infinity }
       else if V.F > 1.7976931348623157e308 then
         Result := '.inf'
       else if V.F < -1.7976931348623157e308 then
         Result := '-.inf'
       else
+        { the shortest digits that give the same number, as Python writes them
+          }
         Result := Json.PythonFloatRepr(V.F);
     end;
     ykText:
@@ -2335,6 +2500,7 @@ begin
       else
         Result := V.S;
     end;
+    { only empty lists and mappings come here }
     ykSeq: Result := '[]';
     ykMap: Result := '{}';
   else
@@ -2342,6 +2508,7 @@ begin
   end;
 end;
 
+{ whether the value fits behind the key or the dash }
 function IsScalarOrEmpty(const V: TYamlValue): Boolean;
 begin
   Result := not ((V.Kind = ykSeq) and (Length(V.Items) > 0)) and
@@ -2353,6 +2520,7 @@ begin
   Result := StringOfChar(' ', N);
 end;
 
+{ lists and mappings over several lines, without a line end at the end }
 function EmitBlock(const V: TYamlValue; Indent: Integer): string;
 
   function EmitMap: string;
@@ -2364,16 +2532,19 @@ function EmitBlock(const V: TYamlValue; Indent: Integer): string;
     Result := '';
     for I := 0 to High(V.Items) do
     begin
+      { a list or mapping as a key would need the ? form }
       if not IsScalarOrEmpty(V.Keys[I]) then
         raise EYamlError.Create(
           'complex keys are not supported');
       KeyStr := ScalarRepr(V.Keys[I]);
       Val := V.Items[I];
+      { the line end goes between entries, not after the last }
       if I > 0 then
         Result := Result + #10;
       if IsScalarOrEmpty(Val) then
         Result := Result + PadStr(Indent) + KeyStr + ': ' +
           ScalarRepr(Val)
+      { PyYAML puts the dashes at the column of the key }
       else if Val.Kind = ykSeq then
         Result := Result + PadStr(Indent) + KeyStr + ':' + #10 +
           EmitBlock(Val, Indent)
@@ -2400,6 +2571,8 @@ function EmitBlock(const V: TYamlValue; Indent: Integer): string;
           ScalarRepr(Val)
       else
       begin
+        { write it with two more columns and put the dash into the first line
+          }
         Sub := EmitBlock(Val, Indent + 2);
         Result := Result + PadStr(Indent) + '- ' +
           Copy(Sub, Indent + 3, Length(Sub) - Indent - 2);
@@ -2424,6 +2597,8 @@ begin
     Result := PadStr(Indent) + ScalarRepr(V);
 end;
 
+{ like yaml.dump with default_flow_style=False and sort_keys=False: the
+  entries keep their order }
 function DumpYaml(const V: TYamlValue): string;
 begin
   if V.Kind = ykSeq then
@@ -2439,6 +2614,7 @@ begin
   Result := EmitBlock(V, 0) + #10;
 end;
 
+{ --- stands between the documents, not before the first }
 function DumpYamlAll(const Docs: TYamlArray): string;
 var
   I: Integer;

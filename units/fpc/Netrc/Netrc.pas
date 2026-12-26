@@ -14,9 +14,7 @@ unit Netrc;
     CPython __str__ form ("msg (file, line N)", with None
     for missing parts).
   - The default ~/.netrc path uses HOME via SysUtils; the
-    POSIX security check runs for the default file only
-    (owner mismatch messages use numeric uids - no pwd
-    database lookup - and permission checking via stat).
+    POSIX security check runs for the default file only.
   - No UTF-8-decode fallback: file bytes are used as-is
     (CPython retries with the locale encoding on decode
     errors; observable only for non-UTF-8 files).
@@ -87,7 +85,7 @@ implementation
 
 {$IFDEF UNIX}
 uses
-  BaseUnix, UnixType;
+  BaseUnix, UnixType, PyErrors, PwdX;
 {$ENDIF}
 
 { ---- helpers ---- }
@@ -408,6 +406,19 @@ begin
     end;
 end;
 
+{$IFDEF UNIX}
+{ pwd.getpwuid(uid)[0], or the number of an unknown user }
+function OwnerName(Uid: Int64): string;
+begin
+  try
+    Result := PwdX.GetPwUid(Uid).PwName;
+  except
+    on EPyKeyError do
+      Result := 'uid ' + IntToStr(Uid);
+  end;
+end;
+{$ENDIF}
+
 procedure TNetrc.SecurityCheck(const FileName: string;
   DefaultNetrc: Boolean; const Login: string);
 {$IFDEF UNIX}
@@ -426,8 +437,8 @@ begin
     Exit;
   if St.st_uid <> FpGetuid then
     raise ENetrcParseError.Create(Format(
-      '~/.netrc file owner (%d, %d) does not match current user',
-      [St.st_uid, FpGetuid]));
+      '~/.netrc file owner (%s, %s) does not match current user',
+      [OwnerName(St.st_uid), OwnerName(FpGetuid)]));
   if (St.st_mode and (S_IRWXG or S_IRWXO)) <> 0 then
     raise ENetrcParseError.Create(
       '~/.netrc access too permissive: access permissions ' +

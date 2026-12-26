@@ -185,6 +185,8 @@ type
 { the name of an image of Tk }
 function ImageName(Scale: Integer; const Name: string): string;
 begin
+  { the scale is in the name, for pictures of several scales can be there at
+    once }
   Result := Prefix + IntToStr(Scale) + '.' + Name;
 end;
 
@@ -194,6 +196,7 @@ constructor TDrawing.Create(AScale: Integer; AWidth, AHeight: Double);
 begin
   inherited Create;
   FScale := AScale;
+  { the size in pixels }
   FWidth := Round(AWidth * AScale);
   FHeight := Round(AHeight * AScale);
   SetLength(FDark, FWidth * FHeight);
@@ -203,7 +206,9 @@ procedure TDrawing.Blend(X, Y: Integer; Cover, Shade: Double);
 var
   P: Integer;
 begin
+  { row after row }
   P := Y * FWidth + X;
+  { the old shade shows through where the new one covers only a part }
   FDark[P] := FDark[P] * (1 - Cover) + Shade * Cover;
 end;
 
@@ -212,25 +217,32 @@ var
   X, Y: Integer;
   MidX, MidY, HalfW, HalfH, DX, DY, Dist: Double;
 begin
+  { lines of the Lisa become pixels }
   X0 := X0 * FScale;
   Y0 := Y0 * FScale;
   X1 := X1 * FScale;
   Y1 := Y1 * FScale;
   Radius := Max(Radius * FScale, 0);
+  { the middle and half the size, without the round corners }
   MidX := (X0 + X1) / 2;
   MidY := (Y0 + Y1) / 2;
   HalfW := (X1 - X0) / 2 - Radius;
   HalfH := (Y1 - Y0) / 2 - Radius;
+  { only the pixels that the shape can touch, and none outside of the picture
+    }
   for Y := Max(0, Floor(Y0)) to Min(FHeight, Ceil(Y1)) - 1 do
     for X := Max(0, Floor(X0)) to Min(FWidth, Ceil(X1)) - 1 do
     begin
       { the distance of the middle of the pixel from the edge }
       DX := Abs(X + 0.5 - MidX) - HalfW;
       DY := Abs(Y + 0.5 - MidY) - HalfH;
+      { near a corner the distance to its circle counts, else that to the
+        straight side }
       if (DX > 0) and (DY > 0) then
         Dist := Sqrt(DX * DX + DY * DY) - Radius
       else
         Dist := Max(DX, DY) - Radius;
+      { a pixel on the edge is covered in part, which makes the edge smooth }
       if Dist < 0.5 then
         Blend(X, Y, Min(1, 0.5 - Dist), Shade);
     end;
@@ -238,6 +250,7 @@ end;
 
 procedure TDrawing.Box(X0, Y0, X1, Y1, Radius, Line, Inside: Double);
 begin
+  { a black shape, and a smaller one on it that leaves the line free }
   RoundRect(X0, Y0, X1, Y1, Radius, 1);
   RoundRect(X0 + Line, Y0 + Line, X1 - Line, Y1 - Line, Radius - Line,
     Inside);
@@ -254,6 +267,7 @@ begin
   for Y := 0 to FHeight - 1 do
     for X := 0 to FWidth - 1 do
     begin
+      { 16 points in each pixel; how many are inside gives the cover }
       Hits := 0;
       for SY := 0 to Fine - 1 do
         for SX := 0 to Fine - 1 do
@@ -261,6 +275,7 @@ begin
           PX := (X + (SX + 0.5) / Fine) / FScale;
           PY := (Y + (SY + 0.5) / Fine) / FScale;
           Inside := False;
+          { M is the corner before N; the last one comes before the first }
           M := Length(Points) div 2 - 1;
           for N := 0 to Length(Points) div 2 - 1 do
           begin
@@ -268,6 +283,8 @@ begin
             AY := Points[2 * N + 1];
             BX := Points[2 * M];
             BY := Points[2 * M + 1];
+            { the side crosses the height of the point, and to the right of
+              it: each time it changes between inside and outside }
             if ((AY > PY) <> (BY > PY)) and
               (PX < (BX - AX) * (PY - AY) / (BY - AY) + AX) then
               Inside := not Inside;
@@ -287,6 +304,7 @@ var
 begin
   for Y := Y0 * FScale to Y1 * FScale - 1 do
     for X := X0 * FScale to X1 * FScale - 1 do
+      { a chessboard, each square one line wide and high }
       Blend(X, Y, 1, Ord(not Odd(X div FScale + Y div FScale)));
 end;
 
@@ -298,10 +316,12 @@ begin
   Result := ImageName(FScale, Name);
   Data := '';
   for Y := 0 to FHeight - 1 do
+  { rows in braces, the colours separated by blanks, as Tk takes them }
   begin
     Data := Data + '{';
     for X := 0 to FWidth - 1 do
     begin
+      { Tk wants brightness, the drawing has darkness }
       Light := EnsureRange(Round(255 * (1 - FDark[Y * FWidth + X])), 0,
         255);
       Shade := LowerCase(HexStr(Light, 2));
@@ -309,6 +329,7 @@ begin
     end;
     Data := Data + '} ';
   end;
+  { an image that exists already is made new under the same name }
   Tk.Call(['image', 'create', 'photo', Result, '-width', FWidth, '-height',
     FHeight]);
   Tk.Call([Result, 'put', Data]);
@@ -325,8 +346,10 @@ var
 begin
   { an empty margin for the ring, so that all buttons are aligned }
   D := TDrawing.Create(S, 28, 28);
+  { the thick ring around the button that Return presses }
   if Ring then
     D.Box(0, 0, 28, 28, ButtonRadius + 3, 2, 0);
+  { black inside while it is pressed }
   D.Box(3, 3, 25, 25, ButtonRadius, 1, Ord(Down));
   Result := D.Save(Tk, Name);
   D.Free;
@@ -340,15 +363,18 @@ var
   Ink: Double;
 begin
   Ink := 1;
+  { gray when it cannot be used }
   if Off then
     Ink := 0.45;
   { the space at the right is the distance to the text }
   D := TDrawing.Create(S, CheckSize + 5, CheckSize);
   D.RoundRect(0, 0, CheckSize, CheckSize, Radius, Ink);
+  { a thicker line while the mouse button is down }
   if Down then
     D.RoundRect(2, 2, CheckSize - 2, CheckSize - 2, Radius - 2, 0)
   else
     D.RoundRect(1, 1, CheckSize - 1, CheckSize - 1, Radius - 1, 0);
+  { the mark is a filled shape, or a bar for "neither" }
   if Mark = 1 then
     D.RoundRect(3, 3, CheckSize - 3, CheckSize - 3, Radius - 3, Ink)
   else if Mark = 2 then
@@ -373,6 +399,7 @@ const
   begin
     Result := nil;
     SetLength(Result, Length(P));
+    { turned from the arrow that points up: mirrored, or X and Y changed }
     for N := 0 to Length(P) div 2 - 1 do
     begin
       X := P[2 * N];
@@ -401,9 +428,11 @@ begin
   D := TDrawing.Create(S, BarSize, BarSize);
   if Boxed then
     D.Box(0, 0, BarSize, BarSize, 0, 1, 0);
+  { without an arrow when there is nothing to scroll }
   if not Off then
   begin
     D.Polygon(Turned(Outer), 1);
+    { the white inside; while pressed the arrow stays black }
     if not Down then
       D.Polygon(Turned(Inner), 0);
   end;
@@ -421,6 +450,7 @@ var
   D: TDrawing;
 begin
   D := TDrawing.Create(S, Size, Size);
+  { a black outline with the pattern inside }
   if Fill = flDither then
   begin
     D.RoundRect(0, 0, Size, Size, 0, 1);
@@ -428,6 +458,7 @@ begin
   end
   else if Fill = flGray then
   begin
+    { a gray outline, white inside }
     D.RoundRect(0, 0, Size, Size, 0, 0.45);
     D.RoundRect(Line, Line, Size - Line, Size - Line, 0, 0);
   end
@@ -446,7 +477,9 @@ begin
   D := TDrawing.Create(S, 13, 12);
   if Light then
     D.RoundRect(0, 0, 13, 12, 0, 1);
+  { a leaf has no triangle, only the space of one }
   if not Leaf then
+    { downwards when open, to the right when closed }
     if Open then
       D.Polygon([1.5, 3, 10.5, 3, 6, 9], Ord(not Light))
     else
@@ -477,6 +510,7 @@ var
   D: TDrawing;
 begin
   D := TDrawing.Create(S, 8, 8);
+  { black everywhere, then the inside over all but the last line and column }
   D.RoundRect(0, 0, 8, 8, 0, 1);
   D.RoundRect(0, 0, 7, 7, 0, Ord(Down));
   Result := D.Save(Tk, Name);
@@ -506,6 +540,7 @@ begin
   if Upright then
   begin
     D := TDrawing.Create(S, 17, 9);
+    { five parts in width: the white groove between two black lines }
     D.Box(6.5, 0, 10.5, 9, 0, 1, 0);
   end
   else
@@ -528,6 +563,7 @@ begin
     D.Box(0, 0, BarSize, BarSize, 0, 1, 0);
   if Marked then
   begin
+    { the large square first, the small one lies on it }
     D.Box(5, 5, 13, 13, 0, 1, 0);
     D.Box(3, 3, 9, 9, 0, 1, 0);
   end;
@@ -551,9 +587,11 @@ begin
   end
   else
   begin
+    { the sheet in black, then a smaller one in white: the outline is left }
     D.Polygon([3, 1, 10, 1, 13, 4, 13, 13, 3, 13], 1);
     D.Polygon([4, 2, 9.6, 2, 12, 4.4, 12, 12, 4, 12], 0);
   end;
+  { three lines of text }
   for N := 0 to 2 do
     D.RoundRect(5, 5 + 2 * N, 11, 6 + 2 * N, 0, 1);
   Result := D.Save(Tk, Name);
@@ -565,6 +603,8 @@ end;
 function LisaScale(W: TMisc): Integer;
 begin
   Result := 0;
+  { the scale is kept in a variable of Tk; 0 means that the look was not used
+    yet }
   if W.Tk.Eval('info exists ' + Prefix + 'scale') = '1' then
     Result := W.Tk.GetInt(W.GetVar(Prefix + 'scale'));
 end;
@@ -577,11 +617,14 @@ var
   Have: TStringArray;
   Want, H: string;
 begin
+  { the first of the wanted fonts that is installed, with the name that Tk
+    gives it }
   Have := W.Tk.SplitStrings(W.Tk.Call(['font', 'families']));
   for Want in Wanted do
     for H in Have do
       if SameText(H, Want) then
         Exit(H);
+  { otherwise the font that Tk has already }
   Result := W.Tk.Call(['font', 'actual', 'TkDefaultFont',
     '-family']).AsStr;
 end;
@@ -602,6 +645,7 @@ begin
   for F in Strong do
     Tk.Call(['font', 'configure', F, '-family', Family, '-size', -13 * S,
       '-weight', 'bold']);
+  { the font for programs keeps its family }
   Tk.Call(['font', 'configure', 'TkFixedFont', '-size', -13 * S]);
 end;
 
@@ -609,6 +653,7 @@ procedure SetOptions(Root: TMisc; S: Integer);
 
   procedure Put(const Pattern: string; const Value: TTkValue);
   begin
+    { the lowest rank, so that the program and the user can overrule it }
     Root.OptionAdd(Pattern, Value, 'widgetDefault');
   end;
 
@@ -621,6 +666,7 @@ const
 var
   C: string;
 begin
+  { black on white, and white on black for what is active or selected }
   Put('*background', 'white');
   Put('*foreground', 'black');
   Put('*activeBackground', 'black');
@@ -635,11 +681,13 @@ begin
   Put('*highlightColor', 'black');
   Put('*selectBorderWidth', 0);
   Put('*troughColor', '#c0c0c0');
+  { these get a black line around them }
   for C in Lined do
   begin
     Put('*' + C + '.relief', 'solid');
     Put('*' + C + '.borderWidth', S);
   end;
+  { no second ring for the keyboard focus }
   for C in Quiet do
     Put('*' + C + '.highlightThickness', 0);
   Put('*Button.padX', 12 * S);
@@ -655,6 +703,7 @@ begin
   Put('*Scrollbar.borderWidth', S);
   Put('*Scrollbar.elementBorderWidth', S);
   Put('*Scrollbar.width', 14 * S);
+  { the list of a combobox is a classic widget and does not follow the theme }
   Put('*TCombobox*Listbox.font', 'TkTextFont');
 end;
 
@@ -677,11 +726,14 @@ var
     Down := DrawArrow(Tk, S, Name + '.down', Side, True, False, Boxed);
     Off := DrawArrow(Tk, S, Name + '.off', Side, False, True, Boxed);
     Element(Name, [Up, TkTuple(['background', Off]),
+      { the first image is the normal one, then states with their images; the
+        first that fits is used }
       TkTuple(['disabled', Off]), TkTuple(['pressed', Down])], []);
   end;
 
   procedure Field(const Name: string);
   begin
+    { a thicker line shows the field with the focus }
     Element(Name, [DrawBox(Tk, S, 'field', 8, 1, flWhite),
       TkTuple(['disabled', DrawBox(Tk, S, 'field.off', 8, 1, flGray)]),
       TkTuple(['focus', DrawBox(Tk, S, 'field.focus', 8, 2, flWhite)])],
@@ -691,6 +743,7 @@ var
 
 begin
   Tk := Root.Tk;
+  { the more exact states come first, for the first that fits wins }
   Element('Button.border', [
     DrawButton(Tk, S, 'button', False, False),
     TkTuple(['pressed', '!disabled', 'alternate',
@@ -698,10 +751,12 @@ begin
     TkTuple(['pressed', '!disabled',
       DrawButton(Tk, S, 'button.down', False, True)]),
     TkTuple(['alternate', DrawButton(Tk, S, 'button.ring', True, False)])],
+    { the border does not stretch, only the middle does }
     ['border', 13 * S, 'padding', TkTuple([12 * S, 5 * S]), 'sticky',
     'nswe']);
   Element('Toolbutton.border', [DrawBox(Tk, S, 'tool', 8, 0, flWhite),
     TkTuple(['pressed', DrawBox(Tk, S, 'tool.down', 8, 1, flBlack)]),
+    { the picture was drawn in the line above }
     TkTuple(['selected', ImageName(S, 'tool.down')]),
     TkTuple(['active', DrawBox(Tk, S, 'tool.over', 8, 1, flWhite)])],
     ['border', 2 * S, 'padding', TkTuple([5 * S, 3 * S]), 'sticky',
@@ -730,9 +785,11 @@ begin
       DrawCheck(Tk, S, 'radio.tri', CheckSize / 2, 2, False, False)]),
     TkTuple(['pressed', 'selected',
       DrawCheck(Tk, S, 'radio.ondown', CheckSize / 2, 1, True, False)]),
+    { pressed without selected }
     TkTuple(['pressed',
       DrawCheck(Tk, S, 'radio.down', CheckSize / 2, 0, True, False)]),
     TkTuple(['selected',
+      { a radio button is a check box with a radius of half its size }
       DrawCheck(Tk, S, 'radio.on', CheckSize / 2, 1, False, False)])],
     ['sticky', 'w']);
 
@@ -765,6 +822,7 @@ begin
   Element('Spinbox.downarrow', [DrawMark(Tk, S, 'mark', False, 1),
     TkTuple(['disabled', DrawMark(Tk, S, 'mark.off', False, 0.45)])],
     ['sticky', '']);
+  { the same mark as in the spin box }
   Element('Menubutton.indicator', [ImageName(S, 'mark'),
     TkTuple(['disabled', ImageName(S, 'mark.off')])], ['sticky', '']);
 
@@ -810,6 +868,7 @@ begin
   Element('Separator.separator', [DrawBox(Tk, S, 'line', 1, 1, flBlack)],
     ['sticky', 'nswe']);
   Element('Sizegrip.sizegrip', [DrawGrow(Tk, S, 'grip', True, False)], []);
+  { not elements: pictures for the windows of the desktop }
   DrawGrow(Tk, S, 'grow', True, True);
   DrawGrow(Tk, S, 'grow.off', False, True);
   DrawSheet(Tk, S, 'sheet', False);
@@ -829,6 +888,7 @@ procedure MakeStyles(St: TStyle; S: Integer);
     SetLength(All, Length(Pairs) div 2);
     for N := 0 to High(All) do
     begin
+      { one or two states and a value for each pair }
       Parts := Pairs[2 * N].Split([' ']);
       Words := TkConcat(TkTuple([]).Items, [Pairs[2 * N + 1]]);
       if Length(Parts) = 2 then
@@ -845,6 +905,7 @@ const
 var
   T: string;
 begin
+  { the settings for all widgets; the dot is the root of the styles }
   St.Configure('.', ['background', 'white', 'foreground', 'black',
     'troughcolor', 'white', 'selectbackground', 'black',
     'selectforeground', 'white', 'fieldbackground', 'white', 'insertcolor',
@@ -853,6 +914,7 @@ begin
   St.Map('.', ['foreground', States(['disabled', OffColor]),
     'selectbackground', States(['!focus', '#b0b0b0']),
     'selectforeground', States(['!focus', 'black'])]);
+  { a negative width is a least width, in characters }
   St.Configure('TButton', ['anchor', 'center', 'width', -8, 'shiftrelief',
     0]);
   St.Map('TButton', ['foreground', States(['disabled', OffColor,
@@ -869,9 +931,11 @@ begin
   St.Layout('TButton', TkTuple([TkTuple(['Button.border',
     TkDict(['sticky', 'nswe', 'children', TkTuple([
     TkTuple(['Button.label', TkDict(['sticky', 'nswe'])])])])])]));
+  { the same for the tabs: only the label, without a ring }
   St.Layout('TNotebook.Tab', TkTuple([TkTuple(['Notebook.tab',
     TkDict(['sticky', 'nswe', 'children', TkTuple([
     TkTuple(['Notebook.label', TkDict(['sticky', ''])])])])])]));
+  { the tabs do not touch the edges }
   St.Configure('TNotebook', ['tabmargins', TkTuple([8 * S, 4 * S, 8 * S,
     0])]);
   St.Configure('TNotebook.Tab', ['font', 'TkHeadingFont']);
@@ -900,6 +964,7 @@ begin
     'font', 'TkMenuFont']);
   St.Configure('Horizontal.TProgressbar', ['thickness', 12 * S]);
   St.Configure('Vertical.TProgressbar', ['thickness', 12 * S]);
+  { the bar between two panes }
   St.Configure('Sash', ['sashthickness', 6 * S, 'background', 'black']);
 end;
 
@@ -910,27 +975,35 @@ var
   Name, Theme: string;
 begin
   if Scale < 1 then
+    { 94 dots in an inch count as scale 1; without a wish it follows the
+      screen }
     Scale := Max(1, Trunc(Root.WinfoFPixels('1i') / 94 + 0.5));
+  { a theme for each scale }
   Theme := LISA_THEME + IntToStr(Scale);
   Root.SetVar(Prefix + 'scale', Scale);
+  { the fonts are for the whole program }
   SetFonts(Root.Tk, Scale, LisaFontFamily(Root));
   SetOptions(Root, Scale);
   St := TStyle.Create(Root);
   try
+    { a theme and its pictures are made only once }
     Known := False;
     for Name in St.ThemeNames do
       Known := Known or (Name = Theme);
+    { the default theme gives what is not set here }
     if not Known then
       St.ThemeCreate(Theme, 'default', TkDict([]));
     St.ThemeUse(Theme);
     if not Known then
       MakeElements(Root, St, Scale);
     MakeStyles(St, Scale);
+    { widgets that are there already draw themselves anew }
     Root.EventGenerate('<<ThemeChanged>>');
   finally
     St.Free;
   end;
   if Root.WinfoToplevel <> nil then
+    { the window behind the widgets }
     Root.WinfoToplevel.Configure(['background', 'white']);
 end;
 
@@ -941,11 +1014,14 @@ procedure MarkScrollbars(W: TMisc; Active: Boolean);
 var
   N: Integer;
 begin
+  { the state background makes the bar white, see the elements of the scroll
+    bar }
   if W is TkTtk.TScrollbar then
     if Active then
       TkTtk.TScrollbar(W).State(['!background'])
     else
       TkTtk.TScrollbar(W).State(['background']);
+  { all widgets inside, at any depth }
   for N := 0 to W.Children.Count - 1 do
     MarkScrollbars(TMisc(W.Children.Objects[N]), Active);
 end;
@@ -963,6 +1039,7 @@ begin
   inherited Create(AMaster, Pairs);
   FWindows := TFPList.Create;
   S := LisaScale(Self);
+  { the look was not chosen yet: take it with the scale of the screen }
   if S = 0 then
   begin
     UseLisaLook(Root);
@@ -970,15 +1047,20 @@ begin
   end;
   FMenuBar := Tkinter.TFrame.Create(Self, ['background', 'white']);
   FMenuBar.Pack(['side', 'top', 'fill', 'x']);
+  { the black line under the menu bar }
   Tkinter.TFrame.Create(Self, ['background', 'black', 'height', S]).Pack(
     ['side', 'top', 'fill', 'x']);
+  { the pattern of the desktop, larger when the size is known }
   FPattern := TPhotoImage.Create(Self, ['width', 2, 'height', 2]);
   FSurface := Tkinter.TLabel.Create(Self, ['image', FPattern,
     'borderwidth', 0, 'padx', 0, 'pady', 0, 'anchor', 'nw', 'width',
     640 * S, 'height', 400 * S]);
+  { the windows are placed on this label }
   FSurface.Pack(['side', 'top', 'fill', 'both', 'expand', True]);
   FSurface.Bind('<Configure>', @SurfaceSized);
+  { each click in the program is seen, to bring its window to the front }
   FPressedId := BindAll('<ButtonPress-1>', @Pressed, True);
+  { and each scroll bar that appears }
   FMappedId := BindClass('TScrollbar', '<Map>', @ScrollbarMapped, True);
 end;
 
@@ -990,6 +1072,7 @@ end;
 
 procedure TLisaDesktop.CloseWindow;
 begin
+  { the handlers belong to the program and would outlive this widget }
   if Alive then
   begin
     { BindAll gives the handler to the root }
@@ -1008,14 +1091,18 @@ begin
   S := LisaScale(Self);
   W := FTk.GetInt(FPattern['width']);
   H := FTk.GetInt(FPattern['height']);
+  { large enough already }
   if (Event.Width <= W) and (Event.Height <= H) then
     Exit;
+  { each side only grows }
   W := Max(W, Event.Width);
   H := Max(H, Event.Height);
   FPattern.Configure(['width', W, 'height', H]);
+  { one tile of the chessboard: white, with two black squares }
   FTk.Call([FPattern, 'put', '#ffffff', '-to', 0, 0, 2 * S, 2 * S]);
   FTk.Call([FPattern, 'put', '#000000', '-to', 0, 0, S, S]);
   FTk.Call([FPattern, 'put', '#000000', '-to', S, S, 2 * S, 2 * S]);
+  { and copies of it over the whole picture }
   FTk.Call([FPattern, 'copy', FPattern, '-from', 0, 0, 2 * S, 2 * S, '-to',
     0, 0, W, H]);
 end;
@@ -1025,6 +1112,7 @@ function TLisaDesktop.WindowOf(W: TMisc): TLisaWindow;
 begin
   while W <> nil do
   begin
+    { a window of another desktop does not count }
     if (W is TLisaWindow) and (TLisaWindow(W).FDesktop = Self) then
       Exit(TLisaWindow(W));
     W := W.Master;
@@ -1037,6 +1125,7 @@ var
   W: TLisaWindow;
 begin
   W := WindowOf(Event.Widget);
+  { the click itself goes on to the widget }
   if (W <> nil) and (W <> FActive) then
     W.Activate;
 end;
@@ -1048,6 +1137,7 @@ begin
   { a scroll bar that was made while its window was not active }
   W := WindowOf(Event.Widget);
   if W <> nil then
+    { white, if its window is not in front }
     MarkScrollbars(Event.Widget, W = FActive);
 end;
 
@@ -1055,6 +1145,7 @@ procedure TLisaDesktop.SetActive(Window: TLisaWindow);
 begin
   if Window = FActive then
     Exit;
+  { the old one first, so that two are never black at the same time }
   if FActive <> nil then
     FActive.ShowActive(False);
   FActive := Window;
@@ -1069,12 +1160,16 @@ var
 begin
   B := TkTtk.TMenubutton(Event.Widget);
   B.State(['pressed']);
+  { draw the black title before the menu opens }
   B.UpdateIdleTasks;
   { on macOS this returns when the menu has closed }
+  { right under the title }
   FTk.Call(['tk_popup', B['menu'], B.WinfoRootX,
     B.WinfoRootY + B.WinfoHeight]);
+  { the command of the menu may have closed the window }
   if B.WinfoExists then
     B.State(['!pressed']);
+  { the usual reaction of the button would open the menu again }
   Event.Result := 'break';
 end;
 
@@ -1094,6 +1189,7 @@ begin
       'TkMenuFont']);
   B.Pack(['side', 'left']);
   Result := TMenu.Create(B, ['font', 'TkMenuFont']);
+  { the button knows its menu }
   B.Configure(['menu', Result]);
 end;
 
@@ -1105,6 +1201,7 @@ var
   S: Integer;
 begin
   S := LisaScale(ADesktop);
+  { the black background is the outline of the window, seen at the edges }
   inherited Create(ADesktop.Surface, ['background', 'black',
     'borderwidth', 0]);
   FDesktop := ADesktop;
@@ -1112,30 +1209,37 @@ begin
     'TkCaptionFont', 'borderwidth', 0, 'pady', 2 * S]);
   FTitleBar.Pack(['side', 'top', 'fill', 'x', 'padx', S, 'pady',
     TkTuple([S, 0])]);
+  { the icon lies on the title bar, at the left }
   FIcon := Tkinter.TLabel.Create(FTitleBar, ['borderwidth', 0, 'padx', 0,
     'pady', 0]);
   FIcon.Place(['relx', 0, 'x', 4 * S, 'rely', 0.5, 'anchor', 'w']);
   FBody := Tkinter.TFrame.Create(Self);
+  { one line of the background stays free on all sides }
   FBody.Pack(['side', 'top', 'fill', 'both', 'expand', True, 'padx', S,
     'pady', S]);
+  { the smallest size when it is changed with the mouse }
   FMinWidth := 120 * S;
   FMinHeight := 60 * S;
   FTitleBar.Bind('<ButtonPress-1>', @MovePressed);
   FTitleBar.Bind('<B1-Motion>', @Moved);
   FIcon.Bind('<Double-Button-1>', @IconOpened);
+  { no place given }
   if X < 0 then
   begin
     { each new window a little lower }
+    { after eight windows it starts again at the top }
     X := 24 + 22 * (ADesktop.FCascade mod 8);
     Y := 20 + 22 * (ADesktop.FCascade mod 8);
     Inc(ADesktop.FCascade);
   end;
+  { places are given in lines of the Lisa }
   Place(['x', X * S, 'y', Max(Y, 0) * S]);
   if AWidth > 0 then
     PlaceConfigure(['width', AWidth * S]);
   if AHeight > 0 then
     PlaceConfigure(['height', AHeight * S]);
   ADesktop.FWindows.Add(Self);
+  { a new window is in front }
   Activate;
 end;
 
@@ -1146,6 +1250,7 @@ begin
   if not Alive then
     Exit;
   List := FDesktop.FWindows;
+  { the desktop forgets it before it is gone }
   List.Remove(Self);
   if FDesktop.FActive = Self then
     FDesktop.FActive := nil;
@@ -1158,6 +1263,7 @@ end;
 
 procedure TLisaWindow.Activate;
 begin
+  { the end of the list is the front }
   FDesktop.FWindows.Remove(Self);
   FDesktop.FWindows.Add(Self);
   Lift;
@@ -1167,6 +1273,7 @@ end;
 procedure TLisaWindow.Close;
 begin
   if FOnClose <> nil then
+    { the program decides, perhaps after a question }
     FOnClose()
   else
     DestroyWidget;
@@ -1176,6 +1283,7 @@ procedure TLisaWindow.ShowActive(Active: Boolean);
 begin
   if Active then
   begin
+    { white on black shows the active window }
     FTitleBar.Configure(['background', 'black', 'foreground', 'white']);
     FIcon.Configure(['image', ImageName(LisaScale(Self), 'sheet.on'), 'background', 'black']);
   end
@@ -1204,6 +1312,7 @@ end;
 
 procedure TLisaWindow.MovePressed(Event: TTkEvent);
 begin
+  { where in the window the mouse button went down }
   FGrabX := Event.XRoot - WinfoX;
   FGrabY := Event.YRoot - WinfoY;
 end;
@@ -1214,8 +1323,10 @@ var
 begin
   { a part of the title bar always stays on the desktop }
   Reach := 40 * LisaScale(Self);
+  { the left edge may leave the desktop, but 40 lines stay visible }
   X := EnsureRange(Event.XRoot - FGrabX, Reach - WinfoWidth,
     Max(FDesktop.Surface.WinfoWidth - Reach, 0));
+  { never above the upper edge, or the title bar could not be reached }
   Y := EnsureRange(Event.YRoot - FGrabY, 0,
     Max(FDesktop.Surface.WinfoHeight - Reach div 2, 0));
   PlaceConfigure(['x', X, 'y', Y]);
@@ -1225,6 +1336,7 @@ procedure TLisaWindow.AddGrowBox;
 var
   S: Integer;
 begin
+  { only one }
   if FGrowBox <> nil then
     Exit;
   S := LisaScale(Self);
@@ -1235,11 +1347,13 @@ begin
     BarSize * S, 'anchor', 'se']);
   FGrowBox.Bind('<ButtonPress-1>', @GrowPressed);
   FGrowBox.Bind('<B1-Motion>', @Grown);
+  { the picture that fits the state }
   ShowActive(FDesktop.Active = Self);
 end;
 
 procedure TLisaWindow.GrowPressed(Event: TTkEvent);
 begin
+  { the distance from the corner stays the same while pulling }
   FGrabX := Event.XRoot - WinfoWidth;
   FGrabY := Event.YRoot - WinfoHeight;
 end;
@@ -1252,6 +1366,7 @@ end;
 
 procedure TLisaWindow.IconOpened(Event: TTkEvent);
 begin
+  { a double click on the icon closes the window, as on the Lisa }
   Close;
 end;
 

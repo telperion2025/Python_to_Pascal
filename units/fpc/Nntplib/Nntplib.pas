@@ -394,6 +394,7 @@ end;
 
 function IndexOf(const S: string; const A: array of string): Integer;
 begin
+  { from the end, so -1 stays when there is none }
   Result := High(A);
   while (Result >= 0) and (A[Result] <> S) do
     Dec(Result);
@@ -412,6 +413,7 @@ var
 begin
   Result := 0;
   for C in S do
+    { count each byte but the followers }
     if Ord(C) and $C0 <> $80 then
       Inc(Result);
 end;
@@ -437,6 +439,7 @@ function LeftStripped(const S: string): string;
 var
   Words: TStringArray;
 begin
+  { cut into words, which knows all white space of Python }
   Words := PythonSplit(S, True);
   Result := '';
   if Words <> nil then
@@ -456,6 +459,7 @@ begin
     Exit;
   Final := Words[High(Words)];
   Finish := Length(S);
+  { go back until the last word ends here }
   while Copy(S, Finish - Length(Final) + 1, Length(Final)) <> Final do
     Dec(Finish);
   Result := LeftStripped(Copy(S, 1, Finish));
@@ -487,6 +491,7 @@ begin
   while I <= Length(S) do
   begin
     Size := 0;
+    { how many bytes this line end takes, 0 for none }
     case S[I] of
       #10:
         Size := 1;
@@ -497,9 +502,11 @@ begin
           Size := 1;
       #11, #12, #28..#30:
         Size := Ord(Unicode);
+      { U+0085 in UTF-8 }
       #$C2:
         if Unicode and (Copy(S, I + 1, 1) = #$85) then
           Size := 2;
+      { U+2028 and U+2029 in UTF-8 }
       #$E2:
         if Unicode and (Copy(S, I + 1, 1) = #$80) and
           ((Copy(S, I + 2, 1) = #$A8) or (Copy(S, I + 2, 1) = #$A9)) then
@@ -514,6 +521,7 @@ begin
       Start := I;
     end;
   end;
+  { the last line may have no line end }
   if Start <= Length(S) then
     Add(Result, Copy(S, Start, MaxInt));
 end;
@@ -550,11 +558,14 @@ begin
   First := Start;
   Result := False;
   repeat
+    { the start of a word }
     First := Pos('=?', S, First);
     if First = 0 then
       Exit;
+    { the charset ends here }
     Q := Pos('?', S, First + 2);
     if (Q > 0) and (Q + 2 <= Length(S)) and
+      { q is mostly readable, b is Base64 }
       (S[Q + 1] in ['q', 'Q', 'b', 'B']) and (S[Q + 2] = '?') then
     begin
       E := Pos('?=', S, Q + 3);
@@ -568,6 +579,7 @@ begin
         Exit(True);
       end;
     end;
+    { it was not a real one, so go on behind it }
     Inc(First);
   until False;
 end;
@@ -581,8 +593,10 @@ begin
   I := 1;
   while I <= Length(S) do
   begin
+    { the space is written like this in a word }
     if S[I] = '_' then
       Result := Result + ' '
+    { a byte as two hex digits }
     else if (S[I] = '=') and (I + 2 <= Length(S)) and
       (S[I + 1] in ['0'..'9', 'a'..'f', 'A'..'F']) and
       (S[I + 2] in ['0'..'9', 'a'..'f', 'A'..'F']) then
@@ -592,6 +606,7 @@ begin
       Inc(I, 2);
     end
     else
+      { all other letters stand for themselves }
       Result := Result + S[I];
     Inc(I);
   end;
@@ -638,6 +653,7 @@ var
   { a run of words of the same charset }
   procedure Finish;
   begin
+    { without a charset it is plain ASCII }
     if RunCharset = '' then
       RunCharset := 'ascii';
     Result := Result + CodecDecodeBytes(BytesOf(Run), RunCharset);
@@ -646,6 +662,7 @@ var
 begin
   Result := '';
   if not FindEncoded(Header, 1, First, Behind, W) then
+    { nothing to decode }
     Exit(Header);
   Words := nil;
   for Line in LinesOf(Header, True) do
@@ -653,6 +670,7 @@ begin
     Start := 1;
     IsFirst := True;
     repeat
+      { the plain text before the next word }
       if FindEncoded(Line, Start, First, Behind, W) then
         Text := Copy(Line, Start, First - Start)
       else
@@ -660,11 +678,13 @@ begin
         First := 0;
         Text := Copy(Line, Start, MaxInt);
       end;
+      { the white space in front of a line does not count }
       if IsFirst then
         Text := LeftStripped(Text);
       IsFirst := False;
       if Text <> '' then
         AddWord(Words, Text, False, '', '');
+      { now the word itself }
       if First > 0 then
       begin
         AddWord(Words, W.Text, True, W.Encoding, W.Charset);
@@ -696,6 +716,7 @@ begin
       Finish;
       Run := Kept[I].Text;
     end
+    { two plain pieces from two lines get a space between them }
     else if not RunEncoded then
       Run := Run + ' ' + Kept[I].Text
     else
@@ -720,6 +741,7 @@ begin
       raise EPyIndexError.Create('string index out of range');
     { a metadata name (e.g. ':bytes'), or a header name (e.g. 'Subject:'
       or 'Xref:full') }
+    { a colon at the start belongs to the name }
     P := Pos(':', Line, 2);
     if Line[1] <> ':' then
       P := Pos(':', Line);
@@ -727,12 +749,14 @@ begin
     if P > 0 then
       Name := Copy(Line, 1, P - 1);
     Name := LowerCase(Name);
+    { some servers leave out the colon }
     if (Name = 'bytes') or (Name = 'lines') then
       Name := ':' + Name;
     Add(Result, Name);
   end;
   if Length(Result) < Length(DefaultOverviewFmt) then
     raise ENNTPDataError.Create('LIST OVERVIEW.FMT response too short');
+  { the first seven are fixed by the standard }
   for I := 0 to High(DefaultOverviewFmt) do
     if Result[I] <> DefaultOverviewFmt[I] then
       raise ENNTPDataError.Create(
@@ -745,8 +769,10 @@ var
   I: Integer;
 begin
   I := 0;
+  { look for the field }
   while (I < Length(E.Keys)) and (E.Keys[I] <> Name) do
     Inc(I);
+  { a new one goes to the end }
   if I = Length(E.Keys) then
   begin
     Add(E.Keys, Name);
@@ -768,6 +794,7 @@ begin
   for N := 0 to High(Lines) do
   begin
     Tokens := nil;
+    { the parts of a line stand between tabs }
     Rest := Lines[N];
     repeat
       P := Pos(#9, Rest);
@@ -775,8 +802,10 @@ begin
         Add(Tokens, Rest)
       else
         Add(Tokens, Copy(Rest, 1, P - 1));
+      { with P = 0 nothing is cut, and the loop ends }
       Delete(Rest, 1, P);
     until P = 0;
+    { the number of the article comes first }
     Result[N].Number := IntOf(Tokens[0]);
     Result[N].Keys := nil;
     Result[N].Values := nil;
@@ -794,10 +823,12 @@ begin
         { Non-default header names are included in full in the response
           (unless the field is totally empty) }
         Head := Head + ': ';
+        { the server repeats the name in front of the value }
         if (Token <> '') and
           (LowerCase(Copy(Token, 1, Length(Head))) <> Head) then
           raise ENNTPDataError.Create('OVER/XOVER response doesn''t ' +
             'include names of additional headers');
+        { keep the value only; an empty field counts as missing }
         SetField(Result[N], Fmt[I - 1], Copy(Token, Length(Head) + 1,
           MaxInt), Token = '');
       end
@@ -860,6 +891,7 @@ begin
     Day := IntOf(DateStr);
   { RFC 3977 doesn't say how to interpret 2-char years. Assume that there
     are no dates before 1970 on Usenet. }
+  { below 70 it is in this century }
   if Year < 70 then
     Inc(Year, 2000)
   else if Year < 100 then
@@ -867,6 +899,7 @@ begin
   if (Year < 1) or (Year > 9999) then
     raise EPyValueError.CreateFmt('year %d is out of range', [Year]);
   Limit(Month, 1, 12, 'month');
+  { the table knows the leap years }
   if (Day < 1) or (Day > MonthDays[IsLeapYear(Year), Month]) then
     raise EPyValueError.Create('day is out of range for month');
   Limit(Hour, 0, 23, 'hour');
@@ -884,6 +917,7 @@ function NntpParseDateTime(const DateStr: string): TDateTimeParts;
 var
   L: Integer;
 begin
+  { the last six digits are the time }
   L := Length(DateStr) - 6;
   if L < 0 then
     L := 0;
@@ -894,6 +928,7 @@ procedure NntpUnparseDateTime(const D: TDateTimeParts; Legacy: Boolean;
   out DateStr, TimeStr: string);
 begin
   TimeStr := Format('%.2d%.2d%.2d', [D.Hour, D.Minute, D.Second]);
+  { the old form has two digits for the year }
   if Legacy then
     DateStr := Format('%.2d%.2d%.2d', [D.Year mod 100, D.Month, D.Day])
   else
@@ -935,6 +970,7 @@ destructor TNntpClient.Destroy;
 begin
   try
     Close;
+  { the connection may be broken already }
   except
     on E: EPyOSError do
       { a destructor does not raise };
@@ -949,6 +985,7 @@ procedure TNntpClient.BaseInit(const User, Password: string;
   Readermode, Usenetrc: Boolean);
 begin
   FFile := FSock.MakeBinary('rwb');
+  { the server speaks first }
   FWelcome := GetResp;
   { Inquire about capabilities (RFC 3977). }
   GetCapabilities;
@@ -959,6 +996,7 @@ begin
     will interpret that as a request to try again after performing its
     normal function. Enable only if we're not already in READER mode
     anyway. }
+  { the server may be in this mode already }
   if Readermode and (IndexOf('READER', FCaps.Keys) < 0) then
   begin
     SetReaderMode;
@@ -972,6 +1010,7 @@ end;
 
 function TNntpClient.CreateSocket(const Timeout: Double): TPySocket;
 begin
+  { the port waits for each answer }
   if Timeout = 0 then
     raise EPyValueError.Create(
       'Non-blocking socket (timeout=0) is not supported');
@@ -984,6 +1023,7 @@ var
 begin
   try
     if FFile <> nil then
+    { forget it first, so it is not closed twice }
     begin
       F := FFile;
       FFile := nil;
@@ -1006,6 +1046,7 @@ begin
   try
     try
       Quit;
+    { the server may be gone already }
     except
       on E: EPyOSError do
         { closed anyway };
@@ -1043,6 +1084,7 @@ var
 begin
   if FFile <> nil then
     Exit;
+  { the text shows the class of Python }
   Name := 'NNTP';
   if Self is TNntpSSLClient then
     Name := 'NNTP_SSL';
@@ -1071,12 +1113,14 @@ var
   L: Integer;
 begin
   CheckOpen;
+  { one byte more than allowed, to notice a line that is too long }
   Result := StrOf(FFile.ReadLine(NntpMaxLine + 1));
   L := Length(Result);
   if L > NntpMaxLine then
     raise ENNTPDataError.Create('line too long');
   if FDebugging > 1 then
     Debug('*get* ' + PythonReprBytes(Result));
+  { the server has closed the connection }
   if L = 0 then
     raise EPyEOFError.Create('');
   if StripCrlf then
@@ -1093,6 +1137,7 @@ begin
     Debug('*resp* ' + PythonReprBytes(Result));
   { as in Python, an empty line passes }
   if Result <> '' then
+    { the first digit tells how it went }
     case Result[1] of
       '1'..'3': ;
       '4': raise ENNTPTemporaryError.Create(Result);
@@ -1110,9 +1155,11 @@ var
 begin
   Result := nil;
   Resp := GetResp;
+  { only these answers have more lines }
   if IndexOf(Copy(Resp, 1, 3), LongResponses) < 0 then
     raise ENNTPReplyError.Create(Resp);
   Count := 0;
+  { the text ends with a line that is only a dot }
   repeat
     Line := GetLine(Output = nil);
     if Output = nil then
@@ -1122,18 +1169,21 @@ begin
     end
     else if (Line = '.' + CRLF) or (Line = '.'#10) then
       Break;
+    { a dot at the start of a line was doubled for the way }
     if StartsWith(Line, '..') then
       Delete(Line, 1, 1);
     if Output <> nil then
       Output.WriteStr(Line)
     else
     begin
+      { more room in big steps, as there can be many lines }
       if Count = Length(Result) then
         SetLength(Result, Count * 2 + 16);
       Result[Count] := Line;
       Inc(Count);
     end;
   until False;
+  { cut off the room that is left }
   SetLength(Result, Count);
 end;
 
@@ -1165,8 +1215,10 @@ var
   I: Integer;
   N, Highest: Int64;
 begin
+  { ask only once }
   if not FCapsLoaded then
   begin
+    { what counts when the server does not know the command }
     FVersion := 1;
     FImplementation := '';
     FCaps.Keys := nil;
@@ -1204,6 +1256,7 @@ begin
   Result := FCaps;
 end;
 
+{ ask again }
 procedure TNntpClient.ForgetCapabilities;
 begin
   FCapsLoaded := False;
@@ -1220,6 +1273,7 @@ begin
   Result.Values := nil;
   for Line in LongCmd('CAPABILITIES', Resp) do
   begin
+    { the first word is the name, the others belong to it }
     Words := PythonSplit(Line, True);
     if Words = nil then
       raise EPyValueError.Create(
@@ -1254,10 +1308,12 @@ begin
     if Length(Words) > 4 then
       raise EPyTypeError.CreateFmt('GroupInfo.__new__() takes 5 ' +
         'positional arguments but %d were given', [Length(Words) + 1]);
+    { this many are missing }
     Lacking := 4 - Length(Words);
     if Lacking > 0 then
     begin
       Names := '';
+      { build the text as Python does, with commas and an and }
       for K := Length(Words) to 3 do
       begin
         if K > Length(Words) then
@@ -1296,6 +1352,7 @@ function TNntpClient.NewGroupsAt(Y, Mo, D, H, Mi, S: Integer;
 var
   DateStr, TimeStr: string;
 begin
+  { old servers want a year with two digits }
   NntpUnparseDateTime(PartsOf(Y, Mo, D, H, Mi, S), FVersion < 2, DateStr,
     TimeStr);
   Result := NewGroups(DateStr, TimeStr, Resp, Output);
@@ -1337,10 +1394,12 @@ var
   P: Integer;
 begin
   P := 1;
+  { the name goes up to the white space }
   while (P <= Length(Line)) and not (Line[P] in [' ', #9]) do
     Inc(P);
   Name := Copy(Line, 1, P - 1);
   Result := (Name <> '') and (P <= Length(Line));
+  { the rest is the description }
   while (P <= Length(Line)) and (Line[P] in [' ', #9]) do
     Inc(P);
   Desc := Copy(Line, P, MaxInt);
@@ -1364,6 +1423,7 @@ begin
   for Line in Lines do
     if MatchDescription(Stripped(Line), Name, Desc) then
     begin
+      { a later line replaces the one before }
       I := IndexOf(Name, Groups);
       if I < 0 then
       begin
@@ -1402,6 +1462,7 @@ begin
   Result.First := 0;
   Result.Last := 0;
   Result.Name := Name;
+  { the server may leave parts out }
   if Length(Words) > 1 then
     Result.Count := IntOf(Words[1]);
   if Length(Words) > 2 then
@@ -1424,6 +1485,7 @@ function TNntpClient.StatParse(const Resp: string): TStatResultN;
 var
   Words: TStringArray;
 begin
+  { all answers to these commands begin so }
   if not StartsWith(Resp, '22') then
     raise ENNTPReplyError.Create(Resp);
   Words := PythonSplit(Resp, True);
@@ -1508,6 +1570,7 @@ begin
     P := 1;
     while (P <= Length(Line)) and (Line[P] in ['0'..'9']) do
       Inc(P);
+    { no number in front, so keep the whole line }
     if P = 1 then
     begin
       Add(Nums, Line);
@@ -1529,6 +1592,7 @@ var
   Resp: string;
   I: Integer;
 begin
+  { ask only once }
   if FOverviewFmt = nil then
     try
       Lines := LongCmd('LIST OVERVIEW.FMT', Resp);
@@ -1537,6 +1601,7 @@ begin
       { Not supported by server? }
       on E: ENNTPPermanentError do
       begin
+        { the seven fields that all servers have }
         SetLength(FOverviewFmt, Length(DefaultOverviewFmt));
         for I := 0 to High(DefaultOverviewFmt) do
           FOverviewFmt[I] := DefaultOverviewFmt[I];
@@ -1581,6 +1646,7 @@ var
   Finish: string;
 begin
   Finish := '';
+  { without an end it goes up to the newest one }
   if EndNum > 0 then
     Finish := IntToStr(EndNum);
   Result := Overview(Format('%s %d-%s', [OverName, Start, Finish]), Resp,
@@ -1607,6 +1673,7 @@ begin
   if not StartsWith(Resp, '111') then
     raise ENNTPReplyError.Create(Resp);
   Words := PythonSplit(Resp, True);
+  { four digits for the year, two for all else }
   if (Length(Words) <> 2) or (Length(Words[1]) <> 14) then
     raise ENNTPDataError.Create(Resp);
   Result := NntpParseDateTime(Words[1]);
@@ -1630,6 +1697,7 @@ procedure TNntpClient.PostLine(Line: string);
 var
   L: Integer;
 begin
+  { bring the line end into the right form }
   if Copy(Line, Length(Line) - 1, 2) <> CRLF then
   begin
     L := Length(Line);
@@ -1637,6 +1705,7 @@ begin
       Dec(L);
     Line := Copy(Line, 1, L) + CRLF;
   end;
+  { a line that starts with a dot gets a second one }
   if Line[1] = '.' then
     Line := '.' + Line;
   FFile.WriteStr(Line);
@@ -1644,6 +1713,7 @@ end;
 
 function TNntpClient.EndPost: string;
 begin
+  { a lone dot ends the text }
   FFile.WriteStr('.' + CRLF);
   FFile.Flush;
   Result := GetResp;
@@ -1708,6 +1778,7 @@ function TNntpClient.Quit: string;
 begin
   try
     Result := ShortCmd('QUIT');
+  { also when the command has failed }
   finally
     Close;
   end;
@@ -1759,11 +1830,13 @@ begin
   if Name = '' then
     Exit;
   Resp := ShortCmd('authinfo user ' + Name);
+  { 381 asks for the password }
   if StartsWith(Resp, '381') then
   begin
     if Secret = '' then
       raise ENNTPReplyError.Create(Resp);
     Resp := ShortCmd('authinfo pass ' + Secret);
+    { 281 means that all is fine }
     if not StartsWith(Resp, '281') then
       raise ENNTPPermanentError.Create(Resp);
   end;
@@ -1810,13 +1883,16 @@ begin
   Resp := ShortCmd('STARTTLS');
   if not StartsWith(Resp, '382') then
     raise ENNTPError.Create('TLS failed to start.');
+  { all from here on goes through the new connection }
   FFile.Close;
+  { without a context make one, which does not check the server }
   if Context = nil then
   begin
     if FOwnContext = nil then
       FOwnContext := CreateUnverifiedContext;
     Context := FOwnContext;
   end;
+  { the old socket goes over into the new one }
   Wrapped := Context.WrapSocket(FSock, False, FHost);
   FreeAndNil(FFile);
   FSock.Free;
@@ -1847,6 +1923,7 @@ function TNntpSSLClient.CreateSocket(const Timeout: Double): TPySocket;
 var
   Plain: TPySocket;
 begin
+  { connect first, then start TLS on it }
   Plain := inherited CreateSocket(Timeout);
   try
     Result := FContext.WrapSocket(Plain, False, FHost);

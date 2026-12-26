@@ -103,6 +103,7 @@ var
 begin
   if Length(Forecasts) = 0 then
     raise ECombineError.Create('no forecasts to combine');
+  { every forecast must cover the same steps }
   for I := 1 to High(Forecasts) do
     if Length(Forecasts[I]) <> Length(Forecasts[0]) then
       raise ECombineError.Create('the forecasts differ in length');
@@ -119,6 +120,7 @@ begin
       'forecast');
   Result := nil;
   SetLength(Result, Length(Forecasts[0]));
+  { the weights need not add up to 1; that is up to the caller }
   for K := 0 to High(Forecasts) do
     for I := 0 to High(Result) do
       Result[I] := Result[I] + Weights[K] * Forecasts[K][I];
@@ -148,6 +150,7 @@ begin
   Row := nil;
   SetLength(Result, Length(Forecasts[0]));
   SetLength(Row, Length(Forecasts));
+  { the median of each step over all forecasts }
   for I := 0 to High(Result) do
   begin
     for K := 0 to High(Row) do
@@ -186,6 +189,7 @@ begin
   if Length(AActual) <> Length(AForecasts[0]) then
     raise ECombineError.Create('TForecastPool: the forecasts are not as ' +
       'long as the series');
+  { checked and copied, so that later changes to the arrays do no harm }
   StatsModels.StatsCheckFinite(AActual, 1, 'TForecastPool');
   FActual := Copy(AActual);
   FMeasure := AMeasure;
@@ -202,6 +206,7 @@ end;
 function TForecastPool.ErrorOfMean(const Members: TIntArray): Double;
   { entry point }
 begin
+  { the size of the error: a bias below 0 is as bad as one above }
   Result := Abs(ForecastErrors.ErrorOf(FMeasure, FActual, CombineMean(
     Choose(FForecasts, Members))));
   if Math.IsNan(Result) then
@@ -218,6 +223,7 @@ begin
   for I := 0 to High(FNames) do
   begin
     Score := ErrorOfMean(TIntArray.Create(I));
+    { the first of two equal ones stays }
     if (Result.Members = nil) or (Score < Result.Score) then
     begin
       Result.Members := TIntArray.Create(I);
@@ -229,6 +235,8 @@ end;
 function TForecastPool.Start(Rule: TStartRule; First: Integer):
   TCombination;
 begin
+  { start with the best single forecast, or with the one that the caller drew
+    }
   if Rule = srBest then
     Exit(Best);
   Result.Members := TIntArray.Create(First);
@@ -267,11 +275,13 @@ var
   Next, Item: Integer;
   Score, Lowest: Double;
 begin
+  { start with the best one and add what helps the most }
   Result := Best;
   Rest := Without(Everyone(Length(FNames)), Result.Members);
   while Rest <> nil do
   begin
     Next := -1;
+    { a member must make the mean better, not just as good }
     Lowest := Result.Score;
     for Item in Rest do
     begin
@@ -283,6 +293,7 @@ begin
         Next := Item;
       end;
     end;
+    { nothing helps any more }
     if Next < 0 then
       Break;
     Result.Members := Concat(Result.Members, TIntArray.Create(Next));
@@ -306,6 +317,7 @@ begin
   begin
     if Rest = nil then
       Break;
+    { try one of those left at random; it stays only if the mean gets better }
     Item := Rest[NumpyRandom.RandInt(R, 0, Length(Rest))];
     Trial := Concat(Result.Members, TIntArray.Create(Item));
     Score := ErrorOfMean(Trial);
@@ -332,14 +344,17 @@ begin
     (FromChance >= ToChance)) then
     raise ECombineError.Create('Anneal: the chances fall and lie between 0 ' +
       'and 1');
+  { the seed makes the run repeatable }
   NumpyRandom.Seed(R, Seed);
   Current := Start(Rule, NumpyRandom.RandInt(R, 0, Length(FNames)));
+  { Current may get worse on its way; Result keeps the best that was seen }
   Result := Current;
   Rest := Without(Everyone(Length(FNames)), Current.Members);
   { The heat belongs to the typical loss of a bad step: a worse one of that
     size is taken with FromChance at the start and ToChance at the end }
   Worse := 0.0;
   Count := 0;
+  { how much worse the mean gets on average when a wrong member is added }
   for Item in Rest do
   begin
     Score := ErrorOfMean(Concat(Current.Members, TIntArray.Create(Item))) -
@@ -352,12 +367,14 @@ begin
   end;
   if Count > 0 then
     Worse := Worse / Count;
+  { exp(-Worse / Hot) is FromChance, solved for Hot }
   Hot := -Worse / Ln(FromChance);
   Cold := -Worse / Ln(ToChance);
   for I := 0 to Iterations - 1 do
   begin
     if Rest = nil then
       Break;
+    { cool down from Hot to Cold, by equal steps or by equal factors }
     Heat := Hot;
     if (Iterations > 1) and (Worse > 0.0) then
       if Cooling = coLinear then
@@ -368,12 +385,15 @@ begin
     Item := Rest[K];
     Trial := Concat(Current.Members, TIntArray.Create(Item));
     Score := ErrorOfMean(Trial);
+    { a step that does not help is refused, unless the drawn number says
+      otherwise. The limit keeps Exp from underflowing. }
     if (Score >= Current.Score) and ((Heat <= 0.0) or
       (NumpyRandom.RandomSample(R) >= Exp(Math.Max(-700.0, (Current.Score -
       Score) / Heat)))) then
       Continue;
     Current.Members := Trial;
     Current.Score := Score;
+    { a member stays in for good; this search only adds }
     Delete(Rest, K, 1);
     if Score < Result.Score then
       Result := Current;
@@ -387,6 +407,7 @@ var
   I: Integer;
 begin
   Sum := 0.0;
+  { squares cannot be negative, and the sum brings them to 1 }
   for V in X do
     Sum := Sum + Sqr(V);
   Result := nil;
@@ -411,30 +432,35 @@ var
   Before, V: Double;
   Round, I: Integer;
 begin
+  { the search begins with equal weights }
   X := nil;
   SetLength(X, Length(FNames));
   for I := 0 to High(X) do
     X[I] := 1.0;
   { the simplex may collapse early where the error has edges: start again
     until that no longer helps }
+  { the error of equal weights is what has to be beaten }
   Before := ErrorOfMean(Everyone(Length(FNames)));
   for Round := 1 to 20 do
   begin
     Lowest := ForecastOptim.NelderMeadPlain(@WeightError, X, 1e-9,
       400 * Length(X));
     X := WeightsOf(Lowest.X);
+    { back from weights to the numbers whose squares they are }
     for I := 0 to High(X) do
       X[I] := Sqrt(X[I]);
     { a weight of 0 would keep its corner at 0 }
     for I := 0 to High(X) do
       if X[I] < 1e-3 then
         X[I] := 1e-3;
+    { the gain of this round is not worth another }
     if Before - Lowest.Value <= 1e-10 * Before then
       Break;
     Before := Lowest.Value;
   end;
   Result := WeightsOf(Lowest.X);
   V := 0.0;
+  { weights of about nothing become 0, and the rest is scaled to 1 again }
   for I := 0 to High(Result) do
   begin
     if Result[I] < 1e-9 then

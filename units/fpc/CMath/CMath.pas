@@ -117,6 +117,7 @@ function CIsFinite(const A: TComplex): Boolean;
 implementation
 
 const
+  { the error codes of C: a wrong argument and a result out of range }
   EOK = 0;
   EDOM = 1;
   ERANGE = 2;
@@ -125,8 +126,11 @@ const
   M_LN10 = 2.302585092994045684;
   DBL_MIN = 2.2250738585072014E-308;
   DBL_MANT_DIG = 53;
+  { powers of two that keep the square root of very small numbers exact; the
+    scale is odd, as the square root of its double is needed }
   CM_SCALE_UP = 2 * (DBL_MANT_DIG div 2) + 1;
   CM_SCALE_DOWN = -((CM_SCALE_UP + 1) div 2);
+  { what is missing from the Double nearest to pi }
   PI_LO = 1.2246467991473531772E-16;
   SIGN_MASK = QWord($8000000000000000);
   PiD: Double = 3.141592653589793238462643383279502884;
@@ -141,9 +145,12 @@ const
   ST_NAN = 6;
 
 type
+  { a table for each function: the row stands for the real part, the column
+    for the imaginary part }
   TSpecialTable = array[0..6, 0..6] of TComplex;
 
 var
+  { above these limits a square or the exponential function would overflow }
   CM_LARGE_DOUBLE, CM_SQRT_LARGE_DOUBLE, CM_LOG_LARGE_DOUBLE,
   CM_SQRT_DBL_MIN: Double;
   INF, NAN_: Double;
@@ -155,6 +162,7 @@ var
 
 function Bits(X: Double): UInt64;
 begin
+  { the same 64 bits, read as a whole number }
   Move(X, Result, SizeOf(Result));
 end;
 
@@ -170,11 +178,13 @@ end;
 
 function IsNanD(X: Double): Boolean;
 begin
+  { all exponent bits are set, and the fraction is not 0 }
   Result := (Bits(X) and $7FFFFFFFFFFFFFFF) > $7FF0000000000000;
 end;
 
 function IsInfD(X: Double): Boolean;
 begin
+  { all exponent bits are set, and the fraction is 0 }
   Result := (Bits(X) and $7FFFFFFFFFFFFFFF) = $7FF0000000000000;
 end;
 
@@ -215,11 +225,14 @@ var
   M, K: Integer;
   Z: Double;
 begin
+  { a NaN makes the result a NaN }
   if IsNanD(X) or IsNanD(Y) then
     Exit(X + Y);
   if Bits(X) = Bits(Double(1.0)) then
     Exit(FdAtan(Y));
+  { bit 0 is the sign of Y, bit 1 the sign of X; they give the quadrant }
   M := Ord(SignBit(Y)) or (Ord(SignBit(X)) shl 1);
+  { on the axis of X: 0 or pi, with the sign of Y }
   if Y = 0.0 then
   begin
     case M of
@@ -229,6 +242,7 @@ begin
       Exit(-PiD - PI_LO);
     end;
   end;
+  { on the axis of Y: half of pi }
   if X = 0.0 then
   begin
     if SignBit(Y) then
@@ -236,6 +250,7 @@ begin
     else
       Exit(PiD / 2 + PI_LO / 2);
   end;
+  { with infinite values the angle is a multiple of a quarter of pi }
   if IsInfD(X) then
   begin
     if IsInfD(Y) then
@@ -262,16 +277,20 @@ begin
     else
       Exit(PiD / 2 + PI_LO / 2);
   end;
+  { the difference of the exponents: is Y / X very large or very small? }
   K := Integer((Bits(Y) shr 52) and $7FF) - Integer((Bits(X) shr 52) and $7FF);
   if K > 60 then
   begin
+    { so steep that the angle is half of pi }
     Z := PiD / 2 + 0.5 * PI_LO;
     M := M and 1;
   end
   else if SignBit(X) and (K < -60) then
+    { so flat that the quotient could underflow }
     Z := 0.0
   else
     Z := FdAtan(Fabs(Y / X));
+  { move the angle into the right quadrant }
   case M of
     0: Result := Z;
     1: Result := Neg(Z);
@@ -299,6 +318,7 @@ end;
 { _Py_log1p: log1p with the zero sign kept. }
 function m_log1p(X: Double): Double;
 begin
+  { the C library may lose the sign of -0.0 }
   if X = 0.0 then
     Result := X
   else
@@ -335,23 +355,29 @@ var
   H, T, W, AX: Double;
 begin
   if not IsFiniteD(X) then
+    { infinity stays infinity, NaN stays NaN }
     Exit(X + X);
   if SignBit(X) then
     H := -0.5
   else
     H := 0.5;
   AX := Fabs(X);
+  { up to 22 the part with the negative exponent still counts }
   if AX < 22.0 then
   begin
+    { so small that sinh(x) = x }
     if AX < 3.725290298461914E-9 then
       Exit(X);
+    { expm1 stays exact for small arguments }
     T := CLibExpm1(AX);
     if AX < 1.0 then
       Exit(H * (2.0 * T - T * T / (T + 1.0)));
     Exit(H * (T + T / (T + 1.0)));
   end;
   if AX < 709.782712893384 then
+    { the negative part is too small to matter }
     Exit(H * CLibExp(AX));
+  { exp would overflow, but half of it does not: multiply in two steps }
   if AX <= 710.4758600739439 then
   begin
     W := CLibExp(0.5 * AX);
@@ -370,10 +396,12 @@ begin
   AX := Fabs(X);
   if IsInfD(X) then
     Exit(AX);
+  { a formula that stays exact near 0 }
   if AX < 0.5 * M_LN2 then
   begin
     T := CLibExpm1(AX);
     W := 1.0 + T;
+    { so small that the result is 1 }
     if AX < 2.7755575615628914E-17 then
       Exit(W);
     Exit(1.0 + (T * T) / (W + W));
@@ -385,6 +413,7 @@ begin
   end;
   if AX < 709.782712893384 then
     Exit(0.5 * CLibExp(AX));
+  { exp would overflow, but half of it does not }
   if AX <= 710.4758600739439 then
   begin
     W := CLibExp(0.5 * AX);
@@ -405,6 +434,7 @@ begin
   AX := Fabs(X);
   if AX < 22.0 then
   begin
+    { so small that tanh(x) = x }
     if AX < 2.7755575615628914E-17 then
       Exit(X);
     if AX >= 1.0 then
@@ -414,11 +444,13 @@ begin
     end
     else
     begin
+      { a formula without loss of digits for small arguments }
       T := CLibExpm1(-2.0 * AX);
       Z := Neg(T) / (T + 2.0);
     end;
   end
   else
+    { from 22 on the result is 1 in double precision }
     Z := 1.0;
   Result := Copysign(Z, X);
 end;
@@ -430,8 +462,10 @@ begin
   if not IsFiniteD(X) then
     Exit(X + X);
   AX := Fabs(X);
+  { so small that asinh(x) = x }
   if AX < 3.725290298461914E-9 then
     Exit(X);
+  { 2 to the power of 28: the 1 under the root does not matter any more }
   if AX > 268435456.0 then
     W := CLibLog(AX) + M_LN2
   else if AX > 2.0 then
@@ -439,6 +473,7 @@ begin
   else
   begin
     T := X * X;
+    { a formula that stays exact near 0 }
     W := CLibLog1p(AX + T / (1.0 + System.Sqrt(1.0 + T)));
   end;
   Result := Copysign(W, X);
@@ -451,6 +486,8 @@ function c_quot(const A, B: TComplex; var Err: Integer): TComplex;
 var
   AbsBReal, AbsBImag, Ratio, Denom: Double;
 begin
+  { divide by the larger part first, so that nothing overflows on the way (the
+    method of Smith) }
   if SignBit(B.Re) then
     AbsBReal := Neg(B.Re)
   else
@@ -462,6 +499,7 @@ begin
   if (not IsNanD(AbsBReal)) and (not IsNanD(AbsBImag)) and
     (AbsBReal >= AbsBImag) then
   begin
+    { both parts are 0 }
     if AbsBReal = 0.0 then
     begin
       Err := EDOM;
@@ -484,6 +522,7 @@ begin
     Result.Im := (A.Im * Ratio - A.Re) / Denom;
   end
   else
+    { the divisor contains a NaN }
     Result := Cx(NAN_, NAN_);
 end;
 
@@ -492,6 +531,7 @@ function c_abs(const Z: TComplex; var Err: Integer): Double;
 begin
   if (not IsFiniteD(Z.Re)) or (not IsFiniteD(Z.Im)) then
   begin
+    { an infinite part wins, even over a NaN }
     if IsInfD(Z.Re) then
     begin
       Err := EOK;
@@ -522,6 +562,7 @@ function special_type(D: Double): Integer;
 begin
   if IsFiniteD(D) then
   begin
+    { a normal number }
     if D <> 0.0 then
     begin
       if not SignBit(D) then
@@ -548,6 +589,7 @@ end;
 function SpecialValue(const Z: TComplex; const Table: TSpecialTable;
   var Err: Integer; out R: TComplex): Boolean;
 begin
+  { only values with infinity or NaN are looked up }
   Result := (not IsFiniteD(Z.Re)) or (not IsFiniteD(Z.Im));
   if Result then
   begin
@@ -571,6 +613,8 @@ var
 begin
   if SpecialValue(Z, AcosSpecial, Err, R) then
     Exit(R);
+  { too large for the square: halve the parts and add the logarithm of the
+    factor }
   if (Fabs(Z.Re) > CM_LARGE_DOUBLE) or (Fabs(Z.Im) > CM_LARGE_DOUBLE) then
   begin
     R.Re := CLibAtan2(Fabs(Z.Im), Z.Re);
@@ -583,6 +627,8 @@ begin
   end
   else
   begin
+    { the formula of Kahan with the roots of 1 - z and 1 + z, which keeps the
+      signs at the branch cuts }
     S1.Re := 1.0 - Z.Re;
     S1.Im := Neg(Z.Im);
     S1 := cmath_sqrt_impl(S1, Err);
@@ -592,6 +638,7 @@ begin
     R.Re := 2.0 * CLibAtan2(S1.Re, S2.Re);
     R.Im := CLibAsinh(S2.Re * S1.Im - S2.Im * S1.Re);
   end;
+  { the roots may have set it, but there is no error }
   Err := EOK;
   Result := R;
 end;
@@ -604,11 +651,14 @@ begin
     Exit(R);
   if (Fabs(Z.Re) > CM_LARGE_DOUBLE) or (Fabs(Z.Im) > CM_LARGE_DOUBLE) then
   begin
+    { too large for the square: halve the parts and add the logarithm of the
+      factor }
     R.Re := CLibLog(CLibHypot(Z.Re / 2.0, Z.Im / 2.0)) + M_LN2 * 2.0;
     R.Im := CLibAtan2(Z.Im, Z.Re);
   end
   else
   begin
+    { the roots of z - 1 and z + 1 }
     S1.Re := Z.Re - 1.0;
     S1.Im := Z.Im;
     S1 := cmath_sqrt_impl(S1, Err);
@@ -642,6 +692,7 @@ begin
     Exit(R);
   if (Fabs(Z.Re) > CM_LARGE_DOUBLE) or (Fabs(Z.Im) > CM_LARGE_DOUBLE) then
   begin
+    { the sign goes through copysign so that -0.0 comes out right }
     if Z.Im >= 0.0 then
       R.Re := Copysign(CLibLog(CLibHypot(Z.Re / 2.0, Z.Im / 2.0)) +
         M_LN2 * 2.0, Z.Re)
@@ -652,6 +703,7 @@ begin
   end
   else
   begin
+    { the roots of 1 - iz and 1 + iz }
     S1.Re := 1.0 + Z.Im;
     S1.Im := Neg(Z.Re);
     S1 := cmath_sqrt_impl(S1, Err);
@@ -690,6 +742,7 @@ begin
   begin
     if IsInfD(Z.Re) then
     begin
+      { both infinite: the diagonal of a quadrant }
       if not SignBit(Z.Re) then
         Exit(Copysign(0.25 * PiD, Z.Im))
       else
@@ -697,6 +750,7 @@ begin
     end;
     Exit(Copysign(0.5 * PiD, Z.Im));
   end;
+  { on the axis of the real part: 0 or pi }
   if IsInfD(Z.Re) or (Z.Im = 0.0) then
   begin
     if not SignBit(Z.Re) then
@@ -720,6 +774,8 @@ begin
   if Z.Re < 0.0 then
     Exit(c_neg(cmath_atanh_impl(c_neg(Z), Err)));
   AY := Fabs(Z.Im);
+  { far out the real part gets close to 0 and the imaginary part to half of pi
+    }
   if (Z.Re > CM_SQRT_LARGE_DOUBLE) or (AY > CM_SQRT_LARGE_DOUBLE) then
   begin
     H := CLibHypot(Z.Re / 2.0, Z.Im / 2.0);
@@ -727,8 +783,10 @@ begin
     R.Im := Neg(Copysign(PiD / 2.0, Neg(Z.Im)));
     Err := EOK;
   end
+  { very near to the pole at 1 }
   else if (Z.Re = 1.0) and (AY < CM_SQRT_DBL_MIN) then
   begin
+    { at the pole itself }
     if AY = 0.0 then
     begin
       R.Re := INF;
@@ -744,6 +802,7 @@ begin
   end
   else
   begin
+    { the general formula }
     R.Re := m_log1p(4.0 * Z.Re / ((1 - Z.Re) * (1 - Z.Re) + AY * AY)) / 4.0;
     R.Im := Neg(CLibAtan2(-2.0 * Z.Im, (1 - Z.Re) * (1 + Z.Re) - AY * AY) / 2.0);
     Err := EOK;
@@ -768,6 +827,8 @@ var
 begin
   if (not IsFiniteD(Z.Re)) or (not IsFiniteD(Z.Im)) then
   begin
+    { infinite real part: cosine and sine of the imaginary part only give the
+      signs }
     if IsInfD(Z.Re) and IsFiniteD(Z.Im) and (Z.Im <> 0.0) then
     begin
       if Z.Re > 0 then
@@ -783,12 +844,15 @@ begin
     end
     else
       R := CoshSpecial[special_type(Z.Re), special_type(Z.Im)];
+    { an angle that is infinite has no cosine }
     if IsInfD(Z.Im) and not IsNanD(Z.Re) then
       Err := EDOM
     else
       Err := EOK;
     Exit(R);
   end;
+  { cosh would overflow although the product may still fit: take a factor e
+    out }
   if Fabs(Z.Re) > CM_LOG_LARGE_DOUBLE then
   begin
     XMinusOne := Z.Re - Copysign(1.0, Z.Re);
@@ -800,6 +864,7 @@ begin
     R.Re := CLibCos(Z.Im) * CLibCosh(Z.Re);
     R.Im := CLibSin(Z.Im) * CLibSinh(Z.Re);
   end;
+  { now it is really too large }
   if IsInfD(R.Re) or IsInfD(R.Im) then
     Err := ERANGE
   else
@@ -816,6 +881,7 @@ begin
   begin
     if IsInfD(Z.Re) and IsFiniteD(Z.Im) and (Z.Im <> 0.0) then
     begin
+      { exp of infinity is infinity, exp of -infinity is 0 }
       if Z.Re > 0 then
       begin
         R.Re := Copysign(INF, CLibCos(Z.Im));
@@ -829,6 +895,7 @@ begin
     end
     else
       R := ExpSpecial[special_type(Z.Re), special_type(Z.Im)];
+    { an infinite angle only matters when the result is not 0 }
     if IsInfD(Z.Im) and (IsFiniteD(Z.Re) or
       (IsInfD(Z.Re) and (Z.Re > 0))) then
       Err := EDOM
@@ -836,6 +903,7 @@ begin
       Err := EOK;
     Exit(R);
   end;
+  { take a factor e out, so that only results that are too large overflow }
   if Z.Re > CM_LOG_LARGE_DOUBLE then
   begin
     L := CLibExp(Z.Re - 1.0);
@@ -864,12 +932,14 @@ begin
     Exit(R);
   AX := Fabs(Z.Re);
   AY := Fabs(Z.Im);
+  { halve the parts, so that hypot does not overflow }
   if (AX > CM_LARGE_DOUBLE) or (AY > CM_LARGE_DOUBLE) then
     R.Re := CLibLog(CLibHypot(AX / 2.0, AY / 2.0)) + M_LN2
   else if (AX < DBL_MIN) and (AY < DBL_MIN) then
   begin
     if (AX > 0.0) or (AY > 0.0) then
       { catch cases where hypot(ax, ay) is subnormal }
+      { scale up, so that no digits are lost }
       R.Re := CLibLog(CLibHypot(Ldexp(AX, DBL_MANT_DIG),
         Ldexp(AY, DBL_MANT_DIG))) - DBL_MANT_DIG * M_LN2
     else
@@ -884,8 +954,10 @@ begin
   else
   begin
     H := CLibHypot(AX, AY);
+    { near 1 the logarithm loses digits; use log1p with (h - 1)(h + 1) }
     if (0.71 <= H) and (H <= 1.73) then
     begin
+      { AM is the larger part, AN the smaller }
       if AX > AY then
       begin
         AM := AX;
@@ -909,6 +981,7 @@ end;
 function cmath_log10_impl(const Z: TComplex; var Err: Integer): TComplex;
 begin
   Result := c_log(Z, Err);
+  { the logarithm to the base 10 }
   Result.Re := Result.Re / M_LN10;
   Result.Im := Result.Im / M_LN10;
 end;
@@ -953,6 +1026,7 @@ begin
       Err := EOK;
     Exit(R);
   end;
+  { take a factor e out, as in cosh }
   if Fabs(Z.Re) > CM_LOG_LARGE_DOUBLE then
   begin
     XMinusOne := Z.Re - Copysign(1.0, Z.Re);
@@ -978,6 +1052,7 @@ var
 begin
   if SpecialValue(Z, SqrtSpecial, Err, R) then
     Exit(R);
+  { keep the sign of the imaginary part }
   if (Z.Re = 0.0) and (Z.Im = 0.0) then
   begin
     R.Re := 0.0;
@@ -989,16 +1064,20 @@ begin
   if (AX < DBL_MIN) and (AY < DBL_MIN) then
   begin
     { here we catch cases where hypot(ax, ay) is subnormal }
+    { scale by an even power of two; its root is taken out again below }
     AX := Ldexp(AX, CM_SCALE_UP);
     S := Ldexp(System.Sqrt(AX + CLibHypot(AX, Ldexp(AY, CM_SCALE_UP))),
       CM_SCALE_DOWN);
   end
   else
   begin
+    { divide by 8, so that the sum cannot overflow }
     AX := AX / 8.0;
     S := 2.0 * System.Sqrt(AX + CLibHypot(AX, AY / 8.0));
   end;
+  { the other part follows from 2 * S * D = AY }
   D := AY / (2.0 * S);
+  { the real part of the root is never negative }
   if Z.Re >= 0.0 then
   begin
     R.Re := S;
@@ -1034,6 +1113,8 @@ begin
   begin
     if IsInfD(Z.Re) and IsFiniteD(Z.Im) and (Z.Im <> 0.0) then
     begin
+      { far out the real part is 1 or -1, and the imaginary part a zero with
+        the right sign }
       if Z.Re > 0 then
       begin
         R.Re := 1.0;
@@ -1056,17 +1137,20 @@ begin
   { danger of overflow in 2.*z.imag ! }
   if Fabs(Z.Re) > CM_LOG_LARGE_DOUBLE then
   begin
+    { exp(-2x) is the small rest of the formula here }
     R.Re := Copysign(1.0, Z.Re);
     R.Im := 4.0 * CLibSin(Z.Im) * CLibCos(Z.Im) * CLibExp(-2.0 * Fabs(Z.Re));
   end
   else
   begin
+    { the formula with tanh and tan }
     TX := CLibTanh(Z.Re);
     TY := CLibTan(Z.Im);
     CX := 1.0 / CLibCosh(Z.Re);
     TXTY := TX * TY;
     Denom := 1.0 + TXTY * TXTY;
     R.Re := TX * (1.0 + TY * TY) / Denom;
+    { multiply by CX twice, because its square could underflow }
     R.Im := ((TY / Denom) * CX) * CX;
   end;
   Err := EOK;
@@ -1080,6 +1164,7 @@ begin
   Err := EOK;
   if (not IsFiniteD(R)) or (not IsFiniteD(Phi)) then
   begin
+    { cosine and sine of the angle only give the signs }
     if IsInfD(R) and (IsFiniteD(Phi) and (Phi <> 0.0)) then
     begin
       if R > 0 then
@@ -1095,11 +1180,13 @@ begin
     end
     else
       Z := RectSpecial[special_type(R), special_type(Phi)];
+    { an infinite angle has no direction }
     if (R <> 0.0) and (not IsNanD(R)) and IsInfD(Phi) then
       Err := EDOM
     else
       Err := EOK;
   end
+  { the sine and cosine are not needed; keep the sign of the zero }
   else if Phi = 0.0 then
   begin
     Z.Re := R;
@@ -1136,14 +1223,17 @@ var
 begin
   OldMask := GetExceptionMask;
   try
+    { as in C: no Pascal exceptions while infinity and NaN are worked out }
     SetExceptionMask(OldMask + [exInvalidOp, exDenormalized, exZeroDivide,
       exOverflow, exUnderflow, exPrecision]);
     Err := EOK;
     Result := Impl(Z, Err);
   finally
+    { forget the flags, or the next operation would raise them }
     ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
+  { only now the error becomes an exception }
   MathError(Err);
 end;
 
@@ -1343,6 +1433,7 @@ var
 begin
   Err := EOK;
   EnterFP(M);
+  { log of A divided by log of the base }
   try
     X := c_log(A, Err);
     Y := c_log(Base, Err);
@@ -1438,9 +1529,12 @@ begin
     else if IsInfD(A.Re) or IsInfD(A.Im) or IsInfD(B.Re) or IsInfD(B.Im) then
       Result := False
     else
+    { the distance of both numbers in the plane }
     begin
       Diff := c_abs(Cx(A.Re - B.Re, A.Im - B.Im), Err);
+      { a distance that is too large is no error, only not close }
       Err := EOK;
+      { the tolerance is relative to one of the numbers, or absolute }
       Result := ((Diff <= RelTol * c_abs(B, Err)) or
         (Diff <= RelTol * c_abs(A, Err))) or (Diff <= AbsTol);
       Err := EOK;
@@ -1475,6 +1569,7 @@ var
   Negative: Boolean;
 begin
   S := T;
+  { a minus sign in front of the token }
   Negative := (Length(S) > 0) and (S[1] = '-');
   if Negative then
     Delete(S, 1, 1);
@@ -1491,6 +1586,7 @@ begin
   else if S = 'N' then
     Result := NAN_
   else if S = 'U' then
+    { a value that should never be used; easy to see when it is }
     Result := -9.5426319407711027e33
   else if S = '0.' then
     Result := 0.0
@@ -1499,6 +1595,7 @@ begin
   else
     raise Exception.Create('bad special-value token ' + T);
   if Negative then
+    { also -0.0 and -N need the sign bit }
     Result := Neg(Result);
 end;
 
@@ -1511,6 +1608,7 @@ var
 begin
   K := 0;
   I := 1;
+  { look for the letter C and a bracket; everything between is only layout }
   while I <= Length(Body) do
   begin
     if (Body[I] = 'C') and (I < Length(Body)) and (Body[I + 1] = '(') then
@@ -1521,6 +1619,7 @@ begin
         Inc(Q);
       Inner := Copy(Body, P, Q - P);
       Parts := Inner.Split([',']);
+      { the entries come row by row }
       Table[K div 7, K mod 7] := Cx(TokenValue(Trim(Parts[0])),
         TokenValue(Trim(Parts[1])));
       Inc(K);
@@ -1626,6 +1725,8 @@ begin
 end;
 
 initialization
+  { made from their bits, because the constants would raise floating point
+    errors }
   INF := FromBits($7FF0000000000000);
   NAN_ := FromBits($7FF8000000000000);
   CM_LARGE_DOUBLE := MaxDouble / 4.0;

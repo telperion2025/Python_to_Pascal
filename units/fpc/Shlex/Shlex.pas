@@ -228,6 +228,7 @@ end;
 
 function Utf8SeqLen(B: Byte): Integer;
 begin
+  { the first byte tells the length of the character }
   if B < $80 then
     Result := 1
   else if (B and $E0) = $C0 then
@@ -237,6 +238,7 @@ begin
   else if (B and $F8) = $F0 then
     Result := 4
   else
+    { not a valid first byte: take it alone }
     Result := 1;
 end;
 
@@ -244,6 +246,7 @@ function Utf8CodePoint(const S: string; I, N: Integer): Integer;
 var
   K: Integer;
 begin
+  { the bits of the first byte that belong to the code }
   case N of
     2: Result := Ord(S[I]) and $1F;
     3: Result := Ord(S[I]) and $0F;
@@ -251,6 +254,7 @@ begin
   else
     Exit(Ord(S[I]));
   end;
+  { six more bits from each following byte }
   for K := I + 1 to I + N - 1 do
     Result := (Result shl 6) or (Ord(S[K]) and $3F);
 end;
@@ -261,6 +265,7 @@ var
   I, N, CP: Integer;
   C: Char;
 begin
+  { repr takes double quotes only when that saves a backslash }
   if (Pos('''', S) > 0) and (Pos('"', S) = 0) then
     Q := '"'
   else
@@ -292,6 +297,7 @@ begin
     { A UTF-8 sequence: U+0080..U+00A0 and U+00AD are not printable
       and repr() escapes them; other code points are kept. }
     N := Utf8SeqLen(Ord(C));
+    { the text ends inside a character }
     if I + N - 1 > Length(S) then
       N := Length(S) - I + 1;
     CP := Utf8CodePoint(S, I, N);
@@ -312,17 +318,20 @@ var
 begin
   Result := '';
   repeat
+    { up to the line feed, or to the end of the text }
     C := Read1;
     Result := Result + C;
   until (C = '') or (C = #10);
 end;
 
 procedure TShlexInput.Close;
+{ nothing to close for a string }
 begin
 end;
 
 function TShlexInput.Describe: string;
 begin
+  { for the messages of the debug mode }
   Result := '<' + ClassName + '>';
 end;
 
@@ -338,6 +347,7 @@ var
   N: Integer;
 begin
   if FPos > Length(FData) then
+    { the empty string stands for the end }
     Exit('');
   N := Utf8SeqLen(Ord(FData[FPos]));
   if FPos + N - 1 > Length(FData) then
@@ -353,6 +363,7 @@ begin
   FStream := AStream;
   FOwnsStream := AOwnsStream;
   FTranslateNewlines := ATranslateNewlines;
+  { -1: no byte is waiting }
   FPending := -1;
 end;
 
@@ -366,6 +377,7 @@ function TShlexStreamInput.ReadByte: Integer;
 var
   B: Byte;
 begin
+  { a byte that was read too early }
   if FPending >= 0 then
   begin
     Result := FPending;
@@ -384,16 +396,19 @@ begin
   B := ReadByte;
   if B < 0 then
     Exit('');
+  { CR and CR LF count as one line feed, as in Python's text files }
   if FTranslateNewlines and (B = 13) then
   begin
     Nb := ReadByte;
     if (Nb >= 0) and (Nb <> 10) then
+      { it was not part of the line end: keep it }
       FPending := Nb;
     Exit(#10);
   end;
   Result := Chr(B);
   N := Utf8SeqLen(B);
   for K := 2 to N do
+  { the other bytes of the character }
   begin
     Nb := ReadByte;
     if Nb < 0 then
@@ -405,6 +420,7 @@ end;
 procedure TShlexStreamInput.Close;
 begin
   if FOwnsStream then
+    { only a stream of its own is freed }
     FreeAndNil(FStream)
   else
     FStream := nil;
@@ -427,6 +443,7 @@ begin
   end
   else
   begin
+    { without an input read the standard input }
     FInStream := TShlexStreamInput.Create(THandleStream.Create(StdInputHandle));
     FInFile := '';
     FHasInFile := False;
@@ -434,6 +451,7 @@ begin
   FPosix := APosix;
   if APosix then
   begin
+    { the end is None in posix mode and '' otherwise }
     FEofIsNone := True;
     FEofValue := '';
   end
@@ -442,10 +460,12 @@ begin
     FEofIsNone := False;
     FEofValue := '';
   end;
+  { the rules of the simple shell; a program can change them }
   FCommenters := '#';
   FWordChars := 'abcdfeghijklmnopqrstuvwxyz' +
     'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_';
   if FPosix then
+    { letters with accents belong to words in posix mode }
     FWordChars := FWordChars +
       'ßàáâãäåæçèéêëìíîïðñòóôõöøùúûüýþÿ' +
       'ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖØÙÚÛÜÝÞ';
@@ -454,6 +474,7 @@ begin
   FQuotes := '''"';
   FEscape := '\';
   FEscapedQuotes := '"';
+  { blank: between two words }
   FState := ' ';
   FStateIsNone := False;
   FPushback := nil;
@@ -467,6 +488,7 @@ begin
   FPushbackChars := nil;
   if FPunctuationChars <> '' then
   begin
+    { these are common in file names and options }
     FWordChars := FWordChars + '~-./*?=';
     { remove any punctuation chars from wordchars }
     W := '';
@@ -493,6 +515,7 @@ destructor TShlex.Destroy;
 var
   I: Integer;
 begin
+  { the inputs that were pushed belong to the lexer as well }
   FreeAndNil(FInStream);
   for I := 0 to High(FFileStack) do
     FFileStack[I].InStream.Free;
@@ -529,6 +552,7 @@ begin
   FHasSource := True;
 end;
 
+{ the next GetToken gives this one back }
 procedure TShlex.PushToken(const Tok: string);
 begin
   if FDebug >= 1 then
@@ -541,6 +565,7 @@ procedure TShlex.PushSource(NewStream: TShlexInput; const NewFile: string;
 var
   E: TShlexSourceEntry;
 begin
+  { keep the current input and start with the new one }
   E.HasInFile := FHasInFile;
   E.InFile := FInFile;
   E.InStream := FInStream;
@@ -570,10 +595,12 @@ var
   E: TShlexSourceEntry;
 begin
   FInStream.Close;
+  { before the input is freed, so that the error leaves the lexer usable }
   if Length(FFileStack) = 0 then
     raise EShlexIndexError.Create('pop from an empty deque');
   FreeAndNil(FInStream);
   E := FFileStack[0];
+  { go on where the outer input was left }
   Delete(FFileStack, 0, 1);
   FInFile := E.InFile;
   FHasInFile := E.HasInFile;
@@ -582,6 +609,7 @@ begin
   if FDebug <> 0 then
     DebugPrint(Format('shlex: popping to %s, line %d',
       [FInStream.Describe, FLineNo]));
+  { a new word begins }
   FState := ' ';
   FStateIsNone := False;
 end;
@@ -593,6 +621,7 @@ var
   NewFile: string;
   NewStream: TShlexInput;
 begin
+  { a token that was given back comes first }
   if Length(FPushback) > 0 then
   begin
     Tok := FPushback[0];
@@ -607,14 +636,17 @@ begin
   if FHasSource then
     while HasRaw and (Raw = FSource) do
     begin
+      { the next word is the name of the file }
       HasSpec := ReadToken(Spec);
       if SourceHook(HasSpec, Spec, NewFile, NewStream) then
         PushSource(NewStream, NewFile, True);
+      { the first token of that file }
       HasRaw := GetToken(Raw);
     end;
   { Maybe we got EOF instead? }
   while IsEof(HasRaw, Raw) do
   begin
+    { no outer input left: this is the real end }
     if Length(FFileStack) = 0 then
     begin
       Tok := FEofValue;
@@ -643,17 +675,20 @@ var
   ResultTok: string;
   StateRepr: string;
 begin
+  { a quoted token may be empty and still count }
   Quoted := False;
   EscapedState := ' ';
   while True do
   begin
     if (FPunctuationChars <> '') and (Length(FPushbackChars) > 0) then
     begin
+      { a character that was read too early }
       NextChar := FPushbackChars[High(FPushbackChars)];
       SetLength(FPushbackChars, Length(FPushbackChars) - 1);
     end
     else
       NextChar := FInStream.Read1;
+    { only for messages about errors }
     if NextChar = #10 then
       Inc(FLineNo);
     if FDebug >= 3 then
@@ -670,6 +705,7 @@ begin
       FToken := '';  { past end of file }
       Break;
     end
+    { between two words }
     else if FState = ' ' then
     begin
       if NextChar = '' then
@@ -681,6 +717,7 @@ begin
       begin
         if FDebug >= 2 then
           DebugPrint('shlex: I see whitespace in whitespace state');
+        { the word is complete }
         if (FToken <> '') or (FPosix and Quoted) then
           Break  { emit current token }
         else
@@ -688,30 +725,36 @@ begin
       end
       else if InStr(NextChar, FCommenters) then
       begin
+        { a comment goes to the end of the line }
         FInStream.ReadLine;
         Inc(FLineNo);
       end
       else if FPosix and InStr(NextChar, FEscape) then
       begin
+        { a backslash: come back to the word after it }
         EscapedState := 'a';
         FState := NextChar;
       end
+      { a word begins }
       else if InStr(NextChar, FWordChars) then
       begin
         FToken := NextChar;
         FState := 'a';
       end
+      { a row of punctuation begins }
       else if InStr(NextChar, FPunctuationChars) then
       begin
         FToken := NextChar;
         FState := 'c';
       end
+      { a quoted part begins; the quote is kept in the old mode only }
       else if InStr(NextChar, FQuotes) then
       begin
         if not FPosix then
           FToken := NextChar;
         FState := NextChar;
       end
+      { anything that is no blank is part of a word }
       else if FWhitespaceSplit then
       begin
         FToken := NextChar;
@@ -726,6 +769,7 @@ begin
           Continue;
       end;
     end
+    { inside quotes; the state is the quote itself }
     else if InStr(FState, FQuotes) then
     begin
       Quoted := True;
@@ -736,16 +780,20 @@ begin
         raise EShlexError.Create('No closing quotation');
       end;
       if NextChar = FState then
+      { the end of the quoted part }
       begin
         if not FPosix then
+        { the old mode ends the token here }
         begin
           FToken := FToken + NextChar;
           FState := ' ';
           Break;
         end
         else
+          { the word may go on behind the quote }
           FState := 'a';
       end
+      { the backslash works only inside certain quotes }
       else if FPosix and InStr(NextChar, FEscape) and
         InStr(FState, FEscapedQuotes) then
       begin
@@ -755,6 +803,7 @@ begin
       else
         FToken := FToken + NextChar;
     end
+    { behind a backslash }
     else if InStr(FState, FEscape) then
     begin
       if NextChar = '' then
@@ -771,6 +820,7 @@ begin
       FToken := FToken + NextChar;
       FState := EscapedState;
     end
+    { inside a word or a row of punctuation }
     else if (FState = 'a') or (FState = 'c') then
     begin
       if NextChar = '' then
@@ -788,6 +838,7 @@ begin
         else
           Continue;
       end
+      { a comment also ends a word }
       else if InStr(NextChar, FCommenters) then
       begin
         FInStream.ReadLine;
@@ -803,12 +854,14 @@ begin
       end
       else if FState = 'c' then
       begin
+        { the row goes on }
         if InStr(NextChar, FPunctuationChars) then
           FToken := FToken + NextChar
         else
         begin
           if not InStr(NextChar, FWhitespace) then
           begin
+            { this character belongs to the next token }
             SetLength(FPushbackChars, Length(FPushbackChars) + 1);
             FPushbackChars[High(FPushbackChars)] := NextChar;
           end;
@@ -816,6 +869,7 @@ begin
           Break;
         end;
       end
+      { quotes may begin in the middle of a word }
       else if FPosix and InStr(NextChar, FQuotes) then
         FState := NextChar
       else if FPosix and InStr(NextChar, FEscape) then
@@ -828,6 +882,7 @@ begin
         FToken := FToken + NextChar
       else
       begin
+        { a character that ends the word: keep it for the next one }
         if FPunctuationChars <> '' then
         begin
           SetLength(FPushbackChars, Length(FPushbackChars) + 1);
@@ -846,8 +901,10 @@ begin
     end;
   end;
   ResultTok := FToken;
+  { the next call starts with an empty word }
   FToken := '';
   Result := True;
+  { nothing found: this is the end }
   if FPosix and not Quoted and (ResultTok = '') then
     Result := False;
   if FDebug > 1 then
@@ -869,6 +926,7 @@ begin
   while (I > 0) and (P[I] <> '/') do
     Dec(I);
   Result := Copy(P, 1, I);
+  { as Python's dirname does }
   { strip trailing slashes unless it is all slashes }
   if (Result <> '') and (Result <> StringOfChar('/', Length(Result))) then
     while (Result <> '') and (Result[Length(Result)] = '/') do
@@ -877,6 +935,7 @@ end;
 
 function PosixJoin(const A, B: string): string;
 begin
+  { an absolute path replaces the first one }
   if (B <> '') and (B[1] = '/') then
     Result := B
   else if (A = '') or (A[Length(A)] = '/') then
@@ -890,11 +949,13 @@ function TShlex.SourceHook(HasNewFile: Boolean; const NewFile: string;
 var
   F: string;
 begin
+  { as Python's error when the word is missing }
   if not HasNewFile then
     raise EShlexTypeError.Create('''NoneType'' object is not subscriptable');
   if NewFile = '' then
     raise EShlexIndexError.Create('string index out of range');
   F := NewFile;
+  { take off the quotes }
   if F[1] = '"' then
     F := Copy(F, 2, Length(F) - 2);
   { This implements cpp-like semantics for relative-path inclusion. }
@@ -914,6 +975,7 @@ end;
 function TShlex.ErrorLeader: string;
 begin
   if FHasInFile then
+    { the form that many editors can read }
     Result := ErrorLeader(FInFile, FLineNo)
   else
     Result := Format('"None", line %d: ', [FLineNo]);
@@ -929,6 +991,7 @@ var
   Has: Boolean;
 begin
   Has := GetToken(Tok);
+  { False at the end }
   Result := not IsEof(Has, Tok);
 end;
 
@@ -936,6 +999,7 @@ constructor TShlexLexer.Create(const Input: string; APosix: Boolean;
   Comments: Boolean);
 begin
   inherited Create(Input, APosix);
+  { only blanks separate the words }
   WhitespaceSplit := True;
   if not Comments then
     Commenters := '';
@@ -951,6 +1015,7 @@ begin
   Result := nil;
   Lex := TShlex.Create(S, Posix);
   try
+    { split like a shell }
     Lex.WhitespaceSplit := True;
     if not Comments then
       Lex.Commenters := '';
@@ -972,11 +1037,13 @@ var
   Unsafe: Boolean;
 begin
   if S = '' then
+    { an empty argument needs its quotes }
     Exit('''''');
   Unsafe := False;
   for I := 1 to Length(S) do
   begin
     C := S[I];
+    { characters without a meaning for the shell }
     if not ((C in ['A'..'Z', 'a'..'z', '0'..'9', '_']) or
             (C in ['@', '%', '+', '=', ':', ',', '.', '/', '-'])) then
     begin
@@ -984,6 +1051,7 @@ begin
       Break;
     end;
   end;
+  { nothing to protect }
   if not Unsafe then
     Exit(S);
   { use single quotes, and put single quotes into double quotes }
@@ -999,6 +1067,7 @@ begin
   begin
     if I > 0 then
       Result := Result + ' ';
+    { so that ShlexSplit gives the parts back }
     Result := Result + ShlexQuote(Parts[I]);
   end;
 end;

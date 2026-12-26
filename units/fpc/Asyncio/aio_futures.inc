@@ -1,11 +1,14 @@
 { futures.py and base_futures.py }
 
 var
+  { guards all references to loops, because other threads post callbacks
+    through them }
   RefLock: TRTLCriticalSection;
 
 type
   TLoopRef = class(TInterfacedObject, IAsyncLoopRef)
   private
+    { nil once the loop is freed }
     FLoop: TAsyncLoop;
   public
     constructor Create(ALoop: TAsyncLoop);
@@ -29,12 +32,15 @@ end;
 function TLoopRef.Post(const Fn: IAsyncCallable; const Fut: IAsyncFuture):
   Boolean;
 begin
+  { the lock keeps the loop from being freed in the meantime }
   EnterCriticalSection(RefLock);
   try
+    { a loop that is closed or gone takes nothing any more }
     Result := (FLoop <> nil) and not FLoop.FClosed;
     if Result then
     begin
       FLoop.CallCallable(Fn, Fut);
+      { wake the loop, which may be waiting in select }
       FLoop.WriteToSelf;
     end;
   finally
@@ -52,6 +58,7 @@ end;
 function AsyncErrorContext(const Message: string; Exc: Exception):
   TAsyncErrorContext;
 begin
+  { a message, an exception and pairs of names and texts, for the handler }
   Result.Message := Message;
   Result.Exc := Exc;
   Result.Names := nil;
@@ -80,6 +87,7 @@ begin
   inherited Create;
   if ALoop = nil then
     ALoop := AsyncGetEventLoop;
+  { the future holds a reference that outlives the loop }
   FRef := ALoop.FRef;
   FResult := JsonNull;
 end;
@@ -88,11 +96,13 @@ destructor TAsyncFuture.Destroy;
 var
   Context: TAsyncErrorContext;
 begin
+  { an exception that nobody asked for would get lost without a trace }
   if FLogTraceback and (FExc <> nil) then
   begin
     Context := AsyncErrorContext(ClassText + ' exception was never retrieved',
       FExc.Exc);
     AsyncAddText(Context, 'future', Repr);
+    { the loop may be gone already; then write to the log }
     if FRef.Loop <> nil then
       FRef.Loop.CallExceptionHandler(Context)
     else
@@ -115,6 +125,7 @@ var
   Text: string;
 begin
   Result := nil;
+  { the state, the result or the exception and then the callbacks }
   AddString(Result, States[FState]);
   if FState = fsFinished then
     if FExc <> nil then
@@ -124,6 +135,7 @@ begin
   N := Length(FCallbacks);
   if N > 0 then
   begin
+    { the first and the last callback, and how many are between them }
     Text := FCallbacks[0].Fn.Describe;
     if N > 2 then
       Text := Text + ', <' + IntToStr(N - 2) + ' more>';
@@ -162,6 +174,7 @@ function TAsyncFuture.MakeCancelledError: IAsyncExc;
 var
   E: EAsyncCancelledError;
 begin
+  { the exception that ended a task is used once, so that its origin is kept }
   if FCancelledExc <> nil then
   begin
     Result := FCancelledExc;
@@ -169,13 +182,16 @@ begin
     Exit;
   end;
   E := EAsyncCancelledError.Create(FCancelMessage);
+  { a message that was given shows, even an empty one }
   E.HasArgs := FHasCancelMessage;
   Result := TAsyncExc.Create(E);
 end;
 
 function TAsyncFuture.DoCancel(const Msg: string; HasMsg: Boolean): Boolean;
 begin
+  { a cancelled future has nothing to report }
   FLogTraceback := False;
+  { one that is done cannot be cancelled }
   Result := FState = fsPending;
   if not Result then
     Exit;
@@ -195,9 +211,11 @@ var
   List: array of TAsyncFutureCallback;
   I: Integer;
 begin
+  { take the list away first, because a callback may add others }
   List := FCallbacks;
   FCallbacks := nil;
   for I := 0 to High(List) do
+    { they run later, from the loop, and not at once }
     GetLoop.CallCallable(List[I].Fn, Self, List[I].Context);
 end;
 
@@ -217,6 +235,7 @@ begin
     MakeCancelledError.RaiseIt;
   if FState <> fsFinished then
     raise EAsyncInvalidStateError.Create('Result is not ready.');
+  { somebody asked, so no message about it is needed }
   FLogTraceback := False;
   if FExc <> nil then
     FExc.RaiseIt;
@@ -248,6 +267,7 @@ const
   Names: array[TAsyncFutureState] of string = ('PENDING', 'CANCELLED',
     'FINISHED');
 begin
+  { a result or an exception can be set only once }
   if FState <> fsPending then
     raise EAsyncInvalidStateError.Create(Names[FState] + ': ' + Repr);
 end;
@@ -271,6 +291,7 @@ begin
   FExc := E;
   FState := fsFinished;
   ScheduleCallbacks;
+  { set after the callbacks are queued, as in Python; a reader clears it }
   FLogTraceback := True;
 end;
 
@@ -283,6 +304,7 @@ procedure TAsyncFuture.SetException(E: Exception);
 var
   Box: IAsyncExc;
 begin
+  { the box owns the exception from here on }
   Box := TAsyncExc.Create(E);
   SetExc(Box);
 end;
@@ -292,6 +314,7 @@ procedure TAsyncFuture.AddCallable(const Fn: IAsyncCallable;
 var
   Item: TAsyncFutureCallback;
 begin
+  { already done: the callback is queued at once }
   if FState <> fsPending then
   begin
     GetLoop.CallCallable(Fn, Self, Context);
@@ -300,6 +323,7 @@ begin
   Item.Fn := Fn;
   Item.Context := Context;
   if Context = nil then
+    { the callback later sees the context variables as they are now }
     Item.Context := AsyncCopyContext;
   SetLength(FCallbacks, Length(FCallbacks) + 1);
   FCallbacks[High(FCallbacks)] := Item;
@@ -323,12 +347,14 @@ var
 begin
   N := 0;
   for I := 0 to High(FCallbacks) do
+    { move the callbacks that stay to the front }
     if not FCallbacks[I].Fn.Same(Fn) then
     begin
       if N <> I then
         FCallbacks[N] := FCallbacks[I];
       Inc(N);
     end;
+  { the number that was removed }
   Result := Length(FCallbacks) - N;
   SetLength(FCallbacks, N);
 end;
@@ -337,6 +363,8 @@ function TAsyncFuture.RemoveDoneCallback(Fn: TAsyncDoneCallback): Integer;
 var
   C: IAsyncCallable;
 begin
+  { methods are compared by code and object, so a new wrapper is equal to the
+    old one }
   C := TAsyncMethodCallable.Create(Fn);
   Result := RemoveCallable(C);
 end;
@@ -345,9 +373,12 @@ function TAsyncFuture.AwaitIt: TJsonValue;
 var
   Keep: IAsyncFuture;
 begin
+  { keep the future alive while the coroutine waits }
   Keep := Self;
   if not Done then
+    { give the future to the task, which goes on when it is done }
     SuspendOn(Keep);
+  { going on without a result means that the loop was not asyncio's }
   if not Done then
     raise EPyRuntimeError.Create('await wasn''t used with future');
   Result := Keep.GetResult;
@@ -356,6 +387,7 @@ end;
 procedure AsyncSetResultUnlessCancelled(const Fut: IAsyncFuture;
   const V: TJsonValue);
 begin
+  { the future may have been cancelled while the result was on its way }
   if not Fut.Cancelled then
     Fut.SetResult(V);
 end;

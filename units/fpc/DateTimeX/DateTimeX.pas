@@ -28,8 +28,10 @@ unit DateTimeX;
       remaining codes as glibc's strftime does in the C locale (CPython
       passes them to the platform): unpadded %Y/%G/%C, space-padded
       %e/%k/%l, %c/%x/%X/%D/%F/%T/%R/%r, %n/%t; unknown codes are copied
-      through. Not covered: glibc flags and widths (%-d, %_d, %5Y, %^a),
-      the E/O modifiers, and %s (it depends on the host time zone).
+      through. glibc's flags, widths and modifiers are there too (%-d,
+      %_H, %05Y, %^a, %#p, %Ey), on every platform. %s is the local time's
+      count of seconds: it needs the DateTimeLocal unit, and is copied
+      through without it.
     - strptime is _strptime.py over the Re unit: the same per-directive
       regexes (C locale names, %c/%x/%X), IGNORECASE matching and the
       same resolution rules. %Z matches the names time.tzname gives on a
@@ -39,12 +41,14 @@ unit DateTimeX;
     - Also ported: isocalendar/fromisocalendar, ctime, combine,
       time.fromisoformat, timestamp() of aware values, fromtimestamp
       with a fixed offset, utcfromtimestamp (no DeprecationWarning),
-      now()/now(tz)/utcnow()/date.today(). Naive timestamp() and
-      fromtimestamp() without tz need the host's local-time rules and
-      are not ported (naive timestamp() raises). The clock behind now()
-      is DateTimeClockHook; the default reads SysUtils.Now and
-      GetLocalTimeOffset, so it has millisecond resolution and uses the
-      current local offset. replace() is a record copy with the field
+      now()/now(tz)/utcnow()/date.today(). What needs the host's rules
+      for local time (timestamp() of a naive datetime, fromtimestamp()
+      without tz, astimezone(), fold) is in the DateTimeLocal unit, which
+      calls the C library; here a naive timestamp() raises. The clock
+      behind now() is DateTimeClockHook; the default reads SysUtils.Now
+      and GetLocalTimeOffset, so it has millisecond resolution and uses
+      the current local offset (DateTimeLocal sets one with microseconds).
+      replace() is a record copy with the field
       changed (re-check with DateTimeCreate if needed).
     - Errors map to EDateTimeError with CPython 3.12 messages; the
       Python exception class (ValueError, OverflowError, TypeError,
@@ -169,8 +173,8 @@ function DateTimeCombine(const D: TDateRec;
   const T: TTimeRec): TDateTimeRec;
 function DateTimeCombineWithOffset(const D: TDateRec; const T: TTimeRec;
   OffsetSeconds: Integer): TDateTimeRec;
-{ timestamp() of an aware datetime; a naive one raises (local time is
-  not ported). }
+{ timestamp() of an aware datetime; a naive one raises (see
+  DateTimeLocal.LocalTimestamp). }
 function DateTimeTimestamp(const DT: TDateTimeRec): Double;
 { fromtimestamp(ts, timezone(timedelta(seconds=OffsetSeconds))) }
 function DateTimeFromTimestamp(Timestamp: Double;
@@ -193,6 +197,15 @@ type
 
 var
   DateTimeClockHook: TDateTimeClock = nil;
+
+type
+  { time.mktime of the fields of a datetime, as local time }
+  TDateTimeLocalSeconds = function(const DT: TDateTimeRec): Int64;
+
+var
+  { What strftime's %s shows. The DateTimeLocal unit sets it; while it is
+    nil, %s is copied through. }
+  DateTimeLocalSecondsHook: TDateTimeLocalSeconds = nil;
 
 { ---- timedelta ---- }
 function TimedeltaMake(Days: Int64 = 0; Seconds: Int64 = 0;
@@ -223,6 +236,7 @@ uses
 const
   MinYear = 1;
   MaxYear = 9999;
+  { the number of 31 December 9999, counted from 1 January of year 1 }
   MaxOrdinal = 3652059;
   MaxDeltaDays = 999999999;
   DI4Y = 1461;    { days in 4 years }
@@ -244,6 +258,7 @@ const
 
 function IsLeapYear(Year: Integer): Boolean;
 begin
+  { every fourth year, but of the full hundreds only every fourth }
   Result := (Year mod 4 = 0) and
     ((Year mod 100 <> 0) or (Year mod 400 = 0));
 end;
@@ -267,6 +282,7 @@ function DaysBeforeYear(Year: Integer): Integer;
 var
   Y: Integer;
 begin
+  { only the full years before this one count }
   Y := Year - 1;
   Result := Y * 365 + Y div 4 - Y div 100 + Y div 400;
 end;
@@ -274,6 +290,7 @@ end;
 function DaysBeforeMonth(Year, Month: Integer): Integer;
 begin
   Result := DaysBeforeMonthC[Month - 1];
+  { 29 February lies before all later months }
   if (Month > 2) and IsLeapYear(Year) then
     Inc(Result);
 end;
@@ -290,10 +307,13 @@ var
   N, N1, N4, N100, N400, Preceding: Integer;
   LeapYear: Boolean;
 begin
+  { count from 0 }
   Dec(Ordinal);
+  { split into spans that all have the same number of days }
   N400 := Ordinal div DI400Y;
   N := Ordinal mod DI400Y;
   Year := N400 * 400 + 1;
+  { how many full spans of 100, 4 and 1 years are in the rest }
   N100 := N div DI100Y;
   N := N mod DI100Y;
   N4 := N div DI4Y;
@@ -301,6 +321,7 @@ begin
   N1 := N div 365;
   N := N mod 365;
   Year := Year + N100 * 100 + N4 * 4 + N1;
+  { the last day of a span of 4 or 400 years, which has one day more }
   if (N1 = 4) or (N100 = 4) then
   begin
     Year := Year - 1;
@@ -308,8 +329,11 @@ begin
     Day := 31;
     Exit;
   end;
+  { the last of four years, but not in most of the full hundreds }
   LeapYear := (N1 = 3) and ((N4 <> 24) or (N100 = 3));
+  { a quick guess, which is right or one too high }
   Month := (N + 50) shr 5;
+  { days in front of this month }
   Preceding := DaysBeforeMonthC[Month - 1] + Ord((Month > 2) and LeapYear);
   if Preceding > N then
   begin
@@ -358,6 +382,7 @@ end;
 
 function DateWeekday(const D: TDateRec): Integer;
 begin
+  { day 1 was a Monday }
   Result := (DateOrdinal(D) + 6) mod 7;
 end;
 
@@ -383,9 +408,11 @@ var
   Ordinal: Int64;
   Y, M, D: Integer;
 begin
+  { the two usual cases are done by hand, all others by the day number }
   Dim := DaysInMonth(Year, Month);
   if (Day < 1) or (Day > Dim) then
   begin
+    { the day before the first of the month }
     if Day = 0 then
     begin
       Dec(Month);
@@ -398,6 +425,7 @@ begin
         Day := 31;
       end;
     end
+    { the day after the last of the month }
     else if Day = Dim + 1 then
     begin
       Inc(Month);
@@ -410,6 +438,7 @@ begin
     end
     else
     begin
+      { anything further away: count the days }
       Ordinal := Int64(YmdToOrd(Year, Month, 1)) + Day - 1;
       if (Ordinal < 1) or (Ordinal > MaxOrdinal) then
         RaiseDateOverflow;
@@ -432,6 +461,7 @@ var
 begin
   Y := D.Year;
   M := D.Month;
+  { so far away that it can only be an error, and Int64 is safe }
   if (N > 2 * Int64(MaxOrdinal)) or (N < -2 * Int64(MaxOrdinal)) then
     RaiseDateOverflow;
   Day := D.Day + N;
@@ -474,6 +504,7 @@ var
   C: Char;
 begin
   Q := '''';
+  { double quotes only if there is a single one inside, as Python does }
   if (Pos('''', S) > 0) and (Pos('"', S) = 0) then
     Q := '"';
   Result := Q;
@@ -482,6 +513,7 @@ begin
     C := S[I];
     if (C = Q) or (C = '\') then
       Result := Result + '\' + C
+    { the short forms, then a number for the other control characters }
     else if C = #9 then
       Result := Result + '\t'
     else if C = #10 then
@@ -525,6 +557,7 @@ function TimeIsoFormat(const T: TTimeRec): string;
 begin
   Result := PadNum(T.Hour, 2) + ':' + PadNum(T.Minute, 2) + ':' +
     PadNum(T.Second, 2);
+  { the part behind the point only when there is one }
   if T.Microsecond <> 0 then
     Result := Result + '.' + PadNum(T.Microsecond, 6);
 end;
@@ -539,6 +572,7 @@ end;
 
 function FloorDivInt64(A, B: Int64): Int64;
 begin
+  { div cuts towards 0, Python rounds down }
   Result := A div B;
   if ((A mod B) <> 0) and ((A < 0) xor (B < 0)) then
     Dec(Result);
@@ -549,6 +583,7 @@ procedure NormalizePair(var Hi, Lo: Int64; Factor: Int64);
 var
   Carry: Int64;
 begin
+  { only when it does not fit already }
   if (Lo < 0) or (Lo >= Factor) then
   begin
     Carry := FloorDivInt64(Lo, Factor);
@@ -560,6 +595,7 @@ end;
 { new_delta(days, seconds, us, normalize=1) }
 function NewDelta(Days, Seconds, Microseconds: Int64): TTimedelta;
 begin
+  { first the microseconds, then the seconds, so days gets all that is left }
   NormalizePair(Seconds, Microseconds, 1000000);
   NormalizePair(Days, Seconds, 86400);
   if (Days < -MaxDeltaDays) or (Days > MaxDeltaDays) then
@@ -573,6 +609,7 @@ end;
 { delta_to_microseconds }
 function DeltaToMicroseconds(const A: TTimedelta): TBigNum;
 begin
+  { as one large integer, so nothing is lost }
   Result := BigAdd(BigMul(BigAdd(BigMul(BigFromInt64(A.Days),
     BigFromInt64(86400)), BigFromInt64(A.Seconds)),
     BigFromInt64(1000000)), BigFromInt64(A.Microseconds));
@@ -584,8 +621,11 @@ var
   Q, R, Q2, R2: TBigNum;
   D: Int64;
 begin
+  { seconds and the rest }
   BigFloorDivMod(Us, BigFromInt64(1000000), Q, R);
+  { days and the rest }
   BigFloorDivMod(Q, BigFromInt64(86400), Q2, R2);
+  { the limit of a C int, checked before the limit of a timedelta }
   if (not BigTryToInt64(Q2, D)) or (D < Low(LongInt)) or
       (D > High(LongInt)) then
     raise EDateTimeError.Create('Python int too large to convert to C int');
@@ -597,6 +637,7 @@ end;
 function TimedeltaMake(Days: Int64; Seconds: Int64;
   Microseconds: Int64): TTimedelta;
 begin
+  { the sum can be too large for Int64, so it is a big integer }
   Result := MicrosecondsToDelta(BigAdd(BigAdd(
     BigMul(BigFromInt64(Days), BigFromInt64(86400000000)),
     BigMul(BigFromInt64(Seconds), BigFromInt64(1000000))),
@@ -605,6 +646,7 @@ end;
 
 function TimedeltaAdd(const A, B: TTimedelta): TTimedelta;
 begin
+  { NewDelta brings the parts back into their ranges }
   Result := NewDelta(A.Days + B.Days, A.Seconds + B.Seconds,
     A.Microseconds + B.Microseconds);
 end;
@@ -622,6 +664,7 @@ end;
 
 function TimedeltaAbs(const A: TTimedelta): TTimedelta;
 begin
+  { the sign is in the days, the other parts are never negative }
   if A.Days < 0 then
     Result := TimedeltaNeg(A)
   else
@@ -633,6 +676,7 @@ var
   Diff: Int64;
 begin
   Diff := A.Days - B.Days;
+  { the largest part that differs decides }
   if Diff = 0 then
   begin
     Diff := A.Seconds - B.Seconds;
@@ -661,10 +705,12 @@ begin
   if IsInfinite(F) then
     raise EDateTimeError.Create(
       'cannot convert Infinity to integer ratio');
+  { take the parts of the double: sign, exponent, fraction }
   Move(F, Bits, SizeOf(Bits));
   Neg := (Bits shr 63) <> 0;
   Expo := Integer((Bits shr 52) and $7FF);
   Mant := Bits and QWord($000FFFFFFFFFFFFF);
+  { a very small number, without the hidden bit }
   if Expo = 0 then
     Expo := -1074
   else
@@ -678,12 +724,14 @@ begin
     Den := BigFromInt64(1);
     Exit;
   end;
+  { make the fraction as short as it can be }
   while ((Mant and 1) = 0) and (Expo < 0) do
   begin
     Mant := Mant shr 1;
     Inc(Expo);
   end;
   if Expo >= 0 then
+  { the power of 2 goes to the top or to the bottom }
   begin
     Num := BigShl(BigFromUInt64(Mant), UInt32(Expo));
     Den := BigFromInt64(1);
@@ -703,12 +751,15 @@ var
   Q, R, Q2, R2: TBigNum;
   Cmp: Integer;
 begin
+  { as 1 divided by 0 in Python }
   if BigIsZero(N) then
     raise EDateTimeError.Create('integer division or modulo by zero');
   BigFloorDivMod(M, N, Q, R);
+  { twice the rest against N: less, more or just half }
   Cmp := BigCompare(BigAbs(BigShl(R, 1)), BigAbs(N));
   if Cmp = 0 then
   begin
+    { just half: round up only if the result is odd }
     BigFloorDivMod(Q, BigFromInt64(2), Q2, R2);
     if not BigIsZero(R2) then
       Cmp := 1;
@@ -728,6 +779,7 @@ begin
   FloatAsIntegerRatio(F, Num, Den);
   if Op = 0 then
     Result := MicrosecondsToDelta(DivideNearest(BigMul(Us, Num), Den))
+  { dividing is the same with the fraction turned over }
   else
     Result := MicrosecondsToDelta(DivideNearest(BigMul(Us, Den), Num));
 end;
@@ -759,24 +811,31 @@ begin
     Result := Double(Small) / 1000000.0;
     Exit;
   end;
+  { too large for a double: do the division with big integers }
   Neg := BigSign(Us) < 0;
+  { 64 more bits, so there is enough to round }
   BigFloorDivMod(BigShl(BigAbs(Us), 64), BigFromInt64(1000000), Q, R);
   L := BigBitLength(Q);
+  { a double holds 53 bits }
   Drop := L - 53;
   Mant := BigShr(Q, UInt32(Drop));
+  { what is cut off, and half of the last bit }
   Rest := BigSub(Q, BigShl(Mant, UInt32(Drop)));
   Half := BigShl(BigFromInt64(1), UInt32(Drop - 1));
   Cmp := BigCompare(Rest, Half);
+  { a bit more than half }
   if (Cmp = 0) and not BigIsZero(R) then
     Cmp := 1;
   if Cmp = 0 then
   begin
+    { just half: round to the even one }
     BigFloorDivMod(Mant, BigFromInt64(2), Q2, R2);
     if not BigIsZero(R2) then
       Cmp := 1;
   end;
   if Cmp > 0 then
     Mant := BigAdd(Mant, BigFromInt64(1));
+  { put the 64 bits and the cut ones back into the exponent }
   Result := LdExp(Double(BigToInt64(Mant)), Drop - 64);
   if Neg then
     Result := -Result;
@@ -796,6 +855,7 @@ begin
   Result := '';
   if A.Days <> 0 then
   begin
+    { one day, but two days }
     Result := IntToStr(A.Days) + ' day';
     if (A.Days <> 1) and (A.Days <> -1) then
       Result := Result + 's';
@@ -815,6 +875,7 @@ begin
   Args := '';
   Sep := '';
   if A.Days <> 0 then
+  { only the parts that are not 0 }
   begin
     Args := 'days=' + IntToStr(A.Days);
     Sep := ', ';
@@ -826,6 +887,7 @@ begin
   end;
   if A.Microseconds <> 0 then
     Args := Args + Sep + 'microseconds=' + IntToStr(A.Microseconds);
+  { all parts are 0 }
   if Args = '' then
     Args := '0';
   Result := 'datetime.timedelta(' + Args + ')';
@@ -840,6 +902,7 @@ begin
   if (TotalUs <= -86400000000) or (TotalUs >= 86400000000) then
     raise EDateTimeError.Create('offset must be a timedelta strictly ' +
       'between -timedelta(hours=24) and timedelta(hours=24), not ' +
+      { the error shows it in the form of Python }
       TimedeltaRepr(NewDelta(0, 0, TotalUs)) + '.');
 end;
 
@@ -877,6 +940,7 @@ begin
     TotalUs := -TotalUs;
   end
   else
+    { 0 counts as positive }
     SignCh := '+';
   Us := TotalUs mod 1000000;
   Seconds := TotalUs div 1000000;
@@ -885,6 +949,7 @@ begin
   Hours := Minutes div 60;
   Minutes := Minutes mod 60;
   Result := SignCh + PadNum(Hours, 2) + Sep + PadNum(Minutes, 2);
+  { seconds and microseconds only if there are any }
   if Us <> 0 then
     Result := Result + Sep + PadNum(Seconds, 2) + '.' + PadNum(Us, 6)
   else if Seconds <> 0 then
@@ -915,6 +980,7 @@ end;
 function DateTimeWithOffset(Year, Month, Day, Hour, Minute, Second,
   Microsecond, OffsetSeconds: Integer): TDateTimeRec;
 begin
+  { only to check it }
   TimezoneOffsetSeconds(OffsetSeconds);
   Result := DateTimeCreate(Year, Month, Day, Hour, Minute, Second,
     Microsecond);
@@ -938,16 +1004,19 @@ function MakeNormalizedDateTime(Year, Month: Integer; Day, Hour, Minute,
 var
   Y, M: Integer;
 begin
+  { each part gives what is too much to the next one }
   NormalizePair(Second, Microsecond, 1000000);
   NormalizePair(Minute, Second, 60);
   NormalizePair(Hour, Minute, 60);
   NormalizePair(Day, Hour, 24);
   Y := Year;
   M := Month;
+  { the days can go into other months and years }
   NormalizeYMD(Y, M, Day);
   Result.Date := DateCreate(Y, M, Integer(Day));
   Result.Time := TimeCreate(Integer(Hour), Integer(Minute),
     Integer(Second), Integer(Microsecond));
+  { the zone stays as it was }
   Result.HasTz := Template.HasTz;
   Result.OffsetSeconds := Template.OffsetSeconds;
   Result.OffsetMicroseconds := Template.OffsetMicroseconds;
@@ -971,6 +1040,7 @@ end;
 function DateTimeSubTimedelta(const DT: TDateTimeRec;
   const TD: TTimedelta): TDateTimeRec;
 begin
+  { -1 takes it away }
   Result := AddDateTimeTimedelta(DT, TD, -1);
 end;
 
@@ -984,18 +1054,21 @@ begin
   if A.HasTz <> B.HasTz then
     raise EDateTimeError.Create(
       'can''t subtract offset-naive and offset-aware datetimes');
+  { with the same offset the clock times are enough }
   HasOffDiff := A.HasTz and (OffsetUs(A) <> OffsetUs(B));
   if HasOffDiff then
     OffDiff := TimedeltaSub(NewDelta(0, 0, OffsetUs(A)),
       NewDelta(0, 0, OffsetUs(B)))
   else
     OffDiff := NewDelta(0, 0, 0);
+  { first the difference of the clock times }
   DeltaD := Int64(DateOrdinal(A.Date)) - DateOrdinal(B.Date);
   DeltaS := Int64(A.Time.Hour - B.Time.Hour) * 3600 +
     Int64(A.Time.Minute - B.Time.Minute) * 60 +
     (A.Time.Second - B.Time.Second);
   DeltaUs := A.Time.Microsecond - B.Time.Microsecond;
   Result := NewDelta(DeltaD, DeltaS, DeltaUs);
+  { then take the offsets out }
   if HasOffDiff then
     Result := TimedeltaSub(Result, OffDiff);
 end;
@@ -1045,6 +1118,7 @@ begin
   begin
     C := At(S, P);
     Inc(P);
+    { the C code moves on also when it is no digit }
     if not IsDigitCh(C) then
       Exit;
     V := V * 10 + (Ord(C) - Ord('0'));
@@ -1058,8 +1132,10 @@ var
   FirstDay, FirstWeekday: Integer;
 begin
   FirstDay := YmdToOrd(Year, 1, 1);
+  { 0 is Monday }
   FirstWeekday := (FirstDay + 6) mod 7;
   Result := FirstDay - FirstWeekday;
+  { week 1 is the one with the first Thursday }
   if FirstWeekday > 3 then
     Result := Result + 7;
 end;
@@ -1076,12 +1152,15 @@ begin
   Day := 0;
   if (IsoYear < MinYear) or (IsoYear > MaxYear) then
     Exit(-4);
+  { week 53 needs a closer look }
   if (IsoWeek <= 0) or (IsoWeek >= 53) then
   begin
     OutOfRange := True;
     if IsoWeek = 53 then
     begin
       FirstWeekday := (YmdToOrd(IsoYear, 1, 1) + 6) mod 7;
+      { a year has 53 weeks if it starts on Thursday, or on Wednesday in a
+        leap year }
       if (FirstWeekday = 3) or ((FirstWeekday = 2) and
           IsLeapYear(IsoYear)) then
         OutOfRange := False;
@@ -1091,6 +1170,7 @@ begin
   end;
   if (IsoDay <= 0) or (IsoDay >= 8) then
     Exit(-3);
+  { count the days from the first Monday }
   OrdToYmd(IsoWeek1Monday(IsoYear) + (IsoWeek - 1) * 7 + IsoDay - 1,
     Year, Month, Day);
   Result := 0;
@@ -1111,9 +1191,11 @@ begin
   P := 0;
   if not ParseDigits(S, P, Year, 4) then
     Exit(-1);
+  { with or without the lines between the parts, but not mixed }
   UsesSeparator := At(S, P) = '-';
   if UsesSeparator then
     Inc(P);
+  { the form with a week, like 2024-W05-3 }
   if At(S, P) = 'W' then
   begin
     Inc(P);
@@ -1121,6 +1203,7 @@ begin
     IsoDay := 0;
     if not ParseDigits(S, P, IsoWeek, 2) then
       Exit(-3);
+    { the day can be missing, then it is Monday }
     if P < Len then
     begin
       if UsesSeparator then
@@ -1137,6 +1220,7 @@ begin
       IsoDay := 1;
     Rv := IsoToYmd(Year, IsoWeek, IsoDay, Year, Month, Day);
     if Rv <> 0 then
+      { -5 and below, so the caller can tell these errors }
       Exit(-3 + Rv);
     Exit(0);
   end;
@@ -1186,8 +1270,10 @@ begin
     end;
     C := At(T, P);
     Inc(P);
+    { the first one decides: with colons or without }
     if I = 0 then
       HasSeparator := C = ':';
+    { the text ends here; anything left over is an error }
     if P >= PEnd then
     begin
       Hour := Vals[0];
@@ -1197,9 +1283,11 @@ begin
     end
     else if HasSeparator and (C = ':') then
       Continue
+    { the part behind the point comes next }
     else if (C = '.') or (C = ',') then
       Break
     else if not HasSeparator then
+      { it was a digit already, so go back to it }
       Dec(P)
     else
     begin
@@ -1214,12 +1302,15 @@ begin
   Second := Vals[2];
   LenRemains := PEnd - P;
   ToParse := LenRemains;
+  { only six digits count }
   if LenRemains >= 6 then
     ToParse := 6;
   if not ParseDigits(T, P, Microsecond, ToParse) then
     Exit(-3);
+  { fewer digits: fill up with zeros }
   if (ToParse >= 1) and (ToParse < 6) then
     Microsecond := Microsecond * Correction[ToParse];
+  { more digits are allowed, but cut off }
   while IsDigitCh(At(T, P)) do
     Inc(P);
   Result := Ord(At(T, P) <> #0);
@@ -1236,6 +1327,7 @@ begin
   TzMicrosecond := 0;
   PEnd := Length(T);
   TzPos := 0;
+  { look for the start of the zone }
   repeat
     if At(T, TzPos) in ['Z', '+', '-'] then
       Break;
@@ -1246,6 +1338,7 @@ begin
     Exit(Rv)
   else if TzPos = PEnd then
   begin
+    { something was left behind the time }
     if Rv = 1 then
       Exit(-5)
     else
@@ -1255,6 +1348,7 @@ begin
   begin
     TzOffset := 0;
     TzMicrosecond := 0;
+    { nothing may follow the Z }
     if At(T, TzPos + 1) <> #0 then
       Exit(-5)
     else
@@ -1267,6 +1361,7 @@ begin
   Inc(TzPos);
   Rv := ParseHHMMSSFF(T, TzPos, PEnd, TzHour, TzMinute, TzSecond,
     TzMicrosecond);
+  { all parts have the sign of the hour }
   TzOffset := TzSign * (TzHour * 3600 + TzMinute * 60 + TzSecond);
   TzMicrosecond := TzMicrosecond * TzSign;
   if Rv <> 0 then
@@ -1290,6 +1385,7 @@ begin
   Y := 0;
   M := 0;
   D := 0;
+  { the only lengths that a date can have }
   if (Len = 7) or (Len = 8) or (Len = 10) then
     Rv := ParseIsoformatDate(S, Len, Y, M, D)
   else
@@ -1305,18 +1401,22 @@ function FindIsoformatDatetimeSeparator(const S: string;
 var
   Idx: Integer;
 begin
+  { the form 2024W05, with nothing behind it }
   if Len = 7 then
     Exit(7);
+  { with lines: the place depends on the form with weeks }
   if At(S, 4) = '-' then
   begin
     if At(S, 5) = 'W' then
     begin
       if Len < 8 then
         Exit(-1);
+      { the day of the week, or a time after a line }
       if (Len > 8) and (At(S, 8) = '-') then
       begin
         if Len = 9 then
           Exit(-1);
+        { the line was the separator, as the digits go on }
         if (Len > 10) and IsDigitCh(At(S, 10)) then
           Exit(8);
         Exit(10);
@@ -1327,10 +1427,12 @@ begin
     else
       Exit(10);
   end
+  { without lines }
   else
   begin
     if At(S, 4) = 'W' then
     begin
+      { count the digits after the W }
       Idx := 7;
       while Idx < Len do
       begin
@@ -1338,8 +1440,10 @@ begin
           Break;
         Inc(Idx);
       end;
+      { only a date }
       if Idx < 9 then
         Exit(Idx);
+      { the number of digits tells if there is a day of the week }
       if Idx mod 2 = 0 then
         Exit(7)
       else
@@ -1357,6 +1461,7 @@ var
 begin
   Result := 0;
   for I := 1 to Length(S) do
+    { all but the following bytes of a character }
     if (Ord(S[I]) and $C0) <> $80 then
       Inc(Result);
 end;
@@ -1386,6 +1491,7 @@ begin
   if (Rv = 0) and (Len > SepLoc) then
   begin
     P := SepLoc;
+    { the separator can be any character, so skip all its bytes }
     if (Ord(At(S, P)) and $80) = 0 then
       Inc(P)
     else
@@ -1401,9 +1507,11 @@ begin
   if Rv < 0 then
     RaiseInvalidIso(S);
   { tzinfo_from_isoformat_results, then new_datetime }
+  { 1 means that there was a zone }
   Result.HasTz := Rv = 1;
   Result.OffsetSeconds := 0;
   Result.OffsetMicroseconds := 0;
+  { an offset of 0 is plain UTC }
   if Result.HasTz and (TzOffset <> 0) then
   begin
     TotalUs := Int64(TzOffset) * 1000000 + TzUsec;
@@ -1425,8 +1533,10 @@ begin
   IsoYear := D.Year;
   Week1Monday := IsoWeek1Monday(IsoYear);
   Today := YmdToOrd(D.Year, D.Month, D.Day);
+  { weeks since the first Monday, counted from 0 }
   Week := FloorDivInt64(Today - Week1Monday, 7);
   Day := Today - Week1Monday - Week * 7;
+  { the first days can belong to the last year }
   if Week < 0 then
   begin
     Dec(IsoYear);
@@ -1434,6 +1544,7 @@ begin
     Week := FloorDivInt64(Today - Week1Monday, 7);
     Day := Today - Week1Monday - Week * 7;
   end
+  { and the last days to the next one }
   else if (Week >= 52) and (Today >= IsoWeek1Monday(IsoYear + 1)) then
   begin
     Inc(IsoYear);
@@ -1500,9 +1611,10 @@ end;
 { datetime_timestamp, aware branch: (self - epoch).total_seconds() }
 function DateTimeTimestamp(const DT: TDateTimeRec): Double;
 begin
+  { only the zone tells which moment it is }
   if not DT.HasTz then
     raise EDateTimeError.Create('timestamp() of a naive datetime needs ' +
-      'the local time zone, which DateTimeX does not port');
+      'the local time zone: use DateTimeLocal.LocalTimestamp');
   Result := TimedeltaTotalSeconds(DateTimeDiff(DT, UtcEpoch));
 end;
 
@@ -1511,6 +1623,7 @@ function CRound(X: Double): Double;
 var
   T: Double;
 begin
+  { cut, then look at what is missing }
   T := Int(X);
   if X - T >= 0.5 then
     T := T + 1.0
@@ -1523,6 +1636,7 @@ end;
 function RoundHalfEvenDouble(X: Double): Double;
 begin
   Result := CRound(X);
+  { just in the middle: take the even one }
   if Abs(X - Result) = 0.5 then
     Result := 2.0 * CRound(X / 2.0);
 end;
@@ -1540,19 +1654,23 @@ begin
   if IsInfinite(Timestamp) then
     raise EDateTimeError.Create(
       'timestamp out of range for platform time_t');
+  { whole seconds and the rest, which keeps the sign }
   IntPart := Int(Timestamp);
   FloatPart := Timestamp - IntPart;
   FloatPart := RoundHalfEvenDouble(FloatPart * 1e6);
+  { rounding can reach a full second }
   if FloatPart >= 1e6 then
   begin
     FloatPart := FloatPart - 1e6;
     IntPart := IntPart + 1.0;
   end
+  { before 1970 the rest must still be positive }
   else if FloatPart < 0 then
   begin
     FloatPart := FloatPart + 1e6;
     IntPart := IntPart - 1.0;
   end;
+  { the range of Int64 }
   if not ((-9223372036854775808.0 <= IntPart) and
       (IntPart < 9223372036854775808.0)) then
     raise EDateTimeError.Create(
@@ -1568,24 +1686,31 @@ procedure GmTime(Timet: Int64; out Year: Int64; out Month, Day, Hour,
 var
   Days, Secs, Era, Doe, Yoe, Doy, Mp: Int64;
 begin
+  { whole days since 1970, also right before it }
   Days := FloorDivInt64(Timet, 86400);
   Secs := Timet - Days * 86400;
   Hour := Integer(Secs div 3600);
   Minute := Integer((Secs mod 3600) div 60);
   Second := Integer(Secs mod 60);
   { days_from_civil inverse (H. Hinnant), epoch 1970-01-01 }
+  { count from 1 March of year 0, so 29 February is the last day of a year }
   Days := Days + 719468;
   Era := FloorDivInt64(Days, 146097);
+  { the day in a span of 400 years }
   Doe := Days - Era * 146097;
+  { the year in this span }
   Yoe := (Doe - Doe div 1460 + Doe div 36524 - Doe div 146096) div 365;
   Year := Yoe + Era * 400;
+  { the day of the year, from 1 March }
   Doy := Doe - (365 * Yoe + Yoe div 4 - Yoe div 100);
+  { the month, from March }
   Mp := (5 * Doy + 2) div 153;
   Day := Integer(Doy - (153 * Mp + 2) div 5 + 1);
   if Mp < 10 then
     Month := Integer(Mp + 3)
   else
     Month := Integer(Mp - 9);
+  { January and February belong to the next year }
   if Month <= 2 then
     Inc(Year);
   if (Year - 1900 < Low(LongInt)) or (Year - 1900 > High(LongInt)) then
@@ -1603,6 +1728,7 @@ begin
   if (Year < MinYear) or (Year > MaxYear) then
     raise EDateTimeError.CreateFmt('year %d is out of range', [Year]);
   Result := DateTimeCreate(Integer(Year), Month, Day, Hour, Minute,
+    { a leap second would be 60, which is not allowed }
     Min(59, Second), Us);
 end;
 
@@ -1621,6 +1747,7 @@ function FromUtcWithOffset(const Utc: TDateTimeRec;
 var
   Tagged: TDateTimeRec;
 begin
+  { first give it the zone, then move the clock }
   Tagged := Utc;
   Tagged.HasTz := True;
   SetOffsetUs(Tagged, OffsetUsTotal);
@@ -1644,13 +1771,16 @@ var
   LocalUs: Int64;
 begin
   LocalNow := Now;
+  { the sign is the other way round, and in minutes }
   LocalOffsetSeconds := -GetLocalTimeOffset * 60;
+  { 25569 is the number of days from 1899 to 1970 }
   LocalUs := Round((LocalNow - 25569.0) * 86400000.0) * 1000;
   UtcMicroseconds := LocalUs - Int64(LocalOffsetSeconds) * 1000000;
 end;
 
 procedure ReadClock(out UtcUs: Int64; out LocalOffset: Integer);
 begin
+  { a test or another unit can give a clock of its own }
   if Assigned(DateTimeClockHook) then
     DateTimeClockHook(UtcUs, LocalOffset)
   else
@@ -1661,6 +1791,7 @@ function UtcFromMicros(UtcUs: Int64): TDateTimeRec;
 var
   Sec: Int64;
 begin
+  { also right before 1970 }
   Sec := FloorDivInt64(UtcUs, 1000000);
   Result := DateTimeFromTimetUs(Sec, Integer(UtcUs - Sec * 1000000));
 end;
@@ -1681,6 +1812,7 @@ var
 begin
   TimezoneOffsetSeconds(OffsetSeconds);
   ReadClock(UtcUs, LocalOffset);
+  { the same moment, seen in another zone }
   Result := FromUtcWithOffset(UtcFromMicros(UtcUs),
     Int64(OffsetSeconds) * 1000000);
 end;
@@ -1708,6 +1840,7 @@ var
   Rv, Hour, Minute, Second, Microsecond, TzOffset, TzUsec: Integer;
 begin
   P := S;
+  { a T in front is allowed }
   if At(P, 0) = 'T' then
     Delete(P, 1, 1);
   Rv := ParseIsoformatTime(P, Hour, Minute, Second, Microsecond, TzOffset,
@@ -1740,6 +1873,7 @@ var
   Yday, WdaySun0: Integer;
 begin
   Yday := DateDayOfYear(D) - 1;
+  { 0 is Sunday here }
   WdaySun0 := (DateWeekday(D) + 1) mod 7;
   Result := (Yday + 7 - WdaySun0) div 7;
 end;
@@ -1761,11 +1895,13 @@ begin
   IsoYear := D.Year;
   Ordinal := DateOrdinal(D);
   Week1Monday := IsoWeek1Monday(IsoYear);
+  { it belongs to the last year }
   if Ordinal < Week1Monday then
   begin
     Dec(IsoYear);
     Week1Monday := IsoWeek1Monday(IsoYear);
   end
+  { it belongs to the next year }
   else if (IsoYear < MaxYear) and
       (Ordinal >= IsoWeek1Monday(IsoYear + 1)) then
   begin
@@ -1775,109 +1911,326 @@ begin
   IsoWeek := (Ordinal - Week1Monday) div 7 + 1;
 end;
 
-{ wrap_strftime (%z, %:z, %Z, %f) over glibc strftime in the C locale }
-function FormatWithCodes(const DT: TDateTimeRec;
-  const Fmt: string): string;
+{ __strftime_internal of glibc (time/strftime_l.c) in the C locale: a
+  directive is '%', any flags of '_', '-', '0', '^' and '#', a width,
+  a modifier E or O, and the letter. A directive that is not known is
+  copied as it stands. }
+function GlibcStrftime(const DT: TDateTimeRec; const Fmt: string): string;
 var
-  I, WD, H12, IsoY, IsoWk: Integer;
-  Code: Char;
+  I, Start, Width, WD, H12, IsoY, IsoWk, Limit: Integer;
+  Code, Pad, Modifier: Char;
+  ToLow, ToUp, ChangeCase: Boolean;
   D: TDateRec;
+  Seconds: Int64;
 
-  function Sub(const F: string): string;
+  { the macros add and cpy: the text at the right of the width }
+  procedure Cpy(const Text: string);
+  var
+    Fill: Char;
   begin
-    Result := FormatWithCodes(DT, F);
+    { the width that the program asked for }
+    if Width > Length(Text) then
+    begin
+      Fill := ' ';
+      if Pad = '0' then
+        Fill := '0';
+      Result := Result + StringOfChar(Fill, Width - Length(Text));
+    end;
+    if ToLow then
+      Result := Result + LowerCase(Text)
+    else if ToUp then
+      Result := Result + UpperCase(Text)
+    else
+      Result := Result + Text;
   end;
 
+  procedure BadFormat;
+  begin
+    Cpy(Copy(Fmt, Start, I - Start));
+  end;
+
+  { do_number, with the digits the directive has at least; Bad is the
+    modifier it does not take }
+  procedure Number(Digits: Integer; Value: Int64; const Bad: string = 'E');
+  var
+    Text: string;
+    Padding: Integer;
+  begin
+    if (Modifier <> #0) and (Pos(Modifier, Bad) > 0) then
+    begin
+      BadFormat;
+      Exit;
+    end;
+    { the larger of both wins }
+    if Width > Digits then
+      Digits := Width;
+    Text := IntToStr(Value);
+    Padding := Digits - Length(Text);
+    { a line as the flag means: do not fill up }
+    if (Pad <> '-') and (Padding > 0) then
+    begin
+      if Pad = '_' then
+        Text := StringOfChar(' ', Padding) + Text
+      { the sign comes in front of the zeros }
+      else if Value < 0 then
+        Text := '-' + StringOfChar('0', Padding) + Copy(Text, 2, MaxInt)
+      else
+        Text := StringOfChar('0', Padding) + Text;
+    end;
+    Cpy(Text);
+  end;
+
+  { do_number_spacepad }
+  procedure NumberSpacePad(Digits: Integer; Value: Int64);
+  begin
+    { blanks, if no other flag was given }
+    if (Pad <> '0') and (Pad <> '-') then
+      Pad := '_';
+    Number(Digits, Value);
+  end;
+
+  procedure Name(const Text, Bad: string);
+  begin
+    { the flag # makes names large }
+    if ChangeCase then
+      ToUp := True;
+    if (Modifier <> #0) and (Pos(Modifier, Bad) > 0) then
+      BadFormat
+    else
+      Cpy(Text);
+  end;
+
+  procedure SubFormat(const F, Bad: string);
+  begin
+    if (Modifier <> #0) and (Pos(Modifier, Bad) > 0) then
+      BadFormat
+    else
+      Cpy(GlibcStrftime(DT, F));
+  end;
+
+  procedure AmPm;
+  begin
+    { but these small }
+    if ChangeCase then
+    begin
+      ToUp := False;
+      ToLow := True;
+    end;
+    if DT.Time.Hour < 12 then
+      Cpy('AM')
+    else
+      Cpy('PM');
+  end;
+
+{ this is where the work of GlibcStrftime starts }
 begin
   Result := '';
   D := DT.Date;
   WD := DateWeekday(D);
   IsoCalendarInfo(D, IsoY, IsoWk);
+  { 0 and 12 are both shown as 12 }
   H12 := DT.Time.Hour mod 12;
   if H12 = 0 then
     H12 := 12;
+  { the largest buffer that time.strftime tries; a text that does not fit
+    comes back as '' }
+  Limit := 1024;
+  while Limit < 256 * Int64(Length(Fmt)) do
+    Limit := Limit * 2;
   I := 1;
   while I <= Length(Fmt) do
   begin
+    { a normal character }
     if Fmt[I] <> '%' then
     begin
       Result := Result + Fmt[I];
       Inc(I);
       Continue;
     end;
+    { for the case that the directive is not known }
+    Start := I;
     Inc(I);
+    Pad := #0;
+    Modifier := #0;
+    ToLow := False;
+    ToUp := False;
+    ChangeCase := False;
+    { any number of flags, of which the last one counts }
+    while At(Fmt, I - 1) in ['_', '-', '0', '^', '#'] do
+    begin
+      case Fmt[I] of
+        '^': ToUp := True;
+        '#': ChangeCase := True;
+        else
+          Pad := Fmt[I];
+      end;
+      Inc(I);
+    end;
+    Width := -1;
+    { then the width }
+    if IsDigitCh(At(Fmt, I - 1)) then
+    begin
+      Width := 0;
+      while IsDigitCh(At(Fmt, I - 1)) do
+      begin
+        { too large, so it stays at the largest number }
+        if Width > (MaxInt - 9) div 10 then
+          Width := MaxInt
+        else
+          Width := Width * 10 + Ord(Fmt[I]) - Ord('0');
+        Inc(I);
+      end;
+      if Width >= Limit then
+        Exit('');
+    end;
+    { then E or O, which change nothing here }
+    if At(Fmt, I - 1) in ['E', 'O'] then
+    begin
+      Modifier := Fmt[I];
+      Inc(I);
+    end;
     if I > Length(Fmt) then
     begin
-      Result := Result + '%';
+      { % at the end of the format }
+      BadFormat;
       Break;
     end;
     Code := Fmt[I];
     Inc(I);
     case Code of
-      '%': Result := Result + '%';
-      'a': Result := Result + WeekdayNamesShort[WD];
-      'A': Result := Result + WeekdayNamesLong[WD];
-      'b', 'h': Result := Result + MonthNamesShort[D.Month];
-      'B': Result := Result + MonthNamesLong[D.Month];
-      'c': Result := Result + Sub('%a %b %e %H:%M:%S %Y');
-      'C': Result := Result + IntToStr(D.Year div 100);
-      'd': Result := Result + PadNum(D.Day, 2);
-      'D': Result := Result + Sub('%m/%d/%y');
-      'e': Result := Result + SpacePad(D.Day, 2);
-      'f': Result := Result + PadNum(DT.Time.Microsecond, 6);
-      'F': Result := Result + Sub('%Y-%m-%d');
-      'g': Result := Result + PadNum(IsoY mod 100, 2);
-      'G': Result := Result + IntToStr(IsoY);
-      'H': Result := Result + PadNum(DT.Time.Hour, 2);
-      'I': Result := Result + PadNum(H12, 2);
-      'j': Result := Result + PadNum(DateDayOfYear(D), 3);
-      'k': Result := Result + SpacePad(DT.Time.Hour, 2);
-      'l': Result := Result + SpacePad(H12, 2);
-      'm': Result := Result + PadNum(D.Month, 2);
-      'M': Result := Result + PadNum(DT.Time.Minute, 2);
-      'n': Result := Result + #10;
-      'p':
-        if DT.Time.Hour < 12 then
-          Result := Result + 'AM'
-        else
-          Result := Result + 'PM';
+      { with a modifier it is not known, and copied from the last % on }
+      '%': Cpy('%');
+      'a': Name(WeekdayNamesShort[WD], 'EO');
+      'A': Name(WeekdayNamesLong[WD], 'EO');
+      'b', 'h': Name(MonthNamesShort[D.Month], 'E');
+      'B': Name(MonthNamesLong[D.Month], 'E');
+      'c': SubFormat('%a %b %e %H:%M:%S %Y', 'O');
+      'C': Number(1, D.Year div 100, '');
+      'd': Number(2, D.Day);
+      'D': SubFormat('%m/%d/%y', 'EO');
+      'e': NumberSpacePad(2, D.Day);
+      'F': SubFormat('%Y-%m-%d', 'EO');
+      'g': Number(2, IsoY mod 100);
+      'G': Number(1, IsoY);
+      'H': Number(2, DT.Time.Hour);
+      'I': Number(2, H12);
+      'j': Number(3, DateDayOfYear(D));
+      'k': NumberSpacePad(2, DT.Time.Hour);
+      'l': NumberSpacePad(2, H12);
+      'm': Number(2, D.Month);
+      'M': Number(2, DT.Time.Minute);
+      'n': Cpy(#10);
+      'p': AmPm;
       'P':
-        if DT.Time.Hour < 12 then
-          Result := Result + 'am'
+        begin
+          ToLow := True;
+          AmPm;
+        end;
+      'r': SubFormat('%I:%M:%S %p', '');
+      'R': SubFormat('%H:%M', '');
+      's':
+        { the unit DateTimeLocal knows the zone of the system }
+        if Assigned(DateTimeLocalSecondsHook) then
+        begin
+          Seconds := DateTimeLocalSecondsHook(DT);
+          { do_number_sign_and_padding, whose digits are 1 here }
+          Cpy(IntToStr(Seconds));
+        end
         else
-          Result := Result + 'pm';
-      'r': Result := Result + Sub('%I:%M:%S %p');
-      'R': Result := Result + Sub('%H:%M');
-      'S': Result := Result + PadNum(DT.Time.Second, 2);
-      't': Result := Result + #9;
-      'T', 'X': Result := Result + Sub('%H:%M:%S');
-      'u': Result := Result + IntToStr(WD + 1);
-      'U': Result := Result + PadNum(WeekNumberU(D), 2);
-      'V': Result := Result + PadNum(IsoWk, 2);
-      'w': Result := Result + IntToStr((WD + 1) mod 7);
-      'W': Result := Result + PadNum(WeekNumberW(D), 2);
-      'x': Result := Result + Sub('%m/%d/%y');
-      'y': Result := Result + PadNum(D.Year mod 100, 2);
-      'Y': Result := Result + IntToStr(D.Year);
+          BadFormat;
+      'S': Number(2, DT.Time.Second);
+      't': Cpy(#9);
+      'T': SubFormat('%H:%M:%S', '');
+      'u': Number(1, WD + 1, '');
+      'U': Number(2, WeekNumberU(D));
+      'V': Number(2, IsoWk);
+      'w': Number(1, (WD + 1) mod 7);
+      'W': Number(2, WeekNumberW(D));
+      'x': SubFormat('%m/%d/%y', 'O');
+      'X': SubFormat('%H:%M:%S', 'O');
+      'y': Number(2, D.Year mod 100, '');
+      'Y': Number(1, D.Year, 'O');
+      { a plain %z or %Z is not left here; with a flag, struct_time has
+        no zone to show }
+      'z': ;
+      'Z':
+        if Pad <> '-' then
+          Cpy('');
+      else
+        BadFormat;
+    end;
+  end;
+  { it would not fit into the buffer of Python }
+  if Length(Result) >= Limit then
+    Result := '';
+end;
+
+{ time.strftime: ASCII is formatted, the rest is copied up to a % }
+function TimeStrftime(const DT: TDateTimeRec; const Fmt: string): string;
+var
+  I, Start: Integer;
+begin
+  Result := '';
+  I := 1;
+  while I <= Length(Fmt) do
+  begin
+    Start := I;
+    { one part of only ASCII }
+    while (I <= Length(Fmt)) and (Fmt[I] in [#1..#127]) do
+      Inc(I);
+    if I > Start then
+      Result := Result + GlibcStrftime(DT, Copy(Fmt, Start, I - Start));
+    Start := I;
+    { then all up to the next % }
+    while (I <= Length(Fmt)) and (Fmt[I] <> '%') do
+      Inc(I);
+    Result := Result + Copy(Fmt, Start, I - Start);
+  end;
+end;
+
+{ wrap_strftime: %z, %:z, %Z and %f are replaced in the format, and the
+  rest is for time.strftime }
+function FormatWithCodes(const DT: TDateTimeRec;
+  const Fmt: string): string;
+var
+  I: Integer;
+  NewFmt: string;
+begin
+  NewFmt := '';
+  I := 1;
+  while I <= Length(Fmt) do
+  begin
+    { a % at the end stays as it is }
+    if (Fmt[I] <> '%') or (I = Length(Fmt)) then
+    begin
+      NewFmt := NewFmt + Fmt[I];
+      Inc(I);
+      Continue;
+    end;
+    Inc(I, 2);
+    case Fmt[I - 1] of
       'z':
+        { nothing for a time without a zone }
         if DT.HasTz then
-          Result := Result + FormatOffset(OffsetUs(DT), '');
+          NewFmt := NewFmt + FormatOffset(OffsetUs(DT), '');
       'Z':
         if DT.HasTz then
-          Result := Result + TimezoneName(OffsetUs(DT));
-      ':':
-        if (I <= Length(Fmt)) and (Fmt[I] = 'z') then
+          NewFmt := NewFmt + TimezoneName(OffsetUs(DT));
+      'f': NewFmt := NewFmt + PadNum(DT.Time.Microsecond, 6);
+      else
+        { three characters long }
+        if (Fmt[I - 1] = ':') and (At(Fmt, I - 1) = 'z') then
         begin
           Inc(I);
           if DT.HasTz then
-            Result := Result + FormatOffset(OffsetUs(DT), ':');
+            NewFmt := NewFmt + FormatOffset(OffsetUs(DT), ':');
         end
         else
-          Result := Result + '%:';
-      else
-        Result := Result + '%' + Code;
+          { all others are for strftime itself }
+          NewFmt := NewFmt + '%' + Fmt[I - 1];
     end;
   end;
+  Result := TimeStrftime(DT, NewFmt);
 end;
 
 function DateTimeFormat(const DT: TDateTimeRec;
@@ -1950,11 +2303,13 @@ begin
   else if Key = 'b' then Pattern := ReAbbrMonth
   else if Key = 'p' then Pattern := '(?P<p>am|pm)'
   else if Key = 'Z' then Pattern := '(?P<Z>' + ZonePattern + ')'
+  { a plain % }
   else if Key = '%' then
   begin
     Pattern := '%';
     Names := '';
   end
+  { the forms with an O take one or two digits }
   else if (Length(Key) = 2) and (Key[1] = 'O') and
       (Pos(Key[2], 'dmyHIMS') > 0) then
   begin
@@ -1966,6 +2321,7 @@ begin
     Pattern := '(?P<w>\d)';
     Names := 'w';
   end
+  { these three stand for several others }
   else if Key = 'X' then
   begin
     Pattern := ReH + ':' + ReM + ':' + ReS;
@@ -1982,6 +2338,7 @@ begin
       ReH + ':' + ReM + ':' + ReS + '\s+' + ReY4;
     Names := 'abdHMSY';
   end
+  { the caller raises the error }
   else
   begin
     Pattern := '';
@@ -2009,14 +2366,17 @@ begin
   while I <= Length(Format) do
   begin
     C := Format[I];
+    { these have a meaning in a pattern }
     if Pos(C, '\.^$*+?(){}[]|') > 0 then
       Esc := Esc + '\' + C
     else if IsPyWhitespace(C) then
     begin
+      { any blanks match any others }
       while (I + 1 <= Length(Format)) and IsPyWhitespace(Format[I + 1]) do
         Inc(I);
       Esc := Esc + '\s+';
     end
+    { a second kind of apostrophe is good too }
     else if C = '''' then
       Esc := Esc + '[''' + #$CA#$BC + ']'
     else
@@ -2028,6 +2388,7 @@ begin
   I := 1;
   while I <= Length(Esc) do
   begin
+    { a normal character }
     if (Esc[I] <> '%') or (I = Length(Esc)) or (Esc[I + 1] = #10) then
     begin
       Result := Result + Esc[I];
@@ -2043,12 +2404,14 @@ begin
       Key := Esc[J];
     if not TimeReLookup(Key, ZonePattern, Pat, GroupNames) then
     begin
+      { the pattern has a backslash there, which the user did not write }
       if Key = '\' then
         Key := '%';
       raise EDateTimeError.CreateFmt(
         '''%s'' is a bad directive in format ''%s''', [Key, Format]);
     end;
     Result := Result + Pat;
+    { so the caller knows which groups there are }
     Names := Names + GroupNames;
     I := J + Length(Key);
     if Key = '%' then
@@ -2063,11 +2426,13 @@ var
   FirstWeekday, Week0Length: Integer;
 begin
   FirstWeekday := DateWeekday(DateCreate(Year, 1, 1));
+  { weeks that start on Sunday need other numbers }
   if not WeekStartsMon then
   begin
     FirstWeekday := (FirstWeekday + 1) mod 7;
     DayOfWeek := (DayOfWeek + 1) mod 7;
   end;
+  { the days before the first full week }
   Week0Length := (7 - FirstWeekday) mod 7;
   if WeekOfYear = 0 then
     Result := 1 + DayOfWeek - FirstWeekday
@@ -2098,9 +2463,11 @@ var
   var
     N, At: Integer;
   begin
+    { each name only once }
     for N := 0 to High(Zones) do
       if Zones[N] = Name then
         Exit;
+    { longer ones first, else a short one could win too early }
     At := 0;
     while (At < Length(Zones)) and
       (Length(Zones[At]) >= Length(Name)) do
@@ -2115,6 +2482,7 @@ begin
   Zones := nil;
   AddZone('gmt');
   AddZone('utc');
+  { the names of the system, in small letters }
   if StdZone <> '' then
     AddZone(LowerCase(StdZone));
   if Daylight and (DstZone <> '') then
@@ -2124,6 +2492,7 @@ begin
   begin
     if I > 0 then
       Result := Result + '|';
+    { a name can have characters with a meaning }
     Result := Result + ReEscape(Zones[I]);
   end;
 end;
@@ -2143,15 +2512,18 @@ var
   TmpDate: TDateRec;
 begin
   Result := Default(TStrptimeResult);
+  { -1 means that it is not known }
   Result.Tz := -1;
   Pattern := TimeRePattern(Fmt, ZoneNamesPattern(StdZone, DstZone,
     Daylight), Names);
   Regex := ReCompile(Pattern, RE_IGNORECASE);
+  { from the start of the text }
   Found := Regex.Match(Input);
   if Found = nil then
     raise EDateTimeError.Create('time data ' + PyStrRepr(Input) +
       ' does not match format ' + PyStrRepr(Fmt));
   try
+    { all of it must be used }
     EndPos := Found.ByteEnd;
     if EndPos <> Length(Input) then
       raise EDateTimeError.Create('unconverted data remains: ' +
@@ -2164,6 +2536,7 @@ begin
     HasJulian := False;
     HasGmtoff := False;
     WeekStartsMon := False;
+    { what is missing counts as 1 January, 0 o'clock }
     Year := 0;
     IsoYear := 0;
     Month := 1;
@@ -2178,6 +2551,7 @@ begin
     Julian := 0;
     Gmtoff := 0;
     GmtoffFraction := 0;
+    { in the order of the format }
     for I := 1 to Length(Names) do
     begin
       Key := Names[I];
@@ -2186,6 +2560,7 @@ begin
         'y':
           begin
             Year := StrToInt(Value);
+            { up to 68 in this century, above in the last one }
             if Year <= 68 then
               Year := Year + 2000
             else
@@ -2202,6 +2577,7 @@ begin
             IsoYear := StrToInt(Value);
             HasIsoYear := True;
           end;
+        { a blank can stand in front of one digit }
         'm': Month := StrToInt(Trim(Value));
         'B': Month := IndexOfName(Value, MonthNamesLong) + 1;
         'b': Month := IndexOfName(Value, MonthNamesShort) + 1;
@@ -2213,6 +2589,7 @@ begin
             Ampm := '';
             if Pos('p', Names) > 0 then
               Ampm := LowerCase(Found.Group('p'));
+            { 12 am is 0 o'clock }
             if (Ampm = '') or (Ampm = 'am') then
             begin
               if Hour = 12 then
@@ -2220,6 +2597,7 @@ begin
             end
             else if Ampm = 'pm' then
             begin
+              { 12 pm stays 12 }
               if Hour <> 12 then
                 Hour := Hour + 12;
             end;
@@ -2228,6 +2606,7 @@ begin
         'S': Second := StrToInt(Trim(Value));
         'f':
           begin
+            { fewer digits: fill up with zeros }
             while Length(Value) < 6 do
               Value := Value + '0';
             Fraction := StrToInt(Value);
@@ -2245,6 +2624,7 @@ begin
         'w':
           begin
             Weekday := StrToInt(Value);
+            { 0 is Sunday here, but 6 for us }
             if Weekday = 0 then
               Weekday := 6
             else
@@ -2253,6 +2633,7 @@ begin
           end;
         'u':
           begin
+            { 1 is Monday here, but 0 for us }
             Weekday := StrToInt(Value) - 1;
             HasWeekday := True;
           end;
@@ -2264,6 +2645,7 @@ begin
         'U', 'W':
           begin
             WeekOfYear := StrToInt(Value);
+            { Key tells on which day the weeks start }
             WeekStartsMon := Key = 'W';
             HasWeekOfYear := True;
           end;
@@ -2280,6 +2662,7 @@ begin
               Gmtoff := 0
             else
             begin
+              { the first colon decides: all or none }
               if Z[4] = ':' then
               begin
                 Z := Copy(Z, 1, 3) + Copy(Z, 5, MaxInt);
@@ -2291,6 +2674,7 @@ begin
                   Z := Copy(Z, 1, 5) + Copy(Z, 7, MaxInt);
                 end;
               end;
+              { now without colons: sign, hours, minutes, seconds }
               Hours := StrToInt(Copy(Z, 2, 2));
               Minutes := StrToInt(Copy(Z, 4, 2));
               Seconds := 0;
@@ -2298,9 +2682,11 @@ begin
                 Seconds := StrToInt(Copy(Z, 6, 2));
               Gmtoff := Hours * 3600 + Minutes * 60 + Seconds;
               Rem := Copy(Z, 9, MaxInt);
+              { the part behind the point, filled up to six digits }
               while Length(Rem) < 6 do
                 Rem := Rem + '0';
               GmtoffFraction := StrToInt(Rem);
+              { all parts have the sign of the hour }
               if Z[1] = '-' then
               begin
                 Gmtoff := -Gmtoff;
@@ -2316,6 +2702,7 @@ begin
             { a daylight zone of the same name as the standard one tells
               nothing }
             if (Value = 'utc') or (Value = 'gmt') then
+              { no daylight time }
               Result.Tz := 0
             else if Daylight and SameText(StdZone, DstZone) then
               Result.Tz := -1
@@ -2330,6 +2717,7 @@ begin
     Found.Free;
   end;
 
+  { some of them only make sense together }
   if HasIsoYear then
   begin
     if HasJulian then
@@ -2356,6 +2744,7 @@ begin
   end;
 
   LeapYearFix := False;
+  { without a year take 1900, but that has no 29 February }
   if not HasYear then
   begin
     if (Month = 2) and (Day = 29) then
@@ -2367,6 +2756,7 @@ begin
       Year := 1900;
   end;
 
+  { from the week and the day to a date }
   if (not HasJulian) and HasWeekday then
   begin
     if HasWeekOfYear then
@@ -2377,11 +2767,13 @@ begin
     end
     else if HasIsoYear and HasIsoWeek then
     begin
+      { this gives the date at once }
       TmpDate := DateFromIsoCalendar(IsoYear, IsoWeek, Weekday + 1);
       Year := TmpDate.Year;
       Month := TmpDate.Month;
       Day := TmpDate.Day;
     end;
+    { week 0 can begin in the last year }
     if HasJulian and (Julian <= 0) then
     begin
       Dec(Year);
@@ -2392,11 +2784,13 @@ begin
     end;
   end;
 
+  { the day of the year from the date }
   if not HasJulian then
   begin
     Julian := DateOrdinal(DateCreate(Year, Month, Day));
     Julian := Julian - DateOrdinal(DateCreate(Year, 1, 1)) + 1;
   end
+  { or the date from the day of the year }
   else
   begin
     TmpDate := DateFromOrdinal((Julian - 1) +
@@ -2405,8 +2799,10 @@ begin
     Month := TmpDate.Month;
     Day := TmpDate.Day;
   end;
+  { always filled in }
   if not HasWeekday then
     Weekday := DateWeekday(DateCreate(Year, Month, Day));
+  { give the year back that Python shows }
   if LeapYearFix then
     Year := 1900;
 
@@ -2434,6 +2830,7 @@ begin
   Result.HasTz := P.HasGmtoff;
   Result.OffsetSeconds := 0;
   Result.OffsetMicroseconds := 0;
+  { with a zone in the text }
   if P.HasGmtoff then
   begin
     TotalUs := Int64(P.Gmtoff) * 1000000 + P.GmtoffFraction;

@@ -111,6 +111,7 @@ uses
   {$IFDEF UNIX}BaseUnix,{$ENDIF}
   Classes, TimeX, UrlParser, Parquet;
 
+{ the folder with one file for each version of the table }
 const
   cLog = '_delta_log';
   cUnknown = 'The log of this Delta table is damaged';
@@ -120,12 +121,14 @@ begin
   raise EDeltaError.Create(Message);
 end;
 
+{ the number of the version with 20 digits, so that names sort like numbers }
 function LogName(const Folder: string; Version: Int64): string;
 begin
   Result := IncludeTrailingPathDelimiter(Folder) + cLog +
     DirectorySeparator + Format('%.20d.json', [Version]);
 end;
 
+{ found by looking, because versions only ever go up }
 { the number of the last version, or -1 }
 function LastVersion(const Folder: string): Int64;
 var
@@ -137,6 +140,7 @@ begin
     DirectorySeparator + '*.json', faAnyFile, Search) = 0 then
   begin
     repeat
+      { 20 digits and .json; checkpoints have other names }
       if (Length(Search.Name) = 25) and
         TryStrToInt64(Copy(Search.Name, 1, 20), Version) and
         (Version > Result) then
@@ -151,6 +155,7 @@ begin
   Result := LastVersion(Folder) >= 0;
 end;
 
+{ other programs may read and write the table meanwhile }
 function LoadText(const FileName: string): string;
 var
   Stream: TFileStream;
@@ -203,6 +208,8 @@ end;
 
 { ---- reading }
 
+{ the table as it was at a version: all changes from the start are applied in
+  turn; a negative version means the last one }
 constructor TDeltaTable.Create(const Folder: string; Version: Int64);
 var
   Last, I: Int64;
@@ -221,15 +228,19 @@ begin
     FVersion := Last;
   for I := 0 to FVersion do
   begin
+    { old versions may be deleted once their sum is in a checkpoint, a Parquet
+      file that is not read here }
     if not FileExists(LogName(Folder, I)) then
       Error(Format('The log of this Delta table lacks version %d; tables' +
         ' whose log was cut after a checkpoint are not supported', [I]));
     ReadCommit(LogName(Folder, I), I);
   end;
+  { no version said what columns there are }
   if FNames = nil then
     Error(cUnknown);
 end;
 
+{ takes a file out of the list; the order of the others stays }
 procedure TDeltaTable.Drop(const Path: string);
 var
   I, K: Integer;
@@ -245,6 +256,9 @@ begin
   SetLength(FFiles, K);
 end;
 
+{ a table says what a program has to know to read it and to write it. Reading
+  fails at once when something is missing; for writing the reason is kept
+  until someone tries }
 procedure TDeltaTable.SetProtocol(const Protocol: TJsonValue);
 var
   Feature: string;
@@ -265,16 +279,19 @@ begin
     FHasNtz := FHasNtz or (Feature = 'timestampNtz');
   if GetInt(Protocol, 'minWriterVersion') = 7 then
   begin
+    { these three are kept by the writer below, or concern others }
     for Feature in GetTexts(Protocol, 'writerFeatures') do
       if (Feature <> 'timestampNtz') and (Feature <> 'appendOnly') and
         (Feature <> 'invariants') then
         FWriterFeatures := Feature;
   end
+  { from 3 on a writer has to check or keep more than is done here }
   else if GetInt(Protocol, 'minWriterVersion') > 2 then
     FWriterFeatures := 'version ' +
       IntToStr(GetInt(Protocol, 'minWriterVersion'));
 end;
 
+{ columns, partitions and settings; the newest version of them counts }
 procedure TDeltaTable.SetMeta(const Meta: TJsonValue);
 var
   Fields: TJsonValue;
@@ -283,6 +300,7 @@ begin
   FPartitions := GetTexts(Meta, 'partitionColumns');
   FAppendOnly := GetText(Get(Meta, 'configuration'), 'delta.appendOnly') =
     'true';
+  { the columns are a JSON text inside of the JSON }
   Fields := Get(Json.JsonParse(GetText(Meta, 'schemaString')), 'fields');
   FNames := nil;
   FTypes := nil;
@@ -298,6 +316,7 @@ begin
   end;
 end;
 
+{ applies one version: a line of JSON for each action }
 procedure TDeltaTable.ReadCommit(const FileName: string; Version: Int64);
 var
   Line: string;
@@ -306,6 +325,7 @@ var
   Commit: TDeltaCommit;
   I: Integer;
 begin
+  { what the history shows about the version }
   Commit := Default(TDeltaCommit);
   Commit.Version := Version;
   for Line in LoadText(FileName).Split([#10]) do
@@ -315,6 +335,7 @@ begin
     try
       Action := Json.JsonParse(Line);
     except
+      { a line that was cut short, for example }
       on EJsonError do
         Error(cUnknown);
     end;
@@ -326,9 +347,13 @@ begin
       case Action.Keys[I] of
         'protocol': SetProtocol(Body);
         'metaData': SetMeta(Body);
+        { a file is only marked as gone; older versions still need it. Names
+          are written as in web addresses }
         'remove': Drop(UrlParser.Unquote(GetText(Body, 'path')));
         'add':
         begin
+          { lists rows of the file that do not count any more; without reading
+            them the result would be wrong }
           if Get(Body, 'deletionVector').Kind = jkObject then
             Error('This Delta table needs a feature that is not' +
               ' supported: deletionVectors');
@@ -342,6 +367,7 @@ begin
           SetLength(FFiles, Length(FFiles) + 1);
           FFiles[High(FFiles)] := Item;
         end;
+        { who wrote this version, when and how; the time is in milliseconds }
         'commitInfo':
         begin
           Commit.Time := Tables.TableMicrosToDateTime(
@@ -357,6 +383,7 @@ begin
   FHistory[High(FHistory)] := Commit;
 end;
 
+{ the kind of a column in a table for the type in the log }
 function KindOfType(const Name: string): TTableColumnKind;
 begin
   case Name of
@@ -366,6 +393,7 @@ begin
     'date', 'timestamp', 'timestamp_ntz': Result := tckDate;
   else
     Result := tckString;
+    { decimal(10,2) and the like lose their exact digits here }
     if Name.StartsWith('decimal') then
       Result := tckFloat;
   end;
@@ -391,6 +419,7 @@ begin
   Int := cTableMissing;
   Known := True;
   if not Missing then
+    { the values of partitions are texts, whatever their type }
     case Kind of
       tckInt: Known := TryStrToInt64(Text, Int);
       tckFloat:
@@ -399,6 +428,7 @@ begin
         if Known and IsInt then
           Real := Int;
       end;
+      { the protocol only knows true and false }
       tckBool: Int := Ord(Text = 'true');
       tckDate: Known := Tables.TableTryParseDate(Text, Int);
     end;
@@ -423,6 +453,7 @@ begin
         else
           Result.Text[I] := Text;
     end;
+  { whole numbers, truth values and dates all keep Int64 }
   else
     SetLength(Result.Ints, Rows);
     for I := 0 to Rows - 1 do
@@ -430,6 +461,8 @@ begin
   end;
 end;
 
+{ one file with the columns of the table in their order; columns that it lacks
+  are filled in }
 function TDeltaTable.ReadFile(const Item: TDeltaFile): TTable;
 var
   Content: TTable;
@@ -445,6 +478,8 @@ begin
   begin
     Found := False;
     for K := 0 to High(Content.Columns) do
+      { a struct comes out of the Parquet file as several columns with a point
+        in their names }
       if (Content.Columns[K].Name = FNames[I]) or
         Content.Columns[K].Name.StartsWith(FNames[I] + '.') then
       begin
@@ -464,12 +499,14 @@ begin
   end;
 end;
 
+{ the rows of all files, one below the other }
 function TDeltaTable.ToTable: TTable;
 var
   Parts: array of TTable;
   I: Integer;
 begin
   Parts := nil;
+  { an empty table still has its columns }
   if FFiles = nil then
   begin
     Result := Tables.TableCreate;
@@ -503,6 +540,7 @@ begin
   Result := Length(FHistory);
 end;
 
+{ 0 is the newest version }
 function TDeltaTable.GetCommit(Index: Integer): TDeltaCommit;
 begin
   Result := FHistory[High(FHistory) - Index];
@@ -520,6 +558,7 @@ begin
   end;
 end;
 
+{ the last version that was there at that time; 0 if all are later }
 function DeltaVersionAt(const Folder: string; Time: TDateTime): Int64;
 var
   Source: TDeltaTable;
@@ -538,6 +577,7 @@ end;
 
 { ---- writing }
 
+{ a JSON object from names and values, written in one line }
 function Pair(const Names: array of string;
   const Values: array of TJsonValue): TJsonValue;
 var
@@ -551,6 +591,7 @@ begin
   Result := Json.JsonObject(Keys, Values);
 end;
 
+{ a random id, without the braces around it }
 function NewId: string;
 var
   Guid: TGUID;
@@ -560,6 +601,7 @@ begin
   Result := LowerCase(Copy(GUIDToString(Guid), 2, 36));
 end;
 
+{ the type in the log for the kind of a column }
 function TypeOf_(const C: TTableColumn): string;
 begin
   case C.Kind of
@@ -575,6 +617,7 @@ begin
   end;
 end;
 
+{ the columns as the JSON text that the metadata wants }
 function SchemaText(const T: TTable): string;
 var
   Fields: TJsonValue;
@@ -591,10 +634,14 @@ begin
     [Json.JsonString('struct'), Fields]), -1, True, False);
 end;
 
+{ this is what keeps two writers apart: only one of them can take the number
+  of the next version }
 { gives a file its final name, and fails when the name is taken }
 function Publish(const Temporary, FileName: string): Boolean;
 begin
   {$IFDEF UNIX}
+  { a link fails if the name exists, and otherwise puts the finished file
+    there in one step; a rename would replace the other's file }
   Result := fpLink(Temporary, FileName) = 0;
   DeleteFile(Temporary);
   {$ELSE}
@@ -604,6 +651,8 @@ begin
   {$ENDIF}
 end;
 
+{ rows can only be added when names and types are the same, in the same order
+  }
 procedure CheckSchema(Source: TDeltaTable; const T: TTable);
 var
   I: Integer;
@@ -620,6 +669,8 @@ begin
         T.Columns[I].Name, TypeOf_(T.Columns[I])]);
 end;
 
+{ writes the rows as one Parquet file, and then the version that makes it part
+  of the table. Until then no reader sees anything of it }
 procedure WriteDeltaLake(const Folder: string; const T: TTable;
   Mode: TDeltaMode);
 const
@@ -639,6 +690,7 @@ var
 
   procedure AddLine(const Kind: string; const Body: TJsonValue);
   begin
+    { one action for each line }
     Lines := Lines + Json.JsonDump(Pair([Kind], [Body]), -1, True, False) +
       #10;
   end;
@@ -654,6 +706,7 @@ begin
   SameSchema := False;
   Source := nil;
   try
+    { the table exists already: what now depends on the mode }
     if IsDeltaTable(Folder) then
     begin
       case Mode of
@@ -661,6 +714,7 @@ begin
         dmIgnore: Exit;
       end;
       Source := TDeltaTable.Create(Folder);
+      { the reasons that reading the protocol left behind }
       if Source.FWriterFeatures <> '' then
         Error('Writing to this Delta table needs a feature that is not' +
           ' supported: ' + Source.FWriterFeatures);
@@ -675,6 +729,8 @@ begin
         CheckSchema(Source, T);
         SameSchema := True;
       end
+      { an overwrite may change the columns; only then is new metadata needed
+        }
       else if Length(Source.Names) = Length(T.Columns) then
       begin
         SameSchema := True;
@@ -684,6 +740,7 @@ begin
       end;
     end;
 
+    { the first line says who did what }
     AddLine('commitInfo', Pair(['timestamp', 'operation',
       'operationParameters', 'engineInfo'], [Json.JsonInt(Now_),
       Json.JsonString('WRITE'), Pair(['mode'],
@@ -694,6 +751,8 @@ begin
       Ntz := False;
       for I := 0 to High(T.Columns) do
         Ntz := Ntz or (T.Columns[I].Kind = tckDate);
+      { times without a zone need a feature that older programs do not have,
+        so the table has to ask for it }
       if Ntz and ((Source = nil) or not Source.FHasNtz) then
       begin
         Features := Json.JsonArray([Json.JsonString('timestampNtz')]);
@@ -706,6 +765,8 @@ begin
           'readerFeatures', 'writerFeatures'], [Json.JsonInt(3),
           Json.JsonInt(7), Features, AllFeatures]));
       end
+      { otherwise the oldest protocol is enough, and every program can read
+        the table }
       else if Source = nil then
         AddLine('protocol', Pair(['minReaderVersion', 'minWriterVersion'],
           [Json.JsonInt(1), Json.JsonInt(2)]));
@@ -716,6 +777,8 @@ begin
         Pair([], [])]), Json.JsonString(Schema), Json.JsonArray([]),
         Json.JsonInt(Now_), Pair([], [])]));
     end;
+    { an overwrite marks all present files as gone; they stay in the folder
+      for older versions }
     if Mode = dmOverwrite then
       if Source <> nil then
         for I := 0 to Source.FileCount - 1 do
@@ -738,7 +801,9 @@ begin
       Plain := Tables.TableCopy(Plain);
       Tables.TableConvert(Plain, T.Columns[I].Name, tckString);
     end;
+  { a random name, so that two writers never touch the same file }
   Name := 'part-00000-' + NewId + '-c000.snappy.parquet';
+  { the rows go to disk before the log mentions them }
   Data := Parquet.ParquetBytes(Plain);
   Size := Length(Data);
   Stream := TFileStream.Create(Path + Name, fmCreate);
@@ -751,6 +816,7 @@ begin
     'modificationTime', 'dataChange', 'stats'], [Json.JsonString(Name),
     Pair([], []), Json.JsonInt(Size), Json.JsonInt(Now_),
     Json.JsonBool(True), Json.JsonString(Json.JsonDump(Pair(['numRecords'],
+    { the number of rows lets a reader count without opening the file }
     [Json.JsonInt(T.RowCount)]), -1, True, False))]));
 
   { the version is there at once and as a whole, or not at all }
@@ -762,6 +828,7 @@ begin
     Stream.Free;
   end;
   if not Publish(Temporary, LogName(Folder, Version)) then
+  { without its version the file belongs to nobody }
   begin
     DeleteFile(Path + Name);
     Error(Format('Another program wrote version %d at the same time',

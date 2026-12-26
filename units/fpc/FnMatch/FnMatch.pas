@@ -34,6 +34,7 @@ function FnMatchTranslate(const Pat: string): string;
 implementation
 
 type
+  { star, question mark, one character, square brackets, never }
   TMatchKind = (mkStar, mkAny, mkChar, mkClass, mkFail);
   { Code points: Python matches str patterns per character, so UTF-8
     input is decoded (invalid bytes map to U+DC80..U+DCFF, as
@@ -42,6 +43,7 @@ type
     Lo, Hi: Cardinal;
   end;
   TCharRangeArray = array of TCharRange;
+  { one step of a pattern that is ready for use }
   TMatchToken = record
     Kind: TMatchKind;
     Ch: Cardinal;
@@ -50,6 +52,7 @@ type
   end;
   TTokenArray = array of TMatchToken;
   TChunkArray = array of string;
+  { a pattern is first cut into stars and all else }
   TPieceKind = (pkStar, pkText);
   TPiece = record
     Kind: TPieceKind;
@@ -59,6 +62,7 @@ type
 
 function At0(const S: string; I0: Integer): Char;
 begin
+  { #0 for places outside the text, so the caller need not check }
   if (I0 >= 0) and (I0 < Length(S)) then
     Result := S[I0 + 1]
   else
@@ -70,6 +74,7 @@ var
   I: Integer;
 begin
   Result := -1;
+  { places count from 0, as in Python, and the end is left out }
   for I := Start0 to End0Excl - 1 do
     if S[I + 1] = C then
     begin
@@ -100,6 +105,7 @@ begin
   for I := 1 to Length(S) do
   begin
     C := S[I];
+    { all signs that mean something in a regular expression }
     if (C in ['(', ')', '[', ']', '{', '}', '?', '*', '+', '-', '|', '^', '$',
               '\', '.', '&', '~', '#', ' ', #9, #10, #13, #11, #12]) then
       Result := Result + '\' + C
@@ -139,6 +145,7 @@ var
   I: Integer;
 begin
   Result := '';
+  { two of them in a row will have a meaning one day }
   for I := 1 to Length(S) do
     if S[I] in ['&', '~', '|'] then
       Result := Result + '\' + S[I]
@@ -163,6 +170,7 @@ begin
     NextCp(S, I);
     Dec(Count);
   end;
+  { past the end it goes on counting, like an index in Python }
   Result := I - 1 + Count;
 end;
 
@@ -171,6 +179,7 @@ function LastCpLen(const S: string): Integer;
 var
   I, Prev: Integer;
 begin
+  { UTF-8 is read from the front, so go through all of it }
   I := 1;
   Prev := 1;
   while I <= Length(S) do
@@ -219,12 +228,16 @@ begin
   N := Length(Pat);
   I0 := B0 + 1;
   J := I0;
+  { an exclamation mark turns the meaning around }
   if (J < N) and (At0(Pat, J) = '!') then
     Inc(J);
+  { a bracket at this place does not end the list }
   if (J < N) and (At0(Pat, J) = ']') then
     Inc(J);
+  { look for the end of the list }
   while (J < N) and (At0(Pat, J) <> ']') do
     Inc(J);
+  { there is none, so the bracket stands for itself }
   if J >= N then
   begin
     EndIdx0 := -1;
@@ -234,6 +247,7 @@ begin
   end;
   EndIdx0 := J;
   Stuff := Slice0(Pat, I0, J);
+  { a hyphen stands for a range of characters }
   HasDash := ContainsChar(Stuff, '-');
   if not HasDash then
   begin
@@ -241,13 +255,16 @@ begin
   end
   else
   begin
+    { cut at each hyphen that can stand for a range }
     Chunks := nil;
+    { a hyphen at the first place stands for itself }
     if At0(Pat, I0) = '!' then
       K := CpSkip(Pat, I0 + 1, 1)
     else
       K := CpSkip(Pat, I0, 1);
     II := I0;
     while True do
+    { look for the next hyphen before the end }
     begin
       K := FindCharFrom(Pat, '-', K, J);
       if K < 0 then
@@ -255,6 +272,7 @@ begin
       SetLength(Chunks, Length(Chunks) + 1);
       Chunks[High(Chunks)] := Slice0(Pat, II, K);
       II := K + 1;
+      { the character after a hyphen ends the range, so go past it }
       K := CpSkip(Pat, K + 1, 2);
     end;
     Chunk := Slice0(Pat, II, J);
@@ -263,6 +281,7 @@ begin
       SetLength(Chunks, Length(Chunks) + 1);
       Chunks[High(Chunks)] := Chunk;
     end
+    { the hyphen was the last sign, so it stands for itself }
     else
     begin
       { CPython: chunks[-1] += '-' }
@@ -275,6 +294,7 @@ begin
       end;
     end;
     { Remove empty ranges (CPython deletion loop). }
+    { from the end, as pieces are taken out }
     for KK := High(Chunks) downto 1 do
     begin
       if (Chunks[KK - 1] <> '') and (Chunks[KK] <> '') and
@@ -284,12 +304,14 @@ begin
           Length(Chunks[KK - 1]) - LastCpLen(Chunks[KK - 1])) +
           Copy(Chunks[KK], FirstCpLen(Chunks[KK]) + 1, Length(Chunks[KK]));
         { delete Chunks[KK] }
+        { close the gap }
         for M := KK to High(Chunks) - 1 do
           Chunks[M] := Chunks[M + 1];
         SetLength(Chunks, Length(Chunks) - 1);
       end;
     end;
     Stuff := '';
+    { these hyphens are the ranges, all others get a backslash }
     for KK := 0 to High(Chunks) do
     begin
       if KK > 0 then
@@ -304,12 +326,16 @@ end;
 
 function ClassBodyFromStuff(const Stuff: string): string;
 begin
+  { no character can match }
   if Stuff = '' then
     Result := '(?!)'
+  { any character matches }
   else if Stuff = '!' then
     Result := '.'
+  { this is how a regular expression says it }
   else if Stuff[1] = '!' then
     Result := '[' + '^' + Copy(Stuff, 2, Length(Stuff)) + ']'
+  { these mean something at the first place }
   else if Stuff[1] in ['^', '['] then
     Result := '[\' + Stuff + ']'
   else
@@ -333,8 +359,10 @@ begin
   begin
     C := Pat[I + 1];
     Inc(I);
+    { take the sign first, so I stands behind it }
     if C = '*' then
     begin
+      { several stars in a row count as one }
       if (Length(Res) = 0) or (Res[High(Res)].Kind <> pkStar) then
       begin
         SetLength(Res, Length(Res) + 1);
@@ -350,6 +378,7 @@ begin
     end
     else if C = '[' then
     begin
+      { I is one too far for the bracket }
       if ProcessClass(Pat, I - 1, EndIdx0, Stuff) then
       begin
         SetLength(Res, Length(Res) + 1);
@@ -357,6 +386,7 @@ begin
         Res[High(Res)].Text := ClassBodyFromStuff(Stuff);
         I := EndIdx0 + 1;
       end
+      { no end was found, so the bracket is a plain sign }
       else
       begin
         SetLength(Res, Length(Res) + 1);
@@ -372,6 +402,7 @@ begin
     end;
   end;
 
+  { text before the first star }
   OutStr := '';
   I := 0;
   while (I <= High(Res)) and (Res[I].Kind <> pkStar) do
@@ -385,6 +416,7 @@ begin
     Inc(I);
     if I > High(Res) then
     begin
+      { the star at the end takes all the rest }
       OutStr := OutStr + '.*';
       Break;
     end;
@@ -394,15 +426,18 @@ begin
       Fixed := Fixed + Res[I].Text;
       Inc(I);
     end;
+    { the last piece has to reach the end of the text }
     if I > High(Res) then
     begin
       OutStr := OutStr + '.*' + Fixed;
     end
+    { the first place that fits will do, so there is no way back }
     else
     begin
       OutStr := OutStr + '(?>.*?' + Fixed + ')';
     end;
   end;
+  { the dot also matches the end of a line }
   Result := '(?s:' + OutStr + ')\Z';
 end;
 
@@ -414,6 +449,7 @@ var
 begin
   B := Ord(S[I]);
   Inc(I);
+  { plain ASCII }
   if B < $80 then
     Exit(B);
   if (B and $E0) = $C0 then

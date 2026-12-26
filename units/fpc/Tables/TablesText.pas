@@ -131,6 +131,8 @@ type
 
 function TableCsvOptions: TTableCsvOptions;
 begin
+  { the defaults of pd.read_csv: commas and a header line; a nil list means no
+    wish of that sort }
   Result.Delimiter := ',';
   Result.HasHeader := True;
   Result.Names := nil;
@@ -144,6 +146,7 @@ end;
 
 procedure AddField(var Cells: TCsvCells; const S: string);
 begin
+  { grow by doubling, so a large file is not copied for every field }
   if Cells.FieldCount = Length(Cells.Fields) then
     SetLength(Cells.Fields, Cells.FieldCount * 2 + 64);
   Cells.Fields[Cells.FieldCount] := S;
@@ -157,6 +160,8 @@ begin
     SetLength(Cells.Starts, Cells.LineCount * 2 + 64);
     SetLength(Cells.LineNo, Length(Cells.Starts));
   end;
+  { the line's fields begin where the list of fields ends now; those of the
+    next line end it }
   Cells.Starts[Cells.LineCount] := Cells.FieldCount;
   Cells.LineNo[Cells.LineCount] := LineNo;
   Inc(Cells.LineCount);
@@ -166,9 +171,13 @@ end;
 procedure SplitCsv(const Text: string; Delimiter: Char; SkipRows: Integer;
   out Cells: TCsvCells);  { entry point }
 var
+  { P is the reading place, N the length, LineNo the line of the file at P,
+    Line the one where the record began }
   P, N, Start, LineNo, Line: Integer;
   Quoted: string;
 
+  { the end of the text counts as a line end; the last line may lack its line
+    feed }
   function AtLineEnd: Boolean;
   begin
     Result := (P > N) or (Text[P] in [#10, #13]);
@@ -178,6 +187,7 @@ var
   begin
     if P > N then
       Exit;
+    { CR LF is one line end; a lone CR or a lone LF is one too }
     if (Text[P] = #13) and (P < N) and (Text[P + 1] = #10) then
       Inc(P);
     Inc(P);
@@ -192,6 +202,8 @@ var
       Start := P;
       while (P <= N) and (Text[P] <> '"') do
       begin
+        { a quoted field may hold line feeds, which count as lines of the file
+          but not of the table }
         if Text[P] = #10 then
           Inc(LineNo);
         Inc(P);
@@ -200,7 +212,10 @@ var
       if P > N then
         raise ETableError.CreateFmt('the quoted field that starts in line ' +
           '%d does not end', [Line]);
+      { behind the quote }
       Inc(P);
+      { a single quote ends the field; a doubled one stands for a quote in the
+        text }
       if (P > N) or (Text[P] <> '"') then
         Exit;
       Quoted := Quoted + '"';
@@ -216,6 +231,7 @@ var
       Inc(P);
       ReadQuoted;
     end;
+    { delimiters count again after the closing quote }
     { the rest up to the delimiter, normally empty after a quoted part }
     Start := P;
     while (not AtLineEnd) and (Text[P] <> Delimiter) do
@@ -231,9 +247,11 @@ begin
   Cells.LineCount := 0;
   N := Length(Text);
   P := 1;
+  { the byte order mark of UTF-8 is not data }
   if Copy(Text, 1, 3) = #$EF#$BB#$BF then
     P := 4;
   LineNo := 1;
+  { lines are skipped as they are, without looking for quotes }
   while (LineNo <= SkipRows) and (P <= N) do
   begin
     while not AtLineEnd do
@@ -242,18 +260,23 @@ begin
   end;
   while P <= N do
   begin
+    { a line with nothing but spaces is blank as well }
     Start := P;
     while (P <= N) and (Text[P] = ' ') do
       Inc(P);
+    { at the end of the text there is no line to end, and EndLine does nothing
+      }
     if AtLineEnd then
     begin
       EndLine;
       Continue;
     end;
+    { not blank: the spaces belong to the first field }
     P := Start;
     Line := LineNo;
     AddLine(Cells, LineNo);
     ReadField;
+    { a delimiter at the end of the line opens one more, empty field }
     while (P <= N) and (Text[P] = Delimiter) do
     begin
       Inc(P);
@@ -262,6 +285,7 @@ begin
     EndLine;
   end;
   AddLine(Cells, LineNo);            { the end of the last line }
+  { the extra entry closes the last line but is no line itself }
   Dec(Cells.LineCount);
 end;
 
@@ -278,6 +302,7 @@ end;
 function IsMissingWord(const S: string;
   const More: TTableStringData): Boolean;
 begin
+  { the words that pd.read_csv takes for NaN; upper and lower case matter }
   case S of
     '', '#N/A', '#N/A N/A', '#NA', '-1.#IND', '-1.#QNAN', '-NaN', '-nan',
     '1.#IND', '1.#QNAN', '<NA>', 'N/A', 'NA', 'NULL', 'NaN', 'None', 'n/a',
@@ -292,6 +317,7 @@ begin
   Result := IsMissingWord(S, nil);
 end;
 
+{ only these spellings make a bool column; yes, no, 1 and 0 do not }
 function BoolOf(const S: string; out Value: Int64): Boolean;
 begin
   Value := 0;
@@ -318,6 +344,7 @@ begin
   SetLength(Numbers, N);
   SetLength(Ints, N);
   SetLength(Bools, N);
+  { each guess holds until a field disagrees }
   AllInt := not AsText;
   AllNumber := not AsText;
   AllBool := not AsText;
@@ -330,16 +357,20 @@ begin
       AnyMissing := True;
       Numbers[R] := TableNaN;
       Bools[R] := cTableMissing;
+      { a gap speaks against no kind here; int is ruled out below }
       Continue;
     end;
     Inc(Present);
     if AllNumber then
     begin
       AllNumber := TableTryParseNumber(Fields[R], Numbers[R], IsInt, Ints[R]);
+      { a number too large for Int64 counts as float }
       AllInt := AllInt and AllNumber and IsInt;
     end;
     if AllBool then
       AllBool := BoolOf(Fields[R], Bools[R]);
+    { the column is text and has gaps: the remaining fields can tell nothing
+      new. Without a gap so far the search for one goes on }
     if not (AllNumber or AllBool) then
       if AnyMissing then
         Break;
@@ -351,16 +382,19 @@ begin
   Result.Ints := nil;
   Result.Categories := nil;
   Result.Ordered := False;
+  { int only without gaps, since int64 has no missing value }
   if AllInt and (Present = N) and (N > 0) then
   begin
     Result.Kind := tckInt;
     Result.Ints := Ints;
   end
+  { also a column with gaps only, which pandas reads as float }
   else if AllNumber and ((Present > 0) or (N > 0)) then
   begin
     Result.Kind := tckFloat;
     Result.Data := Numbers;
   end
+  { a bool column may have gaps here }
   else if AllBool and (Present > 0) then
   begin
     Result.Kind := tckBool;
@@ -371,6 +405,7 @@ begin
     Result.Kind := tckString;
     Result.Text := Copy(Fields, 0, N);
     if AnyMissing then
+    { a word such as NA is not kept as the text of a missing cell }
     begin
       Result.Null := Copy(Missing, 0, N);
       for R := 0 to N - 1 do
@@ -391,6 +426,8 @@ begin
     S := Names[I];
     Count := 0;
     K := 0;
+    { compare with all names that are settled already; after a new suffix the
+      search starts over }
     while K < I do
       if Names[K] = S then
       begin
@@ -404,6 +441,8 @@ begin
   end;
 end;
 
+{ a wrong column name in the options is an error rather than being passed over
+  }
 procedure RequireNames(const List, Names: TTableStringData);  { entry point }
 var
   I: Integer;
@@ -426,15 +465,21 @@ begin
   SplitCsv(Text, Options.Delimiter, Options.SkipRows, Cells);
   if Cells.LineCount = 0 then
   begin
+    { with names and no header line an empty file is a valid table without
+      rows }
     if Options.HasHeader or (Length(Options.Names) = 0) then
       raise ETableError.Create('No columns to parse from file');
     Width := 0;
   end
   else
+    { the first line sets the number of columns: it runs from field 0 to the
+      start of line 1 }
     Width := Cells.Starts[1];
+  { the first line of data: 1 behind a header, else 0 }
   First := Ord(Options.HasHeader);
   if Length(Options.Names) > 0 then
   begin
+    { fewer fields than names is fine: the remaining columns are missing }
     if Width > Length(Options.Names) then
       raise ETableError.CreateFmt('the file has %d columns but %d names ' +
         'are given', [Width, Length(Options.Names)]);
@@ -444,8 +489,10 @@ begin
   begin
     SetLength(Names, Width);
     for C := 0 to Width - 1 do
+      { without a header the columns are numbered from 0 }
       if not Options.HasHeader then
         Names[C] := IntToStr(C)
+      { as pandas names a header field that is empty }
       else if Cells.Fields[C] = '' then
         Names[C] := 'Unnamed: ' + IntToStr(C)
       else
@@ -454,12 +501,15 @@ begin
   end;
   Width := Length(Names);
   RequireNames(Options.Columns, Names);
+  { the footer is counted in lines that are not blank }
   Rows := Cells.LineCount - First - Options.SkipFooter;
   if Rows < 0 then
     Rows := 0;
   for R := 0 to Rows - 1 do
   begin
     I := First + R;
+    { a line with too many fields is an error, one with too few gets missing
+      values }
     Count := Cells.Starts[I + 1] - Cells.Starts[I];
     if Count > Width then
       raise ETableError.CreateFmt('Expected %d fields in line %d, saw %d',
@@ -468,6 +518,8 @@ begin
   Result := TableCreate;
   for C := 0 to Width - 1 do
   begin
+    { a list of columns picks from the file; the order stays that of the file
+      }
     if (Length(Options.Columns) > 0) and
       (IndexOfText(Options.Columns, Names[C]) < 0) then
       Continue;
@@ -477,17 +529,22 @@ begin
     SetLength(Missing, Rows);
     for R := 0 to Rows - 1 do
     begin
+      { the field number C of the line, if the line is that long; otherwise
+        the text is empty and so missing }
       I := Cells.Starts[First + R] + C;
       if I < Cells.Starts[First + R + 1] then
         Fields[R] := Cells.Fields[I];
       Missing[R] := IsMissingWord(Fields[R], Options.MissingWords);
     end;
+    { columns with dates stay text here and are converted at the end }
     Column := InferColumn(Names[C], Fields, Missing,
       (IndexOfText(Options.AsText, Names[C]) >= 0) or
       (IndexOfText(Options.ParseDates, Names[C]) >= 0));
     TablePutColumn(Result, Column);
   end;
+  { this is late enough, since a name that does not exist had no effect }
   RequireNames(Options.AsText, Names);
+  { only ISO dates; other forms need TableToDates afterwards }
   for I := 0 to High(Options.ParseDates) do
     TableConvert(Result, Options.ParseDates[I], tckDate);
 end;
@@ -497,6 +554,7 @@ begin
   Result := TableFromCsv(Text, TableCsvOptions);
 end;
 
+{ the whole file is read at once, as UTF-8 bytes }
 function TableReadCsv(const FileName: string;
   const Options: TTableCsvOptions): TTable;
 var
@@ -506,6 +564,7 @@ begin
   F := TFileStream.Create(FileName, fmOpenRead or fmShareDenyWrite);
   try
     SetLength(Text, F.Size);
+    { Text[1] does not exist for an empty file }
     if Text <> '' then
       F.ReadBuffer(Text[1], Length(Text));
   finally
@@ -528,6 +587,7 @@ var
 begin
   Quote := False;
   for I := 1 to Length(S) do
+    { only what would be misread is put into quotes, like csv.QUOTE_MINIMAL }
     Quote := Quote or (S[I] in [Delimiter, '"', #10, #13]);
   Result := S;
   if Quote then
@@ -545,6 +605,7 @@ begin
   Result := nil;
   SetLength(Result, T.RowCount);
   Clock := False;
+  { pandas writes the time in all rows or in none }
   if C.Kind = tckDate then
     for R := 0 to T.RowCount - 1 do
       Clock := Clock or ((C.Ints[R] <> cTableMissing) and
@@ -552,6 +613,7 @@ begin
   for R := 0 to T.RowCount - 1 do
   begin
     Result[R] := TableCellText(T, R, C.Name);
+    { a date without a time has 10 characters }
     if Clock and (Length(Result[R]) = 10) then
       Result[R] := Result[R] + ' 00:00:00';
   end;
@@ -566,10 +628,14 @@ var
 begin
   SetLength(Texts, TableColumnCount(T));
   for C := 0 to High(Texts) do
+    { the text of all cells is made column by column and written row by row }
     Texts[C] := ColumnTexts(T, T.Columns[C]);
   Lines := TStringList.Create;
   try
+    { line feeds on every system, so that the file does not depend on where it
+      was written }
     Lines.LineBreak := #10;
+    { row -1 is the header line }
     for R := -1 to T.RowCount - 1 do
     begin
       Line := '';
@@ -594,6 +660,7 @@ begin
   end;
 end;
 
+{ an existing file is replaced }
 procedure TableWriteCsv(const T: TTable; const FileName: string;
   Delimiter: Char);
 var
@@ -611,6 +678,8 @@ end;
 
 { ---- String columns ---- }
 
+{ works for text and category columns, others raise. The text of missing cells
+  is empty }
 { The column as text of its own, named NewName }
 function TextColumn(const T: TTable; const NewName,
   ColName: string): TTableColumn;
@@ -626,6 +695,7 @@ begin
   Result.Text := TableColumnStrings(T, ColName);
   Missing := TableIsNull(T, ColName);
   Result.Null := nil;
+  { the flags are kept only if there is a gap }
   if MaskAny(Missing) then
     Result.Null := Missing;
 end;
@@ -645,19 +715,25 @@ var
   begin
     Result := 0;
     case S[I] of
+      { tab to carriage return, the four separators 28 to 31, and the space }
       #9..#13, #28..#32: Result := 1;
       #$C2:
+        { next line and no-break space }
         if (Copy(S, I, 2) = #$C2#$85) or (Copy(S, I, 2) = #$C2#$A0) then
           Result := 2;
       #$E1:
+        { ogham space mark }
         if Copy(S, I, 3) = #$E1#$9A#$80 then
           Result := 3;
       #$E2:
+        { the spaces U+2000 to U+200A, the line and paragraph separators, the
+          narrow no-break space and U+205F }
         if (I + 2 <= Length(S)) and
           ((S[I + 1] = #$80) and (S[I + 2] in [#$80..#$8A, #$A8, #$A9,
           #$AF]) or (S[I + 1] = #$81) and (S[I + 2] = #$9F)) then
           Result := 3;
       #$E3:
+        { ideographic space }
         if Copy(S, I, 3) = #$E3#$80#$80 then
           Result := 3;
     end;
@@ -670,9 +746,12 @@ begin
   Last := Length(S);
   while Last >= First do
   begin
+    { go back to the first byte of the last character; bytes 10xxxxxx continue
+      one }
     P := Last;
     while (P > First) and ((Ord(S[P]) and $C0) = $80) do
       Dec(P);
+    { the white space must end exactly at Last }
     if (SpaceAt(P) = 0) or (P + SpaceAt(P) - 1 <> Last) then
       Break;
     Last := P - 1;
@@ -686,6 +765,7 @@ var
   Bytes: RawByteString;
 begin
   U := '';
+  { True: with the full mapping, in which a letter may become two }
   UnicodeToUpper(UTF8Decode(S), True, U);
   Bytes := UTF8Encode(U);
   { the same bytes, marked like every other string of the program; on
@@ -694,6 +774,7 @@ begin
   Result := Bytes;
 end;
 
+{ missing cells stay missing and F never sees them }
 procedure TableTextMap(var T: TTable; const NewName, ColName: string;
   F: TTableTextFunc);
 var
@@ -730,6 +811,8 @@ var
 begin
   C := TextColumn(T, NewName, ColName);
   for R := 0 to High(C.Text) do
+    { an empty OldText would be found nowhere and everywhere, so it changes
+      nothing }
     if Present(C, R) then
       if Regex then
         C.Text[R] := ReSub(OldText, NewText, C.Text[R])
@@ -739,16 +822,20 @@ begin
   TablePutColumn(T, C);
 end;
 
+{ characters, not bytes, as Python counts them }
 function CodePointCount(const S: string): Integer;
 var
   I: Integer;
 begin
   Result := 0;
   for I := 1 to Length(S) do
+    { every byte that does not continue a character starts one }
     if (Ord(S[I]) and $C0) <> $80 then
       Inc(Result);
 end;
 
+{ a Python slice of characters: negative places count from the end, and the
+  ends are moved into the text }
 function SliceText(const S: string; Start, Stop: Integer): string;
 var
   Count, I, At, First, Last: Integer;
@@ -767,6 +854,8 @@ begin
   First := 1;
   Last := Length(S);
   At := -1;
+  { walk over the characters to find the bytes at which the slice starts and
+    stops }
   for I := 1 to Length(S) do
     if (Ord(S[I]) and $C0) <> $80 then
     begin
@@ -774,6 +863,8 @@ begin
       if At = Start then
         First := I;
       if At = Stop then
+      { the slice ends before the character Stop. If Stop is the length this
+        is never reached, and Last stays the last byte }
       begin
         Last := I - 1;
         Break;
@@ -790,10 +881,12 @@ var
 begin
   C := TextColumn(T, NewName, ColName);
   for R := 0 to High(C.Text) do
+    { missing cells hold an empty text, whose slices are empty }
     C.Text[R] := SliceText(C.Text[R], Start, Stop);
   TablePutColumn(T, C);
 end;
 
+{ str.findall(Pattern).str[Index] }
 procedure TableTextMatch(var T: TTable; const NewName, ColName,
   Pattern: string; Index: Integer);
 var
@@ -802,6 +895,7 @@ var
   R, K: Integer;
 begin
   C := TextColumn(T, NewName, ColName);
+  { a cell without a match becomes missing, so the flags are needed now }
   if C.Null = nil then
     SetLength(C.Null, Length(C.Text));
   for R := 0 to High(C.Text) do
@@ -810,6 +904,7 @@ begin
       Continue;
     Found := ReFindAll(Pattern, C.Text[R]);
     K := Index;
+    { -1 is the last match }
     if K < 0 then
       K := K + Length(Found);
     if (K >= 0) and (K <= High(Found)) then
@@ -820,6 +915,7 @@ begin
       C.Null[R] := True;
     end;
   end;
+  { no gap after all }
   if not MaskAny(C.Null) then
     C.Null := nil;
   TablePutColumn(T, C);
@@ -832,6 +928,8 @@ var
   Work: TTable;
   R: Integer;
 begin
+  { a table of its own, since the missing cells may turn the column into float
+    }
   Work := TableCreate;
   TableAddIntColumn(Work, NewName, Counts);
   for R := 0 to High(Counts) do
@@ -851,6 +949,7 @@ begin
   SetLength(Counts, Length(C.Text));
   for R := 0 to High(C.Text) do
     if Present(C, R) then
+      { matches that do not overlap, whatever groups the pattern has }
       Counts[R] := Length(ReFindAllGroups(Pattern, C.Text[R]));
   PutCounts(T, NewName, C, Counts);
 end;
@@ -868,6 +967,7 @@ begin
   PutCounts(T, NewName, C, Counts);
 end;
 
+{ plain text, no pattern; missing cells give False }
 function TableTextStartsWith(const T: TTable; const ColName,
   Part: string): TTableMask;
 var
@@ -897,6 +997,7 @@ begin
       Length(Part)) = Part);
 end;
 
+{ anywhere in S, like re.search }
 function Matches(const Pattern, S: string): Boolean;
 var
   M: TReMatch;
@@ -920,6 +1021,7 @@ begin
       if Regex then
         Result[R] := Matches(Part, C.Text[R])
       else
+        { Pos does not find an empty text, which every string contains }
         Result[R] := (Part = '') or (Pos(Part, C.Text[R]) > 0);
 end;
 
@@ -946,15 +1048,18 @@ function TryFormat(const S, Format: string; out Micros: Int64): Boolean;
 var
   D: TDateTimeRec;
 begin
+  { without a format the ISO form is meant }
   if Format = '' then
     Exit(TableTryParseDate(S, Micros));
   Micros := cTableMissing;
+  { the parser reports a mismatch by an exception }
   try
     D := DateTimeParse(S, Format);
   except
     on EDateTimeError do
       Exit(False);
   end;
+  { the columns have no time zone, and dropping it would change the moment }
   if D.HasTz then
     raise ETableError.Create('dates with a time zone are not supported');
   Micros := TableDateMicros(D.Date.Year, D.Date.Month, D.Date.Day) +
@@ -969,6 +1074,7 @@ var
   Micros: TTableIntData = nil;
   R: Integer;
 begin
+  { converted already }
   if TableColumnKindOf(T, ColName) = tckDate then
     Exit;
   C := TextColumn(T, ColName, ColName);
@@ -976,13 +1082,16 @@ begin
   for R := 0 to High(C.Text) do
   begin
     Micros[R] := cTableMissing;
+    { words such as NaN are missing, not wrong }
     if (not Present(C, R)) or IsMissingWord(C.Text[R], nil) then
       Continue;
+    { with Coerce a text that does not fit stays missing }
     if not TryFormat(C.Text[R], Format, Micros[R]) and not Coerce then
       raise ETableError.CreateFmt(
         'time data "%s" at position %d doesn''t match format "%s"',
         [C.Text[R], R, Format]);
   end;
+  { the same record becomes the date column }
   C.Kind := tckDate;
   C.Ints := Micros;
   C.Text := nil;
@@ -1002,6 +1111,7 @@ begin
     raise ETableError.CreateFmt('column ''%s'' is of kind %s, not date',
       [ColName, TableKindName(C.Kind)]);
   N := C;
+  { every field that is not set anew comes from the date column }
   N.Name := NewName;
   N.Kind := tckString;
   N.Ints := nil;
@@ -1012,6 +1122,7 @@ begin
     N.Null[R] := C.Ints[R] = cTableMissing;
     if N.Null[R] then
       Continue;
+    { through the ISO text into the record that DateTimeFormat takes }
     D := DateTimeFromIsoFormat(TableDateToText(C.Ints[R]));
     N.Text[R] := DateTimeFormat(D, Format);
   end;
@@ -1054,8 +1165,11 @@ begin
   Settings := DefaultFormatSettings;
   Settings.DecimalSeparator := '.';
   Plain := True;
+  { the text of an infinity stays as it is }
   for R := 0 to High(Texts) do
     if (Texts[R] <> '') and not (Pos('inf', Texts[R]) > 0) then
+      { from 1e15 on six decimals would show digits that a Double does not
+        have }
       Plain := Plain and (Abs(C.Data[R]) < 1.0e15);
   if not Plain then
     Exit;                          { the shortest exact form }
@@ -1067,16 +1181,21 @@ begin
       Continue;
     Whole[R] := FloatToStrF(C.Data[R], ffFixed, 18, 6, Settings);
     K := 6;
+    { take away zeros at the end, but not below what an earlier row needs. The
+      first decimal stays }
     while (K > Decimals) and
       (Whole[R][Length(Whole[R]) - 6 + K] = '0') do
       Dec(K);
     Decimals := K;
   end;
   for R := 0 to High(Texts) do
+    { untouched texts are missing cells and infinities; the others are cut to
+      the common number of decimals }
     if Texts[R] <> Whole[R] then
       Texts[R] := Copy(Whole[R], 1, Length(Whole[R]) - 6 + Decimals);
 end;
 
+{ by characters; wide letters are not taken into account }
 function Pad(const S: string; Width: Integer; Right: Boolean): string;
 var
   Fill: string;
@@ -1097,13 +1216,16 @@ var
   Numeric: Boolean;
   Name, S: string;
 begin
+  { room for one row above and one below the gap }
   if MaxRows < 2 then
     MaxRows := 2;
   Shown := T;
   Cut := -1;
+  { like pandas: the first and the last rows, with dots between them }
   if TableRowCount(T) > MaxRows then
   begin
     SetLength(Rows, MaxRows);
+    { the upper half gets the odd row }
     Cut := (MaxRows + 1) div 2;
     for R := 0 to MaxRows - 1 do
       if R < Cut then
@@ -1121,6 +1243,7 @@ begin
     Numeric := Shown.Columns[C].Kind in [tckFloat, tckInt];
     if Shown.Columns[C].Kind = tckFloat then
       FloatTexts(Shown.Columns[C], Texts);
+    { the column is as wide as its name or its longest cell }
     Width := CodePointCount(Name);
     for R := 0 to High(Texts) do
     begin
@@ -1129,6 +1252,7 @@ begin
       if CodePointCount(Texts[R]) > Width then
         Width := CodePointCount(Texts[R]);
     end;
+    { line 0 is the header }
     for R := 0 to High(Lines) do
     begin
       S := Name;
@@ -1136,6 +1260,7 @@ begin
         S := Texts[R - 1];
       if C > 0 then
         Lines[R] := Lines[R] + '  ';
+      { numbers to the right, everything else to the left }
       Lines[R] := Lines[R] + Pad(S, Width, Numeric);
     end;
   end;
@@ -1143,6 +1268,8 @@ begin
   for R := 0 to High(Lines) do
   begin
     Result := Result + TrimRight(Lines[R]) + #10;
+    { line R holds row R - 1, so the dots come behind the last row of the
+      upper half. Without a gap Cut is -1 }
     if R = Cut then
       Result := Result + '...' + #10;
   end;

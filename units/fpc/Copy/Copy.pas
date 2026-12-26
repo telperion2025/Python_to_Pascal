@@ -128,6 +128,7 @@ var
 begin
   Result := False;
   V := JsonNull;
+  { nil marks an empty array, which has no address to remember }
   if KeyPtr = nil then
     Exit;
   for I := 0 to High(FKeys) do
@@ -142,12 +143,14 @@ end;
 procedure TCopyMemo.Store(KeyPtr: Pointer;
   const Src, Val: TJsonValue);
 begin
+  { nil marks an empty array, which has no address to remember }
   if KeyPtr = nil then
     Exit;
   SetLength(FKeys, Length(FKeys) + 1);
   SetLength(FSrcs, Length(FSrcs) + 1);
   SetLength(FVals, Length(FVals) + 1);
   FKeys[High(FKeys)] := KeyPtr;
+  { keeping Src keeps its array alive, so the address is not used again }
   FSrcs[High(FSrcs)] := Src;
   FVals[High(FVals)] := Val;
 end;
@@ -158,6 +161,7 @@ begin
   if V.Kind = jkArray then
   begin
     if Length(V.Items) > 0 then
+      { the address of the first item stands for the identity of the array }
       Result := @V.Items[0];
   end
   else if V.Kind = jkObject then
@@ -173,6 +177,7 @@ begin
     jkArray:
       begin
         Result := V;
+        { a new array, but the items themselves are shared }
         Result.Items := System.Copy(V.Items);
       end;
     jkObject:
@@ -182,6 +187,7 @@ begin
         Result.Values := System.Copy(V.Values);
       end;
   else
+    { numbers, strings and the like have nothing that could be shared }
     Result := V;
   end;
 end;
@@ -197,6 +203,7 @@ begin
     jkArray:
       begin
         Ptr := ArrayIdentityPtr(V);
+        { met before: the same copy again, so that shared parts stay shared }
         if Memo.Lookup(Ptr, Found) then
           Exit(Found);
         Result := JsonArray([]);
@@ -206,6 +213,7 @@ begin
           Result.Items[High(Result.Items)] :=
             DeepCopyInternal(V.Items[I], Memo);
         end;
+        { a value can not contain itself, so storing at the end is enough }
         Memo.Store(Ptr, V, Result);
       end;
     jkObject:
@@ -237,6 +245,7 @@ var
 begin
   if Memo = nil then
   begin
+    { a memo of its own for this one call }
     Owned := TCopyMemo.Create;
     try
       Result := DeepCopyInternal(V, Owned);
@@ -281,6 +290,7 @@ end;
 
 procedure EnsureModule;
 begin
+  { loaded for the first time, or again after a reset of the model }
   if (CpMod = nil) or (CpGeneration <> PyObjectsGeneration) then
     PyModule('copy');
 end;
@@ -305,6 +315,7 @@ end;
 function BuiltinTypeName(X: TPyObj): string;
 begin
   if X.Kind = okInstance then
+    { an instance is never in the tables of names }
     Result := ''
   else if X.Kind = okClass then
     Result := 'type'
@@ -314,6 +325,7 @@ end;
 
 function ObjectAttr(const Name: string): TPyObj;
 begin
+  { Result already holds the attribute }
   if not NsFind(PyObjectClass.Dict, Name, Result) then
     raise ModelErr('no object.' + Name);
 end;
@@ -333,6 +345,7 @@ var
 begin
   if V.Kind = jkArray then
   begin
+    { a list; only tuples are looked into }
     if not IsPyTuple(V) then
       Exit(True);
     for I := 0 to High(V.Items) do
@@ -342,6 +355,7 @@ begin
   end;
   if V.Kind = jkObject then
   begin
+    { no mark at all means a plain dict }
     T := JGet(V, '_lit').StringValue;
     Exit((T = '') or (T = 'dict') or (T = 'set') or (T = 'bytearray'));
   end;
@@ -352,6 +366,7 @@ end;
   (copyreg.__newobj__) and getattr }
 function CallReduced(F: TPyObj; const Args: TPyObjArray): TPyObj;
 begin
+  { getattr is not run by the model, so it is done here }
   if (F.Kind = okBuiltin) and (F.Name = 'getattr') and
     (F.SelfObj = PyBuiltins) then
   begin
@@ -368,6 +383,7 @@ var
 begin
   Result := nil;
   if O.Kind = okTuple then
+    { a copy, as the caller may change the array }
     Exit(System.Copy(O.Items));
   if (O.Kind = okData) and (O.Value.Kind = jkArray) then
   begin
@@ -385,12 +401,15 @@ var
   Reductor: TPyObj;
 begin
   Reductor := CrDispatchGet(Cls);
+  { a function that was registered for the class goes first }
   if Reductor <> nil then
     Exit(PyCall(Reductor, TPyObjArray.Create(X), Default(TPyNamespace)));
   if MroLookup(Cls, '__reduce_ex__', Reductor) and
+    { the method of object is written in Pascal }
     (Reductor = ObjectAttr('__reduce_ex__')) then
     Result := CrObjectReduceEx(X, 4)
   else
+    { a method of the class itself, called with protocol 4 }
     Result := PyCall(PyGetAttr(X, '__reduce_ex__'),
       TPyObjArray.Create(PyData(JsonInt(4))), Default(TPyNamespace));
 end;
@@ -403,6 +422,7 @@ var
   I: Integer;
   SlotState, S: TPyObj;
 begin
+  { with a memo, everything is copied in depth }
   Deep := Memo <> nil;
   A := System.Copy(Args);
   if Deep then
@@ -410,17 +430,20 @@ begin
       A[I] := CpDeepCopy(A[I], Memo);
   Result := CallReduced(Func, A);
   if Deep then
+    { before the state is copied, as the state may refer to x }
     NsSet(Memo.Dict, IdKey(X), Result);
   if (State <> nil) and not IsNone(State) then
   begin
     if Deep then
       State := CpDeepCopy(State, Memo);
+    { the class knows itself how to take its state }
     if PyHasAttr(Result, '__setstate__') then
       PyCall(PyGetAttr(Result, '__setstate__'), TPyObjArray.Create(State),
         Default(TPyNamespace))
     else
     begin
       SlotState := nil;
+      { a pair holds the state of __dict__ and that of the slots }
       if (State.Kind = okTuple) and (Length(State.Items) = 2) then
       begin
         SlotState := State.Items[1];
@@ -464,12 +487,15 @@ var
   Items: TPyObjArray;
   I: Integer;
 begin
+  { a string is dealt with by the callers }
   if Rv.Kind <> okTuple then
     raise ModelErr('the model reconstructs from a tuple only');
   Items := Rv.Items;
   if Length(Items) < 2 then
+    { x and memo are always there, so two arguments can be missing }
     raise TypeErr(Format('_reconstruct() missing %d required positional ' +
       'argument%s', [4 - 2 - Length(Items), '']));
+  { missing parts of the reduction become nil }
   SetLength(Items, 5);
   for I := Length(Rv.Items) to 4 do
     Items[I] := nil;
@@ -486,10 +512,12 @@ begin
   Cls := PyTypeOf(X);
   { copier = _copy_dispatch.get(cls) }
   Name := BuiltinTypeName(X);
+  { a value that can not change is its own copy }
   if InNames(COPY_IMMUTABLE, Name) then
     Exit(X);
   if (X.Kind = okData) and InNames(['list', 'dict', 'set', 'bytearray'],
     Name) then
+    { a new object for the same value; values are copied when changed }
     Exit(PyData(X.Value));
   if X.Kind = okDict then
     Exit(PyDictOf(X.Dict));
@@ -499,6 +527,7 @@ begin
   if MroLookup(Cls, '__copy__', Copier) then
     Exit(PyCall(Copier, TPyObjArray.Create(X), Default(TPyNamespace)));
   Rv := Reduce(X, Cls);
+  { a string as reduction means: this very object }
   if IsStrObj(Rv) then
     Exit(X);
   Result := ReconstructRv(X, nil, Rv);
@@ -508,6 +537,7 @@ procedure KeepAlive(X, Memo: TPyObj);
 var
   L: TPyObj;
 begin
+  { the list under the id of the memo itself, as in Python }
   if NsFind(Memo.Dict, IdKey(Memo), L) and (L.Kind = okTuple) then
     AddObj(L.Items, X)
   else
@@ -519,11 +549,14 @@ var
   Y: TPyObjArray;
   I: Integer;
 begin
+  { copy all items first }
   Y := nil;
   for I := 0 to High(X.Items) do
     AddObj(Y, CpDeepCopy(X.Items[I], Memo));
+  { a copy of the tuple may have been made on the way }
   if NsFind(Memo.Dict, IdKey(X), Result) then
     Exit;
+  { a tuple whose items are all the same needs no copy }
   for I := 0 to High(X.Items) do
     if X.Items[I] <> Y[I] then
       Exit(PyTupleOf(Y));
@@ -535,6 +568,7 @@ var
   I: Integer;
 begin
   Result := NewObj(okDict);
+  { before the items, so that a dict may contain itself }
   NsSet(Memo.Dict, IdKey(X), Result);
   for I := 0 to High(X.Dict.Names) do
     NsSet(Result.Dict, X.Dict.Names[I], CpDeepCopy(X.Dict.Objs[I], Memo));
@@ -557,10 +591,12 @@ var
   Name: string;
 begin
   EnsureModule;
+  { the first call of all has no memo yet }
   if (Memo = nil) or IsNone(Memo) then
     Memo := NewObj(okDict)
   else if Memo.Kind <> okDict then
     raise ModelErr('the model keeps a memo in a dict of the model');
+  { copied before: the same copy again }
   if NsFind(Memo.Dict, IdKey(X), Result) then
     Exit;
   Cls := PyTypeOf(X);
@@ -576,6 +612,7 @@ begin
   end
   else if (X.Kind = okData) and (Name = 'tuple') then
   begin
+    { a tuple of values that can not change is its own copy }
     if HasMutable(X.Value) then
       Result := PyData(X.Value)
     else
@@ -602,15 +639,18 @@ begin
     else
     begin
       Rv := Reduce(X, Cls);
+      { a string as reduction means: this very object }
       if IsStrObj(Rv) then
         Result := X
       else
         Result := ReconstructRv(X, Memo, Rv);
     end;
   end;
+  { nothing to remember when the object is its own copy }
   if Result <> X then
   begin
     NsSet(Memo.Dict, IdKey(X), Result);
+    { x has to live as long as the memo, or its id might be used again }
     KeepAlive(X, Memo);
   end;
 end;
@@ -631,6 +671,7 @@ begin
   PyCheckArgs('deepcopy', Args, Kwargs, ['x', 'memo', '_nil'], 1, False);
   Memo := nil;
   if Length(Args) > 1 then
+    { the third argument is accepted and not used }
     Memo := Args[1];
   Result := CpDeepCopy(Args[0], Memo);
 end;
@@ -650,6 +691,7 @@ begin
     else
       A[I] := nil;
   Memo := A[1];
+  { None and a missing memo are the same }
   if IsNone(Memo) then
     Memo := nil;
   Result := CpReconstruct(A[0], Memo, A[2], ItemsOf(A[3]), A[4], A[5],
@@ -687,12 +729,14 @@ var
 begin
   if not NsFind(Owner.Dict, Name, F) then
     raise ModelErr(Format('no %s in %s', [Name, Owner.Name]));
+  { the Python body stays for its source; calls go to the Pascal function }
   F.Native := Func;
 end;
 
 procedure AfterLoad(M: TPyObj);
 begin
   CpMod := M;
+  { remembered, to notice a reset of the model }
   CpGeneration := PyObjectsGeneration;
   SetNative(M, 'copy', @Copy_);
   SetNative(M, 'deepcopy', @DeepCopy_);
@@ -703,6 +747,7 @@ begin
 end;
 
 initialization
+  { the source is loaded when the module is first used }
   PyRegisterModuleSource('copy', 'copy.py', COPY_SOURCE, @AfterLoad);
 
 end.

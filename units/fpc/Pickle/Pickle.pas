@@ -88,7 +88,10 @@ type
   TPickleKind = (pkNone, pkBool, pkInt, pkFloat, pkStr,
     pkBytes, pkByteArray, pkList, pkTuple, pkDict, pkSet,
     pkFrozenSet, pkDateTime, pkTimedelta, pkGlobal,
-    pkTZOffset);
+    pkTZOffset,
+    { an object of another class, made by the ReprLib unit for
+      reprlib and pprint; it cannot be pickled }
+    pkObject);
 
   TPickleValue = record
     Kind: TPickleKind;
@@ -212,6 +215,7 @@ end;
 
 procedure AppendU16LE(var Arr: TByteArray; V: UInt32);
 begin
+  { the low byte comes first }
   AppendByte(Arr, Byte(V and $FF));
   AppendByte(Arr, Byte((V shr 8) and $FF));
 end;
@@ -239,6 +243,7 @@ end;
 
 function FloatBitsOf(V: Double): UInt64;
 begin
+  { the same 64 bits, only seen as another type }
   Move(V, Result, SizeOf(Result));
 end;
 
@@ -249,6 +254,7 @@ end;
 
 function BlankPickle: TPickleValue;
 begin
+  { every field gets a value, as a record is not cleared by itself }
   Result.Kind := pkNone;
   Result.BoolValue := False;
   Result.IntValue := BigZero;
@@ -318,6 +324,7 @@ function PickleBytes(const Data: TByteArray): TPickleValue;
 begin
   Result := BlankPickle;
   Result.Kind := pkBytes;
+  { a copy, so later changes of Data do not count }
   Result.DataValue := Copy(Data);
 end;
 
@@ -376,6 +383,7 @@ end;
 
 function FloorDiv64(A, B: Int64): Int64;
 begin
+  { div cuts towards 0, Python rounds down }
   if A >= 0 then
     Result := A div B
   else
@@ -387,10 +395,12 @@ function NormalizeTimedeltaMicros(TotalMicros: Int64;
 var
   Rem: Int64;
 begin
+  { only the days can be negative }
   Days := FloorDiv64(TotalMicros, 86400000000);
   Rem := TotalMicros - Days * 86400000000;
   Seconds := Rem div 1000000;
   Micros := Rem - Seconds * 1000000;
+  { the range that Python allows }
   Result := (Days >= -999999999) and (Days <= 999999999);
 end;
 
@@ -400,6 +410,7 @@ var
   Total, D2, S2, U2: Int64;
   Approx: Extended;
 begin
+  { first a rough sum, which cannot overflow }
   { the value is held as Int64 microseconds (about +-106751 days);
     CPython's own range is +-999999999 days }
   Approx := Extended(Days) * 86400000000.0 + Extended(Seconds) * 1000000.0 +
@@ -436,6 +447,7 @@ procedure PickleDictSet(var V: TPickleValue;
 var
   I: Integer;
 begin
+  { a key that is there keeps its place }
   for I := 0 to High(V.Keys) do
     if PickleEqual(V.Keys[I], Key) then
     begin
@@ -475,6 +487,7 @@ begin
     Result := Result + Format('.%.6d', [V.DTMicro]);
   if V.DTHasTZ then
   begin
+    { the sign stands in front, so take the size without it }
     if V.DTOffsetMicros < 0 then
     begin
       SignC := '-';
@@ -485,6 +498,7 @@ begin
       SignC := '+';
       AbsOff := V.DTOffsetMicros;
     end;
+    { split into hours, minutes, seconds and the rest }
     OffH := AbsOff div 3600000000;
     AbsOff := AbsOff - OffH * 3600000000;
     OffM := AbsOff div 60000000;
@@ -493,6 +507,7 @@ begin
     OffUs := AbsOff - OffS * 1000000;
     Result := Result + SignC + Format('%.2d:%.2d',
       [OffH, OffM]);
+    { most zones have no seconds }
     if (OffS <> 0) or (OffUs <> 0) then
     begin
       Result := Result + Format(':%.2d', [OffS]);
@@ -520,10 +535,12 @@ begin
     pkBool: Result := A.BoolValue = B.BoolValue;
     pkInt: Result := BigEqual(A.IntValue, B.IntValue);
     pkFloat:
+      { here one NaN is equal to another, so a round trip can be tested }
       if MathX.IsNaN(A.FloatValue) and
         MathX.IsNaN(B.FloatValue) then
         Result := True
       else
+        { by the bits, so 0.0 and -0.0 differ }
         Result := FloatBitsEq(A.FloatValue, B.FloatValue);
     pkStr: Result := A.StringValue = B.StringValue;
     pkBytes, pkByteArray:
@@ -542,6 +559,7 @@ begin
         if not PickleEqual(A.Items[I], B.Items[I]) then
           Exit(False);
     end;
+    { the order does not count }
     pkSet, pkFrozenSet:
     begin
       if Length(A.Items) <> Length(B.Items) then
@@ -559,6 +577,7 @@ begin
           Exit(False);
       end;
     end;
+    { the order does not count, but both must match }
     pkDict:
     begin
       if Length(A.Keys) <> Length(B.Keys) then
@@ -586,6 +605,7 @@ begin
         (A.DTSecond = B.DTSecond) and
         (A.DTMicro = B.DTMicro) and
         (A.DTHasTZ = B.DTHasTZ) and
+        { an offset only counts if there is one }
         ((not A.DTHasTZ) or
          (A.DTOffsetMicros = B.DTOffsetMicros));
     pkTimedelta:
@@ -608,6 +628,7 @@ function EncodeLong(const V: TBigNum): TByteArray;
   var
     LimbIdx, Shift: Integer;
   begin
+    { a limb holds four bytes }
     LimbIdx := I div 4;
     Shift := (I mod 4) * 8;
     if LimbIdx >= Length(Mag.Limbs) then
@@ -620,6 +641,7 @@ var
   BitLen, NBytes, I: Integer;
   Carry, SumB: UInt32;
 begin
+  { 0 is written with no bytes at all }
   Result := nil;
   if BigIsZero(V) then
     Exit;
@@ -631,11 +653,13 @@ begin
     SetLength(Result, NBytes);
     for I := 0 to NBytes - 1 do
       Result[I] := MagByte(Mag, I);
+    { the highest bit would mean a negative number, so add a byte }
     if (Result[NBytes - 1] and $80) <> 0 then
       AppendByte(Result, 0);
   end
   else
   begin
+    { the two's complement: turn all bits, then add 1 }
     NBytes := (BitLen div 8) + 1;
     SetLength(Result, NBytes);
     for I := 0 to NBytes - 1 do
@@ -647,8 +671,10 @@ begin
       Result[I] := Byte(SumB and $FF);
       Carry := SumB shr 8;
       if Carry = 0 then
+        { no carry, so nothing more can change }
         Break;
     end;
+    { the highest byte says nothing new, so leave it out }
     if (NBytes > 1) and (Result[NBytes - 1] = $FF) and
       ((Result[NBytes - 2] and $80) <> 0) then
       SetLength(Result, NBytes - 1);
@@ -662,10 +688,13 @@ var
   Negative: Boolean;
 begin
   if Length(Data) = 0 then
+    { no bytes stand for 0 }
     Exit(BigZero);
+  { the highest bit is the sign }
   Negative := (Data[High(Data)] and $80) <> 0;
   if not Negative then
   begin
+    { from the highest byte down }
     Result := BigZero;
     for I := High(Data) downto 0 do
     begin
@@ -674,6 +703,7 @@ begin
     end;
     Exit;
   end;
+  { turn all bits and add 1 to get the size }
   Mag := BigZero;
   for I := High(Data) downto 0 do
   begin
@@ -693,6 +723,7 @@ function DecodeUtf8Cp(const S: string; P: Integer;
 var
   B0, B1, B2, B3: Integer;
 begin
+  { for bad bytes: go on by one, with the mark for errors }
   Len := 1;
   Result := $FFFD;
   if P > Length(S) then
@@ -703,6 +734,7 @@ begin
     Result := B0;
     Exit;
   end;
+  { two bytes }
   if (B0 >= $C0) and (B0 <= $DF) and (P + 1 <= Length(S)) then
   begin
     B1 := Ord(S[P + 1]);
@@ -713,6 +745,7 @@ begin
     end;
     Exit;
   end;
+  { three bytes }
   if (B0 >= $E0) and (B0 <= $EF) and (P + 2 <= Length(S)) then
   begin
     B1 := Ord(S[P + 1]);
@@ -725,6 +758,7 @@ begin
     end;
     Exit;
   end;
+  { four bytes }
   if (B0 >= $F0) and (B0 <= $F7) and (P + 3 <= Length(S)) then
   begin
     B1 := Ord(S[P + 1]);
@@ -779,6 +813,7 @@ begin
   begin
     CP := DecodeUtf8Cp(S, I, Len);
     Inc(I, Len);
+    { characters that would break the line or the escape itself }
     case CP of
       92: Result := Result + '\u005c';
       0: Result := Result + '\u0000';
@@ -786,6 +821,7 @@ begin
       13: Result := Result + '\u000d';
       26: Result := Result + '\u001a';
     else
+      { the caller stores it as one byte for each character }
       if CP < $100 then
         Result := Result + Char(CP)
       else if CP < $10000 then
@@ -820,6 +856,7 @@ begin
   begin
     CP := DecodeUtf8Cp(S, I, Len);
     Inc(I, Len);
+    { it does not fit, so find all that follow and do not fit either }
     if CP > 255 then
     begin
       StartIdx := Index;
@@ -864,6 +901,7 @@ end;
 { ---- pickler ---- }
 
 type
+  { which value has which number in the stream }
   TMemoEntry = record
     Key: string;
     Idx: Integer;
@@ -927,12 +965,14 @@ type
 constructor TPickler.Create(Protocol: Integer);
 begin
   inherited Create;
+  { a negative number asks for the highest protocol }
   if Protocol < 0 then
     Protocol := 5;
   if Protocol > 5 then
     raise EPickleValueError.Create(
       'pickle protocol must be <= 5');
   FProto := Protocol;
+  { protocol 0 is made of text, all others of bytes }
   FBin := Protocol >= 1;
   FOut := TMemoryStream.Create;
   FFrame := nil;
@@ -942,6 +982,7 @@ end;
 
 destructor TPickler.Destroy;
 begin
+  { only there if something went wrong }
   if FFrame <> nil then
     FFrame.Free;
   FOut.Free;
@@ -952,6 +993,7 @@ procedure TPickler.WriteData(const Data: TByteArray);
 begin
   if Length(Data) = 0 then
     Exit;
+  { with protocol 4 all goes through the current frame }
   if FFrame <> nil then
     FFrame.Write(Data[0], Length(Data))
   else
@@ -979,6 +1021,7 @@ var
 begin
   if FFrame = nil then
     Exit;
+  { about 64 KB for one frame }
   if (FFrame.Position >= 65536) or Force then
   begin
     SetLength(Data, FFrame.Position);
@@ -987,15 +1030,18 @@ begin
       FFrame.Position := 0;
       FFrame.Read(Data[0], Length(Data));
     end;
+    { a very short frame would not pay for its head }
     if Length(Data) >= 4 then
     begin
       Header := nil;
+      { FRAME }
       AppendByte(Header, Byte($95));
       AppendU64LE(Header, UInt64(Length(Data)));
       FOut.Write(Header[0], Length(Header));
     end;
     if Length(Data) > 0 then
       FOut.Write(Data[0], Length(Data));
+    { begin the next one }
     FFrame.Free;
     FFrame := TMemoryStream.Create;
   end;
@@ -1019,6 +1065,7 @@ end;
 procedure TPickler.WriteLargeBytes(const Header,
   Payload: TByteArray);
 begin
+  { a frame ends first, as large data stands outside of frames }
   if FFrame <> nil then
     CommitFrame(True);
   if Length(Header) > 0 then
@@ -1031,16 +1078,19 @@ function TPickler.PutOpcode(Idx: Integer): TByteArray;
 begin
   Result := nil;
   if FProto >= 4 then
+    { MEMOIZE counts by itself, so it needs no number }
     AppendByte(Result, Byte($94))
   else if FBin then
   begin
     if Idx < 256 then
     begin
+      { BINPUT, with a number of one byte }
       AppendByte(Result, Byte($71));
       AppendU8(Result, UInt32(Idx));
     end
     else
     begin
+      { LONG_BINPUT, with four bytes }
       AppendByte(Result, Byte($72));
       AppendU32LE(Result, UInt32(Idx));
     end;
@@ -1056,11 +1106,13 @@ begin
   begin
     if Idx < 256 then
     begin
+      { BINGET, with a number of one byte }
       AppendByte(Result, Byte($68));
       AppendU8(Result, UInt32(Idx));
     end
     else
     begin
+      { LONG_BINGET, with four bytes }
       AppendByte(Result, Byte($6A));
       AppendU32LE(Result, UInt32(Idx));
     end;
@@ -1073,6 +1125,7 @@ procedure TPickler.MemoizeKey(const Key: string);
 var
   Idx: Integer;
 begin
+  { the numbers just count up }
   Idx := FMemoCount;
   Inc(FMemoCount);
   SetLength(FMemo, Length(FMemo) + 1);
@@ -1102,6 +1155,7 @@ begin
   Result := True;
   Key := '';
   case V.Kind of
+    { a letter for the kind, so two kinds never have the same key }
     pkStr:
       Key := 'S' + IntToStr(Length(V.StringValue)) + ':' +
         V.StringValue;
@@ -1147,6 +1201,7 @@ begin
     pkStr, pkBytes, pkGlobal:
       Result := True;
     pkTZOffset:
+      { a zone without an offset is always the same object }
       Result := V.DTOffsetMicros = 0;
   else
     Result := False;
@@ -1156,6 +1211,7 @@ end;
 function TPickler.MemoKeyFor(const V: TPickleValue): string;
 begin
   if not (SharesByValue(V) and ScalarMemoKey(V, Result)) then
+    { a key that nothing else can have }
     Result := 'F' + IntToStr(FMemoCount);
 end;
 
@@ -1166,12 +1222,14 @@ var
   N: Integer;
 begin
   MagVal := 0;
+  { Int64 is enough for all of the short forms }
   if BigBitLength(V) <= 32 then
     MagVal := BigToInt64(BigAbs(V));
   if FBin then
   begin
     if not V.Negative then
     begin
+      { one byte: BININT1 }
       if (BigBitLength(V) <= 32) and (MagVal <= $FF) then
       begin
         Enc := nil;
@@ -1180,6 +1238,7 @@ begin
         WriteData(Enc);
         Exit;
       end;
+      { two bytes: BININT2 }
       if (BigBitLength(V) <= 32) and (MagVal <= $FFFF) then
       begin
         Enc := nil;
@@ -1188,6 +1247,7 @@ begin
         WriteData(Enc);
         Exit;
       end;
+      { four bytes: BININT }
       if (BigBitLength(V) <= 32) and
         (MagVal <= 2147483647) then
       begin
@@ -1198,6 +1258,7 @@ begin
         Exit;
       end;
     end
+    { there is only one short form for negative numbers }
     else if (BigBitLength(V) <= 32) and
       (MagVal <= 2147483648) then
     begin
@@ -1212,6 +1273,7 @@ begin
   begin
     Enc := EncodeLong(V);
     N := Length(Enc);
+    { up to 255 bytes: LONG1 }
     if N < 256 then
     begin
       WriteByte(Byte($8A));
@@ -1221,6 +1283,7 @@ begin
     else
     begin
       Enc := nil;
+      { any size: LONG4 }
       AppendByte(Enc, Byte($8B));
       AppendI32LE(Enc, Int32(N));
       AppendBytesLocal(Enc, EncodeLong(V));
@@ -1228,6 +1291,7 @@ begin
     end;
     Exit;
   end;
+  { protocols 0 and 1 write the number as text }
   Small := 0;
   if BigBitLength(V) <= 32 then
   begin
@@ -1241,6 +1305,7 @@ begin
       Exit;
     end;
   end;
+  { the L at the end marks a long, as in Python 2 }
   WriteText('L' + BigToString(V) + 'L' + #10);
 end;
 
@@ -1254,6 +1319,7 @@ begin
   begin
     Bits := FloatBitsOf(V);
     Enc := nil;
+    { BINFLOAT, here with the high byte first }
     AppendByte(Enc, Byte($47));
     for I := 7 downto 0 do
       AppendByte(Enc, Byte((Bits shr (I * 8)) and $FF));
@@ -1271,6 +1337,7 @@ begin
   Encoded := TextBytes(V.StringValue);
   if FBin then
   begin
+    { a short text needs only one byte for its length }
     if (Length(Encoded) <= $FF) and (FProto >= 4) then
     begin
       Header := nil;
@@ -1279,8 +1346,10 @@ begin
       WriteData(Header);
       WriteData(Encoded);
     end
+    { so large that it stands outside of the frame }
     else if Length(Encoded) >= 65536 then
     begin
+      { BINUNICODE }
       Header := nil;
       AppendByte(Header, Byte($58));
       AppendU32LE(Header, UInt32(Length(Encoded)));
@@ -1297,6 +1366,7 @@ begin
   end
   else
   begin
+    { UNICODE, up to the end of the line }
     WriteByte(Byte($56));
     WriteText(Proto0EscapeStr(V.StringValue));
     WriteByte(10);
@@ -1309,6 +1379,7 @@ var
   Header: TByteArray;
   Arg1, Arg2, Args: TPickleValue;
 begin
+  { no code for bytes yet: write a call that makes them }
   if FProto < 3 then
   begin
     if Length(V.DataValue) = 0 then
@@ -1330,6 +1401,7 @@ begin
     end;
     Exit;
   end;
+  { SHORT_BINBYTES }
   if Length(V.DataValue) <= $FF then
   begin
     Header := nil;
@@ -1338,6 +1410,7 @@ begin
     WriteData(Header);
     WriteData(V.DataValue);
   end
+  { BINBYTES, outside of the frame }
   else if Length(V.DataValue) >= 65536 then
   begin
     Header := nil;
@@ -1361,6 +1434,7 @@ var
   Header: TByteArray;
   Args, Inner: TPickleValue;
 begin
+  { no code for it yet: write a call that makes it }
   if FProto < 5 then
   begin
     Args := PickleTuple;
@@ -1375,6 +1449,7 @@ begin
     Exit;
   end;
   Header := nil;
+  { BYTEARRAY8 }
   AppendByte(Header, Byte($96));
   AppendU64LE(Header, UInt64(Length(V.DataValue)));
   if Length(V.DataValue) >= 65536 then
@@ -1392,26 +1467,32 @@ var
   I: Integer;
   Key: string;
 begin
+  { the empty tuple is not remembered }
   if Length(V.Items) = 0 then
   begin
     if FBin then
+      { EMPTY_TUPLE }
       WriteByte(Byte($29))
     else
     begin
+      { MARK and TUPLE }
       WriteByte(Byte($28));
       WriteByte(Byte($74));
     end;
     Exit;
   end;
+  { these have codes of their own, without a mark }
   if (Length(V.Items) <= 3) and (FProto >= 2) then
   begin
     for I := 0 to High(V.Items) do
       SaveValue(V.Items[I]);
+    { TUPLE1, TUPLE2 or TUPLE3 }
     WriteByte(Byte($84 + Length(V.Items)));
     Key := 'C' + IntToStr(FMemoCount);
     MemoizeKey(Key);
     Exit;
   end;
+  { MARK, then the items, then TUPLE }
   WriteByte(Byte($28));
   for I := 0 to High(V.Items) do
     SaveValue(V.Items[I]);
@@ -1432,6 +1513,7 @@ begin
     for I := 0 to Count - 1 do
     begin
       SaveValue(Items[I]);
+      { APPEND for each single item }
       WriteByte(Byte($61));
     end;
     Exit;
@@ -1447,12 +1529,14 @@ begin
   end;
   I := 0;
   repeat
+    { at most 1000 items at a time }
     BatchEnd := I + 1000;
     if BatchEnd > Count then
       BatchEnd := Count;
     WriteByte(Byte($28));
     for J := I to BatchEnd - 1 do
       SaveValue(Items[J]);
+    { APPENDS }
     WriteByte(Byte($65));
     I := BatchEnd;
   until I >= Count;
@@ -1463,12 +1547,15 @@ var
   Key: string;
 begin
   if FBin then
+    { EMPTY_LIST }
     WriteByte(Byte($5D))
   else
   begin
+    { MARK and LIST }
     WriteByte(Byte($28));
     WriteByte(Byte($6C));
   end;
+  { before the items, as Python numbers it first }
   Key := 'C' + IntToStr(FMemoCount);
   MemoizeKey(Key);
   BatchAppends(V.Items, Length(V.Items));
@@ -1486,6 +1573,7 @@ begin
     begin
       SaveValue(V.Keys[I]);
       SaveValue(V.DictValues[I]);
+      { SETITEM for each single pair }
       WriteByte(Byte($73));
     end;
     Exit;
@@ -1512,6 +1600,7 @@ begin
       SaveValue(V.Keys[J]);
       SaveValue(V.DictValues[J]);
     end;
+    { SETITEMS }
     WriteByte(Byte($75));
     I := BatchEnd;
   until N < 1000;
@@ -1522,9 +1611,11 @@ var
   Key: string;
 begin
   if FBin then
+    { EMPTY_DICT }
     WriteByte(Byte($7D))
   else
   begin
+    { MARK and DICT }
     WriteByte(Byte($28));
     WriteByte(Byte($64));
   end;
@@ -1540,6 +1631,7 @@ var
   Key: string;
   ListArg, Args: TPickleValue;
 begin
+  { no code for sets yet: write a call with a list }
   if FProto < 4 then
   begin
     ListArg := PickleList;
@@ -1554,14 +1646,17 @@ begin
   end;
   if Frozen then
   begin
+    { a frozen set cannot grow, so all its items come first }
     WriteByte(Byte($28));
     for I := 0 to High(V.Items) do
       SaveValue(V.Items[I]);
+    { FROZENSET }
     WriteByte(Byte($91));
     Key := 'C' + IntToStr(FMemoCount);
     MemoizeKey(Key);
     Exit;
   end;
+  { EMPTY_SET }
   WriteByte(Byte($8F));
   Key := 'C' + IntToStr(FMemoCount);
   MemoizeKey(Key);
@@ -1578,6 +1673,7 @@ begin
     WriteByte(Byte($28));
     for J := I to BatchEnd - 1 do
       SaveValue(V.Items[J]);
+    { ADDITEMS }
     WriteByte(Byte($90));
     I := BatchEnd;
   until N < 1000;
@@ -1603,6 +1699,7 @@ var
   Header: TByteArray;
 begin
   Key := 'G' + ModuleName + '.' + Name;
+  { written before, so only point to it }
   if MemoLookup(Key, Idx) then
   begin
     WriteData(GetOpcode(Idx));
@@ -1658,6 +1755,7 @@ begin
       WriteData(Encoded);
       MemoizeKey(NameKey);
     end;
+    { STACK_GLOBAL takes both names from the stack }
     WriteByte(Byte($93));
   end
   else
@@ -1675,7 +1773,9 @@ begin
           'can''t pickle global identifier ''%s'' using ' +
           'pickle protocol %d', [Name, FProto]));
     end;
+    { GLOBAL, with both names as lines }
     WriteByte(Byte($63));
+    { the name of this module in Python 2 }
     if (ModuleName = 'builtins') and (FProto < 3) then
       WriteText('__builtin__' + #10 + Name + #10)
     else
@@ -1690,6 +1790,7 @@ procedure TPickler.SaveReduceGlobal(const ModuleName,
 begin
   SaveGlobalFunc(ModuleName, Name);
   SaveValue(Args);
+  { REDUCE calls the function with its arguments }
   WriteByte(Byte($52));
   if ResultMemoKey <> '' then
     MemoizeKey(ResultMemoKey)
@@ -1701,6 +1802,7 @@ function TPickler.DateTimeState(
   const V: TPickleValue): TByteArray;
 begin
   Result := nil;
+  { the high byte comes first in all parts }
   AppendByte(Result, Byte((V.DTYear shr 8) and $FF));
   AppendByte(Result, Byte(V.DTYear and $FF));
   AppendByte(Result, Byte(V.DTMonth));
@@ -1771,9 +1873,11 @@ var
   Key: string;
   Idx: Integer;
 begin
+  { between two values is the place to end a frame }
   CommitFrame(False);
   if SharesByValue(V) and ScalarMemoKey(V, Key) then
   begin
+    { the same object again, so only point to it }
     if MemoLookup(Key, Idx) then
     begin
       WriteData(GetOpcode(Idx));
@@ -1781,16 +1885,20 @@ begin
     end;
   end;
   case V.Kind of
+    { NONE }
     pkNone: WriteByte(Byte($4E));
     pkBool:
       if FProto >= 2 then
       begin
         if V.BoolValue then
+          { NEWTRUE }
           WriteByte(Byte($88))
         else
+          { NEWFALSE }
           WriteByte(Byte($89));
       end
       else if V.BoolValue then
+        { written like the number 1, but with a 0 in front }
         WriteText('I01' + #10)
       else
         WriteText('I00' + #10);
@@ -1818,12 +1926,14 @@ begin
   Result := nil;
   if FProto >= 2 then
   begin
+    { PROTO, with the number of the protocol }
     WriteByte(Byte($80));
     WriteByte(Byte(FProto));
   end;
   if FProto >= 4 then
     StartFraming;
   SaveValue(V);
+  { STOP }
   WriteByte(Byte($2E));
   if FProto >= 4 then
     EndFraming;
@@ -1871,6 +1981,7 @@ begin
     pkDateTime: Result := 'datetime.datetime';
     pkTimedelta: Result := 'datetime.timedelta';
     pkTZOffset: Result := 'datetime.timezone';
+    pkObject: Result := V.GlobalName;
   else
     Result := 'type';
   end;
@@ -1928,6 +2039,7 @@ procedure CheckHashable(const V: TPickleValue);
 var
   N: string;
 begin
+  { also looks into tuples }
   if FindUnhashable(V, N) then
     raise EPickleTypeError.Create(Format(
       'unhashable type: ''%s''', [N]));
@@ -1952,6 +2064,7 @@ begin
   else if C in ['A'..'Z'] then
     Result := Ord(C) - Ord('A') + 10
   else
+    { larger than any digit }
     Result := 37;
 end;
 
@@ -1993,6 +2106,7 @@ var
   Q: Char;
   I, CP, Len: Integer;
 begin
+  { as Python picks them }
   if (Pos('''', S) > 0) and (Pos('"', S) = 0) then
     Q := '"'
   else
@@ -2002,6 +2116,7 @@ begin
   while I <= Length(S) do
   begin
     CP := DecodeUtf8Cp(S, I, Len);
+    { a byte that is no UTF-8 }
     if (Len = 1) and (Ord(S[I]) >= $80) then
       Result := Result + '\x' + HexLower(Ord(S[I]), 2)
     else if CP = Ord('\') then
@@ -2048,6 +2163,7 @@ begin
         'ordinal not in range(128)');
 end;
 
+{ of the form 10xxxxxx }
 function IsContByte(B: Integer): Boolean;
 begin
   Result := (B and $C0) = $80;
@@ -2077,9 +2193,11 @@ begin
       Inc(I);
       Continue;
     end;
+    { 0 for no error, 1 start byte, 5 end of data, 2 to 4 the bad byte }
     Kind := 0;
     if Ch < $E0 then
     begin
+      { only a following byte, or a form that is too long }
       if Ch < $C2 then
         Kind := 1
       else if N - I < 2 then
@@ -2102,6 +2220,7 @@ begin
         begin
           Ch2 := Data[I + 1];
           if (not IsContByte(Ch2)) or
+            { a form that is too long, or half of a pair }
             ((Ch2 < $A0) and (Ch = $E0)) or
             ((Ch2 >= $A0) and (Ch = $ED)) then
             Kind := 2
@@ -2118,6 +2237,7 @@ begin
         else if (Ch = $E0) and (Ch2 < $A0) then
           Kind := 2
         else if (Ch = $ED) and (Ch2 >= $A0) then
+          { half of a surrogate pair }
           Kind := 2
         else if not IsContByte(Ch3) then
           Kind := 3;
@@ -2128,6 +2248,7 @@ begin
         end;
       end;
     end
+    { four bytes }
     else if Ch < $F5 then
     begin
       if N - I < 4 then
@@ -2138,6 +2259,7 @@ begin
         begin
           Ch2 := Data[I + 1];
           if (not IsContByte(Ch2)) or
+            { a form that is too long, or above U+10FFFF }
             ((Ch2 < $90) and (Ch = $F0)) or
             ((Ch2 >= $90) and (Ch = $F4)) then
             Kind := 2
@@ -2172,6 +2294,7 @@ begin
       end;
     end
     else
+      { no character starts with these }
       Kind := 1;
     case Kind of
       1:
@@ -2182,14 +2305,17 @@ begin
       5:
       begin
         Msg := 'unexpected end of data';
+        { all that is left belongs to the error }
         EndPos := N;
       end;
     else
       begin
         Msg := 'invalid continuation byte';
+        { the bytes before the bad one belong to the error }
         EndPos := I + Kind - 1;
       end;
     end;
+    { one half of a pair, which the caller may allow }
     if SurrogatePass and (I + 3 <= N) and
       ((Data[I] and $F0) = $E0) and IsContByte(Data[I + 1]) and
       IsContByte(Data[I + 2]) then
@@ -2228,6 +2354,7 @@ begin
   From := 0;
   while Utf8NextError(Data, From, False, StartPos, EndPos, Msg) do
   begin
+    { the mark U+FFFD in place of the bad bytes }
     Result := Result + Copy(S, From + 1, StartPos - From) +
       #$EF#$BF#$BD;
     From := EndPos;
@@ -2252,6 +2379,7 @@ begin
   begin
     C := Data[I];
     Inc(I);
+    { a normal character, or a backslash at the end }
     if (C <> Ord('\')) or (I >= N) then
     begin
       Result := Result + EncodeCpUtf8(C);
@@ -2272,6 +2400,7 @@ begin
     end
     else
     begin
+      { no escape: both characters stay }
       Result := Result + '\' + EncodeCpUtf8(C);
       Continue;
     end;
@@ -2279,6 +2408,7 @@ begin
     while Count > 0 do
     begin
       if I >= N then
+        { the text ends too early }
         RaiseDecodeError('rawunicodeescape', Data, StartPos, I, Msg);
       D := PyDigitValue(Char(Data[I]));
       if D >= 16 then
@@ -2316,6 +2446,7 @@ begin
     C := Data[I];
     Inc(I);
     case Chr(C) of
+      { a backslash at the end of a line joins two lines }
       #10: ;
       '\': AppendByte(Result, Ord('\'));
       '''': AppendByte(Result, Ord(''''));
@@ -2327,6 +2458,7 @@ begin
       'r': AppendByte(Result, 13);
       'v': AppendByte(Result, 11);
       'a': AppendByte(Result, 7);
+      { up to three octal digits }
       '0'..'7':
       begin
         C := C - Ord('0');
@@ -2341,10 +2473,12 @@ begin
             Inc(I);
           end;
         end;
+        { above 255 only the low byte stays }
         AppendByte(Result, Byte(C and $FF));
       end;
       'x':
       begin
+        { needs two digits }
         if I + 1 < N then
         begin
           D1 := PyDigitValue(Char(Data[I]));
@@ -2361,6 +2495,7 @@ begin
       end;
     else
       begin
+        { not known, so the backslash stays }
         AppendByte(Result, Ord('\'));
         Dec(I);
       end;
@@ -2381,6 +2516,7 @@ var
   begin
     if (I >= 1) and (I <= Length(S)) then
       Result := S[I]
+    { a zero ends the text, as in C }
     else
       Result := #0;
   end;
@@ -2390,6 +2526,7 @@ begin
   P := 1;
   Neg := False;
   ErrIfNonzero := False;
+  { blanks in front are fine }
   while (Ch(P) <> #0) and PyIsSpace(Ch(P)) do
     Inc(P);
   if Ch(P) = '+' then
@@ -2399,6 +2536,7 @@ begin
     Inc(P);
     Neg := True;
   end;
+  { base 0 means: look at the start of the number }
   if Base = 0 then
   begin
     if Ch(P) <> '0' then
@@ -2411,10 +2549,12 @@ begin
       Base := 2
     else
     begin
+      { a number that starts with 0 must be 0 }
       ErrIfNonzero := True;
       Base := 10;
     end;
   end;
+  { skip the start that names the base }
   if (Ch(P) = '0') and (((Base = 16) and (Ch(P + 1) in ['x', 'X'])) or
     ((Base = 8) and (Ch(P + 1) in ['o', 'O'])) or
     ((Base = 2) and (Ch(P + 1) in ['b', 'B']))) then
@@ -2435,6 +2575,7 @@ begin
     begin
       if Ch(P) = '_' then
       begin
+        { only one line at a time, between two digits }
         if Prev = '_' then
         begin
           Bad := True;
@@ -2448,10 +2589,12 @@ begin
     end;
     if not Bad then
     begin
+      { a line at the end, or no digit at all }
       if (Prev = '_') or (P = Start) then
         Bad := True
       else
       begin
+        { blanks at the end are fine, nothing else }
         while (Ch(P) <> #0) and PyIsSpace(Ch(P)) do
           Inc(P);
         if Ch(P) <> #0 then
@@ -2464,6 +2607,7 @@ begin
     Result := BigFromStringBase(Clean, Base);
     if ErrIfNonzero then
     begin
+      { the error names the base that was asked for }
       Base := 0;
       if not BigIsZero(Result) then
         Bad := True;
@@ -2495,6 +2639,7 @@ begin
   Result := 0;
   Overflow := False;
   P := 1;
+  { blanks in front are fine }
   while (P <= Length(S)) and PyIsSpace(S[P]) do
     Inc(P);
   Neg := False;
@@ -2504,6 +2649,7 @@ begin
     Inc(P);
   end;
   Base := 10;
+  { the start tells the base, as in C }
   if (P <= Length(S)) and (S[P] = '0') then
   begin
     if (P + 2 <= Length(S)) and (S[P + 1] in ['x', 'X']) and
@@ -2513,11 +2659,13 @@ begin
       Inc(P, 2);
     end
     else
+      { the zero itself is a digit of the number }
       Base := 8;
   end;
   Start := P;
   Acc := 0;
   if Neg then
+    { one more on the negative side }
     Lim := UInt64(High(Int64)) + 1
   else
     Lim := UInt64(High(Int64));
@@ -2526,23 +2674,28 @@ begin
     D := PyDigitValue(S[P]);
     if not Overflow then
     begin
+      { look before the next digit is added }
       if Acc > (Lim - UInt64(D)) div UInt64(Base) then
         Overflow := True
       else
         Acc := Acc * UInt64(Base) + UInt64(D);
     end;
+    { read on, so the end is known }
     Inc(P);
   end;
+  { no digit at all }
   if P = Start then
   begin
     EndPos := 1;
     Exit;
   end;
   EndPos := P;
+  { the caller looks at Overflow }
   if Overflow then
     Exit;
   if Neg then
   begin
+    { it has no positive partner }
     if Acc = UInt64(High(Int64)) + 1 then
       Result := Low(Int64)
     else
@@ -2592,6 +2745,7 @@ begin
       Inc(P);
     FracEnd := P;
   end;
+  { no digits before or after the point }
   if (IntEnd = IntStart) and (FracEnd = FracStart) then
   begin
     { not a number: try inf/nan }
@@ -2605,6 +2759,7 @@ begin
     if CaseMatch(S, P, 'inf') then
     begin
       Inc(P, 3);
+      { the long form of the same word }
       if CaseMatch(S, P, 'inity') then
         Inc(P, 5);
       EndPos := P;
@@ -2616,6 +2771,7 @@ begin
     if CaseMatch(S, P, 'nan') then
     begin
       EndPos := P + 3;
+      { the sign is only seen in the highest bit }
       if Neg then
         Bits := QWord($FFF8000000000000)
       else
@@ -2630,6 +2786,7 @@ begin
   ExpPart := '';
   if (P <= Length(S)) and (S[P] in ['e', 'E']) then
   begin
+    { an e without digits does not belong to the number }
     Q := P + 1;
     if (Q <= Length(S)) and (S[Q] in ['+', '-']) then
       Inc(Q);
@@ -2643,8 +2800,10 @@ begin
   end;
   EndPos := P;
   IntPart := Copy(S, IntStart, IntEnd - IntStart);
+  { Json does not want zeros in front }
   while (Length(IntPart) > 1) and (IntPart[1] = '0') do
     Delete(IntPart, 1, 1);
+  { .5 is allowed here, but not in Json }
   if IntPart = '' then
     IntPart := '0';
   FracPart := Copy(S, FracStart, FracEnd - FracStart);
@@ -2657,6 +2816,7 @@ begin
   Overflowed := False;
   try
     Result := JsonParse(Num).NumberValue;
+    { all bits of the exponent and no fraction: infinity }
     if (FloatBitsOf(Result) and QWord($7FFFFFFFFFFFFFFF)) =
       QWord($7FF0000000000000) then
       Overflowed := True;
@@ -2678,6 +2838,7 @@ const
 { ---- unpickler ---- }
 
 type
+  { carries the result out of the loop }
   EPickleStop = class(Exception)
   private
     FValue: TPickleValue;
@@ -2707,10 +2868,12 @@ type
     FStackIds: TIdArray;
     FMeta: TMetaArray;
     FMetaIds: TMetaIdArray;
+    { number, value and node of each remembered value }
     FMemoKeys: array of Int64;
     FMemoVals: TStackArray;
     FMemoNodeIds: TIdArray;
     FNextId: Int64;
+    { True for a container that was fetched a second time }
     FAliased: array of Boolean;
     function ReadRaw(N: Int64): TByteArray;
     function ReadByte: Integer;
@@ -2766,6 +2929,7 @@ end;
 function TUnpickler.ReadRaw(N: Int64): TByteArray;
 begin
   Result := nil;
+  { first the size, so no memory is taken for nothing }
   if N > Int64(Length(FData)) - FPos then
   begin
     if FPos > High(Int64) - N then
@@ -2794,6 +2958,7 @@ var
 begin
   B := ReadRaw(N);
   Result := 0;
+  { the low byte comes first in the data }
   for I := N - 1 downto 0 do
     Result := (Result shl 8) or B[I];
 end;
@@ -2808,6 +2973,7 @@ begin
   I := FPos;
   while (I < Length(FData)) and (FData[I] <> 10) do
     Inc(I);
+  { the line has no end }
   if I >= Length(FData) then
     raise EUnpicklingError.Create('pickle data was truncated');
   SetLength(Result, Integer(I - FPos + 1));
@@ -2819,6 +2985,7 @@ end;
   current MARK (CPython's fence), FMeta the saved levels. }
 procedure TUnpickler.Underflow;
 begin
+  { there are values, but only below the mark }
   if Length(FMeta) > 0 then
     raise EUnpicklingError.Create('unexpected MARK found')
   else
@@ -2842,8 +3009,10 @@ end;
 
 procedure TUnpickler.MarkAliased(NodeId: Int64; Kind: TPickleKind);
 begin
+  { only a container can change later }
   if (NodeId <= 0) or not IsMutableKind(Kind) then
     Exit;
+  { make room for some more at once }
   if NodeId >= Length(FAliased) then
     SetLength(FAliased, NodeId + 16);
   FAliased[NodeId] := True;
@@ -2856,6 +3025,7 @@ procedure TUnpickler.CheckNotAliased(StackIndex: Integer);
 var
   NodeId: Int64;
 begin
+  { 0 means that it was never a container of its own }
   NodeId := FStackIds[StackIndex];
   if (NodeId > 0) and (NodeId < Length(FAliased)) and
     FAliased[NodeId] then
@@ -2872,6 +3042,7 @@ begin
   NodeId := FStackIds[StackIndex];
   if NodeId = 0 then
     Exit;
+  { the memo holds copies, so bring them up to date }
   for I := 0 to High(FMemoNodeIds) do
     if FMemoNodeIds[I] = NodeId then
       FMemoVals[I] := FStack[StackIndex];
@@ -2892,7 +3063,9 @@ function TUnpickler.Marker: TStackArray;
 begin
   if Length(FMeta) = 0 then
     raise EUnpicklingError.Create('could not find MARK');
+  { what stands above the mark }
   Result := FStack;
+  { back to what was there before }
   FStack := FMeta[High(FMeta)];
   FStackIds := FMetaIds[High(FMetaIds)];
   SetLength(FMeta, Length(FMeta) - 1);
@@ -2904,6 +3077,7 @@ procedure TUnpickler.MemoPut(Idx: Int64;
 var
   I: Integer;
 begin
+  { the same number again: the new value counts }
   for I := 0 to High(FMemoKeys) do
     if FMemoKeys[I] = Idx then
     begin
@@ -2942,6 +3116,7 @@ var
   NodeId: Int64;
 begin
   V := MemoGetWithId(Idx, NodeId);
+  { from now on it must not change any more }
   MarkAliased(NodeId, V.Kind);
   Push(V, NodeId);
 end;
@@ -2960,6 +3135,7 @@ function ByteValueOf(const V: TPickleValue): Byte;
 var
   I64: Int64;
 begin
+  { True and False count as 1 and 0 }
   if V.Kind = pkBool then
     Exit(Ord(V.BoolValue));
   if V.Kind <> pkInt then
@@ -3001,6 +3177,7 @@ begin
       '''%s'' object has no attribute ''append''',
       [PickleTypeName(FStack[Slot])]));
   end;
+  { a copy can be in the memo }
   SyncMemoForSlot(Slot);
 end;
 
@@ -3011,6 +3188,7 @@ var
 begin
   Result := False;
   Idx := 0;
+  { True and False count as 1 and 0 }
   if K.Kind = pkBool then
     I64 := Ord(K.BoolValue)
   else if K.Kind = pkInt then
@@ -3023,6 +3201,7 @@ begin
     raise EPickleTypeError.Create(Format(
       '%s indices must be integers or slices, not %s',
       [Container, PickleTypeName(K)]));
+  { count from the end }
   if I64 < 0 then
     I64 := I64 + Len;
   if (I64 < 0) or (I64 >= Len) then
@@ -3039,6 +3218,7 @@ var
 begin
   Slot := High(FStack);
   I := 0;
+  { key and value stand side by side }
   while I + 1 <= High(Items) do
   begin
     case FStack[Slot].Kind of
@@ -3089,6 +3269,7 @@ begin
     raise EPickleAttributeError.Create(Format(
       '''%s'' object has no attribute ''add''',
       [PickleTypeName(FStack[Slot])]));
+  { look at all of them before the first is added }
   for I := 0 to High(Items) do
     CheckHashable(Items[I]);
   CheckNotAliased(Slot);
@@ -3109,6 +3290,7 @@ var
   Line, Data: TByteArray;
 begin
   Line := ReadLineRaw;
+  { only the line end }
   if Length(Line) < 2 then
     raise EUnpicklingError.Create('pickle data was truncated');
   Data := Copy(Line, 0, Length(Line) - 1);
@@ -3124,9 +3306,11 @@ function TUnpickler.DecodeDateState(const Data: TByteArray;
 begin
   Result := False;
   V := BlankPickle;
+  { any other length is not from a datetime }
   if Length(Data) <> 10 then
     Exit;
   V.Kind := pkDateTime;
+  { the high byte comes first in all parts }
   V.DTYear := (Integer(Data[0]) shl 8) or Data[1];
   V.DTMonth := Data[2];
   V.DTDay := Data[3];
@@ -3161,8 +3345,10 @@ begin
   if Func.Kind <> pkGlobal then
     raise EPickleTypeError.Create(Format(
       '''%s'' object is not callable', [PickleTypeName(Func)]));
+  { the result takes this place later }
   Push(Func, NewNodeId);
   Key := Func.GlobalModule + '.' + Func.GlobalName;
+  { how protocols 0 to 2 write bytes }
   if Key = '_codecs.encode' then
   begin
     if (Args.Kind <> pkTuple) or (Length(Args.Items) <> 2) then
@@ -3184,6 +3370,7 @@ begin
     else if Args.Items[0].Kind = pkByteArray then
       FStack[High(FStack)] :=
         PickleBytes(Args.Items[0].DataValue)
+    { a number gives that many zeros }
     else if Args.Items[0].Kind = pkInt then
     begin
       Total := BigToInt64(Args.Items[0].IntValue);
@@ -3222,6 +3409,7 @@ begin
     Arg0.Kind := pkList;
     if Length(Args.Items) > 0 then
     begin
+      { only these two are written by a pickler }
       if (Args.Items[0].Kind <> pkList) and
         (Args.Items[0].Kind <> pkTuple) then
         raise EUnpicklingError.Create(
@@ -3254,6 +3442,7 @@ begin
     FStack[High(FStack)] := Arg0;
     Exit;
   end;
+  { a name with a point, like a method }
   if Key = 'builtins.getattr' then
   begin
     if (Length(Args.Items) <> 2) or
@@ -3286,6 +3475,7 @@ begin
       raise EUnpicklingError.Create(
         'invalid timezone() arguments in pickle');
     Total := Args.Items[0].TDTotalMicros;
+    { one day or more is not allowed }
     if (Total <= -86400000000) or (Total >= 86400000000) then
       raise EUnpicklingError.Create(
         'UTC offset must be between -timedelta(hours=24) ' +
@@ -3305,6 +3495,7 @@ begin
     if not DecodeDateState(BData, Arg0) then
       raise EUnpicklingError.Create(
         'invalid datetime state in pickle');
+    { the second one is the zone }
     if Length(Args.Items) >= 2 then
     begin
       if Args.Items[1].Kind <> pkTZOffset then
@@ -3339,14 +3530,17 @@ begin
   Result := True;
   if FPos >= Length(FData) then
     raise EPickleEOFError.Create('Ran out of input');
+  { one byte says what to do }
   Op := FData[FPos];
   Inc(FPos);
   case Op of
+    { STOP: the result is on top of the stack }
     Ord('.'):
     begin
       V := Pop;
       raise EPickleStop.Create(V);
     end;
+    { MARK: put the stack aside and start an empty one }
     Ord('('):
     begin
       SetLength(FMeta, Length(FMeta) + 1);
@@ -3356,6 +3550,7 @@ begin
       FStack := nil;
       FStackIds := nil;
     end;
+    { POP: a value, or the mark if nothing is above it }
     Ord('0'):
     begin
       if (Length(FMeta) > 0) and (Length(FStack) = 0) then
@@ -3363,17 +3558,22 @@ begin
       else
         Pop;
     end;
+    { POP_MARK }
     Ord('1'): Marker;
+    { DUP }
     Ord('2'):
     begin
       if Length(FStack) = 0 then
         Underflow;
+      { there are two of it now, so it must not change any more }
       MarkAliased(FStackIds[High(FStackIds)], FStack[High(FStack)].Kind);
       Push(FStack[High(FStack)], FStackIds[High(FStackIds)]);
     end;
+    { NONE, NEWTRUE and NEWFALSE }
     Ord('N'): Push(PickleNone);
     Ord($88): Push(PickleBool(True));
     Ord($89): Push(PickleBool(False));
+    { INT, a number as text }
     Ord('I'):
     begin
       Line := ReadLineRaw;
@@ -3382,9 +3582,11 @@ begin
       Text := CStrOfBytes(Line);
       X := CStrtol(Text, EndPos, Ovf);
       if EndPos > Length(Text) then
+        { what stands behind the number }
         EndCh := #0
       else
         EndCh := Text[EndPos];
+      { too large for C, or in a form that only Python knows }
       if Ovf or ((EndCh <> #10) and (EndCh <> #0)) then
       begin
         try
@@ -3396,24 +3598,29 @@ begin
         end;
         Push(PickleBigInt(BigV));
       end
+      { 00 and 01 stand for False and True }
       else if (Length(Line) = 3) and ((X = 0) or (X = 1)) then
         Push(PickleBool(X = 1))
       else
         Push(PickleInt(X));
     end;
+    { BININT, BININT1 and BININT2 }
     Ord('J'):
       Push(PickleInt(Int64(Int32(UInt32(ReadUIntLE(4))))));
     Ord('K'): Push(PickleInt(ReadByte));
     Ord('M'): Push(PickleInt(Int64(ReadUIntLE(2))));
+    { LONG, a number as text }
     Ord('L'):
     begin
       Line := ReadLineRaw;
       if Length(Line) < 2 then
         raise EUnpicklingError.Create('pickle data was truncated');
+      { the L is not a part of the number }
       if Line[Length(Line) - 2] = Ord('L') then
         Line[Length(Line) - 2] := 0;
       Push(PickleBigInt(PyLongFromString(CStrOfBytes(Line), 0)));
     end;
+    { LONG1 and LONG4, two's complement }
     Ord($8A), Ord($8B):
     begin
       if Op = $8A then
@@ -3425,11 +3632,13 @@ begin
           raise EUnpicklingError.Create(
             'LONG pickle has negative byte count');
       end;
+      { no bytes stand for 0 }
       if N = 0 then
         Push(PickleInt(0))
       else
         Push(PickleBigInt(DecodeLong(ReadRaw(N))));
     end;
+    { FLOAT, a number as text }
     Ord('F'):
     begin
       Line := ReadLineRaw;
@@ -3446,6 +3655,7 @@ begin
           'could not convert string to float');
       Push(PickleFloat(D));
     end;
+    { BINFLOAT, with the high byte first }
     Ord('G'):
     begin
       Data := ReadRaw(8);
@@ -3454,10 +3664,12 @@ begin
         Size := (Size shl 8) or Data[I];
       Push(PickleFloat(DoubleOfBits(Size)));
     end;
+    { STRING, a text in quotes }
     Ord('S'):
     begin
       Line := ReadLineRaw;
       Data := Copy(Line, 0, Length(Line) - 1);
+      { the same quote on both sides }
       if (Length(Data) >= 2) and (Data[0] = Data[High(Data)]) and
         ((Data[0] = Ord('''')) or (Data[0] = Ord('"'))) then
         Data := Copy(Data, 1, Length(Data) - 2)
@@ -3468,6 +3680,7 @@ begin
       CheckAscii(Data);
       Push(PickleStr(BytesToText(Data)));
     end;
+    { BINSTRING and SHORT_BINSTRING }
     Ord('T'), Ord('U'):
     begin
       if Op = Ord('T') then
@@ -3478,12 +3691,14 @@ begin
       CheckAscii(Data);
       Push(PickleStr(BytesToText(Data)));
     end;
+    { UNICODE, up to the end of the line }
     Ord('V'):
     begin
       Line := ReadLineRaw;
       Data := Copy(Line, 0, Length(Line) - 1);
       Push(PickleStr(RawUnicodeEscapeDecodeC(Data)));
     end;
+    { BINUNICODE, with a length of 4, 1 or 8 bytes }
     Ord('X'), Ord($8C), Ord($8D):
     begin
       if Op = Ord('X') then
@@ -3500,6 +3715,7 @@ begin
       CheckUtf8(Data, True);
       Push(PickleStr(BytesToText(Data)));
     end;
+    { BINBYTES, SHORT_BINBYTES, BINBYTES8 and BYTEARRAY8 }
     Ord('B'), Ord('C'), Ord($8E), Ord($96):
     begin
       if Op = Ord('B') then
@@ -3532,10 +3748,12 @@ begin
       else
         Push(PickleBytes(Data));
     end;
+    { NEXT_BUFFER }
     Ord($97):
       raise EUnpicklingError.Create(
         'pickle stream refers to out-of-band data but no ' +
         '*buffers* argument was given');
+    { READONLY_BUFFER }
     Ord($98):
     begin
       if Length(FStack) = 0 then
@@ -3543,6 +3761,7 @@ begin
       case FStack[High(FStack)].Kind of
         pkByteArray:
         begin
+          { it cannot change any more, which is what bytes are }
           FStack[High(FStack)].Kind := pkBytes;
           FStackIds[High(FStackIds)] := 0;
         end;
@@ -3553,6 +3772,7 @@ begin
           [PickleTypeName(FStack[High(FStack)])]));
       end;
     end;
+    { TUPLE: all above the mark }
     Ord('t'):
     begin
       Items := Marker;
@@ -3560,6 +3780,7 @@ begin
       V.Items := Items;
       Push(V, NewNodeId);
     end;
+    { the empty tuple, or 1 to 3 values }
     Ord(')'), Ord($85), Ord($86), Ord($87):
     begin
       if Op = Ord(')') then
@@ -3571,14 +3792,17 @@ begin
       V := PickleTuple;
       SetLength(V.Items, N);
       for I := 0 to N - 1 do
+        { in the order in which they were put there }
         V.Items[I] := FStack[Length(FStack) - N + I];
       SetLength(FStack, Length(FStack) - N);
       SetLength(FStackIds, Length(FStackIds) - N);
       Push(V, NewNodeId);
     end;
+    { EMPTY_LIST, EMPTY_DICT and EMPTY_SET }
     Ord(']'): Push(PickleList, NewNodeId);
     Ord('}'): Push(PickleDict, NewNodeId);
     Ord($8F): Push(PickleSet, NewNodeId);
+    { LIST: all above the mark }
     Ord('l'):
     begin
       Items := Marker;
@@ -3586,6 +3810,7 @@ begin
       V.Items := Items;
       Push(V, NewNodeId);
     end;
+    { DICT: keys and values above the mark }
     Ord('d'):
     begin
       Items := Marker;
@@ -3599,6 +3824,7 @@ begin
       end;
       Push(V, NewNodeId);
     end;
+    { FROZENSET }
     Ord($91):
     begin
       Items := Marker;
@@ -3606,6 +3832,7 @@ begin
       for I := 0 to High(Items) do
       begin
         CheckHashable(Items[I]);
+        { Ovf is used here for: it is there already }
         Ovf := False;
         for N := 0 to High(V.Items) do
           if PickleEqual(Items[I], V.Items[N]) then
@@ -3615,6 +3842,7 @@ begin
       end;
       Push(V, NewNodeId);
     end;
+    { APPEND }
     Ord('a'):
     begin
       if Length(FStack) < 2 then
@@ -3623,6 +3851,7 @@ begin
       Items[0] := Pop;
       DoAppend(Items);
     end;
+    { APPENDS }
     Ord('e'):
     begin
       Items := Marker;
@@ -3631,15 +3860,18 @@ begin
       if Length(Items) > 0 then
         DoAppend(Items);
     end;
+    { SETITEM }
     Ord('s'):
     begin
       if Length(FStack) < 3 then
         Underflow;
       SetLength(Items, 2);
+      { the value is on top, the key below }
       Items[1] := Pop;
       Items[0] := Pop;
       DoSetItems(Items);
     end;
+    { SETITEMS }
     Ord('u'):
     begin
       Items := Marker;
@@ -3653,6 +3885,7 @@ begin
         DoSetItems(Items);
       end;
     end;
+    { ADDITEMS }
     Ord($90):
     begin
       Items := Marker;
@@ -3661,6 +3894,7 @@ begin
       if Length(Items) > 0 then
         DoAddItems(Items);
     end;
+    { GET and PUT, with the number as text }
     Ord('g'), Ord('p'):
     begin
       Line := ReadLineRaw;
@@ -3681,8 +3915,10 @@ begin
         PutTop(Idx);
       end;
     end;
+    { BINGET and LONG_BINGET }
     Ord('h'): PushMemo(ReadByte);
     Ord('j'): PushMemo(Int64(ReadUIntLE(4)));
+    { BINPUT and LONG_BINPUT }
     Ord('q'), Ord('r'):
     begin
       if Op = Ord('q') then
@@ -3693,6 +3929,7 @@ begin
         Underflow;
       PutTop(Idx);
     end;
+    { MEMOIZE: the next number }
     Ord($94):
     begin
       if Length(FStack) = 0 then
@@ -3701,14 +3938,17 @@ begin
     end;
     Ord('R'):
       DoReduce;
+    { GLOBAL: two lines, module and name }
     Ord('c'):
     begin
       ModName := ReadGlobalName(False);
       Name := ReadGlobalName(False);
+      { the name of this module in Python 2 }
       if (FProto < 3) and (ModName = '__builtin__') then
         ModName := 'builtins';
       Push(PickleGlobal(ModName, Name));
     end;
+    { STACK_GLOBAL: the name is on top, the module below }
     Ord($93):
     begin
       V := Pop;
@@ -3717,6 +3957,7 @@ begin
         raise EUnpicklingError.Create('STACK_GLOBAL requires str');
       Push(PickleGlobal(KeyVal.StringValue, V.StringValue));
     end;
+    { EXT1, EXT2 and EXT4 }
     Ord($82), Ord($83), Ord($84):
     begin
       if Op = $82 then
@@ -3730,6 +3971,7 @@ begin
       raise EPickleValueError.Create(Format(
         'unregistered extension code %d', [X]));
     end;
+    { PROTO }
     Ord($80):
     begin
       N := ReadByte;
@@ -3738,6 +3980,7 @@ begin
           'unsupported pickle protocol: %d', [N]));
       FProto := N;
     end;
+    { FRAME }
     Ord($95):
     begin
       { load_frame: the frame must be fully present; its
@@ -3748,12 +3991,15 @@ begin
           'FRAME length exceeds system''s maximum of ' +
           '9223372036854775807 bytes');
       ReadRaw(Int64(Size));
+      { only a check, so go back to the start of the frame }
       FPos := FPos - Int64(Size);
     end;
+    { PERSID and BINPERSID }
     Ord('P'), Ord('Q'):
       raise EUnpicklingError.Create(
         'A load persistent id instruction was encountered, ' +
         'but no persistent_load function was specified.');
+    { BUILD }
     Ord('b'):
     begin
       { load_build with the default __setstate__: none of the
@@ -3768,6 +4014,7 @@ begin
           [Cls.GlobalModule, Cls.GlobalName]));
       KeyVal := PickleNone;
       Ovf := False;
+      { a pair: the state, and the state of the slots }
       if (V.Kind = pkTuple) and (Length(V.Items) = 2) then
       begin
         KeyVal := V.Items[1];
@@ -3782,6 +4029,7 @@ begin
           '''%s'' object has no attribute ''__dict__''',
           [PickleTypeName(Cls)]));
       end;
+      { Ovf is used here for: there is a slot state }
       if Ovf then
       begin
         if KeyVal.Kind <> pkDict then
@@ -3799,6 +4047,7 @@ begin
         end;
       end;
     end;
+    { OBJ }
     Ord('o'):
     begin
       Items := Marker;
@@ -3812,6 +4061,7 @@ begin
         'OBJ instantiation of %s.%s is not supported by this port',
         [Cls.GlobalModule, Cls.GlobalName]));
     end;
+    { INST }
     Ord('i'):
     begin
       Marker;
@@ -3821,10 +4071,12 @@ begin
         'INST instantiation of %s.%s is not supported by this port',
         [ModName, Name]));
     end;
+    { NEWOBJ and NEWOBJ_EX }
     Ord($81), Ord($92):
     begin
       if Op = $92 then
         Pop;
+      { the arguments are not needed for the error }
       Pop;
       Cls := Pop;
       if Op = $81 then
@@ -3840,6 +4092,7 @@ begin
         [Text, Cls.GlobalModule, Cls.GlobalName]));
     end;
   else
+    { show the character if it can be shown }
     if (Op >= $20) and (Op <= $7E) and (Op <> Ord('''')) and
       (Op <> Ord('\')) then
       raise EUnpicklingError.Create(Format(
@@ -3853,6 +4106,7 @@ end;
 function TUnpickler.Load: TPickleValue;
 begin
   try
+    { until STOP raises its exception }
     while True do
       LoadNext;
   except

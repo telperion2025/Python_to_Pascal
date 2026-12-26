@@ -69,12 +69,14 @@ uses
   BaseUnix, UnixType;
 
 var
+  { made at the first use }
   GAllowMissing: TAllowMissing = nil;
 
 function StatPath(const Path: string): TStatRec;
 var
   St: Stat;
 begin
+  { follows links, like os.stat in Python }
   if FpStat(Path, St) <> 0 then
     raise EGenericPathOSError.Create(Format(
       '[Errno %d] %s: ''%s''',
@@ -93,6 +95,7 @@ function TryStat(const Path: string;
 var
   St: Stat;
 begin
+  { the same without an error }
   Result := FpStat(Path, St) = 0;
   if not Result then
     Exit;
@@ -109,6 +112,7 @@ function LstatIsLink(const Path: string): Boolean;
 var
   St: Stat;
 begin
+  { looks at the link itself, not at what it points to }
   Result := (FpLstat(Path, St) = 0) and
     ((St.st_mode and S_IFMT) = S_IFLNK);
 end;
@@ -117,6 +121,7 @@ function SameOpenFiles(Fd1, Fd2: Integer): Boolean;
 var
   S1, S2: Stat;
 begin
+  { the error has no name to show }
   if FpFstat(Fd1, S1) <> 0 then
     raise EGenericPathOSError.Create(Format(
       '[Errno %d] %s', [GetLastOSError,
@@ -125,6 +130,7 @@ begin
     raise EGenericPathOSError.Create(Format(
       '[Errno %d] %s', [GetLastOSError,
       SysErrorMessage(GetLastOSError)]));
+  { the number of the file and its disk together name one file }
   Result := (S1.st_ino = S2.st_ino) and (S1.st_dev = S2.st_dev);
 end;
 {$ENDIF}
@@ -185,6 +191,7 @@ var
   Q: Int64;
 begin
   Q := (Int64(FT.dwHighDateTime) shl 32) or Int64(FT.dwLowDateTime);
+  { the ticks are 100 nanoseconds long }
   Result := (Q - FILETIME_UNIX_EPOCH) div 10000000;
 end;
 
@@ -192,10 +199,12 @@ end;
 function AttrToMode(Attr: DWORD): Cardinal;
 begin
   if (Attr and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+    { the numbers are the rights: all may enter a folder }
     Result := S_IFDIR or $49
   else
     Result := S_IFREG;
   if (Attr and FILE_ATTRIBUTE_READONLY) <> 0 then
+    { all may read, and without this flag all may write too }
     Result := Result or $124
   else
     Result := Result or $1B6;
@@ -208,6 +217,7 @@ begin
   Result := GP_GetFileInformationByHandle(H, Info);
   if not Result then
     Exit;
+  { the numbers come in two halves }
   Rec.Ino := (Int64(Info.nFileIndexHigh) shl 32) or
     Int64(Info.nFileIndexLow);
   Rec.Dev := Info.dwVolumeSerialNumber;
@@ -227,6 +237,7 @@ var
   H: THandle;
 begin
   Err := 0;
+  { only a look at the file, so nobody is kept from using it }
   H := CreateFileW(PWideChar(UnicodeString(Path)), GP_FILE_READ_ATTRIBUTES,
     FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE, nil,
     OPEN_EXISTING, GP_FILE_FLAG_BACKUP_SEMANTICS, 0);
@@ -250,6 +261,7 @@ var
 begin
   if not WinStat(Path, Result, Err) then
     raise EGenericPathOSError.Create(Format('[WinError %d] %s: %s',
+      { the text of Python's OSError }
       [Err, WinErrorText(Err), ReprPath(Path)]));
 end;
 
@@ -278,6 +290,7 @@ begin
   H := GP_FindFirstFileW(PWideChar(UnicodeString(Path)), FD);
   if H = INVALID_HANDLE_VALUE then
     Exit;
+  { the search was only needed for the kind of link }
   Windows.FindClose(H);
   Result := FD.dwReserved0 = GP_IO_REPARSE_TAG_SYMLINK;
 end;
@@ -303,6 +316,7 @@ function GenericExists(const Path: string): Boolean;
 var
   Rec: TStatRec;
 begin
+  { also False for a link that points to nothing }
   Result := TryStat(Path, Rec);
 end;
 
@@ -329,6 +343,7 @@ end;
 
 function GenericGetSize(const Filename: string): Int64;
 begin
+  { raises if there is no such file }
   Result := StatPath(Filename).Size;
 end;
 
@@ -353,10 +368,12 @@ var
   MinS, MaxS: string;
   I, J: Integer;
 begin
+  { no paths, nothing in common }
   if Length(Paths) = 0 then
     Exit('');
   MinS := Paths[0];
   MaxS := Paths[0];
+  { what the first and the last one in order share, all share }
   for I := 1 to High(Paths) do
   begin
     if Paths[I] < MinS then
@@ -364,6 +381,7 @@ begin
     if Paths[I] > MaxS then
       MaxS := Paths[I];
   end;
+  { up to the first difference }
   for J := 1 to Length(MinS) do
     if MinS[J] <> MaxS[J] then
       Exit(Copy(MinS, 1, J - 1));

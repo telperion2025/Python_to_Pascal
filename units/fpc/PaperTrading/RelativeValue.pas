@@ -80,6 +80,8 @@ begin
   Result := nil;
   SetLength(Result, Length(HeatingOil));
   for I := 0 to High(Result) do
+    { Three barrels of crude oil make about one of heating oil and two of
+      gasoline, so this is what the refiner earns with three barrels }
     Result[I] := HeatingOil[I] + 2.0 * Gasoline[I] - 3.0 * CrudeOil[I];
 end;
 
@@ -92,15 +94,22 @@ begin
   CheckWindow(Window);
   Result := nil;
   SetLength(Result, Length(X));
+  { Each window is counted anew. That takes Window steps for each value, but
+    no rounding builds up from one window to the next. }
   for I := 0 to High(X) do
   begin
+    { Stays NaN as long as there are fewer than Window values }
     Result[I] := MathX.NaN;
     if I < Window - 1 then
       Continue;
+    { How many values of the window are below the last one, and how many are
+      equal to it, itself included }
     Less := 0;
     Same := 0;
     Missing := False;
     for J := I - Window + 1 to I do
+      { NaN is tested for first, as comparisons with it raise an exception;
+        one missing value is enough to spoil the window }
       if Math.IsNan(X[J]) then
         Missing := True
       else if not Missing and not Math.IsNan(X[I]) then
@@ -108,6 +117,8 @@ begin
           Inc(Less)
         else if X[J] = X[I] then
           Inc(Same);
+    { Equal values share the mean of their ranks: Less + 1 to Less + Same, so
+      Less + (Same + 1) / 2 }
     if not Missing then
       Result[I] := (Less + (Same + 1) / 2.0) / Window;
   end;
@@ -125,18 +136,23 @@ begin
   for I := 0 to High(X) do
   begin
     Result[I] := MathX.NaN;
+    { The deviation of a sample needs two values }
     if (I < Window - 1) or (Window < 2) then
       Continue;
     Mean := 0.0;
     for J := I - Window + 1 to I do
       Mean := Mean + X[J];
     Mean := Mean / Window;
+    { A missing value makes the sum NaN, and so shows here }
     if Math.IsNan(Mean) then
       Continue;
     Squares := 0.0;
     for J := I - Window + 1 to I do
       Squares := Squares + Sqr(X[J] - Mean);
+    { All values equal: no deviation to measure the distance with, so the
+      result stays NaN }
     if Squares > 0.0 then
+      { Window - 1, the deviation of a sample, as pandas takes it }
       Result[I] := (X[I] - Mean) / Sqrt(Squares / (Window - 1));
   end;
 end;
@@ -147,9 +163,12 @@ var
   Ranks, Other: TDoubleArray;
   I: Integer;
 begin
+  { Both series must cover the same days }
   CheckLengths(Share, Spread);
   Ranks := RollingPercentRank(Share, Window);
   Other := RollingPercentRank(Spread, Window);
+  { Below 0 when the share stands lower in its own past than the spread does
+    in its. NaN in one of them makes the difference NaN. }
   for I := 0 to High(Ranks) do
     Ranks[I] := Ranks[I] - Other[I];
   Result := RollingZScore(Ranks, Window);
@@ -160,13 +179,19 @@ function NextHolding(Signal: Double; Holding: Integer;
 begin
   if Math.IsNan(Threshold) or (Threshold <= 0.0) then
     raise ERelativeValueError.Create('Threshold must be above 0');
+  { Only the direction counts, not the number of shares }
   Result := Math.Sign(Holding);
+  { No signal: keep what there is }
   if Math.IsNan(Signal) then
     Exit;
+  { The lag that the position was opened for is made up: close it. A new one
+    is opened by the next signal at the earliest. }
   if (Result > 0) and (Signal >= 0.0) then
     Result := 0
   else if (Result < 0) and (Signal <= 0.0) then
     Result := 0
+  { Without a position: buy the share when it lags far behind, sell it short
+    when it is far ahead }
   else if Result = 0 then
     if Signal <= -Threshold then
       Result := 1
@@ -184,6 +209,7 @@ begin
   Now := 0;
   for I := 0 to High(Signals) do
   begin
+    { Each position depends on the one before, so this goes in order }
     Now := NextHolding(Signals[I], Now, Threshold);
     Result[I] := Now;
   end;

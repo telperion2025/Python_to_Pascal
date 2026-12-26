@@ -23,9 +23,10 @@ unit OsPath;
 
   Documented gaps:
     - No bytes paths; strings only.
-    - POSIX '~user' returns the path unchanged (no pwd backend); bare
-      '~' uses $HOME, unchanged when HOME is unset. NT '~user' guessing
-      logic is ported.
+    - POSIX '~user', and '~' when HOME is unset, need the users of the
+      system: they expand in a program that uses the PwdX unit (or PathLib,
+      which uses it), which sets UserHomeHook. Without it the path is
+      returned unchanged, as Python does without its pwd module.
     - ismount/isjunction/samefile/sameopenfile/samestat/realpath are
       not ported (need stat dev/ino + symlink resolution backends).
     - Host queries decode with the host separator regardless of flavour.
@@ -45,6 +46,9 @@ type
   EOsPathError = class(EArgumentException);
 
   TPathFlavor = (pfPosix, pfNt);
+
+  { The home directory of a user, '' for the current one; False for none }
+  TUserHomeHook = function(const User: string; out Home: string): Boolean;
 
   TStringPair = record
     Head, Tail: string;
@@ -100,8 +104,13 @@ type
 function PosixPathLib: TPathLib;
 function NtPathLib: TPathLib;
 
+var
+  { set by the PwdX unit on Unix }
+  UserHomeHook: TUserHomeHook = nil;
+
 implementation
 
+{ used before they are written }
 function FilterEmpty(const A: array of string): TStringArray; forward;
 function AppendStr(const A: array of string; const S: string): TStringArray; forward;
 function FilterDot(const A: array of string): TStringArray; forward;
@@ -144,6 +153,7 @@ end;
 function TPathLib.AltSep: Char;
 begin
   if FFlavor = pfPosix then
+    { there is no other one }
     Result := #0
   else
     Result := '/';
@@ -178,6 +188,7 @@ var
 begin
   Result := S;
   for I := 1 to Length(Result) do
+    { only this one sign changes }
     if Result[I] = FromC then
       Result[I] := ToC;
 end;
@@ -190,6 +201,7 @@ begin
   E := Length(Result);
   while E > 0 do
   begin
+    { this sign stays, so stop here }
     if Pos(Result[E], Chars) = 0 then
       Break;
     Dec(E);
@@ -203,6 +215,7 @@ var
 begin
   Result := nil;
   Start := 1;
+  { one step past the end, so that the last part is added too }
   for I := 1 to Length(S) + 1 do
   begin
     if (I > Length(S)) or (S[I] = C) then
@@ -252,6 +265,7 @@ begin
 end;
 {$ELSE}
 begin
+  { Windows cannot tell an empty value from a missing one here }
   Value := GetEnvironmentVariable(Name);
   Result := Value <> '';
 end;
@@ -262,6 +276,7 @@ begin
   if FFlavor = pfPosix then
     Result := S
   else
+    { small letters and one kind of slash make paths equal }
     Result := AnsiLowerCase(ReplaceChar(S, '/', '\'));
 end;
 
@@ -274,8 +289,10 @@ begin
     Result := (Length(S) > 0) and (S[1] = '/');
     Exit;
   end;
+  { only the start matters }
   T := Copy(S, 1, 3);
   T := ReplaceChar(T, '/', '\');
+  { also without a drive a leading slash is enough here }
   Result := ((Length(T) > 0) and (T[1] = '\')) or
     ((Length(T) >= 3) and (T[2] = ':') and (T[3] = '\'));
 end;
@@ -290,8 +307,10 @@ begin
   Result.Tail := P;
   if FFlavor = pfPosix then
   begin
+    { nothing in front }
     if (Length(P) = 0) or (P[1] <> '/') then
       Exit;
+    { two slashes have a meaning of their own, three or more have not }
     if (Length(P) < 2) or (P[2] <> '/') or
        ((Length(P) >= 3) and (P[3] = '/')) then
     begin
@@ -309,13 +328,16 @@ begin
   NormP := ReplaceChar(P, '/', '\');
   if (Length(NormP) > 0) and (NormP[1] = '\') then
   begin
+    { two slashes: the name of another machine or a device }
     if (Length(NormP) > 1) and (NormP[2] = '\') then
     begin
       if (Length(NormP) >= 8) and
+         { the long form of the same thing }
          (AnsiUpperCase(Copy(NormP, 1, 8)) = '\\?\UNC\') then
         Start0 := 8
       else
         Start0 := 2;
+      { the end of the name of the machine }
       Idx1 := 0;
       Idx2 := 0;
       for I := Start0 + 1 to Length(NormP) do
@@ -324,6 +346,7 @@ begin
           Idx1 := I;
           Break;
         end;
+      { only a machine, no folder on it }
       if Idx1 = 0 then
       begin
         Result.Drive := P;
@@ -331,6 +354,7 @@ begin
         Result.Tail := '';
         Exit;
       end;
+      { the end of the name of the shared folder }
       for I := Idx1 + 1 to Length(NormP) do
         if NormP[I] = '\' then
         begin
@@ -344,6 +368,7 @@ begin
         Result.Tail := '';
         Exit;
       end;
+      { machine and folder together act as the drive }
       Result.Drive := Copy(P, 1, Idx2 - 1);
       Result.Root := Copy(P, Idx2, 1);
       Result.Tail := Copy(P, Idx2 + 1, Length(P));
@@ -356,6 +381,7 @@ begin
   end
   else if (Length(NormP) > 1) and (NormP[2] = ':') then
   begin
+    { a drive with a root, like C:\ }
     if (Length(NormP) > 2) and (NormP[3] = '\') then
     begin
       Result.Drive := Copy(P, 1, 2);
@@ -363,6 +389,7 @@ begin
       Result.Tail := Copy(P, 4, Length(P));
     end
     else
+    { a drive alone means its current folder }
     begin
       Result.Drive := Copy(P, 1, 2);
       Result.Root := '';
@@ -376,6 +403,7 @@ var
   R: TStringTriple;
 begin
   R := SplitRoot(P);
+  { the root goes to the tail here }
   Result.Head := R.Drive;
   Result.Tail := R.Root + R.Tail;
 end;
@@ -398,8 +426,10 @@ begin
     for I := 1 to High(Parts) do
     begin
       B := Parts[I];
+      { this part begins at the root, so forget all before }
       if (Length(B) > 0) and (B[1] = SepC) then
         Result := B
+      { there is a slash already, or nothing at all }
       else if (Result = '') or
               ((Length(Result) > 0) and (Result[Length(Result)] = SepC)) then
         Result := Result + B
@@ -419,6 +449,7 @@ begin
     PDrive := TR.Drive;
     PRoot := TR.Root;
     PPath := TR.Tail;
+    { this part begins at the root }
     if PRoot <> '' then
     begin
       if (PDrive <> '') or (RDrive = '') then
@@ -427,8 +458,10 @@ begin
       RPath := PPath;
       Continue;
     end
+    { another drive }
     else if (PDrive <> '') and (PDrive <> RDrive) then
     begin
+      { really another one, so forget all before }
       if AnsiLowerCase(PDrive) <> AnsiLowerCase(RDrive) then
       begin
         RDrive := PDrive;
@@ -436,12 +469,15 @@ begin
         RPath := PPath;
         Continue;
       end;
+      { the same one in other letters }
       RDrive := PDrive;
     end;
+    { one slash between the parts }
     if (RPath <> '') and not IsSepCh(RPath[Length(RPath)]) then
       RPath := RPath + SepC;
     RPath := RPath + PPath;
   end;
+  { a path on another machine needs a slash after its name }
   if (RPath <> '') and (RRoot = '') and (RDrive <> '') and
      not IsSepCh(RDrive[Length(RDrive)]) and
      (RDrive[Length(RDrive)] <> ':') then
@@ -466,8 +502,10 @@ begin
         SepIdx := I;
         Break;
       end;
+    { the slash stays with the head for now }
     Head := Copy(P, 1, SepIdx);
     Tail := Copy(P, SepIdx + 1, Length(P));
+    { cut it off, unless the head is only slashes }
     if (Head <> '') and (TrimSepRight(Head, '/') <> '') then
       Head := TrimSepRight(Head, '/');
     Result.Head := Head;
@@ -477,6 +515,7 @@ begin
   R := SplitRoot(P);
   AllSeps := '\/';
   I := Length(R.Tail);
+  { back to the last slash }
   while (I > 0) and (Pos(R.Tail[I], AllSeps) = 0) do
     Dec(I);
   Head := Copy(R.Tail, 1, I);
@@ -495,23 +534,27 @@ begin
     SepChars := '\/';
   SepIdx := 0;
   DotIdx := 0;
+  { the last slash }
   for I := Length(P) downto 1 do
     if Pos(P[I], SepChars) > 0 then
     begin
       SepIdx := I;
       Break;
     end;
+  { the last dot }
   for I := Length(P) downto 1 do
     if P[I] = '.' then
     begin
       DotIdx := I;
       Break;
     end;
+  { the dot must be in the name, not in a folder }
   if DotIdx > SepIdx then
   begin
     FilenameIdx := SepIdx + 1;
     while FilenameIdx < DotIdx do
     begin
+      { names like .profile have no ending }
       if P[FilenameIdx] <> '.' then
       begin
         Result.Head := Copy(P, 1, DotIdx - 1);
@@ -551,8 +594,10 @@ begin
     NewComps := nil;
     for I := 0 to High(Comps) do
     begin
+      { these two change nothing }
       if (Comps[I] = '') or (Comps[I] = '.') then
         Continue;
+      { .. stays when there is nothing before it to go up from }
       if (Comps[I] <> '..') or
          ((R.Root = '') and (Length(NewComps) = 0)) or
          ((Length(NewComps) > 0) and (NewComps[High(NewComps)] = '..')) then
@@ -560,16 +605,19 @@ begin
         SetLength(NewComps, Length(NewComps) + 1);
         NewComps[High(NewComps)] := Comps[I];
       end
+      { go one up }
       else if Length(NewComps) > 0 then
         SetLength(NewComps, Length(NewComps) - 1);
     end;
     Result := R.Root + JoinWithChar(NewComps, '/');
+    { nothing left means the current folder }
     if Result = '' then
       Result := '.';
     Exit;
   end;
   { ntpath.normpath: builder equivalent of CPython's in-place deletion }
   S := ReplaceChar(P, '/', '\');
+  { the drive and the root stay as they are }
   R := SplitRoot(S);
   Prefix := R.Drive + R.Root;
   Comps := SplitOnChar(R.Tail, '\');
@@ -582,6 +630,7 @@ begin
     begin
       if (Length(NewComps) > 0) and (NewComps[High(NewComps)] <> '..') then
         SetLength(NewComps, Length(NewComps) - 1)
+      { nothing to go up from, so keep it }
       else if (Length(NewComps) = 0) and (R.Root = '') then
       begin
         SetLength(NewComps, Length(NewComps) + 1);
@@ -601,6 +650,7 @@ begin
       NewComps[High(NewComps)] := Comps[I];
     end;
   end;
+  { nothing left means the current folder }
   if (Prefix = '') and (Length(NewComps) = 0) then
   begin
     SetLength(NewComps, 1);
@@ -625,6 +675,7 @@ begin
   if FFlavor = pfPosix then
   begin
     SepPos := 0;
+    { the name of the user ends at the slash }
     for I := 2 to Length(P) do
       if P[I] = '/' then
       begin
@@ -636,14 +687,20 @@ begin
     if SepPos = 2 then
     begin
       { bare '~' (or '~/...') }
+      { without the variable ask the system }
       if not EnvValue('HOME', Home) then
-        Exit;
-      Home := TrimSepRight(Home, '/');
-      Result := Home + Copy(P, SepPos, Length(P));
-      if Result = '' then
-        Result := '/';
-    end;
-    { '~user': no pwd backend; return unchanged (documented gap) }
+        if not (Assigned(UserHomeHook) and UserHomeHook('', Home)) then
+          Exit;
+    end
+    { the home of another user }
+    else if not (Assigned(UserHomeHook) and
+      UserHomeHook(Copy(P, 2, SepPos - 2), Home)) then
+      Exit;
+    Home := TrimSepRight(Home, '/');
+    Result := Home + Copy(P, SepPos, Length(P));
+    { the home can be the root }
+    if Result = '' then
+      Result := '/';
     Exit;
   end;
   { ntpath.expanduser }
@@ -660,6 +717,7 @@ begin
   else
   begin
     Drive := '';
+    { Windows can split the home in two parts }
     EnvValue('HOMEDRIVE', Drive);
     Home := Join([Drive, Home]);
   end;
@@ -670,6 +728,7 @@ begin
     EnvValue('USERNAME', CurrentUser);
     if TargetUser <> CurrentUser then
     begin
+      { the homes of all users stand side by side }
       if CurrentUser <> BaseName(Home) then
         Exit;
       Home := Join([DirName(Home), TargetUser]);
@@ -698,6 +757,7 @@ begin
     begin
       if P[I] = '$' then
       begin
+        { the name stands in braces }
         if (I < Length(P)) and (P[I + 1] = '{') then
         begin
           NameEnd := I + 2;
@@ -711,6 +771,7 @@ begin
           end;
           Name := Copy(P, I + 2, NameEnd - (I + 2));
           Raw := Copy(P, I, NameEnd - I + 1);
+          { an unknown name stays as it is }
           if Lookup(Name, Value) then
             Result := Result + Value
           else
@@ -720,6 +781,7 @@ begin
         end
         else if (I < Length(P)) and IsWordChar(P[I + 1]) then
         begin
+          { as far as letters, digits and underscores go }
           J := I + 1;
           while (J <= Length(P)) and IsWordChar(P[J]) do
             Inc(J);
@@ -733,6 +795,7 @@ begin
           Continue;
         end;
       end;
+      { all other signs stay }
       Result := Result + P[I];
       Inc(I);
     end;
@@ -757,6 +820,7 @@ begin
     end;
     if P[I] = '%' then
     begin
+      { two of them stand for one }
       if (I < Length(P)) and (P[I + 1] = '%') then
       begin
         Result := Result + '%';
@@ -766,6 +830,7 @@ begin
       J := I + 1;
       while (J <= Length(P)) and (P[J] <> '%') do
         Inc(J);
+      { no second one, so all the rest stays }
       if J > Length(P) then
       begin
         Result := Result + Copy(P, I, Length(P));
@@ -782,6 +847,7 @@ begin
     end;
     if P[I] = '$' then
     begin
+      { two of them stand for one }
       if (I < Length(P)) and (P[I + 1] = '$') then
       begin
         Result := Result + '$';
@@ -793,6 +859,7 @@ begin
         K := I + 2;
         while (K <= Length(P)) and (P[K] <> '}') do
           Inc(K);
+        { no closing brace, so all the rest stays }
         if K > Length(P) then
         begin
           Result := Result + Copy(P, I, Length(P));
@@ -810,6 +877,7 @@ begin
       if (I < Length(P)) and (IsWordChar(P[I + 1]) or (P[I + 1] = '-')) then
       begin
         J := I + 1;
+        { here a dash can be in the name too }
         while (J <= Length(P)) and (IsWordChar(P[J]) or (P[J] = '-')) do
           Inc(J);
         Name := Copy(P, I + 1, J - (I + 1));
@@ -835,6 +903,7 @@ begin
     Joined := P
   else
     Joined := Join([Cwd, P]);
+  { also makes it as short as possible }
   Result := NormPath(Joined);
 end;
 
@@ -852,6 +921,7 @@ var
   R1, R2: TStringTriple;
 begin
   if Path = '' then
+    { as in Python }
     raise EOsPathError.Create('no path specified');
   S := Start;
   if S = '' then
@@ -862,6 +932,7 @@ begin
   begin
     R1 := SplitRoot(StartAbs);
     R2 := SplitRoot(PathAbs);
+    { there is no way from one drive to another }
     if NormCase(R1.Drive) <> NormCase(R2.Drive) then
       raise EOsPathError.CreateFmt('path is on mount %s, start on mount %s',
         [R2.Drive, R1.Drive]);
@@ -872,6 +943,7 @@ begin
     StartList := FilterEmpty(StartList);
     PathList := FilterEmpty(PathList);
     Common := 0;
+    { how many parts are the same }
     while (Common < Length(StartList)) and (Common < Length(PathList)) and
           (NormCase(StartList[Common]) = NormCase(PathList[Common])) do
       Inc(Common);
@@ -886,10 +958,13 @@ begin
       Inc(Common);
   end;
   RelList := nil;
+  { one up for each part that is only in the start }
   for I := Common to High(StartList) do
     RelList := AppendStr(RelList, '..');
+  { then down to the wanted place }
   for I := Common to High(PathList) do
     RelList := AppendStr(RelList, PathList[I]);
+  { both are the same }
   if Length(RelList) = 0 then
     Result := '.'
   else
@@ -932,6 +1007,7 @@ begin
     Exit('');
   MinS := Paths[0];
   MaxS := Paths[0];
+  { what the smallest and the biggest share, all share }
   for I := 1 to High(Paths) do
   begin
     if Paths[I] < MinS then
@@ -967,16 +1043,19 @@ begin
   begin
     IsAbsAll := (Length(Paths[0]) > 0) and (Paths[0][1] = '/');
     for I := 1 to High(Paths) do
+      { either all begin at the root or none }
       if ((Length(Paths[I]) > 0) and (Paths[I][1] = '/')) <> IsAbsAll then
         raise EOsPathError.Create('Can''t mix absolute and relative paths');
     SetLength(SplitPaths, Length(Paths));
     for I := 0 to High(Paths) do
+      { the parts without the empty ones and the dots }
       SplitPaths[I] := FilterEmpty(FilterDot(SplitOnChar(Paths[I], '/')));
     S1 := MinStrArray(SplitPaths);
     S2 := MaxStrArray(SplitPaths);
     Common := CopyStrArray(S1);
     for Idx := 0 to High(S1) do
       if S1[Idx] <> S2[Idx] then
+      { up to the first part that differs }
       begin
         SetLength(Common, Idx);
         Break;
@@ -992,6 +1071,7 @@ begin
   SetLength(SplitPaths, Length(Paths));
   RootAll := '';
   Drive0 := NormCase(SplitRoot(P0).Drive);
+  { the same checks as above, and the same drive }
   for I := 0 to High(Paths) do
   begin
     R := SplitRoot(ReplaceChar(Paths[I], '/', '\'));
@@ -1013,6 +1093,7 @@ begin
       SetLength(Common, Idx);
       Break;
     end;
+  { not longer than the shortest one }
   if High(S1) < Length(Common) then
     SetLength(Common, Length(S1));
   { CPython: common = first path components truncated to common length }
@@ -1057,6 +1138,7 @@ begin
   Lim := High(A);
   if High(B) < Lim then
     Lim := High(B);
+  { the first part that differs decides }
   for I := 0 to Lim do
   begin
     if A[I] < B[I] then
@@ -1064,6 +1146,7 @@ begin
     if A[I] > B[I] then
       Exit(False);
   end;
+  { else the shorter one is the smaller one }
   Result := Length(A) < Length(B);
 end;
 

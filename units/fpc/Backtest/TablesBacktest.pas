@@ -64,6 +64,7 @@ begin
   C := Default(TTableColumn);
   C.Name := Name;
   SetLength(C.Ints, Length(Bars));
+  { No column of dates is given: show the numbers of the bars }
   if DateCol = '' then
   begin
     C.Kind := tckInt;
@@ -73,6 +74,8 @@ begin
       if Bars[I] < 0 then
         C.Kind := tckFloat;      { whole numbers can not be missing }
     end;
+    { One is missing, so the column is made again with Double numbers, which
+      have NaN for that }
     if C.Kind = tckFloat then
     begin
       SetLength(C.Data, Length(Bars));
@@ -86,11 +89,13 @@ begin
   end
   else
   begin
+    { The dates of the bars, from the table with the prices }
     Source := Tables.TableColumnOf(Prices, DateCol);
     if Source.Kind <> tckDate then
       raise EBacktestError.Create('the column ' + DateCol +
         ' does not hold dates');
     C.Kind := tckDate;
+    { Each number of a bar is replaced by the date in that row }
     for I := 0 to High(Bars) do
       if Bars[I] < 0 then
         C.Ints[I] := cTableMissing
@@ -99,6 +104,8 @@ begin
       else
         C.Ints[I] := Source.Ints[Bars[I]];
   end;
+  { Puts the finished column at the end, or in the place of one with the same
+    name }
   Tables.TablePutColumn(T, C);
 end;
 
@@ -112,6 +119,8 @@ var
   I, Count: Integer;
   Trade: TTrade;
 begin
+  { A record of the trades is a row of its fields; the table wants a column
+    for each field, so they are taken apart }
   Count := Length(R.Trades);
   Opened := nil;
   Closed := nil;
@@ -131,6 +140,7 @@ begin
   SetLength(Profit, Count);
   SetLength(Return, Count);
   SetLength(IsOpen, Count);
+  { One row for each trade, in the order in which they were closed }
   for I := 0 to Count - 1 do
   begin
     Trade := R.Trades[I];
@@ -142,11 +152,13 @@ begin
     Size[I] := Trade.Size;
     EntryPrice[I] := Trade.EntryPrice;
     ExitPrice[I] := Trade.ExitPrice;
+    { What was paid at the entry and at the exit, in one number }
     Fees[I] := Trade.EntryFees + Trade.ExitFees;
     Profit[I] := Trade.Profit;
     Return[I] := Trade.Return;
     IsOpen[I] := Trade.IsOpen;
   end;
+  { The order of the columns is that of the comment at the declaration }
   Result := Tables.TableCreate;
   Tables.TableAddStringColumn(Result, 'side', Sides);
   Tables.TableAddColumn(Result, 'size', Size);
@@ -162,12 +174,15 @@ end;
 
 function TableTrades(const R: TBacktestResult): TTable;
 begin
+  { An empty table and no column of dates: the numbers of the bars }
   Result := TableTrades(R, Tables.TableCreate, '');
 end;
 
 procedure TableAddBacktest(var T: TTable; const Prefix: string;
   const R: TBacktestResult);  { entry point }
 
+  { One column with the prefix in its name, so that several backtests fit into
+    one table }
   procedure Put(const Name: string; const Values: TDoubleArray);
   var
     C: TTableColumn;
@@ -180,6 +195,8 @@ procedure TableAddBacktest(var T: TTable; const Prefix: string;
   end;
 
 begin
+  { Row and bar must be the same, or the values would stand beside the wrong
+    dates }
   if Length(R.Value) <> Tables.TableRowCount(T) then
     raise EBacktestError.CreateFmt('the backtest has %d bars and the table ' +
       '%d rows', [Length(R.Value), Tables.TableRowCount(T)]);
@@ -187,11 +204,13 @@ begin
   Put('cash', R.Cash);
   Put('value', R.Value);
   Put('returns', R.Returns);
+  { Worked out from the returns; the result does not store it }
   Put('drawdown', RiskMetrics.DrawdownSeries(R.Returns));
 end;
 
 function TableStats(const S: TBacktestStats; const Name: string): TTable;
 begin
+  { The names and the numbers stand in the same order in the two lists }
   Result := Tables.TableCreate;
   Tables.TableAddStringColumn(Result, 'measure', TTableStringData.Create(
     'total_return', 'hold_return', 'annual_return', 'annual_volatility',
@@ -211,6 +230,7 @@ var
   Peaks, Valleys, Recoveries: array of Integer;
   I: Integer;
 begin
+  { The deepest first, Count of them at most }
   Found := RiskMetrics.TopDrawdowns(R, Count);
   Peaks := nil;
   Valleys := nil;
@@ -219,6 +239,8 @@ begin
   SetLength(Peaks, Length(Found));
   SetLength(Valleys, Length(Found));
   SetLength(Recoveries, Length(Found));
+  { A Recovery of -1, not reached yet, becomes a missing value in TableAddBars
+    }
   for I := 0 to High(Found) do
   begin
     Depths[I] := Found[I].Depth;
@@ -235,6 +257,7 @@ end;
 
 function TableDrawdowns(const R: TDoubleArray; Count: Integer): TTable;
 begin
+  { Without dates: the numbers of the periods }
   Result := TableDrawdowns(R, Tables.TableCreate, '', Count);
 end;
 
@@ -249,6 +272,7 @@ var
   Values: TTableColumnData;
   I, J: Integer;
 begin
+  { One list for each end of the two parts, in the order of cEnds }
   for J := 0 to 3 do
   begin
     Bars[J] := nil;
@@ -264,6 +288,7 @@ begin
   Result := Tables.TableCreate;
   for J := 0 to 3 do
     TableAddBars(Result, cEnds[J], Bars[J], Prices, DateCol);
+  { One column for each parameter, then two more for the scores }
   for J := 0 to High(ParamNames) + 2 do
   begin
     Values := nil;
@@ -273,10 +298,12 @@ begin
         Values[I] := Steps[I].TrainScore
       else if J = High(ParamNames) + 2 then
         Values[I] := Steps[I].TestScore
+      { A step that found no parameters has none to show }
       else if J <= High(Steps[I].Params) then
         Values[I] := Steps[I].Params[J]
       else
         Values[I] := MathX.NaN;
+    { The same three cases again, now for the name of the column }
     if J <= High(ParamNames) then
       Tables.TableAddColumn(Result, ParamNames[J], Values)
     else if J = High(ParamNames) + 1 then
@@ -289,6 +316,7 @@ end;
 function TableWalkForward(const Steps: TWalkSteps;
   const ParamNames: array of string): TTable;
 begin
+  { Without dates: the numbers of the bars }
   Result := TableWalkForward(Steps, ParamNames, Tables.TableCreate, '');
 end;
 

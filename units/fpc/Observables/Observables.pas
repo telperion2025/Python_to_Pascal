@@ -309,10 +309,13 @@ const
   NO_ELEMENTS_KIND = 'SequenceContainsNoElementsError';
 
 type
+  { the operators that say one value when the source ends }
   TFoldKind = (fkReduce, fkCount, fkSum, fkAverage, fkMin, fkMax, fkList,
     fkLast, fkAll, fkSome);
 
   { what an operator was given }
+  { one record for all of them; each operator uses the fields it needs. Every
+    subscription gets a copy, so it can count in it }
   TRxOp = record
     Sources: array of IRxObservable;
     Mapper, Element: TRxMapper;
@@ -341,6 +344,8 @@ type
   { listens to one source for a sink }
   TRxInner = class(TInterfacedObject, IRxObserver, IRxDisposable)
   private
+    { a plain pointer, to call the methods of the sink; FKeep holds the object
+      }
     FParent: TRxSink;
     FKeep: IRxTimed;
     FIndex: Integer;
@@ -533,6 +538,8 @@ end;
 
 function ArrayOf(const Values: array of TRxValue): TRxValueArray;
 var
+  { one stream may have several subscribers, so the values are copied once
+    here }
   I: Integer;
 begin
   Result := nil;
@@ -547,6 +554,7 @@ constructor TRxScheduler.Create(AVirtual: Boolean);
 begin
   inherited Create;
   FVirtual := AVirtual;
+  { the real clock counts from here }
   FStart := TimeX.PerfCounter;
 end;
 
@@ -554,6 +562,7 @@ destructor TRxScheduler.Destroy;
 var
   I: Integer;
 begin
+  { timers point to sinks, and these to their timers; this parts them }
   for I := 0 to FCount - 1 do
     FQueue[I].Dispose;
   inherited Destroy;
@@ -561,6 +570,7 @@ end;
 
 function TRxScheduler.Micros: Int64;
 begin
+  { a virtual clock stands still until Run moves it }
   if FVirtual then
     Result := FClock
   else
@@ -582,11 +592,13 @@ begin
   Result := T;
   T.FTarget := Target;
   T.FTag := Tag;
+  { whole microseconds, so that equal times are really equal }
   T.FDue := Micros;
   if Delay > 0 then
     Inc(T.FDue, Round(Delay * 1e6));
   Inc(FSequence);
   T.FSequence := FSequence;
+  { room for twice as many }
   if FCount = Length(FQueue) then
   begin
     SetLength(FQueue, 2 * FCount + 16);
@@ -594,6 +606,8 @@ begin
   end;
   { the queue has the next one at its end }
   I := FCount;
+  { an equal time stands closer to the end, so the one that was made first
+    runs first }
   while (I > 0) and (FTimers[I - 1].FDue <= T.FDue) do
   begin
     FQueue[I] := FQueue[I - 1];
@@ -610,15 +624,19 @@ function TRxScheduler.Pop(Limit: Int64; out Timer: TRxTimer;
 begin
   Timer := nil;
   Keep := nil;
+  { a timer that was taken back stays in the queue without a target, until it
+    comes to the end }
   while (FCount > 0) and (FTimers[FCount - 1].FTarget = nil) do
   begin
     Dec(FCount);
     FQueue[FCount] := nil;
   end;
+  { a negative limit is none; otherwise the timer stays for a later Run }
   Result := (FCount > 0) and ((Limit < 0) or
     (FTimers[FCount - 1].FDue <= Limit));
   if not Result then
     Exit;
+  { it leaves the queue; Keep holds it while it works }
   Dec(FCount);
   Timer := FTimers[FCount];
   Keep := FQueue[FCount];
@@ -632,12 +650,14 @@ var
   Keep: IRxDisposable;
   Target: IRxTimed;
 begin
+  { Stop counts for the present Run only }
   FStopped := False;
   Limit := -1;
   if Seconds >= 0 then
     Limit := Micros + Round(Seconds * 1e6);
   while not FStopped do
   begin
+    { nothing is due any more }
     if not Pop(Limit, Timer, Keep) then
     begin
       { as advance_to does: the rest of the time passes, too }
@@ -653,15 +673,19 @@ begin
     end;
     if FVirtual then
     begin
+      { the clock jumps, but never back: a timer may have been late already }
       if Timer.FDue > FClock then
         FClock := Timer.FDue;
     end
     else
     begin
       Wait := Timer.FDue - Micros;
+      { a real clock waits until it is time }
       if Wait > 0 then
         TimeX.PySleep(Wait / 1e6);
     end;
+    { the timer lets go of its target before the call, so that OnTimer can
+      make a new appointment }
     Target := Timer.FTarget;
     Timer.FTarget := nil;
     if Target <> nil then
@@ -677,6 +701,7 @@ end;
 
 procedure TRxTimer.Dispose;
 begin
+  { the queue drops it in Pop }
   FTarget := nil;
 end;
 
@@ -692,6 +717,8 @@ end;
 
 procedure TRxInner.SetUp(const D: IRxDisposable);
 begin
+  { the source ended while it was being subscribed to, so there is nothing to
+    keep }
   if FParent = nil then
     D.Dispose
   else
@@ -702,6 +729,8 @@ procedure TRxInner.OnNext(const V: TRxValue);
 var
   Keep: IRxTimed;
 begin
+  { the call may end the stream; without this reference the sink could be
+    freed in the middle of it }
   Keep := FKeep;
   if FParent <> nil then
     FParent.InnerNext(FIndex, V);
@@ -714,11 +743,14 @@ var
   Me: IRxDisposable;
   P: TRxSink;
 begin
+  { an ended one says nothing more }
   P := FParent;
   if P = nil then
     Exit;
   Keep := FKeep;
   Me := Self;
+  { first let go, then pass it on: nothing can come from this source
+    afterwards }
   Dispose;
   P.InnerError(FIndex, E);
   Me := nil;
@@ -771,11 +803,13 @@ end;
 
 procedure TRxSink.Start;
 begin
+  { one source, as most operators have it }
   Listen(Op.Sources[0], 0);
 end;
 
 procedure TRxSink.InnerNext(Index: Integer; const V: TRxValue);
 begin
+  { other indexes belong to the operators that have more than one source }
   if Index = 0 then
     Next(V);
 end;
@@ -801,6 +835,7 @@ procedure TRxSink.SetPart(Index: Integer; const D: IRxDisposable);
 var
   Old: IRxDisposable;
 begin
+  { the stream has ended: what comes too late is given back at once }
   if not Active then
   begin
     if D <> nil then
@@ -809,6 +844,8 @@ begin
   end;
   if Index >= Length(Parts) then
     SetLength(Parts, Index + 1);
+  { the new one is in place before the old one goes, because its Dispose can
+    lead back here }
   Old := Parts[Index];
   Parts[Index] := D;
   if Old <> nil then
@@ -824,6 +861,8 @@ begin
     Exit;
   Inner := TRxInner.Create(Self, Index);
   Observer := Inner;
+  { before the subscription, because a source may speak at once and end the
+    stream }
   SetPart(Index, Inner);
   Inner.SetUp(Source.SubscribeTo(Observer, Sched));
 end;
@@ -835,6 +874,7 @@ begin
 end;
 
 function TRxSink.Active: Boolean;
+{ Down is nil from the end on }
 begin
   Result := Down <> nil;
 end;
@@ -845,7 +885,9 @@ var
   Keep: IRxTimed;
   I: Integer;
 begin
+  { the parts may hold the last references to this object }
   Keep := Self;
+  { emptied first, so that a second call finds nothing to do }
   Old := Parts;
   Parts := nil;
   Down := nil;
@@ -860,6 +902,7 @@ procedure TRxSink.Next(const V: TRxValue);
 var
   D: IRxObserver;
 begin
+  { a reference of its own, because OnNext can end this stream }
   D := Down;
   if D <> nil then
     D.OnNext(V);
@@ -872,6 +915,8 @@ begin
   D := Down;
   if D = nil then
     Exit;
+  { everything is let go before the listener hears of it, so nothing can
+    follow the error }
   Dispose;
   D.OnError(E);
 end;
@@ -897,6 +942,7 @@ function TRxSink.Mapped(F: TRxMapper; const V: TRxValue; out R: TRxValue):
 begin
   Result := True;
   if F = nil then
+    { no mapper: the value itself }
     R := V
   else
     try
@@ -914,6 +960,7 @@ function TRxSink.Tested(F: TRxPredicate; const V: TRxValue;
   out R: Boolean): Boolean;
 begin
   Result := True;
+  { no predicate: every value passes }
   R := True;
   if F <> nil then
     try
@@ -961,6 +1008,7 @@ function TRxSink.Combined(const V: TRxValueArray; out R: TRxValue): Boolean;
 begin
   Result := True;
   if Op.Combiner = nil then
+    { without a function the values become a tuple }
     R := PyArgs.PyTuple(V)
   else
     try
@@ -1024,6 +1072,8 @@ type
 
 procedure TArraySink.Start;
 begin
+  { not at once but in the next turn of the scheduler, so that the whole chain
+    is subscribed first }
   Appoint(0, 0, 0);
 end;
 
@@ -1031,6 +1081,7 @@ procedure TArraySink.OnTimer(Tag: Int64);
 var
   I: Integer;
 begin
+  { all in one turn; an ended stream drops what is left of them }
   for I := Tag to High(Op.Values) do
     Next(Op.Values[I]);
   Finish;
@@ -1038,11 +1089,13 @@ end;
 
 procedure TRangeSink.Start;
 begin
+  { the tag carries the next number }
   Appoint(0, Op.Count, 0);
 end;
 
 procedure TRangeSink.OnTimer(Tag: Int64);
 begin
+  { the end itself does not belong to the range, in either direction }
   if ((Op.Skip > 0) and (Tag >= Op.Stop)) or
     ((Op.Skip < 0) and (Tag <= Op.Stop)) then
   begin
@@ -1050,10 +1103,12 @@ begin
     Exit;
   end;
   Next(PyArgs.TPickleValue(Tag));
+  { one number in each turn, so that other streams get theirs in between }
   Appoint(0, Tag + Op.Skip, 0);
 end;
 
 procedure TNeverSink.Start;
+{ never says anything, not even the end }
 begin
 end;
 
@@ -1076,6 +1131,7 @@ end;
 procedure TTimerSink.OnTimer(Tag: Int64);
 begin
   Next(PyArgs.TPickleValue(Tag));
+  { Flag: an interval, whose tag counts up }
   if Op.Flag then
     Appoint(Op.Time, Tag + 1, 0)
   else
@@ -1086,8 +1142,11 @@ procedure TTimelineSink.Start;
 var
   I: Integer;
 begin
+  { each time has a place of its own in Parts, or it would take back the one
+    before }
   for I := 0 to High(Op.Times) do
     Appoint(Op.Times[I], I, I);
+  { one more for the end }
   Appoint(Op.Time, Length(Op.Times), Length(Op.Times));
 end;
 
@@ -1095,6 +1154,7 @@ procedure TTimelineSink.OnTimer(Tag: Int64);
 begin
   if Tag < Length(Op.Values) then
     Next(Op.Values[Tag])
+  { an end with a message is an error }
   else if Op.Failure.Message <> '' then
     Fail(Op.Failure)
   else
@@ -1106,6 +1166,8 @@ var
   Inner: TRxInner;
   Observer: IRxObserver;
 begin
+  { the observer that the routine gets; it stops passing things on when the
+    stream has ended }
   Inner := TRxInner.Create(Self, 0);
   Observer := Inner;
   SetPart(0, Inner);
@@ -1121,6 +1183,7 @@ procedure TDeferSink.Start;
 var
   Source: IRxObservable;
 begin
+  { the source is only made now, for this subscriber }
   try
     Source := Op.Factory();
   except
@@ -1287,8 +1350,10 @@ procedure TFinallySink.Dispose;
 var
   F: TRxDoneAction;
 begin
+  { the stream has ended before F is called }
   inherited Dispose;
   F := Op.Done;
+  { only once, although Dispose may come again }
   Op.Done := nil;
   if F <> nil then
     F();
@@ -1298,6 +1363,7 @@ procedure TScanSink.InnerNext(Index: Integer; const V: TRxValue);
 var
   R: TRxValue;
 begin
+  { no start was given and none has been seen }
   if not Op.Flag and not Op.HasValue then
   begin
     { the first value is the start }
@@ -1306,6 +1372,8 @@ begin
   end
   else
   begin
+    { Flag: there is a start, which is used for the first value and then
+      forgotten }
     if Op.Flag then
     begin
       FSum := Op.Values[0];
@@ -1325,6 +1393,7 @@ var
 begin
   if Op.HasValue then
   begin
+    { the first value alone makes no pair }
     Pair := PyArgs.PyTuple([FLast, V]);
     FLast := V;
     inherited InnerNext(Index, Pair);
@@ -1342,6 +1411,7 @@ var
 begin
   List := FOpen[0];
   Delete(FOpen, 0, 1);
+  { a list that began after the last value is empty and says nothing }
   if List <> nil then
     Next(PyArgs.PyList(List));
 end;
@@ -1350,17 +1420,21 @@ procedure TBufferSink.InnerNext(Index: Integer; const V: TRxValue);
 var
   I: Integer;
 begin
+  { every Skip values a new list begins; lists overlap if Skip is less than
+    Count }
   if (Index = 0) and (FSeen mod Op.Skip = 0) then
     SetLength(FOpen, Length(FOpen) + 1);
   Inc(FSeen);
   for I := 0 to High(FOpen) do
     Insert(V, FOpen[I], Length(FOpen[I]));
+  { the oldest list is full }
   if (FSeen >= Op.Count) and ((FSeen - Op.Count) mod Op.Skip = 0) then
     Shut;
 end;
 
 procedure TBufferSink.InnerCompleted(Index: Integer);
 begin
+  { what is left is passed on too, even if the lists are not full }
   while Active and (FOpen <> nil) do
     Shut;
   inherited InnerCompleted(Index);
@@ -1368,6 +1442,7 @@ end;
 
 procedure TBufferTimeSink.Start;
 begin
+  { place 1, because the source has place 0 }
   Appoint(Op.Time, 0, 1);
   inherited Start;
 end;
@@ -1380,6 +1455,7 @@ end;
 
 procedure TBufferTimeSink.InnerCompleted(Index: Integer);
 begin
+  { what came since the last list, even if it is nothing }
   Next(PyArgs.PyList(FList));
   inherited InnerCompleted(Index);
 end;
@@ -1388,6 +1464,8 @@ procedure TBufferTimeSink.OnTimer(Tag: Int64);
 var
   List: TRxValueArray;
 begin
+  { the next appointment first, so that the time does not drift with the work
+    below }
   Appoint(Op.Time, Tag + 1, 1);
   List := FList;
   FList := nil;
@@ -1396,6 +1474,7 @@ end;
 
 procedure TTakeSink.Start;
 begin
+  { nothing is wanted, so the source is not even asked }
   if Op.Count = 0 then
     Finish
   else
@@ -1406,8 +1485,10 @@ procedure TTakeSink.InnerNext(Index: Integer; const V: TRxValue);
 begin
   if Op.Count > 0 then
   begin
+    { counted before the value goes on, because that may lead back here }
     Dec(Op.Count);
     inherited InnerNext(Index, V);
+    { no need to wait for a further value }
     if Op.Count = 0 then
       Finish;
   end;
@@ -1417,6 +1498,7 @@ procedure TTakeLastSink.InnerNext(Index: Integer; const V: TRxValue);
 begin
   if Index = 0 then
     Insert(V, FList, Length(FList));
+  { only the last ones are kept }
   if Length(FList) > Op.Count then
     Delete(FList, 0, 1);
 end;
@@ -1436,6 +1518,7 @@ var
 begin
   if not Tested(Op.Predicate, V, R) then
     Exit;
+  { Flag: the value that fails is still passed on }
   if R or Op.Flag then
     inherited InnerNext(Index, V);
   if not R then
@@ -1445,11 +1528,14 @@ end;
 procedure TTakeUntilSink.Start;
 begin
   Listen(Op.Sources[0], 0);
+  { the source comes first, so that its values are not lost }
   Listen(Op.Sources[1], 1);
 end;
 
 procedure TTakeUntilSink.InnerNext(Index: Integer; const V: TRxValue);
 begin
+  { any value of the other one ends it; that it ends without one has no effect
+    }
   if Index = 1 then
     Finish
   else
@@ -1467,8 +1553,10 @@ begin
   end;
   if Op.Predicate <> nil then
   begin
+    { as long as the test holds, the values are dropped }
     if not Tested(Op.Predicate, V, R) or R then
       Exit;
+    { it is not asked again }
     Op.Predicate := nil;
   end;
   inherited InnerNext(Index, V);
@@ -1482,8 +1570,11 @@ begin
   if not Mapped(Op.Mapper, V, Key) then
     Exit;
   for I := 0 to High(FKeys) do
+    { one after the other, since a value has no order or hash that all kinds
+      share }
     if PyArgs.PyIsEqual(FKeys[I], Key) then
       Exit;
+  { only the last key is kept, so the same key may come again later }
   if Op.Flag then
     FKeys := nil;
   Insert(Key, FKeys, Length(FKeys));
@@ -1494,6 +1585,7 @@ procedure TFirstSink.InnerNext(Index: Integer; const V: TRxValue);
 var
   R: Boolean;
 begin
+  { a value that does not pass is no answer yet }
   if not Tested(Op.Predicate, V, R) or not R then
     Exit;
   inherited InnerNext(Index, V);
@@ -1502,12 +1594,14 @@ end;
 
 procedure TFirstSink.InnerCompleted(Index: Integer);
 begin
+  { a default takes the place of the missing value }
   if Op.HasValue then
   begin
     Next(Op.Values[Index]);
     Finish;
   end
   else
+    { the error that reactivex raises }
     Fail(RxFailure(NO_ELEMENTS, NO_ELEMENTS_KIND));
 end;
 
@@ -1519,6 +1613,7 @@ end;
 
 procedure TDefaultSink.InnerCompleted(Index: Integer);
 begin
+  { nothing came at all }
   if not FFound then
     Next(Op.Values[Index]);
   Finish;
@@ -1527,15 +1622,18 @@ end;
 { ints stay ints }
 function SumOf(const A, B: TRxValue): TRxValue;
 begin
+  { True and False count as 1 and 0 }
   if (A.Kind in [pkInt, pkBool]) and (B.Kind in [pkInt, pkBool]) then
     if (A.Kind = pkInt) and (B.Kind = pkInt) then
     begin
       Result := A;
+      { without a limit, as in Python }
       Result.IntValue := BigNum.BigAdd(A.IntValue, B.IntValue);
     end
     else
       Result := PyArgs.PyAsInt(A) + PyArgs.PyAsInt(B)
   else
+    { anything else as a real number; what is no number raises here }
     Result := PyArgs.PyAsFloat(A) + PyArgs.PyAsFloat(B);
 end;
 
@@ -1557,8 +1655,10 @@ var
 begin
   if (Index <> 0) or not Tested(Op.Predicate, V, R) then
     Exit;
+  { Flag: for Contains, which compares with a given value }
   if Op.Flag then
     R := PyArgs.PyIsEqual(V, Op.Values[0]);
+  { a value that fails the test does not count, but for all it is the answer }
   if not R and (Op.Fold <> fkAll) then
     Exit;
   Inc(FSeen);
@@ -1566,6 +1666,7 @@ begin
     case Op.Fold of
       fkReduce:
         begin
+          { a start counts as the value before the first }
           if (FSeen = 1) and Op.HasValue then
             FSum := Op.Values[0];
           if (FSeen = 1) and not Op.HasValue then
@@ -1577,16 +1678,19 @@ begin
       fkSum, fkAverage:
         begin
           if FSeen = 1 then
+            { Python adds to an int 0 }
             FSum := PyArgs.TPickleValue(Int64(0));
           FSum := SumOf(FSum, V);
         end;
       fkMin: if (FSeen = 1) or IsLess(V, FSum) then
+               { of equal ones the first stays }
                FSum := V;
       fkMax: if (FSeen = 1) or IsLess(FSum, V) then
                FSum := V;
       fkList: Insert(V, FList, Length(FList));
       fkLast: FSum := V;
       fkAll:
+        { one that fails decides it; the rest is not needed }
         if not R then
         begin
           Next(PyArgs.TPickleValue(False));
@@ -1599,6 +1703,7 @@ begin
         end;
     end;
   except
+    { an exception of a comparison or a sum, as for a text among numbers }
     on E: Exception do
       FailWith(E);
   end;
@@ -1607,20 +1712,24 @@ end;
 procedure TFoldSink.InnerCompleted(Index: Integer);
 begin
   case Op.Fold of
+    { the values that passed the test }
     fkCount: FSum := PyArgs.TPickleValue(FSeen);
     fkSum: if FSeen = 0 then
              FSum := PyArgs.TPickleValue(Int64(0));
     fkAverage:
       if FSeen = 0 then
       begin
+        { there is no average of nothing }
         Fail(RxFailure(NO_ELEMENTS, NO_ELEMENTS_KIND));
         Exit;
       end
       else
         FSum := PyArgs.TPickleValue(PyArgs.PyAsFloat(FSum) / FSeen);
     fkList: FSum := PyArgs.PyList(FList);
+    { none has failed, or none came }
     fkAll: FSum := PyArgs.TPickleValue(True);
     fkSome: FSum := PyArgs.TPickleValue(False);
+  { reduce, min, max and last need at least one value or a start }
   else
     if (FSeen = 0) and Op.HasValue then
       FSum := Op.Values[0]
@@ -1726,6 +1835,7 @@ type
 
 procedure TMergeSink.Start;
 begin
+  { in the next turn, and in a place behind those of the sources }
   Appoint(0, 0, Length(Op.Sources));
 end;
 
@@ -1733,6 +1843,7 @@ procedure TMergeSink.OnTimer(Tag: Int64);
 var
   I: Integer;
 begin
+  { how many are still running }
   FLeft := Length(Op.Sources);
   if FLeft = 0 then
     Finish;
@@ -1742,6 +1853,7 @@ end;
 
 procedure TMergeSink.InnerNext(Index: Integer; const V: TRxValue);
 begin
+  { the values of all go on as they come }
   if Index >= 0 then
     Next(V);
 end;
@@ -1750,12 +1862,15 @@ procedure TMergeSink.InnerCompleted(Index: Integer);
 begin
   if Index >= 0 then
     Dec(FLeft);
+  { the last one that ends, ends the whole }
   if FLeft = 0 then
     Finish;
 end;
 
 procedure TSequenceSink.Start;
 begin
+  { the next source is always subscribed to in a new turn; this keeps the
+    stack flat however often it repeats }
   Appoint(0, 0, 1);
 end;
 
@@ -1766,6 +1881,7 @@ begin
   if Op.HasValue then
   begin
     Source := Op.Sources[0];
+    { so many times were asked for; a negative number means without end }
     if (Op.Count >= 0) and (FAt >= Op.Count) then
       Source := nil;
   end
@@ -1774,8 +1890,10 @@ begin
   else
     Source := nil;
   Inc(FAt);
+  { the tag is always 0: every source takes the place of the one before }
   if Source <> nil then
     Listen(Source, Tag)
+  { all sources have failed: the last error is the one that is told }
   else if FFailed then
     Fail(FLast)
   else
@@ -1784,6 +1902,7 @@ end;
 
 procedure TSequenceSink.InnerError(Index: Integer; const E: TRxFailure);
 begin
+  { for Catch and Retry an error is the reason to go on }
   if Op.Flag then
   begin
     FFailed := True;
@@ -1796,6 +1915,7 @@ end;
 
 procedure TSequenceSink.InnerCompleted(Index: Integer);
 begin
+  { for them the first source that ends well ends it all }
   if Op.Flag then
     inherited InnerCompleted(Index)
   else
@@ -1812,6 +1932,7 @@ procedure THandlerSink.InnerError(Index: Integer; const E: TRxFailure);
 var
   Source: IRxObservable;
 begin
+  { the second source failed too, and nobody handles that }
   if Index > 0 then
   begin
     inherited InnerError(Index, E);
@@ -1826,6 +1947,7 @@ begin
       Exit;
     end;
   end;
+  { it goes on with what the handler made }
   Listen(Source, 1);
 end;
 
@@ -1852,6 +1974,7 @@ var
   I: Integer;
 begin
   Insert(V, FQueues[Index], Length(FQueues[Index]));
+  { a tuple needs a value of each }
   for I := 0 to High(FQueues) do
     if FQueues[I] = nil then
       Exit;
@@ -1865,6 +1988,8 @@ begin
   if not Combined(Values, R) then
     Exit;
   Next(R);
+  { a source that ended and has nothing waiting can complete no further tuple
+    }
   for I := 0 to High(FQueues) do
     if FDone[I] and (FQueues[I] = nil) then
       Finish;
@@ -1873,6 +1998,7 @@ end;
 procedure TZipSink.InnerCompleted(Index: Integer);
 begin
   FDone[Index] := True;
+  { what is still waiting can make tuples with the others }
   if FQueues[Index] = nil then
     Finish;
 end;
@@ -1913,14 +2039,18 @@ var
 begin
   FValues[Index] := V;
   FHas[Index] := True;
+  { with_latest_from only remembers the other sources }
   if Op.Flag and (Index > 0) then
     Exit;
+  { nothing before each source has said something }
   if AllOf(FHas) then
   begin
     { a copy: the caller may keep it }
     if Combined(Copy(FValues), R) then
       Next(R);
   end
+  { the rest have ended and one of them never said anything, so nothing can
+    come any more }
   else if not Op.Flag and AllOf(FDone, Index) then
     Finish;
 end;
@@ -1930,6 +2060,7 @@ begin
   FDone[Index] := True;
   if Op.Flag then
   begin
+    { only its own source ends it }
     if Index = 0 then
       Finish;
   end
@@ -1941,6 +2072,7 @@ procedure TFlatMapSink.Enter(const Source: IRxObservable);
 var
   Index: Integer;
 begin
+  { places are used again, so that Parts does not grow with each source }
   if FFree <> nil then
   begin
     Index := FFree[High(FFree)];
@@ -1948,6 +2080,7 @@ begin
   end
   else
   begin
+    { 0 is the source of all }
     Inc(FUsed);
     Index := FUsed;
   end;
@@ -1961,6 +2094,7 @@ begin
   if Index > 0 then
     Next(V)
   else if Projected(V, Source) then
+    { too many at a time: this one waits }
     if (Op.Count > 0) and (FActive >= Op.Count) then
       Insert(Source, FWaiting, Length(FWaiting))
     else
@@ -1979,6 +2113,8 @@ begin
   else
   begin
     Insert(Index, FFree, Length(FFree));
+    { one is over, so the oldest that waits can begin; the number of active
+      ones stays the same }
     if FWaiting <> nil then
     begin
       Source := FWaiting[0];
@@ -1988,6 +2124,7 @@ begin
     end;
     Dec(FActive);
   end;
+  { the source has ended and so have all that came from it }
   if FEnded and (FActive = 0) then
     Finish;
 end;
@@ -2000,6 +2137,7 @@ begin
     Next(V)
   else if Projected(V, Source) then
   begin
+    { place 1 is taken from now on }
     FHasLatest := True;
     { takes the place of the one before, which ends }
     SetPart(1, nil);
@@ -2013,6 +2151,7 @@ begin
     FEnded := True
   else
     FHasLatest := False;
+  { the last one may go on after the source has ended }
   if FEnded and not FHasLatest then
     Finish;
 end;
@@ -2023,6 +2162,7 @@ var
   Source: IRxObservable;
   I: Integer;
 begin
+  { a value of what Project made of a group }
   if Index > 0 then
   begin
     Next(V);
@@ -2030,11 +2170,14 @@ begin
   end;
   if not Mapped(Op.Mapper, V, Key) then
     Exit;
+  { compared one after the other, for keys of any kind }
   I := High(FKeys);
   while (I >= 0) and not PyArgs.PyIsEqual(FKeys[I], Key) do
     Dec(I);
+  { a key that is new: a group of its own }
   if I < 0 then
   begin
+    { one place for the key, the group and its number }
     I := Length(FKeys);
     Insert(Key, FKeys, I);
     Insert(RxSubject, FGroups, I);
@@ -2048,8 +2191,10 @@ begin
       end;
     end;
     Inc(FActive);
+    { before the first value goes in, so that the group does not miss it }
     Listen(Source, I + 1);
   end;
+  { Project may have ended the stream }
   if Active and Mapped(Op.Element, V, Element) then
     FGroups[I].OnNext(Element);
 end;
@@ -2059,6 +2204,7 @@ var
   Groups: array of IRxSubject;
   I: Integer;
 begin
+  { a copy, because the stream can end in the loop and empty the list }
   Groups := FGroups;
   if Index = 0 then
     for I := 0 to High(Groups) do
@@ -2073,6 +2219,8 @@ var
 begin
   if Index = 0 then
   begin
+    { the groups end, and what was made of them may still say something, such
+      as a count }
     Groups := FGroups;
     for I := 0 to High(Groups) do
       Groups[I].OnCompleted;
@@ -2144,10 +2292,13 @@ procedure TDelaySink.Put(const V: TRxValue; Last: Boolean);
 var
   D: TDelayed;
 begin
+  { the end of the source is delayed as well, so it stands in the queue like a
+    value }
   D.Due := Sched.Now + Op.Time;
   D.Last := Last;
   D.V := V;
   Insert(D, FQueue, Length(FQueue));
+  { one appointment is enough: OnTimer makes the next one }
   if Length(FQueue) = 1 then
     Appoint(Op.Time, 0, 1);
 end;
@@ -2161,6 +2312,7 @@ end;
 procedure TDelaySink.InnerCompleted(Index: Integer);
 begin
   if Index = 0 then
+    { the value has no meaning here, only that it is the last }
     Put(PyArgs.PyNone, True);
 end;
 
@@ -2170,6 +2322,7 @@ var
 begin
   while Active and (FQueue <> nil) do
   begin
+    { the tag is 0, so this is the oldest }
     D := FQueue[Tag];
     { a real clock is not exact to the microsecond }
     if D.Due > Sched.Now + 1.5e-6 then
@@ -2181,6 +2334,7 @@ begin
       Finish
     else
       Next(D.V);
+    { not after Finish, which has ended the stream }
     if Active then
       Delete(FQueue, 0, 1);
   end;
@@ -2190,11 +2344,14 @@ procedure TDebounceSink.InnerNext(Index: Integer; const V: TRxValue);
 begin
   FHas := True;
   FValue := V;
+  { this takes the place of the old appointment, so the time begins again with
+    each value }
   Appoint(Op.Time, Index, 1);
 end;
 
 procedure TDebounceSink.InnerCompleted(Index: Integer);
 begin
+  { the last value need not wait any longer }
   if FHas then
     Next(FValue);
   inherited InnerCompleted(Index);
@@ -2202,12 +2359,15 @@ end;
 
 procedure TDebounceSink.OnTimer(Tag: Int64);
 begin
+  { the tag is 0: nothing waits now }
   FHas := Tag <> 0;
   Next(FValue);
 end;
 
 procedure TThrottleSink.InnerNext(Index: Integer; const V: TRxValue);
 begin
+  { Flag: there was a value before; the first always passes. The small number
+    allows for rounding }
   if Op.Flag and (Sched.Now - FLast < Op.Time - 1e-9) then
     Exit;
   Op.Flag := True;
@@ -2223,12 +2383,15 @@ end;
 
 procedure TSampleSink.InnerNext(Index: Integer; const V: TRxValue);
 begin
+  { only the latest is kept until the next time }
   FHas := Index = 0;
   FValue := V;
 end;
 
 procedure TSampleSink.InnerCompleted(Index: Integer);
 begin
+  { the end waits for the next time too, because a value may still have to go
+    out }
   FEnded := Index = 0;
 end;
 
@@ -2247,6 +2410,7 @@ end;
 
 procedure TTimeoutSink.Start;
 begin
+  { the time counts from the subscription on }
   Appoint(Op.Time, 0, 1);
   inherited Start;
 end;
@@ -2255,17 +2419,20 @@ procedure TTimeoutSink.InnerNext(Index: Integer; const V: TRxValue);
 begin
   Next(V);
   if Index = 0 then
+    { a new appointment in the place of the old one }
     Appoint(Op.Time, 0, 1);
 end;
 
 procedure TTimeoutSink.InnerCompleted(Index: Integer);
 begin
+  { place 1 is the timer and place 2 the other source }
   if Index in [0, 2] then
     Finish;
 end;
 
 procedure TTimeoutSink.OnTimer(Tag: Int64);
 begin
+  { the source is let go; what it says later is not heard }
   SetPart(Tag, nil);
   if Op.Sources[1] = nil then
     { reactivex subscribes to throw() here, which takes a turn }
@@ -2286,6 +2453,7 @@ end;
 
 procedure TRxFinal.OnNext(const V: TRxValue);
 begin
+  { no routine was given for the values, or the end has come }
   if not FStopped and (FNext <> nil) then
     FNext(V);
 end;
@@ -2299,6 +2467,8 @@ begin
   Dispose;
   if FError <> nil then
     FError(E)
+  { nobody handles the error, so it goes to the caller of the scheduler's Run
+    }
   else
   begin
     X := ERxError.Create(E.Message);
@@ -2320,6 +2490,7 @@ procedure TRxFinal.Dispose;
 var
   Up: IRxDisposable;
 begin
+  { set first, because Up can lead back here }
   FStopped := True;
   Up := FUp;
   FUp := nil;
@@ -2341,7 +2512,9 @@ function TRxPipe.SubscribeTo(const Observer: IRxObserver;
 var
   Sink: TRxSink;
 begin
+  { a sink for each subscriber, with a copy of what the operator was given }
   Sink := FClass.Create(FOp, Observer, Scheduler);
+  { held before Start, which already hands out references to it }
   Result := Sink;
   Sink.Start;
 end;
@@ -2355,6 +2528,7 @@ function OpOf(const Sources: array of IRxObservable): TRxOp;
 var
   I: Integer;
 begin
+  { all routines nil, all numbers 0 }
   Result := Default(TRxOp);
   SetLength(Result.Sources, Length(Sources));
   for I := 0 to High(Sources) do
@@ -2363,6 +2537,7 @@ end;
 
 function TRxObservable.SelfOp: TRxOp;
 begin
+  { with this observable as the only source }
   Result := OpOf([Self as IRxObservable]);
 end;
 
@@ -2382,6 +2557,7 @@ begin
   Final := TRxFinal.Create;
   Observer := Final;
   Result := Final;
+  { the routines have to be there before the subscription }
   Final.FNext := OnNext;
   Final.FError := OnError;
   Final.FDone := OnCompleted;
@@ -2395,6 +2571,7 @@ var
   Link: IRxDisposable;
   Keep: IRxObservable;
 begin
+  { this may be the only reference to the chain }
   Keep := Self;
   Scheduler := TRxScheduler.Create;
   try
@@ -2402,6 +2579,7 @@ begin
     try
       Scheduler.Run(Seconds);
     finally
+      { if the time was over before the stream was }
       Link.Dispose;
     end;
   finally
@@ -2483,6 +2661,7 @@ function TRxObservable.BufferWithCount(Size, Every: Integer):
 var
   Op: TRxOp;
 begin
+  { without Every the lists follow each other }
   if Every = 0 then
     Every := Size;
   if (Size <= 0) or (Every <= 0) then
@@ -2529,6 +2708,7 @@ var
 begin
   Op := SelfOp;
   Op.Predicate := P;
+  { whether the value that ends it is passed on }
   Op.Flag := Inclusive;
   Result := Pipe(TTakeWhileSink, Op);
 end;
@@ -2575,6 +2755,7 @@ var
 begin
   Op := SelfOp;
   Op.Mapper := Key;
+  { compared with the one before only }
   Op.Flag := True;
   Result := Pipe(TDistinctSink, Op);
 end;
@@ -2603,6 +2784,7 @@ var
   Op: TRxOp;
 begin
   Op := SelfOp;
+  { no HasValue here: TDefaultSink always has its value }
   Op.Values := ArrayOf([V]);
   Result := Pipe(TDefaultSink, Op);
 end;
@@ -2629,6 +2811,7 @@ var
 begin
   Op := SelfOp;
   Op.Accumulator := F;
+  { fkReduce is the first kind, so it need not be set }
   Result := Pipe(TFoldSink, Op);
 end;
 
@@ -2709,6 +2892,7 @@ end;
 
 function TRxObservable.ConcatMap(F: TRxProjector): IRxObservable;
 begin
+  { one at a time is one after the other }
   Result := FlatMap(F, 1);
 end;
 
@@ -2757,6 +2941,7 @@ var
   Op: TRxOp;
 begin
   Op := OpOf([Self as IRxObservable, Other]);
+  { only this observable makes values, the other one is only looked at }
   Op.Flag := True;
   Result := Pipe(TLatestSink, Op);
 end;
@@ -2764,6 +2949,7 @@ end;
 function TRxObservable.StartWith(const Values: array of TRxValue):
   IRxObservable;
 begin
+  { the values first, then the stream itself }
   Result := RxConcat([RxFromArray(Values), Self as IRxObservable]);
 end;
 
@@ -2811,6 +2997,7 @@ function TRxObservable.Timeout(Seconds: Double;
 var
   Op: TRxOp;
 begin
+  { without Other the second source is nil, and the timeout an error }
   Op := OpOf([Self as IRxObservable, Other]);
   Op.Time := Seconds;
   Result := Pipe(TTimeoutSink, Op);
@@ -2821,6 +3008,7 @@ var
   Op: TRxOp;
 begin
   Op := OpOf([Self as IRxObservable, Other]);
+  { Flag: go on with the second source after an error }
   Op.Flag := True;
   Result := Pipe(TSequenceSink, Op);
 end;
@@ -2839,6 +3027,7 @@ var
   Op: TRxOp;
 begin
   Op := SelfOp;
+  { the one source many times, and Flag for after an error }
   Op.HasValue := True;
   Op.Count := Times;
   Op.Flag := True;
@@ -2850,6 +3039,7 @@ var
   Op: TRxOp;
 begin
   Op := SelfOp;
+  { without Flag: again after a good end, and no more after an error }
   Op.HasValue := True;
   Op.Count := Times;
   Result := Pipe(TSequenceSink, Op);
@@ -2870,6 +3060,7 @@ function RxFromArray(const Values: array of TRxValue): IRxObservable;
 var
   Op: TRxOp;
 begin
+  { a source has no source }
   Op := OpOf([]);
   Op.Values := ArrayOf(Values);
   Result := NewPipe(TArraySink, Op);
@@ -2899,6 +3090,7 @@ begin
   if Step = 0 then
     raise EArgumentException.Create('range() arg 3 must not be zero');
   Op := OpOf([]);
+  { the fields for numbers that TRangeSink reads: start, end and step }
   Op.Count := Start;
   Op.Stop := Stop;
   Op.Skip := Step;
@@ -2939,6 +3131,7 @@ var
 begin
   Op := OpOf([]);
   Op.Time := Seconds;
+  { Flag: again and again }
   Op.Flag := True;
   Result := NewPipe(TTimerSink, Op);
 end;
@@ -2958,6 +3151,7 @@ begin
     Op.Times[I] := Times[I];
   Op.Values := ArrayOf(Values);
   Op.Time := EndTime;
+  { an empty text means that it ends without an error }
   Op.Failure := RxFailure(Error);
   Result := NewPipe(TTimelineSink, Op);
 end;
@@ -3031,6 +3225,7 @@ var
 begin
   Link := TRxSubjectLink.Create;
   Result := Link;
+  { a subject that has ended takes no more subscribers }
   if not FStopped then
   begin
     Link.FSubject := Self;
@@ -3038,12 +3233,16 @@ begin
     Link.FObserver := Observer;
     Insert(Observer, FObservers, Length(FObservers));
   end;
+  { a replay subject gives its values even after the end }
   if (FKind = skReplay) or ((FKind = skBehavior) and not FStopped) then
   begin
+    { a copy, because an observer may send a new value while it gets the old
+      ones }
     Kept := FKept;
     for I := 0 to High(Kept) do
       Observer.OnNext(Kept[I]);
   end;
+  { the end comes again for everybody who is late }
   if FFailed then
     Observer.OnError(FFailure)
   else if FStopped then
@@ -3072,6 +3271,7 @@ begin
   if FKind <> skPlain then
   begin
     Insert(V, FKept, Length(FKept));
+    { the oldest is dropped }
     if (FSize >= 0) and (Length(FKept) > FSize) then
       Delete(FKept, 0, 1);
   end;
@@ -3088,9 +3288,11 @@ var
 begin
   if FStopped then
     Exit;
+  { ended before anybody hears of it, so that nothing can be sent in between }
   FStopped := True;
   FFailed := True;
   FFailure := E;
+  { the list is emptied first, and those in it still get the message }
   Now := FObservers;
   FObservers := nil;
   for I := 0 to High(Now) do
@@ -3115,6 +3317,7 @@ function TRxSubjectImpl.Value: TRxValue;
 begin
   if FKept = nil then
     raise ERxError.Create('the subject has no value');
+  { the latest one }
   Result := FKept[High(FKept)];
 end;
 
@@ -3127,6 +3330,7 @@ procedure TRxSubjectLink.Dispose;
 var
   Keep: IRxObservable;
 begin
+  { the subject may be freed when this lets go of it }
   Keep := FKeep;
   if FSubject <> nil then
     FSubject.Remove(FObserver);
@@ -3144,6 +3348,7 @@ end;
 function RxBehaviorSubject(const First: TRxValue): IRxSubject;
 begin
   Result := TRxSubjectImpl.Create(skBehavior, 1);
+  { the first value is there from the start }
   Result.OnNext(First);
 end;
 

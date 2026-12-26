@@ -138,6 +138,7 @@ uses
 
 function BitLength(V: Int64): Integer;
 begin
+  { the sign has no bit, as in Python }
   if V < 0 then
     V := -V;
   Result := 0;
@@ -150,14 +151,17 @@ end;
 
 function IsSingleBit(Num: Int64): Boolean;
 begin
+  { 0 has no bit at all }
   if Num = 0 then
     Exit(False);
+  { takes away the lowest bit }
   Num := Num and (Num - 1);
   Result := Num = 0;
 end;
 
 function IsIntValue(const V: TJsonValue): Boolean;
 begin
+  { JSON has only one kind for all numbers }
   Result := (V.Kind = jkNumber) and V.IsInt;
 end;
 
@@ -169,20 +173,26 @@ var
   Digits, Sign: string;
 begin
   Ceiling := Int64(1) shl BitLength(Num);
+  { one bit above the highest one of the number }
   if Num >= 0 then
     X := Num + Ceiling
   else
+    { the bits below the sign, without the sign itself }
     X := (not Num) xor (Ceiling - 1 + Ceiling);
   Digits := '';
+  { the digits from right to left }
   while X > 0 do
   begin
     Digits := Chr(Ord('0') + Integer(X and 1)) + Digits;
     X := X shr 1;
   end;
+  { the leading 1 only held the zeros in place }
   if Num >= 0 then
     Digits[1] := '0';
+  { the sign stands apart, before the blank }
   Sign := '0b' + Digits[1];
   Delete(Digits, 1, 1);
+  { fill up with the sign }
   while Length(Digits) < MaxBits do
     Digits := Sign[3] + Digits;
   Result := Sign + ' ' + Digits;
@@ -197,6 +207,7 @@ begin
   FName := AName;
   FHasName := HasName;
   FValue := AValue;
+  { no place among the members, until Define sets it }
   FSortOrder := -1;
 end;
 
@@ -222,6 +233,7 @@ end;
 
 function TEnumMember.IsFlagComposite: Boolean;
 begin
+  { a made up name joins several names with a bar }
   Result := FEnumType.IsFlagKind and FHasName and
     (Pos('|', FName) > 0);
 end;
@@ -230,6 +242,7 @@ function TEnumMember.IntValue: Int64;
 begin
   if IsIntValue(FValue) then
     Exit(FValue.IntValue);
+  { True and False count as 1 and 0 }
   if FValue.Kind = jkBool then
     Exit(Ord(FValue.BoolValue));
   raise EEnumTypeError.Create(Format(
@@ -248,12 +261,14 @@ end;
 
 function TEnumMember.ToStr: string;
 begin
+  { plain numbers and texts show their value only }
   case FEnumType.Kind of
     enkInt, enkIntFlag:
       Result := IntToStr(IntValue);
     enkStr:
       Result := StrValue;
     enkFlag:
+      { a mix of flags that has no name }
       if not FHasName then
         Result := FEnumType.EnumName + '(' +
           PythonReprOf(FValue) + ')'
@@ -266,6 +281,7 @@ end;
 
 function TEnumMember.ToRepr: string;
 begin
+  { without a name only the value is shown }
   if FEnumType.IsFlagKind and not FHasName then
     Result := '<' + FEnumType.EnumName + ': ' +
       PythonReprOf(FValue) + '>'
@@ -289,6 +305,7 @@ destructor TEnumType.Destroy;
 var
   I: Integer;
 begin
+  { all members belong to the type }
   for I := 0 to High(FOwned) do
     FOwned[I].Free;
   inherited Destroy;
@@ -296,6 +313,7 @@ end;
 
 function TEnumType.Own(M: TEnumMember): TEnumMember;
 begin
+  { keep it, to free it at the end }
   SetLength(FOwned, Length(FOwned) + 1);
   FOwned[High(FOwned)] := M;
   Result := M;
@@ -324,6 +342,7 @@ begin
     Result := '<enum ' + PythonReprStr(FName) + '>';
 end;
 
+{ numbers of both kinds and bool are equal in Python if their value is }
 function TEnumType.ValuesEqual(A, B: TJsonValue): Boolean;
 begin
   case A.Kind of
@@ -373,6 +392,7 @@ function TEnumType.ValueIndex(const V: TJsonValue): Integer;
 var
   I: Integer;
 begin
+  { values cannot be hashed here, so a plain search has to do }
   for I := 0 to High(FValKeys) do
     if ValuesEqual(FValKeys[I], V) then
       Exit(I);
@@ -385,6 +405,7 @@ var
   Idx: Integer;
 begin
   Idx := ValueIndex(V);
+  { a known value gets the new member }
   if Idx >= 0 then
     FValMembers[Idx] := M
   else
@@ -420,10 +441,12 @@ begin
       Exit(JsonString(LowerCase(MemberName)));
     enkFlag, enkIntFlag:
       begin
+        { the first flag is 1 }
         if Length(FMapNames) = 0 then
           Exit(JsonInt(1));
         MaxV := 0;
         for I := 0 to High(FLastValues) do
+        { the highest value so far counts }
         begin
           if not IsIntValue(FLastValues[I]) then
             raise EEnumTypeError.Create('invalid flag value ' +
@@ -435,8 +458,10 @@ begin
         Exit(JsonInt(Int64(1) shl BitLength(MaxV)));
       end;
   end;
+  { the first member has the value 1 }
   if Length(FLastValues) = 0 then
     Exit(JsonInt(1));
+  { find out if all values are of one kind }
   AllInt := True;
   AllStr := True;
   MaxV := 0;
@@ -444,6 +469,7 @@ begin
   begin
     if IsIntValue(FLastValues[I]) then
     begin
+      { the largest number so far }
       if AllInt and ((I = 0) or (FLastValues[I].IntValue > MaxV)) then
         MaxV := FLastValues[I].IntValue;
       AllStr := False;
@@ -477,21 +503,25 @@ var
   I, Idx: Integer;
   IV: Int64;
 begin
+  { a name can be used only once }
   Idx := MapIndex(MemberName);
   if Idx >= 0 then
     raise EEnumTypeError.Create(PythonReprStr(MemberName) +
       ' already defined as ' + PythonReprOf(FMapMembers[Idx].Value));
+  { names that Python does not allow either }
   if (MemberName = '') or (MemberName = 'mro') then
     raise EEnumValueError.Create('invalid enum member name(s) ' +
       PythonReprStr(MemberName));
   if (FKind = enkStr) and (V.Kind <> jkString) then
     raise EEnumTypeError.Create(PythonReprOf(V) + ' is not a string');
   SetLength(FLastValues, Length(FLastValues) + 1);
+  { the automatic values look at all values, also of aliases }
   FLastValues[High(FLastValues)] := V;
   Member := Own(TEnumMember.Create(Self, MemberName, True, V));
   Member.FSortOrder := Length(FMemberNames);
   if IsFlagKind and IsIntValue(V) then
   begin
+    { the masks for all flags, single flags and all bits up to the top }
     IV := V.IntValue;
     FFlagMask := FFlagMask or IV;
     if IsSingleBit(IV) then
@@ -508,12 +538,14 @@ begin
     end;
   if Existing <> nil then
     Member := Existing
+  { a mix of flags is no member of its own, so it is not counted }
   else if (not IsFlagKind) or
     (IsIntValue(V) and IsSingleBit(V.IntValue)) then
   begin
     SetLength(FMemberNames, Length(FMemberNames) + 1);
     FMemberNames[High(FMemberNames)] := MemberName;
   end;
+  { an alias has its own name, but the member of the first one }
   SetLength(FMapNames, Length(FMapNames) + 1);
   SetLength(FMapMembers, Length(FMapMembers) + 1);
   FMapNames[High(FMapNames)] := MemberName;
@@ -529,6 +561,7 @@ procedure TEnumType.DefineAuto(const MemberName: string);
 var
   Idx: Integer;
 begin
+  { check first, as the next value may raise an error of its own }
   Idx := MapIndex(MemberName);
   if Idx >= 0 then
     raise EEnumTypeError.Create(PythonReprStr(MemberName) +
@@ -556,6 +589,7 @@ begin
   Result := False;
   Prev := 0;
   for I := 0 to High(FMemberNames) do
+  { is the order of the values the order of the members? }
   begin
     Cur := ByName(FMemberNames[I]).IntValue;
     if (I > 0) and (Cur < Prev) then
@@ -576,12 +610,14 @@ begin
   Num := Num and FFlagMask;
   while Num <> 0 do
   begin
+    { the lowest bit that is set }
     B := Num and ((not Num) + 1);
     SetLength(Result, Length(Result) + 1);
     Idx := ValueIndex(JsonInt(B));
     if Idx >= 0 then
       Result[High(Result)] := FValMembers[Idx]
     else
+      { a bit without a member of its own }
       Result[High(Result)] := nil;
     Num := Num xor B;
   end;
@@ -597,6 +633,7 @@ begin
       raise EEnumError.Create(PythonReprStr(FName) +
         ' object has no attribute ''_sort_order_''');
   end;
+  { a simple sort; a few flags at most }
   for I := 1 to High(Result) do
   begin
     T := Result[I];
@@ -621,15 +658,18 @@ var
   PName: string;
   PM: TEnumMember;
 begin
+  { only whole numbers can be a mix of flags }
   if not IsIntValue(V) then
     raise EEnumValueError.Create(PythonReprOf(V) +
       ' is not a valid ' + FName);
   Value := V.IntValue;
   HasNeg := False;
   NegValue := 0;
+  { out of range, or with bits that no flag has }
   if (not ((not FAllBits <= Value) and (Value <= FAllBits))) or
     ((Value and (FAllBits xor FFlagMask)) <> 0) then
   begin
+    { Flag refuses, IntFlag keeps such bits }
     if FKind = enkFlag then
     begin
       MaxBits := BitLength(Value);
@@ -649,12 +689,14 @@ begin
         Value := (Int64(1) shl BitLength(Value)) + Value;
     end;
   end;
+  { a negative value means "all flags but these" }
   if Value < 0 then
   begin
     HasNeg := True;
     NegValue := Value;
     Value := FAllBits + 1 + Value;
   end;
+  { bits without a flag, bits of aliases only, and bits of members }
   Unknown := Value and not FFlagMask;
   Aliases := Value and not FSinglesMask;
   MemberValue := Value and FSinglesMask;
@@ -668,6 +710,7 @@ begin
   begin
     Found := nil;
     Combined := 0;
+    { the single flags in it }
     Parts := IterMembers(MemberValue);
     for I := 0 to High(Parts) do
     begin
@@ -678,6 +721,7 @@ begin
       Found[High(Found)] := Parts[I];
       Combined := Combined or Parts[I].IntValue;
     end;
+    { look for names with several bits as well }
     if Aliases <> 0 then
     begin
       Value := MemberValue or Aliases;
@@ -688,6 +732,7 @@ begin
         for J := 0 to High(Found) do
           if Found[J] = PM then
             Seen := True;
+        { each one that lies completely within the value }
         if (not Seen) and (PM.IntValue <> 0) and
           ((PM.IntValue and Value) = PM.IntValue) then
         begin
@@ -697,6 +742,7 @@ begin
         end;
       end;
     end;
+    { what no name covers }
     Unknown := Value xor Combined;
     for I := 0 to High(Found) do
     begin
@@ -704,6 +750,7 @@ begin
         PName := PName + '|';
       PName := PName + Found[I].Name;
     end;
+    { a name only if at least one flag was found }
     Named := Combined <> 0;
     if Named and (Unknown <> 0) then
     begin
@@ -713,8 +760,10 @@ begin
       PName := PName + '|' + IntToStr(Unknown);
     end;
   end;
+  { without a flag there is no name }
   if not Named then
     PName := '';
+  { keep it, so that the same value gives the same member again }
   { _value2member_map_.setdefault(value, pseudo_member) }
   Idx := ValueIndex(JsonInt(Value));
   if Idx >= 0 then
@@ -725,6 +774,7 @@ begin
       JsonInt(Value)));
     SetValueEntry(JsonInt(Value), Result);
   end;
+  { the negative value leads to it as well }
   if HasNeg then
     SetValueEntry(JsonInt(NegValue), Result);
 end;
@@ -734,11 +784,13 @@ function TEnumType.ByValue(const V: TJsonValue): TEnumMember;
 var
   Idx: Integer;
 begin
+  { a known value, or an alias of one }
   Idx := ValueIndex(V);
   if Idx >= 0 then
     Exit(FValMembers[Idx]);
   if Length(FMapNames) = 0 then
     raise EEnumTypeError.Create(ClassRepr + ' has no members defined');
+  { flags may be mixed, so there may be a member yet to make }
   if IsFlagKind then
     Exit(Missing(V));
   raise EEnumValueError.Create(PythonReprOf(V) +
@@ -750,6 +802,7 @@ var
   I: Integer;
 begin
   Result := nil;
+  { without the aliases }
   SetLength(Result, Length(FMemberNames));
   for I := 0 to High(FMemberNames) do
     Result[I] := ByName(FMemberNames[I]);
@@ -757,6 +810,7 @@ end;
 
 function TEnumType.MemberNames: TStringArray;
 begin
+  { with the aliases }
   Result := System.Copy(FMapNames);
 end;
 
@@ -774,6 +828,7 @@ begin
   Result := True;
   Msg := '';
   for I := 0 to High(FMapNames) do
+    { the member carries another name, so this is an alias }
     if FMapNames[I] <> FMapMembers[I].Name then
     begin
       if Msg <> '' then
@@ -792,6 +847,7 @@ begin
     raise EEnumTypeError.Create(Format(
       '''%s'' members cannot be combined with |',
       [FName]));
+  { finds or makes the member for the mix }
   Result := ByValue(JsonInt(A.IntValue or B.IntValue));
 end;
 
@@ -799,6 +855,7 @@ end;
 function TEnumType.FlagParts(M: TEnumMember): TEnumMemberArray;
 begin
   Result := nil;
+  { a type without flags has no parts }
   if IsFlagKind then
     Result := IterMembers(M.IntValue);
 end;
@@ -809,6 +866,7 @@ function TEnumType.FlagContains(Composite,
 begin
   if not IsFlagKind then
     Exit(False);
+  { all bits of the part have to be there }
   Result := (Part.IntValue and Composite.IntValue) = Part.IntValue;
 end;
 

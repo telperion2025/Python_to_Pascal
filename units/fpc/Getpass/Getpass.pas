@@ -68,7 +68,9 @@ function libc_getenv(Name: PChar): PChar; cdecl;
   external 'c' name 'getenv';
 
 const
+  { the flag that shows what is typed }
   ECHO_FLAG = 8;
+  { set it when all is written, and forget what was typed before }
   TCSAFLUSH = 2;
 {$ELSE}
 { The C runtime's console I/O, as CPython's msvcrt.getwch/putwch. }
@@ -90,11 +92,14 @@ begin
   HadAny := False;
   while Stream.Read(Buf, 1) = 1 do
   begin
+    { so that the caller can tell an empty line from the end }
     HadAny := True;
+    { LF ends the line }
     if Buf[0] = 10 then
       Exit;
     if Buf[0] = 13 then
     begin
+      { LF after CR belongs to the same end }
       if (Stream.Read(Buf, 1) = 1) and (Buf[0] <> 10) then
         try
           Stream.Seek(-1, soCurrent);
@@ -118,11 +123,13 @@ function GetPassFromStreams(const Prompt: string;
 var
   HadAny: Boolean;
 begin
+  { a stream always shows what is typed }
   Warned := True;
   WriteStringTo(Output,
     'Warning: Password input may be echoed.' + #10);
   WriteStringTo(Output, Prompt);
   Result := ReadLineFromStream(Input, HadAny);
+  { the stream has ended before the line began }
   if not HadAny then
     raise EGetpassError.Create('EOF');
 end;
@@ -138,6 +145,7 @@ var
   Uid: Integer;
   Pw: Pointer;
 begin
+  { the first name that is set and not empty }
   for I := 0 to 3 do
   begin
     { libc getenv (not SysUtils, which snapshots the
@@ -219,9 +227,11 @@ begin
   NewLineByte := 10;
   Fd := FpOpen('/dev/tty', O_RDWR or O_NOCTTY);
   if Fd >= 0 then
+  { there is a terminal, so ask there }
   begin
     if libc_tcgetattr(Fd, @OldTermios[0]) = 0 then
     begin
+      { a copy, so that the old state can be set again }
       Move(OldTermios, NewTermios, SizeOf(NewTermios));
       { c_lflag is the 4th tcflag_t at offset 12 (Linux and
         Darwin/BSD termios layouts agree here) }
@@ -231,19 +241,24 @@ begin
       try
         libc_tcsetattr(Fd, TCSAFLUSH, @NewTermios[0]);
         try
+          { the question goes to the terminal, not to the output }
           FpWrite(Fd, Prompt[1], Length(Prompt));
           Result := ReadLineFromFd(Fd, HadAny);
           if not HadAny then
             raise EGetpassError.Create('EOF');
+        { also after an error, or the terminal would stay silent }
         finally
           libc_tcsetattr(Fd, TCSAFLUSH, @OldTermios[0]);
+        { the end of the line was not shown either }
         end;
         FpWrite(Fd, NewLineByte, 1);
       finally
         FpClose(Fd);
+      { the system closes nothing by itself }
       end;
       Exit;
     end;
+    { it is no real terminal }
     FpClose(Fd);
   end;
   { fallback: stdin without echo control (CPython
@@ -268,13 +283,16 @@ begin
   for I := 1 to Length(W) do
     crt_putwch(W[I]);
   W := '';
+  { character by character, as nothing is shown }
   while True do
   begin
     C := crt_getwch;
     if (C = #13) or (C = #10) then
       Break;
+    { the key Ctrl+C }
     if C = #3 then
       raise EGetpassError.Create('KeyboardInterrupt');
+    { the key Backspace takes the last one away }
     if C = #8 then
     begin
       if Length(W) > 0 then
@@ -282,6 +300,7 @@ begin
     end
     else
       W := W + C;
+  { the end of the line was not shown }
   end;
   crt_putwch(#13);
   crt_putwch(#10);

@@ -24,6 +24,7 @@ type
 
   TSharedHeap = class
   private
+    { the process that the arenas belong to }
     FPid: Integer;
     FSize: Int64;
     FFree: array of TBlock;      { in the order in which they came }
@@ -53,6 +54,7 @@ var
   P: Pointer;
 begin
   P := fpMMap(nil, Size, PROT_READ or PROT_WRITE, MAP_SHARED, Fd, 0);
+  { the call gives -1 for an error, not nil }
   if P = Pointer(-1) then
     raise PyOSError(fpGetErrno);
   Result := P;
@@ -64,12 +66,14 @@ var
   Info_: TStatFs;
 begin
   Info_ := Default(TStatFs);
+  { in memory, if there is room }
   if (fpStatFs('/dev/shm', @Info_) = 0) and
     (Int64(Info_.bavail) * Info_.bsize >= Size) then
     Exit('/dev/shm');
 {$ELSE}
 begin
 {$ENDIF}
+  { else a file in our own folder }
   Result := TempDir;
 end;
 
@@ -84,9 +88,11 @@ begin
   FSize := ASize;
   Path := ArenaDirectory(ASize) + '/pym-' + IntToStr(CurrentPid) + '-';
   Fd := -1;
+  { try new names until one is free }
   for I := 1 to 100 do
   begin
     FName := Path + RandomName;
+    { only this user can open it, and it must not exist yet }
     Fd := fpOpen(FName, O_RDWR or O_CREAT or O_EXCL, &600);
     if (Fd >= 0) or (fpGetErrno <> ESysEEXIST) then
       Break;
@@ -95,7 +101,9 @@ begin
     raise PyOSError(fpGetErrno, PythonReprStr(FName));
   FHandle := Fd;
   SetCloseOnExec(Fd);
+  { the name is not needed any more, the handle keeps the file }
   fpUnlink(FName);
+  { a new file is empty, so give it its size }
   if fpFTruncate(Fd, ASize) < 0 then
     raise PyOSError(fpGetErrno);
   Map;
@@ -118,6 +126,7 @@ end;
 function TArena.GetState: TPickleValue;
 begin
   AssertSpawning;
+  { the child gets the handle, as there is no name }
   Result := MpArgs([FSize, Int64(SpawningPopen.DuplicateForChild(
     FHandle))]);
 end;
@@ -139,10 +148,12 @@ function win_OpenFileMapping(Access: DWORD; Inherit: LongBool; Name: PChar):
 function NewMapping(const Name: string; Size: Int64; out H: THandle):
   Boolean;
 begin
+  { not a file, but memory of the system }
   H := win_CreateFileMapping(INVALID_HANDLE_VALUE, nil, PAGE_READWRITE,
     DWORD(Size shr 32), DWORD(Size), PChar(Name));
   if H = 0 then
     RaiseLastError;
+  { the call also works for a name that is taken }
   Result := GetLastError <> ERROR_ALREADY_EXISTS;
   if not Result then
     CloseHandle(H);
@@ -150,6 +161,7 @@ end;
 
 function MapHandle(H: THandle): PByte;
 begin
+  { 0 as the size means all of it }
   Result := MapViewOfFile(H, FILE_MAP_WRITE, 0, 0, 0);
   if Result = nil then
     RaiseLastError;
@@ -162,6 +174,7 @@ var
 begin
   inherited Create;
   FSize := ASize;
+  { try new names until one is free }
   for I := 1 to 100 do
   begin
     FName := 'pym-' + IntToStr(CurrentPid) + '-' + RandomName;
@@ -192,6 +205,7 @@ end;
 function TArena.GetState: TPickleValue;
 begin
   AssertSpawning;
+  { on Windows the name is enough }
   Result := MpArgs([FSize, FName]);
 end;
 
@@ -201,6 +215,7 @@ var
 begin
   FSize := MpInt(State.Items[0]);
   FName := State.Items[1].StringValue;
+  { the parent still has it open, so it is there }
   H := win_OpenFileMapping(FILE_MAP_WRITE, False, PChar(FName));
   if H = 0 then
     RaiseLastError;
@@ -213,6 +228,7 @@ end;
 
 function RoundUp(N, Alignment: Int64): Int64;
 begin
+  { only works for powers of 2 }
   Result := (N + Alignment - 1) and not (Alignment - 1);
 end;
 
@@ -227,6 +243,7 @@ begin
   FPid := CurrentPid;
   FSize := ARENA_PAGE;
   FFree := nil;
+  { the arenas of a parent are just forgotten }
   FArenas := nil;
 end;
 
@@ -234,6 +251,7 @@ function TSharedHeap.NewArena(Size: Int64): TBlock;
 var
   Len: Int64;
 begin
+  { whole pages, and larger from time to time }
   Len := RoundUp(Max(FSize, Size), ARENA_PAGE);
   if FSize < BIG_ARENA then
     FSize := FSize * 2;
@@ -256,12 +274,14 @@ begin
   for I := 0 to High(FFree) do
   begin
     Len := FFree[I].Stop - FFree[I].Start;
+    { with the same size the later one wins }
     if (Len >= Size) and ((Best < 0) or (Len <= BestLen)) then
     begin
       Best := I;
       BestLen := Len;
     end;
   end;
+  { no free block is large enough }
   if Best < 0 then
     Exit(NewArena(Size));
   Result := FFree[Best];
@@ -273,6 +293,7 @@ procedure TSharedHeap.AddFree(B: TBlock);
 var
   I: Integer;
 begin
+  { there can be one on each side }
   for I := High(FFree) downto 0 do
     if (FFree[I].Arena = B.Arena) and ((FFree[I].Stop = B.Start) or
       (FFree[I].Start = B.Stop)) then
@@ -281,6 +302,7 @@ begin
       B.Stop := Max(B.Stop, FFree[I].Stop);
       Delete(FFree, I, 1);
     end;
+  { the whole arena is free }
   if (B.Start = 0) and (B.Stop = B.Arena.FSize) and
     (B.Arena.FSize >= BIG_ARENA) then
   begin
@@ -290,6 +312,7 @@ begin
     B.Arena.Free;
     Exit;
   end;
+  { at the end, so it counts as the last one freed }
   SetLength(FFree, Length(FFree) + 1);
   FFree[High(FFree)] := B;
 end;
@@ -303,8 +326,10 @@ begin
     { what the parent has must not be given away in a forked child }
     if FPid <> CurrentPid then
       Reset;
+    { all blocks start at a multiple of 8 }
     Size := RoundUp(Max(Size, Int64(1)), 8);
     Result := Take(Size);
+    { give back what is too much }
     if Result.Start + Size < Result.Stop then
     begin
       Rest := Result;
@@ -321,6 +346,7 @@ procedure TSharedHeap.FreeBlock(const B: TBlock);
 begin
   EnterCriticalSection(BaseLock);
   try
+    { a child has no right to free what the parent has }
     if FPid = CurrentPid then
       AddFree(B);
   finally
@@ -338,6 +364,7 @@ begin
       ' out of range');
   FSize := ASize;
   B := SharedHeap.GetBlock(ASize);
+  { the arena can hold many blocks }
   FArena := B.Arena;
   FStart := B.Start;
   FStop := B.Stop;
@@ -376,6 +403,7 @@ begin
   FStart := MpInt(State.Items[1]);
   FStop := MpInt(State.Items[2]);
   FSize := MpInt(State.Items[3]);
+  { no process has this number, so it is never freed here }
   FPid := -1;
 end;
 
@@ -397,6 +425,7 @@ begin
   FTimeout := ATimeout;
   FCond := TMpCondition.Create(nil, ACtx);
   FBuffer := TMpBuffer.Create(8);
+  { state and count stand in shared memory, 4 bytes each }
   FState := FBuffer.Memory;
   FCount := FState + 1;
   FState^ := BAR_FILLING;
@@ -427,32 +456,39 @@ end;
 procedure TMpBarrier.SetState(const State: TPickleValue);
 begin
   FParties := MpInt(State.Items[0]);
+  { the function was sent as its name }
   FAction := FunctionOf(State.Items[1]).Proc;
   FTimeout := MpFloat(State.Items[2]);
   FCond := TMpCondition(MpObj(State.Items[3]));
   FBuffer := TMpBuffer(MpObj(State.Items[4]));
+  { the address is different in each process }
   FState := FBuffer.Memory;
   FCount := FState + 1;
 end;
 
 function TMpBarrier.Wait(Timeout: Double): Integer;
 begin
+  { the time given in the constructor }
   if IsNone(Timeout) then
     Timeout := FTimeout;
   FCond.Acquire;
   try
+    { the last round must be over first }
     Enter;
     Result := FCount^;
     Inc(FCount^);
     try
+      { the last one opens the barrier }
       if Result + 1 = FParties then
         DoRelease
       else
         DoWait(Timeout);
     finally
+      { also after an error }
       Dec(FCount^);
       if (FCount^ = 0) and ((FState^ = BAR_RESETTING) or
         (FState^ = BAR_DRAINING)) then
+      { the last one that leaves gets it ready for the next round }
       begin
         FState^ := BAR_FILLING;
         FCond.NotifyAll;
@@ -465,8 +501,10 @@ end;
 
 procedure TMpBarrier.Enter;
 begin
+  { others are still leaving }
   while (FState^ = BAR_RESETTING) or (FState^ = BAR_DRAINING) do
     FCond.Wait;
+  { the only state that is left here is broken }
   if FState^ < 0 then
     raise EMpBrokenBarrierError.Create('');
 end;
@@ -474,11 +512,13 @@ end;
 procedure TMpBarrier.DoRelease;
 begin
   try
+    { the last one runs the action, while all others wait }
     if Assigned(FAction) then
       FAction(PickleTuple);
     FState^ := BAR_DRAINING;
     FCond.NotifyAll;
   except
+    { an error there breaks the barrier for all }
     DoBreak;
     raise;
   end;
@@ -494,6 +534,7 @@ procedure TMpBarrier.DoWait(Timeout: Double);
 begin
   if not FCond.WaitFor(@Changed, Timeout) then
   begin
+    { too late, so the others cannot go on either }
     DoBreak;
     raise EMpBrokenBarrierError.Create('');
   end;
@@ -511,6 +552,7 @@ procedure TMpBarrier.Reset;
 begin
   FCond.Acquire;
   try
+    { those that wait get an error first }
     if FCount^ > 0 then
     begin
       if (FState^ = BAR_FILLING) or (FState^ = BAR_BROKEN) then
@@ -537,6 +579,7 @@ end;
 function TMpBarrier.GetWaiting: Integer;
 begin
   Result := 0;
+  { in all other states nobody counts as waiting }
   if FState^ = BAR_FILLING then
     Result := FCount^;
 end;
@@ -560,6 +603,7 @@ end;
 { ---- ctypes ---- }
 
 const
+  { the codes of ctypes, and c for a single byte }
   TYPE_CODES = 'cubBhHiIlLqQfd';
 
 { ctypes has one class for types of the same size }
@@ -572,6 +616,7 @@ begin
     'B': Result := 'c_ubyte';
     'h': Result := 'c_short';
     'H': Result := 'c_ushort';
+    { a long has 4 bytes on Windows }
     {$IFDEF WINDOWS}
     'i', 'l': Result := 'c_long';
     'I', 'L': Result := 'c_ulong';
@@ -595,6 +640,7 @@ begin
     'c', 'b', 'B': Result := 1;
     'h', 'H': Result := 2;
     'i', 'I', 'f': Result := 4;
+    { wchar_t is different too }
     'u': Result := {$IFDEF WINDOWS}2{$ELSE}4{$ENDIF};
     'l', 'L': Result := {$IFDEF WINDOWS}4{$ELSE}SizeOf(PtrInt){$ENDIF};
   else
@@ -607,14 +653,18 @@ function LowBits(const V: TPickleValue): Int64;
 var
   A: TBigNum;
 begin
+  { it fits, so nothing has to be cut }
   if (V.Kind <> pkInt) or BigTryToInt64(V.IntValue, Result) then
     Exit(MpInt(V));
   A := BigAbs(V.IntValue);
+  { the lower half }
   Result := BigToInt64(BigSub(A, BigShl(BigShr(A, 32), 32)));
   A := BigShr(A, 32);
   {$PUSH}{$Q-}{$R-}
+  { the upper half, in its place }
   Result := Result or (BigToInt64(BigSub(A, BigShl(BigShr(A, 32), 32)))
     shl 32);
+  { as with numbers in two's complement }
   if BigSign(V.IntValue) < 0 then
     Result := -Result;
   {$POP}
@@ -630,6 +680,7 @@ begin
   while I <= Length(S) do
   begin
     J := I + 1;
+    { the following bytes of a character }
     while (J <= Length(S)) and (Ord(S[J]) and $C0 = $80) do
       Inc(J);
     SetLength(Result, Length(Result) + 1);
@@ -642,9 +693,11 @@ function CodePoint(const C: string): LongWord;
 var
   I: Integer;
 begin
+  { the first byte tells how many follow }
   Result := Ord(C[1]);
   if Result < $80 then
     Exit;
+  { without the bits that give the length }
   Result := Result and ($7F shr Length(C));
   for I := 2 to Length(C) do
     Result := (Result shl 6) or (Ord(C[I]) and $3F);
@@ -652,6 +705,7 @@ end;
 
 function CharOf(C: LongWord): string;
 begin
+  { one to four bytes, by the size of the code }
   if C < $80 then
     Result := Chr(C)
   else if C < $800 then
@@ -703,6 +757,7 @@ end;
 
 function ToSingle(F: Double): Single;
 begin
+  { above this limit it is rounded to infinity }
   if IsNan(F) or IsInfinite(F) or (Abs(F) < 3.4028235677973366e38) then
     Result := F
   else if F > 0 then
@@ -724,7 +779,9 @@ begin
       begin
         if (V.Kind in [pkBytes, pkByteArray]) and (Length(V.DataValue) = 1)
           then
+          { bytes with one element }
           Exit(V.DataValue[0]);
+        { or its number }
         if (V.Kind in [pkInt, pkBool]) then
         begin
           N := LowBits(V);
@@ -740,6 +797,7 @@ begin
           raise EPyTypeError.Create('unicode string expected instead of ' +
             MpTypeName(V) + ' instance');
         Chars := SplitChars(V.StringValue);
+        { on Windows only what fits into 16 bits }
         if (Length(Chars) = 1) and ((CTypeSize('u') = 4) or
           (CodePoint(Chars[0]) < $10000)) then
           Exit(CodePoint(Chars[0]));
@@ -752,11 +810,13 @@ begin
           raise EPyOverflowError.Create('int too large to convert to ' +
             'float');
         if Code = 'd' then
+          { the bits of the number, unchanged }
           Move(F, Result, 8)
         else
           PSingle(@Result)^ := ToSingle(F);
       end;
   else
+    { numbers that are too large are cut, as ctypes does }
     Result := QWord(LowBits(V));
   end;
 end;
@@ -766,6 +826,7 @@ begin
   case CTypeSize(Code) of
     1: PByte(P)^ := Byte(Bits);
     2: PWord(P)^ := Word(Bits);
+    { a Single has its bits at the start }
     4: if Code = 'f' then
         PSingle(P)^ := PSingle(@Bits)^
       else
@@ -780,14 +841,17 @@ var
   N: Int64;
 begin
   if Pos(ATypeCode, TYPE_CODES) = 0 then
+    { what ctypes says for an unknown code }
     raise EPyTypeError.Create('this type has no size');
   FTypeCode := ATypeCode;
   FItemSize := CTypeSize(ATypeCode);
   FLength := ALength;
   N := FItemSize;
+  { a single value has the length -1 }
   if ALength >= 0 then
     N := N * ALength;
   FBuffer := TMpBuffer.Create(N);
+  { the block can have old data in it }
   FillChar(FBuffer.Memory^, N, 0);
 end;
 
@@ -832,6 +896,7 @@ begin
     SetValue(Initial);
 end;
 
+{ zero to start with }
 constructor TMpRawValue.Create(ATypeCode: Char);
 begin
   Create(ATypeCode, PickleNone);
@@ -860,6 +925,7 @@ var
 begin
   Result := PickleList;
   case V.Kind of
+    { shared until somebody changes them }
     pkList, pkTuple, pkSet, pkFrozenSet: Result.Items := V.Items;
     pkDict: Result.Items := V.Keys;
     pkBytes, pkByteArray:
@@ -891,6 +957,7 @@ begin
   FLength := -1;
   if Initial.Kind in [pkInt, pkBool] then
   begin
+    { a number is a length, not a value }
     if MpInt(Initial) < 0 then
       raise EPyValueError.Create('Array length must be >= 0, not ' +
         MpRepr(Initial));
@@ -898,6 +965,7 @@ begin
     Exit;
   end;
   L := ItemsOf(Initial);
+  { as many as there are values }
   Allocate(ATypeCode, Length(L.Items));
   for I := 0 to High(L.Items) do
     SetItem(I, L.Items[I]);
@@ -917,6 +985,7 @@ end;
 
 function TMpRawArray.Locate(I: Int64): Pointer;
 begin
+  { from the end }
   if I < 0 then
     I := I + FLength;
   if (I < 0) or (I >= FLength) then
@@ -943,12 +1012,15 @@ function SliceIndices(Len: Int64; var Start, Stop: Int64; Step: Int64):
 
   procedure Fix(var X: Int64; Default_: Int64);
   begin
+    { not given }
     if X = MP_DEFAULT then
       X := Default_
     else
     begin
+      { from the end }
       if X < 0 then
         X := X + Len;
+      { still before the start or behind the end, so cut it }
       if X < 0 then
         X := -Ord(Step < 0)
       else if X >= Len then
@@ -964,11 +1036,13 @@ begin
     Fix(Start, 0);
     Fix(Stop, Len);
     Result := 0;
+    { rounded up }
     if Start < Stop then
       Result := (Stop - Start - 1) div Step + 1;
   end
   else
   begin
+    { backwards from the last one }
     Fix(Start, Len - 1);
     Fix(Stop, -1);
     Result := 0;
@@ -988,6 +1062,7 @@ begin
     'c':
       begin
         B := nil;
+        { bytes for c }
         SetLength(B, N);
         for I := 0 to N - 1 do
           B[I] := PByte(Data)[Start + I * Step];
@@ -995,6 +1070,7 @@ begin
       end;
     'u':
       begin
+        { one text for u }
         S := '';
         for I := 0 to N - 1 do
           S := S + GetItem(Start + I * Step).StringValue;
@@ -1016,9 +1092,11 @@ var
 begin
   N := SliceIndices(FLength, Start, Stop, Step);
   L := PickleList;
+  { any sequence will do }
   if V.Kind in [pkList, pkTuple, pkStr, pkBytes, pkByteArray] then
     L := ItemsOf(V)
   else if N = 0 then
+    { not even an empty slice takes this }
     N := -1;
   if Length(L.Items) <> N then
     raise EPyValueError.Create('Can only assign sequence of same size');
@@ -1028,6 +1106,7 @@ end;
 
 procedure NeedChars(A: TMpRawArray; const Name: string);
 begin
+  { the names of these attributes only exist for c }
   if A.TypeCode <> 'c' then
     raise EPyAttributeError.Create('''' + A.CName + '_Array_' +
       IntToStr(A.Len) + ''' object has no attribute ''' + Name + '''');
@@ -1045,6 +1124,7 @@ var
 begin
   NeedChars(Self, 'value');
   N := 0;
+  { up to the first zero, as in C }
   while (N < FLength) and (PByte(Data)[N] <> 0) do
     Inc(N);
   Result := Slice(0, N);
@@ -1053,6 +1133,7 @@ end;
 procedure TMpRawArray.SetRaw(const V: TPickleValue);
 begin
   NeedChars(Self, 'raw');
+  { the whole memory, so zeros count too }
   if not (V.Kind in [pkBytes, pkByteArray]) then
     raise EPyTypeError.Create('a bytes-like object is required, not ''' +
       MpTypeName(V) + '''');
@@ -1075,6 +1156,7 @@ begin
     raise EPyValueError.Create('byte string too long');
   if N > 0 then
     Move(V.DataValue[0], Data^, N);
+  { a zero ends it, if there is room for one }
   if N < FLength then
     PByte(Data)[N] := 0;
 end;
@@ -1086,6 +1168,7 @@ begin
   FLock := ALock;
   if FLock = nil then
   begin
+    { the same process may take it twice }
     FLock := TMpRLock.Create(ACtx);
     FOwnsLock := True;
   end;
@@ -1263,6 +1346,7 @@ end;
 procedure NeedString(A: TMpArray; const Name: string);
 begin
   if A.Obj.TypeCode <> 'c' then
+    { as in ctypes only char arrays have it }
     raise EPyAttributeError.Create('''SynchronizedArray'' object has no ' +
       'attribute ''' + Name + '''');
 end;
@@ -1319,6 +1403,7 @@ var
   I: Integer;
 begin
   Result := {$IFDEF WINDOWS}'wnsm_'{$ELSE}'/psm_'{$ENDIF};
+  { random, as in Python }
   B := SysRand.RandBytes(4);
   for I := 0 to 3 do
     Result := Result + LowerCase(HexStr(B[I], 2));
@@ -1353,15 +1438,18 @@ var
   Info_: Stat;
 begin
   Flags := O_RDWR;
+  { a new one must not exist yet }
   if ACreate then
     Flags := Flags or C_O_CREAT or C_O_EXCL;
   if AName = '' then
+    { a name of our own: try until one is free }
     repeat
       FName := ShmFilename;
       Fd := ShmOpen(FName, Flags);
     until (Fd >= 0) or (fpGetCErrno <> ESysEEXIST)
   else
   begin
+    { the system wants the slash }
     FName := '/' + AName;
     Fd := ShmOpen(FName, Flags);
   end;
@@ -1372,10 +1460,12 @@ begin
   if ACreate and (fpFTruncate(Fd, ASize) < 0) then
   begin
     Err := fpGetErrno;
+    { do not leave an empty one behind }
     Unlink;
     raise PyOSError(Err);
   end;
   Info_ := Default(Stat);
+  { can be more than was asked for }
   if fpFStat(Fd, Info_) < 0 then
     raise PyOSError(fpGetErrno);
   FSize := Info_.st_size;
@@ -1387,6 +1477,7 @@ var
   P: PByte;
   H: TMpHandle;
 begin
+  { so a second call does nothing }
   P := FBuf;
   FBuf := nil;
   if P <> nil then
@@ -1399,6 +1490,7 @@ end;
 
 procedure TMpSharedMemory.Unlink;
 begin
+  { the memory stays until all have closed it }
   if (FName <> '') and (c_shm_unlink(PChar(FName)) < 0) then
     raise PyOSError(fpGetCErrno, PythonReprStr(FName));
 end;
@@ -1406,6 +1498,7 @@ end;
 function TMpSharedMemory.GetName: string;
 begin
   Result := FName;
+  { the user does not see the slash }
   if Copy(Result, 1, 1) = '/' then
     Delete(Result, 1, 1);
 end;
@@ -1420,6 +1513,7 @@ begin
   if ACreate then
   begin
     if FName = '' then
+      { a name of our own: try until one is free }
       repeat
         FName := ShmFilename;
       until NewMapping(FName, ASize, H)
@@ -1439,6 +1533,7 @@ begin
   if not ACreate then
   begin
     Info_ := Default(TMemoryBasicInformation);
+    { Windows only tells whole pages }
     if VirtualQuery(FBuf, @Info_, SizeOf(Info_)) = 0 then
       RaiseLastError;
     FSize := Info_.RegionSize;
@@ -1461,6 +1556,7 @@ begin
 end;
 
 procedure TMpSharedMemory.Unlink;
+{ Windows removes it with the last handle }
 begin
 end;
 
@@ -1502,6 +1598,7 @@ begin
 end;
 
 procedure TMpSharedMemory.SetState(const State: TPickleValue);
+{ so Close is safe if Open fails }
 begin
   FHandle := -1;
   Open(State.Items[0].StringValue, False, 0);
@@ -1510,6 +1607,7 @@ end;
 procedure TMpSharedMemory.Check;
 begin
   if FBuf = nil then
+    { what Python says for buf after close }
     raise EPyTypeError.Create('''NoneType'' object is not subscriptable');
 end;
 
@@ -1519,6 +1617,7 @@ var
 begin
   Check;
   Stop := Offset + Count;
+  { cuts at the end, as a slice does }
   Count := SliceIndices(FSize, Offset, Stop, 1);
   Result := '';
   SetLength(Result, Count);
@@ -1533,6 +1632,7 @@ var
 begin
   Check;
   Stop := Offset + Length(S);
+  { a slice cannot grow }
   if SliceIndices(FSize, Offset, Stop, 1) <> Length(S) then
     raise EPyValueError.Create('memoryview assignment: lvalue and rvalue ' +
       'have different structures');
@@ -1565,13 +1665,17 @@ begin
   case V.Kind of
     pkInt: Exit('q');
     pkFloat: Exit('d');
+    { seven bytes that do not count, then the bool }
     pkBool: Exit('xxxxxxx?');
+    { a None has its mark in another place }
     pkNone: Exit('xxxxxx?x');
+    { characters, not bytes, as in Python }
     pkStr: N := Length(SplitChars(V.StringValue));
     pkBytes: N := Length(V.DataValue);
   else
     raise EPyKeyError.Create(TypeKey(V));
   end;
+  { the next multiple of 8, so there is always room to grow }
   Result := IntToStr(8 * (N div 8 + 1)) + 's';
 end;
 
@@ -1602,6 +1706,7 @@ var
   Offset: Int64;
 begin
   inherited Create;
+  { None is a list without items }
   if Sequence.Kind = pkNone then
     L := PickleList
   else
@@ -1611,16 +1716,20 @@ begin
   SetLength(Formats, FLen);
   SetLength(FOffsets, FLen + 1);
   Offset := 0;
+  { first find out how much memory is needed }
   for I := 0 to High(L.Items) do
   begin
     Formats[I] := ItemFormat(L.Items[I]);
     Offset := Offset + FormatSize(Formats[I]);
+    { where the next one starts }
     FOffsets[I + 1] := Offset;
   end;
   FShm := TMpSharedMemory.Create(AName, True, CodeStart + FLen);
+  { the head: length and offsets }
   PInt64(FShm.Buf)^ := FLen;
   Move(FOffsets[0], FShm.Buf[8], 8 * (FLen + 1));
   try
+    { then the items, and their formats }
     for I := 0 to High(L.Items) do
       Pack(Formats[I], DataStart + FOffsets[I], L.Items[I]);
     for I := 0 to High(L.Items) do
@@ -1634,6 +1743,7 @@ end;
 
 procedure TMpShareableList.Attach(const AName: string);
 begin
+  { an existing one, whose size is not known yet }
   FShm := TMpSharedMemory.Create(AName);
   FLen := Len;
   SetLength(FOffsets, FLen + 1);
@@ -1677,6 +1787,7 @@ end;
 
 function TMpShareableList.DataStart: Int64;
 begin
+  { the length, and one offset more than items }
   Result := (FLen + 2) * 8;
 end;
 
@@ -1696,6 +1807,7 @@ begin
   if Position < 0 then
     Position := Position + FLen + 1;
   if (Position < 0) or (Position > FLen) then
+    { the caller gives the text }
     raise EPyIndexError.Create('');
   Result := FOffsets[Position];
 end;
@@ -1708,7 +1820,9 @@ begin
     Position := Position + FLen;
   if (Position < 0) or (Position >= FLen) then
     raise EPyIndexError.Create('Requested position out of range.');
+  { raises an error after Close }
   Len;
+  { the format may fill all eight bytes }
   B[8] := #0;
   Move(FShm.Buf[FormatStart + Position * 8], B[0], 8);
   Result := PChar(@B[0]);
@@ -1719,6 +1833,7 @@ procedure TMpShareableList.SetPacking(Position: Int64; const Fmt: string;
 var
   B: array[0..7] of Char;
 begin
+  { the rest are zeros }
   FillChar(B, SizeOf(B), 0);
   Move(Fmt[1], B[0], Length(Fmt));
   Move(B[0], FShm.Buf[FormatStart + Position * 8], 8);
@@ -1746,10 +1861,12 @@ begin
         D := V.FloatValue;
         Move(D, FShm.Buf[Offset], 8);
       end;
+    { the bool is the last of the eight bytes }
     '?': FShm.Buf[Offset + 7] := Ord(V.BoolValue);
     's':
       begin
         S := MpText(V);
+        { in UTF-8 a text can be longer than its room }
         N := Min(Int64(Length(S)), FormatSize(Fmt));
         if N > 0 then
           Move(S[1], FShm.Buf[Offset], N);
@@ -1772,6 +1889,7 @@ begin
     on EPyIndexError do
       raise EPyIndexError.Create('index out of range');
   end;
+  { PyOffset has taken it from the end once more }
   if I < 0 then
     raise EPyIndexError.Create('index out of range');
   case Fmt[Length(Fmt)] of
@@ -1781,8 +1899,10 @@ begin
     's':
       begin
         S := FShm.ReadBytes(Offset, FormatSize(Fmt));
+        { the zeros at the end only fill it up }
         while (S <> '') and (S[Length(S)] = #0) do
           SetLength(S, Length(S) - 1);
+        { this byte tells bytes from str }
         if FShm.Buf[CodeStart + I] = 1 then
           Result := PickleStr(S)
         else
@@ -1811,10 +1931,12 @@ begin
     raise EPyIndexError.Create('assignment index out of range');
   if V.Kind in [pkStr, pkBytes] then
   begin
+    { the room of an item never changes }
     Room := FOffsets[I + 1] - Offset;
     if Length(MpText(V)) > Room then
       raise EPyValueError.Create('bytes/str item exceeds available ' +
         'storage');
+    { it was a number before }
     if Fmt[Length(Fmt)] <> 's' then
       Fmt := IntToStr(Room) + 's';
   end
@@ -1885,6 +2007,7 @@ var
   I: Integer;
 begin
   for I := 0 to High(SharedHeap.FArenas) do
+    { forked children have none of their own yet }
     SharedHeap.FArenas[I].Free;
   FreeAndNil(SharedHeap);
 end;

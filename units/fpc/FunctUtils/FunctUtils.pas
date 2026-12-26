@@ -14,12 +14,15 @@ unit FunctUtils;
   (TPartial), lru_cache/cache with the C key rules, typed=, cache_info
   and cache_clear (TLRUCacheV, CacheV), cmp_to_key over values
   (SortWithComparatorV), total_ordering (TTotalOrdering, the derived
-  formulas of Lib/functools.py), singledispatch (TSingleDispatch, MRO
-  bool -> int -> object) and update_wrapper/WRAPPER_ASSIGNMENTS/
-  WRAPPER_UPDATES over attribute dicts. Still not ported:
-  cached_property, partialmethod, singledispatchmethod and
-  singledispatch's abstract-base-class dispatch (no descriptors or
-  class hierarchy in the value model). The reduce messages now say
+  formulas of Lib/functools.py), singledispatch (TSingleDispatch) and
+  update_wrapper/WRAPPER_ASSIGNMENTS/WRAPPER_UPDATES over attribute
+  dicts. Since 2026-12-25: partialmethod (TPartialMethod),
+  singledispatchmethod (TSingleDispatchMethod), cached_property
+  (TCachedProperty, over the __dict__ that the object gives it), and
+  singledispatch's choice among abstract classes (_c3_mro, _compose_mro
+  and _find_impl over collections.abc and numbers). These classes are
+  called with the object that Python's descriptor protocol would find.
+  The reduce messages now say
   'empty iterable', as CPython 3.12 does (the v0.1 text and its test
   said 'empty sequence', which is the pre-3.12 wording).
 
@@ -36,10 +39,7 @@ unit FunctUtils;
       LRUCacheCreateDefault (Python's default maxsize=128), plus
       hit/miss/size/maxsize accessors and LRUCacheClear (resets the
       statistics, as cache_clear does). typed=True is inapplicable:
-      the single argument type is fixed. cached_property,
-      singledispatch, total_ordering, wraps/update_wrapper and
-      partialmethod remain unported (descriptor/dynamic-dispatch
-      machinery the portable core cannot express).
+      the single argument type is fixed.
     - SortWithComparator is stable, like Python's sort through
       cmp_to_key; SortByKey is likewise stable.
     - Argument order follows the repository data-first convention
@@ -68,6 +68,8 @@ type
   EFunctTypeError = class(EFunctError);
   EFunctValueError = class(EFunctError);
   EFunctAttributeError = class(EFunctError);
+  EFunctRuntimeError = class(EFunctError);
+  EFunctIndexError = class(EFunctError);
   TJsonValueArray = array of TJsonValue;
   TDoubleArray = PyTypes.TDoubleArray;
   TUnaryFunc = function(const X: Double): Boolean;
@@ -266,9 +268,13 @@ type
     property RootOp: TOrderOp read FRoot;
   end;
 
-  { functools.singledispatch over the value model's types: dispatch
-    follows the MRO (bool -> int -> object; every other type ->
-    object). }
+  { functools.singledispatch over the value model's types. A class is
+    registered by its name: object, NoneType, bool, int, float, str, list
+    or dict, or an abstract class of collections.abc or numbers with its
+    module ('collections.abc.Mapping', 'numbers.Integral'). A type without
+    a function of its own takes that of the nearest class, as _find_impl
+    chooses it; EFunctRuntimeError is raised where two abstract classes
+    fit equally well. }
   TSingleDispatch = class
   private
     FName: string;
@@ -276,12 +282,77 @@ type
     FFuncs: array of TPyCallable;
   public
     constructor Create(const FuncName: string; Default: TPyCallable);
-    { TypeName is one of object, NoneType, bool, int, float, str,
-      list, dict. }
     procedure Register(const TypeName: string; Fn: TPyCallable);
     function DispatchFor(const TypeName: string): TPyCallable;
     function Call(const Args: array of TJsonValue;
       const Kw: TPyKwArgs): TJsonValue;
+  end;
+
+{ The class that a singledispatch function with these classes registered
+  (object is always there) dispatches TypeName to. }
+function DispatchClass(const TypeName: string;
+  const Registered: array of string): string;
+
+type
+  { A method for partialmethod and singledispatchmethod: Obj is self (or,
+    of a class method, whatever stands for the class). }
+  TPyMethod = function(Obj: TObject; const Args: array of TJsonValue;
+    const Kw: TPyKwArgs): TJsonValue;
+
+  { functools.partialmethod: Call(Obj, ...) is obj.method(...). A
+    partialmethod of a partialmethod is flattened. }
+  TPartialMethod = class
+  private
+    FFunc: TPyMethod;
+    FArgs: array of TJsonValue;
+    FKeywords: TPyKwArgs;
+    function GetArg(I: Integer): TJsonValue;
+    function GetArgCount: Integer;
+  public
+    constructor Create(AFunc: TPyMethod; const AArgs: array of TJsonValue;
+      const AKeywords: TPyKwArgs);
+    constructor CreateFrom(P: TPartialMethod;
+      const AArgs: array of TJsonValue; const AKeywords: TPyKwArgs);
+    function Call(Obj: TObject; const CallArgs: array of TJsonValue;
+      const CallKw: TPyKwArgs): TJsonValue;
+    property Func: TPyMethod read FFunc;
+    property ArgCount: Integer read GetArgCount;
+    property Args[I: Integer]: TJsonValue read GetArg;
+    property Keywords: TPyKwArgs read FKeywords;
+  end;
+
+  { functools.singledispatchmethod: the type of the first argument after
+    self chooses the method. }
+  TSingleDispatchMethod = class
+  private
+    FTypes: TStringArray;
+    FFuncs: array of TPyMethod;
+  public
+    constructor Create(Default: TPyMethod);
+    procedure Register(const TypeName: string; Fn: TPyMethod);
+    function DispatchFor(const TypeName: string): TPyMethod;
+    function Call(Obj: TObject; const Args: array of TJsonValue;
+      const Kw: TPyKwArgs): TJsonValue;
+  end;
+
+  TPyGetter = function(Obj: TObject): TJsonValue;
+
+  { functools.cached_property. The value is kept in the instance's
+    __dict__, a dict that the object has as a TJsonValue; to compute it
+    again, take the name out of that dict (del obj.name). }
+  TCachedProperty = class
+  private
+    FFunc: TPyGetter;
+    FAttrName: string;
+    FNamed: Boolean;
+  public
+    constructor Create(AFunc: TPyGetter);
+    { __set_name__: what the class body does with the attribute's name }
+    procedure SetName(const Name: string);
+    { __get__ of an instance whose __dict__ is InstanceDict; Obj goes to
+      the function }
+    function Get(Obj: TObject; var InstanceDict: TJsonValue): TJsonValue;
+    property AttrName: string read FAttrName;
   end;
 
 { The Python type name of a value (NoneType, bool, int, float, str,
@@ -311,6 +382,7 @@ begin
   if Length(A) = 0 then
     raise EFunctError.Create(
       'reduce() of empty iterable with no initial value');
+  { the first value is the start }
   Result := A[0];
   for I := 1 to High(A) do
     Result := Func(Result, A[I]);
@@ -338,6 +410,7 @@ begin
     raise EFunctError.Create('partial func must not be nil');
   Result.Func := Func;
   Result.Arg1 := Arg1;
+  { not given yet }
   Result.Arg2 := 0.0;
   Result.HasArg2 := False;
 end;
@@ -353,6 +426,7 @@ end;
 
 function CallPartialBinary(const P: TPartialBinary): Double;
 begin
+  { the second one must be there now }
   if not P.HasArg2 then
     raise EFunctError.Create('partial requires 2 arguments');
   Result := P.Func(P.Arg1, P.Arg2);
@@ -383,6 +457,7 @@ begin
   begin
     V := Result[I];
     J := I - 1;
+    { only move those that are really larger, so equal ones keep their order }
     while (J >= 0) and (Cmp(Result[J], V) > 0) do
     begin
       Result[J + 1] := Result[J];
@@ -405,6 +480,7 @@ begin
   for I := 0 to High(A) do
   begin
     Result[I] := A[I];
+    { without a key the value itself counts }
     if Assigned(Key) then
       Keys[I] := Key(A[I])
     else
@@ -416,6 +492,7 @@ begin
     V := Result[I];
     KV := Keys[I];
     J := I - 1;
+    { values and keys move together }
     while (J >= 0) and (Keys[J] > KV) do
     begin
       Result[J + 1] := Result[J];
@@ -433,11 +510,13 @@ procedure CacheTouch(var C: TLRUCache; X: Double);
 var
   I, J: Integer;
 begin
+  { look for the value, then close the gap }
   for I := 0 to High(C.Order) do
     if C.Order[I] = X then
     begin
       for J := I to High(C.Order) - 1 do
         C.Order[J] := C.Order[J + 1];
+      { the last one is the one used last }
       C.Order[High(C.Order)] := X;
       Exit;
     end;
@@ -447,6 +526,7 @@ procedure CacheEvictLRU(var C: TLRUCache);
 var
   I: Integer;
 begin
+  { the first one was not used for the longest time }
   HashMapDelete(C.Map, DoubleKeyBytes(C.Order[0]));
   for I := 0 to High(C.Order) - 1 do
     C.Order[I] := C.Order[I + 1];
@@ -485,12 +565,14 @@ var
 begin
   if Assigned(C.Func) = False then
     raise EFunctError.Create('lru_cache func must not be nil');
+  { a cache without room only counts }
   if (not C.Unbounded) and (C.MaxSize = 0) then
   begin
     Inc(C.Misses);
     Result := C.Func(X);
     Exit;
   end;
+  { also gives the result, if there is one }
   Found := HashMapGetDouble(C.Map, X, Result);
   if Found then
   begin
@@ -502,8 +584,10 @@ begin
     Inc(C.Misses);
     Result := C.Func(X);
     HashMapPutDouble(C.Map, X, Result);
+    { a new one is the last one used }
     SetLength(C.Order, Length(C.Order) + 1);
     C.Order[High(C.Order)] := X;
+    { one too many now }
     if (not C.Unbounded) and (Length(C.Order) > C.MaxSize) then
       CacheEvictLRU(C);
   end;
@@ -535,6 +619,7 @@ end;
 function LRUCacheMaxSize(const C: TLRUCache): Integer;
 begin
   if C.Unbounded then
+    { -1 stands for None }
     Result := -1
   else
     Result := C.MaxSize;
@@ -575,18 +660,21 @@ var
   Found: Boolean;
 begin
   Result := NoKw;
+  { a copy, as A must stay as it was }
   Result.Names := Copy(A.Names, 0, Length(A.Names));
   Result.Values := Copy(A.Values, 0, Length(A.Values));
   for I := 0 to High(B.Names) do
   begin
     Found := False;
     for J := 0 to High(Result.Names) do
+      { the same name: B wins }
       if Result.Names[J] = B.Names[I] then
       begin
         Result.Values[J] := B.Values[I];
         Found := True;
         Break;
       end;
+    { a new name comes at the end }
     if not Found then
     begin
       SetLength(Result.Names, Length(Result.Names) + 1);
@@ -603,6 +691,7 @@ begin
     jkNull: Result := 'NoneType';
     jkBool: Result := 'bool';
     jkNumber:
+      { Json has one kind for both }
       if V.IsInt then
         Result := 'int'
       else
@@ -626,6 +715,7 @@ begin
   if Length(Items) = 0 then
     raise EFunctTypeError.Create(
       'reduce() of empty iterable with no initial value');
+  { the first value is the start }
   Result := Items[0];
   for I := 1 to High(Items) do
     Result := Func(Result, Items[I]);
@@ -657,6 +747,7 @@ begin
   SetLength(FArgs, Length(AArgs));
   for I := 0 to High(AArgs) do
     FArgs[I] := AArgs[I];
+  { a copy of its own }
   FKeywords := MergeKw(NoKw, AKeywords);
 end;
 
@@ -667,12 +758,14 @@ var
 begin
   inherited Create;
   FFunc := P.FFunc;
+  { first the old arguments, then the new ones }
   N := Length(P.FArgs);
   SetLength(FArgs, N + Length(AArgs));
   for I := 0 to N - 1 do
     FArgs[I] := P.FArgs[I];
   for I := 0 to High(AArgs) do
     FArgs[N + I] := AArgs[I];
+  { the new names win }
   FKeywords := MergeKw(P.FKeywords, AKeywords);
 end;
 
@@ -692,12 +785,14 @@ var
   All: array of TJsonValue = nil;
   I, N: Integer;
 begin
+  { the fixed arguments come first }
   N := Length(FArgs);
   SetLength(All, N + Length(CallArgs));
   for I := 0 to N - 1 do
     All[I] := FArgs[I];
   for I := 0 to High(CallArgs) do
     All[N + I] := CallArgs[I];
+  { names from the call win }
   Result := FFunc(All, MergeKw(FKeywords, CallKw));
 end;
 
@@ -711,6 +806,7 @@ var
 begin
   case V.Kind of
     jkNull: Result := 'N';
+    { True is equal to 1, so both get the letter n }
     jkBool: Result := 'n' + IntToStr(Ord(V.BoolValue));
     jkNumber:
       if V.IsInt then
@@ -718,12 +814,14 @@ begin
       else
       begin
         D := V.NumberValue;
+        { a whole number is equal to the same int }
         if (D = Int(D)) and (D >= -9223372036854775808.0) and
           (D < 9223372036854775808.0) then
           Result := 'n' + IntToStr(Trunc(D))
         else
           Result := 'f' + IntToHex(PInt64(@D)^, 16);  { exact bits }
       end;
+    { with the length, so no text can look like two parts }
     jkString: Result := 's' + IntToStr(Length(V.StringValue)) + ':' +
       V.StringValue;
   else
@@ -736,6 +834,7 @@ function KeyHash(const S: string): LongWord;
 var
   I: Integer;
 begin
+  { the hash FNV-1a, which must be allowed to overflow }
   Result := 2166136261;
   {$PUSH}{$Q-}{$R-}
   for I := 1 to Length(S) do
@@ -762,6 +861,7 @@ begin
   FTyped := Typed;
   FHead := -1;
   FTail := -1;
+  { the size must be a power of 2 }
   SetLength(FSlots, 16);
   for I := 0 to High(FSlots) do
     FSlots[I] := -1;
@@ -770,6 +870,7 @@ end;
 constructor TLRUCacheV.CreateUnbounded(AFunc: TPyCallable; Typed: Boolean);
 begin
   Create(AFunc, 0, Typed);
+  { -1 stands for None }
   FMaxSize := -1;
 end;
 
@@ -791,20 +892,24 @@ function TLRUCacheV.MakeKey(const Args: array of TJsonValue;
 var
   I: Integer;
 begin
+  { the most common case gets a short key }
   if (not FTyped) and (Length(Kw.Names) = 0) and (Length(Args) = 1) and
     ((Args[0].Kind = jkString) or
      ((Args[0].Kind = jkNumber) and Args[0].IsInt)) then
     Exit('B' + KeyPart(Args[0]));
+  { a letter of its own, so it cannot be equal to the short form }
   Result := 'T';
   for I := 0 to High(Args) do
     Result := Result + '|' + KeyPart(Args[I]);
   if Length(Kw.Names) > 0 then
   begin
+    { marks where the names begin }
     Result := Result + '|M';
     for I := 0 to High(Kw.Names) do
       Result := Result + '|s' + IntToStr(Length(Kw.Names[I])) + ':' +
         Kw.Names[I] + '|' + KeyPart(Kw.Values[I]);
   end;
+  { with types 1 and 1.0 are two entries }
   if FTyped then
   begin
     for I := 0 to High(Args) do
@@ -818,12 +923,14 @@ function TLRUCacheV.Find(const Key: string): Integer;
 var
   Mask, Slot: LongWord;
 begin
+  { the size is a power of 2, so this is the same as mod }
   Mask := LongWord(Length(FSlots) - 1);
   Slot := KeyHash(Key) and Mask;
   while FSlots[Slot] <> -1 do
   begin
     if (FSlots[Slot] >= 0) and (FEntries[FSlots[Slot]].Key = Key) then
       Exit(FSlots[Slot]);
+    { the next place, and from the end back to the start }
     Slot := (Slot + 1) and Mask;
   end;
   Result := -1;
@@ -834,8 +941,10 @@ var
   I: Integer;
   Mask, Slot: LongWord;
 begin
+  { at most half full, so there are always free places }
   while 2 * (FCount + 1) > Length(FSlots) do
     SetLength(FSlots, 2 * Length(FSlots));
+  { empty it and put all in again }
   for I := 0 to High(FSlots) do
     FSlots[I] := -1;
   Mask := LongWord(Length(FSlots) - 1);
@@ -851,6 +960,7 @@ end;
 
 procedure TLRUCacheV.Unlink(I: Integer);
 begin
+  { the one before now leads to the one after }
   if FEntries[I].Prev >= 0 then
     FEntries[FEntries[I].Prev].Next := FEntries[I].Next
   else
@@ -863,6 +973,7 @@ end;
 
 procedure TLRUCacheV.AppendMRU(I: Integer);
 begin
+  { behind the last one, which was used just before }
   FEntries[I].Prev := FTail;
   FEntries[I].Next := -1;
   if FTail >= 0 then
@@ -877,6 +988,7 @@ var
   I: Integer;
   Mask, Slot: LongWord;
 begin
+  { first take a place that was given back }
   if Length(FFree) > 0 then
   begin
     I := FFree[High(FFree)];
@@ -892,6 +1004,7 @@ begin
   FEntries[I].Used := True;
   AppendMRU(I);
   Inc(FCount);
+  { also makes it larger }
   if 2 * (FCount + 1) > Length(FSlots) then
     Rehash
   else
@@ -906,13 +1019,16 @@ end;
 
 procedure TLRUCacheV.RemoveKey(I: Integer);
 begin
+  { out of the order first }
   Unlink(I);
   FEntries[I].Used := False;
   FEntries[I].Key := '';
+  { let go of the value }
   FEntries[I].Result := JsonNull;
   SetLength(FFree, Length(FFree) + 1);
   FFree[High(FFree)] := I;
   Dec(FCount);
+  { a gap in the table would break the search }
   Rehash;
 end;
 
@@ -932,6 +1048,7 @@ begin
   I := Find(Key);
   if I >= 0 then
   begin
+    { without a limit the order does not matter }
     if FMaxSize > 0 then
     begin
       Unlink(I);
@@ -940,8 +1057,10 @@ begin
     Inc(FHits);
     Exit(FEntries[I].Result);
   end;
+  { count before the call, as Python does }
   Inc(FMisses);
   Result := FFunc(Args, Kw);
+  { the function can have called itself }
   if Find(Key) >= 0 then
     Exit;  { added meanwhile by a reentrant call }
   if (FMaxSize > 0) and (FCount >= FMaxSize) then
@@ -951,6 +1070,7 @@ end;
 
 function TLRUCacheV.CacheInfo: TPyCacheInfo;
 begin
+  { a copy of the numbers }
   Result.Hits := FHits;
   Result.Misses := FMisses;
   Result.MaxSize := FMaxSize;
@@ -983,8 +1103,10 @@ var
   var
     Mid, I, J, K: Integer;
   begin
+    { none or one value }
     if Hi - Lo < 2 then
       Exit;
+    { first both halves, then put them together }
     Mid := (Lo + Hi) div 2;
     MergeSort(Lo, Mid);
     MergeSort(Mid, Hi);
@@ -1006,6 +1128,7 @@ var
       end;
       Inc(K);
     end;
+    { what is left of one half }
     while I < Mid do
     begin
       Tmp[K] := Sorted[I];
@@ -1031,6 +1154,7 @@ begin
   SetLength(Sorted, Length(Items));
   SetLength(Tmp, Length(Items));
   for I := 0 to High(Items) do
+    { work on a copy }
     Sorted[I] := Items[I];
   MergeSort(0, Length(Sorted));
 end;
@@ -1064,6 +1188,7 @@ begin
       'must define at least one ordering operation: < > <= >=');
 end;
 
+{ the one that the user has defined, the others follow from it }
 function TTotalOrdering.Root(const A, B: TJsonValue): TOrderResult;
 begin
   Result := FOps[FRoot](A, B);
@@ -1083,12 +1208,15 @@ var
   R: TOrderResult;
   T: Boolean;
 begin
+  { the user has it, so nothing has to be derived }
   if FDefined[Op] then
     Exit(FOps[Op](A, B));
   R := Root(A, B);
+  { the two cannot be compared }
   if R = orNotImplemented then
     Exit(R);
   T := R = orTrue;
+  { the names at the right are those of Python }
   case FRoot of
     ooLt:
       case Op of
@@ -1123,11 +1251,304 @@ end;
 
 // ---- singledispatch ----
 
+// ---- which class singledispatch takes ----
+
+type
+  { a class: its name, and the classes that are its bases, its __mro__,
+    its __subclasses__() and those that issubclass() is true for }
+  TClassRow = record
+    Name, Bases, Mro, Subclasses, Supers: string;
+    Abstract: Boolean;
+  end;
+  TClassList = array of Integer;
+  TClassLists = array of TClassList;
+
+{$I functools_classes.inc}
+
+function ClassList(const Numbers: string): TClassList;
+var
+  Parts: TStringArray;
+  I: Integer;
+begin
+  Result := nil;
+  if Numbers = '' then
+    Exit;
+  Parts := Numbers.Split([' ']);
+  SetLength(Result, Length(Parts));
+  for I := 0 to High(Parts) do
+    Result[I] := StrToInt(Parts[I]);
+end;
+
+function ClassIndex(const Name: string): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to High(ClassTable) do
+    if ClassTable[I].Name = Name then
+      Exit(I);
+  Result := -1;
+end;
+
+function Has(const L: TClassList; C: Integer): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(L) do
+    if L[I] = C then
+      Exit(True);
+  Result := False;
+end;
+
+procedure Add(var L: TClassList; C: Integer);
+begin
+  SetLength(L, Length(L) + 1);
+  L[High(L)] := C;
+end;
+
+procedure AddList(var Lists: TClassLists; const L: TClassList);
+begin
+  SetLength(Lists, Length(Lists) + 1);
+  Lists[High(Lists)] := Copy(L);
+end;
+
+function IsSubclass(C, Base: Integer): Boolean;
+begin
+  Result := Has(ClassList(ClassTable[C].Supers), Base);
+end;
+
+function Mro(C: Integer): TClassList;
+begin
+  Result := ClassList(ClassTable[C].Mro);
+end;
+
+{ _c3_merge }
+function C3Merge(const Lists: TClassLists): TClassList;
+var
+  Sequences: TClassLists;
+  I, J, N, Candidate: Integer;
+begin
+  Result := nil;
+  { the lists get shorter, so work on a copy }
+  Sequences := Copy(Lists);
+  repeat
+    { purge empty sequences }
+    N := 0;
+    for I := 0 to High(Sequences) do
+      if Length(Sequences[I]) > 0 then
+      begin
+        Sequences[N] := Sequences[I];
+        Inc(N);
+      end;
+    SetLength(Sequences, N);
+    if N = 0 then
+      Exit;
+    { find merge candidates among seq heads }
+    Candidate := -1;
+    for I := 0 to High(Sequences) do
+    begin
+      Candidate := Sequences[I][0];
+      for J := 0 to High(Sequences) do
+        { it must not come behind the first place in any list }
+        if Has(Copy(Sequences[J], 1, MaxInt), Candidate) then
+        begin
+          { reject the current head, it appears later }
+          Candidate := -1;
+          Break;
+        end;
+      if Candidate >= 0 then
+        Break;
+    end;
+    if Candidate < 0 then
+      { DOWNPORT: raise -> error code }
+      raise EFunctRuntimeError.Create('Inconsistent hierarchy');
+    Add(Result, Candidate);
+    { remove the chosen candidate }
+    { it is always at the start }
+    for I := 0 to High(Sequences) do
+      if Sequences[I][0] = Candidate then
+        Sequences[I] := Copy(Sequences[I], 1, MaxInt);
+  until False;
+end;
+
+{ _c3_mro }
+function C3Mro(C: Integer; const Abcs: TClassList): TClassList;
+var
+  Bases, Rest, ExplicitBases, AbstractBases, OtherBases, Own: TClassList;
+  Lists: TClassLists;
+  I, J, Boundary: Integer;
+  ByBase: Boolean;
+begin
+  Bases := ClassList(ClassTable[C].Bases);
+  { Bases up to the last explicit ABC are considered first. }
+  Boundary := 0;
+  for I := 0 to High(Bases) do
+    { the last one that is abstract counts }
+    if ClassTable[Bases[I]].Abstract then
+      Boundary := I + 1;
+  ExplicitBases := Copy(Bases, 0, Boundary);
+  OtherBases := Copy(Bases, Boundary, MaxInt);
+  AbstractBases := nil;
+  Rest := nil;
+  for I := 0 to High(Abcs) do
+  begin
+    ByBase := False;
+    for J := 0 to High(Bases) do
+      if IsSubclass(Bases[J], Abcs[I]) then
+        ByBase := True;
+    { If the class introduces behaviour described by an ABC, insert said ABC
+      to its MRO. }
+    if IsSubclass(C, Abcs[I]) and not ByBase then
+      Add(AbstractBases, Abcs[I])
+    else
+      Add(Rest, Abcs[I]);
+  end;
+  Own := nil;
+  { the class itself comes first }
+  Add(Own, C);
+  Lists := nil;
+  AddList(Lists, Own);
+  { then the orders of all bases }
+  for I := 0 to High(ExplicitBases) do
+    AddList(Lists, C3Mro(ExplicitBases[I], Rest));
+  for I := 0 to High(AbstractBases) do
+    AddList(Lists, C3Mro(AbstractBases[I], Rest));
+  for I := 0 to High(OtherBases) do
+    AddList(Lists, C3Mro(OtherBases[I], Rest));
+  { and at last the bases in their own order }
+  AddList(Lists, ExplicitBases);
+  AddList(Lists, AbstractBases);
+  AddList(Lists, OtherBases);
+  Result := C3Merge(Lists);
+end;
+
+{ _compose_mro }
+function ComposeMro(C: Integer; const Types: TClassList): TClassList;
+var
+  Bases, Related, Useful, Composed, Subclasses, SubMro: TClassList;
+  Found: TClassLists;
+  I, J, K: Integer;
+  StrictBase: Boolean;
+begin
+  Bases := Mro(C);
+  Related := nil;
+  for I := 0 to High(Types) do
+    { the class behaves like it, but it is no real base }
+    if not Has(Bases, Types[I]) and IsSubclass(C, Types[I]) then
+      Add(Related, Types[I]);
+  { Remove entries which are strict bases of other entries (they will end up
+    in the MRO anyway). }
+  Useful := nil;
+  for I := 0 to High(Related) do
+  begin
+    StrictBase := False;
+    for J := 0 to High(Related) do
+      if (Related[J] <> Related[I]) and Has(Mro(Related[J]), Related[I]) then
+        StrictBase := True;
+    if not StrictBase then
+      Add(Useful, Related[I]);
+  end;
+  { Subclasses of the ABCs in Useful which are also implemented by the class
+    can be used to stabilize ABC ordering. }
+  Composed := nil;
+  for I := 0 to High(Useful) do
+  begin
+    Found := nil;
+    Subclasses := ClassList(ClassTable[Useful[I]].Subclasses);
+    for J := 0 to High(Subclasses) do
+      if not Has(Bases, Subclasses[J]) and IsSubclass(C, Subclasses[J]) then
+      begin
+        SubMro := nil;
+        { only those that are of use }
+        for K in Mro(Subclasses[J]) do
+          if Has(Useful, K) then
+            Add(SubMro, K);
+        AddList(Found, SubMro);
+      end;
+    if Found = nil then
+    begin
+      Add(Composed, Useful[I]);
+      Continue;
+    end;
+    { Favor subclasses with the biggest number of useful bases }
+    for J := 1 to High(Found) do
+    { sort them by length, the longest first }
+    begin
+      SubMro := Found[J];
+      K := J - 1;
+      while (K >= 0) and (Length(Found[K]) < Length(SubMro)) do
+      begin
+        Found[K + 1] := Found[K];
+        Dec(K);
+      end;
+      Found[K + 1] := SubMro;
+    end;
+    for J := 0 to High(Found) do
+      { each one once }
+      for K in Found[J] do
+        if not Has(Composed, K) then
+          Add(Composed, K);
+  end;
+  Result := C3Mro(C, Composed);
+end;
+
+function ClassRepr(C: Integer): string;
+begin
+  Result := '<class ''' + ClassTable[C].Name + '''>';
+end;
+
+{ dispatch, and _find_impl }
+function DispatchClass(const TypeName: string;
+  const Registered: array of string): string;
+var
+  C, I, T, Match: Integer;
+  Types, OwnMro: TClassList;
+begin
+  { the class itself is registered }
+  for I := 0 to High(Registered) do
+    if Registered[I] = TypeName then
+      Exit(TypeName);
+  { its own row in the table }
+  C := ClassIndex(TypeName);
+  { not known, or object itself }
+  if C <= 0 then
+    Exit('object');
+  Types := nil;
+  { object is always there }
+  Add(Types, ClassIndex('object'));
+  for I := 0 to High(Registered) do
+  begin
+    T := ClassIndex(Registered[I]);
+    if (T >= 0) and not Has(Types, T) then
+      Add(Types, T);
+  end;
+  OwnMro := Mro(C);
+  Match := -1;
+  { the first one in this order that is registered }
+  for T in ComposeMro(C, Types) do
+  begin
+    if Match >= 0 then
+    begin
+      { If the match is an implicit ABC but there is another unrelated,
+        equally matching implicit ABC, refuse the temptation to guess. }
+      if Has(Types, T) and not Has(OwnMro, T) and not Has(OwnMro, Match) and
+        not IsSubclass(Match, T) then
+        { DOWNPORT: raise -> error code }
+        raise EFunctRuntimeError.Create('Ambiguous dispatch: ' +
+          ClassRepr(Match) + ' or ' + ClassRepr(T));
+      Break;
+    end;
+    if Has(Types, T) then
+      Match := T;
+  end;
+  Result := ClassTable[Match].Name;
+end;
+
 constructor TSingleDispatch.Create(const FuncName: string;
   Default: TPyCallable);
 begin
   inherited Create;
   FName := FuncName;
+  { the function for all other types }
   Register('object', Default);
 end;
 
@@ -1135,6 +1556,7 @@ procedure TSingleDispatch.Register(const TypeName: string; Fn: TPyCallable);
 var
   I: Integer;
 begin
+  { a new function for a type we have }
   for I := 0 to High(FTypes) do
     if FTypes[I] = TypeName then
     begin
@@ -1148,27 +1570,15 @@ begin
 end;
 
 function TSingleDispatch.DispatchFor(const TypeName: string): TPyCallable;
-
-  function Lookup(const T: string; out Fn: TPyCallable): Boolean;
-  var
-    I: Integer;
-  begin
-    for I := 0 to High(FTypes) do
-      if FTypes[I] = T then
-      begin
-        Fn := FFuncs[I];
-        Exit(True);
-      end;
-    Fn := nil;
-    Result := False;
-  end;
-
+var
+  Chosen: string;
+  I: Integer;
 begin
-  if Lookup(TypeName, Result) then
-    Exit;
-  if (TypeName = 'bool') and Lookup('int', Result) then
-    Exit;
-  Lookup('object', Result);
+  Result := nil;
+  Chosen := DispatchClass(TypeName, FTypes);
+  for I := 0 to High(FTypes) do
+    if FTypes[I] = Chosen then
+      Exit(FFuncs[I]);
 end;
 
 function TSingleDispatch.Call(const Args: array of TJsonValue;
@@ -1177,6 +1587,7 @@ begin
   if Length(Args) = 0 then
     raise EFunctTypeError.Create(FName +
       ' requires at least 1 positional argument');
+  { the type of the first argument decides }
   Result := DispatchFor(PyTypeName(Args[0]))(Args, Kw);
 end;
 
@@ -1216,6 +1627,7 @@ procedure SetAttr(var D: TJsonValue; const Name: string;
 var
   I: Integer;
 begin
+  { only this one place changes if it is there }
   I := AttrIndex(D, Name);
   if I < 0 then
   begin
@@ -1238,18 +1650,21 @@ var
   I, J, K, W: Integer;
   Src, Dst: TJsonValue;
 begin
+  { a name that is not there is left out, as in Python }
   for I := 0 to High(Assigned) do
   begin
     J := AttrIndex(Wrapped, Assigned[I]);
     if J >= 0 then
       SetAttr(Wrapper, Assigned[I], Wrapped.Values[J]);
   end;
+  { these are dicts and are put together }
   for I := 0 to High(Updated) do
   begin
     W := AttrIndex(Wrapper, Updated[I]);
     if W < 0 then
       raise EFunctAttributeError.Create(Format(
         'object has no attribute ''%s''', [Updated[I]]));
+    { a copy, which goes back at the end }
     Dst := Wrapper.Values[W];
     if Dst.Kind <> jkObject then
       raise EFunctAttributeError.Create(Format(
@@ -1267,9 +1682,179 @@ begin
       for K := 0 to High(Src.Keys) do
         SetAttr(Dst, Src.Keys[K], Src.Values[K]);
     end;
+    { now with the new names }
     Wrapper.Values[W] := Dst;
   end;
+  { so the inner function can be found }
   SetAttr(Wrapper, '__wrapped__', Wrapped);
+end;
+
+// ---- partialmethod ----
+
+constructor TPartialMethod.Create(AFunc: TPyMethod;
+  const AArgs: array of TJsonValue; const AKeywords: TPyKwArgs);
+var
+  I: Integer;
+begin
+  inherited Create;
+  if not Assigned(AFunc) then
+    { DOWNPORT: raise -> error code }
+    raise EFunctTypeError.Create('None is not callable or a descriptor');
+  FFunc := AFunc;
+  SetLength(FArgs, Length(AArgs));
+  for I := 0 to High(AArgs) do
+    FArgs[I] := AArgs[I];
+  { a copy of its own }
+  FKeywords := MergeKw(NoKw, AKeywords);
+end;
+
+constructor TPartialMethod.CreateFrom(P: TPartialMethod;
+  const AArgs: array of TJsonValue; const AKeywords: TPyKwArgs);
+var
+  I, N: Integer;
+begin
+  inherited Create;
+  FFunc := P.FFunc;
+  { first the old arguments, then the new ones }
+  N := Length(P.FArgs);
+  SetLength(FArgs, N + Length(AArgs));
+  for I := 0 to N - 1 do
+    FArgs[I] := P.FArgs[I];
+  for I := 0 to High(AArgs) do
+    FArgs[N + I] := AArgs[I];
+  FKeywords := MergeKw(P.FKeywords, AKeywords);
+end;
+
+function TPartialMethod.GetArg(I: Integer): TJsonValue;
+begin
+  Result := FArgs[I];
+end;
+
+function TPartialMethod.GetArgCount: Integer;
+begin
+  Result := Length(FArgs);
+end;
+
+function TPartialMethod.Call(Obj: TObject;
+  const CallArgs: array of TJsonValue; const CallKw: TPyKwArgs): TJsonValue;
+var
+  All: array of TJsonValue = nil;
+  I, N: Integer;
+begin
+  { the fixed arguments come first }
+  N := Length(FArgs);
+  SetLength(All, N + Length(CallArgs));
+  for I := 0 to N - 1 do
+    All[I] := FArgs[I];
+  for I := 0 to High(CallArgs) do
+    All[N + I] := CallArgs[I];
+  { names from the call win }
+  Result := FFunc(Obj, All, MergeKw(FKeywords, CallKw));
+end;
+
+// ---- singledispatchmethod ----
+
+constructor TSingleDispatchMethod.Create(Default: TPyMethod);
+begin
+  inherited Create;
+  if not Assigned(Default) then
+    { DOWNPORT: raise -> error code }
+    raise EFunctTypeError.Create('None is not callable or a descriptor');
+  { the function for all other types }
+  Register('object', Default);
+end;
+
+procedure TSingleDispatchMethod.Register(const TypeName: string;
+  Fn: TPyMethod);
+var
+  I: Integer;
+begin
+  { a new function for a type we have }
+  for I := 0 to High(FTypes) do
+    if FTypes[I] = TypeName then
+    begin
+      FFuncs[I] := Fn;
+      Exit;
+    end;
+  SetLength(FTypes, Length(FTypes) + 1);
+  SetLength(FFuncs, Length(FFuncs) + 1);
+  FTypes[High(FTypes)] := TypeName;
+  FFuncs[High(FFuncs)] := Fn;
+end;
+
+function TSingleDispatchMethod.DispatchFor(
+  const TypeName: string): TPyMethod;
+var
+  Chosen: string;
+  I: Integer;
+begin
+  Result := nil;
+  Chosen := DispatchClass(TypeName, FTypes);
+  for I := 0 to High(FTypes) do
+    if FTypes[I] = Chosen then
+      Exit(FFuncs[I]);
+end;
+
+function TSingleDispatchMethod.Call(Obj: TObject;
+  const Args: array of TJsonValue; const Kw: TPyKwArgs): TJsonValue;
+begin
+  if Length(Args) = 0 then
+    { args[0]; DOWNPORT: raise -> error code }
+    raise EFunctIndexError.Create('tuple index out of range');
+  { the type of the first argument decides }
+  Result := DispatchFor(PyTypeName(Args[0]))(Obj, Args, Kw);
+end;
+
+// ---- cached_property ----
+
+constructor TCachedProperty.Create(AFunc: TPyGetter);
+begin
+  inherited Create;
+  FFunc := AFunc;
+end;
+
+procedure TCachedProperty.SetName(const Name: string);
+begin
+  { the first name counts }
+  if not FNamed then
+  begin
+    FAttrName := Name;
+    FNamed := True;
+  end
+  else if Name <> FAttrName then
+    { DOWNPORT: raise -> error code }
+    raise EFunctTypeError.CreateFmt('Cannot assign the same ' +
+      'cached_property to two different names (''%s'' and ''%s'').',
+      [FAttrName, Name]);
+end;
+
+function TCachedProperty.Get(Obj: TObject;
+  var InstanceDict: TJsonValue): TJsonValue;
+var
+  I: Integer;
+  OwnerName: string;
+begin
+  if not FNamed then
+    { DOWNPORT: raise -> error code }
+    raise EFunctTypeError.Create('Cannot use cached_property instance ' +
+      'without calling __set_name__ on it.');
+  if InstanceDict.Kind <> jkObject then
+  begin
+    OwnerName := 'NoneType';
+    { the error names the class }
+    if Obj <> nil then
+      OwnerName := Obj.ClassName;
+    { DOWNPORT: raise -> error code }
+    raise EFunctTypeError.CreateFmt('No ''__dict__'' attribute on ''%s'' ' +
+      'instance to cache ''%s'' property.', [OwnerName, FAttrName]);
+  end;
+  { kept from an earlier call }
+  I := AttrIndex(InstanceDict, FAttrName);
+  if I >= 0 then
+    Exit(InstanceDict.Values[I]);
+  Result := FFunc(Obj);
+  { the next call finds it there }
+  SetAttr(InstanceDict, FAttrName, Result);
 end;
 
 end.

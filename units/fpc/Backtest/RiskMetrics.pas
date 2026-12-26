@@ -124,6 +124,8 @@ uses
 
 { ---- Private helpers ---- }
 
+{ One infinite return would make nearly every result infinite or NaN, so it is
+  reported with its place }
 procedure CheckFinite(const R: TDoubleArray);  { entry point }
 var
   I: Integer;
@@ -143,6 +145,7 @@ begin
   SetLength(Result, Length(R));
   Count := 0;
   for I := 0 to High(R) do
+    { Count is both the number of values kept and the place of the next one }
     if not Math.IsNan(R[I]) then
     begin
       Result[Count] := R[I] - Minus;
@@ -157,6 +160,7 @@ var
   I: Integer;
 begin
   Result := 0.0;
+  { Power 2 is for the variance, 3 for the skew, 4 for the kurtosis }
   for I := 0 to High(X) do
     Result := Result + Math.IntPower(X[I] - Mean, Power);
 end;
@@ -167,6 +171,7 @@ var
   I: Integer;
 begin
   Result := False;
+  { Compared with the first value; one difference is enough }
   for I := 1 to High(X) do
     if X[I] <> X[0] then
       Exit(True);
@@ -178,14 +183,19 @@ function Deviation(const X: TDoubleArray): Double;
 begin
   if Length(X) < 2 then
     Exit(MathX.NaN);
+  { The rounded mean of equal values can differ from them in the last digit
+    and would give a tiny deviation, and with it a huge Sharpe ratio }
   if not Varies(X) then
     Exit(0.0);
+  { High(X) is one less than the number of values: the deviation of a sample }
   Result := Sqrt(Moment(X, StatsModels.StatsMean(X), 2) / High(X));
 end;
 
 { A / B, and NaN when that has no meaning }
 function Ratio(A, B: Double): Double;
 begin
+  { NaN must be sorted out before the comparison below, which would raise an
+    exception }
   if Math.IsNan(A) or Math.IsNan(B) then
     Exit(MathX.NaN);
   if B = 0.0 then
@@ -202,10 +212,14 @@ var
 begin
   if X = nil then
     Exit(MathX.NaN);
+  { The places of the values in ascending order; X stays as it is }
   Order := StatsModels.StatsArgSort(X);
+  { Usually between two of the sorted values }
   Place := Q * High(X);
   I := Math.Min(Trunc(Place), High(X));
   Result := X[Order[I]];
+  { On the straight line between the two neighbours, as numpy does by default
+    }
   if I < High(X) then
     Result := Result + (X[Order[I + 1]] - Result) * (Place - I);
 end;
@@ -226,9 +240,11 @@ begin
   CheckFinite(R);
   Result := nil;
   SetLength(Result, Length(R));
+  { The value of 1 that was invested at the start }
   Value := 1.0;
   for I := 0 to High(R) do
   begin
+    { A missing return leaves the value as it was }
     if not Math.IsNan(R[I]) then
       Value := Value * (1.0 + R[I]);
     if Start = 0.0 then
@@ -242,6 +258,7 @@ function TotalReturn(const R: TDoubleArray): Double;
 var
   Sums: TDoubleArray;
 begin
+  { The same without the gaps; empty when no return is there }
   Sums := CumReturns(Present(R));
   if Sums = nil then
     Exit(MathX.NaN);
@@ -253,11 +270,14 @@ function AnnualReturn(const R: TDoubleArray; PeriodsPerYear: Double):
 var
   Value: Double;
 begin
+  { What 1 has become at the end }
   Value := 1.0 + TotalReturn(R);
   if Math.IsNan(Value) then
     Exit(Value);
+  { More than everything was lost; such a value has no root }
   if Value < 0.0 then
     Exit(MathX.NaN);
+  { The growth that, repeated each year, leads to the same end }
   Result := Math.Power(Value, PeriodsPerYear / Length(Present(R))) - 1.0;
 end;
 
@@ -266,6 +286,7 @@ end;
 function AnnualVolatility(const R: TDoubleArray;
   PeriodsPerYear: Double): Double;
 begin
+  { The variance grows with the time, so the deviation grows with its root }
   Result := Deviation(Present(R)) * Sqrt(PeriodsPerYear);
 end;
 
@@ -275,11 +296,14 @@ var
   X: TDoubleArray;
   I: Integer;
 begin
+  { The distance of each return from the one that is required }
   X := Present(R, Required);
   if X = nil then
     Exit(MathX.NaN);
   Result := 0.0;
   for I := 0 to High(X) do
+    { Only returns below it count, but the division is by all of them: a good
+      period counts as 0 }
     Result := Result + Sqr(Math.Min(X[I], 0.0));
   Result := Sqrt(Result / Length(X) * PeriodsPerYear);
 end;
@@ -302,9 +326,11 @@ begin
   if X = nil then
     Exit(MathX.NaN);
   Order := StatsModels.StatsArgSort(X);
+  { The worst Last + 1 returns; at least one, the lowest }
   Last := Trunc(High(X) * Cutoff);
   Result := 0.0;
   for I := 0 to Last do
+    { Divided one by one, which is the mean once all are added }
     Result := Result + X[Order[I]] / (Last + 1);
 end;
 
@@ -313,6 +339,8 @@ var
   X: TDoubleArray;
 begin
   X := Present(R);
+  { Above 1 when the gains at the one end are larger than the losses at the
+    other }
   Result := Ratio(Abs(Quantile(X, 0.95)), Abs(Quantile(X, 0.05)));
 end;
 
@@ -322,10 +350,13 @@ var
   Mean, Variance: Double;
 begin
   X := Present(R);
+  { Without any spread the division would be by 0 }
   if not Varies(X) then
     Exit(MathX.NaN);
   Mean := StatsModels.StatsMean(X);
+  { Divided by the number of values, not one less, as scipy does by default }
   Variance := Moment(X, Mean, 2) / Length(X);
+  { The third moment, freed of the scale of the returns }
   Result := Ratio(Moment(X, Mean, 3) / Length(X), Variance * Sqrt(Variance));
 end;
 
@@ -339,6 +370,7 @@ begin
     Exit(MathX.NaN);
   Mean := StatsModels.StatsMean(X);
   Variance := Moment(X, Mean, 2) / Length(X);
+  { 3 is the value of a normal distribution }
   Result := Ratio(Moment(X, Mean, 4) / Length(X), Sqr(Variance)) - 3.0;
 end;
 
@@ -349,11 +381,14 @@ var
   I: Integer;
   Peak: Double;
 begin
+  { The value of 1 after each period }
   Result := CumReturns(R, 1.0);
+  { The start is a peak too, so that a loss on the first day counts }
   Peak := 1.0;
   for I := 0 to High(Result) do
   begin
     Peak := Math.Max(Peak, Result[I]);
+    { 0 at a new peak, else the part that is lost since then }
     Result[I] := (Result[I] - Peak) / Peak;
   end;
 end;
@@ -365,6 +400,7 @@ begin
   X := DrawdownSeries(Present(R));
   if X = nil then
     Exit(MathX.NaN);
+  { The losses are below 0, so the smallest number is the deepest fall }
   Result := Math.MinValue(X);
 end;
 
@@ -378,6 +414,8 @@ var
   I: Integer;
 begin
   Under := DrawdownSeries(R);
+  { Goes from fall to fall: over the periods at a peak, then through the whole
+    fall up to the period in which the peak is reached again }
   I := 0;
   while I <= High(Under) do
   begin
@@ -386,27 +424,33 @@ begin
       Inc(I);
       Continue;
     end;
+    { I is the first period of the fall }
     D.Peak := Math.Max(I - 1, 0);
     D.Valley := I;
     while (I <= High(Under)) and (Under[I] < 0.0) do
     begin
+      { Remember the deepest point on the way }
       if Under[I] < Under[D.Valley] then
         D.Valley := I;
       Inc(I);
     end;
     D.Depth := Under[D.Valley];
+    { I is now the first period after the fall, or behind the end if the value
+      never came back }
     D.Recovery := I;
     if I > High(Under) then
       D.Recovery := -1;
     SetLength(Found, Length(Found) + 1);
     Found[High(Found)] := D;
   end;
+  { Sorted by depth, the most negative number first }
   Depths := nil;
   SetLength(Depths, Length(Found));
   for I := 0 to High(Found) do
     Depths[I] := Found[I].Depth;
   Order := StatsModels.StatsArgSort(Depths);
   Result := nil;
+  { As many as asked for, if there are so many }
   SetLength(Result, Math.Max(0, Math.Min(Count, Length(Found))));
   for I := 0 to High(Result) do
     Result[I] := Found[Order[I]];
@@ -419,9 +463,12 @@ function SharpeRatio(const R: TDoubleArray; RiskFree: Double;
 var
   X: TDoubleArray;
 begin
+  { What was earned above the return without risk }
   X := Present(R, RiskFree);
   if X = nil then
     Exit(MathX.NaN);
+  { The mean over the deviation of one period. The mean grows with the time
+    and the deviation with its root, so the ratio grows with the root. }
   Result := Ratio(StatsModels.StatsMean(X), Deviation(X)) *
     Sqrt(PeriodsPerYear);
 end;
@@ -434,12 +481,15 @@ begin
   X := Present(R, Required);
   if Length(X) < 2 then
     Exit(MathX.NaN);
+  { As the Sharpe ratio, but only returns below the required one count as
+    risk. Both numbers are for a year. }
   Result := Ratio(StatsModels.StatsMean(X) * PeriodsPerYear,
     DownsideRisk(R, Required, PeriodsPerYear));
 end;
 
 function CalmarRatio(const R: TDoubleArray; PeriodsPerYear: Double): Double;
 begin
+  { The growth of a year over the deepest fall }
   Result := Ratio(AnnualReturn(R, PeriodsPerYear), Abs(MaxDrawdown(R)));
 end;
 
@@ -450,9 +500,11 @@ var
   I: Integer;
   Gain, Loss, Threshold: Double;
 begin
+  { A loss of everything or more can not be required }
   if Required <= -1.0 then
     Exit(MathX.NaN);
   Threshold := Required;
+  { The required return of a year, turned into that of one period }
   if PeriodsPerYear <> 1.0 then
     Threshold := Math.Power(1.0 + Required, 1.0 / PeriodsPerYear) - 1.0;
   X := Present(R, RiskFree + Threshold);
@@ -461,6 +513,7 @@ begin
   Gain := 0.0;
   Loss := 0.0;
   for I := 0 to High(X) do
+    { The gains above the threshold over the losses below it, both as sums }
     if X[I] > 0.0 then
       Gain := Gain + X[I]
     else
@@ -478,6 +531,9 @@ var
   X: TDoubleArray;
   I: Integer;
   Total, MeanX, MeanY, Sxx, Sxy, Syy: Double;
+{ The logarithm of the value would be a straight line if the growth were
+  always the same. The result says how close it comes to that: 1 is a perfect
+  line. }
 begin
   X := Present(R);
   if Length(X) < 2 then
@@ -485,22 +541,29 @@ begin
   Total := 0.0;
   for I := 0 to High(X) do
   begin
+    { The value falls to 0 or below, which has no logarithm }
     if X[I] <= -1.0 then
       Exit(MathX.NaN);
+    { The logarithm of the value is the running sum of those of the growth;
+      Log1p is exact for small returns }
     Total := Total + MathX.Log1p(X[I]);
     X[I] := Total;
   end;
+  { The periods are 0, 1, 2 and so on, so their mean is half of the last }
   MeanX := High(X) / 2.0;
   MeanY := StatsModels.StatsMean(X);
   Sxx := 0.0;
   Sxy := 0.0;
   Syy := 0.0;
   for I := 0 to High(X) do
+  { The sums of squares and products around the means }
   begin
     Sxx := Sxx + Sqr(I - MeanX);
     Sxy := Sxy + (I - MeanX) * (X[I] - MeanY);
     Syy := Syy + Sqr(X[I] - MeanY);
   end;
+  { The square of the correlation, which is R squared of the line. Equal
+    values make it NaN. }
   Result := Ratio(Sqr(Sxy), Sxx * Syy);
 end;
 
@@ -515,6 +578,7 @@ begin
   if Length(R) <> Length(Benchmark) then
     raise ERiskError.CreateFmt('%d returns, but %d of the benchmark',
       [Length(R), Length(Benchmark)]);
+  { Infinite returns are refused in both, missing ones dropped below }
   CheckFinite(R);
   CheckFinite(Benchmark);
   A := nil;
@@ -523,6 +587,8 @@ begin
   SetLength(B, Length(R));
   Count := 0;
   for I := 0 to High(R) do
+    { A period counts only if both have a return for it, so that the places in
+      A and B stay the same period }
     if not (Math.IsNan(R[I]) or Math.IsNan(Benchmark[I])) then
     begin
       A[Count] := R[I];
@@ -540,13 +606,17 @@ var
   Mean, Together, Alone: Double;
 begin
   Pairs(R, Benchmark, A, B);
+  { A benchmark that never moves can not explain anything }
   if not Varies(B) then
     Exit(MathX.NaN);
+  { The slope of the line through the pairs: how the two move together, over
+    how the benchmark moves alone }
   Mean := StatsModels.StatsMean(B);
   Together := 0.0;
   Alone := 0.0;
   for I := 0 to High(A) do
   begin
+    { It is enough to take the mean off one of the two factors }
     Together := Together + (B[I] - Mean) * A[I];
     Alone := Alone + Sqr(B[I] - Mean);
   end;
@@ -559,14 +629,18 @@ var
   A, B: TDoubleArray;
   Slope, Rest: Double;
 begin
+  { First how strongly the returns follow the benchmark }
   Slope := Beta(R, Benchmark);
   if Math.IsNan(Slope) then
     Exit(Slope);
   Pairs(R, Benchmark, A, B);
+  { What is left of the mean return after the part that the benchmark explains
+    }
   Rest := StatsModels.StatsMean(A) - RiskFree -
     Slope * (StatsModels.StatsMean(B) - RiskFree);
   if Rest < -1.0 then
     Exit(MathX.NaN);
+  { From one period to a year }
   Result := Math.Power(1.0 + Rest, PeriodsPerYear) - 1.0;
 end;
 
@@ -575,6 +649,7 @@ var
   A, B: TDoubleArray;
   I: Integer;
 begin
+  { The Sharpe ratio of the difference between the two, not for a year }
   Pairs(R, Benchmark, A, B);
   for I := 0 to High(A) do
     A[I] := A[I] - B[I];
@@ -584,6 +659,7 @@ end;
 { ---- Moving windows ---- }
 
 type
+  { A measure that OverWindows can work out for each window }
   TWindowMeasure = function(const R: TDoubleArray;
     PeriodsPerYear: Double): Double;
 
@@ -599,17 +675,22 @@ begin
       [Window]);
   Result := nil;
   SetLength(Result, Length(R));
+  { Each window is worked out anew with the function for whole series }
   for I := 0 to High(R) do
   begin
     Result[I] := MathX.NaN;
+    { The window is not full yet }
     if I < Window - 1 then
       Continue;
+    { Present drops missing values; a window that had any is then too short
+      and stays NaN }
     Part := Present(Copy(R, I - Window + 1, Window));
     if Length(Part) = Window then
       Result[I] := Measure(Part, PeriodsPerYear);
   end;
 end;
 
+{ SharpeRatio without the rate free of risk, in the form of TWindowMeasure }
 function PlainSharpe(const R: TDoubleArray; PeriodsPerYear: Double): Double;
 begin
   Result := SharpeRatio(R, 0.0, PeriodsPerYear);

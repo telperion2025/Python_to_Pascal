@@ -208,6 +208,7 @@ begin
   Result := EPyTypeError.Create(Msg);
 end;
 
+{ these two return the error, so that the caller can raise it }
 function ValueErr(const Msg: string): EPyValueError;
 begin
   Result := EPyValueError.Create(Msg);
@@ -233,8 +234,10 @@ end;
 
 function IsMethodDescriptor(O: TPyObj): Boolean;
 begin
+  { a class, a method and a function have other tests of their own }
   if IsClass(O) or IsMethod(O) or IsFunction(O) then
     Exit(False);
+  { a method descriptor can be read through an object, but not set }
   Result := TypeHasGet(O) and not TypeHasSet(O);
 end;
 
@@ -265,15 +268,18 @@ function UnwrapPartial(F: TPyObj): TPyObj;
 begin
   Result := F;
   while Result.Kind = okPartial do
+    { go in to the function that the partial calls }
     Result := Result.Func;
 end;
 
 function HasCodeFlag(F: TPyObj; Flag: Integer): Boolean;
 begin
   while IsMethod(F) do
+    { a method holds the function that has the code }
     F := F.Func;
   F := UnwrapPartial(F);
   if not (IsFunction(F) or (F.Kind = okFunction)) then
+    { only code written in Python has flags }
     Exit(False);
   Result := (F.CodeObj.Flags and Flag) <> 0;
 end;
@@ -318,6 +324,7 @@ function IsAbstract(O: TPyObj): Boolean;
 begin
   if not IsClass(O) then
     Exit(False);
+  { a class is abstract while methods wait to be written }
   Result := O.HasAbstractMethods and (Length(O.AbstractMethods) > 0);
 end;
 
@@ -341,8 +348,10 @@ begin
     Stop := @DefaultStop;
   F := Func;
   Memo := nil;
+  { all functions seen so far, to notice a circle }
   AddObj(Memo, F);
   RecursionLimit := 1000;
+  { each wrapper names what is inside it }
   while (not Stop(Func)) and PyHasAttr(Func, '__wrapped__') do
   begin
     Func := PyGetAttr(Func, '__wrapped__');
@@ -364,6 +373,7 @@ begin
   for I := 1 to Length(S) do
     if S[I] = #9 then
     begin
+      { up to the next multiple of 8 }
       Result := Result + StringOfChar(' ', 8 - Col mod 8);
       Inc(Col, 8 - Col mod 8);
     end
@@ -372,6 +382,7 @@ begin
       Result := Result + S[I];
       if (S[I] = #10) or (S[I] = #13) then
         Col := 0
+      { only the first byte of a character counts }
       else if (Ord(S[I]) and $C0) <> $80 then
         Inc(Col);
     end;
@@ -423,6 +434,7 @@ var
   ExpLine: string;
 begin
   ExpLine := ExpandTabs(Line);
+  { the width of what LStrip takes away }
   Result := PyLen(ExpLine) - PyLen(LStrip(ExpLine));
 end;
 
@@ -432,10 +444,12 @@ var
   Names: TStringArray;
   I: Integer;
 begin
+  { the module first, then down the names with dots }
   Cls := InspectModule(PyGetAttr(Func, '__module__').Value.StringValue);
   if Cls = nil then
     Exit(nil);
   Names := PyGetAttr(Func, '__qualname__').Value.StringValue.Split(['.']);
+  { the last part is the function itself }
   for I := 0 to High(Names) - 1 do
     Cls := PyGetAttr(Cls, Names[I]);
   if not IsClass(Cls) then
@@ -459,6 +473,7 @@ begin
     for I := 0 to High(Mro) do
     begin
       Base := Mro[I];
+      { every class has "object" below it, whose text is of no use }
       if Base <> PyObjectClass then
       begin
         Doc := PyGetAttrDef(Base, '__doc__', nil);
@@ -468,10 +483,12 @@ begin
     end;
     Exit(False);
   end;
+  { find the name of it and the class that it belongs to }
   if IsMethod(Obj) then
   begin
     Name := Obj.Func.Name;
     Self_ := Obj.SelfObj;
+    { a class method: self is the class }
     if IsClass(Self_) and (PyGetAttrDef(PyGetAttrDef(Self_, Name, nil),
       '__func__', nil) = Obj.Func) then
       Cls := Self_
@@ -482,6 +499,7 @@ begin
   begin
     Name := Obj.Name;
     Cls := FindClass(Obj);
+    { the class must still have this very function }
     if (Cls = nil) or (PyGetAttrDef(Cls, Name, nil) <> Obj) then
       Exit(False);
   end
@@ -489,12 +507,15 @@ begin
   begin
     Name := Obj.Name;
     Self_ := Obj.SelfObj;
+    { a class method that is written in C }
     if IsClass(Self_) and (Self_.ModuleName + '.' + Self_.QualName =
       Obj.QualName) then
       Cls := Self_
+    { a plain function, not a method, inherits no text }
     else if (Self_ = nil) or IsModule(Self_) then
       Exit(False)
     else
+      { a method of an object }
       Cls := PyTypeOf(Self_);
   end
   else if Obj.Kind = okProperty then
@@ -511,6 +532,7 @@ begin
     Exit(False);
   if Cls = nil then
     Exit(False);
+  { the first class with this name and a text wins }
   Mro := ComputeMro(Cls);
   for I := 0 to High(Mro) do
   begin
@@ -532,6 +554,7 @@ var
 begin
   Result := '';
   Doc := PyGetAttrDef(O, '__doc__', nil);
+  { no text of its own, so use one from a class above }
   if IsNone(Doc) then
   begin
     if not FindDoc(O, Doc) then
@@ -540,6 +563,7 @@ begin
       Exit;
     end;
   end;
+  { the attribute can be something else than a text }
   if not IsStrObj(Doc) then
   begin
     Found := False;
@@ -554,6 +578,7 @@ var
   Lines: TStringArray;
   Margin, Content, Indent, I: Integer;
 begin
+  { count the indents with real spaces only }
   Lines := ExpandTabs(Doc).Split([#10]);
   { find minimum indentation of any non-blank lines after first line }
   Margin := MaxInt;
@@ -568,6 +593,7 @@ begin
     end;
   end;
   { remove indentation }
+  { the first line stands behind the quotes, so its indent differs }
   if Length(Lines) > 0 then
     Lines[0] := LStrip(Lines[0]);
   if Margin < MaxInt then
@@ -587,10 +613,12 @@ var
 begin
   if IsModule(O) then
   begin
+    { a module without a file is part of the interpreter }
     if (not O.Builtin) and (O.FileName <> '') then
       Exit(O.FileName);
     raise TypeErr(Format('%s is a built-in module', [PyRepr(O)]));
   end;
+  { a class lies in the file of its module }
   if IsClass(O) then
   begin
     Module := InspectModule(O.ModuleName);
@@ -601,6 +629,7 @@ begin
       raise EPyOSError.Create('source code not available');
     raise TypeErr(Format('%s is a built-in class', [PyRepr(O)]));
   end;
+  { from the method to its function, and then to the code }
   if IsMethod(O) then
     O := O.Func;
   if IsFunction(O) then
@@ -621,6 +650,7 @@ var
   I: Integer;
 begin
   I := Length(Path);
+  { back to the last slash }
   while (I >= 1) and (Path[I] <> '/') do
     Dec(I);
   Result := Copy(Path, I + 1, MaxInt);
@@ -637,6 +667,7 @@ begin
   { try longest suffixes first, in case they overlap }
   for I := 0 to 4 do
     Order[I] := I;
+  { sort the numbers: longer ones first, else by letters }
   for I := 0 to 3 do
     for J := I + 1 to 4 do
       if (Length(ALL_SUFFIXES[Order[J]]) > Length(ALL_SUFFIXES[Order[I]])) or
@@ -650,6 +681,7 @@ begin
   for I := 0 to 4 do
   begin
     Suffix := ALL_SUFFIXES[Order[I]];
+    { the name ends with it }
     if (Length(FName) >= Length(Suffix)) and
       (Copy(FName, Length(FName) - Length(Suffix) + 1, MaxInt) = Suffix) then
     begin
@@ -686,8 +718,10 @@ var
   FileName: string;
 begin
   FileName := GetFile(O);
+  { the source has the same name with another ending }
   if EndsWith(FileName, '.pyc') then
     FileName := Copy(FileName, 1, Length(FileName) - 4) + '.py'
+  { a library in machine code has no source }
   else if EndsWith(FileName, '.cpython-312-x86_64-linux-gnu.so') or
     EndsWith(FileName, '.abi3.so') or EndsWith(FileName, '.so') then
     Exit('');
@@ -702,8 +736,10 @@ function GetModule(O: TPyObj; const FileName: string): TPyObj;
 var
   M: TPyObj;
 begin
+  { a module is its own answer }
   if IsModule(O) then
     Exit(O);
+  { most objects name their module }
   if PyHasAttr(O, '__module__') then
   begin
     M := PyGetAttr(O, '__module__');
@@ -733,12 +769,14 @@ var
   begin
     AstIterFields(Node, Names, Vals);
     for K := 0 to High(Vals) do
+      { a list of nodes, such as the body }
       if Vals[K].Kind = jkArray then
       begin
         for L := 0 to High(Vals[K].Items) do
           if AstIsNode(Vals[K].Items[L]) then
           begin
             Result := ClassFinder(Vals[K].Items[L], QualName, Stack);
+            { found, so stop looking }
             if Result >= 0 then
               Exit;
           end;
@@ -756,29 +794,35 @@ begin
   T := AstNodeType(Node);
   if (T = 'FunctionDef') or (T = 'AsyncFunctionDef') then
   begin
+    { a class in a function has <locals> in its full name }
     AddStr(Stack, AstGetField(Node, 'name').StringValue);
     AddStr(Stack, '<locals>');
     Result := VisitChildren;
+    { leave the function again }
     SetLength(Stack, Length(Stack) - 2);
     Exit;
   end;
   if T = 'ClassDef' then
   begin
     AddStr(Stack, AstGetField(Node, 'name').StringValue);
+    { the full name so far is the one that is looked for }
     if QualName = JoinStr(Stack, '.') then
     begin
       Decs := AstGetField(Node, 'decorator_list');
+      { the first decorator belongs to the class }
       if Length(Decs.Items) > 0 then
         J := JGet(Decs.Items[0], '_lineno').IntValue
       else
         J := JGet(Node, '_lineno').IntValue;
       Exit(J - 1);
     end;
+    { maybe it is a class inside this one }
     Result := VisitChildren;
     SetLength(Stack, Length(Stack) - 1);
     Exit;
   end;
   I := 0;
+  { no effect: this keeps the compiler quiet about I }
   if I = 0 then ;
   Result := VisitChildren;
 end;
@@ -804,6 +848,7 @@ begin
   end;
   Module := GetModule(O, FileName);
   Lines := nil;
+  { the lines are kept with the module, not read from the disk }
   if ModuleOfFile(FileName) <> nil then
     Lines := ModuleOfFile(FileName).Lines
   else if (Module <> nil) and (Module.FileName = FileName) then
@@ -821,6 +866,7 @@ begin
   begin
     QualName := O.QualName;
     Source := JoinStr(Lines, '');
+    { only the parsed source shows where the class begins }
     Tree := AstParse(Source);
     Stack := nil;
     LNum := ClassFinder(Tree, QualName, Stack);
@@ -835,7 +881,9 @@ begin
     O := O.CodeObj;
   if IsCode(O) then
   begin
+    { numbers in the code object begin at 1 }
     LNum := O.FirstLineno - 1;
+    { go up from there to a line with def, lambda or a decorator }
     while LNum > 0 do
     begin
       if LNum > High(Lines) then
@@ -863,6 +911,7 @@ var
 begin
   Found := False;
   Result := '';
+  { without source there are no comments either }
   try
     Lines := FindSource(O, LNum);
   except
@@ -876,6 +925,7 @@ begin
   begin
     { look for a comment block at the top of the file }
     Start := 0;
+    { the line for the shell is no comment }
     if (Length(Lines) > 0) and (Copy(Lines[0], 1, 2) = '#!') then
       Start := 1;
     while (Start < Length(Lines)) and ((Strip(Lines[Start]) = '') or
@@ -897,8 +947,10 @@ begin
   { look for a preceding block of comments at the same indentation }
   else if LNum > 0 then
   begin
+    { only comments with the same indent as the object count }
     Indent := IndentSize(Lines[LNum]);
     EndL := LNum - 1;
+    { the line right above must be a comment }
     if (EndL >= 0) and (Copy(LStrip(Lines[EndL]), 1, 1) = '#') and
       (IndentSize(Lines[EndL]) = Indent) then
     begin
@@ -911,6 +963,7 @@ begin
         while (Copy(Comment, 1, 1) = '#') and
           (IndentSize(Lines[EndL]) = Indent) do
         begin
+          { it stands above the others }
           Insert([Comment], Comments, 0);
           EndL := EndL - 1;
           if EndL < 0 then
@@ -918,6 +971,7 @@ begin
           Comment := LStrip(ExpandTabs(Lines[EndL]));
         end;
       end;
+      { drop empty comment lines at both ends }
       while (Length(Comments) > 0) and (Strip(Comments[0]) = '#') do
         Delete(Comments, 0, 1);
       while (Length(Comments) > 0) and
@@ -988,10 +1042,12 @@ begin
       InDecorator := False;
   end
   else if PassLine then
+  { the rest of this line does not matter }
   begin
   end
   else if TokType = TOKEN_INDENT then
   begin
+    { where the body begins, for comments after it }
     if (BodyCol0 = -1) and Started then
       BodyCol0 := ECol;
     Indent := Indent + 1;
@@ -1015,6 +1071,7 @@ begin
     { any other token on the same indentation level end the previous
       block as well, except the pseudo-tokens COMMENT and NL }
     raise EEndOfBlock.Create('');
+  { no effect: the parameter is only there as in Python }
   if ERow = 0 then ;
 end;
 
@@ -1028,6 +1085,7 @@ begin
   Tokens := TTokenizer.Create(Lines);
   try
     try
+      { until the block ends, by the error or by the end of the text }
       while Tokens.Next(T) do
         BlockFinder.TokenEater(T.TokType, T.Str, T.StartRow, T.StartCol,
           T.EndRow, T.EndCol);
@@ -1039,6 +1097,7 @@ begin
       { a SyntaxError of the tokenizer comes as TokenError, which is not
         caught (CPython 3.12) }
     end;
+    { the last line that belongs to it }
     Result := Copy(Lines, 0, BlockFinder.Last);
   finally
     Tokens.Free;
@@ -1050,6 +1109,7 @@ function GetSourceLines(O: TPyObj; out LNum: Integer): TStringArray;
 var
   Lines: TStringArray;
 begin
+  { the source of what is inside the wrappers }
   O := Unwrap(O);
   Lines := FindSource(O, LNum);
   if IsModule(O) then
@@ -1057,7 +1117,9 @@ begin
     LNum := 0;
     Exit(Lines);
   end;
+  { cut the block out of the rest of the file }
   Result := GetBlock(Copy(Lines, LNum, MaxInt));
+  { the caller wants numbers from 1 }
   LNum := LNum + 1;
 end;
 
@@ -1103,6 +1165,7 @@ var
   I: Integer;
 begin
   for I := 0 to High(C.Parents) do
+    { the same object, not only an equal one }
     if C.Parents[I] = P then
       Exit(I);
   Result := -1;
@@ -1121,6 +1184,7 @@ begin
   begin
     AddStr(Parts, '(' + PyRepr(Classes[I]) + ', ' +
       PyRepr(PyTupleOf(Classes[I].Bases)) + ')');
+    { its children follow as a list inside the list }
     K := ChildIndex(Children, Classes[I]);
     if K >= 0 then
       AddStr(Parts, WalkTree(Children.Kids[K], Children));
@@ -1141,6 +1205,7 @@ begin
   for I := 0 to High(Classes) do
   begin
     C := Classes[I];
+    { each class goes into the list of each base }
     if Length(C.Bases) > 0 then
     begin
       for J := 0 to High(C.Bases) do
@@ -1153,15 +1218,19 @@ begin
           SetLength(Children.Kids, Length(Children.Kids) + 1);
           K := High(Children.Kids);
         end;
+        { only once for each parent }
         if not InObjs(Children.Kids[K], C) then
           AddObj(Children.Kids[K], C);
+        { once is enough when the parent is shown itself }
         if Unique and InObjs(Classes, Parent) then
           Break;
       end;
     end
+    { "object" has no base }
     else if not InObjs(Roots, C) then
       AddObj(Roots, C);
   end;
+  { a base that was not asked for becomes a root }
   for I := 0 to High(Children.Parents) do
     if not InObjs(Classes, Children.Parents[I]) then
       AddObj(Roots, Children.Parents[I]);
@@ -1183,8 +1252,10 @@ var
   P: TParameter;
 begin
   try
+    { no wrappers, no bound arguments: just as it was written }
     Sig := SignatureFromCallable(Func, False, False, False);
   except
+    { any error gets this one message }
     on E: Exception do
       raise TypeErr('unsupported callable');
   end;
@@ -1197,6 +1268,7 @@ begin
   Defaults := nil;
   KwDefaults := Default(TPyNamespace);
   if Sig.ReturnAnnotation <> nil then
+    { stands among the others, under this name }
     NsSet(Annotations, 'return', Sig.ReturnAnnotation);
   for I := 0 to High(Sig.Parameters) do
   begin
@@ -1226,6 +1298,7 @@ begin
     if P.Annotation <> nil then
       NsSet(Annotations, P.Name, P.Annotation);
   end;
+  { None instead of an empty one }
   if Length(KwDefaults.Names) = 0 then
     Result.KwOnlyDefaults := nil
   else
@@ -1234,6 +1307,7 @@ begin
     Result.Defaults := nil
   else
     Result.Defaults := PyTupleOf(Defaults);
+  { the old form knows no difference between these two kinds }
   Result.Args := Concat(PosOnlyArgs, Args);
   Result.Annotations := PyDictOf(Annotations);
 end;
@@ -1274,6 +1348,7 @@ var
 begin
   if (Annotation.Kind = okTyping) and (Annotation.ModuleName = 'typing') then
   begin
+    { the pattern takes "typing." away wherever it is }
     { re.sub(r'[\w\.]+', text.removeprefix('typing.'), repr(annotation)) }
     Text := PyRepr(Annotation);
     Result := ReSub('(?:typing\.)?([\w\.]+)', '\1', Text);
@@ -1283,6 +1358,7 @@ begin
     Exit(Annotation.Text);
   if IsClass(Annotation) then
   begin
+    { the names of these need no module }
     if (Annotation.ModuleName = 'builtins') or
       (Annotation.ModuleName = BaseModule) then
       Exit(Annotation.QualName);
@@ -1298,6 +1374,7 @@ var
 begin
   Module := PyGetAttrDef(Obj, '__module__', nil);
   M := '';
+  { names from the same module go without it }
   if IsStrObj(Module) then
     M := Module.Value.StringValue;
   Result := FormatAnnotation(Annotation, M);
@@ -1311,10 +1388,12 @@ var
   S, Tail, Kind, Plural: string;
 begin
   Names := nil;
+  { collect the names that have no value }
   for I := 0 to High(ArgNames) do
     if NsIndex(Values, ArgNames[I]) < 0 then
       AddStr(Names, PythonReprStr(ArgNames[I]));
   Missing := Length(Names);
+  { the message has another form for one, two and more names }
   if Missing = 1 then
     S := Names[0]
   else if Missing = 2 then
@@ -1323,6 +1402,7 @@ begin
   begin
     Tail := Format(', %s and %s', [Names[High(Names) - 1],
       Names[High(Names)]]);
+    { the last two are in Tail already }
     SetLength(Names, Length(Names) - 2);
     S := JoinStr(Names, ', ') + Tail;
   end;
@@ -1346,8 +1426,10 @@ var
   Plural: Boolean;
   Sig, KwOnlySig, S1, S2, S3, Was: string;
 begin
+  { those without a default }
   AtLeast := Length(Args) - DefCount;
   KwOnlyGiven := 0;
+  { the message names these too, when some were given }
   for I := 0 to High(KwOnly) do
     if NsIndex(Values, KwOnly[I]) >= 0 then
       Inc(KwOnlyGiven);
@@ -1367,6 +1449,7 @@ begin
     Sig := IntToStr(Length(Args));
   end;
   KwOnlySig := '';
+  { this part has its own plural }
   if KwOnlyGiven > 0 then
   begin
     if Given <> 1 then
@@ -1411,6 +1494,7 @@ begin
   FName := PyGetAttr(Func, '__name__').Value.StringValue;
   Arg2Value := Default(TPyNamespace);
   VarKwDict := Default(TPyNamespace);
+  { a copy, as self may be put in front }
   Pos := Copy(Positional);
   if IsMethod(Func) and not IsNone(Func.SelfObj) then
     { implicit 'self' (or 'cls' for classmethods) argument }
@@ -1420,14 +1504,17 @@ begin
   NumDefaults := 0;
   if Spec.Defaults <> nil then
     NumDefaults := Length(Spec.Defaults.Items);
+  { as many as there are names for }
   N := NumPos;
   if NumArgs < N then
     N := NumArgs;
   for I := 0 to N - 1 do
     NsSet(Arg2Value, Args[I], Pos[I]);
+  { the rest goes into *args }
   if VarArgs <> '' then
     NsSet(Arg2Value, VarArgs, PyTupleOf(Copy(Pos, N, MaxInt)));
   PossibleKwargs := Concat(Args, KwOnlyArgs);
+  { keeps its place in the order; the value comes later }
   if VarKw <> '' then
     NsSet(Arg2Value, VarKw, nil);
   for I := 0 to High(Named.Names) do
@@ -1436,12 +1523,14 @@ begin
     V := Named.Objs[I];
     if not InStrs(PossibleKwargs, Kw) then
     begin
+      { no **kwargs that could take it }
       if VarKw = '' then
         raise TypeErr(Format('%s() got an unexpected keyword argument %s',
           [FName, PythonReprStr(Kw)]));
       NsSet(VarKwDict, Kw, V);
       Continue;
     end;
+    { it was given by position already }
     if NsIndex(Arg2Value, Kw) >= 0 then
       raise TypeErr(Format('%s() got multiple values for argument %s',
         [FName, PythonReprStr(Kw)]));
@@ -1454,10 +1543,12 @@ begin
       Arg2Value);
   if NumPos < NumArgs then
   begin
+    { those that need a value }
     Req := Copy(Args, 0, NumArgs - NumDefaults);
     for I := 0 to High(Req) do
       if NsIndex(Arg2Value, Req[I]) < 0 then
         MissingArguments(FName, Req, True, Arg2Value);
+    { the last ones have defaults }
     for I := 0 to NumDefaults - 1 do
       if NsIndex(Arg2Value, Args[NumArgs - NumDefaults + I]) < 0 then
         NsSet(Arg2Value, Args[NumArgs - NumDefaults + I],
@@ -1474,6 +1565,7 @@ begin
         Missing := Missing + 1;
     end;
   if Missing > 0 then
+    { the names are only needed for the message }
     MissingArguments(FName, KwOnlyArgs, False, Arg2Value);
   Result := PyDictOf(Arg2Value);
 end;
@@ -1490,6 +1582,7 @@ begin
   Uw := nil;
   if IsClass(Obj) then
   begin
+    { only its own, not those of a base class }
     if not NsFind(Obj.Dict, '__annotations__', Ann) then
       Ann := nil;
     ObjGlobals := InspectModule(Obj.ModuleName);
@@ -1504,6 +1597,7 @@ begin
   end
   else if PyCallable(Obj) then
   begin
+    { a callable without them gives None }
     Ann := PyGetAttrDef(Obj, '__annotations__', nil);
     if Obj.Kind = okFunction then
       ObjGlobals := InspectModule(Obj.ModuleName);
@@ -1515,10 +1609,12 @@ begin
   Res := Default(TPyNamespace);
   if IsNone(Ann) or (Length(Ann.Dict.Names) = 0) then
     Exit(PyDictOf(Res));
+  { as they are, so some may be texts }
   if not EvalStr then
     Exit(PyDictOf(Ann.Dict));
   if Uw <> nil then
   begin
+    { the names count where the inner function was written }
     while True do
     begin
       if PyHasAttr(Uw, '__wrapped__') then
@@ -1539,6 +1635,7 @@ begin
   for I := 0 to High(Ann.Dict.Names) do
   begin
     V := Ann.Dict.Objs[I];
+    { a text is an expression that has to be worked out }
     if IsStrObj(V) then
       V := PyEvalIn(V.Value.StringValue, ObjGlobals, ObjLocals);
     NsSet(Res, Ann.Dict.Names[I], V);
@@ -1590,6 +1687,7 @@ var
 begin
   Result.Kind := Kind;
   if Default <> nil then
+    { *args and **kwargs are empty by themselves }
     if Kind in [pkVarPositional, pkVarKeyword] then
       raise ValueErr(Format('%s parameters cannot have default values',
         [ParamKindDescription(Kind)]));
@@ -1597,7 +1695,9 @@ begin
   Result.Annotation := Annotation;
   N := Name;
   if N = '' then
+    { the error that Python raises for name[0] }
     raise EPyIndexError.Create('string index out of range');
+  { a name such as .0 }
   if (N[1] = '.') and AllDigits(Copy(N, 2, MaxInt)) then
   begin
     { implicit arguments generated by comprehensions }
@@ -1606,6 +1706,7 @@ begin
         'positional or keyword arguments, not %s',
         [ParamKindDescription(Result.Kind)]));
     Result.Kind := pkPositionalOnly;
+    { .0 becomes implicit0 }
     N := 'implicit' + Copy(N, 2, MaxInt);
   end;
   { C functions may have a positional-only parameter named a keyword }
@@ -1655,11 +1756,13 @@ begin
     Formatted := Format('%s: %s', [Formatted, FormatAnnotation(P.Annotation)]);
   if P.Default <> nil then
   begin
+    { spaces around the sign only when there is an annotation }
     if P.Annotation <> nil then
       Formatted := Format('%s = %s', [Formatted, PyRepr(P.Default)])
     else
       Formatted := Format('%s=%s', [Formatted, PyRepr(P.Default)]);
   end;
+  { the stars go in front of all }
   if P.Kind = pkVarPositional then
     Formatted := '*' + Formatted
   else if P.Kind = pkVarKeyword then
@@ -1684,6 +1787,7 @@ begin
   for I := 0 to High(BA.Signature.Parameters) do
   begin
     P := BA.Signature.Parameters[I];
+    { the rest goes by name }
     if P.Kind in [pkVarKeyword, pkKeywordOnly] then
       Break;
     if not NsFind(BA.Arguments, P.Name, Arg) then
@@ -1692,6 +1796,7 @@ begin
     if P.Kind = pkVarPositional then
     begin
       { *args }
+      { one argument for each item }
       if Arg.Kind = okTuple then
         for J := 0 to High(Arg.Items) do
           AddObj(Result, Arg.Items[J]);
@@ -1715,10 +1820,13 @@ begin
     P := BA.Signature.Parameters[I];
     if not KwargsStarted then
     begin
+      { after the first one by name, all others go by name too }
       if P.Kind in [pkVarKeyword, pkKeywordOnly] then
         KwargsStarted := True
+      { a gap: those after it can only go by name }
       else if NsIndex(BA.Arguments, P.Name) < 0 then
       begin
+        { this one has no value itself }
         KwargsStarted := True;
         Continue;
       end;
@@ -1750,6 +1858,7 @@ begin
   for I := 0 to High(BA.Signature.Parameters) do
   begin
     P := BA.Signature.Parameters[I];
+    { a value that was given stays }
     if NsFind(BA.Arguments, P.Name, Val) then
       NsSet(NewArguments, P.Name, Val)
     else
@@ -1759,6 +1868,7 @@ begin
       else if P.Kind = pkVarPositional then
         Val := PyTupleOf(nil)
       else if P.Kind = pkVarKeyword then
+        { no more names, so an empty dict }
         Val := PyDictOf(Default(TPyNamespace))
       else
         { this BoundArguments was likely produced by bind_partial }
@@ -1793,12 +1903,14 @@ var
 begin
   if ValidateParameters then
   begin
+    { the kinds must come in the order of the type }
     TopKind := pkPositionalOnly;
     SeenDefault := False;
     for I := 0 to High(Params) do
     begin
       Kind := Params[I].Kind;
       Name := Params[I].Name;
+      { this kind belongs further to the front }
       if Kind < TopKind then
         raise ValueErr(Format('wrong parameter order: %s parameter before ' +
           '%s parameter', [ParamKindDescription(TopKind),
@@ -1817,6 +1929,7 @@ begin
         else
           SeenDefault := True;
       end;
+      { each name only once }
       for J := 0 to I - 1 do
         if Params[J].Name = Name then
           raise ValueErr(Format('duplicate parameter name: %s',
@@ -1828,6 +1941,7 @@ begin
   Result.Parameters := nil;
   for I := 0 to High(Params) do
   begin
+    { look for the same name }
     J := 0;
     while (J < Length(Result.Parameters)) and
       (Result.Parameters[J].Name <> Params[I].Name) do
@@ -1858,7 +1972,9 @@ var
   Formatted, Rendered: string;
 begin
   Res := nil;
+  { True while the sign / is still to come }
   RenderPosOnlySeparator := False;
+  { True until a star has been written }
   RenderKwOnlySeparator := True;
   for I := 0 to High(Sig.Parameters) do
   begin
@@ -1912,6 +2028,7 @@ var
   Values: TPyObjArray;
 begin
   Arguments := Default(TPyNamespace);
+  { a copy, as names are taken out below }
   Kwargs.Names := Copy(AKwargs.Names);
   Kwargs.Objs := Copy(AKwargs.Objs);
   ParamIdx := 0;
@@ -1942,8 +2059,10 @@ begin
           { raise a TypeError once we are sure there is no **kwargs
             param later }
           AddStr(PosOnlyParamInKwargs, Param.Name);
+          { the default is used, so nothing is bound here }
           Continue;
         end;
+        { this one is looked at again in the second part }
         ExStart := ParamIdx - 1;
         Break;
       end
@@ -1958,6 +2077,7 @@ begin
       begin
         { no default, not VAR_KEYWORD, not VAR_POSITIONAL, not in
           kwargs }
+        { in this mode an argument may be missing }
         if Partial then
         begin
           ExStart := ParamIdx - 1;
@@ -2004,6 +2124,7 @@ begin
 
   { iterate through the remaining parameters to process keyword
     arguments }
+  { what is left goes to this one, if there is one }
   HasKwargsParam := False;
   KwargsParam := Default(TParameter);
   if ExStart >= 0 then
@@ -2021,11 +2142,13 @@ begin
       HasKwargsParam := True;
       Continue;
     end;
+    { it has got its values above }
     if Param.Kind = pkVarPositional then
       { named arguments don't refer to '*args'-like parameters }
       Continue;
     if NsFind(Kwargs, Param.Name, ArgVal) then
     begin
+      { so that at the end only unknown names are left }
       NsDelete(Kwargs, Param.Name);
       NsSet(Arguments, Param.Name, ArgVal);
     end
@@ -2046,6 +2169,7 @@ begin
         PosOnlyParamInKwargs, ', '))]))
     else
       raise TypeErr(Format('got an unexpected keyword argument %s',
+        { the first one is enough for the message }
         [PythonReprStr(Kwargs.Names[0])]));
   end;
   Result.Signature := Sig;
@@ -2079,15 +2203,18 @@ function SignatureGetUserDefinedMethod(Cls: TPyObj;
 var
   Meth: TPyObj;
 begin
+  { __new__ is a static method, so read it in the normal way }
   if MethodName = '__new__' then
     Meth := PyGetAttrDef(Cls, MethodName, nil)
   else if not MroLookup(Cls, MethodName, Meth) then
     Meth := nil;
+  { methods in C say nothing about their parameters }
   if (Meth = nil) or IsNonUserDefinedCallable(Meth) then
     Exit(nil);
   if MethodName <> '__new__' then
   begin
     { _descriptor_get(meth, cls) }
+    { bind it, so that self is dropped later }
     if not IsClass(Meth) and TypeHasGet(Meth) then
       Meth := DescriptorGet(Meth, Cls, PyTypeOf(Cls));
   end;
@@ -2127,6 +2254,7 @@ var
     P: TParameter;
   begin
     K := NewIndex(Name);
+    { the copy is needed, since the place is deleted }
     P := NewParams[K];
     Delete(NewParams, K, 1);
     SetLength(NewParams, Length(NewParams) + 1);
@@ -2138,8 +2266,10 @@ begin
   NewParams := Copy(OldParams);
   PartialArgs := Partial.Items;
   PartialKeywords := Partial.Keywords;
+  { self, for a method }
   if Length(ExtraArgs) > 0 then
     PartialArgs := Concat(ExtraArgs, PartialArgs);
+  { find out which parameters have got a value }
   try
     BA := SignatureBindPartial(WrappedSig, PartialArgs, PartialKeywords);
   except
@@ -2150,6 +2280,7 @@ begin
   TransformToKwOnly := False;
   for I := 0 to High(OldParams) do
   begin
+    { the old list stays, the new one shrinks and changes }
     Param := OldParams[I];
     if NsFind(BA.Arguments, Param.Name, ArgValue) then
     begin
@@ -2192,6 +2323,7 @@ begin
         NewParams[J] := ParameterReplaceKind(NewParams[J], pkKeywordOnly);
         MoveToEnd(Param.Name);
       end
+      { stay in order after those that were moved }
       else if Param.Kind in [pkKeywordOnly, pkVarKeyword] then
         MoveToEnd(Param.Name)
       else if Param.Kind = pkVarPositional then
@@ -2206,6 +2338,7 @@ var
   Params: TParameterArray;
   Kind: TParamKind;
 begin
+  { self must be there and must take a position }
   Params := Sig.Parameters;
   if (Length(Params) = 0) or (Params[0].Kind in [pkVarKeyword,
     pkKeywordOnly]) then
@@ -2230,6 +2363,7 @@ function SignatureIsFunctionLike(Obj: TPyObj): Boolean;
 begin
   { duck types of FunctionType (Cython functions) are not modelled }
   Result := False;
+  { no effect: this keeps the compiler quiet about Obj }
   if Obj = nil then ;
 end;
 
@@ -2243,11 +2377,13 @@ var
   Info: TTokenInfo;
   CurrentParameter, I: Integer;
 begin
+  { no self parameter so far }
   SelfParameter := -1;
   if Signature = '' then
     Exit(Signature);
   Parts := Signature.Split([#10]);
   Lines := nil;
+  { empty lines would confuse the tokenizer }
   for I := 0 to High(Parts) do
     if Parts[I] <> '' then
       AddStr(Lines, Parts[I]);
@@ -2260,6 +2396,7 @@ begin
       if Info.TokType = TOKEN_OP then
         if Info.Str = ',' then
           CurrentParameter := CurrentParameter + 1;
+      { the dollar sign marks self and is no Python }
       if (Info.TokType = TOKEN_OP) and (Info.Str = '$') then
       begin
         SelfParameter := CurrentParameter;
@@ -2272,6 +2409,7 @@ begin
   finally
     T.Free;
   end;
+  { all in one line }
   Result := StringReplace(Strip(JoinStr(Text, '')), #10, '',
     [rfReplaceAll]);
 end;
@@ -2299,6 +2437,7 @@ var
   end;
 
   function ParseName(const Node: TJsonValue): string;
+  { a C function has no annotations }
   begin
     if AstGetField(Node, 'annotation').Kind <> jkNull then
       raise ValueErr('Annotations are not currently supported');
@@ -2313,6 +2452,7 @@ var
     Found: Boolean;
   begin
     { eval(s, module_dict), then eval(s, sys_module_dict) }
+    { the first part can be in three places, tried in this order }
     Parts := Text.Split(['.']);
     V := nil;
     Found := False;
@@ -2334,6 +2474,7 @@ var
       if V = nil then
         raise ERewriteValue.Create('');
     end;
+    { only simple values can stand as a default }
     if (V.Kind = okData) and (V.Value.Kind in [jkNull, jkBool, jkNumber,
       jkString]) then
       Exit(V.Value);
@@ -2352,6 +2493,7 @@ var
     L, R: TJsonValue;
   begin
     T := AstNodeType(Node);
+    { a.b.c is nested from the right, so collect the names backwards }
     if T = 'Attribute' then
     begin
       Names := nil;
@@ -2361,6 +2503,7 @@ var
         Insert([AstGetField(N, 'attr').StringValue], Names, 0);
         N := AstGetField(N, 'value');
       end;
+      { something else than plain names, such as a call }
       if AstNodeType(N) <> 'Name' then
         raise ERewriteValue.Create('');
       Insert([AstGetField(N, 'id').StringValue], Names, 0);
@@ -2372,6 +2515,7 @@ var
     begin
       L := Rewrite(AstGetField(Node, 'left'));
       R := Rewrite(AstGetField(Node, 'right'));
+      { only whole numbers can be folded }
       if not ((L.Kind = jkNumber) and L.IsInt and (R.Kind = jkNumber) and
         R.IsInt) then
         raise ERewriteValue.Create('');
@@ -2384,6 +2528,7 @@ var
         Exit(JsonInt(L.IntValue or R.IntValue));
       raise ERewriteValue.Create('');
     end;
+    { a plain value }
     Result := AstLiteralEvalNode(Node);
   end;
 
@@ -2392,13 +2537,16 @@ var
     Name: string;
     Def: TPyObj;
   begin
+    { this checks for an annotation as well }
     Name := ParseName(NameNode);
     Def := nil;
+    { null stands for a missing default }
     if DefaultNode.Kind <> jkNull then
     begin
       try
         Def := PyData(Rewrite(DefaultNode));
       except
+        { a default that cannot be worked out makes the whole text bad }
         on ERewriteValue do
           raise InvalidSig;
         on EPyValueError do
@@ -2412,7 +2560,9 @@ var
   end;
 
 begin
+  { this takes out the dollar sign too }
   CleanSignature := SignatureStripNonPythonSyntax(S, SelfParameter);
+  { let the parser do the work, on a function made of it }
   Program_ := 'def foo' + CleanSignature + ': pass';
   Parsed := True;
   try
@@ -2421,6 +2571,7 @@ begin
     on ESyntaxError do
       Parsed := False;
   end;
+  { raised here, so that the parser's own error is gone }
   if not Parsed then
     raise InvalidSig;
   F := AstGetField(Module, 'body').Items[0];
@@ -2430,6 +2581,7 @@ begin
   if IsStrObj(MName) then
   begin
     ModuleName := MName.Value.StringValue;
+    { the defaults can use names from this module }
     if ModuleName <> '' then
       ModuleObj := InspectModule(ModuleName);
   end;
@@ -2438,12 +2590,14 @@ begin
   TotalNonKwArgs := Length(AstGetField(Args, 'posonlyargs').Items) +
     Length(AstGetField(Args, 'args').Items);
   Defaults := AstGetField(Args, 'defaults');
+  { the defaults belong to the last ones }
   RequiredNonKwArgs := TotalNonKwArgs - Length(Defaults.Items);
   DefIdx := 0;
   Kind := pkPositionalOnly;
   A := AstGetField(Args, 'posonlyargs');
   for I := 0 to High(A.Items) do
   begin
+    { no default yet }
     if DefIdx < RequiredNonKwArgs then
       P(A.Items[I], JsonNull)
     else
@@ -2470,6 +2624,7 @@ begin
   Kind := pkKeywordOnly;
   A := AstGetField(Args, 'kwonlyargs');
   for I := 0 to High(A.Items) do
+    { this list has null where there is no default }
     P(A.Items[I], AstGetField(Args, 'kw_defaults').Items[I]);
   { **kwargs }
   if AstGetField(Args, 'kwarg').Kind <> jkNull then
@@ -2501,6 +2656,7 @@ begin
   if not SignatureIsBuiltin(Func) then
     raise TypeErr(Format('%s is not a Python builtin function',
       [PyRepr(Func)]));
+  { a text that the C code gives for this purpose }
   S := PyGetAttrDef(Func, '__text_signature__', nil);
   if IsNone(S) or not IsStrObj(S) or (S.Value.StringValue = '') then
     raise ValueErr(Format('no signature found for builtin %s',
@@ -2523,6 +2679,7 @@ var
 
   function AnnOf(const N: string): TPyObj;
   begin
+    { nil when there is none }
     if not NsFind(Annotations.Dict, N, Result) then
       Result := nil;
   end;
@@ -2538,10 +2695,12 @@ begin
     raise TypeErr(Format('%s is not a Python function', [PyRepr(Func)]));
   FuncCode := Func.CodeObj;
   PosCount := FuncCode.ArgCount;
+  { the names of the parameters come first in this list }
   ArgNames := FuncCode.VarNames;
   PosOnlyCount := FuncCode.PosOnlyCount;
   Positional := Copy(ArgNames, 0, PosCount);
   KeywordOnlyCount := FuncCode.KwOnlyCount;
+  { they follow after those with a position }
   KeywordOnly := Copy(ArgNames, PosCount, KeywordOnlyCount);
   Annotations := GetAnnotations(Func, EvalStr);
   Ann := nil;
@@ -2552,6 +2711,7 @@ begin
     PosDefaultCount := 0;
   Parameters := nil;
   NonDefaultCount := PosCount - PosDefaultCount;
+  { so many are still to come }
   PosOnlyLeft := PosOnlyCount;
   { non-keyword-only parameters w/o defaults }
   for I := 0 to NonDefaultCount - 1 do
@@ -2563,6 +2723,7 @@ begin
       Kind := pkPositionalOrKeyword;
     Add(MakeParameter(Name, Kind, nil, AnnOf(Name)));
     if PosOnlyLeft > 0 then
+      { one less }
       Dec(PosOnlyLeft);
   end;
   { ... w/ defaults }
@@ -2581,6 +2742,7 @@ begin
   { *args }
   if (FuncCode.Flags and CO_VARARGS) <> 0 then
   begin
+    { its name comes after all others }
     Name := ArgNames[PosCount + KeywordOnlyCount];
     Add(MakeParameter(Name, pkVarPositional, nil, AnnOf(Name)));
   end;
@@ -2597,6 +2759,7 @@ begin
   { **kwargs }
   if (FuncCode.Flags and CO_VARKEYWORDS) <> 0 then
   begin
+    { after *args, if that exists }
     Index := PosCount + KeywordOnlyCount;
     if (FuncCode.Flags and CO_VARARGS) <> 0 then
       Inc(Index);
@@ -2605,6 +2768,7 @@ begin
   end;
   { a pure Python function: the parameters are not validated }
   Result := MakeSignature(Parameters, AnnOf('return'), False);
+  { no effect: the parameter is only there as in Python }
   if SkipBoundArg then ;
 end;
 
@@ -2625,6 +2789,7 @@ var
 
   function GetSignatureOf(O: TPyObj): TSignature;
   begin
+    { the same settings, for another object }
     Result := SignatureFromCallable(O, FollowWrapperChains, SkipBoundArg,
       EvalStr);
   end;
@@ -2638,6 +2803,7 @@ begin
     { skip the first parameter of the underlying function (usually
       self or cls) }
     Sig := GetSignatureOf(Obj.Func);
+    { self is given already, so it is not shown }
     if SkipBoundArg then
       Exit(SignatureBoundMethod(Sig));
     Exit(Sig);
@@ -2672,6 +2838,7 @@ begin
   begin
     { obj is a class or a metaclass: an overloaded __call__ defined in its
       metaclass first }
+    { what happens when the class is called }
     Call := SignatureGetUserDefinedMethod(PyTypeOf(Obj), '__call__');
     if Call <> nil then
       Exit(GetSignatureOf(Call));
@@ -2681,6 +2848,7 @@ begin
       __init__ }
     Mro := ComputeMro(Obj);
     for I := 0 to High(Mro) do
+    { the class that is nearer decides between the two }
     begin
       Base := Mro[I];
       if (New <> nil) and (NsIndex(Base.Dict, '__new__') >= 0) then
@@ -2695,15 +2863,18 @@ begin
     end;
     { a class with no user-defined __init__, __new__ or class-level
       __call__: the first text signature along the MRO, but object }
+    { High - 1 leaves out "object" at the end }
     for I := 0 to High(Mro) - 1 do
     begin
       Base := Mro[I];
       TextSig := PyGetAttrDef(Base, '__text_signature__', nil);
       if (Base.Builtin) and (Base.TextSig <> '') then
         Exit(SignatureFromStr(Base, Base.TextSig, True));
+      { no effect: this keeps the compiler quiet }
       if TextSig = nil then ;
     end;
     { the last option: is its __init__ object.__init__ or type.__init__? }
+    { only a metaclass has "type" in its list }
     HasType := InObjs(Mro, PyTypeClass);
     if not HasType then
     begin
@@ -2724,6 +2895,7 @@ begin
     { an object with __call__ }
     if MroLookup(PyTypeOf(Obj), '__call__', Call) then
     begin
+      { bind it to the object, so that self is dropped }
       if TypeHasGet(Call) then
         Call := DescriptorGet(Call, Obj, PyTypeOf(Obj));
       Exit(GetSignatureOf(Call));

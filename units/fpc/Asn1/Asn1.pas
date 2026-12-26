@@ -105,19 +105,23 @@ implementation
 
 function EncodeLength(Len: SizeInt): string;
 begin
+  { the short form: the length itself in one byte }
   if Len < 128 then
     Exit(Chr(Len));
   Result := '';
   while Len > 0 do
   begin
+    { the bytes of the length, the highest first }
     Result := Chr(Len and $FF) + Result;
     Len := Len shr 8;
   end;
+  { the long form: the first bit set, and how many bytes follow }
   Result := Chr($80 or Length(Result)) + Result;
 end;
 
 function EncodeTlv(Tag: Byte; const Contents: string): string;
 begin
+  { tag, length, value }
   Result := Chr(Tag) + EncodeLength(Length(Contents)) + Contents;
 end;
 
@@ -127,13 +131,16 @@ var
   B: array[0..7] of Byte;
   S: string;
 begin
+  { all eight bytes in two's complement }
   for I := 7 downto 0 do
   begin
     B[I] := Value and $FF;
+    { shifts the sign in from the left }
     Value := SarInt64(Value, 8);
   end;
   { leading bytes that only repeat the sign go }
   First := 0;
+  { at least one byte must stay }
   while (First < 7) and (((B[First] = 0) and (B[First + 1] < $80)) or
     ((B[First] = $FF) and (B[First + 1] >= $80))) do
     Inc(First);
@@ -148,10 +155,12 @@ var
   S: string;
 begin
   S := '';
+  { at least one byte, also for 0 }
   repeat
     S := Chr(Value and $FF) + S;
     Value := Value shr 8;
   until Value = 0;
+  { a set first bit would mean a negative number }
   if Ord(S[1]) >= $80 then
     S := #0 + S;
   Result := EncodeTlv(Tag, S);
@@ -171,7 +180,9 @@ function EncodeUnsigned(const Magnitude: string): string;
 var
   S: string;
 begin
+  { DER wants the shortest form }
   S := StripZeros(Magnitude);
+  { 0 needs one byte, and a set first bit a zero in front }
   if (S = '') or (Ord(S[1]) >= $80) then
     S := #0 + S;
   Result := EncodeTlv(ASN1_INTEGER, S);
@@ -180,6 +191,7 @@ end;
 function EncodeBoolean(Value: Boolean): string;
 begin
   if Value then
+    { DER allows only this value for True }
     Result := EncodeTlv(ASN1_BOOLEAN, Chr($FF))
   else
     Result := EncodeTlv(ASN1_BOOLEAN, #0);
@@ -192,6 +204,7 @@ end;
 
 function Base128(Value: UInt64): string;
 begin
+  { seven bits in each byte, the last byte without the high bit }
   Result := Chr(Value and $7F);
   Value := Value shr 7;
   while Value > 0 do
@@ -210,6 +223,7 @@ var
   C: Char;
 begin
   Text := Oid;
+  { a dot in front, as Net-SNMP writes it, does no harm }
   if (Text <> '') and (Text[1] = '.') then
     System.Delete(Text, 1, 1);
   Parts := Text.Split(['.']);
@@ -223,6 +237,7 @@ begin
     Part := Parts[I];
     if Part = '' then
       raise EAsn1Error.CreateFmt('invalid OID ''%s''', [Oid]);
+    { no signs or spaces, which the conversion below would allow }
     for C in Part do
       if not (C in ['0'..'9']) then
         raise EAsn1Error.CreateFmt('invalid OID ''%s''', [Oid]);
@@ -230,6 +245,7 @@ begin
       (Numbers[I] > UInt64(High(Int64))) then
       raise EAsn1Error.CreateFmt('invalid OID ''%s''', [Oid]);
   end;
+  { the first two numbers share one byte, so their range is limited }
   if (Numbers[0] > 2) or ((Numbers[0] < 2) and (Numbers[1] > 39)) then
     raise EAsn1Error.CreateFmt('invalid OID ''%s''', [Oid]);
   S := Base128(Numbers[0] * 40 + Numbers[1]);
@@ -245,6 +261,7 @@ end;
 
 function EncodeBitString(const Data: string): string;
 begin
+  { the first byte tells how many bits at the end are not used }
   Result := EncodeTlv(ASN1_BIT_STRING, #0 + Data);
 end;
 
@@ -275,10 +292,14 @@ begin
   if (Contents = '') or (Length(Contents) > 8) then
     raise EAsn1Error.CreateFmt('INTEGER of %d bytes', [Length(Contents)]);
   V := 0;
+  { begins with all bits set, so that the sign goes on to the left }
   if Ord(Contents[1]) >= $80 then
     V := High(UInt64);
   for I := 1 to Length(Contents) do
+    { the highest byte is masked off first, so that the shift cannot overflow
+      }
     V := ((V and UInt64($00FFFFFFFFFFFFFF)) shl 8) or Ord(Contents[I]);
+  { only the meaning of the bits changes }
   {$PUSH}{$R-}{$Q-}
   Result := Int64(V);
   {$POP}
@@ -289,6 +310,7 @@ var
   I: Integer;
   S: string;
 begin
+  { zeros in front do not count, so nine bytes with one zero fit }
   S := StripZeros(Contents);
   if (Contents = '') or (Length(S) > 8) then
     raise EAsn1Error.CreateFmt('INTEGER of %d bytes', [Length(Contents)]);
@@ -305,10 +327,12 @@ var
 begin
   Result := '';
   First := True;
+  { True while a number is not complete; no bytes at all are wrong, too }
   Open := True;
   V := 0;
   for I := 1 to Length(Contents) do
   begin
+    { the next seven bits would not fit }
     if V > UInt64(High(Int64)) shr 7 then
       raise EAsn1Error.Create('number too large in an OID');
     V := (V shl 7) or UInt64(Ord(Contents[I]) and $7F);
@@ -317,9 +341,11 @@ begin
       Continue;
     if First then
     begin
+      { the first two numbers share one: 40 times the first plus the second }
       if V < 80 then
         Result := UIntToStr(V div 40) + '.' + UIntToStr(V mod 40)
       else
+        { a first number of 2 has no limit for the second one }
         Result := '2.' + UIntToStr(V - 80);
       First := False;
     end
@@ -338,7 +364,9 @@ var
 begin
   if FPos >= FStop then
     raise EAsn1Error.Create('the data has ended');
+  { looks at the head only; the position does not move }
   Tag := Ord(FData[FPos]);
+  { the number of such a tag would be in the bytes after it }
   if Tag and $1F = $1F then
     raise EAsn1Error.Create('tags above 30 are not supported');
   Start := FPos + 2;
@@ -347,6 +375,7 @@ begin
   Len := Ord(FData[FPos + 1]);
   if Len = $80 then
     raise EAsn1Error.Create('indefinite lengths are not supported');
+  { the long form }
   if Len > $80 then
   begin
     Count := Len and $7F;
@@ -355,12 +384,14 @@ begin
     Len := 0;
     for I := 0 to Count - 1 do
     begin
+      { stops before the length overflows }
       if Len > MaxInt shr 8 then
         raise EAsn1Error.Create('a length runs past the end of the data');
       Len := (Len shl 8) or Ord(FData[Start + I]);
     end;
     Start := Start + Count;
   end;
+  { in this order, as Start + Len could overflow }
   if Len > FStop - Start then
     raise EAsn1Error.Create('a length runs past the end of the data');
 end;
@@ -384,6 +415,7 @@ var
 begin
   Header(Tag, Len, Start);
   Result := System.Copy(FData, Start, Len);
+  { behind the value }
   FPos := Start + Len;
 end;
 
@@ -393,6 +425,7 @@ var
   Len, Start: SizeInt;
 begin
   Header(Tag, Len, Start);
+  { with tag and length, as a signature needs it }
   Result := System.Copy(FData, FPos, Start + Len - FPos);
   FPos := Start + Len;
 end;
@@ -401,6 +434,7 @@ function TAsn1Reader.Expect(Tag: Byte): string;
 var
   Found: Byte;
 begin
+  { at the end, Next has the fitting error message }
   if (not AtEnd) and (PeekTag <> Tag) then
     raise EAsn1Error.CreateFmt('tag 0x%.2x where 0x%.2x was expected',
       [PeekTag, Tag]);
@@ -409,6 +443,7 @@ end;
 
 function TAsn1Reader.Enter(Tag: Byte): TAsn1Reader;
 begin
+  { the contents have a reader of their own }
   Result := NewReader(Expect(Tag));
 end;
 
@@ -420,6 +455,7 @@ end;
 function TAsn1Reader.ReadUnsigned: string;
 begin
   Result := Expect(ASN1_INTEGER);
+  { negative or empty }
   if (Result = '') or (Ord(Result[1]) >= $80) then
     raise EAsn1Error.Create('a positive INTEGER was expected');
   Result := StripZeros(Result);
@@ -433,13 +469,16 @@ end;
 function TAsn1Reader.ReadBitString: string;
 begin
   Result := Expect(ASN1_BIT_STRING);
+  { only whole bytes, as keys and signatures are }
   if (Result = '') or (Result[1] <> #0) then
     raise EAsn1Error.Create('a BIT STRING of whole bytes was expected');
+  { the byte with the number of unused bits }
   System.Delete(Result, 1, 1);
 end;
 
 procedure TAsn1Reader.Finish;
 begin
+  { nothing may stand behind the last value }
   if not AtEnd then
     raise EAsn1Error.CreateFmt('%d bytes are left over', [FStop - FPos]);
 end;

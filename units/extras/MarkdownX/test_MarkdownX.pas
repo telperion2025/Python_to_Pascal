@@ -269,6 +269,14 @@ begin
     'simple paragraph golden');
   CheckStr('<p>a<br />' + #10 + 'b</p>' + #10,
     MarkdownToHtml('a  ' + #10 + 'b'), 'hard break golden');
+  { only a fence of the same character closes the code }
+  CheckStr('<pre><code>aaa'#10'~~~'#10'</code></pre>'#10,
+    MarkdownX.MarkdownToHtml('```'#10'aaa'#10'~~~'#10'```'#10),
+    'tildes inside backticks');
+  CheckStr('<pre><code>aaa'#10'```'#10'</code></pre>'#10,
+    MarkdownX.MarkdownToHtml('~~~'#10'aaa'#10'```'#10'~~~'#10),
+    'backticks inside tildes');
+
   if TestFinish <> 0 then
     Halt(1);
 end.

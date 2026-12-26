@@ -114,9 +114,11 @@ end;
 
 function Strip(const S: string): string;
 begin
+  { white space at both ends, as Python sees it }
   Result := Re.ReSub('\A\s+|\s+\Z', '', S);
 end;
 
+{ lower case for all letters, not only ASCII }
 function Lower(const S: string): string;
 begin
   Result := HtmlParser.PyStrLower(S);
@@ -131,12 +133,14 @@ begin
   V := 0;
   T := Strip(S);
   Result := T <> '';
+  { signs and dots are not accepted }
   for C in T do
     Result := Result and (C in ['0'..'9']);
   if Result then
     try
       StringX.PythonInt(T, V);
     except
+      { too big for Int64: use the largest number }
       on EPyOverflowError do
         V := High(Int64);
     end;
@@ -148,12 +152,14 @@ function MakeRule(const Path: string; Allowance: Boolean): TRobotRule;
 begin
   { an empty value means allow all }
   Result.Allowance := Allowance or (Path = '');
+  { the path in the form that CanFetch compares with }
   Result.Path := UrlParser.Quote(UrlParser.UrlUnparse(UrlParser.UrlParse(
     Path)));
 end;
 
 function TRobotRule.AppliesTo(const FileName: string): Boolean;
 begin
+  { the path of a rule is the beginning of the paths it is for }
   Result := (Path = '*') or (Copy(FileName, 1, Length(Path)) = Path);
 end;
 
@@ -169,6 +175,7 @@ end;
 
 procedure TRobotEntry.AddRule(const Path: string; Allowance: Boolean);
 begin
+  { the rules stay in the order of the file }
   SetLength(RuleLines, Length(RuleLines) + 1);
   RuleLines[High(RuleLines)] := MakeRule(Path, Allowance);
 end;
@@ -196,9 +203,11 @@ function TRobotEntry.Allowance(const FileName: string): Boolean;
 var
   I: Integer;
 begin
+  { the first rule that fits decides }
   for I := 0 to High(RuleLines) do
     if RuleLines[I].AppliesTo(FileName) then
       Exit(RuleLines[I].Allowance);
+  { no rule fits: allowed }
   Result := True;
 end;
 
@@ -207,6 +216,7 @@ var
   Lines: TStringArray;
   I: Integer;
 begin
+  { the lines the entry would have in a file }
   Lines := nil;
   for I := 0 to High(UserAgents) do
     Append(Lines, 'User-agent: ' + UserAgents[I]);
@@ -230,6 +240,7 @@ end;
 
 destructor TRobotFileParser.Destroy;
 begin
+  { the entries belong to the parser }
   Reset;
   inherited Destroy;
 end;
@@ -251,6 +262,7 @@ end;
 
 procedure TRobotFileParser.Modified;
 begin
+  { the time of the last check; 0 means never }
   FLastChecked := TimeX.PyTime;
 end;
 
@@ -259,6 +271,7 @@ var
   Parts: TParseResult;
 begin
   FUrl := AUrl;
+  { the host and the path are kept for programs that want them }
   Parts := UrlParser.UrlParse(AUrl);
   FHost := Parts.Netloc;
   FPath := Parts.Path;
@@ -273,12 +286,16 @@ begin
   try
     Resp := UrlRequest.UrlOpen(FUrl);
   except
+    { the answer to a missing or closed file says what is allowed }
     on E: EHTTPError do
+      { no access to the file: no access to anything }
       if (E.Code = 401) or (E.Code = 403) then
         DisallowAll := True
+      { no such file: everything is allowed }
       else if (E.Code >= 400) and (E.Code < 500) then
         AllowAll := True;
   end;
+  { an error leaves nothing to read }
   if Resp = nil then
     Exit;
   try
@@ -332,6 +349,7 @@ begin
       Line := Lines[I];
       if (Line = '') and (State <> rsStart) then
       begin
+        { an empty line ends an entry; one without rules is dropped }
         if State = rsRule then
           AddEntry(Entry)
         else
@@ -346,7 +364,9 @@ begin
       Line := Strip(Line);
       P := Pos(':', Line);
       if P = 0 then
+        { a line without a colon has no meaning }
         Continue;
+      { the name does not depend on case }
       Name := Lower(Strip(Copy(Line, 1, P - 1)));
       Value := UrlParser.Unquote(Strip(Copy(Line, P + 1, MaxInt)));
       if Name = 'user-agent' then
@@ -364,6 +384,7 @@ begin
         { this does not belong to a user agent, wherever it is
           (www.sitemaps.org) }
         Append(FSiteMaps, Value)
+      { rules before any user agent belong to nobody }
       else if State = rsStart then
         Continue
       else if (Name = 'disallow') or (Name = 'allow') then
@@ -373,6 +394,7 @@ begin
       end
       else if Name = 'crawl-delay' then
       begin
+        { a delay that is not a number is ignored }
         if TryNumber(Value, First) then
         begin
           Entry.HasDelay := True;
@@ -394,9 +416,11 @@ begin
         State := rsRule;
       end;
     end;
+    { the end of the file ends the last entry }
     if State = rsRule then
       AddEntry(Entry);
   finally
+    { AddEntry has set Entry to nil, or it was not used }
     Entry.Free;
   end;
 end;
@@ -405,6 +429,7 @@ function TRobotFileParser.EntryFor(const UserAgent: string): TRobotEntry;
 var
   I: Integer;
 begin
+  { the entries with names come before the one for all }
   for I := 0 to High(FEntries) do
     if FEntries[I].AppliesTo(UserAgent) then
       Exit(FEntries[I]);
@@ -417,6 +442,7 @@ var
   Target: string;
   Entry: TRobotEntry;
 begin
+  { what Read found out about the file itself }
   if DisallowAll then
     Exit(False);
   if AllowAll then
@@ -425,10 +451,12 @@ begin
     That stops a program that calls this before Read. }
   if FLastChecked = 0 then
     Exit(False);
+  { only the path and what follows it count }
   Parts := UrlParser.UrlParse(UrlParser.Unquote(AUrl));
   Parts.Scheme := '';
   Parts.Netloc := '';
   Target := UrlParser.Quote(UrlParser.UrlUnparse(Parts));
+  { no path means the root }
   if Target = '' then
     Target := '/';
   Entry := EntryFor(UserAgent);
@@ -443,6 +471,7 @@ var
 begin
   Seconds := 0;
   Entry := nil;
+  { nothing has been read yet }
   if FLastChecked <> 0 then
     Entry := EntryFor(UserAgent);
   Result := (Entry <> nil) and Entry.HasDelay;
@@ -475,6 +504,7 @@ var
   Parts: TStringArray;
   I: Integer;
 begin
+  { the default entry comes last }
   Parts := nil;
   for I := 0 to High(FEntries) do
     Append(Parts, FEntries[I].AsString);

@@ -82,6 +82,7 @@ implementation
 uses
   Abc;
 
+{ the source of the Python module, which runs as it is }
 {$I numbers_source.inc}
 
 function NumbersModule: TPyObj;
@@ -123,6 +124,7 @@ function IsClassOf(C: TClass; Cls: TPyObj): Boolean;
 begin
   if C = nil then
     Exit(False);
+  { the class of the model that stands for this class }
   Result := PyIsSubclass(AbcClassOf(C), Cls);
 end;
 
@@ -155,6 +157,7 @@ end;
 function TypeOfValue(const V: TJsonValue): TPyObj;
 begin
   case V.Kind of
+    { these have no object of their own, so look at the kind }
     jkBool: Result := PyGetAttr(PyBuiltins, 'bool');
     jkString: Result := PyGetAttr(PyBuiltins, 'str');
     jkNumber:
@@ -200,7 +203,9 @@ begin
 end;
 
 initialization
+  { the module is made at the first use }
   PyRegisterModuleSource('numbers', 'numbers.py', NUMBERS_SOURCE);
+  { each Pascal class belongs to a class of the module }
   AbcBindPascalClass(TNumber, @NumberClass);
   AbcBindPascalClass(TComplex, @ComplexClass);
   AbcBindPascalClass(TReal, @RealClass);

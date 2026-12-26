@@ -170,20 +170,26 @@ function ReadWholeFile(const FileName: string): string;
 implementation
 
 const
+  { the first bytes of a private key file of OpenSSH, with the zero at the end
+    }
   OPENSSH_MAGIC = 'openssh-key-v1'#0;
+  { the names of the curves in SSH, and the hash that RFC 5656 has for each }
   CURVES: array[TCurve] of string = ('nistp256', 'nistp384', 'nistp521');
   CURVE_HASHES: array[TCurve] of THashName = (hnSHA256, hnSHA384, hnSHA512);
 
 { ---- The encoding ---- }
 
+{ the types of RFC 4251, 5, read one after the other }
 function NewSshReader(const Data: string): TSshReader;
 begin
   Result.FData := Data;
   Result.FPos := 1;
 end;
 
+{ raises if fewer than Count bytes are left }
 procedure TSshReader.Need(Count: SizeInt);
 begin
+  { written with a subtraction, so that a huge Count cannot overflow }
   if (Count < 0) or (Count > Length(FData) - FPos + 1) then
     raise ESshError.Create('a message ends too early');
 end;
@@ -207,6 +213,7 @@ begin
   Result := ReadByte <> 0;
 end;
 
+{ big-endian, like all numbers in SSH }
 function TSshReader.ReadUInt32: LongWord;
 begin
   Need(4);
@@ -227,20 +234,26 @@ var
   N: LongWord;
 begin
   N := ReadUInt32;
+  { on a system of 32 bits a length above 2 GB would become negative }
   if N > LongWord(MaxInt) then
     raise ESshError.Create('a message ends too early');
   Result := ReadBytes(N);
 end;
 
+{ a number as a string of bytes without zeros in front }
 function TSshReader.ReadMpint: string;
 begin
   Result := ReadString;
+  { the top bit is the sign; no number of a key or a key exchange is negative
+    }
   if (Result <> '') and (Ord(Result[1]) >= $80) then
     raise ESshError.Create('a negative number where none can be');
   while (Result <> '') and (Result[1] = #0) do
     System.Delete(Result, 1, 1);
 end;
 
+{ names separated by commas; an empty string is an empty list and not one
+  empty name }
 function TSshReader.ReadNames: TStringArray;
 var
   S: string;
@@ -251,6 +264,7 @@ begin
     Result := S.Split([',']);
 end;
 
+{ all that is left, which counts as read then }
 function TSshReader.Rest: string;
 begin
   Result := System.Copy(FData, FPos, Length(FData));
@@ -278,13 +292,16 @@ begin
   Result := PutUInt32(Length(S)) + S;
 end;
 
+{ the reverse of ReadMpint }
 function PutMpint(const Magnitude: string): string;
 var
   S: string;
 begin
   S := Magnitude;
+  { the shortest form is demanded }
   while (S <> '') and (S[1] = #0) do
     System.Delete(S, 1, 1);
+  { a zero in front, or it would be read as a negative number }
   if (S <> '') and (Ord(S[1]) >= $80) then
     S := #0 + S;
   Result := PutString(S);
@@ -330,6 +347,7 @@ begin
   end;
 end;
 
+{ the base64 unit works on bytes, this one on strings }
 function To64(const S: string): string;
 begin
   Result := Base64X.B64Encode(Cryptography.BytesOf(S));
@@ -338,6 +356,8 @@ end;
 function From64(const S: string): string;
 begin
   try
+    { strict: a character that does not belong there is an error, not skipped
+      }
     Result := Cryptography.StrOf(Base64X.B64DecodeStrict(S));
   except
     on E: Exception do
@@ -345,6 +365,7 @@ begin
   end;
 end;
 
+{ fingerprints are written without = at the end }
 function Unpadded64(const S: string): string;
 begin
   Result := To64(S);
@@ -354,6 +375,7 @@ end;
 
 function SplitLines(const Text: string): TStringArray;
 begin
+  { files from Windows end their lines with CR LF }
   Result := StringReplace(Text, #13#10, #10, [rfReplaceAll]).Split([#10]);
 end;
 
@@ -382,13 +404,16 @@ end;
 
 { ---- Keys ---- }
 
+{ the object owns the key it is given }
 constructor TSshKey.CreatePrivate(AKey: TPrivateKey; const AComment: string);
 begin
   inherited Create;
   FPrivate := AKey;
   FComment := AComment;
+  { such keys are only for key exchanges }
   if AKey.Kind = kkX25519 then
     raise ESshError.Create('X25519 keys do not sign');
+  { the public half is taken out once, as most methods need only that }
   FPublic := AKey.PublicKey;
 end;
 
@@ -408,6 +433,7 @@ begin
   inherited Destroy;
 end;
 
+{ the name of the type, as it stands in key files }
 function TSshKey.KeyType: string;
 begin
   case FPublic.Kind of
@@ -418,6 +444,7 @@ begin
   end;
 end;
 
+{ the public key as it goes over the wire, and in base64 into files }
 function TSshKey.Blob: string;
 var
   X: TRsaNumbers;
@@ -427,8 +454,10 @@ begin
     kkRSA:
       begin
         X := FPublic.RsaNumbers;
+        { first E, then N, unlike in most other formats }
         Result := Result + PutMpint(X.E) + PutMpint(X.N);
       end;
+    { the curve is named a second time, then the point }
     kkEC: Result := Result + PutString(CURVES[FPublic.Curve]) +
       PutString(FPublic.RawBytes);
   else
@@ -448,11 +477,13 @@ begin
     Result := Result + ' ' + FComment;
 end;
 
+{ the form that ssh-keygen -l shows }
 function TSshKey.Fingerprint: string;
 begin
   Result := 'SHA256:' + Unpadded64(Cryptography.Digest(Blob, hnSHA256));
 end;
 
+{ the old form: 16 bytes in hex with colons }
 function TSshKey.FingerprintMd5: string;
 var
   Hex: string;
@@ -470,6 +501,7 @@ end;
 
 function TSshKey.Bits: Integer;
 begin
+  { the size of N for RSA, that of the curve for ECDSA }
   Result := FPublic.KeySize;
   if FPublic.Kind = kkEd25519 then
     Result := 256;
@@ -480,6 +512,8 @@ begin
   Result := FPrivate <> nil;
 end;
 
+{ what the key can sign with, best first. One RSA key has three algorithms,
+  which differ only in the hash }
 function TSshKey.Algorithms: TStringArray;
 begin
   if FPublic.Kind = kkRSA then
@@ -503,11 +537,14 @@ function TSshKey.Sign(const Data, Algorithm: string): string;
 var
   R: TAsn1Reader;
 begin
+  { a blob: the name of the algorithm and the signature itself }
   if FPrivate = nil then
     raise ESshError.Create('a public key cannot sign');
   case FPublic.Kind of
     kkRSA: Result := PutString(Algorithm) + PutString(
       FPrivate.Sign(Data, RsaHash(Algorithm), rpPKCS1v15));
+    { Cryptography gives an ECDSA signature as DER; SSH wants the two numbers
+      r and s as mpints }
     kkEC:
       begin
         R := Asn1.NewReader(FPrivate.Sign(Data,
@@ -522,6 +559,7 @@ begin
   end;
 end;
 
+{ False for a wrong signature and for one that is malformed }
 function TSshKey.Verify(const Data, Signature, Algorithm: string): Boolean;
 var
   R, Inner: TSshReader;
@@ -531,9 +569,12 @@ begin
   Result := False;
   try
     R := NewSshReader(Signature);
+    { the name in the signature must be the one that was agreed on, or a
+      weaker hash could be slipped in }
     if R.ReadString <> Algorithm then
       Exit;
     Raw := R.ReadString;
+    { nothing may follow }
     if not R.AtEnd then
       Exit;
     case FPublic.Kind of
@@ -543,6 +584,7 @@ begin
           Size := (FPublic.KeySize + 7) div 8;
           if (Raw = '') or (Length(Raw) > Size) then
             Exit;
+          { RSA needs exactly the size of N }
           Raw := StringOfChar(#0, Size - Length(Raw)) + Raw;
           FPublic.Verify(Raw, Data, RsaHash(Algorithm), rpPKCS1v15);
         end;
@@ -550,6 +592,7 @@ begin
         begin
           if Algorithm <> KeyType then
             Exit;
+          { back from r and s to DER }
           Inner := NewSshReader(Raw);
           S := Asn1.EncodeUnsigned(Inner.ReadMpint);
           S := S + Asn1.EncodeUnsigned(Inner.ReadMpint);
@@ -564,6 +607,8 @@ begin
       FPublic.Verify(Raw, Data);
     end;
     Result := True;
+  { Verify raises if the signature is wrong, so this is reached only by a
+    right one }
   except
     on E: EInvalidSignature do
       Result := False;
@@ -577,6 +622,7 @@ begin
   Result := (Other <> nil) and (Blob = Other.Blob);
 end;
 
+{ the fields of a public key after its type }
 function KeyFromFields(var R: TSshReader; const Kind: string): TPublicKey;
 var
   E, N, Name: string;
@@ -586,6 +632,7 @@ begin
   case Kind of
     'ssh-rsa':
       begin
+        { E comes first }
         E := R.ReadMpint;
         N := R.ReadMpint;
         Result := Cryptography.RsaPublicKey(N, E);
@@ -595,6 +642,7 @@ begin
     for C := Low(TCurve) to High(TCurve) do
       if Kind = 'ecdsa-sha2-' + CURVES[C] then
       begin
+        { the name of the curve again, which has to agree with the type }
         Name := R.ReadString;
         if Name <> CURVES[C] then
           raise ESshError.CreateFmt('curve %s in a key of type %s',
@@ -613,11 +661,14 @@ begin
   R := NewSshReader(Blob);
   try
     Key := KeyFromFields(R, R.ReadString);
+  { numbers or points that make no key }
   except
     on E: EPyValueError do
       raise ESshError.CreateFmt('invalid key: %s', [E.Message]);
   end;
   Result := TSshKey.CreatePublic(Key);
+  { the key would differ from its blob otherwise, and with it the fingerprint
+    }
   if not R.AtEnd then
   begin
     Result.Free;
@@ -625,6 +676,8 @@ begin
   end;
 end;
 
+{ a line of a .pub file or of authorized_keys without options: type, base64,
+  comment }
 function ParsePublicLine(const Line: string): TSshKey;
 var
   F: TStringArray;
@@ -634,11 +687,13 @@ begin
   if Length(F) < 2 then
     raise ESshError.Create('a public key is a type and a key in base64');
   Result := KeyFromBlob(From64(F[1]));
+  { the type is written twice, in clear text and in the blob }
   if Result.KeyType <> F[0] then
   begin
     Result.Free;
     raise ESshError.CreateFmt('the key is not of the type %s', [F[0]]);
   end;
+  { the comment is all the rest and may have blanks }
   for I := 2 to High(F) do
   begin
     if I > 2 then
@@ -697,6 +752,8 @@ begin
     System.Delete(Result, 1, 1);
 end;
 
+{ the format of ssh-keygen: a head, the public key, then a block with the
+  secret numbers, which may be encrypted }
 function ParseOpenSsh(const Data: string): TSshKey;
 var
   R, S: TSshReader;
@@ -711,14 +768,17 @@ begin
     raise ESshError.Create('not a key file of OpenSSH');
   Cipher := R.ReadString;
   Kdf := R.ReadString;
+  { the options of the key derivation, empty without a password }
   R.ReadString;
   if R.ReadUInt32 <> 1 then
     raise ESshError.Create('a key file with more than one key');
+  { the public key, which is there again in the private part }
   R.ReadString;
   if (Cipher <> 'none') or (Kdf <> 'none') then
     raise ESshError.Create('OpenSSH key files with a password are not' +
       ' supported; "ssh-keygen -p -m PEM -f FILE" converts one');
   S := NewSshReader(R.ReadString);
+  { twice the same random number: with a wrong password the two would differ }
   if S.ReadUInt32 <> S.ReadUInt32 then
     raise ESshError.Create('the key file is damaged');
   Kind := S.ReadString;
@@ -726,6 +786,8 @@ begin
   case Kind of
     'ssh-rsa':
       begin
+        { the file has N, E, D, 1/Q mod P, P and Q; two more numbers are
+          worked out }
         X.N := S.ReadMpint;
         X.E := S.ReadMpint;
         X.D := S.ReadMpint;
@@ -740,7 +802,9 @@ begin
       end;
     'ssh-ed25519':
       begin
+        { the public half }
         S.ReadString;
+        { the seed of 32 bytes and once more the public half }
         Secret := S.ReadString;
         if Length(Secret) <> 64 then
           raise ESshError.Create('the key file is damaged');
@@ -750,8 +814,10 @@ begin
     for C := Low(TCurve) to High(TCurve) do
       if Kind = 'ecdsa-sha2-' + CURVES[C] then
       begin
+        { the name of the curve }
         S.ReadString;
         Point := S.ReadString;
+        { the secret number comes after the point }
         Key := Cryptography.EcPrivateKey(C, S.ReadMpint, Point);
         Break;
       end;
@@ -761,6 +827,7 @@ begin
   try
     Comment := S.ReadString;
     Pad := S.Rest;
+    { the padding must be the bytes 1, 2, 3 and so on }
     for I := 1 to Length(Pad) do
       if Ord(Pad[I]) <> I and $FF then
         raise ESshError.Create('the key file is damaged');
@@ -771,6 +838,7 @@ begin
   Result := TSshKey.CreatePrivate(Key, Comment);
 end;
 
+{ the same format without a password }
 function TSshKey.ToOpenSsh: string;
 var
   Inner, Check, Body, Text: string;
@@ -779,21 +847,25 @@ var
 begin
   if FPrivate = nil then
     raise ESshError.Create('a public key has no private file');
+  { the check number, twice in a row }
   Check := Cryptography.RandomBytes(4);
   Inner := Check + Check;
   case FPublic.Kind of
     kkRSA:
       begin
         X := FPrivate.RsaNumbers;
+        { here N comes before E, unlike in the blob }
         Inner := Inner + PutString(KeyType) + PutMpint(X.N) + PutMpint(X.E) +
           PutMpint(X.D) + PutMpint(X.QInv) + PutMpint(X.P) + PutMpint(X.Q);
       end;
+    { for the others the public blob starts just as the private part does }
     kkEC: Inner := Inner + Blob + PutMpint(FPrivate.RawBytes);
   else
     Inner := Inner + Blob + PutString(FPrivate.RawBytes + FPublic.RawBytes);
   end;
   Inner := Inner + PutString(FComment);
   I := 1;
+  { up to a multiple of 8, the block size without a cipher }
   while Length(Inner) mod 8 <> 0 do
   begin
     Inner := Inner + Chr(I);
@@ -803,6 +875,7 @@ begin
     PutString('') + PutUInt32(1) + PutString(Blob) + PutString(Inner));
   Text := '';
   I := 1;
+  { lines of 70 characters, as ssh-keygen writes them }
   while I <= Length(Body) do
   begin
     Text := Text + Copy(Body, I, 70) + #10;
@@ -812,6 +885,7 @@ begin
     '-----END OPENSSH PRIVATE KEY-----'#10;
 end;
 
+{ reads the format of OpenSSH and the PEM formats PKCS#1, PKCS#8 and SEC 1 }
 function ParsePrivateKey(const Text: string; const Password: string):
   TSshKey;
 const
@@ -822,6 +896,7 @@ var
   Body, S: string;
   C: Char;
 begin
+  { the format is known by its first line }
   A := Pos(FIRST, Text);
   if A > 0 then
   begin
@@ -830,6 +905,7 @@ begin
       raise ESshError.Create('the key file has no end');
     Body := Copy(Text, A + Length(FIRST), Z - A - Length(FIRST));
     S := '';
+    { base64 without the ends of the lines }
     for C in Body do
       if not (C in [#9, #10, #13, ' ']) then
         S := S + C;
@@ -839,6 +915,8 @@ begin
     Result := TSshKey.CreatePrivate(
       Cryptography.LoadPemPrivateKey(Text, Password));
   except
+    { Cryptography raises a TypeError if a password is missing, or if there is
+      one that is not needed }
     on E: EPyTypeError do
       if Password = '' then
         raise EPasswordRequired.Create('Private key file is encrypted')
@@ -859,6 +937,7 @@ begin
   Result := ParsePrivateKey(ReadWholeFile(FileName), Password);
 end;
 
+{ the kinds of ssh-keygen -t; Bits = 0 stands for the usual size }
 function GenerateSshKey(const Kind: string; Bits: Integer;
   const Comment: string): TSshKey;
 begin
@@ -891,6 +970,8 @@ end;
 
 { ---- known_hosts ---- }
 
+{ the name of a host in known_hosts; the port is written only if it is not 22
+  }
 function HostKeyName(const Host: string; Port: Integer): string;
 begin
   Result := LowerCase(Host);
@@ -898,11 +979,14 @@ begin
     Result := Format('[%s]:%d', [Result, Port]);
 end;
 
+{ the name as ssh-keygen -H writes it, so that the file does not tell which
+  hosts the user knows: |1|salt|HMAC-SHA1(salt, name) }
 function HashHost(const Host: string; const Salt: string): string;
 var
   UseSalt: string;
 begin
   UseSalt := Salt;
+  { a new random salt if none is given }
   if UseSalt = '' then
     UseSalt := Cryptography.RandomBytes(20);
   Result := '|1|' + To64(UseSalt) + '|' +
@@ -920,22 +1004,28 @@ function Matches(const Pattern, Name: string): Boolean;
 var
   P, N, Star, Mark: Integer;
 begin
+  { P and N are the places in the pattern and the name. Star is the place of
+    the last *, and Mark where the text that it swallows ends }
   P := 1;
   N := 1;
   Star := 0;
   Mark := 0;
   while N <= Length(Name) do
+    { at first the star stands for nothing }
     if (P <= Length(Pattern)) and (Pattern[P] = '*') then
     begin
       Star := P;
       Mark := N;
       Inc(P);
     end
+    { Name[N] in the set as well: the same character, or any one for ? }
     else if (P <= Length(Pattern)) and (Pattern[P] in [Name[N], '?']) then
     begin
       Inc(P);
       Inc(N);
     end
+    { it does not fit: let the last star swallow one character more and try
+      again from there }
     else if Star > 0 then
     begin
       Inc(Mark);
@@ -944,19 +1034,24 @@ begin
     end
     else
       Exit(False);
+  { stars left over at the end stand for nothing }
   while (P <= Length(Pattern)) and (Pattern[P] = '*') do
     Inc(P);
   Result := P > Length(Pattern);
 end;
 
+{ whether a list of names from known_hosts fits the host }
 function NamesMatch(const Names, Host: string): Boolean;
 var
   Parts: TStringArray;
   Item: string;
 begin
   Result := False;
+  { a hashed name cannot be read; the host is hashed with the same salt and
+    compared }
   if Copy(Names, 1, 3) = '|1|' then
   begin
+    { '', '1', the salt and the hash }
     Parts := Names.Split(['|']);
     if Length(Parts) <> 4 then
       Exit;
@@ -967,7 +1062,9 @@ begin
         Exit(False);
     end;
   end;
+  { names and patterns separated by commas }
   for Item in LowerCase(Names).Split([',']) do
+    { a pattern with ! rules a host out, whatever else fits }
     if (Item <> '') and (Item[1] = '!') then
     begin
       if Matches(Copy(Item, 2, Length(Item)), Host) then
@@ -1004,6 +1101,8 @@ begin
   FEntries[High(FEntries)] := Entry;
 end;
 
+{ every line is kept as it is, so that Save writes comments and unknown lines
+  back }
 procedure THostKeys.LoadText(const Text: string);
 var
   Lines, F: TStringArray;
@@ -1015,19 +1114,23 @@ begin
   for I := 0 to High(Lines) do
   begin
     Line := Lines[I];
+    { the text ends with a line feed: no line follows it }
     if (I = High(Lines)) and (Line = '') then
       Break;
     Entry := THostKeyEntry.Create;
     Entry.Line := Line;
     F := Fields(Line);
+    { names, type and key at least; # starts a comment }
     if (Length(F) >= 3) and (F[0][1] <> '#') then
     begin
       At := 0;
+      { @revoked or @cert-authority; At is where the names are then }
       if F[0][1] = '@' then
       begin
         Entry.Marker := F[0];
         At := 1;
       end;
+      { certificates are not supported }
       if (Length(F) >= At + 3) and (Entry.Marker <> '@cert-authority') then
         try
           Entry.Key := ParsePublicLine(F[At + 1] + ' ' + F[At + 2]);
@@ -1083,6 +1186,7 @@ begin
   Append(Entry);
 end;
 
+{ what the lists know about this key of a host }
 function THostKeys.Check(const Host: string; Key: TSshKey): THostKeyState;
 var
   I: Integer;
@@ -1090,10 +1194,14 @@ var
 begin
   Result := hkUnknown;
   Name := LowerCase(Host);
+  { all lines are looked at, as a host can have several keys and a later line
+    can revoke one }
   for I := 0 to High(FEntries) do
   begin
+    { lines without a key are comments or of a kind that is not known }
     if (FEntries[I].Key = nil) or not NamesMatch(FEntries[I].Names, Name) then
       Continue;
+    { a revoked key is out, even if another line has it as good }
     if FEntries[I].Marker = '@revoked' then
     begin
       if FEntries[I].Key.SameAs(Key) then
@@ -1101,12 +1209,16 @@ begin
     end
     else if FEntries[I].Key.SameAs(Key) then
       Result := hkGood
+    { a different key only matters if its type is the same; otherwise the host
+      just has one more key }
     else if (Result = hkUnknown) and
       (FEntries[I].Key.KeyType = Key.KeyType) then
       Result := hkChanged;
   end;
 end;
 
+{ the types of the keys known for a host, for the client to ask for one of
+  them }
 function THostKeys.KeyTypes(const Host: string): TStringArray;
 var
   I: Integer;
@@ -1121,6 +1233,7 @@ begin
     end;
 end;
 
+{ without comments and lines that could not be read }
 function THostKeys.Count: Integer;
 var
   I: Integer;

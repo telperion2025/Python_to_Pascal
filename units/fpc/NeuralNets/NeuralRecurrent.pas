@@ -69,6 +69,7 @@ constructor TRecurrent.Create(AKind: TRecurrentKind; AInputs, AHidden,
   ALayers: Integer; ABidirectional: Boolean; ADropout: Double;
   ARelu: Boolean);
 const
+  { how many blocks of weights each kind has: plain, LSTM, GRU }
   cGates: array[TRecurrentKind] of Integer = (1, 4, 3);
 var
   Layer, D, N, K, Wide: Integer;
@@ -87,14 +88,19 @@ begin
   FDropout := ADropout;
   FRelu := ARelu;
   SetLength(FWeights, FLayers * FDirections);
+  { all gates lie in one matrix, one below the other }
   Wide := cGates[FKind] * FHidden;
   for Layer := 0 to FLayers - 1 do
     for D := 0 to FDirections - 1 do
     begin
+      { the number counts the layers, and within them the directions }
       N := Layer * FDirections + D;
       Tail := '_l' + IntToStr(Layer);
       if D = 1 then
+        { the names of PyTorch, so that its weights can be loaded }
         Tail := Tail + '_reverse';
+      { the first layer sees the inputs, later ones the layer below, from both
+        directions }
       if Layer = 0 then
         FWeights[N][0] := NewParameter('weight_ih' + Tail, [Wide, FInputs])
       else
@@ -104,6 +110,7 @@ begin
       FWeights[N][2] := NewParameter('bias_ih' + Tail, [Wide]);
       FWeights[N][3] := NewParameter('bias_hh' + Tail, [Wide]);
       for K := 0 to 3 do
+        { the distribution of PyTorch }
         NeuralLayers.InitUniform(FWeights[N][K], -1.0 / Sqrt(FHidden),
           1.0 / Sqrt(FHidden));
     end;
@@ -118,6 +125,7 @@ var
 
   function Part(From: TTensor; Index: Integer): TTensor;
   begin
+    { the block of one gate }
     Result := G.Slice(From, 1, Index * FHidden, FHidden);
   end;
 
@@ -129,10 +137,12 @@ begin
   SetLength(Seen, Steps);
   for Step := 0 to Steps - 1 do
   begin
+    { the reversed network starts with the last step }
     T := Step;
     if Backward then
       T := Steps - 1 - Step;
     Now := G.Squeeze(G.Slice(All, 1, T, 1), 1);
+    { what the last step hands on }
     Past := G.Linear(H, FWeights[Cell][1], FWeights[Cell][3]);
     case FKind of
       rkRnn:
@@ -145,20 +155,26 @@ begin
           { input, forget, cell, output }
           Now := G.Add(Now, Past);
           Gates := G.Sigmoid(Now);
+          { forget a part of the memory and add a part of the new content }
           C := G.Add(G.Mul(Part(Gates, 1), C), G.Mul(Part(Gates, 0),
             G.Tanh(Part(Now, 2))));
+          { show a part of the memory }
           H := G.Mul(Part(Gates, 3), G.Tanh(C));
         end;
       rkGru:
         begin
           { reset, update, new }
           Gates := G.Sigmoid(G.Add(Now, Past));
+          { the reset gate decides how much of the past goes into the new
+            content }
           Fresh := G.Tanh(G.Add(Part(Now, 2), G.Mul(Part(Gates, 0),
             Part(Past, 2))));
           Keep := Part(Gates, 1);
+          { Keep * H + (1 - Keep) * Fresh }
           H := G.Add(Fresh, G.Mul(Keep, G.Sub(H, Fresh)));
         end;
     end;
+    { stored at the place of the step, also when it runs backwards }
     Seen[T] := H;
   end;
   Result := G.Stack(Seen, 1);
@@ -180,6 +196,7 @@ begin
   SetLength(Next.Hidden, Length(FWeights));
   if FKind = rkLstm then
     SetLength(Next.Cell, Length(FWeights));
+  { either no state at all, or one for each cell }
   if (Held.Hidden <> nil) and (Length(Held.Hidden) <> Length(FWeights)) or
     (Held.Hidden <> nil) and (FKind = rkLstm) and (Length(Held.Cell) <>
     Length(FWeights)) then
@@ -188,6 +205,7 @@ begin
   Result := X;
   for Layer := 0 to FLayers - 1 do
   begin
+    { dropout lies between the layers, not after the last one }
     if Layer > 0 then
       Result := G.Dropout(Result, FDropout);
     for D := 0 to FDirections - 1 do
@@ -202,6 +220,7 @@ begin
       end
       else
       begin
+        { without a given state it starts with zeros }
         H := G.Zeros([X.Shape[0], FHidden]);
         if FKind = rkLstm then
           C := G.Zeros([X.Shape[0], FHidden]);
@@ -212,10 +231,12 @@ begin
         Next.Cell[N] := C;
     end;
     if FDirections = 2 then
+      { both directions side by side }
       Result := G.Concat(Both, 2)
     else
       Result := Both[0];
   end;
+  { the caller gets the state after the last step, to go on from there }
   Held := Next;
 end;
 

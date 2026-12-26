@@ -100,6 +100,7 @@ type
   end;
 
   TCustomFinder = class(TInterfacedObject, IMetaPathFinder)
+    { the one module that this finder knows }
     Name: string;
     Loader: ILoader;
     function FindSpec(const Fullname: string; const Path: ISearchPath;
@@ -108,6 +109,7 @@ type
   end;
 
   TEntryFinder = class(TInterfacedObject, IPathEntryFinder)
+    { one entry of sys.path }
     Path: string;
     function FindSpec(const Fullname: string; const Target: IModule):
       IModuleSpec;
@@ -124,7 +126,9 @@ type
   end;
 
 var
+  { the files of the memory loader, with their texts }
   MemNames, MemTexts: TStringArray;
+  { the variables of the steps, by name }
   VarNames: TStringArray;
   VarValues: array of IUnknown;
   Listener: TListener;
@@ -158,6 +162,7 @@ var
   M: IModule;
   I: Integer;
 begin
+  { str() of a value, for print }
   case V.Kind of
     mvStr:
       Result := V.Str;
@@ -176,6 +181,7 @@ begin
       end;
     mvObject:
       begin
+        { the only objects that a step prints are modules }
         Supports(V.Obj, IModule, M);
         Result := M.Repr;
       end;
@@ -190,6 +196,7 @@ var
   P: Integer;
 begin
   P := Pos(Sep, S);
+  { without a separator the whole text is taken }
   if P = 0 then
     P := Length(S) + 1;
   Result := Trim(Copy(S, 1, P - 1));
@@ -198,6 +205,7 @@ end;
 
 function Unquote(const S: string): string;
 begin
+  { only the first and the last character go }
   Result := Copy(S, 2, Length(S) - 2);
 end;
 
@@ -206,6 +214,7 @@ var
   Sub: IModule;
   L: TStringArray;
 begin
+  { the few kinds of values that the test programs use }
   if S = 'None' then
     Exit(ModuleNone);
   if S = 'True' then
@@ -216,12 +225,14 @@ begin
     Exit(ModuleInt(StrToInt(S)));
   if S[1] = '[' then
   begin
+    { cut off the brackets the same way }
     S := Unquote(S);
     L := nil;
     while S <> '' do
       Insert(Unquote(Cut(S, ',')), L, Length(L));
     Exit(ModuleList(L));
   end;
+  { a name, and then attributes of it }
   Result := M.GetAttr(Cut(S, '.'));
   while S <> '' do
   begin
@@ -236,11 +247,13 @@ var
   L: TStringArray;
   I: Integer;
 begin
+  { the module can tell what a star stands for }
   if Source.TryGetAttr('__all__', V) then
     L := V.List
   else
     L := Source.Names;
   for I := 0 to High(L) do
+    { otherwise names that begin with an underscore stay out }
     if (V.Kind = mvList) or (L[I][1] <> '_') then
       M.SetAttr(L[I], Source.GetAttr(L[I]));
 end;
@@ -253,11 +266,13 @@ var
   Source: IModule;
   V: TModuleValue;
 begin
+  { an empty line or a comment }
   if (S = '') or (S[1] = '#') then
     Exit;
   if Copy(S, 1, 7) = 'import ' then
   begin
     Delete(S, 1, 7);
+    { one round for each module of the line }
     while S <> '' do
     begin
       Item := Cut(S, ',');
@@ -265,12 +280,14 @@ begin
       Source := ImportName(Name, M, nil, 0);
       Alias := Name;
       V := ModuleObj(Source);
+      { without "as" the first part of the name is bound }
       Alias := Cut(Name, '.');
       if Item <> '' then
       begin
         Alias := Item;
         while Name <> '' do
         begin
+          { with "as" it is the last part, so go down to it }
           V := ImportFrom(Source, Cut(Name, '.'));
           Supports(V.Obj, IModule, Source);
         end;
@@ -283,6 +300,7 @@ begin
     Delete(S, 1, 5);
     Name := Cut(S, ' import ');
     Level := 0;
+    { each dot goes up one package }
     while (Name <> '') and (Name[1] = '.') do
     begin
       Delete(Name, 1, 1);
@@ -309,6 +327,7 @@ begin
   else if Copy(S, 1, 4) = 'del ' then
   begin
     Delete(S, 1, 4);
+    { an entry of the table, not a name }
     if Copy(S, 1, 13) = 'sys.modules[''' then
       SysModules.Pop(Copy(S, 14, Length(S) - 15))
     else
@@ -318,6 +337,7 @@ begin
   begin
     Delete(S, 1, 6);
     Name := Cut(S, '(');
+    { cut off the closing parenthesis }
     S := Copy(S, 1, Length(S) - 1);
     if Name = 'ValueError' then
       raise EPyValueError.Create(Unquote(S));
@@ -330,6 +350,7 @@ begin
   else
   begin
     Name := Cut(S, '=');
+    { None in the table stops an import of this name }
     if Copy(Name, 1, 13) = 'sys.modules[''' then
       SysModules.SetItem(Copy(Name, 14, Length(Name) - 15), nil)
     else
@@ -346,6 +367,7 @@ begin
   I := 0;
   while I <= High(Lines) do
   begin
+    { only this one form of try is known }
     if Copy(Lines[I], 1, 5) = 'try: ' then
     begin
       try
@@ -365,14 +387,17 @@ end;
 { marshal.dumps() is 'c' and the source }
 function Compile(const Source: TByteArray; const Filename: string): ICode;
 begin
+  { the form stands for real bytecode, which is not made here }
   Result := TPyCode.Create(Filename, Source, Bytes('c' + Raw(Source)));
 end;
 
 procedure Execute(const Code: ICode; const Module: IModule);
 begin
   if Code.Source <> nil then
+    { a module from source, else one from a .pyc file }
     RunCode(DecodeSource(Code.Source), Module)
   else
+    { the source stands after the c }
     RunCode(Copy(Raw(Code.Marshalled), 2, MaxInt), Module);
 end;
 
@@ -412,6 +437,7 @@ procedure TSwapLoader.ExecModule(const Module: IModule);
 var
   Other: IModule;
 begin
+  { a module may put another one in its own place }
   Other := TModule.Create('swapped');
   Other.SetAttr('X', ModuleStr('other'));
   SysModules.SetItem(Module.Name, Other);
@@ -419,6 +445,7 @@ end;
 
 procedure TLossLoader.ExecModule(const Module: IModule);
 begin
+  { this one takes itself out of the table }
   SysModules.Pop(Module.Name);
 end;
 
@@ -450,6 +477,7 @@ end;
 function TOldBoomLoader.LoadModule(const Fullname: string): IModule;
 begin
   if not SysModules.TryGet(Fullname, Result) then
+    { leaves a broken module in the table, as old loaders did }
     SysModules.SetItem(Fullname, TModule.Create(Fullname));
   raise EPyValueError.Create('old boom');
 end;
@@ -468,6 +496,7 @@ var
 begin
   Base := 'mem/' + StringReplace(Fullname, '.', '/', [rfReplaceAll]);
   Result := Base + '.py';
+  { the file of a module, or else of a package }
   if MemIndex(Result) >= 0 then
     Exit;
   Result := Base + '/__init__.py';
@@ -484,6 +513,7 @@ end;
 
 function TMemoryLoader.EqualTo(const Other: ILoader): Boolean;
 begin
+  { only the same object is equal }
   Result := Pointer(Other) = Pointer(ILoader(Self));
 end;
 
@@ -497,6 +527,7 @@ begin
   if ExtractFileExt(APath) <> '.pyc' then
     Exit(inherited GetData(APath));
   Result := MagicNumber;
+  { the magic number and zeros: a time stamp but no real size }
   SetLength(Result, 24);
 end;
 
@@ -504,6 +535,7 @@ function TCustomFinder.FindSpec(const Fullname: string;
   const Path: ISearchPath; const Target: IModule): IModuleSpec;
 begin
   if Fullname <> Name then
+    { a spec without a loader, for the error message of it }
     Result := nil
   else if Loader = nil then
     Result := TModuleSpec.Create(Fullname, nil)
@@ -521,6 +553,7 @@ var
   Loader: ILoader;
 begin
   if Path = 'mem:bad' then
+    { a finder that breaks the rules }
     Exit(TModuleSpec.Create(Fullname, nil));
   Loader := TMemoryLoader.Create('', '');
   try
@@ -564,6 +597,7 @@ begin
     if DirectoryExists(Dir + '/' + L[I]) then
       RemoveTree(Dir + '/' + L[I])
     else
+      { a folder must be empty before it can go }
       OsRemove(Dir + '/' + L[I]);
   OsRmdir(Dir);
 end;
@@ -589,6 +623,7 @@ end;
 function GetVar(const Name: string): IUnknown;
 var
   I: Integer;
+{ a variable that exists gets the new value }
 begin
   Result := nil;
   for I := 0 to High(VarNames) do
@@ -613,6 +648,7 @@ function Mod_(const Name: string): IModule;
 begin
   if Supports(GetVar(Name), IModule, Result) then
     Exit;
+  { no variable, so it is a name in sys.modules }
   if not SysModules.TryGet(Name, Result) then
     raise EPyKeyError.Create(PythonReprStr(Name));
 end;
@@ -667,6 +703,7 @@ begin
     Result := Result + 'None';
   Result := Result + ' parent=' + PythonReprStr(S.Parent) +
     ' has_location=' + KitBool(S.HasLocation);
+  { the flag is printed as a number, as in the goldens }
   Result := StringReplace(Result, '=False', '=0', []);
   Result := StringReplace(Result, 'has_location=True', 'has_location=1', []);
 end;
@@ -677,6 +714,7 @@ var
   Full: string;
 begin
   Full := Temp + '/' + Path;
+  { make the folders on the way too }
   ForceDirectories(ExtractFileDir(Full));
   F := TFileStream.Create(Full, fmCreate);
   if Data <> '' then
@@ -701,6 +739,7 @@ var
 begin
   Result := '';
   for I := 0 to 3 do
+    { the low byte first }
     Result := Result + Chr((V shr (8 * I)) and $FF);
 end;
 
@@ -716,12 +755,14 @@ end;
 function PycData(const A: TStringArray): RawByteString;
 begin
   Result := Raw(MagicNumber) + LE32(StrToInt(A[2]));
+  { bit 0 tells that a hash follows, else time and size }
   if (A[2] = '1') or (A[2] = '3') then
     Result := Result + Raw(SourceHash(Bytes(KitArg(A, 3, '0'))))
   else
     Result := Result + LE32(StrToInt64(KitArg(A, 3, '0'))) +
       LE32(StrToInt64(KitArg(A, 4, '0')));
   if KitArg(A, 5) <> '' then
+    { broken bytecode, for the errors }
     Result := Result + A[5]
   else
     Result := Result + 'c' + A[1];
@@ -751,6 +792,7 @@ var
   Found: TStringList;
 begin
   Found := TStringList.Create;
+  { the same order on every system }
   Found.UseLocale := False;
   Found.CaseSensitive := True;
   Walk(Dir, Found);
@@ -770,6 +812,7 @@ begin
     'tag': SysCacheTag := Value;
     'stdlib': SysStdlibDir := Value;
     'check': CheckHashBasedPycs := Value;
+    { no finders, for the warning about it }
     'nofinders': SysMetaPath := nil;
     'nohooks': SysPathHooks := nil;
     'memhook': Insert(TMemoryHook.Create as IPathHook, SysPathHooks, 0);
@@ -791,11 +834,13 @@ end;
 
 procedure CloseAll;
 begin
+  { give up all objects before the import system starts again }
   VarNames := nil;
   VarValues := nil;
   FinalizeModules;
   SysPathImporterCache.Clear;
   ResetImportSystem;
+  { a folder that is in use cannot be removed on Windows }
   OsChdir(ExtractFileDir(Temp));
   if DirectoryExists(Temp) then
     RemoveTree(Temp);
@@ -804,6 +849,7 @@ begin
   SetVar('builtin', BuiltinImporter as ILoader);
   SetVar('frozen', FrozenImporter as ILoader);
   SetVar('none', nil);
+  { back to the settings that each test begins with }
   SysPath := nil;
   SysDontWriteBytecode := True;
   SysPycachePrefix := '';
@@ -832,6 +878,7 @@ begin
     'NoneLoader': Result := TNoneLoader.Create;
     'SwapLoader': Result := TSwapLoader.Create;
     'LossLoader': Result := TLossLoader.Create;
+    { any other name gives no loader }
     'BareLoader': Result := TBareLoader.Create;
     'OldLoader': Result := TOldLoader.Create;
     'OldBoomLoader': Result := TOldBoomLoader.Create;
@@ -898,6 +945,7 @@ begin
   Locs := KitArg(A, 4, '-');
   if Length(A) = 3 then
     Exit(SpecFromFileLocation(A[1], A[2]));
+  { the minus sign stands for no fourth argument }
   if Locs = '-' then
     Exit(SpecFromFileLocation(A[1], A[2], VarLoader(A[3])));
   if Locs = '' then
@@ -930,6 +978,7 @@ begin
   L := SysModules.Names;
   for I := 0 to High(L) do
   begin
+    { sys is always there, so it is left out }
     if L[I] = 'sys' then
       Continue;
     if Result <> '' then
@@ -967,6 +1016,7 @@ var
 begin
   M := TModule.Create(A[0]);
   M.DelAttr('__spec__');
+  { now it is a module as an old extension makes it }
   M.DelAttr('__loader__');
   FixUpModule(M, A[0], A[1], KitArg(A, 2));
   Result := Attrs(M);
@@ -1001,11 +1051,13 @@ begin
     '': CloseAll;
     'file':
       if KitArg(A, 2) = 'latin-1' then
+        { one byte that is no UTF-8 }
         WriteTempFile(A[0], StringReplace(A[1], 'é', #$E9, [rfReplaceAll]))
       else
         WriteTempFile(A[0], KitArg(A, 1));
     'pyc': WriteTempFile(A[0], PycData(A));
     'pycinfo':
+      { the 12 bytes after the magic number }
       Result := HexOf(Copy(ReadBytes(Temp + '/' + A[0], 16), 5, 12));
     'mtime': OsUtime(Temp + '/' + A[0], StrToInt(A[1]), StrToInt(A[1]));
     'rm':
@@ -1118,6 +1170,7 @@ var
 begin
   Result := S;
   {$IFDEF WINDOWS}
+  { a backslash is doubled inside a repr() }
   Result := StringReplace(Result, '\\', '/', [rfReplaceAll]);
   Result := StringReplace(Result, '\', '/', [rfReplaceAll]);
   { Wine has other words than Windows }
@@ -1132,6 +1185,7 @@ begin
   Result := StringReplace(Result, Copy(Temp, 3, MaxInt), '<T>',
     [rfReplaceAll]);
   {$ENDIF}
+  { addresses differ in each run, so only 0x stays }
   I := Pos('0x', Result);
   while I > 0 do
   begin
@@ -1184,12 +1238,14 @@ begin
   Wrote := False;
   for I := 0 to High(Steps) do
   begin
+    { a step without a command is the title of the next ones }
     if Steps[I].C = '' then
     begin
       Title := Steps[I].R;
       Continue;
     end;
     {$IFDEF WINDOWS}
+    { these depend on things that Windows does not have }
     if Pos('(Unix)', Title) > 0 then
       Continue;
     {$ENDIF}
@@ -1209,9 +1265,11 @@ end;
 procedure StartImportKit;
 begin
   Temp := StringReplace(Mkdtemp, '\', '/', [rfReplaceAll]);
+  { a list of all warnings, in the order of the output }
   Listener := TListener.Create;
   SimpleFilter(waAlways);
   DefaultWarnings.OnShowWarning := @Listener.Show;
+  { the same suffix on all systems, as the goldens have it }
   ExtensionSuffixes := ['.so'];
   ImportCompile := @Compile;
   ImportExec := @Execute;
@@ -1221,6 +1279,7 @@ begin
   AddBuiltinModule('sys', nil);
   AddBuiltinModule('errno', @FillErrno);
   AddBuiltinModule('gc', nil);
+  { the frozen modules of CPython that its own tests use }
   AddFrozenModule('__hello__', 'initialized = True', False, '__hello__');
   AddFrozenModule('__hello_alias__', 'initialized = True', False,
     '__hello__');
@@ -1228,6 +1287,7 @@ begin
     'print(''Hello world!'')', False, '');
   AddFrozenModule('__phello__', 'initialized = True', True, '__phello__');
   AddFrozenModule('__phello__.__init__', 'initialized = True', False,
+    { the mark tells that the file is the __init__ of a package }
     '<__phello__');
   AddFrozenModule('__phello__.spam', 'initialized = True', False,
     '__phello__.spam');
@@ -1237,6 +1297,7 @@ begin
     '__hello__');
   AddFrozenModule('__phello_alias__.spam', 'initialized = True', False,
     '__hello__');
+  { start from the same state as after each test }
   CloseAll;
 end;
 

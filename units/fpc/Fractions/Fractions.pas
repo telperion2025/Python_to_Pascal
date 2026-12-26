@@ -66,16 +66,19 @@ procedure NormalizeFraction(var F: TFraction);
 var
   G, Q, R: TBigNum;
 begin
+  { the sign belongs to the top }
   if BigSign(F.Den) < 0 then
   begin
     F.Num := BigNeg(F.Num);
     F.Den := BigNeg(F.Den);
   end;
+  { zero has only one form }
   if BigIsZero(F.Num) then
   begin
     F.Den := BigFromInt64(1);
     Exit;
   end;
+  { divide both by the largest number that fits into them }
   G := BigGCD(F.Num, F.Den);
   if not BigEqual(G, BigFromInt64(1)) then
   begin
@@ -116,8 +119,10 @@ var
   Shift: Integer;
   Num, Den: TBigNum;
 begin
+  { the bits of the number, not its value }
   Move(V, Bits, SizeOf(Bits));
   ExpField := Integer((Bits shr 52) and $7FF);
+  { a value that is no number }
   if ExpField = $7FF then
   begin
     if (Bits and UInt64($FFFFFFFFFFFFF)) <> 0 then
@@ -126,6 +131,7 @@ begin
     raise EFractionError.Create(
       'cannot convert Infinity to integer ratio');
   end;
+  { a number close to zero, without the hidden bit }
   if ExpField = 0 then
   begin
     Mant := Bits and UInt64($FFFFFFFFFFFFF);
@@ -133,13 +139,16 @@ begin
   end
   else
   begin
+    { all others have a first bit that is not stored }
     Mant := (Bits and UInt64($FFFFFFFFFFFFF)) or
       (UInt64(1) shl 52);
     Shift := ExpField - 1023 - 52;
   end;
   Num := BigFromUInt64(Mant);
+  { the bit for the sign }
   if (Bits shr 63) <> 0 then
     Num := BigNeg(Num);
+  { a power of two on top or below, so nothing is lost }
   if Shift >= 0 then
   begin
     Num := BigShl(Num, UInt32(Shift));
@@ -190,12 +199,14 @@ var
 begin
   T := S;
   { trim spaces }
+  { only blanks here, not all white space }
   while (Length(T) > 0) and (T[1] = ' ') do
     Delete(T, 1, 1);
   while (Length(T) > 0) and (T[Length(T)] = ' ') do
     Delete(T, Length(T), 1);
   if T = '' then
     BadLiteral;
+  { two whole numbers with a slash }
   SlashPos := Pos('/', T);
   if SlashPos > 0 then
   begin
@@ -206,6 +217,7 @@ begin
   end;
   Body := T;
   Neg := False;
+  { the sign goes away, and comes back at the end }
   if (Length(Body) > 0) and
       ((Body[1] = '-') or (Body[1] = '+')) then
   begin
@@ -216,6 +228,7 @@ begin
   EPos := 0;
   for I := 1 to Length(Body) do
     if (Body[I] = 'e') or (Body[I] = 'E') then
+      { the last one, but there should be only one }
       EPos := I;
   ExpVal := 0;
   if EPos > 0 then
@@ -227,11 +240,13 @@ begin
       on Exception do
         BadLiteral;
     end;
+    { what stands in front of the exponent }
     Body := Copy(Body, 1, EPos - 1);
   end;
   DotPos := Pos('.', Body);
   if DotPos > 0 then
   begin
+    { one of the two parts may be empty }
     IntPart := Copy(Body, 1, DotPos - 1);
     FracPart := Copy(Body, DotPos + 1, Length(Body));
   end
@@ -240,6 +255,7 @@ begin
     IntPart := Body;
     FracPart := '';
   end;
+  { an underscore only between two digits }
   if ((Length(IntPart) > 0) and
         ((IntPart[1] = '_') or (IntPart[Length(IntPart)] = '_'))) or
       ((Length(FracPart) > 0) and
@@ -255,8 +271,10 @@ begin
   { underscore placement in the original digit runs is revalidated
     loosely: BigFromString alone would reject bad forms, but the
     decimal form is rebuilt from Digits here }
+  { each digit after the point makes the exponent smaller }
   Scale := ExpVal - Length(FracPart);
   NumMag := BigFromString(Digits);
+  { whole numbers are multiplied, all others get a power of ten below }
   if Scale >= 0 then
   begin
     if Scale > 0 then
@@ -308,6 +326,7 @@ begin
   D := F.Den;
   BN := BigBitLength(N);
   BD := BigBitLength(D);
+  { cut off the same number of bits, but keep 60 of the smaller one }
   if BN < BD then
     ShiftBoth := BN
   else
@@ -318,6 +337,7 @@ begin
     N := BigShr(N, UInt32(ShiftBoth));
     D := BigShr(D, UInt32(ShiftBoth));
   end;
+  { large enough for a good result, small enough for a Double }
   Result := BigToDouble(N) / BigToDouble(D);
 end;
 
@@ -325,6 +345,7 @@ end;
 
 function FractionAdd(const A, B: TFraction): TFraction;
 begin
+  { a common bottom, then the shortest form }
   Result := MakeFraction(
     BigAdd(BigMul(A.Num, B.Den), BigMul(B.Num, A.Den)),
     BigMul(A.Den, B.Den));
@@ -345,6 +366,7 @@ end;
 
 function FractionDiv(const A, B: TFraction): TFraction;
 begin
+  { this would divide by zero }
   if BigIsZero(B.Num) then
     raise EFractionError.Create('Fraction(1, 0)');
   Result := MakeFraction(BigMul(A.Num, B.Den),
@@ -365,6 +387,7 @@ end;
 
 function FractionCompare(const A, B: TFraction): Integer;
 begin
+  { the bottoms are positive, so the order stays the same }
   Result := BigCompare(BigMul(A.Num, B.Den), BigMul(B.Num, A.Den));
 end;
 
@@ -384,12 +407,14 @@ begin
   if MaxDenominator < 1 then
     raise EFractionError.Create(
       'max_denominator should be at least 1');
+  { it is small enough already }
   if BigCompare(F.Den, BigFromInt64(MaxDenominator)) <= 0 then
   begin
     Result := F;
     Exit;
   end;
   MaxD := BigFromInt64(MaxDenominator);
+  { the last two steps of the continued fraction }
   P0 := BigFromInt64(0);
   Q0 := BigFromInt64(1);
   P1 := BigFromInt64(1);
@@ -398,10 +423,13 @@ begin
   D := F.Den;
   while True do
   begin
+    { the next number of the continued fraction }
     BigFloorDivMod(N, D, ANum, R);
     Q2 := BigAdd(Q0, BigMul(ANum, Q1));
+    { the bottom would become too large }
     if BigCompare(Q2, MaxD) > 0 then
       Break;
+    { one step on: the new ones take the place of the old ones }
     Tmp := P1;
     P1 := BigAdd(P0, BigMul(ANum, P1));
     P0 := Tmp;

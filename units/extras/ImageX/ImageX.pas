@@ -95,6 +95,7 @@ begin
   Result := S;
   for I := 1 to Length(Result) do
     if (Result[I] >= 'A') and (Result[I] <= 'Z') then
+      { only A to Z are changed, so UTF-8 bytes stay as they are }
       Result[I] := Chr(Ord(Result[I]) + 32);
 end;
 
@@ -124,6 +125,7 @@ end;
 
 function ModeBands(const Mode: string): Integer;
 begin
+  { one gray value, three colours, or three colours and opacity }
   if Mode = 'L' then
     Result := 1
   else if Mode = 'RGB' then
@@ -147,15 +149,18 @@ end;
 
 function TImage.To16(V: Integer): Word;
 begin
+  { values outside 0 to 255 are taken as the nearest limit }
   if V < 0 then
     V := 0;
   if V > 255 then
     V := 255;
+  { 257 is 65535 / 255, so 0 stays 0 and 255 becomes the full 65535 }
   Result := Word(V * 257);
 end;
 
 function TImage.To8(V: Word): Integer;
 begin
+  { back to 8 bits, rounded; a value from To16 comes back unchanged }
   Result := (Integer(V) * 255 + 32767) div 65535;
 end;
 
@@ -172,6 +177,7 @@ end;
 constructor TImage.CreateEmpty;
 begin
   inherited Create;
+  { the picture is kept with 16 bits for each part, whatever the mode is }
   FImg := TFPMemoryImage.Create(0, 0);
   FMode := 'RGB';
   FFormat := '';
@@ -206,6 +212,7 @@ end;
 function TImage.NormIndex(Coord, Limit: Integer): Integer;
 begin
   Result := Coord;
+  { negative places count from the right or lower edge, as in Python }
   if Result < 0 then
     Result := Result + Limit;
 end;
@@ -220,10 +227,12 @@ function TImage.PixelValsAt(X, Y: Integer): TInt64Array;
 var
   C: TFPColor;
 begin
+  { the part of the colour that belongs to the mode }
   C := TFPMemoryImage(FImg).Colors[X, Y];
   Result := nil;
   SetLength(Result, Bands);
   if FMode = 'L' then
+    { gray has the same value in all three colours, so red will do }
     Result[0] := To8(C.Red)
   else if FMode = 'RGB' then
   begin
@@ -258,6 +267,7 @@ var
 begin
   if FMode = 'L' then
   begin
+    { gray is written to all three colours, fully opaque }
     C.Red := To16(Integer(Vals[0]));
     C.Green := C.Red;
     C.Blue := C.Red;
@@ -287,21 +297,25 @@ var
   Full: array of Int64;
   I: Integer;
 begin
+  { negative places first, then the check }
   NX := NormIndex(X, Width);
   NY := NormIndex(Y, Height);
   CheckXY(NX, NY);
   if FMode = 'L' then
   begin
+    { a gray picture takes one value }
     if Length(Vals) > 1 then
       raise EImageError.Create(
         'color must be int or single-element tuple');
   end
   else
   begin
+    { one value or one for each band }
     if (Length(Vals) <> 1) and (Length(Vals) <> Bands) then
       raise EImageError.Create(
         'color must be int, or tuple of one, three or four elements');
   end;
+  { parts that are not given are 0 }
   SetLength(Full, Bands);
   for I := 0 to Bands - 1 do
     Full[I] := 0;
@@ -320,6 +334,7 @@ var
   Full: array of Int64;
   I: Integer;
 begin
+  { checks before the object is made }
   CheckMode(Mode);
   if (W <= 0) or (H <= 0) then
     raise EImageError.Create(
@@ -327,6 +342,7 @@ begin
   Result := TImage.CreateEmpty;
   Result.FMode := Mode;
   TFPMemoryImage(Result.FImg).SetSize(W, H);
+  { the colour for the whole picture, black when nothing is given }
   SetLength(Full, ModeBands(Mode));
   for I := 0 to High(Full) do
     Full[I] := 0;
@@ -335,6 +351,8 @@ begin
       Full[I] := ColorVals[I];
   if Mode = 'RGBA' then
   begin
+    { parts that are missing in RGBA are 255; without any colour the picture
+      is opaque white }
     if Length(ColorVals) < 4 then
     begin
       I := Length(ColorVals);
@@ -362,6 +380,7 @@ var
   Vals: TInt64Array;
 begin
   Result := nil;
+  { one byte for each band, row after row from the top, without padding }
   SetLength(Result, Width * Height * Bands);
   I := 0;
   for Y := 0 to Height - 1 do
@@ -399,6 +418,7 @@ var
   X, Y: Integer;
 begin
   CheckMode(Mode);
+  { more data than needed is allowed, the rest is not used }
   Needed := W * H * ModeBands(Mode);
   if Length(Data) < Needed then
     raise EImageError.Create('not enough image data');
@@ -431,6 +451,8 @@ end;
 
 function LumaOf(R, G, B: Integer): Integer;
 begin
+  { the weights of ITU-R 601 (0.299, 0.587, 0.114) times 65536, rounded, as in
+    Pillow }
   Result := (19595 * R + 38470 * G + 7471 * B + 32768) shr 16;
 end;
 
@@ -441,6 +463,7 @@ var
 begin
   CheckMode(NewMode);
   Result := NewImage(NewMode, Width, Height, []);
+  { the format of the file it came from is kept }
   Result.FFormat := FFormat;
   for Y := 0 to Height - 1 do
     for X := 0 to Width - 1 do
@@ -448,6 +471,7 @@ begin
       Src := PixelValsAt(X, Y);
       Vals := nil;
       SetLength(Vals, ModeBands(NewMode));
+      { to gray: the brightness; opacity is dropped }
       if NewMode = 'L' then
       begin
         if FMode = 'L' then
@@ -458,6 +482,8 @@ begin
         Vals[0] := L;
       end
       else if NewMode = 'RGB' then
+      { gray becomes three equal colours; from RGBA the opacity is dropped,
+        not blended }
       begin
         if FMode = 'L' then
         begin
@@ -474,6 +500,7 @@ begin
       end
       else
       begin
+        { pictures without opacity become fully opaque }
         if FMode = 'L' then
         begin
           Vals[0] := Src[0];
@@ -505,8 +532,10 @@ var
   NW, NH, X, Y, SX, SY, I: Integer;
   Vals: array of Int64;
 begin
+  { the right and the lower edge do not belong to the box }
   NW := BoxR - BoxL;
   NH := BoxB - BoxT;
+  { a box that is turned round gives an empty picture }
   if NW < 0 then
     NW := 0;
   if NH < 0 then
@@ -526,6 +555,7 @@ begin
     begin
       SX := BoxL + X;
       SY := BoxT + Y;
+      { the box may reach over the edge; what is outside is filled with 0 }
       if (SX >= 0) and (SY >= 0) and (SX < Width) and
         (SY < Height) then
         Result.SetPixelVals(X, Y, PixelValsAt(SX, SY))
@@ -565,8 +595,10 @@ begin
     begin
       if Filter = rsNearest then
       begin
+        { the source pixel under the middle of the new one }
         SX := Trunc((X + 0.5) * Width / NewW);
         SY := Trunc((Y + 0.5) * Height / NewH);
+        { only for safety, rounding could lead past the edge }
         if SX >= Width then
           SX := Width - 1;
         if SY >= Height then
@@ -576,8 +608,11 @@ begin
       end;
       if Filter = rsBilinear then
       begin
+        { the middle of the new pixel in the source, counted from the middle
+          of the first pixel }
         FX := (X + 0.5) * Width / NewW - 0.5;
         FY := (Y + 0.5) * Height / NewH - 0.5;
+        { at the edge the border pixels are used as they are }
         if FX < 0 then
           FX := 0;
         if FY < 0 then
@@ -586,6 +621,7 @@ begin
           FX := Width - 1;
         if FY > Height - 1 then
           FY := Height - 1;
+        { the four pixels around that point }
         IX0 := Trunc(FX);
         IY0 := Trunc(FY);
         IX1 := IX0 + 1;
@@ -594,16 +630,20 @@ begin
         IY1 := IY0 + 1;
         if IY1 >= Height then
           IY1 := Height - 1;
+        { how far the point is from the left and the upper pixel }
         FX0 := FX - IX0;
         FY0 := FY - IY0;
+        { the weights of the left and the upper pixel }
         FX1 := 1 - FX0;
         FY1 := 1 - FY0;
         for PX := 0 to Bands - 1 do
         begin
+          { letters after A: 0 left or upper, 1 right or lower }
           A00 := PixelValsAt(IX0, IY0)[PX];
           A10 := PixelValsAt(IX1, IY0)[PX];
           A01 := PixelValsAt(IX0, IY1)[PX];
           A11 := PixelValsAt(IX1, IY1)[PX];
+          { each pixel counts by its nearness in both directions; rounded }
           Vals[PX] := Trunc(A00 * FX1 * FY1 + A10 * FX0 * FY1 +
             A01 * FX1 * FY0 + A11 * FX0 * FY0 + 0.5);
         end;
@@ -611,6 +651,7 @@ begin
         Continue;
       end;
       { BOX: area-weighted average over the source rectangle }
+      { the area of the source that this pixel covers }
       SrcX0 := X * Width / NewW;
       SrcX1 := (X + 1) * Width / NewW;
       SrcY0 := Y * Height / NewH;
@@ -618,8 +659,10 @@ begin
       for PX := 0 to Bands - 1 do
         Acc[PX] := 0;
       WSum := 0;
+      { the first and the last pixel that the area touches }
       IX0 := Trunc(SrcX0);
       IX1 := Trunc(SrcX1);
+      { an area that ends exactly on a border does not touch the next pixel }
       if SrcX1 = Trunc(SrcX1) then
         Dec(IX1);
       if IX1 >= Width then
@@ -632,16 +675,19 @@ begin
         IY1 := Height - 1;
       for PY := IY0 to IY1 do
       begin
+        { how much of this row lies in the area, from 0 to 1 }
         FY := DMin(SrcY1, PY + 1.0) -
           DMax(SrcY0, PY * 1.0);
         if FY <= 0 then
           Continue;
         for PX := IX0 to IX1 do
         begin
+          { and how much of this column }
           FX := DMin(SrcX1, PX + 1.0) -
             DMax(SrcX0, PX * 1.0);
           if FX <= 0 then
             Continue;
+          { the sum of the weights is the area }
           WSum := WSum + FX * FY;
           SrcVals := PixelValsAt(PX, PY);
           for PB := 0 to Bands - 1 do
@@ -650,6 +696,7 @@ begin
       end;
       for PB := 0 to Bands - 1 do
         if WSum > 0 then
+          { the average, rounded }
           Vals[PB] := Trunc(Acc[PB] / WSum + 0.5)
         else
           Vals[PB] := 0;
@@ -665,6 +712,7 @@ begin
   Result.FFormat := FFormat;
   for Y := 0 to Height - 1 do
     for X := 0 to Width - 1 do
+      { left and right change places }
       Result.SetPixelVals(X, Y,
         PixelValsAt(Width - 1 - X, Y));
 end;
@@ -677,6 +725,7 @@ begin
   Result.FFormat := FFormat;
   for Y := 0 to Height - 1 do
     for X := 0 to Width - 1 do
+      { the rows change places from top to bottom }
       Result.SetPixelVals(X, Y,
         PixelValsAt(X, Height - 1 - Y));
 end;
@@ -685,10 +734,12 @@ function TImage.Rotate90CW: TImage;
 var
   X, Y: Integer;
 begin
+  { width and height change places }
   Result := NewImage(FMode, Height, Width, []);
   Result.FFormat := FFormat;
   for Y := 0 to Height - 1 do
     for X := 0 to Width - 1 do
+      { the upper row becomes the right column }
       Result.SetPixelVals(Height - 1 - Y, X,
         PixelValsAt(X, Y));
 end;
@@ -701,6 +752,7 @@ begin
   Result.FFormat := FFormat;
   for Y := 0 to Height - 1 do
     for X := 0 to Width - 1 do
+      { the upper row becomes the left column, read upwards }
       Result.SetPixelVals(Y, Width - 1 - X,
         PixelValsAt(X, Y));
 end;
@@ -710,6 +762,7 @@ end;
 procedure AppendLe32(var B: TByteArray; V: UInt32);
 begin
   SetLength(B, Length(B) + 4);
+  { the lowest byte first }
   B[Length(B) - 4] := Byte(V and $FF);
   B[Length(B) - 3] := Byte((V shr 8) and $FF);
   B[Length(B) - 2] := Byte((V shr 16) and $FF);
@@ -719,6 +772,7 @@ end;
 procedure AppendBe32(var B: TByteArray; V: UInt32);
 begin
   SetLength(B, Length(B) + 4);
+  { the highest byte first, as PNG has all its numbers }
   B[Length(B) - 4] := Byte((V shr 24) and $FF);
   B[Length(B) - 3] := Byte((V shr 16) and $FF);
   B[Length(B) - 2] := Byte((V shr 8) and $FF);
@@ -749,9 +803,11 @@ procedure PngChunk(var OutB: TByteArray; const CType: string;
 var
   CrcData: TByteArray;
 begin
+  { a chunk is the length of the data, four letters, the data and a checksum }
   AppendBe32(OutB, UInt32(Length(Data)));
   AppendStrRaw(OutB, CType);
   AppendBytesRaw(OutB, Data);
+  { the checksum covers the letters and the data, not the length }
   CrcData := nil;
   AppendStrRaw(CrcData, CType);
   AppendBytesRaw(CrcData, Data);
@@ -766,6 +822,7 @@ var
 begin
   Result := nil;
   FillChar(Strm, SizeOf(Strm), 0);
+  { level 6, window of 32 KB with a zlib head, as PNG wants it }
   Ret := deflateInit2_(Strm, 6, Z_DEFLATED, 15, 8,
     Z_DEFAULT_STRATEGY, zlibVersion, SizeOf(Strm));
   if Ret <> 0 then
@@ -780,10 +837,12 @@ begin
     repeat
       Strm.next_out := @Chunk[0];
       Strm.avail_out := SizeOf(Chunk);
+      { all input is there already, so ask for the end at once }
       Ret := deflate(Strm, Z_FINISH);
       Produced := SizeOf(Chunk) - Strm.avail_out;
       if Produced > 0 then
       begin
+        { what fits in the buffer is added, until zlib says that it is done }
         SetLength(Result, Length(Result) + Produced);
         Move(Chunk[0], Result[Length(Result) - Produced], Produced);
       end;
@@ -797,6 +856,8 @@ function StrBytesSig: TByteArray;
 begin
   Result := nil;
   SetLength(Result, 8);
+  { the signature: a byte above 127, PNG, and line ends that a wrong transfer
+    would damage }
   Result[0] := $89;
   Result[1] := Byte('P');
   Result[2] := Byte('N');
@@ -817,6 +878,7 @@ begin
   I := 0;
   for X := 0 to Img.Width - 1 do
   begin
+    { the bytes of one row in the order of the bands }
     Img.GetPixel(X, Y, Vals);
     if Img.FMode = 'L' then
     begin
@@ -856,11 +918,14 @@ begin
   begin
     Result := nil;
     AppendBytesRaw(Result, StrBytesSig);
+    { IHDR: width, height, then five bytes }
     IHDR := nil;
     AppendBe32(IHDR, UInt32(Width));
     AppendBe32(IHDR, UInt32(Height));
     SetLength(IHDR, Length(IHDR) + 5);
+    { 8 bits for each part }
     IHDR[Length(IHDR) - 5] := 8;
+    { the colour types of PNG: 0 gray, 2 RGB, 6 RGBA }
     if FMode = 'L' then
       ColorType := 0
     else if FMode = 'RGB' then
@@ -868,6 +933,7 @@ begin
     else
       ColorType := 6;
     IHDR[Length(IHDR) - 4] := ColorType;
+    { deflate, the usual filters, not interlaced }
     IHDR[Length(IHDR) - 3] := 0;
     IHDR[Length(IHDR) - 2] := 0;
     IHDR[Length(IHDR) - 1] := 0;
@@ -876,15 +942,18 @@ begin
     for Y := 0 to Height - 1 do
     begin
       SetLength(Raw, Length(Raw) + 1);
+      { filter 0 in front of each row: the bytes are stored as they are }
       Raw[High(Raw)] := 0;
       AppendBytesRaw(Raw, RowBytes(Self, Y));
     end;
+    { all rows in one chunk, compressed together }
     PngChunk(Result, 'IDAT', DeflateZlib(Raw));
     PngChunk(Result, 'IEND', nil);
     Exit;
   end;
   if FmtUpper = 'JPEG' then
   begin
+    { JPEG has no opacity }
     if FMode = 'RGBA' then
       raise EImageError.Create(
         'cannot write mode RGBA as JPEG');
@@ -892,6 +961,7 @@ begin
     try
       Writer := TFPWriterJPEG.Create;
       try
+        { the writer of Free Pascal does the work, with its usual quality }
         TFPMemoryImage(FImg).SaveToStream(MS, Writer);
       finally
         Writer.Free;
@@ -940,6 +1010,7 @@ var
   FS: TFileStream;
 begin
   DotPos := 0;
+  { the last dot starts the extension }
   for I := Length(Filename) downto 1 do
     if Filename[I] = '.' then
     begin
@@ -950,11 +1021,13 @@ begin
   if DotPos > 0 then
     Ext := Copy(Filename, DotPos + 1, Length(Filename) - DotPos);
   Fmt := UpperCase(Ext);
+  { jpg is the short name of JPEG }
   if (Fmt = 'JPG') then
     Fmt := 'JPEG';
   if not ((Fmt = 'PNG') or (Fmt = 'JPEG') or (Fmt = 'BMP')) then
     raise EImageError.Create(Format(
       'unknown file extension: .%s', [LowerAsciiStr(Ext)]));
+  { first all bytes, then the file, so that an error leaves no half file }
   Data := SaveToBytes(Fmt);
   FS := TFileStream.Create(Filename, fmCreate);
   try
@@ -972,13 +1045,18 @@ var
   CT: Byte;
 begin
   Result := 'RGB';
+  { too short for a head }
   if Length(Data) < 26 then
     Exit('RGB');
+  { the byte 25 is the colour type in IHDR, behind signature, length, name,
+    sizes and depth }
   CT := Data[25];
   case CT of
     0: Result := 'L';
     2: Result := 'RGB';
+    { 3 is a palette: shown as RGB }
     3: Result := 'RGB';
+    { 4 is gray with opacity; there is no such mode here }
     4: Result := 'RGBA';
     6: Result := 'RGBA';
   end;
@@ -990,21 +1068,27 @@ var
   Marker: Byte;
 begin
   Result := 'RGB';
+  { behind the two bytes that start the file }
   I := 2;
   while I + 3 < Length(Data) do
   begin
+    { look for the next marker }
     if Data[I] <> $FF then
       Inc(I)
     else
     begin
       Marker := Data[I + 1];
+      { the frame head of baseline, extended and progressive files }
       if (Marker = $C0) or (Marker = $C1) or
         (Marker = $C2) then
       begin
-        if Data[I + 9] = 1 then
+        { the number of components: 1 is gray; the file may be cut off inside
+          this header }
+        if (I + 9 < Length(Data)) and (Data[I + 9] = 1) then
           Exit('L');
         Exit('RGB');
       end;
+      { the length of the segment counts its own two bytes }
       SegLen := (Integer(Data[I + 2]) shl 8) or
         Integer(Data[I + 3]);
       if SegLen < 2 then
@@ -1023,6 +1107,7 @@ var
   Fmt: string;
 begin
   Result := nil;
+  { the first bytes tell the format, not the name of the file }
   if (Length(Data) >= 4) and (Data[0] = $89) and
     (Data[1] = Byte('P')) and (Data[2] = Byte('N')) and
     (Data[3] = Byte('G')) then
@@ -1030,6 +1115,7 @@ begin
     Fmt := 'PNG';
     Mode := SniffPngMode(Data);
   end
+  { FF D8 starts a JPEG }
   else if (Length(Data) >= 2) and (Data[0] = $FF) and
     (Data[1] = $D8) then
   begin
@@ -1059,6 +1145,7 @@ begin
       else
         Img.LoadFromStream(MS, TFPReaderBMP.Create);
     except
+      { whatever the reader complains about, the message is that of Pillow }
       Img.Free;
       raise EImageError.Create(Format(
         'cannot identify image file %s', [SourceDesc]));
@@ -1067,6 +1154,7 @@ begin
     MS.Free;
   end;
   Result := TImage.CreateEmpty;
+  { the empty picture of the new object is replaced by the loaded one }
   Result.FImg.Free;
   Result.FImg := Img;
   Result.FMode := Mode;
@@ -1090,6 +1178,7 @@ begin
     if FS.Size > 0 then
     begin
       N := FS.Read(Data[0], FS.Size);
+      { the bytes that were read, if the file became shorter }
       SetLength(Data, N);
     end;
   finally

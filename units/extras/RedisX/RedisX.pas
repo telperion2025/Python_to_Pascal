@@ -293,6 +293,8 @@ function RedisPack(const Args: array of string): string;
 var
   I: Integer;
 begin
+  { the number of arguments, then each with its length in bytes, so any byte
+    may be in it }
   Result := '*' + IntToStr(Length(Args)) + CRLF;
   for I := 0 to High(Args) do
     Result := Result + '$' + IntToStr(Length(Args[I])) + CRLF + Args[I] +
@@ -314,9 +316,11 @@ end;
 
 function FloatText(X: Double): string;
 begin
+  { a whole number without .0, as Redis writes it }
   if (Abs(X) < 1e15) and (Frac(X) = 0) then
     Result := IntToStr(Trunc(X))
   else
+    { otherwise the shortest text that gives the same number again }
     Result := Json.PythonFloatRepr(X);
 end;
 
@@ -325,6 +329,8 @@ end;
 constructor TRedis.Create(const Host: string; Port, Db: Integer;
   const Password, User: string; Timeout: Double);
 begin
+  { only the settings are kept; the connection is made with the first command
+    }
   inherited Create;
   FHost := Host;
   FPort := Port;
@@ -347,6 +353,7 @@ begin
     FSock.Close;
     FreeAndNil(FSock);
   end;
+  { what was not read yet belongs to the old connection }
   FBuffer := '';
   FAt := 1;
 end;
@@ -355,15 +362,18 @@ procedure TRedis.Connect;
 var
   Limit: Double;
 begin
+  { already connected }
   if FSock <> nil then
     Exit;
   FBuffer := '';
   FAt := 1;
   Limit := FTimeout;
+  { 0 or less is no limit }
   if Limit <= 0 then
     Limit := SocketX.TimeoutNone;
   try
     FSock := SocketX.CreateConnection(FHost, FPort, Limit);
+    { small commands go out at once }
     FSock.SetSockOpt(SocketX.IPPROTO_TCP, SocketX.TCP_NODELAY, 1);
   except
     on E: Exception do
@@ -373,18 +383,21 @@ begin
   try
     if FPassword <> '' then
     begin
+      { a user name needs Redis 6 or newer }
       if FUser <> '' then
         Send(RedisPack(['AUTH', FUser, FPassword]))
       else
         Send(RedisPack(['AUTH', FPassword]));
       Checked(ReadReply);
     end;
+    { 0 is the database that a new connection has }
     if FDb <> 0 then
     begin
       Send(RedisPack(['SELECT', IntToStr(FDb)]));
       Checked(ReadReply);
     end;
   except
+    { a wrong password or database: the connection is of no use }
     on E: ERedisResponseError do
     begin
       Close;
@@ -406,6 +419,7 @@ var
 begin
   if FAt > 1 then
   begin
+    { drop what is used up }
     Delete(FBuffer, 1, FAt - 1);
     FAt := 1;
   end;
@@ -426,6 +440,7 @@ begin
         'Error while reading from %s:%d : %s', [FHost, FPort, E.Message]);
     end;
   end;
+  { no bytes without an error: the other side has closed }
   if Part = '' then
   begin
     Close;
@@ -451,11 +466,13 @@ begin
     end;
   until P > 0;
   Result := Copy(FBuffer, FAt, P - FAt);
+  { past CR and LF }
   FAt := P + 2;
 end;
 
 function TRedis.Bytes(Count: Integer): string;
 begin
+  { the text and its CR and LF have to be there }
   while Length(FBuffer) - FAt + 1 < Count + 2 do
     Fill;
   Result := Copy(FBuffer, FAt, Count);
@@ -488,15 +505,18 @@ var
   C: Char;
 begin
   Result := Default(TRedisReply);
+  { the first character tells the kind of the reply }
   L := Line;
   C := #0;
   if L <> '' then
     C := L[1];
   Delete(L, 1, 1);
   N := 0;
+  { these three have a number behind the character }
   if (C in [':', '$', '*']) and not TryStrToInt64(L, N) then
     C := #0;
   case C of
+    { + is a status such as OK, - an error }
     '+', '-':
       begin
         Result.Kind := rkStatus;
@@ -510,6 +530,7 @@ begin
         Result.Int := N;
       end;
     '$':
+      { -1 is nil: the kind stays rkNone }
       if N >= 0 then
       begin
         Result.Kind := rkText;
@@ -519,10 +540,12 @@ begin
       if N >= 0 then
       begin
         Result.Kind := rkList;
+        { the items are whole replies themselves, also lists }
         for I := 1 to N do
           Insert(ReadReply(), Result.Items, I - 1);
       end;
   else
+    { after this nobody can know where the next reply starts }
     Close;
     raise ERedisInvalidResponse.CreateFmt('Protocol Error: %s%s', [C, L]);
   end;
@@ -531,6 +554,7 @@ end;
 function TRedis.Checked(const R: TRedisReply): TRedisReply;
 begin
   if R.Kind = rkError then
+    { the prefix ERR says nothing; others, such as WRONGTYPE, are kept }
     if Copy(R.Text, 1, 4) = 'ERR ' then
       raise ERedisResponseError.Create(Copy(R.Text, 5, MaxInt))
     else
@@ -542,6 +566,7 @@ function TRedis.Command(const Args: array of string): TRedisReply;
 begin
   if Length(Args) = 0 then
     raise ERedisDataError.Create('a command needs a name');
+  { does nothing when there is a connection }
   Connect;
   Send(RedisPack(Args));
   Result := Checked(ReadReply);
@@ -574,6 +599,7 @@ function TRedis.TextReply(const R: TRedisReply; out Value: string):
   Boolean;
 begin
   Value := R.Text;
+  { nil is a missing key, which is not the same as an empty text }
   Result := R.Kind <> rkNone;
 end;
 
@@ -595,6 +621,7 @@ end;
 function TRedis.Eval(const Script: string; const Names,
   Args: array of string): TRedisReply;
 begin
+  { the number of the names tells the script where the arguments start }
   Result := Command(Joined(Joined(['EVAL', Script, IntToStr(Length(Names))],
     Names), Args));
 end;
@@ -611,14 +638,17 @@ end;
 
 function TRedis.Get(const Key: string): string;
 begin
+  { a missing key gives an empty text }
   Get(Key, Result);
 end;
 
 function SetArgs(const Key, Value, Mark: string; Time: Int64;
   Options: TRedisSetOptions): TStringArray;
 begin
+  { a time of 0 means none }
   if Time < 0 then
     raise ERedisDataError.Create('invalid expire time');
+  { only if new and only if there: never both }
   if [rsNx, rsXx] <= Options then
     raise ERedisDataError.Create('rsNx and rsXx exclude each other');
   if (rsKeepTtl in Options) and (Time > 0) then
@@ -637,6 +667,7 @@ end;
 function TRedis.Set_(const Key, Value: string; Ex: Int64;
   Options: TRedisSetOptions): Boolean;
 begin
+  { with NX or XX the reply is nil when nothing was set }
   Result := Command(SetArgs(Key, Value, 'EX', Ex, Options)).Kind = rkStatus;
 end;
 
@@ -658,6 +689,7 @@ end;
 
 function TRedis.Expire(const Key: string; Seconds: Int64): Boolean;
 begin
+  { 0 when there is no such key }
   Result := Number(Command(['EXPIRE', Key, IntToStr(Seconds)])) = 1;
 end;
 
@@ -668,6 +700,7 @@ end;
 
 function TRedis.Ttl(const Key: string): Int64;
 begin
+  { seconds left; -1 without a limit, -2 without the key }
   Result := Number(Command(['TTL', Key]));
 end;
 
@@ -683,6 +716,7 @@ end;
 
 function TRedis.IncrByFloat(const Key: string; By: Double): Double;
 begin
+  { Redis answers with a text, for its numbers have no fraction }
   Result := Json.PythonFloatParse(Command(['INCRBYFLOAT', Key,
     FloatText(By)]).Text);
 end;
@@ -709,6 +743,7 @@ var
 begin
   R := WithKeys('MGET', Names);
   Result := nil;
+  { a missing key is an item of the kind rkNone }
   SetLength(Result, Length(R.Items));
   for I := 0 to High(R.Items) do
     Result[I] := R.Items[I];
@@ -736,10 +771,14 @@ var
   R: TRedisReply;
 begin
   Result := nil;
+  { the server gives a part and a cursor for the next one, which is 0 at the
+    end }
   Cursor := '0';
   repeat
+    { COUNT is only a hint for the size of a part }
     R := Command(['SCAN', Cursor, 'MATCH', Pattern, 'COUNT',
       IntToStr(Count)]);
+    { the cursor and the list of names; a name can come more than once }
     if Length(R.Items) <> 2 then
       raise ERedisInvalidResponse.Create('SCAN has two results');
     Cursor := R.Items[0].Text;
@@ -755,6 +794,7 @@ end;
 function TRedis.HSetAll(const Key: string;
   const FieldsAndValues: array of string): Int64;
 begin
+  { fields and values take turns }
   if (Length(FieldsAndValues) = 0) or Odd(Length(FieldsAndValues)) then
     raise ERedisDataError.Create('each field needs a value');
   Result := Number(Command(Joined(['HSET', Key], FieldsAndValues)));
@@ -770,6 +810,7 @@ var
   I: Integer;
 begin
   Result := nil;
+  { name and value take turns in the reply }
   SetLength(Result, Length(R.Items) div 2);
   for I := 0 to High(Result) do
   begin
@@ -843,14 +884,18 @@ var
 begin
   Connect;
   { the server waits, and so has this side to }
+  { 0 waits for ever }
   if (FTimeout > 0) and ((Timeout = 0) or (Timeout >= FTimeout)) then
     FSock.SetTimeout(SocketX.TimeoutNone);
   try
     R := Command(Joined(Joined(['BLPOP'], Names), [FloatText(Timeout)]));
   finally
+    { the normal limit again, even after an error; the connection may be gone
+      }
     if (FTimeout > 0) and (FSock <> nil) then
       FSock.SetTimeout(FTimeout);
   end;
+  { nil when nothing came in time }
   Result := (R.Kind = rkList) and (Length(R.Items) = 2);
   Item.Name := '';
   Item.Value := '';
@@ -971,6 +1016,7 @@ end;
 function TRedis.ZRange(const Key: string; First, Last: Int64):
   TStringArray;
 begin
+  { First and Last count from 0, negative ones from the end }
   Result := Strings(Command(['ZRANGE', Key, IntToStr(First),
     IntToStr(Last)]));
 end;
@@ -1011,6 +1057,7 @@ var
   R: TRedisReply;
 begin
   R := Command(['ZRANK', Key, Member]);
+  { -1: no such member }
   Result := -1;
   if R.Kind = rkInt then
     Result := R.Int;
@@ -1056,6 +1103,7 @@ end;
 
 procedure TRedisPipeline.Watch(const Keys: array of string);
 begin
+  { a WATCH counts only before the commands }
   if FCommands <> nil then
     raise ERedisError.Create('Cannot issue a WATCH after a MULTI');
   FClient.WithKeys('WATCH', Keys);
@@ -1069,10 +1117,12 @@ begin
   FWatching := False;
 end;
 
+{ the commands are only kept here }
 procedure TRedisPipeline.Add(const Args: array of string);
 begin
   if Length(Args) = 0 then
     raise ERedisDataError.Create('a command needs a name');
+  { a copy of the arguments }
   Insert(Joined(Args, []), FCommands, Length(FCommands));
 end;
 
@@ -1098,37 +1148,51 @@ begin
   N := Length(FCommands);
   if N = 0 then
   begin
+    { nothing to do, but the watched keys are let go }
     Unwatch;
     Exit;
   end;
+  { watched keys have a meaning only for a transaction }
   Multi := FTransaction or FWatching;
   Data := '';
   for I := 0 to N - 1 do
+    { all commands go out together, so the way to the server is made only once
+      }
     Data := Data + RedisPack(FCommands[I]);
   if Multi then
+    { the server runs what is between MULTI and EXEC without others in between
+      }
     Data := RedisPack(['MULTI']) + Data + RedisPack(['EXEC']);
+  { forgotten before the sending: an error does not leave them for a second
+    try }
   FCommands := nil;
+  { EXEC ends the watching in any case }
   FWatching := False;
   FClient.Connect;
   FClient.Send(Data);
   if Multi then
   begin
+    { the OK for MULTI }
     FClient.Checked(FClient.ReadReply);
     { each is QUEUED or refused at once; all have to be read }
     Text := '';
     for I := 1 to N do
     begin
       R := FClient.ReadReply;
+      { the first refusal tells most }
       if (R.Kind = rkError) and (Text = '') then
         Text := R.Text;
     end;
+    { the reply to EXEC: a list with the replies of all commands }
     R := FClient.ReadReply;
     if R.Kind = rkError then
     begin
+      { the reason is in the refusal, not in the error of EXEC }
       if Text <> '' then
         R.Text := Text;
       FClient.Checked(R);
     end;
+    { nil: a watched key was changed by somebody else, nothing was done }
     if R.Kind = rkNone then
       raise ERedisWatchError.Create('Watched variable changed.');
     SetLength(Result, Length(R.Items));
@@ -1138,9 +1202,12 @@ begin
   else
   begin
     SetLength(Result, N);
+    { every reply is read, errors too, so that the next command finds its own
+      }
     for I := 0 to N - 1 do
       Result[I] := FClient.ReadReply;
   end;
+  { the first error, only after all replies were read }
   if RaiseOnError then
     for I := 0 to High(Result) do
       FClient.Checked(Result[I]);
@@ -1152,6 +1219,8 @@ constructor TRedisPubSub.Create(AClient: TRedis;
   AIgnoreSubscribeMessages: Boolean);
 begin
   inherited Create;
+  { a connection of its own, for after SUBSCRIBE no other commands are allowed
+    }
   FClient := TRedis.Create(AClient.FHost, AClient.FPort, AClient.FDb,
     AClient.FPassword, AClient.FUser, AClient.FTimeout);
   IgnoreSubscribeMessages := AIgnoreSubscribeMessages;
@@ -1167,6 +1236,7 @@ procedure TRedisPubSub.Send(const Name: string;
   const Channels: array of string);
 begin
   FClient.Connect;
+  { the answers come as messages, so nothing is read here }
   FClient.Send(RedisPack(Joined([Name], Channels)));
 end;
 
@@ -1202,9 +1272,11 @@ begin
     if FClient.FSock = nil then
       raise ERedisError.Create('pubsub connection not set: did you forget ' +
         'to call subscribe() or psubscribe()?');
+    { nothing is left from the last reading }
     if FClient.FAt > Length(FClient.FBuffer) then
     begin
       { waits for the first byte only; the rest of a message follows }
+      { a limit of 0 would mean something else for the socket }
       if Timeout <= 0 then
         Timeout := 0.0001;
       FClient.FSock.SetTimeout(Timeout);
@@ -1219,6 +1291,7 @@ begin
         FClient.Close;
         raise ERedisConnectionError.Create('Connection closed by server.');
       end;
+      { the normal limit for the rest of the message }
       if FClient.FTimeout > 0 then
         FClient.FSock.SetTimeout(FClient.FTimeout)
       else
@@ -1226,18 +1299,22 @@ begin
     end;
     R := FClient.Checked(FClient.ReadReply);
     Last := High(R.Items);
+    { kind, channel and data; with a pattern there are four parts }
     if Last < 2 then
       raise ERedisInvalidResponse.Create('this is no message');
     Message.Kind := R.Items[0].Text;
     Message.Pattern := '';
     if Message.Kind = 'pmessage' then
       Message.Pattern := R.Items[1].Text;
+    { counted from the end, for that is the same with and without a pattern }
     Message.Channel := R.Items[Last - 1].Text;
     Message.Data := R.Items[Last].Text;
+    { for a subscription the last part is the number of channels }
     if R.Items[Last].Kind = rkInt then
       Message.Data := IntToStr(R.Items[Last].Int);
     Result := (Message.Kind = 'message') or (Message.Kind = 'pmessage') or
       not IgnoreSubscribeMessages;
+  { messages about subscriptions are skipped if that is wanted }
   until Result;
 end;
 

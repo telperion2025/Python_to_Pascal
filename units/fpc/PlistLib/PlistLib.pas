@@ -126,6 +126,7 @@ procedure AppendUIntBE(var Arr: TByteArray;
 var
   I: Integer;
 begin
+  { the high byte comes first }
   for I := NBytes - 1 downto 0 do
     AppendByte(Arr, Byte((V shr (I * 8)) and $FF));
 end;
@@ -170,6 +171,7 @@ var
   Quote: Char;
 begin
   Quote := '''';
+  { as Python picks them }
   if (Pos('''', S) > 0) and (Pos('"', S) = 0) then
     Quote := '"';
   Result := Quote;
@@ -195,6 +197,7 @@ end;
 function EncodeCodepoint(CP: Integer;
   AllowSurrogate: Boolean): string;
 begin
+  { not a character }
   if (CP < 0) or (CP > $10FFFF) or
     ((CP >= $D800) and (CP <= $DFFF) and not AllowSurrogate) then
     CP := $FFFD;
@@ -230,6 +233,7 @@ begin
     Result := B0;
     Exit;
   end;
+  { two bytes, without forms that are too long }
   if (B0 >= $C2) and (B0 <= $DF) and (P + 1 <= Length(S)) then
   begin
     B1 := Ord(S[P + 1]);
@@ -240,6 +244,7 @@ begin
     end;
     Exit;
   end;
+  { three bytes }
   if (B0 >= $E0) and (B0 <= $EF) and (P + 2 <= Length(S)) then
   begin
     B1 := Ord(S[P + 1]);
@@ -252,6 +257,7 @@ begin
     end;
     Exit;
   end;
+  { four bytes }
   if (B0 >= $F0) and (B0 <= $F4) and (P + 3 <= Length(S)) then
   begin
     B1 := Ord(S[P + 1]);
@@ -278,10 +284,12 @@ begin
   begin
     Unit1 := (Integer(Data[I]) shl 8) or Data[I + 1];
     Inc(I, 2);
+    { the first half of a pair }
     if (Unit1 >= $D800) and (Unit1 <= $DBFF) and
       (I + 1 < Length(Data)) then
     begin
       Unit2 := (Integer(Data[I]) shl 8) or Data[I + 1];
+      { the second half fits, so both are one character }
       if (Unit2 >= $DC00) and (Unit2 <= $DFFF) then
       begin
         Inc(I, 2);
@@ -291,9 +299,11 @@ begin
         Continue;
       end;
     end;
+    { a half that stands alone stays }
     Result := Result + EncodeCodepoint(Unit1, True);
     Len := 0;
   end;
+  { one byte is left over }
   if I < Length(Data) then
     Result := Result + EncodeCodepoint($FFFD, False);
 end;
@@ -313,6 +323,7 @@ begin
     if CP >= $80 then
       IsAscii := False;
   end;
+  { the shorter form is enough }
   if IsAscii then
   begin
     Result := StringToBytes(S);
@@ -330,6 +341,7 @@ begin
     end
     else
     begin
+      { write it as a pair }
       CP := CP - $10000;
       AppendByte(Result, Byte(((CP shr 10) + $D800) shr 8));
       AppendByte(Result, Byte(((CP shr 10) + $D800) and $FF));
@@ -343,6 +355,7 @@ end;
 
 function FloorDivInt(A, B: Integer): Integer;
 begin
+  { div cuts towards 0, so correct it below 0 }
   if A >= 0 then
     Result := A div B
   else
@@ -353,15 +366,19 @@ function DaysFromCivil(Y, M, D: Integer): Integer;
 var
   Era, Yoe, Doy, Doe: Integer;
 begin
+  { count the year from March on, so the leap day comes last }
   if M <= 2 then
     Dec(Y);
+  { blocks of 400 years }
   Era := FloorDivInt(Y, 400);
   Yoe := Y - Era * 400;
   if M > 2 then
+    { the months from March on have a simple rule }
     Doy := (153 * (M - 3) + 2) div 5 + D - 1
   else
     Doy := (153 * (M + 9) + 2) div 5 + D - 1;
   Doe := Yoe * 365 + Yoe div 4 - Yoe div 100 + Doy;
+  { so that 1970-01-01 is day 0 }
   Result := Era * 146097 + Doe - 719468;
 end;
 
@@ -371,8 +388,10 @@ var
   Era, Doe, Yoe, YTmp, Doy, Mp: Integer;
 begin
   Z := Z + 719468;
+  { blocks of 400 years }
   Era := FloorDivInt(Z, 146097);
   Doe := Z - Era * 146097;
+  { the year in the block, without the leap days }
   Yoe := (Doe - Doe div 1460 + Doe div 36524 -
     Doe div 146096) div 365;
   YTmp := Yoe + Era * 400;
@@ -384,6 +403,7 @@ begin
   else
     M := Mp - 9;
   Y := YTmp;
+  { January and February belong to the next year }
   if M <= 2 then
     Inc(Y);
 end;
@@ -418,6 +438,7 @@ var
     if (Pos + 1 > Length(S)) or (S[Pos] < '0') or
       (S[Pos] > '9') or (S[Pos + 1] < '0') or
       (S[Pos + 1] > '9') then
+      { -1 means that there are no two digits }
       Exit(-1);
     Result := (Ord(S[Pos]) - Ord('0')) * 10 +
       (Ord(S[Pos + 1]) - Ord('0'));
@@ -426,6 +447,7 @@ var
 begin
   Result := False;
   Micros := 0;
+  { the shortest form, with only a Z behind the seconds }
   if Length(S) < 20 then
     Exit;
   Y := 0;
@@ -461,6 +483,7 @@ begin
     if FracStr = '' then
       Exit;
   end;
+  { the Z must be the last character }
   if (P > Length(S)) or (S[P] <> 'Z') or
     (P <> Length(S)) then
     Exit;
@@ -468,6 +491,7 @@ begin
   FracDigits := 0;
   for I := 1 to Length(FracStr) do
   begin
+    { only six digits count }
     if FracDigits < 6 then
     begin
       FracMicros := FracMicros * 10 +
@@ -475,6 +499,7 @@ begin
       Inc(FracDigits);
     end;
   end;
+  { fewer digits: fill up with zeros }
   while FracDigits < 6 do
   begin
     FracMicros := FracMicros * 10;
@@ -509,6 +534,7 @@ var
 begin
   Days := Micros div 86400000000;
   RemMicros := Micros - Days * 86400000000;
+  { before 1970 the rest must still be positive }
   if RemMicros < 0 then
   begin
     Dec(Days);
@@ -521,9 +547,11 @@ begin
   Mi := Integer((SecOfDay div 60) mod 60);
   Se := Integer(SecOfDay mod 60);
   FracStr := '';
+  { only when there is one }
   if Frac <> 0 then
   begin
     FracStr := Format('.%06d', [Frac]);
+    { no zeros at the end }
     while (Length(FracStr) > 1) and
       (FracStr[Length(FracStr)] = '0') do
       Delete(FracStr, Length(FracStr), 1);
@@ -537,6 +565,7 @@ var
   P: Integer;
 begin
   P := Pos('.', S);
+  { cut off the part behind the point }
   if P > 0 then
     Result := Copy(S, 1, P - 1) + 'Z'
   else
@@ -546,6 +575,7 @@ end;
 { ---- value constructors / helpers ---- }
 
 function BlankValue: TPlistValue;
+{ every field gets a value, as a record is not cleared by itself }
 begin
   Result.Kind := pkNull;
   Result.StringValue := '';
@@ -604,6 +634,7 @@ function PlistData(const Data: TByteArray): TPlistValue;
 begin
   Result := BlankValue;
   Result.Kind := pkData;
+  { a copy, so later changes of Data do not count }
   Result.DataValue := Copy(Data);
 end;
 
@@ -633,6 +664,7 @@ var
   I: Integer;
 begin
   for I := 0 to High(V.Keys) do
+    { a key that is there keeps its place }
     if V.Keys[I] = Key then
     begin
       V.DictValues[I] := Val;
@@ -677,6 +709,7 @@ var
 begin
   Move(X, BX, SizeOf(BX));
   Move(Y, BY, SizeOf(BY));
+  { by the bits, so 0.0 and -0.0 differ }
   Result := BX = BY;
 end;
 
@@ -692,6 +725,7 @@ begin
     pkInt: Result := A.IntValue = B.IntValue;
     pkFloat:
     begin
+      { here one NaN is equal to another, so a round trip can be tested }
       if MathX.IsNaN(A.FloatValue) and MathX.IsNaN(B.FloatValue) then
         Result := True
       else
@@ -746,6 +780,7 @@ const
 
 function B64Value(C: Char): Integer;
 begin
+  { -1 when it is no such letter }
   Result := Pos(C, B64Alphabet) - 1;
 end;
 
@@ -757,6 +792,7 @@ begin
   Result := nil;
   Clean := '';
   for I := 1 to Length(S) do
+    { blanks and all others are left out }
     if (B64Value(S[I]) >= 0) or (S[I] = '=') then
       Clean := Clean + S[I];
   Acc := 0;
@@ -766,8 +802,10 @@ begin
     if Clean[I] = '=' then
       Break;
     V := B64Value(Clean[I]);
+    { each letter holds 6 bits }
     Acc := (Acc shl 6) or V;
     Inc(AccBits, 6);
+    { one more byte is full }
     if AccBits >= 8 then
     begin
       Dec(AccBits, 8);
@@ -785,6 +823,7 @@ begin
   I := Start;
   while I < Start + Count do
   begin
+    { how many bytes are missing in the last group }
     Pad := 0;
     B0 := Data[I];
     if I + 1 < Start + Count then
@@ -801,6 +840,7 @@ begin
       B2 := 0;
       Inc(Pad);
     end;
+    { three bytes give four letters }
     Triple := (B0 shl 16) or (B1 shl 8) or B2;
     Result := Result + B64Alphabet[((Triple shr 18) and 63) + 1];
     Result := Result + B64Alphabet[((Triple shr 12) and 63) + 1];
@@ -839,6 +879,7 @@ var
   Acc: UInt64;
   Overflow: Boolean;
 begin
+  { only at the very start, as in Python }
   HexMode := (Copy(Raw, 1, 2) = '0x') or (Copy(Raw, 1, 2) = '0X');
   T := TrimPyWs(Raw);
   Negative := False;
@@ -851,6 +892,7 @@ begin
   end;
   if HexMode then
   begin
+    { without the 0x }
     Digits := Copy(T, 3, Length(T) - 2);
     Negative := False;
   end;
@@ -861,6 +903,7 @@ begin
   for I := 1 to Length(Digits) do
   begin
     if Digits[I] = '_' then
+      { as in numbers of Python }
       Continue;
     if HexMode then
     begin
@@ -875,6 +918,7 @@ begin
         Overflow := True;
         Break;
       end;
+      { look before the next digit is added }
       if Acc > (High(UInt64) - UInt64(D)) div 16 then
         Overflow := True
       else
@@ -917,6 +961,7 @@ begin
     if Acc > UInt64(9223372036854775808) then
       raise EPlistError.Create(
         'integer out of Int64 range (documented subset)');
+    { it has no positive partner }
     if Acc = UInt64(9223372036854775808) then
       Result := Low(Int64)
     else
@@ -957,14 +1002,17 @@ begin
     Exit(-MathX.Inf);
   if (Low = 'nan') or (Low = '+nan') or (Low = '-nan') then
     Exit(MathX.NaN);
+  { as in numbers of Python }
   T := StringReplace(T, '_', '', [rfReplaceAll]);
   if (Length(T) > 0) and (T[1] = '+') then
     Delete(T, 1, 1);
+  { Json wants a digit in front of the point }
   if (Length(T) > 1) and (T[1] = '.') and
     (T[2] >= '0') and (T[2] <= '9') then
     T := '0' + T
   else if (Length(T) > 2) and (T[1] = '-') and (T[2] = '.') then
     T := '-0' + Copy(T, 2, Length(T) - 1);
+  { and one behind it }
   if (Length(T) > 0) and (T[Length(T)] = '.') then
     T := T + '0';
   { JSON-grammar fast path through the exact parser }
@@ -978,6 +1026,7 @@ begin
   except
     on E: Exception do
     begin
+      { not a form that Json knows }
       FS := DefaultFormatSettings;
       FS.DecimalSeparator := '.';
       try
@@ -1002,6 +1051,7 @@ var
     if (P + 1 > Length(Raw)) or (Raw[P] < '0') or
       (Raw[P] > '9') or (Raw[P + 1] < '0') or
       (Raw[P + 1] > '9') then
+      { -1 means that there are no two digits }
       Exit(-1);
     Result := (Ord(Raw[P]) - Ord('0')) * 10 +
       (Ord(Raw[P + 1]) - Ord('0'));
@@ -1019,6 +1069,7 @@ begin
     Y := Y * 10 + (Ord(Raw[P]) - Ord('0'));
     Inc(P);
   end;
+  { parts that are missing get the first value }
   Mo := 1;
   D := 1;
   H := 0;
@@ -1029,6 +1080,7 @@ begin
   HasH := False;
   HasMi := False;
   HasSe := False;
+  { each part can only stand behind the one before }
   if (P <= Length(Raw)) and (Raw[P] = '-') then
   begin
     Inc(P);
@@ -1069,14 +1121,17 @@ begin
       end;
     end;
   end;
+  { the Z must be the last character }
   IsZ := (P <= Length(Raw)) and (Raw[P] = 'Z') and
     (P = Length(Raw));
+  { -1 counts as too small here, as it was seen above }
   if not IsZ or (Mo < 1) or (Mo > 12) or (D < 1) or
     (D > DaysInMonth(Y, Mo)) or (H > 23) or (Mi > 59) or
     (Se > 59) or (Y < 1) then
     raise EPlistError.Create('Invalid date string');
   Result := Pad4(Y) + '-' + Pad2(Mo) + '-' + Pad2(D) + 'T' +
     Pad2(H) + ':' + Pad2(Mi) + ':' + Pad2(Se) + 'Z';
+  { only so that the compiler does not warn }
   HasMo := HasMo;
   HasD := HasD;
   HasH := HasH;
@@ -1121,6 +1176,7 @@ end;
 
 function TPlistXmlScanner.LineAt(Pos: Integer): Integer;
 var
+  { looks through the text again each time }
   I: Integer;
 begin
   Result := 1;
@@ -1132,6 +1188,7 @@ end;
 procedure TPlistXmlScanner.PushEvent(const Ev: TXmlEvent);
 begin
   SetLength(FPushback, Length(FPushback) + 1);
+  { comes back first }
   FPushback[High(FPushback)] := Ev;
 end;
 
@@ -1142,6 +1199,7 @@ begin
   Found := Pos(Marker, Copy(FText, FPos, Length(FText)));
   if Found = 0 then
     raise EPlistError.Create('Invalid file');
+  { behind the marker }
   FPos := FPos + Found - 1 + Length(Marker);
 end;
 
@@ -1150,6 +1208,7 @@ var
   Start: Integer;
 begin
   Start := FPos;
+  { all that a name can hold }
   while (FPos <= Length(FText)) and
     ((FText[FPos] in ['A'..'Z', 'a'..'z', '0'..'9']) or
      (FText[FPos] = '-') or (FText[FPos] = '_') or
@@ -1173,6 +1232,7 @@ begin
       Inc(I);
       Continue;
     end;
+    { an entity ends at the semicolon }
     Len := Pos(';', Copy(Raw, I, Length(Raw)));
     if Len = 0 then
       raise EPlistError.Create('Invalid file');
@@ -1190,6 +1250,7 @@ begin
     else if (Length(Name) > 1) and (Name[1] = '#') then
     begin
       CP := 0;
+      { a number with base 16 }
       if (Length(Name) > 2) and ((Name[2] = 'x') or
         (Name[2] = 'X')) then
       begin
@@ -1220,6 +1281,7 @@ begin
   Result.Name := '';
   Result.Text := '';
   Result.Line := 0;
+  { one that was given back }
   if Length(FPushback) > 0 then
   begin
     Result := FPushback[High(FPushback)];
@@ -1234,6 +1296,7 @@ begin
       Result.Line := LineAt(FPos);
       Exit;
     end;
+    { text, up to the next tag }
     if FText[FPos] <> '<' then
     begin
       StartPos := FPos;
@@ -1247,16 +1310,19 @@ begin
     end;
     StartPos := FPos;
     Rest := Copy(FText, FPos, Length(FText) - FPos + 1);
+    { a comment }
     if Copy(Rest, 1, 4) = '<!--' then
     begin
       SkipTo('-->');
       Continue;
     end;
+    { a command for a program, or the head of the file }
     if Copy(Rest, 1, 2) = '<?' then
     begin
       SkipTo('?>');
       Continue;
     end;
+    { text in which nothing has a special meaning }
     if Copy(Rest, 1, 9) = '<![CDATA[' then
     begin
       FPos := FPos + 9;
@@ -1277,6 +1343,7 @@ begin
       I := FPos;
       while I <= Length(FText) do
       begin
+        { inside of quotes the other characters do not count }
         if (Quote <> #0) then
         begin
           if FText[I] = Quote then
@@ -1300,10 +1367,12 @@ begin
       FPos := I + 1;
       Continue;
     end;
+    { the end of an element }
     if Copy(Rest, 1, 2) = '</' then
     begin
       FPos := FPos + 2;
       Result.Name := ParseName;
+      { blanks may stand behind the name }
       while (FPos <= Length(FText)) and (FText[FPos] <> '>') do
         Inc(FPos);
       if FPos > Length(FText) then
@@ -1321,6 +1390,7 @@ begin
     Quote := #0;
     I := FPos;
     ClosePos := -1;
+    { the end of the tag, but not one inside of quotes }
     while I <= Length(FText) do
     begin
       if Quote <> #0 then
@@ -1341,6 +1411,7 @@ begin
       raise EPlistError.Create('Invalid file');
     Result.Kind := xeStart;
     I := ClosePos - 1;
+    { go back over blanks }
     while (I > FPos) and ((FText[I] = ' ') or (FText[I] = #9) or
       (FText[I] = #10) or (FText[I] = #13)) do
       Dec(I);
@@ -1357,6 +1428,7 @@ end;
 function NextNonText(Scan: TPlistXmlScanner): TXmlEvent;
 begin
   Result := Scan.NextEvent;
+  { text between the elements has no meaning }
   while Result.Kind = xeText do
     Result := Scan.NextEvent;
 end;
@@ -1371,6 +1443,7 @@ begin
   begin
     Ev := Scan.NextEvent;
     case Ev.Kind of
+      { can come in several parts }
       xeText: Result := Result + Ev.Text;
       xeEnd:
         if Ev.Name = EndName then
@@ -1385,6 +1458,7 @@ begin
         'unexpected element at line %d', [Ev.Line]));
     end;
   end;
+  { only so that the compiler does not warn }
   EndLine := EndLine;
 end;
 
@@ -1412,6 +1486,7 @@ var
   Item: TPlistValue;
   SelfClosed: Boolean;
 begin
+  { like <true/> }
   SelfClosed := First.Kind = xeSelfClose;
   if SelfClosed or (First.Kind = xeStart) then
   begin
@@ -1422,6 +1497,7 @@ begin
         Exit;
       while True do
       begin
+        { first the key }
         Ev := NextNonText(Scan);
         if Ev.Kind = xeEnd then
         begin
@@ -1440,6 +1516,7 @@ begin
           KeyText := ''
         else
           KeyText := CollectText(Scan, 'key', Ev.Line);
+        { then the value }
         Ev := NextNonText(Scan);
         if (Ev.Kind = xeEnd) and (Ev.Name = 'dict') then
           raise EPlistError.Create(Format(
@@ -1454,6 +1531,7 @@ begin
     else if First.Name = 'array' then
     begin
       Result := PlistArray;
+      { it has no end tag of its own }
       if SelfClosed then
         Exit;
       while True do
@@ -1544,6 +1622,7 @@ begin
       raise EPlistError.Create('Invalid file');
     if (Ev.Kind = xeEnd) then
       raise EPlistError.Create('Invalid file');
+    { usually all stands in it }
     if Ev.Name = 'plist' then
     begin
       if Ev.Kind = xeSelfClose then
@@ -1552,11 +1631,13 @@ begin
         Exit;
       end;
       Result := ParsePlistValue(Scan);
+      { nothing may follow the value }
       Ev := NextNonText(Scan);
       if (Ev.Kind <> xeEnd) or (Ev.Name <> 'plist') then
         raise EPlistError.Create('Invalid file');
     end
     else
+      { a value alone is good too }
       Result := ParsePlistValueFromEvent(Scan, Ev);
   finally
     Scan.Free;
@@ -1573,13 +1654,16 @@ begin
   for I := 1 to Length(S) do
   begin
     B := Byte(S[I]);
+    { XML cannot hold these }
     if (B < $20) and (S[I] <> #9) and (S[I] <> #10) and
       (S[I] <> #13) then
       raise EPlistError.Create(
         'strings can''t contain control characters; use bytes instead');
   end;
+  { one line end for all three forms }
   Result := StringReplace(S, #13#10, #10, [rfReplaceAll]);
   Result := StringReplace(Result, #13, #10, [rfReplaceAll]);
+  { first the &, as the others make new ones }
   Result := StringReplace(Result, '&', '&amp;', [rfReplaceAll]);
   Result := StringReplace(Result, '<', '&lt;', [rfReplaceAll]);
   Result := StringReplace(Result, '>', '&gt;', [rfReplaceAll]);
@@ -1600,8 +1684,10 @@ var
 begin
   Result := nil;
   SetLength(Result, Length(V.Keys));
+  { the order of the dictionary itself }
   for I := 0 to High(V.Keys) do
     Result[I] := I;
+  { a simple sort is enough for a few keys }
   if SortKeys then
     for I := 0 to High(Result) do
       for J := I + 1 to High(Result) do
@@ -1660,9 +1746,11 @@ begin
     pkData:
     begin
       XmlLine(OutText, Level, '<data>');
+      { lines get shorter the deeper they stand }
       MaxLen := 76 - 8 * Level;
       if MaxLen < 16 then
         MaxLen := 16;
+      { four letters hold three bytes }
       ChunkBytes := (MaxLen div 4) * 3;
       Pos := 0;
       while Pos < Length(V.DataValue) do
@@ -1708,6 +1796,7 @@ begin
         XmlLine(OutText, Level, '</array>');
       end;
     end;
+  { XML has nothing for null and UID }
   else
     raise EPlistError.Create(Format(
       'unsupported type: %s', [PlistKindName(V.Kind)]));
@@ -1763,6 +1852,7 @@ var
 begin
   Result := '';
   IsScalar := True;
+  { a letter for the kind, so two kinds never have the same key }
   case V.Kind of
     pkString:
       Result := 'S' + IntToStr(Length(V.StringValue)) + ':' +
@@ -1773,9 +1863,11 @@ begin
     begin
       if MathX.IsNaN(V.FloatValue) then
       begin
+        { one NaN is never equal to another }
         Inc(NanCounter);
         Result := 'Fnan#' + IntToStr(NanCounter);
       end
+      { 0.0 and -0.0 count as the same }
       else if V.FloatValue = 0 then
         Result := 'F' + HexStr(UInt64(0), 16)
       else
@@ -1794,6 +1886,7 @@ begin
         BytesToString(V.DataValue);
     pkDate:
     begin
+      { the same moment can be written in two ways }
       if DateTextToUnixMicros(V.DateValue, Micros) then
         Result := 'T' + IntToStr(Micros)
       else
@@ -1830,10 +1923,12 @@ begin
   Key := ScalarKey(V, IsScalar);
   if IsScalar then
   begin
+    { each value is written only once }
     Idx := FindScalarRef(Key);
     if Idx >= 0 then
       Exit(Idx);
   end;
+  { its place comes before those of its parts }
   Result := Length(FlatList);
   SetLength(FlatList, Result + 1);
   SetLength(FlatKeys, Result + 1);
@@ -1848,6 +1943,7 @@ begin
     Order := SortedKeyIndices(V, FlatSortKeys);
     SetLength(KeyRefs, Length(Order));
     SetLength(ValRefs, Length(Order));
+    { first all keys, then all values }
     for I := 0 to High(Order) do
       KeyRefs[I] := FlattenValue(PlistString(V.Keys[Order[I]]));
     for I := 0 to High(Order) do
@@ -1862,6 +1958,7 @@ begin
   end
   else if V.Kind = pkArray then
   begin
+    { the numbers of its parts }
     SetLength(FlatList[Result].ChildRefs, Length(V.Items));
     for I := 0 to High(V.Items) do
       FlatList[Result].ChildRefs[I] :=
@@ -1871,6 +1968,7 @@ end;
 
 function CountToSize(Count: UInt64): Integer;
 begin
+  { how many bytes a number needs }
   if Count < 256 then
     Result := 1
   else if Count < 65536 then
@@ -1884,10 +1982,12 @@ end;
 procedure BinWriteSize(var OutBytes: TByteArray;
   Token: Byte; Size: UInt64);
 begin
+  { a small size fits into the first byte }
   if Size < 15 then
     AppendByte(OutBytes, Token or Byte(Size))
   else if Size < 256 then
   begin
+    { 15 says that a number follows }
     AppendByte(OutBytes, Token or $0F);
     AppendByte(OutBytes, $10);
     AppendByte(OutBytes, Byte(Size));
@@ -1933,6 +2033,7 @@ begin
   FlatKeys := nil;
   FlatSortKeys := SortKeys;
   NanCounter := 0;
+  { give each object a number }
   TopObject := FlattenValue(V);
   RefSize := CountToSize(UInt64(Length(FlatList)));
   SetLength(Offsets, Length(FlatList));
@@ -1941,6 +2042,7 @@ begin
   for I := 0 to High(FlatList) do
   begin
     Entry := FlatList[I];
+    { where it starts }
     Offsets[I] := UInt64(Length(Result));
     case Entry.Val.Kind of
       pkNull: AppendByte(Result, $00);
@@ -1950,12 +2052,14 @@ begin
         else
           AppendByte(Result, $08);
       pkInt:
+        { negative numbers always have 8 bytes }
         if Entry.Val.IntValue < 0 then
         begin
           AppendByte(Result, $13);
           AppendUIntBE(Result,
             UInt64(Entry.Val.IntValue), 8);
         end
+        { else as few as possible }
         else if Entry.Val.IntValue < 256 then
         begin
           AppendByte(Result, $10);
@@ -1978,6 +2082,7 @@ begin
         end;
       pkFloat:
       begin
+        { the number 8 as a power of 2 }
         AppendByte(Result, $23);
         Move(Entry.Val.FloatValue, Bits, SizeOf(Bits));
         AppendUIntBE(Result, Bits, 8);
@@ -1989,6 +2094,7 @@ begin
             'invalid date string: %s',
             [PyReprStr(Entry.Val.DateValue)]));
         AppendByte(Result, $33);
+        { the time counts from 2001 }
         Secs := Double(Micros -
           Int64(978307200) * 1000000) / 1000000.0;
         Move(Secs, Bits, SizeOf(Bits));
@@ -2005,17 +2111,20 @@ begin
         Encoded := Utf8ToUtf16BE(Entry.Val.StringValue, IsAscii);
         if IsAscii then
         begin
+          { one byte for each character }
           BinWriteSize(Result, $50, UInt64(Length(Encoded)));
           AppendBytes(Result, Encoded);
         end
         else
         begin
+          { two bytes for each unit }
           BinWriteSize(Result, $60, UInt64(Length(Encoded) div 2));
           AppendBytes(Result, Encoded);
         end;
       end;
       pkUID:
       begin
+        { the low digit is the number of bytes minus 1 }
         if Entry.Val.UIDValue < 256 then
         begin
           AppendByte(Result, $80);
@@ -2039,6 +2148,7 @@ begin
       end;
       pkArray:
       begin
+        { the size, then the numbers of its parts }
         BinWriteSize(Result, $A0,
           UInt64(Length(Entry.ChildRefs)));
         for J := 0 to High(Entry.ChildRefs) do
@@ -2047,6 +2157,7 @@ begin
       end;
       pkDict:
       begin
+        { the size counts pairs }
         BinWriteSize(Result, $D0,
           UInt64(Length(Entry.ChildRefs) div 2));
         for J := 0 to High(Entry.ChildRefs) do
@@ -2060,10 +2171,13 @@ begin
   end;
   OffsetTableOffset := Length(Result);
   OffsetSize := CountToSize(UInt64(OffsetTableOffset));
+  { the table with the places of all objects }
   for I := 0 to High(Offsets) do
     AppendUIntBE(Result, Offsets[I], OffsetSize);
+  { the last 32 bytes say how to read the rest }
   for I := 1 to 5 do
     AppendByte(Result, 0);
+  { the sort version, which is not used }
   AppendByte(Result, 0);
   AppendByte(Result, Byte(OffsetSize));
   AppendByte(Result, Byte(RefSize));
@@ -2092,6 +2206,7 @@ var
   I: Integer;
 begin
   Result := nil;
+  { all bytes must be there }
   if (Pos < 0) or (Count < 0) or
     (Pos + Count > Length(BinData)) then
     raise BinInvalid;
@@ -2105,6 +2220,7 @@ var
   I: Integer;
 begin
   Result := 0;
+  { more do not fit }
   if Count > 8 then
     raise BinInvalid;
   for I := 0 to Count - 1 do
@@ -2123,6 +2239,7 @@ begin
   begin
     if Pos >= Length(BinData) then
       raise BinInvalid;
+    { the size of the number, as a power of 2 }
     M := BinData[Pos] and $03;
     Inc(Pos);
     S := 1 shl M;
@@ -2140,6 +2257,7 @@ function BinReadRefs(Pos: Integer; Count: UInt64;
 var
   I: Integer;
 begin
+  { far too many, so the file is broken }
   if Count > 100000000 then
     raise BinInvalid;
   SetLength(Refs, Integer(Count));
@@ -2164,8 +2282,10 @@ var
 begin
   if (Ref < 0) or (UInt64(Ref) >= BinNumObjects) then
     raise BinInvalid;
+  { read before, as several places can point to it }
   if BinState[Ref] = 2 then
     Exit(BinObjects[Ref]);
+  { it holds itself }
   if BinState[Ref] = 1 then
     raise EPlistError.Create(
       'cyclic object reference in binary plist (documented subset)');
@@ -2176,6 +2296,7 @@ begin
   Pos := Offset;
   Token := BinData[Pos];
   Inc(Pos);
+  { the high half is the kind, the low half the size }
   TokenH := Token and $F0;
   TokenL := Token and $0F;
   case Token of
@@ -2184,12 +2305,14 @@ begin
     $09: Result := PlistBool(True);
     $0F: Result := PlistData(nil);
   else
+    { a whole number }
     if TokenH = $10 then
     begin
       NBytes := 1 shl TokenL;
       if NBytes > 8 then
       begin
         Raw := BinReadBytes(Pos, NBytes);
+        { a negative number }
         if Raw[0] and $80 <> 0 then
         begin
           if NBytes > 8 then
@@ -2207,6 +2330,7 @@ begin
           Result := PlistInt(SignedVal);
         end
         else
+        { only zeros in front, else it is too large }
         begin
           I := 0;
           while (I < NBytes - 8) and (Raw[I] = 0) do
@@ -2221,6 +2345,7 @@ begin
           Result := PlistInt(Int64(UV));
         end;
       end
+      { 8 bytes have a sign, shorter ones do not }
       else if TokenL >= 3 then
       begin
         UV := BinReadUIntBE(Pos, NBytes);
@@ -2235,18 +2360,21 @@ begin
         Result := PlistInt(Int64(UV));
       end;
     end
+    { a small floating point number }
     else if Token = $22 then
     begin
       Raw := BinReadBytes(Pos, 4);
       Move(Raw[0], FSingle, SizeOf(FSingle));
       Result := PlistFloat(Double(FSingle));
     end
+    { a usual one }
     else if Token = $23 then
     begin
       Bits := BinReadUIntBE(Pos, 8);
       Move(Bits, F, SizeOf(F));
       Result := PlistFloat(F);
     end
+    { a date, in seconds from 2001 }
     else if Token = $33 then
     begin
       Bits := BinReadUIntBE(Pos, 8);
@@ -2255,6 +2383,7 @@ begin
       UnixMicros := Micros + Int64(978307200) * 1000000;
       Result := PlistDate(UnixMicrosToDateText(UnixMicros));
     end
+    { bytes }
     else if TokenH = $40 then
     begin
       Size := BinGetSize(Pos, TokenL);
@@ -2263,6 +2392,7 @@ begin
       Raw := BinReadBytes(Pos, Integer(Size));
       Result := PlistData(Raw);
     end
+    { plain ASCII }
     else if TokenH = $50 then
     begin
       Size := BinGetSize(Pos, TokenL);
@@ -2274,6 +2404,7 @@ begin
           raise BinInvalid;
       Result := PlistString(BytesToString(Raw));
     end
+    { the size counts units of two bytes }
     else if TokenH = $60 then
     begin
       Size := BinGetSize(Pos, TokenL);
@@ -2282,6 +2413,7 @@ begin
       Raw := BinReadBytes(Pos, Integer(Size) * 2);
       Result := PlistString(Utf16BEToUtf8(Raw));
     end
+    { a UID }
     else if TokenH = $80 then
     begin
       NBytes := 1 + TokenL;
@@ -2290,12 +2422,14 @@ begin
       UV := BinReadUIntBE(Pos, NBytes);
       Result := PlistUID(UV);
     end
+    { a list }
     else if TokenH = $A0 then
     begin
       Size := BinGetSize(Pos, TokenL);
       BinReadRefs(Pos, Size, KeyRefs);
       Result := PlistArray;
       BinObjects[Ref] := Result;
+      { each part, which can be a list again }
       for I := 0 to High(KeyRefs) do
       begin
         ItemVal := BinReadObject(KeyRefs[I]);
@@ -2304,6 +2438,7 @@ begin
       { refresh stored copy after appends }
       BinObjects[Ref] := Result;
     end
+    { a dictionary: first all keys, then all values }
     else if TokenH = $D0 then
     begin
       Size := BinGetSize(Pos, TokenL);
@@ -2333,23 +2468,27 @@ var
   TrailerPos, OffsetSize, TopObject, I: Integer;
   OffsetTableOffset, NumObjects: UInt64;
 begin
+  { the head, an object and the end of the file need this much }
   if Length(Data) < 40 then
     raise BinInvalid;
   if BytesToString(Copy(Data, 0, 8)) <> 'bplist00' then
     raise BinInvalid;
   BinData := Data;
+  { the last 32 bytes say how to read the rest }
   TrailerPos := Length(Data) - 32;
   OffsetSize := Data[TrailerPos + 6];
   BinRefSize := Data[TrailerPos + 7];
   NumObjects := BinReadUIntBE(TrailerPos + 8, 8);
   TopObject := Integer(BinReadUIntBE(TrailerPos + 16, 8));
   OffsetTableOffset := BinReadUIntBE(TrailerPos + 24, 8);
+  { each object needs at least one byte }
   if NumObjects > UInt64(Length(Data)) then
     raise BinInvalid;
   BinNumObjects := NumObjects;
   if OffsetSize = 0 then
     raise BinInvalid;
   SetLength(BinOffsets, Integer(NumObjects));
+  { where each object starts }
   for I := 0 to Integer(NumObjects) - 1 do
     BinOffsets[I] := BinReadUIntBE(
       Integer(OffsetTableOffset) + I * OffsetSize, OffsetSize);
@@ -2357,6 +2496,7 @@ begin
   SetLength(BinState, Integer(NumObjects));
   for I := 0 to Integer(NumObjects) - 1 do
     BinState[I] := 0;
+  { all others are read when they are needed }
   Result := BinReadObject(TopObject);
 end;
 
@@ -2392,6 +2532,7 @@ begin
   end;
   if Length(Data) >= 4 then
   begin
+    { the marks of UTF-16 }
     if ((Data[0] = $FE) and (Data[1] = $FF)) or
       ((Data[0] = $FF) and (Data[1] = $FE)) then
       Exit(True);
@@ -2413,6 +2554,7 @@ var
   Swapped: TByteArray;
   I: Integer;
 begin
+  { the low byte comes first, so turn each pair around }
   if (Length(Data) >= 2) and (Data[0] = $FF) and
     (Data[1] = $FE) then
   begin
@@ -2432,6 +2574,7 @@ end;
 
 function PlistLoadFromBytes(const Data: TByteArray): TPlistValue;
 begin
+  { the head tells the form }
   if (Length(Data) >= 8) and
     (BytesToString(Copy(Data, 0, 8)) = 'bplist00') then
     Exit(ParsePlistBinary(Data));

@@ -62,9 +62,12 @@ uses
   StringX;
 
 const
+  { white space within a line, and with line ends }
   LWS = [' ', #9];
   FWS = [' ', #9, #13, #10];
+  { characters that have a meaning in addresses }
   SPECIALS = ['(', ')', '<', '>', '@', ',', ':', ';', '.', '"', '[', ']'];
+  { what ends an atom, such as a part of a domain }
   ATOM_ENDS = SPECIALS + FWS;
   { RFC 2822 lists the dot in a phrase as obsolete syntax that must be
     recognized }
@@ -72,6 +75,7 @@ const
 
 procedure Push(var A: TStringArray; const S: string);
 begin
+  { adds S at the end of A }
   SetLength(A, Length(A) + 1);
   A[High(A)] := S;
 end;
@@ -83,6 +87,7 @@ begin
   Result := '';
   for I := 0 to High(A) do
   begin
+    { the separator only between the parts }
     if I > 0 then
       Result := Result + Sep;
     Result := Result + A[I];
@@ -91,6 +96,7 @@ end;
 
 function OnePair(const RealName, Address: string): TEmailPairs;
 begin
+  { a list with a single address }
   Result := nil;
   SetLength(Result, 1);
   Result[0].RealName := RealName;
@@ -102,12 +108,14 @@ end;
 constructor TAddrListParser.Create(const Field: string);
 begin
   inherited Create;
+  { the text of a header, for example of "To" }
   FField := Field;
   FPos := 1;
 end;
 
 function TAddrListParser.More: Boolean;
 begin
+  { is there still something to read }
   Result := FPos <= Length(FField);
 end;
 
@@ -118,11 +126,13 @@ begin
   while More do
     if FField[FPos] in FWS then
     begin
+      { line ends do not count for the result }
       if FField[FPos] in LWS then
         Result := Result + FField[FPos];
       Inc(FPos);
     end
     else if FField[FPos] = '(' then
+      { comments are collected, they may hold the real name }
       Push(FComments, GetComment)
     else
       Break;
@@ -136,6 +146,7 @@ begin
   while More do
   begin
     Ad := GetAddress;
+    { something that is no address gives an empty pair }
     if Ad = nil then
       Ad := OnePair('', '');
     Result := Concat(Result, Ad);
@@ -149,9 +160,12 @@ var
   Spec, Name: string;
   Sub: TEmailPairs;
 begin
+  { the comments of this address only }
   FComments := nil;
   GotoNext;
+  { the way back, in case that this is no name }
   OldPos := FPos;
+  { a name, or the part before the @ }
   Phrases := GetPhraseList;
   GotoNext;
   Result := nil;
@@ -192,11 +206,14 @@ begin
         begin
           { a phrase and a route addr }
           Spec := GetRouteAddr;
+          { the name is what stood in front of the angle bracket }
           Name := Join(Phrases, ' ');
+          { comments become a part of the name }
           if FComments <> nil then
             Name := Name + ' (' + Join(FComments, ' ') + ')';
           Result := OnePair(Name, Spec);
         end;
+    { an unknown sign: skip it if nothing else can be done }
     else
       if Phrases <> nil then
         Result := OnePair(Join(FComments, ' '), Phrases[0])
@@ -204,6 +221,7 @@ begin
         Inc(FPos);
     end;
   GotoNext;
+  { the comma between two addresses }
   if More and (FField[FPos] = ',') then
     Inc(FPos);
 end;
@@ -215,10 +233,12 @@ var
 begin
   Result := '';
   ExpectRoute := False;
+  { step over the angle bracket }
   Inc(FPos);
   GotoNext;
   while More do
   begin
+    { an old way to give a path: @host1,@host2: }
     if ExpectRoute then
     begin
       GetDomain;
@@ -239,6 +259,7 @@ begin
         ':':
           Inc(FPos);
       else
+        { the address itself; what follows it is skipped }
         Result := GetAddrSpec;
         Inc(FPos);
         Break;
@@ -255,6 +276,7 @@ var
 
   procedure DropBlank;
   begin
+    { white space in front of a dot or at the end does not count }
     if (Parts <> nil) and (PythonSplit(Parts[High(Parts)], True) = nil) then
       SetLength(Parts, Length(Parts) - 1);
   end;
@@ -264,6 +286,7 @@ begin
   GotoNext;
   while More do
   begin
+    { white space after a dot is dropped }
     PreserveWs := True;
     if FField[FPos] = '.' then
     begin
@@ -273,20 +296,24 @@ begin
       PreserveWs := False;
     end
     else if FField[FPos] = '"' then
+      { the quotes and backslashes are written again }
       Push(Parts, '"' + StringReplace(StringReplace(GetQuote, '\', '\\',
         [rfReplaceAll]), '"', '\"', [rfReplaceAll]) + '"')
+    { the end of the part before the @ }
     else if FField[FPos] in ATOM_ENDS then
     begin
       DropBlank;
       Break;
     end
     else
+      { a plain word }
       Push(Parts, GetAtom(ATOM_ENDS));
     Ws := GotoNext;
     if PreserveWs and (Ws <> '') then
       Push(Parts, Ws);
   end;
   Result := Join(Parts, '');
+  { an address without a domain }
   if not More or (FField[FPos] <> '@') then
     Exit;
   Inc(FPos);
@@ -311,6 +338,7 @@ begin
       '[':
         Result := Result + GetDomainLiteral;
       '.':
+        { dots and words follow each other }
         begin
           Inc(FPos);
           Result := Result + '.';
@@ -319,6 +347,7 @@ begin
         { bpo-34155: no domains with two @ }
         Exit('');
     else
+      { anything else ends the domain }
       if FField[FPos] in ATOM_ENDS then
         Break;
       Result := Result + GetAtom(ATOM_ENDS);
@@ -331,22 +360,26 @@ var
   Quoted: Boolean;
 begin
   Result := '';
+  { the text must begin with the right sign }
   if FField[FPos] <> BeginChar then
     Exit;
   Quoted := False;
   Inc(FPos);
   while More do
   begin
+    { the character after a backslash is taken as it is }
     if Quoted then
     begin
       Result := Result + FField[FPos];
       Quoted := False;
     end
+    { the end; it does not belong to the result }
     else if FField[FPos] in EndChars then
     begin
       Inc(FPos);
       Break;
     end
+    { comments may hold comments }
     else if AllowComments and (FField[FPos] = '(') then
     begin
       Result := Result + GetComment;
@@ -360,6 +393,7 @@ begin
   end;
 end;
 
+{ the line end is a stop too, for texts without a closing quote }
 function TAddrListParser.GetQuote: string;
 begin
   Result := GetDelimited('"', ['"', #13], False);
@@ -379,6 +413,7 @@ function TAddrListParser.GetAtom(const Ends: TSysCharSet): string;
 var
   Start: Integer;
 begin
+  { up to the next character that ends the word }
   Start := FPos;
   while More and not (FField[FPos] in Ends) do
     Inc(FPos);
@@ -389,6 +424,7 @@ function TAddrListParser.GetPhraseList: TStringArray;
 begin
   Result := nil;
   while More do
+    { words, quoted texts and comments in any order }
     if FField[FPos] in FWS then
       Inc(FPos)
     else if FField[FPos] = '"' then
@@ -421,6 +457,7 @@ function StripQuotedRealnames(const Addr: string): string;
 var
   I, Start, Open: Integer;
 begin
+  { nothing to strip }
   if Pos('"', Addr) = 0 then
     Exit(Addr);
   Result := '';
@@ -429,12 +466,14 @@ begin
   I := 1;
   while I <= Length(Addr) do
   begin
+    { the character after a backslash does not count }
     if Addr[I] = '\' then
       Inc(I)
     else if Addr[I] = '"' then
       if Open = 0 then
         Open := I
       else
+      { the text in front of the quotes is kept }
       begin
         Result := Result + Copy(Addr, Start, Open - Start);
         Start := I + 1;
@@ -442,6 +481,7 @@ begin
       end;
     Inc(I);
   end;
+  { the rest, also with a quote that was never closed }
   Result := Result + Copy(Addr, Start, MaxInt);
 end;
 
@@ -450,17 +490,20 @@ var
   S: string;
   I, Opens: Integer;
 begin
+  { brackets within quotes are no comments }
   S := StripQuotedRealnames(Addr);
   Opens := 0;
   I := 1;
   while I <= Length(S) do
   begin
     case S[I] of
+      { the character after a backslash does not count }
       '\': Inc(I);
       '(': Inc(Opens);
       ')':
         begin
           Dec(Opens);
+          { closed before it was opened }
           if Opens < 0 then
             Exit(False);
         end;
@@ -475,6 +518,7 @@ begin
   if CheckParenthesis(Value) then
     Result := Value
   else
+    { the text of an empty pair, which gives no valid address }
     Result := '('''', '''')';
 end;
 
@@ -497,6 +541,7 @@ var
 begin
   Result.RealName := '';
   Result.Address := '';
+  { strict means: exactly one address, or none }
   if Strict then
   begin
     Pairs := AddressList(PreParse(Addr));
@@ -506,6 +551,7 @@ begin
   end
   else
     Pairs := AddressList(Addr);
+  { without strict the first address is taken }
   if Pairs <> nil then
     Result := Pairs[0];
 end;
@@ -519,6 +565,7 @@ var
 begin
   Values := nil;
   SetLength(Values, Length(FieldValues));
+  { look at each field on its own, then at all together }
   for I := 0 to High(Values) do
     if Strict then
       Values[I] := PreParse(FieldValues[I])
@@ -534,6 +581,7 @@ begin
     for C in StripQuotedRealnames(Values[I]) do
       if C = ',' then
         Inc(Expected);
+  { the number does not fit, so do not trust the result }
   if Length(Result) <> Expected then
     Result := OnePair('', '');
 end;
@@ -545,6 +593,7 @@ var
   I, N: Integer;
 begin
   N := 0;
+  { the address must be ASCII }
   for I := 1 to Length(Address) do
   begin
     if Address[I] >= #128 then
@@ -552,6 +601,7 @@ begin
         IntToStr(N));
     Inc(N);
   end;
+  { without a name just the address }
   if RealName = '' then
     Exit(Address);
   Quotes := '';
@@ -561,9 +611,11 @@ begin
     if C >= #128 then
       raise EPyNotImplementedError.Create(
         'formataddr() of a name that is not ASCII');
+    { characters that need quotes around the name }
     if C in ['[', ']', '\', '(', ')', '<', '>', '@', ',', ':', ';', '"', '.']
     then
       Quotes := '"';
+    { and those that need a backslash as well }
     if C in ['\', '"'] then
       Name := Name + '\';
     Name := Name + C;

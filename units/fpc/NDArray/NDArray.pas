@@ -178,11 +178,13 @@ implementation
 
 { ---- Private helpers ---- }
 
+{ 0 is a valid length: an array without elements }
 procedure ValidateShape(const Shape: array of Integer);  { entry point }
 var
   I: Integer;
 begin
   if Length(Shape) = 0 then
+    { NumPy allows a 0-d array; here a scalar is an array of shape [1] }
     raise ENDArrayError.Create('shape must have at least one dimension');
   if Length(Shape) > ND_MAX_DIMS then
     raise ENDArrayError.CreateFmt(
@@ -194,6 +196,7 @@ begin
         'negative dimension %d in shape', [Shape[I]]);
 end;
 
+{ the number of elements }
 function ShapeSize(const Shape: array of Integer): Integer;  { entry point }
 var
   I: Integer;
@@ -203,6 +206,7 @@ begin
     Result := Result * Shape[I];
 end;
 
+{ the length of the one array that the dtype uses }
 function ActiveLength(const A: TNDArray): Integer;
 begin
   case A.Dtype of
@@ -230,8 +234,10 @@ begin
     raise ENDArrayError.CreateFmt(
       '%s: dtype mismatch (expected %s, got %s)',
       [What, DtypeName(Expected), DtypeName(A.Dtype)]);
+{ the message names the operation, as in "matmul: dtype mismatch" }
 end;
 
+{ an open array as a dynamic one }
 function ShapeToIntArray(const Shape: array of Integer): TIntArray;
 var
   I: Integer;
@@ -242,6 +248,8 @@ begin
     Result[I] := Shape[I];
 end;
 
+{ the fields are public, so data and shape might not fit; every public routine
+  checks this first }
 procedure ValidateArray(const A: TNDArray);  { entry point }
 var
   Expected: Integer;
@@ -260,9 +268,11 @@ begin
   ValidateShape(Shape);
   Result.Shape := ShapeToIntArray(Shape);
   Result.Dtype := Dtype;
+  { only the array of the dtype is used, the others stay nil }
   Result.Data := nil;
   Result.IntData := nil;
   Result.BoolData := nil;
+  { SetLength fills with zeros or False }
   case Dtype of
     dtInt64: SetLength(Result.IntData, ShapeSize(Shape));
     dtBool: SetLength(Result.BoolData, ShapeSize(Shape));
@@ -271,6 +281,7 @@ begin
   end;
 end;
 
+{ the element as a float: True is 1; integers beyond 2^53 are rounded }
 function ElemAsDouble(const A: TNDArray; Lin: Integer): Double;
 begin
   case A.Dtype of
@@ -291,6 +302,7 @@ function SignBitD(X: Double): Boolean;
 var
   Bits: Int64;
 begin
+  { the sign bit of a Double is that of an Int64 with the same bits }
   Move(X, Bits, SizeOf(Bits));
   Result := Bits < 0;
 end;
@@ -300,6 +312,7 @@ var
   Bits: Int64;
 begin
   Move(X, Bits, SizeOf(Bits));
+  { without the sign bit; the fraction must be zero, or it is a NaN }
   Result := (Bits and Int64($7FFFFFFFFFFFFFFF)) = Int64($7FF0000000000000);
 end;
 
@@ -309,6 +322,7 @@ var
 begin
   if B = 0.0 then
   begin
+    { 0 / 0 and NaN / 0 give NaN }
     if (A = 0.0) or (A <> A) then
     begin
       Bits := Int64($7FF8000000000000);
@@ -316,12 +330,15 @@ begin
     end
     else
     begin
+      { anything else over zero is infinite, with the sign of the quotient;
+        -0.0 counts as negative }
       Bits := Int64($7FF0000000000000);
       Move(Bits, Result, SizeOf(Result));
       if SignBitD(A) xor SignBitD(B) then
         Result := -Result;
     end;
   end
+  { infinity over infinity has no value }
   else if IsInfiniteD(A) and IsInfiniteD(B) then
   begin
     Bits := Int64($7FF8000000000000);
@@ -331,6 +348,7 @@ begin
     Result := A / B;
 end;
 
+{ a copy of the elements, so the two arrays do not share storage }
 procedure CopyStorage(var Dst: TNDArray; const Src: TNDArray);
 var
   I: Integer;
@@ -366,6 +384,8 @@ begin
   Result := MakeArrayDtype(Shape, dtFloat64);
 end;
 
+{ the indices of the element with the number Linear, in C order: the last axis
+  runs fastest }
 procedure Decompose(Linear: Integer; const Shape: array of Integer;
   out Indices: TIntArray);
 var
@@ -375,11 +395,13 @@ begin
   SetLength(Indices, Length(Shape));
   for Axis := High(Shape) downto 0 do
   begin
+    { the digits of a number whose base differs from place to place }
     Indices[Axis] := Linear mod Shape[Axis];
     Linear := Linear div Shape[Axis];
   end;
 end;
 
+{ the inverse of Decompose; the indices are not checked }
 function OffsetOf(const Shape, Indices: array of Integer): Integer;
 var
   Axis: Integer;
@@ -391,6 +413,7 @@ end;
 
 function NormalizeAxis(Axis, NDims: Integer): Integer;  { entry point }
 begin
+  { -1 is the last axis }
   if Axis < 0 then
     Inc(Axis, NDims);
   if (Axis < 0) or (Axis >= NDims) then
@@ -400,6 +423,7 @@ begin
   Result := Axis;
 end;
 
+{ the smallest element or the mean of nothing is not defined }
 procedure CheckNonEmpty(const A: TNDArray);  { entry point }
 begin
   if NDArraySize(A) = 0 then
@@ -446,6 +470,7 @@ begin
   Result.IntData := nil;
   Result.BoolData := nil;
   Result.Data := nil;
+  { a copy; the caller's array stays free }
   SetLength(Result.Data, Length(Data));
   for I := 0 to High(Data) do
     Result.Data[I] := Data[I];
@@ -458,10 +483,13 @@ var
 begin
   if Step = 0.0 then
     raise ENDArrayError.Create('arange step must not be zero');
+  { the number of steps, with a fraction; it is negative when Step leads away
+    from Stop }
   Span := (Stop - Start) / Step;
   if Span <= 0 then
     N := 0
   else
+    { round up, since Stop itself is not reached }
     N := Integer(Trunc(Span));
     if N < Span then
       Inc(N);
@@ -474,6 +502,7 @@ begin
   Result.Data := nil;
   SetLength(Result.Data, N);
   for I := 0 to N - 1 do
+    { a product rather than a running sum, so rounding errors do not add up }
     Result.Data[I] := Start + I * Step;
 end;
 
@@ -500,16 +529,20 @@ begin
   SetLength(Result.Data, N);
   if N = 0 then
     Exit;
+  { with the end point N values have N - 1 gaps between them }
   if Endpoint then
     Divisor := N - 1
   else
     Divisor := N;
+  { a single value }
   if Divisor = 0 then
   begin
     Result.Data[0] := Start;
     Exit;
   end;
   for I := 0 to N - 1 do
+    { multiply first, divide last: this gives Stop exactly at the end in the
+      usual cases }
     Result.Data[I] := Start + (Stop - Start) * I / Divisor;
 end;
 
@@ -528,6 +561,7 @@ begin
   for R := 0 to N - 1 do
     for C := 0 to M - 1 do
       if R = C then
+        { row-major: row R starts at R * M }
         Result.Data[R * M + C] := 1.0;
 end;
 
@@ -558,6 +592,7 @@ begin
   Result := A.Shape[NormalizeAxis(Axis, Length(A.Shape))];
 end;
 
+{ the checked form of OffsetOf; negative indices are not taken }
 function NDArrayOffset(const Shape, Indices: array of Integer): Integer;
 var
   Axis: Integer;
@@ -606,6 +641,8 @@ begin
   end;
 end;
 
+{ the full index from the index of a reduced array: AxisValue is put in at the
+  place Axis }
 procedure BuildFullIndex(const ReducedIdx: array of Integer;
   Axis, AxisValue: Integer; out Idx: TIntArray);
 var
@@ -624,6 +661,8 @@ begin
     end;
 end;
 
+{ the shape of the result when A and B are combined: the shapes are written
+  flush right and a missing axis counts as 1 }
 function BroadcastShape(const AShape, BShape: array of Integer): TIntArray;
 var
   NDims, I, OffsetA, OffsetB, DimA, DimB: Integer;
@@ -635,6 +674,8 @@ begin
   SetLength(Result, NDims);
   for I := 0 to NDims - 1 do
   begin
+    { the axis of A that stands under the result axis I; negative if A has
+      none there }
     OffsetA := I - (NDims - Length(AShape));
     OffsetB := I - (NDims - Length(BShape));
     if OffsetA < 0 then
@@ -645,6 +686,7 @@ begin
       DimB := 1
     else
       DimB := BShape[OffsetB];
+    { equal lengths fit, and a length of 1 is stretched to the other }
     if DimA = DimB then
       Result[I] := DimA
     else if DimA = 1 then
@@ -658,6 +700,7 @@ begin
   end;
 end;
 
+{ the element of an operand that belongs to a place in the result }
 function OperandOffset(const OperandShape, ResultIndices: array of Integer;
   ResultNDims: Integer): Integer;
 var
@@ -667,8 +710,10 @@ begin
   Result := 0;
   for Axis := 0 to High(OperandShape) do
   begin
+    { flush right again }
     ResultAxis := ResultNDims - Length(OperandShape) + Axis;
     Idx := ResultIndices[ResultAxis];
+    { an axis of length 1 is stretched: its only element is used every time }
     if OperandShape[Axis] = 1 then
       Idx := 0;
     Result := Result * OperandShape[Axis] + Idx;
@@ -686,6 +731,7 @@ begin
   ValidateArray(B);
   RequireDtype(A, dtFloat64, 'elementwise');
   RequireDtype(B, dtFloat64, 'elementwise');
+  { raises when the shapes do not fit }
   BShape := BroadcastShape(A.Shape, B.Shape);
   Result := MakeArray(BShape);
   Total := Length(Result.Data);
@@ -694,6 +740,7 @@ begin
     Decompose(I, BShape, Idx);
     AV := A.Data[OperandOffset(A.Shape, Idx, Length(BShape))];
     BV := B.Data[OperandOffset(B.Shape, Idx, Length(BShape))];
+    { 0 add, 1 subtract, 2 multiply, 3 divide }
     case Op of
       0: Result.Data[I] := AV + BV;
       1: Result.Data[I] := AV - BV;
@@ -731,6 +778,7 @@ begin
   RequireDtype(A, dtFloat64, 'scaled');
   Result := NDArrayCopy(A);
   for I := 0 to High(Result.Data) do
+    { the same numbers as in Elementwise }
     case Op of
       0: Result.Data[I] := Result.Data[I] + V;
       1: Result.Data[I] := Result.Data[I] - V;
@@ -772,6 +820,8 @@ var
   I: Integer;
 begin
   ValidateArray(A);
+  { a plain sum; NumPy adds in pairs, so the last digits can differ. No
+    elements give 0 }
   Result := 0.0;
   for I := 0 to ActiveLength(A) - 1 do
     Result := Result + ElemAsDouble(A, I);
@@ -793,6 +843,8 @@ begin
   CheckNonEmpty(A);
   Result := A.Data[0];
   for I := 1 to High(A.Data) do
+    { a NaN is never smaller, so NaNs are passed over unless the first element
+      is one }
     if A.Data[I] < Result then
       Result := A.Data[I];
 end;
@@ -810,6 +862,7 @@ begin
       Result := A.Data[I];
 end;
 
+{ the number of the first smallest element in the flattened array }
 function NDArrayArgMinFlat(const A: TNDArray): Integer;
 var
   I: Integer;
@@ -836,6 +889,7 @@ begin
       Result := I;
 end;
 
+{ Op: 0 sum, 1 mean, 2 smallest, 3 largest }
 function ReduceAxis(const A: TNDArray; Axis: Integer; Op: Integer): TNDArray;
 var
   NDims, NormAxis, I, J, AxisLen: Integer;
@@ -860,6 +914,7 @@ begin
   begin
     RShape := nil;
     SetLength(RShape, NDims - 1);
+    { the shape without the axis that is reduced }
     J := 0;
     for I := 0 to NDims - 1 do
       if I <> NormAxis then
@@ -870,6 +925,7 @@ begin
   end;
   Result := MakeArray(RShape);
   AxisLen := A.Shape[NormAxis];
+  { the sum over nothing is 0, the other three are not defined }
   if (Op <> 0) and (AxisLen = 0) then
     raise ENDArrayError.Create(
       'zero-size array to reduction operation');
@@ -879,6 +935,7 @@ begin
     { accumulate over the axis: iterate full indices and pick those
       whose non-axis coordinates equal this result element }
     Decompose(I, RShape, RIdx);
+    { a single axis: the whole array is reduced }
     if NDims = 1 then
     begin
       if Op = 0 then
@@ -891,6 +948,8 @@ begin
         Result.Data[I] := NDArrayMaxAll(A);
       Continue;
     end;
+    { J runs along the axis; First lets the first element start the search for
+      the extreme }
     J := 0;
     V := 0.0;
     First := True;
@@ -916,6 +975,7 @@ begin
       First := False;
       Inc(J);
     end;
+    { the mean is the sum so far over the length }
     if Op = 1 then
       V := V / AxisLen;
     Result.Data[I] := V;
@@ -957,11 +1017,13 @@ begin
       'shape has %d dimensions; maximum is %d',
       [Length(NewShape), ND_MAX_DIMS]);
   for I := 0 to High(NewShape) do
+    { -1 is allowed and stands for the length that follows from the others }
     if NewShape[I] < -1 then
       raise ENDArrayError.CreateFmt(
         'negative dimension %d in shape', [NewShape[I]]);
   Total := ActiveLength(A);
   UnknownAxis := -1;
+  { the product of the lengths that are given }
   KnownProduct := 1;
   for I := 0 to High(NewShape) do
   begin
@@ -978,6 +1040,7 @@ begin
   Result.Shape := ShapeToIntArray(NewShape);
   if UnknownAxis >= 0 then
   begin
+    { the elements must divide evenly }
     if (KnownProduct = 0) or (Total mod KnownProduct <> 0) then
       raise ENDArrayError.CreateFmt(
         'cannot reshape array of size %d into shape (%s)',
@@ -988,6 +1051,8 @@ begin
     raise ENDArrayError.CreateFmt(
       'cannot reshape array of size %d into shape (%s)',
       [Total, IntArrayToStr(NewShape)]);
+  { the order in memory stays the same, only the shape changes; the data are
+    copied }
   CopyStorage(Result, A);
 end;
 
@@ -997,6 +1062,7 @@ begin
   Result := NDArrayReshape(A, [ActiveLength(A)]);
 end;
 
+{ the axes in reverse order, like A.T }
 function NDArrayTranspose(const A: TNDArray): TNDArray;
 var
   NDims, I, Axis: Integer;
@@ -1016,6 +1082,7 @@ begin
     Idx := nil;
     SetLength(Idx, NDims);
     for Axis := 0 to NDims - 1 do
+      { the element (i, j, k) of the result is (k, j, i) of A }
       Idx[Axis] := TIdx[NDims - 1 - Axis];
     case A.Dtype of
       dtInt64: Result.IntData[I] := A.IntData[OffsetOf(A.Shape, Idx)];
@@ -1038,6 +1105,7 @@ begin
   if (Length(A.Shape) <> 2) or (Length(B.Shape) <> 2) then
     raise ENDArrayError.Create('matmul: operands must be 2-D in v0.1');
   M := A.Shape[0];
+  { the inner length must be the same on both sides }
   K := A.Shape[1];
   if B.Shape[0] <> K then
     raise ENDArrayError.CreateFmt(
@@ -1050,6 +1118,7 @@ begin
     begin
       Acc := 0.0;
       for P := 0 to K - 1 do
+        { row I of A times column J of B }
         Acc := Acc + A.Data[I * K + P] * B.Data[P * N + J];
       Result.Data[I * N + J] := Acc;
     end;
@@ -1069,6 +1138,7 @@ begin
       'concatenate: arrays must have the same number of dimensions');
   NDims := Length(A.Shape);
   NormAxis := NormalizeAxis(Axis, NDims);
+  { only the lengths along Axis may differ }
   for AxisI := 0 to NDims - 1 do
     if (AxisI <> NormAxis) and (A.Shape[AxisI] <> B.Shape[AxisI]) then
       raise ENDArrayError.CreateFmt(
@@ -1077,11 +1147,13 @@ begin
   if A.Dtype <> B.Dtype then
     raise ENDArrayError.Create('concatenate: dtype mismatch');
   NShape := ShapeToIntArray(A.Shape);
+  { A comes first, then B }
   NShape[NormAxis] := A.Shape[NormAxis] + B.Shape[NormAxis];
   Result := MakeArrayDtype(NShape, A.Dtype);
   for I := 0 to ActiveLength(Result) - 1 do
   begin
     Decompose(I, NShape, Idx);
+    { this place lies in A; the index is the same there }
     if Idx[NormAxis] < A.Shape[NormAxis] then
     begin
       case A.Dtype of
@@ -1097,6 +1169,7 @@ begin
       SetLength(BIdx, NDims);
       for AxisI := 0 to NDims - 1 do
         BIdx[AxisI] := Idx[AxisI];
+      { behind A: count from the start of B }
       BIdx[NormAxis] := Idx[NormAxis] - A.Shape[NormAxis];
       case A.Dtype of
         dtInt64: Result.IntData[I] := B.IntData[OffsetOf(B.Shape, BIdx)];
@@ -1125,6 +1198,7 @@ begin
       Result := False;
       Exit;
     end;
+  { int64 and float64 are different, even with equal numbers }
   if A.Dtype <> B.Dtype then
   begin
     Result := False;
@@ -1147,6 +1221,7 @@ begin
         end;
   else
     for I := 0 to High(A.Data) do
+      { a NaN is unlike everything, itself included }
       if A.Data[I] <> B.Data[I] then
       begin
         Result := False;
@@ -1165,11 +1240,13 @@ begin
   ValidateArray(B);
   RequireDtype(A, dtFloat64, 'NDArrayAllClose');
   RequireDtype(B, dtFloat64, 'NDArrayAllClose');
+  { no broadcasting here }
   if Length(A.Shape) <> Length(B.Shape) then
     Exit(False);
   for I := 0 to High(A.Shape) do
     if A.Shape[I] <> B.Shape[I] then
       Exit(False);
+  { an absolute tolerance only, unlike np.allclose }
   for I := 0 to High(A.Data) do
   begin
     Diff := A.Data[I] - B.Data[I];
@@ -1212,6 +1289,7 @@ begin
     Result.IntData[I] := Value;
 end;
 
+{ the values are copied }
 function NDArrayFromFlatInt(const Data: array of Int64;
   const Shape: array of Integer): TNDArray;
 var
@@ -1237,6 +1315,7 @@ begin
     Result := 0;
 end;
 
+{ whole steps from Start up to, but not including, Stop }
 function NDArrayArangeInt(Start, Stop, Step: Int64): TNDArray;
 var
   N, I: Integer;
@@ -1245,6 +1324,7 @@ begin
   if Step = 0 then
     raise ENDArrayError.Create('arange step must not be zero');
   Diff := Stop - Start;
+  { the step leads away from Stop, or there is nothing to walk }
   if ((Diff > 0) and (Step < 0)) or ((Diff < 0) and (Step > 0)) or (Diff = 0) then
     N := 0
   else
@@ -1312,6 +1392,7 @@ begin
   Result := MakeArrayDtype(A.Shape, dtInt64);
   for I := 0 to ActiveLength(A) - 1 do
     case A.Dtype of
+      { the fraction is cut off, towards zero }
       dtFloat64: Result.IntData[I] := Trunc(A.Data[I]);
       dtInt64: Result.IntData[I] := A.IntData[I];
     else
@@ -1339,6 +1420,7 @@ begin
   ValidateArray(A);
   Result := MakeArrayDtype(A.Shape, dtBool);
   for I := 0 to ActiveLength(A) - 1 do
+    { everything but 0 is True; NaN too, as in NumPy }
     Result.BoolData[I] := ElemAsDouble(A, I) <> 0.0;
 end;
 
@@ -1375,6 +1457,7 @@ begin
 end;
 
 {$OVERFLOWCHECKS OFF}
+{ int64 wraps around without an error in NumPy, so the checks are off here }
 function ElementwiseInt(const A, B: TNDArray; Op: Integer): TNDArray;
 var
   BShape: TIntArray;
@@ -1389,6 +1472,7 @@ begin
   BShape := BroadcastShape(A.Shape, B.Shape);
   Result := MakeArrayDtype(BShape, dtInt64);
   Total := Length(Result.IntData);
+  { the same steps as in Elementwise }
   for I := 0 to Total - 1 do
   begin
     Decompose(I, BShape, Idx);
@@ -1422,6 +1506,7 @@ begin
 end;
 {$OVERFLOWCHECKS ON}
 
+{ always a float64, as with / in NumPy }
 function NDArrayDivInt(const A, B: TNDArray): TNDArray;
 var
   BShape: TIntArray;
@@ -1453,6 +1538,7 @@ begin
   RequireDtype(A, dtInt64, 'NDArrayNegInt');
   Result := MakeArrayDtype(A.Shape, dtInt64);
   for I := 0 to High(A.IntData) do
+    { the lowest Int64 stays negative, as in NumPy }
     Result.IntData[I] := -A.IntData[I];
 end;
 
@@ -1509,6 +1595,7 @@ begin
     Decompose(I, BShape, Idx);
     AV := A.BoolData[OperandOffset(A.Shape, Idx, Length(BShape))];
     BV := B.BoolData[OperandOffset(B.Shape, Idx, Length(BShape))];
+    { 0 and, else or }
     if Op = 0 then
       Result.BoolData[I] := AV and BV
     else
@@ -1544,20 +1631,21 @@ var
 begin
   ValidateArray(A);
   RequireDtype(A, dtInt64, 'NDArraySumAllInt');
-  CheckNonEmpty(A);
+  { the sum of nothing is 0 }
   Result := 0;
   for I := 0 to High(A.IntData) do
     Result := Result + A.IntData[I];
 end;
 {$OVERFLOWCHECKS ON}
 
+{ the number of True values }
 function NDArraySumAllBool(const A: TNDArray): Int64;
 var
   I: Integer;
 begin
   ValidateArray(A);
   RequireDtype(A, dtBool, 'NDArraySumAllBool');
-  CheckNonEmpty(A);
+  { the sum of nothing is 0 }
   Result := 0;
   for I := 0 to High(A.BoolData) do
     if A.BoolData[I] then
@@ -1617,6 +1705,7 @@ begin
 end;
 
 {$OVERFLOWCHECKS OFF}
+{ Op: 0 sum, 1 smallest, 2 largest; otherwise as ReduceAxis }
 function ReduceAxisInt(const A: TNDArray; Axis: Integer; Op: Integer): TNDArray;
 var
   NDims, NormAxis, I, J, AxisLen: Integer;
@@ -1654,6 +1743,7 @@ begin
   for I := 0 to High(Result.IntData) do
   begin
     Decompose(I, RShape, RIdx);
+    { a single axis: reduce the whole array }
     if NDims = 1 then
     begin
       if Op = 0 then

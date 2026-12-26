@@ -78,15 +78,22 @@ begin
     if (Periods[I] < 2) or (2 * Periods[I] > Length(Y)) then
       raise EForecastError.Create('a period must be at least 2, and the ' +
         'series twice as long');
+  { First the seasons are taken off with a decomposition by loess, then a
+    method without a season forecasts what is left, and at last the seasons
+    are added again }
   Options := StatsTime.StlOptions(Periods[0]);
+  { 0: the smoothing of the season fits constants, not lines }
   Options.SeasonalDeg := 0;
   Parts := StatsTime.Mstl(Y, Periods, [], Options);
   Rest := nil;
   SetLength(Rest, Length(Y));
   for I := 0 to High(Y) do
+    { Trend and rest together are the series without its seasons }
     Rest[I] := Parts.Trend[I] + Parts.Resid[I];
   case Trend of
     tmEts:
+      { ZZN: the criterion chooses error and trend, there is no season any
+        more }
       Result := ForecastEts.EtsForecast(ForecastEts.EtsFit(Rest, 1, 'ZZN'),
         Horizon, Level);
     tmArima:
@@ -104,10 +111,13 @@ begin
   for I := 0 to Horizon - 1 do
   begin
     Season := 0.0;
+    { Each season repeats its last cycle }
     for S := 0 to High(Parts.Seasonal) do
       Season := Season + Parts.Seasonal[S][Length(Y) - Parts.Periods[S] +
         I mod Parts.Periods[S]];
     Result.Mean[I] := Result.Mean[I] + Season;
+    { The limits move along; the seasons are taken as known and add nothing to
+      their width }
     if Result.Lower <> nil then
     begin
       Result.Lower[I] := Result.Lower[I] + Season;
@@ -132,9 +142,11 @@ begin
     raise EForecastError.Create('Waves must be at least 1');
   N := Length(Y);
   Rest := Copy(Y);
+  { Without Detrend the line is 0 }
   Coef := TDoubleArray.Create(0.0, 0.0);
   if Detrend then
   begin
+    { A column of ones and the time, for the line of least squares }
     Line := nil;
     SetLength(Line, 2, N);
     for I := 0 to N - 1 do
@@ -156,6 +168,7 @@ begin
   SetLength(Power, N div 2 + 1);
   for K := 0 to N div 2 do
   begin
+    { The wave of this frequency turns by Angle from one value to the next }
     Angle := 2.0 * Pi * K / N;
     StepCos := Cos(Angle);
     StepSin := Sin(Angle);
@@ -163,8 +176,11 @@ begin
     S := 0.0;
     for I := 0 to N - 1 do
     begin
+      { The parts of the series that go with the cosine and with the sine }
       Real[K] := Real[K] + Rest[I] * C;
       Imaginary[K] := Imaginary[K] - Rest[I] * S;
+      { The wave is carried on by multiplication, which is faster than a sine
+        and cosine for each value }
       if I and 255 = 255 then
       begin
         { against the rounding that adds up }
@@ -172,10 +188,12 @@ begin
         S := Sin(Angle * (I + 1));
         Continue;
       end;
+      { The addition theorems of cosine and sine }
       Held := C * StepCos - S * StepSin;
       S := S * StepCos + C * StepSin;
       C := Held;
     end;
+    { Below 0, so that sorting puts the strongest wave first }
     Power[K] := -(Sqr(Real[K]) + Sqr(Imaginary[K]));
   end;
   Order := StatsModels.StatsArgSort(Power);
@@ -183,7 +201,9 @@ begin
   SetLength(Mean, Horizon);
   for I := 0 to Horizon - 1 do
   begin
+    { The line goes on behind the last value }
     Mean[I] := Coef[0] + Coef[1] * (N + I);
+    { The strongest waves go on, too }
     for W := 0 to Math.Min(Waves, Length(Order)) - 1 do
     begin
       K := Order[W];
@@ -192,6 +212,8 @@ begin
       Weight := 2.0;
       if (K = 0) or (2 * K = N) then
         Weight := 1.0;
+      { The transform repeats after N values, so step I ahead has the same
+        phase as value I }
       Angle := 2.0 * Pi * K * I / N;
       Mean[I] := Mean[I] + Weight / N * (Real[K] * Cos(Angle) -
         Imaginary[K] * Sin(Angle));
@@ -215,10 +237,12 @@ begin
       'period');
   Time := nil;
   SetLength(Time, Length(Y));
+  { The time as numbers, for the smoothing }
   for I := 0 to High(Y) do
     Time[I] := I;
   Result := Default(TDecomposition);
   Result.Observed := Copy(Y);
+  { First a smooth trend, without any season }
   Result.Trend := StatsTime.Lowess(Y, Time, Frac);
   Rest := nil;
   SetLength(Rest, Length(Y));
@@ -228,7 +252,10 @@ begin
   SetLength(Result.Periods, Length(Periods));
   for S := 0 to High(Periods) do
   begin
+    { Written with "not", so that a NaN is refused as well }
     if not (Periods[S] >= 2.0) or (Orders[S] < 1) or
+      { More waves than half of the period can not be told apart in the values
+        }
       (2.0 * Orders[S] > Periods[S]) then
       raise EForecastError.Create('a period must be at least 2, and it ' +
         'can have at most half as many waves');
@@ -237,8 +264,10 @@ begin
     First := Length(X);
     SetLength(X, First + Length(Terms));
     for J := 0 to High(Terms) do
+      { The columns of all periods side by side, to be fitted together }
       X[First + J] := Terms[J];
   end;
+  { As many unknowns as values would fit anything }
   if Length(X) >= Length(Y) then
     raise EForecastError.Create('there are more waves than values');
   Coef := StatsModels.LeastSquares(Rest, X, Rank);
@@ -246,6 +275,7 @@ begin
   First := 0;
   for S := 0 to High(Periods) do
   begin
+    { Each wave has two columns, a sine and a cosine }
     for J := First to First + 2 * Orders[S] - 1 do
       for I := 0 to High(Y) do
         Result.Seasonal[S][I] := Result.Seasonal[S][I] + Coef[J] * X[J][I];
@@ -261,6 +291,7 @@ begin
   end;
   Result.Resid := Rest;
   SetLength(Result.Weights, Length(Y));
+  { Every value has the same weight; there is no robust fit here }
   for I := 0 to High(Y) do
     Result.Weights[I] := 1.0;
 end;

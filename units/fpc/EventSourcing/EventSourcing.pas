@@ -285,10 +285,13 @@ uses
   DateTimeX, TimeX;
 
 const
+  { the names under which the Python package stores them, so that both can
+    read one file }
   SNAPSHOT_TOPIC = 'eventsourcing.domain:Snapshot';
   EVENT_COLUMNS = 'originator_id, originator_version, topic, state ';
 
 var
+  { the classes that Get may create, found by their topics }
   Registry: array of TAggregateClass;
 
 { ---- small things ---- }
@@ -306,6 +309,8 @@ var
 
   function TextOf(const R: TVarRec): string;
   begin
+    { the text of a constant can come in any of these types, depending on how
+      it is written }
     case R.VType of
       vtAnsiString: Result := AnsiString(R.VAnsiString);
       vtString: Result := R.VString^;
@@ -328,11 +333,13 @@ begin
   SetLength(Values, N);
   for I := 0 to N - 1 do
   begin
+    { names stand at the even places, values at the odd ones }
     Keys[I] := TextOf(Pairs[2 * I]);
     case Pairs[2 * I + 1].VType of
       vtInteger: Values[I] := Json.JsonInt(Pairs[2 * I + 1].VInteger);
       vtInt64: Values[I] := Json.JsonInt(Pairs[2 * I + 1].VInt64^);
       vtBoolean: Values[I] := Json.JsonBool(Pairs[2 * I + 1].VBoolean);
+      { every real number arrives as Extended in an array of const }
       vtExtended: Values[I] := Json.JsonNumber(Pairs[2 * I + 1].VExtended^);
     else
       Values[I] := Json.JsonString(TextOf(Pairs[2 * I + 1]));
@@ -346,7 +353,9 @@ var
   Micros: Int64;
   TD: TTimedelta;
 begin
+  { microseconds are what Python's datetime has }
   Micros := TimeX.PyTimeNs div 1000;
+  { the days since 1970, and what is left of the last one }
   TD.Days := Micros div 86400000000;
   Micros := Micros mod 86400000000;
   TD.Seconds := Micros div 1000000;
@@ -361,6 +370,7 @@ var
 begin
   if CreateGUID(G) <> 0 then
     raise EEventSourcingError.Create('no random numbers for an id');
+  { without the braces of Windows }
   Result := LowerCase(Copy(GUIDToString(G), 2, 36));
 end;
 
@@ -368,6 +378,8 @@ procedure RegisterAggregate(AClass: TAggregateClass);
 var
   I: Integer;
 begin
+  { the same class again, or a new one for its topic, takes the place of the
+    old one }
   for I := 0 to High(Registry) do
     if Registry[I].Topic = AClass.Topic then
     begin
@@ -384,6 +396,8 @@ begin
   for I := 0 to High(Registry) do
     if Registry[I].Topic = Topic then
       Exit(Registry[I]);
+  { the store names a class that this program does not know; guessing would
+    lose data }
   raise ETopicError.CreateFmt('Failed to resolve topic ''%s'': no class ' +
     'was registered for it', [Topic]);
 end;
@@ -403,6 +417,7 @@ end;
 
 function DateOfJson(const V: TJsonValue): string;
 begin
+  { only the one form that the unit writes itself }
   if (V.Kind <> jkObject) or (Json.JsonGet(V, '_type_').StringValue <>
     'datetime_iso') then
     raise EEventSourcingError.Create('a stored time has another form');
@@ -411,6 +426,7 @@ end;
 
 function StateText(const V: TJsonValue): string;
 begin
+  { compact and in UTF-8, the same bytes as the package writes }
   Result := Json.JsonDump(V, -1, True, False);
 end;
 
@@ -421,10 +437,13 @@ var
 begin
   Result := V;
   { a copy of its own, not that of the caller }
+  { to set the length makes an array unique, so Insert does not touch that of
+    V }
   SetLength(Result.Keys, Length(Result.Keys));
   SetLength(Result.Values, Length(Result.Values));
   At := Length(Result.Keys);
   if AtStart then
+    { Python has these fields first; the order does not matter to a reader }
     At := 0;
   Insert(Key, Result.Keys, At);
   Insert(Value, Result.Values, At);
@@ -452,6 +471,8 @@ end;
 
 function TDomainEvent.Int(const Key: string): Int64;
 var
+  { an event from an older version of the program can lack a value, so this is
+    an error with a name }
   V: TJsonValue;
 begin
   V := Value(Key);
@@ -469,6 +490,8 @@ begin
   if V.Kind <> jkNumber then
     raise EEventSourcingError.CreateFmt(
       'value ''%s'' of event %s is no number', [Key, Name]);
+  { a whole number is stored without a point, even if the program wrote a real
+    one }
   if V.IsInt then
     Result := V.IntValue
   else
@@ -502,8 +525,11 @@ var
   All: TJsonValue;
   I, P: Integer;
 begin
+  { the opposite of StoredEvent: the time is taken out and the rest are the
+    values }
   All := Json.JsonParse(State);
   P := LastDelimiter('.', Topic);
+  { the topic ends in the class and the name of the event: unit:Class.Event }
   Result.Name := Copy(Topic, P + 1, MaxInt);
   Result.OriginatorId := OriginatorId;
   Result.OriginatorVersion := OriginatorVersion;
@@ -527,6 +553,7 @@ end;
 class function TAggregate.Topic: string;
 begin
   Result := ClassName;
+  { a T alone would leave no name }
   if (Length(Result) > 1) and (Result[1] = 'T') then
     Delete(Result, 1, 1);
   Result := UnitName + ':' + Result;
@@ -534,6 +561,7 @@ end;
 
 function TAggregate.SaveState: TJsonValue;
 begin
+  { only so that the function has a result }
   Result := EventData;
   raise EEventSourcingError.CreateFmt('%s has no SaveState for snapshots',
     [ClassName]);
@@ -547,11 +575,16 @@ end;
 
 procedure TAggregate.Mutate(const Event: TDomainEvent);
 begin
+  { the versions rise by one without a gap, so a lost or doubled event is
+    noticed }
   if Event.OriginatorVersion <> FVersion + 1 then
     raise EOriginatorVersionError.CreateFmt(
       'event %d of aggregate %s cannot follow version %d',
       [Event.OriginatorVersion, Event.OriginatorId, FVersion]);
+  { the fields first: if Apply raises, the version still names the last good
+    event }
   Apply(Event);
+  { the first event brings the id and the time of creation }
   if FVersion = 0 then
   begin
     FId := Event.OriginatorId;
@@ -577,6 +610,7 @@ procedure TAggregate.TriggerEvent(const Name: string;
 var
   Event: TDomainEvent;
 begin
+  { there is no aggregate yet that something could happen to }
   if FId = '' then
     raise EEventSourcingError.Create(
       'the first event comes from TriggerCreated');
@@ -585,18 +619,23 @@ begin
   Event.OriginatorVersion := FVersion + 1;
   Event.Timestamp := EventClock();
   Event.Data := Data;
+  { the same way as when it is read again later, so both must come to the same
+    state }
   Mutate(Event);
+  { after Mutate: an event that was refused is not kept }
   Insert(Event, FPending, Length(FPending));
 end;
 
 function TAggregate.PendingEvents: TDomainEventArray;
 begin
+  { a copy, so that nobody can change the ones that wait }
   Result := Copy(FPending);
 end;
 
 function TAggregate.CollectEvents: TDomainEventArray;
 begin
   Result := FPending;
+  { the caller has them now, and nothing waits any longer }
   FPending := nil;
 end;
 
@@ -622,14 +661,17 @@ begin
   Result := nil;
   FLock.Acquire;
   try
+    { everything is checked before anything is stored: all or nothing }
     for I := 0 to High(Events) do
     begin
+      { the version was taken meanwhile, by another thread }
       for J := 0 to FCount - 1 do
         if (FEvents[J].OriginatorVersion = Events[I].OriginatorVersion) and
           (FEvents[J].OriginatorId = Events[I].OriginatorId) then
           raise EEventIntegrityError.CreateFmt(
             'event %d of aggregate %s is stored already',
             [Events[I].OriginatorVersion, Events[I].OriginatorId]);
+      { or two objects of the same aggregate are saved in one call }
       for J := 0 to I - 1 do
         if (Events[J].OriginatorVersion = Events[I].OriginatorVersion) and
           (Events[J].OriginatorId = Events[I].OriginatorId) then
@@ -637,6 +679,7 @@ begin
             'event %d of aggregate %s is there twice',
             [Events[I].OriginatorVersion, Events[I].OriginatorId]);
     end;
+    { room for twice as many, so that adding one at a time stays quick }
     if FCount + Length(Events) > Length(FEvents) then
       SetLength(FEvents, 2 * FCount + Length(Events));
     SetLength(Result, Length(Events));
@@ -644,6 +687,7 @@ begin
     begin
       FEvents[FCount] := Events[I];
       Inc(FCount);
+      { ids start at 1 and have no gaps }
       FEvents[FCount - 1].Id := FCount;
       Result[I] := FCount;
     end;
@@ -658,6 +702,7 @@ var
 begin
   FLock.Acquire;
   try
+    { a second snapshot of the same version replaces the first }
     for I := 0 to High(FSnapshots) do
       if (FSnapshots[I].OriginatorId = Snapshot.OriginatorId) and
         (FSnapshots[I].OriginatorVersion = Snapshot.OriginatorVersion) then
@@ -679,6 +724,8 @@ begin
   Result := nil;
   FLock.Acquire;
   try
+    { the events lie in the order of their storing, so those of one aggregate
+      come by version }
     for I := 0 to FCount - 1 do
       if (FEvents[I].OriginatorVersion > Gt) and ((Lte < 0) or
         (FEvents[I].OriginatorVersion <= Lte)) and
@@ -697,6 +744,8 @@ begin
   Snapshot := Default(TNotification);
   FLock.Acquire;
   try
+    { snapshots can be taken of old versions too, so the last one stored need
+      not be the latest }
     Best := -1;
     for I := 0 to High(FSnapshots) do
       if (FSnapshots[I].OriginatorId = OriginatorId) and ((Lte < 0) or
@@ -722,11 +771,13 @@ begin
   try
     if Start < 1 then
       Start := 1;
+    { beyond the end there is nothing }
     if (Stop < 0) or (Stop > FCount) then
       Stop := FCount;
     I := Start;
     while (I <= Stop) and (Length(Result) < Limit) do
     begin
+      { the id is the position plus 1 }
       Insert(FEvents[I - 1], Result, Length(Result));
       Inc(I);
     end;
@@ -748,6 +799,7 @@ var
   G: TGuid;
 begin
   Result := Id;
+  { only a real UUID; any other id stays as it is }
   if (Length(Id) = 36) and TryStringToGUID('{' + Id + '}', G) then
     Result := StringReplace(Id, '-', '', [rfReplaceAll]);
 end;
@@ -757,11 +809,13 @@ var
   C: Char;
 begin
   Result := S;
+  { not one of the package's own forms: leave it alone }
   if Length(S) <> 32 then
     Exit;
   for C in S do
     if not (C in ['0'..'9', 'a'..'f']) then
       Exit;
+  { from the back, so that the earlier places do not move }
   Insert('-', Result, 21);
   Insert('-', Result, 17);
   Insert('-', Result, 13);
@@ -771,10 +825,14 @@ end;
 constructor TSqliteRecorder.Create(const FileName: string);
 begin
   inherited Create;
+  { no transactions by the library: InsertEvents begins its own; 5 seconds of
+    waiting for a lock }
   FConn := Sqlite3.SqliteConnect(FileName, 5.0, 0, Sqlite3.SqlNone, False);
+  { the primary key is what refuses a second event with the same version }
   FConn.Execute('CREATE TABLE IF NOT EXISTS stored_events (' +
     'originator_id TEXT, originator_version INTEGER, topic TEXT, ' +
     'state BLOB, PRIMARY KEY (originator_id, originator_version))');
+  { a snapshot is only found by its key, so it needs no rowid }
   FConn.Execute('CREATE TABLE IF NOT EXISTS stored_snapshots (' +
     'originator_id TEXT, originator_version INTEGER, topic TEXT, ' +
     'state BLOB, PRIMARY KEY (originator_id, originator_version)) ' +
@@ -801,9 +859,12 @@ begin
   try
     Cur := FConn.Cursor;
     try
+      { every value goes in as a parameter, never into the text of the
+        statement }
       Cur.Execute(Sql, Sqlite3.SqlTuple(Params));
       while Cur.Next(Row) do
       begin
+        { the columns in the order of EVENT_COLUMNS, after the id }
         N.Id := Row.Items[0].I;
         N.OriginatorId := IdOfStored(Row.Items[1].S);
         N.OriginatorVersion := Row.Items[2].I;
@@ -823,6 +884,7 @@ function RowOf(const N: TNotification): TSqlValue;
 begin
   Result := Sqlite3.SqlTuple([Sqlite3.SqlStr(StoredId(N.OriginatorId)),
     Sqlite3.SqlInt(N.OriginatorVersion), Sqlite3.SqlStr(N.Topic),
+    { the state is a BLOB in the package, not a text }
     Sqlite3.SqlBytes(N.State)]);
 end;
 
@@ -838,19 +900,24 @@ begin
   try
     Cur := FConn.Cursor;
     try
+      { takes the lock for writing at once, so two writers follow each other }
       Cur.Execute('BEGIN IMMEDIATE');
       try
         for I := 0 to High(Events) do
         begin
           Cur.Execute('INSERT INTO stored_events VALUES (?, ?, ?, ?)',
             RowOf(Events[I]));
+          { the rowid is the id of the notification }
           Result[I] := Cur.LastRowId;
         end;
         Cur.Execute('COMMIT');
       except
         on E: ESqliteError do
+        { nothing of this call stays }
         begin
           Cur.Execute('ROLLBACK');
+          { the event was there already: the caller can read again and repeat
+            }
           if E is EIntegrityError then
             raise EEventIntegrityError.Create(E.Message);
           raise EPersistenceError.Create(E.Message);
@@ -885,6 +952,7 @@ end;
 function TSqliteRecorder.SelectEvents(const OriginatorId: string;
   Gt, Lte: Integer): TNotificationArray;
 begin
+  { no upper bound }
   if Lte < 0 then
     Lte := MaxInt;
   Result := Rows('SELECT rowid, ' + EVENT_COLUMNS + 'FROM stored_events ' +
@@ -901,6 +969,7 @@ var
 begin
   if Lte < 0 then
     Lte := MaxInt;
+  { a table without rowid, so 0 stands in its place }
   Found := Rows('SELECT 0, ' + EVENT_COLUMNS + 'FROM stored_snapshots ' +
     'WHERE originator_id=? AND originator_version<=? ' +
     'ORDER BY originator_version DESC LIMIT 1',
@@ -946,6 +1015,8 @@ end;
 function TNotificationLog.Select(Start: Int64; Limit: Integer;
   Stop: Int64): TNotificationArray;
 begin
+  { a reader cannot ask for more than a section, so a request over a network
+    stays small }
   if Limit > FSectionSize then
     raise EArgumentException.CreateFmt(
       'Requested limit %d greater than section size %d',
@@ -958,6 +1029,7 @@ var
   Parts: PyTypes.TStringArray;
   First, Last, Limit: Int64;
 begin
+  { with nothing in it: no Id, and no next section }
   Result := Default(TNotificationSection);
   Parts := Id.Split([',']);
   if (Length(Parts) < 2) or not TryStrToInt64(Trim(Parts[0]), First) or
@@ -965,6 +1037,7 @@ begin
     raise EArgumentException.CreateFmt('no section id: ''%s''', [Id]);
   if First < 1 then
     First := 1;
+  { as many as the id asks for, but no more than a section has }
   Limit := Last - First + 1;
   if Limit < 0 then
     Limit := 0;
@@ -972,9 +1045,12 @@ begin
     Limit := FSectionSize;
   Result.Items := Select(First, Limit);
   if Result.Items = nil then
+    { past the end of the log: the empty section }
     Exit;
   Last := Result.Items[High(Result.Items)].Id;
+  { the id names what is really there, which can be less than was asked for }
   Result.Id := Format('%d,%d', [Result.Items[0].Id, Last]);
+  { a section that is not full is the last one, for now }
   if Length(Result.Items) = Limit then
     Result.NextId := Format('%d,%d', [Last + 1, Last + Limit]);
 end;
@@ -984,6 +1060,7 @@ end;
 constructor TEventApplication.Create(const FileName: string);
 begin
   if FileName = '' then
+    { in memory: gone when the application is freed }
     Create(TMemoryRecorder.Create)
   else
     Create(TSqliteRecorder.Create(FileName));
@@ -999,6 +1076,7 @@ end;
 destructor TEventApplication.Destroy;
 begin
   FLog.Free;
+  { last, because the log uses it }
   FRecorder.Free;
   inherited Destroy;
 end;
@@ -1011,8 +1089,10 @@ begin
   Result.Id := 0;
   Result.OriginatorId := Event.OriginatorId;
   Result.OriginatorVersion := Event.OriginatorVersion;
+  { as the package names a class inside of the class }
   Result.Topic := AClass.Topic + '.' + Event.Name;
   State := Event.Data;
+  { only the first event says which class to create }
   if Event.OriginatorVersion = 1 then
     State := WithField(State, 'originator_topic',
       Json.JsonString(AClass.Topic), True);
@@ -1030,6 +1110,7 @@ var
 begin
   All := nil;
   for A in Aggregates do
+    { the events of all aggregates go into one transaction }
     for Event in A.FPending do
       Insert(StoredEvent(Event, TAggregateClass(A.ClassType)), All,
         Length(All));
@@ -1038,18 +1119,22 @@ begin
   for A in Aggregates do
     A.CollectEvents;
   Result := nil;
+  { nothing has changed, so nothing is stored }
   if All = nil then
     Exit;
   Result := FRecorder.InsertEvents(All);
   for A in Aggregates do
   begin
     Every := 0;
+    { if a class was registered more than once, the last interval counts }
     for I := 0 to High(FSnapshotClasses) do
       if FSnapshotClasses[I] = A.ClassType then
         Every := FSnapshotEvery[I];
     if Every > 0 then
       for I := 0 to High(All) do
         if (All[I].OriginatorId = A.Id) and
+          { at each multiple of the interval, also when several are passed at
+            once }
           (All[I].OriginatorVersion mod Every = 0) then
           TakeSnapshot(A.Id, All[I].OriginatorVersion);
   end;
@@ -1065,11 +1150,13 @@ var
   Gt, Lte, I: Integer;
 begin
   Lte := Version;
+  { 0 stands for the version now }
   if Version = 0 then
     Lte := -1;
   Result := nil;
   Gt := 0;
   try
+    { start from the latest snapshot that is not too new }
     if FRecorder.SelectSnapshot(Id, Lte, Snapshot) then
     begin
       Gt := Snapshot.OriginatorVersion;
@@ -1077,6 +1164,7 @@ begin
       Result := ResolveTopic(Json.JsonGet(State, 'topic').StringValue).
         Create;
       State := Json.JsonGet(State, 'state');
+      { these fields belong to the base class; the rest go to RestoreState }
       Result.FId := Id;
       Result.FVersion := Gt;
       Fields := EventData;
@@ -1090,15 +1178,19 @@ begin
         end;
       Result.RestoreState(Fields);
     end;
+    { only what happened after the snapshot }
     Events := FRecorder.SelectEvents(Id, Gt, Lte);
     for Stored in Events do
     begin
       Event := Stored.Event;
+      { the first event, without a snapshot before it }
       if Result = nil then
         Result := ResolveTopic(Event.Str('originator_topic')).Create;
+      { play the events again, one after the other }
       Result.Mutate(Event);
     end;
   except
+    { half built: nobody else has a pointer to it }
     Result.Free;
     raise;
   end;
@@ -1113,6 +1205,7 @@ end;
 
 function TEventApplication.Exists(const Id: string): Boolean;
 begin
+  { one event is enough }
   Result := FRecorder.SelectEvents(Id, 0, 1) <> nil;
 end;
 
@@ -1124,8 +1217,10 @@ var
   State: TJsonValue;
   Keys: PyTypes.TStringArray;
 begin
+  { built anew from the store, so changes that were not saved are not in it }
   A := Get(Id, Version);
   try
+    { the times of the base class go in front of the fields of the program }
     State := WithField(WithField(A.SaveState, '_modified_on',
       DatedJson(A.ModifiedOn), True), '_created_on',
       DatedJson(A.CreatedOn), True);
@@ -1136,6 +1231,7 @@ begin
     Keys[2] := 'state';
     Snapshot.Id := 0;
     Snapshot.OriginatorId := Id;
+    { the version that was really reached }
     Snapshot.OriginatorVersion := A.Version;
     Snapshot.Topic := SNAPSHOT_TOPIC;
     Snapshot.State := StateText(Json.JsonObject(Keys,
@@ -1149,6 +1245,7 @@ end;
 procedure TEventApplication.SnapshotEvery(AClass: TAggregateClass;
   Interval: Integer);
 begin
+  { added even if the class is there already; Save takes the last one }
   Insert(AClass, FSnapshotClasses, Length(FSnapshotClasses));
   Insert(Interval, FSnapshotEvery, Length(FSnapshotEvery));
 end;
@@ -1169,13 +1266,17 @@ var
 begin
   Result := 0;
   repeat
+    { in pieces of one section, so that a long log does not have to fit into
+      memory }
     Batch := FLog.Select(Position + 1, FLog.SectionSize);
     for I := 0 to High(Batch) do
     begin
       Policy(Batch[I].Event, Batch[I]);
+      { only after Policy is done: an event that failed comes again }
       Position := Batch[I].Id;
       Inc(Result);
     end;
+  { an empty piece: the end of the log for now }
   until Batch = nil;
 end;
 

@@ -105,6 +105,8 @@ type
   TMethod = (jmHmac, jmRsa, jmPss, jmEc, jmEd);
 
 const
+  { in groups of three, one group for each method and in it the hashes 256,
+    384 and 512; FindMethod counts on that order }
   NAMES: array[0..12] of string = ('HS256', 'HS384', 'HS512', 'RS256',
     'RS384', 'RS512', 'PS256', 'PS384', 'PS512', 'ES256', 'ES384', 'ES512',
     'EdDSA');
@@ -130,16 +132,19 @@ begin
   for I := 0 to High(NAMES) do
     if NAMES[I] = Algorithm then
     begin
+      { thus the place in the list gives both }
       Method := TMethod(I div 3);
       Hash := THashName(Ord(hnSHA256) + I mod 3);
       Exit;
     end;
+  { set only so that the compiler sees a value }
   Method := jmHmac;
   Hash := hnSHA256;
   raise EJwtAlgorithm.Create('Algorithm ''' + Algorithm +
     ''' could not be found');
 end;
 
+{ base64 for addresses: - and _ in place of + and /, without = at the end }
 function Base64UrlEncode(const Data: string): string;
 begin
   Result := Base64X.UrlsafeB64Encode(Cryptography.BytesOf(Data));
@@ -151,23 +156,29 @@ function Base64UrlDecode(const Text: string): string;
 var
   C: Char;
 begin
+  { checked here, as the decoder would skip what does not belong }
   for C in Text do
     if not (C in ['A'..'Z', 'a'..'z', '0'..'9', '-', '_']) then
       raise EJwtDecode.Create('Invalid base64url text');
+  { no number of bytes gives such a length }
   if Length(Text) mod 4 = 1 then
     raise EJwtDecode.Create('Invalid base64url text');
   Result := Cryptography.StrOf(Base64X.UrlsafeB64Decode(Text +
+    { the = are put back }
     StringOfChar('=', (4 - Length(Text) mod 4) mod 4)));
 end;
 
 { ---- Keys ---- }
 
+{ a public key used as an HMAC secret is a known attack: everybody knows that
+  text, so everybody could sign with it }
 function LooksLikePem(const Key: string): Boolean;
 begin
   Result := (Pos('-----BEGIN', Key) > 0) or (Copy(Key, 1, 4) = 'ssh-') or
     (Copy(Key, 1, 6) = 'ecdsa-');
 end;
 
+{ the key decides what is possible, not the header of the token }
 procedure CheckKind(Key: TKeyBase; Method: TMethod; Hash: THashName);
 const
   KINDS: array[TMethod] of TKeyKind = (kkRSA, kkRSA, kkRSA, kkEC, kkEd25519);
@@ -180,6 +191,7 @@ begin
       ' does not go with the algorithm');
 end;
 
+{ all errors about keys become EJwtKey }
 function LoadPrivate(const Pem: string): TPrivateKey;
 begin
   try
@@ -190,6 +202,7 @@ begin
   end;
 end;
 
+{ a private key is taken as well, since its public half is in it }
 function LoadPublic(const Pem: string): TPublicKey;
 var
   Whole: TPrivateKey;
@@ -211,12 +224,14 @@ begin
   end;
 end;
 
+{ the numbers of a JWT have a fixed length }
 { a number with zeros in front }
 function Filled(const Number: string; Count: Integer): string;
 begin
   Result := StringOfChar(#0, Count - Length(Number)) + Number;
 end;
 
+{ DER has a zero in front of numbers that would look negative }
 function WithoutZeros(const Number: string): string;
 begin
   Result := Number;
@@ -233,6 +248,7 @@ begin
   Outer := Asn1.NewReader(Der);
   Inner := Outer.Enter(ASN1_SEQUENCE);
   R := WithoutZeros(Inner.ReadUnsigned);
+  { r and s have the same length each, that of the curve }
   Result := Filled(R, EC_BYTES[Curve]);
   R := WithoutZeros(Inner.ReadUnsigned);
   Result := Result + Filled(R, EC_BYTES[Curve]);
@@ -243,12 +259,14 @@ var
   N: Integer;
 begin
   N := EC_BYTES[Curve];
+  { a signature of another length is just wrong }
   if Length(Raw) <> 2 * N then
     raise EJwtSignature.Create('Signature verification failed');
   Result := Asn1.EncodeSequence(Asn1.EncodeUnsigned(Copy(Raw, 1, N)) +
     Asn1.EncodeUnsigned(Copy(Raw, N + 1, N)));
 end;
 
+{ HMAC takes any bytes as a secret except those that are surely a mistake }
 function SecretOf(const Key: string): string;
 begin
   if LooksLikePem(Key) then
@@ -259,6 +277,8 @@ begin
   Result := Key;
 end;
 
+{ the raw signature; the part of the header that names the algorithm is not
+  looked at here }
 function Sign(const Data, Key, Algorithm: string): string;
 var
   Method: TMethod;
@@ -273,6 +293,7 @@ begin
     CheckKind(K, Method, Hash);
     case Method of
       jmRsa: Result := K.Sign(Data, Hash, rpPKCS1v15);
+      { True: a salt as long as the hash, as RFC 7518 demands }
       jmPss: Result := K.Sign(Data, Hash, rpPSS, True);
       jmEc: Result := DerToRaw(K.Sign(Data, Hash), K.Curve);
     else
@@ -283,6 +304,7 @@ begin
   end;
 end;
 
+{ raises for a wrong signature }
 procedure Verify(const Data, Signature, Key, Algorithm: string);
 var
   Method: TMethod;
@@ -309,6 +331,7 @@ begin
         K.Verify(Signature, Data);
       end;
     except
+      { the reason stays inside; the caller only learns that it does not fit }
       on ECryptoError do
         raise EJwtSignature.Create('Signature verification failed');
     end;
@@ -319,6 +342,7 @@ end;
 
 { ---- Tokens ---- }
 
+{ sets a member; one that exists keeps its place }
 procedure Put(var V: TJsonValue; const Key: string;
   const Value: TJsonValue);
 var
@@ -353,6 +377,7 @@ begin
   Result := False;
 end;
 
+{ header, claims and signature, joined by dots }
 function Encode(const Claims: TJsonValue; const Key, Algorithm: string;
   const Header: TJsonValue): string;
 var
@@ -363,11 +388,14 @@ begin
     raise EJwtError.Create('The claims have to be an object');
   Head := Json.JsonObject(nil, []);
   Put(Head, 'typ', Json.JsonString('JWT'));
+  { the header of the caller can replace typ, but not alg }
   for I := 0 to High(Header.Keys) do
     Put(Head, Header.Keys[I], Header.Values[I]);
   Put(Head, 'alg', Json.JsonString(Algorithm));
+  { sorted keys, as PyJWT writes them }
   Result := Base64UrlEncode(Json.JsonDump(Head, -1, True, True, True)) +
     '.' + Base64UrlEncode(Json.JsonDump(Claims, -1, True));
+  { the signature is over the text with both parts as they are sent }
   Result := Result + '.' + Base64UrlEncode(Sign(Result, Key, Algorithm));
 end;
 
@@ -384,6 +412,7 @@ begin
     raise EJwtDecode.Create('Not enough segments');
 end;
 
+{ a part of a token, which has to be a JSON object }
 function ObjectOf(const Segment, What: string): TJsonValue;
 var
   Text: string;
@@ -400,6 +429,8 @@ begin
       'object');
 end;
 
+{ to find the key with kid before anything is checked; nothing in it may be
+  trusted yet }
 function UnverifiedHeader(const Token: string): TJsonValue;
 begin
   Result := ObjectOf(SplitToken(Token)[0], 'header');
@@ -410,6 +441,7 @@ begin
   Result := ObjectOf(SplitToken(Token)[1], 'payload');
 end;
 
+{ what Decode checks if the caller says nothing else }
 function JwtOptions: TJwtOptions;
 begin
   Result.Audience := nil;
@@ -418,9 +450,11 @@ begin
   Result.Require := nil;
   Result.CheckTimes := True;
   Result.CheckAudience := True;
+  { 0 stands for the clock }
   Result.Now := 0;
 end;
 
+{ whole seconds since 1970 }
 function TimeClaim(SecondsFromNow: Double): TJsonValue;
 begin
   Result := Json.JsonInt(Trunc(TimeX.PyTime + SecondsFromNow));
@@ -443,6 +477,7 @@ begin
     Seconds := V.IntValue;
 end;
 
+{ aud can be one name or a list; one name that fits is enough }
 procedure CheckAud(const Claims: TJsonValue; const Wanted: TStringArray);
 var
   Aud, One: TJsonValue;
@@ -454,6 +489,8 @@ begin
       raise EJwtMissingClaim.Create('Token is missing the "aud" claim');
     Exit;
   end;
+  { the token is for somebody, but the caller did not say who they are:
+    refused, as in PyJWT }
   if Wanted = nil then
     raise EJwtAudience.Create('Invalid audience');
   for Name in Wanted do
@@ -480,8 +517,10 @@ var
 begin
   Parts := SplitToken(Token);
   Header := ObjectOf(Parts[0], 'header');
+  { the header is not trusted yet; it only says which algorithm to look up }
   if not Find(Header, 'alg', V) or (V.Kind <> jkString) then
     raise EJwtDecode.Create('The header names no algorithm');
+  { the caller must name them, or a token could choose a weak one by itself }
   if Algorithms = nil then
     raise EJwtAlgorithm.Create('Decode needs the algorithms that are ' +
       'allowed');
@@ -495,9 +534,11 @@ begin
     raise EJwtDecode.Create('The header has a critical extension that is ' +
       'not known here');
   Signature := Base64UrlDecode(Parts[2]);
+  { only from here on the content can be trusted }
   Verify(Parts[0] + '.' + Parts[1], Signature, Key, V.StringValue);
   Result := ObjectOf(Parts[1], 'payload');
 
+  { claims that must be there, whatever their value is }
   for Name in Options.Require do
     if not Find(Result, Name, V) then
       raise EJwtMissingClaim.Create('Token is missing the "' + Name +
@@ -507,12 +548,14 @@ begin
     Now := TimeX.PyTime;
   if Options.CheckTimes then
   begin
+    { Leeway forgives clocks that differ by some seconds }
     if TimeOf(Result, 'iat', Seconds) and (Seconds > Now + Options.Leeway)
     then
       raise EJwtImmature.Create('The token is not yet valid (iat)');
     if TimeOf(Result, 'nbf', Seconds) and (Seconds > Now + Options.Leeway)
     then
       raise EJwtImmature.Create('The token is not yet valid (nbf)');
+    { the very second of exp is too late already }
     if TimeOf(Result, 'exp', Seconds) and (Seconds <= Now - Options.Leeway)
     then
       raise EJwtExpired.Create('Signature has expired');
@@ -521,6 +564,7 @@ begin
   begin
     if not Find(Result, 'iss', V) then
       raise EJwtMissingClaim.Create('Token is missing the "iss" claim');
+    { exactly this issuer }
     if (V.Kind <> jkString) or (V.StringValue <> Options.Issuer) then
       raise EJwtIssuer.Create('Invalid issuer');
   end;
@@ -536,6 +580,7 @@ end;
 
 { ---- JWK ---- }
 
+{ a public key as other programs publish it, turned into PEM }
 function JwkToPem(const Jwk: TJsonValue): string;
 var
   Key: TPublicKey;
@@ -568,12 +613,15 @@ begin
           Kind := Text('crv');
           for C := Low(TCurve) to High(TCurve) do
             if EC_NAMES[C] = Kind then
+              { stays P-256 if none fits, which the next line finds out }
               Curve := C;
           if EC_NAMES[Curve] <> Kind then
             raise EJwtKey.Create('The curve ' + Kind + ' is not known here');
+          { 4 stands for a point with both coordinates }
           Key := Cryptography.EcPublicKey(Curve, #4 + Filled(Bytes('x'),
             EC_BYTES[Curve]) + Filled(Bytes('y'), EC_BYTES[Curve]));
         end;
+      { the kind of key for Ed25519, RFC 8037 }
       'OKP':
         begin
           if Text('crv') <> 'Ed25519' then
@@ -589,6 +637,7 @@ begin
   end;
 end;
 
+{ the key with this id out of a set, as login servers publish it }
 function KeyFromSet(const KeySet: TJsonValue; const Kid: string): string;
 var
   List, One, V: TJsonValue;
@@ -601,6 +650,7 @@ begin
   raise EJwtKey.Create('There is no key ''' + Kid + ''' in the set');
 end;
 
+{ only the public half goes out, also for a private key }
 function PemToJwk(const Pem, Kid: string): TJsonValue;
 var
   Key: TPublicKey;
@@ -632,6 +682,7 @@ begin
           Raw := Key.RawBytes;
           Text('kty', 'EC');
           Text('crv', EC_NAMES[Key.Curve]);
+          { the first byte is the 4 }
           Text('x', Base64UrlEncode(Copy(Raw, 2, N)));
           Text('y', Base64UrlEncode(Copy(Raw, 2 + N, N)));
         end;

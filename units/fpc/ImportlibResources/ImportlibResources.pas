@@ -423,6 +423,7 @@ begin
 end;
 
 var
+  { made at the first use and freed at the end of the program }
   GHost: TPathLib = nil;
   GPosix: TPathLib = nil;
 
@@ -454,10 +455,12 @@ function ReadAll(S: TStream): TByteArray;
 begin
   Result := nil;
   try
+    { all that is left from the present position }
     SetLength(Result, S.Size - S.Position);
     if Length(Result) > 0 then
       S.ReadBuffer(Result[0], Length(Result));
   finally
+    { the stream is used up, so nobody needs it any more }
     S.Free;
   end;
 end;
@@ -473,12 +476,14 @@ var
   Enc, Err: string;
 begin
   Enc := Encoding;
+  { these stand for the default of Python }
   if (Enc = '') or (Enc = 'locale') then
     Enc := 'utf-8';
   Err := Errors;
   if Err = '' then
     Err := 'strict';
   Result := CodecDecodeBytes(Data, Enc, Err);
+  { text reading turns all line ends into LF }
   Result := StringReplace(Result, #13#10, #10, [rfReplaceAll]);
   Result := StringReplace(Result, #13, #10, [rfReplaceAll]);
 end;
@@ -491,6 +496,7 @@ begin
   B := ReadAll(S);
   Result := '';
   if Length(B) > 0 then
+    { the bytes are UTF-8 already }
     SetString(Result, PChar(@B[0]), Length(B));
 end;
 
@@ -507,6 +513,7 @@ var
 begin
   Parts := nil;
   SetLength(Parts, Length(B) + 1);
+  { the first part, then all others }
   Parts[0] := A;
   for I := 0 to High(B) do
     Parts[I + 1] := B[I];
@@ -548,12 +555,15 @@ var
   Match: ITraversable;
 begin
   if Length(Descendants) = 0 then
+    { nothing to add, so it is this very object }
     Exit(Self);
   Names := nil;
   for I := 0 to High(Descendants) do
+    { a name can have slashes, so cut it into its parts }
     Names := Names + PosixParts(Descendants[I]);
   if Length(Names) = 0 then
     Exit(Self);
+  { look for the first part here, the rest is work for the child }
   Target := Names[0];
   Rest := Copy(Names, 1, MaxInt);
   Match := nil;
@@ -564,6 +574,7 @@ begin
       Match := Children[J];
       Break;
     end;
+  { the message shows what was looked for and what was left }
   if Match = nil then
   begin
     Listed := nil;
@@ -582,6 +593,7 @@ end;
 
 function TTraversable.Repr: string;
 begin
+  { Python shows the address of the object }
   Result := '<' + QualName + ' object at 0x' +
     LowerCase(IntToHex(PtrUInt(Self), 12)) + '>';
 end;
@@ -596,6 +608,7 @@ var
   Q: string;
   I: Integer;
 begin
+  { the last part of the full name }
   Q := QualName;
   I := Length(Q);
   while (I > 0) and (Q[I] <> '.') do
@@ -609,6 +622,7 @@ end;
 function TResourceReader.OpenResource(const Resource: string): TStream;
 begin
   Result := nil;
+  { the text is empty in Python too }
   raise EPyFileNotFoundError.Create('');
 end;
 
@@ -637,6 +651,7 @@ end;
 
 function TTraversableResources.OpenResource(const Resource: string):
   TStream;
+{ here all goes through Files, which a class below must give }
 begin
   Result := Files.JoinPath([Resource]).Open('rb');
 end;
@@ -644,6 +659,7 @@ end;
 function TTraversableResources.ResourcePath(const Resource: string): string;
 begin
   Result := '';
+  { there is no real file in general }
   raise EPyFileNotFoundError.Create(Resource);
 end;
 
@@ -686,6 +702,7 @@ begin
   Result := nil;
   SetLength(Result, Length(Items));
   for I := 0 to High(Items) do
+    { each child gets the same wrapping }
     Result[I] := TFilePath.Create(Items[I]);
 end;
 
@@ -723,6 +740,7 @@ end;
 
 function TFilePath.Open(const Mode, Encoding, Errors: string): TStream;
 begin
+  { the order of the letters does not matter }
   case Mode of
     'rb', 'br':
       Result := StreamOf(PathReadBytes(FPath));
@@ -736,6 +754,7 @@ end;
 
 function TFilePath.GetName: string;
 begin
+  { only the last part of the path }
   Result := PurePathName(FPath.Pure);
 end;
 
@@ -774,8 +793,10 @@ begin
   while (P <> '') and (P[Length(P)] = '/') do
     Delete(P, Length(P), 1);
   First := True;
+  { go up until nothing is left }
   while RStripSlash(P) <> '' do
   begin
+    { the path itself does not count }
     if not First then
       Result := Result + [P];
     First := False;
@@ -794,6 +815,7 @@ begin
   FFilename := AFilename;
   FZip := TZipFile.Create(AFilename, 'r');
   TZipFile(FZip).NameList(Names);
+  { a sorted list, since archives can have many names }
   Seen := TStringList.Create;
   try
     Seen.Sorted := True;
@@ -803,6 +825,7 @@ begin
       Seen.Add(Names[I]);
     { CompleteDirs._implied_dirs }
     Implied := nil;
+    { an archive need not list its folders, so add what is missing }
     for I := 0 to High(Names) do
       for Dir in Parents(Names[I]) do
         if Seen.IndexOf(Dir + '/') < 0 then
@@ -813,6 +836,7 @@ begin
   finally
     Seen.Free;
   end;
+  { real names first, as in Python }
   FNames := Names + Implied;
   FLookup := TStringList.Create;
   FLookup.Sorted := True;
@@ -843,6 +867,7 @@ end;
   the trailing slash). }
 function TZipRoot.ResolveDir(const Name: string): string;
 begin
+  { only the form with the slash is there }
   if not Contains(Name) and Contains(Name + '/') then
     Result := Name + '/'
   else
@@ -858,6 +883,7 @@ constructor TZipPath.Create(ARoot: TZipRoot; const AAt: string);
 begin
   inherited Create;
   FRoot := ARoot;
+  { the reference keeps the root alive as long as a path to it lives }
   FRootRef := ARoot;
   FAt := AAt;
 end;
@@ -869,6 +895,7 @@ end;
 
 function TZipPath.IsChild(Path: TZipPath): Boolean;
 begin
+  { a child is a name whose folder is this one }
   Result := PosixPath.DirName(RStripSlash(Path.FAt)) = RStripSlash(FAt);
 end;
 
@@ -884,6 +911,7 @@ var
   Sub: TZipPath;
   Keep: ITraversable;
 begin
+  { a file has no children }
   if not IsDir then
     raise EPyValueError.Create('Can''t listdir a file');
   Result := nil;
@@ -891,6 +919,7 @@ begin
   for I := 0 to High(Names) do
   begin
     Sub := Next(Names[I]);
+    { hold it, or it would be lost if it is no child }
     Keep := Sub;
     if IsChild(Sub) then
       Result := Result + [Keep];
@@ -899,6 +928,7 @@ end;
 
 function TZipPath.IsDir: Boolean;
 begin
+  { the root has an empty name, folders end with a slash }
   Result := (FAt = '') or (FAt[Length(FAt)] = '/');
 end;
 
@@ -922,12 +952,14 @@ var
 begin
   if IsDir then
     raise EPyIsADirectoryError.Create(Str);
+  { without a mode it is reading }
   ZipMode := (Mode + 'r')[1];
   if (ZipMode = 'r') and not Exists then
     raise EPyFileNotFoundError.Create(Str);
   if ZipMode <> 'r' then
     raise EPyValueError.Create('open() requires mode "r"');
   Data := FRoot.Read(FAt);
+  { bytes: no encoding is allowed then }
   if Pos('b', Mode) > 0 then
   begin
     if (Encoding <> '') or (Errors <> '') then
@@ -940,6 +972,7 @@ end;
 
 function TZipPath.GetName: string;
 begin
+  { the root is named after the archive }
   if FAt <> '' then
     Result := PurePathName(PurePosixPath(FAt))
   else
@@ -980,6 +1013,7 @@ end;
 constructor TFileReader.Create(Loader: TFileLoader);
 begin
   inherited Create;
+  { the resources lie next to the file of the module }
   FPath := PathFromPure(PurePathParent(PathCreate(Loader.Path).Pure));
 end;
 
@@ -1007,7 +1041,9 @@ var
 begin
   inherited Create;
   Z := Loader as TZipImporter;
+  { Windows archives can have the other slash }
   FPrefix := StringReplace(Z.Prefix, '\', '/', [rfReplaceAll]);
+  { a package has its own folder in the archive }
   if Z.IsPackage(Module) then
   begin
     Name := Module;
@@ -1023,6 +1059,7 @@ begin
   try
     Result := inherited OpenResource(Resource);
   except
+    { the missing name in the archive becomes a missing file }
     on E: EZipKeyError do
       raise EPyFileNotFoundError.Create(E.Message);
   end;
@@ -1057,6 +1094,7 @@ begin
   begin
     { remove_duplicates }
     Dup := False;
+    { keep the first of equal paths }
     for J := 0 to I - 1 do
       if Paths[J] = Paths[I] then
         Dup := True;
@@ -1082,6 +1120,7 @@ begin
   Children := nil;
   for I := 0 to High(FPaths) do
   begin
+    { the wrapped path already knows how to list its children }
     T := TFilePath.Create(FPaths[I]);
     Sub := T.IterDir;
     Children := Children + Sub;
@@ -1103,11 +1142,13 @@ begin
   I := 0;
   while I <= High(Children) do
   begin
+    { the last child with the same name }
     J := I;
     while (J + 1 <= High(Children)) and
       (Children[J + 1].Name = Children[I].Name) do
       Inc(J);
     Group := Copy(Children, I, J - I + 1);
+    { folders with the same name are joined into one }
     Result := Result + [Follow(Group)];
     I := J + 1;
   end;
@@ -1123,6 +1164,7 @@ var
   I: Integer;
 begin
   if Length(Children) = 1 then
+    { the usual case }
     Exit(Children[0]);
   Subdirs := nil;
   for I := 0 to High(Children) do
@@ -1131,6 +1173,7 @@ begin
     Result := TMultiplexedPath.Create(Subdirs);
   except
     on EPyNotADirectoryError do
+      { at least one is a file, and the first one hides the others }
       Result := Children[0];
   end;
 end;
@@ -1206,6 +1249,7 @@ end;
 constructor TNamespaceReader.Create(const NamespacePath: ISearchPath);
 begin
   inherited Create;
+  { only the search path of a namespace package will do }
   if Pos('NamespacePath', NamespacePath.Repr) = 0 then
     raise EPyValueError.Create('Invalid path');
   FPath := TMultiplexedPath.Create(NamespacePath.Items);
@@ -1240,6 +1284,7 @@ begin
   Result := True;
   if Loader = nil then
     Exit(False);
+  { the loader brings its own reader }
   if Supports(Loader, IResourceLoader, RL) then
   begin
     Reader := RL.GetResourceReader(Name);
@@ -1255,6 +1300,7 @@ begin
     { _check_name }
     if (Name <> '') and (Name <> F.Name) then
     begin
+      { this loader knows one module only }
       E := EPyImportError.Create('loader for ' + F.Name +
         ' cannot handle ' + Name);
       E.ImportName := Name;
@@ -1276,9 +1322,11 @@ begin
   if Mode = 'r' then
     Result := TextStream(DecodeText(ReadAll(S), Encoding, Errors))
   else if Mode = 'rb' then
+    { the bytes can go on as they are }
     Result := S
   else
   begin
+    { the stream would be lost with the error }
     S.Free;
     raise EPyValueError.Create('Invalid mode value ''' + Mode +
       ''', only ''r'' and ''rb'' are supported');
@@ -1298,6 +1346,7 @@ begin
     raise EPyTypeError.Create(Owner + '.joinpath() missing 1 required ' +
       'positional argument: ''other''');
   if Count > 1 then
+    { Python counts self too }
     raise EPyTypeError.Create(Format('%s.joinpath() takes 2 positional ' +
       'arguments but %d were given', [Owner, Count + 1]));
 end;
@@ -1316,11 +1365,13 @@ var
   I: Integer;
 begin
   Result := nil;
+  { without a reader there is nothing to list }
   if FReader = nil then
     Exit;
   Names := FReader.Contents;
   SetLength(Result, Length(Names));
   for I := 0 to High(Names) do
+    { a reader of the old kind only knows names }
     Result[I] := TChildPath.Create(FReader, Names[I]);
 end;
 
@@ -1331,6 +1382,7 @@ end;
 
 function TSpecPath.IsDir: Boolean;
 begin
+  { Python has the same method for both here }
   Result := IsFile;
 end;
 
@@ -1339,6 +1391,7 @@ function TSpecPath.JoinPath(const Descendants: array of string):
 begin
   CheckOneArgument('CompatibilityFiles.SpecPath', Length(Descendants));
   if FReader = nil then
+    { nothing can be opened there, but the path itself is allowed }
     Exit(TOrphanPath.Create([Descendants[0]]));
   Result := TChildPath.Create(FReader, Descendants[0]);
 end;
@@ -1382,6 +1435,7 @@ end;
 
 function TChildPath.IsDir: Boolean;
 begin
+  { all that is no resource counts as a folder }
   Result := not IsFile;
 end;
 
@@ -1389,6 +1443,7 @@ function TChildPath.JoinPath(const Descendants: array of string):
   ITraversable;
 begin
   CheckOneArgument('CompatibilityFiles.ChildPath', Length(Descendants));
+  { readers of the old kind know one level only }
   Result := TOrphanPath.Create([FName, Descendants[0]]);
 end;
 
@@ -1440,6 +1495,7 @@ function TOrphanPath.JoinPath(const Descendants: array of string):
   ITraversable;
 begin
   CheckOneArgument('CompatibilityFiles.OrphanPath', Length(Descendants));
+  { the path grows, though nothing is there }
   Result := TOrphanPath.Create(FPath + [Descendants[0]]);
 end;
 
@@ -1480,6 +1536,7 @@ var
   R: IResourceReader;
 begin
   R := Reader;
+  { a new reader can do all itself, an old one needs this class }
   if not Supports(R, ITraversableResources, Result) then
     Result := Self;
 end;
@@ -1488,6 +1545,7 @@ end;
 function TCompatibilityFiles.Delegate(const Attr: string): IResourceReader;
 begin
   Result := Reader;
+  { the attribute of None does not exist }
   if Result = nil then
     raise NoneAttribute(Attr);
 end;
@@ -1541,6 +1599,7 @@ begin
   Spec := Package.Spec;
   if Spec = nil then
     raise NoneAttribute('loader');
+  { False means that the loader has no reader }
   if not LoaderResourceReader(Spec.Loader, Spec.Name, Result) then
     Result := nil;
 end;
@@ -1558,6 +1617,7 @@ var
   Compat: ITraversableResources;
   Reader: ITraversableResources;
 begin
+  { the interface keeps the object alive while it is used }
   Compat := TCompatibilityFiles.Create(Package.Spec);
   Reader := (Compat as TObject as TCompatibilityFiles).Native;
   Result := Reader.Files;
@@ -1601,12 +1661,14 @@ end;
 destructor TTempFilePath.Destroy;
 begin
   { FileNotFoundError is ignored }
+  { the result does not matter }
   DeleteFile(PathStr(FPath));
   inherited Destroy;
 end;
 
 destructor TTempDirPath.Destroy;
 begin
+  { the object removes its folder with all files }
   FDir.Free;
   inherited Destroy;
 end;
@@ -1617,6 +1679,7 @@ var
   Data: TByteArray;
   F: TFileStream;
 begin
+  { the same ending, as some programs look at it }
   RawPath := MkstempPath(Path.Name);
   try
     Data := Path.ReadBytes;
@@ -1628,6 +1691,7 @@ begin
       F.Free;
     end;
   except
+    { do not leave half a file behind }
     DeleteFile(RawPath);
     raise;
   end;
@@ -1646,6 +1710,7 @@ begin
     on EPyFileNotFoundError do
       Result := False;
     on E: EPathLibOSError do
+      { 2 is ENOENT: no such file }
       if E.Errno = 2 then
         Result := False
       else
@@ -1659,12 +1724,14 @@ var
   Items: TTraversableArray;
   I: Integer;
 begin
+  { the same name below the target }
   Result := PathLib.PathJoin(Target, Source.Name);
   if Source.IsDir then
   begin
     PathMkDir(Result);
     Items := Source.IterDir;
     for I := 0 to High(Items) do
+      { one level deeper }
       WriteContents(Result, Items[I]);
   end
   else
@@ -1680,12 +1747,14 @@ var
 begin
   Assert(Path.IsDir);
   Dir := TTemporaryDirectory.Create;
+  { on an error the folder goes at once }
   try
     R := TTempDirPath.Create(WriteContents(PathCreate(Dir.Name), Path));
   except
     Dir.Free;
     raise;
   end;
+  { from now on the result owns the folder }
   R.FDir := Dir;
   Result := R;
 end;
@@ -1710,6 +1779,7 @@ var
   Parts: TStringPair;
 begin
   Parts := HostOsPath.Split(Path);
+  { no folders are allowed in these old functions }
   if Parts.Head <> '' then
     raise EPyValueError.Create(PythonReprStr(Path) +
       ' must be only a file name');
@@ -1736,6 +1806,7 @@ end;
 function ReadText(const Package, Resource: string;
   const Encoding: string; const Errors: string): string;
 begin
+  { this frees the stream too }
   Result := TextOf(OpenText(Package, Resource, Encoding, Errors));
 end;
 
@@ -1760,6 +1831,7 @@ begin
   Resource := NormalizePath(Name);
   Items := Files(Package).IterDir;
   for I := 0 to High(Items) do
+    { the name alone is not enough, a folder is no resource }
     if (Items[I].Name = Resource) and Items[I].IsFile then
       Exit(True);
   Result := False;

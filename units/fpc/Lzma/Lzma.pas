@@ -264,9 +264,11 @@ var
   I: Integer;
   Found: Boolean;
 begin
+  { one try is enough }
   if LibTried then
     Exit;
   LibTried := True;
+  { the names on Linux, macOS and Windows }
   Names[0] := 'liblzma.so.5';
   Names[1] := 'liblzma.so';
   Names[2] := 'liblzma.5.dylib';
@@ -285,6 +287,7 @@ begin
   if not Found then
     raise ELzmaError.Create(
       'liblzma shared library not found');
+  { look up each routine by its name }
   fnCode := TLzmaCodeFunc(GetProcAddress(LibHandle, 'lzma_code'));
   fnEnd := TLzmaEndFunc(GetProcAddress(LibHandle, 'lzma_end'));
   fnEasyEncoder := TLzmaEasyEncoderFunc(
@@ -309,6 +312,7 @@ begin
     GetProcAddress(LibHandle, 'lzma_check_is_supported'));
   fnVersionString := TLzmaVersionFunc(
     GetProcAddress(LibHandle, 'lzma_version_string'));
+  { without these three nothing works }
   if (@fnCode = nil) or (@fnEnd = nil) or
     (@fnEasyEncoder = nil) then
     raise ELzmaError.Create(
@@ -327,6 +331,7 @@ end;
 function LzmaIsCheckSupported(Check: Integer): Boolean;
 begin
   LoadLib;
+  { an old library may not have it }
   if @fnCheckSupported = nil then
     Exit(False);
   Result := fnCheckSupported(Check);
@@ -363,6 +368,7 @@ type
 
 procedure StreamSetPtr(var Buf: TStreamBuf;
   Off: Integer; P: Pointer);
+{ the record of the library is only a block of bytes here }
 begin
   Move(P, Buf[Off], SizeOf(Pointer));
 end;
@@ -381,6 +387,7 @@ end;
 
 procedure StreamInit(var Buf: TStreamBuf);
 begin
+  { the library wants all fields to be 0 at the start }
   FillChar(Buf, SizeOf(Buf), 0);
 end;
 
@@ -398,6 +405,7 @@ end;
 function DefaultFilter: TLzmaFilter;
 begin
   FillChar(Result, SizeOf(Result), 0);
+  { -1 means not given }
   Result.Preset := -1;
   Result.Lc := -1;
   Result.Lp := -1;
@@ -457,6 +465,7 @@ begin
   SetLength(Entries, Length(Filters) + 1);
   for I := 0 to High(Filters) do
   begin
+    { one block with the settings of this filter }
     SetLength(OptBuf, StreamBufSize);
     FillChar(OptBuf[0], Length(OptBuf), 0);
     case Filters[I].Id of
@@ -472,11 +481,13 @@ begin
       raise ELzmaError.Create(Format(
         'Invalid filter ID: %d', [Filters[I].Id]));
     end;
+    { the library only gets a pointer, so keep the block alive }
     SetLength(KeepBufs, Length(KeepBufs) + 1);
     KeepBufs[High(KeepBufs)] := OptBuf;
     Entries[I].Id := Filters[I].Id;
     Entries[I].Options := @KeepBufs[High(KeepBufs)][0];
   end;
+  { this number marks the end of the list }
   Entries[High(Entries)].Id := UInt64($FFFFFFFFFFFFFFFF);
   Entries[High(Entries)].Options := nil;
   EntrySize := SizeOf(TLzmaFilterEntry);
@@ -496,6 +507,7 @@ end;
 
 function ResolveCheck(Format, Check: Integer): Integer;
 begin
+  { -1 means the usual check of the format }
   if Check = -1 then
   begin
     if Format = FORMAT_XZ then
@@ -524,13 +536,16 @@ begin
   inherited Create;
   LoadLib;
   ValidateFormat(Format);
+  { this one is only for reading }
   if Format = FORMAT_AUTO then
     raise ELzmaError.Create(
       'Invalid container format: 0');
+  { filters are only allowed for some formats }
   if Length(Filters) > 0 then
   begin
     if Format = FORMAT_ALONE then
     begin
+      { the old format has room for one filter only }
       if (Length(Filters) <> 1) or
         (Filters[0].Id <> FILTER_LZMA1) then
         raise ELzmaError.Create(
@@ -547,10 +562,12 @@ begin
   if (Format = FORMAT_RAW) and (Filters = nil) then
     raise ELzmaError.Create(
       'Must specify filters for FORMAT_RAW');
+  { also refuses a check that the format cannot hold }
   Check := ResolveCheck(Format, Check);
   StreamInit(FStreamBuf);
   FInitialized := False;
   FFlushed := False;
+  { a filter chain and no preset, or neither of them }
   if Preset < 0 then
     UsePreset := PRESET_DEFAULT
   else
@@ -563,6 +580,7 @@ begin
     end;
     FORMAT_ALONE:
     begin
+      { the old format wants its settings in a block of their own }
       if Length(Filters) > 0 then
       begin
         if (Length(Filters) <> 1) or
@@ -582,6 +600,7 @@ begin
           raise ELzmaError.Create(
             'Invalid or unsupported options');
       end;
+      { keep it, as the library holds a pointer to it }
       SetLength(FFilterBufs, 1);
       FFilterBufs[0] := OptBuf;
       Ret := fnAloneEncoder(@FStreamBuf[0],
@@ -595,6 +614,7 @@ begin
       CheckRet(Ret);
     end;
   end;
+  { only now there is something to free in the library }
   FInitialized := True;
 end;
 
@@ -614,6 +634,7 @@ var
   Ret: Integer;
 begin
   Result := nil;
+  { the input: a pointer and its length }
   StreamSetPtr(FStreamBuf, 0,
     nil);
   if Length(Data) > 0 then
@@ -622,10 +643,12 @@ begin
   SetLength(Chunk, 65536);
   while True do
   begin
+    { the output: a new block each round }
     StreamSetPtr(FStreamBuf, 24, @Chunk[0]);
     StreamSetU64(FStreamBuf, 32, UInt64(Length(Chunk)));
     Ret := fnCode(@FStreamBuf[0], Action);
     CheckRet(Ret);
+    { the library counts down the free space }
     Produced := Length(Chunk) -
       Integer(StreamGetU64(FStreamBuf, 32));
     if Produced > 0 then
@@ -634,11 +657,14 @@ begin
       Move(Chunk[0], Result[Length(Result) - Produced],
         Produced);
     end;
+    { all has been written }
     if Ret = LZMA_STREAM_END then
       Break;
+    { all input is taken; the rest comes with later calls }
     if (StreamGetU64(FStreamBuf, 8) = 0) and
       (Action = LZMA_RUN) then
       Break;
+    { nothing more comes }
     if (Produced = 0) and (Action = LZMA_FINISH) and
       (StreamGetU64(FStreamBuf, 8) = 0) then
       Break;
@@ -657,6 +683,7 @@ function TLzmaCompressor.Flush: TByteArray;
 begin
   if FFlushed then
     raise ELzmaError.Create('Repeated call to flush()');
+  { no data after this }
   FFlushed := True;
   Result := Feed(nil, LZMA_FINISH);
 end;
@@ -687,6 +714,7 @@ begin
   FEof := False;
   FPending := nil;
   FUnusedData := nil;
+  { 0 means no limit }
   if MemLimit = 0 then
     UseMemLimit := UInt64($FFFFFFFFFFFFFFFF)
   else
@@ -732,11 +760,13 @@ end;
 
 function TLzmaDecompressor.UnusedData: TByteArray;
 begin
+  { a copy, so that the caller cannot change it }
   Result := Copy(FUnusedData);
 end;
 
 function TLzmaDecompressor.NeedsInput: Boolean;
 begin
+  { it could still give more without new data }
   Result := (not FEof) and (Length(FPending) = 0);
 end;
 
@@ -750,6 +780,7 @@ begin
   Result := nil;
   if FEof then
     raise ELzmaError.Create('Already at end of stream');
+  { what was left over goes first }
   if Length(Data) > 0 then
     AppendBytes(FPending, Data);
   if MaxLength = 0 then
@@ -757,10 +788,12 @@ begin
   while True do
   begin
     PendingLen := Length(FPending);
+    { nothing to work on }
     if PendingLen = 0 then
       Break;
     if MaxLength >= 0 then
     begin
+      { no more than the caller wants }
       Quota := Integer(MaxLength - Length(Result));
       if Quota <= 0 then
         Break;
@@ -776,6 +809,7 @@ begin
     StreamSetU64(FStreamBuf, 32, UInt64(Quota));
     Ret := fnCode(@FStreamBuf[0], LZMA_RUN);
     CheckRet(Ret);
+    { the library counts down the free space }
     Produced := Quota - Integer(StreamGetU64(FStreamBuf, 32));
     if Produced > 0 then
     begin
@@ -783,15 +817,18 @@ begin
       Move(Chunk[0], Result[Length(Result) - Produced],
         Produced);
     end;
+    { how much of the input was used }
     ConsumedTotal := PendingLen -
       Integer(StreamGetU64(FStreamBuf, 8));
     if ConsumedTotal > 0 then
     begin
+      { move the rest to the front }
       if ConsumedTotal < PendingLen then
         Move(FPending[ConsumedTotal], FPending[0],
           PendingLen - ConsumedTotal);
       SetLength(FPending, PendingLen - ConsumedTotal);
     end;
+    { what follows does not belong to this stream }
     if Ret = LZMA_STREAM_END then
     begin
       FEof := True;
@@ -804,6 +841,7 @@ begin
     if (MaxLength >= 0) and
       (Length(Result) >= MaxLength) then
       Break;
+    { no step forward, so it waits for more data }
     if (ConsumedTotal = 0) and (Produced = 0) then
       Break;
   end;
@@ -837,6 +875,7 @@ begin
   Result := nil;
   Current := Copy(Data);
   HadResults := False;
+  { several streams can stand one after the other }
   while True do
   begin
     Decomp := TLzmaDecompressor.Create(Format, MemLimit,
@@ -847,6 +886,7 @@ begin
       except
         on E: ELzmaError do
         begin
+          { anything after a good stream that is no stream is ignored }
           if HadResults then
             Break
           else
@@ -855,10 +895,12 @@ begin
       end;
       AppendBytes(Result, Res);
       HadResults := True;
+      { the data was cut off }
       if not Decomp.Eof then
         raise ELzmaError.Create(
           'Compressed data ended before the ' +
           'end-of-stream marker was reached');
+      { go on with what follows }
       Current := Decomp.UnusedData;
       if Length(Current) = 0 then
         Break;
@@ -882,6 +924,7 @@ begin
   FFormat := Format;
   FMemLimit := MemLimit;
   FFilters := Filters;
+  { this object only reads }
   FCompressor := nil;
   InitRead;
 end;
@@ -899,6 +942,7 @@ begin
   FMemLimit := MemLimit;
   FFilters := Filters;
   FCompressor := nil;
+  { close the file again when the start fails }
   try
     InitRead;
   except
@@ -923,6 +967,7 @@ begin
   FDecompressor := nil;
   FCompressor := TLzmaCompressor.Create(Format, Check,
     Preset, Filters);
+  { the place counts the bytes before they are packed }
   FPos := 0;
 end;
 
@@ -934,6 +979,7 @@ var
   Mode: Word;
 begin
   inherited Create;
+  { a new stream goes behind the old ones }
   if AppendMode then
     Mode := fmOpenReadWrite
   else
@@ -961,6 +1007,7 @@ end;
 
 destructor TLzmaFile.Destroy;
 begin
+  { an error here could not be told to anyone }
   try
     Close;
   except
@@ -997,19 +1044,23 @@ procedure TLzmaFile.Close;
 var
   Tail: TByteArray;
 begin
+  { a second call does nothing }
   if FClosed then
     Exit;
+  { first, so that an error below does not bring us here again }
   FClosed := True;
   try
     if not FReading then
     begin
       if FCompressor <> nil then
       begin
+        { the end of the stream is still inside of the packer }
         Tail := FCompressor.Flush;
         if Length(Tail) > 0 then
           FStream.Write(Tail[0], Length(Tail));
       end;
     end;
+  { let go of all, also after an error }
   finally
     if FCompressor <> nil then
     begin
@@ -1021,6 +1072,7 @@ begin
       FDecompressor.Free;
       FDecompressor := nil;
     end;
+    { only a file that was opened here }
     if FOwnedStream <> nil then
     begin
       FOwnedStream.Free;
@@ -1058,6 +1110,7 @@ begin
   begin
     if FDecompressor.Eof then
       Break;
+    { it has more without new input }
     if not FDecompressor.NeedsInput then
     begin
       OutData := FDecompressor.Decompress(nil,
@@ -1065,16 +1118,19 @@ begin
       AppendBytes(Result, OutData);
       Continue;
     end;
+    { the file is at its end }
     if FSourceEof then
       Break;
     Got := FStream.Read(ChunkIn, SizeOf(ChunkIn));
     if Got = 0 then
+    { 0 bytes means the end }
     begin
       FSourceEof := True;
       Break;
     end;
     SetLength(FPending, Got);
     Move(ChunkIn[0], FPending[0], Got);
+    { only as much as is wanted, the rest stays inside }
     OutData := FDecompressor.Decompress(FPending,
       Want - Length(Result));
     FPending := nil;
@@ -1097,6 +1153,7 @@ begin
   Have := Length(FBuffered) - FBufferedPos;
   if Have > 0 then
   begin
+    { all, or no more than asked for }
     if Size < 0 then
       Take := Have
     else if Have <= Size then
@@ -1112,6 +1169,7 @@ begin
   end;
   while (Size < 0) or (Length(Result) < Size) do
   begin
+    { read all: one big block after the other }
     if Size < 0 then
       WantChunk := 65536
     else
@@ -1119,6 +1177,7 @@ begin
     Chunk := ReadRawOutput(WantChunk);
     if Length(Chunk) = 0 then
     begin
+      { the file ends in the middle of the stream }
       if (not FDecompressor.Eof) and FSourceEof then
         raise ELzmaError.Create(
           'Compressed file ended before the ' +
@@ -1143,9 +1202,11 @@ begin
   while (Size < 0) or (Int64(Length(Result)) < Size) do
   begin
     One := Read(1);
+    { the end of the file }
     if Length(One) = 0 then
       Break;
     AppendBytes(Result, One);
+    { the line end belongs to the line }
     if One[0] = 10 then
       Break;
   end;
@@ -1161,6 +1222,7 @@ begin
   OutData := FCompressor.Compress(Data);
   if Length(OutData) > 0 then
     FStream.Write(OutData[0], Length(OutData));
+  { the place counts the bytes as they were given }
   FPos := FPos + Length(Data);
   Result := Length(Data);
 end;
@@ -1188,6 +1250,7 @@ begin
     Target := EndPos + Offset;
     if Target < 0 then
       Target := 0;
+    { packed data cannot go back, so begin again }
     if Target < FPos then
       RestartRead;
     ToSkip := Target - FPos;
@@ -1197,6 +1260,7 @@ begin
     Target := Offset;
     if Target < 0 then
       Target := 0;
+    { packed data cannot go back, so begin again }
     if Target < FPos then
       RestartRead;
     ToSkip := Target - FPos;
@@ -1206,12 +1270,14 @@ begin
     Target := FPos + Offset;
     if Target < 0 then
       Target := 0;
+    { packed data cannot go back, so begin again }
     if Target < FPos then
       RestartRead;
     ToSkip := Target - FPos;
   end
   else
     raise ELzmaError.Create('Invalid whence value');
+  { read and throw away until the place is reached }
   while ToSkip > 0 do
   begin
     if ToSkip > 65536 then

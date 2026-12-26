@@ -20,11 +20,13 @@ var
   Port, Code, I: Integer;
   Families: array[0..1] of Integer;
 begin
+  { False: ask the resolver instead }
   Result := False;
   Info := Default(TAddrInfo);
   if not ((Proto = 0) or (Proto = IPPROTO_TCP) or (Proto = IPPROTO_UDP)) or
     (Host = '') then
     Exit;
+  { only these two kinds are handled here }
   if Kind = SOCK_STREAM then
     Proto := IPPROTO_TCP
   else if Kind = SOCK_DGRAM then
@@ -35,13 +37,16 @@ begin
   if Service <> '' then
   begin
     Val(Service, Port, Code);
+    { a service with a name needs the resolver }
     if Code <> 0 then
       Exit;
   end;
+  { an address with a zone, such as fe80::1%eth0 }
   if Pos('%', Host) > 0 then
     Exit;
   Families[0] := Family;
   Families[1] := Family;
+  { try both kinds of address }
   if Family = AF_UNSPEC then
   begin
     Families[0] := AF_INET;
@@ -52,6 +57,7 @@ begin
     try
       InetPton(Families[I], Host);
     except
+      { not an address of this kind }
       on E: EPyOSError do Continue;
     end;
     Info.Family := Families[I];
@@ -71,6 +77,7 @@ function TAsyncNetLoop.EnsureResolved(const Host, Service: string; Family,
 var
   Info: TAddrInfo;
 begin
+  { a host that is an address already needs no lookup }
   if IpAddrInfo(Host, Service, Family, Kind, Proto, FlowInfo, ScopeId,
     Info) then
   begin
@@ -79,6 +86,7 @@ begin
     Result[0] := Info;
   end
   else
+    { this may take a while; it blocks the loop unless it is overridden }
     Result := GetAddrInfo(Host, Service, Family, Kind, Proto, Flags);
 end;
 
@@ -92,6 +100,7 @@ var
 begin
   Families := nil;
   Lists := nil;
+  { one list for each family, in the order in which they come up }
   for I := 0 to High(Infos) do
   begin
     J := 0;
@@ -111,6 +120,7 @@ begin
   N := 0;
   if Lists = nil then
     Exit;
+  { take a few more of the first family at the start }
   while (First > 1) and (Lists[0] <> nil) do
   begin
     Result[N] := Lists[0][0];
@@ -122,6 +132,7 @@ begin
   for J := 0 to High(Lists) do
     if Length(Lists[J]) > Longest then
       Longest := Length(Lists[J]);
+  { then one of each family in turn }
   for I := 0 to Longest - 1 do
     for J := 0 to High(Lists) do
       if I < Length(Lists[J]) then
@@ -167,6 +178,7 @@ type
 
 destructor TConnectJob.Destroy;
 begin
+  { nil when the connection has taken the socket over }
   Sock.Free;
   inherited Destroy;
 end;
@@ -184,6 +196,7 @@ var
   Last: IAsyncExc;
 begin
   for I := 0 to High(Locals) do
+    { only addresses of the same family fit }
     if Locals[I].Family = Info.Family then
       try
         Sock.Bind(Locals[I].Addr);
@@ -198,6 +211,7 @@ begin
       end;
   if Errors <> nil then
   begin
+    { raise the last error, as all have been tried }
     Last := Errors[High(Errors)];
     SetLength(Errors, High(Errors));
     Last.RaiseIt;
@@ -213,11 +227,13 @@ begin
     Sock.SetBlocking(False);
     if HasLocals then
       Bind;
+    { lets the other coroutines run until the connection stands }
     Loop.SockConnect(Sock, Info.Addr);
   except
     on E: Exception do
     begin
       if E is EPyOSError then
+        { the error is kept for the message at the end }
         AddError;
       FreeAndNil(Sock);
       raise;
@@ -236,6 +252,7 @@ var
   Same: Boolean;
   Text: string;
 begin
+  { the caller wants every error in a group }
   if All then
     raise EAsyncExceptionGroup.CreateGroup('create_connection failed',
       Errors);
@@ -248,6 +265,7 @@ begin
       Text := Text + ', ';
     Text := Text + StrOfExc(Errors[I]);
   end;
+  { all the same, so one of them says it all }
   if Same then
     Errors[0].RaiseIt;
   raise EPyOSError.Create('Multiple exceptions: ' + Text);
@@ -266,6 +284,7 @@ end;
 
 function WantsSsl(const Opt: TAsyncNetOptions): Boolean;
 begin
+  { UseSsl asks for a default context }
   Result := Opt.UseSsl or (Opt.Ssl <> nil);
 end;
 
@@ -311,9 +330,11 @@ var
   end;
 
 begin
+  { how many of the first family come before the others }
   Interleave := Opt.Interleave;
   if not IsNone(Opt.HappyEyeballsDelay) and (Interleave = 0) then
     Interleave := 1;
+  { more than one address may belong to the host }
   Infos := EnsureResolved(Host, Service, Opt.Family, SOCK_STREAM, Opt.Proto,
     Opt.Flags);
   if Infos = nil then
@@ -334,6 +355,7 @@ begin
   SetLength(Jobs, Length(Infos));
   SetLength(Keep, Length(Infos));
   Winner := -1;
+  { one address after the other }
   if IsNone(Opt.HappyEyeballsDelay) then
   begin
     I := 0;
@@ -344,11 +366,13 @@ begin
         Jobs[I].Run;
         Winner := I;
       except
+        { this one failed; try the next }
         on E: EPyOSError do ;
       end;
       Inc(I);
     end;
   end
+  { several at once, each one a little later than the one before }
   else
   begin
     Fns := nil;
@@ -356,6 +380,7 @@ begin
     for I := 0 to High(Infos) do
     begin
       MakeJob(I);
+      { the race keeps the job alive through Keep }
       Fns[I] := AsyncFn(@Jobs[I].Run, 'BaseEventLoop._connect_sock');
       Fns[I].Keep := Keep[I];
     end;
@@ -364,12 +389,14 @@ begin
   end;
   if Winner >= 0 then
   begin
+    { take the socket out of the job, or it would be closed with it }
     Result := Jobs[Winner].Sock;
     Jobs[Winner].Sock := nil;
     Exit;
   end;
   Result := nil;
   Errors := nil;
+  { nobody has won: collect all errors }
   for I := 0 to High(Jobs) do
     if Jobs[I] <> nil then
       for J := 0 to High(Jobs[I].Errors) do
@@ -394,20 +421,25 @@ var
 begin
   Transport := nil;
   Protocol := nil;
+  { the loop must never block on it }
   Sock.SetBlocking(False);
   Protocol := Factory.Make;
   Waiter := CreateFuture;
   CheckFd(Sock.Fileno);
   if UseSsl then
+  { the protocol of the user sits on top of the one for TLS }
   begin
     Ssl_ := SSLProtocol.CreateSsl(Self, Protocol, Opt.Ssl, Waiter,
       ServerSide, ServerHostname, True, Opt.SslHandshakeTimeout,
       Opt.SslShutdownTimeout);
+    { the transport below holds it later; until then this variable does }
     Keep := Ssl_;
     Transport := Ssl_.FAppKeep;
+    { from here on the transport owns the socket }
     S := Sock;
     Sock := nil;
     Raw := _SelectorSocketTransport.CreateStream(Self, S, Keep, nil, NoAddr,
+      { no waiter here, as the handshake wakes it later }
       nil);
     Raw := nil;
   end
@@ -419,6 +451,7 @@ begin
       Waiter, NoAddr, nil);
   end;
   try
+    { wait until ConnectionMade was called, or the handshake is done }
     Await(Waiter);
   except
     Transport.Close;
@@ -449,6 +482,7 @@ begin
     if HasHostname(Opt) and not UseSsl then
       raise EPyValueError.Create(
         'server_hostname is only meaningful with ssl');
+    { the name that the certificate has to match }
     Name := Opt.ServerHostname;
     if not HasHostname(Opt) and UseSsl then
     begin
@@ -459,6 +493,7 @@ begin
     end;
     CheckSslOptions(Opt, UseSsl);
     if Sock <> nil then
+      { the program must not pass a TLS socket }
       CheckSslSocket(Sock);
     if (Host <> '') or (Service <> '') then
     begin
@@ -472,10 +507,12 @@ begin
       if Sock = nil then
         raise EPyValueError.Create('host and port was not specified and ' +
           'no sock specified');
+      { a socket that is connected already }
       CheckStream(Sock);
     end;
     MakeConnection(Sock, Factory, Opt, UseSsl, False, Name, Transport,
       Protocol);
+  { nil when a transport has taken it }
   finally
     Sock.Free;
   end;
@@ -497,6 +534,7 @@ begin
     MakeConnection(Sock, Factory, Opt, UseSsl, True, '', Transport,
       Protocol);
   finally
+    { also closed when an option was wrong }
     Sock.Free;
   end;
 end;
@@ -530,6 +568,7 @@ var
   ConMade, Resume: IAsyncHandle;
   R: TResumeCall;
 begin
+  { there is no default here }
   if Context = nil then
     raise EPyTypeError.Create('sslcontext is expected to be an instance of ' +
       'ssl.SSLContext, got None');
@@ -540,9 +579,12 @@ begin
   Ssl_ := SSLProtocol.CreateSsl(Self, Protocol, Context, Waiter, ServerSide,
     ServerHostname, False, HandshakeTimeout, ShutdownTimeout);
   Keep := Ssl_;
+  { the program talks to this one from now on }
   Result := Ssl_.FAppKeep;
+  { no byte may be read before the protocol was changed }
   Transport.PauseReading;
   Transport.SetProtocol(Keep);
+  { these two run in this order, after the change }
   ConMade := CallCallable(MadeCall(Keep, Transport), nil);
   R := TResumeCall.Create;
   R.Transport := Transport;
@@ -551,6 +593,7 @@ begin
     Await(Waiter);
   except
     Transport.Close;
+    { the calls may still be waiting in the queue }
     ConMade.Cancel;
     Resume.Cancel;
     raise;
@@ -582,12 +625,14 @@ type
 
 procedure TAcceptCall.Invoke(const Fut: IAsyncFuture);
 begin
+  { try again after a lack of descriptors }
   if Again then
   begin
     if not Server.FClosed then
       Server.Listen(Sock);
   end
   else
+    { somebody wants to connect }
     Server.Accept(Sock);
 end;
 
@@ -612,6 +657,7 @@ var
   C: TPySocket;
 begin
   try
+    { a new protocol for each connection }
     Protocol := Server.FFactory.Make;
     Waiter := Loop.CreateFuture;
     Loop.CheckFd(Conn.Fileno);
@@ -623,6 +669,7 @@ begin
       Wrapped := Ssl_;
       Transport := Ssl_.FAppKeep;
       C := Conn;
+      { the transport owns it from here on }
       Conn := nil;
       Raw := _SelectorSocketTransport.CreateStream(Loop, C, Wrapped, nil,
         Addr, Server);
@@ -636,6 +683,7 @@ begin
         Waiter, Addr, Server);
     end;
     try
+      { for TLS this waits until the handshake is done }
       Await(Waiter);
     except
       Transport.Close;
@@ -644,8 +692,10 @@ begin
   except
     on E: Exception do
     begin
+      { KeyboardInterrupt and its like go on }
       if AsyncIsBaseError(E) then
         raise;
+      { a failed handshake is common, so it shows in debug mode only }
       if (E is EAsyncGeneratorExit) or not Loop.Debug then
         Exit;
       Context := AsyncErrorContext('Error on transport creation for ' +
@@ -693,6 +743,7 @@ begin
       Result := Result + ', ';
     Result := Result + AsyncSocketRepr(FSockets[I]);
   end;
+  { a tuple of one keeps its comma }
   if Length(FSockets) = 1 then
     Result := Result + ',';
   Result := Result + ')>';
@@ -700,12 +751,14 @@ end;
 
 procedure TNetServer.Attach;
 begin
+  { one more connection of this server }
   Inc(FActive);
 end;
 
 procedure TNetServer.Detach;
 begin
   Dec(FActive);
+  { the last connection is gone, and no new one can come }
   if (FActive = 0) and FClosed then
     Wakeup;
 end;
@@ -715,10 +768,12 @@ var
   W: TAsyncFutureArray;
   I: Integer;
 begin
+  { a new waiter may be added while these are woken }
   W := FWaiters;
   FWaiters := nil;
   FWoken := True;
   for I := 0 to High(W) do
+    { the loop may be gone when the program ends }
     if not W[I].Done and (FRef.Loop <> nil) and not FRef.Loop.IsClosed then
       W[I].SetResult(JsonNull);
 end;
@@ -730,6 +785,7 @@ var
 begin
   C := TAcceptCall.Create;
   C.Server := Self;
+  { the handle keeps the server alive while it listens }
   C.Keep := Self;
   C.Sock := Sock;
   TAsyncNetLoop(FRef.Loop).SetEvents(Sock.Fileno, EVENT_READ, C);
@@ -748,6 +804,7 @@ var
   Fn: TAsyncFn;
 begin
   Loop := TAsyncNetLoop(FRef.Loop);
+  { take as many as are waiting, but not for ever }
   for I := 1 to FBacklog do
   begin
     { a server that was closed by a protocol }
@@ -758,12 +815,16 @@ begin
       Conn := Sock.Accept(Addr);
       Conn.SetBlocking(False);
     except
+      { nobody is waiting any more }
       on E: EPyBlockingIOError do Exit;
       on E: EPyInterruptedError do Exit;
+      { the other side gave up already }
       on E: EPyConnectionAbortedError do Exit;
       on E: EPyOSError do
       begin
+        { nil unless SetBlocking failed }
         Conn.Free;
+        { any other error is a real one }
         if not ((E.Errno = PY_EMFILE) or (E.Errno = E_NFILE) or
           (E.Errno = E_NOBUFS) or (E.Errno = PY_ENOMEM)) then
           raise;
@@ -771,6 +832,7 @@ begin
           'resource', E);
         AsyncAddText(Context, 'socket', AsyncSocketRepr(Sock));
         Loop.CallExceptionHandler(Context);
+        { stop listening for a moment, or this would come up again and again }
         Loop.ClearEvents(Sock.Fileno, EVENT_READ);
         Again := TAcceptCall.Create;
         Again.Server := Self;
@@ -789,6 +851,7 @@ begin
     Job.Keep := Self;
     Job.Conn := Conn;
     Job.Addr := Addr;
+    { the connection is set up in a task, so that others can be accepted }
     Fn := AsyncFn(@Job.Run, 'BaseSelectorEventLoop._accept_connection2');
     Fn.Keep := Keep;
     Loop.CreateTask(Coro(Fn));
@@ -799,6 +862,7 @@ procedure TNetServer.DoStartServing;
 var
   I: Integer;
 begin
+  { a second call does nothing }
   if FServing then
     Exit;
   FServing := True;
@@ -823,6 +887,7 @@ end;
 
 function TNetServer.GetSocket(I: Integer): TPySocket;
 begin
+  { a closed server has no sockets, as in Python }
   if (I < 0) or (I >= SocketCount) then
     raise EPyIndexError.Create('tuple index out of range');
   Result := FSockets[I];
@@ -835,18 +900,22 @@ var
 begin
   if FClosed then
     Exit;
+  { the last reference may be dropped below }
   Keep := Self;
   FClosed := True;
   for I := 0 to High(FSockets) do
   begin
+    { the loop may be freed before the server }
     if FRef.Loop <> nil then
       TAsyncNetLoop(FRef.Loop).ClearEvents(FSockets[I].Fileno, EVENT_READ);
     FSockets[I].Close;
   end;
   FServing := False;
+  { let ServeForever end }
   if (FForever <> nil) and not FForever.Done and (FRef.Loop <> nil) then
     FForever.Cancel;
   FForever := nil;
+  { no connection is left, so WaitClosed can go on }
   if FActive = 0 then
     Wakeup;
   Keep := nil;
@@ -857,6 +926,7 @@ begin
   if FClosed then
     raise EPyRuntimeError.Create('server ' + Repr + ' is closed');
   DoStartServing;
+  { let the loop run once, so that it listens when this returns }
   AsyncSleep(0);
 end;
 
@@ -864,12 +934,14 @@ procedure TNetServer.ServeForever;
 var
   Exc: IAsyncExc;
 begin
+  { only one coroutine may wait here }
   if FForever <> nil then
     raise EPyRuntimeError.Create('server ' + Repr +
       ' is already being awaited on serve_forever()');
   if FClosed then
     raise EPyRuntimeError.Create('server ' + Repr + ' is closed');
   DoStartServing;
+  { nothing sets a result, so this waits until it is cancelled }
   FForever := FRef.Loop.CreateFuture;
   try
     try
@@ -878,9 +950,11 @@ begin
       on E: EAsyncCancelledError do
         Exc := AsyncCaptureExc;
     end;
+    { a normal end cannot happen, but do no harm }
     if Exc = nil then
       Exit;
     try
+      { a cancelled server closes and then passes the cancellation on }
       Close;
       WaitClosed;
     finally
@@ -895,6 +969,7 @@ procedure TNetServer.WaitClosed;
 var
   W: IAsyncFuture;
 begin
+  { the last connection has ended before }
   if FWoken then
     Exit;
   W := FRef.Loop.CreateFuture;
@@ -906,6 +981,7 @@ end;
 procedure SetReusePort(Sock: TPySocket);
 begin
   {$IFDEF LINUX}
+  { a very old system may know the name but not the option }
   try
     Sock.SetSockOpt(SOL_SOCKET, SO_REUSEPORT, 1);
   except
@@ -937,8 +1013,10 @@ var
 begin
   for I := 0 to High(Socks) do
     Socks[I].SetBlocking(False);
+  { the server owns the sockets from here on }
   S := TNetServer.Create(Loop, Socks, Factory, Opt);
   Result := S;
+  { so that the caller does not free them }
   Socks := nil;
   if not Opt.NoStartServing then
   begin
@@ -958,6 +1036,7 @@ type
   { _create_server_getaddrinfo }
   TServerInfoJob = class(TInterfacedObject)
     Loop: TAsyncNetLoop;
+    { what to look up for one of the hosts }
     Host, Service: string;
     Family, Flags: Integer;
     Infos: TAddrInfoArray;
@@ -966,6 +1045,7 @@ type
 
 procedure TServerInfoJob.Run;
 begin
+  { this one is passive: it finds addresses to listen on }
   Infos := Loop.EnsureResolved(Host, Service, Family, SOCK_STREAM, 0, Flags);
   if Infos = nil then
     raise EPyOSError.Create('getaddrinfo(' + PythonReprStr(Host) +
@@ -991,6 +1071,7 @@ begin
   Socks := nil;
   if Opt.Sock <> nil then
   begin
+    { freed below when something is wrong, as in Python }
     SetLength(Socks, 1);
     Socks[0] := Opt.Sock;
   end;
@@ -1001,6 +1082,7 @@ begin
     CheckSslOptions(Opt, Opt.Ssl <> nil);
     if Opt.Sock <> nil then
       CheckSslSocket(Opt.Sock);
+    { no address at all: use the socket of the caller }
     if (Port = NO_PORT) and (Length(Hosts) = 1) and (Hosts[0] = '') then
     begin
       if Opt.Sock = nil then
@@ -1015,6 +1097,7 @@ begin
     Reuse := Opt.ReuseAddress = atTrue;
     {$IFDEF UNIX}
     if Opt.ReuseAddress = atDefault then
+      { on by default, so that a server can start again at once }
       Reuse := True;
     {$ENDIF}
     Jobs := nil;
@@ -1023,12 +1106,14 @@ begin
     SetLength(Coros, Length(Hosts));
     for I := 0 to High(Hosts) do
     begin
+      { look up all hosts at the same time }
       Jobs[I] := TServerInfoJob.Create;
       Keep := Jobs[I];
       Jobs[I].Loop := Self;
       Jobs[I].Host := Hosts[I];
       Jobs[I].Service := PortText(Port);
       Jobs[I].Family := Opt.Family;
+      { an empty host means all addresses of this machine }
       Jobs[I].Flags := AI_PASSIVE;
       if Opt.HasFlags or (Opt.Flags <> 0) then
         Jobs[I].Flags := Opt.Flags;
@@ -1039,12 +1124,14 @@ begin
     end;
     Fn := Default(TAsyncFn);
     Keep := nil;
+    { raises the first error of a lookup }
     Await(AsyncGather(Coros));
     { a set in Python }
     Infos := nil;
     for I := 0 to High(Jobs) do
       for J := 0 to High(Jobs[I].Infos) do
       begin
+        { the same address may come from two hosts }
         Known := False;
         for K := 0 to High(Infos) do
           Known := Known or ((Infos[K].Family = Jobs[I].Infos[J].Family) and
@@ -1061,6 +1148,7 @@ begin
         Sock := TPySocket.Create(Infos[I].Family, Infos[I].Kind,
           Infos[I].Proto);
       except
+        { the system may lack this family }
         on E: EPyOSError do Continue;
       end;
       SetLength(Socks, Length(Socks) + 1);
@@ -1070,6 +1158,7 @@ begin
       if (Opt.ReusePort = atTrue) and ((Infos[I].Family = AF_INET) or
         (Infos[I].Family = AF_INET6)) then
         SetReusePort(Sock);
+      { or it would take the same port of IPv4 as well }
       if Infos[I].Family = AF_INET6 then
         Sock.SetSockOpt(IPPROTO_IPV6, IPV6_V6ONLY, 1);
       Err := nil;
@@ -1077,6 +1166,7 @@ begin
         Sock.Bind(Infos[I].Addr);
       except
         on E: EPyOSError do
+          { an address that this machine does not have is skipped }
           if E.Errno = PY_EADDRNOTAVAIL then
           begin
             Sock.Free;
@@ -1085,9 +1175,11 @@ begin
           else
             Err := BindError(E, Infos[I].Addr);
       end;
+      { raised out here, so that the text of the new error counts }
       if Err <> nil then
         raise Err;
     end;
+    { not a single address could be used }
     if Socks = nil then
     begin
       Text := '';
@@ -1102,6 +1194,7 @@ begin
     end;
     Result := StartServer(Self, Socks, Factory, Opt);
   finally
+    { nil when the server has them }
     FreeSockets(Socks);
   end;
 end;
@@ -1117,10 +1210,13 @@ var
   Box: IAsyncExc;
 begin
   Err := 0;
+  { stat follows links, as in Python }
   if fpStat(Path, Info) <> 0 then
     Err := fpGetErrno
+  { remove it only when it is a socket, never a file }
   else if fpS_ISSOCK(Info.st_mode) and (fpUnlink(Path) <> 0) then
     Err := fpGetErrno;
+  { a path that does not exist is what we want }
   if (Err <> 0) and (Err <> ESysENOENT) then
   begin
     Box := TAsyncExc.Create(PyOSError(Err, PythonReprStr(Path)));
@@ -1152,6 +1248,7 @@ begin
     begin
       if not HasHostname(Opt) then
         raise EPyValueError.Create(
+          { there is no host whose name could be used }
           'you have to pass server_hostname when using ssl');
     end
     else if HasHostname(Opt) then
@@ -1205,6 +1302,7 @@ begin
       SetLength(Socks, 1);
       Socks[0] := nil;
       Socks[0] := TPySocket.Create(AF_UNIX, SOCK_STREAM);
+      { a name that starts with a zero byte is no file }
       if Path[1] <> #0 then
         UnlinkSocket(Path);
       Err := nil;
@@ -1213,6 +1311,7 @@ begin
       except
         on E: EPyOSError do
         begin
+          { other errors stay as they are }
           if E.Errno <> PY_EADDRINUSE then
             raise;
           Err := PyOSErrorText(E.Errno, 'Address ' + PythonReprStr(Path) +
@@ -1261,6 +1360,7 @@ procedure TAsyncNetLoop.CreateDatagramEndpoint(const Factory: IAsyncFactory;
   out Transport: IAsyncTransport; out Protocol: IAsyncProtocol);
 type
   TPair = record
+    { the two addresses must be of the same family to be used together }
     Family, Proto: Integer;
     Addrs: array[0..1] of TSockAddress;
   end;
@@ -1289,6 +1389,7 @@ var
       Result := Remote;
   end;
 
+  { the number of the pair, which is added when it is new }
   function Pair(AFamily, AProto: Integer): Integer;
   begin
     Result := 0;
@@ -1320,6 +1421,7 @@ var
         Sock.Bind(P.Addrs[0]);
       if Remote.Shape <> asNone then
       begin
+        { with broadcast the address may be one that cannot be connected to }
         if not Opt.AllowBroadcast then
           SockConnect(Sock, P.Addrs[1]);
         Remote_ := P.Addrs[1];
@@ -1329,6 +1431,7 @@ var
       on E: EPyOSError do
       begin
         FreeAndNil(Sock);
+        { only the first error is raised at the end }
         if First = nil then
           First := AsyncBoxCopy(E);
       end;
@@ -1342,6 +1445,7 @@ begin
   Remote_ := NoAddr;
   Sock := Opt.Sock;
   try
+    { with a socket of the caller nothing else may be given }
     if Sock <> nil then
     begin
       if Sock.Kind = SOCK_STREAM then
@@ -1369,6 +1473,7 @@ begin
     end
     else
     begin
+      { a socket without any address needs a family }
       if (Local.Shape = asNone) and (Remote.Shape = asNone) then
       begin
         if Opt.Family = 0 then
@@ -1388,6 +1493,7 @@ begin
       else
       begin
         for I := 0 to 1 do
+          { look up the local address first, then the other one }
           if Given(I).Shape <> asNone then
           begin
             Infos := EnsureResolved(Given(I).Host, IntToStr(Given(I).Port),
@@ -1400,6 +1506,7 @@ begin
               Pairs[K].Addrs[I] := Infos[J].Addr;
             end;
           end;
+        { keep only the pairs that have all addresses that were asked for }
         N := 0;
         for I := 0 to High(Pairs) do
           if not (((Local.Shape <> asNone) and
@@ -1414,15 +1521,18 @@ begin
         if N = 0 then
           raise EPyValueError.Create('can not get address information');
       end;
+      { the first pair that works is taken }
       for I := 0 to High(Pairs) do
         if Open(Pairs[I]) then
           Break;
+      { none of them worked }
       if Sock = nil then
         First.RaiseIt;
     end;
     Protocol := Factory.Make;
     Waiter := CreateFuture;
     CheckFd(Sock.Fileno);
+    { the transport owns the socket from here on }
     S := Sock;
     Sock := nil;
     Transport := _SelectorDatagramTransport.CreateDatagram(Self, S,

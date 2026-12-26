@@ -107,6 +107,7 @@ end;
 
 function SBCreate: TStringBuilder;
 begin
+  { this unit keeps its own names, but the work is done in PyTypes }
   Result := PyTypes.SBCreate;
 end;
 
@@ -127,6 +128,7 @@ end;
 
 procedure SBAppendFloat(var B: TStringBuilder; Value: Double);
 begin
+  { always with a dot, whatever the country of the user }
   SBAppend(B, Format('%.15g', [Value], PyTypes.InvariantFloatSettings));
 end;
 
@@ -166,6 +168,7 @@ end;
 
 function FormatPadLeft(const S: string; Width: Integer;
   PadChar: Char): string;
+{ the width counts bytes }
 var
   Pad: Integer;
 begin
@@ -193,6 +196,7 @@ var
 begin
   if Length(S) >= Width then
     Exit(S);
+  { the blanks that are missing }
   Marg := Width - Length(S);
   { CPython str.center: left = marg//2 + (marg & width & 1) }
   LeftPad := Marg div 2 + (Marg and Width and 1);
@@ -216,6 +220,7 @@ end;
 
 { ---- Percent formatting ---- }
 
+{ only the field of its kind is used }
 function FmtStr(const S: string): TFormatArg;
 begin
   Result.Kind := faString;
@@ -263,6 +268,7 @@ var
   Digits: string;
 begin
   Digits := IntToStr(Abs(Exp));
+  { at least two digits }
   if Length(Digits) < 2 then
     Digits := '0' + Digits;
   if Upper then
@@ -272,6 +278,7 @@ begin
   if Exp < 0 then
     Result := Result + '-'
   else
+    { the sign is always there }
     Result := Result + '+';
   Result := Result + Digits;
 end;
@@ -282,9 +289,11 @@ var
   Bits: Int64;
   ExpField: Integer;
 begin
+  { the bits of the number, not its value }
   Move(F, Bits, SizeOf(Bits));
   Neg := Bits < 0;
   ExpField := Integer((UInt64(Bits) shr 52) and $7FF);
+  { a number close to zero, without the hidden bit }
   if ExpField = 0 then
   begin
     Mant := UInt64(Bits and $FFFFFFFFFFFFF);
@@ -292,6 +301,7 @@ begin
   end
   else
   begin
+    { all others have a first bit that is not stored }
     Mant := UInt64($10000000000000) or UInt64(Bits and $FFFFFFFFFFFFF);
     Exp2 := ExpField - 1023 - 52;
   end;
@@ -308,18 +318,23 @@ var
   Cmp: Integer;
 begin
   ExactDecompose(F, Neg, Mant, E2);
+  { a fraction of two whole numbers, so nothing is lost }
   Num := BigFromUInt64(Mant);
   Den := BigFromInt64(1);
+  { ten is five times two, and the twos are added as shifts below }
   if Scale10 >= 0 then
     Num := BigMul(Num, BigPow(BigFromInt64(5), UInt64(Scale10)))
   else
     Den := BigMul(Den, BigPow(BigFromInt64(5), UInt64(-Scale10)));
+  { the twos of the number and of the power of ten together }
   E := E2 + Scale10;
   if E >= 0 then
     Num := BigShl(Num, UInt32(E))
   else
     Den := BigShl(Den, UInt32(-E));
+  { the whole part and the rest }
   BigFloorDivMod(Num, Den, Q, R);
+  { twice the rest against the divisor tells if it is above one half }
   TwoR := BigAdd(R, R);
   Cmp := BigCompare(TwoR, Den);
   if Cmp > 0 then
@@ -343,12 +358,14 @@ var
   NumV, DenV, NumP, DenP, Left, Right: TBigNum;
 begin
   ExactDecompose(F, Neg, Mant, E2);
+  { the number as a fraction }
   NumV := BigFromUInt64(Mant);
   DenV := BigFromInt64(1);
   if E2 >= 0 then
     NumV := BigShl(NumV, UInt32(E2))
   else
     DenV := BigShl(DenV, UInt32(-E2));
+  { the power of ten as a fraction, from fives and twos }
   NumP := BigFromInt64(1);
   DenP := BigFromInt64(1);
   if Exp10 >= 0 then
@@ -361,6 +378,7 @@ begin
     DenP := BigMul(DenP, BigPow(BigFromInt64(5), UInt64(-Exp10)));
     DenP := BigShl(DenP, UInt32(-Exp10));
   end;
+  { compare across, which needs no division }
   Left := BigMul(NumV, DenP);
   Right := BigMul(NumP, DenV);
   Result := BigCompare(Left, Right);
@@ -370,6 +388,7 @@ function ExactSignBit(F: Double): Boolean;
 var
   Bits: Int64;
 begin
+  { the bit also tells -0 from 0 }
   Move(F, Bits, SizeOf(Bits));
   Result := Bits < 0;
 end;
@@ -402,11 +421,13 @@ begin
   if (Prec < 0) or (Prec > 15) then
     Exit;
   Neg := ExactSignBit(F);
+  { the sign was taken already }
   A := Abs(F);
   Pow10E := 1.0;
   for I := 1 to Prec do
     Pow10E := Pow10E * 10.0;
   Scaled := Extended(A) * Pow10E;
+  { also False for values that are not a number }
   if not (Scaled <= 1.0e16) then
     Exit;
   IntPart := Int64(Trunc(Scaled));
@@ -426,8 +447,10 @@ var
   Neg: Boolean;
   PadZeros: Integer;
 begin
+  { six digits unless the caller says something else }
   if Prec < 0 then
     Prec := 6;
+  { the exact way is slow, so try the fast one first }
   if not TryFastFixedDigits(F, Prec, Digits, Neg) then
   begin
     Neg := ExactSignBit(F);
@@ -435,11 +458,13 @@ begin
   end;
   if Prec > 0 then
   begin
+    { the last digits stand after the point }
     if Length(Digits) > Prec then
     begin
       IntPart := Copy(Digits, 1, Length(Digits) - Prec);
       FracPart := Copy(Digits, Length(Digits) - Prec + 1, Prec);
     end
+    { the number is below 1, so zeros are missing in front }
     else
     begin
       IntPart := '0';
@@ -453,6 +478,7 @@ begin
   else
   begin
     Result := Digits;
+    { the point stays, though nothing follows }
     if Alt then
       Result := Result + '.';
   end;
@@ -470,6 +496,7 @@ var
 begin
   Neg := ExactSignBit(F);
   A := Abs(F);
+  { zero has no first digit }
   if A = 0 then
   begin
     Exp10 := 0;
@@ -477,6 +504,7 @@ begin
     Exit;
   end;
   Exp10 := 0;
+  { look for the power of ten just below the number }
   while ExactComparePow10(A, Exp10 + 1) >= 0 do
     Inc(Exp10);
   while ExactComparePow10(A, Exp10) < 0 do
@@ -499,8 +527,10 @@ var
   Neg: Boolean;
   MantStr: string;
 begin
+  { six digits unless the caller says something else }
   if Prec < 0 then
     Prec := 6;
+  { one digit more for the one before the point }
   ExactSignificantDigits(F, Prec + 1, Digits, Exp10, Neg);
   if Prec > 0 then
     MantStr := Copy(Digits, 1, 1) + '.' + Copy(Digits, 2, Prec)
@@ -533,14 +563,17 @@ var
 begin
   if Prec < 0 then
     Prec := 6;
+  { no digit at all makes no sense here, so take one }
   if Prec <= 0 then
     Prec := 1;
   ExactSignificantDigits(F, Prec, Digits, Exp10, Neg);
+  { very large and very small numbers }
   if (Exp10 < -4) or (Exp10 >= Prec) then
   begin
     { exponential form }
     MantStr := Copy(Digits, 1, 1);
     FracPart := Copy(Digits, 2, Length(Digits));
+    { zeros at the end only with the sign # }
     if not Alt then
       ExactStripZeros(FracPart);
     if (FracPart <> '') or Alt then
@@ -556,7 +589,9 @@ begin
   end
   else
   begin
+    { the digits before the point }
     IntCount := Exp10 + 1;
+    { the number has no digits after the point }
     if IntCount >= Length(Digits) then
     begin
       IntPart := Digits + StringOfChar('0', IntCount - Length(Digits));
@@ -568,6 +603,7 @@ begin
       FracPart := Copy(Digits, IntCount + 1, Length(Digits));
     end
     else
+    { below 1, with zeros after the point }
     begin
       IntPart := '0';
       FracPart := StringOfChar('0', -IntCount) + Digits;
@@ -593,6 +629,7 @@ var
   Digits: string;
   DigitVal: Integer;
 begin
+  { as in C, zero without any digit }
   if Value = 0 then
   begin
     if Prec = 0 then
@@ -601,10 +638,12 @@ begin
   end
   else
   begin
+    { the smallest number has no positive partner, so go the long way }
     if Value < 0 then
       Mag := UInt64(-(Value + 1)) + 1
     else
       Mag := UInt64(Value);
+    { from the last digit to the first }
     Digits := '';
     while Mag > 0 do
     begin
@@ -618,6 +657,7 @@ begin
       Mag := Mag div 16;
     end;
   end;
+  { zeros in front, up to the number of digits }
   if Prec > Length(Digits) then
     while Length(Digits) < Prec do
       Digits := '0' + Digits;
@@ -633,9 +673,11 @@ var
   Spec: string;
   Idx: Integer;
 begin
+  { the letter tells how to write the value }
   case Conv of
     's':
       begin
+        { a value of any kind becomes a text }
         if Arg.Kind = faFloat then
           Result := PythonFloatRepr(Arg.F)
         else if Arg.Kind = faInt then
@@ -644,6 +686,7 @@ begin
           Result := Arg.C
         else
           Result := Arg.S;
+        { here it is the longest text allowed }
         if Prec >= 0 then
           Result := Copy(Result, 1, Prec);
       end;
@@ -651,6 +694,7 @@ begin
       begin
         if Arg.Kind = faChar then
           Result := Arg.C
+        { a whole number stands for the character with this code }
         else if Arg.Kind = faInt then
           Result := Chr(Arg.I)
         else
@@ -662,10 +706,12 @@ begin
         if (Arg.Kind <> faInt) and (Arg.Kind <> faFloat) then
           raise EFormatError.Create(
             '%d format: an integer is required, not str');
+        { zeros in front, up to the number of digits }
         if Prec >= 0 then
           Spec := Format('%%.%dd', [Prec])
         else
           Spec := '%d';
+        { the digits after the point are cut off }
         if Arg.Kind = faFloat then
           Result := Format(Spec, [Int64(Trunc(Arg.F))])
         else
@@ -741,6 +787,7 @@ begin
   if (Width < 0) or (Length(Core) >= Width) then
     Exit(Core);
   Pad := Width - Length(Core);
+  { blanks after the value, even with the sign 0 }
   if LeftAlign then
     Result := Core + FormatRepeat(' ', Pad)
   else if ZeroPad and IsNumeric then
@@ -775,6 +822,7 @@ begin
   I := 1;
   while I <= Length(Fmt) do
   begin
+    { plain text goes over as it is }
     if Fmt[I] <> '%' then
     begin
       SBAppendChar(B, Fmt[I]);
@@ -784,6 +832,7 @@ begin
     Inc(I);
     if I > Length(Fmt) then
       raise EFormatError.Create('incomplete format');
+    { two of them stand for one }
     if Fmt[I] = '%' then
     begin
       SBAppendChar(B, '%');
@@ -793,6 +842,7 @@ begin
     if Fmt[I] = '(' then
       raise EFormatError.Create(
         'mapping-key percent formats are not supported');
+    { the signs before the width, in any order }
     LeftAlign := False;
     ZeroPad := False;
     SignShow := False;
@@ -809,6 +859,7 @@ begin
       end;
       Inc(I);
     end;
+    { -1 stands for no width }
     Width := -1;
     if (I <= Length(Fmt)) and IsDigit(Fmt[I]) then
     begin
@@ -819,10 +870,12 @@ begin
         Inc(I);
       end;
     end;
+    { -1 stands for no number of digits }
     Prec := -1;
     if (I <= Length(Fmt)) and (Fmt[I] = '.') then
     begin
       Inc(I);
+      { a point without digits means 0 }
       Prec := 0;
       while (I <= Length(Fmt)) and IsDigit(Fmt[I]) do
       begin
@@ -833,7 +886,9 @@ begin
     if I > Length(Fmt) then
       raise EFormatError.Create('incomplete format');
     Conv := Fmt[I];
+    { the letter was the last sign of this part }
     Inc(I);
+    { each part needs a value }
     if ArgIndex >= Length(Args) then
       raise EFormatError.Create('not enough arguments for format string');
     Arg := Args[ArgIndex];
@@ -860,6 +915,7 @@ begin
     SBAppend(B, ApplyWidth(Core, Width, LeftAlign, ZeroPad,
       IsNumericConv(Conv)));
   end;
+  { and each value needs a part }
   if ArgIndex < Length(Args) then
     raise EFormatError.Create(
       'not all arguments converted during string formatting');

@@ -195,21 +195,27 @@ var
   I, J, P, Code: Integer;
   Total, W: Double;
 begin
+  { the lists are in the source as one text each, with bars between the items
+    }
   for I := 0 to High(FAKER_LISTS) do
   begin
     WordLists[I].Items := FAKER_LISTS[I].Items.Split(['|']);
+    { without weights every item is equally likely }
     if not FAKER_LISTS[I].Weighted then
       Continue;
     SetLength(WordLists[I].CumWeights, Length(WordLists[I].Items));
     Total := 0;
     for J := 0 to High(WordLists[I].Items) do
     begin
+      { with weights the item is name~weight }
       P := Pos('~', WordLists[I].Items[J]);
       Val(Copy(WordLists[I].Items[J], P + 1, 40), W, Code);
       if Code <> 0 then
         raise EFakerError.Create('bad weight in ' + FAKER_LISTS[I].Name);
+      { the weight is cut off the item }
       SetLength(WordLists[I].Items[J], P - 1);
       Total := Total + W;
+      { the sums so far; a random number below the last one finds the item }
       WordLists[I].CumWeights[J] := Total;
     end;
   end;
@@ -217,6 +223,7 @@ end;
 
 function FindList(const Name: string): Integer;
 begin
+  { -1 when there is no such list }
   Result := High(FAKER_LISTS);
   while (Result >= 0) and (FAKER_LISTS[Result].Name <> Name) do
     Dec(Result);
@@ -230,6 +237,7 @@ var
 begin
   L := TStringList.Create;
   try
+    { sorted, without doubles }
     L.Sorted := True;
     L.Duplicates := dupIgnore;
     for I := 0 to High(MADE) do
@@ -237,8 +245,11 @@ begin
     for I := 0 to High(FAKER_LISTS) do
     begin
       S := FAKER_LISTS[I].Name;
+      { lists with a prefix such as format: are known by the name after it }
       P := Pos(':', S);
       Delete(S, 1, P);
+      { a digit at the end marks a part of another list, which is not a
+        formatter }
       if not (S[Length(S)] in ['0'..'2']) then
         L.Add(S);
     end;
@@ -258,11 +269,13 @@ var
   T: string;
 begin
   T := '';
+  { all other characters are left out, as are letters outside ASCII }
   for I := 1 to Length(S) do
     if S[I] in ['a'..'z', 'A'..'Z', '0'..'9', '_', '-', ' ', #9..#13] then
       T := T + S[I];
   T := LowerCase(Trim(T));
   Result := '';
+  { each run of blanks and dashes becomes one dash }
   for I := 1 to Length(T) do
     if not (T[I] in ['-', ' ', #9..#13]) then
       Result := Result + T[I]
@@ -279,6 +292,7 @@ end;
 
 constructor TFaker.Create;
 begin
+  { a new start value each time, so two programs give different data }
   Create(Int64(Secrets.RandBits(62)));
 end;
 
@@ -286,6 +300,7 @@ constructor TFaker.Create(Seed: Int64);
 begin
   inherited Create;
   FSeen := TStringList.Create;
+  { the values already given by Unique; compared byte by byte }
   FSeen.CaseSensitive := True;
   FSeen.UseLocale := False;
   FSeen.Sorted := True;
@@ -300,6 +315,7 @@ end;
 
 procedure TFaker.SeedInstance(Seed: Int64);
 begin
+  { the same number gives the same data as in Python }
   RandomX.SeedInt(FState, Seed);
 end;
 
@@ -317,6 +333,8 @@ begin
   if I < 0 then
     raise EFakerAttributeError.CreateFmt(
       '''Generator'' object has no attribute ''%s''', [ListName]);
+  { the same calls of the random numbers as in Python, or the results would
+    differ }
   if FAKER_LISTS[I].Weighted then
   begin
     Index := RandomX.ChoicesCumWeightsIndices(FState,
@@ -332,6 +350,8 @@ function TFaker.Format(const Formatter: string): string;
 
   { one word of each of three lists }
   function Three(const Prefix: string): string;
+  { one statement for each word: the order of the calls sets the random
+    numbers }
   begin
     Result := Element(Prefix + '0') + ' ';
     Result := Result + Element(Prefix + '1') + ' ';
@@ -340,6 +360,7 @@ function TFaker.Format(const Formatter: string): string;
 
   function AtDomain(const What: string): string;
   begin
+    { the name before the @ is made first }
     Result := UserName + '@';
     Result := Result + Format(What);
   end;
@@ -349,11 +370,14 @@ function TFaker.Format(const Formatter: string): string;
   var
     Pattern, Path: string;
   begin
+    { the scheme first, then the form of the address }
     Pattern := RandomElement(['http', 'https']) + '://';
     Pattern := Pattern + Element('format:url');
     Path := '';
     if WithPath then
     begin
+      { the parts of the path are chosen before the address is filled in, as
+        in Faker }
       Path := Format('uri_path');
       Path := Path + Element('uri_page');
       Path := Path + Element('uri_extension');
@@ -373,6 +397,7 @@ begin
     'mac_address': Result := MacAddress;
     'port_number': Result := IntToStr(RandomInt(0, 65535));
     'domain_name': Result := DomainName;
+    { the first word of a company, without other characters }
     'domain_word':
       begin
         Result := Company;
@@ -381,6 +406,7 @@ begin
           SetLength(Result, N - 1);
         Result := SlugifyText(Result);
       end;
+    { such as web-12.example.com }
     'hostname':
       begin
         Result := Element('hostname_prefix') + '-';
@@ -395,6 +421,7 @@ begin
     'ascii_email': Result := Email(False);
     'url': Result := Web(False);
     'uri': Result := Web(True);
+    { one to three words between slashes }
     'uri_path':
       begin
         N := RandomX.RandInt(FState, 1, 3);
@@ -404,9 +431,11 @@ begin
     'slug': Result := Slug;
     'military_apo': Result := Numerify('PSC ####, Box ####');
     'military_dpo': Result := Numerify('Unit #### Box ####');
+    { from 00501 to 99950, the range in use in the United States }
     'postcode', 'zipcode', 'postalcode':
       Result := SysUtils.Format('%.5d', [RandomX.RandInt(FState, 501,
         99950)]);
+    { five digits, a dash and four digits }
     'zipcode_plus4':
       begin
         Result := Format('postcode') + '-';
@@ -420,8 +449,10 @@ begin
     'text': Result := Text;
     'uuid4': Result := Uuid4;
     'password': Result := Password;
+    { without 000000, as in Faker }
     'hex_color': Result := '#' + LowerCase(HexStr(RandomInt(1, 16777215),
       6));
+    { three numbers with commas }
     'rgb_color':
       begin
         Result := IntToStr(RandomInt(0, 255)) + ',';
@@ -436,6 +467,8 @@ begin
     'random_lowercase_letter': Result := Lexify('?', ASCII_LOWER);
     'random_uppercase_letter': Result := Lexify('?', ASCII_UPPER);
   else
+    { not made in code: a pattern to fill in, a pattern of digits, or a plain
+      list }
     if FindList('format:' + Formatter) >= 0 then
       Result := Parse(Element('format:' + Formatter))
     else if FindList('number:' + Formatter) >= 0 then
@@ -453,14 +486,18 @@ begin
   Result := '';
   Rest := Template;
   repeat
+    { the next name in double braces }
     P := Pos('{{', Rest);
     Q := 0;
     if P > 0 then
       Q := Pos('}}', Rest, P);
+    { none, or one without an end: the rest is plain text }
     if Q = 0 then
       Exit(Result + Rest);
     Result := Result + Copy(Rest, 1, P - 1);
+    { the name is a formatter, which can hold further names }
     Result := Result + Format(Trim(Copy(Rest, P + 2, Q - P - 2)));
+    { go on behind the two closing braces }
     Delete(Rest, 1, Q + 1);
   until False;
 end;
@@ -469,15 +506,18 @@ function TFaker.Unique(const Formatter: string): string;
 var
   I: Integer;
 begin
+  { try until there is a value that was not given before }
   for I := 1 to FAKER_UNIQUE_ATTEMPTS do
   begin
     Result := Format(Formatter);
+    { formatter and value together; the zero byte cannot be part of either }
     if FSeen.IndexOf(Formatter + #0 + Result) < 0 then
     begin
       FSeen.Add(Formatter + #0 + Result);
       Exit;
     end;
   end;
+  { the list is used up, or nearly }
   raise EFakerUniquenessException.Create(
     'Got duplicated values after 1,000 iterations.');
 end;
@@ -491,6 +531,7 @@ end;
 
 function TFaker.RandomInt(Min, Max, Step: Int64): Int64;
 begin
+  { Max is included; RandRange leaves out its end }
   Result := RandomX.RandRange(FState, Min, Max + 1, Step);
 end;
 
@@ -504,6 +545,7 @@ var
   I: Integer;
   Ten: Int64;
 begin
+  { -1: the number of digits is random, too }
   if Digits = -1 then
     Digits := RandomX.RandInt(FState, 1, 9);
   if Digits < 0 then
@@ -512,13 +554,16 @@ begin
   if FixLen and (Digits = 0) then
     raise EFakerValueError.Create(
       'A number of fixed length cannot have less than 1 digit in it.');
+  { more would not fit in 64 bits }
   if Digits > 18 then
     raise EFakerValueError.Create('at most 18 digits');
   Ten := 1;
   for I := 1 to Digits do
     Ten := Ten * 10;
+  { the first digit is not 0 }
   if FixLen then
     Result := RandomX.RandInt(FState, Ten div 10, Ten - 1)
+  { may have fewer digits }
   else
     Result := RandomX.RandInt(FState, 0, Ten - 1);
 end;
@@ -538,12 +583,14 @@ var
 begin
   Result := nil;
   SetLength(Result, Length);
+  { one element is drawn in another way than several, as in Python }
   if Length = 1 then
     Result[0] := RandomElement(Elements)
   else if Length > 0 then
   begin
     if System.Length(Elements) = 0 then
       raise EFakerValueError.Create('Cannot choose from an empty sequence');
+    { with repeats }
     Index := RandomX.ChoicesIndices(FState, System.Length(Elements), Length);
     for I := 0 to Length - 1 do
       Result[I] := Elements[Index[I]];
@@ -556,6 +603,7 @@ var
   Index: TIndexArray;
   I: Integer;
 begin
+  { without repeats, so there must be enough elements }
   if Length > System.Length(Elements) then
     raise EFakerValueError.Create('Sample length cannot be longer than ' +
       'the number of unique elements to pick from.');
@@ -568,11 +616,14 @@ end;
 
 function TFaker.RandomizeNbElements(Number, Min: Integer): Integer;
 begin
+  { between 60 and 140 percent of the number }
   Result := Number * RandomX.RandInt(FState, 60, 140) div 100;
   if Result < Min then
     Result := Min;
 end;
 
+{ # digit, % digit but not 0, $ digit from 2, ! digit or nothing, @ digit but
+  not 0 or nothing }
 function TFaker.Numerify(const Text: string): string;
 
   procedure Pass(Mark: Char);
@@ -598,6 +649,8 @@ function TFaker.Numerify(const Text: string): string;
   end;
 
 begin
+  { one mark after the other, not from left to right, to use the random
+    numbers in the order of Faker }
   Result := Text;
   Pass('#');
   Pass('%');
@@ -612,6 +665,7 @@ var
   Pick: string;
 begin
   Pick := Letters;
+  { without letters given: all of both cases }
   if Pick = '' then
     Pick := ASCII_LOWER + ASCII_UPPER;
   Result := Text;
@@ -622,6 +676,7 @@ end;
 
 function TFaker.Bothify(const Text: string): string;
 begin
+  { digits first, then letters }
   Result := Lexify(Numerify(Text));
 end;
 
@@ -635,12 +690,14 @@ begin
     Pick := UpperCase(Pick);
   Result := Text;
   for I := 1 to Length(Result) do
+    { each ^ is one hex digit }
     if Result[I] = '^' then
       Result[I] := Pick[1 + RandomX.RandBelow(FState, 16)];
 end;
 
 function TFaker.Boolean_(ChanceOfGettingTrue: Integer): Boolean;
 begin
+  { the chance is in percent }
   Result := RandomX.RandInt(FState, 1, 100) <= ChanceOfGettingTrue;
 end;
 
@@ -724,14 +781,17 @@ var
 begin
   Which := Abbr;
   if Which = '' then
+  { no state given: one of the first 51 }
   begin
     I := FindList('state_abbr');
     Which := WordLists[I].Items[RandomX.RandBelow(FState, 51)];
   end;
+  { each entry is the state and its lowest and highest code }
   for Row in FAKER_POSTCODES.Split(['|']) do
   begin
     Parts := Row.Split(['~']);
     if Parts[0] = Which then
+      { a number in the range of the state, always with five digits }
       Exit(SysUtils.Format('%.5d', [RandomX.RandInt(FState,
         StrToInt(Parts[1]), StrToInt(Parts[2]))]));
   end;
@@ -762,6 +822,8 @@ end;
 
 function TFaker.UserName: string;
 begin
+  { a pattern such as a first letter and a last name; its marks are filled and
+    the rest is cleaned }
   Result := SlugifyText(LowerCase(Bothify(Parse(
     Element('format:user_name')))));
 end;
@@ -776,6 +838,7 @@ begin
     Result := Result + Element('safe_domain_name');
   end
   else
+    { a blank in a last name must not be in an address }
     Result := StringReplace(Parse(Element('format:email')), ' ', '',
       [rfReplaceAll]);
   Result := LowerCase(Result);
@@ -786,10 +849,13 @@ begin
   if Levels < 1 then
     raise EFakerValueError.Create(
       'levels must be greater than or equal to 1');
+  { the word of a company, and behind the last point a real ending such as com
+    }
   Result := Format('domain_word') + '.';
   if Levels = 1 then
     Result := Result + Element('tld')
   else
+    { one level less for the rest }
     Result := Result + DomainName(Levels - 1);
   Result := LowerCase(Result);
 end;
@@ -801,6 +867,7 @@ end;
 
 function TFaker.Ipv4: string;
 var
+  { one number of 32 bits is cut into four bytes }
   A: UInt64;
 begin
   A := RandomX.GetRandBits(FState, 32);
@@ -817,6 +884,7 @@ begin
   for I := 1 to 8 do
     Result := Result + LowerCase(SysUtils.Format('%x',
       [RandomX.RandInt(FState, 1, $FFFF)])) + ':';
+  { without the last colon }
   SetLength(Result, Length(Result) - 1);
 end;
 
@@ -825,8 +893,10 @@ var
   I: Integer;
 begin
   Result := '';
+  { the last five bytes come first, the first byte after them, as in Faker }
   for I := 1 to 5 do
     Result := Result + ':' + LowerCase(HexStr(RandomInt(0, 255), 2));
+  { an even first byte: an address of one device and not of a group }
   Result := LowerCase(HexStr(RandomX.RandRange(FState, 0, 256, 2), 2)) +
     Result;
 end;
@@ -834,6 +904,7 @@ end;
 function TFaker.Slug(const Value: string): string;
 begin
   if Value = '' then
+    { without a value: a short text of up to 20 characters }
     Result := SlugifyText(TextOf(20))
   else
     Result := SlugifyText(Value);
@@ -852,6 +923,7 @@ var
 begin
   I := FindList('word');
   if Distinct then
+    { distinct words are drawn without repeats }
     Result := RandomSample(WordLists[I].Items, Nb)
   else
     Result := RandomElements(WordLists[I].Items, Nb);
@@ -861,6 +933,7 @@ function TFaker.Sentence(NbWords: Integer; Variable: Boolean): string;
 begin
   if NbWords <= 0 then
     Exit('');
+  { the number of words varies, but there is at least one }
   if Variable then
     NbWords := RandomizeNbElements(NbWords, 1);
   Result := JoinText(Words(NbWords), ' ') + '.';
@@ -909,6 +982,7 @@ begin
     Result := '';
     repeat
       Before := Result;
+      { the longer the text may be, the larger the pieces }
       if MaxNbChars < 25 then
         Piece := Word
       else if MaxNbChars < 100 then
@@ -922,8 +996,11 @@ begin
           Piece := #10 + Piece;
       Result := Result + Piece;
     until Length(Result) >= MaxNbChars;
+    { the text without the piece that was too much }
     Result := Before;
+  { empty when the first piece was too long already; then try again }
   until Result <> '';
+  { single words get a capital letter and a full stop, sentences have them }
   if MaxNbChars < 25 then
   begin
     Result[1] := UpCase(Result[1]);
@@ -942,11 +1019,15 @@ function TFaker.Uuid4: string;
 var
   W: RandomX.TUInt32Array;
 begin
+  { 128 random bits, the lowest 32 in W[0] }
   W := RandomX.GetRandBitsWords(FState, 128);
+  { the version, 4, in its place }
   W[2] := (W[2] and $FFFF0FFF) or $4000;
+  { the two bits that mark the usual variant }
   W[1] := (W[1] and $3FFFFFFF) or $80000000;
   Result := HexStr(W[3], 8) + HexStr(W[2], 8) + HexStr(W[1], 8) +
     HexStr(W[0], 8);
+  { the dashes from the right, so that the places further left stay valid }
   Insert('-', Result, 21);
   Insert('-', Result, 17);
   Insert('-', Result, 13);
@@ -967,14 +1048,17 @@ var
 
   procedure Need(const Chars: string);
   begin
+    { one character of each kind asked for is certain to be in the password }
     Needed := Needed + Chars[1 + RandomX.RandBelow(FState,
       System.Length(Chars))];
+    { and the kind is among the characters for the rest }
     Choices := Choices + Chars;
   end;
 
 begin
   Choices := '';
   Needed := '';
+  { the order of the kinds sets the random numbers }
   if SpecialChars then
     Need(PASSWORD_SPECIAL);
   if Digits then
@@ -983,11 +1067,14 @@ begin
     Need(ASCII_UPPER);
   if LowerCase then
     Need(ASCII_LOWER);
+  { no kind at all }
   if Choices = '' then
     raise EFakerValueError.Create('Cannot choose from an empty sequence');
+  { no room for one of each kind }
   if System.Length(Needed) > Length then
     raise EFakerValueError.Create(
       'Required length is shorter than required characters');
+  { first a password of any allowed characters }
   Result := '';
   if Length = 1 then
     Result := Choices[1 + RandomX.RandBelow(FState, System.Length(Choices))]
@@ -999,17 +1086,20 @@ begin
   end;
   for I := 0 to 7 do
     Table[I] := -1;
+  { then different places for the characters that are needed }
   Count := 0;
   while Count < System.Length(Needed) do
   begin
     Place := RandomX.RandInt(FState, 0, Length - 1);
     Perturb := Place;
+    { the search for a free place in the hash table of Python }
     Slot := Place and 7;
     while (Table[Slot] >= 0) and (Table[Slot] <> Place) do
     begin
       Perturb := Perturb shr 5;
       Slot := (Int64(Slot) * 5 + 1 + Perturb) and 7;
     end;
+    { a place that is taken already is not counted, so another is drawn }
     if Table[Slot] < 0 then
     begin
       Table[Slot] := Place;
@@ -1017,6 +1107,7 @@ begin
     end;
   end;
   Count := 0;
+  { in the order of the table; each place gets the next needed character }
   for I := 0 to 7 do
     if Table[I] >= 0 then
     begin
@@ -1030,11 +1121,13 @@ var
   A, B: Int64;
   Seconds: Double;
 begin
+  { whole seconds since 1970 }
   A := DateUtils.DateTimeToUnix(StartDate);
   B := DateUtils.DateTimeToUnix(EndDate);
   if A > B then
     raise EFakerValueError.Create('empty range for _rand_seconds: start ' +
       'datetime must be before than end datetime');
+  { without a range there is no random number to draw }
   if A = B then
     Seconds := A
   else if B - A <= 1 then
@@ -1042,6 +1135,7 @@ begin
   else
     Seconds := RandomX.Uniform(FState, A, B);
   { whole seconds }
+  { Trunc goes towards zero; before 1970 the floor is one less }
   A := Trunc(Seconds);
   if A > Seconds then
     Dec(A);
@@ -1053,6 +1147,7 @@ var
   A, B: Int64;
   Seconds: Double;
 begin
+  { without the time of day }
   A := DateUtils.DateTimeToUnix(Int(StartDate));
   B := DateUtils.DateTimeToUnix(Int(EndDate));
   if A > B then
@@ -1062,6 +1157,7 @@ begin
   A := Trunc(Seconds);
   if A > Seconds then
     Dec(A);
+  { the day only }
   Result := Int(DateUtils.UnixToDateTime(A));
 end;
 
@@ -1078,13 +1174,17 @@ begin
   if MinimumAge > MaximumAge then
     raise EFakerValueError.Create(
       'minimum_age must be less than or equal to maximum_age.');
+  { one year more than the largest age: on that day the person would be one
+    year too old }
   First := DateUtils.IncYear(SysUtils.Date, -(MaximumAge + 1));
   Result := DateBetween(First, DateUtils.IncYear(SysUtils.Date,
     -MinimumAge));
+  { so that day itself is moved by one }
   if Result = First then
     Result := Result + 1;
 end;
 
 initialization
+  { once, at the start of the program }
   LoadLists;
 end.

@@ -56,6 +56,8 @@ uses
 function ForecastBy(Method: TForecastMethod; const Y: TDoubleArray; Period,
   Horizon: Integer; Level: Double): TForecast;
 begin
+  { Fits the method to the series and forecasts with it. All have the same
+    shape here, so that a table can hold several beside each other. }
   case Method of
     fmNaive:
       Result := Forecast.Naive(Y, Horizon, Level);
@@ -95,8 +97,10 @@ var
   Dates: TTableIntData;
   First, I: Integer;
 begin
+  { Without the last date nothing can be counted on from it }
   if Last = cTableMissing then
     raise EForecastError.Create('a date is missing');
+  { One date more than needed, as the first one may be Last itself }
   Dates := Tables.TableColumnOf(TablesTime.TableDateRange(Name,
     Tables.TableDateToText(Last), Horizon + 1, Freq), Name).Ints;
   { the range starts with Last if that is a date of the frequency }
@@ -121,11 +125,14 @@ var
   Suffix: string;
   I: Integer;
 begin
+  { The models need the values in the order of time }
   Sorted := Tables.TableSortBy(T, DateCol, True);
   Y := TDoubleArray(Tables.TableColumnValues(Sorted, YCol));
   Result := Tables.TableCreate;
   if Length(Keys) > 0 then
   begin
+    { The keys are the same in all rows of a series, so the first row is taken
+      Horizon times }
     SetLength(Rows, Horizon);
     for I := 0 to Horizon - 1 do
       Rows[I] := 0;
@@ -134,9 +141,11 @@ begin
   end;
   Tables.TableAddDateColumn(Result, DateCol, NextDates(DateCol, Freq,
     Tables.TableColumnOf(Sorted, DateCol).Ints[High(Y)], Horizon));
+  { The names of the columns must not depend on the settings of the computer }
   Dot := DefaultFormatSettings;
   Dot.DecimalSeparator := '.';
   Suffix := FloatToStr(Level, Dot);
+  { One column for each method, and two more for its limits }
   for Method in Methods do
   begin
     F := ForecastBy(Method, Y, Period, Horizon, Level);
@@ -168,6 +177,7 @@ begin
   if Tables.TableColumnKindOf(T, DateCol) <> tckDate then
     raise EForecastError.CreateFmt('TableForecast: %s holds no dates',
       [DateCol]);
+  { Without keys the whole table is one series }
   if Length(Keys) = 0 then
     Exit(OneSeries(T, Keys, DateCol, YCol, Methods, Freq, Period, Horizon,
       Level));
@@ -175,11 +185,14 @@ begin
   SetLength(Parts, Length(Series));
   for I := 0 to High(Series) do
   begin
+    { The rows of this series only }
     Part := Tables.TableTakeRows(T, Series[I]);
     try
       Parts[I] := OneSeries(Part, Keys, DateCol, YCol, Methods, Freq,
         Period, Horizon, Level);
     except
+      { With many series an error is of little use without the name of the one
+        it is in }
       on E: EForecastError do
       begin
         Name := '';

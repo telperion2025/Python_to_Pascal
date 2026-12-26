@@ -3,6 +3,7 @@
 type
   TSslState = (ssUnwrapped, ssDoHandshake, ssWrapped, ssFlushing,
     ssShutdown);
+  { what the protocol of the program was told so far }
   TSslAppState = (saInit, saConMade, saEof, saConLost);
 
   _SSLProtocolTransport = class;
@@ -10,23 +11,28 @@ type
   SSLProtocol = class(TAsyncProtocol)
   private
     FLoop: TAsyncNetLoop;
+    { the encrypted bytes come in here }
     FBuf: TByteArray;
     FHandshakeTimer, FShutdownTimer: IAsyncHandle;
     FHandshakeTimeout, FShutdownTimeout: Double;
     FContext: TSSLContext;
     FOwnsContext: Boolean;
+    { bytes of the program that are not encrypted yet }
     FBacklog: TByteQueue;
+    { how much of FOutgoing comes from the program and not from TLS itself }
     FOutgoingAppSize: Int64;
     FWaiter: IAsyncFuture;
     FAppProtocol: IAsyncProtocol;
     FAppTransport: _SSLProtocolTransport;
     FAppKeep: IAsyncTransport;
     FTransport: IAsyncTransport;
+    { TLS reads from the first and writes to the second one }
     FIncoming, FOutgoing: TMemoryBIO;
     FSslObj: TSSLObject;
     FState: TSslState;
     FAppState: TSslAppState;
     FConnLost: Integer;
+    { the handshake went well at least once }
     FHandshaken: Boolean;
     FSslWritingPaused, FAppReadingPaused, FSslReadingPaused: Boolean;
     FAppWritingPaused, FEofReceived: Boolean;
@@ -82,6 +88,7 @@ type
     procedure Abandoned; override;
   end;
 
+  { the transport that the program sees; the real one is below }
   _SSLProtocolTransport = class(TAsyncTransport)
   private
     FSsl: SSLProtocol;
@@ -123,6 +130,7 @@ constructor _SSLProtocolTransport.CreateSsl(ASsl: SSLProtocol);
 begin
   inherited Create;
   FSsl := ASsl;
+  { the two hold each other until the connection ends }
   FKeep := ASsl;
 end;
 
@@ -139,6 +147,7 @@ end;
 
 function _SSLProtocolTransport.SendfileCompatible: TAsyncSendfileMode;
 begin
+  { the system cannot encrypt, so the bytes have to pass through here }
   Result := smFallback;
 end;
 
@@ -162,6 +171,7 @@ end;
 
 function _SSLProtocolTransport.IsClosing: Boolean;
 begin
+  { or the connection below is closing }
   Result := FClosed or ((FSsl.FTransport <> nil) and
     FSsl.FTransport.IsClosing);
 end;
@@ -188,6 +198,7 @@ end;
 
 procedure _SSLProtocolTransport.PauseReading;
 begin
+  { bytes that come in now wait inside TLS }
   FSsl.FAppReadingPaused := True;
 end;
 
@@ -210,6 +221,7 @@ end;
 
 function _SSLProtocolTransport.CanWriteEof: Boolean;
 begin
+  { TLS cannot close only one direction }
   Result := False;
 end;
 
@@ -260,6 +272,7 @@ end;
 function _SSLProtocolTransport.GetSslObject: TSSLObject;
 begin
   Result := nil;
+  { not before, as nothing is known about the connection yet }
   if FSsl.FHandshaken then
     Result := FSsl.FSslObj;
 end;
@@ -269,6 +282,7 @@ end;
 procedure CheckSslTimeout(var Value: Double; Default_: Double;
   const Name: string);
 begin
+  { None: take the default }
   if IsNone(Value) then
     Value := Default_
   else if Value <= 0 then
@@ -300,11 +314,13 @@ begin
     'ssl_shutdown_timeout');
   if AContext = nil then
   begin
+    { a server cannot do without a certificate }
     if ServerSide then
       raise EPyValueError.Create(
         'Server side SSL needs a valid SSLContext');
     AContext := CreateDefaultContext;
     FOwnsContext := True;
+    { without a name there is nothing to compare }
     if ServerHostname = '' then
       AContext.CheckHostname := False;
   end;
@@ -319,11 +335,14 @@ begin
   FOutgoing := TMemoryBIO.Create;
   FState := ssUnwrapped;
   FAppState := saConMade;
+  { with start_tls the program was told long ago }
   if CallConnectionMade then
     FAppState := saInit;
   Name := '';
+  { a server does not know the name in advance }
   if not ServerSide then
     Name := ServerHostname;
+  { TLS works on two buffers in memory, not on the socket }
   FSslObj := FContext.WrapBio(FIncoming, FOutgoing, ServerSide, Name);
   FIncomingHigh := -1;
   FIncomingLow := -1;
@@ -334,6 +353,7 @@ begin
   FAppKeep := FAppTransport;
 end;
 
+{ the object uses both buffers, so it goes first }
 destructor SSLProtocol.Destroy;
 begin
   FSslObj.Free;
@@ -351,6 +371,7 @@ end;
 
 function SSLProtocol.Buffered: Boolean;
 begin
+  { the transport below reads right into FBuf }
   Result := True;
 end;
 
@@ -363,6 +384,7 @@ procedure SSLProtocol.WakeupWaiter(const Exc: IAsyncExc);
 var
   W: IAsyncFuture;
 begin
+  { only once }
   W := FWaiter;
   FWaiter := nil;
   if (W = nil) or W.Cancelled then
@@ -391,11 +413,14 @@ end;
 
 procedure SSLProtocol.ConnectionLost(const Exc: IAsyncExc);
 begin
+  { what was not sent is lost }
   QueueClear(FBacklog);
   FOutgoing.Read;
+  { later writes only count }
   Inc(FConnLost);
   if FAppTransport <> nil then
     FAppTransport.FClosed := True;
+  { tell the program, but only when it knew of the connection }
   if (FState <> ssDoHandshake) and (FAppState in [saConMade, saEof]) then
   begin
     FAppState := saConLost;
@@ -406,6 +431,7 @@ begin
   FAppTransport := nil;
   FAppKeep := nil;
   FAppProtocol := nil;
+  { a waiter means that the handshake was not done }
   WakeupWaiter(Exc);
   CancelTimers;
 end;
@@ -414,6 +440,7 @@ procedure SSLProtocol.Abandoned;
 var
   P: IAsyncProtocol;
 begin
+  { let go first, as the calls may drop this object }
   P := FAppProtocol;
   FAppProtocol := nil;
   FTransport := nil;
@@ -439,7 +466,9 @@ end;
 
 procedure SSLProtocol.BufferUpdated(Count: SizeInt);
 begin
+  { hand the bytes to TLS }
   FIncoming.Write(Copy(FBuf, 0, Count));
+  { what comes next depends on the state }
   case FState of
     ssDoHandshake: DoHandshake;
     ssWrapped: DoRead;
@@ -456,17 +485,21 @@ begin
   try
     case FState of
       ssDoHandshake:
+        { closed in the middle of the handshake }
         OnHandshakeComplete(TAsyncExc.Create(
           EPyConnectionResetError.Create('')));
       ssWrapped:
         begin
+          { the other side has closed, so close as well }
           SetState(ssFlushing);
+          { the program does not read now, so keep the connection for later }
           if FAppReadingPaused then
             Exit(True);
           DoFlush;
         end;
       ssFlushing:
         begin
+          { send what is waiting, then say goodbye }
           DoWrite;
           SetState(ssShutdown);
           DoShutdown;
@@ -475,6 +508,7 @@ begin
       ssUnwrapped: ;
     end;
   except
+    { raise the error, but never leave the socket open }
     if FTransport <> nil then
       FTransport.Close;
     raise;
@@ -486,6 +520,7 @@ const
   Names: array[TSslState] of string = ('UNWRAPPED', 'DO_HANDSHAKE',
     'WRAPPED', 'FLUSHING', 'SHUTDOWN');
 begin
+  { the states come one after the other; only the first one may follow any }
   if (NewState <> ssUnwrapped) and (Ord(NewState) <> Ord(FState) + 1) then
     raise EPyRuntimeError.Create('cannot switch state from ' +
       'SSLProtocolState.' + Names[FState] + ' to SSLProtocolState.' +
@@ -496,6 +531,7 @@ end;
 procedure SSLProtocol.StartHandshake;
 begin
   SetState(ssDoHandshake);
+  { a time limit, as the other side may never answer }
   FHandshakeTimer := FLoop.CallCallableAt(FLoop.Time + FHandshakeTimeout,
     MethodCall(@CheckHandshakeTimeout), nil);
   DoHandshake;
@@ -515,8 +551,10 @@ var
   Exc: IAsyncExc;
 begin
   try
+    { as far as the bytes at hand allow }
     FSslObj.DoHandshake;
   except
+    { it waits for the other side, so send what it has written }
     on E: ESSLWantReadError do
     begin
       ProcessOutgoing;
@@ -540,6 +578,7 @@ begin
   if FHandshakeTimer <> nil then
     FHandshakeTimer.Cancel;
   FHandshakeTimer := nil;
+  { nil means that all went well }
   if Exc = nil then
     try
       SetState(ssWrapped);
@@ -549,6 +588,7 @@ begin
     end;
   if Exc <> nil then
   begin
+    { back to the start, so that nothing is sent }
     SetState(ssUnwrapped);
     Msg := 'SSL handshake failed';
     if Exc.Exc is ESSLCertVerificationError then
@@ -560,24 +600,30 @@ begin
   FHandshaken := True;
   if FAppState = saInit then
   begin
+    { now the program can use the connection }
     FAppState := saConMade;
     FAppProtocol.ConnectionMade(FAppKeep);
   end;
+  { the one who waits in CreateConnection can go on }
   WakeupWaiter(nil);
+  { the last packet may hold data already }
   DoRead;
 end;
 
 procedure SSLProtocol.StartShutdown;
 begin
+  { closing already, or closed }
   if FState in [ssFlushing, ssShutdown, ssUnwrapped] then
     Exit;
   if FAppTransport <> nil then
     FAppTransport.FClosed := True;
+  { there is nothing to say goodbye to }
   if FState = ssDoHandshake then
     AbortIt(nil)
   else
   begin
     SetState(ssFlushing);
+    { the other side may never answer the goodbye }
     FShutdownTimer := FLoop.CallCallableAt(FLoop.Time + FShutdownTimeout,
       MethodCall(@CheckShutdownTimeout), nil);
     DoFlush;
@@ -587,12 +633,14 @@ end;
 procedure SSLProtocol.CheckShutdownTimeout(const Fut: IAsyncFuture);
 begin
   if (FState in [ssFlushing, ssShutdown]) and (FTransport <> nil) then
+    { close without waiting any longer }
     FTransport.Impl.ForceClose(TAsyncExc.Create(EPyTimeoutError.Create(
       'SSL shutdown timed out')));
 end;
 
 procedure SSLProtocol.DoFlush;
 begin
+  { data may have come in with the last packet }
   DoRead;
   SetState(ssShutdown);
   DoShutdown;
@@ -602,8 +650,10 @@ procedure SSLProtocol.DoShutdown;
 begin
   try
     if not FEofReceived then
+      { sends the goodbye and waits for the other one }
       FSslObj.Unwrap;
   except
+    { the answer has not come yet }
     on E: ESSLWantReadError do
     begin
       ProcessOutgoing;
@@ -621,6 +671,7 @@ begin
     end;
   end;
   ProcessOutgoing;
+  { the program hears that no more data comes }
   CallEofReceived;
   OnShutdownComplete(nil);
 end;
@@ -633,6 +684,7 @@ begin
   if Exc <> nil then
     FatalError(Exc)
   else
+    { in the next round, so that the last bytes can go out }
     FLoop.CallCallable(MethodCall(@CloseTransport), nil);
 end;
 
@@ -644,6 +696,7 @@ end;
 
 procedure SSLProtocol.AbortIt(const Exc: IAsyncExc);
 begin
+  { no goodbye: the socket is closed at once }
   SetState(ssUnwrapped);
   if FTransport <> nil then
     FTransport.Impl.ForceClose(Exc);
@@ -653,6 +706,7 @@ procedure SSLProtocol.WriteAppdata(const Data: array of RawByteString);
 var
   I: Integer;
 begin
+  { what is written to a closed connection is dropped }
   if FState in [ssFlushing, ssShutdown, ssUnwrapped] then
   begin
     if FConnLost >= LOG_THRESHOLD_FOR_CONNLOST_WRITES then
@@ -663,6 +717,7 @@ begin
   for I := 0 to High(Data) do
     QueueAdd(FBacklog, PByte(Data[I]), Length(Data[I]));
   try
+    { during the handshake the bytes wait }
     if FState = ssWrapped then
       DoWrite;
   except
@@ -692,9 +747,11 @@ begin
       QueueSkip(FBacklog, N);
     end;
   except
+    { TLS has to read first; the rest waits }
     on E: ESSLWantReadError do ;
     on E: ESSLSyscallError do ;
   end;
+  { count what the program has caused }
   Inc(FOutgoingAppSize, Int64(FOutgoing.Pending) - Pending);
   ProcessOutgoing;
 end;
@@ -703,6 +760,7 @@ procedure SSLProtocol.ProcessOutgoing;
 var
   Data: RawByteString;
 begin
+  { the transport below has too much to send }
   if not FSslWritingPaused then
   begin
     Data := FOutgoing.ReadStr;
@@ -715,9 +773,11 @@ end;
 
 procedure SSLProtocol.DoRead;
 begin
+  { no data in the other states }
   if not (FState in [ssWrapped, ssFlushing]) then
     Exit;
   try
+    { it stays inside TLS until the program reads again }
     if not FAppReadingPaused then
     begin
       if FAppProtocol = nil then
@@ -726,11 +786,13 @@ begin
         DoReadBuffered
       else
         DoReadCopied;
+      { reading may have made it possible to write again }
       if FBacklog.Count > 0 then
         DoWrite
       else
         ProcessOutgoing;
     end;
+    { stop the reading below when too much is waiting }
     ControlSslReading;
   except
     on E: Exception do
@@ -755,13 +817,16 @@ var
 begin
   P := FAppProtocol;
   Offset := 0;
+  { 1 means that the end has not come }
   Count := 1;
+  { the memory of the program, so nothing is copied twice }
   Buf := P.GetBuffer(FIncoming.Pending, Wants);
   try
     Count := FSslObj.ReadBuf(Buf, Wants);
     if Count > 0 then
     begin
       Offset := Count;
+      { fill it as far as possible }
       while Offset < Wants do
       begin
         Count := FSslObj.ReadBuf(Buf + Offset, Wants - Offset);
@@ -769,15 +834,18 @@ begin
           Break;
         Inc(Offset, Count);
       end;
+      { full: there may be more, but let others run first }
       if Offset >= Wants then
         FLoop.CallCallable(MethodCall(@DoReadLater), nil);
     end;
   except
+    { no more data at hand }
     on E: ESSLWantReadError do ;
     on E: ESSLSyscallError do ;
   end;
   if Offset > 0 then
     P.BufferUpdated(Offset);
+  { the other side said goodbye }
   if Count = 0 then
   begin
     CallEofReceived;
@@ -793,6 +861,7 @@ var
 begin
   P := FAppProtocol;
   Q := Default(TByteQueue);
+  { more than 0 so that the loop begins }
   N := 1;
   try
     while N > 0 do
@@ -805,6 +874,7 @@ begin
     on E: ESSLWantReadError do ;
     on E: ESSLSyscallError do ;
   end;
+  { all in one piece }
   if Q.Count > 0 then
     P.DataReceived(QueueTake(Q, Q.Count));
   if N = 0 then
@@ -820,6 +890,7 @@ begin
     if (FAppState = saConMade) and (FAppProtocol <> nil) then
     begin
       FAppState := saEof;
+      { the connection is closed in any case }
       if FAppProtocol.EofReceived then
         LogWarning('returning true from eof_received() has no effect ' +
           'when using ssl');
@@ -840,9 +911,11 @@ var
   Msg: string;
   Context: TAsyncErrorContext;
 begin
+  { both what is encrypted and what is not }
   Size := WriteBufferSize;
   Msg := '';
   try
+    { too much: ask the program to wait }
     if (Size >= FOutgoingHigh) and not FAppWritingPaused then
     begin
       FAppWritingPaused := True;
@@ -850,6 +923,7 @@ begin
       if FAppProtocol <> nil then
         FAppProtocol.PauseWriting;
     end
+    { little enough: let it go on }
     else if (Size <= FOutgoingLow) and FAppWritingPaused then
     begin
       FAppWritingPaused := False;
@@ -858,6 +932,7 @@ begin
         FAppProtocol.ResumeWriting;
     end;
   except
+    { an error of the program is reported and does no other harm }
     on E: Exception do
     begin
       if AsyncIsBaseError(E) then
@@ -873,6 +948,7 @@ end;
 
 function SSLProtocol.WriteBufferSize: Int64;
 begin
+  { waiting in TLS and in front of it }
   Result := Int64(FOutgoing.Pending) + FBacklog.Count;
 end;
 
@@ -888,6 +964,7 @@ begin
   if not FAppReadingPaused then
     Exit;
   FAppReadingPaused := False;
+  { in the next round, not from inside the call of the program }
   if FState <> ssUnwrapped then
     FLoop.CallCallable(MethodCall(@Resume), nil);
 end;
@@ -906,8 +983,10 @@ procedure SSLProtocol.ControlSslReading;
 var
   Size: Int64;
 begin
+  { without the bytes of the program, which have their own limit }
   Size := Int64(FIncoming.Pending) + Int64(FOutgoing.Pending) -
     FOutgoingAppSize;
+  { the program does not read fast enough }
   if (Size >= FIncomingHigh) and not FSslReadingPaused then
   begin
     FSslReadingPaused := True;
@@ -930,6 +1009,7 @@ end;
 procedure SSLProtocol.ResumeWriting;
 begin
   FSslWritingPaused := False;
+  { what was held back goes out now }
   ProcessOutgoing;
   ControlSslReading;
 end;
@@ -940,7 +1020,9 @@ var
   Context: TAsyncErrorContext;
 begin
   if FTransport <> nil then
+    { no goodbye after an error }
     FTransport.Impl.ForceClose(Exc);
+  { a broken connection is normal; all else is reported }
   if (Exc.Exc is EPyOSError) or (Exc.Exc is EAsyncCancelledError) then
     Exit;
   Context := AsyncErrorContext(Message, Exc.Exc);

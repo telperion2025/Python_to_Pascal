@@ -791,6 +791,7 @@ begin
   if More = nil then
     Exit;
   N := Length(B);
+  { behind what is there }
   SetLength(B, N + Length(More));
   Move(More[0], B[N], Length(More));
 end;
@@ -804,6 +805,7 @@ begin
   E := P + N;
   while P < E do
   begin
+    { not a following byte, so a character starts here }
     if (P^ and $C0) <> $80 then
       Inc(Result);
     Inc(P);
@@ -821,6 +823,7 @@ begin
   Result := 0;
   while (Result < N) and (K > 0) do
   begin
+    { the first byte, then all that belong to it }
     Inc(Result);
     while (Result < N) and ((P[Result] and $C0) = $80) do
       Inc(Result);
@@ -842,6 +845,7 @@ function ReplaceLf(const S, NL: string): string;
 var
   I, N, O: SizeInt;
 begin
+  { count first, so that the room is taken only once }
   N := 0;
   for I := 1 to Length(S) do
     if S[I] = #10 then
@@ -849,6 +853,7 @@ begin
   if N = 0 then
     Exit(S);
   Result := '';
+  { each line end grows by the rest of NL }
   SetLength(Result, Length(S) + N * (Length(NL) - 1));
   O := 1;
   for I := 1 to Length(S) do
@@ -887,6 +892,7 @@ end;
 { iobase_finalize }
 procedure TIOBase.BeforeDestruction;
 begin
+  { not if the constructor failed }
   if FConstructed then
     try
       if not Closed then
@@ -1000,6 +1006,7 @@ begin
   try
     Flush;
   finally
+    { also when the flush went wrong }
     FBaseClosed := True;
   end;
 end;
@@ -1046,6 +1053,7 @@ end;
 function TIOBase.Fileno: PtrInt;
 begin
   Result := -1;
+  { no such thing here }
   Unsupported('fileno');
 end;
 
@@ -1175,6 +1183,7 @@ var
   UsePeek, Again, Got: Boolean;
 begin
   Result := nil;
+  { without it only one byte can be read at a time }
   UsePeek := HasPeek;
   while (Limit < 0) or (Length(Result) < Limit) do
   begin
@@ -1188,6 +1197,7 @@ begin
       try
         Ahead := Peek(1);
       except
+        { a signal came in between, so try again }
         on E: Exception do
           if TrapEintr(E) then
             Again := True
@@ -1196,12 +1206,14 @@ begin
       end;
       if Again then
         Continue;
+      { look for the line end in what is there already }
       if Length(Ahead) > 0 then
       begin
         N := 0;
         while (N < Length(Ahead)) and ((Limit < 0) or (N < Limit)) do
         begin
           Inc(N);
+          { the line end belongs to the line }
           if Ahead[N - 1] = 10 then
             Break;
         end;
@@ -1222,6 +1234,7 @@ begin
     if not Got then
       raise EPyOSError.Create(
         'read() should have returned a bytes object, not ''NoneType''');
+    { the end of the file }
     if B = nil then
       Break;
     AppendBytes(Result, B);
@@ -1248,10 +1261,12 @@ begin
   Total := 0;
   while NextLine(Line) do
   begin
+    { grow in large steps, which is faster }
     if N = Length(Result) then
       SetLength(Result, 2 * N + 8);
     Result[N] := Line;
     Inc(N);
+    { enough was read }
     if (Hint > 0) and (Length(Line) > Hint - Total) then
       Break;
     Inc(Total, Length(Line));
@@ -1266,6 +1281,7 @@ var
 begin
   CheckClosed;
   for I := 0 to High(Lines) do
+    { once more if a signal came in between }
     repeat
       Again := False;
       try
@@ -1301,6 +1317,7 @@ begin
     Exit(TryReadAll(Data));
   SetLength(Data, Size);
   N := ReadInto(PByte(Data), Size);
+  { None means that nothing is there at the moment }
   Result := N <> IONone;
   if not Result then
     N := 0;
@@ -1329,6 +1346,7 @@ begin
     end;
     if Again then
       Continue;
+    { what was read so far counts }
     if not Got then
       Exit(Data <> nil);
     if Chunk = nil then
@@ -1375,6 +1393,7 @@ function OsOpen(const Path: string; Flags: Integer; out Err: Integer): PtrInt;
 begin
   Err := 0;
   repeat
+    { a signal can stop the call, so try again }
     Result := fpOpen(Path, Flags, &666);
   until (Result >= 0) or (fpgeterrno <> ESysEINTR);
   if Result < 0 then
@@ -1383,6 +1402,7 @@ end;
 
 procedure OsNoInherit(Fd: PtrInt);
 begin
+  { a program that is started must not get it }
   fpFcntl(Fd, F_SETFD, 1 { FD_CLOEXEC });
 end;
 
@@ -1398,6 +1418,7 @@ function OsRead(Fd: PtrInt; Buf: PByte; Count: SizeInt;
   out Err: Integer): SizeInt;
 begin
   Err := 0;
+  { a signal can stop the call, so try again }
   repeat
     Result := fpRead(Fd, PChar(Buf), Count);
   until (Result >= 0) or (fpgeterrno <> ESysEINTR);
@@ -1409,6 +1430,7 @@ function OsWrite(Fd: PtrInt; Buf: PByte; Count: SizeInt;
   out Err: Integer): SizeInt;
 begin
   Err := 0;
+  { a signal can stop the call, so try again }
   repeat
     Result := fpWrite(Fd, PChar(Buf), Count);
   until (Result >= 0) or (fpgeterrno <> ESysEINTR);
@@ -1448,6 +1470,7 @@ begin
   Size := -1;
   IsDir := False;
   BlkSize := 0;
+  { so that no field is left open }
   FillChar(St, SizeOf(St), 0);
   Result := fpFStat(cint(Fd), St) = 0;
   if Result then
@@ -1477,6 +1500,7 @@ function PI_WriteFile(H: THandle; Buf: Pointer; Count: DWORD;
 function OsHandle(Fd: PtrInt): THandle;
 begin
   case Fd of
+    { the first three stand for the usual streams }
     0: Result := Windows.GetStdHandle(STD_INPUT_HANDLE);
     1: Result := Windows.GetStdHandle(STD_OUTPUT_HANDLE);
     2: Result := Windows.GetStdHandle(STD_ERROR_HANDLE);
@@ -1498,12 +1522,14 @@ var
 begin
   Err := 0;
   W := UTF8Decode(Path);
+  { a reader and a writer at once }
   if (Flags and F_RDWR) <> 0 then
     Access := GENERIC_READ or GENERIC_WRITE
   else if (Flags and F_WRONLY) <> 0 then
     Access := GENERIC_WRITE
   else
     Access := GENERIC_READ;
+  { the most strict wish comes first }
   if (Flags and F_EXCL) <> 0 then
     Disposition := CREATE_NEW
   else if (Flags and F_TRUNC) <> 0 then
@@ -1525,6 +1551,7 @@ end;
 
 procedure OsNoInherit(Fd: PtrInt);
 begin
+  { a program that is started must not get it }
   Windows.SetHandleInformation(OsHandle(Fd), 1 { HANDLE_FLAG_INHERIT }, 0);
 end;
 
@@ -1544,14 +1571,17 @@ var
   E: DWORD;
 begin
   Err := 0;
+  { the call takes only 32 bits }
   if Count > High(LongInt) then
     Count := High(LongInt);
   Done := 0;
   if PI_ReadFile(OsHandle(Fd), Buf, DWORD(Count), @Done, nil) then
     Exit(Done);
   E := Windows.GetLastError;
+  { the other side has closed: this is the end }
   if E = ERROR_BROKEN_PIPE then
     Exit(0);
+  { not open for reading }
   if E = ERROR_ACCESS_DENIED then
     Err := PY_EBADF
   else
@@ -1565,12 +1595,14 @@ var
   Done, E: DWORD;
 begin
   Err := 0;
+  { the call takes only 32 bits }
   if Count > High(LongInt) then
     Count := High(LongInt);
   Done := 0;
   if PI_WriteFile(OsHandle(Fd), Buf, DWORD(Count), @Done, nil) then
     Exit(Done);
   E := Windows.GetLastError;
+  { not open for writing }
   if E = ERROR_ACCESS_DENIED then
     Err := PY_EBADF
   else
@@ -1591,6 +1623,7 @@ begin
     Exit;
   end;
   H := OsHandle(Fd);
+  { a pipe or the console has no place to go to }
   if Windows.GetFileType(H) <> FILE_TYPE_DISK then
   begin
     Err := PY_ESPIPE;
@@ -1617,12 +1650,14 @@ begin
   end;
   H := OsHandle(Fd);
   Old := 0;
+  { the call cuts at the current place, so go there first }
   if PI_SetFilePointerEx(H, 0, @Old, FILE_CURRENT) and
     PI_SetFilePointerEx(H, Size, nil, FILE_BEGIN) and
     Windows.SetEndOfFile(H) then
     Result := 0
   else
     Err := LastErrno;
+  { back to where it was }
   PI_SetFilePointerEx(H, Old, nil, FILE_BEGIN);
 end;
 
@@ -1642,6 +1677,7 @@ begin
   IsDir := False;
   BlkSize := 0;
   H := OsHandle(Fd);
+  { so that an old error is not taken for a new one }
   Windows.SetLastError(0);
   if (Windows.GetFileType(H) = FILE_TYPE_UNKNOWN) and
     (Windows.GetLastError <> 0) then
@@ -1653,6 +1689,7 @@ begin
   Result := True;
   if (Windows.GetFileType(H) = FILE_TYPE_DISK) and
     Windows.GetFileInformationByHandle(H, @Info) then
+    { the size comes in two halves }
     Size := Int64(Info.nFileSizeHigh) shl 32 or Info.nFileSizeLow;
 end;
 
@@ -1694,12 +1731,14 @@ var
 
   procedure OneOf;
   begin
+    { only one of the four letters is allowed }
     if Rwa then
       BadMode;
     Rwa := True;
   end;
 
 begin
+  { not known yet }
   FSeekable := -1;
   FCloseFd := True;
   Rwa := False;
@@ -1714,6 +1753,7 @@ begin
     {$ENDIF}
   for I := 1 to Length(AMode) do
     case AMode[I] of
+      { make a new file, and fail if it is there }
       'x':
         begin
           OneOf;
@@ -1739,6 +1779,7 @@ begin
           FAppending := True;
           Flags := Flags or F_APPEND or F_CREAT;
         end;
+      { all files are read as bytes here }
       'b':
         ;
       '+':
@@ -1752,6 +1793,7 @@ begin
     else
       raise EPyValueError.Create('invalid mode: ' + AMode);
     end;
+  { none of the four letters }
   if not Rwa then
     BadMode;
   if FReadable and FWritable then
@@ -1762,6 +1804,7 @@ begin
     Flags := Flags or F_WRONLY;
   Flags := Flags or F_EXTRA;
   try
+    { a file that is open already }
     if not ByName then
     begin
       FFd := Fd;
@@ -1781,9 +1824,11 @@ begin
       else
       begin
         FFd := Opener(AName, Flags);
+        { the program opens it in its own way }
         if FFd < 0 then
           raise EPyValueError.CreateFmt('opener returned %d', [FFd]);
       end;
+      { opened here, so it must be closed if something fails }
       FdIsOwn := True;
       {$IFNDEF LINUX}
       OsNoInherit(FFd);
@@ -1805,6 +1850,7 @@ begin
     end
     else
     begin
+      { a directory can be opened, but not read }
       if IsDir then
         raise PyOSError(PY_EISDIR, ANameRepr);
       if Blk > 1 then
@@ -1813,9 +1859,11 @@ begin
     FHasName := True;
     FName := AName;
     FNameRepr := ANameRepr;
+    { start at the end }
     if FAppending then
       LSeek(0, 2, True);
   except
+    { a file of the caller stays open }
     if FdIsOwn and (FFd >= 0) then
       OsClose(FFd, Err2);
     FFd := -1;
@@ -1835,6 +1883,7 @@ var
 begin
   if FFd < 0 then
     Exit;
+  { forget it first, so that it is never closed twice }
   Fd := FFd;
   FFd := -1;
   if OsClose(Fd, Err) < 0 then
@@ -1843,6 +1892,7 @@ end;
 
 procedure TFileIO.Close;
 begin
+  { the file belongs to someone else, so leave it open }
   if not FCloseFd then
   begin
     try
@@ -1894,6 +1944,7 @@ var
   Err: Integer;
 begin
   Result := OsSeek(FFd, Offset, Whence, Err);
+  { the first try also tells if it can go to a place at all }
   if FSeekable < 0 then
     FSeekable := Ord(Result >= 0);
   if Result < 0 then
@@ -1909,6 +1960,7 @@ var
   Err: Integer;
 begin
   ErrClosed;
+  { ask the system only once }
   if FSeekable < 0 then
     FSeekable := Ord(OsSeek(FFd, 0, SEEK_CUR, Err) >= 0);
   Result := FSeekable > 0;
@@ -1924,6 +1976,7 @@ begin
   Result := OsRead(FFd, Buf, Count, Err);
   if Result < 0 then
   begin
+    { nothing there at the moment }
     if Err = PY_EAGAIN then
       Exit(IONone);
     raise PyOSError(Err);
@@ -1939,10 +1992,12 @@ var
 begin
   Data := nil;
   ErrClosed;
+  { how much is left, so that the room fits }
   Pos := OsSeek(FFd, 0, SEEK_CUR, Err);
   if not OsStat(FFd, Fin, IsDir, Blk, Err) then
     Fin := -1;
   if (Fin > 0) and (Fin >= Pos) and (Pos >= 0) then
+    { one more, to see the end of the file without growing }
     BufSize := Fin - Pos + 1
   else
     BufSize := SMALLCHUNK;
@@ -1950,6 +2005,7 @@ begin
   Done := 0;
   while True do
   begin
+    { the file is longer than it said }
     if Done >= BufSize then
     begin
       { new_buffersize }
@@ -1963,12 +2019,14 @@ begin
       SetLength(Data, BufSize);
     end;
     N := OsRead(FFd, @Data[Done], BufSize - Done, Err);
+    { the end of the file }
     if N = 0 then
       Break;
     if N < 0 then
     begin
       if Err = PY_EAGAIN then
       begin
+        { what was read so far counts }
         if Done > 0 then
           Break;
         Data := nil;
@@ -1978,6 +2036,7 @@ begin
     end;
     Inc(Done, N);
   end;
+  { cut off what was too much }
   SetLength(Data, Done);
   Result := True;
 end;
@@ -1997,6 +2056,7 @@ begin
   Result := N <> IONone;
   if not Result then
     N := 0;
+  { less than wanted was there }
   if N <> Size then
     SetLength(Data, N);
 end;
@@ -2016,6 +2076,7 @@ begin
   Result := OsWrite(FFd, Buf, Count, Err);
   if Result < 0 then
   begin
+    { no room at the moment }
     if Err = PY_EAGAIN then
     begin
       FNoneErrno := Err;
@@ -2044,6 +2105,7 @@ begin
   ErrClosed;
   if not FWritable then
     Unsupported('File not open for writing');
+  { up to the current place }
   if not HasSize then
     Size := LSeek(0, 1, False);
   if OsTruncate(FFd, Size, Err) <> 0 then
@@ -2068,6 +2130,7 @@ end;
 function TFileIO.TryMode(out AMode: string): Boolean;
 begin
   Result := True;
+  { the letter that it was opened with }
   if FCreated then
     AMode := 'xb'
   else if FAppending then
@@ -2113,6 +2176,7 @@ end;
 
 destructor TStreamRawIO.Destroy;
 begin
+  { only one that belongs to this object }
   if FOwnsStream then
     FStream.Free;
   inherited Destroy;
@@ -2148,6 +2212,7 @@ begin
   else
     raise EPyValueError.CreateFmt(
       'invalid whence (%d, should be 0, 1 or 2)', [Whence]);
+  { 0, 1 and 2 mean the same in Python }
   end;
 end;
 
@@ -2169,6 +2234,7 @@ function TStreamRawIO.ReadInto(Buf: PByte; Count: SizeInt): SizeInt;
 begin
   CheckClosed;
   CheckReadable;
+  { a TStream counts with 32 bits }
   if Count > High(LongInt) then
     Count := High(LongInt);
   if Count = 0 then
@@ -2228,6 +2294,7 @@ begin
   else
     Got := TryRead(Count, Data);
   if not Got then
+    { None is no answer here }
     raise EPyTypeError.Create('read() should return bytes');
   if Length(Data) > Count then
     raise EPyValueError.CreateFmt('read() returned too much data: ' +
@@ -2265,6 +2332,7 @@ constructor TBytesIOView.Create(ASource: TBytesIO);
 begin
   inherited Create;
   FSource := ASource;
+  { as long as a view lives, the buffer must stay }
   Inc(FSource.FExports);
 end;
 
@@ -2293,6 +2361,7 @@ end;
 constructor TBytesIO.Create(const Initial: TByteArray);
 begin
   inherited Create;
+  { a copy, so later changes of Initial do not count }
   FBuf := Copy(Initial);
   FSize := Length(Initial);
 end;
@@ -2325,6 +2394,7 @@ var
   MaxLen: Int64;
   I: SizeInt;
 begin
+  { behind the end there is nothing }
   if FPos >= FSize then
     Exit(0);
   MaxLen := FSize - FPos;
@@ -2332,6 +2402,7 @@ begin
     Len := MaxLen;
   if Len > 0 then
   begin
+    { the line end belongs to the line }
     I := IndexByte(FBuf[FPos], Len, 10);
     if I >= 0 then
       Len := I + 1;
@@ -2344,10 +2415,13 @@ var
   Alloc: Int64;
 begin
   Alloc := Length(FBuf);
+  { much too large, so give most of it back }
   if Size < Alloc div 2 then
     Alloc := Size + 1
+  { still fits }
   else if Size < Alloc then
     Exit
+  { a bit more than needed, as more will come }
   else if Size <= Alloc + Alloc div 8 then
     Alloc := Size + (Size shr 3) + 6
   else
@@ -2359,6 +2433,7 @@ function TBytesIO.ReadBytes(Size: Int64): TByteArray;
 begin
   Result := nil;
   if Size > 0 then
+    { Copy gives a new array }
     Result := Copy(FBuf, FPos, Size);
   Inc(FPos, Size);
 end;
@@ -2423,6 +2498,7 @@ var
 begin
   Data := nil;
   NeedOpen;
+  { the place can be behind the end }
   N := FSize - FPos;
   if (Size < 0) or (Size > N) then
   begin
@@ -2445,6 +2521,7 @@ var
 begin
   NeedOpen;
   N := FSize - FPos;
+  { give only what is there }
   if Count > N then
   begin
     Count := N;
@@ -2471,6 +2548,7 @@ begin
   NeedOpen;
   N := ScanEol(-1);
   Result := N > 0;
+  { a line has at least its line end }
   if Result then
     Line := ReadBytes(N);
 end;
@@ -2488,11 +2566,13 @@ begin
     N := ScanEol(-1);
     if N = 0 then
       Break;
+    { grow in large steps, which is faster }
     if Count = Length(Result) then
       SetLength(Result, 2 * Count + 8);
     Result[Count] := ReadBytes(N);
     Inc(Count);
     Inc(Size, N);
+  { enough was read }
   until (Hint > 0) and (Size >= Hint);
   SetLength(Result, Count);
 end;
@@ -2507,6 +2587,7 @@ begin
     raise EPyValueError.CreateFmt('negative size value %d', [Size]);
   if Size < FSize then
   begin
+    { the place stays where it is, as in Python }
     FSize := Size;
     ResizeBuffer(Size);
   end;
@@ -2528,6 +2609,7 @@ begin
   else if Whence <> 0 then
     raise EPyValueError.CreateFmt(
       'invalid whence (%d, should be 0, 1 or 2)', [Whence]);
+  { the sum would be too large }
   if Offset > High(Int64) - Base then
     raise EPyOverflowError.Create('new position too large');
   Offset := Offset + Base;
@@ -2546,11 +2628,13 @@ begin
   Result := Count;
   if Count = 0 then
     Exit;
+  { the sum would be too large }
   if FPos > High(SizeInt) - Count - 16 then
     raise EPyOverflowError.Create('new buffer size too large');
   EndPos := FPos + Count;
   if EndPos > Length(FBuf) then
     ResizeBuffer(EndPos);
+  { the gap behind the old end is filled with zeros }
   if FPos > FSize then
     FillChar(FBuf[FSize], FPos - FSize, 0);
   Move(Buf^, FBuf[FPos], Count);
@@ -2573,6 +2657,7 @@ end;
 { ENTER_BUFFERED }
 procedure TBufferedBase.Enter;
 begin
+  { the same thread again would wait for itself }
   if FOwner = GetCurrentThreadId then
     raise EPyRuntimeError.Create('reentrant call inside ' + Repr);
   EnterCriticalSection(FLock);
@@ -2580,6 +2665,7 @@ begin
 end;
 
 procedure TBufferedBase.Leave;
+{ first the owner, as others can come in at once }
 begin
   FOwner := TThreadID(0);
   LeaveCriticalSection(FLock);
@@ -2589,6 +2675,7 @@ procedure TBufferedBase.CheckInitialized;
 begin
   if FOk then
     Exit;
+  { why it cannot be used }
   if FDetached then
     raise EPyValueError.Create('raw stream has been detached')
   else
@@ -2603,12 +2690,14 @@ end;
 { CHECK_CLOSED: what is still in the read buffer can be read }
 procedure TBufferedBase.CheckNotClosed(const Msg: string);
 begin
+  { no data left either }
   if IsClosed and (ReadAhead = 0) then
     raise EPyValueError.Create(Msg);
 end;
 
 function TBufferedBase.ValidReadBuffer: Boolean;
 begin
+  { -1 stands for: nothing in it }
   Result := FCanRead and (FReadEnd <> -1);
 end;
 
@@ -2620,6 +2709,7 @@ end;
 procedure TBufferedBase.AdjustPosition(NewPos: Int64);
 begin
   FPos := NewPos;
+  { what was written is good for reading too }
   if ValidReadBuffer and (FReadEnd < FPos) then
     FReadEnd := FPos;
 end;
@@ -2627,6 +2717,7 @@ end;
 function TBufferedBase.ReadAhead: Int64;
 begin
   if ValidReadBuffer then
+    { what was read, but not given out yet }
     Result := FReadEnd - FPos
   else
     Result := 0;
@@ -2635,6 +2726,7 @@ end;
 function TBufferedBase.RawOffset: Int64;
 begin
   if (ValidReadBuffer or ValidWriteBuffer) and (FRawPos >= 0) then
+    { the raw stream is this much further than the reader }
     Result := FRawPos - FPos
   else
     Result := 0;
@@ -2669,15 +2761,18 @@ begin
   FBuffer := GetMem(Size);
   InitCriticalSection(FLock);
   FHasLock := True;
+  { is the size a power of 2 }
   N := Size - 1;
   while (N and 1) <> 0 do
     N := N shr 1;
+  { then a mask can replace the division }
   if N = 0 then
     FBufferMask := Size - 1;
   try
     RawTell;
   except
     on E: Exception do
+      { some streams have no place }
       FAbsPos := -1;
   end;
 end;
@@ -2689,6 +2784,7 @@ begin
   FBuffer := nil;
   if FHasLock then
     DoneCriticalSection(FLock);
+  { only one that this object got for good }
   if FOk and FOwnsRaw then
     FRaw.Free;
   FRaw := nil;
@@ -2709,6 +2805,7 @@ begin
   CheckInitialized;
   Enter;
   try
+    { closed already }
     if FRaw.Closed then
       Exit;
   finally
@@ -2719,6 +2816,7 @@ begin
   try
     Flush;
   except
+    { keep the error, as the file must be closed all the same }
     Saved := TObject(AcquireExceptionObject);
   end;
   try
@@ -2737,9 +2835,11 @@ begin
       Leave;
     end;
   except
+    { the newer error counts }
     Saved.Free;
     raise;
   end;
+  { now the first one can go out }
   if Saved <> nil then
     raise Saved;
 end;
@@ -2749,6 +2849,7 @@ begin
   CheckInitialized;
   Flush;
   Result := FRaw;
+  { the caller has it now, so do not free it }
   FRaw := nil;
   FDetached := True;
   FOk := False;
@@ -2797,6 +2898,7 @@ var
   Found: Boolean;
 begin
   Found := False;
+  { a broken object still has a text }
   if FOk then
     try
       Found := TryName(N, R);
@@ -2832,6 +2934,7 @@ begin
   repeat
     Again := False;
     try
+      { straight into the memory }
       Result := FRaw.ReadInto(Buf, Len);
     except
       on E: Exception do
@@ -2841,11 +2944,13 @@ begin
           raise;
     end;
   until not Again;
+  { nothing there at the moment }
   if Result = IONone then
     Exit(-2);
   if (Result < 0) or (Result > Len) then
     raise EPyOSError.CreateFmt('raw readinto() returned invalid length ' +
       '%d (should have been between 0 and %d)', [Result, Len]);
+  { only if the place is known }
   if (Result > 0) and (FAbsPos <> -1) then
     Inc(FAbsPos, Result);
 end;
@@ -2885,11 +2990,13 @@ function TBufferedBase.FillBuffer: Int64;
 var
   Start: Int64;
 begin
+  { behind what is there, or from the start }
   if ValidReadBuffer then
     Start := FReadEnd
   else
     Start := 0;
   Result := RawRead(FBuffer + Start, FBufferSize - Start);
+  { the end, or nothing at the moment }
   if Result <= 0 then
     Exit;
   FReadEnd := Start + Result;
@@ -2901,6 +3008,7 @@ var
   N, Rewind: Int64;
   Err: Integer;
 begin
+  { only when something was not written yet }
   if ValidWriteBuffer and (FWritePos <> FWriteEnd) then
   begin
     { first, rewind }
@@ -2913,6 +3021,7 @@ begin
     while FWritePos < FWriteEnd do
     begin
       N := RawWrite(FBuffer + FWritePos, FWriteEnd - FWritePos, Err);
+      { it would have to wait }
       if N = -2 then
         RaiseBlocking(Err, 'write could not complete without blocking', 0);
       Inc(FWritePos, N);
@@ -2955,12 +3064,14 @@ var
 begin
   Data := nil;
   { first what the buffer holds }
+  { what was read before comes first }
   Size := ReadAhead;
   if Size > 0 then
   begin
     Data := CopyBytes(FBuffer + FPos, Size);
     Inc(FPos, Size);
   end;
+  { all that was written must go out before reading }
   if FCanWrite then
     FlushAndRewind;
   ReaderResetBuf;
@@ -2968,12 +3079,14 @@ begin
   begin
     Got := FRaw.TryReadAll(Rest);
     if Got then
+      { behind what the buffer had }
       AppendBytes(Data, Rest);
     Exit(Got or (Size > 0));
   end;
   while True do
   begin
     Got := FRaw.TryRead(-1, Rest);
+    { the end, or nothing at the moment }
     if not Got or (Rest = nil) then
       Exit(Got or (Size > 0));
     AppendBytes(Data, Rest);
@@ -2987,6 +3100,7 @@ end;
 function TBufferedBase.ReadFast(N: Int64; out Data: TByteArray): Boolean;
 begin
   Data := nil;
+  { all of it is there, so no lock is needed }
   Result := N <= ReadAhead;
   if Result then
   begin
@@ -3006,6 +3120,7 @@ begin
   SetLength(Data, N);
   Remaining := N;
   Written := 0;
+  { what was read before comes first }
   if Size > 0 then
   begin
     Move((FBuffer + FPos)^, Data[0], Size);
@@ -3019,6 +3134,7 @@ begin
   while Remaining > 0 do
   begin
     { read whole blocks straight into the result (MINUS_LAST_BLOCK) }
+    { only full blocks here }
     if FBufferMask <> 0 then
       R := Remaining and not FBufferMask
     else
@@ -3029,6 +3145,7 @@ begin
     if (R = 0) or (R = -2) then
     begin
       SetLength(Data, Written);
+      { what was read so far counts }
       Exit((R = 0) or (Written > 0));
     end;
     Dec(Remaining, R);
@@ -3040,6 +3157,7 @@ begin
   { no further raw reads once the request is satisfied, they could
     block (CPython issue #9550) }
   while (Remaining > 0) and (FReadEnd < FBufferSize) do
+  { the rest goes through the buffer }
   begin
     R := FillBuffer;
     if (R = 0) or (R = -2) then
@@ -3047,6 +3165,7 @@ begin
       SetLength(Data, Written);
       Exit((R = 0) or (Written > 0));
     end;
+    { leave the others in the buffer }
     if Remaining < R then
       R := Remaining;
     Move((FBuffer + FPos)^, Data[Written], R);
@@ -3085,6 +3204,7 @@ var
 begin
   Data := nil;
   CheckInitialized;
+  { any size: take a full buffer }
   if N < 0 then
     N := FBufferSize;
   CheckNotClosed('read of closed file');
@@ -3109,6 +3229,7 @@ begin
   finally
     Leave;
   end;
+  { nothing at the moment looks like the end here }
   if R = -2 then
     R := 0;
   SetLength(Data, R);
@@ -3125,6 +3246,7 @@ begin
   N := ReadAhead;
   if N > 0 then
   begin
+    { all of it is there }
     if N >= Count then
     begin
       if Count > 0 then
@@ -3132,6 +3254,7 @@ begin
       Inc(FPos, Count);
       Exit(Count);
     end;
+    { take what is there, the rest must be read }
     Move((FBuffer + FPos)^, Buf^, N);
     Inc(FPos, N);
     Written := N;
@@ -3148,6 +3271,7 @@ begin
       { more than a buffer goes directly into the caller's memory }
       if Remaining > FBufferSize then
         N := RawRead(Buf + Written, Remaining)
+      { one read only, and there was something already }
       else if not (One and (Written > 0)) then
       begin
         N := FillBuffer;
@@ -3164,12 +3288,14 @@ begin
       end
       else
         N := 0;
+      { the end, or what was read so far counts }
       if (N = 0) or ((N = -2) and (Written > 0)) then
         Break;
       if N = -2 then
         Exit(IONone);
       Inc(Written, N);
       Dec(Remaining, N);
+      { one read was enough }
       if One then
         Break;
     end;
@@ -3184,6 +3310,7 @@ var
   Have, R: Int64;
 begin
   Have := ReadAhead;
+  { what is there is enough }
   if Have > 0 then
     Exit(CopyBytes(FBuffer + FPos, Have));
   ReaderResetBuf;
@@ -3230,6 +3357,7 @@ begin
     Inc(FPos, I + 1);
     Exit;
   end;
+  { the limit is reached without a line end }
   if N = Limit then
   begin
     Result := CopyBytes(FBuffer + FPos, N);
@@ -3238,6 +3366,7 @@ begin
   end;
   Enter;
   try
+    { take what is there, then read on }
     if N > 0 then
     begin
       Result := CopyBytes(FBuffer + FPos, N);
@@ -3253,6 +3382,7 @@ begin
       N := FillBuffer;
       if N <= 0 then
         Break;
+      { no more than the limit }
       if (Limit >= 0) and (N > Limit) then
         N := Limit;
       I := IndexByte(FBuffer^, N, 10);
@@ -3263,6 +3393,7 @@ begin
         Break;
       end;
       AppendBytes(Result, CopyBytes(FBuffer, N));
+      { the limit is reached }
       if N = Limit then
       begin
         FPos := N;
@@ -3279,6 +3410,7 @@ end;
 function TBufferedBase.Tell: Int64;
 begin
   CheckInitialized;
+  { the place that the program sees, not that of the raw stream }
   Result := RawTell - RawOffset;
   if Result < 0 then
     Result := 0;
@@ -3304,10 +3436,12 @@ begin
     Avail := ReadAhead;
     if Avail > 0 then
     begin
+      { how far from the current place }
       if Whence = 0 then
         Delta := Offset - (Current - RawOffset)
       else
         Delta := Offset;
+      { it is still in the buffer }
       if (Delta >= -FPos) and (Delta <= Avail) then
       begin
         Inc(FPos, Delta);
@@ -3322,6 +3456,7 @@ begin
   try
     if FCanWrite then
       FlushWriter;
+    { count from the place that the program sees }
     if Whence = 1 then
       Dec(Offset, RawOffset);
     Result := RawSeek(Offset, Whence);
@@ -3367,6 +3502,7 @@ begin
     { checked under the lock: another thread may have closed the file }
     if IsClosed then
       raise EPyValueError.Create('write to closed file');
+    { the buffer is empty }
     if not ValidReadBuffer and not ValidWriteBuffer then
     begin
       FPos := 0;
@@ -3378,6 +3514,7 @@ begin
       { it fits in the buffer }
       if Count > 0 then
         Move(Buf^, (FBuffer + FPos)^, Count);
+      { the part that must be written starts here }
       if not ValidWriteBuffer or (FWritePos > FPos) then
         FWritePos := FPos;
       AdjustPosition(FPos + Count);
@@ -3388,6 +3525,7 @@ begin
     { first write the current buffer }
     Blocked := False;
     Err := 0;
+    { it can fail if the stream would have to wait }
     try
       FlushWriter;
     except
@@ -3398,6 +3536,7 @@ begin
           Err := E.Errno;
       end;
     end;
+    { only a part could be written }
     if Blocked then
     begin
       if FCanRead then
@@ -3422,6 +3561,7 @@ begin
         Move(Buf^, (FBuffer + FWriteEnd)^, Avail);
       Inc(FWriteEnd, Avail);
       Inc(FPos, Avail);
+      { tells the program how much was taken }
       RaiseBlocking(Err, 'write could not complete without blocking', Avail);
     end;
     { move the raw stream to the logical position if a filled but
@@ -3435,6 +3575,7 @@ begin
     { then the data itself; the buffer is empty now }
     Remaining := Count;
     Written := 0;
+    { large data goes out without the buffer }
     while Remaining > FBufferSize do
     begin
       N := RawWrite(Buf + Written, Count - Written, Err);
@@ -3454,6 +3595,7 @@ begin
     end;
     if FCanRead then
       ReaderResetBuf;
+    { the rest waits in the buffer }
     if Remaining > 0 then
     begin
       Move((Buf + Written)^, FBuffer^, Remaining);
@@ -3477,6 +3619,7 @@ begin
   ARaw.CheckReadable;
   FCanRead := True;
   InitBuffer(ARaw, ABufferSize);
+  { nothing in it yet }
   ReaderResetBuf;
   FOwnsRaw := True;
   FOk := True;
@@ -3543,6 +3686,7 @@ begin
   ARaw.CheckWritable;
   FCanWrite := True;
   InitBuffer(ARaw, ABufferSize);
+  { nothing in it yet }
   WriterResetBuf;
   FOwnsRaw := True;
   FOk := True;
@@ -3660,6 +3804,7 @@ begin
   { until both exist, a failure leaves the raw streams to the caller }
   FReader.OwnsRaw := False;
   FWriter := TBufferedWriter.Create(WriterRaw, ABufferSize);
+  { the same stream must not be freed twice }
   FReader.OwnsRaw := ReaderRaw <> WriterRaw;
 end;
 
@@ -3688,6 +3833,7 @@ end;
 procedure TBufferedRWPair.Close;
 begin
   try
+    { the reader must be closed too, so catch errors }
     FWriter.Close;
   finally
     FReader.Close;
@@ -3769,6 +3915,7 @@ var
   I, O, N: SizeInt;
 begin
   Result := Input;
+  { the one that was kept back comes first }
   if FPendingCr and (Final or (Result <> '')) then
   begin
     Result := #13 + Result;
@@ -3784,14 +3931,17 @@ begin
   N := Length(Result);
   if N = 0 then
     Exit;
+  { the usual case: nothing to change }
   if IndexByte(Result[1], N, 13) < 0 then
   begin
     if ((FSeenNl and SEEN_LF) = 0) and (IndexByte(Result[1], N, 10) >= 0) then
       FSeenNl := FSeenNl or SEEN_LF;
     Exit;
   end;
+  { nothing to change, and nothing new to learn }
   if not FTranslate and (FSeenNl = SEEN_ALL) then
     Exit;
+  { a copy of its own, as it is changed in place }
   UniqueString(Result);
   I := 1;
   O := 1;
@@ -3802,6 +3952,7 @@ begin
       if (I < N) and (Result[I + 1] = #10) then
       begin
         FSeenNl := FSeenNl or SEEN_CRLF;
+        { the line end that follows is copied instead }
         if FTranslate then
           Inc(I)
         else
@@ -3829,6 +3980,7 @@ begin
     end;
     Inc(I);
   end;
+  { the text got shorter }
   if FTranslate then
     SetLength(Result, O - 1);
 end;
@@ -3836,6 +3988,7 @@ end;
 function TIncrementalNewlineDecoder.Decode(const B: TByteArray;
   Final: Boolean): string;
 begin
+  { without a decoder it takes text only }
   if FDecoder = nil then
     raise EPyTypeError.Create(
       'decoder should return a string result, not ''bytes''');
@@ -3875,6 +4028,7 @@ function TIncrementalNewlineDecoder.GetStateFlags: Int64;
 begin
   Result := 0;
   if FDecoder <> nil then
+    { the lowest bit is needed for the line end }
     Result := FDecoder.GetStateFlags * 2;
   if FPendingCr then
     Result := Result or 1;
@@ -3895,6 +4049,7 @@ begin
   Result := nil;
   SetLength(Result, 3);
   N := 0;
+  { always in this order }
   if (FSeenNl and SEEN_CR) <> 0 then
   begin
     Result[N] := #13;
@@ -3979,6 +4134,7 @@ end;
 function TTextIOBase.NextLine(out Line: string): Boolean;
 begin
   Line := ReadLine(-1);
+  { a line has at least its line end }
   Result := Line <> '';
 end;
 
@@ -3998,6 +4154,7 @@ begin
       SetLength(Result, 2 * N + 8);
     Result[N] := Line;
     Inc(N);
+    { the limit counts characters }
     if Hint > 0 then
     begin
       Len := StrCpCount(Line);
@@ -4016,6 +4173,7 @@ var
 begin
   CheckClosed;
   for I := 0 to High(Lines) do
+    { once more if a signal came in between }
     repeat
       Again := False;
       try
@@ -4037,6 +4195,7 @@ begin
   if (Newline = NewlineNone) or (Newline = '') or (Newline = #10) or
     (Newline = #13) or (Newline = #13#10) then
     Exit;
+  { two classes write the value in two ways }
   if Quoted then
     raise EPyValueError.Create('illegal newline value: ' +
       PythonReprStr(Newline));
@@ -4052,6 +4211,7 @@ function FindLineEnding(Translated, Universal: Boolean;
 
   function At(I: Int64): LongWord; inline;
   begin
+    { the size of one element }
     if Wide then
       Result := PLongWord(P)[I]
     else
@@ -4075,8 +4235,10 @@ var
 begin
   Consumed := Len;
   Result := -1;
+  { all line ends are the same now }
   if Translated then
   begin
+    { the line end belongs to the line }
     Pos := Find(0, 10);
     if Pos >= 0 then
       Result := Pos + 1;
@@ -4084,6 +4246,7 @@ begin
   else if Universal then
   begin
     { the decoder ensures that \r\n is not split }
+    { all three kinds count }
     S := 0;
     while S < Len do
     begin
@@ -4091,6 +4254,7 @@ begin
         10:
           Exit(S + 1);
         13:
+          { there is a zero behind the last one, so this is safe }
           if At(S + 1) = 10 then
             Exit(S + 2)
           else
@@ -4099,6 +4263,7 @@ begin
       Inc(S);
     end;
   end
+  { one certain character }
   else if Length(ReadNl) = 1 then
   begin
     Pos := Find(0, Ord(ReadNl[1]));
@@ -4107,6 +4272,7 @@ begin
   end
   else
   begin
+    { the two characters together }
     S := 0;
     E := Len - 1;
     if E < 0 then
@@ -4120,6 +4286,7 @@ begin
         Exit(Pos + 2);
       S := Pos + 1;
     end;
+    { a last one may belong to the next part }
     Pos := Find(E, 13);
     if Pos >= 0 then
       Consumed := Pos;
@@ -4130,6 +4297,7 @@ end;
 { the LC_CTYPE locale name }
 function CtypeLocale: string;
 begin
+  { the first one that is set wins, as in the C library }
   Result := GetEnvironmentVariable('LC_ALL');
   if Result = '' then
     Result := GetEnvironmentVariable('LC_CTYPE');
@@ -4161,9 +4329,11 @@ begin
   if Utf8Mode then
     Exit('utf-8');
   Result := CtypeLocale;
+  { the part behind this sign is something else }
   I := Pos('@', Result);
   if I > 0 then
     SetLength(Result, I - 1);
+  { the encoding stands behind the point }
   I := Pos('.', Result);
   if I > 0 then
     Delete(Result, 1, I)
@@ -4194,6 +4364,7 @@ var
   C: TCodec;
 begin
   C := LookupCodec(Encoding);
+  { some codecs do not turn text into bytes }
   if not (C is TTextCodec) or (C.Name = 'rot-13') then
     raise ECodecsLookupError.CreateFmt('''%s'' is not a text encoding; ' +
       'use codecs.open() to handle arbitrary codecs', [Encoding]);
@@ -4243,10 +4414,12 @@ var
     K: Integer;
   begin
     for K := 0 to Size - 1 do
+      { the low byte comes first }
       B[Offset + K] := (V shr (8 * K)) and $FF;
   end;
 
 begin
+  { all other cases are a plain number too }
   if OnlyPos(C) then
     Exit(IntToStr(C.StartPos));
   B := Default(TCookieBuf);
@@ -4256,6 +4429,7 @@ begin
   Put(16, 4, LongWord(C.CharsToSkip));
   B[20] := Ord(C.NeedEof);
   Result := '';
+  { the 21 bytes are one large number: divide it by 10 each time }
   repeat
     Rem := 0;
     Zero := True;
@@ -4267,6 +4441,7 @@ begin
       if B[I] <> 0 then
         Zero := False;
     end;
+    { the digits come from the last to the first }
     Result := Chr(48 + Rem) + Result;
   until Zero;
 end;
@@ -4287,6 +4462,7 @@ var
 
 begin
   Result := Default(TTextCookie);
+  { only a plain number can be negative }
   if (S <> '') and (S[1] = '-') then
   begin
     Result.StartPos := StrToInt64(S);
@@ -4300,6 +4476,7 @@ begin
     if not (S[I] in ['0'..'9']) then
       raise EPyValueError.Create('invalid cookie: ' + PythonReprStr(S));
     Carry := Ord(S[I]) - 48;
+    { times 10, plus the digit }
     for K := 0 to COOKIE_BYTES - 1 do
     begin
       Carry := B[K] * 10 + Carry;
@@ -4334,6 +4511,7 @@ begin
     FEncoding := DefaultEncoding
   else
     FEncoding := AEncoding;
+  { raises an error if it is not known }
   Codec := LookupTextEncoding(FEncoding);
   FChunkSize := 8192;
   FLineBuffering := ALineBuffering;
@@ -4344,8 +4522,10 @@ begin
   SetEncoder(Codec, FErrors);
   FSeekable := ABuffer.Seekable;
   FTelling := FSeekable;
+  { less waiting, as it gives what is there }
   FHasRead1 := ABuffer.HasRead1;
   FixEncoderState;
+  { from here on the buffer belongs to this object }
   FOwnsBuffer := True;
   FOk := True;
 end;
@@ -4376,20 +4556,24 @@ end;
 { set_newline }
 procedure TTextIOWrapper.SetNewline(const Newline: string);
 begin
+  { None is not the same as an empty text }
   FHasReadNl := Newline <> NewlineNone;
   if FHasReadNl then
     FReadNl := Newline
   else
     FReadNl := '';
+  { no certain line end, so all kinds count }
   FReadUniversal := FReadNl = '';
   FReadTranslate := not FHasReadNl;
   FWriteTranslate := not FHasReadNl or (FReadNl <> '');
   if not FReadUniversal then
   begin
     FWriteNl := FReadNl;
+    { nothing to change }
     if FWriteNl = #10 then
       FWriteNl := '';
   end
+  { the line end of the system }
   else if IoLineSep = #10 then
     FWriteNl := ''
   else
@@ -4405,6 +4589,7 @@ begin
     Exit;
   FreeAndNil(FDecoder);
   D := GetIncrementalDecoder(Codec.Name, AErrors);
+  { it also joins the two characters of one line end }
   if FReadUniversal then
     D := TIncrementalNewlineDecoder.Create(D, FReadTranslate);
   FDecoder := D;
@@ -4415,12 +4600,14 @@ procedure TTextIOWrapper.SetEncoder(Codec: TTextCodec;
 var
   N: string;
 begin
+  { nothing to encode }
   if not FBuffer.Writable then
     Exit;
   FreeAndNil(FEncoder);
   FEncodeKind := ENC_OTHER;
   N := Codec.Name;
   FEncoder := GetIncrementalEncoder(N, AErrors);
+  { which way of encoding is the fastest }
   if (N = 'ascii') or (N = 'latin-1') or (N = 'utf-8') then
     FEncodeKind := ENC_ASCII_COMPAT
   else if (N = 'utf-16-be') or (N = 'utf-16-le') or (N = 'utf-32-be') or
@@ -4435,9 +4622,11 @@ end;
 { _textiowrapper_fix_encoder_state }
 procedure TTextIOWrapper.FixEncoderState;
 begin
+  { only for a file with a place }
   if not FSeekable or (FEncoder = nil) then
     Exit;
   FStartOfStream := True;
+  { only the start of a file gets a mark }
   if FBuffer.Tell <> 0 then
   begin
     FStartOfStream := False;
@@ -4453,6 +4642,7 @@ var
   Codec: TTextCodec;
   NewNl: Boolean;
 begin
+  { not given means: leave it as it was }
   NewNl := Newline <> NewlineKeep;
   if FHasDecoded and ((AEncoding <> '') or (AErrors <> '') or NewNl) then
     Unsupported('It is not possible to set the encoding or newline ' +
@@ -4467,6 +4657,7 @@ begin
   if (AEncoding <> '') or (AErrors <> '') or NewNl then
   begin
     Err := AErrors;
+    { only the errors change }
     if AEncoding = '' then
     begin
       Enc := FEncoding;
@@ -4478,6 +4669,7 @@ begin
       Enc := AEncoding;
       if Enc = 'locale' then
         Enc := DefaultEncoding;
+      { a new encoding starts with the usual rule }
       if Err = '' then
         Err := 'strict';
     end;
@@ -4488,6 +4680,7 @@ begin
     FErrors := Err;
     FixEncoderState;
   end;
+  { not given means: leave it as it was }
   if ALineBuffering <> ioKeep then
     FLineBuffering := ALineBuffering = ioTrue;
   if AWriteThrough <> ioKeep then
@@ -4497,6 +4690,7 @@ end;
 function TTextIOWrapper.Detach: TBinaryIOBase;
 begin
   CheckAttached;
+  { all that was written must go out first }
   Flush;
   Result := FBuffer;
   FBuffer := nil;
@@ -4510,10 +4704,12 @@ var
   B: TByteArray;
   Again: Boolean;
 begin
+  { nothing to do }
   if not FHasPending then
     Exit;
   B := FPending;
   SetLength(B, FPendingCount);
+  { empty the field first, as the write can come back here }
   FPending := nil;
   FPendingCount := 0;
   FHasPending := False;
@@ -4539,11 +4735,13 @@ begin
   try
     case FEncodeKind of
       ENC_ASCII_COMPAT:
+        { the same bytes, so just copy them }
         if IsAsciiStr(S) then
           Result := BytesOf(S)
         else
           Result := CodecEncodeText(S, FEncoding, FErrors);
       ENC_UTF16:
+        { only the start of a file gets a mark }
         if FStartOfStream then
           Result := CodecEncodeText(S, 'utf-16', FErrors)
         else
@@ -4573,12 +4771,14 @@ begin
   if FEncoder = nil then
     Unsupported('not writable');
   HasLf := False;
+  { only look when it matters }
   if (FWriteTranslate and (FWriteNl <> '')) or FLineBuffering then
     HasLf := Pos(#10, S) > 0;
   if HasLf and FWriteTranslate and (FWriteNl <> '') then
     Text := ReplaceLf(S, FWriteNl)
   else
     Text := S;
+  { a full line goes out at once }
   NeedFlush := FLineBuffering and (HasLf or (Pos(#13, Text) > 0));
   B := EncodeText(Text);
   { do not join a big write to what is pending }
@@ -4591,10 +4791,12 @@ begin
     FPending := B;
     FPendingCount := Length(B);
   end
+  { behind what is there }
   else if B <> nil then
   begin
     if FPendingCount + Length(B) > Length(FPending) then
     begin
+      { twice the room, so that this is rare }
       Cap := 2 * (FPendingCount + Length(B));
       SetLength(FPending, Cap);
     end;
@@ -4605,6 +4807,7 @@ begin
     WriteFlush;
   if NeedFlush then
     FBuffer.Flush;
+  { what was read before is no longer right }
   if FHasSnapshot then
   begin
     ClearDecoded;
@@ -4612,6 +4815,7 @@ begin
   end;
   if FDecoder <> nil then
     FDecoder.Reset;
+  { characters, not bytes, and before line ends grew }
   Result := StrCpCount(S);
 end;
 
@@ -4619,6 +4823,7 @@ procedure TTextIOWrapper.SetDecoded(const S: string);
 begin
   FHasDecoded := True;
   FDecoded := S;
+  { counted once, as it is needed often }
   FDecodedChars := StrCpCount(S);
   FUsedBytes := 0;
   FUsedChars := 0;
@@ -4651,6 +4856,7 @@ begin
   Avail := FDecodedChars - FUsedChars;
   if (N < 0) or (N > Avail) then
     N := Avail;
+  { all of it, so nothing must be counted }
   if N = Avail then
     Bytes := Length(FDecoded) - FUsedBytes
   else
@@ -4683,9 +4889,11 @@ begin
     Pending := FDecoder.GetState;
     Flags := FDecoder.GetStateFlags;
   end;
+  { how many bytes give so many characters }
   if SizeHint > 0 then
     if FB2CRatio > 1.0 then
       SizeHint := Trunc(FB2CRatio * SizeHint);
+  { at least one full part }
   if SizeHint < FChunkSize then
     SizeHint := FChunkSize;
   if FHasRead1 then
@@ -4695,16 +4903,19 @@ begin
   if not Got then
     raise EPyTypeError.CreateFmt('underlying %s() should have returned ' +
       'a bytes-like object, not ''NoneType''', [Method[FHasRead1]]);
+  { no bytes mean the end }
   Eof := Chunk = nil;
   Text := FDecoder.Decode(Chunk, Eof);
   SetDecoded(Text);
   if FDecodedChars > 0 then
   begin
     FB2CRatio := Length(Chunk) / FDecodedChars;
+    { the decoder had something left, so there is more to give }
     Eof := False;
   end
   else
     FB2CRatio := 0;
+  { remember where this part began }
   if FTelling then
   begin
     FHasSnapshot := True;
@@ -4726,7 +4937,9 @@ begin
   CheckClosed;
   if FDecoder = nil then
     Unsupported('not readable');
+  { what was written must go out before reading }
   WriteFlush;
+  { all up to the end }
   if Size < 0 then
   begin
     if not FBuffer.TryRead(-1, Data) then
@@ -4749,6 +4962,7 @@ begin
   Remaining := Size;
   Result := GetDecodedChars(Size, Count);
   Dec(Remaining, Count);
+  { part by part }
   while Remaining > 0 do
   begin
     Again := False;
@@ -4764,6 +4978,7 @@ begin
     end;
     if Again then
       Continue;
+    { the end of the file }
     if not More then
       Break;
     Part := GetDecodedChars(Remaining, Count);
@@ -4807,6 +5022,7 @@ begin
   while True do
   begin
     More := True;
+    { nothing left, so read the next part }
     while not FHasDecoded or (FDecoded = '') do
     begin
       Again := False;
@@ -4831,6 +5047,7 @@ begin
       ClearSnapshot;
       Break;
     end;
+    { usually the line starts in this part }
     if not HasRemaining then
     begin
       Line := FDecoded;
@@ -4840,6 +5057,7 @@ begin
     end
     else
     begin
+      { join it with what was put aside }
       OffBytes := Length(Remaining);
       OffChars := StrCpCount(Remaining);
       Line := Remaining + FDecoded;
@@ -4852,6 +5070,7 @@ begin
     LineLen := Length(Line);
     EndPos := FindLineEnding(FReadTranslate, FReadUniversal, FReadNl,
       P + Start, False, LineLen - Start, Consumed);
+    { found }
     if EndPos >= 0 then
     begin
       Inc(EndPos, Start);
@@ -4859,6 +5078,7 @@ begin
       Break;
     end;
     EndPos := Start + Consumed;
+    { the limit is reached without a line end }
     if HitLimit then
       Break;
     if EndPos > Start then
@@ -4868,6 +5088,7 @@ begin
       if Limit >= 0 then
         Inc(Chunked, CpCount(P + Start, EndPos - Start));
     end;
+    { a last character that may be half of a line end }
     if EndPos < LineLen then
     begin
       Remaining := Copy(Line, EndPos + 1, LineLen - EndPos);
@@ -4905,9 +5126,11 @@ function TTextIOWrapper.NextLine(out Line: string): Boolean;
 begin
   Line := '';
   CheckAttached;
+  { with line after line the place is not kept }
   FTelling := False;
   Line := ReadLine(-1);
   Result := Line <> '';
+  { the end, so the place can be told again }
   if not Result then
   begin
     ClearSnapshot;
@@ -4940,6 +5163,7 @@ end;
 function TTextIOWrapper.SeekCookie(const Cookie: TTextCookie;
   Whence: Integer): TTextCookie;
 var
+  { all bytes that it kept }
   Data: TByteArray;
   Text: string;
 begin
@@ -4948,6 +5172,7 @@ begin
   if not FSeekable then
     Unsupported('underlying stream is not seekable');
   Result := Cookie;
+  { only few places can be reached }
   case Whence of
     SEEK_SET:
       ;
@@ -4986,6 +5211,7 @@ begin
   ClearSnapshot;
   if FDecoder <> nil then
     DecoderSetState(Result);
+  { the place lies inside of a part }
   if Result.CharsToSkip <> 0 then
   begin
     if FDecoder = nil then
@@ -4998,6 +5224,7 @@ begin
     FSnapInput := Data;
     Text := FDecoder.Decode(Data, Result.NeedEof);
     SetDecoded(Text);
+    { the file has changed }
     if FDecodedChars < Result.CharsToSkip then
       raise EPyOSError.Create('can''t restore logical file position');
     FUsedChars := Result.CharsToSkip;
@@ -5031,24 +5258,29 @@ begin
   CheckClosed;
   if not FSeekable then
     Unsupported('underlying stream is not seekable');
+  { lines are being read, and the place is not known }
   if not FTelling then
     raise EPyOSError.Create('telling position disabled by next() call');
   WriteFlush;
   Flush;
   C := PosCookie(FBuffer.Tell);
+  { the place of the buffer is right }
   if (FDecoder = nil) or not FHasSnapshot then
     Exit(C);
   { back to the snapshot point }
   Input := FSnapInput;
   C.DecFlags := FSnapFlags;
   Dec(C.StartPos, Length(Input));
+  { nothing was taken from it yet }
   if FUsedChars = 0 then
     Exit(C);
   Skip := FUsedChars;
+  { the decoder is used for tests, so keep its state }
   Saved := FDecoder.GetState;
   SavedFlags := FDecoder.GetStateFlags;
   try
     { a fast search for a start point close to the current position }
+    { a guess from the bytes for each character }
     SkipBytes := Trunc(FB2CRatio * Skip);
     SkipBack := 1;
     while SkipBytes > 0 do
@@ -5076,6 +5308,7 @@ begin
         SkipBack := SkipBack * 2;
       end;
     end;
+    { no such place, so start at the snapshot }
     if SkipBytes <= 0 then
     begin
       SkipBytes := 0;
@@ -5093,6 +5326,7 @@ begin
         N := DecodeCount(I, 1);
         Inc(Decoded, N);
         Inc(C.BytesToFeed);
+        { nothing is kept back, so it is safe to start here }
         if (Decoded <= Skip) and (FDecoder.GetState = nil) then
         begin
           Inc(C.StartPos, C.BytesToFeed);
@@ -5101,6 +5335,7 @@ begin
           C.BytesToFeed := 0;
           Decoded := 0;
         end;
+        { far enough }
         if Decoded >= Skip then
           Break;
         Inc(I);
@@ -5115,6 +5350,7 @@ begin
             'can''t reconstruct logical file position');
       end;
     end;
+  { as if nothing had happened }
   finally
     FDecoder.SetState(Saved);
     FDecoder.SetStateFlags(SavedFlags);
@@ -5125,6 +5361,7 @@ end;
 
 function NarrowCookie(const C: TTextCookie): Int64;
 begin
+  { more than a plain number is needed }
   if not OnlyPos(C) then
     raise EPyOverflowError.Create('the position ' + CookieToStr(C) +
       ' does not fit in 64 bits; use TellCookie');
@@ -5162,12 +5399,14 @@ var
   Saved: TObject;
 begin
   CheckAttached;
+  { closed already }
   if FBuffer.Closed then
     Exit;
   Saved := nil;
   try
     Flush;
   except
+    { keep the error, as the file must be closed all the same }
     Saved := TObject(AcquireExceptionObject);
   end;
   try
@@ -5220,6 +5459,7 @@ function TTextIOWrapper.Newlines: TStringArray;
 begin
   CheckAttached;
   Result := nil;
+  { only that one counts them }
   if FDecoder is TIncrementalNewlineDecoder then
     Result := TIncrementalNewlineDecoder(FDecoder).Newlines;
 end;
@@ -5261,6 +5501,7 @@ var
   N, R: string;
 begin
   Result := '<_io.TextIOWrapper';
+  { the text must work for a closed file too }
   try
     if TryName(N, R) then
       Result := Result + ' name=' + R;
@@ -5307,6 +5548,7 @@ begin
   I := 1;
   while I <= L do
   begin
+    { the first byte tells how many follow }
     B := Ord(S[I]);
     if B < $80 then
       Result[N] := B
@@ -5327,6 +5569,7 @@ begin
         K := 1;
         Cp := B and 31;
       end;
+      { as many as there are, but not more }
       while (K > 0) and (I < L) and ((Ord(S[I + 1]) and $C0) = $80) do
       begin
         Inc(I);
@@ -5350,6 +5593,7 @@ var
 begin
   Result := '';
   O := 0;
+  { count first, so that the room is taken only once }
   for I := 0 to Count - 1 do
     case P[I] of
       0..$7F: Inc(O);
@@ -5396,18 +5640,22 @@ constructor TStringIO.Create(const Initial: string; const Newline: string);
 begin
   inherited Create;
   ValidateNewline(Newline, True);
+  { None is not the same as an empty text }
   if Newline <> NewlineNone then
     FReadNl := Newline;
   FReadUniversal := FReadNl = '';
   FReadTranslate := Newline = NewlineNone;
   { newline=None would translate to os.linesep, which is pointless here }
+  { only then does a line end change }
   if (FReadNl <> '') and (FReadNl[1] = #13) then
     FWriteNl := FReadNl;
   if FReadUniversal then
     FDecoder := TIncrementalNewlineDecoder.Create(nil, FReadTranslate);
+  { room for the zero behind the text }
   Reserve(0);
   if Initial <> '' then
     WriteText(Initial);
+  { it can be read from the start }
   FPos := 0;
   FOk := True;
 end;
@@ -5441,8 +5689,10 @@ var
 begin
   Inc(Size);
   Alloc := Length(FBuf);
+  { it fits, and not too much is wasted }
   if (Size < Alloc) and (Size >= Alloc div 2) then
     Exit;
+  { grow in large steps }
   if (Size >= Alloc) and (Size <= 2 * Alloc) then
     Alloc := 2 * Size
   else
@@ -5466,8 +5716,10 @@ begin
   Len := Length(U);
   if FPos > High(Int64) div 8 - Len then
     raise EPyOverflowError.Create('new position too large');
+  { make room for all }
   if FPos + Len > FSize then
     Reserve(FPos + Len);
+  { the gap behind the old end is filled with zeros }
   if FPos > FSize then
     FillChar(FBuf[FSize], (FPos - FSize) * SizeOf(LongWord), 0);
   if Len > 0 then
@@ -5502,6 +5754,7 @@ var
 begin
   NeedOpen;
   N := FSize - FPos;
+  { give only what is there }
   if (Size < 0) or (Size > N) then
   begin
     Size := N;
@@ -5521,11 +5774,13 @@ begin
     Exit('');
   if (Limit < 0) or (Limit > FSize - FPos) then
     Limit := FSize - FPos;
+  { the search needs a zero behind the text }
   Old := FBuf[FPos + Limit];
   FBuf[FPos + Limit] := 0;
   Len := FindLineEnding(FReadTranslate, FReadUniversal, FReadNl,
     @FBuf[FPos], True, Limit, Consumed);
   FBuf[FPos + Limit] := Old;
+  { no line end, so take all }
   if Len < 0 then
     Len := Limit;
   Result := Slice(FPos, Len);
@@ -5570,6 +5825,7 @@ begin
   if (Offset < 0) and (Whence = 0) then
     raise EPyValueError.CreateFmt('Negative seek position %d', [Offset]);
   if (Whence <> 0) and (Offset <> 0) then
+    { only 0 is allowed there }
     raise EPyOSError.Create('Can''t do nonzero cur-relative seeks');
   case Whence of
     0: FPos := Offset;
@@ -5650,6 +5906,7 @@ begin
   if Count <= 0 then
     Exit(0);
   Result := LongInt(FSource.ReadInto(@Buffer, Count));
+  { a TStream knows no such answer }
   if Result = IONone then
     Result := 0;
 end;
@@ -5711,9 +5968,11 @@ begin
     else
       Invalid('invalid mode: ''' + Mode + '''');
     end;
+    { the same letter a second time }
     if Pos(Mode[I], Copy(Mode, I + 1, Length(Mode))) > 0 then
       Invalid('invalid mode: ''' + Mode + '''');
   end;
+  { without the letters that only text files need }
   RawMode := '';
   if Creating then
     RawMode := RawMode + 'x';
@@ -5725,6 +5984,7 @@ begin
     RawMode := RawMode + 'a';
   if Updating then
     RawMode := RawMode + '+';
+  { look for all that does not fit together }
   if Text and Binary then
     Invalid('can''t have text and binary mode at once');
   if Ord(Creating) + Ord(Reading) + Ord(Writing) + Ord(Appending) > 1 then
@@ -5742,18 +6002,22 @@ begin
   { what has to be closed and freed on failure }
   Result := Raw;
   try
+    { the console shows each line at once }
     IsATTY := (Buffering < 0) and Raw.IsATTY;
     LineBuffering := (Buffering = 1) or IsATTY;
     if LineBuffering then
       Buffering := -1;
     if Buffering < 0 then
       Buffering := Raw.BlkSize;
+    { 0 means without a buffer }
     if Buffering = 0 then
     begin
+      { text always needs one }
       if not Binary then
         Invalid('can''t have unbuffered text I/O');
       Exit;
     end;
+    { the class follows from the mode }
     if Updating then
       Buffer := TBufferedRandom.Create(Raw, Buffering)
     else if Creating or Writing or Appending then

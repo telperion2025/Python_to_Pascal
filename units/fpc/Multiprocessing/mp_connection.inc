@@ -1,6 +1,7 @@
 { connection.py }
 
 const
+  { seconds to wait until the pipe of a listener is free }
   CONNECTION_TIMEOUT = 20.0;
   {$IFDEF WINDOWS}
   PIPE_BUFSIZE = 8192;
@@ -15,6 +16,7 @@ var
   I: Integer;
 begin
   for I := 0 to Size - 1 do
+    { the highest byte first }
     P[I] := Byte(V shr (8 * (Size - 1 - I)));
 end;
 
@@ -24,6 +26,7 @@ var
 begin
   Result := 0;
   for I := 0 to Size - 1 do
+    { shift what is there and add the next byte }
     Result := (Result shl 8) or P[I];
 end;
 
@@ -39,6 +42,7 @@ constructor TMpConnection.Create(AHandle: TMpHandle; AReadable,
   AWritable: Boolean);
 begin
   inherited Create;
+  { so that Destroy does not close a handle that was refused }
   FClosed := True;
   if AHandle < 0 then
     raise EPyValueError.Create('invalid handle');
@@ -61,6 +65,7 @@ procedure TMpConnection.Close;
 begin
   if FClosed then
     Exit;
+  { first, so an error in DoClose does not lead to a second try }
   FClosed := True;
   DoClose;
 end;
@@ -77,10 +82,12 @@ end;
 
 function TMpConnection.GetState: TPickleValue;
 begin
+  { a handle has no meaning in another process, so it cannot just be sent }
   if SpawningPopen = nil then
     raise EPyNotImplementedError.Create('a connection can only be given to ' +
       'a new process');
   CheckClosed;
+  { the child gets its own number for it }
   Result := MpArgs([Int64(SpawningPopen.DuplicateForChild(FHandle)),
     FReadable, FWritable]);
 end;
@@ -112,8 +119,10 @@ end;
 
 procedure TMpConnection.BadMessageLength;
 begin
+  { the rest of the message is still there, so reading makes no sense now }
   if FWritable then
     FReadable := False
+  { nothing else is possible with it }
   else
     Close;
   raise EPyOSError.Create('bad message length');
@@ -165,6 +174,7 @@ var
 begin
   CheckClosed;
   CheckWritable;
+  { a value travels as its pickle }
   Data := MpDumps(V);
   DoSend(PByte(Data), Length(Data));
 end;
@@ -173,6 +183,7 @@ function TMpConnection.RecvBytes: TByteArray;
 begin
   CheckClosed;
   CheckReadable;
+  { -1 is for no limit }
   if not DoRecv(-1, Result) then
     BadMessageLength;
 end;
@@ -208,6 +219,7 @@ begin
   Result := Length(Got);
   if Length(Data) < Offset + Result then
   begin
+    { as in Python, the error has the whole message }
     E := EMpBufferTooShort.Create(PythonReprBytes(ToText(Got)));
     E.Data := Got;
     raise E;
@@ -249,6 +261,7 @@ var
 begin
   Old := Default(SigActionRec);
   if (fpSigAction(SIGPIPE, nil, @Old) = 0) and
+    { only if the program has no handler of its own }
     (PtrUInt(Old.sa_handler) = 0) then
   begin
     New := Default(SigActionRec);
@@ -271,10 +284,12 @@ begin
     N := c_write(FHandle, Buf, Size);
     if N < 0 then
     begin
+      { a signal came in between, so try again }
       if fpGetCErrno = ESysEINTR then
         Continue;
       RaiseLastError;
     end;
+    { a pipe can take less than was offered }
     Inc(Buf, N);
     Dec(Size, N);
   until Size <= 0;
@@ -291,12 +306,15 @@ begin
     N := c_read(FHandle, Buf, Left);
     if N < 0 then
     begin
+      { a signal came in between, so try again }
       if fpGetCErrno = ESysEINTR then
         Continue;
       RaiseLastError;
     end;
+    { 0 means that the other end is closed }
     if N = 0 then
     begin
+      { at the start of a message this is the normal end }
       if Left = Size then
         raise EPyEOFError.Create('');
       raise EPyOSError.Create('got end of file during message');
@@ -310,6 +328,7 @@ procedure TMpStreamConnection.DoClose;
 begin
   CloseFd(FHandle);
 end;
+{ on Windows these are sockets }
 {$ELSE}
 function ws_send(S: PtrUInt; Buf: Pointer; Len, Flags: LongInt): LongInt;
   stdcall; external 'ws2_32.dll' name 'send';
@@ -323,6 +342,7 @@ var
   N: LongInt;
 begin
   repeat
+    { the length of the call has only 32 bits }
     N := ws_send(PtrUInt(FHandle), Buf, Min(Size, High(LongInt)), 0);
     if N < 0 then
       raise PyWindowsError(ws_error);
@@ -339,11 +359,13 @@ begin
   Left := Size;
   while Left > 0 do
   begin
+    { the length of the call has only 32 bits }
     N := ws_recv(PtrUInt(FHandle), Buf, Min(Left, High(LongInt)), 0);
     if N < 0 then
       raise PyWindowsError(ws_error);
     if N = 0 then
     begin
+      { at the start of a message this is the normal end }
       if Left = Size then
         raise EPyEOFError.Create('');
       raise EPyOSError.Create('got end of file during message');
@@ -366,6 +388,7 @@ var
 begin
   if Size > High(LongInt) then
   begin
+    { -1 in four bytes, then the size in eight }
     PutHeader(@Header[0], QWord(-1), 4);
     PutHeader(@Header[4], Size, 8);
     WriteAll(@Header[0], 12);
@@ -373,6 +396,7 @@ begin
     Exit;
   end;
   PutHeader(@Header[0], Size, 4);
+  { large ones in two calls, which saves a copy }
   if Size > 16384 then
   begin
     WriteAll(@Header[0], 4);
@@ -398,11 +422,13 @@ begin
   Data := nil;
   ReadAll(@Header[0], 4);
   Size := LongInt(GetHeader(@Header[0], 4));
+  { -1 tells that the size follows in eight bytes }
   if Size = -1 then
   begin
     ReadAll(@Header[0], 8);
     Size := Int64(GetHeader(@Header[0], 8));
   end;
+  { the caller raises the error, and stops reading }
   if (MaxSize >= 0) and (Size > MaxSize) then
     Exit(False);
   Result := True;
@@ -410,6 +436,7 @@ begin
   Got := 0;
   while Got < Size do
   begin
+    { at first 1 MB, then twice as much each time }
     Step := Min(Size - Got, Max(Int64(1) shl 20, Got));
     SetLength(Data, Got + Step);
     try
@@ -417,6 +444,7 @@ begin
     except
       on E: EPyEOFError do
         if Got > 0 then
+          { part of the message was there, so this is no normal end }
           raise EPyOSError.Create('got end of file during message')
         else
           raise;
@@ -447,6 +475,7 @@ const
   ERROR_OPERATION_ABORTED_ = 995;
   ERROR_IO_PENDING_ = 997;
 
+{ from here on the calls of Windows }
 function win_ReadFile(H: THandle; Buf: Pointer; N: DWORD; Got: PDWORD;
   Ov: POverlapped): LongBool; stdcall; external 'kernel32' name 'ReadFile';
 function win_WriteFile(H: THandle; Buf: Pointer; N: DWORD; Got: PDWORD;
@@ -494,7 +523,9 @@ constructor TOverlappedIo.Create(AFile: THandle; Size: SizeInt);
 begin
   inherited Create;
   FFile := AFile;
+  { one more, so that there is an address also for size 0 }
   SetLength(FBuffer, Size + 1);
+  { one that must be reset by hand and is not set }
   FOv.hEvent := CreateEvent(nil, True, False, nil);
   if FOv.hEvent = 0 then
     RaiseLastError;
@@ -504,6 +535,7 @@ destructor TOverlappedIo.Destroy;
 var
   N: DWORD;
 begin
+  { Windows still uses the buffer, so wait until it has stopped }
   if FPending then
   begin
     win_CancelIoEx(FFile, @FOv);
@@ -522,11 +554,14 @@ end;
 function TOverlappedIo.Read(Size: DWORD): DWORD;
 begin
   FError := 0;
+  { the call returns at once, the data can come later }
   if not win_ReadFile(FFile, @FBuffer[0], Size, nil, @FOv) then
   begin
     FError := GetLastError;
+    { it still runs }
     if FError = ERROR_IO_PENDING_ then
       FPending := True
+    { part of a message has come; the rest is fetched later }
     else if FError <> ERROR_MORE_DATA_ then
       raise PyWindowsError(FError);
   end;
@@ -549,9 +584,11 @@ end;
 function TOverlappedIo.GetResult(Wait: Boolean; out N: DWORD): DWORD;
 begin
   Result := 0;
+  { with Wait it stays here until the call is done }
   if not win_GetOverlappedResult(FFile, @FOv, N, Wait) then
     Result := GetLastError;
   case Result of
+    { all these are an end }
     0, ERROR_MORE_DATA_, ERROR_OPERATION_ABORTED_: FPending := False;
     996 { ERROR_IO_INCOMPLETE }: ;
   else
@@ -581,6 +618,7 @@ var
   Ov: TOverlappedIo;
   N: DWORD;
 begin
+  { for a write it needs no buffer }
   Ov := TOverlappedIo.Create(THandle(FHandle), 0);
   try
     Ov.Write(Buf, Size);
@@ -598,12 +636,14 @@ var
   N, Left, Err, BSize: DWORD;
 begin
   Data := nil;
+  { MpWait has already taken an empty message }
   if FGotEmpty then
   begin
     FGotEmpty := False;
     Exit(True);
   end;
   Result := True;
+  { enough for most messages }
   BSize := 128;
   if (MaxSize >= 0) and (MaxSize < 128) then
     BSize := MaxSize;
@@ -615,6 +655,7 @@ begin
     except
       on E: EPyOSError do
       begin
+        { the other end is closed }
         if E.WinError = ERROR_BROKEN_PIPE_ then
           raise EPyEOFError.Create('');
         raise;
@@ -629,13 +670,16 @@ begin
   if Err <> ERROR_MORE_DATA_ then
     raise EPyRuntimeError.Create('shouldn''t get here; expected ' +
       'KeyboardInterrupt');
+  { how much of this message is left }
   Left := 0;
   if not win_PeekNamedPipe(THandle(FHandle), nil, 0, nil, nil, @Left) then
     RaiseLastError;
   if (MaxSize >= 0) and (Int64(Length(Data)) + Left > MaxSize) then
     Exit(False);
+  { now the exact size is known }
   Ov := TOverlappedIo.Create(THandle(FHandle), Left);
   try
+    { the message is complete after this }
     Ov.Read(Left);
     Ov.GetResult(True, N);
     SetLength(Data, Length(Data) + N);
@@ -649,11 +693,13 @@ function TMpPipeConnection.DoPoll(Timeout: Double): Boolean;
 var
   Avail: DWORD;
 begin
+  { an empty message has been read already }
   if FGotEmpty then
     Exit(True);
   Avail := 0;
   if not win_PeekNamedPipe(THandle(FHandle), nil, 0, nil, @Avail, nil) then
     RaiseLastError;
+  { there may be something already, else wait }
   Result := (Avail <> 0) or (MpWait([Self], Timeout) <> nil);
 end;
 {$ENDIF}
@@ -682,11 +728,14 @@ begin
   if FindFirst(Path + PathDelim + '*', faAnyFile or LINK, R) = 0 then
   begin
     repeat
+      { the folder itself and the one above }
       if (R.Name = '.') or (R.Name = '..') then
         Continue;
+      { a link to a folder is removed, not followed }
       if (R.Attr and (faDirectory or LINK)) = faDirectory then
         RemoveTree(Path + PathDelim + R.Name)
       else
+        { without an error if it does not work }
         SysUtils.DeleteFile(Path + PathDelim + R.Name);
     until FindNext(R) <> 0;
     SysUtils.FindClose(R);
@@ -697,6 +746,7 @@ end;
 procedure TTempDir.Remove;
 begin
   RemoveTree(Path);
+  { a later call makes a new one }
   if TempDirectory = Path then
     TempDirectory := '';
   Free;
@@ -712,6 +762,7 @@ begin
     Info('created temp directory ' + TempDirectory);
     D := TTempDir.Create;
     D.Path := TempDirectory;
+    { late, when the listeners have removed their files }
     TFinalizer.Create(@D.Remove, -100);
   end;
   Result := TempDirectory;
@@ -730,6 +781,7 @@ end;
 
 function IsAbstract(const A: TPickleValue): Boolean;
 begin
+  { names on Linux that start with a zero byte are not in the file system }
   Result := (A.Kind in [pkStr, pkBytes]) and (Copy(MpText(A), 1, 1) = #0);
 end;
 
@@ -738,9 +790,11 @@ begin
   if Family = 'AF_INET' then
     Result := MpInetAddress('localhost', 0)
   else if Family = 'AF_UNIX' then
+    { a new name in the folder of this process }
     Result := PickleStr(TempDir + '/listener-' + RandomName)
   {$IFDEF WINDOWS}
   else if Family = 'AF_PIPE' then
+    { the names of pipes stand in a place of their own }
     Result := PickleStr(Format('\\.\pipe\pyc-%d-%d-%s', [CurrentPid,
       InterlockedIncrement(PipeCounter) - 1, RandomName]))
   {$ENDIF}
@@ -750,8 +804,10 @@ end;
 
 function AddressType(const A: TPickleValue): string;
 begin
+  { a pair of host and port }
   if A.Kind = pkTuple then
     Result := 'AF_INET'
+  { the two backslashes start the name of a pipe }
   else if (A.Kind = pkStr) and (Copy(A.StringValue, 1, 2) = '\\') then
     Result := 'AF_PIPE'
   else if (A.Kind = pkStr) or IsAbstract(A) then
@@ -786,6 +842,7 @@ function ToSockAddress(const A: TPickleValue): TSockAddress;
 begin
   if A.Kind = pkTuple then
   begin
+    { what Python says for a wrong tuple }
     if Length(A.Items) <> 2 then
       raise EPyTypeError.Create('AF_INET address must be a pair ' +
         '(host, port)');
@@ -801,6 +858,7 @@ begin
     asInet: Result := MpInetAddress(A.Host, A.Port);
     asUnix:
       if Copy(A.Path, 1, 1) = #0 then
+        { str cannot stand for a name that starts with a zero }
         Result := MpBytes(A.Path)
       else
         Result := PickleStr(A.Path);
@@ -835,13 +893,16 @@ begin
   {$ENDIF}
   FSocket := TPySocket.Create(FamilyNumber(Family));
   {$IFDEF UNIX}
+  { so the address can be used again at once }
   FSocket.SetSockOpt(SOL_SOCKET, SO_REUSEADDR, 1);
   {$ENDIF}
   FSocket.SetBlocking(True);
   FSocket.Bind(ToSockAddress(Address));
   FSocket.Listen(Backlog);
+  { for port 0 this has the one that was chosen }
   FAddress := FromSockAddress(FSocket.GetSockName);
   FLastAccepted := PickleNone;
+  { the file of the socket must be removed at the end }
   if (Family = 'AF_UNIX') and not IsAbstract(Address) then
   begin
     FPath := MpText(Address);
@@ -871,6 +932,7 @@ begin
   try
     FLastAccepted := FromSockAddress(Addr);
     S.SetBlocking(True);
+    { from here on the connection owns the handle }
     Result := TMpStreamConnection.Create(S.Detach);
   finally
     S.Free;
@@ -884,6 +946,7 @@ begin
   FSocket.Close;
   F := FUnlink;
   FUnlink := nil;
+  { Call also frees it }
   if F <> nil then
     F.Call;
 end;
@@ -902,6 +965,7 @@ begin
     Result := TMpStreamConnection.Create(S.Detach);
   finally
     S.Free;
+  { it has no handle any more, or the connection failed }
   end;
 end;
 
@@ -940,12 +1004,15 @@ function TPipeListener.NewHandle(First: Boolean): THandle;
 var
   Flags: DWORD;
 begin
+  { both ways, and calls that do not wait }
   Flags := PIPE_ACCESS_DUPLEX or FILE_FLAG_OVERLAPPED;
   if First then
+    { an error if somebody else has this name already }
     Flags := Flags or FILE_FLAG_FIRST_PIPE_INSTANCE;
   Result := win_CreateNamedPipe(PChar(MpText(FAddress)), Flags,
     PIPE_TYPE_MESSAGE or PIPE_READMODE_MESSAGE, PIPE_UNLIMITED_INSTANCES,
     PIPE_BUFSIZE, PIPE_BUFSIZE, NMPWAIT_WAIT_FOREVER, nil);
+  { the call could not make the pipe }
   if Result = INVALID_HANDLE_VALUE then
     RaiseLastError;
 end;
@@ -959,6 +1026,7 @@ begin
   Ov := TOverlappedIo.Create(H, 0);
   try
     Err := 0;
+    { False is normal here, the error tells what it means }
     if not win_ConnectNamedPipe(H, @Ov.FOv) then
       Err := GetLastError;
     if Err = ERROR_IO_PENDING_ then
@@ -980,6 +1048,7 @@ var
   H: THandle;
 begin
   H := FNext;
+  { the next client must always find a pipe }
   FNext := NewHandle(False);
   try
     ConnectPipe(H);
@@ -1026,17 +1095,20 @@ begin
   Name := MpText(Address);
   repeat
     H := INVALID_HANDLE_VALUE;
+    { waits up to a second until a pipe is free }
     if win_WaitNamedPipe(PChar(Name), 1000) then
       H := CreateFileA(PChar(Name), GENERIC_READ or GENERIC_WRITE, 0, nil,
         OPEN_EXISTING, FILE_FLAG_OVERLAPPED, 0);
     if H = INVALID_HANDLE_VALUE then
     begin
       Err := GetLastError;
+      { only a busy pipe is a reason to try again }
       if ((Err <> ERROR_SEM_TIMEOUT_) and (Err <> ERROR_PIPE_BUSY_)) or
         (MonoTime > EndTime) then
         raise PyWindowsError(Err);
     end;
   until H <> INVALID_HANDLE_VALUE;
+  { a client starts in the other mode }
   SetMessageMode(H);
   Result := TMpPipeConnection.Create(H);
 end;
@@ -1051,14 +1123,17 @@ begin
   inherited Create;
   Family := AFamily;
   Addr := AAddress;
+  { the address tells the family }
   if Family = '' then
     if IsNoAddress(Addr) then
       Family := DEFAULT_FAMILY
     else
       Family := AddressType(Addr);
+  { no address: choose one }
   if IsNoAddress(Addr) then
     Addr := ArbitraryAddress(Family);
   ValidateFamily(Family);
+  { a pipe on Windows, else a socket }
   {$IFDEF WINDOWS}
   if Family = 'AF_PIPE' then
     FImpl := TPipeListener.Create(Addr)
@@ -1087,6 +1162,7 @@ begin
   if FAuthkey = '' then
     Exit;
   try
+    { both ends must show that they know the key }
     MpDeliverChallenge(Result, FAuthkey);
     MpAnswerChallenge(Result, FAuthkey);
   except
@@ -1098,6 +1174,7 @@ end;
 procedure TMpListener.Close;
 var
   L: TMpListenerImpl;
+{ so a second call does nothing }
 begin
   L := FImpl;
   FImpl := nil;
@@ -1131,6 +1208,7 @@ var
   F: string;
 begin
   F := Family;
+  { the address tells the family }
   if F = '' then
     F := AddressType(Address);
   ValidateFamily(F);
@@ -1143,6 +1221,7 @@ begin
   if Authkey = '' then
     Exit;
   try
+    { the other order than in Accept }
     MpAnswerChallenge(Result, Authkey);
     MpDeliverChallenge(Result, Authkey);
   except
@@ -1156,6 +1235,7 @@ end;
 {$IFDEF UNIX}
 procedure SetCloseOnExec(Fd: LongInt);
 begin
+  { other programs started from here do not get it }
   fpFcntl(Fd, F_SETFD, 1 { FD_CLOEXEC });
 end;
 
@@ -1180,6 +1260,7 @@ begin
   if not Duplex then
   begin
     OpenPipe(R, W);
+    { A only reads, B only writes }
     A := TMpStreamConnection.Create(R, True, False);
     B := TMpStreamConnection.Create(W, False, True);
     Exit;
@@ -1188,6 +1269,7 @@ begin
   try
     S1.SetBlocking(True);
     S2.SetBlocking(True);
+    { the sockets give up their handles }
     A := TMpStreamConnection.Create(S1.Detach);
     B := TMpStreamConnection.Create(S2.Detach);
   finally
@@ -1202,6 +1284,7 @@ var
   Mode, Access, OutSize: DWORD;
   H1, H2: THandle;
 begin
+  { a pipe with a name that nobody else knows }
   Name := MpText(ArbitraryAddress('AF_PIPE'));
   if Duplex then
   begin
@@ -1210,6 +1293,7 @@ begin
     OutSize := PIPE_BUFSIZE;
   end
   else
+  { A only reads, B only writes }
   begin
     Mode := PIPE_ACCESS_INBOUND;
     Access := GENERIC_WRITE;
@@ -1225,7 +1309,9 @@ begin
     FILE_FLAG_OVERLAPPED, 0);
   if H2 = INVALID_HANDLE_VALUE then
     RaiseLastError;
+  { B gets whole messages too }
   SetMessageMode(H2);
+  { both ends are in this process, so this does not wait }
   ConnectPipe(H1);
   A := TMpPipeConnection.Create(H1, True, Duplex);
   B := TMpPipeConnection.Create(H2, Duplex, True);
@@ -1248,10 +1334,12 @@ var
 begin
   Name := '';
   Payload := Msg;
+  { the length of sha1 or md5, from old versions of Python }
   if (Length(Msg) = 20) or (Length(Msg) = 16) then
     Exit;
   if Copy(Msg, 1, 1) = '{' then
   begin
+    { the name stands in braces, right at the start }
     P := Pos('}', Copy(Msg, 1, 10));
     if P > 0 then
     begin
@@ -1276,6 +1364,7 @@ end;
 
 function SameDigest(const A, B: RawByteString): Boolean;
 var
+  { all of it is compared, so the time tells nothing }
   I, D: Integer;
 begin
   D := 0;
@@ -1290,6 +1379,7 @@ var
   Mac, Expected: RawByteString;
 begin
   SplitDigest(Response, Name, Mac);
+  { old versions use md5 }
   if Name = '' then
     Name := 'md5';
   Expected := HmacText(Key, Msg, Name);
@@ -1306,12 +1396,14 @@ procedure MpDeliverChallenge(C: TMpConnection; const Authkey: RawByteString;
 var
   Msg, Response: RawByteString;
 begin
+  { random bytes that are new each time }
   Msg := '{' + DigestName + '}' + ToText(SysRand.RandBytes(MESSAGE_LENGTH));
   C.SendBytes(CHALLENGE + Msg);
   Response := ToText(C.RecvBytes(256));
   try
     VerifyChallenge(Authkey, Msg, Response);
   except
+    { tell the other side before the error }
     on EMpAuthenticationError do
     begin
       C.SendBytes(FAILURE);
@@ -1327,6 +1419,7 @@ var
   Name: string;
 begin
   Msg := ToText(C.RecvBytes(256));
+  { anything else is no server of this kind }
   if Copy(Msg, 1, Length(CHALLENGE)) <> CHALLENGE then
     raise EMpAuthenticationError.Create('Protocol error, expected ' +
       'challenge: message=' + PythonReprBytes(Msg));
@@ -1334,6 +1427,7 @@ begin
   if Length(Msg) < 20 then
     raise EMpAuthenticationError.Create(Format(
       'challenge too short: %d bytes', [Length(Msg)]));
+  { the server says which hash it wants }
   SplitDigest(Msg, Name, Payload);
   if Name = '' then
     C.SendBytes(HmacText(Authkey, Msg, 'md5'))
@@ -1379,6 +1473,7 @@ var
 begin
   Result := nil;
   Fds := nil;
+  { one more, so that there is an address also for an empty list }
   SetLength(Fds, Length(Objects) + 1);
   for I := 0 to High(Objects) do
   begin
@@ -1398,6 +1493,7 @@ begin
     else
       Ms := Ceil(Timeout * 1000);
     N := fpPoll(@Fds[0], Length(Objects), Ms);
+    { a signal is no error here }
     if (N < 0) and (fpGetErrno <> ESysEINTR) then
       raise PyOSError(fpGetErrno);
     if N > 0 then
@@ -1405,6 +1501,7 @@ begin
       for I := 0 to High(Objects) do
         if Fds[I].revents <> 0 then
         begin
+          { anything that happened counts, also an end or an error }
           SetLength(Result, Length(Result) + 1);
           Result[High(Result)] := Objects[I];
         end;
@@ -1412,6 +1509,7 @@ begin
     end;
     if not IsNone(Timeout) then
     begin
+      { after a signal only the rest of the time }
       Timeout := Deadline - MonoTime;
       if Timeout < 0 then
         Exit;
@@ -1442,6 +1540,7 @@ begin
     Ms := INFINITE
   else if Timeout < 0 then
     Ms := 0
+  { longer than the call allows }
   else if Timeout > 4e6 then
     Ms := 4000000000
   else
@@ -1458,6 +1557,7 @@ begin
       H := THandle(WaitHandle(Objects[I], Direct));
       if not Direct then
       begin
+        { a pipe or a socket }
         { a read of nothing ends when there is something to read }
         Ovs[I] := TOverlappedIo.Create(H, 0);
         try
@@ -1471,17 +1571,21 @@ begin
               raise;
           end;
         end;
+        { it has something now, or its end }
         if Err <> ERROR_IO_PENDING_ then
         begin
+          { an empty message is gone from the pipe by this read }
           if (Err = 0) and (Ovs[I].GetResult(False, N) = 0) and IsPipe(I)
             then
             TMpPipeConnection(Objects[I]).FGotEmpty := True;
           Ready[I] := True;
+          { the others are only looked at, without waiting }
           Ms := 0;
           Continue;
         end;
         H := Ovs[I].Event;
       end;
+      { the handles to wait for, and to which object they belong }
       SetLength(Handles, Length(Handles) + 1);
       Handles[High(Handles)] := H;
       SetLength(Owner, Length(Owner) + 1);
@@ -1495,20 +1599,24 @@ begin
       Sleep(Ms);
     while First < Length(Handles) do
     begin
+      { returns the first that is ready }
       Res := WaitForMultipleObjects(Length(Handles) - First,
         @Handles[First], False, Ms);
       if Res = WAIT_TIMEOUT then
         Break;
       if Res = WAIT_FAILED then
         RaiseLastError;
+      { a lock whose owner has ended counts too }
       if Res >= WAIT_ABANDONED_0 then
         Dec(Res, WAIT_ABANDONED_0);
+      { go on after it, to find all that are ready }
       First := First + Integer(Res);
       Ready[Owner[First]] := True;
       Inc(First);
       Ms := 0;
     end;
   finally
+    { stop the reads that still run }
     for I := 0 to High(Ovs) do
       if (Ovs[I] <> nil) and Ovs[I].FPending then
         Ovs[I].Cancel;
@@ -1521,6 +1629,7 @@ begin
           on E: EPyOSError do
             Err := E.WinError;
         end;
+        { it was done before it could be stopped }
         if Err <> ERROR_OPERATION_ABORTED_ then
         begin
           Ready[I] := True;
@@ -1531,6 +1640,7 @@ begin
     for I := 0 to High(Ovs) do
       Ovs[I].Free;
   end;
+  { in the order in which they were given }
   for J := 0 to High(Objects) do
     if Ready[J] then
     begin

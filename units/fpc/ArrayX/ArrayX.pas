@@ -148,6 +148,8 @@ begin
     acUnsignedLong, acUnsignedLongLong];
 end;
 
+{ the bytes of one item as a number; the lowest byte comes first, whatever the
+  computer uses }
 function GetRawUInt64(const A: TArrayX; Index: Integer): UInt64;
 var
   I, Base, Size: Integer;
@@ -172,6 +174,7 @@ begin
   end;
 end;
 
+{ any item as a floating point number }
 function NumericDoubleAt(const A: TArrayX; Index: Integer): Double;
 var
   U: UInt64;
@@ -180,6 +183,7 @@ var
 begin
   if A.TypeCode = acDouble then
   begin
+    { the bytes are the number itself, so they are only copied }
     U := GetRawUInt64(A, Index);
     Move(U, D, SizeOf(D));
     Result := D;
@@ -187,6 +191,7 @@ begin
   else if A.TypeCode = acFloat then
   begin
     U := GetRawUInt64(A, Index);
+    { the lower four bytes hold a Single }
     Move(U, S, SizeOf(S));
     Result := S;
   end
@@ -298,9 +303,11 @@ end;
 function ItemEqualsInt(const A: TArrayX; Index: Integer;
   V: Int64): Boolean;
 begin
+  { an integer can also be found in an array of floats: 1 = 1.0 }
   if IsFloatTypeCode(A.TypeCode) then
     Result := NumericDoubleAt(A, Index) = V
   else if IsUnsignedTypeCode(A.TypeCode) then
+    { a negative number never equals an unsigned one }
     Result := (V >= 0) and (GetRawUInt64(A, Index) = UInt64(V))
   else
     Result := ArrayGetInt64(A, Index) = V;
@@ -309,6 +316,7 @@ end;
 function ItemEqualsUInt(const A: TArrayX; Index: Integer;
   V: UInt64): Boolean;
 begin
+  { most numbers also fit into the signed type }
   if V <= UInt64(High(Int64)) then
     Result := ItemEqualsInt(A, Index, Int64(V))
   else if IsFloatTypeCode(A.TypeCode) then
@@ -316,6 +324,7 @@ begin
   else if IsUnsignedTypeCode(A.TypeCode) then
     Result := GetRawUInt64(A, Index) = V
   else
+    { too large for every signed type }
     Result := False;
 end;
 
@@ -325,6 +334,7 @@ function NormalizeIndex(const A: TArrayX; Index: Integer;
 begin
   Result := Index;
   if Result < 0 then
+    { -1 is the last item }
     Inc(Result, ArrayLength(A));
   if (Result < 0) or (Result >= ArrayLength(A)) then
     RaiseItem(Msg);
@@ -338,6 +348,7 @@ begin
   SetLength(A.Data, Length(A.Data) + Count * Size);
 end;
 
+{ move the items from Index on by one place, starting at the end }
 procedure ShiftRightFrom(var A: TArrayX; Index: Integer;
   OldCount: Integer);
 var
@@ -348,6 +359,7 @@ begin
     Move(A.Data[I * Size], A.Data[(I + 1) * Size], Size);
 end;
 
+{ close the gap at Index, starting at the front }
 procedure ShiftLeftFrom(var A: TArrayX; Index: Integer);
 var
   I, Size, N: Integer;
@@ -358,6 +370,7 @@ begin
     Move(A.Data[I * Size], A.Data[(I - 1) * Size], Size);
 end;
 
+{ insert accepts any index; one outside the array means its start or its end }
 function ClampInsertIndex(const A: TArrayX; Index: Integer): Integer;
 begin
   Result := Index;
@@ -369,6 +382,7 @@ begin
     Result := ArrayLength(A);
 end;
 
+{ pop does not: a wrong index is an error }
 function ResolvePopIndex(const A: TArrayX; Index: Integer): Integer;
 begin
   if ArrayLength(A) = 0 then
@@ -382,6 +396,7 @@ end;
 
 // ---- Typecode basics ------------------------------------------------------
 
+{ the letters of Python's array module }
 function TypeCodeChar(TC: TArrayTypeCode): Char;
 begin
   case TC of
@@ -408,6 +423,7 @@ begin
     acSignedByte, acUnsignedByte: Result := 1;
     acShort, acUnsignedShort: Result := 2;
     acInt, acUnsignedInt, acFloat: Result := 4;
+    { long, long long and double; long has 8 bytes here on every system }
     else
       Result := 8;
   end;
@@ -426,11 +442,14 @@ end;
 
 function ArrayLength(const A: TArrayX): Integer;
 begin
+  { only the bytes are stored, so the length follows from them }
   Result := Length(A.Data) div ItemSizeOf(A.TypeCode);
 end;
 
 // ---- Constructors -----------------------------------------------------------
 
+{ one constructor for each kind of number, because Pascal has no common type
+  for them }
 function ArrayFromDoubles(TC: TArrayTypeCode;
   const Values: array of Double): TArrayX;
 var
@@ -479,10 +498,12 @@ var
 begin
   if IsFloatTypeCode(A.TypeCode) then
     raise EArrayError.Create('array typecode is not an integer type');
+  { the message is the one of Python }
   Index := NormalizeIndex(A, Index, 'array index out of range');
   U := GetRawUInt64(A, Index);
   if IsSignedTypeCode(A.TypeCode) then
   begin
+    { the sign bit of a smaller type must be copied into all higher bits }
     Size := ItemSizeOf(A.TypeCode);
     if Size < 8 then
     begin
@@ -513,6 +534,7 @@ begin
   Index := NormalizeIndex(A, Index, 'array assignment index out of range');
   if IsFloatTypeCode(A.TypeCode) then
     raise EArrayError.Create('float object cannot be interpreted as an integer');
+  { the check of the range depends on the type of the array }
   PutRawUInt64(A, Index, ConvertLongItem(A.TypeCode, V));
 end;
 
@@ -548,6 +570,7 @@ begin
       so inf results are produced without conversion. }
     if V >= 3.4028235677973366e38 then
     begin
+      { the bits of infinity as a Single }
       Bits32 := $7F800000;
       Move(Bits32, S, SizeOf(S));
     end
@@ -559,6 +582,7 @@ begin
     else
     begin
       try
+        { rounds to the nearest Single }
         S := Single(V);
       except
         on EOverflow do
@@ -593,6 +617,7 @@ var
 begin
   if IsFloatTypeCode(A.TypeCode) then
     raise EArrayError.Create('float object cannot be interpreted as an integer');
+  { convert first: when the value does not fit, the array stays as it was }
   Raw := ConvertLongItem(A.TypeCode, V);
   Idx := ArrayLength(A);
   GrowBy(A, 1);
@@ -616,6 +641,7 @@ procedure ArrayAppendDouble(var A: TArrayX; V: Double);
 var
   Idx: Integer;
 begin
+  { a float needs no check of its range }
   if not IsFloatTypeCode(A.TypeCode) then
     raise EArrayError.Create('array typecode is not a float type');
   Idx := ArrayLength(A);
@@ -635,6 +661,8 @@ procedure ArrayExtendUInts(var A: TArrayX; const Values: array of UInt64);
 var
   I: Integer;
 begin
+  { one by one, so that all values before a wrong one are added, as in Python
+    }
   for I := 0 to High(Values) do
     ArrayAppendUInt64(A, Values[I]);
 end;
@@ -660,6 +688,8 @@ begin
   Raw := ConvertLongItem(A.TypeCode, V);
   Idx := ClampInsertIndex(A, Index);
   GrowBy(A, 1);
+  { the array has already grown, hence the minus 1 for the old number of items
+    }
   ShiftRightFrom(A, Idx, ArrayLength(A) - 1);
   PutRawUInt64(A, Idx, Raw);
 end;
@@ -690,6 +720,7 @@ begin
   ArraySetDouble(A, Idx, V);
 end;
 
+{ move the later items down and cut the last one off }
 procedure RemoveAt(var A: TArrayX; Index: Integer);
 var
   Size: Integer;
@@ -704,6 +735,7 @@ var
   Idx: Integer;
 begin
   Idx := ResolvePopIndex(A, Index);
+  { read the value before it is gone }
   Result := ArrayGetInt64(A, Idx);
   RemoveAt(A, Idx);
 end;
@@ -737,6 +769,7 @@ begin
     if Lo < 0 then
       Lo := 0;
   end;
+  { a negative end counts from the back }
   if Hi < 0 then
   begin
     Inc(Hi, ArrayLength(A));
@@ -752,6 +785,7 @@ function ArrayIndexInt64Range(const A: TArrayX; V: Int64;
 var
   I: Integer;
 begin
+  { a range outside the array gives an empty search }
   ClampIndexRange(A, Start, Stop);
   for I := Start to Stop - 1 do
     if ItemEqualsInt(A, I, V) then
@@ -803,6 +837,7 @@ var
   I: Integer;
 begin
   for I := 0 to ArrayLength(A) - 1 do
+    { only the first one goes }
     if ItemEqualsInt(A, I, V) then
     begin
       RemoveAt(A, I);
@@ -877,6 +912,7 @@ begin
   J := ArrayLength(A) - 1;
   while I < J do
   begin
+    { exchange two items byte by byte }
     for K := 0 to Size - 1 do
     begin
       Tmp := A.Data[I * Size + K];
@@ -890,6 +926,7 @@ end;
 
 // ---- Bytes ------------------------------------------------------------------------
 
+{ a copy, so that later changes do not reach the array }
 function ArrayToBytes(const A: TArrayX): TByteArray;
 var
   I: Integer;
@@ -904,6 +941,7 @@ procedure ArrayFromBytes(var A: TArrayX; const Bytes: TByteArray);
 var
   I, Base: Integer;
 begin
+  { a part of an item at the end is not allowed }
   if (Length(Bytes) mod ItemSizeOf(A.TypeCode)) <> 0 then
     raise EArrayError.Create(
       'bytes length not a multiple of item size');
@@ -913,6 +951,7 @@ begin
     A.Data[Base + I] := Bytes[I];
 end;
 
+{ turn the order of the bytes around in every item }
 procedure ArrayByteswap(var A: TArrayX);
 var
   I, J, Size: Integer;

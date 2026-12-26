@@ -43,6 +43,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Cvss/Cvss \
     units/fpc/DataPrep/DataPrep \
     units/fpc/Dataclasses/Dataclasses \
+    units/fpc/DateTimeLocal/DateTimeLocal \
     units/fpc/DateTimeX/DateTimeX \
     units/fpc/Dbm/Dbm \
     units/fpc/DecimalX/DecimalX \
@@ -89,10 +90,12 @@ units=units/fpc/Abc/Abc \
     units/fpc/Gc/Gc \
     units/fpc/GenericPath/GenericPath \
     units/fpc/GeoIp/GeoIp \
+    units/fpc/GetOptX/GetOptX \
     units/fpc/Getpass/Getpass \
     units/fpc/Glob/Glob \
     units/fpc/GraphLib/GraphLib \
     units/fpc/Graphviz/Graphviz \
+    units/fpc/GrpX/GrpX \
     units/fpc/GzipX/GzipX \
     units/fpc/HarnessX/HarnessX \
     units/fpc/HashLib/HashLib \
@@ -200,6 +203,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Portfolio/PortfolioReport \
     units/fpc/Portfolio/TablesPortfolio \
     units/fpc/PullDom/PullDom \
+    units/fpc/PwdX/PwdX \
     units/fpc/PyErrors/PyErrors \
     units/fpc/PyIO/PyIO \
     units/fpc/PyObjects/PyObjects \
@@ -360,6 +364,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Cvss \
     -Fu./units/fpc/DataPrep \
     -Fu./units/fpc/Dataclasses \
+    -Fu./units/fpc/DateTimeLocal \
     -Fu./units/fpc/DateTimeX \
     -Fu./units/fpc/Dbm \
     -Fu./units/fpc/DecimalX \
@@ -389,10 +394,12 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Gc \
     -Fu./units/fpc/GenericPath \
     -Fu./units/fpc/GeoIp \
+    -Fu./units/fpc/GetOptX \
     -Fu./units/fpc/Getpass \
     -Fu./units/fpc/Glob \
     -Fu./units/fpc/GraphLib \
     -Fu./units/fpc/Graphviz \
+    -Fu./units/fpc/GrpX \
     -Fu./units/fpc/GzipX \
     -Fu./units/fpc/HarnessX \
     -Fu./units/fpc/HashLib \
@@ -465,6 +472,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Poplib \
     -Fu./units/fpc/Portfolio \
     -Fu./units/fpc/PullDom \
+    -Fu./units/fpc/PwdX \
     -Fu./units/fpc/PyErrors \
     -Fu./units/fpc/PyIO \
     -Fu./units/fpc/PyObjects \

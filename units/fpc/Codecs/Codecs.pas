@@ -227,6 +227,7 @@ function LowerHex2(V: Integer): string;
 const
   H: string = '0123456789abcdef';
 begin
+  { "and" binds stronger than "+", and strings start at 1 }
   Result := H[(V shr 4) and 15 + 1] + H[(V and 15) + 1];
 end;
 
@@ -246,13 +247,16 @@ begin
   if Cp < $80 then
     Result := Chr(Cp)
   else if Cp < $800 then
+    { two bytes: 110xxxxx 10xxxxxx }
     Result := Chr($C0 or (Cp shr 6)) +
       Chr($80 or (Cp and $3F))
   else if Cp < $10000 then
+    { three bytes: 1110xxxx and two more }
     Result := Chr($E0 or (Cp shr 12)) +
       Chr($80 or ((Cp shr 6) and $3F)) +
       Chr($80 or (Cp and $3F))
   else
+    { four bytes: 11110xxx and three more }
     Result := Chr($F0 or (Cp shr 18)) +
       Chr($80 or ((Cp shr 12) and $3F)) +
       Chr($80 or ((Cp shr 6) and $3F)) +
@@ -323,10 +327,12 @@ begin
   Result := nil;
   I := 1;
   while I <= Length(S) do
+  { a byte that begins no complete sequence counts as one character itself }
   begin
     B0 := Byte(S[I]);
     Cp := B0;
     L := 1;
+    { surrogates are allowed here, as a Python string may hold them }
     if (B0 >= $C2) and (B0 <= $DF) and (I + 1 <= Length(S)) and
       ((Byte(S[I + 1]) and $C0) = $80) then
     begin
@@ -367,6 +373,7 @@ var
   Bits: UInt64;
 begin
   Move(X, Bits, SizeOf(Bits));
+  { also true for infinity: all bits of the exponent are set }
   Result := ((Bits shr 52) and $7FF) = $7FF;
 end;
 
@@ -379,8 +386,10 @@ var
   ByteVal: Integer;
 begin
   ByteVal := 0;
+  { the position may lie behind the last byte }
   if (StartPos >= 0) and (StartPos <= High(B)) then
     ByteVal := B[StartPos];
+  { one byte is shown itself, more than one as a range }
   if EndPos - StartPos <= 1 then
     raise ECodecsUnicodeDecodeError.Create(Format(
       '''%s'' codec can''t decode byte 0x%s in position %d: %s',
@@ -405,6 +414,7 @@ end;
 
 function EncodeCharRepr(Cp: Integer): string;
 begin
+  { a lone surrogate has no valid UTF-8, so write the escape here }
   if (Cp >= $D800) and (Cp <= $DFFF) then
     Result := Chr(39) + '\u' + HexN(Cp, 4) + Chr(39)
   else
@@ -431,6 +441,7 @@ end;
 
 function BackslashEscapeCp(Cp: Integer): string;
 begin
+  { the shortest form that fits, as in Python }
   if Cp < 256 then
     Result := '\x' + HexN(Cp, 2)
   else if Cp < $10000 then
@@ -442,6 +453,7 @@ end;
 { ---- handler registry ---- }
 
 type
+  { one code point for each of the 256 bytes, or -1 }
   TInt256Array = array of Integer;
 
   TErrorEntry = record
@@ -460,6 +472,7 @@ var
   I: Integer;
 begin
   for I := 0 to High(GErrorHandlers) do
+    { a second one with the same name replaces the first }
     if GErrorHandlers[I].Name = Name then
     begin
       GErrorHandlers[I].Func := Func;
@@ -497,6 +510,7 @@ end;
 
 function CheckErrors(const Errors: string): string;
 begin
+  { an unknown name shows only when an error comes up, as in Python }
   Result := Errors;
 
 end;
@@ -513,6 +527,7 @@ var
   C: Char;
 begin
   Result := '';
+  { lower case, and one underscore for each run of separators }
   for I := 1 to Length(Name) do
   begin
     C := Name[I];
@@ -524,13 +539,16 @@ begin
       C := Chr(Ord(C) + 32);
     if C = '_' then
     begin
+      { no separator at the beginning }
       if Length(Result) = 0 then
         Continue;
+      { not two in a row }
       if Result[Length(Result)] = '_' then
         Continue;
     end;
     Result := Result + C;
   end;
+  { and none at the end }
   while (Length(Result) > 0) and
     (Result[Length(Result)] = '_') and
     (Length(Result) > 1) do
@@ -557,6 +575,7 @@ begin
   for I := 1 to Length(Name) do
   begin
     C := Name[I];
+    { here the separators vanish altogether }
     if (C = '-') or (C = '_') or (C = ' ') then
       Continue;
     if (C >= 'A') and (C <= 'Z') then
@@ -573,6 +592,7 @@ var
   Found: TCodec;
 begin
   Norm := NormalizeEncodingName(Name);
+  { first the codecs of this unit and those that were registered }
   for I := 0 to High(GCodecs) do
   begin
     if NormalizeEncodingName(GCodecs[I].Name) = Norm then
@@ -582,6 +602,7 @@ begin
       if NormalizeEncodingName(Aliases[J]) = Norm then
         Exit(GCodecs[I]);
   end;
+  { then the functions of the user }
   for I := 0 to High(GSearchFuncs) do
   begin
     Found := nil;
@@ -612,12 +633,14 @@ end;
 
 function TCodec.Aliases: TStringArray;
 begin
+  { most codecs have one name only }
   Result := nil;
 end;
 
 function TTextCodec.MakeIncrementalDecoder(
   const Errors: string): TObject;
 begin
+  { nil: the codec keeps nothing from one call to the next }
   Result := nil;
 end;
 
@@ -629,6 +652,7 @@ end;
 
 function TIncrementalDecoder.GetState: TByteArray;
 begin
+  { a codec without a buffer has an empty state }
   Result := nil;
 end;
 
@@ -647,6 +671,7 @@ end;
 
 function TIncrementalDecoder.GetStateFlags: Int64;
 begin
+  { as in Python, 0 is the state right after the start }
   Result := 0;
 end;
 
@@ -692,11 +717,13 @@ begin
   Result := encUnknown;
   ByteLength := 0;
   E := Encoding;
+  { only names of the UTF family count; the case does not matter }
   if (LowerCase(Ch(1)) = 'u') and (LowerCase(Ch(2)) = 't') and
       (LowerCase(Ch(3)) = 'f') then
   begin
     P := 4;
     if (Ch(P) = '-') or (Ch(P) = '_') then
+      { a separator is allowed but not needed }
       Inc(P);
     if (Ch(P) = '8') and (Ch(P + 1) = #0) then
     begin
@@ -708,6 +735,7 @@ begin
       Inc(P, 2);
       ByteLength := 2;
       if Ch(P) = #0 then
+        { UTF-16 without a suffix }
         Exit(encUtf16Le);  { native order: little-endian targets }
       if (Ch(P) = '-') or (Ch(P) = '_') then
         Inc(P);
@@ -738,6 +766,7 @@ begin
   end
   else if E = 'CP_UTF8' then
   begin
+    { a surrogate takes three bytes in UTF-8 }
     ByteLength := 3;
     Exit(encUtf8);
   end;
@@ -770,6 +799,7 @@ begin
   RepText := '';
   RepBytes := nil;
   IsBytes := False;
+  { go on behind the run, unless a handler says otherwise }
   Result := CollEnd;
   if Errors = 'strict' then
     RaiseEncodeRun(EncName, Cps, CollStart, CollEnd, Reason)
@@ -798,21 +828,25 @@ begin
     IsBytes := True;
     for I := CollStart to CollEnd - 1 do
     begin
+      { only the 128 stand-ins for bytes can be turned back }
       if (Cps[I] < $DC80) or (Cps[I] > $DCFF) then
         RaiseEncodeRun(EncName, Cps, CollStart, CollEnd, Reason);
       SetLength(RepBytes, Length(RepBytes) + 1);
+      { U+DC80 stands for the byte 80 and so on }
       RepBytes[High(RepBytes)] := Byte(Cps[I] - $DC00);
     end;
   end
   else if Errors = 'surrogatepass' then
   begin
     Code := StandardEncoding(EncName, ByteLength);
+    { only the UTF encodings can hold a surrogate }
     if Code = encUnknown then
       RaiseEncodeRun(EncName, Cps, CollStart, CollEnd, Reason);
     IsBytes := True;
     for I := CollStart to CollEnd - 1 do
     begin
       Ch := Cps[I];
+      { everything else is still an error }
       if (Ch < $D800) or (Ch > $DFFF) then
         RaiseEncodeRun(EncName, Cps, CollStart, CollEnd, Reason);
       case Code of
@@ -828,6 +862,7 @@ begin
       end;
     end;
   end
+  { a handler of the user }
   else if LookupErrorHandler(Errors, Func) then
   begin
     Info.Encoding := EncName;
@@ -838,6 +873,7 @@ begin
     Info.Reason := Reason;
     Info.IsDecode := False;
     Res := Func(Info);
+    { bytes go into the result as they are, a text is encoded first }
     if Length(Res.ReplacementBytes) > 0 then
     begin
       IsBytes := True;
@@ -868,6 +904,7 @@ var
   RepCps: TIntArray;
   I, B: Integer;
 begin
+  { a shortcut for the usual case }
   if (Errors = 'surrogateescape') and (Mode <> 2) then
   begin
     while (CollStart < CollEnd) and (Cps[CollStart] >= $DC80) and
@@ -887,15 +924,18 @@ begin
     AppendBytesAll(OutB, RepBytes);
     Exit;
   end;
+  { the text has to fit the encoding as well }
   RepCps := CodepointsOf(RepText);
   for I := 0 to High(RepCps) do
   begin
     case Mode of
+      { ASCII, and what the UTF-8 encoder accepts from a handler }
       0, 3: if RepCps[I] >= 128 then B := -1 else B := RepCps[I];
       1: if RepCps[I] >= 256 then B := -1 else B := RepCps[I];
     else
       B := Map.EncodeOne(RepCps[I]);
     end;
+    { the replacement cannot be encoded either }
     if B < 0 then
       RaiseEncodeRun(EncName, Cps, CollStart, CollEnd, Reason);
     SetLength(OutB, Length(OutB) + 1);
@@ -916,6 +956,7 @@ var
   I, Code, ByteLength, Consumed: Integer;
   Ch: Int64;
 begin
+  { go on behind the bad bytes, unless told otherwise }
   Result := ErrEnd;
   Info.Encoding := EncName;
   Info.InputBytes := B;
@@ -943,8 +984,10 @@ begin
       with the original error }
     Code := StandardEncoding(EncName, ByteLength);
     Ch := 0;
+    { there must be enough bytes left for one character }
     if (Code <> encUnknown) and (Length(B) - ErrPos >= ByteLength) then
       case Code of
+        { the three byte form of a surrogate }
         encUtf8:
           if ((B[ErrPos] and $F0) = $E0) and
               ((B[ErrPos + 1] and $C0) = $80) and
@@ -958,6 +1001,7 @@ begin
         encUtf32Be: Ch := Int64(B[ErrPos]) shl 24 or
           (B[ErrPos + 1] shl 16) or (B[ErrPos + 2] shl 8) or B[ErrPos + 3];
       end;
+    { no surrogate after all, so it is the original error }
     if (Code = encUnknown) or (Ch < $D800) or (Ch > $DFFF) then
       RaiseDecodeError(EncName, B, ErrPos, ErrEnd, Reason);
     OutText := OutText + Utf8OfCp(Integer(Ch));
@@ -994,6 +1038,7 @@ begin
   begin
     Res := Func(Info);
     OutText := OutText + Res.ReplacementText;
+    { a handler that does not move would make an endless loop }
     if Res.NewPosition <= ErrPos then
       raise ECodecsError.Create(
         'error handler returned invalid position');
@@ -1011,18 +1056,21 @@ begin
   for I := 1 to Length(Txt) do
   begin
     case RepMode of
+      { UTF-16 with the low byte first }
       1:
       begin
         SetLength(OutBytes, Length(OutBytes) + 2);
         OutBytes[High(OutBytes) - 1] := Byte(Txt[I]);
         OutBytes[High(OutBytes)] := 0;
       end;
+      { UTF-16 with the high byte first }
       2:
       begin
         SetLength(OutBytes, Length(OutBytes) + 2);
         OutBytes[High(OutBytes) - 1] := 0;
         OutBytes[High(OutBytes)] := Byte(Txt[I]);
       end;
+      { UTF-32 with the low byte first }
       3:
       begin
         SetLength(OutBytes, Length(OutBytes) + 4);
@@ -1031,6 +1079,7 @@ begin
         OutBytes[Length(OutBytes) - 2] := 0;
         OutBytes[Length(OutBytes) - 1] := 0;
       end;
+      { UTF-32 with the high byte first }
       4:
       begin
         SetLength(OutBytes, Length(OutBytes) + 4);
@@ -1040,6 +1089,7 @@ begin
         OutBytes[Length(OutBytes) - 1] := Byte(Txt[I]);
       end;
     else
+      { one byte for each character }
       SetLength(OutBytes, Length(OutBytes) + 1);
       OutBytes[High(OutBytes)] := Byte(Txt[I]);
     end;
@@ -1076,6 +1126,7 @@ begin
   if Errors = 'ignore' then
     Exit;
   if Errors = 'replace' then
+  { bytes cannot show U+FFFD, so a question mark stands for it }
   begin
     AppendRepText(OutBytes, '?', RepMode);
     Exit;
@@ -1109,6 +1160,7 @@ begin
   end;
   if Errors = 'surrogatepass' then
   begin
+    { the surrogate in its three byte form }
     AppendUtf8(OutBytes, Cp);
     Exit;
   end;
@@ -1149,19 +1201,23 @@ begin
   ErrEnd := I + 1;
   ErrReason := '';
   B0 := B[I];
+  { ASCII }
   if B0 < $80 then
   begin
     Cp := B0;
     Exit;
   end;
+  { C0 and C1 would be longer forms of ASCII, so they are not valid }
   if (B0 >= $C2) and (B0 <= $DF) then
   begin
     if I + 1 > High(B) then
     begin
       ErrReason := 'unexpected end of data';
+      { -2: the bytes so far are good, but some are missing }
       Exit(-2);
     end;
     B1 := B[I + 1];
+    { a byte inside a sequence begins with the bits 10 }
     if (B1 and $C0) <> $80 then
     begin
       ErrReason := 'invalid continuation byte';
@@ -1183,11 +1239,13 @@ begin
       ErrReason := 'invalid continuation byte';
       Exit(-3);
     end;
+    { a longer form of something that fits into two bytes }
     if (B0 = $E0) and (B1 < $A0) then
     begin
       ErrReason := 'invalid continuation byte';
       Exit(-3);
     end;
+    { a surrogate }
     if (B0 = $ED) and (B1 >= $A0) then
     begin
       ErrReason := 'invalid continuation byte';
@@ -1202,6 +1260,7 @@ begin
     if (B2 and $C0) <> $80 then
     begin
       ErrReason := 'invalid continuation byte';
+      { the first two bytes belong together, so both are reported }
       ErrEnd := I + 2;
       Exit(-3);
     end;
@@ -1222,11 +1281,13 @@ begin
       ErrReason := 'invalid continuation byte';
       Exit(-3);
     end;
+    { a longer form of something that fits into three bytes }
     if (B0 = $F0) and (B1 < $90) then
     begin
       ErrReason := 'invalid continuation byte';
       Exit(-3);
     end;
+    { above U+10FFFF }
     if (B0 = $F4) and (B1 > $8F) then
     begin
       ErrReason := 'invalid continuation byte';
@@ -1260,6 +1321,7 @@ begin
       ((B2 and $3F) shl 6) or (B3 and $3F);
     Exit(4);
   end;
+  { 80 to C1 and F5 to FF }
   ErrReason := 'invalid start byte';
   Exit(-3);
 end;
@@ -1274,11 +1336,13 @@ begin
   while I < Len do
   begin
     C := P[I];
+    { most texts are ASCII, so this comes first }
     if C < $80 then
     begin
       Inc(I);
       Continue;
     end;
+    { the usual limits of the second byte; some first bytes narrow them }
     Lo := $80;
     Hi := $BF;
     case C of
@@ -1290,10 +1354,13 @@ begin
       $F1..$F3: Need := 3;
       $F4: begin Need := 3; Hi := $8F; end;
     else
+      { not a first byte }
       Exit(I);
     end;
+    { cut off or wrong }
     if (I + Need >= Len) or (P[I + 1] < Lo) or (P[I + 1] > Hi) then
       Exit(I);
+    { the other bytes have no special limits }
     for K := 2 to Need do
       if (P[I + K] and $C0) <> $80 then
         Exit(I);
@@ -1317,6 +1384,7 @@ begin
   I := 0;
   while I <= High(B) do
   begin
+    { copy as much as possible in one go }
     Run := Utf8ValidRun(@B[I], Length(B) - I);
     if Run > 0 then
     begin
@@ -1329,11 +1397,13 @@ begin
     R := DecodeUtf8At(B, I, Cp, ErrPos, ErrEnd, Reason);
     if R = -2 then
     begin
+      { wait for the rest of the character }
       if not Final then
       begin
         Consumed := I;
         Exit;
       end;
+      { at the end of the data it is an error }
       NewPos := ApplyDecodeError(EncName, B, Errors, I,
         Length(B), 'unexpected end of data', Result);
       I := NewPos;
@@ -1350,6 +1420,7 @@ begin
       end;
       NewPos := ApplyDecodeError(EncName, B, Errors,
         ErrPos, ErrEnd, Reason, Result);
+      { always move on }
       if NewPos <= I then
         NewPos := I + 1;
       I := NewPos;
@@ -1370,6 +1441,7 @@ begin
   Result := nil;
   if S = '' then
     Exit;
+  { well formed already, so the bytes are the same }
   if Utf8ValidRun(PByte(@S[1]), Length(S)) = Length(S) then
   begin
     SetLength(Result, Length(S));
@@ -1387,6 +1459,7 @@ begin
     end
     else
     begin
+      { all surrogates in a row are one error }
       J := I + 1;
       while (J <= High(Cps)) and (Cps[J] >= $D800) and (Cps[J] <= $DFFF) do
         Inc(J);
@@ -1495,6 +1568,7 @@ begin
     end
     else
     begin
+      { all bad characters in a row are one error }
       J := I + 1;
       while (J <= High(Cps)) and not (Cps[J] < 128) do
         Inc(J);
@@ -1515,6 +1589,7 @@ begin
   I := 0;
   while I <= High(B) do
   begin
+    { anything else is an error }
     if B[I] < 128 then
     begin
       OutText := OutText + Chr(B[I]);
@@ -1537,6 +1612,7 @@ begin
   Result := 'latin-1';
 end;
 
+{ each byte is the code point of the same number }
 function TLatin1Codec.Aliases: TStringArray;
 begin
   Result := nil;
@@ -1593,6 +1669,7 @@ var
 begin
   CheckErrors(Errors);
   Result := '';
+  { each byte is a character, so nothing can go wrong }
   for I := 0 to High(B) do
     Result := Result + Utf8OfCp(B[I]);
 end;
@@ -1606,10 +1683,12 @@ begin
   inherited Create;
   FName := AName;
   FAliases := System.Copy(AAliases);
+  { a byte without an entry has no meaning }
   for I := 0 to 255 do
     FDecodeMap[I] := -1;
   for I := 0 to High(ADecodeTable) do
     FDecodeMap[I] := ADecodeTable[I];
+  { the other direction: the characters and their bytes }
   FEncodeFor := nil;
   FEncodeRev := nil;
   for I := 0 to 255 do
@@ -1617,11 +1696,13 @@ begin
     Cp := FDecodeMap[I];
     if (Cp >= 0) and (Cp < 65536) then
     begin
+      { a character may stand in the table twice }
       J := 0;
       while (J <= High(FEncodeFor)) and
         (FEncodeFor[J] <> Cp) do
         Inc(J);
       if J <= High(FEncodeFor) then
+        { the later byte wins, as in Python }
         FEncodeRev[J] := I
       else
       begin
@@ -1648,6 +1729,7 @@ function TCharmapCodec.EncodeOne(Cp: Integer): Integer;
 var
   J: Integer;
 begin
+  { at most 256 entries, so a simple search does }
   for J := 0 to High(FEncodeFor) do
     if FEncodeFor[J] = Cp then
       Exit(FEncodeRev[J]);
@@ -1723,6 +1805,7 @@ function TUndefinedCodec.EncodeText(const S: string;
 begin
   Result := nil;
   CheckErrors(Errors);
+  { this codec exists to find places where a codec is missing }
   raise ECodecsUnicodeError.Create('undefined encoding');
 end;
 
@@ -1785,6 +1868,7 @@ end;
 
 function TUtf16Codec.Name: string;
 begin
+  { with a mark at the start the name tells no byte order }
   if FBom then
     Result := 'utf-16'
   else if FLe then
@@ -1823,6 +1907,7 @@ procedure AppendU16(var B: TByteArray; U: Integer;
   Le: Boolean);
 begin
   SetLength(B, Length(B) + 2);
+  { the low byte first }
   if Le then
   begin
     B[High(B) - 1] := Byte(U);
@@ -1926,25 +2011,30 @@ begin
   Result := '';
   Q := 0;
   E := Length(B);
+  { look for the mark only when the byte order is not known yet }
   if (ByteOrder = 0) and (E >= 2) then
   begin
+    { read as if the low byte came first }
     U := (B[1] shl 8) or B[0];
     if U = $FEFF then
     begin
       Q := 2;
       ByteOrder := -1;
     end
+    { the same mark with its bytes swapped }
     else if U = $FFFE then
     begin
       Q := 2;
       ByteOrder := 1;
     end;
   end;
+  { nothing but the mark, or nothing at all }
   if Q = E then
   begin
     Consumed := E;
     Exit;
   end;
+  { without a mark take the order of the machine }
   Le := ByteOrder <= 0;
   if Le then
     EncName := 'utf-16-le'
@@ -1952,21 +2042,25 @@ begin
     EncName := 'utf-16-be';
   while True do
   begin
+    { 0: no more data, 1: half a pair at the end, 2 and 3: wrong pairs }
     Code := 0;
     while Q < E - 1 do
     begin
       U := ReadU16(B, Q, Le);
       Inc(Q, 2);
+      { a character of its own }
       if (U < $D800) or (U > $DFFF) then
       begin
         Result := Result + Utf8OfCp(U);
         Continue;
       end;
+      { the second half of a pair without the first }
       if U >= $DC00 then
       begin
         Code := 2;
         Break;
       end;
+      { the first half is the last thing there is }
       if Q >= E - 1 then
       begin
         Code := 1;
@@ -1974,17 +2068,20 @@ begin
       end;
       U2 := ReadU16(B, Q, Le);
       Inc(Q, 2);
+      { the first half is followed by something else }
       if (U2 < $DC00) or (U2 > $DFFF) then
       begin
         Code := 3;
         Break;
       end;
+      { each half carries ten bits }
       Result := Result + Utf8OfCp($10000 + ((U - $D800) shl 10) +
         (U2 - $DC00));
     end;
     case Code of
       0:
       begin
+        { one byte is left over }
         if (Q = E) or not Final then
           Break;
         Msg := 'truncated data';
@@ -1993,6 +2090,7 @@ begin
       end;
       1:
       begin
+        { go back in front of the first half }
         Dec(Q, 2);
         if not Final then
           Break;
@@ -2008,6 +2106,7 @@ begin
       end;
     else
       Msg := 'illegal UTF-16 surrogate';
+      { only the first half is wrong; the other unit is read again }
       StartPos := Q - 4;
       EndPos := StartPos + 2;
     end;
@@ -2031,6 +2130,7 @@ begin
   E := Length(B);
   if (ByteOrder = 0) and (E >= 4) then
   begin
+    { read with the low byte first }
     U := ReadU32(B, 0, True);
     if U = $0000FEFF then
     begin
@@ -2059,10 +2159,12 @@ begin
     while E - Q >= 4 do
     begin
       U := ReadU32(B, Q, Le);
+      { stop at a surrogate or at something too large }
       if ((U >= $D800) and (U <= $DFFF)) or (U >= $110000) then
         Break;
       Result := Result + Utf8OfCp(Integer(U));
       Inc(Q, 4);
+      { so that the end of the data does not look like an error }
       U := 0;
     end;
     if (U >= $D800) and (U <= $DFFF) then
@@ -2071,6 +2173,7 @@ begin
       Msg := 'code point not in range(0x110000)'
     else
     begin
+      { one to three bytes are left over }
       if (Q = E) or not Final then
         Break;
       Q := ApplyDecodeError(EncName, B, Errors, Q, E, 'truncated data',
@@ -2096,10 +2199,12 @@ var
 
   procedure Put(Cp: Integer);
   begin
+    { one unit is enough }
     if Width = 4 then
       AppendU32(Result, UInt32(Cp), Le)
     else if Cp > $FFFF then
     begin
+      { a pair, each half with ten bits }
       U := Cp - $10000;
       AppendU16(Result, $D800 or (U shr 10), Le);
       AppendU16(Result, $DC00 or (U and $3FF), Le);
@@ -2110,6 +2215,7 @@ var
 
 begin
   Result := nil;
+  { 0 means the order of the machine }
   Le := ByteOrder <= 0;
   if Width = 4 then
     EncName := 'utf-32'
@@ -2119,6 +2225,7 @@ begin
     EncName := EncName + '-le'
   else if ByteOrder = 1 then
     EncName := EncName + '-be';
+  { the mark at the start }
   if ByteOrder = 0 then
     Put($FEFF);
   Cps := CodepointsOf(S);
@@ -2135,6 +2242,7 @@ begin
       S, Cps, Pos, Pos + 1, RepText, RepBytes, IsBytes);
     if IsBytes then
     begin
+      { the bytes of the handler must be whole units }
       if Length(RepBytes) mod Width <> 0 then
         RaiseEncodeRun(EncName, Cps, Pos, Pos + 1,
           'surrogates not allowed');
@@ -2144,6 +2252,7 @@ begin
     begin
       RepCps := CodepointsOf(RepText);
       for I := 0 to High(RepCps) do
+        { a replacement text may hold ASCII only }
         if RepCps[I] >= 128 then
           RaiseEncodeRun(EncName, Cps, Pos, Pos + 1,
             'surrogates not allowed');
@@ -2227,6 +2336,7 @@ var
   I: Integer;
 begin
   CheckErrors(Errors);
+  { the mark is skipped, but it need not be there }
   if (Length(B) >= 3) and (B[0] = $EF) and (B[1] = $BB) and
     (B[2] = $BF) then
   begin
@@ -2251,6 +2361,7 @@ begin
   Body := EncodeUtf8All(S, 'utf-8',
     CheckErrors(Errors));
   Result := nil;
+  { the mark always comes first }
   SetLength(Result, 3);
   Result[0] := $EF;
   Result[1] := $BB;
@@ -2342,6 +2453,7 @@ end;
 
 function JoinPending(const A, B: TByteArray): TByteArray;
 begin
+  { nothing was kept, so no copy is needed }
   if Length(A) = 0 then
     Exit(B);
   Result := System.Copy(A);
@@ -2352,6 +2464,7 @@ end;
 
 function TailFrom(const B: TByteArray; Consumed: Integer): TByteArray;
 begin
+  { what the decoder did not use is kept for the next call }
   if Consumed < Length(B) then
     Result := System.Copy(B, Consumed, Length(B) - Consumed)
   else
@@ -2366,6 +2479,7 @@ var
   Consumed: Integer;
   Data: TByteArray;
 begin
+  { what was left the last time goes in front }
   Data := JoinPending(FPending, B);
   Result := DecodeUtf8All(Data, 'utf-8', FErrors, Final, Consumed);
   FPending := TailFrom(Data, Consumed);
@@ -2392,6 +2506,7 @@ begin
   inherited Create;
   FWidth := AWidth;
   FByteOrder := AByteOrder;
+  { 0 asks for a mark at the start }
   FDetectInit := AByteOrder = 0;
   FDetect := FDetectInit;
   FErrors := AErrors;
@@ -2405,6 +2520,7 @@ var
   ByteOrder, Consumed: Integer;
 begin
   Data := JoinPending(FPending, B);
+  { 0 lets the decoder look for the mark }
   if FDetect then
     ByteOrder := 0
   else
@@ -2417,11 +2533,13 @@ begin
       Final, Consumed);
   if FDetect then
   begin
+    { the mark was found, so the order is fixed from now on }
     if ByteOrder <> 0 then
     begin
       FByteOrder := ByteOrder;
       FDetect := False;
     end
+    { there was enough data, but no mark }
     else if Consumed >= FWidth then
     begin
       if FWidth = 2 then
@@ -2454,6 +2572,7 @@ end;
 { 0: native byte order, 1: swapped, 2: not determined yet }
 function TUtfWideIncDecoder.GetStateFlags: Int64;
 begin
+  { with a fixed order there is nothing to remember }
   if not FDetectInit then
     Result := 0
   else if FDetect then
@@ -2470,6 +2589,7 @@ begin
     Exit;
   FDetect := (Flags <> 0) and (Flags <> 1);
   if FDetect then
+    { not determined yet }
     Exit;
   FByteOrder := {$IFDEF ENDIAN_BIG}1{$ELSE}-1{$ENDIF};
   if Flags = 1 then
@@ -2496,6 +2616,7 @@ begin
   Consumed := 0;
   if FFirst then
   begin
+    { the mark may still be incomplete }
     if Length(Data) < 3 then
     begin
       IsPrefix := True;
@@ -2517,6 +2638,7 @@ begin
       begin
         Result := DecodeUtf8All(TailFrom(Data, 3), 'utf-8',
           CheckErrors(FErrors), Final, Consumed);
+        { count the mark as well }
         FPending := TailFrom(Data, Consumed + 3);
         Exit;
       end;
@@ -2565,6 +2687,7 @@ end;
 function TBomIncEncoder.Encode(const S: string;
   Final: Boolean): TByteArray;
 begin
+  { 1 stands for UTF-8 with a mark }
   if FWidth = 1 then
   begin
     Result := EncodeUtf8All(S, 'utf-8', CheckErrors(FErrors));
@@ -2572,6 +2695,7 @@ begin
       Result := JoinPending(BomUtf8, Result);
   end
   else if FFirst then
+    { 0 writes the mark, -1 does not }
     Result := EncodeUtf16or32(S, CheckErrors(FErrors), 0, FWidth)
   else
     Result := EncodeUtf16or32(S, CheckErrors(FErrors), -1, FWidth);
@@ -2586,6 +2710,7 @@ end;
 function TBomIncEncoder.GetStateFlags: Int64;
 begin
   if not FFirst then
+    { the numbers that the encoders in Python give }
     Result := 0
   else if FWidth = 1 then
     Result := 1
@@ -2614,6 +2739,7 @@ begin
   U := UpperCase(Name);
   for I := 0 to High(RE_UNICODE_NAMES) do
   begin
+    { each entry is NAME=number }
     EqPos := Pos('=', RE_UNICODE_NAMES[I]);
     if (EqPos - 1 = Length(U)) and
         (Copy(RE_UNICODE_NAMES[I], 1, EqPos - 1) = U) then
@@ -2653,11 +2779,13 @@ begin
   begin
     C := Data[S];
     Inc(S);
+    { anything but a backslash stands for itself, read as Latin-1 }
     if C <> 92 then
     begin
       Result := Result + Utf8OfCp(C);
       Continue;
     end;
+    { errors are reported from the backslash on }
     StartPos := S - 1;
     Incomplete := False;
     if S >= E then
@@ -2670,6 +2798,7 @@ begin
       C := Data[S];
       Inc(S);
       case C of
+        { a backslash at the end of a line joins the lines }
         10: Continue;
         92, 39, 34: begin Result := Result + Chr(C); Continue; end;
         98: begin Result := Result + #8; Continue; end;
@@ -2679,6 +2808,7 @@ begin
         114: begin Result := Result + #13; Continue; end;
         118: begin Result := Result + #11; Continue; end;
         97: begin Result := Result + #7; Continue; end;
+        { up to three octal digits }
         48..55:
         begin
           Ch := C - 48;
@@ -2713,6 +2843,7 @@ begin
             Msg := 'truncated \UXXXXXXXX escape';
           end;
           Ch := 0;
+          { the number of hexadecimal digits is fixed }
           while Count > 0 do
           begin
             if S >= E then
@@ -2721,12 +2852,14 @@ begin
               Break;
             end;
             D := HexDigitValue(Data[S]);
+            { not a digit: the escape is cut short }
             if D < 0 then
               Break;
             Ch := (Ch shl 4) + D;
             Inc(S);
             Dec(Count);
           end;
+          { all digits are there, but the number is too large }
           if (Count = 0) and (Ch > $10FFFF) then
             Msg := 'illegal Unicode character'
           else if Count = 0 then
@@ -2744,10 +2877,12 @@ begin
           begin
             Inc(S);
             NameStart := S;
+            { up to the closing brace }
             while (S < E) and (Data[S] <> Ord('}')) do
               Inc(S);
             if S >= E then
               Incomplete := True
+            { an empty name is malformed }
             else if S > NameStart then
             begin
               SetLength(Name, S - NameStart);
@@ -2764,10 +2899,12 @@ begin
           end;
         end;
       else
+        { an unknown escape stays as it is, with the backslash }
         Result := Result + '\' + Utf8OfCp(C);
         Continue;
       end;
     end;
+    { the rest may come with the next call }
     if Incomplete and not Final then
     begin
       Consumed := StartPos;
@@ -2803,12 +2940,14 @@ begin
   begin
     C := Data[S];
     Inc(S);
+    { a backslash at the very end stands for itself }
     if (C <> 92) or ((S >= E) and Final) then
     begin
       Result := Result + Utf8OfCp(C);
       Continue;
     end;
     StartPos := S - 1;
+    { more data may follow }
     if S >= E then
     begin
       Consumed := StartPos;
@@ -2828,6 +2967,7 @@ begin
     end
     else
     begin
+      { only u and U are escapes here }
       Result := Result + '\' + Utf8OfCp(C);
       Continue;
     end;
@@ -2836,6 +2976,7 @@ begin
     begin
       if S >= E then
       begin
+        { the digits may come with the next call }
         if not Final then
         begin
           Consumed := StartPos;
@@ -2928,6 +3069,7 @@ end;
 
 function HexValByte(B: Byte): Integer;
 begin
+  { the caller has checked that it is a digit }
   if B <= 57 then
     Result := B - 48
   else if B <= 70 then
@@ -2980,6 +3122,7 @@ begin
   for I := 0 to High(Cps) do
   begin
     Cp := Cps[I];
+    { printable ASCII }
     if (Cp >= 32) and (Cp < 127) then
     begin
       if Cp = 92 then
@@ -3026,6 +3169,7 @@ begin
   for I := 0 to High(Cps) do
   begin
     Cp := Cps[I];
+    { these go out as single bytes, even control characters }
     if Cp < 256 then
       Esc := Chr(Cp)
     else
@@ -3049,6 +3193,7 @@ type
 
 function Rot13Char(C: Char): Char;
 begin
+  { thirteen letters further, going round at the end }
   if (C >= 'a') and (C <= 'z') then
     Result := Chr(Ord('a') + (Ord(C) - Ord('a') + 13) mod 26)
   else if (C >= 'A') and (C <= 'Z') then
@@ -3090,6 +3235,7 @@ function TRot13Codec.DecodeBytes(const B: TByteArray;
 begin
   Result := '';
   CheckErrors(Errors);
+  { this codec goes from text to text only, as in Python }
   raise ECodecsTypeError.Create(
     'descriptor ''translate'' for ''str'' objects doesn''t apply to a ''bytes'' object');
 end;
@@ -3125,6 +3271,7 @@ function B64Val(C: Char): Integer;
 var
   P: Integer;
 begin
+  { 0 to 63, or -1 when it is none of them }
   P := Pos(C, B64Chars);
   Result := P - 1;
 end;
@@ -3140,6 +3287,7 @@ end;
 { ENCODE_DIRECT with set O and whitespace direct, as the codec uses it }
 function Utf7EncodeDirect(C: Integer): Boolean;
 begin
+  { the zero character is encoded, although it is harmless }
   Result := (C < 128) and (C > 0) and (Utf7Category[C] <> 3);
 end;
 
@@ -3160,6 +3308,7 @@ var
 
   procedure PutBits(Unit16: Integer);
   begin
+    { collect 16 bits and hand them out six at a time }
     Inc(Bits, 16);
     Buf := (Buf shl 16) or QWord(Unit16);
     while Bits >= 6 do
@@ -3167,6 +3316,7 @@ var
       Put(Ord(B64Chars[((Buf shr (Bits - 6)) and $3F) + 1]));
       Dec(Bits, 6);
     end;
+    { keep only the bits that are not written yet }
     Buf := Buf and ((QWord(1) shl Bits) - 1);
   end;
 
@@ -3181,15 +3331,18 @@ begin
     Ch := Cps[I];
     if InShift then
     begin
+      { this one can be written as it is, so leave the section }
       if Utf7EncodeDirect(Ch) then
       begin
         if Bits > 0 then
         begin
+          { fill the last digit with zeros }
           Put(Ord(B64Chars[((Buf shl (6 - Bits)) and $3F) + 1]));
           Buf := 0;
           Bits := 0;
         end;
         InShift := False;
+        { the minus is needed only when the next one could be a digit }
         if Utf7IsBase64(Ch) or (Ch = Ord('-')) then
           Put(Ord('-'));
         Put(Ch);
@@ -3197,6 +3350,7 @@ begin
       end;
     end
     else if Ch = Ord('+') then
+    { a plus sign has an escape of its own }
     begin
       Put(Ord('+'));
       Put(Ord('-'));
@@ -3209,9 +3363,11 @@ begin
     end
     else
     begin
+      { begin a section of base 64 }
       Put(Ord('+'));
       InShift := True;
     end;
+    { a pair of surrogates }
     if Ch >= $10000 then
     begin
       PutBits($D800 or ((Ch - $10000) shr 10));
@@ -3219,6 +3375,7 @@ begin
     end;
     PutBits(Ch);
   end;
+  { the rest of the last section }
   if Bits > 0 then
     Put(Ord(B64Chars[((Buf shl (6 - Bits)) and $3F) + 1]));
   if InShift then
@@ -3259,6 +3416,7 @@ begin
           Buf := (Buf shl 6) or QWord(B64Val(Chr(Ch)));
           Inc(Bits, 6);
           Inc(S);
+          { enough bits for one unit }
           if Bits >= 16 then
           begin
             OutCh := Integer(Buf shr (Bits - 16));
@@ -3266,6 +3424,7 @@ begin
             Buf := Buf and ((QWord(1) shl Bits) - 1);
             if Surrogate <> 0 then
             begin
+              { the second half of a pair }
               if (OutCh >= $DC00) and (OutCh <= $DFFF) then
               begin
                 Result := Result + Utf8OfCp($10000 +
@@ -3273,9 +3432,11 @@ begin
                 Surrogate := 0;
                 Continue;
               end;
+              { the first half stands alone }
               Result := Result + Utf8OfCp(Surrogate);
               Surrogate := 0;
             end;
+            { keep the first half until the next unit is there }
             if (OutCh >= $D800) and (OutCh <= $DBFF) then
               Surrogate := OutCh
             else
@@ -3286,12 +3447,14 @@ begin
         begin
           { leaving a base-64 section }
           InShift := False;
+          { more than half a digit is left over }
           if (Bits >= 6) then
           begin
             Inc(S);
             Msg := 'partial character in shift sequence';
             IsErr := True;
           end
+          { the filling must be zero }
           else if (Bits > 0) and (Buf <> 0) then
           begin
             Inc(S);
@@ -3300,9 +3463,11 @@ begin
           end
           else
           begin
+            { a first half at the end of the section }
             if (Surrogate <> 0) and (Ch <= 127) and (Ch <> Ord('+')) then
               Result := Result + Utf8OfCp(Surrogate);
             Surrogate := 0;
+            { the minus only closes the section }
             if Ch = Ord('-') then
               Inc(S);
           end;
@@ -3317,6 +3482,7 @@ begin
           Inc(S);
           Result := Result + '+';
         end
+        { a plus must be followed by a digit or a minus }
         else if (S < E) and not Utf7IsBase64(Data[S]) then
         begin
           Inc(S);
@@ -3327,6 +3493,7 @@ begin
         begin
           InShift := True;
           Surrogate := 0;
+          { so that the output can go back to this place }
           ShiftOutStart := Length(Result);
           Bits := 0;
           Buf := 0;
@@ -3348,6 +3515,7 @@ begin
         S := ApplyDecodeError('utf7', Data, Errors, StartPos, S, Msg,
           Result);
     end;
+    { the data ends inside a section }
     if InShift and Final then
     begin
       InShift := False;
@@ -3355,6 +3523,7 @@ begin
       begin
         S := ApplyDecodeError('utf7', Data, Errors, StartPos, E,
           'unterminated shift sequence', Result);
+        { the handler may have gone back }
         if S < E then
           Continue;
       end;
@@ -3365,6 +3534,7 @@ begin
   begin
     if InShift then
     begin
+      { the whole section is read again with the next data }
       Consumed := StartPos;
       SetLength(Result, ShiftOutStart);
     end
@@ -3490,6 +3660,7 @@ begin
   I := 0;
   while I < Length(B) do
   begin
+    { bytes that are left }
     N := Length(B) - I;
     if N >= 3 then
       V := (B[I] shl 16) or (B[I + 1] shl 8) or B[I + 2]
@@ -3502,6 +3673,7 @@ begin
       Byte(B64Chars[((V shr 18) and 63) + 1]);
     Result[Length(Result) - 3] :=
       Byte(B64Chars[((V shr 12) and 63) + 1]);
+    { a missing byte gives an equals sign instead }
     if N >= 2 then
       Result[Length(Result) - 2] :=
         Byte(B64Chars[((V shr 6) and 63) + 1])
@@ -3514,6 +3686,7 @@ begin
       Result[Length(Result) - 1] := Ord('=');
     Inc(I, 3);
     Inc(Col, 4);
+    { a line end after each 76 characters }
     if (Col >= 76) and (I < Length(B)) then
     begin
       SetLength(Result, Length(Result) + 1);
@@ -3521,6 +3694,7 @@ begin
       Col := 0;
     end;
   end;
+  { and one at the end }
   if Length(B) > 0 then
   begin
     SetLength(Result, Length(Result) + 1);
@@ -3555,18 +3729,22 @@ begin
   begin
     if B[I] = Ord('=') then
     begin
+      { an equals sign counts only after two digits }
       if QuadPos >= 2 then
       begin
         Inc(Pads);
+        { the group is full, so the data ends here }
         if QuadPos + Pads >= 4 then
           Exit;
       end;
       Continue;
     end;
     V := B64Val(Chr(B[I]));
+    { everything that is no digit is skipped }
     if V < 0 then
       Continue;
     Pads := 0;
+    { four digits make three bytes }
     case QuadPos of
       0:
       begin
@@ -3577,6 +3755,7 @@ begin
       begin
         QuadPos := 2;
         Put((LeftChar shl 2) or (V shr 4));
+        { the bits that belong to the next byte }
         LeftChar := V and $0F;
       end;
       2:
@@ -3591,6 +3770,7 @@ begin
       LeftChar := 0;
     end;
   end;
+  { one single digit cannot make a byte }
   if QuadPos = 1 then
     raise ECodecsBinAsciiError.Create(Format(
       'Invalid base64-encoded string: number of data characters (%d) ' +
@@ -3655,6 +3835,7 @@ end;
 
 function ZlibDeflateAll(const Data: TByteArray): TByteArray;
 var
+  { the fields of the C library }
   Strm: z_stream;
   Ret: Integer;
   OutChunk: array[0..16383] of Byte;
@@ -3662,6 +3843,7 @@ var
 begin
   Result := nil;
   FillChar(Strm, SizeOf(Strm), 0);
+  { 15 is the usual window, with the header of zlib }
   Ret := deflateInit2_(Strm, Z_DEFAULT_COMPRESSION, Z_DEFLATED,
     15, 8, Z_DEFAULT_STRATEGY, zlibVersion, SizeOf(Strm));
   if Ret <> 0 then
@@ -3673,10 +3855,12 @@ begin
       Strm.next_in := @Data[0];
       Strm.avail_in := Length(Data);
     end;
+    { all input is there from the start, so ask for the end at once }
     repeat
       Strm.next_out := @OutChunk[0];
       Strm.avail_out := SizeOf(OutChunk);
       Ret := deflate(Strm, Z_FINISH);
+      { what the library has put into the buffer }
       Produced := SizeOf(OutChunk) - Strm.avail_out;
       if Produced > 0 then
       begin
@@ -3724,6 +3908,7 @@ begin
         Move(OutChunk[0], Result[Length(Result) - Produced],
           Produced);
       end;
+      { what comes after the end is ignored }
       if Ret = Z_STREAM_END then
         Break;
       if Ret <> Z_OK then
@@ -3731,6 +3916,7 @@ begin
         Msg := '';
         if Strm.msg <> nil then
           Msg := StrPas(PChar(Strm.msg))
+        { Z_BUF_ERROR: no more input, but the end was not reached }
         else if Ret = -5 then
           Msg := 'incomplete or truncated stream'
         else
@@ -3806,6 +3992,7 @@ var
 begin
   Result := nil;
   Len := Length(B);
+  { the first line end decides which kind is written }
   Crlf := False;
   for InP := 0 to Len - 1 do
     if B[InP] = 10 then
@@ -3818,13 +4005,17 @@ begin
   while InP < Len do
   begin
     Ch := B[InP];
+    { these have to be escaped }
     if (Ch > 126) or (Ch = Ord('=')) or
+        { a single full stop on a line would end a mail }
         ((Ch = Ord('.')) and (LineLen = 0) and
          ((InP + 1 = Len) or (B[InP + 1] = 10) or (B[InP + 1] = 13) or
           (B[InP + 1] = 0))) or
+        { a blank at the very end would get lost }
         (((Ch = 9) or (Ch = 32)) and (InP + 1 = Len)) or
         ((Ch < 33) and (Ch <> 13) and (Ch <> 10)) then
     begin
+      { the escape must not be split by a line end }
       if LineLen + 3 >= MaxLineSize then
         SoftBreak;
       Put(Ord('='));
@@ -3847,6 +4038,7 @@ begin
       if Crlf then
         Put(13);
       Put(10);
+      { both characters were read }
       if B[InP] = 13 then
         Inc(InP, 2)
       else
@@ -3854,6 +4046,7 @@ begin
     end
     else
     begin
+      { leave room for the equals sign of a soft line end }
       if (InP + 1 <> Len) and (B[InP + 1] <> 10) and
           (LineLen + 1 >= MaxLineSize) then
         SoftBreak;
@@ -3876,8 +4069,10 @@ begin
   while I <= High(B) do
   begin
     PhysEnd := I;
+    { one line after the other }
     while (PhysEnd <= High(B)) and (B[PhysEnd] <> 10) do
       Inc(PhysEnd);
+    { the last line has no line end }
     Partial := PhysEnd > High(B);
     N := PhysEnd;
     if not Partial then
@@ -3901,6 +4096,7 @@ begin
         Result[High(Result)] := Line[K];
         Inc(K);
       end
+      { at the end of the line it joins this line with the next one }
       else if (K + 1 = Length(Line)) then
       begin
         if Partial and (PhysEnd > High(B)) then
@@ -3918,6 +4114,7 @@ begin
         Result[High(Result)] := 61;
         Inc(K);
       end
+      { two equals signs give one }
       else if (K + 1 < Length(Line)) and
         (Line[K + 1] = 61) then
       begin
@@ -3935,6 +4132,7 @@ begin
           HexValByte(Line[K + 2]));
         Inc(K, 3);
       end
+      { no escape, so the sign stands for itself }
       else
       begin
         SetLength(Result, Length(Result) + 1);
@@ -3965,8 +4163,10 @@ var
   G, NGroups, Chars, B0, B1, B2, J: Integer;
   Full: string;
 begin
+  { three bytes give four characters }
   NGroups := (Count + 2) div 3;
   Chars := NGroups * 4;
+  { the line starts with its number of bytes }
   Full := Chr(Count + 32);
   for G := 0 to NGroups - 1 do
   begin
@@ -3980,6 +4180,7 @@ begin
       B1 := B[J + 1];
     if J + 2 <= High(B) then
       B2 := B[J + 2];
+    { six bits for each character, from the blank on }
     Full := Full + Chr((B0 shr 2) + 32);
     Full := Full + Chr((((B0 and 3) shl 4) or
       (B1 shr 4)) + 32);
@@ -4002,11 +4203,13 @@ begin
   while I < Length(B) do
   begin
     N := Length(B) - I;
+    { 45 bytes in each line at most }
     if N > 45 then
       N := 45;
     AppendTextBytes(Result, UuEncodeLine(B, I, N) + #10);
     Inc(I, N);
   end;
+  { a line with zero bytes, then the last one }
   AppendTextBytes(Result, ' ' + #10 + 'end' + #10);
 end;
 
@@ -4019,8 +4222,10 @@ var
   function CharVal(Idx: Integer): Integer;
   begin
     if Idx < Length(S) then
+      { the character ` stands for zero, as does the blank }
       Result := (Integer(S[Idx]) - 32) and 63
     else
+      { blanks at the end of a line are often lost }
       Result := 0;
   end;
 
@@ -4029,6 +4234,7 @@ begin
   S := System.Copy(Line);
   if (Length(S) > 0) and (S[High(S)] = 10) then
     SetLength(S, Length(S) - 1);
+  { an empty line counts as a blank, which stands for 45 zeros here }
   if Length(S) = 0 then
   begin
     SetLength(Result, 45);
@@ -4041,6 +4247,7 @@ begin
   N := S[0] - 32;
   Need := ((N + 2) div 3) * 4;
   Avail := Length(S) - 1;
+  { more characters than the number of bytes needs }
   if Avail > Need then
     raise ECodecsBinAsciiError.Create('Trailing garbage');
   for I := 0 to Avail - 1 do
@@ -4048,6 +4255,7 @@ begin
       raise ECodecsBinAsciiError.Create('Illegal char');
   Got := 0;
   I := 1;
+  { four characters give three bytes, the last ones perhaps fewer }
   while Got < N do
   begin
     V0 := CharVal(I);
@@ -4088,6 +4296,7 @@ begin
   Result := nil;
   Lines := nil;
   Start := 0;
+  { cut into lines and keep the line ends }
   for I := 0 to High(B) do
     if B[I] = 10 then
     begin
@@ -4096,6 +4305,7 @@ begin
       Move(B[Start], Lines[High(Lines)][0], I - Start + 1);
       Start := I + 1;
     end;
+  { the last line without a line end }
   if Start <= High(B) then
   begin
     SetLength(Lines, Length(Lines) + 1);
@@ -4104,6 +4314,7 @@ begin
   end;
   FoundBegin := False;
   I := 0;
+  { skip everything before the line that begins with "begin" }
   while I <= High(Lines) do
   begin
     Line := Lines[I];
@@ -4124,6 +4335,7 @@ begin
   while I <= High(Lines) do
   begin
     Line := Lines[I];
+    { the end was found }
     if (Length(Line) = 4) and (Line[0] = Ord('e')) and
       (Line[1] = Ord('n')) and (Line[2] = Ord('d')) and
       (Line[3] = 10) then
@@ -4135,6 +4347,8 @@ begin
     except
       on E: ECodecsBinAsciiError do
       begin
+        { some encoders write one character too many; use only what is needed
+          }
         if Length(Line) = 0 then
           raise;
         Nbytes := (((Integer(Line[0]) - 32) and 63) * 4 +
@@ -4151,6 +4365,7 @@ begin
     end;
     Inc(I);
   end;
+  { the line "end" is missing }
   raise ECodecsValueError.Create('Truncated input data');
 end;
 
@@ -4235,6 +4450,7 @@ var
   I: Integer;
   Found: Boolean;
 begin
+  { look for the library only once }
   if BzLibTried then
     Exit;
   BzLibTried := True;
@@ -4268,6 +4484,7 @@ begin
     GetProcAddress(BzLibHandle, 'BZ2_bzDecompress'));
   BzDecompressEndFn := TBzEndFunc(
     GetProcAddress(BzLibHandle, 'BZ2_bzDecompressEnd'));
+  { the two for the end are not checked, as they come with the others }
   if (@BzCompressInitFn = nil) or
     (@BzCompressFn = nil) or
     (@BzDecompressInitFn = nil) or
@@ -4276,6 +4493,7 @@ begin
       'libbz2 shared library is missing required symbols');
 end;
 
+{ the record of the library is filled in by hand, for 64 bit systems }
 procedure BzPutPtr(Buf: Pointer; Off: Integer;
   P: Pointer);
 begin
@@ -4295,6 +4513,7 @@ end;
 
 procedure BzRaiseForRet(Ret: Integer);
 begin
+  { BZ_MEM_ERROR }
   if Ret = -3 then
     raise ECodecsOSError.Create('Not enough memory');
   raise ECodecsOSError.Create('Invalid data stream');
@@ -4310,20 +4529,25 @@ var
 begin
   LoadBz2Lib;
   Result := nil;
+  { larger than the record needs }
   FillChar(Buf, SizeOf(Buf), 0);
   Strm := @Buf[0];
+  { 9 is the best level, as in Python }
   Ret := BzCompressInitFn(Strm, 9, 0, 0);
   if Ret <> 0 then
     BzRaiseForRet(Ret);
   try
     if Length(B) > 0 then
     begin
+      { next_in and avail_in }
       BzPutPtr(Strm, 0, @B[0]);
       BzPutUInt(Strm, 8, Cardinal(Length(B)));
     end;
     repeat
+      { next_out and avail_out }
       BzPutPtr(Strm, 24, @Chunk[0]);
       BzPutUInt(Strm, 32, SizeOf(Chunk));
+      { BZ_FINISH: all input is there }
       Ret := BzCompressFn(Strm, 2);
       Produced := SizeOf(Chunk) - Integer(BzGetUInt(Strm, 32));
       if Produced > 0 then
@@ -4332,6 +4556,7 @@ begin
         Move(Chunk[0],
           Result[Length(Result) - Produced], Produced);
       end;
+      { BZ_STREAM_END }
       if Ret = 4 then
         Break;
       { 3 (BZ_FINISH_OK): more output is waiting for the next call }
@@ -4353,6 +4578,7 @@ var
   Finished: Boolean;
 begin
   Result := nil;
+  { no data gives no data }
   if Length(B) = 0 then
     Exit;
   LoadBz2Lib;
@@ -4376,6 +4602,7 @@ begin
         Move(Chunk[0],
           Result[Length(Result) - Produced], Produced);
       end;
+      { BZ_STREAM_END; what follows is ignored }
       if Ret = 4 then
       begin
         Finished := True;
@@ -4383,6 +4610,7 @@ begin
       end;
       if Ret <> 0 then
         BzRaiseForRet(Ret);
+      { the input is used up before the end }
       if BzGetUInt(Strm, 8) = 0 then
         Break;
     until False;
@@ -4454,9 +4682,11 @@ var
   B: TByteArray;
   I: Integer;
 begin
+  { these codecs know no other way to handle errors }
   if FErrors <> 'strict' then
     raise ECodecsAssertionError.Create('');
   B := StrBytesOf(S);
+  { bz2 needs all data at once }
   if FIsBz2 then
   begin
     for I := 0 to High(B) do
@@ -4543,6 +4773,7 @@ end;
 function TStatelessDecoder.Decode(const B: TByteArray;
   Final: Boolean): string;
 begin
+  { only to use the parameter }
   Final := Final;
   Result := FCodec.DecodeBytes(B, FErrors);
 end;
@@ -4595,6 +4826,7 @@ begin
     SetLength(FBuffer, Length(FBuffer) + 1);
     FBuffer[High(FBuffer)] := B[I];
   end;
+  { collect everything until the last call }
   if not Final then
     Exit('');
   if FErrors <> 'strict' then
@@ -4628,6 +4860,7 @@ var
   C: TCodec;
 begin
   C := LookupCodec(Encoding);
+  { a text can only go through a codec for texts }
   if C is TTextCodec then
     Exit(TTextCodec(C).EncodeText(S, Errors));
   raise ECodecsTypeError.Create(
@@ -4644,9 +4877,11 @@ begin
   if C is TTextCodec then
     Exit(TTextCodec(C).DecodeBytes(B, Errors));
   if C is TBytesCodec then
+  { an assert in Python }
   begin
     if Errors <> 'strict' then
       raise ECodecsAssertionError.Create('');
+    { the bytes come back in a string }
     Exit(BytesToText(TBytesCodec(C).DecodeBytes(B)));
   end;
   Result := '';
@@ -4667,6 +4902,7 @@ begin
   end;
   raise ECodecsTypeError.Create(Format(
     '%s_encode() argument 1 must be str, not bytes',
+    { the name of the C function in Python's message }
     [StringReplace(C.Name, '-', '_', [rfReplaceAll])]));
 end;
 
@@ -4684,6 +4920,7 @@ begin
       raise ECodecsAssertionError.Create('');
     Exit(TBytesCodec(C).DecodeBytes(B));
   end;
+  { the text comes back as UTF-8 }
   if C is TTextCodec then
   begin
     S := TTextCodec(C).DecodeBytes(B, Errors);
@@ -4701,6 +4938,7 @@ begin
   C := LookupCodec(Encoding);
   if C is TTextCodec then
   begin
+    { the codecs that may stop in the middle of a character }
     if C is TUtf8Codec then
       Exit(TUtf8IncDecoder.Create(Errors));
     if C.Name = 'utf-16' then
@@ -4723,9 +4961,11 @@ begin
       Exit(TEscapeIncDecoder.Create(False, Errors));
     if C is TRawUnicodeEscapeCodec then
       Exit(TEscapeIncDecoder.Create(True, Errors));
+    { a registered codec may bring its own }
     HookObj := TTextCodec(C).MakeIncrementalDecoder(Errors);
     if HookObj <> nil then
       Exit(TIncrementalDecoder(HookObj));
+    { all others can decode each piece alone }
     Exit(TStatelessDecoder.Create(TTextCodec(C), Errors));
   end;
   if C is TBytesCodec then
@@ -4742,6 +4982,7 @@ begin
   C := LookupCodec(Encoding);
   if C is TTextCodec then
   begin
+    { those that write a mark at the start }
     if C.Name = 'utf-16' then
       Exit(TBomIncEncoder.Create(2, Errors));
     if C.Name = 'utf-32' then
@@ -4811,12 +5052,15 @@ begin
   Result := nil;
   SetLength(Result, 256);
   for I := 0 to 255 do
+    { most bytes are the same as in Latin-1 }
     Result[I] := I;
+  { these five have no meaning }
   Result[$81] := -1;
   Result[$8D] := -1;
   Result[$8F] := -1;
   Result[$90] := -1;
   Result[$9D] := -1;
+  { the others were given to signs such as the euro }
   Result[$80] := $20AC;
   Result[$82] := $201A;
   Result[$83] := $0192;
@@ -4852,6 +5096,7 @@ var
 begin
   RegisterBuiltin(TUtf8Codec.Create);
   RegisterBuiltin(TUtf8SigCodec.Create);
+  { the first flag means low byte first, the second one a mark }
   RegisterBuiltin(TUtf16Codec.Create(True, True));
   RegisterBuiltin(TUtf16Codec.Create(True, False));
   RegisterBuiltin(TUtf16Codec.Create(False, False));
@@ -4863,6 +5108,7 @@ begin
   Aliases := nil;
   SetLength(Aliases, 3);
   Aliases[0] := 'windows-1252';
+  { not reached, as Latin-1 comes first and has the same name }
   Aliases[1] := 'cp819';
   Aliases[2] := 'ms1252';
   RegisterBuiltin(TCharmapCodec.Create('cp1252',
@@ -4884,6 +5130,7 @@ initialization
   RegisterBuiltins;
 
 finalization
+  { the unit owns the codecs, also those that were registered }
   while Length(GCodecs) > 0 do
   begin
     GCodecs[High(GCodecs)].Free;

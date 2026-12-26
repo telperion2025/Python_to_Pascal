@@ -348,6 +348,7 @@ const
   { the ones that count as the text of a page }
   CONTENT_KINDS = [skText, skCData];
 
+  { tags that never have an end tag }
   VOID_TAGS: array[0..23] of string = (
     'area', 'base', 'basefont', 'bgsound', 'br', 'col', 'command', 'embed',
     'frame', 'hr', 'image', 'img', 'input', 'isindex', 'keygen', 'link',
@@ -356,6 +357,7 @@ const
 
 { ---- characters ---- }
 
+{ one code point as UTF-8 bytes }
 function EncodeCp(Cp: Integer): string;
 begin
   if Cp < $80 then
@@ -373,6 +375,7 @@ end;
 { length in bytes of the character at I }
 function CharLen(const S: string; I: Integer): Integer;
 begin
+  { the first byte tells the length; anything else counts as one byte }
   case S[I] of
     #$C2..#$DF: Result := 2;
     #$E0..#$EF: Result := 3;
@@ -380,6 +383,7 @@ begin
   else
     Result := 1;
   end;
+  { cut off at the end of the text }
   if I + Result - 1 > Length(S) then
     Result := 1;
 end;
@@ -391,6 +395,9 @@ var
   B: Byte;
 begin
   Result := 0;
+  { besides ASCII: the next line sign and the space that does not break, the
+    Ogham space, the spaces from U+2000 on, and the wide space of Asian
+    scripts }
   case S[I] of
     #9..#13, #28..#32: Result := 1;
     #$C2:
@@ -415,6 +422,7 @@ begin
   end;
 end;
 
+{ like str.split() without an argument }
 function SplitWords(const S: string): TStringArray;
 var
   I, L, Start, N: Integer;
@@ -439,10 +447,12 @@ begin
   end;
 end;
 
+{ like str.strip() }
 function StripText(const S: string): string;
 var
   First, Last, I, L: Integer;
 begin
+  { go over the white space at the front }
   First := 1;
   while First <= Length(S) do
   begin
@@ -468,6 +478,8 @@ begin
   Result := Copy(S, First, Last - First);
 end;
 
+{ like Separator.join(Parts); the length is counted first, so that memory is
+  taken only once }
 function JoinText(const Parts: TStringArray; const Separator: string): string;
 var
   I, N, P: Integer;
@@ -502,6 +514,7 @@ function FindEntityName(const S: string): Integer;
 var
   Lo, Hi, Mid, C: Integer;
 begin
+  { binary search in the sorted names }
   Lo := 0;
   Hi := HTML5_COUNT - 1;
   while Lo <= Hi do
@@ -523,6 +536,7 @@ var
   I: Integer;
 begin
   Result := '';
+  { a name can stand for more than one code point }
   for I := HTML5_STARTS[Index] to HTML5_STARTS[Index + 1] - 1 do
     Result := Result + EncodeCp(HTML5_CPS[I]);
 end;
@@ -531,6 +545,7 @@ function Html5FromEntity(const Name: string; out Text: string): Boolean;
 var
   I: Integer;
 begin
+  { most names end with a semicolon, a few old ones also exist without }
   I := FindEntityName(Name + ';');
   if I < 0 then
     I := FindEntityName(Name);
@@ -553,6 +568,7 @@ var
   NamedChars: array of TNamedChar;
   NamedCharsLock: TRTLCriticalSection;
 
+{ the first character counts more than the second }
 function CompareNamed(A1, A2, B1, B2: Integer): Integer;
 begin
   Result := A1 - B1;
@@ -581,19 +597,23 @@ end;
 
 procedure MakeNamedChars;
 var
+  { how many places are in use }
   Count: Integer;
 
   procedure Put(C1, C2: Integer; const Name: string);
   var
     At, I: Integer;
   begin
+    { the list stays sorted while it grows }
     At := LowerNamed(C1, C2, Count);
     if (At < Count) and (NamedChars[At].First = C1) and
       (NamedChars[At].Second = C2) then
     begin
+      { a later name replaces the earlier one }
       NamedChars[At].Name := Name;
       Exit;
     end;
+    { make room at the right place }
     for I := Count downto At + 1 do
       NamedChars[I] := NamedChars[I - 1];
     NamedChars[At].First := C1;
@@ -610,6 +630,7 @@ begin
   SetLength(NamedChars, HTML5_COUNT + Length(HTML4_NAMES));
   for I := 0 to HTML5_COUNT - 1 do
   begin
+    { the characters of the entity; C2 stays 0 when there is only one }
     C1 := HTML5_CPS[HTML5_STARTS[I]];
     C2 := 0;
     if HTML5_STARTS[I + 1] - HTML5_STARTS[I] > 1 then
@@ -625,6 +646,7 @@ begin
   end;
   { the names of HTML 4 come before the others }
   for I := 0 to High(HTML4_NAMES) do
+    { a double quote is left as it is in text }
     if HTML4_CPS[I] <> Ord('"') then
       Put(HTML4_CPS[I], 0, HTML4_NAMES[I]);
   SetLength(NamedChars, Count);
@@ -633,6 +655,7 @@ end;
 function DecodeCp(const S: string; I, L: Integer): Integer;
 begin
   case L of
+    { take the bits of the code point from the bytes }
     2: Result := ((Ord(S[I]) and $1F) shl 6) or (Ord(S[I + 1]) and $3F);
     3: Result := ((Ord(S[I]) and $0F) shl 12) or
       ((Ord(S[I + 1]) and $3F) shl 6) or (Ord(S[I + 2]) and $3F);
@@ -649,6 +672,7 @@ function SubstituteNames(const S: string; Ampersand: Boolean): string;
 var
   I, L, L2, C1, C2, At: Integer;
 begin
+  { two threads must not make the table at the same time }
   EnterCriticalSection(NamedCharsLock);
   try
     if NamedChars = nil then
@@ -668,6 +692,7 @@ begin
       Inc(I);
       Continue;
     end;
+    { two characters with one name come before a single one }
     if I + L <= Length(S) then
     begin
       L2 := CharLen(S, I + L);
@@ -681,6 +706,7 @@ begin
         Continue;
       end;
     end;
+    { then the character alone }
     At := LowerNamed(C1, 0, Length(NamedChars));
     if (At < Length(NamedChars)) and (NamedChars[At].First = C1) and
       (NamedChars[At].Second = 0) then
@@ -707,13 +733,16 @@ begin
       Inc(I);
       Continue;
     end;
+    { J goes over what could be an entity }
     J := I + 1;
+    { hexadecimal, such as &#x26; }
     if (J < Length(S)) and (S[J] = '#') and (S[J + 1] in ['x', 'X']) then
     begin
       Inc(J, 2);
       while (J <= Length(S)) and
         (S[J] in ['0'..'9', 'a'..'f', 'A'..'F']) do
         Inc(J);
+      { at least one digit }
       Good := J > I + 3;
     end
     else if (J <= Length(S)) and (S[J] = '#') then
@@ -725,24 +754,28 @@ begin
     end
     else
     begin
+      { a name: letters and digits, also those outside ASCII }
       while (J <= Length(S)) and
         (S[J] in ['0'..'9', 'a'..'z', 'A'..'Z', '_', #$80..#$FF]) do
         Inc(J);
       Good := J > I + 1;
     end;
     Result := Result + '&';
+    { only with a semicolon would it be read as an entity }
     if Good and (J <= Length(S)) and (S[J] = ';') then
       Result := Result + 'amp;';
     Inc(I);
   end;
 end;
 
+{ replace what has a meaning in HTML }
 function Substitute(const S: string; Formatter: TSoupFormatter): string;
 begin
   case Formatter of
     sfMinimal:
       begin
         Result := S;
+        { the & comes first, otherwise it would hit the new entities }
         if Pos('&', Result) > 0 then
           Result := StringReplace(Result, '&', '&amp;', [rfReplaceAll]);
         if Pos('<', Result) > 0 then
@@ -759,6 +792,8 @@ begin
   end;
 end;
 
+{ double quotes when possible, single ones when the value holds double ones,
+  and otherwise an entity }
 function QuoteAttribute(const S: string): string;
 begin
   if Pos('"', S) = 0 then
@@ -781,6 +816,7 @@ begin
   Result := False;
 end;
 
+{ white space inside these tags is kept }
 function KeepsSpace(const Name: string): Boolean;
 begin
   Result := (Name = 'pre') or (Name = 'textarea');
@@ -802,6 +838,7 @@ begin
   end;
 end;
 
+{ attributes whose value is a list of words }
 function IsListAttribute(const Tag, Name: string): Boolean;
 begin
   case Name of
@@ -819,15 +856,20 @@ begin
   end;
 end;
 
+{ turns the events of the HTML parser into the tree }
 type
   TSoupParser = class(THTMLParser)
   private
     FSoup: TBeautifulSoup;
+    { the open tags; the document itself is at the bottom }
     FStack: TSoupNodeList;
     FDepth: Integer;
+    { text that was read but is not yet a node, because it can come in parts }
     FData: string;
     { also an empty text counts, as in <!----> }
     FHasData: Boolean;
+    { tags without an end tag that were closed at once; an end tag for one of
+      them is ignored later }
     FClosedVoid: TStringArray;
     procedure StartTag(const Tag: string;
       const AttrNames, AttrValues: TStringArray;
@@ -862,12 +904,14 @@ begin
   FDepth := 1;
 end;
 
+{ text, entities and character numbers are collected into one text }
 procedure TSoupParser.AddData(const S: string);
 begin
   FData := FData + S;
   FHasData := True;
 end;
 
+{ make a node from the collected text }
 procedure TSoupParser.EndData(Kind: TSoupNodeKind);
 var
   I: Integer;
@@ -881,12 +925,14 @@ begin
   FData := '';
   FHasData := False;
   Blank := True;
+  { inside pre and the like nothing is changed }
   for I := FDepth - 1 downto 1 do
     if KeepsSpace(FStack[I].FName) then
     begin
       Blank := False;
       Break;
     end;
+  { text that is only white space becomes one line end or one space }
   if Blank then
   begin
     HasNewline := False;
@@ -899,11 +945,14 @@ begin
       else if Data[I] = #10 then
         HasNewline := True;
     if Blank then
+      { the shorter form keeps a line end when there was one }
       if HasNewline then
         Data := #10
       else
         Data := ' ';
   end;
+  { text inside a script and the like has its own kind; the innermost tag
+    decides }
   if Kind = skText then
     for I := FDepth - 1 downto 1 do
       if StringKind(FStack[I].FName, Special) then
@@ -914,6 +963,7 @@ begin
   FStack[FDepth - 1].AddLast(TSoupNode.CreateNode(FSoup, Kind, Data));
 end;
 
+{ a new tag under the last open one }
 procedure TSoupParser.StartTag(const Tag: string;
   const AttrNames, AttrValues: TStringArray;
   const AttrHasValues: array of Boolean; CloseVoid: Boolean);
@@ -923,12 +973,15 @@ var
   Value: string;
   HasCharset, IsType: Boolean;
 begin
+  { the text before it is complete }
   EndData(skText);
   Node := TSoupNode.CreateNode(FSoup, skTag, Tag);
+  { the place in the source }
   GetPos(Node.FLine, Node.FColumn);
   N := 0;
   SetLength(Node.FAttrs, Length(AttrNames));
   for I := 0 to High(AttrNames) do
+  { an attribute without a value has an empty one }
   begin
     Value := '';
     if AttrHasValues[I] then
@@ -951,6 +1004,7 @@ begin
     begin
       Node.FAttrs[I].IsList := True;
       Node.FAttrs[I].Items := SplitWords(Node.FAttrs[I].Value);
+      { the words with one space between them }
       Node.FAttrs[I].Value := JoinText(Node.FAttrs[I].Items, ' ');
     end;
     if Node.FAttrs[I].Name = 'charset' then
@@ -958,6 +1012,8 @@ begin
     else if Node.FAttrs[I].Name = 'http-equiv' then
       IsType := LowerCase(Node.FAttrs[I].Value) = 'content-type';
   end;
+  { a meta tag that names the encoding: this place says utf-8 when it is
+    written }
   if Tag = 'meta' then
     for I := 0 to N - 1 do
       if HasCharset then
@@ -965,13 +1021,17 @@ begin
         if Node.FAttrs[I].Name = 'charset' then
           Node.FAttrs[I].Charset := 1;
       end
+      { the second form is <meta http-equiv="Content-Type" content="text/html;
+        charset=..."> }
       else if IsType and (Node.FAttrs[I].Name = 'content') then
         Node.FAttrs[I].Charset := 2;
+  { put it into the tree and open it }
   FStack[FDepth - 1].AddLast(Node);
   if FDepth = Length(FStack) then
     SetLength(FStack, FDepth * 2);
   FStack[FDepth] := Node;
   Inc(FDepth);
+  { these have no content, so they are closed at once }
   if CloseVoid and IsVoidTag(Tag) then
   begin
     CloseTag(Tag);
@@ -980,6 +1040,8 @@ begin
   end;
 end;
 
+{ close the innermost open tag of that name and all tags inside it; without
+  one nothing happens }
 procedure TSoupParser.CloseTag(const Tag: string);
 var
   I: Integer;
@@ -1004,6 +1066,7 @@ procedure TSoupParser.HandleStartEndTag(const Tag: string;
   const AttrNames, AttrValues: TStringArray;
   const AttrHasValues: array of Boolean);
 begin
+  { <br/>: open and close }
   StartTag(Tag, AttrNames, AttrValues, AttrHasValues, False);
   CloseTag(Tag);
 end;
@@ -1012,6 +1075,7 @@ procedure TSoupParser.HandleEndTag(const Tag: string);
 var
   I, J: Integer;
 begin
+  { the end tag of a tag that is already closed }
   for I := 0 to High(FClosedVoid) do
     if FClosedVoid[I] = Tag then
     begin
@@ -1030,6 +1094,7 @@ end;
 
 procedure TSoupParser.HandleComment(const Data: string);
 begin
+  { the text before the comment is a node of its own }
   EndData(skText);
   AddData(Data);
   EndData(skComment);
@@ -1038,6 +1103,7 @@ end;
 procedure TSoupParser.HandleDecl(const Data: string);
 begin
   EndData(skText);
+  { without the word DOCTYPE, which is written again later }
   AddData(Copy(Data, Length('DOCTYPE ') + 1, MaxInt));
   EndData(skDoctype);
 end;
@@ -1052,6 +1118,7 @@ end;
 procedure TSoupParser.UnknownDecl(const Data: string);
 begin
   EndData(skText);
+  { other sections of this form are declarations }
   if UpperCase(Copy(Data, 1, 6)) = 'CDATA[' then
   begin
     AddData(Copy(Data, 7, MaxInt));
@@ -1068,12 +1135,15 @@ procedure TSoupParser.HandleEntityRef(const Name: string);
 var
   Text: string;
 begin
+  { a known name becomes its character }
   if Html5FromEntity(Name, Text) then
     AddData(Text)
   else
+    { an unknown one stays as text }
     AddData('&' + Name);
 end;
 
+{ the number of a character, decimal or hexadecimal }
 procedure TSoupParser.HandleCharRef(const Name: string);
 const
   { what the numbers 128 to 159 mean in Windows-1252; 0: nothing }
@@ -1093,6 +1163,7 @@ begin
     Base := 16;
     I := 2;
   end;
+  { the first digit }
   Start := I;
   Value := 0;
   while I <= Length(Name) do
@@ -1106,26 +1177,31 @@ begin
     end;
     if Digit >= Base then
       Break;
+    { stop counting when the number is too large, so that it cannot overflow }
     if Value <= $10FFFF then
       Value := Value * Base + Digit;
     Inc(I);
   end;
+  { no digit at all: only text }
   if I = Start then
   begin
     AddData(Copy(Name, Start, MaxInt));
     Exit;
   end;
+  { numbers that are no characters become the replacement character }
   if (Value = 0) or (Value > $10FFFF) or
     ((Value >= $D800) and (Value <= $DFFF)) then
     Value := $FFFD
   else if (Value >= $80) and (Value <= $9F) and (CP1252[Value] <> 0) then
     Value := CP1252[Value];
   AddData(EncodeCp(Value));
+  { what follows the digits is text }
   AddData(Copy(Name, I, MaxInt));
 end;
 
 { ---- filters ---- }
 
+{ a string can be given where a filter is expected }
 operator := (const S: string): TSoupFilter;
 begin
   Result := Everything;
@@ -1133,6 +1209,7 @@ begin
   Result.Text := S;
 end;
 
+{ fits always, also when nothing is there }
 function Everything: TSoupFilter;
 begin
   Result.Kind := fkAll;
@@ -1141,12 +1218,14 @@ begin
   Result.Flags := 0;
 end;
 
+{ fits when there is a value, whatever it is }
 function AnyValue: TSoupFilter;
 begin
   Result := Everything;
   Result.Kind := fkAny;
 end;
 
+{ fits when there is no value }
 function Missing: TSoupFilter;
 begin
   Result := Everything;
@@ -1188,6 +1267,7 @@ begin
   Result := Attr('id', Value);
 end;
 
+{ keep the conditions and compile the patterns once for the whole search }
 constructor TSoupQuery.Create(const AName: TSoupFilter;
   const Attr: array of TSoupAttrFilter; const AText: TSoupFilter;
   ALimit: Integer; AFunc: TSoupMatchFunc);
@@ -1218,6 +1298,8 @@ begin
     Result := Re.ReCompile(F.Text, F.Flags);
 end;
 
+{ whether a value fits a filter; Exists is False for an attribute that is
+  missing }
 class function TSoupQuery.Fits(const F: TSoupFilter; Pattern: TRePattern;
   const S: string; Exists: Boolean): Boolean;
 var
@@ -1242,6 +1324,7 @@ begin
     fkPattern:
       if Exists then
       begin
+        { anywhere in the text, like re.search }
         M := Pattern.Search(S);
         Result := M <> nil;
         M.Free;
@@ -1255,16 +1338,19 @@ var
   Ok: Boolean;
   Only: TSoupNode;
 begin
+  { a function of the caller decides alone }
   if FFunc <> nil then
     Exit(Node.IsTag and FFunc(Node));
   if not Node.IsTag then
     { only a search for a text finds texts }
     Exit((FText.Kind <> fkAll) and (FName.Kind = fkAll) and
       (FAttrs = nil) and Fits(FText, FTextPattern, Node.FText, True));
+  { a search for a text alone does not find tags }
   if (FText.Kind <> fkAll) and (FName.Kind = fkAll) and (FAttrs = nil) then
     Exit(False);
   if not Fits(FName, FNamePattern, Node.FName, True) then
     Exit(False);
+  { all attributes must fit }
   for I := 0 to High(FAttrs) do
   begin
     At := Node.FindAttr(FAttrs[I].Name);
@@ -1273,6 +1359,7 @@ begin
     else if not Node.FAttrs[At].IsList then
       Ok := Fits(FAttrs[I].Value, FAttrPatterns[I], Node.FAttrs[At].Value,
         True)
+    { for a list such as class one fitting word is enough }
     else
     begin
       Ok := False;
@@ -1283,6 +1370,7 @@ begin
           Ok := True;
           Break;
         end;
+      { otherwise the whole value is tried }
       if not Ok then
         Ok := Fits(FAttrs[I].Value, FAttrPatterns[I],
           Node.FAttrs[At].Value, True);
@@ -1290,6 +1378,7 @@ begin
     if not Ok then
       Exit(False);
   end;
+  { a condition for the text looks at the only text inside the tag }
   if FText.Kind <> fkAll then
   begin
     Only := Node.OnlyText;
@@ -1299,11 +1388,13 @@ begin
   Result := True;
 end;
 
+{ keep the node when it fits; False when there are enough }
 function TSoupQuery.Offer(Node: TSoupNode): Boolean;
 begin
   if Matches(Node) then
   begin
     if FFound = Length(FResult) then
+      { room for more than one, so that it does not grow each time }
       SetLength(FResult, FFound * 2 + 4);
     FResult[FFound] := Node;
     Inc(FFound);
@@ -1311,6 +1402,7 @@ begin
   Result := (FLimit <= 0) or (FFound < FLimit);
 end;
 
+{ cut the unused places off }
 function TSoupQuery.Take: TSoupNodeList;
 begin
   SetLength(FResult, FFound);
@@ -1336,6 +1428,7 @@ begin
     FName := ANameOrText
   else
     FText := ANameOrText;
+  { the document frees all nodes at its end }
   if AOwner <> nil then
     AOwner.Take(Self);
 end;
@@ -1345,6 +1438,7 @@ begin
   Result := FKind = skTag;
 end;
 
+{ the place of the attribute, or -1 }
 function TSoupNode.FindAttr(const AName: string): Integer;
 var
   I: Integer;
@@ -1355,6 +1449,7 @@ begin
   Result := -1;
 end;
 
+{ like tag['name']: an error when it is missing }
 function TSoupNode.GetItem(const AName: string): string;
 var
   I: Integer;
@@ -1370,12 +1465,14 @@ var
   I: Integer;
 begin
   I := FindAttr(AName);
+  { a new attribute comes last }
   if I < 0 then
   begin
     I := Length(FAttrs);
     SetLength(FAttrs, I + 1);
     FAttrs[I].Name := AName;
   end;
+  { a value that is set is plain text, no list and no encoding }
   FAttrs[I].Value := AValue;
   FAttrs[I].IsList := False;
   FAttrs[I].Items := nil;
@@ -1398,6 +1495,8 @@ begin
   Result := FindAttr(AName) >= 0;
 end;
 
+{ the words of an attribute such as class; any other one is a list with one
+  entry }
 function TSoupNode.GetAttrList(const AName: string): TStringArray;
 var
   I: Integer;
@@ -1420,6 +1519,7 @@ procedure TSoupNode.SetAttrList(const AName: string;
 var
   I: Integer;
 begin
+  { set the text form first, then mark it as a list }
   SetItem(AName, JoinText(Values, ' '));
   I := FindAttr(AName);
   FAttrs[I].IsList := True;
@@ -1431,6 +1531,7 @@ var
   I, J: Integer;
 begin
   I := FindAttr(AName);
+  { no error when it is missing }
   if I < 0 then
     Exit;
   for J := I to High(FAttrs) - 1 do
@@ -1442,9 +1543,11 @@ end;
 
 function TSoupNode.GetContents: TSoupNodeList;
 begin
+  { only the places in use }
   Result := Copy(FContents, 0, FCount);
 end;
 
+{ for new nodes, which have no parent yet }
 procedure TSoupNode.AddLast(Node: TSoupNode);
 begin
   if FCount = Length(FContents) then
@@ -1459,17 +1562,20 @@ procedure TSoupNode.TakeOut(Node: TSoupNode);
 var
   I: Integer;
 begin
+  { the following nodes move up and learn their new places }
   for I := Node.FIndex to FCount - 2 do
   begin
     FContents[I] := FContents[I + 1];
     FContents[I].FIndex := I;
   end;
   Dec(FCount);
+  { the node itself still exists; the document owns it }
   FContents[FCount] := nil;
   Node.FParent := nil;
   Node.FIndex := 0;
 end;
 
+{ a node from another document changes its owner with everything inside it }
 procedure TSoupNode.MoveTo(NewOwner: TBeautifulSoup);
 var
   I: Integer;
@@ -1483,6 +1589,7 @@ begin
     FContents[I].MoveTo(NewOwner);
 end;
 
+{ the last node below this one, in the order of the source, or itself }
 function TSoupNode.LastInside: TSoupNode;
 begin
   Result := Self;
@@ -1506,6 +1613,8 @@ begin
     Result := nil;
 end;
 
+{ the next one in the order of the source: first down, then to the right, then
+  up and to the right }
 function TSoupNode.NextElement: TSoupNode;
 var
   Node: TSoupNode;
@@ -1514,6 +1623,7 @@ begin
     Exit(FContents[0]);
   Node := Self;
   Result := nil;
+  { up until a node has something to its right }
   while (Node <> nil) and (Result = nil) do
   begin
     Result := Node.NextSibling;
@@ -1521,6 +1631,7 @@ begin
   end;
 end;
 
+{ the node before it is the last one inside the sibling, or the parent }
 function TSoupNode.PreviousElement: TSoupNode;
 begin
   Result := PreviousSibling;
@@ -1537,6 +1648,7 @@ var
 begin
   Result := nil;
   N := 0;
+  { the walk ends at the last node inside }
   Stop := LastInside;
   Node := Self;
   while Node <> Stop do
@@ -1550,6 +1662,7 @@ begin
   SetLength(Result, N);
 end;
 
+{ from the parent up to the document }
 function TSoupNode.Parents: TSoupNodeList;
 var
   Node: TSoupNode;
@@ -1564,6 +1677,7 @@ begin
   end;
 end;
 
+{ the place among the children }
 function TSoupNode.IndexOf(Child: TSoupNode): Integer;
 begin
   if (Child = nil) or (Child.FParent <> Self) then
@@ -1584,6 +1698,7 @@ var
   Node, Stop: TSoupNode;
   I: Integer;
 begin
+  { only the children }
   if not Recursive then
   begin
     for I := 0 to Start.FCount - 1 do
@@ -1605,6 +1720,7 @@ type
   TSoupDirection = (sdInside, sdChildren, sdParents, sdNextSiblings,
     sdPreviousSiblings, sdNext, sdPrevious);
 
+{ all searches go through here; they differ in the direction only }
 function Search(Start: TSoupNode; Direction: TSoupDirection;
   const Name: TSoupFilter; const Attr: array of TSoupAttrFilter;
   const Text: TSoupFilter; Limit: Integer; Func: TSoupMatchFunc = nil):
@@ -1619,6 +1735,7 @@ begin
       SearchInside(Start, Query, Direction = sdInside)
     else
     begin
+      { step on until the end or until there are enough }
       Node := Start;
       repeat
         case Direction of
@@ -1637,6 +1754,7 @@ begin
   end;
 end;
 
+{ nil for an empty list }
 function FirstOf(const List: TSoupNodeList): TSoupNode;
 begin
   if List = nil then
@@ -1661,6 +1779,7 @@ end;
 function TSoupNode.Find(const AName: TSoupFilter;
   const Attr: array of TSoupAttrFilter; Recursive: Boolean): TSoupNode;
 begin
+  { the limit 1 ends the search at the first hit }
   Result := FirstOf(Search(Self, Inside(Recursive), AName, Attr, Everything,
     1));
 end;
@@ -1681,6 +1800,7 @@ end;
 function TSoupNode.FindAll(const AName: TSoupFilter): TSoupNodeList;
 begin
   Result := Search(Self, sdInside, AName, [], Everything, 0);
+{ the limit 0 means all }
 end;
 
 function TSoupNode.FindAll(const AName: TSoupFilter;
@@ -1708,6 +1828,7 @@ begin
   Result := FirstOf(Search(Self, sdInside, Everything, [], AText, 1));
 end;
 
+{ only texts are found when neither a name nor attributes are given }
 function TSoupNode.FindAllText(const AText: TSoupFilter; Limit: Integer):
   TSoupNodeList;
 begin
@@ -1834,6 +1955,7 @@ var
 begin
   Result := nil;
   N := 0;
+  { the selector is read once and then tried on each tag }
   Compiled := SoupSelect.CompileSelector(Selector);
   try
     Node := SoupSelect.NextTagInside(Self, Self);
@@ -1845,6 +1967,7 @@ begin
           SetLength(Result, N * 2 + 4);
         Result[N] := Node;
         Inc(N);
+        { a limit of 0 or less is never reached }
         if N = Limit then
           Break;
       end;
@@ -1874,6 +1997,7 @@ begin
   end;
 end;
 
+{ this tag or the nearest one above it that fits }
 function TSoupNode.Closest(const Selector: string): TSoupNode;
 var
   Compiled: TSelectorList;
@@ -1902,6 +2026,7 @@ begin
     Result := CONTENT_KINDS;
 end;
 
+{ all texts below this node in their order }
 procedure TSoupNode.CollectText(var List: TStringArray; var N: Integer;
   Kinds: TSoupNodeKinds; Strip: Boolean);
 var
@@ -1917,6 +2042,7 @@ begin
   if not (FKind in Kinds) then
     Exit;
   S := FText;
+  { texts of white space alone are left out }
   if Strip then
   begin
     S := StripText(S);
@@ -1957,6 +2083,8 @@ begin
     Result := JoinText(Strings, Separator);
 end;
 
+{ go down as long as there is exactly one child; nil when there is more or
+  nothing }
 function TSoupNode.OnlyText: TSoupNode;
 begin
   Result := Self;
@@ -1978,6 +2106,7 @@ begin
     Result := Node.FText;
 end;
 
+{ the text replaces everything inside }
 procedure TSoupNode.SetString(const Value: string);
 begin
   Clear;
@@ -1986,6 +2115,7 @@ end;
 
 { ---- TSoupNode: markup ---- }
 
+{ replace the encoding in a text such as text/html; charset=... }
 function Utf8Content(const S: string): string;
 var
   M: TReMatchList;
@@ -1996,6 +2126,7 @@ begin
   M := Re.ReFindIter('((^|;)\s*charset=)([^;]*)', S, Re.RE_MULTILINE);
   for I := 0 to High(M) do
   begin
+    { the part before the hit and the word charset= stay }
     Result := Result + Copy(S, From, M[I].ByteStart + 1 - From) +
       M[I].Group(1) + 'utf-8';
     From := M[I].ByteEnd + 1;
@@ -2004,6 +2135,7 @@ begin
   Result := Result + Copy(S, From, MaxInt);
 end;
 
+{ the start or the end tag as text }
 function TSoupNode.FormatTag(Opening: Boolean; Formatter: TSoupFormatter):
   string;
 var
@@ -2015,11 +2147,13 @@ begin
     Exit('</' + FName + '>');
   Result := '<' + FName;
   { in the order of their names }
+  { sort the places and not the attributes, so that the tag keeps its order }
   Order := nil;
   SetLength(Order, Length(FAttrs));
   for I := 0 to High(FAttrs) do
   begin
     J := I;
+    { insertion sort; there are only a few }
     while (J > 0) and
       (CompareStr(FAttrs[Order[J - 1]].Name, FAttrs[I].Name) > 0) do
     begin
@@ -2032,9 +2166,11 @@ begin
   begin
     I := Order[K];
     Result := Result + ' ' + FAttrs[I].Name;
+    { in this format an empty attribute has only its name }
     if (Formatter = sfHtml5) and (FAttrs[I].Value = '') and
       not FAttrs[I].IsList then
       Continue;
+    { the text is written as UTF-8, whatever the page said before }
     case FAttrs[I].Charset of
       1: Value := 'utf-8';
       2: Value := Utf8Content(FAttrs[I].Value);
@@ -2043,11 +2179,13 @@ begin
     end;
     Result := Result + '=' + QuoteAttribute(Substitute(Value, Formatter));
   end;
+  { <br/>, but <br> in HTML 5 }
   if (Formatter <> sfHtml5) and (FCount = 0) and IsVoidTag(FName) then
     Result := Result + '/';
   Result := Result + '>';
 end;
 
+{ the markup of a node that is no tag }
 function TSoupNode.OutputReady(Formatter: TSoupFormatter): string;
 begin
   case FKind of
@@ -2057,6 +2195,7 @@ begin
     skDeclaration: Result := '<?' + FText + '?>';
     skDoctype: Result := '<!DOCTYPE ' + FText + '>' + #10;
   else
+    { text inside these two is not escaped }
     if (FParent <> nil) and ((FParent.FName = 'script') or
       (FParent.FName = 'style')) then
       Result := FText
@@ -2082,6 +2221,7 @@ type
     function Finish: string;
   end;
 
+{ append to a buffer that grows in large steps }
 procedure TSoupWriter.Put(const S: string);
 begin
   if S = '' then
@@ -2092,6 +2232,8 @@ begin
   Inc(Used, Length(S));
 end;
 
+{ one piece with indent before it and a line end after it, when lines are
+  wanted }
 procedure TSoupWriter.Piece(const S: string; Before, After: Boolean);
 begin
   if S = '' then
@@ -2119,21 +2261,26 @@ begin
   if not N.IsTag then
   begin
     S := N.OutputReady(Formatter);
+    { white space at the ends belongs to the lines of the source }
     if (Level >= 0) and not Literal then
       S := StripText(S);
     Piece(S, not Literal, not Literal);
     Exit;
   end;
   S := N.FormatTag(True, Formatter);
+  { without content and end tag }
   if (N.FCount = 0) and IsVoidTag(N.FName) then
   begin
     Piece(S, not Literal, not Literal);
     Exit;
   end;
+  { the first tag whose white space must stay }
   Opens := not Literal and KeepsSpace(N.FName);
   Piece(S, not Literal, not Literal and not Opens);
+  { no indent and no line ends until its end tag }
   if Opens then
     Literal := True;
+  { one column more for what is inside }
   if Level >= 0 then
     Inc(Level);
   Contents(N);
@@ -2141,6 +2288,7 @@ begin
     Dec(Level);
   if Opens then
     Literal := False;
+  { the end tag stands right after the content, but a line end follows it }
   Piece(N.FormatTag(False, Formatter), not Literal and not Opens,
     not Literal);
 end;
@@ -2150,6 +2298,8 @@ begin
   Result := Copy(Text, 1, Used);
 end;
 
+{ IndentLevel -1 writes everything as it is; from 0 on each tag is on its own
+  line }
 function TSoupNode.Decode(Formatter: TSoupFormatter; IndentLevel: Integer):
   string;
 var
@@ -2159,6 +2309,7 @@ begin
   try
     Writer.Formatter := Formatter;
     Writer.Level := IndentLevel;
+    { the document itself has no tag }
     if Self is TBeautifulSoup then
       Writer.Contents(Self)
     else
@@ -2192,6 +2343,7 @@ end;
 
 { ---- TSoupNode: changing ---- }
 
+{ all ways of putting a node into the tree end here }
 procedure TSoupNode.Insert(Position: Integer; Node: TSoupNode);
 var
   I: Integer;
@@ -2200,6 +2352,7 @@ var
 begin
   if Node = nil then
     raise EPyValueError.Create('Cannot insert None into a tag.');
+  { a whole document gives its parts }
   if Node is TBeautifulSoup then
   begin
     List := Node.Contents;
@@ -2215,20 +2368,24 @@ begin
       raise EPyValueError.Create('Cannot insert a tag into itself.');
     Up := Up.FParent;
   end;
+  { a place outside the list means its start or its end }
   if Position < 0 then
     Position := 0;
   if Position > FCount then
     Position := FCount;
+  { moving inside the same tag }
   if Node.FParent = Self then
   begin
     if Node.FIndex = Position then
       Exit;
+    { taking it out moves the later places down by one }
     if Node.FIndex < Position then
       Dec(Position);
   end;
   if Node.FParent <> nil then
     Node.FParent.TakeOut(Node);
   Node.MoveTo(FOwner);
+  { put it at the end and then move the others up }
   AddLast(Node);
   for I := FCount - 1 downto Position + 1 do
   begin
@@ -2239,6 +2396,7 @@ begin
   Node.FIndex := Position;
 end;
 
+{ a string becomes a text node }
 procedure TSoupNode.Insert(Position: Integer; const AText: string);
 begin
   Insert(Position, FOwner.NewString(AText));
@@ -2259,6 +2417,7 @@ procedure TSoupNode.Extend(const Nodes: TSoupNodeList);
 var
   I: Integer;
 begin
+  { each one leaves its old place }
   for I := 0 to High(Nodes) do
     Append(Nodes[I]);
 end;
@@ -2271,6 +2430,7 @@ begin
   if Node = Self then
     raise EPyValueError.Create(
       'Can''t insert an element before itself.');
+  { a place is all that is needed; the parent does the work }
   FParent.Insert(FIndex, Node);
 end;
 
@@ -2285,6 +2445,7 @@ begin
   FParent.Insert(FIndex + 1, Node);
 end;
 
+{ out of the tree, but still usable }
 function TSoupNode.Extract: TSoupNode;
 begin
   if FParent <> nil then
@@ -2292,12 +2453,14 @@ begin
   Result := Self;
 end;
 
+{ out of the tree and empty; the object lives until the document is freed }
 procedure TSoupNode.Decompose;
 var
   I: Integer;
 begin
   Extract;
   FDecomposed := True;
+  { from the end, because each one leaves the list }
   for I := FCount - 1 downto 0 do
     FContents[I].Decompose;
   FContents := nil;
@@ -2306,12 +2469,14 @@ begin
   FText := '';
 end;
 
+{ the nodes inside are only taken out }
 procedure TSoupNode.Clear;
 begin
   while FCount > 0 do
     TakeOut(FContents[FCount - 1]);
 end;
 
+{ returns the old node }
 function TSoupNode.ReplaceWith(Node: TSoupNode): TSoupNode;
 var
   Place: TSoupNode;
@@ -2321,10 +2486,12 @@ begin
   if FParent = nil then
     raise EPyValueError.Create('Cannot replace one element with another ' +
       'when the element to be replaced is not part of a tree.');
+  { nothing to do }
   if Node = Self then
     Exit;
   if Node = FParent then
     raise EPyValueError.Create('Cannot replace a Tag with its parent.');
+  { remember the place before leaving it }
   Place := FParent;
   At := FIndex;
   Place.TakeOut(Self);
@@ -2336,6 +2503,7 @@ begin
   Result := ReplaceWith(FOwner.NewString(AText));
 end;
 
+{ put Outside in this place and this node into it }
 function TSoupNode.Wrap(Outside: TSoupNode): TSoupNode;
 begin
   ReplaceWith(Outside);
@@ -2343,6 +2511,7 @@ begin
   Result := Outside;
 end;
 
+{ the content takes the place of the tag }
 function TSoupNode.Unwrap: TSoupNode;
 var
   Place: TSoupNode;
@@ -2356,11 +2525,14 @@ begin
   At := FIndex;
   Place.TakeOut(Self);
   List := Contents;
+  { from the last to the first, always at the same place, gives the right
+    order }
   for I := High(List) downto 0 do
     Place.Insert(At, List[I]);
   Result := Self;
 end;
 
+{ join texts that stand next to each other }
 procedure TSoupNode.Smooth;
 var
   I: Integer;
@@ -2368,6 +2540,7 @@ var
 
   function Plain(N: TSoupNode): Boolean;
   begin
+    { comments and the like stay apart }
     Result := N.FKind in [skText, skStylesheet, skScript, skTemplate,
       skRubyText, skRubyParenthesis];
   end;
@@ -2376,6 +2549,7 @@ begin
   for I := 0 to FCount - 1 do
     if FContents[I].IsTag then
       FContents[I].Smooth;
+  { from the end, so that several in a row end up in one }
   for I := FCount - 2 downto 0 do
   begin
     A := FContents[I];
@@ -2389,6 +2563,7 @@ begin
   end;
 end;
 
+{ a deep copy with the same owner, outside the tree }
 function TSoupNode.Clone: TSoupNode;
 var
   I: Integer;
@@ -2397,6 +2572,8 @@ begin
     Result := TSoupNode.CreateNode(FOwner, FKind, FName)
   else
     Result := TSoupNode.CreateNode(FOwner, FKind, FText);
+  { the array is copied, but the lists inside it are still shared until the
+    next loop }
   Result.FAttrs := Copy(FAttrs);
   Result.FLine := FLine;
   Result.FColumn := FColumn;
@@ -2412,18 +2589,21 @@ constructor TBeautifulSoup.Create(const Markup: string);
 var
   Parser: TSoupParser;
 begin
+  { the document is a tag, too, with a name that no page can have }
   inherited CreateNode(nil, skTag, '[document]');
   FOwner := Self;
   Parser := TSoupParser.Create(Self);
   try
     Parser.Feed(Markup);
     Parser.Close;
+    { text after the last tag }
     Parser.EndData(skText);
   finally
     Parser.Free;
   end;
 end;
 
+{ free all nodes, also those that were taken out of the tree }
 destructor TBeautifulSoup.Destroy;
 var
   Node, Next: TSoupNode;
@@ -2431,6 +2611,7 @@ begin
   Node := FFirstOwned;
   while Node <> nil do
   begin
+    { the link is gone once the node is freed }
     Next := Node.FNextOwned;
     Node.Free;
     Node := Next;
@@ -2438,6 +2619,7 @@ begin
   inherited Destroy;
 end;
 
+{ put the node in front of the list of all nodes }
 procedure TBeautifulSoup.Take(Node: TSoupNode);
 begin
   Node.FOwner := Self;
@@ -2448,6 +2630,7 @@ begin
   FFirstOwned := Node;
 end;
 
+{ take it out of that list }
 procedure TBeautifulSoup.Release(Node: TSoupNode);
 begin
   if Node.FPrevOwned <> nil then
@@ -2469,6 +2652,7 @@ function TBeautifulSoup.NewTag(const AName: string;
 var
   I: Integer;
 begin
+  { names and values take turns }
   if Odd(Length(AttrPairs)) then
     raise EPyValueError.Create('NewTag needs a value for each name');
   Result := NewTag(AName);
@@ -2493,25 +2677,32 @@ begin
   Result := TBeautifulSoup.Create(Markup);
 end;
 
+{ write a name so that it can stand in a selector }
 function CssEscape(const Ident: string): string;
 var
   I: Integer;
   C: Char;
 begin
+  { a minus sign alone }
   if Ident = '-' then
     Exit('\-');
   Result := '';
   for I := 1 to Length(Ident) do
   begin
     C := Ident[I];
+    { the character 0 becomes the replacement character }
     if C = #0 then
       Result := Result + #$EF#$BF#$BD
+    { control characters, and a digit at the start, are written as their
+      number, with a space that ends it }
     else if (C in [#1..#31, #127]) or ((C in ['0'..'9']) and
       ((I = 1) or ((I = 2) and (Ident[1] = '-')))) then
       Result := Result + '\' + LowerCase(HexStr(Ord(C),
+        { one digit up to 15, two above }
         1 + Ord(Ord(C) > 15))) + ' '
     else if C in ['-', '_', '0'..'9', 'a'..'z', 'A'..'Z', #$80..#$FF] then
       Result := Result + C
+    { any other sign gets a backslash }
     else
       Result := Result + '\' + C;
   end;

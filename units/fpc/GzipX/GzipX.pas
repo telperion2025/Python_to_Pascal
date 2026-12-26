@@ -94,9 +94,11 @@ var
 begin
   for I := 0 to 255 do
   begin
+    { what eight steps do to each byte, so that each needs one look only }
     C := UInt32(I);
     for J := 0 to 7 do
       if (C and 1) <> 0 then
+        { the number of the usual CRC, with its bits in reverse }
         C := $EDB88320 xor (C shr 1)
       else
         C := C shr 1;
@@ -111,7 +113,9 @@ var
   I: Integer;
 begin
   if not CrcTableReady then
+    { the table is made at the first use }
     InitCrcTable;
+  { all bits are turned at the begin and at the end }
   Result := Crc xor $FFFFFFFF;
   for I := Start to Start + Count - 1 do
     Result := CrcTable[(Result xor UInt32(Data[I])) and $FF] xor
@@ -136,14 +140,17 @@ begin
   HasDq := False;
   for I := 0 to High(B) do
   begin
+    { 39 is the single quote, 34 the double one }
     if B[I] = 39 then HasSq := True;
     if B[I] = 34 then HasDq := True;
   end;
+  { the double quote only if it saves a backslash }
   if HasSq and not HasDq then Q := '"' else Q := Chr(39);
   Result := 'b' + Q;
   for I := 0 to High(B) do
   begin
     V := B[I];
+    { the quote itself gets a backslash, which is 92 }
     if V = Ord(Q) then
       Result := Result + Chr(92) + Q
     else
@@ -180,17 +187,20 @@ var
 begin
   Result := nil;
   FillChar(Strm, SizeOf(Strm), 0);
+  { the size of the window also tells which header is written }
   Ret := deflateInit2_(Strm, Level, Z_DEFLATED, WindowBits, 8,
     Z_DEFAULT_STRATEGY, zlibVersion, SizeOf(Strm));
   if Ret <> 0 then
     raise EGzipError.Create(Format(
       'deflateInit failed (%d)', [Ret]));
   try
+    { nil would be no right address }
     if Length(Data) > 0 then
     begin
       Strm.next_in := @Data[0];
       Strm.avail_in := Length(Data);
     end;
+    { the output is taken in pieces, so its size need not be known }
     repeat
       Strm.next_out := @OutChunk[0];
       Strm.avail_out := SizeOf(OutChunk);
@@ -201,6 +211,7 @@ begin
         SetLength(Result, Length(Result) + Produced);
         Move(OutChunk[0], Result[Length(Result) - Produced], Produced);
       end;
+    { all is written }
     until Ret = Z_STREAM_END;
     if Ret <> Z_STREAM_END then
       raise EGzipError.Create(Format(
@@ -223,6 +234,7 @@ begin
   Consumed := 0;
   OutData := nil;
   FillChar(Strm, SizeOf(Strm), 0);
+  { -15 stands for data without a header }
   Ret := inflateInit2_(Strm, -15, zlibVersion, SizeOf(Strm));
   if Ret <> 0 then
     raise EGzipError.Create(Format(
@@ -238,6 +250,7 @@ begin
       Strm.next_in := nil;
       Strm.avail_in := 0;
     end;
+    { piece by piece, up to the end of the stream }
     while True do
     begin
       Strm.next_out := @OutChunk[0];
@@ -250,6 +263,7 @@ begin
         Move(OutChunk[0], OutData[Length(OutData) - Produced],
           Produced);
       end;
+      { more data may follow, so tell how much was used }
       if Ret = Z_STREAM_END then
       begin
         Consumed := Integer(Strm.total_in);
@@ -257,12 +271,14 @@ begin
       end;
       if Ret = Z_BUF_ERROR then
       begin
+        { the data ended too early }
         if Strm.avail_in = 0 then
           Exit(False);
         Continue;
       end;
       if Ret <> Z_OK then
       begin
+        { zlib may give a reason }
         if Strm.msg <> nil then
           raise EZlibError.Create(Format(
             'Error %d while decompressing data: %s', [Ret, StrPas(PChar(Strm.msg))]))
@@ -270,6 +286,7 @@ begin
           raise EZlibError.Create(Format(
             'Error %d while decompressing data', [Ret]));
       end;
+      { nothing in and nothing out, so it will not go on }
       if (Strm.avail_in = 0) and (Produced = 0) then
         Exit(False);
     end;
@@ -280,6 +297,7 @@ end;
 
 function Le32At(const Data: TByteArray; Pos: Integer): UInt32;
 begin
+  { the lowest byte comes first }
   Result := UInt32(Data[Pos]) or
     (UInt32(Data[Pos + 1]) shl 8) or
     (UInt32(Data[Pos + 2]) shl 16) or
@@ -319,31 +337,39 @@ var
   Compressed: TByteArray;
 begin
   CheckLevel(Level);
+  { 31 stands for data with a gzip header }
   if Mtime = 0 then
   begin
     { CPython delegates mtime=0 to libz's gzip wrapper }
     Result := DeflateAll(Data, Level, 31);
     Exit;
   end;
+  { no time given, so take the time now }
   if Mtime < 0 then
     MT := UInt32(DateTimeToUnix(Now))
   else
     MT := UInt32(Mtime);
   Result := nil;
+  { the two bytes that begin each gzip file }
   AppendByte(Result, $1F);
   AppendByte(Result, $8B);
+  { the method, which is always deflate }
   AppendByte(Result, 8);
+  { no name and no other extra parts }
   AppendByte(Result, 0);
   AppendLe32(Result, MT);
+  { a hint for the reader: best, fastest or neither }
   if Level = 9 then
     AppendByte(Result, 2)
   else if Level = 1 then
     AppendByte(Result, 4)
   else
     AppendByte(Result, 0);
+  { the system is not known, as in Python }
   AppendByte(Result, $FF);
   Compressed := DeflateAll(Data, Level, -15);
   AppendBytes(Result, Compressed);
+  { the check and the size follow the data }
   AppendLe32(Result, Crc32Of(Data));
   AppendLe32(Result, UInt32(Length(Data) and $FFFFFFFF));
 end;
@@ -362,10 +388,12 @@ var
   end;
 
 begin
+  { several members may follow each other }
   Result := nil;
   Pos := 0;
   while Pos < Length(Data) do
   begin
+    { not enough even for the first two bytes }
     if Length(Data) - Pos < 2 then
       raise EBadGzipFile.Create(Format(
         'Not a gzipped file (%s)', [BytesRepr(
@@ -377,8 +405,10 @@ begin
     NeedBytes(10);
     if Data[Pos + 2] <> 8 then
       raise EBadGzipFile.Create('Unknown compression method');
+    { the flags tell which parts the header has }
     FLG := Data[Pos + 3];
     Pos := Pos + 10;
+    { extra data with its own length }
     if (FLG and 4) <> 0 then
     begin
       NeedBytes(2);
@@ -389,6 +419,7 @@ begin
           'Compressed file ended before the end-of-stream marker was reached');
       Pos := Pos + XLen;
     end;
+    { the name of the file, up to a zero byte }
     if (FLG and 8) <> 0 then
     begin
       while True do
@@ -402,6 +433,7 @@ begin
         Inc(Pos);
       end;
     end;
+    { a remark, up to a zero byte }
     if (FLG and 16) <> 0 then
     begin
       while True do
@@ -415,6 +447,7 @@ begin
         Inc(Pos);
       end;
     end;
+    { a check of the header itself }
     if (FLG and 2) <> 0 then
     begin
       NeedBytes(2);
@@ -426,10 +459,12 @@ begin
       raise EGzipError.Create(
         'Compressed file ended before the end-of-stream marker was reached');
     Pos := Pos + Consumed;
+    { the check and the size }
     NeedBytes(8);
     StoredCrc := Le32At(Data, Pos);
     StoredSize := Le32At(Data, Pos + 4);
     Pos := Pos + 8;
+    { the data is damaged }
     if Crc32Of(MemberData) <> StoredCrc then
       raise EBadGzipFile.Create('CRC check failed');
     ActualSize := UInt32(Length(MemberData) and $FFFFFFFF);
@@ -455,11 +490,13 @@ var
   MT: UInt32;
   Head: TByteArray;
 begin
+  { no time given, so take the time now }
   if FMtime < 0 then
     MT := UInt32(DateTimeToUnix(Now))
   else
     MT := UInt32(FMtime);
   Head := nil;
+  { the same header as in GzipCompressBytes }
   AppendByte(Head, $1F);
   AppendByte(Head, $8B);
   AppendByte(Head, 8);
@@ -472,6 +509,7 @@ begin
   else
     AppendByte(Head, 0);
   AppendByte(Head, $FF);
+  { the header is written at once }
   FStream.WriteBuffer(Head[0], Length(Head));
   GetMem(FStrm, SizeOf(z_stream));
   FillChar(FStrm^, SizeOf(z_stream), 0);
@@ -480,6 +518,7 @@ begin
   if Ret <> 0 then
     raise EGzipError.Create(Format(
       'deflateInit failed (%d)', [Ret]));
+  { both grow with each write }
   FCrc := 0;
   FSize := 0;
 end;
@@ -491,8 +530,10 @@ var
   Trailer: array[0..7] of Byte;
   CrcV, SizeV: UInt32;
 begin
+  { closed already, or never begun }
   if not Assigned(FStrm) then
     Exit;
+  { zlib may still hold a part of the output }
   repeat
     PZStream(FStrm)^.next_out := @OutChunk[0];
     PZStream(FStrm)^.avail_out := SizeOf(OutChunk);
@@ -505,7 +546,9 @@ begin
   FreeMem(FStrm);
   FStrm := nil;
   CrcV := FCrc;
+  { only the low 32 bits, as the format wants it }
   SizeV := UInt32(FSize and $FFFFFFFF);
+  { the lowest byte comes first }
   Trailer[0] := Byte(CrcV and $FF);
   Trailer[1] := Byte((CrcV shr 8) and $FF);
   Trailer[2] := Byte((CrcV shr 16) and $FF);
@@ -527,22 +570,27 @@ var
 begin
   inherited Create;
   CheckLevel(Level);
+  { the stream still belongs to the caller }
   FStream := AStream;
   FOwnStream := False;
   FLevel := Level;
   FMtime := Mtime;
+  { replaced below if there is a better name }
   FName := AStream.ClassName;
   FClosed := False;
   FStrm := nil;
   FData := nil;
   FPos := 0;
+  { a member could be added, but this unit does not do it }
   if Pos('a', LowerCase(Mode)) > 0 then
     raise EGzipError.Create('append mode is not supported');
+  { all is read and unpacked at once }
   if Pos('r', Mode) > 0 then
   begin
     FMode := 1;
     MS := TMemoryStream.Create;
     try
+      { 0 means the whole stream from its begin }
       MS.CopyFrom(AStream, 0);
       SetLength(Compressed, MS.Size);
       if MS.Size > 0 then
@@ -558,6 +606,7 @@ begin
     if (Length(Compressed) >= 10) and
       ((Compressed[3] and 8) <> 0) then
     begin
+      { the name stands after the ten bytes and the extra data }
       NStart := 10;
       if (Compressed[3] and 4) <> 0 then
       begin
@@ -591,15 +640,18 @@ var
 begin
   M := LowerCase(Mode);
   if Pos('r', M) > 0 then
+    { others may use the file at the same time }
     FS := TFileStream.Create(Filename, fmOpenRead or fmShareDenyNone)
   else
     FS := TFileStream.Create(Filename, fmCreate);
   try
     CreateFromStream(FS, Mode, Level, Mtime);
   except
+    { the object is not made, so nobody else frees it }
     FS.Free;
     raise;
   end;
+  { this object has opened it, so it closes it too }
   FOwnStream := True;
   FName := Filename;
   if FMode = 1 then
@@ -608,6 +660,7 @@ end;
 
 destructor TGzipFile.Destroy;
 begin
+  { a destructor does not raise }
   try
     Close;
   except
@@ -626,10 +679,12 @@ begin
   if FClosed then
     raise EGzipError.Create('read from closed file');
   N := Count;
+  { a negative number means all that is left }
   if N < 0 then
     N := Length(FData) - FPos;
   if FPos + N > Length(FData) then
     N := Length(FData) - FPos;
+  { the place may lie behind the end }
   if N < 0 then
     N := 0;
   Result := nil;
@@ -652,6 +707,7 @@ begin
   B := ReadAllBytes;
   Result := '';
   SetLength(Result, Length(B));
+  { the bytes as they are }
   for I := 0 to High(B) do
     Result[I + 1] := Chr(B[I]);
 end;
@@ -665,12 +721,15 @@ begin
     raise EGzipError.Create('not writable');
   if FClosed then
     raise EGzipError.Create('write to closed file');
+  { nothing to do, and no address of the first byte }
   if Length(Data) = 0 then
     Exit;
+  { both count the data before it is packed }
   FCrc := Crc32Update(FCrc, Data, 0, Length(Data));
   FSize := FSize + UInt64(Length(Data));
   PZStream(FStrm)^.next_in := @Data[0];
   PZStream(FStrm)^.avail_in := Length(Data);
+  { until zlib has taken all of it }
   while PZStream(FStrm)^.avail_in > 0 do
   begin
     PZStream(FStrm)^.next_out := @OutChunk[0];
@@ -698,10 +757,12 @@ end;
 procedure TGzipFile.SeekFromStart(Offset: Int64);
 begin
   if FMode <> 1 then
+    { as in Python, one could only go forward there }
     raise EGzipError.Create('cannot seek in write mode');
   if Offset < 0 then
     raise EGzipError.Create(Format(
       'Negative seek position %d', [Offset]));
+  { past the end means at the end }
   FPos := Offset;
   if FPos > Length(FData) then
     FPos := Length(FData);
@@ -717,9 +778,11 @@ end;
 
 procedure TGzipFile.Close;
 begin
+  { a second call does nothing }
   if FClosed then
     Exit;
   FClosed := True;
+  { the check and the size at the end }
   if FMode = 2 then
     FinishWrite;
   if FOwnStream and Assigned(FStream) then

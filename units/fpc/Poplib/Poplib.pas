@@ -169,6 +169,7 @@ begin
   FPort := APort;
   FSock := CreateSocket(Timeout);
   FFile := FSock.MakeBinary('rb');
+  { the server speaks first }
   FWelcome := GetResp;
 end;
 
@@ -176,6 +177,7 @@ constructor TPOP3Client.Create(Stream: TStream; const Encoding: string);
 begin
   inherited Create;
   FEncoding := Encoding;
+  { any stream can stand in for the server }
   FSock := TStreamSocket.Create(Stream);
   FFile := FSock.MakeBinary('rb');
 end;
@@ -188,12 +190,14 @@ begin
     on E: EPyOSError do
       { a destructor does not raise };
   end;
+  { one that this client made itself }
   FOwnContext.Free;
   inherited Destroy;
 end;
 
 function TPOP3Client.CreateSocket(const Timeout: Double): TPySocket;
 begin
+  { all reading here waits for the server }
   if Timeout = 0 then
     raise EPyValueError.Create(
       'Non-blocking socket (timeout=0) is not supported');
@@ -205,6 +209,7 @@ var
   F: TBinaryIOBase;
   S: TPySocket;
 begin
+  { empty the fields first, so a second call does nothing }
   F := FFile;
   FFile := nil;
   S := FSock;
@@ -248,6 +253,7 @@ end;
 
 procedure TPOP3Client.PutLine(const Line: RawByteString);
 begin
+  { level 1 shows the commands only, level 2 all lines }
   if FDebugging > 1 then
     Debug('*put* ' + PythonReprBytes(Line));
   if FSock = nil then
@@ -278,6 +284,7 @@ begin
   if FFile = nil then
     raise EPyAttributeError.Create(
       '''NoneType'' object has no attribute ''readline''');
+  { one more, to see that a line is too long }
   Data := FFile.ReadLine(Pop3MaxLine + 1);
   Octets := Length(Data);
   if Octets > Pop3MaxLine then
@@ -286,6 +293,7 @@ begin
   SetString(Line, PAnsiChar(Data), Octets);
   if FDebugging > 1 then
     Debug('*get* ' + PythonReprBytes(Line));
+  { the server has closed the connection }
   if Line = '' then
     raise EPop3ErrorProto.Create('-ERR EOF');
   { the server can send any combination of CR and LF, but a line ends in
@@ -305,6 +313,7 @@ begin
   Result := GetLine(O);
   if FDebugging > 1 then
     Debug('*resp* ' + PythonReprBytes(Result));
+  { all good answers start with + }
   if Copy(Result, 1, 1) <> '+' then
     raise EPop3ErrorProto.Create(PythonReprBytes(Result));
 end;
@@ -319,14 +328,17 @@ begin
   Result.Resp := GetResp;
   Count := 0;
   Line := GetLine(O);
+  { a dot alone ends the text }
   while Line <> '.' do
   begin
+    { a line that starts with a dot was sent with a second one }
     if Copy(Line, 1, 2) = '..' then
     begin
       Dec(O);
       Delete(Line, 1, 1);
     end;
     Inc(Result.Octets, O);
+    { grow in large steps, which is faster }
     if Count = Length(Result.Lines) then
       SetLength(Result.Lines, Count * 2 + 16);
     Result.Lines[Count] := Line;
@@ -392,6 +404,7 @@ begin
     Text := '';
     for I := 0 to High(Rets) do
     begin
+      { as Python shows a list }
       if I > 0 then
         Text := Text + ', ';
       Text := Text + PythonReprBytes(Rets[I]);
@@ -475,10 +488,12 @@ begin
   Result := '';
   if Copy(Welcome, 1, 3) <> '+OK' then
     Exit;
+  { +OK and at least one more character }
   First := Pos('<', Welcome, 5);
   if First = 0 then
     Exit;
   Last := Length(Welcome);
+  { the last > in the line }
   while (Last > First) and (Welcome[Last] <> '>') do
     Dec(Last);
   if Last > First then
@@ -495,6 +510,7 @@ begin
   if Stamp = '' then
     raise EPop3ErrorProto.Create('-ERR APOP not supported by server');
   Whole := nil;
+  { the password never goes over the line, only this hash }
   SetLength(Whole, Length(Stamp) + Length(Secret));
   Move(Stamp[1], Whole[0], Length(Stamp));
   if Secret <> nil then
@@ -553,10 +569,12 @@ begin
     SetLength(Line, Length(Lines[I]));
     if Line <> nil then
       Move(Lines[I][1], Line[0], Length(Line));
+    { a name, and then its parameters }
     Words := PythonSplit(CodecDecodeBytes(Line, 'ascii'), True);
     if Words = nil then
       raise EPyIndexError.Create('list index out of range');
     K := 0;
+    { a name that is there gets the new values }
     while (K < Length(Result.Keys)) and (Result.Keys[K] <> Words[0]) do
       Inc(K);
     if K = Length(Result.Keys) then
@@ -580,12 +598,14 @@ begin
     raise EPop3ErrorProto.Create('-ERR TLS support missing');
   if FTlsEstablished then
     raise EPop3ErrorProto.Create('-ERR TLS session already established');
+  { the server must know it }
   Caps := Capa;
   Found := False;
   for I := 0 to High(Caps.Keys) do
     Found := Found or (Caps.Keys[I] = 'STLS');
   if not Found then
     raise EPop3ErrorProto.Create('-ERR STLS not supported by server');
+  { one of our own, which checks no certificate }
   if Context = nil then
   begin
     if FOwnContext = nil then
@@ -593,6 +613,7 @@ begin
     Context := FOwnContext;
   end;
   Result := ShortCmd('STLS');
+  { from here on all is encrypted }
   Wrapped := Context.WrapSocket(FSock, False, FHost);
   { what the old file has buffered was not sent under TLS, and goes }
   FreeAndNil(FFile);
@@ -613,6 +634,7 @@ begin
     AContext := FOwnContext;
   end;
   FContext := AContext;
+  { the socket is made there, so the context must be set before }
   inherited Create(AHost, APort, Timeout);
 end;
 
@@ -623,6 +645,7 @@ begin
   Plain := inherited CreateSocket(Timeout);
   try
     Result := FContext.WrapSocket(Plain, False, FHost);
+  { the new socket has taken the connection over }
   finally
     Plain.Free;
   end;

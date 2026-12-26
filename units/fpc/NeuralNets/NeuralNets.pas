@@ -245,6 +245,7 @@ function ShapeSize(const Shape: array of Integer): Integer;
 var
   N: Integer;
 begin
+  { no axes at all: a single number, so the size is 1 }
   Result := 1;
   for N in Shape do
     Result := Result * N;
@@ -254,6 +255,7 @@ function SameShape(const A, B: TIntArray): Boolean;
 var
   I: Integer;
 begin
+  { [3] and [1, 3] have the same size but are not the same shape }
   if Length(A) <> Length(B) then
     Exit(False);
   for I := 0 to High(A) do
@@ -277,6 +279,7 @@ var
   I: Integer;
 begin
   Result := nil;
+  { a negative number gives an empty list }
   SetLength(Result, Math.Max(0, Count));
   for I := 0 to High(Result) do
     Result[I] := First + I;
@@ -300,6 +303,7 @@ end;
 function AxisOf(Axis, Count: Integer): Integer;
 begin
   Result := Axis;
+  { -1 is the last axis }
   if Result < 0 then
     Inc(Result, Count);
   if (Result < 0) or (Result >= Count) then
@@ -330,6 +334,7 @@ var
   Axes, I, K, N, OA, OB, SizeA, SizeB, Rows, R, Last: Integer;
   DimA, DimB, StrideA, StrideB, At: TIntArray;
 begin
+  { the shorter shape gets axes of length 1 in front, as in numpy }
   Axes := Math.Max(Length(A), Length(B));
   Shape := nil;
   DimA := nil;
@@ -353,12 +358,14 @@ begin
     K := I - (Axes - Length(B));
     if K >= 0 then
       DimB[I] := B[K];
+    { two lengths fit if they are equal or if one of them is 1 }
     if (DimA[I] <> DimB[I]) and (DimA[I] <> 1) and (DimB[I] <> 1) then
       raise ENeuralError.CreateFmt('shapes %s and %s do not fit together',
         [TextOf(A), TextOf(B)]);
     Shape[I] := Math.Max(DimA[I], DimB[I]);
     if (DimA[I] = 0) or (DimB[I] = 0) then
       Shape[I] := 0;
+    { an axis of length 1 is repeated, so its stride stays 0 }
     if DimA[I] > 1 then
       StrideA[I] := SizeA;
     if DimB[I] > 1 then
@@ -384,6 +391,8 @@ begin
       StepA := 1;
       StepB := 1;
     end;
+    { join the axis in front as long as its rows follow without a gap in A and
+      in B }
     while (Last > 0) and (Shape[Last - 1] > 0) and (Inner > 0) and
       (StrideA[Last - 1] = StepA * Inner) and
       (StrideB[Last - 1] = StepB * Inner) do
@@ -392,6 +401,7 @@ begin
       Inner := Inner * Shape[Last];
     end;
   end;
+  { the remaining axes give the number of rows }
   Rows := 1;
   for I := 0 to Last - 1 do
     Rows := Rows * Shape[I];
@@ -405,6 +415,7 @@ begin
   SetLength(At, Last);
   OA := 0;
   OB := 0;
+  { count through the axes as a clock does, and move the starts along }
   for R := 0 to Rows - 1 do
   begin
     RowsA[R] := OA;
@@ -417,6 +428,7 @@ begin
       Inc(OB, StrideB[N]);
       if At[N] < Shape[N] then
         Break;
+      { this axis is full: back to its start, and on with the one before }
       Dec(OA, StrideA[N] * Shape[N]);
       Dec(OB, StrideB[N] * Shape[N]);
       At[N] := 0;
@@ -436,6 +448,7 @@ begin
     if N < 0 then
       raise ENeuralError.Create('a tensor has no axis of negative length');
   Shape := IntsOf(AShape);
+  { SetLength fills the values with 0 }
   SetLength(Data, ShapeSize(AShape));
 end;
 
@@ -462,6 +475,7 @@ end;
 
 function TTensor.Item: Double;
 begin
+  { the size counts, so [1, 1] is fine as well }
   if Length(Data) <> 1 then
     raise ENeuralError.CreateFmt('a tensor of the shape %s is not one number',
       [ShapeText]);
@@ -470,6 +484,7 @@ end;
 
 procedure TTensor.WantGrad;
 begin
+  { only once, so that a gradient that is there already stays }
   if Grad = nil then
     SetLength(Grad, Length(Data));
 end;
@@ -481,6 +496,7 @@ end;
 
 { ---- TGraph ---- }
 
+{ the seed is for the dropout only; weights have their own generator }
 constructor TGraph.Create(ASeed: UInt32);
 begin
   inherited Create;
@@ -499,6 +515,7 @@ procedure TGraph.Clear;
 var
   I: Integer;
 begin
+  { every tensor that the graph made; parameters belong to their modules }
   for I := 0 to FCount - 1 do
     FMade[I].Free;
   FCount := 0;
@@ -510,12 +527,15 @@ var
   I: Integer;
 begin
   Result := TTensor.Create(AShape);
+  { the list doubles, since a graph makes many tensors }
   if FCount = Length(FMade) then
     SetLength(FMade, 2 * FCount + 64);
   FMade[FCount] := Result;
   Inc(FCount);
+  { without recording there is no way back, which saves memory and time }
   if not Recording then
     Exit;
+  { a gradient is needed if one of the parents needs one }
   for I := 0 to High(Parents) do
     if (Parents[I] <> nil) and Parents[I].FNeedsGrad then
       Result.FNeedsGrad := True;
@@ -532,6 +552,7 @@ var
   I, K: Integer;
   T: TTensor;
 begin
+  { the gradient of several numbers would not be defined }
   if Loss.Size <> 1 then
     raise ENeuralError.CreateFmt('Backward starts from one number, not from ' +
       'the shape %s', [Loss.ShapeText]);
@@ -539,15 +560,20 @@ begin
     raise ENeuralError.Create('Backward: nothing behind the loss wants a ' +
       'gradient');
   Loss.WantGrad;
+  { the slope of the loss with respect to itself }
   Loss.Grad[0] := Loss.Grad[0] + 1.0;
   { parents were made before their children }
+  { so from the last tensor to the first, each one is complete before it hands
+    on }
   for I := FCount - 1 downto 0 do
   begin
     T := FMade[I];
+    { not on the way to the loss, or an input }
     if (T.Grad = nil) or (T.FBackward = nil) then
       Continue;
     for K := 0 to High(T.FParents) do
       if (T.FParents[K] <> nil) and T.FParents[K].FNeedsGrad then
+        { the parents get their place for the gradient first }
         T.FParents[K].WantGrad;
     T.FBackward(T);
     { once is enough: a second call would count it twice }
@@ -558,6 +584,7 @@ end;
 { The gradient of a parent, nil if it wants none }
 function GradOf(T: TTensor; Parent: Integer): TDoubleArray;
 begin
+  { the callers skip a parent that gives nil }
   Result := nil;
   if (T.FParents[Parent] <> nil) and T.FParents[Parent].FNeedsGrad then
     Result := T.FParents[Parent].Grad;
@@ -570,6 +597,7 @@ begin
     raise ENeuralError.CreateFmt('Input: %d values for the shape %s',
       [Length(Data), TextOf(IntsOf(Shape))]);
   Result := Make(Shape, [], nil);
+  { a copy, so that later changes of the caller do no harm }
   Result.Data := Copy(Data);
 end;
 
@@ -589,6 +617,7 @@ end;
 
 function TGraph.Detach(A: TTensor): TTensor;
 begin
+  { without parents, so no gradient goes back from here }
   Result := Make(A.Shape, [], nil);
   Result.Data := Copy(A.Data);
 end;
@@ -607,6 +636,7 @@ begin
   B := T.FParents[1];
   GA := GradOf(T, 0);
   GB := GradOf(T, 1);
+  { the same rows as on the way forward }
   Broadcast(A.Shape, B.Shape, Shape, RowsA, RowsB, Inner, StepA, StepB);
   P := 0;
   for R := 0 to High(RowsA) do
@@ -615,6 +645,8 @@ begin
     PB := RowsB[R];
     for I := 0 to Inner - 1 do
     begin
+      { G is the slope of the loss with respect to the result; the chain rule
+        does the rest }
       G := T.Grad[P];
       SlopeA := G;
       SlopeB := G;
@@ -629,9 +661,11 @@ begin
         cDiv:
           begin
             SlopeA := G / B.Data[PB];
+            { -a / b^2, and a / b is the result }
             SlopeB := -SlopeA * T.Data[P];
           end;
         cMax, cMin:
+          { equal values share the slope, as in PyTorch }
           if A.Data[PA] = B.Data[PB] then
           begin
             SlopeA := 0.5 * G;
@@ -642,6 +676,8 @@ begin
           else
             SlopeA := 0.0;
       end;
+      { added, not set: a repeated value collects the slopes of all its places
+        }
       if GA <> nil then
         GA[PA] := GA[PA] + SlopeA;
       if GB <> nil then
@@ -664,6 +700,7 @@ begin
   Result.FKind := Kind;
   if Result.Data = nil then
     Exit;
+  { pointers, as this is one of the inner loops of a network }
   Z := @Result.Data[0];
   for R := 0 to High(RowsA) do
   begin
@@ -671,6 +708,7 @@ begin
     Y := @B.Data[RowsB[R]];
     case Kind of
       cAdd:
+        { with a step of 0 the same value is used again and again }
         for I := 0 to Inner - 1 do
           Z[I] := X[I * StepA] + Y[I * StepB];
       cSub:
@@ -731,6 +769,7 @@ var
   G: TDoubleArray;
   I: Integer;
 begin
+  { the slopes were stored on the way forward }
   G := T.FParents[0].Grad;
   if Length(T.FReals) = Length(G) then
     for I := 0 to High(G) do
@@ -746,6 +785,7 @@ begin
   if (Length(Values) <> A.Size) or (Length(Slopes) <> A.Size) then
     raise ENeuralError.Create('Custom: a value and a slope for each value of ' +
       'the tensor');
+  { the caller knows the slope of its own function }
   Result := Make(A.Shape, [A], @SlopeBackward);
   Result.Data := Copy(Values);
   Result.FReals := Slopes;
@@ -756,6 +796,7 @@ var
   I: Integer;
 begin
   Result := Make(A.Shape, [A], @SlopeBackward);
+  { one slope is enough, and the shift does not change it }
   Result.FReals := TDoubleArray.Create(Factor);
   for I := 0 to High(A.Data) do
     Result.Data[I] := A.Data[I] * Factor + Shift;
@@ -774,11 +815,13 @@ begin
   if X <= 0.0 then
     raise ENeuralError.Create('ukLogGamma is for values above 0');
   Result := 0.0;
+  { the function at X from the function at X + 1, until the series is exact }
   while X < 10.0 do
   begin
     Result := Result - 1.0 / X;
     X := X + 1.0;
   end;
+  { the series for large X with the numbers of Bernoulli }
   Y := 1.0 / Sqr(X);
   Result := Result + Ln(X) - 0.5 / X - Y * (1.0 / 12.0 - Y * (1.0 / 120.0 -
     Y * (1.0 / 252.0 - Y * (1.0 / 240.0 - Y * (1.0 / 132.0)))));
@@ -797,6 +840,7 @@ begin
   Result := Make(A.Shape, [A], @SlopeBackward);
   Slopes := nil;
   SetLength(Slopes, A.Size);
+  { the defaults of PyTorch }
   if (Kind = ukLeakyRelu) and (Parameter = 0.0) then
     Parameter := 0.01;
   if (Kind = ukElu) and (Parameter = 0.0) then
@@ -806,6 +850,7 @@ begin
     X := A.Data[I];
     Y := 0.0;
     S := 0.0;
+    { Y is the value and S its slope }
     case Kind of
       ukRelu:
         if X > 0.0 then
@@ -832,18 +877,23 @@ begin
         end
         else
         begin
+          { A (e^x - 1), whose slope is A e^x }
           S := Parameter * System.Exp(X);
           Y := S - Parameter;
         end;
       ukGelu:
         begin
+          { x times the probability of a normal number below x }
           S := 0.5 * MathX.Erfc(-X * cRootHalf);
           Y := X * S;
+          { beyond 38 the density is 0 in a Double }
           if System.Abs(X) < 38.0 then
             S := S + X * cDensity * System.Exp(-0.5 * X * X);
         end;
       ukSigmoid, ukSilu:
         begin
+          { two forms of the same function, so that the exponential never
+            overflows }
           if X >= 0.0 then
             Y := 1.0 / (1.0 + System.Exp(-Math.Min(X, 700.0)))
           else
@@ -851,6 +901,7 @@ begin
             Y := System.Exp(Math.Max(X, -700.0));
             Y := Y / (1.0 + Y);
           end;
+          { the slope follows from the value }
           S := Y * (1.0 - Y);
           if Kind = ukSilu then
           begin
@@ -864,6 +915,7 @@ begin
           S := 1.0 - Y * Y;
         end;
       ukSoftplus:
+        { beyond 35 the function is x up to rounding }
         if X > 35.0 then
         begin
           Y := X;
@@ -872,6 +924,7 @@ begin
         else if X > -700.0 then
         begin
           S := System.Exp(X);
+          { ln(1 + e^x), whose slope is the sigmoid }
           Y := MathX.Log1p(S);
           S := S / (1.0 + S);
         end;
@@ -888,6 +941,7 @@ begin
       ukSqrt:
         begin
           Y := System.Sqrt(X);
+          { infinite at 0, as in PyTorch }
           S := 0.5 / Y;
         end;
       ukSquare:
@@ -898,6 +952,7 @@ begin
       ukAbs:
         begin
           Y := System.Abs(X);
+          { 0 at 0 }
           S := Math.Sign(X);
         end;
       ukSin:
@@ -919,6 +974,7 @@ begin
     Result.Data[I] := Y;
     Slopes[I] := S;
   end;
+  { the slopes are only kept when there is a way back }
   if Result.FNeedsGrad then
     Result.FReals := Slopes;
 end;
@@ -980,6 +1036,7 @@ var
   Inner, StepA, StepB, R, I, P: Integer;
 begin
   Broadcast(A.Shape, Mask.Shape, Shape, RowsA, RowsB, Inner, StepA, StepB);
+  { the mask may be repeated, the tensor may not }
   if not SameShape(Shape, A.Shape) then
     raise ENeuralError.Create('MaskedFill: the mask is larger than the ' +
       'tensor');
@@ -990,6 +1047,7 @@ begin
   for R := 0 to High(RowsA) do
     for I := 0 to Inner - 1 do
     begin
+      { a covered place has the slope 0, as its value does not depend on A }
       if Mask.Data[RowsB[R] + I * StepB] <> 0.0 then
         Result.Data[P] := Value
       else
@@ -1005,13 +1063,16 @@ var
 begin
   if not ((Share >= 0.0) and (Share < 1.0)) then
     raise ENeuralError.Create('Dropout: the share is from 0 to below 1');
+  { forecasts use all values }
   if not Training or (Share = 0.0) then
     Exit(A);
   Result := Make(A.Shape, [A], @SlopeBackward);
   SetLength(Result.FReals, A.Size);
   for I := 0 to High(A.Data) do
+    { the others stay 0 }
     if NumpyRandom.RandomSample(Random) >= Share then
     begin
+      { enlarged, so that the sum stays the same on average }
       Result.FReals[I] := 1.0 / (1.0 - Share);
       Result.Data[I] := A.Data[I] * Result.FReals[I];
     end;
@@ -1024,6 +1085,7 @@ var
   S0, S1, S2, S3: Double;
   I: Integer;
 begin
+  { four sums side by side, which the processor can compute at the same time }
   S0 := 0.0;
   S1 := 0.0;
   S2 := 0.0;
@@ -1037,6 +1099,7 @@ begin
     S3 := S3 + X[I + 3] * Y[I + 3];
     Inc(I, 4);
   end;
+  { the rest, up to three values }
   while I < Count do
   begin
     S0 := S0 + X[I] * Y[I];
@@ -1050,6 +1113,7 @@ procedure AddScaled(Y, X: PDouble; Factor: Double; Count: Integer); inline;
 var
   I: Integer;
 begin
+  { zeros are frequent after a Relu }
   if Factor = 0.0 then
     Exit;
   I := 0;
@@ -1090,6 +1154,7 @@ begin
   begin
     PA := T.FInts[Batch];
     PB := T.FMore[Batch];
+    { the gradient of A is G B', that of B is A' G }
     for I := 0 to N - 1 do
     begin
       for J := 0 to K - 1 do
@@ -1097,6 +1162,8 @@ begin
         if GA <> nil then
           GA[PA + J] := GA[PA + J] + DotOf(G, @B.Data[PB + J * M], M);
         if GB <> nil then
+          { row by row, so that the values are read in the order of the memory
+            }
           AddScaled(@GB[PB + J * M], G, A.Data[PA + J], M);
       end;
       Inc(PA, K);
@@ -1118,6 +1185,7 @@ begin
   N := A.Dim(-2);
   K := A.Dim(-1);
   M := B.Dim(-1);
+  { the axes before the last two are repeated like those of two tensors }
   Broadcast(Copy(A.Shape, 0, Length(A.Shape) - 2), Copy(B.Shape, 0,
     Length(B.Shape) - 2), Shape, RowsA, RowsB, Inner, StepA, StepB);
   Batch := Length(RowsA) * Inner;
@@ -1128,6 +1196,7 @@ begin
   for R := 0 to High(RowsA) do
     for I := 0 to Inner - 1 do
     begin
+      { here the start is counted in matrices, so times the size of one }
       Result.FInts[R * Inner + I] := (RowsA[R] + I * StepA) * N * K;
       Result.FMore[R * Inner + I] := (RowsB[R] + I * StepB) * K * M;
     end;
@@ -1137,6 +1206,7 @@ begin
   for R := 0 to Batch - 1 do
   begin
     PA := Result.FInts[R];
+    { a row of the result is a sum of rows of B }
     for I := 0 to N - 1 do
     begin
       for J := 0 to K - 1 do
@@ -1163,11 +1233,13 @@ begin
   Ins := W.Shape[1];
   if Outs * Ins = 0 then
     Exit;
+  { all axes but the last one count as rows }
   for R := 0 to X.Size div Ins - 1 do
     for O := 0 to Outs - 1 do
     begin
       G := T.Grad[R * Outs + O];
       if GX <> nil then
+        { the row of weights of this output, times its slope }
         AddScaled(@GX[R * Ins], @W.Data[O * Ins], G, Ins);
       if GW <> nil then
         AddScaled(@GW[O * Ins], @X.Data[R * Ins], G, Ins);
@@ -1181,6 +1253,7 @@ var
   Shape: TIntArray;
   Ins, Outs, R, O: Integer;
 begin
+  { a layer has a weight for each pair of output and input }
   if (Length(Weight.Shape) <> 2) or (Length(X.Shape) = 0) or (X.Dim(-1) <>
     Weight.Shape[1]) then
     raise ENeuralError.CreateFmt('Linear: values %s and weights %s',
@@ -1189,6 +1262,7 @@ begin
   Ins := Weight.Shape[1];
   if (Bias <> nil) and (Bias.Size <> Outs) then
     raise ENeuralError.Create('Linear: one bias for each output');
+  { the shape stays, only the last axis changes its length }
   Shape := Copy(X.Shape);
   Shape[High(Shape)] := Outs;
   Result := Make(Shape, [X, Weight, Bias], @LinearBackward);
@@ -1197,6 +1271,7 @@ begin
   for R := 0 to X.Size div Ins - 1 do
     for O := 0 to Outs - 1 do
     begin
+      { each output is the product of its weights and the inputs }
       Result.Data[R * Outs + O] := DotOf(@X.Data[R * Ins],
         @Weight.Data[O * Ins], Ins);
       if Bias <> nil then
@@ -1214,6 +1289,7 @@ var
 begin
   G := T.FParents[0].Grad;
   for I := 0 to High(G) do
+    { every value has the same slope: 1 for a sum, 1 / N for a mean }
     G[I] := G[I] + T.Grad[0] * T.FReals[0];
 end;
 
@@ -1248,6 +1324,7 @@ begin
   for B := 0 to T.FInts[0] - 1 do
     for K := 0 to N - 1 do
       for I := 0 to After - 1 do
+        { each sum hands its slope to all values that went into it }
         G[(B * N + K) * After + I] := G[(B * N + K) * After + I] +
           T.Grad[B * After + I] * T.FReals[0];
 end;
@@ -1260,6 +1337,7 @@ begin
   if Keep then
     Result[Axis] := 1
   else
+    { the axis is gone }
     Delete(Result, Axis, 1);
 end;
 
@@ -1276,6 +1354,7 @@ begin
   for B := 0 to Before - 1 do
     for K := 0 to N - 1 do
       for I := 0 to After - 1 do
+        { B counts the blocks before the axis, I the places after it }
         Result.Data[B * After + I] := Result.Data[B * After + I] +
           A.Data[(B * N + K) * After + I];
 end;
@@ -1301,6 +1380,7 @@ begin
   N := A.Dim(Axis);
   if N <= Ord(Sample) then
     raise ENeuralError.Create('Variance: too few values');
+  { the mean of the squared distances; Sample divides by N - 1 }
   Result := Scale(Sum(Square(Sub(A, Mean(A, Axis, True))), Axis, Keep),
     1.0 / (N - Ord(Sample)));
 end;
@@ -1313,6 +1393,7 @@ var
 begin
   G := T.FParents[0].Grad;
   for I := 0 to High(T.FMore) do
+    { -1 means that the value comes from nowhere }
     if T.FMore[I] >= 0 then
       G[T.FMore[I]] := G[T.FMore[I]] + T.Grad[I];
 end;
@@ -1336,10 +1417,13 @@ begin
       for K := 1 to N - 1 do
       begin
         P := (B * N + K) * After + I;
+        { the sign turns the search for the largest into one for the smallest
+          }
         if Sign * A.Data[P] > Sign * A.Data[Best] then
           Best := P;
       end;
       Result.Data[B * After + I] := A.Data[Best];
+      { only the value that was chosen gets a slope }
       Result.FMore[B * After + I] := Best;
     end;
 end;
@@ -1372,6 +1456,8 @@ begin
       for I := P to P + N - 1 do
         Sum := Sum + T.Grad[I];
       for I := P to P + N - 1 do
+        { for the logarithm: the slope less the share times the sum of all
+          slopes }
         G[I] := G[I] + T.Grad[I] - T.FReals[I] * Sum;
     end
     else
@@ -1379,6 +1465,7 @@ begin
       for I := P to P + N - 1 do
         Sum := Sum + T.Grad[I] * T.Data[I];
       for I := P to P + N - 1 do
+        { each share grows with its own value and shrinks with all others }
         G[I] := G[I] + T.Data[I] * (T.Grad[I] - Sum);
     end;
   end;
@@ -1398,6 +1485,7 @@ begin
   begin
     Shares[I] := 0.0;
     if Data[I] > Largest - 700.0 then
+      { the largest value is taken off first, so that nothing overflows }
       Shares[I] := System.Exp(Data[I] - Largest);
     All := All + Shares[I];
   end;
@@ -1411,6 +1499,7 @@ var
   Largest, All: Double;
 begin
   Axis := AxisOf(Axis, Length(A.Shape));
+  { other axes are moved to the end and back }
   if Axis <> High(A.Shape) then
     Exit(Transpose(Softmax(Transpose(A, Axis, -1)), Axis, -1));
   Result := Make(A.Shape, [A], @SoftmaxBackward);
@@ -1434,6 +1523,8 @@ begin
     begin
       SharesOf(A.Data, R * N, N, Result.FReals, Largest, All);
       for I := R * N to R * N + N - 1 do
+        { from the sums directly, so that tiny shares do not become the
+          logarithm of 0 }
         Result.Data[I] := A.Data[I] - Largest - Ln(All);
     end;
 end;
@@ -1451,6 +1542,8 @@ begin
     for I := 0 to After - 1 do
     begin
       Sum := 0.0;
+      { a value is in all later sums, so its slope is the sum from there to
+        the end }
       for K := N - 1 downto 0 do
       begin
         P := (B * N + K) * After + I;
@@ -1475,6 +1568,7 @@ begin
       for I := 0 to After - 1 do
       begin
         P := (B * N + K) * After + I;
+        { the value of one step before is After places back }
         Result.Data[P] := Result.Data[P] + Result.Data[P - After];
       end;
 end;
@@ -1500,11 +1594,13 @@ begin
   Open := -1;
   Known := 1;
   for I := 0 to High(Shape) do
+    { one axis may be left open }
     if (Shape[I] = -1) and (Open < 0) then
       Open := I
     else
       Known := Known * Shape[I];
   if (Open >= 0) and (Known > 0) then
+    { its length follows from the others }
     Shape[Open] := A.Size div Known;
   if ShapeSize(Shape) <> A.Size then
     raise ENeuralError.CreateFmt('Reshape: %s does not become %s',
@@ -1532,6 +1628,7 @@ begin
   SetLength(At, Axes);
   SetLength(Used, Axes);
   Size := 1;
+  { how far apart the values of each axis lie }
   for I := Axes - 1 downto 0 do
   begin
     Strides[I] := Size;
@@ -1540,6 +1637,7 @@ begin
   for I := 0 to Axes - 1 do
   begin
     N := AxisOf(Order[I], Axes);
+    { no axis twice }
     if Used[N] = 1 then
       raise ENeuralError.Create('Permute: name every axis once');
     Used[N] := 1;
@@ -1549,6 +1647,7 @@ begin
   Result := Make(Shape, [A], @PickBackward);
   SetLength(Result.FMore, A.Size);
   P := 0;
+  { count through the new shape and follow along in the old order }
   for I := 0 to A.Size - 1 do
   begin
     Result.Data[I] := A.Data[P];
@@ -1560,6 +1659,7 @@ begin
       Inc(P, Steps[N]);
       if At[N] < Shape[N] then
         Break;
+      { the axis is full: back to its start }
       Dec(P, Steps[N] * Shape[N]);
       At[N] := 0;
       Dec(N);
@@ -1574,6 +1674,7 @@ begin
   Order := CountUp(Length(A.Shape));
   Axis1 := AxisOf(Axis1, Length(A.Shape));
   Axis2 := AxisOf(Axis2, Length(A.Shape));
+  { all axes stay but these two }
   Order[Axis1] := Axis2;
   Order[Axis2] := Axis1;
   Result := Permute(A, Order);
@@ -1583,6 +1684,7 @@ function TGraph.Unsqueeze(A: TTensor; Axis: Integer): TTensor;
 var
   Shape: TIntArray;
 begin
+  { the new axis may also be the last one, hence + 1 }
   Axis := AxisOf(Axis, Length(A.Shape) + 1);
   Shape := Copy(A.Shape);
   Insert(1, Shape, Axis);
@@ -1607,6 +1709,7 @@ begin
   After := T.FInts[1];
   Row := 0;
   for Part := 0 to High(T.FParents) do
+    { the length of a row that all parts share }
     Inc(Row, T.FInts[2 + Part] * After);
   First := 0;
   for Part := 0 to High(T.FParents) do
@@ -1616,6 +1719,7 @@ begin
     if G <> nil then
       for B := 0 to T.FInts[0] - 1 do
         for I := 0 to N - 1 do
+          { each part takes its piece of the row }
           G[B * N + I] := G[B * N + I] + T.Grad[B * Row + First + I];
     Inc(First, N);
   end;
@@ -1639,6 +1743,7 @@ begin
   begin
     if Length(Parts[Part].Shape) <> Length(Shape) then
       raise ENeuralError.Create('Concat: the parts have different axes');
+    { all axes but this one have to agree }
     for I := 0 to High(Shape) do
       if (I <> Axis) and (Parts[Part].Shape[I] <> Shape[I]) then
         raise ENeuralError.CreateFmt('Concat: %s does not fit to %s',
@@ -1654,6 +1759,7 @@ begin
   begin
     N := Lengths[Part] * After;
     if N > 0 then
+      { row by row, one part next to the other }
       for B := 0 to Before - 1 do
         Move(Parts[Part].Data[B * N], Result.Data[B * Row + First], N *
           SizeOf(Double));
@@ -1669,6 +1775,7 @@ begin
   Thick := nil;
   SetLength(Thick, Length(Parts));
   for I := 0 to High(Parts) do
+    { each part gets a new axis, along which they are joined }
     Thick[I] := Unsqueeze(Parts[I], Axis);
   Result := Concat(Thick, Axis);
 end;
@@ -1690,6 +1797,7 @@ begin
   for B := 0 to Before - 1 do
     for K := 0 to High(Indices) do
     begin
+      { every place is checked, as a wrong one would read foreign memory }
       if (Indices[K] < 0) or (Indices[K] >= N) then
         raise ENeuralError.CreateFmt('Select: place %d of %d', [Indices[K],
           N]);
@@ -1697,6 +1805,7 @@ begin
       for I := 0 to After - 1 do
       begin
         Result.Data[P] := A.Data[Place + I];
+        { a place can be taken several times; its slopes add up }
         Result.FMore[P] := Place + I;
         Inc(P);
       end;
@@ -1728,6 +1837,7 @@ begin
   Axis := AxisOf(Axis, Length(A.Shape));
   Around(A.Shape, Axis, Before, After);
   N := A.Shape[Axis];
+  { a negative start counts from the end }
   if Start < 0 then
     Inc(Start, N);
   if (Start < 0) or (Count < 0) or (Start > N - Count) then
@@ -1740,6 +1850,7 @@ begin
     After);
   if Result.Data <> nil then
     for B := 0 to Before - 1 do
+      { whole blocks at once }
       Move(A.Data[(B * N + Start) * After], Result.Data[B * Count * After],
         Count * After * SizeOf(Double));
 end;
@@ -1753,9 +1864,11 @@ begin
   for I := 0 to High(Shape) do
   begin
     K := I - (Length(Shape) - Length(A.Shape));
+    { -1 keeps the length of that axis }
     if (Shape[I] = -1) and (K >= 0) then
       Shape[I] := A.Shape[K];
   end;
+  { adding zeros of the wanted shape repeats the values }
   Result := Add(A, Zeros(Shape));
   if not SameShape(Result.Shape, Shape) then
     raise ENeuralError.CreateFmt('Expand: %s does not become %s',
@@ -1773,6 +1886,7 @@ begin
   Tail := Copy(A.Shape);
   Shape[Axis] := Before;
   Tail[Axis] := After;
+  { zeros in front and behind }
   Result := Concat([Zeros(Shape), A, Zeros(Tail)], Axis);
 end;
 
@@ -1787,6 +1901,7 @@ begin
   Width := T.Dim(-1);
   for I := 0 to High(T.FInts) do
     for K := 0 to Width - 1 do
+      { a row that was looked up several times collects all its slopes }
       G[T.FInts[I] * Width + K] := G[T.FInts[I] * Width + K] +
         T.Grad[I * Width + K];
 end;
@@ -1803,6 +1918,7 @@ begin
   Result := Make(System.Concat(IntsOf(AShape), IntsOf([Width])), [Weight],
     @EmbeddingBackward);
   Result.FInts := Copy(Indices);
+  { each number stands for a row of the weights }
   for I := 0 to High(Indices) do
   begin
     if (Indices[I] < 0) or (Indices[I] >= Weight.Shape[0]) then
@@ -1825,6 +1941,7 @@ var
 begin
   Stride := Settings[0];
   Dilation := Settings[2];
+  { each group of outputs sees only its group of inputs }
   GroupIns := Ins div Settings[3];
   GroupOuts := Outs div Settings[3];
   for B := 0 to Batch - 1 do
@@ -1833,6 +1950,7 @@ begin
       Target := Y + (B * Outs + O) * Steps;
       for C := 0 to GroupIns - 1 do
       begin
+        { the channel of the inputs, whose group follows from the output }
         S := (B * Ins + (O div GroupOuts) * GroupIns + C) * Long;
         for K := 0 to Width - 1 do
         begin
@@ -1848,6 +1966,7 @@ begin
             Continue;
           Source := X + S + Shift;
           W := Weight[(O * GroupIns + C) * Width + K];
+          { the bounds are known, so the inner loops need no test }
           if Forward then
           begin
             while First <= Last do
@@ -1864,6 +1983,8 @@ begin
             Slope := nil;
           while First <= Last do
           begin
+            { the slope of a weight: all pairs of input and output that it
+              joined }
             Sum := Sum + Target[First] * Source[First * Stride];
             if Slope <> nil then
               Slope[First * Stride] := Slope[First * Stride] + W *
@@ -1894,11 +2015,13 @@ begin
   X := T.FParents[0];
   W := T.FParents[1];
   Steps := T.Dim(-1);
+  { here the outputs are the slopes of the result }
   RunConv(PointerTo(X.Data), PointerTo(W.Data), PointerTo(T.Grad),
     PointerTo(GradOf(T, 0)), PointerTo(GradOf(T, 1)), X.Shape[0], X.Shape[1],
     X.Shape[2], W.Shape[0], W.Shape[2], Steps, T.FInts, False);
   GB := GradOf(T, 2);
   if GB <> nil then
+    { the bias went into every step of its channel }
     for B := 0 to X.Shape[0] - 1 do
       for O := 0 to High(GB) do
         for I := 0 to Steps - 1 do
@@ -1917,10 +2040,12 @@ begin
   if (Weight.Shape[1] * Groups <> X.Shape[1]) or (Outs mod Groups <> 0) then
     raise ENeuralError.CreateFmt('Conv1d: values %s and weights %s',
       [X.ShapeText, Weight.ShapeText]);
+  { the dilated kernel is Dilation * (Width - 1) + 1 places long }
   Room := X.Shape[2] + PadBefore + PadAfter - Dilation * (Weight.Shape[2] -
     1) - 1;
   if Room < 0 then
     raise ENeuralError.Create('Conv1d: the kernel is wider than the values');
+  { one step more for each stride that fits }
   Steps := Room div Stride + 1;
   Result := Make([X.Shape[0], Outs, Steps], [X, Weight, Bias],
     @ConvBackward);
@@ -1946,6 +2071,7 @@ begin
     or (Padding < 0) then
     raise ENeuralError.Create('MaxPool1d: a setting is out of range');
   Long := X.Dim(-1);
+  { the same rule for the steps as in Conv1d }
   Room := Long + 2 * Padding - Dilation * (Width - 1) - 1;
   if Room < 0 then
     raise ENeuralError.Create('MaxPool1d: the window is wider than the ' +
@@ -1962,6 +2088,7 @@ begin
   for R := 0 to X.Size div Long - 1 do
     for S := 0 to Steps - 1 do
     begin
+      { places outside of the values do not take part }
       Best := -1;
       for K := 0 to Width - 1 do
       begin
@@ -1991,6 +2118,7 @@ begin
       begin
         P := S * T.FInts[1] + K - T.FInts[2];
         if (P >= 0) and (P < Long) then
+          { each value in the window has an equal share }
           G[R * Long + P] := G[R * Long + P] + T.Grad[R * Steps + S] /
             T.FInts[0];
       end;
@@ -2007,6 +2135,7 @@ begin
   if (Width < 1) or (Stride < 1) or (Padding < 0) or (2 * Padding > Width) or
     (Long + 2 * Padding < Width) then
     raise ENeuralError.Create('AvgPool1d: a setting is out of range');
+  { the padding counts as zeros, so the divisor is always Width }
   Steps := (Long + 2 * Padding - Width) div Stride + 1;
   Shape := Copy(X.Shape);
   Shape[High(Shape)] := Steps;
@@ -2042,10 +2171,12 @@ begin
     Along := 0.0;
     for I := P to P + N - 1 do
     begin
+      { the mean of the slopes, and their share along the result itself }
       Mean := Mean + T.Grad[I] / N;
       Along := Along + T.Grad[I] * T.Data[I] / N;
     end;
     for I := P to P + N - 1 do
+      { a shift or a stretch of the row has no effect, so both are taken out }
       G[I] := G[I] + T.FReals[R] * (T.Grad[I] - Mean - Along * T.Data[I]);
   end;
 end;
@@ -2058,6 +2189,7 @@ var
 begin
   if (Axes < 1) or (Axes > Length(X.Shape)) then
     raise ENeuralError.Create('LayerNorm: too many axes');
+  { so many values form one row }
   N := ShapeSize(Copy(X.Shape, Length(X.Shape) - Axes, Axes));
   Result := Make(X.Shape, [X], @LayerNormBackward);
   Result.FInts := IntsOf([N]);
@@ -2074,6 +2206,7 @@ begin
     Spread := 0.0;
     for I := P to P + N - 1 do
       Spread := Spread + Sqr(X.Data[I] - Middle);
+    { Epsilon keeps a constant row from a division by 0 }
     Result.FReals[R] := 1.0 / System.Sqrt(Spread / N + Epsilon);
     for I := P to P + N - 1 do
       Result.Data[I] := (X.Data[I] - Middle) * Result.FReals[R];

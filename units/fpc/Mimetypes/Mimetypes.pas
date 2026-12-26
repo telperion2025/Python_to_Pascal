@@ -13,11 +13,14 @@ unit Mimetypes;
   Deviations and Pascal adaptations (documented):
   - CPython None results are '' (empty string); GuessType
     returns True when a type was found.
-  - Windows registry reading is not implemented (POSIX
-    knownfiles only, as on CPython non-Windows).
-  - urlparse is reduced to scheme/authority/query/fragment
-    stripping (no params splitting); splitdrive is the
-    POSIX no-op, matching CPython on POSIX platforms.
+  - On Windows, ReadWindowsRegistry reads the types of
+    HKEY_CLASSES_ROOT, as _mimetypes_read_windows_registry of
+    Modules/_winapi.c does, and init() calls it; elsewhere it
+    does nothing, as in Python.
+  - A URL that urlparse refuses raises UrlParser's
+    EUrlParseError.
+  - _main() is MimetypesOutput, which returns what it prints,
+    and MimetypesMain, which is the whole command line.
   - ReadMimeTypesFile returns a TMimeTypes instance (the
     caller owns it) instead of CPython's dict return;
     Pascal-ergonomic addition GuessTypeOnly returns just
@@ -79,7 +82,15 @@ type
       Strict: Boolean = True);
     procedure ReadFile(const FileName: string;
       Strict: Boolean = True);
+    { The types that the Windows registry has for extensions;
+      nothing on other systems. }
+    procedure ReadWindowsRegistry(Strict: Boolean = True);
   end;
+
+var
+  { mimetypes.knownfiles: the files that the module-level
+    database is read from, where they exist }
+  KnownFiles: TStringArray;
 
 { Module-level database, mirroring CPython's global _db. }
 procedure MimetypesInit;
@@ -96,10 +107,25 @@ procedure MimetypesAddType(const Typ, Ext: string;
 function ReadMimeTypesFile(const FileName: string):
   TMimeTypes;
 
+{ What _main() prints for these arguments; ExitCode is what it
+  ends the program with. }
+function MimetypesOutput(const Args: array of string;
+  out ExitCode: Integer): string;
+{ _main(): the command line "python -m mimetypes" }
+procedure MimetypesMain;
+
 implementation
+
+uses
+{$IFDEF WINDOWS}
+  Windows, OsPath,
+{$ENDIF}
+  UrlParser, GetOptX;
+
 
 { TABLES_START }
 const
+  { short endings and the two that they stand for }
   cSuffixExt: array[0..5] of string = (
     '.svgz',
     '.tgz',
@@ -116,6 +142,7 @@ const
     '.tar.bz2',
     '.tar.xz'
   );
+  { endings that only tell how the file is packed }
   cEncExt: array[0..4] of string = (
     '.gz',
     '.Z',
@@ -130,6 +157,7 @@ const
     'xz',
     'br'
   );
+  { the registered types; both lists go side by side }
   cStrictExt: array[0..151] of string = (
     '.js',
     '.mjs',
@@ -438,6 +466,7 @@ const
     'video/x-msvideo',
     'video/x-sgi-movie'
   );
+  { types that are in use but were never registered }
   cCommonExt: array[0..8] of string = (
     '.rtf',
     '.midi',
@@ -463,7 +492,8 @@ const
 { TABLES_END }
 
 const
-  KnownFiles: array[0..8] of string = (
+  { where Unix systems keep such lists; one is there twice, as in Python }
+  DefaultKnownFiles: array[0..8] of string = (
     '/etc/mime.types',
     '/etc/httpd/mime.types',
     '/etc/httpd/conf/mime.types',
@@ -482,6 +512,7 @@ var
 begin
   Result := S;
   for I := 1 to Length(Result) do
+    { only A to Z, whatever the language of the system }
     if (Result[I] >= 'A') and (Result[I] <= 'Z') then
       Result[I] := Char(Ord(Result[I]) + 32);
 end;
@@ -493,6 +524,7 @@ var
   Prefix: string;
   AllDots: Boolean;
 begin
+  { the last slash }
   SepIndex := 0;
   for I := Length(P) downto 1 do
     if P[I] = '/' then
@@ -500,6 +532,7 @@ begin
       SepIndex := I;
       Break;
     end;
+  { the last dot }
   DotIndex := 0;
   for I := Length(P) downto 1 do
     if P[I] = '.' then
@@ -507,6 +540,7 @@ begin
       DotIndex := I;
       Break;
     end;
+  { the dot must be in the name, not in a directory }
   if DotIndex > SepIndex then
   begin
     Prefix := Copy(P, SepIndex + 1, DotIndex - SepIndex - 1);
@@ -514,6 +548,7 @@ begin
     for I := 1 to Length(Prefix) do
       if Prefix[I] <> '.' then
         AllDots := False;
+    { a name like .profile has no ending }
     if AllDots then
     begin
       Base := P;
@@ -546,72 +581,13 @@ begin
       Break;
     Start := I;
     while (I <= Length(Line)) and (Line[I] <> ' ') and
+      { up to the next white space }
       (Line[I] <> #9) and (Line[I] <> #10) and
       (Line[I] <> #13) do
       Inc(I);
     SetLength(Result, Length(Result) + 1);
     Result[High(Result)] := Copy(Line, Start, I - Start);
   end;
-end;
-
-{ Minimal urlparse path extraction: scheme detection like
-  urllib (alpha then alnum/+/-/. up to ':'), authority and
-  query/fragment stripping. Returns scheme (lowercased, ''
-  when none) and the path component. }
-procedure UrlPathOnly(const Url: string;
-  out Scheme, Path: string);
-var
-  I, Colon: Integer;
-  Rest: string;
-begin
-  Scheme := '';
-  Path := Url;
-  Colon := 0;
-  if (Length(Url) >= 2) and
-    (((Url[1] >= 'A') and (Url[1] <= 'Z')) or
-     ((Url[1] >= 'a') and (Url[1] <= 'z'))) then
-  begin
-    I := 2;
-    while I <= Length(Url) do
-    begin
-      if Url[I] = ':' then
-      begin
-        Colon := I;
-        Break;
-      end;
-      if not (((Url[I] >= 'A') and (Url[I] <= 'Z')) or
-        ((Url[I] >= 'a') and (Url[I] <= 'z')) or
-        ((Url[I] >= '0') and (Url[I] <= '9')) or
-        (Url[I] = '+') or (Url[I] = '-') or (Url[I] = '.')) then
-        Break;
-      Inc(I);
-    end;
-  end;
-  if Colon > 0 then
-  begin
-    Scheme := LowerStr(Copy(Url, 1, Colon - 1));
-    Rest := Copy(Url, Colon + 1, Length(Url) - Colon);
-    if Copy(Rest, 1, 2) = '//' then
-    begin
-      I := 3;
-      while (I <= Length(Rest)) and (Rest[I] <> '/') and
-        (Rest[I] <> '?') and (Rest[I] <> '#') do
-        Inc(I);
-      if I <= Length(Rest) then
-        Path := Copy(Rest, I, Length(Rest) - I + 1)
-      else
-        Path := '';
-    end
-    else
-      Path := Rest;
-  end;
-  { strip query/fragment }
-  for I := 1 to Length(Path) do
-    if (Path[I] = '?') or (Path[I] = '#') then
-    begin
-      Path := Copy(Path, 1, I - 1);
-      Break;
-    end;
 end;
 
 function PosInArray(const Arr: TStringArray;
@@ -634,6 +610,7 @@ begin
   inherited Create;
   FSuffixExt := nil;
   FSuffixTo := nil;
+  { a copy for each object, as a program can change them }
   for I := 0 to High(cSuffixExt) do
   begin
     SetLength(FSuffixExt, Length(FSuffixExt) + 1);
@@ -658,6 +635,7 @@ begin
   FCommonType := nil;
   FCommonInvType := nil;
   FCommonInvExts := nil;
+  { AddType also fills the tables for the other way round }
   for I := 0 to High(cStrictExt) do
     AddType(cStrictType[I], cStrictExt[I], True);
   for I := 0 to High(cCommonExt) do
@@ -691,6 +669,7 @@ procedure TMimeTypes.MapSet(var Exts, Types: TStringArray;
 var
   I: Integer;
 begin
+  { a later entry replaces the one before }
   for I := 0 to High(Exts) do
     if Exts[I] = Ext then
     begin
@@ -712,6 +691,7 @@ begin
   for I := 0 to High(InvTypes) do
     if InvTypes[I] = Typ then
     begin
+      { each ending once }
       if PosInArray(InvExts[I], Ext) < 0 then
       begin
         SetLength(InvExts[I], Length(InvExts[I]) + 1);
@@ -741,6 +721,7 @@ end;
 procedure TMimeTypes.AddType(const Typ, Ext: string;
   Strict: Boolean);
 begin
+  { nothing to add }
   if Typ = '' then
     Exit;
   if Strict then
@@ -762,28 +743,41 @@ var
     TmpStr: string;
   SuffixIdx: Integer;
   Semi, Comma: Integer;
+  Parsed: TParseResult;
 begin
   MimeType := '';
   Encoding := '';
-  UrlPathOnly(Url, Scheme, Path);
-  if (Length(Scheme) <= 1) then
+  Parsed := UrlParser.UrlParse(Url);
+  { one letter is a drive of Windows, not a scheme }
+  if Length(Parsed.Scheme) > 1 then
   begin
+    Scheme := Parsed.Scheme;
+    Path := Parsed.Path;
+  end
+  else
+  begin
+    { a file name, all of it; os.path.splitdrive does nothing
+      but on Windows }
     Scheme := '';
     Path := Url;
-    { POSIX splitdrive is a no-op; but a query/fragment in a
-      bare path has no special meaning to splitext, CPython
-      only strips components for real URLs -> restore full }
+{$IFDEF WINDOWS}
+    Path := OsPath.NtPathLib.SplitDrive(Url).Tail;
+{$ENDIF}
   end;
+  { the type stands in the address itself }
   if Scheme = 'data' then
   begin
+    { it ends at the comma }
     Comma := Pos(',', Path);
     if Comma = 0 then
       Exit(False);
+    { a semicolon parts it from the rest }
     Semi := Pos(';', Copy(Path, 1, Comma - 1));
     if Semi > 0 then
       Typ := Copy(Path, 1, Semi - 1)
     else
       Typ := Copy(Path, 1, Comma - 1);
+    { no type at all, only something like charset=... }
     if (Pos('=', Typ) > 0) or (Pos('/', Typ) = 0) then
       Typ := 'text/plain';
     MimeType := Typ;
@@ -794,11 +788,13 @@ begin
   begin
     LowerExt := LowerStr(Ext);
     SuffixIdx := PosInArray(FSuffixExt, LowerExt);
+    { not a short ending }
     if SuffixIdx < 0 then
       Break;
     TmpStr := Base + FSuffixTo[SuffixIdx];
     PosixSplitext(TmpStr, Base, Ext);
   end;
+  { packed: the type comes from the ending before; the case matters here }
   if FindInMap(FEncExt, FEncName, Ext, Typ) then
   begin
     Encoding := Typ;
@@ -811,6 +807,7 @@ begin
     MimeType := Typ;
     Exit(True);
   end;
+  { only registered types are wanted }
   if Strict then
     Exit(False);
   if FindInMap(FCommonExt, FCommonType, Ext, Typ) then
@@ -830,10 +827,12 @@ var
 begin
   LT := LowerStr(Typ);
   Result := InvLookup(FStrictInvType, FStrictInvExts, LT);
+  { a copy, so the caller cannot change our table }
   if Result <> nil then
     Result := Copy(Result);
   if not Strict then
   begin
+    { add the others that are not in the list yet }
     for I := 0 to High(FCommonInvType) do
       if FCommonInvType[I] = LT then
         for J := 0 to High(FCommonInvExts[I]) do
@@ -873,6 +872,7 @@ begin
   begin
     Words := SplitWords(Lines[I]);
     for J := 0 to High(Words) do
+      { the rest of the line is a remark }
       if (Length(Words[J]) > 0) and (Words[J][1] = '#') then
       begin
         SetLength(Words, J);
@@ -880,6 +880,7 @@ begin
       end;
     if Length(Words) = 0 then
       Continue;
+    { first the type, then its endings without a dot }
     for J := 1 to High(Words) do
       AddType(Words[0], '.' + Words[J], Strict);
   end;
@@ -895,6 +896,7 @@ begin
   SL := TStringList.Create;
   try
     try
+      { the whole file at once }
       SL.LoadFromFile(FileName);
     except
       on E: Exception do
@@ -911,6 +913,85 @@ begin
   end;
 end;
 
+{$IFDEF WINDOWS}
+{ _winapi._mimetypes_read_windows_registry }
+procedure TMimeTypes.ReadWindowsRegistry(Strict: Boolean);
+const
+  CCH_EXT = 128;
+  CB_TYPE = 510;
+var
+  Hkcr, SubKey: HKEY;
+  Ext: array[0..CCH_EXT - 1] of WideChar;
+  Typ: array[0..CB_TYPE div 2] of WideChar;
+  Index, CchExt, CbType, RegType: DWORD;
+  Err: LongInt;
+
+  function Utf8(Text: PWideChar): string;
+  var
+    R: RawByteString;
+  begin
+    { UTF-8 in a string that is not converted later }
+    R := UTF8Encode(UnicodeString(Text));
+    SetCodePage(R, DefaultSystemCodePage, False);
+    Result := R;
+  end;
+
+begin
+  Hkcr := 0;
+  Err := RegOpenKeyExW(HKEY_CLASSES_ROOT, nil, 0, KEY_READ, Hkcr);
+  Index := 0;
+  { one key after the other }
+  while (Err = ERROR_SUCCESS) or (Err = ERROR_MORE_DATA) do
+  begin
+    CchExt := CCH_EXT;
+    CbType := CB_TYPE;
+    Ext[0] := #0;
+    Err := RegEnumKeyExW(Hkcr, Index, @Ext[0], CchExt, nil, nil, nil, nil);
+    Inc(Index);
+    { only the keys that begin with a dot are endings }
+    if (Err <> ERROR_SUCCESS) or ((CchExt > 0) and (Ext[0] <> '.')) then
+      Continue;
+    Err := RegOpenKeyExW(Hkcr, @Ext[0], 0, KEY_READ, SubKey);
+    { this one cannot be read, so go on with the next }
+    if (Err = ERROR_FILE_NOT_FOUND) or (Err = ERROR_ACCESS_DENIED) then
+    begin
+      Err := ERROR_SUCCESS;
+      Continue;
+    end
+    else if Err <> ERROR_SUCCESS then
+      Continue;
+    RegType := 0;
+    Err := RegQueryValueExW(SubKey, 'Content Type', nil, @RegType, @Typ[0],
+      @CbType);
+    RegCloseKey(SubKey);
+    { it has no type }
+    if Err = ERROR_FILE_NOT_FOUND then
+    begin
+      Err := ERROR_SUCCESS;
+      Continue;
+    end
+    { not a text, so it is of no use }
+    else if (Err <> ERROR_SUCCESS) or (RegType <> REG_SZ) or
+      (CbType = 0) then
+      Continue;
+    Typ[CbType div 2] := #0;
+    { the C function calls add_type(type, ext); with strict=False that is
+      still its default, the strict types }
+    AddType(Utf8(@Typ[0]), Utf8(@Ext[0]), True);
+  end;
+  if Hkcr <> 0 then
+    RegCloseKey(Hkcr);
+  { no more items is the normal end }
+  if (Err <> ERROR_SUCCESS) and (Err <> ERROR_NO_MORE_ITEMS) then
+    raise EMimetypesError.Create(SysErrorMessage(Err));
+end;
+{$ELSE}
+procedure TMimeTypes.ReadWindowsRegistry(Strict: Boolean);
+begin
+  { no registry }
+end;
+{$ENDIF}
+
 { ---- module level ---- }
 
 var
@@ -918,36 +999,40 @@ var
 
 procedure EnsureDb;
 begin
+  { make it at the first use }
   if GDb = nil then
     MimetypesInit;
 end;
 
-procedure InitWithFiles(const Files: TStringArray;
-  IncludeKnown: Boolean);
+procedure ReadExisting(const Files: TStringArray);
 var
   I: Integer;
 begin
-  if GDb <> nil then
-    FreeAndNil(GDb);
-  GDb := TMimeTypes.Create;
-  if IncludeKnown then
-    for I := 0 to High(KnownFiles) do
-      if FileExists(KnownFiles[I]) then
-        GDb.ReadFile(KnownFiles[I], True);
   for I := 0 to High(Files) do
+    { most of these files are missing on most systems }
     if FileExists(Files[I]) then
       GDb.ReadFile(Files[I], True);
 end;
 
-procedure MimetypesInit;
+procedure NewDb;
 begin
-  InitWithFiles(nil, True);
+  FreeAndNil(GDb);
+  GDb := TMimeTypes.Create;
+  GDb.ReadWindowsRegistry;
+  ReadExisting(KnownFiles);
 end;
 
+procedure MimetypesInit;
+begin
+  NewDb;
+end;
+
+{ init(files) adds to the database that is there }
 procedure MimetypesInit(const Files: TStringArray);
 begin
-  { CPython init(files): knownfiles + files }
-  InitWithFiles(Files, True);
+  if GDb = nil then
+    NewDb;
+  ReadExisting(Files);
 end;
 
 function MimetypesGuessType(const Url: string;
@@ -993,5 +1078,99 @@ begin
   Result := TMimeTypes.Create;
   Result.ReadFile(FileName, True);
 end;
+
+{ ---- command line ---- }
+
+function MimetypesOutput(const Args: array of string;
+  out ExitCode: Integer): string;
+const
+  USAGE =
+    'Usage: mimetypes.py [options] type'#10 +
+    #10 +
+    'Options:'#10 +
+    '    --help / -h       -- print this message and exit'#10 +
+    '    --lenient / -l    -- additionally search of some common, but ' +
+    'non-standard'#10 +
+    '                         types.'#10 +
+    '    --extension / -e  -- guess extension instead of type'#10 +
+    #10 +
+    'More than one type argument may be given.'#10;
+var
+  Opts: TOptPairArray;
+  Rest: TStringArray;
+  Opt: TOptPair;
+  Strict, Extension: Boolean;
+  GType, Guess, Encoding: string;
+begin
+  ExitCode := 0;
+  try
+    { h, l and e, and their long names }
+    Opts := GetOptX.GetOpt(Args, 'hle', ['help', 'lenient', 'extension'],
+      Rest);
+  except
+    on E: EGetoptError do
+    begin
+      ExitCode := 1;
+      Exit(USAGE + #10 + E.Message + #10);
+    end;
+  end;
+  Strict := True;
+  Extension := False;
+  for Opt in Opts do
+    if (Opt.Name = '-h') or (Opt.Name = '--help') then
+      Exit(USAGE + #10)
+    else if (Opt.Name = '-l') or (Opt.Name = '--lenient') then
+      Strict := False
+    else if (Opt.Name = '-e') or (Opt.Name = '--extension') then
+      Extension := True;
+  Result := '';
+  { one answer for each name }
+  for GType in Rest do
+  begin
+    Encoding := '';
+    if Extension then
+      Guess := MimetypesGuessExtension(GType, Strict)
+    else
+      MimetypesGuessType(GType, Strict, Guess, Encoding);
+    { the line for something unknown }
+    if Guess = '' then
+      Result := Result + 'I don''t know anything about type ' + GType + #10
+    else if Extension then
+      Result := Result + Guess + #10
+    else
+    begin
+      if Encoding = '' then
+        Encoding := 'None';
+      Result := Result + 'type: ' + Guess + ' encoding: ' + Encoding + #10;
+    end;
+  end;
+end;
+
+procedure MimetypesMain;
+var
+  Args: TStringArray;
+  I, Code: Integer;
+begin
+  Args := nil;
+  SetLength(Args, ParamCount);
+  for I := 1 to ParamCount do
+    Args[I - 1] := ParamStr(I);
+  { what Python prints }
+  Write(MimetypesOutput(Args, Code));
+  if Code <> 0 then
+    Halt(Code);
+end;
+
+procedure SetKnownFiles;
+var
+  I: Integer;
+begin
+  SetLength(KnownFiles, Length(DefaultKnownFiles));
+  for I := 0 to High(DefaultKnownFiles) do
+    KnownFiles[I] := DefaultKnownFiles[I];
+end;
+
+initialization
+  SetKnownFiles;
 
 end.

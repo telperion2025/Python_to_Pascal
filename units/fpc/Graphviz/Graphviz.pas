@@ -127,11 +127,14 @@ const
   { stands before a text that is not HTML }
   PLAIN = #1;
 
+{ the mark tells Quote that a text in angle brackets is meant literally }
 function NoHtml(const Text: string): string;
 begin
   Result := PLAIN + Text;
 end;
 
+{ for text that must show its backslashes, which DOT would read as the start
+  of an escape }
 function Escape(const Text: string): string;
 begin
   Result := NoHtml(Text.Replace('\', '\\'));
@@ -144,6 +147,7 @@ var
 begin
   if S = '' then
     Exit(False);
+  { a name }
   if S[1] in ['a'..'z', 'A'..'Z', '_'] then
   begin
     for I := 2 to Length(S) do
@@ -151,6 +155,7 @@ begin
         Exit(False);
     Exit(True);
   end;
+  { or a number such as -1.5 or .5 }
   Digits := 0;
   Dots := 0;
   for I := 1 + Ord(S[1] = '-') to Length(S) do
@@ -160,11 +165,13 @@ begin
     else
       Exit(False);
     end;
+  { at least one digit and at most one point }
   Result := (Digits > 0) and (Dots <= 1);
 end;
 
 function IsKeyword(const S: string): Boolean;
 begin
+  { DOT ignores the case of its keywords }
   case LowerCase(S) of
     'node', 'edge', 'graph', 'digraph', 'subgraph', 'strict': Result := True;
   else
@@ -172,6 +179,7 @@ begin
   end;
 end;
 
+{ a text as an ID of DOT, in quotes where it needs them }
 function Quote(const Text: string): string;
 var
   S: string;
@@ -180,15 +188,19 @@ begin
   S := Text;
   if (S <> '') and (S[1] = PLAIN) then
     Delete(S, 1, 1)
+  { HTML in angle brackets goes in without quotes }
   else if (Length(S) >= 2) and (S[1] = '<') and (S[Length(S)] = '>') then
     Exit(S);
+  { a keyword used as a name needs quotes }
   if IsValidId(S) and not IsKeyword(S) then
     Exit(S);
   Result := '"';
+  { the number of backslashes right before the current character }
   Slashes := 0;
   for I := 1 to Length(S) do
   begin
     { \" is the same as " }
+    { an odd number of backslashes escapes the quote already }
     if (S[I] = '"') and not Odd(Slashes) then
       Result := Result + '\';
     if S[I] = '\' then
@@ -200,6 +212,7 @@ begin
   Result := Result + '"';
 end;
 
+{ node, node:port or node:port:compass; each part is quoted by itself }
 function QuoteEdge(const Text: string): string;
 var
   S, Port: string;
@@ -207,9 +220,11 @@ var
 begin
   P := Pos(':', Text);
   if P = 0 then
+    { no port }
     Exit(Quote(Text));
   Result := Quote(System.Copy(Text, 1, P - 1));
   S := System.Copy(Text, P + 1, MaxInt);
+  { a colon at the end is left out }
   if S = '' then
     Exit;
   P := Pos(':', S);
@@ -218,6 +233,7 @@ begin
   Port := Quote(System.Copy(S, 1, P - 1));
   Result := Result + ':' + Port;
   S := System.Copy(S, P + 1, MaxInt);
+  { the compass point is n, ne, e, ...; DOT wants it without quotes }
   if S <> '' then
     Result := Result + ':' + S;
 end;
@@ -234,6 +250,7 @@ begin
   Result := '';
   if ALabel <> '' then
     Result := 'label=' + Quote(ALabel);
+  { names at the even places, their values behind them }
   for I := 0 to Length(Attributes) div 2 - 1 do
   begin
     if Result <> '' then
@@ -269,13 +286,16 @@ var
   F: THandle;
 begin
   Result := '';
+  { other programs may write to the file at the same time }
   F := FileOpen(FileName, fmOpenRead or fmShareDenyNone);
   if F = THandle(-1) then
     raise EGraphvizError.CreateFmt('cannot read %s', [FileName]);
   try
+    { the end of the file is its length }
     SetLength(Result, FileSeek(F, Int64(0), fsFromEnd));
     FileSeek(F, Int64(0), fsFromBeginning);
     if Result <> '' then
+      { fewer bytes than expected: cut the text to what came }
       SetLength(Result, FileRead(F, Result[1], Length(Result)));
   finally
     FileClose(F);
@@ -299,9 +319,11 @@ var
 begin
   Text := Source;
   F := FileCreate(FileName);
+  { an existing file has been emptied by now }
   if F = THandle(-1) then
     raise EGraphvizError.CreateFmt('cannot write %s', [FileName]);
   try
+    { a short write means a full disk }
     if (Text <> '') and (FileWrite(F, Text[1], Length(Text)) <> Length(Text))
       then
       raise EGraphvizError.CreateFmt('cannot write %s', [FileName]);
@@ -330,16 +352,19 @@ begin
     raise EGraphvizNotFound.Create('the program dot of Graphviz was not '
       + 'found in the PATH');
   Command := nil;
+  { the arguments go to the program one by one, without a shell in between }
   SetLength(Command, Length(Arguments) + 1);
   Command[0] := Program_;
   for I := 0 to High(Arguments) do
     Command[I + 1] := Arguments[I];
   Options := Subprocess.RunOptions;
   Options.CaptureOutput := True;
+  { what dot reads from its standard input, if HasInput }
   Options.Input := Input;
   Options.HasInput := HasInput;
   Done := Subprocess.Run(Subprocess.ArgsOf(Command), Options);
   try
+    { the message of dot says which line of the source is wrong }
     if Done.ReturnCode <> 0 then
       raise EGraphvizError.Create(Trim(Done.Stderr));
     Result := Done.Stdout;
@@ -365,13 +390,16 @@ function TDotSource.Render(const FileName, Format: string; Cleanup: Boolean):
 begin
   CheckWord(Format, 'format');
   CheckWord(FEngine, 'engine');
+  { the source is kept beside the picture, as graphviz does, unless Cleanup }
   Save(FileName);
+  { the name of the source with the format behind it: a.gv becomes a.gv.png }
   Result := FileName + '.' + Format;
   RunDot(['-K' + FEngine, '-T' + Format, '-o' + Result, FileName], '', False);
   if Cleanup then
     DeleteFile(FileName);
 end;
 
+{ the picture as bytes, without a file }
 function TDotSource.Pipe(const Format: string): string;
 begin
   CheckWord(Format, 'format');
@@ -384,17 +412,20 @@ end;
 constructor TDot.Create(const AName, AComment, AEngine: string;
   AStrict: Boolean);
 begin
+  { there is no text yet: it is built from the lines whenever Source is read }
   inherited Create('', AEngine);
   FName := AName;
   FComment := AComment;
   FStrict := AStrict;
 end;
 
+{ name, comment and engine stay }
 procedure TDot.Clear;
 begin
   FBody := nil;
 end;
 
+{ every line of the body is indented by a tab and has its line end }
 procedure AddLine(var Body: TStringArray; const Line: string);
 begin
   System.Insert(#9 + Line + #10, Body, Length(Body));
@@ -417,11 +448,13 @@ begin
 end;
 
 procedure TDot.Edge(const Tail, Head, ALabel: string;
+  { the ends may have ports }
   const Attributes: array of string);
 var
   Line: string;
 begin
   Line := QuoteEdge(Tail);
+  { the wrong arrow is a syntax error in DOT }
   if Directed then
     Line := Line + ' -> '
   else
@@ -436,6 +469,7 @@ var
 begin
   if Odd(Length(Ends)) then
     raise EPyValueError.Create('an edge has two ends: one is missing');
+  { a list of pairs: tail, head, tail, head }
   for I := 0 to Length(Ends) div 2 - 1 do
     Edge(Ends[2 * I], Ends[2 * I + 1]);
 end;
@@ -445,7 +479,9 @@ const
   TARGETS: array[TAttrTarget] of string = ('', 'graph', 'node', 'edge');
 begin
   if Length(Attributes) = 0 then
+    { "node []" would be valid but say nothing }
     Exit;
+  { a line such as rankdir=LR, which applies to the graph itself }
   if Target = agPlain then
     AddLine(FBody, AttributeText('', Attributes))
   else
@@ -456,11 +492,13 @@ procedure TDot.Subgraph(Graph: TDot);
 var
   Line: string;
 begin
+  { the arrows of the two would not fit together }
   if Graph.Directed <> Directed then
     raise EPyValueError.Create('a graph and its subgraph must be of one '
       + 'kind');
   if Graph.FStrict then
     raise EPyValueError.Create('subgraphs cannot be strict');
+  { the lines of the subgraph are indented by one more tab }
   for Line in Graph.Text(True).TrimRight([#10]).Split([#10]) do
     AddLine(FBody, Line);
 end;
@@ -472,6 +510,7 @@ begin
   Head := '';
   if FName <> '' then
     Head := Quote(FName) + ' ';
+  { without a name a subgraph is a bare block in braces }
   if IsSubgraph then
   begin
     if FName <> '' then
@@ -483,6 +522,7 @@ begin
     Head := 'graph ' + Head;
   if FStrict then
     Head := 'strict ' + Head;
+  { the comment goes on a line of its own before the graph }
   Result := '';
   if FComment <> '' then
     Result := '// ' + FComment + #10;

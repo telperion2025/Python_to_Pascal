@@ -9,9 +9,10 @@ program test_PPrint;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, PyTypes, Json, Pickle, PPrint;
+  SysUtils, PyTypes, Json, Pickle, ReprLib, PPrint;
 
 {$I pprint_goldens.inc}
+{$I objects_goldens.inc}
 
 var
   PassCount, FailCount: Integer;
@@ -62,6 +63,8 @@ begin
     Result[I] := StrToInt('$' + Copy(H, 2 * I + 1, 2));
 end;
 
+{$I ../ReprLib/objects_build.inc}
+
 function RunPpCase(const C: string): string;
 var
   J, D: TJsonValue;
@@ -80,9 +83,13 @@ begin
   Op.SortDicts := JsonGet(J, 's').BoolValue;
   Op.UnderscoreNumbers := JsonGet(J, 'u').BoolValue;
   try
+    if J.Keys[High(J.Keys)] = 'v' then
+      Exit(PPrint.PpFormatValue(BuildObject(JsonGet(J, 'v')), Op));
     Result := PpFormatValue(
       PickleLoads(FromHex(JsonGet(J, 'p').StringValue)), Op);
   except
+    on E: EPyCompareError do
+      Result := 'E:TypeError:' + E.Message;
     on E: EPPrintError do
       Result := 'E:ValueError:' + E.Message;
   end;
@@ -106,6 +113,28 @@ begin
           '  expected ', Copy(PpExpected[I], 1, 700));
     end;
     Check(Got = PpExpected[I], 'pprint golden ' + IntToStr(I));
+  end;
+end;
+
+{ the collection types (src/reprlib_objects_goldens.py) }
+procedure TestObjects;
+var
+  I, Bad: Integer;
+  Got: string;
+begin
+  Bad := 0;
+  for I := 0 to PpObjCount - 1 do
+  begin
+    Got := RunPpCase(PpObjCases[I]);
+    if Got <> PpObjExpected[I] then
+    begin
+      Inc(Bad);
+      if Bad <= 12 then
+        WriteLn('object ', I, ': ', Copy(PpObjCases[I], 1, 300), LineEnding,
+          '  got      ', Copy(Got, 1, 700), LineEnding,
+          '  expected ', Copy(PpObjExpected[I], 1, 700));
+    end;
+    Check(Got = PpObjExpected[I], 'pprint object ' + IntToStr(I));
   end;
 end;
 
@@ -159,6 +188,7 @@ begin
   CheckStr('{''a'': 1}', PpSafeRepr(JsonParse('{"a":1}')), 'saferepr dict');
 
   TestGoldens;
+  TestObjects;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

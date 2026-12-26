@@ -183,8 +183,10 @@ var
   C: TObject;
   E: ELoggingError;
 begin
+  { take the error out of the runtime, or it would be freed soon }
   C := TObject(AcquireExceptionObject);
   E := ELoggingError.CreatePy(PyType, Msg);
+  { it is kept as the reason of the new one }
   if C is Exception then
     E.Cause := Exception(C)
   else
@@ -200,6 +202,7 @@ end;
 function CauseText(E: Exception): string;
 begin
   Result := '';
+  { only the text of the reason tells which handler has to wait }
   if (E is ELoggingError) and (ELoggingError(E).Cause <> nil) then
     Result := ELoggingError(E).Cause.Message;
 end;
@@ -223,6 +226,7 @@ begin
   Result.Kind := AKind;
   EnterCriticalSection(FPoolLock);
   try
+    { grow in big steps }
     if FPoolCount = Length(FPool) then
       SetLength(FPool, FPoolCount * 2 + 64);
     FPool[FPoolCount] := Result;
@@ -243,8 +247,10 @@ var
 begin
   EnterCriticalSection(FPoolLock);
   try
+    { never free what belongs to the registry }
     if Mark < FKeepFrom then
       Mark := FKeepFrom;
+    { from the end, down to the place that was marked }
     for I := FPoolCount - 1 downto Mark do
       FreeAndNil(FPool[I]);
     if FPoolCount > Mark then
@@ -297,6 +303,7 @@ function LogCfgTuple(const Items: array of TLogCfgValue): TLogCfgValue;
 begin
   Result := LogCfgList(Items);
   Result.Kind := lcTuple;
+{ a tuple is a list of another kind }
 end;
 
 function LogCfgDict: TLogCfgValue;
@@ -359,6 +366,7 @@ begin
         for K := 0 to High(V.Items) do
           Items[K] := LogCfgToJson(V.Items[K]);
         if V.Kind = lcTuple then
+          { a tag keeps the difference to a list }
           Result := PyTuple(Items)
         else
           Result := JsonArray(Items);
@@ -371,6 +379,7 @@ begin
           Items[K] := LogCfgToJson(V.Vals[K]);
         Result := JsonObject(V.Keys, Items);
       end;
+  { only plain values have a form in JSON }
   else
     PyRaise('TypeError', 'cannot use a ' + V.TypeName + ' object here');
   end;
@@ -398,11 +407,13 @@ var
   N: Integer;
 begin
   N := IndexOfKey(K);
+  { a key that is known keeps its place }
   if N >= 0 then
     Vals[N] := V
   else
   begin
     SetLength(Keys, Length(Keys) + 1);
+    { names and values belong together by their place }
     SetLength(Vals, Length(Vals) + 1);
     Keys[High(Keys)] := K;
     Vals[High(Vals)] := V;
@@ -416,6 +427,7 @@ begin
   N := IndexOfKey(K);
   if N < 0 then
     Exit;
+  { move the later ones down }
   for M := N to High(Keys) - 1 do
   begin
     Keys[M] := Keys[M + 1];
@@ -437,6 +449,7 @@ begin
     lcTuple: Result := 'tuple';
     lcDict: Result := 'dict';
   else
+    { what Python would call the type of such an object }
     if Obj is TLogCfgCallable then
     begin
       if TLogCfgCallable(Obj).IsClass then
@@ -474,6 +487,7 @@ var
 begin
   case Kind of
     lcNone, lcBool, lcInt, lcFloat, lcStr:
+      { plain values are shown the way JSON values are }
       Result := PythonReprOf(LogCfgToJson(Self));
     lcList, lcTuple:
       begin
@@ -489,6 +503,7 @@ begin
         end;
         if Kind = lcList then
           Result := Result + ']'
+        { a tuple of one needs a comma }
         else if Length(Items) = 1 then
           Result := Result + ',)'
         else
@@ -542,6 +557,7 @@ end;
 { issubclass(klass, C) }
 function IsSubclass(V: TLogCfgValue; C: TClass): Boolean;
 begin
+  { Python checks this first too }
   if not IsClassValue(V) then
     PyRaise('TypeError', 'issubclass() arg 1 must be a class');
   Result := TLogCfgCallable(V.Obj).IsSubclassOf(C);
@@ -577,6 +593,7 @@ var
   Missing: TStringArray;
   Msg: string;
 begin
+  { one place for each parameter, and nil for those not given }
   NParams := Length(Params);
   Args := nil;
   SetLength(Args, NParams + Length(KwOnly));
@@ -584,14 +601,17 @@ begin
   for N := 0 to High(Pos) do
     if N < NParams then
       Args[N] := Pos[N]
+    { too many values are fine when the callable takes any number }
     else if VarArgs then
     begin
       SetLength(Extra, Length(Extra) + 1);
       Extra[High(Extra)] := Pos[N];
     end;
+  { the values given by name }
   for N := 0 to High(KwNames) do
   begin
     Idx := -1;
+    { first the normal parameters, then those that need a name }
     for M := 0 to NParams - 1 do
       if Params[M] = KwNames[N] then
         Idx := M;
@@ -602,14 +622,17 @@ begin
     if Idx < 0 then
       PyRaise('TypeError', QualName +
         '() got an unexpected keyword argument ''' + KwNames[N] + '''');
+    { given by place and by name }
     if Args[Idx] <> nil then
       PyRaise('TypeError', QualName +
         '() got multiple values for argument ''' + KwNames[N] + '''');
     Args[Idx] := KwVals[N];
   end;
+  { a class counts its Self as well }
   SelfN := Ord(IsClass);
   if (Length(Pos) > NParams) and not VarArgs then
   begin
+    { the text depends on how many are allowed }
     if Required = NParams then
     begin
       Msg := QualName + '() takes ' + IntToStr(NParams + SelfN) +
@@ -627,6 +650,7 @@ begin
       Msg := Msg + ' were given';
     PyRaise('TypeError', Msg);
   end;
+  { all that are missing are named in one message }
   Missing := nil;
   for N := 0 to Required - 1 do
     if Args[N] = nil then
@@ -647,6 +671,7 @@ end;
 
 function TLogCfgCallable.IsSubclassOf(C: TClass): Boolean;
 begin
+  { plain functions have no class }
   Result := (PasClass <> nil) and PasClass.InheritsFrom(C);
 end;
 
@@ -673,6 +698,7 @@ begin
   EnterCriticalSection(FPoolLock);
   try
     for N := FPoolCount - 1 downto FKeepFrom do
+      { swap it into the first free place of the kept part }
       if FPool[N] = V then
       begin
         FPool[N] := FPool[FKeepFrom];
@@ -714,6 +740,7 @@ var
 begin
   N := FindIn(FModNames, Name);
   if N >= 0 then
+  { known already, only the kind can change }
   begin
     TLogCfgModule(FMods[N].Obj).IsPackage := IsPackage;
     Exit;
@@ -732,7 +759,9 @@ procedure LogConfigRegister(const DottedName: string; V: TLogCfgValue);
 var
   N: Integer;
 begin
+  { all that hangs below it must stay as well }
   KeepTree(V);
+  { the object is freed with the registry }
   if (V.Kind = lcObject) and (FindIn(FModNames, DottedName) < 0) then
     KeepObject(V.Obj);
   N := FindIn(FAttrNames, DottedName);
@@ -794,6 +823,7 @@ var
   N: Integer;
 begin
   Result := nil;
+  { only modules have a list of what is in them }
   if not IsModuleValue(Found) then
     Exit;
   N := FindIn(FAttrNames, Used + '.' + Frag);
@@ -819,6 +849,7 @@ begin
   Prefix := '';
   for N := 0 to High(Parts) do
   begin
+    { test each part from the left, as Python imports them in turn }
     Parent := Prefix;
     if Prefix = '' then
       Prefix := Parts[N]
@@ -829,6 +860,7 @@ begin
       if Parent <> '' then
       begin
         PM := ModuleOf(Parent);
+        { the reason differs when the part before is a plain module }
         if (PM <> nil) and not TLogCfgModule(PM.Obj).IsPackage then
           PyRaise('ModuleNotFoundError', 'No module named ' +
             PythonReprStr(Prefix) + '; ' + PythonReprStr(Parent) +
@@ -838,6 +870,7 @@ begin
         PythonReprStr(Prefix));
     end;
   end;
+  { as in Python, the first part is the result }
   Result := ModuleOf(Parts[0]);
 end;
 
@@ -877,6 +910,7 @@ begin
   begin
     Nx := GetAttrOf(Found, Used, Name[N]);
     Used := Used + '.' + Name[N];
+    { it may be a module that is not loaded yet }
     if Nx = nil then
     begin
       ImportModule(Used);
@@ -904,6 +938,7 @@ function LogConfigValidIdent(const S: string): Boolean;
 var
   M: TReMatch;
 begin
+  { the pattern is asked, not the letters one by one }
   M := FIdentifier.Match(S);
   if M = nil then
     PyRaise('ValueError', 'Not a valid Python identifier: ' +
@@ -956,6 +991,7 @@ var
   N: Integer;
 begin
   Name := SplitTarget(V);
+  { this name goes into the error text }
   S := V.S;
   try
     Used := Name[0];
@@ -977,6 +1013,7 @@ begin
     Result := Found;
   except
     on E: ELoggingError do
+      { other errors go on as they are }
       if (E.PyType = 'ModuleNotFoundError') or (E.PyType = 'ImportError') then
         RaiseFrom('ValueError', 'Cannot resolve ' + PythonReprStr(S) + ': ' +
           E.Message)
@@ -1003,6 +1040,7 @@ var
   N: Int64;
 begin
   Rest := Value;
+  { the first word is a key of the whole configuration }
   M := FWordPattern.Match(Rest);
   if M = nil then
     PyRaise('ValueError', 'Unable to convert ' + PythonReprStr(Value));
@@ -1012,6 +1050,7 @@ begin
   finally
     M.Free;
   end;
+  { then a dot with a name, or brackets with a key, again and again }
   while Rest <> '' do
   begin
     M := FDotPattern.Match(Rest);
@@ -1022,7 +1061,9 @@ begin
       M := FIndexPattern.Match(Rest);
       if M <> nil then
       begin
+        { what stands in the brackets }
         Idx := M.Group(1);
+        { digits alone count as a number }
         if FDigitPattern.Match(Idx) = nil then
           D := Item(D, Idx)
         else
@@ -1037,6 +1078,7 @@ begin
     end;
     if M <> nil then
     begin
+      { go on behind the part that was used }
       Rest := Copy(Rest, MatchEnd(M) + 1, MaxInt);
       M.Free;
     end
@@ -1053,9 +1095,11 @@ var
   Prefix, Suffix: string;
 begin
   Result := V;
+  { only texts can stand for something else }
   if V.Kind <> lcStr then
     Exit;
   M := FConvertPattern.Match(V.S);
+  { no prefix, so it is a plain text }
   if M = nil then
     Exit;
   try
@@ -1064,6 +1108,7 @@ begin
   finally
     M.Free;
   end;
+  { ext means an object of a program, cfg another part of this tree }
   if Prefix = 'ext' then
     Result := ExtConvert(Suffix)
   else if Prefix = 'cfg' then
@@ -1081,6 +1126,7 @@ begin
         N := D.IndexOfKey(Key);
         if N < 0 then
           raise KeyErr(Key);
+        { the finished value takes the place of the text }
         Result := Convert(D.Vals[N]);
         D.Vals[N] := Result;
       end;
@@ -1103,6 +1149,7 @@ begin
         if (Idx < 0) or (Idx > High(D.Items)) then
           PyRaise('IndexError', D.TypeName + ' index out of range');
         Result := Convert(D.Items[Idx]);
+        { a tuple cannot change }
         if D.Kind = lcList then
           D.Items[Idx] := Result;
       end;
@@ -1158,6 +1205,7 @@ begin
   else
   begin
     Result := D.Vals[N];
+    { it is taken out, so it is no argument later }
     D.DelKey(Key);
   end;
   Result := Convert(Result);
@@ -1169,6 +1217,7 @@ var
 begin
   case D.Kind of
     lcDict: Result := D.HasKey(Key);
+    { for a text this asks for a part of it }
     lcStr: Result := Pos(Key, D.S) > 0;
     lcList, lcTuple:
       begin
@@ -1200,11 +1249,13 @@ begin
     for N := 0 to High(Cfg.Keys) do
     begin
       K := Cfg.Keys[N];
+      { the dot has the properties, which are set later }
       if (K <> '.') and LogConfigValidIdent(K) then
       begin
         SetLength(Names, Length(Names) + 1);
         SetLength(Vals, Length(Vals) + 1);
         Names[High(Names)] := K;
+        { the value may be a text that stands for something }
         Vals[High(Vals)] := Item(Cfg, K);
       end;
     end;
@@ -1218,6 +1269,7 @@ var
   V: TLogCfgValue;
   O: TObject;
 begin
+  { nothing to set }
   if (Props = nil) or not Props.Truthy then
     Exit;
   if Props.Kind <> lcDict then
@@ -1228,6 +1280,7 @@ begin
   begin
     K := Props.Keys[N];
     V := Props.Vals[N];
+    { only the properties that are known here have an effect }
     if O is TLogHandler then
     begin
       if (K = 'terminator') and (O is TLogStreamHandler) and (V.Kind = lcStr) then
@@ -1259,9 +1312,11 @@ var
   C, Props: TLogCfgValue;
 begin
   C := Pop(Cfg, '()', LogCfgNone);
+  { a text with a dotted name }
   if not IsCallable(C) then
     C := Resolve(C);
   Result := CallWithKwargs(AsCallable(C), Cfg, nil, nil, nil);
+  { taken after the call, as it is no argument }
   Props := Pop(Cfg, '.', LogCfgNone);
   if Props.Truthy then
     SetProps(Result, Props);
@@ -1300,6 +1355,7 @@ begin
     except
       on E: ELoggingError do
       begin
+        { only this one error is worth a second try }
         if (E.PyType <> 'TypeError') or (Pos('''format''', E.Message) = 0) then
           raise;
         { the factory popped '()' already, as in CPython }
@@ -1319,6 +1375,7 @@ begin
     Style := GetOr(Cfg, 'style', LogCfgStr('%'));
     CName := GetOr(Cfg, 'class', LogCfgNone);
     Defaults := GetOr(Cfg, 'defaults', LogCfgNone);
+    { the normal class }
     if not CName.Truthy then
       C := ResolvePlain(LogCfgStr('logging.Formatter'))
     else
@@ -1332,6 +1389,7 @@ begin
       KN[0] := 'defaults';
       KV[0] := Defaults;
     end;
+    { only given on when it is there, as old classes do not know it }
     if Contains(Cfg, 'validate') then
     begin
       SetLength(PosArgs, 4);
@@ -1372,12 +1430,14 @@ begin
   begin
     F := ItemAt(Filters, N);
     try
+      { a finished filter can stand in the list }
       if (F.Kind = lcObject) and (F.Obj is TLogFilter) then
         Fl := F
       else
       begin
         if F.Kind <> lcStr then
           PyRaise('TypeError', 'unhashable type: ' + PythonReprStr(F.TypeName));
+        { a text is the name of a filter that was made before }
         Fl := Item(Item(Config, 'filters'), F.S);
       end;
       if (Fl.Kind = lcObject) and (Fl.Obj is TLogFilter) then
@@ -1400,6 +1460,7 @@ var
   RestV, Pos: TLogCfgValueArray;
   N: Integer;
 begin
+  { take out the names that this routine needs, the rest goes on }
   Q := nil;
   Rhl := nil;
   LKlass := nil;
@@ -1422,12 +1483,14 @@ begin
       RestN[High(RestN)] := Names[N];
       RestV[High(RestV)] := Vals[N];
     end;
+  { a queue without a limit }
   if Q = nil then
     Q := AsCallable(ResolvePlain(LogCfgStr('queue.Queue'))).Call(nil, nil, nil);
   if Rhl = nil then
     Rhl := LogCfgBool(False);
   if LKlass = nil then
     LKlass := ResolvePlain(LogCfgStr('logging.handlers.QueueListener'));
+  { the queue first, then the handlers }
   Pos := nil;
   SetLength(Pos, 1);
   Pos[0] := Q;
@@ -1442,8 +1505,10 @@ begin
       Pos[High(Pos)] := Hs.Items[N];
     end;
   end;
+  { the listener is not started here; the program does that }
   Listener := AsCallable(LKlass).Call(Pos, ['respect_handler_level'], [Rhl]);
   Result := Klass.Call([Q], RestN, RestV);
+  { so that the program can find it }
   if (Result.Obj is TLogQueueHandler) and (Listener.Obj is TLogQueueListener) then
     TLogQueueHandler(Result.Obj).Listener := TLogQueueListener(Listener.Obj);
 end;
@@ -1507,25 +1572,30 @@ begin
   if Cfg.Kind <> lcDict then
     PyRaise('TypeError', PythonReprStr(Cfg.TypeName) +
       ' object is not iterable');
+  { keep all, in case this handler has to be tried again }
   CopyKeys := Copy(Cfg.Keys);
   CopyVals := Copy(Cfg.Vals);
   Formatter := Pop(Cfg, 'formatter', LogCfgNone);
   if Formatter.Truthy then
   begin
     try
+      { a name is needed }
       if Formatter.Kind <> lcStr then
         PyRaise('TypeError', 'unhashable type: ' +
           PythonReprStr(Formatter.TypeName));
+      { the formatter was made in an earlier step }
       Formatter := Item(Item(Config, 'formatters'), Formatter.S);
     except
       on E: Exception do
         RaiseFrom('ValueError', 'Unable to set formatter ' + Formatter.Repr);
     end;
   end;
+  { these are set after the handler exists }
   Level := Pop(Cfg, 'level', LogCfgNone);
   Filters := Pop(Cfg, 'filters', LogCfgNone);
   IsQueue := False;
   if Contains(Cfg, '()') then
+  { a factory of the program }
   begin
     C := Pop(Cfg, '()', LogCfgNone);
     if not IsCallable(C) then
@@ -1539,9 +1609,11 @@ begin
       Klass := CName
     else
       Klass := Resolve(CName);
+    { these two kinds refer to other handlers }
     if IsSubclass(Klass, TLogMemoryHandler) then
     begin
       if Contains(Cfg, 'flushLevel') then
+        { the level can be a name }
         Cfg.SetKey('flushLevel', LogCfgInt(LogCfgAsLevel(Item(Cfg, 'flushLevel'))));
       if Contains(Cfg, 'target') then
       begin
@@ -1551,7 +1623,9 @@ begin
           if Tn.Kind <> lcStr then
             PyRaise('TypeError', 'unhashable type: ' +
               PythonReprStr(Tn.TypeName));
+          { the target must exist already }
           Th := Item(Item(Config, 'handlers'), Tn.S);
+          { still the plain settings, so it comes later in the order }
           if not ((Th.Kind = lcObject) and (Th.Obj is TLogHandler)) then
           begin
             Restore;
@@ -1560,6 +1634,7 @@ begin
           Cfg.SetKey('target', Th);
         except
           on E: Exception do
+            { the name itself could not be read }
             if Tn = nil then
               raise
             else
@@ -1573,6 +1648,7 @@ begin
       if Contains(Cfg, 'queue') then
       begin
         QSpec := Item(Cfg, 'queue');
+        { the queue can be a name, a factory with settings or an object }
         if QSpec.Kind = lcStr then
         begin
           C := Resolve(QSpec);
@@ -1584,6 +1660,7 @@ begin
         begin
           if not QSpec.HasKey('()') then
             PyRaise('TypeError', 'Invalid queue specifier ' + QSpec.Repr);
+          { work on a copy, as the values are taken out of it }
           H := LogCfgDict;
           H.Keys := Copy(QSpec.Keys);
           H.Vals := Copy(QSpec.Vals);
@@ -1595,6 +1672,7 @@ begin
       if Contains(Cfg, 'listener') then
       begin
         LSpec := Item(Cfg, 'listener');
+        { a class is given, so only look at its kind }
         if IsClassValue(LSpec) then
         begin
           if not TLogCfgCallable(LSpec.Obj).IsSubclassOf(TLogQueueListener) then
@@ -1636,6 +1714,7 @@ begin
             PyRaise('TypeError', PythonReprStr(HL.TypeName) +
               ' object is not iterable');
           for N := 0 to High(HL.Items) do
+          { each name stands for a handler }
           begin
             H := ItemAt(HL, N);
             Hn := H.Repr;
@@ -1649,6 +1728,7 @@ begin
               PyRaise('TypeError', 'Required handler ' + Hn +
                 ' is not configured yet');
             end;
+            { collect the objects in the same order }
             SetLength(HItems, Length(HItems) + 1);
             HItems[High(HItems)] := H;
           end;
@@ -1656,18 +1736,21 @@ begin
           on E: Exception do
             RaiseFrom('ValueError', 'Unable to set required handler ' + Hn);
         end;
+        { the objects take the place of the names }
         Cfg.SetKey('handlers', LogCfgList(HItems));
       end;
     end;
     IsQueue := IsSubclass(Klass, TLogQueueHandler);
     Factory := AsCallable(Klass);
   end;
+  { all that is left becomes arguments }
   CollectKwargs;
   try
     Result := Invoke;
   except
     on E: ELoggingError do
     begin
+      { old handlers call this argument strm }
       if (E.PyType <> 'TypeError') or (Pos('''stream''', E.Message) = 0) then
         raise;
       for N := 0 to High(Names) do
@@ -1687,6 +1770,7 @@ begin
     end;
   end;
   if Formatter.Truthy then
+  { now set what was put aside }
   begin
     if not ((Formatter.Kind = lcObject) and (Formatter.Obj is TLogFormatter)) then
       PyRaise('AttributeError', PythonReprStr(Formatter.TypeName) +
@@ -1736,13 +1820,16 @@ var
   N: Integer;
 begin
   Level := GetOr(Cfg, 'level', LogCfgNone);
+  { without a level the old one stays }
   if Level.Kind <> lcNone then
     L.SetLevel(LogCfgAsLevel(Level));
+  { a change on top of what is there leaves these alone }
   if not Incremental then
   begin
     Old := Copy(L.Handlers);
     for N := 0 to High(Old) do
       L.RemoveHandler(Old[N]);
+    { the names of handlers }
     Handlers := GetOr(Cfg, 'handlers', LogCfgNone);
     if Handlers.Truthy then
       AddHandlers(L, Handlers);
@@ -1760,8 +1847,10 @@ var
 begin
   L := LogGetLogger(Name);
   CommonLoggerConfig(L, Cfg, Incremental);
+  { it may have been switched off by an earlier configuration }
   L.Disabled := False;
   Propagate := GetOr(Cfg, 'propagate', LogCfgNone);
+  { only when it is given }
   if Propagate.Kind <> lcNone then
     L.Propagate := Propagate.Truthy;
 end;
@@ -1776,6 +1865,7 @@ var
   I, J: Integer;
   T: string;
 begin
+  { few names, so a simple way is enough }
   for I := 1 to High(A) do
   begin
     T := A[I];
@@ -1825,11 +1915,13 @@ begin
   for N := 0 to High(Existing) do
   begin
     O := LoggerDictObj(Existing[N]);
+    { it hangs below a logger that is configured, so it stays in use }
     if FindIn(ChildLoggers, Existing[N]) >= 0 then
     begin
       if O is TLogLogger then
       begin
         L := TLogLogger(O);
+        { all goes up to the parent from now on }
         L.SetLevel(LOG_NOTSET);
         Old := Copy(L.Handlers);
         for M := 0 to High(Old) do
@@ -1838,6 +1930,7 @@ begin
       end;
     end
     else if O is TLogLogger then
+      { loggers that the configuration does not name }
       TLogLogger(O).Disabled := DisableExisting;
   end;
 end;
@@ -1850,16 +1943,20 @@ var
   Prefixed: string;
 begin
   I := FindIn(Existing, Name);
+  { this logger is new }
   if I < 0 then
     Exit;
+  { the names are sorted, so the children come after it }
   Inc(I);
   Prefixed := Name + '.';
   while I < Length(Existing) do
   begin
+    { all names below this one }
     if Copy(Existing[I], 1, Length(Prefixed)) = Prefixed then
       AppendStr(ChildLoggers, Existing[I]);
     Inc(I);
   end;
+  { it is handled now, so it is no longer in the list }
   RemoveAt(Existing, FindIn(Existing, Name));
 end;
 
@@ -1877,6 +1974,7 @@ begin
   if not Contains(Cfg, 'version') then
     PyRaise('ValueError', 'dictionary doesn''t specify a version');
   Ver := Item(Cfg, 'version');
+  { 1, 1.0 and True are all equal to 1 }
   if not (((Ver.Kind = lcInt) and (Ver.I = 1)) or
     ((Ver.Kind = lcBool) and Ver.B) or
     ((Ver.Kind = lcFloat) and (Ver.F = 1))) then
@@ -1884,6 +1982,7 @@ begin
       PythonStrOf(LogCfgToJson(Ver)));
   Inc := Pop(Cfg, 'incremental', LogCfgBool(False));
   Incremental := Inc.Truthy;
+  { only levels and the like may change in this mode }
   if Incremental then
   begin
     Handlers := GetOr(Cfg, 'handlers', LogCfgDict);
@@ -1891,6 +1990,7 @@ begin
     for N := 0 to High(Names) do
     begin
       Name := Names[N];
+      { the handler must be there already }
       H := LogGetHandlerByName(Name);
       if H = nil then
         PyRaise('ValueError', 'No handler found with name ' +
@@ -1927,9 +2027,12 @@ begin
   end
   else
   begin
+    { without a word, old loggers are switched off }
     DisableV := Pop(Cfg, 'disable_existing_loggers', LogCfgBool(True));
     DisableExisting := DisableV.Truthy;
+    { all handlers of the time before are closed }
     LogClearExistingHandlers;
+    { the order matters: each step uses the results of the one before }
     Formatters := GetOr(Cfg, 'formatters', LogCfgDict);
     Names := Copy(Formatters.Keys);
     for N := 0 to High(Names) do
@@ -1954,21 +2057,25 @@ begin
       end;
     Handlers := GetOr(Cfg, 'handlers', LogCfgDict);
     Names := Copy(Handlers.Keys);
+    { in a fixed order, as in Python }
     SortStrings(Names);
     Deferred := nil;
     for N := 0 to High(Names) do
       try
         V := ConfigureHandler(Item(Handlers, Names[N]));
+        { the name it has in the configuration }
         TLogHandler(V.Obj).Name := Names[N];
         Handlers.SetKey(Names[N], V);
       except
         on E: Exception do
+          { it needs a handler that comes later, so try it again at the end }
           if Pos(' not configured yet', CauseText(E)) > 0 then
             AppendStr(Deferred, Names[N])
           else
             RaiseFrom('ValueError', 'Unable to configure handler ' +
               PythonReprStr(Names[N]));
       end;
+    { now all others are there }
     for N := 0 to High(Deferred) do
       try
         V := ConfigureHandler(Item(Handlers, Deferred[N]));
@@ -1979,6 +2086,7 @@ begin
           RaiseFrom('ValueError', 'Unable to configure handler ' +
             PythonReprStr(Deferred[N]));
       end;
+    { the loggers that exist before this configuration }
     Existing := Copy(LogManager.LoggerDictNames);
     SortStrings(Existing);
     ChildLoggers := nil;
@@ -1986,6 +2094,7 @@ begin
     Names := Copy(Loggers.Keys);
     for N := 0 to High(Names) do
     begin
+      { look which of them it covers }
       NoteChildren(Existing, ChildLoggers, Names[N]);
       try
         ConfigureLogger(Names[N], Item(Loggers, Names[N]));
@@ -1996,6 +2105,7 @@ begin
       end;
     end;
     HandleExistingLoggers(Existing, ChildLoggers, DisableExisting);
+    { the root comes last }
     Root := GetOr(Cfg, 'root', LogCfgNone);
     if Root.Truthy then
       try
@@ -2020,6 +2130,7 @@ begin
       if (O is TLogFormatter) or (O is TLogFilter) or (O is TLogHandler) or
         (O is TLogQueue) or (O is TLogQueueListener) then
       begin
+        { it is freed at the end of the program from now on }
         LogOwn(O);
         FPool[N].Obj := nil;
         { the same object may be wrapped twice }
@@ -2032,6 +2143,7 @@ var
   C: TConfigurator;
   Mark: Integer;
 begin
+  { all nodes from here on belong to this configuration }
   Mark := PoolMark;
   C := TConfigurator.Create;
   try
@@ -2039,6 +2151,7 @@ begin
     try
       C.Configure;
     finally
+      { also after an error, as some objects are made already }
       OwnObjects(Mark);
     end;
   finally
@@ -2054,6 +2167,7 @@ begin
   try
     LogDictConfig(LogCfgFromJson(Config));
   finally
+    { the tree itself is not needed any more }
     PoolRelease(Mark);
   end;
 end;
@@ -2091,6 +2205,7 @@ end;
 
 function TEvaluator.Peek: Char;
 begin
+  { white space never matters between two parts }
   SkipWs;
   if P <= Length(S) then
     Result := S[P]
@@ -2110,6 +2225,7 @@ var
   Items: TLogCfgValueArray;
 begin
   Result := ParseSingle;
+  { a comma makes it a tuple }
   if Peek = ',' then
   begin
     Items := nil;
@@ -2118,6 +2234,7 @@ begin
     while Peek = ',' do
     begin
       Inc(P);
+      { a comma at the end is allowed }
       if Peek in [#0, ')', ']', '}'] then
         Break;
       SetLength(Items, Length(Items) + 1);
@@ -2133,6 +2250,7 @@ var
   V: TLogCfgValue;
 begin
   C := Peek;
+  { a sign stands before the value }
   if C = '-' then
   begin
     Inc(P);
@@ -2140,6 +2258,7 @@ begin
     case V.Kind of
       lcInt: Result := LogCfgInt(-V.I);
       lcFloat: Result := LogCfgFloat(-V.F);
+      { True counts as 1 }
       lcBool: Result := LogCfgInt(-Ord(V.B));
     else
       Result := nil;
@@ -2167,12 +2286,14 @@ begin
     '(':
       begin
         Inc(P);
+        { empty parentheses are the empty tuple }
         if Peek = ')' then
         begin
           Inc(P);
           Exit(LogCfgTuple([]));
         end;
         Result := ParseSingle;
+        { without a comma the parentheses mean nothing }
         if Peek = ',' then
         begin
           Items := nil;
@@ -2198,6 +2319,7 @@ begin
         begin
           SetLength(Items, Length(Items) + 1);
           Items[High(Items)] := ParseSingle;
+          { a comma, or the end }
           if Peek = ',' then
             Inc(P)
           else if Peek <> ']' then
@@ -2252,6 +2374,7 @@ begin
     if P > Length(S) then
       PyRaise('SyntaxError', 'unterminated string literal');
     C := S[P];
+    { the same quote ends the text }
     if C = Q then
     begin
       Inc(P);
@@ -2263,6 +2386,7 @@ begin
       if P > Length(S) then
         PyRaise('SyntaxError', 'unterminated string literal');
       C := S[P];
+      { the letter after the backslash }
       Inc(P);
       case C of
         'n': R := R + #10;
@@ -2272,6 +2396,7 @@ begin
         '\', '''', '"': R := R + C;
         'x', 'u', 'U':
           begin
+            { how many hex digits follow }
             case C of
               'x': Len := 2;
               'u': Len := 4;
@@ -2286,6 +2411,7 @@ begin
             R := R + UTF8Encode(UnicodeString(WideChar(Cp)));
           end;
       else
+        { an unknown escape stays as it is }
         R := R + '\' + C;
       end;
     end
@@ -2313,12 +2439,14 @@ begin
   IsFloat := False;
   while (P <= Length(S)) and (S[P] in ['0'..'9', '_', '.', 'e', 'E']) do
   begin
+    { a point or an exponent makes it a float }
     if S[P] in ['.', 'e', 'E'] then
       IsFloat := True;
     if (S[P] in ['e', 'E']) and (P < Length(S)) and (S[P + 1] in ['+', '-']) then
       Inc(P);
     Inc(P);
   end;
+  { underscores between digits mean nothing }
   T := StringReplace(Copy(S, Start, P - Start), '_', '', [rfReplaceAll]);
   if IsFloat then
   begin
@@ -2344,6 +2472,7 @@ begin
   while (P <= Length(S)) and (S[P] in ['A'..'Z', 'a'..'z', '0'..'9', '_']) do
     Inc(P);
   Name := Copy(S, Start, P - Start);
+  { these three are values, not names }
   if Name = 'True' then
     Result := LogCfgBool(True)
   else if Name = 'False' then
@@ -2365,8 +2494,10 @@ begin
     if Result = nil then
       PyRaise('NameError', 'name ' + PythonReprStr(Name) + ' is not defined');
     Used := '';
+    { needed to look up what is in the module }
     if IsModuleValue(Result) then
       Used := TLogCfgModule(Result.Obj).Name;
+    { one part after the other }
     while Peek = '.' do
     begin
       Inc(P);
@@ -2399,9 +2530,11 @@ begin
   try
     E.S := Expr;
     E.P := 1;
+    { nothing in it at all }
     if E.Peek = #0 then
       PyRaise('SyntaxError', 'invalid syntax');
     Result := E.ParseExpr;
+    { something is left over }
     if E.Peek <> #0 then
       E.SyntaxError;
   finally
@@ -2421,6 +2554,7 @@ end;
 { cp[section] }
 procedure NeedSection(Cp: TConfigParser; const Sect: string);
 begin
+  { this section always exists }
   if (Sect <> 'DEFAULT') and not Cp.HasSection(Sect) then
     raise KeyErr(Sect);
 end;
@@ -2479,13 +2613,16 @@ begin
   FNames := nil;
   FObjs := nil;
   FList := SectItem(Cp, 'formatters', 'keys');
+  { an empty list is allowed }
   if FList = '' then
     Exit;
   Forms := SplitStrip(FList);
   for N := 0 to High(Forms) do
   begin
+    { the section of this formatter }
     Sect := 'formatter_' + Forms[N];
     HasFs := Cp.HasSection(Sect) and Cp.HasOption(Sect, 'format');
+    { raw, as the percent signs belong to the format }
     if HasFs then
       Fs := Cp.GetRaw(Sect, 'format');
     HasDfs := Cp.HasSection(Sect) and Cp.HasOption(Sect, 'datefmt');
@@ -2498,12 +2635,14 @@ begin
     if HasDefaults then
       Defaults := Cp.GetRaw(Sect, 'defaults');
     C := ResolvePlain(LogCfgStr('logging.Formatter'));
+    { a class of the program can take the place }
     ClassName := SectGet(Cp, Sect, 'class', '');
     if ClassName <> '' then
       C := ResolvePlain(LogCfgStr(ClassName));
     if HasFs then
       FmtV := LogCfgStr(Fs)
     else
+      { no value and an empty text are different here }
       FmtV := LogCfgNone;
     if HasDfs then
       DfsV := LogCfgStr(Dfs)
@@ -2513,6 +2652,7 @@ begin
     KV := nil;
     if HasDefaults then
     begin
+      { this value is a Python expression }
       DefV := EvalLogging(Defaults);
       SetLength(KN, 1);
       SetLength(KV, 1);
@@ -2543,6 +2683,7 @@ begin
   HNames := nil;
   HObjs := nil;
   HList := SectItem(Cp, 'handlers', 'keys');
+  { an empty list is allowed }
   if HList = '' then
     Exit;
   Hands := SplitStrip(HList);
@@ -2555,14 +2696,17 @@ begin
     KlassS := SectItem(Cp, Sect, 'class');
     Fmt := SectGet(Cp, Sect, 'formatter', '');
     try
+      { first a name inside of the module logging }
       Klass := EvalLogging(KlassS);
     except
       on E: ELoggingError do
+        { else a full name with dots }
         if (E.PyType = 'AttributeError') or (E.PyType = 'NameError') then
           Klass := ResolvePlain(LogCfgStr(KlassS))
         else
           raise;
     end;
+    { the arguments are a tuple, written as in Python }
     ArgsS := SectGet(Cp, Sect, 'args', '()');
     ArgsV := EvalLogging(ArgsS);
     KwS := SectGet(Cp, Sect, 'kwargs', '{}');
@@ -2573,11 +2717,13 @@ begin
       PyRaise('AttributeError', PythonReprStr(HV.TypeName) +
         ' object has no attribute ''name''');
     H := TLogHandler(HV.Obj);
+    { the name in the file }
     H.Name := Hands[N];
     if Cp.HasOption(Sect, 'level') then
       H.SetLevel(Cp.Get(Sect, 'level'));
     if Fmt <> '' then
     begin
+      { the formatter must be one of the list }
       M := FindIn(FNames, Fmt);
       if M < 0 then
         raise KeyErr(Fmt);
@@ -2585,6 +2731,7 @@ begin
     end;
     if IsSubclass(Klass, TLogMemoryHandler) then
     begin
+      { the target may stand later in the file, so note it }
       Target := SectGet(Cp, Sect, 'target', '');
       if Target <> '' then
       begin
@@ -2594,6 +2741,7 @@ begin
       end;
     end;
     M := FindIn(HNames, Hands[N]);
+    { the same name twice: the later one counts }
     if M >= 0 then
       HObjs[M] := HV
     else
@@ -2603,6 +2751,7 @@ begin
       HObjs[High(HObjs)] := HV;
     end;
   end;
+  { now all handlers are there }
   for N := 0 to High(Fixups) do
   begin
     M := FindIn(HNames, FixTargets[N]);
@@ -2633,6 +2782,7 @@ var
   N, M, Propagate: Integer;
 begin
   LList := SplitStrip(SectItem(Cp, 'loggers', 'keys'));
+  { the root must be in the list }
   M := FindIn(LList, 'root');
   if M < 0 then
     PyRaise('ValueError', 'list.remove(x): x not in list');
@@ -2642,9 +2792,11 @@ begin
   Root := LogRoot;
   if Cp.HasOption(Sect, 'level') then
     Root.SetLevel(Cp.Get(Sect, 'level'));
+  { take away what it had before }
   Old := Copy(Root.Handlers);
   for N := 0 to High(Old) do
     Root.RemoveHandler(Old[N]);
+  { it may be empty, but it must be there }
   HList := SectItem(Cp, Sect, 'handlers');
   if HList <> '' then
   begin
@@ -2655,9 +2807,11 @@ begin
   Existing := Copy(LogManager.LoggerDictNames);
   SortStrings(Existing);
   ChildLoggers := nil;
+  { all the others, in the order of the file }
   for N := 0 to High(LList) do
   begin
     Sect := 'logger_' + LList[N];
+    { the name in the program can differ from the one in the file }
     Qn := SectItem(Cp, Sect, 'qualname');
     if Cp.HasOption(Sect, 'propagate') then
       Propagate := Cp.GetInt(Sect, 'propagate')
@@ -2670,6 +2824,7 @@ begin
     Old := Copy(L.Handlers);
     for M := 0 to High(Old) do
       L.RemoveHandler(Old[M]);
+    { also hand messages on to the parent, or not }
     L.Propagate := Propagate <> 0;
     L.Disabled := False;
     HList := SectItem(Cp, Sect, 'handlers');
@@ -2680,6 +2835,7 @@ begin
         L.AddHandler(HandlerFor(HNames, HObjs, Hands[M]));
     end;
   end;
+  { the loggers that the file does not name }
   HandleExistingLoggers(Existing, ChildLoggers, DisableExisting);
 end;
 
@@ -2705,6 +2861,7 @@ var
   FObjs, HObjs: TLogCfgValueArray;
   Names: TStringArray;
 begin
+  { tell these two apart from a file with mistakes }
   if not FileExists(FName) then
     PyRaise('FileNotFoundError', FName + ' doesn''t exist')
   else if FileSizeOf(FName) = 0 then
@@ -2715,6 +2872,7 @@ begin
     try
       try
         if DefaultNames <> nil then
+          { values that can be used in all sections }
           Cp.ReadDictSection('DEFAULT', DefaultNames, DefaultValues);
         SetLength(Names, 1);
         Names[0] := FName;
@@ -2724,6 +2882,7 @@ begin
           PyRaise('RuntimeError', FName + ' is invalid: ' + E.Message);
       end;
       try
+        { read these before the old handlers are closed }
         CreateFormatters(Cp, FNames, FObjs);
         LogClearExistingHandlers;
         InstallHandlers(Cp, FNames, FObjs, HNames, HObjs);
@@ -2751,6 +2910,7 @@ end;
 
 function ArgStr(V: TLogCfgValue; const Default: string): string;
 begin
+  { nil means not given, and None is a value of its own }
   if (V = nil) or (V.Kind = lcNone) then
     Result := Default
   else if V.Kind = lcStr then
@@ -2767,6 +2927,7 @@ function ArgInt(V: TLogCfgValue; Default: Int64): Int64;
 begin
   if V = nil then
     Result := Default
+  { True and False count as 1 and 0 }
   else if V.Kind = lcInt then
     Result := V.I
   else if V.Kind = lcBool then
@@ -2806,17 +2967,20 @@ var
 begin
   Fmt := ArgStr(A[0], '');
   DFmt := ArgStr(A[1], '');
+  { the character for the style }
   if A[2] = nil then
     Style := '%'
   else if A[2].Kind = lcStr then
     Style := A[2].S
   else
+    { anything else leads to the error below }
     Style := '?';
   if (Style <> '%') and (Style <> '{') and (Style <> '$') then
     PyRaise('ValueError', 'Style must be one of: %,{,$');
   Validate := ArgBool(A[3], True);
   if (A[4] <> nil) and (A[4].Kind = lcDict) then
   begin
+    { the defaults as names and values }
     DNames := Copy(A[4].Keys);
     DVals := nil;
     SetLength(DVals, Length(A[4].Vals));
@@ -2839,8 +3003,10 @@ var
 
 function StdoutStream: TStream;
 begin
+  { a test can catch the output }
   if LogConfigStdout <> nil then
     Exit(LogConfigStdout);
+  { made at the first use and kept }
   if FStdoutStream = nil then
     FStdoutStream := THandleStream.Create(StdOutputHandle);
   Result := FStdoutStream;
@@ -2850,6 +3016,7 @@ function StreamHandlerFor(V: TLogCfgValue): TLogStreamHandler;
 var
   K: TLogCfgStreamKind;
 begin
+  { without a stream it is the error output }
   if (V = nil) or (V.Kind = lcNone) then
     K := lskStderr
   else if (V.Kind = lcObject) and (V.Obj is TLogCfgStream) then
@@ -2897,6 +3064,7 @@ end;
 
 function MakeTimed(const A, Extra: TLogCfgValueArray): TLogCfgValue;
 begin
+  { no way to write a time in a configuration }
   if (A[7] <> nil) and (A[7].Kind <> lcNone) then
     PyRaise('TypeError', 'atTime must be a datetime.time');
   Result := LogCfgObject(TLogTimedRotatingFileHandler.CreateTimed(
@@ -2922,6 +3090,7 @@ var
   Target: TLogHandler;
 begin
   Target := nil;
+  { it was changed into the handler before }
   if (A[2] <> nil) and (A[2].Kind <> lcNone) then
   begin
     if not ((A[2].Kind = lcObject) and (A[2].Obj is TLogHandler)) then
@@ -2949,6 +3118,7 @@ begin
   Hs := nil;
   SetLength(Hs, Length(Extra));
   for N := 0 to High(Extra) do
+  { all that follow the queue }
   begin
     if not ((Extra[N].Kind = lcObject) and (Extra[N].Obj is TLogHandler)) then
       PyRaise('TypeError', 'handlers must be handlers');
@@ -2968,6 +3138,7 @@ begin
   Result := LogCfgObject(TLogQueue.Create(0, False));
 end;
 
+{ all names that a configuration can use without further steps }
 procedure RegisterBuiltins;
 var
   St: TLogCfgStream;
@@ -2981,6 +3152,7 @@ begin
   LogConfigRegisterModule('logging.config', False);
   LogConfigRegisterModule('sys', False);
   LogConfigRegisterModule('queue', False);
+  { the levels have names too }
   for N := 0 to High(Lv) do
     LogConfigRegister('logging.' + Lv[N], LogCfgInt(LvN[N]));
   LogConfigRegister('logging.Formatter', LogConfigCallable('Formatter',
@@ -3028,6 +3200,7 @@ begin
     'Queue.__init__', ['maxsize'], 0, [], False, True, TLogQueue, @MakeQueue));
   LogConfigRegister('queue.SimpleQueue', LogConfigCallable('SimpleQueue',
     'SimpleQueue', [], 0, [], False, True, TLogQueue, @MakeSimpleQueue));
+  { the two streams of the system }
   St := TLogCfgStream.Create;
   St.StreamKind := lskStdout;
   LogConfigRegister('sys.stdout', LogCfgObject(St));
@@ -3043,6 +3216,7 @@ begin
   for N := 0 to High(FRegObjects) do
     FRegObjects[N].Free;
   FRegObjects := nil;
+  { now nothing is kept any more }
   FKeepFrom := 0;
   PoolRelease(0);
   FModNames := nil;
@@ -3052,6 +3226,7 @@ begin
 end;
 
 initialization
+  { the patterns are used by all configurations }
   InitCriticalSection(FPoolLock);
   FIdentifier := TRePattern.Create('^[a-z_][a-z0-9_]*$', RE_IGNORECASE);
   FConvertPattern := TRePattern.Create('^(?P<prefix>[a-z]+)://(?P<suffix>.*)$', 0);
@@ -3062,6 +3237,7 @@ initialization
   RegisterBuiltins;
 
 finalization
+  { the registry uses the lock, so it goes first }
   FreeRegistry;
   FreeAndNil(FStdoutStream);
   FreeAndNil(FIdentifier);

@@ -491,6 +491,8 @@ uses
   Math;
 
 type
+  { the matched row numbers of two tables, pair by pair; L and R may be longer
+    than Count while the list grows }
   TRowPairs = record
     L, R: TTableRowIndex;
     Count: Integer;
@@ -499,6 +501,8 @@ type
 
 { ---- Special values ---- }
 
+{ the quiet NaN with an empty payload, built from its bits so that no invalid
+  operation is ever executed }
 function TableNaN: Double;
 var
   Bits: Int64;
@@ -515,10 +519,13 @@ var
 begin
   { bit test: FPC may trap even V <> V, so never compare NaNs }
   Move(V, Bits, SizeOf(V));
+  { a NaN has all exponent bits set and a fraction that is not zero; with a
+    zero fraction it would be an infinity }
   Result := (((Bits shr 52) and $7FF) = $7FF) and
     ((Bits and $000FFFFFFFFFFFFF) <> 0);
 end;
 
+{ the sign bit is masked away, so both infinities answer True }
 function IsInfValue(V: Double): Boolean;
 var
   Bits: UInt64;
@@ -527,6 +534,7 @@ begin
   Result := (Bits and UInt64($7FFFFFFFFFFFFFFF)) = UInt64($7FF0000000000000);
 end;
 
+{ also tells -0.0 from 0.0, which a comparison with zero cannot }
 function SignBit(V: Double): Boolean;
 var
   Bits: UInt64;
@@ -535,6 +543,7 @@ begin
   Result := (Bits shr 63) <> 0;
 end;
 
+{ plus or minus infinity from its bits, without a division by zero }
 function SignedInf(Negative: Boolean): Double;
 var
   Bits: UInt64;
@@ -556,8 +565,11 @@ function SafeOp(A, B: Double; Op: TTableOp): Double;
 var
   ANeg, BNeg: Boolean;
 begin
+  { NaN in, NaN out, as IEEE 754 asks }
   if IsNaNValue(A) or IsNaNValue(B) then
     Exit(TableNaN);
+  { the usual case: both numbers are finite and there is no division by zero,
+    so the processor may do the work }
   if not (IsInfValue(A) or IsInfValue(B)) and
     ((Op <> toDiv) or (B <> 0.0)) then
   begin
@@ -570,13 +582,17 @@ begin
     end;
     Exit;
   end;
+  { from here on an operand is infinite or the divisor is zero, and only the
+    signs decide }
   ANeg := SignBit(A);
   BNeg := SignBit(B);
   case Op of
     toAdd, toSub:
       begin
+        { A - B is A + (-B) }
         if Op = toSub then
           BNeg := not BNeg;
+        { infinity minus infinity has no value }
         if IsInfValue(A) and IsInfValue(B) and (ANeg <> BNeg) then
           Result := TableNaN
         else if IsInfValue(A) then
@@ -585,16 +601,21 @@ begin
           Result := SignedInf(BNeg);
       end;
     toMul:
+      { zero times infinity has no value }
       if (A = 0.0) or (B = 0.0) then
         Result := TableNaN
       else
         Result := SignedInf(ANeg <> BNeg);
   else
+    { 0 / 0 and infinity / infinity have no value }
     if IsInfValue(A) and IsInfValue(B) or (A = 0.0) and (B = 0.0) then
       Result := TableNaN
+    { a finite number over an infinite one; the sign of the zero is not kept }
     else if IsInfValue(B) then
       Result := 0.0
     else
+      { x / 0 and infinity / x: infinite, with the sign of the quotient. A
+        divisor of -0.0 counts as negative }
       Result := SignedInf(ANeg <> BNeg);
   end;
 end;
@@ -605,9 +626,13 @@ var
   I: Integer;
   S, C, Y, X: Double;
 begin
+  { S is the running sum, C the part of the last addend that was lost in
+    rounding }
   S := 0.0;
   C := 0.0;
   for I := 0 to High(V) do
+    { once the sum is not finite the correction makes no sense: it would turn
+      an infinity into NaN }
     if IsInfValue(V[I]) or IsInfValue(S) or IsNaNValue(S) then
     begin
       S := SafeOp(S, V[I], toAdd);
@@ -615,6 +640,8 @@ begin
     end
     else
     begin
+      { take the lost part of the step before into account, add, and measure
+        what is lost this time }
       Y := V[I] - C;
       X := S + Y;
       C := (X - S) - Y;
@@ -623,6 +650,8 @@ begin
   Result := S;
 end;
 
+{ bottom-up merge sort: runs of Width sorted values are merged in pairs, then
+  Width doubles. V holds no NaN }
 procedure SortDoubles(var V: TTableColumnData);
 var
   W: TTableColumnData = nil;
@@ -636,11 +665,14 @@ begin
     Lo := 0;
     while Lo < N do
     begin
+      { the two runs are Lo..Mid-1 and Mid..Hi-1; at the end of the array the
+        second may be short or empty }
       Mid := Min(Lo + Width, N);
       Hi := Min(Mid + Width, N);
       I := Lo;
       J := Mid;
       for K := Lo to Hi - 1 do
+        { <= takes the left one of equal values first }
         if (I < Mid) and ((J >= Hi) or (V[I] <= V[J])) then
         begin
           W[K] := V[I];
@@ -655,6 +687,8 @@ begin
     end;
     for K := 0 to N - 1 do
       V[K] := W[K];
+    { the next doubling would reach N or could overflow; the array is sorted
+      already }
     if Width > N div 2 then
       Break;
     Width := Width * 2;
@@ -670,15 +704,21 @@ var
 begin
   if Length(V) = 0 then
     Exit(TableNaN);
+  { the detour over percent is not a no-op: it rounds as pandas does, and the
+    edges of qcut depend on it }
   Pos := Q * 100.0;
   Pos := Pos / 100.0 * (Length(V) - 1);
+  { the wanted place lies between the elements I and I + 1 }
   I := Trunc(Pos);
   if I >= High(V) then
     Exit(V[High(V)]);
   Part := Pos - I;
+  { no interpolation needed; this also avoids infinity - infinity for equal
+    infinite neighbours }
   if (Part = 0.0) or (V[I] = V[I + 1]) then
     Exit(V[I]);
   Result := SafeOp(V[I + 1], V[I], toSub);
+  { interpolating from the nearer end keeps the result exact at both ends }
   if Part < 0.5 then
     Result := SafeOp(V[I], SafeOp(Result, Part, toMul), toAdd)
   else
@@ -687,6 +727,7 @@ end;
 
 procedure CheckQuantile(Q: Double);  { entry point }
 begin
+  { NaN is refused as well }
   if IsNaNValue(Q) or (Q < 0.0) or (Q > 1.0) then
     raise ETableError.Create('quantiles must be in the interval [0, 1]');
 end;
@@ -701,6 +742,7 @@ begin
   Result := False;
 end;
 
+{ Power is 2, 3 or 4; the terms are added with the compensated sum }
 { Sum of (V[i] - Mean) ** Power }
 function CentralSum(const V: TTableColumnData; Mean: Double;
   Power: Integer): Double;
@@ -729,12 +771,15 @@ var
   Mean, M2, M3, NF, Adj, Den: Double;
   S: TTableColumnData;
 begin
+  { these four are defined for an empty group too }
   N := Length(Values);
   case Agg of
     gaCount, gaSize: Exit(N);
     gaSum: Exit(SumOf(Values));
     gaNUnique:
       begin
+        { count the places where the sorted values change; sort a copy, the
+          caller keeps the order }
         S := Copy(Values, 0, N);
         SortDoubles(S);
         Result := Ord(N > 0);
@@ -745,6 +790,7 @@ begin
       end;
     gaCustom:
       raise ETableError.Create('gaCustom needs a function');
+  { every other result is NaN when there are no values }
   end;
   if N = 0 then
     Exit(TableNaN);
@@ -755,6 +801,7 @@ begin
       begin
         Result := Values[0];
         for I := 1 to N - 1 do
+          { the first of equal extremes stays }
           if (Agg = gaMin) and (Values[I] < Result) or
             (Agg = gaMax) and (Values[I] > Result) then
             Result := Values[I];
@@ -769,15 +816,19 @@ begin
         Result := QuantileOfSorted(S, Q);
       end;
   else
+    { all the rest start from the mean }
     Mean := SumOf(Values) / N;
     if Agg = gaMean then
       Exit(Mean);
+    { the deviations from an infinite mean are not numbers }
     if AnyInf(Values) then
       Exit(TableNaN);
     NF := N;
+    { the result when there are too few values for the correction below }
     Result := TableNaN;
     case Agg of
       gaVar, gaStd:
+        { sample variance: divide by n - 1 }
         if N > 1 then
         begin
           Result := CentralSum(Values, Mean, 2) / (NF - 1.0);
@@ -785,10 +836,13 @@ begin
             Result := Sqrt(Result);
         end;
       gaSkew:
+        { G1 = n sqrt(n - 1) / (n - 2) * m3 / m2^1.5, with sums in place of
+          means; needs three values }
         if N > 2 then
         begin
           M2 := CentralSum(Values, Mean, 2);
           M3 := CentralSum(Values, Mean, 3);
+          { rounding leaves tiny sums for constant data; they count as zero }
           if Abs(M2) < cTiny then
             M2 := 0.0;
           if Abs(M3) < cTiny then
@@ -800,6 +854,8 @@ begin
               (M3 / (M2 * Sqrt(M2)));
         end;
       gaKurtosis:
+        { G2, the excess kurtosis: 0 for a normal distribution; needs four
+          values }
         if N > 3 then
         begin
           M2 := CentralSum(Values, Mean, 2);
@@ -819,6 +875,7 @@ end;
 
 { ---- Private helpers: columns ---- }
 
+{ the number of rows, taken from the one array that the kind uses }
 function CountOf(const C: TTableColumn): Integer;
 begin
   case C.Kind of
@@ -829,6 +886,8 @@ begin
   end;
 end;
 
+{ a column of N rows filled with zeros or empty text, with nothing missing;
+  every field is set, so no old data can stay }
 function NewColumn(const Name: string; Kind: TTableColumnKind;
   N: Integer): TTableColumn;
 begin
@@ -850,9 +909,12 @@ end;
 
 function CellMissing(const C: TTableColumn; R: Integer): Boolean;
 begin
+  { each kind marks a missing cell in its own way }
   case C.Kind of
     tckFloat: Result := IsNaNValue(C.Data[R]);
     tckString: Result := (C.Null <> nil) and C.Null[R];
+    { every Int64 except the lowest is a value here, and an int column never
+      holds that one as a gap }
     tckInt: Result := False;
   else
     Result := C.Ints[R] = cTableMissing;
@@ -863,12 +925,16 @@ end;
   that shares it. }
 procedure MakeUnique(var C: TTableColumn);
 begin
+  { SetLength on a dynamic array with more than one reference makes a copy,
+    even if the length stays }
   SetLength(C.Data, Length(C.Data));
   SetLength(C.Text, Length(C.Text));
   SetLength(C.Null, Length(C.Null));
   SetLength(C.Ints, Length(C.Ints));
 end;
 
+{ also turns tckBool into 0.0 and 1.0; does nothing for tckFloat. Values above
+  2^53 are rounded }
 procedure IntToFloat(var C: TTableColumn);
 var
   R: Integer;
@@ -878,6 +944,8 @@ begin
   C.Data := nil;
   SetLength(C.Data, Length(C.Ints));
   for R := 0 to High(C.Ints) do
+    { only an int column cannot have gaps, so there the marker value would be
+      a number }
     if (C.Kind <> tckInt) and (C.Ints[R] = cTableMissing) then
       C.Data[R] := TableNaN
     else
@@ -889,15 +957,19 @@ end;
 { C has storage of its own. }
 procedure MarkMissing(var C: TTableColumn; R: Integer);
 begin
+  { int64 has no missing value, so the column becomes float }
   if C.Kind = tckInt then
     IntToFloat(C);
   case C.Kind of
     tckFloat: C.Data[R] := TableNaN;
     tckString:
       begin
+        { the array of flags is only made for the first gap }
         if C.Null = nil then
           SetLength(C.Null, Length(C.Text));
         C.Null[R] := True;
+        { the text of a missing cell is always empty, so nobody reads a stale
+          value }
         C.Text[R] := '';
       end;
   else
@@ -912,6 +984,8 @@ var
   I, R: Integer;
   AnyMissing: Boolean;
 begin
+  { an int column that gets gaps becomes float, as in pandas; without gaps it
+    stays int }
   AnyMissing := False;
   if C.Kind = tckInt then
     for I := 0 to High(Rows) do
@@ -927,6 +1001,7 @@ begin
     Exit;
   end;
   Result := NewColumn(C.Name, C.Kind, Length(Rows));
+  { the category list is shared, not copied: only the codes are picked }
   Result.Categories := C.Categories;
   Result.Ordered := C.Ordered;
   case C.Kind of
@@ -952,6 +1027,7 @@ begin
           end
           else
             Result.Null[I] := True;
+          { found out along the way whether the flags are needed at all }
           AnyMissing := AnyMissing or Result.Null[I];
         end;
         if not AnyMissing then
@@ -969,6 +1045,8 @@ begin
   end;
 end;
 
+{ the fields of a table are public, so a caller may have broken it; checked at
+  the start of the public routines }
 procedure ValidateTable(const T: TTable);  { entry point }
 var
   I: Integer;
@@ -976,6 +1054,7 @@ begin
   if T.RowCount < 0 then
     raise ETableError.Create('table row count is negative');
   for I := 0 to High(T.Columns) do
+    { every column must have as many values as the table has rows }
     if CountOf(T.Columns[I]) <> T.RowCount then
       raise ETableError.CreateFmt(
         'column ''%s'' has %d values but table has %d rows',
@@ -990,6 +1069,7 @@ begin
     raise ETableError.CreateFmt('no column named ''%s''', [Name]);
 end;
 
+{ as positions in T.Columns, in the order asked for }
 { The columns Names, or all of them for an empty list }
 function RequireColumns(const T: TTable;
   const Names: array of string): TTableRowIndex;
@@ -1035,6 +1115,7 @@ end;
 
 procedure RequireNumeric(const C: TTableColumn);  { entry point }
 begin
+  { the kinds that NumberAt gives a meaning to as a number }
   if not (C.Kind in [tckFloat, tckInt, tckBool]) then
     raise ETableError.CreateFmt('column ''%s'' is not numeric', [C.Name]);
 end;
@@ -1054,6 +1135,8 @@ begin
       [C.Name, TableKindName(C.Kind), TableKindName(Kind)]);
 end;
 
+{ dates and durations come out in microseconds, categories as codes; the
+  callers check the kind where that matters }
 function NumberAt(const C: TTableColumn; R: Integer): Double;
 begin
   if C.Kind = tckFloat then
@@ -1082,18 +1165,26 @@ begin
     Exit('nan');
   Size := Abs(V);
   if (Size >= 1.0e-4) and (Size < 1.0e15) then
+    { try 0 decimals, then 1, 2, ...: the first that reads back as the same
+      number is the shortest }
     for K := 0 to High(cPowerOfTen) do
     begin
+      { beyond 15 digits the division below is not certain to round as reading
+        the text would }
       if Size * cPowerOfTen[K] >= 1.0e15 then
         Break;
       N := Round(Size * cPowerOfTen[K]);
+      { this many decimals do not hold the number }
       if N / cPowerOfTen[K] <> Size then
         Continue;
       Result := IntToStr(N);
       if K = 0 then
+        { repr shows that it is a float }
         Result := Result + '.0'
       else
       begin
+        { at least one digit must stay in front of the point: 5 with K = 2
+          becomes 005, then 0.05 }
         while Length(Result) <= K do
           Result := '0' + Result;
         Insert('.', Result, Length(Result) - K + 1);
@@ -1102,6 +1193,7 @@ begin
         Result := '-' + Result;
       Exit;
     end;
+  { very large, very small and 16 or 17 digit numbers, zero and infinities }
   Result := PythonFloatRepr(V);
 end;
 
@@ -1113,6 +1205,7 @@ begin
     tckFloat: Result := FloatText(C.Data[R]);
     tckString: Result := C.Text[R];
     tckInt: Result := IntToStr(C.Ints[R]);
+    { as Python writes them }
     tckBool:
       if C.Ints[R] <> 0 then
         Result := 'True'
@@ -1121,6 +1214,7 @@ begin
     tckDate: Result := TableDateToText(C.Ints[R]);
     tckDuration: Result := TableDurationToText(C.Ints[R]);
   else
+    { a category cell holds the number of its text }
     Result := C.Categories[C.Ints[R]];
   end;
 end;
@@ -1142,11 +1236,13 @@ begin
   SetLength(Result, N);
 end;
 
+{ the checked way to add a column; the name must be new }
 procedure AppendColumn(var T: TTable; const C: TTableColumn);
   { entry point }
 begin
   if TableFindColumn(T, C.Name) >= 0 then
     raise ETableError.CreateFmt('duplicate column name ''%s''', [C.Name]);
+  { the first column decides how many rows the table has }
   if Length(T.Columns) = 0 then
     T.RowCount := CountOf(C)
   else if CountOf(C) <> T.RowCount then
@@ -1172,6 +1268,8 @@ begin
     raise ETableError.CreateFmt(
       'column ''%s'' has %d values but table has %d rows',
       [Column.Name, CountOf(Column), T.RowCount]);
+  { a table that was assigned from another shares the array of columns; this
+    makes it our own before the write }
   SetLength(T.Columns, Length(T.Columns));
   T.Columns[Idx] := Column;
 end;
@@ -1189,6 +1287,7 @@ begin
   if A < B then
     Result := -1
   else
+    { 1 when greater, else 0; no operand is NaN here }
     Result := Ord(A > B);
 end;
 
@@ -1198,6 +1297,7 @@ begin
   case C.Kind of
     tckFloat: Result := CompareDouble(C.Data[A], C.Data[B]);
     tckString: Result := CompareStr(C.Text[A], C.Text[B]);
+  { numbers of an Int64 kind; categories compare by their place in the list }
   else
     Result := CompareInt64(C.Ints[A], C.Ints[B]);
   end;
@@ -1214,14 +1314,18 @@ begin
   begin
     MA := CellMissing(Cols[K], A);
     MB := CellMissing(Cols[K], B);
+    { -1, 0 or 1 so that the missing one goes last. The direction does not
+      turn this around }
     if MA or MB then
       Result := Ord(MA) - Ord(MB)
     else
     begin
       Result := CompareCells(Cols[K], A, B);
+      { a single direction holds for all columns }
       if not Ascending[Min(K, High(Ascending))] then
         Result := -Result;
     end;
+    { the first column that differs decides }
     if Result <> 0 then
       Exit;
   end;
@@ -1250,6 +1354,8 @@ begin
       J := Mid;
       for K := Lo to Hi - 1 do
         if (I < Mid) and ((J >= Hi) or
+          { <= keeps rows that compare equal in their order, which makes the
+            sort stable }
           (CompareRows(Cols, Ascending, Order[I], Order[J]) <= 0)) then
         begin
           Work[K] := Order[I];
@@ -1262,15 +1368,18 @@ begin
         end;
       Lo := Hi;
     end;
+    { swap the two arrays rather than copying back }
     Swap := Order;
     Order := Work;
     Work := Swap;
+    { sorted; doubling again could overflow }
     if Width > N div 2 then
       Break;
     Width := Width * 2;
   end;
 end;
 
+{ the row numbers 0 to N - 1, the order before sorting }
 function AllRows(N: Integer): TTableRowIndex;
 var
   I: Integer;
@@ -1283,7 +1392,9 @@ end;
 
 { ---- Private helpers: group codes ---- }
 
+{ the products wrap around on purpose }
 {$PUSH}{$OVERFLOWCHECKS OFF}{$RANGECHECKS OFF}
+{ the final mixing steps of splitmix64: neighbouring numbers land far apart }
 function HashInt(V: Int64): UInt32;
 var
   H: UInt64;
@@ -1301,10 +1412,13 @@ begin
   Result := 2166136261;                       { FNV-1a }
   for I := 1 to Length(S) do
     Result := UInt32((Result xor Ord(S[I])) * UInt32(16777619));
+  { folds the high bits in, since only the low ones choose the slot }
   Result := Result xor (Result shr 15);
 end;
 {$POP}
 
+{ a power of two that leaves at least half of the slots empty, so that
+  searches stay short }
 function SlotsFor(N: Integer): Integer;
 begin
   Result := 16;
@@ -1325,6 +1439,7 @@ begin
   Slots := nil;
   Size := SlotsFor(Length(Keys));
   SetLength(Slots, Size);              { code + 1; 0 is empty }
+  { the row in which each code was seen first; its key stands for the code }
   FirstOf := nil;
   SetLength(FirstOf, Length(Keys));
   Result := 0;
@@ -1335,9 +1450,12 @@ begin
       Codes[I] := -1;
       Continue;
     end;
+    { the size is a power of two, so the mask is the remainder }
     P := Integer(HashInt(Keys[I]) and UInt32(Size - 1));
+    { linear probing: go on until the key or an empty slot is found }
     while (Slots[P] <> 0) and (Keys[FirstOf[Slots[P] - 1]] <> Keys[I]) do
       P := (P + 1) and (Size - 1);
+    { a key not seen before gets the next number }
     if Slots[P] = 0 then
     begin
       FirstOf[Result] := I;
@@ -1348,6 +1466,7 @@ begin
   end;
 end;
 
+{ the same for text; see CodeInts }
 function CodeTexts(const Keys: TTableStringData; const Skip: TTableMask;
   out Codes: TTableRowIndex): Integer;
 var
@@ -1382,6 +1501,7 @@ begin
   end;
 end;
 
+{ codes for the values of one column; missing cells get -1 }
 function CodeColumn(const C: TTableColumn; out Codes: TTableRowIndex): Integer;
 var
   Skip: TTableMask = nil;
@@ -1403,11 +1523,14 @@ begin
           V := C.Data[R];
           if (not Skip[R]) and (V = 0.0) then
             V := 0.0;                   { -0.0 equals 0.0 }
+          { floats are compared by their bits; with -0.0 out of the way, equal
+            bits and equal values are the same thing }
           Move(V, Keys[R], SizeOf(V));
         end;
         Result := CodeInts(Keys, Skip, Codes);
       end;
   else
+    { every other kind is a list of Int64 already }
     Result := CodeInts(C.Ints, Skip, Codes);
   end;
 end;
@@ -1427,16 +1550,22 @@ begin
   SetLength(Codes, N);
   SetLength(Pairs, N);
   SetLength(Skip, N);
+  { without key columns all rows form a single group with the code 0 }
   Result := Ord(N > 0);
   for K := 0 to High(Cols) do
   begin
     Count := CodeColumn(Cols[K], Part);
     for R := 0 to N - 1 do
     begin
+      { one missing part is enough to drop the row }
       Skip[R] := Skip[R] or (DropMissing and (Part[R] < 0));
       if not Skip[R] then
+        { the code so far and this column's code as one number. Part + 1 gives
+          missing the 0, so it can form a group }
         Pairs[R] := Int64(Codes[R]) * (Int64(Count) + 1) + Part[R] + 1;
     end;
+    { number the pairs afresh after each column, so that the product cannot
+      outgrow Int64 }
     Result := CodeInts(Pairs, Skip, Codes);
   end;
 end;
@@ -1452,15 +1581,20 @@ begin
   Count := CodeRows(Cols, N, DropMissing, Codes);
   FirstRow := nil;
   SetLength(FirstRow, Count);
+  { going backwards leaves the first row of each code }
   for R := N - 1 downto 0 do
     if Codes[R] >= 0 then
       FirstRow[Codes[R]] := R;
   if not SortKeys then
     Exit;
+  { sort the groups by comparing their first rows, which all have the group's
+    key }
   Order := Copy(FirstRow, 0, Count);
+  { always ascending, with missing keys last }
   SortRows(Cols, [True], Order);
   NewCode := nil;
   SetLength(NewCode, Count);
+  { old code to place in the sorted order }
   for G := 0 to Count - 1 do
     NewCode[Codes[Order[G]]] := G;
   for R := 0 to N - 1 do
@@ -1469,6 +1603,7 @@ begin
   FirstRow := Order;
 end;
 
+{ count first, then fill, so that each list is allocated once }
 function RowsOfGroups(const Codes: TTableRowIndex;
   Count: Integer): TTableRowGroups;
 var
@@ -1484,8 +1619,10 @@ begin
   for G := 0 to Count - 1 do
   begin
     SetLength(Result[G], Sizes[G]);
+    { used again as the fill position }
     Sizes[G] := 0;
   end;
+  { rows are visited in order, so each list is ascending }
   for R := 0 to High(Codes) do
     if Codes[R] >= 0 then
     begin
@@ -1495,6 +1632,7 @@ begin
     end;
 end;
 
+{ the columns share their data with T; do not write to them }
 function PickColumns(const T: TTable; const Idx: TTableRowIndex): TColumnArray;
 var
   I: Integer;
@@ -1507,13 +1645,17 @@ end;
 
 { ---- Private helpers: columns under one another ---- }
 
+{ the kind that can hold values of both, or an error where pandas would fall
+  back to object }
 function CommonKind(A, B: TTableColumnKind; const Name: string):
   TTableColumnKind;  { entry point }
 begin
   if A = B then
     Exit(A);
+  { an int next to a float becomes float }
   if (A in [tckInt, tckFloat]) and (B in [tckInt, tckFloat]) then
     Exit(tckFloat);
+  { text and a category give text }
   if (A in [tckString, tckCategory]) and (B in [tckString, tckCategory]) then
     Exit(tckString);
   raise ETableError.CreateFmt(
@@ -1556,6 +1698,7 @@ var
   Cats: TTableStringData;
   C: TTableColumn;
 begin
+  { first pass: find the common kind and the number of rows }
   First := True;
   AnyAbsent := False;
   Kind := tckFloat;
@@ -1567,6 +1710,7 @@ begin
     Inc(N, Sizes[I]);
     if not Present[I] then
     begin
+      { a part that is absent but empty adds no gap }
       AnyAbsent := AnyAbsent or (Sizes[I] > 0);
       Continue;
     end;
@@ -1578,11 +1722,15 @@ begin
     end
     else
       Kind := CommonKind(Kind, Parts[I].Kind, Name);
+    { pandas keeps a category only when the lists and the order are the same
+      everywhere; else it is text. When an earlier part made it text already,
+      it stays so }
     if (Kind = tckCategory) and not (SameTexts(Cats, Parts[I].Categories)
       and (Ranked = Parts[I].Ordered)) then
       Kind := tckString;
     First := False;
   end;
+  { the gaps need a kind that can be missing }
   if AnyAbsent and (Kind = tckInt) then
     Kind := tckFloat;
   Result := NewColumn(Name, Kind, N);
@@ -1591,11 +1739,14 @@ begin
     Result.Categories := Cats;
     Result.Ordered := Ranked;
   end;
+  { second pass: copy the values; At is the next row of the result }
   At := 0;
   for I := 0 to High(Parts) do
   begin
     if Present[I] then
     begin
+      { a copy of the record; the conversions below give it new arrays, so the
+        part itself is left alone }
       C := Parts[I];
       if (Kind = tckFloat) and (C.Kind = tckInt) then
         IntToFloat(C)
@@ -1646,6 +1797,8 @@ end;
 
 { ---- Construction ---- }
 
+{ a table without columns can still have rows, see TableSelectColumns; a new
+  one has none }
 function TableCreate: TTable;
 begin
   Result.Columns := nil;
@@ -1659,6 +1812,8 @@ var
 begin
   ValidateTable(T);
   C := NewColumn(Name, tckFloat, 0);
+  { copied, so that later changes to the caller's array do not reach the table
+    }
   C.Data := Copy(Data, 0, Length(Data));
   AppendColumn(T, C);
 end;
@@ -1681,6 +1836,8 @@ var
 begin
   ValidateTable(T);
   C := NewColumn(Name, tckInt, 0);
+  { the lowest Int64 is not refused here, though other kinds use it as the
+    marker }
   C.Ints := Copy(Data, 0, Length(Data));
   AppendColumn(T, C);
 end;
@@ -1692,6 +1849,7 @@ var
   R: Integer;
 begin
   ValidateTable(T);
+  { kept as 0 and 1 in Ints, which leaves room for the missing marker }
   C := NewColumn(Name, tckBool, Length(Data));
   for R := 0 to High(Data) do
     C.Ints[R] := Ord(Data[R]);
@@ -1709,6 +1867,7 @@ begin
   for R := 0 to High(Data) do
     if Data[R] = '' then
       C.Ints[R] := cTableMissing
+    { raises at the first cell that is not a date; T is unchanged then }
     else if not TableTryParseDate(Data[R], C.Ints[R]) then
       raise ETableError.CreateFmt('''%s'' at position %d is not a date',
         [Data[R], R]);
@@ -1752,16 +1911,21 @@ begin
     raise ETableError.CreateFmt(
       'row has %d values but table has %d columns',
       [Length(Values), Length(T.Columns)]);
+  { checked for all columns before the first change, so a refused row leaves T
+    whole }
   for C := 0 to High(T.Columns) do
     if not (T.Columns[C].Kind in cTableNumericKinds) then
       raise ETableError.Create(
         'cannot add a float row to a table with string columns');
+  { the table gets its own columns; growing the arrays below copies them if
+    they are shared }
   SetLength(T.Columns, Length(T.Columns));
   for C := 0 to High(T.Columns) do
     if T.Columns[C].Kind = tckFloat then
       SetLength(T.Columns[C].Data, T.RowCount + 1)
     else
       SetLength(T.Columns[C].Ints, T.RowCount + 1);
+  { the row must count before TableSet, which checks the row number }
   Inc(T.RowCount);
   for C := 0 to High(T.Columns) do
     TableSet(T, T.RowCount - 1, T.Columns[C].Name, Values[C]);
@@ -1774,6 +1938,7 @@ begin
   ValidateTable(T);
   Idx := RequireColumn(T, Name);
   SetLength(T.Columns, Length(T.Columns));
+  { close the gap }
   for I := Idx to High(T.Columns) - 1 do
     T.Columns[I] := T.Columns[I + 1];
   SetLength(T.Columns, Length(T.Columns) - 1);
@@ -1783,12 +1948,14 @@ procedure TableDropColumns(var T: TTable; const Names: array of string);
 var
   I: Integer;
 begin
+  { all names are checked first, so nothing is dropped when one is wrong }
   for I := 0 to High(Names) do
     RequireColumn(T, Names[I]);
   for I := 0 to High(Names) do
     TableDropColumn(T, Names[I]);
 end;
 
+{ a name that exists is refused, the old name included }
 procedure TableRenameColumn(var T: TTable;
   const OldName, NewName: string);
 var
@@ -1802,6 +1969,8 @@ begin
   T.Columns[Idx].Name := NewName;
 end;
 
+{ builds a new table of the same columns, so a duplicate among the new names
+  raises and leaves T as it was }
 procedure TableRenameWith(var T: TTable; F: TTableNameFunc);
 var
   R: TTable;
@@ -1816,10 +1985,12 @@ begin
     C.Name := F(C.Name);
     AppendColumn(R, C);
   end;
+  { needed when there are no columns to take it from }
   R.RowCount := T.RowCount;
   T := R;
 end;
 
+{ a deep copy; T1 := T2 alone would share the columns }
 function TableCopy(const T: TTable): TTable;
 var
   C: Integer;
@@ -1831,6 +2002,7 @@ begin
     MakeUnique(Result.Columns[C]);
 end;
 
+{ rows by columns, as df.to_numpy(); missing cells are NaN }
 function TableToNDArray(const T: TTable): TNDArray;
 var
   R, C: Integer;
@@ -1842,6 +2014,7 @@ begin
   SetLength(Flat, T.RowCount * Length(T.Columns));
   for R := 0 to T.RowCount - 1 do
     for C := 0 to High(T.Columns) do
+      { row-major: a row's cells lie next to one another }
       Flat[R * Length(T.Columns) + C] := NumberAt(T.Columns[C], R);
   Result := NDArrayFromFlat(Flat, [T.RowCount, Length(T.Columns)]);
 end;
@@ -1860,12 +2033,14 @@ begin
   Result := TableCreate;
   for C := 0 to High(Names) do
   begin
+    { a fresh array for every column, not the last one again }
     ColData := nil;
     SetLength(ColData, NDArrayShapeDim(A, 0));
     for R := 0 to NDArrayShapeDim(A, 0) - 1 do
       ColData[R] := NDArrayGet(A, [R, C]);
     TableAddColumn(Result, Names[C], ColData);
   end;
+  { without columns the row count has to be set by hand }
   if Length(Names) = 0 then
     Result.RowCount := NDArrayShapeDim(A, 0);
 end;
@@ -1895,6 +2070,7 @@ end;
 
 function TableColumnNames(const T: TTable): TTableStringData;
 begin
+  { the empty part matches every name }
   Result := TableColumnsLike(T, '');
 end;
 
@@ -1905,6 +2081,7 @@ var
 begin
   Result := nil;
   for I := 0 to High(T.Columns) do
+    { Pos finds nothing for an empty text, so that case is asked for first }
     if (Part = '') or (Pos(Part, T.Columns[I].Name) > 0) then
     begin
       SetLength(Result, Length(Result) + 1);
@@ -1941,6 +2118,7 @@ begin
   Result := cNames[Kind];
 end;
 
+{ -1 when there is none; upper and lower case differ }
 function TableFindColumn(const T: TTable; const Name: string): Integer;
 var
   I: Integer;
@@ -1954,9 +2132,12 @@ end;
 function TableColumnOf(const T: TTable; const Name: string): TTableColumn;
 begin
   ValidateTable(T);
+  { the record shares the arrays of T: reading is fine, writing needs
+    MakeUnique }
   Result := T.Columns[RequireColumn(T, Name)];
 end;
 
+{ raises unless the column holds numbers or booleans }
 function TableGetByIndex(const T: TTable; Row, ColIndex: Integer): Double;
 begin
   ValidateTable(T);
@@ -1981,6 +2162,8 @@ begin
   ValidateTable(T);
   CheckRow(T, Row);
   Result := RequireColumn(T, ColName);
+  { two levels of sharing are undone: the list of columns, then the arrays of
+    this one }
   SetLength(T.Columns, Length(T.Columns));
   MakeUnique(T.Columns[Result]);
 end;
@@ -1989,6 +2172,8 @@ end;
 procedure PutNumber(var C: TTableColumn; Row: Integer; Value: Double);
 begin
   RequireNumeric(C);
+  { the column has to turn into float for a fraction, NaN, an infinity, or a
+    number near the ends of Int64 }
   if (C.Kind = tckInt) and (IsNaNValue(Value) or IsInfValue(Value) or
     (Abs(Value) >= 9.0e18) or (Frac(Value) <> 0.0)) then
     IntToFloat(C);
@@ -1998,6 +2183,7 @@ begin
   else
     if IsNaNValue(Value) then
       C.Ints[Row] := cTableMissing
+    { a bool column takes no other numbers }
     else if (Value = 0.0) or (Value = 1.0) then
       C.Ints[Row] := Trunc(Value)
     else
@@ -2038,6 +2224,7 @@ begin
   CheckRow(T, Row);
   Idx := RequireColumn(T, ColName);
   RequireText(T.Columns[Idx]);
+  { a missing cell gives an empty text; TableIsMissing tells the two apart }
   Result := TextAt(T.Columns[Idx], Row);
 end;
 
@@ -2062,6 +2249,7 @@ begin
   case C.Kind of
     tckString:
       begin
+        { a value ends the gap }
         C.Text[Row] := Value;
         if C.Null <> nil then
           C.Null[Row] := False;
@@ -2074,6 +2262,7 @@ begin
         C.Ints[Row] := V;
       end;
   else
+    { any other kind: raises, as it is not text }
     RequireText(C);
   end;
 end;
@@ -2111,6 +2300,7 @@ begin
   CheckRow(T, Row);
   Idx := RequireColumn(T, ColName);
   RequireKind(T.Columns[Idx], Kind);
+  { a missing cell has no value of this kind to return }
   if CellMissing(T.Columns[Idx], Row) then
     raise ETableError.CreateFmt('row %d of column ''%s'' is missing',
       [Row, ColName]);
@@ -2129,6 +2319,7 @@ begin
   Result := IntCell(T, Row, ColName, tckBool) <> 0;
 end;
 
+{ TDateTime counts in milliseconds here, so finer parts of a second are lost }
 function TableGetDateTime(const T: TTable; Row: Integer;
   const ColName: string): TDateTime;
 begin
@@ -2159,6 +2350,7 @@ var
   Idx: Integer;
 begin
   Idx := WritableColumn(T, Row, ColName);   { may move T.Columns }
+  { may turn an int column into float }
   MarkMissing(T.Columns[Idx], Row);
 end;
 
@@ -2177,6 +2369,7 @@ begin
   ValidateTable(T);
   Idx := RequireColumn(T, ColName);
   for R := 0 to T.RowCount - 1 do
+    { a missing cell must not match an empty Value }
     if (not CellMissing(T.Columns[Idx], R)) and
       (TextAt(T.Columns[Idx], R) = Value) then
       Exit(R);
@@ -2190,21 +2383,31 @@ function DaysFromCivil(Y, M, D: Integer): Int64;
 var
   Era, Yoe, Doy, Doe: Int64;
 begin
+  { the year is counted from March here, so that the leap day comes last }
   if M <= 2 then
     Dec(Y);
+  { an era is 400 years, 146097 days, after which the calendar repeats; div
+    rounds to zero, so negative years are shifted first }
   if Y >= 0 then
     Era := Y div 400
   else
     Era := (Y - 399) div 400;
+  { year of the era, 0 to 399 }
   Yoe := Y - Era * 400;
+  { day of the year from 1 March; (153 m + 2) div 5 gives the days before
+    month m, March being 0 }
   if M > 2 then
     Doy := (153 * (M - 3) + 2) div 5 + D - 1
   else
     Doy := (153 * (M + 9) + 2) div 5 + D - 1;
+  { day of the era, with a leap day every 4 years but not every 100 }
   Doe := Yoe * 365 + Yoe div 4 - Yoe div 100 + Doy;
+  { 719468 days lie between 0000-03-01 and 1970-01-01 }
   Result := Era * 146097 + Doe - 719468;
 end;
 
+{ the way back, with the same names: era, day and year of the era, day of the
+  year, month from March }
 procedure CivilFromDays(Z: Int64; out Y, M, D: Integer);
 var
   Era, Doe, Yoe, Doy, Mp: Int64;
@@ -2215,6 +2418,8 @@ begin
   else
     Era := (Z - 146096) div 146097;
   Doe := Z - Era * 146097;
+  { the corrections take out the leap days of 4, 100 and 400 years before
+    dividing }
   Yoe := (Doe - Doe div 1460 + Doe div 36524 - Doe div 146096) div 365;
   Doy := Doe - (365 * Yoe + Yoe div 4 - Yoe div 100);
   Mp := (5 * Doy + 2) div 153;
@@ -2223,6 +2428,7 @@ begin
     M := Integer(Mp + 3)
   else
     M := Integer(Mp - 9);
+  { January and February belong to the next calendar year }
   Y := Integer(Yoe + Era * 400);
   if M <= 2 then
     Inc(Y);
@@ -2243,6 +2449,8 @@ procedure SplitDay(Micros: Int64; out Days, Rest: Int64);
 begin
   Days := Micros div cTableDay;
   Rest := Micros mod cTableDay;
+  { div and mod round towards zero; a time before 1970 has to go down to the
+    start of its day }
   if Rest < 0 then
   begin
     Dec(Days);
@@ -2252,6 +2460,7 @@ end;
 
 function TableDateMicros(Year, Month, Day: Integer): Int64;
 begin
+  { the same range as Python's datetime.date: the years 1 to 9999 }
   if (Year < 1) or (Year > 9999) or (Month < 1) or (Month > 12) or
     (Day < 1) or (Day > DaysOfMonth(Year, Month)) then
     raise ETableError.CreateFmt('%d-%d-%d is not a date',
@@ -2263,6 +2472,7 @@ function TableTryParseDate(const S: string; out Micros: Int64): Boolean;
 var
   P: Integer;
 
+  { reads exactly Count digits at P; P moves only on success }
   function Digits(Count: Integer; out V: Integer): Boolean;
   var
     I: Integer;
@@ -2280,6 +2490,7 @@ var
     Result := True;
   end;
 
+  { steps over C if it is next }
   function Next(C: Char): Boolean;
   begin
     Result := (P <= Length(S)) and (S[P] = C);
@@ -2290,11 +2501,13 @@ var
 var
   Y, M, D, H, N, Sec, Fraction, F, Count: Integer;
 begin
+  { what the caller gets when the text is refused }
   Micros := cTableMissing;
   Result := False;
   P := 1;
   M := 0;
   D := 0;
+  { the forms without dashes, week dates and time zones are not read here }
   if not (Digits(4, Y) and Next('-') and Digits(2, M) and Next('-') and
     Digits(2, D)) then
     Exit;
@@ -2304,18 +2517,22 @@ begin
   N := 0;
   Sec := 0;
   Fraction := 0;
+  { a time follows }
   if P <= Length(S) then
   begin
     if not (Next(' ') or Next('T')) then
       Exit;
     if not (Digits(2, H) and Next(':') and Digits(2, N)) then
       Exit;
+    { seconds may be left out }
     if Next(':') then
     begin
       if not Digits(2, Sec) then
         Exit;
       if Next('.') then
       begin
+        { one to six decimals, filled up with zeros to microseconds; a seventh
+          digit is left over and refused below }
         Count := 0;
         while (Count < 6) and Digits(1, F) do
         begin
@@ -2331,6 +2548,7 @@ begin
         end;
       end;
     end;
+    { anything left over makes the text invalid; there is no leap second }
     if (P <= Length(S)) or (H > 23) or (N > 59) or (Sec > 59) then
       Exit;
   end;
@@ -2339,6 +2557,7 @@ begin
   Result := True;
 end;
 
+{ the time of day; the microseconds appear only when there are any }
 function ClockText(Rest: Int64): string;
 begin
   Result := Format('%.2d:%.2d:%.2d', [Rest div 3600000000,
@@ -2357,6 +2576,7 @@ begin
   SplitDay(Micros, Days, Rest);
   CivilFromDays(Days, Y, M, D);
   Result := Format('%.4d-%.2d-%.2d', [Y, M, D]);
+  { midnight shows the date alone }
   if Rest <> 0 then
     Result := Result + ' ' + ClockText(Rest);
 end;
@@ -2367,6 +2587,8 @@ var
 begin
   if Micros = cTableMissing then
     Exit('');
+  { a negative duration is a negative number of days plus a positive time, as
+    Python has it: -1 days +23:00:00 }
   SplitDay(Micros, Days, Rest);
   Result := IntToStr(Days) + ' days ';
   if Days < 0 then
@@ -2381,6 +2603,8 @@ function TableDateTimeToMicros(Value: TDateTime): Int64;
 var
   Stamp: TTimeStamp;
 begin
+  { the stamp has whole days and milliseconds, so no rounding of the fraction
+    of a TDateTime is needed here }
   Stamp := DateTimeToTimeStamp(Value);
   Result := (Int64(Stamp.Date) - cUnixDay) * cTableDay +
     Int64(Stamp.Time) * 1000;
@@ -2393,6 +2617,7 @@ var
 begin
   SplitDay(Micros, Days, Rest);
   Stamp.Date := Integer(Days + cUnixDay);
+  { the microseconds below a millisecond are dropped }
   Stamp.Time := Integer(Rest div 1000);
   Result := TimeStampToDateTime(Stamp);
 end;
@@ -2408,6 +2633,8 @@ var
   function AtEdge(Months: Integer; Last: Boolean): Integer;
   begin
     if Last then
+      { a day is the last of a period when the next day is the first of one;
+        Y, M and D are then those of the next day }
       CivilFromDays(Days + 1, Y, M, D);
     Result := Ord((D = 1) and ((M - 1) mod Months = 0));
   end;
@@ -2415,6 +2642,7 @@ var
 begin
   C := TableColumnOf(T, DateCol);
   RequireKind(C, tckDate);
+  { from here on the enumeration has only yes or no questions }
   if Part >= dpIsMonthStart then
     N := NewColumn(NewName, tckBool, T.RowCount)
   else
@@ -2422,6 +2650,7 @@ begin
   for R := 0 to T.RowCount - 1 do
   begin
     if CellMissing(C, R) then
+      { left 0 for now, see below }
       Continue;
     SplitDay(C.Ints[R], Days, Rest);
     CivilFromDays(Days, Y, M, D);
@@ -2433,13 +2662,17 @@ begin
       dpMinute: V := Rest div 60000000 mod 60;
       dpSecond: V := Rest div 1000000 mod 60;
       dpQuarter: V := (M + 2) div 3;
+      { 1970-01-01 was a Thursday, which is 3; the outer mod makes days before
+        1970 positive }
       dpDayOfWeek: V := ((Days + 3) mod 7 + 7) mod 7;
       dpIsoYear, dpIsoWeek:
+        { a week belongs to the year in which its Thursday lies }
         begin                            { by the Thursday of the week }
           Days := Days - ((Days + 3) mod 7 + 7) mod 7 + 3;
           CivilFromDays(Days, Y, M, D);
           V := Y;
           if Part = dpIsoWeek then
+            { the first Thursday of the year is in week 1 }
             V := (Days - DaysFromCivil(Y, 1, 1)) div 7 + 1;
         end;
       dpIsMonthStart: V := AtEdge(1, False);
@@ -2448,11 +2681,14 @@ begin
       dpIsQuarterEnd: V := AtEdge(3, True);
       dpIsYearStart: V := AtEdge(12, False);
       dpIsYearEnd: V := AtEdge(12, True);
+    { the day of the year, 1 to 366 }
     else
       V := Days - DaysFromCivil(Y, 1, 1) + 1;
     end;
     N.Ints[R] := V;
   end;
+  { int parts of a missing date are missing, which turns the column into float
+    }
   if N.Kind = tckInt then                { a gap is False otherwise }
     for R := 0 to T.RowCount - 1 do
       if CellMissing(C, R) then
@@ -2480,10 +2716,12 @@ begin
   end;
   N := NewColumn(NewName, tckDate, T.RowCount);
   for R := 0 to T.RowCount - 1 do
+    { one part missing makes the date missing }
     if IsNaNValue(Years[R]) or IsNaNValue(Months[R]) or
       IsNaNValue(Days[R]) then
       N.Ints[R] := cTableMissing
     else
+      { fractions are cut off; impossible dates raise }
       N.Ints[R] := TableDateMicros(Trunc(Years[R]), Trunc(Months[R]),
         Trunc(Days[R]));
   TablePutColumn(T, N);
@@ -2507,6 +2745,7 @@ end;
 
 { ---- Kinds ---- }
 
+{ the number format of Python's float(), without underscores in digits }
 function TableTryParseNumber(const S: string; out Value: Double;
   out IsInt: Boolean; out IntValue: Int64): Boolean;
 var
@@ -2527,16 +2766,19 @@ begin
   IsInt := False;
   First := 1;
   Last := Length(S);
+  { white space around the number is allowed }
   while (First <= Last) and (S[First] in [#9..#13, ' ']) do
     Inc(First);
   while (Last >= First) and (S[Last] in [#9..#13, ' ']) do
     Dec(Last);
   I := First;
+  { the sign is kept apart from the digits }
   Neg := (I <= Last) and (S[I] = '-');
   if (I <= Last) and (S[I] in ['+', '-']) then
     Inc(I);
   if I > Last then
     Exit;
+  { only the words for infinity and NaN start with these letters }
   if S[I] in ['i', 'I', 'n', 'N'] then
   begin
     Word := LowerCase(Copy(S, I, Last - I + 1));
@@ -2548,9 +2790,12 @@ begin
       Exit;
     Exit(True);
   end;
+  { digits before the point }
   WholeStart := I;
   SkipDigits;
   Whole := I - WholeStart;
+  { no point and no exponent. IsInt stays False when the number is too large
+    for Int64, and it is read as a float below }
   if I > Last then
   begin
     IsInt := TryStrToInt64(Copy(S, WholeStart, Whole), IntValue);
@@ -2565,6 +2810,7 @@ begin
     SkipDigits;
     FracLen := I - FracStart;
   end;
+  { a point alone is not a number }
   if Whole + FracLen = 0 then
     Exit;
   ExpAt := 0;
@@ -2574,14 +2820,18 @@ begin
     Inc(I);
     if (I <= Last) and (S[I] in ['+', '-']) then
       Inc(I);
+    { an e must be followed by digits }
     if (I > Last) or not (S[I] in ['0'..'9']) then
       Exit;
     SkipDigits;
   end;
+  { something else follows the number }
   if I <= Last then
     Exit;
   if IsInt then
     Value := IntValue
+  { up to 15 digits both the digits and the power of ten are exact in a
+    Double, so one division gives the nearest number }
   else if (ExpAt = 0) and (Whole + FracLen <= 15) then
   begin
     { one correctly rounded division, see FloatText }
@@ -2621,6 +2871,8 @@ var
   S: string;
 begin
   Result := NewColumn(C.Name, tckFloat, CountOf(C));
+  { filled along with the floats, since it is only known at the end which of
+    the two is used }
   SetLength(Result.Ints, CountOf(C));
   AllInt := Whole;
   for R := 0 to High(Result.Data) do
@@ -2629,6 +2881,7 @@ begin
     if CellMissing(C, R) or (AllowEmpty and (S = '')) then
     begin
       Result.Data[R] := TableNaN;
+      { a gap needs a float column }
       AllInt := False;
       Continue;
     end;
@@ -2638,6 +2891,7 @@ begin
         raise ETableError.CreateFmt(
           'cannot read ''%s'' at position %d of column ''%s'' as a number',
           [S, R, C.Name]);
+      { coerced: missing, and so not an integer }
       V := TableNaN;
       IsInt := False;
     end;
@@ -2645,6 +2899,7 @@ begin
     Result.Data[R] := V;
     Result.Ints[R] := I;
   end;
+  { drop the array that is not needed }
   if AllInt then
   begin
     Result.Kind := tckInt;
@@ -2661,10 +2916,13 @@ var
   R: Integer;
 begin
   C := TableColumnOf(T, ColName);
+  { already numbers }
   if C.Kind in cTableNumericKinds then
     Exit;
   RequireText(C);
   N := TextToNumbers(C, Coerce, True, True);
+  { float('nan') is a number to the parser, so this has to be looked for
+    afterwards }
   if not Coerce then
     for R := 0 to T.RowCount - 1 do
       if CellMissing(N, R) and (TextAt(C, R) <> '') then
@@ -2683,6 +2941,7 @@ var
 begin
   SetLength(Cols, 1);
   Cols[0] := C;
+  { the groups come sorted, one for each value; missing cells are left out }
   MakeGroups(Cols, CountOf(C), True, True, Codes, FirstRow);
   Result := nil;
   SetLength(Result, Length(FirstRow));
@@ -2694,6 +2953,8 @@ end;
 function TextToCategory(const C: TTableColumn; const Cats: array of string;
   Ordered: Boolean): TTableColumn;  { entry point }
 var
+  { the categories followed by the cells, coded together: code numbers go by
+    first appearance, so category R gets the code R }
   Both: TTableStringData = nil;
   Skip: TTableMask = nil;
   Codes: TTableRowIndex;
@@ -2715,12 +2976,14 @@ begin
   SetLength(Result.Categories, NCats);
   for R := 0 to NCats - 1 do
   begin
+    { an earlier category had the same text }
     if Codes[R] <> R then
       raise ETableError.CreateFmt('category ''%s'' is given twice',
         [Cats[R]]);
     Result.Categories[R] := Cats[R];
   end;
   for R := 0 to CountOf(C) - 1 do
+    { a code of NCats or more is a text that is not among the categories }
     if (Codes[NCats + R] >= 0) and (Codes[NCats + R] < NCats) then
       Result.Ints[R] := Codes[NCats + R]
     else
@@ -2733,6 +2996,7 @@ var
   C, N: TTableColumn;
 begin
   C := TableColumnOf(T, ColName);
+  { a category column can be given a new list too }
   RequireText(C);
   C := ColumnToText(C);
   N := TextToCategory(C, Categories, Ordered);
@@ -2740,6 +3004,7 @@ begin
 end;
 
 { astype(int): text, bool, or float without missing values }
+{ a fraction is cut off, towards zero }
 function ColumnToInt(const Source: TTableColumn): TTableColumn;
   { entry point }
 var
@@ -2749,6 +3014,8 @@ var
 begin
   C := Source;
   if C.Kind in [tckString, tckCategory] then
+    { text is read as numbers first; when it has decimals it comes out as
+      float and is cut off below }
     C := TextToNumbers(C, False, False, True);
   if C.Kind = tckInt then
     Exit(C);
@@ -2774,11 +3041,13 @@ begin
   C := TableColumnOf(T, ColName);
   if C.Kind = Kind then
     Exit;
+  { what each target can be made from; a pair not listed raises }
   case Kind of
     tckString, tckCategory: Allowed := True;
     tckFloat, tckInt: Allowed := C.Kind in [tckFloat, tckInt, tckBool,
       tckString, tckCategory];
     tckBool: Allowed := C.Kind in cTableNumericKinds;
+    { numbers are not taken for dates, as their unit would be a guess }
     tckDate: Allowed := C.Kind in [tckString, tckCategory];
   else
     Allowed := False;
@@ -2791,6 +3060,8 @@ begin
     tckString: N := ColumnToText(C);
     tckCategory:
       begin
+        { all values, sorted in their own order rather than as text, are the
+          categories }
         Cats := SortedTexts(C);
         C := ColumnToText(C);
         N := TextToCategory(C, Cats, False);
@@ -2800,6 +3071,8 @@ begin
         N := TextToNumbers(C, False, False, False)
       else
       begin
+        { the record is copied and gets a new array, so the column in T stays
+          as it is until the end }
         N := C;
         IntToFloat(N);
       end;
@@ -2809,7 +3082,9 @@ begin
         if CellMissing(C, R) then
           N.Ints[R] := cTableMissing
         else
+          { any number but 0 is True }
           N.Ints[R] := Ord(NumberAt(C, R) <> 0.0);
+  { only tckDate is left }
   else
     for R := 0 to T.RowCount - 1 do
       if CellMissing(C, R) then
@@ -2824,6 +3099,7 @@ end;
 
 { ---- Masks ---- }
 
+{ turns the sign of a comparison into the answer to Op }
 function Holds(Order: Integer; Op: TTableCompare): Boolean;
 begin
   case Op of
@@ -2848,6 +3124,7 @@ begin
   Result := nil;
   SetLength(Result, T.RowCount);
   for R := 0 to T.RowCount - 1 do
+    { a missing value is unequal to everything, itself included }
     if CellMissing(C, R) or IsNaNValue(Value) then
       Result[R] := Op = tcNotEqual
     else
@@ -2864,6 +3141,8 @@ var
 begin
   C := TableColumnOf(T, ColName);
   V := 0;
+  { dates and the order of categories are compared as numbers, the rest as
+    text }
   AsInts := (C.Kind = tckDate) or
     (C.Kind = tckCategory) and not (Op in [tcEqual, tcNotEqual]);
   if C.Kind = tckDate then
@@ -2875,9 +3154,11 @@ begin
     RequireText(C);
   if AsInts and (C.Kind = tckCategory) then
   begin
+    { less and greater make no sense without an order }
     if not C.Ordered then
       raise ETableError.CreateFmt('the categories of column ''%s'' have ' +
         'no order', [ColName]);
+    { raises when Value is not a category }
     V := CategoryOf(C, Value);
   end;
   Result := nil;
@@ -2890,6 +3171,7 @@ begin
       if AsInts then
         Order := CompareInt64(C.Ints[R], V)
       else
+        { byte by byte, which for UTF-8 is the order of the code points }
         Order := CompareStr(TextAt(C, R), Value);
       Result[R] := Holds(Order, Op);
     end;
@@ -2904,6 +3186,8 @@ var
 begin
   A := TableColumnOf(T, ColA);
   B := TableColumnOf(T, ColB);
+  { numbers with numbers, text with text, dates with dates, durations with
+    durations }
   Numbers := (A.Kind in [tckFloat, tckInt, tckBool]) and
     (B.Kind in [tckFloat, tckInt, tckBool]);
   Texts := (A.Kind in [tckString, tckCategory]) and
@@ -2921,6 +3205,7 @@ begin
     begin
       if Texts then
         Order := CompareStr(TextAt(A, R), TextAt(B, R))
+      { two int columns are compared exactly, not through float }
       else if (A.Kind = tckFloat) or (B.Kind = tckFloat) then
         Order := CompareDouble(NumberAt(A, R), NumberAt(B, R))
       else
@@ -2929,6 +3214,7 @@ begin
     end;
 end;
 
+{ both ends belong to the range }
 function TableBetween(const T: TTable; const ColName: string;
   Lowest, Highest: Double): TTableMask;
 var
@@ -2963,6 +3249,7 @@ begin
   for R := 0 to T.RowCount - 1 do
   begin
     V := NumberAt(C, R);
+    { a plain search, meant for short lists }
     for I := 0 to High(Values) do
       if IsNaNValue(V) or IsNaNValue(Values[I]) then
         { isin finds NaN among the values }
@@ -2983,6 +3270,7 @@ begin
   Result := nil;
   SetLength(Result, T.RowCount);
   for R := 0 to T.RowCount - 1 do
+    { a missing cell is in no list }
     if not CellMissing(C, R) then
       for I := 0 to High(Values) do
         Result[R] := Result[R] or (TextAt(C, R) = Values[I]);
@@ -3018,6 +3306,7 @@ begin
   Result := nil;
   SetLength(Result, T.RowCount);
   for R := 0 to T.RowCount - 1 do
+    { the missing marker is not 1, so it gives False }
     Result[R] := C.Ints[R] = 1;
 end;
 
@@ -3074,6 +3363,7 @@ begin
   Result := MaskCount(A) > 0;
 end;
 
+{ True for an empty mask }
 function MaskAll(const A: TTableMask): Boolean;
 begin
   Result := MaskCount(A) = Length(A);
@@ -3087,11 +3377,14 @@ var
   R: Integer;
   Kind: TTableColumnKind;
 begin
+  { the kind of the result first: only int with int stays int, and a division
+    is always float }
   if (A.Kind = tckInt) and (B.Kind = tckInt) and (Op <> toDiv) then
     Kind := tckInt
   else if (A.Kind in [tckFloat, tckInt, tckBool]) and
     (B.Kind in [tckFloat, tckInt, tckBool]) then
     Kind := tckFloat
+  { the time between two dates }
   else if (A.Kind = tckDate) and (B.Kind = tckDate) and (Op = toSub) then
     Kind := tckDuration
   else if (A.Kind = tckDuration) and (B.Kind = tckDuration) and
@@ -3099,6 +3392,8 @@ begin
     Kind := tckDuration
   else if (A.Kind = tckDate) and (B.Kind = tckDuration) and
     (Op in [toAdd, toSub]) or
+    { a date can be moved by a duration, which may stand on either side of a
+      plus }
     (A.Kind = tckDuration) and (B.Kind = tckDate) and (Op = toAdd) then
     Kind := tckDate
   else
@@ -3107,11 +3402,14 @@ begin
       [A.Name, TableKindName(A.Kind), B.Name, TableKindName(B.Kind)]);
   Result := NewColumn(Name, Kind, CountOf(A));
   for R := 0 to CountOf(A) - 1 do
+    { NaN runs through the arithmetic by itself }
     if Kind = tckFloat then
       Result.Data[R] := SafeOp(NumberAt(A, R), NumberAt(B, R), Op)
     else if CellMissing(A, R) or CellMissing(B, R) then
       Result.Ints[R] := cTableMissing
     else
+      { microseconds or integers; the product happens for two int columns only
+        }
       case Op of
         toAdd: Result.Ints[R] := A.Ints[R] + B.Ints[R];
         toSub: Result.Ints[R] := A.Ints[R] - B.Ints[R];
@@ -3128,6 +3426,7 @@ begin
   A := TableColumnOf(T, AName);
   B := TableColumnOf(T, BName);
   C := ComputeColumns(A, B, Op, Name);
+  { this one refuses a name that exists; TableAddScaledColumn replaces it }
   AppendColumn(T, C);
 end;
 
@@ -3139,6 +3438,8 @@ var
 begin
   A := TableColumnOf(T, ColName);
   RequireNumeric(A);
+  { a column that repeats Value; it starts as int and turns float when Value
+    has a fraction, so int stays int if it can }
   B := NewColumn('', tckInt, T.RowCount);
   for R := 0 to T.RowCount - 1 do
     PutNumber(B, R, Value);
@@ -3158,6 +3459,7 @@ begin
     raise ETableError.CreateFmt('%d masks but %d values',
       [Length(Masks), Length(Values)]);
   for I := 0 to High(Masks) do
+    { all masks have to fit before anything is built }
     CheckMask(T, Masks[I]);
   C := NewColumn(NewName, tckString, T.RowCount);
   for R := 0 to T.RowCount - 1 do
@@ -3167,12 +3469,14 @@ begin
       if Masks[I][R] then
       begin
         C.Text[R] := Values[I];
+        { the first mask that holds wins }
         Break;
       end;
   end;
   TablePutColumn(T, C);
 end;
 
+{ F sees the table as it was before the new column }
 procedure TableApply(var T: TTable; const NewName: string;
   F: TTableRowNumberFunc);
 var
@@ -3194,6 +3498,8 @@ var
 begin
   ValidateTable(T);
   C := NewColumn(NewName, tckString, T.RowCount);
+  { the result of F is always a value, an empty text too; it is never missing
+    }
   for R := 0 to T.RowCount - 1 do
     C.Text[R] := F(T, R);
   TablePutColumn(T, C);
@@ -3208,9 +3514,11 @@ begin
   C := TableColumnOf(T, ColName);
   CheckMask(T, Mask);
   RequireNumeric(C);
+  { the record from TableColumnOf shares its arrays with T }
   MakeUnique(C);
   for R := 0 to T.RowCount - 1 do
     if Mask[R] then
+      { may turn the column into float on the way }
       PutNumber(C, R, Value);
   TablePutColumn(T, C);
 end;
@@ -3223,6 +3531,7 @@ var
 begin
   C := TableColumnOf(T, ColName);
   CheckMask(T, Mask);
+  { a date column takes its value in ISO form }
   if C.Kind <> tckDate then
     RequireText(C);
   MakeUnique(C);
@@ -3247,6 +3556,7 @@ begin
   TablePutColumn(T, C);
 end;
 
+{ one new value for all, or one for each }
 procedure CheckReplace(Olds, News: Integer);  { entry point }
 begin
   if (News <> Olds) and (News <> 1) then
@@ -3266,6 +3576,8 @@ begin
   N := C;
   MakeUnique(N);
   for R := 0 to T.RowCount - 1 do
+    { values are looked up in the column as it was, so a replaced value is not
+      replaced again }
     if not CellMissing(C, R) then
       for I := 0 to High(OldValues) do
         if (not IsNaNValue(OldValues[I])) and
@@ -3285,6 +3597,7 @@ var
 begin
   CheckReplace(Length(OldValues), Length(NewValues));
   C := TableColumnOf(T, ColName);
+  { a category would need its list changed, so only plain text is taken }
   RequireKind(C, tckString);
   MakeUnique(C);
   for R := 0 to T.RowCount - 1 do
@@ -3307,6 +3620,7 @@ var
 begin
   ValidateTable(T);
   for I := 0 to High(Rows) do
+    { -1 is allowed and gives a row of missing values }
     if Rows[I] <> -1 then
       CheckRow(T, Rows[I]);
   Result := TableCreate;
@@ -3316,6 +3630,7 @@ begin
   Result.RowCount := Length(Rows);
 end;
 
+{ the numbers of the rows whose mask is True }
 function RowsWhere(const Mask: array of Boolean): TTableRowIndex;
 var
   R, N: Integer;
@@ -3339,6 +3654,7 @@ begin
   Result := TableTakeRows(T, RowsWhere(Mask));
 end;
 
+{ like a Python slice: the ends are moved into the table and never raise }
 function TableSlice(const T: TTable; Start, Stop: Integer): TTable;
 var
   Rows: TTableRowIndex = nil;
@@ -3350,6 +3666,7 @@ begin
   if Stop < 0 then
     Stop := T.RowCount + Stop;
   Stop := Min(Stop, T.RowCount);
+  { otherwise the slice is empty }
   if Stop > Start then
     SetLength(Rows, Stop - Start);
   for I := 0 to High(Rows) do
@@ -3361,6 +3678,7 @@ function TableHead(const T: TTable; N: Integer): TTable;
 begin
   if N < 0 then
     raise ETableError.Create('head count must not be negative');
+  { asking for more rows than there are gives them all }
   Result := TableSlice(T, 0, N);
 end;
 
@@ -3379,9 +3697,12 @@ var
   I: Integer;
 begin
   ValidateTable(T);
+  { drawn without replacement, so no more than there are }
   if (N < 0) or (N > T.RowCount) then
     raise ETableError.CreateFmt('cannot sample %d of %d rows',
       [N, T.RowCount]);
+  { the same seed gives the rows that Python's random.sample gives, in the
+    order drawn }
   SeedInt(State, Seed);
   Picked := SampleIndices(State, T.RowCount, N);
   SetLength(Rows, Length(Picked));
@@ -3398,7 +3719,9 @@ begin
   ValidateTable(T);
   Result := TableCreate;
   for I := 0 to High(Names) do
+    { the columns share their data with T until one of them is written }
     AppendColumn(Result, T.Columns[RequireColumn(T, Names[I])]);
+  { kept even when no column was asked for }
   Result.RowCount := T.RowCount;
 end;
 
@@ -3423,6 +3746,7 @@ begin
   Result := TableSortByColumns(T, [ColName], [Ascending]);
 end;
 
+{ missing values sort last, so they are taken only when nothing else is left }
 function TableNLargest(const T: TTable; N: Integer;
   const ColName: string): TTable;
 var
@@ -3445,11 +3769,14 @@ function TableDuplicated(const T: TTable; const Names: array of string;
   Keep: TTableKeep): TTableMask;
 var
   Codes: TTableRowIndex;
+  { for every distinct row: how many copies are still to come and how many
+    were passed }
   Left, Seen: TTableRowIndex;      { rows of each code: ahead, behind }
   R, Count: Integer;
 begin
   ValidateTable(T);
   Count := CodeRows(PickColumns(T, RequireColumns(T, Names)), T.RowCount,
+    { missing counts as a value here, so no code is -1 }
     False, Codes);
   Left := nil;
   Seen := nil;
@@ -3462,6 +3789,8 @@ begin
   for R := 0 to T.RowCount - 1 do
   begin
     Dec(Left[Codes[R]]);
+    { tkFirst marks copies with one before them, tkLast those with one after
+      them, tkNone both }
     Result[R] := (Keep <> tkLast) and (Seen[Codes[R]] > 0) or
       (Keep <> tkFirst) and (Left[Codes[R]] > 0);
     Inc(Seen[Codes[R]]);
@@ -3484,6 +3813,7 @@ var
   Names, Counts: TTableColumn;
   I: Integer;
 begin
+  { one row for each column of T }
   ValidateTable(T);
   Names := NewColumn('column', tckString, Length(T.Columns));
   Counts := NewColumn('missing', tckInt, Length(T.Columns));
@@ -3525,6 +3855,7 @@ begin
   if Width = 0 then
     Width := Length(T.Columns);
   SetLength(Mask, T.RowCount);
+  { the number of values present in the row }
   for R := 0 to T.RowCount - 1 do
     Mask[R] := Width - Counts[R] >= Thresh;
   Result := TableFilterRows(T, Mask);
@@ -3538,8 +3869,10 @@ begin
   Width := Length(Names);
   if Width = 0 then
     Width := Length(T.Columns);
+  { at least one value will do, so only rows without any are dropped }
   if How = tdAll then
     Width := Min(Width, 1);
+  { for tdAny every column needs a value }
   Result := TableDropMissingThresh(T, Names, Width);
 end;
 
@@ -3563,6 +3896,8 @@ var
 begin
   C := TableColumnOf(T, ColName);
   F := TableColumnOf(T, FromCol);
+  { put the two columns under one another, then choose the row for each cell
+    from the upper or the lower half. This finds the common kind as well }
   F := StackTwo(C, F);
   SetLength(Source, T.RowCount);
   for R := 0 to T.RowCount - 1 do
@@ -3584,10 +3919,12 @@ var
 begin
   C := TableColumnOf(T, ColName);
   SetLength(Source, T.RowCount);
+  { -1 until there is a value to carry on; those cells stay missing }
   Last := -1;
   for I := 0 to T.RowCount - 1 do
   begin
     R := I;
+    { the same loop from the end for filling backwards }
     if not Down then
       R := T.RowCount - 1 - I;
     if not CellMissing(C, R) then
@@ -3610,6 +3947,7 @@ end;
 
 { ---- Join, merge, concatenate ---- }
 
+{ the arrays double, so many pairs do not mean many copies }
 procedure AddPair(var P: TRowPairs; L, R: Integer);
 begin
   if P.Count = Length(P.L) then
@@ -3630,11 +3968,13 @@ var
   Rows: TTableRowIndex = nil;
   I, LN: Integer;
 begin
+  { the left keys above the right ones, in a kind that holds both }
   Both := StackTwo(L, R);
   LN := CountOf(L);
   SetLength(Rows, P.Count);
   for I := 0 to P.Count - 1 do
     if P.L[I] >= 0 then
+      { the left row has the key, except in a pair without one }
       Rows[I] := P.L[I]
     else
       Rows[I] := LN + P.R[I];
@@ -3656,44 +3996,57 @@ begin
   Result.L := nil;
   Result.R := nil;
   Result.Count := 0;
+  { equal keys must get equal codes in both tables, so the keys are coded
+    together }
   SetLength(Both, Length(LCols));
   for K := 0 to High(LCols) do
     Both[K] := StackTwo(LCols[K], RCols[K]);
   Count := CodeRows(Both, LN + RN, not MatchMissing, Codes);
+  { the outer side is walked in order; the inner one is looked up by its key }
   Outer := Copy(Codes, 0, LN);
   Inner := Copy(Codes, LN, RN);
+  { a right join is a left join with the sides exchanged }
   if Kind = jkRight then
   begin
     Outer := Copy(Codes, LN, RN);
     Inner := Copy(Codes, 0, LN);
   end;
+  { the inner rows for each key, in ascending order }
   Groups := RowsOfGroups(Inner, Count);
   SetLength(Used, Length(Inner));
   for I := 0 to High(Outer) do
   begin
     Code := Outer[I];
+    { every pair of rows with the same key: n times m of them }
     if (Code >= 0) and (Length(Groups[Code]) > 0) then
       for J := 0 to High(Groups[Code]) do
       begin
         AddPair(Result, I, Groups[Code][J]);
         Used[Groups[Code][J]] := True;
       end
+    { an outer row without a partner is kept with a gap, except in an inner
+      join }
     else if Kind <> jkInner then
       AddPair(Result, I, -1);
   end;
+  { a full join adds the inner rows that nobody took }
   if Kind = jkOuter then
     for J := 0 to High(Used) do
       if not Used[J] then
         AddPair(Result, -1, J);
+  { cut the arrays to the pairs in use }
   L := Copy(Result.L, 0, Result.Count);
   R := Copy(Result.R, 0, Result.Count);
   Result.L := L;
   Result.R := R;
+  { undo the exchange }
   if Kind = jkRight then
   begin
     Result.L := R;
     Result.R := L;
   end;
+  { pandas sorts a full join by the key; the stable sort keeps the pairs of
+    one key in order }
   if Kind = jkOuter then
   begin
     for K := 0 to High(LCols) do
@@ -3739,16 +4092,21 @@ begin  { entry point }
       [Length(LeftKeys), Length(RightKeys)]);
   LCols := PickColumns(Left, RequireColumns(Left, LeftKeys));
   RCols := PickColumns(Right, RequireColumns(Right, RightKeys));
+  { True: pd.merge lets missing keys match each other }
   P := MatchRows(LCols, RCols, Left.RowCount, Right.RowCount, Kind, True);
   Result := TableCreate;
   for I := 0 to High(Left.Columns) do
   begin
+    { a key with one name on both sides appears once, filled from the side
+      that has the row }
     K := SharedKey(Left.Columns[I].Name);
     if K >= 0 then
       C := JoinedKey(LCols[K], RCols[K], P)
     else
     begin
       C := TakeColumn(Left.Columns[I], P.L);
+      { a name on both sides that is no shared key gets a suffix; so do keys
+        with different names that clash with a column }
       if TableFindColumn(Right, C.Name) >= 0 then
         C.Name := C.Name + LeftSuffix;
     end;
@@ -3756,6 +4114,7 @@ begin  { entry point }
   end;
   for I := 0 to High(Right.Columns) do
   begin
+    { already there from the left side }
     if SharedKey(Right.Columns[I].Name) >= 0 then
       Continue;
     C := TakeColumn(Right.Columns[I], P.R);
@@ -3763,6 +4122,7 @@ begin  { entry point }
       C.Name := C.Name + RightSuffix;
     AppendColumn(Result, C);
   end;
+  { where each row came from, as the category that pandas makes }
   if Indicator then
   begin
     C := NewColumn('_merge', tckCategory, P.Count);
@@ -3781,6 +4141,7 @@ begin  { entry point }
   end;
 end;
 
+{ left and right keys have the same names, so each appears once }
 function TableMerge(const Left, Right: TTable; const Keys: array of string;
   Kind: TJoinKind; Indicator: Boolean): TTable;
 begin
@@ -3801,6 +4162,7 @@ begin  { entry point }
   ValidateTable(Right);
   LKey := RequireColumn(Left, LeftKey);
   RKey := RequireColumn(Right, RightKey);
+  { this older join does not mix kinds, not even int with float }
   if Left.Columns[LKey].Kind <> Right.Columns[RKey].Kind then
     raise ETableError.CreateFmt(
       'join key kinds differ: ''%s'' is not comparable to ''%s''',
@@ -3809,6 +4171,7 @@ begin  { entry point }
   SetLength(RCols, 1);
   LCols[0] := Left.Columns[LKey];
   RCols[0] := Right.Columns[RKey];
+  { False: rows with a missing key find no partner }
   P := MatchRows(LCols, RCols, Left.RowCount, Right.RowCount, Kind, False);
   Result := TableCreate;
   for I := 0 to High(Left.Columns) do
@@ -3827,6 +4190,7 @@ begin  { entry point }
     C := TakeColumn(Right.Columns[I], P.R);
     if TableFindColumn(Result, C.Name) >= 0 then
       C.Name := C.Name + '_right';
+    { '_right' may be taken as well; better an error than a third name }
     if TableFindColumn(Result, C.Name) >= 0 then
       raise ETableError.CreateFmt(
         'join output column name ''%s'' is ambiguous', [C.Name]);
@@ -3854,23 +4218,28 @@ begin
     Inc(N, Sizes[I]);
     for K := 0 to High(Tables[I].Columns) do
       if TableFindColumn(All, Tables[I].Columns[K].Name) < 0 then
+        { a placeholder that only holds the name }
         AppendColumn(All, NewColumn(Tables[I].Columns[K].Name, tckFloat, 0));
   end;
   Result := TableCreate;
   SetLength(Parts, Length(Tables));
   SetLength(Present, Length(Tables));
+  { for each name the column of every table, or its absence }
   for K := 0 to High(All.Columns) do
   begin
     for I := 0 to High(Tables) do
     begin
       Idx := TableFindColumn(Tables[I], All.Columns[K].Name);
       Present[I] := Idx >= 0;
+      { an old entry of Parts may stay when the column is absent; StackColumns
+        does not look at it }
       if Present[I] then
         Parts[I] := Tables[I].Columns[Idx];
     end;
     C := StackColumns(Parts, Present, Sizes, All.Columns[K].Name);
     AppendColumn(Result, C);
   end;
+  { rows of tables without columns count too }
   Result.RowCount := N;
 end;
 
@@ -3878,6 +4247,7 @@ function TableColumnDifference(const A, B: TTable): TTableStringData;
 var
   C: TTableColumn;
 
+  { the names of X that Y does not have }
   procedure AddMissing(const X, Y: TTable);
   var
     I: Integer;
@@ -3894,11 +4264,13 @@ begin
   C := NewColumn('', tckString, 0);
   AddMissing(A, B);
   AddMissing(B, A);
+  { sorted, and each name once }
   Result := SortedTexts(C);
 end;
 
 { ---- Reductions ---- }
 
+{ the present values of a numeric column; the start of every reduction }
 function NumbersOf(const T: TTable; const ColName: string): TTableColumnData;
 var
   Idx: Integer;
@@ -3923,6 +4295,7 @@ end;
 
 function TableColumnSum(const T: TTable; const ColName: string): Double;
 begin
+  { 0 when there are no values, as in pandas }
   Result := SumOf(NumbersOf(T, ColName));
 end;
 
@@ -3959,6 +4332,7 @@ var
 begin
   X := TableColumnValues(T, ColName);
   Result := -1;
+  { a strict comparison keeps the first of equal values }
   for R := 0 to High(X) do
     if not TableIsNaN(X[R]) and ((Result < 0) or
       Highest and (X[R] > X[Result]) or
@@ -3983,6 +4357,7 @@ end;
 
 function TableColumnMedian(const T: TTable; const ColName: string): Double;
 begin
+  { this and the following give NaN when there are too few values }
   Result := TableAggregate(NumbersOf(T, ColName), gaMedian);
 end;
 
@@ -4017,6 +4392,7 @@ function TableColumnNUnique(const T: TTable; const ColName: string): Integer;
 var
   Codes: TTableRowIndex;
 begin
+  { missing cells have no code, so they are not counted }
   Result := CodeColumn(TableColumnOf(T, ColName), Codes);
 end;
 
@@ -4027,6 +4403,7 @@ var
   One: TTable;
 begin
   One := TableSelectColumns(T, [ColName]);
+  { an empty list of names: compare the whole row, which is the one column }
   Result := TableDropDuplicates(One, []);
 end;
 
@@ -4041,10 +4418,12 @@ var
 begin
   SetLength(Cols, 1);
   Cols[0] := TableColumnOf(T, ColName);
+  { not sorted: ties in the counts then stay in order of appearance }
   MakeGroups(Cols, T.RowCount, False, DropMissing, Codes, FirstRow);
   Counts := NewColumn('count', tckInt, Length(FirstRow));
   Total := 0;
   for R := 0 to High(Codes) do
+    { -1 marks missing values that are to be left out }
     if Codes[R] >= 0 then
     begin
       Inc(Counts.Ints[Codes[R]]);
@@ -4053,11 +4432,13 @@ begin
   if Normalize then
   begin
     IntToFloat(Counts);
+    { share of the rows that were counted, so the column adds up to 1 }
     for R := 0 to High(Counts.Data) do
       Counts.Data[R] := Counts.Data[R] / Total;
     Counts.Name := 'proportion';
   end;
   Result := TableCreate;
+  { one row of each group stands for its value }
   AppendColumn(Result, TakeColumn(Cols[0], FirstRow));
   AppendColumn(Result, Counts);
   if Sort then
@@ -4084,6 +4465,7 @@ var
   I, K: Integer;
 begin
   ValidateTable(T);
+  { the rows of df.describe(), in its order }
   Result := StatisticTable(['count', 'mean', 'std', 'min', '25%', '50%',
     '75%', 'max']);
   for I := 0 to High(T.Columns) do
@@ -4094,6 +4476,8 @@ begin
       C.Data[0] := Length(V);
       C.Data[1] := TableAggregate(V, gaMean);
       C.Data[2] := TableAggregate(V, gaStd);
+      { the five quantiles 0, 25, 50, 75 and 100 percent need one sort only;
+        the first and last are min and max }
       SortDoubles(V);
       for K := 0 to 4 do
         C.Data[3 + K] := QuantileOfSorted(V, K / 4.0);
@@ -4112,6 +4496,7 @@ begin
   for I := 0 to High(T.Columns) do
     if T.Columns[I].Kind in [tckString, tckCategory] then
     begin
+      { most frequent value first }
       V := TableValueCounts(T, T.Columns[I].Name);
       C := NewColumn(T.Columns[I].Name, tckString, 4);
       C.Text[0] := IntToStr(TableColumnCountPresent(T, T.Columns[I].Name));
@@ -4122,6 +4507,7 @@ begin
         C.Text[3] := TextAt(V.Columns[1], 0);
       end
       else
+      { a column without values has no top }
       begin
         MarkMissing(C, 2);
         MarkMissing(C, 3);
@@ -4166,6 +4552,8 @@ var
   R, N: Integer;
   MX, MY, SX, SY: Double;
 begin
+  { only rows in which both columns have a value, as pandas does pair by pair
+    }
   SetLength(X, CountOf(A));
   SetLength(Y, CountOf(A));
   N := 0;
@@ -4178,6 +4566,7 @@ begin
     end;
   SetLength(X, N);
   SetLength(Y, N);
+  { fewer than two rows, or infinite values: undefined }
   if (N < 2) or AnyInf(X) or AnyInf(Y) then
     Exit(TableNaN);
   MX := SumOf(X) / N;
@@ -4189,12 +4578,17 @@ begin
     Exit(SumOf(P) / (N - 1));
   SX := CentralSum(X, MX, 2);
   SY := CentralSum(Y, MY, 2);
+  { a constant column has no correlation }
   if (SX = 0.0) or (SY = 0.0) then
     Exit(TableNaN);
+  { dividing by the two roots one after the other avoids the overflow of SX *
+    SY }
   Result := SumOf(P) / Sqrt(SX) / Sqrt(SY);
+  { rounding can lead just past 1 }
   Result := Max(-1.0, Min(1.0, Result));
 end;
 
+{ the square table for TableCorr and TableCov }
 function PairTable(const T: TTable; Scaled: Boolean): TTable;
 var
   Names: TTableStringData;
@@ -4214,6 +4608,7 @@ begin
   for I := 0 to High(Cols) do
   begin
     C := NewColumn(Names[I], tckFloat, Length(Cols));
+    { every pair is worked out twice; the result is symmetric }
     for K := 0 to High(Cols) do
       C.Data[K] := Correlation(Cols[K], Cols[I], Scaled);
     AppendColumn(Result, C);
@@ -4232,6 +4627,7 @@ end;
 
 { ---- Group-by aggregation ---- }
 
+{ the endings of the names that pandas gives, as in price_mean }
 function AggName(Agg: TGroupAgg): string;
 const
   cNames: array[TGroupAgg] of string = ('sum', 'mean', 'min', 'max',
@@ -4257,10 +4653,12 @@ begin
     for I := 0 to High(Groups[G]) do
     begin
       R := Groups[G][I];
+      { gaSize counts all rows, missing or not }
       if (Spec.Agg <> gaSize) and CellMissing(C, R) then
         Continue;
       if Spec.Agg = gaNUnique then
       begin
+        { G + 1, as 0 means not seen in any group yet }
         if Stamp[Codes[R]] = G + 1 then
           Continue;
         Stamp[Codes[R]] := G + 1;
@@ -4279,18 +4677,22 @@ begin
   SetLength(Pick, Length(Groups));
   for G := 0 to High(Groups) do
   begin
+    { stays -1, a missing value, when the group has none }
     Pick[G] := -1;
     for I := 0 to High(Groups[G]) do
     begin
       R := Groups[G][I];
       if CellMissing(C, R) then
         Continue;
+      { comparing cells rather than numbers makes this work for text and
+        dates; the first of equal ones stays }
       if (Pick[G] < 0) or (Spec.Agg = gaLast) or
         (Spec.Agg = gaMin) and (CompareCells(C, R, Pick[G]) < 0) or
         (Spec.Agg = gaMax) and (CompareCells(C, R, Pick[G]) > 0) then
         Pick[G] := R;
     end;
   end;
+  { the result keeps the kind of the column }
   Result := TakeColumn(C, Pick);
   Result.Name := Spec.NewName;
 end;
@@ -4303,10 +4705,13 @@ var
   G, I, N: Integer;
   V: TTableColumnData;
 begin
+  { these do not need the values as numbers }
   case Spec.Agg of
     gaSize, gaCount, gaNUnique: Exit(CountGroups(C, Groups, Spec));
     gaFirst, gaLast, gaMin, gaMax: Exit(PickGroups(C, Groups, Spec));
   end;
+  { whole numbers are added as Int64, so large sums stay exact. An empty group
+    gives 0 }
   if (Spec.Agg = gaSum) and (C.Kind in [tckInt, tckBool, tckDuration]) then
   begin
     Result := NewColumn(Spec.NewName, tckInt, Length(Groups));
@@ -4324,6 +4729,8 @@ begin
   Result := NewColumn(Spec.NewName, tckFloat, Length(Groups));
   for G := 0 to High(Groups) do
   begin
+    { the group's values that are present; a fresh array each time, since a
+      custom function may keep it }
     V := nil;
     SetLength(V, Length(Groups[G]));
     N := 0;
@@ -4354,8 +4761,11 @@ begin
   RequireKeys(Keys);
   Cols := PickColumns(T, RequireColumns(T, Keys));
   MakeGroups(Cols, T.RowCount, SortKeys, DropMissing, Codes, FirstRow);
+  { the rows of each group, in the order in which the groups are shown }
   Groups := RowsOfGroups(Codes, Length(FirstRow));
   Result := TableCreate;
+  { first the key columns with one row per group, then one column for each
+    aggregate }
   for I := 0 to High(Cols) do
   begin
     C := TakeColumn(Cols[I], FirstRow);
@@ -4379,6 +4789,7 @@ begin
   Specs[N].Column := Column;
   Specs[N].Agg := Agg;
   Specs[N].NewName := NewName;
+  { the default name, such as price_mean }
   if NewName = '' then
     Specs[N].NewName := Column + '_' + AggName(Agg);
   Specs[N].Q := Q;
@@ -4388,6 +4799,8 @@ end;
 procedure TableAggAdd(var Specs: TTableAggs; const Column: string;
   Agg: TGroupAgg; const NewName: string);
 begin
+  { the 0.5 is not used, except that gaQuantile without a number becomes the
+    median }
   AddSpec(Specs, Column, Agg, NewName, 0.5, nil);
 end;
 
@@ -4412,6 +4825,7 @@ var
 begin
   for I := 0 to High(Columns) do
     for K := 0 to High(Aggs) do
+      { all aggregates of the first column, then those of the second }
       TableAggAdd(Specs, Columns[I], Aggs[K]);
   Result := TableGroupAggList(T, Keys, Specs);
 end;
@@ -4422,6 +4836,7 @@ var
   Specs: TTableAggs = nil;
 begin
   TableAggAdd(Specs, ValueColumn, Agg);
+  { False: groups in order of appearance }
   Result := TableGroupAggList(T, [KeyColumn], Specs, False);
 end;
 
@@ -4431,6 +4846,7 @@ var
   Specs: TTableAggs = nil;
 begin
   RequireKeys(Keys);
+  { any column will do for counting rows, and a key is always there }
   TableAggAdd(Specs, Keys[0], gaSize, 'size');
   Result := TableGroupAggList(T, Keys, Specs, True, DropMissing);
 end;
@@ -4444,11 +4860,14 @@ var
 begin
   ValidateTable(T);
   RequireKeys(Keys);
+  { the order of the groups does not matter, as each row fetches its own }
   MakeGroups(PickColumns(T, RequireColumns(T, Keys)), T.RowCount, False,
     True, Codes, FirstRow);
   TableAggAdd(Specs, ColName, Agg, NewName);
   G := AggregateColumn(T.Columns[RequireColumn(T, ColName)],
     RowsOfGroups(Codes, Length(FirstRow)), Specs[0]);
+  { the code of a row is the number of its group's result; -1, a missing key,
+    gives a missing value }
   C := TakeColumn(G, Codes);
   C.Name := NewName;
   TablePutColumn(T, C);
@@ -4484,6 +4903,7 @@ begin
   if Length(ValueVars) > 0 then
     Wanted := RequireColumns(T, ValueVars)
   else
+    { every column, less the id columns below }
     Wanted := AllRows(Length(T.Columns));
   for I := 0 to High(Wanted) do
   begin
@@ -4497,6 +4917,8 @@ begin
   end;
   Rows := nil;
   SetLength(Rows, T.RowCount * Length(Values));
+  { the ids repeat as a whole for each value column: rows 0 to n - 1, then 0
+    to n - 1 again }
   for R := 0 to High(Rows) do
     Rows[R] := R mod T.RowCount;
   Result := TableCreate;
@@ -4507,9 +4929,11 @@ begin
   end;
   C := NewColumn(VarName, tckString, Length(Rows));
   for R := 0 to High(Rows) do
+    { the name of the column that this block of rows comes from }
     C.Text[R] := T.Columns[Values[R div T.RowCount]].Name;
   AppendColumn(Result, C);
   Parts := PickColumns(T, Values);
+  { all parts are present and equally long }
   SetLength(Present, Length(Values));
   SetLength(Sizes, Length(Values));
   for I := 0 to High(Values) do
@@ -4537,14 +4961,17 @@ var
 begin  { entry point }
   ValidateTable(Source);
   RequireKeys(IndexCols);
+  { rows with a missing key have no place in the result }
   T := TableDropMissing(Source, IndexCols);
   T := TableDropMissing(T, [ColumnCol]);
   IdxCols := PickColumns(T, RequireColumns(T, IndexCols));
   SetLength(ColCols, 1);
   ColCols[0] := T.Columns[RequireColumn(T, ColumnCol)];
   Value := T.Columns[RequireColumn(T, ValueCol)];
+  { the rows and the columns of the result, both sorted by their keys }
   MakeGroups(IdxCols, T.RowCount, True, True, RowCodes, RowFirst);
   MakeGroups(ColCols, T.RowCount, True, True, ColCodes, ColFirst);
+  { Cells[column][row] is the source row of that cell, -1 for none }
   SetLength(Cells, Length(ColFirst));
   for K := 0 to High(Cells) do
   begin
@@ -4555,11 +4982,13 @@ begin  { entry point }
   for R := 0 to T.RowCount - 1 do
     if (RowCodes[R] >= 0) and (ColCodes[R] >= 0) then
     begin
+      { two values for one cell: the caller has to aggregate first }
       if Cells[ColCodes[R]][RowCodes[R]] >= 0 then
         raise ETableError.Create(
           'Index contains duplicate entries, cannot reshape');
       Cells[ColCodes[R]][RowCodes[R]] := R;
     end;
+  { one gap anywhere turns all int columns into float }
   Gaps := False;
   for K := 0 to High(Cells) do
     for I := 0 to High(RowFirst) do
@@ -4572,6 +5001,8 @@ begin  { entry point }
   end;
   for K := 0 to High(Cells) do
   begin
+    { the counts of a cross table: a cell without rows is 0, not missing, and
+      stays int }
     if FillZero then
     begin
       C := NewColumn('', tckInt, Length(RowFirst));
@@ -4585,6 +5016,7 @@ begin  { entry point }
       if Gaps and (C.Kind = tckInt) then
         IntToFloat(C);   { every column, as pandas does }
     end;
+    { the value of ColumnCol becomes the column name, as text }
     C.Name := TextAt(ColCols[0], ColFirst[K]);
     AppendColumn(Result, C);
   end;
@@ -4608,6 +5040,8 @@ begin
   SetLength(Keys, Length(IndexCols) + 1);
   for I := 0 to High(IndexCols) do
     Keys[I] := IndexCols[I];
+  { one value for each index and column pair, so Spread cannot meet a
+    duplicate }
   Keys[High(Keys)] := ColumnCol;
   Name := ValueCol + '_' + AggName(Agg);
   G := TableGroupAgg(T, Keys, [ValueCol], [Agg]);
@@ -4630,12 +5064,14 @@ var
   P: Integer;
 begin
   Suffix := 0;
+  { the name must be longer than the stub, or there is no suffix }
   if (Copy(Name, 1, Length(Stub)) <> Stub) or
     (Length(Name) = Length(Stub)) then
     Exit(False);
   for P := Length(Stub) + 1 to Length(Name) do
     if not (Name[P] in ['0'..'9']) then
       Exit(False);
+  { False when the digits do not fit into Int64 }
   Result := TryStrToInt64(Copy(Name, Length(Stub) + 1, MaxInt), Suffix);
 end;
 
@@ -4647,6 +5083,7 @@ begin
   for K := 0 to High(A) do
     if A[K] = V then
       Exit;
+  { make room at the end and move larger numbers up }
   SetLength(A, Length(A) + 1);
   K := High(A);
   while (K > 0) and (A[K - 1] > V) do
@@ -4671,11 +5108,14 @@ var
   V: Int64;
 begin
   ValidateTable(T);
+  { the id columns have to tell the rows of T apart, as wide_to_long demands }
   RequireKeys(IdCols);
   if MaskAny(TableDuplicated(T, IdCols)) then
     raise ETableError.Create(
       'the id variables need to uniquely identify each row');
   SetLength(Placed, Length(T.Columns));
+  { collect the suffixes of all stubs; a stub without one of them gets missing
+    values there }
   for I := 0 to High(T.Columns) do
     for S := 0 to High(Stubs) do
       if StubSuffix(T.Columns[I].Name, Stubs[S], V) then
@@ -4685,12 +5125,14 @@ begin
       end;
   N := Length(Suffixes);
   SetLength(Rows, T.RowCount * N);
+  { every row of T becomes N rows, one for each suffix, next to one another }
   for R := 0 to High(Rows) do
     Rows[R] := R div N;
   Result := TableCreate;
   for I := 0 to High(IdCols) do
   begin
     K := RequireColumn(T, IdCols[I]);
+    { already placed, so it is not repeated among the other columns }
     Placed[K] := True;
     C := TakeColumn(T.Columns[K], Rows);
     AppendColumn(Result, C);
@@ -4699,6 +5141,7 @@ begin
   for R := 0 to High(Rows) do
     C.Ints[R] := Suffixes[R mod N];
   AppendColumn(Result, C);
+  { columns that are neither ids nor belong to a stub are carried along }
   for I := 0 to High(T.Columns) do
     if not Placed[I] then
     begin
@@ -4710,6 +5153,8 @@ begin
   SetLength(Present, N);
   SetLength(Sizes, N);
   for R := 0 to High(Rows) do
+    { row R comes from the part of its suffix, R mod N, and there from the row
+      R div N }
     Rows[R] := (R mod N) * T.RowCount + R div N;
   for S := 0 to High(Stubs) do
   begin
@@ -4742,16 +5187,20 @@ begin
   SetLength(Cols, 1);
   Cols[0] := TableColumnOf(T, ColName);
   MakeGroups(Cols, T.RowCount, True, True, Codes, FirstRow);
+  { shares the columns with T; the drop works on a list of its own }
   Result := T;
   TableDropColumn(Result, ColName);
+  { DropFirst leaves out the first value, which the others then imply }
   for G := Ord(DropFirst) to High(FirstRow) do
   begin
     C := NewColumn(ColName + '_' + TextAt(Cols[0], FirstRow[G]), tckBool,
       T.RowCount);
     for R := 0 to T.RowCount - 1 do
+      { a missing value has the code -1, so it is False in every column }
       C.Ints[R] := Ord(Codes[R] = G);
     AppendColumn(Result, C);
   end;
+  { needed when no column is left }
   Result.RowCount := T.RowCount;
 end;
 
@@ -4765,10 +5214,12 @@ var
 begin
   C := TableColumnOf(T, ColName);
   RequireNumeric(C);
+  { n + 1 edges make n bins }
   if (Length(Edges) < 2) or (Length(Labels) <> Length(Edges) - 1) then
     raise ETableError.CreateFmt('%d bin edges need %d labels, not %d',
       [Length(Edges), Length(Edges) - 1, Length(Labels)]);
   for I := 1 to High(Edges) do
+    { also refuses edges that come out equal in TableQCut, as pandas does }
     if Edges[I] <= Edges[I - 1] then
       raise ETableError.Create('bin edges must be unique and increasing');
   N := NewColumn(NewName, tckCategory, T.RowCount);
@@ -4776,6 +5227,7 @@ begin
   SetLength(N.Categories, Length(Labels));
   for I := 0 to High(Labels) do
   begin
+    { a label may not name two bins }
     for K := 0 to I - 1 do
       if Labels[K] = Labels[I] then
         raise ETableError.CreateFmt('label ''%s'' is given twice',
@@ -4784,13 +5236,16 @@ begin
   end;
   for R := 0 to T.RowCount - 1 do
   begin
+    { stays so for values outside of all bins }
     N.Ints[R] := cTableMissing;
     if CellMissing(C, R) then
       Continue;
     V := NumberAt(C, R);
+    { the first bin is open on the left; this puts its lower edge in }
     if IncludeLowest and (V = Edges[0]) then
       N.Ints[R] := 0;
     for I := 0 to High(Labels) do
+      { lower edge out, upper edge in; no two bins overlap }
       if (V > Edges[I]) and (V <= Edges[I + 1]) then
         N.Ints[R] := I;
   end;
@@ -4810,7 +5265,9 @@ begin
   SortDoubles(V);
   SetLength(Edges, Length(Labels) + 1);
   for I := 0 to High(Edges) do
+    { equal steps from 0 to 1; Min guards against 1 being passed by rounding }
     Edges[I] := QuantileOfSorted(V, Min(1.0, I * (1.0 / Length(Labels))));
+  { True: the smallest value is the first edge and must not fall out }
   TableCut(T, NewName, ColName, Edges, Labels, True);
 end;
 

@@ -240,8 +240,10 @@ function Escape(const Text: string): string;
 implementation
 
 const
+  { ends a message in NETCONF 1.0. It cannot occur in well-formed XML }
   END_MARK = ']]>]]>';
 
+{ & first, or the entities of the other two would be escaped again }
 function Escape(const Text: string): string;
 begin
   Result := StringReplace(Text, '&', '&amp;', [rfReplaceAll]);
@@ -249,6 +251,8 @@ begin
   Result := StringReplace(Result, '>', '&gt;', [rfReplaceAll]);
 end;
 
+{ an element as text; Attributes has names and values in turn, and Inside is
+  XML already }
 function Element(const Name, Inside: string;
   const Attributes: array of string): string;
 var
@@ -256,6 +260,7 @@ var
 begin
   Result := '<' + Name;
   for I := 0 to Length(Attributes) div 2 - 1 do
+    { quotes are escaped only here, since attributes stand between them }
     Result := Result + ' ' + Attributes[2 * I] + '="' +
       StringReplace(Escape(Attributes[2 * I + 1]), '"', '&quot;',
       [rfReplaceAll]) + '"';
@@ -282,12 +287,16 @@ var
   Cut: SizeInt;
   E: TElement;
 begin
+  { a declaration may only stand at the very start of a document, so it is cut
+    off }
   Result := Trim(Xml);
   if Copy(Result, 1, 5) = '<?xml' then
   begin
     Cut := Pos('?>', Result);
     Result := Trim(Copy(Result, Cut + 2, MaxInt));
   end;
+  { parsed within an element of its own, with the prefix nc declared as in the
+    request. Text such as </nc:config> would end up outside and is refused }
   try
     E := ElemTree.FromString(Element('nc:x', Result, ['xmlns:nc', NC_BASE]));
     E.Release;
@@ -297,6 +306,7 @@ begin
   end;
 end;
 
+{ <nc:target><nc:running/></nc:target>, or a url element }
 { the name of a datastore or a URL }
 function Place(const Which, Name: string): string;
 begin
@@ -306,6 +316,7 @@ begin
     Result := Element('nc:' + Which, Element('nc:' + Name));
 end;
 
+{ a filter that starts with < is a subtree, any other text is XPath }
 function FilterXml(const Name, Filter: string): string;
 begin
   if Filter = '' then
@@ -316,6 +327,7 @@ begin
     Result := Element(Name, '', ['type', 'xpath', 'select', Filter]);
 end;
 
+{ checked here, as a device often answers a wrong word with a vague error }
 { '' or one of the words }
 procedure CheckWord(const What, Value: string;
   const Words: array of string);
@@ -332,6 +344,7 @@ end;
 
 { ---- Replies ---- }
 
+{ parses the answer of a device }
 constructor TNetconfReply.Create(const Xml: string);
 begin
   inherited Create;
@@ -342,6 +355,7 @@ begin
     on E: Exception do
       raise ENetconf.Create('The device sent what is no XML: ' + E.Message);
   end;
+  { errors are only collected here; Rpc decides what to raise }
   ReadErrors;
 end;
 
@@ -352,6 +366,7 @@ begin
   inherited Destroy;
 end;
 
+{ the list of the rpc-error elements, RFC 6241, 4.3 }
 procedure TNetconfReply.ReadErrors;
 var
   E, Part: TElement;
@@ -363,9 +378,11 @@ begin
   for E in FRoot.FindAll('.//{*}rpc-error') do
   begin
     P := Default(TNetconfProblem);
+    { the severity if none is given }
     P.Severity := 'error';
     for I := 0 to E.Len - 1 do
     begin
+      { the parts come in any order }
       Part := E.ChildAt(I);
       Value := Trim(Part.Text);
       case LocalName(Part) of
@@ -375,6 +392,7 @@ begin
         'error-app-tag': P.AppTag := Value;
         'error-path': P.Path := Value;
         'error-message': P.Message := Value;
+        { XML of its own, kept as text }
         'error-info': P.Info := Trim(ElemTree.ToString(Part));
       end;
     end;
@@ -383,6 +401,7 @@ begin
   end;
 end;
 
+{ warnings do not make an answer a failure }
 function TNetconfReply.GetOk: Boolean;
 var
   P: TNetconfProblem;
@@ -393,11 +412,13 @@ begin
       Exit(False);
 end;
 
+{ nil if the answer has no data, only ok }
 function TNetconfReply.GetData: TElement;
 begin
   Result := FRoot.Find('{*}data');
 end;
 
+{ the text of the first element with this name, at any depth }
 function TNetconfReply.Text(const LocalName, Default: string): string;
 var
   E: TElement;
@@ -409,6 +430,7 @@ begin
     Result := E.Text;
 end;
 
+{ the texts of all of them }
 function TNetconfReply.Texts(const LocalName: string): TStringArray;
 var
   Found: TElementArray;
@@ -423,10 +445,12 @@ end;
 
 { ---- The session ---- }
 
+{ connects and logs in as for a device, then opens the subsystem }
 constructor TNetconf.Create(const Params: TDeviceParams);
 begin
   inherited Create;
   FHost := Params.Host;
+  { port 830 unless the parameters say otherwise }
   FClient := NetDevices.OpenSsh(Params, NETCONF_PORT);
   FChannel := FClient.Transport.OpenSession;
   FChannel.InvokeSubsystem('netconf');
@@ -434,6 +458,7 @@ begin
   Open(Params.ConnectTimeout);
 end;
 
+{ on a channel that the caller has; the connection is not closed at the end }
 constructor TNetconf.CreateOn(Channel: TSshChannel; Timeout: Double);
 begin
   inherited Create;
@@ -455,25 +480,30 @@ begin
   inherited Destroy;
 end;
 
+{ asks for the end politely, then closes }
 procedure TNetconf.CloseSession;
 begin
   if FChannel = nil then
     Exit;
   try
     if not FChannel.Closed then
+      { a destructor calls this too and ignores errors }
       Done(Element('nc:close-session'));
   finally
+    { also after an error, so that a second call does nothing }
     FChannel := nil;
     if FClient <> nil then
       FClient.Close;
   end;
 end;
 
+{ the greeting, which both sides send at once }
 procedure TNetconf.Open(Timeout: Double);
 var
   Hello: TElement;
   E: TElement;
 begin
+  { hello is always framed in the old way, whatever is agreed on after it }
   SendMessage('<?xml version="1.0" encoding="UTF-8"?>' + Element('nc:hello',
     Element('nc:capabilities', Element('nc:capability', CAP_BASE_10) +
     Element('nc:capability', CAP_BASE_11)), ['xmlns:nc', NC_BASE]));
@@ -487,7 +517,9 @@ begin
   try
     if LocalName(Hello) <> 'hello' then
       raise ENetconf.Create('The device did not say hello');
+    { the session number, needed by others to kill this session }
     FSessionId := Trim(Hello.FindText('{*}session-id'));
+    { what the device can do, as URIs }
     for E in Hello.FindAll('.//{*}capability') do
     begin
       SetLength(FCapabilities, Length(FCapabilities) + 1);
@@ -496,9 +528,12 @@ begin
   finally
     Hello.Release;
   end;
+  { chunks if both sides have base:1.1; ours was offered above }
   FChunked := HasCapability(CAP_BASE_11);
 end;
 
+{ takes the whole URI, one without its parameters, or the short form of RFC
+  6241 such as :candidate }
 function TNetconf.HasCapability(const Name: string): Boolean;
 var
   Item, Plain, Short: string;
@@ -508,6 +543,7 @@ begin
   for Item in FCapabilities do
   begin
     Plain := Item;
+    { parameters such as ?module=... are not part of the name }
     Cut := Pos('?', Plain);
     if Cut > 0 then
       SetLength(Plain, Cut - 1);
@@ -519,9 +555,13 @@ begin
       if Copy(Plain, 1, Length(Prefix)) <> Prefix then
         Continue;
       { ':candidate:1.0', or ':candidate' for any version }
+      { from the colon on: the last character of the prefix }
       Short := Copy(Plain, Length(Prefix), MaxInt);
+      { urn:ietf:params:netconf:capability:candidate:1.0 becomes
+        :candidate:1.0 }
       if Copy(Short, 1, 12) = ':capability:' then
         Short := Copy(Short, 12, MaxInt);
+      { without the version, which is after the last colon }
       if (Short = Name) or (Copy(Short, 1, LastDelimiter(':', Short) - 1) =
         Name) then
         Exit(True);
@@ -530,6 +570,8 @@ begin
   Result := False;
 end;
 
+{ the value of a parameter in a capability, such as basic-mode; '' if there is
+  none }
 function TNetconf.CapabilityParameter(const Name, Parameter: string):
   string;
 var
@@ -541,6 +583,7 @@ begin
     Cut := Pos('?', Item);
     if (Cut = 0) or (Pos(Name, Copy(Item, 1, Cut - 1)) = 0) then
       Continue;
+    { the URI comes out of XML, but some devices escape it twice }
     for Part in Copy(Item, Cut + 1, MaxInt).Replace('&amp;', '&')
       .Split(['&']) do
       if Copy(Part, 1, Length(Parameter) + 1) = Parameter + '=' then
@@ -549,6 +592,7 @@ begin
   Result := '';
 end;
 
+{ an error here is clearer than what a device answers to an unknown element }
 procedure TNetconf.NeedCapability(const Name: string);
 begin
   if not HasCapability(Name) then
@@ -557,10 +601,12 @@ end;
 
 { ---- Messages ---- }
 
+{ sends one message in the framing that was agreed on }
 procedure TNetconf.SendMessage(const Xml: string);
 begin
   if FChannel = nil then
     raise ENetconf.Create('The session is closed');
+  { LF # size LF, the data, and LF # # LF as the end; the size is in bytes }
   if FChunked then
     FChannel.SendAll(#10'#' + IntToStr(Length(Xml)) + #10 + Xml + #10'##'#10)
   else
@@ -579,23 +625,27 @@ begin
   if Left < 0 then
     Left := 0;
   try
+    { one wait of at most Left seconds }
     Bytes := FChannel.RecvAvailable(Left);
   except
     on E: ESshClosed do
       raise ENetconf.Create('The device closed the connection');
   end;
+  { nothing came and nothing will }
   if (Bytes = '') and (FChannel.EofReceived or FChannel.Closed) then
     raise ENetconf.Create('The device closed the session');
   FBuffer := FBuffer + Bytes;
   Result := Bytes <> '';
 end;
 
+{ the next whole message in either framing }
 { '' if none came in time }
 function TNetconf.NextMessage(Deadline: Double): string;
 var
   Cut, Searched: SizeInt;
   Size: Int64;
 
+  { half a message: the session cannot be used any further }
   procedure Late;
   begin
     raise ENetconf.Create('The device stopped within a message');
@@ -611,6 +661,7 @@ var
     Result := True;
   end;
 
+  { a character in the middle of a message, which has to come }
   function Need(P: SizeInt): Char;
   begin
     if not At(P, Result) then
@@ -627,6 +678,7 @@ var
   First: Boolean;
 begin
   Result := '';
+  { the old framing: all until the end mark }
   if not FChunked then
   begin
     Searched := 1;
@@ -634,11 +686,14 @@ begin
       Cut := Pos(END_MARK, FBuffer, Searched);
       if Cut > 0 then
         Break;
+      { the mark may have been cut, so the next search starts a few characters
+        before the end }
       Searched := Length(FBuffer) - Length(END_MARK) + 1;
       if Searched < 1 then
         Searched := 1;
       if not MoreBytes(Deadline) then
       begin
+        { with an empty buffer there was simply no message }
         if FBuffer <> '' then
           Late;
         Exit('');
@@ -660,8 +715,10 @@ begin
     end;
     if (C <> #10) or (Need(2) <> '#') then
       Bad;
+    { the size starts at the third character }
     Cut := 3;
     C := Need(Cut);
+    { ## is the end; there must have been a chunk before it }
     if C = '#' then
     begin
       if First or (Need(4) <> #10) then
@@ -673,27 +730,33 @@ begin
     while C in ['0'..'9'] do
     begin
       Size := Size * 10 + Ord(C) - Ord('0');
+      { RFC 6242 allows 4294967295 at most }
       if Size > High(LongWord) then
         Bad;
       Inc(Cut);
       C := Need(Cut);
     end;
+    { a size of 0 is not allowed }
     if (C <> #10) or (Size = 0) then
       Bad;
+    { the data are after the LF at Cut }
     while Length(FBuffer) < Cut + Size do
       if not MoreBytes(Deadline) then
         Late;
+    { a message may come in many chunks, cut anywhere }
     Result := Result + Copy(FBuffer, Cut + 1, Size);
     Delete(FBuffer, 1, Cut + Size);
     First := False;
   until False;
 end;
 
+{ puts a notification into the queue; False if it is something else }
 function TNetconf.KeepNotification(const Xml: string): Boolean;
 var
   Root: TElement;
   N: TNetconfNotification;
 begin
+  { a cheap look first, so that a long answer is not parsed twice }
   if Pos('notification', Copy(Xml, 1, 500)) = 0 then
     Exit(False);
   Root := ElemTree.FromString(Xml);
@@ -711,6 +774,7 @@ begin
   end;
 end;
 
+{ one question and its answer. Raises if the answer has errors }
 function TNetconf.Rpc(const Operation: string): TNetconfReply;
 var
   Id, Got, Text: string;
@@ -718,10 +782,12 @@ var
   E: ENetconfError;
   P: TNetconfProblem;
 begin
+  { each question has a number, which the answer repeats }
   Inc(FNextId);
   Id := IntToStr(FNextId);
   SendMessage('<?xml version="1.0" encoding="UTF-8"?>' + Element('nc:rpc',
     Operation, ['xmlns:nc', NC_BASE, 'message-id', Id]));
+  { one deadline for all that comes, notifications included }
   Deadline := TimeX.Monotonic + FTimeout;
   repeat
     Text := NextMessage(Deadline);
@@ -731,10 +797,12 @@ begin
       raise ENetconf.Create(FHost + ' did not answer within ' + Text +
         ' seconds');
     end;
+    { notifications can come between a question and its answer }
     if KeepNotification(Text) then
       Continue;
     Result := TNetconfReply.Create(Text);
     Got := Result.Root.Get('message-id');
+    { some devices put the attribute into the namespace }
     if Got = '' then
       Got := Result.Root.Get('{' + NC_BASE + '}message-id');
     { one without a number can only belong to this question }
@@ -745,6 +813,7 @@ begin
   until False;
   if Result.Ok then
     Exit;
+  { all errors in one text, while the exception has the list as well }
   Text := '';
   for P in Result.Errors do
   begin
@@ -752,6 +821,7 @@ begin
       Continue;
     if Text <> '' then
       Text := Text + '; ';
+    { a message is optional, the tag is not }
     if P.Message <> '' then
       Text := Text + P.Message
     else
@@ -759,13 +829,16 @@ begin
   end;
   E := ENetconfError.Create(Text);
   E.Problems := Result.Errors;
+  { the tag of the first real error }
   for P in Result.Errors do
     if (P.Severity <> 'warning') and (E.Tag = '') then
       E.Tag := P.Tag;
   Result.Free;
+  { the caller frees the answer only if there was no exception }
   raise E;
 end;
 
+{ for operations that answer only with ok }
 procedure TNetconf.Done(const Operation: string);
 begin
   Rpc(Operation).Free;
@@ -773,6 +846,8 @@ end;
 
 { ---- Operations ---- }
 
+{ get and get-config, which share the filter and the treatment of default
+  values, RFC 6243 }
 function TNetconf.Filtered(const Name, Inside, Filter,
   WithDefaults: string): TNetconfReply;
 var
@@ -782,8 +857,10 @@ begin
   if WithDefaults <> '' then
   begin
     NeedCapability(':with-defaults');
+    { the mode that is always there, and those that can be asked for }
     Modes := CapabilityParameter('with-defaults', 'basic-mode') + ',' +
       CapabilityParameter('with-defaults', 'also-supported');
+    { with commas around, so that report-all does not fit report-all-tagged }
     if Pos(',' + WithDefaults + ',', ',' + Modes + ',') = 0 then
       raise ENetconf.Create('The device knows for with-defaults only: ' +
         Modes);
@@ -798,6 +875,7 @@ begin
   Result := Filtered('get', '', Filter, WithDefaults);
 end;
 
+{ Source is a datastore such as running, or a URL }
 function TNetconf.GetConfig(const Source, Filter, WithDefaults: string):
   TNetconfReply;
 begin
@@ -817,6 +895,7 @@ begin
   E := ElemTree.FromString(Element('nc:x', Result, ['xmlns:nc', NC_BASE]));
   try
     Wrapped := False;
+    { exactly one element, called config, in the namespace or in none }
     if E.Len = 1 then
     begin
       Child := E.ChildAt(0);
@@ -835,6 +914,7 @@ begin
       '</nc:config>';
 end;
 
+{ changes a datastore; an empty option leaves the choice to the device }
 procedure TNetconf.EditConfig(const Config, Target, DefaultOperation,
   TestOption, ErrorOption: string);
 var
@@ -854,6 +934,7 @@ begin
   if TestOption <> '' then
   begin
     NeedCapability(':validate');
+    { test-only came with version 1.1 }
     if TestOption = 'test-only' then
       NeedCapability(':validate:1.1');
     Body := Body + Element('nc:test-option', TestOption);
@@ -864,6 +945,7 @@ begin
       NeedCapability(':rollback-on-error');
     Body := Body + Element('nc:error-option', ErrorOption);
   end;
+  { target and options come before the config, in the order of the schema }
   Done(Element('nc:edit-config', Body + ConfigXml(Config)));
 end;
 
@@ -882,6 +964,7 @@ begin
   Done(Element('nc:delete-config', Place('target', Target)));
 end;
 
+{ nobody else can change it until Unlock or the end of the session }
 procedure TNetconf.Lock(const Target: string);
 begin
   Done(Element('nc:lock', Place('target', Target)));
@@ -895,12 +978,14 @@ end;
 procedure TNetconf.Validate(const Source: string);
 begin
   NeedCapability(':validate');
+  { a configuration as text, or the name of a datastore }
   if Copy(TrimLeft(Source), 1, 1) = '<' then
     Done(Element('nc:validate', Element('nc:source', ConfigXml(Source))))
   else
     Done(Element('nc:validate', Place('source', Source)));
 end;
 
+{ a plain commit, with none of the options }
 procedure TNetconf.Commit;
 var
   Options: TNetconfCommit;
@@ -909,11 +994,15 @@ begin
   Commit(Options);
 end;
 
+{ a confirmed commit is undone unless a second one follows in time; that
+  protects against locking oneself out }
 procedure TNetconf.Commit(const Options: TNetconfCommit);
 var
   Body: string;
 begin
   NeedCapability(':candidate');
+  { Persist starts a commit that another session can confirm, PersistId is
+    that confirmation }
   if (Options.Persist <> '') and (Options.PersistId <> '') then
     raise ENetconf.Create('Persist and PersistId exclude each other');
   Body := '';
@@ -921,6 +1010,7 @@ begin
   begin
     NeedCapability(':confirmed-commit');
     Body := Element('nc:confirmed');
+    { seconds; the device takes 600 if none is given }
     if Options.Timeout > 0 then
       Body := Body + Element('nc:confirm-timeout',
         IntToStr(Options.Timeout));
@@ -944,12 +1034,14 @@ begin
   Done(Element('nc:cancel-commit', Body));
 end;
 
+{ the candidate becomes a copy of the running configuration again }
 procedure TNetconf.DiscardChanges;
 begin
   NeedCapability(':candidate');
   Done(Element('nc:discard-changes'));
 end;
 
+{ a YANG module of the device, RFC 6022 }
 function TNetconf.GetSchema(const Identifier, Version, Format: string):
   string;
 var
@@ -963,6 +1055,7 @@ begin
     Body := Body + Element('format', Escape(Format));
   Reply := Rpc(Element('get-schema', Body, ['xmlns', NC_MONITORING]));
   try
+    { the text of the module }
     Result := Reply.Text('data');
   finally
     Reply.Free;
@@ -976,12 +1069,14 @@ end;
 
 { ---- Notifications ---- }
 
+{ asks for events, RFC 5277; from here on they come by themselves }
 procedure TNetconf.CreateSubscription(const Stream, Filter, StartTime,
   StopTime: string);
 var
   Body: string;
 begin
   NeedCapability(':notification');
+  { a stop makes sense only for a replay of old events }
   if (StopTime <> '') and (StartTime = '') then
     raise ENetconf.Create('StopTime needs a StartTime');
   Body := FilterXml('nc:filter', Filter);
@@ -994,6 +1089,8 @@ begin
   Done(Element('create-subscription', Body, ['xmlns', NC_NOTIFICATION]));
 end;
 
+{ the oldest event, waiting for one if there is none; False if none came in
+  time }
 function TNetconf.TakeNotification(Seconds: Double;
   out Notification: TNetconfNotification): Boolean;
 var
@@ -1004,6 +1101,7 @@ begin
   Deadline := TimeX.Monotonic + Seconds;
   Notification.EventTime := '';
   Notification.Xml := '';
+  { an answer that nobody waits for any more is dropped by KeepNotification }
   while FNotifications = nil do
   begin
     Text := NextMessage(Deadline);
@@ -1012,6 +1110,7 @@ begin
     KeepNotification(Text);
   end;
   Notification := FNotifications[0];
+  { the queue moves up }
   for I := 1 to High(FNotifications) do
     FNotifications[I - 1] := FNotifications[I];
   SetLength(FNotifications, Length(FNotifications) - 1);
@@ -1020,6 +1119,8 @@ end;
 
 { ---- Junos ---- }
 
+{ operations that only Junos has, in the manner of ncclient and PyEZ. This one
+  is a command of the command line }
 function TNetconf.Command(const Line, Format: string): TNetconfReply;
 begin
   Result := Rpc(Element('nc:command', Escape(Line), ['format', Format]));
@@ -1044,12 +1145,14 @@ begin
     'set']);
   CheckWord('format', Format, ['xml', 'text', 'json']);
   Kind := Format;
+  { set commands are always text, whatever Format says }
   if Action = 'set' then
   begin
     Kind := 'text';
     Body := Element('nc:configuration-set', Escape(Config));
   end
   else if Kind = 'xml' then
+    { XML goes in as elements, the other formats as escaped text }
     Body := Element('nc:configuration', Fragment(Config))
   else if Kind = 'json' then
     Body := Element('nc:configuration-json', Escape(Config))
@@ -1059,6 +1162,8 @@ begin
     Kind]));
 end;
 
+{ the difference between the candidate and an earlier configuration, as show |
+  compare writes it }
 function TNetconf.CompareConfiguration(Rollback: Integer;
   const Format: string): string;
 var
@@ -1080,6 +1185,7 @@ var
 begin
   NeedCapability(':candidate');
   Body := '';
+  { undone after so many minutes unless a commit follows }
   if ConfirmMinutes > 0 then
   begin
     NeedCapability(':confirmed-commit');
@@ -1088,19 +1194,23 @@ begin
   end;
   if Comment <> '' then
     Body := Body + Element('log', Escape(Comment));
+  { on both routing engines }
   if Synchronize then
     Body := Body + Element('synchronize');
+  { only checks, without taking it into use }
   if CheckOnly then
     Body := Body + Element('check');
   Done(Element('commit-configuration', Body));
 end;
 
+{ loads an earlier configuration into the candidate; it still needs a commit }
 procedure TNetconf.Rollback(Number: Integer);
 begin
   Done(Element('nc:load-configuration', '', ['rollback',
     IntToStr(Number)]));
 end;
 
+{ what the device says about itself }
 function TNetconf.Facts: TJunosFacts;
 var
   Reply: TNetconfReply;

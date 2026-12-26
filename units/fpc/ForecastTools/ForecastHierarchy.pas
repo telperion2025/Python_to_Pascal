@@ -83,6 +83,7 @@ function MakeHierarchy(const Levels: array of TStringArray;
 
   function Find(const Name: string; First: Integer): Integer;
   begin
+    { only the names of the level in work: two levels may use the same name }
     for Result := First to High(MakeHierarchy.Names) do
       if MakeHierarchy.Names[Result] = Name then
         Exit;
@@ -108,6 +109,7 @@ begin
   if (Length(Levels) = 0) or (Length(Levels[0]) = 0) then
     raise EHierarchyError.Create('MakeHierarchy: no series');
   Result.BottomCount := Length(Levels[0]);
+  { the first row is the total, with every bottom series as a member }
   Add(TotalName, 0);
   for I := 0 to Result.BottomCount - 1 do
     Result.Members[0] := Concat(Result.Members[0], TIntArray.Create(I));
@@ -116,7 +118,9 @@ begin
     if Length(Levels[Level]) <> Result.BottomCount then
       raise EHierarchyError.Create('MakeHierarchy: each level names a group ' +
         'for every bottom series');
+    { the rows of this level begin here }
     First := Length(Result.Names);
+    { a new name is a new group; a known one gets one member more }
     for I := 0 to Result.BottomCount - 1 do
     begin
       Row := Find(Levels[Level][I], First);
@@ -125,6 +129,8 @@ begin
         Add(Levels[Level][I], Level + 1);
         Row := High(Result.Names);
       end
+      { the last level is that of the series themselves, so its names are
+        unique }
       else if Level = High(Levels) then
         raise EHierarchyError.CreateFmt('MakeHierarchy: two bottom series ' +
           'are called %s', [Levels[Level][I]]);
@@ -147,6 +153,7 @@ begin
       raise EHierarchyError.Create('SumUp: the series differ in length');
   Result := nil;
   SetLength(Result, Length(H.Names), Length(Bottom[0]));
+  { each row is the sum of its members; a bottom series has only itself }
   for Row := 0 to High(Result) do
     for Item in H.Members[Row] do
       for I := 0 to High(Bottom[0]) do
@@ -159,6 +166,7 @@ var
   Sums: TSeriesSet;
   Row, I: Integer;
 begin
+  { sum up the last rows, which are the bottom series, and compare }
   Sums := SumUp(H, Copy(Series, Length(Series) - H.BottomCount,
     H.BottomCount));
   Result := 0.0;
@@ -172,6 +180,7 @@ procedure CheckSet(const H: THierarchy; const Series: TSeriesSet;
 var
   Row: Integer;
 begin
+  { the same rows in the same order as the hierarchy }
   if Length(Series) <> Length(H.Names) then
     raise EHierarchyError.CreateFmt('Reconcile: %s has %d rows, but there ' +
       'are %d series', [What, Length(Series), Length(H.Names)]);
@@ -190,16 +199,20 @@ var
   Share, Sum: Double;
   First, K, I: Integer;
 begin
+  { the bottom series are the last rows }
   First := Length(H.Names) - H.BottomCount;
   Result := nil;
   SetLength(Result, H.BottomCount, Length(Total));
+  { the mean of the total in the past }
   Sum := StatsModels.StatsMean(Actual[0]);
   for K := 0 to H.BottomCount - 1 do
   begin
     Share := 0.0;
+    { the mean of the shares, or the share of the means }
     if Method = rmTopDownAverage then
       for I := 0 to High(Actual[0]) do
       begin
+        { no share of nothing }
         if Actual[0][I] = 0.0 then
           raise EHierarchyError.Create('Reconcile: a total of 0 has no ' +
             'shares');
@@ -212,6 +225,7 @@ begin
         raise EHierarchyError.Create('Reconcile: a total of 0 has no shares');
       Share := StatsModels.StatsMean(Actual[First + K]) / Sum;
     end;
+    { every step of the forecast of the total is split in the same way }
     for I := 0 to High(Total) do
       Result[K][I] := Share * Total[I];
   end;
@@ -229,6 +243,7 @@ var
 begin
   Parents := nil;
   SetLength(Parents, Length(H.Names));
+  { find the group of the level above that contains this one }
   for Row := 1 to High(H.Names) do
   begin
     Parents[Row] := -1;
@@ -238,10 +253,13 @@ begin
         Continue;
       Found := False;
       for Item in H.Members[Above] do
+        { one member is enough to find it; the loop below checks all of them }
         Found := Found or (Item = H.Members[Row][0]);
       if Found then
         Parents[Row] := Above;
     end;
+    { every member must lie in the same group above, or the shares would be
+      wrong }
     for I in H.Members[Row] do
     begin
       Found := False;
@@ -253,12 +271,14 @@ begin
     end;
   end;
   Good := Copy(Forecasts);
+  { from the top down: Good[Parents[Row]] is ready before it is used }
   for Row := 1 to High(H.Names) do
   begin
     Good[Row] := Copy(Forecasts[Row]);
     for I := 0 to High(Good[Row]) do
     begin
       Sum := 0.0;
+      { the forecasts of all groups with the same parent }
       for Other := 1 to High(H.Names) do
         if (H.Levels[Other] = H.Levels[Row]) and
           (Parents[Other] = Parents[Row]) then
@@ -266,6 +286,7 @@ begin
       if Sum = 0.0 then
         raise EHierarchyError.Create('Reconcile: forecasts of 0 have no ' +
           'shares');
+      { the share of this group in its siblings, times what the parent got }
       Good[Row][I] := Good[Parents[Row]][I] * Forecasts[Row][I] / Sum;
     end;
   end;
@@ -293,6 +314,7 @@ begin
   SetLength(Result, M, M);
   SetLength(Means, M);
   SetLength(Spreads, M);
+  { the mean and the standard deviation of the errors of each series }
   for I := 0 to M - 1 do
   begin
     Means[I] := StatsModels.StatsMean(Errors[I]);
@@ -303,17 +325,22 @@ begin
   Doubt := 0.0;
   Strength := 0.0;
   for I := 0 to M - 1 do
+    { the matrix is symmetric, so half of it is enough }
     for J := 0 to I do
     begin
       Mean := 0.0;
       for K := 0 to N - 1 do
         Mean := Mean + (Errors[I][K] - Means[I]) * (Errors[J][K] -
           Means[J]) / N;
+      { with N - 1, while the correlation below uses N }
       Result[I][J] := Mean * N / (N - 1);
       if I = J then
         Continue;
+      { the correlation; the small number avoids a division by 0 }
       Mean := Mean / ((Spreads[I] + cRidge) * (Spreads[J] + cRidge));
       Strength := Strength + Sqr(Mean);
+      { how much the products of the single steps vary: that is how uncertain
+        the correlation is }
       for K := 0 to N - 1 do
       begin
         Product := (Errors[I][K] - Means[I]) * (Errors[J][K] - Means[J]) /
@@ -321,13 +348,16 @@ begin
         Doubt := Doubt + Sqr(Product - Mean);
       end;
     end;
+  { uncertain and weak correlations are drawn towards 0 the most }
   Shrink := 1.0 - Math.Max(0.0, Math.Min(1.0, Doubt / (Double(N) * (N - 1)) /
     (Strength + cRidge)));
   for I := 0 to M - 1 do
   begin
+    { a series without errors still needs a variance above 0 }
     Result[I][I] := Math.Max(Result[I][I], cRidge);
     for J := 0 to I - 1 do
     begin
+      { only the covariances shrink; the variances stay }
       Result[I][J] := Result[I][J] * Shrink;
       Result[J][I] := Result[I][J];
     end;
@@ -343,6 +373,7 @@ var
 begin
   for I := 0 to High(A) do
   begin
+    { the row with the largest number in this column comes first }
     Pivot := I;
     for J := I + 1 to High(A) do
       if Abs(A[J][I]) > Abs(A[Pivot][I]) then
@@ -350,12 +381,14 @@ begin
     if Abs(A[Pivot][I]) < 1e-300 then
       raise EHierarchyError.Create('Reconcile: the errors of the series ' +
         'leave the result open; take another method');
+    { swapping rows only moves references }
     Held := A[I];
     A[I] := A[Pivot];
     A[Pivot] := Held;
     Held := B[I];
     B[I] := B[Pivot];
     B[Pivot] := Held;
+    { remove column I from the rows below }
     for J := I + 1 to High(A) do
     begin
       Factor := A[J][I] / A[I][I];
@@ -367,6 +400,7 @@ begin
         B[J][K] := B[J][K] - Factor * B[I][K];
     end;
   end;
+  { the last unknown first, and each one before it from those }
   for I := High(A) downto 0 do
     for K := 0 to High(B[I]) do
     begin
@@ -385,12 +419,14 @@ var
   WU, A, B: TSeriesSet;
   Groups, I, J, K, Item, First: Integer;
 begin
+  { one condition for each group: it equals the sum of its members }
   Groups := Length(H.Names) - H.BottomCount;
   First := Groups;
   WU := nil;
   A := nil;
   B := nil;
   SetLength(WU, Length(W), Groups);
+  { W U: the column of the group less the columns of its members }
   for I := 0 to High(W) do
     for J := 0 to Groups - 1 do
     begin
@@ -400,6 +436,8 @@ begin
     end;
   SetLength(A, Groups, Groups);
   SetLength(B, Groups, Length(Forecasts[0]));
+  { A is U' W U, and B is U' times the forecasts, which is how far each group
+    is off }
   for I := 0 to Groups - 1 do
   begin
     A[I] := Copy(WU[I]);
@@ -415,6 +453,7 @@ begin
   Solve(A, B);
   Result := nil;
   SetLength(Result, H.BottomCount);
+  { only the bottom series are corrected, as the rest is their sum }
   for I := 0 to H.BottomCount - 1 do
   begin
     Result[I] := Copy(Forecasts[First + I]);
@@ -432,11 +471,13 @@ var
   Sum: Double;
   I, K: Integer;
 begin
+  { all forecasts must be there and finite }
   CheckSet(H, Forecasts, 'Forecasts');
   if Method in [rmTopDownAverage, rmTopDownTotals, rmWlsVar, rmMintShrink]
     then
     CheckSet(H, Actual, 'Actual');
   case Method of
+    { only the bottom forecasts count }
     rmBottomUp:
       Exit(SumUp(H, Copy(Forecasts, Length(Forecasts) - H.BottomCount,
         H.BottomCount)));
@@ -445,10 +486,12 @@ begin
     rmTopDownForecasts:
       Exit(SumUp(H, ShareByForecasts(H, Forecasts)));
   end;
+  { the others weigh the forecasts by how reliable they are }
   W := nil;
   if Method in [rmOls, rmWlsStruct] then
   begin
     SetLength(W, Length(H.Names), Length(H.Names));
+    { all alike, or by the number of members }
     for I := 0 to High(W) do
       if Method = rmOls then
         W[I][I] := 1.0
@@ -457,6 +500,7 @@ begin
   end
   else
   begin
+    { by the errors of the model in the past }
     CheckSet(H, Fitted, 'Fitted');
     if Length(Fitted[0]) <> Length(Actual[0]) then
       raise EHierarchyError.Create('Reconcile: Actual and Fitted differ in ' +
@@ -471,6 +515,7 @@ begin
     else
     begin
       SetLength(W, Length(H.Names), Length(H.Names));
+      { only the variance of each series; the small number keeps it above 0 }
       for I := 0 to High(W) do
       begin
         Sum := 0.0;
@@ -480,6 +525,7 @@ begin
       end;
     end;
   end;
+  { sum the corrected bottom series up, so that all levels agree }
   Result := SumUp(H, MinTrace(H, Forecasts, W));
 end;
 

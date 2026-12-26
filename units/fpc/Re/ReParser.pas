@@ -163,11 +163,13 @@ implementation
 uses
   ReTables;
 
+{ the largest width; sums stop here instead of overflowing }
 const
   WIDTH_CAP = Int64(4000000000000000000);
   MAXWIDTH_CONST = Int64(4000000000000000000);
 
 type
+  { cuts the pattern into tokens: a character, or a backslash with one }
   TTokenizer = class
   public
     PatternStr: string;
@@ -197,6 +199,7 @@ type
 
 { ---- error ---- }
 
+{ the message says where the fault is, as in Python }
 constructor EReError.Create(const AMsg, APattern: string; APos: Integer);
 var
   CPs: TIntArray;
@@ -215,6 +218,7 @@ begin
     LineNo := 1;
     ColNo := APos + 1;
     CPs := ReDecodeUTF8(APattern);
+    { find the line and the column of that place }
     L := APos;
     if L > Length(CPs) then
       L := Length(CPs);
@@ -224,6 +228,7 @@ begin
         Inc(LineNo);
         ColNo := APos - J;
       end;
+    { only a pattern of several lines needs them }
     if Pos(#10, APattern) > 0 then
       MsgExt := Format('%s (line %d, column %d)',
         [MsgExt, LineNo, ColNo]);
@@ -246,6 +251,7 @@ begin
   I := 1;
   while I <= Length(S) do
   begin
+    { the first byte tells how many follow }
     B := Byte(Ord(S[I]));
     if B < $80 then
     begin
@@ -267,6 +273,7 @@ begin
       CP := B and $07;
       Extra := 3;
     end
+    { no valid first byte }
     else
     begin
       CP := B;
@@ -275,6 +282,7 @@ begin
     Valid := True;
     if Extra > 0 then
     begin
+      { cut off at the end }
       if I + Extra > Length(S) then
         Valid := False
       else
@@ -287,6 +295,7 @@ begin
           end;
           CP := (CP shl 6) or (Byte(Ord(S[I + J])) and $3F);
         end;
+      { too long a form, too large, or half of a UTF-16 pair }
       if Valid then
       begin
         if (Extra = 1) and (CP < $80) then Valid := False
@@ -303,6 +312,7 @@ begin
       Inc(I, Extra + 1);
     end
     else
+    { take the byte by itself }
     begin
       Result[N] := B;
       Inc(N);
@@ -312,6 +322,7 @@ begin
   SetLength(Result, N);
 end;
 
+{ one code point as UTF-8 }
 function ReEncodeCP(CP: Integer): string;
 begin
   if CP < 0 then
@@ -344,6 +355,7 @@ begin
   end;
 end;
 
+{ a part of the array as UTF-8 }
 function ReEncodeCPs(const CPs: array of Integer;
   StartIdx, Count: Integer): string;
 var
@@ -369,6 +381,7 @@ begin
     end;
   SetLength(Result, NBytes);
   Pos := 1;
+  { the same steps once more, now writing }
   for I := StartIdx to StartIdx + Count - 1 do
     if (I >= 0) and (I <= High(CPs)) then
     begin
@@ -406,6 +419,7 @@ end;
 
 { ---- parse state ---- }
 
+{ group 0 is there from the start }
 constructor TReParseState.Create;
 begin
   inherited Create;
@@ -418,16 +432,19 @@ begin
   WidthLo[0] := 0;
   WidthHi[0] := 0;
   WidthSet[0] := True;
+  { not inside a look-behind }
   LookbehindGroups := -1;
   GroupRefPosNums := nil;
   GroupRefPosVals := nil;
 end;
 
+{ group 0 included }
 function TReParseState.GroupsCount: Integer;
 begin
   Result := Length(WidthLo);
 end;
 
+{ the number of a named group, or -1 }
 function TReParseState.GroupDictGet(const Name: string): Integer;
 var
   I: Integer;
@@ -441,6 +458,7 @@ begin
     end;
 end;
 
+{ a new group gets the next number }
 function TReParseState.OpenGroup(const Name: string): Integer;
 var
   Ogid: Integer;
@@ -449,9 +467,11 @@ begin
   SetLength(WidthLo, Length(WidthLo) + 1);
   SetLength(WidthHi, Length(WidthHi) + 1);
   SetLength(WidthSet, Length(WidthSet) + 1);
+  { its width is known only when it is closed }
   WidthSet[High(WidthSet)] := False;
   if Name <> '' then
   begin
+    { a name can be used once }
     Ogid := GroupDictGet(Name);
     if Ogid >= 0 then
       raise EReError.Create(Format(
@@ -464,6 +484,7 @@ begin
   end;
 end;
 
+{ now the width is known }
 procedure TReParseState.CloseGroup(Gid: Integer; Sub: TObject);
 var
   Lo, Hi: Int64;
@@ -474,6 +495,7 @@ begin
   WidthSet[Gid] := True;
 end;
 
+{ a group that is closed; an open one cannot be used yet }
 function TReParseState.CheckGroup(Gid: Integer): Boolean;
 begin
   Result := (Gid >= 0) and (Gid < GroupsCount) and WidthSet[Gid];
@@ -481,6 +503,7 @@ end;
 
 { ---- subpattern ---- }
 
+{ a list of nodes, with the state of the whole pattern }
 constructor TReSubPattern.Create(AState: TReParseState);
 begin
   inherited Create;
@@ -494,6 +517,7 @@ begin
   Data[High(Data)] := Node;
 end;
 
+{ some of the nodes in a new list }
 function TReSubPattern.SliceFrom(StartIdx, Count: Integer): TReSubPattern;
 var
   I: Integer;
@@ -503,6 +527,7 @@ begin
     Result.Append(Data[I]);
 end;
 
+{ add without going over the limit }
 function SatAdd(A, B: Int64): Int64;
 begin
   if (A >= WIDTH_CAP) or (B >= WIDTH_CAP) then
@@ -514,6 +539,7 @@ begin
     Result := WIDTH_CAP;
 end;
 
+{ multiply without going over the limit }
 function SatMul(A, B: Int64): Int64;
 begin
   if (A = 0) or (B = 0) then
@@ -525,6 +551,7 @@ begin
   Result := A * B;
 end;
 
+{ the shortest and the longest text this can match }
 function TReSubPattern.GetWidth(out Lo, Hi: Int64): Boolean;
 var
   I, J: Integer;
@@ -539,6 +566,7 @@ begin
   begin
     Node := Data[I];
     case Node.Op of
+      { the shortest and the longest of the branches }
       OP_BRANCH:
         begin
           ILo := MAXWIDTH_CONST;
@@ -573,6 +601,7 @@ begin
           Lo := SatAdd(Lo, ILo);
           Hi := SatAdd(Hi, IHi);
         end;
+      { the width of the body times the number of rounds }
       OP_MIN_REPEAT, OP_MAX_REPEAT, OP_POSSESSIVE_REPEAT:
         begin
           Node.Child.GetWidth(ILo, IHi);
@@ -587,6 +616,7 @@ begin
           Lo := SatAdd(Lo, 1);
           Hi := SatAdd(Hi, 1);
         end;
+      { as wide as the group itself }
       OP_GROUPREF:
         begin
           if Node.Group <= High(State.WidthLo) then
@@ -595,6 +625,7 @@ begin
             Hi := SatAdd(Hi, State.WidthHi[Node.Group]);
           end;
         end;
+      { the wider and the narrower of the two parts }
       OP_GROUPREF_EXISTS:
         begin
           Node.YesSub.GetWidth(ILo, IHi);
@@ -606,6 +637,7 @@ begin
             if BHi > IHi then
               IHi := BHi;
           end
+          { without a "no" part it can also match nothing }
           else
             ILo := 0;
           Lo := SatAdd(Lo, ILo);
@@ -619,6 +651,7 @@ end;
 
 { ---- tokenizer ---- }
 
+{ the first token is read at once }
 constructor TTokenizer.Create(const APattern: string);
 begin
   inherited Create;
@@ -628,6 +661,7 @@ begin
   Advance;
 end;
 
+{ look at the token at FIndex without taking it }
 procedure TTokenizer.Advance;
 var
   CP: Integer;
@@ -640,6 +674,7 @@ begin
   if FIndex >= Length(CPs) then
     Exit;
   CP := CPs[FIndex];
+  { a backslash always takes the next character with it }
   if CP = 92 then
   begin
     if FIndex + 1 >= Length(CPs) then
@@ -658,11 +693,13 @@ begin
   FHasNext := True;
 end;
 
+{ no token left }
 function TTokenizer.AtEnd: Boolean;
 begin
   Result := not FHasNext;
 end;
 
+{ the place of the next token, for messages }
 function TTokenizer.Tell: Integer;
 begin
   if FHasNext then
@@ -671,6 +708,7 @@ begin
     Result := Length(CPs);
 end;
 
+{ the next token, or -1 }
 function TTokenizer.PeekCP: Integer;
 begin
   if FHasNext then
@@ -679,6 +717,7 @@ begin
     Result := -1;
 end;
 
+{ take the next token; the second character only after a backslash }
 function TTokenizer.GetToken(out CP: Integer; out IsEsc: Boolean;
   out CP2: Integer): Boolean;
 begin
@@ -697,6 +736,7 @@ begin
   Advance;
 end;
 
+{ take it only if it is this character }
 function TTokenizer.MatchCP(CP: Integer): Boolean;
 begin
   Result := FHasNext and not FNextEsc and (FNextCP = CP);
@@ -707,6 +747,7 @@ begin
   end;
 end;
 
+{ is this a digit of the wanted kind? }
 function CharInKind(CP: Integer; Kind: Integer): Boolean;
 begin
   { Kind: 0 hex, 1 octal, 2 decimal }
@@ -718,6 +759,7 @@ begin
   end;
 end;
 
+{ up to Count digits }
 function TTokenizer.GetWhile(Count: Integer; Kind: Integer): TIntArray;
 var
   I: Integer;
@@ -737,6 +779,7 @@ begin
   end;
 end;
 
+{ everything up to the terminator, such as the name of a group }
 function TTokenizer.GetUntilCP(TerminatorCP: Integer;
   const Name: string): TIntArray;
 var
@@ -747,6 +790,7 @@ begin
   TotalChars := 0;
   while True do
   begin
+    { the pattern ends too early }
     if not GetToken(CP, IsEsc, CP2) then
     begin
       if Length(Result) = 0 then
@@ -760,6 +804,7 @@ begin
         raise ErrorHere('missing ' + Name, 1);
       Break;
     end;
+    { a backslash and its character both belong to the name }
     if IsEsc then
     begin
       SetLength(Result, Length(Result) + 2);
@@ -776,17 +821,20 @@ begin
   end;
 end;
 
+{ go back to an earlier place }
 procedure TTokenizer.SeekTo(Idx: Integer);
 begin
   FIndex := Idx;
   Advance;
 end;
 
+{ the error at Offset characters before the current place }
 function TTokenizer.ErrorHere(const Msg: string; Offset: Integer): EReError;
 begin
   Result := EReError.Create(Msg, PatternStr, Tell - Offset);
 end;
 
+{ is CP in one of the sorted ranges? }
 function InFlatRanges(const Flat: array of Integer; CP: Integer): Boolean;
 var
   Lo, Hi, Mid: Integer;
@@ -806,6 +854,7 @@ begin
   Result := False;
 end;
 
+{ a letter, but not a digit }
 function ReIsAlphaCP(CP: Integer): Boolean;
 begin
   Result := InFlatRanges(RE_WORD_RANGES, CP) and
@@ -817,6 +866,7 @@ begin
   Result := InFlatRanges(RE_WORD_RANGES, CP);
 end;
 
+{ repr(S): quotes, backslashes and control characters }
 function RePythonRepr(const S: string): string;
 var
   I: Integer;
@@ -831,6 +881,7 @@ begin
       HasSingle := True
     else if S[I] = '"' then
       HasDouble := True;
+  { double quotes only when that saves a backslash }
   if HasSingle and not HasDouble then
     Quote := '"'
   else
@@ -857,6 +908,7 @@ begin
   Result := Result + Quote;
 end;
 
+{ a group name must look like a name in Python }
 procedure TTokenizer.CheckGroupName(const NameCPs: array of Integer;
   const NameStr: string; Offset: Integer);
 var
@@ -881,6 +933,7 @@ end;
 
 { ---- escapes ---- }
 
+{ an empty node of one kind; the rest is filled in by the caller }
 function NewNode(Op: Integer): TReNode;
 begin
   Result := Default(TReNode);
@@ -901,6 +954,7 @@ begin
   Result.Code := CP;
 end;
 
+{ a category as a class with a single entry }
 function InNodeWithCategory(Cat: Integer): TReNode;
 begin
   Result := NewNode(OP_IN);
@@ -908,11 +962,13 @@ begin
   Result.Items[0] := CategoryNode(Cat);
 end;
 
+{ the escape as it was written, for messages }
 function EscapeDisplay(CP1, CP2: Integer): string;
 begin
   Result := ReEncodeCP(CP1) + ReEncodeCP(CP2);
 end;
 
+{ the value of a row of digits }
 function DigitsToInt(const CPs: array of Integer; Base: Integer): Int64;
 var
   I, V: Integer;
@@ -932,6 +988,7 @@ end;
 
 function ReLookupUnicodeName(const Name: string): Integer; forward;
 
+{ a backslash inside [...] }
 function ClassEscape(Tok: TTokenizer; EscCP2: Integer;
   out Node: TReNode): Boolean;
 var
@@ -943,6 +1000,7 @@ var
 begin
   Result := True;
   Node := NewNode(OP_LITERAL);
+  { here \b is a backspace, not a word boundary }
   case EscCP2 of
     Ord('a'): begin Node.Code := 7; Exit; end;
     Ord('b'): begin Node.Code := 8; Exit; end;
@@ -961,6 +1019,7 @@ begin
   end;
   C := EscCP2;
   EscStr := '\' + ReEncodeCP(C);
+  { \xhh }
   if C = Ord('x') then
   begin
     CPs := Tok.GetWhile(2, 0);
@@ -972,6 +1031,7 @@ begin
     Node.Code := DigitsToInt(CPs, 16);
     Exit;
   end
+  { \uhhhh }
   else if C = Ord('u') then
   begin
     CPs := Tok.GetWhile(4, 0);
@@ -983,6 +1043,7 @@ begin
     Node.Code := DigitsToInt(CPs, 16);
     Exit;
   end
+  { \Uhhhhhhhh }
   else if C = Ord('U') then
   begin
     CPs := Tok.GetWhile(8, 0);
@@ -992,12 +1053,14 @@ begin
       raise Tok.ErrorHere(
         Format('incomplete escape %s', [EscStr]), 2 + Length(CPs));
     V := DigitsToInt(CPs, 16);
+    { the largest code point there is }
     if V > $10FFFF then
       raise EReError.Create('Python int too large to convert to C int',
         '', -1);
     Node.Code := Integer(V);
     Exit;
   end
+  { \N and a name in braces }
   else if C = Ord('N') then
   begin
     if not Tok.MatchCP(Ord('{')) then
@@ -1012,6 +1075,7 @@ begin
     Node.Code := Integer(V);
     Exit;
   end
+  { up to three octal digits }
   else if C in [48..55] then
   begin
     CPs := Tok.GetWhile(2, 1);
@@ -1026,6 +1090,7 @@ begin
     Node.Code := Integer(V);
     Exit;
   end;
+  { letters without a meaning are errors, other characters are themselves }
   if (C >= Ord('a')) and (C <= Ord('z')) then
     raise Tok.ErrorHere(
       Format('bad escape %s', [EscapeDisplay(92, C)]), 2);
@@ -1038,6 +1103,7 @@ begin
   Node.Code := C;
 end;
 
+{ the code point with this name, or -1 }
 function ReLookupUnicodeName(const Name: string): Integer;
 var
   I, V, EqPos: Integer;
@@ -1047,6 +1113,7 @@ begin
   { Algorithmic CJK ideograph names }
   if Copy(Name, 1, 22) = 'CJK UNIFIED IDEOGRAPH-' then
   begin
+    { the number is part of the name; it must be in one of the blocks }
     HexPart := Copy(Name, 23, Length(Name));
     V := StrToIntDef('$' + HexPart, -1);
     if ((V >= $4E00) and (V <= $9FFF)) or ((V >= $3400) and (V <= $4DBF)) or
@@ -1064,6 +1131,7 @@ begin
       Exit(V);
     Exit(-1);
   end;
+  { the other names are in a table of the form NAME=code }
   for I := 0 to High(RE_UNICODE_NAMES) do
   begin
     EqPos := Pos('=', RE_UNICODE_NAMES[I]);
@@ -1095,6 +1163,7 @@ begin
   Result := ((CP >= 65) and (CP <= 90)) or ((CP >= 97) and (CP <= 122));
 end;
 
+{ inside a look-behind only groups from before it can be used }
 procedure CheckLookbehindGroup(State: TReParseState; Tok: TTokenizer;
   Gid: Integer);
 begin
@@ -1108,6 +1177,7 @@ begin
   end;
 end;
 
+{ a backslash outside of [...] }
 function EscapeExpr(Tok: TTokenizer; EscCP2: Integer;
   State: TReParseState; out Node: TReNode): Boolean;
 var
@@ -1120,6 +1190,7 @@ var
 begin
   Result := True;
   Node := NewNode(OP_LITERAL);
+  { places, categories and control characters }
   case EscCP2 of
     Ord('A'): begin Node := NewNode(OP_AT); Node.AtCode := AT_BEGINNING_STRING; Exit; end;
     Ord('b'): begin Node := NewNode(OP_AT); Node.AtCode := AT_BOUNDARY; Exit; end;
@@ -1141,6 +1212,7 @@ begin
   end;
   C := EscCP2;
   EscStr := '\' + ReEncodeCP(C);
+  { \xhh, \uhhhh, \Uhhhhhhhh and \N as in a class }
   if C = Ord('x') then
   begin
     CPs := Tok.GetWhile(2, 0);
@@ -1192,6 +1264,7 @@ begin
     Node.Code := Integer(V);
     Exit;
   end
+  { a leading zero always means octal }
   else if C = Ord('0') then
   begin
     CPs := Tok.GetWhile(2, 1);
@@ -1202,6 +1275,7 @@ begin
     Node.Code := Integer(V);
     Exit;
   end
+  { a group number, or three octal digits }
   else if IsDigitCP(C) then
   begin
     { possible second digit -> octal triple or two-digit group ref }
@@ -1210,6 +1284,7 @@ begin
       NextCP := Tok.PeekCP;
       Tok.GetToken(DummyCP, DummyEsc, DummyCP2);
       EscStr := EscStr + ReEncodeCP(NextCP);
+      { three octal digits: a character }
       if (C in [48..55]) and (NextCP in [48..55]) and
         (Tok.PeekCP in [48..55]) then
       begin
@@ -1226,6 +1301,7 @@ begin
         Exit;
       end;
     end;
+    { otherwise the number of a group }
     Group := StrToIntDef(Copy(EscStr, 2, Length(EscStr)), -1);
     if Group < State.GroupsCount then
     begin
@@ -1249,6 +1325,7 @@ end;
 
 { ---- flags (_parse_flags) ---- }
 
+{ the flag for a letter of (?...), or -1 }
 function FlagValueOf(CP: Integer): Integer;
 begin
   case CP of
@@ -1270,6 +1347,7 @@ begin
   Result := FlagValueOf(CP) >= 0;
 end;
 
+{ read the letters of (?aims-x:...) or (?aims) }
 procedure ParseFlags(Tok: TTokenizer; State: TReParseState;
   FirstCP: Integer; out IsGlobal: Boolean;
   out AddFlags, DelFlags: Integer);
@@ -1283,6 +1361,7 @@ begin
   AddFlags := 0;
   DelFlags := 0;
   CurCP := FirstCP;
+  { letters to turn on }
   if CurCP <> Ord('-') then
   begin
     while True do
@@ -1291,6 +1370,7 @@ begin
       if CurCP = Ord('L') then
         raise Tok.ErrorHere(
           'bad inline flags: cannot use ''L'' flag with a str pattern', 0);
+      { this one is on }
       AddFlags := AddFlags or Flag;
       if ((Flag and TYPE_FLAGS) <> 0) and
         ((AddFlags and TYPE_FLAGS) <> Flag) then
@@ -1300,6 +1380,7 @@ begin
       if not Tok.GetToken(CurCP, IsEsc, CP2) then
         raise Tok.ErrorHere('missing -, : or )', 0);
       TokLen := Tok.Tell - Before;
+      { the end of the first part }
       if (not IsEsc) and (CurCP in [Ord(')'), Ord('-'), Ord(':')]) then
         Break;
       if IsEsc or not FlagCharOK(CurCP) then
@@ -1312,6 +1393,7 @@ begin
     end;
   end;
   CharCP := CurCP;
+  { (?i) is for the whole pattern }
   if CharCP = Ord(')') then
   begin
     State.Flags := State.Flags or AddFlags;
@@ -1320,6 +1402,7 @@ begin
   end;
   if (AddFlags and GLOBAL_FLAGS) <> 0 then
     raise Tok.ErrorHere('bad inline flags: cannot turn on global flag', 1);
+  { letters to turn off }
   if CharCP = Ord('-') then
   begin
     Before := Tok.Tell;
@@ -1363,6 +1446,7 @@ end;
 
 { ---- node equality / uniq ---- }
 
+{ are two nodes the same? used to find what branches have in common }
 function NodeEqual(const A, B: TReNode): Boolean;
 var
   I: Integer;
@@ -1383,10 +1467,12 @@ begin
     if not NodeEqual(A.Items[I], B.Items[I]) then
       Exit(False);
   for I := 0 to High(A.Branches) do
+    { parts are the same only if they are the same object }
     if A.Branches[I] <> B.Branches[I] then
       Exit(False);
 end;
 
+{ without the ones that came before }
 function UniqNodes(const Items: array of TReNode): TReNodeArray;
 var
   I, J: Integer;
@@ -1407,11 +1493,13 @@ begin
   end;
 end;
 
+{ the characters with a meaning of their own }
 function IsSpecialCP(CP: Integer): Boolean;
 begin
   Result := CP in [46, 92, 91, 123, 40, 41, 42, 43, 63, 94, 36, 124];
 end;
 
+{ a token as it was written }
 function TokTextOf(CP: Integer; IsEsc: Boolean; CP2: Integer): string;
 begin
   if IsEsc then
@@ -1422,6 +1510,7 @@ end;
 
 { ---- _parse_sub ---- }
 
+{ parse a|b|c up to a closing bracket or the end }
 function ParseSub(Tok: TTokenizer; State: TReParseState;
   Verbose: Boolean; Nested: Integer): TReSubPattern;
 var
@@ -1437,19 +1526,23 @@ begin
   while True do
   begin
     SetLength(Items, Length(Items) + 1);
+    { one branch }
     Items[High(Items)] := ParseSeq(Tok, State, Verbose, Nested + 1,
       (Nested = 0) and (Length(Items) = 1));
     if not Tok.MatchCP(Ord('|')) then
       Break;
+    { (?x) in the first branch counts for the others too }
     if Nested = 0 then
       Verbose := (State.Flags and RE_FLAG_VERBOSE) <> 0;
   end;
+  { no "|" at all }
   if Length(Items) = 1 then
   begin
     Result := Items[0];
     Exit;
   end;
   Sub := TReSubPattern.Create(State);
+  { take out what all branches begin with, node by node }
   while True do
   begin
     PrefixNode := Default(TReNode);
@@ -1458,6 +1551,7 @@ begin
     for I := 0 to High(Items) do
     begin
       Item := Items[I];
+      { an empty branch has nothing in common with the others }
       if Length(Item.Data) = 0 then
       begin
         HavePrefix := False;
@@ -1476,6 +1570,7 @@ begin
     end;
     if not HavePrefix then
       Break;
+    { all agree: move the node in front of the branches }
     for I := 0 to High(Items) do
     begin
       Item := Items[I];
@@ -1485,6 +1580,7 @@ begin
     end;
     Sub.Append(PrefixNode);
   end;
+  { are all branches single characters? then a class does the same }
   SetItems := nil;
   CanCharset := True;
   for I := 0 to High(Items) do
@@ -1501,6 +1597,7 @@ begin
       SetLength(SetItems, Length(SetItems) + 1);
       SetItems[High(SetItems)] := Node;
     end
+    { a class counts too, unless it is [^...] }
     else if (Node.Op = OP_IN) and
       ((Length(Node.Items) = 0) or (Node.Items[0].Op <> OP_NEGATE)) then
     begin
@@ -1532,6 +1629,7 @@ end;
 
 { ---- _parse ---- }
 
+{ parse one branch }
 function ParseSeq(Tok: TTokenizer; State: TReParseState;
   Verbose: Boolean; Nested: Integer; First: Boolean): TReSubPattern;
 var
@@ -1556,6 +1654,7 @@ var
   CharTokLen: Integer;
   NewData: TReNodeArray;
 
+  { a row of digits, for a count in braces }
   function DigitsString: string;
   var
     C1, C2: Integer;
@@ -1570,6 +1669,7 @@ var
     end;
   end;
 
+  { stops at the limit, so that it cannot overflow }
   function ParseUintCapped(const Digits: string): Int64;
   var
     K: Integer;
@@ -1589,6 +1689,7 @@ begin
   begin
     if Tok.AtEnd then
       Break;
+    { these end the branch; the caller looks at them }
     if (not Tok.FNextEsc) and (Tok.FNextCP in [Ord('|'), Ord(')')]) then
       Break;
     Tok.GetToken(CP, IsEsc, CP2);
@@ -1596,6 +1697,7 @@ begin
       TokLen := 2
     else
       TokLen := 1;
+    { with the flag x, blanks and comments are left out }
     if Verbose and (not IsEsc) then
     begin
       if CP in [32, 9, 10, 13, 11, 12] then
@@ -1614,11 +1716,13 @@ begin
       Sub.Append(Node);
       Continue;
     end;
+    { an ordinary character }
     if not IsSpecialCP(CP) then
     begin
       Sub.Append(LiteralNode(CP));
       Continue;
     end;
+    { a class }
     if CP = Ord('[') then
     begin
       Here := Tok.Tell - 1;
@@ -1630,6 +1734,7 @@ begin
         if not Tok.GetToken(CP, IsEsc, CP2) then
           raise Tok.ErrorHere('unterminated character set',
             Tok.Tell - Here);
+        { a "]" right at the start is an ordinary character }
         if (not IsEsc) and (CP = Ord(']')) and (Length(SetItems) > 0) then
           Break;
         ThisTokLen := Ord(IsEsc) + 1;
@@ -1637,12 +1742,14 @@ begin
           ClassEscape(Tok, CP2, Code1)
         else
           Code1 := LiteralNode(CP);
+        { a range, unless "-" is the last character }
         if Tok.MatchCP(Ord('-')) then
         begin
           if not Tok.GetToken(CharCP, CharEsc, CharCP2) then
             raise Tok.ErrorHere('unterminated character set',
               Tok.Tell - Here);
           ThatTokLen := Ord(CharEsc) + 1;
+          { [a-]: the "-" is a character }
           if (not CharEsc) and (CharCP = Ord(']')) then
           begin
             if Code1.Op = OP_IN then
@@ -1662,11 +1769,13 @@ begin
             ClassEscape(Tok, CharCP2, Code2)
           else
             Code2 := LiteralNode(CharCP);
+          { both ends must be single characters }
           if (Code1.Op <> OP_LITERAL) or (Code2.Op <> OP_LITERAL) then
             raise Tok.ErrorHere(
               Format('bad character range %s-%s',
                 [TokTextOf(CP, IsEsc, CP2), TokTextOf(CharCP, CharEsc, CharCP2)]),
               ThisTokLen + 1 + ThatTokLen);
+          { and in the right order }
           if Code2.Code < Code1.Code then
             raise Tok.ErrorHere(
               Format('bad character range %s-%s',
@@ -1690,6 +1799,7 @@ begin
           SetItems[High(SetItems)] := Code1;
         end;
       end;
+      { one character needs no class }
       SetItems := UniqNodes(SetItems);
       if (Length(SetItems) = 1) and (SetItems[0].Op = OP_LITERAL) then
       begin
@@ -1705,6 +1815,7 @@ begin
       else
       begin
         Node := NewNode(OP_IN);
+        { the mark for [^...] comes first }
         if Negate then
         begin
           SetLength(Node.Items, Length(SetItems) + 1);
@@ -1718,6 +1829,7 @@ begin
       end;
       Continue;
     end;
+    { a repeat of what came before }
     if CP in [Ord('*'), Ord('+'), Ord('?'), Ord('{')] then
     begin
       Here := Tok.Tell;
@@ -1738,6 +1850,7 @@ begin
       end
       else
       begin
+        { an empty pair of braces is ordinary text }
         if (not Tok.FNextEsc) and (Tok.PeekCP = Ord('}')) then
         begin
           Sub.Append(LiteralNode(Ord('{')));
@@ -1750,6 +1863,7 @@ begin
           HiStr := DigitsString
         else
           HiStr := LoStr;
+        { not a count after all: the brace is ordinary text }
         if not Tok.MatchCP(Ord('}')) then
         begin
           Sub.Append(LiteralNode(Ord('{')));
@@ -1774,6 +1888,7 @@ begin
               Tok.Tell - Here);
         end;
       end;
+      { there must be something to repeat }
       if Length(Sub.Data) = 0 then
         raise Tok.ErrorHere('nothing to repeat',
           Tok.Tell - Here + TokLen);
@@ -1784,11 +1899,13 @@ begin
       if Node.Op in [OP_MIN_REPEAT, OP_MAX_REPEAT, OP_POSSESSIVE_REPEAT] then
         raise Tok.ErrorHere('multiple repeat',
           Tok.Tell - Here + TokLen);
+      { a plain group is repeated without its brackets }
       if (Node.Op = OP_SUBPATTERN) and (Node.Group = 0) and
         (Node.AddFlags = 0) and (Node.DelFlags = 0) then
         ItemSub := Node.Child
       else
         ItemSub := Sub.SliceFrom(High(Sub.Data), 1);
+      { "?" after it means as few as possible, "+" keep them all }
       if Tok.MatchCP(Ord('?')) then
         V := OP_MIN_REPEAT
       else if Tok.MatchCP(Ord('+')) then
@@ -1799,6 +1916,7 @@ begin
       Node.MinRep := MinRep;
       Node.MaxRep := MaxRep;
       Node.Child := ItemSub;
+      { the repeat takes the place of its body }
       Sub.Data[High(Sub.Data)] := Node;
       Continue;
     end;
@@ -1807,6 +1925,7 @@ begin
       Sub.Append(NewNode(OP_ANY));
       Continue;
     end;
+    { a group of any kind }
     if CP = Ord('(') then
     begin
       StartPos := Tok.Tell - 1;
@@ -1818,11 +1937,13 @@ begin
       DelF := 0;
       GroupId := 0;
       Handled := False;
+      { (?...) has many meanings }
       if Tok.MatchCP(Ord('?')) then
       begin
         if not Tok.GetToken(CharCP, CharEsc, CharCP2) then
           raise Tok.ErrorHere('unexpected end of pattern', 0);
         CharTokLen := Ord(CharEsc) + 1;
+        { (?P<name>...) and (?P=name) }
         if (not CharEsc) and (CharCP = Ord('P')) then
         begin
           if Tok.MatchCP(Ord('<')) then
@@ -1859,8 +1980,10 @@ begin
               CharTokLen + 2);
           end;
         end
+        { (?:...) }
         else if (not CharEsc) and (CharCP = Ord(':')) then
           Capture := False
+        { (?#...) is a comment }
         else if (not CharEsc) and (CharCP = Ord('#')) then
         begin
           while True do
@@ -1874,6 +1997,7 @@ begin
           end;
           Handled := True;
         end
+        { look ahead with = and !, look behind with <= and <! }
         else if (not CharEsc) and (CharCP in [Ord('='), Ord('!'), Ord('<')]) then
         begin
           Dir := 1;
@@ -1888,11 +2012,13 @@ begin
                 'unknown extension ?<' +
                   TokTextOf(CharCP, CharEsc, CharCP2), CharTokLen + 2);
             Dir := -1;
+            { groups opened from here on cannot be used inside }
             LBGroupsSaved := State.LookbehindGroups;
             if LBGroupsSaved < 0 then
               State.LookbehindGroups := State.GroupsCount;
           end;
           P := ParseSub(Tok, State, Verbose, Nested + 1);
+          { back to what it was outside }
           if Dir < 0 then
           begin
             if LBGroupsSaved < 0 then
@@ -1910,10 +2036,12 @@ begin
           Sub.Append(Node);
           Handled := True;
         end
+        { (?(1)yes|no) or (?(name)yes|no) }
         else if (not CharEsc) and (CharCP = Ord('(')) then
         begin
           CondNameCPs := Tok.GetUntilCP(Ord(')'), 'group name');
           CondNameStr := ReEncodeCPs(CondNameCPs, 0, Length(CondNameCPs));
+          { a name }
           if not IsDecimalAsciiCPs(CondNameCPs) then
           begin
             Tok.CheckGroupName(CondNameCPs, CondNameStr, 1);
@@ -1924,6 +2052,7 @@ begin
                 Length(CondNameCPs) + 1);
           end
           else
+          { a number; the group may come later, so it is checked at the end }
           begin
             CondGroup := 0;
             for I := 0 to High(CondNameCPs) do
@@ -1944,6 +2073,7 @@ begin
           if Tok.MatchCP(Ord('|')) then
           begin
             NoSub := ParseSeq(Tok, State, Verbose, Nested + 1, False);
+            { only two parts are allowed }
             if (not Tok.FNextEsc) and (Tok.PeekCP = Ord('|')) then
               raise Tok.ErrorHere(
                 'conditional backref with more than two branches', 0);
@@ -1958,17 +2088,20 @@ begin
           Sub.Append(Node);
           Handled := True;
         end
+        { (?>...) }
         else if (not CharEsc) and (CharCP = Ord('>')) then
         begin
           Capture := False;
           Atomic := True;
         end
+        { flags }
         else if ((not CharEsc) and FlagCharOK(CharCP)) or
           ((not CharEsc) and (CharCP = Ord('-'))) then
         begin
           ParseFlags(Tok, State, CharCP, IsGlobal, AddF, DelF);
           if IsGlobal then
           begin
+            { flags for the whole pattern must come first }
             if (not First) or (Length(Sub.Data) > 0) then
               raise Tok.ErrorHere(
                 'global flags not at the start of the expression',
@@ -1986,11 +2119,13 @@ begin
       end;
       if Handled then
         Continue;
+      { now the brackets with a body are left }
       if Capture then
       begin
         try
           GroupId := State.OpenGroup(NameStr);
         except
+          { give the error a place in the pattern }
           on E: EReError do
             raise Tok.ErrorHere(E.MsgText, Length(NameCPs) + 1);
         end;
@@ -1998,6 +2133,7 @@ begin
       else
         GroupId := 0;
       P := ParseSub(Tok, State,
+        { the flags of the group count for its body }
         (Verbose or ((AddF and RE_FLAG_VERBOSE) <> 0)) and
           ((DelF and RE_FLAG_VERBOSE) = 0), Nested + 1);
       if not Tok.MatchCP(Ord(')')) then
@@ -2021,6 +2157,7 @@ begin
       Sub.Append(Node);
       Continue;
     end;
+    { the start and the end }
     if CP = Ord('^') then
     begin
       Node := NewNode(OP_AT);
@@ -2046,6 +2183,7 @@ begin
     if (Node.Op = OP_SUBPATTERN) and (Node.Group = 0) and
       (Node.AddFlags = 0) and (Node.DelFlags = 0) then
     begin
+      { put the nodes of the group in its place }
       NewData := nil;
       for J := 0 to I - 1 do
       begin
@@ -2068,6 +2206,7 @@ begin
   Result := Sub;
 end;
 
+{ is it a group number? }
 function IsDecimalAsciiCPs(const CPs: array of Integer): Boolean;
 var
   I: Integer;
@@ -2078,6 +2217,7 @@ begin
       Exit(False);
 end;
 
+{ remember the first place where the group is used }
 procedure RecordGroupRefPos(State: TReParseState; Gid, Pos: Integer);
 var
   I: Integer;
@@ -2091,6 +2231,7 @@ begin
   State.GroupRefPosVals[High(State.GroupRefPosVals)] := Pos;
 end;
 
+{ a text pattern is Unicode unless the flag a is set }
 procedure ReFixFlags(Flags: Integer; var ResultFlags: Integer);
 begin
   if (Flags and RE_FLAG_LOCALE) <> 0 then
@@ -2105,6 +2246,7 @@ begin
     ResultFlags := Flags;
 end;
 
+{ parse a whole pattern }
 function ReParsePattern(const Pattern: string; Flags: Integer;
   out State: TReParseState): TReSubPattern;
 var
@@ -2120,8 +2262,10 @@ begin
       (Flags and RE_FLAG_VERBOSE) <> 0, 0);
     ReFixFlags(State.Flags, Fixed);
     State.Flags := Fixed;
+    { a closing bracket without an opening one }
     if not Tok.AtEnd then
       raise Tok.ErrorHere('unbalanced parenthesis', 0);
+    { now all groups are known }
     for I := 0 to High(State.GroupRefPosNums) do
       if State.GroupRefPosNums[I] >= State.GroupsCount then
         raise EReError.Create(
@@ -2135,6 +2279,7 @@ end;
 
 { ---- template parsing (parse_template) ---- }
 
+{ split a replacement into texts and groups }
 function ReParseTemplate(const Source: string; NumGroups: Integer;
   const GroupNames: TStringArray;
   const GroupIds: TIntArray): TReTemplateParts;
@@ -2147,6 +2292,7 @@ var
   NameCPs: TIntArray;
   NameStr: string;
 
+  { close the text collected so far }
   procedure AddLiteral;
   begin
     SetLength(Result, Length(Result) + 1);
@@ -2156,6 +2302,7 @@ var
     Literal := '';
   end;
 
+  { the text in front of it goes first }
   procedure AddGroup(Idx, ErrOffset: Integer);
   begin
     if Idx > NumGroups then
@@ -2175,12 +2322,14 @@ begin
     Literal := '';
     while Tok.GetToken(CP, IsEsc, CP2) do
     begin
+      { ordinary text }
       if not IsEsc then
       begin
         Literal := Literal + ReEncodeCP(CP);
         Continue;
       end;
       C := CP2;
+      { \g<name> or \g<number> }
       if C = Ord('g') then
       begin
         if not Tok.MatchCP(Ord('<')) then
@@ -2211,6 +2360,7 @@ begin
         end;
         AddGroup(Index, Length(NameCPs) + 1);
       end
+      { up to two more octal digits }
       else if C = Ord('0') then
       begin
         DigitsVal := 0;
@@ -2226,6 +2376,7 @@ begin
         end;
         Literal := Literal + ReEncodeCP(DigitsVal and $FF);
       end
+      { a group number, or three octal digits }
       else if IsDigitCP(C) then
       begin
         IsOctal := False;
@@ -2252,6 +2403,7 @@ begin
       end
       else
       begin
+        { the usual escapes }
         case C of
           Ord('a'): Literal := Literal + #7;
           Ord('b'): Literal := Literal + #8;
@@ -2263,14 +2415,17 @@ begin
           Ord('\'): Literal := Literal + '\';
         else
           begin
+            { letters without a meaning are errors }
             if IsAlphaCP(C) then
               raise Tok.ErrorHere(
                 Format('bad escape %s', ['\' + ReEncodeCP(C)]), 2);
+            { any other backslash stays as it is }
             Literal := Literal + '\' + ReEncodeCP(C);
           end;
         end;
       end;
     end;
+    { the text after the last group }
     AddLiteral;
   finally
     Tok.Free;
