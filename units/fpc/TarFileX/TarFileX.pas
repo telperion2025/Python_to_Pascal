@@ -29,11 +29,11 @@ unit TarFileX;
     raises CompressionError('bz2 module is not available'), exactly as
     CPython built without the bz2 module does.
   - Filters are plain functions; TarFile.extraction_filter is a
-    function variable. The DeprecationWarning for a missing filter is
-    not emitted.
+    function variable. A missing filter gives CPython's
+    DeprecationWarning through the unit Warnings, whose filters ignore
+    it unless the program asks for deprecations.
   - os.path.realpath(strict=ALLOW_MISSING) is translated from
     posixpath for POSIX hosts; on Windows it falls back to abspath.
-  - TarInfo.tarfile is not ported.
   - The command line "python -m tarfile" is TarFileMain, or
     TarFileCommand, which gives the texts. }
 
@@ -227,6 +227,9 @@ type
     { _link_target }
     LinkTarget: string;
     HasLinkTarget: Boolean;
+    { the archive whose GetTarInfo made this, else nil; it does not belong
+      to the member and may be gone already }
+    TarFile: TTarFile;
     constructor Create(const AName: string = '');
     destructor Destroy; override;
     { copy.copy / copy.deepcopy (pax_headers and sparse are copied) }
@@ -242,7 +245,7 @@ type
     class function CreatePaxGlobalHeader(Pax: TTarPaxDict): string;
     class function FromBuf(const Buf, Encoding,
       Errors: string): TTarInfo;
-    class function FromTarFile(TarFile: TTarFile): TTarInfo;
+    class function FromTarFile(ATarFile: TTarFile): TTarInfo;
     function IsReg: Boolean;
     function IsFile: Boolean;
     function IsDir: Boolean;
@@ -584,7 +587,7 @@ implementation
 
 uses
   Math, zlib, Codecs, Encodings, Lzma, Bz2X, PyErrors, OsPath, Stat, Json,
-  ArgParse, StringX
+  ArgParse, StringX, Warnings
   {$IFDEF UNIX}, BaseUnix, Unix{$ELSE}, TimeX{$ENDIF};
 
 {$IFDEF UNIX}
@@ -4554,6 +4557,7 @@ end;
 { all fields; the lists are copied for real }
 procedure TTarInfo.CopyFrom(Src: TTarInfo);
 begin
+  TarFile := Src.TarFile;
   Name := Src.Name;
   Mode := Src.Mode;
   HasMode := Src.HasMode;
@@ -5033,16 +5037,16 @@ end;
 function ProcMember(Self_: TTarInfo; TarFile: TTarFile): TTarInfo; forward;
 
 { the header at the current place, with all blocks that belong to it }
-class function TTarInfo.FromTarFile(TarFile: TTarFile): TTarInfo;
+class function TTarInfo.FromTarFile(ATarFile: TTarFile): TTarInfo;
 var
   Buf: string;
   Obj: TTarInfo;
 begin
-  Buf := TarFile.FileObj.Read(BLOCKSIZE);
-  Obj := FromBuf(Buf, TarFile.Encoding, TarFile.Errors);
+  Buf := ATarFile.FileObj.Read(BLOCKSIZE);
+  Obj := FromBuf(Buf, ATarFile.Encoding, ATarFile.Errors);
   try
-    Obj.Offset := TarFile.FileObj.Tell - BLOCKSIZE;
-    Result := ProcMember(Obj, TarFile);
+    Obj.Offset := ATarFile.FileObj.Tell - BLOCKSIZE;
+    Result := ProcMember(Obj, ATarFile);
   except
     Obj.Free;
     raise;
@@ -6859,6 +6863,7 @@ begin
     { a socket cannot be stored }
     Exit(nil);
   Info := TTarInfo.Create('');
+  Info.TarFile := Self;  { Not needed }
   Info.Name := Arc;
   Info.Mode := StMode;
   Info.Uid := StUid;
@@ -7291,6 +7296,10 @@ begin
   begin
     if Assigned(ExtractionFilter) then
       Exit(ExtractionFilter);
+    Warnings.Warn('Python 3.14 will, by default, filter extracted tar ' +
+      'archives and reject files or modify their metadata. ' +
+      'Use the filter argument to control this behavior.',
+      Warnings.EDeprecationWarning);
     { the default of Python 3.12 }
     Exit(@FullyTrustedFilter);
   end;

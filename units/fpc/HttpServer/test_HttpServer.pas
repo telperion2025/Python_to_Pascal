@@ -9,7 +9,7 @@ program test_HttpServer;
 uses {$IFDEF UNIX} cthreads, {$ENDIF} SysUtils, Classes, DateUtils, Math, PyTypes,
   PyErrors, PyIO, StringX, Codecs, SocketX, SocketServer, Threading, Os,
   UrlParser, TestKit, ServerKit, HttpClient, Mimetypes,
-  HttpServer;
+  ArgParse, Signal, HttpServer;
 
 {$I httpserver_goldens.inc}
 
@@ -52,6 +52,15 @@ type
   end;
   {$M-}
 
+  { the server of the command line, which tells the test what it prints }
+  TMainServer = class(TCommandServer)
+  protected
+    procedure Print(const Text: string); override;
+  public
+    Interrupted: Boolean;
+    procedure ServiceActions; override;
+  end;
+
   TServeThread = class(TThrThread)
   public
     procedure Run; override;
@@ -62,6 +71,8 @@ var
   Log: string;
   Server: THTTPServer;
   Serving: TServeThread;
+  { TMainServer is about to serve }
+  Started: TThrEvent;
   Client: TPySocket;
   Tree: string;
   OptP11, OptD10, OptFmt, OptReject, OptNoFork: Boolean;
@@ -382,7 +393,80 @@ end;
 
 procedure TServeThread.Run;
 begin
-  Server.ServeForever(0.05);
+  if Server is TMainServer then
+    TMainServer(Server).ServeUntilInterrupt(0.05)
+  else
+    Server.ServeForever(0.05);
+end;
+
+procedure TMainServer.Print(const Text: string);
+begin
+  { the port differs each time }
+  Note(StringReplace(Text, IntToStr(ServerPort), '<port>',
+    [rfReplaceAll]) + #10);
+  Started.SetEvent;
+end;
+
+procedure TMainServer.ServiceActions;
+begin
+  if Interrupted then
+    Signal.SignalDefaultIntHandler(2);
+end;
+
+{ the arguments with ' ' between them }
+function ArgsOf(const Text: string): TStringArray;
+begin
+  Result := nil;
+  if Text <> '' then
+    Result := SplitOn(Text, ' ');
+end;
+
+{ HttpServerOptions, as text }
+function DoOptions(const Args: string): string;
+var
+  O: THTTPServerOptions;
+begin
+  try
+    O := HttpServer.HttpServerOptions(ArgsOf(Args));
+  except
+    on E: EArgParseHelp do
+      Exit(E.Message + 'exit 0');
+    on E: EArgumentError do
+      Exit(E.StderrText + 'exit 2');
+  end;
+  if O.Directory = Os.OsGetcwd then
+    O.Directory := '<cwd>';
+  Result := Format('%s %d %s %s %s', [Copy(O.HandlerClass.ClassName, 2, 99),
+    O.Port, StringX.PythonReprStr(O.Bind), O.Directory, O.Protocol]);
+end;
+
+procedure ClearOptions;
+begin
+  OptP11 := False;
+  OptD10 := False;
+  OptFmt := False;
+  OptReject := False;
+  OptNoFork := False;
+  OptTimeout := 0;
+end;
+
+{ the command itself, with handlers that tell the test what they log }
+procedure DoMain(const Args: string);
+var
+  O: THTTPServerOptions;
+begin
+  ClearOptions;
+  O := HttpServer.HttpServerOptions(ArgsOf(StringReplace(Args, '<tree>',
+    Tree, [])));
+  if O.HandlerClass = TCGIHTTPRequestHandler then
+    O.HandlerClass := TCgi
+  else
+    O.HandlerClass := TSimple;
+  Server := TMainServer.Create(O);
+  Started.Clear;
+  Serving := TServeThread.Create;
+  Serving.Start;
+  Started.Wait;
 end;
 
 { ---- the tree of files ---- }
@@ -640,12 +724,7 @@ var
 begin
   Kind := KitArg(A, 0, '');
   Options := KitArg(A, 1, '');
-  OptP11 := False;
-  OptD10 := False;
-  OptFmt := False;
-  OptReject := False;
-  OptNoFork := False;
-  OptTimeout := 0;
+  ClearOptions;
   for O in SplitOn(Options, ',') do
     if O = 'p11' then
       OptP11 := True
@@ -769,6 +848,17 @@ begin
     Server.HandleRequest
   else if Verb = 'recv' then
     Result := DoRecv
+  else if Verb = 'options' then
+    Result := DoOptions(ServerKit.KitArg(A, 0, ''))
+  else if Verb = 'main' then
+    DoMain(ServerKit.KitArg(A, 0, ''))
+  else if Verb = 'interrupt' then
+  begin
+    TMainServer(Server).Interrupted := True;
+    Serving.Join;
+    FreeAndNil(Serving);
+    FreeAndNil(Server);
+  end
   else if Verb = 'stop' then
   begin
     Server.Shutdown;
@@ -879,12 +969,14 @@ begin
     come from a system where it has none, which is what guess_type gives. }
   Mimetypes.MimetypesAddType('application/octet-stream', '.z');
 {$ENDIF}
+  Started := TThrEvent.Create;
   KitRun(STEPS, @Step, nil);
 {$IFDEF WINDOWS}
   TestWindowsCgi;
 {$ENDIF}
   if Tree <> '' then
     RemoveTree(Tree);
+  Started.Free;
   DoneCriticalSection(LogLock);
   WriteLn('passed: ', PassCount, ' failed: ', FailCount);
   if FailCount > 0 then

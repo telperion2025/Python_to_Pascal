@@ -8,7 +8,7 @@ program test_StringX;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, PyTypes, Json, PyErrors, StringX;
+  SysUtils, md5, PyTypes, Json, PyErrors, StringX;
 
 var
   PassCount, FailCount: Integer;
@@ -34,6 +34,48 @@ procedure CheckInt(const Expected, Actual: Integer; const What: string);
 begin
   Check(Expected = Actual,
     What + Format(' (expected %d, got %d)', [Expected, Actual]));
+end;
+
+function Utf8Of(Cp: Integer): string;
+begin
+  if Cp < $80 then
+    Result := Chr(Cp)
+  else if Cp < $800 then
+    Result := Chr($C0 or (Cp shr 6)) + Chr($80 or (Cp and $3F))
+  else if Cp < $10000 then
+    Result := Chr($E0 or (Cp shr 12)) + Chr($80 or ((Cp shr 6) and $3F)) +
+      Chr($80 or (Cp and $3F))
+  else
+    Result := Chr($F0 or (Cp shr 18)) + Chr($80 or ((Cp shr 12) and $3F)) +
+      Chr($80 or ((Cp shr 6) and $3F)) + Chr($80 or (Cp and $3F));
+end;
+
+{ isidentifier() of Prefix with each code point, against the digests that
+  src/identifier_tables.py prints }
+procedure TestIdentifiers;
+
+  function DigestAfter(const Prefix: string): string;
+  var
+    Answers: string;
+    Cp: Integer;
+  begin
+    Answers := StringOfChar(#0, $110000);
+    for Cp := 0 to $10FFFF do
+      if StringX.PythonIsIdentifier(Prefix + Utf8Of(Cp)) then
+        Answers[Cp + 1] := #1;
+    Result := MD5Print(MD5String(Answers));
+  end;
+
+begin
+  CheckStr('5e00041024bf18a42738314c6d2ad673', DigestAfter(''),
+    'the characters that begin an identifier');
+  CheckStr('f20d8aab608f0e8b43732af9c219679f', DigestAfter('a'),
+    'the characters that follow in an identifier');
+  Check(not StringX.PythonIsIdentifier('') and
+    not StringX.PythonIsIdentifier('1a') and
+    not StringX.PythonIsIdentifier('a b') and
+    not StringX.PythonIsIdentifier('a'#$C3) and
+    StringX.PythonIsIdentifier('a1_'#$C3#$A9), 'isidentifier');
 end;
 
 function SA(const S: array of string): TStringArray;
@@ -520,6 +562,8 @@ begin
     'int of no number');
   CheckStr('OverflowError OverflowError', IntText('9223372036854775808') +
     ' ' + IntText('-9223372036854775809'), 'int out of range');
+
+  TestIdentifiers;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

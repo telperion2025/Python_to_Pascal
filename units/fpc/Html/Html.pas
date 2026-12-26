@@ -16,10 +16,8 @@ unit Html;
   the HTML5 invalid-charref remapping and invalid-codepoint
   dropping rules.
 
-  Documented adaptation: strings are UTF-8 byte strings and the
-  32-char candidate limit counts bytes rather than codepoints
-  (valid references are ASCII, so this only affects exotic
-  over-long non-ASCII candidates). }
+  Text is UTF-8. A decimal reference of more than 4300 digits
+  raises EPyValueError, as int() raises ValueError in Python. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -27,7 +25,7 @@ unit Html;
 interface
 
 uses
-  SysUtils, PyTypes, HtmlTables;
+  SysUtils, PyTypes, PyErrors, HtmlTables;
 
 function HtmlEscape(const S: string; Quote: Boolean = True): string;
 function HtmlUnescape(const S: string): string;
@@ -249,7 +247,7 @@ end;
 
 function HtmlUnescape(const S: string): string;
 var
-  I, J, Num, CandStart, CandEnd, X: Integer;
+  I, J, Num, CandStart, CandEnd, Chars, X: Integer;
   C, Value: string;
   Found: Boolean;
 begin
@@ -303,6 +301,12 @@ begin
             Num := Num * 10 + (Byte(Ord(S[J])) - Ord('0'));
           Inc(J);
         end;
+        if J - I - 2 > 4300 then
+          { DOWNPORT: raise -> error code }
+          raise EPyValueError.CreateFmt('Exceeds the limit (4300 digits) ' +
+            'for integer string conversion: value has %d digits; use ' +
+            'sys.set_int_max_str_digits() to increase the limit',
+            [J - I - 2]);
         if (J <= Length(S)) and (S[J] = ';') then
           Inc(J);
         Result := Result + NumericReplacement(Num);
@@ -317,9 +321,19 @@ begin
     { named candidate: 1..32 name chars plus optional ';' }
     CandStart := I + 1;
     CandEnd := CandStart;
-    while (CandEnd <= Length(S)) and (CandEnd < CandStart + 32) and
+    Chars := 0;
+    while (CandEnd <= Length(S)) and
       IsNameCharByte(Byte(Ord(S[CandEnd]))) do
+    begin
+      { a character begins here, unless this is a later byte of one }
+      if Byte(Ord(S[CandEnd])) and $C0 <> $80 then
+      begin
+        if Chars = 32 then
+          Break;
+        Inc(Chars);
+      end;
       Inc(CandEnd);
+    end;
     { nothing that could be a name }
     if CandEnd = CandStart then
     begin

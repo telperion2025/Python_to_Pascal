@@ -15,8 +15,12 @@ unit PlistLib;
   and CPython's second-precision truncation on XML output.
 
   Documented deviations from CPython:
-  - Integers are Int64 (CPython: arbitrary precision);
-    out-of-range XML/binary integers raise EPlistError.
+  - An integer beyond Int64 has its digits in BigInt, and
+    IntValue is the nearest Int64 then; BigInt is '' for
+    all others. As in CPython any integer can be read, and
+    -2**63 to 2**64 - 1 can be written. Its OverflowError
+    is EPyOverflowError, the ValueError of int() is
+    EPlistError.
   - XML is parsed by an own event scanner, not expat:
     encodings are UTF-8 (UTF-16 BOM inputs are transcoded),
     unknown elements inside containers raise instead of
@@ -50,6 +54,7 @@ type
     Kind: TPlistKind;
     StringValue: string;
     IntValue: Int64;
+    BigInt: string;
     FloatValue: Double;
     BoolValue: Boolean;
     DataValue: TByteArray;
@@ -64,6 +69,10 @@ function PlistDict: TPlistValue;
 function PlistArray: TPlistValue;
 function PlistString(const S: string): TPlistValue;
 function PlistInt(V: Int64): TPlistValue;
+{ an integer of any size, from its decimal digits }
+function PlistBigInt(const Digits: string): TPlistValue;
+{ str() of an integer }
+function PlistIntText(const V: TPlistValue): string;
 function PlistFloat(V: Double): TPlistValue;
 function PlistBool(V: Boolean): TPlistValue;
 function PlistData(const Data: TByteArray): TPlistValue;
@@ -94,7 +103,7 @@ function PlistDumpToText(const V: TPlistValue;
 implementation
 
 uses
-  Math, MathX, Json;
+  Math, MathX, Json, BigNum, PyErrors;
 
 const
   PlistHeader =
@@ -580,6 +589,7 @@ begin
   Result.Kind := pkNull;
   Result.StringValue := '';
   Result.IntValue := 0;
+  Result.BigInt := '';
   Result.FloatValue := 0.0;
   Result.BoolValue := False;
   Result.DataValue := nil;
@@ -614,6 +624,32 @@ begin
   Result := BlankValue;
   Result.Kind := pkInt;
   Result.IntValue := V;
+end;
+
+{ B as an integer value }
+function IntOfBig(const B: TBigNum): TPlistValue;
+var
+  V: Int64;
+begin
+  if BigNum.BigTryToInt64(B, V) then
+    Exit(PlistInt(V));
+  if BigNum.BigSign(B) < 0 then
+    Result := PlistInt(Low(Int64))
+  else
+    Result := PlistInt(High(Int64));
+  Result.BigInt := BigNum.BigToString(B);
+end;
+
+function PlistBigInt(const Digits: string): TPlistValue;
+begin
+  Result := IntOfBig(BigNum.BigFromString(Digits));
+end;
+
+function PlistIntText(const V: TPlistValue): string;
+begin
+  Result := V.BigInt;
+  if Result = '' then
+    Result := IntToStr(V.IntValue);
 end;
 
 function PlistFloat(V: Double): TPlistValue;
@@ -722,7 +758,8 @@ begin
     Exit(False);
   case A.Kind of
     pkString: Result := A.StringValue = B.StringValue;
-    pkInt: Result := A.IntValue = B.IntValue;
+    pkInt:
+      Result := (A.IntValue = B.IntValue) and (A.BigInt = B.BigInt);
     pkFloat:
     begin
       { here one NaN is equal to another, so a round trip can be tested }
@@ -871,109 +908,68 @@ begin
   Result := Copy(S, A, B - A + 1);
 end;
 
-function ParsePlistIntText(const Raw: string): Int64;
+{ int(Raw), or int(Raw, 16) if it begins with 0x }
+function ParsePlistIntText(const Raw: string): TPlistValue;
+const
+  MaxDigits = 4300;
 var
-  T, Digits: string;
-  Negative, HexMode: Boolean;
-  I, D: Integer;
-  Acc: UInt64;
-  Overflow: Boolean;
+  T: string;
+  Base, I, Count: Integer;
+  Valid: Boolean;
 begin
-  { only at the very start, as in Python }
-  HexMode := (Copy(Raw, 1, 2) = '0x') or (Copy(Raw, 1, 2) = '0X');
   T := TrimPyWs(Raw);
-  Negative := False;
-  Digits := T;
-  if (Length(Digits) > 0) and ((Digits[1] = '+') or
-    (Digits[1] = '-')) then
+  Base := 10;
+  { only at the very start, as in Python }
+  if (Copy(Raw, 1, 2) = '0x') or (Copy(Raw, 1, 2) = '0X') then
   begin
-    Negative := Digits[1] = '-';
-    Delete(Digits, 1, 1);
+    Base := 16;
+    Delete(T, 1, 2);
+    { an underscore may follow the prefix }
+    if Copy(T, 1, 1) = '_' then
+      Delete(T, 1, 1);
   end;
-  if HexMode then
+  I := 1;
+  if (Base = 10) and (T <> '') and (T[1] in ['+', '-']) then
+    I := 2;
+  { digits with single underscores between them }
+  Count := 0;
+  Valid := (I <= Length(T)) and (T[Length(T)] <> '_');
+  while Valid and (I <= Length(T)) do
   begin
-    { without the 0x }
-    Digits := Copy(T, 3, Length(T) - 2);
-    Negative := False;
-  end;
-  Acc := 0;
-  Overflow := False;
-  if Digits = '' then
-    Overflow := True;
-  for I := 1 to Length(Digits) do
-  begin
-    if Digits[I] = '_' then
-      { as in numbers of Python }
-      Continue;
-    if HexMode then
-    begin
-      if Digits[I] in ['0'..'9'] then
-        D := Ord(Digits[I]) - Ord('0')
-      else if Digits[I] in ['a'..'f'] then
-        D := Ord(Digits[I]) - Ord('a') + 10
-      else if Digits[I] in ['A'..'F'] then
-        D := Ord(Digits[I]) - Ord('A') + 10
-      else
-      begin
-        Overflow := True;
-        Break;
-      end;
-      { look before the next digit is added }
-      if Acc > (High(UInt64) - UInt64(D)) div 16 then
-        Overflow := True
-      else
-        Acc := Acc * 16 + UInt64(D);
-    end
+    if T[I] = '_' then
+      Valid := (Count > 0) and (T[I - 1] <> '_')
     else
     begin
-      if not (Digits[I] in ['0'..'9']) then
-      begin
-        Overflow := True;
-        Break;
-      end;
-      D := Ord(Digits[I]) - Ord('0');
-      if Acc > (High(UInt64) - UInt64(D)) div 10 then
-        Overflow := True
-      else
-        Acc := Acc * 10 + UInt64(D);
+      Valid := (T[I] in ['0'..'9']) or
+        ((Base = 16) and (T[I] in ['a'..'f', 'A'..'F']));
+      Inc(Count);
     end;
+    Inc(I);
   end;
-  if Overflow then
-  begin
-    if HexMode then
-      raise EPlistError.Create(Format(
-        'invalid literal for int() with base 16: %s',
-        [PyReprStr(Raw)]))
-    else if (Copy(Raw, 1, 2) = '0x') or (Copy(Raw, 1, 2) = '0X') then
-      raise EPlistError.Create(Format(
-        'invalid literal for int() with base 16: %s',
-        [PyReprStr(Raw)]))
-    else
-    begin
-      { distinguish malformed from out-of-Int64-range }
-      raise EPlistError.Create(Format(
-        'invalid literal for int() with base 10: %s',
-        [PyReprStr(Raw)]));
-    end;
-  end;
-  if Negative then
-  begin
-    if Acc > UInt64(9223372036854775808) then
-      raise EPlistError.Create(
-        'integer out of Int64 range (documented subset)');
-    { it has no positive partner }
-    if Acc = UInt64(9223372036854775808) then
-      Result := Low(Int64)
-    else
-      Result := -Int64(Acc);
-  end
-  else
-  begin
-    if Acc > UInt64(9223372036854775807) then
-      raise EPlistError.Create(
-        'integer out of Int64 range (documented subset)');
-    Result := Int64(Acc);
-  end;
+  if not Valid then
+    { DOWNPORT: raise -> error code }
+    raise EPlistError.Create(Format(
+      'invalid literal for int() with base %d: %s',
+      [Base, PyReprStr(Raw)]));
+  { Python's limit against texts that take too long to convert }
+  if (Base = 10) and (Count > MaxDigits) then
+    { DOWNPORT: raise -> error code }
+    raise EPlistError.CreateFmt('Exceeds the limit (%d digits) for ' +
+      'integer string conversion: value has %d digits; use ' +
+      'sys.set_int_max_str_digits() to increase the limit',
+      [MaxDigits, Count]);
+  Result := IntOfBig(BigNum.BigFromStringBase(T, Base));
+end;
+
+{ the plist formats have room for -2**63 to 2**64 - 1 }
+procedure CheckIntRange(const V: TPlistValue);
+begin
+  { without a sign, 20 digits compare like numbers }
+  if (V.BigInt <> '') and ((V.BigInt[1] = '-') or
+    (Length(V.BigInt) > 20) or ((Length(V.BigInt) = 20) and
+    (V.BigInt > '18446744073709551615'))) then
+    { DOWNPORT: raise -> error code }
+    raise EPyOverflowError.Create(V.BigInt);
 end;
 
 function LowerAscii(const S: string): string;
@@ -1564,7 +1560,7 @@ begin
         Raw := ''
       else
         Raw := CollectText(Scan, 'integer', First.Line);
-      Result := PlistInt(ParsePlistIntText(Raw));
+      Result := ParsePlistIntText(Raw);
     end
     else if First.Name = 'real' then
     begin
@@ -1735,8 +1731,11 @@ begin
       else
         XmlLine(OutText, Level, '<false/>');
     pkInt:
+    begin
+      CheckIntRange(V);
       XmlLine(OutText, Level,
-        '<integer>' + IntToStr(V.IntValue) + '</integer>');
+        '<integer>' + PlistIntText(V) + '</integer>');
+    end;
     pkFloat:
       XmlLine(OutText, Level,
         '<real>' + Json.PythonFloatRepr(V.FloatValue) + '</real>');
@@ -1858,7 +1857,7 @@ begin
       Result := 'S' + IntToStr(Length(V.StringValue)) + ':' +
         V.StringValue;
     pkInt:
-      Result := 'I' + IntToStr(V.IntValue);
+      Result := 'I' + PlistIntText(V);
     pkFloat:
     begin
       if MathX.IsNaN(V.FloatValue) then
@@ -2052,8 +2051,16 @@ begin
         else
           AppendByte(Result, $08);
       pkInt:
+        { 2**63 and more have 16 bytes }
+        if Entry.Val.BigInt <> '' then
+        begin
+          CheckIntRange(Entry.Val);
+          AppendByte(Result, $14);
+          AppendUIntBE(Result, 0, 8);
+          AppendUIntBE(Result, StrToQWord(Entry.Val.BigInt), 8);
+        end
         { negative numbers always have 8 bytes }
-        if Entry.Val.IntValue < 0 then
+        else if Entry.Val.IntValue < 0 then
         begin
           AppendByte(Result, $13);
           AppendUIntBE(Result,
@@ -2271,6 +2278,7 @@ function BinReadObject(Ref: Integer): TPlistValue;
 var
   Offset, Pos, Token, TokenH, TokenL, NBytes, I: Integer;
   Size, UV: UInt64;
+  B: TBigNum;
   Raw: TByteArray;
   KeyRefs, ValRefs: array of Integer;
   KeyVal, ItemVal: TPlistValue;
@@ -2309,57 +2317,17 @@ begin
     { a whole number }
     if TokenH = $10 then
     begin
-      NBytes := 1 shl TokenL;
-      if NBytes > 8 then
-      begin
-        Raw := BinReadBytes(Pos, NBytes);
-        { a negative number }
-        if Raw[0] and $80 <> 0 then
-        begin
-          if NBytes > 8 then
-          begin
-            { check sign-extended magnitude fits Int64 }
-            I := 0;
-            while (I < NBytes - 8) and (Raw[I] = $FF) do
-              Inc(I);
-            if I < NBytes - 8 then
-              raise EPlistError.Create(
-                'integer out of Int64 range (documented subset)');
-          end;
-          UV := BinReadUIntBE(Pos + NBytes - 8, 8);
-          SignedVal := Int64(UV);
-          Result := PlistInt(SignedVal);
-        end
-        else
-        { only zeros in front, else it is too large }
-        begin
-          I := 0;
-          while (I < NBytes - 8) and (Raw[I] = 0) do
-            Inc(I);
-          if I < NBytes - 8 then
-            raise EPlistError.Create(
-              'integer out of Int64 range (documented subset)');
-          UV := BinReadUIntBE(Pos + NBytes - 8, 8);
-          if UV > UInt64(9223372036854775807) then
-            raise EPlistError.Create(
-              'integer out of Int64 range (documented subset)');
-          Result := PlistInt(Int64(UV));
-        end;
-      end
-      { 8 bytes have a sign, shorter ones do not }
-      else if TokenL >= 3 then
-      begin
-        UV := BinReadUIntBE(Pos, NBytes);
-        Result := PlistInt(Int64(UV));
-      end
-      else
-      begin
-        UV := BinReadUIntBE(Pos, NBytes);
-        if UV > UInt64(9223372036854775807) then
-          raise EPlistError.Create(
-            'integer out of Int64 range (documented subset)');
-        Result := PlistInt(Int64(UV));
-      end;
+      { a file that ends too early gives fewer bytes }
+      NBytes := Min(1 shl TokenL, Length(BinData) - Pos);
+      B := BigNum.BigZero;
+      for I := 0 to NBytes - 1 do
+        B := BigNum.BigAdd(BigNum.BigShl(B, 8),
+          BigNum.BigFromInt64(BinData[Pos + I]));
+      { 8 bytes and more have a sign, shorter ones do not }
+      if (TokenL >= 3) and (NBytes > 0) and (BinData[Pos] >= $80) then
+        B := BigNum.BigSub(B, BigNum.BigShl(BigNum.BigFromInt64(1),
+          8 * NBytes));
+      Result := IntOfBig(B);
     end
     { a small floating point number }
     else if Token = $22 then

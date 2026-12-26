@@ -8,10 +8,11 @@ program test_Html;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Html;
+  SysUtils, PyErrors, Html;
 
 var
-  PassCount, FailCount: Integer;
+  PassCount, FailCount, I: Integer;
+  Text: string;
 
 procedure Check(Cond: Boolean; const What: string);
 begin
@@ -94,6 +95,25 @@ begin
   CheckStr('tab' + Chr(9) + '&after', HtmlUnescape('tab' + Chr(9) + '&after'), 'unescape case 48 golden');
   CheckStr('multi' + Chr(10) + 'line & text', HtmlUnescape('multi' + Chr(10) + 'line &amp; text'), 'unescape case 49 golden');
   CheckStr('a<b> & "q" ''x''', HtmlUnescape(HtmlEscape('a<b> & "q" ''x''')), 'round trip golden');
+
+  { a name has at most 32 characters, whatever their bytes }
+  Text := '';
+  for I := 1 to 31 do
+    Text := Text + #$C3#$A9;
+  CheckStr('&' + Text + ';&', Html.HtmlUnescape('&' + Text + ';&amp;'),
+    'long name golden');
+  CheckStr(#$C2#$AC + Copy(Text, 1, 56) + ';', Html.HtmlUnescape('&not' +
+    Copy(Text, 1, 56) + ';'), 'prefix of a long name golden');
+  Text := '';
+  try
+    Html.HtmlUnescape('&#' + StringOfChar('0', 4301) + ';');
+  except
+    on E: EPyValueError do
+      Text := E.Message;
+  end;
+  CheckStr('Exceeds the limit (4300 digits) for integer string conversion: ' +
+    'value has 4301 digits; use sys.set_int_max_str_digits() to increase ' +
+    'the limit', Text, 'too many digits golden');
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

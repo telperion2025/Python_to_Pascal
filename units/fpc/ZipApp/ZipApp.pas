@@ -25,9 +25,6 @@ unit ZipApp;
   - Targets are file paths (CreateArchive) or a target
     stream (CreateArchiveToStream, documented addition);
     chmod +x applies only to path targets.
-  - Entry-point identifier validation uses ASCII
-    identifiers (CPython uses str.isidentifier, which
-    is Unicode-aware).
   - Errors raise EZipAppError (ValueError subclass in
     CPython) with CPython message text; missing sources
     for get_interpreter raise EZipAppOSError with
@@ -67,7 +64,7 @@ function GetInterpreterEx(const Archive: string;
 implementation
 
 uses
-  ZipFileX{$IFDEF UNIX}, BaseUnix{$ENDIF};
+  StringX, ZipFileX{$IFDEF UNIX}, BaseUnix{$ENDIF};
 
 function StatFileMode(const Path: string): Cardinal; forward;
 function StringToBytes(const S: string): TByteArray; forward;
@@ -145,34 +142,6 @@ begin
   end;
 end;
 
-{ [^\d\W]\w*: a letter or underscore, then also digits; any byte of a }
-function IsIdentPart(const S: string): Boolean;
-{ character beyond ASCII is taken as a letter }
-var
-  I: Integer;
-  C: Char;
-begin
-  Result := False;
-  if S = '' then
-    Exit;
-  if not ((S[1] = '_') or
-    ((S[1] >= 'A') and (S[1] <= 'Z')) or
-    ((S[1] >= 'a') and (S[1] <= 'z')) or
-    (Byte(S[1]) >= $80)) then
-    Exit;
-  for I := 2 to Length(S) do
-  begin
-    C := S[I];
-    if not ((C = '_') or
-      ((C >= 'A') and (C <= 'Z')) or
-      ((C >= 'a') and (C <= 'z')) or
-      ((C >= '0') and (C <= '9')) or
-      (Byte(C) >= $80)) then
-      Exit;
-  end;
-  Result := True;
-end;
-
 { names with dots between them, none of them empty }
 function DottedIdentsOk(const S: string): Boolean;
 var
@@ -187,7 +156,7 @@ begin
   begin
     if (I > Length(S)) or (S[I] = '.') then
     begin
-      if not IsIdentPart(Copy(S, Start, I - Start)) then
+      if not StringX.PythonIsIdentifier(Copy(S, Start, I - Start)) then
         Exit;
       Start := I + 1;
     end;

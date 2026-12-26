@@ -5,7 +5,8 @@ program test_Mailbox;
   1. Golden sessions: 700 scripted sessions recorded from CPython
      3.12.13 by src/mailbox_goldens.py (mailbox_goldens.inc). Each op's
      result is compared; a case stops at its first mismatch because
-     later ops depend on the earlier state.
+     later ops depend on the earlier state. 200 more sessions
+     (mailbox_parts_goldens.inc) have messages with parts.
   2. Scenario checks carried over from the first version of this test,
      with expected values re-probed against CPython 3.12.13.
   3. Host checks that the scripts cannot express: Maildir with the
@@ -17,9 +18,14 @@ program test_Mailbox;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, PyTypes, TestKit, Mailbox;
+  Email, SysUtils, Classes, PyTypes, Codecs, TestKit, Mailbox;
 
 {$I mailbox_goldens.inc}
+{$I mailbox_parts_goldens.inc}
+
+var
+  { the sessions of mailbox_parts_goldens.inc are running }
+  WithParts: Boolean = False;
 
 function TSplit(const S: string; Sep: Char): TStringArray;
 var
@@ -388,6 +394,74 @@ begin
   Result := JoinStrs(A, ',');
 end;
 
+{ a str that may hold surrogate escapes, as one char per byte }
+function ToBytes(const S: string): string;
+begin
+  Result := BytesToStrT(Codecs.CodecEncodeText(S, 'utf-8',
+    'surrogateescape'));
+end;
+
+{ the payload; a list as the headers and the payload of each part }
+function PartsTree(M: Email.TMessage): string;
+var
+  Items, List: TStringArray;
+  F: Email.TField;
+  I: Integer;
+begin
+  if not M.IsMultipart then
+  begin
+    if M.PayloadKind = pkNone then
+      Exit('~');
+    Exit(ToBytes(M.RawPayload.S));
+  end;
+  List := nil;
+  for I := 0 to M.PartCount - 1 do
+  begin
+    Items := nil;
+    for F in M.GetPayloadItem(I).RawItems do
+      AppendS(Items, ToBytes(F.Name) + #4 + ToBytes(F.Value.S));
+    AppendS(List, JoinStrs(Items, #3) + #6 +
+      PartsTree(M.GetPayloadItem(I)));
+  end;
+  Result := '[' + JoinStrs(List, #5) + ']';
+end;
+
+{ PartsTree of a message of a mailbox }
+function PayloadTree(M: TMailboxMessage): string;
+var
+  E: Email.TMessage;
+begin
+  E := M.ToEmail;
+  try
+    Result := PartsTree(E);
+  finally
+    E.Free;
+  end;
+end;
+
+{ what walk() and get_payload(decode=True) give }
+function DecodedParts(M: TMailboxMessage): string;
+var
+  E, P: Email.TMessage;
+  List: TStringArray;
+  Text: string;
+begin
+  List := nil;
+  E := M.ToEmail;
+  try
+    for P in E.Walk do
+    begin
+      Text := '~';
+      if not P.IsMultipart then
+        Text := P.GetPayloadDecoded.S;
+      AppendS(List, P.GetContentType + '=' + Text);
+    end;
+  finally
+    E.Free;
+  end;
+  Result := JoinStrs(List, #3);
+end;
+
 function Show(M: TMailboxMessage): string;
 var
   Parts, H: TStringArray;
@@ -406,7 +480,9 @@ begin
   for I := 0 to M.HeaderCount - 1 do
     AppendS(H, M.HeaderName(I) + #4 + M.HeaderValue(I));
   AppendS(Parts, 'h=' + JoinStrs(H, #3));
-  if M.HasPayload then
+  if M.IsMultipart then
+    AppendS(Parts, 'p=' + PayloadTree(M))
+  else if M.HasPayload then
     AppendS(Parts, 'p=' + M.GetPayload)
   else
     AppendS(Parts, 'p=~');
@@ -445,6 +521,15 @@ begin
   Result := JoinStrs(Parts, '|');
 end;
 
+{ a message of the sessions that run now }
+function Corpus(I: Integer): string;
+begin
+  if WithParts then
+    Result := MbPartsCorpus[I]
+  else
+    Result := MbCorpus[I];
+end;
+
 function SrcFor(const T: string; out Owned: TStream): TMbSource;
 var
   N: string;
@@ -453,11 +538,11 @@ begin
   N := Copy(T, 2, MaxInt);
   case T[1] of
     'm': Result := SrcMessage(FindMsg(N));
-    'c': Result := SrcBytesStr(MbCorpus[StrToInt(N)]);
-    't': Result := SrcText(MbCorpus[StrToInt(N)]);
+    'c': Result := Mailbox.SrcBytesStr(Corpus(StrToInt(N)));
+    't': Result := Mailbox.SrcText(Corpus(StrToInt(N)));
   else
     begin
-      Owned := TStringStream.Create(MbCorpus[StrToInt(N)]);
+      Owned := TStringStream.Create(Corpus(StrToInt(N)));
       Result := SrcStream(Owned);
     end;
   end;
@@ -661,7 +746,7 @@ begin
   else if C = 'vis' then
     TBabylMessage(M).SetVisible(FindMsg(A[0]))
   else if C = 'visb' then
-    TBabylMessage(M).SetVisibleBytes(MbCorpus[StrToInt(A[0])])
+    TBabylMessage(M).SetVisibleBytes(Corpus(StrToInt(A[0])))
   else if C = 'uvis' then
     TBabylMessage(M).UpdateVisible
   else if C = 'show' then
@@ -685,6 +770,14 @@ begin
       V.Free;
     end;
   end
+  else if C = 'str' then
+    Result := ToBytes(M.AsString(A[0] = '1'))
+  else if C = 'decp' then
+    Result := DecodedParts(M)
+  else if C = 'setp' then
+    M.GetPayloadItem(StrToInt(A[0])).SetPayload(Email.OS(A[1]))
+  else if C = 'att' then
+    M.Attach(Email.MessageFromBytes(Corpus(StrToInt(A[0]))))
   else
     raise Exception.Create('unknown msg op ' + C);
 end;
@@ -729,7 +822,7 @@ begin
   if C = 'new' then
     SetMsg(A[0], ClassFor(A[1]).Create)
   else if C = 'parse' then
-    SetMsg(A[0], ClassFor(A[1]).CreateFromString(MbCorpus[StrToInt(A[2])]))
+    SetMsg(A[0], ClassFor(A[1]).CreateFromString(Corpus(StrToInt(A[2]))))
   else if C = 'conv' then
     SetMsg(A[0], ClassFor(A[1]).CreateFromMessage(FindMsg(A[2])))
   else if (C = 'hadd') or (C = 'hdel') or (C = 'hrep') or (C = 'hget') or
@@ -739,7 +832,8 @@ begin
     (C = 'labels') or (C = 'alab') or (C = 'rlab') or (C = 'vis') or
     (C = 'visb') or (C = 'uvis') or (C = 'show') or (C = 'flat') or
     (C = 'gfl') or (C = 'gseqm') or (C = 'glabm') or (C = 'gvis') or
-    (C = 'has') then
+    (C = 'has') or (C = 'str') or (C = 'decp') or (C = 'setp') or
+    (C = 'att') then
     Result := MsgOp(C, FindMsg(A[0]), Copy(A, 1, MaxInt))
   else if C = 'open' then
   begin
@@ -1159,7 +1253,8 @@ begin
   WriteLn('  got: ', Esc(Copy(G, I, 160)));
 end;
 
-procedure TestGoldens;
+{ runs the sessions of one of the two files }
+procedure RunGoldens(Count: Integer; AllOps, AllExpected: PString);
 var
   Base: string;
   C, J, Ran: Integer;
@@ -1174,7 +1269,7 @@ begin
   RemoveTree(Base);
   ForceDirectories(Base);
   Ran := 0;
-  for C := 0 to MbGoldenCount - 1 do
+  for C := 0 to Count - 1 do
   begin
     if (GetEnvironmentVariable('MBCASE') <> '') and
       (IntToStr(C) <> GetEnvironmentVariable('MBCASE')) then
@@ -1182,8 +1277,8 @@ begin
     Inc(Ran);
     D := IncludeTrailingPathDelimiter(Base) + 'c' + IntToStr(C);
     ForceDirectories(D);
-    Ops := TSplit(MbGoldenOps[C], #2);
-    Exp := TSplit(MbGoldenExpected[C], #2);
+    Ops := TSplit(AllOps[C], #2);
+    Exp := TSplit(AllExpected[C], #2);
     for J := 0 to High(Ops) do
     begin
       Got := Run(TSplit(Ops[J], #1));
@@ -1208,6 +1303,15 @@ begin
   MaildirColon := ':';
   LineSep := {$IFDEF WINDOWS}#13#10{$ELSE}#10{$ENDIF};
   WriteLn('golden cases run: ', Ran);
+end;
+
+procedure TestGoldens;
+begin
+  RunGoldens(MbGoldenCount, @MbGoldenOps[0], @MbGoldenExpected[0]);
+  WithParts := True;
+  RunGoldens(MbPartsGoldenCount, @MbPartsGoldenOps[0],
+    @MbPartsGoldenExpected[0]);
+  WithParts := False;
 end;
 
 

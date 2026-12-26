@@ -1690,6 +1690,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   ZipFileX gives Python's warnings and writes to outputs that cannot seek.
   What pprint and contextlib still lack (values that contain themselves,
   generators and async managers) has no counterpart in their Pascal models.
+- **mailbox, http.server and small gaps** (2026-12-26), against CPython
+  3.12.13. Mailbox reads and writes messages with parts through the Email
+  unit. HttpServer has the command line. PlistLib has integers of any size.
+  str.isidentifier follows Unicode in StringX, and so in CollectionsX,
+  PyObjects and ZipApp. TarFileX warns about a missing filter, and Html
+  counts characters. The command line of zipapp is still to do.
 
 ## Roadmap priorities (2026-12-11 review)
 

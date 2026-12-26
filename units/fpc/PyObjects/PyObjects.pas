@@ -83,8 +83,7 @@ unit PyObjects;
   objects have no docstrings (functools.partial's and abc.ABC's are
   given). Reprs of objects that CPython prints with an address print
   0x?. getattr follows the descriptor protocol of the model's kinds;
-  properties are not called. str.isidentifier accepts any non-ASCII
-  letter (no Unicode tables). All objects live until PyObjectsReset. }
+  properties are not called. All objects live until PyObjectsReset. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -1896,24 +1895,8 @@ end;
 
 { true for a name Python would accept, keywords included }
 function PyIsIdentifier(const S: string): Boolean;
-var
-  I: Integer;
-  C: Char;
 begin
-  if S = '' then
-    Exit(False);
-  for I := 1 to Length(S) do
-  begin
-    C := S[I];
-    { letters beyond ASCII are all accepted, see the header }
-    if (C in ['a'..'z', 'A'..'Z', '_']) or (Ord(C) >= 128) then
-      Continue;
-    { a digit, but not in front }
-    if (C in ['0'..'9']) and (I > 1) then
-      Continue;
-    Exit(False);
-  end;
-  Result := True;
+  Result := StringX.PythonIsIdentifier(S);
 end;
 
 { ---- the evaluator of the model (module loading, eval of annotations) ---- }

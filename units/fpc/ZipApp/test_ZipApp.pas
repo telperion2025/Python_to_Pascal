@@ -285,6 +285,17 @@ begin
     CloseFile(F);
   end;
   CheckStr('keep', Line, 'target is kept');
+  { the names of an entry point may have letters of every script }
+  Check(ZipApp.CreateArchive(Dir, Target, '', 'prüfung.模块:ü'),
+    'letters of Unicode');
+  Caught := False;
+  try
+    ZipApp.CreateArchive(Dir, Target, '', '²:x');
+  except
+    on E: EZipAppError do
+      Caught := E.Message = 'Invalid entry point: ²:x';
+  end;
+  Check(Caught, 'a digit is no name');
   DeleteFile(Target);
   RmDir(Dir);
 end;

@@ -27,8 +27,11 @@ scratch path:
   - Babyl writes its 'Labels:' line in set order, which CPython does
     not fix; the label list of that line is printed sorted, and
     Babyl.get_labels() and the list folders are printed sorted.
-Every message in the corpus is non-multipart: the Pascal message model
-keeps the body as opaque text (see the unit header).
+Every message in that corpus is non-multipart. mailbox_parts_goldens.inc
+has the same kind of scripts for a corpus of messages with parts, with
+get_string of 8-bit messages too. The ops 'str' (as_string), 'decp'
+(what walk() and get_payload(decode=True) give), 'setp' (set_payload of
+a part) and 'att' (attach) are only in there.
 """
 
 import io
@@ -39,13 +42,16 @@ import shutil
 import sys
 import email
 import email.generator
+import email.header
 import mailbox
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..',
                    'units', 'fpc', 'Mailbox', 'mailbox_goldens.inc')
+OUT_PARTS = OUT.replace('mailbox_goldens', 'mailbox_parts_goldens')
 SCRATCH = '/tmp/mbgold'
 SEED = 20261229
 N_CASES = 700
+N_PARTS_CASES = 200
 
 mailbox.Maildir.colon = '!'
 
@@ -97,6 +103,60 @@ CORPUS = [
     b"Subject: babyl\n\nno blank line in body\n",
     b"Subject: babyl2\n\npara one\n\npara two\n",
 ]
+
+def multi(head, boundary, parts, preamble=b'', epilogue=b'\n', end=True):
+    sep = b'--' + boundary
+    res = head + b'\n' + preamble
+    res += b''.join(sep + b'\n' + p + b'\n' for p in parts)
+    return res + (sep + b'--' if end else b'') + epilogue
+
+
+MIXED = b'MIME-Version: 1.0\nContent-Type: multipart/mixed; boundary="BB"\n'
+PLAIN = b'Content-Type: text/plain\n\n'
+PARTS_CORPUS = [
+    multi(b'Subject: two parts\n' + MIXED, b'BB',
+          [PLAIN + b'one\nFrom one', b'\nno headers\n']),
+    multi(MIXED + b'Subject: around\n', b'BB', [PLAIN + b'x', PLAIN],
+          b'before\nFrom before\n', b'\nafter\nFrom after\n'),
+    multi(b'From a@b Mon Jan  1 00:00:00 2001\nSubject: 8 bit\n' + MIXED,
+          b'BB', [b'Content-Type: text/plain; charset=utf-8\n'
+                  b'Content-Transfer-Encoding: 8bit\n\n'
+                  b'caf\xc3\xa9\nFrom caf\xc3\xa9',
+                  b'X-A: \xe9\nContent-Transfer-Encoding: base64\n\n'
+                  b'aGVsbG8=\n',
+                  b'Content-Transfer-Encoding: quoted-printable\n\n'
+                  b'a=3Db=\nc\n']),
+    # one inside the other
+    multi(MIXED, b'BB', [multi(
+        b'Content-Type: multipart/alternative; boundary=CC\n', b'CC',
+        [PLAIN + b'plain', b'Content-Type: text/html\n\n<p>']),
+        PLAIN + b'last\n']),
+    # no end, no start, no boundary, no parts
+    multi(b'Subject: open\n' + MIXED, b'BB', [PLAIN + b'x\n'], b'', b'',
+          False),
+    MIXED + b'\nno separator\nFrom here\n',
+    b'Content-Type: multipart/mixed\n\n--BB\n\nx\n--BB--\n',
+    MIXED + b'\n--BB--\n',
+    MIXED,
+    b'Content-Type: message/rfc822\nSubject: outer\n\nSubject: inner\n'
+    b'From: x@y\n\nFrom inner\ntext\n',
+    b'Content-Type: message/rfc822\n\n' + MIXED + b'\n--BB\n\np\n--BB--\n',
+    b'Content-Type: message/delivery-status\n\nReporting-MTA: dns; a\n\n'
+    b'Final-Recipient: rfc822; b\nStatus: 5.0.0\n\n',
+    multi(b'Content-Type: multipart/digest; boundary=DD\n', b'DD',
+          [b'\nSubject: d1\n\nbody 1\n', b'\nSubject: d2\n\nbody 2\n']),
+    multi(b'Content-Type: multipart/signed; boundary=SS\n', b'SS',
+          [b'Content-Type: text/plain\nSubject: ' + b'long ' * 30
+           + b'\n\nsigned\n', b'Content-Type: x/y\n\nsig\n']),
+    multi(MIXED, b'BB', [PLAIN + b'crlf\n']).replace(b'\n', b'\r\n'),
+    # a space behind the separator, and text that looks like one
+    MIXED + b'\n--BB  \n\none\n--BBx\n--BB\t\n\ntwo\n--BB--  \nend\n',
+    b'Content-Type: text/multipart\nSubject: no parts\n\n--BB\n',
+    b'Content-Type: multipart\nSubject: bad type\n\nbody\n',
+    # and some without parts
+    CORPUS[0], CORPUS[5], CORPUS[15], CORPUS[32],
+]
+TEXTS = ['new text\n', 'From x\ny', '', '--BB\nz\n']
 
 # Raw files used to seed mailboxes that CPython did not write.
 RAW = [
@@ -173,6 +233,16 @@ def flatten(m, mangle=False, unixfrom=False):
     return buf.getvalue()
 
 
+def tree(m):
+    """the payload; a list as the headers and the payload of each part"""
+    pl = m._payload
+    if not isinstance(pl, list):
+        return '~' if pl is None else s2s(pl)
+    return '[%s]' % '\x05'.join(
+        '\x03'.join(s2s(k) + '\x04' + s2s(v) for k, v in p._headers)
+        + '\x06' + tree(p) for p in pl)
+
+
 class Session:
     def __init__(self, d):
         self.d = d
@@ -218,10 +288,11 @@ class Session:
         out = [CLSNAME.get(type(m), '?')]
         uf = m.get_unixfrom()
         out.append('uf=' + ('~' if uf is None else s2s(uf)))
-        out.append('h=' + '\x03'.join(s2s(k) + '\x04' + s2s(v)
-                                       for k, v in m._headers))
-        pl = m._payload
-        out.append('p=' + ('~' if pl is None else s2s(pl)))
+        out.append('h=' + '\x03'.join(
+            s2s(k) + '\x04' + (v.encode(maxlinelen=0) if isinstance(
+                v, email.header.Header) else s2s(v))
+            for k, v in m._headers))
+        out.append('p=' + tree(m))
         if isinstance(m, mailbox.MaildirMessage):
             dt = m.get_date()
             out.append('sub=%s info=%s flags=%s date=%s' % (
@@ -324,7 +395,7 @@ class Session:
                  'info', 'flags', 'aflag', 'rflag', 'date', 'from',
                  'seqs', 'aseq', 'rseq', 'labels', 'alab', 'rlab', 'vis',
                  'visb', 'uvis', 'show', 'flat', 'gfl', 'gseqm', 'glabm',
-                 'gvis', 'has'):
+                 'gvis', 'has', 'str', 'decp', 'setp', 'att'):
             return self.msgop(c, self.msgs[a[0]], a[1:])
         if c == 'open':
             slot, fmt, rel, create = a
@@ -539,6 +610,17 @@ class Session:
                             else ('s:' + x) for x in m.get_labels())
         elif c == 'gvis':
             return self.show(m.get_visible())
+        elif c == 'str':
+            return s2s(m.as_string(a[0] == '1'))
+        elif c == 'decp':
+            return '\x03'.join(
+                '%s=%s' % (p.get_content_type(), '~' if p.is_multipart()
+                           else b2s(p.get_payload(decode=True) or b''))
+                for p in m.walk())
+        elif c == 'setp':
+            m.get_payload(int(a[0])).set_payload(a[1])
+        elif c == 'att':
+            m.attach(email.message_from_bytes(CORPUS[int(a[0])]))
         return 'ok'
 
 
@@ -832,6 +914,63 @@ def build_msg_case(rng):
     return b.ops
 
 
+def build_parts_case(rng, fmt):
+    """build_case or build_msg_case, with the ops for parts in between"""
+    ops = build_msg_case(rng) if fmt is None else build_case(rng, fmt)
+    res = []
+    known = []
+    for op in ops:
+        res.append(op)
+        if op[0] in ('new', 'parse', 'conv'):
+            known.append(op[1])
+        if not known or rng.random() < 0.6:
+            continue
+        v = rng.choice(known)
+        k = rng.random()
+        if k < 0.35:
+            res.append(['str', v, rng.choice('01')])
+        elif k < 0.6:
+            res.append(['decp', v])
+        elif k < 0.8:
+            res.append(['setp', v, rng.choice(['0', '1', '-1']),
+                        rng.choice(TEXTS)])
+        elif k < 0.9:
+            # a boundary, as the one that is made without is random
+            v = 'a' + v
+            res.append(['new', v, 'P'])
+            res.append(['hadd', v, 'Content-Type',
+                        'multipart/mixed; boundary="A B"'])
+            for _ in range(rng.randrange(1, 4)):
+                res.append(['att', v, str(rng.randrange(len(CORPUS)))])
+            res.append(['show', v])
+        else:
+            res.append(['att', v, str(rng.randrange(len(CORPUS)))])
+    return res
+
+
+def parts_main():
+    global CORPUS, ASCII_CORPUS
+    CORPUS = PARTS_CORPUS
+    ASCII_CORPUS = [i for i, b in enumerate(CORPUS) if b.isascii()]
+    rng = random.Random(SEED + 1)
+    os.makedirs(SCRATCH)
+    fmts = ['mbox', 'mmdf', 'babyl', 'mh', 'maildir', None]
+    cases = []
+    while len(cases) < N_PARTS_CASES:
+        ops = build_parts_case(rng, fmts[len(cases) % 6])
+        d = os.path.join(SCRATCH, 'p%d' % len(cases))
+        os.makedirs(d)
+        s = Session(d)
+        cases.append((ops, [s.run(op) for op in ops]))
+        for box in s.boxes.values():
+            try:
+                box.close()
+            except Exception:
+                pass
+    shutil.rmtree(SCRATCH, ignore_errors=True)
+    write(OUT_PARTS, 'MbParts', cases)
+
+
 def main():
     rng = random.Random(SEED)
     shutil.rmtree(SCRATCH, ignore_errors=True)
@@ -865,24 +1004,30 @@ def main():
                 pass
         cases.append((kept, res))
     shutil.rmtree(SCRATCH, ignore_errors=True)
-    with open(OUT, 'w', encoding='latin-1', newline='\n') as f:
+    write(OUT, 'Mb', cases)
+    parts_main()
+
+
+def write(name, pre, cases):
+    with open(name, 'w', encoding='latin-1', newline='\n') as f:
         f.write('{ Generated by src/mailbox_goldens.py from CPython %s '
                 'mailbox. Do not edit.\n'
                 '  Ops joined by #2, fields by #1; results likewise. }\n\n'
                 % sys.version.split()[0])
-        f.write('const\n  MbCorpusCount = %d;\n' % len(CORPUS))
-        f.write('  MbCorpus: array[0..%d] of string = (\n' %
-                (len(CORPUS) - 1))
+        f.write('const\n  %sCorpusCount = %d;\n' % (pre, len(CORPUS)))
+        f.write('  %sCorpus: array[0..%d] of string = (\n' %
+                (pre, len(CORPUS) - 1))
         f.write(',\n'.join('    ' + lit(b2s(c)) for c in CORPUS) + ');\n')
-        f.write('  MbRaw: array[0..%d] of string = (\n' % (len(RAW) - 1))
-        f.write(',\n'.join('    ' + lit(b2s(c)) for c in RAW) + ');\n')
-        f.write('  MbGoldenCount = %d;\n' % len(cases))
-        f.write('  MbGoldenOps: array[0..%d] of string = (\n' %
-                (len(cases) - 1))
+        if pre == 'Mb':
+            f.write('  MbRaw: array[0..%d] of string = (\n' % (len(RAW) - 1))
+            f.write(',\n'.join('    ' + lit(b2s(c)) for c in RAW) + ');\n')
+        f.write('  %sGoldenCount = %d;\n' % (pre, len(cases)))
+        f.write('  %sGoldenOps: array[0..%d] of string = (\n' %
+                (pre, len(cases) - 1))
         f.write(',\n'.join('    ' + lit('\x02'.join(
             '\x01'.join(op) for op in c[0])) for c in cases) + ');\n')
-        f.write('  MbGoldenExpected: array[0..%d] of string = (\n' %
-                (len(cases) - 1))
+        f.write('  %sGoldenExpected: array[0..%d] of string = (\n' %
+                (pre, len(cases) - 1))
         f.write(',\n'.join('    ' + lit('\x02'.join(c[1]))
                            for c in cases) + ');\n')
     nres = sum(len(c[1]) for c in cases)
