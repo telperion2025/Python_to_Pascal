@@ -403,6 +403,7 @@ implementation
 
 function FormatOptValue(const V: TTkValue; Script: Boolean): TTkValue;
 begin
+  { a text for a Tcl script, or a value for a call }
   if Script then
     Result := TkStringify(V)
   else if V.Kind = tvTuple then
@@ -450,11 +451,13 @@ var
   V: TTkValue;
 begin
   Result := nil;
+  { each option becomes -name and its value }
   for N := 0 to D.Count - 1 do
     if (Ignore = '') or (D.KeyAt(N) <> Ignore) then
     begin
       Append(Result, '-' + D.KeyAt(N));
       V := D.ValueAt(N);
+      { an option without a value is a question }
       if not V.IsNone then
         Append(Result, FormatOptValue(V, Script));
     end;
@@ -471,6 +474,7 @@ begin
   for N := 0 to High(Items) do
   begin
     State := '';
+    { all but the last are states }
     for M := 0 to High(Items[N].Items) - 1 do
     begin
       if M > 0 then
@@ -479,6 +483,7 @@ begin
     end;
     Append(Res, State);
     M := High(Items[N].Items);
+    { the last is the value for these states }
     if not Items[N].Items[M].IsNone then
       Append(Res, Items[N].Items[M]);
   end;
@@ -493,6 +498,7 @@ begin
   Result := nil;
   for N := 0 to D.Count - 1 do
   begin
+    { the option, then its states and values as one list }
     Append(Result, '-' + D.KeyAt(N));
     Append(Result, FormatOptValue(MapDictValues(D.ValueAt(N).Items),
       Script));
@@ -510,6 +516,7 @@ begin
   Opts := nil;
   if (EType = 'image') or (EType = 'vsapi') then
   begin
+    { the name of the picture, and for vsapi also the part }
     First := 1;
     Result := Args[0].AsStr;
     if EType = 'vsapi' then
@@ -520,16 +527,19 @@ begin
     Rest := nil;
     for N := First to High(Args) do
       Append(Rest, Args[N]);
+    { pictures or parts for single states }
     Result := Result + ' ' + TkJoin(MapDictValues(Rest));
     Opts := TtkFormatOptDict(Kw, Script);
   end
   else if EType = 'from' then
   begin
+    { the name of the theme, perhaps with the name of the element }
     Result := Args[0].AsStr;
     if Length(Args) > 1 then
       Append(Opts, FormatOptValue(Args[1], Script));
   end;
   if Script then
+    { the braces keep it one word in a script }
     Result := '{' + Result + '}';
 end;
 
@@ -540,6 +550,7 @@ var
   Opts: TTkValue;
   Fopts, Head, Inner: string;
 
+  { adds a line; a line end only between two lines }
   procedure Line(const S: string);
   begin
     if Result <> '' then
@@ -551,9 +562,11 @@ begin
   Result := '';
   for N := 0 to High(Layout.Items) do
   begin
+    { the second part may be None }
     Opts := Layout.Items[N].Items[1];
     if Opts.Kind <> tvDict then
       Opts := TkDict([]);
+    { the children are written below, not here }
     Fopts := JoinTexts(TtkFormatOptDict(Opts, True, 'children'));
     Head := StringOfChar(' ', Indent) + Layout.Items[N].Items[0].AsStr;
     if Fopts <> '' then
@@ -562,6 +575,7 @@ begin
     begin
       Line(Head + ' -children {');
       Indent := Indent + IndentSize;
+      { the elements inside, indented more }
       Inner := LayoutLines(Opts['children'], Indent, IndentSize);
       Line(Inner);
       Indent := Indent - IndentSize;
@@ -575,6 +589,7 @@ end;
 function TtkFormatLayoutList(const Layout: TTkValue;
   Indent, IndentSize: Integer): string;
 begin
+  { Indent is a copy here, so it can be changed }
   Result := LayoutLines(Layout, Indent, IndentSize);
 end;
 
@@ -585,6 +600,7 @@ var
   Opts, E, Kw: TTkValue;
   Args, ElemOpts: TTkValueArray;
 
+  { adds a line to the script }
   procedure Line(const T: string);
   begin
     if Result <> '' then
@@ -594,6 +610,7 @@ var
 
 begin
   Result := '';
+  { one style or element after the other }
   for N := 0 to Settings.Count - 1 do
   begin
     Name := Settings.KeyAt(N);
@@ -608,6 +625,7 @@ begin
     begin
       if Opts['layout'].AsBool then
         S := TtkFormatLayoutList(Opts['layout'])
+      { an empty layout needs some word }
       else
         S := 'null';
       Line('ttk::style layout ' + Name + ' {' + #10 + S + #10 + '}');
@@ -618,6 +636,7 @@ begin
       E := Opts['element create'];
       EType := E.Items[0].AsStr;
       Args := nil;
+      { the arguments end where the options begin }
       M := 1;
       while (M < Length(E.Items)) and (E.Items[M].Kind <> tvDict) do
       begin
@@ -651,17 +670,20 @@ var
   State, V, One: TTkValue;
   Word: string;
 begin
+  { a single value without states }
   if T.Kind = tvStr then
     Exit(T);
   Result := TkTuple([]);
   for N := 0 to Length(T.Items) div 2 - 1 do
   begin
+    { states and value take turns }
     State := T.Items[2 * N];
     V := T.Items[2 * N + 1];
     if V.Kind = tvObj then
       V := V.AsStr;
     One := TkTuple([]);
     if State.Kind = tvTuple then
+      { the states come as a list, or as one text with blanks }
       for M := 0 to High(State.Items) do
         Append(TTkValueArray(One.Items), State.Items[M])
     else if State.Kind in [tvStr, tvObj] then
@@ -672,6 +694,7 @@ begin
     end
     else
       Append(TTkValueArray(One.Items), State);
+    { the value stands at the end }
     Append(TTkValueArray(One.Items), V);
     Append(TTkValueArray(Result.Items), One);
   end;
@@ -684,6 +707,7 @@ var
   N: Integer;
   Name, Opt: string;
 begin
+  { a flat list: a name, its options, the next name, and so on }
   L := Tk.SplitList(Given);
   Result := TkTuple([]);
   N := 0;
@@ -691,6 +715,7 @@ begin
   begin
     Name := L.Items[N].AsStr;
     Opts := TkDict([]);
+    { options follow as long as there is a minus sign }
     Inc(N);
     while N < Length(L.Items) do
     begin
@@ -700,6 +725,7 @@ begin
       System.Delete(Opt, 1, 1);
       V := L.Items[N + 1];
       Inc(N, 2);
+      { the elements inside have the same form }
       if Opt = 'children' then
         V := ListFromLayout(Tk, V);
       Opts.Put(Opt, V);
@@ -715,6 +741,7 @@ var
   S: string;
 begin
   S := V.AsStr;
+  { only decimal numbers, not the other forms that Pascal knows }
   if (Trim(S) <> '') and (Trim(S)[1] in ['0'..'9', '+', '-']) and
     TryStrToInt64(Trim(S), N) then
     Result := N
@@ -729,12 +756,15 @@ begin
   Result := V;
   if (V.Kind = tvTuple) and (V.Items <> nil) then
   begin
+    { a list of states and values }
     if ObjTypeName(V.Items[0]) = 'StateSpec' then
       Exit(ListFromStateSpec(V));
+    { a copy, so that V keeps its items }
     Result := TkTuple(V.Items);
     for N := 0 to High(Result.Items) do
       Result.Items[N] := ConvertStringVal(Result.Items[N]);
   end
+  { other Tcl objects by their text }
   else if V.Kind = tvObj then
     Result := ConvertStringVal(V);
 end;
@@ -751,6 +781,7 @@ end;
 { kw with kw[query_opt] = None }
 function QueryDict(const Pairs: array of TTkValue): TTkValue;
 begin
+  { a single name asks for the value of this option }
   if (Length(Pairs) = 1) and (Pairs[0].Kind = tvStr) then
     Result := TkDict([Pairs[0], TkNone])
   else
@@ -763,7 +794,9 @@ var
   Opts: TTkValueArray;
 begin
   Opts := TtkFormatOptDict(QueryDict(Pairs));
+  { an even number of parts sets options, or asks for all of them }
   Result := Tk.CallArray(TkConcat(Args, Opts));
+  { one option without a value: the answer is that value }
   if not Odd(Length(Opts)) then
     Result := TclObjsToPy(TkSplitDict(Tk, Result));
 end;
@@ -781,6 +814,7 @@ constructor TStyle.Create(AMaster: TMisc);
 begin
   inherited Create;
   FMaster := DefaultMaster(AMaster);
+  { the style lives as long as its master }
   FTk := FMaster.Tk;
   SetOwner(FMaster);
 end;
@@ -794,6 +828,7 @@ function TStyle.Configure(const Style: string;
   const Pairs: array of TTkValue): TTkValue;
 begin
   Result := ValOrDict(FTk, Pairs, ['ttk::style', 'configure', Style]);
+  { nothing to report }
   if (Result.Kind = tvDict) and (Result.Count = 0) then
     Result := TkNone;
 end;
@@ -804,9 +839,11 @@ var
   D: TTkValue;
   N: Integer;
 begin
+  { a question for one option }
   if (Length(Pairs) = 1) and (Pairs[0].Kind = tvStr) then
     Exit(ListFromStateSpec(FTk.SplitList(FTk.Call(['ttk::style', 'map',
       Style, '-' + Pairs[0].S]))));
+  { all options, or new settings }
   D := TkSplitDict(FTk, FTk.CallArray(TkConcat(['ttk::style', 'map',
     Style], TtkFormatMapDict(TkCnfMerge(Pairs)))));
   Result := TkDict([]);
@@ -829,6 +866,7 @@ end;
 
 function TStyle.Layout(const Style: string): TTkValue;
 begin
+  { Tk writes the layout as a list }
   Result := ListFromLayout(FTk, FTk.Call(['ttk::style', 'layout', Style]));
 end;
 
@@ -860,6 +898,7 @@ var
   N: Integer;
 begin
   Result := A;
+  { more than one minus sign is possible }
   for N := 0 to High(Result) do
     while Copy(Result[N], 1, 1) = '-' do
       System.Delete(Result[N], 1, 1);
@@ -882,6 +921,7 @@ procedure TStyle.ThemeCreate(const ThemeName, Parent: string;
 var
   Script: string;
 begin
+  { the settings run as a script while the theme is made }
   Script := TtkScriptFromSettings(Settings);
   if Parent <> '' then
     FTk.Call(['ttk::style', 'theme', 'create', ThemeName, '-parent',
@@ -905,11 +945,13 @@ end;
 
 function TStyle.ThemeUse: string;
 begin
+  { reads the variable, as older versions have no command for it }
   Result := FTk.Eval('return $ttk::currentTheme');
 end;
 
 procedure TStyle.ThemeUse(const ThemeName: string);
 begin
+  { also tells the widgets about the change }
   FTk.Call(['ttk::setTheme', ThemeName]);
 end;
 
@@ -950,6 +992,7 @@ function TTtkWidget.Instate(const States: array of string;
   const Callback: TTkValue): Boolean;
 begin
   Result := DoInstate(Self, States);
+  { the callback runs only if the states are right }
   if Result and (Callback.Kind = tvCallback) then
     (Callback.Intf as ITkCallback).Invoke(nil);
 end;
@@ -972,6 +1015,7 @@ end;
 constructor TButton.Create(AMaster: TMisc;
   const Pairs: array of TTkValue);
 begin
+  { without the commands of the classic widget }
   CreateBare;
   Build(AMaster, 'ttk::button', Pairs);
 end;
@@ -1009,6 +1053,7 @@ constructor TEntry.Create(AMaster: TMisc;
   const Pairs: array of TTkValue);
 begin
   CreateBare;
+  { the widget is a classic entry with another Tcl command }
   Build(AMaster, 'ttk::entry', Pairs);
 end;
 
@@ -1193,6 +1238,7 @@ end;
 
 procedure TNotebook.EnableTraversal;
 begin
+  { Ctrl+Tab and the like change the page }
   FTk.Call(['ttk::notebook::enableTraversal', FW]);
 end;
 
@@ -1360,8 +1406,10 @@ procedure TScale.Configure(const Pairs: array of TTkValue);
 var
   Cnf: TTkValue;
 begin
+  { the options are set by the classic widget }
   inherited Configure(Pairs);
   Cnf := TkCnfMerge(Pairs);
+  { LabeledScale listens for this }
   if Cnf.HasKey('from') or Cnf.HasKey('from_') or Cnf.HasKey('to') then
     EventGenerate('<<RangeChanged>>');
 end;
@@ -1517,6 +1565,7 @@ end;
 procedure TTreeview.SetChildren(const ItemId: string;
   const NewChildren: array of TTkValue);
 begin
+  { one argument with the list of the items }
   WCall(['children', ItemId, TkTuple(NewChildren)]);
 end;
 
@@ -1572,6 +1621,7 @@ end;
 
 function TTreeview.IdentifyRow(Y: Integer): string;
 begin
+  { only the place across the wanted direction counts }
   Result := IdentifyPart('row', 0, Y);
 end;
 
@@ -1598,6 +1648,7 @@ end;
 function TTreeview.Insert(const Parent: string; const Idx: TTkValue;
   const Pairs: array of TTkValue): string;
 begin
+  { Tk chooses the name of the item }
   Result := WCallCat(['insert', Parent, Idx],
     TtkFormatOptDict(TkCnfMerge(Pairs))).AsStr;
 end;
@@ -1605,6 +1656,7 @@ end;
 function TTreeview.Insert(const Parent: string; const Idx: TTkValue;
   const Iid: string; const Pairs: array of TTkValue): string;
 begin
+  { the program chooses the name of the item }
   Result := WCallCat(['insert', Parent, Idx, '-id', Iid],
     TtkFormatOptDict(TkCnfMerge(Pairs))).AsStr;
 end;
@@ -1618,6 +1670,7 @@ end;
 procedure TTreeview.Move(const ItemId: TTkValue; const Parent: string;
   const Idx: TTkValue);
 begin
+  { moving also brings back a detached item }
   WCall(['move', ItemId, Parent, Idx]);
 end;
 
@@ -1683,6 +1736,7 @@ end;
 
 function TTreeview.RowValues(const ItemId: TTkValue): TTkValue;
 begin
+  { the values by the names of the columns }
   Result := TclObjsToPy(TkSplitDict(FTk, WCall(['set', ItemId]), False));
 end;
 
@@ -1729,6 +1783,7 @@ var
   Dummy: TLabel;
 begin
   Cnf := TkCnfMerge(Pairs);
+  { the number stands above the scale unless told otherwise }
   FLabelTop := True;
   if Cnf.HasKey('compound') then
   begin
@@ -1738,10 +1793,12 @@ begin
   inherited Create(AMaster, [Cnf]);
   FVariable := Variable;
   if FVariable = nil then
+    { its own variable, freed with the master }
     FVariable := TIntVar.Create(Master);
   FVariable.SetValue(FromValue);
   FLastValid := FromValue.AsFloat;
   FLabel := TLabel.Create(Self);
+  { the scale and the program share the variable }
   FScale := TScale.Create(Self, ['variable', FVariable, 'from_', FromValue,
     'to', ToValue]);
   FScale.Bind('<<RangeChanged>>', @Adjust);
@@ -1756,10 +1813,12 @@ begin
   else
     Dummy.Pack(['side', 'bottom']);
   Dummy.Lower;
+  { the label moves along with the slider }
   if FLabelTop then
     FLabel.Place(['anchor', 'n'])
   else
     FLabel.Place(['anchor', 's']);
+  { three reasons to move the label: a new value, size or window }
   FTraceCb := FVariable.TraceVariable('w', @Adjust);
   Bind('<Configure>', @Adjust);
   Bind('<Map>', @Adjust);
@@ -1767,6 +1826,7 @@ end;
 
 procedure TLabeledScale.DropTrace;
 begin
+  { only once }
   if FTraceCb <> '' then
     FVariable.TraceVDelete('w', FTraceCb);
   FTraceCb := '';
@@ -1776,6 +1836,7 @@ procedure TLabeledScale.CloseWindow;
 begin
   DropTrace;
   inherited CloseWindow;
+  { later calls must not use the widgets }
   FLabel := nil;
   FScale := nil;
 end;
@@ -1791,8 +1852,10 @@ var
   XY: TIntArray;
   Y: Integer;
 begin
+  { the widget may have been closed meanwhile }
   if FLabel = nil then
     Exit;
+  { the place of the slider must be up to date }
   UpdateIdleTasks;
   XY := FScale.Coords;
   if FLabelTop then
@@ -1813,6 +1876,7 @@ end;
 
 procedure TLabeledScale.PutValue(V: Double);
 begin
+  { the variable converts it to its own type }
   FVariable.SetValue(V);
 end;
 
@@ -1824,6 +1888,7 @@ begin
     Exit;
   First := FTk.GetDouble(FScale['from']);
   Last := FTk.GetDouble(FScale['to']);
+  { a scale may run the other way }
   if Last < First then
   begin
     Swap := First;
@@ -1842,6 +1907,7 @@ begin
     FLabel['text'] := TIntVar(FVariable).Get
   else
     FLabel['text'] := NewVal;
+  { later, when the scale has moved its slider }
   AfterIdle(@AdjustLabel);
 end;
 
@@ -1854,6 +1920,7 @@ var
   Cnf: TTkValue;
   Style, Direction: TTkValue;
 
+  { takes an option out of Cnf }
   function Take(const Key: string): TTkValue;
   begin
     Result := TkNone;
@@ -1869,8 +1936,10 @@ begin
   FCallback := Take('command');
   inherited Create(AMaster, ['textvariable', Variable, 'style', Style,
     'direction', Direction]);
+  { the menu comes from the classic widgets }
   FMenu := Tkinter.TMenu.Create(Self, ['tearoff', False]);
   Configure(['menu', FMenu]);
+  { kept for the entries of the menu }
   FVariable := Variable;
   if Cnf.Count > 0 then
     raise ETclError.Create('unknown option -' + Cnf.KeyAt(0));
@@ -1879,6 +1948,7 @@ end;
 
 procedure TOptionMenu.Chosen(const Args: array of TTkValue);
 begin
+  { the program is told which value it was }
   (FCallback.Intf as ITkCallback).Invoke(TkArray(Args));
 end;
 
@@ -1887,6 +1957,7 @@ procedure TOptionMenu.SetMenu(const Default: TTkValue;
 var
   N: Integer;
 begin
+  { the old entries go first }
   FMenu.Delete(0, 'end');
   for N := 0 to High(Values) do
     if FCallback.Kind = tvCallback then
@@ -1894,6 +1965,7 @@ begin
         TkPartial(@Chosen, [Values[N]]), 'variable', FVariable])
     else
       FMenu.AddRadiobutton(['label', Values[N], 'variable', FVariable]);
+  { an empty default leaves the variable alone }
   if Default.AsBool then
     FVariable.SetValue(Default);
 end;

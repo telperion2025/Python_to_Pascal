@@ -53,6 +53,7 @@ constructor TCommonDialog.Create(AMaster: TMisc;
 begin
   inherited Create;
   FOptions := TkCnfMerge(Pairs);
+  { the parent among the options can take the place of the master }
   if (AMaster = nil) and FOptions.HasKey('parent') and
     (FOptions['parent'].Kind = tvObject) then
     AMaster := FOptions['parent'].O as TMisc;
@@ -64,11 +65,13 @@ begin
   Create(nil, Pairs);
 end;
 
+{ descendants change the options here before the dialog }
 procedure TCommonDialog.FixOptions;
 begin
   { hook }
 end;
 
+{ descendants change the result here }
 function TCommonDialog.FixResult(Widget: TMisc;
   const Value: TTkValue): TTkValue;
 begin
@@ -76,6 +79,7 @@ begin
   Result := Value;
 end;
 
+{ for tests, which must press the buttons themselves }
 procedure TCommonDialog.TestCallback(AMaster: TMisc);
 begin
   { hook }
@@ -98,10 +102,12 @@ begin
     FOptions.Put(More.KeyAt(N), More.ValueAt(N));
   FixOptions;
   Widget := FMaster;
+  { without a window, make one for the time of the dialog }
   if Widget = nil then
     Widget := GetTempRoot;
   try
     TestCallback(Widget);
+    { the command waits until the user has closed the dialog }
     Result := Widget.Tk.CallArray(TkConcat([Command],
       TOpenMisc(Widget).OptionsOf(FOptions)));
     Result := FixResult(Widget, Result);

@@ -50,13 +50,16 @@ constructor TScrolledText.Create(AMaster: TMisc;
 var
   Cnf: TTkValue;
 begin
+  { the frame holds the text and its scroll bar }
   FFrame := TFrame.Create(AMaster);
   FVBar := TScrollbar.Create(FFrame);
   FVBar.Pack(['side', 'right', 'fill', 'y']);
   Cnf := TkCnfMerge(Pairs);
+  { the text tells the bar which part is shown }
   Cnf.Put('yscrollcommand', @FVBar.SetArgs);
   inherited Create(FFrame, [Cnf]);
   Pack(['side', 'left', 'fill', 'both', 'expand', True]);
+  { the bar tells the text where to go }
   FVBar['command'] := @YViewArgs;
   { from now on the geometry methods are those of the frame }
   FReady := True;
@@ -64,6 +67,7 @@ end;
 
 function TScrolledText.LayoutName: string;
 begin
+  { while the text itself is packed, it must be placed and not the frame }
   if FReady then
     Result := FFrame.TclName
   else
@@ -72,6 +76,7 @@ end;
 
 function TScrolledText.TclName: string;
 begin
+  { other widgets see the frame only }
   Result := FFrame.TclName;
 end;
 

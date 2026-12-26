@@ -91,8 +91,10 @@ uses
   SysUtils, Math, ChartData;
 
 const
+  { one colour for each series, in this order }
   cColours: array[0..7] of string = ('#257de0', '#f47230', '#00b894',
     '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647');
+  { the greys of the text and the lines }
   cInk = '#191919';
   cQuiet = '#666666';
   cGrid = '#e7e7e7';
@@ -103,6 +105,7 @@ function NumberText(Value: Double): string;
 var
   Settings: TFormatSettings;
 begin
+  { always a point, whatever the system uses }
   Settings := DefaultFormatSettings;
   Settings.DecimalSeparator := '.';
   Result := Format('%.6g', [Value], Settings);
@@ -114,12 +117,14 @@ begin
     'background', 'white', 'highlightthickness', 0]);
   FWide := Width;
   FHigh := Height;
+  { draw again after a change of the size, and show values at the mouse }
   Bind('<Configure>', @Resized);
   Bind('<Motion>', @Moved);
   Bind('<Leave>', @Moved);
   Changed;
 end;
 
+{ the chart is drawn once, when the program has nothing else to do }
 procedure TChartView.Changed;
 begin
   if FWaiting then
@@ -146,6 +151,7 @@ begin
   Changed;
 end;
 
+{ checks the values and keeps a copy }
 procedure TChartView.Add(const Caption: string; Look: TSeriesLook; const X, Y,
   Sizes: TDoubleArray; Smooth: Boolean);
 var
@@ -158,6 +164,7 @@ begin
   if (Sizes <> nil) and (Length(Sizes) <> Length(X)) then
     raise EChartError.CreateFmt('%d sizes for %d points', [Length(Sizes),
       Length(X)]);
+  { NaN is allowed: it makes a gap }
   for I := 0 to High(X) do
     if Math.IsInfinite(X[I]) or Math.IsInfinite(Y[I]) then
       raise EChartError.Create('an infinite value');
@@ -177,6 +184,7 @@ begin
   S.Colour := 0;
   for I := 0 to High(FSeries) do
     S.Colour := Math.Max(S.Colour, FSeries[I].Colour + 1);
+  { a second series with the same name has the same colour }
   for I := 0 to High(FSeries) do
     if FSeries[I].Name = Caption then
       S.Colour := FSeries[I].Colour;
@@ -204,6 +212,7 @@ begin
   Add(Caption, slBars, X, Y, nil, False);
 end;
 
+{ names for the places 0, 1, 2 on the X axis }
 procedure TChartView.SetCategories(const Labels: array of string);
 var
   I: Integer;
@@ -221,6 +230,7 @@ begin
   Changed;
 end;
 
+{ the event also comes when only the place has changed }
 procedure TChartView.Resized(Event: TTkEvent);
 begin
   if (Event.Width = FWide) and (Event.Height = FHigh) then
@@ -230,6 +240,7 @@ begin
   Changed;
 end;
 
+{ draws everything from the start }
 procedure TChartView.Draw;
 var
   Left, Top, Right, Bottom, LoX, HiX, LoY, HiY, At, Room, Largest, Radius,
@@ -240,6 +251,7 @@ var
   Seen: Boolean;
   Named: string;
 
+  { from a value to a place on the canvas }
   function PlaceX(Value: Double): Double;
   begin
     Result := Left + (Value - LoX) / (HiX - LoX) * (Right - Left);
@@ -247,17 +259,20 @@ var
 
   function PlaceY(Value: Double): Double;
   begin
+    { the places count from the top down }
     Result := Bottom - (Value - LoY) / (HiY - LoY) * (Bottom - Top);
   end;
 
   { leaves a little room on both sides }
   procedure Widen(var Lo, Hi: Double; Share: Double);
   begin
+    { there are no values }
     if Lo > Hi then
     begin
       Lo := 0;
       Hi := 1;
     end;
+    { all values are the same }
     if Hi - Lo <= 1E-9 * Math.Max(Abs(Lo), Abs(Hi)) then
     begin
       Room := Math.Max(0.05 * Abs(Lo), 0.5);
@@ -269,11 +284,13 @@ var
     Hi := Hi + Share * Room;
   end;
 
+  { draws the points collected in Line, and empties it }
   procedure EndLine;
   var
     N: Integer;
     Points: array of TTkValue;
   begin
+    { a line needs two points }
     if Line.Count >= 4 then
     begin
       Points := nil;
@@ -292,6 +309,7 @@ var
     Line := TkTuple([]);
   end;
 
+  { remembers where a value is and what to say about it }
   procedure AddSpot(X, Y: Double);
   var
     S: TSpot;
@@ -299,6 +317,7 @@ var
     S.Left := PlaceX(X);
     S.Top := PlaceY(Y);
     S.Text := NumberText(X);
+    { a place with a name }
     if (FCategories <> nil) and (X = Int(X)) and (X >= 0) and
       (X <= High(FCategories)) then
       S.Text := FCategories[Trunc(X)];
@@ -313,10 +332,12 @@ var
 
 begin
   FWaiting := False;
+  { the window may be gone meanwhile }
   if not Alive then
     Exit;
   Delete(['all']);
   FSpots := nil;
+  { too small for a chart }
   if (FWide < 80) or (FHigh < 60) then
     Exit;
 
@@ -327,6 +348,7 @@ begin
   HiY := Math.NegInfinity;
   Bars := 0;
   Largest := 0;
+  { only points that have both values }
   for I := 0 to High(FSeries) do
   begin
     if FSeries[I].Look = slBars then
@@ -343,11 +365,13 @@ begin
           Largest := Math.Max(Largest, FSeries[I].Sizes[K]);
       end;
   end;
+  { bars start at 0 }
   if Bars > 0 then
   begin
     LoY := Math.Min(LoY, 0);
     HiY := Math.Max(HiY, 0);
   end;
+  { room for half a bar on each side }
   if FCategories <> nil then
   begin
     LoX := -0.5;
@@ -361,6 +385,7 @@ begin
   end
   else
     Widen(LoX, HiX, 0.03);
+  { bars that go up stand directly on the axis }
   Seen := (Bars > 0) and (LoY = 0);
   Widen(LoY, HiY, 0.05);
   if Seen then
@@ -374,11 +399,13 @@ begin
       'font', 'TkHeadingFont', 'tags', 'title']);
     Top := 34;
   end;
+  { the legend is written from left to right }
   Spot := 12;
   for I := 0 to High(FSeries) do
   begin
     Named := FSeries[I].Name;
     Seen := Named = '';
+    { each name once }
     for K := 0 to I - 1 do
       Seen := Seen or (FSeries[K].Name = Named);
     if Seen then
@@ -387,6 +414,7 @@ begin
       cColours[FSeries[I].Colour], 'width', 0, 'tags', 'legend']);
     K := CreateText([Spot + 15, Top + 3], ['text', Named, 'anchor', 'w',
       'fill', cQuiet, 'tags', 'legend']);
+    { the next one starts behind this text }
     Spot := BBox([K])[2] + 16;
   end;
   if Spot > 12 then
@@ -406,14 +434,17 @@ begin
     Left := 28;
   end;
   Right := FWide - 14;
+  { the titles have used up the room }
   if Bottom - Top < 20 then
     Exit;
 
   { ---- grid and axes }
+  { about one line for each 45 pixels }
   Places := ChartData.RoundTicks(LoY, HiY, Math.Max(2,
     Trunc((Bottom - Top) / 45)));
   Room := 0;
   for At in Places do
+  { the widest number tells where the chart begins }
   begin
     K := CreateText([0, PlaceY(At)], ['text', NumberText(At), 'anchor', 'e',
       'fill', cQuiet, 'tags', 'ylabel']);
@@ -426,6 +457,7 @@ begin
   for At in Places do
     CreateLine([Left, PlaceY(At), Right, PlaceY(At)], ['fill', cGrid,
       'tags', 'grid']);
+  { the axis is at 0 if 0 is in the chart }
   Base := Bottom;
   if (LoY < 0) and (HiY > 0) then
     Base := PlaceY(0);
@@ -440,6 +472,7 @@ begin
         'anchor', 'n', 'fill', cQuiet, 'tags', 'xlabel']);
       Room := Math.Max(Room, BBox([I])[2] - BBox([I])[0] + 8);
     end;
+    { so many labels are needed to have room for one }
     Skip := Math.Max(1, Math.Ceil(Room * Length(FCategories) /
       (Right - Left)));
     if Skip > 1 then
@@ -458,6 +491,7 @@ begin
         'anchor', 'n', 'fill', cQuiet, 'tags', 'xlabel']);
 
   { ---- the values }
+  { the bars first, so that lines and points are above them }
   Bar := 0;
   for I := 0 to High(FSeries) do
     if FSeries[I].Look = slBars then
@@ -471,6 +505,7 @@ begin
             if (K = 1) or (Abs(FSeries[I].X[K] - FSeries[I].X[K - 1]) <
               Room) then
               Room := Abs(FSeries[I].X[K] - FSeries[I].X[K - 1]);
+      { the bars of all series share the place beside each other }
       Width := Room / (HiX - LoX) * (Right - Left) * 0.8 / Bars;
       for K := 0 to High(FSeries[I].X) do
         if not Math.IsNan(FSeries[I].X[K]) and
@@ -481,16 +516,19 @@ begin
             Math.Max(2, Width - 1), Base], ['fill',
             cColours[FSeries[I].Colour], 'width', 0, 'tags', 'series']);
           AddSpot(FSeries[I].X[K], FSeries[I].Y[K]);
+          { the spot is in the middle of the bar }
           FSpots[High(FSpots)].Left := At + Width / 2;
         end;
       Inc(Bar);
     end;
   for I := 0 to High(FSeries) do
+    { then lines and points in the order of the series }
     if FSeries[I].Look = slLine then
     begin
       Line := TkTuple([]);
       for K := 0 to High(FSeries[I].X) do
         if Math.IsNan(FSeries[I].X[K]) or Math.IsNan(FSeries[I].Y[K]) then
+          { a gap ends the line }
           EndLine
         else
         begin
@@ -508,6 +546,7 @@ begin
         begin
           Radius := 4;
           if (FSeries[I].Sizes <> nil) and (Largest > 0) then
+            { the area shows the size, so the radius grows with the root }
             Radius := 2.5 + 17.5 * Sqrt(FSeries[I].Sizes[K] / Largest);
           Spot := PlaceX(FSeries[I].X[K]);
           At := PlaceY(FSeries[I].Y[K]);
@@ -526,6 +565,7 @@ var
   Least, D: Double;
 begin
   Result := -1;
+  { not farther than 30 pixels }
   Least := Sqr(30.0);
   for I := 0 to High(Lefts) do
   begin
@@ -543,6 +583,7 @@ var
   I, Found: Integer;
   Lefts, Tops: TDoubleArray;
 begin
+  { the places must be up to date }
   if FWaiting then
     Draw;
   Lefts := nil;
@@ -568,6 +609,7 @@ var
   Box: TIntArray;
   Shift: Double;
 begin
+  { the text shown before }
   Delete(['tip']);
   if Spot < 0 then
     Exit;
@@ -580,9 +622,11 @@ begin
   end;
   Box := BBox([Item]);
   { inside the chart }
+  { move it back if it goes over the right edge or the top }
   Shift := Math.Min(0, FWide - 6 - Box[2]);
   Move('tiptext', Shift, Math.Max(0, 4 - Box[1]));
   Box := BBox([Item]);
+  { a white box behind the text }
   CreateRectangle([Box[0] - 4, Box[1] - 2, Box[2] + 4, Box[3] + 2],
     ['fill', 'white', 'outline', cAxis, 'tags', TkTuple(['tip',
     'tipbox'])]);
