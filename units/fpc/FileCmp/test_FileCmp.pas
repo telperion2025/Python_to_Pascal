@@ -300,8 +300,8 @@ begin
   WriteTimed(A + '_ctl/'#1'x', 'x');
   ForceDirectories(B + '_ctl');
   DC := FileCmp.TDircmp.Create(A + '_ctl', B + '_ctl');
-  CheckStr('diff ' + A + '/ctl ' + B + '_ctl'#10'Only in ' + A +
-    '/ctl : [''\x01x'']'#10, DC.ReportText, 'control character in a name');
+  CheckStr('diff ' + A + '_ctl ' + B + '_ctl'#10'Only in ' + A +
+    '_ctl : [''\x01x'']'#10, DC.ReportText, 'control character in a name');
   DC.Free;
   {$ENDIF}
 
