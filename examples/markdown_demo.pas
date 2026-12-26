@@ -10,6 +10,8 @@ uses
   SysUtils, MarkdownX;
 
 const
+  { the document. A blank line ends a block, so there are two line breaks
+    after each one }
   Doc = '# Report' + #10 + #10 +
     'Generated with **MarkdownX**. Items:' + #10 + #10 +
     '- parse blocks' + #10 +
@@ -19,5 +21,7 @@ const
     '[project page](https://example.com)'; 
 
 begin
+  { the result ends with a line break of its own, therefore Write and not
+    WriteLn }
   Write(MarkdownX.MarkdownToHtml(Doc));
 end.

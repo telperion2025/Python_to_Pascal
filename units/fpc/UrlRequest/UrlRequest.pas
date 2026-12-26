@@ -769,6 +769,7 @@ var
 begin
   Result := LowerCase(S);
   for I := 1 to Length(Result) do
+    { at the start, or after something that is no letter }
     if (I = 1) or not (Result[I - 1] in ['A'..'Z', 'a'..'z']) then
       Result[I] := UpCase(Result[I]);
 end;
@@ -786,6 +787,7 @@ begin
   Result := nil;
   Start := 1;
   for I := 1 to Length(S) + 1 do
+    { the last part ends at the end of the text }
     if (I > Length(S)) or (S[I] = Sep) then
     begin
       AppendStr(Result, Copy(S, Start, I - Start));
@@ -799,6 +801,7 @@ var
   P: Integer;
 begin
   P := Pos(Sep, S);
+  { Python raises this error too }
   if P = 0 then
     { DOWNPORT: raise -> error code }
     raise EPyValueError.Create(
@@ -872,6 +875,7 @@ end;
 
 function TUrlDict.IndexOf(const Key: string): Integer;
 begin
+  { the case matters, but the callers unify the names }
   for Result := 0 to High(FKeys) do
     if FKeys[Result] = Key then
       Exit;
@@ -885,6 +889,7 @@ begin
   I := IndexOf(Key);
   if I < 0 then
   begin
+    { new names go to the end }
     AppendStr(FKeys, Key);
     AppendStr(FValues, Value);
   end
@@ -926,6 +931,7 @@ begin
   I := IndexOf(Key);
   if I < 0 then
     Exit;
+  { make own copies before the change }
   SetLength(FKeys, Length(FKeys));
   SetLength(FValues, Length(FValues));
   for J := I to High(FKeys) - 1 do
@@ -959,6 +965,7 @@ constructor EURLError.CreateFrom(E: Exception);
 begin
   Create(E.Message);
   ReasonName := PyNameOf(E);
+  { the number, such as that of a refused connection }
   if (E is EPyOSError) and EPyOSError(E).HasErrno then
     ReasonErrno := EPyOSError(E).Errno;
 end;
@@ -970,6 +977,7 @@ end;
 
 function EURLError.Repr: string;
 begin
+  { an error in the form that Python shows }
   if ReasonName <> '' then
     Result := ReasonName + '(' + PythonReprStr(Reason) + ')'
   else
@@ -983,6 +991,7 @@ var
 begin
   Result := THTTPMessage.Create;
   if Source <> nil then
+    { without checks, as they come from a message }
     for I := 0 to Source.Count - 1 do
       Result.SetRaw(Source.NameAt(I), Source.ValueAt(I));
 end;
@@ -991,12 +1000,14 @@ constructor EHTTPError.Create(const AUrl: string; ACode: Integer;
   const AMsg: string; AHeaders: THTTPMessage; AFp: TUrlResponse);
 begin
   inherited Create(AMsg);
+  { the message has the number too }
   Message := Format('HTTP Error %d: %s', [ACode, AMsg]);
   Url := AUrl;
   Code := ACode;
   Msg := AMsg;
   Headers := CopyHeaders(AHeaders);
   Fp := AFp;
+  { an error without a response gets an empty one }
   if Fp = nil then
     Fp := TUrlResponse.Create(TBytesIO.Create, CopyHeaders(AHeaders), AUrl,
       ACode);
@@ -1038,6 +1049,7 @@ begin
   inherited Create;
   FFp := AFp;
   FHeaders := AHeaders;
+  { it frees the headers that it was given }
   FOwnHeaders := AHeaders;
   FUrl := AUrl;
   FCode := ACode;
@@ -1047,6 +1059,7 @@ constructor TUrlResponse.CreateHttp(AFp: THTTPResponse; const AUrl: string);
 begin
   inherited Create;
   FFp := AFp;
+  { these belong to the response of Http }
   FHeaders := AFp.Headers;
   FUrl := AUrl;
   FCode := AFp.Status;
@@ -1062,6 +1075,7 @@ begin
   end;
   FFp.Free;
   FOwnHeaders.Free;
+  { the connection may go now }
   FKeep := nil;
   inherited Destroy;
 end;
@@ -1076,6 +1090,7 @@ end;
 function TUrlResponse.GetHttp: THTTPResponse;
 begin
   Result := nil;
+  { nil for files and other sources }
   if FFp is THTTPResponse then
     Result := THTTPResponse(FFp);
 end;
@@ -1142,10 +1157,12 @@ procedure TUrlResponse.Close;
 var
   Hook: TCloseHook;
 begin
+  { the hook must run only once }
   Hook := FHook;
   FHook := nil;
   try
     if Assigned(Hook) then
+      { for FTP: the end of the transfer }
       Hook();
   finally
     if FFp <> nil then
@@ -1159,6 +1176,7 @@ var
   Encoding: string;
 begin
   Encoding := 'utf-8';
+  { the encoding stands in the type }
   Found := ReSearch(';\s*charset\s*=\s*"?([^\s;"]+)',
     GetHeader('Content-Type'), RE_IGNORECASE);
   if Found <> nil then
@@ -1222,10 +1240,12 @@ var
   I: Integer;
 begin
   Result := UrlParse(Req.FullUrl).Netloc;
+  { a relative address has the host in a header }
   if Result = '' then
     Result := Req.GetHeader('Host');
   { remove port, if present }
   I := Length(Result);
+  { digits after a colon }
   while (I > 0) and (Result[I] in ['0'..'9']) do
     Dec(I);
   if (I > 0) and (I < Length(Result)) and (Result[I] = ':') then
@@ -1240,13 +1260,16 @@ var
   I: Integer;
 begin
   inherited Create;
+  { no limit of its own }
   FTimeout := TimeoutDefault;
   FData := NoBody;
   SetFullUrl(AUrl);
+  { may remove a header, so the headers come later }
   SetData(AData);
   for I := 0 to AHeaders.Count - 1 do
     AddHeader(AHeaders.KeyAt(I), AHeaders.ValueAt(I));
   FOriginReqHost := AOriginReqHost;
+  { for the rules about cookies }
   if FOriginReqHost = '' then
     FOriginReqHost := RequestHost(Self);
   Unverifiable := AUnverifiable;
@@ -1266,6 +1289,7 @@ end;
 
 destructor TUrlRequest.Destroy;
 begin
+  { not the list that belongs to an earlier request }
   FOwnRedirects.Free;
   inherited Destroy;
 end;
@@ -1288,6 +1312,7 @@ begin
   if not Found then
     FFragment := '';
   { _parse }
+  { the scheme }
   SplitType(FFullUrl, FKind, Rest, Found);
   if not Found then
     { DOWNPORT: raise -> error code }
@@ -1297,6 +1322,7 @@ begin
   if not Found then
     FHost := '';
   if FHost <> '' then
+    { the host may be quoted }
     FHost := Unquote(FHost);
 end;
 
@@ -1304,6 +1330,7 @@ function SameData(const A, B: THTTPBody): Boolean;
 var
   I: Integer;
 begin
+  { texts and streams are compared by their references }
   Result := (A.Kind = B.Kind) and (A.Data = B.Data) and
     (A.BinaryFile = B.BinaryFile) and (A.TextFile = B.TextFile) and
     (Length(A.Chunks) = Length(B.Chunks));
@@ -1330,6 +1357,7 @@ function TUrlRequest.GetMethod: string;
 begin
   Result := FMethod;
   if Result = '' then
+    { a request with data sends it }
     if HasData then
       Result := 'POST'
     else
@@ -1343,11 +1371,13 @@ end;
 
 procedure TUrlRequest.SetProxy(const AHost, AKind: string);
 begin
+  { the proxy only passes the data on, so keep the real host }
   if (FKind = 'https') and (FTunnelHost = '') then
     FTunnelHost := FHost
   else
   begin
     FKind := AKind;
+    { other proxies get the full address }
     FSelector := ReadFullUrl;
   end;
   FHost := AHost;
@@ -1355,6 +1385,7 @@ end;
 
 function TUrlRequest.HasProxy: Boolean;
 begin
+  { only true after SetProxy }
   Result := FSelector = ReadFullUrl;
 end;
 
@@ -1398,6 +1429,7 @@ function TUrlRequest.HeaderItems: TUrlDict;
 var
   I: Integer;
 begin
+  { a copy, as the arrays are shared only until the change }
   Result := FUnredirected;
   for I := 0 to FHeaders.Count - 1 do
     Result.SetItem(FHeaders.KeyAt(I), FHeaders.ValueAt(I));
@@ -1408,11 +1440,13 @@ end;
 constructor TBaseHandler.Create;
 begin
   inherited Create;
+  { the usual place in the order }
   FOrder := 500;
 end;
 
 procedure TBaseHandler.Declare;
 begin
+  { for the descendants, who add their methods }
   FMethods := nil;
 end;
 
@@ -1427,6 +1461,7 @@ procedure TBaseHandler.AddOpen(const Protocol: string; Method: TOpenMethod);
 var
   M: THandlerMethod;
 begin
+  { all fields 0, then those that are needed }
   M := Default(THandlerMethod);
   M.Kind := mkOpen;
   M.Protocol := Protocol;
@@ -1480,6 +1515,7 @@ end;
 constructor TOpenerDirector.Create;
 begin
   inherited Create;
+  { sent with each request, unless it has its own }
   AddHeaders.SetItem('User-agent', 'Python-urllib/' + URLLIB_VERSION);
 end;
 
@@ -1487,6 +1523,7 @@ destructor TOpenerDirector.Destroy;
 var
   I: Integer;
 begin
+  { the handlers belong to the opener }
   for I := 0 to High(FHandlers) do
     FHandlers[I].Free;
   for I := 0 to High(FIdle) do
@@ -1498,8 +1535,10 @@ procedure TOpenerDirector.AddHandler(Handler: TBaseHandler);
 var
   I, J, N: Integer;
 begin
+  { the handler names its methods }
   Handler.Declare;
   if Handler.FMethods = nil then
+  { it has nothing to do, but it must be freed }
   begin
     SetLength(FIdle, Length(FIdle) + 1);
     FIdle[High(FIdle)] := Handler;
@@ -1509,6 +1548,7 @@ begin
   begin
     { bisect.insort: after those with the same order }
     N := Length(FMethods);
+    { find the place in the order }
     while (N > 0) and
       (Handler.HandlerOrder < FMethods[N - 1].Handler.HandlerOrder) do
       Dec(N);
@@ -1517,6 +1557,7 @@ begin
       FMethods[J] := FMethods[J - 1];
     FMethods[N] := Handler.FMethods[I];
   end;
+  { the same for the list of handlers }
   N := Length(FHandlers);
   while (N > 0) and (Handler.HandlerOrder < FHandlers[N - 1].HandlerOrder) do
     Dec(N);
@@ -1538,6 +1579,7 @@ begin
     if (FMethods[I].Kind = mkOpen) and (FMethods[I].Protocol = Protocol) then
     begin
       Result := FMethods[I].Open(Req);
+      { the first one that gives a response wins }
       if Result <> nil then
         Exit;
     end;
@@ -1546,10 +1588,13 @@ end;
 { _open }
 function TOpenerDirector.InnerOpen(Req: TUrlRequest): TUrlResponse;
 begin
+  { a handler for all protocols comes first }
   Result := CallOpen('default', Req);
   if Result = nil then
+    { then the one for this protocol }
     Result := CallOpen(Req.Kind, Req);
   if Result = nil then
+    { the last one raises the error for unknown protocols }
     Result := CallOpen('unknown', Req);
 end;
 
@@ -1571,7 +1616,9 @@ begin
       if (FMethods[I].Kind = mkRequest) and
         (FMethods[I].Protocol = Protocol) then
       begin
+        { a handler may give another request back }
         NextReq := FMethods[I].Request(Current);
+        { but never free the request of the caller }
         if (NextReq <> Current) and (Current <> Req) then
           Current.Free;
         Current := NextReq;
@@ -1595,11 +1642,13 @@ begin
             raise;
           end;
         end;
+        { replaced, for example after a redirect }
         if NextResp <> Resp then
           Resp.Free;
         Resp := NextResp;
       end;
   finally
+    { a request that a handler has made }
     if Current <> Req then
       Current.Free;
   end;
@@ -1631,6 +1680,7 @@ var
   Pass, I, Wanted: Integer;
 begin
   Result := nil;
+  { first the number, then the handler for all errors }
   Wanted := Code;
   for Pass := 1 to 2 do
   begin
@@ -1663,6 +1713,7 @@ begin
   begin
     Skip := False;
     for J := 0 to High(Handlers) do
+      { a handler of the program takes the place of the usual one }
       Skip := Skip or (Handlers[J] is CLASSES[I]);
     if Skip then
       Continue;
@@ -1693,6 +1744,7 @@ end;
 
 procedure InstallOpener(Opener: TOpenerDirector);
 begin
+  { it would be freed otherwise }
   if Opener = GlobalOpener then
     Exit;
   GlobalOpener.Free;
@@ -1706,6 +1758,7 @@ var
 begin
   if Context <> nil then
   begin
+    { this one is for the single call only }
     Opener := BuildOpener([THTTPSHandler.Create(Context)]);
     try
       Result := Opener.Open(Req, Timeout);
@@ -1714,6 +1767,7 @@ begin
     end;
     Exit;
   end;
+  { made when it is first needed }
   if GlobalOpener = nil then
     GlobalOpener := BuildOpener;
   Result := GlobalOpener.Open(Req, Timeout);
@@ -1763,6 +1817,7 @@ var
   BlockNum: Integer;
 begin
   Headers := nil;
+  { only the kind of the address matters here }
   SplitType(Url, UrlType, Path, Found);
   Resp := UrlOpen(Url, Data);
   try
@@ -1785,25 +1840,30 @@ begin
 
     { Handle temporary file setup. }
     Result := FileName;
+    { without a name, a temporary file is made }
     if Result = '' then
     begin
       Temp := NamedTemporaryFile('w+b', -1, TempNone, TempNone, TempNone,
         TempNone, TempNone, False);
       Result := Temp.Path;
       Temp.Free;
+      { UrlCleanup deletes it }
       AppendStr(UrlTempFiles, Result);
     end;
     Tfp := TBinaryIOBase(IoOpen(Result, 'wb'));
     try
+      { the size is not known }
       Size := -1;
       Got := 0;
       BlockNum := 0;
       if Resp.Info.TryGet('Content-Length', Value) then
         Size := ParseInt(Value);
       if Assigned(ReportHook) then
+        { the first call tells that the connection is there }
         ReportHook(BlockNum, BLOCK, Size);
       repeat
         Chunk := Resp.Read(BLOCK);
+        { the end of the data }
         if Chunk = nil then
           Break;
         Inc(Got, Length(Chunk));
@@ -1816,6 +1876,7 @@ begin
     finally
       Tfp.Free;
     end;
+    { less than the server has announced }
     if (Size >= 0) and (Got < Size) then
       { DOWNPORT: raise -> error code }
       raise EContentTooShortError.Create(Format('retrieval incomplete: ' +
@@ -1847,6 +1908,7 @@ begin
         { it is gone already };
     end;
   UrlTempFiles := nil;
+  { the opener was made by UrlOpen or by the program }
   FreeAndNil(GlobalOpener);
 end;
 
@@ -1865,6 +1927,7 @@ begin
   Result := Resp;
   { According to RFC 2616, "2xx" code indicates that the client's request
     was successfully received, understood, and accepted. }
+  { nil if another handler has closed the request }
   if (Resp <> nil) and not ((Resp.Code >= 200) and (Resp.Code < 300)) then
     Result := Parent.Error(Req, Resp, Resp.Code, Resp.Msg, Resp.Info);
 end;
@@ -1881,6 +1944,7 @@ function THTTPDefaultErrorHandler.HttpErrorDefault(Req: TUrlRequest;
 begin
   { DOWNPORT: raise -> error code }
   raise EHTTPError.Create(Req.FullUrl, Code, Msg, Headers, Resp);
+  { only for the compiler, as raise never returns }
   Result := nil;
 end;
 
@@ -1913,6 +1977,7 @@ var
   I: Integer;
 begin
   M := Req.GetMethod;
+  { a POST may only become a GET, and not for 307 and 308 }
   if not (((Code = 301) or (Code = 302) or (Code = 303) or (Code = 307) or
     (Code = 308)) and ((M = 'GET') or (M = 'HEAD')) or
     ((Code = 301) or (Code = 302) or (Code = 303)) and (M = 'POST')) then
@@ -1929,6 +1994,7 @@ begin
     compatibility with other callers. }
   NewHeaders := Default(TUrlDict);
   for I := 0 to Req.FHeaders.Count - 1 do
+    { the new request has no data }
     if not InStrings(LowerCase(Req.FHeaders.KeyAt(I)),
       ['content-length', 'content-type']) then
       NewHeaders.SetItem(Req.FHeaders.KeyAt(I), Req.FHeaders.ValueAt(I));
@@ -1948,6 +2014,7 @@ var
 begin
   { Some servers (incorrectly) return multiple Location headers (so probably
     same goes for URI). Use first header. }
+  { without an address there is no redirect }
   if not Headers.TryGet('location', NewUrl) and
     not Headers.TryGet('uri', NewUrl) then
     Exit(nil);
@@ -1982,6 +2049,7 @@ begin
     { loop detection: FRedirects has the URLs that were visited }
     if Req.FRedirects <> nil then
     begin
+      { the same address too often, or too many addresses }
       if (Req.FRedirects.CountOf(NewUrl) >= MaxRepeats) or
         (Length(Req.FRedirects.FUrls) >= MaxRedirections) then
         { DOWNPORT: raise -> error code }
@@ -1990,14 +2058,17 @@ begin
     end
     else
     begin
+      { the first redirect makes the list }
       Req.FOwnRedirects := TRedirects.Create;
       Req.FRedirects := Req.FOwnRedirects;
     end;
+    { all requests of the chain share it }
     NewReq.FRedirects := Req.FRedirects;
     Req.FRedirects.Visit(NewUrl);
 
     { Don't close the response until we are sure that we won't use it with
       HTTPError. }
+    { read the rest, so that the server is not cut off }
     Resp.Read;
     Resp.Close;
 
@@ -2031,6 +2102,7 @@ var
   Rest, Authority, UserInfo: string;
   P: Integer;
 begin
+  { a proxy may be given as an address or as host:port }
   SplitType(Proxy, Scheme, Rest, HasScheme);
   if not StartsWith(Rest, '/') then
   begin
@@ -2048,11 +2120,13 @@ begin
         PythonReprStr(Proxy));
     { We have an authority, so for RFC 3986-compliant URLs (by ss 3. and
       3.3.), path is empty or starts with '/' }
+    { a password may contain a slash, so look for the @ first }
     P := Pos('@', Rest);
     if P > 0 then
       P := Pos('/', Rest, P)
     else
       P := Pos('/', Rest, 3);
+    { no path at all }
     if P = 0 then
       P := Length(Rest) + 1;
     Authority := Copy(Rest, 3, P - 3);
@@ -2062,6 +2136,7 @@ begin
   Passwd := '';
   HasPasswd := False;
   if HasUser then
+    { the user without a password is possible }
     SplitPasswd(UserInfo, User, Passwd, HasPasswd);
 end;
 
@@ -2075,6 +2150,7 @@ end;
 
 constructor TProxyHandler.Create;
 begin
+  { the settings of the system }
   Create(GetProxies);
 end;
 
@@ -2093,6 +2169,7 @@ var
   Opener: TProxyOpener;
 begin
   inherited Declare;
+  { Declare may be called again }
   for I := 0 to High(FOpeners) do
     FOpeners[I].Free;
   FOpeners := nil;
@@ -2100,10 +2177,12 @@ begin
   for I := 0 to FProxies.Count - 1 do
   begin
     Opener := TProxyOpener.Create;
+    { the method alone could not know its proxy }
     Opener.FHandler := Self;
     Opener.FProxy := FProxies.ValueAt(I);
     Opener.FKind := PyStrLower(FProxies.KeyAt(I));
     FOpeners[I] := Opener;
+    { one handler for each protocol }
     AddOpen(Opener.FKind, @Opener.Open);
   end;
 end;
@@ -2117,12 +2196,15 @@ begin
   OrigKind := Req.Kind;
   ParseProxy(Proxy, HasKind, ProxyKind, HasUser, User, HasPassword,
     Password, HostPort);
+  { a proxy without a scheme uses that of the request }
   if not HasKind then
     ProxyKind := OrigKind;
 
+  { this host is reached directly }
   if (Req.Host <> '') and ProxyBypass(Req.Host) then
     Exit(nil);
 
+  { the login for the proxy itself }
   if (User <> '') and (Password <> '') then
     Req.AddHeader('Proxy-authorization', 'Basic ' + B64Encode(
       BytesOf(Unquote(User) + ':' + Unquote(Password))));
@@ -2162,6 +2244,7 @@ var
   Reduced: TReducedUris;
   I, N: Integer;
 begin
+  { once with the usual port added, and once as given }
   for DefaultPort := True downto False do
   begin
     Reduced := nil;
@@ -2169,6 +2252,7 @@ begin
     for I := 0 to High(Uris) do
       Reduced[I] := ReduceUri(Uris[I], DefaultPort);
     N := 0;
+    { the same realm and addresses are replaced }
     while (N < Length(FEntries)) and not ((FEntries[N].Realm = Realm) and
       SameUris(FEntries[N].Uris, Reduced)) do
       Inc(N);
@@ -2194,6 +2278,7 @@ begin
     for I := 0 to High(FEntries) do
       if FEntries[I].Realm = Realm then
         for J := 0 to High(FEntries[I].Uris) do
+          { a login also holds for all pages below }
           if IsSubUri(FEntries[I].Uris[J], Reduced) then
           begin
             User := FEntries[I].User;
@@ -2217,6 +2302,7 @@ begin
   { note HTTP URLs do not have a userinfo component }
   Parts := UrlSplit(Uri);
   if Parts.Netloc <> '' then
+  { it has a host behind two slashes }
   begin
     { URI }
     Scheme := Parts.Scheme;
@@ -2233,6 +2319,7 @@ begin
     Result.Path := '/';
   end;
   SplitPort(Result.Authority, Host, Port, HasPort);
+  { so that http://host and http://host:80 are the same }
   if DefaultPort and not HasPort then
     if Scheme = 'http' then
       Result.Authority := Host + ':80'
@@ -2251,6 +2338,7 @@ begin
   if Base.Path = Test.Path then
     Exit(True);
   Prefix := Base.Path;
+  { /ab is not below /a }
   if not EndsWith(Prefix, '/') then
     Prefix := Prefix + '/';
   Result := StartsWith(Test.Path, Prefix);
@@ -2259,6 +2347,7 @@ end;
 function TPasswordMgrWithDefaultRealm.FindUserPassword(const Realm,
   AuthUri: string; out User, Passwd: string): Boolean;
 begin
+  { the realm itself, or else the one for all }
   Result := inherited FindUserPassword(Realm, AuthUri, User, Passwd) or
     inherited FindUserPassword(RealmNone, AuthUri, User, Passwd);
 end;
@@ -2267,6 +2356,7 @@ procedure TPasswordMgrWithPriorAuth.AddPassword(const Realm: string;
   const Uris: array of string; const User, Passwd: string;
   IsAuth: Boolean);
 begin
+  { whether the login may be sent without being asked }
   UpdateAuthenticated(Uris, IsAuth);
   { Add a default for prior auth requests }
   if Realm <> RealmNone then
@@ -2292,6 +2382,7 @@ begin
     begin
       Reduced := ReduceUri(Uris[I], DefaultPort);
       N := 0;
+      { known already }
       while (N < Length(FUris)) and
         not ((FUris[N].Authority = Reduced.Authority) and
         (FUris[N].Path = Reduced.Path)) do
@@ -2318,6 +2409,7 @@ begin
     Reduced := ReduceUri(AuthUri, DefaultPort);
     for I := 0 to High(FUris) do
       if IsSubUri(FUris[I], Reduced) then
+        { the first address that fits decides }
         Exit(FFlags[I]);
   end;
   Result := False;
@@ -2329,6 +2421,7 @@ constructor TAuthHandler.Create(APasswd: TPasswordMgr);
 begin
   inherited Create;
   FPasswd := APasswd;
+  { an own one, freed at the end }
   if FPasswd = nil then
   begin
     FOwnPasswd := TPasswordMgr.Create;
@@ -2359,6 +2452,7 @@ var
   I: Integer;
 begin
   Result := StripText(S);
+  { up to the first blank }
   for I := 1 to Length(Result) do
     if Result[I] in [#9..#13, #28..#32] then
       Exit(Copy(Result, 1, I - 1));
@@ -2385,10 +2479,12 @@ begin
     Result[I].Scheme := Found[I].Group(1);
     Result[I].Realm := Found[I].Group(3);
     Result[I].HasRealm := True;
+    { allowed, but not good }
     if Found[I].Group(2) = '' then
       Warn('Basic Auth Realm was unquoted', EUserWarning);
     Found[I].Free;
   end;
+  { a challenge without a realm, or a scheme of another kind }
   if Result = nil then
   begin
     SetLength(Result, 1);
@@ -2418,6 +2514,7 @@ var
 begin
   { host may be an authority (without userinfo) or a URL with an authority }
   Result := nil;
+  { the header may come more than once }
   Lines := Headers.GetAll(AuthReq);
   Unsupported := False;
   Scheme := '';
@@ -2435,6 +2532,7 @@ begin
         Exit(RetryHttpBasicAuth(Host, Req, Challenges[J].Realm));
     end;
   end;
+  { only if there was no Basic challenge that could be used }
   if Unsupported then
     { DOWNPORT: raise -> error code }
     raise EPyValueError.Create('AbstractBasicAuthHandler does not support ' +
@@ -2446,9 +2544,11 @@ function TAbstractBasicAuthHandler.RetryHttpBasicAuth(const Host: string;
 var
   User, Pw, Auth, Old: string;
 begin
+  { no login is known }
   if not FPasswd.FindUserPassword(Realm, Host, User, Pw) then
     Exit(nil);
   Auth := 'Basic ' + B64Encode(BytesOf(User + ':' + Pw));
+  { the same login has failed already }
   if Req.TryGetHeader(FAuthHeader, Old) and (Old = Auth) then
     Exit(nil);
   Req.AddUnredirectedHeader(FAuthHeader, Auth);
@@ -2461,6 +2561,7 @@ var
   User, Pw: string;
 begin
   Result := Req;
+  { only if the server has accepted this login before }
   if not (FPasswd is TPasswordMgrWithPriorAuth) or
     not TPasswordMgrWithPriorAuth(FPasswd).IsAuthenticated(Req.FullUrl) then
     Exit;
@@ -2468,6 +2569,7 @@ begin
   begin
     if not FPasswd.FindUserPassword(RealmNone, Req.FullUrl, User, Pw) then
     begin
+      { Python makes these words out of the missing values }
       User := 'None';
       Pw := 'None';
     end;
@@ -2480,6 +2582,7 @@ function TAbstractBasicAuthHandler.HttpResponse(Req: TUrlRequest;
   Resp: TUrlResponse): TUrlResponse;
 begin
   if (FPasswd is TPasswordMgrWithPriorAuth) and (Resp <> nil) then
+    { a login that has worked can be sent at once the next time }
     TPasswordMgrWithPriorAuth(FPasswd).UpdateAuthenticated([Req.FullUrl],
       (Resp.Code >= 200) and (Resp.Code < 300));
   Result := Resp;
@@ -2548,11 +2651,13 @@ begin
       nil);
   Inc(FRetried);
   Auth := Headers.Get(AHeader);
+  { the server did not say what it wants }
   if Auth = '' then
     Exit;
   Scheme := FirstWord(Auth);
   if LowerCase(Scheme) = 'digest' then
     Result := RetryHttpDigestAuth(Req, Auth)
+  { Basic is left to the other handler }
   else if LowerCase(Scheme) <> 'basic' then
     { DOWNPORT: raise -> error code }
     raise EPyValueError.Create('AbstractDigestAuthHandler does not support ' +
@@ -2566,16 +2671,20 @@ var
   Parts, Filled: TStringArray;
   I: Integer;
 begin
+  { the word Digest, then the values }
   Unpack2(Auth, ' ', Token, Challenge);
   Parts := ParseHttpList(Challenge);
   Filled := nil;
   for I := 0 to High(Parts) do
+    { empty parts between commas }
     if Parts[I] <> '' then
       AppendStr(Filled, Parts[I]);
   Value := GetAuthorization(Req, ParseKeqvList(Filled));
+  { no login is known, or a value is missing }
   if Value = '' then
     Exit(nil);
   Value := 'Digest ' + Value;
+  { the same answer has failed already }
   if Req.FHeaders.TryGet(FAuthHeader, Old) and (Old = Value) then
     Exit(nil);
   Req.AddUnredirectedHeader(FAuthHeader, Value);
@@ -2589,6 +2698,7 @@ begin
     provide mutual authentication, and to provide some message integrity
     protection. This isn't a fabulous effort, but it's probably Good
     Enough. }
+  { the count, the time and random bytes, mixed by a hash }
   Result := Copy(HexOf(Sha1(BytesOf(Format('%d:%s:%s:', [FNonceCount, Nonce,
     TimeX.CTime]) + BytesToRaw(OsUrandom(8))))), 1, 16);
 end;
@@ -2605,6 +2715,7 @@ var
   var
     B: TByteArray;
   begin
+    { the names and values must be plain ASCII }
     B := BytesOf(EncodeText(S, True));
     if Algorithm = 'MD5' then
       Result := HexOf(Md5(B))
@@ -2613,8 +2724,10 @@ var
   end;
 
 begin
+  { without these no answer is possible }
   if not Chal.TryGet('realm', Realm) or not Chal.TryGet('nonce', Nonce) then
     Exit('');
+  { how the server wants the answer to be protected }
   HasQop := Chal.TryGet('qop', Qop);
   Algorithm := Chal.Get('algorithm', 'MD5');
   { mod_digest doesn't send an opaque, even though it isn't supposed to be
@@ -2630,6 +2743,7 @@ begin
   if not FPasswd.FindUserPassword(Realm, Req.FullUrl, User, Pw) then
     Exit('');
 
+  { the two texts of RFC 2617, for the login and for the request }
   A1 := User + ':' + Realm + ':' + Pw;
   { XXX selector: what about proxies and full urls }
   A2 := Req.GetMethod + ':' + Req.Selector;
@@ -2638,10 +2752,12 @@ begin
   { NOTE: As per RFC 2617, when server sends "auth,auth-int", the client
     could use either `auth` or `auth-int` to the response back. we use `auth`
     to send the response back. }
+  { the older form without a count }
   if not HasQop then
     Respdig := H(H(A1) + ':' + Nonce + ':' + H(A2))
   else if InStrings('auth', SplitOn(Qop, ',')) then
   begin
+    { the server sees by the count that no answer is used twice }
     if FHasLastNonce and (Nonce = FLastNonce) then
       Inc(FNonceCount)
     else
@@ -2660,6 +2776,7 @@ begin
     { DOWNPORT: raise -> error code }
     raise EURLError.Create('qop ''' + Qop + ''' is not supported.');
 
+  { all values that the server needs to do the same sum }
   Result := 'username="' + User + '", realm="' + Realm + '", nonce="' +
     Nonce + '", uri="' + Req.Selector + '", response="' + Respdig + '"';
   if Opaque <> '' then
@@ -2689,6 +2806,7 @@ function THTTPDigestAuthHandler.HttpError401(Req: TUrlRequest;
 begin
   Result := HttpErrorAuthReqed('www-authenticate',
     UrlParse(Req.FullUrl).Netloc, Req, Headers);
+  { the login is over }
   ResetRetryCount;
 end;
 
@@ -2719,6 +2837,7 @@ end;
 constructor TAbstractHTTPHandler.Create(ADebugLevel: Integer);
 begin
   inherited Create;
+  { above 0, the traffic is shown }
   FDebugLevel := ADebugLevel;
 end;
 
@@ -2738,9 +2857,11 @@ begin
       { DOWNPORT: raise -> error code }
       raise EPyTypeError.Create('POST data should be bytes, an iterable of ' +
         'bytes, or a file object. It cannot be of type str.');
+    { the usual type of a form }
     if not Req.HasHeader('Content-type') then
       Req.AddUnredirectedHeader('Content-type',
         'application/x-www-form-urlencoded');
+    { the length if it is known, or else in pieces }
     if not Req.HasHeader('Content-length') and
       not Req.HasHeader('Transfer-encoding') then
       if Req.FData.Kind = bkBytes then
@@ -2751,6 +2872,7 @@ begin
   end;
 
   SelHost := Req.Host;
+  { the header names the real host and not the proxy }
   if Req.HasProxy then
   begin
     SplitType(Req.Selector, Scheme, Rest, Found);
@@ -2758,6 +2880,7 @@ begin
   end;
   if not Req.HasHeader('Host') then
     Req.AddUnredirectedHeader('Host', SelHost);
+  { the headers of the opener do not replace those of the request }
   for I := 0 to Parent.AddHeaders.Count - 1 do
   begin
     Name := Capitalize(Parent.AddHeaders.KeyAt(I));
@@ -2782,6 +2905,7 @@ begin
     { DOWNPORT: raise -> error code }
     raise EURLError.Create('no host given');
 
+  { headers for this request alone win }
   Merged := Req.FUnredirected;
   for I := 0 to Req.FHeaders.Count - 1 do
     if not Merged.Contains(Req.FHeaders.KeyAt(I)) then
@@ -2798,6 +2922,7 @@ begin
   Merged.SetItem('Connection', 'close');
   Titled := Default(TUrlDict);
   for I := 0 to Merged.Count - 1 do
+    { servers may expect names such as Content-Type }
     Titled.SetItem(TitleCase(Merged.KeyAt(I)), Merged.ValueAt(I));
 
   { will parse host:port }
@@ -2805,6 +2930,7 @@ begin
   try
     Conn.OnDebug := FOnDebug;
     Conn.SetDebuglevel(FDebugLevel);
+    { a tunnel through the proxy }
     if Req.TunnelHost <> '' then
     begin
       Headers := nil;
@@ -2818,6 +2944,7 @@ begin
       Conn.SetTunnel(Req.TunnelHost, -1, Headers);
     end;
 
+    { all other headers go to the server }
     Headers := nil;
     SetLength(Headers, Titled.Count);
     for I := 0 to Titled.Count - 1 do
@@ -2835,6 +2962,7 @@ begin
     { The socket is closed here, or when the response goes away. }
     Conn.Free;
   end;
+  { the address without the changes for a proxy }
   Resp.Url := Req.GetFullUrl;
   Result := TUrlResponse.CreateHttp(Resp, Req.GetFullUrl);
 end;
@@ -2880,6 +3008,7 @@ end;
 function THTTPSHandler.NewConnection(const Host: string;
   const Timeout: Double): THTTPConnection;
 begin
+  { made only when it is needed; 11 is HTTP/1.1 }
   if FContext = nil then
   begin
     FOwnContext := CreateHttpsContext(11);
@@ -2912,6 +3041,7 @@ end;
 
 function THTTPCookieProcessor.HttpRequest(Req: TUrlRequest): TUrlRequest;
 begin
+  { the cookies for this address }
   FCookieJar.AddCookieHeader(Req);
   Result := Req;
 end;
@@ -2919,6 +3049,7 @@ end;
 function THTTPCookieProcessor.HttpResponse(Req: TUrlRequest;
   Resp: TUrlResponse): TUrlResponse;
 begin
+  { the new cookies that came with it }
   FCookieJar.ExtractCookies(Resp, Req);
   Result := Resp;
 end;
@@ -2948,6 +3079,7 @@ begin
     if V = '' then
       { DOWNPORT: raise -> error code }
       raise EPyIndexError.Create('string index out of range');
+    { without the quotes around the value }
     if (V[1] = '"') and (V[Length(V)] = '"') then
       V := Copy(V, 2, Length(V) - 2);
     Result.SetItem(K, V);
@@ -2971,6 +3103,7 @@ begin
   Quoted := False;
   for I := 1 to Length(S) do
   begin
+    { the character after a backslash is taken as it is }
     if Escape then
     begin
       Part := Part + S[I];
@@ -2978,6 +3111,7 @@ begin
       Continue;
     end;
     if Quoted then
+    { inside quotes a comma does not count }
     begin
       if S[I] = '\' then
       begin
@@ -2989,6 +3123,7 @@ begin
       Part := Part + S[I];
       Continue;
     end;
+    { the end of an element }
     if S[I] = ',' then
     begin
       AppendStr(Result, StripText(Part));
@@ -3074,9 +3209,11 @@ var
   Url: string;
 begin
   Url := Req.Selector;
+  { a host is named, which is not this computer }
   if (Copy(Url, 1, 2) = '//') and (Copy(Url, 3, 1) <> '/') and
     (Req.Host <> '') and (Req.Host <> 'localhost') then
   begin
+    { perhaps one of the addresses of this computer }
     if not InStrings(Req.Host, GetNames) then
       { DOWNPORT: raise -> error code }
       raise EURLError.Create('file:// scheme is supported only on ' +
@@ -3096,6 +3233,7 @@ var
   More: TStringArray;
   I: Integer;
 begin
+  { asked for only once }
   if LocalNames = nil then
     try
       LocalNames := GetHostByNameEx('localhost').Addresses;
@@ -3105,6 +3243,7 @@ begin
     except
       on E: EPyGaiError do
       begin
+        { without its own name, only the local address }
         LocalNames := nil;
         AppendStr(LocalNames, GetHostByName('localhost'));
       end;
@@ -3138,6 +3277,7 @@ begin
   try
     Stats := OsStat(LocalFile);
     MType := GuessTypeOnly(FileName);
+    { the type is not known }
     if MType = '' then
       MType := 'text/plain';
     HasPort := False;
@@ -3146,6 +3286,7 @@ begin
       SplitPort(Host, Name, Port, HasPort);
       Host := Name;
     end;
+    { only files of this computer }
     if (Host = '') or (not HasPort and InStrings(SafeGetHostByName(Host),
       GetNames)) then
     begin
@@ -3157,6 +3298,7 @@ begin
         Result := TUrlResponse.Create(TBinaryIOBase(IoOpen(LocalFile,
           'rb')), Headers, OrigUrl);
       except
+        { the response did not take them }
         Headers.Free;
         raise;
       end;
@@ -3179,7 +3321,9 @@ type
     FUser, FPasswd, FHost: string;
     FPort: Integer;
     FDirs: TStringArray;
+    { how long to wait for the server }
     FTimeout: Double;
+    { how many files are being read }
     FRefs: Integer;
     FKeepAlive, FBusy: Boolean;
     FFtp: TFTPClient;
@@ -3228,6 +3372,7 @@ end;
 
 destructor TFtpWrapper.Destroy;
 begin
+  { also closes the connection }
   FFtp.Free;
   inherited Destroy;
 end;
@@ -3235,6 +3380,7 @@ end;
 procedure TFtpWrapper.Init;
 begin
   FBusy := False;
+  { a new connection after an error }
   FreeAndNil(FFtp);
   FFtp := TFTPClient.Create;
   FFtp.Connect(FHost, FPort, FTimeout);
@@ -3249,6 +3395,7 @@ var
   IsDir, Known: Boolean;
   Conn: TPySocket;
 begin
+  { the former file must be finished }
   EndTransfer;
   IsDir := (Kind = 'd') or (Kind = 'D');
   if IsDir then
@@ -3259,9 +3406,11 @@ begin
     FFtp.VoidCmd(Cmd);
   except
     on E: Exception do
+    { only errors of FTP and of the network }
     begin
       if not FtpAllErrors(E) then
         raise;
+      { the server may have closed the connection meanwhile }
       Init;
       FFtp.VoidCmd(Cmd);
     end;
@@ -3274,6 +3423,7 @@ begin
       Conn := FFtp.NTransferCmd('RETR ' + FileName, '', False, Len, Known);
     except
       on E: EFtpErrorPerm do
+        { 550 means that it is no file, so try a folder }
         if Copy(E.Message, 1, 3) <> '550' then
           { DOWNPORT: raise -> error code }
           raise EURLError.Create('ftp error: ' + E.Message);
@@ -3286,6 +3436,7 @@ begin
     Cmd := 'LIST';
     if FileName <> '' then
     begin
+      { come back to this folder afterwards }
       Dir := FFtp.Pwd;
       try
         try
@@ -3303,6 +3454,7 @@ begin
     end;
     Conn := FFtp.NTransferCmd(Cmd, '', False, Len, Known);
   end;
+  { the server did not tell the length }
   if not Known then
     Len := -1;
   FBusy := True;
@@ -3311,6 +3463,7 @@ begin
     Inc(FRefs);
   finally
     { the socket itself goes with the stream }
+    { the stream keeps the socket open }
     Conn.Release;
   end;
 end;
@@ -3321,6 +3474,7 @@ begin
     Exit;
   FBusy := False;
   try
+    { the answer that ends the transfer }
     FFtp.VoidResp;
   except
     on E: Exception do
@@ -3332,6 +3486,7 @@ end;
 procedure TFtpWrapper.CloseConnection;
 begin
   FKeepAlive := False;
+  { else the last file closes it }
   if FRefs <= 0 then
     RealClose;
 end;
@@ -3340,6 +3495,7 @@ procedure TFtpWrapper.FileClose;
 begin
   EndTransfer;
   Dec(FRefs);
+  { a kept connection stays open for the next file }
   if (FRefs <= 0) and not FKeepAlive then
     RealClose;
 end;
@@ -3351,6 +3507,7 @@ end;
 
 procedure TFtpWrapper.RealClose;
 begin
+  { also reads the last answer }
   EndTransfer;
   try
     FFtp.Close;
@@ -3385,6 +3542,7 @@ begin
     raise EURLError.Create('ftp error: no host given');
   SplitPort(Host, Name, PortText, Found);
   Host := Name;
+  { the usual port is 21 }
   if Found then
     Port := ParseInt(PortText)
   else
@@ -3403,22 +3561,28 @@ begin
   end;
   Host := Unquote(Host);
   try
+    { one address for the login and the cache }
     Host := GetHostByName(Host);
   except
     on E: EPyOSError do
       { DOWNPORT: raise -> error code }
       raise EURLError.CreateFrom(E);
   end;
+  { the type may follow after a semicolon }
   SplitAttr(Req.Selector, Path, Attrs);
   Dirs := SplitOn(Path, '/');
+  { after splitting, as a quoted slash belongs to a name }
   for I := 0 to High(Dirs) do
     Dirs[I] := Unquote(Dirs[I]);
+  { the last part is the file }
   FileName := Dirs[High(Dirs)];
   SetLength(Dirs, Length(Dirs) - 1);
+  { the path begins with a slash }
   if (Dirs <> nil) and (Dirs[0] = '') then
     Dirs := Copy(Dirs, 1, MaxInt);
   try
     Fw := ConnectFtp(User, Passwd, Host, Port, Dirs, Req.Timeout);
+    { a file as it is, or the list of a folder }
     if FileName <> '' then
       Kind := 'I'
     else
@@ -3438,6 +3602,7 @@ begin
     if Len >= 0 then
       Headers.SetRaw('Content-length', IntToStr(Len));
     Result := TUrlResponse.Create(Fp, Headers, Req.FullUrl);
+    { the transfer ends when the response is closed }
     Result.SetCloseHook(Fw.FileCloser, Fw);
   except
     on E: Exception do
@@ -3455,6 +3620,7 @@ function TFTPHandler.ConnectFtp(const User, Passwd, Host: string;
   IFtpWrapper;
 begin
   Result := TFtpWrapper.Create(User, Passwd, Host, Port, Dirs, Timeout,
+    { closed after the file }
     False);
 end;
 
@@ -3463,6 +3629,7 @@ end;
 constructor TCacheFTPHandler.Create;
 begin
   inherited Create;
+  { a connection is kept for 60 seconds }
   FDelay := 60;
   FMaxConns := 16;
 end;
@@ -3502,6 +3669,7 @@ var
   I: Integer;
 begin
   for I := 0 to High(FCache) do
+    { the time when the next one becomes too old }
     if (I = 0) or (FCache[I].Until_ < FSoonest) then
       FSoonest := FCache[I].Until_;
 end;
@@ -3513,6 +3681,7 @@ var
   Key: string;
   I: Integer;
 begin
+  { a connection for each user, server, folder and timeout }
   Key := User + #0 + Host + #0 + IntToStr(Port) + #0 + JoinDirs(Dirs) + #0 +
     FloatToStr(Timeout);
   I := 0;
@@ -3521,6 +3690,7 @@ begin
   if I = Length(FCache) then
   begin
     Result := TFtpWrapper.Create(User, Passwd, Host, Port, Dirs, Timeout,
+      { stays open for more files }
       True);
     SetLength(FCache, I + 1);
     FCache[I].Key := Key;
@@ -3528,6 +3698,7 @@ begin
   end
   else
     Result := FCache[I].Conn;
+  { each use makes it live longer }
   FCache[I].Until_ := PyTime + FDelay;
   CheckCache;
 end;
@@ -3543,12 +3714,14 @@ begin
     for I := High(FCache) downto 0 do
       if FCache[I].Until_ < T then
       begin
+        { closes at once, or when its last file is finished }
         FCache[I].Conn.CloseConnection;
         Drop(I);
       end;
   FindSoonest;
 
   { then check the size }
+  { the one that would end first makes room }
   if Length(FCache) = FMaxConns then
   begin
     for I := 0 to High(FCache) do
@@ -3566,6 +3739,7 @@ var
   I: Integer;
 begin
   for I := 0 to High(FCache) do
+    { files that are still open can be read to the end }
     FCache[I].Conn.CloseConnection;
   FCache := nil;
 end;
@@ -3594,10 +3768,12 @@ begin
     data      := *urlchar
     parameter := attribute "=" value }
   Url := Req.FullUrl;
+  { the word data, the type, then the content }
   Unpack2(Url, ':', Scheme, Rest);
   Unpack2(Rest, ',', MediaType, Text);
 
   { Disallow control characters within mediatype. }
+  { they could add lines to the headers }
   for I := 1 to Length(MediaType) do
     if MediaType[I] in [#0..#31, #127] then
       { DOWNPORT: raise -> error code }
@@ -3608,6 +3784,7 @@ begin
   Data := UnquoteToBytes(Text);
   if EndsWith(MediaType, ';base64') then
   begin
+    { the content may have quoted characters inside base64 }
     Data := A2bBase64(Data);
     MediaType := Copy(MediaType, 1, Length(MediaType) - 7);
   end;
@@ -3630,6 +3807,7 @@ var
   function IsProxy(const S: string): Boolean;
   begin
     L := Length(S);
+    { for example http_proxy, and at least one character in front }
     Result := (L > 5) and (S[L - 5] = '_') and
       (LowerCase(Copy(S, L - 4, 5)) = 'proxy');
   end;
@@ -3660,6 +3838,7 @@ begin
       Name := PyStrLower(Copy(Names[I], 1, L - 6));
       if Value <> '' then
         Result.SetItem(Name, Value)
+      { an empty lower case variable switches the proxy off }
       else
         Result.Remove(Name);
     end;
@@ -3694,12 +3873,15 @@ begin
     Name := StripText(Parts[I]);
     if Name = '' then
       Continue;
+    { .example.org and example.org mean the same }
     while (Name <> '') and (Name[1] = '.') do  { ignore leading dots }
       Delete(Name, 1, 1);
     Name := PyStrLower(Name);
+    { the host itself, or a host with its port }
     if (HostOnly = Name) or (LowHost = Name) then
       Exit(True);
     Name := '.' + Name;
+    { a host below this domain }
     if EndsWith(HostOnly, Name) or EndsWith(LowHost, Name) then
       Exit(True);
   end;
@@ -3738,6 +3920,7 @@ begin
   try
     A := ParseIpv4Address(HostOnly);
     HasIP := True;
+    { as a number, to compare the first bits }
     HostIP := LongWord(A.Lo);
   except
     on E: Exception do
@@ -3749,6 +3932,7 @@ begin
     { Items in the list are strings like these: *.local, 169.254/16 }
     if Exceptions[I] = '' then
       Continue;
+    { numbers with points, and perhaps the number of bits }
     M := ReMatch('(\d+(?:\.\d+)*)(/\d+)?', Exceptions[I]);
     if (M <> nil) and HasIP then
     begin
@@ -3758,18 +3942,21 @@ begin
       { ip2num }
       Parts := SplitOn(Base, '.');
       Dots := High(Parts);
+      { missing parts are 0 }
       SetLength(Parts, 4);
       BaseIP := 0;
       for J := 0 to 3 do
         BaseIP := (BaseIP shl 8) or
           LongWord(StrToIntDef(Parts[J], 0) and $FF);
       if MaskText = '' then
+        { 8 bits for each part that was given }
         Mask := 8 * (Dots + 1)
       else
         Mask := StrToIntDef(Copy(MaskText, 2, MaxInt), 33);
       { System libraries ignore invalid prefix lengths }
       if (Mask < 0) or (Mask > 32) then
         Continue;
+      { all bits that count are the same }
       if (Mask = 0) or
         (HostIP shr (32 - Mask) = BaseIP shr (32 - Mask)) then
         Exit(True);
@@ -3777,6 +3964,7 @@ begin
     else
     begin
       M.Free;
+      { a name with stars }
       if HostFnMatch(Host, Exceptions[I]) then
         Exit(True);
     end;
@@ -3795,6 +3983,7 @@ begin
   Parts := SplitOn(Override_, ';');
   for I := 0 to High(Parts) do
   begin
+    { without the blanks around it }
     Test := StripText(Parts[I]);
     { "<local>" should bypass the proxy server for all intranet addresses }
     if Test = '<local>' then
@@ -3820,17 +4009,20 @@ begin
   Result := False;
   Text := '';
   Number := 0;
+  { the settings that the control panel of Windows makes }
   if RegOpenKeyExW(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\' +
     'CurrentVersion\Internet Settings', 0, KEY_QUERY_VALUE, Key) <>
     ERROR_SUCCESS then
     Exit;
   Kind := 0;
   FillChar(Buf, SizeOf(Buf), 0);
+  { room for a zero at the end }
   Size := SizeOf(Buf) - SizeOf(WideChar);
   if RegQueryValueExW(Key, PWideChar(Name), nil, @Kind, @Buf[0], @Size) =
     ERROR_SUCCESS then
   begin
     Result := True;
+    { a number or a text }
     if Kind = REG_DWORD then
       Number := PLongWord(@Buf[0])^
     else
@@ -3847,6 +4039,7 @@ var
   I, P: Integer;
 begin
   Result := Default(TUrlDict);
+  { switched off, or no server given }
   if not InternetSetting('ProxyEnable', Server, Enabled) or (Enabled = 0) or
     not InternetSetting('ProxyServer', Server, Dummy) then
     Exit;
@@ -3864,6 +4057,7 @@ begin
     Address := Copy(Parts[I], P + 1, MaxInt);
     { See if address has a type:// prefix }
     P := Pos('://', Address);
+    { no scheme in front of the address }
     if (P <= 1) or (Pos('/', Copy(Address, 1, P - 1)) > 0) or
       (Pos(':', Copy(Address, 1, P - 1)) > 0) then
       { Add type:// prefix to address without specifying type }
@@ -3893,6 +4087,7 @@ var
   Text: string;
   Enabled, Dummy: LongWord;
 begin
+  { only if the proxy is on and there are exceptions }
   Result := InternetSetting('ProxyEnable', Text, Enabled) and
     InternetSetting('ProxyOverride', Text, Dummy) and (Enabled <> 0) and
     (Text <> '') and ProxyBypassWinregOverride(Host, Text);
@@ -3901,6 +4096,7 @@ end;
 function GetProxies: TUrlDict;
 begin
   Result := GetProxiesEnvironment;
+  { the environment wins over the registry }
   if Result.Count = 0 then
     Result := GetProxiesRegistry;
 end;
@@ -3910,6 +4106,7 @@ var
   Proxies: TUrlDict;
 begin
   Proxies := GetProxiesEnvironment;
+  { the same source as in GetProxies }
   if Proxies.Count > 0 then
     Result := ProxyBypassEnvironment(Host, Proxies)
   else

@@ -81,6 +81,7 @@ implementation
 uses
   SysUtils, Csv;
 
+{ for the names of new fonts }
 var
   Counter: Integer = 0;
 
@@ -89,6 +90,7 @@ begin
   Result := TFont.Create(Root, [], Name, True);
 end;
 
+{ the options as arguments with a minus sign }
 { _set }
 function SetArgs(const Options: TTkValue): TTkValueArray;
 var
@@ -103,6 +105,7 @@ begin
   end;
 end;
 
+{ the way back }
 { _mkdict }
 function MakeDict(const Args: TTkValue): TTkValue;
 var
@@ -114,6 +117,7 @@ begin
       Args.Items[2 * N + 1]);
 end;
 
+{ for programs with windows on several screens }
 function OfDisplay(DisplayOf: TMisc): TTkValueArray;
 begin
   Result := nil;
@@ -128,6 +132,7 @@ begin
   Init(Root, SetArgs(TkCnfMerge(Pairs)), AName, Exists);
 end;
 
+{ a font with all its settings written out }
 constructor TFont.CreateFrom(Root: TMisc; const Font: TTkValue;
   const AName: string; Exists: Boolean);
 begin
@@ -149,6 +154,7 @@ begin
     Root := GetDefaultRoot('use font');
   FTk := Root.Tk;
   FName := AName;
+  { a new name; Tk needs one for each font }
   if FName = '' then
   begin
     Inc(Counter);
@@ -171,8 +177,10 @@ begin
   begin
     { create new font (raises TclError if the font exists) }
     FTk.CallArray(TkConcat(['font', 'create', FName], Spec));
+    { a font that was made here is deleted with the object }
     FDeleteFont := True;
   end;
+  { the root window frees the object at the latest }
   SetOwner(Root.Root);
 end;
 
@@ -182,6 +190,7 @@ begin
     try
       FTk.Call(['font', 'delete', FName]);
     except
+      { the window may have been closed before }
       on ETclError do
         ;
     end;
@@ -198,6 +207,7 @@ begin
   Result := '<tkinter.font.Font object ' + PyStrRepr(FName) + '>';
 end;
 
+{ the same font if the name and the interpreter are the same }
 function TFont.SameFont(Other: TFont): Boolean;
 begin
   Result := (Other <> nil) and (FName = Other.FName) and (FTk = Other.FTk);
@@ -213,11 +223,13 @@ begin
   Configure([Key, Value]);
 end;
 
+{ a new font with the settings of this one }
 function TFont.Copy: TFont;
 begin
   Result := TFont.Create(Owner, [Actual]);
 end;
 
+{ what the screen really shows, not what was asked for }
 function TFont.Actual(DisplayOf: TMisc): TTkValue;
 begin
   Result := MakeDict(FTk.SplitList(FTk.CallArray(TkConcat(['font',
@@ -252,12 +264,14 @@ begin
   Result := MakeDict(FTk.SplitList(FTk.Call(['font', 'config', FName])));
 end;
 
+{ the width of the text in pixels }
 function TFont.Measure(const Text: string; DisplayOf: TMisc): Integer;
 begin
   Result := FTk.GetInt(FTk.CallArray(TkConcat(TkConcat(['font', 'measure',
     FName], OfDisplay(DisplayOf)), [Text])));
 end;
 
+{ all sizes of the font as numbers }
 function TFont.Metrics(DisplayOf: TMisc): TTkValue;
 var
   Res: TTkValue;

@@ -528,6 +528,7 @@ uses
 { ---- libsqlite3 ---- }
 
 type
+  { what the library calls back; all in the way of C }
   TFuncCb = procedure(Ctx: Pointer; Argc: Integer; Argv: PPointer); cdecl;
   TFinalCb = procedure(Ctx: Pointer); cdecl;
   TDestroyCb = procedure(P: Pointer); cdecl;
@@ -539,6 +540,7 @@ type
   TTraceCb = function(T: LongWord; Ctx, P, X: Pointer): Integer; cdecl;
 
 var
+  { the functions of the library, found when it is first needed }
   LibHandle: TLibHandle;
   LibLoaded: Boolean;
   sqlite3_initialize: function: Integer; cdecl;
@@ -664,6 +666,7 @@ var
     ErrMsg: PPChar): Integer; cdecl;
 
 const
+  { the library makes a copy of the text for itself }
   SQLITE_TRANSIENT = Pointer(-1);
   SQLITE_UTF8 = 1;
   SQLITE_DETERMINISTIC = $800;
@@ -689,6 +692,7 @@ const
   function Need(const Sym: string): Pointer;
   begin
     Result := GetProcAddress(LibHandle, Sym);
+    { too old, or not the right library }
     if Result = nil then
       raise EPyImportError.Create('libsqlite3 is missing ' + Sym);
   end;
@@ -697,10 +701,12 @@ var
   N: string;
   Rc: Integer;
 begin
+  { once is enough }
   if LibLoaded then
     Exit;
   LibHandle := NilHandle;
   for N in NAMES do
+  { the first name that works on this system }
   begin
     LibHandle := LoadLibrary(N);
     if LibHandle <> NilHandle then
@@ -757,6 +763,7 @@ begin
   Pointer(sqlite3_free) := Need('sqlite3_free');
   Pointer(sqlite3_malloc64) := Need('sqlite3_malloc64');
   Pointer(sqlite3_create_function_v2) := Need('sqlite3_create_function_v2');
+  { older libraries do not have this one, and the four further down }
   Pointer(sqlite3_create_window_function) :=
     GetProcAddress(LibHandle, 'sqlite3_create_window_function');
   Pointer(sqlite3_create_collation_v2) :=
@@ -897,10 +904,12 @@ function SqlIntText(const Digits: string): TSqlValue;
 var
   V: Int64;
 begin
+  { most numbers fit into 64 bits }
   if TryStrToInt64(Digits, V) then
     Exit(SqlInt(V));
   Result := SqlNone;
   Result.Kind := sqBigInt;
+  { a larger one stays as text }
   Result.S := Digits;
 end;
 
@@ -927,6 +936,7 @@ end;
 
 function SqlByteArray(const V: RawByteString): TSqlValue;
 begin
+  { the same content, only another kind }
   Result := SqlBytes(V);
   Result.Kind := sqByteArray;
 end;
@@ -976,6 +986,7 @@ end;
 
 function SqlObject(Obj: TObject): TSqlValue;
 begin
+  { an empty reference is None }
   if Obj = nil then
     Exit(SqlNone);
   Result := SqlNone;
@@ -1003,9 +1014,11 @@ end;
 
 function TypeOf(const V: TSqlValue): TSqlType;
 begin
+  { for objects the class counts as well }
   if V.Kind = sqObject then
     Result := SqlTypeOfClass(V.Obj.ClassType)
   else if V.Kind = sqBigInt then
+    { for Python both are the same type }
     Result := SqlTypeOfKind(sqInt)
   else
     Result := SqlTypeOfKind(V.Kind);
@@ -1039,6 +1052,7 @@ var
 begin
   { repr() of a str, over the UTF-8 bytes; the code points >= 0x80 are
     printable here }
+  { single quotes, unless this saves a backslash }
   if (Pos('''', S) > 0) and (Pos('"', S) = 0) then
     Quote := '"'
   else
@@ -1089,6 +1103,7 @@ begin
       Result := Result + '\n'
     else if C = #13 then
       Result := Result + '\r'
+    { only plain letters are shown as they are }
     else if (Ord(C) < 32) or (Ord(C) >= 127) then
       Result := Result + '\x' + LowerCase(IntToHex(Ord(C), 2))
     else
@@ -1125,6 +1140,7 @@ begin
         end;
         if V.Kind = sqList then
           Result := '[' + Result + ']'
+        { a tuple with one item needs the comma }
         else if Length(V.Items) = 1 then
           Result := '(' + Result + ',)'
         else
@@ -1150,6 +1166,7 @@ begin
         Result := Format('datetime.datetime(%d, %d, %d, %d, %d',
           [V.Date.Date.Year, V.Date.Date.Month, V.Date.Date.Day,
           V.Date.Time.Hour, V.Date.Time.Minute]);
+        { Python leaves the zeros at the end out }
         if (V.Date.Time.Second <> 0) or (V.Date.Time.Microsecond <> 0) then
           Result := Result + ', ' + IntToStr(V.Date.Time.Second);
         if V.Date.Time.Microsecond <> 0 then
@@ -1168,6 +1185,7 @@ function SqlEqual(const A, B: TSqlValue): Boolean;
 var
   I: Integer;
 begin
+  { True is 1 for Python, so compare the numbers }
   if (A.Kind in [sqBool, sqInt]) and (B.Kind in [sqBool, sqInt]) then
     Exit(A.I = B.I);
   if (A.Kind in [sqBool, sqInt, sqFloat]) and
@@ -1184,6 +1202,7 @@ begin
     (B.Kind in [sqBytes, sqByteArray]) then
     Exit(A.S = B.S);
   if A.Kind <> B.Kind then
+    { values of different kinds are never the same }
     Exit(False);
   case A.Kind of
     sqNone: Result := True;
@@ -1196,14 +1215,17 @@ begin
           if not SqlEqual(A.Items[I], B.Items[I]) then
             Exit(False);
         if A.Kind = sqDict then
+          { the order of the keys counts here }
           for I := 0 to High(A.Keys) do
             if A.Keys[I] <> B.Keys[I] then
               Exit(False);
         Result := True;
       end;
     sqDate, sqDateTime:
+      { only numbers without gaps between them }
       Result := CompareMem(@A.Date, @B.Date, SizeOf(A.Date));
   else
+    { the same object, not one like it }
     Result := A.Obj = B.Obj;
   end;
 end;
@@ -1218,6 +1240,7 @@ type
 
 var
   Adapters: array of TAdapterEntry;
+  { the converters: name and function at the same place }
   ConvNames: TStringArray;
   ConvFuncs: array of TSqlConverter;
   BaseTypeAdapted: Boolean;
@@ -1229,6 +1252,7 @@ procedure DefaultUnraisable(E: Exception; const Where: string);
 var
   Name: string;
 begin
+  { the name that Python uses }
   if E is EPyError then
     Name := EPyError(E).PyName
   else
@@ -1246,6 +1270,7 @@ end;
 
 procedure SetPending(E: Exception);
 begin
+  { only the last one is kept }
   if PendingError <> nil then
     PendingError.Free;
   PendingError := E;
@@ -1262,6 +1287,7 @@ end;
 function GetExceptionClass(ErrorCode: Integer): ESqliteErrorClass;
 begin
   case ErrorCode of
+    { no error }
     SQLITE_OK: Result := nil;
     SQLITE_INTERNAL, SQLITE_NOTFOUND: Result := EInternalError;
     SQLITE_NOMEM: raise EPyMemoryError.Create('');
@@ -1291,6 +1317,7 @@ end;
 function MakeError(Cls: ESqliteErrorClass; ErrCode: Integer;
   const ErrMsg: string): ESqliteError;
 begin
+  { the number and its name are for the program that catches it }
   Result := Cls.Create(ErrMsg);
   Result.HasErrorCode := True;
   Result.SqliteErrorCode := ErrCode;
@@ -1308,6 +1335,7 @@ var
 begin
   ErrorCode := sqlite3_errcode(Db);
   Cls := GetExceptionClass(ErrorCode);
+  { the last call was fine }
   if Cls = nil then
     Exit(ErrorCode);
   Extended := sqlite3_extended_errcode(Db);
@@ -1317,6 +1345,7 @@ end;
 { _pysqlite_long_as_int64 }
 function LongAsInt64(const V: TSqlValue): Int64;
 begin
+  { it had not fitted into 64 bits before }
   if V.Kind = sqBigInt then
     raise EPyOverflowError.Create(
       'Python int too large to convert to SQLite INTEGER');
@@ -1334,11 +1363,13 @@ begin
   while I < N do
   begin
     B := Byte(P[I]);
+    { a plain letter }
     if B < $80 then
     begin
       Inc(I);
       Continue;
     end;
+    { the first byte tells how many follow }
     if (B >= $C2) and (B <= $DF) then
     begin
       Need := 1;
@@ -1358,17 +1389,21 @@ begin
       Min := $10000;
     end
     else
+      { not allowed as a first byte }
       Exit(False);
+    { the letter is cut off at the end }
     if I + Need >= N + 0 then
       if I + Need > N - 1 + 1 then
         Exit(False);
     for K := 1 to Need do
     begin
       B := Byte(P[I + K]);
+      { each following byte begins with the bits 10 }
       if (B and $C0) <> $80 then
         Exit(False);
       CP := (CP shl 6) or (B and $3F);
     end;
+    { written too long, too large, or half of a pair }
     if (CP < Min) or (CP > $10FFFF) or ((CP >= $D800) and (CP <= $DFFF))
     then
       Exit(False);
@@ -1397,8 +1432,10 @@ begin
   while Pos^ <> #0 do
   begin
     case Pos^ of
+      { blanks: go on }
       ' ', #9, #12, #10, #13: ;
       '-':
+        { a comment up to the end of the line }
         if Pos[1] = '-' then
         begin
           Inc(Pos, 2);
@@ -1411,11 +1448,13 @@ begin
         else
           Exit(Pos);
       '/':
+        { a comment between two marks }
         if Pos[1] = '*' then
         begin
           Inc(Pos, 2);
           while (Pos^ <> #0) and ((Pos^ <> '*') or (Pos[1] <> '/')) do
             Inc(Pos);
+          { the comment has no end }
           if Pos^ = #0 then
             Exit(nil);
           Inc(Pos);
@@ -1432,6 +1471,7 @@ end;
 
 function TSqliteStatement.AddRef: TSqliteStatement;
 begin
+  { the cache and the cursors share a statement }
   Inc(FRefs);
   Result := Self;
 end;
@@ -1439,6 +1479,7 @@ end;
 procedure TSqliteStatement.Release;
 begin
   Dec(FRefs);
+  { nobody uses it any more }
   if FRefs <= 0 then
     Free;
 end;
@@ -1456,6 +1497,7 @@ var
   I: Integer;
 begin
   for I := 1 to Length(S) do
+    { S is in lower case already }
     if LowerCase(P[I - 1]) <> S[I] then
       Exit(False);
   Result := True;
@@ -1471,9 +1513,11 @@ var
   IsDml: Boolean;
 begin
   Db := Connection.FDb;
+  { -1 only asks for the limit }
   MaxLength := sqlite3_limit(Db, SQLITE_LIMIT_SQL_LENGTH_, -1);
   if Length(Sql) > MaxLength then
     raise EDataError.Create('query string is too large');
+  { the library would stop reading there }
   if Pos(#0, Sql) > 0 then
     raise EProgrammingError.Create('the query contains a null character');
   Stmt := nil;
@@ -1485,6 +1529,7 @@ begin
     raise EInternalError.Create('prepare failed');
   end;
   try
+    { there is more than blanks behind the first statement }
     if LStripSql(Tail) <> nil then
       raise EProgrammingError.Create(
         'You can only execute one statement at a time.');
@@ -1496,6 +1541,7 @@ begin
       IsDml := StrNICmp(P, 'insert') or StrNICmp(P, 'update') or
         StrNICmp(P, 'delete') or StrNICmp(P, 'replace');
   except
+    { it belongs to nobody yet }
     sqlite3_finalize(Stmt);
     raise;
   end;
@@ -1518,6 +1564,7 @@ var
   I: Integer;
 begin
   for I := 0 to High(Adapters) do
+    { a new adapter takes the place of the old one }
     if SameType(Adapters[I].AType, AType) then
     begin
       Adapters[I].Adapter := Cast;
@@ -1546,6 +1593,7 @@ begin
   if (Obj.Kind = sqObject) and (Obj.Obj is TSqlConformable) then
     if TSqlConformable(Obj.Obj).Conform(Result) then
       Exit;
+  { the value that the caller gave for this case }
   if HasAlt then
     Exit(Alt);
   raise EProgrammingError.Create('can''t adapt');
@@ -1562,8 +1610,10 @@ begin
   FHasRowCastMap := False;
   FHasDescription := False;
   FHasLastRowId := False;
+  { how many rows FetchMany takes }
   ArraySize := 1;
   FClosed := False;
+  { not known }
   FRowCount := -1;
   RowFactory := nil;
   FConnection.CheckThread;
@@ -1583,6 +1633,7 @@ begin
   if FStatement <> nil then
   begin
     if FStatement.St <> nil then
+      { the statement may stay in the cache, so end its work }
       sqlite3_reset(FStatement.St);
     FStatement.Release;
   end;
@@ -1602,6 +1653,7 @@ var
   K: string;
   I: Integer;
 begin
+  { the names are kept in upper case }
   K := UpperCase(StrOfPChar(Key, KeyLen));
   for I := 0 to High(ConvNames) do
     if ConvNames[I] = K then
@@ -1621,6 +1673,7 @@ var
   Found: Boolean;
 begin
   Result := True;
+  { the program does not want converters }
   if FConnection.FDetectTypes = 0 then
     Exit;
   FRowCastMap := nil;
@@ -1639,6 +1692,7 @@ begin
       Pos := ColName;
       while Pos^ <> #0 do
       begin
+        { the type stands in brackets behind the name }
         if Pos^ = '[' then
           TypeStart := Pos + 1
         else if (Pos^ = ']') and (TypeStart <> nil) then
@@ -1649,6 +1703,7 @@ begin
         Inc(Pos);
       end;
     end;
+    { the type from CREATE TABLE }
     if not Found and ((FConnection.FDetectTypes and PARSE_DECLTYPES) <> 0)
     then
     begin
@@ -1679,12 +1734,14 @@ begin
     begin
       if Pos^ = '[' then
       begin
+        { the blank before the bracket goes too }
         if (Pos <> ColName) and ((Pos - 1)^ = ' ') then
           Dec(Pos);
         Break;
       end;
       Inc(Pos);
     end;
+    { only the part before the type }
     Result := StrOfPChar(ColName, Pos - ColName);
   end
   else
@@ -1702,6 +1759,7 @@ begin
     if Ord(S[I]) < 128 then
       Result := Result + S[I]
     else
+      { the sign for a letter that cannot be read }
       Result := Result + #$EF#$BF#$BD;
 end;
 
@@ -1730,6 +1788,7 @@ begin
       Converter := nil;
     { Note, sqlite3_column_bytes() must come after sqlite3_column_blob()
       or sqlite3_column_text(). }
+    { a converter gets the bytes, whatever the type is }
     if Assigned(Converter) then
     begin
       Blob := sqlite3_column_blob(St, I);
@@ -1761,6 +1820,7 @@ begin
         then
           raise EPyMemoryError.Create('');
         NBytes := sqlite3_column_bytes(St, I);
+        { the program chooses what it gets for a text }
         case FConnection.TextFactoryKind of
           tfStr:
             begin
@@ -1803,6 +1863,7 @@ procedure TSqliteCursor.CheckCursor;
 begin
   if not FInitialized then
     raise EProgrammingError.Create('Base Cursor.__init__ not called.');
+  { the same tests before each use }
   if FClosed then
     raise EProgrammingError.Create('Cannot operate on a closed cursor.');
   FConnection.CheckThread;
@@ -1817,6 +1878,7 @@ var
   Rc: Integer;
   BeginStmt: string;
 begin
+  { the level is a word that follows BEGIN }
   BeginStmt := 'BEGIN ' + string(Self.FIsolationLevel);
   Stmt := nil;
   Rc := sqlite3_prepare_v2(Self.FDb, PChar(BeginStmt), -1, Stmt, nil);
@@ -1845,6 +1907,7 @@ begin
     sqFloat: Result := sqlite3_bind_double(Stmt.St, Pos, Parameter.F);
     sqStr:
       begin
+        { the library counts in 32 bits }
         if Length(Parameter.S) > High(Integer) then
           raise EPyOverflowError.Create('string longer than INT_MAX bytes');
         Result := sqlite3_bind_text(Stmt.St, Pos, PChar(Parameter.S),
@@ -1854,6 +1917,7 @@ begin
       Result := sqlite3_bind_blob(Stmt.St, Pos, PChar(Parameter.S),
         Length(Parameter.S), SQLITE_TRANSIENT);
   else
+    { nothing that the library can keep }
     raise EProgrammingError.CreateFmt(
       'Error binding parameter %d: type ''%s'' is not supported',
       [Pos, SqlTypeName(Parameter)]);
@@ -1880,6 +1944,7 @@ begin
   case P.Kind of
     sqTuple, sqList: Items.Items := P.Items;
     sqBytes, sqByteArray:
+      { the items of bytes are numbers }
       for I := 1 to Length(P.S) do
         SqlAppend(Items, SqlInt(Ord(P.S[I])));
     sqStr:
@@ -1887,6 +1952,7 @@ begin
         I := 1;
         while I <= Length(P.S) do
         begin
+          { the items of a text are its letters }
           if Ord(P.S[I]) < $80 then
           begin
             SqlAppend(Items, SqlStr(P.S[I]));
@@ -1896,6 +1962,7 @@ begin
           begin
             SqlAppend(Items, SqlStr(System.Copy(P.S, I, 1)));
             Inc(I);
+            { take the other bytes of the letter as well }
             while (I <= Length(P.S)) and ((Ord(P.S[I]) and $C0) = $80) do
             begin
               Items.Items[High(Items.Items)].S :=
@@ -1930,6 +1997,7 @@ var
   Found: Boolean;
 begin
   NumParamsNeeded := sqlite3_bind_parameter_count(Stmt.St);
+  { for "?" the order counts }
   if (Parameters.Kind <> sqDict) and SequenceItems(Parameters, Seq) then
   begin
     { parameters passed as sequence }
@@ -1940,6 +2008,7 @@ begin
         'supplied.', [NumParamsNeeded, NumParams]);
     for I := 0 to NumParams - 1 do
     begin
+      { a name was given, but there is only an order }
       Name := sqlite3_bind_parameter_name(Stmt.St, I + 1);
       if (Name <> nil) and (Name^ <> '?') then
         Warn(Format('Binding %d (''%s'') is a named parameter, but you ' +
@@ -1948,6 +2017,7 @@ begin
           'sqlite3.ProgrammingError will be raised.', [I + 1,
           string(Name)]), EDeprecationWarning);
       Current := Seq.Items[I];
+      { the usual types go in as they are }
       if not NeedAdapt(Current) then
         Adapted := Current
       else
@@ -1955,6 +2025,7 @@ begin
       BindChecked(Stmt, I + 1, Adapted);
     end;
   end
+  { for names each one must be there }
   else if Parameters.Kind = sqDict then
   begin
     { parameters passed as dictionary }
@@ -1999,9 +2070,11 @@ var
 begin
   CheckCursor;
   GotoError := False;
+  { a callback must not use the cursor in between }
   FLocked := True;
   try
     try
+      { many: each item is one set of values }
       if Multiple then
       begin
         { the iterator of a sequence }
@@ -2010,6 +2083,7 @@ begin
             [SqlTypeName(Second)]);
       end
       else
+      { one: a list with only this set }
       begin
         ParametersList := SqlNone;
         ParametersList.Kind := sqTuple;
@@ -2028,10 +2102,12 @@ begin
 
       FStatement := FConnection.GetStatement(Operation);
 
+      { reading makes no sense with many sets of values }
       if Multiple and (sqlite3_stmt_readonly(FStatement.St) <> 0) then
         raise EProgrammingError.Create(
           'executemany() can only execute DML statements.');
 
+      { another cursor is still using it: make a new one }
       if sqlite3_stmt_busy(FStatement.St) <> 0 then
       begin
         FStatement.Release;
@@ -2041,6 +2117,7 @@ begin
 
       sqlite3_reset(FStatement.St);
       if FStatement.IsDml then
+        { only changes are counted }
         FRowCount := 0
       else
         FRowCount := -1;
@@ -2057,6 +2134,7 @@ begin
         BindParameters(FStatement, ParametersList.Items[P]);
 
         Rc := sqlite3_step(FStatement.St);
+        { neither ready nor a row }
         if (Rc <> SQLITE_DONE) and (Rc <> SQLITE_ROW) then
         begin
           E := TakePending;
@@ -2068,6 +2146,7 @@ begin
               SqliteUnraisableHook(E, 'callback');
             E.Free;
           end;
+          { raises an error, if the library has one }
           SetError(FConnection.FDb);
           { goto error, with no exception: the statement was empty }
           GotoError := True;
@@ -2083,6 +2162,7 @@ begin
         end;
 
         NumCols := sqlite3_column_count(FStatement.St);
+        { the names of the columns, once for all sets }
         if not FHasDescription and (NumCols > 0) then
         begin
           FHasDescription := True;
@@ -2096,9 +2176,11 @@ begin
           end;
         end;
 
+        { no rows (left) }
         if Rc = SQLITE_DONE then
         begin
           if FStatement.IsDml then
+            { add up the rows of all sets }
             Inc(FRowCount, sqlite3_changes(FConnection.FDb));
           sqlite3_reset(FStatement.St);
         end;
@@ -2122,6 +2204,7 @@ begin
   finally
     FLocked := False;
   end;
+  { nothing to read, so give the statement back }
   if (FStatement <> nil) and (sqlite3_stmt_busy(FStatement.St) = 0) then
     ClearStatement;
 end;
@@ -2162,6 +2245,7 @@ begin
 
   { Commit if needed }
   Db := FConnection.FDb;
+  { in the old mode a script begins outside a transaction }
   if (FConnection.FAutocommit = acLegacy) and
     (sqlite3_get_autocommit(Db) = 0) then
   begin
@@ -2181,6 +2265,7 @@ begin
     Rc := sqlite3_prepare_v2(Db, SqlScript, SqlLen + 1, Stmt, @Tail);
     if Rc = SQLITE_OK then
     begin
+      { the rows of a script are not wanted }
       repeat
         Rc := sqlite3_step(Stmt);
       until Rc <> SQLITE_ROW;
@@ -2191,8 +2276,10 @@ begin
       SetError(Db);
       raise EInternalError.Create('executescript failed');
     end;
+    { the end of the script }
     if Tail^ = #0 then
       Break;
+    { go on behind the statement }
     Dec(SqlLen, Tail - SqlScript);
     SqlScript := Tail;
   end;
@@ -2207,15 +2294,18 @@ var
 begin
   Row := SqlNone;
   CheckCursor;
+  { nothing (more) to read }
   if FStatement = nil then
     Exit(False);
   Stmt := FStatement.St;
   FLocked := True;  { GH-80254: Prevent recursive use of cursors. }
   try
+    { the row that is ready already }
     Row := FetchOneRow;
   finally
     FLocked := False;
   end;
+  { fetch the next one, so that the end is known }
   Rc := sqlite3_step(Stmt);
   if Rc = SQLITE_DONE then
   begin
@@ -2226,6 +2316,7 @@ begin
   else if Rc <> SQLITE_ROW then
   begin
     try
+      { the reading is over, also after an error }
       SetError(FConnection.FDb);
     finally
       ClearStatement;
@@ -2233,6 +2324,7 @@ begin
   end;
   if PendingError <> nil then
     raise TakePending;
+  { the program may want something else than a tuple }
   if Assigned(RowFactory) then
     Row := RowFactory(Self, Row);
   Result := True;
@@ -2259,6 +2351,7 @@ begin
   begin
     SqlAppend(Result, Row);
     Inc(Counter);
+    { 0 never comes here, so it means all rows }
     if Counter = Size then
       Break;
   end;
@@ -2306,6 +2399,7 @@ var
   I: Integer;
 begin
   for I := 0 to High(ALLOWED) do
+    { capital letters do not count }
     if sqlite3_stricmp(PChar(Level), ALLOWED[I]) = 0 then
       Exit(ALLOWED[I]);
   raise EPyValueError.Create('isolation_level string must be '''', ' +
@@ -2327,6 +2421,7 @@ end;
 { autocommit_converter }
 function AutocommitConverter(const V: TSqlValue): TAutocommitMode;
 begin
+  { only these three values are allowed }
   if (V.Kind = sqBool) and (V.I <> 0) then
     Exit(acEnabled);
   if (V.Kind = sqBool) and (V.I = 0) then
@@ -2361,12 +2456,14 @@ begin
     Flags := Flags or SQLITE_OPEN_URI;
   Rc := sqlite3_open_v2(PChar(Database), H, Flags, nil);
   if Rc = SQLITE_OK then
+    { how long to wait for a database in use }
     sqlite3_busy_timeout(H, Trunc(Timeout * 1000));
   if (H = nil) and (Rc = SQLITE_NOMEM) then
     raise EPyMemoryError.Create('');
   if Rc <> SQLITE_OK then
   begin
     try
+      { the text of the error is in the handle }
       SetError(H);
     finally
       sqlite3_close_v2(H);
@@ -2380,6 +2477,7 @@ begin
   FIsolationLevel := Level;
   FAutocommit := Mode;
   FCheckSameThread := CheckSameThread;
+  { only this thread may use it }
   FThreadIdent := GetCurrentThreadId;
   FBlobs := TList.Create;
   FOwnCursors := TList.Create;
@@ -2388,6 +2486,7 @@ begin
   TextFactoryKind := tfStr;
   FInitialized := True;
 
+  { in this mode there is always a transaction }
   if Mode = acDisabled then
     ExecStmt('BEGIN');
 end;
@@ -2399,12 +2498,14 @@ begin
   { the cursors that Execute made go first, then the blobs are closed }
   if FOwnCursors <> nil then
     for I := 0 to FOwnCursors.Count - 1 do
+      { those that Execute made belong to the connection }
       TObject(FOwnCursors[I]).Free;
   FOwnCursors.Free;
   if FBlobs <> nil then
     for I := 0 to FBlobs.Count - 1 do
     begin
       TSqliteBlob(FBlobs[I]).CloseBlob;
+      { the program may still have the object }
       TSqliteBlob(FBlobs[I]).FConnection := nil;
     end;
   FBlobs.Free;
@@ -2414,6 +2515,7 @@ begin
     try
       DoClose;
     except
+      { a destructor must not raise }
       on E: Exception do
         if Assigned(SqliteUnraisableHook) then
           SqliteUnraisableHook(E, 'connection');
@@ -2421,6 +2523,7 @@ begin
   for I := 0 to High(FCacheStmt) do
     FCacheStmt[I].Release;
   if FContexts <> nil then
+    { only now, as the closing may still call them }
     for I := 0 to FContexts.Count - 1 do
       TObject(FContexts[I]).Free;
   FContexts.Free;
@@ -2461,6 +2564,7 @@ begin
     if FCacheSql[I] = Sql then
     begin
       S := FCacheStmt[I];
+      { used now, so it goes to the front }
       for K := I downto 1 do
       begin
         FCacheSql[K] := FCacheSql[K - 1];
@@ -2474,6 +2578,7 @@ begin
   if FCacheSize <= 0 then
     { maxsize=0: nothing is kept }
     Exit;
+  { full: the one that was not used for longest goes }
   if Length(FCacheSql) >= FCacheSize then
   begin
     FCacheStmt[High(FCacheStmt)].Release;
@@ -2488,6 +2593,7 @@ begin
     FCacheStmt[K] := FCacheStmt[K - 1];
   end;
   FCacheSql[0] := Sql;
+  { the cache holds it as well }
   FCacheStmt[0] := Result.AddRef;
 end;
 
@@ -2515,10 +2621,12 @@ begin
   if FDb = nil then
     Exit;
   Failed := nil;
+  { what was not committed is lost, as in Python }
   if (FAutocommit = acDisabled) and (sqlite3_get_autocommit(FDb) = 0) then
     try
       ExecStmt('ROLLBACK');
     except
+      { close first, raise later }
       Failed := Exception(AcquireExceptionObject);
     end;
   { the statements go before the database }
@@ -2527,6 +2635,7 @@ begin
   FCacheStmt := nil;
   FCacheSql := nil;
   H := FDb;
+  { first, so that nothing uses it any more }
   FDb := nil;
   sqlite3_close_v2(H);
   FTraceCtx := nil;
@@ -2557,6 +2666,7 @@ begin
   CheckThread;
   CheckConnection;
   Blob := nil;
+  { 1 for writing }
   Rc := sqlite3_blob_open(FDb, PChar(Name), PChar(Table), PChar(Column),
     Row, Ord(not ReadOnly), Blob);
   if Rc = SQLITE_MISUSE then
@@ -2582,6 +2692,7 @@ begin
   if not FInitialized then
     raise EProgrammingError.Create('Base Connection.__init__ not called.');
   { pysqlite_close_all_blobs }
+  { before the database itself }
   for I := 0 to FBlobs.Count - 1 do
     TSqliteBlob(FBlobs[I]).CloseBlob;
   DoClose;
@@ -2601,11 +2712,13 @@ begin
   CheckConnection;
   if FAutocommit = acLegacy then
   begin
+    { only if there is a transaction }
     if sqlite3_get_autocommit(FDb) = 0 then
       ExecStmt('COMMIT');
   end
   else if FAutocommit = acDisabled then
   begin
+    { the next one begins at once }
     ExecStmt('COMMIT');
     ExecStmt('BEGIN');
   end;
@@ -2631,6 +2744,7 @@ end;
 procedure SetResult(Context: Pointer; const PyVal: TSqlValue);
 begin
   case PyVal.Kind of
+    { back in the types of the library }
     sqNone: sqlite3_result_null(Context);
     sqBool, sqInt, sqBigInt:
       sqlite3_result_int64(Context, LongAsInt64(PyVal));
@@ -2658,6 +2772,7 @@ var
   Blob: Pointer;
 begin
   Result := SqlTuple([]);
+  { the arguments of the call as a tuple }
   SetLength(Result.Items, Argc);
   for I := 0 to Argc - 1 do
   begin
@@ -2697,12 +2812,14 @@ procedure SetSqliteError(Context: Pointer; E: Exception; const Msg: string);
 var
   Ctx: TCallbackContext;
 begin
+  { these two have numbers of their own }
   if E is EPyMemoryError then
     sqlite3_result_error_nomem(Context)
   else if E is EPyOverflowError then
     sqlite3_result_error_toobig(Context)
   else
     sqlite3_result_error(Context, PChar(Msg), -1);
+  { the program may want to see the error itself }
   Ctx := TCallbackContext(sqlite3_user_data(Context));
   PrintOrClear(E, Ctx);
 end;
@@ -2713,6 +2830,7 @@ var
   Ctx: TCallbackContext;
   Args, Ret: TSqlValue;
 begin
+  { no exception may go through the code of the library }
   try
     Args := BuildPyParams(Context, Argc, Argv);
     Ctx := TCallbackContext(sqlite3_user_data(Context));
@@ -2737,6 +2855,7 @@ var
   Args: TSqlValue;
 begin
   Ctx := TCallbackContext(sqlite3_user_data(Context));
+  { the library keeps room for one reference for each group }
   Instance := PSqlAggregate(sqlite3_aggregate_context(Context,
     SizeOf(Pointer)));
   if Instance = nil then
@@ -2745,6 +2864,7 @@ begin
       'unable to allocate SQLite aggregate context');
     Exit;
   end;
+  { the first row of the group }
   if Instance^ = nil then
     try
       Instance^ := Ctx.AggClass.Create;
@@ -2784,7 +2904,9 @@ var
   Ret: TSqlValue;
   Agg: TSqlAggregate;
 begin
+  { 0 only asks for it }
   Instance := PSqlAggregate(sqlite3_aggregate_context(Context, 0));
+  { the group had no rows }
   if (Instance = nil) or (Instance^ = nil) then
     Exit;
   Agg := Instance^;
@@ -2802,6 +2924,7 @@ begin
           'user-defined aggregate''s ''finalize'' method raised error');
     end;
   finally
+    { the object lived for one group only }
     Agg.Free;
   end;
 end;
@@ -2821,6 +2944,7 @@ begin
   CheckThread;
   CheckConnection;
   if Deterministic then
+  { the same input always gives the same result }
   begin
     if sqlite3_libversion_number() < 3008003 then
       raise ENotSupportedError.Create(
@@ -2842,6 +2966,7 @@ var
   Cls: PSqlAggregate;
   Args: TSqlValue;
 begin
+  { a row leaves the window }
   Cls := PSqlAggregate(sqlite3_aggregate_context(Context, SizeOf(Pointer)));
   try
     Args := BuildPyParams(Context, Argc, Params);
@@ -2872,6 +2997,7 @@ var
 begin
   Cls := PSqlAggregate(sqlite3_aggregate_context(Context, SizeOf(Pointer)));
   try
+    { the result so far }
     Res := Cls^.Value;
   except
     on E: EPyAttributeError do
@@ -2908,6 +3034,7 @@ begin
       'SQLite 3.25.0 or higher');
   CheckThread;
   CheckConnection;
+  { nothing removes the function }
   if AggregateClass = nil then
     Rc := sqlite3_create_window_function(FDb, PChar(Name), NumParams,
       SQLITE_UTF8, nil, nil, nil, nil, nil, nil)
@@ -2956,10 +3083,12 @@ function AuthorizerCallback(Ctx: Pointer; Action: Integer; Arg1, Arg2,
 var
   Ret: TSqlValue;
 begin
+  { forbid it when anything goes wrong }
   Result := SQLITE_DENY;
   try
     Ret := TCallbackContext(Ctx).Authorizer(Action, StrOrNone(Arg1),
       StrOrNone(Arg2), StrOrNone(DbName), StrOrNone(Source));
+    { the answer is a number }
     if Ret.Kind in [sqInt, sqBool] then
     begin
       if (Ret.I < Low(Integer)) or (Ret.I > High(Integer)) then
@@ -2971,6 +3100,7 @@ begin
       raise EPyOverflowError.Create(
         'Python int too large to convert to C int')
     else
+      { no number: forbid it }
       Result := SQLITE_DENY;
   except
     on E: Exception do
@@ -3001,12 +3131,14 @@ var
   Ret: TSqlValue;
 begin
   try
+    { true stops the statement }
     Ret := TCallbackContext(Ctx).Progress();
     Result := Ord(Truth(Ret));
   except
     on E: Exception do
     begin
       PrintOrClear(E, TCallbackContext(Ctx));
+      { anything but 0 stops it }
       Result := -1;
     end;
   end;
@@ -3022,6 +3154,7 @@ begin
   if T <> SQLITE_TRACE_STMT then
     Exit;
   try
+    { the statement with its values }
     Expanded := sqlite3_expanded_sql(Stmt);
     if Expanded = nil then
     begin
@@ -3053,6 +3186,7 @@ begin
   CheckConnection;
   if not Assigned(Callable) then
   begin
+    { none any more }
     Rc := sqlite3_set_authorizer(FDb, nil, nil);
     FAuthorizerCtx := nil;
   end
@@ -3117,6 +3251,7 @@ end;
 
 procedure TSqliteConnection.EnableLoadExtension(OnOff: Boolean);
 begin
+  { not in every library }
   if Pointer(sqlite3_enable_load_extension) = nil then
     raise EPyAttributeError.Create('''sqlite3.Connection'' object has no ' +
       'attribute ''enable_load_extension''');
@@ -3137,6 +3272,7 @@ begin
   CheckThread;
   CheckConnection;
   ErrMsg := nil;
+  { without a name the library finds the function itself }
   if HasEntryPoint then
     Entry := PChar(EntryPoint)
   else
@@ -3147,6 +3283,7 @@ end;
 
 procedure TSqliteConnection.CheckThread;
 begin
+  { the library is not always safe for more }
   if FCheckSameThread then
     if GetCurrentThreadId <> FThreadIdent then
       raise EProgrammingError.CreateFmt('SQLite objects created in a ' +
@@ -3176,6 +3313,7 @@ end;
 function TSqliteConnection.GetInTransaction: Boolean;
 begin
   CheckConnection;
+  { the library works alone outside a transaction }
   Result := sqlite3_get_autocommit(FDb) = 0;
 end;
 
@@ -3207,10 +3345,12 @@ begin
   Result := Cursor;
   try
     Result.QueryExecute(False, Sql, Parameters, True);
+  { the cursor belongs to nobody yet }
   except
     Result.Free;
     raise;
   end;
+  { the connection frees it later }
   FOwnCursors.Add(Result);
 end;
 
@@ -3248,6 +3388,7 @@ var
   RetVal: TSqlValue;
 begin
   Result := 0;
+  { it failed before: do no more }
   if PendingError <> nil then
     Exit;
   try
@@ -3266,6 +3407,7 @@ begin
   { PyLong_AsLongAndOverflow }
   if RetVal.Kind in [sqInt, sqBool] then
   begin
+    { only the sign counts }
     if RetVal.I > 0 then
       Result := 1
     else if RetVal.I < 0 then
@@ -3337,6 +3479,7 @@ begin
   if Target = Self then
     raise EPyValueError.Create(
       'target cannot be the same connection instance');
+  { all pages at once }
   if Pages = 0 then
     Pages := -1;
   BckConn := Target.FDb;
@@ -3349,10 +3492,12 @@ begin
   repeat
     Rc := sqlite3_backup_step(BckHandle, Pages);
     if Assigned(Progress) then
+      { the program may show how far it is }
       try
         Progress(Rc, sqlite3_backup_remaining(BckHandle),
           sqlite3_backup_pagecount(BckHandle));
       except
+        { stop the backup before the error goes on }
         sqlite3_backup_finish(BckHandle);
         raise;
       end;
@@ -3362,6 +3507,7 @@ begin
       sqlite3_sleep(SleepMs);
   until not ((Rc = SQLITE_OK) or (Rc = SQLITE_BUSY) or
     (Rc = SQLITE_LOCKED));
+  { this also gives the error of the steps }
   Rc := sqlite3_backup_finish(BckHandle);
   if Rc <> SQLITE_OK then
   begin
@@ -3384,6 +3530,7 @@ begin
   Flags := SQLITE_SERIALIZE_NOCOPY;
   Size := 0;
   Data := sqlite3_serialize(FDb, PChar(Name), @Size, Flags);
+  { without a copy only databases in memory work }
   if Data = nil then
   begin
     Flags := Flags and not SQLITE_SERIALIZE_NOCOPY;
@@ -3392,6 +3539,7 @@ begin
   if Data = nil then
     raise EOperationalError.CreateFmt('unable to serialize ''%s''', [Name]);
   Result := StrOfPChar(Data, Size);
+  { only a copy is ours to free }
   if (Flags and SQLITE_SERIALIZE_NOCOPY) = 0 then
     sqlite3_free(Data);
 end;
@@ -3409,6 +3557,7 @@ begin
   CheckThread;
   CheckConnection;
   Size := Length(Data);
+  { the library frees it, so it must come from there }
   Buf := sqlite3_malloc64(Size);
   if Buf = nil then
     raise EPyMemoryError.Create('');
@@ -3441,6 +3590,7 @@ begin
       try
         Rollback;
       except
+      { the first error is the one to report }
       end;
       raise;
     end;
@@ -3454,6 +3604,7 @@ function TSqliteConnection.SetLimit(Category, Limit: Integer): Integer;
 begin
   CheckThread;
   CheckConnection;
+  { the old value comes back }
   Result := sqlite3_limit(FDb, Category, Limit);
   if Result < 0 then
     raise EProgrammingError.Create('''category'' is out of bounds');
@@ -3497,6 +3648,7 @@ begin
     SetError(FDb);
     raise EInternalError.Create('db_config failed');
   end;
+  { the library refused to change it }
   if Ord(Enable) <> Actual then
     raise EOperationalError.Create('Unable to set config');
 end;
@@ -3510,6 +3662,7 @@ begin
   if not IsIntConfig(Op) then
     raise EPyValueError.CreateFmt('unknown config ''op'': %d', [Op]);
   Current := 0;
+  { -1 changes nothing }
   Rc := sqlite3_db_config(FDb, Op, -1, @Current);
   if Rc <> SQLITE_OK then
   begin
@@ -3538,11 +3691,13 @@ begin
   FAutocommit := AutocommitConverter(V);
   if FAutocommit = acEnabled then
   begin
+    { leave a transaction that is open }
     if sqlite3_get_autocommit(FDb) = 0 then
       ExecStmt('COMMIT');
   end
   else if FAutocommit = acDisabled then
   begin
+    { there must be one now }
     if sqlite3_get_autocommit(FDb) <> 0 then
       ExecStmt('BEGIN');
   end;
@@ -3552,6 +3707,7 @@ end;
 
 function SqlQuoteReplace(const S: string; C: Char): string;
 begin
+  { a quote inside a name is written twice }
   Result := StringReplace(S, C, C + C, [rfReplaceAll]);
 end;
 
@@ -3565,6 +3721,7 @@ var
   TableName, Sql, TableNameIdent, Q, Cols: string;
 
   procedure Yield(const S: string);
+  { Python gives the lines one by one, here they are collected }
   begin
     SetLength(Lines, Length(Lines) + 1);
     Lines[High(Lines)] := S;
@@ -3605,6 +3762,7 @@ begin
     begin
       TableName := SchemaRes.Items[I].Items[0].S;
       Sql := SchemaRes.Items[I].Items[2].S;
+      { the counters of the table keys; they come at the end }
       if TableName = 'sqlite_sequence' then
       begin
         Rows := Cu.Execute('SELECT * FROM "sqlite_sequence";').FetchAll;
@@ -3621,8 +3779,10 @@ begin
       end
       else if TableName = 'sqlite_stat1' then
         Yield('ANALYZE "sqlite_master";')
+      { other tables of the library are made by themselves }
       else if System.Copy(TableName, 1, 7) = 'sqlite_' then
         Continue
+      { these must be put into the list of tables by hand }
       else if System.Copy(Sql, 1, 20) = 'CREATE VIRTUAL TABLE' then
       begin
         if not WriteableSchema then
@@ -3650,6 +3810,7 @@ begin
       begin
         if K > 0 then
           Cols := Cols + ',';
+        { the library itself puts the values into quotes }
         Cols := Cols + '''||quote("' + SqlQuoteReplace(ColumnNames[K], '"') +
           '")||''';
       end;
@@ -3695,11 +3856,13 @@ begin
       [SqlTypeName(Data)]);
   FData := Data;
   FHasDescription := Cursor.FHasDescription;
+  { a copy, as the cursor may read something else later }
   FDescription := System.Copy(Cursor.FDescription);
 end;
 
 function TSqliteRow.Item(Index: Integer): TSqlValue;
 begin
+  { from the end, as in Python }
   if Index < 0 then
     Inc(Index, Length(FData.Items));
   if (Index < 0) or (Index >= Length(FData.Items)) then
@@ -3713,6 +3876,7 @@ var
 begin
   if Left = Right then
     Exit(True);
+  { other letters must be exactly the same }
   for I := 1 to Length(Left) do
     if Ord(Left[I]) >= 128 then
       Exit(False);
@@ -3729,6 +3893,7 @@ begin
   if not FHasDescription then
     raise EPyIndexError.Create('No item with key ' + ReprStr(Key));
   for I := 0 to High(FDescription) do
+    { the first column with this name }
     if EqualIgnoreCase(Key, FDescription[I]) then
       Exit(FData.Items[I]);
   raise EPyIndexError.Create('No item with that key');
@@ -3775,6 +3940,7 @@ destructor TSqliteBlob.Destroy;
 begin
   CloseBlob;
   if (FConnection <> nil) and (FConnection.FBlobs <> nil) then
+    { the connection must not close it again }
     FConnection.FBlobs.Remove(Self);
   inherited Destroy;
 end;
@@ -3784,6 +3950,7 @@ var
   Blob: Pointer;
 begin
   if FBlob <> nil then
+  { cleared first, so that it is closed only once }
   begin
     Blob := FBlob;
     FBlob := nil;
@@ -3812,6 +3979,7 @@ end;
 
 procedure TSqliteBlob.SetError(Rc: Integer);
 begin
+  { raises if the library has an error }
   Sqlite3.SetError(FConnection.FDb);
   raise EInternalError.Create('blob error');
 end;
@@ -3868,6 +4036,7 @@ var
 begin
   BlobLen := sqlite3_blob_bytes(FBlob);
   RemainingLen := BlobLen - Offset;
+  { the size of a blob is fixed }
   if Length(Buf) > RemainingLen then
     raise EPyValueError.Create('data longer than blob length');
   if Buf = '' then
@@ -3890,6 +4059,7 @@ var
 begin
   CheckBlob;
   BlobLen := sqlite3_blob_bytes(FBlob);
+  { 0 from the start, 1 from here, 2 from the end }
   case Origin of
     0: ;
     1:
@@ -3975,6 +4145,7 @@ begin
       Stop := High(Int64);
   if Start < 0 then
   begin
+    { from the end }
     Inc(Start, Len);
     if Start < 0 then
       if Step < 0 then
@@ -4006,6 +4177,7 @@ begin
       Stop := Len;
   if Step < 0 then
   begin
+    { count the items, the last one included }
     if Stop < Start then
       Exit((Start - Stop - 1) div (-Step) + 1);
   end
@@ -4023,8 +4195,10 @@ begin
   CheckBlob;
   N := AdjustSlice(sqlite3_blob_bytes(FBlob), HasStart, Start, HasStop,
     Stop, Step);
+  { one piece }
   if Step = 1 then
     Exit(ReadMultiple(N, Start));
+  { read the whole part, then take single bytes }
   Blob := ReadMultiple(Stop - Start, Start);
   Result := '';
   SetLength(Result, N);
@@ -4046,6 +4220,7 @@ begin
     raise EPyTypeError.CreateFmt('''%s'' object cannot be interpreted as ' +
       'an integer', [SqlTypeName(Value)]);
   I := SubscriptIndex(Index);
+  { too large in any case }
   if Value.Kind = sqBigInt then
     Val := -1
   else
@@ -4067,12 +4242,14 @@ begin
     Stop, Step);
   if N = 0 then
     Exit;
+  { the size cannot change }
   if Length(Value) <> N then
     raise EPyIndexError.Create('Blob slice assignment is wrong size')
   else if Step = 1 then
     InnerWrite(Value, Start)
   else
   begin
+    { read, change some bytes and write all back }
     BlobBuf := ReadMultiple(Stop - Start, Start);
     J := 0;
     for I := 0 to N - 1 do
@@ -4093,6 +4270,7 @@ end;
 
 procedure TSqlAggregate.Step(const Args: TSqlValue);
 begin
+  { the message is the one of Python }
   raise EPyAttributeError.CreateFmt('''%s'' object has no attribute ' +
     '''step''', [ClassName]);
 end;
@@ -4122,6 +4300,7 @@ end;
 function SqliteConnect(const Database: string; Timeout: Double;
   DetectTypes: Integer): TSqliteConnection;
 begin
+  { the usual values of Python }
   Result := SqliteConnect(Database, Timeout, DetectTypes, SqlStr(''), True,
     nil, 128, False, SqlInt(LEGACY_TRANSACTION_CONTROL));
 end;
@@ -4142,6 +4321,7 @@ function SqliteConnect(const Database: string; Timeout: Double;
   CachedStatements: Integer; Uri: Boolean;
   const Autocommit: TSqlValue): TSqliteConnection;
 begin
+  { the program may bring its own class }
   if AFactory = nil then
     AFactory := TSqliteConnection;
   Result := AFactory.Create(Database, Timeout, DetectTypes, IsolationLevel,
@@ -4172,6 +4352,7 @@ var
   Name: string;
   I: Integer;
 begin
+  { names count without capital letters }
   Name := UpperCase(TypeName);
   for I := 0 to High(ConvNames) do
     if ConvNames[I] = Name then
@@ -4223,6 +4404,7 @@ begin
     P := Pos('.', S);
     Part := System.Copy(S, 1, P - 1);
     Delete(S, 1, P);
+    { one number for each part }
     SetLength(Result, Length(Result) + 1);
     Result[High(Result)] := StrToInt64(Part);
   end;
@@ -4276,6 +4458,7 @@ begin
   Warn(Format(DEPRECATED_MSG, ['datetime adapter']), EDeprecationWarning);
   { val.isoformat(" ") }
   S := DateTimeIsoFormat(Val.Date);
+  { a blank in place of the "T" }
   S[11] := ' ';
   Result := SqlStr(S);
 end;
@@ -4286,6 +4469,7 @@ var
   T: string;
 begin
   T := Trim(S);
+  { "$" would begin a number in Pascal }
   if not TryStrToInt(T, Result) or (T = '') or (T[1] = '$') then
     raise EPyValueError.CreateFmt(
       'invalid literal for int() with base 10: %s', [ReprBytes(S)]);
@@ -4298,6 +4482,7 @@ begin
   Result := nil;
   Start := 1;
   for I := 1 to Length(S) + 1 do
+    { the end of the text counts as a mark as well }
     if (I > Length(S)) or (S[I] = Sep) then
     begin
       SetLength(Result, Length(Result) + 1);
@@ -4328,6 +4513,7 @@ begin
   Warn(Format(DEPRECATED_MSG, ['timestamp converter']),
     EDeprecationWarning);
   Parts := SplitBy(Val, ' ');
+  { the time may not be missing }
   if Length(Parts) <> 2 then
     raise EPyValueError.CreateFmt('not enough values to unpack ' +
       '(expected 2, got %d)', [Length(Parts)]);
@@ -4340,6 +4526,7 @@ begin
     raise EPyValueError.Create('not enough values to unpack (expected 3)');
   if Length(TimeFull) = 2 then
   begin
+    { fill up with zeros or cut off after six digits }
     // int('{:0<6.6}'.format(timepart_full[1].decode()))
     Frac := System.Copy(TimeFull[1], 1, 6);
     while Length(Frac) < 6 do
@@ -4358,6 +4545,7 @@ var
   DT: TDateTimeRec;
 begin
   { the local offset of now, as SysUtils knows it }
+  { the offset is in minutes }
   DT := DateTimeUtcFromTimestamp(Ticks - GetLocalTimeOffset * 60.0);
   Y := DT.Date.Year;
   Mo := DT.Date.Month;
@@ -4404,6 +4592,7 @@ initialization
   RegisterAdapter(SqlTypeOfKind(sqDateTime), @Defaults.AdaptDateTime);
   RegisterConverter('date', @Defaults.ConvertDate);
   RegisterConverter('timestamp', @Defaults.ConvertTimestamp);
+  { the adapters above are not for basic types }
   BaseTypeAdapted := False;
 
 finalization

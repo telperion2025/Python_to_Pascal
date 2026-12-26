@@ -767,6 +767,7 @@ type
   {$ENDIF}
 
   PAddrInfoRec = ^TAddrInfoRec;
+  { one address found by getaddrinfo; the order differs on Windows }
   TAddrInfoRec = record
     Flags, Family, SockType, Protocol: LongInt;
     {$IFDEF WINDOWS}
@@ -797,6 +798,7 @@ type
   end;
 
   PServEntRec = ^TServEntRec;
+  { a service; the order differs between the two versions of Windows }
   TServEntRec = record
     Name: PAnsiChar;
     Aliases: PPAnsiCharList;
@@ -835,6 +837,7 @@ const
 {$IFDEF WINDOWS}{$DEFINE STDCALLS}{$ENDIF}
 
 {$MACRO ON}
+{ how the functions of the library are called on this system }
 {$IFDEF STDCALLS}{$DEFINE SOCKCALL := stdcall}
 {$ELSE}{$DEFINE SOCKCALL := cdecl}{$ENDIF}
 
@@ -1004,6 +1007,7 @@ function c_sigtimedwait(constref S: TCSigSet; Info: Pointer;
 {$IFDEF WINDOWS}
 type
   TWinFdSet = record
+    { the list of sockets that select of Windows takes }
     Count: LongWord;
     Fds: array[0..63] of PtrUInt;
   end;
@@ -1138,6 +1142,7 @@ begin
   {$IFDEF WINDOWS}
   Result := c_WSAGetLastError;
   {$ELSE}
+  { each thread has an error number of its own }
   Result := c_errno^;
   {$ENDIF}
 end;
@@ -1155,6 +1160,7 @@ end;
 function SockErrorOf(E: Integer): EPyOSError;
 begin
   {$IFDEF WINDOWS}
+  { the numbers of Windows have texts of their own }
   Result := PyWindowsError(E);
   {$ELSE}
   Result := PyOSError(E);
@@ -1173,6 +1179,7 @@ var
   Ex: EPyGaiError;
 begin
   {$IFDEF LINUX}
+  { the real reason is in the normal error number }
   if E = EAI_SYSTEM then
     SetError;
   Ex := EPyGaiError.CreateErrno(E, string(AnsiString(c_gai_strerror(E))));
@@ -1201,6 +1208,7 @@ var
 begin
   c_QueryPerformanceCounter(T);
   c_QueryPerformanceFrequency(F);
+  { split, so that the product does not overflow }
   Result := (T div F) * SEC_TO_NS + (T mod F) * SEC_TO_NS div F;
 end;
 {$ELSE}
@@ -1208,6 +1216,7 @@ var
   T: TClockSpec;
 begin
   c_clock_gettime(CLOCK_MONOTONIC, T);
+  { seconds and billionths in one number }
   Result := T.Sec * SEC_TO_NS + T.NSec;
 end;
 {$ENDIF}
@@ -1218,6 +1227,7 @@ var
   Now_: Int64;
 begin
   Now_ := MonotonicNs;
+  { so long that it never ends }
   if Timeout > High(Int64) - Now_ then
     Result := High(Int64)
   else
@@ -1230,6 +1240,7 @@ begin
   if T >= 0 then
   begin
     Result := T div MS_TO_NS;
+    { rather wait a little too long than too short }
     if T mod MS_TO_NS <> 0 then
       Inc(Result);
   end
@@ -1244,8 +1255,10 @@ const
 var
   D: Double;
 begin
+  { NaN differs from everything, so test it first }
   if IsNan(Seconds) then
     raise EPyValueError.Create('Invalid value NaN (not a number)');
+  { without a limit }
   if Seconds = TimeoutNone then
     Exit(-1);
   if Abs(Seconds) > 1e18 then
@@ -1253,7 +1266,9 @@ begin
   D := Seconds * 1e9;
   if D >= 0 then
   begin
+    { larger numbers have no fraction in a Double }
     if D < 9.0e15 then
+      { round away from zero, as Python does }
       if Frac(D) > 0 then
         D := Int(D) + 1;
   end
@@ -1274,8 +1289,10 @@ end;
 { _PyTime_AsSecondsDouble }
 function TimeoutSeconds(T: Int64): Double;
 begin
+  { any negative time stands for "no limit" }
   if T < 0 then
     Result := TimeoutNone
+  { whole seconds without a rounding error }
   else if T mod SEC_TO_NS = 0 then
     Result := T div SEC_TO_NS
   else
@@ -1290,6 +1307,7 @@ var
   Quote: Char;
 begin
   Quote := '''';
+  { Python prefers single quotes and changes them only when it helps }
   if (Pos('''', S) > 0) and (Pos('"', S) = 0) then
     Quote := '"';
   Result := 'b' + Quote;
@@ -1312,6 +1330,7 @@ end;
 
 function NoAddr: TSockAddress;
 begin
+  { no address at all, like None in Python }
   Result.Shape := asNone;
   Result.Host := '';
   Result.Port := 0;
@@ -1323,6 +1342,7 @@ end;
 
 function InetAddr(const Host: string; Port: Integer): TSockAddress;
 begin
+  { set all fields first, then those that count }
   Result := NoAddr;
   Result.Shape := asInet;
   Result.Family := AF_INET;
@@ -1346,6 +1366,7 @@ function UnixAddr(const Path: RawByteString): TSockAddress;
 begin
   Result := NoAddr;
   Result.Shape := asUnix;
+  { the number of AF_UNIX, also on systems without it }
   Result.Family := 1;
   Result.Path := Path;
 end;
@@ -1359,6 +1380,7 @@ begin
       IntToStr(Addr.Port) + ', ' + IntToStr(Addr.FlowInfo) + ', ' +
       IntToStr(Addr.ScopeId) + ')';
     asUnix:
+      { a name in the abstract space begins with a zero byte }
       if (Addr.Path <> '') and (Addr.Path[1] = #0) then
         Result := BytesReprOf(Addr.Path)
       else
@@ -1389,6 +1411,7 @@ end;
 
 function NtoS(X: Word): Word; inline;
 begin
+  { the network sends the high byte first }
   Result := BEtoN(X);
 end;
 
@@ -1397,6 +1420,7 @@ var
   Buf: array[0..63] of AnsiChar;
 begin
   Buf[0] := #0;
+  { the library writes the usual text form }
   if c_inet_ntop(Family, Bytes, @Buf[0], SizeOf(Buf)) = nil then
     SetError;
   Result := string(AnsiString(PAnsiChar(@Buf[0])));
@@ -1409,6 +1433,7 @@ var
   N: LongInt;
 {$ENDIF}
 begin
+  { the system gave no address }
   if Len = 0 then
     Exit(NoAddr);
   case S.Family of
@@ -1421,10 +1446,12 @@ begin
       begin
         N := Len - 2;
         Result := UnixAddr('');
+        { an abstract name may hold zero bytes, so its length counts }
         if (N > 0) and (S.UnPath[0] = #0) then
           SetString(Result.Path, PAnsiChar(@S.UnPath[0]), N)
         else
         begin
+          { a path ends at the first zero byte }
           N := 0;
           while (N <= High(S.UnPath)) and (S.UnPath[N] <> #0) do
             Inc(N);
@@ -1446,6 +1473,7 @@ var
   I: Integer;
 begin
   for I := 1 to Length(S) do
+    { bytes from 128 on belong to other letters }
     if S[I] >= #128 then
       Exit(False);
   Result := True;
@@ -1478,6 +1506,7 @@ begin
       on E: EPyUnicodeError do
         raise EPyTypeError.Create('encoding of hostname failed');
     end;
+  { the C functions would stop at the zero byte }
   if Pos(#0, Result) > 0 then
     raise EPyTypeError.Create('host name must not contain null character');
 end;
@@ -1494,6 +1523,7 @@ var
   var
     N: PtrInt;
   begin
+    { never copy more than there is room for }
     N := Room;
     if PtrInt(Res^.AddrLen) < N then
       N := Res^.AddrLen;
@@ -1505,6 +1535,7 @@ begin
   FillChar(S, SizeOf(S), 0);
   FillChar(Hints, SizeOf(Hints), 0);
   Res := nil;
+  { an empty name means all addresses of this computer }
   if Name = '' then
   begin
     Hints.Family := Af;
@@ -1518,6 +1549,7 @@ begin
       c_freeaddrinfo(Res);
       raise EPyOSError.Create('unsupported address family');
     end;
+    { it must be only one }
     if Res^.Next <> nil then
     begin
       c_freeaddrinfo(Res);
@@ -1526,6 +1558,7 @@ begin
     Take;
     Exit;
   end;
+  { all computers of the network }
   if (Name = '255.255.255.255') or (Name = '<broadcast>') then
   begin
     if (Af <> AF_INET) and (Af <> AF_UNSPEC) then
@@ -1535,11 +1568,13 @@ begin
     Exit;
   end;
   if (Af = AF_UNSPEC) or (Af = AF_INET) then
+    { four numbers: no need to ask anybody }
     if c_inet_pton(AF_INET, PAnsiChar(Name), @S.InAddr) > 0 then
     begin
       S.InFamily := AF_INET;
       Exit;
     end;
+  { the "%" names an interface, which only getaddrinfo knows }
   if ((Af = AF_UNSPEC) or (Af = AF_INET6)) and (Pos('%', Name) = 0) then
   begin
     FillChar(S, SizeOf(S), 0);
@@ -1551,6 +1586,7 @@ begin
   end;
   FillChar(S, SizeOf(S), 0);
   Hints.Family := Af;
+  { a real name: ask the resolver }
   E := c_getaddrinfo(PAnsiChar(Name), nil, @Hints, Res);
   if E <> 0 then
     SetGaiError(E);
@@ -1571,6 +1607,7 @@ var
 
   procedure NeedPort;
   begin
+    { the port has 16 bits }
     if (Addr.Port < 0) or (Addr.Port > $FFFF) then
       raise EPyOverflowError.Create(Caller + '(): port must be 0-65535.');
   end;
@@ -1579,6 +1616,7 @@ begin
   Len := 0;
   FillChar(S, SizeOf(S), 0);
   TypeName := TypeNames[Addr.Shape];
+  { only for the message }
   if (Addr.Shape = asUnix) and (Copy(Addr.Path, 1, 1) = #0) then
     TypeName := 'bytes';
   case Family of
@@ -1588,6 +1626,7 @@ begin
         if Addr.Shape <> asUnix then
           raise EPyTypeError.Create('a bytes-like object is required, not ''' +
             TypeName + '''');
+        { the length counts the family (2 bytes) as well }
         if (Addr.Path = '') or (Addr.Path[1] = #0) then
         begin
           if Length(Addr.Path) > SizeOf(S.UnPath) then
@@ -1598,6 +1637,7 @@ begin
         begin
           if Length(Addr.Path) >= SizeOf(S.UnPath) then
             raise EPyOSError.Create('AF_UNIX path too long');
+          { and the zero byte at the end }
           Len := Length(Addr.Path) + 3;
         end;
         S.UnFamily := AF_UNIX;
@@ -1607,9 +1647,11 @@ begin
     {$ENDIF}
     AF_INET:
       begin
+        { any tuple is accepted here, so that the next message fits }
         if not (Addr.Shape in [asInet, asInet6, asOther]) then
           raise EPyTypeError.Create(Caller +
             '(): AF_INET address must be tuple, not ' + TypeName);
+        { the length of the tuple is wrong }
         if Addr.Shape <> asInet then
           raise EPyTypeError.Create(
             'AF_INET address must be a pair (host, port)');
@@ -1628,6 +1670,7 @@ begin
         Host := IdnaConvert(Addr.Host);
         SetIpAddr(Host, S, 28, AF_INET6);
         NeedPort;
+        { the flow number has 20 bits }
         if Addr.FlowInfo > $FFFFF then
           raise EPyOverflowError.Create(Caller +
             '(): flowinfo must be 0-1048575.');
@@ -1647,6 +1690,7 @@ function SockAddrLen(Family: Integer): LongInt;
 begin
   case Family of
     {$IFDEF LINUX}
+    { the size of the record for each family }
     AF_UNIX: Result := 110;
     {$ENDIF}
     AF_INET: Result := 16;
@@ -1703,12 +1747,14 @@ function TAcceptCall.Run(Fd: Integer): Boolean;
 var
   S: PtrUInt;
 begin
+  { the new socket is the result }
   S := c_accept(PtrUInt(PtrInt(Fd)), Addr, @AddrLen);
   Result := S <> PtrUInt(-1);
   ResultValue := PtrInt(S);
 end;
 {$ELSE}
 begin
+  { the new socket is closed in programs that this one starts }
   ResultValue := c_accept4(Fd, Addr, @AddrLen, SOCK_CLOEXEC);
   Result := ResultValue >= 0;
 end;
@@ -1720,13 +1766,16 @@ var
 begin
   E := 0;
   Size := SizeOf(E);
+  { the connection was made in the background: ask how it went }
   if c_getsockopt(TCSock(PtrInt(Fd)), SOL_SOCKET, SO_ERROR, @E, @Size) <> 0
   then
     Exit(False);
+  { connected already }
   if E = PY_EISCONN then
     Exit(True);
   if E <> 0 then
   begin
+    { as if connect itself had failed }
     SetSockErrno(E);
     Exit(False);
   end;
@@ -1752,12 +1801,14 @@ end;
 function TSendCall.Run(Fd: Integer): Boolean;
 begin
   ResultValue := c_send(TCSock(PtrInt(Fd)), Buf, CallSize(Count),
+    { without a signal when the other side is gone }
     Flags or SEND_FLAGS);
   Result := ResultValue >= 0;
 end;
 
 function TRecvFromCall.Run(Fd: Integer): Boolean;
 begin
+  { the address of the sender is filled in }
   FillChar(Addr^, AddrLen, 0);
   ResultValue := c_recvfrom(TCSock(PtrInt(Fd)), Buf, CallSize(Count), Flags,
     Addr, @AddrLen);
@@ -1774,6 +1825,7 @@ end;
 {$IFDEF LINUX}
 function TMsgCall.Run(Fd: Integer): Boolean;
 begin
+  { the same record serves for both directions }
   if Sending then
     ResultValue := c_sendmsg(Fd, Msg, Flags or SEND_FLAGS)
   else
@@ -1795,6 +1847,7 @@ end;
 
 procedure CloseSocketFd(Fd: Integer);
 begin
+  { the other side was faster; it is closed all the same }
   if (CloseFdRaw(Fd) < 0) and (SockErrno <> PY_ECONNRESET) then
     SetError;
 end;
@@ -1804,6 +1857,7 @@ procedure NoInherit(Fd: Integer);
 var
   E: EPyOSError;
 begin
+  { so that programs started from here do not get it }
   if not c_SetHandleInformation(PtrUInt(PtrInt(Fd)), HANDLE_FLAG_INHERIT, 0)
   then
   begin
@@ -1817,6 +1871,7 @@ function SocketFromInfo(const Info: TProtocolInfo): Integer;
 var
   S: PtrUInt;
 begin
+  { make a socket from the data of another one }
   S := c_WSASocketW(FROM_PROTOCOL_INFO, FROM_PROTOCOL_INFO,
     FROM_PROTOCOL_INFO, @Info, 0, WSA_FLAG_OVERLAPPED);
   if S = PtrUInt(-1) then
@@ -1831,6 +1886,7 @@ function DupSocketFd(Fd: Integer): Integer;
 var
   Info: TProtocolInfo;
 begin
+  { the way of Windows goes over that data }
   if c_WSADuplicateSocketW(PtrUInt(PtrInt(Fd)), c_GetCurrentProcessId, @Info)
     <> 0 then
     SetError;
@@ -1838,6 +1894,7 @@ begin
 end;
 {$ELSE}
 begin
+  { a new number for the same socket }
   Result := c_fcntl(Fd, F_DUPFD_CLOEXEC, LongInt(0));
   if Result < 0 then
     SetError;
@@ -1850,6 +1907,7 @@ constructor TPySocket.Create(AFamily: Integer; AKind: Integer;
   AProto: Integer);
 begin
   inherited Create;
+  { not open yet; the destructor looks at this }
   FFd := BadFd;
   InitSock(AFamily, AKind, AProto, 0, False);
 end;
@@ -1873,6 +1931,7 @@ var
   H: PtrUInt;
   {$ENDIF}
 begin
+  { use a descriptor that is open already }
   if HasFileno then
   begin
     Fd := AFileno;
@@ -1880,6 +1939,7 @@ begin
       raise EPyValueError.Create('negative file descriptor');
     Len := SizeOf(S);
     FillChar(S, SizeOf(S), 0);
+    { find out its family }
     if c_getsockname(TCSock(PtrInt(Fd)), @S, @Len) = 0 then
     begin
       if AFamily = -1 then
@@ -1889,6 +1949,7 @@ begin
     begin
       E := SockErrno;
       if (AFamily = -1) or (E = PY_ENOTSOCK)
+        { it is no socket at all }
         {$IFDEF LINUX} or (E = PY_EBADF) {$ENDIF} then
         raise SockErrorOf(E);
     end;
@@ -1896,12 +1957,14 @@ begin
     begin
       E := 0;
       Len := SizeOf(E);
+      { find out its type }
       if c_getsockopt(TCSock(PtrInt(Fd)), SOL_SOCKET, SO_TYPE, @E, @Len) <> 0
       then
         SetError;
       AKind := E;
     end;
     {$IFDEF LINUX}
+    { and its protocol }
     if AProto = -1 then
     begin
       E := 0;
@@ -1917,6 +1980,7 @@ begin
   end
   else
   begin
+    { the usual values }
     if AFamily = -1 then
       AFamily := AF_INET;
     if AKind = -1 then
@@ -1930,6 +1994,7 @@ begin
       SetError;
     Fd := Integer(PtrInt(H));
     {$ELSE}
+    { closed in programs that this one starts }
     Fd := c_socket(AFamily, AKind or SOCK_CLOEXEC, AProto);
     if Fd < 0 then
       SetError;
@@ -1946,7 +2011,9 @@ begin
   FKind := AKind;
   FProto := AProto;
   {$IFDEF LINUX}
+  { the flags are not part of the type }
   FKind := FKind and not (SOCK_NONBLOCK or SOCK_CLOEXEC);
+  { the caller asked for it: never wait }
   if AKind and SOCK_NONBLOCK <> 0 then
   begin
     FTimeout := 0;
@@ -1954,6 +2021,7 @@ begin
   end;
   {$ENDIF}
   FTimeout := DefaultTimeout;
+  { with a time limit the waiting is done by poll }
   if FTimeout >= 0 then
     InternalSetBlocking(False);
 end;
@@ -1962,11 +2030,13 @@ destructor TPySocket.Destroy;
 var
   I: Integer;
 begin
+  { the files made from this socket must not use it any more }
   for I := High(FStreams) downto 0 do
     FStreams[I].SockGone;
   FStreams := nil;
   FIoRefs := 0;
   if FFd <> BadFd then
+    { a destructor does not report errors }
     CloseFdRaw(FFd);
   FFd := BadFd;
   inherited Destroy;
@@ -2021,6 +2091,7 @@ begin
     Exit(0);
   TvP := nil;
   if Interval >= 0 then
+  { round up to millionths of a second }
   begin
     Us := Interval div 1000;
     if Interval mod 1000 <> 0 then
@@ -2039,6 +2110,7 @@ begin
   end;
   Fds.Count := 1;
   Fds.Fds[0] := PtrUInt(PtrInt(FFd));
+  { Windows reports a failed connection in the third set }
   EFds.Count := Ord(Connecting);
   EFds.Fds[0] := Fds.Fds[0];
   if Writing then
@@ -2048,6 +2120,7 @@ begin
   if N < 0 then
     Result := -1
   else
+    { 0 sockets are ready: the time is over }
     Result := Ord(N = 0);
 end;
 {$ELSE}
@@ -2056,6 +2129,7 @@ var
   Ms: Int64;
   N: Integer;
 begin
+  { closed: the call itself will report the error }
   if FFd = BadFd then
     Exit(0);
   P.Fd := FFd;
@@ -2064,9 +2138,11 @@ begin
     P.Events := POLLOUT
   else
     P.Events := POLLIN;
+  { a failed connection also ends the waiting }
   if Connecting then
     P.Events := P.Events or POLLERR;
   Ms := CeilMs(Interval);
+  { poll takes the time as a 32-bit number }
   if Ms > High(LongInt) then
     Ms := High(LongInt);
   if Interval < 0 then
@@ -2087,15 +2163,18 @@ var
   Deadline, Interval: Int64;
   Res, E: Integer;
 begin
+  { 0 means not to wait, below 0 without a limit }
   HasTimeout := ATimeout > 0;
   Started := False;
   Deadline := 0;
   while True do
   begin
+    { wait until the socket is ready }
     if HasTimeout or Connecting then
     begin
       if HasTimeout then
       begin
+        { not the first round: only the rest of the time }
         if Started then
           Interval := Deadline - MonotonicNs
         else
@@ -2114,6 +2193,7 @@ begin
       if Res = -1 then
       begin
         E := SockErrno;
+        { a signal: wait again }
         if E = SockEINTR then
           Continue;
         if Raising then
@@ -2127,11 +2207,13 @@ begin
         Exit(SOCK_TIMEOUT_ERR);
       end;
     end;
+    { the socket is ready: make the call }
     repeat
       if Call.Run(FFd) then
         Exit(0);
       E := SockErrno;
     until E <> SockEINTR;
+    { it was not ready after all: wait again }
     if (FTimeout > 0) and (E = PY_EWOULDBLOCK) then
       Continue;
     if Raising then
@@ -2143,12 +2225,14 @@ end;
 procedure TPySocket.CallEx(Writing: Boolean; Call: TSockCall;
   Connecting: Boolean; ATimeout: Int64);
 begin
+  { the usual way: errors become exceptions }
   DoCall(Writing, Call, Connecting, ATimeout, True);
 end;
 
 function TPySocket.CallErr(Writing: Boolean; Call: TSockCall;
   Connecting: Boolean; ATimeout: Int64): Integer;
 begin
+  { for ConnectEx, which gives the number back }
   Result := DoCall(Writing, Call, Connecting, ATimeout, False);
 end;
 
@@ -2161,6 +2245,7 @@ end;
 
 procedure TPySocket.NeedKnownFamily;
 begin
+  { raises an error for a family that is not known }
   SockAddrLen(FFamily);
 end;
 
@@ -2174,6 +2259,7 @@ begin
   try
     Call.AddrLen := SockAddrLen(FFamily);
     Call.Addr := @S;
+    { wait for a client }
     CallEx(False, Call, False, FTimeout);
     Result := Integer(Call.ResultValue);
     {$IFDEF WINDOWS}
@@ -2191,6 +2277,7 @@ var
 begin
   Fd := AcceptFd(Addr);
   try
+    { the new object takes over the descriptor }
     Result := TPySocket.CreateFd(Fd, FFamily, FKind, FProto);
   except
     CloseFdRaw(Fd);
@@ -2232,12 +2319,15 @@ var
   Call: TConnectCall;
 begin
   GetSockAddrArg(FFamily, Addr, S, Len, Callers[Raising]);
+  { often done at once }
   if c_connect(TCSock(PtrInt(FFd)), @S, Len) = 0 then
     Exit(0);
   E := SockErrno;
   if E = SockEINTR then
+    { interrupted: the system goes on connecting }
     Wait := FTimeout <> 0
   else
+    { a socket with a time limit: wait for the end here }
     Wait := (FTimeout > 0) and (E = SOCK_INPROGRESS_ERR);
   if not Wait then
   begin
@@ -2276,6 +2366,7 @@ begin
   Fd := FFd;
   if Fd <> BadFd then
   begin
+    { first, so that a second call does nothing }
     FFd := BadFd;
     CloseSocketFd(Fd);
   end;
@@ -2284,6 +2375,7 @@ end;
 procedure TPySocket.Close;
 begin
   FClosed := True;
+  { files made from the socket keep it open }
   if FIoRefs <= 0 then
     RealClose;
 end;
@@ -2294,6 +2386,7 @@ var
   I, J: Integer;
 begin
   for I := 0 to High(FStreams) do
+    { take the file out of the list }
     if FStreams[I] = Stream then
     begin
       for J := I to High(FStreams) - 1 do
@@ -2304,9 +2397,11 @@ begin
   if FIoRefs > 0 then
     Dec(FIoRefs);
   try
+    { closed before, but this file kept it open }
     if FClosed then
       Close;
   finally
+    { nobody has the object any more }
     if FReleased and (FIoRefs = 0) then
       Free;
   end;
@@ -2316,6 +2411,7 @@ function TPySocket.Detach: Integer;
 begin
   FClosed := True;
   Result := FFd;
+  { the caller has to close the descriptor now }
   FFd := BadFd;
 end;
 
@@ -2330,6 +2426,7 @@ begin
     CloseFdRaw(Fd);
     raise;
   end;
+  { the copy waits as long as this one }
   Result.SetTimeout(GetTimeout);
 end;
 
@@ -2346,6 +2443,7 @@ end;
 procedure TPySocket.SetBlocking(Block: Boolean);
 begin
   if Block then
+    { -1 waits without a limit }
     FTimeout := -1
   else
     FTimeout := 0;
@@ -2360,6 +2458,7 @@ end;
 procedure TPySocket.SetTimeout(const Seconds: Double);
 begin
   FTimeout := ParseTimeout(Seconds);
+  { with a limit the system must not wait itself }
   InternalSetBlocking(FTimeout < 0);
 end;
 
@@ -2379,6 +2478,7 @@ begin
   Flags := c_fcntl(FFd, F_GETFD, LongInt(0));
   if Flags = -1 then
     SetError;
+  { the flag says the opposite }
   Result := Flags and FD_CLOEXEC = 0;
 end;
 {$ENDIF}
@@ -2436,6 +2536,7 @@ var
   Len: LongInt;
 begin
   Result := nil;
+  { Python allows no more than that }
   if (BufLen <= 0) or (BufLen > 1024) then
     raise EPyOSError.Create('getsockopt buflen out of range');
   SetLength(Result, BufLen);
@@ -2443,6 +2544,7 @@ begin
   if c_getsockopt(TCSock(PtrInt(FFd)), Level, OptName, @Result[0], @Len) < 0
   then
     SetError;
+  { as much as the system gave }
   SetLength(Result, Len);
 end;
 
@@ -2466,6 +2568,7 @@ begin
   if Length(Value) > 0 then
     P := @Value[0]
   else
+    { an address is needed even for no data }
     P := @Empty;
   if c_setsockopt(TCSock(PtrInt(FFd)), Level, OptName, P, Length(Value)) < 0
   then
@@ -2504,6 +2607,7 @@ function TPySocket.RecvBuf(Buf: PByte; Count: SizeInt; Flags: Integer):
 var
   Call: TRecvCall;
 begin
+  { nothing asked for, so do not wait }
   if Count = 0 then
     Exit(0);
   Call := TRecvCall.Create;
@@ -2530,6 +2634,7 @@ begin
     N := RecvBuf(nil, 0, Flags)
   else
     N := RecvBuf(@Result[0], BufSize, Flags);
+  { as much as came }
   SetLength(Result, N);
 end;
 
@@ -2545,6 +2650,7 @@ function CheckInto(Have, NBytes: SizeInt; const What: string): SizeInt;
 begin
   if NBytes < 0 then
     raise EPyValueError.Create('negative buffersize in ' + What);
+  { 0 means the whole buffer }
   if NBytes = 0 then
     NBytes := Have;
   if Have < NBytes then
@@ -2599,6 +2705,7 @@ begin
     raise EPyValueError.Create('negative buffersize in recvfrom');
   SetLength(Result, BufSize);
   if BufSize = 0 then
+    { a packet is taken from the queue even without room for it }
     N := RecvFromBuf(@Dummy, 0, Flags, Addr)
   else
     N := RecvFromBuf(@Result[0], BufSize, Flags, Addr);
@@ -2640,6 +2747,7 @@ begin
     Call.Buf := Buf;
     Call.Count := Count;
     Call.Flags := Flags;
+    { one call; it may send only a part }
     CallEx(True, Call, False, FTimeout);
     Result := Call.ResultValue;
   finally
@@ -2652,6 +2760,7 @@ const
   Nothing: Byte = 0;
 begin
   if Length(Data) = 0 then
+    { the address of a byte that is never read }
     Result := @Nothing
   else
     Result := @Data[0];
@@ -2684,6 +2793,7 @@ begin
       if HasTimeout then
       begin
         if Started then
+          { the limit is for all parts together }
           Left := Deadline - MonotonicNs
         else
         begin
@@ -2697,6 +2807,7 @@ begin
       Call.Count := Count;
       Call.Flags := Flags;
       CallEx(True, Call, False, Left);
+      { go on with the part that was not sent }
       Inc(Buf, Call.ResultValue);
       Dec(Count, Call.ResultValue);
     until Count <= 0;
@@ -2722,6 +2833,7 @@ var
   S: TStorage;
   Len: LongInt;
 begin
+  { the address in the form of the system }
   GetSockAddrArg(FFamily, Addr, S, Len, 'sendto');
   Call := TSendToCall.Create;
   try
@@ -2754,11 +2866,13 @@ end;
 
 function CmsgAligned(N: Int64): Int64; inline;
 begin
+  { the next multiple of the size of a word }
   Result := (N + CMSG_ALIGN - 1) and not Int64(CMSG_ALIGN - 1);
 end;
 
 function CmsgLen(Length: Int64): Int64;
 begin
+  { larger numbers do not fit into the C type }
   if (Length < 0) or (Length > SOCKLEN_T_LIMIT - CMSG_HDR) then
     raise EPyOverflowError.Create('CMSG_LEN() argument out of range');
   Result := CmsgAligned(CMSG_HDR) + Length;
@@ -2771,6 +2885,7 @@ begin
   if (Length < 0) or
     (Length > SOCKLEN_T_LIMIT - (CMSG_HDR + CMSG_ALIGN)) then
     Exit(False);
+  { the head and the data, both rounded up }
   Space := CmsgAligned(CMSG_HDR) + CmsgAligned(Length);
   Result := Space <= SOCKLEN_T_LIMIT;
 end;
@@ -2806,6 +2921,7 @@ begin
   Iov := nil;
   Control := nil;
   SetLength(Iov, Length(Buffers));
+  { the parts are sent as if they were one }
   for I := 0 to High(Buffers) do
   begin
     Iov[I].Base := DataPtr(Buffers[I]);
@@ -2814,6 +2930,7 @@ begin
   Msg.IovLen := Length(Iov);
   if Length(Iov) > 0 then
     Msg.Iov := @Iov[0];
+  { how much room the extra data needs }
   Total := 0;
   for I := 0 to High(AncData) do
   begin
@@ -2832,6 +2949,7 @@ begin
     P := @Control[0];
     for I := 0 to High(AncData) do
     begin
+      { one block after the other: the head, then its data }
       Hdr := PCmsgHdr(P);
       Hdr^.Len := CmsgLen(Length(AncData[I].Data));
       Hdr^.Level := AncData[I].Level;
@@ -2885,6 +3003,7 @@ begin
   Msg.IovLen := IovCount;
   if AncSize > 0 then
     Msg.Control := @Control[0];
+  { the system changes this to the length that it used }
   Msg.ControlLen := AncSize;
   Call := TMsgCall.Create;
   try
@@ -2899,6 +3018,7 @@ begin
   while Off + CMSG_HDR <= Int64(Msg.ControlLen) do
   begin
     Hdr := PCmsgHdr(@Control[Off]);
+    { not a complete head: the end }
     if Hdr^.Len < CMSG_HDR then
       Break;
     DataLen := Int64(Hdr^.Len) - CMSG_HDR;
@@ -2917,6 +3037,7 @@ begin
     Inc(Off, CmsgAligned(Hdr^.Len));
   end;
   MsgFlags := Msg.Flags;
+  { an address of another kind may be shorter }
   if LongInt(Msg.NameLen) < Room then
     Room := Msg.NameLen;
   Addr := MakeSockAddr(S, Room);
@@ -2952,6 +3073,7 @@ begin
   SetLength(Iov, Length(Buffers));
   for I := 0 to High(Buffers) do
   begin
+    { the parts are filled one after the other }
     Iov[I].Base := Buffers[I].Data;
     Iov[I].Len := Buffers[I].Count;
   end;
@@ -2967,6 +3089,7 @@ function SendFds(Sock: TPySocket; const Buffers: array of TByteArray;
 var
   C: TControlMessage;
 begin
+  { the system makes copies of the descriptors for the other side }
   C.Level := SOL_SOCKET;
   C.Kind := SCM_RIGHTS;
   C.Data := nil;
@@ -2984,15 +3107,18 @@ var
   I, N, Old: Integer;
 begin
   Fds := nil;
+  { the room for the numbers is counted in bytes }
   Result := Sock.RecvMsg(BufSize, CmsgLen(Int64(MaxFds) * SizeOf(LongInt)), 0,
     Anc, MsgFlags, Addr);
   for I := 0 to High(Anc) do
+    { other messages are left out }
     if (Anc[I].Level = SOL_SOCKET) and (Anc[I].Kind = SCM_RIGHTS) then
     begin
       N := Length(Anc[I].Data) div SizeOf(LongInt);
       Old := Length(Fds);
       SetLength(Fds, Old + N);
       if N > 0 then
+        { behind the ones from the message before }
         Move(Anc[I].Data[0], Fds[Old], N * SizeOf(LongInt));
     end;
 end;
@@ -3003,10 +3129,12 @@ procedure TPySocket.Ioctl(Control, Option: LongWord);
 var
   Got: LongWord;
 begin
+  { the only two that Python knows }
   if (Control <> SIO_RCVALL) and (Control <> SIO_LOOPBACK_FAST_PATH) then
     raise EPyValueError.Create('invalid ioctl command ' +
       IntToStr(Control));
   if c_WSAIoctl(PtrUInt(PtrInt(FFd)), Control, @Option, SizeOf(Option), nil,
+    { the size of the answer does not matter }
     0, Got, nil, nil) <> 0 then
     SetError;
 end;
@@ -3029,6 +3157,7 @@ function TPySocket.Share(ProcessId: LongWord): TByteArray;
 begin
   Result := nil;
   SetLength(Result, SizeOf(TProtocolInfo));
+  { the bytes tell another process how to make the same socket }
   if c_WSADuplicateSocketW(PtrUInt(PtrInt(FFd)), ProcessId, @Result[0]) <> 0
   then
     SetError;
@@ -3042,6 +3171,7 @@ begin
     raise EPyValueError.Create('socket descriptor string has wrong size, ' +
       'should be ' + IntToStr(SizeOf(P)) + ' bytes.');
   Move(Info[0], P, SizeOf(P));
+  { without the constructor, which would open a new one }
   Result := TPySocket(TPySocket.NewInstance);
   Result.FFd := BadFd;
   Result.InitObject(SocketFromInfo(P), P.AddressFamily, P.SocketType,
@@ -3054,6 +3184,7 @@ end;
 constructor TStreamSocket.Create(AStream: TStream);
 begin
   FStream := AStream;
+  { no real socket, so there is no descriptor }
   InitObject(BadFd, AF_INET, SOCK_STREAM, 0);
 end;
 
@@ -3066,6 +3197,7 @@ end;
 procedure TStreamSocket.NeedStream;
 begin
   if FStream = nil then
+    { closed: the usual error }
     raise PyOSError(PY_EBADF);
 end;
 
@@ -3083,6 +3215,7 @@ function TStreamSocket.RecvBuf(Buf: PByte; Count: SizeInt; Flags: Integer):
   SizeInt;
 begin
   NeedStream;
+  { a stream has no flags and no time limit }
   Result := FStream.Read(Buf^, Count);
 end;
 
@@ -3098,6 +3231,7 @@ procedure TStreamSocket.SendAllBuf(Buf: PByte; Count: SizeInt;
 begin
   NeedStream;
   if Count > 0 then
+    { all of it, or an error }
     FStream.WriteBuffer(Buf^, Count);
 end;
 
@@ -3115,10 +3249,12 @@ var
   Text: TTextIOWrapper;
 begin
   for I := 1 to Length(Mode) do
+    { the letters may come in any order }
     if not (Mode[I] in ['r', 'w', 'b']) then
       raise EPyValueError.Create('invalid mode ' + PythonReprStr(Mode) +
         ' (only r, w, b allowed)');
   Writing := Pos('w', Mode) > 0;
+  { without any letter the file is for reading }
   Reading := (Pos('r', Mode) > 0) or not Writing;
   Binary := Pos('b', Mode) > 0;
   RawMode := '';
@@ -3127,10 +3263,12 @@ begin
   if Writing then
     RawMode := RawMode + 'w';
   if Buffering < 0 then
+    { -1 means the usual size }
     Buffering := DEFAULT_BUFFER_SIZE;
   if (Buffering = 0) and not Binary then
     raise EPyValueError.Create('unbuffered streams must be binary');
   Raw := TSocketIO.Create(Self, RawMode);
+  { no buffer: give out the bare file }
   if Buffering = 0 then
     Exit(Raw);
   try
@@ -3141,11 +3279,14 @@ begin
     else
       Buffer := TBufferedWriter.Create(Raw, Buffering);
   except
+    { the constructor of the buffer has failed }
     Raw.Free;
     raise;
   end;
   if Binary then
+    { bytes: no need for an encoding }
     Exit(Buffer);
+  { the usual one when none is given }
   Enc := TextEncoding(Encoding);
   try
     Text := TTextIOWrapper.Create(Buffer, Enc, Errors, Newline);
@@ -3180,6 +3321,7 @@ end;
 
 constructor TSocketIO.Create(ASock: TPySocket; const AMode: string);
 begin
+  { the few modes that Python allows }
   if (AMode <> 'r') and (AMode <> 'w') and (AMode <> 'rw') and
     (AMode <> 'rb') and (AMode <> 'wb') and (AMode <> 'rwb') then
     raise EPyValueError.Create('invalid mode: ' + PythonReprStr(AMode));
@@ -3190,6 +3332,7 @@ begin
   FReading := Pos('r', FMode) > 0;
   FWriting := Pos('w', FMode) > 0;
   FSock := ASock;
+  { the socket stays open as long as there are files }
   Inc(FSock.FIoRefs);
   SetLength(FSock.FStreams, Length(FSock.FStreams) + 1);
   FSock.FStreams[High(FSock.FStreams)] := Self;
@@ -3200,6 +3343,7 @@ var
   S: TPySocket;
 begin
   { reached without Close only if the constructor failed }
+  { cleared first, so that nothing is done twice }
   S := FSock;
   FSock := nil;
   if S <> nil then
@@ -3209,6 +3353,7 @@ end;
 
 procedure TSocketIO.SockGone;
 begin
+  { the socket is gone before the file }
   FSock := nil;
 end;
 
@@ -3219,6 +3364,7 @@ end;
 
 function TSocketIO.TryName(out AName, ARepr: string): Boolean;
 begin
+  { a file of a socket is named by its number }
   if (FSock = nil) or Closed then
     AName := '-1'
   else
@@ -3237,6 +3383,7 @@ function TSocketIO.ReadInto(Buf: PByte; Count: SizeInt): SizeInt;
 begin
   CheckClosed;
   CheckReadable;
+  { some bytes may be lost, so reading on is not allowed }
   if FTimeoutOccurred then
     raise EPyOSError.Create('cannot read from timed out object');
   try
@@ -3249,6 +3396,7 @@ begin
     end;
     on E: EPyOSError do
     begin
+      { nothing there yet: None in Python }
       if E.HasErrno and ((E.Errno = PY_EAGAIN) or
         (E.Errno = PY_EWOULDBLOCK)) then
         Exit(IONone);
@@ -3266,6 +3414,7 @@ begin
   except
     on E: EPyOSError do
     begin
+      { no room at the moment: None in Python }
       if E.HasErrno and ((E.Errno = PY_EAGAIN) or
         (E.Errno = PY_EWOULDBLOCK)) then
       begin
@@ -3317,6 +3466,7 @@ begin
   inherited Close;
   S := FSock;
   FSock := nil;
+  { the socket may close now }
   if S <> nil then
     S.DecRefSocketIOs(Self);
 end;
@@ -3328,10 +3478,12 @@ var
   M: string;
 begin
   M := 'b';
+  { a file without a mode is taken as binary }
   if AFile.HasMode then
     M := AFile.Mode;
   if Pos('b', M) = 0 then
     raise EPyValueError.Create('file should be opened in binary mode');
+  { the test of Python; packets need another way }
   if FKind and SOCK_STREAM = 0 then
     raise EPyValueError.Create(
       'only SOCK_STREAM type sockets are supported');
@@ -3351,13 +3503,16 @@ var
   E: Integer;
   Zero: TClockSpec;
 begin
+  { a set with only this signal }
   c_sigemptyset(Pipe_);
   c_sigaddset(Pipe_, SIGPIPE);
   c_sigpending(Pending);
+  { it may have been waiting before the call }
   Had := c_sigismember(Pending, SIGPIPE) = 1;
   c_pthread_sigmask(SIG_BLOCK, Pipe_, @Old);
   Result := c_sendfile(OutFd, InFd, @Offset, Count);
   E := SockErrno;
+  { this call has raised it: take it away }
   if (Result < 0) and (E = PY_EPIPE) and not Had then
   begin
     Zero.Sec := 0;
@@ -3365,6 +3520,7 @@ begin
     c_sigtimedwait(Pipe_, nil, Zero);
   end;
   c_pthread_sigmask(SIG_SETMASK, Old, nil);
+  { the calls in between may have changed it }
   SetSockErrno(E);
 end;
 
@@ -3381,6 +3537,7 @@ begin
   Sent := 0;
   CheckSendFileParams(AFile, Count);
   try
+    { a file in memory has no descriptor }
     InFd := AFile.Fileno;
   except
     on E: EPyUnsupportedOperation do
@@ -3391,12 +3548,14 @@ begin
   if fpFStat(InFd, Info) <> 0 then
     Exit(False);
   FileSize := Info.st_size;
+  { nothing to send }
   if FileSize = 0 then
     Exit(True);
   if Count = CountNone then
     Block := FileSize
   else
     Block := Count;
+  { not more than one GiB at a time }
   if Block > 1 shl 30 then
     Block := 1 shl 30;
   if FTimeout = 0 then
@@ -3405,6 +3564,7 @@ begin
   try
     while True do
     begin
+      { wait until there is room }
       if FTimeout > 0 then
       begin
         repeat
@@ -3413,6 +3573,7 @@ begin
         if R = 1 then
           raise EPyTimeoutError.Create('timed out');
       end;
+      { not more than the program asked for }
       if Count <> CountNone then
       begin
         if Count - Total < Block then
@@ -3421,6 +3582,7 @@ begin
           Break;
       end;
       repeat
+        { the system copies from the file to the socket }
         N := QuietSendFile(FFd, InFd, Offset, Block);
       until (N >= 0) or (SockErrno <> SockEINTR);
       if N < 0 then
@@ -3431,10 +3593,12 @@ begin
             InternalSelect(True, -1, False);
           Continue;
         end;
+        { nothing sent yet: the other way may still work }
         if Total = 0 then
           Exit(False);
         SetError;
       end;
+      { the end of the file }
       if N = 0 then
         Break;
       Inc(Offset, N);
@@ -3443,6 +3607,7 @@ begin
     Sent := Total;
     Result := True;
   finally
+    { the file stands behind the last byte that was sent }
     if Total > 0 then
       AFile.Seek(Offset);
   end;
@@ -3458,6 +3623,7 @@ var
   P, N: SizeInt;
 begin
   CheckSendFileParams(AFile, Count);
+  { waiting is needed here }
   if FTimeout = 0 then
     raise EPyValueError.Create('non-blocking sockets are not supported');
   if Offset <> 0 then
@@ -3482,6 +3648,7 @@ begin
       Data := TBinaryIOBase(AFile).Read(Block);
       if Length(Data) = 0 then
         Break;
+      { the socket may take the piece in several steps }
       P := 0;
       while P < Length(Data) do
       begin
@@ -3497,6 +3664,7 @@ begin
     end;
     Result := Total;
   finally
+    { back to the last byte that was sent }
     if Total > 0 then
       AFile.Seek(Offset + Total);
   end;
@@ -3506,6 +3674,7 @@ function TPySocket.SendFile(AFile: TIOBase; Offset: Int64; Count: Int64):
   Int64;
 begin
   {$IFDEF LINUX}
+  { the quick way first }
   if SendFileUseSendFile(AFile, Offset, Count, Result) then
     Exit;
   {$ENDIF}
@@ -3518,6 +3687,7 @@ var
 
   procedure Show(const Name: string);
   begin
+    { no address: show nothing }
     if (A.Shape = asNone) or ((A.Shape = asUnix) and (A.Path = '')) then
       Exit;
     Result := Result + ', ' + Name + '=' + AddrStr(A);
@@ -3532,6 +3702,7 @@ begin
     IntToStr(FProto);
   if not FClosed then
   begin
+    { it may not be bound or connected }
     try
       A := GetSockName;
       Show('laddr');
@@ -3552,6 +3723,7 @@ end;
 
 procedure SetDefaultTimeout(const Seconds: Double);
 begin
+  { for all sockets made from now on }
   DefaultTimeout := ParseTimeout(Seconds);
 end;
 
@@ -3572,6 +3744,7 @@ begin
   if not c_GetComputerNameExW(ComputerNamePhysicalDnsHostname,
     PWideChar(Buf), Size) then
     raise PyWindowsError(GetLastOSError);
+  { without the zero byte at the end }
   SetLength(Buf, Size);
   Result := string(UTF8Encode(Buf));
 end;
@@ -3582,6 +3755,7 @@ begin
   Buf[0] := #0;
   if c_gethostname(@Buf[0], SizeOf(Buf) - 1) < 0 then
     SetError;
+  { a long name may come without its end }
   Buf[SizeOf(Buf) - 1] := #0;
   Result := string(AnsiString(PAnsiChar(@Buf[0])));
 end;
@@ -3608,6 +3782,7 @@ var
   N: RawByteString;
 begin
   N := IdnaArg(Name, 'gethostbyname');
+  { only the first address }
   SetIpAddr(N, S, 16, AF_INET);
   Result := AddrText(AF_INET, @S.InAddr);
 end;
@@ -3631,11 +3806,13 @@ begin
   Result.Name := '';
   Result.Aliases := nil;
   Result.Addresses := nil;
+  { not found }
   if H = nil then
     SetHError(HErr);
   if H^.AddrType <> Af then
     raise PyOSError(PY_EAFNOSUPPORT);
   I := 0;
+  { the other names }
   if H^.Aliases <> nil then
     while H^.Aliases^[I] <> nil do
     begin
@@ -3644,6 +3821,7 @@ begin
       Inc(I);
     end;
   I := 0;
+  { the addresses }
   while H^.AddrList^[I] <> nil do
   begin
     Text := AddrText(Af, H^.AddrList^[I]);
@@ -3669,6 +3847,7 @@ begin
   SetIpAddr(N, S, SizeOf(S), AF_INET);
   {$IFDEF LINUX}
   H := nil;
+  { this form does not share its result with other threads }
   c_gethostbyname_r(PAnsiChar(N), @Rec, @Buf[0], SizeOf(Buf) - 1, H, @E);
   Result := HostEntValue(H, S.Family, c_h_errno^);
   {$ELSE}
@@ -3691,6 +3870,7 @@ var
   {$ENDIF}
 begin
   N := IdnaArg(Name, 'gethostbyaddr');
+  { the text becomes a number first }
   SetIpAddr(N, S, SizeOf(S), AF_UNSPEC);
   if S.Family = AF_INET then
   begin
@@ -3718,14 +3898,17 @@ var
   I: Integer;
 begin
   Result := Trim(Name);
+  { these stand for this computer }
   if (Result = '') or (Result = '0.0.0.0') or (Result = '::') then
     Result := GetHostName;
   try
     H := GetHostByAddr(Result);
   except
+    { not known: the name as it is }
     on E: EPyOSError do
       Exit;
   end;
+  { the first name with a point is a full one }
   if Pos('.', H.Name) > 0 then
     Exit(H.Name);
   for I := 0 to High(H.Aliases) do
@@ -3736,6 +3919,7 @@ end;
 
 function OptPtr(const S: string): PAnsiChar;
 begin
+  { a missing text is nil for the library }
   if S = '' then
     Result := nil
   else
@@ -3749,6 +3933,7 @@ begin
   P := c_getservbyname(PAnsiChar(Name), OptPtr(Proto));
   if P = nil then
     raise EPyOSError.Create('service/proto not found');
+  { the number comes in the order of the network }
   Result := NtoS(Word(P^.Port and $FFFF));
 end;
 
@@ -3758,6 +3943,7 @@ var
 begin
   if (Port < 0) or (Port > $FFFF) then
     raise EPyOverflowError.Create('getservbyport: port must be 0-65535.');
+  { 0 is allowed here and will not be found }
   P := c_getservbyport(NtoS(Word(Port)), OptPtr(Proto));
   if P = nil then
     raise EPyOSError.Create('port/proto not found');
@@ -3787,6 +3973,7 @@ begin
     raise EPyValueError.Create(
       'getaddrinfo() port must not contain null characters');
   FillChar(Hints, SizeOf(Hints), 0);
+  { what the caller wants to have }
   Hints.Family := Family;
   Hints.SockType := Kind;
   Hints.Protocol := Proto;
@@ -3797,6 +3984,7 @@ begin
     SetGaiError(E);
   try
     P := Res;
+    { the results are linked to a list }
     while P <> nil do
     begin
       N := Length(Result);
@@ -3807,6 +3995,7 @@ begin
       if P^.CanonName <> nil then
         Result[N].CanonName := string(AnsiString(P^.CanonName));
       FillChar(S, SizeOf(S), 0);
+      { a copy, as the list is freed below }
       Move(P^.Addr^, S, P^.AddrLen);
       Result[N].Addr := MakeSockAddr(S, P^.AddrLen);
       P := P^.Next;
@@ -3831,12 +4020,14 @@ end;
 function GetAddrInfo(const Host: string; Port: Integer; Family: Integer;
   Kind: Integer; Proto: Integer; Flags: Integer): TAddrInfoArray;
 begin
+  { the port as text, as the library wants it }
   Result := GetAddrInfo(Host, IntToStr(Port), Family, Kind, Proto, Flags);
 end;
 
 function GetAddrInfoAny(const Service: string; Family: Integer;
   Kind: Integer; Proto: Integer; Flags: Integer): TAddrInfoArray;
 begin
+  { without a host: any address of this computer }
   Result := DoGetAddrInfo(nil, Service, Family, Kind, Proto, Flags);
 end;
 
@@ -3858,12 +4049,14 @@ begin
   P := IntToStr(Addr.Port);
   FillChar(Hints, SizeOf(Hints), 0);
   Hints.SockType := SOCK_DGRAM;
+  { the host must be a number already }
   Hints.Flags := AI_NUMERICHOST;
   Res := nil;
   E := c_getaddrinfo(PAnsiChar(Addr.Host), PAnsiChar(P), @Hints, Res);
   if E <> 0 then
     SetGaiError(E);
   try
+    { a number gives only one }
     if Res^.Next <> nil then
       raise EPyOSError.Create('sockaddr resolved to multiple addresses');
     if Res^.Family = AF_INET then
@@ -3873,6 +4066,7 @@ begin
     end
     else if Res^.Family = AF_INET6 then
     begin
+      { these are not in the text of the address }
       Res^.Addr^.In6Flow := NtoBE(Addr.FlowInfo);
       Res^.Addr^.In6Scope := Addr.ScopeId;
     end;
@@ -3891,6 +4085,7 @@ end;
 
 procedure NoNul(const S: string);
 begin
+  { the C functions would stop at it }
   if Pos(#0, S) > 0 then
     raise EPyValueError.Create('embedded null character');
 end;
@@ -3905,6 +4100,7 @@ begin
   NoNul(Address);
   SetLength(Result, 4);
   {$IFDEF WINDOWS}
+  { the library uses the same number for an error }
   if Address = '255.255.255.255' then
     A := $FFFFFFFF
   else
@@ -3937,12 +4133,14 @@ begin
   Result := nil;
   NoNul(Address);
   R := c_inet_pton(Family, PAnsiChar(Address), @Buf[0]);
+  { the family is not known }
   if R < 0 then
     {$IFDEF WINDOWS}
     raise PyOSError(SockErrno);
     {$ELSE}
     SetError;
     {$ENDIF}
+  { the text is no address }
   if R = 0 then
     raise EPyOSError.Create('illegal IP address string passed to inet_pton');
   if Family = AF_INET then
@@ -3968,12 +4166,14 @@ end;
 
 function Swap16(X: Int64; const Name: string): Integer;
 begin
+  { the same checks for both directions }
   if X < 0 then
     raise EPyOverflowError.Create(Name + ': can''t convert negative Python ' +
       'int to C 16-bit unsigned integer');
   if X > $FFFF then
     raise EPyOverflowError.Create(Name + ': Python int too large to convert ' +
       'to C 16-bit unsigned integer');
+  { swapping twice gives the number back, so both ways are the same }
   Result := NtoS(Word(X));
 end;
 
@@ -4050,6 +4250,7 @@ begin
   if P = nil then
     SetError;
   I := 0;
+  { the list ends with the number 0 }
   while P^[I].Index <> 0 do
   begin
     SetLength(Result, I + 1);
@@ -4065,6 +4266,7 @@ function IfNameToIndex(const Name: string): LongWord;
 begin
   if Pos(#0, Name) > 0 then
     raise EPyValueError.Create('embedded null byte');
+  { 0 is never the number of an interface }
   Result := c_if_nametoindex(PAnsiChar(Name));
   if Result = 0 then
     raise EPyOSError.Create('no interface with this name');
@@ -4093,6 +4295,7 @@ function FromFd(Fd, Family, Kind: Integer; Proto: Integer): TPySocket;
 var
   NewFd: Integer;
 begin
+  { the new object has a descriptor of its own }
   NewFd := DupSocketFd(Fd);
   try
     Result := TPySocket.CreateFd(NewFd, Family, Kind, Proto);
@@ -4127,6 +4330,7 @@ begin
   L := TPySocket.Create(Family, Kind, Proto);
   try
     try
+      { connect two sockets over this computer itself }
       Addr := InetAddr(Host, 0);
       L.Bind(Addr);
       L.Listen;
@@ -4134,6 +4338,7 @@ begin
       C := TPySocket.Create(Family, Kind, Proto);
       C.SetBlocking(False);
       try
+        { it goes on in the background, as nobody accepts yet }
         C.Connect(Addr);
       except
         on E: EPyBlockingIOError do ;
@@ -4144,8 +4349,10 @@ begin
     finally
       L.Free;
     end;
+    { another program could have connected in between }
     SA := S.GetSockName;
     SB := C.GetPeerName;
+    { the same address on both sides says nothing, so compare the others }
     if SameAddr(SA, SB) then
     begin
       SA := C.GetSockName;
@@ -4178,10 +4385,12 @@ begin
   B := nil;
   if Family = -1 then
     Family := AF_UNIX;
+  { the system makes both at once }
   if c_socketpair(Family, Kind or SOCK_CLOEXEC, Proto, @Sv[0]) < 0 then
     SetError;
   try
     A := TPySocket.CreateFd(Sv[0], Family, Kind, Proto);
+    { the object closes this one now }
     Sv[0] := BadFd;
     B := TPySocket.CreateFd(Sv[1], Family, Kind, Proto);
   except
@@ -4210,10 +4419,12 @@ var
   Last: Exception;
   All: string;
 begin
+  { a name can have several addresses }
   List := GetAddrInfo(Host, Port, 0, SOCK_STREAM);
   Last := nil;
   All := '';
   N := 0;
+  { take the first one that answers }
   for I := 0 to High(List) do
   begin
     S := nil;
@@ -4224,6 +4435,7 @@ begin
       if Source.Shape <> asNone then
         S.Bind(Source);
       S.Connect(List[I].Addr);
+      { the errors before it do not matter any more }
       Last.Free;
       Exit(S);
     except
@@ -4231,10 +4443,12 @@ begin
       begin
         S.Free;
         Last.Free;
+        { keep the error for the end }
         Last := Exception(AcquireExceptionObject);
         Inc(N);
         All := All + #10 + EPyError(Last).PyName + ': ' + Last.Message;
       end;
+      { another kind of error ends the search }
       on E: Exception do
       begin
         S.Free;
@@ -4245,6 +4459,7 @@ begin
   end;
   if Last = nil then
     raise EPyOSError.Create('getaddrinfo returns an empty list');
+  { all errors in one message }
   if AllErrors then
   begin
     Last.Free;
@@ -4264,6 +4479,7 @@ begin
   try
     S := TPySocket.Create(AF_INET6, SOCK_STREAM);
     try
+      { if this is allowed, one socket can serve both kinds }
       S.SetSockOpt(IPPROTO_IPV6, IPV6_V6ONLY, 0);
     finally
       S.Free;
@@ -4296,6 +4512,7 @@ begin
   try
     {$IFDEF LINUX}
     try
+      { allows a new start while old connections are still ending }
       S.SetSockOpt(SOL_SOCKET, SO_REUSEADDR, 1);
     except
       on E: EPyOSError do ;
@@ -4304,12 +4521,14 @@ begin
       S.SetSockOpt(SOL_SOCKET, SO_REUSEPORT, 1);
     {$ENDIF}
     if Family = AF_INET6 then
+      { without this the result would depend on the system }
       S.SetSockOpt(IPPROTO_IPV6, IPV6_V6ONLY, Ord(not DualstackIPv6));
     try
       S.Bind(Addr);
     except
       on E: EPyOSError do
         if E.HasErrno then
+          { the same error with the address in its text }
           raise PyOSErrorText(E.Errno, E.StrError +
             ' (while attempting to bind on address ' + AddrRepr(Addr) + ')')
         else
@@ -4329,6 +4548,7 @@ var
   WsaInfo: TWsaData;
 
 initialization
+  { the library of Windows must be started first }
   c_WSAStartup($0202, WsaInfo);
 
 finalization

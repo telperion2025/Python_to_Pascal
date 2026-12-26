@@ -17,6 +17,8 @@ uses
   NeuralFormers, NeuralFusion;
 
 const
+  { so many shops and days; the past that a network sees, and the days it
+    forecasts }
   cShops = 6;
   cDays = 140;
   cWindow = 21;
@@ -35,34 +37,43 @@ type
       override;
   end;
 
+{ three small networks, each for its own part of the series }
 constructor TCurvedForecaster.Create(Data: TSeriesData; ALoss: TLoss;
   Dropout: Double);
 begin
   inherited Create(Data, ALoss);
+  { one weight for each day of the past and each day to forecast }
   FTrend := TSequential.Create([TDropout.Create(Dropout), TLinear.Create(
     Data.Window, Data.Horizon)]);
+  { Own tells the base class about them, so that their weights are trained and
+    freed }
   Own('linear_trend', FTrend);
   FSeason := TSequential.Create([TDropout.Create(Dropout), TLinear.Create(
     Data.Window, Data.Horizon)]);
   Own('seasonality', FSeason);
+  { the same with a layer in between that can bend }
   FCurve := TSequential.Create([TDropout.Create(Dropout), TLinear.Create(
     Data.Window, 32), TActivation.Create(ukRelu), TDropout.Create(Dropout),
     TLinear.Create(32, Data.Horizon)]);
   Own('non_linear_block', FCurve);
 end;
 
+{ G records what is computed, for the gradients }
 function TCurvedForecaster.Forward(G: TGraph; const Batch: TSeriesBatch):
   TTensor;
 var
   Trend, Season: TTensor;
 begin
+  { the mean of seven days is the trend, the rest is the season }
   Season := NeuralMixers.Decompose(G, G.Unsqueeze(Batch.History, 2), 7,
     Trend);
+  { the third part sees the history as it is }
   Result := G.Add(G.Add(FTrend.Forward(G, G.Squeeze(Trend, 2)),
     FSeason.Forward(G, G.Squeeze(Season, 2))), FCurve.Forward(G,
     Batch.History));
 end;
 
+{ which days have a discount; the same in all shops }
 var
   Discount: TDoubleArray;
 
@@ -79,14 +90,19 @@ var
   Shop, Day: Integer;
 begin
   NumpyRandom.Seed(R, 8);
+  { longer than the sales: the days to forecast are known as well }
   Discount := nil;
   SetLength(Discount, cDays + cAhead);
   for Day := 0 to High(Discount) do
+    { about one day in eight }
     Discount[Day] := Ord(NumpyRandom.RandInt(R, 0, 8) = 0);
   Result := TSeriesData.Create(cWindow, cAhead);
+  { each window is brought to the same size, so that small and large shops
+    look alike }
   Result.Scaling := wsStandard;
   Values := nil;
   SetLength(Values, cDays);
+  { every second shop has the other kind of week }
   for Shop := 0 to cShops - 1 do
   begin
     for Day := 0 to cDays - 1 do
@@ -94,6 +110,7 @@ begin
         mod 7] + 6 * Discount[Day] + Round(4 * NumpyRandom.Normal(R, 0, 1.5))
         / 4;
     Result.AddSeries(Values);
+    { what is known in advance, and the kind of shop }
     Result.AddKnown(Shop, Discount);
     Result.SetCodes(Shop, [Shop mod 2]);
   end;
@@ -114,6 +131,7 @@ begin
   begin
     { all targets one after the other give the days after the first window }
     Window := nil;
+    { windows that follow each other without a gap }
     SetLength(Window, (cDays - cWindow) div cAhead);
     for Day := 0 to High(Window) do
     begin
@@ -128,6 +146,7 @@ begin
   end;
 end;
 
+{ the mean absolute error over all windows }
 function MeanError(const Rows, Truth: TDoubleRows): Double;
 var
   B, I: Integer;
@@ -139,6 +158,7 @@ begin
         Length(Rows[B]);
 end;
 
+{ what any network has to beat }
 { The mean error of "as a week before" }
 function NaiveError(Data: TSeriesData): Double;
 var
@@ -147,6 +167,7 @@ var
 begin
   Test := Data.Windows(cTestDays, True);
   Before := Copy(Test);
+  { the targets that lie seven days earlier }
   for I := 0 to High(Before) do
     Dec(Before[I].Start, 7);
   Result := MeanError(NeuralSeries.Targets(Data, Before),
@@ -161,15 +182,20 @@ var
   Test: TSeriesWindows;
   Error: Double;
 begin
+  { the options that all networks here share }
   Options := NeuralSeries.NewFitOptions;
   Options.LearningRate := 0.01;
   Options.Epochs := Epochs;
   Options.BatchSize := BatchSize;
+  { the windows of the last four weeks are for the test }
   Test := Data.Windows(cTestDays, True);
+  { trains on the windows before, with the others to check on }
   NeuralSeries.Fit(Net, Data, Data.Windows(cTestDays), Test, Options);
   Error := MeanError(NeuralSeries.ForecastPoints(Net, Data, Test),
     NeuralSeries.Targets(Data, Test));
   Write(Format('  %-27s %6d weights, ', [Name, Net.ParameterCount]));
+  { only the comparison is printed, because the digits differ between
+    processors }
   if Error < 0.9 * NaiveError(Data) then
     WriteLn('better')
   else
@@ -192,11 +218,16 @@ var
   Test: TSeriesWindows;
   Inside, B, I: Integer;
 begin
+  { the same sales in three forms: with features, without, and as one series
+    with six channels }
   Data := MakeShops;
   Bare := WithoutFeatures(Data, False);
   Together := WithoutFeatures(Data, True);
+  { the middle of the forecast, and a loss that gives a lower and an upper
+    limit too }
   Loss := TPointLoss.Create(plMae);
   Quantiles := TQuantileLoss.Create([0.05, 0.5, 0.95]);
+  { the weights at the start are random, but the same on each run }
   NeuralLayers.ManualSeed(1);
 
   WriteLn('Sales in ', cShops, ' shops, the next ', cAhead,
@@ -204,25 +235,32 @@ begin
   WriteLn('Mean error against that of the same weekday a week before:');
   WriteLn;
   WriteLn('With the days of discounts and the kind of shop');
+  { a recurrent network that reads the past and then writes the days one by
+    one }
   Sequence := NeuralSeries.NewSequenceOptions;
   Sequence.Kind := rkGru;
   Sequence.Hidden := 16;
   Sequence.Head := hdRecurrent;
   Sequence.Attention := True;
+  { half of the time it is shown the true value of the day before while it
+    learns }
   Sequence.TeacherForcing := 0.5;
   Net := TSequenceForecaster.Create(Data, Loss, Sequence);
   Compare('GRU with attention', Net, Data, 8);
   Net.Free;
+  { blocks that each explain a part and hand on the rest }
   Beats := NeuralBeats.NewBeatsOptions;
   Beats.Width := 32;
   Net := TBeatsForecaster.Create(Data, Loss, Beats);
   Compare('N-BEATSx', Net, Data, 8);
   Net.Free;
+  { the same idea with several speeds }
   Hits := NeuralBeats.NewHitsOptions;
   Hits.Width := 32;
   Net := THitsForecaster.Create(Data, Loss, Hits);
   Compare('N-HiTS', Net, Data, 8);
   Net.Free;
+  { a small transformer that weighs its features }
   Fusion := NeuralFusion.NewFusionOptions;
   Fusion.Width := 8;
   Fusion.Heads := 2;
@@ -230,15 +268,18 @@ begin
   Net := TFusionForecaster.Create(Data, Quantiles, Fusion);
   Compare('Temporal Fusion Transformer', Net, Data, 12, 16);
 
+  { it can tell what it used }
   Test := Data.Windows(cTestDays, True);
   Report := TFusionForecaster(Net).Explain(Data, Test);
   WriteLn;
   WriteLn('The transformer weighs ', Length(Report.Past), ' features of ' +
     'the past and ', Length(Report.Known), ' of the days to come.');
+  { the range between the two outer quantiles }
   Low := NeuralSeries.ForecastQuantile(Net, Data, Test, 0.05);
   High_ := NeuralSeries.ForecastQuantile(Net, Data, Test, 0.95);
   Truth := NeuralSeries.Targets(Data, Test);
   Inside := 0;
+  { counts the days inside it }
   for B := 0 to High(Truth) do
     for I := 0 to cAhead - 1 do
       Inc(Inside, Ord((Low[B][I] <= Truth[B][I]) and (Truth[B][I] <=
@@ -249,9 +290,11 @@ begin
 
   WriteLn;
   WriteLn('From the sales alone');
+  { these get no features }
   Net := TLinearForecaster.Create(Bare, Loss, lkTrend, 7);
   Compare('D-Linear', Net, Bare, 8);
   Net.Free;
+  { a week is a patch, that is, one word for the transformer }
   Patch := NeuralFormers.NewPatchOptions;
   Patch.Patch := 7;
   Patch.Stride := 7;
@@ -264,9 +307,11 @@ begin
   Net.Free;
   Mixer := NeuralMixers.NewMixerOptions;
   Mixer.Width := 16;
+  { sees all shops at the same time }
   Net := TMixerForecaster.Create(Together, Loss, Mixer, False);
   Compare('TSMixer, all shops at once', Net, Together, 20);
   Net.Free;
+  { the network from the beginning of this program }
   Net := TCurvedForecaster.Create(Bare, Loss, 0.1);
   Compare('our own network', Net, Bare, 8);
 
@@ -275,9 +320,11 @@ begin
   Passes := NeuralSeries.ForecastWithDropout(Net, Bare, Test, 20);
   WriteLn;
   WriteLn('With dropout left on our own network gives ', Length(Passes),
+    { the first day of the first window in two passes }
     ' forecasts that differ: ', Passes[0][0][0] <> Passes[1][0][0]);
   Net.Free;
 
+  { the loss and the data were used by all networks, so they go last }
   Quantiles.Free;
   Loss.Free;
   Together.Free;

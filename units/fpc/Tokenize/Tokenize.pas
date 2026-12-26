@@ -321,7 +321,9 @@ uses
   Codecs, Re, ArgParse, StringX;
 
 const
+  { what NextC gives at the end of the text }
   EOF_CH = -1;
+  { the states of the tokenizer, with the names and values of CPython }
   E_OK = 10;
   E_EOF = 11;
   E_TOKEN = 13;
@@ -333,17 +335,22 @@ const
   E_EOLS = 24;
   E_LINECONT = 25;
 
+  { normal code, or the literal text of an f-string }
   TOK_REGULAR_MODE = 0;
   TOK_FSTRING_MODE = 1;
 
+  { a tab goes to the next multiple of 8 columns }
   TABSIZE = 8;
+  { the second count takes a tab as one column, to find mixed indentation }
   ALTTABSIZE = 1;
+  { the limits of CPython }
   MAXINDENT = 100;
   MAXLEVEL = 200;
   MAXFSTRINGLEVEL = 150;
   MAX_EXPR_NESTING = 3;
 
 const
+  { the names in the order of the token numbers }
   TOK_NAMES: array[0..TOKEN_ENCODING] of string = (
     'ENDMARKER', 'NAME', 'NUMBER', 'STRING', 'NEWLINE', 'INDENT', 'DEDENT',
     'LPAR', 'RPAR', 'LSQB', 'RSQB', 'COLON', 'COMMA', 'SEMI', 'PLUS',
@@ -367,6 +374,7 @@ begin
     Result := IntToStr(TokType);
 end;
 
+{ the lines of the text with their line ends }
 function SourceLinesOf(const Source: string): TStringArray;
 var
   I, S: Integer;
@@ -380,6 +388,7 @@ begin
       Result[High(Result)] := Copy(Source, S, I - S + 1);
       S := I + 1;
     end;
+  { a last line without a line end }
   if S <= Length(Source) then
   begin
     SetLength(Result, Length(Result) + 1);
@@ -387,6 +396,7 @@ begin
   end;
 end;
 
+{ the characters are Integer, as -1 stands for the end }
 function IsDigit(C: Integer): Boolean; inline;
 begin
   Result := (C >= Ord('0')) and (C <= Ord('9'));
@@ -398,6 +408,7 @@ begin
     ((C >= Ord('A')) and (C <= Ord('F')));
 end;
 
+{ bytes from 128 on are part of a UTF-8 character }
 function IsPotentialIdentifierStart(C: Integer): Boolean; inline;
 begin
   Result := ((C >= Ord('a')) and (C <= Ord('z'))) or
@@ -460,6 +471,7 @@ var
   Ch: Integer;
 begin
   Result := 0;
+  { the lead byte tells how long the character is }
   while ColOffset < EndColOffset do
   begin
     if ColOffset < Length(Data) then
@@ -486,12 +498,14 @@ function CharsRaw(const Str: string; ColOffset: Integer): Integer;
 var
   L, I: Integer;
 begin
+  { the text ends at the first NUL }
   L := Pos(#0, Str) - 1;
   if L < 0 then
     L := Length(Str);
   if ColOffset > L + 1 then
     ColOffset := L + 1;
   Result := 0;
+  { count the bytes that start a character }
   for I := 1 to ColOffset do
     if (I > L) or ((Ord(Str[I]) and $C0) <> $80) then
       Inc(Result);
@@ -513,20 +527,26 @@ begin
   Buf := '';
   Cur := 0;
   Inp := 0;
+  { -1: no token has begun }
   Start := -1;
   LineStart := 0;
   MultiLineStart := 0;
   Done := E_OK;
   Lineno := 0;
+  { the first line of a string that goes over several lines }
   FirstLineno := 0;
   Level := 0;
   Indent := 0;
+  { the columns of the open indentations, counted in both ways }
   IndStack[0] := 0;
   AltIndStack[0] := 0;
+  { indents (above 0) or dedents (below 0) still to be given }
   Pendin := 0;
+  { at the beginning of a line }
   AtBol := True;
   CommentNewline := False;
   ImplicitNewline := False;
+  { the modes are a stack, as f-strings can be nested }
   ModeIndex := 0;
   FillChar(Modes[0], SizeOf(Modes[0]), 0);
   Modes[0].Kind := TOK_REGULAR_MODE;
@@ -551,6 +571,7 @@ end;
 
 function TTokenizer.ReadLine(out S: string): Boolean;
 begin
+  { from the function if there is one, else from the array }
   if Assigned(FReadLine) then
     Exit(FReadLine(S));
   if FLineIndex >= Length(FLines) then
@@ -563,6 +584,7 @@ begin
   Result := True;
 end;
 
+{ 0 for a place outside the text }
 function TTokenizer.ByteAt(P: Integer): Integer;
 begin
   if (P < 0) or (P >= Length(Buf)) then
@@ -576,6 +598,7 @@ function TTokenizer.UnderflowReadline: Boolean;
 var
   S: string;
 begin
+  { between two tokens the old lines are no longer needed }
   if (Start = -1) and (ModeIndex = 0) then
   begin
     Cur := 0;
@@ -587,6 +610,7 @@ begin
     Buf := Buf + S;
   Inp := Length(Buf);
   LineStart := Cur;
+  { nothing was added: the end }
   if Inp = Cur then
   begin
     Done := E_EOF;
@@ -600,6 +624,7 @@ begin
     Inc(Inp);
     ImplicitNewline := True;
   end;
+  { a new line has begun }
   Inc(Lineno);
   Result := Done = E_OK;
 end;
@@ -616,6 +641,7 @@ begin
       Inc(Cur);
       Exit;
     end;
+    { an error or the end was found before }
     if Done <> E_OK then
       Exit(EOF_CH);
     if not UnderflowReadline then
@@ -624,6 +650,7 @@ begin
       Exit(EOF_CH);
     end;
     LineStart := Cur;
+    { checked once for each new line }
     for I := LineStart to Inp - 1 do
       if Buf[I + 1] = #0 then
       begin
@@ -634,6 +661,7 @@ begin
   end;
 end;
 
+{ the character just read will be read again }
 procedure TTokenizer.Backup(C: Integer);
 begin
   if C <> EOF_CH then
@@ -649,18 +677,22 @@ var
   LineLen: Integer;
   E: ESyntaxError;
 begin
+  { only the first error is kept }
   if Done = E_ERROR then
     Exit(TOKEN_ERRORTOKEN);
+  { the text from the line start to the current place }
   ErrText := Copy(Buf, LineStart + 1, Cur - LineStart);
   if ColOffset = -1 then
     ColOffset := UTF8Length(ErrText);
   if EndColOffset = -1 then
     EndColOffset := ColOffset;
+  { the whole line is shown with the error }
   LineLen := 0;
   while (LineStart + LineLen < Length(Buf)) and
     (Buf[LineStart + LineLen + 1] <> #10) and
     (Buf[LineStart + LineLen + 1] <> #0) do
     Inc(LineLen);
+  { the text was cut at the current place }
   if LineLen <> Cur - LineStart then
     ErrText := Copy(Buf, LineStart + 1, LineLen);
   E := ESyntaxError.Create(Msg);
@@ -689,11 +721,13 @@ begin
   Result := TOKEN_ERRORTOKEN;
 end;
 
+{ after a backslash: only a line end may follow }
 function TTokenizer.ContinuationLine: Integer;
 var
   C: Integer;
 begin
   C := NextC;
+  { the carriage return of a Windows line end }
   if C = 13 then
     C := NextC;
   if C <> 10 then
@@ -712,7 +746,9 @@ begin
   Result := C;
 end;
 
+{ digits with single underscores between them }
 function TTokenizer.DecimalTail: Integer;
+{ gives the character after the digits, or 0 after an error }
 var
   C: Integer;
 begin
@@ -735,6 +771,7 @@ begin
 end;
 
 { token_setup: the token's text runs from PStart to PEnd }
+{ -1 for both places: a token without text }
 function TTokenizer.MakeToken(TokType, PStart, PEnd: Integer): Integer;
 begin
   TokStart := PStart;
@@ -755,6 +792,7 @@ var
 
   { the '.' and number states share labels in tokenizer.c; they are
     nested procedures here, returning the token type }
+  { the letter j has been read }
   function Imaginary: Integer;
   begin
     C := NextC;
@@ -762,10 +800,12 @@ var
     Result := MakeToken(TOKEN_NUMBER, Start, Cur);
   end;
 
+  { the letter e has been read }
   function Exponent: Integer;
   begin
     E := C;
     C := NextC;
+    { a sign needs a digit after it }
     if (C = Ord('+')) or (C = Ord('-')) then
     begin
       C := NextC;
@@ -775,6 +815,7 @@ var
         Exit(MakeToken(SyntaxError('invalid decimal literal'), -1, -1));
       end;
     end
+    { no exponent at all: the e begins the next token }
     else if not IsDigit(C) then
     begin
       Backup(C);
@@ -790,6 +831,7 @@ var
     Result := MakeToken(TOKEN_NUMBER, Start, Cur);
   end;
 
+  { the point has been read, and one character after it }
   function Fraction: Integer;
   begin
     if IsDigit(C) then
@@ -814,6 +856,7 @@ begin
     { nextline: }
     Start := -1;
     BlankLine := False;
+    { measure the indentation of the line }
     if AtBol then
     begin
       Col := 0;
@@ -833,11 +876,13 @@ begin
           Col := (Col div TABSIZE + 1) * TABSIZE;
           AltCol := (AltCol div ALTTABSIZE + 1) * ALTTABSIZE;
         end
+        { a form feed starts the columns again }
         else if C = 12 then
         begin
           Col := 0;
           AltCol := 0;
         end
+        { the line goes on in the next one, but its indentation counts here }
         else if C = Ord('\') then
         begin
           if ContLineCol = 0 then
@@ -850,8 +895,10 @@ begin
           Break;
       end;
       Backup(C);
+      { lines without code do not change the indentation }
       if (C = Ord('#')) or (C = 10) or (C = 13) then
         BlankLine := True;
+      { within brackets the indentation has no meaning }
       if (not BlankLine) and (Level = 0) then
       begin
         if ContLineCol <> 0 then
@@ -859,11 +906,13 @@ begin
           Col := ContLineCol;
           AltCol := ContLineCol;
         end;
+        { the same column as before; the other count must agree }
         if Col = IndStack[Indent] then
         begin
           if AltCol <> AltIndStack[Indent] then
             Exit(MakeToken(IndentError, -1, -1));
         end
+        { deeper: one indent to give }
         else if Col > IndStack[Indent] then
         begin
           if Indent + 1 >= MAXINDENT then
@@ -879,6 +928,7 @@ begin
           IndStack[Indent] := Col;
           AltIndStack[Indent] := AltCol;
         end
+        { less deep: one dedent for each level that ends }
         else
         begin
           while (Indent > 0) and (Col < IndStack[Indent]) do
@@ -886,6 +936,7 @@ begin
             Dec(Pendin);
             Dec(Indent);
           end;
+          { the column fits none of the outer levels }
           if Col <> IndStack[Indent] then
           begin
             Done := E_DEDENT;
@@ -905,16 +956,20 @@ begin
       if Pendin < 0 then
       begin
         Inc(Pendin);
+        { one token for each call; the next call goes on here }
         Exit(MakeToken(TOKEN_DEDENT, Cur, Cur));
       end;
       Dec(Pendin);
+      { the text of an indent is the white space of the line }
       Exit(MakeToken(TOKEN_INDENT, 0, Cur));
     end;
 
     { again: }
+    { repeated after each line continuation }
     while True do
     begin
       Start := -1;
+      { skip white space between tokens }
       repeat
         C := NextC;
       until (C <> Ord(' ')) and (C <> 9) and (C <> 12);
@@ -926,11 +981,13 @@ begin
         PStart := Start;
         while (C <> EOF_CH) and (C <> 10) and (C <> 13) do
           C := NextC;
+        { the line end is a token of its own }
         Backup(C);
         CommentNewline := BlankLine;
         Exit(MakeToken(TOKEN_COMMENT, PStart, Cur));
       end;
 
+      { the end of the text; an open bracket makes it an error }
       if C = EOF_CH then
       begin
         if Level <> 0 then
@@ -948,8 +1005,10 @@ begin
         SawR := False;
         SawU := False;
         SawF := False;
+        { it may be the prefix of a string: look at its letters }
         while True do
         begin
+          { each letter once, in the combinations that Python allows }
           if not (SawB or SawU or SawF) and ((C = Ord('b')) or
             (C = Ord('B'))) then
             SawB := True
@@ -965,6 +1024,7 @@ begin
           else
             Break;
           C := NextC;
+          { a quote after the prefix: a string }
           if (C = Ord('"')) or (C = Ord('''')) then
           begin
             if SawF then
@@ -972,6 +1032,7 @@ begin
             Break;
           end;
         end;
+        { no string: read the rest of the name }
         if not ((C = Ord('"')) or (C = Ord(''''))) or
           not (SawB or SawR or SawU or SawF) then
         begin
@@ -986,6 +1047,7 @@ begin
         C := NextC;
 
       { newline }
+      { a line end that ends no statement is NL, else NEWLINE }
       if C = 10 then
       begin
         AtBol := True;
@@ -1006,6 +1068,7 @@ begin
       { period or number starting with period? }
       if C = Ord('.') then
       begin
+        { a point alone, three points, or a fraction }
         C := NextC;
         if IsDigit(C) then
           Exit(Fraction);
@@ -1015,6 +1078,7 @@ begin
           if C = Ord('.') then
             Exit(MakeToken(TOKEN_OP, Start, Cur));
           Backup(C);
+          { two points are two tokens }
           Backup(Ord('.'));
         end
         else
@@ -1025,9 +1089,11 @@ begin
       { number }
       if IsDigit(C) then
       begin
+        { a zero: perhaps a number with another base }
         if C = Ord('0') then
         begin
           C := NextC;
+          { hexadecimal }
           if (C = Ord('x')) or (C = Ord('X')) then
           begin
             C := NextC;
@@ -1045,6 +1111,7 @@ begin
               until not IsXDigit(C);
             until C <> Ord('_');
           end
+          { octal }
           else if (C = Ord('o')) or (C = Ord('O')) then
           begin
             C := NextC;
@@ -1053,6 +1120,7 @@ begin
                 C := NextC;
               if (C < Ord('0')) or (C >= Ord('8')) then
               begin
+                { a decimal digit gets a message of its own }
                 if IsDigit(C) then
                   Exit(MakeToken(SyntaxError(Format(
                     'invalid digit ''%s'' in octal literal', [Chr(C)])),
@@ -1069,6 +1137,7 @@ begin
               Exit(MakeToken(SyntaxError(Format(
                 'invalid digit ''%s'' in octal literal', [Chr(C)])), -1, -1));
           end
+          { binary }
           else if (C = Ord('b')) or (C = Ord('B')) then
           begin
             C := NextC;
@@ -1110,11 +1179,13 @@ begin
                     -1, -1));
                 end;
               end;
+              { skip the zeros }
               if C <> Ord('0') then
                 Break;
               C := NextC;
             end;
             ZerosEnd := Cur;
+            { a number such as 0123 may still become a float }
             if IsDigit(C) then
             begin
               Nonzero := True;
@@ -1135,6 +1206,7 @@ begin
             if Nonzero and (ZerosEnd >= 0) then ;
           end;
         end
+        { the number starts with another digit }
         else
         begin
           { decimal }
@@ -1158,11 +1230,13 @@ begin
       { f_string_quote: }
       if FStringQuote then
       begin
+        { an f-string begins: only its start is a token here }
         Quote := C;
         QuoteSize := 1;
         FirstLineno := Lineno;
         MultiLineStart := LineStart;
         AfterQuote := NextC;
+        { one more quote: three of them, or an empty string }
         if AfterQuote = Quote then
         begin
           AfterAfterQuote := NextC;
@@ -1180,6 +1254,7 @@ begin
         PEnd := Cur;
         if ModeIndex + 1 >= MAXFSTRINGLEVEL then
           Exit(MakeToken(SyntaxError('too many nested f-strings'), -1, -1));
+        { the text is read in the new mode from now on }
         Inc(ModeIndex);
         P := @Modes[ModeIndex];
         P^.Kind := TOK_FSTRING_MODE;
@@ -1189,6 +1264,7 @@ begin
         P^.FStringMultiLineStart := LineStart;
         P^.FStringLineStart := Lineno;
         P^.FStringDebug := False;
+        { the prefix has r in it when it has two letters }
         case Chr(ByteAt(Start)) of
           'F', 'f':
             P^.Raw := LowerCh(ByteAt(Start + 1)) = Ord('r');
@@ -1197,6 +1273,7 @@ begin
         end;
         P^.CurlyBracketDepth := 0;
         P^.CurlyBracketExprStartDepth := -1;
+        { the token holds the prefix and the quotes }
         Exit(MakeToken(TOKEN_FSTRING_START, PStart, PEnd));
       end;
 
@@ -1217,13 +1294,16 @@ begin
           else
             EndQuoteSize := 1; { empty string found }
         end;
+        { the character after the quotes belongs to the text }
         if C <> Quote then
           Backup(C);
+        { read until as many quotes in a row as at the start }
         while EndQuoteSize <> QuoteSize do
         begin
           C := NextC;
           if Done = E_ERROR then
             Exit(MakeToken(TOKEN_ERRORTOKEN, -1, -1));
+          { the string is not closed in time }
           if (C = EOF_CH) or ((QuoteSize = 1) and (C = 10)) then
           begin
             { report the error from the initial quote character }
@@ -1231,6 +1311,7 @@ begin
             LineStart := MultiLineStart;
             StartLine := Lineno;
             Lineno := FirstLineno;
+            { perhaps it is the quote of the f-string around it }
             if ModeIndex > 0 then
             begin
               if (Modes[ModeIndex].Quote = Quote) and
@@ -1248,6 +1329,7 @@ begin
             end;
             SyntaxError(Format('unterminated string literal (detected at' +
               ' line %d)', [StartLine]));
+            { without a line end the text itself ended here }
             if C <> 10 then
               Done := E_EOLS;
             Exit(MakeToken(TOKEN_ERRORTOKEN, -1, -1));
@@ -1282,14 +1364,17 @@ begin
     { punctuation character }
     IsPunctuation := (C = Ord(':')) or (C = Ord('}')) or (C = Ord('!')) or
       (C = Ord('{'));
+    { within braces of an f-string these characters can end the expression }
     if IsPunctuation and (ModeIndex > 0) and
       (CurMode.CurlyBracketExprStartDepth >= 0) then
     begin
+      { the depth without the brace just read }
       Cursor := CurMode.CurlyBracketDepth - Ord(C <> Ord('{'));
       InFormatSpec := CurMode.InFormatSpec;
       CursorInFormatWithDebug := (Cursor = 1) and
         (CurMode.FStringDebug or InFormatSpec);
       CursorValid := (Cursor = 0) or CursorInFormatWithDebug;
+      { the colon at the outer level begins the format }
       if (C = Ord(':')) and
         (Cursor = CurMode.CurlyBracketExprStartDepth) then
       begin
@@ -1297,10 +1382,12 @@ begin
         CurMode.InFormatSpec := True;
         Exit(MakeToken(TOKEN_OP, Start, Cur));
       end;
+      { the two checks of CPython for the depth are not needed here }
       if CursorValid then ;
     end;
 
     { check for two-character token }
+    { the longest operator wins }
     C2 := NextC;
     if IsTwoChars(C, C2) then
     begin
@@ -1312,6 +1399,7 @@ begin
     Backup(C2);
 
     { keep track of parentheses nesting level }
+    { an opening bracket }
     if (C = Ord('(')) or (C = Ord('[')) or (C = Ord('{')) then
     begin
       if Level >= MAXLEVEL then
@@ -1322,6 +1410,7 @@ begin
       if ModeIndex > 0 then
         Inc(CurMode.CurlyBracketDepth);
     end
+    { a closing bracket }
     else if (C = Ord(')')) or (C = Ord(']')) or (C = Ord('}')) then
     begin
       if (ModeIndex > 0) and (CurMode.CurlyBracketDepth = 0) and
@@ -1341,6 +1430,7 @@ begin
         if CurMode.CurlyBracketDepth < 0 then
           Exit(MakeToken(SyntaxError(Format('f-string: unmatched ''%s''',
             [Chr(C)])), -1, -1));
+        { this brace ends the expression: back to the text of the f-string }
         if (C = Ord('}')) and (CurMode.CurlyBracketDepth =
           CurMode.CurlyBracketExprStartDepth) then
         begin
@@ -1356,6 +1446,7 @@ begin
       Exit(MakeToken(SyntaxError(Format(
         'invalid non-printable character U+%.4X', [C])), -1, -1));
 
+    { an equals sign in the braces: the text of the expression is shown }
     if (C = Ord('=')) and (CurMode.CurlyBracketExprStartDepth >= 0) then
       CurMode.FStringDebug := True;
 
@@ -1363,6 +1454,7 @@ begin
   end;
 end;
 
+{ a piece of the text of an f-string, or what ends it }
 function TTokenizer.GetFStringMode(var CurMode: TTokenizerMode): Integer;
 var
   EndQuoteSize, StartChar, Peek1, I, Q, C, Peek, Cursor, StartLine: Integer;
@@ -1379,10 +1471,12 @@ begin
   if StartChar = Ord('{') then
   begin
     Peek1 := NextC;
+    { look at two characters: a doubled brace is text }
     Backup(Peek1);
     Backup(StartChar);
     if Peek1 <> Ord('{') then
     begin
+      { one expression deeper }
       Inc(CurMode.CurlyBracketExprStartDepth);
       if CurMode.CurlyBracketExprStartDepth >= MAX_EXPR_NESTING then
         Exit(MakeToken(SyntaxError(
@@ -1396,6 +1490,7 @@ begin
 
   { check if we are at the end of the string }
   AtEnd := True;
+  { as many quotes as at the start end the f-string }
   for I := 0 to CurMode.QuoteSize - 1 do
   begin
     Q := NextC;
@@ -1408,12 +1503,14 @@ begin
   end;
   if AtEnd then
   begin
+    { back to the mode around it }
     Dec(ModeIndex);
     Exit(MakeToken(TOKEN_FSTRING_END, Start, Cur));
   end;
 
   { f_string_middle: }
   MultiLineStart := LineStart;
+  { read text until the quotes or a brace }
   while EndQuoteSize <> CurMode.QuoteSize do
   begin
     C := NextC;
@@ -1422,9 +1519,11 @@ begin
     InFormatSpec := CurMode.InFormatSpec and
       (CurMode.CurlyBracketExprStartDepth >= 0);
 
+    { not closed in time }
     if (C = EOF_CH) or ((CurMode.QuoteSize = 1) and (C = 10)) then
     begin
       { a newline in a format spec ends it: back to the regular mode }
+      { only the format ends here, not the string }
       if InFormatSpec and (C = 10) then
       begin
         Backup(C);
@@ -1449,6 +1548,7 @@ begin
         '(detected at line %d)', [StartLine])), -1, -1));
     end;
 
+    { perhaps the end; the count goes on }
     if C = CurMode.Quote then
     begin
       Inc(EndQuoteSize);
@@ -1456,11 +1556,13 @@ begin
     end;
     EndQuoteSize := 0;
 
+    { an expression begins, unless the brace is doubled }
     if C = Ord('{') then
     begin
       Peek := NextC;
       if (Peek <> Ord('{')) or InFormatSpec then
       begin
+        { the expression itself is read by the next call }
         Backup(Peek);
         Backup(C);
         Inc(CurMode.CurlyBracketExprStartDepth);
@@ -1471,8 +1573,10 @@ begin
         CurMode.InFormatSpec := False;
         Exit(MakeToken(TOKEN_FSTRING_MIDDLE, Start, Cur));
       end;
+      { a doubled brace is given once }
       Exit(MakeToken(TOKEN_FSTRING_MIDDLE, Start, Cur - 1));
     end
+    { a closing brace: of a name escape, doubled, or the end of the format }
     else if C = Ord('}') then
     begin
       if UnicodeEscape then
@@ -1501,6 +1605,7 @@ begin
       begin
         if Peek = Ord('N') then
         begin
+          { the brace belongs to the escape, not to an expression }
           { named unicode escapes, as \N followed by a brace }
           Peek := NextC;
           if Peek = Ord('{') then
@@ -1519,6 +1624,7 @@ begin
   Result := MakeToken(TOKEN_FSTRING_MIDDLE, Start, Cur);
 end;
 
+{ the next token, in the mode that is on top }
 function TTokenizer.Get: Integer;
 var
   Idx: Integer;
@@ -1541,6 +1647,7 @@ var
   SE: ESyntaxError;
   TE: ETokenError;
 begin
+  { no error object yet: make one from the state }
   if FError = nil then
   begin
     Kind := 0; { 0 SyntaxError, 1 IndentationError, 2 TabError }
@@ -1548,6 +1655,7 @@ begin
       E_TOKEN: Msg := 'invalid token';
       E_EOF:
       begin
+        { the end within brackets or after a backslash }
         SE := ESyntaxError.Create('unexpected EOF in multi-line statement');
         SE.Msg := SE.Message;
         SE.Lineno := Lineno;
@@ -1578,6 +1686,7 @@ begin
       Msg := 'unknown tokenization error';
     end;
     if FError = nil then
+    { the text read so far is shown with the error }
     begin
       ErrorLine := Copy(Buf, 1, Inp - 1);
       Offset := CharsRaw(ErrorLine, Inp);
@@ -1599,10 +1708,12 @@ begin
   end;
   Result := FError;
   FError := nil;
+  { only a plain SyntaxError is converted; IndentationError stays }
   if Result.ClassType = ESyntaxError then
   begin
     SE := ESyntaxError(Result);
     Msg := SE.Msg;
+    { the wording of the older tokenize module }
     if Pos('unterminated triple-quoted string literal', Msg) > 0 then
       Msg := 'EOF in multi-line string';
     TE := ETokenError.Create(Msg);
@@ -1622,6 +1733,7 @@ var
   IsTrailing, LineChanged: Boolean;
   Line, Str: string;
 begin
+  { also set when there is no token, as Info is an out parameter }
   Info.TokType := TOKEN_ENDMARKER;
   Info.Str := '';
   Info.StartRow := 0;
@@ -1632,6 +1744,7 @@ begin
   if FDone then
     Exit(False);
   TokType := Get;
+  { the text ends after an error }
   if TokType = TOKEN_ERRORTOKEN then
   begin
     FDone := True;
@@ -1642,9 +1755,11 @@ begin
   else
     Str := Copy(Buf, TokStart + 1, TokEnd - TokStart);
 
+  { these tokens at the end have an empty line }
   IsTrailing := (TokType = TOKEN_ENDMARKER) or
     ((TokType = TOKEN_DEDENT) and (Done = E_EOF));
 
+  { a token over several lines starts in an earlier line }
   if (TokType = TOKEN_STRING) or (TokType = TOKEN_FSTRING_MIDDLE) then
     LS := MultiLineStart
   else
@@ -1655,8 +1770,10 @@ begin
   else
   begin
     Size := Inp - LS;
+    { without the line end that was added }
     if (Size >= 1) and ImplicitNewline then
       Dec(Size);
+    { the line is taken only once for all its tokens }
     if Lineno <> LastLineno then
     begin
       Line := Copy(Buf, LS + 1, Size);
@@ -1677,6 +1794,7 @@ begin
   EndLineno := Lineno;
   LastLineno := LnStart;
 
+  { from bytes to characters }
   ColOffset := -1;
   EndColOffset := -1;
   ByteOffset := -1;
@@ -1686,6 +1804,7 @@ begin
     if LineChanged then
     begin
       ColOffset := CharsLine(Line, 0, ByteOffset);
+      { the difference is kept, so later tokens need no new count }
       ByteColOffsetDiff := ByteOffset - ColOffset;
     end
     else
@@ -1694,12 +1813,14 @@ begin
   if (TokEnd <> -1) and (TokEnd >= LineStart) then
   begin
     EndByteOffset := TokEnd - LineStart;
+    { a token within one line }
     if LnStart = EndLineno then
     begin
       TokenColOffset := CharsLine(Line, ByteOffset, EndByteOffset);
       EndColOffset := ColOffset + TokenColOffset;
       Inc(ByteColOffsetDiff, TokEnd - TokStart - TokenColOffset);
     end
+    { it ends in another line, so count from there }
     else
     begin
       EndColOffset := CharsRaw(Copy(Buf, LineStart + 1, MaxInt),
@@ -1716,6 +1837,7 @@ begin
     ColOffset := 0;
     EndColOffset := 0;
   end;
+  { the text of the line end as it was in the source }
   if TokType = TOKEN_NEWLINE then
   begin
     if not ImplicitNewline then
@@ -1746,6 +1868,7 @@ begin
   Result := True;
 end;
 
+{ all tokens as an array }
 function GenerateTokens(const Lines: TStringArray): TTokenInfoArray;
 var
   T: TTokenizer;
@@ -1766,6 +1889,7 @@ end;
 
 { ---- Lib/token.py ---- }
 
+{ numbers from 256 on are for the rules of the grammar }
 function IsTerminal(X: Integer): Boolean;
 begin
   Result := X < TOKEN_NT_OFFSET;
@@ -1782,12 +1906,14 @@ begin
 end;
 
 const
+  { the operators in the order of the token numbers }
   EXACT_OPS: array[TOKEN_LPAR..TOKEN_EXCLAMATION] of string = (
     '(', ')', '[', ']', ':', ',', ';', '+', '-', '*', '/', '|', '&', '<',
     '>', '=', '.', '%', '{', '}', '==', '!=', '<=', '>=', '~', '^', '<<',
     '>>', '**', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '<<=',
     '>>=', '**=', '//', '//=', '@', '@=', '->', '...', ':=', '!');
 
+{ the number of an operator, or -1 }
 function ExactTokenType(const S: string): Integer;
 var
   I: Integer;
@@ -1800,6 +1926,7 @@ end;
 
 { ---- Lib/tokenize.py ---- }
 
+{ an operator gives its own number instead of OP }
 function TokenExactType(const T: TTokenInfo): Integer;
 var
   E: Integer;
@@ -1823,6 +1950,7 @@ function TokenInfoRepr(const T: TTokenInfo): string;
 var
   AnnotatedType: string;
 begin
+  { as in the repr of the named tuple }
   AnnotatedType := Format('%d (%s)', [T.TokType, TokName(T.TokType)]);
   Result := Format('TokenInfo(type=%s, string=%s, start=(%d, %d), ' +
     'end=(%d, %d), line=%s)', [AnnotatedType, StrRepr(T.Str), T.StartRow,
@@ -1860,11 +1988,13 @@ function LastCodePoint(const S: string; P: Integer; out Cp: Integer):
 var
   Q, I: Integer;
 begin
+  { back to the lead byte }
   Q := P;
   while (Q > 1) and ((Ord(S[Q]) and $C0) = $80) do
     Dec(Q);
   Result := P - Q + 1;
   Cp := Ord(S[Q]);
+  { take the marker bits off }
   if Cp >= $F0 then
     Cp := Cp and $07
   else if Cp >= $E0 then
@@ -1872,6 +2002,7 @@ begin
   else if Cp >= $C0 then
     Cp := Cp and $1F;
   for I := Q + 1 to P do
+    { six bits from each further byte }
     Cp := (Cp shl 6) or (Ord(S[I]) and $3F);
 end;
 
@@ -1888,6 +2019,7 @@ begin
 end;
 
 { str.splitlines() }
+{ all line ends that Python knows, without the ends themselves }
 function SplitLines(const S: string): TStringArray;
 var
   I, St, N: Integer;
@@ -1910,16 +2042,19 @@ begin
     if C in [#10, #11, #12, #13, #28, #29, #30] then
     begin
       Add(I);
+      { both characters are one line end }
       if (C = #13) and (I < N) and (S[I + 1] = #10) then
         Inc(I);
       St := I + 1;
     end
+    { the next-line character, U+0085 }
     else if (C = #$C2) and (I < N) and (S[I + 1] = #$85) then
     begin
       Add(I);
       Inc(I);
       St := I + 1;
     end
+    { the line and paragraph separators, U+2028 and U+2029 }
     else if (C = #$E2) and (I + 1 < N) and (S[I + 1] = #$80) and
       (S[I + 2] in [#$A8, #$A9]) then
     begin
@@ -1933,6 +2068,7 @@ begin
     Add(N + 1);
 end;
 
+{ how often Sub occurs, without overlap }
 function CountOf(const S, Sub: string): Integer;
 var
   P: Integer;
@@ -1949,7 +2085,9 @@ end;
 type
   TUntokenizer = class
   public
+    { the pieces of the result }
     Tokens: TStringArray;
+    { where the last token ended }
     PrevRow, PrevCol: Integer;
     PrevType: Integer; { -1 for None }
     PrevLine: string;
@@ -1980,6 +2118,7 @@ begin
   Tokens[High(Tokens)] := S;
 end;
 
+{ fills the gap between the last token and this one }
 procedure TUntokenizer.AddWhitespace(Row, Col: Integer);
 var
   ColOffset: Integer;
@@ -2004,11 +2143,13 @@ begin
   RowOffset := Row - PrevRow;
   if RowOffset = 0 then
     Exit;
+  { the same line end as in the line before }
   if (Length(PrevLine) >= 2) and
     (Copy(PrevLine, Length(PrevLine) - 1, 2) = #13#10) then
     Newline := #13#10
   else
     Newline := #10;
+  { the line without its end and its backslash }
   Line := PrevLine;
   while (Line <> '') and (Line[Length(Line)] in ['\', #13, #10]) do
     SetLength(Line, Length(Line) - 1);
@@ -2028,9 +2169,11 @@ begin
   for I := 1 to RowOffset do
     Rep := Rep + '\' + Newline;
   Append(Ws + Rep);
+  { the new row starts at column 0 }
   PrevCol := 0;
 end;
 
+{ doubles the braces, except those of a name escape }
 function TUntokenizer.EscapeBrackets(const Token: string): string;
 var
   Characters: string;
@@ -2043,6 +2186,7 @@ begin
   for I := 1 to Length(Token) do
   begin
     Character := Token[I];
+    { the brace that closes a name escape stays single }
     if Character = '}' then
     begin
       if ConsumeUntilNextBracket then
@@ -2060,20 +2204,24 @@ begin
         Inc(NBackslashes);
         Dec(J);
       end;
+      { an even number means that the backslashes are text }
       if NBackslashes mod 2 = 0 then
         Characters := Characters + Character
       else if Characters = '' then
         raise EPyIndexError.Create('list index out of range')
+      { only \N with a brace is an escape with braces }
       else if Characters[Length(Characters)] <> 'N' then
         Characters := Characters + Character
       else
         ConsumeUntilNextBracket := True;
     end;
+    { the second one of a pair, or any other character }
     Characters := Characters + Character;
   end;
   Result := Characters;
 end;
 
+{ the text with the places of the tokens as they are }
 function TUntokenizer.Untokenize(const Toks: array of TTokenInfo): string;
 var
   Indents: TStringArray;
@@ -2092,6 +2240,7 @@ begin
     Token := T.Str;
     EndRow := T.EndRow;
     EndCol := T.EndCol;
+    { the encoding is no text, but it is given to the caller }
     if T.TokType = TOKEN_ENCODING then
     begin
       Encoding := Token;
@@ -2099,6 +2248,7 @@ begin
     end;
     if T.TokType = TOKEN_ENDMARKER then
       Break;
+    { kept until the first token of the line }
     if T.TokType = TOKEN_INDENT then
     begin
       SetLength(Indents, Length(Indents) + 1);
@@ -2116,6 +2266,7 @@ begin
     end
     else if (T.TokType = TOKEN_NEWLINE) or (T.TokType = TOKEN_NL) then
       StartLine := True
+    { the first token of an indented line }
     else if StartLine and (Length(Indents) > 0) then
     begin
       Indent := Indents[High(Indents)];
@@ -2128,11 +2279,13 @@ begin
     end
     else if T.TokType = TOKEN_FSTRING_MIDDLE then
     begin
+      { the token has its braces once, the source twice }
       if (Pos('{', Token) > 0) or (Pos('}', Token) > 0) then
       begin
         Token := EscapeBrackets(Token);
         Lines := SplitLines(Token);
         LastLine := Lines[High(Lines)];
+        { the text got longer, so the column is moved }
         ExtraChars := CountOf(LastLine, '{{') + CountOf(LastLine, '}}');
         EndCol := EndCol + ExtraChars;
       end;
@@ -2141,6 +2294,7 @@ begin
     Append(Token);
     PrevRow := EndRow;
     PrevCol := EndCol;
+    { the next token is in the next row }
     if (T.TokType = TOKEN_NEWLINE) or (T.TokType = TOKEN_NL) then
     begin
       Inc(PrevRow);
@@ -2152,6 +2306,7 @@ begin
   Result := string.Join('', Tokens);
 end;
 
+{ only types and texts are known; the result has other white space }
 procedure TUntokenizer.Compat(const Toks: array of TTokenInfo);
 var
   Indents: TStringArray;
@@ -2175,6 +2330,7 @@ begin
       Encoding := TokVal;
       Continue;
     end;
+    { always a space after names and numbers }
     if (TokNum = TOKEN_NAME) or (TokNum = TOKEN_NUMBER) then
       TokVal := TokVal + ' ';
     { Insert a space between two consecutive strings }
@@ -2205,6 +2361,7 @@ begin
     end
     else if (TokNum = TOKEN_NEWLINE) or (TokNum = TOKEN_NL) then
       StartLine := True
+    { the first token of a line gets the whole indentation }
     else if StartLine and (Length(Indents) > 0) then
     begin
       Append(Indents[High(Indents)]);
@@ -2246,6 +2403,7 @@ begin
     Result[I + 1] := Char(B[I]);
 end;
 
+{ bytes when there is an encoding token, else the text }
 function Untokenize(const Tokens: array of TTokenInfo; Compat: Boolean;
   out Encoding: string): RawByteString;
 var
@@ -2290,6 +2448,7 @@ var
   end;
 
 begin
+  { as in the C code }
   { Only care about the first 12 characters. }
   Enc := StringReplace(LowerCase(Copy(OrigEnc, 1, 12)), '_', '-',
     [rfReplaceAll]);
@@ -2308,6 +2467,7 @@ begin
   Result.Msg := Msg;
 end;
 
+{ gives the lines of an array one by one }
 type
   TLineFeeder = class
     Lines: TRawByteStringArray;
@@ -2338,6 +2498,7 @@ begin
   Result := (I > Length(Line)) or (Line[I] in ['#', #13, #10]);
 end;
 
+{ the encoding from the byte order mark or a coding comment }
 function DetectEncoding(ReadLine: TBytesReadLineFunc;
   out Consumed: TRawByteStringArray; const FileName: string): string;
 var
@@ -2345,6 +2506,7 @@ var
   Default_, Encoding: string;
   First, Second: RawByteString;
 
+  { an empty line stands for the end }
   function ReadOrStop: RawByteString;
   begin
     if not ReadLine(Result) then
@@ -2370,6 +2532,7 @@ var
         raise NewSyntaxError(Msg);
       end;
     end;
+    { the pattern of PEP 263 }
     M := ReMatch('^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)', LineString,
       RE_ASCII);
     if M = nil then
@@ -2380,6 +2543,7 @@ var
       M.Free;
     end;
     try
+      { only to see that the encoding exists }
       LookupCodec(Result);
     except
       on ECodecsLookupError do
@@ -2393,6 +2557,7 @@ var
         raise NewSyntaxError(Msg);
       end;
     end;
+    { with a byte order mark, only utf-8 is allowed }
     if BomFound then
     begin
       if Result <> 'utf-8' then
@@ -2414,6 +2579,7 @@ begin
   Default_ := 'utf-8';
   Consumed := nil;
   First := ReadOrStop;
+  { the mark is taken off the line }
   if Copy(First, 1, 3) = #$EF#$BB#$BF then
   begin
     BomFound := True;
@@ -2422,10 +2588,12 @@ begin
   end;
   if First = '' then
     Exit(Default_);
+  { the caller gets the lines that were read }
   Consumed := [First];
   Encoding := FindCookie(First);
   if Encoding <> '' then
     Exit(Encoding);
+  { the comment may be in line 2 only if line 1 has no code }
   if not IsBlankLine(First) then
     Exit(Default_);
   Second := ReadOrStop;
@@ -2455,6 +2623,7 @@ begin
   end;
 end;
 
+{ finds the encoding first, then decodes the lines for the tokenizer }
 { ---- TBytesTokenizer ---- }
 
 constructor TBytesTokenizer.Create(const Lines: array of RawByteString;
@@ -2504,6 +2673,7 @@ var
   Raw: RawByteString;
 begin
   Line := '';
+  { first the lines that were read to find the encoding }
   if FConsumedIndex < Length(FConsumed) then
   begin
     Raw := FConsumed[FConsumedIndex];
@@ -2528,6 +2698,7 @@ var
   Consumed: TRawByteStringArray;
   I: Integer;
 begin
+  { the first call gives the encoding as a token }
   if not FStarted then
   begin
     FStarted := True;
@@ -2538,6 +2709,7 @@ begin
     { BOM will already have been stripped. }
     if FEncoding = 'utf-8-sig' then
       FEncoding := 'utf-8';
+    { it reads its lines through DecodedReadLine }
     FInner := TTokenizer.Create(@DecodedReadLine);
     Info := MakeTokenInfo(TOKEN_ENCODING, FEncoding, 0, 0, 0, 0, '');
     Exit(True);
@@ -2594,6 +2766,7 @@ begin
   Result := True;
 end;
 
+{ a text file with the encoding that its source names }
 function TokenizeOpen(const FileName: string): TTextIOWrapper;
 var
   Buffer: TBinaryIOBase;
@@ -2607,6 +2780,7 @@ begin
     try
       Feeder.Source := Buffer;
       Encoding := DetectEncoding(@Feeder.ReadLine, Consumed, FileName);
+      { read again from the start }
       Buffer.Seek(0);
     except
       Buffer.Free;
@@ -2646,6 +2820,7 @@ begin
 end;
 
 { '%-*s' with a width in characters }
+{ a longer text is not cut }
 function PadRight(const S: string; Width: Integer): string;
 begin
   Result := S + StringOfChar(' ', Width - CharLen(S));
@@ -2655,6 +2830,7 @@ function TokenLine(const T: TTokenInfo; Exact: Boolean): string;
 var
   TokType: Integer;
 begin
+  { one line of the output, as in Python's command }
   TokType := T.TokType;
   if Exact then
     TokType := TokenExactType(T);
@@ -2664,6 +2840,7 @@ begin
 end;
 
 { The arguments and options of main() }
+{ the names and the help text of the Python command }
 procedure ParseCommandLine(const Args: array of string;
   out FileName: string; out Exact: Boolean);
 var
@@ -2729,6 +2906,7 @@ begin
         while T.Next(Info) do
           Result := Result + TokenLine(Info, Exact);
       end;
+    { each kind of error is shown in the way of Python }
     except
       on E: ETokenError do
         ErrorText := Format('%s:%d:%d: error: %s', [FileName, E.Lineno,
@@ -2754,6 +2932,7 @@ begin
   end;
 end;
 
+{ the command as a function, for programs and tests }
 function TokenizeOutput(const Args: array of string;
   const InputText: string; out ErrorText: string;
   out ExitCode: Integer): string;
@@ -2765,6 +2944,7 @@ begin
   Result := RunMain(FileName, Exact, InputText, ErrorText, ExitCode);
 end;
 
+{ the command itself: reads the arguments and ends the program }
 procedure TokenizeMain;
 var
   Args: TStringArray;
@@ -2779,6 +2959,7 @@ begin
     Args[I - 1] := ParamStr(I);
   try
     ParseCommandLine(Args, FileName, Exact);
+  { the help goes to the output, a wrong argument to standard error }
   except
     on E: EArgParseHelp do
     begin
@@ -2791,6 +2972,7 @@ begin
       Halt(2);
     end;
   end;
+  { standard input is read only if no file is given }
   InputText := '';
   if FileName = '' then
   begin
@@ -2805,6 +2987,7 @@ begin
   Write(RunMain(FileName, Exact, InputText, ErrorText, Code));
   if Code <> 0 then
   begin
+    { the output first, so that both appear in the right order }
     Flush(Output);
     Write(ErrOutput, ErrorText);
     Halt(Code);

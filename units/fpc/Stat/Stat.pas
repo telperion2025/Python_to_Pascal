@@ -160,11 +160,13 @@ function libc_strerror_h(ErrNum: Integer): PChar; cdecl;
 
 function StatSImode(Mode: Integer): Integer;
 begin
+  { the rights and the three special bits }
   Result := Mode and $FFF;
 end;
 
 function StatSIfmt(Mode: Integer): Integer;
 begin
+  { the kind of the file }
   Result := Mode and $F000;
 end;
 
@@ -205,6 +207,7 @@ end;
 
 function StatIsDoor(Mode: Integer): Boolean;
 begin
+  { only Solaris has these three, Python says no elsewhere }
   Result := False;
 end;
 
@@ -224,6 +227,7 @@ var
 
   function HasBits(B: Integer): Boolean;
   begin
+    { all bits of B are set }
     Result := (Mode and B) = B;
   end;
 
@@ -253,6 +257,7 @@ begin
     Result := Result + 'w'
   else
     Result := Result + '-';
+  { a special bit with the right is a small letter, without it a capital }
   if HasBits(S_IXUSR or S_ISUID) then
     Result := Result + 's'
   else if HasBits(S_ISUID) then
@@ -304,6 +309,7 @@ var
   W: TPyWinStat;
   Err: Cardinal;
 begin
+  { the unit PyWinStat asks Windows }
   if not PyWinStat(Path, FollowLinks, W, Err) then
     raise EStatOSError.Create(Format('[WinError %d] %s: %s',
       [Err, PyWinErrorText(Err), PythonReprStr(Path)]));
@@ -311,6 +317,7 @@ begin
   Result.Ino := Int64(W.Ino);
   Result.Dev := Int64(W.Dev);
   Result.Nlink := W.Nlink;
+  { Windows has no such numbers }
   Result.Uid := 0;
   Result.Gid := 0;
   Result.Size := Int64(W.Size);
@@ -329,12 +336,14 @@ var
   ErrNo: Integer;
   ErrMsg: string;
 begin
+  { a link itself or the file behind it }
   if FollowLinks then
     Rc := FpStat(PChar(Path), St)
   else
     Rc := FpLstat(PChar(Path), St);
   if Rc <> 0 then
   begin
+    { read it before any other call changes it }
     ErrNo := FpGetErrNo;
     ErrMsg := StrPas(libc_strerror_h(ErrNo));
     raise EStatOSError.Create(Format('[Errno %d] %s: %s',
@@ -350,6 +359,7 @@ begin
   Result.Atime := St.st_atime;
   Result.Mtime := St.st_mtime;
   Result.Ctime := St.st_ctime;
+  { the system call used here gives only whole seconds }
   Result.AtimeNs := Result.Atime * 1000000000;
   Result.MtimeNs := Result.Mtime * 1000000000;
   Result.CtimeNs := Result.Ctime * 1000000000;
@@ -360,6 +370,7 @@ end;
 function StatTuple(const V: TStatResult): TInt64Array;
 begin
   Result := nil;
+  { in the order of Python }
   SetLength(Result, 10);
   Result[ST_MODE] := V.Mode;
   Result[ST_INO] := V.Ino;

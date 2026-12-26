@@ -436,6 +436,7 @@ uses
 
 { ---- small texts ---- }
 
+{ bytes and byte strings with the same content }
 function RawToBytes(const S: RawByteString): TByteArray;
 begin
   Result := nil;
@@ -459,6 +460,7 @@ var
   Cp: Integer;
 begin
   Result := 0;
+  { blanks beyond ASCII have two or three bytes in UTF-8 }
   case S[I] of
     #9..#13, #28..#32: Result := 1;
     #$C2:
@@ -477,6 +479,7 @@ begin
   end;
 end;
 
+{ str.strip, or for int(), which takes four characters less for blanks }
 function Strip(const S: string; ForInt: Boolean = False): string;
 
   function LengthAt(I: Integer): Integer;
@@ -495,10 +498,12 @@ begin
     Inc(I, LengthAt(I));
   J := Length(S);
   while J >= I do
+  { from the end: go back to the first byte of the last character }
   begin
     K := J;
     while (K > I) and (Ord(S[K]) and $C0 = $80) do
       Dec(K);
+    { stop unless this is a blank that ends right here }
     if (LengthAt(K) = 0) or (K + LengthAt(K) - 1 <> J) then
       Break;
     J := K - 1;
@@ -508,11 +513,13 @@ end;
 
 { ---- exceptions ---- }
 
+{ Python shows an Error by its repr: the class name and its argument }
 constructor EXmlRpcError.CreateError(const Msg: string);
 var
   Name: string;
 begin
   Name := PyName;
+  { without the name of the module }
   Name := Copy(Name, RPos('.', Name) + 1, MaxInt);
   if Msg = '' then
     inherited Create(Name + '()')
@@ -546,6 +553,7 @@ begin
   Result := 'xmlrpc.client.ResponseError';
 end;
 
+{ a fault from an integer and a text }
 constructor EXmlRpcFault.Create(ACode: Int64; const AText: string);
 var
   C, T: TXmlRpcValue;
@@ -567,6 +575,7 @@ begin
   Result := 'xmlrpc.client.Fault';
 end;
 
+{ the names by which Python knows the errors of other modules }
 function EXmlRpcEncodeError.PyName: string;
 begin
   Result := 'UnicodeEncodeError';
@@ -594,12 +603,14 @@ end;
 
 { ---- values ---- }
 
+{ a value of the given kind with everything else empty }
 function Blank(Kind: TXmlRpcValueKind): TXmlRpcValue;
 begin
   Result := Default(TXmlRpcValue);
   Result.Kind := Kind;
 end;
 
+{ int(v): big integers are kept as text }
 function TXmlRpcValue.AsInt: Int64;
 begin
   case Kind of
@@ -638,6 +649,7 @@ begin
   end;
 end;
 
+{ float(v); one of the two texts is empty }
 function TXmlRpcValue.AsFloat: Double;
 begin
   case Kind of
@@ -660,6 +672,7 @@ begin
     xrStruct: Result := Length(StructKeys);
     xrBytes: Result := Length(BytesValue);
     xrStr:
+      { characters, not bytes }
       begin
         Result := 0;
         for C in StrValue do
@@ -690,6 +703,7 @@ begin
 end;
 
 { int(text) }
+{ the rules of int(): sign, digits, single underscores between digits }
 function XrIntStr(const V: string): TXmlRpcValue;
 const
   MaxDigits = 4300;
@@ -721,21 +735,25 @@ begin
       Digits := Digits + S[I];
       WasDigit := True;
     end
+    { an underscore must stand between two digits }
     else if (S[I] = '_') and WasDigit then
       WasDigit := False
     else
       Fail;
   if not WasDigit then
     Fail;
+  { Python's limit against texts that take too long to convert }
   if Length(Digits) > MaxDigits then
     raise EPyValueError.CreateFmt('Exceeds the limit (%d digits) for ' +
       'integer string conversion: value has %d digits; use ' +
       'sys.set_int_max_str_digits() to increase the limit',
       [MaxDigits, Length(Digits)]);
+  { no leading zeros, but keep one digit }
   I := 1;
   while (I < Length(Digits)) and (Digits[I] = '0') do
     Inc(I);
   Digits := Copy(Digits, I, MaxInt);
+  { there is no minus zero }
   if Negative and (Digits <> '0') then
     Digits := '-' + Digits;
   Result := Blank(xrInt);
@@ -786,6 +804,7 @@ begin
   Result := Blank(xrStruct);
 end;
 
+{ a struct from keys and values of the same number }
 function XrMkStruct(const Keys: array of string;
   const Values: array of TXmlRpcValue): TXmlRpcValue;
 var
@@ -796,6 +815,7 @@ begin
     XrStructSet(Result, Keys[I], Values[I]);
 end;
 
+{ the text of a date is not checked, just as in Python }
 function XrDateTimeStr(const V: string): TXmlRpcValue;
 begin
   Result := Blank(xrDateTime);
@@ -808,6 +828,7 @@ begin
     D.DTDay, D.DTHour, D.DTMinute, D.DTSecond]);
 end;
 
+{ without the microseconds }
 function FromDateTimeRec(const D: TDateTimeRec): TXmlRpcValue;
 begin
   Result := XrMkDateTimeObj(D.Date.Year, D.Date.Month, D.Date.Day,
@@ -831,6 +852,7 @@ function c_localtime(Timer: PInt64): PTmRec;
   cdecl; external 'c' name 'localtime';
 {$ENDIF}
 
+{ the local time; 0 stands for now, as in Python }
 function XrMkDateTime(Seconds: Double): TXmlRpcValue;
 var
   T: TDateTimeRec;
@@ -844,16 +866,19 @@ begin
   end
   else
   begin
+    { rounded down, for times before 1970 }
     Whole := Floor64(Seconds);
     Tm := c_localtime(@Whole);
     if Tm = nil then
       raise EPyOverflowError.Create('localtime argument out of range');
+    { the C library counts years from 1900 and months from 0 }
     Result := XrMkDateTimeObj(Tm^.Year + 1900, Tm^.Mon + 1, Tm^.MDay,
       Tm^.Hour, Tm^.Min, Tm^.Sec);
   end;
   Result := XrDateTimeStr(DateTimeText(Result));
 end;
 
+{ a datetime.datetime rather than a DateTime of xmlrpc }
 function XrMkDateTimeObj(Y, Mo, D, H, Mi, S: Integer): TXmlRpcValue;
 begin
   Result := Blank(xrDateTimeObj);
@@ -871,6 +896,7 @@ begin
   Result.BytesValue := Copy(V);
 end;
 
+{ the text as Decimal shows it }
 function XrDecimalStr(const V: string): TXmlRpcValue;
 begin
   Result := Blank(xrDecimal);
@@ -883,12 +909,14 @@ begin
   end;
 end;
 
+{ list.append }
 procedure XrListAppend(var V: TXmlRpcValue; const Item: TXmlRpcValue);
 begin
   SetLength(V.Items, Length(V.Items) + 1);
   V.Items[High(V.Items)] := Item;
 end;
 
+{ dict[key] = value: a known key keeps its place }
 procedure XrStructSet(var V: TXmlRpcValue; const Key: string;
   const Val: TXmlRpcValue);
 var
@@ -907,6 +935,7 @@ begin
   V.StructValues[N] := Val;
 end;
 
+{ False when there is no such key }
 function XrStructGet(const V: TXmlRpcValue; const Key: string;
   out Val: TXmlRpcValue): Boolean;
 var
@@ -922,6 +951,7 @@ begin
     end;
 end;
 
+{ v['key'] with the error that each kind of value gives }
 function XrStructItem(const V: TXmlRpcValue; const Key: string):
   TXmlRpcValue;
 begin
@@ -951,6 +981,7 @@ begin
     Result[I] := V.Items[I];
 end;
 
+{ type(v).__name__ }
 function XrClassName(const V: TXmlRpcValue): string;
 const
   Names: array[TXmlRpcValueKind] of string = ('NoneType', 'bool', 'int',
@@ -960,14 +991,17 @@ begin
   Result := Names[V.Kind];
 end;
 
+{ str(type(v)), as the message of the marshaller shows it }
 function XrTypeName(const V: TXmlRpcValue): string;
 begin
   Result := XrClassName(V);
+  { these two are classes of xmlrpc.client itself }
   if V.Kind in [xrDateTime, xrBinary] then
     Result := 'xmlrpc.client.' + Result;
   Result := '<class ''' + Result + '''>';
 end;
 
+{ repr(v), with lists and structs inside each other }
 function XrRepr(const V: TXmlRpcValue): string;
 var
   I: Integer;
@@ -987,6 +1021,7 @@ begin
       begin
         Result := Format('datetime.datetime(%d, %d, %d, %d, %d', [V.DTYear,
           V.DTMonth, V.DTDay, V.DTHour, V.DTMinute]);
+        { Python leaves out seconds that are 0 }
         if V.DTSecond <> 0 then
           Result := Result + ', ' + IntToStr(V.DTSecond);
         Result := Result + ')';
@@ -1015,6 +1050,7 @@ begin
   end;
 end;
 
+{ str(v): most kinds look the same as with repr }
 function XrToStr(const V: TXmlRpcValue): string;
 var
   I: Integer;
@@ -1023,6 +1059,7 @@ begin
     xrStr: Result := V.StrValue;
     xrDateTime: Result := V.DateTimeValue;
     xrDecimal: Result := V.DecimalValue;
+    { str(data, "latin-1"): each byte is one character }
     xrBinary:
       begin
         Result := '';
@@ -1050,8 +1087,10 @@ end;
 const
   NumberKinds = [xrBool, xrInt, xrFloat, xrDecimal];
 
+{ numbers of all kinds compare by their exact value, as in Python }
 function SameNumber(const A, B: TXmlRpcValue): Boolean;
 
+  { a decimal can hold every integer and every float }
   function Exact(const V: TXmlRpcValue): TDecimal;
   begin
     case V.Kind of
@@ -1065,10 +1104,12 @@ function SameNumber(const A, B: TXmlRpcValue): Boolean;
 var
   X, Y: TDecimal;
 begin
+  { integers have one form only }
   if (A.Kind = xrInt) and (B.Kind = xrInt) then
     Exit(A.IntValue = B.IntValue);
   X := Exact(A);
   Y := Exact(B);
+  { NaN is equal to nothing }
   Result := (X.IsNaNCode = 0) and (Y.IsNaNCode = 0) and (X.Cmp(Y) = 0);
 end;
 
@@ -1078,6 +1119,7 @@ begin
     ((A = nil) or (CompareByte(A[0], B[0], Length(A)) = 0));
 end;
 
+{ a == b, also between different kinds }
 function XrEqual(const A, B: TXmlRpcValue): Boolean;
 var
   I: Integer;
@@ -1091,6 +1133,7 @@ begin
   if (A.Kind = xrDateTime) and (B.Kind in [xrStr, xrDateTimeObj]) or
     (B.Kind = xrDateTime) and (A.Kind in [xrStr, xrDateTimeObj]) then
     Exit(XrDateTimeCompare(A, B) = 0);
+  { all others are equal only within their kind }
   Result := A.Kind = B.Kind;
   if not Result then
     Exit;
@@ -1100,6 +1143,7 @@ begin
     xrDateTimeObj: Result := DateTimeText(A) = DateTimeText(B);
     xrList:
       begin
+        { lists need the same items in the same order }
         if Length(A.Items) <> Length(B.Items) then
           Exit(False);
         for I := 0 to High(A.Items) do
@@ -1108,6 +1152,7 @@ begin
       end;
     xrStruct:
       begin
+        { structs need the same keys, in any order }
         if Length(A.StructKeys) <> Length(B.StructKeys) then
           Exit(False);
         for I := 0 to High(A.StructKeys) do
@@ -1118,6 +1163,7 @@ begin
   end;
 end;
 
+{ dates compare as texts, which for this format is the order of time }
 function XrDateTimeCompare(const A, B: TXmlRpcValue; const Op: string):
   Integer;
 
@@ -1153,6 +1199,7 @@ begin
   end;
 end;
 
+{ DateTime to datetime }
 function XrDateTimeTuple(const V: TXmlRpcValue): TXmlRpcValue;
 begin
   Result := ParseDateTime(V.DateTimeValue);
@@ -1160,11 +1207,13 @@ end;
 
 { ---- Marshaller ---- }
 
+{ escape(): only the three characters that matter in text }
 function XmlRpcEscape(const S: string): string;
 var
   I, N: Integer;
   R: PChar;
 
+  { copies a text to the place of R }
   procedure Put(const Text: string);
   begin
     Move(Text[1], R^, Length(Text));
@@ -1172,6 +1221,7 @@ var
   end;
 
 begin
+  { how much longer does it get? Most texts have nothing to escape }
   N := 0;
   for I := 1 to Length(S) do
     case S[I] of
@@ -1205,6 +1255,7 @@ type
     function Done: string;
   end;
 
+{ the buffer grows by doubling, so that long packets stay fast }
 procedure TWriter.Write(const S: string);
 begin
   if S = '' then
@@ -1222,6 +1273,7 @@ end;
 
 { base64.encodebytes }
 function EncodeBase64(const Data: TByteArray): string;
+{ 57 bytes give the usual line of 76 characters }
 const
   BinSize = 57;
 var
@@ -1236,6 +1288,7 @@ begin
   end;
 end;
 
+{ one value with all that it contains }
 procedure TWriter.Dump(const V: TXmlRpcValue);
 var
   I: Integer;
@@ -1243,6 +1296,7 @@ begin
   case V.Kind of
     xrNone:
       begin
+        { None is an extension that both sides must know }
         if not AllowNone then
           raise EPyTypeError.Create('cannot marshal None unless allow_none ' +
             'is enabled');
@@ -1253,8 +1307,10 @@ begin
         Write('<value><boolean>1</boolean></value>'#10)
       else
         Write('<value><boolean>0</boolean></value>'#10);
+    { the format has only integers of 32 bits }
     xrInt:
       begin
+        { a long text can't be in range, and AsInt might refuse it }
         if (Length(V.IntValue) > 11) or (V.AsInt > XmlRpcMaxInt) or
           (V.AsInt < XmlRpcMinInt) then
           raise EPyOverflowError.Create('int exceeds XML-RPC limits');
@@ -1263,6 +1319,7 @@ begin
     xrFloat:
       Write('<value><double>' + PythonFloatRepr(V.FloatValue) +
         '</double></value>'#10);
+    { written in pieces, to save a copy of long texts }
     xrStr:
       begin
         Write('<value><string>');
@@ -1329,6 +1386,7 @@ begin
     Result := Data;
 end;
 
+{ the parameters of a call, or the one result of a response }
 function XmlRpcDumps(const Params: array of TXmlRpcValue;
   const MethodName: string; MethodResponse: Boolean; const Encoding: string;
   AllowNone: Boolean): string;
@@ -1336,6 +1394,7 @@ var
   W: TWriter;
   I: Integer;
 begin
+  { a response has exactly one value }
   if MethodResponse and (Length(Params) <> 1) then
     raise EPyAssertionError.Create('response tuple must be a singleton');
   W := Default(TWriter);
@@ -1351,6 +1410,7 @@ begin
   Result := Wrap(W.Done, MethodName, MethodResponse, Encoding);
 end;
 
+{ a fault is a struct with these two members }
 function XmlRpcDumps(Fault: EXmlRpcFault; const MethodName: string;
   const Encoding: string; AllowNone: Boolean): string;
 var
@@ -1370,6 +1430,7 @@ end;
 
 { ---- Unmarshaller ---- }
 
+{ builtin types include datetime }
 constructor TXmlRpcUnmarshaller.Create(UseDateTime: Boolean;
   UseBuiltinTypes: Boolean);
 begin
@@ -1378,6 +1439,7 @@ begin
   FUseBytes := UseBuiltinTypes;
 end;
 
+{ values wait here until their list or struct ends }
 procedure TXmlRpcUnmarshaller.Append(const V: TXmlRpcValue);
 begin
   if FCount = Length(FStack) then
@@ -1394,8 +1456,10 @@ var
   I: Integer;
 begin
   Result := nil;
+  { no method, parameters or fault, or a list that never ended }
   if (FType = '') or (FMarkCount > 0) then
     raise EXmlRpcResponseError.CreateError;
+  { a fault is raised rather than returned }
   if FType = 'fault' then
   begin
     { Fault( **self._stack[0]) }
@@ -1406,6 +1470,7 @@ begin
         'must be a mapping, not ' + XrClassName(FStack[0]));
     HasCode := XrStructGet(FStack[0], 'faultCode', Code);
     HasText := XrStructGet(FStack[0], 'faultString', Text);
+    { Python calls Fault with the members as arguments; so do its errors }
     if not HasCode and not HasText then
       raise EPyTypeError.Create('Fault.__init__() missing 2 required ' +
         'positional arguments: ''faultCode'' and ''faultString''');
@@ -1417,11 +1482,13 @@ begin
         'positional argument: ''faultString''');
     raise EXmlRpcFault.Create(Code, Text);
   end;
+  { what is left on the stack are the parameters }
   SetLength(Result, FCount);
   for I := 0 to FCount - 1 do
     Result[I] := FStack[I];
 end;
 
+{ whether the element is one that has an end handler }
 function Dispatches(const Tag: string): Boolean;
 begin
   case Tag of
@@ -1439,7 +1506,9 @@ procedure TXmlRpcUnmarshaller.Start(const Tag: string);
 var
   Name: string;
 begin
+  { Apache's extensions have a prefix, as in ex:nil }
   Name := Copy(Tag, RPos(':', Tag) + 1, MaxInt);
+  { the items of this list begin at this place of the stack }
   if (Name = 'array') or (Name = 'struct') then
   begin
     if FMarkCount = Length(FMarks) then
@@ -1447,13 +1516,16 @@ begin
     FMarks[FMarkCount] := FCount;
     Inc(FMarkCount);
   end;
+  { only the text since the last start tag counts }
   FDataLength := 0;
+  { a value must contain a type that is known }
   if FValue and not Dispatches(Name) then
     raise EXmlRpcResponseError.CreateError('unknown tag ' +
       PythonReprStr(Name));
   FValue := Name = 'value';
 end;
 
+{ the text of an element can come in several pieces }
 procedure TXmlRpcUnmarshaller.Data(const Text: string);
 begin
   if Text = '' then
@@ -1464,6 +1536,7 @@ begin
   Inc(FDataLength, Length(Text));
 end;
 
+{ the place where the innermost list or struct began }
 function TXmlRpcUnmarshaller.PopMark: Integer;
 begin
   if FMarkCount = 0 then
@@ -1478,6 +1551,7 @@ var
   Mark, I: Integer;
   V: TXmlRpcValue;
 begin
+  { everything since the mark belongs to the list }
   Mark := PopMark;
   V := XrMkList;
   SetLength(V.Items, FCount - Mark);
@@ -1498,11 +1572,13 @@ var
 begin
   Mark := PopMark;
   V := XrMkStruct;
+  { names and values take turns }
   I := Mark;
   while I < FCount do
   begin
     if I + 1 >= FCount then
       raise EPyIndexError.Create('list index out of range');
+    { any value can stand where the name should be }
     case FStack[I].Kind of
       xrStr: ;
       xrList, xrStruct, xrDateTime, xrBinary:
@@ -1520,6 +1596,7 @@ begin
   Append(V);
 end;
 
+{ the text may only have ASCII, then base64 decides }
 procedure TXmlRpcUnmarshaller.EndBase64(const Data: string);
 var
   Bytes: TByteArray;
@@ -1536,6 +1613,7 @@ begin
     on E: EBinasciiError do
       raise EXmlRpcBinasciiError.Create(E.Message);
   end;
+  { bytes, or the class Binary that Python 2 needed }
   if FUseBytes then
     Append(XrMkBytes(Bytes))
   else
@@ -1556,6 +1634,7 @@ var
   Name, Text: string;
   F: Double;
 begin
+  { names are tried as they are first, then without the prefix }
   Name := Tag;
   if not Dispatches(Name) then
     Name := Copy(Tag, RPos(':', Tag) + 1, MaxInt);
@@ -1564,6 +1643,7 @@ begin
   Text := Copy(FData, 1, FDataLength);
   case Name of
     'nil': Append(XrMkNone);
+    { only these two digits }
     'boolean':
       if (Text = '0') or (Text = '1') then
         Append(XrMkBool(Text = '1'))
@@ -1587,6 +1667,7 @@ begin
     'base64': EndBase64(Text);
     'dateTime.iso8601':
       begin
+        { these leave FValue alone and return at once }
         EndDateTime(Text);
         Exit;
       end;
@@ -1614,6 +1695,7 @@ begin
   FValue := False;
 end;
 
+{ connects the events of the parser with the unmarshaller }
 constructor TXmlRpcParser.Create(Target: TXmlRpcUnmarshaller;
   IsText: Boolean);
 begin
@@ -1623,6 +1705,7 @@ begin
   OnData := @Target.Data;
 end;
 
+{ the whole packet at once }
 function DoLoads(const Data: RawByteString; IsText: Boolean;
   out MethodName: string; out HasMethodName: Boolean; UseDateTime,
   UseBuiltinTypes: Boolean): TXmlRpcValueArray;
@@ -1644,6 +1727,7 @@ begin
   end;
 end;
 
+{ str or bytes: a str has no encoding of its own any more }
 function XmlRpcLoads(const Data: string; out MethodName: string;
   out HasMethodName: Boolean; UseDateTime: Boolean;
   UseBuiltinTypes: Boolean): TXmlRpcValueArray;
@@ -1672,6 +1756,7 @@ end;
 
 { ---- gzip ---- }
 
+{ level 1: fast, for these are short messages }
 function XmlRpcGzipEncode(const Data: RawByteString): RawByteString;
 begin
   Result := BytesToRaw(GzipCompressBytes(RawToBytes(Data), 1));
@@ -1704,6 +1789,7 @@ var
     Inc(Position, Count);
   end;
 
+  { a number of four bytes with the low byte first }
   function LongAt(P: Integer): LongWord;
   begin
     Result := Ord(Data[P]) or (LongWord(Ord(Data[P + 1])) shl 8) or
@@ -1711,6 +1797,7 @@ var
       (LongWord(Ord(Data[P + 3])) shl 24);
   end;
 
+  { a text in the header ends with a zero byte }
   procedure SkipText;
   begin
     while Position <= Length(Data) do
@@ -1732,11 +1819,13 @@ var
     if Copy(Data, Position, 2) <> #$1F#$8B then
       raise EXmlRpcBadGzipFile.Create('Not a gzipped file (' +
         PythonReprBytes(Copy(Data, Position, 2)) + ')');
+    { method, flags, time, extra flags and system }
     Inc(Position, 2);
     P := Exactly(8);
     if Data[P] <> #8 then
       raise EXmlRpcBadGzipFile.Create('Unknown compression method');
     Flags := Ord(Data[P + 1]);
+    { the optional parts come in this order }
     if Flags and FEXTRA <> 0 then
     begin
       P := Exactly(2);
@@ -1758,10 +1847,12 @@ var
     Text: string;
   begin
     FillChar(Strm, SizeOf(Strm), 0);
+    { minus 15: raw data, without the header of zlib }
     inflateInit2_(Strm, -15, zlibVersion, SizeOf(Strm));
     try
       Strm.next_in := Pointer(PChar(Data) + Position - 1);
       Strm.avail_in := Length(Data) - Position + 1;
+      { make room, but never for more than the limit }
       repeat
         if Used = Length(Output) then
           SetLength(Output, Used * 2 + 16384);
@@ -1783,10 +1874,12 @@ var
           raise EXmlRpcZlibError.CreateFmt('Error %d while decompressing ' +
             'data%s', [Ret, Text]);
         end;
+        { no input left, room for output, and still no end }
         if (Ret <> Z_STREAM_END) and (Strm.avail_in = 0) and
           (Strm.avail_out > 0) then
           Truncated;
       until Ret = Z_STREAM_END;
+      { zlib tells how much it did not use }
       Position := Length(Data) - Integer(Strm.avail_in) + 1;
       Result := True;
     finally
@@ -1801,6 +1894,7 @@ var
   begin
     { We check that the computed CRC and size of the uncompressed data
       matches the stored values. }
+    { the check sum and the length of this member }
     P := Exactly(8);
     Crc := LongAt(P);
     Actual := zlib.crc32(0, nil, 0);
@@ -1822,11 +1916,13 @@ begin
   Position := 1;
   Used := 0;
   Start := 0;
+  { a file may have several members, one after the other }
   while ((Limit < 0) or (Used < Limit)) and ReadHeader do
   begin
     Start := Used;
     if not Inflate then
       Break;
+    { with the limit reached the rest is not checked }
     if (Limit < 0) or (Used < Limit) then
       ReadEof;
   end;
@@ -1840,6 +1936,7 @@ begin
     if MaxDecode < 0 then { no limit }
       Result := GunzipSome(Data, -1)
     else
+      { one byte more shows that the limit was passed }
       Result := GunzipSome(Data, MaxDecode + 1);
   except
     on E: EXmlRpcBadGzipFile do
@@ -1849,6 +1946,7 @@ begin
     raise EPyValueError.Create('max gzipped payload length exceeded');
 end;
 
+{ characters that the encoding lacks become numeric references }
 function XmlRpcEncode(const Text, Encoding: string): RawByteString;
 begin
   { UTF-8 is what a string has already }
@@ -1873,12 +1971,14 @@ begin
   inherited Create;
   FUserAgent := 'Python-xmlrpc/' + XmlRpcVersion;
   FAcceptGzip := True;
+  { minus 1: requests are never compressed }
   FEncodeThreshold := -1;
   FUseDateTime := UseDateTime;
   FUseBuiltinTypes := UseBuiltinTypes;
   FHeaders := Headers;
 end;
 
+{ closes a connection that is still open }
 destructor TXmlRpcTransport.Destroy;
 begin
   Close;
@@ -1901,6 +2001,8 @@ begin
     Exit(SingleRequest(Host, Handler, Body, Verbose));
   except
     on E: EPyOSError do
+      { only when the server has closed the connection is a second try useful
+        }
       if not (E is ERemoteDisconnected) and not (E.HasErrno and
         ((E.Errno = PY_ECONNRESET) or (E.Errno = PY_ECONNABORTED) or
         (E.Errno = PY_EPIPE))) then
@@ -1915,6 +2017,7 @@ var
   Names, Values: TStringArray;
   I, J, N: Integer;
 begin
+  { a dict: a repeated name keeps its place and gets the last value }
   Response.GetHeaderList(Names, Values);
   Result := nil;
   SetLength(Result, Length(Names));
@@ -1938,6 +2041,7 @@ var
 begin
   Result := nil;
   Response := nil;
+  { the response is freed in every case }
   try
     { issue XML-RPC request }
     try
@@ -1948,6 +2052,7 @@ begin
         Exit(ParseResponse(Response));
       end;
     except
+      { a fault is a proper answer, so the connection can stay }
       on EXmlRpcFault do
         raise;
       on Exception do
@@ -1959,6 +2064,7 @@ begin
       end;
     end;
     { We got an error response. Log it and raise an exception }
+    { read the body, so that the connection is free for the next request }
     if Response.GetHeader('content-length') <> '' then
       Response.Read;
     raise EXmlRpcProtocolError.Create(Host + Handler, Response.Status,
@@ -1975,6 +2081,7 @@ begin
   Parser := TXmlRpcParser.Create(Target);
 end;
 
+{ splits "user:password@host" and makes the header for it }
 procedure TXmlRpcTransport.GetHostInfo(const Host: string;
   out RealHost: string; out ExtraHeaders: TXmlRpcHeaders);
 var
@@ -1984,6 +2091,7 @@ begin
   RealHost := Host;
   ExtraHeaders := nil;
   At := RPos('@', Host);
+  { nothing in front of the host }
   if At = 0 then
     Exit;
   RealHost := Copy(Host, At + 1, MaxInt);
@@ -2002,6 +2110,7 @@ begin
   Result := THTTPConnection.Create(Host);
 end;
 
+{ the connection to the same host is used again }
 function TXmlRpcTransport.MakeConnection(const Host: string):
   THTTPConnection;
 var
@@ -2027,6 +2136,7 @@ begin
   FreeAndNil(FConnection);
 end;
 
+{ sends the request; the answer is read by the caller }
 function TXmlRpcTransport.SendRequest(const Host, Handler: string;
   const Body: RawByteString; Debug: Boolean): THTTPConnection;
 var
@@ -2044,6 +2154,7 @@ begin
   if Debug then
     Result.SetDebuglevel(1);
   if FAcceptGzip then
+  { the third parameter leaves out the Accept-Encoding of the connection }
   begin
     Result.PutRequest('POST', Handler, False, True);
     Add('Accept-Encoding', 'gzip');
@@ -2052,6 +2163,7 @@ begin
     Result.PutRequest('POST', Handler);
   Add('Content-Type', 'text/xml');
   Add('User-Agent', FUserAgent);
+  { headers of the caller first, then the fixed ones }
   SendHeaders(Result, Headers);
   SendContent(Result, Body);
 end;
@@ -2081,6 +2193,7 @@ begin
   Connection.EndHeaders(BytesBody(Data));
 end;
 
+{ feeds the answer to the parser in small pieces }
 function TXmlRpcTransport.ParseResponse(Response: THTTPResponse):
   TXmlRpcValueArray;
 var
@@ -2095,6 +2208,7 @@ begin
   Gzipped := Response.GetHeader('Content-Encoding') = 'gzip';
   All := '';
   Position := 1;
+  { all at once; the pieces are taken from the result }
   if Gzipped then
     All := GunzipSome(BytesToRaw(Response.Read), -1);
   GetParser(Parser, Target);
@@ -2137,6 +2251,7 @@ end;
 
 { ---- ServerProxy ---- }
 
+{ names are chained, as in server.system.listMethods }
 function TXmlRpcMethod.GetMethod(const AName: string): TXmlRpcMethod;
 begin
   Result.FProxy := FProxy;
@@ -2159,6 +2274,7 @@ begin
   inherited Create;
   { establish a "logical" server connection }
   P := UrlSplit(Uri);
+  { only these two kinds of address }
   if (P.Scheme <> 'http') and (P.Scheme <> 'https') then
     raise EPyOSError.Create('unsupported XML-RPC protocol');
   FHost := P.Netloc;
@@ -2171,9 +2287,11 @@ begin
     else
       FTransport := TXmlRpcTransport.Create(UseDateTime, UseBuiltinTypes,
         Headers);
+  { path and query are what is left of the address }
   P.Scheme := '';
   P.Netloc := '';
   FHandler := UrlUnsplit(P);
+  { the usual path of XML-RPC servers }
   if FHandler = '' then
     FHandler := '/RPC2';
   FEncoding := Encoding;
@@ -2195,6 +2313,7 @@ begin
   FTransport.Close;
 end;
 
+{ one call: packet, transport, result }
 function TXmlRpcServerProxy.Request(const Name: string;
   const Params: array of TXmlRpcValue): TXmlRpcValue;
 var
@@ -2204,6 +2323,7 @@ begin
   Body := XmlRpcEncode(XmlRpcDumps(Params, Name, False, FEncoding,
     FAllowNone), FEncoding);
   Response := FTransport.Request(FHost, FHandler, Body, FVerbose);
+  { a single result stands for itself }
   if Length(Response) = 1 then
     Result := Response[0]
   else
@@ -2215,6 +2335,7 @@ begin
   Result := '<ServerProxy for ' + FHost + FHandler + '>';
 end;
 
+{ the name is only stored; Call sends it }
 function TXmlRpcServerProxy.GetMethod(const Name: string): TXmlRpcMethod;
 begin
   { magic method dispatcher }
@@ -2229,11 +2350,13 @@ begin
   Result := FResults.Count;
 end;
 
+{ the item; a fault in its place is raised only now }
 function TXmlRpcMultiCallResult.GetItem(I: Integer): TXmlRpcValue;
 var
   Item, Code, Text: TXmlRpcValue;
   Name: string;
 begin
+  { the errors are those that Python gives when it indexes these types }
   case FResults.Kind of
     xrStruct: raise EPyKeyError.Create(IntToStr(I));
     xrList: Name := 'list ';
@@ -2243,6 +2366,7 @@ begin
     raise EPyTypeError.Create('''' + XrClassName(FResults) +
       ''' object is not subscriptable');
   end;
+  { a negative index counts from the end }
   if I < 0 then
     Inc(I, Count);
   if (I < 0) or (I >= Count) then
@@ -2250,6 +2374,7 @@ begin
   if FResults.Kind <> xrList then
     raise EPyValueError.Create('unexpected type in multicall result');
   Item := FResults.Items[I];
+  { a result is wrapped in a list, a fault is a struct }
   case Item.Kind of
     xrStruct:
       begin
@@ -2274,6 +2399,7 @@ begin
   FProxy := Proxy;
 end;
 
+{ a call is only noted here }
 procedure TXmlRpcMultiCall.Add(const Name: string;
   const Args: array of TXmlRpcValue);
 var
@@ -2285,6 +2411,7 @@ begin
     [XrMkStr(Name), Params]);
 end;
 
+{ all calls go to the server as one }
 function TXmlRpcMultiCall.Execute: TXmlRpcMultiCallResult;
 var
   Calls: TXmlRpcValue;

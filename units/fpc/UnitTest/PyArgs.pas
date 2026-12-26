@@ -72,6 +72,7 @@ const
 
 operator := (const V: Int64): TPickleValue;
 begin
+  { these let a test write plain values where Python objects are expected }
   Result := Pickle.PickleInt(V);
 end;
 
@@ -102,6 +103,7 @@ end;
 
 function PyAny: TPickleValue;
 begin
+  { a special name stands for the object that equals everything }
   Result := Pickle.PickleGlobal(cAnyModule, cAnyName);
 end;
 
@@ -135,6 +137,7 @@ begin
   for I := 0 to High(Items) do
   begin
     Known := False;
+    { a set holds each value only once }
     for J := 0 to High(Result.Items) do
       Known := Known or ReprLib.PyValueEq(Result.Items[J], Items[I]);
     if not Known then
@@ -155,6 +158,7 @@ begin
   I := 0;
   while I < Length(KeysAndValues) do
   begin
+    { a key that is there already gets the new value }
     Pickle.PickleDictSet(Result, KeysAndValues[I], KeysAndValues[I + 1]);
     Inc(I, 2);
   end;
@@ -166,6 +170,7 @@ var
 begin
   Data := nil;
   SetLength(Data, Length(S));
+  { S[1] of an empty string would be a range error }
   if S <> '' then
     Move(S[1], Data[0], Length(S));
   Result := Pickle.PickleBytes(Data);
@@ -177,6 +182,7 @@ var
 begin
   Result := Pickle.PickleNone;
   case V.Kind of
+    { None }
     jkNull: ;
     jkBool: Result := Pickle.PickleBool(V.BoolValue);
     jkNumber:
@@ -213,9 +219,11 @@ end;
 
 function PyAsInt(const V: TPickleValue): Int64;
 begin
+  { only keeps the compiler quiet, as WrongKind always raises }
   Result := 0;
   case V.Kind of
     pkInt: Result := BigNum.BigToInt64(V.IntValue);
+    { True counts as 1, as in Python }
     pkBool: Result := Ord(V.BoolValue);
   else
     WrongKind(V, 'an integer');
@@ -264,8 +272,10 @@ var
   I, J: Integer;
   Found: Boolean;
 begin
+  { ANY is equal to everything }
   if PyIsAny(A) or PyIsAny(B) then
     Exit(True);
+  { item by item, as an item may be ANY }
   if (A.Kind = B.Kind) and (A.Kind in [pkList, pkTuple]) then
   begin
     if Length(A.Items) <> Length(B.Items) then
@@ -275,6 +285,7 @@ begin
         Exit(False);
     Exit(True);
   end;
+  { the order of the keys does not matter }
   if (A.Kind = pkDict) and (B.Kind = pkDict) then
   begin
     if Length(A.Keys) <> Length(B.Keys) then
@@ -293,6 +304,7 @@ begin
     end;
     Exit(True);
   end;
+  { classes, sentinels and the like: by their names }
   if (A.Kind = pkGlobal) and (B.Kind = pkGlobal) then
     Exit((A.GlobalModule = B.GlobalModule) and
       (A.GlobalName = B.GlobalName));
@@ -307,11 +319,13 @@ begin
     pkGlobal:
       if PyIsAny(V) then
         Result := '<ANY>'
+      { the kinds that this library gives a special meaning }
       else if V.GlobalModule = 'unittest.mock.sentinel' then
         Result := 'sentinel.' + V.GlobalName
       else if V.GlobalModule = 'repr' then
         Result := V.GlobalName   { an object, given by its repr }
       else
+        { a class, as Python writes it }
         Result := '<class ' + PPrint.PpReprStr(V.GlobalModule + '.' +
           V.GlobalName) + '>';
     pkList, pkTuple:
@@ -325,6 +339,7 @@ begin
         end;
         if V.Kind = pkList then
           Result := '[' + Result + ']'
+        { a tuple with one item needs the comma }
         else if Length(V.Items) = 1 then
           Result := '(' + Result + ',)'
         else
@@ -353,16 +368,20 @@ var
 begin
   Result := False;
   case Container.Kind of
+    { is one of the items equal }
     pkList, pkTuple, pkSet, pkFrozenSet:
       for I := 0 to High(Container.Items) do
         if PyIsEqual(Container.Items[I], Item) then
           Exit(True);
+    { for a dict only the keys count }
     pkDict:
       for I := 0 to High(Container.Keys) do
         if PyIsEqual(Container.Keys[I], Item) then
           Exit(True);
+    { a text can only contain another text }
     pkStr:
       if Item.Kind = pkStr then
+        { Pos finds no empty text, but Python does }
         Result := (Item.StringValue = '') or
           (Pos(Item.StringValue, Container.StringValue) > 0)
       else

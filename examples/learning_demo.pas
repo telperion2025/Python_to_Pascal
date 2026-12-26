@@ -17,11 +17,13 @@ uses
   MlLinear, MlTree, MlBoost, MlNgboost, MlSearch, MlInspect, TablesLearn;
 
 const
+  { two years; the last eight weeks are held back }
   cDays = 730;
   cHeldBack = 56;
   cWeekdays: array[0..6] of string = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri',
     'Sat', 'Sun');
 
+{ a table with one row for each day }
 { The use follows the cold, the weekend, and a little the day before }
 function EnergyTable: TTable;
 var
@@ -45,6 +47,7 @@ begin
   Cold := 0.0;
   for I := 0 to cDays - 1 do
   begin
+    { a cold spell lasts some days }
     Cold := 0.7 * Cold + NumpyRandom.Normal(R, 0, 2);
     { Quarters are exact in binary. With other fractions the last digit may
       differ between processors, which is enough for a tree to choose the
@@ -52,11 +55,14 @@ begin
     Temperature[I] := Round(4.0 * (10.0 - 9.0 * Cos(2.0 * Pi * I / 365.25) -
       Cold)) / 4.0;
     Weekday[I] := cWeekdays[I mod 7];
+    { heating starts below 15 degrees }
     Heat := 20.0 + 1.5 * Math.Max(0.0, 15.0 - Temperature[I]);
+    { more is used on Saturday and Sunday }
     if I mod 7 >= 5 then
       Heat := Heat * 1.2;
     Used[I] := Round(4.0 * (Heat + NumpyRandom.Normal(R, 0, 1.5))) / 4.0;
     { df['used'].shift(1), shift(7) }
+    { the first days have nothing before them }
     Lag1[I] := Tables.TableNaN;
     Lag7[I] := Tables.TableNaN;
     if I >= 1 then
@@ -72,6 +78,7 @@ begin
   Tables.TableAddStringColumn(Result, 'weekday', Weekday);
 end;
 
+{ the numbers that all procedures below work on }
 var
   All, Train, Test, Shares: TTable;
   Encoder: TCategoryEncoder;
@@ -82,6 +89,7 @@ var
 
 { model.fit(X, y); mean_absolute_error(y_test, model.predict(X_test)).
   Frees the model. }
+{ trains a model on the past and prints its error on the last weeks }
 procedure Compare(const Name: string; Model: TRegressor);
 begin
   try
@@ -95,6 +103,7 @@ end;
 
 { A study of Optuna: the error is that of a validation with folds that
   follow the training days }
+{ tries 15 settings and gives the best }
 function Search: TSettings;
 var
   Space: TSearchSpace;
@@ -107,29 +116,37 @@ begin
   Study := nil;
   Space := TSearchSpace.Create;
   try
+    { the space: whole numbers from 4 to 40, and a rate, for which each factor
+      counts the same }
     Space.AddInteger('leaves', 4, 40);
     Space.AddReal('rate', 0.02, 0.3, True);
+    { 42 is the seed, so the search is the same each time }
     Study := TParzenStudy.Create(Space, 42);
     for I := 1 to 15 do
     begin
+      { a proposal, made with the results so far }
       Settings := Study.Ask;
       Model := TGradientBoosting.Create(60, Settings.AsReal('rate'));
       try
         Model.LeafCount := Settings.AsInteger('leaves');
+        { three folds, each later than what it was trained on }
         Errors := MachineLearning.CrossValidate(Model, X, Y,
           MachineLearning.TimeSeriesSplit(Length(Y), 3));
       finally
         Model.Free;
       end;
+      { a smaller error is better }
       Study.Tell(Settings, Math.Mean(Errors));
     end;
     Result := Study.Best;
   finally
+    { the study uses the space, so it goes first }
     Study.Free;
     Space.Free;
   end;
 end;
 
+{ the best model, and what it looks at }
 procedure Explain;
 var
   Model: TGradientBoosting;
@@ -142,6 +159,8 @@ begin
     WriteLn(Format('  %-20s%6.2f', ['boosting, tuned',
       MachineLearning.MeasureError(YTest, Model.Predict(XTest), emMae)]));
     { shap.TreeExplainer(model).shap_values(X_test) }
+    { for each feature the mean size of what it adds to a forecast or takes
+      from it }
     Shares := TablesLearn.ImportanceTable(Features, MlInspect.MeanSize(
       MlInspect.ShapValues(Model, XTest, Expected)));
   finally
@@ -149,6 +168,7 @@ begin
   end;
 end;
 
+{ a range instead of one number }
 procedure Intervals;
 var
   Model: TNgboost;
@@ -158,6 +178,7 @@ begin
   Model := TNgboost.Create(100, 0.02);
   try
     Model.Fit(X, Y);
+    { the range that should hold nine of ten days }
     Model.Interval(XTest, 0.9, Lower, Upper);
   finally
     Model.Free;
@@ -173,17 +194,21 @@ end;
 var
   I: Integer;
 begin
+  { the last weeks are cut off before anything is learned }
   All := EnergyTable;
   { TargetEncoder: a weekday becomes the mean use on that day }
   Encoder := TCategoryEncoder.Create(ekTarget);
   try
     Train := Tables.TableHead(All, cDays - cHeldBack);
     Test := Tables.TableTail(All, cHeldBack);
+    { the encoder learns from the training days only }
     TablesLearn.TableEncode(Train, 'weekday', Encoder, True, 'used');
+    { and is used on the others as it is }
     TablesLearn.TableEncode(Test, 'weekday', Encoder, False);
   finally
     Encoder.Free;
   end;
+  { all columns but the one to forecast }
   Features := TablesLearn.FeatureNames(Train, ['used']);
   X := TablesLearn.TableMatrix(Train, Features);
   Y := TablesLearn.TableTarget(Train, 'used');
@@ -191,10 +216,13 @@ begin
   YTest := TablesLearn.TableTarget(Test, 'used');
 
   WriteLn('Mean absolute error over the last ', cHeldBack, ' days:');
+  { the use of a week ago is already a column of the table }
   WriteLn(Format('  %-20s%6.2f', ['a week before',
     MachineLearning.MeasureError(YTest, TablesLearn.TableTarget(Test,
     'lag 7'), emMae)]));
   { make_pipeline(SimpleImputer(), StandardScaler(), Ridge()) }
+  { missing values become the mean, then each feature gets the mean 0 and the
+    deviation 1 }
   Compare('ridge regression', TPipeline.Create(TRidge.Create, skStandard,
     [fkMean]));
   Compare('random forest', TRandomForest.Create(60));
@@ -206,6 +234,7 @@ begin
     Best.AsReal('rate'): 0: 3);
   WriteLn;
   WriteLn('What the forecasts rest on:');
+  { the most important one first }
   for I := 0 to Tables.TableRowCount(Shares) - 1 do
     WriteLn(Format('  %-20s%6.2f', [Tables.TableGetString(Shares, I,
       'feature'), Tables.TableGet(Shares, I, 'importance')]));

@@ -99,6 +99,7 @@ var
   Options, Res: TTkValue;
   Box: TMessageBox;
 begin
+  { options given by the program win over the usual ones }
   Options := TkCnfMerge(Pairs);
   if not Options.HasKey('icon') then
     Options.Put('icon', Icon);
@@ -114,6 +115,7 @@ begin
   finally
     Box.Free;
   end;
+  { the answer is the name of the button }
   { In some Tcl installations, yes/no is converted into a boolean. }
   if Res.Kind = tvBool then
   begin
@@ -215,6 +217,7 @@ begin
   S := ShowBox(Title, Message, MB_QUESTION, MB_YESNOCANCEL, Pairs);
   if S = MB_CANCEL then
     Result := TkNone
+  { Cancel is neither yes nor no }
   else
     Result := S = MB_YES;
 end;

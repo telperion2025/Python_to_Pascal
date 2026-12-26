@@ -215,16 +215,19 @@ uses
   {$IFDEF UNIX} BaseUnix, {$ENDIF} {$IFDEF WINDOWS} Windows, {$ENDIF}
   StringX, Selectors, Re;
 
+{ poll() has no limit on descriptor numbers; Windows only has select() }
 type
   TReadSelector = {$IFDEF UNIX} TPollSelector {$ELSE} TSelectSelector
     {$ENDIF};
 
+{ the bytes as a string }
 function StrOf(const Data: TByteArray): string;
 begin
   Result := '';
   SetString(Result, PAnsiChar(Data), Length(Data));
 end;
 
+{ for timeouts, as the time of day can be changed }
 { time.monotonic() }
 function MonotonicTime: Double;
 begin
@@ -242,6 +245,7 @@ var
 begin
   First := False;
   Second := False;
+  { a new selector for each wait, as telnetlib does it }
   Selector := TReadSelector.Create;
   try
     Selector.RegisterFd(FirstFd, EVENT_READ);
@@ -262,6 +266,7 @@ begin
   Result := First or Second;
 end;
 
+{ the unit follows telnetlib.py, which Python 3.13 no longer has }
 { ---- the connection ---- }
 
 constructor TTelnet.Create;
@@ -279,6 +284,7 @@ end;
 
 destructor TTelnet.Destroy;
 begin
+  { the socket is closed with the object }
   try
     Close;
   except
@@ -293,11 +299,13 @@ procedure TTelnet.Open(const AHost: string; APort: Integer;
 var
   NewSock: TPySocket;
 begin
+  { a client can be opened again after a close }
   FEof := False;
   if APort = 0 then
     APort := TELNET_PORT;
   FHost := AHost;
   FPort := APort;
+  { connect first, so that a failure leaves the old socket alone }
   NewSock := CreateConnection(FHost, FPort, Timeout);
   FSock.Free;
   FSock := NewSock;
@@ -307,6 +315,7 @@ procedure TTelnet.Close;
 var
   Was: TPySocket;
 begin
+  { forget the socket before closing it, as an error may happen there }
   Was := FSock;
   FSock := nil;
   FEof := True;
@@ -320,6 +329,7 @@ begin
     end;
 end;
 
+{ a debugging message, if the debug level asks for it }
 procedure TTelnet.Msg(const Text: string);
 var
   Line, Name: string;
@@ -349,6 +359,7 @@ begin
   Result := FSock;
 end;
 
+{ an operation without a connection fails as None does in Python }
 procedure TTelnet.CheckSock(const Attribute: string);
 begin
   if FSock = nil then
@@ -382,6 +393,7 @@ begin
   Result := WaitFor(0);
 end;
 
+{ a byte 255 in the data is doubled }
 procedure TTelnet.Write(const Buffer: string);
 var
   Data: string;
@@ -395,6 +407,7 @@ end;
 
 { ---- the queues ---- }
 
+{ one byte from the raw queue; False at the end of the connection }
 function TTelnet.RawQGetChar(out C: Char): Boolean;
 begin
   C := #0;
@@ -406,6 +419,7 @@ begin
   end;
   Inc(FRawPos);
   C := FRawQ[FRawPos];
+  { the queue has been used up: start it again }
   if FRawPos >= Length(FRawQ) then
   begin
     FRawQ := '';
@@ -419,6 +433,7 @@ procedure TTelnet.FillRawQ;
 var
   Buf: string;
 begin
+  { the same here, so that the queue does not grow }
   if FRawPos >= Length(FRawQ) then
   begin
     FRawQ := '';
@@ -427,6 +442,7 @@ begin
   CheckSock('recv');
   Buf := StrOf(FSock.Recv(50));
   Msg('recv ' + PythonReprBytes(Buf));
+  { an empty answer means that the other side has closed }
   FEof := Buf = '';
   FRawQ := FRawQ + Buf;
 end;
@@ -441,6 +457,7 @@ var
   Buf: array[Boolean] of string;
   C, Cmd, Answer: Char;
 begin
+  { plain data and the data of a subnegotiation, kept apart }
   Buf[False] := '';
   Buf[True] := '';
   while FRawQ <> '' do
@@ -452,9 +469,11 @@ begin
       FInSb := False;
       Break;
     end;
+    { how much of a command has been read }
     case Length(FIacSeq) of
       0:
         case Ord(C) of
+          { NUL and XON are not data }
           TELNET_NULL, 17: ;
           TELNET_IAC: FIacSeq := C;
         else
@@ -486,12 +505,14 @@ begin
             { The callback is supposed to look into the data of SB. We
               can't offer automatic processing of suboptions. Alas, we
               should not get any unless we did a WILL/DO before. }
+            { the program can handle the options itself }
             if Assigned(FOptionCallback) then
               FOptionCallback(FSock, Ord(C), TELOPT_NOOPT)
             else
               Msg(Format('IAC %d not recognized', [Ord(C)]));
           end;
         end;
+    { the third byte is the option }
     else
       Cmd := FIacSeq[2];
       FIacSeq := '';
@@ -500,6 +521,7 @@ begin
         FOptionCallback(FSock, Ord(Cmd), Ord(C))
       else
       begin
+        { without a callback each option is refused }
         Answer := Chr(TELNET_DONT);
         if Ord(Cmd) in [TELNET_DO, TELNET_DONT] then
           Answer := Chr(TELNET_WONT);
@@ -512,6 +534,7 @@ begin
   FSbDataQ := FSbDataQ + Buf[True];
 end;
 
+{ takes up to Count bytes off the front }
 function TTelnet.FromCooked(Count: Integer): string;
 begin
   Result := Copy(FCookedQ, 1, Count);
@@ -520,12 +543,14 @@ end;
 
 { ---- reading ---- }
 
+{ up to and including Match, or what there is when time runs out }
 function TTelnet.ReadUntil(const Match: string; const Timeout: Double):
   string;
 var
   P, From: Integer;
   Remaining, Deadline: Double;
 
+  { P is where the match starts }
   function Find(Start: Integer): Boolean;
   begin
     if Match = '' then
@@ -546,6 +571,7 @@ begin
   begin
     if WaitFor(Remaining) then
     begin
+      { the match may start in the old data, so go back by its length }
       From := Length(FCookedQ) - Length(Match) + 1;
       if From < 1 then
         From := 1;
@@ -554,6 +580,7 @@ begin
       if Find(From) then
         Exit(FromCooked(P + Length(Match) - 1));
     end;
+    { no timeout: wait until the match or the end }
     if Timeout <> TimeoutNone then
     begin
       Remaining := Deadline - MonotonicTime;
@@ -564,6 +591,7 @@ begin
   Result := ReadVeryLazy;
 end;
 
+{ all until the connection is closed }
 function TTelnet.ReadAll: string;
 begin
   ProcessRawQ;
@@ -575,6 +603,7 @@ begin
   Result := FromCooked(MaxInt);
 end;
 
+{ waits until there is at least one byte }
 function TTelnet.ReadSome: string;
 begin
   ProcessRawQ;
@@ -586,6 +615,7 @@ begin
   Result := FromCooked(MaxInt);
 end;
 
+{ what is there without waiting, as much as possible }
 function TTelnet.ReadVeryEager: string;
 begin
   ProcessRawQ;
@@ -597,6 +627,7 @@ begin
   Result := ReadVeryLazy;
 end;
 
+{ the same, but stops as soon as there is something }
 function TTelnet.ReadEager: string;
 begin
   ProcessRawQ;
@@ -608,12 +639,14 @@ begin
   Result := ReadVeryLazy;
 end;
 
+{ only what has been received already }
 function TTelnet.ReadLazy: string;
 begin
   ProcessRawQ;
   Result := ReadVeryLazy;
 end;
 
+{ the cooked queue alone; an error once all is read and closed }
 function TTelnet.ReadVeryLazy: string;
 begin
   Result := FromCooked(MaxInt);
@@ -621,6 +654,7 @@ begin
     raise EPyEOFError.Create('telnet connection closed');
 end;
 
+{ the data between SB and SE; it is given only once }
 function TTelnet.ReadSbData: string;
 begin
   Result := FSbDataQ;
@@ -635,6 +669,7 @@ end;
 
 { ---- expect ---- }
 
+{ waits for one of several patterns }
 { the bytes as characters U+0000 to U+00FF, so that a pattern works on
   bytes and its positions count them }
 function Widened(const S: string): string;
@@ -644,6 +679,7 @@ begin
   Result := '';
   for C in S do
     if C < #$80 then
+      { the code points 128 to 255 as two bytes of UTF-8 }
       Result := Result + C
     else
       Result := Result + Chr($C0 or (Ord(C) shr 6)) +
@@ -668,11 +704,13 @@ begin
   List := nil;
   SetLength(List, Length(Patterns));
   try
+    { classes such as \w mean ASCII only for bytes }
     for I := 0 to High(Patterns) do
       List[I] := TRePattern.Create(Widened(Patterns[I]), Flags or RE_ASCII);
     Remaining := Timeout;
     Deadline := MonotonicTime + Timeout;
     NeedFileno;
+    { after each new data all patterns are tried in turn }
     while not FEof do
     begin
       ProcessRawQ;
@@ -683,6 +721,7 @@ begin
         if M = nil then
           Continue;
         try
+          { group 0 is the whole match }
           Count := Length(M.Groups) + 1;
           SetLength(Match.Groups, Count);
           SetLength(Match.Starts, Count);
@@ -691,6 +730,7 @@ begin
           begin
             Match.Starts[K] := M.Start(K);
             Match.Ends[K] := M.EndOf(K);
+            { a group that took no part has the position -1 }
             if Match.Starts[K] >= 0 then
               Match.Groups[K] := Copy(FCookedQ, Match.Starts[K] + 1,
                 Match.Ends[K] - Match.Starts[K]);
@@ -699,6 +739,7 @@ begin
           M.Free;
         end;
         Match.Index := I;
+        { all up to the end of the match is taken }
         Match.Text := FromCooked(Match.Ends[0]);
         Exit(I);
       end;
@@ -734,12 +775,14 @@ end;
 
 { ---- interact ---- }
 
+{ straight to the terminal, without waiting for a line end }
 procedure TTelnet.Show(const Text: string);
 begin
   System.Write(Text);
   Flush(System.Output);
 end;
 
+{ False when the other side has closed the connection }
 function TTelnet.ShowEager: Boolean;
 var
   Text: string;
@@ -772,6 +815,7 @@ begin
   Result := Line <> '';
 end;
 
+{ connects the terminal with the connection until one of them ends }
 {$IFDEF UNIX}
 procedure TTelnet.Interact;
 var
@@ -785,6 +829,7 @@ begin
   Buf[0] := #0;
   NeedFileno;
   repeat
+    { wait for either side without a timeout }
     WaitReadable(FSock.Fileno, StdInputHandle, TimeoutNone, FromSock,
       FromInput);
     if FromSock and not ShowEager then
@@ -793,12 +838,14 @@ begin
       Continue;
     Count := FpRead(StdInputHandle, Buf[0], SizeOf(Buf));
     if Count > 0 then
+    { only whole lines are sent, as readline() gives them }
     begin
       SetString(Line, @Buf[0], Count);
       Text := Text + Line;
     end;
     while TakeLine(Text, Count <= 0, Line) do
       Write(Line);
+    { the end of the input }
     if Count <= 0 then
       Exit;
   until False;
@@ -821,6 +868,7 @@ type
     procedure Release;
   end;
 
+{ one user is the thread, the other Interact }
 constructor TInputQueue.Create;
 begin
   inherited Create;
@@ -834,6 +882,7 @@ begin
   inherited Destroy;
 end;
 
+{ an empty text marks the end of the input }
 procedure TInputQueue.Add(const S: string);
 begin
   EnterCriticalSection(Lock);
@@ -874,6 +923,7 @@ begin
   Queue := TInputQueue(Param);
   Buf[0] := #0;
   repeat
+    { a read that fails counts as the end }
     Count := 0;
     if not ReadFile(StdInputHandle, Buf[0], SizeOf(Buf), Count, nil) then
       Count := 0;
@@ -890,9 +940,11 @@ var
   Line: string;
   Thread: TThreadID;
 begin
+  { Windows cannot wait on a socket and the console at once }
   NeedFileno;
   Queue := TInputQueue.Create;
   Thread := BeginThread(@ReadInput, Queue);
+  { look at the input 50 times a second }
   try
     repeat
       while Queue.Take(Line) do

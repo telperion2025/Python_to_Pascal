@@ -1577,6 +1577,7 @@ threadvar
 
 function EnterTcl: TFPUExceptionMask;
 begin
+  { C code expects that floating point errors raise nothing }
   Result := SetExceptionMask(AllMasked);
   PascalMask := Result;
 end;
@@ -1589,12 +1590,14 @@ end;
 { The start and the end of Pascal code that Tcl calls. }
 procedure EnterPascal(out Saved: TFPUExceptionMask);
 begin
+  { what was set before Tcl was called }
   Saved := PascalMask;
   SetExceptionMask(Saved);
 end;
 
 procedure LeavePascal(Saved: TFPUExceptionMask);
 begin
+  { a call of Tcl in between may have changed it }
   PascalMask := Saved;
   SetExceptionMask(AllMasked);
 end;
@@ -1620,12 +1623,14 @@ var
 
   function Between(At: Integer; Low, High: Byte): Boolean;
   begin
+    { is the byte at this place, counted from 1, in the range }
     Result := (At <= Len) and (Byte(P[At - 1]) >= Low) and
       (Byte(P[At - 1]) <= High);
   end;
 
 begin
   SetString(Result, P, Len);
+  { most texts need no change }
   if (Pos(#$C0, Result) = 0) and (Pos(#$ED, Result) = 0) then
     Exit;
   I := 1;
@@ -1649,6 +1654,7 @@ begin
         (Byte(P[I + 1]) and $3F)) shl 10) +
         ((LongWord(Byte(P[I + 3]) and $0F) shl 6) or
         (Byte(P[I + 4]) and $3F));
+      { the same character in four bytes }
       Result[J] := Chr($F0 or (Ch shr 18));
       Result[J + 1] := Chr($80 or ((Ch shr 12) and $3F));
       Result[J + 2] := Chr($80 or ((Ch shr 6) and $3F));
@@ -1708,6 +1714,7 @@ end;
 
 function TTclObjRef.TypeName: string;
 begin
+  { a plain text has no type }
   if FObj^.TypePtr = nil then
     Result := ''
   else
@@ -1731,6 +1738,7 @@ end;
 destructor TTkObject.Destroy;
 begin
   if FOwner <> nil then
+    { the owner must not free it again }
     FOwner.FOwned.Extract(Self);
   inherited Destroy;
 end;
@@ -1763,6 +1771,7 @@ begin
   Result := FForm = cfEvent;
 end;
 
+{ a call by the kind of the handler; only a function has a result }
 function TCallback.Invoke(const Args: TTkValueArray): TTkValue;
 var
   CommandMethod: TTkCommandMethod;
@@ -1818,6 +1827,7 @@ var
   EventProc: TTkEventProc;
 begin
   if FForm <> cfEvent then
+    { a handler without event is simply called }
     Event.Result := Invoke(nil)
   else if FIsProc then
   begin
@@ -1846,6 +1856,7 @@ end;
 
 function TPartial.Invoke(const Args: TTkValueArray): TTkValue;
 begin
+  { the stored arguments come first }
   Result := FFunc.Invoke(TkConcat(FArgs, Args));
 end;
 
@@ -1854,6 +1865,7 @@ begin
   if FFunc.WantsEvent then
     FFunc.InvokeEvent(Event)
   else
+    { the event is dropped, as Func does not want it }
     Event.Result := FFunc.Invoke(FArgs);
 end;
 
@@ -1861,6 +1873,7 @@ end;
 
 function MakeValue(AKind: TTkKind): TTkValue;
 begin
+  { Default also clears the managed fields }
   Result := Default(TTkValue);
   Result.Kind := AKind;
 end;
@@ -1873,6 +1886,7 @@ end;
 
 function MethodValue(Form: TCallForm; const M: TMethod): TTkValue;
 begin
+  { nil means: no handler }
   if M.Code = nil then
     Result := MakeValue(tvNone)
   else
@@ -1984,6 +1998,7 @@ end;
 
 operator :=(A: TTkCommandMethod): TTkValue;
 begin
+  { each kind of handler keeps its kind in the value }
   Result := MethodValue(cfCommand, TMethod(A));
 end;
 
@@ -2058,6 +2073,7 @@ begin
     tvBool:
       if I <> 0 then
         Result := 'True'
+      { the conversions follow str(), int(), float() and bool() }
       else
         Result := 'False';
     tvInt:
@@ -2093,6 +2109,8 @@ begin
     tvStr, tvObj, tvBigInt:
       begin
         T := Trim(AsStr);
+        { Val also knows $ and other forms, so the first character is checked
+          }
         Val(T, Result, Code);
         if (T = '') or (Code <> 0) or
           not (T[1] in ['0'..'9', '+', '-']) then
@@ -2139,6 +2157,7 @@ begin
     tvStr, tvBytes:
       Result := S <> '';
     tvTuple, tvDict:
+      { an empty list or dict is false }
       Result := Items <> nil;
   else
     { an object is true, a Tcl_Obj too }
@@ -2148,6 +2167,7 @@ end;
 
 function TTkValue.Count: Integer;
 begin
+  { a dict holds keys and values in turns }
   Result := Length(Items);
   if Kind = tvDict then
     Result := Result div 2;
@@ -2164,6 +2184,7 @@ begin
 end;
 
 function FindKey(const D: TTkValue; const Key: string): Integer;
+{ the number of the key in Items, or -1 }
 begin
   Result := 0;
   while Result < Length(D.Items) do
@@ -2185,6 +2206,7 @@ var
   Place: Integer;
   Copied: TTkValue;
 begin
+  { Value may be a part of this dict itself }
   Copied := Value;
   Place := FindKey(Self, Key);
   if Place < 0 then
@@ -2202,6 +2224,7 @@ var
 begin
   Place := FindKey(Self, Key);
   if Place >= 0 then
+    { the key and its value }
     System.Delete(Items, Place, 2);
 end;
 
@@ -2211,6 +2234,7 @@ var
 begin
   if Kind = tvDict then
   begin
+    { by the key }
     Place := FindKey(Self, Index.AsStr);
     if Place < 0 then
       raise EPyKeyError.Create('''' + Index.AsStr + '''');
@@ -2218,6 +2242,7 @@ begin
   end;
   if Kind <> tvTuple then
     raise EPyTypeError.Create('only a tuple or a dict has items');
+  { by the number; a negative one counts from the end }
   Place := Index.AsInt;
   if Place < 0 then
     Place := Place + Length(Items);
@@ -2236,6 +2261,7 @@ begin
   for N := 0 to High(Value.Items) do
   begin
     if N > 0 then
+      { the words of a Tcl list }
       Result := Result + ' ';
     Result := Result + TkStringify(Value.Items[N]);
   end;
@@ -2250,12 +2276,14 @@ var
   HasMagic, HasSpace: Boolean;
   T: string;
 begin
+  { a list inside a list }
   if Value.Kind = tvTuple then
   begin
     if Length(Value.Items) = 1 then
     begin
       Result := TkStringify(Value.Items[0]);
       for C in Result do
+        { a word with these characters is not safe without braces }
         if C in MAGIC then
           Exit('{' + Result + '}');
     end
@@ -2266,10 +2294,12 @@ begin
   if Value.IsNone then
     Exit('None');
   T := Value.AsStr;
+  { an empty word must be visible }
   if T = '' then
     Exit('{}');
   HasMagic := False;
   HasSpace := False;
+  { which way of quoting is needed }
   for C in T do
     if C in MAGIC then
       HasMagic := True
@@ -2277,6 +2307,7 @@ begin
       HasSpace := True;
   if HasMagic then
   begin
+    { a backslash before each special character }
     Result := '';
     for C in T do
       if C = #10 then
@@ -2285,9 +2316,11 @@ begin
         Result := Result + '\' + C
       else
         Result := Result + C;
+    { a quote at the start would begin a quoted word }
     if Result[1] = '"' then
       Result := '\' + Result;
   end
+  { braces are enough }
   else if (T[1] = '"') or HasSpace then
     Result := '{' + T + '}'
   else
@@ -2299,6 +2332,7 @@ var
   N: Integer;
 begin
   if Value.Kind = tvTuple then
+    { lists inside lists become one list; None is left out }
     for N := 0 to High(Value.Items) do
       FlattenInto(Res, Value.Items[N])
   else if not Value.IsNone then
@@ -2326,6 +2360,7 @@ begin
   N := 0;
   while N <= High(Pairs) do
   begin
+    { a whole dict with options }
     if Pairs[N].Kind = tvDict then
     begin
       for M := 0 to Pairs[N].Count - 1 do
@@ -2333,16 +2368,19 @@ begin
       Inc(N);
       Continue;
     end;
+    { None instead of a dict is allowed }
     if Pairs[N].Kind = tvNone then
     begin
       Inc(N);
       Continue;
     end;
+    { a name and its value }
     if Pairs[N].Kind <> tvStr then
       raise EPyTypeError.Create('the name of an option must be a string');
     if N = High(Pairs) then
       raise EPyTypeError.Create('the option ''' + Pairs[N].S +
         ''' has no value');
+    { a later value replaces an earlier one }
     Result.Put(Pairs[N].S, Pairs[N + 1]);
     Inc(N, 2);
   end;
@@ -2355,6 +2393,7 @@ var
   N: Integer;
   Key: string;
 begin
+  { names and values in turns }
   T := Tk.SplitList(V);
   if Odd(Length(T.Items)) then
     raise EPyRuntimeError.Create('Tcl list representing a dict is ' +
@@ -2363,6 +2402,7 @@ begin
   for N := 0 to Length(T.Items) div 2 - 1 do
   begin
     Key := T.Items[2 * N].AsStr;
+    { option names without the minus sign }
     if CutMinus and (Key[1] = '-') then
       System.Delete(Key, 1, 1);
     Result.Put(Key, T.Items[2 * N + 1]);
@@ -2376,6 +2416,7 @@ var
   N: Integer;
   Name: string;
 begin
+  { the name of the type is compared only once for each type }
   for N := 0 to High(TypeCache) do
     if TypeCache[N].P = P then
       Exit(TypeCache[N].Kind);
@@ -2396,6 +2437,7 @@ begin
     Result := ttString
   else
     Result := ttOther;
+  { the types stay as long as the library is loaded }
   SetLength(TypeCache, Length(TypeCache) + 1);
   TypeCache[High(TypeCache)].P := P;
   TypeCache[High(TypeCache)].Kind := Result;
@@ -2412,6 +2454,7 @@ var
   N: Integer;
 begin
   Len := 0;
+  { a value with a type becomes the fitting Pascal value }
   if Value^.TypePtr <> nil then
     case TypeKind(Value^.TypePtr) of
       ttBoolean:
@@ -2437,6 +2480,7 @@ begin
         begin
           if Tcl_GetWideIntFromObj(FInterp, Value, @Wide) = TCL_OK then
             Exit(Wide);
+          { too large for Int64: keep the digits }
           Tcl_ResetResult(FInterp);
           Result := MakeValue(tvBigInt);
           Result.S := ObjText(Value);
@@ -2461,11 +2505,13 @@ begin
         end;
       ttOther:
         begin
+          { types that are not known stay Tcl objects }
           Result := MakeValue(tvObj);
           Result.Intf := TTclObjRef.Create(Value);
           Exit;
         end;
     end;
+  { no type, or a text }
   Result := ObjText(Value);
 end;
 
@@ -2479,6 +2525,7 @@ begin
     tvBytes:
       Result := Tcl_NewByteArrayObj(PAnsiChar(V.S), Length(V.S));
     tvBool, tvInt:
+      { the caller must take a reference, or give the object to Tcl }
       Result := Tcl_NewWideIntObj(V.I);
     tvFloat:
       Result := Tcl_NewDoubleObj(V.F);
@@ -2493,6 +2540,7 @@ begin
     tvObj:
       Result := (V.Intf as ITclObj).Obj;
     tvNone:
+      { only inside a list; as an argument None ends the call }
       Result := Tcl_NewStringObj('None', 4);
   else
     T := V.AsStr;
@@ -2518,6 +2566,7 @@ end;
 
 procedure TTkApp.RaiseTclError;
 begin
+  { the message is in the result }
   raise ETclError.Create(ObjText(Tcl_GetObjResult(FInterp)));
 end;
 
@@ -2541,6 +2590,7 @@ begin
         App.DoDeleteCommand(Name1);
     end;
   except
+    { raised again in the thread that waits }
     Error := TObject(AcquireExceptionObject);
   end;
 end;
@@ -2551,16 +2601,19 @@ var
   Saved: TFPUExceptionMask;
   AJob: TJob;
 begin
+  { 1 tells Tcl that the event is done }
   Result := 1;
   EnterPascal(Saved);
   AJob := TJob(Ev^.Job);
   AJob.Execute;
+  { wake up the waiting thread }
   RTLEventSetEvent(AJob.Done);
   LeavePascal(Saved);
 end;
 
 function TTkApp.Elsewhere: Boolean;
 begin
+  { Tcl may only be used in the thread that made it }
   Result := FThreadId <> Tcl_GetCurrentThread();
 end;
 
@@ -2580,6 +2633,7 @@ begin
   Job := TJob(AJob);
   Job.App := Self;
   N := 0;
+  { give the main loop a second to begin }
   while (N < 10) and not FDispatching do
   begin
     Sleep(100);
@@ -2594,12 +2648,16 @@ begin
     Ev^.Proc := @JobEventProc;
     Ev^.Next := nil;
     Ev^.Job := Job;
+    { the event waits in the queue of the other thread }
     Tcl_ThreadQueueEvent(FThreadId, Ev, TCL_QUEUE_TAIL);
+    { wake up the main loop if it sleeps }
     Tcl_ThreadAlert(FThreadId);
+    { until the job is done }
     RTLEventWaitFor(Job.Done);
   finally
     RTLEventDestroy(Job.Done);
   end;
+  { the error of the job is raised here }
   if Job.Error <> nil then
     raise Job.Error;
 end;
@@ -2613,6 +2671,7 @@ var
   Saved: TFPUExceptionMask;
 begin
   inherited Create;
+  { loads the libraries if needed }
   TclLoad(WantTk);
   FTimers := TFPList.Create;
   FWantObjects := AWantObjects;
@@ -2623,6 +2682,7 @@ begin
     { the 'exit' command can screw things up }
     Tcl_DeleteCommand(FInterp, 'exit');
     if ScreenName <> '' then
+      { the screen for Tk on X11 }
       DoSetVar('env', 'DISPLAY', ScreenName, TCL_GLOBAL_ONLY);
     DoSetVar('tcl_interactive', '', Ord(Interactive), TCL_GLOBAL_ONLY);
     { this is used to get the application class; as in CPython, baseName
@@ -2631,6 +2691,7 @@ begin
     if (Argv0 <> '') and (Argv0[1] in ['A'..'Z']) then
       Argv0[1] := LowerCase(Argv0[1]);
     DoSetVar('argv0', '', Argv0, TCL_GLOBAL_ONLY);
+    { the script of Tcl looks for this }
     if not WantTk then
       DoSetVar('_tkinter_skip_tk_init', '', '1', TCL_GLOBAL_ONLY);
     { some initial arguments need to be in argv }
@@ -2646,6 +2707,7 @@ begin
     if Args <> '' then
       DoSetVar('argv', '', Args, TCL_GLOBAL_ONLY);
     Dir := TclScriptDirectory;
+    { only needed if Tcl does not find its scripts itself }
     if Dir <> '' then
       DoSetVar('tcl_library', '', Dir, TCL_GLOBAL_ONLY);
     AppInit(WantTk);
@@ -2657,6 +2719,7 @@ end;
 { Tcl_AppInit }
 procedure TTkApp.AppInit(WithTk: Boolean);
 begin
+  { runs the start scripts of Tcl }
   if Tcl_Init(FInterp) = TCL_ERROR then
     RaiseTclError;
   if WithTk and (Tk_Init(FInterp) = TCL_ERROR) then
@@ -2668,6 +2731,7 @@ var
   Saved: TFPUExceptionMask;
 begin
   if FTimers <> nil then
+    { a timer takes itself off the list }
     while FTimers.Count > 0 do
       TObject(FTimers.Last).Free;
   FTimers.Free;
@@ -2675,6 +2739,7 @@ begin
   begin
     Saved := EnterTcl;
     try
+      { frees all windows and commands too }
       Tcl_DeleteInterp(FInterp);
     finally
       LeaveTcl(Saved);
@@ -2691,6 +2756,7 @@ begin
   { a second Tk_Init would be an error }
   if DoCall(TkArray(['info', 'exists', 'tk_version'])).AsInt = 0 then
   begin
+    { the Tk library may not be loaded yet }
     TclLoad(True);
     Saved := EnterTcl;
     try
@@ -2709,6 +2775,7 @@ end;
 
 procedure TTkApp.WillDispatch;
 begin
+  { the program runs its own loop }
   FDispatching := True;
 end;
 
@@ -2723,6 +2790,7 @@ var
   Saved: TFPUExceptionMask;
 begin
   Objv := nil;
+  { one more, so that the array is never empty }
   SetLength(Objv, Length(Args) + 1);
   Objc := 0;
   Saved := EnterTcl;
@@ -2730,6 +2798,7 @@ begin
     while (Objc < Length(Args)) and not Args[Objc].IsNone do
     begin
       Objv[Objc] := AsObj(Args[Objc]);
+      { Tcl may free an argument without this }
       IncrRef(Objv[Objc]);
       Inc(Objc);
     end;
@@ -2739,6 +2808,7 @@ begin
       RaiseTclError;
     Result := ObjectResult;
   finally
+    { only those that were made }
     for N := 0 to Objc - 1 do
       DecrRef(Objv[N]);
     LeaveTcl(Saved);
@@ -2751,10 +2821,12 @@ var
   Used: TTkValueArray;
 begin
   Used := Args;
+  { a single tuple stands for all arguments }
   if (Length(Args) = 1) and (Args[0].Kind = tvTuple) then
     Used := Args[0].Items;
   if not Elsewhere then
     Exit(DoCall(Used));
+  { let the right thread do it }
   Job := TJob.Create;
   try
     Job.Kind := jkCall;
@@ -2773,6 +2845,7 @@ end;
 
 function TTkApp.EvalResult(Code: LongInt; Saved: TFPUExceptionMask): string;
 begin
+  { Pascal errors may be raised from here on }
   LeaveTcl(Saved);
   if Code = TCL_ERROR then
     RaiseTclError;
@@ -2787,7 +2860,9 @@ var
 begin
   CheckThread;
   Saved := EnterTcl;
+  { a script may have null characters }
   Obj := Tcl_NewStringObj(PAnsiChar(Script), Length(Script));
+  { needed until the script has ended }
   IncrRef(Obj);
   Code := Tcl_EvalObjEx(FInterp, Obj, 0);
   DecrRef(Obj);
@@ -2844,6 +2919,7 @@ begin
   V := 0;
   Saved := EnterTcl;
   Code := Tcl_ExprLong(FInterp, PAnsiChar(S), @V);
+  { raises the error, if any }
   EvalResult(Code, Saved);
   Result := V;
 end;
@@ -2876,8 +2952,11 @@ end;
 { PythonCmd_Error }
 procedure KeepError;
 begin
+  { only the last error is kept }
   ExcInCmd.Free;
+  { the object must live on after the except block }
   ExcInCmd := TObject(AcquireExceptionObject);
+  { the main loop stops because of this }
   ErrorInCmd := True;
 end;
 
@@ -2892,6 +2971,7 @@ var
   N: Integer;
   Saved: TFPUExceptionMask;
 begin
+  { Tcl calls this for a command of the program }
   EnterPascal(Saved);
   Result := TCL_OK;
   try
@@ -2901,11 +2981,13 @@ begin
     Args := nil;
     SetLength(Args, Objc - 1);
     for N := 0 to Objc - 2 do
+      { the first word is the name of the command }
       Args[N] := ObjText(Objv[N + 1]);
     Res := Func.Invoke(Args);
     Tcl_SetObjResult(Interp, App.AsObj(Res));
   except
     KeepError;
+    { the error is raised later, by the main loop }
     Result := TCL_ERROR;
   end;
   LeavePascal(Saved);
@@ -2914,6 +2996,7 @@ end;
 { PythonCmdDelete }
 procedure CommandDeleted(ClientData: Pointer); cdecl;
 begin
+  { Tcl calls this when the command goes }
   TCommandData(ClientData).Free;
 end;
 
@@ -2931,6 +3014,7 @@ begin
     if Tcl_CreateObjCommand(FInterp, PAnsiChar(Name), @CommandProc, Data,
       @CommandDeleted) = nil then
     begin
+      { Tcl does not know about Data, so it must be freed here }
       Data.Free;
       raise ETclError.Create('can''t create Tcl command');
     end;
@@ -2945,6 +3029,7 @@ var
 begin
   if Func.Kind <> tvCallback then
     raise EPyTypeError.Create('command not callable');
+  { the same choice of the thread as in CallArray }
   if not Elsewhere then
   begin
     DoCreateCommand(Name, Func.Intf as ITkCallback);
@@ -2997,6 +3082,7 @@ end;
 
 function PartName(const Name2: string): PAnsiChar;
 begin
+  { nil: no array, just the variable }
   if Name2 = '' then
     Result := nil
   else
@@ -3072,6 +3158,7 @@ begin
     begin
       Job.App := App;
       Job.Execute;
+      { the job caught it, as it would for another thread }
       if Job.Error <> nil then
         raise Job.Error;
     end;
@@ -3134,6 +3221,7 @@ var
   T: string;
 begin
   case V.Kind of
+    { the text or the object; anything else is a wrong argument }
     tvObj:
       Result := (V.Intf as ITclObj).Obj;
     tvStr, tvBigInt, tvBytes, tvObject:
@@ -3151,6 +3239,7 @@ function TTkApp.GetInt(const V: TTkValue): Int64;
 var
   Obj: PTclObj;
 begin
+  { no need to ask Tcl }
   if V.Kind in [tvInt, tvBool] then
     Exit(V.I);
   Obj := TextObj(V, 'getint');
@@ -3184,6 +3273,7 @@ var
   Obj: PTclObj;
   Flag: LongInt;
 begin
+  { Tcl knows yes, no, on, off and others }
   if V.Kind in [tvInt, tvBool] then
     Exit(V.I <> 0);
   Obj := TextObj(V, 'getboolean');
@@ -3203,6 +3293,7 @@ var
   Len: NativeInt;
   N: Integer;
 begin
+  { split already }
   if V.Kind = tvTuple then
     Exit(V);
   Obj := TextObj(V, 'splitlist');
@@ -3213,6 +3304,7 @@ begin
     Result := MakeValue(tvTuple);
     SetLength(Result.Items, Len);
     for N := 0 to Len - 1 do
+      { the elements keep their types only if the list had one }
       if V.Kind = tvObj then
         Result.Items[N] := FromObj(Objv[N])
       else
@@ -3241,11 +3333,13 @@ var
   Saved: TFPUExceptionMask;
   Func: ITkCallback;
 begin
+  { Tcl calls this when the file is ready }
   EnterPascal(Saved);
   try
     Func := TFileData(ClientData).Func;
     Func.Invoke(TkArray([TFileData(ClientData).Fd, Mask]));
   except
+    { no error may pass through the C code }
     KeepError;
   end;
   LeavePascal(Saved);
@@ -3255,6 +3349,7 @@ procedure DropFileData(Fd: Integer);
 var
   N: Integer;
 begin
+  { frees what belongs to the file }
   for N := FileDatas.Count - 1 downto 0 do
     if TFileData(FileDatas[N]).Fd = Fd then
     begin
@@ -3271,6 +3366,7 @@ begin
   CheckThread;
   if Func.Kind <> tvCallback then
     raise EPyTypeError.Create('bad argument list');
+  { not on Windows }
   if not Assigned(Tcl_CreateFileHandler) then
     raise EPyNotImplementedError.Create('Tcl has no file handlers here');
   Data := TFileData.Create;
@@ -3299,7 +3395,9 @@ begin
   EnterPascal(Saved);
   try
     Func := TTkTimerToken(ClientData).FFunc;
+    { a timer runs only once }
     TTkTimerToken(ClientData).FToken := nil;
+    { clear it first, as Func may set a new timer }
     TTkTimerToken(ClientData).FFunc := nil;
     if Func <> nil then
       Func.Invoke(nil);
@@ -3318,6 +3416,7 @@ begin
   Result := TTkTimerToken.Create;
   Result.FApp := Self;
   Result.FFunc := Func.Intf as ITkCallback;
+  { freed with the interpreter, if not before }
   FTimers.Add(Result);
   Result.FToken := Tcl_CreateTimerHandler(Milliseconds, @TimerProc, Result);
 end;
@@ -3333,6 +3432,7 @@ end;
 procedure TTkTimerToken.DeleteTimerHandler;
 begin
   if FToken <> nil then
+    { Tcl must not call it any more }
     Tcl_DeleteTimerHandler(FToken);
   FToken := nil;
   FFunc := nil;
@@ -3346,18 +3446,22 @@ var
   E: TObject;
 begin
   CheckThread;
+  { without Tk there are no windows to wait for }
   if not Assigned(Tk_GetNumMainWindows) then
     Exit;
+  { other threads may send their work now }
   FDispatching := True;
   QuitMainLoop := False;
   Saved := EnterTcl;
   while (Tk_GetNumMainWindows() > Threshold) and not QuitMainLoop and
     not ErrorInCmd do
+    { 0 waits for the next event }
     if Tcl_DoOneEvent(0) < 0 then
       Break;
   LeaveTcl(Saved);
   FDispatching := False;
   QuitMainLoop := False;
+  { an error in a handler ends the loop and is raised here }
   if ErrorInCmd then
   begin
     ErrorInCmd := False;
@@ -3373,6 +3477,7 @@ var
   Saved: TFPUExceptionMask;
 begin
   Saved := EnterTcl;
+  { one round, for programs with their own loop }
   Result := Tcl_DoOneEvent(Flags) <> 0;
   LeaveTcl(Saved);
 end;
@@ -3413,6 +3518,7 @@ end;
 
 function TTkEvent.Defined(const Field: string): Boolean;
 begin
+  { Tk puts this for a field that the event does not have }
   Result := RawText(Field) <> '??';
 end;
 
@@ -3433,6 +3539,7 @@ var
 begin
   FTk := ARoot.Tk;
   for N := 0 to High(FRaw) do
+    { the fields come in the order of the format }
     FRaw[N] := Args[N].AsStr;
   Serial := IntField(0);
   Num := IntField(1);
@@ -3456,10 +3563,12 @@ begin
   try
     Widget := ARoot.NameToWidget(WidgetName);
   except
+    { a window that Tk made itself, or one that is gone }
     on EPyKeyError do
       Widget := nil;
   end;
   TypeText := FRaw[15];
+  { the number of the X11 event }
   N := StrToIntDef(TypeText, 0);
   if (N >= 2) and (N <= 38) then
     EventType := TEventType(N - 1);
@@ -3476,6 +3585,7 @@ const
 
   procedure Add(const Key, Value: string);
   begin
+    { adds one field to the text }
     Result := Result + ' ' + Key + '=' + Value;
   end;
 
@@ -3495,12 +3605,14 @@ begin
     Result := '<' + EVENT_NAMES[EventType] + ' event';
   if SendEvent then
     Add('send_event', 'True');
+  { a virtual event may have no number here }
   Val(FRaw[5], Rest, Code);
   if Code <> 0 then
     AddRaw('state')
   else if Rest <> 0 then
   begin
     S := '';
+    { the names of the pressed keys and buttons }
     for N := 0 to High(MODS) do
       if Rest and (1 shl N) <> 0 then
       begin
@@ -3508,6 +3620,7 @@ begin
           S := S + '|';
         S := S + MODS[N];
       end;
+    { bits without a name are shown as a number }
     Rest := Rest and not ((1 shl Length(MODS)) - 1);
     if (Rest <> 0) or (S = '') then
     begin
@@ -3558,6 +3671,7 @@ var
 begin
   Result := TkNone;
   try
+    { an event comes with all fields as arguments }
     if FSubst and (Length(Args) = Length(EVENT_FIELDS)) then
     begin
       Event := TTkEvent.Create;
@@ -3573,11 +3687,14 @@ begin
       Result := FFunc.Invoke(Args);
   except
     on E: EAbort do
+      { a silent error, by the custom of Pascal }
       ;
     on E: Exception do
     begin
+      { the end of the program is wanted }
       if (E is EPyError) and (EPyError(E).PyName = 'SystemExit') then
         raise;
+      { other errors are reported, and the program goes on }
       FRoot.ReportCallbackException(E);
     end;
   end;
@@ -3598,6 +3715,7 @@ var
   Func: ITkCallback;
   Given: TTkValueArray;
 begin
+  { kept here, as this object may be freed on the way }
   Func := FFunc;
   Given := FArgs;
   { Python does this when Func has returned; here Func may free the
@@ -3606,6 +3724,7 @@ begin
     FWidget.DeleteCommand(FName);
   except
     on ETclError do
+      { deleted already }
       ;
   end;
   Result := Func.Invoke(Given);
@@ -3624,6 +3743,7 @@ end;
 function TSetIt.Invoke(const Args: TTkValueArray): TTkValue;
 begin
   Result := TkNone;
+  { set the variable first, then tell the program }
   FVar.SetValue(FValue);
   if FCallback <> nil then
     FCallback.Invoke(TkConcat([FValue], Args));
@@ -3653,10 +3773,12 @@ begin
   Result := TkNone;
   if not FIsExit then
     Exit;
+  { the command exit of Tcl, with its exit code }
   E := ETkExit.Create('0');
   if Args <> nil then
   begin
     E.Message := Args[0].AsStr;
+    { a text that is no number means failure }
     if not TryStrToInt(Trim(E.Message), E.Code) then
       E.Code := 1;
   end;
@@ -3670,6 +3792,7 @@ end;
 
 function NewCommandName: string;
 begin
+  { no two commands may have the same name }
   Inc(CallbackNum);
   Result := IntToStr(CallbackNum) + 'callback';
 end;
@@ -3684,6 +3807,7 @@ procedure RemoveString(var A: TStringArray; const S: string);
 var
   N: Integer;
 begin
+  { only the first one, if it is there more than once }
   for N := 0 to High(A) do
     if A[N] = S then
     begin
@@ -3715,6 +3839,7 @@ begin
     if What <> '' then
       raise EPyRuntimeError.Create('Too early to ' + What +
         ': no default root window');
+    { the new window makes itself the default root }
     TTk.Create;
   end;
   Result := DefaultRoot;
@@ -3726,6 +3851,7 @@ begin
   Result := DefaultRoot;
   if Result = nil then
   begin
+    { this window must not become the default root }
     SupportDefaultRoot := False;
     try
       Result := TTk.Create;
@@ -3745,6 +3871,7 @@ end;
 
 procedure MainLoop(N: Integer);
 begin
+  { of the default root; without one it is an error }
   GetDefaultRoot('run the main loop').Tk.MainLoop(N);
 end;
 
@@ -3787,6 +3914,7 @@ begin
   FRoot := AMaster.Root;
   FTk := AMaster.Tk;
   SetOwner(AMaster);
+  { a variable of the program, or a new one with its own name }
   if AName <> '' then
     FName := AName
   else
@@ -3795,7 +3923,9 @@ begin
     Inc(VarNum);
   end;
   if not AValue.IsNone then
+    { with a value }
     Initialize(AValue)
+  { without a value, one that exists already is kept }
   else if not FTk.GetBoolean(FTk.Call(['info', 'exists', FName])) then
     Initialize(DefaultValue);
 end;
@@ -3806,8 +3936,10 @@ var
 begin
   if FTk <> nil then
     try
+      { the variable goes with the object }
       if FTk.GetBoolean(FTk.Call(['info', 'exists', FName])) then
         FTk.GlobalUnsetVar(FName);
+      { the commands of its traces too }
       for N in FTclCommands do
         FTk.DeleteCommand(N);
     except
@@ -3847,6 +3979,7 @@ begin
   if Callback.Kind <> tvCallback then
     raise EPyTypeError.Create('command not callable');
   Result := NewCommandName;
+  { errors of the handler are reported like those of a widget }
   FTk.CreateCommand(Result, MakeCallback(TCallWrapper.Create(
     Callback.Intf as ITkCallback, False, FRoot)));
   AddString(FTclCommands, Result);
@@ -3855,6 +3988,7 @@ end;
 function TVariable.TraceAdd(const Mode, Callback: TTkValue): string;
 begin
   Result := RegisterFunc(Callback);
+  { the command is a list, as Tcl puts its own arguments behind it }
   FTk.Call(['trace', 'add', 'variable', FName, Mode, TkTuple([Result])]);
 end;
 
@@ -3863,6 +3997,7 @@ procedure TVariable.DropCommand(const CbName: string);
 var
   T: TTraceInfo;
 begin
+  { the same command may serve other traces }
   for T in TraceInfo do
     if FTk.SplitStrings(T.Command)[0] = CbName then
       Exit;
@@ -3896,6 +4031,7 @@ function TVariable.TraceVariable(const Mode: string;
   const Callback: TTkValue): string;
 begin
   Result := RegisterFunc(Callback);
+  { the older form of the command }
   FTk.Call(['trace', 'variable', FName, Mode, Result]);
 end;
 
@@ -3923,6 +4059,7 @@ end;
 
 function TVariable.SameAs(Other: TVariable): Boolean;
 begin
+  { the same variable of the same interpreter }
   Result := (Other <> nil) and (FName = Other.FName) and
     (ClassType = Other.ClassType) and (FTk = Other.FTk);
 end;
@@ -3950,6 +4087,7 @@ begin
   try
     Result := FTk.GetInt(V);
   except
+    { the text of a float is cut to an integer }
     on E: EPyError do
       if (E is EPyTypeError) or (E is ETclError) then
         Result := Trunc(FTk.GetDouble(V))
@@ -3985,6 +4123,7 @@ end;
 
 procedure TBooleanVar.SetValue(const AValue: TTkValue);
 begin
+  { Tcl knows more words for true and false, so it decides }
   FTk.GlobalSetVar(FName, FTk.GetBoolean(AValue));
 end;
 
@@ -4028,6 +4167,7 @@ var
   Place: Integer;
   Sep: Char;
 begin
+  { all numbers 0 }
   Result := Default(TPatchLevel);
   Place := 1;
   Result.Major := Number(Version, Place);
@@ -4039,6 +4179,7 @@ begin
   if Place <= Length(Version) then
     Sep := Version[Place];
   Inc(Place);
+  { a point for a release, a letter for a version before it }
   case Sep of
     '.':
       begin
@@ -4055,6 +4196,7 @@ begin
   else
     Bad;
   end;
+  { nothing may follow }
   if Place <= Length(Version) then
     Bad;
 end;
@@ -4072,15 +4214,19 @@ end;
 constructor TMisc.CreateBare;
 begin
   inherited Create;
+  { objects that live only as long as this widget }
   FOwned := TFPList.Create;
+  { the child widgets by their names }
   FChildren := TStringList.Create;
   FChildren.CaseSensitive := True;
+  { how many children of each class have been made }
   FLastChildIds := TStringList.Create;
   FLastChildIds.CaseSensitive := True;
 end;
 
 destructor TMisc.Destroy;
 begin
+  { the window goes with the object }
   if FAlive then
     try
       CloseWindow;
@@ -4098,6 +4244,7 @@ end;
 
 procedure TMisc.FreeOwned;
 begin
+  { each object takes itself off the list }
   while FOwned.Count > 0 do
     TObject(FOwned.Last).Free;
 end;
@@ -4107,12 +4254,15 @@ var
   N: Integer;
 begin
   for N := FChildren.Count - 1 downto 0 do
+    { closing one may close others of the list }
     if N < FChildren.Count then
+      { this takes the child off the list }
       TMisc(FChildren.Objects[N]).CloseWindow;
 end;
 
 function TMisc.LayoutName: string;
 begin
+  { a descendant may give the name of another window here }
   Result := FW;
 end;
 
@@ -4136,6 +4286,7 @@ var
   Names: TStringArray;
   N: string;
 begin
+  { the list is cleared first, in case one of the commands fails }
   Names := FTclCommands;
   FTclCommands := nil;
   for N in Names do
@@ -4149,12 +4300,14 @@ end;
 
 procedure TMisc.DeleteCommand(const Name: string);
 begin
+  { the command of Tcl, and our note of it }
   FTk.DeleteCommand(Name);
   RemoveString(FTclCommands, Name);
 end;
 
 function TMisc.WCall(const Args: array of TTkValue): TTkValue;
 begin
+  { the name of the window is the command of the widget }
   Result := FTk.CallArray(TkConcat([FW], Args));
 end;
 
@@ -4182,11 +4335,13 @@ end;
 
 procedure TMisc.WaitVariable(const Name: TTkValue);
 begin
+  { runs the event loop until the variable changes }
   FTk.Call(['tkwait', 'variable', Name]);
 end;
 
 procedure TMisc.WaitWindow(Window: TMisc);
 begin
+  { without a window, this one }
   if Window = nil then
     Window := Self;
   FTk.Call(['tkwait', 'window', Window.FW]);
@@ -4211,6 +4366,7 @@ end;
 
 function TMisc.GetInt(const S: TTkValue): Int64;
 begin
+  { a wrong text is a ValueError, as in Python }
   try
     Result := FTk.GetInt(S);
   except
@@ -4256,6 +4412,7 @@ end;
 
 function TMisc.WindowOrNil(const V: TTkValue): TMisc;
 begin
+  { Tk has both answers for no window }
   if (V.AsStr = '') or (V.AsStr = 'none') then
     Result := nil
   else
@@ -4305,11 +4462,14 @@ var
 begin
   if Func.Kind <> tvCallback then
     raise EPyTypeError.Create('command not callable');
+  { the call deletes its command when it runs }
   Call := TAfterCall.Create;
+  { keeps the object alive from here on }
   Value := MakeCallback(Call);
   Call.FFunc := Func.Intf as ITkCallback;
   Call.FArgs := TkArray(Args);
   Call.FWidget := Self;
+  { a new command for this one call }
   Call.FName := RegisterFunc(Value);
   Result := FTk.Call(['after', Delay, Call.FName]).AsStr;
 end;
@@ -4338,9 +4498,11 @@ begin
     raise EPyValueError.Create('id must be a valid identifier returned ' +
       'from after or after_idle');
   try
+    { the first word of the script is our command }
     Data := FTk.Call(['after', 'info', Id]);
     DeleteCommand(FTk.SplitStrings(Data)[0]);
   except
+    { it has run already }
     on ETclError do
       ;
   end;
@@ -4349,6 +4511,7 @@ end;
 
 function TMisc.DisplayOf(ADisplay: TMisc; Given: Boolean): TTkValueArray;
 begin
+  { nil stands for the display of this widget }
   if Given and (ADisplay <> nil) then
     Result := TkArray(['-displayof', ADisplay])
   else
@@ -4363,12 +4526,14 @@ end;
 { selection_get and clipboard_get: on X11 with type UTF8_STRING first }
 function GetSelected(W: TMisc; const Command: string; Cnf: TTkValue): string;
 begin
+  { this type keeps all characters }
   if not Cnf.HasKey('type') and (W.WindowingSystem = 'x11') then
     try
       Cnf.Put('type', 'UTF8_STRING');
       Exit(W.Tk.CallArray(TkConcat([Command, 'get'],
         W.OptionsOf(Cnf))).AsStr);
     except
+      { the owner may not know this type; then ask for a text }
       on ETclError do
         Cnf.Remove('type');
     end;
@@ -4405,6 +4570,7 @@ begin
   if not Cnf.HasKey('displayof') then
     Cnf.Put('displayof', FW);
   FTk.CallArray(TkConcat(TkConcat(['clipboard', 'append'],
+    { the text comes after -- as it may begin with a minus sign }
     OptionsOf(Cnf)), ['--', S]));
 end;
 
@@ -4431,6 +4597,7 @@ end;
 function TMisc.GrabStatus: string;
 begin
   Result := FTk.Call(['grab', 'status', FW]).AsStr;
+  { no grab at all }
   if Result = 'none' then
     Result := '';
 end;
@@ -4488,6 +4655,7 @@ var
 begin
   Name := RegisterFunc(Command);
   FTk.CallArray(TkConcat(TkConcat(['selection', 'handle'],
+    { Tk calls the command for each part of the selection }
     Options(Pairs)), [FW, Name]));
 end;
 
@@ -4515,6 +4683,7 @@ end;
 
 procedure TMisc.Lower(BelowThis: TMisc);
 begin
+  { nil ends the arguments, so the widget goes below all others }
   FTk.Call(['lower', FW, BelowThis]);
 end;
 
@@ -4548,6 +4717,7 @@ end;
 { int(x, 0) }
 function HexInt(const S: string): Int64;
 begin
+  { X11 numbers come as hexadecimal text }
   if Copy(S, 1, 2) = '0x' then
     Result := StrToInt64('$' + Copy(S, 3, Length(S)))
   else
@@ -4581,9 +4751,11 @@ begin
   Result := nil;
   for Name in FTk.SplitStrings(FTk.Call(['winfo', 'children', FW])) do
     try
+      { one more place, taken back if there is no such widget here }
       SetLength(Result, Length(Result) + 1);
       Result[High(Result)] := NameToWidget(Name);
     except
+      { a window that Tk made itself }
       on EPyKeyError do
         SetLength(Result, Length(Result) - 1);
     end;
@@ -4631,6 +4803,7 @@ end;
 
 function TMisc.WinfoId: Int64;
 begin
+  { the number has 0x in front }
   Result := HexInt(WinfoText('id'));
 end;
 
@@ -4661,6 +4834,7 @@ end;
 
 function TMisc.WinfoPathName(Id: Int64): string;
 begin
+  { Tk wants the number in this form }
   Result := FTk.Call(['winfo', 'pathname', HexText(Id)]).AsStr;
 end;
 
@@ -4779,6 +4953,7 @@ var
   Data, One: TTkValue;
   N, M: Integer;
 begin
+  { with the numbers of the visuals, if asked for }
   if IncludeIds then
     Data := FTk.Call(['winfo', 'visualsavailable', FW, 'includeids'])
   else
@@ -4787,6 +4962,7 @@ begin
   for N := 0 to High(Result.Items) do
   begin
     One := FTk.SplitList(Result.Items[N]);
+    { the first part is the name of the class }
     for M := 1 to High(One.Items) do
       One.Items[M] := HexInt(One.Items[M].AsStr);
     Result.Items[N] := One;
@@ -4856,21 +5032,27 @@ function TMisc.DoBind(const What: array of TTkValue;
 var
   FuncId, Cmd: string;
 begin
+  { a Tcl script takes the place of a function }
   if Func.Kind = tvStr then
   begin
     FTk.CallArray(TkConcat(What, [Sequence, Func]));
     Result := TkNone;
   end
+  { a handler of the program }
   else if not Func.IsNone then
   begin
+    { the function gets the fields of the event as arguments }
     FuncId := RegisterFunc(Func, True, NeedCleanup);
+    { the answer break stops the other bindings of this event }
     Cmd := 'if {"[' + FuncId + ' ' + EVENT_FORMAT + ']" == "break"} break' +
       #10;
     if Add then
+      { keep the bindings that are there already }
       Cmd := '+' + Cmd;
     FTk.CallArray(TkConcat(What, [Sequence, Cmd]));
     Result := FuncId;
   end
+  { only a question: the script, or the list of all sequences }
   else if Sequence <> '' then
     Result := FTk.CallArray(TkConcat(What, [Sequence]))
   else
@@ -4884,16 +5066,19 @@ var
   Lines: TStringArray;
   First: Boolean;
 begin
+  { without a name, remove all handlers of the sequence }
   if FuncId = '' then
   begin
     FTk.CallArray(TkConcat(What, ['']));
     Exit;
   end;
+  { one handler is one line of the script }
   Lines := FTk.CallArray(TkArray(What)).AsStr.Split([#10]);
   Prefix := 'if {"[' + FuncId + ' ';
   Keep := '';
   First := True;
   for Line in Lines do
+    { leave out the line that calls this function }
     if Copy(Line, 1, Length(Prefix)) <> Prefix then
     begin
       if not First then
@@ -4901,6 +5086,7 @@ begin
       Keep := Keep + Line;
       First := False;
     end;
+  { only line ends are left }
   if Trim(Keep) = '' then
     Keep := '';
   FTk.CallArray(TkConcat(What, [Keep]));
@@ -4931,6 +5117,7 @@ end;
 function TMisc.BindAll(const Sequence: string; const Func: TTkValue;
   Add: Boolean): string;
 begin
+  { the root is the owner, as the binding outlives this widget }
   Result := Root.DoBind(['bind', 'all'], Sequence, Func, Add).AsStr;
 end;
 
@@ -4999,6 +5186,7 @@ begin
   Cnf := TkCnfMerge(Pairs);
   Args := TkArray(['event', 'generate', FW, Sequence]);
   for N := 0 to Cnf.Count - 1 do
+    { the fields of the event as texts }
     Args := TkConcat(Args, ['-' + Cnf.KeyAt(N), Cnf.ValueAt(N).AsStr]);
   FTk.CallArray(Args);
 end;
@@ -5029,6 +5217,7 @@ var
   N: Integer;
 begin
   Result := nil;
+  { an empty text or none: no numbers }
   if (V.Kind <> tvObj) and not V.AsBool then
     Exit;
   T := FTk.SplitList(V);
@@ -5055,6 +5244,7 @@ function TMisc.WindowingSystem: string;
 var
   R: TTk;
 begin
+  { the answer never changes, so it is asked for only once }
   R := Root;
   if R.FWindowingSystem = '' then
     R.FWindowingSystem := FTk.Call(['tk', 'windowingsystem']).AsStr;
@@ -5071,6 +5261,7 @@ begin
       Text := Item.AsStr;
     tvStr:
       Text := TkStringify(Item);
+  { a float or an object: Tcl has to convert it }
   else
     Result := False;
   end;
@@ -5089,13 +5280,17 @@ begin
   for N := 0 to Cnf.Count - 1 do
   begin
     V := Cnf.ValueAt(N);
+    { None leaves the option as it is }
     if V.IsNone then
       Continue;
     Key := Cnf.KeyAt(N);
+    { class_ and from_ stand for words that Python reserves }
     if (Key <> '') and (Key[Length(Key)] = '_') then
       SetLength(Key, Length(Key) - 1);
+    { a function becomes a Tcl command }
     if V.Kind = tvCallback then
       V := RegisterFunc(V)
+    { a simple list goes as text, in the form that Tk expects }
     else if V.Kind = tvTuple then
     begin
       Joined := '';
@@ -5118,6 +5313,7 @@ begin
     Result[Used + 1] := V;
     Inc(Used, 2);
   end;
+  { less if some options were left out }
   SetLength(Result, Used);
 end;
 
@@ -5134,13 +5330,16 @@ begin
   Parts := Name.Split(['.']);
   Result := Self;
   N := 0;
+  { a path that starts with a point begins at the root }
   if (Parts = nil) or (Parts[0] = '') then
   begin
     Result := Root;
+    { the empty part before the point }
     N := 1;
   end;
   while N <= High(Parts) do
   begin
+    { the name of the root itself has two empty parts }
     if Parts[N] = '' then
       Break;
     Place := Result.FChildren.IndexOf(Parts[N]);
@@ -5160,6 +5359,7 @@ begin
   FTk.CreateCommand(Result, MakeCallback(TCallWrapper.Create(
     Func.Intf as ITkCallback, Subst, Root)));
   if NeedCleanup then
+    { deleted together with the widget }
     AddString(FTclCommands, Result);
 end;
 
@@ -5168,6 +5368,7 @@ var
   W: TMisc;
 begin
   W := Self;
+  { up to the window without a master }
   while W.FMaster <> nil do
     W := W.FMaster;
   Result := W as TTk;
@@ -5177,6 +5378,7 @@ end;
 function WithoutMinus(const X: TTkValue): TTkValue;
 begin
   Result := X;
+  { the copy keeps the list of the caller as it is }
   Result.Items := Copy(X.Items);
   Result.Items[0] := Copy(X.Items[0].AsStr, 2, MaxInt);
 end;
@@ -5186,11 +5388,13 @@ var
   All, X: TTkValue;
   N: Integer;
 begin
+  { a list for each option: name, database name, class, default, value }
   All := FTk.SplitList(FTk.CallArray(TkArray(Cmd)));
   Result := MakeValue(tvDict);
   for N := 0 to High(All.Items) do
   begin
     X := WithoutMinus(FTk.SplitList(All.Items[N]));
+    { by the name of the option without the minus sign }
     Result.Put(X.Items[0].AsStr, X);
   end;
 end;
@@ -5198,6 +5402,7 @@ end;
 function TMisc.GetConfigure1(const Cmd: array of TTkValue;
   const Option: string): TTkValue;
 begin
+  { the same for one option }
   Result := WithoutMinus(FTk.SplitList(FTk.CallArray(TkConcat(Cmd,
     ['-' + Option]))));
 end;
@@ -5208,16 +5413,20 @@ var
   Full: TTkValueArray;
 begin
   Full := TkConcat([FW], Cmd);
+  { without options, all of them are asked for }
   if Length(Pairs) = 0 then
     Exit(GetConfigure(Full));
+  { one name alone asks for this option }
   if (Length(Pairs) = 1) and (Pairs[0].Kind = tvStr) then
     Exit(GetConfigure1(Full, Pairs[0].S));
+  { otherwise set the options }
   FTk.CallArray(TkConcat(Full, Options(Pairs)));
   Result := TkNone;
 end;
 
 procedure TMisc.Configure(const Pairs: array of TTkValue);
 begin
+  { nothing to set }
   if Length(Pairs) > 0 then
     FTk.CallArray(TkConcat([FW, 'configure'], Options(Pairs)));
 end;
@@ -5261,6 +5470,7 @@ begin
   Result := nil;
   SetLength(Result, Length(All.Items));
   for N := 0 to High(Result) do
+    { the first part is the name with a minus sign }
     Result[N] := Copy(FTk.SplitStrings(All.Items[N])[0], 2, MaxInt);
 end;
 
@@ -5295,6 +5505,7 @@ begin
   Result := nil;
   SetLength(Result, Length(Names));
   for N := 0 to High(Names) do
+    { fails for a window that is not from this program }
     Result[N] := NameToWidget(Names[N]);
 end;
 
@@ -5340,18 +5551,21 @@ var
   S: string;
 begin
   Result := V;
+  { Tcl has given it a type already }
   if not (V.Kind in [tvStr, tvObj]) then
     Exit;
   S := V.AsStr;
   if S = '' then
     Exit(TkNone);
   try
+    { with a point it is a float }
     if Pos('.', S) > 0 then
       Result := Tk.GetDouble(S)
     else
       Result := Tk.GetInt(S);
   except
     on ETclError do
+      { a size with a unit, such as 2c, stays a text }
       Result := V;
   end;
 end;
@@ -5363,6 +5577,7 @@ var
   N: Integer;
   Opts: TTkValueArray;
 begin
+  { asks for all options of the row or column }
   if Length(Pairs) = 0 then
   begin
     Result := TkSplitDict(FTk, FTk.Call(['grid', Command, LayoutName,
@@ -5371,6 +5586,7 @@ begin
       Result.Items[2 * N + 1] := GridValue(FTk, Result.ValueAt(N));
     Exit;
   end;
+  { asks for one option }
   if (Length(Pairs) = 1) and (Pairs[0].Kind = tvStr) then
   begin
     Key := Pairs[0].S;
@@ -5380,6 +5596,7 @@ begin
       Key := '-' + Key;
     Exit(GridValue(FTk, FTk.Call(['grid', Command, LayoutName, Index, Key])));
   end;
+  { sets the options }
   Opts := Options(Pairs);
   FTk.CallArray(TkConcat(['grid', Command, LayoutName, Index], Opts));
   Result := TkNone;
@@ -5434,6 +5651,7 @@ var
   Args: TTkValueArray;
 begin
   Args := TkArray(['grid', 'slaves', LayoutName]);
+  { only the widgets of this row or column }
   if Row >= 0 then
     Args := TkConcat(Args, ['-row', Row]);
   if Column >= 0 then
@@ -5445,6 +5663,7 @@ function TMisc.InfoDict(const Manager: string): TTkValue;
 begin
   Result := TkSplitDict(FTk, FTk.Call([Manager, 'info', LayoutName]));
   if Result.HasKey('in') then
+    { the widget and not its name }
     Result.Put('in', NameToWidget(Result['in'].AsStr));
 end;
 
@@ -5454,35 +5673,44 @@ procedure TBaseWidget.Setup(AMaster: TMisc; var Cnf: TTkValue);
 var
   Count, Place: Integer;
 begin
+  { without a master, the default root is taken }
   if AMaster = nil then
     AMaster := GetDefaultRoot;
   FMaster := AMaster;
   FTk := AMaster.FTk;
+  { the master frees this widget }
   SetOwner(AMaster);
+  { the name is no option of Tk }
   if Cnf.HasKey('name') then
   begin
     FName := Cnf['name'].AsStr;
     Cnf.Remove('name');
   end;
+  { a name from the class, such as !button2 }
   if FName = '' then
   begin
+    { without the T that Pascal classes begin with }
     FName := LowerCase(ClassName);
     if FName[1] = 't' then
       System.Delete(FName, 1, 1);
     Place := AMaster.FLastChildIds.IndexOf(FName);
     if Place < 0 then
       Place := AMaster.FLastChildIds.Add(FName);
+    { the number is kept where the object would be }
     Count := PtrInt(AMaster.FLastChildIds.Objects[Place]) + 1;
     AMaster.FLastChildIds.Objects[Place] := TObject(PtrInt(Count));
+    { the first one has no number }
     if Count = 1 then
       FName := '!' + FName
     else
       FName := '!' + FName + IntToStr(Count);
   end;
+  { the root has the name . already }
   if AMaster.FW = '.' then
     FW := '.' + FName
   else
     FW := AMaster.FW + '.' + FName;
+  { a widget with the same name is replaced }
   Place := AMaster.FChildren.IndexOf(FName);
   if Place >= 0 then
     TMisc(AMaster.FChildren.Objects[Place]).DestroyWidget;
@@ -5494,7 +5722,9 @@ procedure TBaseWidget.BuildExtra(AMaster: TMisc; const AWidgetName: string;
 begin
   FWidgetName := AWidgetName;
   Setup(AMaster, Cnf);
+  { before the call, so that an error still cleans up }
   FAlive := True;
+  { Extra are options that only work at the creation }
   FTk.CallArray(TkConcat(TkConcat([AWidgetName, FW], Extra),
     OptionsOf(Cnf)));
 end;
@@ -5509,10 +5739,12 @@ procedure TBaseWidget.CloseWindow;
 begin
   if not FAlive then
     Exit;
+  { the children go before their master }
   CloseChildren;
   FTk.Call(['destroy', FW]);
   if FMaster <> nil then
     FMaster.ForgetChild(Self);
+  { no event can call them any more }
   ForgetCommands;
   inherited CloseWindow;
 end;
@@ -5546,6 +5778,7 @@ begin
   Full[0] := 'wm';
   Full[1] := Args[0];
   Full[2] := FW;
+  { the arguments behind the name of the window }
   for N := 1 to High(Args) do
     Full[N + 2] := Args[N];
   Result := FTk.CallArray(Full);
@@ -5638,6 +5871,7 @@ end;
 
 procedure TWm.IconBitmap(const Bitmap, Default: string);
 begin
+  { for all windows, or for this one }
   if Default <> '' then
     WmCall(['iconbitmap', '-default', Default])
   else
@@ -5666,6 +5900,7 @@ end;
 
 procedure TWm.IconPhoto(Default: Boolean; const Images: array of TTkValue);
 begin
+  { also for windows that come later }
   if Default then
     WmCall(TkConcat(['iconphoto', '-default'], Images))
   else
@@ -5727,6 +5962,7 @@ end;
 
 procedure TWm.Protocol(const AName: string; const Func: TTkValue);
 begin
+  { a Tcl script is taken as it is }
   if Func.Kind = tvCallback then
     WmCall(['protocol', AName, RegisterFunc(Func)])
   else
@@ -5806,12 +6042,14 @@ begin
   CreateBare;
   FW := '.';
   Base := BaseName;
+  { the name of the program }
   if Base = '' then
     Base := ExtractFileName(ParamStr(0));
   FTk := TTkApp.Create(ScreenName, Base, AClassName, False, True, UseTk,
     Sync, Use);
   if UseTk then
     FinishLoad;
+  { the scripts of the user for this program }
   ReadProfile(Base, AClassName);
 end;
 
@@ -5825,10 +6063,12 @@ begin
         ;
     end;
   FAlive := False;
+  { a new default root may be made later }
   if DefaultRoot = Self then
     DefaultRoot := nil;
   if FOwned <> nil then
     FreeOwned;
+  { the interpreter must be the last to go }
   FTk.Free;
   FTk := nil;
   inherited Destroy;
@@ -5836,6 +6076,7 @@ end;
 
 procedure TTk.LoadTk;
 begin
+  { a second time has no effect }
   if not FTkLoaded then
   begin
     FTk.LoadTk;
@@ -5848,12 +6089,15 @@ procedure TTk.FinishLoad;
 begin
   FTkLoaded := True;
   FAlive := True;
+  { Tcl calls tkerror for errors in the background }
   FTk.CreateCommand('tkerror', MakeCallback(TTkErrorCall.Create(False)));
   FTk.CreateCommand('exit', MakeCallback(TTkErrorCall.Create(True)));
   AddString(FTclCommands, 'tkerror');
   AddString(FTclCommands, 'exit');
+  { the first window becomes the default root }
   if SupportDefaultRoot and (DefaultRoot = nil) then
     DefaultRoot := Self;
+  { closing the window destroys the root }
   Protocol('WM_DELETE_WINDOW', @DestroyWidget);
 end;
 
@@ -5871,6 +6115,7 @@ end;
 
 procedure TTk.DestroyWidget;
 begin
+  { the children first, then this window }
   inherited DestroyWidget;
 end;
 
@@ -5879,9 +6124,11 @@ var
   Home, Text: string;
   N: Integer;
 begin
+  { as in Python, the file is looked for in the home directory }
   Home := GetEnvironmentVariable('HOME');
   if Home = '' then
     Home := '.';
+  { first for the class, then for the program }
   for N := 0 to 1 do
   begin
     if N = 0 then
@@ -5898,11 +6145,13 @@ procedure TTk.ReportCallbackException(E: Exception);
 var
   Text: string;
 begin
+  { the program can take the report over }
   if Assigned(FOnCallbackException) then
   begin
     FOnCallbackException(Self, E);
     Exit;
   end;
+  { the name that Python has for this error }
   if E is EPyError then
     Text := EPyError(E).PyName
   else
@@ -6060,16 +6309,19 @@ begin
   CreateBare;
   Cnf := TkCnfMerge(Pairs);
   Extra := nil;
+  { these options only work when the window is made }
   for Key in WM_KEYS do
     if Cnf.HasKey(Key) then
     begin
       Opt := '-' + Key;
       if Opt[Length(Opt)] = '_' then
+        { without the underscore }
         SetLength(Opt, Length(Opt) - 1);
       Extra := TkConcat(Extra, [Opt, Cnf[Key]]);
       Cnf.Remove(Key);
     end;
   BuildExtra(AMaster, 'toplevel', Cnf, Extra);
+  { a new window takes the texts of the root }
   IconName(Root.IconName);
   Title(Root.Title);
   Protocol('WM_DELETE_WINDOW', @DestroyWidget);
@@ -6177,6 +6429,7 @@ end;
 procedure TCanvas.TagUnbind(const TagOrId: TTkValue;
   const Sequence, FuncId: string);
 begin
+  { the bindings of an item, not of the widget }
   DoUnbind([FW, 'bind', TagOrId, Sequence], FuncId);
 end;
 
@@ -6209,12 +6462,14 @@ end;
 function TCanvas.Coords(const Args: array of TTkValue): TDoubleArray;
 begin
   Result := GetDoubles(WCallCat(['coords'],
+    { coordinates may come one by one or as lists }
     TkFlatten(TkTuple(Args)).Items));
 end;
 
 function TCanvas.CreateItem(const ItemKind: string; const Args,
   Pairs: array of TTkValue): Integer;
 begin
+  { Tk gives the number of the new item }
   Result := FTk.GetInt(WCallCat(['create', ItemKind],
     TkConcat(TkFlatten(TkTuple(Args)).Items, Options(Pairs))));
 end;
@@ -6391,6 +6646,7 @@ end;
 function TCanvas.ItemCGet(const TagOrId: TTkValue;
   const Option: string): TTkValue;
 begin
+  { one option of an item }
   Result := WCall(['itemcget', TagOrId, '-' + Option]);
 end;
 
@@ -6475,6 +6731,7 @@ end;
 function TCanvas.SelectItem: TTkValue;
 begin
   Result := WCall(['select', 'item']);
+  { an empty text if no item has the selection }
   if not Result.AsBool then
     Result := TkNone;
 end;
@@ -6514,6 +6771,7 @@ begin
     Text := LowerCase(ClassName);
     if Text[1] = 't' then
       System.Delete(Text, 1, 1);
+    { one counter for all windows }
     Inc(CheckbuttonCount);
     Cnf.Put('name', '!' + Text + '-' + IntToStr(CheckbuttonCount));
   end;
@@ -6674,6 +6932,7 @@ begin
   CreateBare;
   Cnf := TkCnfMerge(Pairs);
   Extra := nil;
+  { the class must be known when the frame is made }
   if Cnf.HasKey('class_') then
   begin
     Extra := TkArray(['-class', Cnf['class_']]);
@@ -6753,6 +7012,7 @@ var
   V: TTkValue;
 begin
   V := WCall(['index', Idx]);
+  { the list is empty }
   if V.AsStr = 'none' then
     Result := -1
   else
@@ -6943,12 +7203,15 @@ var
 begin
   First := Index(Index1);
   Last := Index(Index2);
+  { the menu has no entries there }
   if (First < 0) or (Last < 0) then
   begin
     First := 0;
     Last := -1;
   end;
+  { the functions of the entries are not needed any more }
   for N := First to Last do
+    { only some kinds of entries have a command }
     if EntryConfigure(N, []).HasKey('command') then
     begin
       Command := EntryCGet(N, 'command').AsStr;
@@ -6981,6 +7244,7 @@ var
   V: TTkValue;
 begin
   V := WCall(['index', Idx]);
+  { no such entry }
   if (V.AsStr = 'none') or (V.AsStr = '') then
     Result := -1
   else
@@ -7094,8 +7358,10 @@ var
   V: TTkValue;
 begin
   V := WCall(['get']);
+  { the number has its type already }
   if V.Kind = tvFloat then
     Exit(V);
+  { an integer if possible, or else a float }
   try
     Result := FTk.GetInt(V);
   except
@@ -7173,6 +7439,7 @@ end;
 
 procedure TScrollbar.SetArgs(const Args: array of TTkValue);
 begin
+  { the two numbers that a widget gives to its scroll bar }
   WCallCat(['set'], TkArray(Args));
 end;
 
@@ -7208,6 +7475,7 @@ begin
   Result := nil;
   SetLength(Result, Length(Kinds));
   for N := 0 to High(Kinds) do
+    { the options begin with a minus sign }
     Result[N] := '-' + Kinds[N];
 end;
 
@@ -7216,8 +7484,10 @@ function TText.Count(const Index1, Index2: TTkValue;
 begin
   Result := WCall(TkConcat(TkConcat(['count'], DashNames(Kinds)),
     [Index1, Index2]));
+  { 0 is given as None, as in Python 3.12 }
   if not Result.AsBool then
     Result := TkNone
+  { one number is still a list }
   else if Length(Kinds) <= 1 then
     Result := TkTuple([Result]);
 end;
@@ -7249,6 +7519,7 @@ end;
 
 procedure TText.DumpTriple(const Args: array of TTkValue);
 begin
+  { Tk calls this for each piece of the text }
   SetLength(FDump, Length(FDump) + 1);
   FDump[High(FDump)].Key := Args[0].AsStr;
   FDump[High(FDump)].Value := Args[1].AsStr;
@@ -7258,6 +7529,7 @@ end;
 function TText.Dump(const Index1, Index2: TTkValue;
   const Kinds: array of string): TTextDumpArray;
 begin
+  { the pieces of an earlier call }
   FDump := nil;
   DumpTo(Index1, Index2, @DumpTriple, Kinds);
   Result := FDump;
@@ -7274,9 +7546,11 @@ begin
   else
     Text := Command.AsStr;
   try
+    { the command gets the key, the value and the place }
     WCall(TkConcat(TkConcat(['dump', '-command', Text], DashNames(Kinds)),
       [Index1, Index2]));
   finally
+    { not needed any more }
     if Command.Kind = tvCallback then
       DeleteCommand(Text);
   end;
@@ -7461,12 +7735,15 @@ var
   Text, Flag: string;
 begin
   Args := TkArray(['search']);
+  { the order of the options as in Python }
   for Text in ORDER do
     for Flag in Flags do
       if Flag = Text then
         Args := TkConcat(Args, ['-' + Text]);
+  { Tk puts the number of characters found into this variable }
   if Count_ <> nil then
     Args := TkConcat(Args, ['-count', Count_]);
+  { the pattern must not be taken for an option }
   if Copy(Pattern, 1, 1) = '-' then
     Args := TkConcat(Args, ['--']);
   Args := TkConcat(Args, [Pattern, Idx]);
@@ -7648,11 +7925,13 @@ constructor TOptionMenu.Create(AMaster: TMisc; Variable: TVariable;
     Func: TTkValue;
   begin
     SetIt := TSetIt.Create;
+    { the variable Func keeps the object }
     Func := MakeCallback(SetIt);
     SetIt.FVar := Variable;
     SetIt.FValue := V;
     if Command.Kind = tvCallback then
       SetIt.FCallback := Command.Intf as ITkCallback;
+    { choosing the entry sets the variable }
     FMenu.AddCommand(['label', V, 'command', Func]);
   end;
 
@@ -7660,6 +7939,7 @@ var
   N: Integer;
 begin
   CreateBare;
+  { the button shows the value of the variable }
   Build(AMaster, 'menubutton', ['borderwidth', 2, 'textvariable', Variable,
     'indicatoron', 1, 'relief', 'raised', 'anchor', 'c',
     'highlightthickness', 2]);
@@ -7669,6 +7949,7 @@ begin
   AddValue(Value);
   for N := 0 to High(Values) do
     AddValue(Values[N]);
+  { a click opens the menu }
   Configure(['menu', FMenu]);
 end;
 
@@ -7929,12 +8210,14 @@ begin
   NewName := AName;
   if NewName = '' then
   begin
+    { a new name if there is none }
     Inc(LastImageId);
     NewName := 'pyimage' + IntToStr(LastImageId);
   end;
   Cnf := TkCnfMerge(Pairs);
   Args := TkArray(['image', 'create', ImgType, NewName]);
   for N := 0 to Cnf.Count - 1 do
+    { the options are not converted here }
     Args := TkConcat(Args, ['-' + Cnf.KeyAt(N), Cnf.ValueAt(N)]);
   FTk.CallArray(Args);
   FName := NewName;
@@ -7943,6 +8226,7 @@ end;
 destructor TImage.Destroy;
 begin
   if FName <> '' then
+    { the picture itself goes with the object }
     try
       FTk.Call(['image', 'delete', FName]);
     except
@@ -7977,6 +8261,7 @@ begin
   Cnf := TkCnfMerge(Pairs);
   Args := TkArray([FName, 'config']);
   for N := 0 to Cnf.Count - 1 do
+    { None leaves the option as it is }
     if not Cnf.ValueAt(N).IsNone then
     begin
       Key := Cnf.KeyAt(N);
@@ -8025,12 +8310,14 @@ end;
 
 function TPhotoImage.Copy: TPhotoImage;
 begin
+  { an empty picture with the same owner }
   Result := TPhotoImage.Create(Owner, []);
   FTk.Call([Result, 'copy', FName]);
 end;
 
 function TPhotoImage.Zoom(X, Y: Integer): TPhotoImage;
 begin
+  { one number holds for both directions }
   if Y = 0 then
     Y := X;
   Result := TPhotoImage.Create(Owner, []);
@@ -8050,6 +8337,7 @@ var
   T: TTkValue;
   N: Integer;
 begin
+  { red, green and blue }
   T := FTk.SplitList(FTk.Call([FName, 'get', X, Y]));
   Result := nil;
   SetLength(Result, Length(T.Items));
@@ -8069,6 +8357,7 @@ var
   N: Integer;
 begin
   Args := TkArray([FName, 'put', Data]);
+  { the place in the picture, or else at the top left }
   if Length(ToCoords) > 0 then
     Args := TkConcat(Args, ['-to']);
   for N := 0 to High(ToCoords) do
@@ -8119,10 +8408,12 @@ initialization
 finalization
   while FileDatas.Count > 0 do
   begin
+    { handlers of files that were not deleted }
     TFileData(FileDatas.Last).Free;
     FileDatas.Delete(FileDatas.Count - 1);
   end;
   FileDatas.Free;
+  { an error that no main loop has raised }
   ExcInCmd.Free;
 
 end.

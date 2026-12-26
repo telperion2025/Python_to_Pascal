@@ -99,6 +99,7 @@ implementation
 
 // ---- IAC parser ---------------------------------------------------------
 
+{ to be called once for each connection }
 procedure TelnetParserInit(var P: TTelnetParser);
 begin
   P.State := tpData;
@@ -106,6 +107,7 @@ begin
   P.SubData := nil;
 end;
 
+{ adds one event at the end of the list }
 procedure AppendEvent(var Events: TTelnetEvents;
   EvKind: TTelnetEventKind; Cmd, Opt: Byte;
   const Data: TByteArray);
@@ -117,6 +119,7 @@ begin
   Events[High(Events)].Data := Data;
 end;
 
+{ the state stays in P, so a command may be split between two chunks }
 procedure TelnetFeed(var P: TTelnetParser; const Chunk: TByteArray;
   out Events: TTelnetEvents);
 var
@@ -125,6 +128,7 @@ var
   B: Byte;
 
   procedure FlushData;
+  { plain data goes out as one event before anything else follows }
   begin
     if Length(DataBuf) > 0 then
     begin
@@ -146,6 +150,7 @@ begin
     B := Chunk[I];
     case P.State of
       tpData:
+        { IAC starts a command, or stands for a byte 255 when doubled }
         if B = TEL_IAC then
           P.State := tpIac
         else
@@ -156,30 +161,35 @@ begin
           AppendDataByte(TEL_IAC);
           P.State := tpData;
         end
+        { these four are followed by an option }
         else if B in [TEL_WILL, TEL_WONT, TEL_DO, TEL_DONT] then
         begin
           FlushData;
           P.NegCommand := B;
           P.State := tpNegotiate;
         end
+        { the start of a subnegotiation, which ends with IAC SE }
         else if B = TEL_SB then
         begin
           FlushData;
           P.SubData := nil;
           P.State := tpSubnegotiation;
         end
+        { a command without an option, such as a break }
         else
         begin
           FlushData;
           AppendEvent(Events, tekNegotiation, B, 0, nil);
           P.State := tpData;
         end;
+      { the option completes the negotiation }
       tpNegotiate:
         begin
           AppendEvent(Events, tekNegotiation, P.NegCommand, B, nil);
           P.State := tpData;
         end;
       tpSubnegotiation:
+        { inside a subnegotiation IAC needs a second look }
         if B = TEL_IAC then
           P.State := tpSubIac
         else
@@ -209,9 +219,11 @@ begin
         end;
     end;
   end;
+  { data is not kept back until the next chunk }
   FlushData;
 end;
 
+{ a byte 255 in the data must be doubled }
 function TelnetEscapeData(const Data: TByteArray): TByteArray;
 var
   I: Integer;
@@ -229,6 +241,7 @@ begin
   end;
 end;
 
+{ DO is answered by WILL or WONT, WILL by DO or DONT }
 function TelnetRespondNegotiation(Command, Option: Byte;
   Accept: Boolean): TByteArray;
 begin
@@ -260,6 +273,7 @@ end;
 
 // ---- Terminal screen -----------------------------------------------------
 
+{ a line of blanks }
 function BlankLine(Width: Integer): string;
 var
   I: Integer;
@@ -270,6 +284,7 @@ begin
     Result[I] := ' ';
 end;
 
+{ an empty screen with the cursor at the top left }
 procedure TerminalInit(var T: TTerminal; Width, Height: Integer);
 var
   I: Integer;
@@ -286,6 +301,7 @@ begin
   T.CursorY := 0;
 end;
 
+{ the top line is lost, an empty one appears at the bottom }
 procedure TerminalScrollUp(var T: TTerminal);
 var
   I: Integer;
@@ -295,6 +311,7 @@ begin
   T.Lines[T.Height - 1] := BlankLine(T.Width);
 end;
 
+{ to the next line; at the bottom the screen moves up instead }
 procedure TerminalAdvanceLine(var T: TTerminal);
 begin
   Inc(T.CursorY);
@@ -305,6 +322,7 @@ begin
   end;
 end;
 
+{ blanks from column C1 to C2 in each of the rows R1 to R2 }
 procedure TerminalClearRange(var T: TTerminal;
   R1, C1, R2, C2: Integer);
 var
@@ -320,6 +338,7 @@ begin
   end;
 end;
 
+{ shows a text; an escape sequence must be complete within it }
 procedure TerminalFeed(var T: TTerminal; const Text: string);
 var
   I, Param, Code: Integer;
@@ -329,6 +348,7 @@ var
   HasDigit: Boolean;
   Ch: Char;
 
+  { reads a number at I, or gives Default }
   function ParseParam(Default: Integer): Integer;
   var
     V, Digits: Integer;
@@ -353,11 +373,13 @@ begin
   while I <= Length(Text) do
   begin
     Ch := Text[I];
+    { an escape sequence }
     if Ch = #27 then
     begin
       Inc(I);
       if I > Length(Text) then
         Break;
+      { ESC [ takes numbers with semicolons between them and a final letter }
       if Text[I] = '[' then
       begin
         Inc(I);
@@ -388,6 +410,7 @@ begin
             Inc(I);
           end;
         end;
+        { the last number has no semicolon after it }
         if HasDigit or (ParamCount > 0) then
         begin
           if ParamCount <= 3 then
@@ -398,9 +421,11 @@ begin
           Break;
         FinalByte := Text[I];
         Inc(I);
+        { most commands count from 1, and 0 or nothing means 1 }
         P := Params[0];
         if (ParamCount = 0) or (P = 0) then
           P := 1;
+        { the cursor stays on the screen in all of these }
         case FinalByte of
           'A':
             begin
@@ -426,6 +451,7 @@ begin
               if T.CursorX < 0 then
                 T.CursorX := 0;
             end;
+          { row and column, both counted from 1 }
           'H', 'f':
             begin
               { Params[0] is row if any digits were present; our
@@ -452,6 +478,7 @@ begin
               else
                 T.CursorX := 0;
             end;
+          { erase to the end, up to the cursor, or all of the screen }
           'J':
             begin
               { Params[0] holds 0 when no digits; erase mode }
@@ -466,6 +493,7 @@ begin
                   T.Width - 1);
               end;
             end;
+          { the same for the line of the cursor }
           'K':
             begin
               Code := Params[0];
@@ -496,6 +524,7 @@ begin
         Continue;
       end;
     end;
+    { control characters }
     if Ord(Ch) < 32 then
     begin
       case Ch of
@@ -506,6 +535,7 @@ begin
             Dec(T.CursorX);
         #9:
           begin
+            { to the next multiple of 8 }
             T.CursorX := ((T.CursorX div 8) + 1) * 8;
             if T.CursorX > T.Width - 1 then
               T.CursorX := T.Width - 1;
@@ -514,6 +544,7 @@ begin
       Inc(I);
       Continue;
     end;
+    { DEL shows nothing }
     if Ord(Ch) = 127 then
     begin
       Inc(I);
@@ -521,6 +552,7 @@ begin
     end;
     { printable }
     T.Lines[T.CursorY][T.CursorX + 1] := Ch;
+    { at the right edge go on in the next line at once }
     Inc(T.CursorX);
     if T.CursorX >= T.Width then
     begin
@@ -531,6 +563,7 @@ begin
   end;
 end;
 
+{ one row without the blanks at its end }
 function TerminalLine(const T: TTerminal; Row: Integer): string;
 var
   Last: Integer;
@@ -545,6 +578,7 @@ begin
   Result := Copy(Result, 1, Last);
 end;
 
+{ all rows, with line feeds between them }
 function TerminalText(const T: TTerminal): string;
 var
   R: Integer;

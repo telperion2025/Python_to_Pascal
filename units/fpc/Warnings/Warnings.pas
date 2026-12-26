@@ -190,8 +190,10 @@ implementation
 uses
   PyTypes, Re{$IFDEF UNIX}, BaseUnix{$ENDIF};
 
+{ Python's name of a warning class: the class name without the E in front }
 function CategoryDisplayName(Category: TClass): string;
 begin
+  { the classes of this unit have fixed names }
   if Category = EWarning then
     Exit('Warning');
   if Category = EUserWarning then
@@ -216,14 +218,17 @@ begin
     Exit('BytesWarning');
   if Category = EResourceWarning then
     Exit('ResourceWarning');
+  { no category stands for the base class }
   if Category = nil then
     Exit('Warning');
   Result := Category.ClassName;
+  { a class of the user: drop the E only when a capital letter follows }
   if (Length(Result) > 1) and (Result[1] = 'E') and
     (Result[2] >= 'A') and (Result[2] <= 'Z') then
     Result := Copy(Result, 2, Length(Result) - 1);
 end;
 
+{ the action that a Python text names; any other text is an error }
 function WarnActionFromStr(const S: string): TWarnAction;
 begin
   if S = 'default' then
@@ -243,6 +248,7 @@ begin
       'invalid action: ''' + S + '''');
 end;
 
+{ issubclass: walks up from C to see whether Sup is among its ancestors }
 function IsSubclassOf(C, Sup: TClass): Boolean;
 var
   P: TClass;
@@ -273,11 +279,13 @@ begin
   inherited Destroy;
 end;
 
+{ the filters that Python starts with in a normal build, in their order. }
 procedure TWarnRegistry.LoadDefaultFilters;
 var
   F: TWarnFilter;
 begin
   FFilters := nil;
+  { A deprecation is shown only when it comes from the main program. }
   { ('default', None, DeprecationWarning, '__main__', 0) }
   F.Action := waDefault;
   F.HasMessage := False;
@@ -287,6 +295,7 @@ begin
   F.ModulePattern := '__main__';
   F.Lineno := 0;
   InsertFilter(F, True);
+  { the four categories that are ignored everywhere else }
   F.Action := waIgnore;
   F.Category := EDeprecationWarning;
   F.HasModule := False;
@@ -300,6 +309,7 @@ begin
   InsertFilter(F, True);
 end;
 
+{ two filters are equal when all their parts are }
 function SameFilter(const A, B: TWarnFilter): Boolean;
 begin
   Result := (A.Action = B.Action) and (A.HasMessage = B.HasMessage) and
@@ -308,6 +318,7 @@ begin
     (A.Lineno = B.Lineno);
 end;
 
+{ a new version makes every registry of shown warnings out of date }
 procedure TWarnRegistry.FiltersMutated;
 begin
   Inc(FFiltersVersion);
@@ -324,6 +335,7 @@ begin
   if AppendIt then
   begin
     Present := False;
+    { look for an equal filter; only an absent one is added }
     for I := 0 to High(FFilters) do
       if SameFilter(FFilters[I], F) then
         Present := True;
@@ -335,6 +347,7 @@ begin
   end
   else
   begin
+    { take the equal filter out, wherever it stands }
     for I := 0 to High(FFilters) do
       if SameFilter(FFilters[I], F) then
       begin
@@ -343,6 +356,7 @@ begin
         SetLength(FFilters, Length(FFilters) - 1);
         Break;
       end;
+    { make room at the front, since the first filter that matches wins }
     SetLength(FFilters, Length(FFilters) + 1);
     for I := High(FFilters) downto 1 do
       FFilters[I] := FFilters[I - 1];
@@ -351,12 +365,14 @@ begin
   FiltersMutated;
 end;
 
+{ no filters at all: every warning then gets the default action }
 procedure TWarnRegistry.ResetFilters;
 begin
   FFilters := nil;
   FiltersMutated;
 end;
 
+{ a filter for all warnings, whatever their text, module or line }
 procedure TWarnRegistry.SimpleFilter(Action: TWarnAction);
 var
   F: TWarnFilter;
@@ -376,6 +392,7 @@ begin
   SimpleFilter(WarnActionFromStr(Action));
 end;
 
+{ a filter with conditions; an empty pattern or line 0 matches anything }
 procedure TWarnRegistry.FilterWarnings(Action: TWarnAction;
   Category: TClass;
   const MessagePattern: string;
@@ -387,6 +404,7 @@ begin
   if Category = nil then
     Category := EWarning;
   { NB: ReCompile returns cache-owned patterns - do not Free. }
+  { compiled here only so that a bad pattern is reported at once }
   if MessagePattern <> '' then
     ReCompile(MessagePattern, RE_IGNORECASE);
   if ModulePattern <> '' then
@@ -401,6 +419,7 @@ begin
   InsertFilter(F, AppendIt);
 end;
 
+{ the same with the action given as text }
 procedure TWarnRegistry.FilterWarningsStr(const Action: string;
   Category: TClass;
   const MessagePattern: string;
@@ -411,6 +430,7 @@ begin
     MessagePattern, ModulePattern, Lineno, AppendIt);
 end;
 
+{ the message pattern must match at the start, in either case }
 function RegexMatchesAtStart(const Pattern,
   S: string): Boolean;
 var
@@ -431,6 +451,7 @@ begin
   M.Free;
 end;
 
+{ the action of the first filter whose conditions all hold }
 function TWarnRegistry.MatchAction(const Msg: string;
   Category: TClass; const ModuleName: string;
   Lineno: Integer): TWarnAction;
@@ -438,10 +459,12 @@ var
   I: Integer;
   F: TWarnFilter;
 begin
+  { defaultaction, for when no filter matches }
   Result := waDefault;
   for I := 0 to High(FFilters) do
   begin
     F := FFilters[I];
+    { each condition that fails goes on to the next filter }
     if F.HasMessage and
       (not RegexMatchesAtStart(F.MessagePattern, Msg)) then
       Continue;
@@ -456,7 +479,9 @@ begin
   end;
 end;
 
+{ one line of a source file with its line end, as linecache.getline; }
 function TWarnRegistry.SourceLine(const Filename: string;
+  { empty when the file or the line is not there }
   Lineno: Integer): string;
 var
   FS: TFileStream;
@@ -469,6 +494,7 @@ begin
     Exit;
   if not FileExists(Filename) then
     Exit;
+  { a file that can't be read is no error: the line is just left out }
   try
     FS := TFileStream.Create(Filename, fmOpenRead);
     try
@@ -481,6 +507,7 @@ begin
   except
     Exit('');
   end;
+  { count line feeds until the wanted line has been passed }
   CurLine := 1;
   Start := 1;
   for I := 1 to Length(Content) do
@@ -493,10 +520,12 @@ begin
       Start := I + 1;
     end;
   end;
+  { the last line may have no line feed }
   if CurLine = Lineno then
     Result := Copy(Content, Start, Length(Content) - Start + 1);
 end;
 
+{ strip: without blanks and control characters at both ends }
 function StripLineWs(const S: string): string;
 var
   A, B: Integer;
@@ -512,7 +541,9 @@ begin
   Result := Copy(S, A, B - A + 1);
 end;
 
+{ the text of formatwarning: place, category and message, then the }
 function TWarnRegistry.FormatWarningText(
+  { source line indented by two blanks }
   const Rec: TWarningRecord): string;
 var
   Line: string;
@@ -524,6 +555,7 @@ begin
     Result := Result + '  ' + Line + #10;
 end;
 
+{ writes to Output, or else straight to standard error }
 procedure TWarnRegistry.WriteOut(const S: string);
 var
   Off, N: Integer;
@@ -535,6 +567,7 @@ begin
     FOutput.Write(S[1], Length(S));
     Exit;
   end;
+  { a write to the system can take less than it was given }
   Off := 1;
   while Off <= Length(S) do
   begin
@@ -549,6 +582,7 @@ begin
   end;
 end;
 
+{ the hook of the user, the list of catch_warnings, or the output }
 procedure TWarnRegistry.ShowWarning(const Rec: TWarningRecord);
 begin
   if Assigned(OnShowWarning) and not FRecording then
@@ -562,6 +596,7 @@ begin
     WriteOut(FormatWarningText(Rec));
 end;
 
+{ whether the list holds the text }
 function StrListHas(const L: TStringArray; const Key: string): Boolean;
 var
   I: Integer;
@@ -572,6 +607,7 @@ begin
       Exit(True);
 end;
 
+{ adds the text unless it is there already }
 procedure StrListAdd(var L: TStringArray; const Key: string);
 begin
   if StrListHas(L, Key) then
@@ -587,6 +623,7 @@ function AlreadyWarned(var Reg: TStringArray; var RegVersion: Int64;
   FiltersVersion: Int64; const Key: string; ShouldSet: Boolean): Boolean;
 begin
   Result := False;
+  { the filters changed: what was shown before no longer counts }
   if RegVersion <> FiltersVersion then
   begin
     Reg := nil;
@@ -611,6 +648,7 @@ var
   Module, CatKey, Key, AltKey: string;
 begin
   Result := False;
+  { the default category of warn }
   if Category = nil then
     Category := EUserWarning;
   { module omitted: normalize_module(filename) - '<unknown>' when
@@ -625,25 +663,31 @@ begin
        (Copy(Module, Length(Module) - 2, 3) = '.py') then
       Module := Copy(Module, 1, Length(Module) - 3);
   end;
+  { the key holds text, category and line; #0 can't be part of them }
   CatKey := Category.ClassName;
   Key := Msg + #0 + CatKey + #0 + IntToStr(Lineno);
   { update_registry(..., add_zero=0): 'once' and 'module' both use the
     2-tuple (text, category) key }
   AltKey := Msg + #0 + CatKey;
+  { this warning was already shown for this line }
   if HasReg and AlreadyWarned(FRegistry, FRegistryVersion, FFiltersVersion,
     Key, False) then
     Exit;
   Action := MatchAction(Msg, Category, Module, Lineno);
+  { an error raises the warning itself as an exception }
   if Action = waError then
     raise TExceptionClass(Category).Create(Msg);
   if Action = waIgnore then
     Exit;
+  { 'always' keeps no memory; the others note what they have shown }
   if Action <> waAlways then
   begin
     if HasReg then
       StrListAdd(FRegistry, Key);
+    { 'default' needs only the key with the line, noted above }
     case Action of
       waOnce:
+        { once for the whole program: the line does not count }
         if HasReg then
         begin
           if AlreadyWarned(FRegistry, FRegistryVersion, FFiltersVersion,
@@ -653,12 +697,14 @@ begin
         else if AlreadyWarned(FOnceRegistry, FOnceVersion, FFiltersVersion,
           AltKey, True) then
           Exit;
+      { once in each module }
       waModule:
         if HasReg and AlreadyWarned(FRegistry, FRegistryVersion,
           FFiltersVersion, AltKey, True) then
           Exit;
     end;
   end;
+  { it is to be shown: collect what the output needs }
   Rec.Message := Msg;
   Rec.Category := Category;
   Rec.CategoryName := CategoryDisplayName(Category);
@@ -685,6 +731,7 @@ begin
   Result := WarnCore(Msg, Category, Filename, Lineno, ModuleName, False);
 end;
 
+{ access to the filters, by number from 0 }
 function TWarnRegistry.FilterCount: Integer;
 begin
   Result := Length(FFilters);
@@ -695,6 +742,7 @@ begin
   Result := FFilters[I];
 end;
 
+{ access to what catch_warnings has recorded }
 function TWarnRegistry.RecordCount: Integer;
 begin
   Result := Length(FRecords);
@@ -715,10 +763,12 @@ begin
   FRecord := RecordIt;
 end;
 
+{ __enter__: keep a copy of the filters and of the recording state }
 function TCatchWarnings.Enter: Pointer;
 begin
   FSavedFilters := System.Copy(FRegistry.FFilters);
   FSavedRecording := FRegistry.FRecording;
+  { inside the block, warnings shown before may show again }
   FRegistry.FiltersMutated;
   { record=True only redirects output into the log; it does not add
     an 'always' filter (catch_warnings.__enter__) }
@@ -727,6 +777,7 @@ begin
   Result := Pointer(FRegistry);
 end;
 
+{ __exit__: put back what Enter found; an exception goes on }
 function TCatchWarnings.Exit(const Exc: TContextExcInfo): Boolean;
 begin
   FRegistry.FFilters := FSavedFilters;
@@ -740,6 +791,7 @@ end;
 var
   GDefault: TWarnRegistry = nil;
 
+{ the registry that the plain routines use, made when first needed }
 function DefaultWarnings: TWarnRegistry;
 begin
   if GDefault = nil then
@@ -747,6 +799,7 @@ begin
   Result := GDefault;
 end;
 
+{ the text of a warning that is not shown }
 function FormatWarning(const Msg: string;
   Category: TClass; const Filename: string;
   Lineno: Integer): string;
@@ -764,6 +817,7 @@ begin
   Result := DefaultWarnings.FormatWarningText(Rec);
 end;
 
+{ the routines below pass everything on to the default registry }
 procedure ResetWarnings;
 begin
   DefaultWarnings.ResetFilters;
