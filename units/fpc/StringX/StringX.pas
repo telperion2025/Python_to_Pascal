@@ -183,6 +183,8 @@ function PythonSplit(const S: string; Unicode: Boolean = False):
 { int(S) of ASCII digits; False for ValueError. A number that Int64
   cannot hold raises an OverflowError. }
 function PythonInt(const S: string; out V: Int64): Boolean;
+{ str.isidentifier(), with the letters and digits of every script }
+function PythonIsIdentifier(const S: string): Boolean;
 { shared helpers: decode one UTF-8 code point at Pos (False when the
   bytes there are not valid UTF-8; Len is then 1), and CPython's
   str.isprintable test for one code point }
@@ -3603,6 +3605,52 @@ begin
 end;
 
 { these two are built here because they hold control characters }
+{$I identifier_tables.inc}
+
+{ is Cp within one of the ranges? }
+function InRanges(const Pairs: array of LongWord; Cp: LongWord): Boolean;
+var
+  Lo, Hi, Mid: Integer;
+begin
+  Lo := 0;
+  Hi := System.Length(Pairs) div 2 - 1;
+  while Lo <= Hi do
+  begin
+    Mid := (Lo + Hi) div 2;
+    if Cp < Pairs[2 * Mid] then
+      Hi := Mid - 1
+    else if Cp > Pairs[2 * Mid + 1] then
+      Lo := Mid + 1
+    else
+      Exit(True);
+  end;
+  Result := False;
+end;
+
+function PythonIsIdentifier(const S: string): Boolean;
+var
+  I, Cp, Len: Integer;
+begin
+  Result := False;
+  I := 1;
+  while I <= System.Length(S) do
+  begin
+    if S[I] in ['a'..'z', 'A'..'Z', '_'] then
+      Len := 1
+    else
+    begin
+      if not FmtUtf8Decode(S, I, Cp, Len) then
+        Exit(False);
+      { a digit or an accent, but not in front }
+      if not InRanges(IDENT_START, LongWord(Cp)) and
+        ((I = 1) or not InRanges(IDENT_FOLLOW, LongWord(Cp))) then
+        Exit(False);
+    end;
+    Inc(I, Len);
+    Result := True;
+  end;
+end;
+
 initialization
   Whitespace := ' ' + #9 + #10 + #13 + #11 + #12;
   Printable := Digits + AsciiLetters + Punctuation + Whitespace;

@@ -9,7 +9,7 @@ program test_TarFileX;
 
 uses
   Tempfile, SysUtils, Classes, PyTypes, TestKit, Bz2X, TarFileX, md5, Json,
-  PyErrors, Codecs, ArgParse, ZipFileX
+  PyErrors, Codecs, ArgParse, ZipFileX, Warnings, ContextLib
   {$IFDEF UNIX}, BaseUnix, Unix{$ENDIF};
 
 {$I tarfile_goldens.inc}
@@ -976,6 +976,70 @@ var
   I: Integer;
   LongName: string;
 
+{ extract without a filter gives a DeprecationWarning; GetTarInfo notes the
+  archive }
+procedure TestWarningAndTarFile;
+const
+  MESSAGE = 'Python 3.14 will, by default, filter extracted tar archives ' +
+    'and reject files or modify their metadata. Use the filter argument ' +
+    'to control this behavior.';
+var
+  Dir: string;
+  Data: TByteArray;
+  MS: TMemoryStream;
+  TF: TTarFile;
+  Info, Copied: TTarInfo;
+  Catcher: Warnings.TCatchWarnings;
+  Reg: Warnings.TWarnRegistry;
+  First: Integer;
+begin
+  Dir := Tempfile.MkDTemp;
+  Reg := Warnings.DefaultWarnings;
+  First := Reg.RecordCount;
+  Catcher := Warnings.TCatchWarnings.Create(Reg, True);
+  MS := TMemoryStream.Create;
+  TF := TTarFile.CreateFromStream(MS, 'w');
+  try
+    Catcher.Enter;
+    Warnings.SimpleFilter(Warnings.waAlways);
+    Info := TF.GetTarInfo(Dir, 'd');
+    Check(Info.TarFile = TF, 'GetTarInfo sets TarFile');
+    Copied := Info.Clone;
+    Check(Copied.TarFile = TF, 'a copy keeps TarFile');
+    Copied.Free;
+    Info := TTarInfo.Create('hello.txt');
+    Check(Info.TarFile = nil, 'TarFile is nil at first');
+    TF.AddBytes(Info, StrBytes('hello'));
+    Info.Free;
+    TF.Close;
+    FreeAndNil(TF);
+    Data := nil;
+    SetLength(Data, MS.Size);
+    MS.Position := 0;
+    MS.ReadBuffer(Data[0], MS.Size);
+    TF := TTarFile.CreateFromBytes(Data);
+    TF.ExtractAll(Dir, False, 'data');
+    CheckInt(First, Reg.RecordCount, 'no warning with a filter');
+    TF.ExtractAll(Dir, False, '');
+    TF.Extract('hello.txt', Dir);
+    CheckInt(First + 2, Reg.RecordCount, 'a warning for each call');
+    CheckStr(MESSAGE, Reg.GetRecord(First).Message, 'its text');
+    Check(Reg.GetRecord(First).Category = Warnings.EDeprecationWarning,
+      'its category');
+    TF.ExtractionFilter := @TarFileX.DataFilter;
+    TF.ExtractAll(Dir, False, '');
+    CheckInt(First + 2, Reg.RecordCount,
+      'no warning with a filter of the archive');
+  finally
+    TF.Free;
+    MS.Free;
+    Catcher.Exit(Default(ContextLib.TContextExcInfo));
+    Catcher.Free;
+    SysUtils.DeleteFile(Dir + PathDelim + 'hello.txt');
+    RmDir(Dir);
+  end;
+end;
+
 procedure ResetCatch;
 begin
   EMsg := '';
@@ -1235,6 +1299,7 @@ begin
   TF.Close;
   TF.Free;
 
+  TestWarningAndTarFile;
   TestArchiveMain('tar', @TarFileX.TarFileCommand);
 
   if TestFinish <> 0 then

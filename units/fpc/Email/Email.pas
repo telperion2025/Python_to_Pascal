@@ -8399,9 +8399,12 @@ var
   Text: RawByteString;
 begin
   Blocks := nil;
-  if Msg.FPayloadKind <> pkList then
-    raise EPyTypeError.Create('the payload of a message/delivery-status ' +
-      'is not a list');
+  { Python goes over whatever is there, so also over the letters of a str }
+  if Msg.FPayloadKind = pkNone then
+    raise EPyTypeError.Create('''NoneType'' object is not iterable')
+  else if (Msg.FPayloadKind = pkStr) and (Msg.FPayload <> '') then
+    raise EPyAttributeError.Create('''str'' object has no attribute ' +
+      '''policy''');
   SetLength(Blocks, Msg.PartCount);
   for I := 0 to Msg.PartCount - 1 do
   begin

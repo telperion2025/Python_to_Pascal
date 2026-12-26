@@ -107,8 +107,8 @@ Total inventoried public module names: **212**.
 | `hashlib` | subset | solid | HashLib | MD5/SHA family/SHA3/SHAKE/BLAKE2 cores, pbkdf2, scrypt; no OpenSSL-only digests | units/fpc + per-unit NOTICE/header |
 | `heapq` | full | solid | Heap | Double core + generic veneer (any type, comparator for key=) incl. merge/nlargest/nsmallest; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `hmac` | subset | solid | HashLib | HMAC + compare_digest over THashState | units/fpc + per-unit NOTICE/header |
-| `html` | subset | solid | Html | escape/unescape full table; byte-counted candidate limit | units/fpc + per-unit NOTICE/header |
-| `http` | subset | solid | Http/HttpClient/HttpServer/CookieJar | HTTPStatus/HTTPMethod + cookies (Http); http.client over real sockets and TLS (HttpClient); http.server HTTPServer/ThreadingHTTPServer/BaseHTTPRequestHandler/SimpleHTTPRequestHandler/CGIHTTPRequestHandler (HttpServer); http.cookiejar (CookieJar), 673 CPython scripts; no command line of http.server | units/fpc + per-unit NOTICE/header |
+| `html` | subset | solid | Html | escape/unescape with the full html5 table; html.entities has only that table | units/fpc + per-unit NOTICE/header |
+| `http` | subset | solid | Http/HttpClient/HttpServer/CookieJar | HTTPStatus/HTTPMethod + cookies (Http); http.client over real sockets and TLS (HttpClient); http.server HTTPServer/ThreadingHTTPServer/BaseHTTPRequestHandler/SimpleHTTPRequestHandler/CGIHTTPRequestHandler (HttpServer); http.cookiejar (CookieJar), 673 CPython scripts; the command line of http.server | units/fpc + per-unit NOTICE/header |
 | `idlelib` | out of scope | — | — | not currently targeted | curated scope |
 | `imaplib` | subset | solid | Imaplib | IMAP4, IMAP4_SSL and STARTTLS over real sockets, every command, literals, UTF-8 mode, debug log | units/fpc + per-unit NOTICE/header |
 | `imghdr` | out of scope | — | — | not currently targeted | curated scope |
@@ -124,7 +124,7 @@ Total inventoried public module names: **212**.
 | `locale` | subset | solid | Locale | full module over the C library, with number and currency formats, collation, langinfo and the alias tables; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `logging` | subset | solid | Logging | translation of logging/__init__.py; logging.handlers in LoggingHandlers and LoggingNet (no NTEventLogHandler); logging.config (dictConfig, fileConfig) in LoggingConfig, and listen in LoggingListen | units/fpc + per-unit NOTICE/header |
 | `lzma` | subset | solid | Lzma | XZ/ALONE/RAW/AUTO over dynamic liblzma; preset -1 sentinel adaptation; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `mailbox` | subset | solid | Mailbox | mailbox.py translated: Maildir, mbox, MMDF, MH, Babyl and all six message classes with their conversions, plus the compat32 parse/flatten mailbox relies on; 700 CPython goldens; non-multipart message model per NOTICE | units/fpc + per-unit NOTICE/header |
+| `mailbox` | subset | solid | Mailbox | mailbox.py translated: Maildir, mbox, MMDF, MH, Babyl and all six message classes with their conversions, plus the compat32 parse/flatten mailbox relies on; messages with parts and as_string through Email; 900 CPython goldens; byte-string messages per NOTICE | units/fpc + per-unit NOTICE/header |
 | `mailcap` | out of scope | — | — | not currently targeted | curated scope |
 | `marshal` | out of scope | — | — | not currently targeted | curated scope |
 | `math` | subset | solid | MathX | full scope with documented BigNum/overload deviations | units/fpc + per-unit NOTICE/header |
@@ -153,7 +153,7 @@ Total inventoried public module names: **212**.
 | `pipes` | out of scope | — | — | not currently targeted | curated scope |
 | `pkgutil` | out of scope | — | — | not currently targeted | curated scope |
 | `platform` | subset | solid | Platform | platform.py translated: uname/processor, libc_ver, win32_ver/edition, mac_ver, architecture, _sys_version/python_*, platform(), os-release; host sources behind hooks; 1200 CPython goldens; no _wmi | units/fpc + per-unit NOTICE/header |
-| `plistlib` | subset | solid | PlistLib | XML + binary both directions; Int64 ints; tree values; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `plistlib` | subset | solid | PlistLib | XML + binary both directions; integers of any size; tree values; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `poplib` | subset | solid | Poplib | POP3 over sockets, POP3_SSL and STLS over Ssl, every command, APOP, capabilities, timeouts, debug output; CPython goldens against a scripted server | units/fpc + per-unit NOTICE/header |
 | `posix` | out of scope | — | — | not currently targeted | curated scope |
 | `posixpath` | subset | solid | OsPath | pure path functions both flavours; host queries with realpath, ismount, islink; no bytes paths | units/fpc + per-unit NOTICE/header |
@@ -207,7 +207,7 @@ Total inventoried public module names: **212**.
 | `sysconfig` | subset | solid | Sysconfig | sysconfig.py translated: install schemes, get_paths/get_path, config vars with _init_posix/_init_non_posix, get_platform, _parse_makefile, parse_config_h, expand_makefile_vars; interpreter state behind host variables and hooks; 879 CPython goldens; no _osx_support/_aix_support | units/fpc + per-unit NOTICE/header |
 | `syslog` | out of scope | — | — | not currently targeted | curated scope |
 | `tabnanny` | out of scope | — | — | not currently targeted | curated scope |
-| `tarfile` | subset | solid | TarFileX | TarFile/TarInfo/_Stream translated: USTAR/GNU/PAX, sparse, gz/bz2/xz/stream modes, filters, extract, add, the command line; CPython goldens; no TarInfo.tarfile | units/fpc + per-unit NOTICE/header |
+| `tarfile` | subset | solid | TarFileX | TarFile/TarInfo/_Stream translated: USTAR/GNU/PAX, sparse, gz/bz2/xz/stream modes, filters, extract, add, the command line; CPython goldens; Int64 numbers | units/fpc + per-unit NOTICE/header |
 | `telnetlib` | subset | solid | Telnetlib | the client over a real socket: every read method, option negotiation, expect, interact | units/fpc + per-unit NOTICE/header |
 | `tempfile` | subset | solid | Tempfile | tempfile translated: mkstemp/mkdtemp/mktemp, gettempdir/prefix, NamedTemporaryFile/TemporaryFile/SpooledTemporaryFile with textio-faithful text layer, TemporaryDirectory(onexc cleanup); 1200 CPython goldens; no buffered layer | units/fpc + per-unit NOTICE/header |
 | `termios` | out of scope | — | — | not currently targeted | curated scope |
@@ -244,7 +244,7 @@ Total inventoried public module names: **212**.
 | `xdrlib` | out of scope | — | — | not currently targeted | curated scope |
 | `xml` | subset | solid | ElemTree | xml.etree.ElementTree and ElementPath translated over the Expat unit (xml.parsers.expat): Element, ElementTree, serializers, iterparse, XMLPullParser, TreeBuilder, XMLParser, C14N 2.0; 382 CPython steps; xml.sax translated over Expat (Sax unit: readers, handlers, saxutils, XMLGenerator, XMLFilterBase; 319 CPython steps); xml.dom.minidom translated over Expat (Minidom unit: the node tree, toxml, parse/parseString via expatbuilder; 486 CPython steps); xml.dom.pulldom translated over Sax and Minidom (PullDom unit: DOMEventStream, expandNode, SAX2DOM; 52 CPython steps); no xmlbuilder DOMBuilder, parseFragment or domreg | units/fpc + per-unit NOTICE/header |
 | `xmlrpc` | subset | solid | XmlRpc | XmlRpc and XmlRpcServer: client.py and server.py translated: dumps, loads, Transport, SafeTransport, ServerProxy, MultiCall, the servers, documentation and CGI; own XML event parser after expat; struct keys are strings | units/fpc + per-unit NOTICE/header |
-| `zipapp` | subset | solid | ZipApp | create_archive/get_interpreter over ZipFileX; PurePath member order; 600 CPython goldens; ASCII entry points | units/fpc + per-unit NOTICE/header |
+| `zipapp` | subset | solid | ZipApp | create_archive/get_interpreter over ZipFileX; PurePath member order; 600 CPython goldens; no command line | units/fpc + per-unit NOTICE/header |
 | `zipfile` | subset | solid | ZipFileX/ZipPath | ZipFile/ZipInfo/ZipExtFile translated: stored/deflated/bzip2/lzma, zip64 read+write, ZipCrypto reads, extract; CPython goldens; warnings, output that cannot seek; the command line; zipfile.Path (ZipPath); no PyZipFile | units/fpc + per-unit NOTICE/header |
 | `zipimport` | subset | usable | ZipImport | Lib/zipimport.py translated: zipimporter as path hook, finder and loader, the directory cache, .pyc checks against the source; running code as in importlib | units/fpc + per-unit NOTICE/header |
 | `zlib` | RTL already | — | zlib | FPC shipped unit name match; API parity not claimed | curated FPC RTL/FCL |

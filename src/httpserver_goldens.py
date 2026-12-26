@@ -29,6 +29,11 @@ http.server; the clients are plain sockets.
     hold|BYTES           the same without the shutdown
     handle               handle_request()
     recv                 what the client gets until the end, then it closes
+    options|ARGS         what the command line makes of ARGS, with ' '
+                         between them
+    main|ARGS            the server of the command line, with the logging
+                         handlers of simple and cgi; it serves for ever
+    interrupt            Ctrl-C for that server, and the end of its thread
     stop                 shutdown() of a server that serves for ever
     close                server_close()
     tree                 makes the tree that simple serves
@@ -299,6 +304,25 @@ def tidy(text):
     return text.replace(server.BaseHTTPRequestHandler.sys_version, '<sys>')
 
 
+def command_line(args):
+    """the arguments that python -m http.server ARGS gives test(), and the
+    directory"""
+    with open(server.__file__) as f:
+        source = f.read()
+    # its last statement is the call of test()
+    body, call = source.rsplit('\n    test(\n', 1)
+    names = {'__name__': '__main__', '__file__': server.__file__}
+    argv, out = sys.argv, sys.stdout
+    sys.argv = ['server.py'] + args
+    sys.stdout = sys.stderr
+    try:
+        exec(compile(body + '\n    RESULT = dict(\n' + call,
+                     server.__file__, 'exec'), names)
+    finally:
+        sys.argv, sys.stdout = argv, out
+    return names['RESULT'], names['args'].directory
+
+
 class Runner(netscript.Runner):
     httpd = None
     sock = None
@@ -358,6 +382,54 @@ class Runner(netscript.Runner):
             self.thread = threading.Thread(target=self.httpd.serve_forever,
                                            args=(0.05,))
             self.thread.start()
+        return ''
+
+    def do_options(self, args=''):
+        try:
+            res, directory = command_line(args.split(' ') if args else [])
+        except SystemExit as e:
+            return 'exit %s' % e.code
+        return '%s %s %r %s %s' % (
+            res['HandlerClass'].__name__, res['port'], res['bind'] or '',
+            '<cwd>' if directory == os.getcwd() else directory,
+            res['protocol'])
+
+    def do_main(self, args):
+        res, _ = command_line(args.replace('<tree>', TREE).split(' '))
+        started = threading.Event()
+        me = self
+        self.interrupted = False
+
+        class Server(res['ServerClass']):
+            def __init__(self, *a):
+                super().__init__(*a)
+                me.httpd = self
+
+            def serve_forever(self):
+                started.set()
+                super().serve_forever(0.05)
+
+            def service_actions(self):
+                if me.interrupted:
+                    raise KeyboardInterrupt
+
+        def run():
+            try:
+                server.test(**res)
+            except SystemExit as e:
+                assert e.code == 0
+
+        res['ServerClass'] = Server
+        server.print = lambda *a: note(' '.join(a) + '\n')
+        self.thread = threading.Thread(target=run)
+        self.thread.start()
+        assert started.wait(10)
+        return take().replace(str(self.httpd.server_port), '<port>')
+
+    def do_interrupt(self):
+        self.interrupted = True
+        self.thread.join()
+        self.thread = None
         return ''
 
     def do_name(self):
@@ -1365,8 +1437,41 @@ client|GET /htbin/y.sh HTTP/1.0\r\n\r\n
 recv
 stop
 close
+
+= the arguments of the command line
+options
+options|--cgi
+options|-b localhost 80
+options|--bind ::1 -p HTTP/1.1 -d /srv 0
+options|--directory=/srv --protocol HTTP/2 --cgi 9
+options|-h
+options|x
+options|1 2
+options|--nope
+options|-b
+
+= the server of the command line
+main|-b 127.0.0.1 -d <tree> 0
+client|GET /a.txt HTTP/1.0\r\n\r\n
+recv
+client|GET /none HTTP/1.0\r\n\r\n
+recv
+interrupt
+main|--bind 127.0.0.1 -p HTTP/1.1 -d <tree> 0
+client|GET /a.txt HTTP/1.1\r\nHost: x\r\n\r\n
+recv
+stop
+close
+
+= the server of the command line for CGI (Unix)
+main|--cgi -b 127.0.0.1 -d <tree> 0
+client|GET /htbin/y.sh?1+2 HTTP/1.0\r\n\r\n
+recv
+interrupt
+
 '''
 
 if __name__ == '__main__':
+    os.environ['COLUMNS'] = '80'
     sys.stderr = Stderr()
     netscript.generate('HttpServer', Runner(sys.argv[1]), SCRIPT)

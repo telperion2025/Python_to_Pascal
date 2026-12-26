@@ -651,7 +651,7 @@ function NamedTupleRepr(const N: TNamedTuple): string;
 implementation
 
 uses
-  MathX, Json;
+  MathX, Json, StringX;
 
 // ---- deque ----------------------------------------------------------------
 
@@ -4019,24 +4019,8 @@ begin
 end;
 
 function UserStringIsIdentifier(const U: TUserString): Boolean;
-var
-  I: Integer;
-  B: Byte;
 begin
-  Result := False;
-  if Length(U.Data) = 0 then
-    Exit;
-  B := Byte(Ord(U.Data[1]));
-  { no digit in front }
-  if not (USIsAlphaB(B) or (U.Data[1] = '_')) then
-    Exit;
-  for I := 2 to Length(U.Data) do
-  begin
-    B := Byte(Ord(U.Data[I]));
-    if not (USIsAlphaB(B) or USIsDigitB(B) or (U.Data[I] = '_')) then
-      Exit;
-  end;
-  Result := True;
+  Result := StringX.PythonIsIdentifier(U.Data);
 end;
 
 function UserStringIsTitle(const U: TUserString): Boolean;
@@ -4219,27 +4203,6 @@ begin
     Result := A.D = B.D;
 end;
 
-function NTIsIdent(const S: string): Boolean;
-var
-  I: Integer;
-  B: Byte;
-begin
-  Result := False;
-  if Length(S) = 0 then
-    { no digit in front }
-    Exit;
-  B := Byte(Ord(S[1]));
-  if not (USIsAlphaB(B) or (S[1] = '_')) then
-    Exit;
-  for I := 2 to Length(S) do
-  begin
-    B := Byte(Ord(S[I]));
-    if not (USIsAlphaB(B) or USIsDigitB(B) or (S[I] = '_')) then
-      Exit;
-  end;
-  Result := True;
-end;
-
 function NTIsKeyword(const S: string): Boolean;
 const
   { the hard keywords of Python 3.12 }
@@ -4284,7 +4247,7 @@ begin
     begin
       Name := Fields[I];
       { a name that can not be used becomes _0, _1 and so on }
-      if (not NTIsIdent(Name)) or NTIsKeyword(Name) or
+      if not StringX.PythonIsIdentifier(Name) or NTIsKeyword(Name) or
         NTStartsUnderscore(Name) or ContainsStr(Seen, Name) then
         Fields[I] := '_' + IntToStr(I);
       { the original name counts for later duplicates, as in Python }
@@ -4300,7 +4263,7 @@ begin
       Name := TypeName
     else
       Name := Fields[J];
-    if not NTIsIdent(Name) then
+    if not StringX.PythonIsIdentifier(Name) then
       raise ECollectionsError.Create(Format(
         'Type names and field names must be valid identifiers: %s',
         [PyReprStr(Name)]));

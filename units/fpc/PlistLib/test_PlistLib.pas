@@ -10,7 +10,9 @@ program test_PlistLib;
 
 uses
   SysUtils, Classes, PyTypes, TestKit, PlistLib, MathX,
-  Tempfile;
+  PyErrors, Tempfile;
+
+{$I plistlib_goldens.inc}
 
 const
   Hdr = '<?xml version="1.0" encoding="UTF-8"?>' + #10 +
@@ -96,7 +98,57 @@ begin
     Result[I - 1] := Byte(S[I]);
 end;
 
+{ integers, as CPython reads and writes them }
+procedure TestIntegers;
+var
+  G: TPlistGolden;
+  Got, Again: string;
+  V, L: TPlistValue;
 begin
+  for G in PLIST_GOLDENS do
+  begin
+    try
+      if (G.Kind = 'xml') or (G.Kind = 'bin') then
+      begin
+        if G.Kind = 'xml' then
+          V := PlistLib.PlistLoadFromText('<plist><integer>' + G.Text +
+            '</integer></plist>')
+        else
+          V := PlistLib.PlistLoadFromBytes(BytesFromHex(
+            '62706c6973743030' + G.Text + '08' + '000000000000' + '0101' +
+            '0000000000000001' + '0000000000000000' +
+            IntToHex(8 + Length(G.Text) div 2, 16)));
+        try
+          Again := HexOf(PlistLib.PlistDumpToBytes(V, True));
+        except
+          on EPyOverflowError do
+            Again := 'OverflowError';
+        end;
+        Got := PlistLib.PlistIntText(V) + ' ' + Again;
+      end
+      else
+      begin
+        L := PlistLib.PlistArray;
+        PlistLib.PlistArrayAppend(L, PlistLib.PlistBigInt(G.Text));
+        PlistLib.PlistArrayAppend(L, PlistLib.PlistBigInt(G.Text));
+        PlistLib.PlistArrayAppend(L, PlistLib.PlistInt(7));
+        if G.Kind = 'dumpxml' then
+          Got := PlistLib.PlistDumpToText(L)
+        else
+          Got := HexOf(PlistLib.PlistDumpToBytes(L, True));
+      end;
+    except
+      on E: EPyOverflowError do
+        Got := 'OverflowError: ' + E.Message;
+      on E: EPlistError do
+        Got := 'ValueError: ' + E.Message;
+    end;
+    CheckStr(G.Answer, Got, G.Kind + ' ' + Copy(G.Text, 1, 60));
+  end;
+end;
+
+begin
+  TestIntegers;
   { simple dict: XML + binary byte-exact (probed) }
   V := PlistDict;
   PlistDictSet(V, 'a', PlistInt(1));

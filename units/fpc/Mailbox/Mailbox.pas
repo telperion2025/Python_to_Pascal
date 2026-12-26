@@ -16,30 +16,31 @@ unit Mailbox;
   _sync_flush and _sync_close are translated too.
 
   mailbox builds on the email package (compat32 policy). This unit
-  carries its own translation of the parts mailbox uses: FeedParser's
-  header/body split for non-multipart messages (headerRE, unix-from
+  carries its own translation of the parts mailbox uses for a message
+  with one text: FeedParser's header/body split (headerRE, unix-from
   and misplaced-envelope handling, missing-separator and
   continuation defects, Compat32.header_source_parse) and
   BytesGenerator flattening, by default with maxheaderlen=0 as mailbox
   has it, or folding headers as smtplib does (Compat32._fold over
   email.header.Header.encode with its _ValueFormatter/_Accumulator
   line handling, the embedded-header check, from-mangling and the
-  universal-newline _write_lines).
+  universal-newline _write_lines). The unit Email does all the rest:
+  the parts of multipart/* and message/* messages, which are split when
+  they are read and written part by part, and as_string.
 
   Documented adaptations and gaps:
   - Messages are byte strings: a header value or payload byte >= 0x80
     stands for CPython's surrogate-escaped byte. Header values are
     returned raw (CPython's Message.get wraps such values in an
-    unknown-8bit Header object); GetPayload returns the stored payload
-    (get_payload() decoding is not modelled). Values set through the
-    API are treated the same way.
-  - The body is opaque text: multipart/* and message/* content types
-    are not split into parts, so the MIME regeneration CPython's
-    generator does for those types is not reproduced (for well-formed
-    multipart text it is the identity).
-  - AsString / get_string use the bytes flattening; CPython's str
-    generator turns 8-bit header bytes into unknown-8bit encoded words
-    and may re-encode an 8-bit body, which is not modelled.
+    unknown-8bit Header object). Values set through the API are treated
+    the same way. ToEmail gives the same message as an Email.TMessage,
+    which has the rest of the API of email.message.Message: decoded
+    payloads, Header objects, parameters, walk and so on. CreateFromEmail
+    takes one, with the text of each header value.
+  - The payload of a message with parts is a list in CPython. Here
+    IsMultipart, PartCount, GetPayloadItem and Attach work on the list,
+    whose parts are of the class Email.TMessage and belong to the
+    message; GetPayload is the text of the parts as they are written.
   - Keys are Int64 for mbox/MMDF/Babyl/MH and strings for Maildir, so
     the dict-like methods live on TIntKeyMailbox and TMaildir rather
     than one base class.
@@ -76,7 +77,7 @@ unit Mailbox;
 interface
 
 uses
-  SysUtils, Classes, PyTypes;
+  Email, SysUtils, Classes, PyTypes;
 
 type
   { Root of the exceptions raised by this unit. PyName is the CPython
@@ -126,8 +127,22 @@ type
     FHeaders: TMailboxHeaderArray;
     FPayload: string;
     FHasPayload: Boolean;
+    { the payload when it is a list, or nil: a message of Email with those
+      parts. Its headers and its first line are only up to date after
+      SyncToEmail. }
+    FEmail: Email.TMessage;
     FUnixFrom: string;
     FHasUnixFrom: Boolean;
+    procedure SyncToEmail(Target: Email.TMessage);
+    procedure SyncFromEmail(Source: Email.TMessage);
+    { is the main type multipart or message? All others have one text. }
+    function MayHaveParts: Boolean;
+    { flattens M, which has the headers of this message, with the unit
+      Email }
+    function EmailFlatten(M: Email.TMessage; MangleFrom, UnixFrom: Boolean;
+      MaxHeaderLen: Integer; const Eol: string): string;
+    function FlattenParts(MangleFrom, UnixFrom: Boolean;
+      MaxHeaderLen: Integer; const Eol: string): string;
   protected
     procedure InitDefaults; virtual;
     procedure PrepareFrom(Src: TMailboxMessage); virtual;
@@ -142,6 +157,11 @@ type
     constructor CreateFromStream(Stream: TStream);
     { Message(message): copy, then message._explain_to(self) }
     constructor CreateFromMessage(Src: TMailboxMessage);
+    { Message(email.message.Message): a copy of Src }
+    constructor CreateFromEmail(Src: Email.TMessage);
+    destructor Destroy; override;
+    { the message as one of the unit Email; the caller owns it }
+    function ToEmail: Email.TMessage;
     function Clone: TMailboxMessage;
     procedure ExplainTo(Target: TMailboxMessage); virtual;
     { email.message.Message header access (compat32) }
@@ -167,6 +187,13 @@ type
     function GetPayload: string;
     procedure SetPayload(const S: string);
     procedure ClearPayload;
+    { is the payload a list? }
+    function IsMultipart: Boolean;
+    function PartCount: Integer;
+    { get_payload(I): the message keeps the part, which may be changed }
+    function GetPayloadItem(I: Integer): Email.TMessage;
+    { attach takes ownership of Part, also when it raises }
+    procedure Attach(Part: Email.TMessage);
     function HasUnixFrom: Boolean;
     function GetUnixFrom: string;
     procedure SetUnixFrom(const S: string);
@@ -180,7 +207,7 @@ type
     function FlattenFolded(MangleFrom, UnixFrom: Boolean;
       MaxHeaderLen: Integer; const Eol: string = #10): string;
     function AsBytes: TByteArray;
-    { as_string(unixfrom) through the bytes flattening (see header) }
+    { as_string(unixfrom) }
     function AsString(UnixFrom: Boolean = False): string;
     function GetPayloadText: string;
     procedure SetPayloadText(const S: string);
@@ -558,16 +585,18 @@ function SrcBytesStr(const Data: string): TMbSource;
 function SrcText(const S: string): TMbSource;
 function SrcStream(Stream: TStream): TMbSource;
 
-{ email.message_from_bytes for the non-multipart model }
+{ email.message_from_bytes }
 function MailboxParseMessage(const Data: string): TMailboxMessage;
 { time.asctime(time.gmtime(Secs)) }
 function MailboxAsctime(Secs: Int64): string;
 
 implementation
 
-{$IFDEF UNIX}
 uses
-  BaseUnix, UnixType;
+  PyErrors, Codecs{$IFDEF UNIX}, BaseUnix, UnixType{$ELSE},
+  Windows{$ENDIF};
+
+{$IFDEF UNIX}
 
 type
   TMbTimeval = record
@@ -616,9 +645,6 @@ begin
   Result := libc_errno_location^;
 end;
 {$ELSE}
-uses
-  Windows;
-
 const
   O_RDONLY = 0;
   O_WRONLY = 1;
@@ -2217,6 +2243,20 @@ begin
     Result := Line;
 end;
 
+{ bytes as the str with a surrogate for each byte >= 0x80 }
+function EscapeBytes(const S: string): string;
+begin
+  Result := Codecs.CodecDecodeBytes(StrToBytes(S), 'ascii',
+    'surrogateescape');
+end;
+
+{ and back; other letters, which a program has set, become UTF-8 }
+function UnescapeBytes(const S: string): string;
+begin
+  Result := BytesToStr(Codecs.CodecEncodeText(S, 'utf-8',
+    'surrogateescape'));
+end;
+
 procedure ParseInto(Msg: TMailboxMessage; const Data: string);
 var
   Lines, Headers, LastValue: TStringArray;
@@ -2325,6 +2365,19 @@ begin
   end;
   Msg.FPayload := Body;
   Msg.FHasPayload := True;
+  FreeAndNil(Msg.FEmail);
+  if Msg.MayHaveParts then
+  begin
+    Msg.FEmail := Email.MessageFromBytes(Data);
+    { without a boundary, for one, it is a text after all }
+    if Msg.FEmail.IsMultipart then
+      Msg.FPayload := ''
+    else
+    begin
+      Msg.FPayload := UnescapeBytes(Msg.FEmail.RawPayload.S);
+      FreeAndNil(Msg.FEmail);
+    end;
+  end;
 end;
 
 function MailboxParseMessage(const Data: string): TMailboxMessage;
@@ -2743,6 +2796,8 @@ var
   Body, Payload, Head, UFrom: string;
   I: Integer;
 begin
+  if (Msg.FEmail <> nil) or Msg.MayHaveParts then
+    Exit(Msg.FlattenParts(MangleFrom, UnixFrom, MaxLen, Eol));
   Result := '';
   if UnixFrom then
   begin
@@ -2868,9 +2923,25 @@ end;
 { TMailboxMessage                                                     }
 { ------------------------------------------------------------------ }
 
+{ an error of the unit Email as one of this unit }
+function EmailErr(E: EPyError): EMailboxPyError;
+begin
+  if (E is Email.EMessageParseError) or (E is Email.EHeaderWriteError) then
+    Result := EMailboxHeaderParseError.CreatePy(E.PyName, E.Message)
+  else if E is EPyTypeError then
+    Result := EMailboxTypeError.CreatePy(E.PyName, E.Message)
+  else if E is EPyValueError then
+    Result := EMailboxValueError.CreatePy(E.PyName, E.Message)
+  else if E is EPyAttributeError then
+    Result := EMailboxAttributeError.CreatePy(E.PyName, E.Message)
+  else
+    Result := EMailboxPyError.CreatePy(E.PyName, E.Message);
+end;
+
 constructor TMailboxMessage.Create;
 begin
   inherited Create;
+  FEmail := nil;
   FHeaders := nil;
   FPayload := '';
   FHasPayload := False;
@@ -2908,6 +2979,143 @@ begin
   Src.ExplainTo(Self);
 end;
 
+constructor TMailboxMessage.CreateFromEmail(Src: Email.TMessage);
+var
+  Payload: Email.TOptStr;
+begin
+  Create;
+  FEmail := Src.DeepCopy;
+  SyncFromEmail(FEmail);
+  if not Src.IsMultipart then
+  begin
+    Payload := Src.RawPayload;
+    FHasPayload := Payload.Has;
+    FPayload := UnescapeBytes(Payload.S);
+    FreeAndNil(FEmail);
+  end;
+end;
+
+destructor TMailboxMessage.Destroy;
+begin
+  FEmail.Free;
+  inherited Destroy;
+end;
+
+{ gives Target the headers and the first line of this message }
+procedure TMailboxMessage.SyncToEmail(Target: Email.TMessage);
+var
+  Name: string;
+  I: Integer;
+begin
+  for Name in Target.Keys do
+    Target.DelItem(Name);
+  for I := 0 to High(FHeaders) do
+    Target.SetRaw(EscapeBytes(FHeaders[I].Name),
+      Email.FVStr(EscapeBytes(FHeaders[I].Value)));
+  if FHasUnixFrom then
+    Target.SetUnixFrom(Email.OS(EscapeBytes(FUnixFrom)))
+  else
+    Target.SetUnixFrom(Email.ONone);
+end;
+
+{ takes the headers and the first line of Source }
+procedure TMailboxMessage.SyncFromEmail(Source: Email.TMessage);
+var
+  Items: Email.TFields;
+  First: Email.TOptStr;
+  I: Integer;
+begin
+  Items := Source.RawItems;
+  SetLength(FHeaders, Length(Items));
+  for I := 0 to High(Items) do
+  begin
+    FHeaders[I].Name := UnescapeBytes(Items[I].Name);
+    FHeaders[I].Value := UnescapeBytes(Items[I].Value.S);
+  end;
+  First := Source.GetUnixFrom;
+  FHasUnixFrom := First.Has;
+  FUnixFrom := UnescapeBytes(First.S);
+end;
+
+function TMailboxMessage.MayHaveParts: Boolean;
+var
+  Value: string;
+begin
+  Result := False;
+  if Get('Content-Type', Value) then
+  begin
+    { quick, as most messages have only a text }
+    Value := LowerAscii(Value);
+    if (Pos('multipart', Value) > 0) or (Pos('message', Value) > 0) then
+      Result := StartsWithStr(PyLStrip(Value), 'multipart/') or
+        StartsWithStr(PyLStrip(Value), 'message/');
+  end;
+end;
+
+function TMailboxMessage.EmailFlatten(M: Email.TMessage;
+  MangleFrom, UnixFrom: Boolean; MaxHeaderLen: Integer;
+  const Eol: string): string;
+const
+  MANGLE: array[Boolean] of Email.TMangle = (mfFalse, mfTrue);
+var
+  Fp: TMemoryStream;
+  G: Email.TBytesGenerator;
+begin
+  Fp := TMemoryStream.Create;
+  try
+    G := Email.TBytesGenerator.Create(Fp, MANGLE[MangleFrom], MaxHeaderLen);
+    try
+      try
+        G.Flatten(M, UnixFrom, Eol);
+      except
+        on E: EPyError do
+          raise EmailErr(E);
+      end;
+    finally
+      G.Free;
+    end;
+    Result := '';
+    SetLength(Result, Fp.Size);
+    if Result <> '' then
+      Move(Fp.Memory^, Result[1], Length(Result));
+  finally
+    Fp.Free;
+  end;
+end;
+
+function TMailboxMessage.FlattenParts(MangleFrom, UnixFrom: Boolean;
+  MaxHeaderLen: Integer; const Eol: string): string;
+var
+  M: Email.TMessage;
+begin
+  M := FEmail;
+  if M = nil then
+    M := ToEmail
+  else
+    SyncToEmail(M);
+  try
+    Result := EmailFlatten(M, MangleFrom, UnixFrom, MaxHeaderLen, Eol);
+    { the generator has set a boundary if there was none }
+    SyncFromEmail(M);
+  finally
+    if M <> FEmail then
+      M.Free;
+  end;
+end;
+
+function TMailboxMessage.ToEmail: Email.TMessage;
+begin
+  if FEmail <> nil then
+    Result := FEmail.DeepCopy
+  else
+  begin
+    Result := Email.TMessage.Create;
+    if FHasPayload then
+      Result.SetRawPayload(Email.OS(EscapeBytes(FPayload)));
+  end;
+  SyncToEmail(Result);
+end;
+
 procedure TMailboxMessage.InitDefaults;
 begin
 end;
@@ -2921,6 +3129,9 @@ procedure TMailboxMessage.BecomeMessage(Src: TMailboxMessage);
 begin
   { a copy, so that both can change }
   FHeaders := Copy(Src.FHeaders);
+  FreeAndNil(FEmail);
+  if Src.FEmail <> nil then
+    FEmail := Src.FEmail.DeepCopy;
   FPayload := Src.FPayload;
   FHasPayload := Src.FHasPayload;
   FUnixFrom := Src.FUnixFrom;
@@ -3073,20 +3284,82 @@ begin
 end;
 
 function TMailboxMessage.GetPayload: string;
+var
+  Bare: Email.TMessage;
+  I: Integer;
 begin
+  if FEmail <> nil then
+  begin
+    { written with the headers, which end at the first empty line }
+    Bare := ToEmail;
+    try
+      Result := EmailFlatten(Bare, False, False, 0, #10);
+    finally
+      Bare.Free;
+    end;
+    I := 0;
+    if FHeaders <> nil then
+      I := Pos(#10#10, Result);
+    Exit(Copy(Result, I + 2, MaxInt));
+  end;
   Result := FPayload;
 end;
 
 procedure TMailboxMessage.SetPayload(const S: string);
 begin
+  FreeAndNil(FEmail);
   FPayload := S;
   FHasPayload := True;
 end;
 
 procedure TMailboxMessage.ClearPayload;
 begin
+  FreeAndNil(FEmail);
   FPayload := '';
   FHasPayload := False;
+end;
+
+function TMailboxMessage.IsMultipart: Boolean;
+begin
+  Result := FEmail <> nil;
+end;
+
+function TMailboxMessage.PartCount: Integer;
+begin
+  Result := 0;
+  if FEmail <> nil then
+    Result := FEmail.PartCount;
+end;
+
+function TMailboxMessage.GetPayloadItem(I: Integer): Email.TMessage;
+begin
+  { get_payload(i) of a text }
+  { DOWNPORT: raise -> error code }
+  if FEmail = nil then
+    raise EMailboxTypeError.CreatePy('TypeError', 'Expected list, got ' +
+      BoolToStr(FHasPayload, '<class ''str''>', '<class ''NoneType''>'));
+  try
+    Result := FEmail.GetPayloadItem(I);
+  except
+    on E: EPyError do
+      raise EmailErr(E);
+  end;
+end;
+
+procedure TMailboxMessage.Attach(Part: Email.TMessage);
+begin
+  if FHasPayload and (FEmail = nil) then
+  begin
+    Part.Free;
+    { DOWNPORT: raise -> error code }
+    raise EMailboxTypeError.CreatePy('TypeError',
+      'Attach is not valid on a message with a non-multipart payload');
+  end;
+  { the first part makes it a list }
+  if FEmail = nil then
+    FEmail := Email.TMessage.Create;
+  FEmail.DoAttach(Part);
+  FHasPayload := True;
 end;
 
 function TMailboxMessage.HasUnixFrom: Boolean;
@@ -3128,13 +3401,25 @@ begin
 end;
 
 function TMailboxMessage.AsString(UnixFrom: Boolean): string;
+var
+  M: Email.TMessage;
 begin
-  Result := Flatten(False, UnixFrom);
+  M := ToEmail;
+  try
+    try
+      Result := M.AsString(UnixFrom);
+    except
+      on E: EPyError do
+        raise EmailErr(E);
+    end;
+  finally
+    M.Free;
+  end;
 end;
 
 function TMailboxMessage.GetPayloadText: string;
 begin
-  Result := FPayload;
+  Result := GetPayload;
 end;
 
 procedure TMailboxMessage.SetPayloadText(const S: string);
@@ -3641,20 +3926,38 @@ var
   Names: TStringArray;
   I: Integer;
   V: string;
+  M: Email.TMessage;
 const
   Std: array[0..5] of string =
     ('Date', 'From', 'Reply-To', 'To', 'CC', 'Subject');
+
+  { self[header]: with letters beyond ASCII it is a Header object, which is
+    written as an encoded word }
+  function Fetch(const Name: string): Boolean;
+  begin
+    Result := Get(Name, V);
+    if Result and HasHighBytes(V) then
+    begin
+      M := ToEmail;
+      try
+        V := (M.Get(Name).V.Obj as Email.THeader).Encode;
+      finally
+        M.Free;
+      end;
+    end;
+  end;
+
 begin
   Names := FVisible.Keys;
   { the ones that are there follow the full headers }
   for I := 0 to High(Names) do
-    if Get(Names[I], V) then
+    if Fetch(Names[I]) then
       FVisible.ReplaceHeader(Names[I], V)
     else
       FVisible.DelHeader(Names[I]);
   { then the usual ones, when they are missing }
   for I := 0 to High(Std) do
-    if Get(Std[I], V) and not FVisible.HasHeader(Std[I]) then
+    if not FVisible.HasHeader(Std[I]) and Fetch(Std[I]) then
       FVisible.AddHeader(Std[I], V);
 end;
 

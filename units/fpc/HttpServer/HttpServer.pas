@@ -55,7 +55,11 @@ unit HttpServer;
   - Without a fork, a script whose name ends in .py runs with
     PythonExecutable, for sys.executable: 'python', to be found on the PATH,
     as this program is not a Python itself.
-  - The test() entry point of the command line is not here. }
+  - The command line "python -m http.server" is HttpServerMain. Its parts
+    are HttpServerOptions, which reads the arguments, and TCommandServer,
+    the DualStackServer of the module with test() as its method
+    ServeUntilInterrupt. Ctrl-C comes through the Signal unit, looked at
+    between two requests and at least twice a second. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -285,6 +289,40 @@ type
     procedure do_POST;
   end;
 
+  { the command line }
+  THTTPServerOptions = record
+    { None and '' are the same for --bind }
+    Bind, Directory, Protocol: string;
+    Port: Integer;
+    { SimpleHTTPRequestHandler, or CGIHTTPRequestHandler with --cgi }
+    HandlerClass: TRequestHandlerClass;
+  end;
+
+  { the server of the command line, for IPv4 and IPv6 }
+  TCommandServer = class(TThreadingHTTPServer)
+  private
+    FFamily: Integer;
+    FDirectory, FProtocol: string;
+  protected
+    procedure InitAttributes; override;
+    { print(Text) }
+    procedure Print(const Text: string); virtual;
+  public
+    constructor Create(const Options: THTTPServerOptions);
+    procedure ServerBind; override;
+    procedure FinishRequest(Request: TServerRequest;
+      const ClientAddress: TSockAddress); override;
+    procedure ServiceActions; override;
+    { test(): says where it is and serves until Ctrl-C or Shutdown }
+    procedure ServeUntilInterrupt(const PollInterval: Double = 0.5);
+  end;
+
+{ the arguments of python -m http.server; EArgParseHelp for -h and
+  EArgumentError for a mistake }
+function HttpServerOptions(const Args: array of string): THTTPServerOptions;
+{ the whole command, with the parameters of this program }
+procedure HttpServerMain;
+
 { _url_collapse_path: takes the needless slashes and dots out of the path
   of a URL. EPyIndexError if there are too many '..'. }
 function UrlCollapsePath(const APath: string): string;
@@ -304,7 +342,8 @@ implementation
 
 uses
   {$IFDEF UNIX} BaseUnix, {$ENDIF} Math, DateUtils, StringX, Http, Os, OsPath,
-  UrlParser, Html, HtmlParser, Mimetypes, Binascii, Select, Subprocess
+  UrlParser, Html, HtmlParser, Mimetypes, Binascii, Select, Subprocess,
+  ArgParse, Signal
   {$IFDEF UNIX}, PwdX {$ENDIF};
 
 type
@@ -2546,6 +2585,199 @@ begin
       LogMessage('CGI script exited OK');
   finally
     P.Free;
+  end;
+end;
+
+{ ---- the command line ---- }
+
+{ _get_best_family }
+function BestFamily(const Bind: string; Port: Integer;
+  out Address: TSockAddress): Integer;
+var
+  Infos: TAddrInfoArray;
+begin
+  if Bind = '' then
+    Infos := SocketX.GetAddrInfoAny(IntToStr(Port), 0, SOCK_STREAM, 0,
+      AI_PASSIVE)
+  else
+    Infos := SocketX.GetAddrInfo(Bind, Port, 0, SOCK_STREAM, 0, AI_PASSIVE);
+  { the first one is the one that the system prefers }
+  Address := Infos[0].Addr;
+  Result := Infos[0].Family;
+end;
+
+constructor TCommandServer.Create(const Options: THTTPServerOptions);
+var
+  Address: TSockAddress;
+begin
+  { InitAttributes needs it, before the socket is made }
+  FFamily := BestFamily(Options.Bind, Options.Port, Address);
+  FDirectory := Options.Directory;
+  FProtocol := Options.Protocol;
+  inherited Create(Address, Options.HandlerClass);
+end;
+
+procedure TCommandServer.InitAttributes;
+begin
+  inherited InitAttributes;
+  AddressFamily := FFamily;
+end;
+
+procedure TCommandServer.Print(const Text: string);
+begin
+  WriteLn(Text);
+  Flush(Output);
+end;
+
+{ ensure dual-stack is not disabled; ref #38907 }
+procedure TCommandServer.ServerBind;
+begin
+  try
+    Socket.SetSockOpt(IPPROTO_IPV6, IPV6_V6ONLY, 0);
+  except
+    { suppress exception when protocol is IPv4 }
+    on Exception do
+      ;
+  end;
+  inherited ServerBind;
+end;
+
+procedure TCommandServer.FinishRequest(Request: TServerRequest;
+  const ClientAddress: TSockAddress);
+var
+  Handler: TBaseRequestHandler;
+begin
+  Handler := RequestHandlerClass.Create(Request, ClientAddress, Self);
+  try
+    if Handler is TBaseHTTPRequestHandler then
+      TBaseHTTPRequestHandler(Handler).ProtocolVersion := FProtocol;
+    if Handler is TSimpleHTTPRequestHandler then
+      TSimpleHTTPRequestHandler(Handler).Directory := FDirectory;
+    Handler.Run;
+  finally
+    Handler.Free;
+  end;
+end;
+
+procedure TCommandServer.ServiceActions;
+begin
+  inherited ServiceActions;
+  { raises KeyboardInterrupt after Ctrl-C }
+  Signal.SignalCheckSignals;
+end;
+
+procedure TCommandServer.ServeUntilInterrupt(const PollInterval: Double);
+var
+  Address: TSockAddress;
+  UrlHost: string;
+begin
+  Address := Socket.GetSockName;
+  UrlHost := Address.Host;
+  if Pos(':', UrlHost) > 0 then
+    UrlHost := '[' + UrlHost + ']';
+  Print(Format('Serving HTTP on %s port %d (http://%s:%d/) ...',
+    [Address.Host, Address.Port, UrlHost, Address.Port]));
+  try
+    ServeForever(PollInterval);
+  except
+    on ESignalKeyboardInterrupt do
+      Print(#10'Keyboard interrupt received, exiting.');
+  end;
+end;
+
+function HttpServerOptions(const Args: array of string): THTTPServerOptions;
+var
+  Parser: TArgumentParser;
+  Options: TParsedArguments;
+  A: TArgument;
+  List: TStringArray;
+  I: Integer;
+begin
+  Result := Default(THTTPServerOptions);
+  List := nil;
+  SetLength(List, Length(Args));
+  for I := 0 to High(Args) do
+    List[I] := Args[I];
+  Options := nil;
+  Parser := TArgumentParser.Create('server.py');
+  try
+    A := Parser.AddArgument('--cgi');
+    A.Action := aaStoreTrue;
+    A.HelpText := 'run as CGI server';
+    A := Parser.AddArgument(['-b', '--bind']);
+    A.Metavar := 'ADDRESS';
+    A.HelpText := 'bind to this address (default: all interfaces)';
+    A := Parser.AddArgument(['-d', '--directory']);
+    A.DefaultValue := Os.OsGetcwd;
+    A.DefaultSet := True;
+    A.HelpText := 'serve this directory (default: current directory)';
+    A := Parser.AddArgument(['-p', '--protocol']);
+    A.Metavar := 'VERSION';
+    A.DefaultValue := 'HTTP/1.0';
+    A.DefaultSet := True;
+    A.HelpText := 'conform to this HTTP version (default: %(default)s)';
+    A := Parser.AddArgument('port');
+    A.DefaultValue := '8000';
+    A.DefaultSet := True;
+    A.ArgType := atInteger;
+    A.Nargs := anOptional;
+    A.HelpText := 'bind to this port (default: %(default)s)';
+    Options := Parser.ParseArgs(List);
+    Result.Bind := Options.GetString('bind');
+    Result.Directory := Options.GetString('directory');
+    Result.Protocol := Options.GetString('protocol');
+    Result.Port := Options.GetInteger('port');
+    if Options.GetBoolean('cgi') then
+      Result.HandlerClass := TCGIHTTPRequestHandler
+    else
+      Result.HandlerClass := TSimpleHTTPRequestHandler;
+  finally
+    Options.Free;
+    Parser.Free;
+  end;
+end;
+
+procedure HttpServerMain;
+var
+  Args: TStringArray;
+  Server: TCommandServer;
+  I: Integer;
+  Name: string;
+begin
+  Args := nil;
+  SetLength(Args, ParamCount);
+  for I := 1 to ParamCount do
+    Args[I - 1] := ParamStr(I);
+  try
+    { from now on Ctrl-C is noticed by SignalCheckSignals }
+    Signal.SignalCheckSignals;
+    Server := TCommandServer.Create(HttpServerOptions(Args));
+    try
+      Server.ServeUntilInterrupt;
+      Server.ServerClose;
+    finally
+      Server.Free;
+    end;
+  except
+    { -h: the help is the output }
+    on E: EArgParseHelp do
+      Write(StringReplace(E.Message, #10, LineEnding, [rfReplaceAll]));
+    { wrong options: code 2, as argparse does it }
+    on E: EArgumentError do
+    begin
+      Write(ErrOutput, StringReplace(E.StderrText, #10, LineEnding,
+        [rfReplaceAll]));
+      ExitCode := 2;
+    end;
+    { all others as the last line of a traceback }
+    on E: Exception do
+    begin
+      Name := E.ClassName;
+      if E is EPyError then
+        Name := EPyError(E).PyName;
+      WriteLn(ErrOutput, Name + ': ' + E.Message);
+      ExitCode := 1;
+    end;
   end;
 end;
 
