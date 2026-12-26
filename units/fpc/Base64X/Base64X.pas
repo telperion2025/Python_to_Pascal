@@ -1017,7 +1017,13 @@ begin
   Result := FileOpen(Path, fmOpenRead or fmShareDenyNone);
   if Result = THandle(-1) then
     { DOWNPORT: raise -> error code }
+{$IFDEF WINDOWS}
+    { open() of Python gives the errno, not the Windows code }
+    raise PyErrors.PyOSError(PyTypes.PyWinErrToErrno(GetLastOSError),
+      StringX.PythonReprStr(Path));
+{$ELSE}
     raise PyErrors.PyLastOSError(StringX.PythonReprStr(Path));
+{$ENDIF}
 end;
 
 function Base64Output(const Args: array of string; Input, Output: TStream;
