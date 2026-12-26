@@ -766,7 +766,7 @@ begin
         end;
         Client.Login(UserName, Password);
       end;
-      Client.SendMessage(string(Msg.AsBytes));
+      Client.SendMessage(Msg);
       Client.Quit;
     finally
       Client.Free;

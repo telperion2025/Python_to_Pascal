@@ -10,7 +10,7 @@ program test_ZipFileX;
 
 uses
   Tempfile, SysUtils, Classes, PyTypes, TestKit, Bz2X, ZipFileX, md5, Codecs,
-  Lzma, PyErrors, Json, ArgParse, TarFileX
+  Lzma, PyErrors, Json, ArgParse, TarFileX, Warnings
   {$IFDEF UNIX}, BaseUnix{$ENDIF};
 
 {$I zipfile_goldens.inc}
@@ -242,11 +242,18 @@ type
   TZMemStream = class(TMemoryStream)
   protected
     function Realloc(var NewCapacity: PtrInt): Pointer; override;
+  public
+    { '', 'tellonly' or 'blind': what it can do besides writing }
+    Kind: string;
+    function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64;
+      override;
   end;
 
   TZSession = class
     Buf: string;
-    MS: TMemoryStream;
+    { of the streams to come }
+    Kind: string;
+    MS: TZMemStream;
     ZF: TZipFile;
     EF: TZipExtFile;
     WF: TZipWriteFile;
@@ -258,11 +265,41 @@ type
     function DoOp(const Op: TStringArray): string;
   end;
 
+var
+  { how many records Warned has returned }
+  WarnedSeen: Integer = 0;
+
 function TZMemStream.Realloc(var NewCapacity: PtrInt): Pointer;
 begin
   if (NewCapacity > Capacity) and (NewCapacity < 2 * Capacity) then
     NewCapacity := 2 * Capacity;
   Result := inherited Realloc(NewCapacity);
+end;
+
+function TZMemStream.Seek(const Offset: Int64; Origin: TSeekOrigin): Int64;
+begin
+  if (Kind = 'blind') or ((Kind = 'tellonly') and
+    ((Offset <> 0) or (Origin <> soCurrent))) then
+    raise Classes.EStreamError.Create('seek');
+  Result := inherited Seek(Offset, Origin);
+end;
+
+{ the warnings since the last call }
+function Warned: string;
+var
+  R: Warnings.TWarnRegistry;
+  Rec: Warnings.TWarningRecord;
+begin
+  Result := '';
+  R := Warnings.DefaultWarnings;
+  while WarnedSeen < R.RecordCount do
+  begin
+    Rec := R.GetRecord(WarnedSeen);
+    Inc(WarnedSeen);
+    if Result <> '' then
+      Result := Result + #3;
+    Result := Result + Rec.CategoryName + ': ' + Rec.Message;
+  end;
 end;
 
 destructor TZSession.Destroy;
@@ -359,10 +396,17 @@ begin
     Buf := ZUnhex(Op[1]) + Buf;
     Exit;
   end;
+  if K = 'stream' then
+  begin
+    Kind := Op[1];
+    Exit;
+  end;
+  if K = 'warned' then
+    Exit(Warned);
   if K = 'isz' then
   begin
     DropZip;
-    MS := TMemoryStream.Create;
+    MS := TZMemStream.Create;
     if Buf <> '' then
       MS.WriteBuffer(Buf[1], Length(Buf));
     MS.Position := 0;
@@ -380,6 +424,7 @@ begin
     if Buf <> '' then
       MS.WriteBuffer(Buf[1], Length(Buf));
     MS.Position := 0;
+    MS.Kind := Kind;
     if Op[3] = ZNONE then
       Level := ZIP_LEVEL_NONE
     else
@@ -404,6 +449,7 @@ begin
   if K = 'close' then
   begin
     ZF.Close;
+    MS.Kind := '';
     Buf := '';
     SetLength(Buf, MS.Size);
     if MS.Size > 0 then
@@ -567,6 +613,7 @@ begin
   Exp := ZSplit(Expected, #2);
   Got := nil;
   SetLength(Got, Length(Ops));
+  Warned;
   S := TZSession.Create;
   try
     for J := 0 to High(Ops) do
@@ -871,6 +918,8 @@ begin
   CheckStr('ZipFile requires mode ''r'', ''w'', ''x'', or ''a''', EMsg,
     'invalid mode msg golden');
 
+  Warnings.DefaultWarnings.Recording := True;
+  Warnings.DefaultWarnings.SimpleFilter(waAlways);
   TestGoldens;
 
   TestArchiveMain('zip', @ZipFileX.ZipFileCommand);

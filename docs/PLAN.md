@@ -1683,6 +1683,13 @@ required before breadth elsewhere but may be revisited when scheduled.
   see links that lead nowhere; Shutil copies extended attributes. HttpServer
   runs CGI scripts. A program should make a TReScanner or TJsonDecoder once
   and use it again.
+- **tomllib, smtplib and zipfile** (2026-12-26), against CPython 3.12.13.
+  TomlLib was translated again from the source: integers of any size,
+  parse_float, load, and Python's messages with their positions. Smtplib
+  sends the messages of the Email unit, with attachments and every policy.
+  ZipFileX gives Python's warnings and writes to outputs that cannot seek.
+  What pprint and contextlib still lack (values that contain themselves,
+  generators and async managers) has no counterpart in their Pascal models.
 
 ## Roadmap priorities (2026-12-11 review)
 

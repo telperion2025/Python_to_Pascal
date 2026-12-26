@@ -15,8 +15,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| full | 28 | repo port documents complete in-scope API |
-| subset | 109 | partial repo port; documented gaps remain |
+| full | 29 | repo port documents complete in-scope API |
+| subset | 108 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 6 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 0 | portable core possible; OS/external backend needed |
@@ -185,7 +185,7 @@ Total inventoried public module names: **212**.
 | `shutil` | subset | solid | Shutil | shutil translated: copy*/copytree/rmtree(onexc)/move, make_archive/unpack_archive (tar, gz, bz2, xz, zip) + registries, chown, which, get_terminal_size; extended attributes on Linux; 1300 CPython goldens; no Windows symlink copies | units/fpc + per-unit NOTICE/header |
 | `signal` | subset | solid | Signal | signalmodule.c translated: handler table, trip/check, raise_signal, strsignal, valid_signals, alarm/pause, setitimer/getitimer, siginterrupt, set_wakeup_fd, pthread_kill/sigmask, sigpending, sigwait/sigwaitinfo/sigtimedwait; 700 CPython goldens; Windows C-runtime backend; handlers run at C-level check points | units/fpc + per-unit NOTICE/header |
 | `site` | out of scope | — | — | not currently targeted | curated scope |
-| `smtplib` | subset | solid | Smtplib | SMTP, SMTP_SSL, STARTTLS and LMTP over real sockets, AUTH, sendmail and send_message; multipart messages are not taken apart | units/fpc + per-unit NOTICE/header |
+| `smtplib` | subset | solid | Smtplib | SMTP, SMTP_SSL, STARTTLS and LMTP over real sockets, AUTH, sendmail, and send_message for messages of the Email unit; no audit events | units/fpc + per-unit NOTICE/header |
 | `sndhdr` | out of scope | — | — | not currently targeted | curated scope |
 | `socket` | subset | solid | SocketX | translation of socket.py and socketmodule.c: TCP, UDP, IPv6, Unix sockets, timeouts, makefile, name services; Linux and Windows | units/fpc + per-unit NOTICE/header |
 | `socketserver` | subset | solid | SocketServer | full module: TCP, UDP and Unix servers, threading and forking variants, all hooks and handler classes; see NOTICE | units/fpc + per-unit NOTICE/header |
@@ -219,7 +219,7 @@ Total inventoried public module names: **212**.
 | `tkinter` | subset | usable | Tkinter | _tkinter and Lib/tkinter translated over the Tcl/Tk 8.6 libraries of the system: all widgets, ttk, font, the dialogs, scrolledtext, dnd; 890 steps recorded from CPython 3.12 on Linux; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `token` | full | solid | Tokenize | token.py: the token numbers, tok_name, EXACT_TOKEN_TYPES, ISTERMINAL, ISNONTERMINAL, ISEOF; checked against CPython 3.12 | units/fpc + per-unit NOTICE/header |
 | `tokenize` | full | solid | Tokenize | generate_tokens translated from Parser/tokenizer.c in its extra-token mode, with tokenize.py's untokenize (both modes), detect_encoding, tokenize over bytes, open, the command line, and token.py; 2164 CPython steps; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `tomllib` | subset | solid | TomlLib | TOML 1.0 core subset; datetimes as canonical text; Int64 | units/fpc + per-unit NOTICE/header |
+| `tomllib` | full | solid | TomlLib | load and loads with parse_float, integers of any size, dates and times as text or DateTimeX records; 1958 CPython goldens; toml-test 208/208 valid and 509/509 invalid | units/fpc + per-unit NOTICE/header |
 | `trace` | out of scope | — | — | not currently targeted | curated scope |
 | `traceback` | subset | solid | Traceback | full module with stacks of the running program, exception groups, carets and suggestions; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `tracemalloc` | out of scope | — | — | not currently targeted | curated scope |
@@ -245,7 +245,7 @@ Total inventoried public module names: **212**.
 | `xml` | subset | solid | ElemTree | xml.etree.ElementTree and ElementPath translated over the Expat unit (xml.parsers.expat): Element, ElementTree, serializers, iterparse, XMLPullParser, TreeBuilder, XMLParser, C14N 2.0; 382 CPython steps; xml.sax translated over Expat (Sax unit: readers, handlers, saxutils, XMLGenerator, XMLFilterBase; 319 CPython steps); xml.dom.minidom translated over Expat (Minidom unit: the node tree, toxml, parse/parseString via expatbuilder; 486 CPython steps); xml.dom.pulldom translated over Sax and Minidom (PullDom unit: DOMEventStream, expandNode, SAX2DOM; 52 CPython steps); no xmlbuilder DOMBuilder, parseFragment or domreg | units/fpc + per-unit NOTICE/header |
 | `xmlrpc` | subset | solid | XmlRpc | XmlRpc and XmlRpcServer: client.py and server.py translated: dumps, loads, Transport, SafeTransport, ServerProxy, MultiCall, the servers, documentation and CGI; own XML event parser after expat; struct keys are strings | units/fpc + per-unit NOTICE/header |
 | `zipapp` | subset | solid | ZipApp | create_archive/get_interpreter over ZipFileX; PurePath member order; 600 CPython goldens; ASCII entry points | units/fpc + per-unit NOTICE/header |
-| `zipfile` | subset | solid | ZipFileX/ZipPath | ZipFile/ZipInfo/ZipExtFile translated: stored/deflated/bzip2/lzma, zip64 read+write, ZipCrypto reads, extract; CPython goldens; the command line; zipfile.Path (ZipPath); no PyZipFile | units/fpc + per-unit NOTICE/header |
+| `zipfile` | subset | solid | ZipFileX/ZipPath | ZipFile/ZipInfo/ZipExtFile translated: stored/deflated/bzip2/lzma, zip64 read+write, ZipCrypto reads, extract; CPython goldens; warnings, output that cannot seek; the command line; zipfile.Path (ZipPath); no PyZipFile | units/fpc + per-unit NOTICE/header |
 | `zipimport` | subset | usable | ZipImport | Lib/zipimport.py translated: zipimporter as path hook, finder and loader, the directory cache, .pyc checks against the source; running code as in importlib | units/fpc + per-unit NOTICE/header |
 | `zlib` | RTL already | — | zlib | FPC shipped unit name match; API parity not claimed | curated FPC RTL/FCL |
 | `zoneinfo` | subset | solid | ZoneInfo | TZif parse + PEP 495 lookup + POSIX footer rules + ZoneInfo(key) cache; 4800 CPython goldens; host TZPATH backend (no tzdata package) | units/fpc + per-unit NOTICE/header |

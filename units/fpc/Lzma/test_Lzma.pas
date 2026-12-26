@@ -448,6 +448,19 @@ begin
   LF.Free;
   MS.Free;
 
+  { empty blocks between the data }
+  Comp := TLzmaCompressor.Create;
+  PatText := '';
+  for RepI := 1 to 6 do
+    if RepI = 3 then
+      PatText := PatText + HexOf(Comp.Compress(TextBytes('a')))
+    else
+      PatText := PatText + HexOf(Comp.Compress(nil));
+  CheckStr('fd377a585a000004e6d6b4460200210116000000742fe5a30100006100000000' +
+    '052b652e7784023300011901a52c81cc1fb6f37d010000000004595a',
+    PatText + HexOf(Comp.Flush), 'empty blocks golden');
+  Comp.Free;
+
   { filename roundtrip }
   ScratchFile := IncludeTrailingPathDelimiter(GetTempDir) +
     'fpc_lzma_probe.xz';

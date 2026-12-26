@@ -16,6 +16,14 @@ import netscript
 netscript.module('email')
 smtplib = netscript.module('smtplib')
 import email  # noqa: E402
+import email.message  # noqa: E402
+import email.policy  # noqa: E402
+
+POLICIES = {'compat32': email.policy.compat32,
+            'default': email.policy.default, 'SMTP': email.policy.SMTP,
+            'SMTPUTF8': email.policy.SMTPUTF8,
+            '7bit': email.policy.default.clone(cte_type='7bit',
+                                               max_line_length=40)}
 
 ME = 'me.example.com'
 
@@ -37,6 +45,8 @@ class Runner(netscript.Runner):
         r = super().run(line)
         if self.server:
             r = r.replace(str(self.server.port), '<port>')
+        # the line of the C source differs from release to release
+        r = re.sub(r'_ssl\.c:\d+', '_ssl.c:1000', r)
         return re.sub(r'(?m)^\d\d:\d\d:\d\d\.\d+ ', '<time> ', r)
 
     def context(self, kind):
@@ -150,6 +160,38 @@ class Runner(netscript.Runner):
         m = email.message_from_bytes(msg.encode('utf-8', 'surrogateescape'))
         return self.smtp.send_message(m, sender or None, listed(to) or None,
                                       listed(mail), listed(rcpt))
+
+    def send_parsed(self, policy, text, sender, to, mail, rcpt):
+        m = email.message_from_bytes(text.encode('utf-8', 'surrogateescape'),
+                                     policy=POLICIES[policy])
+        before = m.as_bytes()
+        try:
+            return self.smtp.send_message(
+                m, sender or None, listed(to) or None, listed(mail),
+                listed(rcpt))
+        finally:
+            # the message keeps its blind copies
+            assert m.as_bytes() == before
+
+    def do_sendparsed(self, policy, text, sender='', to='', mail='',
+                      rcpt=''):
+        return self.send_parsed(policy, text, sender, to, mail, rcpt)
+
+    def do_sendbuilt(self, policy, sender, to, bcc='', subject='report'):
+        """a message with two bodies and an attachment"""
+        m = email.message.EmailMessage(POLICIES[policy])
+        m['From'] = sender
+        m['To'] = to
+        if bcc:
+            m['Bcc'] = bcc
+        m['Subject'] = subject
+        m.set_content('caf\xe9\nFrom here\n.dot\n')
+        m.add_alternative('<p>caf\xe9</p>\n', subtype='html')
+        m.add_attachment(bytes(range(256)), maintype='application',
+                         subtype='octet-stream', filename='d\xe4ta.bin')
+        m.set_boundary('=outer')
+        m.get_payload(0).set_boundary('=inner')
+        return self.smtp.send_message(m)
 
     def do_exit(self):
         self.smtp.__exit__()
@@ -846,6 +888,177 @@ connect
 sendmessage|From: a@x\n\nbody|\xc3\xa9@x|b@x
 end
 
+= send_message, messages with parts
+server
+@ACCEPT3@
+connect
+sendparsed|compat32|From: A <a@x>\nTo: b@x, C <c@x>\nBcc: d@x\nSubject: parts\nContent-Type: multipart/mixed; boundary="BB"\n\npreamble\n--BB\nContent-Type: multipart/alternative; boundary=CC\n\n--CC\n\nFrom one\n.two\n--CC\nContent-Type: text/html\n\n<p>x\n--CC--\n\n--BB\nContent-Type: message/rfc822\n\nFrom: in@x\nBcc: inner@x\n\ninner\n--BB\nContent-Type: application/octet-stream\nContent-Transfer-Encoding: base64\nContent-Disposition: attachment; filename="a b.bin"\n\nAAEC\n--BB--\nepilogue
+end
+server
+@ACCEPT3@
+connect
+sendparsed|default|From: A <a@x>\nTo: b@x, C <c@x>\nBcc: d@x\nSubject: parts\nContent-Type: multipart/mixed; boundary="BB"\n\npreamble\n--BB\nContent-Type: multipart/alternative; boundary=CC\n\n--CC\n\nFrom one\n.two\n--CC\nContent-Type: text/html\n\n<p>x\n--CC--\n\n--BB\nContent-Type: message/rfc822\n\nFrom: in@x\nBcc: inner@x\n\ninner\n--BB\nContent-Type: application/octet-stream\nContent-Transfer-Encoding: base64\nContent-Disposition: attachment; filename="a b.bin"\n\nAAEC\n--BB--\nepilogue
+end
+server
+@ACCEPT3@
+connect
+sendparsed|SMTP|From: A <a@x>\nTo: b@x, C <c@x>\nBcc: d@x\nSubject: parts\nContent-Type: multipart/mixed; boundary="BB"\n\npreamble\n--BB\nContent-Type: multipart/alternative; boundary=CC\n\n--CC\n\nFrom one\n.two\n--CC\nContent-Type: text/html\n\n<p>x\n--CC--\n\n--BB\nContent-Type: message/rfc822\n\nFrom: in@x\nBcc: inner@x\n\ninner\n--BB\nContent-Type: application/octet-stream\nContent-Transfer-Encoding: base64\nContent-Disposition: attachment; filename="a b.bin"\n\nAAEC\n--BB--\nepilogue
+end
+server
+@ACCEPT3@
+connect
+sendparsed|SMTPUTF8|From: A <a@x>\nTo: b@x, C <c@x>\nBcc: d@x\nSubject: parts\nContent-Type: multipart/mixed; boundary="BB"\n\npreamble\n--BB\nContent-Type: multipart/alternative; boundary=CC\n\n--CC\n\nFrom one\n.two\n--CC\nContent-Type: text/html\n\n<p>x\n--CC--\n\n--BB\nContent-Type: message/rfc822\n\nFrom: in@x\nBcc: inner@x\n\ninner\n--BB\nContent-Type: application/octet-stream\nContent-Transfer-Encoding: base64\nContent-Disposition: attachment; filename="a b.bin"\n\nAAEC\n--BB--\nepilogue
+end
+server
+@ACCEPT3@
+connect
+sendparsed|7bit|From: A <a@x>\nTo: b@x, C <c@x>\nBcc: d@x\nSubject: parts\nContent-Type: multipart/mixed; boundary="BB"\n\npreamble\n--BB\nContent-Type: multipart/alternative; boundary=CC\n\n--CC\n\nFrom one\n.two\n--CC\nContent-Type: text/html\n\n<p>x\n--CC--\n\n--BB\nContent-Type: message/rfc822\n\nFrom: in@x\nBcc: inner@x\n\ninner\n--BB\nContent-Type: application/octet-stream\nContent-Transfer-Encoding: base64\nContent-Disposition: attachment; filename="a b.bin"\n\nAAEC\n--BB--\nepilogue
+end
+server
+@ACCEPT1@
+connect
+sendmessage|From: a@x\nTo: b@x\nContent-Type: multipart/mixed; boundary="BB"\n\npreamble\n--BB\nContent-Type: multipart/alternative; boundary=CC\n\n--CC\n\nFrom one\n.two\n--CC\nContent-Type: text/html\n\n<p>x\n--CC--\n\n--BB\nContent-Type: message/rfc822\n\nFrom: in@x\nBcc: inner@x\n\ninner\n--BB\nContent-Type: application/octet-stream\nContent-Transfer-Encoding: base64\nContent-Disposition: attachment; filename="a b.bin"\n\nAAEC\n--BB--\nepilogue
+end
+= send_message, policies
+server
+@ACCEPT1@
+connect
+sendparsed|compat32|From: a@x\nTo: "L, M" <b@x>\nSubject: a long subject that goes on and on, with a comma; and a semicolon, and more words than fit on one line of 78\nX-Eight: caf\xc3\xa9 and \xe9\nContent-Type: text/plain; charset=utf-8\nContent-Transfer-Encoding: 8bit\n\ncaf\xc3\xa9\nFrom me\n
+end
+server
+@ACCEPT1@
+connect
+sendparsed|default|From: a@x\nTo: "L, M" <b@x>\nSubject: a long subject that goes on and on, with a comma; and a semicolon, and more words than fit on one line of 78\nX-Eight: caf\xc3\xa9 and \xe9\nContent-Type: text/plain; charset=utf-8\nContent-Transfer-Encoding: 8bit\n\ncaf\xc3\xa9\nFrom me\n
+end
+server
+@ACCEPT1@
+connect
+sendparsed|SMTP|From: a@x\nTo: "L, M" <b@x>\nSubject: a long subject that goes on and on, with a comma; and a semicolon, and more words than fit on one line of 78\nX-Eight: caf\xc3\xa9 and \xe9\nContent-Type: text/plain; charset=utf-8\nContent-Transfer-Encoding: 8bit\n\ncaf\xc3\xa9\nFrom me\n
+end
+server
+@ACCEPT1@
+connect
+sendparsed|SMTPUTF8|From: a@x\nTo: "L, M" <b@x>\nSubject: a long subject that goes on and on, with a comma; and a semicolon, and more words than fit on one line of 78\nX-Eight: caf\xc3\xa9 and \xe9\nContent-Type: text/plain; charset=utf-8\nContent-Transfer-Encoding: 8bit\n\ncaf\xc3\xa9\nFrom me\n
+end
+server
+@ACCEPT1@
+connect
+sendparsed|7bit|From: a@x\nTo: "L, M" <b@x>\nSubject: a long subject that goes on and on, with a comma; and a semicolon, and more words than fit on one line of 78\nX-Eight: caf\xc3\xa9 and \xe9\nContent-Type: text/plain; charset=utf-8\nContent-Transfer-Encoding: 8bit\n\ncaf\xc3\xa9\nFrom me\n
+end
+server
+@ACCEPT5@
+connect
+sendparsed|default|Sender: s@x\nFrom: a@x, b@x\nTo: team: t1@x, t2@x;, u@x\nCc: \nbCC: v@x\n\nbody\n
+end
+server
+@ACCEPT3@
+connect
+sendparsed|SMTP|From: a@x\nTo: t@x\nResent-Date: Mon, 1 Jan 2024 10:00:00 +0000\nResent-Sender: rs@x\nResent-From: r@x\nResent-To: rt@x\nResent-Bcc: rb@x, rd@x\n\nbody
+end
+server
+@ACCEPT1@
+connect
+sendparsed|default|From: a@x\nTo: t@x\n\nbody|me@x|you@x|size=9|notify=never
+end
+= send_message, letters that are not ascii
+server
+ send 220 hi\r\n
+ line
+ send 250-mx\r\n250 SMTPUTF8\r\n
+connect
+sendparsed|compat32|From: a@x\nTo: b@x\n\nx|\xc3\xa9@x
+end
+server
+ send 220 hi\r\n
+ line
+ send 250-mx\r\n250 SMTPUTF8\r\n
+ line
+ send 250 ok\r\n
+ line
+ send 250 ok\r\n
+ line
+ send 250 ok\r\n
+ line
+ send 354 go\r\n
+ dot
+ send 250 done\r\n
+connect
+sendparsed|default|From: J\xc3\xbcrgen <\xc3\xbc@x>\nTo: b@x\nBcc: \xc3\xa9@x\nSubject: \xc3\xbc\nContent-Type: multipart/mixed; boundary="BB"\n\npreamble\n--BB\nContent-Type: multipart/alternative; boundary=CC\n\n--CC\n\nFrom one\n.two\n--CC\nContent-Type: text/html\n\n<p>x\n--CC--\n\n--BB\nContent-Type: message/rfc822\n\nFrom: in@x\nBcc: inner@x\n\ninner\n--BB\nContent-Type: application/octet-stream\nContent-Transfer-Encoding: base64\nContent-Disposition: attachment; filename="a b.bin"\n\nAAEC\n--BB--\nepilogue|||size=1
+end
+server
+ send 220 hi\r\n
+ line
+ send 250-mx\r\n250 SMTPUTF8\r\n
+ line
+ send 250 ok\r\n
+ line
+ send 250 ok\r\n
+ line
+ send 250 ok\r\n
+ line
+ send 354 go\r\n
+ dot
+ send 250 done\r\n
+connect
+sendparsed|SMTP|From: J\xc3\xbcrgen <\xc3\xbc@x>\nTo: b@x\nBcc: \xc3\xa9@x\nSubject: \xc3\xbc\nContent-Type: multipart/mixed; boundary="BB"\n\npreamble\n--BB\nContent-Type: multipart/alternative; boundary=CC\n\n--CC\n\nFrom one\n.two\n--CC\nContent-Type: text/html\n\n<p>x\n--CC--\n\n--BB\nContent-Type: message/rfc822\n\nFrom: in@x\nBcc: inner@x\n\ninner\n--BB\nContent-Type: application/octet-stream\nContent-Transfer-Encoding: base64\nContent-Disposition: attachment; filename="a b.bin"\n\nAAEC\n--BB--\nepilogue|||size=1
+end
+server
+ send 220 hi\r\n
+ line
+ send 250-mx\r\n250 SMTPUTF8\r\n
+ line
+ send 250 ok\r\n
+ line
+ send 250 ok\r\n
+ line
+ send 250 ok\r\n
+ line
+ send 354 go\r\n
+ dot
+ send 250 done\r\n
+connect
+sendparsed|SMTPUTF8|From: J\xc3\xbcrgen <\xc3\xbc@x>\nTo: b@x\nBcc: \xc3\xa9@x\nSubject: \xc3\xbc\nContent-Type: multipart/mixed; boundary="BB"\n\npreamble\n--BB\nContent-Type: multipart/alternative; boundary=CC\n\n--CC\n\nFrom one\n.two\n--CC\nContent-Type: text/html\n\n<p>x\n--CC--\n\n--BB\nContent-Type: message/rfc822\n\nFrom: in@x\nBcc: inner@x\n\ninner\n--BB\nContent-Type: application/octet-stream\nContent-Transfer-Encoding: base64\nContent-Disposition: attachment; filename="a b.bin"\n\nAAEC\n--BB--\nepilogue|||size=1
+end
+server
+ send 220 hi\r\n
+ line
+ send 250 mx\r\n
+connect
+sendparsed|default|From: a@x\nTo: \xc3\xa9@x\n\nx
+sendparsed|default|From: a@x\nTo: b@x\nResent-Date: x\nResent-Date: y\n\nx
+sendparsed|default|To: b@x\n\nx|a@x|\xc3\xa9@x
+end
+= send_message, a built message
+server
+@ACCEPT2@
+connect
+sendbuilt|default|a@x|b@x|c@x
+end
+server
+@ACCEPT2@
+connect
+sendbuilt|SMTP|a@x|b@x|c@x
+end
+server
+@ACCEPT2@
+connect
+sendbuilt|SMTPUTF8|a@x|b@x|c@x
+end
+server
+ send 220 hi\r\n
+ line
+ send 250-mx\r\n250 SMTPUTF8\r\n
+ line
+ send 250 ok\r\n
+ line
+ send 250 ok\r\n
+ line
+ send 354 go\r\n
+ dot
+ send 250 done\r\n
+connect
+sendbuilt|SMTPUTF8|\xc3\xa9@x|b@x||caf\xc3\xa9
+end
 = what debugging prints
 server
  send 220 hi\r\n
@@ -1106,7 +1319,7 @@ new|lmtp|0
 dialraw|/no/such/socket
 end
 '''
-for _n in 1, 3, 4:
+for _n in 1, 2, 3, 4, 5:
     SCRIPT = SCRIPT.replace('@ACCEPT%d@' % _n, accept(_n))
 
 if __name__ == '__main__':
