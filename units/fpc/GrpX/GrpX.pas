@@ -144,14 +144,14 @@ end;
 
 function GetGrGid(Gid: Int64): TStructGroup;
 begin
-  { _Py_Gid_Converter }
-  if Gid < -1 then
+  { _Py_Gid_Converter; its message is the same for a number that is too
+    large }
+  if (Gid < -1) or (Gid > High(UInt32)) then
     { DOWNPORT: raise -> error code }
     raise EPyOverflowError.Create('gid is less than minimum');
-  if Gid > High(UInt32) then
-    { DOWNPORT: raise -> error code }
-    raise EPyOverflowError.Create('gid is greater than maximum');
-  { -1 becomes the biggest number }
+  { -1 becomes the biggest number, and that one is shown as -1 }
+  if Gid = High(UInt32) then
+    Gid := -1;
   if not Look(nil, UInt32(Gid and $FFFFFFFF), Result) then
     RaiseKeyError('getgrgid(): gid not found: ' + IntToStr(Gid));
 end;

@@ -37,7 +37,7 @@ REPO_MODULES = {
     "shlex": ("Shlex", "full", "whole shlex class (streams, push_source/sourcehook, punctuation_chars, debug) + split/quote/join; see NOTICE"),
     "base64": ("Base64X", "full", "b64/b32/b32hex/b16 + a85/b85, the legacy interface over streams and bytes, and the command line; 500 CPython goldens of it"),
     "binascii": ("Binascii", "full", "all 3.12 functions (uu/base64/qp/hex with sep/crc_hqx/crc32) + Error/Incomplete; bytes as TByteArray, str overloads; see NOTICE"),
-    "codecs": ("Codecs", "subset", "registry + utf-8/16/32/ascii/latin-1/cp1252/escapes/utf-7/rot13/base64/hex/zlib/quopri/uu/bz2; stateful incremental codecs; CPython error-handler semantics; 4000 CPython goldens; namereplace and full \\N names are gaps per NOTICE"),
+    "codecs": ("Codecs", "subset", "registry + utf-8/16/32/ascii/latin-1/cp1252/escapes/utf-7/rot13/base64/hex/zlib/quopri/uu/bz2; stateful incremental codecs; CPython error-handler semantics; 4000 CPython goldens; namereplace and \\N with every name through UnicodeDataX"),
     "encodings": ("Encodings", "subset", "all 68 charmaps + aliases + punycode + idna (NFKC 3.2.0) + CJK multibyte codecs (shift_jis/cp932/euc_jp/euc_kr/iso2022_jp/gb2312/gbk/big5/hz/johab); 5000 CPython goldens; other CJK codecs per NOTICE"),
     "ast": ("Ast", "subset", "Lib/ast.py translated over a parser of the full 3.12 grammar: parse (4 modes), dump, literal_eval, unparse, visitors, locations; nodes are TJsonValue objects; 1477 CPython steps; adaptations per NOTICE"),
     "dataclasses": ("Dataclasses", "subset", "_process_class and helpers translated over the PyObjects model, which runs dataclasses.py's definitions: @dataclass/field/fields/is_dataclass/make_dataclass with CPython's signatures, reprs, hash table, frozen/kw_only/slots and errors; 495 CPython steps; plus the TJsonValue instance API; instances of model classes not made, per NOTICE"),
@@ -55,7 +55,7 @@ REPO_MODULES = {
     "ftplib": ("Ftplib", "subset", "FTP and FTP_TLS over real sockets, active and passive transfers, IPv4 and IPv6"),
     "stat": ("Stat", "subset", "mode constants/predicates/filemode + os.stat_result via FpStat; second-precision times per NOTICE"),
     "signal": ("Signal", "subset", "signalmodule.c translated: handler table, trip/check, raise_signal, strsignal, valid_signals, alarm/pause, setitimer/getitimer, siginterrupt, set_wakeup_fd, pthread_kill/sigmask, sigpending, sigwait/sigwaitinfo/sigtimedwait; 700 CPython goldens; Windows C-runtime backend; handlers run at C-level check points"),
-    "os": ("Os", "subset", "translation of os.py + posixmodule functions, POSIX and Windows: environ, makedirs/walk/renames, stat/scandir/links/chmod/utime, fd I/O, pipe/dup/inheritable, fork/exec/spawn/wait (POSIX), system, urandom; str paths only, no *at/fwalk/popen; 667 CPython sessions per OS"),
+    "os": ("Os", "subset", "in Os, OsPosix and OsPopen: translation of os.py + posixmodule functions, POSIX and Windows: environ, makedirs/walk/renames, stat/scandir/links/chmod/utime, fd I/O, pipe/dup/inheritable, fork/exec/spawn/wait (POSIX), system, urandom; OsPosix has dir_fd, fwalk, statvfs, xattrs, terminals, sessions, sched_*, sysconf; OsPopen has popen and fdopen; str paths only, no posix_spawn; CPython sessions per OS"),
     "threading": ("Threading", "subset", "translation of threading.py over the _thread primitives (lock, RLock, _local); method targets; no settrace/setprofile or fork support"),
     "smtplib": ("Smtplib", "subset", "SMTP, SMTP_SSL, STARTTLS and LMTP over real sockets, AUTH, sendmail and send_message; multipart messages are not taken apart"),
     "poplib": ("Poplib", "subset", "POP3 over sockets, POP3_SSL and STLS over Ssl, every command, APOP, capabilities, timeouts, debug output; CPython goldens against a scripted server"),
@@ -98,8 +98,8 @@ REPO_MODULES = {
     "io": ("PyIO", "subset", "translation of Modules/_io: FileIO, BytesIO, StringIO, Buffered*, TextIOWrapper, open(); 24185 CPython results; no WindowsConsoleIO"),
     "itertools": ("IterUtils", "subset", "every function as a lazy iterator over any element type (TIterTools<T>), 3000 CPython traces; plus eager routines over Double arrays, 3000 CPython goldens; no default accumulate function; see NOTICE"),
     "json": ("Json", "subset", "parse/dump core; documented gaps"),
-    "logging": ("Logging", "subset", "translation of logging/__init__.py; logging.handlers in LoggingHandlers and LoggingNet (no NTEventLogHandler); logging.config (dictConfig, fileConfig) in LoggingConfig (no listen())"),
-    "re": ("Re", "subset", "parser+compiler+backtracking VM; str patterns; documented gaps (bytes, Scanner, full \\N names)"),
+    "logging": ("Logging", "subset", "translation of logging/__init__.py; logging.handlers in LoggingHandlers and LoggingNet (no NTEventLogHandler); logging.config (dictConfig, fileConfig) in LoggingConfig, and listen in LoggingListen"),
+    "re": ("Re", "subset", "parser+compiler+backtracking VM; str patterns; \\N with every name through UnicodeDataX; documented gaps (bytes, Scanner)"),
     "quopri": ("Quopri", "full", "b2a_qp/a2b_qp transliteration over TByteArray, streams and the command line; istext=False is in Binascii"),
     "string": ("StringX", "subset", "constants + capwords + Template + Formatter (PEP 3101 over TJsonValue); see NOTICE"),
     "html": ("Html", "subset", "escape/unescape full table; byte-counted candidate limit"),
@@ -125,6 +125,7 @@ REPO_MODULES = {
     "mimetypes": ("Mimetypes", "full", "CPython 3.12 tables, guess/add/read, the Windows registry and the command line; 1400 CPython goldens; see NOTICE"),
     "getopt": ("GetOptX", "full", "getopt, gnu_getopt, GetoptError; 1500 CPython goldens"),
     "pwd": ("PwdX", "full", "getpwuid, getpwnam, getpwall, struct_passwd; Unix, as in Python"),
+    "unicodedata": ("UnicodeDataX", "full", "whole module with character names, normalization and ucd_3_2_0; tables from CPython 3.12.13"),
     "grp": ("GrpX", "full", "getgrgid, getgrnam, getgrall, struct_group; Unix, as in Python"),
     "netrc": ("Netrc", "full", "lexer + machine/default/macdef + security check, and the retry in the encoding of the locale"),
     "filecmp": ("FileCmp", "subset", "stat-signature cmp (float mtimes) + cache + dircmp phases/reports; 600 CPython tree-pair goldens; eager phases"),
@@ -186,7 +187,7 @@ REPO_MODULES = {
 MATURITIES = ["solid", "usable", "experimental"]
 MATURITY = {}
 for _label, _mods in {
-    "solid": """getopt pwd grp argparse array base64 binascii bisect calendar cmath cmd codecs collections colorsys configparser contextlib contextvars csv datetime dbm difflib encodings enum filecmp fileinput fnmatch fractions
+    "solid": """getopt pwd grp unicodedata argparse array base64 binascii bisect calendar cmath cmd codecs collections colorsys configparser contextlib contextvars csv datetime dbm difflib encodings enum filecmp fileinput fnmatch fractions
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
         decimal mailbox mmap pathlib platform select selectors shutil signal sys sysconfig stringprep struct tempfile textwrap time timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
@@ -287,7 +288,6 @@ FPC_RTL_MODULES = {
     # These four were found by the shipped-unit .ppu scan; curated here so the
     # inventory does not change when regenerated on a machine without FPC.
     "gettext": ("gettext", "FPC shipped unit name match; API parity not claimed"),
-    "unicodedata": ("unicodedata", "FPC shipped unit name match; API parity not claimed"),
     "zlib": ("zlib", "FPC shipped unit name match; API parity not claimed"),
     "atexit": ("SysUtils", "AddExitProc; no Python atexit register/unregister API match"),
     "ctypes": ("DynLibs", "FPC native FFI + DynLibs; no Python ctypes API match"),

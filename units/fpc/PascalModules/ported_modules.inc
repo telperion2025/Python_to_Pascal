@@ -3,7 +3,7 @@
   from src/fpc_coverage.py and CPython 3.12.13. Do not edit. }
 
 const
-  PORTED_MODULES: array[0..138] of TPortedModule = (
+  PORTED_MODULES: array[0..139] of TPortedModule = (
     (Name: 'abc'; UnitName: 'Abc'; IsPackage: False),
     (Name: 'argparse'; UnitName: 'ArgParse'; IsPackage: False),
     (Name: 'array'; UnitName: 'ArrayX'; IsPackage: False),
@@ -131,6 +131,7 @@ const
     (Name: 'traceback'; UnitName: 'Traceback'; IsPackage: False),
     (Name: 'types'; UnitName: 'TypesX'; IsPackage: False),
     (Name: 'typing'; UnitName: 'Typing'; IsPackage: False),
+    (Name: 'unicodedata'; UnitName: 'UnicodeDataX'; IsPackage: False),
     (Name: 'unittest'; UnitName: 'UnitTest'; IsPackage: True),
     (Name: 'urllib'; UnitName: 'UrlParser'; IsPackage: True),
     (Name: 'warnings'; UnitName: 'Warnings'; IsPackage: False),

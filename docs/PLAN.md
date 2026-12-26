@@ -1652,6 +1652,15 @@ required before breadth elsewhere but may be revisited when scheduled.
   TarFileX and ZipFileX; files that are not UTF-8 in Netrc. New unit:
   ZipPath (zipfile.Path). base64, quopri and netrc are now relabelled
   full; PyZipFile stays a gap, because it compiles Python modules.
+- **Gaps of partly ported modules** (2026-12-26), the fourth batch, all
+  against CPython 3.12.13. New units: UnicodeDataX (unicodedata, with the
+  character names, which Codecs and Re now take in \N{...}), OsPosix (the
+  functions of os that only Unix has: dir_fd, fwalk, statvfs, extended
+  attributes, terminals, sessions, the scheduler), OsPopen (os.popen and
+  os.fdopen) and LoggingListen (logging.config.listen). Encodings gave wrong
+  bytes for some characters of Shift_JIS, CP932, EUC-JP, EUC-KR and Big5,
+  and OsPath lost a little memory at every call; both are fixed. 14 CJK
+  codecs of Python are still missing in Encodings.
 
 ## Roadmap priorities (2026-12-11 review)
 

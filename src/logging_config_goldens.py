@@ -676,6 +676,18 @@ FIXED_FILE = [
       None, None], ['dump']],
 ]
 
+# strings of the args with escapes, up to the last code point; with
+# delay the handler shows its file name and opens no file
+ESCAPES_FILE = [
+    [['file', '[loggers]\nkeys=root\n\n[handlers]\nkeys=h\n\n'
+      '[formatters]\nkeys=\n\n[logger_root]\nlevel=INFO\nhandlers=h\n\n'
+      '[handler_h]\nclass=FileHandler\n'
+      'args=("%(dir)s/' + text + '", "a", None, True)\n',
+      None, {'dir': '@D@'}], ['dump']]
+    for text in (r'\x41\xe9', r'\u20ac\ufffd', r'\U0001f600',
+                 r'\U0000e9e9\U00010000\U0010ffff', r"\u00e9\'")
+]
+
 
 def main():
     sessions = list(FIXED_DICT) + list(FIXED_FILE)
@@ -683,6 +695,7 @@ def main():
         sessions.append(rand_dict_session())
     for _ in range(200):
         sessions.append(rand_file_session())
+    sessions += ESCAPES_FILE
     entries = []
     for ops in sessions:
         entries.append('scn\x01' + json.dumps({'ops': ops}, ensure_ascii=False)

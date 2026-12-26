@@ -51,7 +51,8 @@ unit Re;
       EReError here).
     - backslash-N name lookup covers the name table in ReTables
       (selected blocks) plus algorithmic CJK ideograph names;
-      other names raise "undefined character name". }
+      other names raise "undefined character name". With the unit
+      UnicodeDataX in the program all names are known. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}

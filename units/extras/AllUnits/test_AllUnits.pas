@@ -74,6 +74,7 @@ uses
   Exif, GeoIp, PdfReader,
   CalendarLocale, CookieJar, LoggingNet, RobotParser,
   Bz2X, Mock, PyArgs, QueueX, UnitTest,
+  UnicodeDataX, OsPosix, OsPopen, LoggingListen,
   Algorithms, EventSourcing, Observables, Resilience,
   ExcelX, StatFiles, RFiles,
   MsgPack, SnappyX, Lz4X, Arrow, Parquet, DeltaLake,

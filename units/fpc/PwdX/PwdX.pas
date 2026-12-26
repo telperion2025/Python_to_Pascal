@@ -156,6 +156,9 @@ function GetPwUid(Uid: Int64): TStructPasswd;
 begin
   if (Uid < -1) or (Uid > High(UInt32)) then
     RaiseKeyError('getpwuid(): uid not found');
+  { the biggest number is -1, and is shown as such }
+  if Uid = High(UInt32) then
+    Uid := -1;
   if not Look(nil, UInt32(Uid and $FFFFFFFF), Result) then
     RaiseKeyError('getpwuid(): uid not found: ' + IntToStr(Uid));
 end;

@@ -48,6 +48,16 @@ type
     Len: Integer;
   end;
 
+  { the names of characters: '' and -1 for one that has none }
+  TCharNameFunc = function(Cp: Integer): string;
+  TCharLookupFunc = function(const AName: string): Integer;
+
+var
+  { unicodedata's names for the \N escapes and "namereplace", set by the
+    unit UnicodeDataX when the program uses it; nil without it }
+  CharNameHook: TCharNameFunc = nil;
+  CharLookupHook: TCharLookupFunc = nil;
+
 { Locale-invariant float settings (decimal separator '.', no thousands
   separator), computed once and cached. }
 function InvariantFloatSettings: TFormatSettings;

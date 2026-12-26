@@ -49,11 +49,11 @@ unit Os;
     environment at start-up; its Python mapping methods are Get,
     GetItem, SetItem, DelItem, Contains, Len, Keys, Values, Copy,
     SetDefault and Repr.
-  - Not ported: fwalk and the *at functions (no dir_fd), popen and
-    fdopen (they wrap subprocess and io), the bytes environ, fsencode /
-    fsdecode, PathLike, register_at_fork, sched_*, the extended
-    attribute, scheduling, terminal and statvfs functions,
-    add_dll_directory, startfile; on Windows also fork/exec, the uid
+  - fwalk, the functions with dir_fd and the others that only Unix
+    has (statvfs, sched_*, the extended attributes, terminals and
+    sessions) are in OsPosix, and popen and fdopen are in OsPopen.
+  - Not ported: the bytes environ, fsencode / fsdecode, PathLike,
+    register_at_fork, posix_spawn, add_dll_directory, startfile; on Windows also fork/exec, the uid
     and gid functions, getppid, uname and getloadavg (as in nt).
   - Programs that fork must take care with threads, as in C. }
 

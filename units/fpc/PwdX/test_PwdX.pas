@@ -92,6 +92,8 @@ begin
     ErrorOfUid(3999999999), 'no such uid');
   TestKit.CheckStr('EPyKeyError ''getpwuid(): uid not found: -1''',
     ErrorOfUid(-1), 'uid -1');
+  TestKit.CheckStr('EPyKeyError ''getpwuid(): uid not found: -1''',
+    ErrorOfUid(4294967295), 'the largest uid');
   TestKit.CheckStr('EPyKeyError ''getpwuid(): uid not found''',
     ErrorOfUid(Int64(1) shl 40), 'a uid out of range');
   TestKit.CheckStr('~no-such user/x',

@@ -126,6 +126,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Logging/Logging \
     units/fpc/LoggingConfig/LoggingConfig \
     units/fpc/LoggingHandlers/LoggingHandlers \
+    units/fpc/LoggingListen/LoggingListen \
     units/fpc/LoggingNet/LoggingNet \
     units/fpc/Lz4X/Lz4X \
     units/fpc/Lzma/Lzma \
@@ -177,6 +178,8 @@ units=units/fpc/Abc/Abc \
     units/fpc/Options/TablesOptions \
     units/fpc/Os/Os \
     units/fpc/OsPath/OsPath \
+    units/fpc/OsPopen/OsPopen \
+    units/fpc/OsPosix/OsPosix \
     units/fpc/PExpect/PExpect \
     units/fpc/PPrint/PPrint \
     units/fpc/Packets/Capture \
@@ -290,6 +293,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Traceback/Traceback \
     units/fpc/TypesX/TypesX \
     units/fpc/Typing/Typing \
+    units/fpc/UnicodeDataX/UnicodeDataX \
     units/fpc/UnitTest/Mock \
     units/fpc/UnitTest/PyArgs \
     units/fpc/UnitTest/UnitTest \
@@ -427,6 +431,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Logging \
     -Fu./units/fpc/LoggingConfig \
     -Fu./units/fpc/LoggingHandlers \
+    -Fu./units/fpc/LoggingListen \
     -Fu./units/fpc/LoggingNet \
     -Fu./units/fpc/Lz4X \
     -Fu./units/fpc/Lzma \
@@ -458,6 +463,8 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Options \
     -Fu./units/fpc/Os \
     -Fu./units/fpc/OsPath \
+    -Fu./units/fpc/OsPopen \
+    -Fu./units/fpc/OsPosix \
     -Fu./units/fpc/PExpect \
     -Fu./units/fpc/PPrint \
     -Fu./units/fpc/Packets \
@@ -532,6 +539,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Traceback \
     -Fu./units/fpc/TypesX \
     -Fu./units/fpc/Typing \
+    -Fu./units/fpc/UnicodeDataX \
     -Fu./units/fpc/UnitTest \
     -Fu./units/fpc/UrlParser \
     -Fu./units/fpc/UrlRequest \

@@ -89,8 +89,10 @@ begin
     ErrorOfGid(3999999999), 'no such gid');
   TestKit.CheckStr('EPyOverflowError gid is less than minimum',
     ErrorOfGid(-2), 'a gid too small');
-  TestKit.CheckStr('EPyOverflowError gid is greater than maximum',
+  TestKit.CheckStr('EPyOverflowError gid is less than minimum',
     ErrorOfGid(Int64(1) shl 40), 'a gid too large');
+  TestKit.CheckStr('EPyKeyError ''getgrgid(): gid not found: -1''',
+    ErrorOfGid(4294967295), 'the largest gid');
   TestKit.CheckStr('EPyValueError embedded null byte',
     ErrorOfName('a'#0'b'), 'a null byte');
 {$ELSE}

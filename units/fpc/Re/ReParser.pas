@@ -1123,6 +1123,9 @@ var
   I, V, EqPos: Integer;
   UpperName: string;
 begin
+  { all names, when the program has the unit UnicodeDataX }
+  if PyTypes.CharLookupHook <> nil then
+    Exit(PyTypes.CharLookupHook(Name));
   Result := -1;
   { Algorithmic CJK ideograph names }
   if Copy(Name, 1, 22) = 'CJK UNIFIED IDEOGRAPH-' then
