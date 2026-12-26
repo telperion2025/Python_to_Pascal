@@ -38,6 +38,7 @@ unit TarFileX;
     TarFileCommand, which gives the texts. }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 interface
 
@@ -584,7 +585,7 @@ implementation
 uses
   Math, zlib, Codecs, Encodings, Lzma, Bz2X, PyErrors, OsPath, Stat, Json,
   ArgParse, StringX
-  {$IFDEF UNIX}, BaseUnix, Unix{$ENDIF};
+  {$IFDEF UNIX}, BaseUnix, Unix{$ELSE}, TimeX{$ENDIF};
 
 {$IFDEF UNIX}
 type
@@ -601,6 +602,22 @@ function c_mknod(Path: PChar; Mode: LongWord; Dev: QWord): LongInt; cdecl;
   external 'c' name 'mknod';
 function c_lchown(Path: PChar; Owner, Group: LongWord): LongInt; cdecl;
   external 'c' name 'lchown';
+{$ENDIF}
+{$IFDEF WINDOWS}
+const
+  TF_FILE_WRITE_ATTRIBUTES = $100;
+  TF_SHARE_ALL = 7;
+  TF_OPEN_EXISTING = 3;
+  { without it a directory cannot be opened }
+  TF_FLAG_BACKUP_SEMANTICS = $02000000;
+
+function TF_CreateFileW(Name: PWideChar; Access, Share: LongWord;
+  Security: Pointer; Disposition, Flags: LongWord; Template: THandle):
+  THandle;
+  stdcall; external 'kernel32.dll' name 'CreateFileW';
+{ a FILETIME is 64 bits, the low half first }
+function TF_SetFileTime(H: THandle; C, A, W: PInt64): LongBool;
+  stdcall; external 'kernel32.dll' name 'SetFileTime';
 {$ENDIF}
 
 const
@@ -6615,9 +6632,7 @@ var
   St: TTarIterState;
   Info: TTarInfo;
   S: string;
-  {$IFDEF UNIX}
-  Tm: TTarLibcTm;
-  {$ENDIF}
+  Tm: {$IFDEF UNIX}TTarLibcTm{$ELSE}TStructTime{$ENDIF};
   T: Int64;
 
   procedure SafePrint(const X: string);
@@ -6674,8 +6689,10 @@ begin
           [Tm.tm_year + 1900, Tm.tm_mon + 1, Tm.tm_mday, Tm.tm_hour,
           Tm.tm_min, Tm.tm_sec]));
         {$ELSE}
-        SafePrint(FormatDateTime('yyyy-mm-dd hh:nn:ss',
-          EncodeDate(1970, 1, 1) + T / 86400.0));
+        Tm := TimeX.LocalTime(T);
+        SafePrint(SysUtils.Format('%d-%.2d-%.2d %.2d:%.2d:%.2d',
+          [Tm.TmYear, Tm.TmMon, Tm.TmMday, Tm.TmHour, Tm.TmMin,
+          Tm.TmSec]));
         {$ENDIF}
       end;
     end;
@@ -7363,6 +7380,9 @@ var
   T: Int64;
   {$IFDEF UNIX}
   Buf: TUTimBuf;
+  {$ELSE}
+  H: THandle;
+  Done: Boolean;
   {$ENDIF}
 begin
   if Info.MtimeNum.Kind = tnNone then
@@ -7374,8 +7394,15 @@ begin
   if fpUtime(TargetPath, @Buf) <> 0 then
     raise EExtractError.Create('could not change modification time');
   {$ELSE}
-  if FileSetDate(TargetPath, DateTimeToFileDate(EncodeDate(1970, 1, 1) +
-    T / 86400.0)) <> 0 then
+  { 100 ns since 1601 }
+  T := T * 10000000 + 116444736000000000;
+  H := TF_CreateFileW(PWideChar(UnicodeString(TargetPath)),
+    TF_FILE_WRITE_ATTRIBUTES, TF_SHARE_ALL, nil, TF_OPEN_EXISTING,
+    TF_FLAG_BACKUP_SEMANTICS, 0);
+  Done := (H <> THandle(-1)) and TF_SetFileTime(H, nil, @T, @T);
+  if H <> THandle(-1) then
+    FileClose(H);
+  if not Done then
     raise EExtractError.Create('could not change modification time');
   {$ENDIF}
 end;
@@ -7793,9 +7820,11 @@ begin
       Code := 1;
     end;
   end;
-  Write(Text);
+  { print() to a text file has the line ends of the system }
+  Write(StringReplace(Text, #10, LineEnding, [rfReplaceAll]));
   Flush(Output);
-  Write(ErrOutput, ErrorText);
+  Write(ErrOutput, StringReplace(ErrorText, #10, LineEnding,
+    [rfReplaceAll]));
   if Code <> 0 then
     Halt(Code);
 end;

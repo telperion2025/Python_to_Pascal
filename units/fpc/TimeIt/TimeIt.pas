@@ -537,16 +537,19 @@ end;
 procedure TimeItMain(Statement: TStatementFunc);
 var
   Args: TStringArray;
-  ErrorText: string;
+  Text, ErrorText: string;
   I, Code: Integer;
 begin
   Args := nil;
   SetLength(Args, ParamCount);
   for I := 1 to ParamCount do
     Args[I - 1] := ParamStr(I);
-  Write(TimeItOutput(Args, Statement, ErrorText, Code));
+  Text := TimeItOutput(Args, Statement, ErrorText, Code);
+  { print() to a text file has the line ends of the system }
+  Write(StringReplace(Text, #10, LineEnding, [rfReplaceAll]));
   Flush(Output);
-  Write(ErrOutput, ErrorText);
+  Write(ErrOutput, StringReplace(ErrorText, #10, LineEnding,
+    [rfReplaceAll]));
   if Code <> 0 then
     Halt(Code);
 end;

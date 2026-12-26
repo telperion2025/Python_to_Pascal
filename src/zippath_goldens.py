@@ -50,7 +50,8 @@ def info(p):
 
 
 def write(p, mode, text):
-    with p.open(mode, **({} if 'b' in mode else {'encoding': 'utf-8'})) as f:
+    with p.open(mode, **({} if 'b' in mode else {
+            'encoding': 'utf-8', 'newline': '\n'})) as f:
         f.write(text.encode() if 'b' in mode else text)
     return p.read_text(encoding='utf-8')
 

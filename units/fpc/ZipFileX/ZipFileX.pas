@@ -2923,14 +2923,14 @@ var
   Z: TZipInfo;
 begin
   Result := PadRight('File Name', 46) + ' ' + PadLeft('Modified    ', 19) +
-    ' ' + PadLeft('Size', 12) + LineEnding;
+    ' ' + PadLeft('Size', 12) + #10;
   for I := 0 to FFileCount - 1 do
   begin
     Z := FFileList[I];
     Result := Result + PadRight(Z.Filename, 46) + ' ' +
       Format('%d-%.2d-%.2d %.2d:%.2d:%.2d', [Z.Year, Z.Month, Z.Day,
       Z.Hour, Z.Minute, Z.Second]) + ' ' +
-      PadLeft(IntToStr(Z.FileSize), 12) + LineEnding;
+      PadLeft(IntToStr(Z.FileSize), 12) + #10;
   end;
 end;
 
@@ -3838,9 +3838,11 @@ begin
       Code := 1;
     end;
   end;
-  Write(Text);
+  { print() to a text file has the line ends of the system }
+  Write(StringReplace(Text, #10, LineEnding, [rfReplaceAll]));
   Flush(Output);
-  Write(ErrOutput, ErrorText);
+  Write(ErrOutput, StringReplace(ErrorText, #10, LineEnding,
+    [rfReplaceAll]));
   if Code <> 0 then
     Halt(Code);
 end;

@@ -138,7 +138,8 @@ begin
   if Pos('b', Mode) > 0 then
     F := ZipPath.Open(P, Mode)
   else
-    F := ZipPath.Open(P, Mode, 'utf-8');
+    { else a line end is two characters on Windows }
+    F := ZipPath.Open(P, Mode, 'utf-8', '', #10);
   try
     if F is TTextIOWrapper then
       TTextIOWrapper(F).Write(Text)
