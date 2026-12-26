@@ -852,6 +852,23 @@ def build():
               'NTC.Inner', 'NTC.Inner.g', 'NTCSub', 'Base.n', 'ntf',
               'Marked']:
         step('hints', e)
+    step('module', 'aliases', ALIASES)
+    for e in ALIAS_EVALS.splitlines():
+        step('eval', e)
+    for e in ['A', 'L', 'L[int]']:
+        step('origin', e)
+        step('args', e)
+    for a, b in [('A', 'A'), ('A', 'L'), ('L[int]', 'L[int]'),
+                 ('L[int]', 'L[str]'), ('A', 'A.__value__')]:
+        step('eq', a, b)
+    for e in ['A', 'L[int]', 'L.__type_params__[0]']:
+        step('type', e)
+    step('isinst', 'A', 'TypeAliasType')
+    step('isinst', 'L[int]', 'TypeAliasType')
+    step('isinst', '1', 'A')
+    step('issub', 'int', 'A')
+    step('hints', 'K')
+    step('hints', 'uses')
     step('module', 'bad_ts1',
          'from typing import Generic, List, TypeVar, TypeVarTuple, Unpack'
          '\n\nT = TypeVar("T")\n'
@@ -864,14 +881,182 @@ def build():
     return '\n'.join(out) + '\n'
 
 
+# the statement type X = ..., TypeAliasType and two decorators
+ALIASES = '''from typing import (Annotated, Callable, ClassVar, Generic, List,
+                    Literal, Optional, TypeAliasType, TypeVar, Union,
+                    dataclass_transform, final, no_type_check,
+                    no_type_check_decorator)
+
+T = TypeVar('T')
+type A = int
+type L[T1] = list[T1]
+type R = Later | None
+type Bad = nope.x
+type Bound[T1: Later, *Ts, **P, U: (int, str), V: list[T1]] = list[T1]
+
+
+class Later:
+    pass
+
+
+class K:
+    X = int
+    type A = X
+    type G[X] = dict[X, Later]
+    a: A
+    g: G[str]
+
+
+class Plain:
+    pass
+
+
+@dataclass_transform(order_default=True)
+class Marked:
+    pass
+
+
+def fun(x: int):
+    pass
+
+
+def uses(a: A, b: L[int]) -> A:
+    pass
+
+
+M = TypeAliasType('M', dict[str, T], type_params=(T,))
+'''
+
+ALIAS_EVALS = '''A
+A.__name__
+A.__value__
+A.__type_params__
+A.__parameters__
+A.__module__
+A.__qualname__
+A.nope
+A.__doc__
+A()
+A[int]
+A | int
+int | A
+A | None
+None | A
+A | A
+A | 'x'
+A | 1
+A | T
+T | A
+L
+L.__value__
+L.__type_params__
+L.__parameters__
+L[int]
+L[int, str]
+L[()]
+L[T]
+L[T][int]
+L[T].__parameters__
+L[int] | None
+L[int] | L[int]
+L[int].__value__
+L[*tuple[int]]
+R.__value__
+Bad
+Bound.__type_params__
+Bound.__parameters__
+Bound.__type_params__[0].__infer_variance__
+Bound.__type_params__[0].__bound__
+Bound.__type_params__[0].__constraints__
+Bound.__type_params__[0].__module__
+Bound.__type_params__[3].__constraints__
+Bound.__type_params__[3].__bound__
+Bound.__type_params__[4].__bound__
+Bound.__type_params__[1].__module__
+Bound.__type_params__[2].__infer_variance__
+Bound[int, str, [int], str, A]
+K.A
+K.A.__value__
+K.A.__module__
+K.G.__value__
+M
+M.__module__
+M.__value__
+M[int]
+M.__type_params__
+list[A]
+list[L]
+list[L].__parameters__
+list[L][int]
+List[A]
+List[L].__parameters__
+List[L][int]
+Optional[A]
+Union[A, int]
+Union[L[int], None]
+Annotated[A, 1]
+ClassVar[L]
+Callable[[L], L]
+tuple[L, ...]
+Literal[A]
+Generic[L]
+TypeAliasType
+TypeAliasType.__module__
+TypeAliasType('N', int)
+TypeAliasType('N', int).__type_params__
+TypeAliasType('N', int, type_params=())[int]
+TypeAliasType()
+TypeAliasType('N')
+TypeAliasType(name='N')
+TypeAliasType(1, int)
+TypeAliasType('N', int, type_params=[T])
+TypeAliasType('N', int, type_params=1)
+TypeAliasType('N', int, type_params=(int,)).__type_params__
+TypeAliasType('N', int, type_params=(int,)).__parameters__
+TypeAliasType('N', int, (T,))
+TypeAliasType('N', 1, 2, 3)
+TypeAliasType('N', int, foo=1)
+TypeAliasType('N', int, name='M')
+TypeAliasType('N', int, value='M')
+TypeAliasType(name='N', value=3).__value__
+TypeAliasType(name='N', value=3, type_params=(), x=1)
+TypeAliasType('N', T, type_params=(T,))[int].__name__
+no_type_check_decorator()
+no_type_check_decorator(1)
+no_type_check_decorator(1, 2)
+no_type_check_decorator(no_type_check)
+no_type_check_decorator(no_type_check).__wrapped__
+no_type_check_decorator(len)
+no_type_check_decorator(final)(Plain)
+Plain.__no_type_check__
+Plain.__final__
+no_type_check_decorator(fun)
+no_type_check_decorator(fun).__name__
+no_type_check_decorator.__doc__
+dataclass_transform()
+dataclass_transform()(Plain)
+Plain.__dataclass_transform__
+dataclass_transform()(fun)
+fun.__dataclass_transform__
+dataclass_transform(1)
+dataclass_transform(1, 2)
+dataclass_transform()()
+dataclass_transform()(1)
+dataclass_transform()(int)
+dataclass_transform(eq_default=False, frozen_default=1, field_specifiers=(int, fun), zz=3)(Plain)
+Plain.__dataclass_transform__
+Marked.__dataclass_transform__
+dataclass_transform.__doc__'''
+
 TYPING_DEFS = ('cast', 'assert_type', 'get_type_hints', 'get_origin',
                'get_args', 'final', 'overload', 'get_overloads',
                'clear_overloads', '_overload_dummy', 'runtime_checkable',
                'is_typeddict', 'NamedTuple', 'TypedDict', 'override',
-               'no_type_check', 'assert_never', 'reveal_type')
+               'no_type_check', 'no_type_check_decorator', 'assert_never',
+               'reveal_type', 'dataclass_transform')
 
-# the model has no type parameters, and the defs run before the forms are
-# made: these two parts of the heads are left out
+# the model has no type parameters of functions, and the defs run before
+# the forms are made: these two parts of the heads are left out
 HEADS = {
     'def assert_never(arg: Never, /) -> Never:':
         'def assert_never(arg, /):',
@@ -893,7 +1078,19 @@ def typing_source():
             if node.decorator_list:
                 raise SystemExit('a decorator on ' + node.name)
             text = ''.join(lines[node.lineno - 1:node.end_lineno])
-            head, rest = text.split('\n', 1)
+            # the head of dataclass_transform has a line for each parameter
+            end = 1 if node.name != 'dataclass_transform' else (
+                node.body[0].lineno - node.lineno)
+            split = text.splitlines(keepends=True)
+            head = ''.join(split[:end]).rstrip('\n')
+            rest = ''.join(split[end:])
+            if end > 1:
+                head = ('def dataclass_transform(*, eq_default=True, '
+                        'order_default=False,\n'
+                        '                        kw_only_default=False, '
+                        'frozen_default=False,\n'
+                        '                        field_specifiers=(), '
+                        '**kwargs):')
             out.append(HEADS.get(head, head) + '\n' + rest)
     return '\n\n'.join(out) + '\n'
 

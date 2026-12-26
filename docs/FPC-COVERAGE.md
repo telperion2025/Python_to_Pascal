@@ -15,8 +15,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| full | 31 | repo port documents complete in-scope API |
-| subset | 106 | partial repo port; documented gaps remain |
+| full | 32 | repo port documents complete in-scope API |
+| subset | 105 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 6 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 0 | portable core possible; OS/external backend needed |
@@ -65,7 +65,7 @@ Total inventoried public module names: **212**.
 | `collections` | subset | solid | CollectionsX | deque of any type (TPyDeque<T>, 4005 CPython steps); Counter/defaultdict/ChainMap + namedtuple/UserDict/UserList/UserString; see NOTICE for adaptations | units/fpc + per-unit NOTICE/header |
 | `colorsys` | full | solid | ColorSys | all six conversions + constants; out-param tuple returns | units/fpc + per-unit NOTICE/header |
 | `compileall` | out of scope | — | — | not currently targeted | curated scope |
-| `concurrent` | subset | solid | Futures | translation of futures/_base.py and thread.py over Threading: Future, wait, as_completed, map, ThreadPoolExecutor; method callables; no ProcessPoolExecutor | units/fpc + per-unit NOTICE/header |
+| `concurrent` | full | solid | Futures | translation of futures/_base.py, thread.py and process.py (unit FuturesProcess): Future, wait, as_completed, map, ThreadPoolExecutor, and ProcessPoolExecutor over Multiprocessing with fork and spawn; method callables; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `configparser` | subset | solid | ConfigParserX | configparser translated whole: read_dict, converters, section proxies, options without a value, all interpolations; 450 CPython scripts; one parser class | units/fpc + per-unit NOTICE/header |
 | `contextlib` | subset | solid | ContextLib | ExitStack/closing/suppress/nullcontext/chdir/redirect_stdout/redirect_stderr/ContextDecorator; 1500 CPython ExitStack goldens; no generator or async CMs | units/fpc + per-unit NOTICE/header |
 | `contextvars` | subset | solid | ContextVars | ContextVar/Token/Context incl. the Mapping API over explicit contexts; single-context model; see NOTICE | units/fpc + per-unit NOTICE/header |
@@ -227,9 +227,9 @@ Total inventoried public module names: **212**.
 | `turtle` | out of scope | — | — | not currently targeted | curated scope |
 | `turtledemo` | out of scope | — | — | not currently targeted | curated scope |
 | `types` | subset | solid | TypesX | Lib/types.py over the PyObjects model: every name of the module, new_class/prepare_class/resolve_bases/get_original_bases, coroutine, DynamicClassAttribute, SimpleNamespace, MappingProxyType and the other constructors; metaclass hooks and exec_body in Pascal; no code, frame or generator objects; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `typing` | subset | solid | Typing | typing.py on the object model: forms, TypeVar, ParamSpec/Concatenate, TypeVarTuple/Unpack, Generic, runtime-checkable Protocol, TypedDict, NamedTuple, overload, override, no_type_check, NewType, get_origin/get_args/get_type_hints, plus a TExpr data model; no TypeAliasType or dataclass_transform; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `typing` | subset | solid | Typing | typing.py on the object model: forms, TypeVar, ParamSpec/Concatenate, TypeVarTuple/Unpack, Generic, runtime-checkable Protocol, TypedDict, NamedTuple, overload, override, no_type_check, NewType, TypeAliasType and the type statement, dataclass_transform, get_origin/get_args/get_type_hints, plus a TExpr data model; no type parameters of functions and classes; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `unicodedata` | full | solid | UnicodeDataX | whole module with character names, normalization and ucd_3_2_0; tables from CPython 3.12.13 | units/fpc + per-unit NOTICE/header |
-| `unittest` | subset | usable | UnitTest | TestCase with all assertions, suites, results, the text runner and its command line, and unittest.mock (units UnitTest and Mock); 943 CPython results; no discovery by file, no AsyncMock or create_autospec | units/fpc + per-unit NOTICE/header |
+| `unittest` | subset | usable | UnitTest | TestCase with all assertions, suites, results, the text runner and its command line, IsolatedAsyncioTestCase and unittest.mock with AsyncMock (units UnitTest, Mock and UnitTestAsync); 1037 CPython results; no discovery by file, no create_autospec | units/fpc + per-unit NOTICE/header |
 | `urllib` | subset | solid | UrlParser/UrlRequest/RobotParser | urllib.parse subset (split/parse/join/quote/qsl); urllib.request, error and response with every handler, against 464 CPython steps; urllib.robotparser (RobotParser), 400 CPython files; no URLopener | units/fpc + per-unit NOTICE/header |
 | `uu` | out of scope | — | — | not currently targeted | curated scope |
 | `uuid` | RTL already | — | UUID/SysUtils | FPC UUID + GUID helpers; not full Python uuid API | curated FPC RTL/FCL |

@@ -55,8 +55,8 @@ unit Futures;
   - The callback-failure log message is formatted before logging
     (record.msg holds the Future's repr instead of %r with an args
     tuple); the logged text is the same.
-  - Not ported: ProcessPoolExecutor and its process machinery, fork
-    support (os.register_at_fork), __class_getitem__.
+  - ProcessPoolExecutor is in the unit FuturesProcess.
+  - Not ported: fork support (os.register_at_fork), __class_getitem__.
   - Programs using this unit must list cthreads first in their uses
     clause on UNIX (FPC requirement). }
 
@@ -91,6 +91,8 @@ type
   { BrokenExecutor(RuntimeError) }
   EBrokenExecutor = class(EThreadingError);
   EBrokenThreadPool = class(EBrokenExecutor);
+  { of the unit FuturesProcess }
+  EBrokenProcessPool = class(EBrokenExecutor);
 
   { a stored exception: its Python class name and str() }
   TFutExc = record
@@ -220,14 +222,17 @@ type
   TFutMapIterator = class
   private
     FFs: TFutureArray;          { reversed; popped from the end }
-    FOwned: TFutureArray;       { all the futures, freed with the iterator }
     FTimeout: Double;
     FEndTime: Double;
     FStage: Integer;
     procedure Finish;
   public
+    { the time runs from here on }
+    constructor Create(Timeout: Double);
     destructor Destroy; override;
-    function Next(out V: TJsonValue): Boolean;
+    { the futures of the calls, which are freed with their executor }
+    procedure SetFutures(const Fs: TFutureArray);
+    function Next(out V: TJsonValue): Boolean; virtual;
     procedure Close;
   end;
 
@@ -419,6 +424,8 @@ begin
     raise EInvalidStateError.CreatePy(X.PyType, X.Message)
   else if X.PyType = 'BrokenThreadPool' then
     raise EBrokenThreadPool.CreatePy(X.PyType, X.Message)
+  else if X.PyType = 'BrokenProcessPool' then
+    raise EBrokenProcessPool.CreatePy(X.PyType, X.Message)
   else if X.PyType = 'BrokenExecutor' then
     raise EBrokenExecutor.CreatePy(X.PyType, X.Message)
   else if X.PyType = 'Error' then
@@ -1325,10 +1332,7 @@ var
   Args: array of TJsonValue;
   Fs: TFutureArray;
 begin
-  Result := TFutMapIterator.Create;
-  Result.FTimeout := Timeout;
-  if not IsNone(Timeout) then
-    Result.FEndTime := Timeout + MonoTime;
+  Result := TFutMapIterator.Create(Timeout);
   { zip(*iterables) }
   { the shortest list tells how many calls there are }
   N := -1;
@@ -1350,18 +1354,11 @@ begin
       Fs[High(Fs)] := Submit(Fn, Args);
     end;
   except
-    { free those that were made before the error }
-    Result.FOwned := Fs;
-    Result.FStage := 2;
+    { the calls that were made before the error go on }
     Result.Free;
     raise;
   end;
-  { the iterator frees them }
-  Result.FOwned := Fs;
-  { fs.reverse() happens in result_iterator }
-  SetLength(Result.FFs, Length(Fs));
-  for I := 0 to High(Fs) do
-    Result.FFs[I] := Fs[High(Fs) - I];
+  Result.SetFutures(Fs);
 end;
 
 procedure TFutExecutor.Shutdown(Wait: Boolean; CancelFutures: Boolean);
@@ -1369,6 +1366,24 @@ begin
 end;
 
 { ---- the map result_iterator ---- }
+
+constructor TFutMapIterator.Create(Timeout: Double);
+begin
+  inherited Create;
+  FTimeout := Timeout;
+  if not IsNone(Timeout) then
+    FEndTime := Timeout + MonoTime;
+end;
+
+procedure TFutMapIterator.SetFutures(const Fs: TFutureArray);
+var
+  I: Integer;
+begin
+  { fs.reverse() happens in result_iterator }
+  SetLength(FFs, Length(Fs));
+  for I := 0 to High(Fs) do
+    FFs[I] := Fs[High(Fs) - I];
+end;
 
 destructor TFutMapIterator.Destroy;
 begin
@@ -1523,12 +1538,16 @@ var
   GlobalShutdownLock: TThrLock = nil;
   ExitHook: TFutExitHook = nil;
   ExecutorCounter: Integer = 0;
+  { a process forked from this one has the lists, but not the threads }
+  OwnerPid: SizeUInt = 0;
 
 procedure TFutExitHook.PythonExit;
 var
   Items: array of TFutThreadQueue;
   I: Integer;
 begin
+  if GetProcessID <> OwnerPid then
+    Exit;
   GlobalShutdownLock.Acquire;
   try
     { no new work from now on }
@@ -1921,6 +1940,7 @@ begin
 end;
 
 initialization
+  OwnerPid := GetProcessID;
   GlobalShutdownLock := TThrLock.Create;
   ExitHook := TFutExitHook.Create;
   { so that all workers end before the program does }

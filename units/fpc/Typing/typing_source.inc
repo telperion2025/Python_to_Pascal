@@ -295,8 +295,19 @@ const
     '                no_type_check(obj)'#10'    try:'#10 +
     '        arg.__no_type_check__ = True'#10 +
     '    except TypeError:  # built-in classes'#10'        pass'#10 +
-    '    return arg'#10#10#10'def _overload_dummy(*args, **kwds):' +
-    #10'    """Helper for @overload to raise when called."""'#10 +
+    '    return arg'#10#10#10 +
+    'def no_type_check_decorator(decorator):'#10 +
+    '    """Decorator to give another decorator the @no_type_check' +
+    ' effect.'#10#10 +
+    '    This wraps the decorator with something that wraps the de' +
+    'corated'#10'    function in @no_type_check.'#10'    """'#10 +
+    '    @functools.wraps(decorator)'#10 +
+    '    def wrapped_decorator(*args, **kwds):'#10 +
+    '        func = decorator(*args, **kwds)'#10 +
+    '        func = no_type_check(func)'#10'        return func'#10 +
+    #10'    return wrapped_decorator'#10#10#10 +
+    'def _overload_dummy(*args, **kwds):'#10 +
+    '    """Helper for @overload to raise when called."""'#10 +
     '    raise NotImplementedError('#10 +
     '        "You should not call an overloaded function. "'#10 +
     '        "A series of @overload-decorated functions "'#10 +
@@ -474,8 +485,74 @@ const
     '    argument and returns the argument unchanged.'#10'    """' +
     #10 +
     '    print(f"Runtime type is {type(obj).__name__!r}", file=sys' +
-    '.stderr)'#10'    return obj'#10#10#10'def override(method, /):' +
+    '.stderr)'#10'    return obj'#10#10#10 +
+    'def dataclass_transform(*, eq_default=True, order_default=Fal' +
+    'se,'#10 +
+    '                        kw_only_default=False, frozen_default' +
+    '=False,'#10 +
+    '                        field_specifiers=(), **kwargs):'#10 +
+    '    """Decorator to mark an object as providing dataclass-lik' +
+    'e behaviour.'#10#10 +
+    '    The decorator can be applied to a function, class, or met' +
+    'aclass.'#10#10'    Example usage with a decorator function::' +
+    #10#10'        @dataclass_transform()'#10 +
+    '        def create_model[T](cls: type[T]) -> type[T]:'#10 +
+    '            ...'#10'            return cls'#10#10 +
+    '        @create_model'#10'        class CustomerModel:'#10 +
+    '            id: int'#10'            name: str'#10#10 +
+    '    On a base class::'#10#10'        @dataclass_transform()'#10 +
+    '        class ModelBase: ...'#10#10 +
+    '        class CustomerModel(ModelBase):'#10 +
+    '            id: int'#10'            name: str'#10#10 +
+    '    On a metaclass::'#10#10'        @dataclass_transform()'#10 +
+    '        class ModelMeta(type): ...'#10#10 +
+    '        class ModelBase(metaclass=ModelMeta): ...'#10#10 +
+    '        class CustomerModel(ModelBase):'#10 +
+    '            id: int'#10'            name: str'#10#10 +
+    '    The ``CustomerModel`` classes defined above will'#10 +
+    '    be treated by type checkers similarly to classes created ' +
+    'with'#10'    ``@dataclasses.dataclass``.'#10 +
+    '    For example, type checkers will assume these classes have' +
+    #10'    ``__init__`` methods that accept ``id`` and ``name``.' +
+    #10#10 +
+    '    The arguments to this decorator can be used to customize ' +
+    'this behavior:'#10 +
+    '    - ``eq_default`` indicates whether the ``eq`` parameter i' +
+    's assumed to be'#10 +
+    '        ``True`` or ``False`` if it is omitted by the caller.' +
     #10 +
+    '    - ``order_default`` indicates whether the ``order`` param' +
+    'eter is'#10 +
+    '        assumed to be True or False if it is omitted by the c' +
+    'aller.'#10 +
+    '    - ``kw_only_default`` indicates whether the ``kw_only`` p' +
+    'arameter is'#10 +
+    '        assumed to be True or False if it is omitted by the c' +
+    'aller.'#10 +
+    '    - ``frozen_default`` indicates whether the ``frozen`` par' +
+    'ameter is'#10 +
+    '        assumed to be True or False if it is omitted by the c' +
+    'aller.'#10 +
+    '    - ``field_specifiers`` specifies a static list of support' +
+    'ed classes'#10 +
+    '        or functions that describe fields, similar to ``datac' +
+    'lasses.field()``.'#10 +
+    '    - Arbitrary other keyword arguments are accepted in order' +
+    ' to allow for'#10'        possible future extensions.'#10#10 +
+    '    At runtime, this decorator records its arguments in the'#10 +
+    '    ``__dataclass_transform__`` attribute on the decorated ob' +
+    'ject.'#10'    It has no other runtime effect.'#10#10 +
+    '    See PEP 681 for more details.'#10'    """'#10 +
+    '    def decorator(cls_or_fn):'#10 +
+    '        cls_or_fn.__dataclass_transform__ = {'#10 +
+    '            "eq_default": eq_default,'#10 +
+    '            "order_default": order_default,'#10 +
+    '            "kw_only_default": kw_only_default,'#10 +
+    '            "frozen_default": frozen_default,'#10 +
+    '            "field_specifiers": field_specifiers,'#10 +
+    '            "kwargs": kwargs,'#10'        }'#10 +
+    '        return cls_or_fn'#10'    return decorator'#10#10#10 +
+    'def override(method, /):'#10 +
     '    """Indicate that a method is intended to override a metho' +
     'd in a base class.'#10#10'    Usage::'#10#10 +
     '        class Base:'#10'            def method(self) -> None:' +

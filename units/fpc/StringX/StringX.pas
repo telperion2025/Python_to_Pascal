@@ -1043,6 +1043,9 @@ begin
     jkNumber:
       if V.IsInt then
         Result := IntToStr(V.IntValue)
+      { an integer that Int64 cannot hold }
+      else if V.IntText <> '' then
+        Result := V.IntText
       else
         Result := PythonFloatRepr(V.NumberValue);
     jkString: Result := V.StringValue;
@@ -3265,7 +3268,10 @@ begin
   TypeCh := Arg.Ch;
   if not ((V.Kind = jkNumber) or (V.Kind = jkBool)) then
     WrongType;
-  if (V.Kind = jkNumber) and not V.IsInt then
+  { an integer that Int64 cannot hold }
+  if (V.Kind = jkNumber) and (V.IntText <> '') then
+    DecS := V.IntText
+  else if (V.Kind = jkNumber) and not V.IsInt then
   begin
     { these three take whole numbers only }
     if TypeCh in ['o', 'x', 'X'] then
