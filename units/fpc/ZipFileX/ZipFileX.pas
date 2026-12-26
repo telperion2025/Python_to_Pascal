@@ -48,8 +48,9 @@ unit ZipFileX;
       ones passed to WriteStrInfo/OpenWriteInfo/MkDirInfo, and
       frees them in its destructor. TZipExtFile/TZipWriteFile
       objects must be freed before their ZipFile.
-    - PyZipFile, zipfile.Path and the command-line interface are
-      not ported. }
+    - zipfile.Path is in the ZipPath unit. The command line "python -m
+      zipfile" is ZipFileMain, or ZipFileCommand, which gives the texts.
+    - PyZipFile is not ported: it compiles Python modules. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -382,7 +383,8 @@ type
     property Comment: string read FComment write SetComment;
     property ArchiveComment: string read FComment write SetComment;
     property Mode: Char read FMode;
-    property Filename: string read FFilename;
+    { can be set, as in Python: ZipPath and Repr show it }
+    property Filename: string read FFilename write FFilename;
     property Compression: Integer read FCompression write FCompression;
     property CompressLevel: Integer read FCompressLevel
       write FCompressLevel;
@@ -400,10 +402,20 @@ function StripExtra(const Extra: string;
   const XIds: array of Integer): string;
 function SanitizeFilename(const AFilename: string): string;
 
+{ main(), the command line: Text is what it writes to standard output, up to
+  an exception too, and ErrorText what goes to standard error. The result is
+  the exit status. EArgParseHelp for -h, EArgumentError for a mistake in
+  Args; the errors of the archive are raised, as in Python. }
+function ZipFileCommand(const Args: array of string; var Text: string;
+  out ErrorText: string): Integer;
+{ main() itself; it ends the program after an error }
+procedure ZipFileMain;
+
 implementation
 
 uses
-  Math, zlib, DateUtils, Codecs, Encodings, Lzma, Bz2X, PyErrors, OsPath, Stat
+  Math, zlib, DateUtils, Codecs, Encodings, Lzma, Bz2X, PyErrors, OsPath, Stat,
+  ArgParse, StringX
   {$IFDEF UNIX}, BaseUnix{$ENDIF};
 
 const
@@ -2482,7 +2494,14 @@ begin
   FFilename := AFile;
   FOwnStream := True;
   { modeDict: r->rb, w->w+b, x->x+b, a->r+b (falling back to w+b) }
-  Exists := FileExists(AFile);
+  Exists := FileExists(AFile) and not DirectoryExists(AFile);
+  if (Mode <> 'x') and DirectoryExists(AFile) then
+    { DOWNPORT: raise -> error code }
+{$IFDEF WINDOWS}
+    raise EZipOSError.Create(OsErrorText(AFile, 13, 'Permission denied'));
+{$ELSE}
+    raise EZipOSError.Create(OsErrorText(AFile, 21, 'Is a directory'));
+{$ENDIF}
   try
     case Mode of
       'r':
@@ -2878,11 +2897,17 @@ begin
   Result := False;
 end;
 
+{ W counts characters, as in Python }
 function PadRight(const S: string; W: Integer): string;
+var
+  C: Char;
 begin
+  for C in S do
+    if (Ord(C) and $C0) <> $80 then
+      Dec(W);
   Result := S;
-  while Length(Result) < W do
-    Result := Result + ' ';
+  if W > 0 then
+    Result := S + StringOfChar(' ', W);
 end;
 
 function PadLeft(const S: string; W: Integer): string;
@@ -2898,14 +2923,14 @@ var
   Z: TZipInfo;
 begin
   Result := PadRight('File Name', 46) + ' ' + PadLeft('Modified    ', 19) +
-    ' ' + PadLeft('Size', 12) + LineEnding;
+    ' ' + PadLeft('Size', 12) + #10;
   for I := 0 to FFileCount - 1 do
   begin
     Z := FFileList[I];
     Result := Result + PadRight(Z.Filename, 46) + ' ' +
       Format('%d-%.2d-%.2d %.2d:%.2d:%.2d', [Z.Year, Z.Month, Z.Day,
       Z.Hour, Z.Minute, Z.Second]) + ' ' +
-      PadLeft(IntToStr(Z.FileSize), 12) + LineEnding;
+      PadLeft(IntToStr(Z.FileSize), 12) + #10;
   end;
 end;
 
@@ -3609,6 +3634,217 @@ begin
   StreamWrite(FFp, FComment);
   if FMode = 'a' then
     FFp.Size := FFp.Position;
+end;
+
+{ ---- main ---- }
+
+{ sorted(os.listdir(Path)) }
+function SortedDir(const Path: string): TStringArray;
+var
+  Rec: TSearchRec;
+  L: TStringList;
+  I: Integer;
+begin
+  L := TStringList.Create;
+  try
+    L.CaseSensitive := True;
+    L.UseLocale := False;
+    if FindFirst(IncludeTrailingPathDelimiter(Path) + '*',
+      faAnyFile, Rec) = 0 then
+      repeat
+        if (Rec.Name <> '.') and (Rec.Name <> '..') then
+          L.Add(Rec.Name);
+      until FindNext(Rec) <> 0;
+    SysUtils.FindClose(Rec);
+    L.Sort;
+    Result := nil;
+    SetLength(Result, L.Count);
+    for I := 0 to L.Count - 1 do
+      Result[I] := L[I];
+  finally
+    L.Free;
+  end;
+end;
+
+procedure AddToZip(Zip: TZipFile; const Path, ZipPath: string);
+var
+  Name: string;
+begin
+  if HostPath.IsDir(Path) then
+  begin
+    if ZipPath <> '' then
+      Zip.Write(Path, ZipPath);
+    for Name in SortedDir(Path) do
+      AddToZip(Zip, HostPath.Join([Path, Name]),
+        HostPath.Join([ZipPath, Name]));
+  end
+  else if HostPath.IsFile(Path) then
+    Zip.Write(Path, ZipPath, ZIP_DEFLATED);
+  { else: ignore }
+end;
+
+function ZipFileCommand(const Args: array of string; var Text: string;
+  out ErrorText: string): Integer;
+var
+  Parser: TArgumentParser;
+  Options: TParsedArguments;
+  Group: TMutuallyExclusiveGroup;
+  A: TArgument;
+  List, Names: TStringArray;
+  Zip: TZipFile;
+  Encoding, BadFile, ZipPath: string;
+  I: Integer;
+
+  function OpenZip(const FileName: string): TZipFile;
+  begin
+    Result := TZipFile.Create(FileName, 'r', ZIP_STORED, True,
+      ZIP_LEVEL_NONE, True, Encoding);
+  end;
+
+begin
+  Result := 0;
+  ErrorText := '';
+  List := nil;
+  SetLength(List, Length(Args));
+  for I := 0 to High(Args) do
+    List[I] := Args[I];
+  Options := nil;
+  Zip := nil;
+  Parser := TArgumentParser.Create('zipfile.py');
+  try
+    Parser.Description :=
+      'A simple command-line interface for zipfile module.';
+    Group := Parser.AddMutuallyExclusiveGroup(True);
+    A := Group.AddArgument(['-l', '--list']);
+    A.Metavar := '<zipfile>';
+    A.HelpText := 'Show listing of a zipfile';
+    A := Group.AddArgument(['-e', '--extract']);
+    A.Nargs := anCount;
+    A.NargsCount := 2;
+    A.Metavars := ['<zipfile>', '<output_dir>'];
+    A.HelpText := 'Extract zipfile into target dir';
+    A := Group.AddArgument(['-c', '--create']);
+    A.Nargs := anOneOrMore;
+    A.Metavars := ['<name>', '<file>'];
+    A.HelpText := 'Create zipfile from sources';
+    A := Group.AddArgument(['-t', '--test']);
+    A.Metavar := '<zipfile>';
+    A.HelpText := 'Test if a zipfile is valid';
+    A := Parser.AddArgument('--metadata-encoding');
+    A.Metavar := '<encoding>';
+    A.HelpText := 'Specify encoding of member names for -l, -e and -t';
+
+    Options := Parser.ParseArgs(List);
+    Encoding := Options.GetString('metadata_encoding');
+
+    if Options.IsSet('test') then
+    begin
+      Zip := OpenZip(Options.GetString('test'));
+      BadFile := Zip.TestZip;
+      if BadFile <> '' then
+        Text := Text + 'The following enclosed file is corrupted: ' +
+          StringX.PythonReprStr(BadFile) + #10;
+      Text := Text + 'Done testing'#10;
+    end
+    else if Options.IsSet('list') then
+    begin
+      Zip := OpenZip(Options.GetString('list'));
+      Text := Text + Zip.PrintDir;
+    end
+    else if Options.IsSet('extract') then
+    begin
+      Names := Options.GetList('extract');
+      Zip := OpenZip(Names[0]);
+      Zip.ExtractAll(Names[1]);
+    end
+    else
+    begin
+      if Encoding <> '' then
+      begin
+        ErrorText := 'Non-conforming encodings not supported with -c.'#10;
+        Exit(1);
+      end;
+      Names := Options.GetList('create');
+      Zip := TZipFile.Create(Names[0], 'w');
+      for I := 1 to High(Names) do
+      begin
+        ZipPath := HostPath.BaseName(Names[I]);
+        if ZipPath = '' then
+          ZipPath := HostPath.BaseName(
+            HostPath.DirName(Names[I]));
+        if (ZipPath = '.') or (ZipPath = '..') then
+          ZipPath := '';
+        AddToZip(Zip, Names[I], ZipPath);
+      end;
+      Zip.Close;
+    end;
+  finally
+    Zip.Free;
+    Options.Free;
+    Parser.Free;
+  end;
+end;
+
+{ the Python class of an exception of this unit }
+function ExcName(E: Exception): string;
+begin
+  if E is EPyError then
+    Exit(EPyError(E).PyName);
+  if E is EBadZipFile then
+    Exit('zipfile.BadZipFile');
+  if E is ELargeZipFile then
+    Exit('zipfile.LargeZipFile');
+  { EZipOSError has the errno in its text only }
+  if E is EZipOSError then
+    case Copy(E.Message, 1, 9) of
+      '[Errno 2]': Exit('FileNotFoundError');
+      '[Errno 13': Exit('PermissionError');
+      '[Errno 17': Exit('FileExistsError');
+      '[Errno 20': Exit('NotADirectoryError');
+      '[Errno 21': Exit('IsADirectoryError');
+    end;
+  Result := E.ClassName;
+  if Copy(Result, 1, 4) = 'EZip' then
+    Delete(Result, 1, 4);
+end;
+
+procedure ZipFileMain;
+var
+  Args: TStringArray;
+  Text, ErrorText: string;
+  I, Code: Integer;
+begin
+  Args := nil;
+  SetLength(Args, ParamCount);
+  for I := 1 to ParamCount do
+    Args[I - 1] := ParamStr(I);
+  Text := '';
+  try
+    Code := ZipFileCommand(Args, Text, ErrorText);
+  except
+    on E: EArgParseHelp do
+    begin
+      Text := E.Message;
+      Code := 0;
+    end;
+    on E: EArgumentError do
+    begin
+      ErrorText := E.StderrText;
+      Code := 2;
+    end;
+    on E: Exception do
+    begin
+      ErrorText := ExcName(E) + ': ' + E.Message + #10;
+      Code := 1;
+    end;
+  end;
+  { print() to a text file has the line ends of the system }
+  Write(StringReplace(Text, #10, LineEnding, [rfReplaceAll]));
+  Flush(Output);
+  Write(ErrOutput, StringReplace(ErrorText, #10, LineEnding,
+    [rfReplaceAll]));
+  if Code <> 0 then
+    Halt(Code);
 end;
 
 finalization

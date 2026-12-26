@@ -9,11 +9,14 @@ program test_ZipFileX;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, PyTypes, TestKit, Bz2X, ZipFileX, md5, Codecs, Lzma
+  Tempfile, SysUtils, Classes, PyTypes, TestKit, Bz2X, ZipFileX, md5, Codecs,
+  Lzma, PyErrors, Json, ArgParse, TarFileX
   {$IFDEF UNIX}, BaseUnix{$ENDIF};
 
 {$I zipfile_goldens.inc}
 {$I zipfile_bz2_goldens.inc}
+{$I ../TarFileX/archive_main_goldens.inc}
+{$I ../TarFileX/archive_main_test.inc}
 
 function StrBytes(const S: string): TByteArray;
 var
@@ -869,6 +872,8 @@ begin
     'invalid mode msg golden');
 
   TestGoldens;
+
+  TestArchiveMain('zip', @ZipFileX.ZipFileCommand);
 
   if TestFinish <> 0 then
     Halt(1);

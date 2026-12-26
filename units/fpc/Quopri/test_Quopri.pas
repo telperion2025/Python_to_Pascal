@@ -8,7 +8,10 @@ program test_Quopri;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, PyTypes, StreamX, Quopri;
+  SysUtils, PyTypes, StreamX, Classes, PyErrors, Codecs, Json,
+  Tempfile, Quopri;
+
+{$I quopri_main_goldens.inc}
 
 var
   PassCount, FailCount: Integer;
@@ -53,6 +56,59 @@ end;
 var
   InS, OutS: TByteStream;
   Raw: TByteArray;
+
+{ The command line, against src/base64_main_goldens.py }
+procedure TestMain;
+var
+  J: TJsonValue;
+  Bytes: TByteArray;
+  Args: TStringArray;
+  Tmp, Home, ErrorText, Text: string;
+  Input, Output: TBytesStream;
+  F: TFileStream;
+  I, K, Code: Integer;
+begin
+  Home := GetCurrentDir;
+  Tmp := Tempfile.Mkdtemp;
+  SetCurrentDir(Tmp);
+  for I := 0 to MainCount - 1 do
+  begin
+    J := Json.JsonParse(MainCases[I]);
+    Args := nil;
+    SetLength(Args, Length(J.Items[0].Items));
+    for K := 0 to High(Args) do
+      Args[K] := J.Items[0].Items[K].StringValue;
+    Bytes := Codecs.CodecEncodeText(J.Items[1].StringValue, 'latin-1');
+    F := TFileStream.Create('x.txt', fmCreate);
+    if Bytes <> nil then
+      F.WriteBuffer(Bytes[0], Length(Bytes));
+    F.Free;
+    Input := TBytesStream.Create(TBytes(Bytes));
+    Output := TBytesStream.Create;
+    try
+      Code := Quopri.QuopriOutput(Args, Input, Output, ErrorText);
+    except
+      on E: EPyError do
+      begin
+        Code := 1;
+        ErrorText := E.PyName + ': ' + E.Message + #10;
+      end;
+    end;
+    Bytes := nil;
+    SetLength(Bytes, Output.Size);
+    if Output.Size > 0 then
+      Move(Output.Bytes[0], Bytes[0], Output.Size);
+    Text := Codecs.CodecDecodeBytes(Bytes, 'latin-1');
+    Output.Free;
+    Input.Free;
+    CheckStr(MainExpected[I], Json.JsonDump(Json.JsonArray([
+      Json.JsonInt(Code), Json.JsonString(Text),
+      Json.JsonString(ErrorText)])), MainCases[I]);
+  end;
+  DeleteFile('x.txt');
+  SetCurrentDir(Home);
+  RemoveDir(Tmp);
+end;
 
 begin
   PassCount := 0;
@@ -143,6 +199,8 @@ begin
     BytesToStr(DecodeString(EncodeString(
       StrToBytes('a b' + Chr(10) + 'c d'), False, True), True)),
     'round trip header golden');
+
+  TestMain;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

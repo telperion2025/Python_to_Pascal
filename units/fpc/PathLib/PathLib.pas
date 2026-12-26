@@ -379,13 +379,17 @@ end;
 
 { ---- small helpers ---- }
 
+var
+  { made once: they have no state }
+  NtFlavor, PosixFlavor: TPathLib;
+
 function Flav(Kind: TPurePathKind): TPathLib;
 begin
   { the rules for paths of this kind }
   if Kind = pkWindows then
-    Result := NtPathLib
+    Result := NtFlavor
   else
-    Result := PosixPathLib;
+    Result := PosixFlavor;
 end;
 
 function SepOf(Kind: TPurePathKind): Char;
@@ -2836,5 +2840,13 @@ function PathHome: TPath;
 begin
   Result := PathExpandUser(PathCreate('~'));
 end;
+
+initialization
+  NtFlavor := OsPath.NtPathLib;
+  PosixFlavor := OsPath.PosixPathLib;
+
+finalization
+  NtFlavor.Free;
+  PosixFlavor.Free;
 
 end.

@@ -157,4 +157,5 @@ jobs:
           .\test_Secrets.exe > test_out.txt 2>&1
           $rc = $LASTEXITCODE
           Get-Content test_out.txt
+          Write-Host ("exit code {0} (0x{0:X8})" -f $rc)
           exit $rc
