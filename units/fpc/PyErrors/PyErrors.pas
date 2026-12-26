@@ -250,6 +250,7 @@ uses
 
 {$IFDEF LINUX}
 const
+  { the texts of the C library, so that no locale can change them }
   GLIBC_ERRORS: array[0..133] of string = (
     'Success',
     'Operation not permitted',
@@ -440,6 +441,7 @@ function c_strerror(N: LongInt): PChar; cdecl; external 'c' name 'strerror';
 function PyStrError(Errno: Integer): string;
 begin
   {$IFDEF LINUX}
+  { the number is the place in the table }
   if (Errno >= 0) and (Errno <= High(GLIBC_ERRORS)) then
     Result := GLIBC_ERRORS[Errno]
   else
@@ -458,6 +460,7 @@ end;
 
 function PyOSErrorClass(Errno: Integer): EPyOSErrorClass;
 begin
+  { some of these have the same value on a few systems }
   if (Errno = PY_EAGAIN) or (Errno = PY_EALREADY) or
     (Errno = PY_EINPROGRESS) or (Errno = PY_EWOULDBLOCK) then
     Result := EPyBlockingIOError
@@ -488,6 +491,7 @@ begin
   else if Errno = PY_ETIMEDOUT then
     Result := EPyTimeoutError
   else
+    { all others have no class of their own }
     Result := EPyOSError;
 end;
 
@@ -507,6 +511,7 @@ function PyBlockingIOError(Errno: Integer; const Msg: string;
   Written: Integer): EPyOSError;
 begin
   Result := EPyBlockingIOError.CreateErrno(Errno, Msg);
+  { how much was written before it would have blocked }
   Result.CharactersWritten := Written;
 end;
 
@@ -526,6 +531,7 @@ begin
     10022: E := PY_EINVAL;
     10024: E := PY_EMFILE;
   else
+    { these have no other number in Python either }
     if (Code >= 10000) and (Code <= 11999) then
       E := Code
     else
@@ -553,6 +559,7 @@ end;
 constructor EPyOSError.Create(const Msg: string);
 begin
   inherited Create(Msg);
+  { -1 stands for not set }
   CharactersWritten := -1;
 end;
 
@@ -570,6 +577,7 @@ begin
   M := Format('[Errno %d] %s', [AErrno, AStrError]);
   if FilenameRepr <> '' then
     M := M + ': ' + FilenameRepr;
+  { a second name, for a rename and the like }
   if FilenameRepr2 <> '' then
     M := M + ' -> ' + FilenameRepr2;
   inherited Create(M);
@@ -588,6 +596,7 @@ constructor EPyOSError.CreateWin(AWinError, AErrno: Integer;
 begin
   CreateFile(AErrno, AStrError, FilenameRepr, FilenameRepr2);
   WinError := AWinError;
+  { the number of Windows takes the place of the first one }
   Message := Format('[WinError %d]', [AWinError]) +
     Copy(Message, Pos(']', Message) + 1, MaxInt);
 end;
