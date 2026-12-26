@@ -117,8 +117,10 @@ type
   TCP = array of LongWord;   { a str: one element per code point }
   TCPList = array of TCP;
 
+{ widths count characters, so the text is an array of code points }
 { ---- code points ------------------------------------------------------ }
 
+{ a byte that is no valid UTF-8 stands for itself }
 function Decode(const S: string): TCP;
 var
   I, N, K, Len: Integer;
@@ -157,6 +159,7 @@ begin
       N := 1;
       CP := B;
     end;
+    { a sequence that is cut off }
     if I + N - 1 > Length(S) then
     begin
       N := 1;
@@ -172,6 +175,7 @@ begin
   SetLength(Result, Len);
 end;
 
+{ the way back to UTF-8 }
 function Encode(const C: TCP): string;
 var
   I: Integer;
@@ -208,6 +212,7 @@ end;
 type
   PLongWordArr = ^LongWord;
 
+{ a binary search in a table of first and last code points }
 function InRanges(CP: LongWord; R: PLongWordArr; Count: Integer): Boolean;
 var
   Lo, Hi, Mid: Integer;
@@ -266,6 +271,7 @@ begin
   Result := IsWord(CP) and not IsDigit(CP);
 end;
 
+{ C[Lo:Hi] of Python; positions outside are allowed }
 function Slice(const C: TCP; Lo, Hi: Integer): TCP;
 begin
   if Lo < 0 then
@@ -282,6 +288,7 @@ begin
   Result := Concat(A, B);
 end;
 
+{ all pieces in one }
 function JoinCP(const L: TCPList): TCP;
 var
   I: Integer;
@@ -291,6 +298,7 @@ begin
     Result := Concat(Result, L[I]);
 end;
 
+{ equal character by character }
 function SameCP(const A, B: TCP): Boolean;
 var
   I: Integer;
@@ -313,6 +321,7 @@ begin
   Result := True;
 end;
 
+{ strip(), lstrip() or rstrip() }
 function StripCP(const C: TCP; Left, Right: Boolean): TCP;
 var
   Lo, Hi: Integer;
@@ -330,6 +339,7 @@ end;
 
 { ---- TextWrapper ------------------------------------------------------- }
 
+{ the defaults of textwrap.TextWrapper }
 procedure TextWrapperInit(var W: TTextWrapper);
 begin
   W.Width := 70;
@@ -346,6 +356,7 @@ begin
   W.Placeholder := ' [...]';
 end;
 
+{ all options in one call }
 procedure TextWrapperInitFull(var W: TTextWrapper;
   Width: Integer; const InitialIndent, SubsequentIndent: string;
   ExpandTabs, ReplaceWhitespace, FixSentenceEndings: Boolean;
@@ -367,6 +378,7 @@ begin
 end;
 
 { str.expandtabs(tabsize) }
+{ the column counts from the last line end }
 function ExpandTabsCP(const C: TCP; TabSize: Integer): TCP;
 var
   I, Col, Incr, N, K: Integer;
@@ -378,9 +390,11 @@ begin
   for I := 0 to High(C) do
     if C[I] = 9 then
     begin
+      { a tab size of 0 removes the tabs }
       if TabSize > 0 then
       begin
         Incr := TabSize - (Col mod TabSize);
+        { make room for the blanks and the rest of the text }
         if N + Incr > Length(Result) then
           SetLength(Result, N + Incr + Length(C) - I);
         for K := 1 to Incr do
@@ -405,6 +419,7 @@ begin
   SetLength(Result, N);
 end;
 
+{ tabs become blanks first, then all other white space does }
 { _munge_whitespace }
 function MungeWhitespace(const W: TTextWrapper; const Text: TCP): TCP;
 var
@@ -415,6 +430,7 @@ begin
     Result := ExpandTabsCP(Result, W.TabSize);
   if W.ReplaceWhitespace then
   begin
+    { a copy, or the caller's text would change }
     Result := Copy(Result);
     for I := 0 to High(Result) do
       if IsWs(Result[I]) then
@@ -428,6 +444,7 @@ function MatchWordSep(const T: TCP; P: Integer): Integer;
 var
   N, Q, R: Integer;
 
+  { so that tests past the ends need no extra check }
   function At(I: Integer): LongWord;
   begin
     if (I >= 0) and (I < N) then
@@ -502,6 +519,7 @@ begin
 end;
 
 { re.split with one capturing group, then [c for c in chunks if c] }
+{ cuts the text into words, hyphenated parts and white space }
 function SplitWordSep(const T: TCP; Simple: Boolean): TCPList;
 var
   P, Start, E, N: Integer;
@@ -535,9 +553,11 @@ begin
         E := -1;
     end
     else
+      { a match at P, or go on to the next character }
       E := MatchWordSep(T, P);
     if E > P then
     begin
+      { the text before the match, then the match itself }
       Add(Slice(T, Start, P));
       Add(Slice(T, P, E));
       Start := E;
@@ -575,6 +595,7 @@ begin
 end;
 
 { _fix_sentence_endings }
+{ two blanks after a sentence, where there is one now }
 procedure FixSentenceEndings(var Chunks: TCPList);
 var
   I: Integer;
@@ -594,6 +615,7 @@ begin
 end;
 
 { _handle_long_word; ReversedChunks's last element is chunks[-1] }
+{ for a word that is longer than a whole line }
 procedure HandleLongWord(const W: TTextWrapper; var ReversedChunks: TCPList;
   var CurLine: TCPList; CurLen, Width: Integer);
 var
@@ -645,6 +667,7 @@ begin
   { Otherwise, we have to preserve the long word intact. Only add it
     to the current line if there's nothing already there -- that
     minimizes how much we violate the width constraint. }
+  { breaking is not allowed }
   else if Length(CurLine) = 0 then
   begin
     SetLength(CurLine, 1);
@@ -659,6 +682,7 @@ begin
 end;
 
 { _wrap_chunks }
+{ puts the pieces together into lines }
 function WrapChunks(const W: TTextWrapper; const AChunks: TCPList): TCPList;
 var
   Chunks, CurLine: TCPList;
@@ -666,18 +690,21 @@ var
   CurLen, Width, L, I: Integer;
   Done: Boolean;
 
+  { adds a finished line }
   procedure AddLine(const C: TCP);
   begin
     SetLength(Result, Length(Result) + 1);
     Result[High(Result)] := C;
   end;
 
+  { takes the last piece off }
   function Pop(var A: TCPList): TCP;
   begin
     Result := A[High(A)];
     SetLength(A, Length(A) - 1);
   end;
 
+  { the length of all pieces together }
   function SumLen(const A: TCPList): Integer;
   var
     K: Integer;
@@ -692,6 +719,7 @@ begin
   if W.Width <= 0 then
     raise ETextWrapError.CreateFmt('invalid width %d (must be > 0)',
       [W.Width]);
+  { with a limit on the lines, the placeholder must fit on one }
   Placeholder := Decode(W.Placeholder);
   if W.MaxLines <> TextWrapNoMaxLines then
   begin
@@ -763,8 +791,10 @@ begin
       SetLength(CurLine, Length(CurLine) - 1);
     end;
 
+    { a line with something on it }
     if Length(CurLine) > 0 then
     begin
+      { a line in the middle, or the last one with all text placed }
       if (W.MaxLines = TextWrapNoMaxLines) or
         (Length(Result) + 1 < W.MaxLines) or
         (((Length(Chunks) = 0) or
@@ -773,9 +803,11 @@ begin
         { Convert current line back to a string and store it in list
           of all lines (return value). }
         AddLine(Concat2(Indent, JoinCP(CurLine)))
+      { the last line that is allowed, but text is left }
       else
       begin
         Done := False;
+        { take pieces off until the placeholder fits behind the rest }
         while Length(CurLine) > 0 do
         begin
           if (not AllSpace(CurLine[High(CurLine)])) and
@@ -790,6 +822,7 @@ begin
           Dec(CurLen, Length(CurLine[High(CurLine)]));
           SetLength(CurLine, Length(CurLine) - 1);
         end;
+        { not even one word fits: try the end of the line before }
         if not Done then
         begin
           if Length(Result) > 0 then
@@ -803,6 +836,7 @@ begin
           end;
           AddLine(Concat2(Indent, StripCP(Placeholder, True, False)));
         end;
+        { nothing may follow after the last line }
         Break;
       end;
     end;
@@ -819,6 +853,7 @@ begin
     Result[I] := Encode(L[I]);
 end;
 
+{ the pieces before any line is made }
 { _split_chunks }
 function SplitChunksCP(const W: TTextWrapper; const Text: string): TCPList;
 begin
@@ -831,6 +866,7 @@ begin
   Result := ToStrings(SplitChunksCP(W, Text));
 end;
 
+{ the lines of the text }
 function TextWrapperWrap(const W: TTextWrapper;
   const Text: string): TStringArray;
 var
@@ -842,6 +878,7 @@ begin
   Result := ToStrings(WrapChunks(W, Chunks));
 end;
 
+{ the same as one text with line feeds }
 function TextWrapperFill(const W: TTextWrapper;
   const Text: string): string;
 var
@@ -858,6 +895,7 @@ begin
   end;
 end;
 
+{ the short forms, with the defaults for all else }
 { ---- Convenience interface --------------------------------------------- }
 
 function Wrap(const Text: string; Width: Integer): TStringArray;
@@ -888,6 +926,7 @@ begin
   Result := Fill(Text, 70);
 end;
 
+{ white space of every kind becomes a single blank }
 { ' '.join(text.strip().split()) }
 function CollapseWhitespace(const Text: string): string;
 var
@@ -923,6 +962,7 @@ begin
   Result := Encode(Out);
 end;
 
+{ one line only, with the placeholder at its end }
 function ShortenWith(const W: TTextWrapper; const Text: string): string;
 var
   W1: TTextWrapper;
@@ -973,6 +1013,7 @@ begin
   Result[High(Result)] := Copy(S, Start, Length(S) - Start + 1);
 end;
 
+{ the opposite of SplitLF }
 function JoinLF(const A: TStringArray): string;
 var
   I: Integer;
@@ -991,6 +1032,7 @@ begin
   Result := Copy(S, 1, Length(Prefix)) = Prefix;
 end;
 
+{ removes the white space that all lines start with }
 function Dedent(const Text: string): string;
 var
   Lines, Indents: TStringArray;
@@ -1015,6 +1057,7 @@ begin
       if AllBlank then
         Lines[I] := '';
     end;
+  { the leading white space of each line that has text }
   { _leading_whitespace_re.findall(text): '(^[ \t]*)(?:[^ \t\n])' }
   Indents := nil;
   for I := 0 to High(Lines) do
@@ -1055,6 +1098,7 @@ begin
           Break;
         end;
   end;
+  { lines without the margin are empty ones }
   if HasMargin and (Margin <> '') then
     for I := 0 to High(Lines) do
     begin
@@ -1065,6 +1109,7 @@ begin
   Result := JoinLF(Lines);
 end;
 
+{ also splits at the rare line ends that str.splitlines knows }
 { str.splitlines(True) }
 function SplitLinesKeepEnds(const C: TCP): TCPList;
 var
@@ -1093,6 +1138,7 @@ begin
         else
           E := I + 1;
     else
+      { no line end here }
       E := -1;
     end;
     if E >= 0 then
@@ -1108,6 +1154,7 @@ begin
     Add(Start, N);
 end;
 
+{ without a predicate all lines but the blank ones get the prefix }
 function IndentIf(const Text, Prefix: string;
   Predicate: TLinePredicate): string;
 var

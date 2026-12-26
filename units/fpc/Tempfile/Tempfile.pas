@@ -395,6 +395,7 @@ uses
 
 { ---- errors ---- }
 
+{ the texts of Linux, so that messages do not depend on the system }
 function ErrnoText(Code: Integer): string;
 begin
   case Code of
@@ -420,6 +421,7 @@ end;
 type
   EShutilOSErrorClass = class of EShutilOSError;
 
+{ the class that Python picks for the number }
 function OsErrClass(Code: Integer): EShutilOSErrorClass;
 begin
   case Code of
@@ -433,6 +435,7 @@ begin
   end;
 end;
 
+{ an error with the file name in it }
 function OsErr(Code: Integer; const AFile: string): EShutilOSError;
 begin
   Result := OsErrClass(Code).CreateErrnoFile(Code, ErrnoText(Code), AFile);
@@ -451,6 +454,7 @@ var
 begin
   if E is EShutilOSError then
   begin
+    { all fields are copied one by one }
     O := EShutilOSError(E);
     R := EShutilOSErrorClass(O.ClassType).CreateErrno(0, '');
     R.Errno := O.Errno;
@@ -473,6 +477,7 @@ begin
   Result := EUnsupportedOperation.Create(Msg);
 end;
 
+{ the Python name of the exception }
 function TempExcName(E: Exception): string;
 begin
   if E is EUnsupportedOperation then Exit('UnsupportedOperation');
@@ -490,9 +495,11 @@ begin
   Result := ShutilPyRepr(S);
 end;
 
+{ text is handled by characters, as Python counts them }
 { ---- str <-> code points ---- }
 
 function Utf8ToUcs4(const S: string): TUcs4Array;
+{ bytes that are no valid UTF-8 become U+FFFD }
 var
   I, N, K, C: Integer;
   Cp: LongWord;
@@ -529,6 +536,7 @@ begin
       Cp := $FFFD;
       K := 0;
     end;
+    { the sequence is cut off at the end }
     if I + K > Length(S) then
     begin
       Cp := $FFFD;
@@ -548,6 +556,7 @@ begin
   SetLength(Result, N);
 end;
 
+{ Count characters from Start }
 function Ucs4ToUtf8(const A: TUcs4Array; Start, Count: Int64): string;
 var
   I: Int64;
@@ -576,6 +585,7 @@ begin
   Result := Ucs4ToUtf8(A, 0, Length(A));
 end;
 
+{ adds B at the end of A }
 procedure UcsAppend(var A: TUcs4Array; const B: TUcs4Array);
 var
   N, I: Integer;
@@ -586,6 +596,7 @@ begin
     A[N + I] := B[I];
 end;
 
+{ as a slice in Python: positions past the end are allowed }
 function UcsSlice(const A: TUcs4Array; Start, Count: Int64): TUcs4Array;
 var
   I: Int64;
@@ -602,6 +613,7 @@ begin
     Result[I] := A[Start + I];
 end;
 
+{ the position of Pat, or -1 }
 function UcsFind(const A: TUcs4Array; const Pat: TUcs4Array;
   Start: Int64): Int64;
 var
@@ -625,6 +637,7 @@ begin
   Result := -1;
 end;
 
+{ the same for a single character }
 function UcsFindCh(const A: TUcs4Array; Ch: LongWord; Start: Int64): Int64;
 var
   I: Int64;
@@ -650,6 +663,7 @@ end;
 
 { ---- codecs ---- }
 
+{ only the most used codecs; hyphens and blanks count as underscores }
 { codecs.lookup(name).name for the codecs this port has }
 function LookupEncoding(const Name: string; out Enc: TTempEncoding;
   out CodecName: string): Boolean;
@@ -685,6 +699,7 @@ begin
     Result := False;
 end;
 
+{ the names that Python knows, though not all of them work here }
 function KnownErrorHandler(const Errors: string): Boolean;
 begin
   Result := (Errors = 'strict') or (Errors = 'replace') or
@@ -699,6 +714,7 @@ begin
     PyRepr(Errors));
 end;
 
+{ only characters above the limit of the codec need the handler }
 { str.encode(codec, errors) for latin-1 / ascii / utf-8 }
 function EncodeText(const A: TUcs4Array; Enc: TTempEncoding;
   const CodecName, Errors: string): RawByteString;
@@ -724,6 +740,7 @@ begin
       Inc(I);
       Continue;
     end;
+    { all bad characters in a row are one error, as in Python }
     J := I;
     while (J < Length(A)) and (A[J] > Limit) do
       Inc(J);
@@ -758,6 +775,7 @@ begin
   end;
 end;
 
+{ Consumed is less than all when the last character is incomplete }
 { codecs.utf_8_decode(data, errors, final) -> (str, consumed) }
 function Utf8Decode(const Data: RawByteString; const Errors: string;
   Final: Boolean; out Consumed: Int64): TUcs4Array;
@@ -767,6 +785,7 @@ var
   Cp: LongWord;
   Msg: string;
 
+  { adds one character }
   procedure Emit(C: LongWord);
   begin
     if N >= Length(Result) then
@@ -775,6 +794,7 @@ var
     Inc(N);
   end;
 
+  { what Errors says to do with bad bytes }
   { error over Data[Start..EndPos) }
   procedure Fail(const Reason: string);
   begin
@@ -813,6 +833,7 @@ begin
       Inc(I);
       Continue;
     end;
+    { Lo and Hi bound the second byte, against overlong forms and surrogates }
     Start := I;
     Lo := $80;
     Hi := $BF;
@@ -843,6 +864,7 @@ begin
       Continue;
     end;
     K := 1;
+    { the bytes that follow; stop at the first that does not fit }
     while K <= Need do
     begin
       if Start + K >= Length(Data) then
@@ -861,6 +883,7 @@ begin
       I := Start + Need + 1;
       Continue;
     end;
+    { cut off: the rest may still come, unless this is the end }
     if Start + K >= Length(Data) then
     begin
       { a valid prefix runs to the end of the data }
@@ -882,6 +905,7 @@ begin
   SetLength(Result, N);
 end;
 
+{ latin-1 takes every byte, ASCII only those below 128 }
 function SingleByteDecode(const Data: RawByteString; Enc: TTempEncoding;
   const Errors: string): TUcs4Array;
 var
@@ -927,6 +951,7 @@ var
   Consumed, I, J, CRLF, CR, LF: Int64;
   O: TUcs4Array;
 begin
+  { bytes of an incomplete character wait in the buffer }
   if D.Enc = teUtf8 then
   begin
     Data := D.Buffer + Input;
@@ -937,6 +962,7 @@ begin
     O := SingleByteDecode(Input, D.Enc, D.Errors);
   if not D.Universal then
     Exit(O);
+  { a CR held back the last time goes in front }
   if D.PendingCR and ((Length(O) > 0) or Final) then
   begin
     SetLength(O, Length(O) + 1);
@@ -945,11 +971,13 @@ begin
     O[0] := 13;
     D.PendingCR := False;
   end;
+  { a CR at the end may be half of a CR LF, so hold it back }
   if (Length(O) > 0) and (O[High(O)] = 13) and not Final then
   begin
     SetLength(O, Length(O) - 1);
     D.PendingCR := True;
   end;
+  { count the line ends of each kind, for the newlines attribute }
   CRLF := 0;
   CR := 0;
   LF := 0;
@@ -969,6 +997,7 @@ begin
   if LF > 0 then D.SeenNL := D.SeenNL or 1;
   if CR > 0 then D.SeenNL := D.SeenNL or 2;
   if CRLF > 0 then D.SeenNL := D.SeenNL or 4;
+  { turn CR LF and CR into LF, in place }
   if D.Translate and ((CRLF > 0) or (CR > 0)) then
   begin
     J := 0;
@@ -994,9 +1023,11 @@ begin
   Result := O;
 end;
 
+{ thin layers over the system calls, with the errors of Python }
 { ---- the os layer ---- }
 
 {$IFDEF UNIX}
+{ flags of Linux that the RTL does not have; two differ by processor }
 const
   {$IFDEF CPUAARCH64}
   TF_O_NOFOLLOW = $8000;
@@ -1017,6 +1048,7 @@ function c_getenv(Name: PChar): PChar; cdecl; external 'c' name 'getenv';
 {$ENDIF}
 
 {$IFDEF WINDOWS}
+{ the errno that the C library of Windows would give }
 function WinErrToErrno(Err: DWORD): Integer;
 begin
   case Err of
@@ -1043,6 +1075,7 @@ begin
 end;
 {$ENDIF}
 
+{ the path functions of the present system }
 function HostPath: TPathLib;
 begin
   {$IFDEF WINDOWS}
@@ -1052,6 +1085,7 @@ begin
   {$ENDIF}
 end;
 
+{ getenv of the C library sees what putenv has changed }
 function EnvGet(const Name: string): string;
 {$IFDEF UNIX}
 var
@@ -1066,6 +1100,7 @@ begin
 end;
 {$ENDIF}
 
+{ O_EXCL makes sure that nobody else has made the file }
 { os.open(path, O_RDWR|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC, 0o600);
   Temporary adds O_TEMPORARY on Windows }
 function OsOpenExcl(const Path: string; Temporary: Boolean): THandle;
@@ -1085,6 +1120,7 @@ var
   Flags: DWORD;
 begin
   Flags := FILE_ATTRIBUTE_NORMAL;
+  { Windows itself deletes the file when it is closed }
   if Temporary then
     Flags := Flags or FILE_FLAG_DELETE_ON_CLOSE;
   H := CreateFileW(PWideChar(UnicodeString(Path)),
@@ -1117,6 +1153,7 @@ begin
   {$ENDIF}
 end;
 
+{ only the owner may use the directory }
 procedure OsMkdir700(const Path: string);
 begin
   {$IFDEF UNIX}
@@ -1128,6 +1165,7 @@ begin
   {$ENDIF}
 end;
 
+{ True for a link too, even if its target is missing }
 function OsLexists(const Path: string): Boolean;
 {$IFDEF UNIX}
 var
@@ -1171,6 +1209,7 @@ var
   A: DWORD;
 begin
   A := GetFileAttributesW(PWideChar(UnicodeString(Path)));
+  { a reparse point is a link or a junction }
   Result := (A <> INVALID_FILE_ATTRIBUTES) and
     ((A and FILE_ATTRIBUTE_REPARSE_POINT) <> 0);
 end;
@@ -1193,6 +1232,7 @@ begin
   {$ENDIF}
 end;
 
+{ False if the directory has been deleted, for example }
 function OsGetcwd(out Cwd: string): Boolean;
 begin
   Cwd := GetCurrentDir;
@@ -1210,6 +1250,7 @@ end;
 
 { ---- TTempFileIO: the raw file / BytesIO ---- }
 
+{ N bytes, or all until the end when N is negative }
 function TTempFileIO.RawRead(N: Int64): RawByteString;
 var
   Avail: Int64;
@@ -1225,6 +1266,7 @@ var
   {$ENDIF}
 begin
   Result := '';
+  { a file in memory }
   if FKind = ikBytesIO then
   begin
     Avail := Length(FMem) - FMemPos;
@@ -1236,6 +1278,7 @@ begin
     Inc(FMemPos, N);
     Exit;
   end;
+  { a system call may give less than was asked for }
   while (N < 0) or (Length(Result) < N) do
   begin
     if N < 0 then
@@ -1276,6 +1319,7 @@ begin
   begin
     if Length(B) = 0 then
       Exit;
+    { writing past the end fills the gap with zeros }
     if FMemPos > Length(FMem) then
       FMem := FMem + StringOfChar(#0, FMemPos - Length(FMem));
     if FMemPos + Length(B) > Length(FMem) then
@@ -1285,6 +1329,7 @@ begin
     Exit;
   end;
   Done := 0;
+  { write until all has been taken }
   while Done < Length(B) do
   begin
     {$IFDEF UNIX}
@@ -1300,6 +1345,7 @@ end;
 
 function TTempFileIO.RawSeek(Off: Int64; Whence: Integer): Int64;
 begin
+  { the rules of BytesIO differ a little from those of files }
   if FKind = ikBytesIO then
   begin
     { BytesIO.seek }
@@ -1330,6 +1376,7 @@ begin
   Result := fpLseek(cint(FFd), Off, Whence);
   if Result < 0 then
     raise OsErrNoFile(LastErrno);
+  { the RTL has no such errors, so check the arguments here }
   {$ELSE}
   if (Whence < 0) or (Whence > 2) then
     raise OsErrNoFile(22);
@@ -1354,6 +1401,7 @@ begin
   Result := RawSeek(0, 1);
 end;
 
+{ a file in memory can only get shorter }
 function TTempFileIO.RawTruncate(Size: Int64): Int64;
 begin
   if FKind = ikBytesIO then
@@ -1382,6 +1430,7 @@ begin
     OsCloseFd(FFd);
 end;
 
+{ each class of Python has its own messages, so FKind decides }
 { ---- the binary classes ---- }
 
 function TTempFileIO.ClassName_: string;
@@ -1412,6 +1461,7 @@ begin
     raise ETempValueError.Create('I/O operation on closed file.');
 end;
 
+{ the checks of the class, then the read }
 function TTempFileIO.BinRead(N: Int64): RawByteString;
 begin
   case FKind of
@@ -1459,6 +1509,7 @@ begin
         raise ETempValueError.Create(ClosedMsg);
   end;
   Result := '';
+  { byte by byte, so the position is just after the line }
   while (Limit < 0) or (Length(Result) < Limit) do
   begin
     C := RawRead(1);
@@ -1504,6 +1555,7 @@ begin
   Result := RawSeek(Off, Whence);
 end;
 
+{ a closed file has no position }
 function TTempFileIO.BinTell: Int64;
 begin
   if FClosed then
@@ -1511,6 +1563,7 @@ begin
   Result := RawTell;
 end;
 
+{ without a size the file ends at the present position }
 function TTempFileIO.BinTruncate(HasSize: Boolean; Size: Int64): Int64;
 begin
   case FKind of
@@ -1539,6 +1592,7 @@ begin
   Result := RawTruncate(Size);
 end;
 
+{ nothing is buffered here, so only the check is left }
 procedure TTempFileIO.BinFlush;
 begin
   if FClosed then
@@ -1550,6 +1604,7 @@ begin
     end;
 end;
 
+{ a writer answers without looking whether it is closed }
 function TTempFileIO.BinReadable: Boolean;
 begin
   if FKind = ikBufferedWriter then
@@ -1575,14 +1630,17 @@ begin
   Result := True;
 end;
 
+{ a port of TextIOWrapper, with the names of its C code }
 { ---- TextIOWrapper ---- }
 
+{ the characters that were read but not yet given out }
 procedure TTempFileIO.SetDecodedChars(const C: TUcs4Array);
 begin
   FDecoded := C;
   FDecodedUsed := 0;
 end;
 
+{ N characters of them, or all }
 function TTempFileIO.GetDecodedChars(N: Int64): TUcs4Array;
 begin
   if N < 0 then
@@ -1597,6 +1655,7 @@ begin
   Result := TempDecode(FDecoder, Input, Final);
 end;
 
+{ the state is the waiting bytes and whether a CR is held back }
 procedure TTempFileIO.DecoderGetState(out Buf: RawByteString;
   out Flags: Integer);
 begin
@@ -1621,6 +1680,7 @@ begin
   FDecoder.Buffer := Buf;
 end;
 
+{ as new, before the start of the file is read again }
 procedure TTempFileIO.DecoderReset;
 begin
   FDecoder.SeenNL := 0;
@@ -1628,6 +1688,7 @@ begin
   FDecoder.Buffer := '';
 end;
 
+{ reads and decodes the next 8192 bytes; False at the end }
 { textiowrapper_read_chunk }
 function TTempFileIO.ReadChunk: Boolean;
 var
@@ -1640,6 +1701,7 @@ begin
     raise Unsupported('not readable');
   DecFlags := 0;
   DecBuffer := '';
+  { what came before, so that Tell can find its way back }
   if FTelling then
     DecoderGetState(DecBuffer, DecFlags);
   Input := BinRead(8192);
@@ -1647,6 +1709,7 @@ begin
   D := DecoderDecode(Input, Eof);
   SetDecodedChars(D);
   if Length(D) > 0 then
+    { bytes for each character, a guess that TextTell starts with }
     FB2CRatio := Length(Input) / Length(D)
   else
     FB2CRatio := 0.0;
@@ -1661,11 +1724,13 @@ begin
   Result := not Eof;
 end;
 
+{ a text position is a byte position, or a number for a stored record }
 class function TTempFileIO.IsCookie(V: Int64): Boolean;
 begin
   Result := V < TextCookieBase + (Int64(1) shl 31);
 end;
 
+{ simple positions stay plain numbers }
 function TTempFileIO.BuildCookie(const C: TTextCookie): Int64;
 begin
   if (C.DecFlags = 0) and (C.BytesToFeed = 0) and (not C.NeedEof) and
@@ -1676,6 +1741,7 @@ begin
   Result := TextCookieBase + High(FCookies);
 end;
 
+{ the byte position behind the characters that were given out }
 function TTempFileIO.TextTell: Int64;
 var
   Cookie: TTextCookie;
@@ -1696,17 +1762,20 @@ begin
     raise EShutilOSError.Create('telling position disabled by next() call');
   BinFlush;
   Pos0 := BinTell;
+  { nothing was read since the last seek or write }
   if (not FHasDecoder) or (not FHasSnapshot) then
     Exit(Pos0);
   FillChar(Cookie, SizeOf(Cookie), 0);
   Cookie.StartPos := Pos0 - Length(FSnapInput);
   Cookie.DecFlags := FSnapFlags;
+  { none of the chunk is used yet: its start is the answer }
   if FDecodedUsed = 0 then
     Exit(BuildCookie(Cookie));
   CharsToSkip := FDecodedUsed;
   DecoderGetState(SavedBuf, SavedFlags);
   SavedNL := FDecoder.SeenNL;
   SavedPending := FDecoder.PendingCR;
+  { decode parts of the chunk again to see how far they reach }
   try
     SkipBytes := Trunc(FB2CRatio * CharsToSkip);
     SkipBack := 1;
@@ -1718,6 +1787,7 @@ begin
       if CharsDecoded <= CharsToSkip then
       begin
         DecoderGetState(DecBuffer, DecFlags);
+        { a point between two characters is safe to start from }
         if Length(DecBuffer) = 0 then
         begin
           Cookie.DecFlags := DecFlags;
@@ -1727,6 +1797,7 @@ begin
         Dec(SkipBytes, Length(DecBuffer));
         SkipBack := 1;
       end
+      { too far: go back, in growing steps }
       else
       begin
         Dec(SkipBytes, SkipBack);
@@ -1740,6 +1811,7 @@ begin
     end;
     Inc(Cookie.StartPos, SkipBytes);
     Cookie.CharsToSkip := CharsToSkip;
+    { the rest is decoded byte by byte up to the wanted character }
     if CharsToSkip <> 0 then
     begin
       CharsDecoded := 0;
@@ -1750,6 +1822,7 @@ begin
         Inc(CharsDecoded, N);
         Inc(Cookie.BytesToFeed);
         DecoderGetState(DecBuffer, DecFlags);
+        { another safe point on the way }
         if (Length(DecBuffer) = 0) and (CharsDecoded <= CharsToSkip) then
         begin
           Inc(Cookie.StartPos, Cookie.BytesToFeed);
@@ -1762,6 +1835,7 @@ begin
           Break;
         Inc(I);
       end;
+      { only the end of the input gives the last characters }
       if I >= Length(FSnapInput) then
       begin
         Inc(CharsDecoded, Length(DecoderDecode('', True)));
@@ -1771,6 +1845,7 @@ begin
             'can''t reconstruct logical file position');
       end;
     end;
+  { the decoder must not notice any of this }
   finally
     DecoderSetState(SavedBuf, SavedFlags);
     FDecoder.SeenNL := SavedNL;
@@ -1786,6 +1861,7 @@ var
   Input: RawByteString;
 begin
   CheckClosedPeriod;
+  { only a seek by 0 from the present position is allowed }
   if Whence = 1 then
   begin
     if Cookie <> 0 then
@@ -1793,6 +1869,7 @@ begin
     Cookie := TextTell;
     Whence := 0;
   end
+  { and only to the very end }
   else if Whence = 2 then
   begin
     if Cookie <> 0 then
@@ -1807,6 +1884,7 @@ begin
   if Whence <> 0 then
     raise ETempValueError.CreateFmt('invalid whence (%d, should be 0, 1 ' +
       'or 2)', [Whence]);
+  { look up the record of a position that is no plain number }
   if IsCookie(Cookie) and (Cookie - TextCookieBase >= 0) and
     (Cookie - TextCookieBase < Length(FCookies)) then
     C := FCookies[Cookie - TextCookieBase]
@@ -1818,6 +1896,7 @@ begin
     FillChar(C, SizeOf(C), 0);
     C.StartPos := Cookie;
   end;
+  { go to the start point, then decode and skip up to the position }
   Flush;
   BinSeek(C.StartPos, 0);
   SetDecodedChars(nil);
@@ -1849,6 +1928,7 @@ begin
   Result := Cookie;
 end;
 
+{ N characters, or all when N is negative }
 function TTempFileIO.TextRead(N: Int64): string;
 var
   Bytes: RawByteString;
@@ -1860,6 +1940,7 @@ begin
     raise Unsupported('not readable');
   if N < 0 then
   begin
+    { all: the rest of the chunk and the rest of the file }
     Bytes := BinRead(-1);
     D := DecoderDecode(Bytes, True);
     R := GetDecodedChars(-1);
@@ -1893,6 +1974,7 @@ var
   Len_, S, I, E, Pos_: Int64;
   Ch: LongWord;
 
+  { behind the end there is a zero, as in a C string }
   function At(K: Int64): LongWord;
   begin
     if K < Length(Line) then
@@ -1904,6 +1986,7 @@ var
 begin
   Consumed := 0;
   Len_ := EndAt - Start;
+  { all line ends are LF already }
   if Translated then
   begin
     Pos_ := UcsFindCh(Line, 10, Start);
@@ -1912,6 +1995,7 @@ begin
     Consumed := Len_;
     Exit(-1);
   end;
+  { any of the three line ends, which stay as they are }
   if Universal then
   begin
     S := Start;
@@ -1937,6 +2021,7 @@ begin
       end;
     end;
   end;
+  { one given character }
   if Length(ReadNL) = 1 then
   begin
     Pos_ := UcsFindCh(Line, ReadNL[0], Start);
@@ -1945,6 +2030,7 @@ begin
     Consumed := Len_;
     Exit(-1);
   end;
+  { a given pair: CR LF }
   S := Start;
   E := EndAt - (Length(ReadNL) - 1);
   if E < S then
@@ -1965,6 +2051,7 @@ begin
       Exit(Pos_ - Start + Length(ReadNL));
     S := Pos_ + 1;
   end;
+  { a CR at the very end may be the start of a pair }
   Pos_ := UcsFindCh(Line, ReadNL[0], E);
   if (Pos_ < 0) or (Pos_ >= EndAt) then
     Consumed := Len_
@@ -1974,6 +2061,7 @@ begin
 end;
 
 { _textiowrapper_readline (Modules/_io/textio.c) }
+{ collects pieces of a line from one or more chunks }
 function TTempFileIO.TextReadLine(Limit: Int64): string;
 var
   Line, Remaining, Chunks, NL: TUcs4Array;
@@ -1993,6 +2081,7 @@ begin
   OffsetToBuffer := 0;
   while True do
   begin
+    { get characters if there are none }
     Res := True;
     while Length(FDecoded) = 0 do
     begin
@@ -2000,6 +2089,7 @@ begin
       if not Res then
         Break;
     end;
+    { the end of the file }
     if not Res then
     begin
       SetDecodedChars(nil);
@@ -2009,6 +2099,7 @@ begin
       OffsetToBuffer := 0;
       Break;
     end;
+    { go on in the chunk, or put the rest of the last one in front }
     if not HasRemaining then
     begin
       Line := System.Copy(FDecoded);
@@ -2031,6 +2122,7 @@ begin
     if R >= 0 then
     begin
       EndPos := R + Start;
+      { the limit cuts the line }
       if (Limit >= 0) and ((EndPos - Start) + Chunked >= Limit) then
         EndPos := Start + Limit - Chunked;
       Break;
@@ -2041,11 +2133,13 @@ begin
       EndPos := Start + Limit - Chunked;
       Break;
     end;
+    { no line end yet: keep this piece }
     if EndPos > Start then
     begin
       UcsAppend(Chunks, UcsSlice(Line, Start, EndPos - Start));
       Inc(Chunked, EndPos - Start);
     end;
+    { the last character may belong to a line end, so look again }
     if EndPos < LineLen then
     begin
       Remaining := UcsSlice(Line, EndPos, LineLen - EndPos);
@@ -2057,6 +2151,7 @@ begin
   end;
   if HasLine then
   begin
+    { the next read goes on here }
     FDecodedUsed := EndPos - OffsetToBuffer;
     Line := UcsSlice(Line, Start, EndPos - Start);
   end;
@@ -2067,6 +2162,7 @@ begin
   Result := UcsAll(Chunks);
 end;
 
+{ the number of characters, not of bytes }
 function TTempFileIO.TextWrite(const S: string): Int64;
 var
   A, T: TUcs4Array;
@@ -2081,6 +2177,7 @@ begin
   A := Utf8ToUcs4(S);
   Result := Length(A);
   T := A;
+  { replace LF by the line end that was asked for }
   if FWriteTranslate and (FWriteNL <> '') and (FWriteNL <> #10) and
     (UcsFindCh(A, 10, 0) >= 0) then
   begin
@@ -2101,6 +2198,7 @@ begin
   end;
   LookupEncoding(FEncoding, Enc, CodecName);
   BinWrite(EncodeText(T, Enc, CodecName, FErrors));
+  { what was read ahead is no longer valid }
   SetDecodedChars(nil);
   FHasSnapshot := False;
   if FHasDecoder then
@@ -2109,6 +2207,7 @@ end;
 
 { ---- TTempFileIO: set-up ---- }
 
+{ the checks of open(), before a file is made }
 function ParseOpenSpec(const AMode: string; Buffering: Integer;
   const AEncoding, AErrors, ANewline: string): TTempOpenSpec;
 var
@@ -2125,6 +2224,7 @@ begin
   for I := 1 to Length(AMode) do
   begin
     C := AMode[I];
+    { each letter once, and only those that are known }
     if (Pos(C, 'rwxabt+') = 0) or (Pos(C, System.Copy(AMode, I + 1, MaxInt)) > 0)
     then
       raise ETempValueError.Create('invalid mode: ' + PyRepr(AMode));
@@ -2160,6 +2260,7 @@ begin
       'create/read/write/append mode and at most one plus');
 end;
 
+{ the newline argument decides both reading and writing }
 { TextIOWrapper.__init__ (newline check, codec lookup) }
 procedure SetupText(Obj: TTempFileIO; const Spec: TTempOpenSpec);
 var
@@ -2181,6 +2282,7 @@ begin
   else
     Obj.FErrors := Spec.Errors;
   Obj.FText := True;
+  { None: accept all and translate; empty: accept all, translate nothing }
   Obj.FReadUniversal := (Nl = TempNone) or (Nl = '');
   Obj.FReadTranslate := Nl = TempNone;
   if Nl = TempNone then
@@ -2205,6 +2307,7 @@ begin
   Obj.FTelling := True;
 end;
 
+{ takes over an open descriptor }
 procedure TTempFileIO.InitFile(Fd: THandle; const Spec: TTempOpenSpec;
   ANameKind: TTempNameKind; const AName: string);
 begin
@@ -2214,6 +2317,7 @@ begin
   FCanRead := Spec.Reading or Spec.Updating;
   FCanWrite := Spec.Writing or Spec.Appending or Spec.Creating or
     Spec.Updating;
+  { the mode that the raw file shows }
   if Spec.Creating then
     FRawMode := 'xb'
   else if Spec.Appending then
@@ -2229,6 +2333,7 @@ begin
   FKind := ikFileIO;
   if Spec.Appending then
     RawSeek(0, 2);
+  { the class depends on the buffering and the mode }
   if Spec.Buffering = 0 then
   begin
     if not Spec.Binary then
@@ -2249,6 +2354,7 @@ begin
   FInitialized := True;
 end;
 
+{ SpooledTemporaryFile starts in memory }
 procedure TTempFileIO.InitMemory(const Spec: TTempOpenSpec);
 begin
   FKind := ikBytesIO;
@@ -2262,6 +2368,7 @@ begin
   FInitialized := True;
 end;
 
+{ closes the file, but raises nothing }
 destructor TTempFileIO.Destroy;
 begin
   if FInitialized and not FClosed then
@@ -2277,6 +2384,7 @@ begin
   inherited Destroy;
 end;
 
+{ each of them picks the text or the binary way }
 { ---- TTempFileIO: the Python methods ---- }
 
 function TTempFileIO.Read(Size: Int64 = -1): string;
@@ -2298,6 +2406,7 @@ end;
 { textiowrapper_iternext: '' at the end }
 function TTempFileIO.TextIterNext: string;
 begin
+  { iterating turns off tell() until the end is reached }
   FTelling := False;
   Result := TextReadLine(-1);
   if Result = '' then
@@ -2338,6 +2447,7 @@ var
   L: string;
   N, Len_: Int64;
 begin
+  { no hint: all lines }
   if Hint <= 0 then
     Exit(IterLines);
   Result := nil;
@@ -2361,6 +2471,7 @@ begin
     end;
     SetLength(Result, Length(Result) + 1);
     Result[High(Result)] := L;
+    { the two classes count a little differently }
     if (FKind = ikBytesIO) and not FText then
     begin
       { BytesIO.readlines }
@@ -2395,6 +2506,7 @@ begin
     Write(Lines[I]);
 end;
 
+{ text files take only positions that Tell has given }
 function TTempFileIO.Seek(Offset: Int64; Whence: Integer = 0): Int64;
 begin
   if FText then
@@ -2413,6 +2525,7 @@ end;
 
 function TTempFileIO.Truncate: Int64;
 begin
+  { write out first, so that the position is right }
   if FText then
   begin
     Flush;
@@ -2439,6 +2552,7 @@ begin
   BinFlush;
 end;
 
+{ a second close does nothing }
 procedure TTempFileIO.Close;
 begin
   if FClosed then
@@ -2455,6 +2569,7 @@ end;
 function TTempFileIO.Closed: Boolean;
 begin
   Result := FClosed;
+{ these ask the binary layer, also for text files }
 end;
 
 function TTempFileIO.Readable: Boolean;
@@ -2479,6 +2594,7 @@ begin
   Result := False;
 end;
 
+{ a file in memory has no descriptor }
 function TTempFileIO.Fileno: THandle;
 begin
   if FKind = ikBytesIO then
@@ -2488,6 +2604,7 @@ begin
   Result := FFd;
 end;
 
+{ the error for an attribute that a class does not have }
 function NoAttr(const Cls, Attr: string): ETempAttributeError;
 begin
   Result := ETempAttributeError.Create('''' + Cls +
@@ -2535,6 +2652,7 @@ begin
   Result := FErrors;
 end;
 
+{ the line ends that were seen so far }
 function TTempFileIO.Newlines: TStringArray;
 const
   Names: array[0..2] of string = (#13, #10, #13#10);
@@ -2579,6 +2697,7 @@ begin
   Close;
 end;
 
+{ the contents of a file in memory }
 function TTempFileIO.GetValue: RawByteString;
 begin
   Result := FMem;
@@ -2589,6 +2708,7 @@ end;
 const
   NameCharacters = 'abcdefghijklmnopqrstuvwxyz0123456789_';
 
+{ gives random names of 8 characters }
 type
   TRandomNameSequence = class
   private
@@ -2600,6 +2720,7 @@ type
   end;
 
 { random.Random() seeds from os.urandom (random_seed_urandom) }
+{ fresh random numbers from the system }
 procedure SeedFromEntropy(var State: TRandomState);
 var
   B: TByteArray;
@@ -2621,6 +2742,7 @@ var
   Pid: Int64;
 begin
   Pid := OsGetPid;
+  { after a fork the child must not make the same names }
   if (not FHasRng) or (Pid <> FRngPid) then
   begin
     SeedFromEntropy(FRng);
@@ -2637,6 +2759,7 @@ end;
 var
   NameSequence: TRandomNameSequence = nil;
 
+{ one sequence for the whole program, made when first needed }
 function GetCandidateNames: TRandomNameSequence;
 begin
   if NameSequence = nil then
@@ -2644,6 +2767,7 @@ begin
   Result := NameSequence;
 end;
 
+{ fixed names, for tests }
 procedure SeedNameSequence(Seed: Int64);
 begin
   FreeAndNil(NameSequence);
@@ -2658,6 +2782,7 @@ begin
   Result := GetCandidateNames.Next;
 end;
 
+{ the functions of tempfile.py }
 { ---- the module functions ---- }
 
 function PyListRepr(const A: TStringArray): string;
@@ -2674,6 +2799,7 @@ begin
   Result := Result + ']';
 end;
 
+{ the places to look for a directory, in this order }
 function CandidateTempdirList: TStringArray;
 const
   Names: array[0..2] of string = ('TMPDIR', 'TEMP', 'TMP');
@@ -2687,6 +2813,7 @@ var
     Result[High(Result)] := S;
   end;
 
+{ what the user has set comes first }
 begin
   Result := nil;
   for I := 0 to 2 do
@@ -2713,6 +2840,7 @@ begin
     Add(HostPath.CurDirStr);
 end;
 
+{ the first directory in which a file can be made }
 function GetDefaultTempdir: string;
 var
   Namer: TRandomNameSequence;
@@ -2731,6 +2859,7 @@ begin
       Dir := DirList[I];
       if Dir <> HostPath.CurDirStr then
         Dir := HostPath.AbsPath(Dir);
+      { try some names, in case one is taken already }
       for Seq := 0 to 99 do
       begin
         FileName := HostPath.Join([Dir, Namer.Next]);
@@ -2738,6 +2867,7 @@ begin
         StopDir := False;
         try
           Fd := OsOpenExcl(FileName, False);
+          { a small file shows that writing works; it is removed again }
           try
             Blat := 'blat';
             {$IFDEF UNIX}
@@ -2751,6 +2881,7 @@ begin
           end;
           Ok := True;
         except
+          { this name exists: take another }
           on E: EShutilFileExistsError do
             ;
           on E: EShutilPermissionError do
@@ -2766,6 +2897,7 @@ begin
         end;
         if Ok then
           Exit(Dir);
+        { this directory cannot be used: go to the next }
         if StopDir then
           Break;
       end;
@@ -2782,6 +2914,7 @@ begin
   Result := Template;
 end;
 
+{ found once, then kept in TempDir }
 function GetTempDir: string;
 begin
   if TempDir = TempNone then
@@ -2789,6 +2922,7 @@ begin
   Result := TempDir;
 end;
 
+{ the defaults for arguments that were not given }
 procedure SanitizeParams(var Prefix, Suffix, Dir: string);
 begin
   if Suffix = TempNone then
@@ -2799,6 +2933,7 @@ begin
     Dir := GetTempDir;
 end;
 
+{ makes a new file under a random name }
 { _mkstemp_inner; Temporary is O_TEMPORARY (Windows) }
 procedure MkstempInner(Dir: string; const Pre, Suf: string;
   Temporary: Boolean; out Fd: THandle; out FileName: string);
@@ -2817,6 +2952,7 @@ begin
     except
       on E: EShutilFileExistsError do
         ;
+      { no permission; on Windows it can also mean a directory of that name }
       on E: EShutilPermissionError do
       begin
         {$IFDEF WINDOWS}
@@ -2832,6 +2968,7 @@ begin
     'No usable temporary file name found');
 end;
 
+{ the caller closes the descriptor and deletes the file }
 procedure Mkstemp(const Suffix, Prefix, Dir: string; Text: Boolean;
   out Fd: THandle; out PathName: string);
 var
@@ -2844,6 +2981,7 @@ begin
   MkstempInner(D, Pre, Suf, False, Fd, PathName);
 end;
 
+{ the older form of this library, with an Integer descriptor }
 procedure Mkstemp(const Suffix: string; const Prefix: string;
   const Dir: string; out Fd: Integer; out PathName: string);
 var
@@ -2862,6 +3000,7 @@ begin
   {$ENDIF}
 end;
 
+{ makes the file, closes it and gives its name }
 function MkstempPath(const Suffix: string = ''; const Prefix: string = 'tmp';
   const Dir: string = ''): string;
 var
@@ -2875,6 +3014,7 @@ begin
   OsCloseFd(H);
 end;
 
+{ makes a new directory that only the owner can use }
 function Mkdtemp(const Suffix: string = TempNone;
   const Prefix: string = TempNone; const Dir: string = TempNone): string;
 var
@@ -2911,6 +3051,7 @@ begin
     'No usable temporary directory name found');
 end;
 
+{ only a name; another program may take it before it is used }
 function Mktemp(const Suffix: string = ''; const Prefix: string = TempNone;
   const Dir: string = TempNone): string;
 var
@@ -2935,6 +3076,7 @@ end;
 
 { ---- NamedTemporaryFile / TemporaryFile ---- }
 
+{ closes the file, then deletes it, but only once }
 procedure TTemporaryFileWrapper.CloserCleanup;
 var
   Windows_: Boolean;
@@ -2954,6 +3096,7 @@ begin
       inherited Close;
     end;
   finally
+    { on Windows the system has deleted it already }
     if FDelete and not (Windows_ and FDeleteOnClose) then
       try
         OsUnlink(FPath);
@@ -2964,6 +3107,7 @@ begin
   end;
 end;
 
+{ deletes the file too, if it was asked for }
 procedure TTemporaryFileWrapper.Close;
 begin
   if FCloseCalled then
@@ -3018,6 +3162,7 @@ var
   Fd: THandle;
   HaveName: Boolean;
 begin
+  { the arguments are constants, so work on copies }
   Pre := Prefix;
   Suf := Suffix;
   D := Dir;
@@ -3029,6 +3174,7 @@ begin
   {$ENDIF}
   HaveName := False;
   Result := nil;
+  { a wrong mode is found before the file is made }
   try
     Spec := ParseOpenSpec(AMode, Buffering, AEncoding, AErrors, ANewline);
     MkstempInner(D, Pre, Suf, Temporary, Fd, Name_);
@@ -3037,6 +3183,7 @@ begin
     try
       Result.InitFile(Fd, Spec, tnStr, Name_);
     except
+      { the descriptor is closed here, not by the destructor }
       Result.FInitialized := False;
       FreeAndNil(Result);
       OsCloseFd(Fd);
@@ -3045,6 +3192,7 @@ begin
     Result.FPath := Name_;
     Result.FDelete := Delete;
     Result.FDeleteOnClose := DeleteOnClose;
+  { leave no file behind after an error }
   except
     if HaveName and not Temporary then
       OsUnlink(Name_);
@@ -3052,11 +3200,13 @@ begin
   end;
 end;
 
+{ becomes False when the system does not know O_TMPFILE }
 {$IFDEF LINUX}
 var
   OTmpfileWorks: Boolean = True;
 {$ENDIF}
 
+{ a file without a name, which is gone when it is closed }
 function TemporaryFile(const AMode: string = 'w+b';
   Buffering: Integer = -1; const AEncoding: string = TempNone;
   const ANewline: string = TempNone; const Suffix: string = TempNone;
@@ -3077,6 +3227,7 @@ var
   Err: Integer;
   {$ENDIF}
 
+  { the name of such a file is its descriptor }
   function Wrap: TTempFileIO;
   begin
     Result := TTempFileIO.Create;
@@ -3096,6 +3247,7 @@ begin
   D := Dir;
   SanitizeParams(Pre, Suf, D);
   Spec := ParseOpenSpec(AMode, Buffering, AEncoding, AErrors, ANewline);
+  { Linux can make a file that never has a name }
   {$IFDEF LINUX}
   if OTmpfileWorks then
   begin
@@ -3106,11 +3258,13 @@ begin
       Fd := THandle(R);
       Exit(Wrap);
     end;
+    { 21 is EISDIR, the answer of a kernel without this flag }
     Err := LastErrno;
     if Err = 21 then
       OTmpfileWorks := False;
   end;
   {$ENDIF}
+  { else make a file and delete it at once; it lives while it is open }
   MkstempInner(D, Pre, Suf, False, Fd, Name_);
   try
     OsUnlink(Name_);
@@ -3122,6 +3276,7 @@ begin
 end;
 {$ENDIF}
 
+{ a file in memory that moves to the disk when it gets large }
 { ---- SpooledTemporaryFile ---- }
 
 constructor TSpooledTemporaryFile.Create(MaxSize: Int64 = 0;
@@ -3139,6 +3294,7 @@ begin
   Spec.Errors := AErrors;
   Spec.Newline := ANewline;
   Spec.Buffering := Buffering;
+  { no file is made yet, only memory }
   FFile := TTempFileIO.Create;
   try
     FFile.InitMemory(Spec);
@@ -3149,6 +3305,7 @@ begin
   end;
   FMaxSize := MaxSize;
   FRolled := False;
+  { keep the arguments for the real file }
   FArgs := Spec;
   if (Pos('b', AMode) = 0) and (AEncoding = TempNone) then
     FArgs.Encoding := 'utf-8';
@@ -3171,6 +3328,7 @@ begin
   inherited Destroy;
 end;
 
+{ called after each write }
 procedure TSpooledTemporaryFile.Check;
 begin
   if FRolled then
@@ -3179,6 +3337,7 @@ begin
     Rollover;
 end;
 
+{ moves the contents to a real file and keeps the position }
 procedure TSpooledTemporaryFile.Rollover;
 var
   Old, NewFile: TTempFileIO;
@@ -3198,11 +3357,13 @@ begin
   FHasArgs := False;
   try
     Pos_ := Old.Tell;
+    { the position may be a stored text position }
     IsComplex := TTempFileIO.IsCookie(Pos_);
     if IsComplex then
       Cookie := Old.FCookies[Pos_ - TextCookieBase];
     if NewFile.IsText then
     begin
+      { the bytes go through as they are, without a new translation }
       { newfile.buffer.write(file.detach().getvalue()) }
       NewFile.BinWrite(Old.GetValue);
       if IsComplex then
@@ -3216,6 +3377,7 @@ begin
       NewFile.Write(Old.GetValue);
     NewFile.Seek(Pos_, 0);
   finally
+    { the old one is only memory, so there is nothing to close }
     Old.FClosed := True;
     Old.Free;
   end;
@@ -3259,6 +3421,7 @@ begin
   Result := FFile.Errors;
 end;
 
+{ a descriptor needs a real file }
 function TSpooledTemporaryFile.Fileno: THandle;
 begin
   Rollover;
@@ -3275,6 +3438,7 @@ begin
   Result := FFile.Isatty;
 end;
 
+{ the file in memory has no mode, so the argument answers }
 function TSpooledTemporaryFile.Mode: string;
 begin
   try
@@ -3290,6 +3454,7 @@ begin
   end;
 end;
 
+{ no name before the move }
 function TSpooledTemporaryFile.NameKind: TTempNameKind;
 begin
   try
@@ -3358,6 +3523,7 @@ begin
   Result := FFile.Truncate;
 end;
 
+{ a larger size than the limit also makes a real file }
 function TSpooledTemporaryFile.Truncate(Size: Int64): Int64;
 begin
   if Size > FMaxSize then
@@ -3379,6 +3545,7 @@ begin
   Check;
 end;
 
+{ one by one until the limit is reached, then all the rest at once }
 procedure TSpooledTemporaryFile.WriteLines(const Lines: array of string);
 var
   I, J: Integer;
@@ -3404,8 +3571,10 @@ begin
   end;
 end;
 
+{ a directory that is deleted with everything in it }
 { ---- TemporaryDirectory ---- }
 
+{ gives the owner all rights, which deleting needs }
 procedure ResetPerms(const Path: string);
 begin
   { _dont_follow_symlinks(os.chmod, path, 0o700): chmod has no
@@ -3421,6 +3590,7 @@ end;
 procedure TDRmtree(const Name: string; IgnoreErrors: Boolean;
   Repeated: Boolean = False); forward;
 
+{ holds what the closure of _rmtree sees in Python }
 type
   TTDOnExc = class
   public
@@ -3429,12 +3599,14 @@ type
     procedure OnExc(const FuncName, Path: string; E: Exception);
   end;
 
+{ called for each error while the tree is being deleted }
 procedure TTDOnExc.OnExc(const FuncName, Path: string; E: Exception);
 var
   Reraise: Exception;
 begin
   if E is EShutilPermissionError then
   begin
+    { a second failure at the same place: give up }
     if Repeated and (Path = Name) then
     begin
       if IgnoreErrors then
@@ -3443,12 +3615,14 @@ begin
     end;
     Reraise := nil;
     try
+      { deleting needs rights on the directory that holds the entry }
       if Path <> Name then
         ResetPerms(HostPath.DirName(Path));
       ResetPerms(Path);
       try
         OsUnlink(Path);
       except
+        { a directory after all: delete it as a tree }
         on E2: EShutilIsADirectoryError do
           TDRmtree(Path, IgnoreErrors);
         on E2: EShutilPermissionError do
@@ -3466,9 +3640,11 @@ begin
       on E3: EShutilFileNotFoundError do
         ;
     end;
+    { raised here, outside the handler that caught it }
     if Reraise <> nil then
       raise Reraise;
   end
+  { already gone, which is what was wanted }
   else if E is EShutilFileNotFoundError then
   else if not IgnoreErrors then
     raise CloneExc(E);
@@ -3490,6 +3666,7 @@ begin
   end;
 end;
 
+{ makes the directory at once }
 constructor TTemporaryDirectory.Create(const Suffix: string = TempNone;
   const Prefix: string = TempNone; const Dir: string = TempNone;
   IgnoreCleanupErrors: Boolean = False; ADelete: Boolean = True);
@@ -3501,6 +3678,7 @@ begin
   FFinalizerAlive := True;
 end;
 
+{ the last chance to delete it; errors are not raised here }
 destructor TTemporaryDirectory.Destroy;
 begin
   { the weakref.finalize: _cleanup(name, ignore_errors, delete) }
@@ -3524,6 +3702,7 @@ var
 begin
   WasAlive := FFinalizerAlive;
   FFinalizerAlive := False;
+  { also when it was cleaned up before but exists again }
   if WasAlive or HostPath.Exists(FName) then
     TDRmtree(FName, FIgnoreCleanupErrors);
 end;
@@ -3544,8 +3723,10 @@ begin
     Cleanup;
 end;
 
+{ the simple classes and functions this library had first }
 { ---- legacy entry points ---- }
 
+{ makes the file and opens it as a stream }
 constructor TNamedTemporaryFile.Create(const Suffix: string = '';
   const Prefix: string = 'tmp'; const Dir: string = '';
   DeleteOnClose: Boolean = True);
@@ -3592,6 +3773,7 @@ begin
     FStream.WriteBuffer(S[1], Length(S));
 end;
 
+{ the position stays where it was }
 function TNamedTemporaryFile.ReadAllBytes: TByteArray;
 var
   Pos0, N: Int64;
@@ -3615,6 +3797,7 @@ begin
   FStream.Seek(Offset, soFromBeginning);
 end;
 
+{ on Unix the file is deleted while it is open }
 function TemporaryFileStream: TFileStream;
 var
   PathName: string;

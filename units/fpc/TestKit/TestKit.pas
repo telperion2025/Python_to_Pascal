@@ -43,6 +43,7 @@ function TestFinish: Integer;
 
 implementation
 
+{ counts the result; only failures are printed }
 procedure Check(Cond: Boolean; const What: string);
 begin
   if Cond then
@@ -55,6 +56,7 @@ begin
   end;
 end;
 
+{ the message shows both values }
 procedure CheckStr(const Expected, Actual: string; const What: string);
 begin
   Check(Expected = Actual,
@@ -80,6 +82,7 @@ begin
       [BoolToStr(Expected), BoolToStr(Actual)]));
 end;
 
+{ the tolerance grows with the size of the expected value }
 procedure CheckNear(Expected, Actual: Double;
   const What: string; Tol: Double = 1e-12);
 begin
@@ -87,6 +90,7 @@ begin
     What + Format(' (expected %.17g, got %.17g)', [Expected, Actual]));
 end;
 
+{ only the lengths are shown, as the bytes may be many }
 procedure CheckBytes(const Expected, Actual: TByteArray;
   const What: string);
 var
@@ -114,6 +118,7 @@ begin
     for I := 0 to High(Expected) do
       if Expected[I] <> Actual[I] then
         Ok := False;
+  { build the texts only when they are needed }
   if not Ok then
   begin
     ExpJoined := '';
@@ -137,6 +142,7 @@ begin
     Check(True, What);
 end;
 
+{ prints the totals; the result can be the exit code of the program }
 function TestFinish: Integer;
 begin
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
