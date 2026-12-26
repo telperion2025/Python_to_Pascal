@@ -8,6 +8,7 @@ program test_ZipApp;
 {$MINFPCONSTPREC 64}
 
 uses
+  {$IFDEF UNIX} BaseUnix, {$ENDIF}
   SysUtils, Classes, PyTypes, ZipFileX, ZipApp, Tempfile;
 
 var
@@ -135,6 +136,52 @@ begin
     FindClose(SR);
   end;
   RemoveDir(Dir);
+end;
+
+{ links in the source, as CPython 3.12.13 treats them }
+procedure TestLinks(const Dir: string);
+var
+  Z: TZipFile;
+  Name, Names, Error: string;
+  List: TStringArray;
+
+  procedure Put(const FileName: string);
+  begin
+    FileClose(FileCreate(FileName));
+  end;
+
+begin
+  ForceDirectories(Dir + '/src/sub');
+  Put(Dir + '/src/__main__.py');
+  Put(Dir + '/src/sub/a.py');
+  FpSymlink('sub', PChar(Dir + '/src/link'));
+  { its folder again, so going into it would never end }
+  FpSymlink('.', PChar(Dir + '/src/loop'));
+  FpSymlink('__main__.py', PChar(Dir + '/src/also'));
+  ZipApp.CreateArchive(Dir + '/src', Dir + '/o.pyz');
+  Names := '';
+  Z := TZipFile.Create(Dir + '/o.pyz', 'r');
+  try
+    Z.NameList(List);
+    for Name in List do
+      Names := Names + ' ' + Name;
+  finally
+    Z.Free;
+  end;
+  CheckStr(' __main__.py also link/ loop/ sub/ sub/a.py', Names,
+    'links in the source');
+  { a link to nothing cannot be packed }
+  FpSymlink('nowhere', PChar(Dir + '/src/dead'));
+  Error := '';
+  try
+    ZipApp.CreateArchive(Dir + '/src', Dir + '/o.pyz');
+  except
+    on E: Exception do
+      Error := E.Message;
+  end;
+  Check(Error <> '', 'a link to nothing in the source');
+  for Name in TStringArray.Create('link', 'loop', 'also', 'dead') do
+    FpUnlink(Dir + '/src/' + Name);
 end;
 
 { CPython 3.12.13 goldens (src/zipapp_goldens.py): create_archive over
@@ -340,6 +387,7 @@ begin
   CheckStr('EZipAppOSError', EClass, 'get_interp missing class golden');
 
   {$IFDEF UNIX}
+  TestLinks(Scratch + '/linked');
   TestGoldens;
   {$ENDIF}
 

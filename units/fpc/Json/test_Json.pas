@@ -8,7 +8,7 @@ program test_Json;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, MathX, Json;
+  SysUtils, Classes, MathX, Json;
 
 { Float-repr regression corpus (2026-12-11): bit patterns
   with expected outputs from CPython repr; guards the exact
@@ -2767,6 +2767,205 @@ begin
 end;
 
 { values from Python 3.12 for faults that were found while commenting }
+type
+  { the hooks of the goldens }
+  THooks = class
+    function OnObject(const Obj: TJsonValue): TJsonValue;
+    function OnPairs(const Obj: TJsonValue): TJsonValue;
+    function OnFloat(const Text: string): TJsonValue;
+    function OnInt(const Text: string): TJsonValue;
+    function OnConstant(const Text: string): TJsonValue;
+  end;
+
+function THooks.OnObject(const Obj: TJsonValue): TJsonValue;
+var
+  Keys: TStringArray;
+  Count: TJsonValue;
+begin
+  Keys := nil;
+  SetLength(Keys, 2);
+  Keys[0] := 'n';
+  Keys[1] := 'was';
+  Count := Json.JsonInt(Length(Obj.Keys));
+  Result := Json.JsonObject(Keys, [Count, Obj]);
+end;
+
+function THooks.OnPairs(const Obj: TJsonValue): TJsonValue;
+var
+  I: Integer;
+  Key: TJsonValue;
+begin
+  Result := Json.JsonArray([]);
+  SetLength(Result.Items, Length(Obj.Keys));
+  for I := 0 to High(Obj.Keys) do
+  begin
+    Key := Json.JsonString(Obj.Keys[I]);
+    Result.Items[I] := Json.JsonArray([Key, Obj.Values[I]]);
+  end;
+end;
+
+function THooks.OnFloat(const Text: string): TJsonValue;
+begin
+  Result := Json.JsonString('f:' + Text);
+end;
+
+function THooks.OnInt(const Text: string): TJsonValue;
+begin
+  Result := Json.JsonString('i:' + Text);
+end;
+
+function THooks.OnConstant(const Text: string): TJsonValue;
+begin
+  if Text = 'NaN' then
+    raise EConvertError.Create('no ' + Text);
+  Result := Json.JsonString('c:' + Text);
+end;
+
+{ what the generator records for one case }
+function GoldenAnswer(const Kind, Text, Options: string): string;
+var
+  Hooks: THooks;
+  Dec: TJsonDecoder;
+  Enc: TJsonEncoder;
+  Flags, Indent, Seps: string;
+  P, EndIdx: Integer;
+  V: TJsonValue;
+  Chunks: TStringArray;
+begin
+  Hooks := THooks.Create;
+  Dec := TJsonDecoder.Create;
+  Enc := TJsonEncoder.Create;
+  try
+    case Kind of
+      'loads': Result := Json.JsonDump(Json.JsonParse(Text));
+      'bytes': Result := Json.JsonDump(Json.JsonLoadBytes(Text));
+      'raw':
+        begin
+          V := Dec.RawDecode(Text, StrToInt(Options), EndIdx);
+          Result := IntToStr(EndIdx) + ' ' + Json.JsonDump(V);
+        end;
+      'decode':
+        begin
+          if Pos('o', Options) > 0 then
+            Dec.ObjectHook := @Hooks.OnObject;
+          if Pos('p', Options) > 0 then
+            Dec.ObjectPairsHook := @Hooks.OnPairs;
+          if Pos('f', Options) > 0 then
+            Dec.ParseFloat := @Hooks.OnFloat;
+          if Pos('i', Options) > 0 then
+            Dec.ParseInt := @Hooks.OnInt;
+          if Pos('c', Options) > 0 then
+            Dec.ParseConstant := @Hooks.OnConstant;
+          Dec.Strict := Pos('l', Options) = 0;
+          Result := Json.JsonDump(Dec.Decode(Text));
+        end;
+    else
+      P := Pos('|', Options);
+      Flags := Copy(Options, 1, P - 1);
+      Indent := Copy(Options, P + 1, MaxInt);
+      P := Pos('|', Indent);
+      Seps := Copy(Indent, P + 1, MaxInt);
+      Indent := Copy(Indent, 1, P - 1);
+      Enc.EnsureAscii := Pos('a', Flags) = 0;
+      Enc.AllowNan := Pos('n', Flags) = 0;
+      Enc.SortKeys := Pos('s', Flags) > 0;
+      if Indent = '""' then
+        Enc.SetIndent('')
+      else if Copy(Indent, 1, 1) = '#' then
+        Enc.SetIndent(StrToInt(Copy(Indent, 2, MaxInt)))
+      else if Indent <> '' then
+        Enc.SetIndent(Indent);
+      P := Pos('/', Seps);
+      if P > 0 then
+        Enc.SetSeparators(Copy(Seps, 1, P - 1), Copy(Seps, P + 1, MaxInt));
+      V := Json.JsonParse(Text);
+      if Kind = 'encode' then
+        Exit(Enc.Encode(V));
+      Chunks := Enc.IterEncode(V);
+      Result := '';
+      for P := 0 to High(Chunks) do
+      begin
+        if P > 0 then
+          Result := Result + #1;
+        Result := Result + Chunks[P];
+      end;
+    end;
+  finally
+    Enc.Free;
+    Dec.Free;
+    Hooks.Free;
+  end;
+end;
+
+procedure Golden(const Kind, Text, Options, Expected: string);
+var
+  Got: string;
+begin
+  try
+    Got := GoldenAnswer(Kind, Text, Options);
+  except
+    on E: EJsonError do
+      { an error with a place, or one without }
+      if E.LineNo > 0 then
+        Got := Format('JSONDecodeError|%s|%d|%d|%d|%s',
+          [E.Message, E.Position, E.LineNo, E.ColNo, E.Msg])
+      else if Pos(' codec can''t decode ', E.Message) > 0 then
+        Got := 'UnicodeDecodeError|' + E.Message
+      else
+        Got := 'ValueError|' + E.Message;
+    on E: EConvertError do
+      Got := 'ValueError|' + E.Message;
+  end;
+  CheckStr(Expected, Got, Kind + ' [' + Options + '] ' + Text);
+end;
+
+{$I json_goldens.inc}
+
+procedure TestApi;
+var
+  V: TJsonValue;
+  Stream: TStringStream;
+begin
+  V := Json.JsonBigInt('-00123456789012345678901234567890');
+  CheckStr('-123456789012345678901234567890', Json.JsonDump(V), 'big int');
+  Check(not V.IsInt and (V.NumberValue < -1.2e29), 'big int as Double');
+  V := Json.JsonBigInt('-12');
+  Check(V.IsInt and (V.IntValue = -12), 'small int from digits');
+  { json.dumps(dict) with the keys 1, 1.5, True and None }
+  CheckStr('1', Json.JsonKey(Json.JsonInt(1)), 'int key');
+  CheckStr('1.5', Json.JsonKey(Json.JsonNumber(1.5)), 'float key');
+  CheckStr('true', Json.JsonKey(Json.JsonBool(True)), 'bool key');
+  CheckStr('null', Json.JsonKey(Json.JsonNull), 'None key');
+  CheckStr('x', Json.JsonKey(Json.JsonString('x')), 'str key');
+  try
+    Json.JsonKey(Json.JsonArray([]));
+    Check(False, 'list key raises (no exception)');
+  except
+    on E: EJsonError do
+      CheckStr('keys must be str, int, float, bool or None, not list',
+        E.Message, 'list key');
+  end;
+  Stream := TStringStream.Create('');
+  try
+    Json.JsonDumpToStream(Json.JsonParse('{"a":[1,2]}'), Stream);
+    CheckStr('{"a": [1, 2]}', Stream.DataString, 'dump to a stream');
+    Stream.Position := 0;
+    CheckStr('{"a": [1, 2]}', Json.JsonDump(Json.JsonLoad(Stream)),
+      'load from a stream');
+    { nothing is left }
+    try
+      Json.JsonLoad(Stream);
+      Check(False, 'load at the end raises (no exception)');
+    except
+      on E: EJsonError do
+        CheckStr('Expecting value: line 1 column 1 (char 0)', E.Message,
+          'load at the end');
+    end;
+  finally
+    Stream.Free;
+  end;
+end;
+
 procedure TestLaterFixes;
 begin
   { a lone half in front of a pair }
@@ -2959,7 +3158,7 @@ begin
   except
     on E: EJsonError do
       Check(E.Message =
-        'Illegal trailing comma before end of array: line 1 column 3 (char 2)',
+        'Expecting value: line 1 column 4 (char 3)',
         'trailing comma array raises');
   end;
   try
@@ -3043,6 +3242,8 @@ begin
   end;
 
   TestLaterFixes;
+  RunAllJsonGoldens;
+  TestApi;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

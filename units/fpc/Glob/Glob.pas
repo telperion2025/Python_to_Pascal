@@ -11,10 +11,8 @@ unit Glob;
 
   Documented gaps:
     - Host filesystem only; no dir_fd, no bytes patterns.
-    - Result order is directory-listing order (FindFirst/readdir, as
+    - Result order is directory-listing order (readdir, as
       CPython's scandir); callers needing determinism should sort.
-    - _lexists uses OsPath.Lexists, so a dangling symlink is reported
-      as missing (CPython's lstat would find it).
 
   See NOTICE.md. }
 
@@ -34,6 +32,9 @@ function Glob(const Pattern: string; const RootDir: string = '';
   Recursive: Boolean = False; IncludeHidden: Boolean = False): TStringArray;
 
 implementation
+
+uses
+  PyErrors, Os;
 
 function HostLib: TPathLib;
 begin
@@ -117,8 +118,9 @@ end;
 { _iterdir/_listdir: names in listing order; OSError -> empty. }
 function ListDir(Lib: TPathLib; const Dir: string; DirOnly: Boolean): TStringArray;
 var
-  SR: TSearchRec;
-  Arg, Pat: string;
+  Names: TStringArray;
+  Arg: string;
+  I: Integer;
 begin
   { the current folder if there is no name }
   Result := nil;
@@ -126,27 +128,17 @@ begin
     Arg := Lib.CurDirStr
   else
     Arg := Dir;
-  if not DirectoryExists(Arg) then
-    Exit;
-  { the name may end with a separator }
-  if (Arg[Length(Arg)] = Lib.Sep) or
-     ((Lib.AltSep <> #0) and (Arg[Length(Arg)] = Lib.AltSep)) then
-    Pat := Arg + '*'
-  else
-    Pat := Arg + Lib.Sep + '*';
-  if FindFirst(Pat, faAnyFile, SR) = 0 then
-  begin
-    try
-      repeat
-        if (SR.Name <> '.') and (SR.Name <> '..') then
-          { entry.is_dir() follows symlinks }
-          if (not DirOnly) or DirectoryExists(GJoin(Lib, Arg, SR.Name)) then
-            Push(Result, SR.Name);
-      until FindNext(SR) <> 0;
-    finally
-      FindClose(SR);
-    end;
+  try
+    { a link to nothing is among the names too }
+    Names := Os.OsListdir(Arg);
+  except
+    on E: EPyOSError do
+      Exit;
   end;
+  for I := 0 to High(Names) do
+    { entry.is_dir() follows symlinks }
+    if (not DirOnly) or DirectoryExists(GJoin(Lib, Arg, Names[I])) then
+      Push(Result, Names[I]);
 end;
 
 function Glob1(Lib: TPathLib; const DirName, Pattern: string;

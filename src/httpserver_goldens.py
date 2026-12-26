@@ -12,12 +12,15 @@ http.server; the clients are plain sockets.
                          do_POST and do_PUT write what they see and act on
                          the path), plain (a BaseHTTPRequestHandler with no
                          do_ methods) or simple (a SimpleHTTPRequestHandler
-                         of the tree); thread_ in front: a
+                         of the tree) or cgi (a CGIHTTPRequestHandler of
+                         the tree); thread_ in front: a
                          ThreadingHTTPServer that serves for ever. OPTIONS:
                          p11 (protocol_version HTTP/1.1), timeout=SECONDS,
                          reject (handle_expect_100 sends 417), fmt (an
                          error_message_format of its own), d10
-                         (default_request_version HTTP/1.0)
+                         (default_request_version HTTP/1.0), nofork
+                         (have_fork is False, and sys.executable is
+                         pythonw.exe of the tree)
     name                 whether server_name is getfqdn() of the host, and
                          server_port the port
     client|BYTES         connects, sends BYTES and shuts its sending down;
@@ -29,6 +32,10 @@ http.server; the clients are plain sockets.
     stop                 shutdown() of a server that serves for ever
     close                server_close()
     tree                 makes the tree that simple serves
+    scripts              adds the CGI scripts to the tree
+    collapse|PATH        _url_collapse_path()
+    iscgi|PATH           is_cgi() of a CGIHTTPRequestHandler, and cgi_info
+    ispython|PATH        its is_python()
     translate|PATH, guess|PATH   of SimpleHTTPRequestHandler, in /srv
     datestr|TIMESTAMP    date_time_string()
     responses|CODE       BaseHTTPRequestHandler.responses.get(CODE)
@@ -47,7 +54,8 @@ response whose message is not Latin-1), /version, each part %-decoded.
 
 What the handlers write and what is logged comes before the answer of a
 step, with the time of a log line as [<date>]; the Date headers are
-'<date>' and sys_version is '<sys>'."""
+'<date>', sys_version is '<sys>' and the path of the tree '<tree>'. What
+handle_error() of the server prints is left out."""
 
 import atexit
 import calendar
@@ -171,6 +179,12 @@ class Simple(server.SimpleHTTPRequestHandler):
         super().__init__(*args, directory=TREE, **kwargs)
 
 
+class Cgi(server.CGIHTTPRequestHandler):
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=TREE, **kwargs)
+
+
 TREE = None
 FILES = {
     'a.txt': b'hello\n',
@@ -187,6 +201,62 @@ FILES = {
     'dir2/zeta.json': b'{}',
     'dir2/Inner/y.txt': b'y',
     'dir2/inner2/z.txt': b'z',
+}
+# the scripts of the CGI server; those without a .txt or .py can be run
+SCRIPTS = {
+    'cgi-bin/env.sh':
+        '#!/bin/sh\n'
+        "echo 'Content-Type: text/plain'\n"
+        'echo\n'
+        'echo "$# <$1> <$2>"\n'
+        'for v in GATEWAY_INTERFACE SERVER_SOFTWARE SERVER_PROTOCOL \\\n'
+        '  REQUEST_METHOD PATH_INFO PATH_TRANSLATED SCRIPT_NAME QUERY_STRING REMOTE_HOST \\\n'
+        '  REMOTE_ADDR AUTH_TYPE REMOTE_USER CONTENT_TYPE CONTENT_LENGTH \\\n'
+        '  HTTP_REFERER HTTP_ACCEPT HTTP_USER_AGENT HTTP_COOKIE\n'
+        'do\n'
+        '  eval "echo \\"$v=\\${$v-unset}\\""\n'
+        'done\n',
+    'cgi-bin/body.sh':
+        '#!/bin/sh\n'
+        'echo\n'
+        "printf 'got <'\n"
+        'cat\n'
+        "printf '>'\n",
+    'cgi-bin/skip.sh':
+        '#!/bin/sh\n'
+        'echo\n'
+        'echo skipped\n',
+    'cgi-bin/fail.sh':
+        '#!/bin/sh\n'
+        'echo\n'
+        'echo failing\n'
+        'exit 3\n',
+    'cgi-bin/kill.sh':
+        '#!/bin/sh\n'
+        'kill -9 $$\n',
+    'cgi-bin/err.sh':
+        '#!/bin/sh\n'
+        'echo\n'
+        'echo "it\'s wrong" >&2\n'
+        'exit 200\n',
+    'cgi-bin/bad':
+        'no script\n',
+    'cgi-bin/hi.py':
+        'no matter\n',
+    'cgi-bin/inner/x.sh':
+        '#!/bin/sh\n'
+        'echo\n'
+        'echo "inner $SCRIPT_NAME $PATH_INFO"\n',
+    'htbin/y.sh':
+        '#!/bin/sh\n'
+        'echo\n'
+        'echo "htbin $*"\n',
+    'cgi-bin/plain.txt':
+        'text\n',
+    'python.exe':
+        '#!/bin/sh\n'
+        'echo\n'
+        'echo "python $*" | sed "s:${PATH_TRANSLATED%/}:<tree>:"\n',
 }
 MTIME = 1700000000
 
@@ -207,7 +277,24 @@ def make_tree():
     return root
 
 
+def make_scripts():
+    # the scripts run as the user nobody when this program is root
+    os.chmod(TREE, 0o755)
+    for name, data in SCRIPTS.items():
+        path = os.path.join(TREE, *name.split('/'))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w', newline='\n') as f:
+            f.write(data)
+        plain = name.endswith(('.txt', '.py'))
+        os.chmod(path, 0o644 if plain else 0o755)
+
+
 def tidy(text):
+    if TREE:
+        text = text.replace(TREE, '<tree>')
+    # what handle_error of the server prints
+    text = re.sub(r'(?s)(-{40}\n)Exception occurred during.*?\n\1', '',
+                  text)
     text = re.sub(r'\[\d\d/\w\w\w/\d{4} \d\d:\d\d:\d\d\]', '[<date>]', text)
     return text.replace(server.BaseHTTPRequestHandler.sys_version, '<sys>')
 
@@ -230,6 +317,10 @@ class Runner(netscript.Runner):
                     e.__traceback__.tb_next is None:
                 raise
             r = self.error(e)
+        if self.thread and verb in ('client', 'hold'):
+            # the server may be quicker than this thread, so what it writes
+            # is part of the next answer
+            return tidy(r)
         return tidy(take() + r)
 
     def do_serve(self, kind, options=''):
@@ -240,7 +331,7 @@ class Runner(netscript.Runner):
                 opts[k] = v
         threaded = kind.startswith('thread_')
         base = {'probe': Probe, 'plain': Plain,
-                'simple': Simple}[kind.replace('thread_', '')]
+                'simple': Simple, 'cgi': Cgi}[kind.replace('thread_', '')]
         attrs = {}
         if 'p11' in opts:
             attrs['protocol_version'] = 'HTTP/1.1'
@@ -248,6 +339,9 @@ class Runner(netscript.Runner):
             attrs['timeout'] = float(opts['timeout'])
         if 'd10' in opts:
             attrs['default_request_version'] = 'HTTP/1.0'
+        if 'nofork' in opts:
+            attrs['have_fork'] = False
+            sys.executable = os.path.join(TREE, 'pythonw.exe')
         if 'fmt' in opts:
             attrs['error_message_format'] = \
                 '%(code)s|%(message)r|%(explain)s|%%'
@@ -306,6 +400,7 @@ class Runner(netscript.Runner):
     def do_stop(self):
         self.httpd.shutdown()
         self.thread.join()
+        self.thread = None
         return ''
 
     def do_close(self):
@@ -317,6 +412,25 @@ class Runner(netscript.Runner):
         global TREE
         TREE = make_tree()
         return ''
+
+    def do_scripts(self):
+        make_scripts()
+        return ''
+
+    def do_collapse(self, path=''):
+        return server._url_collapse_path(path)
+
+    def cgi(self):
+        return server.CGIHTTPRequestHandler.__new__(
+            server.CGIHTTPRequestHandler)
+
+    def do_iscgi(self, path):
+        h = self.cgi()
+        h.path = path
+        return '%r %r' % (h.is_cgi(), getattr(h, 'cgi_info', None))
+
+    def do_ispython(self, path=''):
+        return repr(self.cgi().is_python(path))
 
     def handler(self):
         h = server.SimpleHTTPRequestHandler.__new__(
@@ -970,6 +1084,286 @@ recv
 client|GET / HTTP/1.0\r\nIf-Modified-Since: Wed, 15 Nov 2025 00:00:00 GMT\r\n\r\n
 handle
 recv
+close
+
+= paths of CGI scripts
+collapse|/
+collapse|
+collapse|/a
+collapse|/a/b
+collapse|//a//b/
+collapse|/a/./b/.
+collapse|/a/../b
+collapse|/a/b/..
+collapse|/a/..
+collapse|/..
+collapse|/a/../../b
+collapse|../x
+collapse|/a/%2e%2e/b
+collapse|/a%2fb/c
+collapse|/a?b/../c
+collapse|/a/b?
+collapse|/a/b?x?y/..
+collapse|/\xe9/%c3%a9
+collapse|a/b
+collapse|.
+collapse|/%2E
+collapse|/a/b/.?q
+iscgi|/cgi-bin/x
+iscgi|/cgi-bin
+iscgi|/cgi-bin/
+iscgi|/htbin/a/b?c
+iscgi|/x/cgi-bin/y
+iscgi|//cgi-bin//y
+iscgi|/cgi-bin/../y
+iscgi|/a/../cgi-bin/y
+iscgi|/cgi-bin2/y
+iscgi|/CGI-BIN/y
+iscgi|/%63gi-bin/y%20z
+iscgi|/../cgi-bin/y
+iscgi|/
+iscgi|cgi-bin/y
+iscgi|/index.html
+ispython|a.py
+ispython|a.PYW
+ispython|/x.py/b
+ispython|.py
+ispython|a.pyc
+ispython|a.py 
+ispython|
+
+= CGI: what is no script
+scripts
+serve|cgi
+client|GET /a.txt HTTP/1.0\r\n\r\n
+handle
+recv
+client|HEAD /a.txt HTTP/1.0\r\n\r\n
+handle
+recv
+client|POST /a.txt HTTP/1.0\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/none.sh HTTP/1.0\r\n\r\n
+handle
+recv
+client|POST /cgi-bin/it's%20not?x HTTP/1.0\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/inner HTTP/1.0\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/ HTTP/1.0\r\n\r\n
+handle
+recv
+client|PUT /cgi-bin/env.sh HTTP/1.0\r\n\r\n
+handle
+recv
+close
+
+= CGI scripts with a fork (Unix)
+serve|cgi
+client|GET /cgi-bin/env.sh HTTP/1.0\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/env.sh?a+b%20c HTTP/1.0\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/env.sh?a=b+c HTTP/1.0\r\n\r\n
+handle
+recv
+client|HEAD /cgi-bin/env.sh/more%20path/..//x?q?r HTTP/1.0\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/env.sh/%C3%A9/./y HTTP/1.0\r\nReferer: http://x/\r\nUser-Agent: me \xe9\r\nAccept: a/b\r\nCookie: k=v\r\nAccept: c/d;q=1\r\nCookie:\r\nCookie: m=n\r\nContent-Type: a/b; c=d\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/env.sh HTTP/1.0\r\nAuthorization: Basic dXNlcjpwYXNz\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/env.sh HTTP/1.0\r\nAuthorization: bAsIc  dXNlcjpwYXNz \r\n\r\n
+handle
+recv
+client|GET /cgi-bin/env.sh HTTP/1.0\r\nAuthorization: Basic dXNlcg==\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/env.sh HTTP/1.0\r\nAuthorization: Basic dTpwOng=\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/env.sh HTTP/1.0\r\nAuthorization: Basic w6k6eA==\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/env.sh HTTP/1.0\r\nAuthorization: Basic a\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/env.sh HTTP/1.0\r\nAuthorization: Basic \xe9\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/env.sh HTTP/1.0\r\nAuthorization: Digest abc\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/env.sh HTTP/1.0\r\nAuthorization: Basic\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/env.sh HTTP/1.0\r\nAuthorization: Basic a b\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/env.sh/%00x HTTP/1.0\r\n\r\n
+handle
+recv
+client|POST /cgi-bin/body.sh HTTP/1.0\r\nContent-Length: 5\r\n\r\na\x00\xffbc
+handle
+recv
+client|POST /cgi-bin/body.sh HTTP/1.0\r\nContent-Length: 100\r\n\r\nabc
+handle
+recv
+client|POST /cgi-bin/body.sh HTTP/1.0\r\nContent-Length: 2\r\n\r\nabcdef
+handle
+recv
+client|POST /cgi-bin/body.sh HTTP/1.0\r\nContent-Length: x\r\n\r\nabcdef
+handle
+recv
+client|POST /cgi-bin/body.sh HTTP/1.0\r\n\r\nabcdef
+handle
+recv
+client|POST /cgi-bin/body.sh HTTP/1.0\r\nContent-Length: 70000\r\n\r\n{A70000}
+handle
+recv
+client|POST /cgi-bin/skip.sh HTTP/1.0\r\nContent-Length: 3\r\n\r\nabc
+handle
+recv
+client|GET /cgi-bin/fail.sh HTTP/1.0\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/kill.sh HTTP/1.0\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/inner/x.sh/p/q HTTP/1.0\r\n\r\n
+handle
+recv
+client|GET /htbin/y.sh?1+2 HTTP/1.0\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/plain.txt HTTP/1.0\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/hi.py HTTP/1.0\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/bad HTTP/1.0\r\n\r\n
+handle
+recv
+close
+serve|cgi|p11
+client|GET /cgi-bin/skip.sh HTTP/1.1\r\n\r\n
+handle
+recv
+close
+
+= CGI scripts without a fork (Unix)
+serve|cgi|nofork
+client|GET /cgi-bin/env.sh HTTP/1.0\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/env.sh?a+b%20c HTTP/1.0\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/env.sh?a=b+c HTTP/1.0\r\n\r\n
+handle
+recv
+client|HEAD /cgi-bin/env.sh/more%20path/..//x?q?r HTTP/1.0\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/env.sh/%C3%A9/./y HTTP/1.0\r\nReferer: http://x/\r\nUser-Agent: me \xe9\r\nAccept: a/b\r\nCookie: k=v\r\nAccept: c/d;q=1\r\nCookie:\r\nCookie: m=n\r\nContent-Type: a/b; c=d\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/env.sh HTTP/1.0\r\nAuthorization: Basic dXNlcjpwYXNz\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/env.sh HTTP/1.0\r\nAuthorization: bAsIc  dXNlcjpwYXNz \r\n\r\n
+handle
+recv
+client|GET /cgi-bin/env.sh HTTP/1.0\r\nAuthorization: Basic dXNlcg==\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/env.sh HTTP/1.0\r\nAuthorization: Basic dTpwOng=\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/env.sh HTTP/1.0\r\nAuthorization: Basic w6k6eA==\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/env.sh HTTP/1.0\r\nAuthorization: Basic a\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/env.sh HTTP/1.0\r\nAuthorization: Basic \xe9\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/env.sh HTTP/1.0\r\nAuthorization: Digest abc\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/env.sh HTTP/1.0\r\nAuthorization: Basic\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/env.sh HTTP/1.0\r\nAuthorization: Basic a b\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/env.sh/%00x HTTP/1.0\r\n\r\n
+handle
+recv
+client|POST /cgi-bin/body.sh HTTP/1.0\r\nContent-Length: 5\r\n\r\na\x00\xffbc
+handle
+recv
+client|POST /cgi-bin/body.sh HTTP/1.0\r\nContent-Length: 100\r\n\r\nabc
+handle
+recv
+client|POST /cgi-bin/body.sh HTTP/1.0\r\nContent-Length: 2\r\n\r\nabcdef
+handle
+recv
+client|POST /cgi-bin/body.sh HTTP/1.0\r\nContent-Length: x\r\n\r\nabcdef
+handle
+recv
+client|POST /cgi-bin/body.sh HTTP/1.0\r\n\r\nabcdef
+handle
+recv
+client|POST /cgi-bin/body.sh HTTP/1.0\r\nContent-Length: 70000\r\n\r\n{A70000}
+handle
+recv
+client|POST /cgi-bin/skip.sh HTTP/1.0\r\nContent-Length: 3\r\n\r\nabc
+handle
+recv
+client|GET /cgi-bin/fail.sh HTTP/1.0\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/kill.sh HTTP/1.0\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/inner/x.sh/p/q HTTP/1.0\r\n\r\n
+handle
+recv
+client|GET /htbin/y.sh?1+2 HTTP/1.0\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/plain.txt HTTP/1.0\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/err.sh HTTP/1.0\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/hi.py?1+2 HTTP/1.0\r\n\r\n
+handle
+recv
+client|GET /cgi-bin/hi.py?a=b HTTP/1.0\r\n\r\n
+handle
+recv
+close
+
+= a CGI server with threads (Unix)
+serve|thread_cgi
+client|POST /cgi-bin/body.sh HTTP/1.0\r\nContent-Length: 3\r\n\r\nabc
+recv
+client|GET /htbin/y.sh HTTP/1.0\r\n\r\n
+recv
+stop
 close
 '''
 

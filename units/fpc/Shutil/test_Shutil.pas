@@ -9,6 +9,7 @@ program test_Shutil;
 {$MINFPCONSTPREC 64}
 
 uses
+  {$IFDEF LINUX} PyErrors, OsPosix, {$ENDIF}
   SysUtils, Classes, StrUtils, PyTypes, TestKit, PathLib, Shutil, md5,
   OsPath, TarFileX, ZipFileX, Bz2X
   {$IFDEF UNIX}, BaseUnix, Unix{$ENDIF};
@@ -898,6 +899,83 @@ begin
   end;
 end;
 
+{$IFDEF LINUX}
+{ copystat and copy2 take the extended attributes along; the answers are
+  those of CPython 3.12.13 }
+procedure TestXattrs;
+var
+  Dir: string;
+  Target: array[0..15] of Char;
+
+  procedure Make(const Name: string);
+  begin
+    FileClose(FileCreate(Dir + Name));
+  end;
+
+  procedure Put(const Name, Attribute, Value: string);
+  begin
+    OsPosix.SetXattr(Dir + Name, Attribute, SysUtils.BytesOf(Value));
+  end;
+
+  { the attributes that a user may set, in order }
+  function Shown(const Name: string): string;
+  var
+    List: TStringList;
+    Attribute, Text: string;
+    Value: TBytes;
+  begin
+    List := TStringList.Create;
+    try
+      for Attribute in OsPosix.ListXattr(Dir + Name, False) do
+        if Pos('user.', Attribute) = 1 then
+        begin
+          Value := OsPosix.GetXattr(Dir + Name, Attribute, False);
+          SetString(Text, PAnsiChar(Value), Length(Value));
+          List.Add(Attribute + '=' + Text);
+        end;
+      List.Sort;
+      List.LineBreak := ' ';
+      Result := Trim(List.Text);
+    finally
+      List.Free;
+    end;
+  end;
+
+begin
+  Dir := Scratch + '/xattr/';
+  ForceDirectories(Dir);
+  Make('a');
+  try
+    Put('a', 'user.one', '1');
+  except
+    on E: EPyOSError do
+      { this disk has no such attributes, so there is nothing to test }
+      Exit;
+  end;
+  Put('a', 'user.empty', '');
+  Make('b');
+  Put('b', 'user.one', 'old');
+  Put('b', 'user.own', 'o');
+  Shutil.CopyStat(Dir + 'a', Dir + 'b');
+  CheckStr('user.empty= user.one=1 user.own=o', Shown('b'),
+    'copystat of attributes');
+  Shutil.Copy2(Dir + 'a', Dir + 'c');
+  CheckStr('user.empty= user.one=1', Shown('c'), 'copy2 of attributes');
+  Shutil.Copy(Dir + 'a', Dir + 'd');
+  CheckStr('', Shown('d'), 'copy leaves the attributes');
+  FpSymlink('a', PChar(Dir + 'link'));
+  Shutil.Copy2(Dir + 'link', Dir + 'e');
+  CheckStr('user.empty= user.one=1', Shown('e'), 'copy2 through a link');
+  Shutil.Copy2(Dir + 'link', Dir + 'f', False);
+  Check(FpReadlink(PChar(Dir + 'f'), @Target, SizeOf(Target)) = 1,
+    'copy2 of a link itself');
+  FpChmod(Dir + 'a', &444);
+  Shutil.Copy2(Dir + 'a', Dir + 'g');
+  CheckStr('user.empty= user.one=1', Shown('g'),
+    'copy2 of a file that is only for reading');
+end;
+{$ENDIF}
+
 function IgnoreLogs(const Dir: string;
   const Names: TStringArray): TStringArray;
 var
@@ -1197,6 +1275,10 @@ begin
     'samefile different golden');
   Check(not SameFile(SrcFile, Scratch + '/missing.txt'),
     'samefile missing golden');
+
+  {$IFDEF LINUX}
+  TestXattrs;
+  {$ENDIF}
 
   RmTree(Scratch, False);
   Check(not DirectoryExists(Scratch), 'cleanup golden');

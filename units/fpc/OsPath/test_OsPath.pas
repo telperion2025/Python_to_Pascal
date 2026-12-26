@@ -9,7 +9,8 @@ program test_OsPath;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, OsPath{$IFDEF WINDOWS}, Windows{$ENDIF};
+  SysUtils, PyErrors, OsPath{$IFDEF UNIX}, BaseUnix{$ENDIF}
+  {$IFDEF WINDOWS}, Windows{$ENDIF};
 
 {$IFDEF UNIX}
 function setenv(name, value: PChar; overwrite: Integer): Integer; cdecl; external 'c';
@@ -44,6 +45,111 @@ begin
   Check(Expected = Actual, What + Format(' (expected [%s], got [%s])',
     [Expected, Actual]));
 end;
+
+{$IFDEF UNIX}
+{$I ospath_goldens.inc}
+
+function BoolText(B: Boolean): string;
+begin
+  Result := SysUtils.BoolToStr(B, 'True', 'False');
+end;
+
+function RealPathText(const P: string; Strict: Boolean): string;
+begin
+  try
+    Result := OsPath.PosixPathLib.RealPath(P, Strict);
+  except
+    on E: EPyOSError do
+      Result := 'OSError ' + E.Message;
+  end;
+end;
+
+{ islink, lexists, ismount and realpath over a tree of links }
+procedure TestHostGoldens;
+const
+  Root = '/tmp/ospgold';
+var
+  Home, P: string;
+  I: Integer;
+  Lib: TPathLib;
+begin
+  Home := GetCurrentDir;
+  MkDir(Root);
+  ChDir(Root);
+  for I := 0 to High(HostDirs) do
+    MkDir(HostDirs[I]);
+  for I := 0 to High(HostFiles) do
+    FileClose(FileCreate(HostFiles[I]));
+  for I := 0 to High(HostLinks) div 2 do
+    FpSymlink(PChar(HostLinks[2 * I + 1]), PChar(HostLinks[2 * I]));
+  Lib := OsPath.PosixPathLib;
+  for I := 0 to High(HostCases) div 6 do
+  begin
+    P := HostCases[6 * I];
+    CheckStr(HostCases[6 * I + 1], BoolText(Lib.IsLink(P)), 'islink ' + P);
+    CheckStr(HostCases[6 * I + 2], BoolText(Lib.Lexists(P)),
+      'lexists ' + P);
+    { which disks there are is a matter of the machine }
+    if (P <> '/proc') and (P <> '/tmp') then
+      CheckStr(HostCases[6 * I + 3], BoolText(Lib.IsMount(P)),
+        'ismount ' + P);
+    CheckStr(HostCases[6 * I + 4], RealPathText(P, False), 'realpath ' + P);
+    CheckStr(HostCases[6 * I + 5], RealPathText(P, True),
+      'realpath strict ' + P);
+    Check(not Lib.IsJunction(P), 'isjunction ' + P);
+  end;
+  { the links first, so that nothing behind them is touched }
+  for I := 0 to High(HostLinks) div 2 do
+    FpUnlink(HostLinks[2 * I]);
+  for I := 0 to High(HostFiles) do
+    FpUnlink(HostFiles[I]);
+  for I := High(HostDirs) downto 0 do
+    RmDir(HostDirs[I]);
+  ChDir(Home);
+  RmDir(Root);
+  { without the functions of Windows realpath() is abspath() }
+  CheckStr('C:\b', OsPath.NtPathLib.RealPath('C:\a\..\b'), 'nt realpath');
+end;
+{$ENDIF}
+
+{ both rules, on any system }
+procedure TestMounts;
+begin
+  Check(OsPath.NtPathLib.IsMount('C:\'), 'nt ismount drive');
+  Check(OsPath.NtPathLib.IsMount('\\server\share\'), 'nt ismount share');
+  {$IFDEF UNIX}
+  Check(not OsPath.NtPathLib.IsMount('C:\x'), 'nt ismount directory');
+  {$ENDIF}
+end;
+
+{$IFDEF WINDOWS}
+procedure TestWindowsPaths;
+var
+  Lib: TPathLib;
+  Folder, Full: string;
+begin
+  Lib := OsPath.NtPathLib;
+  Folder := ExcludeTrailingPathDelimiter(GetTempDir);
+  Full := Lib.RealPath(Folder);
+  Check(Lib.IsAbs(Full) and DirectoryExists(Full), 'realpath of TEMP');
+  CheckStr(Full, Lib.RealPath(Full), 'realpath twice');
+  CheckStr(Full, Lib.RealPath(Full, True), 'realpath strict');
+  CheckStr(Full + '\no such\file', Lib.RealPath(Folder +
+    '\no such\x\..\file'), 'realpath of what is not there');
+  CheckStr('\\.\NUL', Lib.RealPath('nul'), 'realpath of nul');
+  try
+    Lib.RealPath(Full + '\no such file', True);
+    Check(False, 'realpath strict raises (no exception)');
+  except
+    on E: EPyOSError do
+      CheckStr('2', IntToStr(E.WinError), 'realpath strict raises');
+  end;
+  Check(Lib.Lexists(Full) and not Lib.Lexists(Full + '\no such file'),
+    'lexists');
+  Check(not Lib.IsLink(Full) and not Lib.IsJunction(Full), 'no links');
+  Check(not Lib.IsMount(Full), 'ismount of TEMP');
+end;
+{$ENDIF}
 
 procedure CheckCommonPathRaises(P: TPathLib; const Paths: array of string;
   const What: string);
@@ -202,6 +308,13 @@ begin
   Nt.Free;
 
   TestLaterFixes;
+  TestMounts;
+  {$IFDEF UNIX}
+  TestHostGoldens;
+  {$ENDIF}
+  {$IFDEF WINDOWS}
+  TestWindowsPaths;
+  {$ENDIF}
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

@@ -303,6 +303,21 @@ begin
   CheckStr('diff ' + A + '_ctl ' + B + '_ctl'#10'Only in ' + A +
     '_ctl : [''\x01x'']'#10, DC.ReportText, 'control character in a name');
   DC.Free;
+
+  { links to nothing are listed, as by os.listdir (CPython 3.12.13) }
+  ForceDirectories(A + '_dead');
+  WriteTimed(B + '_dead/file', 'x');
+  FpSymlink('nowhere', PChar(A + '_dead/one'));
+  FpSymlink('nowhere', PChar(A + '_dead/both'));
+  FpSymlink('nowhere', PChar(A + '_dead/file'));
+  FpSymlink('nowhere', PChar(B + '_dead/both'));
+  FpSymlink('nowhere', PChar(B + '_dead/two'));
+  DC := FileCmp.TDircmp.Create(A + '_dead', B + '_dead');
+  CheckStr('diff ' + A + '_dead ' + B + '_dead'#10'Only in ' + A +
+    '_dead : [''one'']'#10'Only in ' + B + '_dead : [''two'']'#10 +
+    'Common funny cases : [''both'', ''file'']'#10, DC.ReportText,
+    'links to nothing');
+  DC.Free;
   {$ENDIF}
 
   { cache semantics: same stat signature returns cached

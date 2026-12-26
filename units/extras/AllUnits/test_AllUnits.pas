@@ -34,7 +34,7 @@ uses
   GrpX, GzipX, HarnessX, HashLib,
   HashMap, Heap, Html, HtmlTables, HtmlParser, Http, HttpClient,
   HttpServer, Imaplib, ImportKit, Importlib, ImportlibMetadata, ImportlibResources, Indicators, Inspect, IpAddress,
-  IterUtils, Json, LLMClient, LLMTransport, LineCache, Locale, Logging, LoggingConfig,
+  IterUtils, Json, JsonTool, LLMClient, LLMTransport, LineCache, Locale, Logging, LoggingConfig,
   LoggingHandlers, Lzma, MachineX, Mailbox, MarketCalendar, MathX, Mimetypes, Minidom,
   Mmap, Multiprocessing, NDArray, NetX, NetXSockets, Netrc, Nntplib,
   NtUrl2Path, Numbers, OnnxRuntime, Options, Os, OsPath, PPrint, PaperTrading,

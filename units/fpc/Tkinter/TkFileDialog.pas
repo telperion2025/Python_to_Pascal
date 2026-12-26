@@ -406,8 +406,11 @@ begin
   Names := nil;
   if not PathLib.IsDir(Dir) then
     Exit(False);
-  { also hidden files }
-  if FindFirst(PathLib.Join([Dir, '*']), faAnyFile, Rec) = 0 then
+  { also hidden files and links to nothing }
+  {$PUSH}{$WARN SYMBOL_PLATFORM OFF}
+  if FindFirst(PathLib.Join([Dir, '*']), faAnyFile or faSymLink,
+    Rec) = 0 then
+  {$POP}
     repeat
       if (Rec.Name <> '.') and (Rec.Name <> '..') then
       begin

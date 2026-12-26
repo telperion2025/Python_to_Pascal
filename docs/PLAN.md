@@ -1675,6 +1675,14 @@ required before breadth elsewhere but may be revisited when scheduled.
   and no_type_check, for which Ast learned def f(*args: *Ts) and PyObjects
   learned *X. ArgParse has exit_on_error and register(), and ReprLib has
   recursive_repr.
+- **json, re and the files around them** (2026-12-26), all against CPython
+  3.12.13. Json has the decoder and encoder classes with their hooks,
+  integers of any size and bytes input, and JsonTool is python -m json.tool.
+  Re has bytes patterns, Scanner and functions as replacements. OsPath asks
+  the system for links, mounts and real paths, so Glob, FileCmp and ZipApp
+  see links that lead nowhere; Shutil copies extended attributes. HttpServer
+  runs CGI scripts. A program should make a TReScanner or TJsonDecoder once
+  and use it again.
 
 ## Roadmap priorities (2026-12-11 review)
 

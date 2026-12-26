@@ -141,10 +141,16 @@ const
 function ReDecodeUTF8(const S: string): TIntArray;
 function ReEncodeCP(CP: Integer): string;
 function ReEncodeCPs(const CPs: array of Integer; StartIdx, Count: Integer): string;
+{ IsBytes is for a bytes pattern: Pattern is any bytes then, each of them
+  a character }
 function ReParsePattern(const Pattern: string; Flags: Integer;
-  out State: TReParseState): TReSubPattern;
+  out State: TReParseState; IsBytes: Boolean = False): TReSubPattern;
 function RePythonRepr(const S: string): string;
-procedure ReFixFlags(Flags: Integer; var ResultFlags: Integer);
+procedure ReFixFlags(Flags: Integer; var ResultFlags: Integer;
+  IsBytes: Boolean = False);
+{ bytes as UTF-8, each byte one character (Latin-1), and back }
+function ReLatin1ToUtf8(const B: RawByteString): string;
+function ReUtf8ToLatin1(const S: string): RawByteString;
 
 type
   TReTemplatePart = record
@@ -156,7 +162,7 @@ type
 
 function ReParseTemplate(const Source: string; NumGroups: Integer;
   const GroupNames: TStringArray;
-  const GroupIds: TIntArray): TReTemplateParts;
+  const GroupIds: TIntArray; IsBytes: Boolean = False): TReTemplateParts;
 
 implementation
 
@@ -173,6 +179,7 @@ type
   TTokenizer = class
   public
     PatternStr: string;
+    IsBytes: Boolean;
     CPs: TIntArray;
     FIndex: Integer;      { start index of current token }
     FNextCP: Integer;
@@ -180,7 +187,7 @@ type
     FNextEsc: Boolean;
     FHasNext: Boolean;
     FTokLen: Integer;
-    constructor Create(const APattern: string);
+    constructor Create(const APattern: string; AIsBytes: Boolean = False);
     procedure Advance;
     function AtEnd: Boolean;
     function Tell: Integer;
@@ -196,6 +203,29 @@ type
     procedure CheckGroupName(const NameCPs: array of Integer;
       const NameStr: string; Offset: Integer);
   end;
+
+{ ---- bytes ---- }
+
+function ReLatin1ToUtf8(const B: RawByteString): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 1 to Length(B) do
+    Result := Result + ReEncodeCP(Ord(B[I]));
+end;
+
+function ReUtf8ToLatin1(const S: string): RawByteString;
+var
+  CPs: TIntArray;
+  I: Integer;
+begin
+  CPs := ReDecodeUTF8(S);
+  Result := '';
+  SetLength(Result, Length(CPs));
+  for I := 0 to High(CPs) do
+    Result[I + 1] := AnsiChar(Byte(CPs[I]));
+end;
 
 { ---- error ---- }
 
@@ -652,11 +682,14 @@ end;
 { ---- tokenizer ---- }
 
 { the first token is read at once }
-constructor TTokenizer.Create(const APattern: string);
+constructor TTokenizer.Create(const APattern: string; AIsBytes: Boolean);
 begin
   inherited Create;
+  IsBytes := AIsBytes;
   PatternStr := APattern;
-  CPs := ReDecodeUTF8(APattern);
+  if IsBytes then
+    PatternStr := ReLatin1ToUtf8(APattern);
+  CPs := ReDecodeUTF8(PatternStr);
   FIndex := 0;
   Advance;
 end;
@@ -828,10 +861,28 @@ begin
   Advance;
 end;
 
+{ msg.encode('ascii', 'backslashreplace') of Latin-1 characters }
+function AsciiMessage(const Msg: string): string;
+var
+  B: RawByteString;
+  I: Integer;
+begin
+  B := ReUtf8ToLatin1(Msg);
+  Result := '';
+  for I := 1 to Length(B) do
+    if Ord(B[I]) < $80 then
+      Result := Result + B[I]
+    else
+      Result := Result + '\x' + LowerCase(IntToHex(Ord(B[I]), 2));
+end;
+
 { the error at Offset characters before the current place }
 function TTokenizer.ErrorHere(const Msg: string; Offset: Integer): EReError;
 begin
-  Result := EReError.Create(Msg, PatternStr, Tell - Offset);
+  if not IsBytes then
+    Exit(EReError.Create(Msg, PatternStr, Tell - Offset));
+  Result := EReError.Create(AsciiMessage(Msg), PatternStr, Tell - Offset);
+  Result.PatternText := ReUtf8ToLatin1(PatternStr);
 end;
 
 { is CP in one of the sorted ranges? }
@@ -925,6 +976,11 @@ begin
         Ok := False;
         Break;
       end;
+  { in a bytes pattern only ASCII letters }
+  if IsBytes then
+    for I := 0 to High(NameCPs) do
+      if NameCPs[I] > 127 then
+        Ok := False;
   if not Ok then
     raise ErrorHere(
       Format('bad character in group name %s', [RePythonRepr(NameStr)]),
@@ -1032,7 +1088,7 @@ begin
     Exit;
   end
   { \uhhhh }
-  else if C = Ord('u') then
+  else if (C = Ord('u')) and not Tok.IsBytes then
   begin
     CPs := Tok.GetWhile(4, 0);
     for I := 0 to High(CPs) do
@@ -1044,7 +1100,7 @@ begin
     Exit;
   end
   { \Uhhhhhhhh }
-  else if C = Ord('U') then
+  else if (C = Ord('U')) and not Tok.IsBytes then
   begin
     CPs := Tok.GetWhile(8, 0);
     for I := 0 to High(CPs) do
@@ -1061,7 +1117,7 @@ begin
     Exit;
   end
   { \N and a name in braces }
-  else if C = Ord('N') then
+  else if (C = Ord('N')) and not Tok.IsBytes then
   begin
     if not Tok.MatchCP(Ord('{')) then
       raise Tok.ErrorHere('missing {', 0);
@@ -1262,7 +1318,7 @@ begin
     Node.Code := DigitsToInt(CPs, 16);
     Exit;
   end
-  else if C = Ord('u') then
+  else if (C = Ord('u')) and not Tok.IsBytes then
   begin
     CPs := Tok.GetWhile(4, 0);
     for I := 0 to High(CPs) do
@@ -1273,7 +1329,7 @@ begin
     Node.Code := DigitsToInt(CPs, 16);
     Exit;
   end
-  else if C = Ord('U') then
+  else if (C = Ord('U')) and not Tok.IsBytes then
   begin
     CPs := Tok.GetWhile(8, 0);
     for I := 0 to High(CPs) do
@@ -1288,7 +1344,7 @@ begin
     Node.Code := Integer(V);
     Exit;
   end
-  else if C = Ord('N') then
+  else if (C = Ord('N')) and not Tok.IsBytes then
   begin
     if not Tok.MatchCP(Ord('{')) then
       raise Tok.ErrorHere('missing {', 0);
@@ -1405,9 +1461,12 @@ begin
     while True do
     begin
       Flag := FlagValueOf(CurCP);
-      if CurCP = Ord('L') then
+      if (CurCP = Ord('L')) and not Tok.IsBytes then
         raise Tok.ErrorHere(
           'bad inline flags: cannot use ''L'' flag with a str pattern', 0);
+      if (CurCP = Ord('u')) and Tok.IsBytes then
+        raise Tok.ErrorHere('bad inline flags: cannot use ''u'' flag ' +
+          'with a bytes pattern', 0);
       { this one is on }
       AddFlags := AddFlags or Flag;
       if ((Flag and TYPE_FLAGS) <> 0) and
@@ -1423,7 +1482,7 @@ begin
         Break;
       if IsEsc or not FlagCharOK(CurCP) then
       begin
-        if (not IsEsc) and IsAlphaCP(CurCP) then
+        if (not IsEsc) and ReIsAlphaCP(CurCP) then
           raise Tok.ErrorHere('unknown flag', TokLen)
         else
           raise Tok.ErrorHere('missing -, : or )', TokLen);
@@ -1449,7 +1508,7 @@ begin
     TokLen := Tok.Tell - Before;
     if IsEsc or not FlagCharOK(CurCP) then
     begin
-      if (not IsEsc) and IsAlphaCP(CurCP) then
+      if (not IsEsc) and ReIsAlphaCP(CurCP) then
         raise Tok.ErrorHere('unknown flag', TokLen)
       else
         raise Tok.ErrorHere('missing flag', TokLen);
@@ -1469,7 +1528,7 @@ begin
         Break;
       if IsEsc or not FlagCharOK(CurCP) then
       begin
-        if (not IsEsc) and IsAlphaCP(CurCP) then
+        if (not IsEsc) and ReIsAlphaCP(CurCP) then
           raise Tok.ErrorHere('unknown flag', TokLen)
         else
           raise Tok.ErrorHere('missing :', TokLen);
@@ -2264,8 +2323,21 @@ begin
 end;
 
 { a text pattern is Unicode unless the flag a is set }
-procedure ReFixFlags(Flags: Integer; var ResultFlags: Integer);
+procedure ReFixFlags(Flags: Integer; var ResultFlags: Integer;
+  IsBytes: Boolean);
 begin
+  if IsBytes then
+  begin
+    if (Flags and RE_FLAG_UNICODE) <> 0 then
+      raise EReError.Create('cannot use UNICODE flag with a bytes pattern',
+        '', -1);
+    if ((Flags and RE_FLAG_LOCALE) <> 0) and
+      ((Flags and RE_FLAG_ASCII) <> 0) then
+      raise EReError.Create('ASCII and LOCALE flags are incompatible',
+        '', -1);
+    ResultFlags := Flags;
+    Exit;
+  end;
   if (Flags and RE_FLAG_LOCALE) <> 0 then
     raise EReError.Create('cannot use LOCALE flag with a str pattern',
       '', -1);
@@ -2280,19 +2352,20 @@ end;
 
 { parse a whole pattern }
 function ReParsePattern(const Pattern: string; Flags: Integer;
-  out State: TReParseState): TReSubPattern;
+  out State: TReParseState; IsBytes: Boolean): TReSubPattern;
 var
   Tok: TTokenizer;
   Fixed: Integer;
   I: Integer;
+  E: EReError;
 begin
-  Tok := TTokenizer.Create(Pattern);
+  Tok := TTokenizer.Create(Pattern, IsBytes);
   try
     State := TReParseState.Create;
     State.Flags := Flags;
     Result := ParseSub(Tok, State,
       (Flags and RE_FLAG_VERBOSE) <> 0, 0);
-    ReFixFlags(State.Flags, Fixed);
+    ReFixFlags(State.Flags, Fixed, IsBytes);
     State.Flags := Fixed;
     { a closing bracket without an opening one }
     if not Tok.AtEnd then
@@ -2300,10 +2373,14 @@ begin
     { now all groups are known }
     for I := 0 to High(State.GroupRefPosNums) do
       if State.GroupRefPosNums[I] >= State.GroupsCount then
-        raise EReError.Create(
+      begin
+        E := EReError.Create(
           Format('invalid group reference %d',
-            [State.GroupRefPosNums[I]]), Pattern,
+            [State.GroupRefPosNums[I]]), Tok.PatternStr,
           State.GroupRefPosVals[I]);
+        E.PatternText := Pattern;
+        raise E;
+      end;
   finally
     Tok.Free;
   end;
@@ -2314,7 +2391,7 @@ end;
 { split a replacement into texts and groups }
 function ReParseTemplate(const Source: string; NumGroups: Integer;
   const GroupNames: TStringArray;
-  const GroupIds: TIntArray): TReTemplateParts;
+  const GroupIds: TIntArray; IsBytes: Boolean): TReTemplateParts;
 var
   Tok: TTokenizer;
   Literal: string;
@@ -2329,6 +2406,9 @@ var
   begin
     SetLength(Result, Length(Result) + 1);
     Result[High(Result)].IsGroup := False;
+    { the bytes were taken as Latin-1 }
+    if IsBytes then
+      Literal := ReUtf8ToLatin1(Literal);
     Result[High(Result)].Text := Literal;
     Result[High(Result)].Group := 0;
     Literal := '';
@@ -2349,7 +2429,7 @@ var
 
 begin
   Result := nil;
-  Tok := TTokenizer.Create(Source);
+  Tok := TTokenizer.Create(Source, IsBytes);
   try
     Literal := '';
     while Tok.GetToken(CP, IsEsc, CP2) do

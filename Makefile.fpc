@@ -119,6 +119,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/IpAddress/IpAddress \
     units/fpc/IterUtils/IterUtils \
     units/fpc/Json/Json \
+    units/fpc/JsonTool/JsonTool \
     units/fpc/Jwt/Jwt \
     units/fpc/LLMClient/LLMClient \
     units/fpc/LLMClient/LLMTransport \
@@ -426,6 +427,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/IpAddress \
     -Fu./units/fpc/IterUtils \
     -Fu./units/fpc/Json \
+    -Fu./units/fpc/JsonTool \
     -Fu./units/fpc/Jwt \
     -Fu./units/fpc/LLMClient \
     -Fu./units/fpc/LineCache \
