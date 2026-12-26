@@ -3,10 +3,16 @@
 Bytes patterns, pattern.scanner, re.Scanner, a function as the replacement,
 and findall and finditer with pos and endpos. Each case is a kind, a
 pattern, a subject, options and the answer of real CPython. Writes
-units/fpc/Re/re_goldens.inc.
+units/fpc/Re/re_goldens.inc. The kinds 'debug' and 'bdebug' are what
+re.compile prints with re.DEBUG (its md5 when it is long), and 'fold' is the
+number and the md5 of all characters that a pattern finds without regard to
+case, or with the options given.
 
 Run: python3.12 -I src/re_goldens.py
 """
+import contextlib
+import hashlib
+import io
 import os
 import random
 import re
@@ -67,7 +73,7 @@ def show(m):
 
 
 def error(e):
-    if isinstance(e, re.error):
+    if isinstance(e, re.error) and e.pos is not None:
         return ('error|%s|%s' % (e, e.pos)).encode()
     return ('%s|%s' % (type(e).__name__, e)).encode()
 
@@ -151,6 +157,91 @@ def scan_case(phrases, subject, flags=0):
     add('scan', '\0'.join(phrases), subject, '%d' % flags, run)
 
 
+def debug_case(pattern, flags=0):
+    kind = 'bdebug' if isinstance(pattern, bytes) else 'debug'
+
+    def fn():
+        out = io.StringIO()
+        end = None
+        with contextlib.redirect_stdout(out):
+            try:
+                re.compile(pattern, flags | re.DEBUG)
+            except re.error as e:
+                end = error(e)
+        if end is not None:
+            return end
+        text = out.getvalue()
+        if len(text.encode('utf-8', 'surrogatepass')) > 700:
+            text = '%d %s' % (len(text.encode('utf-8', 'surrogatepass')), hashlib.md5(
+                text.encode('utf-8', 'surrogatepass')).hexdigest())
+        return text.encode('utf-8', 'surrogatepass')
+    add(kind, pattern, '', str(int(flags)), fn)
+
+
+EVERY = ''.join(chr(c) for c in range(0x110000) if not 0xd800 <= c < 0xe000)
+
+
+def fold_case(pattern, flags=re.I):
+    def fn():
+        found = ' '.join(str(ord(c)) for c in re.findall(pattern, EVERY,
+                                                         flags))
+        return ('%d %s' % (len(found.split()), hashlib.md5(
+            found.encode()).hexdigest())).encode()
+    add('fold', pattern, '', str(int(flags)), fn)
+
+
+ATOMS = ['a', 'B', 'k', '\u00e9', '\u03c3', '\u0130', '\u00df', '\U00010400',
+         '.', '\\w', '\\D', '\\s', '\\b', '\\B', '^', '$', '\\A', '\\Z', '[abc]',
+         '[^a]', '[a-z]', '[^\\W\\d]', '[a-f0-9_]', '[aeiou13]', '[\u0100-\u0200x]',
+         '[\u03b1-\u03c9A-Z\\s]', '[x\U00010400-\U00010410]', '[^\u20ac-\u3000k]',
+         '[aeiou\u0101\u0103\u0205]', '-', '7', '\'', '\\\\', '\\n']
+WRAPS = ['(%s)', '(?:%s)', '(?P<n%d>%%s)', '(?=%s)', '(?!%s)', '(?<=%s)',
+         '(?<!%s)', '(?>%s)', '%s|%s', '%s%s', '%s%s%s', '(?i:%s)',
+         '(?-i:%s)', '(?a:%s)', '(?s:%s)', '(%s)\\1', '(%s)?(?(1)%s|%s)',
+         '(%s)(?(1)%s)', '(?:%s)*', '(?:%s)+?', '(?:%s){2,5}+', '(?:%s)?',
+         '%s|%s|%s', '(?:%s){3}']
+
+
+def rand_pattern(depth):
+    if depth == 0 or RNG.random() < 0.2:
+        return ''.join(RNG.choice(ATOMS) for _ in range(RNG.randrange(4)))
+    wrap = RNG.choice(WRAPS)
+    if '%d' in wrap:
+        wrap = wrap % RNG.randrange(100)
+    return wrap % tuple(rand_pattern(depth - 1)
+                        for _ in range(wrap.count('%s')))
+
+
+def debug_cases():
+    for p in ['', 'a', 'abcabd', 'aa(ab)c', '(?:ab)c', '[ab]c', 'a|b|cd', '()',
+              'ab|ac', 'a*', '(?:a|b)*?c', '(a)|b(?(1)c)', '(?!)', 'a{2}b{3,}',
+              'x*+y', '(?<=ab|cd)e', '(?<=a+)b', '[]', 'a)', '\\1', '(?i)k',
+              '(?i)abc', '(?m)^a$', '(?s).', '(?x) a b # c', '\x00\x7f\xad\u2028',
+              '[\\s\\S]', '[^\\n]', 'a{0,65536}', '(?:(?:(a)))b']:
+        for flags in (0, re.I, re.A, re.I | re.A, re.M | re.S):
+            debug_case(p, flags)
+    for p in [b'ab\xe9', b'[a-z\xe9]+', b'(?i)\xe9k\\w', b'\\b(a)\\1$']:
+        for flags in (0, re.I, re.L, re.I | re.L, re.M):
+            debug_case(p, flags)
+    for _ in range(700):
+        flags = 0
+        for f in (re.I, re.I, re.M, re.S, re.A):
+            if RNG.random() < 0.25:
+                flags |= f
+        debug_case(rand_pattern(RNG.randrange(4)), flags)
+
+
+def fold_cases():
+    for p in ['\\w', '\\d', '\\s', '[a-z]', '[A-Z]', '[\u0130]', 'i', '\u0130',
+              '[\xdf-\xff]', '[^\u0400-\u04ff]', '[\u03a3]', '\u03c3',
+              '[\u1c80-\u1c88]', '[\U00010400-\U00010427]', '\u01c5',
+              '[\u1f80-\u1fff]', '[\u0100-\u024f]', '\u017f', '[\u212a]',
+              '\u03f4', '[^\u1e9e]', '\ufb05', '[\ufb06]', '\u0390']:
+        fold_case(p)
+    fold_case('[k-s]', re.I | re.A)
+    fold_case('[^A-F]', re.I | re.A)
+
+
 def main():
     A, I, L, M, S, U, X = (re.A, re.I, re.L, re.M, re.S, re.U, re.X)
     subjects = [b'', b'abc', b'Hello, World 42\n', b'\xe9t\xe9 \xff_1',
@@ -219,6 +310,9 @@ def main():
     scan_case(['a.'], 'a\nb', S)
     scan_case(['a\\bx', 'ax', 's '], 'xx x')
     scan_case(['aA', 'nb', 't(?i:C)'], 'aBcA', I)
+
+    fold_cases()
+    debug_cases()
 
     with open(OUT, 'w', newline='\n') as f:
         f.write('{ re_goldens.inc - generated by src/re_goldens.py from '

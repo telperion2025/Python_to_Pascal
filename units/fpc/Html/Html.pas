@@ -5,7 +5,8 @@ unit Html;
   Translated from CPython Lib/html/__init__.py (3.12 branch,
   SHA 40533a4): escape() and unescape(), with the HTML5 named
   character reference table in HtmlTables (generated from
-  CPython 3.12 html.entities.html5).
+  CPython 3.12 html.entities.html5). The module html.entities
+  itself is the unit HtmlEntities.
 
   The unescape scanner transliterates CPython's _charref regex
   (numeric decimal/hex references with optional semicolon;

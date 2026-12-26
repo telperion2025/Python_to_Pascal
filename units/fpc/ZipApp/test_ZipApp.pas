@@ -254,6 +254,44 @@ end;
 {$ENDIF}
 
 { values from Python 3.12 for faults that were found while commenting }
+{ one line of commands, in the directory that TestCommands prepares }
+procedure CommandGolden(const Args: array of string; Code: Integer;
+  const Text, ErrorText: string);
+var
+  GotText, GotError, What, A: string;
+begin
+  What := 'zipapp';
+  for A in Args do
+    What := What + ' ' + A;
+  Check(ZipApp.ZipAppCommand(Args, GotText, GotError) = Code,
+    What + ': code');
+  CheckStr(Text, GotText, What + ': output');
+  CheckStr(ErrorText, GotError, What + ': errors');
+end;
+
+{$I command_goldens.inc}
+
+procedure TestCommands(const Dir: string);
+var
+  Old: string;
+begin
+  Old := GetCurrentDir;
+  { what an earlier run left }
+  ZaDeleteTree(Dir);
+  ForceDirectories(Dir + '/app');
+  ForceDirectories(Dir + '/lib');
+  ForceDirectories(Dir + '/dir/x');
+  WriteTextFile(Dir + '/app/__main__.py', 'pass');
+  WriteTextFile(Dir + '/lib/mod.py', 'pass');
+  WriteTextFile(Dir + '/dir/x/y', 'pass');
+  Check(SetCurrentDir(Dir), 'the directory for the commands');
+  try
+    RunCommandGoldens;
+  finally
+    SetCurrentDir(Old);
+  end;
+end;
+
 procedure TestLaterFixes;
 var
   Dir, Target: string;
@@ -403,6 +441,7 @@ begin
   {$ENDIF}
 
   TestLaterFixes;
+  TestCommands(Scratch + '/commands');
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

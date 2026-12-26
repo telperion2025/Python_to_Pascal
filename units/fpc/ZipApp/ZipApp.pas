@@ -9,8 +9,9 @@ unit ZipApp;
   archive names, optional generated __main__.py from a
   'module:function' entry point, optional shebang line
   and executable-bit chmod), file-source archive copying
-  with shebang replacement (_copy_archive), and
-  get_interpreter().
+  with shebang replacement (_copy_archive),
+  get_interpreter(), and the command line: ZipAppMain does
+  what `python -m zipapp` does.
 
   Documented gaps and adaptations:
   - The zip payload is built in memory with ZipFileX in
@@ -28,7 +29,9 @@ unit ZipApp;
   - Errors raise EZipAppError (ValueError subclass in
     CPython) with CPython message text; missing sources
     for get_interpreter raise EZipAppOSError with
-    '[Errno 2] ...' text. }
+    '[Errno 2] ...' text.
+  - The command line shows an error that Python would show
+    with a traceback as the last line of it. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -61,10 +64,17 @@ function GetInterpreter(const Archive: string): string;
 function GetInterpreterEx(const Archive: string;
   out Found: Boolean): string;
 
+{ the command line, with the arguments after the name of the program: the
+  exit code, and the texts for the output and for the errors, with LF }
+function ZipAppCommand(const Args: array of string;
+  out Text, ErrorText: string): Integer;
+{ main() itself; it ends the program after an error }
+procedure ZipAppMain;
+
 implementation
 
 uses
-  StringX, ZipFileX{$IFDEF UNIX}, BaseUnix{$ENDIF};
+  StringX, ZipFileX, ArgParse, GenericPath{$IFDEF UNIX}, BaseUnix{$ENDIF};
 
 function StatFileMode(const Path: string): Cardinal; forward;
 function StringToBytes(const S: string): TByteArray; forward;
@@ -592,6 +602,147 @@ begin
   Result := GetInterpreterEx(Archive, Found);
   if not Found then
     Result := '';
+end;
+
+{ the options of main() }
+procedure AddOptions(Parser: TArgumentParser);
+var
+  A: TArgument;
+begin
+  A := Parser.AddArgument(['--output', '-o']);
+  A.HelpText := 'The name of the output archive. ' +
+    'Required if SOURCE is an archive.';
+  A := Parser.AddArgument(['--python', '-p']);
+  A.HelpText := 'The name of the Python interpreter to use ' +
+    '(default: no shebang line).';
+  A := Parser.AddArgument(['--main', '-m']);
+  A.HelpText := 'The main function of the application ' +
+    '(default: use an existing __main__.py).';
+  A := Parser.AddArgument(['--compress', '-c']);
+  A.Action := aaStoreTrue;
+  A.HelpText := 'Compress files with the deflate method. ' +
+    'Files are stored uncompressed by default.';
+  A := Parser.AddArgument('--info');
+  A.Action := aaStoreTrue;
+  A.HelpText := 'Display the interpreter from the archive.';
+  A := Parser.AddArgument('source');
+  A.HelpText := 'Source directory (or existing archive).';
+end;
+
+{ main() without the errors that have a traceback }
+function RunCommand(const Args: TStringArray;
+  out Text, ErrorText: string): Integer;
+var
+  Parser: TArgumentParser;
+  Options: TParsedArguments;
+  Source, Output, Line: string;
+
+  { raise SystemExit(Message) }
+  function Refuse(const Message: string): Integer;
+  begin
+    ErrorText := Message + #10;
+    Result := 1;
+  end;
+
+begin
+  Result := 0;
+  Text := '';
+  ErrorText := '';
+  Options := nil;
+  Parser := TArgumentParser.Create('zipapp.py');
+  try
+    AddOptions(Parser);
+    Options := Parser.ParseArgs(Args);
+    Source := Options.GetString('source');
+    Output := Options.GetString('output');
+    if Options.GetBoolean('info') then
+    begin
+      if not FileExists(Source) then
+        Exit(Refuse('Can only get info for an archive file'));
+      Line := GetInterpreter(Source);
+      if Line = '' then
+        Line := '<none>';
+      Text := 'Interpreter: ' + Line + #10;
+      Exit;
+    end;
+    if FileExists(Source) then
+    begin
+      if (Output = '') or ((FileExists(Output) or DirectoryExists(Output))
+        and GenericPath.GenericSameFile(Source, Output)) then
+        Exit(Refuse('In-place editing of archives is not supported'));
+      if Options.GetString('main') <> '' then
+        Exit(Refuse('Cannot change the main function when copying'));
+    end;
+    CreateArchive(Source, Output, Options.GetString('python'),
+      Options.GetString('main'), nil, Options.GetBoolean('compress'));
+  finally
+    Options.Free;
+    Parser.Free;
+  end;
+end;
+
+function ZipAppCommand(const Args: array of string;
+  out Text, ErrorText: string): Integer;
+var
+  List: TStringArray;
+  I: Integer;
+begin
+  List := nil;
+  SetLength(List, Length(Args));
+  for I := 0 to High(Args) do
+    List[I] := Args[I];
+  try
+    Result := RunCommand(List, Text, ErrorText);
+  except
+    { -h: the help is the output }
+    on E: EArgParseHelp do
+    begin
+      Text := E.Message;
+      Result := 0;
+    end;
+    { wrong options }
+    on E: EArgumentError do
+    begin
+      ErrorText := E.StderrText;
+      Result := 2;
+    end;
+    on E: EZipAppOSError do
+    begin
+      ErrorText := 'FileNotFoundError: ' + E.Message + #10;
+      Result := 1;
+    end;
+    on E: EZipAppError do
+    begin
+      ErrorText := 'ZipAppError: ' + E.Message + #10;
+      Result := 1;
+    end;
+    on E: Exception do
+    begin
+      ErrorText := E.ClassName + ': ' + E.Message + #10;
+      Result := 1;
+    end;
+  end;
+end;
+
+procedure ZipAppMain;
+var
+  Args: TStringArray;
+  Text, ErrorText: string;
+  I, Code: Integer;
+begin
+  Args := nil;
+  { the parameters without the name of the program }
+  SetLength(Args, ParamCount);
+  for I := 1 to ParamCount do
+    Args[I - 1] := ParamStr(I);
+  Code := ZipAppCommand(Args, Text, ErrorText);
+  { print() has the line ends of the system }
+  Write(StringReplace(Text, #10, LineEnding, [rfReplaceAll]));
+  Flush(Output);
+  Write(ErrOutput, StringReplace(ErrorText, #10, LineEnding,
+    [rfReplaceAll]));
+  if Code <> 0 then
+    Halt(Code);
 end;
 
 end.

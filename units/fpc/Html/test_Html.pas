@@ -8,7 +8,7 @@ program test_Html;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, PyErrors, Html;
+  SysUtils, Md5, PyErrors, Html, HtmlTables, HtmlEntities;
 
 var
   PassCount, FailCount, I: Integer;
@@ -29,6 +29,44 @@ procedure CheckStr(const Expected, Actual: string; const What: string);
 begin
   Check(Expected = Actual,
     What + Format(' (expected [%s], got [%s])', [Expected, Actual]));
+end;
+
+{ the tables of html.entities; the digests come from CPython 3.12.13 }
+procedure TestEntities;
+var
+  I, Code: Integer;
+  Lines, Name, Text: string;
+begin
+  Lines := '';
+  for I := 0 to ENTITY_COUNT - 1 do
+  begin
+    if I > 0 then
+      Lines := Lines + #10;
+    Check(HtmlEntities.Name2Codepoint(ENTITY_NAMES[I], Code) and
+      HtmlEntities.EntityDefs(ENTITY_NAMES[I], Text) and
+      HtmlEntities.Codepoint2Name(ENTITY_CODES[I], Name),
+      ENTITY_NAMES[I] + ' is there');
+    Lines := Lines + Format('%s %d %s %s', [ENTITY_NAMES[I], Code, Text,
+      Name]);
+  end;
+  CheckStr('f537ed51693ccbbd690ffcc8cfd6fb1a',
+    Md5.MD5Print(Md5.MD5String(Lines)), 'all names of HTML 4');
+  Lines := '';
+  for I := 0 to HTML5_COUNT - 1 do
+  begin
+    if I > 0 then
+      Lines := Lines + #10;
+    Check(HtmlEntities.Html5(HTML5_NAMES[I], Text), HTML5_NAMES[I]);
+    Lines := Lines + HTML5_NAMES[I] + ' ' + Text;
+  end;
+  CheckStr('593a0f1c40bbccaf0f0cb4462eb3ba39',
+    Md5.MD5Print(Md5.MD5String(Lines)), 'all names of HTML 5');
+  { a KeyError in Python }
+  Check(not HtmlEntities.Name2Codepoint('AMP', Code), 'AMP');
+  Check(not HtmlEntities.EntityDefs('amp;', Text), 'amp;');
+  Check(not HtmlEntities.Codepoint2Name(65, Name), 'the letter A');
+  Check(not HtmlEntities.Html5('zzz;', Text), 'zzz;');
+  Check(not HtmlEntities.Html5('', Text), 'no name');
 end;
 
 begin
@@ -114,6 +152,8 @@ begin
   CheckStr('Exceeds the limit (4300 digits) for integer string conversion: ' +
     'value has 4301 digits; use sys.set_int_max_str_digits() to increase ' +
     'the limit', Text, 'too many digits golden');
+
+  TestEntities;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

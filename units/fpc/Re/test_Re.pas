@@ -9,7 +9,7 @@ program test_Re;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, PyTypes, ReParser, Re;
+  SysUtils, Md5, PyTypes, ReParser, Re, ReDebug;
 
 var
   PassCount, FailCount: Integer;
@@ -258,6 +258,32 @@ begin
   end;
 end;
 
+var
+  { every character without the surrogates, in their order }
+  Every: string = '';
+
+{ the number and the MD5 of all characters that Pattern finds }
+function RunFold(const Pattern: string; Flags: Integer): string;
+var
+  C, Count: Integer;
+  Found, Text: string;
+begin
+  if Every = '' then
+    for C := 0 to $10FFFF do
+      if (C < $D800) or (C > $DFFF) then
+        Every := Every + ReParser.ReEncodeCP(C);
+  Count := 0;
+  Text := '';
+  for Found in Re.ReFindAll(Pattern, Every, Flags) do
+  begin
+    if Count > 0 then
+      Text := Text + ' ';
+    Text := Text + IntToStr(ReParser.ReDecodeUTF8(Found)[0]);
+    Inc(Count);
+  end;
+  Result := Format('%d %s', [Count, Md5.MD5Print(Md5.MD5String(Text))]);
+end;
+
 { what the generator records for one case }
 function GoldenAnswer(Helper: TGoldenHelper; const Kind, Pattern, Subject,
   Options: string): string;
@@ -324,6 +350,15 @@ begin
       end;
     'scan': Result := RunScanner(Helper, Pattern, Subject,
       StrToInt(Options));
+    'fold': Result := RunFold(Pattern, StrToInt(Options));
+    'debug', 'bdebug':
+      begin
+        Result := ReDebug.ReDebugText(Pattern, StrToInt(Options),
+          Kind = 'bdebug');
+        if Length(Result) > 700 then
+          Result := Format('%d %s', [Length(Result),
+            Md5.MD5Print(Md5.MD5String(Result))]);
+      end;
   end;
 end;
 
@@ -375,6 +410,33 @@ begin
     'matched');
   M.Free;
   CheckStr('\ \\\.'#$E9, Re.ReEscape(' \.'#$E9), 'escape of bytes');
+end;
+
+var
+  DebugCalls: string = '';
+
+procedure NoteDebug(const Pattern: string; Flags: Integer;
+  IsBytes: Boolean);
+begin
+  DebugCalls := DebugCalls + Format('%s %d %s;', [Pattern, Flags,
+    BoolToStr(IsBytes, True)]);
+end;
+
+{ a pattern with the flag DEBUG is shown each time that it is compiled }
+procedure TestDebugHook;
+begin
+  Check(Assigned(Re.ReDebugHook), 'ReDebug sets its hook');
+  Re.ReDebugHook := @NoteDebug;
+  try
+    Re.ReCompile('q1', RE_DEBUG);
+    Re.ReCompile('q1', RE_DEBUG);
+    Re.ReCompile('q1');
+    Re.ReCompileBytes('q2', RE_DEBUG or RE_IGNORECASE);
+  finally
+    Re.ReDebugHook := @ReDebug.ReDebugPrint;
+  end;
+  CheckStr('q1 128 False;q1 128 False;q2 130 True;', DebugCalls,
+    'calls of the hook');
 end;
 
 procedure TestGenerated;
@@ -2175,6 +2237,7 @@ begin
 
   RunAllReGoldens;
   TestMissingGroups;
+  TestDebugHook;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

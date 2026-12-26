@@ -103,6 +103,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/HashMap/HashMap \
     units/fpc/Heap/Heap \
     units/fpc/Html/Html \
+    units/fpc/Html/HtmlEntities \
     units/fpc/Html/HtmlTables \
     units/fpc/HtmlParser/HtmlParser \
     units/fpc/Http/Http \
@@ -220,6 +221,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/RandomX/RandomX \
     units/fpc/Re/Re \
     units/fpc/Re/ReCompiler \
+    units/fpc/Re/ReDebug \
     units/fpc/Re/ReParser \
     units/fpc/Re/ReTables \
     units/fpc/Re/ReVM \
