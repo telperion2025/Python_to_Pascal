@@ -51,10 +51,12 @@ function MapTableB3(Cp: Integer): string;
 implementation
 
 type
+  { both ends belong to the range }
   TInt64Pair = record
     Lo, Hi: Int64;
   end;
 
+  { a character and what it becomes }
   TMapEntry = record
     Cp: Int64;
     Val: string;
@@ -70,6 +72,7 @@ begin
   Lo := 0;
   Hi := High(Ranges);
   Result := False;
+  { halve the list until the range is found }
   while Lo <= Hi do
   begin
     Mid := (Lo + Hi) div 2;
@@ -84,6 +87,7 @@ end;
 
 function Utf8OfCp(Cp: Integer): string;
 begin
+  { one to four bytes, six bits in each following one }
   if Cp < $80 then
     Result := Chr(Cp)
   else if Cp < $800 then
@@ -192,6 +196,7 @@ var
 begin
   Lo := 0;
   Hi := High(Map);
+  { the same way, now for single characters }
   while Lo <= Hi do
   begin
     Mid := (Lo + Hi) div 2;
@@ -202,6 +207,7 @@ begin
     else
       Exit(Map[Mid].Val);
   end;
+  { not in the list: it stays as it is }
   Result := Utf8OfCp(Cp);
 end;
 

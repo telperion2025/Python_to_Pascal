@@ -116,6 +116,7 @@ begin
     'e': Result := 2;
     'f': Result := 4;
     'i', 'I': Result := 4;
+    { only native mode has the larger size }
     'l', 'L': if Mode = smNativeAlign then Result := 8 else Result := 4;
     'q', 'Q', 'n', 'N', 'P': Result := 8;
     'd': Result := 8;
@@ -143,6 +144,7 @@ var
 begin
   Fields := nil;
   Total := 0;
+  { what counts without a sign in front }
   Mode := smNativeAlign;
   L := Length(Fmt);
   Pos := 1;
@@ -158,6 +160,7 @@ begin
   end;
   while Pos <= L do
   begin
+    { blanks may stand between the items }
     while (Pos <= L) and IsSpaceCh(Fmt[Pos]) do
       Inc(Pos);
     if Pos > L then
@@ -166,12 +169,14 @@ begin
     HasCount := False;
     while (Pos <= L) and IsDigitCh(Fmt[Pos]) do
     begin
+      { the next digit could make it too large }
       if Count > 100000000000000000 then
         raise EStructError.Create('total struct size too long');
       Count := Count * 10 + (Ord(Fmt[Pos]) - Ord('0'));
       HasCount := True;
       Inc(Pos);
     end;
+    { no number means once }
     if not HasCount then
       Count := 1;
     if Pos > L then
@@ -186,10 +191,12 @@ begin
     F.Code := Code;
     F.Count := Count;
     F.Align := 1;
+    { bytes that are only skipped }
     if Code = 'x' then
     begin
       F.Size := Count;
     end
+    { the number is the length, not a repetition }
     else if Code = 's' then
     begin
       F.Size := Count;
@@ -200,17 +207,21 @@ begin
     end
     else if IsScalarCode(Code) then
     begin
+      { sizes that differ between computers need native mode }
       if ((Code = 'n') or (Code = 'N') or (Code = 'P')) and
           (Mode <> smNativeAlign) then
         raise EStructError.Create('bad char in struct format');
       ItemSize := ScalarSize(Code, Mode);
+      { the product would not fit }
       if (ItemSize > 0) and (Count > (High(Int64) div ItemSize)) then
         raise EStructError.Create('total struct size too long');
       F.Size := Count * ItemSize;
+      { a value begins at a multiple of its size }
       F.Align := ItemSize;
     end
     else
       raise EStructError.Create('bad char in struct format');
+    { only native mode leaves gaps }
     if Mode = smNativeAlign then
     begin
       Pad := (F.Align - (Total mod F.Align)) mod F.Align;
@@ -218,6 +229,7 @@ begin
     end;
     F.Offset := Total;
     Total := Total + F.Size;
+    { the sum ran over }
     if Total < 0 then
       raise EStructError.Create('total struct size too long');
     SetLength(Fields, Length(Fields) + 1);
@@ -238,6 +250,7 @@ end;
 
 function SignedMinStr(Size: Integer): string;
 begin
+  { the shift would run over }
   if Size >= 8 then
     Result := '-9223372036854775808'
   else
@@ -295,6 +308,7 @@ var
   MaxS: string;
 begin
   Size := ScalarSize(Code, Mode);
+  { all 64 bits are allowed }
   if Size >= 8 then
     Exit;
   MaxV := (UInt64(1) shl (Size * 8)) - 1;
@@ -315,10 +329,12 @@ var
   Dropped, Halfway: UInt64;
   Mant: UInt64;
 begin
+  { look at the bits of the number }
   Move(V, Bits, SizeOf(Bits));
   Sign := (Bits shr 63) and 1;
   ExpF := (Bits shr 52) and $7FF;
   Frac := Bits and UInt64($FFFFFFFFFFFFF);
+  { infinity or NaN }
   if ExpF = $7FF then
   begin
     if Frac <> 0 then
@@ -327,6 +343,7 @@ begin
       Result := UInt32((Sign shl 15) or $7C00);
     Exit;
   end;
+  { without the shift of the exponent }
   E := Integer(ExpF) - 1023;
   if E >= 16 then
   begin
@@ -338,14 +355,17 @@ begin
   begin
     Half := UInt32((Sign shl 15) or UInt64(E + 15) shl 10 or
       (Frac shr 42));
+    { the bits that do not fit }
     Dropped := Frac and UInt64($3FFFFFFFFFF);
     Halfway := UInt64(1) shl 41;
+    { round to the nearest, and to the even one in the middle }
     if (Dropped > Halfway) or
         ((Dropped = Halfway) and ((Half and 1) <> 0)) then
       Inc(Half);
     Result := Half;
     Exit;
   end;
+  { too small: zero with its sign }
   if E < -25 then
   begin
     Result := UInt32(Sign shl 15);
@@ -372,11 +392,13 @@ begin
   Sign := (H shr 15) and 1;
   ExpF := (H shr 10) and $1F;
   Frac := H and $3FF;
+  { infinity or NaN }
   if ExpF = $1F then
   begin
     if Frac = 0 then
       Bits := (Sign shl 63) or UInt64($7FF0000000000000)
     else
+      { keep the bits of a NaN }
       Bits := (Sign shl 63) or UInt64($7FF0000000000000) or
         (Frac shl 42);
     Move(Bits, Result, SizeOf(Result));
@@ -391,6 +413,7 @@ begin
       Result := -Result;
     Exit;
   end;
+  { 1008 changes the shift from 15 to 1023 }
   Bits := (Sign shl 63) or ((ExpF + 1008) shl 52) or (Frac shl 42);
   Move(Bits, Result, SizeOf(Result));
 end;
@@ -402,8 +425,10 @@ procedure PutUIntEndian(var Data: TByteArray; Offset: Int64;
 var
   I: Integer;
 begin
+  { the high byte first }
   if BigEndian then
   begin
+    { begin with the low byte at the far end }
     for I := Size - 1 downto 0 do
     begin
       Data[Offset + I] := Byte(V and $FF);
@@ -429,6 +454,7 @@ begin
   if BigEndian then
   begin
     for I := 0 to Size - 1 do
+      { the high byte comes first in both loops }
       Result := (Result shl 8) or Data[Offset + I];
   end
   else
@@ -445,6 +471,7 @@ begin
   Bits := Size * 8;
   if Bits < 64 then
   begin
+    { the highest bit is the sign, so fill up with ones }
     if (V and (UInt64(1) shl (Bits - 1))) <> 0 then
       V := V or (UInt64($FFFFFFFFFFFFFFFF) shl Bits);
   end;
@@ -479,6 +506,7 @@ begin
   BigEndian := Mode = smBig;
   ExpectedInts := 0;
   ExpectedBytes := 0;
+  { how many values the format needs }
   for I := 0 to High(Fields) do
   begin
     if IsIntFieldCode(Fields[I].Code) or
@@ -514,12 +542,14 @@ begin
       'pack expected %d items for packing (got %d)',
       [ExpectedBytes, Length(ByteFields)]));
 
+  { more than an array can hold }
   if Total > 2000000000 then
     raise EStructError.Create('total struct size too long');
   SetLength(Result, Integer(Total));
   IntIdx := 0;
   ByteIdx := 0;
   for I := 0 to High(Fields) do
+  { the place of each field was found by ParseFormat }
   begin
     F := Fields[I];
     if F.Code = 'x' then
@@ -527,6 +557,7 @@ begin
     if F.Code = 's' then
     begin
       L := Length(ByteFields[ByteIdx]);
+      { longer data is cut off, shorter data leaves zeros }
       if L > F.Size then
         L := F.Size;
       for J := 0 to Integer(L) - 1 do
@@ -535,6 +566,7 @@ begin
       Continue;
     end;
     if F.Code = 'p' then
+    { the length stands in the first byte }
     begin
       if F.Size > 0 then
       begin
@@ -556,6 +588,7 @@ begin
         if KindMode = kmInts then
         begin
           IV := Ints[IntIdx];
+          { small letters have a sign }
           if F.Code in ['b', 'h', 'i', 'l', 'q', 'n'] then
             CheckIntRangeFor(F.Code, Mode, IV)
           else
@@ -570,6 +603,7 @@ begin
         else if KindMode = kmUInts then
         begin
           V64 := UInts[IntIdx];
+          { the value has none, but the field may have one }
           if F.Code in ['b', 'h', 'i', 'l', 'q', 'n'] then
           begin
             if V64 > UInt64($7FFFFFFFFFFFFFFF) then
@@ -589,6 +623,7 @@ begin
       end
       else
       begin
+        { all kinds become a row of bits first }
         { float fields }
         if KindMode <> kmDoubles then
           raise EStructError.Create(
@@ -601,6 +636,7 @@ begin
         end
         else if F.Code = 'f' then
         begin
+          { too large for the short form }
           try
             S := Single(DV);
           except
@@ -627,6 +663,7 @@ begin
         else { 'e' half }
         begin
           Bits := DoubleToHalfBits(DV);
+          { the exponent for infinity }
           if (Bits and $7C00) = $7C00 then
           begin
             { infinite result from a finite input is a range error;
@@ -693,6 +730,7 @@ var
 begin
   ParseFormat(Fmt, Fields, Total, Mode);
   BigEndian := Mode = smBig;
+  { the data must fit exactly, or only be long enough }
   if Exact then
   begin
     if Int64(Length(Data)) <> Total then
@@ -735,9 +773,11 @@ begin
       end
       else
       begin
+        { the first byte is the length }
         if F.Size > 0 then
         begin
           Count := Data[Offset + F.Offset];
+          { a wrong length must not lead out of the field }
           if Count > F.Size - 1 then
             Count := F.Size - 1;
           SetLength(BF, Integer(Count));
@@ -764,6 +804,7 @@ begin
         begin
           SetLength(Ints, Length(Ints) + 1);
           if F.Code in ['B', 'H', 'I', 'L', 'Q', 'N'] then
+            { no sign }
             Ints[High(Ints)] := Int64(Raw)
           else
             Ints[High(Ints)] := SignExtend(Raw, Size);
@@ -785,6 +826,7 @@ begin
         else if F.Code = 'f' then
         begin
           Move(Raw, USingle, 4);
+          { the short form becomes a long one }
           Doubles[High(Doubles)] := USingle;
         end
         else
