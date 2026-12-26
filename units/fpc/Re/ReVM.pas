@@ -5,10 +5,9 @@ unit ReVM;
   backtrack stack, MARK saves, ASSERT subprogram execution, REPEAT
   counters) adapted to the internal bytecode documented in
   ReCompiler. Subjects are codepoint arrays; Limit is the endpos
-  bound (anchors BEGINNING/END_STRING are relative to the real
-  string start/end passed via StartPos=0 semantics: BEGINNING
-  checks SP=0 of the full subject, END_STRING checks SP=Limit
-  only when Limit is the real end - callers pass RealLength).
+  bound. BEGINNING checks SP=0 of the full subject; every anchor for
+  the end, END_STRING (\Z) too, checks SP=Limit, as endpos ends the
+  text in CPython as well.
   Performance: ReVMMatchRangeWS runs on a caller-owned workspace
   (backtrack stack states and per-depth saves/counters buffers,
   reused across start positions; assert subprograms nest at depth
@@ -53,14 +52,14 @@ PReVMWorkspace = ^TReVMWorkspace;
 
 function ReVMMatchRange(Prog: TReProgram;
   const Subject: TIntArray; RangeStart, RangeEnd: Integer;
-  StartPos, Limit, RealLength: Integer; RequireEnd: Boolean;
+  StartPos, Limit: Integer; RequireEnd: Boolean;
   MustAdvance: Boolean;
   var Saves: TIntArray; out EndPos: Integer;
   out LastGroup: Integer): Boolean;
 
 function ReVMMatchRangeWS(Prog: TReProgram;
   const Subject: TIntArray; RangeStart, RangeEnd: Integer;
-  StartPos, Limit, RealLength: Integer; RequireEnd: Boolean;
+  StartPos, Limit: Integer; RequireEnd: Boolean;
   MustAdvance: Boolean;
   var Saves: TIntArray; out EndPos: Integer;
   out LastGroup: Integer; var WS: TReVMWorkspace): Boolean;
@@ -248,6 +247,15 @@ begin
   Result := CasefixContains(LoPat, SubjCP);
 end;
 
+{ the same for a character of a group that has to come again: CPython only
+  compares the small letters there, without the extra pairs }
+function BackrefEq(GroupCP, SubjCP, Mode: Integer): Boolean;
+begin
+  if Mode = 1 then
+    Exit(ReUniLower(GroupCP) = ReUniLower(SubjCP));
+  Result := FoldEq(GroupCP, SubjCP, Mode);
+end;
+
 { without looking at case or at [^...] }
 function CharsetRawMatch(const CS: TReCharset; CP: Integer): Boolean;
 var
@@ -298,7 +306,12 @@ begin
   else
     Found := CharsetRawMatch(CS, CP);
   { not found: try the other forms of the letter }
-  if (not Found) and CS.IgnoreCase then
+  if (not Found) and CS.IgnoreCase and CS.AsciiOnly then
+    { with the flag ASCII only A to Z have two forms }
+    Found := CharsetRawMatch(CS, AsciiLower(CP)) or
+      ((CP >= Ord('a')) and (CP <= Ord('z')) and
+      CharsetRawMatch(CS, CP - 32))
+  else if (not Found) and CS.IgnoreCase then
   begin
     if CharsetRawMatch(CS, ReUniLower(CP)) or
       CharsetRawMatch(CS, ReUniUpper(CP)) then
@@ -414,7 +427,7 @@ end;
 { run a part of the program; the stack holds the choices still open }
 function RunCore(Prog: TReProgram;
   const Subject: TIntArray; RangeStart, RangeEnd: Integer;
-  StartPos, Limit, RealLength: Integer; RequireEnd: Boolean;
+  StartPos, Limit: Integer; RequireEnd: Boolean;
   MustAdvance: Boolean;
   var Saves: TIntArray; out EndPos: Integer;
   out LastGroup: Integer;
@@ -494,7 +507,9 @@ begin
   begin
     Stack := nil;
     SetLength(Stack, 16);
+    { the stack is its own, so there is no part of the caller in it }
     StackLen := 0;
+    Base := 0;
     Cur.Saves := CloneInts(Saves);
     SetLength(Cur.Counters, Prog.CounterCount);
     SetLength(Cur.IterStarts, Prog.CounterCount);
@@ -623,7 +638,7 @@ begin
               Ok := Cur.SP + K <= Limit;
               if Ok then
                 for I := 0 to K - 1 do
-                  if not FoldEq(Subject[S0 + I], Subject[Cur.SP + I],
+                  if not BackrefEq(Subject[S0 + I], Subject[Cur.SP + I],
                     Prog.Code[Cur.PC].X) then
                 begin
                   Ok := False;
@@ -662,7 +677,7 @@ begin
               6: Ok := (Cur.SP = Limit) or
                 ((Cur.SP < Limit) and (Subject[Cur.SP] = 10));
               { the very end }
-              7: Ok := Cur.SP = RealLength;
+              7: Ok := Cur.SP = Limit;
               { a word boundary: one side is a letter, the other is not }
               3, 4:
                 begin
@@ -832,7 +847,7 @@ begin
             if Prog.Code[Cur.PC].X >= 0 then
             begin
               Ok := RunCore(Prog, Subject, Prog.Code[Cur.PC].Y, Prog.Code[Cur.PC].Ch,
-                Cur.SP, Limit, RealLength, False, False, AttemptSaves, AttemptEnd,
+                Cur.SP, Limit, False, False, AttemptSaves, AttemptEnd,
                 AttemptLastGroup, NextWS, Depth + 1, StackLen);
               if UseWS then
                 Stack := WS^.Stack;
@@ -845,7 +860,7 @@ begin
               else
               begin
                 Ok := RunCore(Prog, Subject, Prog.Code[Cur.PC].Y, Prog.Code[Cur.PC].Ch,
-                  Cur.SP - Prog.Code[Cur.PC].Z, Limit, RealLength, False, False, AttemptSaves,
+                  Cur.SP - Prog.Code[Cur.PC].Z, Limit, False, False, AttemptSaves,
                   AttemptEnd, AttemptLastGroup, NextWS, Depth + 1,
                   { the body must end exactly here }
                   StackLen) and (AttemptEnd = Cur.SP);
@@ -921,26 +936,26 @@ end;
 { without a workspace }
 function ReVMMatchRange(Prog: TReProgram;
   const Subject: TIntArray; RangeStart, RangeEnd: Integer;
-  StartPos, Limit, RealLength: Integer; RequireEnd: Boolean;
+  StartPos, Limit: Integer; RequireEnd: Boolean;
   MustAdvance: Boolean;
   var Saves: TIntArray; out EndPos: Integer;
   out LastGroup: Integer): Boolean;
 begin
   Result := RunCore(Prog, Subject, RangeStart, RangeEnd, StartPos, Limit,
-    RealLength, RequireEnd, MustAdvance, Saves, EndPos, LastGroup,
+    RequireEnd, MustAdvance, Saves, EndPos, LastGroup,
     nil, 0, 0);
 end;
 
 { with the workspace of the caller }
 function ReVMMatchRangeWS(Prog: TReProgram;
   const Subject: TIntArray; RangeStart, RangeEnd: Integer;
-  StartPos, Limit, RealLength: Integer; RequireEnd: Boolean;
+  StartPos, Limit: Integer; RequireEnd: Boolean;
   MustAdvance: Boolean;
   var Saves: TIntArray; out EndPos: Integer;
   out LastGroup: Integer; var WS: TReVMWorkspace): Boolean;
 begin
   Result := RunCore(Prog, Subject, RangeStart, RangeEnd, StartPos, Limit,
-    RealLength, RequireEnd, MustAdvance, Saves, EndPos, LastGroup,
+    RequireEnd, MustAdvance, Saves, EndPos, LastGroup,
     @WS, 0, 0);
 end;
 

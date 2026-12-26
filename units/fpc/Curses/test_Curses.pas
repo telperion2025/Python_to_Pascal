@@ -1111,6 +1111,20 @@ begin
 end;
 {$ENDIF}
 
+{ a chain of conditions, as in setaf of xterm-256color }
+procedure TestTParmChain;
+const
+  NUMBERS: array[0..4] of string = ('0', '1', '15', '16', '255');
+var
+  Number: string;
+begin
+  Acc := '';
+  for Number in NUMBERS do
+    AddLog(Curses.TParm('[%?%p1%{8}%<%t3%p1%d%e%p1%{16}%<%t9%p1%{8}%-%d' +
+      '%e38;5;%p1%d%;m', [Number]));
+  Chk(Acc, '[30m'#10'[31m'#10'[97m'#10'[38;5;16m'#10'[38;5;255m');
+end;
+
 begin
   PassCount := 0;
   FailCount := 0;
@@ -1420,6 +1434,7 @@ begin
   AddLog('tparm ' + BytesReprOfStr(
     TParm('%p1%s-%p2%s', ['a', 'b'])));
   Chk(Acc, 'tparm b''a-b''');
+  TestTParmChain;
   { Manual: names field carries the full alias list. }
   Chk(Copy(Term.Names, 1, 5), 'xterm');
   { Manual: truncated terminfo data is rejected. }

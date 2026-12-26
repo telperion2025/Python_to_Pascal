@@ -304,12 +304,17 @@ end;
 
 function TSystemRandom.RandRange(Start, Stop: Int64): Int64;
 var
-  Width: Int64;
+  Width: UInt64;
 begin
-  Width := Stop - Start;
-  if Width > 0 then
+  if Stop > Start then
+  begin
+    { the width may need all 64 bits, so it has no sign }
+    {$push}{$OVERFLOWCHECKS OFF}{$RANGECHECKS OFF}
+    Width := UInt64(Stop) - UInt64(Start);
     { the width is counted from Start }
-    Exit(Start + Int64(RandBelowUInt64(UInt64(Width))));
+    Exit(Int64(UInt64(Start) + RandBelowUInt64(Width)));
+    {$pop}
+  end;
   raise ESecretsError.Create(Format('empty range in randrange(%d, %d)',
     [Start, Stop]));
 end;
@@ -336,6 +341,19 @@ end;
 
 function TSystemRandom.RandInt(A, B: Int64): Int64;
 begin
+  { B + 1 would be too large here }
+  if B = High(Int64) then
+  begin
+    {$push}{$OVERFLOWCHECKS OFF}{$RANGECHECKS OFF}
+    if A = Low(Int64) then
+      { every number of 64 bits is allowed }
+      Result := Int64(GetRandBits(64))
+    else
+      Result := Int64(UInt64(A) +
+        RandBelowUInt64(UInt64(B) - UInt64(A) + 1));
+    {$pop}
+    Exit;
+  end;
   { B itself is allowed }
   Result := RandRange(A, B + 1);
 end;

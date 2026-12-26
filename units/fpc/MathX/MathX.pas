@@ -45,7 +45,10 @@ unit MathX;
       split overflows for |factors| above ~2^971, where the error term
       degrades - a CPython-FMA build has no such limit.
     - remainder implements the IEEE 754 remainder (nearest quotient,
-      ties to even) in Double arithmetic.
+      ties to even) as m_remainder does; fmod and remainder are exact,
+      as in C (Math.FMod rounds the quotient).
+    - pow with a whole exponent multiplies with double-double
+      arithmetic; other exponents use Math.Power.
 
   Layers: this unit is entirely portable core. The FPC veneer is deferred.
   Down-port seams:
@@ -742,7 +745,100 @@ end;
 
 // ---- Power / hypot / fabs / copysign / fmod / remainder ---------------
 
+{ X to a whole power, with about twice the digits of a Double on the way, so
+  that the error of many steps does not add up. X and Y are finite and not
+  zero, and Y is less than 2**63 }
+function WholePower(X, Y: Double): Double;
+var
+  N: Int64;
+  Exp2, BaseExp: Int64;
+  RH, RL, BH, BL, Q, P, E: Double;
+  Shift: Integer;
+
+  { the part of A in the upper half of its digits }
+  function Upper(A: Double): Double;
+  var
+    T: Double;
+  begin
+    T := A * 134217729.0;
+    Result := T - (T - A);
+  end;
+
+  { A * B = P + E, without any error }
+  procedure TwoProduct(A, B: Double; out P, E: Double);
+  var
+    AH, AL, B1, B2: Double;
+  begin
+    P := A * B;
+    AH := Upper(A);
+    AL := A - AH;
+    B1 := Upper(B);
+    B2 := B - B1;
+    E := ((AH * B1 - P) + AH * B2 + AL * B1) + AL * B2;
+  end;
+
+  { (H + L) := (H + L) * (MH + ML), then H goes back between 0.5 and 1 }
+  procedure Multiply(var H, L: Double; var Ex: Int64; MH, ML: Double;
+    MEx: Int64);
+  var
+    P, E: Double;
+  begin
+    TwoProduct(H, MH, P, E);
+    E := E + (H * ML + L * MH);
+    H := P + E;
+    L := E - (H - P);
+    Ex := Ex + MEx;
+    if System.Abs(H) < 0.5 then
+    begin
+      H := H * 2.0;
+      L := L * 2.0;
+      Dec(Ex);
+    end;
+  end;
+
+begin
+  N := System.Trunc(System.Abs(Y));
+  { X = BH * 2**BaseExp }
+  FrexpImpl(X, BH, Shift);
+  BL := 0.0;
+  BaseExp := Shift;
+  RH := 1.0;
+  RL := 0.0;
+  Exp2 := 0;
+  while N > 0 do
+  begin
+    if (N and 1) <> 0 then
+      Multiply(RH, RL, Exp2, BH, BL, BaseExp);
+    N := N shr 1;
+    if N > 0 then
+      Multiply(BH, BL, BaseExp, BH, BL, BaseExp);
+    { far outside of what a Double holds: more steps change nothing }
+    if (N > 0) and (System.Abs(BaseExp) > 1000000000) then
+    begin
+      Exp2 := Exp2 + BaseExp;
+      Break;
+    end;
+  end;
+  if Y < 0.0 then
+  begin
+    { one over it: a first value, and one step to make it better }
+    Q := 1.0 / RH;
+    TwoProduct(Q, RH, P, E);
+    RH := Q + Q * (((1.0 - P) - E) - Q * RL);
+    Exp2 := -Exp2;
+  end
+  else
+    RH := RH + RL;
+  if Exp2 > 2000 then
+    Exp2 := 2000
+  else if Exp2 < -2000 then
+    Exp2 := -2000;
+  Result := LdexpImpl(RH, Integer(Exp2));
+end;
+
 function PowImpl(X, Y: Double): Double;
+var
+  AX: Double;
 begin
   if Math.IsNaN(Y) then
   begin
@@ -770,10 +866,44 @@ begin
   { this is a division by zero }
   if IsFinite(Y) and (X = 0.0) and (Y < 0.0) then
     DomainError;
+  { zero stays zero; only an odd whole power keeps the sign }
+  if X = 0.0 then
+  begin
+    if (Y > 0.0) and (System.Frac(Y) = 0.0) and
+      (System.Frac(Y * 0.5) <> 0.0) then
+      Exit(X);
+    if Y > 0.0 then
+      Exit(0.0);
+  end;
   { a root of a negative number }
   if IsFinite(X) and (X < 0.0) and IsFinite(Y) and
       (System.Frac(Y) <> 0.0) then
     DomainError;
+  AX := System.Abs(X);
+  if Math.IsInfinite(Y) or (System.Abs(Y) >= 9223372036854775808.0) then
+  begin
+    { always an even power; only 1 stays what it is }
+    if AX = 1.0 then
+      Exit(1.0);
+    if (AX > 1.0) <> (Y > 0.0) then
+      Exit(0.0);
+    if IsFinite(X) and IsFinite(Y) then
+      RangeError;
+    Exit(PosInf);
+  end;
+  if (System.Frac(Y) = 0.0) and (X <> 0.0) and IsFinite(X) then
+    Exit(WholePower(X, Y));
+  if (System.Frac(Y) = 0.0) and Math.IsInfinite(X) then
+  begin
+    if Y > 0.0 then
+      Result := PosInf
+    else
+      Result := 0.0;
+    { an odd power keeps the sign }
+    if (X < 0.0) and (System.Frac(Y * 0.5) <> 0.0) then
+      Result := -Result;
+    Exit;
+  end;
   try
     Result := Math.Power(X, Y);
   except
@@ -822,6 +952,67 @@ begin
     Result := -Result;
 end;
 
+{ C fmod: the exact remainder of X / Y with the sign of X, by long
+  division on the 53-bit significands (Math.FMod computes
+  X - Y * Int(X / Y), which rounds). Callers exclude Y = 0, NaN and infinity. }
+function ExactFMod(X, Y: Double): Double;
+var
+  QX, QY, MX, MY: QWord;
+  EX, EY, K: Integer;
+  AX, AY: Double;
+  Neg: Boolean;
+
+  { the significand M and the exponent E, with Q = M * 2^E }
+  procedure Split(Q: QWord; out M: QWord; out E: Integer);
+  begin
+    E := Integer((Q shr 52) and $7FF);
+    M := Q and QWord($000FFFFFFFFFFFFF);
+    { a subnormal number: shift until the top bit is in its place }
+    if E = 0 then
+    begin
+      E := 1;
+      while (M and QWord($0010000000000000)) = 0 do
+      begin
+        M := M shl 1;
+        Dec(E);
+      end;
+    end
+    else
+      { the top bit of a normal number is not stored }
+      M := M or QWord($0010000000000000);
+    { 1023 is the bias, 52 the bits behind the point }
+    E := E - 1075;
+  end;
+
+begin
+  AX := System.Abs(X);
+  AY := System.Abs(Y);
+  { X is smaller already, so X is the rest }
+  if AX < AY then
+    Exit(X);
+  Neg := SignBit(X);
+  Move(AX, QX, SizeOf(QX));
+  Move(AY, QY, SizeOf(QY));
+  Split(QX, MX, EX);
+  Split(QY, MY, EY);
+  { bring the exponent of X down to that of Y, keeping only the rest }
+  while EX > EY do
+  begin
+    K := EX - EY;
+    { 53 bits and 10 more just fit in 64 }
+    if K > 10 then
+      K := 10;
+    MX := (MX mod MY) shl K;
+    Dec(EX, K);
+  end;
+  MX := MX mod MY;
+  { Math.Ldexp loses the smallest numbers where Extended is only a Double }
+  Result := LdexpImpl(Double(MX), EY);
+  { the rest has the sign of X }
+  if Neg then
+    Result := -Result;
+end;
+
 function FmodImpl(X, Y: Double): Double;
 begin
   if Math.IsNaN(X) or Math.IsNaN(Y) then
@@ -837,19 +1028,12 @@ begin
     Result := X;
     Exit;
   end;
-  try
-    Result := Math.FMod(X, Y);
-  except
-    on EInvalidOp do
-      DomainError;
-    on EZeroDivide do
-      DomainError;
-  end;
+  Result := ExactFMod(X, Y);
 end;
 
 function RemainderImpl(X, Y: Double): Double;
 var
-  Q, N, F: Double;
+  AbsX, AbsY, M, C: Double;
 begin
   if Math.IsNaN(X) or Math.IsNaN(Y) then
   begin
@@ -863,28 +1047,22 @@ begin
     Result := X;
     Exit;
   end;
-  try
-    Q := X / Y;
-  except
-    on EOverflow do
-      RangeError;
-  end;
-  { floor of the quotient, in Double }
-  { the whole number below the quotient }
-  N := System.Int(Q);
-  if N > Q then
-    N := N - 1.0;
-  F := Q - N;
+  { m_remainder in mathmodule.c; every step here is exact }
+  AbsX := System.Abs(X);
+  AbsY := System.Abs(Y);
+  M := ExactFMod(AbsX, AbsY);
+  { the distance to the next multiple }
+  C := AbsY - M;
   { go to the nearer one }
-  if F > 0.5 then
-    N := N + 1.0
-  else if F = 0.5 then
-  begin
-    { ties to even }
-    if System.Frac(N / 2.0) <> 0.0 then
-      N := N + 1.0;
-  end;
-  Result := X - N * Y;
+  if M < C then
+    Result := M
+  else if M > C then
+    Result := -C
+  else
+    { both are equally near: take the even multiple }
+    Result := M - 2.0 * ExactFMod(0.5 * (AbsX - M), AbsY);
+  if SignBit(X) then
+    Result := -Result;
 end;
 
 function DegreesImpl(X: Double): Double;

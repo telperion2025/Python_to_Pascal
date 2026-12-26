@@ -426,6 +426,31 @@ begin
     'two seeds from the system differ');
 end;
 
+{ values from Python 3.12 for faults that were found while commenting }
+procedure TestLaterFixes;
+const
+  HighEnd: array[0..2] of Int64 = (
+    5249979066121302522,
+    7399589116837456612,
+    582057716445789129);
+  AllNumbers: array[0..2] of Int64 = (
+    4865782901354085936,
+    -7048155917072976836,
+    -931725450029404348);
+var
+  State: TRandomState;
+  I: Integer;
+begin
+  RandomX.SeedInt(State, 1);
+  for I := 0 to 2 do
+    Check(RandomX.RandInt(State, 5, High(Int64)) = HighEnd[I],
+      'randint up to the highest number');
+  RandomX.SeedInt(State, 1);
+  for I := 0 to 2 do
+    Check(RandomX.RandInt(State, Low(Int64), High(Int64)) =
+      AllNumbers[I], 'randint over all numbers');
+end;
+
 var
   S, Saved: TRandomState;
   A, R: TDoubleArray;
@@ -743,6 +768,8 @@ begin
   TestGoldens;
   RandomX.RandomEntropyHook := nil;
   TestSystem;
+
+  TestLaterFixes;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

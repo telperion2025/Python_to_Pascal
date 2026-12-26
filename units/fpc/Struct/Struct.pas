@@ -497,7 +497,6 @@ var
   IV: Int64;
   DV: Double;
   Bits: UInt64;
-  Bits32: UInt32;
   S: Single;
   Count: Int64;
   L: Int64;
@@ -573,7 +572,11 @@ begin
         L := Length(ByteFields[ByteIdx]);
         if L > F.Size - 1 then
           L := F.Size - 1;
-        Result[F.Offset] := Byte(L);
+        { one byte cannot tell more than 255, but all the data is kept }
+        if L > 255 then
+          Result[F.Offset] := 255
+        else
+          Result[F.Offset] := Byte(L);
         for J := 0 to Integer(L) - 1 do
           Result[F.Offset + 1 + J] := ByteFields[ByteIdx][J];
       end;
@@ -641,22 +644,18 @@ begin
             S := Single(DV);
           except
             on EOverflow do
-            begin
-              if DV < 0 then
-                Bits32 := $FF800000
-              else
-                Bits32 := $7F800000;
-              Move(Bits32, S, SizeOf(S));
-            end;
+              raise EStructError.Create(
+                'float too large to pack with f format');
             on ERangeError do
-            begin
-              if DV < 0 then
-                Bits32 := $FF800000
-              else
-                Bits32 := $7F800000;
-              Move(Bits32, S, SizeOf(S));
-            end;
+              raise EStructError.Create(
+                'float too large to pack with f format');
           end;
+          { the same when no error was raised: only infinity itself may
+            become infinity }
+          if MathX.IsInf(S) and not MathX.IsInf(DV) then
+            raise EStructError.Create(
+              'float too large to pack with f format');
+          Bits := 0;
           Move(S, Bits, SizeOf(S));
           PutUIntEndian(Result, F.Offset + Count * 4, Bits, 4, BigEndian);
         end

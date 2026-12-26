@@ -36,6 +36,9 @@ function BigToString(const A: TBigNum): string;
 function BigToStringBase(const A: TBigNum; Base: Integer): string;
 function BigFromDoubleExact(V: Double): TBigNum;
 function BigToDouble(const A: TBigNum): Double;
+{ A * 2**E, rounded once to the nearest number (half to even). Infinity when
+  it is too large }
+function BigScaleToDouble(const A: TBigNum; E: Integer): Double;
 
 function BigIsZero(const A: TBigNum): Boolean;
 function BigSign(const A: TBigNum): Integer;
@@ -672,60 +675,61 @@ begin
   NormalizeSign(Result);
 end;
 
-function PosInfVal: Double;
+function BigScaleToDouble(const A: TBigNum; E: Integer): Double;
 var
-  Bits: UInt64 = $7FF0000000000000;
+  Len, Top, Drop: Int64;
+  Bits, Mant: UInt64;
+  RestNZ: Boolean;
 begin
+  Len := MagBitLength(A.Limbs);
+  Bits := 0;
+  { the exponent of the number: it lies between 2**(Top - 1) and 2**Top }
+  Top := Len + E;
+  if Len = 0 then
+    Mant := 0
+  else if Top > 1024 then
+    Bits := UInt64($7FF0000000000000)
+  else if Top < -1074 then
+    { less than half of the smallest number }
+    Mant := 0
+  else
+  begin
+    { the lowest bit that a Double of this size has is worth
+      2**(Top - 53), but never less than 2**-1074 }
+    if Top - 53 > -1074 then
+      Drop := Top - 53 - E
+    else
+      Drop := -1074 - E;
+    if Drop <= 0 then
+      { all bits have a place }
+      MagToUInt64Checked(MagShlBits(A.Limbs, UInt32(-Drop)), Mant)
+    else
+    begin
+      { one bit more than needed tells to which side to round }
+      MagToUInt64Checked(MagShrBits(A.Limbs, UInt32(Drop - 1), RestNZ),
+        Mant);
+      { more than half goes up, exactly half goes to the even side }
+      if ((Mant and 1) <> 0) and (RestNZ or ((Mant and 2) <> 0)) then
+        Mant := (Mant shr 1) + 1
+      else
+        Mant := Mant shr 1;
+    end;
+    { adding the fraction to the exponent lets the 1 in front, and also a carry
+      from rounding, count in the exponent }
+    if Top - 53 > -1074 then
+      Bits := (UInt64(Top + 1021) shl 52) + Mant
+    else
+      Bits := Mant;
+  end;
+  if A.Negative then
+    Bits := Bits or (UInt64(1) shl 63);
   Move(Bits, Result, SizeOf(Result));
 end;
 
-{ the nearest number for up to 53 bits; for more, each step can round }
+{ the nearest number }
 function BigToDouble(const A: TBigNum): Double;
-var
-  Bits: UInt64;
-  I: Integer;
-  V: Double;
 begin
-  if Length(A.Limbs) = 0 then
-  begin
-    if A.Negative then
-      Result := -0.0
-    else
-      Result := 0.0;
-    Exit;
-  end;
-  { these fit exactly }
-  if MagBitLength(A.Limbs) <= 53 then
-  begin
-    MagToUInt64Checked(A.Limbs, Bits);
-    V := Double(Bits);
-  end
-  else
-  begin
-    V := 0.0;
-    try
-      for I := High(A.Limbs) downto 0 do
-      begin
-        { digit by digit from the top }
-        V := V * 4294967296.0;
-        V := V + Double(A.Limbs[I]);
-      end;
-    except
-      { too large for a floating point number }
-      on EOverflow do
-      begin
-        if A.Negative then
-          Result := -PosInfVal
-        else
-          Result := PosInfVal;
-        Exit;
-      end;
-    end;
-  end;
-  if A.Negative then
-    Result := -V
-  else
-    Result := V;
+  Result := BigScaleToDouble(A, 0);
 end;
 
 // ---- Predicates ---------------------------------------------------------------

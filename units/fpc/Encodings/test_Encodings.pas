@@ -556,6 +556,23 @@ begin
   CheckStr('cp932', LookupCodec('932').Name, 'alias 932');
   TestGoldens;
   TestCjkEncode;
+  { characters that are written, but read back as others }
+  CheckBytes('5c7e', Codecs.CodecEncodeText(#$C2#$A5#$E2#$80#$BE, 'euc_jp',
+    'strict'), 'euc_jp one way');
+  CheckBytes('5c7e', Codecs.CodecEncodeText(#$C2#$A5#$E2#$80#$BE,
+    'shift_jis', 'strict'), 'shift_jis one way');
+  CheckBytes('8191819281ca8161817c8160', Codecs.CodecEncodeText(
+    #$C2#$A2#$C2#$A3#$C2#$AC#$E2#$80#$96#$E2#$88#$92#$E3#$80#$9C, 'cp932',
+    'strict'), 'cp932 one way');
+  CheckBytes('a4d4', Codecs.CodecEncodeText(#$E3#$85#$A4, 'euc_kr',
+    'strict'), 'euc_kr one way');
+  { the second place of those that stand twice in the table }
+  CheckBytes('a451a4caa241a242', Codecs.CodecEncodeText(
+    #$E5#$8D#$81#$E5#$8D#$85#$EF#$BC#$8F#$EF#$BC#$BC, 'big5', 'strict'),
+    'big5 second places');
+  { the half wide katakana end at U+FF9F }
+  CheckBytes('8eb13f', Codecs.CodecEncodeText(#$EF#$BD#$B1#$EF#$BE#$A0,
+    'euc_jp', 'replace'), 'euc_jp half wide');
   WriteLn('passed: ', PassCount, ' failed: ', FailCount);
   if FailCount > 0 then
     Halt(1);

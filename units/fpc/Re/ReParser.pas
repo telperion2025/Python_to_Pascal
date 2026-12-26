@@ -1104,10 +1104,24 @@ begin
 end;
 
 { the code point with this name, or -1 }
+{ The digits of an ideograph name: 4 or 5, and capital letters only }
+function IdeographNumber(const Digits: string): Integer;
+var
+  C: Char;
+begin
+  Result := -1;
+  if not (Length(Digits) in [4, 5]) then
+    Exit;
+  for C in Digits do
+    if not (C in ['0'..'9', 'A'..'F']) then
+      Exit;
+  Result := StrToInt('$' + Digits);
+end;
+
 function ReLookupUnicodeName(const Name: string): Integer;
 var
   I, V, EqPos: Integer;
-  HexPart: string;
+  UpperName: string;
 begin
   { all names, when the program has the unit UnicodeDataX }
   if PyTypes.CharLookupHook <> nil then
@@ -1117,20 +1131,22 @@ begin
   if Copy(Name, 1, 22) = 'CJK UNIFIED IDEOGRAPH-' then
   begin
     { the number is part of the name; it must be in one of the blocks }
-    HexPart := Copy(Name, 23, Length(Name));
-    V := StrToIntDef('$' + HexPart, -1);
+    V := IdeographNumber(Copy(Name, 23, Length(Name)));
     if ((V >= $4E00) and (V <= $9FFF)) or ((V >= $3400) and (V <= $4DBF)) or
-      ((V >= $20000) and (V <= $2A6DF)) or ((V >= $2A700) and (V <= $2B73F)) or
-      ((V >= $2B740) and (V <= $2B81F)) or ((V >= $2B820) and (V <= $2CEAF)) or
-      ((V >= $2CEB0) and (V <= $2EBEF)) or ((V >= $30000) and (V <= $3134F)) then
+      ((V >= $20000) and (V <= $2A6DF)) or ((V >= $2A700) and (V <= $2B739)) or
+      ((V >= $2B740) and (V <= $2B81D)) or ((V >= $2B820) and (V <= $2CEA1)) or
+      ((V >= $2CEB0) and (V <= $2EBE0)) or ((V >= $30000) and (V <= $3134A)) or
+      ((V >= $31350) and (V <= $323AF)) then
       Exit(V);
     Exit(-1);
   end;
-  if Copy(Name, 1, 27) = 'CJK COMPATIBILITY IDEOGRAPH-' then
+  { from here on capital and small letters are the same }
+  UpperName := UpperCase(Name);
+  if Copy(UpperName, 1, 28) = 'CJK COMPATIBILITY IDEOGRAPH-' then
   begin
-    HexPart := Copy(Name, 28, Length(Name));
-    V := StrToIntDef('$' + HexPart, -1);
-    if (V >= $F900) and (V <= $FAFF) then
+    V := IdeographNumber(Copy(UpperName, 29, Length(UpperName)));
+    if ((V >= $F900) and (V <= $FA6D)) or ((V >= $FA70) and (V <= $FAD9)) or
+      ((V >= $2F800) and (V <= $2FA1D)) then
       Exit(V);
     Exit(-1);
   end;
@@ -1138,7 +1154,7 @@ begin
   for I := 0 to High(RE_UNICODE_NAMES) do
   begin
     EqPos := Pos('=', RE_UNICODE_NAMES[I]);
-    if Copy(RE_UNICODE_NAMES[I], 1, EqPos - 1) = Name then
+    if Copy(RE_UNICODE_NAMES[I], 1, EqPos - 1) = UpperName then
     begin
       Result := StrToIntDef(
         Copy(RE_UNICODE_NAMES[I], EqPos + 1, Length(RE_UNICODE_NAMES[I])), -1);
@@ -1155,6 +1171,25 @@ function ParseSeq(Tok: TTokenizer; State: TReParseState;
   Verbose: Boolean; Nested: Integer; First: Boolean): TReSubPattern; forward;
 function IsDecimalAsciiCPs(const CPs: array of Integer): Boolean; forward;
 procedure RecordGroupRefPos(State: TReParseState; Gid, Pos: Integer); forward;
+
+{ the number of a group in decimal digits; an error if it is far too large }
+function GroupNumber(Tok: TTokenizer; const CPs: TIntArray): Integer;
+var
+  First: Integer;
+  Value: Int64;
+begin
+  First := 0;
+  while (First < High(CPs)) and (CPs[First] = 48) do
+    Inc(First);
+  { ten digits always fit an Int64 }
+  Value := High(Int64);
+  if Length(CPs) - First <= 10 then
+    Value := StrToInt64(ReEncodeCPs(CPs, First, Length(CPs) - First));
+  if Value >= 2147483647 then
+    raise Tok.ErrorHere('invalid group reference ' +
+      ReEncodeCPs(CPs, First, Length(CPs) - First), Length(CPs) + 1);
+  Result := Value;
+end;
 
 function IsDigitCP(CP: Integer): Boolean;
 begin
@@ -2057,15 +2092,9 @@ begin
           else
           { a number; the group may come later, so it is checked at the end }
           begin
-            CondGroup := 0;
-            for I := 0 to High(CondNameCPs) do
-              CondGroup := CondGroup * 10 + (CondNameCPs[I] - 48);
+            CondGroup := GroupNumber(Tok, CondNameCPs);
             if CondGroup = 0 then
               raise Tok.ErrorHere('bad group number',
-                Length(CondNameCPs) + 1);
-            if CondGroup >= 2147483647 then
-              raise Tok.ErrorHere(
-                Format('invalid group reference %d', [CondGroup]),
                 Length(CondNameCPs) + 1);
             RecordGroupRefPos(State, CondGroup,
               Tok.Tell - Length(CondNameCPs) - 1);
@@ -2340,15 +2369,7 @@ begin
         NameCPs := Tok.GetUntilCP(Ord('>'), 'group name');
         NameStr := ReEncodeCPs(NameCPs, 0, Length(NameCPs));
         if IsDecimalAsciiCPs(NameCPs) then
-        begin
-          Index := 0;
-          for I := 0 to High(NameCPs) do
-            Index := Index * 10 + (NameCPs[I] - 48);
-          if Index >= 2147483647 then
-            raise Tok.ErrorHere(
-              Format('invalid group reference %d', [Index]),
-              Length(NameCPs) + 1);
-        end
+          Index := GroupNumber(Tok, NameCPs)
         else
         begin
           Tok.CheckGroupName(NameCPs, NameStr, 1);
@@ -2396,7 +2417,8 @@ begin
             if V > $FF then
               raise Tok.ErrorHere(
                 Format('octal escape value %s outside of range 0-0o377',
-                  ['\' + ReEncodeCP(C) + ReEncodeCP(CP)]), 4);
+                  ['\' + ReEncodeCP(C) + Chr(48 + (V shr 3) and 7) +
+                    ReEncodeCP(CP)]), 4);
             Literal := Literal + ReEncodeCP(V);
             IsOctal := True;
           end;

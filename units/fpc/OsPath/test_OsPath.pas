@@ -87,6 +87,20 @@ begin
   OsPath.UserHomeHook := Old;
 end;
 
+{ values from Python 3.12 for faults that were found while commenting }
+procedure TestLaterFixes;
+begin
+  Check(OsPath.PosixPathLib.CommonPrefix(['a'#$C3#$A9,
+    'a'#$C3#$A8]) = 'a', 'common prefix keeps characters whole');
+  Check(OsPath.PosixPathLib.CommonPrefix(['a'#$C3#$A9'b',
+    'a'#$C3#$A9'c']) = 'a'#$C3#$A9, 'common prefix with a whole one');
+  { one shared object; Free does it no harm }
+  OsPath.PosixPathLib.Free;
+  Check(OsPath.PosixPathLib = OsPath.PosixPathLib, 'shared object');
+  Check(OsPath.PosixPathLib.Join(['a', 'b']) = 'a/b', 'join after Free');
+  Check(OsPath.NtPathLib.Join(['a', 'b']) = 'a\b', 'nt join');
+end;
+
 begin
   PassCount := 0;
   FailCount := 0;
@@ -186,6 +200,8 @@ begin
 
   Posix.Free;
   Nt.Free;
+
+  TestLaterFixes;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

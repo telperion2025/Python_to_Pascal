@@ -292,7 +292,7 @@ function ParseStringRaw(var P: TParser): string;
 var
   StartPos: Integer;
   C: Char;
-  EscPos: Integer;
+  EscPos, SecondPos: Integer;
   CP, CP2: LongWord;
 begin
   { the loop ends at the closing quote }
@@ -339,17 +339,16 @@ begin
                 (P.Pos + 1 <= Length(P.Text)) and
                 (P.Text[P.Pos] = '\') and (P.Text[P.Pos + 1] = 'u') then
             begin
+              SecondPos := P.Pos;
               Inc(P.Pos, 2);
               CP2 := ParseHex4(P, EscPos);
               { both halves together make one letter }
               if (CP2 >= $DC00) and (CP2 <= $DFFF) then
                 CP := $10000 + ((CP - $D800) shl 10) + (CP2 - $DC00)
               else
-              begin
-                { no pair, so both stay as they are }
-                AppendUtf8(Result, CP);
-                CP := CP2;
-              end;
+                { no pair: this half stays alone, and the next one is read
+                  again, since it may start a pair itself }
+                P.Pos := SecondPos;
             end;
             AppendUtf8(Result, CP);
           end;
@@ -1329,7 +1328,7 @@ begin
     B0 := Ord(S[I]);
     { letters that cannot stay as they are }
     if (B0 = Ord('"')) or (B0 = Ord('\')) or (B0 < $20) or
-       (EnsureAscii and (B0 >= $80)) then
+       (EnsureAscii and (B0 >= $7F)) then
     begin
       { copy all good letters before it at once }
       if I > RunStart then
@@ -1343,7 +1342,8 @@ begin
         13: SBAppend(OutStr, '\r');
         9: SBAppend(OutStr, '\t');
       else
-        if B0 < $20 then
+        { control characters, and DEL when only ASCII is wanted }
+        if (B0 < $20) or (B0 = $7F) then
           SBAppend(OutStr, '\u' + Hex4(B0))
         else
         begin

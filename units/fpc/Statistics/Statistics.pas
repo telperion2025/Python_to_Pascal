@@ -901,16 +901,21 @@ end;
 function NormalDistCdf(const D: TNormalDist; X: Double): Double;
 var
   Arg: Double;
+  OldMask: TFPUExceptionMask;
 begin
   if (not MathX.IsNaN(D.Sigma)) and (D.Sigma = 0.0) then
     raise EStatisticsError.Create(
       'cdf() not defined when sigma is zero');
   { the distance in units of the spread }
+  { a distance that is too large becomes infinity, as in Python; then the
+    result is one of the two ends }
+  OldMask := Math.GetExceptionMask;
   try
+    Math.SetExceptionMask(OldMask + [exInvalidOp, exOverflow]);
     Arg := (X - D.Mu) / (D.Sigma * System.Sqrt(2.0));
-  except
-    on EOverflow do
-      Arg := 0.0;
+  finally
+    Math.ClearExceptions(False);
+    Math.SetExceptionMask(OldMask);
   end;
   Result := 0.5 * (1.0 + MathX.Erf(Arg));
 end;

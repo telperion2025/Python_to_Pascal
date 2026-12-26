@@ -1541,6 +1541,47 @@ var
     All[High(All)].Key := AKey;
   end;
 
+  { AKey instead of the other places of ACp }
+  procedure Prefer(ACp, AKey: Integer);
+  var
+    K: Integer;
+  begin
+    for K := 0 to High(All) do
+      if All[K].Cp = ACp then
+        All[K].Key := AKey;
+  end;
+
+  { characters that CPython writes, but reads back as others; and those that
+    stand twice in the table, of which it takes the second place }
+  procedure AddOneWay;
+  begin
+    case FKind of
+      ckEucJp, ckShiftJis:
+      begin
+        AddEntry($A5, $5C);
+        AddEntry($203E, $7E);
+      end;
+      ckCp932:
+      begin
+        AddEntry($A2, $8191);
+        AddEntry($A3, $8192);
+        AddEntry($AC, $81CA);
+        AddEntry($2016, $8161);
+        AddEntry($2212, $817C);
+        AddEntry($301C, $8160);
+      end;
+      ckEucKr:
+        AddEntry($3164, $A4D4);
+      ckBig5:
+      begin
+        Prefer($5341, $A451);
+        Prefer($5345, $A4CA);
+        Prefer($FF0F, $A241);
+        Prefer($FF3C, $A242);
+      end;
+    end;
+  end;
+
 begin
   { set it first, since this is done only once }
   FRevBuilt := True;
@@ -1640,6 +1681,7 @@ begin
         end;
     end;
   end;
+  AddOneWay;
   if Length(All) = 0 then
   begin
     FRev := nil;
@@ -1675,50 +1717,11 @@ begin
   FRev := Dedup;
 end;
 
-{ the bytes of a character that the encoder of CPython writes, though they
-  are read as another one, or as the same one in a second place; 0 for the
-  others }
-function EncodeOnlyKey(Kind: TCjkKind; Cp: Integer): Integer;
-begin
-  Result := 0;
-  case Kind of
-    { the yen sign and the overline of JIS X 0201 }
-    ckShiftJis, ckEucJp:
-      case Cp of
-        $A5: Result := $5C;
-        $203E: Result := $7E;
-      end;
-    ckCp932:
-      case Cp of
-        $A2: Result := $8191;
-        $A3: Result := $8192;
-        $AC: Result := $81CA;
-        $2016: Result := $8161;
-        $2212: Result := $817C;
-        $301C: Result := $8160;
-      end;
-    { the Hangul filler }
-    ckEucKr:
-      if Cp = $3164 then
-        Result := $A4D4;
-    ckBig5:
-      case Cp of
-        $5341: Result := $A451;
-        $5345: Result := $A4CA;
-        $FF0F: Result := $A241;
-        $FF3C: Result := $A242;
-      end;
-  end;
-end;
-
 function TCjkCodec.RevLookup(Cp: Integer;
   out Key: Integer): Boolean;
 var
   Lo, Hi, Mid: Integer;
 begin
-  Key := EncodeOnlyKey(FKind, Cp);
-  if Key <> 0 then
-    Exit(True);
   if not FRevBuilt then
     BuildReverse;
   Result := False;

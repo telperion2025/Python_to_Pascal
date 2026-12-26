@@ -441,12 +441,36 @@ begin
   Result := True;
 end;
 
+{ the texts for infinity and NaN, which have no digits }
+function NonFiniteText(F: Double; Upper: Boolean; out S: string): Boolean;
+var
+  Bits: QWord;
+begin
+  S := '';
+  Move(F, Bits, SizeOf(Bits));
+  { the exponent is all ones for these }
+  Result := ((Bits shr 52) and $7FF) = $7FF;
+  if not Result then
+    Exit;
+  { NaN has bits behind the exponent; its sign is not shown }
+  if (Bits and QWord($000FFFFFFFFFFFFF)) <> 0 then
+    S := 'nan'
+  else if (Bits shr 63) <> 0 then
+    S := '-inf'
+  else
+    S := 'inf';
+  if Upper then
+    S := UpperCase(S);
+end;
+
 function FormatFloatFixed(F: Double; Prec: Integer; Alt: Boolean): string;
 var
   Digits, IntPart, FracPart: string;
   Neg: Boolean;
   PadZeros: Integer;
 begin
+  if NonFiniteText(F, False, Result) then
+    Exit;
   { six digits unless the caller says something else }
   if Prec < 0 then
     Prec := 6;
@@ -527,6 +551,8 @@ var
   Neg: Boolean;
   MantStr: string;
 begin
+  if NonFiniteText(F, Upper, Result) then
+    Exit;
   { six digits unless the caller says something else }
   if Prec < 0 then
     Prec := 6;
@@ -561,6 +587,8 @@ var
   Exp10, IntCount: Integer;
   Neg: Boolean;
 begin
+  if NonFiniteText(F, Upper, Result) then
+    Exit;
   if Prec < 0 then
     Prec := 6;
   { no digit at all makes no sense here, so take one }

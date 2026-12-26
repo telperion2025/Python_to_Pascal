@@ -162,6 +162,17 @@ begin
     [IncludeTrailingPathDelimiter(Scratch) + 'bad1']),
     EMsg, 'bad toplevel msg golden');
 
+  { a control character in the message }
+  ResetCatch;
+  try
+    N := TNetrc.CreateFromFile(
+      WriteScratch('bad4', 'bo'#1'gus' + #10));
+  except on Ex: Exception do
+    begin Caught := True; EMsg := Ex.Message; end; end;
+  CheckStr(Format('bad toplevel token ''bo\x01gus'' (%s, line 2)',
+    [IncludeTrailingPathDelimiter(Scratch) + 'bad4']),
+    EMsg, 'control character msg golden');
+
   ResetCatch;
   try
     N := TNetrc.CreateFromFile(

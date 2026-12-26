@@ -1346,6 +1346,23 @@ begin
 end;
 {$ENDIF}
 
+{ os.path.isabs: posixpath on UNIX; ntpath (3.12) on Windows, where a
+  path is absolute when it starts with a separator or has ':\' at
+  index 1 (after '/' -> '\'). }
+function TzPathIsAbs(const P: string): Boolean;
+{$IFDEF WINDOWS}
+var
+  S: string;
+{$ENDIF}
+begin
+{$IFDEF WINDOWS}
+  S := StringReplace(Copy(P, 1, 3), '/', '\', [rfReplaceAll]);
+  Result := ((Length(S) > 0) and (S[1] = '\')) or (Copy(S, 2, 2) = ':\');
+{$ELSE}
+  Result := (Length(P) > 0) and (P[1] = '/');
+{$ENDIF}
+end;
+
 { ResetTzPath first, then the variable, then the usual folders }
 function ZoneInfoGetTzPath: TStringArray;
 var
@@ -1368,11 +1385,12 @@ begin
     if EnvVal = '' then
       { set but empty: no folder at all }
       Exit(nil);
-    Raw := SplitChar(EnvVal, ':');
+    { os.pathsep: a semicolon on Windows, where the colon follows the drive }
+    Raw := SplitChar(EnvVal, PathSeparator);
     Filtered := nil;
     { relative paths are left out }
     for I := 0 to High(Raw) do
-      if (Length(Raw[I]) > 0) and (Raw[I][1] = '/') then
+      if TzPathIsAbs(Raw[I]) then
       begin
         SetLength(Filtered, Length(Filtered) + 1);
         Filtered[High(Filtered)] := Raw[I];
@@ -1385,23 +1403,6 @@ begin
   Result[1] := '/usr/lib/zoneinfo';
   Result[2] := '/usr/share/lib/zoneinfo';
   Result[3] := '/etc/zoneinfo';
-end;
-
-{ os.path.isabs: posixpath on UNIX; ntpath (3.12) on Windows, where a
-  path is absolute when it starts with a separator or has ':\' at
-  index 1 (after '/' -> '\'). }
-function TzPathIsAbs(const P: string): Boolean;
-{$IFDEF WINDOWS}
-var
-  S: string;
-{$ENDIF}
-begin
-{$IFDEF WINDOWS}
-  S := StringReplace(Copy(P, 1, 3), '/', '\', [rfReplaceAll]);
-  Result := ((Length(S) > 0) and (S[1] = '\')) or (Copy(S, 2, 2) = ':\');
-{$ELSE}
-  Result := (Length(P) > 0) and (P[1] = '/');
-{$ENDIF}
 end;
 
 { reset_tzpath: all paths must be absolute }

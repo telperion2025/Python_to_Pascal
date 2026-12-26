@@ -1027,8 +1027,13 @@ end;
 { ---- the os layer ---- }
 
 {$IFDEF UNIX}
-{ flags of Linux that the RTL does not have; two differ by processor }
+{ flags that the RTL does not have; on Linux two differ by processor }
 const
+  {$IFDEF DARWIN}
+  { macOS has other values, and no nameless files }
+  TF_O_NOFOLLOW = $100;
+  TF_O_CLOEXEC = $1000000;
+  {$ELSE}
   {$IFDEF CPUAARCH64}
   TF_O_NOFOLLOW = $8000;
   TF_O_DIRECTORY = $4000;
@@ -1038,6 +1043,7 @@ const
   {$ENDIF}
   TF_O_CLOEXEC = $80000;
   TF_O_TMPFILE = $400000 or TF_O_DIRECTORY;
+  {$ENDIF}
 
 function LastErrno: Integer;
 begin
@@ -2871,9 +2877,12 @@ begin
           try
             Blat := 'blat';
             {$IFDEF UNIX}
-            fpWrite(cint(Fd), Blat[1], 4);
+            if fpWrite(cint(Fd), Blat[1], 4) <> 4 then
+              { a full disk, for example }
+              raise EShutilOSError.Create('no usable directory');
             {$ELSE}
-            FileWrite(Fd, Blat[1], 4);
+            if FileWrite(Fd, Blat[1], 4) <> 4 then
+              raise EShutilOSError.Create('no usable directory');
             {$ENDIF}
           finally
             OsCloseFd(Fd);

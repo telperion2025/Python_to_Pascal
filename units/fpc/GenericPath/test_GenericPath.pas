@@ -84,6 +84,13 @@ begin
   end;
 end;
 
+{ values from Python 3.12 for faults that were found while commenting }
+procedure TestLaterFixes;
+begin
+  CheckStr('a', GenericPath.GenericCommonPrefix(['a'#$C3#$A9,
+    'a'#$C3#$A8]), 'common prefix keeps characters whole');
+end;
+
 begin
   PassCount := 0;
   FailCount := 0;
@@ -188,6 +195,8 @@ begin
   Check(AllowMissing = AllowMissing, 'allow_missing singleton golden');
   CheckStr('os.path.ALLOW_MISSING', AllowMissingRepr,
     'allow_missing repr golden');
+
+  TestLaterFixes;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

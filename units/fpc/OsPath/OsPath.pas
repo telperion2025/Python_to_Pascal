@@ -64,8 +64,6 @@ type
     function IsSepCh(C: Char): Boolean;
   public
     constructor Create(Flavor: TPathFlavor); reintroduce;
-    { the two that belong to this unit stay until the program ends }
-    procedure FreeInstance; override;
     property Flavor: TPathFlavor read FFlavor;
 
     function Sep: Char;
@@ -103,8 +101,8 @@ type
     function GetMtime(const P: string): TDateTime;
   end;
 
-{ posixpath and ntpath. Each is one object that belongs to this unit; to
-  free it does nothing. }
+{ the path rules of POSIX and of Windows. Each call gives the same object, which
+  belongs to this unit; calling Free on it does nothing }
 function PosixPathLib: TPathLib;
 function NtPathLib: TPathLib;
 
@@ -122,8 +120,26 @@ function CopyStrArray(const A: array of string): TStringArray; forward;
 function MinStrArray(const A: array of TStringArray): TStringArray; forward;
 function MaxStrArray(const A: array of TStringArray): TStringArray; forward;
 
+type
+  { the two objects that everybody shares. They keep no data between calls,
+    so one of each kind is enough }
+  TSharedPathLib = class(TPathLib)
+  public
+    procedure FreeInstance; override;
+  end;
+
 var
-  SharedPosix, SharedNt: TPathLib;
+  SharedPosix: TPathLib = nil;
+  SharedNt: TPathLib = nil;
+  { set at the end of the program }
+  SharedMayGo: Boolean = False;
+
+{ a caller that calls Free does no harm to the others }
+procedure TSharedPathLib.FreeInstance;
+begin
+  if SharedMayGo then
+    inherited FreeInstance;
+end;
 
 function PosixPathLib: TPathLib;
 begin
@@ -133,22 +149,6 @@ end;
 function NtPathLib: TPathLib;
 begin
   Result := SharedNt;
-end;
-
-procedure TPathLib.FreeInstance;
-begin
-  { a caller that thinks the object is its own must not take it away }
-  if (Self <> SharedPosix) and (Self <> SharedNt) then
-    inherited FreeInstance;
-end;
-
-procedure FreeShared(var Lib: TPathLib);
-var
-  L: TPathLib;
-begin
-  L := Lib;
-  Lib := nil;
-  L.Free;
 end;
 
 constructor TPathLib.Create(Flavor: TPathFlavor);
@@ -1023,7 +1023,7 @@ end;
 function TPathLib.CommonPrefix(const Paths: array of string): string;
 var
   S1, S2: string;
-  I, J: Integer;
+  I, J, N: Integer;
   MinS, MaxS: string;
 begin
   if Length(Paths) = 0 then
@@ -1043,7 +1043,12 @@ begin
   for J := 1 to Length(S1) do
     if S1[J] <> S2[J] then
     begin
-      Result := Copy(S1, 1, J - 1);
+      N := J;
+      { not in the middle of a UTF-8 character: go back to its first byte }
+      while (N > 1) and (((Ord(S1[N]) and $C0) = $80) or
+        ((Ord(S2[N]) and $C0) = $80)) do
+        Dec(N);
+      Result := Copy(S1, 1, N - 1);
       Exit;
     end;
   Result := S1;
@@ -1237,12 +1242,12 @@ begin
 end;
 
 initialization
-  { made here, so that threads do not race to make them }
-  SharedPosix := TPathLib.Create(pfPosix);
-  SharedNt := TPathLib.Create(pfNt);
+  SharedPosix := TSharedPathLib.Create(pfPosix);
+  SharedNt := TSharedPathLib.Create(pfNt);
 
 finalization
-  FreeShared(SharedPosix);
-  FreeShared(SharedNt);
+  SharedMayGo := True;
+  FreeAndNil(SharedPosix);
+  FreeAndNil(SharedNt);
 
 end.

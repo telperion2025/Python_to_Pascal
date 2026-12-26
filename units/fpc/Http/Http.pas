@@ -415,7 +415,7 @@ begin
   { a value of legal characters needs no quotes }
   Legal := System.Length(Cps) > 0;
   for I := 0 to High(Cps) do
-    if not IsLegalCookieChar(Cps[I]) then
+    if (Cps[I] > 255) or not IsLegalCookieChar(Cps[I]) then
       Legal := False;
   if Legal then
     Exit(S);
@@ -428,7 +428,8 @@ begin
       Result := Result + '\' + '"'
     else if Cp = 92 then
       Result := Result + '\\'
-    else if IsUnescapedCookieChar(Cp) then
+    { Python has a number for the characters up to 255 only }
+    else if (Cp > 255) or IsUnescapedCookieChar(Cp) then
       Result := Result + Utf8EncodeCp(Cp)
     else
       Result := Result + '\' + Oct3(Cp);
@@ -576,7 +577,7 @@ begin
   HH := Integer(Rem2 div 3600);
   MM := Integer((Rem2 mod 3600) div 60);
   SS := Integer(Rem2 mod 60);
-  Result := Format('%s, %02d %s %04d %02d:%02d:%02d GMT',
+  Result := Format('%s, %.2d %s %.4d %.2d:%.2d:%.2d GMT',
     [WDays[Wd], D, Months[Mo], Y, HH, MM, SS]);
 end;
 

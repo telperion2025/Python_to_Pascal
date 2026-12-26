@@ -211,6 +211,32 @@ begin
     Result := H + '|' + IntToStr(P);
 end;
 
+{ values from Python 3.12 for faults that were found while commenting }
+procedure TestLaterFixes;
+const
+  { characters whose normal form holds one of / ? # @ : }
+  Bad: array[0..10] of string = (#$E2#$81#$87, #$E2#$81#$88,
+    #$E2#$84#$81, #$E2#$84#$85, #$E2#$A9#$B4, #$EF#$B8#$93,
+    #$EF#$B8#$96, #$EF#$B9#$95, #$EF#$B9#$96, #$EF#$B9#$9F,
+    #$EF#$B9#$AB);
+var
+  I: Integer;
+  EMsg: string;
+begin
+  for I := 0 to High(Bad) do
+  begin
+    EMsg := '';
+    try
+      UrlParser.UrlSplit('http://a' + Bad[I] + 'b/');
+    except
+      on E: EUrlParseError do
+        EMsg := E.Message;
+    end;
+    CheckStr('netloc ''a' + Bad[I] + 'b'' contains invalid characters ' +
+      'under NFKC normalization', EMsg, 'netloc sign ' + IntToStr(I));
+  end;
+end;
+
 begin
   SetLength(DoseqLists[0], 2);
   DoseqLists[0][0] := '1';
@@ -482,6 +508,8 @@ begin
   CheckStr('h|80', SplitNPortStr('h:80', -1), 'splitnport golden');
   CheckStr('h|None', SplitNPortStr('h:x', -1), 'splitnport none golden');
   CheckStr('h|-1', SplitNPortStr('h', -1), 'splitnport def golden');
+
+  TestLaterFixes;
 
   if TestFinish <> 0 then
     Halt(1);

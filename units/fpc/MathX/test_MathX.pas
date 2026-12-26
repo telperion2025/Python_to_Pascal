@@ -36,6 +36,36 @@ begin
     Format(' (expected %d, got %d)', [Expected, Actual]));
 end;
 
+{ values from Python 3.12 for faults that were found while commenting }
+procedure TestLaterFixes;
+
+  { a constant has more digits than a Double until it is passed on }
+  function Same(A, B: Double): Boolean;
+  begin
+    Result := A = B;
+  end;
+
+begin
+  Check(Same(MathX.Fmod(1e17, 3), 1.0), 'fmod 1e17');
+  Check(Same(MathX.Fmod(1e300, 7), 1.0), 'fmod 1e300');
+  Check(Same(MathX.Fmod(-1e17, 3), -1.0), 'fmod negative');
+  Check(Same(MathX.Fmod(7 * 5e-324, 3 * 5e-324), 5e-324), 'fmod tiny');
+  Check(Same(MathX.Remainder(1e17, 3), 1.0), 'remainder 1e17');
+  Check(Same(MathX.Remainder(1e300, 7), 1.0), 'remainder 1e300');
+  Check(Same(MathX.Remainder(1e300, 0.1),
+    0.00011215964963492975), 'remainder 1e300 by 0.1');
+  Check(Same(MathX.Remainder(5, 2), 1.0), 'remainder tie down');
+  Check(Same(MathX.Remainder(7, 2), -1.0), 'remainder tie up');
+  Check(Same(MathX.Pow(1.1, 37), 34.00394858615784), 'pow 1.1 37');
+  Check(Same(MathX.Pow(1.0001, 12345), 3.4364476540328197), 'pow 1.0001');
+  Check(Same(MathX.Pow(3, -5), 0.00411522633744856), 'pow negative');
+  Check(Same(MathX.Pow(2, -1074), 5e-324), 'pow smallest');
+  Check(Same(MathX.Pow(-MathX.Inf, 3), -MathX.Inf), 'pow -inf odd');
+  Check(Same(MathX.Pow(0.5, -MathX.Inf), MathX.Inf), 'pow to -inf');
+  Check(MathX.Copysign(1, MathX.Pow(-MathX.Inf, -3)) < 0,
+    'pow -inf gives -0');
+end;
+
 var
   F, I: Double;
   Ex: Integer;
@@ -479,6 +509,8 @@ begin
       Check(E.Message = 'intermediate overflow in fsum',
         'fsum intermediate overflow raises');
   end;
+
+  TestLaterFixes;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

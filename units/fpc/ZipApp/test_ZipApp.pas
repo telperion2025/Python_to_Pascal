@@ -203,7 +203,44 @@ begin
   end;
   ZaDeleteTree(Root);
 end;
+
 {$ENDIF}
+
+{ values from Python 3.12 for faults that were found while commenting }
+procedure TestLaterFixes;
+var
+  Dir, Target: string;
+  F: TextFile;
+  Line: string;
+  Caught: Boolean;
+begin
+  { an error found at the start leaves an existing target alone }
+  Dir := SysUtils.GetTempDir(False) + 'zipapp_fix_' + IntToStr(GetProcessID);
+  Target := Dir + '_target.pyz';
+  MkDir(Dir);
+  AssignFile(F, Target);
+  Rewrite(F);
+  WriteLn(F, 'keep');
+  CloseFile(F);
+  Caught := False;
+  try
+    ZipApp.CreateArchive(Dir, Target, '', '', nil, False);
+  except
+    on E: EZipAppError do
+      Caught := E.Message = 'Archive has no entry point';
+  end;
+  Check(Caught, 'no entry point');
+  Line := '';
+  if FileExists(Target) then
+  begin
+    Reset(F);
+    ReadLn(F, Line);
+    CloseFile(F);
+  end;
+  CheckStr('keep', Line, 'target is kept');
+  DeleteFile(Target);
+  RmDir(Dir);
+end;
 
 begin
   PassCount := 0;
@@ -305,6 +342,8 @@ begin
   {$IFDEF UNIX}
   TestGoldens;
   {$ENDIF}
+
+  TestLaterFixes;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

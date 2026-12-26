@@ -3043,9 +3043,12 @@ begin
   ChildNodes := TNodeList.Create;
   { this list frees all nodes at the end }
   FOwned := TObjectList.Create(True);
+  { names and ids in capital and in small letters are different }
   ElemInfo := TStringList.Create;
+  ElemInfo.CaseSensitive := True;
   ElemInfo.OwnsObjects := True;
   FIdCache := TStringList.Create;
+  FIdCache.CaseSensitive := True;
   FIdSearchStack := TFPList.Create;
   FHasSearchStack := False;
   Implementation_ := GImplementation;
