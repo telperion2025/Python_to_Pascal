@@ -274,6 +274,7 @@ uses
   {$IFDEF WINDOWS}, Windows{$ENDIF};
 
 const
+  { the bits of the mode that tell the kind of a file }
   S_IFMT = $F000;
   S_IFSOCK = $C000;
   S_IFLNK = $A000;
@@ -283,6 +284,7 @@ const
   S_IFCHR = $2000;
   S_IFIFO = $1000;
 
+  { error numbers that mean: there is no such file }
   ENOENT_ = 2;
   EBADF_ = 9;
   ENOTDIR_ = 20;
@@ -349,6 +351,7 @@ var
   I: Integer;
   C: Char;
 begin
+  { double quotes only if there is a single one inside, as Python does }
   if (Pos('''', S) > 0) and (Pos('"', S) = 0) then
     Q := '"'
   else
@@ -382,6 +385,7 @@ var
 
 function Flav(Kind: TPurePathKind): TPathLib;
 begin
+  { the rules for paths of this kind }
   if Kind = pkWindows then
     Result := NtFlavor
   else
@@ -412,6 +416,7 @@ begin
   Result := nil;
   N := 0;
   Start := 1;
+  { one more round for the part behind the last separator }
   for I := 1 to Length(S) + 1 do
     if (I > Length(S)) or (S[I] = Sep) then
     begin
@@ -440,6 +445,7 @@ var
   I: Integer;
 begin
   Result := nil;
+  { beyond the ends is no error }
   if Lo < 0 then
     Lo := 0;
   if Hi > Length(A) then
@@ -453,6 +459,7 @@ end;
 
 function Append(const A: TStringArray; const S: string): TStringArray;
 begin
+  { a copy, as dynamic arrays are shared }
   Result := Copy(A, 0, Length(A));
   SetLength(Result, Length(Result) + 1);
   Result[High(Result)] := S;
@@ -462,6 +469,7 @@ function Concat2(const A, B: TStringArray): TStringArray;
 var
   I: Integer;
 begin
+  { a copy with room for both }
   Result := Copy(A, 0, Length(A));
   SetLength(Result, Length(A) + Length(B));
   for I := 0 to High(B) do
@@ -501,6 +509,7 @@ var
   I: Integer;
 begin
   Result := S;
+  { other letters stay as they are }
   for I := 1 to Length(Result) do
     if Result[I] in ['A'..'Z'] then
       Result[I] := Chr(Ord(Result[I]) + 32);
@@ -521,6 +530,7 @@ end;
 { _is_case_sensitive(flavour) }
 function IsCaseSensitive(Kind: TPurePathKind): Boolean;
 begin
+  { only some rules change the case }
   Result := Flav(Kind).NormCase('Aa') = 'Aa';
 end;
 
@@ -536,25 +546,31 @@ begin
   Drv := '';
   Root := '';
   Parsed := nil;
+  { an empty path has no parts }
   if Path = '' then
     Exit;
   Sep := SepOf(Kind);
+  { Windows takes both kinds of slashes }
   if Kind = pkWindows then
     Path := StringReplace(Path, '/', '\', [rfReplaceAll]);
   T := Flav(Kind).SplitRoot(Path);
   Drv := T.Drive;
   Root := T.Root;
+  { a share of the network, which always has a root }
   if (Root = '') and StartsWith(Drv, Sep) and not EndsWith(Drv, Sep) then
   begin
     DrvParts := SplitOn(Drv, Sep);
+    { the form with server and share, but not the special forms \\? and \\. }
     if (Length(DrvParts) = 4) and (DrvParts[2] <> '') and (Pos(DrvParts[2], '?.') = 0) then
       Root := Sep
+    { the form \\?\UNC\server\share }
     else if Length(DrvParts) = 6 then
       Root := Sep;
   end;
   Rel := SplitOn(T.Tail, Sep);
   N := 0;
   SetLength(Parsed, Length(Rel));
+  { empty parts and dots say nothing, so they are left out }
   for I := 0 to High(Rel) do
     if (Rel[I] <> '') and (Rel[I] <> '.') then
     begin
@@ -573,6 +589,7 @@ var
 begin
   Result.Kind := Kind;
   Result.Raw := nil;
+  { keep what was given, for later joins }
   SetLength(Result.Raw, Length(Args));
   for I := 0 to High(Args) do
     Result.Raw[I] := Args[I];
@@ -580,6 +597,7 @@ begin
     Path := ''
   else if Length(Args) = 1 then
     Path := Args[0]
+  { a full path in the middle drops all before it }
   else
     Path := Flav(Kind).Join(Args);
   ParsePath(Kind, Path, Result.Drv, Result.Root, Result.Parts);
@@ -591,6 +609,7 @@ function FormatParsedParts(Kind: TPurePathKind; const Drv, Root: string;
 begin
   if (Drv <> '') or (Root <> '') then
     Exit(Drv + Root + JoinStr(Tail, SepOf(Kind)));
+  { it would look like a drive, so put a dot in front }
   if (Length(Tail) > 0) and (Flav(Kind).SplitDrive(Tail[0]).Head <> '') then
     Tail := Concat2(OneStr('.'), Tail);
   Result := JoinStr(Tail, SepOf(Kind));
@@ -601,6 +620,7 @@ function FromParsedParts(Kind: TPurePathKind; const Drv, Root: string;
   const Tail: TStringArray): TPurePath;
 begin
   Result.Kind := Kind;
+  { the text of the path becomes its raw form }
   Result.Raw := OneStr(FormatParsedParts(Kind, Drv, Root, Tail));
   Result.Drv := Drv;
   Result.Root := Root;
@@ -635,6 +655,7 @@ end;
 function PurePathToString(const P: TPurePath): string;
 begin
   Result := FormatParsedParts(P.Kind, P.Drv, P.Root, P.Parts);
+  { an empty path means the current directory }
   if Result = '' then
     Result := '.';
 end;
@@ -654,6 +675,7 @@ end;
 
 function PurePathAsPosix(const P: TPurePath): string;
 begin
+  { all slashes look forward }
   Result := StringReplace(PurePathToString(P), SepOf(P.Kind), '/',
     [rfReplaceAll]);
 end;
@@ -672,6 +694,7 @@ var
 begin
   Result := '';
   for I := 1 to Length(S) do
+    { only these letters stand for themselves }
     if S[I] in ALWAYS then
       Result := Result + S[I]
     else
@@ -686,11 +709,13 @@ begin
     raise EPathLibValueError.Create(
       'relative path can''t be expressed as a file URI');
   Drive := P.Drv;
+  { a drive with a letter, whose colon must stay }
   if (Length(Drive) = 2) and (Drive[2] = ':') then
   begin
     Prefix := 'file:///' + Drive;
     Path := Copy(PurePathAsPosix(P), 3, MaxInt);
   end
+  { a share: the two slashes of its name are there already }
   else if Drive <> '' then
   begin
     Prefix := 'file:';
@@ -706,6 +731,7 @@ end;
 
 function PurePathNormCase(const P: TPurePath): string;
 begin
+  { how two paths are compared }
   if IsCaseSensitive(P.Kind) then
     Result := PurePathToString(P)
   else
@@ -725,19 +751,23 @@ var
   Sep: Char;
 begin
   S := PurePathToString(P);
+  { it has no parts }
   if S = '.' then
     Exit('');
   Sep := SepOf(P.Kind);
   Result := S;
   for I := 1 to Length(Result) do
+    { one part on each line, so a pattern can be tried part by part }
     if Result[I] = Sep then
       Result[I] := #10
+    { a line end inside a name becomes the separator, which no name has }
     else if Result[I] = #10 then
       Result[I] := Sep;
 end;
 
 function PurePathEqual(const A, B: TPurePath): Boolean;
 begin
+  { the kind belongs to it }
   Result := (A.Kind = B.Kind) and (PurePathNormCase(A) = PurePathNormCase(B));
 end;
 
@@ -752,14 +782,17 @@ begin
       ''' and ''' + PurePathClassName(B) + '''');
   PA := PartsNormCase(A);
   PB := PartsNormCase(B);
+  { compare part by part, not letter by letter }
   for I := 0 to High(PA) do
   begin
+    { all parts were equal so far }
     if I > High(PB) then
       Break;
     C := CompareStr(PA[I], PB[I]);
     if C <> 0 then
       Exit(C);
   end;
+  { the shorter one comes first }
   Result := Length(PA) - Length(PB);
 end;
 
@@ -800,6 +833,7 @@ end;
 
 function PurePathName(const P: TPurePath): string;
 begin
+  { only a root or nothing }
   if Length(P.Parts) = 0 then
     Exit('');
   Result := P.Parts[High(P.Parts)];
@@ -812,6 +846,7 @@ var
 begin
   Name := PurePathName(P);
   I := RFindDot(Name) - 1;   { 0-based like str.rfind }
+  { not at the start and not at the end }
   if (0 < I) and (I < Length(Name) - 1) then
     Result := Copy(Name, I + 1, MaxInt)
   else
@@ -826,14 +861,17 @@ var
 begin
   Result := nil;
   Name := PurePathName(P);
+  { a dot at the end means that there is none }
   if EndsWith(Name, '.') then
     Exit;
+  { dots at the start belong to the name }
   I := 1;
   while (I <= Length(Name)) and (Name[I] = '.') do
     Inc(I);
   Name := Copy(Name, I, MaxInt);
   Pieces := SplitOn(Name, '.');
   SetLength(Result, Length(Pieces) - 1);
+  { the first piece is the name itself }
   for I := 1 to High(Pieces) do
     Result[I - 1] := '.' + Pieces[I];
 end;
@@ -855,13 +893,16 @@ function PurePathWithName(const P: TPurePath; const Name: string): TPurePath;
 var
   F: TPathLib;
 begin
+  { nothing that could be changed }
   if PurePathName(P) = '' then
     raise EPathLibValueError.Create(PurePathRepr(P) + ' has an empty name');
   F := Flav(P.Kind);
+  { a name cannot have separators in it }
   if (Name = '') or (Pos(F.Sep, Name) > 0) or
     ((F.AltSep <> #0) and (Pos(F.AltSep, Name) > 0)) or (Name = '.') then
     raise EPathLibValueError.Create('Invalid name ' + PathPyRepr(Name));
   Result := FromParsedParts(P.Kind, P.Drv, P.Root,
+    { all parts but the last one stay }
     Append(Slice(P.Parts, 0, Length(P.Parts) - 1), Name));
 end;
 
@@ -877,15 +918,18 @@ var
   Name, OldSuffix: string;
 begin
   F := Flav(P.Kind);
+  { it must stay inside of one name }
   if (Pos(F.Sep, Suffix) > 0) or
     ((F.AltSep <> #0) and (Pos(F.AltSep, Suffix) > 0)) then
     raise EPathLibValueError.Create('Invalid suffix ' + PathPyRepr(Suffix));
+  { it needs a dot, and more than only a dot }
   if ((Suffix <> '') and not StartsWith(Suffix, '.')) or (Suffix = '.') then
     raise EPathLibValueError.Create('Invalid suffix ' + PathPyRepr(Suffix));
   Name := PurePathName(P);
   if Name = '' then
     raise EPathLibValueError.Create(PurePathRepr(P) + ' has an empty name');
   OldSuffix := PurePathSuffix(P);
+  { nothing to take away }
   if OldSuffix = '' then
     Name := Name + Suffix
   else
@@ -901,6 +945,7 @@ var
   Args: TStringArray;
   I: Integer;
 begin
+  { the raw parts, as a new part can start at the root }
   Args := Copy(P.Raw, 0, Length(P.Raw));
   for I := 0 to High(Others) do
     Args := Append(Args, Others[I]);
@@ -936,6 +981,7 @@ end;
 
 function PurePathParent(const P: TPurePath): TPurePath;
 begin
+  { the root is its own parent }
   if Length(P.Parts) = 0 then
     Exit(P);
   Result := FromParsedParts(P.Kind, P.Drv, P.Root,
@@ -955,9 +1001,11 @@ begin
   N := Length(P.Parts);
   if (Idx >= N) or (Idx < -N) then
     raise EPathLibIndexError.Create(IntToStr(Idx));
+  { -1 is the last one, which is the furthest away }
   if Idx < 0 then
     Idx := Idx + N;
   Result := FromParsedParts(P.Kind, P.Drv, P.Root,
+    { leave out as many parts as the number says }
     Slice(P.Parts, 0, N - Idx - 1));
 end;
 
@@ -975,6 +1023,7 @@ function PurePathIsAbsolute(const P: TPurePath): Boolean;
 var
   I: Integer;
 begin
+  { on Windows a drive alone or a root alone is not enough }
   if P.Kind = pkWindows then
     Exit((P.Drv <> '') and (P.Root <> ''));
   { optimisation in CPython: work with raw paths on POSIX }
@@ -1000,6 +1049,7 @@ const
   BASE: array[0..5] of string = ('CON', 'PRN', 'AUX', 'NUL', 'CONIN$',
     'CONOUT$');
   { '\xb9\xb2\xb3' upper-case to themselves; as UTF-8 }
+  { the last three are the small raised digits }
   DIG: array[0..11] of string = ('1', '2', '3', '4', '5', '6', '7', '8', '9',
     #$C2#$B9, #$C2#$B2, #$C2#$B3);
 var
@@ -1019,12 +1069,16 @@ var
   Name: string;
   I: Integer;
 begin
+  { only a problem of Windows }
   if (P.Kind = pkPosix) or (Length(P.Parts) = 0) then
     Exit(False);
+  { not on the network }
   if StartsWith(P.Drv, '\\') then
     Exit(False);
+  { what stands behind a dot or a colon does not count }
   Name := PartitionHead(PartitionHead(P.Parts[High(P.Parts)], '.'), ':');
   I := Length(Name);
+  { blanks at the end do not count either }
   while (I >= 1) and (Name[I] = ' ') do
     Dec(I);
   Name := Copy(Name, 1, I);
@@ -1035,6 +1089,7 @@ function PurePathIsRelativeTo(const P, Other: TPurePath): Boolean;
 var
   I: Integer;
 begin
+  { the same path counts too }
   if PurePathEqual(Other, P) then
     Exit(True);
   for I := 0 to Length(P.Parts) - 1 do
@@ -1059,6 +1114,7 @@ var
 begin
   Found := False;
   Step := 0;
+  { go up from the other path until this one lies below it }
   for Step := 0 to Length(Other.Parts) do
   begin
     if Step = 0 then
@@ -1073,6 +1129,7 @@ begin
     else if not WalkUp then
       raise EPathLibValueError.Create(PathPyRepr(PurePathToString(P)) +
         ' is not in the subpath of ' + PathPyRepr(PurePathToString(Other)))
+    { nobody knows where that leads }
     else if PurePathName(Path) = '..' then
       raise EPathLibValueError.Create('''..'' segment in ' +
         PathPyRepr(PurePathToString(Other)) + ' cannot be walked');
@@ -1082,8 +1139,10 @@ begin
       ' and ' + PathPyRepr(PurePathToString(Other)) +
       ' have different anchors');
   Parts := nil;
+  { one step up for each part that was left }
   for I := 1 to Step do
     Parts := Append(Parts, '..');
+  { then down to the path }
   Parts := Concat2(Parts, Slice(P.Parts, Length(Path.Parts), Length(P.Parts)));
   Result := PurePathNew(P.Kind, Parts);
 end;
@@ -1096,6 +1155,7 @@ end;
 
 function PurePathParts(const P: TPurePath): TStringArray;
 begin
+  { drive and root count as the first part }
   if (P.Drv <> '') or (P.Root <> '') then
     Result := Concat2(OneStr(P.Drv + P.Root), P.Parts)
   else
@@ -1114,6 +1174,7 @@ var
   T: string;
 begin
   T := FnMatchTranslate(Pat);
+  { without what fnmatch puts around it }
   Result := Copy(T, Length(FNMATCH_PREFIX) + 1,
     Length(T) - Length(FNMATCH_PREFIX) - Length(FNMATCH_SUFFIX));
 end;
@@ -1134,16 +1195,19 @@ var
   I, Start: Integer;
   Part: string;
 begin
+  { the whole path, from the first line on }
   Parts := '^';
   Start := 1;
   I := 1;
   while Start <= Length(PatternLines) do
+  { one line is one part of the pattern }
   begin
     I := Start;
     while (I <= Length(PatternLines)) and (PatternLines[I] <> #10) do
       Inc(I);
     Part := Copy(PatternLines, Start, I - Start + 1);  { keeps the #10 }
     Start := I + 1;
+    { a star needs at least one character }
     if Part = '*'#10 then
       Part := '.+\n'
     else if Part = '*' then
@@ -1152,6 +1216,7 @@ begin
       Part := TranslateSliced(Part);
     Parts := Parts + Part;
   end;
+  { up to the end }
   Parts := Parts + '\Z';
   Result := ReCompile(Parts, RE_MULTILINE or CaseFlag(CaseSensitive));
 end;
@@ -1162,6 +1227,7 @@ begin
     pcSensitive: Result := True;
     pcInsensitive: Result := False;
   else
+    { not given, so it follows the rules of the system }
     Result := IsCaseSensitive(Kind);
   end;
 end;
@@ -1176,13 +1242,16 @@ begin
   PathPattern := PurePathNew(P.Kind, [Pattern]);
   Pat := CompilePatternLines(Lines(PathPattern),
     ResolveCase(P.Kind, CaseSensitive));
+  { a full pattern must fit from the start }
   if (PathPattern.Drv <> '') or (PathPattern.Root <> '') then
     M := Pat.Match(Lines(P))
+  { else from any part on, up to the end }
   else if Length(PathPattern.Parts) > 0 then
     M := Pat.Search(Lines(P))
   else
     raise EPathLibValueError.Create('empty pattern');
   Result := M <> nil;
+  { only whether it fits is of interest }
   M.Free;
 end;
 
@@ -1200,6 +1269,7 @@ end;
 function ErrnoText(Code: Integer): string;
 begin
   case Code of
+    { the same texts on all systems }
     1: Result := 'Operation not permitted';
     2: Result := 'No such file or directory';
     5: Result := 'Input/output error';
@@ -1225,6 +1295,7 @@ end;
 function OsErr(Code: Integer; const F: string): EPathLibOSError;
 begin
   Result := EPathLibOSError.Create(Format('[Errno %d] %s: %s',
+    { as Python shows it }
     [Code, ErrnoText(Code), PathPyRepr(F)]));
   Result.Errno := Code;
   Result.Filename := F;
@@ -1297,6 +1368,7 @@ function c_utime(Path: PChar; Times: Pointer): LongInt; cdecl;
 
 function StatToResult(const St: Stat): TStatResult;
 begin
+  { the same names on all systems }
   Result.Mode := St.st_mode;
   Result.Ino := St.st_ino;
   Result.Dev := St.st_dev;
@@ -1304,6 +1376,7 @@ begin
   Result.Uid := St.st_uid;
   Result.Gid := St.st_gid;
   Result.Size := St.st_size;
+  { seconds, with the rest behind the point }
   Result.ATime := St.st_atime + St.st_atime_nsec / 1e9;
   Result.MTime := St.st_mtime + St.st_mtime_nsec / 1e9;
   Result.CTime := St.st_ctime + St.st_ctime_nsec / 1e9;
@@ -1317,6 +1390,7 @@ var
   St: Stat;
   R: LongInt;
 begin
+  { follow a link, or look at the link itself }
   if Follow then
     R := FpStat(F, St)
   else
@@ -1336,6 +1410,7 @@ begin
     raise WinErr(GetLastError, F);
   Result := Default(TStatResult);
   { attributes_to_mode }
+  { only these few things are known here }
   if (Data.dwFileAttributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
     Mode := S_IFDIR or $49   { 0o111 }
   else
@@ -1346,12 +1421,14 @@ begin
     Mode := Mode or $1B6;    { 0o666 }
   Result.Mode := Mode;
   Result.NLink := 1;
+  { the size comes in two halves }
   Result.Size := (Int64(Data.nFileSizeHigh) shl 32) or Data.nFileSizeLow;
 end;
 {$ENDIF}
 
 function IgnoreError(E: EPathLibOSError): Boolean;
 begin
+  { errors that mean that there is no such file }
   Result := (E.Errno in [ENOENT_, ENOTDIR_, EBADF_, ELOOP_]) or
     (E.WinError = 21) or (E.WinError = 123) or (E.WinError = 1921);
 end;
@@ -1372,7 +1449,9 @@ begin
       E := FpReaddir(D^);
       if E <> nil then
       begin
+        { the name ends with a zero }
         N := StrPas(PChar(@E^.d_name[0]));
+        { these two are always there }
         if (N <> '.') and (N <> '..') then
           Result := Append(Result, N);
       end;
@@ -1389,9 +1468,11 @@ var
 begin
   Result := nil;
   Dir := F;
+  { an empty path means the current directory }
   if (Dir = '') then
     Dir := '.';
   if not DirectoryExists(Dir) then
+  { make the error that Python would give }
   begin
     if FileExists(Dir) then
       raise WinErr(267, F)
@@ -1417,6 +1498,7 @@ var
 begin
   try
     St := OsStat(F, Follow);
+    { only the bits of the kind count }
     Result := (St.Mode and S_IFMT) = S_IFDIR;
   except
     on EPathLibOSError do
@@ -1447,6 +1529,7 @@ begin
 end;
 
 function PathRepr(const P: TPath): string;
+{ a real path has another name in Python than a pure one }
 begin
   if P.Pure.Kind = pkWindows then
     Result := 'WindowsPath('
@@ -1477,6 +1560,7 @@ begin
   except
     on E: EPathLibOSError do
     begin
+      { for example no right to look at it }
       if not IgnoreError(E) then
         raise;
       Exit(False);
@@ -1488,6 +1572,7 @@ end;
 function ModeTest(const P: TPath; Fmt: LongWord; Follow: Boolean): Boolean;
 begin
   try
+    { only the bits of the kind count }
     Result := (PathStat(P, Follow).Mode and S_IFMT) = Fmt;
   except
     on E: EPathLibOSError do
@@ -1511,6 +1596,7 @@ end;
 
 function PathIsSymlink(const P: TPath): Boolean;
 begin
+  { look at the link itself }
   Result := ModeTest(P, S_IFLNK, False);
 end;
 
@@ -1550,6 +1636,7 @@ var
   Seen: TStringList;
   Ok: Boolean;
 begin
+  { each link that was seen, with the place it leads to }
   Seen := TStringList.Create;
   try
     Seen.NameValueSeparator := #1;
@@ -1558,6 +1645,7 @@ begin
   finally
     Seen.Free;
   end;
+  { without dots, and full }
   Result := PosixPathLib.AbsPath(Result);
 end;
 
@@ -1571,6 +1659,7 @@ var
   St: TStatResult;
 begin
   Ok := True;
+  { start again from the root }
   if PosixPathLib.IsAbs(Rest) then
   begin
     Rest := Copy(Rest, 2, MaxInt);
@@ -1578,6 +1667,7 @@ begin
   end;
   while Rest <> '' do
   begin
+    { take the next part }
     P := Pos('/', Rest);
     if P = 0 then
     begin
@@ -1589,14 +1679,17 @@ begin
       Name := Copy(Rest, 1, P - 1);
       Rest := Copy(Rest, P + 1, MaxInt);
     end;
+    { these change nothing }
     if (Name = '') or (Name = '.') then
       Continue;
+    { one step up }
     if Name = '..' then
     begin
       if Path <> '' then
       begin
         Pair := PosixPathLib.Split(Path);
         Path := Pair.Head;
+        { there was nothing to go up from, so both stay }
         if Pair.Tail = '..' then
           Path := PosixPathLib.Join([Path, '..', '..']);
       end
@@ -1607,12 +1700,15 @@ begin
     NewPath := PosixPathLib.Join([Path, Name]);
     try
       St := OsStat(NewPath, False);
+      { a link must be followed, all else is just added }
       IsLink := (St.Mode and S_IFMT) = S_IFLNK;
     except
       on E: EPathLibOSError do
       begin
+        { it must exist }
         if Strict then
           raise;
+        { what is not there cannot be a link }
         IsLink := False;
       end;
     end;
@@ -1622,11 +1718,14 @@ begin
       Continue;
     end;
     Idx := Seen.IndexOfName(NewPath);
+    { we have been at this link before }
     if Idx >= 0 then
     begin
       Path := Seen.ValueFromIndex[Idx];
+      { its place is known }
       if Path <> #0 then
         Continue;
+      { it leads to itself }
       if Strict then
         OsStat(NewPath, True)   { raises ELOOP }
       else
@@ -1635,15 +1734,19 @@ begin
         Exit(PosixPathLib.Join([NewPath, Rest]));
       end;
     end;
+    { no place yet, so a loop is noticed }
     Seen.Add(NewPath + Seen.NameValueSeparator + #0);
     Target := '';
     {$IFDEF UNIX}
     Target := FpReadLink(NewPath);
     {$ENDIF}
+    { what the link holds can be a path with links again }
     Path := PosixJoinRealPath(Path, Target, Strict, Seen, Ok);
+    { a loop further down }
     if not Ok then
       Exit(PosixPathLib.Join([Path, Rest]));
     Idx := Seen.IndexOfName(NewPath);
+    { now the place is known }
     Seen[Idx] := NewPath + Seen.NameValueSeparator + Path;
   end;
   Result := Path;
@@ -1667,8 +1770,10 @@ begin
     on EPathLibOSError do
       Exit(False);
   end;
+  { a link is never a mount point }
   if (S1.Mode and S_IFMT) = S_IFLNK then
     Exit(False);
+  { compare it with the directory above }
   Parent := PosixRealPath(PosixPathLib.Join([F, '..']), False);
   try
     S2 := OsStat(Parent, False);
@@ -1676,13 +1781,16 @@ begin
     on EPathLibOSError do
       Exit(False);
   end;
+  { on another disk }
   if S1.Dev <> S2.Dev then
     Exit(True);
+  { the same directory: this is the root }
   Result := S1.Ino = S2.Ino;
 end;
 
 function SameStat(const A, B: TStatResult): Boolean;
 begin
+  { number and disk together name one file }
   Result := (A.Ino = B.Ino) and (A.Dev = B.Dev);
 end;
 
@@ -1713,6 +1821,7 @@ end;
 function OsOpen(const F: string; Flags: LongInt; Mode: LongWord): LongInt;
 begin
   Result := FpOpen(F, Flags, Mode);
+  { make the error that Python would give }
   if Result < 0 then
     raise OsErr(fpgeterrno, F);
 end;
@@ -1736,6 +1845,7 @@ begin
   {$IFDEF UNIX}
   Fd := OsOpen(F, O_RDONLY, 0);
   try
+    { a directory can be opened, but not read }
     if (FpFStat(Fd, St) = 0) and fpS_ISDIR(St.st_mode) then
       raise OsErr(21, F);
     repeat
@@ -1744,6 +1854,7 @@ begin
         raise OsErr(fpgeterrno, F);
       if N > 0 then
       begin
+        { its size may be wrong, so read until the end }
         L := Length(Result);
         SetLength(Result, L + N);
         System.Move(Buf[0], Result[L], N);
@@ -1754,6 +1865,7 @@ begin
   end;
   {$ELSE}
   if DirectoryExists(F) then
+    { what Windows says for a directory }
     raise WinErr2(5, F, '') ;
   try
     FS := TFileStream.Create(F, fmOpenRead or fmShareDenyNone);
@@ -1762,6 +1874,7 @@ begin
       raise WinErr(GetLastError, F);
   end;
   try
+    { all in one go }
     SetLength(Result, FS.Size);
     if FS.Size > 0 then
       FS.ReadBuffer(Result[0], FS.Size);
@@ -1779,6 +1892,7 @@ var
 
   procedure Fail(const Msg: string; EndPos: Integer);
   begin
+    { the text differs for one byte and for several }
     if EndPos > I then
       raise EPathLibUnicodeDecodeError.Create(Format(
         '''utf-8'' codec can''t decode bytes in position %d-%d: %s',
@@ -1795,15 +1909,19 @@ begin
   while I <= N do
   begin
     B := Ord(T[I]);
+    { plain ASCII }
     if B < $80 then
     begin
       Inc(I);
       Continue;
     end;
+    { the usual limits of a following byte }
     Lo := $80;
     Hi := $BF;
     case B of
       $C2..$DF: Need := 1;
+      { these four have other limits, so nothing is written in a longer form
+        than needed }
       $E0: begin Need := 2; Lo := $A0; end;
       $E1..$EC, $EE, $EF: Need := 2;
       $ED: begin Need := 2; Hi := $9F; end;
@@ -1812,13 +1930,16 @@ begin
       $F4: begin Need := 3; Hi := $8F; end;
     else
       Fail('invalid start byte', I);
+      { never reached }
       Need := 0;
     end;
+    { all following bytes }
     for K := 1 to Need do
     begin
       if I + K > N then
         Fail('unexpected end of data', I + K - 1);
       B := Ord(T[I + K]);
+      { only the first one has special limits }
       if (K = 1) and ((B < Lo) or (B > Hi)) then
         Fail('invalid continuation byte', I);
       if (K > 1) and ((B < $80) or (B > $BF)) then
@@ -1839,15 +1960,18 @@ begin
   SetLength(T, Length(B));
   if Length(B) > 0 then
     System.Move(B[0], T[1], Length(B));
+  { raises an error for bad bytes }
   CheckUtf8(T);
   { universal newlines }
   Result := '';
   SetLength(Result, Length(T));
+  { J never overtakes I, so one text is enough }
   J := 0;
   I := 1;
   while I <= Length(T) do
   begin
     Inc(J);
+    { one line end for all three forms }
     if T[I] = #13 then
     begin
       Result[J] := #10;
@@ -1858,6 +1982,7 @@ begin
       Result[J] := T[I];
     Inc(I);
   end;
+  { cut off what was too much }
   SetLength(Result, J);
 end;
 
@@ -1874,9 +1999,11 @@ var
 begin
   F := PathStr(P);
   {$IFDEF UNIX}
+  { read and write for all, minus the mask of the user }
   Fd := OsOpen(F, O_WRONLY or O_CREAT or O_TRUNC, $1B6);
   try
     Done := 0;
+    { a write can take less than was offered }
     while Done < Length(Data) do
     begin
       N := FpWrite(Fd, Data[Done], Length(Data) - Done);
@@ -1891,6 +2018,7 @@ begin
   if DirectoryExists(F) then
     raise WinErr(5, F);
   try
+    { makes the file, or empties it }
     FS := TFileStream.Create(F, fmCreate);
   except
     on E: EFCreateError do
@@ -1919,6 +2047,7 @@ begin
   { the number of characters written }
   Result := 0;
   for I := 1 to Length(Text) do
+    { not the bytes: following bytes do not count }
     if (Ord(Text[I]) and $C0) <> $80 then
       Inc(Result);
 end;
@@ -1929,16 +2058,19 @@ var
   PathStr_: string;
 begin
   PathStr_ := PathStr(P);
+  { without a new look at all parts, as only one name is added }
   if Length(P.Pure.Parts) > 0 then
     PathStr_ := PathStr_ + SepOf(P.Pure.Kind) + Name
   else if PathStr_ <> '.' then
     PathStr_ := PathStr_ + Name
+  { the dot is not needed any more }
   else
     PathStr_ := Name;
   Result.Pure.Kind := P.Pure.Kind;
   Result.Pure.Raw := OneStr(PathStr_);
   Result.Pure.Drv := P.Pure.Drv;
   Result.Pure.Root := P.Pure.Root;
+  { the parts are known too }
   Result.Pure.Parts := Append(P.Pure.Parts, Name);
 end;
 
@@ -1947,6 +2079,7 @@ var
   Names: TStringArray;
   I: Integer;
 begin
+  { all names first, then the paths }
   Names := OsListDir(PathStr(P));
   Result := nil;
   SetLength(Result, Length(Names));
@@ -1958,6 +2091,7 @@ end;
 
 type
   TWalkItem = record
+    { a finished entry, or a directory that must still be read }
     IsTuple: Boolean;
     Path: TPath;
     Entry: TWalkEntry;
@@ -1993,11 +2127,14 @@ begin
   Stack := nil;
   Item := Default(TWalkItem);
   Item.Path := P;
+  { start with the given directory }
   Push(Item);
   while Length(Stack) > 0 do
   begin
+    { the last one that was put there }
     Item := Stack[High(Stack)];
     SetLength(Stack, Length(Stack) - 1);
+    { all below it has been seen, so give it back now }
     if Item.IsTuple then
     begin
       Yield(Item.Entry);
@@ -2009,6 +2146,7 @@ begin
     try
       Names := OsListDir(PathStr(Path));
     except
+      { tell the program, then go on with the others }
       on Er: EPathLibOSError do
       begin
         if Assigned(OnError) then
@@ -2021,6 +2159,7 @@ begin
     DirNames := nil;
     FileNames := nil;
     for I := 0 to High(Names) do
+      { a link to a directory counts only if links are followed }
       if EntryIsDir(PathStr(MakeChildRelPath(Path, Names[I])),
         FollowSymlinks) then
         DirNames := Append(DirNames, Names[I])
@@ -2028,8 +2167,10 @@ begin
         FileNames := Append(FileNames, Names[I]);
     E.DirPath := Path;
     E.FileNames := FileNames;
+    { before all that lies below it }
     if TopDown then
     begin
+      { the program may take names out, which are then left out }
       if Assigned(Hook) then
         Hook(Data, Path, DirNames);
       E.DirNames := DirNames;
@@ -2038,11 +2179,13 @@ begin
     else
     begin
       E.DirNames := DirNames;
+      { below all its directories, so it comes after them }
       Item := Default(TWalkItem);
       Item.IsTuple := True;
       Item.Entry := E;
       Push(Item);
     end;
+    { from the end, so that the first one comes first }
     for I := High(DirNames) downto 0 do
     begin
       Item := Default(TWalkItem);
@@ -2061,6 +2204,7 @@ type
   TSelector = class
     Kind: TSelKind;
     DirOnly: Boolean;
+    { what to do with each path that was found }
     Successor: TSelector;
     Match: TRePattern;
     destructor Destroy; override;
@@ -2091,15 +2235,18 @@ var
 begin
   Pat := PatternParts[0];
   Result := TSelector.Create;
+  { the pattern ended with a slash }
   if Pat = '' then
   begin
     Result.Kind := skTerminating;
     Exit;
   end;
   try
+    { this directory and all below it }
     if Pat = '**' then
     begin
       ChildIdx := 1;
+      { several of them say the same as one }
       while (ChildIdx < Length(PatternParts)) and
         (PatternParts[ChildIdx] = '**') do
         Inc(ChildIdx);
@@ -2108,6 +2255,7 @@ begin
       for I := 0 to High(ChildParts) do
         if ChildParts[I] = '**' then
           HasDouble := True;
+      { the same path could be found twice then }
       if HasDouble then
         Result.Kind := skDoubleRecursive
       else
@@ -2118,6 +2266,7 @@ begin
       ChildParts := Slice(PatternParts, 1, Length(PatternParts));
       if Pat = '..' then
         Result.Kind := skParent
+      { only alone it has a meaning }
       else if Pos('**', Pat) > 0 then
         raise EPathLibValueError.Create(
           'Invalid pattern: ''**'' can only be an entire path component')
@@ -2127,11 +2276,14 @@ begin
     { _Selector.__init__ }
     if Length(ChildParts) > 0 then
     begin
+      { the rest of the pattern }
       Result.Successor := MakeSelector(ChildParts, Kind, CaseSensitive);
+      { something must follow, so only directories help }
       Result.DirOnly := True;
     end
     else
     begin
+      { the end of the pattern: take the path }
       Result.Successor := TSelector.Create;
       Result.Successor.Kind := skTerminating;
       Result.DirOnly := False;
@@ -2148,11 +2300,13 @@ end;
 { _Selector.select_from }
 procedure TSelector.SelectFrom(const ParentPath: TPath; var Out_: TPathArray);
 begin
+  { the end takes anything }
   if Kind = skTerminating then
   begin
     Select(ParentPath, Out_);
     Exit;
   end;
+  { only a directory can have something in it }
   if not PathIsDir(ParentPath) then
     Exit;
   Select(ParentPath, Out_);
@@ -2172,8 +2326,10 @@ var
 begin
   case Kind of
     skTerminating:
+      { found one }
       AddPath(Out_, ParentPath);
     skParent:
+      { one step up, then on with the rest }
       Successor.Select(MakeChildRelPath(ParentPath, '..'), Out_);
     skWildcard:
       begin
@@ -2182,6 +2338,7 @@ begin
         try
           Names := OsListDir(PathStr(ParentPath));
         except
+          { a directory without the right to read is left out }
           on EPathLibOSError do
             Ok := False;
         end;
@@ -2190,6 +2347,7 @@ begin
         for I := 0 to High(Names) do
         begin
           Child := MakeChildRelPath(ParentPath, Names[I]);
+          { cheaper than the pattern, and the same result }
           if DirOnly and not EntryIsDir(PathStr(Child), True) then
             Continue;
           M := Match.Match(Names[I]);
@@ -2204,12 +2362,15 @@ begin
       begin
         { _iterate_directories }
         Starts := nil;
+        { the directory itself comes first }
         AddPath(Starts, ParentPath);
         Walked := PathWalk(ParentPath);
+        { then all below it }
         for I := 0 to High(Walked) do
           for J := 0 to High(Walked[I].DirNames) do
             AddPath(Starts, MakeChildRelPath(Walked[I].DirPath,
               Walked[I].DirNames[J]));
+        { no path can come twice }
         if Kind = skRecursive then
         begin
           for I := 0 to High(Starts) do
@@ -2220,6 +2381,7 @@ begin
           Sub := nil;
           for I := 0 to High(Starts) do
             Successor.Select(Starts[I], Sub);
+          { leave out all that came before }
           for I := 0 to High(Sub) do
           begin
             Dup := False;
@@ -2244,6 +2406,7 @@ var
 begin
   Result := nil;
   Sel := MakeSelector(Parts, P.Pure.Kind, CaseSensitive);
+  { the last selector adds to Result }
   try
     Sel.SelectFrom(P, Result);
   finally
@@ -2253,6 +2416,7 @@ end;
 
 function IsSepChar(Kind: TPurePathKind; C: Char): Boolean;
 begin
+  { on Windows both slashes count }
   Result := (C = SepOf(Kind)) or ((Kind = pkWindows) and (C = '/'));
 end;
 
@@ -2269,6 +2433,7 @@ begin
   if (Drv <> '') or (Root <> '') then
     raise EPathLibNotImplementedError.Create(
       'Non-relative patterns are unsupported');
+  { a slash at the end means: only directories }
   if IsSepChar(P.Pure.Kind, Pattern[Length(Pattern)]) then
     Parts := Append(Parts, '');
   if Length(Parts) = 0 then
@@ -2286,8 +2451,10 @@ begin
   if (Drv <> '') or (Root <> '') then
     raise EPathLibNotImplementedError.Create(
       'Non-relative patterns are unsupported');
+  { a slash at the end means: only directories }
   if (Pattern <> '') and IsSepChar(P.Pure.Kind, Pattern[Length(Pattern)]) then
     Parts := Append(Parts, '');
+  { the same as a glob with two stars in front }
   Result := RunSelector(P, Concat2(OneStr('**'), Parts), CaseSensitive);
 end;
 
@@ -2302,19 +2469,23 @@ function PathAbsolute(const P: TPath): TPath;
 var
   Cwd: string;
 begin
+  { nothing to add }
   if PurePathIsAbsolute(P.Pure) then
     Exit(P);
+  { the current directory of that drive }
   if P.Pure.Drv <> '' then
     Cwd := Flav(P.Pure.Kind).AbsPath(P.Pure.Drv)
   else
   begin
     Cwd := HostGetCwd;
+    { a dot would only disturb }
     if (P.Pure.Root = '') and (Length(P.Pure.Parts) = 0) then
     begin
       Result.Pure := PurePathNew(P.Pure.Kind, [Cwd]);
       Exit;
     end;
   end;
+  { the raw parts, so nothing is lost }
   Result.Pure := PurePathNew(P.Pure.Kind, Concat2(OneStr(Cwd), P.Pure.Raw));
 end;
 
@@ -2328,6 +2499,7 @@ end;
 
 procedure CheckEloop(E: EPathLibOSError);
 begin
+  { the error has another class in Python }
   if (E.Errno = ELOOP_) or (E.WinError = 1921) then
     raise EPathLibRuntimeError.Create('Symlink loop from ' +
       PathPyRepr(E.Filename));
@@ -2350,8 +2522,10 @@ begin
     end;
   end;
   Result.Pure := PurePathNew(P.Pure.Kind, [S]);
+  { AbsPath does not look at the disk }
   if Strict and (P.Pure.Kind = pkWindows) then
     PathStat(Result);
+  { only to notice a loop; all else is no error }
   if not Strict then
     try
       PathStat(Result);
@@ -2369,9 +2543,11 @@ var
 begin
   Uid := PathStat(P).Uid;
   R := c_getpwuid(Uid);
+  { a number without a name }
   if R = nil then
     raise EPathLibKeyError.Create('''getpwuid(): uid not found: ' +
       IntToStr(Uid) + '''');
+  { the name is the first field of the record }
   Result := StrPas(R^);
 end;
 {$ELSE}
@@ -2389,9 +2565,11 @@ var
 begin
   Gid := PathStat(P).Gid;
   R := c_getgrgid(Gid);
+  { a number without a name }
   if R = nil then
     raise EPathLibKeyError.Create('''getgrgid(): gid not found: ' +
       IntToStr(Gid) + '''');
+  { the name is the first field of the record }
   Result := StrPas(R^);
 end;
 {$ELSE}
@@ -2410,6 +2588,7 @@ begin
   F := PathStr(P);
   if FpLstat(F, St) <> 0 then
     raise OsErr(fpgeterrno, F);
+  { what the system says for a file that is no link }
   if not fpS_ISLNK(St.st_mode) then
     raise OsErr(22, F);
   T := FpReadLink(F);
@@ -2434,9 +2613,11 @@ begin
   F := PathStr(P);
   {$IFDEF UNIX}
   if ExistOk then
+    { it is there, and has the time of now }
     if c_utime(PChar(F), nil) = 0 then
       Exit;
   Flags := O_CREAT or O_WRONLY;
+  { it must not be there yet }
   if not ExistOk then
     Flags := Flags or O_EXCL;
   Fd := OsOpen(F, Flags, Mode);
@@ -2444,6 +2625,7 @@ begin
   {$ELSE}
   if ExistOk and (FileExists(F) or DirectoryExists(F)) then
   begin
+    { only the time changes }
     FileSetDate(F, DateTimeToFileDate(Now));
     Exit;
   end;
@@ -2478,14 +2660,19 @@ begin
   except
     on E: EPathLibOSError do
     begin
+      { the directory above is missing }
       if E.Errno = ENOENT_ then
       begin
         Parent.Pure := PurePathParent(P.Pure);
+        { not wanted, or there is none above }
         if (not Parents) or PurePathEqual(Parent.Pure, P.Pure) then
           raise;
+        { first all above, where one that is there is fine }
         PathMkDir(Parent, True, True);
+        { then once more }
         PathMkDir(P, False, ExistOk, Mode);
       end
+      { it is there, but is it a directory }
       else if (not ExistOk) or not PathIsDir(P) then
         raise;
     end;
@@ -2515,10 +2702,13 @@ begin
   if FpChmod(F, Mode) <> 0 then
     raise OsErr(fpgeterrno, F);
   {$ELSE}
+  { Windows has no such call }
   if not FollowSymlinks then
     raise EPathLibNotImplementedError.Create(
       'chmod: follow_symlinks unavailable on this platform');
+  { raises an error if it is not there }
   OsStat(F, True);
+  { the right to write is all that counts here }
   if (Mode and $80) <> 0 then
     FileSetAttr(F, FileGetAttr(F) and not faReadOnly)
   else
@@ -2541,6 +2731,7 @@ begin
     if FpUnlink(F) <> 0 then
       raise OsErr(fpgeterrno, F);
     {$ELSE}
+    { a directory must be removed in another way }
     if DirectoryExists(F) then
       raise WinErr(5, F);
     if not DeleteFileW(PWideChar(UnicodeString(F))) then
@@ -2548,6 +2739,7 @@ begin
     {$ENDIF}
   except
     on E: EPathLibOSError do
+      { not there, and that is fine }
       if (E.Errno <> ENOENT_) or not MissingOk then
         raise;
   end;
@@ -2573,6 +2765,7 @@ begin
   if FpRename(Src, Dst) <> 0 then
     raise OsErr2(fpgeterrno, Src, Dst);
   {$ELSE}
+  { as on Unix, the old file goes away }
   if ReplaceExisting then
   begin
     if not MoveFileExW(PWideChar(UnicodeString(Src)),
@@ -2588,6 +2781,7 @@ end;
 function PathRename(const P: TPath; const Target: string): TPath;
 begin
   OsRename(PathStr(P), Target, False);
+  { the new path, as the old one is gone }
   Result.Pure := PurePathNew(P.Pure.Kind, [Target]);
 end;
 
@@ -2625,14 +2819,17 @@ var
   HomeDir, Drv, Root: string;
   Tail: TStringArray;
 begin
+  { only at the start of a relative path }
   if (P.Pure.Drv = '') and (P.Pure.Root = '') and
     (Length(P.Pure.Parts) > 0) and StartsWith(P.Pure.Parts[0], '~') then
   begin
     HomeDir := Flav(P.Pure.Kind).ExpandUser(P.Pure.Parts[0]);
+    { it was not replaced }
     if StartsWith(HomeDir, '~') then
       raise EPathLibRuntimeError.Create('Could not determine home directory.');
     ParsePath(P.Pure.Kind, HomeDir, Drv, Root, Tail);
     Result.Pure := FromParsedParts(P.Pure.Kind, Drv, Root,
+      { the rest of the path stays }
       Concat2(Tail, Slice(P.Pure.Parts, 1, Length(P.Pure.Parts))));
     Exit;
   end;

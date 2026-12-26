@@ -86,9 +86,11 @@ type
 
 function PpDefaultOptions: TPPrintOptions;
 begin
+  { the same as in Python }
   Result.Width := 80;
   Result.Indent := 1;
   Result.Depth := 0;
+  { all levels }
   Result.Compact := False;
   Result.SortDicts := True;
   Result.UnderscoreNumbers := False;
@@ -108,6 +110,7 @@ begin
       HasSingle := True
     else if S[I] = '"' then
       HasDouble := True;
+  { Python prefers the single quote, unless only that one is inside }
   if HasSingle and not HasDouble then
     Quote := '"'
   else
@@ -146,8 +149,10 @@ var
 begin
   Result := nil;
   SetLength(Result, Length(V.Keys));
+  { begin with the order in which they stand }
   for I := 0 to High(V.Keys) do
     Result[I] := I;
+  { a simple exchange sort is enough here }
   for I := 0 to High(Result) do
     for J := I + 1 to High(Result) do
     begin
@@ -160,6 +165,7 @@ begin
         Result[J] := Tmp;
       end
       else if (KeyJ = KeyI) then
+      { the same key twice: go by the values }
       begin
         RepI := SafeRepr(V.Values[Result[I]], Opts, 0).Rep;
         RepJ := SafeRepr(V.Values[Result[J]], Opts, 0).Rep;
@@ -171,6 +177,7 @@ begin
         end;
       end;
     end;
+  { the compiler wants the variable to be used }
   Idx := Result[0] - Result[0];  { silence }
 end;
 
@@ -196,6 +203,7 @@ begin
       if V.IsInt then
         Result.Rep := IntToStr(V.IntValue)
       else
+        { the shortest text that gives the same number again }
         Result.Rep := PythonFloatRepr(V.NumberValue);
     jkString:
       Result.Rep := PpReprStr(V.StringValue);
@@ -206,12 +214,14 @@ begin
           Result.Rep := '[]';
           Exit;
         end;
+        { too deep, so show only dots }
         if (Opts.Depth <> 0) and (Level >= Opts.Depth) then
         begin
           Result.Rep := '[...]';
           Result.Readable := False;
           Exit;
         end;
+        { the text of each part, one level deeper }
         Parts := nil;
         for I := 0 to High(V.Items) do
         begin
@@ -223,6 +233,7 @@ begin
         end;
         Result.Rep := '[';
         for I := 0 to High(Parts) do
+        { now all together in one line }
         begin
           if I > 0 then
             Result.Rep := Result.Rep + ', ';
@@ -244,6 +255,7 @@ begin
         Result.Readable := False;
         Exit;
       end;
+      { the keys in order, or as they stand }
       if Opts.SortDicts then
         Order := SortedKeyIndices(V, Opts)
       else
@@ -255,6 +267,7 @@ begin
       Parts := nil;
       for I := 0 to High(Order) do
       begin
+        { key and value with a colon }
         Idx := Order[I];
         KRep := SafeRepr(JsonString(V.Keys[Idx]), Opts, Level + 1);
         VRep := SafeRepr(V.Values[Idx], Opts, Level + 1);
@@ -313,6 +326,7 @@ function TFormatter.Run(const V: TJsonValue): string;
 var
   B: PyTypes.TStringBuilder;
 begin
+  { build the text in pieces }
   PyTypes.SBInit(B);
   FormatValue(V, B, 0, 0, 0);
   Result := PyTypes.SBToString(B);
@@ -324,17 +338,21 @@ var
   R: TSafeRepr;
   MaxWidth: Integer;
 begin
+  { first try to get it into one line }
   R := SafeRepr(V, Opts, Level);
   MaxWidth := Opts.Width - Indent - Allowance;
+  { too long, so split it }
   if Length(R.Rep) > MaxWidth then
   begin
     case V.Kind of
       jkObject:
         begin
           SBAppend(B, '{');
+          { the bracket takes one of the spaces }
           if Opts.Indent > 1 then
             SBAppend(B, StringOfChar(' ', Opts.Indent - 1));
           if Length(V.Keys) > 0 then
+            { the closing bracket also needs room }
             FormatDictItems(V, B, Indent, Allowance + 1, Level + 1);
           SBAppend(B, '}');
           Exit;
@@ -364,6 +382,7 @@ var
   DelimNl: string;
   KRep: TSafeRepr;
 begin
+  { the lines below go in by this much }
   Indent := Indent + Opts.Indent;
   DelimNl := ',' + #10 + StringOfChar(' ', Indent);
   LastIndex := High(V.Keys);
@@ -381,9 +400,11 @@ begin
     KRep := SafeRepr(JsonString(V.Keys[Idx]), Opts, Level);
     SBAppend(B, KRep.Rep);
     SBAppend(B, ': ');
+    { after the last one more brackets can follow }
     if I = LastIndex then
       FormatValue(V.Values[Idx], B, Indent + Length(KRep.Rep) + 2, Allowance, Level)
     else
+      { else only a comma }
       FormatValue(V.Values[Idx], B, Indent + Length(KRep.Rep) + 2, 1, Level);
     if I < LastIndex then
       SBAppend(B, DelimNl);
@@ -403,27 +424,32 @@ begin
   if Opts.Indent > 1 then
     SBAppend(B, StringOfChar(' ', Opts.Indent - 1));
   Delim := '';
+  { the first one stands behind the bracket }
   Width := Opts.Width - Indent + 1;
   MaxWidth := Width;
   I := 0;
   while I <= High(Items) do
   begin
     Last := I = High(Items);
+    { leave room for what follows the last one }
     if Last then
     begin
       MaxWidth := MaxWidth - Allowance;
       Width := Width - Allowance;
     end;
+    { as many as fit in one line }
     if Opts.Compact then
     begin
       SR := SafeRepr(Items[I], Opts, Level);
       Rep := SR.Rep;
+      { this one needs a new line }
       if Width < Length(Rep) + 2 then
       begin
         Width := MaxWidth;
         if Delim <> '' then
           Delim := ',' + #10 + StringOfChar(' ', Indent);
       end;
+      { it fits here }
       if Width >= Length(Rep) + 2 then
       begin
         Width := Width - (Length(Rep) + 2);
@@ -434,6 +460,7 @@ begin
         Continue;
       end;
     end;
+    { each one on its own line }
     SBAppend(B, Delim);
     Delim := ',' + #10 + StringOfChar(' ', Indent);
     if Last then
@@ -457,6 +484,7 @@ begin
     if S[I] = #10 then
     begin
       SetLength(Result, Length(Result) + 1);
+      { the line end stays with its line }
       Result[High(Result)] := Copy(S, Start, I - Start + 1);
       Start := I + 1;
       Inc(I);
@@ -479,6 +507,7 @@ begin
     else
       Inc(I);
   end;
+  { the last line may have no line end }
   if Start <= Length(S) then
   begin
     SetLength(Result, Length(Result) + 1);
@@ -501,6 +530,7 @@ begin
     begin
       Cur := Cur + Line[I];
       Inc(I);
+      { the white space has ended, so the part is complete }
       if (I > Length(Line)) or not (Line[I] in [' ', #9, #10, #13, #11, #12]) then
       begin
         SetLength(Result, Length(Result) + 1);
@@ -536,8 +566,10 @@ begin
     SBAppend(B, PpReprStr(S));
     Exit;
   end;
+  { one piece for each line of the text }
   Lines := SplitLinesKeep(S);
   LvlIndent := Indent;
+  { only the text itself: it gets parentheses around it }
   if Level = 1 then
   begin
     Inc(LvlIndent);
@@ -549,8 +581,10 @@ begin
   begin
     Line := Lines[I];
     Rep := PpReprStr(Line);
+    { leave room for what follows }
     if I = High(Lines) then
       MaxWidth1 := MaxWidth1 - Allowance;
+    { this line fits }
     if Length(Rep) <= MaxWidth1 then
     begin
       SetLength(Chunks, Length(Chunks) + 1);
@@ -558,6 +592,7 @@ begin
     end
     else
     begin
+      { else split it between words }
       Parts := FindParts(Line);
       MaxWidth2 := Opts.Width - LvlIndent;
       Current := '';
@@ -567,6 +602,7 @@ begin
         Candidate := Current + Part;
         if (J = High(Parts)) and (I = High(Lines)) then
           MaxWidth2 := MaxWidth2 - Allowance;
+        { with this word it is too long }
         if Length(PpReprStr(Candidate)) > MaxWidth2 then
         begin
           if Current <> '' then
@@ -574,6 +610,7 @@ begin
             SetLength(Chunks, Length(Chunks) + 1);
             Chunks[High(Chunks)] := PpReprStr(Current);
           end;
+          { the word begins the next line }
           Current := Part;
         end
         else
@@ -586,6 +623,7 @@ begin
       end;
     end;
   end;
+  { one piece needs no parentheses }
   if Length(Chunks) = 1 then
   begin
     SBAppend(B, Chunks[0]);
@@ -595,6 +633,7 @@ begin
     SBAppend(B, '(');
   for I := 0 to High(Chunks) do
   begin
+    { the pieces stand below each other }
     if I > 0 then
       SBAppend(B, #10 + StringOfChar(' ', LvlIndent));
     SBAppend(B, Chunks[I]);
@@ -635,6 +674,7 @@ end;
 
 { codepoint helpers over UTF-8 }
 function U8Len(B: Byte): Integer;
+{ the first byte tells how many belong to a character }
 begin
   if B < $80 then
     Result := 1
@@ -644,6 +684,7 @@ begin
     Result := 3
   else if (B >= $F0) and (B <= $F7) then
     Result := 4
+  { a broken text: take the byte alone }
   else
     Result := 1;
 end;
@@ -657,6 +698,7 @@ begin
   while I <= Length(S) do
   begin
     L := U8Len(Byte(S[I]));
+    { cut off at the end of the text }
     if I + L - 1 > Length(S) then
       L := Length(S) - I + 1;
     Inc(I, L);
@@ -673,6 +715,7 @@ begin
     L := Length(S) - I + 1;
   if L = 1 then
     Exit(Byte(S[I]));
+  { the bits of the first byte }
   Result := Byte(S[I]) and ($FF shr (L + 1));
   for K := 1 to L - 1 do
     Result := (Result shl 6) or (Byte(S[I + K]) and $3F);
@@ -681,6 +724,7 @@ end;
 function IsLineBreak(C: Cardinal): Boolean;
 begin
   case C of
+    { all signs that end a line in Python }
     $0A, $0B, $0C, $0D, $1C, $1D, $1E, $85, $2028, $2029: Result := True;
   else
     Result := False;
@@ -713,6 +757,7 @@ begin
     if IsLineBreak(C) then
     begin
       Inc(I, L);
+      { both together are one line end }
       if (C = $0D) and (I <= Length(S)) and (S[I] = #10) then
         Inc(I);
       SetLength(Result, Length(Result) + 1);
@@ -738,6 +783,7 @@ begin
   I := 1;
   while I <= Length(S) do
   begin
+    { letters first, then the white space after them }
     Start := I;
     while (I <= Length(S)) and not IsPySpace(CpAt(S, I, L)) do
       Inc(I, L);
@@ -774,6 +820,7 @@ begin
   end;
   Result := '';
   K := 0;
+  { from the end, as the groups are made from there }
   for I := Length(Digits) downto 1 do
   begin
     if (K > 0) and (K mod 3 = 0) then
@@ -793,6 +840,7 @@ var
 begin
   try
     Result := PyValueLt(A, B);
+  { the two cannot be compared }
   except
     on EPyCompareError do
     begin
@@ -862,6 +910,7 @@ begin
   Keys := nil;
   SetLength(Keys, Length(V.Keys));
   { tag each key with its index through a wrapper tuple }
+  { the key in front, its number behind }
   for I := 0 to High(V.Keys) do
   begin
     Keys[I] := PickleTuple;
@@ -888,6 +937,7 @@ var
   Idx: TIntArray;
   Fmt: string;
 begin
+  { the same as SafeRepr above, but for all kinds of values }
   case V.Kind of
     pkInt:
       if Opts.UnderscoreNumbers then
@@ -927,6 +977,7 @@ begin
             Exit('[]');
           Fmt := '[%s]';
         end
+        { one value alone needs a comma to be a tuple }
         else if Length(V.Items) = 1 then
           Fmt := '(%s,)'
         else
@@ -935,6 +986,7 @@ begin
             Exit('()');
           Fmt := '(%s)';
         end;
+        { too deep, so show only dots }
         if (MaxLevels <> 0) and (Level >= MaxLevels) then
           Exit(StringReplace(Fmt, '%s', '...', []));
         Result := '';
@@ -963,7 +1015,9 @@ procedure TValFormatter.FormatV(const V: TPickleValue; Indent, Allowance,
 var
   Rep: string;
 begin
+  { first try to get it into one line }
   Rep := SafeReprV(V, Opts.Depth, Level);
+  { too long, so split it, when the kind allows it }
   if CpCount(Rep) > Opts.Width - Indent - Allowance then
     case V.Kind of
       pkDict:
@@ -981,6 +1035,7 @@ begin
       pkTuple:
         begin
           W('(');
+          { one value alone needs a comma, so leave more room }
           if Length(V.Items) = 1 then
           begin
             FormatItems(V.Items, Indent, Allowance + 2, Level + 1);
@@ -993,6 +1048,7 @@ begin
           end;
           Exit;
         end;
+      { a set has no order, so sort it to get the same text each time }
       pkSet, pkFrozenSet:
         begin
           if Length(V.Items) = 0 then
@@ -1007,6 +1063,7 @@ begin
           else
           begin
             W('frozenset({');
+            { the name in front moves all to the right }
             FormatItems(SortedItems(V.Items), Indent + 10, Allowance + 2,
               Level + 1);
             W('})');
@@ -1031,6 +1088,7 @@ begin
           Exit;
         end;
       pkObject:
+        { a class that knows how to split itself }
         if PprintObject(V, Indent, Allowance, Level + 1) then
           Exit;
     end;
@@ -1049,6 +1107,7 @@ begin
   Result := True;
   Kind := V.GlobalModule;
   Name := ReprLib.PyObjectClassName(V);
+  { these look like the thing that is inside }
   if (Kind = OBJ_USERDICT) or (Kind = OBJ_USERLIST) or
     (Kind = OBJ_USERSTRING) then
     FormatV(V.Items[0], Indent, Allowance, Level - 1)
@@ -1060,12 +1119,14 @@ begin
   end
   else if (Kind = OBJ_NAMESPACE) or (Kind = OBJ_DATACLASS) then
   begin
+    { this class shows another name, as in Python }
     if (Kind = OBJ_NAMESPACE) and (Name = 'SimpleNamespace') then
       Name := 'namespace';
     W(Name + '(');
     FormatNamespaceItems(V, Indent + CpCount(Name) + 1, Allowance, Level);
     W(')');
   end
+  { each map on its own line }
   else if Kind = OBJ_CHAINMAP then
   begin
     W(Name + '(');
@@ -1092,6 +1153,7 @@ begin
     W(Name + '(');
     Indent := Indent + CpCount(Name) + 1;
     W('[');
+    { a queue without a limit does not show one }
     if ReprLib.PyDequeMaxLen(V) < 0 then
     begin
       FormatItems(V.Items, Indent, Allowance + 2, Level);
@@ -1113,10 +1175,12 @@ begin
       W(ReprLib.PyValueRepr(V));
       Exit;
     end;
+    { shown as a list of pairs }
     if Kind = OBJ_ORDEREDDICT then
     begin
       W(Name + '(');
       List := Pickle.PickleList;
+      { each entry as a pair }
       for I := 0 to High(V.Keys) do
       begin
         Pair := Pickle.PickleTuple;
@@ -1129,6 +1193,7 @@ begin
     end
     else if Kind = OBJ_DEFAULTDICT then
     begin
+      { the entries alone, to write them like a normal dict }
       D := Pickle.PickleDict;
       D.Keys := V.Keys;
       D.DictValues := V.DictValues;
@@ -1143,6 +1208,7 @@ begin
       W(Name + '({');
       if Opts.Indent > 1 then
         W(Spaces(Opts.Indent - 1));
+      { the most frequent ones first }
       FormatDictItems(V, ReprLib.PyMostCommon(V),
         Indent + CpCount(Name) + 1, Allowance + 2, Level);
       W('})');
@@ -1162,6 +1228,7 @@ begin
   begin
     W(V.Keys[I].StringValue);
     W('=');
+    { after the last one more brackets can follow }
     if I = High(V.Keys) then
       A := Allowance
     else
@@ -1211,6 +1278,7 @@ begin
     Rep := SafeReprV(V.Keys[Idx[I]], Opts.Depth, Level);
     W(Rep);
     W(': ');
+    { after the last one more brackets can follow }
     if I = High(Idx) then
       A := Allowance
     else
@@ -1238,6 +1306,7 @@ begin
   for I := 0 to High(Items) do
   begin
     Last := I = High(Items);
+    { leave room for what follows the last one }
     if Last then
     begin
       MaxWidth := MaxWidth - Allowance;
@@ -1247,12 +1316,14 @@ begin
     begin
       Rep := SafeReprV(Items[I], Opts.Depth, Level);
       Wd := CpCount(Rep) + 2;
+      { this one needs a new line }
       if Width < Wd then
       begin
         Width := MaxWidth;
         if Delim <> '' then
           Delim := DelimNl;
       end;
+      { it fits here }
       if Width >= Wd then
       begin
         Width := Width - Wd;
@@ -1262,6 +1333,7 @@ begin
         Continue;
       end;
     end;
+    { each one on its own line }
     W(Delim);
     Delim := DelimNl;
     if Last then
@@ -1293,6 +1365,7 @@ begin
   end;
   Chunks := nil;
   Lines := SplitLinesKeepU(S);
+  { only the text itself: it gets parentheses around it }
   if Level = 1 then
   begin
     Inc(Indent);
@@ -1304,12 +1377,14 @@ begin
   for I := 0 to High(Lines) do
   begin
     Rep := PythonReprStr(Lines[I]);
+    { leave room for what follows }
     if I = High(Lines) then
       MaxWidth1 := MaxWidth1 - Allowance;
     if CpCount(Rep) <= MaxWidth1 then
       AddChunk(Rep)
     else
     begin
+      { split the line between words }
       Parts := FindPartsU(Lines[I]);
       MaxWidth2 := MaxWidth;
       Current := '';
@@ -1318,6 +1393,7 @@ begin
         Candidate := Current + Parts[J];
         if (J = High(Parts)) and (I = High(Lines)) then
           MaxWidth2 := MaxWidth2 - Allowance;
+        { with this word it is too long }
         if CpCount(PythonReprStr(Candidate)) > MaxWidth2 then
         begin
           if Current <> '' then
@@ -1331,6 +1407,7 @@ begin
         AddChunk(PythonReprStr(Current));
     end;
   end;
+  { one piece needs no parentheses }
   if Length(Chunks) = 1 then
   begin
     W(Rep);
@@ -1360,16 +1437,19 @@ var
   begin
     W(Delim);
     W(Rep);
+    { from the second piece on, each stands on a new line }
     if Delim = '' then
       Delim := #10 + Spaces(Indent);
   end;
 
 begin
+  { this short it is never split }
   if Length(D) <= 4 then
   begin
     W(PyValueRepr(PickleBytes(D)));
     Exit;
   end;
+  { only the bytes themselves get parentheses }
   Parens := Level = 1;
   if Parens then
   begin
@@ -1381,14 +1461,18 @@ begin
   { _wrap_bytes_repr(object, self._width - indent, allowance) }
   Width := Opts.Width - Indent;
   Current := nil;
+  { where the last block begins, unless all blocks are full }
   LastI := Length(D) div 4 * 4;
   I := 0;
   while I < Length(D) do
   begin
+    { always four bytes together }
     Part := System.Copy(D, I, 4);
     Candidate := System.Concat(Current, Part);
+    { leave room for what follows }
     if I = LastI then
       Width := Width - Allowance;
+    { with this block it is too long }
     if Length(PyValueRepr(PickleBytes(Candidate))) > Width then
     begin
       if Length(Current) > 0 then

@@ -125,6 +125,7 @@ uses
 
 { TABLES_START }
 const
+  { short endings and the two that they stand for }
   cSuffixExt: array[0..5] of string = (
     '.svgz',
     '.tgz',
@@ -141,6 +142,7 @@ const
     '.tar.bz2',
     '.tar.xz'
   );
+  { endings that only tell how the file is packed }
   cEncExt: array[0..4] of string = (
     '.gz',
     '.Z',
@@ -155,6 +157,7 @@ const
     'xz',
     'br'
   );
+  { the registered types; both lists go side by side }
   cStrictExt: array[0..151] of string = (
     '.js',
     '.mjs',
@@ -463,6 +466,7 @@ const
     'video/x-msvideo',
     'video/x-sgi-movie'
   );
+  { types that are in use but were never registered }
   cCommonExt: array[0..8] of string = (
     '.rtf',
     '.midi',
@@ -488,6 +492,7 @@ const
 { TABLES_END }
 
 const
+  { where Unix systems keep such lists; one is there twice, as in Python }
   DefaultKnownFiles: array[0..8] of string = (
     '/etc/mime.types',
     '/etc/httpd/mime.types',
@@ -507,6 +512,7 @@ var
 begin
   Result := S;
   for I := 1 to Length(Result) do
+    { only A to Z, whatever the language of the system }
     if (Result[I] >= 'A') and (Result[I] <= 'Z') then
       Result[I] := Char(Ord(Result[I]) + 32);
 end;
@@ -518,6 +524,7 @@ var
   Prefix: string;
   AllDots: Boolean;
 begin
+  { the last slash }
   SepIndex := 0;
   for I := Length(P) downto 1 do
     if P[I] = '/' then
@@ -525,6 +532,7 @@ begin
       SepIndex := I;
       Break;
     end;
+  { the last dot }
   DotIndex := 0;
   for I := Length(P) downto 1 do
     if P[I] = '.' then
@@ -532,6 +540,7 @@ begin
       DotIndex := I;
       Break;
     end;
+  { the dot must be in the name, not in a directory }
   if DotIndex > SepIndex then
   begin
     Prefix := Copy(P, SepIndex + 1, DotIndex - SepIndex - 1);
@@ -539,6 +548,7 @@ begin
     for I := 1 to Length(Prefix) do
       if Prefix[I] <> '.' then
         AllDots := False;
+    { a name like .profile has no ending }
     if AllDots then
     begin
       Base := P;
@@ -571,6 +581,7 @@ begin
       Break;
     Start := I;
     while (I <= Length(Line)) and (Line[I] <> ' ') and
+      { up to the next white space }
       (Line[I] <> #9) and (Line[I] <> #10) and
       (Line[I] <> #13) do
       Inc(I);
@@ -599,6 +610,7 @@ begin
   inherited Create;
   FSuffixExt := nil;
   FSuffixTo := nil;
+  { a copy for each object, as a program can change them }
   for I := 0 to High(cSuffixExt) do
   begin
     SetLength(FSuffixExt, Length(FSuffixExt) + 1);
@@ -623,6 +635,7 @@ begin
   FCommonType := nil;
   FCommonInvType := nil;
   FCommonInvExts := nil;
+  { AddType also fills the tables for the other way round }
   for I := 0 to High(cStrictExt) do
     AddType(cStrictType[I], cStrictExt[I], True);
   for I := 0 to High(cCommonExt) do
@@ -656,6 +669,7 @@ procedure TMimeTypes.MapSet(var Exts, Types: TStringArray;
 var
   I: Integer;
 begin
+  { a later entry replaces the one before }
   for I := 0 to High(Exts) do
     if Exts[I] = Ext then
     begin
@@ -677,6 +691,7 @@ begin
   for I := 0 to High(InvTypes) do
     if InvTypes[I] = Typ then
     begin
+      { each ending once }
       if PosInArray(InvExts[I], Ext) < 0 then
       begin
         SetLength(InvExts[I], Length(InvExts[I]) + 1);
@@ -706,6 +721,7 @@ end;
 procedure TMimeTypes.AddType(const Typ, Ext: string;
   Strict: Boolean);
 begin
+  { nothing to add }
   if Typ = '' then
     Exit;
   if Strict then
@@ -732,6 +748,7 @@ begin
   MimeType := '';
   Encoding := '';
   Parsed := UrlParser.UrlParse(Url);
+  { one letter is a drive of Windows, not a scheme }
   if Length(Parsed.Scheme) > 1 then
   begin
     Scheme := Parsed.Scheme;
@@ -747,16 +764,20 @@ begin
     Path := OsPath.NtPathLib.SplitDrive(Url).Tail;
 {$ENDIF}
   end;
+  { the type stands in the address itself }
   if Scheme = 'data' then
   begin
+    { it ends at the comma }
     Comma := Pos(',', Path);
     if Comma = 0 then
       Exit(False);
+    { a semicolon parts it from the rest }
     Semi := Pos(';', Copy(Path, 1, Comma - 1));
     if Semi > 0 then
       Typ := Copy(Path, 1, Semi - 1)
     else
       Typ := Copy(Path, 1, Comma - 1);
+    { no type at all, only something like charset=... }
     if (Pos('=', Typ) > 0) or (Pos('/', Typ) = 0) then
       Typ := 'text/plain';
     MimeType := Typ;
@@ -767,11 +788,13 @@ begin
   begin
     LowerExt := LowerStr(Ext);
     SuffixIdx := PosInArray(FSuffixExt, LowerExt);
+    { not a short ending }
     if SuffixIdx < 0 then
       Break;
     TmpStr := Base + FSuffixTo[SuffixIdx];
     PosixSplitext(TmpStr, Base, Ext);
   end;
+  { packed: the type comes from the ending before; the case matters here }
   if FindInMap(FEncExt, FEncName, Ext, Typ) then
   begin
     Encoding := Typ;
@@ -784,6 +807,7 @@ begin
     MimeType := Typ;
     Exit(True);
   end;
+  { only registered types are wanted }
   if Strict then
     Exit(False);
   if FindInMap(FCommonExt, FCommonType, Ext, Typ) then
@@ -803,10 +827,12 @@ var
 begin
   LT := LowerStr(Typ);
   Result := InvLookup(FStrictInvType, FStrictInvExts, LT);
+  { a copy, so the caller cannot change our table }
   if Result <> nil then
     Result := Copy(Result);
   if not Strict then
   begin
+    { add the others that are not in the list yet }
     for I := 0 to High(FCommonInvType) do
       if FCommonInvType[I] = LT then
         for J := 0 to High(FCommonInvExts[I]) do
@@ -846,6 +872,7 @@ begin
   begin
     Words := SplitWords(Lines[I]);
     for J := 0 to High(Words) do
+      { the rest of the line is a remark }
       if (Length(Words[J]) > 0) and (Words[J][1] = '#') then
       begin
         SetLength(Words, J);
@@ -853,6 +880,7 @@ begin
       end;
     if Length(Words) = 0 then
       Continue;
+    { first the type, then its endings without a dot }
     for J := 1 to High(Words) do
       AddType(Words[0], '.' + Words[J], Strict);
   end;
@@ -868,6 +896,7 @@ begin
   SL := TStringList.Create;
   try
     try
+      { the whole file at once }
       SL.LoadFromFile(FileName);
     except
       on E: Exception do
@@ -911,6 +940,7 @@ begin
   Hkcr := 0;
   Err := RegOpenKeyExW(HKEY_CLASSES_ROOT, nil, 0, KEY_READ, Hkcr);
   Index := 0;
+  { one key after the other }
   while (Err = ERROR_SUCCESS) or (Err = ERROR_MORE_DATA) do
   begin
     CchExt := CCH_EXT;
@@ -918,9 +948,11 @@ begin
     Ext[0] := #0;
     Err := RegEnumKeyExW(Hkcr, Index, @Ext[0], CchExt, nil, nil, nil, nil);
     Inc(Index);
+    { only the keys that begin with a dot are endings }
     if (Err <> ERROR_SUCCESS) or ((CchExt > 0) and (Ext[0] <> '.')) then
       Continue;
     Err := RegOpenKeyExW(Hkcr, @Ext[0], 0, KEY_READ, SubKey);
+    { this one cannot be read, so go on with the next }
     if (Err = ERROR_FILE_NOT_FOUND) or (Err = ERROR_ACCESS_DENIED) then
     begin
       Err := ERROR_SUCCESS;
@@ -932,11 +964,13 @@ begin
     Err := RegQueryValueExW(SubKey, 'Content Type', nil, @RegType, @Typ[0],
       @CbType);
     RegCloseKey(SubKey);
+    { it has no type }
     if Err = ERROR_FILE_NOT_FOUND then
     begin
       Err := ERROR_SUCCESS;
       Continue;
     end
+    { not a text, so it is of no use }
     else if (Err <> ERROR_SUCCESS) or (RegType <> REG_SZ) or
       (CbType = 0) then
       Continue;
@@ -947,6 +981,7 @@ begin
   end;
   if Hkcr <> 0 then
     RegCloseKey(Hkcr);
+  { no more items is the normal end }
   if (Err <> ERROR_SUCCESS) and (Err <> ERROR_NO_MORE_ITEMS) then
     raise EMimetypesError.Create(SysErrorMessage(Err));
 end;
@@ -964,6 +999,7 @@ var
 
 procedure EnsureDb;
 begin
+  { make it at the first use }
   if GDb = nil then
     MimetypesInit;
 end;
@@ -973,6 +1009,7 @@ var
   I: Integer;
 begin
   for I := 0 to High(Files) do
+    { most of these files are missing on most systems }
     if FileExists(Files[I]) then
       GDb.ReadFile(Files[I], True);
 end;
@@ -1067,6 +1104,7 @@ var
 begin
   ExitCode := 0;
   try
+    { h, l and e, and their long names }
     Opts := GetOptX.GetOpt(Args, 'hle', ['help', 'lenient', 'extension'],
       Rest);
   except
@@ -1086,6 +1124,7 @@ begin
     else if (Opt.Name = '-e') or (Opt.Name = '--extension') then
       Extension := True;
   Result := '';
+  { one answer for each name }
   for GType in Rest do
   begin
     Encoding := '';
@@ -1093,6 +1132,7 @@ begin
       Guess := MimetypesGuessExtension(GType, Strict)
     else
       MimetypesGuessType(GType, Strict, Guess, Encoding);
+    { the line for something unknown }
     if Guess = '' then
       Result := Result + 'I don''t know anything about type ' + GType + #10
     else if Extension then
@@ -1115,6 +1155,7 @@ begin
   SetLength(Args, ParamCount);
   for I := 1 to ParamCount do
     Args[I - 1] := ParamStr(I);
+  { what Python prints }
   Write(MimetypesOutput(Args, Code));
   if Code <> 0 then
     Halt(Code);

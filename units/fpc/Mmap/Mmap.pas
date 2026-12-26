@@ -280,6 +280,7 @@ const
 
 function LibcErrno: Integer;
 begin
+  { a pointer, as each thread has its own number }
   Result := libc_errno_location^;
 end;
 {$ENDIF}
@@ -288,6 +289,7 @@ end;
 
 function ErrnoText(Code: Integer): string;
 begin
+  { the texts that Python shows, the same on all systems }
   case Code of
     1: Result := 'Operation not permitted';
     2: Result := 'No such file or directory';
@@ -326,6 +328,7 @@ function MmapExcName(E: Exception): string;
 begin
   if E is EMmapError then
   begin
+    { some numbers have an error class of their own }
     case EMmapError(E).Errno of
       1, 13: Exit('PermissionError');
       2: Exit('FileNotFoundError');
@@ -385,6 +388,7 @@ begin
     UnmapViewOfFile(FData);
   if FMapHandle <> 0 then
     CloseHandle(FMapHandle);
+  { this is a copy of the handle, so it is ours to close }
   if FFileHandle <> INVALID_HANDLE_VALUE then
     CloseHandle(FFileHandle);
   {$ELSE}
@@ -402,9 +406,11 @@ var
   MapHandle, FileHandle: THandle;
   Data: PByte;
 begin
+  { somebody still holds a pointer into the memory }
   if FExports > 0 then
     raise EMmapBufferError.Create(
       'cannot close exported pointers exist');
+  { first mark it as closed, then let go }
   MapHandle := FMapHandle;
   FileHandle := FFileHandle;
   Data := FData;
@@ -423,9 +429,11 @@ var
   Fd: LongInt;
   Data: PByte;
 begin
+  { somebody still holds a pointer into the memory }
   if FExports > 0 then
     raise EMmapBufferError.Create(
       'cannot close exported pointers exist');
+  { first mark it as closed, then let go }
   Fd := FFd;
   Data := FData;
   FFd := -1;
@@ -464,6 +472,7 @@ var
 begin
   CheckValid;
   Result := nil;
+  { the place can lie behind the end after a change of size }
   if FPos < FSize then
     Remaining := FSize - FPos
   else
@@ -472,11 +481,13 @@ begin
     Exit;
   Eol := -1;
   for I := FPos to FSize - 1 do
+    { look for the end of the line }
     if FData[I] = 10 then
     begin
       Eol := I;
       Break;
     end;
+  { the last line may have no end }
   if Eol < 0 then
     Eol := FSize
   else
@@ -518,6 +529,7 @@ var
   N, M, I: Int64;
 begin
   CheckValid;
+  { negative places count from the end }
   if Start < 0 then
     Start := Start + FSize;
   if Start < 0 then
@@ -531,15 +543,19 @@ begin
   else if Stop > FSize then
     Stop := FSize;
   CheckValid;
+  { an empty range holds nothing }
   if Stop < Start then
     Exit(-1);
   N := Stop - Start;
+  { the text is longer than the range }
   M := Length(Sub);
   if M > N then
     Exit(-1);
+  { the last place first }
   if Reverse then
   begin
     for I := N - M downto 0 do
+      { an empty text is found at once }
       if (M = 0) or CompareMem(@FData[Start + I], @Sub[0], M) then
         Exit(Start + I);
   end
@@ -586,6 +602,7 @@ end;
 
 procedure TMmap.IsWritable;
 begin
+  { only this kind cannot be written }
   if FAccess <> ACCESS_READ then
     Exit;
   raise EMmapTypeError.Create('mmap can''t modify a readonly memory map.');
@@ -596,6 +613,7 @@ begin
   if FExports > 0 then
     raise EMmapBufferError.Create(
       'mmap can''t resize with extant buffers exported.');
+  { the other kinds do not belong to the size of the file }
   if (FAccess = ACCESS_WRITE) or (FAccess = ACCESS_DEFAULT) then
     Exit;
   raise EMmapTypeError.Create(
@@ -608,6 +626,7 @@ function TMmap.Write(const Data: TByteArray): Int64;
 begin
   CheckValid;
   IsWritable;
+  { it never grows by writing }
   if (FPos > FSize) or (FSize - FPos < Length(Data)) then
     raise EMmapValueError.Create('data out of range');
   CheckValid;
@@ -620,6 +639,7 @@ end;
 procedure TMmap.WriteByte(Value: Int64);
 begin
   CheckValid;
+  { a value that does not fit is an error, it is not cut }
   { the "b" format: an unsigned char }
   if Value < 0 then
     raise EMmapOverflowError.Create(
@@ -649,9 +669,11 @@ begin
   if FFileHandle <> INVALID_HANDLE_VALUE then
   begin
     High := 0;
+    { the size comes in two halves }
     Low := GetFileSize(FFileHandle, @High);
     if Low = W_INVALID_FILE_SIZE then
     begin
+      { this number is also a valid half, so ask for the error }
       Error := GetLastError;
       if Error <> W_NO_ERROR then
         raise EMmapError.CreateWin(Error);
@@ -659,6 +681,7 @@ begin
     Result := (Int64(High) shl 32) + Low;
   end
   else
+    { without a file only the memory counts }
     Result := FSize;
 end;
 {$ELSE}
@@ -666,6 +689,7 @@ var
   St: BaseUnix.Stat;
 begin
   CheckValid;
+  { the size of the file, not of the part in memory }
   St := Default(BaseUnix.Stat);
   if FpFstat(FFd, St) = -1 then
     raise EMmapError.CreateErrno(FpGetErrno);
@@ -685,6 +709,7 @@ var
 begin
   CheckValid;
   IsResizeable;
+  { the end must still fit into 64 bits }
   if (NewSize < 0) or (PY_SSIZE_T_MAX - NewSize < FOffset) then
     raise EMmapValueError.Create('new size out of range');
   Error := 0;
@@ -729,12 +754,14 @@ begin
   { create a new file mapping and map a new view }
   FMapHandle := CreateFileMappingW(FFileHandle, nil, PAGE_READWRITE,
     DWORD(MaxSize shr 32), DWORD(MaxSize and $FFFFFFFF), Tag);
+  { there can be news even when it worked }
   Error := GetLastError;
   if Error = W_ERROR_ALREADY_EXISTS then
   begin
     CloseHandle(FMapHandle);
     FMapHandle := 0;
   end
+  { now show it in memory again }
   else if FMapHandle <> 0 then
   begin
     FData := MapViewOfFile(FMapHandle, FILE_MAP_WRITE,
@@ -774,14 +801,17 @@ var
 begin
   CheckValid;
   IsResizeable;
+  { the end must still fit into 64 bits }
   if (NewSize < 0) or (PY_SSIZE_T_MAX - NewSize < FOffset) then
     raise EMmapValueError.Create('new size out of range');
   {$IFNDEF LINUX}
   raise EMmapSystemError.Create('mmap: resizing not available--no mremap()');
   {$ELSE}
+  { first the file, then the memory }
   if (FFd <> -1) and (FpFtruncate(FFd, FOffset + NewSize) = -1) then
     raise EMmapError.CreateErrno(FpGetErrno);
   NewMap := libc_mremap(FData, size_t(FSize), size_t(NewSize),
+    { the memory may move to another place }
     MREMAP_MAYMOVE);
   if NewMap = Pointer(PtrInt(-1)) then
     raise EMmapError.CreateErrno(LibcErrno);
@@ -812,6 +842,7 @@ begin
   CheckValid;
   if (Size < 0) or (Offset < 0) or (FSize - Offset < Size) then
     raise EMmapValueError.Create('flush values out of range');
+  { nothing to write back }
   if (FAccess = ACCESS_READ) or (FAccess = ACCESS_COPY) then
     Exit;
   {$IFDEF WINDOWS}
@@ -833,6 +864,7 @@ begin
       Where := Dist;
     1: { relative to current position }
       begin
+        { the sum would not fit }
         if (Dist > 0) and (PY_SSIZE_T_MAX - FPos < Dist) then
           raise EMmapValueError.Create('seek out of range');
         Where := FPos + Dist;
@@ -846,6 +878,7 @@ begin
   else
     raise EMmapValueError.Create('unknown seek type');
   end;
+  { the end itself is allowed }
   if (Where > FSize) or (Where < 0) then
     raise EMmapValueError.Create('seek out of range');
   FPos := Where;
@@ -861,6 +894,7 @@ begin
     raise EMmapValueError.Create(
       'source, destination, or count out of range');
   CheckValid;
+  { source and goal may overlap }
   if Cnt > 0 then
     System.Move(FData[Src], FData[Dest], Cnt);
 end;
@@ -924,6 +958,7 @@ begin
     raise EMmapValueError.Create('madvise length invalid');
   if PY_SSIZE_T_MAX - Start < Length then
     raise EMmapOverflowError.Create('madvise length too large');
+  { never further than the end }
   if Start + Length > FSize then
     Length := FSize - Start;
   CheckValid;
@@ -937,6 +972,7 @@ end;
 function TMmap.GetBuffer: PByte;
 begin
   CheckValid;
+  { while this is above 0 it can neither close nor change its size }
   Inc(FExports);
   Result := FData;
 end;
@@ -965,6 +1001,7 @@ end;
 function TMmap.GetItem(I: Int64): Integer;
 begin
   CheckValid;
+  { negative places count from the end }
   if I < 0 then
     I := I + FSize;
   if (I < 0) or (I >= FSize) then
@@ -982,10 +1019,12 @@ begin
   begin
     if Step = 0 then
       raise EMmapValueError.Create('slice step cannot be zero');
+    { the smallest number has no positive partner }
     if Step < -PY_SSIZE_T_MAX then
       Step := -PY_SSIZE_T_MAX;
   end;
   if Start = MmapNone then
+  { the end from which it starts depends on the direction }
   begin
     if Step < 0 then
       Start := PY_SSIZE_T_MAX
@@ -1008,7 +1047,9 @@ begin
   if Start < 0 then
   begin
     Start := Start + Length;
+    { still in front of the first byte }
     if Start < 0 then
+      { going down it must stop before the first byte }
       if Step < 0 then Start := -1 else Start := 0;
   end
   else if Start >= Length then
@@ -1023,6 +1064,7 @@ begin
     if Step < 0 then Stop := Length - 1 else Stop := Length;
   if Step < 0 then
   begin
+    { how many bytes the slice has }
     if Stop < Start then
       Exit((Start - Stop - 1) div (-Step) + 1);
   end
@@ -1043,6 +1085,7 @@ begin
   if SliceLen <= 0 then
     Exit;
   SetLength(Result, SliceLen);
+  { bytes in a row can be copied at once }
   if Step = 1 then
     System.Move(FData[Start], Result[0], SliceLen)
   else
@@ -1060,6 +1103,7 @@ procedure TMmap.SetItem(I: Int64; Value: Int64);
 begin
   CheckValid;
   IsWritable;
+  { negative places count from the end }
   if I < 0 then
     I := I + FSize;
   if (I < 0) or (I >= FSize) then
@@ -1079,11 +1123,13 @@ begin
   IsWritable;
   SliceUnpack(Start, Stop, Step);
   SliceLen := SliceAdjust(FSize, Start, Stop, Step);
+  { the size cannot change, so both must be equal }
   if Length(Data) <> SliceLen then
     raise EMmapIndexError.Create('mmap slice assignment is wrong size');
   CheckValid;
   if SliceLen = 0 then
     Exit;
+  { bytes in a row can be copied at once }
   if Step = 1 then
     System.Move(Data[0], FData[Start], SliceLen)
   else
@@ -1103,6 +1149,7 @@ begin
   IsWritable;
   if I < 0 then
     I := I + FSize;
+  { first the place, as Python does, then the real reason }
   if (I < 0) or (I >= FSize) then
     raise EMmapIndexError.Create('mmap index out of range');
   raise EMmapTypeError.Create('mmap doesn''t support item deletion');
@@ -1113,6 +1160,7 @@ begin
   CheckValid;
   IsWritable;
   SliceUnpack(Start, Stop, Step);
+  { only for its errors }
   SliceAdjust(FSize, Start, Stop, Step);
   raise EMmapTypeError.Create('mmap object doesn''t support slice deletion');
 end;
@@ -1128,6 +1176,7 @@ end;
 constructor TMmap.Create(FileNo: PtrInt; Length: Int64; Flags: Integer;
   Prot: Integer; Access: Integer; Offset: Int64);
 begin
+  { so that the destructor does not close file 0 after an error }
   FFd := -1;
   inherited Create;
   InitUnix(FileNo, Length, Flags, Prot, Access, Offset);
@@ -1151,11 +1200,13 @@ var
   Data: Pointer;
 begin
   Fd := LongInt(FileNo);
+  { stays -1 when there is no file }
   FstatResult := -1;
   if MapSize < 0 then
     raise EMmapOverflowError.Create('memory mapped length must be positive');
   if Offset < 0 then
     raise EMmapOverflowError.Create('memory mapped offset must be positive');
+  { one way to say it, or the other, but not both }
   if (Access <> ACCESS_DEFAULT) and
     ((Flags <> MAP_SHARED) or (Prot <> (PROT_WRITE or PROT_READ))) then
     raise EMmapValueError.Create(
@@ -1189,11 +1240,14 @@ begin
   end;
 
   Status := Default(BaseUnix.Stat);
+  { -1 means no file }
   if Fd <> -1 then
     FstatResult := FpFstat(Fd, Status);
 
+  { only a real file has a size that can be tested }
   if (Fd <> -1) and (FstatResult = 0) and fpS_ISREG(Status.st_mode) then
   begin
+    { 0 means up to the end of the file }
     if MapSize = 0 then
     begin
       if Status.st_size = 0 then
@@ -1219,12 +1273,14 @@ begin
   end
   else
   begin
+    { a copy, so the caller may close the file }
     FFd := FpDup(Fd);
     if FFd = -1 then
       raise EMmapError.CreateErrno(FpGetErrno);
   end;
 
   Data := FpMmap(nil, size_t(MapSize), Prot, Flags, Fd, Offset);
+  { -1 means an error }
   if Data = Pointer(PtrInt(-1)) then
     raise EMmapError.CreateErrno(FpGetErrno);
   FData := Data;
@@ -1236,7 +1292,9 @@ constructor TMmap.CreateMapped(Stream: TStream; ALength: Int64;
 var
   Fd: PtrInt;
 begin
+  { so that the destructor does not close file 0 after an error }
   FFd := -1;
+  { no file wanted }
   if (Stream = nil) or ((Flags and MAP_ANONYMOUS) <> 0) then
     Fd := -1
   else if Stream is THandleStream then
@@ -1251,6 +1309,7 @@ end;
 constructor TMmap.Create(FileNo: PtrInt; Length: Int64;
   const TagName: UnicodeString; Access: Integer; Offset: Int64);
 begin
+  { so that the destructor closes nothing after an error }
   FFileHandle := INVALID_HANDLE_VALUE;
   inherited Create;
   InitWindows(FileNo, Length, TagName, Access, Offset);
@@ -1276,6 +1335,7 @@ var
   Tag: PWideChar;
 begin
   Fh := 0;
+  { what the memory allows, and what this view wants }
   case Access of
     ACCESS_READ:
       begin
@@ -1321,13 +1381,16 @@ begin
       @FFileHandle, 0, False, DUPLICATE_SAME_ACCESS) then
     begin
       DwErr := GetLastError;
+      { nothing to close }
       FFileHandle := INVALID_HANDLE_VALUE;
       raise EMmapError.CreateWin(DwErr);
     end;
+    { 0 means up to the end of the file }
     if MapSize = 0 then
     begin
       High := 0;
       Low := GetFileSize(Fh, @High);
+      { this number is also a valid half, so ask for the error }
       if Low = W_INVALID_FILE_SIZE then
       begin
         DwErr := GetLastError;
@@ -1355,6 +1418,7 @@ begin
 
   FPos := 0;
   FExports := 0;
+  { a name lets other programs open the same memory }
   if TagName <> '' then
   begin
     FTagName := TagName;
@@ -1365,6 +1429,7 @@ begin
     Tag := nil;
 
   FAccess := Access;
+  { the calls take 64 bits in two halves }
   SizeHi := DWORD(TotalSize shr 32);
   SizeLo := DWORD(TotalSize and $FFFFFFFF);
   OffHi := DWORD(Offset shr 32);
@@ -1382,6 +1447,7 @@ begin
     FMapHandle := 0;
   end
   else
+    { ask at once, before another call changes it }
     DwErr := GetLastError;
   raise EMmapError.CreateWin(DwErr);
 end;
@@ -1396,6 +1462,7 @@ var
   Err: Integer;
 begin
   {$IFDEF UNIX}FFd := -1;{$ELSE}FFileHandle := INVALID_HANDLE_VALUE;{$ENDIF}
+  { only ask for the rights that are needed }
   if Access = ACCESS_READ then
     H := FileOpen(FileName, fmOpenRead or fmShareDenyNone)
   else
@@ -1409,6 +1476,7 @@ begin
     raise EMmapError.CreateErrno(Err);
     {$ENDIF}
   end;
+  { the map has a copy of the handle, so this one can go }
   try
     CreateAccess(PtrInt(H), ALength, Access, Offset);
   finally

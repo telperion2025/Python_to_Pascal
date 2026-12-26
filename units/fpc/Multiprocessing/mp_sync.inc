@@ -10,11 +10,13 @@ function IsForkContext(ACtx: TMpContext): Boolean; forward;
 
 function MonoTime: Double;
 begin
+  { a clock that is never set back }
   Result := SocketX.MonotonicNs * 1e-9;
 end;
 
 function IsNone(T: Double): Boolean;
 begin
+  { MP_NONE is a huge negative number }
   Result := T < -1e299;
 end;
 
@@ -31,6 +33,7 @@ end;
 
 {$IFDEF UNIX}
 const
+  { the numbers differ between Linux and macOS }
   C_O_CREAT = {$IFDEF LINUX}$40{$ELSE}$200{$ENDIF};
   C_O_EXCL = {$IFDEF LINUX}$80{$ELSE}$800{$ENDIF};
   {$IFDEF LINUX}
@@ -90,6 +93,7 @@ var
   N: TSemName;
 {$ENDIF}
 begin
+  { a lock that counts, or a plain semaphore }
   FKind := AKind;
   FMaxValue := AMaxValue;
   FPid := CurrentPid;
@@ -98,6 +102,7 @@ begin
   FHandle := SEM_FAILED;
   if AValue < 0 then
     raise PyOSError(ESysEINVAL);
+  { try new names until one is free }
   for I := 1 to 100 do
   begin
     FName := '/mp-' + RandomName;
@@ -110,14 +115,17 @@ begin
   end;
   if FHandle = SEM_FAILED then
     raise EPyFileExistsError.Create('cannot find name for semaphore');
+  { a forked child has the handle, so the name can go now }
   if FIsForkCtx then
   begin
     if c_sem_unlink(PChar(FName)) < 0 then
       RaiseLastError;
+    { none can open it by name any more }
     FName := '';
   end
   else
   begin
+    { a new process needs the name to open it }
     FHasName := True;
     N := TSemName.Create;
     N.Name := FName;
@@ -150,6 +158,7 @@ end;
 
 procedure TMpSemLock.AfterFork;
 begin
+  { what the parent holds is not held by the child }
   FCount := 0;
 end;
 
@@ -160,6 +169,7 @@ var
 begin
   AssertSpawning;
   {$IFDEF WINDOWS}
+  { the child gets a handle of its own }
   H := SpawningPopen.DuplicateForChild(PtrInt(FHandle));
   {$ELSE}
   if FIsForkCtx then
@@ -182,7 +192,9 @@ begin
   FMaxValue := MpInt(State.Items[2]);
   FPid := CurrentPid;
   {$IFDEF UNIX}
+  { on Unix the number of the parent means nothing here }
   FHandle := SEM_FAILED;
+  { but the name is known everywhere }
   FName := State.Items[3].StringValue;
   FHasName := True;
   FHandle := c_sem_open(PChar(FName), 0);
@@ -195,6 +207,7 @@ end;
 
 function TMpSemLock.IsMine: Boolean;
 begin
+  { the last thread that got it, and it still has it }
   Result := (FCount > 0) and (FLastTid = ThreadingGetIdent);
 end;
 
@@ -209,6 +222,7 @@ var
   Deadline: TTimeSpec;
   Nsec: Int64;
 begin
+  { the same thread may take it again }
   if (FKind = RECURSIVE_MUTEX) and IsMine then
   begin
     InterlockedIncrement(FCount);
@@ -219,15 +233,19 @@ begin
   begin
     if Timeout < 0 then
       Timeout := 0;
+    { the call wants a point in time, not a length }
     fpGetTimeOfDay(@Now_, nil);
     Nsec := Int64(Now_.tv_usec) * 1000 +
       Trunc(1e9 * Frac(Timeout) + 0.5);
+    { whole seconds, with what the parts give together }
     Deadline.tv_sec := Now_.tv_sec + Trunc(Timeout) + Nsec div 1000000000;
     Deadline.tv_nsec := Nsec mod 1000000000;
   end;
   repeat
+    { first without waiting, which is the usual case }
     Res := c_sem_trywait(FHandle);
   until (Res >= 0) or (fpGetCErrno <> ESysEINTR);
+  { it was taken, so wait if that is wanted }
   if (Res < 0) and (fpGetCErrno = ESysEAGAIN) and Block then
     repeat
       if IsNone(Timeout) then
@@ -237,6 +255,7 @@ begin
     until (Res >= 0) or (fpGetCErrno <> ESysEINTR);
   if Res < 0 then
   begin
+    { not free, or the time is over }
     if (fpGetCErrno = ESysEAGAIN) or (fpGetCErrno = ESysETIMEDOUT) then
       Exit(False);
     RaiseLastError;
@@ -250,6 +269,7 @@ function TMpSemLock.GetValue: Integer;
 begin
   if c_sem_getvalue(FHandle, Result) < 0 then
     RaiseLastError;
+  { some systems count those that wait below 0 }
   if Result < 0 then
     Result := 0;
 end;
@@ -259,6 +279,7 @@ var
   Msecs: DWORD;
 begin
   if not Block then
+    { the call wants milliseconds }
     Msecs := 0
   else if IsNone(Timeout) then
     Msecs := INFINITE
@@ -271,6 +292,7 @@ begin
       raise EPyOverflowError.Create('timeout is too large');
     Msecs := Trunc(Timeout + 0.5);
   end;
+  { the same thread may take it again }
   if (FKind = RECURSIVE_MUTEX) and IsMine then
   begin
     InterlockedIncrement(FCount);
@@ -278,6 +300,7 @@ begin
   end;
   case WaitForSingleObject(THandle(FHandle), Msecs) of
     WAIT_TIMEOUT: Exit(False);
+    { got it }
     WAIT_OBJECT_0: ;
   else
     RaiseLastError;
@@ -291,14 +314,17 @@ function TMpSemLock.GetValue: Integer;
 var
   Previous: LongInt;
 begin
+  { there is no call for it: take one and look while giving it back }
   Previous := 0;
   case WaitForSingleObject(THandle(FHandle), 0) of
     WAIT_OBJECT_0:
       begin
         if not ReleaseSemaphore(THandle(FHandle), 1, @Previous) then
           RaiseLastError;
+        { Previous was without the one we had taken }
         Result := Previous + 1;
       end;
+    { none left }
     WAIT_TIMEOUT: Result := 0;
   else
     RaiseLastError;
@@ -319,6 +345,7 @@ begin
     if not IsMine then
       raise EPyAssertionError.Create('attempt to release recursive lock ' +
         'not owned by thread');
+    { taken more than once, so only count down }
     if FCount > 1 then
     begin
       InterlockedDecrement(FCount);
@@ -330,6 +357,7 @@ begin
   begin
     if c_sem_getvalue(FHandle, V) < 0 then
       RaiseLastError;
+    { one more would be too many }
     if V >= FMaxValue then
       raise EPyValueError.Create('semaphore or lock released too many ' +
         'times');
@@ -342,8 +370,10 @@ begin
   {$ENDIF}
   if Ok then
     Exit;
+  { it did not work, so set the count back }
   InterlockedIncrement(FCount);
   {$IFDEF WINDOWS}
+  { Windows knows the largest value itself }
   if GetLastError = ERROR_TOO_MANY_POSTS then
     raise EPyValueError.Create('semaphore or lock released too many ' +
       'times');
@@ -358,19 +388,23 @@ end;
 
 function TMpSemLock.OwnerText(out Counted: string): string;
 begin
+  { the words of Python }
   Counted := 'nonzero';
   if IsMine then
   begin
     Result := MpCurrentProcess.Name;
+    { the main thread is not named }
     if ThreadingCurrentThread.Name <> 'MainThread' then
       Result := Result + '|' + ThreadingCurrentThread.Name;
     Counted := IntToStr(FCount);
   end
+  { free, so nobody has it }
   else if not IsZero then
   begin
     Result := 'None';
     Counted := '0';
   end
+  { this process has it, but another thread }
   else if FCount > 0 then
     Result := 'SomeOtherThread'
   else
@@ -382,6 +416,7 @@ end;
 constructor TMpSemaphore.Create(AValue: Integer; ACtx: TMpContext);
 begin
   inherited Create;
+  { no limit of its own }
   Open(SEMAPHORE_KIND, AValue, SEM_VALUE_MAX, ACtx);
 end;
 
@@ -398,6 +433,7 @@ end;
 constructor TMpBoundedSemaphore.Create(AValue: Integer; ACtx: TMpContext);
 begin
   CreateBare;
+  { the start is also the limit }
   Open(SEMAPHORE_KIND, AValue, AValue, ACtx);
 end;
 
@@ -415,6 +451,7 @@ end;
 constructor TMpLock.Create(ACtx: TMpContext);
 begin
   inherited Create;
+  { a lock is a semaphore with one place }
   Open(SEMAPHORE_KIND, 1, 1, ACtx);
 end;
 
@@ -457,11 +494,15 @@ begin
   FLock := ALock;
   if FLock = nil then
   begin
+    { without a lock it makes its own }
     FLock := TMpRLock.Create(ACtx);
     FOwnsLock := True;
   end;
+  { how many wait }
   FSleeping := TMpSemaphore.Create(0, ACtx);
+  { how many of them have been woken }
   FWoken := TMpSemaphore.Create(0, ACtx);
+  { this is what they wait at }
   FWait := TMpSemaphore.Create(0, ACtx);
 end;
 
@@ -507,6 +548,7 @@ end;
 function TMpCondition.Repr: string;
 begin
   Result := Format('<%s(%s, %d)>', [PyType, FLock.Repr,
+    { those that still sleep }
     FSleeping.GetValue - FWoken.GetValue]);
 end;
 
@@ -517,14 +559,18 @@ begin
   if not FLock.IsMine then
     raise EPyAssertionError.Create('must acquire() condition before using ' +
       'wait()');
+  { one more waits }
   FSleeping.Release;
   N := FLock.Count;
+  { give it up fully, also if it was taken more than once }
   for I := 1 to N do
     FLock.Release;
   try
+    { False when the time is over }
     Result := FWait.Acquire(True, Timeout);
   finally
     FWoken.Release;
+    { as often as before }
     for I := 1 to N do
       FLock.Acquire;
   end;
@@ -536,6 +582,7 @@ var
 begin
   if not FLock.IsMine then
     raise EPyAssertionError.Create('lock is not owned');
+  { nobody may be on the way at this moment }
   if FWait.Acquire(False) then
     raise EPyAssertionError.Create('notify: Should not have been able to ' +
       'acquire _wait_semaphore');
@@ -545,6 +592,7 @@ begin
       raise EPyAssertionError.Create('notify: Bug in sleeping_count.' +
         'acquire- res should not be False');
   Sleepers := 0;
+  { wake up at most N }
   while (Sleepers < N) and FSleeping.Acquire(False) do
   begin
     FWait.Release;
@@ -552,8 +600,10 @@ begin
   end;
   if Sleepers > 0 then
   begin
+    { until all of them have really got it }
     for I := 1 to Sleepers do
       FWoken.Acquire;
+    { take back what is left when one gave up in time }
     while FWait.Acquire(False) do
       ;
   end;
@@ -574,6 +624,7 @@ begin
   EndTime := 0;
   if not IsNone(Timeout) then
     EndTime := MonoTime + Timeout;
+  { the condition can be true already }
   while not Result do
   begin
     if not IsNone(Timeout) then
@@ -582,6 +633,7 @@ begin
       if Left <= 0 then
         Break;
     end;
+    { each wait can end without a reason }
     Wait(Left);
     Result := Predicate();
   end;
@@ -596,6 +648,7 @@ function TMpCondition.WaitFor(Predicate: TMpPredicate; Timeout: Double):
   end;
 
 begin
+  { so there is only one loop }
   Result := WaitFor(@Nested, Timeout);
 end;
 
@@ -605,6 +658,7 @@ constructor TMpEvent.Create(ACtx: TMpContext);
 begin
   inherited Create;
   FCond := TMpCondition.Create(TMpLock.Create(ACtx), ACtx);
+  { the lock was made here, so it must be freed there }
   FCond.FOwnsLock := True;
   FFlag := TMpSemaphore.Create(0, ACtx);
 end;
@@ -637,6 +691,7 @@ function TMpEvent.IsSet: Boolean;
 begin
   FCond.Acquire;
   try
+    { a flag is a semaphore with 0 or 1 }
     Result := FFlag.Acquire(False);
     if Result then
       FFlag.Release;
@@ -649,6 +704,7 @@ procedure TMpEvent.SetEvent;
 begin
   FCond.Acquire;
   try
+    { down to 0 first, so it never gets above 1 }
     FFlag.Acquire(False);
     FFlag.Release;
     FCond.NotifyAll;
@@ -671,10 +727,12 @@ function TMpEvent.Wait(Timeout: Double): Boolean;
 begin
   FCond.Acquire;
   try
+    { it is set already }
     if FFlag.Acquire(False) then
       FFlag.Release
     else
       FCond.Wait(Timeout);
+    { it may have been cleared again, or the time was over }
     Result := FFlag.Acquire(False);
     if Result then
       FFlag.Release;

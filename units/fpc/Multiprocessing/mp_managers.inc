@@ -37,6 +37,7 @@ function FindManaged(const TypeId: string): Integer;
 begin
   for Result := 0 to High(ManagedTypes) do
     if ManagedTypes[Result].TypeId = TypeId then
+      { found, so Result is its place }
       Exit;
   Result := -1;
 end;
@@ -47,12 +48,14 @@ var
 begin
   I := FindManaged(T.TypeId);
   if I < 0 then
+  { a new name; else the old one is replaced }
   begin
     I := Length(ManagedTypes);
     SetLength(ManagedTypes, I + 1);
   end;
   ManagedTypes[I] := T;
   if T.Proxy = nil then
+    { the general one, which only has Call }
     ManagedTypes[I].Proxy := TMpProxy
   else
     MpRegisterClass(T.Proxy);
@@ -97,6 +100,7 @@ end;
 { RemoteError.__str__ }
 function RemoteText(const S: string): string;
 begin
+  { as Python shows an error from another process }
   Result := LineEnding + StringOfChar('-', 75) + LineEnding + S +
     StringOfChar('-', 75);
 end;
@@ -109,8 +113,10 @@ var
 begin
   Kind := MpText(Reply.Items[0]);
   V := Reply.Items[1];
+  { an exception that a method raised, so it is made again here }
   if Kind = '#ERROR' then
     Result := ExcFromValue(V)
+  { an error of the server itself }
   else if Kind = '#TRACEBACK' then
     Result := EMpRemoteError.Create(RemoteText(MpText(V)))
   else if Kind = '#UNSERIALIZABLE' then
@@ -131,6 +137,7 @@ function DispatchCall(C: TMpConnection; const Name: string; const Args,
 var
   Reply: TPickleValue;
 begin
+  { nil for the id: this is for the server, not for an object }
   C.Send(MpArgs([nil, Name, @Args, @Kwds]));
   Reply := C.Recv;
   if not IsReturn(Reply) then
@@ -170,6 +177,7 @@ function TMpManaged.Call(const Method: string; const Args,
 begin
   raise EPyAttributeError.Create('''' + ClassName + ''' object has no ' +
     'attribute ''' + Method + '''');
+  { never reached, but the compiler wants a result }
   Result := PickleNone;
 end;
 
@@ -190,6 +198,7 @@ function TMpManaged.Repr: string;
 begin
   Result := Format('<%s object at 0x%s>', [ClassName,
     LowerCase(HexStr(PtrUInt(Self), 12))]);
+{ the address is good enough as a number for the text }
 end;
 
 { the argument I, or Default_ }
@@ -224,6 +233,7 @@ end;
 function Iterated(const V: TPickleValue): TPickleValue;
 begin
   if V.Kind in [pkList, pkTuple, pkSet, pkFrozenSet, pkDict, pkBytes,
+    { the elements as a list }
     pkByteArray, pkStr] then
     Result := ItemsOf(V)
   else
@@ -332,6 +342,7 @@ type
 constructor TManagedData.Create(const Args, Kwds: TPickleValue);
 begin
   inherited Create(Args, Kwds);
+  { the calls of different clients come at the same time }
   FLock := TThrLock.Create;
 end;
 
@@ -369,6 +380,7 @@ begin
   inherited Create(Args, Kwds);
   FValue := PickleList;
   if Length(Args.Items) > 0 then
+    { a copy, as the arrays are shared until they change }
     FValue.Items := Copy(Iterated(Args.Items[0]).Items);
 end;
 
@@ -395,14 +407,17 @@ function TManagedList.Index(const V: TPickleValue; const Error: string):
 var
   I: Int64;
 begin
+  { the texts differ between list and array }
   if not (V.Kind in [pkInt, pkBool]) then
     if TypeText = 'array' then
       raise EPyTypeError.Create('array indices must be integers')
     else
       raise EPyTypeError.Create('list indices must be integers or ' +
         'slices, not ' + MpTypeName(V));
+  { the value always fits, MpInt has checked it }
   if not BigTryToInt64(BigFromInt64(MpInt(V)), I) then ;
   if I < 0 then
+    { from the end }
     I := I + Length(FValue.Items);
   if (I < 0) or (I >= Length(FValue.Items)) then
     raise EPyIndexError.Create(Error);
@@ -420,12 +435,15 @@ var
     TakeRight: Boolean;
   begin
     if Last <= First then
+      { one element is always in order }
       Exit;
     Mid := (First + Last) div 2;
+    { first both halves }
     Part(First, Mid);
     Part(Mid + 1, Last);
     I := First;
     J := Mid + 1;
+    { then take the smaller head each time }
     for K := First to Last do
     begin
       if I > Mid then
@@ -435,6 +453,8 @@ var
       else if Descending then
         TakeRight := MpLess(A[I], A[J])
       else
+        { the right one only if it is really less, so equal ones keep their
+          order }
         TakeRight := MpLess(A[J], A[I]);
       if TakeRight then
       begin
@@ -462,6 +482,7 @@ var
   L: array of TPickleValue;
 begin
   L := Copy(FValue.Items);
+  { sort a copy, so an error leaves the list as it was }
   SortValues(L, Descending);
   FValue.Items := L;
 end;
@@ -471,6 +492,7 @@ procedure ReadSlice(const S: TPickleValue; out Start, Stop, Step: Int64);
 
   function Bound(I: Integer; Default_: Int64): Int64;
   begin
+    { None stands for the default }
     Result := Default_;
     if S.Items[I].Kind <> pkNone then
       Result := MpInt(S.Items[I]);
@@ -497,6 +519,7 @@ begin
   Result := PickleList;
   SetLength(Result.Items, N);
   for I := 0 to N - 1 do
+    { Start is now the first index that counts }
     Result.Items[I] := L.Items[Start + I * Step];
 end;
 
@@ -508,6 +531,7 @@ var
   Gone: array of Boolean;
 begin
   ReadSlice(S, Start, Stop, Step);
+  { number of elements that are replaced }
   N := SliceIndices(Length(FValue.Items), Start, Stop, Step);
   New := PickleList;
   if not Remove then
@@ -518,6 +542,7 @@ begin
       raise EPyTypeError.Create('can only assign an iterable')
     else
       raise EPyTypeError.Create('must assign iterable to extended slice');
+  { with a step each element gets one new value }
   if (Step <> 1) and not Remove then
   begin
     if Length(New.Items) <> N then
@@ -529,12 +554,14 @@ begin
     Exit;
   end;
   Gone := nil;
+  { mark what goes away }
   SetLength(Gone, Length(FValue.Items) + 1);
   for I := 0 to N - 1 do
     Gone[Start + I * Step] := True;
   R := PickleList;
   for I := 0 to Length(FValue.Items) do
   begin
+    { the new ones come where the slice starts }
     if (I = Start) and not Remove then
       R.Items := Concat(R.Items, New.Items);
     if (I < Length(FValue.Items)) and not Gone[I] then
@@ -562,6 +589,7 @@ var
   var
     K: Integer;
   begin
+    { only given by name }
     K := FindKey(Kwds, PickleStr(Name));
     Result := (K >= 0) and Truth(Kwds.DictValues[K]);
   end;
@@ -573,6 +601,7 @@ begin
     '__getitem__':
       begin
         V := Arg(Args, 0);
+        { a slice gives a new list }
         if IsSlice(V) then
           Result := GetSlice(FValue, V)
         else
@@ -588,12 +617,14 @@ begin
         begin
           I := Index(V, TypeText + ' assignment index out of range');
           V := Stored(Arg(Args, 1));
+          { the array may be shared with a value that is being sent }
           FValue.Items := Copy(FValue.Items);
           FValue.Items[I] := V;
         end;
       end;
     '__delitem__':
       begin
+        { one element or a slice }
         V := Arg(Args, 0);
         if IsSlice(V) then
           SetSlice(V, PickleNone, True)
@@ -612,12 +643,14 @@ begin
           raise EPyTypeError.Create('can only concatenate list (not "' +
             MpTypeName(V) + '") to list');
         Result := PickleList;
+        { a new list, this one stays }
         Result.Items := Concat(FValue.Items, V.Items);
       end;
     '__mul__', '__rmul__', '__imul__':
       begin
         N := MpInt(Arg(Args, 0));
         Result := PickleList;
+        { 0 and below give an empty list }
         if N > 0 then
         begin
           SetLength(Result.Items, N * Length(FValue.Items));
@@ -626,6 +659,7 @@ begin
               Result.Items[I * Length(FValue.Items) + J] :=
                 FValue.Items[J];
         end;
+        { only this one changes the list }
         if Method = '__imul__' then
           FValue := Result;
       end;
@@ -644,6 +678,7 @@ begin
       begin
         V := Arg(Args, 0);
         I := Length(FValue.Items);
+        { SetLength makes a copy if the array is shared }
         SetLength(FValue.Items, I + 1);
         FValue.Items[I] := V;
       end;
@@ -656,14 +691,17 @@ begin
       begin
         N := MpInt(Arg(Args, 0));
         V := Arg(Args, 1);
+        { from the end }
         if N < 0 then
           N := N + Length(FValue.Items);
+        { beyond the ends is no error }
         N := EnsureRange(N, 0, Length(FValue.Items));
         FValue.Items := Copy(FValue.Items);
         Insert(V, FValue.Items, N);
       end;
     'pop':
       begin
+        { without an index it is the last one }
         V := Arg(Args, 0, PickleInt(-1));
         if FValue.Items = nil then
           raise EPyIndexError.Create('pop from empty list');
@@ -707,9 +745,11 @@ procedure NeedHashable(const V: TPickleValue);
 var
   I: Integer;
 begin
+  { these can change, so they cannot be keys }
   if V.Kind in [pkList, pkDict, pkSet, pkByteArray] then
     raise EPyTypeError.Create('unhashable type: ''' + MpTypeName(V) +
       '''');
+  { a tuple only if all in it can }
   if V.Kind = pkTuple then
     for I := 0 to High(V.Items) do
       NeedHashable(V.Items[I]);
@@ -723,6 +763,7 @@ begin
   FValue := PickleDict;
   if Length(Args.Items) > 0 then
     Update(Args.Items[0]);
+  { names in the call become keys }
   for I := 0 to High(Kwds.Keys) do
     Put(Kwds.Keys[I], Kwds.DictValues[I]);
 end;
@@ -754,6 +795,7 @@ begin
     SetLength(FValue.DictValues, I + 1);
     FValue.Keys[I] := K;
   end
+  { the arrays must not change for others }
   else
     FValue.DictValues := Copy(FValue.DictValues);
   FValue.DictValues[I] := V;
@@ -761,6 +803,7 @@ end;
 
 function TManagedDict.Take(I: Integer): TPickleValue;
 begin
+  { before it is gone }
   Result := FValue.DictValues[I];
   FValue.Keys := Copy(FValue.Keys);
   FValue.DictValues := Copy(FValue.DictValues);
@@ -773,12 +816,14 @@ var
   I: Integer;
   L, P: TPickleValue;
 begin
+  { another dict }
   if V.Kind = pkDict then
   begin
     for I := 0 to High(V.Keys) do
       Put(V.Keys[I], V.DictValues[I]);
     Exit;
   end;
+  { or pairs of key and value }
   L := Iterated(V);
   for I := 0 to High(L.Items) do
   begin
@@ -787,6 +832,7 @@ begin
       pkDict, pkByteArray]) then
       raise EPyTypeError.Create(Format('cannot convert dictionary update ' +
         'sequence element #%d to a sequence', [I]));
+    { each pair can be any sequence with two elements }
     P := ItemsOf(P);
     if Length(P.Items) <> 2 then
       raise EPyValueError.Create(Format('dictionary update sequence ' +
@@ -853,6 +899,7 @@ begin
     'pop':
       begin
         K := Arg(Args, 0);
+        { with a default a missing key is no error }
         if (Length(Args.Items) > 1) and (Key(K) < 0) then
           Result := Args.Items[1]
         else
@@ -869,12 +916,14 @@ begin
     'setdefault':
       begin
         K := Arg(Args, 0);
+        { only if it is not there yet }
         if Key(K) < 0 then
           Put(K, Arg(Args, 1, PickleNone));
         Result := FValue.DictValues[Key(K)];
       end;
     'update':
       begin
+        { first the dict or the pairs, then the names }
         if Length(Args.Items) > 0 then
           Update(Args.Items[0]);
         for I := 0 to High(Kwds.Keys) do
@@ -890,11 +939,13 @@ var
 begin
   TypeId := '';
   Result := nil;
+  { the only method that gives a new object }
   if Method <> '__iter__' then
     Exit;
   TypeId := 'Iterator';
   R := TManagedIterator.Create(Args, Kwds);
   R.FDict := Self;
+  { a copy of now, also if the dict changes later }
   R.FValue := Value;
   R.FSize := Length(R.FValue.Keys);
   { the dict must stay as long as its iterator, which may be the last
@@ -928,18 +979,22 @@ begin
     raise EPyAttributeError.Create('''dict_keyiterator'' object has no ' +
       'attribute ''' + Method + '''');
   if FSize >= 0 then
+    { the same rule as in Python: the size may not change }
     if Length(FDict.Value.Keys) <> FSize then
     begin
+      { stays an error from now on }
       FSize := -2;
       raise EPyRuntimeError.Create('dictionary changed size during ' +
         'iteration');
     end
+    { the end; it stays there also if the dict grows }
     else if FPos = FSize then
       FSize := -1;
   if FSize = -2 then
     raise EPyRuntimeError.Create('dictionary changed size during ' +
       'iteration');
   if FSize = -1 then
+    { the proxy looks for this name }
     raise EMpOtherError.CreateNamed('StopIteration', '');
   Result := FValue.Keys[FPos];
   Inc(FPos);
@@ -951,6 +1006,7 @@ constructor TManagedNamespace.Create(const Args, Kwds: TPickleValue);
 begin
   inherited Create(Args, Kwds);
   FValue := PickleDict;
+  { names in the call become attributes }
   FValue.Keys := Copy(Kwds.Keys);
   FValue.DictValues := Copy(Kwds.DictValues);
 end;
@@ -967,6 +1023,7 @@ var
   K: TPickleValue;
 begin
   Result := PickleNone;
+  { the first argument is always the name }
   K := Arg(Args, 0);
   if K.Kind <> pkStr then
     raise EPyTypeError.Create('attribute name must be string, not ''' +
@@ -986,11 +1043,13 @@ begin
     FValue.DictValues[I] := Arg(Args, 1);
     Exit;
   end;
+  { the two other methods need an attribute that is there }
   if I < 0 then
     raise EPyAttributeError.Create('''Namespace'' object has no attribute ' +
       '''' + K.StringValue + '''');
   if Method = '__getattribute__' then
     Exit(FValue.DictValues[I]);
+  { delete it }
   FValue.Keys := Copy(FValue.Keys);
   FValue.DictValues := Copy(FValue.DictValues);
   Delete(FValue.Keys, I, 1);
@@ -1007,8 +1066,10 @@ begin
   L := TStringList.Create;
   try
     for I := 0 to High(V.Keys) do
+      { names with a leading underscore are private }
       if Copy(V.Keys[I].StringValue, 1, 1) <> '_' then
         L.Add(V.Keys[I].StringValue + '=' + MpRepr(V.DictValues[I]));
+    { in the order of the bytes, as Python sorts }
     L.UseLocale := False;
     L.CaseSensitive := True;
     L.Sort;
@@ -1059,10 +1120,13 @@ var
 begin
   S := MpText(Arg(Args, 0));
   if (Length(S) <> 1) or (Pos(S, 'bBuhHiIlLqQfd') = 0) then
+    { the codes of the module array }
     raise EPyValueError.Create('bad typecode (must be b, B, u, h, H, i, ' +
       'I, l, L, q, Q, f or d)');
+  { before inherited Create, which needs it }
   FCode := S[1];
   inherited Create(MpArgs([@Args.Items[1]]), Kwds);
+  { each value must fit the code }
   for I := 0 to High(FValue.Items) do
     FValue.Items[I] := Stored(FValue.Items[I]);
 end;
@@ -1088,6 +1152,7 @@ var
   end;
 
   procedure Limit(const Low_, High_: Int64; const Name: string);
+  { the texts are those of Python }
   begin
     if BigCompare(X, BigFromInt64(Low_)) < 0 then
       Fail(Name + ' is less than minimum');
@@ -1114,10 +1179,12 @@ var
 
 begin
   case FCode of
+    { rounded, as a real array would do it }
     'f': Exit(PickleFloat(ToSingle(MpFloat(V))));
     'd': Exit(PickleFloat(MpFloat(V)));
     'u':
       begin
+        { one character, which can have several bytes }
         if (V.Kind <> pkStr) or (Length(SplitChars(V.StringValue)) <> 1)
           then
           raise EPyTypeError.Create('array item must be unicode character');
@@ -1130,11 +1197,14 @@ begin
     X := BigFromInt64(MpInt(V));
   case FCode of
     'b', 'B', 'h', 'H', 'i':
+      { first the limit of a C long, then that of the type }
       begin
         FitsLong;
         case FCode of
+          { b goes through a short in Python, which gives this text first }
           'b', 'h': Limit(-32768, 32767, 'signed short integer');
           'B': Limit(0, 255, 'unsigned byte integer');
+          { these go through an int }
           'H', 'i': Limit(Low(LongInt), High(LongInt), 'signed integer');
         end;
         if FCode = 'b' then
@@ -1153,6 +1223,7 @@ begin
       if (BigCompare(X, BigFromInt64(Low(Int64))) < 0) or
         (BigCompare(X, BigFromInt64(High(Int64))) > 0) then
         Fail('int too big to convert');
+  { Q }
   else
     if BigSign(X) < 0 then
       Fail('can''t convert negative int to unsigned');
@@ -1168,6 +1239,7 @@ var
 begin
   V := Value;
   Result := 'array(''' + FCode + '''';
+  { an empty array has only its code }
   if V.Items <> nil then
     Result := Result + ', ' + MpRepr(V);
   Result := Result + ')';
@@ -1199,6 +1271,7 @@ begin
   inherited Create(Args, Kwds);
   FMax := MpInt(Arg(Args, 0, PickleInt(0)));
   FLock := TThrLock.Create;
+  { all three use the same lock }
   FNotEmpty := TThrCondition.Create(FLock);
   FNotFull := TThrCondition.Create(FLock);
   FAllDone := TThrCondition.Create(FLock);
@@ -1221,6 +1294,7 @@ end;
 
 function TManagedQueue.Value: TPickleValue;
 begin
+  { what Python says, as a queue has locks in it }
   raise EPyTypeError.Create('cannot pickle ''_thread.lock'' object');
   Result := PickleNone;
 end;
@@ -1236,8 +1310,10 @@ procedure TManagedQueue.Put(const V: TPickleValue; Block: Boolean;
 var
   EndTime, Left: Double;
 begin
+  { this takes the lock }
   FNotFull.Acquire;
   try
+    { 0 or less means no limit }
     if FMax > 0 then
     begin
       if not Block then
@@ -1245,6 +1321,7 @@ begin
         if Length(FItems) >= FMax then
           raise EMpFull.Create('');
       end
+      { wait as long as it takes }
       else if IsNone(Timeout) then
         while Length(FItems) >= FMax do
           FNotFull.Wait
@@ -1253,6 +1330,7 @@ begin
           'number')
       else
       begin
+        { other threads can be faster, so count to a fixed time }
         EndTime := MonoTime + Timeout;
         while Length(FItems) >= FMax do
         begin
@@ -1265,7 +1343,9 @@ begin
     end;
     SetLength(FItems, Length(FItems) + 1);
     FItems[High(FItems)] := V;
+    { for join, until task_done is called }
     Inc(FUnfinished);
+    { one waiting Get can go on }
     FNotEmpty.Notify;
   finally
     FNotFull.Release;
@@ -1283,6 +1363,7 @@ begin
       if FItems = nil then
         raise EMpEmpty.Create('');
     end
+    { wait as long as it takes }
     else if IsNone(Timeout) then
       while FItems = nil do
         FNotEmpty.Wait
@@ -1291,6 +1372,7 @@ begin
         'number')
     else
     begin
+      { other threads can be faster, so count to a fixed time }
       EndTime := MonoTime + Timeout;
       while FItems = nil do
       begin
@@ -1302,6 +1384,7 @@ begin
     end;
     Result := FItems[0];
     Delete(FItems, 0, 1);
+    { one waiting Put can go on }
     FNotFull.Notify;
   finally
     FNotEmpty.Release;
@@ -1313,6 +1396,7 @@ function TManagedQueue.Call(const Method: string; const Args,
 begin
   Result := PickleNone;
   case Method of
+    { these take the lock themselves }
     'put': Put(Arg(Args, 0), Truth(Arg(Args, 1, PickleBool(True))),
         TimeoutArg(Args, 2));
     'put_nowait': Put(Arg(Args, 0), False, MP_NONE);
@@ -1334,10 +1418,12 @@ begin
                 'times');
             Dec(FUnfinished);
             if FUnfinished = 0 then
+              { all items are done, so join can go on }
               FAllDone.NotifyAll;
           end;
         'join':
           while FUnfinished > 0 do
+            { gives up the lock while it waits }
             FAllDone.Wait;
       end;
     finally
@@ -1388,6 +1474,7 @@ type
   end;
 
   TManagedBounded = class(TManagedSemaphore)
+  { like a semaphore, but not more releases than acquires }
   protected
     procedure Make(N: Int64); override;
   end;
@@ -1508,6 +1595,7 @@ end;
 
 procedure TManagedSemaphore.Make(N: Int64);
 begin
+  { its methods wait here, in the server }
   FSem := TThrSemaphore.Create(N);
 end;
 
@@ -1616,6 +1704,7 @@ end;
 constructor TManagedBarrier.Create(const Args, Kwds: TPickleValue);
 begin
   inherited Create(Args, Kwds);
+  { the action is not possible from another process }
   FBarrier := TThrBarrier.Create(MpInt(Arg(Args, 0)), nil,
     TimeoutArg(Args, 2));
 end;
@@ -1642,6 +1731,7 @@ begin
     'abort': FBarrier.Abort;
     'reset': FBarrier.Reset;
   else
+    { an attribute is asked by its name }
     Name := MpText(Arg(Args, 0));
     case Name of
       'parties': Result := PickleInt(FBarrier.Parties);
@@ -1675,6 +1765,7 @@ begin
   try
     FServer.HandleRequest(FConnection);
   finally
+    { the thread object stays until Accepter clears it }
     FreeAndNil(FConnection);
   end;
 end;
@@ -1684,6 +1775,7 @@ constructor TMpServer.Create(const AAddress: TPickleValue;
 begin
   inherited Create;
   FAuthkey := AAuthkey;
+  { a queue of 128 clients that wait }
   FListener := TMpListener.Create(AAddress, '', 128);
   FLock := TThrLock.Create;
   FStop := TThrEvent.Create;
@@ -1698,6 +1790,7 @@ begin
   if CurrentServer = Self then
     CurrentServer := nil;
   FListener.Close;
+  { no threads, so all can go }
   if FThreads.Count = 0 then
   begin
     FListener.Free;
@@ -1719,10 +1812,12 @@ var
   T: TThrThread;
 begin
   CurrentServer := Self;
+  { the clients are taken in a thread, this one waits for the end }
   T := TThrThread.CreateTarget(@Accepter, '', tdTrue, 'accepter');
   FThreads.Add(T);
   T.Start;
   while not FStop.IsSet do
+    { wakes up each second, as Python does }
     FStop.Wait(1);
 end;
 
@@ -1732,6 +1827,7 @@ var
   T: TServerThread;
   I: Integer;
 begin
+  { one round for each client }
   while not FStop.IsSet do
   begin
     try
@@ -1739,10 +1835,12 @@ begin
     except
       on E: Exception do
       begin
+        { one bad client does not stop the server }
         Sleep(1);
         Continue;
       end;
     end;
+    { clean up; number 0 is this thread itself }
     for I := FThreads.Count - 1 downto 1 do
       if not TThrThread(FThreads[I]).IsAlive then
       begin
@@ -1764,10 +1862,12 @@ var
 begin
   FLock.Acquire;
   try
+    { the id is the address as a text }
     I := FObjects.IndexOf(Id);
     if I < 0 then
       raise EPyKeyError.Create(PythonReprStr(Id));
     Result := TMpManaged(FObjects.Objects[I]);
+    { so nobody frees it during the call }
     Inc(Result.FBusy);
   finally
     FLock.Release;
@@ -1785,10 +1885,12 @@ procedure TMpServer.Finish(Obj: TMpManaged);
 var
   Unused: Boolean;
 begin
+  { other threads can do the same at this moment }
   FLock.Acquire;
   Dec(Obj.FBusy);
   Unused := IsUnused(Obj);
   FLock.Release;
+  { outside of the lock, as a destructor can take its time }
   if Unused then
     Obj.Free;
 end;
@@ -1803,6 +1905,7 @@ var
   I: Integer;
 begin
   Id := LowerCase(HexStr(PtrUInt(Obj), 12));
+  { without the zeros in front, as Python writes it }
   while (Length(Id) > 1) and (Id[1] = '0') do
     Delete(Id, 1, 1);
   Debug(PythonReprStr(TypeId) + ' callable returned object with id ' +
@@ -1812,6 +1915,7 @@ begin
     I := FObjects.IndexOf(Id);
     if I < 0 then
       FObjects.AddObject(Id, Obj);
+    { for the proxy that will be made }
     Inc(Obj.FRefs);
   finally
     FLock.Release;
@@ -1832,11 +1936,13 @@ begin
   I := FindManaged(TypeId);
   if I < 0 then
     raise EPyKeyError.Create(PythonReprStr(TypeId));
+  { a function makes it, and it belongs to that function }
   if Assigned(ManagedTypes[I].Factory) then
     Obj := ManagedTypes[I].Factory(Args)
   else if ManagedTypes[I].Cls <> nil then
   begin
     Obj := ManagedTypes[I].Cls.Create(Args, Kwds);
+    { made here, so the server frees it }
     Obj.FOwned := True;
   end
   else
@@ -1849,6 +1955,7 @@ procedure TMpServer.IncRef(const Id: string);
 var
   Obj: TMpManaged;
 begin
+  { Find has marked it as busy }
   Obj := Find(Id);
   FLock.Acquire;
   Inc(Obj.FRefs);
@@ -1863,6 +1970,7 @@ begin
   Obj := Find(Id);
   FLock.Acquire;
   try
+    { no proxy counts it }
     if Obj.FRefs <= 0 then
     begin
       if Obj.FKept then
@@ -1878,6 +1986,7 @@ begin
     if (Obj.FRefs = 0) and not Obj.FKept then
     begin
       Debug('disposing of obj with id ' + PythonReprStr(Id));
+      { the memory itself goes in Finish }
       FObjects.Delete(FObjects.IndexOf(Id));
     end;
   finally
@@ -1899,7 +2008,9 @@ begin
       for I := 0 to FObjects.Count - 1 do
       begin
         Obj := TMpManaged(FObjects.Objects[I]);
+        { only those that a proxy knows }
         if Obj.FRefs > 0 then
+          { at most 75 characters of the text }
           L.Add(Format('  %s:       refcount=%d'#10'    %s', [FObjects[I],
             Obj.FRefs, Copy(Obj.Repr, 1, 75)]));
       end;
@@ -1925,11 +2036,13 @@ var
   Rest: TPickleValue;
   I, N: Integer;
 begin
+  { the names of the requests are those of Python }
   Result := PickleNone;
   case Name of
     'dummy': ;
     'create':
       begin
+        { the first argument is the type, the rest is for the object }
         Rest := PickleTuple;
         Rest.Items := Copy(Args.Items, 1, Length(Args.Items));
         Result := CreateObject(MpText(Arg(Args, 0)), Rest, Kwds);
@@ -1942,20 +2055,24 @@ begin
         N := 0;
         FLock.Acquire;
         for I := 0 to FObjects.Count - 1 do
+          { one for each that is in use }
           Inc(N, Ord(TMpManaged(FObjects.Objects[I]).FRefs > 0));
         FLock.Release;
         Result := PickleInt(N);
       end;
     'accept_connection':
       begin
+        { the client gives its thread a name }
         ThreadingCurrentThread.Name := MpText(Arg(Args, 0));
         C.Send(MpArgs(['#RETURN', nil]));
+        { stays here until the client goes }
         ServeClient(C);
       end;
     'shutdown':
       begin
         Debug('manager received shutdown message');
         try
+          { the answer first, then the end }
           C.Send(MpArgs(['#RETURN', nil]));
         finally
           FStop.SetEvent;
@@ -1971,13 +2088,16 @@ var
   Request, Reply: TPickleValue;
 begin
   try
+    { both sides must know the key }
     MpDeliverChallenge(C, FAuthkey);
     MpAnswerChallenge(C, FAuthkey);
     Request := C.Recv;
     Reply := PublicCall(C, MpText(Request.Items[1]), Request.Items[2],
+      { the first item is not used }
       Request.Items[3]);
     Reply := MpArgs(['#RETURN', @Reply]);
   except
+    { the client gets the error, the server goes on }
     on E: Exception do
       Reply := MpArgs(['#TRACEBACK', TracebackText(E)]);
   end;
@@ -1987,6 +2107,7 @@ begin
       C.Send(Reply);
   except
     on E: Exception do
+      { the client is gone }
       Info('Failure to send message: ' + MpRepr(Reply));
   end;
 end;
@@ -2003,6 +2124,7 @@ var
     L: TStringArray;
     I: Integer;
   begin
+    { only the methods in the list can be called }
     L := Obj.Exposed;
     for I := 0 to High(L) do
       if L[I] = Method then
@@ -2017,12 +2139,14 @@ begin
     if IsExposed then
     begin
       try
+        { a method that makes a new object in the server }
         New := Obj.CallNew(Method, Request.Items[2], Request.Items[3],
           TypeId);
         if New <> nil then
         begin
           New.FOwned := True;
           V := Track(New, TypeId);
+          { the client builds a proxy from this }
           Exit(MpArgs(['#PROXY', @V.Items[1], TypeId, @V.Items[0]]));
         end;
         V := Obj.Call(Method, Request.Items[2], Request.Items[3]);
@@ -2030,17 +2154,21 @@ begin
         on E: Exception do
         begin
           V := ExcToValue(E);
+          { an error of the method, raised again in the client }
           Exit(MpArgs(['#ERROR', @V]));
         end;
       end;
     end
     else if (Method = '__str__') or (Method = '__repr__') then
+      { these work for each object }
       V := PickleStr(Obj.Repr)
     else if Method = '#GETVALUE' then
       try
+        { a copy of the whole value }
         V := Obj.Value;
       except
         on E: Exception do
+          { this value cannot travel }
           Exit(MpArgs(['#UNSERIALIZABLE', TracebackText(E)]));
       end
     else
@@ -2057,6 +2185,7 @@ var
 begin
   Debug('starting server thread to service ' +
     PythonReprStr(ThreadingCurrentThread.Name));
+  { one request after the other }
   while not FStop.IsSet do
   begin
     try
@@ -2065,12 +2194,14 @@ begin
     except
       on E: Exception do
       begin
+        { the client is gone, which is normal }
         if (E is EPyEOFError) or (E is EPyConnectionResetError) then
         begin
           Debug('got EOF -- exiting thread serving ' +
             PythonReprStr(ThreadingCurrentThread.Name));
           Break;
         end;
+        { a request that makes no sense }
         Reply := MpArgs(['#TRACEBACK', TracebackText(E)]);
       end;
     end;
@@ -2080,8 +2211,10 @@ begin
       except
         on E: Exception do
         begin
+          { the connection is broken, so nothing can be sent }
           if E is EPyOSError then
             raise;
+          { the value could not be pickled }
           C.Send(MpArgs(['#UNSERIALIZABLE', TracebackText(E)]));
         end;
       end;
@@ -2106,6 +2239,7 @@ end;
 
 procedure TMpManagerState.DropRef;
 begin
+  { the last one frees it }
   if InterlockedDecrement(FRefs) = 0 then
     Free;
 end;
@@ -2115,6 +2249,7 @@ function StateOf(const Address: TPickleValue): TLocalState;
 var
   I: Integer;
 begin
+  { one entry for each server }
   for I := 0 to High(LocalStates) do
     if MpEqual(LocalStates[I].Address, Address) then
       Exit(LocalStates[I]);
@@ -2130,6 +2265,7 @@ var
   I, J: Integer;
 begin
   EnterCriticalSection(BaseLock);
+  { from the end, as entries are removed }
   for I := High(LocalStates) downto 0 do
     if (Address.Kind = pkNone) or MpEqual(LocalStates[I].Address, Address)
       then
@@ -2145,6 +2281,7 @@ end;
 function FindConnection(S: TLocalState): Integer;
 begin
   for Result := 0 to High(S.Connections) do
+    { each thread has its own connection }
     if S.Connections[Result].Thread = ThreadingGetIdent then
       Exit;
   Result := -1;
@@ -2156,6 +2293,7 @@ var
   I: Integer;
 begin
   Result := nil;
+  { other threads use the same lists }
   EnterCriticalSection(BaseLock);
   S := StateOf(FAddress);
   I := FindConnection(S);
@@ -2170,12 +2308,14 @@ var
   T: TThrThreadArray;
   I, J: Integer;
 begin
+  { all threads that live now }
   T := ThreadingEnumerate;
   for I := High(S.Connections) downto 0 do
   begin
     J := 0;
     while (J < Length(T)) and (T[J].Ident <> S.Connections[I].Thread) do
       Inc(J);
+    { the thread is not there any more }
     if J = Length(T) then
     begin
       S.Connections[I].Connection.Free;
@@ -2193,10 +2333,12 @@ var
 begin
   Debug('making connection to manager');
   Name := MpCurrentProcess.Name;
+  { the main thread is not named }
   if ThreadingCurrentThread.Name <> 'MainThread' then
     Name := Name + '|' + ThreadingCurrentThread.Name;
   C := MpClient(FAddress, '', FAuthkey);
   try
+    { from now on the connection serves only this thread }
     DispatchCall(C, 'accept_connection', MpArgs([Name]), PickleDict);
   except
     C.Free;
@@ -2206,6 +2348,7 @@ begin
   T.Connection := C;
   EnterCriticalSection(BaseLock);
   S := StateOf(FAddress);
+  { a good moment to clean up }
   PurgeConnections(S);
   SetLength(S.Connections, Length(S.Connections) + 1);
   S.Connections[High(S.Connections)] := T;
@@ -2221,12 +2364,15 @@ begin
   FAddress := AAddress;
   FAuthkey := AAuthkey;
   FState := AState;
+  { the state lives as long as a proxy needs it }
   if FState <> nil then
     FState.AddRef;
+  { a number for this proxy in this process }
   FSerial := InterlockedIncrement64(NextSerial) - 1;
   if AIncRef then
     IncRef;
   {$IFDEF UNIX}
+  { a forked child has a copy that must be counted too }
   WatchForks;
   {$ENDIF}
 end;
@@ -2235,6 +2381,7 @@ procedure TMpProxy.IncRef;
 var
   S: TLocalState;
 begin
+  { the server counts one more }
   AskServer(FAddress, FAuthkey, 'incref', MpArgs([FId]), PickleDict);
   Debug('INCREF ' + PythonReprStr(FId));
   EnterCriticalSection(BaseLock);
@@ -2242,6 +2389,7 @@ begin
   SetLength(S.Serials, Length(S.Serials) + 1);
   S.Serials[High(S.Serials)] := FSerial;
   LeaveCriticalSection(BaseLock);
+  { high, so it runs before the manager ends }
   FFinal := TFinalizer.Create(@DecRef, 10);
 end;
 
@@ -2253,15 +2401,18 @@ var
 begin
   EnterCriticalSection(BaseLock);
   S := StateOf(FAddress);
+  { it does not count here any more }
   for I := High(S.Serials) downto 0 do
     if S.Serials[I] = FSerial then
       Delete(S.Serials, I, 1);
   LeaveCriticalSection(BaseLock);
+  { after the end of the server there is nothing to tell }
   if (FState = nil) or (FState.FValue = msStarted) then
     try
       Debug('DECREF ' + PythonReprStr(FId));
       AskServer(FAddress, FAuthkey, 'decref', MpArgs([FId]), PickleDict);
     except
+      { too late for an error; the server may be gone }
       on E: Exception do
         Debug('... decref failed ' + E.Message);
     end
@@ -2271,6 +2422,7 @@ begin
   C := nil;
   EnterCriticalSection(BaseLock);
   S := StateOf(FAddress);
+  { the last one of this process for that server }
   if S.Serials = nil then
   begin
     I := FindConnection(S);
@@ -2285,14 +2437,17 @@ begin
   begin
     Debug('thread ' + PythonReprStr(ThreadingCurrentThread.Name) +
       ' has no more proxies so closing conn');
+    { outside of the lock }
     C.Free;
   end;
 end;
 
 procedure TMpProxy.AfterFork;
 begin
+  { these belong to the parent }
   FState := nil;
   FFinal := nil;
+  { this one was never counted }
   if FCounted then
     Exit;
   try
@@ -2306,6 +2461,7 @@ end;
 destructor TMpProxy.Destroy;
 begin
   if FFinal <> nil then
+    { calls DecRef }
     TFinalizer(FFinal).Call;
   if FState <> nil then
     FState.DropRef;
@@ -2317,6 +2473,7 @@ var
   Key: TPickleValue;
 begin
   Key := PickleNone;
+  { the key may only go to a new process }
   if SpawningPopen <> nil then
     Key := MpBytes(FAuthkey);
   Result := MpArgs([FTypeId, FId, @FAddress, @Key]);
@@ -2329,17 +2486,21 @@ var
   Obj: TMpManaged;
   Id_: string;
 begin
+  { the key of this process, if none was sent }
   Key := MpCurrentProcess.Authkey;
   if State.Items[3].Kind <> pkNone then
     Key := MpText(State.Items[3]);
   Id_ := MpText(State.Items[1]);
+  { we are inside of the server itself }
   if (CurrentServer <> nil) and MpEqual(CurrentServer.Address,
     State.Items[2]) then
   begin
     Debug('Rebuild a proxy owned by manager');
     Obj := CurrentServer.Find(Id_);
+    { it is in another object now, so it must stay }
     Obj.FKept := True;
     CurrentServer.Finish(Obj);
+    { no counting, as this would be a call to ourselves }
     FCounted := True;
     Init(MpText(State.Items[0]), Id_, State.Items[2], Key, nil, False);
   end
@@ -2357,6 +2518,7 @@ var
   Reply: TPickleValue;
   Proxy: TMpProxy;
 begin
+  { each thread uses its own connection }
   C := GetConnection;
   if C = nil then
   begin
@@ -2365,15 +2527,19 @@ begin
     Connect;
     C := GetConnection;
   end;
+  { the id tells the server which object is meant }
   C.Send(MpArgs([FId, Method, @Args, @Kwds]));
   Reply := C.Recv;
   if IsReturn(Reply) then
     Exit(Reply.Items[1]);
+  { only this answer is not an error }
   if MpText(Reply.Items[0]) <> '#PROXY' then
     raise AnswerError(Reply);
+  { the method gave a new object, so make a proxy for it }
   Proxy := TMpProxy(ProxyClassOf(MpText(Reply.Items[2])).CreateBare);
   Proxy.Init(MpText(Reply.Items[2]), MpText(Reply.Items[3]), FAddress,
     FAuthkey, FState, True);
+  { the server had counted one for the way to here }
   AskServer(FAddress, FAuthkey, 'decref', MpArgs([Proxy.FId]),
     PickleDict);
   Result := MpRef(Proxy);
@@ -2409,6 +2575,7 @@ begin
     on Exception do
     begin
       Result := Repr;
+      { the text of Repr without its last sign }
       Result := Copy(Result, 1, Length(Result) - 1) +
         '; ''__str__()'' failed>';
     end;
@@ -2421,6 +2588,7 @@ end;
 function NoneOr(T: Double): TPickleValue;
 begin
   Result := PickleNone;
+  { MP_NONE has no value to send }
   if not IsNone(T) then
     Result := PickleFloat(T);
 end;
@@ -2438,6 +2606,7 @@ var
 begin
   A := NoneOrInt(Start);
   B := NoneOrInt(Stop);
+  { a slice travels as a tuple of three }
   Result := MpArgs([@A, @B, Step]);
 end;
 
@@ -2454,6 +2623,7 @@ begin
     V := Call('__next__', []);
   except
     on E: EMpOtherError do
+      { the end is told by an exception }
       if E.PyName = 'StopIteration' then
         Result := False
       else
@@ -2552,6 +2722,7 @@ var
 begin
   Kwds := PickleDict;
   if Descending then
+    { only sent when it is needed }
     PickleDictSet(Kwds, PickleStr('reverse'), PickleBool(True));
   CallMethod('sort', PickleTuple, Kwds);
 end;
@@ -2691,6 +2862,7 @@ end;
 
 function TMpDictProxy.Iterate: TMpIteratorProxy;
 begin
+  { the answer is a proxy, which belongs to the caller }
   Result := TMpIteratorProxy(MpObj(Call('__iter__', [])));
 end;
 
@@ -2820,6 +2992,7 @@ function TMpAcquirerProxy.Acquire(Block: Boolean; Timeout: Double):
   Boolean;
 begin
   if IsNone(Timeout) then
+    { without a timeout only one argument is sent }
     Result := Call('acquire', [Block]).BoolValue
   else
     Result := Call('acquire', [Block, Timeout]).BoolValue;
@@ -2858,6 +3031,7 @@ function TMpConditionProxy.WaitFor(Predicate: TMpNestedPredicate;
 var
   EndTime, Left: Double;
 begin
+  { the condition may be true already }
   Result := Predicate();
   Left := MP_NONE;
   EndTime := 0;
@@ -2866,12 +3040,14 @@ begin
   while not Result do
   begin
     if not IsNone(Timeout) then
+    { only the time that is left }
     begin
       Left := EndTime - MonoTime;
       if Left <= 0 then
         Break;
     end;
     Wait(Left);
+    { each wait can end without a reason }
     Result := Predicate();
   end;
 end;
@@ -2953,18 +3129,22 @@ var
   Writer: TMpConnection;
 begin
   {$IFDEF UNIX}
+  { ctrl-C is for the parent, which then ends this process }
   fpSignal(SIGINT, SignalHandler(SIG_IGN));
   {$ELSE}
   SetConsoleCtrlHandler(nil, True);
   {$ENDIF}
+  { what the caller wants to run first in the new process }
   Init := RefToFunction(Args.Items[3], Args.Items[5].BoolValue);
   if IsCallable(Init) then
     CallIt(Init, Args.Items[4]);
   Server := TMpServer.Create(Args.Items[0], MpText(Args.Items[1]));
   Writer := TMpConnection(MpObj(Args.Items[2]));
+  { now the parent knows the address }
   Writer.Send(Server.Address);
   Writer.Close;
   Info('manager serving at ' + MpRepr(Server.Address));
+  { returns after a shutdown }
   Server.ServeForever;
 end;
 
@@ -2975,6 +3155,7 @@ begin
   inherited Create;
   FAddress := AAddress;
   FAuthkey := AAuthkey;
+  { without a key take that of the process }
   if FAuthkey = '' then
     FAuthkey := MpCurrentProcess.Authkey;
   FCtx := ACtx;
@@ -2982,6 +3163,7 @@ begin
     FCtx := DefaultContext;
   FTimeout := ShutdownTimeout;
   FState := TMpManagerState.Create;
+  { a proxy can live longer than the manager }
   FState.AddRef;
 end;
 
@@ -3007,6 +3189,7 @@ end;
 
 procedure TMpManager.NeedInitial;
 begin
+  { start only once }
   if FState.FValue = msStarted then
     raise EMpProcessError.Create('Already started server');
   if FState.FValue = msShutdown then
@@ -3021,6 +3204,7 @@ end;
 
 procedure TMpManager.Connect;
 begin
+  { only to see that it is there and knows the key }
   AskServer(FAddress, FAuthkey, 'dummy', PickleTuple, PickleDict);
   FState.FValue := msStarted;
 end;
@@ -3039,28 +3223,34 @@ var
 begin
   NeedInitial;
   Fork := FCtx.StartMethod = 'fork';
+  { to learn the address from the new process }
   MpPipe(R, W, False);
   try
     Key := MpBytes(FAuthkey);
     Init := FunctionRef(ProcCallable(Initializer), Fork);
     Args := MpArgs(InitArgs);
     FProcess := FCtx.NewProcess(@RunServer, [@FAddress, @Key, W, @Init,
+      { the arguments that RunServer expects }
       @Args, Fork]);
+    { the number of the process, with a better name }
     FProcess.Name := 'SyncManager-' + Copy(FProcess.Name,
       Pos('-', FProcess.Name) + 1, MaxInt);
     FProcess.Start;
     W.Close;
+    { waits until the server is ready }
     FAddress := R.Recv;
   finally
     R.Free;
     W.Free;
   end;
   FState.FValue := msStarted;
+  { so it also ends when the program just stops }
   FFinal := TFinalizer.Create(@DoShutdown, 0);
 end;
 
 procedure TMpManager.DoShutdown;
 begin
+  { first ask politely }
   if FProcess.IsAlive then
   begin
     Info('sending shutdown message to manager');
@@ -3070,16 +3260,19 @@ begin
       on Exception do
         ;
     end;
+    { give it some time }
     FProcess.Join(FTimeout);
     if FProcess.IsAlive then
     begin
       Info('manager still alive');
       Info('trying to `terminate()` manager process');
+      { then stop it by force }
       FProcess.Terminate;
       FProcess.Join(FTimeout);
       if FProcess.IsAlive then
       begin
         Info('manager still alive after terminate');
+        { the last way, which always works }
         FProcess.Kill;
         FProcess.Join;
       end;
@@ -3094,6 +3287,7 @@ var
 begin
   F := TFinalizer(FFinal);
   FFinal := nil;
+  { runs DoShutdown, but only once }
   if F <> nil then
     F.Call;
 end;
@@ -3127,15 +3321,18 @@ var
 begin
   Debug('requesting creation of a shared ' + PythonReprStr(TypeId) +
     ' object');
+  { without a server there is nobody to ask }
   if FState.FValue <> msStarted then
     raise EPyAssertionError.Create('server not yet started');
   A := PickleTuple;
   PickleListAppend(A, PickleStr(TypeId));
+  { the type first, then the arguments of the object }
   A.Items := Concat(A.Items, Args.Items);
   R := AskServer(FAddress, FAuthkey, 'create', A, Kwds);
   Result := TMpProxy(ProxyClassOf(TypeId).CreateBare);
   Result.Init(TypeId, MpText(R.Items[0]), FAddress, FAuthkey, FState,
     True);
+  { the server had counted one for the way to here }
   Ask('decref', [Result.FId]);
 end;
 
@@ -3236,6 +3433,7 @@ var
   T: TPickleValue;
 begin
   T := NoneOr(Timeout);
+  { the action cannot be sent, so it is nil }
   Result := TMpBarrierProxy(New('Barrier', [Parties, nil, @T]));
 end;
 
@@ -3257,6 +3455,7 @@ begin
   MpRegisterManaged('Value', TManagedValue, TMpValueProxy);
   MpRegisterManaged('Array', TManagedArray, TMpArrayProxy);
   MpRegisterManaged('Namespace', TManagedNamespace, TMpNamespaceProxy);
+  { no class: these are only made by __iter__ }
   MpRegisterManaged('Iterator', TMpManagedClass(nil), TMpIteratorProxy);
   MpRegisterClass(TMpProxy);
 end;
