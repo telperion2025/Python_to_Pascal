@@ -39,6 +39,28 @@ begin
     BigToString(F.Num), BigToString(F.Den)]));
 end;
 
+{ values from Python 3.12 for faults that were found while commenting }
+procedure TestLaterFixes;
+
+  { a constant has more digits than a Double until it is passed on }
+  function Same(A, B: Double): Boolean;
+  begin
+    Result := A = B;
+  end;
+
+begin
+  Check(Same(Fractions.FractionToDouble(Fractions.FractionBig(
+    BigNum.BigFromString('9007199254740993'), BigNum.BigFromInt64(1))),
+    9007199254740992.0), 'to double rounds once');
+  Check(Same(Fractions.FractionToDouble(Fractions.FractionBig(
+    BigNum.BigFromString('-100000000000000000000000000000000000001'),
+    BigNum.BigFromString('300000000000000000000000000000000000007'))),
+    -0.3333333333333333), 'to double long parts');
+  Check(Same(Fractions.FractionToDouble(Fractions.FractionBig(
+    BigNum.BigFromInt64(1), BigNum.BigPow(BigNum.BigFromInt64(10), 320))),
+    1e-320), 'to double tiny');
+end;
+
 var
   F: TFraction;
 
@@ -178,6 +200,8 @@ begin
       Check(E.Message = 'max_denominator should be at least 1',
         'limit_denominator(0) raises');
   end;
+
+  TestLaterFixes;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

@@ -315,6 +315,46 @@ begin
     ModName + '.' + FnName + '()' + #10;
 end;
 
+{ everything that can be wrong before the target is opened, so that an error
+  leaves an existing target alone. MainText gets the text for __main__.py, or
+  nothing }
+procedure CheckArchiveSource(const Source, Main: string;
+  out IsFileSource: Boolean; out MainText: string);
+var
+  HasMain, MainOk: Boolean;
+  ModName, FnName: string;
+  Colon: Integer;
+begin
+  MainText := '';
+  IsFileSource := FileExists(Source);
+  { an archive is only copied }
+  if IsFileSource then
+    Exit;
+  if not DirectoryExists(Source) then
+    raise EZipAppError.Create('Source does not exist');
+  { there must be exactly one way to start the program }
+  HasMain := FileExists(Source + '/__main__.py');
+  if (Main <> '') and HasMain then
+    raise EZipAppError.Create(
+      'Cannot specify entry point if the source has __main__.py');
+  if (Main = '') and (not HasMain) then
+    raise EZipAppError.Create('Archive has no entry point');
+  if Main <> '' then
+  begin
+    Colon := Pos(':', Main);
+    { one colon, with proper names on both sides }
+    MainOk := (Colon > 0) and
+      (Pos(':', Copy(Main, Colon + 1,
+        Length(Main) - Colon)) = 0) and
+      DottedIdentsOk(Copy(Main, 1, Colon - 1)) and
+      DottedIdentsOk(Copy(Main, Colon + 1,
+        Length(Main) - Colon));
+    if not MainOk then
+      raise EZipAppError.Create('Invalid entry point: ' + Main);
+    MainText := MainPyText(Main, ModName, FnName);
+  end;
+end;
+
 { create_archive: Source is an archive to copy or a folder to pack }
 function DoCreateArchive(const Source: string;
   TargetStream: TStream;
@@ -330,8 +370,7 @@ var
   N: Integer;
   Rest: TByteArray;
   Shebang: string;
-  HasMain, MainOk: Boolean;
-  MainText, ModName, FnName: string;
+  MainText: string;
   Entries: TStringList;
   MemStream: TMemoryStream;
   ZF: TZipFile;
@@ -339,14 +378,9 @@ var
   I: Integer;
   ArcName, RealPath: string;
   CompType: Integer;
-  Colon: Integer;
 begin
   Result := False;
-  IsFileSource := False;
-  if FileExists(Source) then
-    IsFileSource := True
-  else if not DirectoryExists(Source) then
-    raise EZipAppError.Create('Source does not exist');
+  CheckArchiveSource(Source, Main, IsFileSource, MainText);
   { an archive is copied with another first line, or without one }
   if IsFileSource then
   begin
@@ -399,28 +433,6 @@ begin
         Integer(StatFileMode(TargetPath)) or $49);
     {$ENDIF}
     Exit(True);
-  end;
-  { there must be exactly one way to start the program }
-  HasMain := FileExists(Source + '/__main__.py');
-  if (Main <> '') and HasMain then
-    raise EZipAppError.Create(
-      'Cannot specify entry point if the source has __main__.py');
-  if (Main = '') and (not HasMain) then
-    raise EZipAppError.Create('Archive has no entry point');
-  MainText := '';
-  if Main <> '' then
-  begin
-    Colon := Pos(':', Main);
-    { one colon, with proper names on both sides }
-    MainOk := (Colon > 0) and
-      (Pos(':', Copy(Main, Colon + 1,
-        Length(Main) - Colon)) = 0) and
-      DottedIdentsOk(Copy(Main, 1, Colon - 1)) and
-      DottedIdentsOk(Copy(Main, Colon + 1,
-        Length(Main) - Colon));
-    if not MainOk then
-      raise EZipAppError.Create('Invalid entry point: ' + Main);
-    MainText := MainPyText(Main, ModName, FnName);
   end;
   Entries := TStringList.Create;
   { pack into memory first, for the first line needs its length }
@@ -518,8 +530,10 @@ function CreateArchive(const Source: string;
   Compressed: Boolean): Boolean;
 var
   FS: TFileStream;
-  TargetPath: string;
+  TargetPath, MainText: string;
+  IsFileSource: Boolean;
 begin
+  CheckArchiveSource(Source, Main, IsFileSource, MainText);
   if Target = '' then
     TargetPath := WithPyzSuffix(Source)
   else

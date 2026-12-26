@@ -101,6 +101,8 @@ type
     function GetMtime(const P: string): TDateTime;
   end;
 
+{ the path rules of POSIX and of Windows. Each call gives the same object, which
+  belongs to this unit; calling Free on it does nothing }
 function PosixPathLib: TPathLib;
 function NtPathLib: TPathLib;
 
@@ -118,14 +120,35 @@ function CopyStrArray(const A: array of string): TStringArray; forward;
 function MinStrArray(const A: array of TStringArray): TStringArray; forward;
 function MaxStrArray(const A: array of TStringArray): TStringArray; forward;
 
+type
+  { the two objects that everybody shares. They keep no data between calls,
+    so one of each kind is enough }
+  TSharedPathLib = class(TPathLib)
+  public
+    procedure FreeInstance; override;
+  end;
+
+var
+  SharedPosix: TPathLib = nil;
+  SharedNt: TPathLib = nil;
+  { set at the end of the program }
+  SharedMayGo: Boolean = False;
+
+{ a caller that calls Free does no harm to the others }
+procedure TSharedPathLib.FreeInstance;
+begin
+  if SharedMayGo then
+    inherited FreeInstance;
+end;
+
 function PosixPathLib: TPathLib;
 begin
-  Result := TPathLib.Create(pfPosix);
+  Result := SharedPosix;
 end;
 
 function NtPathLib: TPathLib;
 begin
-  Result := TPathLib.Create(pfNt);
+  Result := SharedNt;
 end;
 
 constructor TPathLib.Create(Flavor: TPathFlavor);
@@ -1000,7 +1023,7 @@ end;
 function TPathLib.CommonPrefix(const Paths: array of string): string;
 var
   S1, S2: string;
-  I, J: Integer;
+  I, J, N: Integer;
   MinS, MaxS: string;
 begin
   if Length(Paths) = 0 then
@@ -1020,7 +1043,12 @@ begin
   for J := 1 to Length(S1) do
     if S1[J] <> S2[J] then
     begin
-      Result := Copy(S1, 1, J - 1);
+      N := J;
+      { not in the middle of a UTF-8 character: go back to its first byte }
+      while (N > 1) and (((Ord(S1[N]) and $C0) = $80) or
+        ((Ord(S2[N]) and $C0) = $80)) do
+        Dec(N);
+      Result := Copy(S1, 1, N - 1);
       Exit;
     end;
   Result := S1;
@@ -1212,5 +1240,14 @@ begin
   if Result < 0 then
     raise EOsPathError.Create('No such file or directory: ' + P);
 end;
+
+initialization
+  SharedPosix := TSharedPathLib.Create(pfPosix);
+  SharedNt := TSharedPathLib.Create(pfNt);
+
+finalization
+  SharedMayGo := True;
+  FreeAndNil(SharedPosix);
+  FreeAndNil(SharedNt);
 
 end.

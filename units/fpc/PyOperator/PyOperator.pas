@@ -45,7 +45,7 @@ unit PyOperator;
   - %-formatting via mod on strings is not ported.
   - Float floordiv/mod follow _float_div_mod with an exact
     fmod (2026-12-17 fix: Math.Floor returned a 32-bit
-    Integer and Math.FMod rounds).
+    Integer and Math.FMod rounds). Float powers use MathX.Pow.
   - Int64 overflow in int arithmetic falls back to a
     Double result (CPython would produce a bigint).
   - Sequence repetition counts above 100000000 raise
@@ -220,7 +220,7 @@ procedure RegisterOpMethod(const TypeName, Name: string; Fn: TOpMethod);
 implementation
 
 uses
-  Math, StringX;
+  Math, MathX, StringX;
 
 { the name Python gives the type of a value, for messages }
 function OpTypeName(const V: TJsonValue): string;
@@ -638,6 +638,9 @@ begin
           SliceIndices(Len, Key.Slice, Start, Stop, Step);
           if Step = 1 then
           begin
+            { nothing is replaced when the end lies before the start }
+            if Stop < Start then
+              Stop := Start;
             { basic slice: replace [Start,Stop) with Val items }
             { the items before the slice, the new ones, the items after it }
             NewItems := nil;
@@ -745,6 +748,30 @@ begin
   end;
 end;
 
+{ compare a whole number with a float, without rounding the whole number: -1,
+  0 or 1; D is not NaN }
+function CompareIntFloat(I: Int64; D: Double): Integer;
+var
+  T: Int64;
+begin
+  if D >= 9223372036854775808.0 then
+    Exit(-1);
+  if D < -9223372036854775808.0 then
+    Exit(1);
+  T := Trunc(D);
+  if I < T then
+    Result := -1
+  else if I > T then
+    Result := 1
+  { the whole parts are equal, so the fraction decides }
+  else if Frac(D) > 0 then
+    Result := -1
+  else if Frac(D) < 0 then
+    Result := 1
+  else
+    Result := 0;
+end;
+
 { Python's ==: numbers by value, lists and dicts by their content }
 function ValuesEqual(A, B: TJsonValue): Boolean;
 var
@@ -756,6 +783,10 @@ begin
   begin
     if IsIntLike(A) and IsIntLike(B) then
       Exit(IntLikeVal(A) = IntLikeVal(B));
+    if IsIntLike(A) and not IsNan(B.NumberValue) then
+      Exit(CompareIntFloat(IntLikeVal(A), B.NumberValue) = 0);
+    if IsIntLike(B) and not IsNan(A.NumberValue) then
+      Exit(CompareIntFloat(IntLikeVal(B), A.NumberValue) = 0);
     Exit(NumAsDouble(A) = NumAsDouble(B));
   end;
   { values of two different types are never equal }
@@ -817,7 +848,7 @@ type
 function CompareOrdered(A, B: TJsonValue;
   const Op: string): TCmpRes;
 var
-  I: Integer;
+  I, C: Integer;
   Sub: TCmpRes;
   DA, DB: Double;
 begin
@@ -838,9 +869,19 @@ begin
     { only NaN is not equal to itself }
     if (DA <> DA) or (DB <> DB) then
       Exit(cmpUnordered);
-    if DA < DB then
-      Exit(cmpLess)
+    { a whole number and a float are compared exactly too }
+    C := 0;
+    if IsIntLike(A) then
+      C := CompareIntFloat(IntLikeVal(A), DB)
+    else if IsIntLike(B) then
+      C := -CompareIntFloat(IntLikeVal(B), DA)
+    else if DA < DB then
+      C := -1
     else if DA > DB then
+      C := 1;
+    if C < 0 then
+      Exit(cmpLess)
+    else if C > 0 then
       Exit(cmpGreater)
     else
       Exit(cmpEqual);
@@ -1150,6 +1191,31 @@ begin
     Result := False;
 end;
 
+{ A - B in the same way; adding -B would fail for the smallest number }
+function CheckedSubInt(A, B: Int64;
+  out Res: Int64): Boolean;
+begin
+  Res := 0;
+  Result := not (((B < 0) and (A > High(Int64) + B)) or
+    ((B > 0) and (A < Low(Int64) + B)));
+  if Result then
+    Res := A - B;
+end;
+
+{ would A * B fit in 64 bits? }
+function ProductFits(A, B: Int64): Boolean;
+var
+  Limit: UInt64;
+begin
+  if (A = 0) or (B = 0) then
+    Exit(True);
+  Limit := UInt64(High(Int64));
+  { there is one more negative number than positive ones }
+  if (A < 0) <> (B < 0) then
+    Inc(Limit);
+  Result := Mag64(A) <= Limit div Mag64(B);
+end;
+
 { a negative count means none; a huge one is refused }
 function RepeatLimitCheck(N: Int64;
   const What: string): Int64;
@@ -1218,8 +1284,7 @@ begin
   begin
     if IsIntLike(A) and IsIntLike(B) then
     begin
-      { subtracting is adding the negative }
-      if CheckedAddInt(IntLikeVal(A), -IntLikeVal(B), R) then
+      if CheckedSubInt(IntLikeVal(A), IntLikeVal(B), R) then
         Exit(JsonInt(R));
       Exit(JsonNumber(NumAsDouble(A) - NumAsDouble(B)));
     end;
@@ -1243,19 +1308,13 @@ function BinMul(A, B: TJsonValue; const Sym: string): TJsonValue;
 var
   N, I, K: Int64;
   R: Int64;
-  Overflow: Boolean;
 begin
   if IsNumeric(A) and IsNumeric(B) then
   begin
     if IsIntLike(A) and IsIntLike(B) then
     begin
       { test before multiplying whether the product would fit }
-      Overflow := False;
-      if (IntLikeVal(A) <> 0) and
-        (Mag64(IntLikeVal(B)) >
-         UInt64(High(Int64)) div Mag64(IntLikeVal(A))) then
-        Overflow := True;
-      if not Overflow then
+      if ProductFits(IntLikeVal(A), IntLikeVal(B)) then
       begin
         R := IntLikeVal(A) * IntLikeVal(B);
         Exit(JsonInt(R));
@@ -1431,6 +1490,9 @@ begin
       if IntLikeVal(B) = 0 then
         raise EOperatorZeroDivisionError.Create(
           'integer division or modulo by zero');
+      { the one quotient that does not fit; the processor would stop here }
+      if (IntLikeVal(A) = Low(Int64)) and (IntLikeVal(B) = -1) then
+        Exit(JsonNumber(-NumAsDouble(A)));
       Exit(JsonInt(FloorDivInt64(IntLikeVal(A), IntLikeVal(B))));
     end;
     if NumAsDouble(B) = 0.0 then
@@ -1488,6 +1550,9 @@ begin
       if IB = 0 then
         raise EOperatorZeroDivisionError.Create(
           'integer modulo by zero');
+      { no rest; the processor would stop at the smallest number }
+      if IB = -1 then
+        Exit(JsonInt(0));
       IQ := FloorDivInt64(IA, IB);
       { the rest that belongs to the quotient rounded down }
       Exit(JsonInt(IA - IQ * IB));
@@ -1526,76 +1591,26 @@ begin
   Move(Bits, Result, SizeOf(Result));
 end;
 
-{ a product that is too big becomes infinity }
-function FMul(A, B: Double): Double;
-begin
-  try
-    Result := A * B;
-  except
-    { negative when exactly one of the two is }
-    on EOverflow do
-      Result := InfWithSign((A < 0) <> (B < 0));
-  end;
-end;
-
 { X to the power Y as floats }
 function FloatPow(X, Y: Double): Double;
-var
-  Yi, I: Integer;
-  Acc, AX: Double;
 begin
-  { a whole exponent: square and multiply }
-  if Y = Round(Y) then
-  begin
-    { too many steps for that }
-    if Y > 1000000 then
-      Exit(Math.Power(X, Y));
-    Yi := Round(Y);
-    if Yi >= 0 then
-    begin
-      Acc := 1.0;
-      AX := X;
-      while Yi > 0 do
-      begin
-        { this bit of the exponent is set: multiply it in }
-        if (Yi and 1) = 1 then
-          Acc := FMul(Acc, AX);
-        Yi := Yi shr 1;
-        if Yi > 0 then
-          { the next square, unless it was the last bit }
-          AX := FMul(AX, AX);
-      end;
-      Exit(Acc);
-    end
-    else
-    begin
-      { a negative exponent: the same, then one over it }
-      Acc := 1.0;
-      AX := X;
-      Yi := -Yi;
-      while Yi > 0 do
-      begin
-        if (Yi and 1) = 1 then
-          Acc := FMul(Acc, AX);
-        Yi := Yi shr 1;
-        if Yi > 0 then
-          AX := FMul(AX, AX);
-      end;
-      Exit(1.0 / Acc);
-    end;
-  end;
   { the root of a negative number is complex }
-  if X < 0 then
+  if (X < 0) and not (IsInfinite(X) or IsInfinite(Y)) and (Frac(Y) <> 0) then
     raise EOperatorError.Create(
       'pow() complex result not representable');
-  Result := Math.Power(X, Y);
+  try
+    Result := MathX.Pow(X, Y);
+  except
+    { too large: infinity, negative for an odd power of a negative number }
+    on EMathError do
+      Result := InfWithSign((X < 0) and (Frac(Y * 0.5) <> 0));
+  end;
 end;
 
 { A ** B }
 function BinPow(A, B: TJsonValue; const Sym: string): TJsonValue;
 var
   Base, Exp: Int64;
-  I: Integer;
   Acc: Int64;
   Overflow: Boolean;
 begin
@@ -1613,15 +1628,18 @@ begin
       begin
         Acc := 1;
         Overflow := False;
-        { multiply step by step, watching the size }
-        for I := 1 to Exp do
+        { with -1, 0 and 1 the exponent may be huge; only whether it is odd
+          matters }
+        if (Exp > 0) and (Base >= -1) and (Base <= 1) then
+          Exp := 2 - (Exp and 1);
+        { multiply step by step, watching the size; at most 63 steps }
+        while Exp > 0 do
         begin
-          if (Acc <> 0) and (Base <> 0) and
-            (Mag64(Acc) > UInt64(High(Int64)) div Mag64(Base)) then
-            Overflow := True;
+          Overflow := not ProductFits(Acc, Base);
           if Overflow then
             Break;
           Acc := Acc * Base;
+          Dec(Exp);
         end;
         if not Overflow then
           Exit(JsonInt(Acc));

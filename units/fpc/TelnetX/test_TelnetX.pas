@@ -46,6 +46,33 @@ begin
   Check(Ok, What);
 end;
 
+{ values from Python 3.12 for faults that were found while commenting }
+procedure TestLaterFixes;
+var
+  T: TTerminal;
+
+  procedure Fill;
+  begin
+    TelnetX.TerminalInit(T, 4, 3);
+    TelnetX.TerminalFeed(T, #27'[1;1Habcd'#27'[2;1Hefgh'#27'[3;1Hijk');
+    TelnetX.TerminalFeed(T, #27'[2;2H');
+  end;
+
+begin
+  { from the cursor to the end: whole lines below it }
+  Fill;
+  TelnetX.TerminalFeed(T, #27'[0J');
+  Check(TelnetX.TerminalLine(T, 0) = 'abcd', 'ED 0 above');
+  Check(TelnetX.TerminalLine(T, 1) = 'e', 'ED 0 cursor line');
+  Check(TelnetX.TerminalLine(T, 2) = '', 'ED 0 below');
+  { from the start to the cursor: whole lines above it }
+  Fill;
+  TelnetX.TerminalFeed(T, #27'[1J');
+  Check(TelnetX.TerminalLine(T, 0) = '', 'ED 1 above');
+  Check(TelnetX.TerminalLine(T, 1) = '  gh', 'ED 1 cursor line');
+  Check(TelnetX.TerminalLine(T, 2) = 'ijk', 'ED 1 below');
+end;
+
 var
   P: TTelnetParser;
   Ev: TTelnetEvents;
@@ -163,6 +190,8 @@ begin
   Check(TerminalLine(T, 1) = 'klm', 'terminal autowrap line1');
   TerminalFeed(T, #27 + '[31mRED');
   Check(TerminalLine(T, 1) = 'klmRED', 'terminal SGR ignored content kept');
+
+  TestLaterFixes;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

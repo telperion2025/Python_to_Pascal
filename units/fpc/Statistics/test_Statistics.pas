@@ -43,6 +43,15 @@ begin
   end;
 end;
 
+{ values from Python 3.12 for faults that were found while commenting }
+procedure TestLaterFixes;
+begin
+  Check(Statistics.NormalDistCdf(Statistics.NormalDist(0, 1e-5), 1e308)
+    = 1.0, 'cdf far above');
+  Check(Statistics.NormalDistCdf(Statistics.NormalDist(0, 1e-5), -1e308)
+    = 0.0, 'cdf far below');
+end;
+
 var
   Cuts: TDoubleArray;
   Modes: TDoubleArray;
@@ -564,6 +573,8 @@ begin
   Multimode(Empty, Modes);
   Check(Length(Modes) = 0, 'multimode empty');
   CheckNear(0.0, HarmonicMean([0]), 'harmonic_mean zero returns 0');
+
+  TestLaterFixes;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

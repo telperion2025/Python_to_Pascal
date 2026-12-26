@@ -2781,7 +2781,7 @@ var
   Data: string;
   {$IFDEF UNIX}
   Fd: LongInt;
-  N: TSsize;
+  N, Done: TSsize;
   {$ELSE}
   FS: TFileStream;
   {$ENDIF}
@@ -2823,9 +2823,15 @@ begin
                 Data := Src.Read(COPY_BUFSIZE);
                 if Data = '' then
                   Break;
-                N := fpWrite(Fd, Data[1], Length(Data));
-                if N < 0 then
-                  raise OsErrNoFile(fpgeterrno);
+                Done := 0;
+                { a write may take only a part of the data }
+                while Done < Length(Data) do
+                begin
+                  N := fpWrite(Fd, Data[Done + 1], Length(Data) - Done);
+                  if N < 0 then
+                    raise OsErrNoFile(fpgeterrno);
+                  Inc(Done, N);
+                end;
               until False;
             finally
               fpClose(Fd);

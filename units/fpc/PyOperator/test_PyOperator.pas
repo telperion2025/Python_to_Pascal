@@ -233,6 +233,57 @@ begin
   end;
 end;
 
+{ values from Python 3.12 for faults that were found while commenting }
+procedure TestLaterFixes;
+
+  function P(const S: string): TJsonValue;
+  begin
+    Result := Json.JsonParse(S);
+  end;
+
+  procedure Same(const Expected: string; const V: TJsonValue;
+    const What: string);
+  begin
+    Check(Json.JsonDump(V) = Expected, What + ': ' + Json.JsonDump(V));
+  end;
+
+const
+  Lowest = '-9223372036854775808';
+var
+  L: TJsonValue;
+begin
+  { the result does not fit in 64 bits, so it becomes a float }
+  Same('9.223372036854776e+18', PyOperator.OpSub(P('0'), P(Lowest)),
+    '0 - lowest');
+  Same('0', PyOperator.OpSub(P(Lowest), P(Lowest)), 'lowest - lowest');
+  Same('9.223372036854776e+18', PyOperator.OpFloorDiv(P(Lowest),
+    P('-1')), 'lowest // -1');
+  Same('0', PyOperator.OpMod(P(Lowest), P('-1')), 'lowest % -1');
+  Same(Lowest, PyOperator.OpMul(P('-4611686018427387904'), P('2')),
+    'product is the lowest number');
+  Same(Lowest, PyOperator.OpPow(P('-2'), P('63')), '(-2) ** 63');
+  Same('1', PyOperator.OpPow(P('1'), P('4294967297')), '1 ** large');
+  Same('-1', PyOperator.OpPow(P('-1'), P('4294967297')),
+    '(-1) ** large');
+  Same('34.00394858615784', PyOperator.OpPow(P('1.1'), P('37')),
+    '1.1 ** 37');
+  Same('3.4364476540328197', PyOperator.OpPow(P('1.0001'), P('12345')),
+    '1.0001 ** 12345');
+  { a whole number is not rounded for the comparison }
+  Check(not PyOperator.OpEq(P('9007199254740993'),
+    P('9007199254740992.0')), '2**53 + 1 = float');
+  Check(PyOperator.OpGt(P('9007199254740993'), P('9007199254740992.0')),
+    '2**53 + 1 > float');
+  Check(PyOperator.OpLt(P('9223372036854775807'),
+    P('9223372036854775808.0')), '2**63 - 1 < float');
+  Check(PyOperator.OpLt(P('-2.5'), P('-2')), '-2.5 < -2');
+  L := P('[0,1,2,3]');
+  PyOperator.OpSetItem(L, PyOperator.SliceKeyOf(
+    PyOperator.SliceRange(3, 1)), P('[9]'));
+  Check(Json.JsonDump(L) = Json.JsonDump(P('[0,1,2,9,3]')),
+    'slice with the end before the start');
+end;
+
 begin
   PassCount := 0;
   FailCount := 0;
@@ -397,6 +448,8 @@ begin
   Check(OpIsNot(Lst, Dct), 'is_not distinct lists golden');
 
   TestGoldens;
+
+  TestLaterFixes;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

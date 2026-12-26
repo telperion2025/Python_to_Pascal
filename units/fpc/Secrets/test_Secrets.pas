@@ -110,6 +110,32 @@ begin
         Result := False;
 end;
 
+{ values from Python 3.12 for faults that were found while commenting }
+procedure TestLaterFixes;
+var
+  R: TSystemRandom;
+  I: Integer;
+  Ok: Boolean;
+begin
+  R := TSystemRandom.Create;
+  try
+    Ok := True;
+    for I := 1 to 50 do
+    begin
+      if R.RandInt(High(Int64) - 1, High(Int64)) < High(Int64) - 1 then
+        Ok := False;
+      if R.RandInt(5, High(Int64)) < 5 then
+        Ok := False;
+      R.RandInt(Low(Int64), High(Int64));
+      if R.RandRange(Low(Int64), High(Int64)) = High(Int64) then
+        Ok := False;
+    end;
+    Check(Ok, 'ranges up to the highest number');
+  finally
+    R.Free;
+  end;
+end;
+
 begin
   SR := TSystemRandom.Create;
 
@@ -325,6 +351,8 @@ begin
   Check(not CompareDigest('abc', 'abd'), 'compare_digest str differ golden');
 
   SR.Free;
+
+  TestLaterFixes;
 
   if TestFinish <> 0 then
     Halt(1);

@@ -2766,6 +2766,20 @@ begin
       [ExpectedBits, GotBits]));
 end;
 
+{ values from Python 3.12 for faults that were found while commenting }
+procedure TestLaterFixes;
+begin
+  { a lone half in front of a pair }
+  Check(Json.JsonParse('"\ud800\ud83d\ude00"').StringValue =
+    #$ED#$A0#$80#$F0#$9F#$98#$80, 'lone surrogate then a pair');
+  Check(Json.JsonParse('"\ud800\ud800"').StringValue =
+    #$ED#$A0#$80#$ED#$A0#$80, 'two lone surrogates');
+  Check(Json.JsonParse('"\ud800\u0041"').StringValue =
+    #$ED#$A0#$80'A', 'lone surrogate then a letter');
+  Check(Json.JsonDump(Json.JsonString('a'#127)) = '"a\u007f"',
+    'DEL is escaped');
+end;
+
 var
   V: TJsonValue;
   FRI: Integer;
@@ -3027,6 +3041,8 @@ begin
       FormatSettings.ThousandSeparator := SaveThouSep;
     end;
   end;
+
+  TestLaterFixes;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then
