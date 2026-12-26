@@ -335,6 +335,7 @@ type
 constructor TServerRequest.Create(ASock: TPySocket);
 begin
   inherited Create;
+  { a connection of its own }
   FSock := ASock;
 end;
 
@@ -343,12 +344,14 @@ constructor TServerRequest.Create(const APacket: TByteArray;
 begin
   inherited Create;
   FPacket := APacket;
+  { a packet; the socket belongs to the server }
   FSock := ASock;
   FIsPacket := True;
 end;
 
 destructor TServerRequest.Destroy;
 begin
+  { only a connection is closed here }
   if not FIsPacket then
     FSock.Free;
   inherited Destroy;
@@ -360,6 +363,7 @@ constructor TBaseServer.Create(const Address: TSockAddress;
   HandlerClass: TRequestHandlerClass; BindAndActivate: Boolean);
 begin
   inherited Create;
+  { the values that Python's classes have }
   FTimeout := TimeoutNone;
   FAddressFamily := AF_INET;
   FSocketType := SOCK_STREAM;
@@ -370,10 +374,13 @@ begin
   FMaxChildren := 40;
   {$ENDIF}
   if Concurrency = scForking then
+    { collect old children now and then }
     FTimeout := 300;
+  { a class of the program can change them before the socket is made }
   InitAttributes;
   FServerAddress := Address;
   FHandlerClass := HandlerClass;
+  { not set yet, as the server has not run }
   FIsShutDown := TThrEvent.Create;
   FSocket := TPySocket.Create(FAddressFamily, FSocketType);
   if BindAndActivate then
@@ -387,6 +394,7 @@ end;
 constructor TBaseServer.Create(const Host: string; Port: Integer;
   HandlerClass: TRequestHandlerClass; BindAndActivate: Boolean);
 begin
+  { a host and a port make the address }
   Create(InetAddr(Host, Port), HandlerClass, BindAndActivate);
 end;
 
@@ -394,6 +402,7 @@ destructor TBaseServer.Destroy;
 var
   I: Integer;
 begin
+  { not closed by the program }
   if (FSocket <> nil) and not FSocket.Closed then
     try
       ServerClose;
@@ -416,12 +425,14 @@ end;
 
 class function TBaseServer.Concurrency: TServerConcurrency;
 begin
+  { one request after the other }
   Result := scNone;
 end;
 
 procedure TBaseServer.ServerBind;
 begin
   if FReuseAddress then
+    { allows a new start while old connections are still ending }
     FSocket.SetSockOpt(SOL_SOCKET, SO_REUSEADDR, 1);
   {$IFDEF UNIX}
   { Since Linux 6.12.9, SO_REUSEPORT is not allowed on other address
@@ -431,6 +442,7 @@ begin
     FSocket.SetSockOpt(SOL_SOCKET, SO_REUSEPORT, 1);
   {$ENDIF}
   FSocket.Bind(FServerAddress);
+  { the port is known only now if it was 0 }
   FServerAddress := FSocket.GetSockName;
 end;
 
@@ -449,6 +461,7 @@ var
   Selector: TServerSelector;
   Ready: Boolean;
 begin
+  { Shutdown waits for this event }
   FIsShutDown.Clear;
   try
     { XXX: Consider using another file descriptor or connecting to the
@@ -461,6 +474,7 @@ begin
       while not FShutdownRequest do
       begin
         if PollInterval = TimeoutNone then
+          { nil means that nothing came }
           Ready := Selector.SelectNone <> nil
         else
           Ready := Selector.SelectTimeout(PollInterval) <> nil;
@@ -469,19 +483,23 @@ begin
         if FShutdownRequest then
           Break;
         if Ready then
+          { take the request }
           HandleRequestNoblock;
+        { a place for regular work of the program }
         ServiceActions;
       end;
     finally
       Selector.Free;
     end;
   finally
+    { ready for another start }
     FShutdownRequest := False;
     FIsShutDown.SetEvent;
   end;
 end;
 
 procedure TBaseServer.Shutdown;
+{ tell the loop to stop and wait until it has }
 begin
   FShutdownRequest := True;
   FIsShutDown.Wait;
@@ -490,6 +508,7 @@ end;
 procedure TBaseServer.ServiceActions;
 begin
   {$IFDEF UNIX}
+  { children that have ended are collected in each round }
   if Concurrency = scForking then
     CollectChildren;
   {$ENDIF}
@@ -521,6 +540,7 @@ var
 begin
   { Support people who used socket.settimeout() to escape HandleRequest
     before Timeout was available. }
+  { the shorter one of the two times counts }
   Limit := FSocket.GetTimeout;
   if Limit = TimeoutNone then
     Limit := FTimeout
@@ -532,6 +552,7 @@ begin
   Remaining := Limit;
   Selector := TServerSelector.Create;
   try
+    { wait until a client comes }
     Selector.RegisterFd(Fileno, EVENT_READ);
     repeat
       if Limit = TimeoutNone then
@@ -545,6 +566,7 @@ begin
       end;
       if Limit <> TimeoutNone then
       begin
+        { nobody came in time }
         if MonotonicNs >= Deadline then
         begin
           HandleTimeout;
@@ -566,6 +588,7 @@ var
   ClientAddress: TSockAddress;
 begin
   try
+    { the client may be gone again }
     Request := GetRequest(ClientAddress);
   except
     on E: EPyOSError do
@@ -573,9 +596,11 @@ begin
   end;
   try
     if VerifyRequest(Request, ClientAddress) then
+      { an error in a request must not stop the server }
       try
         ProcessRequest(Request, ClientAddress);
       except
+        { this one stops the program, so pass it on }
         on E: EAbort do
         begin
           ShutdownRequest(Request);
@@ -590,6 +615,7 @@ begin
     else
       ShutdownRequest(Request);
   finally
+    { a thread that still uses it will free it }
     if not Request.Kept then
       Request.Free;
   end;
@@ -598,12 +624,14 @@ end;
 function TBaseServer.GetRequest(out ClientAddress: TSockAddress):
   TServerRequest;
 begin
+  { wait for the client and get its address }
   Result := TServerRequest.Create(FSocket.Accept(ClientAddress));
 end;
 
 function TBaseServer.VerifyRequest(Request: TServerRequest;
   const ClientAddress: TSockAddress): Boolean;
 begin
+  { a program can refuse clients here }
   Result := True;
 end;
 
@@ -615,17 +643,21 @@ begin
   case Concurrency of
     scNone:
       begin
+        { answer first, then close the connection }
         FinishRequest(Request, ClientAddress);
         ShutdownRequest(Request);
       end;
     scThreading:
       begin
+        { tidy up, so that the list does not grow for ever }
         ReapThreads;
+        { the thread frees the request }
         Request.Kept := True;
         Thread := TRequestThread.Create;
         Thread.FServer := Self;
         Thread.FRequest := Request;
         Thread.FClientAddress := ClientAddress;
+        { a daemon does not keep the program from ending }
         Thread.Daemon := FDaemonThreads;
         SetLength(FThreads, Length(FThreads) + 1);
         FThreads[High(FThreads)] := Thread;
@@ -633,6 +665,7 @@ begin
       end;
     scForking:
       {$IFDEF UNIX}
+      { the child process does the work }
       ProcessInChild(Request, ClientAddress);
       {$ELSE}
       raise EPyNotImplementedError.Create('no fork() on Windows');
@@ -645,6 +678,7 @@ procedure TBaseServer.FinishRequest(Request: TServerRequest;
 var
   Handler: TBaseRequestHandler;
 begin
+  { a new handler for each request }
   Handler := FHandlerClass.Create(Request, ClientAddress, Self);
   try
     Handler.Run;
@@ -658,6 +692,7 @@ begin
   try
     { explicitly shutdown. socket.close() merely releases the socket and
       waits for GC to perform the actual close. }
+    { no more data will come, but the client can still read }
     Request.Sock.Shutdown(SHUT_WR);
   except
     on E: EPyOSError do
@@ -668,6 +703,7 @@ end;
 
 procedure TBaseServer.CloseRequest(Request: TServerRequest);
 begin
+  { the socket goes, the object stays }
   Request.Sock.Close;
 end;
 
@@ -687,8 +723,10 @@ begin
   Client := AddrRepr(ClientAddress);
   if (ClientAddress.Shape = asUnix) and
     (Copy(ClientAddress.Path, 1, 1) <> #0) then
+    { a path without quotes }
     Client := ClientAddress.Path;
   Name := E.ClassName;
+  { the name of the Python class if there is one }
   if E is EPyError then
     Name := EPyError(E).PyName;
   if E.Message <> '' then
@@ -701,7 +739,9 @@ end;
 
 procedure TBaseServer.ServerClose;
 begin
+  { no more clients }
   FSocket.Close;
+  { let the running requests finish }
   if FBlockOnClose then
     JoinThreads;
   {$IFDEF UNIX}
@@ -714,6 +754,7 @@ end;
 
 procedure TRequestThread.Run;
 begin
+  { the work of the thread }
   FServer.ProcessRequestThread(FRequest, FClientAddress);
 end;
 
@@ -726,6 +767,7 @@ begin
         FinishRequest(Request, ClientAddress);
       except
         on E: EAbort do
+          { as above: this one is not hidden }
           raise;
         on E: Exception do
           HandleError(Request, ClientAddress, E);
@@ -745,6 +787,7 @@ var
 begin
   N := 0;
   for I := 0 to High(FThreads) do
+    { keep the ones that run, moved to the front }
     if FThreads[I].IsAlive then
     begin
       FThreads[N] := FThreads[I];
@@ -761,6 +804,7 @@ var
   I: Integer;
 begin
   for I := 0 to High(FThreads) do
+    { daemons are left alone }
     if not FThreads[I].Daemon then
       FThreads[I].Join;
   ReapThreads;
@@ -771,6 +815,7 @@ end;
 {$IFDEF UNIX}
 function TBaseServer.ActiveChildren: Integer;
 begin
+  { how many children are still running }
   Result := Length(FChildren);
 end;
 
@@ -780,6 +825,7 @@ var
 begin
   N := 0;
   for I := 0 to High(FChildren) do
+    { close the gap }
     if FChildren[I] <> Pid then
     begin
       FChildren[N] := FChildren[I];
@@ -796,6 +842,7 @@ begin
   repeat
     Status := 0;
     Result := FpWaitPid(Pid, Status, Flags);
+  { a signal interrupted the waiting: try again }
   until (Result >= 0) or (FpGetErrno <> ESysEINTR);
 end;
 
@@ -850,12 +897,14 @@ begin
   Flush(ErrOutput);
   Pid := FpFork;
   if Pid < 0 then
+    { no new process: report the error }
     raise EPyOSError.CreateErrno(FpGetErrno, SysErrorMessage(FpGetErrno));
   if Pid > 0 then
   begin
     { Parent process }
     SetLength(FChildren, Length(FChildren) + 1);
     FChildren[High(FChildren)] := Pid;
+    { the child has a copy of the connection }
     CloseRequest(Request);
     Exit;
   end;
@@ -886,6 +935,7 @@ end;
 procedure TUDPServer.InitAttributes;
 begin
   inherited InitAttributes;
+  { packets instead of a stream }
   SocketType := SOCK_DGRAM;
 end;
 
@@ -899,6 +949,7 @@ function TUDPServer.GetRequest(out ClientAddress: TSockAddress):
 var
   Data: TByteArray;
 begin
+  { a packet is a whole request }
   Data := Socket.RecvFrom(MaxPacketSize, ClientAddress);
   Result := TServerRequest.Create(Data, Socket);
 end;
@@ -919,6 +970,7 @@ end;
 
 class function TThreadingTCPServer.Concurrency: TServerConcurrency;
 begin
+  { only the way of handling requests differs }
   Result := scThreading;
 end;
 
@@ -941,11 +993,13 @@ end;
 procedure TUnixStreamServer.InitAttributes;
 begin
   inherited InitAttributes;
+  { a path in the file system instead of a host }
   AddressFamily := AF_UNIX;
 end;
 
 procedure TUnixDatagramServer.InitAttributes;
 begin
+  { the same for packets }
   inherited InitAttributes;
   AddressFamily := AF_UNIX;
 end;
@@ -978,12 +1032,14 @@ constructor TBaseRequestHandler.Create(ARequest: TServerRequest;
 begin
   inherited Create;
   FRequest := ARequest;
+  { kept for Handle, which has no parameters }
   FClientAddress := AClientAddress;
   FServer := AServer;
 end;
 
 procedure TBaseRequestHandler.Run;
 begin
+  { Finish runs even when Handle fails }
   Setup;
   try
     Handle;
@@ -1020,6 +1076,7 @@ begin
   FRBufSize := -1;
   FWBufSize := 0;
   FTimeout := TimeoutNone;
+  { a class of the program can change them }
   InitAttributes;
 end;
 
@@ -1036,15 +1093,18 @@ end;
 
 function TStreamRequestHandler.GetConnection: TPySocket;
 begin
+  { another name for the same socket }
   Result := Request.Sock;
 end;
 
 procedure TStreamRequestHandler.Setup;
 begin
+  { the time limit of the handler, not of the server }
   if FTimeout <> TimeoutNone then
     Connection.SetTimeout(FTimeout);
   if FDisableNagle then
     Connection.SetSockOpt(IPPROTO_TCP, TCP_NODELAY, 1);
+  { one file to read from and one to write to }
   FRFile := Connection.MakeBinary('rb', FRBufSize);
   if FWBufSize = 0 then
     FWFile := TSocketWriter.Create(Connection)
@@ -1054,6 +1114,7 @@ end;
 
 procedure TStreamRequestHandler.Finish;
 begin
+  { the handler may have closed it itself }
   if not FWFile.Closed then
     try
       FWFile.Flush;
@@ -1070,6 +1131,7 @@ function TStreamRequestHandler.ReadLine: string;
 var
   Line: TByteArray;
 begin
+  { the bytes of a line, with its line end }
   Line := FRFile.ReadLine;
   Result := '';
   SetString(Result, PAnsiChar(Line), Length(Line));
@@ -1093,6 +1155,7 @@ end;
 
 function TSocketWriter.WriteBuf(Buf: PByte; Count: SizeInt): SizeInt;
 begin
+  { sends everything, so no part is left over }
   FSock.SendAllBuf(Buf, Count);
   Result := Count;
 end;
@@ -1121,12 +1184,14 @@ end;
 
 procedure TDatagramRequestHandler.Setup;
 begin
+  { the packet is read like a file }
   FRFile := TBytesIO.Create(Packet);
   FWFile := TBytesIO.Create;
 end;
 
 procedure TDatagramRequestHandler.Finish;
 begin
+  { everything that was written goes back as one packet }
   Socket.SendTo(FWFile.GetValue, ClientAddress);
 end;
 

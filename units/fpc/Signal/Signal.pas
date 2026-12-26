@@ -224,6 +224,7 @@ uses
   {$IFDEF WINDOWS}, Windows, WinSock2{$ENDIF};
 
 type
+  { what to do for one signal, and whether it has come }
   TSignalSlot = record
     Kind: TSignalHandlerKind;
     Handler: TSignalHandler;
@@ -242,6 +243,7 @@ var
 
 {$IFDEF LINUX}
 const
+  { numbers of the kernel, for the calls below }
   SA_ONSTACK = $08000000;
   SA_RESTART = $10000000;
   C_EINTR = 4;
@@ -285,6 +287,7 @@ type
   end;
   PCTimeSpec = ^TCTimeSpec;
 
+{ the C library's own calls }
 function c_errno_location: PInteger; cdecl;
   external 'c' name '__errno_location';
 function c_sigaction(Sig: LongInt; Act, OldAct: PCSigAction): LongInt;
@@ -331,6 +334,7 @@ const
 
 function LibcErrno: Integer;
 begin
+  { where the C library puts its error number }
   Result := c_errno_location^;
 end;
 
@@ -386,6 +390,7 @@ end;
 
 function OSErr(E: Integer): ESignalOSError;
 begin
+  { Python's text and the name of its exception class }
   Result := ESignalOSError.CreateFmt('[Errno %d] %s', [E, ErrnoText(E)]);
   Result.PyName := OSErrorName(E);
   Result.Errno := E;
@@ -408,6 +413,7 @@ end;
 function CeilF(X: Double): Double;
 begin
   Result := Int(X);
+  { Int cuts off, so numbers above it need one more }
   if Result < X then
     Result := Result + 1;
 end;
@@ -421,14 +427,18 @@ var
   SaveErrno: Integer;
   {$ENDIF}
 begin
+  { not a signal }
   if (Signum < 1) or (Signum >= NSIG) then
     Exit;
+  { only note it; the handler of the program runs later, at a safe place }
   Slots[Signum].Tripped := True;
   IsTripped := True;
+  { also wake a program that waits for this descriptor }
   if WakeupFd <> -1 then
   begin
     B := Byte(Signum);
     {$IFDEF LINUX}
+    { the interrupted code may be about to look at the error number }
     SaveErrno := LibcErrno;
     c_write(WakeupFd, @B, 1);
     { a failed write is not reported (see the header) }
@@ -443,6 +453,7 @@ end;
 
 procedure CSignalHandler(Signum: LongInt); cdecl;
 begin
+  { the system may call this at any moment, so it does very little }
   TripSignal(Signum);
   {$IFDEF WINDOWS}
   { no sigaction: the C runtime resets the handler before calling it }
@@ -460,6 +471,7 @@ begin
   FillChar(Old, SizeOf(Old), 0);
   Act.Handler := H;
   c_sigemptyset(@Act.Mask);
+  { use the other stack if there is one, and do not restart calls }
   Act.Flags := SA_ONSTACK;
   Ok := c_sigaction(Signum, @Act, @Old) <> -1;
   Result := Old.Handler;
@@ -470,6 +482,7 @@ var
   Old: TCSigAction;
 begin
   FillChar(Old, SizeOf(Old), 0);
+  { without a new handler this only asks for the old one }
   Ok := c_sigaction(Signum, nil, @Old) <> -1;
   Result := Old.Handler;
 end;
@@ -478,6 +491,7 @@ end;
 function OsSetSig(Signum: Integer; H: Pointer; out Ok: Boolean): Pointer;
 begin
   Result := Pointer(crt_signal(Signum, TCHandler(H)));
+  { -1 is an error here }
   Ok := PtrInt(Result) <> -1;
 end;
 
@@ -498,6 +512,7 @@ var
   H: Pointer;
   Ok: Boolean;
 begin
+  { only once, as soon as something needs it }
   if SlotsInit then
     Exit;
   SlotsInit := True;
@@ -506,6 +521,7 @@ begin
     Slots[I].Tripped := False;
     Slots[I].Handler := nil;
     Slots[I].Kind := shNone;
+    { there is no signal 0 }
     if I = 0 then
       Continue;
     {$IFDEF WINDOWS}
@@ -518,8 +534,10 @@ begin
     H := OsGetSig(I, Ok);
     if not Ok then
       Continue;
+    { nil is the default, 1 means to ignore it }
     if H = nil then
       Slots[I].Kind := shDefault
+    { anything else was set by other code and reads as None }
     else if H = Pointer(1) then
       Slots[I].Kind := shIgnore;
   end;
@@ -534,6 +552,7 @@ end;
 { ---- dispositions ---- }
 
 function SignalDisposeDefault: TSignalDisposition;
+{ the values a program can give to SignalSignal }
 begin
   Result.Kind := shDefault;
   Result.Handler := nil;
@@ -573,6 +592,7 @@ procedure SignalDefaultIntHandler(Signum: Integer);
 var
   E: ESignalKeyboardInterrupt;
 begin
+  { what Ctrl+C does when the program has no handler }
   E := ESignalKeyboardInterrupt.Create('');
   E.PyName := 'KeyboardInterrupt';
   raise E;
@@ -587,13 +607,16 @@ var
 begin
   Result := 0;
   EnsureInit;
+  { nothing has come: the usual case }
   if not IsTripped then
     Exit;
+  { cleared first, so that a signal from now on is seen by the next call }
   IsTripped := False;
   for I := 1 to NSIG - 1 do
   begin
     if not Slots[I].Tripped then
       Continue;
+    { each signal is handled once, even if it came several times }
     Slots[I].Tripped := False;
     Slot := Slots[I];
     { no Python handler: CPython reports 'Signal %i ignored due to race
@@ -601,6 +624,7 @@ begin
     if not (Slot.Kind in [shHandler, shDefaultIntHandler]) then
       Continue;
     try
+      { the number of handlers that ran }
       Inc(Result);
       if Slot.Kind = shDefaultIntHandler then
         SignalDefaultIntHandler(I)
@@ -622,6 +646,7 @@ end;
 { ---- signal / getsignal ---- }
 
 function SignalSignal(Signum: Integer;
+  { set a new handler and give back the old one }
   const Disp: TSignalDisposition): TSignalDisposition;
 var
   Func: Pointer;
@@ -638,6 +663,7 @@ begin
   end;
   {$ENDIF}
   CheckRange(Signum);
+  { what the system has to do when the signal comes }
   case Disp.Kind of
     shHandler, shDefaultIntHandler:
       Func := @CSignalHandler;
@@ -653,6 +679,7 @@ begin
       raise E;
     end;
   end;
+  { a handler without a routine }
   if (Disp.Kind = shHandler) and not Assigned(Disp.Handler) then
   begin
     E := ESignalTypeError.Create('signal handler must be ' +
@@ -665,6 +692,7 @@ begin
   OsSetSig(Signum, Func, Ok);
   if not Ok then
     raise OSErr(LibcErrno);
+  { now remember what to call later }
   Result := SlotDisposition(Signum);
   Slots[Signum].Kind := Disp.Kind;
   Slots[Signum].Handler := Disp.Handler;
@@ -674,6 +702,7 @@ function SignalIsDefault(Signum: Integer): Boolean;
 var
   Ok: Boolean;
 begin
+  { ask the system, not the table }
   Result := (OsGetSig(Signum, Ok) = nil) and Ok;
 end;
 
@@ -713,6 +742,7 @@ begin
   {$ENDIF}
   if Err <> 0 then
     raise OSErr(LibcErrno);
+  { a signal to this program has come by now, so handle it }
   SignalCheckSignals;
 end;
 
@@ -728,6 +758,7 @@ begin
   P := c_strsignal(Signum);
   if P <> nil then
     Text := string(P);
+  { the C library has a text for unknown numbers too }
   Result := (P <> nil) and (Pos('Unknown signal', Text) = 0);
   if not Result then
     Text := '';
@@ -754,6 +785,7 @@ var
 begin
   Result := nil;
   N := 0;
+  { test each number in turn }
   for I := 1 to NSIG - 1 do
     if c_sigismember(@S, I) = 1 then
     begin
@@ -768,6 +800,7 @@ procedure ArrayToSigSet(const A: array of Integer; out S: TCSigSet);
 var
   I: Integer;
 begin
+  { start with an empty set }
   c_sigemptyset(@S);
   for I := 0 to High(A) do
   begin
@@ -785,12 +818,14 @@ function SignalValidSignals: TIntArray;
 var
   S: TCSigSet;
 begin
+  { a full set holds all signals that the C library allows }
   if (c_sigemptyset(@S) <> 0) or (c_sigfillset(@S) <> 0) then
     raise OSErr(LibcErrno);
   Result := SigSetToArray(S);
 end;
 {$ENDIF}
 {$IFDEF WINDOWS}
+{ the seven that the C runtime of Windows knows }
 begin
   Result := nil;
   SetLength(Result, 7);
@@ -824,12 +859,14 @@ begin
     Fl := c_fcntl(Fd, F_GETFL);
     if Fl < 0 then
       raise OSErr(LibcErrno);
+    { a full pipe must not block the handler }
     if (Fl and O_NONBLOCK) = 0 then
       raise ValueErr(Format('the fd %d must be in non-blocking mode',
         [Fd]));
     {$ENDIF}
     {$IFDEF WINDOWS}
     ResSize := SizeOf(Res);
+    { only a socket has this option }
     if getsockopt(TSocket(Fd), SOL_SOCKET, SO_ERROR, PChar(@Res),
       ResSize) <> 0
       then
@@ -844,6 +881,7 @@ begin
     WakeupIsSocket := True;
     {$ENDIF}
   end;
+  { give back the one used before }
   Result := WakeupFd;
   WakeupFd := Fd;
   { WarnOnFullBuffer only chooses whether a failed write is reported,
@@ -854,6 +892,7 @@ end;
 { ---- Signals enum ---- }
 
 function SignalName(Signum: Integer): string;
+{ the names differ between the systems }
 begin
   case Signum of
     {$IFDEF LINUX}
@@ -909,6 +948,7 @@ end;
 
 function SignalEnum(Signum: Integer): Integer;
 begin
+  { only numbers that have a name }
   if SignalName(Signum) = '' then
     raise ValueErr(Format('%d is not a valid Signals', [Signum]));
   Result := Signum;
@@ -924,6 +964,7 @@ function SignalNumberOf(const Name: string; out Num: Integer): Boolean;
 var
   I: Integer;
 begin
+  { -1 is not a signal, but it does no harm to try }
   for I := -1 to NSIG - 1 do
     if (SignalName(I) <> '') and (SignalName(I) = Name) then
     begin
@@ -957,11 +998,13 @@ end;
 
 function SignalAlarm(Seconds: Cardinal): Cardinal;
 begin
+  { 0 stops the alarm; the result is the time that was left }
   Result := c_alarm(Seconds);
 end;
 
 procedure SignalPause;
 begin
+  { wait for a signal, then run its handler }
   c_pause;
   SignalCheckSignals;
 end;
@@ -973,6 +1016,7 @@ var
   Ns, Us: Int64;
   X: Double;
 begin
+  { first to billionths of a second, then to millionths }
   X := CeilF(D * 1e9);
   if (X >= 9.2233720368547758e18) or (X < -9.2233720368547758e18) then
     raise ESignalError.Create('timestamp too large to convert to C ' +
@@ -995,6 +1039,7 @@ end;
 
 function ItimerRetval(const V: TCItimerVal): TItimerValue;
 begin
+  { both parts in seconds }
   Result.Delay := V.Value.Sec + V.Value.USec * 1e-6;
   Result.Interval := V.Interval.Sec + V.Interval.USec * 1e-6;
 end;
@@ -1012,6 +1057,7 @@ function SignalSetItimer(Which: Integer; Seconds: Double;
 var
   New, Old: TCItimerVal;
 begin
+  { when to begin, and how long between two signals after that }
   TimevalFromDouble(Seconds, New.Value);
   TimevalFromDouble(Interval, New.Interval);
   FillChar(Old, SizeOf(Old), 0);
@@ -1037,8 +1083,10 @@ var
 begin
   CheckRange(Signum);
   FillChar(Act, SizeOf(Act), 0);
+  { change only one flag, keep the handler }
   c_sigaction(Signum, nil, @Act);
   if Flag then
+    { with Flag a call stops with an error instead of going on }
     Act.Flags := Act.Flags and not SA_RESTART
   else
     Act.Flags := Act.Flags or SA_RESTART;
@@ -1058,6 +1106,7 @@ var
   Err: Integer;
 begin
   EnsureInit;
+  { this call gives back its error number }
   Err := c_pthread_kill(ThreadId, Signum);
   if Err <> 0 then
     raise OSErr(Err);
@@ -1074,6 +1123,7 @@ begin
   EnsureInit;
   ArrayToSigSet(Mask, S);
   FillChar(Previous, SizeOf(Previous), 0);
+  { the old mask is the result }
   Err := c_pthread_sigmask(How, @S, @Previous);
   if Err <> 0 then
     raise OSErr(Err);
@@ -1086,6 +1136,7 @@ function SignalSigpending: TIntArray;
 var
   S: TCSigSet;
 begin
+  { those that came while they were blocked }
   if c_sigpending(@S) <> 0 then
     raise OSErr(LibcErrno);
   Result := SigSetToArray(S);
@@ -1098,6 +1149,7 @@ var
 begin
   ArrayToSigSet(SigSet, S);
   Signum := 0;
+  { waits until one of them comes }
   Err := c_sigwait(@S, @Signum);
   if Err <> 0 then
     raise OSErr(Err);
@@ -1113,6 +1165,7 @@ begin
   Result.Uid := Si.Uid;
   Result.Status := Si.Status;
   { si_band is a long over the pid/uid pair }
+  { put the two halves together again }
   Result.Band := Int64(QWord(LongWord(Si.Pid)) or
     (QWord(Si.Uid) shl 32));
 end;
@@ -1129,6 +1182,7 @@ begin
     Err := c_sigwaitinfo(@S, @Si);
     if Err <> -1 then
       Break;
+    { another signal came in between: handle it and wait on }
     if LibcErrno <> C_EINTR then
       raise OSErr(LibcErrno);
     SignalCheckSignals;
@@ -1153,6 +1207,7 @@ begin
   Ns := Trunc(X);
   if Ns < 0 then
     raise ValueErr('timeout must be non-negative');
+  { the time at which the waiting must end }
   Deadline := Int64(GetTickCount64) * 1000000 + Ns;
   Info := Default(TSigInfo);
   repeat
@@ -1164,11 +1219,13 @@ begin
     E := LibcErrno;
     if E <> C_EINTR then
     begin
+      { the time is over }
       if E = C_EAGAIN then
         Exit(False);
       raise OSErr(E);
     end;
     SignalCheckSignals;
+    { the time that is left after another signal }
     Ns := Deadline - Int64(GetTickCount64) * 1000000;
     if Ns < 0 then
       Break;
