@@ -1006,7 +1006,8 @@ begin
     Dec(EX, K);
   end;
   MX := MX mod MY;
-  Result := Math.Ldexp(Double(MX), EY);
+  { Math.Ldexp loses the smallest numbers where Extended is only a Double }
+  Result := LdexpImpl(Double(MX), EY);
   { the rest has the sign of X }
   if Neg then
     Result := -Result;

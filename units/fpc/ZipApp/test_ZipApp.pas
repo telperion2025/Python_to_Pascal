@@ -204,6 +204,8 @@ begin
   ZaDeleteTree(Root);
 end;
 
+{$ENDIF}
+
 { values from Python 3.12 for faults that were found while commenting }
 procedure TestLaterFixes;
 var
@@ -239,7 +241,6 @@ begin
   DeleteFile(Target);
   RmDir(Dir);
 end;
-{$ENDIF}
 
 begin
   PassCount := 0;

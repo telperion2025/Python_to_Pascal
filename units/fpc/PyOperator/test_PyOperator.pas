@@ -259,6 +259,8 @@ begin
   Same('9.223372036854776e+18', PyOperator.OpFloorDiv(P(Lowest),
     P('-1')), 'lowest // -1');
   Same('0', PyOperator.OpMod(P(Lowest), P('-1')), 'lowest % -1');
+  Same('5e-324', PyOperator.OpMod(P('3.5e-323'), P('1.5e-323')),
+    'the smallest numbers');
   Same(Lowest, PyOperator.OpMul(P('-4611686018427387904'), P('2')),
     'product is the lowest number');
   Same(Lowest, PyOperator.OpPow(P('-2'), P('63')), '(-2) ** 63');
