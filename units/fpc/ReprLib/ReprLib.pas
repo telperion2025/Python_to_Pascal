@@ -193,6 +193,7 @@ function CpSlice(const S: string; Count: Integer): string;
 var
   I, Cp, L, Taken: Integer;
 begin
+  { the loop below runs over UTF-8 characters, not over bytes }
   Result := '';
   Taken := 0;
   I := 1;
@@ -200,6 +201,7 @@ begin
   begin
     { local UTF-8 length }
     Cp := Byte(S[I]);
+    { the first byte tells how many bytes the character has }
     if Cp < $80 then
       L := 1
     else if (Cp >= $C2) and (Cp <= $DF) then
@@ -208,8 +210,10 @@ begin
       L := 3
     else if (Cp >= $F0) and (Cp <= $F4) then
       L := 4
+    { not a valid first byte: count it as one character }
     else
       L := 1;
+    { the text ends inside a character }
     if I + L - 1 > Length(S) then
       L := Length(S) - I + 1;
     Result := Result + Copy(S, I, L);
@@ -218,6 +222,7 @@ begin
   end;
 end;
 
+{ the number of characters in S }
 function CpLen(const S: string): Integer;
 var
   I, Cp, L: Integer;
@@ -244,6 +249,7 @@ begin
   end;
 end;
 
+{ CountCp characters of S, from character StartCp on (counted from 0) }
 function CpSub(const S: string; StartCp, CountCp: Integer): string;
 var
   I, Cp, L, K: Integer;
@@ -266,6 +272,7 @@ begin
       L := 1;
     if I + L - 1 > Length(S) then
       L := Length(S) - I + 1;
+    { inside the wanted part }
     if (K >= StartCp) and (K < StartCp + CountCp) then
       Result := Result + Copy(S, I, L);
     Inc(I, L);
@@ -278,6 +285,7 @@ function CpTail(const S: string; J: Integer): string;
 var
   Total: Integer;
 begin
+  { count from the start, as UTF-8 cannot be read backwards easily }
   Total := CpLen(S);
   Result := CpSub(S, Total - J, J);
 end;
@@ -291,6 +299,7 @@ constructor TRepr.Create(AMaxLevel: Integer = 6;
   AFillValue: string = '...'; AIndent: string = '');
 begin
   inherited Create;
+  { the limits; everything beyond them is replaced by FillValue }
   Self.MaxLevel := AMaxLevel;
   Self.MaxTuple := AMaxTuple;
   Self.MaxList := AMaxList;
@@ -303,6 +312,7 @@ begin
   Self.MaxLong := AMaxLong;
   Self.MaxOther := AMaxOther;
   Self.FillValue := AFillValue;
+  { an empty indent text means no indent at all }
   if AIndent <> '' then
     IndentMode := imText
   else
@@ -311,6 +321,7 @@ begin
   IndentInt := 0;
 end;
 
+{ indent by N blanks, the way Python takes an int }
 procedure TRepr.SetIndentInt(N: Integer);
 begin
   IndentMode := imInt;
@@ -323,6 +334,7 @@ var
   L, St: Integer;
 begin
   L := CpLen(S);
+  { a negative start counts from the end once more }
   St := L - J;
   if St < 0 then
     St := St + L;
@@ -331,11 +343,13 @@ begin
   Result := CpSub(S, St, L - St);
 end;
 
+{ a JSON value, with the full depth }
 function TRepr.Repr(const V: TJsonValue): string;
 begin
   Result := Repr1(V, MaxLevel);
 end;
 
+{ _join: put the pieces on one line, or on a line each when indenting }
 function JoinPieces(Self_: TRepr;
   const Pieces: TStringArray; Level: Integer): string;
 var
@@ -358,6 +372,7 @@ begin
     Exit('');
   if Self_.IndentMode = imInt then
   begin
+    { the same check and text as in Python }
     if Self_.IndentInt < 0 then
       raise EReprError.Create(Format(
         'Repr.indent cannot be negative int (was %d)',
@@ -368,6 +383,7 @@ begin
   end
   else
     Indent := Self_.IndentText;
+  { the deeper the level, the more indents }
   Reps := Self_.MaxLevel - Level + 1;
   Sep := ',' + #10;
   for I := 1 to Reps do
@@ -376,23 +392,27 @@ begin
   Result := Sep;
   for I := 0 to High(Pieces) do
     Result := Result + Pieces[I] + Sep;
+  { drop the line feed at the start and one indent at the end }
   { [1:-len(indent) or None] }
   Result := Copy(Result, 2, Length(Result) - 1);
   if Length(Indent) > 0 then
     Result := Copy(Result, 1, Length(Result) - Length(Indent));
 end;
 
+{ choose the routine by the type of the value }
 function TRepr.Repr1(const V: TJsonValue; Level: Integer): string;
 begin
   case V.Kind of
     jkArray: Result := ReprList(V, Level);
     jkObject: Result := ReprDict(V, Level);
     jkString: Result := ReprStr(V, Level);
+    { whole numbers and floats have different limits }
     jkNumber:
       if V.IsInt then
         Result := ReprInt(V, Level)
       else
         Result := ReprInstance(V, Level);
+  { True, False and None }
   else
     Result := ReprInstance(V, Level);
   end;
@@ -405,8 +425,10 @@ var
   Pieces: TStringArray;
   S: string;
 begin
+  { a list, level by level }
   N := Length(V.Items);
   Max := MaxList;
+  { deep enough: only show that there is something }
   if Level <= 0 then
     if N > 0 then
       Exit('[' + FillValue + ']');
@@ -419,6 +441,7 @@ begin
     SetLength(Pieces, Length(Pieces) + 1);
     Pieces[High(Pieces)] := Repr1(V.Items[I], NewLevel);
   end;
+  { say that items were left out }
   if N > Max then
   begin
     SetLength(Pieces, Length(Pieces) + 1);
@@ -428,6 +451,7 @@ begin
   Result := '[' + S + ']';
 end;
 
+{ insertion sort; JSON objects are small }
 procedure SortStrings(var A: TStringArray);
 var
   I, J: Integer;
@@ -455,6 +479,7 @@ var
   S, Key: string;
   Found: Boolean;
 begin
+  { a dictionary, with its keys in sorted order }
   N := Length(V.Keys);
   if N = 0 then
     Exit('{}');
@@ -468,6 +493,7 @@ begin
   begin
     if I >= MaxDict then
       Break;
+    { find the value that belongs to this key }
     Key := Keys[I];
     Found := False;
     for J := 0 to High(V.Keys) do
@@ -483,6 +509,7 @@ begin
     if not Found then
       Raise EReprError.Create('dict key vanished');
   end;
+  { say that keys were left out }
   if N > MaxDict then
   begin
     SetLength(Pieces, Length(Pieces) + 1);
@@ -492,11 +519,13 @@ begin
   Result := '{' + S + '}';
 end;
 
+{ keep the start and the end of S and put FillValue between them }
 function TruncateMiddle(const S: string; Limit: Integer;
   const FillValue: string): string;
 var
   I, J: Integer;
 begin
+  { the start gets half of the room, less three for the dots }
   I := (Limit - 3) div 2;
   if ((Limit - 3) mod 2) <> 0 then
     { Python // floors toward negative; (Limit-3)//2 for
@@ -506,6 +535,7 @@ begin
       Dec(I);
   if I < 0 then
     I := 0;
+  { the end gets the rest }
   J := Limit - 3 - I;
   if J < 0 then
     J := 0;
@@ -518,7 +548,9 @@ var
   S: string;
   I, J: Integer;
 begin
+  { quote only as much as can be shown }
   S := PythonReprStr(CpSlice(V.StringValue, MaxString));
+  { too long: quote a start and an end, then cut the quotes to size }
   if CpLen(S) > MaxString then
   begin
     I := (MaxString - 3) div 2;
@@ -542,6 +574,7 @@ function TRepr.ReprInt(const V: TJsonValue;
 var
   S: string;
 begin
+  { an integer has only ASCII digits, so Length is right }
   S := IntToStr(V.IntValue);
   if Length(S) > MaxLong then
     S := TruncateMiddle(S, MaxLong, FillValue);
@@ -553,6 +586,7 @@ function TRepr.ReprInstance(const V: TJsonValue;
 var
   S: string;
 begin
+  { anything else: the builtin repr, cut in the middle }
   S := PythonReprOf(V);
   if CpLen(S) > MaxOther then
     S := TruncateMiddle(S, MaxOther, FillValue);
@@ -563,6 +597,7 @@ function ReprOf(const V: TJsonValue): string;
 var
   R: TRepr;
 begin
+  { the module function uses the default limits }
   R := TRepr.Create;
   try
     Result := R.Repr(V);
@@ -583,16 +618,19 @@ end;
   for fewer than 64 items), so even partial orders such as frozenset
   subsets and comparisons that fail part way give CPython's result. }
 
+{ bool, int and float compare with each other }
 function IsNumKind(K: TPickleKind): Boolean;
 begin
   Result := K in [pkBool, pkInt, pkFloat];
 end;
 
+{ bytes and bytearray compare with each other }
 function IsBytesKind(K: TPickleKind): Boolean;
 begin
   Result := K in [pkBytes, pkByteArray];
 end;
 
+{ set and frozenset compare with each other }
 function IsSetKind(K: TPickleKind): Boolean;
 begin
   Result := K in [pkSet, pkFrozenSet];
@@ -600,6 +638,7 @@ end;
 
 function NumBig(const V: TPickleValue): TBigNum;
 begin
+  { False is 0 and True is 1 }
   if V.Kind = pkBool then
     Result := BigFromInt64(Ord(V.BoolValue))
   else
@@ -612,16 +651,20 @@ var
   T, Frac: Double;
   C: Integer;
 begin
+  { NaN is the only value that differs from itself }
   if F <> F then
     Exit(2);
+  { infinity is above and below every integer }
   if F > 1.7976931348623157e308 then
     Exit(-1);
   if F < -1.7976931348623157e308 then
     Exit(1);
+  { compare the whole part first, exactly }
   T := Int(F);
   C := BigCompare(B, BigFromDoubleExact(T));
   if C <> 0 then
     Exit(C);
+  { the same whole part: the fraction decides }
   Frac := F - T;
   if Frac > 0 then
     Result := -1
@@ -647,6 +690,7 @@ begin
   end
   else if A.Kind = pkFloat then
   begin
+    { the arguments are the other way round, so the result is as well }
     Result := CompareBigFloat(NumBig(B), A.FloatValue);
     if Result <> 2 then
       Result := -Result;
@@ -657,6 +701,7 @@ begin
     Result := BigCompare(NumBig(A), NumBig(B));
 end;
 
+{ like strings: the first different byte decides, then the length }
 function BytesCompare(const A, B: TByteArray): Integer;
 var
   I, N: Integer;
@@ -666,6 +711,7 @@ begin
     N := Length(B);
   for I := 0 to N - 1 do
     if A[I] <> B[I] then
+      { 1 or -1 }
       Exit(Ord(A[I] > B[I]) * 2 - 1);
   if Length(A) < Length(B) then
     Result := -1
@@ -680,19 +726,23 @@ function DtUtcMicros(const V: TPickleValue): Int64;
 var
   Y, M, Days: Int64;
 const
+  { days before each month in a normal year }
   Cum: array[1..12] of Integer =
     (0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334);
 begin
+  { the days of all full years, with their leap days }
   Y := V.DTYear - 1;
   Days := Y * 365 + Y div 4 - Y div 100 + Y div 400;
   M := V.DTMonth;
   Days := Days + Cum[M];
+  { the leap day of this year }
   if (M > 2) and (((V.DTYear mod 4 = 0) and (V.DTYear mod 100 <> 0)) or
     (V.DTYear mod 400 = 0)) then
     Inc(Days);
   Days := Days + V.DTDay - 1;
   Result := ((Days * 24 + V.DTHour) * 60 + V.DTMinute) * 60 + V.DTSecond;
   Result := Result * 1000000 + V.DTMicro;
+  { take off the offset to get UTC }
   if V.DTHasTZ then
     Result := Result - V.DTOffsetMicros;
 end;
@@ -703,6 +753,7 @@ function SetContains(const S, X: TPickleValue): Boolean;
 var
   I: Integer;
 begin
+  { is X equal to one of the items? }
   for I := 0 to High(S.Items) do
     if PyEq(S.Items[I], X) then
       Exit(True);
@@ -713,6 +764,7 @@ function SetIsSubset(const A, B: TPickleValue): Boolean;
 var
   I: Integer;
 begin
+  { is every item of A also in B? }
   for I := 0 to High(A.Items) do
     if not SetContains(B, A.Items[I]) then
       Exit(False);
@@ -730,7 +782,9 @@ begin
   if IsBytesKind(A.Kind) and IsBytesKind(B.Kind) then
     Exit(BytesCompare(A.DataValue, B.DataValue) = 0);
   if IsSetKind(A.Kind) and IsSetKind(B.Kind) then
+    { the same number of items, and all of A in B }
     Exit((Length(A.Items) = Length(B.Items)) and SetIsSubset(A, B));
+  { values of different kinds are never equal }
   if A.Kind <> B.Kind then
     Exit(False);
   case A.Kind of
@@ -749,6 +803,7 @@ begin
       begin
         if Length(A.Keys) <> Length(B.Keys) then
           Exit(False);
+        { the order of the keys does not matter }
         for I := 0 to High(A.Keys) do
         begin
           Found := False;
@@ -766,6 +821,7 @@ begin
         Result := True;
       end;
     pkDateTime:
+      { with and without a time zone: never equal }
       if A.DTHasTZ <> B.DTHasTZ then
         Result := False
       else
@@ -780,6 +836,7 @@ begin
   end;
 end;
 
+{ the message of Python's TypeError }
 procedure RaiseNoLt(const A, B: TPickleValue);
 begin
   raise EPyCompareError.Create(Format(
@@ -798,6 +855,7 @@ begin
   if IsBytesKind(A.Kind) and IsBytesKind(B.Kind) then
     Exit(BytesCompare(A.DataValue, B.DataValue) < 0);
   if IsSetKind(A.Kind) and IsSetKind(B.Kind) then
+    { for sets, less means a true subset }
     Exit((Length(A.Items) < Length(B.Items)) and SetIsSubset(A, B));
   if A.Kind <> B.Kind then
     RaiseNoLt(A, B);
@@ -808,9 +866,11 @@ begin
         N := Length(A.Items);
         if Length(B.Items) < N then
           N := Length(B.Items);
+        { the first pair that differs decides }
         for I := 0 to N - 1 do
           if not PyEq(A.Items[I], B.Items[I]) then
             Exit(PyLt(A.Items[I], B.Items[I]));
+        { one is the beginning of the other }
         Result := Length(A.Items) < Length(B.Items);
       end;
     pkDateTime:
@@ -843,11 +903,13 @@ begin
   N := Length(Result);
   if N < 2 then
     Exit;
+  { find the run at the start that is already in order }
   { count_run }
   RunLen := 2;
   if Less(Result[1], Result[0]) then
   begin
     Descending := True;
+    { strictly falling, so that turning it round keeps equal items in order }
     while (RunLen < N) and Less(Result[RunLen], Result[RunLen - 1]) do
       Inc(RunLen);
   end
@@ -866,23 +928,27 @@ begin
     end;
   { binarysort of the rest }
   for I := RunLen to N - 1 do
+  { the place for this item is somewhere from L to R }
   begin
     L := 0;
     R := I;
     Pivot := Result[I];
     repeat
       P := L + ((R - L) shr 1);
+      { equal items stay behind the ones already there }
       if Less(Pivot, Result[P]) then
         R := P
       else
         L := P + 1;
     until L >= R;
+    { make room and put it in }
     for P := I downto L + 1 do
       Result[P] := Result[P - 1];
     Result[L] := Pivot;
   end;
 end;
 
+{ for callers outside of this unit }
 function PyValueLt(const A, B: TPickleValue): Boolean;
 begin
   Result := PyLt(A, B);
@@ -893,6 +959,7 @@ begin
   Result := PyEq(A, B);
 end;
 
+{ the text of type(V) }
 function PyTypeStr(const V: TPickleValue): string;
 const
   Names: array[TPickleKind] of string = ('NoneType', 'bool', 'int',
@@ -909,6 +976,7 @@ end;
 { reprlib._possibly_sorted }
 function PossiblySorted(const Src: TPickleValueArray): TPickleValueArray;
 begin
+  { a comparison that fails leaves the order as it was }
   try
     Result := PyListSort(Src, @PyLt);
   except
@@ -929,6 +997,7 @@ var
 begin
   HasSingle := False;
   HasDouble := False;
+  { which quotes are in the data? }
   for I := 0 to High(D) do
     if D[I] = Ord('''') then
       HasSingle := True
@@ -942,6 +1011,7 @@ begin
   for I := 0 to High(D) do
   begin
     B := D[I];
+    { characters that need a backslash }
     if (Chr(B) = Q) or (B = Ord('\')) or
       (IsByteArray and (B = Ord(''''))) then
       Result := Result + '\' + Chr(B)
@@ -951,6 +1021,7 @@ begin
       Result := Result + '\n'
     else if B = 13 then
       Result := Result + '\r'
+    { the other control characters and everything above ASCII }
     else if (B < 32) or (B >= 127) then
       Result := Result + '\x' + LowerCase(IntToHex(B, 2))
     else
@@ -964,6 +1035,7 @@ var
   Days, Secs, Micros, Rest: Int64;
   Parts: string;
 begin
+  { Python keeps seconds and microseconds positive, so round days down }
   Days := TotalMicros div 86400000000;
   Rest := TotalMicros mod 86400000000;
   if Rest < 0 then
@@ -973,6 +1045,7 @@ begin
   end;
   Secs := Rest div 1000000;
   Micros := Rest mod 1000000;
+  { parts that are zero are left out }
   Parts := '';
   if Days <> 0 then
     Parts := 'days=' + IntToStr(Days);
@@ -995,6 +1068,7 @@ end;
 
 function TimezoneRepr(OffsetMicros: Int64): string;
 begin
+  { no offset has a name of its own }
   if OffsetMicros = 0 then
     Result := 'datetime.timezone.utc'
   else
@@ -1003,6 +1077,7 @@ end;
 
 function PyBuiltinRepr(const V: TPickleValue): string; forward;
 
+{ the items with commas between them }
 function JoinReprs(const Items: TPickleValueArray): string;
 var
   I: Integer;
@@ -1018,6 +1093,7 @@ end;
 
 { ---- the other collection types ---- }
 
+{ an object: GlobalModule holds the kind, GlobalName the class name }
 function MakeObject(const Kind, ClassName: string): TPickleValue;
 begin
   Result := Pickle.PickleNone;
@@ -1026,6 +1102,7 @@ begin
   Result.GlobalName := ClassName;
 end;
 
+{ an object with keys and values }
 function DictObject(const Kind, ClassName: string;
   const D: TPickleValue): TPickleValue;
 begin
@@ -1034,6 +1111,7 @@ begin
   Result.DictValues := Copy(D.DictValues);
 end;
 
+{ an object that wraps one other value }
 function DataObject(const Kind, ClassName: string;
   const Data: TPickleValue): TPickleValue;
 begin
@@ -1042,6 +1120,7 @@ begin
   Result.Items[0] := Data;
 end;
 
+{ an object with named fields }
 function FieldsObject(const Kind, ClassName: string;
   const Names: array of string;
   const Values: array of TPickleValue): TPickleValue;
@@ -1068,6 +1147,7 @@ function PyDefaultDict(const Factory, D: TPickleValue;
   const ClassName: string): TPickleValue;
 begin
   Result := DictObject(OBJ_DEFAULTDICT, ClassName, D);
+  { the factory is the only item }
   SetLength(Result.Items, 1);
   Result.Items[0] := Factory;
 end;
@@ -1108,6 +1188,7 @@ begin
   SetLength(Result.Items, Length(Items) - First);
   for I := First to High(Items) do
     Result.Items[I - First] := Items[I];
+  { the largest length is kept as the only dictionary value }
   SetLength(Result.DictValues, 1);
   Result.DictValues[0] := Pickle.PickleInt(MaxLen);
 end;
@@ -1138,6 +1219,7 @@ function PySimpleNamespace(const Names: array of string;
 begin
   Result := FieldsObject(OBJ_NAMESPACE, ClassName, Names, Values);
   if ClassName = '' then
+    { without a name of its own it is Python's class }
     Result.GlobalName := 'SimpleNamespace';
 end;
 
@@ -1158,6 +1240,7 @@ var
   I: Integer;
 begin
   Result := MakeObject(OBJ_ARRAY, 'array');
+  { the type code is the string value of the object }
   Result.StringValue := TypeCode;
   SetLength(Result.Items, Length(Items));
   for I := 0 to High(Items) do
@@ -1166,11 +1249,13 @@ end;
 
 function PyObjectClassName(const V: TPickleValue): string;
 begin
+  { the last part of a qualified name }
   Result := Copy(V.GlobalName, LastDelimiter('.', V.GlobalName) + 1, MaxInt);
 end;
 
 function CountLt(const A, B: TPickleValue): Boolean;
 begin
+  { only the counts are compared }
   Result := PyLt(A.Items[0], B.Items[0]);
 end;
 
@@ -1186,10 +1271,12 @@ begin
   SetLength(Pairs, N);
   for I := 0 to N - 1 do
   begin
+    { a pair of the count and the old place }
     Pairs[N - 1 - I] := Pickle.PickleTuple;
     Pickle.PickleListAppend(Pairs[N - 1 - I], V.DictValues[I]);
     Pickle.PickleListAppend(Pairs[N - 1 - I], Pickle.PickleInt(I));
   end;
+  { stable, so equal counts keep their order }
   Sorted := PyListSort(Pairs, @CountLt);
   Result := nil;
   SetLength(Result, N);
@@ -1200,9 +1287,11 @@ end;
 { repr() of a class }
 function PyClassRepr(const V: TPickleValue): string;
 begin
+  { a factory such as None is not a class }
   if V.Kind <> pkGlobal then
     Exit(PyBuiltinRepr(V));
   Result := V.GlobalName;
+  { names from builtins stand alone }
   if (V.GlobalModule <> 'builtins') and (V.GlobalModule <> '__builtin__') then
     Result := V.GlobalModule + '.' + Result;
   Result := '<class ''' + Result + '''>';
@@ -1212,6 +1301,7 @@ function DictText(const V: TPickleValue): string;
 var
   D: TPickleValue;
 begin
+  { the content as a plain dictionary }
   D := Pickle.PickleDict;
   D.Keys := V.Keys;
   D.DictValues := V.DictValues;
@@ -1224,6 +1314,7 @@ var
   D: TPickleValue;
   I: Integer;
 begin
+  { used as it is when the counts cannot be sorted }
   D := Pickle.PickleDict;
   D.Keys := V.Keys;
   D.DictValues := V.DictValues;
@@ -1247,6 +1338,7 @@ function FieldsRepr(const V: TPickleValue): string;
 var
   I: Integer;
 begin
+  { name=value, separated by commas }
   Result := '';
   for I := 0 to High(V.Keys) do
   begin
@@ -1264,6 +1356,7 @@ var
 begin
   Name := PyObjectClassName(V);
   Kind := V.GlobalModule;
+  { an empty one has no brackets for the content }
   if (Kind = OBJ_ORDEREDDICT) or (Kind = OBJ_COUNTER) then
   begin
     if Length(V.Keys) = 0 then
@@ -1286,6 +1379,7 @@ begin
   end
   else if Kind = OBJ_NAMESPACE then
   begin
+    { the repr uses the short name for the class itself }
     if Name = 'SimpleNamespace' then
       Name := 'namespace';
     Result := Name + '(' + FieldsRepr(V) + ')';
@@ -1300,6 +1394,7 @@ begin
     if Length(V.Items) > 0 then
     begin
       Result := Result + ', ';
+      { an array of characters is shown as one string }
       if V.StringValue = 'u' then
       begin
         Text := '';
@@ -1325,11 +1420,13 @@ begin
   case V.Kind of
     pkList: Result := '[' + JoinReprs(V.Items) + ']';
     pkTuple:
+      { one item needs a comma to be a tuple }
       if Length(V.Items) = 1 then
         Result := '(' + JoinReprs(V.Items) + ',)'
       else
         Result := '(' + JoinReprs(V.Items) + ')';
     pkSet:
+      { the empty set has no literal }
       if Length(V.Items) = 0 then
         Result := 'set()'
       else
@@ -1369,6 +1466,7 @@ begin
       begin
         Result := Format('datetime.datetime(%d, %d, %d, %d, %d',
           [V.DTYear, V.DTMonth, V.DTDay, V.DTHour, V.DTMinute]);
+        { seconds are shown only when they or the microseconds are not zero }
         if V.DTMicro <> 0 then
           Result := Result + Format(', %d, %d', [V.DTSecond, V.DTMicro])
         else if V.DTSecond <> 0 then
@@ -1394,6 +1492,7 @@ function TruncMiddleCp(const S: string; Limit: Integer;
 var
   I, J: Integer;
 begin
+  { Python rounds down, also below zero }
   I := Limit - 3;
   if I < 0 then
     I := (I - 1) div 2
@@ -1404,6 +1503,7 @@ begin
   J := Limit - 3 - I;
   if J < 0 then
     J := 0;
+  { the start, the fill value and the end }
   Result := CpSlice(S, I) + FillValue + CpTail(S, J);
 end;
 
@@ -1415,8 +1515,10 @@ var
   Pieces: TStringArray;
   S, R: string;
 begin
+  { the common part of all types with items }
   N := Length(Items);
   R := Right;
+  { deep enough: only show that there is something }
   if (Level <= 0) and (N > 0) then
     S := Self_.FillValue
   else
@@ -1435,6 +1537,7 @@ begin
       Pieces[High(Pieces)] := Self_.FillValue;
     end;
     S := JoinPieces(Self_, Pieces, Level);
+    { the comma of a tuple with one item }
     if (N = 1) and (Trail <> '') and (Self_.IndentMode = imNone) then
       R := Trail + R;
   end;
@@ -1454,6 +1557,7 @@ begin
     pkTuple:
       Result := ReprIterable(Self, V.Items, Level, '(', ')', MaxTuple, ',');
     pkSet:
+      { empty sets come first, as they have no braces }
       if Length(V.Items) = 0 then
         Result := 'set()'
       else
@@ -1496,6 +1600,7 @@ begin
       end;
     pkStr:
       begin
+        { as in ReprStr: a start and an end, quoted and cut to size }
         S := PythonReprStr(CpSlice(V.StringValue, MaxString));
         if CpLen(S) > MaxString then
         begin
@@ -1517,6 +1622,7 @@ begin
       end;
     pkInt:
       begin
+        { numbers of any size }
         S := BigToString(V.IntValue);
         if Length(S) > MaxLong then
           S := TruncMiddleCp(S, MaxLong, FillValue);
