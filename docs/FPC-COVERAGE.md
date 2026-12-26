@@ -15,8 +15,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| full | 34 | repo port documents complete in-scope API |
-| subset | 103 | partial repo port; documented gaps remain |
+| full | 36 | repo port documents complete in-scope API |
+| subset | 101 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 6 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 0 | portable core possible; OS/external backend needed |
@@ -67,7 +67,7 @@ Total inventoried public module names: **212**.
 | `compileall` | out of scope | — | — | not currently targeted | curated scope |
 | `concurrent` | full | solid | Futures | translation of futures/_base.py, thread.py and process.py (unit FuturesProcess): Future, wait, as_completed, map, ThreadPoolExecutor, and ProcessPoolExecutor over Multiprocessing with fork and spawn; method callables; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `configparser` | subset | solid | ConfigParserX | configparser translated whole: read_dict, converters, section proxies, options without a value, all interpolations; 450 CPython scripts; one parser class | units/fpc + per-unit NOTICE/header |
-| `contextlib` | subset | solid | ContextLib | ExitStack/closing/suppress/nullcontext/chdir/redirect_stdout/redirect_stderr/ContextDecorator; 1500 CPython ExitStack goldens; no generator or async CMs | units/fpc + per-unit NOTICE/header |
+| `contextlib` | subset | solid | ContextLib/ContextGen/ContextAsync | ExitStack/closing/suppress/nullcontext/chdir/redirect_stdout/redirect_stderr/ContextDecorator; contextmanager (ContextGen); asynccontextmanager, AsyncExitStack, aclosing (ContextAsync); 2400 CPython goldens; suppress does not split exception groups | units/fpc + per-unit NOTICE/header |
 | `contextvars` | subset | solid | ContextVars | ContextVar/Token/Context incl. the Mapping API over explicit contexts; single-context model; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `copy` | subset | solid | Copy | copy/deepcopy of model objects (reduce, _reconstruct, slots, cycles, memo) and over TJsonValue; no Python __copy__/__deepcopy__ hooks; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `copyreg` | subset | solid | CopyReg | reduction dispatch table, extension registry, _reduce_ex/_reconstructor/__newobj__/_slotnames on the object model; see NOTICE | units/fpc + per-unit NOTICE/header |
@@ -92,7 +92,7 @@ Total inventoried public module names: **212**.
 | `filecmp` | subset | solid | FileCmp | stat-signature cmp (float mtimes) + cache + dircmp phases/reports; 600 CPython tree-pair goldens; eager phases | units/fpc + per-unit NOTICE/header |
 | `fileinput` | subset | solid | FileInput | lazy iteration state machine + inplace + module state; hooks via GzipX; 800 scripted CPython goldens | units/fpc + per-unit NOTICE/header |
 | `fnmatch` | subset | solid | FnMatch | fnmatchcase/filter/translate byte-exact; flavour fnmatch via OsPath | units/fpc + per-unit NOTICE/header |
-| `fractions` | subset | solid | Fractions | BigNum-backed rationals; details per NOTICE | units/fpc + per-unit NOTICE/header |
+| `fractions` | full | solid | Fractions | all constructors, operators, rounding, formatting, powers and hash over BigNum; 4000 CPython goldens; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `ftplib` | subset | solid | Ftplib | FTP and FTP_TLS over real sockets, active and passive transfers, IPv4 and IPv6 | units/fpc + per-unit NOTICE/header |
 | `functools` | subset | solid | FunctUtils | reduce, partial, partialmethod, lru_cache/cache (typed, cache_info), cached_property, cmp_to_key, total_ordering, singledispatch with abstract classes, singledispatchmethod, update_wrapper over TJsonValue; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `gc` | subset | solid | Gc | collector for reference cycles of interfaced objects (TGcObject), from gcmodule.c: generations, finalizers, resurrection, weak references, callbacks, debug flags; see NOTICE for what it cannot see | units/fpc + per-unit NOTICE/header |
@@ -196,7 +196,7 @@ Total inventoried public module names: **212**.
 | `sre_parse` | out of scope | — | — | not currently targeted | curated scope |
 | `ssl` | subset | solid | Ssl | SSLContext, SSLSocket over SocketX, SSLObject and MemoryBIO, sessions, ALPN, SNI, client certificates, certificate decoding and the SSLError family over OpenSSL 1.1.1/3; needs its libraries at run time | units/fpc + per-unit NOTICE/header |
 | `stat` | subset | solid | Stat | mode constants/predicates/filemode + os.stat_result via FpStat; second-precision times per NOTICE | units/fpc + per-unit NOTICE/header |
-| `statistics` | subset | solid | Statistics | incl. NormalDist; scope per NOTICE | units/fpc + per-unit NOTICE/header |
+| `statistics` | full | solid | Statistics/StatisticsExact | every function, exact as in Python: over arrays of Double (Statistics), and over int, Fraction, Decimal and mixtures (StatisticsExact); NormalDist; 7600 CPython goldens; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `string` | subset | solid | StringX | constants + capwords + Template + Formatter (PEP 3101 over TJsonValue); see NOTICE | units/fpc + per-unit NOTICE/header |
 | `stringprep` | subset | solid | Stringprep | RFC3454 tables generated from unicodedata 3.2.0; codepoint API; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `struct` | subset | solid | Struct | binary pack/unpack; documented boundaries | units/fpc + per-unit NOTICE/header |

@@ -8,7 +8,9 @@ program test_Fractions;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, MathX, BigNum, Fractions;
+  SysUtils, MathX, BigNum, Json, Fractions;
+
+{$I fractions_goldens.inc}
 
 var
   PassCount, FailCount: Integer;
@@ -59,6 +61,169 @@ begin
   Check(Same(Fractions.FractionToDouble(Fractions.FractionBig(
     BigNum.BigFromInt64(1), BigNum.BigPow(BigNum.BigFromInt64(10), 320))),
     1e-320), 'to double tiny');
+end;
+
+function ParseFloat(const S: string): Double;
+begin
+  if S = 'nan' then
+    Result := MathX.NaN
+  else if S = 'inf' then
+    Result := MathX.Inf
+  else if S = '-inf' then
+    Result := -MathX.Inf
+  else
+    Result := Json.PythonFloatParse(S);
+end;
+
+function Bits(V: Boolean): string;
+begin
+  Result := IntToStr(Ord(V));
+end;
+
+{ the six comparisons, in the order of TFractionOp }
+function Comparisons(const A, B: TFraction): string; overload;
+var
+  Op: TFractionOp;
+begin
+  Result := '';
+  for Op in TFractionOp do
+    Result := Result + ' ' + Bits(Fractions.FractionRichCmp(A, B, Op));
+  Delete(Result, 1, 1);
+  { the operators must agree }
+  if Result <> Bits(A < B) + ' ' + Bits(A <= B) + ' ' + Bits(A = B) + ' ' +
+      Bits(not (A = B)) + ' ' + Bits(A > B) + ' ' + Bits(A >= B) then
+    Result := 'operators differ';
+end;
+
+function Comparisons(const A: TFraction; B: Double): string; overload;
+var
+  Op: TFractionOp;
+begin
+  Result := '';
+  for Op in TFractionOp do
+    Result := Result + ' ' + Bits(Fractions.FractionRichCmp(A, B, Op));
+  Delete(Result, 1, 1);
+end;
+
+function RunBinary(const Kind: string; const A, B: TFraction): string;
+var
+  Q: TBigNum;
+  R: TFraction;
+begin
+  case Kind of
+    '+': Result := Fractions.FractionToString(A + B);
+    '-': Result := Fractions.FractionToString(A - B);
+    '*': Result := Fractions.FractionToString(A * B);
+    '/': Result := Fractions.FractionToString(A / B);
+    '%': Result := Fractions.FractionToString(A mod B);
+    '//': Result := BigNum.BigToString(Fractions.FractionFloorDiv(A, B));
+    'divmod':
+      begin
+        Fractions.FractionDivMod(A, B, Q, R);
+        Result := BigNum.BigToString(Q) + ' ' +
+          Fractions.FractionToString(R);
+      end;
+    'ratio':
+      Result := Fractions.FractionToString(Fractions.FractionRatio(A, B));
+    'pwr': Result := Json.PythonFloatRepr(Fractions.FractionPowFloat(A, B));
+  else
+    Result := Comparisons(A, B);
+  end;
+end;
+
+function RunCase(const G: TGolden): string;
+var
+  A: TFraction;
+begin
+  if G.Kind = 'from' then
+    Exit(Fractions.FractionToString(Fractions.FractionFromDouble(
+      ParseFloat(G.A))));
+  A := Fractions.FractionFromString(G.A);
+  case G.Kind of
+    'str', 'abs', 'neg':
+      begin
+        if G.Kind = 'abs' then
+          A := Fractions.FractionAbs(A)
+        else if G.Kind = 'neg' then
+          A := -A;
+        Result := Fractions.FractionToString(A);
+      end;
+    'fmt': Result := Fractions.FractionFormat(A, G.B);
+    'repr': Result := Fractions.FractionRepr(A);
+    'hash': Result := IntToStr(Fractions.FractionHash(A));
+    'bool': Result := Bits(Fractions.FractionIsTrue(A));
+    'trunc': Result := BigNum.BigToString(Fractions.FractionTrunc(A));
+    'floor': Result := BigNum.BigToString(Fractions.FractionFloor(A));
+    'ceil': Result := BigNum.BigToString(Fractions.FractionCeil(A));
+    'round': Result := BigNum.BigToString(Fractions.FractionRound(A));
+    'float': Result := Json.PythonFloatRepr(Fractions.FractionToDouble(A));
+    'isint': Result := Bits(Fractions.FractionIsInteger(A));
+    'rnd': Result := Fractions.FractionToString(
+      Fractions.FractionRoundDigits(A, StrToInt(G.B)));
+    'pow': Result := Fractions.FractionToString(A ** StrToInt(G.B));
+    'pwf': Result := Json.PythonFloatRepr(
+      Fractions.FractionPowFloat(A, ParseFloat(G.B)));
+    'flt': Result := Comparisons(A, ParseFloat(G.B));
+    'lim': Result := Fractions.FractionToString(
+      Fractions.FractionLimitDenominator(A, BigNum.BigFromString(G.B)));
+  else
+    Result := RunBinary(G.Kind, A, Fractions.FractionFromString(G.B));
+  end;
+end;
+
+{ the classes that stand for Python's }
+function ErrorText(E: Exception; const Expected: string): string;
+begin
+  if E is EFractionZeroDivision then
+    Result := 'ZeroDivisionError: ' + E.Message
+  else if (E is EFractionError) and
+      (Pos('OverflowError: ', Expected) = 1) then
+    Result := 'OverflowError: ' + E.Message
+  else if E is EFractionError then
+    Result := 'ValueError: ' + E.Message
+  else
+    Result := E.ClassName + ': ' + E.Message;
+end;
+
+{ the last digit of a power depends on the C library }
+function SamePower(const G: TGolden; const Got: string): Boolean;
+begin
+  Result := ((G.Kind = 'pwf') or (G.Kind = 'pwr')) and
+    (Pos('Error', G.R + Got) = 0) and (Pos('n', G.R + Got) = 0) and
+    (Abs(ParseFloat(Got) / ParseFloat(G.R) - 1) < 4e-16);
+end;
+
+procedure TestGoldens;
+var
+  I: Integer;
+  Got: string;
+begin
+  for I := 0 to High(Goldens) do
+  begin
+    try
+      Got := RunCase(Goldens[I]);
+    except
+      on E: Exception do
+        Got := ErrorText(E, Goldens[I].R);
+    end;
+    Check((Got = Goldens[I].R) or SamePower(Goldens[I], Got),
+      Goldens[I].Kind + ' ' + Goldens[I].A + ' ' +
+      Goldens[I].B + ': expected ' + Goldens[I].R + ', got ' + Got);
+  end;
+end;
+
+{ things that have no string form }
+procedure TestTyped;
+var
+  A: TFraction;
+begin
+  A := 3;
+  Check(Fractions.FractionRepr(A) = 'Fraction(3, 1)', 'from an integer');
+  Check(Fractions.FractionRepr(A / 2 + 1) = 'Fraction(5, 2)',
+    'integers in an expression');
+  Check(Fractions.FractionRepr(Fractions.FractionLimitDenominator(
+    Fractions.FractionFromDouble(3.14159265358979))) =
+    'Fraction(3126535, 995207)', 'limit_denominator default');
 end;
 
 var
@@ -202,6 +367,8 @@ begin
   end;
 
   TestLaterFixes;
+  TestGoldens;
+  TestTyped;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

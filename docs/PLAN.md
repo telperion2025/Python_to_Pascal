@@ -1721,6 +1721,13 @@ required before breadth elsewhere but may be revisited when scheduled.
   quote_via and queries of bytes. HashLib has all digests that Python has
   with OpenSSL 3.5. Recording Python's answers for urllib.parse found four
   small bugs, all fixed.
+- **fractions, statistics and contextlib** (2026-12-26), against CPython
+  3.12.13. Fractions has everything of fractions.py, with formatting, powers,
+  hash and operators. The sums of Statistics are exact, as in Python, so that
+  all results agree to the last digit; the new unit StatisticsExact has the
+  same functions for whole numbers, Fractions, Decimals and mixtures.
+  ContextGen makes a context manager of a procedure that yields, which is
+  Python's contextmanager, and ContextAsync does this for coroutines.
 
 ## Roadmap priorities (2026-12-11 review)
 

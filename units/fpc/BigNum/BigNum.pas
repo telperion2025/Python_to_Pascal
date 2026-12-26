@@ -57,6 +57,8 @@ function BigGCD(const A, B: TBigNum): TBigNum;
 function BigShl(const A: TBigNum; Bits: UInt32): TBigNum;
 function BigShr(const A: TBigNum; Bits: UInt32): TBigNum;
 function BigPow(const A: TBigNum; E: UInt64): TBigNum;
+{ math.isqrt: the largest number whose square is not above A }
+function BigISqrt(const A: TBigNum): TBigNum;
 
 function BigTryToInt64(const A: TBigNum; out V: Int64): Boolean;
 function BigToInt64(const A: TBigNum): Int64;
@@ -940,6 +942,26 @@ begin
       Base := BigMul(Base, Base);
   end;
   Result := Result0;
+end;
+
+function BigISqrt(const A: TBigNum): TBigNum;
+var
+  Next, Q, R: TBigNum;
+begin
+  if BigSign(A) < 0 then
+    raise EBigNumError.Create('isqrt() argument must be nonnegative');
+  if BigIsZero(A) then
+    Exit(BigZero);
+  { Newton's method from above: the values fall until the root is reached }
+  Result := BigShl(BigFromInt64(1), UInt32((BigBitLength(A) + 1) div 2));
+  while True do
+  begin
+    BigFloorDivMod(A, Result, Q, R);
+    Next := BigShr(BigAdd(Result, Q), 1);
+    if BigCompare(Next, Result) >= 0 then
+      Exit;
+    Result := Next;
+  end;
 end;
 
 function BigTryToInt64(const A: TBigNum; out V: Int64): Boolean;
