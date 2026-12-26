@@ -62,23 +62,30 @@ implementation
 uses
   MathX;
 
+{ a name cannot be a ? parameter, so it is put into double quotes, with quotes
+  inside doubled; this keeps any name from being read as SQL }
 function SqlName(const Name: string): string;  { entry point }
 begin
+  { SQLite would end the statement at a zero byte }
   if (Name = '') or (Pos(#0, Name) > 0) then
     raise ETableError.Create('SQL needs a name that is not empty');
   Result := '"' + StringReplace(Name, '"', '""', [rfReplaceAll]) + '"';
 end;
 
+{ temporary tables are not listed in sqlite_master }
 function SqlTableExists(Connection: TSqliteConnection;
   const Name: string): Boolean;
 var
   Row: TSqlValue;
 begin
   Result := Connection.Execute('SELECT name FROM sqlite_master WHERE ' +
+    { the name is compared as a value here and so goes in as a parameter }
     'type IN (''table'', ''view'') AND name = ?',
     Sqlite3.SqlTuple([Sqlite3.SqlStr(Name)])).FetchOne(Row);
 end;
 
+{ the names that pandas gives its columns; SQLite takes them as a preference
+  only }
 function SqlTypeOf(Kind: TTableColumnKind): string;
 begin
   case Kind of
@@ -90,20 +97,24 @@ begin
   end;
 end;
 
+{ one cell in the type that SQLite stores }
 function SqlCell(const T: TTable; Row: Integer;
   const ColName: string): TSqlValue;
 var
   C: TTableColumn;
 begin
+  { every kind of missing value becomes NULL }
   if Tables.TableIsMissing(T, Row, ColName) then
     Exit(Sqlite3.SqlNone);
   C := Tables.TableColumnOf(T, ColName);
   case C.Kind of
     tckFloat: Result := Sqlite3.SqlFloat(C.Data[Row]);
+    { a bool becomes 0 or 1, a duration its microseconds }
     tckInt, tckBool, tckDuration: Result := Sqlite3.SqlInt(C.Ints[Row]);
     tckDate:
       begin
         Result := Sqlite3.SqlStr(Tables.TableDateToText(C.Ints[Row]));
+        { pandas always stores the time of day as well }
         if Length(Result.S) = 10 then
           Result.S := Result.S + ' 00:00:00';
       end;
@@ -122,6 +133,7 @@ var
   Exists: Boolean;
 begin
   Names := Tables.TableColumnNames(T);
+  { CREATE TABLE needs at least one column }
   if Names = nil then
     raise ETableError.Create('a table without columns can not be stored');
   Exists := SqlTableExists(Connection, Name);
@@ -130,6 +142,7 @@ begin
   Create := '';
   Insert := '';
   Marks := '';
+  { the three lists run in step: definitions, names and question marks }
   for I := 0 to High(Names) do
   begin
     if I > 0 then
@@ -146,8 +159,10 @@ begin
   Create := 'CREATE TABLE ' + SqlName(Name) + ' ('#10 + Create + #10')';
   Insert := 'INSERT INTO ' + SqlName(Name) + ' (' + Insert +
     ') VALUES (' + Marks + ')';
+  { dropped only now, after all checks have passed }
   if Exists and (IfExists = teReplace) then
     Connection.Execute('DROP TABLE ' + SqlName(Name));
+  { teAppend uses the table as it is; its columns must have the same names }
   if not Exists or (IfExists = teReplace) then
     Connection.Execute(Create);
   Rows := Sqlite3.SqlList([]);
@@ -161,15 +176,19 @@ begin
     Rows.Items[Row] := Line;
   end;
   try
+    { a table without rows is created and stays empty }
     if Rows.Items <> nil then
       Connection.ExecuteMany(Insert, Rows);
     Connection.Commit;
   except
+    { undo the rows of a failed insert, then let the caller see the error }
     Connection.Rollback;
     raise;
   end;
 end;
 
+{ SQLite has types for values, not for columns, so all values have to be
+  looked at }
 { Column Index of the rows with the kind that fits its values }
 function ColumnOf(const Rows: TSqlValue; Index: Integer;
   const Name: string; AsDate: Boolean): TTableColumn;
@@ -192,16 +211,19 @@ begin
   Result := Default(TTableColumn);
   Result.Name := Name;
   Settings := DefaultFormatSettings;
+  { whatever the locale of the system }
   Settings.DecimalSeparator := '.';
   Texts := False;
   HasFloat := False;
   HasNone := False;
   HasInt := False;
   for I := 0 to High(Rows.Items) do
+    { one pass finds out which kinds occur }
     case Rows.Items[I].Items[Index].Kind of
       sqNone: HasNone := True;
       sqInt, sqBool: HasInt := True;
       sqFloat: HasFloat := True;
+    { text, and bytes taken as text }
     else
       Texts := True;
     end;
@@ -211,11 +233,13 @@ begin
     Result.Kind := tckDate;
     SetLength(Result.Ints, Length(Rows.Items));
     for I := 0 to High(Rows.Items) do
+      { what cannot be read as a date is missing, not an error }
       if (Rows.Items[I].Items[Index].Kind = sqNone) or
         not Tables.TableTryParseDate(TextOf(Rows.Items[I].Items[Index]),
         Result.Ints[I]) then
         Result.Ints[I] := cTableMissing;
   end
+  { one text makes the whole column text; the numbers in it are written out }
   else if Texts then
   begin
     Result.Kind := tckString;
@@ -223,11 +247,13 @@ begin
     if HasNone then
       SetLength(Result.Null, Length(Rows.Items));
     for I := 0 to High(Rows.Items) do
+      { the flags exist, as HasNone is True then }
       if Rows.Items[I].Items[Index].Kind = sqNone then
         Result.Null[I] := True
       else
         Result.Text[I] := TextOf(Rows.Items[I].Items[Index]);
   end
+  { int only without NULL, as int64 has no missing value }
   else if HasInt and not HasFloat and not HasNone then
   begin
     Result.Kind := tckInt;
@@ -235,6 +261,8 @@ begin
     for I := 0 to High(Rows.Items) do
       Result.Ints[I] := Rows.Items[I].Items[Index].I;
   end
+  { numbers with fractions or gaps, and a column with NULL only or without
+    rows }
   else
   begin
     Result.Kind := tckFloat;
@@ -259,6 +287,7 @@ var
   AsDate: Boolean;
 begin
   Cursor := Connection.Execute(Query, Params);
+  { only SELECT and the like describe columns }
   if not Cursor.HasDescription then
     raise ETableError.Create('the query returns no rows');
   Rows := Cursor.FetchAll;
@@ -267,7 +296,9 @@ begin
   begin
     AsDate := False;
     for K := 0 to High(ParseDates) do
+      { a name in ParseDates that the query does not return is ignored }
       AsDate := AsDate or (ParseDates[K] = Cursor.Description[I]);
+    { of two columns with one name the later one wins }
     Tables.TablePutColumn(Result, ColumnOf(Rows, I, Cursor.Description[I],
       AsDate));
   end;

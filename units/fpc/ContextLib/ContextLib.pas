@@ -230,6 +230,7 @@ function IsSubclassOf(C, Sup: TClass): Boolean;
 var
   P: TClass;
 begin
+  { go up the line of ancestors }
   Result := False;
   P := C;
   while P <> nil do
@@ -246,6 +247,7 @@ constructor TExitStack.Create;
 begin
   inherited Create;
   FEntries := nil;
+{ the entries run from the last to the first }
 end;
 
 procedure TExitStack.PushEntry(const E: TExitEntry);
@@ -265,9 +267,11 @@ var
   E: TExitEntry;
 begin
   if CM = nil then
+    { the message is the one of Python }
     raise EContextError.Create(
       '''builtins.NoneType'' object does not support the ' +
       'context manager protocol');
+  { only when Enter works is the manager put on the stack }
   Result := CM.Enter;
   E.Kind := ekManager;
   E.ExitFunc := nil;
@@ -282,6 +286,7 @@ function TExitStack.Push(
 var
   E: TExitEntry;
 begin
+  { without Enter: the caller has done that already }
   E.Kind := ekManager;
   E.ExitFunc := nil;
   E.Callback := nil;
@@ -321,6 +326,7 @@ end;
 function TExitStack.PopAll: TExitStack;
 begin
   Result := TExitStack.Create;
+  { the entries move over, so this stack does nothing when it is left }
   Result.FEntries := FEntries;
   FEntries := nil;
 end;
@@ -332,6 +338,7 @@ end;
 
 procedure TExitStack.Close;
 begin
+  { leave without an exception }
   Exit(EmptyExcInfo);
 end;
 
@@ -349,20 +356,25 @@ begin
   PendingRaise := False;
   PendingExc := nil;
   CurInfo := Exc;
+  { the newest entry goes first }
   while Length(FEntries) > 0 do
   begin
     E := FEntries[High(FEntries)];
+    { off the stack before the call, so that it runs only once }
     SetLength(FEntries, Length(FEntries) - 1);
     Sup := False;
     try
       case E.Kind of
+        { each entry sees the exception as the ones before it left it }
         ekExitFunc:
           Sup := E.ExitFunc(CurInfo);
         ekManager:
           Sup := E.Manager.Exit(CurInfo);
         ekCallback:
+          { a plain callback cannot suppress an exception }
           E.Callback(E.Arg);
       end;
+      { the exception is dealt with; the other entries see none }
       if Sup then
       begin
         SuppressedExc := True;
@@ -382,8 +394,10 @@ begin
       end;
     end;
   end;
+  { the last exception that nobody suppressed }
   if PendingRaise then
     raise PendingExc;
+  { suppressed only counts for an exception that came from outside }
   Result := ReceivedExc and SuppressedExc;
 end;
 
@@ -403,6 +417,7 @@ end;
 function TClosing.Exit(const Exc: TContextExcInfo): Boolean;
 begin
   FThing.Close;
+  { closing never suppresses the exception }
   Result := False;
 end;
 
@@ -430,6 +445,7 @@ begin
   Result := False;
   if Exc.HasExc then
     for I := 0 to High(FClasses) do
+      { also for classes derived from the one that was named }
       if IsSubclassOf(Exc.ExcClass, FClasses[I]) then
         Result := True;
 end;
@@ -460,6 +476,7 @@ var
 begin
   if not SetCurrentDir(Path) then
   begin
+    { read the error number before another call changes it }
     Err := GetLastOSError;
     raise EContextError.Create(Format('[Errno %d] %s: ''%s''',
       [Err, SysErrorMessage(Err), Path]));
@@ -475,6 +492,7 @@ end;
 
 function TChdir.Enter: Pointer;
 begin
+  { a stack, because the same object can be entered several times }
   SetLength(FOldCwd, Length(FOldCwd) + 1);
   FOldCwd[High(FOldCwd)] := GetCurrentDir;
   ChdirOrRaise(FPath);
@@ -485,6 +503,7 @@ function TChdir.Exit(const Exc: TContextExcInfo): Boolean;
 var
   Old: string;
 begin
+  { back to the folder from before }
   Old := FOldCwd[High(FOldCwd)];
   SetLength(FOldCwd, Length(FOldCwd) - 1);
   ChdirOrRaise(Old);
@@ -503,6 +522,7 @@ end;
 
 function TRedirectStream.Enter: Pointer;
 begin
+  { a stack, because the same object can be entered several times }
   SetLength(FOldTargets, Length(FOldTargets) + 1);
   FOldTargets[High(FOldTargets)] := FStream^;
   FStream^ := FNewTarget;
@@ -511,6 +531,7 @@ end;
 
 function TRedirectStream.Exit(const Exc: TContextExcInfo): Boolean;
 begin
+  { the stream from before }
   FStream^ := FOldTargets[High(FOldTargets)];
   SetLength(FOldTargets, Length(FOldTargets) - 1);
   Result := False;
@@ -533,6 +554,7 @@ end;
 
 procedure TDecorated.Call(Arg: Pointer);
 begin
+  { runs the function within the context }
   RunContext(FManager, @Body, Arg);
 end;
 
@@ -545,6 +567,7 @@ var
   Info: TContextExcInfo;
   Suppressed: Boolean;
 begin
+  { an exception in Enter goes straight to the caller }
   Entered := CM.Enter;
   Suppressed := False;
   try
@@ -553,12 +576,15 @@ begin
     on E: Exception do
     begin
       Info := MakeExcInfo(E);
+      { the manager may suppress the exception }
       if CM.Exit(Info) then
         Suppressed := True
       else
         raise;
     end;
   end;
+  { the body ended well: leave outside of the except part, so that an error in
+    Exit does not call Exit again }
   if not Suppressed then
     CM.Exit(EmptyExcInfo);
 end;

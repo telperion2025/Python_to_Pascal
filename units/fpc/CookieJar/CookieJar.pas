@@ -403,6 +403,7 @@ const
 
 function StartsWith(const Sub, S: string): Boolean;
 begin
+  { the part to look for comes first here, unlike in ConfigParserX }
   Result := Copy(S, 1, Length(Sub)) = Sub;
 end;
 
@@ -424,6 +425,7 @@ begin
   for I := 1 to Length(S) do
     if S[I] = Sep then
     begin
+      { each separator ends one part }
       Result[N] := Copy(S, Start, I - Start);
       Start := I + 1;
       Inc(N);
@@ -434,6 +436,7 @@ end;
 
 function CookieTime: Double;
 begin
+  { a hook lets tests set the clock }
   if CookieTimeHook <> nil then
     Result := CookieTimeHook()
   else
@@ -472,12 +475,14 @@ function SpaceLen(const S: string; I: Integer): Integer;
 var
   Cp: Integer;
 begin
+  { the length comes back in Result }
   if not StringX.FmtUtf8Decode(S, I, Cp, Result) then
     Exit(0);
   case Cp of
     9..13, 28..32, $85, $A0, $1680, $2000..$200A, $2028, $2029, $202F,
       $205F, $3000: ;
   else
+    { not white space }
     Result := 0;
   end;
 end;
@@ -504,6 +509,7 @@ begin
   Last := Length(S);
   while Last > 0 do
   begin
+    { go back to the first byte of the last character }
     I := Last;
     while (I > 1) and (Ord(S[I]) and $C0 = $80) do
       Dec(I);
@@ -538,6 +544,7 @@ begin
     begin
       Result := True;
       if T[1] = '-' then
+        { Low(Int64) itself stands for None }
         V := Low(Int64) + 1
       else
         V := High(Int64);
@@ -548,6 +555,7 @@ end;
 { the sum of two numbers, held within Int64 }
 function AddHeld(A, B: Int64): Int64;
 begin
+  { checked before adding, as the sum would wrap round }
   if (B > 0) and (A > High(Int64) - B) then
     Result := High(Int64)
   else if (B < 0) and (A < Low(Int64) + 1 - B) then
@@ -579,6 +587,7 @@ var
 begin
   M := Re.ReSearch(Pattern, S, Flags);
   Result := M <> nil;
+  { only the answer matters, not the match }
   M.Free;
 end;
 
@@ -654,6 +663,7 @@ end;
 
 function NoneAttr(const Name: string): TCookieAttr;
 begin
+  { no text and no number }
   Result.Name := Name;
   Result.Kind := caNone;
   Result.Text := '';
@@ -674,6 +684,7 @@ begin
   if A.Kind = caNone then
     Result := NoText
   else
+    { a number as its digits }
     Result := A.ToStr;
 end;
 
@@ -698,10 +709,13 @@ var
   Era, Yoe, Doy: Int64;
 begin
   if M <= 2 then
+    { the year begins in March here, so that a leap day is its last }
     Dec(Y);
   Era := Y div 400;
   Yoe := Y - Era * 400;
+  { days since the first of March; 153 days are five months }
   Doy := (153 * ((M + 9) mod 12) + 2) div 5 + D - 1;
+  { 146097 days are 400 years, 719468 the days from the year 0 to 1970 }
   Result := Era * 146097 + Yoe * 365 + Yoe div 4 - Yoe div 100 + Doy -
     719468;
 end;
@@ -718,6 +732,7 @@ var
   Secs, Days, Z, Era, Doe, Yoe, Doy, Mp: Int64;
   Frac: Double;
 begin
+  { the years 1 to 9999, as with datetime }
   if (T >= 253402300800.0) or (T < -62135596800.0) then
   begin
     { DOWNPORT: raise -> error code }
@@ -725,6 +740,7 @@ begin
       raise EPyOverflowError.Create('timestamp out of range for platform ' +
         'time_t');
     Secs := Trunc(T);
+    { about the year, for the message only }
     Z := Trunc(T / 31556952) + 1970;
     if (T < 0) and (Z > 0) then
       Z := 0
@@ -736,6 +752,7 @@ begin
   end;
   Secs := Trunc(T);
   Frac := T - Secs;
+  { for times before 1970 round down, not towards zero }
   if Frac < 0 then
   begin
     Dec(Secs);
@@ -746,6 +763,7 @@ begin
     Inc(Secs);
   Days := Secs div 86400;
   Secs := Secs mod 86400;
+  { the same for the days }
   if Secs < 0 then
   begin
     Dec(Days);
@@ -756,15 +774,19 @@ begin
   Result.Second := Secs mod 60;
   { 1970-01-01 was a Thursday }
   Result.WeekDay := ((Days + 3) mod 7 + 7) mod 7;
+  { the way back: days since the first of March of the year 0 }
   Z := Days + 719468;
   Era := Z div 146097;
   Doe := Z - Era * 146097;
+  { the year within 400 years, corrected for leap years }
   Yoe := (Doe - Doe div 1460 + Doe div 36524 - Doe div 146096) div 365;
   Doy := Doe - (365 * Yoe + Yoe div 4 - Yoe div 100);
+  { the month counted from March }
   Mp := (5 * Doy + 2) div 153;
   Result.Day := Doy - (153 * Mp + 2) div 5 + 1;
   Result.Month := (Mp + 2) mod 12 + 1;
   Result.Year := Yoe + Era * 400;
+  { January and February belong to the next year }
   if Result.Month <= 2 then
     Inc(Result.Year);
 end;
@@ -803,6 +825,7 @@ end;
 function TryTimeGm(Year: Int64; Mon, Day, Hour, Min, Sec: Integer;
   out T: Int64): Boolean;
 begin
+  { 24 hours and 61 seconds are let through, as in Python }
   Result := (Year >= 1970) and (Mon >= 1) and (Mon <= 12) and (Day >= 1) and
     (Day <= 31) and (Hour >= 0) and (Hour <= 24) and (Min >= 0) and
     (Min <= 59) and (Sec >= 0) and (Sec <= 61);
@@ -817,8 +840,10 @@ var
   M: TReMatch;
 begin
   Offset := 0;
+  { names for the zone without an offset }
   if (Tz = 'GMT') or (Tz = 'UTC') or (Tz = 'UT') or (Tz = 'Z') then
     Exit(True);
+  { hours, with or without minutes and a sign }
   M := Re.ReSearch('^([-+])?(\d\d?):?(\d\d)?$', Tz, RE_ASCII);
   Result := M <> nil;
   if Result then
@@ -826,6 +851,7 @@ begin
       Offset := 3600 * StrToInt(M.Group(2));
       if M.Start(3) >= 0 then
         Inc(Offset, 60 * StrToInt(M.Group(3)));
+      { the sign counts for hours and minutes together }
       if (M.Start(1) >= 0) and (M.Group(1) = '-') then
         Offset := -Offset;
     finally
@@ -880,6 +906,7 @@ begin
     Tail := Cur mod 100;
     Back := Tail - Year;
     Year := Year + Cur - Tail;
+    { more than 50 years away: take the century before or after }
     if Abs(Back) > 50 then
       if Back > 0 then
         Inc(Year, 100)
@@ -892,10 +919,12 @@ begin
     Exit;
 
   { adjust the time with the time zone }
+  { group 7 is the zone, and without it the time is UTC }
   if M.Start(7) >= 0 then
   begin
     if not OffsetFromTzString(UpperCase(M.Group(7)), Offset) then
     begin
+      { an unknown zone makes the whole date invalid }
       T := 0;
       Exit;
     end;
@@ -918,12 +947,14 @@ var
   Mon, I: Integer;
   Clean: string;
 begin
+  { 0 also when the text is no date }
   T := 0;
   { the fast way for a text of the strict form }
   M := Re.ReSearch(Strict, Text, RE_ASCII);
   if M <> nil then
     try
       Mon := 0;
+      { the name must be one of the twelve, the case does not matter }
       for I := 1 to 12 do
         if SysUtils.LowerCase(Months[I]) = SysUtils.LowerCase(M.Group(2))
         then
@@ -984,6 +1015,7 @@ begin
   if Result then
     try
       Group := M.Group(1);
+      { ByteStart counts from 0 }
       Text := Copy(Text, 1, M.ByteStart) + Copy(Text, M.ByteEnd + 1, MaxInt);
     finally
       M.Free;
@@ -1002,6 +1034,7 @@ var
   Pairs: TCookieAttrs;
 
   procedure Flush;
+  { the pairs collected so far become one list }
   begin
     if Pairs = nil then
       Exit;
@@ -1015,11 +1048,14 @@ begin
   for I := 0 to High(HeaderValues) do
   begin
     Text := HeaderValues[I];
+    { a new header value starts a new list }
     Pairs := nil;
     while Text <> '' do
+      { each round takes something away from the front }
       if TakeMatch(Token, Text, Name) then
       begin
         if TakeMatch(QuotedValue, Text, Value) then
+          { the backslashes of a quoted value go away }
           Append(Pairs, TextAttr(Name, Re.ReSub('\\(.)', '\1', Value)))
         else if TakeMatch(PlainValue, Text, Value) then
           Append(Pairs, TextAttr(Name, RStrip(Value)))
@@ -1052,9 +1088,11 @@ begin
     for J := 0 to High(Lists[I]) do
     begin
       Part := Lists[I][J].Name;
+      { a name without a value stands alone }
       if Lists[I][J].Kind <> caNone then
       begin
         V := Lists[I][J].ToStr;
+        { quote whatever is more than letters, digits and underscores }
         if not Search('^\w+$', V) then
           V := '"' + Re.ReSub('([\"\\])', '\\\1', V) + '"';
         Part := Part + '=' + V;
@@ -1063,6 +1101,7 @@ begin
         Attr := Attr + '; ';
       Attr := Attr + Part;
     end;
+    { an empty list leaves no trace }
     if Lists[I] = nil then
       Continue;
     if Result <> '' then
@@ -1074,6 +1113,7 @@ end;
 function StripQuotes(const S: string): string;
 begin
   Result := S;
+  { one at each end, whether they are a pair or not }
   if StartsWith('"', Result) then
     Delete(Result, 1, 1);
   if EndsWith('"', Result) then
@@ -1109,6 +1149,7 @@ begin
       else
         Key := Strip(Copy(Param, 1, P - 1));
       if Key = '' then
+        { without a name in front the whole header is ignored }
         if J = 0 then
           Break
         else
@@ -1117,9 +1158,11 @@ begin
         Attr := NoneAttr(Key)
       else
         Attr := TextAttr(Key, Strip(Copy(Param, P + 1, MaxInt)));
+      { the first pair is the cookie itself, never an attribute }
       if J > 0 then
       begin
         for Known in KnownAttrs do
+          { known attributes are written in lower case }
           if Lower(Key) = Known then
             Attr.Name := Known;
         if Attr.Name = 'version' then
@@ -1131,6 +1174,7 @@ begin
         else if (Attr.Name = 'expires') and (Attr.Kind = caText) then
         begin
           { seconds since 1970, None if invalid }
+          { the number replaces the text }
           if Http2Time(StripQuotes(Attr.Text), Attr.Number) then
             Attr.Kind := caNumber
           else
@@ -1142,6 +1186,7 @@ begin
     end;
     if Pairs = nil then
       Continue;
+    { 0 marks a Netscape cookie }
     if not VersionSet then
       Append(Pairs, TextAttr('version', '0'));
     SetLength(Result, Length(Result) + 1);
@@ -1159,6 +1204,7 @@ end;
 
 function IsHDN(const Text: string): Boolean;
 begin
+  { a host name: no IP address, and no dot at either end }
   Result := not EndsInNumber(Text) and (Text <> '') and (Text[1] <> '.') and
     (Text[Length(Text)] <> '.');
 end;
@@ -1184,9 +1230,11 @@ begin
   A := Lower(HostA);
   B := Lower(HostB);
   Result := A = B;
+  { numbers have no domains above them }
   if EndsInNumber(A) or EndsInNumber(B) then
     { equal IP addresses }
     Exit;
+  { only a domain with a dot in front covers hosts below it }
   if StartsWith('.', B) then
     Result := EndsWith(B, A);
 end;
@@ -1194,6 +1242,7 @@ end;
 function RequestHost(Req: TUrlRequest): string;
 begin
   Result := UrlParser.UrlParse(Req.GetFullUrl).Netloc;
+  { a request without a host in its URL }
   if Result = '' then
     Result := Req.GetHeader('Host', '');
   { remove the port, if present }
@@ -1204,6 +1253,7 @@ procedure EffRequestHost(Req: TUrlRequest; out ReqHost, Erhn: string);
 begin
   ReqHost := RequestHost(Req);
   Erhn := ReqHost;
+  { RFC 2965 adds .local to names without a dot }
   if Pos('.', ReqHost) = 0 then
     Erhn := ReqHost + '.local';
 end;
@@ -1223,10 +1273,12 @@ var
 begin
   I := Pos(':', Req.Host);
   Port := DefaultHttpPort;
+  { no port given }
   if I = 0 then
     Exit(True);
   Port := Copy(Req.Host, I + 1, MaxInt);
   Result := TryInt(Port, V);
+  { a port that is no number counts as missing }
   if not Result then
     Port := '';
 end;
@@ -1238,6 +1290,7 @@ begin
   Result := UrlParser.Quote(Path, HttpPathSafe);
   { the escapes in capital letters }
   I := 1;
+  { two more characters must follow the percent sign }
   while I <= Length(Result) - 2 do
     if (Result[I] = '%') and
       (Result[I + 1] in ['0'..'9', 'a'..'f', 'A'..'F']) and
@@ -1261,6 +1314,7 @@ begin
   if I = 0 then
     Exit;
   B := Copy(Host, I + 1, MaxInt);
+  { at least two parts must remain, or "local" }
   if IsHDN(Host) and ((Pos('.', B) > 0) or (B = 'local')) then
     Result := '.' + B;
 end;
@@ -1281,6 +1335,7 @@ constructor TCookie.Create(AVersion: Int64; const AName: string;
   ARfc2109: Boolean);
 begin
   inherited Create;
+  { a cookie that is said to have a port must have one }
   if not APort.IsSet and APortSpecified then
     { DOWNPORT: raise -> error code }
     raise EPyValueError.Create('if port is None, port_specified must be ' +
@@ -1304,12 +1359,14 @@ begin
   Comment := AComment;
   CommentUrl := ACommentUrl;
   Rfc2109 := ARfc2109;
+  { a copy, so that the list of the caller stays separate }
   FRest := Copy(ARest);
 end;
 
 constructor TCookie.Create(const AName: string; const AValue: TCookieText;
   const ADomain: string; const APath: string);
 begin
+  { a Netscape cookie that lasts for one session }
   Create(0, AName, AValue, NoText, False, ADomain,
     StartsWith('.', ADomain), StartsWith('.', ADomain), APath, False,
     False, NoNumber, True, NoText, NoText, nil);
@@ -1317,6 +1374,7 @@ end;
 
 function TCookie.IndexOf(const AName: string): Integer;
 begin
+  { from the back; -1 when there is no such attribute }
   Result := High(FRest);
   while (Result >= 0) and (FRest[Result].Name <> AName) do
     Dec(Result);
@@ -1345,6 +1403,7 @@ var
   I: Integer;
 begin
   I := IndexOf(AName);
+  { a new attribute goes to the end }
   if I < 0 then
     Append(FRest, MakeAttr(AName, AValue))
   else
@@ -1358,6 +1417,7 @@ end;
 
 function TCookie.IsExpired(const Now: Double): Boolean;
 begin
+  { without an end the cookie lasts as long as the session }
   Result := (Expires <> NoNumber) and (Expires <= Now);
 end;
 
@@ -1407,6 +1467,7 @@ end;
 constructor TCookiePolicy.Create;
 begin
   inherited Create;
+  { RFC 2965 stays off unless it is asked for }
   Netscape := True;
 end;
 
@@ -1427,8 +1488,10 @@ end;
 constructor TDefaultCookiePolicy.Create;
 begin
   inherited Create;
+  { the defaults of Python }
   StrictRfc2965Unverifiable := True;
   StrictNsDomain := DomainLiberal;
+  { only these may carry cookies marked as secure }
   SetLength(SecureProtocols, 2);
   SecureProtocols[0] := 'https';
   SecureProtocols[1] := 'wss';
@@ -1436,6 +1499,7 @@ end;
 
 function TDefaultCookiePolicy.BlockedDomains: TStringArray;
 begin
+  { a copy, so that the caller can not change the list }
   Result := Copy(FBlocked);
 end;
 
@@ -1462,6 +1526,7 @@ end;
 function TDefaultCookiePolicy.AllowedDomains(out Domains: TStringArray):
   Boolean;
 begin
+  { False means that all domains are allowed }
   Result := FHasAllowed;
   Domains := Copy(FAllowed);
 end;
@@ -1471,6 +1536,7 @@ procedure TDefaultCookiePolicy.SetAllowedDomains(
 var
   I: Integer;
 begin
+  { from now on only these, and with an empty list none at all }
   FHasAllowed := True;
   FAllowed := nil;
   for I := 0 to High(Domains) do
@@ -1488,6 +1554,7 @@ var
   I: Integer;
 begin
   Result := False;
+  { without a list everything is allowed }
   if not FHasAllowed then
     Exit;
   for I := 0 to High(FAllowed) do
@@ -1499,6 +1566,7 @@ end;
 function TDefaultCookiePolicy.SetOk(Cookie: TCookie; Req: TUrlRequest):
   Boolean;
 begin
+  { stops at the first check that fails }
   Result := SetOkVersion(Cookie, Req) and SetOkVerifiability(Cookie, Req) and
     SetOkName(Cookie, Req) and SetOkPath(Cookie, Req) and
     SetOkDomain(Cookie, Req) and SetOkPort(Cookie, Req);
@@ -1519,6 +1587,7 @@ function TDefaultCookiePolicy.SetOkVerifiability(Cookie: TCookie;
   Req: TUrlRequest): Boolean;
 begin
   Result := True;
+  { an image from another site, for example }
   if Req.Unverifiable and IsThirdParty(Req) then
     if Cookie.Version > 0 then
       Result := not StrictRfc2965Unverifiable
@@ -1538,6 +1607,7 @@ end;
 function TDefaultCookiePolicy.SetOkPath(Cookie: TCookie; Req: TUrlRequest):
   Boolean;
 begin
+  { Netscape cookies may set any path, unless the strict rule is on }
   Result := not Cookie.PathSpecified or
     not ((Cookie.Version > 0) or
       ((Cookie.Version = 0) and StrictNsSetPath)) or
@@ -1555,10 +1625,12 @@ var
 begin
   Result := False;
   I := RPos('.', Domain);
+  { the last dot, then the one before it }
   if I = 0 then
     Exit;
   J := RPos('.', Copy(Domain, 1, I - 1));
   { a domain like .foo.bar }
+  { a country has two letters }
   if (J = 1) and (Length(Domain) - I = 2) then
     Result := AnsiIndexStr(LowerCase(Copy(Domain, 2, I - 2)), Seconds) >= 0;
 end;
@@ -1569,8 +1641,10 @@ var
   ReqHost, Erhn, Domain, Undotted, Prefix: string;
 begin
   Domain := Cookie.Domain;
+  { the lists of the user come before all else }
   if IsBlocked(Domain) or IsNotAllowed(Domain) then
     Exit(False);
+  { the domain is then the host itself, which is always fine }
   if not Cookie.DomainSpecified then
     Exit(True);
   Result := False;
@@ -1578,20 +1652,24 @@ begin
   if StrictDomain and IsCountrySecondLevel(Domain) then
     Exit;
   Undotted := Domain;
+  { without the dot in front }
   if StartsWith('.', Domain) then
     Delete(Undotted, 1, 1);
   if (Pos('.', Undotted) = 0) and not EndsWith('.local', Erhn) then
     { a domain that is not local without a dot in it }
     Exit;
+  { the host must lie in the domain }
   if (Cookie.Version = 0) and
     not (EndsWith(Domain, Erhn) or
       EndsWith(Undotted + '.local', Erhn)) and
     not StartsWith('.', Erhn) and not EndsWith(Domain, '.' + Erhn) then
     Exit;
+  { RFC 2965 has the stricter rule }
   if ((Cookie.Version > 0) or
     (StrictNsDomain and DomainRFC2965Match <> 0)) and
     not DomainMatch(Erhn, Domain) then
     Exit;
+  { a.b.example.com may not set a cookie for .example.com }
   if (Cookie.Version > 0) or (StrictNsDomain and DomainStrictNoDots <> 0)
   then
   begin
@@ -1599,6 +1677,7 @@ begin
     if Domain = '' then
       { [:-0] is empty }
       Prefix := '';
+    { an IP address has dots of its own }
     if (Pos('.', Prefix) > 0) and not EndsInNumber(ReqHost) then
       { the part of the host before the domain has a dot }
       Exit;
@@ -1615,14 +1694,17 @@ var
 begin
   if not Cookie.PortSpecified then
     Exit(True);
+  { the port of the request is no number }
   if not RequestPort(Req, ReqPort) then
     ReqPort := '80';
   Result := False;
   Ports := SplitAt(Cookie.Port.Text, ',');
   for P in Ports do
   begin
+    { a list with something else than numbers is refused }
     if not TryInt(P, V) then
       Exit;
+    { compared as text, as in Python }
     if P = ReqPort then
       Exit(True);
   end;
@@ -1642,6 +1724,7 @@ end;
 function TDefaultCookiePolicy.ReturnOkVersion(Cookie: TCookie;
   Req: TUrlRequest): Boolean;
 begin
+  { each protocol can be switched off }
   if Cookie.Version > 0 then
     Result := Rfc2965
   else
@@ -1652,6 +1735,7 @@ function TDefaultCookiePolicy.ReturnOkVerifiability(Cookie: TCookie;
   Req: TUrlRequest): Boolean;
 begin
   Result := True;
+  { an image from another site, for example }
   if Req.Unverifiable and IsThirdParty(Req) then
     if Cookie.Version > 0 then
       Result := not StrictRfc2965Unverifiable
@@ -1664,6 +1748,7 @@ function TDefaultCookiePolicy.ReturnOkSecure(Cookie: TCookie;
 var
   I: Integer;
 begin
+  { a cookie that is not secure may go anywhere }
   Result := not Cookie.Secure;
   for I := 0 to High(SecureProtocols) do
     Result := Result or (SecureProtocols[I] = Req.Kind);
@@ -1672,6 +1757,7 @@ end;
 function TDefaultCookiePolicy.ReturnOkExpires(Cookie: TCookie;
   Req: TUrlRequest): Boolean;
 begin
+  { the same time for all cookies of one request }
   Result := not Cookie.IsExpired(FNow);
 end;
 
@@ -1681,8 +1767,10 @@ var
   ReqPort, P: string;
   Ports: TStringArray;
 begin
+  { without a port attribute any port will do }
   if Cookie.Port.Text = '' then
     Exit(True);
+  { the port of the request is no number }
   if not RequestPort(Req, ReqPort) then
     ReqPort := '80';
   Ports := SplitAt(Cookie.Port.Text, ',');
@@ -1699,16 +1787,19 @@ var
 begin
   EffRequestHost(Req, ReqHost, Erhn);
   DotDomain := Cookie.Domain;
+  { compare whole parts of a name: a.b must not match xa.b }
   if (DotDomain <> '') and (DotDomain[1] <> '.') then
     DotDomain := '.' + DotDomain;
   { a strict check of cookies without a domain: Mozilla does this, MSIE5 does
     not }
+  { Netscape cookies with the strictest setting: only the same host }
   if (Cookie.Version = 0) and
     (StrictNsDomain and DomainStrictNonDomain <> 0) and
     not Cookie.DomainSpecified and (Cookie.Domain <> Erhn) then
     Exit(False);
   if (Cookie.Version > 0) and not DomainMatch(Erhn, Cookie.Domain) then
     Exit(False);
+  { the host must lie in the domain }
   Result := (Cookie.Version <> 0) or EndsWith(DotDomain, '.' + Erhn);
 end;
 
@@ -1718,6 +1809,7 @@ var
   ReqHost, Erhn, DotDomain: string;
 begin
   EffRequestHost(Req, ReqHost, Erhn);
+  { with dots in front, whole parts of the names are compared }
   if not StartsWith('.', ReqHost) then
     ReqHost := '.' + ReqHost;
   if not StartsWith('.', Erhn) then
@@ -1725,6 +1817,7 @@ begin
   DotDomain := Domain;
   if (Domain <> '') and (Domain[1] <> '.') then
     DotDomain := '.' + Domain;
+  { a quick check for a whole domain, before any cookie is looked at }
   Result := (EndsWith(DotDomain, ReqHost) or
     EndsWith(DotDomain, Erhn)) and not IsBlocked(Domain) and
     not IsNotAllowed(Domain);
@@ -1736,6 +1829,7 @@ var
   ReqPath: string;
 begin
   ReqPath := RequestPath(Req);
+  { /a covers /a and /a/b but not /ab }
   Result := (ReqPath = Path) or ((Copy(ReqPath, 1, Length(Path)) = Path) and
     (EndsWith('/', Path) or (Copy(ReqPath, Length(Path) + 1, 1) = '/')));
 end;
@@ -1746,6 +1840,7 @@ constructor TCookieJar.Create(APolicy: TCookiePolicy);
 begin
   inherited Create;
   InitCriticalSection(FLock);
+  { a policy that was not given belongs to the jar }
   if APolicy = nil then
   begin
     FOwnPolicy := TDefaultCookiePolicy.Create;
@@ -1781,6 +1876,7 @@ end;
 
 function TCookieJar.IndexOfDomain(const Domain: string): Integer;
 begin
+  { from the back; -1 when there is none }
   Result := High(FNodes);
   while (Result >= 0) and (FNodes[Result].Domain <> Domain) do
     Dec(Result);
@@ -1805,6 +1901,7 @@ var
   D, P, I: Integer;
 begin
   Result := nil;
+  { domains, then paths, then cookies: refused branches are not searched }
   for D := 0 to High(FNodes) do
     if FPolicy.DomainReturnOk(FNodes[D].Domain, Req) then
       for P := 0 to High(FNodes[D].Paths) do
@@ -1818,6 +1915,7 @@ function TCookieJar.CookieAttrs(var List: TCookieArray): TStringArray;
 
   function LenOf(Cookie: TCookie): Integer;
   begin
+    { the length in characters, not in bytes }
     Result := Length(HttpClient.CodePoints(Cookie.Path));
   end;
 
@@ -1833,6 +1931,7 @@ begin
   begin
     Cookie := List[I];
     J := I - 1;
+    { insertion sort; "<" keeps the order of equal lengths }
     while (J >= 0) and (LenOf(List[J]) < LenOf(Cookie)) do
     begin
       List[J + 1] := List[J];
@@ -1856,6 +1955,7 @@ begin
       Append(Result, Cookie.Name + '=' + Text)
     else
       Append(Result, Cookie.Name);
+    { the rest is only for RFC 2965 }
     if Cookie.Version <= 0 then
       Continue;
     if Cookie.PathSpecified then
@@ -1863,6 +1963,7 @@ begin
     if StartsWith('.', Cookie.Domain) then
       if Cookie.DomainInitialDot then
         Append(Result, '$Domain="' + Cookie.Domain + '"')
+      { the dot was added by this unit, so it does not go back }
       else
         Append(Result, '$Domain="' + Copy(Cookie.Domain, 2, MaxInt) + '"');
     if Cookie.Port.IsSet then
@@ -1881,11 +1982,13 @@ var
   Attrs: TStringArray;
   Cookie: TCookie;
 begin
+  { the lock can be taken again by the same thread }
   EnterCriticalSection(FLock);
   try
     StartRequest;
     List := CookiesForRequest(Req);
     Attrs := CookieAttrs(List);
+    { a header set by the caller is left alone }
     if (Attrs <> nil) and not Req.HasHeader('Cookie') then
       Req.AddUnredirectedHeader('Cookie', string.Join('; ', Attrs));
     { if necessary, advertise that we know RFC 2965 }
@@ -1900,6 +2003,7 @@ begin
   finally
     LeaveCriticalSection(FLock);
   end;
+  { as in Python, only after the header is made }
   ClearExpiredCookies;
 end;
 
@@ -1930,20 +2034,24 @@ begin
   Rest := nil;
   MaxAgeSet := False;
   for K := Low(TStandard) to High(TStandard) do
+  { nothing seen yet }
   begin
     Present[K] := False;
     Standard[K] := NoneAttr(Names[K]);
   end;
+  { the first pair is the cookie itself }
   for I := 1 to High(Attrs) do
   begin
     A := Attrs[I];
     Kind := saNone;
     for K := saVersion to High(TStandard) do
+      { attributes of the standards are found in any case }
       if Lower(A.Name) = Names[K] then
         Kind := K;
     if (Kind in [saDiscard, saSecure]) and (A.Kind = caNone) then
       { present without a value }
       A := TextAttr(A.Name, 'True');
+    { saNone is never marked as present, so other attributes pass }
     if Present[Kind] then
       { only the first value counts }
       Continue;
@@ -1956,6 +2064,7 @@ begin
           A.Text := Lower(A.Text);
         end;
       saExpires:
+        { Max-Age wins, whichever comes first }
         { Max-Age comes before Expires, as in Mozilla. A bad value makes a
           session cookie. }
         if MaxAgeSet or (A.Kind = caNone) then
@@ -1969,6 +2078,7 @@ begin
             raise EPyTypeError.Create('int() argument must be a string, a ' +
               'bytes-like object or a real number, not ''NoneType''');
           if not TryInt(A.Text, V) then
+            { no number: the cookie is ignored }
             Exit;
           { seconds since 1970. A Max-Age of 0 asks to drop the cookie. }
           Kind := saExpires;
@@ -1978,10 +2088,12 @@ begin
     end;
     if Kind = saNone then
     begin
+      { the last value of an attribute that is not in the standards counts }
       for P := 0 to High(Rest) do
         if Rest[P].Name = A.Name then
         begin
           Rest[P] := A;
+          { an empty name marks it as done }
           A.Name := '';
           Break;
         end;
@@ -1989,6 +2101,7 @@ begin
         Append(Rest, A);
       Continue;
     end;
+    { only these may stand without a value }
     if (A.Kind = caNone) and not (Kind in [saPort, saComment, saCommentUrl])
     then
       Exit;
@@ -2000,6 +2113,7 @@ begin
   if Present[saVersion] and not TryInt(Standard[saVersion].Text, Version) then
     { invalid version, ignore cookie }
     Exit;
+  { any text at all counts as yes, even "False" }
   Secure := Standard[saSecure].Text <> '';
   Discard := Standard[saDiscard].Text <> '';
 
@@ -2012,12 +2126,14 @@ begin
   begin
     Path := RequestPath(Req);
     P := RPos('/', Path);
+    { up to the last slash }
     if P > 0 then
       if Version = 0 then
         { the Netscape spec parts company from reality here }
         Path := Copy(Path, 1, P - 1)
       else
         Path := Copy(Path, 1, P);
+    { the root itself }
     if Path = '' then
       Path := '/';
   end;
@@ -2028,6 +2144,7 @@ begin
   InitialDot := DomainSpecified and StartsWith('.', Domain);
   if not DomainSpecified then
     EffRequestHost(Req, ReqHost, Domain)
+  { a domain given without a dot still means all hosts below it }
   else if not InitialDot then
     Domain := '.' + Domain;
 
@@ -2039,6 +2156,7 @@ begin
     if Standard[saPort].Kind = caNone then
     begin
       { a port attribute without a value: only the port of the request }
+      { with an invalid port of the request there is none }
       if RequestPort(Req, PortText) then
         Port := PortText;
     end
@@ -2054,6 +2172,7 @@ begin
     Discard := True
   else
   begin
+    { a header of RFC 2965 may hold a text here }
     if Standard[saExpires].Kind <> caNumber then
       { DOWNPORT: raise -> error code }
       raise EPyTypeError.Create('''<='' not supported between instances of ' +
@@ -2068,6 +2187,7 @@ begin
     end;
   end;
 
+  { the lists of attributes are copied by the cookie }
   Result := TCookie.Create(Version, Attrs[0].Name, AttrText(Attrs[0]), Port,
     PortSpecified, Domain, DomainSpecified, InitialDot, Path, PathSpecified,
     Secure, Expires, Discard, AttrText(Standard[saComment]),
@@ -2081,6 +2201,7 @@ var
   Cookie: TCookie;
 begin
   Result := nil;
+  { one bad cookie drops them all, with a warning, as in Python }
   try
     for I := 0 to High(Lists) do
     begin
@@ -2102,6 +2223,7 @@ var
   Cookie: TCookie;
 begin
   for Cookie in List do
+    { version 1 in a Set-Cookie header is RFC 2109 }
     if Cookie.Version = 1 then
     begin
       Cookie.Rfc2109 := True;
@@ -2128,6 +2250,7 @@ begin
   Result := nil;
   Rfc2965Hdrs := Headers.GetAll('Set-Cookie2');
   NsHdrs := Headers.GetAll('Set-Cookie');
+  { sets the time that the checks use }
   StartRequest;
   if ((Rfc2965Hdrs = nil) and (NsHdrs = nil)) or
     ((NsHdrs = nil) and not FPolicy.Rfc2965) or
@@ -2136,6 +2259,7 @@ begin
     { no relevant headers }
     Exit;
 
+  { Set-Cookie2 first }
   Result := CookiesFromAttrLists(SplitHeaderWords(Rfc2965Hdrs), Req);
   if (NsHdrs = nil) or not FPolicy.Netscape then
     Exit;
@@ -2148,6 +2272,7 @@ begin
   for I := 0 to High(NsCookies) do
   begin
     if FPolicy.Rfc2965 then
+      { only compare with those of the other header }
       for J := 0 to Rfc2965Count - 1 do
         if (Result[J].Domain = NsCookies[I].Domain) and
           (Result[J].Path = NsCookies[I].Path) and
@@ -2168,6 +2293,7 @@ begin
     StartRequest;
     if FPolicy.SetOk(Cookie, Req) then
       SetCookie(Cookie)
+    { the jar takes the cookie or frees it }
     else
       Cookie.Free;
   finally
@@ -2182,6 +2308,7 @@ begin
   EnterCriticalSection(FLock);
   try
     D := IndexOfDomain(Cookie.Domain);
+    { the first cookie of this domain }
     if D < 0 then
     begin
       D := Length(FNodes);
@@ -2189,6 +2316,7 @@ begin
       FNodes[D].Domain := Cookie.Domain;
     end;
     P := IndexOfPath(D, Cookie.Path);
+    { the first cookie of this path }
     if P < 0 then
     begin
       P := Length(FNodes[D].Paths);
@@ -2196,8 +2324,10 @@ begin
       FNodes[D].Paths[P].Path := Cookie.Path;
     end;
     I := IndexOfName(FNodes[D].Paths[P].Items, Cookie.Name);
+    { new, or in the place of the old one with the same name }
     if I < 0 then
       Append(FNodes[D].Paths[P].Items, Cookie)
+    { the same object may be set again }
     else if FNodes[D].Paths[P].Items[I] <> Cookie then
     begin
       FNodes[D].Paths[P].Items[I].Free;
@@ -2220,10 +2350,12 @@ var
 begin
   EnterCriticalSection(FLock);
   try
+    { a cookie that is refused is freed }
     for Cookie in MakeCookies(Headers, Req) do
       if FPolicy.SetOk(Cookie, Req) then
         SetCookie(Cookie)
       else
+        { the jar takes the others }
         Cookie.Free;
   finally
     LeaveCriticalSection(FLock);
@@ -2241,6 +2373,7 @@ var
   D, P: Integer;
 begin
   for D := 0 to High(Nodes) do
+    { the cookies belong to the jar }
     for P := 0 to High(Nodes[D].Paths) do
       FreeCookies(Nodes[D].Paths[P].Items);
   Nodes := nil;
@@ -2258,6 +2391,7 @@ begin
   D := IndexOfDomain(Domain);
   if D < 0 then
     RaiseKeyError(Domain);
+  { free the cookies before their place goes away }
   for P := 0 to High(FNodes[D].Paths) do
     FreeCookies(FNodes[D].Paths[P].Items);
   Delete(FNodes, D, 1);
@@ -2317,6 +2451,7 @@ var
 begin
   EnterCriticalSection(FLock);
   try
+    { Cookies is a list of its own, so deleting is safe }
     for Cookie in Cookies do
       if Cookie.Discard then
         Clear(Cookie.Domain, Cookie.Path, Cookie.Name);
@@ -2333,6 +2468,7 @@ begin
   EnterCriticalSection(FLock);
   try
     Now := CookieTime;
+    { Cookies is a list of its own, so deleting is safe }
     for Cookie in Cookies do
       if Cookie.IsExpired(Now) then
         Clear(Cookie.Domain, Cookie.Path, Cookie.Name);
@@ -2346,6 +2482,7 @@ var
   D, P, I: Integer;
 begin
   Result := nil;
+  { in the order in which they were added }
   for D := 0 to High(FNodes) do
     for P := 0 to High(FNodes[D].Paths) do
       for I := 0 to High(FNodes[D].Paths[P].Items) do
@@ -2410,6 +2547,7 @@ begin
   { DOWNPORT: raise -> error code }
   raise EPyAttributeError.Create('''' + PyClass + ''' object has no ' +
     'attribute ''_really_load''');
+{ only the descendants know a file format }
 end;
 
 function TFileCookieJar.Dump(IgnoreDiscard, IgnoreExpires: Boolean): string;
@@ -2422,6 +2560,7 @@ end;
 function TFileCookieJar.NeedName(const AFileName: string): string;
 begin
   Result := AFileName;
+  { the name given to the constructor is the default }
   if Result = '' then
     Result := FileName;
   if Result = '' then
@@ -2435,6 +2574,7 @@ function OpenPrivate(const Path: string): TTextIOWrapper;
 var
   Fd: cint;
 begin
+  { rights 600: read and write for the owner only }
   Fd := FpOpen(Path, O_CREAT or O_WRONLY or O_TRUNC, &600);
   if Fd >= 0 then
     Exit(TTextIOWrapper(PyIO.IoOpenFd(Fd, 'w')));
@@ -2489,12 +2629,14 @@ begin
   Path := NeedName(AFileName);
   EnterCriticalSection(FLock);
   try
+    { keep the cookies until the new ones are loaded }
     Old := FNodes;
     FNodes := nil;
     try
       Load(Path, IgnoreDiscard, IgnoreExpires);
     except
       on EPyOSError do
+      { the file can not be read: put the old ones back }
       begin
         ClearNodes(FNodes);
         FNodes := Old;
@@ -2503,6 +2645,7 @@ begin
       end;
     end;
   finally
+    { nil after a failure, so nothing is lost }
     ClearNodes(Old);
     LeaveCriticalSection(FLock);
   end;
@@ -2525,12 +2668,14 @@ var
   I, J: Integer;
 begin
   H := nil;
+  { the cookie itself has to come first }
   Append(H, MakeAttr(Cookie.Name, Cookie.Value));
   Append(H, TextAttr('path', Cookie.Path));
   Append(H, TextAttr('domain', Cookie.Domain));
   if Cookie.Port.IsSet then
     Append(H, TextAttr('port', Cookie.Port.Text));
   if Cookie.PathSpecified then
+    { a flag is a name without a value }
     Append(H, NoneAttr('path_spec'));
   if Cookie.PortSpecified then
     Append(H, NoneAttr('port_spec'));
@@ -2538,6 +2683,7 @@ begin
     Append(H, NoneAttr('domain_dot'));
   if Cookie.Secure then
     Append(H, NoneAttr('secure'));
+  { as in Python, an end of 0 is not written }
   if (Cookie.Expires <> NoNumber) and (Cookie.Expires <> 0) then
     Append(H, TextAttr('expires', Time2IsoZ(Cookie.Expires)));
   if Cookie.Discard then
@@ -2548,6 +2694,7 @@ begin
     Append(H, TextAttr('commenturl', Cookie.CommentUrl.Text));
 
   Rest := Copy(Cookie.Rest);
+  { the other attributes in the order of their names }
   for I := 1 to High(Rest) do
     for J := I downto 1 do
       if CompareStr(Rest[J - 1].Name, Rest[J].Name) > 0 then
@@ -2558,6 +2705,7 @@ begin
       end;
   for I := 0 to High(Rest) do
     Append(H, TextAttr(Rest[I].Name, Rest[I].ToStr));
+  { the version ends the line }
   Append(H, TextAttr('version', NumberText(Cookie.Version)));
   SetLength(Lists, 1);
   Lists[0] := H;
@@ -2572,6 +2720,7 @@ var
 begin
   Now := CookieTime;
   Result := '';
+  { session cookies and old ones only if asked for }
   for Cookie in Cookies do
     if (IgnoreDiscard or not Cookie.Discard) and
       (IgnoreExpires or not Cookie.IsExpired(Now)) then
@@ -2604,13 +2753,16 @@ var
 begin
   Rest := nil;
   for F := Low(TField) to High(TField) do
+    { nothing seen yet }
     H[F] := NoText;
   for I := 1 to High(Attrs) do
   begin
     Field := fNone;
+    { the case of the names does not matter }
     for F := fPortSpec to High(TField) do
       if Lower(Attrs[I].Name) = Names[F] then
         Field := F;
+    { any other attribute; the last value counts }
     if Field = fNone then
     begin
       P := High(Rest);
@@ -2624,17 +2776,20 @@ begin
     else
     begin
       H[Field] := AttrText(Attrs[I]);
+      { the flags come first in TField; one without a value is set }
       if (Field <= fDiscard) and not H[Field].IsSet then
         H[Field] := 'True';
     end;
   end;
   Discard := H[fDiscard].Text <> '';
   Expires := NoNumber;
+  { without a valid end it is a session cookie }
   if not H[fExpires].IsSet or not Iso2Time(H[fExpires].Text, Expires) then
   begin
     Expires := NoNumber;
     Discard := True;
   end;
+  { the message that Python gives here }
   if not H[fDomain].IsSet then
     { DOWNPORT: raise -> error code }
     raise EPyAttributeError.Create('''NoneType'' object has no attribute ' +
@@ -2645,6 +2800,7 @@ begin
     raise EPyValueError.Create('invalid literal for int() with base 10: ' +
       H[fVersion].Repr);
   Result := TCookie.Create(Version, Attrs[0].Name, AttrText(Attrs[0]),
+    { a flag counts as set when it has any text }
     H[fPort], H[fPortSpec].Text <> '', H[fDomain].Text,
     StartsWith('.', H[fDomain].Text), H[fDomainDot].Text <> '',
     H[fPath].Text, H[fPathSpec].Text <> '', H[fSecure].Text <> '', Expires,
@@ -2670,14 +2826,17 @@ begin
   try
     repeat
       Line := F.ReadLine;
+      { the end of the file; an empty line would hold a line feed }
       if Line = '' then
         Break;
+      { comments and other lines }
       if not StartsWith(Header, Line) then
         Continue;
       Line := Strip(Copy(Line, Length(Header) + 1, MaxInt));
       for Attrs in SplitHeaderWords([Line]) do
       begin
         Cookie := LwpCookieOf(Attrs);
+        { as in Python, skipped unless asked for }
         if (not IgnoreDiscard and Cookie.Discard) or
           (not IgnoreExpires and Cookie.IsExpired(Now)) then
           Cookie.Free
@@ -2686,8 +2845,10 @@ begin
       end;
     until False;
   except
+    { a failure of the disk keeps its own class }
     on EPyOSError do
       raise;
+    { all else becomes one error with the line }
     on E: Exception do
     begin
       WarnUnhandled(E);
@@ -2717,10 +2878,12 @@ begin
   Now := CookieTime;
   for Cookie in Cookies do
   begin
+    { session cookies and old ones only if asked for }
     if (not IgnoreDiscard and Cookie.Discard) or
       (not IgnoreExpires and Cookie.IsExpired(Now)) then
       Continue;
     Expires := '';
+    { a session cookie has an empty field }
     if Cookie.Expires <> NoNumber then
       Expires := IntToStr(Cookie.Expires);
     Name := Cookie.Name;
@@ -2735,6 +2898,7 @@ begin
     Domain := Cookie.Domain;
     if Cookie.HasNonstandardAttr(HttpOnlyAttr) then
       Domain := HttpOnlyPrefix + Domain;
+    { seven fields with tabs between them }
     Result := Result + Domain + #9 +
       UpperCase(BoolText(StartsWith('.', Cookie.Domain))) + #9 +
       Cookie.Path + #9 + UpperCase(BoolText(Cookie.Secure)) + #9 + Expires +
@@ -2753,6 +2917,7 @@ var
   Value: TCookieText;
 begin
   Parts := SplitAt(Line, #9);
+  { exactly seven fields, or the message of Python's unpacking }
   if Length(Parts) <> 7 then
     { DOWNPORT: raise -> error code }
     if Length(Parts) < 7 then
@@ -2762,17 +2927,20 @@ begin
       raise EPyValueError.Create('too many values to unpack (expected 7)');
   Name := Parts[5];
   Value := Parts[6];
+  { the other way round from Dump: a name without a value }
   if Name = '' then
   begin
     Name := Parts[6];
     Value := NoText;
   end;
   Dot := StartsWith('.', Parts[0]);
+  { the second field repeats whether the domain begins with a dot }
   if (Parts[1] = 'TRUE') <> Dot then
     { DOWNPORT: raise -> error code }
     raise EPyAssertionError.Create('');
   Discard := Parts[4] = '';
   Expires := NoNumber;
+  { the file may hold a fraction }
   if not Discard then
     Expires := HeldTrunc(Csv.PyFloatFromStr(Parts[4]));
   Result := TCookie.Create(0, Name, Value, NoText, False, Parts[0], Dot, Dot,
@@ -2800,6 +2968,7 @@ begin
   try
     repeat
       Line := F.ReadLine;
+      { the end of the file; an empty line would hold a line feed }
       if Line = '' then
         Break;
       Rest := nil;
@@ -2817,6 +2986,7 @@ begin
       if (Bare = '') or (Bare[1] in ['#', '$']) then
         Continue;
       Cookie := MozillaCookieOf(Line, Rest);
+      { as in Python, skipped unless asked for }
       if (not IgnoreDiscard and Cookie.Discard) or
         (not IgnoreExpires and Cookie.IsExpired(Now)) then
         Cookie.Free
@@ -2824,8 +2994,10 @@ begin
         SetCookie(Cookie);
     until False;
   except
+    { a failure of the disk keeps its own class }
     on EPyOSError do
       raise;
+    { all else becomes one error with the line }
     on E: Exception do
     begin
       WarnUnhandled(E);

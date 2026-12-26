@@ -171,6 +171,7 @@ function HttpStatusByCode(Code: Integer;
 var
   I: Integer;
 begin
+  { the entry is empty when the code is not in the table }
   Result := False;
   Entry := Default(THttpStatusEntry);
   for I := 0 to High(HttpStatusTable) do
@@ -286,6 +287,7 @@ begin
   Result := True;
   Cps := nil;
   I := 1;
+  { the first byte tells how many follow }
   while I <= System.Length(S) do
   begin
     Cp := Byte(S[I]);
@@ -296,6 +298,7 @@ begin
       Inc(I);
       Continue;
     end;
+    { the tests after this one put the count right for longer characters }
     if Cp >= 194 then
       Rem := 1
     else if Cp >= 224 then
@@ -308,6 +311,7 @@ begin
       Rem := 2;
     if (Cp >= 240) then
       Rem := 3;
+    { a byte that cannot begin a character }
     if Rem = 0 then
     begin
       Result := False;
@@ -321,12 +325,14 @@ begin
     end;
     for J := 1 to Rem do
     begin
+      { each byte that follows must be there and must look like one }
       if (I + J > System.Length(S)) or
         ((Byte(S[I + J]) and 192) <> 128) then
       begin
         Result := False;
         Exit;
       end;
+      { 6 more bits }
       Cp := (Cp shl 6) or (Byte(S[I + J]) and 63);
     end;
     SetLength(Cps, System.Length(Cps) + 1);
@@ -352,6 +358,7 @@ end;
 
 function IsLegalCookieChar(Cp: Integer): Boolean;
 begin
+  { letters, digits and the marks that need no quotes }
   Result :=
     ((Cp >= 65) and (Cp <= 90)) or
     ((Cp >= 97) and (Cp <= 122)) or
@@ -361,12 +368,14 @@ end;
 
 function IsUnescapedCookieChar(Cp: Integer): Boolean;
 begin
+  { with these marks the value needs quotes, but the mark itself stays }
   Result := IsLegalCookieChar(Cp) or
     (Pos(Chr(Cp), ' ()/<=>?@[]{}') > 0);
 end;
 
 function Oct3(V: Integer): string;
 begin
+  { a digit in base 8 stands for three bits }
   Result := Chr(48 + ((V shr 6) and 7)) +
     Chr(48 + ((V shr 3) and 7)) + Chr(48 + (V and 7));
 end;
@@ -380,6 +389,7 @@ begin
   if not Utf8DecodeCps(S, Cps) then
   begin
     { byte-wise fallback }
+    { no UTF-8, so go by bytes; the empty text needs quotes }
     Legal := System.Length(S) > 0;
     for I := 1 to System.Length(S) do
       if not IsLegalCookieChar(Byte(S[I])) then
@@ -402,6 +412,7 @@ begin
     Result := Result + '"';
     Exit;
   end;
+  { a value of legal characters needs no quotes }
   Legal := System.Length(Cps) > 0;
   for I := 0 to High(Cps) do
     if not IsLegalCookieChar(Cps[I]) then
@@ -413,6 +424,7 @@ begin
   begin
     Cp := Cps[I];
     if Cp = 34 then
+      { a quote inside gets a backslash }
       Result := Result + '\' + '"'
     else if Cp = 92 then
       Result := Result + '\\'
@@ -433,6 +445,7 @@ begin
   Result := S;
   if System.Length(S) < 2 then
     Exit;
+  { without quotes there is nothing to undo }
   if (S[1] <> '"') or (S[System.Length(S)] <> '"') then
     Exit;
   Body := Copy(S, 2, System.Length(S) - 2);
@@ -458,6 +471,7 @@ begin
           Continue;
         end;
       end;
+      { any other character after the backslash stands for itself }
       if I + 1 <= High(Cps) then
       begin
         if Cps[I + 1] = 10 then
@@ -470,6 +484,7 @@ begin
         Inc(I, 2);
         Continue;
       end;
+      { a backslash at the very end stays }
       Result := Result + '\';
       Inc(I);
       Continue;
@@ -504,7 +519,9 @@ procedure CivilFromDays(Days: Int64;
 var
   Z, Era, DOE, YOE, Y2, DOY, MP: Int64;
 begin
+  { count from 1 March of the year 0, so that a leap day comes last }
   Z := Days + 719468;
+  { a period of 400 years has 146097 days and always looks the same }
   Era := Z div 146097;
   if (Z mod 146097) <> 0 then
   begin
@@ -513,16 +530,19 @@ begin
       Dec(Era);
   end;
   DOE := Z - Era * 146097;
+  { the year within the period }
   YOE := (DOE - DOE div 1460 + DOE div 36524 -
     DOE div 146096) div 365;
   Y2 := YOE + Era * 400;
   DOY := DOE - (365 * YOE + YOE div 4 - YOE div 100);
+  { the month, where 0 is March }
   MP := (5 * DOY + 2) div 153;
   D := Integer(DOY - (153 * MP + 2) div 5 + 1);
   if MP < 10 then
     M := Integer(MP + 3)
   else
     M := Integer(MP - 9);
+  { January and February belong to the next year }
   if M <= 2 then
     Inc(Y2);
   Y := Integer(Y2);
@@ -542,12 +562,14 @@ begin
   TSec := HttpNowUnix + Future;
   Days := TSec div 86400;
   Rem2 := TSec mod 86400;
+  { a time before 1970 }
   if Rem2 < 0 then
   begin
     Dec(Days);
     Rem2 := Rem2 + 86400;
   end;
   CivilFromDays(Days, Y, Mo, D);
+  { 1 January 1970 was a Thursday, number 3 }
   Wd := (Days + 3) mod 7;
   if Wd < 0 then
     Wd := Wd + 7;
@@ -561,9 +583,11 @@ end;
 { ---- Morsel ---- }
 
 const
+  { the names in small letters, as the attributes are stored }
   MorselReservedKeys: array[0..8] of string = (
     'expires', 'path', 'comment', 'domain', 'max-age',
     'secure', 'httponly', 'version', 'samesite');
+  { as they are written in a header }
   MorselDisplayKeys: array[0..8] of string = (
     'expires', 'Path', 'Comment', 'Domain', 'Max-Age',
     'Secure', 'HttpOnly', 'Version', 'SameSite');
@@ -596,6 +620,7 @@ begin
   FKey := '';
   FValue := '';
   FCodedValue := '';
+  { every attribute is there from the start, with no value }
   FAttrKeys := MorselReservedKeys;
   SetLength(FAttrVals, System.Length(FAttrKeys));
   SetLength(FAttrInts, System.Length(FAttrKeys));
@@ -627,14 +652,17 @@ end;
 
 procedure TMorsel.SetMorsel(const AKey, AVal, ACoded: string);
 begin
+  { the name of a cookie must not look like an attribute }
   if IsReservedKey(AKey) then
     raise ECookieError.Create(Format(
       'Attempt to set a reserved key %s',
       [PythonReprStr(AKey)]));
+  { a name that would need quotes is not allowed }
   if (System.Length(AKey) = 0) or
     (CookieQuote(AKey) <> AKey) then
     raise ECookieError.Create(Format(
       'Illegal key %s', [PythonReprStr(AKey)]));
+  { a line end in here could smuggle in another header }
   if CookieHasControl(AKey) or CookieHasControl(AVal) or
     CookieHasControl(ACoded) then
     raise ECookieError.Create(Format(
@@ -659,6 +687,7 @@ begin
     raise ECookieError.Create(Format(
       'Control characters are not allowed in cookies %s %s',
       [PythonReprStr(LK), PythonReprStr(V)]));
+  { a text takes the place of a number }
   Idx := AttrIndex(LK);
   FAttrVals[Idx] := V;
   FAttrIsInt[Idx] := False;
@@ -676,6 +705,7 @@ begin
   Idx := AttrIndex(LK);
   FAttrInts[Idx] := V;
   FAttrIsInt[Idx] := True;
+  { the number counts now, not an old text }
   FAttrVals[Idx] := '';
 end;
 
@@ -763,17 +793,21 @@ begin
   begin
     K := Order[I];
     Idx := AttrIndex(K);
+    { the name as it is written, such as Max-Age }
     Disp := MorselDisplayKeys[MorselReservedIndex(K)];
     if FAttrIsInt[Idx] then
     begin
+      { the caller may ask for some attributes only }
       if not AttrsContains(Attrs, K) then
         Continue;
+      { these two stand alone, without a value }
       if (K = 'secure') or (K = 'httponly') then
       begin
         if FAttrInts[Idx] <> 0 then
           Result := Result + '; ' + Disp;
         Continue;
       end;
+      { a number of seconds from now }
       if K = 'expires' then
         V := CookieGetDate(FAttrInts[Idx])
       else
@@ -782,6 +816,7 @@ begin
       Continue;
     end;
     V := FAttrVals[Idx];
+    { an attribute without a value is not shown }
     if V = '' then
       Continue;
     if not AttrsContains(Attrs, K) then
@@ -790,6 +825,7 @@ begin
     if (K = 'comment') then
       V := CookieQuote(V)
     else if TmpI then
+    { a flag as well when it was set by a text }
     begin
       Result := Result + '; ' + Disp;
       Continue;
@@ -823,6 +859,7 @@ begin
   if CookieHasControl(OS) then
     raise ECookieError.Create(
       'Control characters are not allowed in cookies');
+  { the quote must not end the text of the script }
   Escaped := '';
   for I := 1 to System.Length(OS) do
     if OS[I] = '"' then
@@ -849,6 +886,7 @@ begin
   if (A.FKey <> B.FKey) or (A.FValue <> B.FValue) or
     (A.FCodedValue <> B.FCodedValue) then
     Exit(False);
+  { the attributes too, with the same kind of value }
   for I := 0 to High(A.FAttrKeys) do
   begin
     if A.FAttrIsInt[I] <> B.FAttrIsInt[I] then
@@ -876,6 +914,7 @@ begin
   begin
     Result.FAttrVals[I] := M.FAttrVals[I];
     Result.FAttrInts[I] := M.FAttrInts[I];
+    { the new one has the same attributes in the same order }
     Result.FAttrIsInt[I] := M.FAttrIsInt[I];
   end;
 end;
@@ -901,6 +940,7 @@ var
   I: Integer;
 begin
   for I := 0 to High(FMorsels) do
+    { the jar owns its cookies }
     FMorsels[I].Free;
   inherited Destroy;
 end;
@@ -941,6 +981,7 @@ var
   M: TMorsel;
   I: Integer;
 begin
+  { a cookie that exists keeps its attributes }
   M := FindMorsel(Key);
   if M = nil then
   begin
@@ -948,6 +989,7 @@ begin
     try
       M.SetMorsel(Key, RealVal, CodedVal);
     except
+      { a bad name must not leave a new cookie behind }
       M.Free;
       raise;
     end;
@@ -977,6 +1019,7 @@ begin
   for I := 0 to High(FKeys) do
     if FKeys[I] = Key then
     begin
+      { the jar takes over the new cookie and frees the old one }
       FMorsels[I].Free;
       FMorsels[I] := M;
       Exit;
@@ -991,6 +1034,7 @@ end;
 procedure TBaseCookie.ValueDecode(const Val: string;
   out RealVal, CodedVal: string);
 begin
+  { plain cookies keep the value as it is }
   RealVal := Val;
   CodedVal := Val;
 end;
@@ -1005,6 +1049,7 @@ end;
 procedure TSimpleCookie.ValueDecode(const Val: string;
   out RealVal, CodedVal: string);
 begin
+  { what the program sees, without the quotes }
   RealVal := CookieUnquote(Val);
   CodedVal := Val;
 end;
@@ -1013,6 +1058,7 @@ procedure TSimpleCookie.ValueEncode(const Val: string;
   out RealVal, CodedVal: string);
 begin
   RealVal := Val;
+  { what goes over the network }
   CodedVal := CookieQuote(Val);
 end;
 
@@ -1035,6 +1081,7 @@ var
   I, J: Integer;
   Tmp: string;
 begin
+  { a simple sort is enough for a few cookies }
   Result := Jar.Keys;
   for I := 1 to High(Result) do
   begin
@@ -1064,6 +1111,7 @@ begin
   begin
     M := GetMorsel(SK[I]);
     if HasAttrs then
+      { only the attributes that the caller wants }
       One := Header + ' ' + M.OutputStringAttrs(Attrs)
     else
       One := Header + ' ' + M.OutputString;
@@ -1071,6 +1119,7 @@ begin
       raise ECookieError.Create(
         'Control characters are not allowed in cookies');
     if I > 0 then
+      { the separator stands between the cookies only }
       Result := Result + Sep;
     Result := Result + One;
   end;
@@ -1108,6 +1157,7 @@ begin
       PythonReprStr(GetMorsel(SK[I]).Value);
   end;
   CName := ClassName;
+  { the class without the T of Pascal }
   if (System.Length(CName) > 1) and (CName[1] = 'T') then
     Delete(CName, 1, 1);
   Result := '<' + CName + ': ' + Joined + '>';
@@ -1123,12 +1173,17 @@ const
   LegalValueChars =
     '\w\d!#%&''~_`><@,:/\$\*\+\-\.\^\|\)\(\?\}\{\=\[\]';
 begin
+  { compiled at the first use only }
   if GCookPattern <> nil then
     Exit(GCookPattern);
   GCookPattern := ReCompile(
+    { the name, as short as possible }
     '\s*(?P<key>[' + LegalKeyChars + ']+?)' +
+    { a value in quotes }
     '(\s*=\s*(?P<val>"(?:[^\\"]|\\.)*"|' +
+    { or a date, which has a comma and spaces in it }
     '(\w{3,6}day|\w{3}),\s[\w\d\s-]{9,11}\s[\d:]{8}\sGMT|' +
+    { or a value without quotes }
     '[' + LegalValueChars + ']*))?' +
     '\s*(\s+|;|$)',
     RE_ASCII);
@@ -1174,12 +1229,14 @@ var
   end;
 
 begin
+  { the whole text is read first, so that bad text changes nothing }
   Pat := GetCookiePattern;
   Items := nil;
   MorselSeen := False;
   { codepoint count via decode }
   Utf8DecodeCps(S, AllCps);
   CPCount := System.Length(AllCps);
+  { positions of the pattern count characters }
   CPPos := 0;
   while (CPPos >= 0) and (CPPos < CPCount) do
   begin
@@ -1187,6 +1244,7 @@ begin
     if M = nil then
       Break;
     Key := M.Group(1);
+    { a name without an equals sign has no value }
     ValPresent := M.Start(2) >= 0;
     if ValPresent then
       Val := M.Group('val')
@@ -1198,8 +1256,10 @@ begin
       M.Free;
       Break;
     end;
+    { an old form of an attribute, such as $Path }
     if Key[1] = '$' then
     begin
+      { before the first cookie it is passed over }
       if not MorselSeen then
       begin
         M.Free;
@@ -1210,6 +1270,7 @@ begin
     end
     else if MorselReservedIndex(Key) >= 0 then
     begin
+      { an attribute without a cookie: give up on all of it }
       if not MorselSeen then
       begin
         M.Free;
@@ -1218,6 +1279,7 @@ begin
       LK := LowerAsciiH(Key);
       if not ValPresent then
       begin
+        { only the flags may stand without a value }
         if (LK = 'secure') or (LK = 'httponly') then
           AppendItem(TYPE_ATTRIBUTE, Key, '', '', '', True)
         else
@@ -1236,6 +1298,7 @@ begin
       AppendItem(TYPE_KEYVALUE, Key, '', RVal, CVal, False);
       MorselSeen := True;
     end
+    { any other name without a value is bad too }
     else
     begin
       M.Free;
@@ -1243,12 +1306,14 @@ begin
     end;
     M.Free;
   end;
+  { now all is known to be good, so fill the jar }
   Cur := nil;
   for I := 0 to High(Items) do
   begin
     It := Items[I];
     if It.Typ = TYPE_ATTRIBUTE then
     begin
+      { an attribute belongs to the cookie before it }
       if Cur <> nil then
       begin
         if It.FlagTrue then

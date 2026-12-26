@@ -248,6 +248,7 @@ const
     (Kind: 255; Name: 'ANY'; Layout: ''),
     (Kind: 257; Name: 'CAA'; Layout: '1uq'));
 
+  { the answers of a server by their numbers }
   RCODES: array[0..10] of string = ('NOERROR', 'FORMERR', 'SERVFAIL',
     'NXDOMAIN', 'NOTIMP', 'REFUSED', 'YXDOMAIN', 'YXRRSET', 'NXRRSET',
     'NOTAUTH', 'NOTZONE');
@@ -261,6 +262,8 @@ end;
 
 { ---- names ---- }
 
+{ a label as it is printed: signs with a meaning get a backslash, others their
+  code }
 function EscapeLabel(const S: string): string;
 var
   C: Char;
@@ -276,11 +279,15 @@ begin
     end;
 end;
 
+{ the labels of a name, with escapes taken off; the name may end with a dot or
+  not }
 function NameLabels(const Name: string): TStringArray;
 var
   I, N, Code: Integer;
   Part: string;
 
+  { a label has at most 63 bytes, because the two bits above are used for
+    pointers }
   procedure Finish;
   begin
     if Part = '' then
@@ -305,6 +312,7 @@ begin
     case Name[I] of
       '.': Finish;
       '\':
+        { a backslash with three digits is a byte by its number }
         if (I + 3 <= Length(Name)) and (Name[I + 1] in ['0'..'9']) and
           (Name[I + 2] in ['0'..'9']) and (Name[I + 3] in ['0'..'9']) then
         begin
@@ -327,11 +335,14 @@ begin
     end;
     Inc(I);
   end;
+  { the last label if there is no dot at the end }
   if Name[Length(Name)] <> '.' then
     Finish
   else if Part <> '' then
     { an escaped dot at the end }
     Finish;
+  { as it is sent: one byte of length for each label, and the empty one at the
+    end }
   Code := 1;
   for I := 0 to N - 1 do
     Inc(Code, Length(Result[I]) + 1);
@@ -339,6 +350,7 @@ begin
     Bad('a DNS name is > 255 octets long');
 end;
 
+{ the absolute name, with a dot at the end; no labels are the root }
 function JoinLabels(const Labels: TStringArray): string;
 var
   Part: string;
@@ -355,11 +367,14 @@ begin
   Result := JoinLabels(NameLabels(Name));
 end;
 
+{ upper and lower case do not matter in names }
 function SameName(const A, B: string): Boolean;
 begin
   Result := LowerCase(AbsoluteName(A)) = LowerCase(AbsoluteName(B));
 end;
 
+{ compared label by label from the end, so that badexample.org is not below
+  example.org }
 function IsSubdomain(const Name, Zone: string): Boolean;
 var
   N, Z: TStringArray;
@@ -376,6 +391,8 @@ begin
   Result := True;
 end;
 
+{ the name to ask for the owner of an address: the parts backwards below
+  in-addr.arpa or ip6.arpa }
 function ReverseName(const Address: string): string;
 var
   A: TIpAddress;
@@ -392,17 +409,20 @@ var
   A: TIpAddress;
 begin
   L := NameLabels(LowerCase(Name));
+  { four numbers backwards }
   if (Length(L) = 6) and (L[4] = 'in-addr') and (L[5] = 'arpa') then
   begin
     A := IpAddress.ParseIpv4Address(L[3] + '.' + L[2] + '.' + L[1] + '.' +
       L[0]);
     Exit(IpAddress.IpToString(A));
   end;
+  { 32 hexadecimal digits backwards, one in each label }
   if (Length(L) = 34) and (L[32] = 'ip6') and (L[33] = 'arpa') then
   begin
     Hex := '';
     for I := 31 downto 0 do
     begin
+      { a colon after each four digits }
       Hex := Hex + L[I];
       if (I mod 4 = 0) and (I > 0) then
         Hex := Hex + ':';
@@ -414,6 +434,7 @@ begin
   Result := '';
 end;
 
+{ all numbers have their high byte first }
 { ---- numbers in a message ---- }
 
 function Put16(Value: Word): string;
@@ -426,6 +447,7 @@ begin
   Result := Put16(Value shr 16) + Put16(Value and $FFFF);
 end;
 
+{ a check before each read }
 procedure Want(const S: string; At, Count: SizeInt);
 begin
   if (At < 1) or (Count < 0) or (At + Count - 1 > Length(S)) then
@@ -452,6 +474,7 @@ begin
   Result := Result or Take16(S, At);
 end;
 
+{ one byte of length and the text }
 function TakeString(const S: string; var At: SizeInt): string;
 var
   Size: Integer;
@@ -471,15 +494,19 @@ var
   Jumped: Boolean;
 begin
   Labels := nil;
+  { P goes along the name and its jumps; At ends behind the name as it stands
+    here }
   P := At;
   Limit := At;
   Total := 1;
   Jumped := False;
   repeat
     Size := Take8(S, P);
+    { the two top bits: the rest of the name is at the place in the other 14 }
     if Size >= $C0 then
     begin
       Size := (Size and $3F) shl 8 or Take8(S, P);
+      { only the first jump decides where the reader goes on }
       if not Jumped then
         At := P;
       Jumped := True;
@@ -494,6 +521,7 @@ begin
     else if Size > 0 then
     begin
       Want(S, P, Size);
+      { the limit also stops names that are made endless by pointers }
       Inc(Total, Size + 1);
       if Total > 255 then
         Bad('a DNS name is > 255 octets long');
@@ -507,6 +535,7 @@ begin
   Result := JoinLabels(Labels);
 end;
 
+{ a name without compression }
 function PutName(const Name: string): string;
 var
   Part: string;
@@ -519,6 +548,7 @@ end;
 
 { ---- records ---- }
 
+{ the place of a type in the table, or -1 }
 function TypeIndex(Kind: Word): Integer;
 begin
   for Result := 0 to High(TYPES) do
@@ -537,6 +567,7 @@ begin
     Result := TYPES[I].Layout;
 end;
 
+{ the name of a type, or TYPE123 for one that is not in the table }
 function TypeText(Kind: Word): string;
 var
   I: Integer;
@@ -548,6 +579,7 @@ begin
     Result := 'TYPE' + IntToStr(Kind);
 end;
 
+{ the number of a type from its name or from TYPE123 }
 function TypeFromText(const Text: string): Word;
 var
   I, Number: Integer;
@@ -575,6 +607,7 @@ begin
   end;
 end;
 
+{ 16 only fits with the bits from EDNS }
 function RCodeText(RCode: Integer): string;
 begin
   if (RCode >= 0) and (RCode <= High(RCODES)) then
@@ -666,6 +699,7 @@ begin
   Result := Result + '"';
 end;
 
+{ the times of signatures are written as YYYYMMDDHHMMSS in UTC }
 function TimeText(Seconds: LongWord): string;
 begin
   Result := FormatDateTime('yyyymmddhhnnss', UnixToDateTime(Seconds));
@@ -678,6 +712,7 @@ var
 begin
   if not TryStrToInt64(S, Number) then
     Bad('not a time: ''' + S + '''');
+  { anything else than 14 digits is the number of seconds itself }
   if Length(S) <> 14 then
     Exit(LongWord(Number and $FFFFFFFF));
   for I := 1 to 14 do
@@ -697,6 +732,8 @@ begin
   Result := IpAddress.IpToString(A);
 end;
 
+{ for each 256 types a window: its number, the bytes, and a bit for each type,
+  the highest first }
 { the types in the bit map of an NSEC record }
 function TypeSetText(const S: string): string;
 var
@@ -724,6 +761,7 @@ begin
   end;
 end;
 
+{ the other way round }
 function TypeSetFromText(const Kinds: array of string): string;
 var
   Map: array[0..255] of string;
@@ -737,12 +775,14 @@ begin
   begin
     Kind := TypeFromText(Kinds[I]);
     Window := Kind shr 8;
+    { only as many bytes as are needed for the highest type }
     while Length(Map[Window]) <= (Kind and 255) div 8 do
       Map[Window] := Map[Window] + #0;
     Kind := Kind and 255;
     Map[Window][Kind div 8 + 1] := Chr(Ord(Map[Window][Kind div 8 + 1]) or
       ($80 shr (Kind mod 8)));
   end;
+  { empty windows are left out }
   for I := 0 to 255 do
     if Map[I] <> '' then
       Result := Result + Chr(I) + Chr(Length(Map[I])) + Map[I];
@@ -755,6 +795,7 @@ type
     Quoted: array of Boolean;
   end;
 
+{ takes the data apart along the layout, one entry for each field }
 { the fields of the data at S[At..], which ends at Last }
 procedure Split(const S, Layout: string; out P: TParts);
 var
@@ -791,6 +832,8 @@ begin
   At := 1;
   for Code in Layout do
     case Code of
+      { names in the data of a record are written out by now, so no pointer
+        leads outside of it }
       'C', 'N': Add(TakeName(S, At));
       'a': Add(AddressText(Fixed(4)));
       'A': Add(AddressText(Fixed(16)));
@@ -810,10 +853,12 @@ begin
       'T': Add(TypeSetText(Rest));
       'd': Add(TimeText(Take32(S, At)));
     end;
+  { bytes that no field accounts for }
   if At <= Length(S) then
     Bad('DNS message is malformed: a record is too long');
 end;
 
+{ the data as in a zone file }
 function RecordText(const R: TDnsRecord): string;
 var
   P: TParts;
@@ -821,6 +866,8 @@ var
   I: Integer;
 begin
   Layout := LayoutOf(R.Kind);
+  { types without a layout are printed as in RFC 3597: the length and
+    hexadecimal }
   if Layout = '' then
     Exit(Format('\# %d %s', [Length(R.Data), ToHex(R.Data)]));
   Split(R.Data, Layout, P);
@@ -836,6 +883,7 @@ begin
   end;
 end;
 
+{ the same without quotes and joined up, one text for each field }
 function RecordFields(const R: TDnsRecord): TStringArray;
 var
   P: TParts;
@@ -848,6 +896,7 @@ begin
   Result := P.Texts;
 end;
 
+{ a whole line: name, time to live, class, type and data }
 function RecordLine(const R: TDnsRecord): string;
 begin
   Result := Format('%s %d %s %s %s', [R.Name, R.Ttl, ClassText(R.RClass),
@@ -867,6 +916,7 @@ begin
   N := 0;
   while I <= Length(Text) do
   begin
+    { blanks between the words }
     if Text[I] in [' ', #9] then
     begin
       Inc(I);
@@ -876,6 +926,7 @@ begin
     Quote := Text[I] = '"';
     if Quote then
       Inc(I);
+    { whether the quote at the end was found }
     Any := False;
     while I <= Length(Text) do
     begin
@@ -887,6 +938,8 @@ begin
       end;
       if not Quote and (Text[I] in [' ', #9]) then
         Break;
+      { outside of quotes the escape stays, and the sign behind it is not
+        looked at }
       if Text[I] = '\' then
         if not Quote then
         begin
@@ -916,6 +969,7 @@ begin
   end;
 end;
 
+{ the bytes of a record from its text; the counterpart of Split }
 function DataFromText(Kind: Word; const Text: string): string;
 var
   W: TStringArray;
@@ -924,6 +978,7 @@ var
   Joined, Layout: string;
   A: TIpAddress;
 
+  { the next word, which has to be there }
   function Next: string;
   begin
     if I > High(W) then
@@ -943,6 +998,7 @@ var
       Bad('not a number for a record: ''' + S + '''');
   end;
 
+  { hexadecimal and Base64 may be spread over several words }
   function Rest: string;
   begin
     Result := '';
@@ -961,6 +1017,7 @@ begin
   W := Words(Text);
   I := 0;
   Result := '';
+  { the general form, which works for every type }
   if (Length(W) >= 2) and (W[0] = '\#') then
   begin
     I := 1;
@@ -1024,6 +1081,8 @@ end;
 
 { ---- TDnsMessage ---- }
 
+{ a number that nobody can guess, since the number is what protects against
+  false answers }
 function NewId: Word;
 var
   B: TByteArray;
@@ -1038,6 +1097,8 @@ begin
   Id := NewId;
 end;
 
+{ a question as a program asks it: with the wish that the server follows the
+  names itself }
 constructor TDnsMessage.Query(const Name: string; Kind, QClass: Word;
   WantPayload: Word);
 begin
@@ -1047,6 +1108,8 @@ begin
   AddQuestion(Name, Kind, QClass);
 end;
 
+{ the number and the question are repeated, and of the flags the wish and the
+  kind of request }
 constructor TDnsMessage.ResponseTo(Question: TDnsMessage);
 begin
   Create;
@@ -1066,11 +1129,13 @@ begin
   Questions[N].QClass := QClass;
 end;
 
+{ four bits in the middle of the flags }
 function TDnsMessage.Opcode: Integer;
 begin
   Result := Flags shr 11 and 15;
 end;
 
+{ four bits in the flags, and eight more in the flags of EDNS }
 function TDnsMessage.RCode: Integer;
 begin
   Result := Flags and 15 or (EdnsFlags shr 20 and $FF0);
@@ -1082,12 +1147,14 @@ begin
   EdnsFlags := EdnsFlags and $FFFFFF or LongWord(Value and $FF0) shl 20;
 end;
 
+{ a message from its bytes; anything wrong in it raises EDnsFormError }
 constructor TDnsMessage.FromWire(const Wire: string);
 var
   At: SizeInt;
   Counts: array[0..3] of Word;
   I: Integer;
 
+  { reads records: name, type, class, time to live, size and data }
   procedure Section(var Records: TDnsRecords; Count: Integer);
   var
     J, N, K: Integer;
@@ -1108,6 +1175,8 @@ var
       Size := Take16(Wire, At);
       Want(Wire, At, Size);
       Last := At + Size;
+      { no real record: the class is the size of answers that the sender can
+        take, and the time to live holds more flags }
       if R.Kind = DNS_OPT then
       begin
         Payload := R.RClass;
@@ -1157,6 +1226,8 @@ begin
   At := 1;
   Id := Take16(Wire, At);
   Flags := Take16(Wire, At);
+  { how many questions, answers, authorities and additional records there are
+    }
   for I := 0 to 3 do
     Counts[I] := Take16(Wire, At);
   for I := 0 to Counts[0] - 1 do
@@ -1173,6 +1244,7 @@ begin
     Bad('trailing junk after a DNS message');
 end;
 
+{ the bytes of the message, with names that repeat written as pointers }
 function TDnsMessage.ToWire: string;
 var
   { the ends of names that are in the message already, and where }
@@ -1182,6 +1254,8 @@ var
   Body: string;
   I: Integer;
 
+  { for each end of the name: a pointer if it was written before, else its
+    first label }
   procedure WriteName(const Name: string);
   var
     Labels: TStringArray;
@@ -1191,13 +1265,16 @@ var
     Labels := NameLabels(Name);
     for J := 0 to High(Labels) do
     begin
+      { the ends are compared in their form without compression }
       Tail := PutName(JoinLabels(Copy(Labels, J, MaxInt)));
       for K := 0 to KnownCount - 1 do
         if SameText(Known[K], Tail) then
         begin
+          { a pointer has the two top bits set }
           Body := Body + Put16($C000 or Places[K]);
           Exit;
         end;
+      { a pointer reaches only the first 16 KB }
       if Length(Body) < $4000 then
       begin
         if KnownCount = Length(Known) then
@@ -1226,11 +1303,14 @@ var
     begin
       WriteName(Records[J].Name);
       Body := Body + Put16(Records[J].Kind) + Put16(Records[J].RClass) +
+        { the size is filled in afterwards }
         Put32(Records[J].Ttl) + #0#0;
       Start := Length(Body);
       P := 1;
       Layout := LayoutOf(Records[J].Kind);
       for Code in Layout do
+        { only the types of the first standard may have pointers in their data
+          }
         case Code of
           'C': WriteName(TakeName(Records[J].Data, P));
           '2':
@@ -1255,6 +1335,7 @@ begin
   Known := nil;
   Places := nil;
   KnownCount := 0;
+  { the record for EDNS counts as one more }
   Extra := Ord(Payload <> 0);
   Body := Put16(Id) + Put16(Flags) + Put16(Length(Questions)) +
     Put16(Length(Answer)) + Put16(Length(Authority)) +
@@ -1267,12 +1348,14 @@ begin
   Section(Answer);
   Section(Authority);
   Section(Additional);
+  { its name is the root, and it has no data }
   if Extra > 0 then
     Body := Body + #0 + Put16(DNS_OPT) + Put16(Payload) + Put32(EdnsFlags) +
       #0#0;
   Result := Body;
 end;
 
+{ the message as dnspython prints it }
 function TDnsMessage.ToText: string;
 const
   FLAG_NAMES: array[0..6] of record
@@ -1303,6 +1386,7 @@ begin
       Text := Text + ' ' + FLAG_NAMES[I].Name;
   if Payload <> 0 then
   begin
+    { the version is in the third byte of the flags }
     Text := Text + #10'edns ' + IntToStr(EdnsFlags shr 16 and 255);
     if EdnsFlags and $FFFF <> 0 then
     begin
@@ -1329,6 +1413,7 @@ begin
   Result := SocketX.MonotonicNs + Round(Seconds * 1e9);
 end;
 
+{ so each wait gets what is left of the whole time }
 { seconds that are left; EDnsTimeout if none }
 function Left(Deadline: Int64): Double;
 begin
@@ -1337,6 +1422,7 @@ begin
     raise EDnsTimeout.Create('The DNS operation timed out.');
 end;
 
+{ a colon only occurs in IPv6 addresses }
 function NewSocket(const Server: string; Kind: Integer): TPySocket;
 begin
   if Pos(':', Server) > 0 then
@@ -1353,6 +1439,8 @@ begin
     Result := SocketX.InetAddr(Server, Port);
 end;
 
+{ a check against answers that somebody else sends: the number and the
+  question have to agree }
 { whether Reply answers Question }
 function Answers(Reply, Question: TDnsMessage): Boolean;
 begin
@@ -1386,6 +1474,8 @@ begin
       { connected, so that only this server can answer }
       S.Connect(AddressOf(Server, Port));
       S.SendStr(Question.ToWire);
+      { false or damaged packets do not end the wait, or anyone could disturb
+        it }
       repeat
         S.SetTimeout(Left(Deadline));
         Data := S.RecvStr(65535);
@@ -1411,6 +1501,7 @@ begin
   end;
 end;
 
+{ over TCP each message has its size in front, in two bytes }
 procedure TcpSend(S: TPySocket; Question: TDnsMessage);
 var
   Wire: string;
@@ -1421,6 +1512,7 @@ end;
 
 function TcpRead(S: TPySocket; Deadline: Int64): TDnsMessage;
 
+  { TCP may deliver the bytes in pieces }
   function Exactly(Count: Integer): string;
   var
     Part: string;
@@ -1473,6 +1565,8 @@ begin
   end;
 end;
 
+{ all records of a zone, as a second server gets them. The first and the last
+  one are the SOA of the zone }
 function Transfer(const Server, Zone: string; Timeout: Double;
   Port: Integer): TDnsRecords;
 var
@@ -1495,6 +1589,7 @@ begin
       S.SetTimeout(Left(Deadline));
       S.Connect(AddressOf(Server, Port));
       TcpSend(S, Question);
+      { the zone can take several messages }
       repeat
         FreeAndNil(Reply);
         Reply := TcpRead(S, Deadline);
@@ -1508,6 +1603,7 @@ begin
           raise EDnsFormError.Create('No answer or RRset not for zone origin');
         for I := 0 to High(Reply.Answer) do
         begin
+          { nothing may come after the second SOA }
           if Soas = 2 then
             raise EDnsFormError.Create('answers after final SOA');
           if Reply.Answer[I].Kind = DNS_SOA then
@@ -1516,6 +1612,8 @@ begin
               raise EDnsFormError.Create(
                 'No answer or RRset not for zone origin');
             Inc(Soas);
+            { the same record as the first, so it is not repeated in the
+              result }
             if Soas = 2 then
               Continue;
           end
@@ -1523,6 +1621,7 @@ begin
             raise EDnsFormError.Create('first RRset is not an SOA');
           if N = Length(Result) then
             SetLength(Result, 2 * N + 64);
+          { the list grows by doubling and is cut at the end }
           Result[N] := Reply.Answer[I];
           Inc(N);
         end;
@@ -1558,6 +1657,7 @@ type
   TGetNetworkParams = function(Info: Pointer; var Size: LongWord): LongWord;
     stdcall;
 
+{ the name servers from the settings of Windows }
 function SystemNameServers: TStringArray;
 var
   Lib: TLibHandle;
@@ -1574,6 +1674,7 @@ begin
   if Assigned(Get) then
   begin
     Buffer := nil;
+    { the first call may say that it needs more room, and how much }
     Size := SizeOf(TFixedInfo);
     SetLength(Buffer, Size);
     { ERROR_BUFFER_OVERFLOW }
@@ -1581,6 +1682,7 @@ begin
       SetLength(Buffer, Size);
     if Get(@Buffer[0], Size) = 0 then
     begin
+      { a list whose first entry is part of the structure itself }
       P := @TFixedInfo(Pointer(@Buffer[0])^).DnsServerList;
       while P <> nil do
       begin
@@ -1602,6 +1704,7 @@ var
   Line: string;
   Part: TStringArray;
 begin
+  { the name servers from the file that all Unix systems have }
   Result := nil;
   if not FileExists('/etc/resolv.conf') then
     Exit;
@@ -1642,6 +1745,7 @@ end;
 constructor TDnsResolver.Create(Configure: Boolean);
 begin
   inherited Create;
+  { the values of dnspython: 2 seconds for one try, 5 for all }
   Port := 53;
   Timeout := 2;
   Lifetime := 5;
@@ -1661,9 +1765,11 @@ begin
   Answer.Name := AbsoluteName(Name);
   Answer.CanonicalName := Answer.Name;
   Answer.Kind := Kind;
+  { the smallest time to live on the way counts for the whole answer }
   Answer.Ttl := High(LongWord);
   Links := 0;
   repeat
+    { the records that were asked for, under the name where the chain is now }
     for I := 0 to High(Reply.Answer) do
       if (Reply.Answer[I].Kind = Kind) and SameName(Reply.Answer[I].Name,
         Answer.CanonicalName) then
@@ -1676,6 +1782,7 @@ begin
     if (Answer.Records <> nil) or (Kind = DNS_CNAME) then
       Break;
     Found := False;
+    { none: does the name stand for another one? }
     for I := 0 to High(Reply.Answer) do
       if (Reply.Answer[I].Kind = DNS_CNAME) and SameName(
         Reply.Answer[I].Name, Answer.CanonicalName) then
@@ -1687,6 +1794,7 @@ begin
         Break;
       end;
     Inc(Links);
+    { a chain in a circle ends here }
     if Links > 16 then
       raise EDnsError.Create('The DNS CNAME chain is too long.');
   until not Found;
@@ -1694,6 +1802,8 @@ begin
     Answer.Ttl := 0;
 end;
 
+{ asks the servers in turn, and all of them again after a pause, until one
+  answers or the time is over }
 function TDnsResolver.Resolve(const Name, Kind: string; Tcp: Boolean):
   TDnsAnswer;
 var
@@ -1728,6 +1838,7 @@ begin
             ' after %.3f seconds: %s', [(SocketX.MonotonicNs - Started) / 1e9,
             Errors]);
         Wait := Timeout;
+        { the last try gets only what is left }
         if Rest < Wait then
           Wait := Rest;
         Reply := nil;
@@ -1739,6 +1850,8 @@ begin
           else
           begin
             Reply := QueryUdp(Question, Server, Wait, Port);
+            { the answer was too long for a packet, so it is asked for again
+              over TCP }
             if Reply.Flags and DNS_TC <> 0 then
             begin
               FreeAndNil(Reply);
@@ -1751,6 +1864,7 @@ begin
           on E: EDnsFormError do
           begin
             Failure := E.Message;
+            { a server that sends rubbish is not asked again }
             Drop := True;
           end;
           on E: Exception do
@@ -1761,24 +1875,29 @@ begin
             case Reply.RCode of
               RCODE_NOERROR:
                 begin
+                  { records of the type, perhaps under another name }
                   Collect(Reply, Asked, Number, Result);
                   Result.NameServer := Server;
+                  { the name exists, but has no record of this type }
                   if Result.Records = nil then
                     raise EDnsNoAnswer.CreateFmt('The DNS response does not' +
                       ' contain an answer to the question: %s IN %s',
                       [Asked, TypeText(Number)]);
                   Exit;
                 end;
+              { a clear answer as well: asking others would not change it }
               RCODE_NXDOMAIN:
                 raise EDnsNXDomain.Create('The DNS query name does not' +
                   ' exist: ' + Asked);
             else
               Failure := RCodeText(Reply.RCode);
+              { SERVFAIL may pass; one that refuses will do so again }
               Drop := Reply.RCode <> RCODE_SERVFAIL;
             end;
           finally
             Reply.Free;
           end;
+        { all failures go into the message at the end }
         if Errors <> '' then
           Errors := Errors + '; ';
         Errors := Errors + Format('Server %s port %d answered %s', [Server,
@@ -1788,11 +1907,13 @@ begin
         else
           Inc(I);
       end;
+      { all servers were dropped }
       if Servers = nil then
         raise EDnsNoNameservers.CreateFmt('All nameservers failed to answer' +
           ' the query %s IN %s: %s', [Asked, TypeText(Number), Errors]);
       if (Deadline - SocketX.MonotonicNs) / 1e9 > Pause then
         Sleep(Round(Pause * 1000));
+      { the pause doubles, up to 2 seconds }
       Pause := Pause * 2;
       if Pause > 2 then
         Pause := 2;
@@ -1810,6 +1931,7 @@ begin
   Result := Answer.Texts;
 end;
 
+{ the name behind all CNAMEs }
 function TDnsResolver.CanonicalName(const Name: string): string;
 var
   Answer: TDnsAnswer;

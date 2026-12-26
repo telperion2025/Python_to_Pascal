@@ -386,6 +386,7 @@ end;
 
 function FindKey(const Options: TConfigSection; const Key: string): Integer;
 begin
+  { from the back; -1 when the key is not there }
   Result := High(Options.Keys);
   while (Result >= 0) and (Options.Keys[Result] <> Key) do
     Dec(Result);
@@ -393,6 +394,8 @@ end;
 
 function ValueAt(const Options: TConfigSection; Index: Integer): TConfigValue;
 begin
+  { the list of None marks may be shorter than the keys: the rest are strings
+    }
   Result.IsNone := (Index <= High(Options.Nones)) and Options.Nones[Index];
   Result.Text := Options.Values[Index];
   if Result.IsNone then
@@ -412,6 +415,7 @@ begin
     SetLength(Options.Values, I + 1);
     Options.Keys[I] := Key;
   end;
+  { a dictionary made elsewhere may lack the marks }
   if Length(Options.Nones) < Length(Options.Keys) then
     SetLength(Options.Nones, Length(Options.Keys));
   Options.Values[I] := Value.Text;
@@ -423,7 +427,9 @@ var
   I, N: Integer;
 begin
   N := Length(Options.Keys) - 1;
+  { make the list of marks complete before moving }
   SetLength(Options.Nones, N + 1);
+  { close the gap }
   for I := Index to N - 1 do
   begin
     Options.Keys[I] := Options.Keys[I + 1];
@@ -471,6 +477,7 @@ function MapFind(const Map: TConfigMap; const Key: string;
 var
   I, K: Integer;
 begin
+  { the first dictionary that has the key wins }
   for I := 0 to High(Map) do
   begin
     K := FindKey(Map[I], Key);
@@ -506,17 +513,21 @@ begin
   case S[I] of
     #9..#13, #28..#32: Result := 1;
     #$C2:
+      { U+0085 and U+00A0 }
       if (I < Length(S)) and (S[I + 1] in [#$85, #$A0]) then
         Result := 2;
     #$E1:
+      { U+1680 }
       if Copy(S, I, 3) = #$E1#$9A#$80 then
         Result := 3;
     #$E2:
       if I + 2 <= Length(S) then
+        { U+2000 to U+200A, U+2028, U+2029, U+202F and U+205F }
         if ((S[I + 1] = #$80) and (S[I + 2] in [#$80..#$8A, #$A8, #$A9,
           #$AF])) or ((S[I + 1] = #$81) and (S[I + 2] = #$9F)) then
           Result := 3;
     #$E3:
+      { U+3000 }
       if Copy(S, I, 3) = #$E3#$80#$80 then
         Result := 3;
   end;
@@ -530,8 +541,10 @@ begin
   while Last > 0 do
   begin
     At := Last;
+    { go back to the first byte of the last character }
     while (At > 1) and (Ord(S[At]) and $C0 = $80) do
       Dec(At);
+    { the whole character has to be one of white space }
     if SpaceLen(S, At) <> Last - At + 1 then
       Break;
     Last := At - 1;
@@ -572,6 +585,7 @@ end;
 
 function FindFrom(const S, Part: string; From: Integer): Integer;
 begin
+  { an empty text is found at once, up to the place behind the end }
   if Part = '' then
   begin
     Result := From;
@@ -627,6 +641,7 @@ procedure RaiseDuplicateSection(const Section: string;
 var
   E: EDuplicateSectionError;
 begin
+  { without a line number the message does not name a source }
   if Lineno = 0 then
     E := EDuplicateSectionError.Create('Section ' + Quote(Section) +
       ' already exists')
@@ -647,6 +662,7 @@ var
   Where: string;
 begin
   Where := '';
+  { a dictionary has no lines, so the number is left out }
   if Lineno > 0 then
     Where := Format(' [line %2d]', [Lineno]);
   E := EDuplicateOptionError.Create('While reading from ' + Quote(Source) +
@@ -737,7 +753,9 @@ begin
   Name := '';
   if not StartsWith(S, Open) then
     Exit;
+  { the name ends at the first Close[1], whatever stands around it }
   P := Pos(Close[1], S, Length(Open) + 1);
+  { an empty name is no reference }
   if (P <= Length(Open) + 1) or (Copy(S, P, Length(Close)) <> Close) then
     Exit;
   Name := Copy(S, Length(Open) + 1, P - Length(Open) - 1);
@@ -750,12 +768,14 @@ var
   Tmp, Rest, Name: string;
   I, N: Integer;
 begin
+  { a doubled mark stands for the mark itself and is always fine }
   Tmp := StringReplace(Value, Mark + Mark, '', [rfReplaceAll]);
   Rest := '';
   I := 1;
   while I <= Length(Tmp) do
   begin
     N := 0;
+    { leave out all valid references; a mark that is left is an error }
     if Tmp[I] = Mark[1] then
       N := MatchReference(Copy(Tmp, I, MaxInt), Open, Close, Name);
     if N = 0 then
@@ -773,6 +793,7 @@ begin
   while I > 1 do
   begin
     Dec(I);
+    { bytes 80 to BF go on with a character that was counted }
     if Ord(Rest[I]) and $C0 <> $80 then
       Inc(N);
   end;
@@ -792,6 +813,7 @@ end;
 function RawValue(Parser: TConfigParser; const Section, Option,
   Rest: string): TConfigValue;
 begin
+  { without the option, the text still to be read stands in for it }
   if not Parser.Lookup(Section, Option, True, Default(TConfigSection),
     Result) then
     Result := ConfigText(Rest);
@@ -805,11 +827,14 @@ var
   P: Integer;
   Name: string;
 begin
+  { the value as written, for the messages }
   RawVal := RawValue(Parser, Section, Option, Rest);
+  { a value that refers to itself would never end }
   if Depth > MAX_INTERPOLATION_DEPTH then
     RaiseDepth(Option, Section, RawVal);
   while Rest <> '' do
   begin
+    { text up to the next percent sign is taken as it is }
     P := Pos('%', Rest);
     if P = 0 then
     begin
@@ -818,6 +843,7 @@ begin
     end;
     Accum := Accum + Copy(Rest, 1, P - 1);
     Rest := Copy(Rest, P, MaxInt);
+    { "%%" is one percent sign }
     if Copy(Rest, 2, 1) = '%' then
     begin
       Accum := Accum + '%';
@@ -825,16 +851,19 @@ begin
     end
     else if Copy(Rest, 2, 1) = '(' then
     begin
+      { "%(name)s" }
       P := MatchReference(Rest, '%(', ')s', Name);
       if P = 0 then
         RaiseSyntax(Option, Section,
           'bad interpolation variable reference ' + Quote(Rest));
+      { names are compared in the form in which they were stored }
       Name := Parser.OptionXform(Name);
       Rest := Copy(Rest, P + 1, MaxInt);
       if not MapFind(Map, Name, V) then
         RaiseMissingReference(Option, Section, RawVal, Name);
       if V.IsNone then
         RaiseNotIterable;
+      { the value may contain references of its own }
       if Pos('%', V.Text) > 0 then
         InterpolateSome(Parser, Option, Accum, V.Text, Section, Map,
           Depth + 1)
@@ -873,11 +902,13 @@ var
   Found: Boolean;
   Inner: TConfigMap;
 begin
+  { the value as written, for the messages }
   RawVal := RawValue(Parser, Section, Option, Rest);
   if Depth > MAX_INTERPOLATION_DEPTH then
     RaiseDepth(Option, Section, RawVal);
   while Rest <> '' do
   begin
+    { text up to the next dollar sign is taken as it is }
     P := Pos('$', Rest);
     if P = 0 then
     begin
@@ -886,6 +917,7 @@ begin
     end;
     Accum := Accum + Copy(Rest, 1, P - 1);
     Rest := Copy(Rest, P, MaxInt);
+    { "$$" is one dollar sign }
     if Copy(Rest, 2, 1) = '$' then
     begin
       Accum := Accum + '$';
@@ -898,6 +930,7 @@ begin
         RaiseSyntax(Option, Section,
           'bad interpolation variable reference ' + Quote(Rest));
       Rest := Copy(Rest, P + 1, MaxInt);
+      { split the name at the colons }
       Path := nil;
       Opt := Name;
       repeat
@@ -911,6 +944,7 @@ begin
       Sect := Section;
       Opt := Option;
       Found := False;
+      { one part: an option of this section; two: a section and its option }
       case Length(Path) of
         1:
           begin
@@ -921,6 +955,7 @@ begin
           begin
             Sect := Path[0];
             Opt := Parser.OptionXform(Path[1]);
+            { raw, as references in the value are followed below }
             Found := Parser.Lookup(Sect, Opt, True, Default(TConfigSection),
               V);
           end;
@@ -932,6 +967,8 @@ begin
         RaiseMissingReference(Option, Section, RawVal, Name);
       if V.IsNone then
         RaiseNotIterable;
+      { the value may contain references of its own, seen from its own section
+        }
       if Pos('$', V.Text) > 0 then
       begin
         Parser.UnifyValues(Sect, Default(TConfigSection), Inner);
@@ -980,10 +1017,12 @@ var
     At := 1;
     while At <= Length(S) do
     begin
+      { 0: no reference at this place }
       P := 0;
       if Copy(S, At, 2) = '%(' then
       begin
         P := Pos(')', S, At + 2);
+        { the "s" has to follow right away }
         if (P > 0) and (Copy(S, P + 1, 1) <> 's') then
           P := 0;
       end;
@@ -1006,9 +1045,11 @@ begin
   Text := Value.Text;
   if Value.IsNone or (Pos('%(', Text) = 0) then
     Exit;
+  { all options as one JSON object, for the "%" formatting }
   Vars := Json.JsonObject(nil, []);
   for I := 0 to High(Map) do
     for K := 0 to High(Map[I].Keys) do
+      { the first dictionary that has the key wins }
       if not HasText(Vars.Keys, Map[I].Keys[K]) then
       begin
         Push(Vars.Keys, Map[I].Keys[K]);
@@ -1019,16 +1060,19 @@ begin
         else
           Vars.Values[High(Vars.Values)] := Json.JsonString(V.Text);
       end;
+  { format again and again, since a value may bring new references }
   Depth := MAX_INTERPOLATION_DEPTH;
   while (Depth > 0) and (Pos('%(', Text) > 0) do
   begin
     Dec(Depth);
     Text := TransformNames(Text);
+    { a missing name comes back as a KeyError }
     try
       Text := Logging.LogPercentFormat(Text, Vars);
     except
       on E: Logging.ELoggingError do
       begin
+        { any other error of formatting has no class of its own here }
         if E.PyType <> 'KeyError' then
           { DOWNPORT: raise -> error code }
           raise EConfigParserError.Create(E.Message);
@@ -1047,6 +1091,7 @@ begin
       end;
     end;
   end;
+  { still references after the last round }
   if Pos('%(', Text) > 0 then
     RaiseDepth(Option, Section, Value);
   Result := ConfigText(Text);
@@ -1084,12 +1129,14 @@ end;
 
 procedure TSectionProxy.Delete(const Option: string);
 begin
+  { an option of the defaults is seen here but can not be deleted here }
   if not Contains(Option) or not FParser.RemoveOption(FName, Option) then
     RaiseKey(Option);
 end;
 
 function TSectionProxy.Keys: TStringArray;
 begin
+  { the options of a section include the defaults }
   if FName = FParser.DefaultSection then
     Result := Copy(FParser.FDefaults.Keys)
   else
@@ -1171,21 +1218,25 @@ destructor TConfigParser.Destroy;
 var
   I: Integer;
 begin
+  { the proxies belong to the parser }
   for I := 0 to High(FProxies) do
     FProxies[I].Free;
   FDefaultProxy.Free;
+  { the interpolation belongs to the parser as well }
   FInterpolation.Free;
   inherited Destroy;
 end;
 
 procedure TConfigParser.SetInterpolation(Value: TConfigInterpolation);
 begin
+  { nil means none, and the base class does nothing }
   if Value = nil then
     Value := TConfigInterpolation.Create;
   if Value = FInterpolation then
     Exit;
   FInterpolation.Free;
   FInterpolation := Value;
+  { remember the kind, so that it can be read back }
   if Value is TBasicInterpolation then
     FInterpKind := ciBasic
   else if Value is TExtendedInterpolation then
@@ -1240,6 +1291,7 @@ end;
 
 function TConfigParser.OptionXform(const S: string): string;
 begin
+  { without a function of the caller, options are lower case }
   if Assigned(FXform) then
     Result := FXform(S)
   else
@@ -1248,6 +1300,7 @@ end;
 
 function TConfigParser.FindSectionIdx(const Name: string): Integer;
 begin
+  { from the back; -1 when there is no such section }
   Result := High(FSections);
   while (Result >= 0) and (FSections[Result].Name <> Name) do
     Dec(Result);
@@ -1257,6 +1310,7 @@ procedure TConfigParser.NewSection(const Name: string);
 var
   N: Integer;
 begin
+  { each section has its proxy at the same place }
   N := Length(FSections);
   SetLength(FSections, N + 1);
   FSections[N].Name := Name;
@@ -1274,13 +1328,16 @@ function TConfigParser.UnifyValues(const Section: string;
 var
   I: Integer;
 begin
+  { the order of search: vars, the section, the defaults }
   Map := Default(TConfigMap);
   I := FindSectionIdx(Section);
   if I >= 0 then
     Map[1] := FSections[I]
+  { the defaults are a section without a place in the list }
   else if Section <> FDefaults.Name then
     Exit(False);
   for I := 0 to High(Vars.Keys) do
+    { names in vars go through the same change as others }
     ConfigDictSet(Map[0], OptionXform(Vars.Keys[I]), ValueAt(Vars, I));
   Map[2] := FDefaults;
   Result := True;
@@ -1298,12 +1355,14 @@ begin
     Exit(False);
   Key := OptionXform(Option);
   Result := MapFind(Map, Key, Value);
+  { None has no text that could hold references }
   if Result and not Raw and not Value.IsNone then
     Value := FInterpolation.BeforeGet(Self, Section, Key, Value, Map);
 end;
 
 procedure TConfigParser.RaiseMissing(const Section, Option: string);
 begin
+  { a missing section is reported before a missing option }
   if (Section <> FDefaults.Name) and (FindSectionIdx(Section) < 0) then
     RaiseNoSection(Section);
   RaiseNoOption(OptionXform(Option), Section);
@@ -1362,6 +1421,7 @@ begin
   if V.IsNone then
     raise EConfigParserError.Create('int() argument must be a string, a ' +
       'bytes-like object or a real number, not ''NoneType''');
+  { PythonInt also takes white space and underscores }
   if not StringX.PythonInt(V.Text, Result) then
     raise EConfigParserError.Create(
       'invalid literal for int() with base 10: ' + Quote(V.Text));
@@ -1374,6 +1434,7 @@ begin
   if V.IsNone then
     raise EConfigParserError.Create('float() argument must be a string or a ' +
       'real number, not ''NoneType''');
+  { the Csv unit has the port of float() }
   try
     Result := Csv.PyFloatFromStr(V.Text);
   except
@@ -1392,6 +1453,7 @@ begin
       '''NoneType'' object has no attribute ''lower''');
   Lower := HtmlParser.PyStrLower(V.Text);
   Result := HasText(FTrueStates, Lower);
+  { a word of neither list is an error, not False }
   if not Result and not HasText(FFalseStates, Lower) then
     raise EConfigParserError.Create('Not a boolean: ' + V.Text);
 end;
@@ -1406,6 +1468,7 @@ function TConfigParser.GetIntFallback(const Section, Option: string;
 var
   V: TConfigValue;
 begin
+  { only a missing option gives the fallback; a wrong value still raises }
   if Lookup(Section, Option, False, Default(TConfigSection), V) then
     Result := ToInt(V)
   else
@@ -1422,6 +1485,7 @@ function TConfigParser.GetFloatFallback(const Section, Option: string;
 var
   V: TConfigValue;
 begin
+  { only a missing option gives the fallback; a wrong value still raises }
   if Lookup(Section, Option, False, Default(TConfigSection), V) then
     Result := ToFloat(V)
   else
@@ -1438,6 +1502,7 @@ function TConfigParser.GetBooleanFallback(const Section,
 var
   V: TConfigValue;
 begin
+  { only a missing option gives the fallback; a wrong value still raises }
   if Lookup(Section, Option, False, Default(TConfigSection), V) then
     Result := ToBoolean(V)
   else
@@ -1456,6 +1521,7 @@ begin
     raise EConfigParserError.Create(
       'Incompatible key: cannot use "" as a name');
   I := 0;
+  { a converter with the same name is replaced }
   while (I <= High(FConverterNames)) and (FConverterNames[I] <> Name) do
     Inc(I);
   if I > High(FConverterNames) then
@@ -1475,6 +1541,7 @@ begin
     Dec(At);
   if At < 0 then
     RaiseKey(Name);
+  { close the gap }
   for I := At to High(FConverterNames) - 1 do
   begin
     FConverterNames[I] := FConverterNames[I + 1];
@@ -1489,6 +1556,7 @@ var
   I: Integer;
 begin
   Result := nil;
+  { those that every parser has }
   Push(Result, 'boolean');
   Push(Result, 'float');
   Push(Result, 'int');
@@ -1509,6 +1577,7 @@ begin
       'attribute ''get' + Name + '''');
   if not Lookup(Section, Option, False, Default(TConfigSection), V) then
     Exit(Fallback);
+  { a converter of the caller goes before the built-in one }
   for I := 0 to High(FConverterNames) do
     if FConverterNames[I] = Name then
       Exit(FConverters[I](V.Text));
@@ -1526,6 +1595,7 @@ var
   V: TConfigValue;
 begin
   { an option that is not there is no fallback here }
+  { raw, as only the presence matters here }
   if HasText(ConverterNames, Name) and not Lookup(Section, Option, True,
     Default(TConfigSection), V) then
     RaiseMissing(Section, Option);
@@ -1545,6 +1615,7 @@ var
 begin
   Option := '';
   Value := ConfigNone;
+  { try each place as the end of the option, the shortest first }
   for I := 1 to Length(S) + 1 do
   begin
     { a character is not cut in two }
@@ -1561,16 +1632,19 @@ begin
       D := SpaceLen(S, K);
       Inc(K, D);
     until D = 0;
+    { as in a regular expression: the longest white space first }
     for K := High(Ends) downto 0 do
     begin
       for D := 0 to High(FDelimiters) do
         if Copy(S, Ends[K], Length(FDelimiters[D])) = FDelimiters[D] then
         begin
           Option := Copy(S, 1, I - 1);
+          { white space behind the delimiter is no part of the value }
           Value := ConfigText(Copy(S, SkipSpace(S,
             Ends[K] + Length(FDelimiters[D]), Skipped), MaxInt));
           Exit(True);
         end;
+      { the option alone, up to the end of the line }
       if FAllowNoValue and (Ends[K] > Length(S)) then
       begin
         Option := Copy(S, 1, I - 1);
@@ -1598,6 +1672,7 @@ var
   OptVal: TConfigValue;
   Matched: Boolean;
 
+  { one more line for the value that is being read }
   procedure AppendLine(const Text: string);
   begin
     if CurSect < 0 then
@@ -1618,6 +1693,7 @@ var
   { _handle_error }
   procedure HandleError;
   begin
+    { all faulty lines are collected into one error }
     if Bogus = nil then
     begin
       Bogus := EParsingError.Create('Source contains parsing errors: ' +
@@ -1646,6 +1722,7 @@ var
       Any := False;
       for K := 0 to High(FInlinePrefixes) do
       begin
+        { this prefix does not come up again }
         if Found[K] < 0 then
           Continue;
         At := FindFrom(Line, FInlinePrefixes[K], Found[K] + 1);
@@ -1659,10 +1736,12 @@ var
         Before := At - 1;
         while (Before > 1) and (Ord(Line[Before]) and $C0 = $80) do
           Dec(Before);
+        { a prefix within a word is part of the value }
         if (At = 1) or (SpaceLen(Line, Before) > 0) then
           if At < CommentStart then
             CommentStart := At;
       end;
+    { one round after another, until a comment is found or none is left }
     until not Any or (CommentStart < MaxInt);
   end;
 
@@ -1680,8 +1759,10 @@ var
       ConfigDictSet(FSections[CurSect], OptName, OptVal);
       CurItem := FindKey(FSections[CurSect], OptName);
     end;
+    { there is nothing to join for None }
     if OptVal.IsNone then
       Exit;
+    { a value that may still get more lines }
     K := Length(Fresh);
     SetLength(Fresh, K + 1);
     Fresh[K].Sect := CurSect;
@@ -1693,6 +1774,7 @@ var
   var
     K, L: Integer;
 
+    { before_read for all values, those from earlier files included }
     procedure ReadAll(var S: TConfigSection);
     var
       M: Integer;
@@ -1711,6 +1793,7 @@ var
   begin
     for K := 0 to High(Fresh) do
       with Fresh[K] do
+        { empty lines at the end of a value go away }
         if Sect < 0 then
           FDefaults.Values[Item] := RStrip(FDefaults.Values[Item])
         else
@@ -1732,6 +1815,7 @@ begin
   IndentLevel := 0;
   try
     try
+      { the loop variable is also used by the routines above }
       for Lineno := 1 to Length(Lines) do
       begin
         Line := Lines[Lineno - 1];
@@ -1744,12 +1828,16 @@ begin
             CommentStart := 1;
             Break;
           end;
+        { a comment hides the rest of the line }
         if CommentStart < MaxInt then
           Value := Strip(Copy(Line, 1, CommentStart - 1));
         if Value = '' then
         begin
+          { the next line can not continue anything }
           if not FEmptyLinesInValues then
             IndentLevel := MaxInt
+          { an empty line may belong to the value; RStrip drops it at the end
+            }
           else if (CommentStart = MaxInt) and (CurSect > -2) and
             (OptName <> '') then
             if not CurrentIsNone then
@@ -1758,8 +1846,10 @@ begin
         end;
         { a continuation line? }
         I := SkipSpace(Line, 1, CurIndent);
+        { the line is all white space up to a comment }
         if I > Length(Line) then
           CurIndent := 0;
+        { indented more than its option: the value goes on }
         if (CurSect > -2) and (OptName <> '') and (CurIndent > IndentLevel)
         then
         begin
@@ -1773,16 +1863,19 @@ begin
         IndentLevel := CurIndent;
         { a section header? }
         P := 0;
+        { a header reaches up to the last "]", so a name may contain one }
         if Value[1] = '[' then
         begin
           P := Length(Value);
           while (P > 0) and (Value[P] <> ']') do
             Dec(P);
         end;
+        { "[]" has no name and is no header }
         if P > 2 then
         begin
           SectName := Copy(Value, 2, P - 2);
           CurSect := FindSectionIdx(SectName);
+          { a section that exists goes on, unless this source has it twice }
           if CurSect >= 0 then
           begin
             if FStrict and HasText(AddedSections, SectName) then
@@ -1792,11 +1885,13 @@ begin
           else if SectName = FDefaults.Name then
             CurSect := -1
           else
+          { a new section }
           begin
             NewSection(SectName);
             CurSect := High(FSections);
             Push(AddedSections, SectName);
           end;
+          { no option yet that a line could continue }
           OptName := '';
           Continue;
         end;
@@ -1818,9 +1913,11 @@ begin
           HandleError;
           Continue;
         end;
+        { an error, but the reading goes on }
         if NewName = '' then
           HandleError;
         OptName := OptionXform(RStrip(NewName));
+        { #31 can not be mistaken for a part of a name }
         if FStrict and HasText(AddedOptions, SectName + #31 + OptName) then
           RaiseDuplicateOption(SectName, OptName, Source, Lineno);
         Push(AddedOptions, SectName + #31 + OptName);
@@ -1828,12 +1925,14 @@ begin
         SetOption;
       end;
     finally
+      { also after an error, so that what was read is complete }
       JoinValues;
     end;
   except
     Bogus.Free;
     raise;
   end;
+  { only now, as all other lines have been read }
   if Bogus <> nil then
     { DOWNPORT: raise -> error code }
     raise Bogus;
@@ -1852,6 +1951,7 @@ begin
     P := Pos(#10, Text, Start);
     if P = 0 then
       P := Length(Text);
+    { grow in steps, as a file may have many lines }
     if N = Length(Result) then
       SetLength(Result, 2 * N + 16);
     Result[N] := Copy(Text, Start, P - Start + 1);
@@ -1890,6 +1990,7 @@ var
     try
       if Encoding <> '' then
       begin
+        { PyIO turns line ends into #10 }
         T := PyIO.OpenText(FileName, 'r', Encoding);
         try
           Text := T.Read;
@@ -1899,6 +2000,7 @@ var
       end
       else
       begin
+        { no encoding given: the bytes are taken as they are }
         B := PyIO.OpenBinary(FileName);
         try
           Data := B.Read;
@@ -1911,6 +2013,7 @@ var
       end;
       Result := True;
     except
+      { as in Python, a file that can not be opened is skipped }
       on EPyOSError do
         ;
     end;
@@ -1941,6 +2044,7 @@ begin
     if Contains(Name) then
     begin
       { only the names that this dictionary has twice are a mistake }
+      { AddSection raises the error for the second one }
       if FStrict and HasText(AddedSections, Name) then
         AddSection(Name);
     end
@@ -1950,6 +2054,7 @@ begin
     for K := 0 to High(Dictionary[I].Keys) do
     begin
       Key := OptionXform(Dictionary[I].Keys[K]);
+      { 0: a dictionary has no lines }
       if FStrict and HasText(AddedOptions, Name + #31 + Key) then
         RaiseDuplicateOption(Name, Key, Source, 0);
       Push(AddedOptions, Name + #31 + Key);
@@ -2004,6 +2109,7 @@ end;
 
 procedure TConfigParser.AddSection(const Name: string);
 begin
+  { the defaults always exist }
   if Name = FDefaults.Name then
     { DOWNPORT: raise -> error code }
     raise EConfigParserError.Create('Invalid section name: ' + Quote(Name));
@@ -2020,7 +2126,9 @@ begin
   Result := Idx >= 0;
   if not Result then
     Exit;
+  { the proxy goes together with its section }
   FProxies[Idx].Free;
+  { close the gap in both lists }
   for I := Idx to High(FSections) - 1 do
   begin
     FSections[I] := FSections[I + 1];
@@ -2039,6 +2147,7 @@ begin
   Idx := FindSectionIdx(Section);
   if Idx < 0 then
     RaiseNoSection(Section);
+  { the options of the section first, then the defaults it does not have }
   Names := Copy(FSections[Idx].Keys);
   for I := 0 to High(FDefaults.Keys) do
     if FindKey(FSections[Idx], FDefaults.Keys[I]) < 0 then
@@ -2052,6 +2161,7 @@ var
   Key: string;
 begin
   Key := OptionXform(Option);
+  { as in Python, an empty name also means the defaults }
   if (Section = '') or (Section = FDefaults.Name) then
     Exit(FindKey(FDefaults, Key) >= 0);
   Idx := FindSectionIdx(Section);
@@ -2066,12 +2176,15 @@ var
   Idx: Integer;
   V: TConfigValue;
 begin
+  { None has to be allowed }
   if Value.IsNone and not FAllowNoValue then
     { DOWNPORT: raise -> error code }
     raise EConfigParserError.Create('option values must be strings');
   V := Value;
+  { an empty value needs no check }
   if V.Text <> '' then
     V.Text := FInterpolation.BeforeSet(Self, Section, Option, V.Text);
+  { as in Python, an empty name also means the defaults }
   if (Section = '') or (Section = FDefaults.Name) then
   begin
     ConfigDictSet(FDefaults, OptionXform(Option), V);
@@ -2101,6 +2214,7 @@ var
   Key: string;
 begin
   Key := OptionXform(Option);
+  { as in Python, an empty name also means the defaults }
   if (Section = '') or (Section = FDefaults.Name) then
   begin
     K := FindKey(FDefaults, Key);
@@ -2112,6 +2226,7 @@ begin
   if Idx < 0 then
     RaiseNoSection(Section);
   K := FindKey(FSections[Idx], Key);
+  { an option of the defaults stays, and the answer is False }
   if K >= 0 then
     DeleteKey(FSections[Idx], K);
   Result := K >= 0;
@@ -2130,9 +2245,11 @@ begin
   Result.Name := Section;
   { the defaults come first; vars only change values }
   for I := 0 to High(FDefaults.Keys) do
+    { set all keys first, which fixes their order }
     ConfigDictSet(Result, FDefaults.Keys[I], ConfigNone);
   for I := 0 to High(Map[1].Keys) do
     ConfigDictSet(Result, Map[1].Keys[I], ConfigNone);
+  { then fill in the values }
   for I := 0 to High(Result.Keys) do
   begin
     MapFind(Map, Result.Keys[I], V);
@@ -2165,6 +2282,7 @@ begin
   if not UnifyValues(Section, Default(TConfigSection), Map) then
     RaiseNoSection(Section);
   Result := Map[1];
+  { for the defaults the list of the section itself is empty }
   if Section = FDefaults.Name then
     Result := Map[2];
   Result.Name := Section;
@@ -2186,12 +2304,15 @@ var
     for K := 0 to High(S.Keys) do
     begin
       V := FInterpolation.BeforeWrite(Self, S.Name, S.Keys[K], ValueAt(S, K));
+      { a None that is allowed is written without a delimiter }
       if V.IsNone and FAllowNoValue then
         Text := Text + S.Keys[K] + #10
+      { as Python has it: str(None) }
       else if V.IsNone then
         Text := Text + S.Keys[K] + Delimiter + 'None'#10
       else
         Text := Text + S.Keys[K] + Delimiter +
+          { the tab makes the next lines a continuation when read again }
           StringReplace(V.Text, #10, #10#9, [rfReplaceAll]) + #10;
     end;
     Text := Text + #10;
@@ -2199,9 +2320,11 @@ var
 
 begin
   Text := '';
+  { the first delimiter is the one for writing }
   Delimiter := FDelimiters[0];
   if SpaceAroundDelimiters then
     Delimiter := ' ' + Delimiter + ' ';
+  { the defaults only if there are any }
   if Length(FDefaults.Keys) > 0 then
     WriteSection(FDefaults);
   for I := 0 to High(FSections) do
@@ -2221,6 +2344,7 @@ function TConfigParser.GetSection(const Name: string): TSectionProxy;
 var
   Idx: Integer;
 begin
+  { the defaults have a proxy of their own }
   if Name = FDefaults.Name then
     Exit(FDefaultProxy);
   Idx := FindSectionIdx(Name);
@@ -2236,6 +2360,7 @@ end;
 
 function TConfigParser.Count: Integer;
 begin
+  { the defaults count, as in Python }
   Result := Length(FSections) + 1;
 end;
 
@@ -2258,6 +2383,7 @@ begin
   S := Dict;
   S.Name := Name;
   Idx := FindSectionIdx(Name);
+  { the section keeps its place and loses its options }
   if Name = FDefaults.Name then
     ClearDict(FDefaults)
   else if Idx >= 0 then
@@ -2276,6 +2402,7 @@ end;
 
 function TConfigParser.PopItem: string;
 begin
+  { the defaults are never taken out }
   if Length(FSections) = 0 then
     { DOWNPORT: raise -> error code }
     raise EConfigKeyError.Create('');

@@ -355,6 +355,7 @@ type
 { ---- JSON helpers ---- }
 
 { the field of an object; nil if it is missing or null }
+{ a pointer into V, so it holds only as long as V is not changed }
 function Field(const V: TJsonValue; const Key: string): PJsonValue;
 var
   I: Integer;
@@ -371,6 +372,8 @@ begin
     end;
 end;
 
+{ '' when the field is missing or is no string; a caller that cares about the
+  difference uses Field }
 function Str(const V: TJsonValue; const Key: string): string;
 var
   P: PJsonValue;
@@ -381,6 +384,7 @@ begin
     Result := P^.StringValue;
 end;
 
+{ 0 when the field is missing or is no whole number }
 function Num(const V: TJsonValue; const Key: string): Int64;
 var
   P: PJsonValue;
@@ -401,6 +405,7 @@ begin
   Result := Json.JsonArray([]);
 end;
 
+{ sets a field: the place of an old one is kept, a new one goes to the end }
 procedure Put(var Obj: TJsonValue; const Key: string; const V: TJsonValue);
 var
   I: Integer;
@@ -411,6 +416,7 @@ begin
       Obj.Values[I] := V;
       Exit;
     end;
+  { not there yet }
   I := Length(Obj.Keys);
   SetLength(Obj.Keys, I + 1);
   SetLength(Obj.Values, I + 1);
@@ -430,6 +436,7 @@ begin
   for I := 0 to High(Obj.Keys) do
     if Obj.Keys[I] = Key then
     begin
+      { close the gap, so that the order of the others stays }
       for J := I to High(Obj.Keys) - 1 do
       begin
         Obj.Keys[J] := Obj.Keys[J + 1];
@@ -462,6 +469,7 @@ begin
       Result := Result + Str(P^.Items[I], 'text');
 end;
 
+{ compact, on one line }
 function Dump(const V: TJsonValue): string;
 begin
   Result := Json.JsonDump(V, -1, True);
@@ -475,6 +483,7 @@ begin
     Args := NewObject;
     Exit(True);
   end;
+  { the model may have stopped in the middle of a call, or made a mistake }
   try
     Args := Json.JsonParse(Text);
     Result := Args.Kind = jkObject;
@@ -502,9 +511,11 @@ procedure AddParam(var Schema: TJsonValue; const Name, Kind,
 var
   Part, List: TJsonValue;
 begin
+  { a schema for one argument: its type and what it is for }
   Part := NewObject;
   PutStr(Part, 'type', Kind);
   PutStr(Part, 'description', Description);
+  { the records are values, so the list is taken out, changed and put back }
   List := Json.JsonGet(Schema, 'properties');
   Put(List, Name, Part);
   Put(Schema, 'properties', List);
@@ -528,12 +539,15 @@ begin
       raise ELLMArgument.CreateFmt('the argument %s is missing', [Name]);
     Exit;
   end;
+  { the model does not always keep to the schema, so the type is checked here
+    }
   case Kind of
     'string': Good := Result^.Kind = jkString;
     'boolean': Good := Result^.Kind = jkBool;
     'integer': Good := (Result^.Kind = jkNumber) and (Result^.IsInt or
       { 3.0 is an integer in JSON Schema }
       ((Frac(Result^.NumberValue) = 0) and (Abs(Result^.NumberValue) < 1e15)));
+  { number: whole numbers count as well }
   else
     Good := Result^.Kind = jkNumber;
   end;
@@ -621,6 +635,7 @@ end;
 
 procedure TSSEParser.Feed(const Piece: RawByteString);
 begin
+  { what was read already is thrown away only here, not after every line }
   if FPos > 0 then
   begin
     Delete(FBuffer, 1, FPos);
@@ -636,6 +651,7 @@ var
   I: Integer;
 begin
   Line := '';
+  { the LF of a CR LF whose CR ended the line before }
   if FSkipLF and (FPos < Length(FBuffer)) then
   begin
     if FBuffer[FPos + 1] = #10 then
@@ -646,14 +662,17 @@ begin
   while (I <= Length(FBuffer)) and not (FBuffer[I] in [#10, #13]) do
     Inc(I);
   Result := I <= Length(FBuffer);
+  { no whole line yet: it stays in the buffer until the next piece }
   if not Result then
     Exit;
   Line := Copy(FBuffer, FPos + 1, I - FPos - 1);
   FSkipLF := FBuffer[I] = #13;
+  { the position of the last character that was used, the line end }
   FPos := I;
   if not FStarted then
   begin
     FStarted := True;
+    { a byte order mark may stand at the very start of the stream }
     if Copy(Line, 1, 3) = #$EF#$BB#$BF then
       Delete(Line, 1, 3);
   end;
@@ -668,8 +687,10 @@ begin
   Data := '';
   while NextLine(Line) do
   begin
+    { an empty line ends an event }
     if Line = '' then
     begin
+      { an event without data is dropped, as the standard says }
       Result := FHasData;
       if Result then
       begin
@@ -685,13 +706,16 @@ begin
         Exit;
       Continue;
     end;
+    { field: value; a line without a colon is a field with an empty value }
     P := Pos(':', Line);
     if P = 0 then
       P := Length(Line) + 1;
     Name := Copy(Line, 1, P - 1);
+    { one space after the colon does not belong to the value }
     if (P < Length(Line)) and (Line[P + 1] = ' ') then
       Inc(P);
     Delete(Line, 1, P);
+    { several data lines make one text with line breaks between them }
     if Name = 'data' then
     begin
       if FHasData then
@@ -699,6 +723,7 @@ begin
       FData := FData + Line;
       FHasData := True;
     end
+    { id and retry, and comments, which begin with a colon, are passed over }
     else if Name = 'event' then
       FEvent := Line;
   end;
@@ -718,6 +743,7 @@ begin
   Param := '';
   P := Field(Answer, 'error');
   if P = nil then
+    { some servers put the fields of the error at the top }
     P := @Answer;
   if P^.Kind = jkString then
     Text := P^.StringValue
@@ -730,6 +756,7 @@ begin
       Kind := Str(P^, 'code');
     Param := Str(P^, 'param');
   end;
+  { nothing known in it: show the start of the answer itself }
   if Text = '' then
     Text := Copy(Dump(Answer), 1, 500);
   if Kind <> '' then
@@ -765,6 +792,8 @@ type
   private
     type
       TBlock = record
+        { the block as it was announced; the pieces are gathered beside it and
+          put into it at the end }
         Start: TJsonValue;
         Text, Input, Signature: string;
         Stopped: Boolean;
@@ -781,6 +810,7 @@ type
 
   TOpenAIAssembler = class(TAssembler)
   private
+    { the finished items, for a last event that comes without them }
     FOutput: TJsonValue;
   public
     constructor Create(AChat: TLLMChat); override;
@@ -791,12 +821,15 @@ type
   private
     type
       TCall = record
+        { the number that tells the pieces of parallel calls apart }
         Index: Int64;
         Start: TJsonValue;
         Id, Name, Arguments: string;
       end;
     var
       FCalls: array of TCall;
+      { the name of the reasoning field is kept, because it has to go back
+        under the same name }
       FContent, FReasoning, FReasoningKey, FRefusal, FFinish: string;
     procedure TakeCall(const V: TJsonValue; Position: Integer);
   public
@@ -838,6 +871,8 @@ begin
     Exit;
   if FUsage.Kind <> jkObject then
     FUsage := NewObject;
+  { the counts come in two events: a later one replaces the earlier one, and
+    what only the first had stays }
   for I := 0 to High(P^.Keys) do
     if P^.Values[I].Kind <> jkNull then
       Put(FUsage, P^.Keys[I], P^.Values[I]);
@@ -849,6 +884,7 @@ var
   List: TJsonValue;
   P: PJsonValue;
 begin
+  { what a delta adds depends on its type; unknown types are passed over }
   case Str(D, 'type') of
     'text_delta':
       begin
@@ -863,14 +899,19 @@ begin
         Chat.Thinking(Piece);
       end;
     'signature_delta':
+      { the signature proves to the service that the thinking is its own }
       Block.Signature := Block.Signature + Str(D, 'signature');
     'input_json_delta':
+      { the arguments are parts of a JSON text, which cannot be parsed before
+        the end }
       Block.Input := Block.Input + Str(D, 'partial_json');
     'citations_delta':
       begin
         P := Field(D, 'citation');
         if P = nil then
           Exit;
+        { citations come one at a time and are added to the list of the block
+          }
         List := NewArray;
         if Field(Block.Start, 'citations') <> nil then
           List := Field(Block.Start, 'citations')^;
@@ -888,6 +929,8 @@ var
 begin
   Kind := Str(V, 'type');
   case Kind of
+    { the frame of the answer: id, model and the first counts, with no content
+      yet }
     'message_start':
       if Field(V, 'message') <> nil then
       begin
@@ -897,6 +940,7 @@ begin
     'content_block_start':
       begin
         N := Num(V, 'index');
+        { blocks are numbered from 0 and come one after the other }
         if (N <> Length(FBlocks)) or (Field(V, 'content_block') = nil) then
           raise ELLMError.Create('the service sent its blocks out of order');
         SetLength(FBlocks, N + 1);
@@ -928,6 +972,7 @@ begin
         if (N >= 0) and (N <= High(FBlocks)) then
           FBlocks[N].Stopped := True;
       end;
+    { the reason for the stop, and the final counts of tokens }
     'message_delta':
       begin
         P := Field(V, 'delta');
@@ -949,6 +994,7 @@ var
   Content, Args: TJsonValue;
   I: Integer;
 begin
+  { now the pieces are put into the blocks, and the blocks into the answer }
   Content := NewArray;
   for I := 0 to High(FBlocks) do
   begin
@@ -962,8 +1008,11 @@ begin
             PutStr(FBlocks[I].Start, 'signature', FBlocks[I].Signature);
         end;
     else
+      { a tool call, of the program or of the service }
       if FBlocks[I].Input <> '' then
       begin
+        { text that broke off at the limit of tokens is no error of the
+          service; the stop reason tells the caller }
         if not ParseArguments(FBlocks[I].Input, Args) and
           (Str(Answer, 'stop_reason') = 'tool_use') then
           raise ELLMError.Create('the service sent a tool call that is not ' +
@@ -988,6 +1037,7 @@ procedure TOpenAIAssembler.Take(const V: TJsonValue);
 var
   P: PJsonValue;
 begin
+  { the pieces are only shown; the whole answer comes with the last event }
   case Str(V, 'type') of
     'response.output_text.delta', 'response.refusal.delta':
       Chat.Text(Str(V, 'delta'));
@@ -1000,6 +1050,8 @@ begin
       if Field(V, 'response') <> nil then
       begin
         Answer := Field(V, 'response')^;
+        { with nothing stored at OpenAI the output may be empty here, so what
+          came before is used }
         P := Field(Answer, 'output');
         if (P = nil) or (Length(P^.Items) = 0) then
           Put(Answer, 'output', FOutput);
@@ -1037,12 +1089,15 @@ begin
   for I := 0 to High(FCalls) do
     if FCalls[I].Index = Index then
       N := I;
+  { the same index but another id: a new call }
   if (N >= 0) and (Id <> '') and (FCalls[N].Id <> '') and
     (FCalls[N].Id <> Id) then
     N := -1;
   if N < 0 then
   begin
     N := Length(FCalls);
+    { the first piece also has fields that the unit does not know; they are
+      kept }
     SetLength(FCalls, N + 1);
     FCalls[N].Index := Index;
     FCalls[N].Start := V;
@@ -1056,6 +1111,8 @@ begin
   Name := Str(F^, 'name');
   if Name <> '' then
     FCalls[N].Name := Name;
+  { arguments come as pieces of text, or whole as an object from some servers
+    }
   F := Field(F^, 'arguments');
   if F = nil then
     Exit;
@@ -1073,6 +1130,7 @@ var
 begin
   if Field(V, 'error') <> nil then
     raise ApiError(V, 0, '');
+  { everything beside the choices, such as the id, the model and the usage }
   for I := 0 to High(V.Keys) do
     if (V.Keys[I] <> 'choices') and (V.Values[I].Kind <> jkNull) then
       Put(Answer, V.Keys[I], V.Values[I]);
@@ -1080,6 +1138,7 @@ begin
   { the last piece may have the usage alone }
   if (P = nil) or (Length(P^.Items) = 0) then
     Exit;
+  { there is only one choice, because the unit never asks for more }
   P := @P^.Items[0];
   if Str(P^, 'finish_reason') <> '' then
     FFinish := Str(P^, 'finish_reason');
@@ -1099,6 +1158,8 @@ begin
     Chat.Text(Piece);
   end;
   { the name of the field depends on the server }
+  { a server that sends both names sends the same text twice, so the first
+    name that comes decides }
   for Key in TStringArray.Create('reasoning_content', 'reasoning') do
   begin
     Piece := Str(D^, Key);
@@ -1123,6 +1184,8 @@ begin
   { some servers end the stream without [DONE] }
   if FFinish <> '' then
     Done := True;
+  { the same form as an answer without a stream, so that ReadChat needs only
+    one way }
   Message := NewObject;
   PutStr(Message, 'role', 'assistant');
   PutStr(Message, 'content', FContent);
@@ -1214,6 +1277,7 @@ function TAnswerSink.Data(const Piece: RawByteString): Boolean;
 var
   Event, Text: string;
 begin
+  { an exception from here ends the request }
   FChat.CheckCancelled;
   Result := True;
   if not FStreaming then
@@ -1227,6 +1291,7 @@ begin
     FAssembler.Event(Text);
     FChat.CheckCancelled;
   end;
+  { False: nothing more is wanted, the connection may be closed }
   Result := not FAssembler.Done;
 end;
 
@@ -1237,6 +1302,8 @@ begin
   if FStreaming then
   begin
     FAssembler.Finish;
+    { the stream ended before its last event, so a part of the answer is
+      missing }
     if not FAssembler.Done then
       raise ELLMConnectionError.Create('the answer broke off');
     Exit(FAssembler.Answer);
@@ -1247,6 +1314,8 @@ begin
     on EJsonError do
     begin
       Text := Trim(Copy(FBody, 1, 500));
+      { an error page of a proxy is often HTML; its start is put into the
+        message }
       if Status div 100 = 2 then
         raise ELLMConnectionError.Create('the answer is not JSON: ' + Text);
       Result := Json.JsonString(Text);
@@ -1267,6 +1336,7 @@ begin
   Model := AModel;
   ApiKey := AApiKey;
   Stream := True;
+  { long, because a model may think for minutes before the first word }
   TimeoutSec := 600;
   MaxRetries := 2;
   RetryDelaySec := 0.5;
@@ -1284,6 +1354,7 @@ procedure TLLMClient.SetTransport(ATransport: TLLMTransport);
 begin
   if ATransport = FTransport then
     Exit;
+  { the client owns its transport, so the old one goes }
   FTransport.Free;
   FTransport := ATransport;
 end;
@@ -1297,6 +1368,7 @@ procedure TLLMClient.SetHeader(const Name, Value: string);
 var
   I: Integer;
 begin
+  { names of headers do not depend on case }
   for I := 0 to High(FHeaderNames) do
     if SameText(FHeaderNames[I], Name) then
     begin
@@ -1329,8 +1401,10 @@ begin
   { a key read from a file often has a line break }
   Key := Trim(ApiKey);
   Url := BaseUrl;
+  { so that an address with a / at the end works too }
   while (Url <> '') and (Url[Length(Url)] = '/') do
     SetLength(Url, Length(Url) - 1);
+  { other servers, such as Ollama, need no key }
   if Key = '' then
     if Url = AnthropicUrl then
       raise ELLMError.Create('no API key: set ANTHROPIC_API_KEY or ApiKey')
@@ -1351,6 +1425,8 @@ begin
   end
   else if Key <> '' then
     Header('Authorization', 'Bearer ' + Key);
+  { the headers of the caller replace those of the unit; an empty one takes a
+    header out }
   for I := 0 to High(FHeaderNames) do
   begin
     for J := High(Names) downto 0 do
@@ -1375,20 +1451,25 @@ function CanRetry(E: Exception; const ShouldRetry: string): Boolean;
 var
   Api: ELLMApiError;
 begin
+  { the wait was as long as the caller allowed; another one would double it }
   if E is ELLMTimeoutError then
     Exit(False);
   if E is ELLMConnectionError then
     Exit(True);
   if not (E is ELLMApiError) then
     Exit(False);
+  { the service itself says whether it makes sense }
   if ShouldRetry <> '' then
     Exit(SameText(ShouldRetry, 'true'));
   Api := ELLMApiError(E);
   case Api.Status of
+    { no status: the error came in the middle of a stream that began with 200
+      }
     0: Result := (Api.ErrorType = 'overloaded_error') or
       (Api.ErrorType = 'api_error') or (Api.ErrorType = 'rate_limit_error') or
       (Api.ErrorType = 'server_error') or
       (Api.ErrorType = 'rate_limit_exceeded');
+    { too slow, a conflict or too many requests }
     408, 409, 429: Result := True;
   else
     Result := Api.Status >= 500;
@@ -1404,16 +1485,20 @@ var
   Delay, Asked: Double;
   Plain: TFormatSettings;
 begin
+  { a copy: the body of the caller stays as it is }
   Current := Body;
   if FNoEncrypted then
     Drop(Current, 'include');
   Request := HttpRequest(Current);
+  { the header Retry-After has a point, whatever the system uses }
   Plain := DefaultFormatSettings;
   Plain.DecimalSeparator := '.';
   Attempt := 0;
   Delay := RetryDelaySec;
   repeat
+    { -1: the service named no time }
     Asked := -1;
+    { a new sink for each attempt, without anything from the one before }
     Sink := TAnswerSink.Create(FProtocol, Chat);
     try
       try
@@ -1431,10 +1516,13 @@ begin
             FNoEncrypted := True;
             Drop(Current, 'include');
             Request := HttpRequest(Current);
+            { this is not counted as an attempt, and the next one starts at
+              once }
             Asked := 0;
           end
           else
           begin
+            { once text was passed on, a second attempt would show it twice }
             if (Attempt >= MaxRetries) or Chat.FDelivered or
               not CanRetry(E, Sink.ShouldRetry) then
               raise;
@@ -1449,6 +1537,7 @@ begin
     finally
       Sink.Free;
     end;
+    { without word from the service each pause is twice as long as the last }
     if Asked < 0 then
     begin
       Asked := Delay;
@@ -1481,6 +1570,8 @@ begin
   Call.Id := Id;
   Call.Name := Name;
   Call.ArgumentsText := Text;
+  { arguments that are no object do not raise here: the model is told, and may
+    try again }
   Call.Valid := ParseArguments(Text, Call.Arguments);
   SetLength(Reply.ToolCalls, Length(Reply.ToolCalls) + 1);
   Reply.ToolCalls[High(Reply.ToolCalls)] := Call;
@@ -1499,6 +1590,7 @@ begin
         'thinking':
           Reply.Thinking := Reply.Thinking + Str(P^.Items[I], 'thinking');
         'tool_use':
+          { a call without arguments may lack the field }
           if Field(P^.Items[I], 'input') = nil then
             AddCall(Reply, Str(P^.Items[I], 'id'), Str(P^.Items[I], 'name'),
               '')
@@ -1508,6 +1600,8 @@ begin
       end;
   Reply.StopReason := Str(Reply.Raw, 'stop_reason');
   case Reply.StopReason of
+    { the words of the service become the five kinds that a program has to
+      tell apart }
     'end_turn', 'stop_sequence': Reply.Stop := lsEnd;
     'tool_use': Reply.Stop := lsToolUse;
     'max_tokens', 'model_context_window_exceeded': Reply.Stop := lsLength;
@@ -1524,6 +1618,8 @@ begin
   if P <> nil then
   begin
     Reply.Usage.CachedTokens := Num(P^, 'cache_read_input_tokens');
+    { Anthropic counts the tokens from the cache and those written to it apart
+      from the others }
     Reply.Usage.InputTokens := Num(P^, 'input_tokens') +
       Num(P^, 'cache_creation_input_tokens') + Reply.Usage.CachedTokens;
     Reply.Usage.OutputTokens := Num(P^, 'output_tokens');
@@ -1537,6 +1633,7 @@ var
 begin
   if (Field(Reply.Raw, 'error') <> nil) or
     (Str(Reply.Raw, 'status') = 'failed') then
+    { a failed answer comes with the status 200 as well }
     raise ApiError(Reply.Raw, 0, '');
   P := Field(Reply.Raw, 'output');
   if P <> nil then
@@ -1557,10 +1654,13 @@ begin
           Reply.Thinking := Reply.Thinking +
             TextOf(Field(P^.Items[I], 'summary'));
         'function_call':
+          { the result has to name call_id, not the id of the item }
           AddCall(Reply, Str(P^.Items[I], 'call_id'),
             Str(P^.Items[I], 'name'), Str(P^.Items[I], 'arguments'));
       end;
   Reply.StopReason := Str(Reply.Raw, 'status');
+  { this service has no word of its own for tool calls; they are found in the
+    output }
   if Reply.StopReason = 'completed' then
     Reply.Stop := lsEnd
   else
@@ -1580,6 +1680,7 @@ begin
   P := Field(Reply.Raw, 'usage');
   if P <> nil then
   begin
+    { here the count includes the cached tokens }
     Reply.Usage.InputTokens := Num(P^, 'input_tokens');
     Reply.Usage.OutputTokens := Num(P^, 'output_tokens');
     P := Field(P^, 'input_tokens_details');
@@ -1654,6 +1755,8 @@ constructor TLLMChat.Create(AClient: TLLMClient);
 begin
   inherited Create;
   FClient := AClient;
+  { a model that calls tools again and again is stopped after this many
+    requests }
   MaxRounds := 20;
 end;
 
@@ -1665,7 +1768,10 @@ end;
 
 procedure TLLMChat.Save(out State: TState);
 begin
+  { the messages are only ever added at the end, so their number is enough to
+    go back }
   State.Count := Length(FItems);
+  { Copy, because otherwise both would share one array }
   State.Results := Copy(FResults);
   State.Open := Copy(FOpen);
 end;
@@ -1679,6 +1785,7 @@ end;
 
 procedure TLLMChat.Cancel;
 begin
+  { only a mark: the next piece or the next tool sees it }
   FCancelled := True;
 end;
 
@@ -1709,6 +1816,7 @@ procedure TLLMChat.Text(const Piece: string);
 begin
   if Piece = '' then
     Exit;
+  { something reached the program, so the request must not be repeated }
   if Assigned(OnText) or Assigned(FTextProc) then
     FDelivered := True;
   if Assigned(OnText) then
@@ -1758,6 +1866,8 @@ begin
   Tool.Schema := Schema;
   Tool.Strict := Strict;
   Tool.Func := Func;
+  { a tool has a function, a method or neither; the last one is left to the
+    program }
   Tool.Method := nil;
   DoAddTool(Tool);
 end;
@@ -1802,6 +1912,7 @@ var
   I, N: Integer;
 begin
   N := -1;
+  { only a call that the model made, and only once }
   for I := 0 to High(FOpen) do
     if FOpen[I].Id = Call.Id then
       N := I;
@@ -1821,6 +1932,8 @@ var
   Allow: Boolean;
   Output: string;
 begin
+  { a wrong name or wrong arguments are told to the model, which usually
+    corrects itself }
   N := FindTool(Call.Name);
   if N < 0 then
   begin
@@ -1836,6 +1949,7 @@ begin
   if not Assigned(FTools[N].Func) and not Assigned(FTools[N].Method) then
     raise ELLMError.Create('the tool ' + Call.Name + ' has no handler');
   Allow := True;
+  { the program may ask its user first }
   if Assigned(OnToolCall) then
     OnToolCall(Call, Allow);
   if not Allow then
@@ -1849,10 +1963,13 @@ begin
     else
       Output := FTools[N].Method(Call.Arguments);
   except
+    { these two are meant for the program, not for the model }
     on EAbort do
       raise;
     on ELLMError do
       raise;
+    { any other error is the result of the tool, and the model can react to it
+      }
     on E: Exception do
     begin
       ToolResult(Call, E.Message, True);
@@ -1883,6 +2000,8 @@ begin
           PutStr(V, 'content', FResults[I].Text);
           if FResults[I].IsError then
             Put(V, 'is_error', Json.JsonBool(True));
+          { for Claude all results become parts of one message; the other two
+            get a message for each result }
           Append(Content, V);
           Continue;
         end;
@@ -1910,10 +2029,12 @@ begin
   end;
   FResults := nil;
 
+  { nothing to say: the results are in the list already, or there were none }
   if (Content.Items = nil) and not HasText then
     Exit;
   V := NewObject;
   PutStr(V, 'role', 'user');
+  { a question alone may be plain text }
   if Content.Items = nil then
     PutStr(V, 'content', UserText)
   else
@@ -1947,6 +2068,8 @@ begin
         Content := P^;
         { reasoning that was cut off has no signature }
         N := Length(Content.Items);
+        { blocks of thinking at the end are dropped until something whole
+          remains }
         if Reply.Stop = lsLength then
           while (N > 0) and (Str(Content.Items[N - 1], 'type') =
             'thinking') do
@@ -1962,6 +2085,7 @@ begin
     lpOpenAI:
       begin
         P := Field(Reply.Raw, 'output');
+        { the items go back as they came, calls included }
         if P <> nil then
           for I := 0 to High(P^.Items) do
             { without its encrypted content, reasoning that OpenAI did not
@@ -1974,6 +2098,7 @@ begin
       begin
         if (Reply.Text = '') and (Reply.ToolCalls = nil) then
           Exit;
+        { not nil here: ReadChat raised already if there were no choices }
         P := @Field(Reply.Raw, 'choices')^.Items[0];
         P := Field(P^, 'message');
         V := NewObject;
@@ -1986,6 +2111,7 @@ begin
         P := Field(P^, 'tool_calls');
         if (P <> nil) and (Reply.ToolCalls <> nil) then
         begin
+          { N counts the calls that have a function, as in Reply.ToolCalls }
           Calls := NewArray;
           N := 0;
           for I := 0 to High(P^.Items) do
@@ -2003,6 +2129,8 @@ begin
             else
               PutStr(Func, 'arguments', '{}');
             Put(Call, 'function', Func);
+            { the id may be one that Run made up; the result has to name the
+              same one }
             PutStr(Call, 'id', Reply.ToolCalls[N].Id);
             PutStr(Call, 'type', 'function');
             Append(Calls, Call);
@@ -2028,6 +2156,8 @@ begin
   PutStr(Result, 'model', FClient.Model);
 
   Limit := FClient.MaxTokens;
+  { the field is required there. The limit is lower without a stream, because
+    a long answer without a sign of life runs into timeouts }
   if (Limit <= 0) and (FClient.Protocol = lpAnthropic) then
     if FClient.Stream then
       Limit := 64000
@@ -2045,6 +2175,7 @@ begin
           Put(Result, 'max_tokens', Json.JsonInt(Limit));
     end;
 
+  { the third protocol has it as the first message of the list, further down }
   if System <> '' then
     case FClient.Protocol of
       lpAnthropic: PutStr(Result, 'system', System);
@@ -2057,6 +2188,8 @@ begin
     for I := 0 to High(FTools) do
     begin
       Tool := NewObject;
+      { the same tool in three forms: flat with input_schema, flat with
+        parameters, or inside of function }
       if FClient.Protocol = lpAnthropic then
       begin
         PutStr(Tool, 'name', FTools[I].Name);
@@ -2086,6 +2219,7 @@ begin
       end;
       Append(List, Tool);
     end;
+    { tools of the service itself go along unchanged }
     for I := 0 to High(FRawTools) do
       Append(List, FRawTools[I]);
     Put(Result, 'tools', List);
@@ -2106,6 +2240,7 @@ begin
   V := NewObject;
   case FClient.Protocol of
     lpAnthropic:
+      { how much to think, and whether to show it }
       begin
         if FClient.ShowThinking then
         begin
@@ -2122,6 +2257,8 @@ begin
       end;
     lpOpenAI:
       begin
+        { nothing is stored at OpenAI; the reasoning goes back and forth in
+          encrypted form instead }
         Put(Result, 'store', Json.JsonBool(False));
         List := NewArray;
         Append(List, Json.JsonString('reasoning.encrypted_content'));
@@ -2137,6 +2274,7 @@ begin
       begin
         if FClient.Effort <> '' then
           PutStr(Result, 'reasoning_effort', FClient.Effort);
+        { without this a stream says nothing about the tokens }
         if FClient.Stream then
         begin
           Put(V, 'include_usage', Json.JsonBool(True));
@@ -2147,6 +2285,7 @@ begin
   if FClient.Stream then
     Put(Result, 'stream', Json.JsonBool(True));
 
+  { last, so that the options of the caller win over everything above }
   for I := 0 to High(FClient.FOptions.Keys) do
     if FClient.FOptions.Values[I].Kind = jkNull then
       Drop(Result, FClient.FOptions.Keys[I])
@@ -2168,12 +2307,15 @@ var
   Round, I, N: Integer;
   ByHand: Boolean;
 begin
+  { one request in each round: the model asks for tools, gets the results, and
+    goes on }
   for Round := 1 to MaxRounds do
   begin
     CheckCancelled;
     FDelivered := False;
     Result := Default(TLLMReply);
     Result.Stop := lsOther;
+    { with a stream the text reaches the program during this call }
     Result.Raw := FClient.Send(Body, Self);
     if Result.Raw.Kind <> jkObject then
       raise ELLMError.Create('the answer is not a JSON object');
@@ -2191,9 +2333,13 @@ begin
     for I := 0 to High(Result.ToolCalls) do
       if Result.ToolCalls[I].Id = '' then
         Result.ToolCalls[I].Id := Format('call_%d_%d', [Length(FItems), I]);
+    { without a call there is nothing to run, and asking again would change
+      nothing }
     if (Result.Stop = lsToolUse) and (Result.ToolCalls = nil) then
       Result.Stop := lsEnd;
 
+    { only a whole exchange is kept: a refusal, or a call that was cut off,
+      would spoil the requests after it }
     case Result.Stop of
       lsEnd, lsLength, lsOther:
         Result.Kept := (Result.ToolCalls = nil) and
@@ -2211,16 +2357,20 @@ begin
     end;
     if not Result.Kept then
     begin
+      { back to the state before the question }
       Restore(State);
       Exit;
     end;
     KeepReply(Result);
+    { the service wants to go on with its own tools: send everything again }
     if Result.Stop = lsPause then
       Continue;
     if Result.Stop <> lsToolUse then
       Exit;
 
     FOpen := Copy(Result.ToolCalls);
+    { one tool without a handler is enough: then the program gets all the
+      calls, so that they run in one place }
     ByHand := False;
     for I := 0 to High(Result.ToolCalls) do
     begin
@@ -2236,6 +2386,7 @@ begin
       CheckCancelled;
       RunTool(Result.ToolCalls[I]);
     end;
+    { the results become messages, and the next round sends them }
     Flush('', False);
   end;
   raise ELLMError.CreateFmt('no answer after %d requests (MaxRounds)',
@@ -2247,19 +2398,24 @@ function TLLMChat.Ask(const Question: string; TextProc: TLLMTextProc):
 var
   State: TState;
 begin
+  { a question between a call and its result is refused by every service }
   CheckAnswered;
   Save(State);
   FCancelled := False;
   FTextProc := TextProc;
   try
     try
+      { results that still wait go along with the question }
       Flush(Question, True);
       Result := Run(State);
     except
+      { after an error the conversation is as if the question had never been
+        asked, so it can be asked again }
       Restore(State);
       raise;
     end;
   finally
+    { the procedure was for this question only }
     FTextProc := nil;
   end;
 end;
@@ -2279,6 +2435,7 @@ begin
   FTextProc := TextProc;
   try
     try
+      { the results that were given by hand }
       Flush('', False);
       if FItems = nil then
         raise ELLMError.Create('there is nothing to resume');
@@ -2300,6 +2457,7 @@ end;
 procedure TLLMChat.AddRaw(const Message: TJsonValue);
 begin
   CheckAnswered;
+  { results come before the message, in the order in which things happened }
   Flush('', False);
   Item(Message);
 end;
@@ -2309,6 +2467,7 @@ end;
 function NewAnthropic(const Model: string; const ApiKey: string): TLLMClient;
 begin
   Result := TLLMClient.Create(lpAnthropic, AnthropicUrl, Model, ApiKey);
+  { the environment only counts when the program gives no key }
   if ApiKey = '' then
     Result.ApiKey := GetEnvironmentVariable('ANTHROPIC_API_KEY');
 end;
@@ -2322,6 +2481,7 @@ end;
 
 function NewOllama(const Model: string; const BaseUrl: string): TLLMClient;
 begin
+  { no key: the server runs on the user's own machine }
   Result := TLLMClient.Create(lpChat, BaseUrl, Model);
 end;
 

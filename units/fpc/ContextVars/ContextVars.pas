@@ -128,6 +128,7 @@ implementation
 uses
   StringX;
 
+{ every thread has its own current context }
 threadvar
   GCurrent: TContext;
 
@@ -141,7 +142,9 @@ begin
   Result := GCurrent;
   if Result <> nil then
     Exit;
+  { the first use in this thread }
   Result := TContext.Create;
+  { remember it in the list too, because nobody else frees it }
   GCurrent := Result;
   EnterCriticalSection(GLock);
   try
@@ -204,6 +207,7 @@ function TContextVar.Get: TJsonValue;
 var
   Val: TJsonValue;
 begin
+  { the value in the current context, then the default, then an error }
   if GetCurrent.LookupValue(Self, Val) then
     Exit(Val);
   if FHasDefault then
@@ -228,6 +232,7 @@ var
   Old: TJsonValue;
   Had: Boolean;
 begin
+  { the token remembers the old value, or that there was none }
   Had := GetCurrent.LookupValue(Self, Old);
   Result := TContextToken.Create(Self, Old, Had,
     GetCurrent);
@@ -239,10 +244,12 @@ begin
   if Token = nil then
     raise EContextVarsValueError.Create(
       'Token is None or not a Token');
+  { a token works only once }
   if Token.FUsed then
     raise EContextVarsRuntimeError.Create(Format(
       '%s has already been used once',
       [Token.TokenRepr]));
+  { and only for its own variable and context }
   if Token.FVar <> Self then
     raise EContextVarsValueError.Create(Format(
       '%s was created by a different ContextVar',
@@ -252,6 +259,7 @@ begin
       '%s was created in a different Context',
       [Token.TokenRepr]));
   Token.FUsed := True;
+  { back to the old value, or to none at all }
   if Token.FHadValue then
     GetCurrent.StoreValue(Self, Token.FOldValue)
   else
@@ -299,6 +307,7 @@ var
   I: Integer;
 begin
   Result := -1;
+  { a simple search; a context holds only a few variables }
   for I := 0 to High(FValues) do
     if FValues[I].VarRef = V then
       Exit(I);
@@ -339,7 +348,9 @@ var
 begin
   Idx := FindEntry(V);
   if Idx < 0 then
+    { nothing to remove }
     Exit;
+  { move the later entries down }
   for I := Idx to High(FValues) - 1 do
     FValues[I] := FValues[I + 1];
   SetLength(FValues, Length(FValues) - 1);
@@ -347,6 +358,7 @@ end;
 
 function TContext.GetItem(V: TContextVar): TJsonValue;
 begin
+  { no default here, as with a dictionary in Python }
   if not LookupValue(V, Result) then
     raise EContextVarsKeyError.Create(V.VarRepr);
 end;
@@ -402,6 +414,7 @@ function TContext.CopyContext: TContext;
 var
   I: Integer;
 begin
+  { a copy of the list; later changes in one are not seen in the other }
   Result := TContext.Create;
   SetLength(Result.FValues, Length(FValues));
   for I := 0 to High(FValues) do
@@ -412,15 +425,18 @@ procedure TContext.Run(Proc: TContextProc; Arg: Pointer);
 var
   Prev: TContext;
 begin
+  { a context cannot run inside itself }
   if FEntered then
     raise EContextVarsRuntimeError.Create(
       'cannot enter context: <_contextvars.Context object> is already entered');
   Prev := GetCurrent;
   FEntered := True;
+  { the changes of Proc go into this context }
   GCurrent := Self;
   try
     Proc(Arg);
   finally
+    { also after an exception }
     GCurrent := Prev;
     FEntered := False;
   end;

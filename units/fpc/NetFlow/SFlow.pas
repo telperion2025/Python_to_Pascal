@@ -170,6 +170,7 @@ end;
 
 function TXdrReader.Bytes(Count: SizeInt): string;
 begin
+  { every read goes through here, so no datagram leads beyond its end }
   if (Count < 0) or (Count > Left) then
     raise EFlowError.Create('the datagram ends too early');
   Result := System.Copy(Data, Position, Count);
@@ -182,6 +183,7 @@ var
 begin
   Result := 0;
   for C in Bytes(Size) do
+    { the highest byte first }
     Result := (Result shl 8) or Ord(C);
 end;
 
@@ -197,6 +199,7 @@ begin
   Size := U32;
   Result := Bytes(Size);
   { some senders leave out the filling at the end }
+  { the bytes up to the next multiple of four }
   Size := (4 - Size and 3) and 3;
   if Size > Left then
     Size := Left;
@@ -205,10 +208,12 @@ end;
 
 function TXdrReader.Address: string;
 var
+  { the field knows how to write an address }
   Field: TFlowField;
 begin
   Field := Default(TFlowField);
   case U32 of
+    { no address }
     0: Exit('');
     1:
       begin
@@ -235,6 +240,7 @@ end;
 { a number that says enterprise and format }
 procedure SplitTag(Tag: UInt32; out Enterprise, Format: UInt32);
 begin
+  { 20 bits for the company, 12 for the format }
   Enterprise := Tag shr 12;
   Format := Tag and $FFF;
 end;
@@ -259,6 +265,7 @@ var
   Fraction: Single absolute Bits;
 begin
   Settings := DefaultFormatSettings;
+  { the point, whatever the computer is set to }
   Settings.DecimalSeparator := '.';
   case Kind of
     '8': Result := UIntToStr(Reader.Number(8));
@@ -266,12 +273,14 @@ begin
       begin
         Bits := Reader.U32;
         { not known }
+        { all bits set }
         if Bits = High(UInt32) then
           Exit('-1.00');
         Result := FormatFloat('0.00', Bits / 100, Settings);
       end;
     'f':
       begin
+        { Fraction lies over the same bytes }
         Bits := Reader.U32;
         Result := FormatFloat('0.000', Fraction, Settings);
       end;
@@ -286,11 +295,13 @@ var
   Parts: TStringArray;
   Reader: TXdrReader;
 begin
+  { only the records of sFlow itself have a known layout }
   if Item.Enterprise <> 0 then
     Exit;
   for I := 0 to High(COUNTER_RECORDS) do
     if COUNTER_RECORDS[I].Format = Item.Format then
     begin
+      { name and letter by turns }
       Parts := COUNTER_RECORDS[I].Layout.Split([' ']);
       Reader := NewReader(Item.Data);
       for J := 0 to High(Parts) div 2 do
@@ -303,6 +314,7 @@ procedure ReadFlow(var Sample: TSFlowSample; const Item: TSFlowRecord);
 var
   Reader: TXdrReader;
 begin
+  { 1 is a sampled header, 1001 data of the switch, 1002 of the router }
   if (Item.Enterprise <> 0) or not ((Item.Format = 1) or (Item.Format = 1001)
     or (Item.Format = 1002)) then
     Exit;
@@ -311,6 +323,7 @@ begin
     1:
       begin
         Sample.HeaderProtocol := Reader.U32;
+        { the length on the wire, of which only the beginning was sent }
         Sample.FrameLength := Reader.U32;
         Sample.Stripped := Reader.U32;
         Sample.Header := Reader.Opaque;
@@ -340,10 +353,13 @@ var
 begin
   Result := Default(TSFlowSample);
   SplitTag(Tag, Result.Enterprise, Result.SampleType);
+  { records of companies are kept, but not read }
   if (Result.Enterprise <> 0) or not (Result.SampleType in [1..4]) then
     Exit;
+  { 1 and 3 are flows, 2 and 4 counters }
   Result.IsFlow := Odd(Result.SampleType);
   Result.IsCounters := not Result.IsFlow;
+  { 3 and 4 have more room for the numbers of interfaces }
   Expanded := Result.SampleType >= 3;
   Reader := NewReader(Data);
   Result.Sequence := Reader.U32;
@@ -352,16 +368,19 @@ begin
     Result.SourceIndex := Reader.U32
   else
   begin
+    { the short form has both in one number }
     Result.SourceIndex := Result.SourceType and $FFFFFF;
     Result.SourceType := Result.SourceType shr 24;
   end;
   if Result.IsFlow then
   begin
+    { one packet of so many was taken }
     Result.SamplingRate := Reader.U32;
     Result.SamplePool := Reader.U32;
     Result.Drops := Reader.U32;
     if Expanded then
     begin
+      { the format of the input port is not kept }
       Reader.U32;
       Result.InputPort := Reader.U32;
       Result.OutputFormat := Reader.U32;
@@ -369,6 +388,7 @@ begin
     end
     else
     begin
+      { the two highest bits are the format }
       Result.InputPort := Reader.U32 and $3FFFFFFF;
       Value := Reader.U32;
       Result.OutputFormat := Value shr 30;
@@ -376,6 +396,7 @@ begin
     end;
   end;
   Count := Reader.U32;
+  { each record needs eight bytes, so Count cannot be true }
   if Count > Reader.Left div 8 then
     raise EFlowError.Create('the datagram ends too early');
   SetLength(Result.Records, Count);
@@ -383,6 +404,7 @@ begin
   begin
     SplitTag(Reader.U32, Result.Records[I].Enterprise,
       Result.Records[I].Format);
+    { with its length, so an unknown record does no harm }
     Result.Records[I].Data := Reader.Opaque;
     if Result.IsFlow then
       ReadFlow(Result, Result.Records[I])
@@ -400,6 +422,7 @@ begin
   Result := Default(TSFlowDatagram);
   Reader := NewReader(Data);
   Tag := Reader.U32;
+  { the older versions have another head }
   if Tag <> 5 then
     raise EFlowError.CreateFmt('version %d of sFlow is not known here', [Tag]);
   Result.Version := 5;
@@ -408,6 +431,7 @@ begin
   Result.Sequence := Reader.U32;
   Result.UpTime := Reader.U32;
   Count := Reader.U32;
+  { the same check for the samples }
   if Count > Reader.Left div 8 then
     raise EFlowError.Create('the datagram ends too early');
   SetLength(Result.Samples, Count);
@@ -430,13 +454,16 @@ end;
 
 function TSFlowSample.GetPacket: TPacket;
 begin
+  { a sample of counters has no packet }
   if Header = '' then
     Exit(nil);
+  { 1 is Ethernet, 11 IPv4 and 12 IPv6 }
   case HeaderProtocol of
     1: Result := TPacket.FromBytes(Header, LINK_ETHERNET);
     11: Result := TPacket.FromBytes(Header, LINK_RAW);
     12: Result := TPacket.FromBytes(Header, LINK_IPV6);
   else
+    { an unknown kind stays a row of bytes }
     Result := TPacket.Create.Raw(Header);
   end;
 end;
@@ -454,6 +481,7 @@ begin
     if Packet <> nil then
     begin
       Result := Result + ': ' + Packet.Summary;
+      { the packet belongs to the caller }
       Packet.Free;
     end;
   end
@@ -472,6 +500,7 @@ end;
 constructor TSFlowCollector.Create(APort: Integer; const Address: string);
 begin
   inherited Create;
+  { a colon only stands in IPv6 addresses }
   if Pos(':', Address) > 0 then
   begin
     FSocket := TPySocket.Create(AF_INET6, SOCK_DGRAM);
@@ -503,6 +532,7 @@ var
   Deadline, Left: Int64;
 begin
   Datagram := Default(TSFlowDatagram);
+  { one limit for the whole wait, also when wrong datagrams arrive }
   Deadline := SocketX.MonotonicNs + Round(Timeout * 1e9);
   repeat
     Left := Deadline - SocketX.MonotonicNs;
@@ -521,6 +551,8 @@ begin
       Exit(True);
     except
       on E: EFlowError do
+        { anyone can send to an open port, so a wrong datagram is only counted
+          }
         Inc(FMalformed);
     end;
   until False;

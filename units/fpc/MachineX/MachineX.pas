@@ -96,6 +96,7 @@ implementation
 
 procedure CheckMachine(const M: TMachine);  { entry point }
 begin
+  { a machine that nobody has set up has no pins }
   if Length(M.Pins) = 0 then
     raise EMachineError.Create('machine is not initialised');
 end;
@@ -112,6 +113,7 @@ end;
 
 function NormLevel(Value: Integer): Integer;
 begin
+  { any number but 0 is a high level }
   if Value <> 0 then
     Result := 1
   else
@@ -131,6 +133,7 @@ begin
   M.BoardName := BoardName;
   M.Pins := nil;
   SetLength(M.Pins, PinCount);
+  { all pins begin as inputs without a pull resistor }
   for I := 0 to PinCount - 1 do
   begin
     M.Pins[I].Number := I;
@@ -141,6 +144,7 @@ begin
     M.Pins[I].PwmDutyU16 := 0;
     M.Pins[I].AnalogMilliVolts := 0;
   end;
+  { the clock only moves when the program sleeps }
   M.VirtualUs := 0;
 end;
 
@@ -150,6 +154,7 @@ var
   Name: string;
 begin
   CheckMachine(M);
+  { remember these two, as the next call clears all }
   Count := Length(M.Pins);
   Name := M.BoardName;
   MachineInit(M, Count, Name);
@@ -202,6 +207,7 @@ procedure MachinePinInit(var M: TMachine; Number: Integer;
 var
   Idx: Integer;
 begin
+  { this raises an error for a wrong number }
   Idx := PinRef(M, Number);
   M.Pins[Idx].Mode := Mode;
   M.Pins[Idx].Pull := Pull;
@@ -213,6 +219,7 @@ var
   Idx: Integer;
 begin
   Idx := PinRef(M, Number);
+  { only outputs can be written }
   if (M.Pins[Idx].Mode <> mpmOutput) and
       (M.Pins[Idx].Mode <> mpmOpenDrain) then
     raise EMachineError.CreateFmt(
@@ -233,6 +240,7 @@ var
   Idx: Integer;
 begin
   Idx := PinRef(M, Number);
+  { from 0 to 1 and back }
   MachinePinWrite(M, Number, 1 - M.Pins[Idx].Value);
 end;
 
@@ -241,6 +249,7 @@ var
   Idx: Integer;
 begin
   Idx := PinRef(M, Number);
+  { this plays the part of the wire outside }
   if M.Pins[Idx].Mode <> mpmInput then
     raise EMachineError.CreateFmt(
       'pin %d is not an input', [Number]);
@@ -316,8 +325,10 @@ var
   MV: Integer;
 begin
   MV := MachineAdcReadMilliVolts(M, Number);
+  { more than the reference shows as the highest value }
   if MV > MACH_ADC_REF_MV then
     MV := MACH_ADC_REF_MV;
+  { 0 to the reference becomes 0 to 65535 }
   Result := (MV * MACH_PWM_MAX_U16) div MACH_ADC_REF_MV;
 end;
 

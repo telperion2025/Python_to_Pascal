@@ -25,6 +25,7 @@ type
   end;
 
   { client_connected_cb and its task }
+  { the function that the server calls for each client }
   TClientCallback = class(TInterfacedObject)
     Method: TAsyncClientConnected;
     Nested: TAsyncClientConnectedNested;
@@ -32,6 +33,7 @@ type
       const Writer: IAsyncStreamWriter);
   end;
 
+  { the coroutine that runs it for one client }
   TClientJob = class(TInterfacedObject)
     Callback: TClientCallback;
     Keep: IInterface;
@@ -53,6 +55,7 @@ type
     FCallbackKeep: IInterface;
     FTransport: IAsyncTransport;
     FOverSsl: Boolean;
+    { done when the connection has ended }
     FClosed: IAsyncFuture;
   protected
     function CloseWaiter(Writer: TStreamWriter): IAsyncFuture; override;
@@ -78,6 +81,7 @@ type
     FWaiter: IAsyncFuture;
     FExc: IAsyncExc;
     FTransport: IAsyncTransport;
+    { cleared by the other side when it goes away first }
     FOwner: StreamReaderProtocol;
     procedure WakeupWaiter;
     procedure MaybeResumeTransport;
@@ -103,6 +107,7 @@ type
   TStreamWriter = class(TInterfacedObject, IAsyncStreamWriter)
   private
     FTransport: IAsyncTransport;
+    { the same object as FKeep, but as a class }
     FProtocol: TFlowProtocol;
     FKeep: IAsyncProtocol;
     FReader: IAsyncStreamReader;
@@ -145,6 +150,7 @@ end;
 
 procedure TFlowProtocol.PauseWriting;
 begin
+  { the transport never calls it twice in a row }
   if FPaused then
     AssertionError('');
   FPaused := True;
@@ -157,6 +163,7 @@ begin
   if not FPaused then
     AssertionError('');
   FPaused := False;
+  { wake all coroutines that wait in Drain }
   for I := 0 to High(FDrainWaiters) do
     if not FDrainWaiters[I].Done then
       FDrainWaiters[I].SetResult(JsonNull);
@@ -167,10 +174,12 @@ var
   I: Integer;
 begin
   FLost := True;
+  { nobody can be waiting }
   if not FPaused then
     Exit;
   for I := 0 to High(FDrainWaiters) do
     if not FDrainWaiters[I].Done then
+      { a normal end is no error for them }
       if Exc = nil then
         FDrainWaiters[I].SetResult(JsonNull)
       else
@@ -183,10 +192,13 @@ var
   Keep: IAsyncProtocol;
   I: Integer;
 begin
+  { what was written will never arrive }
   if FLost then
     raise EPyConnectionResetError.Create('Connection lost');
+  { there is room, so do not wait }
   if not FPaused then
     Exit;
+  { the caller may be the only one that holds this object }
   Keep := Self;
   Waiter := FLoop.CreateFuture;
   SetLength(FDrainWaiters, Length(FDrainWaiters) + 1);
@@ -194,6 +206,7 @@ begin
   try
     Await(Waiter);
   finally
+    { also when the coroutine was cancelled }
     for I := High(FDrainWaiters) downto 0 do
       if FDrainWaiters[I] = Waiter then
         Delete(FDrainWaiters, I, 1);
@@ -205,6 +218,7 @@ end;
 function TFlowProtocol.CloseWaiter(Writer: TStreamWriter): IAsyncFuture;
 begin
   Result := nil;
+  { the two classes of protocols override it }
   NotImplemented;
 end;
 
@@ -224,6 +238,7 @@ end;
 procedure TClientCallback.Call(const Reader: IAsyncStreamReader;
   const Writer: IAsyncStreamWriter);
 begin
+  { one of the two was given }
   if Assigned(Method) then
     Method(Reader, Writer)
   else
@@ -235,6 +250,7 @@ var
   R: IAsyncStreamReader;
   W: IAsyncStreamWriter;
 begin
+  { the job lets go, so that the streams end with the callback }
   R := Reader;
   W := Writer;
   Reader := nil;
@@ -249,11 +265,13 @@ var
 begin
   T := Transport;
   Transport := nil;
+  { the server was closed }
   if Fut.Cancelled then
   begin
     T.Close;
     Exit;
   end;
+  { a normal end leaves the transport to the callback }
   if Fut.GetException = nil then
     Exit;
   Context := AsyncErrorContext('Unhandled exception in client_connected_cb',
@@ -276,6 +294,7 @@ begin
   end;
   FCallback := ACallback;
   FCallbackKeep := ACallback;
+  { for a client the program holds the reader itself }
   if ACallback <> nil then
     FStrongReader := Reader;
   FClosed := FLoop.CreateFuture;
@@ -285,6 +304,7 @@ destructor StreamReaderProtocol.Destroy;
 begin
   if FReader <> nil then
     FReader.FOwner := nil;
+  { nobody may ever ask for it, so do not log the error }
   if FClosed <> nil then
     FClosed.Impl.LogTraceback := False;
   inherited Destroy;
@@ -298,6 +318,7 @@ end;
 
 function StreamReaderProtocol.IsServer: Boolean;
 begin
+  { only a server has a callback }
   Result := FCallback <> nil;
 end;
 
@@ -305,6 +326,7 @@ procedure StreamReaderProtocol.ReplaceWriter(
   const Transport: IAsyncTransport);
 begin
   FTransport := Transport;
+  { TLS cannot stay half open }
   FOverSsl := Transport.SslContext <> nil;
 end;
 
@@ -320,6 +342,7 @@ begin
   if FReader <> nil then
     FReader.SetTransport(Transport);
   FOverSsl := Transport.SslContext <> nil;
+  { a client: the caller has its streams already }
   if FCallback = nil then
     Exit;
   Job := TClientJob.Create;
@@ -327,9 +350,11 @@ begin
   Job.Callback := FCallback;
   Job.Keep := FCallback;
   Job.Reader := FStrongReader;
+  { the callback gets a reader and a writer }
   Job.Writer := TStreamWriter.Create(Transport, Self, FStrongReader, FLoop);
   Job.Transport := Transport;
   Job.Loop := FLoop;
+  { from now on the callback holds it }
   FStrongReader := nil;
   Fn := AsyncFn(@Job.Run, 'client_connected_cb');
   Fn.Keep := Keep;
@@ -340,17 +365,20 @@ end;
 
 procedure StreamReaderProtocol.ConnectionLost(const Exc: IAsyncExc);
 begin
+  { let the reader end, or give it the error }
   if FReader <> nil then
     if Exc = nil then
       FReader.FeedEof
     else
       FReader.SetExc(Exc);
+  { wake WaitClosed }
   if not FClosed.Done then
     if Exc = nil then
       FClosed.SetResult(JsonNull)
     else
       FClosed.SetExc(Exc);
   inherited ConnectionLost(Exc);
+  { the reader may live on with the bytes it has }
   if FReader <> nil then
     FReader.FOwner := nil;
   FReader := nil;
@@ -360,6 +388,7 @@ end;
 
 procedure StreamReaderProtocol.DataReceived(const Data: RawByteString);
 begin
+  { the program has dropped the reader, so the bytes go too }
   if FReader <> nil then
     FReader.FeedData(Data);
 end;
@@ -368,6 +397,7 @@ function StreamReaderProtocol.EofReceived: Boolean;
 begin
   if FReader <> nil then
     FReader.FeedEof;
+  { True keeps the connection open for writing }
   Result := not FOverSsl;
 end;
 
@@ -375,6 +405,7 @@ procedure StreamReaderProtocol.Abandoned;
 begin
   FTransport := nil;
   FStrongReader := nil;
+  { Drain must not wait any more }
   FLost := True;
   if FReader <> nil then
     FReader.FTransport := nil;
@@ -395,6 +426,7 @@ end;
 
 destructor TStreamReader.Destroy;
 begin
+  { the protocol may live longer }
   if FOwner <> nil then
     FOwner.FReader := nil;
   inherited Destroy;
@@ -407,6 +439,7 @@ begin
     Result := Result + ' ' + IntToStr(FBuffer.Count) + ' bytes';
   if FEof then
     Result := Result + ' eof';
+  { only a limit that is not the usual one shows }
   if FLimit <> ASYNC_DEFAULT_LIMIT then
     Result := Result + ' limit=' + IntToStr(FLimit);
   if FWaiter <> nil then
@@ -429,6 +462,7 @@ procedure TStreamReader.SetExc(const Exc: IAsyncExc);
 var
   W: IAsyncFuture;
 begin
+  { every later read raises it }
   FExc := Exc;
   W := FWaiter;
   FWaiter := nil;
@@ -448,6 +482,7 @@ end;
 
 procedure TStreamReader.SetTransport(const Transport: IAsyncTransport);
 begin
+  { a reader belongs to one connection }
   if FTransport <> nil then
     AssertionError('Transport already set');
   FTransport := Transport;
@@ -455,6 +490,7 @@ end;
 
 procedure TStreamReader.MaybeResumeTransport;
 begin
+  { low enough again, so let the transport go on }
   if FPaused and (FBuffer.Count <= FLimit) then
   begin
     FPaused := False;
@@ -465,6 +501,7 @@ end;
 
 procedure TStreamReader.FeedEof;
 begin
+  { what is in the buffer can still be read }
   FEof := True;
   WakeupWaiter;
 end;
@@ -477,17 +514,20 @@ end;
 procedure TStreamReader.FeedData(const Data: RawByteString);
 begin
   if FEof then
+    { the transport stops at the end }
     AssertionError('feed_data after feed_eof');
   if Data = '' then
     Exit;
   QueueAdd(FBuffer, PByte(Data), Length(Data));
   WakeupWaiter;
+  { twice the limit: slow the other side down }
   if (FTransport <> nil) and not FPaused and (FBuffer.Count >
     2 * Int64(FLimit)) then
     try
       FTransport.PauseReading;
       FPaused := True;
     except
+      { a pipe that cannot pause, so do not ask again }
       on E: EPyNotImplementedError do
         FTransport := nil;
     end;
@@ -495,11 +535,13 @@ end;
 
 procedure TStreamReader.WaitForData(const Name: string);
 begin
+  { two readers would steal bytes from each other }
   if FWaiter <> nil then
     raise EPyRuntimeError.Create(Name + '() called while another ' +
       'coroutine is already waiting for incoming data');
   if FEof then
     AssertionError('_wait_for_data after EOF');
+  { stopped for lack of room, but more is needed now }
   if FPaused then
   begin
     FPaused := False;
@@ -510,6 +552,7 @@ begin
   try
     Await(FWaiter);
   finally
+    { cleared in any case, also after a cancellation }
     FWaiter := nil;
   end;
 end;
@@ -530,6 +573,7 @@ begin
   try
     Exit(ReadUntil(#10));
   except
+    { the last line has no end }
     on E: EAsyncIncompleteReadError do
       Exit(E.Partial);
     on E: EAsyncLimitOverrunError do
@@ -538,9 +582,11 @@ begin
       Msg := E.Message;
     end;
   end;
+  { the end of the line is there: drop the whole line }
   if (Consumed < FBuffer.Count) and (QueuePtr(FBuffer)[Consumed] = 10) then
     QueueSkip(FBuffer, Consumed + 1)
   else
+    { too long, and the end is not in sight: drop it all }
     QueueClear(FBuffer);
   MaybeResumeTransport;
   Keep := nil;
@@ -558,6 +604,7 @@ begin
   Result := Start;
   while Result + Length(Sep) <= Q.Count do
   begin
+    { look for the first byte, then compare the rest }
     I := IndexByte(P[Result], Q.Count - Length(Sep) + 1 - Result,
       Byte(Sep[1]));
     if I < 0 then
@@ -567,6 +614,7 @@ begin
       Exit;
     Inc(Result);
   end;
+  { not found }
   Result := -1;
 end;
 
@@ -581,6 +629,7 @@ begin
       'Separator should be at least one-byte string');
   CheckExc;
   Keep := Self;
+  { the part before this was searched already }
   Offset := 0;
   while True do
   begin
@@ -589,16 +638,19 @@ begin
       Place := QueueFind(FBuffer, Separator, Offset);
       if Place >= 0 then
         Break;
+      { the separator may begin in the last bytes }
       Offset := FBuffer.Count + 1 - Length(Separator);
       if Offset > FLimit then
         raise EAsyncLimitOverrunError.CreateLimit('Separator is not found, ' +
           'and chunk exceed the limit', Offset);
     end;
     if FEof then
+      { the exception holds what was there }
       raise EAsyncIncompleteReadError.CreateRead(QueueTake(FBuffer,
         FBuffer.Count), -1);
     WaitForData('readuntil');
   end;
+  { the bytes stay, so that the caller can read them in another way }
   if Place > FLimit then
     raise EAsyncLimitOverrunError.CreateLimit('Separator is found, but ' +
       'chunk is longer than limit', Place);
@@ -619,19 +671,23 @@ begin
     Exit;
   Keep := Self;
   if N < 0 then
+  { until the end, in pieces }
   begin
     All := Default(TByteQueue);
     while True do
     begin
       Block := Read(FLimit);
+      { the end }
       if Block = '' then
         Break;
       QueueAdd(All, PByte(Block), Length(Block));
     end;
     Exit(QueueTake(All, All.Count));
   end;
+  { wait only when there is nothing at all }
   if (FBuffer.Count = 0) and not FEof then
     WaitForData('read');
+  { at most N, often fewer }
   Result := QueueTake(FBuffer, N);
   MaybeResumeTransport;
   Keep := nil;
@@ -651,6 +707,7 @@ begin
   Keep := Self;
   while FBuffer.Count < N do
   begin
+    { the exception holds what was there }
     if FEof then
       raise EAsyncIncompleteReadError.CreateRead(QueueTake(FBuffer,
         FBuffer.Count), N);
@@ -664,6 +721,7 @@ end;
 function TStreamReader.Next(out Line: RawByteString): Boolean;
 begin
   Line := ReadLine;
+  { an empty line still has its end, so empty means the end }
   Result := Line <> '';
 end;
 
@@ -683,6 +741,7 @@ end;
 
 destructor TStreamWriter.Destroy;
 begin
+  { a writer that is dropped closes its connection }
   if (FTransport <> nil) and (FRef <> nil) and (FRef.Loop <> nil) and
     not FRef.Loop.IsClosed and not FTransport.IsClosing then
     Close;
@@ -737,6 +796,7 @@ var
   Fut: IAsyncFuture;
   Keep: IAsyncProtocol;
 begin
+  { the caller may drop the writer in the meantime }
   Keep := FKeep;
   Fut := FProtocol.CloseWaiter(Self);
   if Fut <> nil then
@@ -748,12 +808,14 @@ procedure TStreamWriter.Drain;
 var
   Exc: IAsyncExc;
 begin
+  { an error while reading shows here too }
   if FReader <> nil then
   begin
     Exc := FReader.GetExc;
     if Exc <> nil then
       Exc.RaiseIt;
   end;
+  { let the loop run once, so that a lost connection is noticed }
   if FTransport.IsClosing then
     AsyncSleep(0);
   FProtocol.DrainHelper;
@@ -763,9 +825,11 @@ procedure TStreamWriter.StartTls(Context: TSSLContext;
   const ServerHostname: string; HandshakeTimeout: Double;
   ShutdownTimeout: Double);
 begin
+  { all that was written so far goes out without TLS }
   Drain;
   FTransport := TAsyncNetLoop(FRef.Loop).StartTls(FTransport, FKeep, Context,
     FProtocol.IsServer, ServerHostname, HandshakeTimeout, ShutdownTimeout);
+  { the protocol talks to the new transport from now on }
   FProtocol.ReplaceWriter(FTransport);
 end;
 
@@ -808,11 +872,13 @@ begin
   Loop := AsyncNetLoop;
   Reader := AsyncStreamReader(Opt.Limit, Loop);
   Protocol := AsyncStreamProtocol(Reader, Loop);
+  { the protocol exists already, so the factory gives the same one }
   Loop.CreateConnection(FixedFactory(Protocol), Host, Port, Opt, Transport,
     Same);
   Writer := AsyncStreamWriter(Transport, Protocol, Reader, Loop);
 end;
 
+{ makes the protocol for each client of a server }
 type
   TServerFactory = class(TInterfacedObject, IAsyncFactory)
     Callback: TClientCallback;

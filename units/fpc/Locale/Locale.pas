@@ -237,6 +237,7 @@ end;
 { ---- the C library ---- }
 
 type
+  { the record that the C library gives, field by field }
   TLConv = record
     decimal_point, thousands_sep, grouping: PChar;
     int_curr_symbol, currency_symbol: PChar;
@@ -246,6 +247,7 @@ type
     p_cs_precedes, p_sep_by_space: Byte;
     n_cs_precedes, n_sep_by_space: Byte;
     p_sign_posn, n_sign_posn: Byte;
+    { the library of Windows adds the same texts as wide ones }
     {$IFDEF WINDOWS}
     w_decimal_point, w_thousands_sep: PWideChar;
     w_int_curr_symbol, w_currency_symbol: PWideChar;
@@ -304,6 +306,7 @@ function c_wcsxfrm(Dest, Src: PWChar_; N: SizeUInt): SizeUInt; cdecl;
 
 procedure NoNull(const S: string);
 begin
+  { C texts end at the first zero, so the rest would be lost }
   if Pos(#0, S) > 0 then
     raise EPyValueError.Create('embedded null character');
 end;
@@ -331,6 +334,7 @@ var
 begin
   NoNull(S);
   Result := nil;
+  { one place for each byte is always enough }
   SetLength(Result, Length(S) + 1);
   N := 0;
   I := 1;
@@ -340,22 +344,27 @@ begin
     More := 0;
     Least := 0;
     case Cp of
+      { how many bytes follow, and the smallest number for this length }
       $C2..$DF: begin More := 1; Least := $80; Cp := Cp and $1F; end;
       $E0..$EF: begin More := 2; Least := $800; Cp := Cp and $0F; end;
       $F0..$F4: begin More := 3; Least := $10000; Cp := Cp and $07; end;
+      { these cannot begin a letter }
       $80..$C1, $F5..$FF: Cp := $DC00 or Cp;
     end;
     for J := I + 1 to I + More do
       if (J <= Length(S)) and ((Ord(S[J]) and $C0) = $80) then
         Cp := (Cp shl 6) or LongWord(Ord(S[J]) and $3F)
       else
+        { a byte is missing, so make the test below fail }
         Least := High(LongWord);
+    { too long a form, or outside of Unicode }
     if (Cp < Least) or (Cp > $10FFFF) then
     begin
       Cp := $DC00 or Ord(S[I]);
       More := 0;
     end;
     {$IFDEF WINDOWS}
+    { Windows needs two halves for such a letter }
     if Cp >= $10000 then
     begin
       Result[N] := TWChar($D7C0 + (Cp shr 10));
@@ -368,6 +377,7 @@ begin
     Inc(I, 1 + More);
   end;
   SetLength(Result, N + 1);
+  { C wants a zero at the end }
   Result[N] := TWChar(0);
 end;
 
@@ -403,11 +413,13 @@ begin
   while Left > 0 do
   begin
     Used := c_mbrtowc(Wc, P, Left, State);
+    { not valid in this encoding: keep the byte }
     if (Used <= 0) or (Wc > $10FFFF) or ((Wc >= $D800) and (Wc <= $DFFF))
     then
     begin
       Result := Result + P^;
       Used := 1;
+      { begin again with the next byte }
       FillChar(State, SizeOf(State), 0);
     end
     else
@@ -425,6 +437,7 @@ begin
   {$IFDEF WINDOWS}
   if (Category < LC_ALL) or (Category > LC_TIME) then
     raise ELocaleError.Create('invalid locale category');
+  { nil only asks and changes nothing }
   P := c_wsetlocale(Category, nil);
   {$ELSE}
   P := c_setlocale(Category, nil);
@@ -441,6 +454,7 @@ begin
     raise ELocaleError.Create('invalid locale category');
   {$ENDIF}
   NoNull(Loc);
+  { an empty name means the settings of the user }
   if c_setlocale(Category, PChar(Loc)) = nil then
     { operation failed, no setting was changed }
     raise ELocaleError.Create('unsupported locale setting');
@@ -463,6 +477,7 @@ begin
     Exit;
   repeat
     V := Ord(P^);
+    { CHAR_MAX is 255 where Char has no sign }
     if V = 255 then
       V := CHAR_MAX;
     SetLength(Result, Length(Result) + 1);
@@ -489,16 +504,20 @@ begin
   for I := 0 to High(Source) do
   begin
     Texts[I] := Source[I];
+    { a plain ASCII letter is the same in every encoding }
     if (Length(Texts[I]) <> 1) or (Texts[I][1] > #127) then
       Change := True;
   end;
+  { a copy, as the next call may use the same memory }
   OldLoc := c_setlocale(LC_CTYPE, nil);
   Loc := c_setlocale(Category, nil);
   Change := Change and (Loc <> OldLoc);
+  { switch over for a short time }
   if Change then
     c_setlocale(LC_CTYPE, PChar(Loc));
   for I := 0 to High(Source) do
     Dest[I]^ := DecodeLocale(PChar(Texts[I]));
+  { and back again }
   if Change then
     c_setlocale(LC_CTYPE, PChar(OldLoc));
 end;
@@ -510,6 +529,7 @@ var
 
   function Number(B: Byte): Integer;
   begin
+    { 255 means that the locale has no value }
     if B = 255 then
       Result := CHAR_MAX
     else
@@ -517,6 +537,7 @@ var
   end;
 
 begin
+  { all fields empty }
   Result := Default(TLocaleConv);
   P := c_localeconv();
   Result.MonGrouping := CopyGrouping(P^.mon_grouping);
@@ -545,10 +566,12 @@ begin
     P^.mon_decimal_point, P^.mon_thousands_sep], [@Result.IntCurrSymbol,
     @Result.CurrencySymbol, @Result.MonDecimalPoint,
     @Result.MonThousandsSep]);
+  { ask again, as the call above may have changed it }
   P := c_localeconv();
   DecodeIn(LC_NUMERIC, [P^.decimal_point, P^.thousands_sep],
     [@Result.DecimalPoint, @Result.ThousandsSep]);
   {$ENDIF}
+  { the tests can put in a locale of their own }
   if LocaleConvHook <> nil then
     LocaleConvHook(Result);
 end;
@@ -572,6 +595,7 @@ begin
   { assume no change in size, first }
   SetLength(Buf, Length(W));
   N := c_wcsxfrm(@Buf[0], @W[0], Length(Buf));
+  { the error value is the highest number }
   if N > SizeUInt(MaxInt) then
     raise EPyOSError.Create('wcsxfrm failed');
   if N >= SizeUInt(Length(Buf)) then
@@ -602,6 +626,7 @@ begin
   P := c_nl_langinfo(Item);
   if (P = nil) or (P^ = #0) then
     Exit('');
+  { only these two have more than one part }
   if (Item <> ERA) and (Item <> ALT_DIGITS) then
     Exit(DecodeLocale(P));
   { According to the POSIX specification the result must be a sequence of
@@ -613,6 +638,7 @@ begin
     if Count > 0 then
       S := S + ';';
     S := S + P;
+    { go on after the zero }
     Inc(P, StrLen(P) + 1);
     Inc(Count);
   end;
@@ -623,6 +649,7 @@ end;
 function OrNil(const S: string): PChar;
 begin
   NoNull(S);
+  { the C library wants nil, not an empty text }
   if S = '' then
     Result := nil
   else
@@ -670,6 +697,7 @@ function LibcBindTextDomain(const Domain, Dir: string): string;
 var
   P: PChar;
 begin
+  { the C library would return nil without a reason }
   if Domain = '' then
     raise ELocaleError.Create('domain must be a non-empty string');
   NoNull(Domain);
@@ -705,6 +733,7 @@ var
   begin
     Result := 0;
     for K := 1 to Length(T) do
+      { the first byte of each character }
       if (Ord(T[K]) and $C0) <> $80 then
         Inc(Result);
   end;
@@ -722,11 +751,13 @@ begin
     Sep := Conv.ThousandsSep;
     Intervals := Conv.Grouping;
   end;
+  { this locale has no separators }
   if Intervals = nil then
     Exit(S);
   if S = '' then
     raise EPyIndexError.Create('string index out of range');
   RightSpaces := '';
+  { the text may have been filled up on the right side }
   if S[Length(S)] = ' ' then
   begin
     From := Length(S);
@@ -747,6 +778,7 @@ begin
       Break;
     { 0: re-use last group ad infinitum }
     if Intervals[I] <> 0 then
+    { the next group has its own length }
     begin
       Last := Intervals[I];
       Inc(I);
@@ -760,6 +792,7 @@ begin
       S := '';
       Break;
     end;
+    { go back by as many characters as the group has }
     From := Length(S) + 1;
     Take := Last;
     while (Take > 0) and (From > 1) do
@@ -768,12 +801,14 @@ begin
       if (Ord(S[From]) and $C0) <> $80 then
         Dec(Take);
     end;
+    { no separator after the last group }
     if Count > 0 then
       Result := Sep + Result;
     Result := Copy(S, From, MaxInt) + Result;
     S := Copy(S, 1, From - 1);
     Inc(Count);
   end;
+  { what is left when no more groups are made }
   if S <> '' then
   begin
     if Count > 0 then
@@ -782,6 +817,7 @@ begin
     Inc(Count);
   end;
   Result := LeftSpaces + Result + RightSpaces;
+  { one separator less than there are groups }
   Seps := CharCount(Sep) * (Count - 1);
 end;
 
@@ -792,6 +828,7 @@ var
 begin
   L := 1;
   while (Amount > 0) and (L <= Length(S)) and (S[L] = ' ') do
+  { first from the left side, then from the right }
   begin
     Inc(L);
     Dec(Amount);
@@ -814,6 +851,7 @@ var
 begin
   { floats and decimal ints need special action! }
   Seps := 0;
+  { without a point it is a whole number }
   P := Pos('.', S);
   if P > 0 then
   begin
@@ -825,6 +863,7 @@ begin
       Point := Conv.MonDecimalPoint
     else
       Point := Conv.DecimalPoint;
+    { the point, and all that follows it }
     Result := Result + StringReplace(Copy(S, P, MaxInt), '.', Point,
       [rfReplaceAll]);
   end
@@ -834,6 +873,7 @@ begin
     if Grouping then
       Result := Group(Result, Monetary, Seps);
   end;
+  { the separators have made the text longer than wanted }
   if Seps <> 0 then
     Result := StripPadding(Result, Seps);
 end;
@@ -845,6 +885,7 @@ begin
   try
     Result := LogPercentFormat(F, Args);
   except
+    { the unit Logging has errors of its own }
     on E: ELoggingError do
       case E.PyType of
         'TypeError': raise EPyTypeError.Create(E.Message);
@@ -861,6 +902,7 @@ function FormatOne(const Spec: string; const Args: TJsonValue;
   Grouping, Monetary: Boolean): string;
 begin
   Result := Percent(Spec, Args);
+  { only numbers, not texts and not hex numbers }
   if Spec[Length(Spec)] in ['e', 'E', 'f', 'F', 'g', 'G', 'd', 'i', 'u'] then
     Result := Localize(Result, Grouping, Monetary);
 end;
@@ -880,11 +922,14 @@ var
   One: TJsonValue;
 begin
   NewVal := nil;
+  { all places where a value goes in }
   Percents := ReFindIter(PERCENT_RE, F);
   try
+    { later the finished texts go into the same places }
     NewF := ReSub(PERCENT_RE, '%s', F);
     SetLength(NewVal, Length(Percents));
     Values := nil;
+    { a single value counts as a list with one item }
     if IsPyTuple(Val) then
     begin
       SetLength(Values, Length(Val.Items));
@@ -900,17 +945,20 @@ begin
     for J := 0 to High(Percents) do
     begin
       Spec := Percents[J].Group;
+      { a percent sign takes no value }
       if Spec[Length(Spec)] = '%' then
       begin
         NewVal[J] := JsonString('%');
         Continue;
       end;
+      { a name in the format, so all values are given each time }
       if Val.Kind = jkObject then
       begin
         NewVal[J] := JsonString(FormatOne(Spec, Val, Grouping, Monetary));
         Continue;
       end;
       Modifiers := Percents[J].Group('modifiers');
+      { each star takes one more value }
       Stars := 0;
       for K := 1 to Length(Modifiers) do
         if Modifiers[K] = '*' then
@@ -933,6 +981,7 @@ begin
       Inc(I, 1 + Stars);
     end;
   finally
+    { the matches belong to this routine }
     for I := 0 to High(Percents) do
       Percents[I].Free;
   end;
@@ -961,9 +1010,11 @@ begin
     Digits := Conv.IntFracDigits;
     Smb := Conv.IntCurrSymbol;
   end;
+  { the locale C knows nothing of money }
   if Digits = CHAR_MAX then
     raise EPyValueError.Create('Currency formatting is not possible using ' +
       'the ''C'' locale.');
+  { a locale has different rules for losses }
   if Val < 0 then
   begin
     Precedes := Conv.NCsPrecedes;
@@ -978,6 +1029,7 @@ begin
     SignPos := Conv.PSignPosn;
     Sign := Conv.PositiveSign;
   end;
+  { the sign comes later, so format without it }
   Result := Localize(Percent('%.' + IntToStr(Digits) + 'f',
     PyTuple([JsonNumber(Abs(Val))])), Grouping, True);
   { '<' and '>' are markers if the sign must be inserted between symbol and
@@ -986,12 +1038,14 @@ begin
   if Symbol then
   begin
     Space := '';
+    { all other values also mean a space }
     if Separated <> 0 then
       Space := ' ';
     if Precedes <> 0 then
       Result := Smb + Space + Result
     else
     begin
+      { the short name ends with a space, which must not be last }
       if International then
       begin
         if Smb = '' then
@@ -1002,23 +1056,28 @@ begin
       Result := Result + Space + Smb;
     end;
   end;
+  { where the sign goes, by the numbers of the C library }
   case SignPos of
     0: Result := '(' + Result + ')';
     1: Result := Sign + Result;
     2: Result := Result + Sign;
+    { right before the value }
     3: Result := StringReplace(Result, '<', Sign, [rfReplaceAll]);
+    { right after the value }
     4: Result := StringReplace(Result, '>', Sign, [rfReplaceAll]);
   else
     { the default if nothing specified; this should be the most fitting sign
       position }
     Result := Sign + Result;
   end;
+  { take out the marks that are left }
   Result := StringReplace(Result, '<', '', [rfReplaceAll]);
   Result := StringReplace(Result, '>', '', [rfReplaceAll]);
 end;
 
 function LocaleStr(const Val: Double): string;
 begin
+  { 12 digits, as str() of old Python versions had }
   Result := FormatOne('%.12g', PyTuple([JsonNumber(Val)]), False, False);
 end;
 
@@ -1073,6 +1132,7 @@ begin
   Value := '';
   L := 0;
   H := High(Table);
+  { the tables are sorted, so look by halves }
   while L <= H do
   begin
     M := (L + H) div 2;
@@ -1115,6 +1175,7 @@ function SplitCode(const Code: string; var Lang, Encoding: string): Boolean;
 var
   Rest: string;
 begin
+  { a second point and all after it are dropped }
   Result := SplitAt(Code, '.', Lang, Encoding);
   if Result then
     SplitAt(Encoding, '.', Encoding, Rest);
@@ -1141,12 +1202,14 @@ begin
   for I := 1 to Length(Encoding) do
     if Encoding[I] in ['0'..'9', 'A'..'Z', 'a'..'z', '.'] then
     begin
+      { signs in a row become one underscore }
       if Punct and (Result <> '') then
         Result := Result + '_';
       Result := Result + Encoding[I];
       Punct := False;
     end
     else if Encoding[I] < #128 then
+      { a sign counts only when a letter follows it }
       Punct := True
     else if Punct and (Result <> '') then
     begin
@@ -1167,6 +1230,7 @@ begin
     Norm := Found;
   Result := Norm;
   Norm := LowerCase(Norm);
+  { with and without the signs }
   if Lookup(ENCODING_ALIASES, Norm, Found) or
     Lookup(ENCODING_ALIASES, Without(Norm, ['_', '-']), Found) then
     Result := Found;
@@ -1179,8 +1243,10 @@ var
 begin
   if Modifier = 'euro' then
   begin
+    { no encoding yet, so take the one that has the euro sign }
     if not SplitAt(Code, '.', Lang, Encoding) then
       Exit(Code + '.ISO8859-15');
+    { these two have it already }
     if (Encoding = 'ISO8859-15') or (Encoding = 'UTF-8') then
       Exit(Code);
     if Encoding = 'ISO8859-1' then
@@ -1196,6 +1262,7 @@ begin
   { Normalize the locale name and extract the encoding and modifier.
     ':' is sometimes used as encoding delimiter. }
   Code := StringReplace(PyStrLower(Name), ':', '.', [rfReplaceAll]);
+  { the part after @ }
   SplitAt(Code, '@', Code, Modifier);
   SplitCode(Code, Lang, Encoding);
   Suffix := '';
@@ -1205,6 +1272,7 @@ begin
   { First lookup: fullname (possibly with encoding and modifier) }
   LangEnc := Lang;
   if Encoding <> '' then
+    { the table has the encodings without signs }
     LangEnc := LangEnc + '.' + Without(Encoding, ['-', '_']);
   if Lookup(LOCALE_ALIASES, LangEnc + Suffix, Code) then
     Exit(Code);
@@ -1215,6 +1283,7 @@ begin
     begin
       if not SplitAt(Code, '@', Head, DefMod) then
         Exit(AppendModifier(Code, Modifier));
+      { the modifier is what this locale has anyway }
       if LowerCase(DefMod) = Modifier then
         Exit(Code);
     end;
@@ -1226,6 +1295,7 @@ begin
     begin
       if not SplitAt(Code, '@', Head, DefMod) then
         Exit(ReplaceEncoding(Code, Encoding));
+      { the modifier of the table stays }
       Exit(ReplaceEncoding(Head, Encoding) + '@' + DefMod);
     end;
     if Modifier <> '' then
@@ -1238,6 +1308,7 @@ begin
           Exit(ReplaceEncoding(Head, Encoding) + '@' + DefMod);
       end;
   end;
+  { nothing found, so give it back as it is }
   Result := Name;
 end;
 
@@ -1246,6 +1317,7 @@ var
   Code, Modifier: string;
 begin
   Code := Normalize(Name);
+  { the modifier itself is not needed further }
   if SplitAt(Code, '@', Code, Modifier) then
     { Deal with locale modifiers }
     if (Modifier = 'euro') and (Pos('.', Code) = 0) then
@@ -1267,6 +1339,7 @@ end;
 function BuildLocaleName(const Name: TLocaleName): string;
 begin
   Result := Name.Language;
+  { without a language it is the locale C }
   if Result = '' then
     Result := 'C';
   if Name.Encoding <> '' then
@@ -1275,6 +1348,7 @@ end;
 
 function WindowsLocale(Id: Integer): string;
 begin
+  { an unknown number leaves the text empty }
   Lookup(WINDOWS_LOCALES, LowerCase(IntToHex(Id, 4)), Result);
 end;
 
@@ -1315,10 +1389,13 @@ begin
   for Variable in EnvVars do
   begin
     Loc := GetEnvironmentVariable(Variable);
+    { an empty variable counts as missing }
     if Loc = '' then
       Continue;
+    { this one can have a list, and the first counts }
     if Variable = 'LANGUAGE' then
       SplitAt(Loc, ':', Loc, Rest);
+    { the first variable with a value wins }
     Exit(ParseLocaleName(Loc));
   end;
   Result := ParseLocaleName('C');
@@ -1335,6 +1412,7 @@ var
   Loc: string;
 begin
   Loc := SetLocale(Category);
+  { the categories differ, so there is no single name }
   if (Category = LC_ALL) and (Pos(';', Loc) > 0) then
     raise EPyTypeError.Create('category LC_ALL is not supported');
   Result := ParseLocaleName(Loc);
@@ -1351,6 +1429,7 @@ begin
   Result := 'cp' + IntToStr(GetACP);
   {$ELSE}
   Result := NlLangInfo(CODESET);
+  { macOS may give an empty text }
   if Result = '' then
     Result := 'UTF-8';
   {$ENDIF}
@@ -1368,6 +1447,7 @@ begin
     OldLoc := SetLocale(LC_CTYPE);
     try
       try
+        { the settings of the user, only for this question }
         SetLocale(LC_CTYPE, '');
       except
         on E: ELocaleError do

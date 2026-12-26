@@ -154,12 +154,14 @@ end;
 { [batch, heads, places, width of a head] }
 function InHeads(G: TGraph; X: TTensor; Heads: Integer): TTensor;
 begin
+  { cut the width into heads and move them before the places }
   Result := G.Transpose(G.Reshape(X, [X.Shape[0], X.Shape[1], Heads,
     X.Shape[2] div Heads]), 1, 2);
 end;
 
 function FromHeads(G: TGraph; X: TTensor): TTensor;
 begin
+  { the heads side by side again }
   Result := G.Reshape(G.Transpose(X, 1, 2), [X.Shape[0], X.Shape[2], -1]);
 end;
 
@@ -190,10 +192,12 @@ var
     SetLength(Result, Count);
     Taken := nil;
     SetLength(Taken, Steps);
+    { only a few are wanted, so there is no need to sort all }
     for N := 0 to Count - 1 do
     begin
       Found := -1;
       for C := 0 to Steps - 1 do
+        { the first one of equal values }
         if not Taken[C] and ((Found < 0) or (Values[First + C] >
           Values[First + Found])) then
           Found := C;
@@ -209,12 +213,15 @@ begin
   Rows := Q.Shape[0];
   Steps := Q.Shape[1];
   Width := Q.Shape[2];
+  { both sides must have the same number of steps }
   if K.Shape[1] < Steps then
   begin
+    { too short: go on with zeros }
     Zero := G.Zeros([Rows, Steps - K.Shape[1], Width]);
     K := G.Concat([K, Zero], 1);
     V := G.Concat([V, Zero], 1);
   end
+  { too long: the first steps only }
   else if K.Shape[1] > Steps then
   begin
     K := G.Slice(K, 1, 0, Steps);
@@ -226,12 +233,16 @@ begin
   SetLength(Places, Steps * Steps);
   for Lag := 0 to Steps - 1 do
     for T := 0 to Steps - 1 do
+      { in a table of all products of Q and K, a lag is a diagonal that goes
+        around }
       Places[Lag * Steps + T] := (T + Lag) mod Steps * Steps + T;
   Scores := G.Reshape(G.MatMul(Q, G.Transpose(K)), [Rows, -1]);
   Scores := G.Reshape(G.Select(Scores, 1, Places), [Rows, Steps, Steps]);
   Scores := G.Scale(G.Sum(Scores, 2), 1.0 / Width);
+  { about the logarithm of the number of steps, as in the original }
   Count := Math.EnsureRange(Trunc(Factor * Ln(Steps)), 1, Steps);
   Lags := nil;
+  { the choice itself has no slope, hence Detach }
   if G.Training then
   begin
     { one choice of lags for the whole batch }
@@ -245,7 +256,9 @@ begin
   Places := nil;
   SetLength(Places, Length(Lags));
   for I := 0 to High(Lags) do
+    { the place of each chosen lag in the list of all scores }
     Places[I] := I div Count * Steps + Lags[I];
+  { the chosen lags share the weight }
   Weights := G.Softmax(G.Reshape(G.Select(G.Reshape(Scores, [-1]), 0,
     Places), [Rows, Count]));
   { the values, moved by each lag: [batch, lags, steps, width] }
@@ -253,10 +266,12 @@ begin
   SetLength(Places, Rows * Count * Steps);
   for I := 0 to High(Lags) do
     for T := 0 to Steps - 1 do
+      { a lag of 3 brings the value of three steps later to each step }
       Places[I * Steps + T] := I div Count * Steps + (T + Lags[I]) mod
         Steps;
   V := G.Reshape(G.Select(G.Reshape(V, [Rows * Steps, Width]), 0, Places),
     [Rows, Count, Steps, Width]);
+  { the sum over the lags, by their weights }
   Result := G.Sum(G.Mul(V, G.Reshape(Weights, [Rows, Count, 1, 1])), 1);
   Result := FOut.Forward(G, Result);
 end;
@@ -304,6 +319,7 @@ end;
 function Think(G: TGraph; X: TTensor; First, Second: TLinear; Activation:
   TUnaryKind; Dropout: Double): TTensor;
 begin
+  { out to the inner width, and back }
   Result := G.Dropout(G.Unary(First.Forward(G, X), Activation), Dropout);
   Result := G.Dropout(Second.Forward(G, Result), Dropout);
 end;
@@ -324,8 +340,11 @@ function TAutoEncoder.Forward(G: TGraph; X: TTensor; const Options:
 var
   Trend: TTensor;
 begin
+  { what is added is found by comparing the series with itself, moved in time
+    }
   X := G.Add(X, G.Dropout(FRoles.Correlate(G, X, X, Options.Factor),
     Options.Dropout));
+  { the trend is taken out after each part; the encoder does not need it }
   X := NeuralMixers.Decompose(G, X, Options.Average, Trend);
   Result := NeuralMixers.Decompose(G, G.Add(X, Think(G, X, FFirst, FSecond,
     Options.Activation, Options.Dropout)), Options.Average, Trend);
@@ -354,12 +373,15 @@ var
   Trends: array[0..2] of TTensor;
 begin
   X := NeuralMixers.Decompose(G, G.Add(X, G.Dropout(FSelf.Correlate(G, X, X,
+    { first the season of the decoder itself, then that of the encoder }
     Options.Factor), Options.Dropout)), Options.Average, Trends[0]);
   X := NeuralMixers.Decompose(G, G.Add(X, G.Dropout(FCross.Correlate(G, X,
     Memory, Options.Factor), Options.Dropout)), Options.Average, Trends[1]);
   Result := NeuralMixers.Decompose(G, G.Add(X, Think(G, X, FFirst, FSecond,
     Options.Activation, Options.Dropout)), Options.Average, Trends[2]);
+  { all three trends are part of the forecast }
   Trend := G.Add(G.Add(Trends[0], Trends[1]), Trends[2]);
+  { back to the numbers that the loss needs }
   Trend := G.Transpose(FProject.Forward(G, G.Transpose(Trend)));
 end;
 
@@ -382,14 +404,17 @@ begin
     raise ENeuralError.Create('TAutoformerForecaster: takes only known ' +
       'features');
   FOptions := Options;
+  { how much of the end of the past the decoder sees }
   FStart := Ceil(Form.Window * Options.Start);
   if (FStart < 1) or (FStart >= Form.Window) then
     raise ENeuralError.Create('TAutoformerForecaster: Start is a share of ' +
       'the window, below 1');
+  { a small kernel turns the values into the width of the network }
   FEncodeValue := TConv1d.Create(1, Options.Width, 3, 1, 1, 1, 1, False,
     pdCircular);
   NeuralLayers.InitKaimingNormal(FEncodeValue.Weight);
   Own('enc_embedding.value_embedding.tokenConv', FEncodeValue);
+  { only if there are known features }
   if Form.Known > 0 then
   begin
     FEncodeKnown := TLinear.Create(Form.Known, Options.Width, False);
@@ -427,6 +452,7 @@ end;
 function TAutoformerForecaster.Embed(G: TGraph; X, Known: TTensor;
   Value: TConv1d; Mark: TLinear): TTensor;
 begin
+  { the kernels run along the last axis, so the steps go there and back }
   Result := G.Transpose(Value.Forward(G, G.Transpose(X)));
   if Mark <> nil then
     Result := G.Add(Result, Mark.Forward(G, Known));
@@ -461,6 +487,7 @@ begin
   Ahead := nil;
   if Batch.Known <> nil then
   begin
+    { the encoder sees the past, the decoder its end and the horizon }
     Known := G.Slice(Batch.Known, 1, 0, W);
     Ahead := G.Slice(Batch.Known, 1, W - FStart, FStart + H);
   end;
@@ -472,9 +499,11 @@ begin
   for Layer in FDecoders do
   begin
     X := TAutoDecoder(Layer).Forward(G, X, Memory, FOptions, More);
+    { the trend is collected layer by layer }
     Trend := G.Add(Trend, More);
   end;
   X := FOut.Forward(G, SeasonNorm(G, X, FDecoderNorm));
+  { the start was only for orientation; the forecast lies behind it }
   Result := G.Slice(G.Add(X, Trend), 1, FStart, H);
   if Loss.Width = 1 then
     Result := G.Squeeze(Result, 2);
@@ -552,19 +581,23 @@ var
 
   function Norm(Layer: TBatchNorm1d; A: TTensor): TTensor;
   begin
+    { the channels are axis 1 for the batch normalisation }
     Result := G.Transpose(Layer.Forward(G, G.Transpose(A)));
   end;
 
 begin
+  { the scores of the attention, not yet as shares }
   Now := G.Scale(G.MatMul(InHeads(G, FQuery.Forward(G, X), Options.Heads),
     G.Transpose(InHeads(G, FKey.Forward(G, X), Options.Heads))), 1.0 / Sqrt(
     Options.Width div Options.Heads));
+  { each layer adds to the scores of the one before }
   if Options.ResidualAttention then
   begin
     if Scores <> nil then
       Now := G.Add(Now, Scores);
     Scores := Now;
   end;
+  { now as shares, applied to the values }
   Y := FOut.Forward(G, FromHeads(G, G.MatMul(G.Softmax(Now), InHeads(G,
     FValue.Forward(G, X), Options.Heads))));
   { dropout once in the attention and once behind it, as in the original }
@@ -591,17 +624,21 @@ begin
   if (Options.Patch < 1) or (Options.Stride < 1) or (Options.Heads < 1) or
     (Options.Width mod Options.Heads <> 0) then
     raise ENeuralError.Create('TPatchForecaster: a setting is out of range');
+  { a distribution cannot be moved back by the mean and the spread }
   if Options.Reversible and (Loss is TDistributionLoss) then
     raise ENeuralError.Create('TPatchForecaster: Reversible does not fit a ' +
       'distribution');
   FOptions := Options;
+  { a patch cannot be longer than the window with its extension }
   FOptions.Patch := Math.Min(Options.Patch, Form.Window + Options.Stride);
   { the last value is repeated for one more patch }
+  { the number of patches, the extra one included }
   FPatches := (Form.Window - FOptions.Patch) div Options.Stride + 2;
   if FOptions.Patch > Form.Window then
     FPatches := 1;
   if Options.Reversible then
   begin
+    { a factor and a shift that are learnt, or none }
     if Options.Affine then
       FNorm := TReversibleNorm.Create([1], Options.FromLast)
     else
@@ -638,10 +675,12 @@ begin
   Places := nil;
   SetLength(Places, FPatches * FOptions.Patch);
   for I := 0 to High(Places) do
+    { the places of each patch; beyond the end the last value is repeated }
     Places[I] := Math.Min(SeriesShape.Window - 1, I div FOptions.Patch *
       FOptions.Stride + I mod FOptions.Patch);
   X := G.Reshape(G.Select(X, 1, Places), [Batch.Rows, FPatches,
     FOptions.Patch]);
+  { the numbers of a patch become one token, and its place is added }
   X := G.Dropout(G.Add(FProject.Forward(G, X), FPlaces), FOptions.Dropout);
   Scores := nil;
   for Layer in FLayers do
@@ -694,6 +733,7 @@ end;
 function TInvertedLayer.Forward(G: TGraph; X: TTensor; Dropout: Double):
   TTensor;
 begin
+  { the series look at each other, as each token is a whole series }
   X := FNorm1.Forward(G, G.Add(X, G.Dropout(FRoles.Attend(G, X, X, Dropout),
     Dropout)));
   Result := FNorm2.Forward(G, G.Add(X, Think(G, X, FFirst, FSecond, ukGelu,
@@ -708,6 +748,7 @@ var
 begin
   inherited Create(Data, ALoss);
   Form := SeriesShape;
+  { without other series there would be nothing to compare }
   if not Data.Together then
     raise ENeuralError.Create('TInvertedForecaster: the data has to take ' +
       'its series together');
@@ -718,6 +759,7 @@ begin
     raise ENeuralError.Create('TInvertedForecaster: Normalize does not fit ' +
       'a distribution');
   FOptions := Options;
+  { the whole past of a series goes into its token }
   FValue := TLinear.Create(Form.Window, Options.Width);
   Own('enc_embedding.value_embedding', FValue);
   if Form.Known > 0 then
@@ -746,7 +788,9 @@ var
 begin
   Form := SeriesShape;
   X := Batch.History;
+  { each window is normalised by itself }
   Mean := G.Mean(X, 1, True);
+  { a little is added, so that a constant series causes no division by 0 }
   Spread := G.Sqrt(G.Scale(G.Variance(X, 1, True, False), 1.0, 1e-5));
   if FOptions.Normalize then
     X := G.Divide(G.Sub(X, Mean), Spread);
@@ -761,16 +805,20 @@ begin
     X := G.Concat([X, G.Dropout(FKnown.Forward(G, Tokens),
       FOptions.Dropout)], 1);
   end;
+  { the tokens of known features take part like those of series }
   for Layer in FLayers do
     X := TInvertedLayer(Layer).Forward(G, X, FOptions.Dropout);
   X := FOut.Forward(G, FNorm.Forward(G, X));
   { [batch, horizon * numbers, series] }
+  { the tokens of the features are dropped at the end }
   X := G.Transpose(G.Slice(X, 1, 0, Form.Channels));
   if FOptions.Normalize then
+    { back to the scale of the window }
     X := G.Add(G.Mul(X, Spread), Mean);
   if Loss.Width = 1 then
     Result := X
   else
+    { the numbers of the loss belong at the end }
     Result := G.Transpose(G.Reshape(X, [Batch.Rows, Form.Horizon,
       Loss.Width, Form.Channels]));
 end;

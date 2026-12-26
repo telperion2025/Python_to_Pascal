@@ -535,9 +535,11 @@ const
     (Layer: lkPadding; Name: 'load'; Bits: 0; Kind: fkBytes; Default: 0;
       Auto: False));
 
+  { the names that scapy uses }
   LAYER_NAMES: array[TLayerKind] of string = ('Ethernet', 'Dot1Q', 'ARP',
     'IP', 'IPv6', 'IPv6Ext', 'TCP', 'UDP', 'ICMP', 'ICMPv6', 'DNS', 'BOOTP',
     'DHCP', 'CookedLinux', 'CookedLinuxV2', 'Loopback', 'Raw', 'Padding');
+  { these four bytes follow BOOTP if DHCP comes next }
   DHCP_MAGIC = #$63#$82#$53#$63;
 
 type
@@ -547,6 +549,7 @@ type
   end;
 
 const
+  { the names that scapy prints }
   ETHER_TYPES: array[0..11] of TNamed = (
     (Value: ETHER_IP; Name: 'IPv4'), (Value: ETHER_ARP; Name: 'ARP'),
     (Value: ETHER_VLAN; Name: 'n_802_1Q'), (Value: ETHER_IPV6; Name:
@@ -674,6 +677,7 @@ const
     (Code: 61; Name: 'client_id'; Form: 's'),
     (Code: 66; Name: 'tftp_server_name'; Form: 's'),
     (Code: 67; Name: 'boot-file-name'; Form: 's'));
+  { the values of option 53 }
   DHCP_TYPES: array[1..8] of string = ('discover', 'offer', 'request',
     'decline', 'ack', 'nak', 'release', 'inform');
 
@@ -705,6 +709,7 @@ end;
 
 function Put16(Value: Word): string;
 begin
+  { the high byte first, as everywhere in a packet }
   Result := Chr(Value shr 8) + Chr(Value and 255);
 end;
 
@@ -719,6 +724,7 @@ var
 begin
   Result := 0;
   for C in S do
+    { more than eight bytes lose the first ones }
     Result := Result shl 8 or Ord(C);
 end;
 
@@ -729,15 +735,19 @@ var
 begin
   Sum := 0;
   I := 1;
+  { the sum of all pairs of bytes }
   while I < Length(Data) do
   begin
     Inc(Sum, Ord(Data[I]) shl 8 or Ord(Data[I + 1]));
     Inc(I, 2);
   end;
+  { a last single byte counts as if a 0 followed }
   if I = Length(Data) then
     Inc(Sum, Ord(Data[I]) shl 8);
+  { what does not fit is added at the lower end }
   while Sum > $FFFF do
     Sum := Sum and $FFFF + Sum shr 16;
+  { the complement of the sum }
   Result := Word(not Sum and $FFFF);
 end;
 
@@ -747,12 +757,14 @@ var
   Part: string;
   Value: Integer;
 begin
+  { colons or dashes between them }
   Parts := Mac.Split([':', '-']);
   Result := '';
   if Length(Parts) = 6 then
     for Part in Parts do
       if (Length(Part) in [1, 2]) and TryStrToInt('$' + Part, Value) then
         Result := Result + Chr(Value);
+  { a wrong part was left out, so the length tells }
   if Length(Result) <> 6 then
     raise EPacketError.CreateFmt('not a hardware address: ''%s''', [Mac]);
 end;
@@ -774,7 +786,9 @@ function BytesRepr(const Data: string): string;
 var
   C, Quote: Char;
 begin
+  { the text that Python prints for bytes }
   Quote := '''';
+  { the other quote if that saves the backslashes }
   if (Pos('''', Data) > 0) and (Pos('"', Data) = 0) then
     Quote := '"';
   Result := 'b' + Quote;
@@ -784,6 +798,7 @@ begin
       #10: Result := Result + '\n';
       #13: Result := Result + '\r';
       '\': Result := Result + '\\';
+      { all that can be printed, except for the backslash }
       ' '..'[', ']'..'~':
         if C = Quote then
           Result := Result + '\' + C
@@ -804,6 +819,7 @@ begin
   I := 0;
   while I < Length(Data) do
   begin
+    { the position, 16 bytes in hex, and the same as text }
     Line := IntToHex(I, 4) + '  ';
     Shown := '';
     for J := I + 1 to I + 16 do
@@ -816,6 +832,7 @@ begin
           Shown := Shown + '.';
       end
       else
+        { the last line is filled up, so that the text stays in its column }
         Line := Line + '   ';
     if Result <> '' then
       Result := Result + #10;
@@ -849,6 +866,7 @@ begin
     A := IpAddress.ParseIpv6Address(Text)
   else
     A := IpAddress.ParseIpv4Address(Text);
+  { four or sixteen bytes in the order of the network }
   B := IpAddress.IpPacked(A);
   Result := '';
   SetLength(Result, Length(B));
@@ -863,6 +881,7 @@ var
   Family: Integer;
 begin
   try
+    { a name has no address form, so this decides }
     Exit(AddressBytes(Host, V6));
   except
     on E: EIpError do;
@@ -871,6 +890,7 @@ begin
     Family := AF_INET6
   else
     Family := AF_INET;
+  { the kind of socket hardly matters, but one keeps the answers few }
   Found := SocketX.GetAddrInfo(Host, '', Family, SOCK_DGRAM);
   Text := Found[0].Addr.Host;
   Result := AddressBytes(Text, V6);
@@ -892,6 +912,7 @@ begin
       S := TPySocket.Create(AF_INET, SOCK_DGRAM);
     try
       if V6 then
+        { any port will do; for UDP connect only chooses the way }
         A := SocketX.Inet6Addr(Host, 9)
       else
         A := SocketX.InetAddr(Host, 9);
@@ -909,6 +930,7 @@ begin
     if V6 then
       Result := AddressBytes('::1', True)
     else
+      { 127.0.0.1 }
       Result := #127#0#0#1;
 end;
 
@@ -921,6 +943,7 @@ begin
   First := -1;
   Result := 0;
   for I := 0 to High(FIELDS) do
+    { the fields of a layer stand together in the table }
     if FIELDS[I].Layer = Kind then
     begin
       if First < 0 then
@@ -936,6 +959,7 @@ var
 begin
   Result := 0;
   for I := 0 to High(FIELDS) do
+    { fields without a fixed size and windows do not count }
     if (FIELDS[I].Layer = Kind) and (FIELDS[I].Bits > 0) then
       Inc(Result, FIELDS[I].Bits);
   Result := Result div 8;
@@ -953,8 +977,10 @@ begin
   SetLength(FAuto, Count);
   for I := 0 to Count - 1 do
   begin
+    { the values of scapy when nothing is given }
     FNumbers[I] := FIELDS[First + I].Default;
     FAuto[I] := FIELDS[First + I].Auto;
+    { fields of bytes have zeros in their full length }
     if (FIELDS[First + I].Kind in [fkMac, fkIp4, fkIp6, fkBytes]) and
       (FIELDS[First + I].Bits > 0) then
       FBytes[I] := StringOfChar(#0, FIELDS[First + I].Bits div 8);
@@ -963,6 +989,7 @@ end;
 
 destructor TPacketLayer.Destroy;
 begin
+  { only a layer of DNS has one }
   FDns.Free;
   inherited Destroy;
 end;
@@ -970,6 +997,7 @@ end;
 function TPacketLayer.Name: string;
 begin
   Result := LAYER_NAMES[FKind];
+  { scapy calls the packet inside an error message IPerror and so on }
   if FInError then
     Result := Result + 'error';
 end;
@@ -1002,11 +1030,14 @@ function TPacketLayer.HasField(Index: Integer): Boolean;
 var
   First, Shape: Integer;
 begin
+  { False for -1, too }
   Result := (Index >= 0) and (Index < FieldsOf(FKind, First));
   if not Result or not (FKind in [lkIcmp, lkIcmp6]) then
     Exit;
+  { the type of the message decides what the other fields mean }
   Shape := FNumbers[0];
   if FKind = lkIcmp then
+    { 0 and 8 are the echo, 13 to 18 other questions and answers }
     case FIELDS[First + Index].Name of
       'id', 'seq': Result := Shape in [0, 8, 13, 14, 15, 16, 17, 18];
       'gw': Result := Shape = 5;
@@ -1015,6 +1046,7 @@ begin
       'length': Result := Shape in [3, 11, 12];
       'nexthopmtu': Result := Shape = 3;
       'unused': Result := not (Shape in [0, 3, 5, 8, 13..18]);
+      { only shown through its windows }
       'rest': Result := False;
     end
   else
@@ -1022,6 +1054,7 @@ begin
       'id', 'seq': Result := Shape in [128, 129];
       'mtu': Result := Shape = 2;
       'tgt': Result := Shape in [135, 136];
+      { only when the option is there }
       'lladdr': Result := (Shape in [133..136]) and (FBytes[Index] <> '');
       'rest': Result := not (Shape in [2, 128, 129, 135]);
     end;
@@ -1050,6 +1083,7 @@ procedure Window(const Name: string; Icmp6: Boolean; out Shift: Integer;
 begin
   Shift := 0;
   Mask := $FFFF;
+  { the four bytes are id and sequence, one address, or single bytes }
   case Name of
     'id': Shift := 16;
     'seq', 'nexthopmtu': ;
@@ -1075,14 +1109,17 @@ var
 begin
   I := FindField(Name);
   FieldsOf(FKind, First);
+  { a window: look at the four bytes behind it }
   if FIELDS[First + I].Bits = -1 then
   begin
     Window(Name, FKind = lkIcmp6, Shift, Mask);
+    { only for these types a length stands in front of the unused part }
     if (Name = 'unused') and not (FNumbers[0] in [11, 12]) then
       Mask := $FFFFFFFF;
     Exit(FNumbers[FindField('rest')] shr Shift and Mask);
   end;
   if FIELDS[First + I].Kind in [fkMac, fkIp4, fkIp6, fkBytes] then
+    { an address as a number }
     Result := BigEndian(FBytes[I])
   else
     Result := FNumbers[I];
@@ -1101,17 +1138,21 @@ begin
     if (Name = 'unused') and not (FNumbers[0] in [11, 12]) then
       Mask := $FFFFFFFF;
     J := FindField('rest');
+    { clear the place of the window, then put the value in }
     FNumbers[J] := FNumbers[J] and not (Mask shl Shift) or
       (Value and Mask) shl Shift;
     Exit;
   end;
+  { an address needs text or bytes }
   if FIELDS[First + I].Kind in [fkMac, fkIp4, fkIp6, fkBytes] then
     raise EPacketField.CreateFmt('the field %s is not a number', [Name]);
   FNumbers[I] := Value;
   if FIELDS[First + I].Bits > 0 then
+    { any bit above the size of the field }
     if (Value < 0) or (Value shr FIELDS[First + I].Bits <> 0) then
       raise EPacketError.CreateFmt('%d does not fit into the field %s',
         [Value, Name]);
+  { what is set by hand stays, right or wrong }
   FAuto[I] := False;
 end;
 
@@ -1143,13 +1184,16 @@ begin
   for I := 0 to Count - 1 do
     if FIELDS[First + I].Bits > 0 then
       if FIELDS[First + I].Kind in [fkMac, fkIp4, fkIp6, fkBytes] then
+        { fields of bytes always begin at a full byte }
         Result := Result + FBytes[I]
       else
       begin
+        { smaller fields are collected until the bytes are full }
         Hold := Hold shl FIELDS[First + I].Bits or FNumbers[I];
         Inc(Held, FIELDS[First + I].Bits);
         if Held mod 8 = 0 then
         begin
+          { the highest byte first }
           for J := Held div 8 - 1 downto 0 do
             Result := Result + Chr(Hold shr (8 * J) and 255);
           Hold := 0;
@@ -1165,9 +1209,11 @@ var
   Value: Int64;
 begin
   Count := FieldsOf(FKind, First);
+  { counts the bits }
   At := 0;
   for I := 0 to Count - 1 do
   begin
+    { what was read is not computed again }
     FAuto[I] := False;
     Bits := FIELDS[First + I].Bits;
     if Bits <= 0 then
@@ -1181,9 +1227,11 @@ begin
     Value := 0;
     while Bits > 0 do
     begin
+      { as much as is left of this byte, or of the field }
       Take := 8 - At mod 8;
       if Take > Bits then
         Take := Bits;
+      { those bits, moved to the right end of the byte }
       Value := Value shl Take or (Ord(Data[At div 8 + 1]) shr (8 - At mod 8 -
         Take) and ((1 shl Take) - 1));
       Inc(At, Take);
@@ -1196,6 +1244,7 @@ end;
 { the letters or names of the bits that are set }
 function FlagsText(Kind: TLayerKind; Value: Int64): string;
 const
+  { from the lowest bit on; N is the ninth }
   TCP_LETTERS = 'FSRPAUECN';
 var
   I: Integer;
@@ -1208,17 +1257,21 @@ begin
           Result := Result + TCP_LETTERS[I];
     lkIP:
       begin
+        { the lowest bit: more fragments; then: do not fragment }
         if Value and 1 <> 0 then
           Result := 'MF';
         if Value and 2 <> 0 then
           Result := Result + '+DF';
         if Value and 4 <> 0 then
+          { the reserved bit, after the joke in RFC 3514 }
           Result := Result + '+evil';
       end;
     lkBootp:
+      { the answer should go to all }
       if Value and $8000 <> 0 then
         Result := 'B';
   end;
+  { no plus sign in front }
   if (Result <> '') and (Result[1] = '+') then
     Delete(Result, 1, 1);
 end;
@@ -1235,6 +1288,7 @@ begin
     lkTcp:
       for C in Text do
       begin
+        { a letter that is no flag }
         if Pos(C, TCP_LETTERS) = 0 then
           raise EPacketError.CreateFmt('unknown TCP flag ''%s''', [C]);
         Result := Result or Int64(1) shl (Pos(C, TCP_LETTERS) - 1);
@@ -1253,6 +1307,7 @@ begin
   end;
 end;
 
+{ the text that scapy prints }
 function TcpOptionsText(const Data: string): string;
 var
   I, Size: Integer;
@@ -1266,23 +1321,27 @@ begin
     Kind := Ord(Data[I]);
     if Result <> '' then
       Result := Result + ', ';
+    { the end of the list, whatever follows }
     if Kind = 0 then
     begin
       Result := Result + '(''EOL'', None)';
       Break;
     end;
+    { a single byte that only fills up }
     if Kind = 1 then
     begin
       Result := Result + '(''NOP'', None)';
       Inc(I);
       Continue;
     end;
+    { the length counts the two bytes in front; less cannot be }
     Size := 2;
     if (I < Length(Data)) and (Ord(Data[I + 1]) > 2) then
       Size := Ord(Data[I + 1]);
     Value := Copy(Data, I + 2, Size - 2);
     Inc(I, Size);
     Name := '';
+    { as bytes, if nothing better is known }
     Shown := BytesRepr(Value);
     case Kind of
       2:
@@ -1302,6 +1361,7 @@ begin
         begin
           Name := 'SAck';
           if (Length(Value) mod 8 = 0) and (Value <> '') then
+          { pairs of numbers: the parts that have arrived }
           begin
             Shown := '';
             while Value <> '' do
@@ -1322,6 +1382,7 @@ begin
               BigEndian(Copy(Value, 5, 4))]);
         end;
     end;
+    { unknown ones by their number }
     if Name = '' then
       Name := IntToStr(Kind)
     else
@@ -1344,12 +1405,14 @@ var
   Form: Char;
   I: Integer;
 begin
+  { unknown options are shown as text }
   Form := 's';
   if DhcpIndex(Code) >= 0 then
     Form := DHCP_OPTIONS[DhcpIndex(Code)].Form;
   Result := '';
   case Form of
     'a':
+      { each address has four bytes }
       if (Length(Data) mod 4 = 0) and (Data <> '') then
       begin
         for I := 0 to Length(Data) div 4 - 1 do
@@ -1361,6 +1424,7 @@ begin
         Exit;
       end;
     '2', '4':
+      { 2 or 4 bytes, as the letter says }
       if Length(Data) = Ord(Form) - Ord('0') then
         Exit(IntToStr(BigEndian(Data)));
     'm':
@@ -1377,6 +1441,7 @@ begin
         Exit('[' + Result + ']');
       end;
   end;
+  { text for the eye, or as it is }
   if Repr then
     Result := BytesRepr(Data)
   else
@@ -1401,6 +1466,7 @@ begin
     Exit;
   Size := 0;
   if At <= Length(Data) then
+    { the length byte may be missing at a cut end }
     Size := Ord(Data[At]);
   Value := Copy(Data, At + 1, Size);
   Inc(At, Size + 1);
@@ -1419,6 +1485,7 @@ begin
     if Result <> '' then
       Result := Result + ' ';
     case Code of
+      { the two codes without a value }
       0: Result := Result + 'pad';
       255: Result := Result + 'end';
     else
@@ -1446,6 +1513,7 @@ begin
   FieldsOf(FKind, First);
   Field := FIELDS[First + Index].Name;
   Value := 0;
+  { only these kinds have a number }
   if FIELDS[First + Index].Kind in [fkNumber, fkHex, fkEnum, fkFlags] then
     Value := GetNum(Field);
   case FIELDS[First + Index].Kind of
@@ -1455,10 +1523,12 @@ begin
     fkMac: Result := BytesToMac(FBytes[Index]);
     fkIp6: Result := AddressText(FBytes[Index]);
     fkIp4:
+      { a window of ICMP: the four bytes behind the checksum }
       if FIELDS[First + Index].Bits = -1 then
         Result := AddressText(Copy(Fixed, 5, 4))
       else
         Result := AddressText(FBytes[Index]);
+    { a name if there is one }
     fkEnum:
       begin
         Result := '';
@@ -1478,6 +1548,7 @@ begin
             if Field = 'type' then
               Result := Lookup(ICMP_TYPES, Value)
             else
+              { the meaning of a code depends on the type }
               Result := Lookup(ICMP_CODES, FNumbers[0] shl 8 or Value);
           lkIcmp6: Result := Lookup(ICMP6_TYPES, Value);
           lkBootp:
@@ -1486,6 +1557,7 @@ begin
             else
               Result := Lookup(HARDWARE, Value);
         end;
+        { no name: ether types in hex, the others as they are }
         if Result = '' then
           if (FKind in [lkEthernet, lkVlan, lkCooked, lkCooked2]) or (Field = 'ptype') then
             Result := HexNumber(Value)
@@ -1503,6 +1575,7 @@ begin
             'chaddr':
               begin
                 Result := FBytes[Index];
+                { six bytes of an address in a field of sixteen }
                 if (FNumbers[FindField('hlen')] = 6) and (Length(Result) =
                   16) then
                   Result := BytesToMac(Copy(Result, 1, 6)) +
@@ -1518,6 +1591,7 @@ begin
               end;
           else
             Result := FBytes[Index];
+            { the names are filled up with zeros }
             while (Result <> '') and (Result[Length(Result)] = #0) do
               SetLength(Result, Length(Result) - 1);
             Result := BytesRepr(Result);
@@ -1537,6 +1611,7 @@ var
 begin
   FieldsOf(FKind, First);
   Field := FIELDS[First + Index].Name;
+  { set by hand, so it is not computed }
   FAuto[Index] := False;
   case FIELDS[First + Index].Kind of
     fkMac: FBytes[Index] := MacToBytes(Text);
@@ -1552,9 +1627,11 @@ begin
         FBytes[Index] := Text;
         Size := FIELDS[First + Index].Bits div 8;
         if Size > 0 then
+          { filled up or cut to the size of the field }
           FBytes[Index] := Copy(Text + StringOfChar(#0, Size), 1, Size);
       end;
   else
+    { a number, also in hex as in Python }
     if not TryStrToInt64(StringReplace(Text, '0x', '$', []), Value) then
     begin
       Known := False;
@@ -1570,6 +1647,7 @@ begin
           else
           begin
             Known := LookupName(ICMP_CODES, Text, Value);
+            { the table holds the type as well }
             Value := Value and 255;
           end;
         lkIcmp6: Known := LookupName(ICMP6_TYPES, Text, Value);
@@ -1587,6 +1665,7 @@ end;
 constructor TPacket.Create;
 begin
   inherited Create;
+  { used when a packet is written to a file }
   LinkType := LINK_ETHERNET;
   Time := DateTimeToUnix(Now, False);
 end;
@@ -1603,6 +1682,7 @@ end;
 function TPacket.Add(Kind: TLayerKind): TPacketLayer;
 begin
   Result := TPacketLayer.Create(Kind);
+  { a packet that begins with IP has no Ethernet head }
   if FLayers = nil then
     if Kind in [lkIP, lkIPv6] then
       LinkType := LINK_RAW;
@@ -1615,6 +1695,7 @@ var
   I: Integer;
 begin
   for I := 0 to High(FLayers) do
+    { not the ones inside an error message }
     if (FLayers[I].FKind = Kind) and not FLayers[I].FInError then
       Exit(FLayers[I]);
   Result := nil;
@@ -1628,6 +1709,7 @@ begin
   L.PutBytes('dst', MacToBytes(Dst));
   if Src <> '' then
     L.PutBytes('src', MacToBytes(Src));
+  { returns itself, so that the calls can be chained }
   Result := Self;
 end;
 
@@ -1648,6 +1730,7 @@ var
 begin
   L := Add(lkArp);
   L.PutBytes('pdst', HostBytes(PDst, False));
+  { empty means: find out when building }
   L.PutBytes('psrc', '');
   if PSrc <> '' then
     L.PutBytes('psrc', HostBytes(PSrc, False));
@@ -1664,6 +1747,7 @@ var
 begin
   L := Add(lkIP);
   L.PutBytes('dst', HostBytes(Dst, False));
+  { the same here: this computer fills it in }
   L.PutBytes('src', '');
   if Src <> '' then
     L.PutBytes('src', HostBytes(Src, False));
@@ -1700,13 +1784,16 @@ var
   L: TPacketLayer;
   Option: string;
 begin
+  { belongs to the TCP layer that is there }
   L := FirstOf(lkTcp);
   if L = nil then
     raise EPacketField.Create('the packet has no layer TCP');
   Option := Chr(Kind);
+  { 0 and 1 have neither length nor data }
   if Kind > 1 then
     Option := Option + Chr(Length(Data) + 2) + Data;
   L.PutBytes('options', L.GetBytes('options') + Option);
+  { the field for the length of the head allows no more }
   if Length(L.GetBytes('options')) > 40 then
     raise EPacketError.Create('the options of TCP have 40 bytes at most');
   Result := Self;
@@ -1743,6 +1830,7 @@ begin
   L.PutNum('code', Code);
   L.PutNum('id', Id);
   L.PutNum('seq', Seq);
+  { these two carry an address after the four bytes }
   if Kind in [ICMP6_NEIGHBOR_SOLICITATION, ICMP6_NEIGHBOR_ADVERTISEMENT] then
     L.PutBytes('tgt', StringOfChar(#0, 16));
   Result := Self;
@@ -1750,6 +1838,7 @@ end;
 
 function TPacket.DnsMessage(Message: TDnsMessage): TPacket;
 begin
+  { the packet owns the message from now on }
   Add(lkDns).FDns := Message;
   Result := Self;
 end;
@@ -1767,6 +1856,7 @@ begin
   L := Add(lkBootp);
   L.PutNum('op', Op);
   L.PutNum('xid', Xid);
+  { the field has 16 bytes, the address only six }
   L.PutBytes('chaddr', MacToBytes(ClientMac) + StringOfChar(#0, 10));
   Result := Self;
 end;
@@ -1777,6 +1867,7 @@ var
   Options: string;
 begin
   L := FirstOf(lkDhcp);
+  { the first option begins the layer }
   if L = nil then
   begin
     if FirstOf(lkBootp) = nil then
@@ -1785,6 +1876,7 @@ begin
     L := Add(lkDhcp);
   end;
   Options := L.GetBytes('options');
+  { the new option goes before the end mark }
   if (Options <> '') and (Options[Length(Options)] = #255) then
     SetLength(Options, Length(Options) - 1);
   L.PutBytes('options', Options + Chr(Code) + Chr(Length(Data)) + Data +
@@ -1807,10 +1899,12 @@ var
 begin
   I := Pos('.', Path);
   Layer := Copy(Path, 1, I - 1);
+  { the name of the class in scapy }
   if Layer = 'Ether' then
     Layer := 'Ethernet';
   Field := Copy(Path, I + 1, MaxInt);
   for I := 0 to High(FLayers) do
+    { the first layer of this name that has the field }
     if FLayers[I].Name = Layer then
     begin
       Index := FLayers[I].FindField(Field);
@@ -1837,6 +1931,7 @@ var
 begin
   Result := True;
   try
+    { the same search, so both always agree }
     Find(Path, Index);
   except
     on E: EPacketField do
@@ -1896,9 +1991,11 @@ var
 begin
   L := Find(Path, Index);
   FieldsOf(L.FKind, First);
+  { only fields that Build can compute }
   if not FIELDS[First + Index].Auto then
     raise EPacketField.CreateFmt('%s is never automatic', [Path]);
   L.FAuto[Index] := True;
+  { back to the default until then }
   L.FNumbers[Index] := FIELDS[First + Index].Default;
 end;
 
@@ -1906,6 +2003,7 @@ function TPacket.Payload: string;
 var
   I: Integer;
 begin
+  { the first layer that nobody has explained }
   for I := 0 to High(FLayers) do
     if FLayers[I].FKind = lkRaw then
       Exit(FLayers[I].GetBytes('load'));
@@ -1935,6 +2033,7 @@ begin
     Exit;
   At := 1;
   while NextDhcp(L.GetBytes('options'), At, Found, Value) do
+    { the first option of this number }
     if (Found = Code) and not (Code in [0, 255]) then
       Exit(DhcpValue(Code, Value, False));
 end;
@@ -1953,6 +2052,7 @@ end;
 
 procedure TPacket.ParseRest(Kind: TLayerKind; const Data: string);
 begin
+  { no layer without content }
   if Data <> '' then
     Add(Kind).PutBytes('load', Data);
 end;
@@ -1966,6 +2066,7 @@ begin
   LinkType := ALinkType;
   case ALinkType of
     LINK_ETHERNET:
+      { too short for a head, so it stays as it is }
       if Length(Data) < 14 then
         ParseRest(lkRaw, Data)
       else
@@ -1980,10 +2081,12 @@ begin
       else
       begin
         Add(lkLoopback).Parse(Data, 4);
+        { the four bytes may be in either order; 2 is IPv4 everywhere }
         Family := Get16(Data, 1) or Get16(Data, 3);
         if (Family = 2) or (Family = $200) then
           ParseIP(Copy(Data, 5, MaxInt))
         else
+          { the numbers for IPv6 differ from system to system }
           ParseIPv6(Copy(Data, 5, MaxInt));
       end;
     LINK_SLL:
@@ -2004,6 +2107,7 @@ begin
         L.Parse(Data, 20);
         ParseEtherType(Copy(Data, 21, MaxInt), L.GetNum('proto'));
       end;
+    { the version in the first four bits decides }
     LINK_RAW, 12, 14, LINK_IPV4, LINK_IPV6:
       if (Data <> '') and (Ord(Data[1]) shr 4 = 6) then
         ParseIPv6(Data)
@@ -2021,6 +2125,7 @@ begin
   case EtherType of
     ETHER_IP: ParseIP(Data);
     ETHER_IPV6: ParseIPv6(Data);
+    { $88A8 is the outer one of two tags }
     ETHER_VLAN, $88A8:
       if Length(Data) < 4 then
         ParseRest(lkRaw, Data)
@@ -2028,15 +2133,18 @@ begin
       begin
         L := Add(lkVlan);
         L.Parse(Data, 4);
+        { behind the tag comes another type }
         ParseEtherType(Copy(Data, 5, MaxInt), L.GetNum('type'));
       end;
     ETHER_ARP:
+      { only addresses of Ethernet and IPv4 }
       if (Length(Data) < 28) or (Data[5] <> #6) or (Data[6] <> #4) then
         ParseRest(lkRaw, Data)
       else
       begin
         L := Add(lkArp);
         L.Parse(Data, 28);
+        { Ethernet fills short frames up }
         ParseRest(lkPadding, Copy(Data, 29, MaxInt));
       end;
   else
@@ -2049,6 +2157,7 @@ var
   L: TPacketLayer;
   Head, Total: Integer;
 begin
+  { too short, or not version 4 }
   if (Length(Data) < 20) or (Ord(Data[1]) shr 4 <> 4) then
   begin
     ParseRest(lkRaw, Data);
@@ -2057,6 +2166,7 @@ begin
   L := Add(lkIP);
   L.FInError := InError;
   L.Parse(Data, 20);
+  { the head counts in words of four bytes }
   Head := L.GetNum('ihl') * 4;
   if Head < 20 then
     Head := 20;
@@ -2066,6 +2176,7 @@ begin
     capture was cut }
   if (Total < Head) or (Total > Length(Data)) then
     Total := Length(Data);
+  { a later fragment does not begin with a head of TCP or UDP }
   ParseUpper(Copy(Data, Head + 1, Total - Head), L.GetNum('proto'), InError,
     L.GetNum('frag') > 0);
   ParseRest(lkPadding, Copy(Data, Total + 1, MaxInt));
@@ -2087,21 +2198,27 @@ begin
   L.Parse(Data, 40);
   Next := L.GetNum('nh');
   Total := 40 + L.GetNum('plen');
+  { 0 is allowed for very large packets }
   if (Total = 40) or (Total > Length(Data)) then
     Total := Length(Data);
   At := 41;
   Fragment := False;
+  { options, routing, fragment, destination options }
   while (Next in [0, 43, 44, 60]) and (At + 7 <= Total) do
   begin
     Size := 8;
+    { the fragment header has no length, always eight bytes }
     if Next <> 44 then
       Size := 8 * (Ord(Data[At + 1]) + 1)
     else
+      { the place within the whole, without the lowest three bits }
       Fragment := Get16(Data, At + 2) and $FFF8 <> 0;
+    { cut off, so no longer readable }
     if At + Size - 1 > Total then
       Break;
     L := Add(lkExtension);
     L.FInError := InError;
+    { the next number and the length, then the data }
     L.Parse(Copy(Data, At, 2), 2);
     L.PutBytes('data', Copy(Data, At + 2, Size - 2));
     Next := L.GetNum('nh');
@@ -2117,6 +2234,7 @@ var
   L: TPacketLayer;
   Head, I: Integer;
 begin
+  { the middle of something; its head is in another packet }
   if Fragment then
   begin
     ParseRest(lkRaw, Data);
@@ -2129,10 +2247,12 @@ begin
         L := Add(lkTcp);
         L.FInError := InError;
         L.Parse(Data, 20);
+        { again in words of four bytes }
         Head := L.GetNum('dataofs') * 4;
         if Head < 20 then
           Head := 20;
         L.PutBytes('options', Copy(Data, 21, Head - 20));
+        { TCP is a stream, so its content is not taken apart }
         ParseTransport(Copy(Data, Head + 1, MaxInt), -1, -1);
         Exit;
       end;
@@ -2142,6 +2262,7 @@ begin
         L := Add(lkUdp);
         L.FInError := InError;
         L.Parse(Data, 8);
+        { an error message holds only the beginning }
         if InError then
           ParseRest(lkRaw, Copy(Data, 9, MaxInt))
         else
@@ -2155,6 +2276,7 @@ begin
         L := Add(lkIcmp);
         L.FInError := InError;
         L.Parse(Data, 8);
+        { errors carry the head of the packet they are about }
         if not InError and (Ord(Data[1]) in [3, 4, 5, 11, 12]) and
           (Length(Data) >= 28) then
           ParseIP(Copy(Data, 9, MaxInt), True)
@@ -2169,6 +2291,7 @@ begin
         L.FInError := InError;
         L.Parse(Data, 8);
         I := 9;
+        { the address that is asked for, or answered }
         if (Ord(Data[1]) in [135, 136]) and (Length(Data) >= 24) then
         begin
           L.PutBytes('tgt', Copy(Data, 9, 16));
@@ -2181,6 +2304,7 @@ begin
             I := 33;
           end;
         end;
+        { the errors of ICMPv6, again with the packet inside }
         if not InError and (Ord(Data[1]) in [1..4]) and (Length(Data) >= 48)
           then
           ParseIPv6(Copy(Data, 9, MaxInt), True)
@@ -2189,6 +2313,7 @@ begin
         Exit;
       end;
   end;
+  { an unknown protocol, or a head that is cut off }
   ParseRest(lkRaw, Data);
 end;
 
@@ -2204,6 +2329,7 @@ var
   end;
 
 begin
+  { DNS, its multicast form, and the one of Windows }
   if (Port >= 0) and (Length(Data) >= 12) and (On(53) or On(5353) or
     On(5355)) then
   begin
@@ -2211,16 +2337,19 @@ begin
     try
       M := TDnsMessage.FromWire(Data);
     except
+      { something else on this port }
       on E: EDnsFormError do;
     end;
     if M <> nil then
     begin
       L := Add(lkDns);
       L.FDns := M;
+      { kept, as names could be shortened in another way }
       L.FWire := Data;
       Exit;
     end;
   end;
+  { 235 bytes and less cannot be BOOTP }
   if (Port >= 0) and (Length(Data) >= 236) and (On(67) or On(68)) then
   begin
     L := Add(lkBootp);
@@ -2228,6 +2357,7 @@ begin
     if Copy(Data, 237, 4) = DHCP_MAGIC then
     begin
       L.PutBytes('options', DHCP_MAGIC);
+      { only with the magic bytes the rest is DHCP }
       Add(lkDhcp).PutBytes('options', Copy(Data, 241, MaxInt));
     end
     else
@@ -2250,6 +2380,7 @@ begin
     L := FLayers[I];
     case L.FKind of
       lkIP, lkIPv6:
+        { left empty by the caller }
         if L.GetBytes('src') = '' then
           L.PutBytes('src', SourceFor(L.GetBytes('dst'), L.FKind = lkIPv6));
       lkArp:
@@ -2270,6 +2401,7 @@ var
 
   procedure Fill(const Name: string; Value: Int64);
   begin
+    { a value set by hand is not touched }
     if L.IsAuto(Name) then
       L.FNumbers[L.FindField(Name)] := Value;
   end;
@@ -2282,9 +2414,11 @@ var
     if Under = nil then
       Exit(0);
     if Under.FKind = lkIP then
+      { IPv4: 0, the protocol and the length in 16 bits }
       Pseudo := Under.GetBytes('src') + Under.GetBytes('dst') + #0 +
         Chr(Protocol) + Put16(Length(Data) and $FFFF)
     else
+      { IPv6: the length in 32 bits, three zeros and the protocol }
       Pseudo := Under.GetBytes('src') + Under.GetBytes('dst') +
         Put16(Length(Data) shr 16) + Put16(Length(Data) and $FFFF) +
         #0#0#0 + Chr(Protocol);
@@ -2293,6 +2427,7 @@ var
 
   function NextProtocol: Integer;
   begin
+    { the number in the outer head comes from the layer inside }
     if HasNext then
       case Next of
         lkIP: Exit(4);
@@ -2318,10 +2453,12 @@ var
 
 begin
   if Index > High(FLayers) then
+    { behind the last layer }
     Exit('');
   L := FLayers[Index];
   Inner := '';
   { padding is behind everything and counts nowhere }
+  { from the inside out, as lengths and sums need the content }
   if (Index < High(FLayers)) and (FLayers[Index + 1].FKind <> lkPadding) then
     Inner := BuildFrom(Index + 1);
   HasNext := Index < High(FLayers);
@@ -2329,6 +2466,7 @@ begin
   if HasNext then
     Next := FLayers[Index + 1].FKind;
   Under := nil;
+  { the closest IP layer outside, for its addresses }
   for I := Index - 1 downto 0 do
     if FLayers[I].FKind in [lkIP, lkIPv6] then
     begin
@@ -2351,14 +2489,17 @@ begin
     lkIP:
       begin
         Head := L.GetBytes('options');
+        { the options must fill whole words }
         while L.IsAuto('ihl') and (Length(Head) mod 4 <> 0) do
           Head := Head + #0;
         Fill('ihl', 5 + Length(Head) div 4);
         Fill('len', 20 + Length(Head) + Length(Inner));
         if NextProtocol >= 0 then
           Fill('proto', NextProtocol);
+        { the sum is taken with a 0 in its own place }
         Fill('chksum', 0);
         if L.IsAuto('chksum') then
+          { only over the head }
           Fill('chksum', Checksum(L.Fixed + Head));
         Head := L.Fixed + Head;
       end;
@@ -2376,6 +2517,7 @@ begin
         Head := L.Fixed + L.GetBytes('data');
       end;
     lkTcp:
+      { length and sum cover the content as well }
       begin
         Head := L.GetBytes('options');
         while L.IsAuto('dataofs') and (Length(Head) mod 4 <> 0) do
@@ -2396,6 +2538,7 @@ begin
           Fill('chksum', PseudoSum(IPPROTO_UDP, L.Fixed + Inner));
           { 0 means that there is none }
           if L.GetNum('chksum') = 0 then
+            { a sum of 0 is written as all ones }
             Fill('chksum', $FFFF);
         end;
         Head := L.Fixed;
@@ -2404,6 +2547,7 @@ begin
       begin
         Fill('chksum', 0);
         if L.IsAuto('chksum') then
+          { ICMP of IPv4 does not count the addresses }
           Fill('chksum', Checksum(L.Fixed + Inner));
         Head := L.Fixed;
       end;
@@ -2422,6 +2566,7 @@ begin
       end;
     lkDns:
       begin
+        { as it was received, if it was }
         Head := L.FWire;
         if Head = '' then
           Head := L.FDns.ToWire;
@@ -2440,6 +2585,7 @@ begin
   Resolve;
   Result := BuildFrom(0);
   if Length(FLayers) > 1 then
+    { the padding that was left out above }
     for I := High(FLayers) downto 1 do
       if FLayers[I].FKind = lkPadding then
       begin
@@ -2462,6 +2608,7 @@ var
   I: Integer;
 begin
   case R.Kind of
+    { addresses stay plain, all other data is shown as bytes }
     DNS_A, DNS_AAAA: Result := Dns.RecordText(R);
     DNS_TXT:
       begin
@@ -2483,6 +2630,7 @@ end;
 function Padded(const Name: string; Width: Integer = 10): string;
 begin
   Result := Name;
+  { a longer name is not cut }
   if Length(Name) < Width then
     Result := Name + StringOfChar(' ', Width - Length(Name));
 end;
@@ -2516,6 +2664,7 @@ var
       Text := Text + Indent + ' |###[ DNS Resource Record ]###'#10;
       Line('rrname', DnsName(Records[J].Name), ' |  ');
       Line('type', Dns.TypeText(Records[J].Kind), ' |  ');
+      { the highest bit has a meaning in multicast DNS }
       Line('cacheflush', IntToStr(Records[J].RClass shr 15), ' |  ');
       Line('rclass', Dns.ClassText(Records[J].RClass and $7FFF), ' |  ');
       Line('ttl', IntToStr(Records[J].Ttl), ' |  ');
@@ -2546,6 +2695,7 @@ begin
   Line('qdcount', IntToStr(Length(M.Questions)));
   Line('ancount', IntToStr(Length(M.Answer)));
   Line('nscount', IntToStr(Length(M.Authority)));
+  { the options of EDNS count as one record more }
   Line('arcount', IntToStr(Length(M.Additional) + Ord(M.Payload <> 0)));
   Text := Text + Indent + '\' + Padded('qd') + '\'#10;
   for I := 0 to High(M.Questions) do
@@ -2568,11 +2718,13 @@ var
   L: TPacketLayer;
   Indent, Name: string;
 begin
+  { so that lengths and checksums are filled in }
   Build;
   Result := '';
   for I := 0 to High(FLayers) do
   begin
     L := FLayers[I];
+    { each layer three places further in }
     Indent := StringOfChar(' ', 2 + 3 * I);
     Result := Result + '###[ ' + L.Title + ' ]###'#10;
     if L.FKind = lkDns then
@@ -2583,6 +2735,7 @@ begin
     for Name in L.FieldNames do
     begin
       J := L.FindField(Name);
+      { scapy writes an empty list this way }
       if (L.FKind = lkIP) and (Name = 'options') and (L.FBytes[J] = '') then
         Result := Result + Indent + '\options   \'#10
       else
@@ -2604,6 +2757,7 @@ var
 
   function Ports: string;
   begin
+    { without IP only the ports }
     if Under = nil then
       Exit(Format('%s %s > %s', [L.Name, L.FieldText(0), L.FieldText(1)]));
     Result := Format('%s %s:%s > %s:%s', [L.Name, AddressText(
@@ -2617,6 +2771,7 @@ begin
   if (Index > 0) and (FLayers[Index - 1].FKind in [lkIP, lkIPv6]) then
     Under := FLayers[Index - 1];
   Result := '';
+  { the packet inside an error tells nothing here }
   if L.FInError then
     Exit;
   case L.FKind of
@@ -2664,11 +2819,13 @@ begin
     lkDns:
       begin
         if (Index > 0) and (FLayers[Index - 1].FKind = lkUdp) and
+          { multicast DNS is called mDNS }
           (FLayers[Index - 1].GetNum('dport') = 5353) then
           Result := 'm';
         if L.FDns.Flags and DNS_QR <> 0 then
         begin
           Result := Result + 'DNS Ans';
+          { the first answer, or else what went wrong }
           if L.FDns.Answer <> nil then
             Result := Result + ' ' + DnsData(L.FDns.Answer[0])
           else if L.FDns.Flags and 15 <> 0 then
@@ -2691,6 +2848,7 @@ begin
       end;
     lkDhcp:
       if DhcpText(53) <> '' then
+        { with a capital letter, such as Discover }
         Result := 'DHCP ' + UpperCase(Copy(DhcpText(53), 1, 1)) + Copy(
           DhcpText(53), 2, MaxInt);
   end;
@@ -2711,6 +2869,7 @@ begin
     Name := FLayers[I].Name;
     if FLayers[I].FKind = lkEthernet then
       Name := 'Ether';
+    { once told, the layers outside only give their names }
     if Told = '' then
     begin
       Told := LayerSummary(I);
@@ -2736,18 +2895,21 @@ begin
   I := 1;
   while I <= Length(Format) do
   begin
+    { text between the fields }
     if Format[I] <> '%' then
     begin
       Result := Result + Format[I];
       Inc(I);
       Continue;
     end;
+    { two signs stand for one }
     if Copy(Format, I + 1, 1) = '%' then
     begin
       Result := Result + '%';
       Inc(I, 2);
       Continue;
     end;
+    { the field ends at the next one }
     J := Pos('%', Format, I + 1);
     if J = 0 then
       raise EPacketError.CreateFmt('Bad format string [%s]', [Copy(Format, I,
@@ -2755,24 +2917,28 @@ begin
     Path := Copy(Format, I + 1, J - I - 1);
     I := J + 1;
     Form := 's';
+    { a form such as 04x in front of the name }
     J := Pos(',', Path);
     if J > 0 then
     begin
       Form := Copy(Path, 1, J - 1);
       Delete(Path, 1, J);
     end;
+    { r in the form asks for the raw number }
     Number := (Form <> '') and (Form[Length(Form)] = 'r');
     if Number then
       SetLength(Form, Length(Form) - 1);
     if (Path = '.time') or (Path = 'time') then
     begin
       Moment := Frac(Time);
+      { local time with six digits after the point }
       Value := FormatDateTime('hh:nn:ss', UnixToDateTime(Trunc(Time),
         False)) + '.' + SysUtils.Format('%.6d', [Trunc(Moment * 1000000)]);
       Number := False;
     end
     else
     begin
+      { what the packet does not have, as in scapy }
       Value := '??';
       if not HasField(Path) then
         Number := False
@@ -2794,11 +2960,13 @@ begin
       then
     begin
       J := 1;
+      { the letter alone: hex without a width }
       if Form[Length(Form)] <> 'd' then
         Value := IntToHex(StrToInt64(Value), 1);
       if Form[Length(Form)] = 'x' then
         Value := LowerCase(Value);
       SetLength(Form, Length(Form) - 1);
+      { a leading 0 asks for zeros instead of spaces }
       Number := Copy(Form, J, 1) = '0';
       J := StrToIntDef(Form, 0);
       while Length(Value) < J do
@@ -2813,6 +2981,7 @@ begin
       if (Form <> '') and (Form[Length(Form)] = 's') then
         SetLength(Form, Length(Form) - 1);
       J := StrToIntDef(Form, 0);
+      { a negative width means left aligned }
       if J < 0 then
         Result := Result + Padded(Value, -J)
       else
@@ -2821,6 +2990,7 @@ begin
   end;
 end;
 
+{ the names that the sessions of scapy have }
 function TPacket.Session: string;
 var
   Src, Dst: string;
@@ -2837,6 +3007,7 @@ begin
     Src := GetText('IPv6.src');
     Dst := GetText('IPv6.dst');
   end;
+  { the most precise description first }
   if Src <> '' then
     if Has('TCP') then
       Result := Format('TCP %s:%d > %s:%d', [Src, GetNumber('TCP.sport'),
@@ -2871,13 +3042,16 @@ var
   function IsAbout: Boolean;
   begin
     Result := False;
+    { only errors that carry a packet of IPv4 }
     if not Has('IPerror') or not Request.Has('IP') then
       Exit;
+    { the same addresses, number and protocol }
     if (GetText('IPerror.dst') <> Request.GetText('IP.dst')) or
       (GetText('IPerror.src') <> Request.GetText('IP.src')) or
       (GetNumber('IPerror.id') <> Request.GetNumber('IP.id')) or
       (GetNumber('IPerror.proto') <> Request.GetNumber('IP.proto')) then
       Exit;
+    { then the ports, as far as the error holds them }
     if Has('UDPerror') then
       Exit((GetNumber('UDPerror.sport') = Request.GetNumber('UDP.sport')) and
         (GetNumber('UDPerror.dport') = Request.GetNumber('UDP.dport')));
@@ -2893,6 +3067,7 @@ var
 
 begin
   Result := False;
+  { the answer to a question of ARP, from the one it asked for }
   if Request.Has('ARP') then
     Exit(Has('ARP') and (GetNumber('ARP.op') = Request.GetNumber('ARP.op') +
       1) and (GetText('ARP.psrc') = Request.GetText('ARP.pdst')));
@@ -2904,6 +3079,7 @@ begin
   Theirs := 'IP';
   if Request.Has('IPv6') then
     Theirs := 'IPv6';
+  { the same version, with source and destination exchanged }
   if (Mine <> Theirs) or not Has(Mine) or not Request.Has(Mine) or
     (GetText(Mine + '.src') <> Request.GetText(Mine + '.dst')) or
     (GetText(Mine + '.dst') <> Request.GetText(Mine + '.src')) then
@@ -2917,17 +3093,20 @@ begin
     { a SYN alone is not an answer to a SYN }
     Exit(GetNumber('TCP.flags') and $12 <> 2);
   end;
+  { the ports exchanged, and for DNS the same number }
   if Request.Has('UDP') then
     Exit(Has('UDP') and (GetNumber('UDP.sport') = Request.GetNumber(
       'UDP.dport')) and (GetNumber('UDP.dport') = Request.GetNumber(
       'UDP.sport')) and ((Request.Message = nil) or (Message <> nil) and
       (Message.Id = Request.Message.Id) and (Message.Flags and DNS_QR <>
       0)));
+  { 0 answers an echo, 14 a question for the time }
   if Request.Has('ICMP') and Request.HasField('ICMP.id') then
     Exit(HasField('ICMP.id') and (GetNumber('ICMP.type') in [0, 14]) and
       (GetNumber('ICMP.type') <> Request.GetNumber('ICMP.type')) and
       (GetNumber('ICMP.id') = Request.GetNumber('ICMP.id')) and
       (GetNumber('ICMP.seq') = Request.GetNumber('ICMP.seq')));
+  { 129 is the echo of ICMPv6 }
   if Request.Has('ICMPv6') and Request.HasField('ICMPv6.id') then
     Exit(HasField('ICMPv6.id') and (GetNumber('ICMPv6.type') = 129) and
       (GetNumber('ICMPv6.id') = Request.GetNumber('ICMPv6.id')) and
@@ -2943,6 +3122,7 @@ var
 
   procedure Finish;
   begin
+    { two separators, one after the other }
     if Word = '' then
       Exit;
     SetLength(FWords, Length(FWords) + 1);
@@ -2953,6 +3133,7 @@ var
 begin
   inherited Create;
   Word := '';
+  { brackets and ! are words of their own }
   for C in Expression do
     case C of
       ' ', #9, #10, #13: Finish;
@@ -2966,10 +3147,12 @@ begin
       Word := Word + C;
     end;
   Finish;
+  { -1: no filter, so everything fits }
   FRoot := -1;
   if FWords = nil then
     Exit;
   FRoot := ParseOr;
+  { words are left over }
   if FPos <= High(FWords) then
     raise EPacketFilter.CreateFmt('syntax error in filter expression at' +
       ' ''%s''', [Peek]);
@@ -2978,6 +3161,7 @@ end;
 function TPacketFilter.NewNode(const Node: TPacketFilterNode): Integer;
 begin
   Result := Length(FNodes);
+  { the nodes stand in an array and refer to each other by number }
   SetLength(FNodes, Result + 1);
   FNodes[Result] := Node;
 end;
@@ -2986,6 +3170,7 @@ function TPacketFilter.Join(Test: Char; A, B: Integer): Integer;
 var
   N: TPacketFilterNode;
 begin
+  { A and B are the numbers of the two parts }
   N := Default(TPacketFilterNode);
   N.Test := Test;
   N.A := A;
@@ -3014,6 +3199,7 @@ var
   Word: string;
   Right: Integer;
 begin
+  { first the part on the left }
   Result := ParseNot;
   repeat
     Word := Peek;
@@ -3034,11 +3220,13 @@ begin
   if (Peek = 'not') or (Peek = '!') then
   begin
     Take;
+    { not binds more tightly than and }
     Exit(Join('!', ParseNot(), -1));
   end;
   if Peek = '(' then
   begin
     Take;
+    { inside the brackets it begins anew }
     Result := ParseOr;
     if Take <> ')' then
       raise EPacketFilter.Create('a bracket of the filter is not closed');
@@ -3060,6 +3248,7 @@ begin
     'icmp6': Result := 58;
     'sctp': Result := 132;
   else
+    { or the number itself }
     if not TryStrToInt(Name, Result) or (Result < 0) or (Result > 255) then
       raise EPacketFilter.CreateFmt('unknown ip proto ''%s''', [Name]);
   end;
@@ -3075,6 +3264,7 @@ begin
       raise EPacketFilter.CreateFmt('illegal port number %s', [Text]);
     Exit;
   end;
+  { the table has underscores where the names have dashes }
   if not LookupName(SERVICES, StringReplace(Text, '-', '_', [
     rfReplaceAll]), Value) then
     raise EPacketFilter.CreateFmt('unknown port ''%s''', [Text]);
@@ -3088,6 +3278,7 @@ var
   I: Integer;
   Text, Low: string;
 begin
+  { for a filter such as port 80 or 443 }
   FLast := Node;
   FHasLast := True;
   case Node.Test of
@@ -3096,6 +3287,7 @@ begin
         I := Pos('-', Word);
         Low := Word;
         Text := Word;
+        { a range of numbers; names may have dashes themselves }
         if (I > 1) and (Word[1] in ['0'..'9']) then
         begin
           Low := Copy(Word, 1, I - 1);
@@ -3107,6 +3299,7 @@ begin
     'h', 'n':
       begin
         Text := Word;
+        { only net allows an address that is cut short }
         if (Node.Test = 'n') and (Pos(':', Word) = 0) and (Pos('/', Word) =
           0) then
         begin
@@ -3126,6 +3319,7 @@ begin
       end;
     'e':
       try
+        { one way of writing, so that texts can be compared }
         Node.Mac := BytesToMac(MacToBytes(Word));
       except
         on E: EPacketError do
@@ -3145,8 +3339,10 @@ var
 begin
   Start := FPos;
   N := Default(TPacketFilterNode);
+  { either side, if nothing else is said }
   N.Side := 'o';
   Word := Take;
+  { bytes by their position, which only tcpdump can do }
   if (Pos('[', Word) > 0) then
     raise EPacketFilter.CreateFmt('this kind of filter is not supported:' +
       ' ''%s''', [Word]);
@@ -3167,6 +3363,7 @@ begin
       begin
         N.Test := 'v';
         FVlan := True;
+        { any number, unless one follows }
         N.Low := -1;
         if TryStrToInt64(Peek, Number) then
         begin
@@ -3187,9 +3384,11 @@ begin
       Exit(NewNode(N));
     end;
     if Peek = 'src' then
+      { s or d }
       N.Side := Take[1]
     else if Peek = 'dst' then
       N.Side := Take[1];
+    { the word may be left out }
     if Peek = 'host' then
       Take;
     Exit(ParseValue(N, Take));
@@ -3204,9 +3403,11 @@ begin
     begin
       Take;
       N.Test := 'P';
+      { tcpdump needs a backslash before names that are words, too }
       N.Low := ProtocolNumber(StringReplace(Take, '\', '', []));
       Exit(NewNode(N));
     end;
+    { the protocol alone }
     if (Peek <> 'src') and (Peek <> 'dst') and (Peek <> 'port') and
       (Peek <> 'portrange') and (Peek <> 'host') and (Peek <> 'net') then
     begin
@@ -3219,12 +3420,14 @@ begin
   begin
     Sided := True;
     N.Side := Word[1];
+    { src or dst port 80, and the same with and }
     if (Peek = 'or') or (Peek = 'and') then
       if (FPos < High(FWords)) and ((FWords[FPos + 1] = 'dst') or
         (FWords[FPos + 1] = 'src')) and (FPos + 2 <= High(FWords)) and
         ((FWords[FPos + 2] = 'port') or (FWords[FPos + 2] = 'host') or
         (FWords[FPos + 2] = 'net') or (FWords[FPos + 2] = 'portrange')) then
       begin
+        { b: both sides must fit }
         if Take = 'and' then
           N.Side := 'b'
         else
@@ -3245,6 +3448,7 @@ begin
       end;
   else
     { src 10.0.0.1, or 443 after port 80 or }
+    { a side was named, so an address follows without a word for it }
     if Sided then
     begin
       N.Test := 'h';
@@ -3252,6 +3456,7 @@ begin
         N.Test := 'n';
       Exit(ParseValue(N, Word));
     end;
+    { only a value, so the last test is repeated with it }
     if FHasLast and (N.Proto = '') and (Start > 0) then
       Exit(ParseValue(FLast, Word));
     raise EPacketFilter.CreateFmt('syntax error in filter expression at' +
@@ -3279,6 +3484,7 @@ var
     end;
     Result := False;
     Ip := Packet.FirstOf(lkIP);
+    { ICMPv6 does not exist in IPv4, nor the other way round }
     if (Ip <> nil) and (Name <> 'icmp6') then
       Result := Ip.GetNum('proto') = ProtocolNumber(Name)
     else if (Name <> 'icmp') and (Name <> 'igmp') then
@@ -3300,6 +3506,7 @@ var
 
   function InRange(const Path: string): Boolean;
   begin
+    { one port is a range as well }
     Result := (Packet.Num[Path] >= N.Low) and (Packet.Num[Path] <= N.High);
   end;
 
@@ -3317,6 +3524,7 @@ var
   function Size: Integer;
   begin
     Result := Packet.WireLength;
+    { a packet that was made here }
     if Result = 0 then
       Result := Length(Packet.Build);
   end;
@@ -3324,6 +3532,7 @@ var
 begin
   N := FNodes[Index];
   Result := False;
+  { tcpdump looks behind a tag only if the filter says vlan }
   if (N.Test in ['k', 'P', 'h', 'n', 'p']) and not FVlan and
     Packet.Has('Dot1Q') then
     Exit;
@@ -3334,6 +3543,7 @@ begin
     'k': Result := IsProtocol(N.Proto);
     'P':
       begin
+        { without a protocol both versions count }
         if N.Proto <> 'ip6' then
           Result := Packet.Has('IP') and (Packet.Num['IP.proto'] = N.Low);
         if N.Proto <> 'ip' then
@@ -3346,6 +3556,7 @@ begin
       'Dot1Q.vlan'] = N.Low));
     'b': Result := Packet.Has('Ethernet') and (Packet['Ethernet.dst'] =
       BROADCAST_MAC);
+    { the lowest bit of the first byte marks a group }
     'm': Result := Packet.Has('Ethernet') and Odd(Ord(Packet.FieldBytes(
       'Ethernet.dst')[1]));
     'e': Result := Packet.Has('Ethernet') and Sides(Packet[
@@ -3354,6 +3565,7 @@ begin
       begin
         Src := '';
         Dst := '';
+        { the addresses of ARP count as well, unless ip is asked for }
         if Packet.Has('IP') and (N.Proto <> 'arp') then
         begin
           Src := Packet['IP.src'];
@@ -3374,6 +3586,7 @@ begin
       end;
     'p':
       begin
+        { TCP or UDP, if the filter does not name one }
         if (Packet.FirstOf(lkTcp) <> nil) and (N.Proto <> 'udp') then
           Port := 'TCP'
         else if (Packet.FirstOf(lkUdp) <> nil) and (N.Proto <> 'tcp') then
@@ -3397,6 +3610,7 @@ var
   I: Integer;
 begin
   for I := 0 to FCount - 1 do
+    { the list owns its packets }
     FItems[I].Free;
   inherited Destroy;
 end;
@@ -3404,6 +3618,7 @@ end;
 procedure TPacketList.Add(Packet: TPacket);
 begin
   if FCount = Length(FItems) then
+    { room for more, so that the array rarely moves }
     SetLength(FItems, 2 * FCount + 16);
   FItems[FCount] := Packet;
   Inc(FCount);
@@ -3432,6 +3647,7 @@ begin
   Result := string.Join(#10, Lines);
 end;
 
+{ the packets still belong to the list }
 function TPacketList.Select(const Expression: string): TPacketArray;
 var
   F: TPacketFilter;
@@ -3465,6 +3681,7 @@ begin
   begin
     Name := FItems[I].Session;
     J := 0;
+    { each one once, in the order of appearance }
     while (J < N) and (Result[J] <> Name) do
       Inc(J);
     if J < N then

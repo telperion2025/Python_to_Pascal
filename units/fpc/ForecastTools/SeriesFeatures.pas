@@ -108,6 +108,7 @@ implementation
 uses
   Math, MathX;
 
+{ the names of the package tsfel, in the order of TSeriesFeature }
 const
   cNames: array[TSeriesFeature] of string = (
     'Absolute energy', 'Average power', 'ECDF Percentile_0',
@@ -122,7 +123,9 @@ const
     'Negative turning points', 'Neighbourhood peaks',
     'Positive turning points', 'Signal distance', 'Slope',
     'Sum absolute diff', 'Zero crossing rate');
+  { the histogram has ten bins }
   cBins = 10;
+  { a peak must be higher than ten values on each side }
   cNeighbours = 10;
 
 function FeatureName(What: TSeriesFeature): string;
@@ -139,6 +142,7 @@ function Sorted(const X: TDoubleArray): TDoubleArray;
   begin
     while First < Last do
     begin
+      { quicksort with the value in the middle as the pivot }
       Pivot := Result[First + (Last - First) div 2];
       I := First;
       J := Last;
@@ -181,6 +185,7 @@ var
   Place: Double;
   Below: Integer;
 begin
+  { the place may lie between two values }
   Place := Share * High(Ordered);
   Below := Trunc(Place);
   Result := Ordered[Below];
@@ -202,6 +207,7 @@ end;
 function CountUpTo(Count: Integer; Share: Double): Integer;
 begin
   Result := 0;
+  { rounded to a Double, as numpy compares it }
   while (Result < Count) and (Double((Result + 1) / Count) <= Share) do
     Inc(Result);
 end;
@@ -213,18 +219,24 @@ var
   First, I: Integer;
 begin
   Result := 0.0;
+  { the values are rounded to multiples of this step }
   Step := 1e-10 * Math.Max(Abs(Ordered[0]), Abs(Ordered[High(Ordered)]));
   if Step = 0.0 then
     Exit;
   First := 0;
+  { Ordered is sorted, so equal values stand together; the last round closes
+    the last group }
   for I := 1 to Length(Ordered) do
     if (I = Length(Ordered)) or
       (Round(Ordered[I] / Step) <> Round(Ordered[First] / Step)) then
     begin
+      { the share of this value; a frequent one says little }
       Share := (I - First) / Length(Ordered);
       Result := Result - Share * Log2(Share);
       First := I;
     end;
+  { divided by the largest possible entropy, so that the result lies between 0
+    and 1 }
   Result := Result / Log2(Length(Ordered));
 end;
 
@@ -235,11 +247,14 @@ var
   Value: Double;
   I, Bin, Best: Integer;
 begin
+  { all values are equal: a range of 1 around them, as numpy does }
   if Low = High then
   begin
     Low := Low - 0.5;
     High := High + 0.5;
   end;
+  { the edges are computed as numpy does, to put values on an edge into the
+    same bin }
   for I := 0 to cBins do
     Edges[I] := Low + I * ((High - Low) / cBins);
   Edges[cBins] := High;
@@ -247,6 +262,7 @@ begin
     Counts[I] := 0;
   for Value in Y do
   begin
+    { a first guess, then moved by one when rounding was off }
     Bin := Math.Min(Trunc((Value - Low) / (High - Low) * cBins), cBins - 1);
     if Value < Edges[Bin] then
       Dec(Bin)
@@ -255,9 +271,11 @@ begin
     Inc(Counts[Bin]);
   end;
   Best := 0;
+  { the first of the fullest bins }
   for I := 1 to cBins - 1 do
     if Counts[I] > Counts[Best] then
       Best := I;
+  { its middle }
   Result := (Edges[Best] + Edges[Best + 1]) / 2;
 end;
 
@@ -267,6 +285,7 @@ var
   Lag, I: Integer;
   Total: Double;
 begin
+  { the first lag whose autocorrelation falls below 1 / e }
   for Lag := 1 to Length(Y) div 3 do
   begin
     Total := 0.0;
@@ -275,6 +294,7 @@ begin
     if Total / (Length(Y) - Lag) / Variance < Exp(-1.0) then
       Exit(Lag);
   end;
+  { it never does within a third of the series }
   Result := MathX.NaN;
 end;
 
@@ -287,16 +307,20 @@ var
   Used, Place, I: Integer;
   Above: Boolean;
 begin
+  { the branches; 0 means that there is none yet }
   Next := nil;
   SetLength(Next, Length(Y) + 1);
   Used := 0;
   Place := 0;
   for I := 0 to High(Y) do
   begin
+    { each value is reduced to above or not above }
     Above := Y[I] > Threshold;
+    { this piece came before, so make it longer }
     if Next[Place][Above] > 0 then
       Place := Next[Place][Above]
     else
+    { a new piece: note it and begin the next at the root }
     begin
       Inc(Used);
       Next[Place][Above] := Used;
@@ -312,6 +336,7 @@ var
   Peak: Boolean;
 begin
   Result := 0;
+  { only values with ten neighbours on each side }
   for I := cNeighbours to High(Y) - cNeighbours do
   begin
     Peak := True;
@@ -336,6 +361,7 @@ begin
     raise ESeriesFeatureError.Create('a series needs at least 3 values');
   if not (Rate > 0.0) then
     raise ESeriesFeatureError.Create('Rate must be above 0');
+  { one bad value would spoil nearly every feature }
   for I := 0 to Count - 1 do
     if Math.IsNan(Y[I]) or Math.IsInfinite(Y[I]) then
       raise ESeriesFeatureError.CreateFmt('value %d is missing or infinite',
@@ -348,15 +374,18 @@ begin
 
   Away := nil;
   SetLength(Away, Count);
+  { the middle of the time axis }
   Middle := (Count - 1) / 2;
   Squares := 0.0;
   Third := 0.0;
   Fourth := 0.0;
   Timed := 0.0;
   Cross := 0.0;
+  { everything that one pass over the values can collect }
   for I := 0 to Count - 1 do
   begin
     F[sfAbsoluteEnergy] := F[sfAbsoluteEnergy] + Sqr(Y[I]);
+    { the time in seconds, weighted by the energy }
     Timed := Timed + I / Rate * Sqr(Y[I]);
     D := Y[I] - Mean;
     F[sfMeanDeviation] := F[sfMeanDeviation] + Abs(D) / Count;
@@ -366,7 +395,9 @@ begin
     Cross := Cross + (I - Middle) * D;
     Away[I] := Abs(Y[I] - Median);
   end;
+  { the energy per second }
   F[sfAveragePower] := F[sfAbsoluteEnergy] / ((Count - 1) / Rate);
+  { the values below which 20 and 80 percent of the values lie }
   F[sfPercentileCount20] := CountUpTo(Count, 0.2);
   F[sfPercentileCount80] := CountUpTo(Count, 0.8);
   F[sfPercentile20] := Ordered[Math.Max(CountUpTo(Count, 0.2) - 1, 0)];
@@ -384,42 +415,53 @@ begin
   F[sfRootMeanSquare] := Sqrt(F[sfAbsoluteEnergy] / Count);
   F[sfVariance] := Squares / Count;
   F[sfStdDev] := Sqrt(F[sfVariance]);
+  { a constant series has no shape: its skewness and kurtosis stay 0 }
   if Ordered[0] < Ordered[Count - 1] then
   begin
     F[sfSkewness] := Third / Count / (F[sfVariance] * F[sfStdDev]);
+    { less the 3 of a normal distribution }
     F[sfKurtosis] := Fourth / Count / Sqr(F[sfVariance]) - 3;
     F[sfAutocorrelation] := LagOfDecay(Y, Mean, F[sfVariance]);
   end
   else
     F[sfAutocorrelation] := 1;
   if F[sfAbsoluteEnergy] > 0.0 then
+    { the point in time around which the energy lies }
     F[sfCentroid] := Timed / F[sfAbsoluteEnergy];
   F[sfLempelZiv] := ComplexityOf(Y, Mean);
   F[sfPeaks] := PeaksOf(Y);
+  { the slope of the regression line; the divisor is the sum of the squared
+    distances in time }
   F[sfSlope] := Cross / (Count * (Sqr(Double(Count)) - 1) / 12);
 
   Steps := nil;
   Sizes := nil;
   SetLength(Steps, Count - 1);
   SetLength(Sizes, Count - 1);
+  { the same for the steps between neighbours }
   for I := 0 to Count - 2 do
   begin
     D := Y[I + 1] - Y[I];
     Steps[I] := D;
     Sizes[I] := Abs(D);
+    { the area by trapezoids, over the size of the values }
     F[sfAreaUnderCurve] := F[sfAreaUnderCurve] +
       (Abs(Y[I]) + Abs(Y[I + 1])) / 2 / Rate;
     F[sfSumAbsDiff] := F[sfSumAbsDiff] + Abs(D);
+    { the length of the line through the points, each one step apart }
     F[sfDistance] := F[sfDistance] + Sqrt(1 + Sqr(D));
+    { the sign changes; reaching or leaving 0 counts too }
     if Math.Sign(Y[I]) <> Math.Sign(Y[I + 1]) then
       F[sfZeroCrossings] := F[sfZeroCrossings] + 1;
     if I > 0 then
+      { down and then up is a low, up and then down a high }
       if (Steps[I - 1] < 0.0) and (D > 0.0) then
         F[sfNegativeTurning] := F[sfNegativeTurning] + 1
       else if (Steps[I - 1] > 0.0) and (D < 0.0) then
         F[sfPositiveTurning] := F[sfPositiveTurning] + 1;
   end;
   F[sfMeanAbsDiff] := F[sfSumAbsDiff] / (Count - 1);
+  { the steps between add up to the last value less the first }
   F[sfMeanDiff] := (Y[Count - 1] - Y[0]) / (Count - 1);
   F[sfMedianAbsDiff] := MedianOf(Sizes);
   F[sfMedianDiff] := MedianOf(Steps);
@@ -450,6 +492,7 @@ begin
   if (Parts < 1) or (Parts > Count) then
     raise ESeriesFeatureError.CreateFmt(
       '%d series cannot be split into %d groups', [Count, Parts]);
+  { shuffle and deal out like cards, so that the sizes differ by one at most }
   Order := NumpyRandom.Permutation(R, Count);
   Result := nil;
   SetLength(Result, Parts);
@@ -468,6 +511,7 @@ begin
     if Labels[I] < 0 then
       raise ESeriesFeatureError.Create('labels count from 0');
     if Labels[I] > High(Result) then
+      { groups without a member stay empty }
       SetLength(Result, Labels[I] + 1);
     Insert(I, Result[Labels[I]], Length(Result[Labels[I]]));
   end;

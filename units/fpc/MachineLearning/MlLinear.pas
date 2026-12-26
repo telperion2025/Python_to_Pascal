@@ -156,6 +156,7 @@ var
   Sum, Total: Double;
   I: Integer;
 begin
+  { without weights each row counts the same }
   if W = nil then
     Exit(StatsModels.StatsMean(V));
   Sum := 0.0;
@@ -185,6 +186,8 @@ begin
   begin
     SetLength(Root, Length(W));
     for I := 0 to High(W) do
+      { the products below multiply two values of a row, so each takes the
+        root }
       Root[I] := Sqrt(W[I]);
   end;
   CX := nil;
@@ -198,6 +201,7 @@ begin
     SetLength(CX[J], Length(X[J]));
     for I := 0 to High(X[J]) do
     begin
+      { the mean is 0 if there is no intercept }
       CX[J][I] := X[J][I] - MeanX[J];
       if Root <> nil then
         CX[J][I] := CX[J][I] * Root[I];
@@ -239,6 +243,7 @@ begin
     SetLength(Result.XX[I], Length(X));
   for I := 0 to High(X) do
   begin
+    { the matrix is symmetric, so half of it is computed }
     for J := 0 to I do
     begin
       Result.XX[I][J] := Dot(CX[I], CX[J]);
@@ -266,6 +271,7 @@ begin
     SetLength(Result[I], I + 1);
     for J := 0 to I do
     begin
+      { the method of Cholesky: L times its mirror image gives the matrix }
       Sum := A[I][J];
       if I = J then
         Sum := Sum + Alpha;
@@ -275,6 +281,7 @@ begin
         Result[I][J] := Sum / Result[J][J]
       else if Sum > 0.0 then
         Result[I][I] := Sqrt(Sum)
+      { a sum of 0 or less means that the matrix has no root }
       else
         raise EMlError.Create('the penalty is too small for features that ' +
           'depend on each other');
@@ -305,6 +312,7 @@ var
 begin
   Result := Copy(B);
   Forwards(L, Result);
+  { now with the mirrored L, from the last row up }
   for I := High(B) downto 0 do
   begin
     Sum := Result[I];
@@ -338,6 +346,7 @@ begin
   for I := 0 to High(Result) do
     Result[I] := FIntercept;
   for J := 0 to High(X) do
+    { the penalised models set many coefficients to exactly 0 }
     if FCoef[J] <> 0.0 then
       for I := 0 to High(Result) do
         Result[I] := Result[I] + FCoef[J] * X[J][I];
@@ -347,6 +356,7 @@ function TLinearModel.Importance: TDoubleArray;
 var
   J: Integer;
 begin
+  { the sizes are only comparable if the features have the same scale }
   Result := Copy(FCoef);
   for J := 0 to High(Result) do
     Result[J] := Abs(Result[J]);
@@ -354,6 +364,7 @@ end;
 
 function InterceptOf(const Coef, MeanX: TDoubleArray; MeanY: Double): Double;
 begin
+  { the fitted plane goes through the means }
   Result := MeanY - Dot(Coef, MeanX);
 end;
 
@@ -413,6 +424,7 @@ begin
       'TLinearRegression');
   CheckAll(X, Y, W);
   P := ProductsOf(X, Y, W, FitIntercept);
+  { (X'X + Alpha I) b = X'y }
   FCoef := SolveFactored(Factor(P.XX, Alpha), P.XY);
   FIntercept := InterceptOf(FCoef, P.MeanX, P.MeanY);
 end;
@@ -465,6 +477,7 @@ begin
   begin
     if not (Alphas[A] > 0.0) then
       raise EMlError.Create('Alpha must be above 0');
+    { one factor for each penalty serves all rows }
     L := Factor(P.XX, Alphas[A]);
     Weights := SolveFactored(L, P.XY);
     { A row weighs Leverage in its own forecast. Without the row the error
@@ -479,7 +492,9 @@ begin
         Residual := Residual - Weights[J] * Row[J];
       end;
       Forwards(L, Row);
+      { the length of L^-1 x: x' (X'X + Alpha I)^-1 x }
       Leverage := Dot(Row, Row);
+      { the intercept has its share in the leverage, too }
       if FitIntercept then
         if W = nil then
           Leverage := Leverage + 1.0 / Length(Y)
@@ -488,6 +503,7 @@ begin
       Error := Error + Sqr(Residual / (1.0 - Leverage));
     end;
     Error := Error / Length(Y);
+    { the first one of equal penalties stays }
     if (FCoef = nil) or (Error < FBestError) then
     begin
       FCoef := Weights;
@@ -522,6 +538,7 @@ begin
     if Coef[J] <> 0.0 then
       for I := 0 to High(Slope) do
         Slope[I] := Slope[I] - P.XX[J][I] * Coef[J];
+  { a constant target needs no feature }
   if P.YY = 0.0 then
   begin
     for J := 0 to High(Coef) do
@@ -530,17 +547,22 @@ begin
   end;
   for Result := 1 to MaxIterations do
   begin
+    { the largest coefficient and the largest step of this round }
     Largest := 0.0;
     LargestStep := 0.0;
     for J := 0 to High(Coef) do
     begin
+      { a constant column says nothing }
       if P.XX[J][J] <= 0.0 then
       begin
         Coef[J] := 0.0;
         Continue;
       end;
       Old := Coef[J];
+      { the slope as if this coefficient were 0 }
       Raw := Slope[J] + P.XX[J][J] * Old;
+      { the L1 penalty: a slope within it gives exactly 0, others are pulled
+        towards 0 }
       New := 0.0;
       if Raw > L1 then
         New := (Raw - L1) / (P.XX[J][J] + L2)
@@ -548,6 +570,7 @@ begin
         New := (Raw + L1) / (P.XX[J][J] + L2);
       Step := New - Old;
       if Step <> 0.0 then
+      { a coefficient that did not move leaves the slopes alone }
       begin
         Coef[J] := New;
         for I := 0 to High(Slope) do
@@ -556,6 +579,8 @@ begin
       Largest := Math.Max(Largest, Abs(New));
       LargestStep := Math.Max(LargestStep, Abs(Step));
     end;
+    { the gap costs time, so look at it only when the steps have become small
+      }
     if (LargestStep > 1e-4 * Largest) and (Result < MaxIterations) then
       Continue;
     { How far from the best at most }
@@ -570,11 +595,15 @@ begin
       Absolute := Absolute + Abs(Coef[J]);
       Squares := Squares + Sqr(Coef[J]);
       Fitted := Fitted + Coef[J] * P.XY[J];
+      { the squared residuals from the products alone, without the rows }
       Residual := Residual - Coef[J] * (P.XY[J] + Slope[J]);
     end;
+    { scale the residuals so that they are a valid point of the dual problem }
     Scale := 1.0;
     if Largest > L1 then
       Scale := L1 / Largest;
+    { the value of the model less that of the dual problem, a bound for the
+      error }
     Gap := 0.5 * Residual * (1.0 + Sqr(Scale)) + L1 * Absolute -
       Scale * (P.YY - Fitted) + 0.5 * L2 * (1.0 + Sqr(Scale)) * Squares;
     if Gap <= Tolerance * P.YY then
@@ -616,8 +645,10 @@ begin
       'TLinearRegression');
   CheckAll(X, Y, W);
   P := ProductsOf(X, Y, W, FitIntercept);
+  { start with all coefficients at 0 }
   FCoef := nil;
   SetLength(FCoef, Length(X));
+  { the penalty is per row, while the products are sums }
   FIterations := Descend(P, Alpha * L1Ratio * P.Weight,
     Alpha * (1.0 - L1Ratio) * P.Weight, Tolerance, MaxIterations, FCoef);
   FIntercept := InterceptOf(FCoef, P.MeanX, P.MeanY);
@@ -638,6 +669,7 @@ end;
 
 constructor TElasticNetCv.Create(AL1Ratio: Double);
 begin
+  { the defaults of scikit-learn, but with a stricter tolerance }
   inherited Create;
   L1Ratio := AL1Ratio;
   AlphaCount := 100;
@@ -664,12 +696,14 @@ begin
       'SmallestShare between 0 and 1');
   CheckAll(X, Y, W);
   P := ProductsOf(X, Y, W, FitIntercept);
+  { the penalty at which the first coefficient leaves 0 }
   Largest := 0.0;
   for J := 0 to High(X) do
     Largest := Math.Max(Largest, Abs(P.XY[J]));
   Largest := Math.Max(Largest / (P.Weight * L1Ratio), 1e-15);
   FAlphas := nil;
   SetLength(FAlphas, AlphaCount);
+  { from there down, in equal steps of the logarithm }
   for A := 0 to AlphaCount - 1 do
     if A = 0 then
       FAlphas[A] := Largest
@@ -691,6 +725,7 @@ begin
       TrainW := MachineLearning.TakeValues(W, Folds[F].Train);
       TestW := MachineLearning.TakeValues(W, Folds[F].Test);
     end;
+    { only the training rows of this part }
     P := ProductsOf(TrainX, MachineLearning.TakeValues(Y, Folds[F].Train),
       TrainW, FitIntercept);
     Weights := nil;
@@ -715,15 +750,18 @@ begin
         Error := Error + Weight * Sqr(TestY[I] - Forecast);
         Total := Total + Weight;
       end;
+      { the mean over all parts }
       if Total > 0.0 then
         FErrors[A] := FErrors[A] + Error / Total / Length(Folds);
     end;
   end;
+  { from the strongest penalty on; the first one of equal errors stays }
   Best := 0;
   for A := 1 to AlphaCount - 1 do
     if FErrors[A] < FErrors[Best] then
       Best := A;
   FAlpha := FAlphas[Best];
+  { once more with all rows and the chosen penalty }
   P := ProductsOf(X, Y, W, FitIntercept);
   FCoef := nil;
   SetLength(FCoef, Length(X));

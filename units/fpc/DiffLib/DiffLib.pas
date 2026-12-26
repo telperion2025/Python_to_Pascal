@@ -206,12 +206,14 @@ end;
 type
   TIntArrayArray = array of TIntArray;
 
+{ needed before its code, which follows further down }
 function FilterKeep(const Keys: TStringArray;
   var IdxLists: TIntArrayArray; const Keep: array of Boolean): TStringArray; forward;
 
 { ch in " \t": a substring test, as in Python ('' is junk too). }
 function IsCharJunk(const S: string): Boolean;
 begin
+  { a space, a tab or both together count as junk }
   Result := Pos(S, ' '#9) > 0;
   if S = '' then
     Result := True;
@@ -222,6 +224,7 @@ var
   I: Integer;
 begin
   Result := nil;
+  { an open array cannot be kept, so copy it }
   SetLength(Result, Length(A));
   for I := 0 to High(A) do
     Result[I] := A[I];
@@ -231,6 +234,7 @@ end;
   point, as Python iterates a str. }
 function Utf8Len(B: Byte): Integer;
 begin
+  { the first bits of a character tell its length in bytes }
   if B < $80 then
     Result := 1
   else if (B and $E0) = $C0 then
@@ -239,6 +243,7 @@ begin
     Result := 3
   else if (B and $F8) = $F0 then
     Result := 4
+  { a stray byte counts as a character of its own }
   else
     Result := 1;
 end;
@@ -248,18 +253,21 @@ var
   I, N, K: Integer;
 begin
   Result := nil;
+  { as many places as there can be at most }
   SetLength(Result, Length(S));
   I := 1;
   K := 0;
   while I <= Length(S) do
   begin
     N := Utf8Len(Ord(S[I]));
+    { a character that is cut off at the end of the text }
     if I + N - 1 > Length(S) then
       N := Length(S) - I + 1;
     Result[K] := Copy(S, I, N);
     Inc(K);
     Inc(I, N);
   end;
+  { give the unused places back }
   SetLength(Result, K);
 end;
 
@@ -284,10 +292,12 @@ begin
   FAutojunk := Autojunk;
   FA := nil;
   FB := nil;
+  { nothing has been worked out yet }
   FMatchingReady := False;
   FOpCodesReady := False;
   FFullReady := False;
   SetSeq1(A);
+  { also builds the table of the elements of B }
   SetSeq2(B);
 end;
 
@@ -302,13 +312,16 @@ begin
   FMatchingReady := False;
   FOpCodesReady := False;
   FFullReady := False;
+  { a text is compared character by character }
   SetSeq1(CharsOf(A));
   SetSeq2(CharsOf(B));
 end;
 
 procedure TSequenceMatcher.SetSeq1(const A: TStringArray);
 begin
+  { the results for the old text are no longer valid }
   FA := Copy(A);
+  { the table of B stays, so one B can be compared with many A }
   FMatchingReady := False;
   FOpCodesReady := False;
 end;
@@ -325,6 +338,7 @@ begin
   FMatchingReady := False;
   FOpCodesReady := False;
   FFullReady := False;
+  { the table belongs to B, so build it anew }
   ChainB;
 end;
 
@@ -333,6 +347,7 @@ function SortedInsertIndex(const Keys: TStringArray; const Elt: string;
 var
   Lo, Hi, Mid: Integer;
 begin
+  { look by halves for the first key that is not smaller }
   Lo := 0;
   Hi := Length(Keys);
   while Lo < Hi do
@@ -343,6 +358,7 @@ begin
     else
       Hi := Mid;
   end;
+  { only the exact text counts as found }
   Found := (Lo < Length(Keys)) and (Keys[Lo] = Elt);
   Result := Lo;
 end;
@@ -370,6 +386,7 @@ begin
       { insert Elt at Idx in Keys and IdxLists }
       SetLength(Keys, Length(Keys) + 1);
       SetLength(IdxLists, Length(IdxLists) + 1);
+      { make room for the new key }
       for J := High(Keys) downto Idx + 1 do
       begin
         Keys[J] := Keys[J - 1];
@@ -378,15 +395,18 @@ begin
       Keys[Idx] := Elt;
       IdxLists[Idx] := nil;
     end;
+    { one more place where this element occurs }
     SetLength(IdxLists[Idx], Length(IdxLists[Idx]) + 1);
     IdxLists[Idx][High(IdxLists[Idx])] := I;
   end;
 
   { Purge junk }
   FBJunk := nil;
+  { without a function nothing is junk }
   if Assigned(FIsJunk) then
   begin
     for I := 0 to High(Keys) do
+      { each different element is asked for only once }
       if FIsJunk(Keys[I]) then
       begin
         SetLength(FBJunk, Length(FBJunk) + 1);
@@ -394,6 +414,7 @@ begin
       end;
     if Length(FBJunk) > 0 then
     begin
+      { junk elements lose their entry in the table }
       SetLength(Keep, Length(Keys));
       for I := 0 to High(Keys) do
         Keep[I] := not ContainsStr(FBJunk, Keys[I]);
@@ -404,8 +425,10 @@ begin
   { Purge popular (autojunk) }
   FBPopular := nil;
   N := Length(FB);
+  { only for long texts, as in Python }
   if FAutojunk and (N >= 200) then
   begin
+    { more often than in 1 of 100 places means popular }
     NTest := N div 100 + 1;
     for I := 0 to High(Keys) do
       if Length(IdxLists[I]) > NTest then
@@ -422,6 +445,7 @@ begin
     end;
   end;
 
+  { the keys and their places belong together by index }
   FB2JKeys := Keys;
   FB2JIdx := IdxLists;
 end;
@@ -434,6 +458,7 @@ var
 begin
   Result := nil;
   NewIdx := nil;
+  { keep the order, so the keys stay sorted }
   for I := 0 to High(Keys) do
     if Keep[I] then
     begin
@@ -446,10 +471,12 @@ begin
   IdxLists := NewIdx;
 end;
 
+{ -1: the element is not in B, or it is junk or popular }
 function TSequenceMatcher.B2JIndexOf(const Elt: string): Integer;
 var
   Found: Boolean;
 begin
+  { the keys are sorted }
   Result := SortedInsertIndex(FB2JKeys, Elt, Found);
   if not Found then
     Result := -1;
@@ -460,6 +487,7 @@ var
   Found: Boolean;
 begin
   Result := -1;
+  { the table is only made for QuickRatio }
   if not FFullReady then
     Exit;
   Result := SortedInsertIndex(FFullKeys, Elt, Found);
@@ -479,10 +507,12 @@ var
   Found: Boolean;
   J: Integer;
 begin
+  { once is enough for one B }
   if FFullReady then
     Exit;
   FFullKeys := nil;
   FFullCounts := nil;
+  { count all elements of B, also junk and popular ones }
   for I := 0 to High(FB) do
   begin
     Elt := FB[I];
@@ -491,6 +521,7 @@ begin
     begin
       SetLength(FFullKeys, Length(FFullKeys) + 1);
       SetLength(FFullCounts, Length(FFullCounts) + 1);
+      { make room for the new key }
       for J := High(FFullKeys) downto Idx + 1 do
       begin
         FFullKeys[J] := FFullKeys[J - 1];
@@ -514,14 +545,17 @@ var
   Tmp: TIntArray;
   Idxs: TIntArray;
 begin
+  { -1 stands for "up to the end" }
   if Ahi < 0 then
     Ahi := Length(FA);
   if Bhi < 0 then
     Bhi := Length(FB);
+  { without any match the result is the beginning with size 0 }
   BestI := Alo;
   BestJ := Blo;
   BestSize := 0;
 
+  { for each place in B: how long is the match that ends there }
   for ZI := 0 to 1 do
   begin
     PrevLen[ZI] := nil;
@@ -533,12 +567,14 @@ begin
   SetLength(PrevLen[1], Length(FB));
   SetLength(CurrLen[0], Length(FB));
   SetLength(CurrLen[1], Length(FB));
+  { and for which line of A that length was noted }
   SetLength(PrevGen[0], Length(FB));
   SetLength(PrevGen[1], Length(FB));
   SetLength(CurrGen[0], Length(FB));
   SetLength(CurrGen[1], Length(FB));
   for J := 0 to High(FB) do
   begin
+    { -2 is no line, not even the one before the first }
     PrevGen[0][J] := -2;
     PrevGen[1][J] := -2;
     PrevLen[0][J] := 0;
@@ -549,8 +585,10 @@ begin
 
   for I := Alo to Ahi - 1 do
   begin
+    { forget the lengths of two lines ago }
     for J := 0 to High(FB) do
       CurrGen[CurrIdx][J] := -2;
+    { where does this element occur in B }
     Idx := B2JIndexOf(FA[I]);
     if Idx >= 0 then
     begin
@@ -558,15 +596,18 @@ begin
       for J := 0 to High(Idxs) do
       begin
         K := Idxs[J];
+        { the places are in ascending order }
         if K < Blo then
           Continue;
         if K >= Bhi then
           Break;
+        { one longer than the match that ended just before }
         if (K > 0) and (PrevGen[PrevIdx][K - 1] = I - 1) then
           CurrLen[CurrIdx][K] := PrevLen[PrevIdx][K - 1] + 1
         else
           CurrLen[CurrIdx][K] := 1;
         CurrGen[CurrIdx][K] := I;
+        { only a longer match wins, so the earliest one is kept }
         if CurrLen[CurrIdx][K] > BestSize then
         begin
           BestSize := CurrLen[CurrIdx][K];
@@ -575,11 +616,13 @@ begin
         end;
       end;
     end;
+    { the lengths of this line are those of the last one from now on }
     Tmp := PrevLen[PrevIdx]; PrevLen[PrevIdx] := CurrLen[CurrIdx]; CurrLen[CurrIdx] := Tmp;
     Tmp := PrevGen[PrevIdx]; PrevGen[PrevIdx] := CurrGen[CurrIdx]; CurrGen[CurrIdx] := Tmp;
   end;
 
   { Extend by non-junk }
+  { to the left, over elements that are popular but no junk }
   while (BestI > Alo) and (BestJ > Blo) and
         not IsBJunk(FB[BestJ - 1]) and (FA[BestI - 1] = FB[BestJ - 1]) do
   begin
@@ -587,12 +630,14 @@ begin
     Dec(BestJ);
     Inc(BestSize);
   end;
+  { and to the right }
   while (BestI + BestSize < Ahi) and (BestJ + BestSize < Bhi) and
         not IsBJunk(FB[BestJ + BestSize]) and
         (FA[BestI + BestSize] = FB[BestJ + BestSize]) do
     Inc(BestSize);
 
   { Extend by junk }
+  { then over junk that is equal on both sides }
   while (BestI > Alo) and (BestJ > Blo) and
         IsBJunk(FB[BestJ - 1]) and (FA[BestI - 1] = FB[BestJ - 1]) do
   begin
@@ -610,6 +655,7 @@ begin
   Result.Size := BestSize;
 end;
 
+{ a part of A and a part of B that still have to be compared }
 type
   TBlockRect = record
     Alo, Ahi, Blo, Bhi: Integer;
@@ -617,6 +663,7 @@ type
 
 function MatchLess(const X, Y: TMatchRec): Boolean;
 begin
+  { the order of a tuple: A, then B, then the size }
   if X.A <> Y.A then
     Result := X.A < Y.A
   else if X.B <> Y.B then
@@ -630,6 +677,7 @@ var
   I, J: Integer;
   Tmp: TMatchRec;
 begin
+  { a simple sort, for the list of the blocks }
   for I := 0 to High(A) do
     for J := I + 1 to High(A) do
       if MatchLess(A[J], A[I]) then
@@ -650,6 +698,7 @@ var
   NonAdjacent: TMatchArray;
   La, Lb: Integer;
 begin
+  { worked out before }
   if FMatchingReady then
   begin
     Result := FMatchingBlocks;
@@ -657,6 +706,7 @@ begin
   end;
   La := Length(FA);
   Lb := Length(FB);
+  { a list of work in place of a recursion }
   SetLength(Queue, 1);
   Queue[0].Alo := 0;
   Queue[0].Ahi := La;
@@ -665,13 +715,16 @@ begin
   Blocks := nil;
   while Length(Queue) > 0 do
   begin
+    { take the last part of the list }
     R := Queue[High(Queue)];
     SetLength(Queue, Length(Queue) - 1);
     M := FindLongestMatch(R.Alo, R.Ahi, R.Blo, R.Bhi);
+    { no match means nothing to do for this part }
     if M.Size > 0 then
     begin
       SetLength(Blocks, Length(Blocks) + 1);
       Blocks[High(Blocks)] := M;
+      { what lies before the match in both texts }
       if (R.Alo < M.A) and (R.Blo < M.B) then
       begin
         SetLength(Queue, Length(Queue) + 1);
@@ -680,6 +733,7 @@ begin
         Queue[High(Queue)].Blo := R.Blo;
         Queue[High(Queue)].Bhi := M.B;
       end;
+      { what lies after the match in both texts }
       if (M.A + M.Size < R.Ahi) and (M.B + M.Size < R.Bhi) then
       begin
         SetLength(Queue, Length(Queue) + 1);
@@ -692,6 +746,7 @@ begin
   end;
   SortMatches(Blocks);
 
+  { the block that is being put together }
   I1 := 0;
   J1 := 0;
   K1 := 0;
@@ -701,10 +756,12 @@ begin
     K2 := Blocks[I2].Size;
     J2 := Blocks[I2].B;
     { I2 is loop index; use block fields directly below }
+    { follows without a gap, so join the two }
     if (I1 + K1 = Blocks[I2].A) and (J1 + K1 = J2) then
       Inc(K1, K2)
     else
     begin
+      { the last block is complete }
       if K1 > 0 then
       begin
         SetLength(NonAdjacent, Length(NonAdjacent) + 1);
@@ -717,6 +774,7 @@ begin
       K1 := K2;
     end;
   end;
+  { the block that was still open }
   if K1 > 0 then
   begin
     SetLength(NonAdjacent, Length(NonAdjacent) + 1);
@@ -724,6 +782,7 @@ begin
     NonAdjacent[High(NonAdjacent)].B := J1;
     NonAdjacent[High(NonAdjacent)].Size := K1;
   end;
+  { an empty block at the very end closes the list }
   SetLength(NonAdjacent, Length(NonAdjacent) + 1);
   NonAdjacent[High(NonAdjacent)].A := La;
   NonAdjacent[High(NonAdjacent)].B := Lb;
@@ -741,12 +800,14 @@ var
   Tag: string;
   M: TMatchRec;
 begin
+  { worked out before }
   if FOpCodesReady then
   begin
     Result := FOpCodes;
     Exit;
   end;
   Blocks := GetMatchingBlocks;
+  { how far both texts are dealt with }
   I := 0;
   J := 0;
   FOpCodes := nil;
@@ -754,6 +815,7 @@ begin
   begin
     M := Blocks[B];
     Tag := '';
+    { what lies between the last block and this one }
     if (I < M.A) and (J < M.B) then
       Tag := 'replace'
     else if I < M.A then
@@ -769,8 +831,10 @@ begin
       FOpCodes[High(FOpCodes)].J1 := J;
       FOpCodes[High(FOpCodes)].J2 := M.B;
     end;
+    { behind the block in both texts }
     I := M.A + M.Size;
     J := M.B + M.Size;
+    { the last block is empty }
     if M.Size > 0 then
     begin
       SetLength(FOpCodes, Length(FOpCodes) + 1);
@@ -793,7 +857,9 @@ var
   Tag: string;
   I1, I2, J1, J2: Integer;
 begin
+  { the same array as in the object, as in Python }
   Codes := GetOpCodes;
+  { two empty texts }
   if Length(Codes) = 0 then
   begin
     SetLength(Codes, 1);
@@ -803,11 +869,13 @@ begin
     Codes[0].J1 := 0;
     Codes[0].J2 := 1;
   end;
+  { cut the equal lines at the beginning down to N }
   if Codes[0].Tag = 'equal' then
   begin
     Codes[0].I1 := MaxInt(Codes[0].I1, Codes[0].I2 - N);
     Codes[0].J1 := MaxInt(Codes[0].J1, Codes[0].J2 - N);
   end;
+  { and those at the end }
   if Codes[High(Codes)].Tag = 'equal' then
   begin
     Codes[High(Codes)].I2 := MinInt(Codes[High(Codes)].I2, Codes[High(Codes)].I1 + N);
@@ -823,17 +891,20 @@ begin
     I2 := Codes[I].I2;
     J1 := Codes[I].J1;
     J2 := Codes[I].J2;
+    { a long equal part ends one group and begins the next }
     if (Tag = 'equal') and (I2 - I1 > NN) then
     begin
       SetLength(Group, Length(Group) + 1);
       Group[High(Group)].Tag := Tag;
       Group[High(Group)].I1 := I1;
+      { the first N lines still belong to the old group }
       Group[High(Group)].I2 := MinInt(I2, I1 + N);
       Group[High(Group)].J1 := J1;
       Group[High(Group)].J2 := MinInt(J2, J1 + N);
       SetLength(Result, Length(Result) + 1);
       Result[High(Result)] := Group;
       Group := nil;
+      { the last N lines belong to the new one }
       I1 := MaxInt(I1, I2 - N);
       J1 := MaxInt(J1, J2 - N);
     end;
@@ -844,6 +915,7 @@ begin
     Group[High(Group)].J1 := J1;
     Group[High(Group)].J2 := J2;
   end;
+  { a group without any change is not wanted }
   if (Length(Group) > 0) and
      not ((Length(Group) = 1) and (Group[0].Tag = 'equal')) then
   begin
@@ -854,6 +926,7 @@ end;
 
 function CalcRatio(Matches, Total: Integer): Double;
 begin
+  { two empty texts are the same }
   if Total > 0 then
     Result := Double(Matches) * 2.0 / Double(Total)
   else
@@ -865,6 +938,7 @@ var
   Blocks: TMatchArray;
   I, Matches: Integer;
 begin
+  { twice the number of equal elements by the number of all }
   Blocks := GetMatchingBlocks;
   Matches := 0;
   for I := 0 to High(Blocks) do
@@ -878,6 +952,7 @@ var
   I, Idx, Matches, Numb: Integer;
 begin
   EnsureFullCounts;
+  { how many of each element are still left in B }
   Avail := Copy(FFullCounts);
   Matches := 0;
   for I := 0 to High(FA) do
@@ -885,6 +960,7 @@ begin
     Idx := FullIndexOf(FA[I]);
     if Idx < 0 then
       Continue;
+    { counts equal elements without regard to their order }
     Numb := Avail[Idx];
     Dec(Avail[Idx]);
     if Numb > 0 then
@@ -897,6 +973,7 @@ function TSequenceMatcher.RealQuickRatio: Double;
 var
   MinLen: Integer;
 begin
+  { there cannot be more equal elements than the shorter text has }
   MinLen := Length(FA);
   if Length(FB) < MinLen then
     MinLen := Length(FB);
@@ -917,17 +994,20 @@ var
   Score: Double;
   Tmp: TScore;
 begin
+  { the same checks as in Python }
   if not (N > 0) then
     raise EDiffLibError.CreateFmt('n must be > 0: %d', [N]);
   if not ((Cutoff >= 0.0) and (Cutoff <= 1.0)) then
     raise EDiffLibError.Create('cutoff must be in [0.0, 1.0]: ' +
       PythonFloatRepr(Cutoff));
   Results := nil;
+  { the word is B, so its table is built only once }
   M := TSequenceMatcher.CreateStr('', Word);
   try
     for I := 0 to High(Possibilities) do
     begin
       M.SetSeq1(CharsOf(Possibilities[I]));
+      { the quick limits first, they save most of the work }
       if (M.RealQuickRatio >= Cutoff) and (M.QuickRatio >= Cutoff) then
       begin
         Score := M.Ratio;
@@ -953,6 +1033,7 @@ begin
         Results[I] := Results[J];
         Results[J] := Tmp;
       end;
+  { only the best N }
   Take := N;
   if Length(Results) < Take then
     Take := Length(Results);
@@ -966,13 +1047,16 @@ function FormatRangeUnified(Start, Stop: Integer): string;
 var
   Beginning, Length_: Integer;
 begin
+  { lines count from 1 }
   Beginning := Start + 1;
   Length_ := Stop - Start;
+  { a single line needs no length }
   if Length_ = 1 then
   begin
     Result := IntToStr(Beginning);
     Exit;
   end;
+  { an empty range names the line before it }
   if Length_ = 0 then
     Dec(Beginning);
   Result := IntToStr(Beginning) + ',' + IntToStr(Length_);
@@ -1000,6 +1084,7 @@ begin
   M := TSequenceMatcher.Create(StrsToArray(A), StrsToArray(B));
   try
     Groups := M.GetGroupedOpCodes(N);
+    { the names of the files only if there is a difference }
     Started := False;
     for GI := 0 to High(Groups) do
     begin
@@ -1008,6 +1093,7 @@ begin
         Started := True;
         FromDatePart := '';
         ToDatePart := '';
+        { the date follows after a tab }
         if FromFileDate <> '' then
           FromDatePart := #9 + FromFileDate;
         if ToFileDate <> '' then
@@ -1015,18 +1101,21 @@ begin
         Emit('--- ' + FromFile + FromDatePart + Lineterm);
         Emit('+++ ' + ToFile + ToDatePart + Lineterm);
       end;
+      { the range goes from the first to the last part of the group }
       First := Groups[GI][0];
       Last := Groups[GI][High(Groups[GI])];
       Emit('@@ -' + FormatRangeUnified(First.I1, Last.I2) + ' +' +
         FormatRangeUnified(First.J1, Last.J2) + ' @@' + Lineterm);
       for OI := 0 to High(Groups[GI]) do
       begin
+        { lines that are the same }
         if Groups[GI][OI].Tag = 'equal' then
         begin
           for I := Groups[GI][OI].I1 to Groups[GI][OI].I2 - 1 do
             Emit(' ' + A[I]);
           Continue;
         end;
+        { first the old lines, then the new ones }
         if (Groups[GI][OI].Tag = 'replace') or (Groups[GI][OI].Tag = 'delete') then
           for I := Groups[GI][OI].I1 to Groups[GI][OI].I2 - 1 do
             Emit('-' + A[I]);
@@ -1048,6 +1137,7 @@ var
   I: Integer;
 begin
   Result := '';
+  { limits outside of the text are allowed, as in Python }
   if Lo < 0 then
     Lo := 0;
   if Hi > Length(C) then
@@ -1063,6 +1153,7 @@ begin
   if Ch = '' then
     Exit(0);
   N := Length(Ch);
+  { the first byte holds some bits, each other one six more }
   case N of
     1: Exit(Ord(Ch[1]));
     2: Result := Ord(Ch[1]) and $1F;
@@ -1081,6 +1172,7 @@ var
 begin
   CP := CodePointOf(Ch);
   case CP of
+    { the characters of Unicode that count as white space }
     $09..$0D, $1C..$20, $85, $A0, $1680, $2000..$200A, $2028, $2029,
     $202F, $205F, $3000:
       Result := True;
@@ -1097,6 +1189,7 @@ var
 begin
   C := CharsOf(S);
   E := Length(C);
+  { whole characters, since some spaces take several bytes }
   while (E > 0) and IsSpaceChar(C[E - 1]) do
     Dec(E);
   Result := JoinChars(C, 0, E);
@@ -1129,6 +1222,7 @@ begin
   C := CharsOf(Line);
   N := Length(C);
   I := 0;
+  { white space, then maybe one # and more white space }
   while (I < N) and IsSpaceChar(C[I]) do
     Inc(I);
   if (I < N) and (C[I] = '#') then
@@ -1152,6 +1246,7 @@ begin
   SC := CharsOf(S);
   TC := CharsOf(TagS);
   Result := '';
+  { where the marks have a space, keep the tab of the line }
   for I := 0 to MinInt(Length(SC), Length(TC)) - 1 do
     if (TC[I] = ' ') and IsSpaceChar(SC[I]) then
       Result := Result + SC[I]
@@ -1162,6 +1257,7 @@ end;
 constructor TDiffer.Create(ALineJunk, ACharJunk: TJunkFunc);
 begin
   inherited Create;
+  { nil: nothing is junk }
   LineJunk := ALineJunk;
   CharJunk := ACharJunk;
 end;
@@ -1187,8 +1283,10 @@ begin
   finally
     Cruncher.Free;
   end;
+  { each part of the comparison in its own way }
   for K := 0 to High(Ops) do
     with Ops[K] do
+      { lines that changed: look for similar pairs }
       if Tag = 'replace' then
         FancyReplace(AA, I1, I2, BB, J1, J2)
       else if Tag = 'delete' then
@@ -1199,6 +1297,7 @@ begin
         Dump(' ', AA, I1, I2)
       else
         raise EDiffLibError.CreateFmt('unknown tag %s', [Tag]);
+  { give the list away, so that the object holds none }
   Result := FOut;
   FOut := nil;
 end;
@@ -1207,6 +1306,7 @@ procedure TDiffer.Dump(const Tag: string; const X: TStringArray; Lo, Hi: Integer
 var
   I: Integer;
 begin
+  { the tag, a space and the line }
   for I := Lo to Hi - 1 do
     Emit(Tag + ' ' + X[I]);
 end;
@@ -1360,6 +1460,7 @@ end;
 procedure TDiffer.FancyHelper(const A: TStringArray; Alo, Ahi: Integer;
   const B: TStringArray; Blo, Bhi: Integer);
 begin
+  { lines on both sides, or only on one }
   if Alo < Ahi then
   begin
     if Blo < Bhi then
@@ -1376,8 +1477,10 @@ var
   AT, BT: string;
 begin
   AT := PyRStrip(KeepOriginalWs(ALine, ATags));
+  { marks without anything visible are left out }
   BT := PyRStrip(KeepOriginalWs(BLine, BTags));
   Emit('- ' + ALine);
+  { the lines with marks need a line feed of their own }
   if AT <> '' then
     Emit('? ' + AT + #10);
   Emit('+ ' + BLine);
@@ -1387,6 +1490,7 @@ end;
 
 function NDiff(const A, B: array of string): TStringArray;
 begin
+  { only blanks and tabs are junk, no lines }
   Result := NDiff(A, B, nil, @IsCharJunk);
 end;
 
@@ -1409,6 +1513,7 @@ var
   I: Integer;
 begin
   case Which of
+    { the lines with this tag belong to the wanted text }
     1: Tag := '- ';
     2: Tag := '+ ';
   else
@@ -1419,7 +1524,9 @@ begin
   for I := 0 to High(Delta) do
   begin
     P := Copy(Delta[I], 1, 2);
+    { lines with two blanks belong to both }
     if (P = '  ') or (P = Tag) then
+      { the line without its tag }
       AppendStr(Result, Copy(Delta[I], 3, High(Integer)));
   end;
 end;
@@ -1434,9 +1541,11 @@ begin
   Len := Stop - Start;
   if Len = 0 then
     Dec(Beginning);  { empty ranges begin at line just before the range }
+  { one line needs no end }
   if Len <= 1 then
     Result := IntToStr(Beginning)
   else
+    { differs from the unified format: the last line, not the count }
     Result := IntToStr(Beginning) + ',' + IntToStr(Beginning + Len - 1);
 end;
 
@@ -1447,6 +1556,7 @@ begin
   else if Tag = 'delete' then
     Result := '- '
   else if Tag = 'replace' then
+    { a changed line is marked on both sides }
     Result := '! '
   else
     Result := '  ';
@@ -1474,6 +1584,7 @@ begin
   for GI := 0 to High(Groups) do
   begin
     G := Groups[GI];
+    { the names of the files only if there is a difference }
     if not Started then
     begin
       Started := True;
@@ -1490,6 +1601,7 @@ begin
     AppendStr(Result, '*** ' + FormatRangeContext(G[0].I1, G[High(G)].I2) +
       ' ****' + Lineterm);
     Any := False;
+    { the old lines are only shown if some of them changed }
     for OI := 0 to High(G) do
       if (G[OI].Tag = 'replace') or (G[OI].Tag = 'delete') then
         Any := True;
@@ -1501,6 +1613,7 @@ begin
     AppendStr(Result, '--- ' + FormatRangeContext(G[0].J1, G[High(G)].J2) +
       ' ----' + Lineterm);
     Any := False;
+    { the same for the new lines }
     for OI := 0 to High(G) do
       if (G[OI].Tag = 'replace') or (G[OI].Tag = 'insert') then
         Any := True;
@@ -1516,6 +1629,7 @@ function DiffBytes(DFunc: TLineDiffFunc; const A, B: array of string;
   const FromFile, ToFile, FromFileDate, ToFileDate: string;
   N: Integer; const Lineterm: string): TStringArray;
 begin
+  { a string holds bytes as well, so nothing needs to be changed }
   Result := DFunc(A, B, FromFile, ToFile, FromFileDate, ToFileDate, N,
     Lineterm);
 end;
@@ -1596,12 +1710,14 @@ var
       Inc(DiffPos);
     end
     else
+      { X marks the end, no line can begin with it }
       Result := 'X';
   end;
 
   function PopLine(var L: TStringArray): string;
   begin
     Result := L[0];
+    { the first line is the next one }
     Delete(L, 0, 1);
   end;
 
@@ -1615,12 +1731,15 @@ var
     Begins, Ends: array of Integer;
     I, J, K: Integer;
   begin
+    { count the lines of this side }
     Inc(NumLines[Side]);
+    { no marks: cut off the tag of the line }
     if FormatKey = '' then
       Exit(MNum(NumLines[Side], Copy(PopLine(L), 3, High(Integer))));
     if FormatKey = '?' then
     begin
       Text := PopLine(L);
+      { the line with the marks follows the text }
       Markers := PopLine(L);
       { find intraline changes (store change type and indices) }
       MC := CharsOf(Markers);
@@ -1629,6 +1748,7 @@ var
       Ends := nil;
       I := 0;
       while I < Length(MC) do
+        { a row of equal marks belongs together }
         if (MC[I] = '+') or (MC[I] = '-') or (MC[I] = '^') then
         begin
           J := I;
@@ -1646,6 +1766,7 @@ var
           Inc(I);
       { process each tuple inserting our special marks that won't be
         noticed by an xml/html escaper. }
+      { from the end, so that the places in front stay right }
       for K := High(Keys) downto 0 do
       begin
         TC := CharsOf(Text);
@@ -1654,6 +1775,7 @@ var
           JoinChars(TC, Begins[K], Ends[K]) + #1 +
           JoinChars(TC, Ends[K], Length(TC));
       end;
+      { cut off the tag of the line }
       TC := CharsOf(Text);
       Text := JoinChars(TC, 2, Length(TC));
     end
@@ -1698,6 +1820,7 @@ var
         AppendStr(Lines, NextDiffLine);
       S := '';
       for I := 0 to High(Lines) do
+        { only the tags of the lines matter here }
         S := S + Lines[I][1];
       if StartsWith('X') then
         { When no more lines, pump out any remaining blank lines so
@@ -1795,6 +1918,7 @@ var
       if StartsWith('X') then
         Exit
       else
+        { the pair of lines for the first of the blanks }
         AddRow(LineRows, MRow(FromLine, ToLine, mfTrue));
     end;
   end;
@@ -1820,9 +1944,11 @@ var
       while (Length(FromQ) = 0) or (Length(ToQ) = 0) do
       begin
         if Pos >= Length(LineRows) then
+          { no more lines }
           Exit;
         R := LineRows[Pos];
         Inc(Pos);
+        { each side has a queue of its own }
         if R.FromS.Has then
         begin
           FromN := Length(FromQ);
@@ -1850,6 +1976,7 @@ var
       TD := ToD[0];
       Delete(ToQ, 0, 1);
       Delete(ToD, 0, 1);
+      { one changed side marks the whole row }
       if FD or TD then
         AddRow(PairRows, MRow(FS, TS, mfTrue))
       else
@@ -1872,6 +1999,7 @@ begin
   PairRows := nil;
   LineIterator;
   LinePairIterator;
+  { all rows are wanted }
   if not HasContext then
     Exit(PairRows);
   { Handle case where user wants context differencing. }
@@ -1889,6 +2017,7 @@ begin
     while not FoundDiff do
     begin
       if Pos >= Length(PairRows) then
+        { no more differences, so the rest is not wanted }
         Exit;
       R := PairRows[Pos];
       Inc(Pos);
@@ -1899,18 +2028,21 @@ begin
     end;
     { Yield lines that we have collected so far, but first yield the
       user's separator. }
+    { rows were left out, so show a gap }
     if Index > Ctx then
     begin
       AddRow(Result, MRow(MNone, MNone, mfNone));
       LinesToWrite := Ctx;
     end
     else
+    { all rows are still in the queue, from its beginning }
     begin
       LinesToWrite := Index;
       Index := 0;
     end;
     while LinesToWrite <> 0 do
     begin
+      { the oldest row in the queue comes first }
       I := Index mod Ctx;
       Inc(Index);
       AddRow(Result, ContextLines[I]);
@@ -2003,6 +2135,7 @@ var
 begin
   Result := '';
   I := 1;
+  { copy the text and put in the values }
   while I <= Length(Template) do
   begin
     if (Template[I] = '%') and (I < Length(Template)) and
@@ -2013,6 +2146,7 @@ begin
         Inc(J);
       Name := Copy(Template, I + 2, J - I - 2);
       Found := False;
+      { the names are few }
       for K := 0 to High(Names) do
         if Names[K] = Name then
         begin
@@ -2042,6 +2176,7 @@ var
   I: Integer;
   CP: LongWord;
 begin
+  { the names of a charset may be written in several ways }
   Norm := LowerCase(StringReplace(Charset, '_', '-', [rfReplaceAll]));
   if (Norm = 'utf-8') or (Norm = 'utf8') or (Norm = 'u8') then
     Exit(S)
@@ -2058,6 +2193,7 @@ begin
   for I := 0 to High(C) do
   begin
     CP := CodePointOf(C[I]);
+    { the charset can hold this character }
     if CP <= Limit then
       Result := Result + C[I]
     else
@@ -2067,6 +2203,7 @@ end;
 
 constructor THtmlDiff.Create(ATabSize, AWrapColumn: Integer);
 begin
+  { the defaults of Python: only blanks and tabs are junk }
   Create(ATabSize, AWrapColumn, nil, @IsCharJunk);
 end;
 
@@ -2087,6 +2224,7 @@ begin
   Result := XmlCharRefRoundTrip(NamedSubst(HtmlFileTemplate,
     ['styles', 'legend', 'table', 'charset'],
     [HtmlStyles, HtmlLegend,
+     { the table is worked out first, then set into the page }
      MakeTable(FromLines, ToLines, FromDesc, ToDesc, Context, NumLines),
      Charset]), Charset);
 end;
@@ -2101,8 +2239,10 @@ begin
   Result := '';
   Col := 0;
   for I := 0 to High(C) do
+    { a tab goes to the next multiple of the tab size }
     if C[I] = #9 then
     begin
+      { with a size of 0, tabs vanish }
       if TabSize > 0 then
       begin
         Incr := TabSize - (Col mod TabSize);
@@ -2113,6 +2253,7 @@ begin
     else
     begin
       Result := Result + C[I];
+      { a new line begins again at column 0 }
       if (C[I] = #10) or (C[I] = #13) then
         Col := 0
       else
@@ -2134,6 +2275,7 @@ begin
   Result := StringReplace(Result, ' ', #9, [rfReplaceAll]);
   Result := StringReplace(Result, #0, ' ', [rfReplaceAll]);
   E := Length(Result);
+  { the line feeds at the end }
   while (E > 0) and (Result[E] = #10) do
     Dec(E);
   SetLength(Result, E);
@@ -2159,6 +2301,7 @@ var
 
   procedure Add(const S: TMSide);
   begin
+    { only the FromS part of the rows is used here }
     R := MRow(MNone, MNone, mfNone);
     R.FromS := S;
     AddRow(List, R);
@@ -2178,6 +2321,7 @@ begin
   Size := Length(C);
   NulCount := 0;
   for I := 0 to High(C) do
+    { each mark takes three characters that are not shown }
     if C[I] = #0 then
       Inc(NulCount);
   if (Size <= Max) or ((Size - NulCount * 3) <= Max) then
@@ -2194,6 +2338,7 @@ begin
     if C[I] = #0 then
     begin
       Inc(I);
+      { the character after #0 tells the kind of the change }
       Mark := C[I];
       Inc(I);
     end
@@ -2219,6 +2364,7 @@ begin
     Line2 := #0 + Mark + Line2;
   end;
   { tack on first line onto the output list }
+  { the first part keeps the number of the line }
   if Side.IsNum then
     Add(MNum(Side.Num, Line1))
   else
@@ -2261,6 +2407,7 @@ begin
         Inc(FI);
       end
       else
+        { a blank row for the side that has fewer lines }
         F := MStr('', ' ');
       if TI < Length(ToList) then
       begin
@@ -2281,6 +2428,7 @@ var
 begin
   if Side.IsNum then
   begin
+    { the number is also the target for links }
     LineNum := IntToStr(Side.Num);
     Id := Format(' id="%s%s"', [Prefix, LineNum]);
   end
@@ -2322,6 +2470,7 @@ begin
     insert markup }
   FL := nil;
   SetLength(FL, Length(FromLines));
+  { for both texts }
   for I := 0 to High(FromLines) do
     FL[I] := TabNewlineReplace(FromLines[I], FTabSize);
   TL := nil;
@@ -2371,6 +2520,7 @@ begin
   for I := 0 to N - 1 do
     if FlagList[I] = mfTrue then
     begin
+      { only the first row of a change gets links }
       if not InChange then
       begin
         InChange := True;
@@ -2404,6 +2554,7 @@ begin
     NextId[0] := '';
     NextHref[0] := '';
     Last := 0;
+    { the text depends on what was asked for }
     if Context then
     begin
       FromList[0] := '<td></td><td>&nbsp;No Differences Found&nbsp;</td>';
@@ -2433,11 +2584,13 @@ begin
         DataRows := DataRows + '        </tbody>        '#10'        <tbody>'#10;
     end
     else
+      { the link to the next change stands on both sides }
       DataRows := DataRows + Format(
         '            <tr><td class="diff_next"%s>%s</td>%s' +
         '<td class="diff_next">%s</td>%s</tr>'#10,
         [NextId[I], NextHref[I], FromList[I], NextHref[I], ToList[I]]);
   end;
+  { a header only if there is something to show in it }
   if (FromDesc <> '') or (ToDesc <> '') then
     HeaderRow := Format('<thead><tr>%s%s%s%s</tr></thead>', [
       '<th class="diff_next"><br /></th>',
@@ -2450,10 +2603,12 @@ begin
   Table := NamedSubst(HtmlTableTemplate, ['data_rows', 'header_row', 'prefix'],
     [DataRows, HeaderRow, FPrefix[1]]);
 
+  { turn the marks into HTML at last }
   Table := StringReplace(Table, #0'+', '<span class="diff_add">', [rfReplaceAll]);
   Table := StringReplace(Table, #0'-', '<span class="diff_sub">', [rfReplaceAll]);
   Table := StringReplace(Table, #0'^', '<span class="diff_chg">', [rfReplaceAll]);
   Table := StringReplace(Table, #1, '</span>', [rfReplaceAll]);
+  { tabs that were spaces before }
   Result := StringReplace(Table, #9, '&nbsp;', [rfReplaceAll]);
 end;
 

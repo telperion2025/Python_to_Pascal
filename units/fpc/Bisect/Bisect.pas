@@ -151,6 +151,7 @@ function IsNaNBits(const D: Double): Boolean; inline;
 var
   Q: QWord;
 begin
+  { all exponent bits set and a fraction that is not 0 }
   Move(D, Q, SizeOf(Q));
   Result := ((Q and QWord($7FF0000000000000)) = QWord($7FF0000000000000)) and
     ((Q and QWord($000FFFFFFFFFFFFF)) <> 0);
@@ -180,6 +181,7 @@ end;
 
 // ---- Bodies ---------------------------------------------------------
 
+{ the first place where X can go in: before equal values }
 function BisectLeft(const A: array of Double; X: Double;
   Lo: Integer; Hi: Integer; Key: TKeyFunction): Integer;
 var
@@ -188,6 +190,7 @@ var
 begin
   if Lo < 0 then
     raise EBisectError.Create('lo must be non-negative');
+  { -1 stands for None: up to the end }
   if Hi = -1 then
     Hi := Length(A);
   { if key(A[mid]) < x: lo = mid + 1 else hi = mid }
@@ -209,6 +212,7 @@ begin
   Result := Lo;
 end;
 
+{ the last place: behind equal values }
 function BisectRight(const A: array of Double; X: Double;
   Lo: Integer; Hi: Integer; Key: TKeyFunction): Integer;
 var
@@ -229,6 +233,7 @@ begin
       V := Key(A[Mid])
     else
       V := A[Mid];
+    { only when X is less than the middle does it go to the left }
     if PyLess(X, V) then
       Hi := Mid
     else
@@ -272,6 +277,7 @@ begin
   InsertAt(A, Index, X);
 end;
 
+{ the shorter name, as in Python }
 procedure Insort(var A: TDoubleArray; X: Double;
   Lo: Integer; Hi: Integer; Key: TKeyFunction);
 begin
@@ -280,6 +286,7 @@ end;
 
 // ---- FPC generic veneer bodies (mirror core algorithms) ----
 
+{ the same for any type }
 generic procedure InsertAtG<T>(var A: specialize TGenArray<T>;
   Index: Integer; const X: T);
 var
@@ -294,6 +301,8 @@ begin
   A[Index] := X;
 end;
 
+{ the order comes from a function that gives a number below 0 when the first
+  value is less }
 generic function BisectLeftG<T>(const A: array of T; const X: T;
   Cmp: specialize TCompareFunc<T>; Lo: Integer; Hi: Integer): Integer;
 var
@@ -350,6 +359,8 @@ begin
   specialize InsertAtG<T>(A, specialize BisectRightG<T>(A, X, Cmp, Lo, Hi), X);
 end;
 
+{ the function Key gives the part of an item that is compared; X is such a
+  part already }
 generic function BisectLeftKeyG<T, K>(const A: array of T; const X: K;
   Key: specialize TKeyFuncG<T, K>; Cmp: specialize TCompareFunc<K>;
   Lo: Integer; Hi: Integer): Integer;
@@ -396,6 +407,7 @@ begin
   Result := Lo;
 end;
 
+{ here X is a whole item, so its key is taken first }
 generic procedure InsortLeftKeyG<T, K>(var A: specialize TGenArray<T>;
   const X: T; Key: specialize TKeyFuncG<T, K>;
   Cmp: specialize TCompareFunc<K>; Lo: Integer; Hi: Integer);

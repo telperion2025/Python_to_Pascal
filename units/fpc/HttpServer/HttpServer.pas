@@ -258,6 +258,7 @@ const
     ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct',
      'Nov', 'Dec');
   {$IFDEF WINDOWS}
+  { larger steps are quicker there, as in shutil }
   COPY_BUFSIZE = 1024 * 1024;
   {$ELSE}
   COPY_BUFSIZE = 64 * 1024;
@@ -327,6 +328,7 @@ begin
   I := 1;
   while I <= Length(S) do
   begin
+    { spaces between the words, any number of them }
     while (I <= Length(S)) and Latin1Space(S[I]) do
       Inc(I);
     if I > Length(S) then
@@ -347,6 +349,7 @@ begin
   Result := nil;
   Start := 1;
   for I := 1 to Length(S) + 1 do
+    { the end of the text ends the last part too }
     if (I > Length(S)) or (S[I] = Sep) then
     begin
       SetLength(Result, Length(Result) + 1);
@@ -364,6 +367,7 @@ begin
   while N > 0 do
     if S[N] in [#9..#13, #$1C..#$20] then
       Dec(N)
+    { the two bytes of a character from the second half of ISO-8859-1 }
     else if (N > 1) and (S[N - 1] = #$C2) and (S[N] in [#$85, #$A0]) then
       Dec(N, 2)
     else
@@ -382,10 +386,13 @@ begin
   while I <= Length(S) do
   begin
     B := Ord(S[I]);
+    { a control character could change the terminal that shows the log }
     if (B < $20) or (B = $7F) then
       Result := Result + '\x' + LowerCase(IntToHex(B, 2))
+    { so that a real backslash can be told from an escape }
     else if S[I] = '\' then
       Result := Result + '\\'
+    { the control characters from U+0080 to U+009F }
     else if (B = $C2) and (I < Length(S)) and (Ord(S[I + 1]) >= $80) and
       (Ord(S[I + 1]) <= $9F) then
     begin
@@ -404,6 +411,7 @@ var
   Name: string;
 begin
   Name := E.ClassName;
+  { the class name of Python, if it has one }
   if E is EPyError then
     Name := EPyError(E).PyName;
   Result := Name + '(' + PythonReprStr(E.Message) + ')';
@@ -427,12 +435,14 @@ begin
       Inc(I);
       Continue;
     end;
+    { two percent signs stand for one }
     if (I < Length(Fmt)) and (Fmt[I + 1] = '%') then
     begin
       Result := Result + '%';
       Inc(I, 2);
       Continue;
     end;
+    { only the form with a name in parentheses works here }
     if (I >= Length(Fmt)) or (Fmt[I + 1] <> '(') then
       raise EPyTypeError.Create('format requires a mapping');
     J := I + 2;
@@ -444,6 +454,7 @@ begin
     if J + 1 > Length(Fmt) then
       raise EPyValueError.Create('incomplete format');
     Conv := Fmt[J + 1];
+    { a number, so a text or a number format is good }
     if Key = 'code' then
     begin
       if not (Conv in ['s', 'd', 'r', 'i']) then
@@ -459,6 +470,7 @@ begin
       else
         Value := Explain;
       case Conv of
+        { s: the text as it is }
         's': ;
         'r': Value := PythonReprStr(Value);
         'd', 'i':
@@ -483,6 +495,7 @@ function DaysFromCivil(Y, M, D: Int64): Int64;
 var
   Era, Yoe, Doy, Doe, Mp: Int64;
 begin
+  { count from March, so that a leap day comes last }
   if M <= 2 then
     Dec(Y);
   if Y >= 0 then
@@ -496,6 +509,7 @@ begin
     Mp := M + 9;
   Doy := (153 * Mp + 2) div 5 + D - 1;
   Doe := Yoe * 365 + Yoe div 4 - Yoe div 100 + Doy;
+  { 146097 days in 400 years; 719468 days up to 1 January 1970 }
   Result := Era * 146097 + Doe - 719468;
 end;
 
@@ -518,6 +532,7 @@ begin
     M := Mp + 3
   else
     M := Mp - 9;
+  { January and February belong to the next year }
   if M <= 2 then
     Inc(Y);
 end;
@@ -528,6 +543,7 @@ const
     (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31);
 begin
   Result := Days[M];
+  { every fourth year, but not the full hundreds, but every fourth of those }
   if (M = 2) and (Y mod 4 = 0) and ((Y mod 100 <> 0) or (Y mod 400 = 0)) then
     Result := 29;
 end;
@@ -551,6 +567,7 @@ begin
     Rounded := Int(Us + 0.5)
   else
     Rounded := -Int(-Us + 0.5);
+  { exactly in the middle: take the even one }
   if Abs(Us - Rounded) = 0.5 then
   begin
     Us := Us / 2.0;
@@ -559,6 +576,7 @@ begin
     else
       Rounded := -2.0 * Int(-Us + 0.5);
   end;
+  { the fraction can carry over into the seconds }
   Result := Trunc(Whole);
   if Rounded >= 1e6 then
     Inc(Result)
@@ -572,6 +590,7 @@ var
   Y, M, D: Integer;
 begin
   Secs := UtcSeconds(Timestamp);
+  { rounded down for times before 1970 too }
   if Secs >= 0 then
     Days := Secs div 86400
   else
@@ -581,6 +600,7 @@ begin
   if (Y < 1) or (Y > 9999) then
     raise EPyValueError.CreateFmt('year %d is out of range', [Y]);
   Result := Format('%s, %.2d %s %.4d %.2d:%.2d:%.2d GMT',
+    { 1 January 1970 was a Thursday, number 3 }
     [WeekdayName[((Days mod 7) + 7 + 3) mod 7], D, MonthName[M], Y,
      Rem div 3600, (Rem div 60) mod 60, Rem mod 60]);
 end;
@@ -637,12 +657,14 @@ begin
     Neg := S[I] = '-';
     Inc(I);
   end;
+  { a digit must come first; an underscore may not }
   if (I > N) or not (S[I] in ['0'..'9']) then
     Exit;
   Q := 0;
   Digit := False;
   while I <= N do
   begin
+    { stop before the number gets too large for 64 bits }
     if S[I] in ['0'..'9'] then
     begin
       if Q > (QWord(High(Int64)) - 9) div 10 then
@@ -660,6 +682,7 @@ begin
     end
     else if (S[I] = '_') and Digit and (I < N) and (S[I + 1] in ['0'..'9'])
     then
+      { an underscore, which needs a digit after it }
       Digit := False
     else
       Exit;
@@ -682,6 +705,7 @@ end;
 { str.isdigit() of a character of ISO-8859-1 }
 function Latin1Digit(C: Char): Boolean;
 begin
+  { the small raised 2, 3 and 1 are digits for Python too }
   Result := (C in ['0'..'9']) or (C = #$B2) or (C = #$B3) or (C = #$B9);
 end;
 
@@ -716,6 +740,7 @@ begin
   else
   begin
     I := Length(Data[0]);
+    { the name of the day may stick to the date, as in Fri,01 }
     while (I >= 1) and (Data[0][I] <> ',') do
       Dec(I);
     if I >= 1 then
@@ -724,6 +749,7 @@ begin
   if Length(Data) = 3 then
   begin
     { RFC 850 date, deprecated }
+    { the parts are joined with a minus, as in 01-Jan-70 }
     Stuff := SplitOn(Data[0], '-');
     if Length(Stuff) = 3 then
       Data := Concat(Stuff, Copy(Data, 1, 2));
@@ -731,6 +757,7 @@ begin
   if Length(Data) = 4 then
   begin
     S := Data[3];
+    { the zone may stick to the time }
     I := Pos('+', S) - 1;
     if I = -1 then
       I := Pos('-', S) - 1;
@@ -747,6 +774,7 @@ begin
       Data[4] := '';
     end;
   end;
+  { not all parts are there }
   if Length(Data) < 5 then
     Exit;
   SDd := Data[0];
@@ -756,6 +784,7 @@ begin
   STz := Data[4];
   if (SDd = '') or (SMm = '') or (SYy = '') then
     Exit;
+  { month and day may have changed places }
   SMm := LowerAscii(SMm);
   if IndexOf(MonthNames, SMm) < 0 then
   begin
@@ -766,10 +795,12 @@ begin
       Exit;
   end;
   Mi := IndexOf(MonthNames, SMm) + 1;
+  { the long names come after the 12 short ones }
   if Mi > 12 then
     Dec(Mi, 12);
   if SDd[Length(SDd)] = ',' then
     SDd := Copy(SDd, 1, Length(SDd) - 1);
+  { a colon in the year: year and time have changed places }
   I := Pos(':', SYy) - 1;
   if I > 0 then
   begin
@@ -783,6 +814,7 @@ begin
     if SYy = '' then
       Exit;
   end;
+  { the year is no number: year and zone have changed places }
   if not Latin1Digit(SYy[1]) then
   begin
     Tmp := SYy;
@@ -792,6 +824,7 @@ begin
   if STm[Length(STm)] = ',' then
     STm := Copy(STm, 1, Length(STm) - 1);
   Tm := SplitOn(STm, ':');
+  { the seconds may be missing }
   if Length(Tm) = 2 then
   begin
     SThh := Tm[0];
@@ -804,6 +837,7 @@ begin
     STmm := Tm[1];
     STss := Tm[2];
   end
+  { some write the time with dots }
   else if (Length(Tm) = 1) and (Pos('.', Tm[0]) > 0) then
   begin
     Tm := SplitOn(Tm[0], '.');
@@ -842,6 +876,7 @@ begin
       Inc(Yy, 2000);
   end;
   STz := UpperAscii(STz);
+  { a name of a zone, or else a number }
   K := IndexOf(TzNames, STz);
   if K >= 0 then
   begin
@@ -871,6 +906,7 @@ begin
     { tzoffset // 100 and % 100 of a positive number }
     if TzOffset > High(Int64) div 3600 then
       Exit;
+    { hours and minutes, as in +0130 }
     TzOffset := TzSign * ((TzOffset div 100) * 3600 +
       (TzOffset mod 100) * 60);
   end;
@@ -889,6 +925,7 @@ begin
     Tz) then
     Exit;
   { datetime(*dtuple[:6]) checks its fields }
+  { a field out of range means no date }
   if (Yy < 1) or (Yy > 9999) or (Dd < 1) or
     (Dd > DaysInMonth(Yy, Mm)) or (Thh < 0) or (Thh > 23) or (Tmm < 0) or
     (Tmm > 59) or (Tss < 0) or (Tss > 59) then
@@ -914,6 +951,7 @@ end;
 procedure THTTPServer.ServerBind;
 begin
   inherited ServerBind;
+  { the name goes into the pages of some programs }
   FServerName := GetFqdn(ServerAddress.Host);
   FServerPort := ServerAddress.Port;
 end;
@@ -921,6 +959,7 @@ end;
 procedure TThreadingHTTPServer.InitAttributes;
 begin
   inherited InitAttributes;
+  { a thread that hangs must not keep the program alive }
   DaemonThreads := True;
 end;
 
@@ -980,12 +1019,14 @@ begin
   Version := FDefaultRequestVersion;
   FCloseConnection := True;
   Raw := FRawRequestLine;
+  { the line without its end }
   while (Raw <> '') and (Raw[Length(Raw)] in [#13, #10]) do
     SetLength(Raw, Length(Raw) - 1);
   FRequestLine := Latin1Text(Raw);
   Words := Latin1Words(Raw);
   for I := 0 to High(Words) do
     Words[I] := Latin1Text(Words[I]);
+  { an empty line is no request, and no error either }
   if Length(Words) = 0 then
     Exit;
 
@@ -993,6 +1034,7 @@ begin
   begin
     { Enough to determine protocol version }
     Version := Words[High(Words)];
+    { the third word must be the version }
     Bad := not StartsWith(Version, 'HTTP/');
     Major := 0;
     Minor := 0;
@@ -1012,6 +1054,7 @@ begin
         for I := 0 to 1 do
           if (VersionNumber[I] = '') or
             (Length(VersionNumber[I]) > 10) or
+            { in base 10 and no larger than a few digits }
             not PyInt(VersionNumber[I], Major) or
             (Pos('_', VersionNumber[I]) > 0) or
             (VersionNumber[I][1] in ['+', '-']) then
@@ -1027,6 +1070,7 @@ begin
       SendError(400, 'Bad request version (' + PythonReprStr(Version) + ')');
       Exit;
     end;
+    { from 1.1 on the connection stays open if nobody closes it }
     if ((Major > 1) or ((Major = 1) and (Minor >= 1))) and
       (FProtocolVersion >= 'HTTP/1.1') then
       FCloseConnection := False;
@@ -1038,12 +1082,14 @@ begin
     FRequestVersion := Version;
   end;
 
+  { a request has two or three words }
   if not ((Length(Words) >= 2) and (Length(Words) <= 3)) then
   begin
     SendError(400, 'Bad request syntax (' + PythonReprStr(FRequestLine) +
       ')');
     Exit;
   end;
+  { without a version only GET is allowed }
   if Length(Words) = 2 then
   begin
     FCloseConnection := True;
@@ -1071,6 +1117,7 @@ begin
   end;
 
   { Examine the headers and look for a Connection directive. }
+  { the headers of the request before }
   FreeAndNil(FHeaders);
   try
     FHeaders := ParseHeaders(RFile);
@@ -1087,6 +1134,7 @@ begin
     end;
   end;
 
+  { the client can choose }
   Conntype := LowerAscii(FHeaders.Get('Connection', ''));
   if Conntype = 'close' then
     FCloseConnection := True
@@ -1095,6 +1143,7 @@ begin
     FCloseConnection := False;
   { Examine the headers and look for an Expect directive }
   Expect := FHeaders.Get('Expect', '');
+  { the client waits for a sign before it sends the body }
   if (LowerAscii(Expect) = '100-continue') and
     (FProtocolVersion >= 'HTTP/1.1') and
     (FRequestVersion >= 'HTTP/1.1') then
@@ -1117,6 +1166,7 @@ var
   M: TMethod;
 begin
   try
+    { one byte more than allowed shows that the line is too long }
     Line := RFile.ReadLine(65537);
     FRawRequestLine := StrOf(Line);
     if Length(FRawRequestLine) > 65536 then
@@ -1127,6 +1177,7 @@ begin
       SendError(414);
       Exit;
     end;
+    { the client has closed the connection }
     if FRawRequestLine = '' then
     begin
       FCloseConnection := True;
@@ -1135,6 +1186,7 @@ begin
     if not ParseRequest then
       { An error code has been sent, just exit }
       Exit;
+    { a method of the class, found by its name }
     Name := 'do_' + FCommand;
     M.Code := nil;
     if Length(Name) <= 255 then
@@ -1142,12 +1194,14 @@ begin
     { getattr() tells the case of a name, MethodAddress does not }
     if (M.Code <> nil) and (MethodName(M.Code) <> Name) then
       M.Code := nil;
+    { no such method }
     if M.Code = nil then
     begin
       SendError(501, 'Unsupported method (' + PythonReprStr(FCommand) + ')');
       Exit;
     end;
     M.Data := Self;
+    { call it for this object }
     TDoMethod(M)();
     { actually send the response if not already done. }
     WFile.Flush;
@@ -1163,6 +1217,7 @@ end;
 
 procedure TBaseHTTPRequestHandler.Handle;
 begin
+  { one request, and more only when it says so }
   FCloseConnection := True;
   HandleOneRequest;
   while not FCloseConnection do
@@ -1193,6 +1248,7 @@ var
   ShortMsg, LongMsg, Msg, Expl, Content: string;
   Body: RawByteString;
 begin
+  { a code that is not known }
   if not Responses(Code, ShortMsg, LongMsg) then
   begin
     ShortMsg := '???';
@@ -1226,12 +1282,14 @@ begin
   end;
   EndHeaders;
 
+  { HEAD wants the headers only }
   if (FCommand <> 'HEAD') and (Body <> '') then
     WFile.Write(BytesOf(Body));
 end;
 
 procedure TBaseHTTPRequestHandler.SendResponse(Code: Integer);
 begin
+  { the log comes first }
   LogRequest(Code);
   DoSendResponseOnly(Code, False, '');
   SendHeader('Server', VersionString);
@@ -1260,6 +1318,7 @@ end;
 
 procedure TBaseHTTPRequestHandler.AddHeaderLine(const Line: string);
 begin
+  { the first line begins a new buffer }
   if not FHasHeadersBuffer then
   begin
     FHeadersBuffer := nil;
@@ -1274,9 +1333,11 @@ procedure TBaseHTTPRequestHandler.DoSendResponseOnly(Code: Integer;
 var
   Msg, LongMsg: string;
 begin
+  { the old version has no headers at all }
   if FRequestVersion <> 'HTTP/0.9' then
   begin
     Msg := Message;
+    { the usual text for this code }
     if not HasMessage then
       if not Responses(Code, Msg, LongMsg) then
         Msg := '';
@@ -1289,6 +1350,7 @@ begin
   if FRequestVersion <> 'HTTP/0.9' then
     AddHeaderLine(Keyword + ': ' + Value + #13#10);
 
+  { this header changes what happens after the request }
   if LowerAscii(Keyword) = 'connection' then
     if LowerAscii(Value) = 'close' then
       FCloseConnection := True
@@ -1306,6 +1368,7 @@ procedure TBaseHTTPRequestHandler.EndHeaders;
 var
   Name: string;
 begin
+  { an empty line ends the headers }
   if FRequestVersion <> 'HTTP/0.9' then
   begin
     if not FHasHeadersBuffer then
@@ -1332,6 +1395,7 @@ begin
     All := '';
     for I := 0 to High(FHeadersBuffer) do
       All := All + FHeadersBuffer[I];
+    { all in one go, so that they are not sent piece by piece }
     WFile.Write(BytesOf(All));
     FHeadersBuffer := nil;
   end;
@@ -1380,6 +1444,7 @@ var
   Y, M, D, HH, MM, SS, MS: Word;
 begin
   DecodeDateTime(Now, Y, M, D, HH, MM, SS, MS);
+  { the form that web servers use in their logs }
   Result := Format('%.2d/%3s/%.4d %.2d:%.2d:%.2d',
     [D, MonthName[M], Y, HH, MM, SS]);
 end;
@@ -1389,6 +1454,7 @@ begin
   Result := ClientAddress.Host;
 end;
 
+{ the short and the long text for a code }
 class function TBaseHTTPRequestHandler.Responses(Code: Integer;
   out ShortMsg, LongMsg: string): Boolean;
 var
@@ -1436,8 +1502,10 @@ function StatMode(const APath: string; Follow: Boolean;
 begin
   try
     if Follow then
+      { for a link: what it points to }
       Mode := OsStat(APath).st_mode
     else
+      { the link itself }
       Mode := OsLstat(APath).st_mode;
     Result := True;
   except
@@ -1452,6 +1520,7 @@ function IsDirPath(const APath: string): Boolean;
 var
   Mode: Int64;
 begin
+  { the bits of the mode that tell the kind of the file }
   Result := StatMode(APath, True, Mode) and ((Mode and $F000) = $4000);
 end;
 
@@ -1486,6 +1555,7 @@ begin
   inherited InitAttributes;
   ServerVersion := 'SimpleHTTP/' + HttpServerVersion;
   FIndexPages := TStringArray.Create('index.html', 'index.htm');
+  { packed files, which must not look like what is in them }
   SetExtension('.gz', 'application/gzip');
   SetExtension('.Z', 'application/octet-stream');
   SetExtension('.bz2', 'application/x-bzip2');
@@ -1494,6 +1564,7 @@ end;
 
 procedure TSimpleHTTPRequestHandler.Setup;
 begin
+  { the folder of the program when none was given }
   if FDirectory = '' then
     FDirectory := OsGetcwd;
   inherited Setup;
@@ -1536,6 +1607,7 @@ var
   F: TBinaryIOBase;
 begin
   { Serve a GET request. }
+  { the headers, and the file if there is one }
   F := SendHead;
   if F <> nil then
     try
@@ -1554,6 +1626,7 @@ begin
   F := SendHead;
   if F <> nil then
   begin
+    { only the headers were wanted }
     F.Close;
     F.Free;
   end;
@@ -1587,9 +1660,11 @@ begin
       Exit;
     end;
     Found := False;
+    { a page that stands for the folder }
     for I := 0 to High(FIndexPages) do
     begin
       Index := PathJoin(APath, FIndexPages[I]);
+      { the first one that is there counts }
       if IsFilePath(Index) then
       begin
         APath := Index;
@@ -1598,6 +1673,7 @@ begin
       end;
     end;
     if not Found then
+      { no page, so show what is in the folder }
       Exit(ListDirectory(APath));
   end;
   CType := GuessType(APath);
@@ -1643,6 +1719,7 @@ begin
           { compare to UTC datetime of last modification; remove
             microseconds, like in If-Modified-Since }
           LastModif := UtcSeconds(Fs.st_mtime);
+          { the client has the newest one already }
           if LastModif <= ImsSecs then
           begin
             SendResponse(304);
@@ -1659,6 +1736,7 @@ begin
     SendHeader('Content-Length', IntToStr(Fs.st_size));
     SendHeader('Last-Modified', DateTimeString(Fs.st_mtime));
     EndHeaders;
+    { the caller sends the body and closes the file }
     Result := F;
   except
     F.Close;
@@ -1690,6 +1768,7 @@ begin
   SetLength(Keys, Length(List));
   for I := 0 to High(List) do
     Keys[I] := PyStrLower(List[I]);
+  { put each one into its place, moving the names with the keys }
   for I := 1 to High(List) do
   begin
     J := I;
@@ -1706,6 +1785,7 @@ begin
   end;
   R := nil;
   Displaypath := UnquotePath(FPath);
+  { the name could hold a tag, so make it harmless }
   Displaypath := HtmlEscape(Displaypath, False);
   { sys.getfilesystemencoding() }
   Enc := 'utf-8';
@@ -1731,6 +1811,7 @@ begin
       Displayname := Name + '@';
     SetLength(R, Length(R) + 1);
     R[High(R)] := Format('<li><a href="%s">%s</a></li>',
+      { the link and the text need different ways to be made safe }
       [Quote(Linkname), HtmlEscape(Displayname, False)]);
   end;
   SetLength(R, Length(R) + 1);
@@ -1742,6 +1823,7 @@ begin
       Encoded := Encoded + #10;
     Encoded := Encoded + R[I];
   end;
+  { the page is given back like a file }
   F := TBytesIO.Create;
   F.Write(BytesOf(Encoded));
   F.Seek(0);
@@ -1769,11 +1851,13 @@ begin
   if I > 0 then
     P := Copy(P, 1, I - 1);
   { Don't forget explicit trailing slash when normalizing. Issue17324 }
+  { checked before the escapes are undone }
   TrailingSlash := EndsWith(RStripSpace(P), '/');
   P := UnquotePath(P);
   Posix := PosixPathLib;
   Host := HostPath;
   try
+    { this takes out .. and double slashes }
     P := Posix.NormPath(P);
     Words := SplitOn(P, '/');
     P := FDirectory;
@@ -1782,6 +1866,7 @@ begin
       Word := Words[I];
       if Word = '' then
         Continue;
+      { a drive or another path in one part could lead out of the folder }
       if (Host.DirName(Word) <> '') or (Word = '.') or (Word = '..') then
         { Ignore components that are not a simple file/directory name }
         Continue;
@@ -1804,6 +1889,7 @@ begin
   { shutil.copyfileobj(source, outputfile) }
   repeat
     Buf := Source.Read(COPY_BUFSIZE);
+    { the end of the file }
     if Buf = nil then
       Break;
     OutputFile.Write(Buf);
@@ -1822,14 +1908,18 @@ begin
   finally
     Posix.Free;
   end;
+  { first the list of this class, with the case as it is }
   if FindExtension(Ext, Result) then
     Exit;
+  { then in small letters }
   Ext := PyStrLower(Ext);
   if FindExtension(Ext, Result) then
     Exit;
+  { then what the system knows }
   Guess := GuessTypeOnly(APath);
   if Guess <> '' then
     Exit(Guess);
+  { any bytes }
   Result := 'application/octet-stream';
 end;
 

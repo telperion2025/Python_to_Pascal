@@ -56,6 +56,7 @@ begin
   Result := nil;
   for Name in Tables.TableColumnNames(T) do
   begin
+    { text and dates must be encoded first }
     Wanted := Tables.TableColumnKindOf(T, Name) in cNumbers;
     for Other in Without do
       if Other = Name then
@@ -74,6 +75,7 @@ begin
   if not (Tables.TableColumnKindOf(T, Column) in cNumbers) then
     raise EMlError.CreateFmt('column %s does not hold numbers: encode it ' +
       'first', [Column]);
+  { whole numbers and Booleans become Double here; missing values are NaN }
   Result := TDoubleArray(Tables.TableColumnValues(T, Column));
 end;
 
@@ -105,6 +107,7 @@ var
   I: Integer;
 begin
   Texts := TStringArray(Tables.TableColumnStrings(T, Column));
+  { with new rows the categories of the training are used }
   if Fitting then
   begin
     Values := nil;
@@ -114,6 +117,7 @@ begin
   end;
   Numbers := Encoder.Transform(Texts);
   Names := Encoder.Names(Column);
+  { the numbers take the place of the text column }
   Tables.TableDropColumn(T, Column);
   for I := 0 to High(Names) do
     Tables.TableAddColumn(T, Names[I], TTableColumnData(Numbers[I]));
@@ -127,6 +131,7 @@ begin
   Result := Tables.TableCreate;
   Tables.TableAddStringColumn(Result, 'feature', TTableStringData(Names));
   Tables.TableAddColumn(Result, 'importance', TTableColumnData(Importance));
+  { the most important feature first }
   Result := Tables.TableSortBy(Result, 'importance', False);
 end;
 

@@ -72,6 +72,7 @@ var
 begin
   Result := '';
   SetLength(Result, Length(Data));
+  { the bytes as they are }
   for I := 1 to Length(Data) do
     Result[I] := Char(Data[I - 1]);
 end;
@@ -83,6 +84,7 @@ var
   Resp: TByteArray;
   Accept: Boolean;
 begin
+  { what the parser has found in the data }
   for I := 0 to High(Events) do
     case Events[I].Kind of
       tekData:
@@ -91,6 +93,7 @@ begin
           begin
             S.ServerReceived := S.ServerReceived +
               BytesToString(Events[I].Data);
+            { the screen shows the text as a terminal would }
             TerminalFeed(S.ServerScreen, BytesToString(Events[I].Data));
           end
           else
@@ -104,6 +107,7 @@ begin
         begin
           if IsServer then
           begin
+            { keep the last one, so that a test can look at it }
             Inc(S.ServerNegotiations);
             S.LastServerNegCommand := Events[I].Command;
             S.LastServerNegOption := Events[I].Option;
@@ -117,9 +121,11 @@ begin
           { Only the server end auto-responds in v0.1 }
           if IsServer then
           begin
+            { option 1 is the echo; all others are refused }
             Accept := S.AcceptEcho and (Events[I].Option = 1);
             Resp := TelnetRespondNegotiation(Events[I].Command,
               Events[I].Option, Accept);
+            { there may be nothing to answer }
             if Length(Resp) > 0 then
               NetSend(S.Server, Resp);
           end;
@@ -136,6 +142,7 @@ procedure SessionInitWithSockets(var S: TSession;
 begin
   S.Client := Client;
   S.Server := Server;
+  { each side reads with a parser of its own }
   TelnetParserInit(S.ServerParser);
   TelnetParserInit(S.ClientParser);
   TerminalInit(S.ServerScreen, Width, Height);
@@ -155,6 +162,7 @@ procedure SessionInit(var S: TSession; Width, Height: Integer);
 var
   Client, Server: TNetSocket;
 begin
+  { both ends lie in this program }
   NetLoopbackPair(Client, Server);
   SessionInitWithSockets(S, Client, Server, Width, Height);
 end;
@@ -162,6 +170,7 @@ end;
 procedure SessionClientSendBytes(var S: TSession;
   const Data: TByteArray);
 begin
+  { a byte of 255 is doubled, as Telnet wants it }
   NetSend(S.Client, TelnetEscapeData(Data));
 end;
 
@@ -179,6 +188,7 @@ end;
 procedure SessionClientSendRaw(var S: TSession;
   const Data: TByteArray);
 begin
+  { without that, so that a test can send commands }
   NetSend(S.Client, Data);
 end;
 
@@ -204,6 +214,7 @@ var
   Chunk: TByteArray;
   Events: TTelnetEvents;
 begin
+  { one block only; the caller goes on until it has all }
   Result := NetRecv(S.Server, 4096, Chunk);
   if Result > 0 then
   begin

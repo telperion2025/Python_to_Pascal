@@ -109,6 +109,7 @@ implementation
 uses
   GetOptX, PyErrors, PyIO;
 
+{ the order of the characters gives their values }
 const
   B64Alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
   B32Alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -136,6 +137,7 @@ var
   I: Integer;
 begin
   Result := -1;
+  { the place in the alphabet is the value }
   for I := 1 to Length(Alphabet) do
     if Alphabet[I] = C then
     begin
@@ -164,6 +166,7 @@ begin
     Result := C;
 end;
 
+{ replace one character by another everywhere }
 function TranslateChars(const S: string; FromC, ToC: Char): string;
 var
   I: Integer;
@@ -176,6 +179,7 @@ end;
 
 { ---- base64 ---- }
 
+{ three bytes give four characters of 6 bits }
 function B64Encode(const Data: TByteArray): string;
 var
   I, N, B0, B1, B2: Integer;
@@ -185,6 +189,7 @@ begin
   I := 0;
   while I < N do
   begin
+    { missing bytes at the end count as 0 }
     B0 := Data[I];
     if I + 1 < N then
       B1 := Data[I + 1]
@@ -194,15 +199,20 @@ begin
       B2 := Data[I + 2]
     else
       B2 := 0;
+    { the upper 6 bits of the first byte }
     Result := Result + B64Alphabet[(B0 shr 2) + 1];
+    { its lower 2 bits and the upper 4 of the second }
     Result := Result + B64Alphabet[(((B0 and 3) shl 4) or
       (B1 shr 4)) + 1];
     if I + 1 < N then
+      { the lower 4 bits of the second byte and the upper 2 of the third }
       Result := Result + B64Alphabet[(((B1 and 15) shl 2) or
         (B2 shr 6)) + 1]
     else
+      { no second byte: the character is only padding }
       Result := Result + '=';
     if I + 2 < N then
+      { the lower 6 bits of the third byte }
       Result := Result + B64Alphabet[(B2 and 63) + 1]
     else
       Result := Result + '=';
@@ -210,6 +220,7 @@ begin
   end;
 end;
 
+{ with two other characters in place of + and / }
 function B64EncodeAlt(const Data: TByteArray;
   const AltChars: string): string;
 var
@@ -227,6 +238,7 @@ begin
   end;
 end;
 
+{ Strict refuses everything that does not belong into the text }
 function B64DecodeCore(const S: string; Strict: Boolean): TByteArray;
 var
   I, QuadPos, Pads, Val, DataChars, OutLen, OutCap: Integer;
@@ -243,6 +255,8 @@ begin    { streaming transliteration of binascii_a2b_base64 (3.12);
   OutCap := ((Length(S) + 3) div 4) * 3;
   SetLength(Out, OutCap);
   OutLen := 0;
+  { how many characters of a group of four were read, and the bits of the last
+    one that are not written yet }
   DataChars := 0;
   QuadPos := 0;
   LeftChar := 0;
@@ -259,6 +273,7 @@ begin    { streaming transliteration of binascii_a2b_base64 (3.12);
       if Strict and (QuadPos = 0) then
         raise EBase64Error.Create('Excess padding not allowed');
       Inc(Pads);
+      { the group is complete with this padding }
       if (QuadPos >= 2) and (QuadPos + Pads >= 4) then
       begin
         { A pad sequence means we should not parse more input. }
@@ -282,18 +297,21 @@ begin    { streaming transliteration of binascii_a2b_base64 (3.12);
       are not allowed in strict mode. }
     if Strict and PaddingStarted then
       raise EBase64Error.Create('Discontinuous padding not allowed');
+    { padding in the middle does not count when more data follows }
     Pads := 0;
 
     Inc(DataChars);
     case QuadPos of
       0:
         begin
+          { the first 6 bits only wait }
           QuadPos := 1;
           LeftChar := Val;
         end;
       1:
         begin
           QuadPos := 2;
+          { 6 bits and 2 more make a byte }
           Out[OutLen] := Byte((LeftChar shl 2) or (Val shr 4));
           Inc(OutLen);
           LeftChar := Val and $0F;
@@ -301,6 +319,7 @@ begin    { streaming transliteration of binascii_a2b_base64 (3.12);
       2:
         begin
           QuadPos := 3;
+          { the 4 bits that are left and 4 more }
           Out[OutLen] := Byte((LeftChar shl 4) or (Val shr 2));
           Inc(OutLen);
           LeftChar := Val and $03;
@@ -308,6 +327,7 @@ begin    { streaming transliteration of binascii_a2b_base64 (3.12);
       3:
         begin
           QuadPos := 0;
+          { the last 2 bits and all 6 of this one }
           Out[OutLen] := Byte((LeftChar shl 6) or Val);
           Inc(OutLen);
           LeftChar := 0;
@@ -319,6 +339,7 @@ begin    { streaming transliteration of binascii_a2b_base64 (3.12);
   begin
     if QuadPos <> 0 then
     begin
+      { one character alone has only 6 bits, too few for a byte }
       if QuadPos = 1 then
         raise EBase64Error.Create('Invalid base64-encoded string: number ' +
           'of data characters (' + IntToStr(DataChars) +
@@ -343,6 +364,7 @@ var
 begin
   if Length(AltChars) <> 2 then
     raise EBase64Error.Create('altchars must be a string of length 2');
+  { turn the other characters back into + and / }
   T := TranslateChars(S, AltChars[1], '+');
   T := TranslateChars(T, AltChars[2], '/');
   Result := B64DecodeCore(T, False);
@@ -386,6 +408,7 @@ end;
 
 { ---- base32 ---- }
 
+{ five bytes give eight characters of 5 bits }
 function B32EncodeCore(const Data: TByteArray;
   const Alphabet: string): string;
 var
@@ -400,6 +423,7 @@ begin
   I := 0;
   while I < N do
   begin
+    { fill the last group with zeros }
     for J := 0 to 4 do
     begin
       if I + J < N then
@@ -407,11 +431,14 @@ begin
       else
         Buf[J] := 0;
     end;
+    { 40 bits in one number }
     C := (Int64(Buf[0]) shl 32) or (Int64(Buf[1]) shl 24) or
       (Int64(Buf[2]) shl 16) or (Int64(Buf[3]) shl 8) or Int64(Buf[4]);
     Chars := '';
     for K := 0 to 7 do
+      { take 5 bits at a time from the top }
       Chars := Chars + Alphabet[((C shr (35 - 5 * K)) and 31) + 1];
+    { the last group: how many characters the missing bytes make useless }
     if (Leftover > 0) and (I + 5 >= N) then
     begin
       if Leftover = 1 then
@@ -422,6 +449,7 @@ begin
         PadCount := 3
       else
         PadCount := 1;
+      { they become padding }
       for K := 8 - PadCount + 1 to 8 do
         Chars[K] := '=';
     end;
@@ -440,6 +468,8 @@ begin
   Result := B32EncodeCore(Data, B32HexAlphabet);
 end;
 
+{ CaseFold allows small letters; Map01 allows 0 for O, and 1 for the letter
+  that it names }
 function B32DecodeCore(const S: string; CaseFold: Boolean;
   const Map01: string; const Alphabet: string): TByteArray;
 var
@@ -460,11 +490,13 @@ begin    { raise sites marked }
     for I := 1 to Length(T) do
       T[I] := UpperChar(T[I]);
 
+  { the padding always fills the last group }
   if (Length(T) mod 8) <> 0 then
     raise EBase64Error.Create('Incorrect padding');
 
   L := Length(T);
   Data := T;
+  { count the padding at the end }
   while (Length(Data) > 0) and (Data[Length(Data)] = '=') do
     SetLength(Data, Length(Data) - 1);
   Pads := L - Length(Data);
@@ -475,16 +507,19 @@ begin    { raise sites marked }
   while I <= Length(Data) do
   begin
     Acc := 0;
+    { eight characters with 5 bits each }
     for J := 0 to 7 do
     begin
       if I + J <= Length(Data) then
       begin
         Val := B32Value(Data[I + J], Alphabet);
+        { also padding in the middle is wrong }
         if Val < 0 then
           raise EBase64Error.Create('Non-base32 digit found');
         Acc := (Acc shl 5) or Val;
       end;
     end;
+    { five bytes from the 40 bits }
     OutLen := Length(Out);
     SetLength(Out, OutLen + 5);
     for J := 0 to 4 do
@@ -494,6 +529,7 @@ begin    { raise sites marked }
 
   if Pads = 0 then
     { nothing to trim }
+  { only 1, 3, 4 and 6 are possible; each leaves a fixed number of bytes }
   else if Pads = 1 then
     Leftover := 4
   else if Pads = 3 then
@@ -537,6 +573,7 @@ end;
 
 { ---- base16 ---- }
 
+{ two characters for each byte }
 function B16Encode(const Data: TByteArray): string;
 var
   I: Integer;
@@ -567,6 +604,7 @@ begin    { raise sites marked }
   SetLength(Out, Length(T) div 2);
   for I := 0 to Length(Out) - 1 do
   begin
+    { the upper and the lower half of the byte }
     Hi := HexValue(T[2 * I + 1]);
     Lo := HexValue(T[2 * I + 2]);
     Out[I] := Byte((Hi shl 4) or Lo);
@@ -576,15 +614,18 @@ end;
 
 { ---- base85 (a85/b85) ---- }
 
+{ the alphabet of b85; it leaves out quotes, the comma and the backslash }
 const
   B85Alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%&()*+-;<=>?@^_`{|}~';
 
+{ the 85 characters from the exclamation mark to the letter u }
 function A85AlphabetStr: string;
 begin
   Result := '!' + '"' + '#$%&' + Chr(39) +
     '()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstu';
 end;
 
+{ four bytes as five digits to the base 85 }
 function Encode85Word(W: UInt32; const Alphabet: string): string;
 var
   D: array[0..4] of Integer;
@@ -592,6 +633,7 @@ var
   W2: UInt32;
 begin
   W2 := W;
+  { the last digit comes out first }
   for I := 4 downto 0 do
   begin
     D[I] := Integer(W2 mod 85);
@@ -613,6 +655,7 @@ var
 begin
   N := Length(Data);
   Padding := (4 - (N mod 4)) mod 4;  { Pascal mod keeps dividend sign }
+  { a whole number of words, filled with zeros }
   SetLength(Buf, N + Padding);
   for I := 0 to N - 1 do
     Buf[I] := Data[I];
@@ -624,8 +667,10 @@ begin
   begin
     W := (UInt32(Buf[4 * I]) shl 24) or (UInt32(Buf[4 * I + 1]) shl 16) or
       (UInt32(Buf[4 * I + 2]) shl 8) or UInt32(Buf[4 * I + 3]);
+    { four zero bytes have a short form in Ascii85 }
     if FoldNuls and (W = 0) then
       Chunk := 'z'
+    { four spaces as well, but only when asked for }
     else if FoldSpaces and (W = $20202020) then
       Chunk := 'y'
     else
@@ -633,8 +678,10 @@ begin
     SetLength(Chunks, Length(Chunks) + 1);
     Chunks[High(Chunks)] := Chunk;
   end;
+  { without Pad the characters that stand for the fill bytes are cut off }
   if (Padding > 0) and not Pad and (Length(Chunks) > 0) then
   begin
+    { the short form cannot be cut, so write it out first }
     if Chunks[High(Chunks)] = 'z' then
       Chunks[High(Chunks)] := StringOfChar(Alphabet[1], 5);
     SetLength(Chunks[High(Chunks)],
@@ -654,6 +701,7 @@ var
   LastLen: Integer;
 begin
   R := Encode85Core(Data, A85AlphabetStr, Pad, True, FoldSpaces);
+  { the marks that Adobe puts around the text }
   if Adobe then
     R := '<~' + R;
   if WrapCol <> 0 then
@@ -661,12 +709,14 @@ begin
     WC := WrapCol;
     if Adobe then
     begin
+      { the two characters of a mark must fit into one line }
       if WC < 2 then
         WC := 2;
     end
     else if WC < 1 then
       WC := 1;
     Chunks := nil;
+    { cut the text into lines }
     I := 1;
     while I <= Length(R) do
     begin
@@ -677,6 +727,7 @@ begin
     if Adobe and (Length(Chunks) > 0) then
     begin
       LastLen := Length(Chunks[High(Chunks)]);
+      { no room for the end mark in the last line: it gets a line of its own }
       if LastLen + 2 > WC then
       begin
         SetLength(Chunks, Length(Chunks) + 1);
@@ -696,6 +747,7 @@ begin
   Result := R;
 end;
 
+{ add the bytes at the end; gives the old length }
 function AppendBytes(var Out: TByteArray; const B: array of Byte): Integer;
 var
   I: Integer;
@@ -706,6 +758,7 @@ begin
     Out[Result + I] := B[I];
 end;
 
+{ IgnoreChars may stand anywhere in the text }
 function A85DecodeIgnore(const S: string; FoldSpaces: Boolean; Adobe: Boolean;
   const IgnoreChars: string): TByteArray;
 var
@@ -721,6 +774,7 @@ begin    { raise sites marked }
   B := S;
   if Adobe then
   begin
+    { the end mark is needed, the start mark is not }
     if (Length(B) < 2) or (Copy(B, Length(B) - 1, 2) <> '~>') then
       raise EBase64Error.Create(
         'Ascii85 encoded byte sequences must end with b''~>''');
@@ -732,6 +786,8 @@ begin    { raise sites marked }
   Out := nil;
   Curr := nil;
   { loop over B + 'uuuu' }
+  { four more of the highest digit fill the last group; what they add is cut
+    off at the end }
   for I := 1 to Length(B) + 4 do
   begin
     if I <= Length(B) then
@@ -743,10 +799,12 @@ begin    { raise sites marked }
       SetLength(Curr, Length(Curr) + 1);
       Curr[High(Curr)] := C;
       if Length(Curr) = 5 then
+      { five digits make four bytes }
       begin
         Acc := 0;
         for J := 0 to 4 do
           Acc := Acc * 85 + UInt64(Curr[J] - 33);
+        { five digits can hold more than 32 bits }
         if Acc > $FFFFFFFF then
           raise EBase64Error.Create('Ascii85 overflow');
         WordBytes[0] := Byte((Acc shr 24) and $FF);
@@ -757,6 +815,7 @@ begin    { raise sites marked }
         Curr := nil;
       end;
     end
+    { the short form for four zero bytes, only between groups }
     else if C = Byte(Ord('z')) then
     begin
       if Length(Curr) > 0 then
@@ -774,6 +833,8 @@ begin    { raise sites marked }
     else
       raise EBase64Error.CreateFmt('Non-Ascii85 digit found: %s', [Chr(C)]);
   end;
+  { the last group: as many bytes are too many as digits were missing; without
+    a last group these are the four digits that were added }
   Padding := 4 - Length(Curr);
   if Padding > 0 then
     SetLength(Out, Length(Out) - Padding);
@@ -813,6 +874,7 @@ var
 begin    { raise sites marked }
   B := S;
   Padding := (5 - (Length(B) mod 5)) mod 5;  { Pascal mod keeps dividend sign }
+  { the same trick with the highest digit of this alphabet }
   B := B + StringOfChar('~', Padding);
   Result := nil;
   I := 1;
@@ -846,6 +908,7 @@ end;
 const
   MAXBINSIZE = 57;    { (MAXLINESIZE // 4) * 3 with 76 characters a line }
 
+{ the old way for mail: lines of 76 characters }
 function EncodeBytes(const Data: TByteArray): string;
 var
   I: Integer;
@@ -870,24 +933,29 @@ begin
     Output.WriteBuffer(S[1], Length(S));
 end;
 
+{ the same from one stream to another }
 procedure EncodeStream(Input, Output: TStream);
 var
   Chunk: TByteArray;
   N, Got: Integer;
 begin
+  { read in pieces of one line }
   repeat
     Chunk := nil;
     SetLength(Chunk, MAXBINSIZE);
     N := 0;
+    { a stream may give less than it was asked for }
     repeat
       Got := Input.Read(Chunk[N], MAXBINSIZE - N);
       Inc(N, Got);
     until (Got <= 0) or (N = MAXBINSIZE);
     SetLength(Chunk, N);
     WriteText(Output, EncodeBytes(Chunk));
+  { the last piece was not full }
   until N < MAXBINSIZE;
 end;
 
+{ decode line by line }
 procedure DecodeStream(Input, Output: TStream);
 var
   Buffer: array[0..4095] of Char;
@@ -904,6 +972,7 @@ var
     Line := '';
   end;
 
+  { move a part of the buffer into the line, which may come in several parts }
   procedure Take(Count: Integer);
   var
     Part: string;
@@ -924,9 +993,11 @@ begin
         DecodeLine;
         Start := I + 1;
       end;
+    { the start of a line that goes on in the next block }
     if Got > Start then
       Take(Got - Start);
   until Got <= 0;
+  { the last line has no line end }
   if Line <> '' then
     DecodeLine;
 end;

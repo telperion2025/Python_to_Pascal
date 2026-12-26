@@ -139,15 +139,19 @@ var
   Places: TIntArray;
   I, Steps: Integer;
 begin
+  { an odd number has a middle }
   if (Width < 1) or not Odd(Width) then
     raise ENeuralError.Create('Decompose: the moving average takes an odd ' +
       'number of steps');
   Steps := X.Shape[1];
   Places := NeuralNets.CountUp(Steps + Width - 1, -(Width div 2));
   for I := 0 to High(Places) do
+    { beyond both ends the first and the last value are repeated }
     Places[I] := Math.EnsureRange(Places[I], 0, Steps - 1);
+  { the average runs along the last axis }
   Trend := G.Transpose(G.AvgPool1d(G.Transpose(G.Select(X, 1, Places)),
     Width, 1));
+  { the season is what the trend leaves over }
   Result := G.Sub(X, Trend);
 end;
 
@@ -172,6 +176,7 @@ begin
   FKind := Kind;
   FAverage := Average;
   Outputs := SeriesShape.Horizon * Loss.Width;
+  { one layer for the trend and one for the rest }
   if Kind = lkTrend then
   begin
     FTrend := TLinear.Create(SeriesShape.Window, Outputs);
@@ -204,6 +209,8 @@ begin
       end;
     else
       begin
+        { the last value is taken off and added again, so a new level does no
+          harm }
         Last := G.Slice(X, 1, SeriesShape.Window - 1, 1);
         Result := G.Add(FRest.Forward(G, G.Sub(X, Last)), Last);
       end;
@@ -227,6 +234,7 @@ begin
   Own('lin1', FFirst);
   FSecond := TLinear.Create(Hidden, Outputs);
   Own('lin2', FSecond);
+  { a direct way around both layers }
   FAround := TLinear.Create(Inputs, Outputs);
   Own('skip', FAround);
 end;
@@ -272,9 +280,11 @@ begin
       'or more');
   FOptions := Options;
   MakeEmbeddings;
+  { the values and static features in one row }
   Inputs := Form.Window + StaticWidth;
   if Form.Past > 0 then
   begin
+    { the features of each step are first made few }
     FPast := Block(Form.Past, Options.Hidden, Options.FeatureWidth);
     Own('hist_exog_projection', FPast);
     Inc(Inputs, Form.Window * Options.FeatureWidth);
@@ -289,6 +299,7 @@ begin
   Own('dense_encoder', FDense);
   for I := 1 to Options.Encoders do
   begin
+    { the first layer takes all inputs, later ones the hidden width }
     FDense.Append(Block(Inputs, Options.Hidden, Options.Hidden));
     Inputs := Options.Hidden;
   end;
@@ -297,13 +308,16 @@ begin
   for I := 1 to Options.Decoders do
   begin
     Outputs := Options.Hidden;
+    { the last one gives a small vector for each step of the horizon }
     if I = Options.Decoders then
       Outputs := Options.StepWidth * Form.Horizon;
     FDecoder.Append(Block(Options.Hidden, Options.Hidden, Outputs));
   end;
+  { the last block works on each step by itself, with its known features }
   FStep := Block(Options.StepWidth + Ord(Form.Known > 0) *
     Options.FeatureWidth, Options.StepHidden, Loss.Width);
   Own('temporal_decoder', FStep);
+  { a plain linear forecast is added to everything }
   FAround := TLinear.Create(Form.Window, Form.Horizon * Loss.Width);
   Own('global_skip', FAround);
 end;
@@ -322,6 +336,7 @@ var
 
 begin
   H := SeriesShape.Horizon;
+  { everything about the past, and the known future }
   Parts := TTensors.Create(Batch.History);
   if FPast <> nil then
     Put(FPast.Forward(G, Batch.Past));
@@ -337,6 +352,7 @@ begin
   X := FDecoder.Forward(G, FDense.Forward(G, G.Concat(Parts, 1)));
   X := G.Reshape(X, [Batch.Rows, H, FOptions.StepWidth]);
   if Known <> nil then
+    { only the known features of the horizon }
     X := G.Concat([X, G.Slice(Known, 1, SeriesShape.Window, H)], 2);
   X := G.Reshape(FStep.Forward(G, X), [Batch.Rows, H * Loss.Width]);
   Result := Shaped(G, G.Add(X, FAround.Forward(G, Batch.History)));
@@ -357,6 +373,7 @@ begin
     FWeight := NewParameter('affine_weight', Affine);
     FBias := NewParameter('affine_bias', Affine);
     for I := 0 to FWeight.Size - 1 do
+      { at first the factor changes nothing }
       FWeight.Data[I] := 1.0;
   end;
 end;
@@ -366,6 +383,7 @@ begin
   { no gradient goes through the mean and the spread }
   Result := G.Detach(X);
   if FFromLast then
+    { the last value of the window instead of the mean }
     FMean := G.Slice(Result, 1, X.Shape[1] - 1, 1)
   else
     FMean := G.Mean(Result, 1, True);
@@ -386,8 +404,10 @@ begin
   Slopes := nil;
   SetLength(Slopes, Length(Values));
   for I := 0 to High(Values) do
+    { the slope is 1 where the weight is used as it is }
     if Abs(Values[I]) > FEpsilon then
       Slopes[I] := 1.0
+    { the sign is kept }
     else if Values[I] < 0.0 then
       Values[I] := -FEpsilon
     else
@@ -399,6 +419,7 @@ function TReversibleNorm.Denormalize(G: TGraph; X: TTensor): TTensor;
 begin
   Result := X;
   if FWeight <> nil then
+    { the reverse of Normalize, in the reverse order }
     Result := G.Divide(G.Sub(X, FBias), Safe(G));
   Result := G.Add(G.Mul(Result, FSpread), FMean);
 end;
@@ -455,6 +476,7 @@ constructor TPlainBlock.Create(Steps, Series, Width: Integer;
 begin
   inherited Create;
   FDropout := Dropout;
+  { the momentum and the epsilon of the original }
   FStepNorm := TBatchNorm1d.Create(Series * Steps, 0.01, 0.001);
   Own('temporal_mixer.temporal_norm', FStepNorm);
   FSteps := TLinear.Create(Steps, Steps);
@@ -475,10 +497,13 @@ begin
   Rows := X.Shape[0];
   Steps := X.Shape[1];
   Series := X.Shape[2];
+  { the steps of all series in one row for the normalisation }
   Y := FStepNorm.Forward(G, G.Reshape(G.Transpose(X), [Rows, -1]));
+  { each series: a mix of its steps }
   Y := G.Relu(FSteps.Forward(G, G.Reshape(Y, [Rows, Series, Steps])));
   X := G.Add(X, G.Dropout(G.Transpose(Y), FDropout));
   Y := FSeriesNorm.Forward(G, G.Reshape(X, [Rows, -1]));
+  { each step: a mix of the series }
   Y := G.Relu(FSeries1.Forward(G, G.Reshape(Y, [Rows, Steps, Series])));
   Y := FSeries2.Forward(G, G.Dropout(Y, FDropout));
   Result := G.Add(X, G.Dropout(Y, FDropout));
@@ -496,6 +521,7 @@ end;
 
 function TStepMixer.Forward(G: TGraph; X: TTensor): TTensor;
 begin
+  { the layer mixes the last axis, so the steps go there }
   Result := G.Transpose(G.Relu(FLinear.Forward(G, G.Transpose(X))));
   Result := FNorm.Forward(G, G.Add(G.Dropout(Result, FDropout), X));
 end;
@@ -509,6 +535,7 @@ begin
   Own('feature_lin_1', FFirst);
   FSecond := TLinear.Create(Width, Outputs);
   Own('feature_lin_2', FSecond);
+  { only if the widths differ }
   if Inputs <> Outputs then
   begin
     FAround := TLinear.Create(Inputs, Outputs);
@@ -535,6 +562,7 @@ begin
   begin
     FStatic := TColumnMixer.Create(Steps, Statics, Width, Width, Dropout);
     Own('feature_mixer_stat', FStatic);
+    { the static features join the others }
     Inc(Inputs, Width);
   end;
   FSteps := TStepMixer.Create(Steps, Inputs, Dropout);
@@ -551,6 +579,7 @@ begin
   if FStatic <> nil then
   begin
     Beside := FStatic.Forward(G, Static);
+    { the same for all rows }
     X := G.Concat([X, G.Expand(Beside, [X.Shape[0], Beside.Shape[1],
       Beside.Shape[2]])], 2);
   end;
@@ -573,6 +602,7 @@ var
 begin
   inherited Create(Data, ALoss);
   Form := SeriesShape;
+  { the mixing across series needs them all at once }
   if not Data.Together then
     raise ENeuralError.Create('TMixerForecaster: the data has to take its ' +
       'series together');
@@ -581,12 +611,14 @@ begin
       'they need WithFeatures');
   if Length(Form.Cards) > 0 then
     raise ENeuralError.Create('TMixerForecaster: takes no categories');
+  { a distribution cannot be moved back by the mean and the spread }
   if Options.Reversible and (Loss is TDistributionLoss) then
     raise ENeuralError.Create('TMixerForecaster: Reversible does not fit ' +
       'a distribution');
   FWithFeatures := WithFeatures;
   N := Form.Channels;
   H := Form.Horizon;
+  { one factor and one shift for each series }
   if Options.Reversible then
   begin
     FNorm := TReversibleNorm.Create([1, 1, N]);
@@ -601,12 +633,15 @@ begin
         Options.Dropout);
       Own('mixing_layers.' + IntToStr(I), FBlocks[I]);
     end;
+    { from the steps of the window to those of the horizon }
     FOut := TLinear.Create(Form.Window, H * Loss.Width);
     Own('out', FOut);
     Exit;
   end;
+  { with features, the window is brought to the length of the horizon first }
   FProject := TLinear.Create(Form.Window, H);
   Own('temporal_projection', FProject);
+  { the values, the past features and the known ones of every series }
   FHistory := TColumnMixer.Create(H, N * (1 + Form.Past + Form.Known),
     Options.Width, Options.Width, Options.Dropout);
   Own('feature_mixer_hist', FHistory);
@@ -618,6 +653,7 @@ begin
     Own('feature_mixer_futr', FAhead);
     Inc(Inputs, Options.Width);
   end;
+  { the static features of all series together }
   Statics := N * Form.Static;
   if Statics > 0 then
   begin
@@ -644,6 +680,7 @@ function TMixerForecaster.RunPlain(G: TGraph; X: TTensor): TTensor;
 var
   Block: TModule;
 begin
+  { the shape stays the same from block to block }
   for Block in FBlocks do
     X := TPlainBlock(Block).Forward(G, X);
   { [batch, series, horizon, numbers] }
@@ -669,9 +706,12 @@ begin
   if Batch.Known <> nil then
     X := G.Concat([X, G.Transpose(G.Slice(Batch.Known, 1, 0, Form.Window))],
       2);
+  { features and series in one axis }
   X := G.Transpose(G.Reshape(X, [Rows, Form.Window, -1]));
+  { from the window to the horizon }
   X := G.Transpose(FProject.Forward(G, X));
   X := TColumnMixer(FHistory).Forward(G, X);
+  { the known features of the horizon }
   if FAhead <> nil then
     X := G.Concat([X, TColumnMixer(FAhead).Forward(G, G.Reshape(G.Transpose(
       G.Slice(Batch.Known, 1, Form.Window, Form.Horizon)), [Rows,
@@ -679,6 +719,7 @@ begin
   Static := nil;
   if FStatic <> nil then
   begin
+    { the same static numbers at every step }
     Static := G.Expand(G.Reshape(Batch.Static, [1, 1, -1]), [1,
       Form.Horizon, Batch.Static.Size]);
     Beside := TColumnMixer(FStatic).Forward(G, Static);

@@ -200,6 +200,7 @@ begin
   List[High(List)] := Item;
 end;
 
+{ names can come more than once, and the order is kept }
 procedure TFields.Add(const Name, Value: string);
 begin
   Append(Names, Name);
@@ -211,6 +212,7 @@ begin
   Result := Length(Names);
 end;
 
+{ the first value; the names do not care about capitals, as with headers }
 function TFields.Get(const Name, Default: string): string;
 var
   I: Integer;
@@ -230,6 +232,7 @@ begin
     Result := Result or SameText(Item, Name);
 end;
 
+{ as in a form or after the ? of an address }
 function TFields.Encoded: string;
 var
   I: Integer;
@@ -244,6 +247,7 @@ begin
   end;
 end;
 
+{ the reverse; True keeps names without a value }
 function ReadForm(const Text: string): TFields;
 var
   Pair: TNameValuePair;
@@ -254,6 +258,7 @@ begin
     Result.Add(Pair.Name, Pair.Value);
 end;
 
+{ random text that can stand in an address: 4 characters for 3 bytes }
 function NewText(Bytes: Integer): string;
 begin
   Result := Base64X.UrlsafeB64Encode(Cryptography.BytesOf(
@@ -266,12 +271,15 @@ end;
 
 function BasicAuth(const User, Password: string): string;
 begin
+  { the first colon ends the name, so the server would take it for a part of
+    the password }
   if Pos(':', User) > 0 then
     raise EWebAuth.Create('The name of a user cannot hold a colon');
   Result := 'Basic ' + Base64X.B64Encode(Cryptography.BytesOf(User + ':' +
     Password));
 end;
 
+{ what follows the scheme, or '' for another scheme }
 function AfterScheme(const Header, Scheme: string): string;
 begin
   Result := '';
@@ -279,6 +287,7 @@ begin
     Result := Trim(Copy(Header, Length(Scheme) + 2, MaxInt));
 end;
 
+{ for servers: False if there is no name and password in it }
 function ReadBasic(const Authorization: string; out User, Password: string):
   Boolean;
 var
@@ -298,6 +307,7 @@ begin
   Result := P > 0;
   if not Result then
     Exit;
+  { the password may have colons }
   User := Copy(Text, 1, P - 1);
   Password := Copy(Text, P + 1, MaxInt);
 end;
@@ -314,8 +324,12 @@ end;
 
 { ---- Challenges ---- }
 
+{ a server can offer several ways, in one header and separated by commas,
+  which also separate the parameters. So each word must be looked at to tell
+  what it is }
 function ParseChallenges(const Header: string): TChallenges;
 const
+  { the characters of a token in RFC 9110 }
   TOKEN = ['a'..'z', 'A'..'Z', '0'..'9', '!', '#', '$', '%', '&', '''',
     '*', '+', '-', '.', '^', '_', '`', '|', '~'];
 var
@@ -328,6 +342,7 @@ var
       Inc(P);
   end;
 
+  { the longest run of these characters }
   function Word(const Chars: TSysCharSet): string;
   var
     Start: Integer;
@@ -338,6 +353,7 @@ var
     Result := Copy(Header, Start, P - Start);
   end;
 
+  { a text in quotes, where a backslash takes the next character as it is }
   function Quoted: string;
   begin
     Result := '';
@@ -364,6 +380,8 @@ var
     repeat
       Inc(Q);
     until (Q > Length(Header)) or not (Header[Q] in [' ', #9]);
+    { == is the end of a base64 token, and = before a comma or the end is one
+      too }
     Result := Result and (Q <= Length(Header)) and
       not (Header[Q] in ['=', ',']);
   end;
@@ -379,9 +397,11 @@ begin
       Inc(P);
     if P > Length(Header) then
       Break;
+    { either the name of a parameter or that of a scheme }
     Name := Word(TOKEN);
     if Name = '' then
       raise EWebAuth.Create('This is no challenge: ' + Header);
+    { a parameter belongs to the scheme before it }
     if IsParam and (Result <> nil) then
     begin
       SkipBlanks;
@@ -390,6 +410,7 @@ begin
       if Copy(Header, P, 1) = '"' then
         Value := Quoted
       else
+        { some servers leave out the quotes around values that need them }
         Value := Word(TOKEN + ['/', '=', ':']);
       Result[High(Result)].Params.Add(LowerCase(Name), Value);
       Continue;
@@ -398,10 +419,12 @@ begin
     SetLength(Result, Length(Result) + 1);
     Result[High(Result)].Scheme := Name;
     if Copy(Header, P, 1) <> ' ' then
+      { a scheme without anything, such as Negotiate }
       Continue;
     SkipBlanks;
     Start := P;
     Value := Word(TOKEN + ['/']);
+    { not a parameter: then perhaps a token }
     if not IsParam then
     begin
       Value := Value + Word(['=']);
@@ -412,6 +435,7 @@ begin
         Continue;
       end;
     end;
+    { a parameter: go back and let the loop read it }
     P := Start;
   end;
 end;
@@ -419,12 +443,14 @@ end;
 { ---- Digest ---- }
 
 { False for an algorithm that is not known here }
+{ the algorithms of RFC 7616 and the old ones that servers still use }
 function DigestHash(const Algorithm: string; out Hash: THashName;
   out Session: Boolean): Boolean;
 var
   Name: string;
 begin
   Name := UpperCase(Algorithm);
+  { -sess: the password is hashed once per session }
   Session := Name.EndsWith('-SESS');
   if Session then
     SetLength(Name, Length(Name) - 5);
@@ -454,12 +480,18 @@ var
   end;
 
 begin
+  { raises, as the caller has checked it before }
   if not DigestHash(Algorithm, Hash, Session) then
     raise EWebAuth.Create('Unknown algorithm: ' + Algorithm);
+  { the password never goes over the line, only hashes with the nonce of the
+    server in them }
   A1 := H(User + ':' + Realm + ':' + Password);
   if Session then
     A1 := H(A1 + ':' + Nonce + ':' + ClientNonce);
+  { the request is in the hash, so an answer cannot be used for another
+    address }
   A2 := H(Method + ':' + Uri);
+  { without qop it is the old form of RFC 2069 }
   if Qop = '' then
     Result := H(A1 + ':' + Nonce + ':' + A2)
   else
@@ -467,6 +499,7 @@ begin
       Qop + ':' + A2);
 end;
 
+{ remembers the password for later challenges }
 constructor TDigestAuth.Create(const User, Password: string);
 begin
   inherited Create;
@@ -474,6 +507,7 @@ begin
   FPassword := Password;
 end;
 
+{ qop is a list; auth-int, which also covers the body, is not supported }
 function HasAuth(const Qop: string): Boolean;
 var
   Item: string;
@@ -483,6 +517,7 @@ begin
     Result := Result or SameText(Trim(Item), 'auth');
 end;
 
+{ takes the first challenge that it can answer; False if there is none }
 function TDigestAuth.Learn(const WwwAuthenticate: string): Boolean;
 var
   C: TChallenge;
@@ -497,6 +532,7 @@ begin
       HasAuth(C.Params.Get('qop'))) then
     begin
       FChallenge := C;
+      { the count belongs to the nonce }
       if FChallenge.Params.Get('nonce') <> FNonce then
         FCount := 0;
       FNonce := FChallenge.Params.Get('nonce');
@@ -504,17 +540,20 @@ begin
     end;
 end;
 
+{ from the second request on the answer can go along at once }
 function TDigestAuth.Ready: Boolean;
 begin
   Result := FNonce <> '';
 end;
 
+{ a text in quotes, with a backslash before quotes and backslashes }
 function QuotedText(const S: string): string;
 begin
   Result := '"' + StringReplace(StringReplace(S, '\', '\\',
     [rfReplaceAll]), '"', '\"', [rfReplaceAll]) + '"';
 end;
 
+{ the header for one request. ClientNonce is only given by tests }
 function TDigestAuth.Header(const Method, Uri, ClientNonce: string): string;
 var
   Nonce, Qop, Count: string;
@@ -523,6 +562,8 @@ begin
   if not Ready then
     raise EWebAuth.Create('There is no challenge yet');
   P := FChallenge.Params;
+  { the server refuses a count that it has seen, so nobody can send a request
+    twice }
   Inc(FCount);
   Count := LowerCase(IntToHex(FCount, 8));
   Nonce := ClientNonce;
@@ -536,6 +577,7 @@ begin
     QuotedText(Uri) + ', response="' + DigestResponse(P.Get('algorithm'),
     FUser, P.Get('realm'), FPassword, UpperCase(Method), Uri, FNonce, Count,
     Nonce, Qop) + '"';
+  { what the server wants back unchanged }
   if P.Has('opaque') then
     Result := Result + ', opaque=' + QuotedText(P.Get('opaque'));
   if P.Has('algorithm') then
@@ -545,6 +587,8 @@ begin
       '"';
 end;
 
+{ for servers: whether an answer is right. The nonce and the count have to be
+  checked by the caller }
 function CheckDigest(const Authorization, Method, User, Password: string):
   Boolean;
 var
@@ -554,12 +598,14 @@ begin
   Result := False;
   try
     List := ParseChallenges(Authorization);
+    { exactly one, and Digest }
     if (Length(List) <> 1) or not SameText(List[0].Scheme, 'Digest') then
       Exit;
     P := List[0].Params;
     if (P.Get('username') <> User) or ((P.Get('qop') <> '') and
       not SameText(P.Get('qop'), 'auth')) then
       Exit;
+    { compared in a constant time }
     Result := Cryptography.BytesEqual(LowerCase(P.Get('response')),
       DigestResponse(P.Get('algorithm'), User, P.Get('realm'), Password,
       Method, P.Get('uri'), P.Get('nonce'), P.Get('nc'), P.Get('cnonce'),
@@ -570,9 +616,11 @@ begin
   end;
 end;
 
+{ every request gets a signature over its method, address and parameters }
 { ---- OAuth 1 ---- }
 
 { all but letters, digits and - . _ ~ }
+{ RFC 5849 wants this and no other encoding; a blank is %20 and not a plus }
 function Strict(const S: string): string;
 begin
   Result := UrlParser.Quote(S, '~');
@@ -591,6 +639,7 @@ begin
   Result.Method := 'HMAC-SHA1';
 end;
 
+{ insertion sort: there are only a few fields }
 procedure Sort(var List: TStringArray);
 var
   I, J: Integer;
@@ -600,6 +649,7 @@ begin
   begin
     Item := List[I];
     J := I - 1;
+    { by the bytes, as the RFC demands, not by the rules of a language }
     while (J >= 0) and (CompareStr(List[J], Item) > 0) do
     begin
       List[J + 1] := List[J];
@@ -610,6 +660,7 @@ begin
 end;
 
 { name=value, encoded and in order }
+{ sorted by name, then by value }
 function Normalized(const Fields: TFields): string;
 var
   Lines: TStringArray;
@@ -629,6 +680,7 @@ end;
 function HostOf(const Url: TSplitResult): string;
 begin
   Result := LowerCase(Url.Netloc);
+  { a name and password in front do not belong to the host }
   if Pos('@', Result) > 0 then
     Result := Copy(Result, LastDelimiter('@', Result) + 1, MaxInt);
   if (Url.Scheme = 'http') and Result.EndsWith(':80') then
@@ -637,6 +689,7 @@ begin
     SetLength(Result, Length(Result) - 4);
 end;
 
+{ the header Authorization for one request }
 function OAuth1Header(const Auth: TOAuth1; const Method, Url: string;
   const Form: TFields; const Nonce: string; Time: Int64): string;
 var
@@ -646,6 +699,7 @@ var
   Key, Base, Signature: string;
   Hash: THashName;
 
+  { empty fields are left out }
   procedure Put(const Name, Value: string);
   begin
     if Value <> '' then
@@ -655,6 +709,7 @@ var
 begin
   Own.Names := nil;
   Own.Values := nil;
+  { a fresh one for each request, except in tests }
   if Nonce = '' then
     Put('oauth_nonce', NewText(16))
   else
@@ -669,16 +724,22 @@ begin
   Put('oauth_callback', Auth.Callback);
   Put('oauth_verifier', Auth.Verifier);
 
+  { signed are the parameters of the address, those of the form and those of
+    OAuth together }
   Parts := UrlParser.UrlSplit(Url);
   All := ReadForm(Parts.Query);
   for I := 0 to Form.Count - 1 do
     All.Add(Form.Names[I], Form.Values[I]);
   for I := 0 to Own.Count - 1 do
     All.Add(Own.Names[I], Own.Values[I]);
+  { an address without a path means / }
   if Parts.Path = '' then
     Parts.Path := '/';
+  { three parts, each encoded once more: method, address without its query,
+    parameters }
   Base := UpperCase(Method) + '&' + Strict(Parts.Scheme + '://' +
     HostOf(Parts) + Parts.Path) + '&' + Strict(Normalized(All));
+  { two secrets with an & between, which stays even if there is no token }
   Key := Strict(Auth.ClientSecret) + '&' + Strict(Auth.TokenSecret);
   Hash := hnSHA1;
   case Auth.Method of
@@ -689,6 +750,7 @@ begin
   else
     raise EWebAuth.Create('Unknown signature method: ' + Auth.Method);
   end;
+  { only over https: the secrets themselves are sent }
   if Auth.Method = 'PLAINTEXT' then
     Signature := Key
   else
@@ -698,6 +760,7 @@ begin
 
   Result := 'OAuth ';
   if Auth.Realm <> '' then
+    { the realm is not a part of the signature }
     Result := Result + 'realm="' + Auth.Realm + '", ';
   for I := 0 to Own.Count - 1 do
   begin
@@ -709,16 +772,21 @@ end;
 
 { ---- OAuth 2 ---- }
 
+{ comes back with the redirect, and shows that the answer belongs to our
+  question }
 function NewState: string;
 begin
   Result := NewText(24);
 end;
 
+{ 64 characters; RFC 7636 wants 43 to 128 }
 function NewPkceVerifier: string;
 begin
   Result := NewText(48);
 end;
 
+{ only the hash goes through the browser. The verifier is shown later to the
+  token server, so a stolen code is of no use }
 function PkceChallenge(const Verifier: string): string;
 begin
   Result := Base64X.UrlsafeB64Encode(Cryptography.BytesOf(
@@ -727,6 +795,7 @@ begin
     SetLength(Result, Length(Result) - 1);
 end;
 
+{ where the browser of the user is sent }
 function AuthorizationUrl(const Url, ClientId, State: string;
   const Scope: TStringArray; const RedirectUri, PkceVerifier: string):
   string;
@@ -740,6 +809,7 @@ begin
   if RedirectUri <> '' then
     F.Add('redirect_uri', RedirectUri);
   if Scope <> nil then
+    { scopes are separated by blanks }
     F.Add('scope', string.Join(' ', Scope));
   if State <> '' then
     F.Add('state', State);
@@ -748,12 +818,14 @@ begin
     F.Add('code_challenge', PkceChallenge(PkceVerifier));
     F.Add('code_challenge_method', 'S256');
   end;
+  { the address may have parameters already }
   if Pos('?', Url) > 0 then
     Result := Url + '&' + F.Encoded
   else
     Result := Url + '?' + F.Encoded;
 end;
 
+{ raises with the code of the RFC in a field, for programs to look at }
 procedure Refuse(const Code, Description: string);
 var
   E: EOAuth2;
@@ -766,6 +838,7 @@ begin
   raise E;
 end;
 
+{ takes the code out of the address to which the browser came back }
 function CodeOfRedirect(const Url, State: string): string;
 var
   F: TFields;
@@ -782,6 +855,8 @@ begin
     Refuse('missing_code', 'Missing code parameter in response.');
 end;
 
+{ the forms that are sent to the token server: this one changes the code into
+  a token }
 function CodeForm(const Code, ClientId, RedirectUri, PkceVerifier: string):
   TFields;
 begin
@@ -791,12 +866,14 @@ begin
   if ClientId <> '' then
     Result.Add('client_id', ClientId);
   Result.Add('code', Code);
+  { must be the same as in the first request, if there was one }
   if RedirectUri <> '' then
     Result.Add('redirect_uri', RedirectUri);
   if PkceVerifier <> '' then
     Result.Add('code_verifier', PkceVerifier);
 end;
 
+{ for programs that act for themselves, with no user }
 function ClientCredentialsForm(const Scope: TStringArray): TFields;
 begin
   Result.Names := nil;
@@ -806,6 +883,7 @@ begin
     Result.Add('scope', string.Join(' ', Scope));
 end;
 
+{ the password of the user goes to the program; RFC 9700 advises against it }
 function PasswordForm(const User, Password: string;
   const Scope: TStringArray): TFields;
 begin
@@ -818,6 +896,7 @@ begin
     Result.Add('scope', string.Join(' ', Scope));
 end;
 
+{ a new token without asking the user again }
 function RefreshForm(const RefreshToken: string): TFields;
 begin
   Result.Names := nil;
@@ -826,12 +905,15 @@ begin
   Result.Add('refresh_token', RefreshToken);
 end;
 
+{ reads the answer of a token server }
 function ReadToken(const Text: string; Now: Double): TOAuth2Token;
 var
   F: TFields;
   I: Integer;
   V: TJsonValue;
 
+  { some servers send numbers as text and the other way round, so all are read
+    as text }
   function Field(const Name: string): string;
   var
     K: Integer;
@@ -861,6 +943,7 @@ begin
         V.Values[I] := Json.JsonString(F.Values[I]);
     end;
   end;
+  { the errors come as JSON too }
   if Field('error') <> '' then
     Refuse(Field('error'), Field('error_description'));
   Result.AccessToken := Field('access_token');
@@ -869,6 +952,7 @@ begin
   Result.TokenType := Field('token_type');
   Result.RefreshToken := Field('refresh_token');
   Result.IdToken := Field('id_token');
+  { blanks or, at some servers, commas }
   Result.Scope := nil;
   if Field('scope') <> '' then
     Result.Scope := StringReplace(Field('scope'), ',', ' ', [rfReplaceAll])
@@ -876,16 +960,20 @@ begin
   Result.ExpiresAt := 0;
   if Now = 0 then
     Now := TimeX.PyTime;
+  { without a time the token counts as valid without an end }
   if StrToIntDef(Field('expires_in'), 0) > 0 then
     Result.ExpiresAt := Now + StrToInt(Field('expires_in'));
+  { all fields, for what is special about a server }
   Result.Data := V;
 end;
 
+{ Within: some seconds before the end, for the way to the server }
 function TOAuth2Token.Expired(Within: Double): Boolean;
 begin
   Result := (ExpiresAt > 0) and (ExpiresAt - Within <= TimeX.PyTime);
 end;
 
+{ the only type in use; others would need a signature }
 function TOAuth2Token.Header: string;
 begin
   if (TokenType <> '') and not SameText(TokenType, 'bearer') then
@@ -896,6 +984,7 @@ end;
 
 { ---- AWS ---- }
 
+{ the token is only there for temporary keys }
 function AwsKeys(const AccessKey, SecretKey, SessionToken: string): TAwsKeys;
 begin
   Result.AccessKey := AccessKey;
@@ -903,6 +992,7 @@ begin
   Result.SessionToken := SessionToken;
 end;
 
+{ UTC, in the short form of ISO 8601 }
 function AwsTime(Time: Int64): string;
 begin
   if Time = 0 then
@@ -916,11 +1006,13 @@ var
   Part: string;
   Parts: TStringArray;
 begin
+  { no path at all is / }
   if Path = '' then
     Exit('/');
   if Service = 's3' then
     Exit(Path);
   Parts := nil;
+  { parts with dots are resolved, and double slashes become one }
   for Part in Path.Split(['/']) do
     if Part = '..' then
     begin
@@ -932,6 +1024,7 @@ begin
   Result := '/' + string.Join('/', Parts);
   if Path.EndsWith('/') and (Parts <> nil) then
     Result := Result + '/';
+  { encoded, though it was already }
   Result := UrlParser.Quote(Result, '/~');
 end;
 
@@ -942,6 +1035,8 @@ begin
     TStringSplitOptions.ExcludeEmpty));
 end;
 
+{ the key for the signature is good only for one day, region and service, so
+  the secret key itself never leaves this program }
 function AwsSignature(const Keys: TAwsKeys; const Region, Service, Date,
   Request: string): string;
 var
@@ -949,15 +1044,19 @@ var
 begin
   Scope := Copy(Date, 1, 8) + '/' + Region + '/' + Service +
     '/aws4_request';
+  { HMAC with SHA-256, the default of Hmac, each result being the key of the
+    next }
   Key := Cryptography.Hmac('AWS4' + Keys.SecretKey, Copy(Date, 1, 8));
   Key := Cryptography.Hmac(Key, Region);
   Key := Cryptography.Hmac(Key, Service);
   Key := Cryptography.Hmac(Key, 'aws4_request');
+  { signed is the hash of the request, with the time and the scope }
   Result := Cryptography.ToHex(Cryptography.Hmac(Key, 'AWS4-HMAC-SHA256'#10 +
     Date + #10 + Scope + #10 + Cryptography.ToHex(Cryptography.Digest(
     Request))));
 end;
 
+{ returns the headers that have to be added to the request }
 function AwsSign(const Keys: TAwsKeys; const Region, Service, Method, Url:
   string; const Headers: TFields; const Body: string; Time: Int64):
   TFields;
@@ -969,19 +1068,23 @@ var
 begin
   Parts := UrlParser.UrlSplit(Url);
   Date := AwsTime(Time);
+  { the body is covered by its hash, also if it is empty }
   BodyHash := Cryptography.ToHex(Cryptography.Digest(Body));
   Result.Names := nil;
   Result.Values := nil;
   Result.Add('X-Amz-Date', Date);
   if Keys.SessionToken <> '' then
     Result.Add('X-Amz-Security-Token', Keys.SessionToken);
+  { S3 wants the hash in a header as well }
   if Service = 's3' then
     Result.Add('X-Amz-Content-SHA256', BodyHash);
   { host and all that was given are signed }
   List := TStringArray.Create('host'#1 + HostOf(Parts));
+  { #1 between name and value sorts before any character of a name }
   for I := 0 to Result.Count - 1 do
     Append(List, LowerCase(Result.Names[I]) + #1 + Result.Values[I]);
   for I := 0 to Headers.Count - 1 do
+    { the host comes from the address }
     if not SameText(Headers.Names[I], 'host') then
       Append(List, LowerCase(Trim(Headers.Names[I])) + #1 +
         OneLine(Headers.Values[I]));
@@ -994,17 +1097,22 @@ begin
     Lines := Lines + Copy(List[I], 1, P - 1) + ':' + Copy(List[I], P + 1,
       MaxInt) + #10;
     if I > 0 then
+      { the names that are signed, so that the server knows which to look at }
       Names := Names + ';';
     Names := Names + Copy(List[I], 1, P - 1);
   end;
   Result.Add('Authorization', 'AWS4-HMAC-SHA256 Credential=' +
     Keys.AccessKey + '/' + Copy(Date, 1, 8) + '/' + Region + '/' + Service +
     '/aws4_request, SignedHeaders=' + Names + ', Signature=' +
+    { the canonical request: method, path, query, headers, their names, hash
+      of the body }
     AwsSignature(Keys, Region, Service, Date, UpperCase(Method) + #10 +
     AwsPath(Parts.Path, Service) + #10 + Normalized(ReadForm(Parts.Query)) +
     #10 + Lines + #10 + Names + #10 + BodyHash));
 end;
 
+{ an address that is good for some time without any headers, for example to
+  hand out a file }
 function AwsPresign(const Keys: TAwsKeys; const Region, Service, Method,
   Url: string; Expires: Integer; Time: Int64): string;
 var
@@ -1015,6 +1123,7 @@ begin
   Parts := UrlParser.UrlSplit(Url);
   Date := AwsTime(Time);
   F := ReadForm(Parts.Query);
+  { all goes into the query, and the query is signed }
   F.Add('X-Amz-Algorithm', 'AWS4-HMAC-SHA256');
   F.Add('X-Amz-Credential', Keys.AccessKey + '/' + Copy(Date, 1, 8) + '/' +
     Region + '/' + Service + '/aws4_request');
@@ -1024,6 +1133,7 @@ begin
   if Keys.SessionToken <> '' then
     F.Add('X-Amz-Security-Token', Keys.SessionToken);
   if Service = 's3' then
+    { the body is not known yet }
     BodyHash := 'UNSIGNED-PAYLOAD'
   else
     BodyHash := Cryptography.ToHex(Cryptography.Digest(''));

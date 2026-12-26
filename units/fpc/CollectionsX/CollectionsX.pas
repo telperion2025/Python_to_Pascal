@@ -659,6 +659,7 @@ function NewDeque(MaxLen: Integer): TDeque;
 begin
   if MaxLen < 0 then
     raise ECollectionsError.Create('maxlen must be non-negative');
+  { no items yet; MaxLen stays with the record and is applied at each append }
   Result.Items := nil;
   Result.MaxLen := MaxLen;
 end;
@@ -670,12 +671,14 @@ end;
 
 procedure DequeTrimRight(var D: TDeque);
 begin
+  { 0 means that there is no limit }
   if (D.MaxLen > 0) and (Length(D.Items) > D.MaxLen) then
     SetLength(D.Items, D.MaxLen);
 end;
 
 procedure DequeDropLeftmost(var D: TDeque);
 begin
+  { move all items but the first one place to the left }
   if Length(D.Items) > 1 then
     Move(D.Items[1], D.Items[0],
       (Length(D.Items) - 1) * SizeOf(Double));
@@ -684,6 +687,7 @@ end;
 
 procedure DequeAppend(var D: TDeque; V: Double);
 begin
+  { grow first, then drop from the other end when the limit is passed }
   SetLength(D.Items, Length(D.Items) + 1);
   D.Items[High(D.Items)] := V;
   if (D.MaxLen > 0) and (Length(D.Items) > D.MaxLen) then
@@ -693,10 +697,12 @@ end;
 procedure DequeAppendLeft(var D: TDeque; V: Double);
 begin
   SetLength(D.Items, Length(D.Items) + 1);
+  { make room at the front; Move copes with the overlap }
   if Length(D.Items) > 1 then
     Move(D.Items[0], D.Items[1],
       (Length(D.Items) - 1) * SizeOf(Double));
   D.Items[0] := V;
+  { a deque that is full loses its last item }
   DequeTrimRight(D);
 end;
 
@@ -728,6 +734,7 @@ procedure DequeExtendLeft(var D: TDeque; const A: array of Double);
 var
   I: Integer;
 begin
+  { one at a time, so the items end up in reverse order, as in Python }
   for I := 0 to High(A) do
     DequeAppendLeft(D, A[I]);
 end;
@@ -740,10 +747,12 @@ begin
   L := Length(D.Items);
   if L = 0 then
     Exit;
+  { bring N into 0..L-1; "mod" keeps the sign of N in Pascal }
   R := ((N mod L) + L) mod L;
   if R = 0 then
     Exit;
   SetLength(Tmp, L);
+  { the item at place I comes from R places before it }
   for I := 0 to L - 1 do
     Tmp[I] := D.Items[(I - R + L) mod L];
   D.Items := Tmp;
@@ -759,6 +768,7 @@ var
   I, J: Integer;
   Tmp: Double;
 begin
+  { swap from both ends towards the middle }
   I := 0;
   J := High(D.Items);
   while I < J do
@@ -776,6 +786,7 @@ var
   Idx: Integer;
 begin
   Idx := Index;
+  { a negative index counts from the end }
   if Idx < 0 then
     Inc(Idx, Length(D.Items));
   if (Idx < 0) or (Idx > High(D.Items)) then
@@ -788,6 +799,7 @@ var
   I: Integer;
 begin
   Result := 0;
+  { NaN equals nothing, itself included }
   if MathX.IsNaN(V) then
     Exit;
   for I := 0 to High(D.Items) do
@@ -800,6 +812,7 @@ var
   I, Idx: Integer;
 begin
   Idx := -1;
+  { the first match only }
   if not MathX.IsNaN(V) then
     for I := 0 to High(D.Items) do
       if (not MathX.IsNaN(D.Items[I])) and (D.Items[I] = V) then
@@ -809,6 +822,7 @@ begin
       end;
   if Idx < 0 then
     raise ECollectionsError.Create('deque.remove(x): x not in deque');
+  { close the gap }
   if Idx < High(D.Items) then
     Move(D.Items[Idx + 1], D.Items[Idx],
       (Length(D.Items) - Idx - 1) * SizeOf(Double));
@@ -820,6 +834,7 @@ end;
 procedure CounterFromMapOrder(const CMap: THashMap;
   out KeysBytes: TBytesArray; out Values: TDoubleArray);
 begin
+  { both lists follow the order in which the keys came in }
   HashMapKeys(CMap, KeysBytes);
   HashMapValues(CMap, Values);
 end;
@@ -830,11 +845,14 @@ var
   I, J, TmpI: Integer;
   TmpC: Int64;
 begin
+  { insertion sort; Order moves along with Counts }
   for I := 1 to High(Order) do
   begin
     TmpI := Order[I];
     TmpC := Counts[I];
     J := I - 1;
+    { "<" and not "<=": equal counts keep their order, as most_common()
+      promises }
     while (J >= 0) and (Counts[J] < TmpC) do
     begin
       Counts[J + 1] := Counts[J];
@@ -850,6 +868,7 @@ end;
 
 function NewCounterD: TCounterD;
 begin
+  { a record on the stack holds chance values, so every field is set }
   Result.Map.Keys := nil;
   Result.Map.Values := nil;
   Result.Map.Used := nil;
@@ -873,6 +892,7 @@ procedure CounterAddElem(var C: TCounterD; V: Double);
 var
   Cur: Double;
 begin
+  { a key that is missing starts at 1 }
   if HashMapGetDouble(C.Map, V, Cur) then
     HashMapPutDouble(C.Map, V, Cur + 1)
   else
@@ -897,6 +917,7 @@ begin
   begin
     if HashMapGetDouble(C.Map, A[I], Cur) then
       HashMapPutDouble(C.Map, A[I], Cur - 1)
+    { a count may become negative, as in Python }
     else
       HashMapPutDouble(C.Map, A[I], -1);
   end;
@@ -909,6 +930,7 @@ begin
   if HashMapGetDouble(C.Map, V, Cur) then
     Result := System.Trunc(Cur)
   else
+    { a missing key counts as 0 and is not added }
     Result := 0;
 end;
 
@@ -938,12 +960,14 @@ var
   D: Double;
   Bits: UInt64;
 begin
+  { the keys come as bytes, with the counts in the same order }
   CounterFromMapOrder(C.Map, KB, Vals);
   SetLength(Order, Length(KB));
   Counts := nil;
   SetLength(Counts, Length(KB));
   for I := 0 to High(KB) do
   begin
+    { Order remembers where each count came from }
     Order[I] := I;
     Counts[I] := System.Trunc(Vals[I]);
   end;
@@ -953,6 +977,7 @@ begin
   for I := 0 to High(KB) do
   begin
     Bits := 0;
+    { the key is the 8 bytes of the Double }
     Move(KB[Order[I]][0], Bits, 8);
     Move(Bits, D, SizeOf(D));
     Keys[I] := D;
@@ -968,10 +993,12 @@ var
 begin
   Keys := nil;
   Counts := nil;
+  { 0 or less gives nothing }
   if N <= 0 then
     Exit;
   CounterMostCommonAllD(C, AllKeys, AllCounts);
   Take := N;
+  { no more than there are }
   if Take > Length(AllKeys) then
     Take := Length(AllKeys);
   SetLength(Keys, Take);
@@ -998,11 +1025,13 @@ begin
   for I := 0 to High(KB) do
   begin
     N := System.Trunc(Vals[I]);
+    { negative counts and zeros are left out }
     if N <= 0 then
       Continue;
     Bits := 0;
     Move(KB[I][0], Bits, 8);
     Move(Bits, D, SizeOf(D));
+    { the key as many times as its count }
     for J := 1 to N do
     begin
       SetLength(Result, Length(Result) + 1);
@@ -1024,6 +1053,7 @@ begin
   HashMapInit(Result.Map);
   CounterMostCommonAllD(A, KeysA, CountsA);
   CounterMostCommonAllD(B, KeysB, CountsB);
+  { first the keys of A, with their partner in B if there is one }
   for I := 0 to High(KeysA) do
   begin
     VA := CountsA[I];
@@ -1035,6 +1065,7 @@ begin
         VB := CountsB[J];
         Found := True;
       end;
+    { 0 adds, 1 subtracts, 2 takes the larger and 3 the smaller count }
     case Op of
       0: VR := VA + VB;
       1: VR := VA - VB;
@@ -1042,9 +1073,11 @@ begin
       else
         if VA < VB then VR := VA else VR := VB;
     end;
+    { only positive counts survive, as with Python's operators }
     if VR > 0 then
       CounterSetD(Result, KeysA[I], Integer(VR));
   end;
+  { then the keys that only B has; A counts as 0 for them }
   for I := 0 to High(KeysB) do
   begin
     Found := False;
@@ -1059,6 +1092,7 @@ begin
         1: VR := -VB;
         2: VR := VB;
         else
+          { the smaller count can not be positive here }
           VR := 0;
       end;
       if VR > 0 then
@@ -1160,6 +1194,7 @@ begin
   SetLength(Keys, Length(KB));
   for I := 0 to High(KB) do
   begin
+    { turn the bytes back into a string }
     SetLength(Keys[I], Length(KB[Order[I]]));
     Move(KB[Order[I]][0], Keys[I][1], Length(KB[Order[I]]));
   end;
@@ -1212,8 +1247,10 @@ begin
     if N <= 0 then
       Continue;
     S := '';
+    { turn the bytes back into a string }
     SetLength(S, Length(KB[I]));
     Move(KB[I][0], S[1], Length(KB[I]));
+    { the key as many times as its count }
     for J := 1 to N do
     begin
       SetLength(Result, Length(Result) + 1);
@@ -1226,6 +1263,7 @@ end;
 
 function NewDefaultDict(Factory: TFactoryFunc): TDefaultDict;
 begin
+  { set every field, as the result may hold chance values }
   Result.Map.Keys := nil;
   Result.Map.Values := nil;
   Result.Map.Used := nil;
@@ -1239,12 +1277,15 @@ end;
 
 function DefaultDictGet(var D: TDefaultDict; Key: Double): Double;
 begin
+  { a key that exists needs no factory }
   if HashMapGetDouble(D.Map, Key, Result) then
     Exit;
+  { without a factory a missing key gets 0 }
   if Assigned(D.Factory) then
     Result := D.Factory()
   else
     Result := 0.0;
+  { as in Python, reading a missing key stores it }
   HashMapPutDouble(D.Map, Key, Result);
 end;
 
@@ -1258,6 +1299,7 @@ end;
 
 function NewChainMap(const First: THashMap): TChainMap;
 begin
+  { the first map shares its arrays with the variable of the caller }
   Result.Maps := nil;
   SetLength(Result.Maps, 1);
   Result.Maps[0] := First;
@@ -1268,6 +1310,7 @@ var
   I: Integer;
 begin
   SetLength(C.Maps, Length(C.Maps) + 1);
+  { the new map goes to the front, so it is searched first }
   for I := High(C.Maps) downto 1 do
     C.Maps[I] := C.Maps[I - 1];
   C.Maps[0] := M;
@@ -1280,6 +1323,7 @@ var
 begin
   Result := False;
   Value := 0.0;
+  { the first map that has the key wins }
   for I := 0 to High(C.Maps) do
     if HashMapGetDouble(C.Maps[I], Key, Value) then
     begin
@@ -1291,6 +1335,7 @@ end;
 procedure ChainMapPutDouble(var C: TChainMap; Key: Double;
   Value: Double);
 begin
+  { writing only ever touches the first map }
   if Length(C.Maps) = 0 then
     raise ECollectionsError.Create('chain map has no maps');
   HashMapPutDouble(C.Maps[0], Key, Value);
@@ -1314,6 +1359,7 @@ begin
   for I := 1 to Length(S) do
   begin
     B := Byte(Ord(S[I]));
+    { a quote of the same kind needs a backslash }
     if S[I] = Q then
       Result := Result + Chr(92) + Q
     else
@@ -1323,6 +1369,7 @@ begin
         13: Result := Result + Chr(92) + 'r';
         9: Result := Result + Chr(92) + 't';
       else
+        { other control characters as \xNN }
         if (B < 32) or (B = 127) then
           Result := Result + Format('\x%.2x', [B])
         else
@@ -1337,6 +1384,7 @@ begin
   { Integral Doubles print as ints (documented adaptation: the
     numeric containers here hold Doubles, but CPython examples
     overwhelmingly use int counts/elements). }
+  { up to 2^53 every whole number is exact in a Double }
   if (V <= 9007199254740992.0) and (V >= -9007199254740992.0) and
     (V = System.Trunc(V)) then
     Result := IntToStr(System.Trunc(V))
@@ -1348,6 +1396,7 @@ function StrFromKeyBytes(const KB: TByteArray): string;
 begin
   Result := '';
   SetLength(Result, Length(KB));
+  { Result[1] exists only when there is something to copy }
   if Length(KB) > 0 then
     Move(KB[0], Result[1], Length(KB));
 end;
@@ -1357,6 +1406,7 @@ var
   Bits: UInt64;
 begin
   Bits := 0;
+  { fewer than 8 bytes is no Double key: the result is 0 }
   if Length(KB) >= 8 then
     Move(KB[0], Bits, 8);
   Move(Bits, Result, SizeOf(Result));
@@ -1369,6 +1419,7 @@ var
   I: Integer;
   Key: string;
 begin
+  { clear whatever the target held before }
   Dest.Keys := nil;
   Dest.Values := nil;
   Dest.Used := nil;
@@ -1383,6 +1434,7 @@ begin
   HashMapValues(Src, Vals);
   for I := 0 to High(KB) do
   begin
+    { the bytes are copied as they are, so Double keys survive as well }
     Key := StrFromKeyBytes(KB[I]);
     HashMapPutString(Dest, Key, Vals[I]);
   end;
@@ -1421,8 +1473,10 @@ begin
     Lo := 0;
     Hi := Len;
     if HasStart then
+    { a missing start means the beginning }
     begin
       Lo := Start;
+      { negative places count from the end, then come the limits }
       if Lo < 0 then
         Lo := Lo + Len;
       if Lo < 0 then
@@ -1430,6 +1484,7 @@ begin
       else if Lo > Len then
         Lo := Len;
     end;
+    { a missing stop means the end }
     if HasStop then
     begin
       Hi := Stop;
@@ -1440,6 +1495,7 @@ begin
       else if Hi > Len then
         Hi := Len;
     end;
+    { every Step-th place before Hi }
     I := Lo;
     while I < Hi do
     begin
@@ -1450,6 +1506,7 @@ begin
   end
   else
   begin
+    { going backwards: from the last item down to the first }
     Lo := Len - 1;
     Hi := -1;
     if HasStart then
@@ -1458,6 +1515,7 @@ begin
       if Lo < 0 then
         Lo := Lo + Len;
       if Lo < 0 then
+        { -1 stands for the place before the first item }
         Lo := -1
       else if Lo >= Len then
         Lo := Len - 1;
@@ -1472,6 +1530,7 @@ begin
       else if Hi >= Len then
         Hi := Len - 1;
     end;
+    { every place above Hi, going down }
     I := Lo;
     while I > Hi do
     begin
@@ -1485,6 +1544,7 @@ end;
 procedure NormRange(Len, Start, Stop: Integer;
   out Lo, Hi: Integer);
 begin
+  { the same limits as in a slice with step 1 }
   Lo := Start;
   if Lo < 0 then
     Lo := Lo + Len;
@@ -1521,6 +1581,7 @@ begin
   NormRange(Length(D.Items), Start, Stop, Lo, Hi);
   if not MathX.IsNaN(V) then
     for I := Lo to Hi - 1 do
+      { the first match in the range }
       if (not MathX.IsNaN(D.Items[I])) and (D.Items[I] = V) then
         Exit(I);
   raise ECollectionsError.Create(
@@ -1536,6 +1597,7 @@ procedure DequeInsert(var D: TDeque; Index: Integer; V: Double);
 var
   Idx, I: Integer;
 begin
+  { out of range goes to the nearest end, as with list.insert() }
   Idx := Index;
   if Idx < 0 then
     Idx := Idx + Length(D.Items);
@@ -1544,9 +1606,11 @@ begin
   if Idx > Length(D.Items) then
     Idx := Length(D.Items);
   SetLength(D.Items, Length(D.Items) + 1);
+  { make room at Idx, starting at the end }
   for I := High(D.Items) downto Idx + 1 do
     D.Items[I] := D.Items[I - 1];
   D.Items[Idx] := V;
+  { over the limit: drop an item at the end away from the insertion }
   if (D.MaxLen > 0) and (Length(D.Items) > D.MaxLen) then
   begin
     if Idx <= 0 then
@@ -1561,6 +1625,7 @@ var
   Idx: Integer;
 begin
   Idx := Index;
+  { a negative index counts from the end }
   if Idx < 0 then
     Idx := Idx + Length(D.Items);
   if (Idx < 0) or (Idx > High(D.Items)) then
@@ -1574,6 +1639,7 @@ var
 begin
   Result.MaxLen := D.MaxLen;
   Result.Items := nil;
+  { copy the items one by one, so the two do not share an array }
   SetLength(Result.Items, Length(D.Items));
   for I := 0 to High(D.Items) do
     Result.Items[I] := D.Items[I];
@@ -1590,6 +1656,7 @@ var
 begin
   HashMapKeys(C.Map, KB);
   HashMapValues(C.Map, Vals);
+  { collect first, as the map must not change while it is being read }
   ToDel := nil;
   for I := 0 to High(KB) do
     if not (Vals[I] > 0) then
@@ -1597,6 +1664,7 @@ begin
       SetLength(ToDel, Length(ToDel) + 1);
       ToDel[High(ToDel)] := DoubleFromKeyBytes(KB[I]);
     end;
+  { now delete them }
   for I := 0 to High(ToDel) do
     HashMapDelete(C.Map, DoubleKeyBytes(ToDel[I]));
 end;
@@ -1611,6 +1679,7 @@ begin
   HashMapKeys(C.Map, KB);
   HashMapValues(C.Map, Vals);
   for I := 0 to High(KB) do
+    { zeros and negative counts are left out }
     if Vals[I] > 0 then
       HashMapPutDouble(Result.Map, DoubleFromKeyBytes(KB[I]), Vals[I]);
 end;
@@ -1625,6 +1694,7 @@ begin
   HashMapKeys(C.Map, KB);
   HashMapValues(C.Map, Vals);
   for I := 0 to High(KB) do
+    { only negative counts are positive after the change of sign }
     if Vals[I] < 0 then
       HashMapPutDouble(Result.Map, DoubleFromKeyBytes(KB[I]), -Vals[I]);
 end;
@@ -1637,6 +1707,7 @@ var
   Cur: Double;
 begin
   CounterMostCommonAllD(Other, Keys, Counts);
+  { add up, a missing count being 0 }
   for I := 0 to High(Keys) do
   begin
     if HashMapGetDouble(C.Map, Keys[I], Cur) then
@@ -1644,6 +1715,7 @@ begin
     else
       HashMapPutDouble(C.Map, Keys[I], Counts[I]);
   end;
+  { the result keeps only positive counts }
   CounterKeepPositiveD(C);
 end;
 
@@ -1655,6 +1727,7 @@ var
   Cur: Double;
 begin
   CounterMostCommonAllD(Other, Keys, Counts);
+  { subtract, a missing count being 0 }
   for I := 0 to High(Keys) do
   begin
     if HashMapGetDouble(C.Map, Keys[I], Cur) then
@@ -1675,6 +1748,7 @@ begin
   CounterMostCommonAllD(Other, Keys, Counts);
   for I := 0 to High(Keys) do
   begin
+    { the larger of the two counts }
     if HashMapGetDouble(C.Map, Keys[I], Cur) then
     begin
       if Counts[I] > Cur then
@@ -1698,6 +1772,7 @@ begin
   for I := 0 to High(KB) do
   begin
     Key := DoubleFromKeyBytes(KB[I]);
+    { a key that Other lacks counts as 0 and is dropped below }
     OV := CounterGetD(Other, Key);
     if OV < Vals[I] then
       HashMapPutDouble(C.Map, Key, OV)
@@ -1719,6 +1794,7 @@ var
 
   procedure Cmp(V1, V2: Double);
   begin
+    { one failed comparison makes the whole answer False }
     if Mode = 0 then
       Result := Result and (V1 = V2)
     else if Mode = 1 then
@@ -1731,12 +1807,14 @@ begin
   Result := True;
   CounterMostCommonAllD(A, AK, CA);
   CounterMostCommonAllD(B, BK, CB);
+  { all keys of A }
   for I := 0 to High(AK) do
   begin
     VA := CounterGetD(A, AK[I]);
     VB := CounterGetD(B, AK[I]);
     Cmp(VA, VB);
   end;
+  { and the keys that only B has }
   for I := 0 to High(BK) do
   begin
     Found := False;
@@ -1764,6 +1842,7 @@ end;
 
 function CounterLtD(const A, B: TCounterD): Boolean;
 begin
+  { less in at least one count and more in none }
   Result := CounterLeD(A, B) and not CounterEqD(A, B);
 end;
 
@@ -1784,6 +1863,7 @@ var
   I: Integer;
   Key, Cur: Double;
 begin
+  { the counts of the map are added to those of the counter }
   HashMapKeys(M, KB);
   HashMapValues(M, Vals);
   for I := 0 to High(KB) do
@@ -1798,6 +1878,7 @@ end;
 
 procedure CounterDelD(var C: TCounterD; V: Double);
 begin
+  { a missing key is no error, unlike with a dict }
   HashMapDelete(C.Map, DoubleKeyBytes(V));
 end;
 
@@ -1813,8 +1894,10 @@ var
   Counts: TInt64Array;
   I: Integer;
 begin
+  { an empty counter has no braces }
   if HashMapCount(C.Map) = 0 then
     Exit('Counter()');
+  { the largest count first, as in Python }
   CounterMostCommonAllD(C, Keys, Counts);
   Result := 'Counter({';
   for I := 0 to High(Keys) do
@@ -1836,6 +1919,7 @@ var
 begin
   for I := 0 to High(A) do
   begin
+    { a missing key goes from 0 to -1 }
     if HashMapGetString(C.Map, A[I], Cur) then
       HashMapPutString(C.Map, A[I], Cur - 1)
     else
@@ -1867,6 +1951,7 @@ var
   Key: string;
   Cur: Double;
 begin
+  { the counts of the map are added to those of the counter }
   HashMapKeys(M, KB);
   HashMapValues(M, Vals);
   for I := 0 to High(KB) do
@@ -1881,6 +1966,7 @@ end;
 
 procedure CounterDelS(var C: TCounterS; const V: string);
 begin
+  { a missing key is no error, unlike with a dict }
   HashMapDelete(C.Map, StringKeyBytes(V));
 end;
 
@@ -1895,6 +1981,7 @@ begin
   Result := NewCounterS;
   CounterRankedS(A, KeysA, CountsA);
   CounterRankedS(B, KeysB, CountsB);
+  { first the keys of A, with their partner in B if there is one }
   for I := 0 to High(KeysA) do
   begin
     VA := CountsA[I];
@@ -1906,6 +1993,7 @@ begin
         VB := CountsB[J];
         Found := True;
       end;
+    { 0 adds, 1 subtracts, 2 takes the larger and 3 the smaller count }
     case Op of
       0: VR := VA + VB;
       1: VR := VA - VB;
@@ -1913,9 +2001,11 @@ begin
       else
         if VA < VB then VR := VA else VR := VB;
     end;
+    { only positive counts survive }
     if VR > 0 then
       CounterSetS(Result, KeysA[I], Integer(VR));
   end;
+  { then the keys that only B has; A counts as 0 for them }
   for I := 0 to High(KeysB) do
   begin
     Found := False;
@@ -1967,6 +2057,7 @@ begin
   Result := NewCounterS;
   HashMapKeys(C.Map, KB);
   HashMapValues(C.Map, Vals);
+  { zeros and negative counts are left out }
   for I := 0 to High(KB) do
     if Vals[I] > 0 then
       HashMapPutString(Result.Map, StrFromKeyBytes(KB[I]), Vals[I]);
@@ -1981,6 +2072,7 @@ begin
   Result := NewCounterS;
   HashMapKeys(C.Map, KB);
   HashMapValues(C.Map, Vals);
+  { only negative counts are positive after the change of sign }
   for I := 0 to High(KB) do
     if Vals[I] < 0 then
       HashMapPutString(Result.Map, StrFromKeyBytes(KB[I]), -Vals[I]);
@@ -1995,6 +2087,7 @@ var
 begin
   HashMapKeys(C.Map, KB);
   HashMapValues(C.Map, Vals);
+  { collect first, as the map must not change while it is being read }
   ToDel := nil;
   for I := 0 to High(KB) do
     if not (Vals[I] > 0) then
@@ -2002,6 +2095,7 @@ begin
       SetLength(ToDel, Length(ToDel) + 1);
       ToDel[High(ToDel)] := StrFromKeyBytes(KB[I]);
     end;
+  { now delete them }
   for I := 0 to High(ToDel) do
     HashMapDelete(C.Map, StringKeyBytes(ToDel[I]));
 end;
@@ -2014,6 +2108,7 @@ var
   Cur: Double;
 begin
   CounterRankedS(Other, Keys, Counts);
+  { add up, a missing count being 0 }
   for I := 0 to High(Keys) do
   begin
     if HashMapGetString(C.Map, Keys[I], Cur) then
@@ -2021,6 +2116,7 @@ begin
     else
       HashMapPutString(C.Map, Keys[I], Counts[I]);
   end;
+  { the result keeps only positive counts }
   CounterKeepPositiveS(C);
 end;
 
@@ -2032,6 +2128,7 @@ var
   Cur: Double;
 begin
   CounterRankedS(Other, Keys, Counts);
+  { subtract, a missing count being 0 }
   for I := 0 to High(Keys) do
   begin
     if HashMapGetString(C.Map, Keys[I], Cur) then
@@ -2052,6 +2149,7 @@ begin
   CounterRankedS(Other, Keys, Counts);
   for I := 0 to High(Keys) do
   begin
+    { the larger of the two counts }
     if HashMapGetString(C.Map, Keys[I], Cur) then
     begin
       if Counts[I] > Cur then
@@ -2076,6 +2174,7 @@ begin
   for I := 0 to High(KB) do
   begin
     Key := StrFromKeyBytes(KB[I]);
+    { a key that Other lacks counts as 0 and is dropped below }
     OV := CounterGetS(Other, Key);
     if OV < Vals[I] then
       HashMapPutString(C.Map, Key, OV)
@@ -2095,6 +2194,7 @@ var
 
   procedure CmpS(V1, V2: Double);
   begin
+    { 0 equal, 1 less or equal, 2 greater or equal }
     if Mode = 0 then
       Result := Result and (V1 = V2)
     else if Mode = 1 then
@@ -2107,12 +2207,14 @@ begin
   Result := True;
   CounterRankedS(A, AK, CA);
   CounterRankedS(B, BK, CB);
+  { all keys of A }
   for I := 0 to High(AK) do
   begin
     VA := CounterGetS(A, AK[I]);
     VB := CounterGetS(B, AK[I]);
     CmpS(VA, VB);
   end;
+  { and the keys that only B has }
   for I := 0 to High(BK) do
   begin
     Found := False;
@@ -2140,6 +2242,7 @@ end;
 
 function CounterLtS(const A, B: TCounterS): Boolean;
 begin
+  { less in at least one count and more in none }
   Result := CounterLeS(A, B) and not CounterEqS(A, B);
 end;
 
@@ -2165,6 +2268,7 @@ var
   Counts: TInt64Array;
   I: Integer;
 begin
+  { an empty counter has no braces }
   if HashMapCount(C.Map) = 0 then
     Exit('Counter()');
   CounterRankedS(C, Keys, Counts);
@@ -2183,6 +2287,7 @@ end;
 
 function NewDefaultDictS(Factory: TFactoryFuncS): TDefaultDictS;
 begin
+  { two lists side by side, in order of insertion }
   Result.Keys := nil;
   Result.Values := nil;
   Result.Factory := Factory;
@@ -2192,6 +2297,7 @@ function DDIdxOf(const D: TDefaultDictS; const Key: string): Integer;
 var
   I: Integer;
 begin
+  { a plain search from the front }
   Result := -1;
   for I := 0 to High(D.Keys) do
     if D.Keys[I] = Key then
@@ -2204,12 +2310,15 @@ var
   Idx: Integer;
 begin
   Idx := DDIdxOf(D, Key);
+  { a key that exists needs no factory }
   if Idx >= 0 then
     Exit(D.Values[Idx]);
+  { without a factory a missing key gets an empty string }
   if Assigned(D.Factory) then
     Result := D.Factory()
   else
     Result := '';
+  { as in Python, reading a missing key stores it }
   SetLength(D.Keys, Length(D.Keys) + 1);
   SetLength(D.Values, Length(D.Values) + 1);
   D.Keys[High(D.Keys)] := Key;
@@ -2222,11 +2331,13 @@ var
   Idx: Integer;
 begin
   Idx := DDIdxOf(D, Key);
+  { replace a value in its place }
   if Idx >= 0 then
   begin
     D.Values[Idx] := Value;
     Exit;
   end;
+  { a new key goes to the end }
   SetLength(D.Keys, Length(D.Keys) + 1);
   SetLength(D.Values, Length(D.Values) + 1);
   D.Keys[High(D.Keys)] := Key;
@@ -2238,6 +2349,7 @@ end;
 function NewChainMapS(const First: THashMap): TChainMapS;
 begin
   Result.Maps := nil;
+  { a chain always has at least one map }
   SetLength(Result.Maps, 1);
   Result.Maps[0] := First;
 end;
@@ -2255,6 +2367,7 @@ var
   I: Integer;
 begin
   SetLength(C.Maps, Length(C.Maps) + 1);
+  { the new map goes to the front, so it is searched first }
   for I := High(C.Maps) downto 1 do
     C.Maps[I] := C.Maps[I - 1];
   C.Maps[0] := M;
@@ -2273,12 +2386,14 @@ var
   I: Integer;
 begin
   Result.Maps := nil;
+  { with one map only, the parents are a chain with one empty map }
   if Length(C.Maps) <= 1 then
   begin
     Result := NewChainMapSEmpty;
     Exit;
   end;
   SetLength(Result.Maps, Length(C.Maps) - 1);
+  { all maps but the first }
   for I := 1 to High(C.Maps) do
     Result.Maps[I - 1] := C.Maps[I];
 end;
@@ -2290,6 +2405,7 @@ var
 begin
   Result := False;
   Value := 0.0;
+  { the first map that has the key wins }
   for I := 0 to High(C.Maps) do
     if HashMapGetString(C.Maps[I], Key, Value) then
       Exit(True);
@@ -2298,6 +2414,7 @@ end;
 procedure ChainMapPutS(var C: TChainMapS; const Key: string;
   Value: Double);
 begin
+  { writing only ever touches the first map }
   if Length(C.Maps) = 0 then
     raise ECollectionsError.Create('chain map has no maps');
   HashMapPutString(C.Maps[0], Key, Value);
@@ -2329,6 +2446,7 @@ begin
     for J := 0 to High(KB) do
     begin
       Key := StrFromKeyBytes(KB[J]);
+      { a key that several maps have is listed once }
       if not ContainsStr(Keys, Key) then
       begin
         SetLength(Keys, Length(Keys) + 1);
@@ -2348,6 +2466,7 @@ end;
 
 procedure ChainMapDeleteS(var C: TChainMapS; const Key: string);
 begin
+  { only the first map is searched, as in Python }
   if (Length(C.Maps) = 0) or
     not HashMapDelete(C.Maps[0], StringKeyBytes(Key)) then
     raise ECollectionsError.Create(Format(
@@ -2376,12 +2495,14 @@ end;
 function ChainMapPopS(var C: TChainMapS; const Key: string;
   out Value: Double): Boolean;
 begin
+  { only the first map is searched }
   if (Length(C.Maps) > 0) and
     HashMapGetString(C.Maps[0], Key, Value) then
   begin
     HashMapDelete(C.Maps[0], StringKeyBytes(Key));
     Exit(True);
   end;
+  { a Boolean result is never False here: a missing key raises }
   Value := 0.0;
   raise ECollectionsError.Create(Format(
     'Key not found in the first mapping: %s',
@@ -2390,6 +2511,7 @@ end;
 
 procedure ChainMapClearS(var C: TChainMapS);
 begin
+  { the other maps stay as they are }
   if Length(C.Maps) > 0 then
     HashMapClear(C.Maps[0]);
 end;
@@ -2411,6 +2533,7 @@ var
   I: Integer;
 begin
   Result := 'ChainMap(';
+  { the maps in the order in which they are searched }
   for I := 0 to High(C.Maps) do
   begin
     if I > 0 then
@@ -2424,6 +2547,7 @@ end;
 
 function NewUserDict: TUserDict;
 begin
+  { set every field, as the result may hold chance values }
   Result.Data.Keys := nil;
   Result.Data.Values := nil;
   Result.Data.Used := nil;
@@ -2438,6 +2562,7 @@ end;
 
 function UserDictFromMap(const M: THashMap): TUserDict;
 begin
+  { set every field, then copy, so that the two share nothing }
   Result.Data.Keys := nil;
   Result.Data.Values := nil;
   Result.Data.Used := nil;
@@ -2465,6 +2590,7 @@ function UserDictGetItem(const U: TUserDict;
   const Key: string): Double;
 begin
   if not HashMapGetString(U.Data, Key, Result) then
+    { Python's KeyError shows the key only }
     raise ECollectionsError.Create(PyReprStr(Key));
 end;
 
@@ -2502,6 +2628,7 @@ end;
 function UserDictPop(var U: TUserDict; const Key: string;
   out Value: Double): Boolean;
 begin
+  { a missing key is reported through the result, not by an exception }
   Result := HashMapGetString(U.Data, Key, Value);
   if Result then
     HashMapDelete(U.Data, StringKeyBytes(Key))
@@ -2526,6 +2653,7 @@ begin
   Value := 0.0;
   HashMapKeys(U.Data, KB);
   if Length(KB) = 0 then
+    { Python's KeyError has no text here either }
     raise ECollectionsError.Create('');
   { MutableMapping.popitem() removes the first item }
   Key := StrFromKeyBytes(KB[0]);
@@ -2536,6 +2664,7 @@ end;
 function UserDictSetDefault(var U: TUserDict; const Key: string;
   Value: Double): Double;
 begin
+  { a value that exists is kept }
   if HashMapGetString(U.Data, Key, Result) then
     Exit;
   Result := Value;
@@ -2551,6 +2680,7 @@ begin
   HashMapKeys(M, KB);
   HashMapValues(M, Vals);
   for I := 0 to High(KB) do
+    { values of the map replace those that exist }
     HashMapPutString(U.Data, StrFromKeyBytes(KB[I]), Vals[I]);
 end;
 
@@ -2559,6 +2689,7 @@ procedure UserDictUpdatePairs(var U: TUserDict;
 var
   I: Integer;
 begin
+  { each key needs its value }
   if Length(Keys) <> Length(Values) then
     raise ECollectionsError.Create('update pairs length mismatch');
   for I := 0 to High(Keys) do
@@ -2572,6 +2703,7 @@ end;
 
 function UserDictCopy(const U: TUserDict): TUserDict;
 begin
+  { set every field, then copy, so that the two share nothing }
   Result.Data.Keys := nil;
   Result.Data.Values := nil;
   Result.Data.Used := nil;
@@ -2596,6 +2728,7 @@ end;
 
 function UserDictOr(const A, B: TUserDict): TUserDict;
 begin
+  { B wins for keys that both have }
   Result := UserDictCopy(A);
   UserDictUpdateMap(Result, B.Data);
 end;
@@ -2612,11 +2745,13 @@ var
   VA, VB: Double;
 begin
   Result := False;
+  { the same number of keys, so checking those of A is enough }
   if UserDictLen(A) <> UserDictLen(B) then
     Exit;
   UserDictKeys(A, Keys);
   for I := 0 to High(Keys) do
   begin
+    { the order of the keys does not matter }
     if not HashMapGetString(B.Data, Keys[I], VB) then
       Exit;
     HashMapGetString(A.Data, Keys[I], VA);
@@ -2638,6 +2773,7 @@ var
   I: Integer;
 begin
   Result.Data := nil;
+  { a copy, so the list is independent of the array given }
   SetLength(Result.Data, Length(A));
   for I := 0 to High(A) do
     Result.Data[I] := A[I];
@@ -2652,6 +2788,7 @@ function ULNormIndex(const L: TUserList; Index: Integer;
   const ErrMsg: string): Integer;
 begin
   Result := Index;
+  { a negative index counts from the end }
   if Result < 0 then
     Result := Result + Length(L.Data);
   if (Result < 0) or (Result > High(L.Data)) then
@@ -2674,6 +2811,7 @@ var
   Idx, I: Integer;
 begin
   Idx := ULNormIndex(L, Index, 'list assignment index out of range');
+  { close the gap }
   for I := Idx to Length(L.Data) - 2 do
     L.Data[I] := L.Data[I + 1];
   SetLength(L.Data, Length(L.Data) - 1);
@@ -2685,6 +2823,7 @@ var
   Idx: TIntArray;
   I: Integer;
 begin
+  { the places first, then the items at them }
   Idx := SliceIndices(Length(L.Data), Start, Stop, Step, True, True);
   Result.Data := nil;
   SetLength(Result.Data, Length(Idx));
@@ -2703,6 +2842,7 @@ var
   Idx, I: Integer;
 begin
   Idx := Index;
+  { out of range goes to the nearest end }
   if Idx < 0 then
     Idx := Idx + Length(L.Data);
   if Idx < 0 then
@@ -2710,6 +2850,7 @@ begin
   if Idx > Length(L.Data) then
     Idx := Length(L.Data);
   SetLength(L.Data, Length(L.Data) + 1);
+  { make room at Idx, starting at the end }
   for I := High(L.Data) downto Idx + 1 do
     L.Data[I] := L.Data[I - 1];
   L.Data[Idx] := V;
@@ -2719,6 +2860,7 @@ function UserListPop(var L: TUserList; Index: Integer = -1): Double;
 var
   Idx: Integer;
 begin
+  { an empty list has its own message }
   if Length(L.Data) = 0 then
     raise ECollectionsError.Create('pop from empty list');
   Idx := ULNormIndex(L, Index, 'pop index out of range');
@@ -2730,6 +2872,7 @@ procedure UserListRemove(var L: TUserList; V: Double);
 var
   I: Integer;
 begin
+  { the first match only }
   for I := 0 to High(L.Data) do
     if L.Data[I] = V then
     begin
@@ -2746,6 +2889,7 @@ end;
 
 function UserListCopy(const L: TUserList): TUserList;
 begin
+  { a real copy; assigning the record alone would share the array }
   Result.Data := nil;
   SetLength(Result.Data, Length(L.Data));
   if Length(L.Data) > 0 then
@@ -2767,6 +2911,7 @@ function UserListIndexRange(const L: TUserList; V: Double;
 var
   Lo, Hi, I: Integer;
 begin
+  { the range is brought within the list, never an error }
   NormRange(Length(L.Data), Start, Stop, Lo, Hi);
   for I := Lo to Hi - 1 do
     if L.Data[I] = V then
@@ -2787,6 +2932,7 @@ var
 begin
   I := 0;
   J := High(L.Data);
+  { swap from both ends towards the middle }
   while I < J do
   begin
     Tmp := L.Data[I];
@@ -2803,12 +2949,14 @@ var
   Tmp: Double;
   NeedSwap: Boolean;
 begin
+  { insertion sort }
   for I := 1 to High(L.Data) do
   begin
     Tmp := L.Data[I];
     J := I - 1;
     while J >= 0 do
     begin
+      { a strict comparison leaves equal items in their order }
       if Reverse then
         NeedSwap := L.Data[J] < Tmp
       else
@@ -2848,9 +2996,11 @@ var
   I, R: Integer;
 begin
   Result.Data := nil;
+  { 0 or a negative number gives an empty list }
   if N <= 0 then
     Exit;
   SetLength(Result.Data, Length(L.Data) * N);
+  { the whole list N times, one behind the other }
   for R := 0 to N - 1 do
     for I := 0 to High(L.Data) do
       Result.Data[R * Length(L.Data) + I] := L.Data[I];
@@ -2876,6 +3026,7 @@ begin
   M := Length(A.Data);
   if Length(B.Data) < M then
     M := Length(B.Data);
+  { the first difference decides }
   for I := 0 to M - 1 do
   begin
     if A.Data[I] < B.Data[I] then
@@ -2883,6 +3034,7 @@ begin
     if A.Data[I] > B.Data[I] then
       Exit(1);
   end;
+  { otherwise the shorter list is the smaller one }
   if Length(A.Data) < Length(B.Data) then
     Exit(-1);
   if Length(A.Data) > Length(B.Data) then
@@ -2955,11 +3107,13 @@ end;
 
 function USIsSpaceB(B: Byte): Boolean;
 begin
+  { the blank, and tab, line feed, vertical tab, form feed, return }
   Result := (B = 32) or ((B >= 9) and (B <= 13));
 end;
 
 function USIsAlphaB(B: Byte): Boolean;
 begin
+  { A to Z and a to z only; bytes above 127 count as no letter }
   Result := ((B >= 65) and (B <= 90)) or ((B >= 97) and (B <= 122));
 end;
 
@@ -2987,6 +3141,7 @@ end;
 function UserStringContains(const U: TUserString;
   const Sub: string): Boolean;
 begin
+  { an empty Sub is not found by Pos, while Python finds it }
   Result := Pos(Sub, U.Data) > 0;
 end;
 
@@ -2996,10 +3151,12 @@ var
   Idx: Integer;
 begin
   Idx := Index;
+  { a negative index counts from the end }
   if Idx < 0 then
     Idx := Idx + Length(U.Data);
   if (Idx < 0) or (Idx >= Length(U.Data)) then
     raise ECollectionsError.Create('string index out of range');
+  { strings start at 1 in Pascal }
   Result := U.Data[Idx + 1];
 end;
 
@@ -3009,6 +3166,7 @@ var
   Idx: TIntArray;
   I: Integer;
 begin
+  { the places first, then the characters at them }
   Idx := SliceIndices(Length(U.Data), Start, Stop, Step, True, True);
   Result.Data := '';
   for I := 0 to High(Idx) do
@@ -3026,6 +3184,7 @@ var
   I: Integer;
 begin
   Result.Data := '';
+  { no pass at all for 0 or a negative N }
   for I := 1 to N do
     Result.Data := Result.Data + U.Data;
 end;
@@ -3036,6 +3195,7 @@ var
 begin
   Result := U.Data;
   for I := 1 to Length(Result) do
+    { bytes above 127 are left alone }
     Result[I] := Chr(USLowerB(Byte(Ord(Result[I]))));
 end;
 
@@ -3057,6 +3217,7 @@ begin
   for I := 1 to Length(Result) do
   begin
     B := Byte(Ord(Result[I]));
+    { upper case becomes lower case and the other way round }
     if (B >= 65) and (B <= 90) then
       Result[I] := Chr(B + 32)
     else if (B >= 97) and (B <= 122) then
@@ -3071,6 +3232,7 @@ begin
   Result := U.Data;
   for I := 1 to Length(Result) do
   begin
+    { the first byte large, all others small }
     if I = 1 then
       Result[I] := Chr(USUpperB(Byte(Ord(Result[I]))))
     else
@@ -3120,6 +3282,7 @@ begin
   if Width <= Length(U.Data) then
     Exit(U.Data);
   Marg := Width - Length(U.Data);
+  { CPython puts an odd blank on the left only if Width is odd }
   LeftPad := Marg div 2 + (Marg and Width and 1);
   Result := '';
   while LeftPad > 0 do
@@ -3128,6 +3291,7 @@ begin
     Dec(LeftPad);
   end;
   Result := Result + U.Data;
+  { the rest goes to the right }
   while Length(Result) < Width do
     Result := Result + Fill;
 end;
@@ -3157,8 +3321,10 @@ var
 begin
   Result := U.Data;
   N := Width - Length(Result);
+  { long enough already }
   if N <= 0 then
     Exit;
+  { the zeros go behind a sign }
   if (Length(Result) >= 1) and
     ((Result[1] = '+') or (Result[1] = '-')) then
     Result := Result[1] + StringOfChar('0', N) +
@@ -3179,6 +3345,7 @@ var
   I, Last: Integer;
 begin
   Result := -1;
+  { an empty text is found right at the start of the range }
   if Sub = '' then
   begin
     if Lo <= Hi then
@@ -3196,6 +3363,7 @@ var
   I, Last: Integer;
 begin
   Result := -1;
+  { an empty text is found right at the end of the range }
   if Sub = '' then
   begin
     if Lo <= Hi then
@@ -3203,6 +3371,7 @@ begin
     Exit;
   end;
   Last := Hi - Length(Sub);
+  { the same search from the back }
   for I := Last downto Lo do
     if Copy(S, I + 1, Length(Sub)) = Sub then
       Exit(I);
@@ -3215,6 +3384,7 @@ var
 begin
   USNormRange2(U.Data, Start, Stop, Lo, Hi);
   Result := 0;
+  { an empty text fits before every character and at the end }
   if Sub = '' then
     Exit(Hi - Lo + 1);
   I := Lo;
@@ -3223,6 +3393,7 @@ begin
     if Copy(U.Data, I + 1, Length(Sub)) = Sub then
     begin
       Inc(Result);
+      { matches do not overlap }
       I := I + Length(Sub);
     end
     else
@@ -3251,6 +3422,7 @@ end;
 function UserStringIndexSub(const U: TUserString;
   const Sub: string): Integer;
 begin
+  { the same search, but a miss is an error }
   Result := UserStringFind(U, Sub);
   if Result < 0 then
     raise ECollectionsError.Create('substring not found');
@@ -3276,6 +3448,7 @@ var
   Lo, Hi: Integer;
 begin
   USNormRange2(U.Data, Start, Stop, Lo, Hi);
+  { the prefix has to fit into the range }
   Result := (Length(Prefix) <= Hi - Lo) and
     (Copy(U.Data, Lo + 1, Length(Prefix)) = Prefix);
 end;
@@ -3303,6 +3476,7 @@ var
   Lo, Hi: Integer;
 begin
   USNormRange2(U.Data, Start, Stop, Lo, Hi);
+  { the suffix has to fit into the range }
   Result := (Length(Suffix) <= Hi - Lo) and
     (Copy(U.Data, Hi - Length(Suffix) + 1, Length(Suffix)) = Suffix);
 end;
@@ -3316,6 +3490,7 @@ var
   K: Integer;
   UseWS: Boolean;
 begin
+  { without a set of characters, white space is removed }
   UseWS := Chars = '';
   Lo := 1;
   Hi := Length(S);
@@ -3328,6 +3503,7 @@ begin
       else
       begin
         InSet := False;
+        { Chars is a set, not a prefix }
         for K := 1 to Length(Chars) do
           if Byte(Ord(Chars[K])) = B then
             InSet := True;
@@ -3353,6 +3529,7 @@ begin
         Break;
       Dec(Hi);
     end;
+  { nothing left }
   if Hi < Lo then
     Result := ''
   else
@@ -3380,6 +3557,7 @@ end;
 function UserStringRemoveprefix(const U: TUserString;
   const Prefix: string): string;
 begin
+  { at most one time, unlike lstrip() }
   if Copy(U.Data, 1, Length(Prefix)) = Prefix then
     Result := Copy(U.Data, Length(Prefix) + 1,
       Length(U.Data) - Length(Prefix))
@@ -3390,6 +3568,7 @@ end;
 function UserStringRemovesuffix(const U: TUserString;
   const Suffix: string): string;
 begin
+  { at most one time, unlike rstrip() }
   if (Length(Suffix) <= Length(U.Data)) and
     (Copy(U.Data, Length(U.Data) - Length(Suffix) + 1,
       Length(Suffix)) = Suffix) then
@@ -3409,6 +3588,7 @@ begin
   begin
     { Insert NewS at every gap (before each char and at the end),
       up to Count times. }
+    { one gap more than there are characters }
     for I := 0 to Length(U.Data) do
     begin
       if (Count < 0) or (Done < Count) then
@@ -3424,11 +3604,13 @@ begin
   I := 1;
   while I <= Length(U.Data) do
   begin
+    { a negative Count means no limit }
     if ((Count < 0) or (Done < Count)) and
       (Copy(U.Data, I, Length(OldS)) = OldS) then
     begin
       Result := Result + NewS;
       Inc(Done);
+      { go on behind the match, so that it is not searched again }
       I := I + Length(OldS);
     end
     else
@@ -3444,16 +3626,19 @@ procedure UserStringPartition(const U: TUserString;
 var
   Idx: Integer;
 begin
+  { Python forbids an empty separator too }
   if Sep = '' then
     raise ECollectionsError.Create('empty separator');
   Idx := UserStringFind(U, Sep);
   if Idx < 0 then
   begin
+    { not found: everything is in the first part }
     Before := U.Data;
     SepOut := '';
     After := '';
     Exit;
   end;
+  { Idx starts at 0, so it is also the length of the first part }
   Before := Copy(U.Data, 1, Idx);
   SepOut := Sep;
   After := Copy(U.Data, Idx + Length(Sep) + 1,
@@ -3470,6 +3655,7 @@ begin
   Idx := UserStringRFind(U, Sep);
   if Idx < 0 then
   begin
+    { not found: everything is in the last part }
     Before := '';
     SepOut := '';
     After := U.Data;
@@ -3495,10 +3681,12 @@ begin
   I := 1;
   while I <= Length(U.Data) do
   begin
+    { a negative Maxsplit means no limit }
     if ((Maxsplit < 0) or (Done < Maxsplit)) and
       (Copy(U.Data, I, Length(Sep)) = Sep) then
     begin
       SetLength(Result, Length(Result) + 1);
+      { the piece between the last separator and this one }
       Result[High(Result)] := Copy(U.Data, StartPos, I - StartPos);
       Inc(Done);
       I := I + Length(Sep);
@@ -3508,9 +3696,11 @@ begin
     else
       Inc(I);
   end;
+  { what is left, even when it is empty }
   SetLength(Result, Length(Result) + 1);
   Result[High(Result)] := Copy(U.Data, StartPos,
     Length(U.Data) - StartPos + 1);
+  { no effect on the result }
   Idx := 0;
 end;
 
@@ -3521,6 +3711,7 @@ var
   I, Extra: Integer;
 begin
   All := UserStringSplitSep(U, Sep, -1);
+  { no limit, or not more pieces than allowed }
   if (Maxsplit < 0) or (Length(All) <= Maxsplit + 1) then
     Exit(All);
   { Merge the leading pieces (rejoined with Sep) into one head. }
@@ -3554,11 +3745,13 @@ begin
   Done := 0;
   while Lo < Length(U.Data) do
   begin
+    { runs of white space separate once, and none counts at the ends }
     while (Lo < Length(U.Data)) and
       USIsSpaceB(Byte(Ord(U.Data[Lo + 1]))) do
       Inc(Lo);
     if Lo >= Length(U.Data) then
       Break;
+    { the limit is reached: the rest is one piece }
     if (Maxsplit >= 0) and (Done >= Maxsplit) then
     begin
       SetLength(Result, Length(Result) + 1);
@@ -3567,6 +3760,7 @@ begin
         Length(U.Data) - Lo);
       Exit;
     end;
+    { the next word ends at white space }
     I := Lo;
     while (I < Length(U.Data)) and
       not USIsSpaceB(Byte(Ord(U.Data[I + 1]))) do
@@ -3577,6 +3771,7 @@ begin
     Lo := I;
     J := Lo;
   end;
+  { no effect on the result }
   Hi := Lo;
   Lo := Hi;
 end;
@@ -3600,14 +3795,17 @@ begin
   Done := 0;
   while I > 0 do
   begin
+    { skip the white space behind the word }
     while (I > 0) and USIsSpaceB(Byte(Ord(U.Data[I]))) do
       Dec(I);
     if I = 0 then
       Break;
     WEnd := I;
+    { back to the beginning of the word }
     while (I > 0) and
       not USIsSpaceB(Byte(Ord(U.Data[I]))) do
       Dec(I);
+    { the limit is reached: everything up to here is one piece }
     if (Maxsplit >= 0) and (Done >= Maxsplit) then
     begin
       Rest := Copy(U.Data, 1, WEnd);
@@ -3618,6 +3816,7 @@ begin
     Words[High(Words)] := Copy(U.Data, I + 1, WEnd - I);
     Inc(Done);
   end;
+  { the words came from the back, so turn them round }
   if HasRest then
   begin
     SetLength(Result, Length(Words) + 1);
@@ -3641,6 +3840,7 @@ begin
   Result := '';
   for I := 0 to High(Items) do
   begin
+    { the string itself stands between the items }
     if I > 0 then
       Result := Result + U.Data;
     Result := Result + Items[I];
@@ -3656,8 +3856,10 @@ begin
   Col := 0;
   for I := 1 to Length(U.Data) do
   begin
+    { fill up to the next multiple of TabSize }
     if U.Data[I] = Chr(9) then
     begin
+      { with 0 or less a tab simply vanishes }
       if TabSize > 0 then
       begin
         N := TabSize - (Col mod TabSize);
@@ -3668,6 +3870,7 @@ begin
     else
     begin
       Result := Result + U.Data[I];
+      { the count of columns starts again on a new line }
       if (U.Data[I] = Chr(10)) or (U.Data[I] = Chr(13)) then
         Col := 0
       else
@@ -3685,6 +3888,7 @@ var
   Ok: Boolean;
 begin
   Result := False;
+  { an empty string is never "all of a kind" }
   if Length(U.Data) = 0 then
     Exit;
   for I := 1 to Length(U.Data) do
@@ -3716,11 +3920,13 @@ end;
 
 function UserStringIsDecimal(const U: TUserString): Boolean;
 begin
+  { the same as isdigit(), as only ASCII digits are known here }
   Result := USAllChars(U, 1);
 end;
 
 function UserStringIsNumeric(const U: TUserString): Boolean;
 begin
+  { the same as isdigit(), as only ASCII digits are known here }
   Result := USAllChars(U, 1);
 end;
 
@@ -3736,6 +3942,7 @@ end;
 
 function UserStringIsAscii(const U: TUserString): Boolean;
 begin
+  { isascii() is True for an empty string, unlike the others }
   Result := USAllChars(U, 4) or (Length(U.Data) = 0);
 end;
 
@@ -3750,8 +3957,10 @@ begin
   for I := 1 to Length(U.Data) do
   begin
     B := Byte(Ord(U.Data[I]));
+    { one upper case letter spoils it }
     if (B >= 65) and (B <= 90) then
       Exit(False);
+    { and at least one lower case letter is needed }
     if (B >= 97) and (B <= 122) then
       HasCased := True;
   end;
@@ -3769,8 +3978,10 @@ begin
   for I := 1 to Length(U.Data) do
   begin
     B := Byte(Ord(U.Data[I]));
+    { one lower case letter spoils it }
     if (B >= 97) and (B <= 122) then
       Exit(False);
+    { and at least one upper case letter is needed }
     if (B >= 65) and (B <= 90) then
       HasCased := True;
   end;
@@ -3786,6 +3997,7 @@ begin
   for I := 1 to Length(U.Data) do
   begin
     B := Byte(Ord(U.Data[I]));
+    { control characters and DEL }
     if (B < 32) or (B = 127) then
       Exit(False);
   end;
@@ -3800,6 +4012,7 @@ begin
   if Length(U.Data) = 0 then
     Exit;
   B := Byte(Ord(U.Data[1]));
+  { no digit in front }
   if not (USIsAlphaB(B) or (U.Data[1] = '_')) then
     Exit;
   for I := 2 to Length(U.Data) do
@@ -3818,11 +4031,13 @@ var
 begin
   Result := False;
   HasLetter := False;
+  { without any letter the answer is False }
   for I := 1 to Length(U.Data) do
     if USIsAlphaB(Byte(Ord(U.Data[I]))) then
       HasLetter := True;
   if not HasLetter then
     Exit;
+  { title case is what title() leaves unchanged }
   Result := UserStringTitle(U) = U.Data;
 end;
 
@@ -3832,6 +4047,7 @@ var
 begin
   Result := nil;
   SetLength(Result, Length(U.Data));
+  { the bytes are UTF-8 already }
   for I := 1 to Length(U.Data) do
     Result[I - 1] := Byte(Ord(U.Data[I]));
 end;
@@ -3861,6 +4077,7 @@ var
   B: Byte;
   PrevDigit: Boolean;
 begin
+  { white space around the number is allowed }
   S := USStripWS(U.Data);
   Neg := False;
   I := 1;
@@ -3871,6 +4088,7 @@ begin
   end;
   Acc := 0;
   PrevDigit := False;
+  { nothing but a sign, or nothing at all }
   if I > Length(S) then
     raise ECollectionsError.Create(Format(
       'invalid literal for int() with base 10: %s',
@@ -3883,6 +4101,7 @@ begin
       Acc := Acc * 10 + UInt64(B - 48);
       PrevDigit := True;
     end
+    { one underscore is allowed between two digits }
     else if (S[I] = '_') and PrevDigit and (I < Length(S)) and
       USIsDigitB(Byte(Ord(S[I + 1]))) then
       PrevDigit := False
@@ -3893,6 +4112,7 @@ begin
     Inc(I);
   end;
   if Neg then
+    { the digits were read without a sign, so apply it at the end }
     Result := -Int64(Acc)
   else
     Result := Int64(Acc);
@@ -3911,6 +4131,7 @@ var
 begin
   S := USStripWS(U.Data);
   T := '';
+  { the special names are compared in lower case }
   for I := 1 to Length(S) do
     if S[I] <> '_' then
       T := T + Chr(USLowerB(Byte(Ord(S[I]))))
@@ -3918,16 +4139,19 @@ begin
       T := T + S[I];
   if (T = 'inf') or (T = '+inf') or (T = 'infinity') or
     (T = '+infinity') then
+    { the bits of infinity }
     Exit(USDoubleFromBits(UInt64($7FF0000000000000)));
   if (T = '-inf') or (T = '-infinity') then
     Exit(USDoubleFromBits(UInt64($FFF0000000000000)));
   if (T = 'nan') or (T = '+nan') or (T = '-nan') then
+    { a quiet NaN; its sign is not kept }
     Exit(USDoubleFromBits(UInt64($7FF8000000000000)));
   { remove underscores (int()-style validation approximated) }
   T := '';
   for I := 1 to Length(S) do
     if S[I] <> '_' then
       T := T + S[I];
+  { always a full stop as decimal point, whatever the system uses }
   FS := PyTypes.InvariantFloatSettings;
   if (Length(T) > 0) and TryStrToFloat(T, Result, FS) then
     Exit;
@@ -3939,6 +4163,7 @@ end;
 function UserStringMod(const U: TUserString;
   const Args: array of FormatX.TFormatArg): string;
 begin
+  { the same rules as for "%" with a plain string }
   Result := FormatX.FormatPercent(U.Data, Args);
 end;
 
@@ -3947,6 +4172,7 @@ end;
 function NamedDouble(V: Double): TNamedValue;
 begin
   Result.Kind := nvkDouble;
+  { the field that is not used gets a fixed value }
   Result.D := V;
   Result.S := '';
 end;
@@ -3969,6 +4195,7 @@ end;
 function NamedValueEq(const A, B: TNamedValue): Boolean;
 begin
   Result := False;
+  { a number never equals a string }
   if A.Kind <> B.Kind then
     Exit;
   if A.Kind = nvkString then
@@ -3984,6 +4211,7 @@ var
 begin
   Result := False;
   if Length(S) = 0 then
+    { no digit in front }
     Exit;
   B := Byte(Ord(S[1]));
   if not (USIsAlphaB(B) or (S[1] = '_')) then
@@ -3999,6 +4227,7 @@ end;
 
 function NTIsKeyword(const S: string): Boolean;
 const
+  { the hard keywords of Python 3.12 }
   Keywords: array[0..34] of string = (
     'False', 'None', 'True', 'and', 'as', 'assert', 'async', 'await',
     'break', 'class', 'continue', 'def', 'del', 'elif', 'else',
@@ -4039,14 +4268,17 @@ begin
     for I := 0 to High(Fields) do
     begin
       Name := Fields[I];
+      { a name that can not be used becomes _0, _1 and so on }
       if (not NTIsIdent(Name)) or NTIsKeyword(Name) or
         NTStartsUnderscore(Name) or ContainsStr(Seen, Name) then
         Fields[I] := '_' + IntToStr(I);
+      { the original name counts for later duplicates, as in Python }
       SetLength(Seen, Length(Seen) + 1);
       Seen[High(Seen)] := Name;
     end;
   end;
   { typename + fields identifier/keyword validation }
+  { -1 stands for the name of the type }
   for J := -1 to High(Fields) do
   begin
     if J < 0 then
@@ -4066,6 +4298,7 @@ begin
   for I := 0 to High(Fields) do
   begin
     Name := Fields[I];
+    { rename makes such names itself }
     if NTStartsUnderscore(Name) and not Rename then
       raise ECollectionsError.Create(Format(
         'Field names cannot start with an underscore: %s',
@@ -4077,11 +4310,13 @@ begin
     SetLength(Seen, Length(Seen) + 1);
     Seen[High(Seen)] := Name;
   end;
+  { defaults belong to the last fields }
   if Length(Defaults) > Length(Fields) then
     raise ECollectionsError.Create(
       'Got more default values than field names');
   Result.TypeName := TypeName;
   Result.FieldNames := Fields;
+  { a copy, so the type is independent of the arrays given }
   Result.Defaults := nil;
   SetLength(Result.Defaults, Length(Defaults));
   for I := 0 to High(Defaults) do
@@ -4098,6 +4333,7 @@ var
 begin
   { field_names.replace(',', ' ').split() }
   S := '';
+  { commas count as white space }
   for I := 1 to Length(FieldString) do
     if FieldString[I] = ',' then
       S := S + ' '
@@ -4107,6 +4343,7 @@ begin
   I := 1;
   while I <= Length(S) do
   begin
+    { split at runs of white space }
     while (I <= Length(S)) and USIsSpaceB(Byte(Ord(S[I]))) do
       Inc(I);
     if I > Length(S) then
@@ -4130,6 +4367,7 @@ begin
   GP := '';
   for I := 0 to High(Names) do
   begin
+    { "a", "a and b", "a, b, and c", as in Python's message }
     if I > 0 then
     begin
       if I < High(Names) then
@@ -4154,6 +4392,7 @@ function NamedTupleMake(const T: TNamedTupleType;
 var
   I: Integer;
 begin
+  { no defaults here: _make() needs every value }
   if Length(Values) <> Length(T.FieldNames) then
     raise ECollectionsError.Create(Format(
       'Expected %d arguments, got %d',
@@ -4173,6 +4412,7 @@ var
 begin
   N := Length(T.FieldNames);
   Given := Length(Values);
+  { Python counts the class itself as an argument }
   if Given > N then
     raise ECollectionsError.Create(Format(
       '%s.__new__() takes %d positional arguments but %d were given',
@@ -4183,13 +4423,16 @@ begin
   Missing := nil;
   for I := 0 to Given - 1 do
     Result.Values[I] := Values[I];
+  { the fields without a value take their default }
   for I := Given to N - 1 do
   begin
+    { the defaults belong to the last fields }
     Di := I - (N - Length(T.Defaults));
     if Di >= 0 then
       Result.Values[I] := T.Defaults[Di]
     else
     begin
+      { collect all missing names for one message }
       SetLength(Missing, Length(Missing) + 1);
       Missing[High(Missing)] := T.FieldNames[I];
     end;
@@ -4213,11 +4456,13 @@ begin
   Result.Typ := T;
   Result.Values := nil;
   SetLength(Result.Values, N);
+  { marks which fields have a value }
   Filled := nil;
   SetLength(Filled, N);
   for I := 0 to High(Names) do
   begin
     Idx := -1;
+    { find the field by its name }
     for J := 0 to High(T.FieldNames) do
       if T.FieldNames[J] = Names[I] then
         Idx := J;
@@ -4233,10 +4478,12 @@ begin
     Result.Values[Idx] := Values[I];
   end;
   Missing := nil;
+  { fields that were not named take their default }
   for I := 0 to N - 1 do
   begin
     if Filled[I] then
       Continue;
+    { the defaults belong to the last fields }
     J := I - (N - Length(T.Defaults));
     if J >= 0 then
       Result.Values[I] := T.Defaults[J]
@@ -4262,6 +4509,7 @@ var
   Idx: Integer;
 begin
   Idx := Index;
+  { a negative index counts from the end }
   if Idx < 0 then
     Idx := Idx + Length(N.Values);
   if (Idx < 0) or (Idx > High(N.Values)) then
@@ -4292,6 +4540,7 @@ function NamedTupleFields(const T: TNamedTupleType): TStringArray;
 var
   I: Integer;
 begin
+  { a copy, so the caller can not change the type }
   Result := nil;
   SetLength(Result, Length(T.FieldNames));
   for I := 0 to High(T.FieldNames) do
@@ -4305,6 +4554,7 @@ var
 begin
   Names := nil;
   Values := nil;
+  { the defaults belong to the last fields }
   Base := Length(T.FieldNames) - Length(T.Defaults);
   SetLength(Names, Length(T.Defaults));
   SetLength(Values, Length(T.Defaults));
@@ -4328,6 +4578,7 @@ begin
   Result.Typ := N.Typ;
   Result.Values := nil;
   SetLength(Result.Values, Length(N.Values));
+  { copy first, so the tuple given stays as it is }
   for J := 0 to High(N.Values) do
     Result.Values[J] := N.Values[J];
   Unknown := nil;
@@ -4338,6 +4589,7 @@ begin
       if N.Typ.FieldNames[J] = Names[I] then
         Idx := J;
     if Idx < 0 then
+    { collect all unknown names for one message }
     begin
       SetLength(Unknown, Length(Unknown) + 1);
       Unknown[High(Unknown)] := Names[I];
@@ -4347,6 +4599,7 @@ begin
   end;
   if Length(Unknown) > 0 then
   begin
+    { the names appear as a Python list }
     ListRepr := '[';
     for I := 0 to High(Unknown) do
     begin
@@ -4388,6 +4641,7 @@ function NamedTupleIndexRange(const N: TNamedTuple;
 var
   Lo, Hi, I: Integer;
 begin
+  { the range is brought within the tuple, never an error }
   NormRange(Length(N.Values), Start, Stop, Lo, Hi);
   for I := Lo to Hi - 1 do
     if NamedValueEq(N.Values[I], V) then
@@ -4406,6 +4660,7 @@ var
   I: Integer;
 begin
   Result := False;
+  { only the values count, not the names, as Python compares plain tuples }
   if Length(A.Values) <> Length(B.Values) then
     Exit;
   for I := 0 to High(A.Values) do
@@ -4449,6 +4704,7 @@ function ValueRepr(Info: PTypeInfo; Value: Pointer): string;
 var
   Obj: TObject;
 begin
+  { Value points to the item; Info tells how to read it }
   case Info^.Kind of
     tkAString, tkLString:
       Result := PyReprStr(PAnsiString(Value)^);
@@ -4461,6 +4717,7 @@ begin
     tkQWord:
       Result := IntToStr(PQWord(Value)^);
     tkInteger:
+      { the size of the type decides how many bytes are read }
       case GetTypeData(Info)^.OrdType of
         otSByte: Result := IntToStr(PShortInt(Value)^);
         otUByte: Result := IntToStr(PByte(Value)^);
@@ -4479,6 +4736,7 @@ begin
       case GetTypeData(Info)^.FloatType of
         ftDouble: Result := Json.PythonFloatRepr(PDouble(Value)^);
         ftSingle: Result := Json.PythonFloatRepr(PSingle(Value)^);
+      { for example Currency and Extended have no Python equal }
       else
         Result := '<' + Info^.Name + '>';
       end;
@@ -4498,6 +4756,7 @@ end;
 constructor TPyDeque.Create(AMaxLen: SizeInt);
 begin
   inherited Create;
+  { only the special value for "no limit" may be negative }
   if (AMaxLen < 0) and (AMaxLen <> DequeUnbounded) then
     { DOWNPORT: raise -> error code }
     raise EPyValueError.Create('maxlen must be non-negative');
@@ -4519,6 +4778,7 @@ end;
 function TPyDeque.Slot(I: SizeInt): SizeInt;
 begin
   Result := FLeft + I;
+  { the ring goes on at the beginning of the array }
   if Result >= Length(FItems) then
     Dec(Result, Length(FItems));
 end;
@@ -4529,7 +4789,9 @@ var
   I: SizeInt;
 begin
   Bigger := nil;
+  { double the room, so that appending stays cheap on average }
   SetLength(Bigger, Length(FItems) * 2 + 8);
+  { the items are lined up from place 0 in the new array }
   for I := 0 to FCount - 1 do
     Bigger[I] := FItems[Slot(I)];
   FItems := Bigger;
@@ -4542,8 +4804,10 @@ var
 begin
   Item := V;    { V may be an item of the deque }
   Inc(FState);
+  { maxlen=0 keeps nothing }
   if FMaxLen = 0 then
     Exit;
+  { full: the item at the other end goes }
   if FCount = FMaxLen then
     PopLeft;
   if FCount = Length(FItems) then
@@ -4564,6 +4828,7 @@ begin
     Pop;
   if FCount = Length(FItems) then
     Grow;
+  { step back over the start of the array }
   if FLeft = 0 then
     FLeft := Length(FItems);
   Dec(FLeft);
@@ -4580,6 +4845,7 @@ begin
     raise EPyIndexError.Create('pop from an empty deque');
   I := Slot(FCount - 1);
   Result := FItems[I];
+  { release a string or an interface at once }
   FItems[I] := Default(T);
   Dec(FCount);
   Inc(FState);
@@ -4591,6 +4857,7 @@ begin
     { DOWNPORT: raise -> error code }
     raise EPyIndexError.Create('pop from an empty deque');
   Result := FItems[FLeft];
+  { release a string or an interface at once }
   FItems[FLeft] := Default(T);
   FLeft := Slot(1);
   Dec(FCount);
@@ -4609,12 +4876,14 @@ end;
 procedure TPyDeque.Extend(const Items: IIter);
 begin
   while Items.MoveNext do
+    { with maxlen=0 the iterator is still used up, as in Python }
     if FMaxLen <> 0 then
       Append(Items.Current);
 end;
 
 procedure TPyDeque.Extend(Other: specialize TPyDeque<T>);
 begin
+  { a deque must not change while it is being read, so copy it first }
   if Other = Self then
     Extend(ToArray)
   else
@@ -4632,6 +4901,7 @@ end;
 
 procedure TPyDeque.ExtendLeft(const Items: IIter);
 begin
+  { with maxlen=0 the iterator is still used up, as in Python }
   while Items.MoveNext do
     if FMaxLen <> 0 then
       AppendLeft(Items.Current);
@@ -4651,11 +4921,14 @@ procedure TPyDeque.Rotate(N: Int64);
 var
   HalfLen, I, J: SizeInt;
 begin
+  { nothing to turn }
   if FCount <= 1 then
     Exit;
+  { go the shorter way round }
   HalfLen := FCount shr 1;
   if (N > HalfLen) or (N < -HalfLen) then
   begin
+    { at most one whole turn }
     N := N mod FCount;
     if N > HalfLen then
       Dec(N, FCount)
@@ -4673,16 +4946,19 @@ begin
       Dec(FLeft, FCount);
     Exit;
   end;
+  { to the right: the last item moves to the front }
   while N > 0 do
   begin
     I := Slot(FCount - 1);
     if FLeft = 0 then
+      { step back over the start of the array }
       FLeft := Length(FItems);
     Dec(FLeft);
     FItems[FLeft] := FItems[I];
     FItems[I] := Default(T);
     Dec(N);
   end;
+  { to the left: the first item moves to the end }
   while N < 0 do
   begin
     I := FLeft;
@@ -4699,6 +4975,7 @@ var
   I, A, B: SizeInt;
   Tmp: T;
 begin
+  { swap from both ends towards the middle }
   for I := 0 to FCount shr 1 - 1 do
   begin
     A := Slot(I);
@@ -4713,16 +4990,19 @@ procedure TPyDeque.Insert(Index: SizeInt; const V: T);
 var
   Item: T;
 begin
+  { a full deque refuses, while append() drops an item }
   if FCount = FMaxLen then
     { DOWNPORT: raise -> error code }
     raise EPyIndexError.Create('deque already at its maximum size');
   Item := V;
+  { beyond the ends it is a plain append }
   if Index >= FCount then
     Append(Item)
   else if (Index <= -FCount) or (Index = 0) then
     AppendLeft(Item)
   else
   begin
+    { turn the place to the front, add the item, turn back }
     Rotate(-Index);
     if Index < 0 then
       Append(Item)
@@ -4735,6 +5015,7 @@ end;
 procedure TPyDeque.Delete(Index: SizeInt);
 begin
   Index := CheckedIndex(Index);
+  { turn the item to the front, take it off, turn back }
   Rotate(-Index);
   PopLeft;
   Rotate(Index);
@@ -4742,6 +5023,7 @@ end;
 
 procedure TPyDeque.CheckState(State: QWord);
 begin
+  { FState changes with every change of the deque }
   if State <> FState then
     { DOWNPORT: raise -> error code }
     raise EPyRuntimeError.Create('deque mutated during iteration');
@@ -4756,6 +5038,7 @@ begin
   State := FState;
   for I := 0 to FCount - 1 do
   begin
+    { the comparison may call code of the user, which may change the deque }
     Found := ItemsEqual(FItems[Slot(I)], V);
     if State <> FState then
       { an IndexError here, unlike in index() and count()
@@ -4777,6 +5060,7 @@ var
   I, Size: Int64;
 begin
   Size := FCount;
+  { nothing to repeat }
   if (Size = 0) or (N = 1) then
     Exit;
   if N <= 0 then
@@ -4784,10 +5068,12 @@ begin
     Clear;
     Exit;
   end;
+  { the length would not fit into SizeInt }
   if Size > High(SizeInt) div N then
     { DOWNPORT: raise -> error code }
     raise EPyMemoryError.Create('');
   Seq := ToArray;
+  { only the last maxlen items stay, so more passes would be wasted }
   if (FMaxLen >= 0) and (N * Size > FMaxLen) then
     N := (FMaxLen + Size - 1) div Size;
   for I := 1 to N - 1 do
@@ -4810,6 +5096,7 @@ begin
   begin
     if ItemsEqual(FItems[Slot(I)], V) then
       Inc(Result);
+    { checked after the comparison, as it may call code of the user }
     CheckState(State);
   end;
 end;
@@ -4820,6 +5107,7 @@ var
   State: QWord;
 begin
   State := FState;
+  { the limits are treated as in a slice }
   if Start < 0 then
   begin
     Inc(Start, FCount);
@@ -4853,6 +5141,7 @@ begin
   for I := 0 to FCount - 1 do
   begin
     if ItemsEqual(FItems[Slot(I)], V) then
+      { a match counts even if the comparison changed the deque }
       Exit(True);
     CheckState(State);
   end;
@@ -4862,6 +5151,7 @@ end;
 function TPyDeque.Copy: specialize TPyDeque<T>;
 begin
   Result := specialize TPyDeque<T>.Create(FMaxLen);
+  { the functions for comparing and printing go along }
   Result.FOnEqual := FOnEqual;
   Result.FOnCompare := FOnCompare;
   Result.FOnRepr := FOnRepr;
@@ -4880,6 +5170,7 @@ begin
   Result := Self.Copy;
   try
     Result.IMul(N);
+  { do not leak the copy }
   except
     Result.Free;
     raise;
@@ -4888,6 +5179,7 @@ end;
 
 function TPyDeque.CheckedIndex(I: SizeInt): SizeInt;
 begin
+  { a negative index counts from the end }
   if I < 0 then
     Inc(I, FCount);
   if (I < 0) or (I >= FCount) then
@@ -4908,6 +5200,7 @@ end;
 
 function TPyDeque.ItemsEqual(const A, B: T): Boolean;
 begin
+  { the function of the caller comes first }
   if Assigned(FOnEqual) then
     Result := FOnEqual(A, B)
   else
@@ -4934,6 +5227,7 @@ function TPyDeque.FirstDifference(
   Other: specialize TPyDeque<T>): SizeInt;
 begin
   Result := 0;
+  { stops at the first difference or at the shorter end }
   while (Result < FCount) and (Result < Other.FCount) and
     ItemsEqual(FItems[Slot(Result)],
       Other.FItems[Other.Slot(Result)]) do
@@ -4942,6 +5236,7 @@ end;
 
 function TPyDeque.Eq(Other: specialize TPyDeque<T>): Boolean;
 begin
+  { a deque equals itself, even with NaN inside }
   Result := (Other = Self) or ((FCount = Other.FCount) and
     (FirstDifference(Other) = FCount));
 end;
@@ -4951,9 +5246,11 @@ var
   I: SizeInt;
 begin
   I := FirstDifference(Other);
+  { the first difference decides }
   if (I < FCount) and (I < Other.FCount) then
     Result := ItemsCompare(Self[I], Other[I]) < 0
   else
+    { otherwise the shorter one is the smaller }
     Result := FCount < Other.FCount;
 end;
 
@@ -4961,6 +5258,7 @@ function TPyDeque.Le(Other: specialize TPyDeque<T>): Boolean;
 var
   I: SizeInt;
 begin
+  { the first difference decides }
   I := FirstDifference(Other);
   if (I < FCount) and (I < Other.FCount) then
     Result := ItemsCompare(Self[I], Other[I]) <= 0
@@ -4970,6 +5268,7 @@ end;
 
 function TPyDeque.Gt(Other: specialize TPyDeque<T>): Boolean;
 begin
+  { a > b is b < a }
   Result := Other.Lt(Self);
 end;
 
@@ -4999,6 +5298,7 @@ var
 begin
   Result := nil;
   SetLength(Result, FCount);
+  { in order from the left, not as they lie in the ring }
   for I := 0 to FCount - 1 do
     Result[I] := FItems[Slot(I)];
 end;
@@ -5015,6 +5315,7 @@ begin
     Result := Result + ItemRepr(FItems[Slot(I)]);
   end;
   Result := Result + ']';
+  { a limit is part of what Python shows }
   if FMaxLen >= 0 then
     Result := Result + ', maxlen=' + IntToStr(FMaxLen);
   Result := Result + ')';
@@ -5024,9 +5325,11 @@ constructor TDequeIterator.Create(ADeque: TDequeT; AReversed: Boolean);
 begin
   inherited Create;
   FDeque := ADeque;
+  { the state at the start tells later whether the deque was changed }
   FState := ADeque.FState;
   FCounter := ADeque.FCount;
   FReversed := AReversed;
+  { the forward iterator starts at 0 }
   if AReversed then
     FIndex := FCounter - 1;
 end;
@@ -5038,6 +5341,7 @@ begin
     state }
   if FReversed and (FCounter = 0) then
     Exit(False);
+  { after a change the iterator is finished for good }
   if FDeque.FState <> FState then
     FCounter := 0;
   FDeque.CheckState(FState);

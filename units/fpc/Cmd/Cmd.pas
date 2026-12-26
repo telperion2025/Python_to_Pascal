@@ -156,6 +156,7 @@ uses
 {$ENDIF}
 
 type
+  { a stream over an open file number, for standard input and output }
   TFdStream = class(TStream)
   private
     FFd: Integer;
@@ -209,6 +210,7 @@ end;
 function TFdStream.Seek(const Offset: Int64;
   Origin: TSeekOrigin): Int64;
 begin
+  { a terminal or a pipe has no position and no size }
   Result := 0;
 end;
 
@@ -225,6 +227,7 @@ begin
   FIntro := '';
   FDefaultInputStream := nil;
   FDefaultOutputStream := nil;
+  { without streams from the caller take standard input and output }
   if InputStream = nil then
   begin
     FDefaultInputStream := TFdStream.CreateFd(0);
@@ -247,6 +250,7 @@ begin
   FTopics := nil;
   FCompleters := nil;
   Ruler := '=';
+  { the texts of the help command; a program can change them }
   DocLeader := '';
   DocHeader := 'Documented commands (type help <topic>):';
   MiscHeader := 'Miscellaneous help topics:';
@@ -254,12 +258,14 @@ begin
   NoHelp := '*** No help on %s';
   IdentChars :=
     'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_';
+  { help is always there }
   RegisterCommand('help', @DoHelp,
     'List available commands with "help" or detailed help with "help cmd".');
 end;
 
 destructor TCmd.Destroy;
 begin
+  { only the streams that were made here }
   FDefaultInputStream.Free;
   FDefaultOutputStream.Free;
   inherited Destroy;
@@ -270,6 +276,7 @@ procedure TCmd.RegisterCommand(const Name: string;
 var
   Idx: Integer;
 begin
+  { the same name again replaces the command }
   if FindCommand(Name, Idx) then
   begin
     FCommands[Idx].Handler := Handler;
@@ -303,6 +310,7 @@ procedure TCmd.RegisterCompleter(const Name: string;
 var
   I: Integer;
 begin
+  { a completer belongs to the command with the same name }
   for I := 0 to High(FCompleters) do
     if FCompleters[I].Name = Name then
     begin
@@ -366,6 +374,7 @@ end;
 
 function Utf8Len(B: Byte): Integer;
 begin
+  { the first byte tells how many bytes the character has }
   if B < $80 then
     Result := 1
   else if (B >= $C0) and (B <= $DF) then
@@ -375,6 +384,7 @@ begin
   else if (B >= $F0) and (B <= $F7) then
     Result := 4
   else
+    { a byte that cannot start a character stands for itself }
     Result := 1;
 end;
 
@@ -383,10 +393,12 @@ var
   K: Integer;
 begin
   L := Utf8Len(Byte(S[I]));
+  { the text ends within the character }
   if I + L - 1 > Length(S) then
     L := Length(S) - I + 1;
   if L = 1 then
     Exit(Byte(S[I]));
+  { the bits of the first byte without its length mark }
   Result := Byte(S[I]) and ($FF shr (L + 1));
   for K := 1 to L - 1 do
     Result := (Result shl 6) or (Byte(S[I + K]) and $3F);
@@ -411,6 +423,7 @@ end;
 function IsPySpaceCp(C: Cardinal): Boolean;
 begin
   case C of
+    { all characters that Python counts as white space }
     $09..$0D, $1C..$20, $85, $A0, $1680, $2000..$200A, $2028, $2029,
     $202F, $205F, $3000: Result := True;
   else
@@ -452,18 +465,22 @@ begin
   Result := False;
   if L = '' then
     Exit;
+  { ? is short for help }
   if L[1] = '?' then
     L := 'help ' + Copy(L, 2, Length(L) - 1)
+  { ! is short for shell, if the program has such a command }
   else if L[1] = '!' then
   begin
     if FindCommand('shell', I) then
       L := 'shell ' + Copy(L, 2, Length(L) - 1)
     else
     begin
+      { without it the whole line is unknown }
       Rest := L;
       Exit(False);
     end;
   end;
+  { the name goes as far as letters, digits and underscores }
   I := 1;
   while (I <= Length(L)) and IsIdentChar(L[I]) do
     Inc(I);
@@ -495,6 +512,7 @@ end;
 function TCmd.EmptyLine: Boolean;
 begin
   if FLastCmd <> '' then
+    { an empty line repeats the last command; override this to do nothing }
     Exit(OneCmd(FLastCmd));
   Result := False;
 end;
@@ -517,10 +535,12 @@ begin
     Exit(EmptyLine);
   if not Ok then
     Exit(DefaultCmd(Rest));
+  { the end of the input must not be repeated }
   if Rest = 'EOF' then
     FLastCmd := ''
   else
     FLastCmd := Rest;
+  { the line does not start with a name }
   if CmdName = '' then
     Exit(DefaultCmd(Rest));
   if FindCommand(CmdName, Idx) then
@@ -530,6 +550,7 @@ end;
 
 procedure TCmd.QueueCommand(const Line: string);
 begin
+  { commands in the queue run before any input is read }
   SetLength(FCmdQueue, Length(FCmdQueue) + 1);
   FCmdQueue[High(FCmdQueue)] := Line;
 end;
@@ -551,6 +572,7 @@ begin
   I := 0;
   while True do
   begin
+    { one byte at a time, so that nothing after the line end is taken }
     N := FInput.Read(B, 1);
     if N = 0 then
     begin
@@ -564,6 +586,7 @@ begin
     Inc(I);
     if B = 10 then
       Break;
+    { a very long line: move this part over and go on }
     if I >= Length(Bytes) then
     begin
       SetLength(Line, Length(Line) + I);
@@ -576,6 +599,7 @@ begin
     SetLength(Line, Length(Line) + I);
     Move(Bytes[0], Line[Length(Line) - I + 1], I);
   end;
+  { the line end does not belong to the command }
   while (Length(Line) > 0) and
     ((Line[Length(Line)] = #10) or
      (Line[Length(Line)] = #13)) do
@@ -596,6 +620,7 @@ begin
   Stop := False;
   while not Stop do
   begin
+    { the queue comes first }
     if Length(FCmdQueue) > 0 then
     begin
       Line := FCmdQueue[0];
@@ -606,8 +631,10 @@ begin
     begin
       WriteToOutput(FPrompt);
       if not ReadLoopLine(Line) then
+        { the end of the input runs the command EOF }
         Line := 'EOF';
     end;
+    { a program can change the line before, and the answer after the command }
     Line := PreCmd(Line);
     Stop := OneCmd(Line);
     Stop := PostCmd(Stop, Line);
@@ -617,6 +644,7 @@ end;
 
 function TCmd.DoEOF(const Arg: string): Boolean;
 begin
+  { True ends the loop }
   Result := True;
 end;
 
@@ -643,17 +671,21 @@ begin
   ColWidths := nil;
   NRows := Size;
   NCols := 1;
+  { try with one row, then two, until everything fits into the width }
   for TryRows := 1 to Size - 1 do
   begin
     NRows := TryRows;
+    { round up }
     NCols := (Size + NRows - 1) div NRows;
     SetLength(ColWidths, NCols);
+    { no two spaces after the last column }
     TotWidth := -2;
     for Col := 0 to NCols - 1 do
     begin
       ColWidth := 0;
       for Row := 0 to NRows - 1 do
       begin
+        { the names run down the columns }
         Idx2 := Row + NRows * Col;
         if Idx2 >= Size then
           Break;
@@ -662,11 +694,13 @@ begin
       end;
       ColWidths[Col] := ColWidth;
       Inc(TotWidth, ColWidth + 2);
+      { too wide already }
       if TotWidth > DisplayWidth then
         Break;
     end;
     if TotWidth <= DisplayWidth then
       Break;
+    { nothing fits: one name for each row }
     if NRows = Size - 1 then
     begin
       NRows := Size;
@@ -682,6 +716,7 @@ begin
     begin
       Idx2 := Row + NRows * Col;
       if Idx2 >= Size then
+        { the last column may be shorter }
         SetLength(Texts, Length(Texts) + 1)
       else
       begin
@@ -689,6 +724,7 @@ begin
         Texts[High(Texts)] := List[Idx2];
       end;
     end;
+    { nothing to write at the end of the row }
     while (Length(Texts) > 0) and
       (Texts[High(Texts)] = '') do
       SetLength(Texts, Length(Texts) - 1);
@@ -719,6 +755,7 @@ begin
     Exit;
   WriteToOutput(Header + #10);
   if Ruler <> '' then
+  { as long as the header }
   begin
     for I := 1 to CpLength(Header) do
       WriteToOutput(Ruler);
@@ -733,6 +770,7 @@ var
   I, J: Integer;
   Tmp: string;
 begin
+  { insertion sort; the lists are short }
   for I := 1 to High(A) do
   begin
     Tmp := A[I];
@@ -758,6 +796,7 @@ begin
   Result := False;
   if Arg <> '' then
   begin
+    { a help text of its own comes before the one of the command }
     if FindTopic(Arg, Idx) then
     begin
       WriteToOutput(FTopics[Idx].Text);
@@ -774,6 +813,7 @@ begin
     WriteToOutput(Format(NoHelp + #10, [Arg]));
     Exit;
   end;
+  { without a name: list everything }
   Names := GetNames;
   SortStrings(Names);
   DocCmds := nil;
@@ -783,11 +823,13 @@ begin
   for I := 0 to High(Names) do
   begin
     CmdName := Names[I];
+    { the same name twice }
     if CmdName = PrevName then
       Continue;
     PrevName := CmdName;
     InTopics := FindTopic(CmdName, Idx);
     if InTopics then
+    { documented is what has a topic or a text }
     begin
       SetLength(DocCmds, Length(DocCmds) + 1);
       DocCmds[High(DocCmds)] := CmdName;
@@ -804,6 +846,7 @@ begin
       UndocCmds[High(UndocCmds)] := CmdName;
     end;
   end;
+  { topics that belong to no command }
   for I := 0 to High(FTopics) do
   begin
     J := 0;
@@ -842,6 +885,7 @@ var
   I: Integer;
 begin
   Names := GetNames;
+  { all commands that start with the text }
   SortStrings(Names);
   Result := nil;
   for I := 0 to High(Names) do
@@ -866,6 +910,7 @@ var
   Idx: Integer;
 begin
   Stripped := TrimWs(Line);
+  { not at the start of the line: the command decides about its arguments }
   if BegIdx > 0 then
   begin
     if not ParseLine(Stripped, CmdName, Arg, Rest) or

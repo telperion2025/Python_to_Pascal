@@ -122,8 +122,10 @@ begin
   MachineLearning.CheckData(X, Y, nil);
   if Repeats < 1 then
     raise EMlError.Create('Repeats must be at least 1');
+  { the error with the columns as they are }
   First := LossBy(Y, Model.Predict(X), Measure);
   NumpyRandom.Seed(R, ASeed);
+  { every column gets the same random numbers, as in scikit-learn }
   ColumnSeed := NumpyRandom.RandInt(R, 0, Int64(2147483648));
   Result := nil;
   Spread := nil;
@@ -138,16 +140,20 @@ begin
     SetLength(Order, Length(Y));
     for I := 0 to High(Order) do
       Order[I] := I;
+    { only the list of columns is copied, so one column can be replaced }
     Shuffled := Copy(X);
     for K := 0 to Repeats - 1 do
     begin
       NumpyRandom.Shuffle(R, Order);
+      { shuffling breaks the link between this feature and the target, but
+        keeps its values }
       Shuffled[J] := MachineLearning.TakeValues(Shuffled[J], Order);
       Rises[K] := LossBy(Y, Model.Predict(Shuffled), Measure) - First;
     end;
     Result[J] := StatsModels.StatsMean(Rises);
     Sum := 0.0;
     for K := 0 to Repeats - 1 do
+      { the deviation over the repeats }
       Sum := Sum + Sqr(Rises[K] - Result[J]);
     Spread[J] := Sqrt(Sum / Repeats);
   end;
@@ -179,6 +185,7 @@ begin
   if (Length(X) < 2) or (Length(XTest) <> Length(X)) then
     raise EMlError.Create('there must be two columns or more, the same for ' +
       'training and test');
+  { the model with all columns is the measure for the others }
   First := Error(X, XTest);
   Result := nil;
   SetLength(Result, Length(X));
@@ -187,7 +194,9 @@ begin
   for J := 0 to High(X) do
   begin
     for K := 0 to High(Columns) do
+      { all columns but J }
       Columns[K] := K + Ord(K >= J);
+    { above 0: the model gets worse without this column }
     Result[J] := Error(MachineLearning.TakeColumns(X, Columns),
       MachineLearning.TakeColumns(XTest, Columns)) - First;
   end;
@@ -209,6 +218,7 @@ begin
   for I := 0 to System.High(Values) do
     if Math.IsNan(Values[I]) then
       raise EMlError.Create('a grid cannot be built from missing values');
+  { the different values in ascending order }
   Order := StatsModels.StatsArgSort(Values);
   Sorted := MachineLearning.TakeValues(Values, Order);
   Result := nil;
@@ -221,8 +231,10 @@ begin
       Inc(Unique);
     end;
   SetLength(Result, Unique);
+  { few different values: take them all }
   if Unique < Count then
     Exit;
+  { leave out the tails, where there are few rows }
   Low := MachineLearning.Quantile(Values, 0.05);
   High := MachineLearning.Quantile(Values, 0.95);
   if Low = High then
@@ -231,6 +243,7 @@ begin
   SetLength(Result, Count);
   for I := 0 to Count - 1 do
     Result[I] := Low + I * ((High - Low) / (Count - 1));
+  { exactly the end, without rounding }
   Result[Count - 1] := High;
 end;
 
@@ -250,6 +263,7 @@ begin
     Changed[Column] := nil;
     SetLength(Changed[Column], Rows);
     for I := 0 to Rows - 1 do
+      { all rows get the same value in this column, everything else stays }
       Changed[Column][I] := Values[K];
     Result[K] := Model.Predict(Changed);
   end;
@@ -265,6 +279,7 @@ begin
   Result := nil;
   SetLength(Result, Length(Curves));
   for K := 0 to High(Curves) do
+    { the mean of the curves of all rows }
     Result[K] := StatsModels.StatsMean(Curves[K]);
 end;
 
@@ -290,10 +305,13 @@ begin
   Path[Last].Feature := Feature;
   Path[Last].Without := Without;
   Path[Last].With_ := With_;
+  { the first step has the full weight, later ones get theirs below }
   Path[Last].Weight := Ord(Last = 0);
   for I := Last - 1 downto 0 do
   begin
     Path[I + 1].Weight := Path[I + 1].Weight +
+      { the weights stand for sets of features of each size, with and without
+        the new one }
       With_ * Path[I].Weight * (I + 1) / (Last + 1);
     Path[I].Weight := Without * Path[I].Weight * (Last - I) / (Last + 1);
   end;
@@ -310,6 +328,8 @@ begin
   With_ := Path[Index].With_;
   Next := Path[Last].Weight;
   for I := Last - 1 downto 0 do
+    { the row can come this way; otherwise only the other part of Extend was
+      there }
     if With_ <> 0.0 then
     begin
       Held := Path[I].Weight;
@@ -318,6 +338,7 @@ begin
     end
     else
       Path[I].Weight := Path[I].Weight * (Last + 1) / (Without * (Last - I));
+  { close the gap in the list, while the weights already fit }
   for I := Index to Last - 1 do
   begin
     Path[I].Feature := Path[I + 1].Feature;
@@ -327,6 +348,7 @@ begin
   SetLength(Path, Last);
 end;
 
+{ the sum of the weights after Unwind, without changing the path }
 function UnwoundSum(const Path: TPath; Index: Integer): Double;
 var
   Next, Part, Without, With_: Double;
@@ -361,16 +383,20 @@ var
   Hot, Cold, I: Integer;
   BeforeWithout, BeforeWith: Double;
 begin
+  { a copy of its own, as both sides change the path }
   SetLength(Path, Length(Path));
   Extend(Path, Without, With_, Feature);
   if W.Tree[Node].Feature < 0 then
   begin
+    { at a leaf every feature on the way gets its share; step 0 is the root
+      and has none }
     for I := 1 to High(Path) do
       W.Shares[Path[I].Feature] := W.Shares[Path[I].Feature] +
         UnwoundSum(Path, I) * (Path[I].With_ - Path[I].Without) *
         W.Tree[Node].Value;
     Exit;
   end;
+  { the hot side is the one the row takes }
   if MlTree.GoesLeft(W.Tree[Node], W.Row[W.Tree[Node].Feature]) then
   begin
     Hot := W.Tree[Node].Left;
@@ -383,6 +409,8 @@ begin
   end;
   BeforeWithout := 1.0;
   BeforeWith := 1.0;
+  { a feature that was asked before counts once: take its step back and join
+    it to the new one }
   for I := 1 to High(Path) do
     if Path[I].Feature = W.Tree[Node].Feature then
     begin
@@ -391,9 +419,11 @@ begin
       Unwind(Path, I);
       Break;
     end;
+  { a side without rows has no share }
   if W.Tree[Hot].Cover > 0.0 then
     Walk(W, Hot, Path, BeforeWithout * W.Tree[Hot].Cover /
       W.Tree[Node].Cover, BeforeWith, W.Tree[Node].Feature);
+  { the row does not come this way, but it would for an unknown feature }
   if W.Tree[Cold].Cover > 0.0 then
     Walk(W, Cold, Path, BeforeWithout * W.Tree[Cold].Cover /
       W.Tree[Node].Cover, 0.0, W.Tree[Node].Feature);
@@ -411,6 +441,7 @@ begin
   SetLength(Result, Length(X));
   for J := 0 to High(X) do
     SetLength(Result[J], Length(X[0]));
+  { the forecast if nothing is known: the mean of all leaves, by their rows }
   Expected := Model.Base;
   for T := 0 to High(Model.Trees) do
     for I := 0 to High(Model.Trees[T]) do
@@ -424,6 +455,8 @@ begin
     for J := 0 to High(X) do
     begin
       Value := X[J][I];
+      { the trees were grown with single precision, so the row is rounded
+        alike }
       if Model.SinglePrecision and not Math.IsNan(Value) then
         Value := Single(Value);
       W.Row[J] := Value;
@@ -433,6 +466,7 @@ begin
     for T := 0 to High(Model.Trees) do
     begin
       W.Tree := Model.Trees[T];
+      { no feature belongs to the root, hence -1 }
       Walk(W, 0, nil, 1.0, 1.0, -1);
     end;
     for J := 0 to High(X) do
@@ -450,6 +484,7 @@ begin
   for J := 0 to High(Shares) do
   begin
     for I := 0 to Rows - 1 do
+      { the size matters, not the direction }
       Result[J] := Result[J] + Abs(Shares[J][I]);
     Result[J] := Result[J] / Rows;
   end;
@@ -483,15 +518,18 @@ begin
     SetLength(Around, Length(Train));
     for J := 0 to High(Train) do
       SetLength(Around[J], Samples);
+    { random rows around, with the mean and the deviation of each column }
     for I := 0 to Samples - 1 do
       for J := 0 to High(Train) do
         Around[J][I] := NumpyRandom.StandardNormal(R) * Scaler.Scale[J] +
           Scaler.Center[J];
     for J := 0 to High(Train) do
+      { sample 0 is the row itself }
       Around[J][0] := Row[J];
     Forecast := Model.Predict(Around);
     Scaled := Scaler.Transform(Around);
     { the closer to the row, the more a sample counts }
+    { the usual width of the lime package }
     Width := 0.75 * Sqrt(Length(Train));
     Near := nil;
     SetLength(Near, Samples);
@@ -502,12 +540,14 @@ begin
         Distance := Distance + Sqr(Scaled[J][I] - Scaled[J][0]);
       Near[I] := Exp(-Math.Min(700.0, 0.5 * Distance / Sqr(Width)));
     end;
+    { a simple model that holds only near the row }
     Simple := TRidge.Create(1.0);
     Simple.Fit(Scaled, Forecast, Near);
     Fitted := Simple.Predict(Scaled);
     Result.Effects := Copy(Simple.Coef);
     Result.Intercept := Simple.Intercept;
     Result.Forecast := Fitted[0];
+    { how well the simple model follows the real one, weighted by closeness }
     Mean := 0.0;
     Total := 0.0;
     for I := 0 to Samples - 1 do

@@ -128,16 +128,23 @@ function NetPeekByte(const S: TNetSocket; out B: Byte): Boolean;
 
 implementation
 
+{ without a transport all sockets live in this process: a connection is a pair
+  of byte streams, and this list replaces the network }
 { ---- Private state: listener registry (in-process transport) ---- }
 
 var
   Listeners: array of PNetSocket;
+  { the port of the next client, counted up; the range is that of dynamic
+    ports }
   NextEphemeralPort: Integer = 50000;
 
+{ the pointer must stay valid until NetClose, so a listener must not be moved
+  }
 procedure RegisterListener(P: PNetSocket);
 var
   I: Integer;
 begin
+  { not twice }
   for I := 0 to High(Listeners) do
     if Listeners[I] = P then
       Exit;
@@ -152,6 +159,7 @@ begin
   for I := 0 to High(Listeners) do
     if Listeners[I] = P then
     begin
+      { closes the gap and keeps the order }
       for J := I to High(Listeners) - 1 do
         Listeners[J] := Listeners[J + 1];
       SetLength(Listeners, Length(Listeners) - 1);
@@ -165,6 +173,7 @@ var
 begin
   Result := nil;
   for I := 0 to High(Listeners) do
+    { the address itself, and nothing for all interfaces }
     if NetAddressEqual(Listeners[I]^.LocalAddress, Addr) then
     begin
       Result := Listeners[I];
@@ -180,6 +189,7 @@ begin
     raise ENetError.CreateFmt('port %d out of range (0..65535)', [Port]);
 end;
 
+{ an empty string is no number }
 function IsAllDigits(const S: string): Boolean;
 var
   I: Integer;
@@ -197,6 +207,7 @@ begin
   if not IsAllDigits(S) then
     raise ENetError.CreateFmt('invalid IPv4 octet ''%s''', [S]);
   V := 0;
+  { may be written with zeros in front, as in 010, which is 10 here }
   for I := 1 to Length(S) do
     V := V * 10 + (Ord(S[I]) - Ord('0'));
   if V > 255 then
@@ -212,6 +223,7 @@ var
 begin
   Parts := 0;
   Start := 1;
+  { one step past the end, to finish the last part }
   for I := 1 to Length(Host) + 1 do
   begin
     if (I > Length(Host)) or (Host[I] = '.') then
@@ -227,6 +239,8 @@ begin
       'IPv4 address ''%s'' must have 4 octets', [Host]);
 end;
 
+{ only the crudest mistakes; whether a name exists is found out when it is
+  used }
 procedure ValidateHostname(const Host: string);  { entry point }
 var
   I: Integer;
@@ -239,12 +253,15 @@ begin
         'invalid host name ''%s''', [Host]);
 end;
 
+{ a stream on the heap, since both sockets of a connection point to it }
 function NewStream: PByteStream;
 begin
   New(Result);
   Result^ := StreamCreate;
 end;
 
+{ a socket at one end of a connection. What one side writes is what the other
+  one reads, so the caller passes the same two streams crosswise }
 procedure InitConnected(var S: TNetSocket;
   const LocalAddr, RemoteAddr: TNetAddress;
   MyInbound, PeerInbound: PByteStream);
@@ -261,6 +278,7 @@ begin
   S.Tag := 0;
 end;
 
+{ with a transport the streams are not used }
 procedure CheckConnected(const S: TNetSocket);  { entry point }
 begin
   if S.State <> nssConnected then
@@ -271,6 +289,7 @@ end;
 
 { ---- Transport seam ---- }
 
+{ from here on every call goes to the functions in T }
 procedure NetAttachTransport(var S: TNetSocket; T: PNetTransport);
 begin
   S.Transport := T;
@@ -315,6 +334,7 @@ var
   Port: Integer;
   AllNumericDots: Boolean;
 begin
+  { the last colon parts host and port }
   Colon := 0;
   for I := 1 to Length(Text) do
     if Text[I] = ':' then
@@ -327,8 +347,12 @@ begin
   if not IsAllDigits(PortPart) then
     raise ENetError.CreateFmt('invalid port ''%s''', [PortPart]);
   Port := 0;
+  { a port of very many digits would overflow here; CheckPort sees the result
+    }
   for I := 1 to Length(PortPart) do
     Port := Port * 10 + (Ord(PortPart[I]) - Ord('0'));
+  { only digits and dots: then it must be a real IPv4 address, and 1.2.3 is an
+    error, no name }
   AllNumericDots := True;
   if HostPart = '' then
     AllNumericDots := False;
@@ -349,11 +373,13 @@ end;
 
 function NetAddressEqual(const A, B: TNetAddress): Boolean;
 begin
+  { names of hosts do not care about capitals }
   Result := (CompareText(A.Host, B.Host) = 0) and (A.Port = B.Port);
 end;
 
 { ---- Socket lifecycle ---- }
 
+{ a socket that is closed and has no address yet }
 function NetSocketCreate: TNetSocket;
 begin
   Result.State := nssClosed;
@@ -372,10 +398,12 @@ end;
 
 procedure NetBind(var S: TNetSocket; const Addr: TNetAddress);
 begin
+  { the same order of calls as with real sockets: bind, listen, accept }
   if S.State <> nssClosed then
     raise ENetError.Create('cannot bind: socket is not closed');
   if S.HasLocal then
     raise ENetError.Create('cannot bind: address already bound');
+  { a transport sets the address itself, as the system may pick the port }
   if S.Transport <> nil then
     S.Transport^.Bind(@S, Addr)
   else
@@ -398,6 +426,8 @@ begin
   S.State := nssListening;
 end;
 
+{ connects at once: the listener has only to be in the list. The connection
+  waits there for Accept }
 procedure NetConnect(var S: TNetSocket; const Addr: TNetAddress);
 var
   Listener: PNetSocket;
@@ -413,14 +443,17 @@ begin
     Exit;
   end;
   Listener := FindListener(Addr);
+  { what a real network says if nobody listens }
   if Listener = nil then
     raise ENetError.CreateFmt('connection refused: %s',
       [NetAddressToString(Addr)]);
   ClientAddr := NetHostAddress('127.0.0.1', NextEphemeralPort);
   Inc(NextEphemeralPort);
+  { the socket for the other side, handed out by NetAccept }
   New(ServerSide);
   ClientInbound := NewStream;
   ServerInbound := NewStream;
+  { the streams are swapped between the two }
   InitConnected(S, ClientAddr, Addr, ClientInbound, ServerInbound);
   InitConnected(ServerSide^, Addr, ClientAddr, ServerInbound, ClientInbound);
   SetLength(Listener^.Pending, Length(Listener^.Pending) + 1);
@@ -439,16 +472,20 @@ begin
     S.Transport^.Accept(@S, Accepted);
     Exit;
   end;
+  { never waits: without a connection it is an error }
   if Length(S.Pending) = 0 then
     raise ENetError.Create('cannot accept: no pending connection');
+  { the one that has waited longest }
   Head := S.Pending[0];
   Accepted := Head^;
   for I := 0 to High(S.Pending) - 1 do
     S.Pending[I] := S.Pending[I + 1];
   SetLength(S.Pending, Length(S.Pending) - 1);
+  { only the record; the streams go on in Accepted }
   Dispose(Head);
 end;
 
+{ two connected sockets without a listener, good for tests }
 procedure NetLoopbackPair(out A, B: TNetSocket);
 var
   AInbound, BInbound: PByteStream;
@@ -462,10 +499,12 @@ begin
   Inc(NextEphemeralPort);
   A := NetSocketCreate;
   B := NetSocketCreate;
+  { the streams crosswise, so each side reads what the other one writes }
   InitConnected(A, AAddr, BAddr, AInbound, BInbound);
   InitConnected(B, BAddr, AAddr, BInbound, AInbound);
 end;
 
+{ the streams are not freed, since the other side may still read from them }
 procedure NetClose(var S: TNetSocket);
 begin
   if S.Transport <> nil then
@@ -476,6 +515,7 @@ begin
   S.Inbound := nil;
   S.Outbound := nil;
   S.Pending := nil;
+  { with sockets of the system the tag held the descriptor }
   S.Tag := 0;
 end;
 
@@ -505,6 +545,7 @@ end;
 
 { ---- Byte transfer (non-blocking) ---- }
 
+{ the bytes that can be read without waiting }
 function NetAvailable(const S: TNetSocket): Integer;
 begin
   CheckConnected(S);
@@ -521,6 +562,7 @@ begin
     Result := S.Transport^.Send(@S, Data)
   else
   begin
+    { a stream takes everything, so all has been sent }
     StreamWriteBytes(S.Outbound^, Data);
     Result := Length(Data);
   end;
@@ -533,10 +575,12 @@ var
 begin
   SetLength(Data, Length(Text));
   for I := 1 to Length(Text) do
+    { byte by byte, without looking at the encoding }
     Data[I - 1] := Byte(Text[I]);
   Result := NetSend(S, Data);
 end;
 
+{ up to N bytes; 0 if there is nothing at the moment }
 function NetRecv(var S: TNetSocket; N: Integer;
   out Data: TByteArray): Integer;
 begin
@@ -566,6 +610,7 @@ begin
     Result := StreamReadString(S.Inbound^, N, Text);
 end;
 
+{ looks at the next byte without taking it }
 function NetPeekByte(const S: TNetSocket; out B: Byte): Boolean;
 begin
   CheckConnected(S);

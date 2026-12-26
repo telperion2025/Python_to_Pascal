@@ -62,9 +62,11 @@ implementation
 
 // ---- Magnitude helpers (limb arrays, little-endian) ---------------------
 
+{ the digits to the base 2 to the power of 32, the lowest first }
 type
   TMag = array of UInt32;
 
+{ without zeros at the top, so that equal numbers look the same }
 procedure Normalize(var M: TMag);
 var
   N: Integer;
@@ -84,6 +86,7 @@ function MagCompare(const A, B: TMag): Integer;
 var
   I: Integer;
 begin
+  { more digits mean a larger number, because there are no zeros at the top }
   if Length(A) <> Length(B) then
   begin
     if Length(A) > Length(B) then
@@ -93,6 +96,7 @@ begin
     Exit;
   end;
   Result := 0;
+  { the first difference from the top decides }
   for I := Length(A) - 1 downto 0 do
     if A[I] <> B[I] then
     begin
@@ -104,6 +108,7 @@ begin
     end;
 end;
 
+{ add as on paper, with a carry }
 function MagAdd(const A, B: TMag): TMag;
 var
   I, MaxLen: Integer;
@@ -113,6 +118,7 @@ begin
   MaxLen := Length(A);
   if Length(B) > MaxLen then
     MaxLen := Length(B);
+  { one more place for the last carry }
   SetLength(Result, MaxLen + 1);
   Carry := 0;
   for I := 0 to MaxLen - 1 do
@@ -144,6 +150,7 @@ begin
     if I < Length(B) then
       Diff := Diff - B[I];
     if Diff < 0 then
+    { borrow one from the next digit }
     begin
       Diff := Diff + (Int64(1) shl 32);
       Borrow := 1;
@@ -155,6 +162,8 @@ begin
   Normalize(Result);
 end;
 
+{ multiply every digit with every other; this is fast enough for the sizes
+  here }
 function MagMul(const A, B: TMag): TMag;
 var
   I, J: Integer;
@@ -169,6 +178,8 @@ begin
     T := 0;
     for J := 0 to Length(B) - 1 do
     begin
+      { cannot overflow: the largest product and two more digits just fit into
+        64 bits }
       T := T + UInt64(A[I]) * UInt64(B[J]) + Result[I + J];
       Result[I + J] := UInt32(T);
       T := T shr 32;
@@ -197,6 +208,7 @@ begin
   Normalize(Result);
 end;
 
+{ add a small number and carry it on }
 function MagAddSmall(const A: TMag; V: UInt32): TMag;
 var
   I: Integer;
@@ -225,6 +237,7 @@ begin
   Result := nil;
   SetLength(Result, Length(A));
   Cur := 0;
+  { from the top down, with the rest of each step in front of the next digit }
   for I := Length(A) - 1 downto 0 do
   begin
     Cur := (Cur shl 32) or A[I];
@@ -235,6 +248,7 @@ begin
   Normalize(Result);
 end;
 
+{ the number of bits without the zeros in front }
 function MagBitLength(const M: TMag): Integer;
 var
   Top: UInt32;
@@ -246,6 +260,7 @@ begin
   end;
   Result := (Length(M) - 1) * 32;
   Top := M[High(M)];
+  { count the bits of the top digit }
   while Top <> 0 do
   begin
     Inc(Result);
@@ -258,6 +273,7 @@ begin
   Result := (M[Bit div 32] and (UInt32(1) shl (Bit mod 32))) <> 0;
 end;
 
+{ one bit to the left: the top bit of each digit goes into the next }
 procedure MagShl1(var M: TMag);
 var
   I: Integer;
@@ -277,6 +293,7 @@ begin
   end;
 end;
 
+{ long division bit by bit: quotient and rest of the amounts }
 procedure MagDivMod(const A, B: TMag; out Q, R: TMag);
 var
   Bit, I: Integer;
@@ -284,6 +301,7 @@ var
 begin
   Q := nil;
   R := nil;
+  { the divisor is larger: the quotient is 0 and the dividend is the rest }
   if MagCompare(A, B) < 0 then
   begin
     SetLength(Q, 0);
@@ -298,6 +316,7 @@ begin
   R := nil;
   for Bit := MagBitLength(A) - 1 downto 0 do
   begin
+    { bring the next bit of the dividend down into the rest }
     MagShl1(R);
     if MagTestBit(A, Bit) then
     begin
@@ -305,6 +324,8 @@ begin
         SetLength(R, 1);
       R[0] := R[0] or 1;
     end;
+    { the divisor fits into the rest: take it off and set this bit of the
+      quotient }
     if MagCompare(R, B) >= 0 then
     begin
       R := MagSub(R, B);
@@ -318,6 +339,7 @@ begin
   Normalize(R);
 end;
 
+{ whole digits first, then the bits that are left }
 function MagShlBits(const A: TMag; Bits: UInt32): TMag;
 var
   LimbShift, BitShift, I: Integer;
@@ -331,6 +353,7 @@ begin
   SetLength(Result, LimbShift + Length(A) + 1);
   if BitShift = 0 then
   begin
+    { a shift by 32 bits is not defined, so this case is apart }
     for I := 0 to High(A) do
       Result[LimbShift + I] := A[I];
   end
@@ -348,6 +371,7 @@ begin
   Normalize(Result);
 end;
 
+{ RemainderNonZero tells whether bits were lost }
 function MagShrBits(const A: TMag; Bits: UInt32;
   out RemainderNonZero: Boolean): TMag;
 var
@@ -356,15 +380,18 @@ begin
   LimbShift := Integer(Bits div 32);
   BitShift := Integer(Bits mod 32);
   RemainderNonZero := False;
+  { the whole digits that fall away }
   for I := 0 to LimbShift - 1 do
     if (I <= High(A)) and (A[I] <> 0) then
       RemainderNonZero := True;
   if LimbShift <= High(A) then
   begin
     if (BitShift > 0) and
+        { the bits of the next digit that fall away }
         ((A[LimbShift] and ((UInt32(1) shl BitShift) - 1)) <> 0) then
       RemainderNonZero := True;
   end;
+  { nothing is left }
   if LimbShift >= Length(A) then
   begin
     Result := nil;
@@ -376,6 +403,7 @@ begin
     Base := I - LimbShift;
     Result[Base] := A[I] shr BitShift;
     if (BitShift > 0) and (I + 1 <= High(A)) then
+      { the lower bits of the next digit move into the top of this one }
       Result[Base] := Result[Base] or (A[I + 1] shl (32 - BitShift));
   end;
   Normalize(Result);
@@ -394,6 +422,7 @@ end;
 
 function MagToUInt64Checked(const M: TMag; out V: UInt64): Boolean;
 begin
+  { more than two digits do not fit }
   if Length(M) > 2 then
   begin
     Result := False;
@@ -409,6 +438,7 @@ end;
 
 // ---- Construction -----------------------------------------------------------
 
+{ zero has no sign }
 procedure NormalizeSign(var A: TBigNum);
 begin
   Normalize(A.Limbs);
@@ -436,11 +466,14 @@ begin
   if V >= 0 then
     Mag := UInt64(V)
   else
+    { the amount of the smallest Int64 does not fit into Int64, so go by one
+      less }
     Mag := UInt64(-(V + 1)) + 1;
   Result.Limbs := MagFromUInt64(Mag);
   NormalizeSign(Result);
 end;
 
+{ digits up to the base 36, in both cases }
 function DigitValue(C: Char): Integer;
 begin
   if (C >= '0') and (C <= '9') then
@@ -453,6 +486,7 @@ begin
     Result := -1;
 end;
 
+{ like int(text, base), with underscores between the digits }
 function BigFromStringBase(const S: string; Base: Integer): TBigNum;
 var
   I, L, D: Integer;
@@ -472,6 +506,7 @@ begin
     Inc(I);
   end;
   AnyDigit := False;
+  { as if one came before: the first character may not be an underscore }
   LastWasUnderscore := True;
   while I <= L do
   begin
@@ -480,6 +515,7 @@ begin
     if S[I] = '_' then
     begin
       if LastWasUnderscore then
+        { only one underscore at a time }
         raise EBigNumError.Create('invalid literal for BigNum: ' + S);
       LastWasUnderscore := True;
       Inc(I);
@@ -488,6 +524,7 @@ begin
     D := DigitValue(S[I]);
     if (D < 0) or (D >= Base) then
       raise EBigNumError.Create('invalid literal for BigNum: ' + S);
+    { the number so far times the base, plus the new digit }
     Mag := MagMulSmall(Mag, UInt32(Base));
     if D <> 0 then
       Mag := MagAddSmall(Mag, UInt32(D));
@@ -495,10 +532,12 @@ begin
     LastWasUnderscore := False;
     Inc(I);
   end;
+  { nor may the last character be one }
   if LastWasUnderscore and AnyDigit then
     raise EBigNumError.Create('invalid literal for BigNum: ' + S);
   while (I <= L) and (S[I] = ' ') do
     Inc(I);
+  { something follows after the spaces, or there was no digit }
   if (I <= L) or (not AnyDigit) then
     raise EBigNumError.Create('invalid literal for BigNum: ' + S);
   Result.Negative := Neg;
@@ -511,6 +550,7 @@ begin
   Result := BigFromStringBase(S, 10);
 end;
 
+{ cut the number into pieces that fit into 32 bits and write these }
 function BigToStringBase(const A: TBigNum; Base: Integer): string;
 var
   Mag: TMag;
@@ -535,6 +575,7 @@ begin
   ChunkBase := UInt32(Base);
   while ChunkBase <= ($FFFFFFFF div UInt32(Base)) do
     ChunkBase := ChunkBase * UInt32(Base);
+  { the number of digits in one piece }
   Width := 0;
   Tmp := ChunkBase;
   while Tmp > 0 do
@@ -545,6 +586,7 @@ begin
   Dec(Width);
   while Length(Mag) > 0 do
   begin
+    { each division gives one piece, the lowest first }
     Mag := MagDivSmall(Mag, ChunkBase, Rem);
     SetLength(Chunks, Length(Chunks) + 1);
     Chunks[High(Chunks)] := Rem;
@@ -561,6 +603,7 @@ begin
   begin
     Rem := Chunks[I];
     ChunkStr := '';
+    { the highest piece without zeros in front }
     if I = High(Chunks) then
     begin
       if Rem = 0 then
@@ -574,6 +617,7 @@ begin
     end
     else
     begin
+      { all others with their zeros }
       for J := 1 to Integer(Width) do
       begin
         ChunkStr := DigitChars[Rem mod UInt32(Base)] + ChunkStr;
@@ -589,6 +633,7 @@ begin
   Result := BigToStringBase(A, 10);
 end;
 
+{ the whole part of a floating point number, exactly }
 function BigFromDoubleExact(V: Double): TBigNum;
 var
   Bits: UInt64;
@@ -598,6 +643,7 @@ var
   RemNZ: Boolean;
 begin
   Move(V, Bits, SizeOf(Bits));
+  { infinity and NaN have no value }
   if ((Bits shr 52) and $7FF) = $7FF then
     raise EBigNumError.Create(
       'cannot convert non-finite float to integer');
@@ -608,8 +654,10 @@ begin
     Result := BigZero;
     Exit;
   end;
+  { the 52 bits of the fraction and the 1 in front that is not stored }
   Mant := Bits and UInt64($FFFFFFFFFFFFF);
   Mant := Mant or (UInt64(1) shl 52);
+  { the exponent for the fraction read as a whole number }
   Shift := ExpField - 1023 - 52;
   Result.Negative := (Bits shr 63) <> 0;
   Result.Limbs := MagFromUInt64(Mant);
@@ -618,6 +666,7 @@ begin
   else
   begin
     RemNZ := Shift <> 0;
+    { cut off towards zero, as int() does }
     Result.Limbs := MagShrBits(Result.Limbs, UInt32(-Shift), RemNZ);
   end;
   NormalizeSign(Result);
@@ -630,6 +679,7 @@ begin
   Move(Bits, Result, SizeOf(Result));
 end;
 
+{ the nearest number for up to 53 bits; for more, each step can round }
 function BigToDouble(const A: TBigNum): Double;
 var
   Bits: UInt64;
@@ -644,6 +694,7 @@ begin
       Result := 0.0;
     Exit;
   end;
+  { these fit exactly }
   if MagBitLength(A.Limbs) <= 53 then
   begin
     MagToUInt64Checked(A.Limbs, Bits);
@@ -655,10 +706,12 @@ begin
     try
       for I := High(A.Limbs) downto 0 do
       begin
+        { digit by digit from the top }
         V := V * 4294967296.0;
         V := V + Double(A.Limbs[I]);
       end;
     except
+      { too large for a floating point number }
       on EOverflow do
       begin
         if A.Negative then
@@ -704,6 +757,7 @@ var
 begin
   SA := BigSign(A);
   SB := BigSign(B);
+  { the signs differ or one is zero }
   if SA <> SB then
   begin
     if SA < SB then
@@ -718,6 +772,7 @@ begin
     Exit;
   end;
   C := MagCompare(A.Limbs, B.Limbs);
+  { of two negative numbers the one with the larger amount is smaller }
   if SA < 0 then
     C := -C;
   Result := C;
@@ -743,6 +798,7 @@ begin
   Result.Negative := False;
 end;
 
+{ equal signs add, different ones subtract }
 function BigAdd(const A, B: TBigNum): TBigNum;
 var
   C: Integer;
@@ -757,8 +813,10 @@ begin
   else
   begin
     C := MagCompare(A.Limbs, B.Limbs);
+    { the same amount: the result is 0 }
     if C = 0 then
       Exit;
+    { the larger amount gives the sign }
     if C > 0 then
     begin
       Result.Limbs := MagSub(A.Limbs, B.Limbs);
@@ -785,6 +843,7 @@ begin
   NormalizeSign(Result);
 end;
 
+{ as // and % of Python: the rest has the sign of the divisor }
 procedure BigFloorDivMod(const A, B: TBigNum;
   out Q, R: TBigNum);
 var
@@ -811,6 +870,8 @@ begin
   NormalizeSign(R);
 end;
 
+{ the algorithm of Euclid: replace the pair by the smaller one and the rest
+  until the rest is 0 }
 function BigGCD(const A, B: TBigNum): TBigNum;
 var
   X, Y, Q, R: TBigNum;
@@ -835,6 +896,7 @@ begin
   NormalizeSign(Result);
 end;
 
+{ round down, also for negative numbers, as >> of Python }
 function BigShr(const A: TBigNum; Bits: UInt32): TBigNum;
 var
   RemNZ: Boolean;
@@ -848,11 +910,13 @@ begin
     Result.Negative := True;
     Exit;
   end;
+  { the cut went towards zero, one step further down is right }
   if A.Negative and RemNZ then
     Result.Limbs := MagAddSmall(Result.Limbs, 1);
   NormalizeSign(Result);
 end;
 
+{ square and multiply: one step for each bit of the exponent }
 function BigPow(const A: TBigNum; E: UInt64): TBigNum;
 var
   Result0: TBigNum;
@@ -867,6 +931,7 @@ begin
     if (EE and 1) <> 0 then
       Result0 := BigMul(Result0, Base);
     EE := EE shr 1;
+    { the last square is not needed }
     if EE > 0 then
       Base := BigMul(Base, Base);
   end;
@@ -884,11 +949,13 @@ begin
   end;
   if A.Negative then
   begin
+    { the smallest Int64 has one more than the largest }
     if U > UInt64($8000000000000000) then
     begin
       Result := False;
       Exit;
     end;
+    { its amount cannot be negated, the bits are already right }
     if U = UInt64($8000000000000000) then
       V := Int64(U)
     else

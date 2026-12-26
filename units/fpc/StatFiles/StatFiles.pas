@@ -149,11 +149,14 @@ uses
   Classes, zstream, Codecs, Encodings, HashMap;
 
 const
+  { one day in microseconds, the unit of a table's dates }
   cDay = Int64(86400) * 1000000;
   { 1960-01-01 and 1582-10-14 as days since 1970 }
   cEpoch1960 = -3653;
   cEpochSpss = -141428;
 
+  { the texts of ReadStat, so that programs moving from pyreadstat find the
+    same messages }
   cBadFile = 'Invalid file, or file has unsupported features';
   cBadText = 'Unable to convert string to the requested encoding ' +
     '(invalid byte sequence)';
@@ -164,13 +167,18 @@ const
   cReadError = 'Unable to read from file';
 
 type
+  { what a number in the file stands for, taken from the format of its column;
+    tkNone is a plain number }
   TTimeKind = (tkNone, tkDate, tkDateTime, tkTime, tkWeek, tkMonth,
     tkQuarter, tkHalf, tkYear);
 
+  { the whole file in memory, a reading place, and the table as it grows; one
+    class for each program below it }
   TReader = class
   private
     FData: TByteArray;
     FPos: Int64;
+    { most significant byte first }
     FBig: Boolean;
     FOptions: TStatOptions;
     FTable: TTable;
@@ -180,9 +188,12 @@ type
     FTimes: array of TTimeKind;
     { '' for texts that stay as they are }
     FCharset: string;
+    { a text with only ASCII bytes is the same in this character set }
     FAsciiSafe: Boolean;
+    { rows done, and rows for which the columns have room }
     FRow: Integer;
     FCapacity: Integer;
+    { rows to leave out at the start, and rows wanted after them }
     FSkip, FLimit: Int64;
     procedure Fail(const Message: string);
     procedure Need(Pos, Count: Int64);
@@ -219,6 +230,7 @@ type
 function StatOptions: TStatOptions;
 begin
   Result := Default(TStatOptions);
+  { all rows }
   Result.MaxRows := -1;
 end;
 
@@ -236,8 +248,11 @@ begin
   raise EStatFile.Create(Message);
 end;
 
+{ every read goes through this check, so a damaged file gives an error and
+  never a read outside of the data }
 procedure TReader.Need(Pos, Count: Int64);
 begin
+  { written so that a huge Count cannot overflow the sum }
   if (Pos < 0) or (Count < 0) or (Count > Length(FData) - Pos) then
     Fail(cReadError);
 end;
@@ -257,6 +272,8 @@ begin
     Result := FData[Pos] or (FData[Pos + 1] shl 8);
 end;
 
+{ built from bytes, so neither the byte order nor the alignment of this
+  machine matters }
 function TReader.U32(Pos: Int64): LongWord;
 var
   I: Integer;
@@ -312,6 +329,7 @@ begin
   Inc(FPos, 8);
 end;
 
+{ the bytes as they are in the file }
 function TReader.RawText(Pos, Count: Int64): string;
 begin
   Need(Pos, Count);
@@ -320,6 +338,7 @@ begin
     Move(FData[Pos], Result[1], Count);
 end;
 
+{ texts in fixed fields end at the first zero; what follows may be rubbish }
 function UpToZero(const S: string): string;
 var
   P: SizeInt;
@@ -350,6 +369,7 @@ begin
   if S <> '' then
     Move(S[1], Bytes[0], Length(S));
   try
+    { raises when the bytes are not valid UTF-8 }
     Codecs.CodecDecodeBytes(Bytes);
     Result := True;
   except
@@ -364,13 +384,18 @@ var
   Bytes: TByteArray;
 begin
   N := Length(Raw);
+  { zeros go in any case; blanks fill the field and carry no meaning in SPSS
+    and SAS }
   while (N > 0) and ((Raw[N] = #0) or (not KeepBlanks and (Raw[N] = ' '))) do
     Dec(N);
   Result := System.Copy(Raw, 1, N);
+  { most texts take this way, without the cost of a codec }
   if (FCharset = '') or (FAsciiSafe and IsAscii(Result)) then
     Exit(UpToZero(Result));
   { a program may have cut the text inside of its last character }
   Bytes := nil;
+  { a character of UTF-8 has at most 4 bytes, so at most 3 bytes of a cut one
+    can be left; try again with fewer }
   for Dropped := 0 to 3 do
   begin
     if Dropped > N then
@@ -382,6 +407,8 @@ begin
       Exit(UpToZero(Codecs.CodecDecodeBytes(Bytes, FCharset)));
     except
       on ECodecsUnicodeError do
+        { the last byte is no part of a character of several bytes, so nothing
+          was cut and trying on is pointless }
         if (Dropped = 0) and FAsciiSafe and (N > 0) and
           (Raw[N] < #64) then
           Break;
@@ -408,6 +435,7 @@ begin
   Result := Name;
 end;
 
+{ raises for a character set that no unit knows, before any text is read }
 procedure TReader.SetCharset(const AName: string);
 var
   Lower: string;
@@ -422,6 +450,8 @@ begin
     on ECodecsLookupError do
       Fail(cBadCharset);
   end;
+  { in these sets bytes below 128 do not stand for their ASCII characters, or
+    not always }
   Lower := LowerCase(FCharset);
   FAsciiSafe := (System.Pos('utf-16', Lower) = 0) and
     (System.Pos('utf-32', Lower) = 0) and (System.Pos('utf-7', Lower) = 0) and
@@ -433,6 +463,7 @@ function Wanted(const Names: TStringArray; const Name: string): Boolean;
 var
   I: Integer;
 begin
+  { no list means all columns }
   if Names = nil then
     Exit(True);
   for I := 0 to High(Names) do
@@ -447,10 +478,13 @@ var
   N, C, I: Integer;
   Info: TStatColumn;
 begin
+  { every column of the file has an entry here, also those that are not
+    wanted, so that the readers can count along }
   N := Length(FTarget);
   SetLength(FTarget, N + 1);
   SetLength(FTimes, N + 1);
   FTarget[N] := -1;
+  { the caller asked for the numbers as they are }
   if FOptions.PlainDates then
     Time := tkNone;
   FTimes[N] := Time;
@@ -458,6 +492,8 @@ begin
     Exit;
   Info := Column;
   I := 0;
+  { two columns can have one name after decoding; pandas would allow it, a
+    table does not }
   while FindColumn(FMeta, Info.Name) >= 0 do
   begin
     Inc(I);
@@ -468,6 +504,8 @@ begin
   SetLength(FMeta.Columns, C + 1);
   FMeta.Columns[C] := Info;
   SetLength(FTable.Columns, C + 1);
+  { a number that stands for a time goes into Ints, whatever type it has in
+    the file }
   if (Kind <> tckString) and (Time <> tkNone) then
     if Time = tkTime then
       Kind := tckDuration
@@ -478,6 +516,7 @@ begin
   FTable.Columns[C].Kind := Kind;
 end;
 
+{ Total is the number of rows that the file says it has }
 procedure TReader.SetRows(Total: Int64);
 begin
   FMeta.RowCount := Total;
@@ -487,16 +526,20 @@ begin
   if FSkip > Total then
     FSkip := Total;
   FLimit := Total - FSkip;
+  { MaxRows counts after the skipped rows }
   if (FOptions.MaxRows >= 0) and (FOptions.MaxRows < FLimit) then
     FLimit := FOptions.MaxRows;
 end;
 
+{ room for the next row in every column }
 procedure TReader.GrowRows;
 var
   C: Integer;
 begin
   if FRow < FCapacity then
     Exit;
+  { doubled, but never beyond what is wanted; the file's own count is not
+    trusted with memory at once }
   FCapacity := 2 * FCapacity + 1024;
   if FCapacity > FLimit then
     FCapacity := FLimit;
@@ -514,6 +557,7 @@ procedure TReader.Finish;
 var
   C: Integer;
 begin
+  { cut the columns to the rows that were read }
   for C := 0 to High(FTable.Columns) do
     with FTable.Columns[C] do
     begin
@@ -523,6 +567,7 @@ begin
       else
         SetLength(Ints, FRow);
       end;
+      { there are flags only if a text was missing }
       if Null <> nil then
         SetLength(Null, FRow);
     end;
@@ -537,6 +582,8 @@ begin
   begin
     N := Length(Items);
     { a later label for the same value counts }
+    { looking for an earlier one is only worth it in short lists; long ones
+      would take quadratic time }
     if N <= 64 then
       for I := 0 to N - 1 do
         if (Items[I].IsText = Item.IsText) and (Items[I].Text = Item.Text)
@@ -551,22 +598,27 @@ begin
 end;
 
 { Python's floor for numbers that fit into an Int64 }
+{ Unit_ is the size of a day or a second in the unit of V }
 function FloorDiv(V: Double; Unit_: Int64): Int64;
 var
   Q: Double;
 begin
   Q := V / Unit_;
+  { Trunc goes towards zero, so times before the start of the calendar need
+    one step down }
   Result := Trunc(Q);
   if Result > Q then
     Dec(Result);
 end;
 
+{ the first day of the month that lies Months after January 1960 }
 function MonthsToMicros(Months: Int64): Int64;
 var
   Year, Month: Int64;
 begin
   Year := Months div 12;
   Month := Months mod 12;
+  { dates before 1960 }
   if Month < 0 then
   begin
     Inc(Month, 12);
@@ -580,9 +632,12 @@ var
   Epoch, Days, Whole, W: Int64;
   Rest, Second, Limit: Double;
 begin
+  { SAS and Stata count from 1960, SPSS from the start of the Gregorian
+    calendar in 1582 }
   Epoch := cEpoch1960;
   if FMeta.Kind = skSpss then
     Epoch := cEpochSpss;
+  { larger numbers would overflow Int64 further down }
   { seconds, milliseconds for Stata, or a count of days and more }
   if (Time in [tkDateTime, tkTime]) or (FMeta.Kind = skSpss) then
     Limit := 9e12
@@ -600,6 +655,7 @@ begin
       if FMeta.Kind = skSpss then
         Days := FloorDiv(V, 86400)
       else
+        { days as whole numbers }
         Days := Trunc(V);
     tkWeek:
     begin
@@ -612,15 +668,20 @@ begin
         Inc(W, 52);
         Dec(Days);
       end;
+      { week 1 starts on 1 January and week 52 takes the rest of the year }
       Exit(MonthsToMicros(Days * 12) + W * 7 * cDay);
     end;
     tkMonth: Exit(MonthsToMicros(Trunc(V)));
     tkQuarter: Exit(MonthsToMicros(Trunc(V) * 3));
     tkHalf: Exit(MonthsToMicros(Trunc(V) * 6));
+    { a yearly date is the year itself, not a distance from 1960 }
     tkYear: Exit(MonthsToMicros((Trunc(V) - 1960) * 12));
   else
+    { a moment, or a time of the day }
     if FMeta.Kind = skStata then
     begin
+      { milliseconds; the day is split off first, as a Double keeps more
+        digits of the rest }
       Days := FloorDiv(V, 86400000);
       Rest := V - Days * Double(86400000);
       Result := Days * cDay + Trunc(Rest * 1000);
@@ -630,9 +691,11 @@ begin
       Days := FloorDiv(V, 86400);
       Rest := V - Days * Double(86400);
       Whole := Trunc(Rest);
+      { the fraction of the second, rounded to microseconds }
       Second := V - FloorDiv(V, 1);
       Result := Days * cDay + Whole * 1000000 + Round(Second * 1e6);
     end;
+    { a time of the day is a duration and has no start to add }
     if Time = tkDateTime then
       Inc(Result, Epoch * cDay);
     Exit;
@@ -640,6 +703,7 @@ begin
   Result := (Days + Epoch) * cDay;
 end;
 
+{ the type of the cell was settled in AddColumn }
 procedure TReader.PutNumber(Column: Integer; V: Double);
 var
   C: Integer;
@@ -665,6 +729,8 @@ begin
       tckFloat: Data[FRow] := Tables.TableNaN;
       tckString:
       begin
+        { the flags are made at the first missing text and grow with the
+          column }
         if Length(Null) < FCapacity then
           SetLength(Null, FCapacity);
         Null[FRow] := True;
@@ -675,26 +741,31 @@ begin
 end;
 
 { the name in DATE9. or YYMMDD10 when nothing else is in the format }
+{ an empty text for anything else, such as a format of the user }
 function FormatName(const Format: string): string;
 var
   N, P: Integer;
 begin
   N := 0;
   while (N < Length(Format)) and (Format[N + 1] in ['A'..'Z', '0'..'9']) do
+    { letters and digits, up to the point or the end }
     Inc(N);
   P := N;
   { the digits at the end are the width }
   while (P > 0) and (Format[P] in ['0'..'9']) do
     Dec(P);
   Result := System.Copy(Format, 1, P);
+  { no format of a date has a name that short }
   if (Length(Result) < 3) or not (Result[1] in ['A'..'Z']) then
     Exit('');
   if N < Length(Format) then
   begin
     if Format[N + 1] <> '.' then
       Exit('');
+    { decimals only make sense behind a width }
     if (P = N) and (Length(Format) > N + 1) then
       Exit('');
+    { only digits may follow the point }
     for P := N + 2 to Length(Format) do
       if not (Format[P] in ['0'..'9']) then
         Exit('');
@@ -711,6 +782,8 @@ begin
   Result := False;
 end;
 
+{ the formats that pyreadstat or pandas take for dates and times; all others
+  stay numbers }
 function SasTime(const Format: string): TTimeKind;
 var
   Name: string;
@@ -750,10 +823,14 @@ end;
 function StataTime(const Format: string): TTimeKind;
 begin
   Result := tkNone;
+  { times without a date count from 1960-01-01 00:00 and are read as durations
+    }
   if (Format = '%tcHH:MM:SS') or (Format = '%tcHH:MM') then
     Exit(tkTime);
+  { the older spelling of %td }
   if System.Copy(Format, 1, 2) = '%d' then
     Exit(tkDate);
+  { the letter tells the unit; anything may follow it for the display }
   if (System.Copy(Format, 1, 2) = '%t') and (Length(Format) > 2) then
     case Format[3] of
       'c', 'C': Result := tkDateTime;
@@ -771,6 +848,8 @@ end;
 type
   TStataType = (stInt8, stInt16, stInt32, stFloat, stDouble, stText, stRef);
 
+  { the place of one long text in the file; O and V, observation and variable,
+    are its key }
   TStataText = record
     O: QWord;
     V: LongWord;
@@ -780,11 +859,13 @@ type
   TStataReader = class(TReader)
   private
     FVersion: Integer;
+    { the version has several missing values, . and .a to .z }
     FTagged: Boolean;
     FVars: Integer;
     FNameSize, FFormatSize, FCaptionSize: Integer;
     FTypes: array of TStataType;
     FSizes: array of Integer;
+    { the bytes of one row }
     FRecord: Int64;
     FTexts: array of TStataText;
     procedure Tag(const Text: string);
@@ -802,6 +883,8 @@ type
     procedure Read; override;
   end;
 
+{ the formats from 117 on are like XML; the older ones have no tags, and then
+  this does nothing }
 procedure TStataReader.Tag(const Text: string);
 begin
   if FVersion < 117 then
@@ -821,10 +904,12 @@ begin
   Tag('<variable_types>');
   for I := 0 to FVars - 1 do
   begin
+    { a code that means nothing else is the length of a fixed text }
     FTypes[I] := stText;
     if FVersion >= 117 then
     begin
       Code := Next16;
+      { the numbers for types in formats 117 to 119 }
       FSizes[I] := Code;
       case Code of
         $FFFA: FTypes[I] := stInt8;
@@ -840,6 +925,7 @@ begin
       Code := U8(FPos);
       Inc(FPos);
       FSizes[I] := Code;
+      { formats 111 to 115 count down from 255 }
       if FVersion >= 111 then
         case Code of
           $FB: FTypes[I] := stInt8;
@@ -848,6 +934,8 @@ begin
           $FE: FTypes[I] := stFloat;
           $FF: FTypes[I] := stDouble;
         end
+      { before that a text is $7F plus its length, and the numbers are letters
+        }
       else if Code >= $7F then
         FSizes[I] := Code - $7F
       else
@@ -861,12 +949,14 @@ begin
           Fail(cBadFile);
         end;
     end;
+    { the bytes that a value takes in a row }
     case FTypes[I] of
       stInt8: FSizes[I] := 1;
       stInt16: FSizes[I] := 2;
       stInt32, stFloat: FSizes[I] := 4;
       stDouble, stRef: FSizes[I] := 8;
     else
+      { a text of length 0 would be a variable without data }
       if FSizes[I] = 0 then
         Fail(cBadFile);
     end;
@@ -877,12 +967,15 @@ end;
 
 procedure TStataReader.ReadColumns;
 const
+  { whole numbers of all sizes become int, and a gap marks its place with
+    cTableMissing }
   cKinds: array[TStataType] of TTableColumnKind = (tckInt, tckInt, tckInt,
     tckFloat, tckFloat, tckString, tckString);
 var
   I: Integer;
   Infos: array of TStatColumn;
 
+  { a text of a fixed width }
   function Field(Size: Integer): string;
   begin
     Result := Decode(UpToZero(RawText(FPos, Size)));
@@ -896,6 +989,8 @@ begin
   for I := 0 to FVars - 1 do
     Infos[I].Name := Field(FNameSize);
   Tag('</varnames>');
+  { by which variables the data are sorted; not needed. Two bytes for each
+    variable and the end, four from 119 on }
   Tag('<sortlist>');
   if FVersion < 119 then
     Inc(FPos, 2 * (Int64(FVars) + 1))
@@ -906,6 +1001,7 @@ begin
   for I := 0 to FVars - 1 do
     Infos[I].Format := Field(FFormatSize);
   Tag('</formats>');
+  { which set of value labels belongs to the column; '' for none }
   Tag('<value_label_names>');
   for I := 0 to FVars - 1 do
     Infos[I].LabelSet := Field(FNameSize);
@@ -921,6 +1017,7 @@ begin
       AddColumn(Infos[I], cKinds[FTypes[I]], StataTime(Infos[I].Format));
 end;
 
+{ first by O, then by V }
 function CompareTexts(const A, B: TStataText): Integer;
 begin
   if A.O <> B.O then
@@ -928,6 +1025,8 @@ begin
   Result := Ord(A.V > B.V) - Ord(A.V < B.V);
 end;
 
+{ remembers where the long texts are; they are only decoded when a row asks
+  for one }
 procedure TStataReader.ReadTexts(Pos: Int64);
 var
   Mark: string;
@@ -943,8 +1042,10 @@ begin
   repeat
     Mark := RawText(FPos, 3);
     Inc(FPos, 3);
+    { the start of </strls>, of which three characters are gone now }
     if Mark = '</s' then
       Break;
+    { every text begins with GSO }
     if Mark <> 'GSO' then
       Fail(cBadFile);
     Item.V := Next32;
@@ -952,6 +1053,7 @@ begin
       Item.O := Next64
     else
       Item.O := Next32;
+    { 129 is a text of bytes, 130 one of characters with a zero at the end }
     Kind := U8(FPos);
     Inc(FPos);
     Item.Size := Next32;
@@ -962,6 +1064,7 @@ begin
       Continue;
     if N = Length(FTexts) then
       SetLength(FTexts, 2 * N + 64);
+    { most files are in order already, so check rather than sort always }
     if (N > 0) and (CompareTexts(FTexts[N - 1], Item) > 0) then
       Sorted := False;
     FTexts[N] := Item;
@@ -984,6 +1087,7 @@ begin
     end;
 end;
 
+{ the text that a cell of 8 bytes refers to }
 function TStataReader.RefText(Pos: Int64): string;
 var
   Key: TStataText;
@@ -992,12 +1096,15 @@ var
 begin
   Need(Pos, 8);
   Key := Default(TStataText);
+  { the bytes that V takes; the rest belongs to O }
   case FVersion of
     117: VSize := 4;
     118: VSize := 2;
   else
     VSize := 3;
   end;
+  { the most significant byte first, which for little-endian files is the last
+    one }
   for I := 0 to 7 do
     if FBig then
     begin
@@ -1015,6 +1122,7 @@ begin
       else
         Key.O := (Key.O shl 8) or B;
     end;
+  { bisection over the sorted list }
   Lo := 0;
   Hi := High(FTexts);
   while Lo <= Hi do
@@ -1034,9 +1142,11 @@ begin
     else
       Hi := Mid - 1;
   end;
+  { no such text: (0, 0) stands for the empty one }
   Result := '';
 end;
 
+{ Mark is the letter of a value .a to .z, or #0 }
 function TStataReader.GetNumber(Kind: TStataType; Pos: Int64;
   out V: Double; out Mark: Char): Boolean;
 var
@@ -1050,8 +1160,11 @@ begin
   case Kind of
     stInt8:
     begin
+      { the sign is kept }
       I := ShortInt(U8(Pos));
+      { the highest number that is a value; the codes above it mean missing }
       Top := $7E;
+      { the versions with 27 missing values need more codes }
       if FTagged then
         Top := $64;
     end;
@@ -1073,17 +1186,22 @@ begin
     begin
       Bits := U32(Pos);
       I := LongInt(Bits);
+      { above the largest number that Stata allows: missing }
       if I > $7EFFFFFF then
       begin
+        { the 27 missing values lie 2048 apart, from . at $7F000000 on; I is 0
+          for .a }
         I := (I - $7F000800) div 2048;
         if FTagged and (LongInt(Bits) >= $7F000800) and (I <= 25) then
           Mark := Chr(Ord('a') + I);
         Exit(False);
       end;
+      { a NaN, which Stata does not write }
       if (Bits and $7FFFFFFF) > $7F800000 then
         Exit(False);
       F := 0;
       Move(Bits, F, 4);
+      { minus infinity by its bits, without a conversion that might trap }
       if Bits = $FF800000 then
         V := BitsToDouble(QWord($FFF0000000000000))
       else
@@ -1092,6 +1210,7 @@ begin
     end;
   else
     I := Int64(U64(Pos));
+    { as for floats, with the pattern of a double }
     if I > $7FDFFFFFFFFFFFFF then
     begin
       Top := (I - $7FE0010000000000) div (Int64(1) shl 40);
@@ -1106,6 +1225,7 @@ begin
   end;
   if I > Top then
   begin
+    { Top + 1 is the plain missing value, the next one .a }
     if FTagged and (I > Top + 1) then
       Mark := Chr(Ord('a') + I - Top - 2);
     Exit(False);
@@ -1113,6 +1233,7 @@ begin
   V := I;
 end;
 
+{ Pos is the start of the row }
 procedure TStataReader.ReadRow(Pos: Int64);
 var
   C: Integer;
@@ -1121,9 +1242,11 @@ var
 begin
   for C := 0 to FVars - 1 do
   begin
+    { columns that are not wanted are passed over without decoding }
     if FTarget[C] >= 0 then
       case FTypes[C] of
         stText:
+          { blanks at the end belong to a text in Stata }
           PutText(C, Decode(UpToZero(RawText(Pos, FSizes[C])), True));
         stRef: PutText(C, RefText(Pos));
       else
@@ -1136,15 +1259,18 @@ begin
   end;
 end;
 
+{ formats before 108 }
 procedure TStataReader.ReadOldLabels(Pos: Int64);
 var
   I, N, S: Integer;
   Item: TStatValueLabel;
 begin
   { a count, the name, a filler, the numbers, the labels of 8 bytes }
+  { each set needs at least its head of 12 bytes }
   while Pos + 12 <= Length(FData) do
   begin
     N := U16(Pos);
+    { 2 bytes for each number and 8 for its label }
     if Pos + 12 + 10 * Int64(N) > Length(FData) then
       Break;
     S := Length(FMeta.LabelSets);
@@ -1156,6 +1282,7 @@ begin
       Item := Default(TStatValueLabel);
       Item.Number := SmallInt(U16(Pos + 2 * I));
       Item.Caption := Decode(UpToZero(RawText(Pos + 2 * N + 8 * I, 8)));
+      { numbers without a label are listed as well }
       if Item.Caption <> '' then
         AddLabel(S, Item);
     end;
@@ -1174,16 +1301,19 @@ begin
   FPos := Pos;
   Tag('<value_labels>');
   repeat
+    { from 117 on each set has its own tag; without it the list is over }
     if FVersion >= 117 then
     begin
       if RawText(FPos, 5) <> '<lbl>' then
         Break;
       Inc(FPos, 5);
     end
+    { in older files the sets go on until the end of the file }
     else if FPos + 4 + FNameSize + 3 > Length(FData) then
       Break;
     Size := Next32;
     Name := Decode(UpToZero(RawText(FPos, FNameSize)));
+    { three bytes of padding follow the name }
     Inc(FPos, FNameSize + 3);
     if Size = 0 then
       Continue;
@@ -1191,11 +1321,15 @@ begin
       Break;
     Start := FPos;
     Inc(FPos, Size);
+    { no room for the two counts }
     if Size < 8 then
       Continue;
     Tag('</lbl>');
+    { the layout: N, the size of the texts, N places in the texts, N numbers,
+      the texts }
     N := U32(Start);
     TextSize := U32(Start + 4);
+    { checked by division, as the numbers come from the file }
     if (TextSize > Size - 8) or (N > (Size - 8 - TextSize) div 8) then
       Break;
     S := Length(FMeta.LabelSets);
@@ -1207,6 +1341,7 @@ begin
       if Offset >= TextSize then
         Fail(cBadFile);
       Item := Default(TStatValueLabel);
+      { a label for .a to .z gets the letter as its value }
       if not GetNumber(stInt32, Start + 8 + 4 * (N + I), Item.Number, Mark)
         and (Mark <> #0) then
       begin
@@ -1230,6 +1365,7 @@ begin
   TextPos := 0;
   if RawText(0, 4) = '<sta' then
   begin
+    { until the release is read; it makes Tag look for the tags }
     FVersion := 117;
     Tag('<stata_dta>');
     Tag('<header>');
@@ -1242,6 +1378,7 @@ begin
     FVersion := I;
     Tag('<byteorder>');
     Order := RawText(FPos, 3);
+    { most or least significant byte first }
     if (Order <> 'MSF') and (Order <> 'LSF') then
       Fail(cBadFile);
     FBig := Order = 'MSF';
@@ -1262,9 +1399,11 @@ begin
   end
   else
   begin
+    { the older formats start with their number }
     FVersion := U8(0);
     if not (FVersion in [104, 105, 108, 110, 111, 113, 114, 115]) then
       Fail('This version of the file format is not supported');
+    { 1 is big-endian, 2 little-endian }
     FBig := U8(1) <> 2;
     FVars := U16(4);
     Rows := U32(6);
@@ -1273,6 +1412,8 @@ begin
   FMeta.Version := FVersion;
   FTagged := FVersion >= 113;
 
+  { the widths of the fields grew from version to version; each includes a
+    zero at the end }
   FNameSize := 9;
   if FVersion >= 118 then
     FNameSize := 129
@@ -1295,11 +1436,15 @@ begin
 
   if FOptions.Encoding <> '' then
     SetCharset(FOptions.Encoding)
+  { older files do not say how their texts are coded; Windows is the most
+    common origin. From 118 on it is UTF-8 }
   else if FVersion < 118 then
     SetCharset('WINDOWS-1252');
+  { the guess is not reported as if the file had said it }
   FMeta.Encoding := FOptions.Encoding;
 
   Tag('<label>');
+  { the label of the file, with its length in front since 117 }
   Size := FCaptionSize;
   if FVersion >= 118 then
     Size := Next16
@@ -1312,6 +1457,7 @@ begin
   Inc(FPos, Size);
   Tag('</label>');
   Tag('<timestamp>');
+  { the time of writing, which is not needed }
   if FVersion >= 117 then
     Inc(FPos, 1 + U8(FPos))
   else if FVersion >= 105 then
@@ -1323,6 +1469,7 @@ begin
   DataPos := 0;
   if FVersion >= 117 then
   begin
+    { the places of the 14 parts of the file; three of them are needed }
     Tag('<map>');
     DataPos := Int64(U64(FPos + 9 * 8));
     TextPos := Int64(U64(FPos + 10 * 8));
@@ -1331,6 +1478,8 @@ begin
     Tag('</map>');
   end;
 
+  { a variable takes at least 32 bytes of description, so a larger number is
+    nonsense }
   if (FVars < 0) or (FVars > Length(FData) div 32) then
     Fail(cBadFile);
   ReadTypes;
@@ -1339,6 +1488,7 @@ begin
   if FVersion < 117 then
   begin
     { the characteristics }
+    { notes and the like, to be passed over; a kind and a size of 0 end them }
     if FVersion >= 105 then
       repeat
         Kind := U8(FPos);
@@ -1362,6 +1512,8 @@ begin
     DataPos := FPos;
   end;
 
+  { the rows must fit into the file; divided, so that the product cannot
+    overflow }
   if (Rows < 0) or ((FRecord > 0) and
     (Rows > (Length(FData) - DataPos) div FRecord)) or
     (Rows > High(Integer)) then
@@ -1370,10 +1522,13 @@ begin
   for I := 0 to FLimit - 1 do
   begin
     GrowRows;
+    { all rows have one length, so skipped ones cost nothing }
     ReadRow(DataPos + (FSkip + I) * FRecord);
     Inc(FRow);
   end;
 
+  { the labels follow the last row of the file, not the last one that was read
+    }
   FPos := DataPos + Rows * FRecord;
   Tag('</data>');
   if FVersion >= 117 then
@@ -1388,12 +1543,15 @@ end;
 
 type
   TSpssVar = record
+    { the short name has at most 8 characters and is the key of the other
+      records; the long one is what the user sees }
     ShortName, LongName: string;
     IsText: Boolean;
     { bytes of a text }
     Size: Integer;
     { in units of 8 bytes: how many, and where it starts }
     Width, Offset: Integer;
+    { how many variables of the file make up this one, see MakeColumns }
     Segments: Integer;
     Caption: string;
     Format: string;
@@ -1409,12 +1567,17 @@ type
   TSpssReader = class(TReader)
   private
     FVars: array of TSpssVar;
+    { the units of 8 bytes in a row }
     FUnits: Integer;
+    { the bits that stand for missing, for the lowest and for the highest
+      value; a record may redefine them }
     FSysMissing, FLowest, FHighest: QWord;
+    { small whole numbers are stored as one byte: value plus bias }
     FBias: Double;
     FCharsetCode: LongWord;
     FCharsetName: string;
     FRowBytes: TByteArray;
+    { variable of the file to column of the table }
     FColumnOf: array of Integer;
     FTotal: Int64;
     FSeen: Int64;
@@ -1444,12 +1607,14 @@ type
   end;
 
 const
+  { the format types by their number; '' are numbers without a use }
   cSpssFormats: array[0..41] of string = ('', 'A', 'AHEX', 'COMMA',
     'DOLLAR', 'F', 'IB', 'PIBHEX', 'P', 'PIB', 'PK', 'RB', 'RBHEX', '', '',
     'Z', 'N', 'E', '', '', 'DATE', 'TIME', 'DATETIME', 'ADATE', 'JDATE',
     'DTIME', 'WKDAY', 'MONTH', 'MOYR', 'QYR', 'WKYR', 'PCT', 'DOT', 'CCA',
     'CCB', 'CCC', 'CCD', 'CCE', 'EDATE', 'SDATE', 'MTIME', 'YMDHMS');
 
+{ packed into one number: type, width and decimals }
 function SpssFormat(Code: LongWord): string;
 var
   Kind, Width, Decimals: Integer;
@@ -1460,6 +1625,7 @@ begin
   if (Kind > High(cSpssFormats)) or (cSpssFormats[Kind] = '') then
     Exit('');
   Result := cSpssFormats[Kind];
+  { F always shows its decimals, also when there are none }
   if (Decimals > 0) or (Kind = 5) then
     Result := Result + IntToStr(Width) + '.' + IntToStr(Decimals)
   else if Width > 0 then
@@ -1469,9 +1635,12 @@ end;
 function TSpssReader.IsMissing(Bits: QWord): Boolean;
 begin
   Result := (Bits = FSysMissing) or (Bits = FLowest) or (Bits = FHighest) or
+    { or a NaN }
     ((Bits and QWord($7FFFFFFFFFFFFFFF)) > QWord($7FF0000000000000));
 end;
 
+{ in the first pass, before the character set is known, only the places are
+  followed }
 procedure TSpssReader.ReadVariable(First: Boolean);
 var
   V: TSpssVar;
@@ -1481,9 +1650,14 @@ var
   Bits: QWord;
   Name: string;
 begin
+  { 0 is a number, 1 to 255 the length of a text, -1 a continuation of the one
+    before }
   Kind := LongInt(Next32);
   HasCaption := Next32 <> 0;
+  { how many missing values are declared; negative when the first two are the
+    ends of a range }
   Missing := LongInt(Next32);
+  { the formats for output and for input }
   Print := Next32;
   Write := Next32;
   Name := RawText(FPos, 8);
@@ -1494,12 +1668,14 @@ begin
     Size := Next32;
     if not First then
       V.Caption := Decode(RawText(FPos, Size));
+    { padded to a multiple of 4 }
     Inc(FPos, (Int64(Size) + 3) div 4 * 4);
   end;
   if (Missing > 3) or (Missing < -3) or (Missing = -1) then
     Fail(cBadFile);
   V.HasRange := Missing < 0;
   Missing := Abs(Missing);
+  { type 1 is A, the format of texts }
   V.IsText := (Kind > 0) or ((Print shr 16) and $FF = 1) or
     ((Write shr 16) and $FF = 1);
   for I := 0 to Missing - 1 do
@@ -1509,6 +1685,7 @@ begin
     else if not First then
     begin
       Bits := U64(FPos);
+      { the ends of an open range: LOWEST and HIGHEST become infinities }
       if (Bits = FLowest) or (V.HasRange and (I = 0) and
         (Bits = FSysMissing)) then
         V.MissingLow[I] := BitsToDouble(QWord($FFF0000000000000))
@@ -1534,6 +1711,7 @@ begin
     Inc(FVars[N - 1].Width);
     Exit;
   end;
+  { a text longer than 8 bytes should have been followed by continuations }
   { some programs leave the records for these bytes out }
   if (N > 0) and FVars[N - 1].IsText and (FVars[N - 1].Width = 1) and
     (FVars[N - 1].Size > 8) and (FVars[N - 1].Size <= 255) then
@@ -1543,15 +1721,18 @@ begin
     FVars[N - 1].Width := Needed;
   end;
   V.MissingCount := Missing;
+  { a range is stored as low and high, the others as ranges of one value }
   if V.HasRange then
     V.MissingHigh[0] := V.MissingLow[1]
   else
     V.MissingHigh := V.MissingLow;
+  { a range and a single value behind it }
   if V.HasRange and (Missing = 3) then
   begin
     V.MissingLow[1] := V.MissingLow[2];
     V.MissingHigh[1] := V.MissingLow[2];
   end;
+  { the range counts as one }
   if V.HasRange then
     V.MissingCount := Missing - 1;
   V.Width := 1;
@@ -1561,6 +1742,7 @@ begin
   V.ShortName := UpToZero(TrimRight(Name));
   V.LongName := V.ShortName;
   V.Format := SpssFormat(Print);
+  { a variable that is text by its format alone keeps the size 0 }
   if V.IsText then
     V.Size := Kind;
   SetLength(FVars, N + 1);
@@ -1568,6 +1750,8 @@ begin
   Inc(FUnits);
 end;
 
+{ record 3 has the values with their labels, record 4 behind it the variables
+  they are for }
 procedure TSpssReader.ReadValueLabels(First: Boolean);
 var
   N, Count, I, Offset: LongWord;
@@ -1585,11 +1769,14 @@ begin
   SetLength(Captions, N);
   for J := 0 to Int64(N) - 1 do
   begin
+    { what is in the 8 bytes, a number or a text, is known only with the
+      variables }
     Raw[J] := RawText(FPos, 8);
     Inc(FPos, 8);
     Size := U8(FPos);
     if not First then
       Captions[J] := Decode(RawText(FPos + 1, Size));
+    { the length byte and the text together fill a multiple of 8 }
     Inc(FPos, (Size + 8) div 8 * 8);
   end;
   if Next32 <> 4 then
@@ -1600,6 +1787,8 @@ begin
   IsText := True;
   for I := 1 to Count do
   begin
+    { variables are named by their place in the row, counted from 1 in units
+      of 8 bytes }
     Offset := Next32;
     if not First then
       for J := 0 to High(FVars) do
@@ -1623,6 +1812,7 @@ begin
     else
     begin
       Bits := 0;
+      { kept as text so far; turn the bytes into a number }
       Move(Raw[J][1], Bits, 8);
       if FBig then
         Bits := BEtoN(Bits)
@@ -1634,6 +1824,7 @@ begin
   end;
 end;
 
+{ Sizes: the pairs give the true length of long texts instead of names }
 procedure TSpssReader.ReadLongNames(const Text: string; Sizes: Boolean);
 var
   Start, Stop, Equal, J: SizeInt;
@@ -1649,6 +1840,7 @@ begin
     Equal := Start;
     while (Equal < Stop) and (Text[Equal] <> '=') do
       Inc(Equal);
+    { no equal sign: allowed only for an empty rest }
     if Equal = Stop then
       if Trim(UpToZero(System.Copy(Text, Start, Stop - Start))) = '' then
         Break
@@ -1660,11 +1852,14 @@ begin
       if SameText(FVars[J].ShortName, Key) then
         if Sizes then
         begin
+          { the size may have blanks around it }
           FVars[J].Size := StrToIntDef(Trim(Value), -1);
           if FVars[J].Size < 0 then
             Fail(cBadFile);
           if FVars[J].Format = 'A255' then
             FVars[J].Format := 'A' + IntToStr(FVars[J].Size);
+          { the size belongs to the first part of a long text only, while the
+            others have names of their own }
           Break;
         end
         else
@@ -1683,12 +1878,15 @@ begin
   Result := -1;
 end;
 
+{ value labels for texts longer than 8 bytes; the variable goes by its long
+  name }
 procedure TSpssReader.ReadLongLabels(Pos, Stop: Int64);
 var
   J, S: Integer;
   N, I: LongWord;
   Item: TStatValueLabel;
 
+  { a length of 4 bytes and as many bytes of text }
   function Piece: string;
   var
     Size: Int64;
@@ -1706,6 +1904,7 @@ var
 begin
   while Pos < Stop do
   begin
+    { an unknown name is read over, so that the place stays right }
     J := FindByLongName(Piece);
     S := Length(FMeta.LabelSets);
     if J >= 0 then
@@ -1732,6 +1931,7 @@ begin
   end;
 end;
 
+{ declared missing values for texts longer than 8 bytes }
 procedure TSpssReader.ReadLongMissing(Pos, Stop: Int64);
 var
   J, I, N: Integer;
@@ -1749,6 +1949,7 @@ begin
     Inc(Pos);
     if (N < 1) or (N > 3) then
       Fail(cBadFile);
+    { such a record for a number is ignored }
     if (J >= 0) and not FVars[J].IsText then
       J := -1;
     Size := U32(Pos);
@@ -1772,6 +1973,8 @@ begin
   end;
 end;
 
+{ the level of measurement of each variable, for programs that draw or test by
+  it }
 procedure TSpssReader.ReadDisplay(Pos, Count: Int64);
 const
   cMeasures: array[0..3] of string = ('', 'nominal', 'ordinal', 'scale');
@@ -1779,6 +1982,8 @@ var
   J, Step: Integer;
   M: LongWord;
 begin
+  { two or three numbers for each variable; anything else does not belong to
+    these variables }
   if (FVars = nil) or ((Count <> 2 * Length(FVars)) and
     (Count <> 3 * Length(FVars))) then
     Exit;
@@ -1791,6 +1996,8 @@ begin
   end;
 end;
 
+{ records of type 7, told apart by a second number; unknown ones are passed
+  over, as each states its length }
 procedure TSpssReader.ReadExtra(First: Boolean);
 var
   Kind: LongWord;
@@ -1800,15 +2007,20 @@ begin
   Size := Next32;
   Count := Next32;
   Pos := FPos;
+  { divided, so that the product cannot overflow }
   if (Size > 0) and (Count > Length(FData) div Size) then
     Fail(cBadFile);
   Need(Pos, Size * Count);
   Inc(FPos, Size * Count);
+  { what decides about reading everything else has to be known before the
+    second pass }
   if First then
     case Kind of
+      { numbers about the machine; the eighth is the character code }
       3:
         if Size * Count >= 32 then
           FCharsetCode := U32(Pos + 28);
+      { the three special numbers }
       4:
         if (Size = 8) and (Count = 3) then
         begin
@@ -1816,15 +2028,19 @@ begin
           FHighest := U64(Pos + 8);
           FLowest := U64(Pos + 16);
         end;
+      { the name of the character set, which newer versions write }
       20:
         if (Size * Count > 0) and (Size * Count < 64) then
           FCharsetName := UpToZero(TrimRight(RawText(Pos, Size * Count)));
     end
   else
     case Kind of
+      { levels of measurement }
       11:
         if Size = 4 then
           ReadDisplay(Pos, Count);
+      { long names, then sizes of long texts, long value labels and long
+        missing values }
       13: ReadLongNames(RawText(Pos, Count), False);
       14: ReadLongNames(RawText(Pos, Count), True);
       21:
@@ -1842,13 +2058,16 @@ end;
 
 procedure TSpssReader.Scan(First: Boolean);
 begin
+  { the header has 176 bytes }
   FPos := 176;
   repeat
     case Next32 of
       2: ReadVariable(First);
       3: ReadValueLabels(First);
+      { lines of 80 characters written by the user }
       6: Inc(FPos, 80 * Int64(Next32));
       7: ReadExtra(First);
+      { the end of the dictionary, with 4 bytes of filling }
       999:
       begin
         Inc(FPos, 4);
@@ -1860,12 +2079,15 @@ begin
   until False;
 end;
 
+{ the caller's wish first, then the name in the file, then its number }
 procedure TSpssReader.FindCharset;
 const
   cCodes: array[0..69] of record
     Code: Word;
     Name: string[16];
   end = (
+    { the first four are the codes of old versions, the rest numbers of code
+      pages of Windows }
     (Code: 1; Name: 'IBM037'), (Code: 2; Name: 'WINDOWS-1252'),
     (Code: 3; Name: 'WINDOWS-1252'), (Code: 4; Name: 'CP932'),
     (Code: 437; Name: 'CP437'), (Code: 708; Name: 'ASMO-708'),
@@ -1915,6 +2137,7 @@ begin
   for I := 0 to High(cCodes) do
     if cCodes[I].Code = FCharsetCode then
       ByCode := cCodes[I].Name;
+  { a name that is not known here may still have a number that is }
   if FCharsetName <> '' then
     try
       SetCharset(FCharsetName);
@@ -1928,6 +2151,7 @@ begin
     end
   else if ByCode <> '' then
     SetCharset(ByCode)
+  { a number that is not in the list: better an error than wrong letters }
   else if FCharsetCode <> 0 then
     Fail(cBadCharset);
 end;
@@ -1945,9 +2169,11 @@ begin
   Kept := nil;
   while J < Length(FVars) do
   begin
+    { the longest text that SPSS has }
     if FVars[J].Size > 32767 then
       Fail(cBadFile);
     if FVars[J].Size > 255 then
+      { each part holds 252 of the bytes, apart from the last one }
       FVars[J].Segments := (FVars[J].Size + 251) div 252;
     FColumnOf[J] := C;
     Inc(C);
@@ -1962,12 +2188,15 @@ begin
       AddColumn(Info, tckString, tkNone)
     else
       AddColumn(Info, tckFloat, SpssTime(Info.Format));
+    { the parts behind the first are no columns of their own }
     Inc(J, FVars[J].Segments);
   end;
+  { no variables, or a long text that wants more parts than there are }
   if (C = 0) or (J > Length(FVars)) then
     Fail(cBadFile);
 end;
 
+{ the row in FRowBytes; False when no further one is needed }
 function TSpssReader.TakeRow: Boolean;
 var
   J, K, S, Pos, Used, Unit_, Take, C: Integer;
@@ -1998,8 +2227,11 @@ begin
           Bits := LEtoN(Bits);
         Lost := IsMissing(Bits);
         V := BitsToDouble(Bits);
+        { values that the user declared missing count as such, unless the
+          caller wants to see them }
         if not Lost and not FOptions.KeepUserMissing then
           for K := 0 to FVars[J].MissingCount - 1 do
+            { a single value is a range with equal ends }
             if (V >= FVars[J].MissingLow[K]) and
               (V <= FVars[J].MissingHigh[K]) then
               Lost := True;
@@ -2012,6 +2244,7 @@ begin
       Inc(J, FVars[J].Segments);
       Continue;
     end;
+    { collect the bytes of all parts }
     SetLength(Text, FVars[J].Size);
     Used := 0;
     for S := J to J + FVars[J].Segments - 1 do
@@ -2021,16 +2254,20 @@ begin
         Take := 8;
         if Unit_ = 31 then
           Take := 7;
+        { the last units hold filling }
         if Take > FVars[J].Size - Used then
           Take := FVars[J].Size - Used;
         if Take > 0 then
           Move(FRowBytes[Pos], Text[Used + 1], Take);
         Inc(Used, Take);
+        { a unit always takes 8 bytes of the row, used or not }
         Inc(Pos, 8);
       end;
     if FTarget[C] >= 0 then
     begin
       SetLength(Text, Used);
+      { programs pad cut characters with zeros, also in the middle of a long
+        text }
       if SameText(FCharset, 'UTF-8') and (System.Pos(#0, Text) > 0) then
         Text := StringReplace(Text, #0, '', [rfReplaceAll]);
       Text := Decode(Text);
@@ -2053,6 +2290,8 @@ begin
   Result := (FRow < FLimit);
 end;
 
+{ rows without compression; an incomplete one at the end is dropped, and the
+  count checked later }
 procedure TSpssReader.ReadPlain;
 begin
   while (FRow < FLimit) and (Length(FData) - FPos >= Length(FRowBytes)) do
@@ -2063,6 +2302,7 @@ begin
   end;
 end;
 
+{ False when enough rows were read or the end code came }
 function TSpssReader.ReadPacked(const Block: TByteArray;
   Start, Stop: Int64; var Filled: Integer; var Codes: QWord;
   var CodeIndex: Integer): Boolean;
@@ -2074,34 +2314,46 @@ begin
   { eight codes, then the numbers and texts that some of them ask for }
   Result := True;
   repeat
+    { all codes of the group are used up }
     if CodeIndex = 8 then
     begin
+      { the rest may come with the next block }
       if Stop - Start < 8 then
         Exit;
       Move(Block[Start], Codes, 8);
       Inc(Start, 8);
       CodeIndex := 0;
     end;
+    { the codes stand in the order of the bytes, whatever the byte order of
+      the file is }
     Code := PByte(@Codes)[CodeIndex];
     case Code of
+      { 0 is filling and gives nothing }
       0: Bits := 0;
+      { the end of the data }
       252: Exit(False);
+      { 8 bytes as they are }
       253:
       begin
         if Stop - Start < 8 then
+          { the code is not used up, so the next block continues with it }
           Exit;
         Move(Block[Start], Bits, 8);
         Inc(Start, 8);
       end;
+      { eight blanks }
       254: Bits := QWord($2020202020202020);
       255: Bits := FSysMissing;
     else
+      { 1 to 251: a small whole number }
       V := Code - FBias;
       Move(V, Bits, 8);
     end;
     Inc(CodeIndex);
     if Code = 0 then
       Continue;
+    { numbers made here go into the row in the byte order of the file, as
+      TakeRow turns them back; blanks and copied bytes are right as they are }
     if Code in [1..251, 255] then
       if FBig then
         Bits := NtoBE(Bits)
@@ -2109,6 +2361,7 @@ begin
         Bits := NtoLE(Bits);
     Move(Bits, FRowBytes[Filled], 8);
     Inc(Filled, 8);
+    { the row is complete }
     if Filled = Length(FRowBytes) then
     begin
       Filled := 0;
@@ -2118,6 +2371,7 @@ begin
   until False;
 end;
 
+{ unpacks one block, whose plain size is known }
 procedure Inflate(const Data: TByteArray; Pos, Size: Int64;
   var Block: TByteArray);
 var
@@ -2134,6 +2388,7 @@ begin
         Unpack.ReadBuffer(Block[0], Length(Block));
       except
         on EStreamError do
+          { damaged data, or fewer than expected }
           raise EStatFile.Create(cBadFile);
       end;
     finally
@@ -2144,6 +2399,7 @@ begin
   end;
 end;
 
+{ zsav: blocks packed with zlib around the same bytecode }
 procedure TSpssReader.ReadZip;
 var
   Trailer, TrailerSize, Entry: Int64;
@@ -2152,6 +2408,7 @@ var
   Codes: QWord;
   Block: TByteArray;
 begin
+  { the header of this part begins with its own place in the file }
   if Int64(U64(FPos)) <> FPos then
     Fail(cBadFile);
   Trailer := Int64(U64(FPos + 8));
@@ -2160,14 +2417,17 @@ begin
   if TrailerSize < 24 then
     Fail(cBadFile);
   Blocks := U32(Trailer + 20);
+  { 24 bytes of head and 24 for each block }
   if Blocks <> (TrailerSize - 24) div 24 then
     Fail(cBadFile);
   Filled := 0;
+  { as if a group had just ended }
   CodeIndex := 8;
   Codes := 0;
   Block := nil;
   for I := 0 to Blocks - 1 do
   begin
+    { the entry: places before and after packing, then both sizes }
     Entry := Trailer + 24 + 24 * Int64(I);
     PackedPos := Int64(U64(Entry + 8));
     PlainSize := U32(Entry + 16);
@@ -2176,10 +2436,13 @@ begin
       Continue;
     Need(PackedPos, PackedSize);
     { zlib packs to a thousandth at best }
+    { a file that promises more is lying, and memory for it is refused }
     if (PackedSize = 0) or (PlainSize div 1100 > PackedSize) then
       Fail(cBadFile);
     SetLength(Block, PlainSize);
     Inflate(FData, PackedPos, PackedSize, Block);
+    { a row may begin in one block and end in the next, so the state is handed
+      on }
     if not ReadPacked(Block, 0, PlainSize, Filled, Codes, CodeIndex) then
       Break;
   end;
@@ -2192,9 +2455,11 @@ var
   Codes: QWord;
 begin
   FMeta.Kind := skSpss;
+  { $FL2, or $FL3 with zlib }
   if RawText(0, 3) <> '$FL' then
     Fail(cBadFile);
   Need(0, 176);
+  { a known number shows in which byte order the file was written }
   Layout := U32(64);
   if (Layout <> 2) and (Layout <> 3) then
   begin
@@ -2203,13 +2468,18 @@ begin
     if (Layout <> 2) and (Layout <> 3) then
       Fail(cBadFile);
   end;
+  { 0 none, 1 bytecode, 2 zlib }
   Packing := U32(72);
   FTotal := LongInt(U32(80));
   FBias := F64(84);
+  { the usual special numbers: the largest double with a minus, with a plus,
+    and the one next to the first }
   FSysMissing := QWord($FFEFFFFFFFFFFFFF);
   FHighest := QWord($7FEFFFFFFFFFFFFF);
   FLowest := QWord($FFEFFFFFFFFFFFFE);
 
+  { twice over the dictionary: the character set may come at its end but is
+    needed for the texts at its start }
   Scan(True);
   FindCharset;
   Scan(False);
@@ -2220,6 +2490,7 @@ begin
   if FTotal >= 0 then
     SetRows(FTotal)
   else
+    { as many as there are }
     SetRows(High(Integer));
   SetLength(FRowBytes, 8 * FUnits);
   if FLimit > 0 then
@@ -2231,6 +2502,7 @@ begin
         CodeIndex := 8;
         Codes := 0;
         ReadPacked(FData, FPos, Length(FData), Filled, Codes, CodeIndex);
+        { the data end within a row }
         if (Filled <> 0) and (FRow < FLimit) then
           Fail(cBadFile);
       end;
@@ -2238,6 +2510,7 @@ begin
     else
       Fail(cBadCompression);
     end;
+  { the count is what was seen; with MaxRows that is not all of them }
   if FTotal < 0 then
     FMeta.RowCount := FSeen
   else if FRow <> FLimit then
@@ -2247,6 +2520,7 @@ end;
 { ---- SAS }
 
 type
+  { a text by the number of its block, the place in it and its length }
   TSasRef = record
     Index, Offset, Size: Word;
   end;
@@ -2259,6 +2533,7 @@ type
     IsText: Boolean;
   end;
 
+  { a piece of a page: a page is divided into them, as listed at its start }
   TSasPiece = record
     Offset, Size: Int64;
     Packing: Byte;
@@ -2270,17 +2545,24 @@ type
 
   TSasReader = class(TReader)
   private
+    { the 64-bit layout, with wider numbers at many places }
     FWide: Boolean;
     FPageSize, FPageCount, FHeaderSize: Int64;
+    { bytes at the start of a page, of an entry in its list, and of the
+      signature of a piece }
     FPageHead, FPointerSize, FSignSize: Integer;
+    { written by the program Stat/Transfer }
     FTransfer: Boolean;
     { columns: declared, and how many of each kind of entry were read }
     FColumns, FNames, FAttributes, FFormats: Integer;
     FVars: array of TSasVar;
+    { the blocks of texts, in the order in which they are numbered }
     FTexts: array of TSasPiece;
     FRowSize, FRowTotal, FDeleted, FPageRows, FRowsLeft: Int64;
     FRowBytes: TByteArray;
+    { compressed with COMPRESS=BINARY }
     FBinary: Boolean;
+    { the columns are made }
     FReady: Boolean;
     function UWide(Pos: Int64): Int64;
     procedure ReserveVars(Count: Int64);
@@ -2305,16 +2587,20 @@ type
     procedure Read; override;
   end;
 
+{ a number of 8 bytes in the wide layout, of 4 in the narrow one }
 function TSasReader.UWide(Pos: Int64): Int64;
 begin
   if FWide then
     Result := Int64(U64(Pos))
   else
     Result := U32(Pos);
+  { no place or size can be that large }
   if Result < 0 then
     Fail(cBadFile);
 end;
 
+{ the count comes from the file, and a variable needs more than one byte there
+  }
 procedure TSasReader.ReserveVars(Count: Int64);
 begin
   if Count > Length(FData) then
@@ -2334,6 +2620,7 @@ function TSasReader.RefText(const Ref: TSasRef): string;
 begin
   if Ref.Index >= Length(FTexts) then
     Fail(cBadFile);
+  { an empty reference may point anywhere }
   if Ref.Size = 0 then
     Exit('');
   if Int64(Ref.Offset) + Ref.Size > FTexts[Ref.Index].Size then
@@ -2342,6 +2629,8 @@ begin
     Ref.Size));
 end;
 
+{ entry Index of the list at the start of the page: place, size, packing and
+  kind }
 function TSasReader.GetPiece(Page: Int64; Index: Integer): TSasPiece;
 var
   Pos: Int64;
@@ -2364,10 +2653,12 @@ end;
 
 procedure TSasReader.CheckPiece(const Piece: TSasPiece; Count: Integer);
 begin
+  { inside the page, and behind the list }
   if (Piece.Offset > FPageSize) or (Piece.Size > FPageSize) or
     (Piece.Offset + Piece.Size > FPageSize) or
     (Piece.Offset < FPageHead + Int64(Count) * FPointerSize) then
     Fail(cBadFile);
+  { plain pieces have a signature }
   if (Piece.Packing in [0, 2]) and (Piece.Size < FSignSize) then
     Fail(cBadFile);
 end;
@@ -2377,6 +2668,7 @@ var
   Sign, Low: LongWord;
 begin
   Sign := U32(Pos);
+  { the two halves of 8 bytes, whose order depends on that of the file }
   if FWide then
   begin
     { the wide signature is FFFFFFFF and the narrow one, or F7F7F7F7 and
@@ -2394,6 +2686,7 @@ begin
     end;
     if Sign = $FFFFFFFF then
       Sign := Low
+    { not a known signature, so these are the first bytes of a row }
     else if not (FBig and ((Sign = $F7F7F7F7) or (Sign = $F6F6F6F6))) then
       Exit(spData);
   end;
@@ -2406,6 +2699,7 @@ begin
     $FFFFFFFD: Result := spText;
     $FFFFFFFF: Result := spName;
   else
+    { the other signatures of this family, which are of no interest here }
     if (Sign and $FFFFFFF8) = $FFFFFFF8 then
       Result := spOther
     else
@@ -2413,6 +2707,7 @@ begin
   end;
 end;
 
+{ the numbers about the rows, at fixed places }
 procedure TSasReader.ReadRowSize(Pos, Size: Int64);
 var
   Ref: TSasRef;
@@ -2420,6 +2715,8 @@ begin
   if (FWide and (Size < 250)) or (Size < 190) then
     Fail(cBadFile);
   if FWide then
+  { length of a row, number of rows, deleted ones among them, rows on a mixed
+    page }
   begin
     FRowSize := UWide(Pos + 40);
     FRowTotal := UWide(Pos + 48);
@@ -2433,13 +2730,16 @@ begin
     FDeleted := UWide(Pos + 28);
     FPageRows := UWide(Pos + 60);
   end;
+  { more would not fit into a table }
   if (FDeleted > FRowTotal) or (FRowTotal > High(Integer)) or
     (FRowSize > 1 shl 30) then
     Fail(cBadFile);
+  { these two texts are found from the end of the piece }
   Ref := GetRef(Pos + Size - 130);
   if Ref.Size > 0 then
     FMeta.FileLabel := RefText(Ref);
   Ref := GetRef(Pos + Size - 118);
+  { the name of the compression; the other one is SASYZCRL }
   if Ref.Size > 0 then
     FBinary := RefText(Ref) = 'SASYZCR2';
   SetLength(FRowBytes, FRowSize);
@@ -2454,19 +2754,24 @@ var
 begin
   if Size < 2 + FSignSize then
     Fail(cBadFile);
+  { the piece tells its own length without the signature and the ends }
   if (Kind in [spName, spAttributes]) and
     (U16(Pos + FSignSize) <> Size - 4 - 2 * FSignSize) then
     Fail(cBadFile);
+  { the entries begin here in lists of names and attributes }
   P := Pos + FSignSize + 8;
   case Kind of
     spRowSize: ReadRowSize(Pos, Size);
     spColumnSize:
     begin
+      { the number of columns must come once and before the columns are made }
       if (FColumns > 0) or FReady or (Size < 2 * FSignSize) then
         Fail(cBadFile);
       ReserveVars(UWide(Pos + FSignSize));
       FColumns := UWide(Pos + FSignSize);
     end;
+    { the names in the order of the columns; more pieces may continue the list
+      }
     spName:
     begin
       Count := (Size - 12 - 2 * FSignSize) div 8;
@@ -2484,6 +2789,7 @@ begin
     begin
       if FReady then
         Fail(cBadFile);
+      { place, length, two bytes of flags, the type and a filler }
       Step := FSignSize + 8;
       Count := (Size - 12 - 2 * FSignSize) div Step;
       if Count < 0 then
@@ -2493,6 +2799,7 @@ begin
       begin
         FVars[I].Offset := UWide(P);
         FVars[I].Size := U32(P + FSignSize);
+        { 1 is a number, 2 a text }
         case U8(P + FSignSize + 6) of
           1: FVars[I].IsText := False;
           2: FVars[I].IsText := True;
@@ -2503,6 +2810,7 @@ begin
       end;
       Inc(FAttributes, Count);
     end;
+    { one piece for each column: format, width, decimals and label }
     spFormat:
     begin
       if (Size < 46) or (FWide and (Size < 58)) then
@@ -2522,17 +2830,21 @@ begin
   end;
 end;
 
+{ collects the blocks of texts on this page, as they are counted over the
+  whole file }
 procedure TSasReader.FindTexts(Page: Int64);
 var
   I, Count, N: Integer;
   Piece: TSasPiece;
 begin
+  { the number of pieces }
   Count := U16(Page + FPageHead - 4);
   if FPageHead + Int64(Count) * FPointerSize > FPageSize then
     Fail(cBadFile);
   for I := 0 to Count - 1 do
   begin
     Piece := GetPiece(Page, I);
+    { 1 is a piece cut off, 3 a row that moved to another page }
     if (Piece.Size = 0) or (Piece.Packing in [1, 3]) then
       Continue;
     CheckPiece(Piece, Count);
@@ -2551,6 +2863,7 @@ begin
   end;
 end;
 
+{ at the first row; by then all descriptions have been read }
 procedure TSasReader.MakeColumns;
 var
   I: Integer;
@@ -2561,6 +2874,7 @@ begin
   FReady := True;
   for I := 0 to FColumns - 1 do
   begin
+    { numbers have 3 to 8 bytes, and every column must lie inside of the row }
     if (not FVars[I].IsText and ((FVars[I].Size < 3) or
       (FVars[I].Size > 8))) or (FVars[I].Size > 32767) or
       (FVars[I].Offset > FRowSize) or
@@ -2580,6 +2894,7 @@ begin
         Info.Format := Info.Format + IntToStr(FVars[I].Width) + '.'
       else if Info.Format <> '' then
         Info.Format := Info.Format + '.';
+    { the format in the form that SAS prints, as in DATE9. }
     Info.Caption := RefText(FVars[I].Caption);
     if FVars[I].IsText then
       AddColumn(Info, tckString, tkNone)
@@ -2588,6 +2903,8 @@ begin
   end;
 end;
 
+{ the row starts at Pos in Bytes, which is the file itself or the unpacked row
+  }
 procedure TSasReader.TakeRow(const Bytes: TByteArray; Pos: Int64);
 var
   C, K, Size: Integer;
@@ -2597,6 +2914,8 @@ var
 begin
   if FRow >= FLimit then
     Exit;
+  { rows to skip are counted here, since deleted rows and moved ones make it
+    impossible to work out their places }
   if FRowsLeft > 0 then
   begin
     Dec(FRowsLeft);
@@ -2617,6 +2936,7 @@ begin
       PutText(C, Decode(Text));
       Continue;
     end;
+    { so put them together from the high end and fill up with zeros }
     { the last bytes of the fraction may be left out }
     Bits := 0;
     for K := 0 to Size - 1 do
@@ -2625,6 +2945,7 @@ begin
       else
         Bits := (Bits shl 8) or Bytes[At + Size - 1 - K];
     Bits := Bits shl (8 * (8 - Size));
+    { every missing value of SAS, . and .A to .Z, is a NaN }
     if (Bits and QWord($7FFFFFFFFFFFFFFF)) > QWord($7FF0000000000000) then
       PutMissing(C)
     else
@@ -2634,6 +2955,8 @@ begin
 end;
 
 { run lengths: COMPRESS=CHAR }
+{ a command in the high half of a byte and a number in the low half, then
+  bytes to copy or one to repeat }
 procedure TSasReader.Unpack(Pos, Stop: Int64);
 var
   Command, Count, Extra: Integer;
@@ -2641,6 +2964,7 @@ var
   Used: Int64;
   Literal: Boolean;
 
+  { the next byte of the packed row }
   function Take: Integer;
   begin
     if Pos >= Stop then
@@ -2659,6 +2983,7 @@ begin
     Literal := False;
     Filler := 0;
     Count := 0;
+    { copies: 0, 1 and 2 with long counts, 8 to 11 with short ones }
     case Command of
       0, 1:
       begin
@@ -2670,11 +2995,14 @@ begin
         Literal := True;
         Count := Extra + 96;
       end;
+      { repeats of any byte: 4 long, 12 short }
       4:
       begin
         Count := Take + 18 + Extra * 256;
         Filler := Take;
       end;
+      { repeats with a fixed byte, long and short: 5 and 13 @, 6 and 14 a
+        blank, 7 and 15 zero }
       5, 6, 7: Count := Take + 17 + Extra * 256;
       8:
       begin
@@ -2697,6 +3025,7 @@ begin
       5, 13: Filler := Ord('@');
       6, 14: Filler := Ord(' ');
     end;
+    { neither past the row nor past the packed data }
     if (Used + Count > FRowSize) or (Literal and (Pos + Count > Stop)) then
       Fail(cBadRowLength);
     if Count = 0 then
@@ -2710,6 +3039,7 @@ begin
       FillChar(FRowBytes[Used], Count, Filler);
     Inc(Used, Count);
   end;
+  { a row must come out complete }
   if Used <> FRowSize then
     Fail(cBadRowLength);
 end;
@@ -2731,6 +3061,8 @@ var
 
 begin
   Used := 0;
+  { groups of 16 flags, the highest bit first: 0 is a byte to copy, 1 a mark
+    of two or more bytes }
   while Pos + 2 <= Stop do
   begin
     Flags := Take shl 8;
@@ -2739,6 +3071,7 @@ begin
     begin
       if Flags and (1 shl I) = 0 then
       begin
+        { the data may end within a group }
         if Pos >= Stop then
           Break;
         if Used >= FRowSize then
@@ -2748,30 +3081,36 @@ begin
         Inc(Used);
         Continue;
       end;
+      { the high half of the mark is the kind }
       Mark := Take;
       Low := Take;
       Back := 0;
       Filler := 0;
       case Mark shr 4 of
+        { repeat a byte 3 to 18 times }
         0:
         begin
           Count := 3 + Mark;
           Filler := Low;
         end;
+        { repeat a byte 19 times or more }
         1:
         begin
           Count := 19 + (Mark and 15) + Low * 16;
           Filler := Take;
         end;
+        { copy a long piece of what is unpacked already }
         2:
         begin
           Back := 3 + (Mark and 15) + Low * 16;
           Count := 16 + Take;
         end;
       else
+        { copy a short piece, whose length is the kind itself }
         Back := 3 + (Mark and 15) + Low * 16;
         Count := Mark shr 4;
       end;
+      { the piece must lie in the row and be complete already }
       if (Used + Count > FRowSize) or (Back > Used) or
         ((Back > 0) and (Count > Back)) then
         Fail(cBadRowLength);
@@ -2786,6 +3125,7 @@ begin
     Fail(cBadRowLength);
 end;
 
+{ a compressed row; skipped rows are unpacked too, but TakeRow drops them }
 procedure TSasReader.TakePacked(Pos, Size: Int64);
 begin
   if FRow >= FLimit then
@@ -2810,6 +3150,7 @@ begin
   Need(Page, FPageSize);
   Kind := U16(Page + FPageHead - 8);
   Count := U16(Page + FPageHead - 4);
+  { only a page with pieces can hold it }
   if (Kind and $0F00 = $0100) or (Kind and $9000 <> 0) or (Index < 0) or
     (Index >= Count) or
     (FPageHead + (Index + 1) * FPointerSize > FPageSize) then
@@ -2817,6 +3158,7 @@ begin
   Piece := GetPiece(Page, Index);
   CheckPiece(Piece, Count);
   MakeColumns;
+  { 2 is a plain row, 6 a compressed one }
   case Piece.Packing of
     2:
     begin
@@ -2833,6 +3175,7 @@ begin
   end;
 end;
 
+{ rows side by side, without a list of pieces }
 procedure TSasReader.ReadRows(Page, Pos: Int64; Bitmap: Boolean);
 var
   I, Count, Unused, Bits: Int64;
@@ -2849,6 +3192,7 @@ begin
     Count := FPageRows;
     if Count > FRowTotal then
       Count := FRowTotal;
+    { before the product is used to find the bits }
     if (Unused > FPageSize) or (Count * FRowSize > FPageSize) then
       Fail(cBadFile);
     Bits := Pos + Count * FRowSize + Unused;
@@ -2863,6 +3207,8 @@ begin
       Fail(cBadRowLength);
     if Bitmap and (I >= Count) then
       Fail(cBadFile);
+    { the highest bit belongs to the first row; deleted rows are not counted
+      as rows }
     if not Bitmap or (FData[Bits + I div 8] and ($80 shr (I and 7)) = 0) then
       TakeRow(FData, Pos);
     Inc(Pos, FRowSize);
@@ -2878,6 +3224,8 @@ var
   Piece: TSasPiece;
   Sort: TSasPieceKind;
 begin
+  { what is on the page: $0100 rows only, $0200 pieces and rows, $0000 pieces;
+    $80 says that rows were deleted }
   Kind := U16(Page + FPageHead - 8);
   if Kind and $0F00 = $0100 then
   begin
@@ -2886,6 +3234,7 @@ begin
     ReadRows(Page, Page + FPageHead, Kind and $80 <> 0);
     Exit;
   end;
+  { pages with other contents }
   if Kind and $9000 <> 0 then
     Exit;
   Count := U16(Page + FPageHead - 4);
@@ -2896,12 +3245,15 @@ begin
     Piece := GetPiece(Page, I);
     if (Piece.Size = 0) or (Piece.Packing = 1) then
       Continue;
+    { the entry holds the page and the piece, both counted from 1 }
     if Piece.Packing = 3 then
     begin
       ReadMoved(Piece.Offset - 1, Piece.Size - 1);
       Continue;
     end;
     CheckPiece(Piece, Count);
+    { 0 is plain and 4 compressed; the others are left out here, and ReadMoved
+      reads the moved rows among them }
     case Piece.Packing of
       0:
       begin
@@ -2913,6 +3265,7 @@ begin
           MakeColumns;
           TakeRow(FData, Page + Piece.Offset);
         end
+        { the texts were collected before }
         else if Sort <> spText then
           ReadPiece(Sort, Page + Piece.Offset, Piece.Size);
       end;
@@ -2926,12 +3279,15 @@ begin
       Fail(cBadCompression);
     end;
   end;
+  { a mixed page }
   if Kind and $0F00 = $0200 then
   begin
     { rows after the pieces; Stat/Transfer does not align them }
     Pos := FPageHead + Int64(Count) * FPointerSize;
+    { rows start at a multiple of 8 }
     if (Pos mod 8 = 4) and (Pos + 4 <= FPageSize) then
     begin
+      { the filler shows whether there is one }
       Filler := U32(Page + Pos);
       if (Filler = 0) or (Filler = $20202020) or not FTransfer then
         Inc(Pos, 4);
@@ -2941,6 +3297,7 @@ begin
   end;
 end;
 
+{ by the number in the header }
 procedure TSasReader.FindCharset(Code: Byte);
 const
   cCodes: array[0..63] of record
@@ -2991,6 +3348,7 @@ begin
     if cCodes[I].Code = Code then
     begin
       SetCharset(cCodes[I].Name);
+      { 0 means that the file does not say; Windows is a guess }
       if Code = 0 then
         FMeta.Encoding := '';
       Exit;
@@ -3006,6 +3364,7 @@ var
 begin
   FMeta.Kind := skSas;
   Need(0, 164);
+  { the character 3 marks 64 bits }
   FWide := U8(32) = $33;
   case U8(37) of
     0: FBig := True;
@@ -3015,15 +3374,19 @@ begin
   end;
   FindCharset(U8(70));
   FMeta.TableName := Decode(RawText(92, 32));
+  { 164 bytes are fixed; the dates come next }
   Pos := 164 + 32;
+  { this flag moves what follows by 4 bytes }
   if U8(35) = $33 then
     Inc(Pos, 4);
   FHeaderSize := U32(Pos);
   FPageSize := U32(Pos + 4);
+  { sizes outside of this range do not occur }
   if (FHeaderSize < 1024) or (FHeaderSize > 1 shl 24) or
     (FPageSize < 1024) or (FPageSize > 1 shl 24) then
     Fail(cBadFile);
   FPageCount := UWide(Pos + 8);
+  { the sizes for 32 bits, replaced below for 64 }
   FPageHead := 24;
   FPointerSize := 12;
   FSignSize := 4;
@@ -3035,9 +3398,11 @@ begin
     FSignSize := 8;
     Inc(Pos, 4);
   end;
+  { the file is cut off }
   if FPageCount > (Length(FData) - FHeaderSize) div FPageSize then
     Fail(cReadError);
   Release := RawText(Pos, 8);
+  { the form of the release that Stat/Transfer writes, such as 9.0000M0 }
   FTransfer := (Release[1] in ['8', '9']) and
     (System.Copy(Release, 2, 5) = '.0000') and (Release[8] in ['0', 'K']);
 
@@ -3045,9 +3410,11 @@ begin
     pages before the first one with rows, and on some at the end }
   LastSeen := 0;
   while LastSeen < FPageCount do
+  { pass 1 reads from the front until rows begin }
   begin
     Pos := FHeaderSize + LastSeen * FPageSize;
     Kind := U16(Pos + FPageHead - 8);
+    { a page with rows only }
     if Kind and $0F00 = $0100 then
       Break;
     if Kind and $9000 = 0 then
@@ -3055,11 +3422,13 @@ begin
     Inc(LastSeen);
   end;
   Extra := 0;
+  { then from the back over the pages behind the rows }
   for I := FPageCount - 1 downto LastSeen + 1 do
   begin
     Pos := FHeaderSize + I * FPageSize;
     Kind := U16(Pos + FPageHead - 8);
     if Kind and $0F00 = $0100 then
+      { the rows begin again before these pages }
       if Extra > 0 then
         Break
       else
@@ -3073,9 +3442,12 @@ begin
   for I := 0 to FPageCount - 1 do
   begin
     ReadPage(FHeaderSize + I * FPageSize);
+    { with FLimit = 0 all pages are read, so that the description of the
+      columns is complete }
     if (FLimit > 0) and (FRow >= FLimit) then
       Break;
   end;
+  { a file without rows still has columns }
   MakeColumns;
   if FRow <> FLimit then
     Fail(cBadRows);
@@ -3084,6 +3456,7 @@ end;
 { ---- the interface }
 
 const
+  { the bytes 28 to 31 of the magic number of SAS }
   cSasMagicEnd: array[0..3] of Byte = ($18, $1F, $10, $11);
 
 function HasZeros(const Data: TByteArray): Boolean;
@@ -3096,6 +3469,7 @@ begin
   Result := CompareByte(Data[28], cSasMagicEnd, 4) = 0;
 end;
 
+{ the kind of file is found from its first bytes, not from its name }
 function ReadStatBytes(const Data: TByteArray; out Meta: TStatMeta;
   const Options: TStatOptions): TTable;
 var
@@ -3105,12 +3479,15 @@ begin
     Reader := TSasReader.Create(Data, Options)
   else if (Length(Data) > 4) and (Data[0] = Ord('$')) then
     Reader := TSpssReader.Create(Data, Options)
+  { the old formats of Stata start with their number, the new ones with
+    <stata_dta> }
   else if (Length(Data) > 10) and (((Data[0] >= 104) and (Data[0] <= 115)) or
     (Data[0] = Ord('<'))) then
     Reader := TStataReader.Create(Data, Options)
   else
     raise EStatFile.Create(cBadFile);
   try
+    { on an error the reader goes away with everything it holds }
     Reader.Read;
     Reader.Finish;
     Meta := Reader.FMeta;
@@ -3138,6 +3515,7 @@ begin
     Stream.Free;
   end;
   Result := ReadStatBytes(Data, Meta, Options);
+  { the caller asked for another kind of file }
   if Meta.Kind <> Kind then
     raise EStatFile.Create(cBadFile);
 end;
@@ -3207,6 +3585,7 @@ begin
   if S >= 0 then
     for I := 0 to High(Meta.LabelSets[S].Items) do
       with Meta.LabelSets[S].Items[I] do
+        { numbers only; a label for .a to .z is a text item }
         if not IsText and (Number = Value) then
           Exit(Caption);
   Result := '';
@@ -3227,6 +3606,8 @@ begin
 end;
 
 { replaces the values of a column by the captions and makes categories }
+{ the result is what a categorical column of pandas would be, with sorted
+  categories }
 procedure LabelColumn(var T: TTable; C: Integer; const Labels:
   TStatLabelSet);
 var
@@ -3243,6 +3624,7 @@ var
   V: Double;
   Order, Place: TIntArray;
 
+  { a value without a label shows as a number and sorts as one }
   { numbers before texts }
   function Before(A, B: Integer): Boolean;
   begin
@@ -3254,6 +3636,7 @@ var
       Result := New.Categories[A] < New.Categories[B];
   end;
 
+  { quicksort of the category numbers in Order }
   procedure SortNames(Lo, Hi: Integer);
   var
     L, H, Swap, Pivot: Integer;
@@ -3283,6 +3666,8 @@ var
 
 begin
   Old := T.Columns[C];
+  { the value goes by its number of a category, so the labels are searched
+    once for each distinct value }
   New := Default(TTableColumn);
   New.Name := Old.Name;
   New.Kind := tckCategory;
@@ -3315,21 +3700,26 @@ begin
       New.Ints[R] := Trunc(Found);
       Continue;
     end;
+    { a new value }
     Labelled := False;
     for I := 0 to High(Labels.Items) do
       if Labels.Items[I].IsText <> (Old.Kind = tckString) then
         Continue
       else if ((Old.Kind = tckString) and
         (Labels.Items[I].Text = Old.Text[R])) or
+        { the last label for the value counts, so the loop goes on }
         ((Old.Kind <> tckString) and (Labels.Items[I].Number = V)) then
       begin
         Name := Labels.Items[I].Caption;
         Labelled := True;
       end;
+    { a value without a label stands for itself }
     if not Labelled then
       Name := Tables.TableCellText(T, R, Old.Name);
+    { two values can have one caption, and then share a category }
     if not HashMap.HashMapGetString(ByCaption, Name, Found) then
     begin
+      { the hash map holds Doubles, which are exact for such small numbers }
       Found := N;
       if N = Length(New.Categories) then
       begin
@@ -3350,6 +3740,8 @@ begin
     New.Ints[R] := Trunc(Found);
   end;
   SetLength(New.Categories, N);
+  { the categories are in order of appearance so far; sort them and renumber
+    the cells }
   if N > 1 then
   begin
     Order := nil;
@@ -3359,6 +3751,7 @@ begin
     for I := 0 to N - 1 do
       Order[I] := I;
     SortNames(0, N - 1);
+    { Old is no longer needed and serves as a store }
     Old.Categories := New.Categories;
     New.Categories := nil;
     SetLength(New.Categories, N);
@@ -3375,6 +3768,7 @@ begin
   T.Columns[C] := New;
 end;
 
+{ T itself stays as it is }
 function SetValueLabels(const T: TTable; const Meta: TStatMeta): TTable;
 var
   C, S: Integer;
@@ -3388,6 +3782,8 @@ begin
   end;
 end;
 
+{ two columns with the same label would get the same name; this is not checked
+  }
 procedure UseColumnLabels(var T: TTable; const Meta: TStatMeta);
 var
   I, C: Integer;
@@ -3396,6 +3792,7 @@ begin
   begin
     C := FindColumn(Meta, T.Columns[I].Name);
     if (C >= 0) and (Meta.Columns[C].Caption <> '') then
+      { the label replaces the name, so look labels of values up before }
       T.Columns[I].Name := Meta.Columns[C].Caption;
   end;
 end;

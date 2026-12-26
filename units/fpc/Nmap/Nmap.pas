@@ -195,6 +195,7 @@ var
 begin
   Result := nil;
   SetLength(Result, Length(Elements));
+  { the texts of the elements in their order }
   for I := 0 to High(Elements) do
     Result[I] := Elements[I].Text;
 end;
@@ -221,7 +222,9 @@ begin
   Result := Default(TNmapPort);
   Result.Protocol := E.Get('protocol');
   Result.Number := Integer(NumberOf(E, 'portid'));
+  { -1: nmap was not asked for the service }
   Result.Confidence := -1;
+  { parts can be missing, depending on the options of the scan }
   Part := E.Find('state');
   if Part <> nil then
   begin
@@ -235,6 +238,7 @@ begin
     Result.Product := Part.Get('product');
     Result.Version := Part.Get('version');
     Result.ExtraInfo := Part.Get('extrainfo');
+    { from 0 to 10, how sure nmap is }
     Result.Confidence := Integer(NumberOf(Part, 'conf', -1));
     Result.Cpes := TextsOf(Part.FindAll('cpe'));
   end;
@@ -275,6 +279,7 @@ begin
     Result.State := Part.Get('state');
     Result.Reason := Part.Get('reason');
   end;
+  { IPv4, IPv6 and the address of the network card }
   Items := E.FindAll('address');
   SetLength(Result.Addresses, Length(Items));
   for I := 0 to High(Items) do
@@ -298,9 +303,11 @@ begin
   SetLength(Result.OsMatches, Length(Items));
   for I := 0 to High(Items) do
     Result.OsMatches[I] := ReadOsMatch(Items[I]);
+  { scripts that look at the whole host, not at one port }
   Part := E.Find('hostscript');
   if Part <> nil then
     Result.Scripts := ReadScripts(Part);
+  { -1: not known }
   Result.UpTime := -1;
   Part := E.Find('uptime');
   if Part <> nil then
@@ -318,6 +325,7 @@ var
 begin
   CommandLine := Root.Get('args');
   Version := Root.Get('version');
+  { one for each method of scanning }
   Items := Root.FindAll('scaninfo');
   SetLength(Info, Length(Items));
   for I := 0 to High(Items) do
@@ -332,6 +340,7 @@ begin
     TimeText := Part.Get('timestr');
     Elapsed := Part.Get('elapsed');
   end;
+  { how many hosts have answered }
   Part := Root.Find('runstats/hosts');
   if Part <> nil then
   begin
@@ -353,19 +362,23 @@ begin
     Root := ElemTree.XMLBytes(Text);
   except
     on E: EParseError do
+      { the reason of the parser goes along }
       raise ENmapError.Create('not a result of nmap: ' + E.Message);
   end;
   try
+    { other XML is no result either }
     if Root.Tag <> 'nmaprun' then
       raise ENmapError.Create('not a result of nmap');
     Result := TNmapScan.Create;
     try
       Result.Load(Root);
     except
+      { no half filled object is left behind }
       Result.Free;
       raise;
     end;
   finally
+    { the tree is needed no longer }
     Root.Release;
   end;
 end;
@@ -393,6 +406,7 @@ const
 var
   Kind, I: Integer;
 begin
+  { IPv4 first, the address of the card only if nothing else is there }
   for Kind := 0 to High(KINDS) do
     for I := 0 to High(Addresses) do
       if Addresses[I].Kind = KINDS[Kind] then
@@ -405,12 +419,14 @@ begin
   if Hostnames = nil then
     Result := ''
   else
+    { the name from the command line, if there was one }
     Result := Hostnames[0].Name;
 end;
 
 function TNmapHost.IndexOf(Number: Integer; const Protocol: string): Integer;
 begin
   for Result := 0 to High(Ports) do
+    { the same number exists for tcp and udp }
     if (Ports[Result].Number = Number) and (Ports[Result].Protocol = Protocol)
       then
       Exit;
@@ -423,6 +439,7 @@ var
 begin
   I := IndexOf(Number, Protocol);
   if I < 0 then
+    { the scan did not look at it or has left it out }
     Result := 'unknown'
   else
     Result := Ports[I].State;
@@ -434,6 +451,7 @@ var
 begin
   Result := nil;
   for I := 0 to High(Ports) do
+    { not those that may be open or filtered }
     if (Ports[I].Protocol = Protocol) and (Ports[I].State = 'open') then
       System.Insert(Ports[I].Number, Result, Length(Result));
 end;
@@ -448,6 +466,7 @@ begin
   begin
     Known := False;
     for J := 0 to High(Result) do
+      { each one once, in the order of appearance }
       Known := Known or (Result[J] = Ports[I].Protocol);
     if not Known then
       System.Insert(Ports[I].Protocol, Result, Length(Result));
@@ -461,6 +480,7 @@ begin
   for Result := 0 to High(Hosts) do
   begin
     for J := 0 to High(Hosts[Result].Addresses) do
+      { by address or by name, in any case }
       if SameText(Hosts[Result].Addresses[J].Address, Host) then
         Exit;
     for J := 0 to High(Hosts[Result].Hostnames) do
@@ -491,6 +511,7 @@ begin
   begin
     Address := Hosts[I].Address;
     J := I;
+    { insertion sort by text, as python-nmap does }
     while (J > 0) and (CompareStr(Result[J - 1], Address) > 0) do
     begin
       Result[J] := Result[J - 1];
@@ -504,6 +525,7 @@ end;
 function Cell(const S: string): string;
 begin
   Result := S;
+  { a quote inside a cell is doubled }
   if S.IndexOfAny([';', '"', #10, #13]) >= 0 then
     Result := '"' + S.Replace('"', '""') + '"';
 end;
@@ -521,6 +543,7 @@ var
   Names: array of TNmapHostname;
   Head, Middle, Cpe: string;
 begin
+  { the head line of python-nmap }
   Result := 'host;hostname;hostname_type;protocol;port;name;state;product;'
     + 'extrainfo;reason;version;conf;cpe'#13#10;
   for I := 0 to High(Hosts) do
@@ -530,10 +553,12 @@ begin
     if Names = nil then
       SetLength(Names, 1);
     for K := 0 to High(Hosts[I].Ports) do
+      { one line for each port and each name }
       for J := 0 to High(Names) do
       begin
         Cpe := '';
         if Hosts[I].Ports[K].Cpes <> nil then
+          { the last one is the most precise }
           Cpe := Hosts[I].Ports[K].Cpes[High(Hosts[I].Ports[K].Cpes)];
         Head := string.Join(';', TStringArray.Create(
           Cell(Hosts[I].Address), Cell(Names[J].Name), Cell(Names[J].Kind),
@@ -552,6 +577,7 @@ end;
 
 function FindNmap: string;
 begin
+  { looks through the PATH like a shell }
   Result := Shutil.Which('nmap');
   if Result = '' then
     raise ENmapError.Create('the program nmap was not found in the PATH');
@@ -572,6 +598,7 @@ begin
   P := Pos('Nmap version ', Text);
   if P = 0 then
     raise ENmapError.Create('nmap does not tell its version');
+  { the text behind these 13 letters, up to the next space }
   Text := System.Copy(Text, P + 13, 100);
   Result := Text.Split([' ', #10, #13])[0];
 end;
@@ -592,6 +619,7 @@ var
   S: string;
 begin
   inherited Create;
+  { split like a shell does, but without one, so nothing is run by it }
   Targets := Shlex.ShlexSplit(Hosts);
   if Targets = nil then
     raise EPyValueError.Create('no host to scan');
@@ -599,11 +627,14 @@ begin
   for S in Targets do
     if (S <> '') and (S[1] = '-') then
       raise EPyValueError.CreateFmt('%s is not a host', [S]);
+  { the other options are the free choice of the caller }
   Extra := Shlex.ShlexSplit(Arguments);
   for S in Extra do
+    { -oN, -oG and so on would write files or disturb the result }
     if (Length(S) >= 3) and (System.Copy(S, 1, 2) = '-o') then
       raise EPyValueError.Create('the output of nmap belongs to this unit; '
         + 'options -o are not allowed');
+  { -oX - gives the XML on the standard output }
   Command := TStringArray.Create(FindNmap, '-oX', '-');
   if Ports <> '' then
     Append(Command, TStringArray.Create('-p', Ports));
@@ -613,6 +644,7 @@ begin
   FOutput := TNamedTemporaryFile.Create;
   FErrors := TNamedTemporaryFile.Create;
   Options := Subprocess.PopenOptions;
+  { nmap must not wait for a key }
   Options.Stdin := Subprocess.StdDevnull;
   Options.Stdout := Subprocess.StdFd(PtrInt(FOutput.Stream.Handle));
   Options.Stderr := Subprocess.StdFd(PtrInt(FErrors.Stream.Handle));
@@ -623,6 +655,7 @@ destructor TNmapJob.Destroy;
 begin
   if FProcess <> nil then
   begin
+    { a scan does not go on without its job }
     Stop;
     FProcess.Free;
   end;
@@ -636,18 +669,21 @@ begin
   if StillScanning then
   begin
     FProcess.Kill;
+    { so that no dead process stays in the list of the system }
     FProcess.Wait;
   end;
 end;
 
 function TNmapJob.StillScanning: Boolean;
 begin
+  { Poll is True when the process has ended }
   Result := not FProcess.Poll;
 end;
 
 function TNmapJob.Wait(Timeout: Double): Boolean;
 begin
   try
+    { waits no longer than Timeout }
     FProcess.Wait(Timeout);
     Result := True;
   except
@@ -659,10 +695,12 @@ end;
 function TNmapJob.TakeText(var Source: TNamedTemporaryFile): string;
 begin
   Result := '';
+  { the process has written; read from the start }
   Source.Stream.Position := 0;
   SetLength(Result, Source.Stream.Size);
   if Result <> '' then
     Source.Stream.ReadBuffer(Result[1], Length(Result));
+  { closed and deleted }
   FreeAndNil(Source);
 end;
 
@@ -670,13 +708,16 @@ function TNmapJob.GetResult: TNmapScan;
 var
   Text, Errors: string;
 begin
+  { the files are gone after the first time }
   if FDone then
     raise ENmapError.Create('the result was already taken');
+  { to the end, however long it takes }
   FProcess.Wait;
   FDone := True;
   Text := TakeText(FOutput);
   Errors := Trim(TakeText(FErrors));
   try
+    { what is no XML is explained by the messages }
     Result := ParseXml(Text);
   except
     on E: ENmapError do
@@ -687,7 +728,9 @@ begin
       raise;
     end;
   end;
+  { warnings are for the caller to read }
   Result.Messages := Errors;
+  { a scan with an error and without hosts }
   if (FProcess.ReturnCode <> 0) and (Result.Hosts = nil) and (Errors <> '')
     then
   begin
@@ -713,6 +756,7 @@ function ListScan(const Hosts: string): TStringArray;
 var
   List: TNmapScan;
 begin
+  { only lists the addresses, sends nothing to them }
   List := Scan(Hosts, '', '-sL');
   try
     Result := List.AllHosts;
@@ -733,6 +777,7 @@ begin
   for Part in Text.Split([',']) do
   begin
     Ends := Part.Split(['-']);
+    { one number, or two with a dash }
     if (Length(Ends) > 2) or not TryStrToInt(Trim(Ends[0]), First)
       or not TryStrToInt(Trim(Ends[High(Ends)]), Last) or (First < 1)
       or (Last > 65535) or (First > Last) then
@@ -746,6 +791,7 @@ type
   TAttempt = record
     Socket: TPySocket;
     Port: Integer;
+    { in nanoseconds of the monotonic clock }
     Deadline: Int64;
   end;
 
@@ -765,8 +811,10 @@ var
   { ends the attempt at Index }
   procedure Finish(Index: Integer; IsOpen: Boolean);
   begin
+    { closed ports are simply not marked }
     if IsOpen then
       Open[Running[Index].Port] := True;
+    { before the socket is closed, as its number may be used again }
     Selector.Unregister(Running[Index].Socket.Fileno);
     Running[Index].Socket.Free;
     System.Delete(Running, Index, 1);
@@ -774,10 +822,12 @@ var
 
 begin
   Result := nil;
+  { a name may have several addresses; the first one counts }
   Infos := SocketX.GetAddrInfo(Host, '', AF_UNSPEC, SOCK_STREAM);
   Family := Infos[0].Family;
   Address := Infos[0].Addr;
   Open := nil;
+  { by number, so the result is sorted and each port once }
   SetLength(Open, 65536);
   Running := nil;
   if Parallel < 1 then
@@ -787,14 +837,17 @@ begin
   try
     while (Next <= High(Ports)) or (Running <> nil) do
     begin
+      { start new attempts as long as there is room }
       while (Next <= High(Ports)) and (Length(Running) < Parallel) do
       begin
         if (Ports[Next] < 1) or (Ports[Next] > 65535) then
           raise EPyValueError.CreateFmt('%d is not a port', [Ports[Next]]);
         Attempt.Port := Ports[Next];
         Inc(Next);
+        { each attempt has its own limit }
         Attempt.Deadline := SocketX.MonotonicNs + Round(Timeout * 1e9);
         Attempt.Socket := TPySocket.Create(Family, SOCK_STREAM);
+        { connect must not wait }
         Attempt.Socket.SetBlocking(False);
         Address.Port := Attempt.Port;
         { 0 at once is an open port on this computer; anything else shows
@@ -808,25 +861,31 @@ begin
         Selector.RegisterFd(Attempt.Socket.Fileno, EVENT_WRITE);
         System.Insert(Attempt, Running, Length(Running));
       end;
+      { all of them were open at once }
       if Running = nil then
         Continue;
+      { the first one began first, so it ends first }
       Wait := Running[0].Deadline - SocketX.MonotonicNs;
       if Wait < 0 then
         Wait := 0;
       Ready := Selector.SelectTimeout(Wait / 1e9);
       for J := 0 to High(Ready) do
+        { from the end, as Finish deletes }
         for I := High(Running) downto 0 do
           if Running[I].Socket.Fileno = Ready[J].Key.Fd then
           begin
+            { no error means that the connection stands }
             Finish(I, Running[I].Socket.GetSockOpt(SOL_SOCKET, SO_ERROR) = 0);
             Break;
           end;
       { they are in the order of their time limits }
+      { no answer in time: filtered, or a lost packet }
       while (Running <> nil) and (Running[0].Deadline <= SocketX.MonotonicNs)
         do
         Finish(0, False);
     end;
   finally
+    { only after an error is something left here }
     for I := High(Running) downto 0 do
       Running[I].Socket.Free;
     Selector.Free;

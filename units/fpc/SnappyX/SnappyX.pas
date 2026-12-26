@@ -32,6 +32,8 @@ function SnappyLength(const Data: TByteArray): Int64;
 
 implementation
 
+{ pieces that are compressed on their own, and the size of the table for the
+  search }
 const
   cBlock = 65536;
   cHashBits = 14;
@@ -41,6 +43,8 @@ begin
   raise ESnappyError.Create('Error while decompressing: invalid input');
 end;
 
+{ the size after decompression is in front: seven bits in each byte, the
+  lowest first }
 function ReadLength(const Data: TByteArray; out Pos: Integer): Int64;
 var
   Shift: Integer;
@@ -72,6 +76,7 @@ var
   Pos, Done, I: Integer;
   Tag: Byte;
 
+  { a number, low byte first }
   function Take(Bytes: Integer): Int64;
   var
     K: Integer;
@@ -96,9 +101,12 @@ begin
   begin
     Tag := Data[Pos];
     Inc(Pos);
+    { the two lowest bits tell what comes: 0 for literals, 1 to 3 for a copy
+      with 1, 2 or 4 bytes of distance }
     if Tag and 3 = 0 then
     begin
       Count := (Tag shr 2) + 1;
+      { 60 to 63 say that 1 to 4 bytes hold the length }
       if Count > 60 then
       begin
         Extra := Take(Count - 60);
@@ -111,6 +119,8 @@ begin
       Inc(Done, Count);
       Continue;
     end;
+    { 4 to 11 bytes from up to 2047 back; the top bits of the distance are in
+      the first byte }
     case Tag and 3 of
       1:
       begin
@@ -126,6 +136,7 @@ begin
       Count := (Tag shr 2) + 1;
       Offset := Take(4);
     end;
+    { a copy cannot start before the data or end behind the promised size }
     if (Offset = 0) or (Offset > Done) or (Count > Size - Done) then
       Fail;
     if Offset >= Count then
@@ -153,6 +164,7 @@ var
     Inc(Size);
   end;
 
+  { bytes that are written as they are }
   procedure PutLiteral(First, Count: Integer);
   var
     N, Bytes: Integer;
@@ -160,6 +172,7 @@ var
     if Count = 0 then
       Exit;
     N := Count - 1;
+    { up to 60 bytes the length is in the first byte }
     if N < 60 then
       Put(N shl 2)
     else
@@ -179,6 +192,7 @@ var
     Inc(Size, Count);
   end;
 
+  { a copy; one element holds at most 64 bytes }
   procedure PutCopy(Offset, Count: Integer);
   var
     N: Integer;
@@ -191,6 +205,7 @@ var
       { no rest of fewer than four }
       if (Count > 64) and (Count < 68) then
         N := 60;
+      { the form with two bytes, if length and distance are small enough }
       if (N >= 4) and (N <= 11) and (Offset < 2048) then
       begin
         Put(1 or ((N - 4) shl 2) or ((Offset shr 8) shl 5));
@@ -213,9 +228,11 @@ var
 begin
   Out_ := nil;
   Seen := nil;
+  { the largest size that the data can get, so that no write needs a check }
   SetLength(Out_, 32 + Length(Data) + Length(Data) div 6);
   SetLength(Seen, 1 shl cHashBits);
   Size := 0;
+  { the size, seven bits in each byte }
   N := Length(Data);
   while N >= $80 do
   begin
@@ -225,6 +242,7 @@ begin
   Put(N);
 
   First := 0;
+  { distances in a piece of 64 KB always fit into two bytes }
   while First < Length(Data) do
   begin
     Stop := First + cBlock;
@@ -235,9 +253,11 @@ begin
     Misses := 0;
     while Pos + 4 <= Stop do
     begin
+      { four bytes that were seen before are the start of a copy }
       Group := PLongWord(@Data[Pos])^;
       Slot := ((QWord(Group) * $1E35A7BD) and $FFFFFFFF) shr
         (32 - cHashBits);
+      { places are stored plus 1, so that 0 means "never seen" }
       Before := Seen[Slot] - 1;
       Seen[Slot] := Pos + 1;
       if (Before < First) or (PLongWord(@Data[Before])^ <> Group) then
@@ -248,6 +268,7 @@ begin
         Continue;
       end;
       Misses := 0;
+      { the bytes since the last copy, and then this one }
       PutLiteral(Start, Pos - Start);
       Count := 4;
       while (Pos + Count < Stop) and
@@ -257,6 +278,7 @@ begin
       Inc(Pos, Count);
       Start := Pos;
     end;
+    { what is left at the end of the piece }
     PutLiteral(Start, Stop - Start);
     First := Stop;
   end;

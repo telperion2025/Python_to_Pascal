@@ -434,6 +434,7 @@ uses
 const
   MIN_READ_BUF_SIZE = 1 shl 20;
   {$IFDEF WINDOWS}
+  { the number that Windows has for it }
   ENOPROTOOPT = 109;
   {$ELSE}
   ENOPROTOOPT = ESysENOPROTOOPT;
@@ -444,6 +445,7 @@ const
 function BytesOf(const S: RawByteString): TByteArray;
 begin
   Result := nil;
+  { empty text has no first character }
   SetLength(Result, System.Length(S));
   if S <> '' then
     Move(S[1], Result[0], System.Length(S));
@@ -453,6 +455,7 @@ function StrOf(const B: TByteArray): RawByteString;
 begin
   Result := '';
   SetLength(Result, System.Length(B));
+  { the same for nil }
   if B <> nil then
     Move(B[0], Result[1], System.Length(B));
 end;
@@ -463,6 +466,7 @@ var
 begin
   if B = nil then
     Exit;
+  { the old length is where the new part begins }
   N := System.Length(A);
   SetLength(A, N + System.Length(B));
   Move(B[0], A[N], System.Length(B));
@@ -470,6 +474,7 @@ end;
 
 function Utf8Of(Cp: Integer): string;
 begin
+  { the number of bytes depends on the size of the code }
   if Cp < $80 then
     Result := Chr(Cp)
   else if Cp < $800 then
@@ -504,6 +509,7 @@ var
   Ok: Boolean;
 begin
   Result := nil;
+  { there are never more characters than bytes }
   SetLength(Result, System.Length(S));
   N := 0;
   I := 1;
@@ -512,6 +518,7 @@ begin
     B := Ord(S[I]);
     Need := 0;
     Cp := B;
+    { the first byte tells how many follow }
     if B >= $F0 then
     begin
       Need := 3;
@@ -522,6 +529,7 @@ begin
       Need := 2;
       Cp := B and 15;
     end
+    { $C0 and $C1 would only begin forms that are too long }
     else if B >= $C2 then
     begin
       Need := 1;
@@ -532,17 +540,21 @@ begin
     if Ok and (Need > 0) then
     begin
       for J := 1 to Need do
+        { every byte after the first has the bits 10 in front }
         if (Ord(S[I + J]) and $C0) <> $80 then
           Ok := False
         else
           Cp := (Cp shl 6) or (Ord(S[I + J]) and $3F);
       if Ok then
+        { not allowed: a form that is too long, a surrogate, or a number too
+          large }
         Ok := not (((Need = 2) and (Cp < $800)) or
           ((Need = 3) and ((Cp < $10000) or (Cp > $10FFFF))) or
           ((Cp >= $D800) and (Cp <= $DFFF)));
     end;
     if not Ok then
     begin
+      { Python keeps the byte this way }
       Result[N] := $DC00 + B;
       Inc(I);
     end
@@ -572,6 +584,7 @@ var
 begin
   Result := '';
   for I := Start to Stop - 1 do
+    { back to the byte that it was }
     if (Cps[I] >= $DC80) and (Cps[I] <= $DCFF) then
       Result := Result + Chr(Cps[I] - $DC00)
     else
@@ -606,6 +619,7 @@ begin
     begin
       Start := I;
       Stop := I + 1;
+      { the run goes on while the characters are bad }
       while (Stop <= High(Cps)) and (Cps[Stop] >= Limit) do
         Inc(Stop);
       Exit(True);
@@ -619,6 +633,7 @@ begin
   Result := '';
   SetLength(Result, System.Length(Cps));
   for I := 0 to High(Cps) do
+    { all are below 256 here }
     Result[I + 1] := Chr(Cps[I]);
 end;
 
@@ -645,6 +660,7 @@ var
   Cps: TIntArray;
 begin
   Cps := CodePoints(PythonReprStr(S));
+  { cut by characters, not by bytes }
   if System.Length(Cps) > N then
     SetLength(Cps, N);
   Result := TextOfCps(Cps, 0, System.Length(Cps));
@@ -660,6 +676,7 @@ begin
   Cps := CodePoints(Data);
   if BadRun(Cps, 256, Start, Stop) then
   begin
+    { the first letter large, as str.title() makes it }
     Title := UpperCase(Copy(Name, 1, 1)) + LowerCase(Copy(Name, 2, MaxInt));
     RaiseEncode('latin-1', Start, Stop, Cps, Format(
       '%s (%s) is not valid Latin-1. Use %s.encode(''utf-8'') if you ' +
@@ -731,6 +748,7 @@ begin
   Result := nil;
   N := System.Length(S);
   I := 1;
+  { one word for each split }
   while MaxSplit > 0 do
   begin
     Dec(MaxSplit);
@@ -744,6 +762,7 @@ begin
     SetLength(Result, System.Length(Result) + 1);
     Result[High(Result)] := Copy(S, J, I - J);
   end;
+  { the rest is one word, with the spaces inside it }
   if I <= N then
   begin
     while (I <= N) and Latin1Space(S[I]) do
@@ -790,6 +809,7 @@ begin
   if (Base = 16) and (I + 1 <= J) and (S[I] = '0') and
     (S[I + 1] in ['x', 'X']) then
   begin
+    { skip 0x }
     Inc(I, 2);
     Under := True;
   end;
@@ -802,6 +822,7 @@ begin
     C := S[I];
     if C = '_' then
     begin
+      { one underscore may stand between two digits only }
       if not (Digit or Under) or (I = J) then
         Exit;
       Digit := False;
@@ -814,10 +835,12 @@ begin
       'a'..'f': D := Ord(C) - 87;
       'A'..'F': D := Ord(C) - 55;
     else
+      { no digit at all }
       D := 99;
     end;
     if D >= Base then
       Exit;
+    { the largest number is one more below zero than above }
     if U > (QWord(High(Int64)) + 1 - QWord(D)) div QWord(Base) then
       raise EPyOverflowError.Create('Python int too large to convert to ' +
         'C ssize_t');
@@ -830,6 +853,7 @@ begin
     Exit;
   if Neg then
   begin
+    { this one has no positive form }
     if U = QWord(High(Int64)) + 1 then
       V := Low(Int64)
     else
@@ -876,6 +900,7 @@ function HInt(I: Int64): THTTPValue;
 begin
   Result.Kind := hvInt;
   Result.S := '';
+  { the text is used for the other kinds only }
   Result.I := I;
 end;
 
@@ -901,6 +926,7 @@ end;
 
 function BytesBody(const Data: RawByteString): THTTPBody;
 begin
+  { start from the empty one, so that all fields are set }
   Result := NoBody;
   Result.Kind := bkBytes;
   Result.Data := Data;
@@ -935,6 +961,7 @@ begin
   Result.Kind := bkChunks;
   SetLength(Result.Chunks, System.Length(Chunks));
   for I := 0 to High(Chunks) do
+    { a copy, as an open array ends with the call }
     Result.Chunks[I] := Chunks[I];
 end;
 
@@ -997,6 +1024,7 @@ var
 begin
   Partial := System.Copy(APartial);
   Expected := AExpected;
+  { -1 tells that nobody knows how many bytes were missing }
   if Expected >= 0 then
     E := Format(', %d more expected', [Expected])
   else
@@ -1033,6 +1061,7 @@ end;
 constructor EHTTPBadStatusLine.Create(const ALine: string);
 begin
   if ALine = '' then
+    { an empty line shows as two quotes }
     Line := ''''''
   else
     Line := ALine;
@@ -1068,6 +1097,7 @@ end;
 
 function IsBadStatusLine(E: Exception): Boolean;
 begin
+  { in Python the second is a class below the first }
   Result := (E is EHTTPBadStatusLine) or (E is ERemoteDisconnected);
 end;
 
@@ -1094,7 +1124,9 @@ var
   I: Integer;
   L: string;
 begin
+  { the case of a name does not matter }
   L := LowerAscii(Name);
+  { the first one with this name counts }
   for I := 0 to High(FNames) do
     if LowerAscii(FNames[I]) = L then
     begin
@@ -1161,6 +1193,7 @@ var
   Hit: Boolean;
 begin
   Result := nil;
+  { Python compares with the colon, so nothing is found; kept as it is }
   L := LowerAscii(Name) + ':';
   N := System.Length(CodePoints(L));
   Hit := False;
@@ -1172,6 +1205,7 @@ begin
       K := N;
     if LowerAscii(TextOfCps(CodePoints(Line), 0, K)) = L then
       Hit := True
+    { a line that begins with a space belongs to the one before }
     else if not ((Line <> '') and (Line[1] in [#9..#13, #28..#32])) then
       Hit := False;
     if Hit then
@@ -1191,6 +1225,7 @@ begin
   Result := nil;
   while True do
   begin
+    { one byte more than allowed shows that the line is too long }
     Line := StrOf(Fp.ReadLine(HttpMaxLine + 1));
     if System.Length(Line) > HttpMaxLine then
       raise EHTTPLineTooLong.Create('header line');
@@ -1199,6 +1234,7 @@ begin
     if System.Length(Result) > HttpMaxHeaders then
       raise EHTTPException.CreateFmt('got more than %d headers',
         [HttpMaxHeaders]);
+    { an empty line ends the headers; so does the end of the data }
     if (Line = #13#10) or (Line = #10) or (Line = '') then
       Break;
   end;
@@ -1214,6 +1250,7 @@ begin
   if (Line <> '') and (Line[1] in [#9, ' ']) then
     Exit(True);
   for I := 1 to System.Length(Line) do
+    { a name, then a colon }
     if Line[I] = ':' then
       Exit(True)
     else if not (Line[I] in [#33..#57, #59..#126]) then
@@ -1234,6 +1271,7 @@ begin
   begin
     if (S[I] = #13) or (S[I] = #10) then
     begin
+      { both together are one line end }
       if (S[I] = #13) and (I < N) and (S[I + 1] = #10) then
         Inc(I);
       SetLength(Result, System.Length(Result) + 1);
@@ -1266,11 +1304,14 @@ var
   I: Integer;
 begin
   First := Lines[0];
+  { the name ends at the first colon }
   I := Pos(':', First);
   Value := Copy(First, I + 1, MaxInt);
+  { spaces before the value do not count }
   while (Value <> '') and (Value[1] in [' ', #9]) do
     Delete(Value, 1, 1);
   for I := 1 to High(Lines) do
+    { the lines of a long value stay as they are }
     Value := Value + Lines[I];
   Msg.SetRaw(Latin1Text(Copy(First, 1, Pos(':', First) - 1)),
     Latin1Text(StripEol(Value)));
@@ -1287,6 +1328,7 @@ begin
   All := '';
   for I := 0 to High(Lines) do
     All := All + Lines[I];
+  { a lone CR inside a header ends a line too }
   Cracked := CrackLines(All);
   { the headers run up to the first line that is not one }
   N := 0;
@@ -1310,6 +1352,7 @@ begin
         end;
         Continue;
       end;
+      { a new header begins, so the one before is complete }
       if LastHeader then
       begin
         SourceParse(Result, LastValue);
@@ -1334,6 +1377,7 @@ begin
       SetLength(LastValue, 1);
       LastValue[0] := Line;
     end;
+    { the last one }
     if LastHeader then
       SourceParse(Result, LastValue);
   except
@@ -1356,10 +1400,12 @@ begin
   if Sock = nil then
     raise EPyAttributeError.Create(
       '''NoneType'' object has no attribute ''makefile''');
+  { the response reads through a file of its own }
   FFp := Sock.MakeBinary('rb');
   FDebugLevel := ADebugLevel;
   FMethod := AMethod;
   FHeaders := nil;
+  { not known until the headers are read }
   FVersion := -1;
   FStatus := -1;
   FReason := 'UNKNOWN';
@@ -1373,6 +1419,7 @@ end;
 destructor THTTPResponse.Destroy;
 begin
   inherited Destroy;
+  { the connection must not use this response any more }
   if FConn <> nil then
     FConn.ForgetResponse;
   if FFp <> nil then
@@ -1408,6 +1455,7 @@ var
   Parts: TStringArray;
   V: Int64;
 begin
+  { the status line, such as HTTP/1.1 200 OK }
   Line := StrOf(FFp.ReadLine(HttpMaxLine + 1));
   if System.Length(Line) > HttpMaxLine then
     raise EHTTPLineTooLong.Create('status line');
@@ -1418,6 +1466,7 @@ begin
       response. }
     raise ERemoteDisconnected.Create('Remote end closed connection ' +
       'without response');
+  { the reason may have spaces, so split twice only }
   Parts := Latin1Split(Line, 2);
   Reason := '';
   Status := 0;
@@ -1428,6 +1477,7 @@ begin
   end
   else
   begin
+    { no reason, which is allowed }
     Parts := Latin1Split(Line, 1);
     if System.Length(Parts) = 2 then
       Version := Parts[0]
@@ -1489,6 +1539,7 @@ begin
       Debug('header: ' + FHeaders.NameAt(I) + ': ' + FHeaders.ValueAt(I));
   { are we using the chunked-style of transfer encoding? }
   if FHeaders.TryGet('transfer-encoding', TrEnc) and
+    { only this one word means chunks }
     (LowerAscii(TrEnc) = 'chunked') then
   begin
     FChunked := True;
@@ -1530,6 +1581,7 @@ var
   Conn, V: string;
   HasConn: Boolean;
 begin
+  { a header without a value counts as none }
   HasConn := FHeaders.TryGet('connection', Conn) and (Conn <> '');
   if FVersion = 11 then
   begin
@@ -1557,6 +1609,7 @@ procedure THTTPResponse.CloseConn;
 var
   F: TBinaryIOBase;
 begin
+  { forget the file first, so that a second call does nothing }
   F := FFp;
   FFp := nil;
   try
@@ -1614,6 +1667,7 @@ begin
   Data := nil;
   if FFp = nil then
     Exit;
+  { there is no body after HEAD, whatever the headers say }
   if FMethod = 'HEAD' then
   begin
     CloseConn;
@@ -1660,6 +1714,7 @@ begin
       end;
       FLength := 0;
     end;
+    { a later read gives nothing, as at the end of a file }
     CloseConn; { we read everything }
   end;
 end;
@@ -1695,6 +1750,7 @@ begin
       CloseConn;
   end;
   Result := N;
+{ what was read, which may be less than asked for }
 end;
 
 function THTTPResponse.ReadNextChunkSize(out Size: Int64): Boolean;
@@ -1742,6 +1798,7 @@ begin
     0: at the end of the current chunk, need to close it; chunk_left ==
     None: No current chunk, should read next. This function returns
     non-zero or None (False here) if the last chunk has been read. }
+  { what is left of the chunk that is being read }
   Left := FChunkLeft;
   if FChunkNone or (Left = 0) then { Can be 0 or None }
   begin
@@ -1771,6 +1828,7 @@ begin
   try
     while GetChunkLeft(Left) do
     begin
+      { the last part that was asked for }
       if (Amt >= 0) and (Amt <= Left) then
       begin
         AddBytes(Result, SafeRead(Amt));
@@ -1784,6 +1842,7 @@ begin
     end;
   except
     on E: EHTTPIncompleteRead do
+      { give what was read before the data broke off }
       raise EHTTPIncompleteRead.Create(Result);
   end;
 end;
@@ -1791,6 +1850,7 @@ end;
 { len(b[:N]) of a buffer of Count bytes }
 function SliceLen(Count, N: Int64): Int64;
 begin
+  { a negative end counts from the back, as in Python }
   if N < 0 then
     N := Count + N;
   if N < 0 then
@@ -1821,6 +1881,7 @@ begin
         Exit(Total + N);
       end;
       N := SafeReadInto(P, SliceLen(Count, Left));
+      { go on behind what was read }
       Inc(P, N);
       Dec(Count, N);
       Inc(Total, N);
@@ -1846,6 +1907,7 @@ begin
     <amt> bytes "should" be present for reading. If the bytes are truly not
     available (due to EOF), then the IncompleteRead exception can be used
     to detect the problem. }
+  { a huge size may be a lie, so get the memory step by step }
   CurSize := Amt;
   if CurSize > MIN_READ_BUF_SIZE then
     CurSize := MIN_READ_BUF_SIZE;
@@ -1853,9 +1915,11 @@ begin
   if System.Length(Result) >= Amt then
     Exit;
   if System.Length(Result) < CurSize then
+    { the data has ended too early }
     raise EHTTPIncompleteRead.Create(Result, Amt - System.Length(Result));
   while True do
   begin
+    { double the size each time, up to what is left }
     Delta := Amt - CurSize;
     if CurSize < Delta then
       Delta := CurSize;
@@ -1892,6 +1956,7 @@ begin
     buffered, return that instead. }
   Result := True;
   Data := nil;
+  { nothing more to read }
   if (FFp = nil) or (FMethod = 'HEAD') then
     Exit;
   if FChunked then
@@ -1899,6 +1964,7 @@ begin
     Data := Read1Chunked(Size);
     Exit;
   end;
+  { never read into the next response }
   N := Size;
   if (FLength >= 0) and ((N < 0) or (N > FLength)) then
     N := FLength;
@@ -1975,6 +2041,7 @@ begin
   { Strictly speaking, _get_chunk_left() may cause more than one read, but
     that is ok, since that is to satisfy the chunked protocol. }
   if not GetChunkLeft(Left) or (N = 0) then
+    { the end, or nothing asked for }
     Exit(nil);
   if not ((0 <= N) and (N <= Left)) then
     N := Left; { if n is negative or larger than chunk_left }
@@ -2027,6 +2094,7 @@ begin
   All := FHeaders.GetAll(HName);
   Value := '';
   Result := All <> nil;
+  { several headers of one name become one text }
   for I := 0 to High(All) do
   begin
     if I > 0 then
@@ -2119,12 +2187,14 @@ begin
   FHttpVsn := 11;
   FHttpVsnStr := 'HTTP/1.1';
   FDebugLevel := 0;
+  { the port may be part of the host }
   GetHostPort(AHost, APort, FHost, FPort);
   ValidateHost(FHost);
 end;
 
 destructor THTTPConnection.Destroy;
 begin
+  { the response lives on without the connection }
   if FResponse <> nil then
     FResponse.FConn := nil;
   FResponse := nil;
@@ -2181,12 +2251,14 @@ begin
   SetLength(FTunnelHeaders, System.Length(Headers));
   for I := 0 to High(Headers) do
     FTunnelHeaders[I] := Headers[I];
+  { the caller may have given a Host header }
   Found := False;
   for I := 0 to High(FTunnelHeaders) do
     if LowerAscii(FTunnelHeaders[I].Name) = 'host' then
       Found := True;
   if not Found then
   begin
+    { names beyond ASCII go out in their ASCII form }
     Enc := StrOf(CodecEncodeText(FTunnelHost, 'idna'));
     SetLength(FTunnelHeaders, System.Length(FTunnelHeaders) + 1);
     FTunnelHeaders[High(FTunnelHeaders)] := Header('Host',
@@ -2204,6 +2276,7 @@ begin
   H := AHost;
   if APort < 0 then
   begin
+    { the last colon, unless it is part of an address in brackets }
     I := LastDelimiter(':', H);
     J := LastDelimiter(']', H); { ipv6 addresses have [...] }
     if I > J then
@@ -2220,6 +2293,7 @@ begin
     else
       APort := DefaultPort;
   end;
+  { the brackets are for the text only }
   if (H <> '') and (H[1] = '[') and (H[System.Length(H)] = ']') then
     H := Copy(H, 2, System.Length(H) - 2);
   OutHost := H;
@@ -2233,6 +2307,7 @@ end;
 
 function WrapIPv6(const Ip: RawByteString): RawByteString;
 begin
+  { a colon can only come from an IPv6 address }
   if (Pos(':', Ip) > 0) and (Ip[1] <> '[') then
     Result := '[' + Ip + ']'
   else
@@ -2248,6 +2323,7 @@ begin
   if I = 0 then
     Exit(EncName);
   Result := Copy(EncName, 1, I - 1);
+  { the part after the percent sign goes, with its bracket }
   if Copy(Result, 1, 1) <> '[' then
     raise EPyAssertionError.Create(PythonReprBytes(Result));
   Result := Result + ']';
@@ -2261,6 +2337,7 @@ var
   Version, Message: string;
   Line: string;
 begin
+  { ask the proxy to open a line to the host }
   ConnectLine := 'CONNECT ' +
     WrapIPv6(StrOf(CodecEncodeText(FTunnelHost, 'idna'))) + ':' +
     IntToStr(FTunnelPort) + ' ' + EncodeText(FHttpVsnStr, True) + #13#10;
@@ -2270,6 +2347,7 @@ begin
       FTunnelHeaders[I].Value.S + #13#10);
   All := All + #13#10;
   Send(All);
+  { only the status and the headers are read from this one }
   Response := NewResponse(FSock, 0, FMethod);
   try
     try
@@ -2282,6 +2360,7 @@ begin
           Line := CodecDecodeBytes(BytesOf(FRawProxyHeaders[I]), 'utf-8');
           Debug('header: ' + Line);
         end;
+      { the proxy did not agree }
       if Code <> 200 then
       begin
         Close;
@@ -2328,9 +2407,11 @@ begin
     FSock.SetSockOpt(IPPROTO_TCP, TCP_NODELAY, 1);
   except
     on E: EPyOSError do
+      { any other error counts }
       if not E.HasErrno or (E.Errno <> ENOPROTOOPT) then
         raise;
   end;
+  { through a proxy, the first request opens the tunnel }
   if FTunnelHost <> '' then
     Tunnel;
 end;
@@ -2346,6 +2427,7 @@ begin
     S := FSock;
     if S <> nil then
     begin
+      { forgotten first, so an error leaves no closed socket behind }
       FSock := nil;
       try
         S.Close; { close it manually... there may be other refs }
@@ -2357,6 +2439,7 @@ begin
     R := FResponse;
     if R <> nil then
     begin
+      { the response is closed too, but the caller frees it }
       ForgetResponse;
       R.Close;
     end;
@@ -2377,6 +2460,7 @@ begin
   { Send `data' to the server. ``data`` can be a string object, a bytes
     object, an array object, a file-like object that supports a .read()
     method, or an iterable object. }
+  { the first request opens the connection }
   if FSock = nil then
   begin
     if FAutoOpen then
@@ -2440,6 +2524,7 @@ var
 
   procedure SendChunk(const C: RawByteString);
   begin
+    { a chunk of length 0 would mean the end }
     if C = '' then
     begin
       if FDebugLevel > 0 then
@@ -2447,6 +2532,7 @@ var
       Exit;
     end;
     if EncodeChunked and (FHttpVsn = 11) then
+      { the length in base 16, the data, and a line end }
       Send(IntToHex(System.Length(C), 1) + #13#10 + C + #13#10)
     else
       Send(C);
@@ -2456,6 +2542,7 @@ begin
   { Send the currently buffered request and clear the buffer. Appends an
     extra \r\n to the buffer. A message_body may be specified, to be
     appended to the request. }
+  { two empty lines: the end of the last header and the empty line }
   Output('');
   Output('');
   Msg := '';
@@ -2467,6 +2554,7 @@ begin
   end;
   FBuffer := nil;
   Send(Msg);
+  { a request without a body }
   if Body.Kind = bkNone then
     Exit;
   case Body.Kind of
@@ -2495,6 +2583,7 @@ begin
         end;
       end;
     bkBytes:
+      { one chunk with all of it }
       SendChunk(Body.Data);
     bkChunks:
       for I := 0 to High(Body.Chunks) do
@@ -2595,6 +2684,7 @@ begin
     that it is going to close the connection upon completion. 3) the
     headers for the previous response have not been read, thus we cannot
     determine whether point (2) is true. (_CS_REQ_SENT) }
+  { the state goes on even when one of the checks fails, as in Python }
   if FState = CS_IDLE then
     FState := CS_REQ_STARTED
   else
@@ -2604,6 +2694,7 @@ begin
   FMethod := Method;
   U := Url;
   if U = '' then
+    { an empty path is the root }
     U := '/';
   ValidatePath(U);
   Output(EncodeText(Format('%s %s %s', [Method, U, FHttpVsnStr]), True));
@@ -2624,6 +2715,7 @@ begin
       Netloc := '';
       if Copy(U, 1, 4) = 'http' then
         Netloc := UrlSplit(U).Netloc;
+      { the whole address was given, so the host stands in it }
       if Netloc <> '' then
         PutHeader(HText('Host'), [HBytes(StripIPv6Iface(HostBytes(Netloc)))])
       else
@@ -2641,6 +2733,7 @@ begin
         HostEnc := WrapIPv6(HostBytes(H));
         if Pos(':', H) > 0 then
           HostEnc := StripIPv6Iface(HostEnc);
+        { the usual port is left out }
         if P = DefaultPort then
           PutHeader(HText('Host'), [HBytes(HostEnc)])
         else
@@ -2667,8 +2760,10 @@ function LegalHeaderName(const H: RawByteString): Boolean;
 var
   I: Integer;
 begin
+  { it must begin with something that is no space }
   if (H = '') or (H[1] in [':', ' ', #9..#13]) then
     Exit(False);
+  { a line end would begin another header }
   for I := 2 to System.Length(H) do
     if H[I] in [':', #13, #10] then
       Exit(False);
@@ -2687,6 +2782,7 @@ begin
       Next := V[I + 1]
     else
       Next := #0;
+    { a line end is only good when a space follows, as the header goes on }
     if (V[I] = #10) and not (Next in [' ', #9]) then
       Exit(True);
     if (V[I] = #13) and not (Next in [' ', #9, #10]) then
@@ -2726,6 +2822,7 @@ begin
     if IllegalHeaderValue(V) then
       raise EPyValueError.Create('Invalid header value ' +
         PythonReprBytes(V));
+    { several values become one header over several lines }
     if I > 0 then
       Value := Value + #13#10#9;
     Value := Value + V;
@@ -2802,6 +2899,7 @@ begin
         else
           Result := -1;
       end;
+    { the length is known }
     bkBytes: Result := System.Length(Body.Data);
     bkText: Result := System.Length(CodePoints(Body.Data));
   else
@@ -2870,6 +2968,7 @@ begin
   else
     EncodeChunked := False;
   for I := 0 to High(Headers) do
+    { the headers of the caller come last }
     PutHeader(HText(Headers[I].Name), [Headers[I].Value]);
   Sent := Body;
   if Body.Kind = bkText then
@@ -2934,6 +3033,7 @@ begin
     try
       Response.Close;
     finally
+      { nobody else has it yet }
       Response.Free;
     end;
     raise;
@@ -2948,6 +3048,7 @@ begin
   inherited Create(AHost, APort, ATimeout, ABlockSize);
   if AContext = nil then
   begin
+    { without a context make one that checks the certificates }
     FOwnContext := CreateHttpsContext(HttpVsn);
     AContext := FOwnContext;
   end;
@@ -2957,6 +3058,7 @@ end;
 destructor THTTPSConnection.Destroy;
 begin
   inherited Destroy;
+  { after the connection, which may still need it }
   FOwnContext.Free;
 end;
 
@@ -2972,6 +3074,7 @@ var
 begin
   { Connect to a host on a given (SSL) port. }
   inherited Connect;
+  { the certificate must belong to the host behind the proxy }
   if TunnelHost <> '' then
     ServerHostname := TunnelHost
   else

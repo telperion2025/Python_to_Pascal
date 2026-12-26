@@ -89,6 +89,7 @@ function ReadPlace(const Entry: TJsonValue; const Language: string = 'en'):
 
 implementation
 
+{ the mark in front of the metadata: AB CD EF and then MaxMind.com }
 const
   MARKER: array[0..13] of Byte = ($AB, $CD, $EF, $4D, $61, $78, $4D, $69,
     $6E, $64, $2E, $63, $6F, $6D);
@@ -107,6 +108,7 @@ begin
   Result := Json.JsonNull;
 end;
 
+{ one message for all the ways in which the data can be wrong }
 procedure Damaged;
 begin
   raise EGeoDb.Create('the database is damaged');
@@ -118,6 +120,7 @@ constructor TGeoDb.Create(const FileName: string);
 var
   F: TFileStream;
 begin
+  { the whole file is kept in memory, so lookups need no disk }
   inherited Create;
   F := TFileStream.Create(FileName, fmOpenRead or fmShareDenyWrite);
   try
@@ -139,12 +142,16 @@ begin
   Open;
 end;
 
+{ finds the metadata at the end of the file and works out where the tree and
+  the data are }
 procedure TGeoDb.Open;
 var
   P, I, Budget: Integer;
   Same: Boolean;
   Tree, Node, Nodes: Int64;
 begin
+  { the mark is looked for from the end backwards, because the last one
+    counts: the data could hold the same bytes by chance }
   P := Length(FData) - Length(MARKER);
   repeat
     Same := P >= 0;
@@ -159,21 +166,27 @@ begin
     if not Same then
       Dec(P);
   until Same;
+  { the metadata is one value, written like all others, with its pointers
+    counted from its own start }
   I := P + Length(MARKER);
   FEnd := Length(FData);
   Budget := MAX_VALUES;
   FMetadata := Value(I, P + Length(MARKER), 0, Budget);
+  { from here on nothing may read beyond the data into the metadata }
   FEnd := P;
   if Member(FMetadata, 'binary_format_major_version').IntValue <> 2 then
     raise EGeoDb.Create('another version of the format');
   Nodes := Member(FMetadata, 'node_count').IntValue;
+  { each node has two records, one for a 0 and one for a 1 in the address }
   FRecordBits := Member(FMetadata, 'record_size').IntValue;
   FIpVersion := Member(FMetadata, 'ip_version').IntValue;
   if (Nodes < 0) or (Nodes > High(Integer)) or
     not (FRecordBits in [24, 28, 32]) or not (FIpVersion in [4, 6]) then
     Damaged;
   FNodes := Nodes;
+  { two records of FRecordBits bits are FRecordBits / 4 bytes }
   Tree := Nodes * FRecordBits div 4;
+  { the tree is followed by 16 zeros and then by the data }
   if Tree + 16 > FEnd then
     Damaged;
   FBase := Tree + 16;
@@ -181,6 +194,8 @@ begin
   Node := 0;
   if FIpVersion = 6 then
     for I := 1 to 96 do
+      { a leaf before the 96 bits are over is kept as well: then all IPv4
+        addresses have the same entry }
       if Node < FNodes then
         Node := Child(Node, 0);
   if Node > High(Integer) then
@@ -188,6 +203,8 @@ begin
   FV4Start := Node;
 end;
 
+{ the record for one bit of an address: another node, "nothing", or a place in
+  the data }
 function TGeoDb.Child(Node, Bit: Integer): Int64;
 var
   P: Integer;
@@ -197,26 +214,33 @@ begin
     24:
       begin
         Inc(P, 3 * Bit);
+        { 24 bits: two records of three bytes each }
         Result := FData[P] shl 16 + FData[P + 1] shl 8 + FData[P + 2];
       end;
     28:
       { the byte in the middle holds the top of both }
       if Bit = 0 then
+        { 28 bits: three bytes for each record, and four bits of each in the
+          byte between them }
         Result := (FData[P + 3] shr 4) shl 24 + FData[P] shl 16 +
           FData[P + 1] shl 8 + FData[P + 2]
       else
         Result := (FData[P + 3] and 15) shl 24 + FData[P + 4] shl 16 +
           FData[P + 5] shl 8 + FData[P + 6];
   else
+    { 32 bits: two records of four bytes each }
     Inc(P, 4 * Bit);
     Result := Int64(FData[P]) shl 24 + FData[P + 1] shl 16 +
       FData[P + 2] shl 8 + FData[P + 3];
   end;
 end;
 
+{ reads the value at P and moves P behind it. Budget counts down the values,
+  so that a small file cannot unfold into endless ones }
 function TGeoDb.Value(var P: Integer; Base, Depth: Integer; var Budget:
   Integer): TJsonValue;
 
+  { one byte, with a check of the end }
   function NextByte: Byte;
   begin
     if P >= FEnd then
@@ -225,6 +249,7 @@ function TGeoDb.Value(var P: Integer; Base, Depth: Integer; var Budget:
     Inc(P);
   end;
 
+  { a whole number of Count bytes, high byte first }
   function Number(Count: Integer): UInt64;
   var
     I: Integer;
@@ -234,6 +259,7 @@ function TGeoDb.Value(var P: Integer; Base, Depth: Integer; var Budget:
       Result := Result shl 8 or NextByte;
   end;
 
+  { Count bytes as they are }
   function Raw(Count: Integer): string;
   begin
     if (Count < 0) or (Count > FEnd - P) then
@@ -255,19 +281,26 @@ var
   Name: TJsonValue;
 begin
   Result := Json.JsonNull;
+  { both limits are only reached by a file made to do harm }
   Dec(Budget);
   if (Depth > MAX_DEPTH) or (Budget < 0) then
     Damaged;
+  { the first byte: three bits for the kind, five for the size }
   Control := NextByte;
   Kind := Control shr 5;
   Size := Control and 31;
   if Kind = 1 then
   begin
     { a pointer to a value that stands somewhere else }
+    { two of the five bits say how many bytes follow, and the other three are
+      the top of the number }
     I := Size shr 3;
     Whole := Number(I + 1);
+    { with four bytes behind it, those three bits are not used }
     if I < 3 then
       Whole := Whole or (UInt64(Size and 7) shl (8 * (I + 1)));
+    { each length starts where the one before ends, so no place has two
+      spellings }
     case I of
       1: Inc(Whole, 2048);
       2: Inc(Whole, 526336);
@@ -275,14 +308,19 @@ begin
     end;
     if Whole >= UInt64(FEnd - Base) then
       Damaged;
+    { pointers count from the start of the data }
     Target := Base + Integer(Whole);
     { a pointer to a pointer is not allowed }
     if FData[Target] shr 5 = 1 then
       Damaged;
+    { P stays behind the pointer; only the copy in Target moves on }
     Exit(Value(Target, Base, Depth + 1, Budget));
   end;
+  { 0 means that the real kind is in the next byte, minus 7 }
   if Kind = 0 then
     Kind := NextByte + 7;
+  { up to 28 it is the size itself; 29 to 31 say that one, two or three more
+    bytes hold the rest }
   case Size of
     29: Size := 29 + Integer(Number(1));
     30: Size := 285 + Integer(Number(2));
@@ -290,8 +328,11 @@ begin
   else
   end;
   case Kind of
+    { texts and raw bytes }
     2, 4:
       Result := Json.JsonString(Raw(Size));
+    { Double, which the file writes high byte first; Number has turned it
+      around }
     3:
       begin
         if Size <> 8 then
@@ -300,6 +341,7 @@ begin
         Move(Whole, Real, 8);
         Result := Json.JsonNumber(Real);
       end;
+    { Single, in the same way }
     15:
       begin
         if Size <> 4 then
@@ -309,18 +351,25 @@ begin
         Real := Small;
         Result := Json.JsonNumber(Real);
       end;
+    { whole numbers of 16, 32 and 64 bits; leading zeros are left out, so the
+      size may be anything up to the full one }
     5, 6, 8, 9:
       begin
         if Size > 8 then
           Damaged;
         Whole := Number(Size);
+        { kind 8 has a sign, and only with all four bytes can it be negative }
         if (Kind = 8) and (Size = 4) then
           Result := Json.JsonInt(Int32(UInt32(Whole)))
         else if Whole > UInt64(High(Int64)) then
+          { more than Int64 holds: given as hexadecimal text, so nothing is
+            lost }
           Result := Json.JsonString('0x' + HexStr(Int64(Whole), 16))
         else
           Result := Json.JsonInt(Int64(Whole));
       end;
+    { a whole number of 128 bits, as in IPv6 networks; as a number if it fits,
+      else as hexadecimal text }
     10:
       begin
         if Size > 16 then
@@ -341,8 +390,10 @@ begin
               HexStr(Ord(Text[I]), 2);
         end;
       end;
+    { an object: pairs of name and value }
     7:
       begin
+        { no array is made larger than the values that may still come }
         if Size > Budget then
           Damaged;
         Result.Kind := jkObject;
@@ -357,6 +408,7 @@ begin
           Result.Values[I] := Value(P, Base, Depth + 1, Budget);
         end;
       end;
+    { a list }
     11:
       begin
         if Size > Budget then
@@ -366,6 +418,7 @@ begin
         for I := 0 to Size - 1 do
           Result.Items[I] := Value(P, Base, Depth + 1, Budget);
       end;
+    { true and false have no bytes of their own: the size is the value }
     14:
       Result := Json.JsonBool(Size <> 0);
   else
@@ -387,16 +440,23 @@ begin
   if (Address.Version = 6) and (FIpVersion = 4) then
     raise EGeoDb.CreateFmt('%s: this database knows only IPv4', [Ip]);
   Bytes := IpAddress.IpPacked(Address);
+  { goes down the tree from the top, one bit of the address after the other }
   Node := 0;
+  { IPv4 starts below the 96 zeros, unless the database holds only IPv4 }
   if Address.Version = 4 then
     Node := FV4Start;
   while (Prefix < 8 * Length(Bytes)) and (Node < FNodes) do
   begin
+    { the bits count from the highest one of the first byte }
     Node := Child(Node, Bytes[Prefix div 8] shr (7 - Prefix mod 8) and 1);
+    { how many bits were needed is the length of the network's prefix }
     Inc(Prefix);
   end;
+  { the address is used up and there is still a node }
   if Node < FNodes then
     Damaged;
+  { exactly FNodes means that there is no entry; above that it is a place in
+    the data }
   Result := Node > FNodes;
   if not Result then
     Exit;
@@ -438,6 +498,7 @@ end;
 function ReadPlace(const Entry: TJsonValue; const Language: string):
   TGeoPlace;
 
+  { the names come in several languages }
   { in English if the language is not there }
   function NameOf(const V: TJsonValue): string;
   var
@@ -454,9 +515,12 @@ var
 begin
   Result := Default(TGeoPlace);
   Result.Continent := NameOf(Member(Entry, 'continent'));
+  { the country where the address is; others in the file are where it is
+    registered }
   V := Member(Entry, 'country');
   Result.Country := NameOf(V);
   Result.CountryCode := Member(V, 'iso_code').StringValue;
+  { the largest part of the country comes first: a state or province }
   V := Member(Entry, 'subdivisions');
   if V.Items <> nil then
   begin
@@ -468,6 +532,8 @@ begin
   V := Member(Entry, 'location');
   Result.TimeZone := Member(V, 'time_zone').StringValue;
   Result.RadiusKm := Member(V, 'accuracy_radius').IntValue;
+  { the coordinates are left out for some networks, and 0, 0 would be a real
+    place }
   Position := Member(V, 'latitude');
   if Position.Kind = jkNumber then
   begin
@@ -475,6 +541,7 @@ begin
     Result.Latitude := Position.NumberValue;
     Result.Longitude := Member(V, 'longitude').NumberValue;
   end;
+  { these two are in the ASN databases, which have nothing of the above }
   Result.AsNumber := Member(Entry, 'autonomous_system_number').IntValue;
   Result.AsOrganization :=
     Member(Entry, 'autonomous_system_organization').StringValue;

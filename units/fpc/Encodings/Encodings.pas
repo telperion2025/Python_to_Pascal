@@ -66,6 +66,7 @@ uses
 
 function Utf8OfCp2(Cp: Integer): string;
 begin
+  { one byte for ASCII, up to four for the highest code points }
   if Cp < $80 then
     Result := Chr(Cp)
   else if Cp < $800 then
@@ -90,6 +91,7 @@ begin
   I := 1;
   while I <= Length(S) do
   begin
+    { the first byte tells how many bytes follow }
     Cp := Byte(S[I]);
     if Cp >= $F0 then
       Extra := 3
@@ -99,6 +101,7 @@ begin
       Extra := 1
     else
       Extra := 0;
+    { six more bits come from each byte that follows }
     if Extra = 3 then
       Cp := ((Cp and $07) shl 18) or
         ((Integer(Byte(S[I + 1])) and $3F) shl 12) or
@@ -123,6 +126,7 @@ var
 begin
   Result := True;
   for I := 1 to Length(S) do
+    { one byte above 127 is enough }
     if Byte(S[I]) >= 128 then
     begin
       Result := False;
@@ -136,6 +140,7 @@ var
 begin
   Result := S;
   for I := 1 to Length(Result) do
+    { only the 26 letters, whatever the locale says }
     if (Result[I] >= 'A') and (Result[I] <= 'Z') then
       Result[I] := Chr(Ord(Result[I]) + 32);
 end;
@@ -144,6 +149,7 @@ function Hex2Lower(V: Integer): string;
 const
   H: string = '0123456789abcdef';
 begin
+  { two digits, the higher half of the byte first }
   Result := H[((V shr 4) and 15) + 1] + H[(V and 15) + 1];
 end;
 
@@ -151,14 +157,17 @@ function BytesRepr2(const B: TByteArray): string;
 var
   I, V: Integer;
 begin
+  { the form that Python prints for bytes, with single quotes }
   Result := 'b' + Chr(39);
   for I := 0 to High(B) do
   begin
     V := B[I];
+    { a quote and a backslash need a backslash in front }
     if V = 39 then
       Result := Result + Chr(92) + Chr(39)
     else if V = 92 then
       Result := Result + Chr(92) + Chr(92)
+    { what can be printed stands for itself }
     else if (V >= 32) and (V < 127) then
       Result := Result + Chr(V)
     else
@@ -185,6 +194,7 @@ end;
 
 { ---- punycode (RFC 3492) ---- }
 
+{ the constants from the RFC }
 const
   PBASE = 36;
   PTMIN = 1;
@@ -196,6 +206,7 @@ const
 
 function PunyDigit2(D: Integer): Char;
 begin
+  { 26 letters stand for 0 to 25, ten digits for the rest }
   if D < 26 then
     Result := Chr(Ord('a') + D)
   else
@@ -206,6 +217,7 @@ function PunyT(J, Bias: Integer): Integer;
 var
   Res: Integer;
 begin
+  { the threshold for this digit, kept between 1 and 26 }
   Res := 36 * (J + 1) - Bias;
   if Res < 1 then
     Result := 1
@@ -220,12 +232,15 @@ function PunyAdapt(Delta: Int64; FirstTime: Boolean;
 var
   Divisions: Integer;
 begin
+  { the first step is damped much more than the others }
   if FirstTime then
     Delta := Delta div 700
   else
     Delta := Delta div 2;
+  { the text is longer now, so each step weighs less }
   Delta := Delta + Delta div NumChars;
   Divisions := 0;
+  { one more digit for each round }
   while Delta > 455 do
   begin
     Delta := Delta div 35;
@@ -251,6 +266,7 @@ var
 begin
   Result := 0;
   for I := 0 to High(Cps) do
+    { how many characters lie below this code point }
     if Cps[I] < MaxCp then
       Inc(Result);
 end;
@@ -258,9 +274,11 @@ end;
 procedure SelectiveFind(const Cps: TIntArray;
   Ch: Integer; var Index, PosI: Integer);
 begin
+  { go to the next place where this code point belongs }
   while True do
   begin
     Inc(PosI);
+    { no more of them in the text }
     if PosI > High(Cps) then
     begin
       Index := -1;
@@ -269,6 +287,7 @@ begin
     end;
     if Cps[PosI] = Ch then
     begin
+      { Index counts only the characters up to Ch }
       Inc(Index);
       Exit;
     end
@@ -284,24 +303,30 @@ var
   Delta: Int64;
 begin
   Result := nil;
+  { the first code point above ASCII }
   OldChar := $80;
   OldIndex := -1;
+  { the characters above ASCII, from the lowest up }
   for I := 0 to High(Extended) do
   begin
     Ch := Extended[I];
+    { the steps to go from the last code point to this one }
     Delta := Int64(SelectiveLen(Cps, Ch) + 1) *
       (Ch - OldChar);
     Index := -1;
     PosI := -1;
     while True do
     begin
+      { each place in the text where it occurs }
       SelectiveFind(Cps, Ch, Index, PosI);
       if Index = -1 then
         Break;
+      { the distance from the place before }
       Delta := Delta + (Index - OldIndex);
       SetLength(Result, Length(Result) + 1);
       Result[High(Result)] := Delta - 1;
       OldIndex := Index;
+      { the same code point again, so only the place counts }
       Delta := 0;
     end;
     OldChar := Ch;
@@ -319,12 +344,14 @@ begin
   J := 0;
   while True do
   begin
+    { a digit below the threshold is the last one }
     T := PunyT(J, Bias);
     if N < T then
     begin
       Result := Result + Digits[Integer(N) + 1];
       Exit;
     end;
+    { the digit carries the rest above the threshold }
     Result := Result + Digits[T +
       Integer((N - T) mod (36 - T)) + 1];
     N := (N - T) div (36 - T);
@@ -344,6 +371,7 @@ begin
   Base := '';
   Extended := nil;
   for I := 0 to High(Cps) do
+    { ASCII characters are copied to the front }
     if Cps[I] < 128 then
       Base := Base + Chr(Cps[I])
     else
@@ -358,6 +386,7 @@ begin
       begin
         { linear search / insertion keep sorted unique }
         Ins := -1;
+        { is it known already? }
         for J := 0 to High(Extended) do
           if Extended[J] = Cps[I] then
             Ins := J;
@@ -378,9 +407,11 @@ begin
         end;
       end;
     end;
+  { the places of the others, as distances }
   Deltas := InsertionUnsort(Cps, Extended);
   ExtBytes := '';
   Bias := 72;
+  { each distance is written as a number of variable length }
   for Points := 0 to High(Deltas) do
   begin
     ExtBytes := ExtBytes +
@@ -388,6 +419,7 @@ begin
     Bias := PunyAdapt(Deltas[Points], Points = 0,
       Length(Base) + Points + 1);
   end;
+  { a hyphen parts the two halves }
   if Base <> '' then
     Result := Base + '-' + ExtBytes
   else
@@ -406,12 +438,14 @@ var
 begin
   Result := True;
   Value := 0;
+  { what the next digit is worth }
   W := 1;
   J := 0;
   ResultAcc := 0;
   NewPos := StartPos;
   while True do
   begin
+    { the text ends in the middle of a number }
     if NewPos > High(Ext) then
     begin
       if Errors = 'strict' then
@@ -422,6 +456,7 @@ begin
     end;
     CharCode := Ext[NewPos];
     Inc(NewPos);
+    { the caller has made all letters upper case }
     if (CharCode >= Ord('A')) and (CharCode <= Ord('Z')) then
       Digit := CharCode - Ord('A')
     else if (CharCode >= Ord('0')) and (CharCode <= Ord('9')) then
@@ -435,7 +470,9 @@ begin
       Result := False;
       Exit;
     end;
+    { this digit is the last if it lies below the threshold }
     T := PunyT(J, Bias);
+    { stop before the sum runs over; it is far too large by then }
     if (W <= Int64(4000000000)) then
       ResultAcc := ResultAcc + Int64(Digit) * W
     else
@@ -445,6 +482,7 @@ begin
       Value := ResultAcc;
       Exit;
     end;
+    { no overflow here either }
     if W > (Int64(1) shl 60) div 36 then
       W := Int64(1) shl 60
     else
@@ -463,6 +501,7 @@ begin
   for I := StartPos to StartPos + Count - 1 do
   begin
     if B[I] < 128 then
+      { an ASCII byte is the same in UTF-8 }
       Result := Result + Chr(B[I])
     else if Errors = 'strict' then
       raise ECodecsUnicodeDecodeError.Create(Format(
@@ -487,9 +526,11 @@ var
   Ok: Boolean;
 begin
   LastDelim := -1;
+  { the last hyphen parts the two halves }
   for I := 0 to High(B) do
     if B[I] = Ord('-') then
       LastDelim := I;
+  { no hyphen, so there are no plain characters }
   if LastDelim < 0 then
   begin
     Base := '';
@@ -520,29 +561,36 @@ begin
     if (Ext[I] >= Ord('a')) and (Ext[I] <= Ord('z')) then
       Ext[I] := Byte(Ext[I] - 32);
 
+  { begin with the plain characters }
   Output := CodepointsOf2(Base);
   CharCp := $80;
   PosI := -1;
   Bias := 72;
   ExtPos := 0;
+  { each number adds one character }
   while ExtPos <= High(Ext) do
   begin
     Ok := DecodeGenNumber(Ext, ExtPos, Bias, Errors,
       NewPos, Delta);
     if not Ok then
       Break;
+    { the number holds both the place and the code point }
     PosI := PosI + Delta + 1;
+    { each full round through the text raises the code point by one }
     CharCp := CharCp + PosI div (Length(Output) + 1);
     if CharCp > $10FFFF then
     begin
       if Errors = 'strict' then
         raise ECodecsUnicodeError.Create(Format(
           'Invalid character U+%x', [CharCp]))
+      { too large, so a question mark takes its place }
       else
         CharCp := Ord('?');
     end;
+    { what is left is the place }
     PosI := PosI mod (Length(Output) + 1);
     SetLength(Output, Length(Output) + 1);
+    { make room at the place }
     if Length(Output) - 1 > Integer(PosI) then
       Move(Output[Integer(PosI)], Output[Integer(PosI) + 1],
         (Length(Output) - 1 - Integer(PosI)) *
@@ -582,6 +630,7 @@ end;
 function TPunycodeCodec.DecodeBytes(const B: TByteArray;
   const Errors: string): string;
 begin
+  { the codec knows these three ways only }
   if (Errors <> 'strict') and (Errors <> 'replace') and
     (Errors <> 'ignore') then
     raise ECodecsUnicodeError.Create(
@@ -598,6 +647,7 @@ var
 begin
   Result := False;
   Val := '';
+  { a binary search in the sorted table }
   Lo := 0;
   Hi := High(NFKC_DECOMP);
   while Lo <= Hi do
@@ -619,6 +669,7 @@ function CccOf(Cp: Integer): Integer;
 var
   Lo, Hi, Mid: Integer;
 begin
+  { the class 0 is the usual one, for what is not in the table }
   Result := 0;
   Lo := 0;
   Hi := High(NFKC_CCC);
@@ -639,6 +690,7 @@ var
   Lo, Hi, Mid, Key, MidKey: Int64;
 begin
   Result := -1;
+  { both code points in one number, so that one comparison will do }
   Key := Int64(A) * $110000 + B;
   Lo := 0;
   Hi := High(NFKC_COMPOSE);
@@ -668,6 +720,7 @@ const
 
 function TryComposeCp(A, B: Integer): Integer;
 begin
+  { the table has no Hangul, which is computed below }
   Result := ComposeLookup(A, B);
   if Result >= 0 then
     Exit;
@@ -699,6 +752,7 @@ var
   Subs: TIntArray;
   I, SIndex, L, V, T: Integer;
 begin
+  { a part may fall into parts again }
   if DecompLookup(Cp, Val) then
   begin
     Subs := CodepointsOf2(Val);
@@ -708,6 +762,7 @@ begin
   end;
   if (Cp >= HANGUL_SBASE) and (Cp < HANGUL_SBASE + 11172) then
   begin
+    { the three letters follow from the number of the syllable }
     SIndex := Cp - HANGUL_SBASE;
     L := HANGUL_LBASE + SIndex div HANGUL_NCOUNT;
     V := HANGUL_VBASE +
@@ -715,6 +770,7 @@ begin
     T := HANGUL_TBASE + (SIndex mod HANGUL_TCOUNT);
     AppendCp(OutArr, L);
     AppendCp(OutArr, V);
+    { not every syllable has a third letter }
     if T <> HANGUL_TBASE then
       AppendCp(OutArr, T);
     Exit;
@@ -730,15 +786,18 @@ begin
   Cps := CodepointsOf2(S);
   Decomposed := nil;
   for I := 0 to High(Cps) do
+    { first take everything apart }
     DecomposeCp(Cps[I], Decomposed);
   { canonical reordering: bubble each character left while
     the preceding combining class is strictly greater }
   for I := 1 to High(Decomposed) do
   begin
     CccVal := CccOf(Decomposed[I]);
+    { a character of class 0 stays where it is }
     if CccVal = 0 then
       Continue;
     J := I;
+    { marks of the same class keep their order }
     while (J > 0) and (CccOf(Decomposed[J - 1]) > CccVal) do
     begin
       Tmp := Decomposed[J - 1];
@@ -756,15 +815,18 @@ begin
     Cp := Decomposed[I];
     CccVal := CccOf(Cp);
     Composite := -1;
+    { a mark may join the base unless one of its class stands between }
     if (StarterIdx >= 0) and
       ((LastCcc = 0) or (LastCcc < CccVal)) then
       Composite := TryComposeCp(Output[StarterIdx], Cp);
     if Composite >= 0 then
     begin
+      { the joined character takes the place of the base }
       Output[StarterIdx] := Composite;
       Continue;
     end;
     AppendCp(Output, Cp);
+    { a new base for what follows }
     if CccVal = 0 then
     begin
       StarterIdx := High(Output);
@@ -787,6 +849,7 @@ end;
 
 function IsIdnaDot(Cp: Integer): Boolean;
 begin
+  { the four dots that IDNA allows between labels }
   Result := (Cp = $002E) or (Cp = $3002) or
     (Cp = $FF0E) or (Cp = $FF61);
 end;
@@ -804,6 +867,7 @@ begin
   for I := 0 to High(Cps) do
   begin
     Cp := Cps[I];
+    { for plain ASCII only the usual dot counts }
     if (DotChars and IsIdnaDot(Cp)) or
       ((not DotChars) and (Cp = $002E)) then
     begin
@@ -814,6 +878,7 @@ begin
     else
       Cur := Cur + Utf8OfCp2(Cp);
   end;
+  { the last label has no dot behind it }
   SetLength(Result, Length(Result) + 1);
   Result[High(Result)] := Cur;
 end;
@@ -825,6 +890,7 @@ var
 begin
   Result := nil;
   Cur := '';
+  { the same for bytes }
   for I := 0 to High(B) do
   begin
     if B[I] = Ord('.') then
@@ -853,6 +919,7 @@ begin
   Cps := CodepointsOf2(LabelText);
   for I := 0 to High(Cps) do
   begin
+    { invisible characters are left out }
     if Stringprep.InTableB1(Cps[I]) then
       Continue;
     Mapped := Mapped + Stringprep.MapTableB2(Cps[I]);
@@ -862,6 +929,7 @@ begin
   { Prohibit }
   Cps := CodepointsOf2(Mapped);
   for I := 0 to High(Cps) do
+    { blanks, control characters and the like are not allowed }
     if Stringprep.InTableC12(Cps[I]) or
       Stringprep.InTableC22(Cps[I]) or
       Stringprep.InTableC3(Cps[I]) or
@@ -883,11 +951,13 @@ begin
     if RandAL[I] then
       HasRandAL := True;
   end;
+  { a label from right to left must hold no letters of the other kind }
   if HasRandAL then
   begin
     for J := 0 to High(Cps) do
       if Stringprep.InTableD2(Cps[J]) then
         IdnaRaise('Violation of BIDI requirement 2');
+    { it has to begin and to end with such a letter }
     if (not RandAL[0]) or (not RandAL[High(Cps)]) then
       IdnaRaise('Violation of BIDI requirement 3');
   end;
@@ -898,6 +968,7 @@ function IdnaToAscii(const LabelText: string): string;
 var
   Prep, Encoded: string;
 begin
+  { step 1: plain ASCII needs no change, only a check of the length }
   if IsAllAscii2(LabelText) then
   begin
     if (Length(LabelText) > 0) and
@@ -905,17 +976,22 @@ begin
       Exit(LabelText);
     IdnaRaise('label empty or too long');
   end;
+  { step 2: map, normalize and check }
   Prep := Nameprep(LabelText);
+  { step 3: now it may be ASCII only }
   if IsAllAscii2(Prep) then
   begin
     if (Length(Prep) > 0) and (Length(Prep) < 64) then
       Exit(Prep);
     IdnaRaise('label empty or too long');
   end;
+  { steps 4 and 5: the prefix must not be there yet }
   if (Length(Prep) >= 4) and
     (LowerAscii2(Copy(Prep, 1, 4)) = 'xn--') then
     IdnaRaise('Label starts with ACE prefix');
+  { step 6 and 7: write it in Punycode with the prefix }
   Encoded := 'xn--' + PunycodeEncodeText(Prep);
+  { step 8: a label has 63 characters at most }
   if (Length(Encoded) > 0) and (Length(Encoded) < 64) then
     Exit(Encoded);
   IdnaRaise('label empty or too long');
@@ -926,13 +1002,16 @@ var
   Decoded, Label2: string;
   I: Integer;
 begin
+  { far too long, so do not even try }
   if Length(LabelText) > 1024 then
     IdnaRaise('label way too long');
+  { the prefix tells that the label was encoded }
   if (Length(LabelText) >= 4) and
     (Copy(LabelText, 1, 4) = 'xn--') then
   begin
     Decoded := PunycodeDecodeBytes(StrBytes2(
       Copy(LabelText, 5, Length(LabelText) - 4)), 'strict');
+    { encode it again: the result has to be the same }
     Label2 := IdnaToAscii(Decoded);
     if LowerAscii2(LabelText) <> Label2 then
       raise ECodecsUnicodeError.Create(Format(
@@ -978,14 +1057,17 @@ var
   TrailingDot: Boolean;
   OutText: string;
 begin
+  { no other way to handle errors than to raise one }
   if Errors <> 'strict' then
     IdnaRaise('unsupported error handling ' + Errors);
   Result := nil;
   if S = '' then
     Exit;
+  { a plain name only needs a check }
   if IsAllAscii2(S) then
   begin
     Labels := SplitLabels(S, False);
+    { only the last label may be empty, after a dot at the end }
     for I := 0 to High(Labels) - 1 do
       if (Length(Labels[I]) = 0) or
         (Length(Labels[I]) >= 64) then
@@ -995,8 +1077,10 @@ begin
     Result := StrBytes2(S);
     Exit;
   end;
+  { now all four kinds of dots count }
   Labels := SplitLabels(S, True);
   TrailingDot := False;
+  { a dot at the end leaves an empty label, which is put back later }
   if (Length(Labels) > 0) and
     (Labels[High(Labels)] = '') then
   begin
@@ -1006,6 +1090,7 @@ begin
   OutText := '';
   for I := 0 to High(Labels) do
   begin
+    { always an ordinary dot, whatever the text had }
     if I > 0 then
       OutText := OutText + '.';
     OutText := OutText + IdnaToAscii(Labels[I]);
@@ -1024,6 +1109,7 @@ var
   TrailingDot, HasAce: Boolean;
   OutText: string;
 begin
+  { as in Python, only strict is allowed }
   if Errors <> 'strict' then
     IdnaRaise('Unsupported error handling ' + Errors);
   Result := '';
@@ -1032,6 +1118,7 @@ begin
   S := '';
   for I := 0 to High(B) do
     S := S + Chr(B[I]);
+  { nothing to do without an encoded label }
   HasAce := Pos('xn--', S) > 0;
   if (not HasAce) and IsAllAscii2(S) then
   begin
@@ -1040,6 +1127,7 @@ begin
   end;
   Labels := SplitLabelsBytes(B);
   TrailingDot := False;
+  { a dot at the end, as above }
   if (Length(Labels) > 0) and
     (Labels[High(Labels)] = '') then
   begin
@@ -1049,6 +1137,7 @@ begin
   OutText := '';
   for I := 0 to High(Labels) do
   begin
+    { put the dots back }
     if I > 0 then
       OutText := OutText + '.';
     OutText := OutText + IdnaToUnicode(Labels[I]);
@@ -1065,6 +1154,7 @@ var
   I: Integer;
 begin
   Result := nil;
+  { all other names that lead to this codec }
   for I := 0 to High(ENCODING_ALIASES) do
     if ENCODING_ALIASES[I].Canonical = Canonical then
     begin
@@ -1085,6 +1175,7 @@ end;
 
 {$I cjk_tables.inc}
 
+{ the letters of a syllable have their own bytes in EUC-KR }
 const
   { _codecs_kr.c KS X 1001:1998 Annex 3 make-up sequences }
   EUCKR_JAMO_FIRSTBYTE = $A4;
@@ -1115,9 +1206,11 @@ const
      127,   23,   24,   25,   26,   27);
 
 type
+  { one class serves all of these, the kind tells them apart }
   TCjkKind = (ckEucJp, ckShiftJis, ckCp932, ckIso2022Jp,
     ckEucKr, ckGb2312, ckGbk, ckBig5, ckHz, ckJohab);
 
+  { an entry for the way back, from code point to bytes }
   TRevEntry = record
     Cp: Integer;
     Key: Integer;
@@ -1218,6 +1311,7 @@ type
   end;
 
 function CjkNameOf(Kind: TCjkKind): string;
+{ the names as in Python }
 begin
   case Kind of
     ckEucJp: Result := 'euc_jp';
@@ -1238,6 +1332,7 @@ constructor TCjkCodec.Create(AKind: TCjkKind);
 begin
   inherited Create;
   FKind := AKind;
+  { the table for encoding is made on first use }
   FRevBuilt := False;
 end;
 
@@ -1258,6 +1353,7 @@ end;
 
 function TCjkCodec.SingleCp(B: Integer): Integer;
 begin
+  { -1 means that this byte is no character on its own }
   Result := -1;
   if (B < 0) or (B > 255) then
     Exit;
@@ -1270,6 +1366,7 @@ begin
     ckGbk: Result := CJKT_GBK_SINGLE[B];
     ckBig5: Result := CJKT_BIG5_SINGLE[B];
     ckJohab: Result := CJKT_JOHAB_SINGLE[B];
+  { iso2022_jp and hz: plain ASCII }
   else
     if B < 128 then
       Result := B;
@@ -1278,6 +1375,7 @@ end;
 
 function CjkTrailIndexBig5(Trail: Integer): Integer;
 begin
+  { the second bytes have a gap, so the index closes it }
   if Trail < $7F then
     Result := Trail - $40
   else
@@ -1286,6 +1384,7 @@ end;
 
 function CjkTrailIndexGbk(Trail: Integer): Integer;
 begin
+  { a gap of one byte only, $7F }
   if Trail < $7F then
     Result := Trail - $40
   else
@@ -1295,6 +1394,7 @@ end;
 
 function CjkTrailIndexSjis(Trail: Integer): Integer;
 begin
+  { the same gap, and a different end of the range }
   if Trail < $7F then
     Result := Trail - $40
   else
@@ -1302,16 +1402,19 @@ begin
 end;
 
 const
+  { how many first bytes Johab has }
   LeadCountJohab = $F9 - $84 + 1;
 
 function TCjkCodec.PairLookup(Lead, Trail: Integer): Integer;
 var
   Ku, Ten: Integer;
 begin
+  { -1 for a pair that stands for nothing }
   Result := -1;
   case FKind of
     ckEucKr:
     begin
+      { row and column, counted from 1 }
       Ku := Lead - $A0;
       Ten := Trail - $A0;
       if (Ku >= 1) and (Ku <= 94) and
@@ -1322,6 +1425,7 @@ begin
     begin
       Ku := Lead - $A0;
       Ten := Trail - $A0;
+      { HZ writes the same table with 7 bits only }
       if FKind = ckHz then
       begin
         Ku := Lead - $20;
@@ -1336,6 +1440,7 @@ begin
       if (Lead >= $81) and (Lead <= $FE) and
         (Trail >= $40) and (Trail <= $FE) and
         (Trail <> $7F) then
+        { 190 second bytes for each first one }
         Result := CJKT_GBK[(Lead - $81) * 190 +
           CjkTrailIndexGbk(Trail)];
     end;
@@ -1344,6 +1449,7 @@ begin
       if (Lead >= $81) and (Lead <= $FE) and
         (((Trail >= $40) and (Trail <= $7E)) or
         ((Trail >= $A1) and (Trail <= $FE))) then
+        { 157 second bytes for each first one }
         Result := CJKT_BIG5[(Lead - $81) * 157 +
           CjkTrailIndexBig5(Trail)];
     end;
@@ -1352,6 +1458,7 @@ begin
       if (Lead >= $81) and (Lead <= $FC) and
         (((Trail >= $40) and (Trail <= $7E)) or
         ((Trail >= $80) and (Trail <= $FC))) then
+        { 188 second bytes for each first one }
         Result := CJKT_SJIS[(Lead - $81) * 188 +
           CjkTrailIndexSjis(Trail)];
     end;
@@ -1360,6 +1467,7 @@ begin
       if (Lead >= $81) and (Lead <= $FC) and
         (((Trail >= $40) and (Trail <= $7E)) or
         ((Trail >= $80) and (Trail <= $FC))) then
+        { the same layout as Shift JIS, with more characters }
         Result := CJKT_CP932[(Lead - $81) * 188 +
           CjkTrailIndexSjis(Trail)];
     end;
@@ -1384,6 +1492,7 @@ var
 begin
   if Lo >= Hi then
     Exit;
+  { the entry in the middle divides the range }
   Mid := (Lo + Hi) div 2;
   PivotCp := A[Mid].Cp;
   PivotKey := A[Mid].Key;
@@ -1391,6 +1500,7 @@ begin
   J := Hi;
   while I <= J do
   begin
+    { by code point, and by bytes for the same code point }
     while (A[I].Cp < PivotCp) or
       ((A[I].Cp = PivotCp) and (A[I].Key < PivotKey)) do
       Inc(I);
@@ -1423,6 +1533,7 @@ var
 
   procedure AddEntry(ACp, AKey: Integer);
   begin
+    { leave out what stands for nothing }
     if (ACp < 0) or (ACp = $FFFD) then
       Exit;
     SetLength(All, Length(All) + 1);
@@ -1431,6 +1542,7 @@ var
   end;
 
 begin
+  { set it first, since this is done only once }
   FRevBuilt := True;
   All := nil;
   { singles first (smallest keys win by sort below) }
@@ -1440,6 +1552,7 @@ begin
     if Cp >= 0 then
       AddEntry(Cp, I);
   end;
+  { all pairs, from the tables that decode them }
   case FKind of
     ckEucKr, ckGb2312:
     begin
@@ -1504,6 +1617,7 @@ begin
           Cp := CJKT_JIS0212[(Ku - 1) * 94 + (Ten - 1)];
           AddEntry(Cp, $8F0000 + Ku * 256 + Ten);
         end;
+      { the half wide katakana begin with $8E }
       for I := 0 to 223 do
         AddEntry($FF61 + I, $8E00 + $A1 + I);
     end;
@@ -1531,7 +1645,9 @@ begin
     FRev := nil;
     Exit;
   end;
+  { the search below needs the entries in order }
   QuickSortRev(All, 0, High(All));
+  { one entry for each code point, though some have several pairs }
   Dedup := nil;
   if FKind = ckJohab then
   begin
@@ -1568,6 +1684,7 @@ begin
     BuildReverse;
   Result := False;
   Key := -1;
+  { a binary search in the sorted entries }
   Lo := 0;
   Hi := High(FRev);
   while Lo <= Hi do
@@ -1587,6 +1704,7 @@ end;
 
 function Utf8OfCpCjk(Cp: Integer): string;
 begin
+  { the same as Utf8OfCp2 above }
   if Cp < $80 then
     Result := Chr(Cp)
   else if Cp < $800 then
@@ -1606,6 +1724,7 @@ end;
 function IsLeadByte(Kind: TCjkKind; B: Integer): Boolean;
 begin
   Result := False;
+  { bytes that may begin a pair }
   case Kind of
     ckEucKr, ckGb2312:
       Result := (B >= $A1) and (B <= $FE);
@@ -1628,6 +1747,7 @@ function IsTrailByte(Kind: TCjkKind;
   Lead, Trail: Integer): Boolean;
 begin
   Result := False;
+  { bytes that may end a pair }
   case Kind of
     ckEucKr, ckGb2312:
       Result := (Trail >= $A1) and (Trail <= $FE);
@@ -1647,6 +1767,7 @@ begin
   else
     Result := False;
   end;
+  { Lead has no use here; this keeps the compiler quiet }
   Lead := Lead;
 end;
 
@@ -1667,6 +1788,7 @@ begin
   while I < Length(B) do
   begin
     B0 := B[I];
+    { a character of one byte }
     Cp := SingleCp(B0);
     if Cp >= 0 then
     begin
@@ -1674,16 +1796,21 @@ begin
       Inc(I);
       Continue;
     end;
+    { neither a character nor the begin of a pair }
     if not IsLeadByte(FKind, B0) then
     begin
+      { the last byte of the piece }
       if (I = High(B)) and (B0 >= $80) then
       begin
+        { more may come, so wait for it }
         if not Final then
           Break;
+        { this codec calls it illegal even at the end }
         if (FKind = ckShiftJis) then
         begin
           NewPos := ApplyDecodeError(EncName, B, Err, I,
             I + 1, 'illegal multibyte sequence', OutText);
+          { always go on, or this would never end }
           if NewPos <= I then
             NewPos := I + 1;
           I := NewPos;
@@ -1704,10 +1831,12 @@ begin
       I := NewPos;
       Continue;
     end;
+    { the second byte is missing }
     if I + 1 > High(B) then
     begin
       if not Final then
         Break;
+      { these first bytes have no characters at all }
       if (FKind = ckShiftJis) and (B0 >= $EB) then
       begin
         NewPos := ApplyDecodeError(EncName, B, Err, I,
@@ -1726,10 +1855,12 @@ begin
       Continue;
     end;
     B1 := B[I + 1];
+    { a syllable written as its letters, eight bytes long }
     if (FKind = ckEucKr) and (B0 = EUCKR_JAMO_FIRSTBYTE) and
         (B1 = EUCKR_JAMO_FILLER) then
     begin
       { KS X 1001:1998 Annex 3 make-up sequence (DECODER(euc_kr)) }
+      { not all eight bytes are there }
       if Length(B) - I < 8 then
       begin
         if not Final then
@@ -1744,6 +1875,7 @@ begin
       Cho := CGK_NONE;
       Jung := CGK_NONE;
       Jong := CGK_NONE;
+      { each letter is a pair with the same first byte }
       if (B[I + 2] = EUCKR_JAMO_FIRSTBYTE) and
           (B[I + 4] = EUCKR_JAMO_FIRSTBYTE) and
           (B[I + 6] = EUCKR_JAMO_FIRSTBYTE) then
@@ -1752,11 +1884,13 @@ begin
           Cho := CGK2U_CHOSEONG[B[I + 3] - $A1];
         if (B[I + 5] >= $BF) and (B[I + 5] <= $D3) then
           Jung := B[I + 5] - $BF;
+        { the filler means that there is no third letter }
         if B[I + 7] = EUCKR_JAMO_FILLER then
           Jong := 0
         else if (B[I + 7] >= $A1) and (B[I + 7] <= $BE) then
           Jong := CGK2U_JONGSEONG[B[I + 7] - $A1];
       end;
+      { one of the letters is wrong }
       if (Cho = CGK_NONE) or (Jung = CGK_NONE) or (Jong = CGK_NONE) then
       begin
         NewPos := ApplyDecodeError(EncName, B, Err, I, I + 1,
@@ -1766,10 +1900,12 @@ begin
         I := NewPos;
         Continue;
       end;
+      { the syllable follows from its three letters }
       OutText := OutText + Utf8OfCpCjk($AC00 + Cho * 588 + Jung * 28 + Jong);
       Inc(I, 8);
       Continue;
     end;
+    { the second byte does not fit }
     if not IsTrailByte(FKind, B0, B1) then
     begin
       NewPos := ApplyDecodeError(EncName, B, Err, I, I + 1,
@@ -1779,6 +1915,7 @@ begin
       I := NewPos;
       Continue;
     end;
+    { both bytes are fine, but the pair may mean nothing }
     Cp := PairLookup(B0, B1);
     if Cp < 0 then
     begin
@@ -1819,10 +1956,12 @@ begin
       Inc(I);
       Continue;
     end;
+    { $8E begins a half wide katakana }
     if B0 = $8E then
     begin
       if I + 1 > High(B) then
       begin
+        { wait for the second byte }
         if not Final then
           Break;
         NewPos := ApplyDecodeError(EncName, B, Err, I,
@@ -1834,6 +1973,7 @@ begin
         Continue;
       end;
       B1 := B[I + 1];
+      { 63 of them, from U+FF61 on }
       if (B1 >= $A1) and (B1 <= $DF) then
       begin
         OutText := OutText + Utf8OfCpCjk($FF61 + (B1 - $A1));
@@ -1847,8 +1987,10 @@ begin
       I := NewPos;
       Continue;
     end;
+    { $8F begins a character of three bytes, from JIS X 0212 }
     if B0 = $8F then
     begin
+      { one or two bytes are missing }
       if I + 2 > High(B) then
       begin
         if not Final then
@@ -1865,6 +2007,7 @@ begin
       B2 := B[I + 2];
       Ku := B1 - $A0;
       Ten := B2 - $A0;
+      { no such character unless the table has one }
       Cp := -1;
       if (Ku >= 1) and (Ku <= 94) and
         (Ten >= 1) and (Ten <= 94) then
@@ -1882,6 +2025,7 @@ begin
       I := NewPos;
       Continue;
     end;
+    { a pair from JIS X 0208 }
     if (B0 >= $A1) and (B0 <= $FE) then
     begin
       if I + 1 > High(B) then
@@ -1897,6 +2041,7 @@ begin
         Continue;
       end;
       B1 := B[I + 1];
+      { the second byte does not fit }
       if (B1 < $A1) or (B1 > $FE) then
       begin
         NewPos := ApplyDecodeError(EncName, B, Err, I,
@@ -1907,6 +2052,7 @@ begin
         Continue;
       end;
       Cp := CJKT_JIS0208[(B0 - $A1) * 94 + (B1 - $A1)];
+      { a place in the table without a character }
       if Cp < 0 then
       begin
         NewPos := ApplyDecodeError(EncName, B, Err, I,
@@ -1958,6 +2104,7 @@ const
 
 function IsEscEnd(C: Integer): Boolean;
 begin
+  { the letter that ends an escape sequence }
   Result := ((C >= Ord('A')) and (C <= Ord('Z'))) or (C = Ord('@'));
 end;
 
@@ -1969,10 +2116,12 @@ var
   K, EscLen, InLeft, Charset, Designation: Integer;
 begin
   InLeft := Length(B) - I;
+  { look for the end of the sequence }
   EscLen := 0;
   K := 1;
   while K < ISO_MAX_ESCSEQLEN do
   begin
+    { more bytes are needed to tell }
     if K >= InLeft then
       Exit(MBERR_TOOFEW);
     if IsEscEnd(B[I + K]) then
@@ -1980,21 +2129,26 @@ begin
       EscLen := K + 1;
       Break;
     end
+    { this one goes on after its @ }
     else if (K + 1 < InLeft) and (B[I + K] = Ord('&')) and
         (B[I + K + 1] = Ord('@')) then
       Inc(K, 2);
     Inc(K);
   end;
   Designation := 0;
+  { the length tells the kind of sequence }
   case EscLen of
     0:
+      { no end found within the limit }
       Exit(1);
     3:
+      { a character set with two bytes }
       if B[I + 1] = Ord('$') then
         Charset := B[I + 2] or ISO_CHARSET_DBCS
       else
       begin
         Charset := B[I + 2];
+        { which of the two sets is replaced, G0 or G1 }
         if B[I + 1] = Ord('(') then
           Designation := 0
         else if B[I + 1] = Ord(')') then
@@ -2003,6 +2157,7 @@ begin
           Exit(3);
       end;
     4:
+    { the long form for a set with two bytes }
     begin
       if B[I + 1] <> Ord('$') then
         Exit(4);
@@ -2014,6 +2169,7 @@ begin
       else
         Exit(4);
     end;
+    { the long sequence for the newer JIS X 0208 }
     6:
       if (B[I + 3] = $1B) and (B[I + 4] = Ord('$')) and
           (B[I + 5] = Ord('B')) then
@@ -2023,6 +2179,7 @@ begin
   else
     Exit(EscLen);
   end;
+  { iso2022_jp knows these four sets only }
   if (Charset <> ISO_CHARSET_ASCII) and (Charset <> ISO_CHARSET_JISX0208) and
       (Charset <> ISO_CHARSET_JISX0201_R) and
       (Charset <> ISO_CHARSET_JISX0208_O) then
@@ -2055,25 +2212,31 @@ begin
   begin
     C := B[I];
     E := 0;
+    { inside a sequence that is not ours: copy it }
     if (State and ISO_F_ESCTHROUGHOUT) <> 0 then
     begin
       OutText := OutText + Utf8OfCpCjk(C);
       Inc(I);
+      { the letter at the end closes it }
       if IsEscEnd(C) then
         State := State and not ISO_F_ESCTHROUGHOUT;
       Continue;
     end;
+    { the character set in use, ASCII at the start }
     G0 := State and $FF;
     if G0 = 0 then
       G0 := ISO_CHARSET_ASCII;
+    { an escape character }
     if C = $1B then
     begin
       if Length(B) - I < 2 then
         E := MBERR_TOOFEW
+      { these begin a change of the character set }
       else if B[I + 1] in [Ord('('), Ord(')'), Ord('$'), Ord('.'),
           Ord('&')] then
         E := Iso2022ProcessEsc(B, I, State)
       else
+      { another sequence, which is passed on as it is }
       begin
         OutText := OutText + Chr($1B);
         State := State or ISO_F_ESCTHROUGHOUT;
@@ -2085,11 +2248,13 @@ begin
       OutText := OutText + Chr(10);
       Inc(I);
     end
+    { control characters are the same in each set }
     else if C < $20 then
     begin
       OutText := OutText + Chr(C);
       Inc(I);
     end
+    { only 7 bits are allowed }
     else if C >= $80 then
       E := 1
     else if G0 = ISO_CHARSET_ASCII then
@@ -2099,6 +2264,7 @@ begin
     end
     else
     begin
+      { one byte or two, depending on the set }
       if G0 = ISO_CHARSET_JISX0201_R then
         Width := 1
       else
@@ -2110,6 +2276,7 @@ begin
         Cp := -1;
         if Width = 1 then
         begin
+          { two signs differ from ASCII: yen and overline }
           if C = $5C then
             Cp := $00A5
           else if C = $7E then
@@ -2117,6 +2284,7 @@ begin
           else
             Cp := C;
         end
+        { the backslash has its own full width form }
         else if (C = $21) and (B[I + 1] = $40) then
           Cp := $FF3C
         else
@@ -2126,6 +2294,7 @@ begin
           if (Ku >= 1) and (Ku <= 94) and (Ten >= 1) and (Ten <= 94) then
             Cp := CJKT_JIS0208[(Ku - 1) * 94 + (Ten - 1)];
         end;
+        { no such character in the table }
         if Cp < 0 then
           E := Width
         else
@@ -2135,10 +2304,12 @@ begin
         end;
       end;
     end;
+    { no error, so go on }
     if E = 0 then
       Continue;
     if E = MBERR_TOOFEW then
     begin
+      { wait for the rest }
       if not Final then
         Break;
       I := ApplyDecodeError(EncName, B, Err, I, Length(B),
@@ -2170,6 +2341,7 @@ begin
   begin
     C := B[I];
     E := 0;
+    { a tilde begins a command }
     if C = Ord('~') then
     begin
       if Length(B) - I < 2 then
@@ -2177,11 +2349,15 @@ begin
       else
       begin
         C2 := B[I + 1];
+        { two tildes stand for one }
         if (C2 = Ord('~')) and (State = 0) then
           OutText := OutText + '~'
+        { from here on two bytes for each character }
         else if (C2 = Ord('{')) and (State = 0) then
           State := 1
+        { a tilde at the end of a line joins it with the next one }
         else if (C2 = 10) and (State = 0) then
+        { back to ASCII }
         else if (C2 = Ord('}')) and (State = 1) then
           State := 0
         else
@@ -2190,6 +2366,7 @@ begin
           Inc(I, 2);
       end;
     end
+    { only 7 bits are allowed }
     else if (C and $80) <> 0 then
       E := 1
     else if State = 0 then
@@ -2206,6 +2383,7 @@ begin
       Cp := -1;
       if (Ku >= 1) and (Ku <= 94) and (Ten >= 1) and (Ten <= 94) then
         Cp := CJKT_GB2312[(Ku - 1) * 94 + (Ten - 1)];
+      { no such character }
       if Cp < 0 then
         E := 1
       else
@@ -2218,6 +2396,7 @@ begin
       Continue;
     if E = MBERR_TOOFEW then
     begin
+      { wait for the rest }
       if not Final then
         Break;
       I := ApplyDecodeError(EncName, B, Err, I, Length(B),
@@ -2239,6 +2418,7 @@ var
 begin
   Result := '';
   Consumed := 0;
+  { each family has its own way to decode }
   case FKind of
     ckEucJp:
       Ok := DecodeEucJp(B, Final, Errors, Consumed, Result);
@@ -2251,6 +2431,7 @@ begin
     Ok := DecodePairKind(B, Final, Errors, Consumed,
       Result);
   end;
+  { the result is always True; this keeps the compiler quiet }
   Ok := Ok;
 end;
 
@@ -2259,6 +2440,7 @@ function TCjkCodec.DecodeBytes(const B: TByteArray;
 var
   Consumed, State: Integer;
 begin
+  { begin in ASCII; no more bytes will come }
   State := 0;
   Result := DecodeSome(B, True, Errors, Consumed, State);
 end;
@@ -2266,6 +2448,7 @@ end;
 procedure TCjkCodec.AppendByte(var OutB: TByteArray;
   V: Integer);
 begin
+  { one byte more at the end }
   SetLength(OutB, Length(OutB) + 1);
   OutB[High(OutB)] := Byte(V);
 end;
@@ -2281,8 +2464,10 @@ begin
   { ISO-2022-JP mode handling }
   if FKind = ckIso2022Jp then
   begin
+    { the yen sign, which only JIS X 0201 has at this place }
     if Cp = $00A5 then
     begin
+      { change to that set first, if another one is in use }
       if Mode <> 1 then
       begin
         AppendByte(OutB, $1B);
@@ -2293,6 +2478,7 @@ begin
       AppendByte(OutB, $5C);
       Exit;
     end;
+    { the overline, in the same way }
     if Cp = $203E then
     begin
       if Mode <> 1 then
@@ -2305,6 +2491,7 @@ begin
       AppendByte(OutB, $7E);
       Exit;
     end;
+    { ASCII, after a change back if needed }
     if Cp < $80 then
     begin
       if Mode <> 0 then
@@ -2317,6 +2504,7 @@ begin
       AppendByte(OutB, Cp);
       Exit;
     end;
+    { two bytes from JIS X 0208 }
     if RevLookup(Cp, Key) then
     begin
       Ku := Key div 256;
@@ -2328,17 +2516,21 @@ begin
         AppendByte(OutB, Ord('B'));
         Mode := 3;
       end;
+      { without the highest bit, as the text has only 7 }
       AppendByte(OutB, Ku + $20);
       AppendByte(OutB, Ten + $20);
       Exit;
     end;
+    { not in any of the sets }
     Exit(False);
   end;
 
   if FKind = ckHz then
   begin
+    { a tilde is written twice, and only in ASCII mode }
     if Cp = Ord('~') then
     begin
+      { leave the mode for two bytes first }
       if Mode = 1 then
       begin
         AppendByte(OutB, Ord('~'));
@@ -2349,6 +2541,7 @@ begin
       AppendByte(OutB, Ord('~'));
       Exit;
     end;
+    { ASCII, after a change back if needed }
     if Cp < $80 then
     begin
       if Mode = 1 then
@@ -2362,6 +2555,7 @@ begin
     end;
     if RevLookup(Cp, Key) then
     begin
+      { enter the mode for two bytes }
       if Mode = 0 then
       begin
         AppendByte(OutB, Ord('~'));
@@ -2378,19 +2572,23 @@ begin
   { generic single/pair encode }
   if RevLookup(Cp, Key) then
   begin
+    { the size of the key tells the number of bytes }
     if Key < 256 then
       AppendByte(OutB, Key)
+    { three bytes, from JIS X 0212 }
     else if Key >= $8F0000 then
     begin
       AppendByte(OutB, $8F);
       AppendByte(OutB, $A0 + ((Key - $8F0000) div 256));
       AppendByte(OutB, $A0 + ((Key - $8F0000) mod 256));
     end
+    { a half wide katakana }
     else if (Key >= $8E00) and (Key < $8F00) then
     begin
       AppendByte(OutB, $8E);
       AppendByte(OutB, Key - $8E00);
     end
+    { an ordinary pair }
     else
     begin
       AppendByte(OutB, Key div 256);
@@ -2406,6 +2604,7 @@ begin
     AppendByte(OutB, EUCKR_JAMO_FIRSTBYTE);
     AppendByte(OutB, EUCKR_JAMO_FILLER);
     AppendByte(OutB, EUCKR_JAMO_FIRSTBYTE);
+    { the numbers of the three letters }
     AppendByte(OutB, U2CGK_CHOSEONG[C div 588]);
     AppendByte(OutB, EUCKR_JAMO_FIRSTBYTE);
     AppendByte(OutB, U2CGK_JUNGSEONG[(C div 28) mod 21]);
@@ -2430,6 +2629,7 @@ var
   RepCps: TIntArray;
   I: Integer;
 begin
+  { the codec itself writes the question mark }
   if Errors = 'replace' then
   begin
     TryEncodeCp(OutB, Ord('?'), Mode);
@@ -2439,12 +2639,14 @@ begin
     Exit(Pos + 1);
   Result := CallEncodeHandler(EncName, Errors, 'illegal multibyte sequence',
     S, Cps, Pos, Pos + 1, RepText, RepBytes, IsBytes);
+  { bytes are taken as they are }
   if IsBytes then
   begin
     for I := 0 to High(RepBytes) do
       AppendByte(OutB, RepBytes[I]);
     Exit;
   end;
+  { a text is encoded like the rest, but without a second try }
   RepCps := CodepointsOf2(RepText);
   for I := 0 to High(RepCps) do
     if not TryEncodeCp(OutB, RepCps[I], Mode) then
@@ -2455,6 +2657,7 @@ end;
 procedure TCjkCodec.EncodeResetCjk(var OutB: TByteArray;
   var Mode: Integer);
 begin
+  { leave the other character set }
   if FKind = ckIso2022Jp then
   begin
     if Mode <> 0 then
@@ -2465,6 +2668,7 @@ begin
       Mode := 0;
     end;
   end
+  { leave the mode for two bytes }
   else if FKind = ckHz then
   begin
     if Mode = 1 then
@@ -2485,6 +2689,7 @@ var
   I: Integer;
 begin
   CheckErrors(Errors);
+  { made once, on first use }
   if not FRevBuilt then
     BuildReverse;
   Result := nil;
@@ -2495,6 +2700,7 @@ begin
     if TryEncodeCp(Result, Cps[I], Mode) then
       Inc(I)
     else
+      { the handler tells where to go on }
       I := EncodeErrorCjk(S, Cps, I, Errors, Result, Mode);
   end;
   if Reset then
@@ -2506,6 +2712,7 @@ function TCjkCodec.EncodeText(const S: string;
 var
   Mode: Integer;
 begin
+  { a new text begins in ASCII }
   Mode := 0;
   Result := EncodeChunk(S, Errors, Mode, True);
 end;
@@ -2568,6 +2775,7 @@ begin
   { a decode error drops the pending bytes }
   FPending := nil;
   Result := FCodec.DecodeSome(Data, Final, FErrors, Consumed, FState);
+  { keep what is not complete for the next call }
   if Consumed < Length(Data) then
     FPending := System.Copy(Data, Consumed, Length(Data) - Consumed);
 end;
@@ -2604,6 +2812,7 @@ procedure RegisterCjkCodecs;
 var
   Kind: TCjkKind;
 begin
+  { one codec for each kind }
   for Kind := Low(TCjkKind) to High(TCjkKind) do
     RegisterCodec(TCjkCodec.Create(Kind));
 end;
@@ -2617,6 +2826,7 @@ end;
 
 procedure RegisterEncodings;
 begin
+{ a call of RegisterCharmap for each table with one byte }
 {$I charmap_register.inc}
   RegisterCodec(TPunycodeCodec.Create);
   RegisterCodec(TIdnaCodec.Create);
@@ -2624,6 +2834,7 @@ begin
 end;
 
 initialization
+  { done when the program starts, so the names are always known }
   RegisterEncodings;
 
 end.

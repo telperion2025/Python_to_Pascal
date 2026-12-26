@@ -370,6 +370,7 @@ begin
     Result[I] := Names[I];
 end;
 
+{ from the end; -1 when it is not there }
 function PlaceOf(const Name: string; const Names: TStringArray): Integer;
 begin
   Result := High(Names);
@@ -399,6 +400,7 @@ procedure PutNumbers(var T: TTable; const Name: string;
 var
   C: TTableColumn;
 begin
+  { replaces a column of the same name, or adds a new one }
   C := Default(TTableColumn);
   C.Name := Name;
   C.Kind := tckFloat;
@@ -431,9 +433,11 @@ function TTableStep.Choose(const T: TTable; Kinds: TTableColumnKinds):
 var
   Name: string;
 begin
+  { no names given: all columns that the step can work with }
   if FWanted = nil then
     Exit(Tables.TableColumnsOfKind(T, Kinds));
   Result := FWanted;
+  { a column asked for by name must have a fitting kind }
   for Name in FWanted do
     if not (Tables.TableColumnKindOf(T, Name) in Kinds) then
       raise EMlError.CreateFmt('The column %s is of the kind %s, with which' +
@@ -460,6 +464,7 @@ const
 
 function TDropStep.Transform(const T: TTable): TTable;
 begin
+  { the copy, so that the table of the caller stays as it is }
   CheckFitted;
   Result := Tables.TableCopy(T);
   Tables.TableDropColumns(Result, FDropped);
@@ -483,10 +488,13 @@ begin
   begin
     { a missing value is a value here }
     Counts := Tables.TableValueCounts(T, Name, False, False);
+    { the first row is the most frequent value }
     if (Counts.RowCount > 0) and
       (Tables.TableGet(Counts, 0, 'count') >= FShare * T.RowCount) then
+      { constant enough to be left out }
       Insert(Name, FDropped, Length(FDropped));
   end;
+  { rather an error than an empty table }
   if (FDropped <> nil) and (Length(FDropped) = Length(T.Columns)) then
     raise EMlError.Create('The resulting table would have no columns');
 end;
@@ -506,9 +514,12 @@ begin
   for I := 0 to High(FColumns) do
     for K := 0 to I - 1 do
     begin
+      { a column that is left out already is no reason to leave out another }
       if PlaceOf(FColumns[K], FDropped) >= 0 then
         Continue;
       Same := True;
+      { equal when the same cells are missing and the others have the same
+        text }
       for Row := 0 to T.RowCount - 1 do
         if (Tables.TableIsMissing(T, Row, FColumns[I]) <>
           Tables.TableIsMissing(T, Row, FColumns[K])) or
@@ -518,6 +529,7 @@ begin
           Same := False;
           Break;
         end;
+      { the first of two equal columns stays }
       if Same then
       begin
         Insert(FColumns[I], FDropped, Length(FDropped));
@@ -540,6 +552,7 @@ begin
 end;
 
 { 0 when it cannot be told }
+{ only rows where both columns have a value count }
 function Correlation(const A, B: TDoubleArray; Ranks: Boolean): Double;
 var
   X, Y: TDoubleArray;
@@ -563,6 +576,7 @@ begin
   Result := 0;
   if N < 2 then
     Exit;
+  { Spearman instead of Pearson: the same formula on the ranks }
   if Ranks then
   begin
     X := StatsModels.AverageRanks(X);
@@ -579,6 +593,7 @@ begin
     YY := YY + Sqr(Y[I] - MeanY);
     XY := XY + (X[I] - MeanX) * (Y[I] - MeanY);
   end;
+  { a constant column has no correlation }
   if (XX > 0) and (YY > 0) then
     Result := XY / Sqrt(XX) / Sqrt(YY);
 end;
@@ -592,9 +607,11 @@ begin
   FDropped := nil;
   Values := nil;
   SetLength(Values, Length(FColumns));
+  { all columns at once, as each is compared with many }
   for I := 0 to High(FColumns) do
     Values[I] := Tables.TableColumnValues(T, FColumns[I]);
   for I := 0 to High(FColumns) do
+    { the first of two similar columns stays, the later ones go }
     if PlaceOf(FColumns[I], FDropped) < 0 then
       for K := I + 1 to High(FColumns) do
         if (PlaceOf(FColumns[K], FDropped) < 0) and
@@ -622,6 +639,7 @@ var
   Values: TTable;
   I, Row, N: Integer;
 begin
+  { columns of numbers only when they were asked for by name }
   FColumns := Choose(T, cAllKinds - cTableNumericKinds);
   { a number can be a category, too }
   FCategories := nil;
@@ -641,8 +659,10 @@ begin
         FCategories[I][N] := Tables.TableCellText(Values, Row, FColumns[I]);
         Inc(N);
       end;
+    { the rare categories get no column of their own }
     if FTopCount > 0 then
       N := Min(N, FTopCount)
+    { all zeros then mean the last category }
     else if FDropLast and (N > 0) then
       Dec(N);
     SetLength(FCategories[I], N);
@@ -657,17 +677,21 @@ var
 begin
   CheckFitted;
   Result := Tables.TableCopy(T);
+  { the columns of marks take the place of the texts }
   Tables.TableDropColumns(Result, FColumns);
+  { the number of rows would be lost if no column were left }
   Result.RowCount := T.RowCount;
   for I := 0 to High(FColumns) do
   begin
     Marks := nil;
     SetLength(Marks, Length(FCategories[I]), T.RowCount);
     for Row := 0 to T.RowCount - 1 do
+      { a missing value has 0 in every column }
       if not Tables.TableIsMissing(T, Row, FColumns[I]) then
       begin
         Place := PlaceOf(Tables.TableCellText(T, Row, FColumns[I]),
           FCategories[I]);
+        { so does a category that was not there when fitting }
         if Place >= 0 then
           Marks[Place][Row] := 1;
       end;
@@ -697,9 +721,11 @@ var
   Row: Integer;
 begin
   FColumns := Choose(T, cAllKinds);
+  { the order may be given, for sizes such as small, medium, large }
   FCategories := FGiven;
   if FGiven <> nil then
     Exit;
+  { or it is the sorted order of the values }
   Values := Tables.TableSortBy(Tables.TableUnique(T, FColumns[0]),
     FColumns[0], True);
   for Row := 0 to Values.RowCount - 1 do
@@ -720,6 +746,7 @@ begin
   SetLength(Places, T.RowCount);
   for Row := 0 to T.RowCount - 1 do
   begin
+    { a missing value stays missing }
     Places[Row] := cTableMissing;
     if Tables.TableIsMissing(T, Row, FColumns[0]) then
       Continue;
@@ -750,6 +777,7 @@ procedure THashStep.Fit(const T: TTable);
 begin
   FColumns := Choose(T, cAllKinds);
   if FWanted = nil then
+    { numbers are only hashed if they were asked for }
     FColumns := Choose(T, [tckString, tckCategory]);
 end;
 
@@ -769,6 +797,7 @@ begin
   for Name in FColumns do
     for Row := 0 to T.RowCount - 1 do
     begin
+      { a missing value adds nothing }
       if Tables.TableIsMissing(T, Row, Name) then
         Continue;
       Hash := HashLib.Md5(HashLib.StrToBytes(
@@ -781,9 +810,13 @@ begin
       { the digest as one large number, modulo the number of columns }
       Place := 0;
       for I := 0 to High(Digest) do
+        { step by step, so that the number stays small }
         Place := (Place * 256 + Digest[I]) mod FCount;
+      { different texts can share a column; that is the price of a fixed width
+        }
       Inc(Sums[Place][Row]);
     end;
+  { the new columns come first, as in category_encoders }
   Result := Tables.TableCreate;
   Result.RowCount := T.RowCount;
   for I := 0 to High(Sums) do
@@ -810,7 +843,9 @@ end;
 
 function YeoJohnsonOf(X, Lambda: Double): Double;
 begin
+  { like Box-Cox for X + 1, but with a mirrored branch below 0 }
   if X >= 0 then
+    { the limits at the two exponents where the formula would divide by 0 }
     if Abs(Lambda) < 2.220446049250313e-16 then
       Result := LnXP1(X)
     else
@@ -843,6 +878,7 @@ function YeoJohnsonLambda(const X: TDoubleArray): Double;
     SetLength(Y, Length(X));
     Logs := 0;
     for I := 0 to High(X) do
+    { the logarithm of the slope, which belongs to the likelihood }
     begin
       Y[I] := YeoJohnsonOf(X[I], Lambda);
       Logs := Logs + Sign(X[I]) * LnXP1(Abs(X[I]));
@@ -852,8 +888,10 @@ function YeoJohnsonLambda(const X: TDoubleArray): Double;
     for I := 0 to High(Y) do
       Sum := Sum + Sqr(Y[I] - Mean);
     Sum := Sum / Length(X);
+    { all values equal: no spread, so no likelihood }
     if Sum <= 0 then
       Exit(-1E300);
+    { that of a normal distribution after the change }
     Result := -Length(X) / 2 * Ln(Sum) + (Lambda - 1) * Logs;
   end;
 
@@ -863,6 +901,7 @@ var
   Low_, High_, A, B, AtA, AtB: Double;
   I: Integer;
 begin
+  { a golden section search }
   Low_ := -2;
   High_ := 2;
   { it has one top: widen the range until that lies inside }
@@ -870,11 +909,13 @@ begin
     Low_ := 2 * Low_;
   while (Likelihood(High_) > Likelihood(High_ - 0.01)) and (High_ < 100) do
     High_ := 2 * High_;
+  { two places inside, which divide the range in the golden ratio }
   A := High_ - cGolden * (High_ - Low_);
   B := Low_ + cGolden * (High_ - Low_);
   AtA := Likelihood(A);
   AtB := Likelihood(B);
   for I := 1 to 60 do
+    { the top is not above B, so one of the two places can be used again }
     if AtA > AtB then
     begin
       High_ := B;
@@ -902,6 +943,7 @@ begin
   FColumns := Choose(T, cTableNumericKinds);
   FLambdas := nil;
   SetLength(FLambdas, Length(FColumns));
+  { only these two formulas have something to learn }
   if FKind in [fkBoxCox, fkYeoJohnson] then
     for I := 0 to High(FColumns) do
     begin
@@ -913,6 +955,7 @@ begin
         FLambdas[I] := YeoJohnsonLambda(Values)
       else
       begin
+        { a power of a negative number is not defined }
         if MinValue(Values) <= 0 then
           raise EMlError.CreateFmt('The column %s has values that are not' +
             ' above 0', [FColumns[I]]);
@@ -935,8 +978,10 @@ begin
     for Row := 0 to High(Values) do
     begin
       V := Values[Row];
+      { what is missing stays missing }
       if Tables.TableIsNaN(V) then
         Continue;
+      { better an error than an infinite value }
       if ((V <= 0) and (FKind in [fkLog, fkLog10, fkBoxCox])) or
         ((V = 0) and (FKind = fkReciprocal)) then
         raise EMlError.CreateFmt('The column %s has values for which this' +
@@ -947,6 +992,7 @@ begin
         fkReciprocal: V := 1 / V;
         fkYeoJohnson: V := YeoJohnsonOf(V, FLambdas[I]);
         fkBoxCox:
+          { the limit of the formula below }
           if FLambdas[I] = 0 then
             V := Ln(V)
           else
@@ -991,8 +1037,10 @@ begin
   Mean := StatsModels.StatsMean(X);
   Limit := 0;
   for I := 0 to High(X) do
+  { the variance times 1E-4 is the tolerance of scikit-learn }
   begin
     Limit := Limit + Sqr(X[I] - Mean);
+    { no value belongs to a center yet }
     Before[I] := -1;
   end;
   Limit := Limit / Length(X) * 1E-4;
@@ -1002,6 +1050,7 @@ begin
     Sizes := nil;
     SetLength(Sums, Length(Centers));
     SetLength(Sizes, Length(Centers));
+    { each value goes to its closest center }
     for I := 0 to High(X) do
     begin
       Best := 0;
@@ -1028,19 +1077,23 @@ begin
         for I := 0 to High(X) do
         begin
           D := Sqr(X[I] - Centers[Labels[I]]);
+          { a center must not lose its last value }
           if (D > Least) and (Sizes[Labels[I]] > 1) then
           begin
             Least := D;
             Far := I;
           end;
         end;
+        { no value can be spared }
         if Far < 0 then
           Continue;
+        { the value moves from its old center to the empty one }
         Sums[Labels[Far]] := Sums[Labels[Far]] - X[Far];
         Sizes[Labels[Far]] := Sizes[Labels[Far]] - 1;
         Sums[K] := X[Far];
         Sizes[K] := 1;
       end;
+    { the centers move to the mean of their values }
     Shift := 0;
     for K := 0 to High(Centers) do
       if Sizes[K] > 0 then
@@ -1051,6 +1104,7 @@ begin
     Moved := False;
     for I := 0 to High(X) do
       Moved := Moved or (Labels[I] <> Before[I]);
+    { stop when no value has changed its center, or the centers hardly moved }
     if not Moved or (Shift <= Limit) then
       Break;
     Before := Copy(Labels);
@@ -1062,6 +1116,7 @@ var
   I, K: Integer;
   V: Double;
 begin
+  { insertion sort, as there are only a few }
   for I := 1 to High(X) do
   begin
     V := X[I];
@@ -1095,16 +1150,19 @@ begin
     Edges_ := nil;
     SetLength(Edges_, FCount + 1);
     for K := 0 to FCount do
+      { the same number of values in each bin, or the same width }
       if FKind = bkFrequency then
         Edges_[K] := MachineLearning.Quantile(Values, K / FCount)
       else
         Edges_[K] := Least + (Most - Least) * K / FCount;
+    { the centers start in the middle of bins with the same width }
     if (FKind = bkKMeans) and (Most > Least) then
     begin
       Centers := nil;
       SetLength(Centers, FCount);
       for K := 0 to FCount - 1 do
         Centers[K] := (Edges_[K] + Edges_[K + 1]) / 2;
+      { the borders lie halfway between two centers }
       MoveCenters(Values, Centers);
       SortNumbers(Centers);
       for K := 1 to FCount - 1 do
@@ -1140,12 +1198,14 @@ begin
     begin
       Bins[Row] := cTableMissing;
       if Tables.TableIsNaN(Values[Row]) then
+        { values outside of the edges go to the first or the last bin }
         Continue;
       { a value on an edge belongs to the bin below, but to the one above
         with bkKMeans, as in the packages }
       K := 0;
       while (K < High(FEdges[I]) - 1) and
         ((Values[Row] > FEdges[I][K + 1]) or ((FKind = bkKMeans) and
+        { the last bin has no border above it }
         (Values[Row] = FEdges[I][K + 1]))) do
         Inc(K);
       Bins[Row] := K;
@@ -1193,6 +1253,7 @@ function TScaleStep.Transform(const T: TTable): TTable;
 begin
   CheckFitted;
   Result := WithMatrix(T, FColumns, FScaler.Transform(
+    { fitted and applied to the same columns, in the same order }
     TablesLearn.TableMatrix(T, FColumns)));
 end;
 
@@ -1210,6 +1271,7 @@ end;
 
 procedure TOutlierStep.Fit(const T: TTable);
 begin
+  { nothing to learn: the quartiles come from the table that is changed }
   FColumns := Choose(T, cTableNumericKinds);
 end;
 
@@ -1228,11 +1290,13 @@ begin
     Present := PresentOf(Values);
     if Present <> nil then
     begin
+      { the usual rule by the range between the quartiles }
       First := MachineLearning.Quantile(Present, 0.25);
       Third := MachineLearning.Quantile(Present, 0.75);
       Range_ := FThreshold * (Third - First);
       for Row := 0 to High(Values) do
         if not Tables.TableIsNaN(Values[Row]) then
+          { an outlier becomes a missing value, for a later step to fill }
           if (Values[Row] > Third + Range_) or
             (Values[Row] < First - Range_) then
             Values[Row] := Tables.TableNaN;
@@ -1256,6 +1320,7 @@ var
   Order: TIntArray;
   I, Run, Longest: Integer;
 begin
+  { even for a column without any value }
   if Rule = frConstant then
     Exit(Constant);
   Present := PresentOf(Values);
@@ -1265,6 +1330,7 @@ begin
     frMean: Result := StatsModels.StatsMean(Present);
     frMedian: Result := StatsModels.StatsMedian(Present);
   else
+    { the most frequent value: the longest run in sorted order }
     Order := StatsModels.StatsArgSort(Present);
     Result := Present[Order[0]];
     Run := 0;
@@ -1275,6 +1341,7 @@ begin
         Inc(Run)
       else
         Run := 1;
+      { only a longer run wins, so of equal ones the lowest value }
       if Run > Longest then
       begin
         Longest := Run;
@@ -1298,6 +1365,7 @@ var
   Counts: TTable;
   Text: string;
 begin
+  { the most frequent value exists for texts as well }
   if FRule = frMostFrequent then
     FColumns := Choose(T, cAllKinds - [tckDate, tckDuration])
   else
@@ -1310,9 +1378,11 @@ begin
     if Tables.TableColumnKindOf(T, FColumns[I]) in
       [tckString, tckCategory] then
     begin
+      { the most frequent text; of equal ones the first in the alphabet }
       Counts := Tables.TableValueCounts(T, FColumns[I]);
       for Row := 0 to Counts.RowCount - 1 do
       begin
+        { the counts fall, so nothing more to look at }
         if Tables.TableGet(Counts, Row, 'count') <
           Tables.TableGet(Counts, 0, 'count') then
           Break;
@@ -1341,6 +1411,7 @@ begin
         if Tables.TableColumnKindOf(T, Name) in [tckString, tckCategory]
           then
           Tables.TableSetString(Result, Row, Name, FTexts[I])
+        { a column that had no values when fitting stays as it is }
         else if not Tables.TableIsNaN(FNumbers[I]) then
           Tables.TableSet(Result, Row, Name, FNumbers[I]);
   end;
@@ -1356,6 +1427,7 @@ constructor TKnnFillStep.Create(const Columns: array of string;
 begin
   inherited Create(Columns);
   FImputer := TKnnImputer.Create(Neighbors);
+  { the imputer does the work, on the columns as a matrix }
   FImputer.Weights := Weights;
 end;
 
@@ -1388,6 +1460,7 @@ constructor TModelFillStep.Create(const Columns: array of string;
   Model: TRegressor; Rounds: Integer; Start: TFillRule; Tolerance: Double);
 begin
   inherited Create(Columns);
+  { a pattern: each fit gets its own copy }
   FModel := Model;
   FRounds := Rounds;
   FStart := Start;
@@ -1405,6 +1478,7 @@ procedure TModelFillStep.Clear;
 var
   I: Integer;
 begin
+  { the copies that were fitted }
   for I := 0 to High(FModels) do
     FModels[I].Free;
   FModels := nil;
@@ -1427,6 +1501,7 @@ begin
 end;
 
 function TModelFillStep.Run(const X: TMlMatrix; Learning: Boolean):
+  { each column with gaps is forecast from all the others, round after round }
   TMlMatrix;
 var
   Missing, Known, Others: array of TIntArray;
@@ -1453,6 +1528,7 @@ begin
   SetLength(Others, Length(X));
   Largest := 0;
   for C := 0 to High(X) do
+  { the rows with a value to learn from, and those to fill }
   begin
     for Row := 0 to High(X[C]) do
       if Tables.TableIsNaN(X[C][Row]) then
@@ -1460,6 +1536,7 @@ begin
       else
       begin
         Add(Known[C], Row);
+        { the change below is measured against the largest known value }
         Largest := Max(Largest, Abs(X[C][Row]));
       end;
     for K := 0 to High(X) do
@@ -1468,18 +1545,22 @@ begin
   end;
   if Learning then
     FRoundsDone := 0;
+  { a new table needs the same rounds as in learning }
   for Round_ := 1 to IfThen(Learning, FRounds, FRoundsDone) do
   begin
     Before := nil;
     SetLength(Before, Length(X));
+    { what the last round has given, for the comparison }
     for I := 0 to High(FOrder) do
       Before[FOrder[I]] := Copy(Result[FOrder[I]]);
     for I := 0 to High(FOrder) do
     begin
       C := FOrder[I];
+      { the other columns, with all that is filled so far }
       Rest := MachineLearning.TakeColumns(Result, Others[C]);
       if Learning then
       begin
+        { one model for each column and each round }
         Model := FModel.Clone;
         SetLength(FModels, Length(FModels) + 1);
         FModels[High(FModels)] := Model;
@@ -1487,7 +1568,9 @@ begin
           MachineLearning.TakeValues(Result[C], Known[C]));
       end
       else
+        { the models are stored round after round }
         Model := FModels[(Round_ - 1) * Length(FOrder) + I];
+      { nothing to fill here, but the model may be needed for another table }
       if Missing[C] = nil then
         Continue;
       Forecast := Model.Predict(MachineLearning.TakeRows(Rest,
@@ -1509,6 +1592,7 @@ begin
             Before[FOrder[I]][Row]);
         Change := Max(Change, Forecast[0]);
       end;
+      { little has changed, so more rounds would not help }
       if Change < FTolerance * Largest then
         Break;
     end;
@@ -1517,6 +1601,7 @@ end;
 
 procedure TModelFillStep.Fit(const T: TTable);
 begin
+  { fitting needs all the rounds anyway }
   FitTransform(T);
 end;
 
@@ -1536,6 +1621,7 @@ begin
   SetLength(Counts, Length(X));
   for C := 0 to High(X) do
   begin
+    { the first guess, to have a number everywhere }
     FStarts[C] := FillFor(X[C], FStart, 0);
     if Tables.TableIsNaN(FStarts[C]) then
       raise EMlError.CreateFmt('The column %s has no values',
@@ -1547,12 +1633,14 @@ begin
   { complete columns first, as they are also forecast for a table that lacks
     values there }
   for C := 0 to High(X) do
+  { insertion by the number of gaps, the fewest first }
   begin
     K := Length(FOrder);
     while (K > 0) and (Counts[FOrder[K - 1]] > Counts[C]) do
       Dec(K);
     Insert(C, FOrder, K);
   end;
+  { a single column has no others to learn from }
   if Length(X) < 2 then
     FOrder := nil;
   Result := WithMatrix(T, FColumns, Run(X, True));
@@ -1563,6 +1651,7 @@ begin
   CheckFitted;
   Result := WithMatrix(T, FColumns, Run(TablesLearn.TableMatrix(T,
     FColumns), False));
+{ with the models learnt before }
 end;
 
 function TModelFillStep.Clone: TTableStep;
@@ -1579,6 +1668,7 @@ var
 begin
   inherited Create([]);
   SetLength(FSteps, Length(Steps));
+  { the chain owns the steps from now on }
   for I := 0 to High(Steps) do
     FSteps[I] := Steps[I];
 end;
@@ -1601,6 +1691,7 @@ function TStepChain.FitTransform(const T: TTable): TTable;
 var
   I: Integer;
 begin
+  { each step is fitted to what the one before has made }
   Result := T;
   for I := 0 to High(FSteps) do
     Result := FSteps[I].FitTransform(Result);
@@ -1644,6 +1735,7 @@ end;
 
 procedure TColumnSteps.Add(Step: TTableStep; const Columns: array of string);
 begin
+  { the step belongs to this object now; nil passes the columns on }
   SetLength(FParts, Length(FParts) + 1);
   FParts[High(FParts)].Step := Step;
   FParts[High(FParts)].Columns := Listed(Columns);
@@ -1659,6 +1751,7 @@ begin
   Rest := Tables.TableCopy(T);
   for I := 0 to High(FParts) do
   begin
+    { each step sees only its own columns }
     Part := Tables.TableSelectColumns(T, FParts[I].Columns);
     if FParts[I].Step <> nil then
       if Fitting then
@@ -1667,16 +1760,19 @@ begin
         Part := FParts[I].Step.Transform(Part);
     for C := 0 to High(Part.Columns) do
     begin
+      { two columns of one name could not be told apart }
       if Tables.TableFindColumn(Result, Part.Columns[C].Name) >= 0 then
         raise EMlError.CreateFmt('Two steps give a column %s',
           [Part.Columns[C].Name]);
       Tables.TablePutColumn(Result, Part.Columns[C]);
     end;
     for C := 0 to High(FParts[I].Columns) do
+      { two steps may use the same column, so it may be gone already }
       if Tables.TableFindColumn(Rest, FParts[I].Columns[C]) >= 0 then
         Tables.TableDropColumn(Rest, FParts[I].Columns[C]);
   end;
   if FKeepRest then
+    { the columns that no step has used come last }
     for C := 0 to High(Rest.Columns) do
       Tables.TablePutColumn(Result, Rest.Columns[C]);
 end;
@@ -1703,6 +1799,7 @@ var
 begin
   Copy_ := TColumnSteps.Create(FKeepRest);
   for I := 0 to High(FParts) do
+    { a part without a step only passes its columns on }
     if FParts[I].Step = nil then
       Copy_.Add(nil, FParts[I].Columns)
     else
@@ -1719,6 +1816,7 @@ begin
   FSteps := Steps;
   FModel := Model;
   FScaleTarget := ScaleTarget;
+  { 1 and 0: the target as it is }
   FScale := 1;
 end;
 
@@ -1739,12 +1837,15 @@ begin
   FTarget := Target;
   Y := TablesLearn.TableTarget(T, Target);
   Work := Tables.TableCopy(T);
+  { the steps must not see the target }
   Tables.TableDropColumn(Work, Target);
   if FSteps <> nil then
     Work := FSteps.FitTransform(Work);
+  { the names in their order, so that new tables give the same matrix }
   FFeatures := Tables.TableColumnNames(Work);
   FCenter := 0;
   FScale := 1;
+  { to a mean of 0 and a spread of 1, and back in Predict }
   if FScaleTarget then
   begin
     Column := nil;
@@ -1770,10 +1871,12 @@ begin
   if FFeatures = nil then
     raise EMlError.Create('The model is not fitted');
   Work := Tables.TableCopy(T);
+  { a table for a forecast may have the target or not }
   if Tables.TableFindColumn(Work, FTarget) >= 0 then
     Tables.TableDropColumn(Work, FTarget);
   if FSteps <> nil then
     Work := FSteps.Transform(Work);
+  { by the names from Fit, whatever the order in this table }
   Result := TablesLearn.TableMatrix(Work, FFeatures);
 end;
 
@@ -1783,6 +1886,7 @@ var
 begin
   Result := FModel.Predict(Prepared(T));
   for I := 0 to High(Result) do
+    { back to the units of the target }
     Result[I] := Result[I] * FScale + FCenter;
 end;
 
@@ -1807,6 +1911,8 @@ begin
   SetLength(Result, Length(Folds));
   for I := 0 to High(Folds) do
   begin
+    { a fresh copy for each fold, so that the steps learn from its rows alone
+      }
     Copy_ := Self.Clone;
     try
       Copy_.Fit(Tables.TableTakeRows(T, Folds[I].Train), Target);
@@ -1827,6 +1933,7 @@ var
   Order: TIntArray;
   Count: Integer;
 begin
+  { as in train_test_split of scikit-learn, which rounds the test up }
   if not ((TestShare > 0) and (TestShare < 1)) then
     raise EMlError.Create('The share for the test lies between 0 and 1');
   Count := Ceil(TestShare * T.RowCount);
@@ -1834,7 +1941,9 @@ begin
     raise EMlError.CreateFmt('With n_samples=%d the resulting train set' +
       ' will be empty', [T.RowCount]);
   NumpyRandom.Seed(Random_, Seed);
+  { the same seed gives the same rows as in Python }
   Order := NumpyRandom.Permutation(Random_, T.RowCount);
+  { the first ones for the test, the rest for training }
   Test := Tables.TableTakeRows(T, Copy(Order, 0, Count));
   Train := Tables.TableTakeRows(T, Copy(Order, Count, T.RowCount - Count));
 end;

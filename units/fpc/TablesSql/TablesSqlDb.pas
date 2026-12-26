@@ -59,6 +59,7 @@ implementation
 uses
   Classes, db, MathX;
 
+{ names that PostgreSQL, MySQL and SQLite understand alike }
 function SqlTypeOf(Kind: TTableColumnKind): string;
 begin
   case Kind of
@@ -73,11 +74,14 @@ end;
 
 procedure CheckConnection(Connection: TSQLConnection);  { entry point }
 begin
+  { SQLdb would fail later with a message that is harder to understand }
   if Connection.Transaction = nil then
     raise ETableError.Create('the connection has no transaction');
+  { does nothing when it is open already }
   Connection.Open;
 end;
 
+{ a statement on its own, committed at once }
 procedure DbExecute(Connection: TSQLConnection; const Statement: string);
 begin
   CheckConnection(Connection);
@@ -87,6 +91,7 @@ begin
     Connection.ExecuteDirect(Statement);
     Connection.Transaction.Commit;
   except
+    { also after a failed COMMIT, so the connection can be used again }
     Connection.Transaction.Rollback;
     raise;
   end;
@@ -101,15 +106,19 @@ begin
   CheckConnection(Connection);
   Names := TStringList.Create;
   try
+    { False: without the tables of the system }
     Connection.GetTableNames(Names, False);
     Result := False;
     for I := 0 to Names.Count - 1 do
+      { the exact name; a server that changes the case of names must be asked
+        with its own spelling }
       Result := Result or (Names[I] = Name);
   finally
     Names.Free;
   end;
 end;
 
+{ the parameter P gets the type and the value of one cell }
 procedure SetParam(P: TParam; const T: TTable; Row: Integer;
   const C: TTableColumn);
 begin
@@ -124,6 +133,7 @@ begin
   end;
   if Tables.TableIsMissing(T, Row, C.Name) then
   begin
+    { NULL }
     P.Clear;
     Exit;
   end;
@@ -131,6 +141,7 @@ begin
     tckInt, tckDuration: P.AsLargeInt := C.Ints[Row];
     tckBool: P.AsBoolean := C.Ints[Row] <> 0;
     tckFloat: P.AsFloat := C.Data[Row];
+    { TDateTime carries milliseconds, so finer parts are lost }
     tckDate: P.AsDateTime := Tables.TableMicrosToDateTime(C.Ints[Row]);
   else
     P.AsString := Tables.TableCellText(T, Row, C.Name);
@@ -169,8 +180,12 @@ begin
     Create := Create + TablesSql.SqlName(Names[I]) + ' ' +
       SqlTypeOf(Columns[I].Kind);
     Insert := Insert + TablesSql.SqlName(Names[I]);
+    { names of columns can hold any character, so the parameters are called
+      p0, p1, ... }
     Marks := Marks + ':p' + IntToStr(I);
   end;
+  { everything from DROP to the last row is one transaction, though not every
+    server can undo a DROP }
   if not Connection.Transaction.Active then
     Connection.Transaction.StartTransaction;
   Query := TSQLQuery.Create(nil);
@@ -183,6 +198,7 @@ begin
       if not Exists or (IfExists = teReplace) then
         Connection.ExecuteDirect('CREATE TABLE ' + TablesSql.SqlName(Name) +
           ' (' + Create + ')');
+      { one prepared statement for all rows }
       Query.SQL.Text := 'INSERT INTO ' + TablesSql.SqlName(Name) + ' (' +
         Insert + ') VALUES (' + Marks + ')';
       for Row := 0 to Tables.TableRowCount(T) - 1 do
@@ -220,11 +236,15 @@ end;
 procedure AddValue(var C: TTableColumn; Row: Integer; Field: TField);
 var
   I: Integer;
+{ grows the column by doubling; TableReadDb cuts it to size }
 begin
+  { the first NULL turns the whole numbers read so far into floats, as pandas
+    does }
   if (C.Kind = tckInt) and Field.IsNull then
   begin
     C.Kind := tckFloat;
     SetLength(C.Data, Row);
+    { the rows before this one }
     for I := 0 to Row - 1 do
       C.Data[I] := C.Ints[I];
     C.Ints := nil;
@@ -236,6 +256,7 @@ begin
           SetLength(C.Data, 2 * Row + 16);
         if Field.IsNull then
           C.Data[Row] := MathX.NaN
+        { a decimal of the server loses the digits that a Double cannot hold }
         else
           C.Data[Row] := Field.AsFloat;
       end;
@@ -276,6 +297,8 @@ begin
   try
     Q.DataBase := Connection;
     Q.Transaction := Connection.Transaction;
+    { rows are read once from front to back, so the data set need not keep
+      them all }
     Q.UniDirectional := True;
     Q.SQL.Text := Query;
     Q.Open;
@@ -284,6 +307,7 @@ begin
     begin
       Columns[I] := Default(TTableColumn);
       Columns[I].Name := Q.Fields[I].FieldName;
+      { from the type the server reports, before any row is read }
       Columns[I].Kind := KindOf(Q.Fields[I]);
     end;
     Row := 0;
@@ -300,6 +324,7 @@ begin
   end;
   Result := Tables.TableCreate;
   for I := 0 to High(Columns) do
+  { take off the unused places at the end; Row is the number of rows now }
   begin
     case Columns[I].Kind of
       tckFloat: SetLength(Columns[I].Data, Row);

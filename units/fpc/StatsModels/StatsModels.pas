@@ -170,7 +170,9 @@ uses
   Math, MathX, Statistics;
 
 const
+  { the distance from 1 to the next Double }
   cEps = 2.220446049250313e-16;
+  { ln(2 pi) / 2 }
   cHalfLog2Pi = 0.91893853320467274178;
 
 function MissingValue: Double;
@@ -196,11 +198,14 @@ end;
 
 function NormSf(X: Double): Double;
 begin
+  { the upper tail by Erfc, which stays exact where 1 - cdf would lose its
+    digits }
   Result := 0.5 * MathX.Erfc(X / System.Sqrt(2.0));
 end;
 
 function NormCdf(X: Double): Double;
 begin
+  { by symmetry }
   Result := NormSf(-X);
 end;
 
@@ -221,7 +226,9 @@ var
   S: Double;
 begin
   if A < 10.0 then
+    { for small A straight from the definition }
     Exit(MathX.Lgamma(A) - ((A - 0.5) * System.Ln(A) - A + cHalfLog2Pi));
+  { the series of Stirling }
   S := 1.0 / (A * A);
   Result := (1.0 / 12.0 - S * (1.0 / 360.0 - S * (1.0 / 1260.0 -
     S * (1.0 / 1680.0 - S * (1.0 / 1188.0 - S * (691.0 / 360360.0)))))) / A;
@@ -234,8 +241,10 @@ var
 begin
   R := X / X0;
   if (R < 0.5) or (R > 2.0) then
+    { far apart: the logarithm of the quotient is exact enough }
     Result := System.Ln(R)
   else
+    { close together the difference must be taken before the division }
     Result := MathX.Log1p((X - X0) / X0);
 end;
 
@@ -245,6 +254,8 @@ var
   S: Double;
 begin
   S := A + B;
+  { written around the peak of the function, so that huge powers do not cancel
+    out }
   Result := System.Sqrt(A / S * B / (2.0 * System.Pi)) *
     System.Exp(A * LogRatio(X, A / S) + B * LogRatio(Y, B / S) +
       GammaRest(S) - GammaRest(A) - GammaRest(B));
@@ -252,6 +263,7 @@ end;
 
 function AwayFromZero(X: Double): Double;
 begin
+  { the fraction divides by these numbers, and 1e-300 stands for 0 }
   if System.Abs(X) < 1e-300 then
     Result := 1e-300
   else
@@ -265,18 +277,22 @@ var
   C, D, H, Step, Term: Double;
   M, Half: Integer;
 begin
+  { X and Y are both given because 1 - X would lose digits near 1 }
   if X <= 0.0 then
     Exit(0.0);
   if Y <= 0.0 then
     Exit(1.0);
+  { the fraction converges fast below this point; above it use the symmetry }
   if X > (A + 1.0) / (A + B + 2.0) then
     Exit(1.0 - BetaInc(B, A, Y, X));
   C := 1.0;
   D := 1.0 / AwayFromZero(1.0 - (A + B) * X / (A + 1.0));
   H := D;
+  { the method of Lentz: C and D hold the parts of the fraction, H its value }
   for M := 1 to 100000 do
   begin
     Step := 1.0;
+    { the terms come in pairs with different formulas }
     for Half := 0 to 1 do
     begin
       if Half = 0 then
@@ -300,9 +316,11 @@ function StudentTail(T, Df: Double): Double;
 var
   Sum: Double;
 begin
+  { T * T would overflow; the tail is 0 anyway }
   if System.Abs(T) > 1e150 then
     Exit(0.0);
   Sum := Df + T * T;
+  { the tail of T is half an incomplete beta function }
   Result := 0.5 * BetaInc(0.5 * Df, 0.5, Df / Sum, T * T / Sum);
 end;
 
@@ -311,6 +329,7 @@ begin
   if Math.IsNan(T) or Math.IsNan(Df) or (Df <= 0.0) then
     Exit(MissingValue);
   Result := StudentTail(T, Df);
+  { the tail of the other side is the rest }
   if T < 0.0 then
     Result := 1.0 - Result;
 end;
@@ -325,6 +344,7 @@ begin
     Exit(MissingValue);
   if P = 0.5 then
     Exit(0.0);
+  { work with the smaller tail and turn the sign at the end }
   Tail := Math.Min(P, 1.0 - P);
   if Tail = 0.0 then
     T := MathX.Inf
@@ -332,15 +352,18 @@ begin
   begin
     Low := 0.0;
     High := 1.0;
+    { double High until the answer lies between Low and High }
     while (StudentTail(High, Df) > Tail) and (High < 1e150) do
     begin
       Low := High;
       High := High * 2.0;
     end;
     T := 0.5 * (Low + High);
+    { Newton's method, kept within the interval }
     for I := 1 to 200 do
     begin
       Found := StudentTail(T, Df);
+      { too much tail: T is too small }
       if Found > Tail then
         Low := T
       else
@@ -349,6 +372,7 @@ begin
       Sum := Df + T * T;
       Next := T + Quotient((Found - Tail) * T,
         BetaFactor(0.5 * Df, 0.5, Df / Sum, T * T / Sum));
+      { Newton left the interval, so halve it }
       if Math.IsNan(Next) or not ((Next > Low) and (Next < High)) then
         Next := 0.5 * (Low + High);
       if System.Abs(Next - T) <= 2.0 * cEps * T then
@@ -371,13 +395,18 @@ begin
   if Math.IsNan(X) or Math.IsNan(Df) or (Df <= 0.0) then
     Exit(MissingValue);
   if X <= 0.0 then
+    { no value is below 0, so all of them are above X }
     Exit(1.0);
+  { far out in the tail, which is 0 in a Double }
   if X > 1e6 + 10.0 * Df then
     Exit(0.0);
   A := 0.5 * Df;
   Z := 0.5 * X;
+  { the density without its last factor, written around the peak as in
+    BetaFactor }
   Factor := System.Sqrt(A / (2.0 * System.Pi)) *
     System.Exp(A * LogRatio(Z, A) - (Z - A) - GammaRest(A));
+  { near the centre and below: the series for the lower part }
   if Z < A + 1.0 then
   begin
     Term := 1.0 / A;
@@ -390,6 +419,7 @@ begin
     until (Term < Sum * 1e-17) or (I = 100000);
     Exit(1.0 - Factor * Sum);
   end;
+  { above: the continued fraction for the upper part, again by Lentz }
   B := Z + 1.0 - A;
   C := 1e300;
   D := 1.0 / B;
@@ -420,6 +450,7 @@ begin
   if F > 1e150 then
     Exit(0.0);
   Sum := DfDen + DfNum * F;
+  { the F distribution is an incomplete beta function, too }
   Result := BetaInc(0.5 * DfDen, 0.5 * DfNum, DfDen / Sum, DfNum * F / Sum);
 end;
 
@@ -433,6 +464,7 @@ begin
     altGreater: Result := Upper;
     altLess: Result := Lower;
   else
+    { two-sided: twice the smaller tail, but not more than 1 }
     Result := Math.Min(1.0, 2.0 * Math.Min(Upper, Lower));
   end;
 end;
@@ -449,6 +481,7 @@ begin
   if Length(X) > 0 then
     Result := Result / Length(X)
   else
+    { the mean of nothing is unknown }
     Result := MissingValue;
 end;
 
@@ -476,6 +509,7 @@ procedure StatsCheckFinite(const X: TDoubleArray; MinCount: Integer;
 var
   I: Integer;
 begin
+  { too few values, or a gap: say so before the numbers become nonsense }
   if Length(X) < MinCount then
     raise EStatsError.CreateFmt('%s needs at least %d values, not %d',
       [What, MinCount, Length(X)]);
@@ -507,6 +541,8 @@ begin
   SetLength(Other, N);
   for I := 0 to N - 1 do
     Result[I] := I;
+  { merge sort from the bottom up: runs of 1, 2, 4 ... It keeps the order of
+    equal values. }
   Width := 1;
   while Width < N do
   begin
@@ -519,6 +555,8 @@ begin
       J := Middle;
       for K := Start to Stop - 1 do
         if (I < Middle) and ((J >= Stop) or
+          { <= takes the left one of two equal values, which makes the sort
+            stable }
           (X[Result[I]] <= X[Result[J]])) then
         begin
           Other[K] := Result[I];
@@ -531,6 +569,7 @@ begin
         end;
       Start := Stop;
     end;
+    { the merged runs are the source of the next round }
     Swap := Result;
     Result := Other;
     Other := Swap;
@@ -549,6 +588,7 @@ begin
   High := System.High(X);
   while Low < High do
   begin
+    { as in quicksort, but only the part with place K is looked at again }
     Pivot := X[Low + (High - Low) div 2];
     I := Low;
     J := High;
@@ -570,6 +610,7 @@ begin
       High := J
     else if K >= I then
       Low := I
+    { K lies between both parts, among values equal to the pivot }
     else
       Exit;
   end;
@@ -586,8 +627,10 @@ begin
     Exit(MissingValue);
   Select(X, N div 2);
   Result := X[N div 2];
+  { the value in the middle, for an odd number }
   if Odd(N) then
     Exit;
+  { the largest value before the middle is the other one of the pair }
   Below := X[0];
   for I := 1 to N div 2 - 1 do
     Below := Math.Max(Below, X[I]);
@@ -598,6 +641,7 @@ function StatsMedian(const X: TDoubleArray): Double;
 var
   Work: TDoubleArray;
 begin
+  { a copy, as the search changes the order }
   Work := Copy(X);
   Result := MedianInPlace(Work);
 end;
@@ -622,6 +666,8 @@ var
   var
     R: Integer;
   begin
+    { subtract the part along the mirror's normal, which lies in column C
+      below the diagonal }
     S := Head * Column[C];
     for R := C + 1 to N - 1 do
       S := S + X[C][R] * Column[R];
@@ -636,12 +682,16 @@ begin
   K := Length(X);
   for C := 0 to K - 1 do
   begin
+    { the length of the column from the diagonal down }
     Norm := 0.0;
     for I := C to N - 1 do
       Norm := Norm + Sqr(X[C][I]);
     Norm := System.Sqrt(Norm);
+    { the column is 0 already }
     if Norm = 0.0 then
       Continue;
+    { the sign opposite to that of the diagonal, so that the subtraction loses
+      no digits }
     if X[C][C] > 0.0 then
       Norm := -Norm;
     Head := X[C][C] - Norm;
@@ -649,6 +699,7 @@ begin
     for J := C + 1 to K - 1 do
       Reflect(X[J]);
     Reflect(Y);
+    { the column itself becomes its length and zeros }
     X[C][C] := Norm;
     for I := C + 1 to N - 1 do
       X[C][I] := 0.0;
@@ -674,15 +725,20 @@ begin
   for J := 0 to K - 1 do
     U[J] := Copy(X[J]);
   Q := Copy(Y);
+  { X becomes a triangle of K rows, which keeps the later work small }
   Triangularize(U, Q);
   SetLength(V, K, K);
   for J := 0 to K - 1 do
   begin
+    { the rows below the triangle are 0 }
     SetLength(U[J], K);
+    { V starts as the unit matrix and collects the turns }
     V[J][J] := 1.0;
   end;
   SetLength(Q, K);
 
+  { turn pairs of columns until all are at right angles; the turns are the V
+    of the SVD }
   for Sweep := 1 to 60 do
   begin
     Done := True;
@@ -692,11 +748,15 @@ begin
         A := Dot(U[I], U[I]);
         B := Dot(U[J], U[J]);
         C := Dot(U[I], U[J]);
+        { this pair is at a right angle already }
         if (C = 0.0) or
           (System.Abs(C) <= 1e-16 * System.Sqrt(A) * System.Sqrt(B)) then
           Continue;
         Done := False;
+        { the turn that makes the product of both columns 0; T is the smaller
+          of the two possible tangents }
         Zeta := (B - A) / (2.0 * C);
+        { Zeta squared would overflow }
         if System.Abs(Zeta) > 1e100 then
           T := 0.5 / Zeta
         else
@@ -721,6 +781,7 @@ begin
       Break;
   end;
 
+  { the lengths of the columns are the singular values }
   SetLength(Squares, K);
   Largest := 0.0;
   for J := 0 to K - 1 do
@@ -736,16 +797,19 @@ begin
   begin
     A := System.Sqrt(Squares[J]);
     Smallest := Math.Min(Smallest, A);
+    { a tiny singular value means that the columns depend on each other }
     if A > Largest * K * cEps then
       Inc(Result.Rank);
     { statsmodels drops singular values below the share 1e-15 }
     if A <= Largest * Cutoff then
       Continue;
+    { the part of Y along this direction }
     P := Dot(U[J], Q) / Squares[J];
     for I := 0 to K - 1 do
     begin
       Result.Params[I] := Result.Params[I] + V[J][I] * P;
       for R := 0 to K - 1 do
+        { the pseudo-inverse, one direction at a time }
         Result.Inverse[I][R] := Result.Inverse[I][R] +
           V[J][I] * V[J][R] / Squares[J];
     end;
@@ -771,6 +835,7 @@ var
   J: Integer;
 begin
   CheckMatrix(X, Length(Y));
+  { at least as many values as coefficients }
   StatsCheckFinite(Y, Length(X), 'a regression');
   for J := 0 to High(X) do
     StatsCheckFinite(X[J], Length(X), 'a regression');
@@ -826,6 +891,7 @@ begin
     raise EStatsError.Create('AddConstant needs at least one column');
   CheckMatrix(X, Length(X[0]));
   for J := 0 to High(X) do
+    { a constant is there already; a column of zeros is none }
     if IsConstant(X[J]) and (X[J][0] <> 0.0) then
       Exit(Copy(X));
   Result := WithOnes(X, Length(X[0]));
@@ -840,6 +906,8 @@ begin
     if IsConstant(X[J]) and (X[J][0] <> 0.0) then
       Exit(True);
   N := Length(X[0]);
+  { if ones can be added without a higher rank, the columns already add up to
+    them }
   Result := (N > Length(X)) and
     (Solve(Ones(N), WithOnes(X, N)).Rank = Rank);
 end;
@@ -870,7 +938,9 @@ begin
   Result.Params := S.Params;
   Result.NObs := Length(Y);
   Result.HasConst := HasConstant(X, S.Rank);
+  { the number of values less the independent coefficients }
   Result.DfResid := Result.NObs - S.Rank;
+  { the constant is no part of the model that F tests }
   Result.DfModel := S.Rank - Ord(Result.HasConst);
   Result.ConditionNumber := S.Condition;
   Result.Fitted := Combine(S.Params, X);
@@ -881,12 +951,14 @@ begin
   Result.Ssr := Dot(Result.Resid, Result.Resid);
   Result.UncenteredTss := Dot(Y, Y);
   Result.CenteredTss := SquaredDeviations(Y, StatsMean(Y));
+  { with a constant the model competes with the mean, without one with 0 }
   if Result.HasConst then
     Tss := Result.CenteredTss
   else
     Tss := Result.UncenteredTss;
   Result.Ess := Tss - Result.Ssr;
   Result.RSquared := 1.0 - Quotient(Result.Ssr, Tss);
+  { a perfect fit leaves nothing to estimate the variance from }
   if Result.DfResid = 0 then
   begin
     Result.Scale := MissingValue;
@@ -895,15 +967,19 @@ begin
   else
   begin
     Result.Scale := Result.Ssr / Result.DfResid;
+    { corrected for the number of regressors }
     Result.AdjRSquared := 1.0 - (Result.NObs - Ord(Result.HasConst)) /
       Result.DfResid * (1.0 - Result.RSquared);
   end;
   if Result.DfModel = 0 then
     Result.FValue := MissingValue
   else
+    { the explained variance per regressor in relation to that of the
+      residuals }
     Result.FValue := Quotient(Result.Ess / Result.DfModel, Result.Scale);
   Result.FPValue := FDistSf(Result.FValue, Result.DfModel, Result.DfResid);
 
+  { the logarithm of the normal likelihood at its best variance, Ssr / N }
   HalfN := 0.5 * Result.NObs;
   if Result.Ssr > 0.0 then
     Result.LogLik := -HalfN * (System.Ln(2.0 * System.Pi) +
@@ -913,6 +989,8 @@ begin
   Result.Aic := -2.0 * Result.LogLik + 2.0 * S.Rank;
   Result.Bic := -2.0 * Result.LogLik + System.Ln(Result.NObs) * S.Rank;
 
+  { the pseudo-inverse of X'X, below multiplied by the variance of the
+    residuals }
   Result.CovParams := S.Inverse;
   SetLength(Result.StdErr, K);
   SetLength(Result.TValues, K);
@@ -927,11 +1005,13 @@ begin
     if Math.IsNan(Result.CovParams[J][J]) then
       Result.StdErr[J] := MissingValue
     else
+      { the diagonal holds the variances of the coefficients }
       Result.StdErr[J] := System.Sqrt(Result.CovParams[J][J]);
     Result.TValues[J] := Quotient(Result.Params[J], Result.StdErr[J]);
     if Math.IsNan(Result.TValues[J]) then
       Result.PValues[J] := MissingValue
     else
+      { both tails, as a coefficient can differ from 0 either way }
       Result.PValues[J] := 2.0 * StudentSf(System.Abs(Result.TValues[J]),
         Result.DfResid);
   end;
@@ -954,6 +1034,7 @@ begin
   Upper := nil;
   SetLength(Lower, Length(R.Params));
   SetLength(Upper, Length(R.Params));
+  { the quantile of the t distribution leaves Alpha / 2 on each side }
   Q := StudentPpf(1.0 - 0.5 * Alpha, R.DfResid);
   for J := 0 to High(R.Params) do
     if Math.IsNan(R.StdErr[J]) then
@@ -1016,6 +1097,7 @@ var
       SetLength(PartX[C], Stop - From + 1);
     end;
     Result := 0;
+    { only the rows with a value in every column }
     for R := From to Stop do
       if Present[R] then
       begin
@@ -1033,6 +1115,7 @@ begin
   N := Length(Y);
   K := Length(X);
   CheckMatrix(X, N);
+  { the fewest rows that can give the coefficients }
   if MinObs = 0 then
     MinObs := K;
   if (MinObs < K) or (MinObs > Window) then
@@ -1042,6 +1125,7 @@ begin
   SetLength(PartX, K);
   for I := 0 to N - 1 do
   begin
+    { a row counts only if all of its values are there }
     Present[I] := not (Math.IsNan(Y[I]) or Math.IsInfinite(Y[I]));
     for J := 0 to K - 1 do
       if Math.IsNan(X[J][I]) or Math.IsInfinite(X[J][I]) then
@@ -1052,10 +1136,13 @@ begin
   Result.StdErr := MissingColumns(K, N);
   Result.RSquared := MissingColumns(1, N)[0];
   SetLength(Result.NObs, N);
+  { not enough rows for a single fit }
   if Take(0, N - 1) < K then
     Exit;
+  { decided once for all rows, as statsmodels does }
   HasConst := HasConstant(PartX, Solve(PartY, PartX).Rank);
 
+  { when expanding, the first windows are shorter }
   if Expanding then
     First := MinObs - 1
   else
@@ -1063,15 +1150,18 @@ begin
   for Last := First to N - 1 do
   begin
     Used := Take(Math.Max(0, Last - Window + 1), Last);
+    { too few rows in this window: the results stay missing }
     if Used < MinObs then
       Continue;
     S := Solve(PartY, PartX);
+    { the regressors depend on each other here }
     if S.Rank < K then
       Continue;
     Result.NObs[Last] := Used;
     Ssr := 0.0;
     for I := 0 to Used - 1 do
     begin
+      { Tss holds the residual for a moment }
       Tss := PartY[I];
       for J := 0 to K - 1 do
         Tss := Tss - S.Params[J] * PartX[J][I];
@@ -1085,6 +1175,7 @@ begin
     for J := 0 to K - 1 do
     begin
       Result.Params[J][Last] := S.Params[J];
+      { with as many rows as coefficients there is no error to estimate }
       if Used > K then
         Result.StdErr[J][Last] :=
           System.Sqrt(S.Inverse[J][J] * Ssr / (Used - K));
@@ -1101,6 +1192,7 @@ begin
   CheckAlpha(Alpha);
   Lower := MissingColumns(Length(R.Params), Length(R.NObs));
   Upper := MissingColumns(Length(R.Params), Length(R.NObs));
+  { statsmodels takes the normal distribution here, not the t distribution }
   Q := NormPpf(1.0 - 0.5 * Alpha);
   for J := 0 to High(R.Params) do
     for I := 0 to High(R.NObs) do
@@ -1122,6 +1214,7 @@ begin
   CheckPair(X, Y, Degree + 1, 'PolyFit');
   SetLength(Powers, Degree + 1);
   SetLength(Norms, Degree + 1);
+  { the last column is X^0; each one before it is the next one times X }
   Powers[Degree] := Ones(Length(X));
   for J := Degree - 1 downto 0 do
   begin
@@ -1129,6 +1222,7 @@ begin
     for I := 0 to High(X) do
       Powers[J][I] := Powers[J + 1][I] * X[I];
   end;
+  { scaled to length 1, as high powers differ greatly in size }
   for J := 0 to Degree do
   begin
     Norms[J] := System.Sqrt(Dot(Powers[J], Powers[J]));
@@ -1138,6 +1232,7 @@ begin
       Powers[J][I] := Powers[J][I] / Norms[J];
   end;
   Result := LeastSquares(Y, Powers, Rank);
+  { the scale taken out of the coefficients again }
   for J := 0 to Degree do
     Result[J] := Result[J] / Norms[J];
 end;
@@ -1148,6 +1243,7 @@ var
 begin
   Result := 0.0;
   for I := 0 to High(Coefs) do
+    { the method of Horner; the highest power comes first }
     Result := Result * X + Coefs[I];
 end;
 
@@ -1164,6 +1260,8 @@ var
   Found: Boolean;
 begin
   CheckMatrix(X, Length(Resid));
+  { the test compares models with and without the regressors, for which it
+    needs a constant }
   Found := False;
   for J := 0 to High(X) do
     if IsConstant(X[J]) and (X[J][0] <> 0.0) then
@@ -1174,6 +1272,8 @@ begin
   SetLength(Squares, Length(Resid));
   for R := 0 to High(Resid) do
     Squares[R] := Sqr(Resid[R]);
+  { every product of two columns, squares and the columns themselves included
+    }
   SetLength(Products, Length(X) * (Length(X) + 1) div 2, Length(Resid));
   Count := 0;
   for I := 0 to High(X) do
@@ -1183,7 +1283,9 @@ begin
         Products[Count][R] := X[I][R] * X[J][R];
       Inc(Count);
     end;
+  { can the regressors explain the size of the residuals? }
   Fit := Ols(Squares, Products);
+  { N times R squared follows a chi-squared distribution when they cannot }
   Result.LmStat := Fit.NObs * Fit.RSquared;
   Result.LmPValue := Chi2Sf(Result.LmStat, Fit.DfModel);
   Result.FStat := Fit.FValue;
@@ -1203,8 +1305,10 @@ begin
   NB := Length(B);
   MeanA := StatsMean(A);
   MeanB := StatsMean(B);
+  { with N - 1: the variance of a sample }
   VarA := SquaredDeviations(A, MeanA) / (NA - 1);
   VarB := SquaredDeviations(B, MeanB) / (NB - 1);
+  { one common variance, or one for each sample (Welch) }
   if EqualVar then
   begin
     Result.Df := NA + NB - 2.0;
@@ -1216,8 +1320,10 @@ begin
     VarA := VarA / NA;
     VarB := VarB / NB;
     Error := System.Sqrt(VarA + VarB);
+    { the degrees of freedom of Welch and Satterthwaite }
     Result.Df := Quotient(Sqr(VarA + VarB),
       Sqr(VarA) / (NA - 1) + Sqr(VarB) / (NB - 1));
+    { both samples are constant }
     if Math.IsNan(Result.Df) then
       Result.Df := 1.0;
   end;
@@ -1241,6 +1347,7 @@ begin
   SetLength(Result, Length(X));
   I := 0;
   while I < Length(X) do
+  { a run of equal values from I to J gets the mean of its ranks }
   begin
     J := I;
     while (J < High(X)) and (X[Order[J + 1]] = X[Order[I]]) do
@@ -1260,6 +1367,7 @@ var
 begin
   CheckPair(X, Y, 3, 'SpearmanR');
   Result.Df := Length(X) - 2;
+  { constant ranks have no correlation }
   if IsConstant(X) or IsConstant(Y) then
   begin
     Result.Statistic := MissingValue;
@@ -1268,16 +1376,19 @@ begin
   end;
   RankX := AverageRanks(X);
   RankY := AverageRanks(Y);
+  { the mean of the ranks 1 to N }
   Mean := 0.5 * (Length(X) + 1.0);
   Sxy := 0.0;
   for I := 0 to High(X) do
     Sxy := Sxy + (RankX[I] - Mean) * (RankY[I] - Mean);
+  { rounding could bring it just above 1 }
   Result.Statistic := EnsureRange(Sxy /
     (System.Sqrt(SquaredDeviations(RankX, Mean)) *
      System.Sqrt(SquaredDeviations(RankY, Mean))), -1.0, 1.0);
   if System.Abs(Result.Statistic) = 1.0 then
     Result.PValue := 0.0
   else
+    { this statistic follows a t distribution when the two are independent }
     Result.PValue := 2.0 * StudentSf(System.Abs(Result.Statistic) *
       System.Sqrt(Result.Df / ((1.0 + Result.Statistic) *
       (1.0 - Result.Statistic))), Result.Df);
@@ -1294,6 +1405,8 @@ begin
   From := Copy(X);
   Into := nil;
   SetLength(Into, N);
+  { merge sort again: every value of the right half that goes first passes all
+    that are left on the left }
   Width := 1;
   while Width < N do
   begin
@@ -1314,6 +1427,7 @@ begin
         begin
           Into[K] := From[J];
           Inc(J);
+          { so many values stand before it although they are greater }
           Result := Result + (Middle - I);
         end;
       Start := Stop;
@@ -1343,11 +1457,13 @@ begin
   I := 0;
   while I < Length(Order) do
   begin
+    { the end of the run of equal values }
     J := I + 1;
     while (J < Length(Order)) and (X[Order[J]] = X[Order[I]]) and
       ((Also = nil) or (Also[Order[J]] = Also[Order[I]])) do
       Inc(J);
     T := J - I;
+    { Int64, since a run can be long }
     Result.Pairs := Result.Pairs + Int64(J - I) * (J - I - 1) div 2;
     Result.Triples := Result.Triples + T * (T - 1.0) * (T - 2.0);
     Result.Weighted := Result.Weighted + T * (T - 1.0) * (2.0 * T + 5.0);
@@ -1363,6 +1479,7 @@ var
   I, J, Last: Integer;
   Sum: Double;
 begin
+  { so many pairs are not unusual at all }
   if 4 * C >= Int64(N) * (N - 1) then
     Exit(1.0);
   Last := C;
@@ -1370,6 +1487,8 @@ begin
   Counts := nil;
   SetLength(Counts, Last + 1);
   Counts[0] := 1.0;
+  { the next value can be put in J places and makes 0 to J - 1 new inversions
+    }
   for J := 2 to N do
   begin
     Next := nil;
@@ -1378,6 +1497,7 @@ begin
     for I := 0 to Last do
     begin
       Sum := Sum + Counts[I];
+      { a running sum over the last J counts }
       if I >= J then
         Sum := Sum - Counts[I - J];
       Next[I] := Sum / J;
@@ -1387,6 +1507,7 @@ begin
   Result := 0.0;
   for I := 0 to Last do
     Result := Result + Counts[I];
+  { both tails }
   Result := Math.Min(1.0, 2.0 * Result);
 end;
 
@@ -1415,19 +1536,25 @@ begin
   OrderX := StatsArgSort(Moved);
   Order := nil;
   SetLength(Order, N);
+  { the order by X, and by Y among equal X }
   for I := 0 to N - 1 do
     Order[I] := OrderY[OrderX[I]];
   for I := 0 to N - 1 do
     Moved[I] := Y[Order[I]];
+  { a pair is discordant when Y falls while X rises }
   Discordant := CountInversions(Moved);
   TiesX := CountTies(X, nil, Order);
   TiesY := CountTies(Y, nil, OrderY);
   Both := CountTies(X, Y, Order);
   Total := Int64(N) * (N - 1) div 2;
+  { the concordant pairs less the discordant ones; the ties were taken off
+    twice where both are tied }
   Score := Total - TiesX.Pairs - TiesY.Pairs + Both.Pairs - 2 * Discordant;
+  { tau-b: each side is measured by its pairs without ties }
   Result.Statistic := EnsureRange(Score /
     System.Sqrt(Total - TiesX.Pairs) / System.Sqrt(Total - TiesY.Pairs),
     -1.0, 1.0);
+  { exact for short series without ties }
   if (TiesX.Pairs = 0) and (TiesY.Pairs = 0) and
     ((N <= 33) or (Math.Min(Discordant, Total - Discordant) <= 1)) then
   begin
@@ -1435,6 +1562,7 @@ begin
       Math.Min(Discordant, Total - Discordant));
     Exit;
   end;
+  { otherwise a normal distribution, with a variance corrected for the ties }
   Pairs := N * (N - 1.0);
   Variance := (Pairs * (2.0 * N + 5.0) - TiesX.Weighted - TiesY.Weighted) /
     18.0 + 2.0 * TiesX.Pairs * TiesY.Pairs / Pairs;
@@ -1472,7 +1600,9 @@ begin
   Ties := CountTies(X, nil, StatsArgSort(X));
   N := Length(X);
   Total := Int64(Length(X)) * (Length(X) - 1) div 2;
+  { all pairs without a tie either rise or fall }
   S := S + (Total - Ties.Pairs - 2 * CountInversions(X));
+  { the variance of S when there is no trend, less a part for the ties }
   VarS := VarS + (N * (N - 1.0) * (2.0 * N + 5.0) - Ties.Weighted) / 18.0;
   Pairs := Pairs + Total;
 end;
@@ -1486,6 +1616,7 @@ var
   I, J, N: Integer;
 begin
   N := Length(X);
+  { the number of pairs in advance, so that the array has its size at once }
   Count := 0;
   for I := 0 to N - 1 do
     Count := Count + (N - 1 - I) div Period;
@@ -1500,17 +1631,21 @@ begin
   begin
     if Math.IsNan(X[I]) then
       Continue;
+    { only pairs that are whole periods apart, so that the season does not
+      count as a trend }
     J := I + Period;
     while J < N do
     begin
       if not Math.IsNan(X[J]) then
       begin
+        { the slope for one period }
         Slopes[Count] := (X[J] - X[I]) / ((J - I) div Period);
         Inc(Count);
       end;
       Inc(J, Period);
     end;
   end;
+  { pairs with a gap were left out }
   SetLength(Slopes, Count);
   Count := 0;
   for I := 0 to N - 1 do
@@ -1524,14 +1659,17 @@ begin
   if Math.IsNan(R.Slope) then
     R.Intercept := R.Slope
   else
+    { the line goes through the median of the values and of the places }
     R.Intercept := StatsMedian(DropMissing(X)) -
       StatsMedian(Places) / Period * R.Slope;
 end;
 
 procedure FinishTrend(var R: TMannKendallResult; Pairs, Alpha: Double);
 begin
+  { the share of rising pairs less that of falling ones }
   R.Tau := Quotient(R.S, Pairs);
   R.Z := 0.0;
+  { S moves in steps of 2, so it is brought 1 closer to 0 }
   if R.S > 0.0 then
     R.Z := (R.S - 1.0) / System.Sqrt(R.VarS)
   else if R.S < 0.0 then
@@ -1545,6 +1683,7 @@ end;
 procedure CheckTrend(const X: TDoubleArray; Alpha: Double);
 begin
   CheckAlpha(Alpha);
+  { gaps are allowed, but three values must be there }
   StatsCheckFinite(DropMissing(X), 3, 'the Mann-Kendall test');
 end;
 
@@ -1576,6 +1715,7 @@ begin
   Pairs := 0.0;
   AddScore(Present, Result.S, Result.VarS, Pairs);
   FinishTrend(Result, Pairs, Alpha);
+  { the slope comes from the series itself, not from the whitened one }
   TheilSen(X, 1, Result);
 end;
 
@@ -1593,9 +1733,11 @@ begin
       'than the series');
   Result := Default(TMannKendallResult);
   Pairs := 0.0;
+  { a test for each place in the period; the sums are added up }
   for P := 0 to Period - 1 do
   begin
     Season := nil;
+    { how many values this place has }
     Count := (High(X) - P) div Period + 1;
     SetLength(Season, Count);
     for I := 0 to Count - 1 do

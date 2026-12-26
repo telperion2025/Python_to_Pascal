@@ -129,6 +129,7 @@ procedure Sort(var X: TDoubleArray);
   begin
     I := L;
     J := R;
+    { the value in the middle, not a copy of its place, as that may move }
     Middle := X[L + (R - L) div 2];
     repeat
       while X[I] < Middle do
@@ -162,6 +163,7 @@ var
   I: Integer;
 begin
   Place := Q * High(X);
+  { the place between two values; rounding must not lead beyond the end }
   I := Math.Min(Trunc(Place), High(X));
   Part := Place - I;
   Result := X[I];
@@ -175,6 +177,7 @@ var
   V: TDoubleArray;
   I, K: Integer;
   Lo, Hi: Double;
+{ the rules of np.histogram }
 begin
   if Bins < 1 then
     raise EChartError.Create('Bins must be 1 or more');
@@ -186,6 +189,7 @@ begin
     Lo := Math.Min(Lo, V[I]);
     Hi := Math.Max(Hi, V[I]);
   end;
+  { one value alone gets a range of 1 around it }
   if Lo = Hi then
   begin
     Lo := Lo - 0.5;
@@ -199,10 +203,13 @@ begin
     Result.Edges[I] := Lo + I * ((Hi - Lo) / Bins);
     Result.Counts[I] := 0.0;
   end;
+  { exactly the highest value, without rounding }
   Result.Edges[Bins] := Hi;
   for I := 0 to High(V) do
   begin
+    { a first guess by division; the last edge belongs to the last bin }
     K := Math.Min(Trunc((V[I] - Lo) / (Hi - Lo) * Bins), Bins - 1);
+    { rounding may have put it one bin too far }
     if (K > 0) and (V[I] < Result.Edges[K]) then
       Dec(K)
     else if (K < Bins - 1) and (V[I] >= Result.Edges[K + 1]) then
@@ -224,15 +231,18 @@ begin
   Result.Q1 := SortedQuantile(V, 0.25);
   Result.Median := SortedQuantile(V, 0.5);
   Result.Q3 := SortedQuantile(V, 0.75);
+  { the farthest that a whisker may reach }
   Reach := Whisker * (Result.Q3 - Result.Q1);
   Result.Low := Result.Q1;
   Result.High := Result.Q3;
+  { the whisker ends at a value, the lowest one within reach }
   for I := 0 to High(V) do
     if V[I] >= Result.Q1 - Reach then
     begin
       Result.Low := Math.Min(V[I], Result.Q1);
       Break;
     end;
+  { the same from above }
   for I := High(V) downto 0 do
     if V[I] <= Result.Q3 + Reach then
     begin
@@ -241,6 +251,7 @@ begin
     end;
   N := 0;
   SetLength(Result.Outliers, Length(V));
+  { all beyond the whiskers }
   for I := 0 to High(V) do
     if (V[I] < Result.Low) or (V[I] > Result.High) then
     begin
@@ -285,9 +296,11 @@ begin
   V := Values(X, 2);
   Sort(V);
   { Scott's rule }
+  { the standard deviation times N to the power of -1/5 }
   Width := Sqrt(Products(V, V) / High(V)) * Math.Power(Length(V), -0.2);
   if Width <= 0.0 then
     raise EChartError.Create('all values are equal');
+  { beyond the outermost values the curve goes on for a while }
   Lo := V[0] - Cut * Width;
   Hi := V[High(V)] + Cut * Width;
   Result := Default(TCurve);
@@ -297,8 +310,10 @@ begin
   begin
     Result.X[I] := Lo + (Hi - Lo) * I / (Points - 1);
     Sum := 0.0;
+    { a small normal curve around each value; their mean is the density }
     for J := 0 to High(V) do
       Sum := Sum + Exp(-0.5 * Sqr((Result.X[I] - V[J]) / Width));
+    { so that the area below the curve is 1 }
     Result.Y[I] := Sum / (Length(V) * Width * Sqrt(2.0 * Pi));
   end;
 end;
@@ -315,17 +330,22 @@ begin
     Exit(0.0);
   if X >= 1.0 then
     Exit(1.0);
+  { the fraction converges fast on one side only; the other one by symmetry }
   if X > (A + 1.0) / (A + B + 2.0) then
     Exit(1.0 - BetaShare(B, A, 1.0 - X));
+  { by logarithms, as the gamma function itself would overflow }
   Front := Exp(MathX.Lgamma(A + B) - MathX.Lgamma(A) - MathX.Lgamma(B) +
     A * Ln(X) + B * Ln(1.0 - X)) / A;
+  { the method of Lentz: numerator and denominator side by side }
   C := 1.0;
   D := 1.0 / Math.Max(1.0 - (A + B) * X / (A + 1.0), Tiny);
   F := D;
   for M := 1 to 500 do
   begin
+    { the even step of the fraction }
     Term := M * (B - M) * X / ((A + 2.0 * M - 1.0) * (A + 2.0 * M));
     D := 1.0 + Term * D;
+    { a zero would stop the method, so it is replaced by something tiny }
     if Abs(D) < Tiny then
       D := Tiny;
     C := 1.0 + Term / C;
@@ -333,6 +353,7 @@ begin
       C := Tiny;
     D := 1.0 / D;
     F := F * D * C;
+    { the odd step }
     Term := -(A + M) * (A + B + M) * X / ((A + 2.0 * M) *
       (A + 2.0 * M + 1.0));
     D := 1.0 + Term * D;
@@ -343,6 +364,7 @@ begin
       C := Tiny;
     D := 1.0 / D;
     F := F * D * C;
+    { a further step would change nothing }
     if Abs(D * C - 1.0) < 1e-16 then
       Break;
   end;
@@ -357,23 +379,29 @@ begin
   if not (Freedom > 0.0) or not (P > 0.0) or not (P < 1.0) then
     raise EChartError.Create('P must lie between 0 and 1 and Freedom ' +
       'above 0');
+  { the middle of a symmetric distribution }
   if P = 0.5 then
     Exit(0.0);
+  { only the upper side is searched, the lower one is its mirror }
   Tail := 2.0 * Math.Min(P, 1.0 - P);
   { both tails beyond T together are BetaShare(F / 2, 1 / 2, F /
     (F + T * T)) }
   Lo := 0.0;
   Hi := 1.0;
+  { double the upper end until the quantile lies below it }
   while (BetaShare(Freedom / 2.0, 0.5, Freedom / (Freedom + Hi * Hi)) >
     Tail) and (Hi < 1e150) do
     Hi := Hi * 2.0;
   for I := 1 to 200 do
   begin
+    { then halve the range }
     Middle := (Lo + Hi) / 2.0;
+    { no number lies between the two any more }
     if (Middle <= Lo) or (Middle >= Hi) then
       Break;
     if BetaShare(Freedom / 2.0, 0.5, Freedom / (Freedom + Middle *
       Middle)) > Tail then
+      { more than wanted lies beyond Middle, so the quantile is farther out }
       Lo := Middle
     else
       Hi := Middle;
@@ -412,6 +440,7 @@ begin
     end;
   SetLength(A, N);
   SetLength(B, N);
+  { two for the line and one more, to have an error at all }
   A := Values(A, 3);
   B := Values(B, 3);
   SquaresX := Products(A, A);
@@ -421,8 +450,10 @@ begin
     raise EChartError.Create('all values of X are equal');
   Result := Default(TRegressionLine);
   MeanX := MeanOf(A);
+  { least squares }
   Result.Slope := Both / SquaresX;
   Result.Intercept := MeanOf(B) - Result.Slope * MeanX;
+  { a level line has no correlation }
   Result.Correlation := MathX.NaN;
   if SquaresY > 0.0 then
     Result.Correlation := Both / Sqrt(SquaresX * SquaresY);
@@ -431,10 +462,12 @@ begin
   Hi := A[0];
   for I := 0 to N - 1 do
   begin
+    { the squares of what the line does not explain }
     Left := Left + Sqr(B[I] - Result.Intercept - Result.Slope * A[I]);
     Lo := Math.Min(Lo, A[I]);
     Hi := Math.Max(Hi, A[I]);
   end;
+  { two degrees of freedom are used up by the line }
   Error := Sqrt(Left / (N - 2)) * StudentQuantile(0.5 + Confidence / 2.0,
     N - 2);
   SetLength(Result.X, Points);
@@ -445,6 +478,7 @@ begin
   begin
     Result.X[I] := Lo + (Hi - Lo) * I / (Points - 1);
     Result.Y[I] := Result.Intercept + Result.Slope * Result.X[I];
+    { the line is known best at the mean of X and worse farther out }
     Half := Error * Sqrt(1.0 / N + Sqr(Result.X[I] - MeanX) / SquaresX);
     Result.Low[I] := Result.Y[I] - Half;
     Result.High[I] := Result.Y[I] + Half;
@@ -467,18 +501,21 @@ begin
   SetLength(Result.Means, Samples);
   SetLength(Result.Medians, Samples);
   SetLength(Result.MidRanges, Samples);
+  { the generator of Python, so the same seed gives the same samples }
   State := Default(RandomX.TRandomState);
   RandomX.SeedInt(State, Seed);
   Pick := nil;
   SetLength(Pick, Size);
   for I := 0 to Samples - 1 do
   begin
+    { without repetition within a sample, as random.sample does }
     Places := RandomX.SampleIndices(State, Length(V), Size);
     for J := 0 to Size - 1 do
       Pick[J] := V[Places[J]];
     Sort(Pick);
     Result.Means[I] := MeanOf(Pick);
     Result.Medians[I] := SortedQuantile(Pick, 0.5);
+    { halfway between the lowest and the highest value }
     Result.MidRanges[I] := (Pick[0] + Pick[Size - 1]) / 2.0;
   end;
 end;
@@ -497,27 +534,34 @@ begin
     raise EChartError.Create('an axis needs two ends');
   if not (Lo < Hi) or (Count < 1) then
     raise EChartError.Create('Lo must be below Hi and Count 1 or more');
+  { with so little between them, the ticks could not be told apart }
   if (Hi - Lo) < 1e-12 * Math.Max(Abs(Lo), Abs(Hi)) then
     raise EChartError.Create('the ends of the axis are too close');
   Result := nil;
+  { the power of 10 at or below the wanted step }
   Unit10 := Math.IntPower(10.0, Math.Floor(Math.Log10((Hi - Lo) /
     Count)));
   repeat
+    { the first step that gives no more ticks than wanted }
     for K := 0 to High(cSteps) do
     begin
       Step := cSteps[K] * Unit10;
+      { a tiny tolerance, so that a tick on the end itself is not lost }
       First := Math.Ceil64(Lo / Step - 1e-9);
       Last := Math.Floor64(Hi / Step + 1e-9);
       if Last - First + 1 <= Count then
       begin
+        { no round number between the ends }
         if Last < First then
           Exit;
         SetLength(Result, Last - First + 1);
         for I := 0 to High(Result) do
+          { a multiple of the step, without errors that add up }
           Result[I] := (First + I) * Step;
         Exit;
       end;
     end;
+    { none of them: ten times as large }
     Unit10 := Unit10 * 10.0;
   until False;
 end;
@@ -535,11 +579,13 @@ var
 begin
   if not (Lo < Hi) or (Count < 1) then
     raise EChartError.Create('Lo must be before Hi and Count 1 or more');
+  { the calendar of FPC begins and ends near these }
   if (Lo < EncodeDate(1, 1, 2)) or (Hi > EncodeDate(9000, 1, 1)) then
     raise EChartError.Create('dates out of range');
   Result := nil;
   Labels := nil;
   Mask := 'yyyy"-"mm"-"dd';
+  { whole days as long as they fit, then months and years }
   for K := 0 to High(cDays) do
   begin
     First := Math.Ceil(Lo);
@@ -556,12 +602,15 @@ begin
     for K := 0 to High(cMonths) do
     begin
       { months since the year 0 }
+      { rounded up to a multiple of the step, so years begin in January }
       Month := YearOf(Lo) * 12 + MonthOf(Lo) - 1;
       Month := (Month + cMonths[K] - 1) div cMonths[K] * cMonths[K];
+      { the first of that month may lie before Lo }
       if EncodeDate(Month div 12, Month mod 12 + 1, 1) < Lo then
         Month := Month + cMonths[K];
       N := 0;
       SetLength(Result, Count + 1);
+      { one more than allowed is tried, to see whether they fit }
       while (N <= Count) and (Month div 12 <= 9999) do
       begin
         Result[N] := EncodeDate(Month div 12, Month mod 12 + 1, 1);
@@ -573,6 +622,7 @@ begin
       if N <= Count then
       begin
         SetLength(Result, N);
+        { months only as year and month, years only as the year }
         Mask := 'yyyy"-"mm';
         if cMonths[K] >= 12 then
           Mask := 'yyyy';

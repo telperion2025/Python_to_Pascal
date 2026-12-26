@@ -35,13 +35,17 @@ var
   FS: TFormatSettings;
 begin
   FS := DefaultFormatSettings;
+  { always a point and no grouping, whatever the settings of the machine }
   FS.DecimalSeparator := '.';
   FS.ThousandSeparator := #0;
+  { six significant digits, as %g in Python }
   Result := SysUtils.Format('%.6g', [V], FS);
 end;
 
 function RoundHalfUp(V: Double): Integer;
 begin
+  { halves go away from zero; Pascal's Round would take them to the even
+    neighbour }
   if V >= 0 then
     Result := Trunc(V + 0.5)
   else
@@ -54,9 +58,12 @@ var
   Span, Pad: Double;
 begin
   Span := MaxV - MinV;
+  { all values equal: half a unit on each side, so that the range is not zero
+    and can be divided by }
   if Span = 0 then
     Pad := 0.5
   else
+    { otherwise 5 percent of the span on each side, as matplotlib does }
     Pad := Span * 0.05;
   Lo := MinV - Pad;
   Hi := MaxV + Pad;
@@ -74,6 +81,7 @@ var
 
   function MapX(V: Double): Integer;
   begin
+    { the lowest value goes to column 0, the highest to Width - 1 }
     Result := RoundHalfUp((V - LoX) / (HiX - LoX) * (Width - 1));
   end;
 
@@ -89,12 +97,14 @@ var
   end;
 
 begin
+  { checks: pairs only, at least one point, and room for a grid }
   if Length(Xs) <> Length(Ys) then
     raise EPlotError.Create('xs and ys must have the same length');
   if Length(Xs) = 0 then
     raise EPlotError.Create('no data');
   if (Width < 2) or (Height < 1) then
     raise EPlotError.Create('width and height must be positive');
+  { the smallest and the largest value of each axis }
   MinX := Xs[0];
   MaxX := Xs[0];
   MinY := Ys[0];
@@ -110,8 +120,10 @@ begin
     if Ys[I] > MaxY then
       MaxY := Ys[I];
   end;
+  { the shown ranges are a little wider than the data }
   PadRange(MinX, MaxX, LoX, HiX);
   PadRange(MinY, MaxY, LoY, HiY);
+  { a grid of blanks, first index = row counted from the bottom }
   SetLength(Grid, Height);
   for I := 0 to Height - 1 do
   begin
@@ -120,6 +132,7 @@ begin
       Grid[I][J] := ' ';
   end;
 
+  { the first point has no line before it }
   X0 := MapX(Xs[0]);
   Y0 := MapY(Ys[0]);
   Mark(X0, Y0);
@@ -127,18 +140,23 @@ begin
   begin
     X1 := MapX(Xs[I]);
     Y1 := MapY(Ys[I]);
+    { one step for each cell along the longer direction, so that the line has
+      no gaps }
     if Abs(X1 - X0) > Abs(Y1 - Y0) then
       Steps := Abs(X1 - X0)
     else
       Steps := Abs(Y1 - Y0);
+    { both points in one cell: one step, so that S / Steps is defined }
     if Steps = 0 then
       Steps := 1;
     for S := 0 to Steps do
     begin
+      { the points between the two ends, evenly spaced }
       CX := X0 + RoundHalfUp((X1 - X0) * S / Steps);
       CY := Y0 + RoundHalfUp((Y1 - Y0) * S / Steps);
       Mark(CX, CY);
     end;
+    { the end of this line is the start of the next one }
     X0 := X1;
     Y0 := Y1;
   end;
@@ -146,7 +164,9 @@ begin
   Result := '';
   if Title <> '' then
     Result := Result + Title + #10;
+  { the upper border }
   Result := Result + '+' + StringOfChar('-', Width) + '+' + #10;
+  { rows are written from the top, the grid counts from the bottom }
   for R := Height - 1 downto 0 do
   begin
     RowLine := '|';
@@ -155,10 +175,13 @@ begin
     RowLine := RowLine + '|';
     Result := Result + RowLine + #10;
   end;
+  { the lower border, and under it the limits of the X axis }
   Result := Result + '+' + StringOfChar('-', Width) + '+' + #10;
   MinStr := FmtG(LoX);
   MaxStr := FmtG(HiX);
   RowLine := MinStr;
+  { the right number ends below the right border; the two borders make the + 2
+    }
   while Length(RowLine) + Length(MaxStr) < Width + 2 do
     RowLine := RowLine + ' ';
   RowLine := RowLine + MaxStr;
@@ -183,6 +206,8 @@ begin
     Result := Result + Title + #10;
   MaxLabel := 0;
   MaxAbs := 0;
+  { the longest label sets the column, the largest absolute value sets the
+    scale }
   for I := 0 to High(Labels) do
   begin
     if Length(Labels[I]) > MaxLabel then
@@ -193,13 +218,17 @@ begin
   for I := 0 to High(Labels) do
   begin
     LabelPadded := Labels[I];
+    { all bars start in the same column }
     while Length(LabelPadded) < MaxLabel do
       LabelPadded := LabelPadded + ' ';
+    { the largest value gets the full width; when all values are zero there
+      are no bars }
     if MaxAbs > 0 then
       N := RoundHalfUp(Abs(Values[I]) / MaxAbs * BarWidth)
     else
       N := 0;
     BarLen := N;
+    { negative values have a bar of another character, not another direction }
     if Values[I] < 0 then
       Bar := StringOfChar('-', BarLen)
     else
@@ -215,10 +244,13 @@ var
   S: string;
   I: Integer;
 begin
+  { a point as separator, for SVG knows no other }
   FS := DefaultFormatSettings;
   FS.DecimalSeparator := '.';
   FS.ThousandSeparator := #0;
   S := SysUtils.Format('%.2f', [V], FS);
+  { cut zeros at the end, and the point when nothing follows it: 12.50 is
+    12.5, 3.00 is 3 }
   I := Length(S);
   while (I > 1) and (S[I] = '0') do
     Dec(I);
@@ -232,6 +264,8 @@ var
   I: Integer;
 begin
   Result := '';
+  { the three characters with a meaning in XML text; quotes matter only in
+    attributes }
   for I := 1 to Length(S) do
     case S[I] of
       '&': Result := Result + '&amp;';
@@ -256,6 +290,7 @@ begin
     raise EPlotError.Create('xs and ys must have the same length');
   if Length(Xs) = 0 then
     raise EPlotError.Create('no data');
+  { the range of the data on both axes }
   MinX := Xs[0];
   MaxX := Xs[0];
   MinY := Ys[0];
@@ -273,13 +308,17 @@ begin
   end;
   PadRange(MinX, MaxX, LoX, HiX);
   PadRange(MinY, MaxY, LoY, HiY);
+  { pixels kept free on every side }
   Pad := 10;
   Points := '';
   for I := 0 to High(Xs) do
   begin
+    { X grows to the right }
     PX := Pad + (Xs[I] - LoX) / (HiX - LoX) * (WidthPx - 2 * Pad);
+    { Y grows downwards in SVG, so the value is taken from the lower edge }
     PY := (HeightPx - Pad) -
       (Ys[I] - LoY) / (HiY - LoY) * (HeightPx - 2 * Pad);
+    { the points of a polyline are separated by blanks }
     if I > 0 then
       Points := Points + ' ';
     Points := Points + Fmt2(PX) + ',' + Fmt2(PY);
@@ -288,6 +327,7 @@ begin
     IntToStr(WidthPx) + '" height="' + IntToStr(HeightPx) +
     '" viewBox="0 0 ' + IntToStr(WidthPx) + ' ' +
     IntToStr(HeightPx) + '">';
+  { the title stands in the upper left corner, its base line 14 pixels down }
   if Title <> '' then
     Result := Result + '<text x="10" y="14">' +
       EscapeXmlText(Title) + '</text>';

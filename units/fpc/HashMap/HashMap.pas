@@ -90,6 +90,7 @@ var
 begin
   { FNV-1a 64-bit (intentional wraparound) }
   Result := UInt64(14695981039346656037);
+  { the product is meant to lose its high bits }
   {$push}{$OVERFLOWCHECKS OFF}
   for I := 0 to High(Key) do
   begin
@@ -100,6 +101,7 @@ begin
 end;
 
 function DefaultEqual(const A, B: TByteArray): Boolean;
+{ different lengths need no closer look }
 var
   I: Integer;
 begin
@@ -119,6 +121,7 @@ end;
 
 function HashOf(const M: THashMap; const Key: TByteArray): UInt64;
 begin
+  { the caller may bring its own functions }
   if Assigned(M.HashFunc) then
     Result := M.HashFunc(Key)
   else
@@ -135,6 +138,7 @@ end;
 
 function CapacityOf(const M: THashMap): Integer;
 begin
+  { all lists have one entry for each slot }
   Result := Length(M.Keys);
 end;
 
@@ -146,6 +150,7 @@ begin
   SetLength(M.Values, Cap);
   SetLength(M.Used, Cap);
   SetLength(M.Tomb, Cap);
+  { SetLength keeps old entries, so clear them }
   for I := 0 to Cap - 1 do
   begin
     M.Keys[I] := nil;
@@ -166,19 +171,23 @@ begin
   Cap := CapacityOf(M);
   if Cap = 0 then
     Exit;
+  { the size is a power of two, so this cuts off the high bits }
   Start := Integer(HashOf(M, Key) and UInt64(Cap - 1));
   Idx := Start;
+  { slot by slot, until the key or an empty slot is found }
   while True do
   begin
     if not M.Used[Idx] then
     begin
       if M.Tomb[Idx] then
       begin
+        { a deleted entry: its slot can be used, but the search goes on }
         if FirstFree < 0 then
           FirstFree := Idx;
       end
       else
       begin
+        { never used, so the key is not in the table }
         if FirstFree < 0 then
           FirstFree := Idx;
         Break;
@@ -189,7 +198,9 @@ begin
       Result := Idx;
       Exit;
     end;
+    { after the last slot comes the first one }
     Idx := (Idx + 1) and (Cap - 1);
+    { all slots were looked at }
     if Idx = Start then
       Break;
   end;
@@ -203,13 +214,16 @@ var
   I, Slot, FreeSlot: Integer;
   NewOrder: array of Integer = nil;
 begin
+  { keep the old lists, as new ones are made below }
   OldKeys := M.Keys;
   OldValues := M.Values;
   OldOrder := M.Order;
   AllocSlots(M, NewCap);
+  { counted anew; deleted entries are not taken along }
   M.Count := 0;
   M.TombCount := 0;
   SetLength(NewOrder, Length(OldOrder));
+  { in the old order, so that it stays the same }
   for I := 0 to High(OldOrder) do
   begin
     Slot := FindSlot(M, OldKeys[OldOrder[I]], FreeSlot);
@@ -234,6 +248,7 @@ begin
     Rehash(M, 16);
     Exit;
   end;
+  { at most two thirds may be in use, also by deleted entries }
   if (M.Count + M.TombCount + 1) * 3 > Cap * 2 then
     Rehash(M, Cap * 2);
 end;
@@ -248,6 +263,7 @@ begin
       P := I;
   if P < 0 then
     raise EHashMapError.Create('internal: slot not in order list');
+  { close the gap }
   for I := P to High(M.Order) - 1 do
     M.Order[I] := M.Order[I + 1];
   SetLength(M.Order, Length(M.Order) - 1);
@@ -263,6 +279,7 @@ begin
   M.Order := nil;
   M.HashFunc := HashFunc;
   M.EqualFunc := EqualFunc;
+  { 16 slots to begin with }
   AllocSlots(M, 16);
 end;
 
@@ -281,15 +298,18 @@ procedure HashMapPut(var M: THashMap; const Key: TByteArray;
 var
   Slot, FreeSlot: Integer;
 begin
+  { a map that was never set up }
   if CapacityOf(M) = 0 then
     HashMapInit(M);
   Slot := FindSlot(M, Key, FreeSlot);
+  { a known key keeps its place in the order }
   if Slot >= 0 then
   begin
     M.Values[Slot] := Value;
     Exit;
   end;
   MaybeGrow(M);
+  { the slots have changed if the table has grown }
   Slot := FindSlot(M, Key, FreeSlot);
   if Slot >= 0 then
   begin
@@ -297,6 +317,7 @@ begin
     Exit;
   end;
   Slot := FreeSlot;
+  { the slot of a deleted entry is used again }
   if M.Tomb[Slot] then
   begin
     M.Tomb[Slot] := False;
@@ -306,6 +327,7 @@ begin
   M.Values[Slot] := Value;
   M.Used[Slot] := True;
   SetLength(M.Order, Length(M.Order) + 1);
+  { a new key goes to the end }
   M.Order[High(M.Order)] := Slot;
   Inc(M.Count);
 end;
@@ -339,11 +361,13 @@ begin
   Result := Slot >= 0;
   if not Result then
     Exit;
+  { mark the slot, or a search would end here too early }
   M.Used[Slot] := False;
   M.Tomb[Slot] := True;
   M.Keys[Slot] := nil;
   Inc(M.TombCount);
   Dec(M.Count);
+  { this takes longer in a large map }
   OrderRemoveSlot(M, Slot);
 end;
 
@@ -353,6 +377,7 @@ var
 begin
   Keys := nil;
   SetLength(Keys, Length(M.Order));
+  { in the order in which they were added }
   for I := 0 to High(M.Order) do
     Keys[I] := M.Keys[M.Order[I]];
 end;
@@ -372,6 +397,7 @@ var
   HF: THashBytesFunc;
   EF: TEqualBytesFunc;
 begin
+  { the functions of the caller stay }
   HF := M.HashFunc;
   EF := M.EqualFunc;
   M.Count := 0;
@@ -391,6 +417,7 @@ begin
   Slot := FindSlot(M, Key, FreeSlot);
   if Slot < 0 then
     raise EHashMapError.Create('key not in ordered map');
+  { look for its place in the order }
   P := -1;
   for I := 0 to High(M.Order) do
     if M.Order[I] = Slot then
@@ -398,12 +425,14 @@ begin
   if P < 0 then
     raise EHashMapError.Create('internal: slot not in order list');
   S := M.Order[P];
+  { close the gap first }
   for I := P to High(M.Order) - 1 do
     M.Order[I] := M.Order[I + 1];
   if Last then
     M.Order[High(M.Order)] := S
   else
   begin
+    { then make room at the front }
     for I := High(M.Order) downto 1 do
       M.Order[I] := M.Order[I - 1];
     M.Order[0] := S;
@@ -419,6 +448,7 @@ var
 begin
   Result := nil;
   SetLength(Result, 8);
+  { the bits of the number, the lowest byte first }
   Move(V, Bits, SizeOf(Bits));
   for I := 0 to 7 do
   begin

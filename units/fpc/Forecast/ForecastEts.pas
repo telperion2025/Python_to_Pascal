@@ -107,12 +107,16 @@ uses
   Math, SysUtils, MathX, StatsModels, StatsTime, ForecastOptim;
 
 const
+  { Stand-ins for division by a number close to 0 }
   cSmall = 1e-10;
   cHuge = 1e10;
+  { The bounds within which the parameters are sought }
   cLowest = 0.0001;              { of alpha, beta and gamma }
   cHighest = 0.9999;
   cPhiLow = 0.8;
   cPhiHigh = 0.98;
+  { With these masked a search may try parameters that lead to infinity; it
+    sees a bad result there, not an exception }
   cAllExceptions = [exInvalidOp, exDenormalized, exZeroDivide, exOverflow,
     exUnderflow, exPrecision];
 
@@ -152,6 +156,8 @@ var
   J, K: Integer;
   Sum: Double;
 
+  { The unknowns lie in X one after the other; which there are depends on the
+    model }
   function Next: Double;
   begin
     Result := X[J];
@@ -159,6 +165,7 @@ var
   end;
 
 begin
+  { What the model does not have gets the value that has no effect }
   J := 0;
   FAlpha := Next;
   FBeta := 0.0;
@@ -174,6 +181,7 @@ begin
   FSlope := 0.0;
   if FTrend <> epNone then
     FSlope := Next;
+  { The ring starts anew for each run }
   FNewest := 0;
   if FSeason = epNone then
     Exit;
@@ -205,10 +213,14 @@ begin
   begin
     { one step ahead }
     Growth := FPhi * FSlope;
+    { The level so far plus the damped slope is the forecast without the
+      season }
     Before := FLevel + Growth;
     F := Before;
     if FSeason <> epNone then
     begin
+      { The seasonal value of the same time one cycle ago is the oldest one.
+        It stands before the newest in the ring. }
       Oldest := FNewest - 1;
       if Oldest < 0 then
         Oldest := FPeriod - 1;
@@ -218,7 +230,10 @@ begin
       else
         F := F * Season;
     end;
+    { The error in the unit of the series }
     E := FY[I] - F;
+    { Here as a part of the forecast; the likelihood then has the logarithm of
+      each forecast, too }
     if FError = epMultiplicative then
     begin
       if System.Abs(F) < cSmall then
@@ -231,6 +246,8 @@ begin
         SumLog := SumLog + System.Ln(1e-8);
     end;
     Sum := Sum + E * E;
+    { The search needs the sum only; the single errors are kept in the last
+      run }
     if FKeep then
     begin
       FErrors[I] := E;
@@ -241,16 +258,23 @@ begin
     P := FY[I];
     if FSeason = epAdditive then
       P := P - Season
+    { The value without its season; a divisor of 0 gives a number too large to
+      win }
     else if FSeason = epMultiplicative then
       if System.Abs(Season) < cSmall then
         P := cHuge
       else
         P := P / Season;
+    { The level before this step }
     T := FLevel;
     FLevel := Before + FAlpha * (P - Before);
+    { Beta is that of the state equations, where it belongs to the error and
+      not to the change of the level; so it is divided by Alpha here }
     if FTrend <> epNone then
       FSlope := Growth + (FBeta / FAlpha) * (FLevel - T - Growth);
     if FSeason <> epNone then
+    { What the season would have been, given the level, and a step towards
+      that }
     begin
       if FSeason = epAdditive then
         T := FY[I] - Before
@@ -259,12 +283,15 @@ begin
       else
         T := FY[I] / Before;
       FRing[Oldest] := Season + FGamma * (T - Season);
+      { The new seasonal value takes the place of the oldest }
       FNewest := Oldest;
     end;
   end;
+  { Such parameters are no good; infinity makes the search leave them }
   if Math.IsNan(Sum) or Math.IsInfinite(Sum) or Math.IsNan(SumLog) then
     Exit(MathX.Inf);
   if Sum > 0.0 then
+    { A perfect fit has no logarithm; a tiny number stands in }
     Result := N * System.Ln(Sum)
   else
     Result := N * System.Ln(1e-8);
@@ -277,10 +304,12 @@ var
   K: Integer;
 begin
   TakeParams(X);
+  { A factor below 0 would turn the series upside down }
   if FSeason = epMultiplicative then
     for K := 0 to FPeriod - 1 do
       if FRing[K] < 0.0 then
         Exit(MathX.Inf);
+  { A bound from below, so that a perfect fit does not run away }
   Result := Math.Max(Run, -1e10);
 end;
 
@@ -297,6 +326,7 @@ var
   Line: Double;
 begin
   N := Length(Y);
+  { Long enough for the usual decomposition by moving means }
   if N >= 3 * Period then
   begin
     Model := dmAdditive;
@@ -306,6 +336,7 @@ begin
   end;
   { too short: a line and one wave }
   SetLength(X, 4, N);
+  { A line plus a cosine and a sine with the period }
   for I := 0 to N - 1 do
   begin
     X[0][I] := 1.0;
@@ -313,6 +344,7 @@ begin
     X[2][I] := System.Cos(2.0 * System.Pi * (I + 1) / Period);
     X[3][I] := System.Sin(2.0 * System.Pi * (I + 1) / Period);
   end;
+  { With a period of 2 the sine is 0 everywhere }
   if Period = 2 then
     SetLength(X, 3);
   Coefs := StatsModels.LeastSquares(Y, X, Rank);
@@ -320,6 +352,8 @@ begin
   SetLength(Result, N);
   for I := 0 to N - 1 do
   begin
+    { The season is what the line leaves over, as a difference or as a factor
+      }
     Line := Coefs[0] + Coefs[1] * X[1][I];
     if Season = epAdditive then
       Result[I] := Y[I] - Line
@@ -338,6 +372,8 @@ var
   Sum: Double;
 begin
   Result := nil;
+  { Behind the level, and the slope if there is one, follow the seasonal
+    values }
   Start := 1 + Ord(Trend <> epNone);
   Adjusted := Copy(Y);
   SetLength(Result, Start);
@@ -346,16 +382,22 @@ begin
     Rough := RoughSeason(Y, Period, Season);
     SetLength(Result, Start + Period - 1);
     Sum := 0.0;
+    { The newest first, from the first cycle, which is the state before the
+      series starts }
     for I := 1 to Period - 1 do
     begin
       Result[Start + I - 1] := Rough[Period - I];
+      { Not too close to 0 or below it }
       if Season = epMultiplicative then
         Result[Start + I - 1] := Math.Max(Rough[Period - I], 1e-2);
       Sum := Sum + Result[Start + I - 1];
     end;
+    { All factors together, with the one left out, must add up to the period,
+      so that one stays above 0 }
     if (Season = epMultiplicative) and (Sum > Period) then
       for I := Start to High(Result) do
         Result[I] := Result[I] / (Sum + 1e-2 * (Period - 1));
+    { The series without its season, to find level and slope from }
     for I := 0 to High(Y) do
       if Season = epAdditive then
         Adjusted[I] := Y[I] - Rough[I]
@@ -364,13 +406,17 @@ begin
   end
   else
     Period := 1;
+  { The start of the series only: two cycles or ten values }
   Count := Math.Min(Math.Max(10, 2 * Period), Length(Y));
   SetLength(Adjusted, Count);
   if Trend = epNone then
   begin
+    { Without a trend the level is the mean }
     Result[0] := StatsModels.StatsMean(Adjusted);
     Exit;
   end;
+  { With one, a line through these values: the level is its value at the time
+    0 }
   SetLength(X, 2, Count);
   for I := 0 to Count - 1 do
   begin
@@ -394,10 +440,14 @@ procedure SetCriteria(var Model: TEtsModel; Lik: Double; N: Integer);
 var
   K: Integer;
 begin
+  { Each parameter must earn its place by a better fit }
   K := Model.ParamCount;
+  { The likelihood came as -2 times its logarithm }
   Model.LogLik := -0.5 * Lik;
   Model.Aic := Lik + 2.0 * K;
   Model.Bic := Lik + System.Ln(N) * K;
+  { AICc is stricter than AIC for short series, and not defined for very short
+    ones }
   if N - K - 1 <> 0 then
     Model.Aicc := Model.Aic + 2.0 * K * (K + 1) / (N - K - 1)
   else
@@ -426,6 +476,7 @@ var
   var
     K: Integer;
   begin
+    { Each unknown has a starting value and two bounds }
     K := Length(Start);
     SetLength(Start, K + 1);
     SetLength(Low, K + 1);
@@ -444,9 +495,13 @@ begin
   Low := nil;
   High := nil;
   { initparam }
+  { The start for Alpha is small for long periods, where each value says less
+    about the level }
   Alpha := cLowest + 0.2 * (cHighest - cLowest) / FPeriod;
   Add(Alpha, cLowest, cHighest);
   if FTrend <> epNone then
+  { Beta must stay below Alpha and Gamma below 1 - Alpha. The bounds stay for
+    the models that are tried after this one, as in statsforecast. }
   begin
     Bounds.Beta := Math.Min(Bounds.Beta, Alpha);
     Beta := cLowest + 0.1 * (Bounds.Beta - cLowest);
@@ -461,8 +516,10 @@ begin
   if FDamped then
     Add(cPhiLow + 0.99 * (cPhiHigh - cPhiLow), cPhiLow, cPhiHigh);
   State := InitialState(Y, FPeriod, FTrend, FSeason);
+  { Level, slope and seasonal values may have any size }
   for I := 0 to System.High(State) do
     Add(State[I], -MathX.Inf, MathX.Inf);
+  { As many unknowns as values can not be fitted }
   if Length(Start) >= Length(Y) - 1 then
     Exit(False);
 
@@ -474,6 +531,7 @@ begin
   FFitted := nil;
   SetLength(FErrors, Length(Y));
   SetLength(FFitted, Length(Y));
+  { Once more with the best parameters, to keep errors and fitted values }
   TakeParams(Best.X);
   Lik := Run;
   if Math.IsInfinite(Lik) then
@@ -486,6 +544,7 @@ begin
   Model.Method := NameOfModel(Model);
   Model.Period := FPeriod;
   Model.Alpha := FAlpha;
+  { NaN shows that the model has no such parameter }
   Model.Beta := MathX.NaN;
   Model.Gamma := MathX.NaN;
   Model.Phi := MathX.NaN;
@@ -500,16 +559,20 @@ begin
   if FSeason <> epNone then
   begin
     SetLength(Model.Seasonal, FPeriod);
+    { The ring from the newest value on, so that the forecasts need no FNewest
+      }
     for I := 0 to FPeriod - 1 do
       Model.Seasonal[I] := FRing[(FNewest + I) mod FPeriod];
   end;
   Model.Fitted := FFitted;
   Model.Resid := FErrors;
+  { One more for the variance of the errors }
   Model.ParamCount := Length(Start) + 1;
   SetCriteria(Model, Lik, Length(Y));
   Sum := 0.0;
   for I := 0 to System.High(FErrors) do
     Sum := Sum + Sqr(FErrors[I]);
+  { The variance of the errors, for which each parameter costs a value }
   I := Length(Y) - Model.ParamCount - 1;
   if I <= 0 then
     Model.Sigma2 := MathX.Inf
@@ -520,6 +583,7 @@ end;
 
 { ---- ets_f ---- }
 
+{ The value of the series, with errors of 0. The criteria say nothing here. }
 function ConstantModel(const Y: TDoubleArray): TEtsModel;
 var
   I: Integer;
@@ -544,6 +608,8 @@ begin
   Result.Bic := MathX.NaN;
 end;
 
+{ The letters of a model; N and Z both give epNone here, the caller tells them
+  apart }
 function PartOf(Letter: Char; const Allowed: string): TEtsPart;
 begin
   if Pos(Letter, Allowed) = 0 then
@@ -575,6 +641,7 @@ var
   end;
 
 begin
+  { The bounds are shared by all trials and only get narrower }
   Bounds.Beta := cHighest;
   Bounds.Gamma := cHighest;
   Found := False;
@@ -584,6 +651,9 @@ begin
       for Season := epNone to epMultiplicative do
         for Damped := True downto False do
         begin
+          { Leaves out what was not asked for and what makes no sense: damping
+            without a trend, additive errors with a season of factors, factors
+            in a series that is not above 0, a season without a period }
           if not (Wanted(1, Error) and Wanted(2, Trend) and
             Wanted(3, Season)) or (Damped and (Trend = epNone)) or
             (Damped and (Damping = edNotDamped)) or
@@ -600,6 +670,7 @@ begin
             Search.FSeason := Season;
             Search.FDamped := Damped;
             Search.FPeriod := Period;
+            { The lowest AICc wins }
             if Search.Fit(Y, Bounds, Trial) and
               not Math.IsInfinite(Trial.Aicc) and
               (not Found or (Trial.Aicc < Result.Aicc)) then
@@ -630,7 +701,9 @@ begin
     raise EForecastError.Create('a model has three letters, such as ZZZ');
   if Period < 1 then
     raise EForecastError.Create('the period must be at least 1');
+  { A copy, as the season may be crossed out below }
   Letters := Model;
+  { These calls are there to check the letters }
   PartOf(Letters[1], 'AMZ');
   PartOf(Letters[2], 'NAZ');
   if (PartOf(Letters[3], 'NAMZ') <> epNone) and (Period = 1) then
@@ -642,6 +715,7 @@ begin
     raise EForecastError.Create('only a trend can be damped');
   if Forecast.IsConstantSeries(Y) then
     Exit(ConstantModel(Y));
+  { Not even one full cycle, so there is no season to be seen }
   if Length(Y) <= Period then
     Letters[3] := 'N';
   Positive := True;
@@ -650,11 +724,13 @@ begin
   if not Positive and ((Letters[1] = 'M') or (Letters[3] = 'M')) then
     raise EForecastError.Create('a multiplicative model needs values ' +
       'above zero');
+  { How many values the unknowns of the model take }
   Least := 7 + 2 * Ord(Letters[2] = 'A') + 2 * Ord(Letters[3] in ['A', 'M']) +
     Ord(Damping = edDamped);
   if Length(Y) < Least then
     raise EForecastError.CreateFmt('this model needs at least %d values',
       [Least]);
+  { See cAllExceptions; the old state comes back in any case }
   Mask := Math.SetExceptionMask(cAllExceptions);
   try
     Result := BestModel(Y, Period, Letters, Damping, Positive);
@@ -666,12 +742,14 @@ end;
 
 function Holt(const Y: TDoubleArray; const ErrorType: string): TEtsModel;
 begin
+  { AAN or MAN, with or without damping }
   Result := EtsFit(Y, 1, ErrorType + 'AN');
 end;
 
 function HoltWinters(const Y: TDoubleArray; Period: Integer;
   const ErrorType: string): TEtsModel;
 begin
+  { AAA or MAM }
   Result := EtsFit(Y, Period, ErrorType + 'A' + ErrorType);
 end;
 
@@ -682,6 +760,7 @@ type
   TBlock = array[0..1] of TPair;
   TBlocks = array of array of TBlock;
 
+{ Matrices of 2 by 2, for level and slope }
 function Multiply(const A, B: TBlock): TBlock;
 var
   I, J: Integer;
@@ -691,6 +770,7 @@ begin
       Result[I][J] := A[I][0] * B[0][J] + A[I][1] * B[1][J];
 end;
 
+{ The transposed matrix }
 function Turned(const A: TBlock): TBlock;
 var
   I, J: Integer;
@@ -739,6 +819,8 @@ var
   { Move[A] X Move[B]' }
   function Moved(A, C: Integer; const X: TBlock): TBlock;
   begin
+    { S = 0 and T = 0 pick the matrices for the season that the step has just
+      passed }
     Result := Multiply(Multiply(Move[A][S = 0], X), Turned(Move[C][T = 0]));
   end;
 
@@ -750,15 +832,19 @@ begin
     Beta := Model.Beta;
   if Model.Damped then
     Phi := Model.Phi;
+  { F moves the state one step on: the level grows by the damped slope, which
+    shrinks }
   F[0][0] := 1.0;
   F[0][1] := Phi;
   F[1][0] := 0.0;
   F[1][1] := Phi;
+  { G is what an error adds: to the level by Alpha and to the slope by Beta }
   G[0][0] := Model.Alpha;
   G[0][1] := Model.Alpha * Phi;
   G[1][0] := Beta;
   G[1][1] := Beta * Phi;
   { True is for the season that the step has just passed }
+  { Move[K] belongs to the error to the power K }
   Move[0][False] := F;
   Move[0][True] := F;
   Move[1][False] := G;
@@ -767,6 +853,8 @@ begin
   Move[2][True] := Scaled(G, Model.Gamma);
 
   Last := Model.Period - 1;
+  { At the start the state is known exactly, so V is 0 and M is the state
+    itself }
   SetLength(V, Last + 1, Last + 1);
   SetLength(W, Last + 1, Last + 1);
   SetLength(M, Last + 1);
@@ -780,24 +868,33 @@ begin
   SetLength(Result, Horizon);
   for H := 0 to Horizon - 1 do
   begin
+    { The season whose turn it is stands last. Its mean is the forecast, and
+      from V follows the variance. }
     Mean := M[Last][0] + Phi * M[Last][1];
     B := V[Last][Last];
     Result[H] := (1.0 + S2) * (B[0][0] + Phi * (B[0][1] + B[1][0]) +
       Phi * Phi * B[1][1]) + S2 * Mean * Mean;
+    { The last step needs no state after it }
     if H = Horizon - 1 then
       Break;
     for S := 0 to Last do
     begin
+      { The seasons move on by one place in each step }
       FromS := (S + Last) mod (Last + 1);
       for T := 0 to Last do
       begin
         FromT := (T + Last) mod (Last + 1);
         B := V[FromS][FromT];
+        { The products of the two means: the errors act on the mean of the
+          state, not on its variance only }
         for I := 0 to 1 do
         begin
           Outer[I][0] := M[FromS][I] * M[FromT][0];
           Outer[I][1] := M[FromS][I] * M[FromT][1];
         end;
+        { First the variance that was there, then what the error of this step
+          adds, sorted by the powers of the error. E has the variance S2, and
+          its fourth power the mean 3 S2 ^ 2. }
         W[S][T] := Moved(0, 0, B);
         W[S][T] := Sum(W[S][T], Scaled(Moved(1, 1, Sum(B, Outer)), S2));
         if S = 0 then
@@ -808,11 +905,14 @@ begin
           W[S][T] := Sum(W[S][T], Scaled(Moved(2, 2,
             Sum(Scaled(B, 3.0), Scaled(Outer, 2.0))), S2 * S2));
       end;
+      { The mean of the new state; the square of the error has the mean S2 }
       for I := 0 to 1 do
         N[S][I] := (Move[0][S = 0][I][0] + S2 * Move[2][S = 0][I][0]) *
           M[FromS][0] + (Move[0][S = 0][I][1] +
           S2 * Move[2][S = 0][I][1]) * M[FromS][1];
     end;
+    { Only now take the new state over, as all of the old one was needed until
+      here }
     for S := 0 to Last do
     begin
       M[S] := N[S];
@@ -837,9 +937,13 @@ begin
   if Model.Damped then
     Phi := Model.Phi;
   Power := 1.0;
+  { Growth is the sum of the damped slopes: how much a change of the slope has
+    added up to after J steps }
   Growth := 0.0;
   for J := 1 to High(Weight) do
   begin
+    { An error stays in the level by Alpha, in the slope by Beta for each
+      step, and in the season by Gamma whenever that comes round }
     Weight[J] := Model.Alpha;
     if Model.Trend <> epNone then
     begin
@@ -854,6 +958,8 @@ begin
   SetLength(Result, Length(Mean));
   SetLength(Theta, Length(Mean));
   Sum := 1.0;
+  { Additive errors: the squares of the weights of all errors before the step
+    add up }
   for H := 0 to High(Mean) do
     if Model.Error = epAdditive then
     begin
@@ -863,6 +969,9 @@ begin
     end
     else
     begin
+      { Multiplicative ones: each error also has the size of the forecast at
+        its time, so the sum runs over the expected squares, Theta, of the
+        earlier steps }
       Sum := 0.0;
       for J := 1 to H do
         Sum := Sum + Sqr(Weight[J]) * Theta[H - J];
@@ -890,11 +999,15 @@ begin
   Growth := 0.0;
   for I := 0 to Horizon - 1 do
   begin
+    { A damped slope adds less with every step }
     Power := Power * Phi;
     Growth := Growth + Power;
+    { The states after the last value, moved on without further errors }
     Mean[I] := Model.Level + Growth * Model.Slope;
     if Model.Season = epNone then
       Continue;
+    { The newest value stands first, so the cycle runs backwards through the
+      list }
     Season := Model.Seasonal[Model.Period - 1 - I mod Model.Period];
     if Model.Season = epAdditive then
       Mean[I] := Mean[I] + Season
@@ -910,6 +1023,8 @@ begin
     else
       Spread := OtherVariances(Model, Mean);
     for I := 0 to Horizon - 1 do
+      { The sum of infinite parts of different sign; what is certain is that
+        it is too large }
       if Math.IsNan(Spread[I]) then
         Spread[I] := MathX.Inf
       else
@@ -930,9 +1045,12 @@ var
   I: Integer;
 begin
   Squares := 0.0;
+  { The first value is the first level, and so it has no error }
   Result := Y[0];
   for I := 1 to High(Y) do
   begin
+    { The forecast of each value is the level before it. The pointer moves
+      first, as value 0 has none. }
     if Fitted <> nil then
     begin
       Inc(Fitted);
@@ -954,10 +1072,12 @@ begin
   Result.Alpha := Alpha;
   Result.Fitted := nil;
   SetLength(Result.Fitted, Length(Y));
+  { Nothing comes before the first value }
   Result.Fitted[0] := MathX.NaN;
   Result.Level := Smooth(Y, Alpha, Squares, @Result.Fitted[0]);
   Result.Sigma := 0.0;
   if Length(Y) > 1 then
+    { The mean squared error one step ahead }
     Result.Sigma := System.Sqrt(Squares / (Length(Y) - 1));
 end;
 
@@ -968,6 +1088,8 @@ var
 begin
   Forecast.CheckSeries(Y, 1, 'SesFit');
   { golden section }
+  { The range is divided so that one of the two inner points can be used again
+    after each step }
   Golden := (System.Sqrt(5.0) + 1.0) / 2.0;
   A := 0.01;
   B := 0.99;
@@ -976,6 +1098,7 @@ begin
   Smooth(Y, C, FC);
   Smooth(Y, D, FD);
   while (B - A >= 1e-12) and (FC <> FD) do
+    { The lower sum tells which end to give up }
     if FC < FD then
     begin
       B := D;
@@ -1009,6 +1132,7 @@ begin
   for I := 0 to Horizon - 1 do
   begin
     Mean[I] := Model.Level;
+    { The errors of all steps before add up, each weakened by Alpha }
     StdErr[I] := Model.Sigma * System.Sqrt(1.0 + I * Sqr(Model.Alpha));
   end;
   Result := Forecast.MakeForecast(Mean, StdErr, Level);
