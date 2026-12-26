@@ -9,7 +9,9 @@ program test_TomlLib;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Math, DateTimeX, TomlLib;
+  SysUtils, Classes, Math, PyErrors, Json, StringX, DateTimeX, TomlLib;
+
+{$I toml_goldens.inc}
 
 var
   PassCount, FailCount: Integer;
@@ -92,6 +94,123 @@ begin
     on E: ETomllibError do
       Check(True, What);
   end;
+end;
+
+{ the value as src/toml_goldens.py shows it }
+function Show(const V: TTomlValue): string;
+var
+  I: Integer;
+  DT: TDateTimeRec;
+  D: TDateRec;
+  T: TTimeRec;
+begin
+  case V.Kind of
+    tkString: Result := StringX.PythonReprStr(V.S);
+    tkInt: Result := V.IntText;
+    tkFloat:
+      if IsNan(V.F) then
+        Result := 'nan'
+      else if IsInfinite(V.F) then
+      begin
+        Result := 'inf';
+        if V.F < 0 then
+          Result := '-inf';
+      end
+      else
+        Result := Json.PythonFloatRepr(V.F);
+    tkBool:
+      if V.B then
+        Result := 'True'
+      else
+        Result := 'False';
+    tkDateTime:
+      if TomlLib.TomlAsDate(V, D) then
+        Result := '<' + DateTimeX.DateIsoFormat(D) + '>'
+      else if TomlLib.TomlAsTime(V, T) then
+        Result := '<' + DateTimeX.TimeIsoFormat(T) + '>'
+      else if TomlLib.TomlAsDateTime(V, DT) then
+        Result := '<' + DateTimeX.DateTimeIsoFormat(DT) + '>'
+      else
+        Result := '<?' + V.S + '>';
+    tkArray:
+      begin
+        Result := '';
+        for I := 0 to High(V.Items) do
+        begin
+          if I > 0 then
+            Result := Result + ', ';
+          Result := Result + Show(V.Items[I]);
+        end;
+        Result := '[' + Result + ']';
+      end;
+  else
+    Result := '';
+    for I := 0 to High(V.Keys) do
+    begin
+      if I > 0 then
+        Result := Result + ', ';
+      Result := Result + StringX.PythonReprStr(V.Keys[I]) + ': ' +
+        Show(V.Vals[I]);
+    end;
+    Result := '{' + Result + '}';
+  end;
+end;
+
+function Answer(const Doc: string): string;
+begin
+  try
+    Result := Show(TomlLib.TomlLoads(Doc)) + '|' +
+      Show(TomlLib.TomlLoads(Doc, @TomlLib.TomlFloatText));
+  except
+    on E: ETomllibError do
+      Result := 'TOMLDecodeError: ' + E.Message;
+    on E: EPyValueError do
+      Result := 'ValueError: ' + E.Message;
+  end;
+end;
+
+procedure TestGoldens;
+var
+  I: Integer;
+begin
+  for I := 0 to High(TOML_CASES) div 2 do
+    CheckStr(TOML_CASES[2 * I + 1], Answer(TOML_CASES[2 * I]),
+      'golden ' + TOML_CASES[2 * I]);
+end;
+
+{ a parse_float that must not be }
+function FloatTable(const S: string): TTomlValue;
+begin
+  Result := TomlLib.TomlLoads('x = ' + S, @TomlLib.TomlFloatText);
+end;
+
+procedure TestLoad;
+var
+  Stream: TStringStream;
+  V: TTomlValue;
+  Deep: string;
+begin
+  Stream := TStringStream.Create('a = 1'#13#10'b = 99999999999999999999');
+  try
+    V := TomlLib.TomlLoad(Stream);
+  finally
+    Stream.Free;
+  end;
+  CheckStr('{''a'': 1, ''b'': 99999999999999999999}', Show(V), 'load');
+  Check(V.Vals[1].BigInt and (V.Vals[1].I = High(Int64)), 'a big integer');
+  Check(not V.Vals[0].BigInt and (V.Vals[0].I = 1), 'a small integer');
+  try
+    TomlLib.TomlLoads('a = 1.5', @FloatTable);
+    Check(False, 'parse_float with a table');
+  except
+    on E: EPyValueError do
+      CheckStr('parse_float must not return dicts or lists', E.Message,
+        'parse_float with a table');
+  end;
+  { deeper than any stack }
+  Deep := 'a = ' + StringOfChar('[', 1000000);
+  ExpectError(Deep, 'too many arrays');
+  ExpectError('a = "'#$C3'"', 'bytes that are no UTF-8');
 end;
 
 var
@@ -238,6 +357,9 @@ begin
     'typed date is not time golden');
   Check(TomlGet(V, 'x', W) and not TomlAsDate(W, DRec),
     'typed datetime is not date golden');
+
+  TestGoldens;
+  TestLoad;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

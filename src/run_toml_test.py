@@ -23,6 +23,7 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -62,17 +63,14 @@ def ensure_suite():
 
 
 def build_driver():
-    args = ['fpc', '-B', '-O2',
-            '-Fu' + str(ROOT / 'units/fpc/TomlLib'),
-            '-Fu' + str(ROOT / 'units/fpc/Json'),
-            '-Fu' + str(ROOT / 'units/fpc/MathX'),
-            '-Fu' + str(ROOT / 'units/fpc/Bisect'),
-            '-Fu' + str(ROOT / 'units/fpc/PyTypes'),
-            '-Fu' + str(ROOT / 'units/fpc/DateTimeX'),
-            '-Fu' + str(ROOT / 'units/fpc/BigNum'),
-            '-Fu' + str(ROOT / 'units/fpc/Re'),
+    # object files elsewhere, so that no other build picks them up
+    objects = tempfile.mkdtemp()
+    args = ['fpc', '-B', '-O2', '-FU' + objects,
+            *('-Fu' + str(d) for d in sorted((ROOT / 'units/fpc').iterdir())
+              if d.is_dir()),
             str(DRIVER_SRC)]
     r = subprocess.run(args, capture_output=True, text=True)
+    shutil.rmtree(objects)
     if r.returncode != 0:
         print(r.stdout[-3000:])
         print(r.stderr[-3000:], file=sys.stderr)

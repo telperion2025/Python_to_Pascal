@@ -81,7 +81,7 @@ begin
     tkString:
       Result := Tagged('string', V.S);
     tkInt:
-      Result := Tagged('integer', IntToStr(V.I));
+      Result := Tagged('integer', V.IntText);
     tkFloat:
       begin
         { the suite has its own names for these }

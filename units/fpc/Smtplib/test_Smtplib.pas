@@ -8,7 +8,7 @@ program test_Smtplib;
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 uses {$IFDEF UNIX} cthreads, {$ENDIF} SysUtils, Classes, PyTypes, PyErrors,
-  StringX, SocketX, Ssl, TestKit, ServerKit, Smtplib;
+  StringX, SocketX, Ssl, TestKit, ServerKit, Email, Smtplib;
 
 {$I smtplib_goldens.inc}
 
@@ -162,6 +162,7 @@ type
 
 var
   Smtp: TSMTPClient;
+  SevenBit: Email.TPolicy = nil;
   Helper: THelper;
   Checking, Strict: TSSLContext;
 
@@ -257,6 +258,78 @@ begin
   Result.OnDebug := @Helper.Print;
 end;
 
+function PolicyOf(const Name: string): Email.TPolicy;
+begin
+  case Name of
+    'compat32': Result := Email.compat32;
+    'default': Result := Email.policy_default;
+    'SMTP': Result := Email.policy_SMTP;
+    'SMTPUTF8': Result := Email.policy_SMTPUTF8;
+  else
+    if SevenBit = nil then
+      SevenBit := Email.policy_default.Clone(['cte_type', '7bit',
+        'max_line_length', '40']);
+    Result := SevenBit;
+  end;
+end;
+
+{ a message read with a policy }
+function SendParsed(const Policy, Text, Sender: string;
+  const Recipients, MailOptions, RcptOptions: TStringArray): string;
+var
+  M: Email.TMessage;
+  Before: string;
+begin
+  M := Email.MessageFromBytes(Text, nil, PolicyOf(Policy));
+  try
+    Before := M.AsBytes;
+    try
+      Result := RefusedRepr(Smtp.SendMessage(M, Sender, Recipients,
+        MailOptions, RcptOptions));
+    finally
+      Check(M.AsBytes = Before, 'the message keeps its blind copies');
+    end;
+  finally
+    M.Free;
+  end;
+end;
+
+{ a message with two bodies and an attachment }
+function SendBuilt(const Policy, Sender, Recipient, Bcc,
+  Subject: string): string;
+var
+  M: Email.TEmailMessage;
+  Args: Email.TContentArgs;
+  Data: string;
+  I: Integer;
+begin
+  M := Email.TEmailMessage.Create(PolicyOf(Policy));
+  try
+    M.SetItem('From', Sender);
+    M.SetItem('To', Recipient);
+    if Bcc <> '' then
+      M.SetItem('Bcc', Bcc);
+    M.SetItem('Subject', Subject);
+    M.SetContent(Email.ContentStr('caf'#$C3#$A9#10'From here'#10'.dot'#10));
+    Args := Default(Email.TContentArgs);
+    Args.Subtype := Email.OS('html');
+    M.AddAlternative(Email.ContentStr('<p>caf'#$C3#$A9'</p>'#10), Args);
+    Data := '';
+    for I := 0 to 255 do
+      Data := Data + Chr(I);
+    Args := Default(Email.TContentArgs);
+    Args.Maintype := Email.OS('application');
+    Args.Subtype := Email.OS('octet-stream');
+    Args.Filename := Email.OS('d'#$C3#$A4'ta.bin');
+    M.AddAttachment(Email.ContentBytes(Data), Args);
+    M.SetBoundary('=outer');
+    M.GetPayloadItem(0).SetBoundary('=inner');
+    Result := RefusedRepr(Smtp.SendMessage(M));
+  finally
+    M.Free;
+  end;
+end;
+
 function Handle(const Verb: string; const A: TStringArray): string;
 var
   A0, A1, A2, A3, A4: string;
@@ -319,6 +392,11 @@ begin
     'sendmessage':
       Result := RefusedRepr(Smtp.SendMessage(A0, A1, Listed(A2),
         Listed(A3), Listed(A4)));
+    'sendparsed':
+      Result := SendParsed(A0, A1, A2, Listed(A3), Listed(A4),
+        Listed(ServerKit.KitArg(A, 5)));
+    'sendbuilt':
+      Result := SendBuilt(A0, A1, A2, A3, ServerKit.KitArg(A, 4, 'report'));
     'quit': Result := ReplyRepr(Smtp.Quit);
     'exit': Smtp.CloseWithQuit;
     'close': Smtp.Close;
@@ -379,6 +457,7 @@ begin
   Strict := CreateDefaultContext;
   KitRun(STEPS, @Handle, @ErrorText);
   TestOwn;
+  SevenBit.Free;
   Strict.Free;
   Checking.Free;
   Helper.Free;

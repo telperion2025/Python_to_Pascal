@@ -21,13 +21,11 @@ unit Smtplib;
     order of the addresses.
   - Data and SendMail take the message as a string, a str of ASCII whose
     line ends become CRLF, or as TByteArray, bytes that stay as they are.
-  - SendMessage takes the message class of Mailbox, a translation of
-    email.message.Message, or its text. Serialized is what
-    BytesGenerator writes; the limits of Mailbox apply (multipart bodies
-    are not taken apart). Python fails with a TypeError when an address is
-    not ASCII and the message has the default policy compat32; here
-    SMTPUTF8 is then used as for the other policies, with the headers in
-    UTF-8.
+  - SendMessage takes a message of the Email unit, one of Mailbox, or the
+    text of a message, which is read as message_from_bytes does. When an
+    address is not ASCII, a message with the policy compat32 (the default)
+    raises Python's TypeError; a text or a message of Mailbox, which have
+    no policy, are sent with SMTPUTF8 then, their headers as they are.
   - __exit__ is CloseWithQuit. The auth methods are Boolean functions,
     False for None.
   - What set_debuglevel() prints goes to OnDebug, or to the standard
@@ -41,7 +39,8 @@ unit Smtplib;
 interface
 
 uses
-  SysUtils, Classes, PyTypes, PyErrors, PyIO, SocketX, Ssl, Mailbox;
+  SysUtils, Classes, PyTypes, PyErrors, PyIO, SocketX, Ssl, Mailbox,
+  Email;
 
 type
   { a subclass of OSError in Python too }
@@ -152,6 +151,10 @@ type
     procedure SetFeature(const Name, Params: string; Append: Boolean);
     procedure ParseEhlo;
     function SendData(const Msg: RawByteString): TSmtpReply;
+    { send_message; the policy of a text is not known to the caller }
+    function SendParsed(Msg: Email.TMessage; IsText: Boolean;
+      const FromAddr: string; const ToAddrs, MailOptions,
+      RcptOptions: TStringArray): TSmtpRefused;
     function SendMailRaw(const FromAddr: string; const ToAddrs: TStringArray;
       const Msg: RawByteString; const MailOptions, RcptOptions:
       TStringArray): TSmtpRefused;
@@ -230,6 +233,11 @@ type
       const Msg: TByteArray; const MailOptions: TStringArray = nil;
       const RcptOptions: TStringArray = nil): TSmtpRefused; overload;
     function SendMail(const FromAddr, ToAddr, Msg: string;
+      const MailOptions: TStringArray = nil;
+      const RcptOptions: TStringArray = nil): TSmtpRefused; overload;
+    { Msg stays as it is, with its blind copies }
+    function SendMessage(Msg: Email.TMessage; const FromAddr: string = '';
+      const ToAddrs: TStringArray = nil;
       const MailOptions: TStringArray = nil;
       const RcptOptions: TStringArray = nil): TSmtpRefused; overload;
     function SendMessage(Msg: TMailboxMessage; const FromAddr: string = '';
@@ -781,7 +789,7 @@ begin
   S := Line;
   if FDebug > 1 then
     { with the time in front }
-    S := FormatDateTime('hh":"nn":"ss"."zzz', Time) + '000 ' + S;
+    S := SysUtils.FormatDateTime('hh":"nn":"ss"."zzz', SysUtils.Time) + '000 ' + S;
   if Assigned(FOnDebug) then
     FOnDebug(S)
   else
@@ -1560,40 +1568,83 @@ begin
   Result := True;
 end;
 
-function TSMTPClient.SendMessage(Msg: TMailboxMessage;
+{ the bytes of a str that surrogateescape made }
+function EscapedBytes(const S: string): string;
+var
+  B: TByteArray;
+begin
+  B := Codecs.CodecEncodeText(S, 'utf-8', 'surrogateescape');
+  Result := '';
+  SetString(Result, PAnsiChar(B), Length(B));
+end;
+
+function TSMTPClient.SendParsed(Msg: Email.TMessage; IsText: Boolean;
   const FromAddr: string; const ToAddrs, MailOptions,
   RcptOptions: TStringArray): TSmtpRefused;
 const
   TO_FIELDS: array[0..2] of string = ('To', 'Bcc', 'Cc');
 var
-  Prefix, From, Value, Flat: string;
+  Prefix, From, Value: string;
   Recipients, Fields, Options: TStringArray;
-  Pairs: TEmailPairs;
-  Dup: TMailboxMessage;
+  Resent: Email.TFieldValues;
+  Pairs: EmailAddr.TEmailPairs;
+  Dup: Email.TMessage;
+  Policy: Email.TPolicy;
+  Generator: Email.TBytesGenerator;
+  Flat: TStringStream;
   I: Integer;
   International: Boolean;
+
+  { msg[Name]; False for None }
+  function Header(const Name: string; out Text: string): Boolean;
+  var
+    F: Email.TField;
+    V: Email.TFieldValue;
+  begin
+    Text := '';
+    if IsText then
+    begin
+      { compat32 would put a question mark for each byte that is not
+        ASCII }
+      for F in Msg.RawItems do
+        if SameText(F.Name, Name) then
+        begin
+          Text := EscapedBytes(Email.FVText(F.Value));
+          Exit(True);
+        end;
+      Exit(False);
+    end;
+    V := Msg.GetItem(Name);
+    Result := not V.IsNone;
+    if Result then
+      Text := Email.FVText(V);
+  end;
+
 begin
   EhloOrHeloIfNeeded;
   { a message with Resent-Date is sent with the 'Resent-' fields. With
     several such blocks nobody can tell which is the latest, so there is
     no guessing. }
-  case Length(Msg.GetAll('Resent-Date')) of
-    0: Prefix := '';
-    1: Prefix := 'Resent-';
-  else
-    raise EPyValueError.Create(
-      'message has more than one ''Resent-'' header block');
+  Prefix := '';
+  if Msg.GetAll('Resent-Date', Resent) then
+  begin
+    if Length(Resent) <> 1 then
+      { DOWNPORT: raise -> error code }
+      raise EPyValueError.Create(
+        'message has more than one ''Resent-'' header block');
+    Prefix := 'Resent-';
   end;
   From := FromAddr;
   if From = '' then
   begin
     { RFC 2822:3.6.2 prefers the sender field. str(None) is what Python
       parses when there is no From either. }
-    if not Msg.Get(Prefix + 'Sender', Value) and
-      not Msg.Get(Prefix + 'From', Value) then
+    if not Header(Prefix + 'Sender', Value) and
+      not Header(Prefix + 'From', Value) then
       Value := 'None';
-    Pairs := GetAddresses([Value]);
+    Pairs := EmailAddr.GetAddresses([Value]);
     if Pairs = nil then
+      { DOWNPORT: raise -> error code }
       raise EPyIndexError.Create('list index out of range');
     From := Pairs[0].Address;
   end;
@@ -1603,12 +1654,12 @@ begin
   begin
     Fields := nil;
     for I := 0 to High(TO_FIELDS) do
-      if Msg.Get(Prefix + TO_FIELDS[I], Value) then
+      if Header(Prefix + TO_FIELDS[I], Value) then
       begin
         SetLength(Fields, Length(Fields) + 1);
         Fields[High(Fields)] := Value;
       end;
-    Pairs := GetAddresses(Fields);
+    Pairs := EmailAddr.GetAddresses(Fields);
     SetLength(Recipients, Length(Pairs));
     for I := 0 to High(Pairs) do
       Recipients[I] := Pairs[I].Address;
@@ -1618,41 +1669,71 @@ begin
   for I := 0 to High(Recipients) do
     International := International or not IsAscii(Recipients[I]);
   Options := MailOptions;
-  if International then
-  begin
-    if not HasExtn('smtputf8') then
-      raise ESMTPNotSupportedError.Create('One or more source or delivery ' +
-        'addresses require internationalized email support, but the server ' +
-        'does not advertise the required SMTPUTF8 capability');
-    Options := Copy(MailOptions);
-    SetLength(Options, Length(Options) + 2);
-    Options[High(Options) - 1] := 'SMTPUTF8';
-    Options[High(Options)] := 'BODY=8BITMIME';
-  end;
-  { the blind copies are deleted from a copy of the message }
-  Dup := Msg.Clone;
+  Policy := nil;
+  Generator := nil;
+  Flat := nil;
+  { the blind copies must stay secret: they are deleted from a copy of the
+    message }
+  Dup := Msg.DeepCopy;
   try
-    { the blind copies must stay secret }
-    Dup.DelHeader('Bcc');
-    Dup.DelHeader('Resent-Bcc');
-    { BytesGenerator(fp) with compat32: mangle_from_, max_line_length 78 }
-    Flat := Dup.FlattenFolded(True, False, 78, #13#10);
+    Dup.DelItem('Bcc');
+    Dup.DelItem('Resent-Bcc');
+    if International then
+    begin
+      if not HasExtn('smtputf8') then
+        { DOWNPORT: raise -> error code }
+        raise ESMTPNotSupportedError.Create('One or more source or ' +
+          'delivery addresses require internationalized email support, ' +
+          'but the server does not advertise the required SMTPUTF8 ' +
+          'capability');
+      if not IsText then
+        Policy := Msg.Policy.Clone(['utf8', 'True']);
+      Options := Copy(MailOptions);
+      SetLength(Options, Length(Options) + 2);
+      Options[High(Options) - 1] := 'SMTPUTF8';
+      Options[High(Options)] := 'BODY=8BITMIME';
+    end;
+    Flat := TStringStream.Create('');
+    Generator := Email.TBytesGenerator.Create(Flat, Email.mfNone, -1,
+      Policy);
+    Generator.Flatten(Dup, False, #13#10);
+    Value := Flat.DataString;
   finally
+    Generator.Free;
+    Flat.Free;
     Dup.Free;
+    Policy.Free;
   end;
-  Result := SendMailRaw(From, Recipients, Flat, Options, RcptOptions);
+  Result := SendMailRaw(From, Recipients, Value, Options, RcptOptions);
+end;
+
+function TSMTPClient.SendMessage(Msg: Email.TMessage;
+  const FromAddr: string; const ToAddrs, MailOptions,
+  RcptOptions: TStringArray): TSmtpRefused;
+begin
+  Result := SendParsed(Msg, False, FromAddr, ToAddrs, MailOptions,
+    RcptOptions);
+end;
+
+function TSMTPClient.SendMessage(Msg: TMailboxMessage;
+  const FromAddr: string; const ToAddrs, MailOptions,
+  RcptOptions: TStringArray): TSmtpRefused;
+begin
+  Result := SendMessage(Msg.Flatten, FromAddr, ToAddrs, MailOptions,
+    RcptOptions);
 end;
 
 function TSMTPClient.SendMessage(const RawMsg: string;
   const FromAddr: string; const ToAddrs, MailOptions,
   RcptOptions: TStringArray): TSmtpRefused;
 var
-  Msg: TMailboxMessage;
+  Msg: Email.TMessage;
 begin
   { read the text as a message first }
-  Msg := TMailboxMessage.CreateFromString(RawMsg);
+  Msg := Email.MessageFromBytes(RawMsg);
   try
-    Result := SendMessage(Msg, FromAddr, ToAddrs, MailOptions, RcptOptions);
+    Result := SendParsed(Msg, True, FromAddr, ToAddrs, MailOptions,
+      RcptOptions);
   finally
     Msg.Free;
   end;

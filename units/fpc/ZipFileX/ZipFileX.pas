@@ -34,16 +34,16 @@ unit ZipFileX;
       metadata_encoding (default cp437) through the Codecs and
       Encodings units.
     - The file object is a TStream (CreateStream) or a path
-      (Create). Streams are always seekable, so the data
-      descriptor path for unseekable output is not reachable.
+      (Create). A stream that raises or answers with a negative
+      number when it is asked to seek is written like Python's
+      unseekable files, with the sizes behind the data.
     - ZIP_BZIP2 needs libbz2 (Bz2X unit) and ZIP_LZMA liblzma (Lzma
       unit). Without the library the error is that of a CPython build
       without the module ("Compression requires the (missing) bz2
       module"). The OSError of bad bzip2 data is EZipOSError.
-    - warnings.warn calls (duplicate names, too-long comments,
-      overlapped entries with equal offsets, empty Unicode path
-      field) are not emitted; the code paths around them are
-      kept.
+    - The warnings (duplicate names, too-long comments, overlapped
+      entries, empty Unicode path field) go to the Warnings unit,
+      without the place of the caller.
     - The ZipFile owns every TZipInfo in its file list, including
       ones passed to WriteStrInfo/OpenWriteInfo/MkDirInfo, and
       frees them in its destructor. TZipExtFile/TZipWriteFile
@@ -269,6 +269,7 @@ type
   TZipFile = class
   private
     FFp: TStream;               { self.fp; nil once closed }
+    FTellable: TStream;         { _Tellable around it, or nil }
     FRealFp: TStream;           { the file object readers keep using }
     FOwnStream: Boolean;
     FFilePassed: Boolean;
@@ -301,6 +302,7 @@ type
       ForceZip64: Boolean): TZipWriteFile;
     function ExtractMember(Member: TZipInfo; const TargetPath: string;
       const Pwd: string): string;
+    function FindName(const Name: string): TZipInfo;
     procedure WriteCheck(ZInfo: TZipInfo);
     procedure WriteEndRecord;
     procedure FpClose;
@@ -415,7 +417,7 @@ implementation
 
 uses
   Math, zlib, DateUtils, Codecs, Encodings, Lzma, Bz2X, PyErrors, OsPath, Stat,
-  ArgParse, StringX
+  ArgParse, StringX, Warnings
   {$IFDEF UNIX}, BaseUnix{$ENDIF};
 
 const
@@ -443,6 +445,12 @@ const
 
   { the mark in front of a data descriptor }
   _DD_SIGNATURE = $08074b50;
+
+{ warnings.warn(Msg) }
+procedure WarnUser(const Msg: string);
+begin
+  Warnings.Warn(Msg, Warnings.EUserWarning);
+end;
 
 { ---- byte helpers ---- }
 
@@ -1242,8 +1250,9 @@ begin
               '(0x7075): invalid utf-8 bytes');
         end;
         if UpName <> '' then
-          Filename := SanitizeFilename(UpName);
-        { else: warnings.warn("Empty unicode path extra field") }
+          Filename := SanitizeFilename(UpName)
+        else
+          WarnUser('Empty unicode path extra field (0x7075)');
       end;
     end;
     { the next field }
@@ -2616,6 +2625,66 @@ begin
       'metadata_encoding is only supported for reading files');
 end;
 
+{ ---- _Tellable ---- }
+
+type
+  { an output that cannot seek, with a count of the bytes }
+  TTellable = class(TStream)
+  private
+    FFp: TStream;
+    FOffset: Int64;
+  public
+    constructor Create(AFp: TStream);
+    function Write(const Buffer; Count: LongInt): LongInt; override;
+    function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64;
+      override;
+  end;
+
+constructor TTellable.Create(AFp: TStream);
+begin
+  inherited Create;
+  FFp := AFp;
+end;
+
+function TTellable.Write(const Buffer; Count: LongInt): LongInt;
+begin
+  Result := FFp.Write(Buffer, Count);
+  if Result > 0 then
+    Inc(FOffset, Result);
+end;
+
+{ only tell() }
+function TTellable.Seek(const Offset: Int64; Origin: TSeekOrigin): Int64;
+begin
+  if (Offset <> 0) or (Origin <> soCurrent) then
+    { DOWNPORT: raise -> error code }
+    raise EZipOSError.Create('underlying stream is not seekable');
+  Result := FOffset;
+end;
+
+{ tell(), False where Python has an OSError }
+function CanTell(Fp: TStream; out Where: Int64): Boolean;
+begin
+  Where := 0;
+  try
+    Where := Fp.Position;
+    Result := Where >= 0;
+  except
+    on Exception do
+      Result := False;
+  end;
+end;
+
+function CanSeek(Fp: TStream; Where: Int64): Boolean;
+begin
+  try
+    Result := Fp.Seek(Where, soBeginning) = Where;
+  except
+    on Exception do
+      Result := False;
+  end;
+end;
+
 { read the list, or prepare for writing }
 procedure TZipFile.Start;
 begin
@@ -2630,8 +2699,16 @@ begin
     else if FMode in ['w', 'x'] then
     begin
       FDidModify := True;
-      FStartDir := FFp.Position;
-      FFp.Position := FStartDir;
+      if not CanTell(FFp, FStartDir) then
+      begin
+        FTellable := TTellable.Create(FFp);
+        FFp := FTellable;
+        FStartDir := 0;
+        FSeekable := False;
+      end
+      else
+        { some streams know where they are but cannot go anywhere }
+        FSeekable := CanSeek(FFp, FStartDir);
     end
     else if FMode = 'a' then
     begin
@@ -2848,6 +2925,7 @@ begin
   for I := 0 to High(Sorted) do
     if (I = 0) or (Sorted[I] <> Sorted[I - 1]) then
       Sorted[I].Free;
+  FTellable.Free;
   if FOwnStream and (FRealFp <> nil) then
     FreeAndNil(FRealFp);
   inherited Destroy;
@@ -2987,8 +3065,13 @@ begin
   try
     Found := EndRecData(FFp, EndRec);
   except
-    on EZipOSError do
-      raise EBadZipFile.Create('File is not a zip file');
+    on E: Exception do
+    begin
+      if (E is EZipOSError) or (E is EStreamError) then
+        { DOWNPORT: raise -> error code }
+        raise EBadZipFile.Create('File is not a zip file');
+      raise;
+    end;
   end;
   if not Found then
     raise EBadZipFile.Create('File is not a zip file');
@@ -3178,7 +3261,8 @@ begin
 end;
 
 { getinfo(); of several entries with one name the last }
-function TZipFile.GetInfo(const Name: string): TZipInfo;
+{ NameToInfo.get(Name) }
+function TZipFile.FindName(const Name: string): TZipInfo;
 var
   I, Mask: Integer;
 begin
@@ -3194,8 +3278,15 @@ begin
       I := (I + 1) and Mask;
     end;
   end;
-  raise EZipKeyError.Create('There is no item named ' + PyStrRepr(Name) +
-    ' in the archive');
+end;
+
+function TZipFile.GetInfo(const Name: string): TZipInfo;
+begin
+  Result := FindName(Name);
+  if Result = nil then
+    { DOWNPORT: raise -> error code }
+    raise EZipKeyError.Create('There is no item named ' + PyStrRepr(Name) +
+      ' in the archive');
 end;
 
 { for all entries that are read without a password of their own }
@@ -3206,9 +3297,13 @@ end;
 
 procedure TZipFile.SetComment(const AComment: string);
 begin
-  { longer than the field can say: cut it, as Python does with a warning }
+  { longer than the field can say: cut it }
   if Length(AComment) > ZIP_MAX_COMMENT then
-    FComment := Copy(AComment, 1, ZIP_MAX_COMMENT)
+  begin
+    WarnUser('Archive comment is too long; truncating to ' +
+      IntToStr(ZIP_MAX_COMMENT) + ' bytes');
+    FComment := Copy(AComment, 1, ZIP_MAX_COMMENT);
+  end
   else
     FComment := AComment;
   { so that Close writes it }
@@ -3309,7 +3404,8 @@ begin
       (ZefFile.Tell + ZInfo.CompressSize > ZInfo.EndOffset) then
     begin
       if ZInfo.EndOffset = ZInfo.HeaderOffset then
-        { warnings.warn("Overlapped entries ...") }
+        WarnUser('Overlapped entries: ' + PyStrRepr(ZInfo.OrigFilename) +
+          ' (possible zip bomb)')
       else
         raise EBadZipFile.Create('Overlapped entries: ' +
           PyStrRepr(ZInfo.OrigFilename) + ' (possible zip bomb)');
@@ -3569,7 +3665,8 @@ procedure TZipFile.WriteCheck(ZInfo: TZipInfo);
 var
   RequiresZip64: string;
 begin
-  { duplicate names: warnings.warn('Duplicate name: ...') }
+  if FindName(ZInfo.Filename) <> nil then
+    WarnUser('Duplicate name: ' + PyStrRepr(ZInfo.Filename));
   if not (FMode in ['w', 'x', 'a']) then
     raise EZipValueError.Create('write() requires mode ''w'', ''x'', or ''a''');
   if FFp = nil then

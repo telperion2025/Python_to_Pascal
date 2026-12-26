@@ -79,8 +79,47 @@ def info_fields(z):
         z.CRC, z.compress_size, z.file_size)) + ' ' + repr(z)
 
 
+class TellOnly:
+    """an output that knows where it is but cannot go back"""
+
+    def __init__(self, data):
+        self.sink = io.BytesIO(data)
+
+    def write(self, data):
+        return self.sink.write(data)
+
+    def tell(self):
+        return self.sink.tell()
+
+    def seek(self, offset, whence=0):
+        raise io.UnsupportedOperation('seek')
+
+    def flush(self):
+        pass
+
+    def getvalue(self):
+        return self.sink.getvalue()
+
+
+class Blind(TellOnly):
+    """a pipe"""
+
+    def tell(self):
+        raise io.UnsupportedOperation('tell')
+
+
+STREAMS = {'': io.BytesIO, 'tellonly': TellOnly, 'blind': Blind}
+WARNED = []
+
+
+def note_warning(message, category, *_):
+    WARNED.append('%s: %s' % (category.__name__, message))
+
+
 class Session:
     def __init__(self):
+        WARNED.clear()
+        self.kind = ''
         self.buf = b''
         self.stream = None
         self.zf = None
@@ -115,11 +154,18 @@ class Session:
         if k == 'prepend':
             self.buf = unhx(a[0]) + self.buf
             return 'ok'
+        if k == 'stream':
+            self.kind = a[0]
+            return 'ok'
+        if k == 'warned':
+            res = '\x03'.join(WARNED)
+            WARNED.clear()
+            return res
         if k == 'isz':
             return str(zipfile.is_zipfile(io.BytesIO(self.buf)))
         if k == 'zf':
             mode, comp, level, allow, menc = a
-            self.stream = io.BytesIO(self.buf)
+            self.stream = STREAMS[self.kind](self.buf)
             self.zf = None
             self.zf = zipfile.ZipFile(
                 self.stream, mode, compression=int(comp),
@@ -672,6 +718,64 @@ def case_extract(rng):
     return ops
 
 
+def case_stream(rng):
+    """write to what cannot seek, and read the archive back"""
+    ops = case_write(rng)
+    end = ops.index(('close',))
+    return ([('stream', rng.choice(['tellonly', 'blind', 'blind']))] +
+            ops[:end + 1] + [('stream', '')] + ops[end + 1:] +
+            [('warned',)])
+
+
+def twice(data):
+    """the archive DATA of one entry with that entry listed twice"""
+    at = data.index(b'PK\x01\x02')
+    end = data.index(b'PK\x05\x06')
+    entry = data[at:end]
+    return (data[:at] + entry * 2 + b'PK\x05\x06' +
+            struct.pack('<4H2LH', 0, 0, 2, 2, len(entry) * 2, at, 0))
+
+
+def warning_cases():
+    new = ('zf', 'w', '0', NONE, '1', NONE)
+    old = ('zf', 'r', '0', NONE, '1', NONE)
+
+    def entry(name, extra=b'', data=b'data'):
+        zi = zipfile.ZipInfo(name, (2001, 2, 3, 4, 5, 6))
+        zi.extra = extra
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, 'w') as zf:
+            zf.writestr(zi, data)
+        return out.getvalue()
+
+    def unicode_path(name, text):
+        body = struct.pack('<BL', 1, zlib.crc32(name.encode())) + text
+        return struct.pack('<HH', 0x7075, len(body)) + body
+
+    yield [new, ('openw', 'a', '0'), ('wfwrite', '61'), ('wfclose',),
+           ('warned',), ('openw', 'a', '0'), ('wfwrite', '62'),
+           ('wfclose',), ('warned',), ('openw', "it's \xe9", '0'),
+           ('wfclose',), ('openw', "it's \xe9", '0'), ('wfclose',),
+           ('mkdir', 'd', '493'), ('mkdir', 'd', '493'), ('warned',),
+           ('close',), old, ('names',), ('read', 'a', ''), ('warned',)]
+    yield [new, ('comment', hx(b'x' * 65535)), ('warned',),
+           ('comment', hx(b'y' * 65536)), ('warned',), ('getcomment',),
+           ('comment', hx(b'z' * 70000)), ('warned',), ('close',)]
+    yield [('load', hx(entry('a', unicode_path('a', b'')))), old,
+           ('warned',), ('names',)]
+    yield [('load', hx(entry('a', unicode_path('a', 'b\xe9'.encode())))),
+           old, ('warned',), ('names',)]
+    yield [('load', hx(entry('a', unicode_path('b', b'')))), old,
+           ('warned',), ('names',)]
+    yield [('load', hx(twice(entry('a')))), old, ('names',), ('warned',),
+           ('readi', '0', ''), ('warned',), ('readi', '1', ''),
+           ('warned',), ('testzip',), ('warned',)]
+    yield [new, ('openw', 'a', '0'), ('openw', 'a', '0'), ('warned',),
+           ('wfclose',), ('close',), ('openw', 'a', '0'), ('warned',)]
+    for kind in 'tellonly', 'blind':
+        yield [('load', hx(entry('a'))), ('stream', kind), old]
+
+
 def host_dependent(ops):
     # ZipInfo.create_system is 0 on Windows and 3 elsewhere, so written
     # archives differ by host; extraction follows os.path; a backslash
@@ -728,12 +832,12 @@ def case_bz2_damage(rng):
 
 
 def main():
-    # warnings.warn calls are not ported (see the ZipFileX header)
-    warnings.simplefilter('ignore')
+    warnings.simplefilter('always')
+    warnings.showwarning = note_warning
     rng = random.Random(20261220)
     gens = [(case_write, 350), (case_errors, 150), (case_crafted, 200),
             (case_names, 150), (case_corrupt, 250), (case_zip64, 14),
-            (case_extract, 60)]
+            (case_extract, 60), (case_stream, 80)]
     cases = []
     for gen, n in gens:
         for _ in range(n):
@@ -741,6 +845,9 @@ def main():
             s = Session()
             res = [s.run(op) for op in ops]
             cases.append((ops, res, host_dependent(ops)))
+    for ops in warning_cases():
+        s = Session()
+        cases.append((ops, [s.run(op) for op in ops], host_dependent(ops)))
     write(OUT, 'Zf', cases)
     write(OUT_BZ2, 'ZfBz2', bz2_cases())
 

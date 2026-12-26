@@ -647,6 +647,10 @@ begin
     StreamSetPtr(FStreamBuf, 24, @Chunk[0]);
     StreamSetU64(FStreamBuf, 32, UInt64(Length(Chunk)));
     Ret := fnCode(@FStreamBuf[0], Action);
+    { no data twice in a row is not an error }
+    if (Ret = LZMA_BUF_ERROR) and (Data = nil) and
+      (StreamGetU64(FStreamBuf, 32) > 0) then
+      Ret := LZMA_OK;
     CheckRet(Ret);
     { the library counts down the free space }
     Produced := Length(Chunk) -
