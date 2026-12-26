@@ -1713,6 +1713,14 @@ required before breadth elsewhere but may be revisited when scheduled.
   options -b and -c, enterContext and addTypeEqualityFunc. Discovery of
   tests by file name and create_autospec stay out, because they need
   Python's run time. Integers of any size are printed exactly by StringX.
+- **urllib.parse, hashlib, hmac and time zones** (2026-12-26), against
+  CPython 3.12.13. The new unit DateTimeTz has datetimes and times with a
+  tzinfo object, and a program derives its own zones from TTzInfo;
+  ZoneInfoTz makes the zones of ZoneInfo into such objects. DateTimeX has
+  the rest of the arithmetic of timedelta. UrlParser takes every encoding,
+  quote_via and queries of bytes. HashLib has all digests that Python has
+  with OpenSSL 3.5. Recording Python's answers for urllib.parse found four
+  small bugs, all fixed.
 
 ## Roadmap priorities (2026-12-11 review)
 

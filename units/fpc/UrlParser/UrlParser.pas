@@ -10,23 +10,28 @@ unit UrlParser;
   unquote/unquote_plus/unquote_to_bytes, urlencode, parse_qs/
   parse_qsl, and the legacy splittype/splithost-family helpers.
 
+  Checked against 3415 cases of CPython (urlparse_goldens.inc,
+  written by src/urlparse_goldens.py).
+
   Documented adaptations:
-    - Str API only: CPython's bytes result classes
-      (ParseResultBytes etc.) and bytes-URL inputs are not
-      ported; QuoteFromBytes/UnquoteToBytes cover the byte-level
-      helpers over TByteArray.
     - Strings are UTF-8 byte strings; operations are byte-based
       (equivalent for the ASCII syntax of URLs).
-    - unquote decoding supports encoding 'utf-8' with errors
-      'replace' (default, maximal-subpart substitution), 'strict'
-      and 'ignore'; other codec names raise EUrlParseError.
-    - The NFKC netloc check knows every single character whose
-      normal form contains / ? # @ or : (and U+2044, the fraction
-      slash); full unicodedata normalization is not ported.
-    - urlencode's quote_via is fixed to QuotePlus.
+    - A URL given as bytes: UrlSplit and the others take it as it is,
+      as a Pascal string holds bytes anyway, and Python's result only
+      differs in its type. CheckAsciiUrl raises the error that Python
+      raises for bytes outside of ASCII. ParseQslBytes and
+      ParseQsBytes give the bytes of a query, which are not decoded.
+    - Encodings are those of the unit Codecs, and all the others too
+      once the program has called Encodings.RegisterEncodings. A codec
+      that is not known and text that a codec cannot handle raise
+      EUrlParseError, with Python's message.
+    - Quote with 'utf-8' and 'strict' quotes the bytes of the text as
+      they are, also if they are no valid UTF-8.
+    - UrlEncodeQuery takes the dict or the list of pairs as a
+      TJsonValue; UrlEncode and UrlEncodeDoseq take strings.
+    - SplitNPort gives the largest Integer for a longer number.
     - Deprecation warnings for the legacy split* helpers and
-      to_bytes() are not reproduced (to_bytes itself is omitted).
-    - unwrap trims ASCII whitespace only. }
+      to_bytes() are not reproduced. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -34,7 +39,7 @@ unit UrlParser;
 interface
 
 uses
-  SysUtils, PyTypes;
+  SysUtils, PyTypes, Json;
 
 type
   EUrlParseError = class(EArgumentException);
@@ -73,6 +78,9 @@ type
   end;
   TQueryGroups = array of TQueryGroup;
 
+  { the quote_via of urlencode: Quote, QuotePlus or one of the program }
+  TQuoteVia = function(const S, Safe, Encoding, Errors: string): string;
+
 const
   UsesRelative: array[0..19] of string = ('', 'ftp', 'http', 'gopher',
     'nntp', 'imap', 'wais', 'file', 'https', 'shttp', 'mms', 'prospero',
@@ -106,6 +114,8 @@ function SplitResultGetUrl(const S: TSplitResult): string;
 function DefragResultGetUrl(const D: TUrlDefragResult): string;
 
 function NetlocUsername(const Netloc: string): string;
+{ False where Python has None for the username }
+function NetlocHasUsername(const Netloc: string): Boolean;
 function NetlocPassword(const Netloc: string): string;
 function NetlocHasPassword(const Netloc: string): Boolean;
 function NetlocHostname(const Netloc: string): string;
@@ -113,8 +123,10 @@ function NetlocPort(const Netloc: string): Integer;
 
 function QuoteFromBytes(const B: TByteArray;
   const Safe: string = '/'): string;
-function Quote(const S: string; const Safe: string = '/'): string;
-function QuotePlus(const S: string; const Safe: string = ''): string;
+function Quote(const S: string; const Safe: string = '/';
+  const Encoding: string = 'utf-8'; const Errors: string = 'strict'): string;
+function QuotePlus(const S: string; const Safe: string = '';
+  const Encoding: string = 'utf-8'; const Errors: string = 'strict'): string;
 function UnquoteToBytes(const S: string): TByteArray;
 function Unquote(const S: string;
   const Encoding: string = 'utf-8'; const Errors: string = 'replace'): string;
@@ -129,10 +141,32 @@ function ParseQs(const Qs: string; KeepBlankValues: Boolean = False;
   StrictParsing: Boolean = False; const Encoding: string = 'utf-8';
   const Errors: string = 'replace'; MaxNumFields: Integer = -1;
   const Separator: string = '&'): TQueryGroups;
-function UrlEncode(const Pairs: TNameValueArray;
-  const Safe: string = ''): string;
+{ parse_qsl and parse_qs of bytes: the bytes of the names and values }
+function ParseQslBytes(const Qs: RawByteString;
+  KeepBlankValues: Boolean = False; StrictParsing: Boolean = False;
+  MaxNumFields: Integer = -1; const Separator: string = '&'): TNameValueArray;
+function ParseQsBytes(const Qs: RawByteString;
+  KeepBlankValues: Boolean = False; StrictParsing: Boolean = False;
+  MaxNumFields: Integer = -1; const Separator: string = '&'): TQueryGroups;
+{ a QuoteVia of nil stands for QuotePlus }
+function UrlEncode(const Pairs: TNameValueArray; const Safe: string = '';
+  const Encoding: string = 'utf-8'; const Errors: string = 'strict';
+  QuoteVia: TQuoteVia = nil): string;
 function UrlEncodeDoseq(const Names: TStringArray;
-  const ValueLists: array of TStringArray; const Safe: string = ''): string;
+  const ValueLists: array of TStringArray; const Safe: string = '';
+  const Encoding: string = 'utf-8'; const Errors: string = 'strict';
+  QuoteVia: TQuoteVia = nil): string;
+{ urlencode of an object, or of an array of arrays with a name and a
+  value; every value is written as str() does }
+function UrlEncodeQuery(const Query: TJsonValue; Doseq: Boolean = False;
+  const Safe: string = ''; const Encoding: string = 'utf-8';
+  const Errors: string = 'strict'; QuoteVia: TQuoteVia = nil): string;
+
+{ to_bytes: the URL, if it is ASCII }
+function ToBytes(const Url: string): string;
+{ what Python does first with a URL that is bytes: the same text, or an
+  error if it is not ASCII }
+function CheckAsciiUrl(const Url: RawByteString): string;
 
 function Unwrap(const Url: string): string;
 procedure SplitType(const Url: string; out Scheme, Data: string;
@@ -159,7 +193,7 @@ procedure SplitValue(const Attr: string; out Name, Value: string;
 implementation
 
 uses
-  IpAddress;
+  IpAddress, StringX, HtmlParser, Codecs;
 
 { ---- generic string helpers (byte-based) ---- }
 
@@ -311,34 +345,6 @@ begin
   Result := Pos(Sub, S) > 0;
 end;
 
-function ReprForError(const S: string): string;
-{ Python repr() for a str (ASCII-fast-path identical for printable
-  input; non-ASCII bytes pass through as UTF-8). }
-var
-  I, B: Integer;
-begin
-  Result := '''';
-  for I := 1 to Length(S) do
-  begin
-    B := Byte(Ord(S[I]));
-    case B of
-      { the quote, the backslash and the known control characters }
-      39: Result := Result + '\''';
-      92: Result := Result + '\\';
-      10: Result := Result + '\n';
-      13: Result := Result + '\r';
-      9: Result := Result + '\t';
-    else
-      if (B < 32) or (B = 127) then
-        { other control characters as hexadecimal numbers }
-        Result := Result + Format('\x%.2x', [B])
-      else
-        Result := Result + S[I];
-    end;
-  end;
-  Result := Result + '''';
-end;
-
 { ---- netloc checks ---- }
 
 function IsHexChLower(C: Char): Boolean;
@@ -415,114 +421,38 @@ begin
   CheckBracketedHost(Hostname);
 end;
 
+{ True for the characters whose NFKC form holds one of / ? # @ and :,
+  such as the sign for account of }
+function HidesDelimiter(Cp: Integer): Boolean;
+begin
+  case Cp of
+    $2047..$2049, $2100, $2101, $2105, $2106, $2A74, $FE13, $FE16, $FE55,
+      $FE56, $FE5F, $FE6B, $FF03, $FF0F, $FF1A, $FF1F, $FF20:
+      Result := True;
+  else
+    Result := False;
+  end;
+end;
+
 procedure CheckNetloc(const Netloc: string);
 var
-  I, J, CP, Extra, B: Integer;
-  N, Mapped: string;
-  HasNonAscii, Changed: Boolean;
-  S: string;
+  I, Cp, Len: Integer;
 begin
-  if Netloc = '' then
-    Exit;
-  { plain ASCII cannot change }
-  HasNonAscii := False;
-  for I := 1 to Length(Netloc) do
-    if Byte(Ord(Netloc[I])) >= 128 then
-      HasNonAscii := True;
-  if not HasNonAscii then
-    Exit;
-  { CPython: drop @ : # ? then NFKC-check for /?#@: reappearing.
-    Mapping: fullwidth ASCII forms, the characters whose normal form
-    holds one of these signs, and U+2044. }
-  N := '';
-  { these characters are allowed to stand here }
-  for I := 1 to Length(Netloc) do
-    if not (Netloc[I] in ['@', ':', '#', '?']) then
-      N := N + Netloc[I];
-  Mapped := '';
-  Changed := False;
+  { such a character could hide the real end of the host. The normal form
+    of a longer text has these signs only where a single character has
+    them, so there is no need to normalize it. }
   I := 1;
-  while I <= Length(N) do
+  while I <= Length(Netloc) do
   begin
-    { the first byte tells how many bytes follow }
-    B := Byte(Ord(N[I]));
-    CP := B;
-    Extra := 0;
-    if (B and $E0) = $C0 then
-    begin
-      CP := B and $1F;
-      Extra := 1;
-    end
-    else if (B and $F0) = $E0 then
-    begin
-      CP := B and $0F;
-      Extra := 2;
-    end
-    else if (B and $F8) = $F0 then
-    begin
-      CP := B and $07;
-      Extra := 3;
-    end;
-    if Extra > 0 then
-      for J := 1 to Extra do
-        { each of them adds six bits }
-        if (I + J <= Length(N)) then
-          CP := (CP shl 6) or (Byte(Ord(N[I + J])) and $3F);
-    { a wide form of an ASCII character }
-    if (CP >= $FF01) and (CP <= $FF5E) then
-    begin
-      Mapped := Mapped + Chr(CP - $FEE0);
-      Changed := True;
-    end
-    { signs such as account of; only the forbidden part of the normal form
-      matters here }
-    else if (CP = $2100) or (CP = $2101) or (CP = $2105) or
-      (CP = $2106) then
-    begin
-      Mapped := Mapped + '/';
-      Changed := True;
-    end
-    { signs made of question marks, also small and vertical ones }
-    else if ((CP >= $2047) and (CP <= $2049)) or (CP = $FE16) or
-      (CP = $FE56) then
-    begin
-      Mapped := Mapped + '?';
-      Changed := True;
-    end
-    else if (CP = $2A74) or (CP = $FE13) or (CP = $FE55) then
-    begin
-      Mapped := Mapped + ':';
-      Changed := True;
-    end
-    else if CP = $FE5F then
-    begin
-      Mapped := Mapped + '#';
-      Changed := True;
-    end
-    else if CP = $FE6B then
-    begin
-      Mapped := Mapped + '@';
-      Changed := True;
-    end
-    { the fraction slash }
-    else if CP = $2044 then
-    begin
-      Mapped := Mapped + '/';
-      Changed := True;
-    end
-    else
-      Mapped := Mapped + Copy(N, I, Extra + 1);
-    I := I + Extra + 1;
-  end;
-  S := Mapped;
-  if not Changed then
-    Exit;
-  { such a character could hide the real end of the host }
-  for I := 1 to Length(S) do
-    if S[I] in ['/', '?', '#', '@', ':'] then
+    if not StringX.FmtUtf8Decode(Netloc, I, Cp, Len) then
+      Len := 1
+    else if HidesDelimiter(Cp) then
+      { DOWNPORT: raise -> error code }
       raise EUrlParseError.Create(
         'netloc ''' + Netloc +
         ''' contains invalid characters under NFKC normalization');
+    Inc(I, Len);
+  end;
 end;
 
 { ---- urlsplit / urlparse ---- }
@@ -534,7 +464,6 @@ function MakeParseResult(const Scheme, Netloc, Path, Params, Query,
 procedure AppendStr(var Arr: TStringArray; const S: string); forward;
 function SplitCharStr(const S: string; Sep: Char): TStringArray; forward;
 procedure AppendByte(var Arr: TByteArray; B: Byte); forward;
-function TrimAsciiSpace(const S: string): string; forward;
 
 procedure SplitNetloc(const Url: string; StartPos: Integer;
   out Netloc, Rest: string);
@@ -984,6 +913,11 @@ begin
   Result := U;
 end;
 
+function NetlocHasUsername(const Netloc: string): Boolean;
+begin
+  Result := Pos('@', Netloc) > 0;
+end;
+
 function NetlocPassword(const Netloc: string): string;
 var
   U, P: string;
@@ -1017,10 +951,10 @@ begin
     { the zone of an IPv6 address keeps its case }
     BeforePct := Copy(Hostname, 1, PctPos - 1);
     Zone := Copy(Hostname, PctPos, Length(Hostname));
-    Result := LowerAscii(BeforePct) + Zone;
+    Result := HtmlParser.PyStrLower(BeforePct) + Zone;
   end
   else
-    Result := LowerAscii(Hostname);
+    Result := HtmlParser.PyStrLower(Hostname);
 end;
 
 function NetlocPort(const Netloc: string): Integer;
@@ -1038,7 +972,7 @@ begin
     if not IsDigitCh(PortStr[I]) then
       raise EUrlParseError.Create(Format(
         'Port could not be cast to integer value as %s',
-        [ReprForError(PortStr)]));
+        [StringX.PythonReprStr(PortStr)]));
   V := 0;
   Big := False;
   for I := 1 to Length(PortStr) do
@@ -1073,13 +1007,6 @@ begin
     if Byte(Ord(S[I])) = B then
       Exit(True);
   Result := False;
-end;
-
-function Hex2Lower(B: Byte): string;
-const
-  HD: string = '0123456789abcdef';
-begin
-  Result := HD[(B shr 4) + 1] + HD[(B and 15) + 1];
 end;
 
 function HexUpper2(B: Byte): string;
@@ -1122,9 +1049,49 @@ begin
     Result[I - 1] := Byte(Ord(S[I]));
 end;
 
-function Quote(const S: string; const Safe: string = '/'): string;
+{ Python also takes no name for the usual encoding }
+function IsUtf8Name(const Encoding: string): Boolean;
 begin
-  Result := QuoteFromBytes(StrToByteArray(S), Safe);
+  Result := (Encoding = '') or (LowerAscii(Encoding) = 'utf-8') or
+    (LowerAscii(Encoding) = 'utf8');
+end;
+
+function EncodeText(const S, Encoding, Errors: string): TByteArray;
+begin
+  { these bytes are there already }
+  if IsUtf8Name(Encoding) then
+    Exit(StrToByteArray(S));
+  try
+    Result := Codecs.CodecEncodeText(S, Encoding, Errors);
+  except
+    on E: ECodecsError do
+      { DOWNPORT: raise -> error code }
+      raise EUrlParseError.Create(E.Message);
+  end;
+end;
+
+function DecodeText(const B: TByteArray;
+  const Encoding, Errors: string): string;
+begin
+  try
+    if Encoding = '' then
+      Result := Codecs.CodecDecodeBytes(B, 'utf-8', Errors)
+    else
+      Result := Codecs.CodecDecodeBytes(B, Encoding, Errors);
+  except
+    on E: ECodecsError do
+      { DOWNPORT: raise -> error code }
+      raise EUrlParseError.Create(E.Message);
+  end;
+end;
+
+function Quote(const S: string; const Safe: string = '/';
+  const Encoding: string = 'utf-8'; const Errors: string = 'strict'): string;
+begin
+  { an empty text needs no codec }
+  if S = '' then
+    Exit('');
+  Result := QuoteFromBytes(EncodeText(S, Encoding, Errors), Safe);
 end;
 
 function ReplaceCharAll(const S: string; Old, New: Char): string;
@@ -1138,12 +1105,13 @@ begin
       Result[I] := New;
 end;
 
-function QuotePlus(const S: string; const Safe: string = ''): string;
+function QuotePlus(const S: string; const Safe: string = '';
+  const Encoding: string = 'utf-8'; const Errors: string = 'strict'): string;
 begin
   if Pos(' ', S) = 0 then
-    Exit(Quote(S, Safe));
+    Exit(Quote(S, Safe, Encoding, Errors));
   { the space must survive Quote to become a plus sign }
-  Result := ReplaceCharAll(Quote(S, Safe + ' '), ' ', '+');
+  Result := ReplaceCharAll(Quote(S, Safe + ' ', Encoding, Errors), ' ', '+');
 end;
 
 function UnquoteToBytes(const S: string): TByteArray;
@@ -1177,174 +1145,14 @@ begin
   Arr[High(Arr)] := B;
 end;
 
-procedure DecodeUtf8Run(const B: TByteArray; Strict: Boolean;
-  const Mode: string; var OutStr: string);
-var
-  I, J, Need, SecondMin, SecondMax, CP, Consumed: Integer;
-  ByteVal: Byte;
-  Reason: string;
-  ErrPos, ErrByte: Integer;
-  AppendReplacement: Boolean;
-begin
-  I := 0;
-  while I < Length(B) do
-  begin
-    ByteVal := B[I];
-    { plain ASCII }
-    if ByteVal < 128 then
-    begin
-      OutStr := OutStr + Chr(ByteVal);
-      Inc(I);
-      Continue;
-    end;
-    Need := 0;
-    { the usual range of a second byte; some first bytes allow less }
-    SecondMin := 128;
-    SecondMax := 191;
-    CP := 0;
-    { two bytes }
-    if (ByteVal >= $C2) and (ByteVal <= $DF) then
-    begin
-      Need := 2;
-      CP := ByteVal and $1F;
-    end
-    { three bytes; a smaller second byte would be too long a form }
-    else if ByteVal = $E0 then
-    begin
-      Need := 3;
-      SecondMin := $A0;
-      CP := ByteVal and $0F;
-    end
-    else if (ByteVal >= $E1) and (ByteVal <= $EC) then
-    begin
-      Need := 3;
-      CP := ByteVal and $0F;
-    end
-    { three bytes; a larger second byte would be a surrogate }
-    else if ByteVal = $ED then
-    begin
-      Need := 3;
-      SecondMax := $9F;
-      CP := ByteVal and $0F;
-    end
-    else if (ByteVal >= $EE) and (ByteVal <= $EF) then
-    begin
-      Need := 3;
-      CP := ByteVal and $0F;
-    end
-    { four bytes; again no form that is too long }
-    else if ByteVal = $F0 then
-    begin
-      Need := 4;
-      SecondMin := $90;
-      CP := ByteVal and $07;
-    end
-    else if (ByteVal >= $F1) and (ByteVal <= $F3) then
-    begin
-      Need := 4;
-      CP := ByteVal and $07;
-    end
-    { four bytes; nothing above U+10FFFF }
-    else if ByteVal = $F4 then
-    begin
-      Need := 4;
-      SecondMax := $8F;
-      CP := ByteVal and $07;
-    end
-    { no character begins with this byte }
-    else
-    begin
-      if Strict then
-        raise EUrlParseError.Create(Format(
-          '''utf-8'' codec can''t decode byte 0x%s in position %d: invalid start byte',
-          [Hex2Lower(ByteVal), I]));
-      { U+FFFD stands for what cannot be read }
-      if Mode = 'replace' then
-        OutStr := OutStr + Chr($EF) + Chr($BF) + Chr($BD);
-      Inc(I);
-      Continue;
-    end;
-    { how many bytes were right so far }
-    Consumed := 1;
-    Reason := '';
-    ErrPos := I;
-    for J := 1 to Need - 1 do
-    begin
-      { the text ends in the middle of a character }
-      if I + J >= Length(B) then
-      begin
-        Reason := 'unexpected end of data';
-        Break;
-      end;
-      ByteVal := B[I + J];
-      { only the second byte has special limits }
-      if J = 1 then
-      begin
-        if (ByteVal < SecondMin) or (ByteVal > SecondMax) then
-        begin
-          Reason := 'invalid continuation byte';
-          Break;
-        end;
-      end
-      else if (ByteVal < 128) or (ByteVal > 191) then
-      begin
-        Reason := 'invalid continuation byte';
-        Break;
-      end;
-      CP := (CP shl 6) or (ByteVal and $3F);
-      Inc(Consumed);
-    end;
-    if Reason <> '' then
-    begin
-      if Strict then
-        raise EUrlParseError.Create(Format(
-          '''utf-8'' codec can''t decode byte 0x%s in position %d: %s',
-          [Hex2Lower(B[I]), ErrPos, Reason]));
-      AppendReplacement := (Mode = 'replace');
-      if AppendReplacement then
-        OutStr := OutStr + Chr($EF) + Chr($BF) + Chr($BD);
-      { go on with the byte that was wrong }
-      I := I + Consumed;
-      Continue;
-    end;
-    { the bytes are right and can be copied }
-    for J := 0 to Need - 1 do
-      OutStr := OutStr + Chr(B[I + J]);
-    I := I + Need;
-  end;
-end;
-
-procedure CheckEncodingErrors(const Encoding, Errors: string;
-  out Mode: string);
-var
-  EncLower: string;
-begin
-  EncLower := LowerAscii(Encoding);
-  { only UTF-8 is supported here }
-  if (EncLower <> 'utf-8') and (EncLower <> 'utf8') then
-    raise EUrlParseError.Create(
-      'unsupported encoding (adaptation): ' + Encoding);
-  if Errors = 'replace' then
-    Mode := 'replace'
-  else if Errors = 'ignore' then
-    Mode := 'ignore'
-  else if Errors = 'strict' then
-    Mode := 'strict'
-  else
-    raise EUrlParseError.Create(
-      'unsupported errors handler (adaptation): ' + Errors);
-end;
-
 function Unquote(const S: string; const Encoding: string = 'utf-8';
   const Errors: string = 'replace'): string;
 var
   I, RunStart: Integer;
-  RunBytes: TByteArray;
-  Mode: string;
-  Strict: Boolean;
 begin
-  CheckEncodingErrors(Encoding, Errors, Mode);
-  Strict := (Mode = 'strict');
+  { without a quoted byte there is nothing to decode }
+  if Pos('%', S) = 0 then
+    Exit(S);
   Result := '';
   I := 1;
   while I <= Length(S) do
@@ -1363,8 +1171,8 @@ begin
       RunStart := I;
       while (I <= Length(S)) and (Byte(Ord(S[I])) < 128) do
         Inc(I);
-      RunBytes := UnquoteToBytes(Copy(S, RunStart, I - RunStart));
-      DecodeUtf8Run(RunBytes, Strict, Mode, Result);
+      Result := Result + DecodeText(
+        UnquoteToBytes(Copy(S, RunStart, I - RunStart)), Encoding, Errors);
     end;
   end;
 end;
@@ -1421,75 +1229,102 @@ begin
   Result[High(Result)] := Copy(S, Start, Length(S) - Start + 1);
 end;
 
-function ParseQsl(const Qs: string; KeepBlankValues: Boolean = False;
-  StrictParsing: Boolean = False; const Encoding: string = 'utf-8';
-  const Errors: string = 'replace'; MaxNumFields: Integer = -1;
-  const Separator: string = '&'): TNameValueArray;
+{ parse_qsl for text and for bytes, which are not decoded }
+function ParseFields(const Qs: string; KeepBlankValues,
+  StrictParsing: Boolean; MaxNumFields: Integer; const Separator: string;
+  IsBytes: Boolean; const Encoding, Errors: string): TNameValueArray;
+
+  function Decoded(const S: string): string;
+  var
+    B: TByteArray;
+  begin
+    if not IsBytes then
+      Exit(UnquotePlus(S, Encoding, Errors));
+    B := UnquoteToBytes(ReplaceCharAll(S, '+', ' '));
+    Result := '';
+    SetLength(Result, Length(B));
+    if B <> nil then
+      Move(B[0], Result[1], Length(B));
+  end;
+
 var
   Fields: TStringArray;
-  I, EqPos: Integer;
+  I, Count: Integer;
   Field, Name, Value: string;
   HasEq: Boolean;
-  Mode: string;
 begin
   Result := nil;
   if Separator = '' then
+    { DOWNPORT: raise -> error code }
     raise EUrlParseError.Create('Separator must be of type string or bytes.');
-  CheckEncodingErrors(Encoding, Errors, Mode);
   if Qs = '' then
     Exit;
   if MaxNumFields >= 0 then
   begin
     { before splitting, to save time with hostile input }
     if MaxNumFields < 1 + CountSubstrOccurrences(Qs, Separator) then
+      { DOWNPORT: raise -> error code }
       raise EUrlParseError.Create('Max number of fields exceeded');
   end;
   Fields := SplitBySeparator(Qs, Separator);
+  Count := 0;
+  SetLength(Result, Length(Fields));
   for I := 0 to High(Fields) do
   begin
     Field := Fields[I];
     { an empty field is an error only if asked for }
-    if (Field <> '') or StrictParsing then
+    if (Field = '') and not StrictParsing then
+      Continue;
+    { the value may contain more equals signs }
+    PartitionFirst(Field, '=', Name, Value, HasEq);
+    if (not HasEq) and StrictParsing then
     begin
-      { the value may contain more equals signs }
-      EqPos := Pos('=', Field);
-      HasEq := EqPos > 0;
-      if HasEq then
-      begin
-        Name := Copy(Field, 1, EqPos - 1);
-        Value := Copy(Field, EqPos + 1, Length(Field) - EqPos);
-      end
+      if IsBytes then
+        Field := StringX.PythonReprBytes(Field)
       else
-      begin
-        Name := Field;
-        Value := '';
-      end;
-      if (not HasEq) and StrictParsing then
-        raise EUrlParseError.Create(Format('bad query field: %s',
-          [ReprForError(Field)]));
-      { by default, empty values are left out }
-      if (Value <> '') or KeepBlankValues then
-      begin
-        SetLength(Result, Length(Result) + 1);
-        Result[High(Result)].Name := UnquotePlus(Name, Encoding, Errors);
-        Result[High(Result)].Value := UnquotePlus(Value, Encoding, Errors);
-      end;
+        Field := StringX.PythonReprStr(Field);
+      { DOWNPORT: raise -> error code }
+      raise EUrlParseError.Create('bad query field: ' + Field);
+    end;
+    { by default, empty values are left out }
+    if (Value <> '') or KeepBlankValues then
+    begin
+      Result[Count].Name := Decoded(Name);
+      Result[Count].Value := Decoded(Value);
+      Inc(Count);
     end;
   end;
+  SetLength(Result, Count);
 end;
 
-
-function ParseQs(const Qs: string; KeepBlankValues: Boolean = False;
+function ParseQsl(const Qs: string; KeepBlankValues: Boolean = False;
   StrictParsing: Boolean = False; const Encoding: string = 'utf-8';
   const Errors: string = 'replace'; MaxNumFields: Integer = -1;
-  const Separator: string = '&'): TQueryGroups;
+  const Separator: string = '&'): TNameValueArray;
+begin
+  Result := ParseFields(Qs, KeepBlankValues, StrictParsing, MaxNumFields,
+    Separator, False, Encoding, Errors);
+end;
+
+function ParseQslBytes(const Qs: RawByteString;
+  KeepBlankValues: Boolean = False; StrictParsing: Boolean = False;
+  MaxNumFields: Integer = -1; const Separator: string = '&'): TNameValueArray;
 var
-  Pairs: TNameValueArray;
+  S: string;
+begin
+  { the bytes themselves, whatever code page they claim to have }
+  S := '';
+  SetString(S, PAnsiChar(Qs), Length(Qs));
+  Result := ParseFields(S, KeepBlankValues, StrictParsing, MaxNumFields,
+    Separator, True, '', '');
+end;
+
+{ the values of each name, in the order in which the names came first }
+function GroupPairs(const Pairs: TNameValueArray): TQueryGroups;
+var
   I, J: Integer;
   Existing: Integer;
 begin
-  Pairs := ParseQsl(Qs, KeepBlankValues, StrictParsing, Encoding, Errors,
-    MaxNumFields, Separator);
   Result := nil;
   for I := 0 to High(Pairs) do
   begin
@@ -1511,8 +1346,36 @@ begin
   end;
 end;
 
-function UrlEncode(const Pairs: TNameValueArray;
-  const Safe: string = ''): string;
+function ParseQs(const Qs: string; KeepBlankValues: Boolean = False;
+  StrictParsing: Boolean = False; const Encoding: string = 'utf-8';
+  const Errors: string = 'replace'; MaxNumFields: Integer = -1;
+  const Separator: string = '&'): TQueryGroups;
+begin
+  Result := GroupPairs(ParseQsl(Qs, KeepBlankValues, StrictParsing,
+    Encoding, Errors, MaxNumFields, Separator));
+end;
+
+function ParseQsBytes(const Qs: RawByteString;
+  KeepBlankValues: Boolean = False; StrictParsing: Boolean = False;
+  MaxNumFields: Integer = -1; const Separator: string = '&'): TQueryGroups;
+begin
+  Result := GroupPairs(ParseQslBytes(Qs, KeepBlankValues, StrictParsing,
+    MaxNumFields, Separator));
+end;
+
+{ a text through the quote_via of urlencode }
+function QuoteWith(QuoteVia: TQuoteVia;
+  const S, Safe, Encoding, Errors: string): string;
+begin
+  if QuoteVia = nil then
+    Result := QuotePlus(S, Safe, Encoding, Errors)
+  else
+    Result := QuoteVia(S, Safe, Encoding, Errors);
+end;
+
+function UrlEncode(const Pairs: TNameValueArray; const Safe: string = '';
+  const Encoding: string = 'utf-8'; const Errors: string = 'strict';
+  QuoteVia: TQuoteVia = nil): string;
 var
   I: Integer;
 begin
@@ -1521,13 +1384,16 @@ begin
   begin
     if I > 0 then
       Result := Result + '&';
-    Result := Result + QuotePlus(Pairs[I].Name, Safe) + '=' +
-      QuotePlus(Pairs[I].Value, Safe);
+    Result := Result +
+      QuoteWith(QuoteVia, Pairs[I].Name, Safe, Encoding, Errors) + '=' +
+      QuoteWith(QuoteVia, Pairs[I].Value, Safe, Encoding, Errors);
   end;
 end;
 
 function UrlEncodeDoseq(const Names: TStringArray;
-  const ValueLists: array of TStringArray; const Safe: string = ''): string;
+  const ValueLists: array of TStringArray; const Safe: string = '';
+  const Encoding: string = 'utf-8'; const Errors: string = 'strict';
+  QuoteVia: TQuoteVia = nil): string;
 var
   I, J: Integer;
   K: string;
@@ -1535,51 +1401,164 @@ begin
   Result := '';
   for I := 0 to High(Names) do
   begin
-    K := QuotePlus(Names[I], Safe);
+    K := QuoteWith(QuoteVia, Names[I], Safe, Encoding, Errors);
     { one pair for each value, all with the same name }
     for J := 0 to High(ValueLists[I]) do
     begin
       if Result <> '' then
         Result := Result + '&';
-      Result := Result + K + '=' + QuotePlus(ValueLists[I][J], Safe);
+      Result := Result + K + '=' +
+        QuoteWith(QuoteVia, ValueLists[I][J], Safe, Encoding, Errors);
     end;
+  end;
+end;
+
+function UrlEncodeQuery(const Query: TJsonValue; Doseq: Boolean = False;
+  const Safe: string = ''; const Encoding: string = 'utf-8';
+  const Errors: string = 'strict'; QuoteVia: TQuoteVia = nil): string;
+
+  function Quoted(const S: string): string;
+  begin
+    Result := QuoteWith(QuoteVia, S, Safe, Encoding, Errors);
+  end;
+
+  { adds one pair; both parts are quoted already }
+  procedure Add(const Name, Value: string);
+  begin
+    if Result <> '' then
+      Result := Result + '&';
+    Result := Result + Name + '=' + Value;
+  end;
+
+  procedure AddValue(const Name: string; const Value: TJsonValue);
+  var
+    I: Integer;
+  begin
+    if Doseq and (Value.Kind = jkArray) then
+      for I := 0 to High(Value.Items) do
+        Add(Name, Quoted(StringX.PythonStrOf(Value.Items[I])))
+    { going through a dict gives its names }
+    else if Doseq and (Value.Kind = jkObject) then
+      for I := 0 to High(Value.Keys) do
+        Add(Name, Quoted(Value.Keys[I]))
+    else
+      Add(Name, Quoted(StringX.PythonStrOf(Value)));
+  end;
+
+  { an item that is not a pair }
+  procedure CheckPair(const Item: TJsonValue);
+  begin
+    { DOWNPORT: raise -> error code }
+    if Length(Item.Items) < 2 then
+      raise EUrlParseError.CreateFmt('not enough values to unpack ' +
+        '(expected 2, got %d)', [Length(Item.Items)]);
+    if Length(Item.Items) > 2 then
+      raise EUrlParseError.Create('too many values to unpack (expected 2)');
+  end;
+
+var
+  I: Integer;
+begin
+  Result := '';
+  if Query.Kind = jkObject then
+  begin
+    for I := 0 to High(Query.Keys) do
+      AddValue(Quoted(Query.Keys[I]), Query.Values[I]);
+    Exit;
+  end;
+  { an empty text has nothing wrong in it }
+  if (Query.Kind = jkString) and (Query.StringValue = '') then
+    Exit;
+  { Python looks at the first item only }
+  if (Query.Kind <> jkArray) or ((Length(Query.Items) > 0) and
+    (Query.Items[0].Kind <> jkArray)) then
+    { DOWNPORT: raise -> error code }
+    raise EUrlParseError.Create(
+      'not a valid non-string sequence or mapping object');
+  for I := 0 to High(Query.Items) do
+  begin
+    CheckPair(Query.Items[I]);
+    AddValue(Quoted(StringX.PythonStrOf(Query.Items[I].Items[0])),
+      Query.Items[I].Items[1]);
   end;
 end;
 
 { ---- legacy split helpers ---- }
 
-function Unwrap(const Url: string): string;
+{ the length of the white space at byte I of S, 0 if there is none }
+function SpaceLen(const S: string; I: Integer): Integer;
 var
-  S: string;
+  Cp: Integer;
 begin
-  S := TrimAsciiSpace(Url);
-  { the old way to write a URL in a text }
-  if (Length(S) >= 1) and (S[1] = '<') and (S[Length(S)] = '>') then
-    S := TrimAsciiSpace(Copy(S, 2, Length(S) - 2));
-  if StartsWithStr(S, 'URL:') then
-    S := TrimAsciiSpace(Copy(S, 5, Length(S) - 4));
-  Result := S;
-end;
-
-function IsAsciiSpaceByte(B: Byte): Boolean;
-begin
-  Result := (B = 32) or (B = 9) or (B = 10) or (B = 13) or (B = 11) or (B = 12);
-end;
-
-function TrimAsciiSpace(const S: string): string;
-var
-  Lo, Hi: Integer;
-begin
-  Lo := 1;
-  Hi := Length(S);
-  while (Lo <= Hi) and IsAsciiSpaceByte(Byte(Ord(S[Lo]))) do
-    Inc(Lo);
-  while (Hi >= Lo) and IsAsciiSpaceByte(Byte(Ord(S[Hi]))) do
-    Dec(Hi);
-  if Hi < Lo then
-    Result := ''
+  { the length comes back in Result }
+  if not StringX.FmtUtf8Decode(S, I, Cp, Result) then
+    Exit(0);
+  case Cp of
+    9..13, 28..32, $85, $A0, $1680, $2000..$200A, $2028, $2029, $202F,
+      $205F, $3000: ;
   else
-    Result := Copy(S, Lo, Hi - Lo + 1);
+    { not white space }
+    Result := 0;
+  end;
+end;
+
+{ str.strip }
+function Strip(const S: string): string;
+var
+  First, Last, I, N: Integer;
+begin
+  First := 1;
+  while First <= Length(S) do
+  begin
+    N := SpaceLen(S, First);
+    if N = 0 then
+      Break;
+    Inc(First, N);
+  end;
+  Last := Length(S);
+  while Last >= First do
+  begin
+    { go back to the first byte of the last character }
+    I := Last;
+    while (I > First) and (Ord(S[I]) and $C0 = $80) do
+      Dec(I);
+    if SpaceLen(S, I) <> Last - I + 1 then
+      Break;
+    Last := I - 1;
+  end;
+  Result := Copy(S, First, Last - First + 1);
+end;
+
+function Unwrap(const Url: string): string;
+begin
+  Result := Strip(Url);
+  { the old way to write a URL in a text }
+  if (Length(Result) >= 1) and (Result[1] = '<') and
+    (Result[Length(Result)] = '>') then
+    Result := Strip(Copy(Result, 2, Length(Result) - 2));
+  if StartsWithStr(Result, 'URL:') then
+    Result := Strip(Copy(Result, 5, Length(Result) - 4));
+end;
+
+function ToBytes(const Url: string): string;
+var
+  I: Integer;
+begin
+  for I := 1 to Length(Url) do
+    if Ord(Url[I]) >= 128 then
+      { DOWNPORT: raise -> error code }
+      raise EUrlParseError.Create('URL ' + StringX.PythonReprStr(Url) +
+        ' contains non-ASCII characters');
+  Result := Url;
+end;
+
+function CheckAsciiUrl(const Url: RawByteString): string;
+begin
+  { the bytes themselves, whatever code page they claim to have }
+  Result := '';
+  SetString(Result, PAnsiChar(Url), Length(Url));
+  { the message of the codec has the place of the wrong byte }
+  Result := DecodeText(StrToByteArray(Result), 'ascii', 'strict');
 end;
 
 procedure SplitType(const Url: string; out Scheme, Data: string;
@@ -1597,7 +1576,7 @@ begin
       { a colon at the start is no scheme }
       if I > 1 then
       begin
-        Scheme := LowerAscii(Copy(Url, 1, I - 1));
+        Scheme := HtmlParser.PyStrLower(Copy(Url, 1, I - 1));
         Data := Copy(Url, I + 1, Length(Url) - I);
         Found := True;
       end;
@@ -1667,7 +1646,7 @@ begin
   for I := 1 to Length(After) do
     if not IsDigitCh(After[I]) then
       AllDigits := False;
-  { a colon without a number belongs to the host }
+  { a colon with other text belongs to the host }
   if AllDigits and (After <> '') then
   begin
     HostPart := Before;
@@ -1675,7 +1654,11 @@ begin
   end
   else
   begin
-    HostPart := Host;
+    { a colon with nothing behind it goes away }
+    if After = '' then
+      HostPart := Before
+    else
+      HostPart := Host;
     { no port after all }
     Found := False;
   end;
@@ -1710,7 +1693,11 @@ begin
     begin
       V := 0;
       for I := 1 to Length(After) do
-        V := V * 10 + (Ord(After[I]) - Ord('0'));
+        { a longer number stays at the largest one }
+        if V > (MaxInt - 9) div 10 then
+          V := MaxInt
+        else
+          V := V * 10 + (Ord(After[I]) - Ord('0'));
       Port := V;
     end
     else

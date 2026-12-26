@@ -15,8 +15,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| full | 32 | repo port documents complete in-scope API |
-| subset | 105 | partial repo port; documented gaps remain |
+| full | 34 | repo port documents complete in-scope API |
+| subset | 103 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 6 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 0 | portable core possible; OS/external backend needed |
@@ -76,7 +76,7 @@ Total inventoried public module names: **212**.
 | `ctypes` | RTL already | — | DynLibs | FPC native FFI + DynLibs; no Python ctypes API match | curated FPC RTL/FCL |
 | `curses` | subset | solid | Curses | the module, panels, textpad and ascii, translated over the ncurses library of the system (none on Windows, as in Python); terminfo reader without a library | units/fpc + per-unit NOTICE/header |
 | `dataclasses` | subset | solid | Dataclasses | _process_class and helpers translated over the PyObjects model, which runs dataclasses.py's definitions: @dataclass/field/fields/is_dataclass/make_dataclass with CPython's signatures, reprs, hash table, frozen/kw_only/slots and errors; 495 CPython steps; plus the TJsonValue instance API; instances of model classes not made, per NOTICE | units/fpc + per-unit NOTICE/header |
-| `datetime` | subset | solid | DateTimeX | naive + fixed-offset (to the microsecond); C-module timedelta, fromisoformat and strptime; strftime with glibc's flags and widths; isocalendar/ctime/combine; unit DateTimeLocal: local-time timestamps, astimezone, fold; 8700 CPython goldens; no tzinfo subclasses | units/fpc + per-unit NOTICE/header |
+| `datetime` | subset | solid | DateTimeX/DateTimeTz | naive + fixed-offset (to the microsecond); C-module timedelta, fromisoformat and strptime; strftime with glibc's flags and widths; isocalendar/ctime/combine; unit DateTimeLocal: local-time timestamps, astimezone, fold; unit DateTimeTz: tzinfo subclasses of the program, timezone with a name, aware datetime and time with fold; 12800 CPython goldens; no hash and pickle | units/fpc + per-unit NOTICE/header |
 | `dbm` | subset | solid | Dbm | dbm.dumb format + whichdb/open dispatch; 900 CPython session goldens incl. file bytes; gnu/ndbm recognized only per NOTICE | units/fpc + per-unit NOTICE/header |
 | `decimal` | subset | solid | DecimalX | translation of Lib/_pydecimal.py: every Decimal and Context method, signals/flags/traps, exp/ln/log10/power, formatting; 9000 CPython goldens; typed operands per NOTICE | units/fpc + per-unit NOTICE/header |
 | `difflib` | full | solid | DiffLib | SequenceMatcher, get_close_matches, Differ/ndiff/restore, unified/context_diff, diff_bytes, HtmlDiff; see NOTICE | units/fpc + per-unit NOTICE/header |
@@ -104,9 +104,9 @@ Total inventoried public module names: **212**.
 | `graphlib` | full | solid | GraphLib | TopologicalSorter for any node type (generic, hash/eq/repr functions) + CycleError; materialized static_order; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `grp` | full | solid | GrpX | getgrgid, getgrnam, getgrall, struct_group; Unix, as in Python | units/fpc + per-unit NOTICE/header |
 | `gzip` | subset | solid | GzipX | compress/decompress + GzipFile; byte-identical via libz; 1500 CPython goldens | units/fpc + per-unit NOTICE/header |
-| `hashlib` | subset | solid | HashLib | MD5/SHA family/SHA3/SHAKE/BLAKE2 cores, pbkdf2, scrypt; no OpenSSL-only digests | units/fpc + per-unit NOTICE/header |
+| `hashlib` | full | solid | HashLib | every digest that Python has with OpenSSL 3.5 (MD5/SHA family/SHA3/SHAKE/BLAKE2/RIPEMD-160/SM3) under all its names, pbkdf2, scrypt with maxmem, file_digest; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `heapq` | full | solid | Heap | Double core + generic veneer (any type, comparator for key=) incl. merge/nlargest/nsmallest; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `hmac` | subset | solid | HashLib | HMAC + compare_digest over THashState | units/fpc + per-unit NOTICE/header |
+| `hmac` | full | solid | HashLib | new with a name or a function, digest, compare_digest, copy, name | units/fpc + per-unit NOTICE/header |
 | `html` | full | solid | Html | escape/unescape with the full html5 table; html.entities whole (HtmlEntities) | units/fpc + per-unit NOTICE/header |
 | `http` | subset | solid | Http/HttpClient/HttpServer/CookieJar | HTTPStatus/HTTPMethod + cookies (Http); http.client over real sockets and TLS (HttpClient); http.server HTTPServer/ThreadingHTTPServer/BaseHTTPRequestHandler/SimpleHTTPRequestHandler/CGIHTTPRequestHandler (HttpServer); http.cookiejar (CookieJar), 673 CPython scripts; the command line of http.server | units/fpc + per-unit NOTICE/header |
 | `idlelib` | out of scope | — | — | not currently targeted | curated scope |
@@ -230,7 +230,7 @@ Total inventoried public module names: **212**.
 | `typing` | subset | solid | Typing | typing.py on the object model: forms, TypeVar, ParamSpec/Concatenate, TypeVarTuple/Unpack, Generic, runtime-checkable Protocol, TypedDict, NamedTuple, overload, override, no_type_check, NewType, TypeAliasType and the type statement, dataclass_transform, get_origin/get_args/get_type_hints, plus a TExpr data model; no type parameters of functions and classes; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `unicodedata` | full | solid | UnicodeDataX | whole module with character names, normalization and ucd_3_2_0; tables from CPython 3.12.13 | units/fpc + per-unit NOTICE/header |
 | `unittest` | subset | usable | UnitTest | TestCase with all assertions, suites, results, the text runner and its command line, IsolatedAsyncioTestCase and unittest.mock with AsyncMock (units UnitTest, Mock and UnitTestAsync); 1037 CPython results; no discovery by file, no create_autospec | units/fpc + per-unit NOTICE/header |
-| `urllib` | subset | solid | UrlParser/UrlRequest/RobotParser | urllib.parse subset (split/parse/join/quote/qsl); urllib.request, error and response with every handler, against 464 CPython steps; urllib.robotparser (RobotParser), 400 CPython files; no URLopener | units/fpc + per-unit NOTICE/header |
+| `urllib` | subset | solid | UrlParser/UrlRequest/RobotParser | urllib.parse with every encoding, quote_via and bytes queries, 3400 CPython goldens; urllib.request, error and response with every handler, against 464 CPython steps; urllib.robotparser (RobotParser), 400 CPython files; no URLopener | units/fpc + per-unit NOTICE/header |
 | `uu` | out of scope | — | — | not currently targeted | curated scope |
 | `uuid` | RTL already | — | UUID/SysUtils | FPC UUID + GUID helpers; not full Python uuid API | curated FPC RTL/FCL |
 | `venv` | out of scope | — | — | not currently targeted | curated scope |
@@ -248,7 +248,7 @@ Total inventoried public module names: **212**.
 | `zipfile` | subset | solid | ZipFileX/ZipPath | ZipFile/ZipInfo/ZipExtFile translated: stored/deflated/bzip2/lzma, zip64 read+write, ZipCrypto reads, extract; CPython goldens; warnings, output that cannot seek; the command line; zipfile.Path (ZipPath); no PyZipFile | units/fpc + per-unit NOTICE/header |
 | `zipimport` | subset | usable | ZipImport | Lib/zipimport.py translated: zipimporter as path hook, finder and loader, the directory cache, .pyc checks against the source; running code as in importlib | units/fpc + per-unit NOTICE/header |
 | `zlib` | RTL already | — | zlib | FPC shipped unit name match; API parity not claimed | curated FPC RTL/FCL |
-| `zoneinfo` | subset | solid | ZoneInfo | TZif parse + PEP 495 lookup + POSIX footer rules + ZoneInfo(key) cache; 4800 CPython goldens; host TZPATH backend (no tzdata package) | units/fpc + per-unit NOTICE/header |
+| `zoneinfo` | subset | solid | ZoneInfo | TZif parse + PEP 495 lookup + POSIX footer rules + ZoneInfo(key) cache; 4800 CPython goldens; as a tzinfo in the unit ZoneInfoTz; host TZPATH backend (no tzdata package) | units/fpc + per-unit NOTICE/header |
 
 ## Support units
 
