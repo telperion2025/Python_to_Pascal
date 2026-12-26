@@ -1,0 +1,68 @@
+# A made-up /dev and /sys for the test of ComPorts: f is a file with one line,
+# d a directory, l a link. Original data.
+f|dev/ttyACM0|
+f|dev/ttyACM1|
+f|dev/ttyACM10|
+f|dev/ttyUSB0|
+f|dev/ttyUSB1|
+f|dev/ttyAMA0|
+f|dev/ttyS0|
+f|dev/ttyS1|
+f|dev/null|
+# an Arduino Uno
+d|sys/bus/usb
+d|sys/bus/usb-serial
+d|sys/bus/amba
+d|sys/bus/platform
+d|sys/bus/pnp
+l|sys/devices/usb1/1-1/1-1:1.0/subsystem|sys/bus/usb
+f|sys/devices/usb1/1-1/idVendor|2341
+f|sys/devices/usb1/1-1/idProduct|0043
+f|sys/devices/usb1/1-1/serial|75830303934351E0D0A1
+f|sys/devices/usb1/1-1/manufacturer|Arduino (www.arduino.cc)
+f|sys/devices/usb1/1-1/bNumInterfaces| 2
+l|sys/class/tty/ttyACM0/device|sys/devices/usb1/1-1/1-1:1.0
+# a micro:bit, whose interface has a name
+l|sys/devices/usb1/1-2/1-2:1.1/subsystem|sys/bus/usb
+f|sys/devices/usb1/1-2/idVendor|0d28
+f|sys/devices/usb1/1-2/idProduct|0204
+f|sys/devices/usb1/1-2/serial|9904360259864e45
+f|sys/devices/usb1/1-2/manufacturer|Arm
+f|sys/devices/usb1/1-2/product|BBC micro:bit CMSIS-DAP
+f|sys/devices/usb1/1-2/bNumInterfaces| 4
+f|sys/devices/usb1/1-2/1-2:1.1/interface|mbed Serial Port
+l|sys/class/tty/ttyACM1/device|sys/devices/usb1/1-2/1-2:1.1
+# a Pico
+l|sys/devices/usb1/1-3/1-3:1.0/subsystem|sys/bus/usb
+f|sys/devices/usb1/1-3/idVendor|2e8a
+f|sys/devices/usb1/1-3/idProduct|0005
+f|sys/devices/usb1/1-3/serial|e6614c775b8b4a35
+f|sys/devices/usb1/1-3/manufacturer|MicroPython
+f|sys/devices/usb1/1-3/product|Board in FS mode
+f|sys/devices/usb1/1-3/bNumInterfaces| 2
+l|sys/class/tty/ttyACM10/device|sys/devices/usb1/1-3/1-3:1.0
+# an ESP32 behind a CP2102, on a hub
+l|sys/devices/usb1/1-4/1-4.2/1-4.2:1.0/ttyUSB0/subsystem|sys/bus/usb-serial
+f|sys/devices/usb1/1-4/1-4.2/idVendor|10c4
+f|sys/devices/usb1/1-4/1-4.2/idProduct|ea60
+f|sys/devices/usb1/1-4/1-4.2/serial|0001
+f|sys/devices/usb1/1-4/1-4.2/manufacturer|Silicon Labs
+f|sys/devices/usb1/1-4/1-4.2/product|CP2102 USB to UART Bridge Controller
+f|sys/devices/usb1/1-4/1-4.2/bNumInterfaces| 1
+l|sys/class/tty/ttyUSB0/device|sys/devices/usb1/1-4/1-4.2/1-4.2:1.0/ttyUSB0
+# a CH340, which has no serial number
+l|sys/devices/usb1/1-5/1-5:1.0/ttyUSB1/subsystem|sys/bus/usb-serial
+f|sys/devices/usb1/1-5/idVendor|1a86
+f|sys/devices/usb1/1-5/idProduct|7523
+f|sys/devices/usb1/1-5/product|USB Serial
+f|sys/devices/usb1/1-5/bNumInterfaces| 1
+l|sys/class/tty/ttyUSB1/device|sys/devices/usb1/1-5/1-5:1.0/ttyUSB1
+# the pins of a Raspberry Pi
+l|sys/devices/soc/fe201000.serial/subsystem|sys/bus/amba
+l|sys/class/tty/ttyAMA0/device|sys/devices/soc/fe201000.serial
+# a card in the computer, and a port that is not there
+l|sys/devices/pnp0/00:05/subsystem|sys/bus/pnp
+f|sys/devices/pnp0/00:05/id|PNP0501
+l|sys/class/tty/ttyS0/device|sys/devices/pnp0/00:05
+l|sys/devices/platform/serial8250/subsystem|sys/bus/platform
+l|sys/class/tty/ttyS1/device|sys/devices/platform/serial8250
