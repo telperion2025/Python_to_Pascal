@@ -1659,8 +1659,15 @@ required before breadth elsewhere but may be revisited when scheduled.
   attributes, terminals, sessions, the scheduler), OsPopen (os.popen and
   os.fdopen) and LoggingListen (logging.config.listen). Encodings gave wrong
   bytes for some characters of Shift_JIS, CP932, EUC-JP, EUC-KR and Big5,
-  and OsPath lost a little memory at every call; both are fixed. 14 CJK
-  codecs of Python are still missing in Encodings.
+  and OsPath lost a little memory at every call; both are fixed.
+- **CJK codecs** (2026-12-26): the new unit CjkCodecs is a translation of
+  Modules/cjkcodecs of CPython 3.12.13 with all 24 codecs and the tables of
+  its headers. It replaces the older code in Encodings, which had ten of
+  them, and adds gb18030, cp949, cp950, big5hkscs, shift_jis_2004,
+  euc_jis_2004, shift_jisx0213, euc_jisx0213, iso2022_kr, iso2022_jp_1, _2,
+  _3, _2004 and _ext. The idna codec got its incremental encoder and decoder,
+  and Codecs knows all names of encodings/aliases.py. The encodings package
+  now lacks only mbcs and oem, which are for Windows.
 
 ## Roadmap priorities (2026-12-11 review)
 

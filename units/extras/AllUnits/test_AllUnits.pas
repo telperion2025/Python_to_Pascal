@@ -75,6 +75,7 @@ uses
   CalendarLocale, CookieJar, LoggingNet, RobotParser,
   Bz2X, Mock, PyArgs, QueueX, UnitTest,
   UnicodeDataX, OsPosix, OsPopen, LoggingListen,
+  CjkCodecs,
   Algorithms, EventSourcing, Observables, Resilience,
   ExcelX, StatFiles, RFiles,
   MsgPack, SnappyX, Lz4X, Arrow, Parquet, DeltaLake,
