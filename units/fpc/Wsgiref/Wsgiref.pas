@@ -529,6 +529,7 @@ uses
 
 { ---- helpers ---- }
 
+{ bytes and byte strings with the same content }
 function BytesOf(const S: RawByteString): TByteArray;
 begin
   Result := nil;
@@ -557,6 +558,7 @@ begin
   I := 1;
   while I <= Length(S) do
   begin
+    { the first byte tells how many follow }
     B := Ord(S[I]);
     if B < $80 then
     begin
@@ -579,6 +581,7 @@ begin
       Need := 1;
     end;
     Inc(I);
+    { six bits from each byte that follows; the text may be cut off }
     while (Need > 0) and (I <= Length(S)) do
     begin
       CP := (CP shl 6) or (Ord(S[I]) and $3F);
@@ -591,6 +594,7 @@ begin
   SetLength(Result, N);
 end;
 
+{ the UTF-8 bytes of one code point }
 function Utf8Of(CP: Int64): string;
 begin
   if CP < $80 then
@@ -615,6 +619,7 @@ var
 begin
   Result := '';
   I := 1;
+  { characters that are not ASCII pass through }
   while I <= Length(S) do
     if Ord(S[I]) >= 128 then
     begin
@@ -622,6 +627,7 @@ begin
       Inc(I);
     end
     else
+    { a run of ASCII: %XX gives a byte, and each byte is one character }
     begin
       RunStart := I;
       while (I <= Length(S)) and (Ord(S[I]) < 128) do
@@ -643,6 +649,7 @@ var
   I: Integer;
   CP: Int64;
 begin
+  { letters outside ASCII need the tables; most texts have none }
   for I := 1 to Length(S) do
     if Ord(S[I]) >= $80 then
     begin
@@ -670,6 +677,7 @@ begin
   Result := CaseS(S, True);
 end;
 
+{ whether S begins, or below ends, with the other text }
 function StartsWith(const S, Prefix: string): Boolean;
 begin
   Result := System.Copy(S, 1, Length(Prefix)) = Prefix;
@@ -681,6 +689,7 @@ begin
     (System.Copy(S, Length(S) - Length(Suffix) + 1, MaxInt) = Suffix);
 end;
 
+{ str.split with a separator: empty parts are kept }
 function SplitStr(const S, Sep: string): TStringArray;
 var
   Rest: string;
@@ -713,6 +722,7 @@ begin
   end;
 end;
 
+{ posixpath.normpath, on all systems, for this is about URLs }
 function PosixNormPath(const P: string): string;
 var
   L: TPathLib;
@@ -731,12 +741,14 @@ begin
   Result := QuoteFromBytes(CodecEncodeText(S, 'latin-1', 'strict'), Safe);
 end;
 
+{ one header, made in an expression }
 function WsgiHeader(const Name, Value: string): TWsgiHeader;
 begin
   Result.Name := Name;
   Result.Value := Value;
 end;
 
+{ a value of the environment that is a text }
 function WsgiStr(const S: string): TWsgiValue;
 begin
   Result := Default(TWsgiValue);
@@ -744,6 +756,7 @@ begin
   Result.S := S;
 end;
 
+{ repr of a value, as the demo application and the errors show it }
 function WsgiValueRepr(const V: TWsgiValue): string;
 var
   I: Integer;
@@ -765,6 +778,7 @@ begin
             Result := Result + ', ';
           Result := Result + IntToStr(V.Tuple[I]);
         end;
+        { Python writes a tuple of one item with a comma }
         if Length(V.Tuple) = 1 then
           Result := Result + ',';
         Result := Result + ')';
@@ -788,6 +802,7 @@ end;
 
 { ---- TWsgiEnviron ---- }
 
+{ a plain search: an environment has few keys and keeps their order }
 function TWsgiEnviron.IndexOf(const Key: string): Integer;
 var
   I: Integer;
@@ -808,6 +823,7 @@ begin
   Result := IndexOf(Key) >= 0;
 end;
 
+{ environ[key]: KeyError when it is missing }
 function TWsgiEnviron.Item(const Key: string): TWsgiValue;
 var
   I: Integer;
@@ -830,6 +846,7 @@ begin
     V := Default(TWsgiValue);
 end;
 
+{ the value as text; other kinds give their repr }
 function TWsgiEnviron.Str(const Key: string): string;
 var
   V: TWsgiValue;
@@ -854,6 +871,7 @@ begin
     Result := WsgiValueRepr(V);
 end;
 
+{ a new key goes to the end, as in a dict }
 procedure TWsgiEnviron.SetValue(const Key: string; const V: TWsgiValue);
 var
   I: Integer;
@@ -869,6 +887,7 @@ begin
   FValues[I] := V;
 end;
 
+{ one setter for each kind of value }
 procedure TWsgiEnviron.SetStr(const Key, V: string);
 begin
   SetValue(Key, WsgiStr(V));
@@ -927,6 +946,7 @@ begin
   SetValue(Key, W);
 end;
 
+{ only when the key is not there yet }
 procedure TWsgiEnviron.SetDefault(const Key: string; const V: TWsgiValue);
 begin
   if not Contains(Key) then
@@ -945,6 +965,7 @@ begin
   I := IndexOf(Key);
   if I < 0 then
     raise EPyKeyError.Create(PythonReprStr(Key));
+  { close the gap, so that the order of the others stays }
   for J := I to High(FKeys) - 1 do
   begin
     FKeys[J] := FKeys[J + 1];
@@ -960,6 +981,7 @@ begin
   FValues := nil;
 end;
 
+{ a copy has values of its own, but the same objects }
 function TWsgiEnviron.Copy: TWsgiEnviron;
 begin
   Result := TWsgiEnviron.Create;
@@ -994,6 +1016,7 @@ begin
   Result := System.Copy(FKeys);
   { sorted() compares str by code point, which is the order of the
     UTF-8 bytes }
+  { insertion sort is enough for a few dozen keys }
   for I := 1 to High(Result) do
   begin
     J := I;
@@ -1009,6 +1032,7 @@ end;
 
 { ---- iterables ---- }
 
+{ what an application returns need not know its length }
 function TWsgiIterable.TryLen(out N: Integer): Boolean;
 begin
   N := 0;
@@ -1020,6 +1044,7 @@ begin
   Result := False;
 end;
 
+{ nothing to close unless a descendant says so }
 procedure TWsgiIterable.Close;
 begin
 end;
@@ -1034,6 +1059,7 @@ begin
     FItems[I] := Items[I];
 end;
 
+{ the parts in turn, then False }
 function TWsgiList.Next(out Data: RawByteString): Boolean;
 begin
   Result := FPos < Length(FItems);
@@ -1046,6 +1072,7 @@ begin
     Data := '';
 end;
 
+{ a list knows its length, which gives the Content-Length }
 function TWsgiList.TryLen(out N: Integer): Boolean;
 begin
   N := Length(FItems);
@@ -1061,6 +1088,7 @@ begin
   FBlksize := Blksize;
 end;
 
+{ one block after the other; an empty one is the end of the file }
 function TFileWrapper.Next(out Data: RawByteString): Boolean;
 begin
   Data := StrOf(FFilelike.Read(FBlksize));
@@ -1079,6 +1107,7 @@ begin
     FFilelike.Close;
 end;
 
+{ guess_scheme: the web server sets HTTPS for a secure connection }
 function GuessScheme(Environ: TWsgiEnviron): string;
 var
   V: TWsgiValue;
@@ -1090,15 +1119,18 @@ begin
     Result := 'http';
 end;
 
+{ application_uri: the address up to the application, without PATH_INFO }
 function ApplicationUri(Environ: TWsgiEnviron): string;
 var
   Url: string;
 begin
   Url := Environ.Str('wsgi.url_scheme') + '://';
+  { the Host header has the port with it }
   if Environ.GetStr('HTTP_HOST') <> '' then
     Url := Url + Environ.Str('HTTP_HOST')
   else
   begin
+    { without the header: name and port, unless the port is the usual one }
     Url := Url + Environ.Str('SERVER_NAME');
     if Environ.Str('wsgi.url_scheme') = 'https' then
     begin
@@ -1115,12 +1147,14 @@ begin
   Result := Url;
 end;
 
+{ request_uri: the full address of the request }
 function RequestUri(Environ: TWsgiEnviron; IncludeQuery: Boolean): string;
 var
   Url, PathInfo: string;
 begin
   Url := ApplicationUri(Environ);
   PathInfo := QuoteLatin1(Environ.GetStr('PATH_INFO', ''), '/;=,');
+  { the application part ended with a slash already }
   if Environ.GetStr('SCRIPT_NAME') = '' then
     Url := Url + System.Copy(PathInfo, 2, MaxInt)
   else
@@ -1130,6 +1164,7 @@ begin
   Result := Url;
 end;
 
+{ shift_path_info: moves one name from PATH_INFO to SCRIPT_NAME }
 function ShiftPathInfo(Environ: TWsgiEnviron; out Name: string): Boolean;
 var
   PathInfo, ScriptName: string;
@@ -1155,11 +1190,13 @@ begin
   if Length(PathParts) < 2 then
     raise EPyIndexError.Create('list index out of range');
   Name := PathParts[1];
+  { PATH_INFO keeps the parts that are left }
   System.Delete(PathParts, 1, 1);
   ScriptName := Environ.GetStr('SCRIPT_NAME', '');
   ScriptName := PosixNormPath(ScriptName + '/' + Name);
   if EndsWith(ScriptName, '/') then
     ScriptName := System.Copy(ScriptName, 1, Length(ScriptName) - 1);
+  { a path that ended with a slash still does }
   if (Name = '') and not EndsWith(ScriptName, '/') then
     ScriptName := ScriptName + '/';
 
@@ -1178,6 +1215,7 @@ var
     StringIO(), freed at the end }
   TestingStreams: TList;
 
+{ values for tests: only what is missing is filled in }
 procedure SetupTestingDefaults(Environ: TWsgiEnviron);
 var
   V: TWsgiValue;
@@ -1190,6 +1228,7 @@ begin
   Environ.SetDefaultStr('HTTP_HOST', Environ.Str('SERVER_NAME'));
   Environ.SetDefaultStr('REQUEST_METHOD', 'GET');
 
+  { only both together, since one follows from the other }
   if not Environ.Contains('SCRIPT_NAME') and
     not Environ.Contains('PATH_INFO') then
   begin
@@ -1206,6 +1245,7 @@ begin
   if not Environ.Contains('wsgi.multiprocess') then
     Environ.SetInt('wsgi.multiprocess', 0);
 
+  { empty streams, which live until the end of the program }
   if not Environ.Contains('wsgi.input') then
   begin
     B := TBytesIO.Create;
@@ -1227,7 +1267,9 @@ begin
     Environ.SetDefaultStr('SERVER_PORT', '443');
 end;
 
+{ is_hop_by_hop: headers between two neighbours only, which the server }
 function IsHopByHop(const HeaderName: string): Boolean;
+{ and not the application must set }
 var
   L: string;
 begin
@@ -1241,6 +1283,7 @@ end;
 { ---- headers.py ---- }
 
 { tspecials = re.compile(r'[ \(\)<>@,;:\\"/\[\]\?=]') }
+{ whether the value of a parameter needs quotes }
 function HasTSpecials(const S: string): Boolean;
 var
   I: Integer;
@@ -1262,6 +1305,7 @@ begin
   begin
     if Quote or HasTSpecials(Value) then
     begin
+      { a backslash first, for the quotes get backslashes too }
       V := StringReplace(Value, '\', '\\', [rfReplaceAll]);
       V := StringReplace(V, '"', '\"', [rfReplaceAll]);
       Result := Format('%s="%s"', [Param, V]);
@@ -1278,6 +1322,7 @@ begin
   Create(nil);
 end;
 
+{ works on a copy of the list; bad headers are refused here }
 constructor THeaders.Create(const Headers: TWsgiHeaderList);
 var
   I: Integer;
@@ -1291,6 +1336,7 @@ begin
   end;
 end;
 
+{ control characters could split a header; a tab is allowed in values }
 function THeaders.ConvertStringType(const Value: string; IsName: Boolean):
   string;
 var
@@ -1313,6 +1359,7 @@ begin
   Result := Length(FHeaders);
 end;
 
+{ a header that is set replaces all of the same name }
 procedure THeaders.SetItem(const Name, Val: string);
 var
   I: Integer;
@@ -1326,6 +1373,7 @@ begin
   FHeaders[I] := H;
 end;
 
+{ takes out all headers of the name; none is no error }
 procedure THeaders.DelItem(const Name: string);
 var
   N: string;
@@ -1340,6 +1388,7 @@ begin
   FHeaders := Kept;
 end;
 
+{ the first header of the name, in any case of the letters }
 function THeaders.TryGet(const Name: string; out Value: string): Boolean;
 var
   N: string;
@@ -1369,6 +1418,7 @@ begin
   Result := TryGet(Name, V);
 end;
 
+{ get_all: the values of all headers of the name }
 function THeaders.GetAll(const Name: string): TStringArray;
 var
   N: string;
@@ -1401,11 +1451,13 @@ begin
     Result[I] := FHeaders[I].Value;
 end;
 
+{ a copy, which the caller may change }
 function THeaders.Items: TWsgiHeaderList;
 begin
   Result := System.Copy(FHeaders);
 end;
 
+{ repr of a list of pairs }
 function HeaderListRepr(const L: TWsgiHeaderList): string;
 var
   I: Integer;
@@ -1423,10 +1475,12 @@ end;
 
 function THeaders.Repr: string;
 begin
+  { the name of the class without the T in front }
   Result := Format('%s(%s)', [System.Copy(ClassName, 2, MaxInt),
     HeaderListRepr(FHeaders)]);
 end;
 
+{ the headers as they are sent, with the empty line at the end }
 function THeaders.AsString: string;
 var
   I: Integer;
@@ -1438,11 +1492,13 @@ begin
   Result := Result + #13#10;
 end;
 
+{ the wire has one byte per character }
 function THeaders.AsBytes: RawByteString;
 begin
   Result := StrOf(CodecEncodeText(AsString, 'iso-8859-1', 'strict'));
 end;
 
+{ adds the header only when the name is missing }
 function THeaders.SetDefault(const Name, Value: string): string;
 var
   I: Integer;
@@ -1456,6 +1512,7 @@ begin
   Result := Value;
 end;
 
+{ add_header: a value and parameters, joined with semicolons }
 procedure THeaders.AddHeader(const Name: string; HasValue: Boolean;
   const Value: string; const ParamNames, ParamValues: array of string;
   const ParamHas: array of Boolean);
@@ -1470,9 +1527,11 @@ begin
     V := ConvertStringType(Value, False);
     Parts := System.Concat(Parts, [V]);
   end;
+  { a name in Python can't have a dash, so an underscore stands for it }
   for I := 0 to High(ParamNames) do
   begin
     K := ConvertStringType(ParamNames[I], True);
+    { a parameter without a value is only its name }
     if not ParamHas[I] then
       Parts := System.Concat(Parts, [StringReplace(K, '_', '-',
         [rfReplaceAll])])
@@ -1497,12 +1556,14 @@ end;
 
 { ---- handlers.py ---- }
 
+{ the names are English in every locale }
 const
   WeekdayName: array[0..6] of string =
     ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun');
   MonthName: array[1..12] of string = ('Jan', 'Feb', 'Mar', 'Apr', 'May',
     'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec');
 
+{ format_date_time: the date for the Date header }
 function FormatDateTime(Timestamp: Double): string;
 var
   T, Days, Secs, Z, Era, Doe, Yoe, Doy, Mp, Y, M, D, Wd: Int64;
@@ -1519,17 +1580,22 @@ begin
     Dec(Days);
   end;
   { the civil date of a day count }
+  { count from 1 March of the year 0, so that a leap day is the last one }
   Z := Days + 719468;
+  { an era is 400 years, always of 146097 days }
   if Z >= 0 then
     Era := Z div 146097
   else
     Era := (Z - 146096) div 146097;
   Doe := Z - Era * 146097;
+  { the year of the era and the day of the year from the day of the era }
   Yoe := (Doe - Doe div 1460 + Doe div 36524 - Doe div 146096) div 365;
   Y := Yoe + Era * 400;
   Doy := Doe - (365 * Yoe + Yoe div 4 - Yoe div 100);
+  { months of 30 and 31 days in a pattern that repeats after 5 months }
   Mp := (5 * Doy + 2) div 153;
   D := Doy - (153 * Mp + 2) div 5 + 1;
+  { March is 0 here; January and February belong to the next year }
   if Mp < 10 then
     M := Mp + 3
   else
@@ -1544,7 +1610,9 @@ begin
     D, MonthName[M], Y, Secs div 3600, Secs div 60 mod 60, Secs mod 60]);
 end;
 
+{ is_request and the prefixes below: the variables with parts of the }
 function IsRequest(const K: string): Boolean;
+{ request in them, which hold bytes rather than text }
 begin
   Result := (K = 'SCRIPT_NAME') or (K = 'PATH_INFO') or
     (K = 'QUERY_STRING') or (K = 'REQUEST_METHOD') or (K = 'AUTH_TYPE') or
@@ -1555,10 +1623,12 @@ end;
 function NeedsTranscode(const K: string): Boolean;
 begin
   Result := IsRequest(K) or StartsWith(K, 'HTTP_') or
+    { a server that redirects puts REDIRECT_ before the old names }
     StartsWith(K, 'SSL_') or (StartsWith(K, 'REDIRECT_') and
     NeedsTranscode(System.Copy(K, 10, MaxInt)));
 end;
 
+{ read_environ: the environment with those variables as latin-1 text }
 function ReadEnviron: TWsgiEnviron;
 var
   Keys, Values: TStringArray;
@@ -1621,15 +1691,18 @@ var
   StdStreams: array[0..2] of TIOBase;
   StdLock: TRTLCriticalSection;
 
+{ the environment as it was when the program began }
 function BaseOsEnviron: TWsgiEnviron;
 begin
   Result := ProcessEnviron;
 end;
 
+{ sys.stdin.buffer and the others: made at the first use, then shared }
 function SysStdinBuffer: TBinaryIOBase;
 begin
   EnterCriticalSection(StdLock);
   try
+    { without closing the descriptor, for it belongs to the program }
     if StdStreams[0] = nil then
       StdStreams[0] := IoOpenFd(StdInputHandle, 'rb', -1, '', '',
         NewlineNone, False);
@@ -1657,6 +1730,7 @@ begin
   EnterCriticalSection(StdLock);
   try
     if StdStreams[2] = nil then
+      { not buffered, and a character that can't be written is escaped }
       StdStreams[2] := TTextIOWrapper.Create(TBinaryIOBase(IoOpenFd(
         StdErrorHandle, 'wb', 0, '', '', NewlineNone, False)), 'utf-8',
         'backslashreplace', NewlineNone, True);
@@ -1666,6 +1740,7 @@ begin
   end;
 end;
 
+{ the application gets the same method for each request }
 constructor TBaseHandler.Create;
 begin
   inherited Create;
@@ -1719,6 +1794,7 @@ begin
     FreeAndNil(FResult);
     FResult := Application(FEnviron, FStartResponse);
     FinishResponse;
+  { a client that went away is no error to report }
   except
     on E: EPyConnectionAbortedError do
       { We expect the client to close the connection abruptly from time
@@ -1739,6 +1815,7 @@ begin
   end;
 end;
 
+{ the environment of one request: the system's, the request's and WSGI's }
 procedure TBaseHandler.SetupEnviron;
 var
   Env: TWsgiEnviron;
@@ -1750,6 +1827,7 @@ begin
   else
     Env := TWsgiEnviron.Create;
   FEnviron := Env;
+  { the descendant adds the variables of the request }
   AddCgiVars;
 
   Env.SetObject('wsgi.input', GetStdin);
@@ -1763,6 +1841,7 @@ begin
   if WsgiFileWrapper <> nil then
     Env.SetClass('wsgi.file_wrapper', WsgiFileWrapper);
 
+  { the name of the server, unless the request has one }
   if OriginServer and (ServerSoftware <> '') then
   begin
     V := WsgiStr(ServerSoftware);
@@ -1770,11 +1849,13 @@ begin
   end;
 end;
 
+{ sends all that the application returned }
 procedure TBaseHandler.FinishResponse;
 var
   Data: RawByteString;
 begin
   try
+    { a file may go out by a faster way, if the descendant has one }
     if not ResultIsFile or not Sendfile then
     begin
       while FResult.Next(Data) do
@@ -1799,6 +1880,7 @@ begin
   Result := GuessScheme(FEnviron);
 end;
 
+{ the length is known in advance only for a single block of data }
 procedure TBaseHandler.SetContentLength;
 var
   Blocks: Integer;
@@ -1807,6 +1889,7 @@ begin
   if (FResult <> nil) and FResult.TryLen(Blocks) then
     if Blocks = 1 then
     begin
+      { the first block is the whole body then }
       FHeaders.SetItem('Content-Length', IntToStr(FBytesSent));
       Exit;
     end;
@@ -1819,11 +1902,13 @@ begin
     SetContentLength;
 end;
 
+{ start_response, which the application calls before its first data }
 function TBaseHandler.StartResponse(const Status: string;
   const Headers: TWsgiHeaderList; ExcInfo: Exception): TWsgiWrite;
 var
   I: Integer;
 begin
+  { with an exception the headers may be replaced, if not yet sent }
   if ExcInfo <> nil then
   begin
     if FHeadersSent then
@@ -1834,12 +1919,14 @@ begin
       raise EPyRuntimeError.Create('No active exception to reraise');
     end;
   end
+  { without one a second call is a mistake of the application }
   else if FHeaders <> nil then
     raise EPyAssertionError.Create('Headers already set!');
 
   FStatus := Status;
   FreeAndNil(FHeaders);
   FHeaders := HeadersClass.Create(Headers);
+  { checked after the assignment, as in Python }
   ValidateStatus(Status);
 
   for I := 0 to High(Headers) do
@@ -1848,9 +1935,11 @@ begin
         'Hop-by-hop header, ''%s: %s'', not allowed', [Headers[I].Name,
         Headers[I].Value]));
 
+  { the old way to send data, which some applications use }
   Result := @Write;
 end;
 
+{ three digits, a blank and the reason }
 procedure TBaseHandler.ValidateStatus(const Status: string);
 begin
   if StrLen(Status) < 4 then
@@ -1864,16 +1953,20 @@ begin
       'Status message must have a space after code');
 end;
 
+{ text to bytes with one byte per character }
 function Latin1Bytes(const S: string): RawByteString;
 begin
   Result := StrOf(CodecEncodeText(S, 'iso-8859-1', 'strict'));
 end;
 
+{ the lines before the headers }
 procedure TBaseHandler.SendPreamble;
 var
   Now: Double;
 begin
+  { a server that talks to the client itself sends the status line }
   if OriginServer then
+  { HTTP/0.9 had neither status nor headers }
   begin
     if ClientIsModern then
     begin
@@ -1881,6 +1974,7 @@ begin
         FStatus])));
       if not FHeaders.Contains('Date') then
       begin
+        { days since 1970 in seconds, taken from local time to UTC }
         Now := (SysUtils.Now - EncodeDate(1970, 1, 1)) * 86400 -
           GetLocalTimeOffset * 60;
         DoWrite(Latin1Bytes(Format('Date: %s'#13#10,
@@ -1890,10 +1984,12 @@ begin
         DoWrite(Latin1Bytes(Format('Server: %s'#13#10, [ServerSoftware])));
     end;
   end
+  { behind another server the status goes as a header, as CGI wants it }
   else
     DoWrite(Latin1Bytes(Format('Status: %s'#13#10, [FStatus])));
 end;
 
+{ the write callable; also used for each block of the result }
 procedure TBaseHandler.Write(const Data: RawByteString);
 begin
   if FStatus = '' then
@@ -1912,11 +2008,13 @@ begin
   DoFlush;
 end;
 
+{ no faster way here; a descendant can do it and return True }
 function TBaseHandler.Sendfile: Boolean;
 begin
   Result := False;
 end;
 
+{ the end of the body: send the headers if there was no body at all }
 procedure TBaseHandler.FinishContent;
 begin
   if not FHeadersSent then
@@ -1929,6 +2027,7 @@ begin
   { else: XXX check if content-length was too short? }
 end;
 
+{ closes the result and makes the handler fit for the next request }
 procedure TBaseHandler.Close;
 begin
   try
@@ -1944,6 +2043,7 @@ begin
   end;
 end;
 
+{ the headers go out once, before the first data }
 procedure TBaseHandler.SendHeaders;
 begin
   CleanupHeaders;
@@ -1955,17 +2055,20 @@ begin
   end;
 end;
 
+{ whether the application returned the file wrapper }
 function TBaseHandler.ResultIsFile: Boolean;
 begin
   Result := (WsgiFileWrapper <> nil) and (FResult <> nil) and
     FResult.InheritsFrom(WsgiFileWrapper);
 end;
 
+{ anything newer than HTTP/0.9 }
 function TBaseHandler.ClientIsModern: Boolean;
 begin
   Result := UpperS(FEnviron.Str('SERVER_PROTOCOL')) <> 'HTTP/0.9';
 end;
 
+{ writes the traceback to the error stream }
 procedure TBaseHandler.LogException(E: Exception);
 var
   Stderr: TTextIOBase;
@@ -1974,6 +2077,7 @@ var
 begin
   Stderr := GetStderr;
   Limit := TracebackLimit;
+  { -1 stands for None, which is no limit }
   if Limit = -1 then
     Limit := NoLimit;
   Exc := ExcValueOf(E);
@@ -1989,6 +2093,7 @@ begin
   Stderr.Flush;
 end;
 
+{ logs the error, and shows an error page while that is still possible }
 procedure TBaseHandler.HandleError;
 begin
   LogException(Exception(ExceptObject));
@@ -2001,6 +2106,7 @@ begin
   { XXX else: attempt advanced recovery techniques for HTML or text? }
 end;
 
+{ the page: a general text, so that no details get out }
 function TBaseHandler.ErrorOutput(AEnviron: TWsgiEnviron;
   AStartResponse: TWsgiStartResponse): TWsgiIterable;
 begin
@@ -2009,6 +2115,7 @@ begin
   Result := TWsgiList.Create([ErrorBody]);
 end;
 
+{ the abstract methods; a descendant must have them }
 procedure TBaseHandler.DoWrite(const Data: RawByteString);
 begin
   raise EPyNotImplementedError.Create('');
@@ -2036,6 +2143,7 @@ begin
   raise EPyNotImplementedError.Create('');
 end;
 
+{ a handler with fixed streams and a fixed environment }
 constructor TSimpleHandler.Create(AStdin, AStdout: TBinaryIOBase;
   AStderr: TTextIOBase; AEnviron: TWsgiEnviron; Multithread,
   Multiprocess: Boolean);
@@ -2059,16 +2167,19 @@ begin
   Result := FStderr;
 end;
 
+{ the variables of the request come from the caller }
 procedure TSimpleHandler.AddCgiVars;
 begin
   FEnviron.Update(FBaseEnv);
 end;
 
+{ all of the data must go out, in several steps if need be }
 procedure TSimpleHandler.DoWrite(const Data: RawByteString);
 var
   N: SizeInt;
   Rest: RawByteString;
 begin
+  { less than 0 means that the stream does not tell }
   N := FStdout.WriteStr(Data);
   if (N < 0) or (N = Length(Data)) then
     Exit;
@@ -2087,6 +2198,7 @@ begin
   FStdout.Flush;
 end;
 
+{ for CGI another server sends the status line }
 procedure TBaseCGIHandler.InitAttributes;
 begin
   inherited InitAttributes;
@@ -2104,8 +2216,10 @@ begin
   OsEnviron := FEmptyEnv;
 end;
 
+{ a CGI program: the request is in the environment and standard input }
 constructor TCGIHandler.Create;
 begin
+  { before the inherited constructor, which stores the reference }
   FOwnEnv := ReadEnviron;
   inherited Create(SysStdinBuffer, SysStdoutBuffer, SysStderr, FOwnEnv,
     False, True);
@@ -2113,6 +2227,7 @@ end;
 
 destructor TCGIHandler.Destroy;
 begin
+  { the handler first, for it refers to both }
   inherited Destroy;
   FOwnEnv.Free;
   FEmptyEnv.Free;
@@ -2126,6 +2241,7 @@ begin
   OsEnviron := FEmptyEnv;
 end;
 
+{ IIS repeats the script's name in PATH_INFO: take it out }
 constructor TIISCGIHandler.Create;
 var
   Path, Script: string;
@@ -2133,6 +2249,7 @@ begin
   FOwnEnv := ReadEnviron;
   Path := FOwnEnv.GetStr('PATH_INFO', '');
   Script := FOwnEnv.GetStr('SCRIPT_NAME', '');
+  { the slashes make sure that whole names are compared }
   if StartsWith(Path + '/', Script + '/') then
     FOwnEnv.SetStr('PATH_INFO', System.Copy(Path, Length(Script) + 1,
       MaxInt));
@@ -2149,6 +2266,7 @@ end;
 
 { ---- simple_server.py ---- }
 
+{ here the compiler stands in the place of Python }
 function SysVersion: string;
 begin
   Result := 'FreePascal/' + {$I %FPCVERSION%};
@@ -2165,12 +2283,14 @@ begin
   ServerSoftware := SoftwareVersion;
 end;
 
+{ logs the request before the state is cleared }
 procedure TServerHandler.Close;
 var
   Code: string;
   P: Integer;
 begin
   try
+    { the code is the first word of the status }
     Code := FStatus;
     P := Pos(' ', Code);
     if P > 0 then
@@ -2181,18 +2301,21 @@ begin
   end;
 end;
 
+{ the server may use the environment until it has stopped }
 destructor TWSGIServer.Destroy;
 begin
   inherited Destroy;
   FBaseEnviron.Free;
 end;
 
+{ name and port are known only after the binding }
 procedure TWSGIServer.ServerBind;
 begin
   inherited ServerBind;
   SetupEnviron;
 end;
 
+{ what is the same in all requests to this server }
 procedure TWSGIServer.SetupEnviron;
 var
   Env: TWsgiEnviron;
@@ -2219,12 +2342,14 @@ begin
   FApplication := Application;
 end;
 
+{ the name for the Server header }
 procedure TWSGIRequestHandler.InitAttributes;
 begin
   inherited InitAttributes;
   ServerVersion := SERVER_VERSION;
 end;
 
+{ get_environ: the variables of this request }
 function TWSGIRequestHandler.GetEnviron: TWsgiEnviron;
 var
   Env: TWsgiEnviron;
@@ -2236,6 +2361,7 @@ begin
     Env.SetStr('SERVER_PROTOCOL', RequestVersion);
     Env.SetStr('SERVER_SOFTWARE', ServerVersion);
     Env.SetStr('REQUEST_METHOD', Command);
+    { the query is what follows the first question mark }
     P := Pos('?', Path);
     if P > 0 then
     begin
@@ -2251,6 +2377,7 @@ begin
     Env.SetStr('PATH_INFO', UnquoteLatin1(APath));
     Env.SetStr('QUERY_STRING', Query);
 
+    { a name only when it was looked up and differs from the address }
     Host := AddressString;
     if Host <> ClientAddress.Host then
       Env.SetStr('REMOTE_HOST', Host);
@@ -2265,6 +2392,7 @@ begin
     if Headers.TryGet('content-length', Length_) and (Length_ <> '') then
       Env.SetStr('CONTENT_LENGTH', Length_);
 
+    { all other headers get HTTP_ in front, as in CGI }
     for I := 0 to Headers.Count - 1 do
     begin
       K := UpperS(StringReplace(Headers.NameAt(I), '-', '_',
@@ -2281,6 +2409,7 @@ begin
   except
     Env.Free;
     raise;
+  { the caller frees the environment, except after an error }
   end;
   Result := Env;
 end;
@@ -2290,18 +2419,21 @@ begin
   Result := SysStderr;
 end;
 
+{ one request per connection }
 procedure TWSGIRequestHandler.Handle;
 var
   Handler: TServerHandler;
   Env: TWsgiEnviron;
 begin
   { Handle a single HTTP request }
+  { one byte more than allowed, to notice a line that is too long }
   RawRequestLine := StrOf(RFile.ReadLine(65537));
   if Length(RawRequestLine) > 65536 then
   begin
     RequestLine := '';
     RequestVersion := '';
     Command := '';
+    { "URI too long" }
     SendError(414);
     Exit;
   end;
@@ -2320,6 +2452,7 @@ begin
   end;
 end;
 
+{ demo_app: a greeting and the environment }
 class function TWsgiDemo.DemoApp(Environ: TWsgiEnviron;
   StartResponse: TWsgiStartResponse): TWsgiIterable;
 var
@@ -2338,6 +2471,7 @@ begin
   Result := TWsgiList.Create([Stdout]);
 end;
 
+{ make_server: a server on Host and Port that runs the application }
 function MakeServer(const Host: string; Port: Integer; App: TWsgiApp;
   ServerClass: TWSGIServerClass;
   HandlerClass: TRequestHandlerClass): TWSGIServer;
@@ -2352,13 +2486,16 @@ end;
 
 { ---- validate.py ---- }
 
+{ assert, but never switched off, as assert_ in Python }
 procedure Assert_(Cond: Boolean; const Msg: string = '');
 begin
   if not Cond then
     raise EPyAssertionError.Create(Msg);
 end;
 
+{ the wrappers pass everything on, but refuse what an application must }
 constructor TInputWrapper.Create(WsgiInput: TBinaryIOBase);
+{ not do }
 begin
   inherited Create;
   FInput := WsgiInput;
@@ -2380,6 +2517,7 @@ begin
   Result := FInput.ReadLines(Hint);
 end;
 
+{ only the server may close the streams }
 procedure TInputWrapper.Close;
 begin
   Assert_(False, 'input.close() must not be called');
@@ -2412,11 +2550,13 @@ begin
   FWriter := WsgiWriter;
 end;
 
+{ a byte string is all that can be passed here }
 procedure TWriteWrapper.Call(const S: RawByteString);
 begin
   FWriter(S);
 end;
 
+{ CheckStartResponse points to the flag of the validator }
 constructor TIteratorWrapper.Create(WsgiIterator: TWsgiIterable;
   CheckStartResponse: PBoolean);
 begin
@@ -2428,6 +2568,7 @@ end;
 
 destructor TIteratorWrapper.Destroy;
 begin
+  { the application's result must be closed by the server }
   if not FClosed then
     SysStderr.Write('Iterator garbage collected without being closed');
   FOriginal.Free;
@@ -2440,6 +2581,7 @@ begin
   Result := FOriginal.Next(Data);
   if not Result then
     Exit;
+  { only once: start_response must be called before the first data }
   if FChecking then
   begin
     Assert_(FCheckStartResponse^, 'The application returns and we ' +
@@ -2461,6 +2603,7 @@ begin
     FOriginal.Close;
 end;
 
+{ FKeep holds the wrappers until the validator goes }
 constructor TWsgiValidator.Create(Application: TWsgiApp);
 begin
   inherited Create;
@@ -2478,6 +2621,7 @@ begin
   inherited Destroy;
 end;
 
+{ checks the arguments, then calls the real start_response }
 function TWsgiValidator.StartResponseWrapper(const Status: string;
   const Headers: TWsgiHeaderList; ExcInfo: Exception): TWsgiWrite;
 var
@@ -2494,6 +2638,7 @@ begin
   Result := @W.Call;
 end;
 
+{ checks what goes in, runs the application, checks what comes out }
 function TWsgiValidator.LintApp(Environ: TWsgiEnviron;
   StartResponse: TWsgiStartResponse): TWsgiIterable;
 var
@@ -2503,9 +2648,11 @@ var
 begin
   CheckEnviron(Environ);
 
+  { for the check in the iterator }
   FStarted := False;
   FStartResponse := StartResponse;
 
+  { streams in the environment are replaced by the watching wrappers }
   V := Environ.Item('wsgi.input');
   W := TInputWrapper.Create(TBinaryIOBase(V.Obj));
   FKeep.Add(W);
@@ -2529,6 +2676,7 @@ begin
   Result := TWsgiValidator.Create(Application);
 end;
 
+{ the text of type(value) for the messages }
 function ValueTypeName(const V: TWsgiValue): string;
 begin
   case V.Kind of
@@ -2547,6 +2695,7 @@ begin
   end;
 end;
 
+{ check_environ: the variables that WSGI wants, and their types }
 procedure CheckEnviron(Environ: TWsgiEnviron);
 const
   Required: array[0..8] of string = ('REQUEST_METHOD', 'SERVER_NAME',
@@ -2561,10 +2710,12 @@ var
   Found: Boolean;
   N: Int64;
 begin
+  { these must be there }
   for Key in Required do
     Assert_(Environ.Contains(Key),
       Format('Environment missing required key: %s', [PythonReprStr(Key)]));
 
+  { these two have no HTTP_ in front }
   for Key in ['HTTP_CONTENT_TYPE', 'HTTP_CONTENT_LENGTH'] do
     Assert_(not Environ.Contains(Key), Format(
       'Environment should not have the key: %s (use %s instead)',
@@ -2575,6 +2726,7 @@ begin
       'module will use sys.argv when this variable is missing, so ' +
       'application errors are more likely', EWSGIWarning);
 
+  { all names without a dot are CGI variables, which must be texts }
   for I := 0 to Environ.Count - 1 do
   begin
     Key := Environ.KeyAt(I);
@@ -2606,6 +2758,7 @@ begin
   { XXX should check environ['wsgi.multithread'], ...?
     environ['wsgi.multiprocess'], environ['wsgi.run_once'] }
 
+  { an unknown method is allowed, but unusual }
   Key := Environ.Str('REQUEST_METHOD');
   Found := False;
   for I := 0 to High(Methods) do
@@ -2623,6 +2776,7 @@ begin
     StartsWith(Environ.Str('PATH_INFO'), '/'), Format(
     'PATH_INFO doesn''t start with /: %s',
     [PythonReprStr(Environ.GetStr('PATH_INFO'))]));
+  { int() of the text: blanks around it are allowed }
   if Environ.GetStr('CONTENT_LENGTH') <> '' then
   begin
     if not TryStrToInt64(Trim(Environ.Str('CONTENT_LENGTH')), N) then
@@ -2633,6 +2787,7 @@ begin
       [PythonReprStr(Environ.Str('CONTENT_LENGTH'))]));
   end;
 
+  { an empty SCRIPT_NAME needs a PATH_INFO }
   if Environ.GetStr('SCRIPT_NAME') = '' then
     Assert_(Environ.Contains('PATH_INFO'), 'One of SCRIPT_NAME or ' +
       'PATH_INFO are required (PATH_INFO should at least be ''/'' if ' +
@@ -2642,6 +2797,7 @@ begin
     'it should instead be '''', and PATH_INFO should be ''/''');
 end;
 
+{ the first word must be a number of three digits, 100 or more }
 procedure CheckStatus(const Status: string);
 var
   StatusCode: string;
@@ -2654,23 +2810,27 @@ begin
   while (P <= Length(S)) and not (S[P] in [' ', #9, #10, #13, #11, #12]) do
     Inc(P);
   StatusCode := System.Copy(S, 1, P - 1);
+  { checked here, as split gives an empty list }
   if S = '' then
     raise EPyIndexError.Create('list index out of range');
   Assert_(StrLen(StatusCode) = 3, Format(
     'Status codes must be three characters: %s',
     [PythonReprStr(StatusCode)]));
+  { Pascal would read a dollar sign as the mark of a hex number }
   if not TryStrToInt(StatusCode, StatusInt) or (StatusCode[1] = '$') then
     raise EPyValueError.Create(Format(
       'invalid literal for int() with base 10: %s',
       [PythonReprStr(StatusCode)]));
   Assert_(StatusInt >= 100, Format('Status code is invalid: %d',
     [StatusInt]));
+  { the rest is only a warning }
   if (StrLen(Status) < 4) or (Status[4] <> ' ') then
     Warnings.Warn(Format('The status string (%s) should be a three-digit ' +
       'integer followed by a single space and a status explanation',
       [PythonReprStr(Status)]), EWSGIWarning);
 end;
 
+{ letters, digits, dash and underscore, with a letter first }
 function HeaderName(const Name: string): Boolean;
 var
   I: Integer;
@@ -2682,6 +2842,7 @@ begin
       Result := False;
 end;
 
+{ check_headers: names and values that no server should send }
 procedure CheckHeaders(const Headers: TWsgiHeaderList);
 var
   I, J: Integer;
@@ -2709,12 +2870,14 @@ begin
   end;
 end;
 
+{ a type must be given, except where there is no body }
 procedure CheckContentType(const Status: string;
   const Headers: TWsgiHeaderList);
 var
   Code, I, P: Integer;
   S: string;
 begin
+  { the code again; CheckStatus has made sure that it is a number }
   S := TrimLeft(Status);
   P := 1;
   while (P <= Length(S)) and not (S[P] in [' ', #9, #10, #13, #11, #12]) do
@@ -2729,6 +2892,7 @@ begin
       Assert_(False, Format('Content-Type header found in a %d response, ' +
         'which must not return content.', [Code]));
     end;
+  { no Content-Type was found }
   if (Code <> 204) and (Code <> 304) then
     Assert_(False, Format('No Content-Type header found in headers (%s)',
       [HeaderListRepr(Headers)]));

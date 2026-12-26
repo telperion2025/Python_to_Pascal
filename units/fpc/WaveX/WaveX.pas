@@ -155,6 +155,7 @@ const
   WAVE_FORMAT_PCM = $0001;
   WAVE_FORMAT_EXTENSIBLE = $FFFE;
 
+{ the 16 bytes of the GUID that marks plain PCM in the extensible format }
 var
   KsDataFormatSubTypePcm: array[0..15] of Byte =
     ($01, $00, $00, $00, $00, $00, $10, $00,
@@ -162,6 +163,7 @@ var
 
 { ---- byte helpers ---- }
 
+{ numbers in a wave file have the low byte first }
 procedure WriteUInt16LE(Stream: TStream; V: UInt32);
 var
   B: array[0..1] of Byte;
@@ -188,6 +190,7 @@ begin
     Stream.Write(S[1], Length(S));
 end;
 
+{ numbers are put together byte by byte, for any alignment and byte order }
 function ReadUInt16LEAt(const Data: TByteArray; Pos: Integer): UInt32;
 begin
   Result := UInt32(Data[Pos]) or (UInt32(Data[Pos + 1]) shl 8);
@@ -200,6 +203,7 @@ begin
     (UInt32(Data[Pos + 3]) shl 24);
 end;
 
+{ the bytes as text, for the names of chunks }
 function BytesToStr(const Data: TByteArray): string;
 begin
   Result := '';
@@ -208,6 +212,7 @@ begin
     Move(Data[0], Result[1], Length(Data));
 end;
 
+{ one byte as two hex digits }
 function HexByte(B: Byte): string;
 const
   HexD: array[0..15] of Char = '0123456789abcdef';
@@ -215,6 +220,7 @@ begin
   Result := HexD[B shr 4] + HexD[B and 15];
 end;
 
+{ the lowest Digits hex digits of a number }
 function HexU32(V: UInt32; Digits: Integer): string;
 const
   HexD: array[0..15] of Char = '0123456789abcdef';
@@ -226,7 +232,9 @@ begin
     Result := Result + HexD[(V shr (I * 4)) and $F];
 end;
 
+{ a GUID in its usual text form: the first three groups are numbers with }
 function GuidString(const Bytes: TByteArray): string;
+{ the low byte first, the last two are plain bytes }
 var
   I: Integer;
   Field: UInt32;
@@ -277,6 +285,7 @@ type
     procedure Skip;
   end;
 
+{ reads from the parent chunk or from the stream; may return less }
 function TChunk.SrcRead(Size: Int64): TByteArray;
 var
   N: Integer;
@@ -291,6 +300,7 @@ begin
   SetLength(Result, N);
 end;
 
+{ the position in the parent chunk or in the stream }
 function TChunk.SrcTell: Int64;
 begin
   if FParent <> nil then
@@ -299,6 +309,7 @@ begin
     Result := FStream.Position;
 end;
 
+{ whence 1 is from the current position, any other from the start }
 procedure TChunk.SrcSeek(Pos: Int64; Whence: Integer);
 begin
   if FParent <> nil then
@@ -309,6 +320,7 @@ begin
     FStream.Seek(Pos, soBeginning);
 end;
 
+{ reads the header: four letters of name and four bytes of size }
 procedure InitChunk(C: TChunk);
 var
   B: TByteArray;
@@ -322,6 +334,7 @@ begin
   if Length(B) < 4 then
     raise EWaveEOFError.Create('');
   C.FChunkSize := Int64(ReadUInt32LEAt(B, 0));
+  { the body starts here; positions in the chunk count from this place }
   C.FSizeRead := 0;
   try
     C.FOffset := C.SrcTell;
@@ -332,6 +345,7 @@ begin
   end;
 end;
 
+{ a chunk that lies in the stream itself }
 constructor TChunk.Create(Stream: TStream);
 begin
   inherited Create;
@@ -340,6 +354,7 @@ begin
   InitChunk(Self);
 end;
 
+{ a chunk inside another one }
 constructor TChunk.CreateIn(Parent: TChunk);
 begin
   inherited Create;
@@ -358,6 +373,7 @@ begin
   Result := FChunkSize;
 end;
 
+{ skips the rest, so that the file stands at the next chunk }
 procedure TChunk.Close;
 begin
   if not FClosed then
@@ -370,18 +386,21 @@ begin
   end;
 end;
 
+{ moves inside the chunk; a place outside its size is an error }
 procedure TChunk.Seek(Pos: Int64; Whence: Integer);
 begin
   if FClosed then
     raise EWaveValueError.Create('I/O operation on closed file');
   if not FSeekable then
     raise EWaveOSError.Create('cannot seek');
+  { make the position count from the start of the chunk }
   if Whence = 1 then
     Pos := Pos + FSizeRead
   else if Whence = 2 then
     Pos := Pos + FChunkSize;
   if (Pos < 0) or (Pos > FChunkSize) then
     raise EWaveRuntimeError.Create('');
+  { the parent counts from the start of its own body }
   SrcSeek(FOffset + Pos, 0);
   FSizeRead := Pos;
 end;
@@ -393,6 +412,7 @@ begin
   Result := FSizeRead;
 end;
 
+{ reads at most Size bytes and never past the end; -1 reads the rest }
 function TChunk.Read(Size: Int64): TByteArray;
 var
   Dummy: TByteArray;
@@ -408,6 +428,7 @@ begin
     Size := FChunkSize - FSizeRead;
   Result := SrcRead(Size);
   FSizeRead := FSizeRead + Length(Result);
+  { a chunk of odd size is followed by one byte that does not count }
   if (FSizeRead = FChunkSize) and ((FChunkSize and 1) <> 0) then
   begin
     { alignment pad byte }
@@ -416,6 +437,7 @@ begin
   end;
 end;
 
+{ moves to the end of the chunk, with the pad byte }
 procedure TChunk.Skip;
 var
   N: Int64;
@@ -423,6 +445,7 @@ var
 begin
   if FClosed then
     raise EWaveValueError.Create('I/O operation on closed file');
+  { a jump is fast; without seeking the bytes are read and dropped }
   if FSeekable then
   begin
     try
@@ -439,6 +462,7 @@ begin
         ;
     end;
   end;
+  { read in pieces of 8 KB; no more bytes means that the file is cut off }
   while FSizeRead < FChunkSize do
   begin
     N := FChunkSize - FSizeRead;
@@ -452,6 +476,7 @@ end;
 
 { ---- Wave_read ---- }
 
+{ the stream stays with the caller }
 constructor TWavRead.Create(Stream: TStream);
 begin
   inherited Create;
@@ -461,12 +486,14 @@ begin
   InitFromStream;
 end;
 
+{ opens the file, and closes it when Close is called }
 constructor TWavRead.CreateFromFile(const FileName: string);
 begin
   inherited Create;
   FOwnedStream := TFileStream.Create(FileName, fmOpenRead);
   FStream := FOwnedStream;
   FClosed := False;
+  { a file that is no wave file must not stay open }
   try
     InitFromStream;
   except
@@ -482,6 +509,7 @@ begin
   inherited Destroy;
 end;
 
+{ frees the chunks and closes a file that was opened here }
 procedure TWavRead.Close;
 begin
   FClosed := True;
@@ -502,6 +530,7 @@ begin
   end;
 end;
 
+{ initfp: checks the header and walks over the chunks up to the data }
 procedure TWavRead.InitFromStream;
 var
   Riff: TChunk;
@@ -513,6 +542,7 @@ begin
   FRiffChunk := nil;
   Riff := TChunk.Create(FStream);
   try
+    { the outer chunk: RIFF, then WAVE, then the inner chunks }
     if Riff.GetName <> 'RIFF' then
       raise EWaveError.Create('file does not start with RIFF id');
     WaveId := Riff.Read(4);
@@ -521,10 +551,12 @@ begin
       raise EWaveError.Create('not a WAVE file');
     FfmtRead := False;
     FDataChunk := nil;
+    { one inner chunk each time round }
     while True do
     begin
       FDataSeekNeeded := True;
       try
+        { the end of the file ends the walk }
         Chunk := TChunk.CreateIn(Riff);
       except
         on EWaveEOFError do
@@ -532,6 +564,7 @@ begin
       end;
       try
         ChunkName := Chunk.GetName;
+        { the format must come before the data, which needs the frame size }
         if ChunkName = 'fmt ' then
         begin
           ReadFmtChunk(Chunk);
@@ -541,13 +574,16 @@ begin
         begin
           if not FfmtRead then
             raise EWaveError.Create('data chunk before fmt chunk');
+          { found: the stream now stands at the first frame }
           FDataChunk := Chunk;
           FNFrames := Chunk.ChunkSize div FFrameSize;
           FDataSeekNeeded := False;
           Break;
         end;
+        { a chunk of another kind is passed over }
         Chunk.Skip;
       finally
+        { the data chunk is kept, all others end here }
         if FDataChunk <> Chunk then
           Chunk.Free;
       end;
@@ -555,6 +591,7 @@ begin
     if (not FfmtRead) or (FDataChunk = nil) then
       raise EWaveError.Create(
         'fmt chunk and/or data chunk missing');
+    { the data chunk reads through the RIFF chunk, so keep that too }
     FRiffChunk := Riff;
   except
     FDataChunk.Free;
@@ -564,6 +601,7 @@ begin
   end;
 end;
 
+{ _read_fmt_chunk: the format of the samples }
 procedure TWavRead.ReadFmtChunk(Chunk: TObject);
 var
   Ch: TChunk;
@@ -574,6 +612,7 @@ var
   I: Integer;
 begin
   Ch := TChunk(Chunk);
+  { format tag, channels, frame rate, bytes per second, block size }
   Data := Ch.Read(14);
   if Length(Data) < 14 then
     raise EWaveEOFError.Create('');
@@ -581,22 +620,27 @@ begin
   FNChannels := Integer(ReadUInt16LEAt(Data, 2));
   FFrameRate := Integer(ReadUInt32LEAt(Data, 4));
   { avg bytes/sec (8) and block align (12) unused }
+  { only uncompressed samples can be read }
   if (FormatTag <> WAVE_FORMAT_PCM) and
     (FormatTag <> WAVE_FORMAT_EXTENSIBLE) then
     raise EWaveError.Create(Format('unknown format: %d',
       [FormatTag]));
+  { PCM has the number of bits next }
   Data := Ch.Read(2);
   if Length(Data) < 2 then
     raise EWaveEOFError.Create('');
   SampBits := ReadUInt16LEAt(Data, 0);
+  { the extensible form adds valid bits, a channel mask and a GUID }
   if FormatTag = WAVE_FORMAT_EXTENSIBLE then
   begin
+    { the first 8 bytes are read and not used }
     Data := Ch.Read(8);
     if Length(Data) < 8 then
       raise EWaveEOFError.Create('');
     SubFormat := Ch.Read(16);
     if Length(SubFormat) < 16 then
       raise EWaveEOFError.Create('');
+    { the GUID must be the one of PCM }
     Message := '';
     for I := 0 to 15 do
       if SubFormat[I] <> KsDataFormatSubTypePcm[I] then
@@ -606,6 +650,7 @@ begin
         'unknown extended format: %s',
         [GuidString(SubFormat)]));
   end;
+  { bits rounded up to whole bytes }
   FSampWidth := Integer((SampBits + 7) div 8);
   if FSampWidth = 0 then
     raise EWaveError.Create('bad sample width');
@@ -646,6 +691,7 @@ begin
   Result := FCompName;
 end;
 
+{ all the values at once, as getparams }
 function TWavRead.GetParams: TWavParams;
 begin
   Result.NChannels := FNChannels;
@@ -656,6 +702,7 @@ begin
   Result.CompName := FCompName;
 end;
 
+{ marks exist only to agree with the old aifc module }
 function TWavRead.GetMarkers: Boolean;
 begin
   Result := False;
@@ -667,12 +714,14 @@ begin
   raise EWaveError.Create('no marks');
 end;
 
+{ back to the first frame; the move happens at the next read }
 procedure TWavRead.Rewind;
 begin
   FDataSeekNeeded := True;
   FSoundPos := 0;
 end;
 
+{ setpos: also only noted here, in frames }
 procedure TWavRead.SetPos(Pos: Int64);
 begin
   if (Pos < 0) or (Pos > FNFrames) then
@@ -686,6 +735,7 @@ begin
   Result := FSoundPos;
 end;
 
+{ reads at most NFrames frames, as raw bytes }
 function TWavRead.ReadFrames(NFrames: Int64): TByteArray;
 var
   Chunk: TChunk;
@@ -693,6 +743,7 @@ var
 begin
   Result := nil;
   Chunk := TChunk(FDataChunk);
+  { do the move that Rewind or SetPos asked for }
   if FDataSeekNeeded then
   begin
     Chunk.Seek(0, 0);
@@ -703,13 +754,16 @@ begin
   end;
   if NFrames = 0 then
     Exit;
+  { the chunk itself stops at its end }
   Result := Chunk.Read(NFrames * FFrameSize);
+  { count the frames that were really there }
   FSoundPos := FSoundPos +
     Length(Result) div (FNChannels * FSampWidth);
 end;
 
 { ---- Wave_write ---- }
 
+{ nothing is written until the first frames or Close }
 constructor TWavWrite.Create(Stream: TStream);
 begin
   inherited Create;
@@ -737,6 +791,7 @@ begin
   FStream := FOwnedStream;
 end;
 
+{ Close may still write the header, which can fail }
 destructor TWavWrite.Destroy;
 begin
   try
@@ -747,6 +802,7 @@ begin
   inherited Destroy;
 end;
 
+{ the header is out once data has been written, so it can't change }
 procedure TWavWrite.CheckCanSet;
 begin
   if FDataWritten <> 0 then
@@ -769,6 +825,7 @@ begin
   Result := FNChannels;
 end;
 
+{ samples of 1 to 4 bytes }
 procedure TWavWrite.SetSampWidth(N: Integer);
 begin
   CheckCanSet;
@@ -784,6 +841,7 @@ begin
   Result := FSampWidth;
 end;
 
+{ a rate may have a fraction; it is rounded }
 procedure TWavWrite.SetFrameRate(Rate: Double);
 begin
   CheckCanSet;
@@ -799,6 +857,7 @@ begin
   Result := FFrameRate;
 end;
 
+{ the number of frames expected, for the header; it is patched when wrong }
 procedure TWavWrite.SetNFrames(N: Int64);
 begin
   CheckCanSet;
@@ -810,6 +869,7 @@ begin
   Result := FNFramesWritten;
 end;
 
+{ only 'NONE', which is no compression, is known }
 procedure TWavWrite.SetCompType(const CompType, CompName: string);
 begin
   CheckCanSet;
@@ -820,6 +880,7 @@ begin
   FCompSet := True;
 end;
 
+{ Python reads an attribute that was never set, and this is its error }
 procedure RaiseUnset(const Attr: string);
 begin
   raise EWaveAttributeError.Create(
@@ -840,6 +901,7 @@ begin
   Result := FCompName;
 end;
 
+{ all the values at once; each setter checks its own }
 procedure TWavWrite.SetParams(const Params: TWavParams);
 begin
   CheckCanSet;
@@ -850,6 +912,7 @@ begin
   SetCompType(Params.CompType, Params.CompName);
 end;
 
+{ getparams: an error until everything has been set }
 function TWavWrite.GetParams: TWavParams;
 begin
   if (FNChannels = 0) or (FSampWidth = 0) or
@@ -887,6 +950,7 @@ begin
   Result := FNFramesWritten;
 end;
 
+{ writes the header before the first data, once the format is known }
 procedure TWavWrite.EnsureHeaderWritten(InitLength: Int64);
 begin
   if not FHeaderWritten then
@@ -901,12 +965,15 @@ begin
   end;
 end;
 
+{ _write_header; InitLength is the size of the first data in bytes }
 procedure TWavWrite.WriteHeader(InitLength: Int64);
 begin
   WriteAscii(FStream, 'RIFF');
+  { without SetNFrames the first data are taken as all there is }
   if FNFrames = 0 then
     FNFrames := InitLength div (FNChannels * FSampWidth);
   FDataLength := FNFrames * FNChannels * FSampWidth;
+  { the places of the two sizes are kept so that they can be patched }
   try
     FFormLengthPos := FStream.Position;
     FSeekable := True;
@@ -914,13 +981,16 @@ begin
     FFormLengthPos := 0;
     FSeekable := False;
   end;
+  { 36 is the size of all that lies between this field and the data }
   WriteUInt32LE(FStream, UInt32(36 + FDataLength));
   WriteAscii(FStream, 'WAVE');
   WriteAscii(FStream, 'fmt ');
+  { the fmt chunk has 16 bytes for plain PCM }
   WriteUInt32LE(FStream, 16);
   WriteUInt16LE(FStream, WAVE_FORMAT_PCM);
   WriteUInt16LE(FStream, UInt32(FNChannels));
   WriteUInt32LE(FStream, UInt32(FFrameRate));
+  { bytes per second, then bytes per frame, then bits per sample }
   WriteUInt32LE(FStream,
     UInt32(FNChannels * FFrameRate * FSampWidth));
   WriteUInt16LE(FStream, UInt32(FNChannels * FSampWidth));
@@ -931,14 +1001,18 @@ begin
   FHeaderWritten := True;
 end;
 
+{ _patchheader: writes the real sizes into the header }
 procedure TWavWrite.PatchHeader;
 var
   CurPos: Int64;
 begin
+  { the header is right already }
   if FDataWritten = FDataLength then
     Exit;
+  { a pipe can't go back }
   if not FSeekable then
     raise EWaveError.Create('file is not seekable');
+  { go back to both sizes, then on where the writing was }
   CurPos := FStream.Position;
   FStream.Position := FFormLengthPos;
   WriteUInt32LE(FStream, UInt32(36 + FDataWritten));
@@ -948,6 +1022,7 @@ begin
   FDataLength := FDataWritten;
 end;
 
+{ writeframesraw: the sizes in the header are left for later }
 procedure TWavWrite.WriteFramesRaw(const Data: TByteArray);
 var
   NFrames: Int64;
@@ -960,6 +1035,7 @@ begin
   FNFramesWritten := FNFramesWritten + NFrames;
 end;
 
+{ writeframes: the header is right after each call }
 procedure TWavWrite.WriteFrames(const Data: TByteArray);
 begin
   WriteFramesRaw(Data);
@@ -967,6 +1043,7 @@ begin
     PatchHeader;
 end;
 
+{ writes the header if no frames came, and the final sizes }
 procedure TWavWrite.Close;
 begin
   if FClosed then
@@ -980,6 +1057,7 @@ begin
         PatchHeader;
       { FPC file streams are unbuffered; CPython flush() }
     end;
+  { closed also when patching fails }
   finally
     if FOwnedStream <> nil then
     begin
