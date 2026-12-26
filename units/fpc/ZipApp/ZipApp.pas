@@ -72,6 +72,7 @@ uses
 function StatFileMode(const Path: string): Cardinal; forward;
 function StringToBytes(const S: string): TByteArray; forward;
 
+{ numbers in a zip file have the low byte first }
 function Le16At(const B: TByteArray; P: Integer): Integer;
 begin
   Result := B[P] or (B[P + 1] shl 8);
@@ -92,7 +93,9 @@ begin
   B[P + 3] := Byte(V shr 24);
 end;
 
+{ a line in front of the archive moves everything back by Delta bytes, so }
 procedure PatchOffsets(var Data: TByteArray;
+  { the positions stored in it must grow by as much }
   Delta: Integer);
 var
   I, Eocd, CdOffset, CdSize, Count, P, NameLen,
@@ -100,12 +103,14 @@ var
 begin
   if Delta = 0 then
     Exit;
+  { look from the end for the record that closes the archive }
   Eocd := -1;
   for I := Length(Data) - 22 downto 0 do
   begin
     if (Data[I] = $50) and (Data[I + 1] = $4B) and
       (Data[I + 2] = $05) and (Data[I + 3] = $06) then
     begin
+      { the right one has a comment that reaches just to the end of the file }
       if I + 22 + Le16At(Data, I + 20) = Length(Data) then
       begin
         Eocd := I;
@@ -118,15 +123,18 @@ begin
   CdOffset := Integer(Le32At(Data, Eocd + 16));
   CdSize := Integer(Le32At(Data, Eocd + 12));
   Count := Le16At(Data, Eocd + 10);
+  { the position of the directory, then that of each file in it }
   PutLe32(Data, Eocd + 16, UInt32(CdOffset + Delta));
   P := CdOffset;
   while P + 46 <= CdOffset + CdSize do
+  { each entry must begin with its own mark }
   begin
     if (Data[P] <> $50) or (Data[P + 1] <> $4B) or
       (Data[P + 2] <> $01) or (Data[P + 3] <> $02) then
       Break;
     PutLe32(Data, P + 42,
       Le32At(Data, P + 42) + UInt32(UInt64(Delta)));
+    { the entry is followed by name, extra field and comment }
     NameLen := Le16At(Data, P + 28);
     ExtraLen := Le16At(Data, P + 30);
     CommentLen := Le16At(Data, P + 32);
@@ -137,7 +145,9 @@ begin
   end;
 end;
 
+{ [^\d\W]\w*: a letter or underscore, then also digits; any byte of a }
 function IsIdentPart(const S: string): Boolean;
+{ character beyond ASCII is taken as a letter }
 var
   I: Integer;
   C: Char;
@@ -163,6 +173,7 @@ begin
   Result := True;
 end;
 
+{ names with dots between them, none of them empty }
 function DottedIdentsOk(const S: string): Boolean;
 var
   Start, I: Integer;
@@ -171,6 +182,7 @@ begin
   if S = '' then
     Exit;
   Start := 1;
+  { one step past the end, to check the last name too }
   for I := 1 to Length(S) + 1 do
   begin
     if (I > Length(S)) or (S[I] = '.') then
@@ -183,6 +195,7 @@ begin
   Result := True;
 end;
 
+{ the suffix is replaced, or added when there is none }
 function WithPyzSuffix(const Source: string): string;
 var
   Slash, Dot, I: Integer;
@@ -194,6 +207,7 @@ begin
       Slash := I
     else if Source[I] = '.' then
       Dot := I;
+  { a dot in a folder's name or at the start is no suffix }
   if (Dot > Slash) and (Dot > 1) then
     Result := Copy(Source, 1, Dot - 1) + '.pyz'
   else
@@ -220,10 +234,12 @@ begin
   J := 1;
   while True do
   begin
+    { A has no more parts: it comes first, for it is the folder of B }
     if I > Length(X) + 1 then
       Exit(J <= Length(Y) + 1);
     if J > Length(Y) + 1 then
       Exit(False);
+    { the next part of each path }
     IA := I;
     while (I <= Length(X)) and (X[I] <> '/') do
       Inc(I);
@@ -232,6 +248,7 @@ begin
       Inc(J);
     CA := Copy(X, IA, I - IA);
     CB := Copy(Y, JA, J - JA);
+    { the first difference decides }
     if CA <> CB then
       Exit(CA < CB);
     Inc(I);
@@ -239,6 +256,7 @@ begin
   end;
 end;
 
+{ insertion sort by that order }
 procedure SortPathOrder(L: TStringList);
 var
   I, J: Integer;
@@ -257,6 +275,7 @@ begin
   end;
 end;
 
+{ all files and folders below Dir, with their paths from the source }
 procedure CollectEntries(const Dir: string;
   const Prefix: string;
   List: TStringList);
@@ -272,6 +291,7 @@ begin
         Continue;
       Full := Dir + '/' + SR.Name;
       Rel := Prefix + SR.Name;
+      { folders are entries too, as with rglob }
       List.Add(Rel);
       if (SR.Attr and faDirectory) <> 0 then
         CollectEntries(Full, Rel + '/', List);
@@ -281,6 +301,7 @@ begin
   end;
 end;
 
+{ the text of __main__.py that calls Main, which is "module:function" }
 function MainPyText(const Main: string;
   out ModName, FnName: string): string;
 var
@@ -294,6 +315,7 @@ begin
     ModName + '.' + FnName + '()' + #10;
 end;
 
+{ create_archive: Source is an archive to copy or a folder to pack }
 function DoCreateArchive(const Source: string;
   TargetStream: TStream;
   const TargetPath: string;
@@ -325,6 +347,7 @@ begin
     IsFileSource := True
   else if not DirectoryExists(Source) then
     raise EZipAppError.Create('Source does not exist');
+  { an archive is copied with another first line, or without one }
   if IsFileSource then
   begin
     SrcStream := TFileStream.Create(Source, fmOpenRead
@@ -341,9 +364,11 @@ begin
           if (N = 0) or (First2[0] = 10) then
             Break;
         end;
+        { the old line is gone, nothing to put back }
         SetLength(Rest, 0);
       end
       else
+      { these two bytes belong to the archive already }
       begin
         SetLength(Rest, N);
         if N >= 2 then
@@ -369,11 +394,13 @@ begin
     {$IFDEF UNIX}
     { executable bit for a shebang archive; no such bit on Windows }
     if (Interpreter <> '') and (TargetPath <> '') then
+      { executable for all, in addition to the rights it has }
       FpChmod(TargetPath,
         Integer(StatFileMode(TargetPath)) or $49);
     {$ENDIF}
     Exit(True);
   end;
+  { there must be exactly one way to start the program }
   HasMain := FileExists(Source + '/__main__.py');
   if (Main <> '') and HasMain then
     raise EZipAppError.Create(
@@ -384,6 +411,7 @@ begin
   if Main <> '' then
   begin
     Colon := Pos(':', Main);
+    { one colon, with proper names on both sides }
     MainOk := (Colon > 0) and
       (Pos(':', Copy(Main, Colon + 1,
         Length(Main) - Colon)) = 0) and
@@ -395,6 +423,7 @@ begin
     MainText := MainPyText(Main, ModName, FnName);
   end;
   Entries := TStringList.Create;
+  { pack into memory first, for the first line needs its length }
   try
     CollectEntries(Source, '', Entries);
     SortPathOrder(Entries);
@@ -410,6 +439,7 @@ begin
         for I := 0 to Entries.Count - 1 do
         begin
           ArcName := Entries[I];
+          { the caller can leave out files }
           if (Filter <> nil) and
             (not Filter(ArcName)) then
             Continue;
@@ -425,6 +455,7 @@ begin
         ZF.Close;
         ZF.Free;
       end;
+      { take the finished archive out of the stream }
       SetLength(Data, MemStream.Size);
       if MemStream.Size > 0 then
       begin
@@ -454,6 +485,7 @@ begin
   Result := True;
 end;
 
+{ the rights of the file; rw for all when they can't be read }
 function StatFileMode(const Path: string): Cardinal;
 {$IFDEF UNIX}
 var
@@ -477,6 +509,7 @@ begin
     Result[I - 1] := Byte(S[I]);
 end;
 
+{ the archive goes to a file; an unfinished one is deleted }
 function CreateArchive(const Source: string;
   const Target: string;
   const Interpreter: string;
@@ -507,6 +540,7 @@ begin
   end;
 end;
 
+{ the archive goes to a stream, which has no rights to change }
 function CreateArchiveToStream(const Source: string;
   Target: TStream;
   const Interpreter: string;
@@ -518,6 +552,7 @@ begin
     Interpreter, Main, Filter, Compressed);
 end;
 
+{ get_interpreter: the first line without its mark, if there is one }
 function GetInterpreterEx(const Archive: string;
   out Found: Boolean): string;
 var
@@ -535,10 +570,12 @@ begin
   FS := TFileStream.Create(Archive, fmOpenRead);
   try
     N := FS.Read(B, 2);
+    { the mark of such a line }
     if (N = 2) and (B[0] = Ord('#')) and (B[1] = Ord('!')) then
     begin
       Found := True;
       Line := '';
+      { read up to the line feed or the end of the file }
       while True do
       begin
         N := FS.Read(B, SizeOf(B));
