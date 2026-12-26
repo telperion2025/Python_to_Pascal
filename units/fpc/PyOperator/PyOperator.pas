@@ -222,6 +222,7 @@ implementation
 uses
   Math, StringX;
 
+{ the name Python gives the type of a value, for messages }
 function OpTypeName(const V: TJsonValue): string;
 begin
   case V.Kind of
@@ -240,12 +241,14 @@ begin
   end;
 end;
 
+{ Python counts a bool as an int everywhere below }
 function IsIntLike(const V: TJsonValue): Boolean;
 begin
   Result := (V.Kind = jkBool) or
     ((V.Kind = jkNumber) and V.IsInt);
 end;
 
+{ True is 1 and False is 0 }
 function IntLikeVal(const V: TJsonValue): Int64;
 begin
   if V.Kind = jkBool then
@@ -254,12 +257,14 @@ begin
     Result := V.IntValue;
 end;
 
+{ an int, a bool or a float }
 function IsNumeric(const V: TJsonValue): Boolean;
 begin
   Result := IsIntLike(V) or
     ((V.Kind = jkNumber) and not V.IsInt);
 end;
 
+{ any of the three as a Double }
 function NumAsDouble(const V: TJsonValue): Double;
 begin
   if V.Kind = jkBool then
@@ -270,6 +275,7 @@ begin
     Result := V.NumberValue;
 end;
 
+{ slice(None, None, None) }
 function SliceAll: TSliceRec;
 begin
   Result.HasStart := False;
@@ -280,6 +286,7 @@ begin
   Result.Step := 1;
 end;
 
+{ slice(Start, Stop) }
 function SliceRange(Start, Stop: Int64): TSliceRec;
 begin
   Result := SliceAll;
@@ -289,6 +296,7 @@ begin
   Result.Stop := Stop;
 end;
 
+{ the flags say which of the three numbers are given }
 function SliceFull(Start, Stop, Step: Int64;
   HasS, HasE, HasSt: Boolean): TSliceRec;
 begin
@@ -300,6 +308,7 @@ begin
   Result.Step := Step;
 end;
 
+{ the three kinds of key: 0 is an int, 1 a str, 2 a slice }
 function IntKeyOf(N: Int64): TItemKey;
 begin
   Result.Kind := 0;
@@ -309,6 +318,7 @@ begin
 end;
 
 function StrKeyOf(const S: string): TItemKey;
+{ the fields that a kind does not use are cleared }
 begin
   Result.Kind := 1;
   Result.IntVal := 0;
@@ -324,6 +334,7 @@ begin
   Result.Slice := Sl;
 end;
 
+{ the repr of a slice, for the message of a KeyError }
 function SliceRepr(const Sl: TSliceRec): string;
   function Part(Has: Boolean; V: Int64): string;
   begin
@@ -349,6 +360,7 @@ begin
     Step := Sl.Step;
   if Step = 0 then
     raise EOperatorValueError.Create('slice step cannot be zero');
+  { the smallest and largest start and stop for this direction }
   if Step > 0 then
   begin
     Lower := 0;
@@ -356,19 +368,23 @@ begin
   end
   else
   begin
+    { going back, -1 means one place before the first item }
     Lower := -1;
     Upper := Len - 1;
   end;
   if Sl.HasStart then
   begin
     Start := Sl.Start;
+    { a negative index counts from the end }
     if Start < 0 then
       Start := Start + Len;
+    { then it is moved into the range }
     if Start < Lower then
       Start := Lower
     else if Start > Upper then
       Start := Upper;
   end
+  { without a start: the end where this direction begins }
   else if Step > 0 then
     Start := Lower
   else
@@ -383,12 +399,14 @@ begin
     else if Stop > Upper then
       Stop := Upper;
   end
+  { without a stop: the end where this direction finishes }
   else if Step > 0 then
     Stop := Upper
   else
     Stop := Lower;
 end;
 
+{ the number of code points in UTF-8 text }
 function CpLenOf(const S: string): Integer;
 var
   I, Cp, L: Integer;
@@ -397,6 +415,7 @@ begin
   I := 1;
   while I <= Length(S) do
   begin
+    { the first byte tells how many bytes the character has }
     Cp := Byte(S[I]);
     if Cp < $80 then
       L := 1
@@ -406,8 +425,10 @@ begin
       L := 3
     else if (Cp >= $F0) and (Cp <= $F4) then
       L := 4
+    { not valid UTF-8: count the byte alone }
     else
       L := 1;
+    { text cut off in the middle of a character }
     if I + L - 1 > Length(S) then
       L := Length(S) - I + 1;
     Inc(I, L);
@@ -415,6 +436,7 @@ begin
   end;
 end;
 
+{ code point number Idx, from 0; '' when it is past the end }
 function CpAt(const S: string; Idx: Integer): string;
 var
   I, Cp, L, K: Integer;
@@ -437,6 +459,7 @@ begin
       L := 1;
     if I + L - 1 > Length(S) then
       L := Length(S) - I + 1;
+    { K is the number of the character that starts here }
     if K = Idx then
       Exit(Copy(S, I, L));
     Inc(I, L);
@@ -444,6 +467,7 @@ begin
   end;
 end;
 
+{ S[start:stop:step], by code points }
 function SliceString(const S: string; const Sl: TSliceRec): string;
 var
   Len, Start, Stop, Step, I: Int64;
@@ -451,6 +475,7 @@ begin
   Len := CpLenOf(S);
   SliceIndices(Len, Sl, Start, Stop, Step);
   Result := '';
+  { collect the characters forwards or backwards }
   I := Start;
   if Step > 0 then
   begin
@@ -470,6 +495,7 @@ begin
   end;
 end;
 
+{ a negative index counts from the end; the caller checks the range }
 function WrapIndex(N, Len: Int64): Int64;
 begin
   Result := N;
@@ -477,6 +503,7 @@ begin
     Inc(Result, Len);
 end;
 
+{ Obj[Key] for a list, a dict or a str }
 function OpGetItem(const Obj: TJsonValue;
   const Key: TItemKey): TJsonValue;
 var
@@ -490,6 +517,7 @@ begin
         Len := Length(Obj.Items);
         if Key.Kind = 0 then
         begin
+          { a single item }
           Idx := WrapIndex(Key.IntVal, Len);
           if (Idx < 0) or (Idx >= Len) then
             raise EOperatorIndexError.Create(
@@ -498,6 +526,7 @@ begin
         end
         else if Key.Kind = 2 then
         begin
+          { a slice gives a new list }
           SliceIndices(Len, Key.Slice, Start, Stop, Step);
           Result := JsonArray([]);
           if Step > 0 then
@@ -532,6 +561,7 @@ begin
       begin
         if Key.Kind = 1 then
         begin
+          { the last match counts, though a key is there only once }
           Found := False;
           for I := 0 to High(Obj.Keys) do
             if Obj.Keys[I] = Key.StrVal then
@@ -544,6 +574,7 @@ begin
               PythonReprStr(Key.StrVal));
           Exit;
         end
+        { dict keys are str here, so an int or a slice is never found }
         else if Key.Kind = 0 then
           raise EOperatorKeyError.Create(IntToStr(Key.IntVal))
         else
@@ -551,6 +582,7 @@ begin
       end;
     jkString:
       begin
+        { a str works on code points, not bytes }
         Len := CpLenOf(Obj.StringValue);
         if Key.Kind = 0 then
         begin
@@ -566,6 +598,7 @@ begin
           raise EOperatorTypeError.Create(
             'string indices must be integers, not ''str''');
       end;
+  { None, a bool or a number }
   else
     raise EOperatorTypeError.Create(Format(
       '''%s'' object is not subscriptable',
@@ -573,6 +606,7 @@ begin
   end;
 end;
 
+{ Obj[Key] = Val; Obj itself is changed }
 procedure OpSetItem(var Obj: TJsonValue;
   const Key: TItemKey; const Val: TJsonValue);
 var
@@ -586,6 +620,7 @@ begin
     jkArray:
       begin
         Len := Length(Obj.Items);
+        { a single item }
         if Key.Kind = 0 then
         begin
           Idx := WrapIndex(Key.IntVal, Len);
@@ -596,6 +631,7 @@ begin
         end
         else if Key.Kind = 2 then
         begin
+          { a slice only takes a list here }
           if Val.Kind <> jkArray then
             raise EOperatorTypeError.Create(
               'must assign iterable to extended slice');
@@ -603,6 +639,7 @@ begin
           if Step = 1 then
           begin
             { basic slice: replace [Start,Stop) with Val items }
+            { the items before the slice, the new ones, the items after it }
             NewItems := nil;
             for I := 0 to Start - 1 do
             begin
@@ -623,6 +660,7 @@ begin
           end
           else
           begin
+            { a slice with a step cannot change the length: count its places }
             Count := 0;
             I := Start;
             if Step > 0 then
@@ -634,6 +672,7 @@ begin
                 'attempt to assign sequence of size %d to ' +
                 'extended slice of size %d',
                 [Length(Val.Items), Count]));
+            { then put the values into them, one by one }
             I := Start;
             J := 0;
             if Step > 0 then
@@ -659,6 +698,7 @@ begin
         if Key.Kind = 2 then
           raise EOperatorTypeError.Create(
             'unhashable type: ''slice''');
+        { an int key is kept as its text }
         KStr := Key.StrVal;
         if Key.Kind = 0 then
           KStr := IntToStr(Key.IntVal);
@@ -666,9 +706,11 @@ begin
         for I := 0 to High(Obj.Keys) do
           if Obj.Keys[I] = KStr then
           begin
+            { a known key keeps its place }
             Obj.Values[I] := Val;
             Found := True;
           end;
+        { a new key goes to the end }
         if not Found then
         begin
           SetLength(Obj.Keys, Length(Obj.Keys) + 1);
@@ -684,6 +726,7 @@ begin
   end;
 end;
 
+{ bool(V): empty things, zero and None are false }
 function OpTruth(const V: TJsonValue): Boolean;
 begin
   case V.Kind of
@@ -702,17 +745,20 @@ begin
   end;
 end;
 
+{ Python's ==: numbers by value, lists and dicts by their content }
 function ValuesEqual(A, B: TJsonValue): Boolean;
 var
   I, J: Integer;
   Found: Boolean;
 begin
+  { 1 == 1.0 == True }
   if IsNumeric(A) and IsNumeric(B) then
   begin
     if IsIntLike(A) and IsIntLike(B) then
       Exit(IntLikeVal(A) = IntLikeVal(B));
     Exit(NumAsDouble(A) = NumAsDouble(B));
   end;
+  { values of two different types are never equal }
   if A.Kind <> B.Kind then
     Exit(False);
   case A.Kind of
@@ -732,6 +778,7 @@ begin
       begin
         if Length(A.Keys) <> Length(B.Keys) then
           Exit(False);
+        { the order of the keys does not matter }
         for I := 0 to High(A.Keys) do
         begin
           Found := False;
@@ -763,8 +810,10 @@ begin
 end;
 
 type
+  { cmpUnordered is for NaN, where every comparison is false }
   TCmpRes = (cmpLess, cmpEqual, cmpGreater, cmpUnordered);
 
+{ which of two values comes first; Op is only for the message }
 function CompareOrdered(A, B: TJsonValue;
   const Op: string): TCmpRes;
 var
@@ -774,6 +823,7 @@ var
 begin
   if IsNumeric(A) and IsNumeric(B) then
   begin
+    { ints are compared exactly }
     if IsIntLike(A) and IsIntLike(B) then
     begin
       if IntLikeVal(A) < IntLikeVal(B) then
@@ -785,6 +835,7 @@ begin
     end;
     DA := NumAsDouble(A);
     DB := NumAsDouble(B);
+    { only NaN is not equal to itself }
     if (DA <> DA) or (DB <> DB) then
       Exit(cmpUnordered);
     if DA < DB then
@@ -794,6 +845,7 @@ begin
     else
       Exit(cmpEqual);
   end;
+  { byte order of UTF-8 is the order of the code points }
   if (A.Kind = jkString) and (B.Kind = jkString) then
   begin
     if A.StringValue < B.StringValue then
@@ -805,9 +857,11 @@ begin
   end;
   if (A.Kind = jkArray) and (B.Kind = jkArray) then
   begin
+    { the first pair that differs decides }
     I := 0;
     while I < Length(A.Items) do
     begin
+      { B is the start of A, so A is longer and greater }
       if I >= Length(B.Items) then
         Exit(cmpGreater);
       if not ValuesEqual(A.Items[I], B.Items[I]) then
@@ -819,10 +873,12 @@ begin
       end;
       Inc(I);
     end;
+    { A is the start of B }
     if Length(A.Items) < Length(B.Items) then
       Exit(cmpLess);
     Exit(cmpEqual);
   end;
+  { dicts, None and mixed types have no order }
   raise EOperatorTypeError.Create(Format(
     '''%s'' not supported between instances of ''%s'' and ''%s''',
     [Op, OpTypeName(A), OpTypeName(B)]));
@@ -854,6 +910,7 @@ begin
   Result := (C = cmpGreater) or (C = cmpEqual);
 end;
 
+{ B in A; note the order of the arguments, as in operator.contains }
 function OpContains(A, B: TJsonValue): Boolean;
 var
   I: Integer;
@@ -867,6 +924,7 @@ begin
         Result := False;
       end;
     jkObject:
+      { a dict looks at its keys, but only for a value that can be one }
       begin
         if B.Kind = jkArray then
           raise EOperatorTypeError.Create(
@@ -874,6 +932,7 @@ begin
         if B.Kind = jkObject then
           raise EOperatorTypeError.Create(
             'unhashable type: ''dict''');
+        { no key of another type can be in it }
         if B.Kind <> jkString then
           Exit(False);
         for I := 0 to High(A.Keys) do
@@ -887,6 +946,7 @@ begin
           raise EOperatorTypeError.Create(Format(
             '''in <string>'' requires string as left operand, not %s',
             [OpTypeName(B)]));
+        { the empty text is in every text }
         if B.StringValue = '' then
           Result := True
         else
@@ -899,6 +959,7 @@ begin
   end;
 end;
 
+{ operator.index: only ints and bools }
 function OpIndex(const V: TJsonValue): Int64;
 begin
   if IsIntLike(V) then
@@ -909,6 +970,7 @@ begin
       [OpTypeName(V)]));
 end;
 
+{ how many items are equal to V }
 function OpCountOf(Seq, V: TJsonValue): Int64;
 var
   I, Len: Integer;
@@ -920,6 +982,7 @@ begin
       for I := 0 to High(Seq.Items) do
         if ValuesEqual(Seq.Items[I], V) then
           Inc(Result);
+    { a dict is walked by its keys, a str by its characters }
     jkObject:
       for I := 0 to High(Seq.Keys) do
         if ValuesEqual(JsonString(Seq.Keys[I]), V) then
@@ -941,6 +1004,7 @@ begin
   end;
 end;
 
+{ the place of the first item equal to V }
 function OpIndexOf(Seq, V: TJsonValue): Int64;
 var
   I, Len: Integer;
@@ -974,6 +1038,7 @@ begin
     'sequence.index(x): x not in sequence');
 end;
 
+{ the length, or the default for what has none }
 function OpLengthHint(const V: TJsonValue;
   DefaultVal: Int64): Int64;
 begin
@@ -986,6 +1051,7 @@ begin
   end;
 end;
 
+{ where the items are in memory, nil when there are none }
 function StoragePtr(const V: TJsonValue): Pointer;
 begin
   Result := nil;
@@ -1001,6 +1067,7 @@ begin
   end;
 end;
 
+{ the operator "is": two lists are the same one when they share memory }
 function OpIs(A, B: TJsonValue): Boolean;
 var
   PA, PB: Pointer;
@@ -1008,12 +1075,15 @@ begin
   if (A.Kind = jkArray) or (A.Kind = jkObject) or
     (B.Kind = jkArray) or (B.Kind = jkObject) then
   begin
+    { different types are never the same object }
     if A.Kind <> B.Kind then
       Exit(False);
     PA := StoragePtr(A);
     PB := StoragePtr(B);
+    { two empty lists have no address, so they count as different }
     Exit((PA <> nil) and (PA = PB));
   end;
+  { plain values have no identity here: compare them }
   Result := ValuesEqual(A, B);
 end;
 
@@ -1025,19 +1095,23 @@ end;
 { ---- arithmetic ---- }
 
 {$ifdef cpux86_64}
+{ let floating point give inf or NaN instead of stopping the program }
 procedure MaskFPExceptions;
 var
   Mxcsr: LongWord;
 begin
   asm
+    { the bits 7 to 12 of MXCSR switch the exceptions off }
     stmxcsr Mxcsr
     or Mxcsr, $1F80
+    { the lowest six are the flags of past ones: clear them }
     and Mxcsr, not $3F
     ldmxcsr Mxcsr
   end;
 end;
 {$endif}
 
+{ the message for two types that do not fit the operator }
 function UnsupportedOp(const Op: string;
   A, B: TJsonValue): string;
 begin
@@ -1049,11 +1123,13 @@ end;
 function Abs64(V: Int64): Int64;
 begin
   if V < 0 then
+    { this order avoids negating Low(Int64) directly }
     Result := -(V + 1) + 1
   else
     Result := V;
 end;
 
+{ the size without the sign; unsigned, so that Low(Int64) fits }
 function Mag64(V: Int64): UInt64;
 begin
   if V < 0 then
@@ -1062,16 +1138,19 @@ begin
     Result := UInt64(V);
 end;
 
+{ A + B in Res, False when it does not fit in 64 bits }
 function CheckedAddInt(A, B: Int64;
   out Res: Int64): Boolean;
 begin
   Result := True;
   Res := A + B;
+  { the limits are tested by subtracting, which cannot overflow }
   if ((B > 0) and (A > High(Int64) - B)) or
     ((B < 0) and (A < Low(Int64) - B)) then
     Result := False;
 end;
 
+{ a negative count means none; a huge one is refused }
 function RepeatLimitCheck(N: Int64;
   const What: string): Int64;
 begin
@@ -1082,6 +1161,7 @@ begin
   Result := N;
 end;
 
+{ A + B: numbers, two texts or two lists }
 function BinAdd(A, B: TJsonValue; const Sym: string): TJsonValue;
 var
   R: Int64;
@@ -1093,6 +1173,7 @@ begin
     begin
       if CheckedAddInt(IntLikeVal(A), IntLikeVal(B), R) then
         Exit(JsonInt(R));
+      { too big for Int64: go on as a float, where Python has big ints }
       Exit(JsonNumber(NumAsDouble(A) + NumAsDouble(B)));
     end;
     Exit(JsonNumber(NumAsDouble(A) + NumAsDouble(B)));
@@ -1105,6 +1186,7 @@ begin
         [OpTypeName(B)]));
     Exit(JsonString(A.StringValue + B.StringValue));
   end;
+  { a new list with the items of both }
   if A.Kind = jkArray then
   begin
     if B.Kind <> jkArray then
@@ -1127,6 +1209,7 @@ begin
   raise EOperatorTypeError.Create(UnsupportedOp(Sym, A, B));
 end;
 
+{ A - B, for numbers only }
 function BinSub(A, B: TJsonValue; const Sym: string): TJsonValue;
 var
   R: Int64;
@@ -1135,6 +1218,7 @@ begin
   begin
     if IsIntLike(A) and IsIntLike(B) then
     begin
+      { subtracting is adding the negative }
       if CheckedAddInt(IntLikeVal(A), -IntLikeVal(B), R) then
         Exit(JsonInt(R));
       Exit(JsonNumber(NumAsDouble(A) - NumAsDouble(B)));
@@ -1144,6 +1228,7 @@ begin
   raise EOperatorTypeError.Create(UnsupportedOp(Sym, A, B));
 end;
 
+{ S * N }
 function RepeatString(const S: string; N: Int64): string;
 var
   I: Int64;
@@ -1153,6 +1238,7 @@ begin
     Result := Result + S;
 end;
 
+{ A * B: numbers, or a text or list with a count }
 function BinMul(A, B: TJsonValue; const Sym: string): TJsonValue;
 var
   N, I, K: Int64;
@@ -1163,6 +1249,7 @@ begin
   begin
     if IsIntLike(A) and IsIntLike(B) then
     begin
+      { test before multiplying whether the product would fit }
       Overflow := False;
       if (IntLikeVal(A) <> 0) and
         (Mag64(IntLikeVal(B)) >
@@ -1178,6 +1265,7 @@ begin
     Exit(JsonNumber(NumAsDouble(A) * NumAsDouble(B)));
   end;
   { sequence repetition }
+  { text * n and n * text }
   if (A.Kind = jkString) and IsIntLike(B) then
   begin
     N := RepeatLimitCheck(IntLikeVal(B), 'string repeat');
@@ -1188,6 +1276,7 @@ begin
     N := RepeatLimitCheck(IntLikeVal(A), 'string repeat');
     Exit(JsonString(RepeatString(B.StringValue, N)));
   end;
+  { list * n and n * list, always a new list }
   if (A.Kind = jkArray) and IsIntLike(B) then
   begin
     N := RepeatLimitCheck(IntLikeVal(B), 'list repeat');
@@ -1212,6 +1301,7 @@ begin
       end;
     Exit;
   end;
+  { a sequence times something that is no int }
   if (A.Kind = jkString) or (A.Kind = jkArray) then
     raise EOperatorTypeError.Create(Format(
       'can''t multiply sequence by non-int of type ''%s''',
@@ -1223,6 +1313,7 @@ begin
   raise EOperatorTypeError.Create(UnsupportedOp(Sym, A, B));
 end;
 
+{ also tells -0.0 from 0.0 }
 function SignBitDouble(X: Double): Boolean;
 var
   Bits: UInt64;
@@ -1231,23 +1322,27 @@ begin
   Result := (Bits shr 63) <> 0;
 end;
 
+{ div rounds towards zero, Python's // rounds down }
 function FloorDivInt64(A, B: Int64): Int64;
 var
   Q, R: Int64;
 begin
   Q := A div B;
   R := A mod B;
+  { so take one off when there is a rest and the signs differ }
   if ((R <> 0) and ((R < 0) <> (B < 0))) then
     Dec(Q);
   Result := Q;
 end;
 
+{ A / B, a float even for two ints }
 function BinTrueDiv(A, B: TJsonValue; const Sym: string): TJsonValue;
 begin
   if IsNumeric(A) and IsNumeric(B) then
   begin
     if NumAsDouble(B) = 0.0 then
     begin
+      { ints and floats have different messages }
       if IsIntLike(A) and IsIntLike(B) then
         raise EOperatorZeroDivisionError.Create('division by zero');
       raise EOperatorZeroDivisionError.Create(
@@ -1268,10 +1363,12 @@ var
   AX, AY: Double;
   Neg: Boolean;
 
+  { the significand M and the exponent E, with Q = M * 2^E }
   procedure Split(Q: QWord; out M: QWord; out E: Integer);
   begin
     E := Integer((Q shr 52) and $7FF);
     M := Q and QWord($000FFFFFFFFFFFFF);
+    { a subnormal number: shift until the top bit is in its place }
     if E = 0 then
     begin
       E := 1;
@@ -1282,17 +1379,22 @@ var
       end;
     end
     else
+      { the top bit of a normal number is not stored }
       M := M or QWord($0010000000000000);
+    { 1023 is the bias, 52 the bits behind the point }
     E := E - 1075;
   end;
 
 begin
+  { as in C: no result for these }
   if IsNan(X) or IsNan(Y) or IsInfinite(X) then
     Exit(NaN);
+  { every number is smaller than infinity }
   if IsInfinite(Y) then
     Exit(X);
   AX := System.Abs(X);
   AY := System.Abs(Y);
+  { X is smaller already, so X is the rest }
   if AX < AY then
     Exit(X);
   Neg := SignBitDouble(X);
@@ -1300,9 +1402,11 @@ begin
   Move(AY, QY, SizeOf(QY));
   Split(QX, MX, EX);
   Split(QY, MY, EY);
+  { bring the exponent of X down to that of Y, keeping only the rest }
   while EX > EY do
   begin
     K := EX - EY;
+    { 53 bits and 10 more just fit in 64 }
     if K > 10 then
       K := 10;
     MX := (MX mod MY) shl K;
@@ -1310,10 +1414,12 @@ begin
   end;
   MX := MX mod MY;
   Result := Math.Ldexp(Double(MX), EY);
+  { the rest has the sign of X }
   if Neg then
     Result := -Result;
 end;
 
+{ A // B }
 function BinFloorDiv(A, B: TJsonValue; const Sym: string): TJsonValue;
 var
   Q, F, VX, WX, M: Double;
@@ -1335,21 +1441,25 @@ begin
       fmod, Math.FMod is not exact). }
     VX := NumAsDouble(A);
     WX := NumAsDouble(B);
+    { the quotient is found from the exact rest }
     M := ExactFMod(VX, WX);
     Q := (VX - M) / WX;
     if M <> 0.0 then
     begin
+      { rest and divisor of different sign: one lower }
       if (WX < 0) <> (M < 0) then
         Q := Q - 1.0;
     end;
     if Q <> 0.0 then
     begin
+      { Q is almost whole: take the nearest whole number }
       F := Int(Q);
       if F > Q then
         F := F - 1.0;
       if Q - F > 0.5 then
         F := F + 1.0;
     end
+    { zero keeps the sign it would have as a fraction }
     else if SignBitDouble(VX / WX) then
       F := -0.0
     else
@@ -1359,11 +1469,13 @@ begin
   raise EOperatorTypeError.Create(UnsupportedOp(Sym, A, B));
 end;
 
+{ A % B; the result has the sign of B }
 function BinMod(A, B: TJsonValue; const Sym: string): TJsonValue;
 var
   Q, R: Double;
   IA, IB, IQ: Int64;
 begin
+  { "%" on a text would be formatting, which is not done here }
   if A.Kind = jkString then
     raise EOperatorTypeError.Create(
       UnsupportedOp(Sym, A, B));
@@ -1377,11 +1489,13 @@ begin
         raise EOperatorZeroDivisionError.Create(
           'integer modulo by zero');
       IQ := FloorDivInt64(IA, IB);
+      { the rest that belongs to the quotient rounded down }
       Exit(JsonInt(IA - IQ * IB));
     end;
     if NumAsDouble(B) = 0.0 then
       raise EOperatorZeroDivisionError.Create('float modulo');
     R := ExactFMod(NumAsDouble(A), NumAsDouble(B));
+    { move the rest to the side of the divisor }
     if R <> 0.0 then
     begin
       if (NumAsDouble(B) < 0) <> (R < 0) then
@@ -1389,6 +1503,7 @@ begin
     end
     else
     begin
+      { a zero gets the sign of the divisor too }
       if SignBitDouble(NumAsDouble(B)) then
         R := -0.0
       else
@@ -1399,6 +1514,7 @@ begin
   raise EOperatorTypeError.Create(UnsupportedOp(Sym, A, B));
 end;
 
+{ infinity from its bits: exponent all ones, fraction zero }
 function InfWithSign(Neg: Boolean): Double;
 var
   Bits: UInt64;
@@ -1410,23 +1526,28 @@ begin
   Move(Bits, Result, SizeOf(Result));
 end;
 
+{ a product that is too big becomes infinity }
 function FMul(A, B: Double): Double;
 begin
   try
     Result := A * B;
   except
+    { negative when exactly one of the two is }
     on EOverflow do
       Result := InfWithSign((A < 0) <> (B < 0));
   end;
 end;
 
+{ X to the power Y as floats }
 function FloatPow(X, Y: Double): Double;
 var
   Yi, I: Integer;
   Acc, AX: Double;
 begin
+  { a whole exponent: square and multiply }
   if Y = Round(Y) then
   begin
+    { too many steps for that }
     if Y > 1000000 then
       Exit(Math.Power(X, Y));
     Yi := Round(Y);
@@ -1436,16 +1557,19 @@ begin
       AX := X;
       while Yi > 0 do
       begin
+        { this bit of the exponent is set: multiply it in }
         if (Yi and 1) = 1 then
           Acc := FMul(Acc, AX);
         Yi := Yi shr 1;
         if Yi > 0 then
+          { the next square, unless it was the last bit }
           AX := FMul(AX, AX);
       end;
       Exit(Acc);
     end
     else
     begin
+      { a negative exponent: the same, then one over it }
       Acc := 1.0;
       AX := X;
       Yi := -Yi;
@@ -1460,12 +1584,14 @@ begin
       Exit(1.0 / Acc);
     end;
   end;
+  { the root of a negative number is complex }
   if X < 0 then
     raise EOperatorError.Create(
       'pow() complex result not representable');
   Result := Math.Power(X, Y);
 end;
 
+{ A ** B }
 function BinPow(A, B: TJsonValue; const Sym: string): TJsonValue;
 var
   Base, Exp: Int64;
@@ -1475,6 +1601,7 @@ var
 begin
   if IsNumeric(A) and IsNumeric(B) then
   begin
+    { two ints give an int, as long as it fits }
     if IsIntLike(A) and IsIntLike(B) then
     begin
       Base := IntLikeVal(A);
@@ -1486,6 +1613,7 @@ begin
       begin
         Acc := 1;
         Overflow := False;
+        { multiply step by step, watching the size }
         for I := 1 to Exp do
         begin
           if (Acc <> 0) and (Base <> 0) and
@@ -1497,9 +1625,11 @@ begin
         end;
         if not Overflow then
           Exit(JsonInt(Acc));
+        { too big: a float }
         Exit(JsonNumber(FloatPow(NumAsDouble(A), NumAsDouble(B))));
       end;
     end;
+    { this would be a division by zero }
     if (NumAsDouble(A) = 0.0) and (NumAsDouble(B) < 0) then
       raise EOperatorZeroDivisionError.Create(
         '0.0 cannot be raised to a negative power');
@@ -1508,6 +1638,7 @@ begin
   raise EOperatorTypeError.Create(UnsupportedOp(Sym, A, B));
 end;
 
+{ the operators: each gives its own sign for the messages }
 function OpAdd(A, B: TJsonValue): TJsonValue;
 begin
   Result := BinAdd(A, B, '+');
@@ -1543,10 +1674,12 @@ begin
   Result := BinPow(A, B, '** or pow()');
 end;
 
+{ -V }
 function OpNeg(const V: TJsonValue): TJsonValue;
 begin
   if IsIntLike(V) then
   begin
+    { the positive number does not fit, so it becomes a float }
     if IntLikeVal(V) = Low(Int64) then
       Exit(JsonNumber(-NumAsDouble(V)));
     Exit(JsonInt(-IntLikeVal(V)));
@@ -1557,10 +1690,12 @@ begin
     'bad operand type for unary -: ''%s''', [OpTypeName(V)]));
 end;
 
+{ abs(V) }
 function OpAbs(const V: TJsonValue): TJsonValue;
 begin
   if IsIntLike(V) then
   begin
+    { the same here }
     if IntLikeVal(V) = Low(Int64) then
       Exit(JsonNumber(NumAsDouble(V)));
     Exit(JsonInt(Abs64(IntLikeVal(V))));
@@ -1576,11 +1711,13 @@ end;
 
 { ---- unary ---- }
 
+{ not V }
 function OpNot(const V: TJsonValue): Boolean;
 begin
   Result := not OpTruth(V);
 end;
 
+{ +V: a number stays, True becomes 1 }
 function OpPos(const V: TJsonValue): TJsonValue;
 begin
   if IsIntLike(V) then
@@ -1591,6 +1728,7 @@ begin
     'bad operand type for unary +: ''%s''', [OpTypeName(V)]));
 end;
 
+{ ~V: every bit turned over, which is -V - 1 }
 function OpInvert(const V: TJsonValue): TJsonValue;
 begin
   if IsIntLike(V) then
@@ -1599,6 +1737,7 @@ begin
     'bad operand type for unary ~: ''%s''', [OpTypeName(V)]));
 end;
 
+{ the second name of the same function }
 function OpInv(const V: TJsonValue): TJsonValue;
 begin
   Result := OpInvert(V);
@@ -1617,6 +1756,7 @@ begin
   Result := -1;
 end;
 
+{ D[K] = V: a known key keeps its place, a new one goes to the end }
 procedure DictPut(var D: TJsonValue; const K: string;
   const V: TJsonValue);
 var
@@ -1634,6 +1774,7 @@ begin
   end;
 end;
 
+{ a dict of its own, with the same values }
 function DictCopy(const D: TJsonValue): TJsonValue;
 begin
   Result := JsonObject(nil, []);
@@ -1641,11 +1782,13 @@ begin
   Result.Values := Copy(D.Values, 0, Length(D.Values));
 end;
 
+{ and, or and exclusive or, and the union of two dicts }
 function BitOp(A, B: TJsonValue; Op: Char; const Sym: string): TJsonValue;
 var
   X, Y: Int64;
   I: Integer;
 begin
+  { two bools give a bool }
   if (A.Kind = jkBool) and (B.Kind = jkBool) then
     case Op of
       '&': Exit(JsonBool(A.BoolValue and B.BoolValue));
@@ -1664,6 +1807,7 @@ begin
       Exit(JsonInt(X xor Y));
     end;
   end;
+  { A | B: the keys of A first, B wins for the values }
   if (Op = '|') and (A.Kind = jkObject) and (B.Kind = jkObject) then
   begin
     Result := DictCopy(A);
@@ -1674,6 +1818,7 @@ begin
   raise EOperatorTypeError.Create(UnsupportedOp(Sym, A, B));
 end;
 
+{ the operators with their signs }
 function OpAnd(A, B: TJsonValue): TJsonValue;
 begin
   Result := BitOp(A, B, '&', '&');
@@ -1696,6 +1841,7 @@ function ShiftOp(A, B: TJsonValue; Left: Boolean;
 var
   X, N: Int64;
 begin
+  { only ints can be shifted }
   if not (IsIntLike(A) and IsIntLike(B)) then
     raise EOperatorTypeError.Create(UnsupportedOp(Sym, A, B));
   X := IntLikeVal(A);
@@ -1706,17 +1852,21 @@ begin
   begin
     if X = 0 then
       Exit(JsonInt(0));
+    { it fits when shifting back gives the same limits }
     if (N <= 63) and (X <= (High(Int64) shr N)) and
       (X >= SarInt64(Low(Int64), Byte(N))) then
       Exit(JsonInt(Int64(QWord(X) shl N)));
+    { a huge count is cut, the result is infinity anyway }
     Exit(JsonNumber(Math.Ldexp(Double(X), Integer(Min(N, 100000)))));
   end;
+  { all bits are gone: 0, or -1 for a negative number }
   if N >= 63 then
   begin
     if X < 0 then
       Exit(JsonInt(-1));
     Exit(JsonInt(0));
   end;
+  { an arithmetic shift keeps the sign }
   Result := JsonInt(SarInt64(X, Byte(N)));
 end;
 
@@ -1730,6 +1880,7 @@ begin
   Result := ShiftOp(A, B, False, '>>');
 end;
 
+{ none of the types here has @ }
 function OpMatMul(A, B: TJsonValue): TJsonValue;
 begin
   Result := JsonNull;
@@ -1744,11 +1895,13 @@ var
   I, Cp, L, N: Integer;
 begin
   Result := nil;
+  { at most one character per byte }
   SetLength(Result, Length(S));
   N := 0;
   I := 1;
   while I <= Length(S) do
   begin
+    { the first byte tells the length }
     Cp := Byte(S[I]);
     if Cp < $80 then
       L := 1
@@ -1769,6 +1922,7 @@ begin
   SetLength(Result, N);
 end;
 
+{ the characters Start up to, but not including, Stop as text }
 function CpJoin(const C: TStringArray; Start, Stop: Integer): string;
 var
   I: Integer;
@@ -1778,14 +1932,17 @@ begin
     Result := Result + C[I];
 end;
 
+{ A + B for sequences only }
 function OpConcat(A, B: TJsonValue): TJsonValue;
 begin
+  { numbers are refused here, unlike in OpAdd }
   if (A.Kind <> jkString) and (A.Kind <> jkArray) then
     raise EOperatorTypeError.Create(Format(
       '''%s'' object can''t be concatenated', [OpTypeName(A)]));
   Result := BinAdd(A, B, '+');
 end;
 
+{ remove one item and close the gap }
 procedure ListDeleteAt(var L: TJsonValue; Idx: Integer);
 var
   I: Integer;
@@ -1795,6 +1952,7 @@ begin
   SetLength(L.Items, Length(L.Items) - 1);
 end;
 
+{ del Obj[Key] }
 procedure OpDelItem(var Obj: TJsonValue; const Key: TItemKey);
 var
   Idx, Start, Stop, Step, I: Int64;
@@ -1816,6 +1974,7 @@ begin
         end
         else if Key.Kind = 2 then
         begin
+          { a slice: mark what goes, then keep the rest }
           SliceIndices(N, Key.Slice, Start, Stop, Step);
           Keep := nil;
           SetLength(Keep, N);
@@ -1854,6 +2013,7 @@ begin
           K := DictFind(Obj, Key.StrVal);
           if K < 0 then
             raise EOperatorKeyError.Create(PythonReprStr(Key.StrVal));
+          { close the gap in both arrays }
           for I := K to High(Obj.Keys) - 1 do
           begin
             Obj.Keys[Integer(I)] := Obj.Keys[Integer(I) + 1];
@@ -1890,6 +2050,7 @@ var
   I, N: Integer;
 begin
   Add := nil;
+  { collect first: B can be the list itself }
   case B.Kind of
     jkArray: Add := Copy(B.Items, 0, Length(B.Items));
     jkString:
@@ -1909,6 +2070,7 @@ begin
     raise EOperatorTypeError.Create(Format(
       '''%s'' object is not iterable', [OpTypeName(B)]));
   end;
+  { then make room once and add them }
   N := Length(L.Items);
   SetLength(L.Items, N + Length(Add));
   for I := 0 to High(Add) do
@@ -1935,6 +2097,7 @@ begin
   end;
 end;
 
+{ the text of a key, or an error }
 function NeedStrKey(const K: TJsonValue): string;
 begin
   if not DictKeyOf(K, Result) then
@@ -1950,6 +2113,7 @@ var
   C: TStringArray;
   KV, VV: TJsonValue;
 begin
+  { a dict: take its pairs over }
   case B.Kind of
     jkObject:
       begin
@@ -1962,6 +2126,7 @@ begin
     raise EOperatorTypeError.Create(Format(
       '''%s'' object is not iterable', [OpTypeName(B)]));
   end;
+  { a text is a list of its characters }
   if B.Kind = jkString then
     C := CpSplit(B.StringValue)
   else
@@ -1970,6 +2135,7 @@ begin
     N := Length(C)
   else
     N := Length(B.Items);
+  { every element must have exactly two parts }
   for I := 0 to N - 1 do
   begin
     if B.Kind = jkString then
@@ -1986,6 +2152,7 @@ begin
           KV := E.Items[0];
           VV := E.Items[1];
         end;
+      { a text of two characters is a pair too }
       jkString:
         begin
           C := CpSplit(E.StringValue);
@@ -1995,9 +2162,11 @@ begin
               '2 is required', [I, Length(C)]));
           KV := JsonString(C[0]);
           VV := JsonString(C[1]);
+          { C was used for the element: fill it again }
           if B.Kind = jkString then
             C := CpSplit(B.StringValue);
         end;
+      { and so are the two keys of a dict }
       jkObject:
         begin
           if Length(E.Keys) <> 2 then
@@ -2016,6 +2185,7 @@ begin
   end;
 end;
 
+{ A += B: a list grows in place, anything else gives a new value }
 function OpIAdd(var A: TJsonValue; B: TJsonValue): TJsonValue;
 begin
   if A.Kind = jkArray then
@@ -2044,6 +2214,7 @@ begin
         'can''t multiply sequence by non-int of type ''%s''',
         [OpTypeName(B)]));
     N := RepeatLimitCheck(IntLikeVal(B), 'list repeat');
+    { remember the items, then write them N times }
     Orig := Copy(A.Items, 0, Length(A.Items));
     SetLength(A.Items, 0);
     for K := 1 to N do
@@ -2062,6 +2233,7 @@ begin
   Result := BinMul(A, B, '*=');
 end;
 
+{ numbers have nothing to change in place }
 function OpITrueDiv(var A: TJsonValue; B: TJsonValue): TJsonValue;
 begin
   Result := BinTrueDiv(A, B, '/=');
@@ -2089,6 +2261,7 @@ end;
 
 function OpIOr(var A: TJsonValue; B: TJsonValue): TJsonValue;
 begin
+  { a dict takes over the pairs of B, which can also be a list of pairs }
   if A.Kind = jkObject then
   begin
     DictUpdate(A, B);
@@ -2112,12 +2285,14 @@ begin
   Result := ShiftOp(A, B, False, '>>=');
 end;
 
+{ always an error, as in OpMatMul }
 function OpIMatMul(var A: TJsonValue; B: TJsonValue): TJsonValue;
 begin
   Result := JsonNull;
   raise EOperatorTypeError.Create(UnsupportedOp('@=', A, B));
 end;
 
+{ a += b for sequences only }
 function OpIConcat(var A: TJsonValue; B: TJsonValue): TJsonValue;
 begin
   if (A.Kind <> jkString) and (A.Kind <> jkArray) then
@@ -2128,6 +2303,7 @@ end;
 
 { ---- methodcaller ---- }
 
+{ the table of methods that a methodcaller can find }
 type
   TOpMethodEntry = record
     TypeName, Name: string;
@@ -2141,6 +2317,7 @@ procedure RegisterOpMethod(const TypeName, Name: string; Fn: TOpMethod);
 var
   I: Integer;
 begin
+  { registered again: the new function replaces the old one }
   for I := 0 to High(OpMethods) do
     if (OpMethods[I].TypeName = TypeName) and (OpMethods[I].Name = Name) then
     begin
@@ -2153,12 +2330,14 @@ begin
   OpMethods[High(OpMethods)].Fn := Fn;
 end;
 
+{ without keyword arguments }
 constructor TMethodCaller.Create(const Name: string;
   const Args: array of TJsonValue);
 begin
   CreateKw(Name, Args, nil, []);
 end;
 
+{ the arguments are copied, so that the caller can call many times }
 constructor TMethodCaller.CreateKw(const Name: string;
   const Args: array of TJsonValue; const KwNames: TStringArray;
   const KwValues: array of TJsonValue);
@@ -2176,11 +2355,13 @@ begin
     FKwValues[I] := KwValues[I];
 end;
 
+{ call the method on Obj, which the method can change }
 function TMethodCaller.Call(var Obj: TJsonValue): TJsonValue;
 var
   I: Integer;
   TN: string;
 begin
+  { the type of the object selects the method }
   TN := OpTypeName(Obj);
   for I := 0 to High(OpMethods) do
     if (OpMethods[I].TypeName = TN) and (OpMethods[I].Name = FName) then
@@ -2191,6 +2372,7 @@ end;
 
 { ---- argument helpers for the built-in methods ---- }
 
+{ check the number of arguments; most methods take no keywords }
 procedure Arity(const Meth: string; const Args: array of TJsonValue;
   const KwNames: TStringArray; MinN, MaxN: Integer);
 begin
@@ -2202,6 +2384,7 @@ begin
       [Meth, MinN, MaxN, Length(Args)]));
 end;
 
+{ an int argument }
 function AsIndex(const V: TJsonValue): Int64;
 begin
   if not IsIntLike(V) then
@@ -2215,6 +2398,7 @@ end;
 procedure StrSliceArgs(const Args: array of TJsonValue; First: Integer;
   Len: Int64; out Start, Stop: Int64);
 begin
+  { without the arguments: the whole text }
   Start := 0;
   Stop := High(Int64);
   if (Length(Args) > First) and (Args[First].Kind <> jkNull) then
@@ -2248,6 +2432,7 @@ begin
   end;
 end;
 
+{ a str argument; Msg has a %s for the type that came instead }
 function NeedStr(const V: TJsonValue; const Msg: string): string;
 begin
   if V.Kind <> jkString then
@@ -2265,6 +2450,7 @@ end;
 
 { ---- list methods ---- }
 
+{ methods that change the list give None }
 function LmAppend(var Self: TJsonValue; const Args: array of TJsonValue;
   const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
 begin
@@ -2291,6 +2477,7 @@ begin
   Arity('insert', Args, KwNames, 2, 2);
   I := AsIndex(Args[0]);
   N := Length(Self.Items);
+  { insert never fails: the place is moved into the list }
   if I < 0 then
   begin
     I := I + N;
@@ -2300,6 +2487,7 @@ begin
   if I > N then
     I := N;
   SetLength(Self.Items, N + 1);
+  { make room by moving the items up }
   for K := Integer(N) downto Integer(I) + 1 do
     Self.Items[K] := Self.Items[K - 1];
   Self.Items[Integer(I)] := Args[1];
@@ -2312,6 +2500,7 @@ var
   I, N: Int64;
 begin
   Arity('pop', Args, KwNames, 0, 1);
+  { without an argument: the last item }
   I := -1;
   if Length(Args) = 1 then
     I := AsIndex(Args[0]);
@@ -2332,6 +2521,7 @@ var
   I: Integer;
 begin
   Arity('list.remove', Args, KwNames, 1, 1);
+  { only the first equal item goes }
   for I := 0 to High(Self.Items) do
     if ValuesEqual(Self.Items[I], Args[0]) then
     begin
@@ -2350,6 +2540,7 @@ begin
   N := Length(Self.Items);
   Start := 0;
   Stop := High(Int64);
+  { the part of the list to search }
   if Length(Args) > 1 then
   begin
     if not IsIntLike(Args[1]) then
@@ -2364,6 +2555,7 @@ begin
         'slice indices must be integers or have an __index__ method');
     Stop := IntLikeVal(Args[2]);
   end;
+  { negative numbers count from the end }
   if Start < 0 then
   begin
     Start := Start + N;
@@ -2377,6 +2569,7 @@ begin
       Stop := 0;
   end;
   I := Start;
+  { Stop can be far beyond the end }
   while (I < Stop) and (I < N) do
   begin
     if ValuesEqual(Self.Items[Integer(I)], Args[0]) then
@@ -2412,6 +2605,7 @@ function LmCopy(var Self: TJsonValue; const Args: array of TJsonValue;
 begin
   Arity('list.copy', Args, KwNames, 0, 0);
   Result := JsonArray([]);
+  { a new array, but the same items }
   Result.Items := Copy(Self.Items, 0, Length(Self.Items));
 end;
 
@@ -2424,6 +2618,7 @@ begin
   Arity('list.reverse', Args, KwNames, 0, 0);
   I := 0;
   J := High(Self.Items);
+  { swap from both ends to the middle }
   while I < J do
   begin
     T := Self.Items[I];
@@ -2444,12 +2639,14 @@ var
   I: Integer;
 begin
   Arity('get', Args, KwNames, 1, 2);
+  { a key that is no str is just not there }
   if DictKeyOf(Args[0], K) then
   begin
     I := DictFind(Self, K);
     if I >= 0 then
       Exit(Self.Values[I]);
   end;
+  { the default, or None }
   if Length(Args) = 2 then
     Result := Args[1]
   else
@@ -2462,6 +2659,7 @@ var
   I: Integer;
 begin
   Arity('dict.keys', Args, KwNames, 0, 0);
+  { a list where Python gives a view }
   Result := JsonArray([]);
   SetLength(Result.Items, Length(Self.Keys));
   for I := 0 to High(Self.Keys) do
@@ -2485,9 +2683,11 @@ begin
   Result := JsonArray([]);
   SetLength(Result.Items, Length(Self.Keys));
   for I := 0 to High(Self.Keys) do
+    { each pair is a list of two }
     Result.Items[I] := JsonArray([JsonString(Self.Keys[I]), Self.Values[I]]);
 end;
 
+{ remove one key and its value }
 procedure DictDeleteAt(var D: TJsonValue; Idx: Integer);
 var
   I: Integer;
@@ -2518,6 +2718,7 @@ begin
       Exit;
     end;
   end;
+  { not there: the default, else an error }
   if Length(Args) = 2 then
     Exit(Args[1]);
   raise EOperatorKeyError.Create(PythonReprOf(Args[0]));
@@ -2531,6 +2732,7 @@ begin
   Arity('dict.popitem', Args, KwNames, 0, 0);
   if Length(Self.Keys) = 0 then
     raise EOperatorKeyError.Create('''popitem(): dictionary is empty''');
+  { the last pair goes }
   I := High(Self.Keys);
   Result := JsonArray([JsonString(Self.Keys[I]), Self.Values[I]]);
   DictDeleteAt(Self, I);
@@ -2544,6 +2746,7 @@ var
 begin
   Arity('setdefault', Args, KwNames, 1, 2);
   K := NeedStrKey(Args[0]);
+  { there already: its value; else put the default in }
   I := DictFind(Self, K);
   if I >= 0 then
     Exit(Self.Values[I]);
@@ -2575,6 +2778,7 @@ function DmUpdate(var Self: TJsonValue; const Args: array of TJsonValue;
 var
   I: Integer;
 begin
+  { at most one dict or list of pairs, then name=value }
   if Length(Args) > 1 then
     raise EOperatorTypeError.Create(Format(
       'update expected at most 1 argument, got %d', [Length(Args)]));
@@ -2593,6 +2797,7 @@ var
   Cp: LongWord;
   I, N: Integer;
 begin
+  { put the code point together from its UTF-8 bytes }
   Cp := Byte(C[1]);
   N := Length(C);
   if N = 2 then
@@ -2603,6 +2808,7 @@ begin
     Cp := Cp and $07;
   for I := 2 to N do
     Cp := (Cp shl 6) or (Byte(C[I]) and $3F);
+  { the characters Python counts as white space }
   case Cp of
     $09..$0D, $1C..$20, $85, $A0, $1680, $2000..$200A, $2028, $2029,
     $202F, $205F, $3000:
@@ -2620,8 +2826,10 @@ var
   J: Integer;
   Ok: Boolean;
 begin
+  { no room for it, which also covers a start after the stop }
   if Stop - Start < Length(Sub) then
     Exit(-1);
+  { the empty text is found at once }
   if Length(Sub) = 0 then
   begin
     if Dir > 0 then
@@ -2632,6 +2840,7 @@ begin
     I := Start
   else
     I := Stop - Length(Sub);
+  { try each place in the chosen direction }
   while (I >= Start) and (I + Length(Sub) <= Stop) do
   begin
     Ok := True;
@@ -2648,6 +2857,7 @@ begin
   Result := -1;
 end;
 
+{ find, rfind, index and rindex }
 function StrFindImpl(const Self: TJsonValue; const Args: array of TJsonValue;
   const KwNames: TStringArray; const Meth: string; Dir: Integer;
   Raises: Boolean): TJsonValue;
@@ -2657,9 +2867,11 @@ var
 begin
   Arity(Meth, Args, KwNames, 1, 3);
   C := CpSplit(Self.StringValue);
+  { the limits come after the text to look for }
   StrSliceArgs(Args, 1, Length(C), Start, Stop);
   Sub := CpSplit(NeedStr(Args[0], 'must be str, not %s'));
   R := CpFind(C, Sub, Start, Stop, Dir);
+  { index raises where find gives -1 }
   if (R < 0) and Raises then
     raise EOperatorValueError.Create('substring not found');
   Result := JsonInt(R);
@@ -2701,6 +2913,7 @@ begin
   Sub := CpSplit(NeedStr(Args[0], 'must be str, not %s'));
   if Stop - Start < Length(Sub) then
     Exit(JsonInt(0));
+  { the empty text is between all characters and at both ends }
   if Length(Sub) = 0 then
     Exit(JsonInt(Stop - Start + 1));
   R := 0;
@@ -2711,11 +2924,13 @@ begin
     if I < 0 then
       Break;
     Inc(R);
+    { matches do not overlap }
     Inc(I, Length(Sub));
   end;
   Result := JsonInt(R);
 end;
 
+{ startswith and endswith }
 function StrTailMatch(const Self: TJsonValue; const Args: array of TJsonValue;
   const KwNames: TStringArray; const Meth: string; AtEnd: Boolean): TJsonValue;
 var
@@ -2728,7 +2943,9 @@ begin
   StrSliceArgs(Args, 1, Length(C), Start, Stop);
   Sub := CpSplit(NeedStr(Args[0], Meth +
     ' first arg must be str or a tuple of str, not %s'));
+  { the last place where Sub could begin }
   Stop := Stop - Length(Sub);
+  { no room for it }
   if Stop < Start then
     Exit(JsonBool(False));
   if Length(Sub) = 0 then
@@ -2768,11 +2985,13 @@ begin
   Count := -1;
   if Length(Args) = 3 then
     Count := AsIndex(Args[2]);
+  { a negative count means all }
   if Count < 0 then
     Count := High(Int64);
   C := CpSplit(Self.StringValue);
   R := '';
   Done := 0;
+  { the empty text: put the new one before every character }
   if Length(OldC) = 0 then
   begin
     for I := 0 to High(C) do
@@ -2784,6 +3003,7 @@ begin
       end;
       R := R + C[Integer(I)];
     end;
+    { and after the last }
     if Done < Count then
       R := R + NewS;
     Exit(JsonString(R));
@@ -2791,11 +3011,13 @@ begin
   I := 0;
   while I < Length(C) do
   begin
+    { look on until the count is used up }
     if Done < Count then
       P := CpFind(C, OldC, I, Length(C), 1)
     else
       P := -1;
     if P < 0 then
+    { no more: the rest stays as it is }
     begin
       R := R + CpJoin(C, Integer(I), Length(C));
       Break;
@@ -2816,12 +3038,14 @@ var
 begin
   Arity('join', Args, KwNames, 1, 1);
   Parts := nil;
+  { what can be joined: a list, a text or the keys of a dict }
   case Args[0].Kind of
     jkArray:
       begin
         SetLength(Parts, Length(Args[0].Items));
         for I := 0 to High(Args[0].Items) do
         begin
+          { the message counts the items from 0 }
           if Args[0].Items[I].Kind <> jkString then
             raise EOperatorTypeError.Create(Format(
               'sequence item %d: expected str instance, %s found',
@@ -2835,6 +3059,7 @@ begin
     raise EOperatorTypeError.Create('can only join an iterable');
   end;
   R := '';
+  { the text itself goes between the parts }
   for I := 0 to High(Parts) do
   begin
     if I > 0 then
@@ -2844,6 +3069,7 @@ begin
   Result := JsonString(R);
 end;
 
+{ add a text to a list }
 procedure AddPart(var L: TJsonValue; const S: string);
 begin
   SetLength(L.Items, Length(L.Items) + 1);
@@ -2859,6 +3085,7 @@ var
   HaveSep, HaveMax: Boolean;
   I: Integer;
 begin
+  { collect both from positions and names }
   if Length(Args) > 2 then
     raise EOperatorTypeError.Create(Format(
       '%s() takes at most 2 arguments (%d given)', [Meth, Length(Args)]));
@@ -2871,6 +3098,7 @@ begin
   if HaveMax then
     MaxV := Args[1];
   for I := 0 to High(KwNames) do
+    { a name given twice falls through to the error }
     if (KwNames[I] = 'sep') and not HaveSep then
     begin
       SepV := KwValues[I];
@@ -2891,6 +3119,7 @@ begin
   Sep := '';
   if HasSep then
     Sep := NeedStr(SepV, 'must be str or None, not %s');
+  { a negative number means no limit }
   if MaxSplit < 0 then
     MaxSplit := High(Int64);
   if HasSep and (Sep = '') then
@@ -2909,22 +3138,26 @@ begin
   C := CpSplit(Self.StringValue);
   N := Length(C);
   Result := JsonArray([]);
+  { without a separator: runs of white space separate }
   if not HasSep then
   begin
     I := 0;
     while MaxSplit > 0 do
     begin
       Dec(MaxSplit);
+      { skip the space in front of a word }
       while (I < N) and IsPySpace(C[Integer(I)]) do
         Inc(I);
       if I = N then
         Break;
+      { the word goes from J to I }
       J := I;
       Inc(I);
       while (I < N) and not IsPySpace(C[Integer(I)]) do
         Inc(I);
       AddPart(Result, CpJoin(C, Integer(J), Integer(I)));
     end;
+    { the limit is reached: the rest is one part }
     if I < N then
     begin
       while (I < N) and IsPySpace(C[Integer(I)]) do
@@ -2934,6 +3167,7 @@ begin
     end;
     Exit;
   end;
+  { with a separator: every one of them separates }
   SepC := CpSplit(SepS);
   I := 0;
   while MaxSplit > 0 do
@@ -2945,9 +3179,11 @@ begin
     AddPart(Result, CpJoin(C, Integer(I), Integer(P)));
     I := P + Length(SepC);
   end;
+  { what is left, even when it is empty }
   AddPart(Result, CpJoin(C, Integer(I), Integer(N)));
 end;
 
+{ turn a list around }
 procedure ReverseItems(var L: TJsonValue);
 var
   I, J: Integer;
@@ -2977,6 +3213,7 @@ begin
   C := CpSplit(Self.StringValue);
   N := Length(C);
   Result := JsonArray([]);
+  { the same as split, from the right }
   if not HasSep then
   begin
     I := N - 1;
@@ -2991,6 +3228,7 @@ begin
       Dec(I);
       while (I >= 0) and not IsPySpace(C[Integer(I)]) do
         Dec(I);
+      { I is one place before the word }
       AddPart(Result, CpJoin(C, Integer(I) + 1, Integer(J) + 1));
     end;
     if I >= 0 then
@@ -3000,10 +3238,12 @@ begin
       if I >= 0 then
         AddPart(Result, CpJoin(C, 0, Integer(I) + 1));
     end;
+    { the parts were found last to first }
     ReverseItems(Result);
     Exit;
   end;
   SepC := CpSplit(SepS);
+  { J is the end of what is left }
   J := N;
   while MaxSplit > 0 do
   begin
@@ -3018,6 +3258,7 @@ begin
   ReverseItems(Result);
 end;
 
+{ strip, lstrip and rstrip }
 function StripImpl(const Self: TJsonValue; const Args: array of TJsonValue;
   const KwNames: TStringArray; const Meth: string;
   Left, Right: Boolean): TJsonValue;
@@ -3026,6 +3267,7 @@ var
   UseWs: Boolean;
   I, J, K: Integer;
 
+  { white space, or one of the given characters }
   function Strippable(const Ch: string): Boolean;
   var
     Q: Integer;
@@ -3040,6 +3282,7 @@ var
 
 begin
   Arity(Meth, Args, KwNames, 0, 1);
+  { without an argument, or with None: white space }
   UseWs := (Length(Args) = 0) or (Args[0].Kind = jkNull);
   Chars := nil;
   if not UseWs then
@@ -3051,6 +3294,7 @@ begin
   C := CpSplit(Self.StringValue);
   I := 0;
   J := Length(C);
+  { from both ends towards each other }
   if Left then
     while (I < J) and Strippable(C[I]) do
       Inc(I);
@@ -3079,6 +3323,7 @@ begin
   Result := StripImpl(Self, Args, KwNames, 'rstrip', False, True);
 end;
 
+{ partition and rpartition }
 function PartitionImpl(const Self: TJsonValue;
   const Args: array of TJsonValue; const KwNames: TStringArray;
   const Meth: string; FromRight: Boolean): TJsonValue;
@@ -3095,6 +3340,7 @@ begin
     P := CpFind(C, SepC, 0, Length(C), -1)
   else
     P := CpFind(C, SepC, 0, Length(C), 1);
+  { not found: the whole text and two empty ones }
   if P < 0 then
   begin
     if FromRight then
@@ -3103,6 +3349,7 @@ begin
     Exit(JsonArray([JsonString(Self.StringValue), JsonString(''),
       JsonString('')]));
   end;
+  { before, the separator, after }
   Result := JsonArray([JsonString(CpJoin(C, 0, Integer(P))),
     JsonString(Args[0].StringValue),
     JsonString(CpJoin(C, Integer(P) + Length(SepC), Length(C)))]);
@@ -3120,6 +3367,7 @@ begin
   Result := PartitionImpl(Self, Args, KwNames, 'rpartition', True);
 end;
 
+{ bytes are enough here: both are whole characters }
 function SmRemovePrefix(var Self: TJsonValue; const Args: array of TJsonValue;
   const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
 var
@@ -3142,6 +3390,7 @@ begin
   Arity('removesuffix', Args, KwNames, 1, 1);
   P := NeedStrClinic(Args[0], 'removesuffix() argument must be str, not %s');
   N := Length(Self.StringValue);
+  { it must fit, and be at the end }
   if (P <> '') and (Length(P) <= N) and
     (Copy(Self.StringValue, N - Length(P) + 1, Length(P)) = P) then
     Result := JsonString(Copy(Self.StringValue, 1, N - Length(P)))
@@ -3149,6 +3398,7 @@ begin
     Result := JsonString(Self.StringValue);
 end;
 
+{ all methods the unit knows; others can be added by programs }
 procedure RegisterBuiltinMethods;
 begin
   RegisterOpMethod('list', 'append', @LmAppend);
@@ -3193,6 +3443,7 @@ end;
 
 { ---- getters ---- }
 
+{ one key gives the item itself }
 constructor TItemGetter.CreateOne(const Key: TItemKey);
 begin
   inherited Create;
@@ -3201,6 +3452,7 @@ begin
   FMultiple := False;
 end;
 
+{ several keys give a list, even when there is only one }
 constructor TItemGetter.CreateMany(const Keys: array of TItemKey);
 var
   I: Integer;
@@ -3218,6 +3470,7 @@ begin
   Result := OpGetItem(Item, Key);
 end;
 
+{ f(item) }
 function TItemGetter.Get(const Item: TJsonValue): TJsonValue;
 var
   I: Integer;
@@ -3232,6 +3485,7 @@ begin
   end;
 end;
 
+{ one name, which can have dots }
 constructor TAttrGetter.CreateOne(const Name: string);
 begin
   inherited Create;
@@ -3240,6 +3494,7 @@ begin
   FMultiple := False;
 end;
 
+{ several names give a list }
 constructor TAttrGetter.CreateMany(const Names: TStringArray);
 var
   I: Integer;
@@ -3251,6 +3506,7 @@ begin
   FMultiple := True;
 end;
 
+{ the attributes that numbers have; other values have none here }
 function GetAttrValue(const Obj: TJsonValue;
   const Name: string): TJsonValue;
 begin
@@ -3274,6 +3530,7 @@ begin
         if Name = 'imag' then
           Exit(JsonNumber(0.0));
       end;
+    { a bool has those of an int }
     jkBool:
       begin
         if Name = 'real' then
@@ -3291,6 +3548,7 @@ begin
     [OpTypeName(Obj), Name]));
 end;
 
+{ follow a.b.c from one attribute to the next }
 function TAttrGetter.Get(const Item: TJsonValue): TJsonValue;
 var
   K, I, P: Integer;
@@ -3303,6 +3561,7 @@ begin
     Cur := Item;
     Start := 1;
     Parts := nil;
+    { cut the name at the dots }
     for P := 1 to Length(FNames[0]) do
       if FNames[0][P] = '.' then
       begin
@@ -3310,6 +3569,7 @@ begin
         Parts[High(Parts)] := Copy(FNames[0], Start, P - Start);
         Start := P + 1;
       end;
+    { what is after the last dot }
     SetLength(Parts, Length(Parts) + 1);
     Parts[High(Parts)] := Copy(FNames[0], Start,
       Length(FNames[0]) - Start + 1);
@@ -3318,6 +3578,7 @@ begin
     Exit(Cur);
   end;
   Result := JsonArray([]);
+  { the same for each of the names }
   for K := 0 to High(FNames) do
   begin
     Cur := Item;
@@ -3344,6 +3605,7 @@ end;
 
 
 initialization
+  { fill the table when the program starts }
   RegisterBuiltinMethods;
 {$ifdef cpux86_64}
   MaskFPExceptions;
