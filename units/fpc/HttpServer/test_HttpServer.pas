@@ -840,7 +840,12 @@ begin
       else
         Got := E.ClassName + ': ' + E.Message;
   end;
-  Result := Tidy(TakeLog + Got);
+  if (Serving <> nil) and ((Verb = 'client') or (Verb = 'hold')) then
+    { the thread of the server may be quicker than this one, so what it
+      writes counts as part of the next answer }
+    Result := Tidy(Got)
+  else
+    Result := Tidy(TakeLog + Got);
 end;
 
 {$IFDEF WINDOWS}

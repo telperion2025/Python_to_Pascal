@@ -317,6 +317,10 @@ class Runner(netscript.Runner):
                     e.__traceback__.tb_next is None:
                 raise
             r = self.error(e)
+        if self.thread and verb in ('client', 'hold'):
+            # the server may be quicker than this thread, so what it writes
+            # is part of the next answer
+            return tidy(r)
         return tidy(take() + r)
 
     def do_serve(self, kind, options=''):
@@ -396,6 +400,7 @@ class Runner(netscript.Runner):
     def do_stop(self):
         self.httpd.shutdown()
         self.thread.join()
+        self.thread = None
         return ''
 
     def do_close(self):
