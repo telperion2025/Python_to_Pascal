@@ -8,9 +8,10 @@ program test_Encodings;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, PyTypes, Codecs, Encodings;
+  SysUtils, Classes, PyTypes, md5, Codecs, Encodings;
 
 {$I encodings_goldens.inc}
+{$I cjk_encode_goldens.inc}
 
 var
   PassCount, FailCount: Integer;
@@ -231,6 +232,47 @@ begin
   Check(Caught and (EMsg = ExpMsg),
     What + Format(' (expected error [%s], got [%s] [%s])',
       [ExpMsg, EClass, EMsg]));
+end;
+
+{ every character in every CJK encoding }
+procedure TestCjkEncode;
+var
+  I, Cp: Integer;
+  Text, Data, Part: string;
+  Bytes: TByteArray;
+begin
+  for I := 0 to High(CjkEncodeDigests) do
+  begin
+    Data := '';
+    Text := '';
+    for Cp := 0 to $2FFFF do
+    begin
+      if Cp < $80 then
+        Text := Text + Chr(Cp) + #10
+      else if Cp < $800 then
+        Text := Text + Chr($C0 or (Cp shr 6)) + Chr($80 or (Cp and $3F)) +
+          #10
+      else if (Cp >= $D800) and (Cp < $E000) then
+        { no surrogates }
+      else if Cp < $10000 then
+        Text := Text + Chr($E0 or (Cp shr 12)) +
+          Chr($80 or ((Cp shr 6) and $3F)) + Chr($80 or (Cp and $3F)) + #10
+      else
+        Text := Text + Chr($F0 or (Cp shr 18)) +
+          Chr($80 or ((Cp shr 12) and $3F)) +
+          Chr($80 or ((Cp shr 6) and $3F)) + Chr($80 or (Cp and $3F)) + #10;
+      if Cp mod 1024 = 1023 then
+      begin
+        Bytes := Codecs.CodecEncodeText(Text, CjkEncodeDigests[I, 0],
+          'ignore');
+        SetString(Part, PChar(Bytes), Length(Bytes));
+        Data := Data + Part;
+        Text := '';
+      end;
+    end;
+    CheckStr(CjkEncodeDigests[I, 1], md5.MD5Print(md5.MD5String(Data)),
+      'all characters in ' + CjkEncodeDigests[I, 0]);
+  end;
 end;
 
 begin
@@ -513,6 +555,7 @@ begin
   CheckStr('cp932', LookupCodec('ms932').Name, 'alias ms932');
   CheckStr('cp932', LookupCodec('932').Name, 'alias 932');
   TestGoldens;
+  TestCjkEncode;
   WriteLn('passed: ', PassCount, ' failed: ', FailCount);
   if FailCount > 0 then
     Halt(1);

@@ -21,10 +21,11 @@ unit Codecs;
   - UTF-8/16/32/7 decode error positions/reasons mirror
     CPython's readers incl. multi-byte spans and strict
     encode run grouping ('characters in position S-E').
-  - namereplace is not supported (no Unicode name data);
-    the \N escape of unicode_escape looks names up in the
+  - namereplace and the \N escape of unicode_escape know all
+    names when the program uses the unit UnicodeDataX. Without
+    it namereplace is an error, and \N looks names up in the
     ReTables subset shared with the Re unit.
-    quopri/bz2/uu bytes codecs are registered (bz2 via
+  - quopri/bz2/uu bytes codecs are registered (bz2 via
     dynamically loaded libbz2). Bytes-to-
     bytes codecs with errors <> 'strict' raise the same
     bare AssertionError as CPython's codec asserts.
@@ -450,6 +451,16 @@ begin
     Result := '\U' + HexN(Cp, 8);
 end;
 
+{ PyCodec_NameReplaceErrors, with the names of the unit UnicodeDataX }
+function NameEscapeCp(Cp: Integer): string;
+begin
+  Result := PyTypes.CharNameHook(Cp);
+  if Result = '' then
+    Result := BackslashEscapeCp(Cp)
+  else
+    Result := '\N{' + Result + '}';
+end;
+
 { ---- handler registry ---- }
 
 type
@@ -821,8 +832,13 @@ begin
       RepText := RepText + '&#' + IntToStr(Cps[I]) + ';';
   end
   else if Errors = 'namereplace' then
-    RaiseEncodeError(EncName, Cps[CollStart], CollStart,
-      'namereplace requires Unicode name data')
+  begin
+    if PyTypes.CharNameHook = nil then
+      RaiseEncodeError(EncName, Cps[CollStart], CollStart,
+        'namereplace requires Unicode name data');
+    for I := CollStart to CollEnd - 1 do
+      RepText := RepText + NameEscapeCp(Cps[I]);
+  end
   else if Errors = 'surrogateescape' then
   begin
     IsBytes := True;
@@ -1145,8 +1161,10 @@ begin
   end;
   if Errors = 'namereplace' then
   begin
-    RaiseEncodeError(EncName, Cp, CpIndex,
-      'namereplace requires Unicode name data');
+    if PyTypes.CharNameHook = nil then
+      RaiseEncodeError(EncName, Cp, CpIndex,
+        'namereplace requires Unicode name data');
+    AppendRepText(OutBytes, NameEscapeCp(Cp), RepMode);
     Exit;
   end;
   if Errors = 'surrogateescape' then
@@ -2735,6 +2753,9 @@ var
   I, EqPos: Integer;
   U: string;
 begin
+  { all names, when the program has the unit UnicodeDataX }
+  if PyTypes.CharLookupHook <> nil then
+    Exit(PyTypes.CharLookupHook(Name));
   Result := -1;
   U := UpperCase(Name);
   for I := 0 to High(RE_UNICODE_NAMES) do

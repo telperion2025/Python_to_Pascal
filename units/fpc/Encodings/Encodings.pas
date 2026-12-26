@@ -1618,7 +1618,7 @@ begin
           AddEntry(Cp, $8F0000 + Ku * 256 + Ten);
         end;
       { the half wide katakana begin with $8E }
-      for I := 0 to 223 do
+      for I := 0 to 62 do
         AddEntry($FF61 + I, $8E00 + $A1 + I);
     end;
     ckHz:
@@ -1675,11 +1675,50 @@ begin
   FRev := Dedup;
 end;
 
+{ the bytes of a character that the encoder of CPython writes, though they
+  are read as another one, or as the same one in a second place; 0 for the
+  others }
+function EncodeOnlyKey(Kind: TCjkKind; Cp: Integer): Integer;
+begin
+  Result := 0;
+  case Kind of
+    { the yen sign and the overline of JIS X 0201 }
+    ckShiftJis, ckEucJp:
+      case Cp of
+        $A5: Result := $5C;
+        $203E: Result := $7E;
+      end;
+    ckCp932:
+      case Cp of
+        $A2: Result := $8191;
+        $A3: Result := $8192;
+        $AC: Result := $81CA;
+        $2016: Result := $8161;
+        $2212: Result := $817C;
+        $301C: Result := $8160;
+      end;
+    { the Hangul filler }
+    ckEucKr:
+      if Cp = $3164 then
+        Result := $A4D4;
+    ckBig5:
+      case Cp of
+        $5341: Result := $A451;
+        $5345: Result := $A4CA;
+        $FF0F: Result := $A241;
+        $FF3C: Result := $A242;
+      end;
+  end;
+end;
+
 function TCjkCodec.RevLookup(Cp: Integer;
   out Key: Integer): Boolean;
 var
   Lo, Hi, Mid: Integer;
 begin
+  Key := EncodeOnlyKey(FKind, Cp);
+  if Key <> 0 then
+    Exit(True);
   if not FRevBuilt then
     BuildReverse;
   Result := False;
