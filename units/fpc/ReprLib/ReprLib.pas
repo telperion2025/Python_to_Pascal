@@ -33,8 +33,10 @@ unit ReprLib;
     orders). Equality ignores identity, so NaN inside sets,
     dict keys and tuples compares as CPython's == does, not
     as its identity shortcut does.
-  - The recursive_repr decorator is not ported (no custom
-    __repr__ methods; cyclic structures are unrepresentable).
+  - recursive_repr is the class TRecursiveRepr: it wraps a repr
+    function over Pascal objects, which can hold each other in
+    a circle. The attributes that Python copies to the wrapper
+    (__name__, __doc__ and so on) have no counterpart.
   - Indent is modelled as IndentMode None/Text/Int with
     SetIndentInt; the TypeError for a wrong-typed indent is
     not representable.
@@ -104,6 +106,32 @@ type
 { Module-level repr (CPython reprlib.repr via aRepr). }
 function ReprOf(const V: TJsonValue): string; overload;
 function ReprOf(const V: TPickleValue): string; overload;
+
+{ recursive_repr(fillvalue)(user_function): Repr calls UserFunction, and
+  gives FillValue when that asks for the repr of the same object again.
+  Make one for each repr function and keep it, as Python's decorator does;
+  several threads can use it at a time. }
+type
+  TObjectReprFunc = function(Obj: TObject): string;
+
+  TRecursiveRepr = class
+  private
+    FUserFunction: TObjectReprFunc;
+    FFillValue: string;
+    FLock: TRTLCriticalSection;
+    { repr_running: the objects whose repr is being made, by thread }
+    FRunning: array of record
+      Obj: TObject;
+      Thread: TThreadID;
+    end;
+    function IndexOfRunning(Obj: TObject): Integer;
+  public
+    constructor Create(AUserFunction: TObjectReprFunc;
+      const AFillValue: string = '...');
+    destructor Destroy; override;
+    function Repr(Obj: TObject): string;
+    property FillValue: string read FFillValue;
+  end;
 
 { Python value helpers over TPickleValue, shared with PPrint
   (Pascal-ergonomic exports of the operations reprlib relies on). }
@@ -289,6 +317,65 @@ begin
   Total := CpLen(S);
   Result := CpSub(S, Total - J, J);
 end;
+
+{ ---- recursive_repr ---- }
+
+constructor TRecursiveRepr.Create(AUserFunction: TObjectReprFunc;
+  const AFillValue: string);
+begin
+  inherited Create;
+  FUserFunction := AUserFunction;
+  FFillValue := AFillValue;
+  InitCriticalSection(FLock);
+end;
+
+destructor TRecursiveRepr.Destroy;
+begin
+  DoneCriticalSection(FLock);
+  inherited Destroy;
+end;
+
+{ the place of (Obj, this thread), or -1; the lock must be held }
+function TRecursiveRepr.IndexOfRunning(Obj: TObject): Integer;
+begin
+  { the last one is the most likely }
+  Result := High(FRunning);
+  while (Result >= 0) and not ((FRunning[Result].Obj = Obj) and
+    (FRunning[Result].Thread = GetCurrentThreadId)) do
+    Dec(Result);
+end;
+
+function TRecursiveRepr.Repr(Obj: TObject): string;
+var
+  I: Integer;
+begin
+  EnterCriticalSection(FLock);
+  try
+    if IndexOfRunning(Obj) >= 0 then
+      Exit(FFillValue);
+    SetLength(FRunning, Length(FRunning) + 1);
+    FRunning[High(FRunning)].Obj := Obj;
+    FRunning[High(FRunning)].Thread := GetCurrentThreadId;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+  { without the lock, so that other threads need not wait }
+  try
+    Result := FUserFunction(Obj);
+  finally
+    EnterCriticalSection(FLock);
+    try
+      { the last one takes the free place }
+      I := IndexOfRunning(Obj);
+      FRunning[I] := FRunning[High(FRunning)];
+      SetLength(FRunning, High(FRunning));
+    finally
+      LeaveCriticalSection(FLock);
+    end;
+  end;
+end;
+
+{ ---- Repr ---- }
 
 constructor TRepr.Create(AMaxLevel: Integer = 6;
   AMaxTuple: Integer = 6; AMaxList: Integer = 6;

@@ -352,6 +352,9 @@ try:\n    pass\nexcept* E:\n    pass\nexcept* (F, G) as g:\n    pass
 def f(): pass
 def f(a, b=1, *args, c, d=2, **kw): pass
 def f(a, /, b, *, c): pass
+def f(*args: *Ts): pass
+def f(a, *args: *tuple[int, ...], b: int = 1) -> x: pass
+async def f(*args: (*a, b), **k: c): pass
 def f(a=1, /, b=2): pass
 def f(*, a): pass
 def f(a: int, *b: str, c: float = 1.0, **d: bool) -> None: pass
@@ -717,6 +720,20 @@ def f(*, a, /): pass
 def f(a=): pass
 def f(*a=1): pass
 def f(*a, *b): pass
+def f(a: *b): pass
+def f(**k: *b): pass
+def f(*, a: *b): pass
+def f(*a: *b = 1): pass
+def f(*a: *): pass
+def f(*a: b, *c: *d): pass
+def f(*a: *b, *c): pass
+def f(*a: b, *c: d): pass
+def f(*a: b, *): pass
+def f() -> : pass
+def f() -> (a b): pass
+def f() -> 1 1: pass
+def f() -> a
+def f() -> *a: pass
 def f(**a=1): pass
 def f(**a, b): pass
 def f((a, b)): pass

@@ -42,7 +42,9 @@ unit PyOperator;
     the value model. Arity errors raise TypeError, but their
     messages are not CPython's. Non-str dict keys in
     setdefault/update/|= raise EOperatorTypeError.
-  - %-formatting via mod on strings is not ported.
+  - A str on the left of % is formatted by StringX. A PyTuple
+    of that unit brings several values; any other value,
+    a list too, is one.
   - Float floordiv/mod follow _float_div_mod with an exact
     fmod (2026-12-17 fix: Math.Floor returned a 32-bit
     Integer and Math.FMod rounds). Float powers use MathX.Pow.
@@ -80,6 +82,7 @@ type
   EOperatorIndexError = class(EOperatorError);
   EOperatorValueError = class(EOperatorError);
   EOperatorKeyError = class(EOperatorError);
+  EOperatorOverflowError = class(EOperatorError);
   EOperatorAttributeError = class(EOperatorError);
   EOperatorZeroDivisionError = class(EOperatorError);
 
@@ -1532,16 +1535,32 @@ begin
   raise EOperatorTypeError.Create(UnsupportedOp(Sym, A, B));
 end;
 
+{ Fmt % Args for a text, with the errors of this unit }
+function TextPercent(const Fmt: string; const Args: TJsonValue): string;
+begin
+  Result := '';
+  try
+    Result := StringX.PercentFormat(Fmt, Args);
+  except
+    on E: EFormatterTypeError do
+      raise EOperatorTypeError.Create(E.Message);
+    on E: EFormatterKeyError do
+      raise EOperatorKeyError.Create(E.Message);
+    on E: EFormatterOverflowError do
+      raise EOperatorOverflowError.Create(E.Message);
+    on E: EFormatterValueError do
+      raise EOperatorValueError.Create(E.Message);
+  end;
+end;
+
 { A % B; the result has the sign of B }
 function BinMod(A, B: TJsonValue; const Sym: string): TJsonValue;
 var
   Q, R: Double;
   IA, IB, IQ: Int64;
 begin
-  { "%" on a text would be formatting, which is not done here }
   if A.Kind = jkString then
-    raise EOperatorTypeError.Create(
-      UnsupportedOp(Sym, A, B));
+    Exit(Json.JsonString(TextPercent(A.StringValue, B)));
   if IsNumeric(A) and IsNumeric(B) then
   begin
     if IsIntLike(A) and IsIntLike(B) then

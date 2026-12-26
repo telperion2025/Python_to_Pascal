@@ -26,7 +26,8 @@ unit ArgParse;
       raises EArgumentError, whose StderrText is what Python prints, and
       the help and version actions raise EArgParseHelp and
       EArgParseVersion with their text. ParseArgsOrExit prints and halts
-      as Python does. So there is no exit_on_error.
+      as Python does. With ExitOnError False the EArgumentError is the bare
+      ArgumentError: Exits is False, and it has no usage.
     - The mistakes of the program itself (ValueError, TypeError, KeyError)
       are plain EArgParseErrors. What Python checks in add_argument from
       its keyword arguments is checked when the parser is first used,
@@ -40,7 +41,10 @@ unit ArgParse;
       number.
     - A type of one's own is a TypeFunc, or a TArgument descendant that
       overrides ConvertText; an action of one's own is a descendant that
-      overrides Call. The registries (register()) are not here.
+      overrides Call. register('type', ...) is RegisterType, and the
+      argument names the type in RegisteredType; register('action', ...) is
+      RegisterAction, and AddArgumentAction adds an argument with an action
+      by its name.
     - FileType is not here: it opens files that nobody closes, and Python
       3.14 deprecates it. Take the name and use PyIO.
     - int() takes ASCII digits, and its range is that of Int64.
@@ -78,6 +82,9 @@ type
     ArgumentName: string;       { '' = None }
     BareMessage: string;        { the message without the argument }
     Prog, UsageText: string;    { of the parser that found it }
+    { Python prints StderrText and exits; False from a parser whose
+      ExitOnError is False, where Python raises the ArgumentError }
+    Exits: Boolean;
     constructor CreateFor(Arg: TArgument; const AMessage: string);
     { what ArgumentParser.error() prints to standard error }
     function StderrText: string;
@@ -133,6 +140,7 @@ type
     FArgType: TArgumentType;
     FTypeFunc: TArgTypeFunc;
     FTypeName: string;
+    FRegisteredType: string;
     FNargs: TArgumentNargs;
     FNargsCount: Integer;
     FRequired: Boolean;
@@ -153,6 +161,7 @@ type
     FExclusiveGroupID: Integer;
     FContainer: TActionsContainer;
     procedure SetAction(Value: TArgumentAction);
+    procedure SetRegisteredType(const Value: string);
     procedure SetDest(const Value: string);
     procedure SetNargs(Value: TArgumentNargs);
     procedure SetNargsCount(Value: Integer);
@@ -196,6 +205,9 @@ type
     property TypeFunc: TArgTypeFunc read FTypeFunc write FTypeFunc;
     { type.__name__, for messages; '' = by ArgType }
     property TypeName: string read FTypeName write FTypeName;
+    { type= the name of a type of RegisterType; '' = none }
+    property RegisteredType: string read FRegisteredType
+      write SetRegisteredType;
     property Nargs: TArgumentNargs read FNargs write SetNargs;
     property NargsCount: Integer read FNargsCount write SetNargsCount;
     property Required: Boolean read FRequired write FRequired;
@@ -300,6 +312,14 @@ type
     { with dest= }
     function AddArgument(const Names: array of string;
       const Dest: string): TArgument; overload;
+    { with action=ActionName: one of RegisterAction, or one of Python's own,
+      such as 'store_true' }
+    function AddArgumentAction(const Names: array of string;
+      const ActionName: string; const Dest: string = ''): TArgument;
+    { register('type', Name, Func) and register('action', Name, AClass); the
+      groups of a parser share its registries }
+    procedure RegisterType(const Name: string; Func: TArgTypeFunc);
+    procedure RegisterAction(const Name: string; AClass: TArgumentClass);
     function AddArgumentGroup(const ATitle: string; const ADescription: string = ''): TArgumentGroup;
     function AddMutuallyExclusiveGroup(ARequired: Boolean = False): TMutuallyExclusiveGroup;
 
@@ -494,7 +514,10 @@ type
   TArgumentParser = class(TActionsContainer)
   private
     FProg, FEpilog, FUsage, FFromFilePrefixChars: string;
-    FAddHelp, FAllowAbbrev: Boolean;
+    FAddHelp, FAllowAbbrev, FExitOnError: Boolean;
+    FTypeNames, FActionNames: TStringArray;   { _registries }
+    FTypeFuncs: array of TArgTypeFunc;
+    FActionClasses: array of TArgumentClass;
     FFormatterClass: THelpFormatterClass;
     FHelpWidth, FMaxHelpPosition, FIndentIncrement: Integer;
     FActions: TArgumentArray;           { _actions }
@@ -579,6 +602,8 @@ type
     property Usage: string read FUsage write FUsage;
     property AllowAbbrev: Boolean read FAllowAbbrev write FAllowAbbrev;
     property AddHelp: Boolean read FAddHelp;
+    { False: a mistake on the command line is the bare ArgumentError }
+    property ExitOnError: Boolean read FExitOnError write FExitOnError;
     { the characters that begin the name of an argument file }
     property FromFilePrefixChars: string read FFromFilePrefixChars
       write FFromFilePrefixChars;
@@ -598,7 +623,7 @@ function Strings(const Items: array of string): TStringArray;
 implementation
 
 uses
-  TextWrap, StringX, Csv, Re, ReVM, Logging, PyErrors, PyIO
+  TextWrap, StringX, Csv, Re, ReVM, PyErrors, PyIO
   {$IFDEF UNIX}, BaseUnix, TermIO{$ENDIF};
 
 { ---- small helpers ---- }
@@ -886,9 +911,9 @@ function PercentFormat(const Format: string; const Params: TArgData): string;
 begin
   Result := '';
   try
-    Result := Logging.LogPercentFormat(Format, Params);
+    Result := StringX.PercentFormat(Format, Params);
   except
-    on E: Logging.ELoggingError do
+    on E: StringX.EStringFormatterError do
       { DOWNPORT: raise -> error code }
       raise EArgParseError.Create(E.Message);
   end;
@@ -1433,11 +1458,23 @@ begin
     Result := FNames[0];
 end;
 
+procedure TArgument.SetRegisteredType(const Value: string);
+begin
+  if (Value <> '') and
+    (IndexOfStr(FContainer.FRoot.FTypeNames, Value) < 0) then
+    { DOWNPORT: raise -> error code }
+    raise EArgParseError.Create(Quote(Value) + ' is not callable');
+  FRegisteredType := Value;
+end;
+
 function TArgument.ConvertText(const Text: string): TArgData;
 var
   I: Int64;
   D: Double;
 begin
+  if FRegisteredType <> '' then
+    Exit(FContainer.FRoot.FTypeFuncs[IndexOfStr(FContainer.FRoot.FTypeNames,
+      FRegisteredType)](Text));
   { a function of the program does the conversion }
   if Assigned(FTypeFunc) then
     Exit(FTypeFunc(Text));
@@ -1468,6 +1505,8 @@ end;
 function TypeNameOf(A: TArgument): string;
 begin
   Result := A.TypeName;
+  if A.RegisteredType <> '' then
+    Result := A.RegisteredType;
   { the names that Python gives to its types }
   if Result = '' then
     case A.ArgType of
@@ -2037,6 +2076,61 @@ function TActionsContainer.AddArgument(const Names: array of string;
   const Dest: string): TArgument;
 begin
   Result := DoAddArgument(Names, Dest, TArgument);
+end;
+
+function TActionsContainer.AddArgumentAction(const Names: array of string;
+  const ActionName, Dest: string): TArgument;
+const
+  { those of TArgumentAction, in its order }
+  OWN: array[0..9] of string = ('store', 'store_const', 'store_true',
+    'store_false', 'append', 'append_const', 'count', 'help', 'version',
+    'extend');
+var
+  I: Integer;
+begin
+  { a name can also be registered again }
+  I := IndexOfStr(FRoot.FActionNames, ActionName);
+  if I >= 0 then
+    Exit(DoAddArgument(Names, Dest, FRoot.FActionClasses[I]));
+  for I := 0 to High(OWN) do
+    if OWN[I] = ActionName then
+    begin
+      Result := DoAddArgument(Names, Dest, TArgument);
+      Result.Action := TArgumentAction(I);
+      Exit;
+    end;
+  { DOWNPORT: raise -> error code }
+  raise EArgParseError.Create('unknown action "' + ActionName + '"');
+end;
+
+procedure TActionsContainer.RegisterType(const Name: string;
+  Func: TArgTypeFunc);
+var
+  I: Integer;
+begin
+  I := IndexOfStr(FRoot.FTypeNames, Name);
+  if I < 0 then
+  begin
+    I := Length(FRoot.FTypeNames);
+    Push(FRoot.FTypeNames, Name);
+    SetLength(FRoot.FTypeFuncs, I + 1);
+  end;
+  FRoot.FTypeFuncs[I] := Func;
+end;
+
+procedure TActionsContainer.RegisterAction(const Name: string;
+  AClass: TArgumentClass);
+var
+  I: Integer;
+begin
+  I := IndexOfStr(FRoot.FActionNames, Name);
+  if I < 0 then
+  begin
+    I := Length(FRoot.FActionNames);
+    Push(FRoot.FActionNames, Name);
+    SetLength(FRoot.FActionClasses, I + 1);
+  end;
+  FRoot.FActionClasses[I] := AClass;
 end;
 
 function TActionsContainer.AddArgumentGroup(const ATitle, ADescription: string): TArgumentGroup;
@@ -3148,6 +3242,7 @@ begin
   FArgumentDefault := Json.JsonNull;
   FAddHelp := AAddHelp;
   FAllowAbbrev := AAllowAbbrev;
+  FExitOnError := True;
   FFormatterClass := THelpFormatter;
   { the help texts start in column 24 at the latest }
   FMaxHelpPosition := 24;
@@ -3694,12 +3789,16 @@ end;
 function TArgumentParser.GetValue(A: TArgument; const S: string): TArgData;
 var
   Name: string;
+  I: Integer;
 
   procedure Invalid;
   begin
     Name := TypeNameOf(A);
     if Name = '' then
       Name := 'str';
+    { a text has no __name__, so its repr is shown }
+    if A.RegisteredType <> '' then
+      Name := Quote(A.RegisteredType);
     { DOWNPORT: raise -> error code }
     raise EArgumentError.CreateFor(A, 'invalid ' + Name + ' value: ' +
       Quote(S));
@@ -3707,8 +3806,20 @@ var
 
 begin
   Result := Json.JsonNull;
+  if A.RegisteredType <> '' then
+  begin
+    { an argument of a parent: this parser looks in its own registry }
+    I := IndexOfStr(FTypeNames, A.RegisteredType);
+    if I < 0 then
+      { DOWNPORT: raise -> error code }
+      raise EArgumentError.CreateFor(A, Quote(A.RegisteredType) +
+        ' is not callable');
+  end;
   try
-    Result := A.ConvertText(S);
+    if A.RegisteredType <> '' then
+      Result := FTypeFuncs[I](S)
+    else
+      Result := A.ConvertText(S);
   { all errors of the conversion become errors of the argument }
   except
     on E: EArgumentTypeError do
@@ -3740,7 +3851,7 @@ begin
   for I := 0 to High(A.Choices) do
   begin
     { a type of the program: compare the texts }
-    if Assigned(A.TypeFunc) or (A.ClassType <> TArgument) then
+    if Assigned(A.TypeFunc) or (A.RegisteredType <> '') or (A.ClassType <> TArgument) then
     begin
       if StringX.PythonStrOf(V) = A.Choices[I] then
         Exit;
@@ -4242,10 +4353,11 @@ begin
       begin
         { error() is that of the parser which met the mistake }
         { the message shows the usage of the subcommand }
-        if E.Prog = '' then
+        if FExitOnError and not E.Exits then
         begin
           E.UsageText := FormatUsage;
           E.Prog := FProg;
+          E.Exits := True;
         end;
         raise;
       end;
@@ -4268,6 +4380,7 @@ begin
   E := EArgumentError.CreateFor(nil, Message);
   E.UsageText := FormatUsage;
   E.Prog := FProg;
+  E.Exits := True;
   { DOWNPORT: raise -> error code }
   raise E;
 end;
@@ -4284,7 +4397,11 @@ begin
   Rest := JoinStr(Result.Unknown, ' ');
   if Namespace = nil then
     FreeAndNil(Result);
-  Error('unrecognized arguments: ' + Rest);
+  Rest := 'unrecognized arguments: ' + Rest;
+  if not FExitOnError then
+    { DOWNPORT: raise -> error code }
+    raise EArgumentError.CreateFor(nil, Rest);
+  Error(Rest);
 end;
 
 function TArgumentParser.ParseArgs(const ArgList: TStringArray;
@@ -4344,6 +4461,9 @@ begin
     { a wrong command line: the error output and exit code 2, as in Python }
     on E: EArgumentError do
     begin
+      { ExitOnError is False: for the program to handle }
+      if not E.Exits then
+        raise;
       Write(ErrOutput, E.StderrText);
       Halt(2);
     end;

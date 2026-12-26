@@ -15,8 +15,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| full | 25 | repo port documents complete in-scope API |
-| subset | 112 | partial repo port; documented gaps remain |
+| full | 27 | repo port documents complete in-scope API |
+| subset | 110 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 6 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 0 | portable core possible; OS/external backend needed |
@@ -40,8 +40,8 @@ Total inventoried public module names: **212**.
 | `abc` | subset | solid | Abc | _py_abc.py translated over the PyObjects model: register (also as a statement or class decorator in modelled source), __instancecheck__/__subclasscheck__ with caches, get_cache_token, update_abstractmethods, abstract decorators, object() refusing abstract classes, isinstance/issubclass; 200 CPython steps; Python __subclasshook__ bodies not run, per NOTICE | units/fpc + per-unit NOTICE/header |
 | `aifc` | out of scope | — | — | not currently targeted | curated scope |
 | `antigravity` | out of scope | — | — | not currently targeted | curated scope |
-| `argparse` | subset | solid | ArgParse | argparse translated whole: groups, sub-parsers, parents, formatters, intermixed parsing, argument files, own actions and types; 398 CPython parsers; no FileType, registries or exit_on_error | units/fpc + per-unit NOTICE/header |
-| `array` | subset | solid | ArrayX | b/B/h/H/i/I/l/L/q/Q/f/d with arraymodule.c item conversion; u omitted; LP64 l/L=q/Q; 2000 CPython goldens | units/fpc + per-unit NOTICE/header |
+| `argparse` | subset | solid | ArgParse | argparse translated whole: groups, sub-parsers, parents, formatters, intermixed parsing, argument files, own actions and types, registries, exit_on_error; 409 CPython parsers; no FileType | units/fpc + per-unit NOTICE/header |
+| `array` | full | solid | ArrayX | all of arraymodule.c but for pickling: every typecode (u too), slices, concatenation, comparisons, repr, files; LP64 l/L=q/Q; 5000 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `ast` | subset | solid | Ast | Lib/ast.py translated over a parser of the full 3.12 grammar: parse (4 modes), dump, literal_eval, unparse, visitors, locations; nodes are TJsonValue objects; 1477 CPython steps; adaptations per NOTICE | units/fpc + per-unit NOTICE/header |
 | `asyncio` | subset | solid | Asyncio | event loop, coroutines, tasks, groups, timeouts, locks, queues, threads, signals, Runner; unit AsyncNet: transports, TLS, streams, datagrams, sock_ methods, pipes and subprocesses (Unix) | units/fpc + per-unit NOTICE/header |
 | `atexit` | RTL already | — | SysUtils | AddExitProc; no Python atexit register/unregister API match | curated FPC RTL/FCL |
@@ -142,7 +142,7 @@ Total inventoried public module names: **212**.
 | `nturl2path` | subset | solid | NtUrl2Path | url2pathname/pathname2url transliteration over UrlParser; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `numbers` | subset | solid | Numbers | Lib/numbers.py itself run by the PyObjects model: the tower, docstrings, abstract methods, registrations; isinstance of values; 222 CPython steps; method bodies not run, no complex or Fraction values, per NOTICE | units/fpc + per-unit NOTICE/header |
 | `opcode` | out of scope | — | — | not currently targeted | curated scope |
-| `operator` | subset | solid | PyOperator | all operators incl. bitwise/in-place over TJsonValue; methodcaller via a method registry (list/dict/str built-ins); no str %-formatting; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `operator` | subset | solid | PyOperator | all operators incl. bitwise/in-place over TJsonValue; methodcaller via a method registry (list/dict/str built-ins); str % args; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `optparse` | RTL already | — | CustApp/GetOpts | short/long option scanning; no Python optparse OptionParser match | curated FPC RTL/FCL |
 | `os` | subset | solid | Os | in Os, OsPosix and OsPopen: translation of os.py + posixmodule functions, POSIX and Windows: environ, makedirs/walk/renames, stat/scandir/links/chmod/utime, fd I/O, pipe/dup/inheritable, fork/exec/spawn/wait (POSIX), system, urandom; OsPosix has dir_fd, fwalk, statvfs, xattrs, terminals, sessions, sched_*, sysconf; OsPopen has popen and fdopen; str paths only, no posix_spawn; CPython sessions per OS | units/fpc + per-unit NOTICE/header |
 | `ossaudiodev` | out of scope | — | — | not currently targeted | curated scope |
@@ -172,7 +172,7 @@ Total inventoried public module names: **212**.
 | `random` | full | solid | RandomX | MT19937 bit-identical streams; int/str/bytes/float/None seeds; SystemRandom; any-size getrandbits; every distribution; generic sequences; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `re` | subset | solid | Re | parser+compiler+backtracking VM; str patterns; \N with every name through UnicodeDataX; documented gaps (bytes, Scanner) | units/fpc + per-unit NOTICE/header |
 | `readline` | out of scope | — | — | not currently targeted | curated scope |
-| `reprlib` | subset | solid | ReprLib | Repr over the full value model (tuple/set/frozenset/bytes/datetime/array/deque/collections) and TJsonValue; no recursive_repr; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `reprlib` | full | solid | ReprLib | Repr over the full value model (tuple/set/frozenset/bytes/datetime/array/deque/collections) and TJsonValue; recursive_repr over Pascal objects; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `resource` | out of scope | — | — | not currently targeted | curated scope |
 | `rlcompleter` | out of scope | — | — | not currently targeted | curated scope |
 | `runpy` | out of scope | — | — | not currently targeted | curated scope |
@@ -227,7 +227,7 @@ Total inventoried public module names: **212**.
 | `turtle` | out of scope | — | — | not currently targeted | curated scope |
 | `turtledemo` | out of scope | — | — | not currently targeted | curated scope |
 | `types` | subset | solid | TypesX | Lib/types.py over the PyObjects model: every name of the module, new_class/prepare_class/resolve_bases/get_original_bases, coroutine, DynamicClassAttribute, SimpleNamespace, MappingProxyType and the other constructors; metaclass hooks and exec_body in Pascal; no code, frame or generator objects; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `typing` | subset | solid | Typing | typing.py on the object model: forms, TypeVar, ParamSpec/Concatenate, Generic, runtime-checkable Protocol, TypedDict, NamedTuple, overload, NewType, get_origin/get_args/get_type_hints, plus a TExpr data model; no TypeVarTuple/Unpack/override; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `typing` | subset | solid | Typing | typing.py on the object model: forms, TypeVar, ParamSpec/Concatenate, TypeVarTuple/Unpack, Generic, runtime-checkable Protocol, TypedDict, NamedTuple, overload, override, no_type_check, NewType, get_origin/get_args/get_type_hints, plus a TExpr data model; no TypeAliasType or dataclass_transform; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `unicodedata` | full | solid | UnicodeDataX | whole module with character names, normalization and ucd_3_2_0; tables from CPython 3.12.13 | units/fpc + per-unit NOTICE/header |
 | `unittest` | subset | usable | UnitTest | TestCase with all assertions, suites, results, the text runner and its command line, and unittest.mock (units UnitTest and Mock); 943 CPython results; no discovery by file, no AsyncMock or create_autospec | units/fpc + per-unit NOTICE/header |
 | `urllib` | subset | solid | UrlParser/UrlRequest/RobotParser | urllib.parse subset (split/parse/join/quote/qsl); urllib.request, error and response with every handler, against 464 CPython steps; urllib.robotparser (RobotParser), 400 CPython files; no URLopener | units/fpc + per-unit NOTICE/header |

@@ -14,7 +14,7 @@ unit Locale;
     _override_localeconv does in Python.
   - CHAR_MAX is 127 on ARM as well, where char has no sign: what is not
     given is 127 there too, and Currency finds it.
-  - FormatString takes the values as TJsonValue, like the % of Logging:
+  - FormatString takes the values as TJsonValue, like StringX.PercentFormat:
     PyTuple of StringX makes a tuple, an object is a mapping. Integers have
     64 bits. Currency takes a Double.
   - str() is LocaleStr, atof() and atoi() are LocaleAtoF and LocaleAtoI;
@@ -883,18 +883,17 @@ function Percent(const F: string; const Args: TJsonValue): string;
 begin
   Result := '';
   try
-    Result := LogPercentFormat(F, Args);
+    Result := StringX.PercentFormat(F, Args);
   except
-    { the unit Logging has errors of its own }
-    on E: ELoggingError do
-      case E.PyType of
-        'TypeError': raise EPyTypeError.Create(E.Message);
-        'ValueError': raise EPyValueError.Create(E.Message);
-        'OverflowError': raise EPyOverflowError.Create(E.Message);
-        'KeyError': raise EPyKeyError.Create(E.Message);
-      else
-        raise;
-      end;
+    { the unit StringX has errors of its own }
+    on E: EFormatterTypeError do
+      raise EPyTypeError.Create(E.Message);
+    on E: EFormatterValueError do
+      raise EPyValueError.Create(E.Message);
+    on E: EFormatterOverflowError do
+      raise EPyOverflowError.Create(E.Message);
+    on E: EFormatterKeyError do
+      raise EPyKeyError.Create(E.Message);
   end;
 end;
 
@@ -991,7 +990,7 @@ end;
 function FormatString(const F: string; const Val: array of const;
   Grouping, Monetary: Boolean): string;
 begin
-  Result := FormatString(F, LogArgs(Val), Grouping, Monetary);
+  Result := FormatString(F, Logging.LogArgs(Val), Grouping, Monetary);
 end;
 
 function Currency(const Val: Double; Symbol, Grouping,

@@ -1668,6 +1668,13 @@ required before breadth elsewhere but may be revisited when scheduled.
   _3, _2004 and _ext. The idna codec got its incremental encoder and decoder,
   and Codecs knows all names of encodings/aliases.py. The encodings package
   now lacks only mbcs and oem, which are for Windows.
+- **Smaller gaps** (2026-12-26), all against CPython 3.12.13. The % operator
+  of str is one routine, StringX.PercentFormat, which Logging, ArgParse,
+  Locale, ConfigParserX and now PyOperator use. ArrayX has the whole of
+  arraymodule.c but for pickling. Typing has TypeVarTuple, Unpack, override
+  and no_type_check, for which Ast learned def f(*args: *Ts) and PyObjects
+  learned *X. ArgParse has exit_on_error and register(), and ReprLib has
+  recursive_repr.
 
 ## Roadmap priorities (2026-12-11 review)
 

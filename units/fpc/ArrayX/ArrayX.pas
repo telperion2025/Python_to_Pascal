@@ -11,9 +11,11 @@ unit ArrayX;
   (PSF-2.0; full license text in LICENSE-PSF.txt).
 
   v0.1 scope / adaptations:
-    - Typecodes b, B, h, H, i, I, l, L, q, Q, f, d ('u' deprecated in
-      CPython 3.12 and omitted; 'l'/'L' are 8-byte on LP64, duplicating
-      'q'/'Q' there).
+    - Every typecode of 3.12: b, B, u, h, H, i, I, l, L, q, Q, f, d
+      ('l'/'L' are 8-byte on LP64, duplicating 'q'/'Q' there). An item
+      of 'u' is a wchar_t, with 4 bytes and on Windows 2, and has the
+      routines with Char in their names: a character is a UTF-8 text.
+    - Pickling (__reduce_ex__, _array_reconstructor) is not here.
     - Typed accessors replace Python's dynamic element typing:
       GetInt64/GetUInt64/GetDouble and matching setters/appends, each
       kind-checked; conversion helpers ToDoubles/ToInts/ToUInts bridge.
@@ -48,7 +50,7 @@ unit ArrayX;
 interface
 
 uses
-  SysUtils, PyTypes;
+  SysUtils, Classes, PyTypes;
 
 type
   EArrayError = class(EArgumentException);
@@ -58,20 +60,27 @@ type
   TUInt64Array = PyTypes.TUInt64Array;
 
   { CPython typecodes (sizes on LP64: b/B=1, h/H=2, i/I=4, l/L/q/Q=8,
-    f=4, d=8). }
+    f=4, d=8; u is a wchar_t, 4 or on Windows 2). }
   TArrayTypeCode = (
     acSignedByte, acUnsignedByte,
     acShort, acUnsignedShort,
     acInt, acUnsignedInt,
     acLong, acUnsignedLong,
     acLongLong, acUnsignedLongLong,
-    acFloat, acDouble);
+    acFloat, acDouble,
+    acUnicode);
 
   TArrayX = record
     TypeCode: TArrayTypeCode;
     Data: TByteArray;
   end;
 
+const
+  { None as the start or the stop of a slice }
+  ARRAY_NONE = Low(Int64);
+
+{ the typecode of a letter }
+function TypeCodeOf(C: Char): TArrayTypeCode;
 function TypeCodeChar(TC: TArrayTypeCode): Char;
 function ItemSizeOf(TC: TArrayTypeCode): Integer;
 function IsFloatTypeCode(TC: TArrayTypeCode): Boolean;
@@ -133,7 +142,70 @@ function ArrayToDoubles(const A: TArrayX): TDoubleArray;
 function ArrayToInts(const A: TArrayX): TInt64Array;
 function ArrayToUInts(const A: TArrayX): TUInt64Array;
 
+{ fromlist(): all of the values, or none when one of them is wrong }
+procedure ArrayFromListInts(var A: TArrayX; const Values: array of Int64);
+procedure ArrayFromListUInts(var A: TArrayX; const Values: array of UInt64);
+procedure ArrayFromListDoubles(var A: TArrayX;
+  const Values: array of Double);
+
+{ x in a }
+function ArrayContainsInt64(const A: TArrayX; V: Int64): Boolean;
+function ArrayContainsUInt64(const A: TArrayX; V: UInt64): Boolean;
+function ArrayContainsDouble(const A: TArrayX; V: Double): Boolean;
+function ArrayContainsChar(const A: TArrayX; const C: string): Boolean;
+
+{ the items of an array of the typecode u }
+function ArrayFromText(const S: string): TArrayX;
+function ArrayGetChar(const A: TArrayX; Index: Integer): string;
+procedure ArraySetChar(var A: TArrayX; Index: Integer; const C: string);
+procedure ArrayAppendChar(var A: TArrayX; const C: string);
+procedure ArrayInsertChar(var A: TArrayX; Index: Integer; const C: string);
+function ArrayPopChar(var A: TArrayX; Index: Integer = -1): string;
+procedure ArrayRemoveChar(var A: TArrayX; const C: string);
+function ArrayIndexChar(const A: TArrayX; const C: string;
+  Start: Integer = 0; Stop: Integer = High(Integer)): Integer;
+function ArrayCountChar(const A: TArrayX; const C: string): Integer;
+{ fromunicode() and tounicode() }
+procedure ArrayFromUnicode(var A: TArrayX; const S: string);
+function ArrayToUnicode(const A: TArrayX): string;
+
+{ a[Start:Stop:Step], a[Start:Stop:Step] = Values, and del of a slice or
+  of one item }
+function ArraySlice(const A: TArrayX; Start: Int64;
+  Stop: Int64 = ARRAY_NONE; Step: Int64 = 1): TArrayX;
+procedure ArraySetSlice(var A: TArrayX; Start, Stop, Step: Int64;
+  const Values: TArrayX);
+procedure ArrayDeleteSlice(var A: TArrayX; Start: Int64;
+  Stop: Int64 = ARRAY_NONE; Step: Int64 = 1);
+procedure ArrayDelete(var A: TArrayX; Index: Integer);
+
+{ a + b, a * n, and extend() with an array, which is a += b too }
+function ArrayConcat(const A, B: TArrayX): TArrayX;
+function ArrayRepeat(const A: TArrayX; Count: Int64): TArrayX;
+procedure ArrayExtend(var A: TArrayX; const B: TArrayX);
+
+{ a = b, a < b, ... of any two typecodes; a <> b is not ArrayEqual }
+function ArrayEqual(const A, B: TArrayX): Boolean;
+function ArrayLess(const A, B: TArrayX): Boolean;
+function ArrayLessEqual(const A, B: TArrayX): Boolean;
+function ArrayGreater(const A, B: TArrayX): Boolean;
+function ArrayGreaterEqual(const A, B: TArrayX): Boolean;
+
+{ repr() }
+function ArrayRepr(const A: TArrayX): string;
+
+{ fromfile() and tofile() }
+procedure ArrayFromFile(var A: TArrayX; F: TStream; Count: Int64);
+procedure ArrayToFile(const A: TArrayX; F: TStream);
+
+{ buffer_info(): the address holds until the array is changed }
+procedure ArrayBufferInfo(const A: TArrayX; out Address: Pointer;
+  out Count: Integer);
+
 implementation
+
+uses
+  Math, Json, StringX;
 
 // ---- Private helpers --------------------------------------------------
 
@@ -174,6 +246,12 @@ begin
   end;
 end;
 
+procedure RaiseItem(const Msg: string);
+begin
+  { DOWNPORT: raise -> error code }
+  raise EArrayError.Create(Msg);
+end;
+
 { any item as a floating point number }
 function NumericDoubleAt(const A: TArrayX; Index: Integer): Double;
 var
@@ -201,9 +279,106 @@ begin
     Result := ArrayGetInt64(A, Index);
 end;
 
-procedure RaiseItem(const Msg: string);
+{ an item as Python sees it: an int, below zero or not, or a float }
+type
+  TItemNumber = record
+    IsFloat, Negative: Boolean;
+    D: Double;
+    U: UInt64;          { the bits of an int }
+  end;
+
+function DoubleNumber(V: Double): TItemNumber;
 begin
-  raise EArrayError.Create(Msg);
+  Result.IsFloat := True;
+  Result.Negative := False;
+  Result.D := V;
+  Result.U := 0;
+end;
+
+function ItemNumber(const A: TArrayX; Index: Integer): TItemNumber;
+begin
+  if IsFloatTypeCode(A.TypeCode) then
+    Exit(DoubleNumber(NumericDoubleAt(A, Index)));
+  Result.IsFloat := False;
+  Result.D := 0;
+  Result.Negative := False;
+  if IsSignedTypeCode(A.TypeCode) then
+  begin
+    Result.U := UInt64(ArrayGetInt64(A, Index));
+    Result.Negative := (Result.U shr 63) <> 0;
+  end
+  else
+    Result.U := GetRawUInt64(A, Index);
+end;
+
+function UIntNumber(V: UInt64): TItemNumber;
+begin
+  Result := DoubleNumber(0);
+  Result.IsFloat := False;
+  Result.U := V;
+end;
+
+function IntNumber(V: Int64): TItemNumber;
+begin
+  Result := UIntNumber(UInt64(V));
+  Result.Negative := V < 0;
+end;
+
+function CompareBits(X, Y: UInt64): Integer;
+begin
+  Result := Ord(X > Y) - Ord(X < Y);
+end;
+
+{ -1, 0 or 1; 2 with a NaN. An int and a float are compared exactly, as in
+  Python. }
+function CompareNumbers(const X, Y: TItemNumber): Integer;
+var
+  D: Double;
+  Part: Int64;
+begin
+  { the processor may stop the program when it compares a NaN }
+  if (X.IsFloat and Math.IsNan(X.D)) or (Y.IsFloat and Math.IsNan(Y.D)) then
+    Exit(2);
+  if X.IsFloat and Y.IsFloat then
+    Exit(Ord(X.D > Y.D) - Ord(X.D < Y.D));
+  if X.IsFloat then
+  begin
+    Result := -CompareNumbers(Y, X);
+    Exit;
+  end;
+  if not Y.IsFloat then
+  begin
+    if X.Negative <> Y.Negative then
+      Exit(Ord(Y.Negative) - Ord(X.Negative));
+    { of two negative numbers the bits have the same order }
+    Exit(CompareBits(X.U, Y.U));
+  end;
+  { an int and a float }
+  D := Y.D;
+  if D >= 18446744073709551616.0 then
+    Exit(-1);
+  if D < -9223372036854775808.0 then
+    Exit(1);
+  if X.Negative then
+  begin
+    if D >= 0 then
+      Exit(-1);
+    Part := Trunc(D);
+    Result := Ord(Int64(X.U) > Part) - Ord(Int64(X.U) < Part);
+    { equal but for the digits after the point, which make D smaller }
+    if (Result = 0) and (Frac(D) <> 0) then
+      Result := 1;
+    Exit;
+  end;
+  if D < 0 then
+    Exit(1);
+  { the upper half of the range does not go through Trunc }
+  if D >= 9223372036854775808.0 then
+    Exit(CompareBits(X.U, UInt64(Trunc(D - 9223372036854775808.0)) +
+      (UInt64(1) shl 63)));
+  Result := CompareBits(X.U, UInt64(Trunc(D)));
+  if (Result = 0) and (Frac(D) <> 0) then
+    Result := -1;
 end;
 
 { The *_setitem value conversion of arraymodule.c, for a Python int
@@ -274,6 +449,8 @@ begin
         RaiseItem('can''t convert negative int to unsigned');
     acFloat, acDouble:
       RaiseItem('array item must be float');
+    acUnicode:
+      RaiseItem('array item must be unicode character');
   end;
   Result := UInt64(X);
 end;
@@ -292,6 +469,8 @@ begin
       RaiseItem('int too big to convert');
     acFloat, acDouble:
       RaiseItem('array item must be float');
+    acUnicode:
+      RaiseItem('array item must be unicode character');
   else
     RaiseItem('Python int too large to convert to C long');
   end;
@@ -303,9 +482,12 @@ end;
 function ItemEqualsInt(const A: TArrayX; Index: Integer;
   V: Int64): Boolean;
 begin
+  { a character never equals a number }
+  if A.TypeCode = acUnicode then
+    Exit(False);
   { an integer can also be found in an array of floats: 1 = 1.0 }
   if IsFloatTypeCode(A.TypeCode) then
-    Result := NumericDoubleAt(A, Index) = V
+    Result := CompareNumbers(ItemNumber(A, Index), IntNumber(V)) = 0
   else if IsUnsignedTypeCode(A.TypeCode) then
     { a negative number never equals an unsigned one }
     Result := (V >= 0) and (GetRawUInt64(A, Index) = UInt64(V))
@@ -320,12 +502,19 @@ begin
   if V <= UInt64(High(Int64)) then
     Result := ItemEqualsInt(A, Index, Int64(V))
   else if IsFloatTypeCode(A.TypeCode) then
-    Result := NumericDoubleAt(A, Index) = V
+    Result := CompareNumbers(ItemNumber(A, Index), UIntNumber(V)) = 0
   else if IsUnsignedTypeCode(A.TypeCode) then
     Result := GetRawUInt64(A, Index) = V
   else
     { too large for every signed type }
     Result := False;
+end;
+
+function ItemEqualsDouble(const A: TArrayX; Index: Integer;
+  V: Double): Boolean;
+begin
+  Result := (A.TypeCode <> acUnicode) and (CompareNumbers(ItemNumber(A, Index),
+    DoubleNumber(V)) = 0);
 end;
 
 { array_subscr / array_ass_subscr: negative indices count from the end }
@@ -412,6 +601,7 @@ begin
     acUnsignedLongLong: Result := 'Q';
     acFloat: Result := 'f';
     acDouble: Result := 'd';
+    acUnicode: Result := 'u';
     else
       Result := '?';
   end;
@@ -423,6 +613,8 @@ begin
     acSignedByte, acUnsignedByte: Result := 1;
     acShort, acUnsignedShort: Result := 2;
     acInt, acUnsignedInt, acFloat: Result := 4;
+    { sizeof(wchar_t) }
+    acUnicode: Result := {$IFDEF WINDOWS} 2 {$ELSE} 4 {$ENDIF};
     { long, long long and double; long has 8 bytes here on every system }
     else
       Result := 8;
@@ -448,6 +640,15 @@ end;
 
 // ---- Constructors -----------------------------------------------------------
 
+function TypeCodeOf(C: Char): TArrayTypeCode;
+begin
+  for Result := Low(TArrayTypeCode) to High(TArrayTypeCode) do
+    if TypeCodeChar(Result) = C then
+      Exit;
+  Result := acSignedByte;
+  RaiseItem('bad typecode (must be b, B, u, h, H, i, I, l, L, q, Q, f or d)');
+end;
+
 { one constructor for each kind of number, because Pascal has no common type
   for them }
 function ArrayFromDoubles(TC: TArrayTypeCode;
@@ -468,7 +669,7 @@ function ArrayFromInts(TC: TArrayTypeCode;
 var
   I: Integer;
 begin
-  if IsFloatTypeCode(TC) then
+  if IsFloatTypeCode(TC) or (TC = acUnicode) then
     raise EArrayError.Create('array typecode is not an integer type');
   Result := NewArray(TC);
   GrowBy(Result, Length(Values));
@@ -496,7 +697,7 @@ var
   U: UInt64;
   I, Size: Integer;
 begin
-  if IsFloatTypeCode(A.TypeCode) then
+  if IsFloatTypeCode(A.TypeCode) or (A.TypeCode = acUnicode) then
     raise EArrayError.Create('array typecode is not an integer type');
   { the message is the one of Python }
   Index := NormalizeIndex(A, Index, 'array index out of range');
@@ -517,7 +718,7 @@ end;
 
 function ArrayGetUInt64(const A: TArrayX; Index: Integer): UInt64;
 begin
-  if IsFloatTypeCode(A.TypeCode) then
+  if IsFloatTypeCode(A.TypeCode) or (A.TypeCode = acUnicode) then
     raise EArrayError.Create('array typecode is not an integer type');
   Index := NormalizeIndex(A, Index, 'array index out of range');
   Result := GetRawUInt64(A, Index);
@@ -525,6 +726,8 @@ end;
 
 function ArrayGetDouble(const A: TArrayX; Index: Integer): Double;
 begin
+  if A.TypeCode = acUnicode then
+    raise EArrayError.Create('array typecode is not a float type');
   Index := NormalizeIndex(A, Index, 'array index out of range');
   Result := NumericDoubleAt(A, Index);
 end;
@@ -822,7 +1025,7 @@ var
 begin
   ClampIndexRange(A, Start, Stop);
   for I := Start to Stop - 1 do
-    if NumericDoubleAt(A, I) = V then
+    if ItemEqualsDouble(A, I, V) then
       Exit(I);
   raise EArrayError.Create('array.index(x): x not in array');
 end;
@@ -864,7 +1067,7 @@ var
   I: Integer;
 begin
   for I := 0 to ArrayLength(A) - 1 do
-    if NumericDoubleAt(A, I) = V then
+    if ItemEqualsDouble(A, I, V) then
     begin
       RemoveAt(A, I);
       Exit;
@@ -898,7 +1101,7 @@ var
 begin
   Result := 0;
   for I := 0 to ArrayLength(A) - 1 do
-    if NumericDoubleAt(A, I) = V then
+    if ItemEqualsDouble(A, I, V) then
       Inc(Result);
 end;
 
@@ -973,6 +1176,8 @@ function ArrayToDoubles(const A: TArrayX): TDoubleArray;
 var
   I: Integer;
 begin
+  if A.TypeCode = acUnicode then
+    raise EArrayError.Create('array typecode is not a float type');
   Result := nil;
   SetLength(Result, ArrayLength(A));
   for I := 0 to ArrayLength(A) - 1 do
@@ -997,6 +1202,603 @@ begin
   SetLength(Result, ArrayLength(A));
   for I := 0 to ArrayLength(A) - 1 do
     Result[I] := ArrayGetUInt64(A, I);
+end;
+
+// ---- fromlist / contains ----------------------------------------------------
+
+procedure ArrayFromListInts(var A: TArrayX; const Values: array of Int64);
+var
+  Old: Integer;
+begin
+  Old := Length(A.Data);
+  try
+    ArrayExtendInts(A, Values);
+  except
+    { take back what was added }
+    SetLength(A.Data, Old);
+    raise;
+  end;
+end;
+
+procedure ArrayFromListUInts(var A: TArrayX; const Values: array of UInt64);
+var
+  Old: Integer;
+begin
+  Old := Length(A.Data);
+  try
+    ArrayExtendUInts(A, Values);
+  except
+    SetLength(A.Data, Old);
+    raise;
+  end;
+end;
+
+procedure ArrayFromListDoubles(var A: TArrayX;
+  const Values: array of Double);
+begin
+  { a wrong typecode shows at the first value, so nothing is added then }
+  ArrayExtendDoubles(A, Values);
+end;
+
+function ArrayContainsInt64(const A: TArrayX; V: Int64): Boolean;
+begin
+  Result := ArrayCountInt64(A, V) > 0;
+end;
+
+function ArrayContainsUInt64(const A: TArrayX; V: UInt64): Boolean;
+begin
+  Result := ArrayCountUInt64(A, V) > 0;
+end;
+
+function ArrayContainsDouble(const A: TArrayX; V: Double): Boolean;
+begin
+  Result := ArrayCountDouble(A, V) > 0;
+end;
+
+function ArrayContainsChar(const A: TArrayX; const C: string): Boolean;
+begin
+  Result := ArrayCountChar(A, C) > 0;
+end;
+
+// ---- The typecode u ---------------------------------------------------------
+
+{ PyUnicode_AsWideChar: the text as items of a wchar_t }
+function WideItems(const S: string): TArrayX;
+var
+  I, Cp, Len: Integer;
+
+  procedure Add(V: Integer);
+  var
+    At: Integer;
+  begin
+    At := ArrayLength(Result);
+    GrowBy(Result, 1);
+    PutRawUInt64(Result, At, UInt64(V));
+  end;
+
+begin
+  Result := NewArray(acUnicode);
+  I := 1;
+  while I <= Length(S) do
+  begin
+    { a byte that is no UTF-8 stands for the character with its number }
+    if not StringX.FmtUtf8Decode(S, I, Cp, Len) then
+      Cp := Ord(S[I]);
+    { a wchar_t of two bytes needs a surrogate pair here }
+    if (Cp > $FFFF) and (ItemSizeOf(acUnicode) = 2) then
+    begin
+      Add($D800 + ((Cp - $10000) shr 10));
+      Add($DC00 + ((Cp - $10000) and $3FF));
+    end
+    else
+      Add(Cp);
+    Inc(I, Len);
+  end;
+end;
+
+{ one code point as UTF-8 }
+function CodePointText(Cp: Integer): string;
+begin
+  if Cp < $80 then
+    Result := Chr(Cp)
+  else if Cp < $800 then
+    Result := Chr($C0 or (Cp shr 6)) + Chr($80 or (Cp and $3F))
+  else if Cp < $10000 then
+    Result := Chr($E0 or (Cp shr 12)) + Chr($80 or ((Cp shr 6) and $3F)) +
+      Chr($80 or (Cp and $3F))
+  else
+    Result := Chr($F0 or (Cp shr 18)) + Chr($80 or ((Cp shr 12) and $3F)) +
+      Chr($80 or ((Cp shr 6) and $3F)) + Chr($80 or (Cp and $3F));
+end;
+
+{ the raw item of one character }
+function CharItem(const C: string): UInt64;
+var
+  Items: TArrayX;
+begin
+  Items := WideItems(C);
+  if ArrayLength(Items) <> 1 then
+    RaiseItem('array item must be unicode character');
+  Result := GetRawUInt64(Items, 0);
+end;
+
+procedure NeedUnicode(const A: TArrayX);
+begin
+  if A.TypeCode <> acUnicode then
+    RaiseItem('array typecode is not the unicode type');
+end;
+
+function ArrayFromText(const S: string): TArrayX;
+begin
+  Result := WideItems(S);
+end;
+
+function ArrayGetChar(const A: TArrayX; Index: Integer): string;
+var
+  V: UInt64;
+begin
+  NeedUnicode(A);
+  V := GetRawUInt64(A, NormalizeIndex(A, Index, 'array index out of range'));
+  { byteswap() makes such items }
+  if V > $10FFFF then
+    RaiseItem('chr() arg not in range(0x110000)');
+  Result := CodePointText(V);
+end;
+
+procedure ArraySetChar(var A: TArrayX; Index: Integer; const C: string);
+begin
+  NeedUnicode(A);
+  Index := NormalizeIndex(A, Index, 'array assignment index out of range');
+  PutRawUInt64(A, Index, CharItem(C));
+end;
+
+procedure ArrayAppendChar(var A: TArrayX; const C: string);
+begin
+  ArrayInsertChar(A, ArrayLength(A), C);
+end;
+
+procedure ArrayInsertChar(var A: TArrayX; Index: Integer; const C: string);
+var
+  Raw: UInt64;
+begin
+  NeedUnicode(A);
+  { convert first: when it is no character, the array stays as it was }
+  Raw := CharItem(C);
+  Index := ClampInsertIndex(A, Index);
+  GrowBy(A, 1);
+  ShiftRightFrom(A, Index, ArrayLength(A) - 1);
+  PutRawUInt64(A, Index, Raw);
+end;
+
+function ArrayPopChar(var A: TArrayX; Index: Integer): string;
+begin
+  NeedUnicode(A);
+  Index := ResolvePopIndex(A, Index);
+  Result := ArrayGetChar(A, Index);
+  RemoveAt(A, Index);
+end;
+
+{ the place of C from Start on, or -1 }
+function FindChar(const A: TArrayX; const C: string;
+  Start, Stop: Integer): Integer;
+var
+  Items: TArrayX;
+begin
+  Result := Start;
+  Items := WideItems(C);
+  { a longer or an empty text equals no item, and no text equals a number }
+  if (A.TypeCode = acUnicode) and (ArrayLength(Items) = 1) then
+    while Result < Stop do
+    begin
+      if GetRawUInt64(A, Result) = GetRawUInt64(Items, 0) then
+        Exit;
+      Inc(Result);
+    end;
+  Result := -1;
+end;
+
+procedure ArrayRemoveChar(var A: TArrayX; const C: string);
+var
+  At: Integer;
+begin
+  At := FindChar(A, C, 0, ArrayLength(A));
+  if At < 0 then
+    RaiseItem('array.remove(x): x not in array');
+  RemoveAt(A, At);
+end;
+
+function ArrayIndexChar(const A: TArrayX; const C: string;
+  Start, Stop: Integer): Integer;
+begin
+  ClampIndexRange(A, Start, Stop);
+  Result := FindChar(A, C, Start, Stop);
+  if Result < 0 then
+    RaiseItem('array.index(x): x not in array');
+end;
+
+function ArrayCountChar(const A: TArrayX; const C: string): Integer;
+var
+  At: Integer;
+begin
+  Result := 0;
+  At := FindChar(A, C, 0, ArrayLength(A));
+  while At >= 0 do
+  begin
+    Inc(Result);
+    At := FindChar(A, C, At + 1, ArrayLength(A));
+  end;
+end;
+
+procedure ArrayFromUnicode(var A: TArrayX; const S: string);
+begin
+  if A.TypeCode <> acUnicode then
+    RaiseItem('fromunicode() may only be called on unicode type arrays');
+  ArrayFromBytes(A, WideItems(S).Data);
+end;
+
+function ArrayToUnicode(const A: TArrayX): string;
+var
+  I: Integer;
+  V, Next: UInt64;
+begin
+  if A.TypeCode <> acUnicode then
+    RaiseItem('tounicode() may only be called on unicode type arrays');
+  Result := '';
+  I := 0;
+  while I < ArrayLength(A) do
+  begin
+    V := GetRawUInt64(A, I);
+    if V > $10FFFF then
+      RaiseItem('character U+' + LowerCase(IntToHex(V, 1)) +
+        ' is not in range [U+0000; U+10ffff]');
+    { two items of two bytes may be one character }
+    if (ItemSizeOf(acUnicode) = 2) and (V >= $D800) and (V <= $DBFF) and
+      (I + 1 < ArrayLength(A)) then
+    begin
+      Next := GetRawUInt64(A, I + 1);
+      if (Next >= $DC00) and (Next <= $DFFF) then
+      begin
+        V := $10000 + ((V - $D800) shl 10) + (Next - $DC00);
+        Inc(I);
+      end;
+    end;
+    Result := Result + CodePointText(V);
+    Inc(I);
+  end;
+end;
+
+// ---- Slices -----------------------------------------------------------------
+
+{ PySlice_Unpack and PySlice_AdjustIndices; the result is the length }
+function AdjustSlice(const A: TArrayX; var Start, Stop, Step: Int64): Int64;
+var
+  Size: Int64;
+
+  procedure Clamp(var V: Int64);
+  begin
+    if V < 0 then
+    begin
+      Inc(V, Size);
+      if V < 0 then
+        V := -Ord(Step < 0);
+    end
+    else if V >= Size then
+      V := Size - Ord(Step < 0);
+  end;
+
+begin
+  if Step = 0 then
+    RaiseItem('slice step cannot be zero');
+  { the smallest number has no partner above zero }
+  if Step < -High(Int64) then
+    Step := -High(Int64);
+  Size := ArrayLength(A);
+  if Start = ARRAY_NONE then
+    Start := Ord(Step < 0) * (Size - 1)
+  else
+    Clamp(Start);
+  if Stop <> ARRAY_NONE then
+    Clamp(Stop)
+  else if Step < 0 then
+    Stop := -1
+  else
+    Stop := Size;
+  Result := 0;
+  if Step < 0 then
+  begin
+    if Stop < Start then
+      Result := (Start - Stop - 1) div -Step + 1;
+  end
+  else if Start < Stop then
+    Result := (Stop - Start - 1) div Step + 1;
+end;
+
+function ArraySlice(const A: TArrayX; Start: Int64; Stop: Int64;
+  Step: Int64): TArrayX;
+var
+  I, Count, Size: Int64;
+begin
+  Result := NewArray(A.TypeCode);
+  Count := AdjustSlice(A, Start, Stop, Step);
+  { past this, Start is a valid index }
+  if Count = 0 then
+    Exit;
+  Size := ItemSizeOf(A.TypeCode);
+  SetLength(Result.Data, Count * Size);
+  if Step = 1 then
+    Move(A.Data[Start * Size], Result.Data[0], Count * Size)
+  else
+    for I := 0 to Count - 1 do
+      Move(A.Data[(Start + I * Step) * Size], Result.Data[I * Size], Size);
+end;
+
+{ the items from Start to Stop go, and those of Data come }
+procedure ReplaceBytes(var A: TArrayX; Start, Stop: Int64;
+  const Data: TByteArray);
+var
+  Fresh: TByteArray;
+  Size, Tail: Int64;
+begin
+  Size := ItemSizeOf(A.TypeCode);
+  Tail := Length(A.Data) - Stop * Size;
+  Fresh := nil;
+  SetLength(Fresh, Start * Size + Length(Data) + Tail);
+  { a Move of nothing would still need a first element }
+  if Start > 0 then
+    Move(A.Data[0], Fresh[0], Start * Size);
+  if Length(Data) > 0 then
+    Move(Data[0], Fresh[Start * Size], Length(Data));
+  if Tail > 0 then
+    Move(A.Data[Stop * Size], Fresh[Start * Size + Length(Data)], Tail);
+  A.Data := Fresh;
+end;
+
+{ take Count items away, from the valid index Start on in steps of Step }
+procedure DeleteItems(var A: TArrayX; Start, Step, Count: Int64);
+var
+  I, J, Size: Int64;
+  Fresh: TByteArray;
+begin
+  if Count = 0 then
+    Exit;
+  { the same items from the front }
+  if Step < 0 then
+  begin
+    Start := Start + Step * (Count - 1);
+    Step := -Step;
+  end;
+  Size := ItemSizeOf(A.TypeCode);
+  Fresh := nil;
+  SetLength(Fresh, Length(A.Data) - Count * Size);
+  J := 0;
+  for I := 0 to ArrayLength(A) - 1 do
+    { keep what is before, after and between the items of the slice }
+    if (I < Start) or ((I - Start) mod Step <> 0) or
+      ((I - Start) div Step >= Count) then
+    begin
+      Move(A.Data[I * Size], Fresh[J * Size], Size);
+      Inc(J);
+    end;
+  A.Data := Fresh;
+end;
+
+procedure ArrayDeleteSlice(var A: TArrayX; Start: Int64; Stop: Int64;
+  Step: Int64);
+var
+  Count: Int64;
+begin
+  Count := AdjustSlice(A, Start, Stop, Step);
+  DeleteItems(A, Start, Step, Count);
+end;
+
+procedure ArraySetSlice(var A: TArrayX; Start, Stop, Step: Int64;
+  const Values: TArrayX);
+var
+  I, Count, Needed, Size: Int64;
+  Data: TByteArray;
+begin
+  { AdjustSlice refuses a step of zero, which Python looks at first }
+  Count := AdjustSlice(A, Start, Stop, Step);
+  if Values.TypeCode <> A.TypeCode then
+    RaiseItem('bad argument type for built-in operation');
+  { Values may be A itself; the bytes are counted, so they stay as they are }
+  Data := Values.Data;
+  Needed := ArrayLength(Values);
+  if Step = 1 then
+  begin
+    { for a[2:1] the new items go to 2 }
+    if Stop < Start then
+      Stop := Start;
+    ReplaceBytes(A, Start, Stop, Data);
+    Exit;
+  end;
+  { an empty array deletes, even here }
+  if Needed = 0 then
+  begin
+    DeleteItems(A, Start, Step, Count);
+    Exit;
+  end;
+  if Needed <> Count then
+    RaiseItem('attempt to assign array of size ' + IntToStr(Needed) +
+      ' to extended slice of size ' + IntToStr(Count));
+  Size := ItemSizeOf(A.TypeCode);
+  { a dynamic array has no copy on write for its elements }
+  A.Data := Copy(A.Data);
+  for I := 0 to Count - 1 do
+    Move(Data[I * Size], A.Data[(Start + I * Step) * Size], Size);
+end;
+
+procedure ArrayDelete(var A: TArrayX; Index: Integer);
+begin
+  RemoveAt(A, NormalizeIndex(A, Index, 'array assignment index out of range'));
+end;
+
+// ---- Joining ----------------------------------------------------------------
+
+function ArrayConcat(const A, B: TArrayX): TArrayX;
+begin
+  if A.TypeCode <> B.TypeCode then
+    RaiseItem('bad argument type for built-in operation');
+  Result := NewArray(A.TypeCode);
+  Result.Data := ArrayToBytes(A);
+  ArrayFromBytes(Result, B.Data);
+end;
+
+function ArrayRepeat(const A: TArrayX; Count: Int64): TArrayX;
+var
+  I: Int64;
+  Size: Integer;
+begin
+  Result := NewArray(A.TypeCode);
+  Size := Length(A.Data);
+  if (Size = 0) or (Count <= 0) then
+    Exit;
+  if Count > High(SizeInt) div Size then
+    { DOWNPORT: raise -> error code }
+    raise EOutOfMemory.Create('array too long');
+  SetLength(Result.Data, Size * Count);
+  for I := 0 to Count - 1 do
+    Move(A.Data[0], Result.Data[I * Size], Size);
+end;
+
+procedure ArrayExtend(var A: TArrayX; const B: TArrayX);
+begin
+  if A.TypeCode <> B.TypeCode then
+    RaiseItem('can only extend with array of same kind');
+  { a copy, because B may be A itself }
+  ArrayFromBytes(A, ArrayToBytes(B));
+end;
+
+// ---- Comparing (array_richcompare) ------------------------------------------
+
+{ the first two items that differ, as CompareNumbers has it, or 0; two
+  characters are compared by their numbers }
+function CompareArrays(const A, B: TArrayX; const Sign: string): Integer;
+var
+  I, Common: Integer;
+
+  function TypeNameOf(const X: TArrayX): string;
+  begin
+    if X.TypeCode = acUnicode then
+      Result := 'str'
+    else if IsFloatTypeCode(X.TypeCode) then
+      Result := 'float'
+    else
+      Result := 'int';
+  end;
+
+begin
+  Common := ArrayLength(A);
+  if ArrayLength(B) < Common then
+    Common := ArrayLength(B);
+  for I := 0 to Common - 1 do
+  begin
+    if (A.TypeCode = acUnicode) and (B.TypeCode = acUnicode) then
+      Result := CompareBits(GetRawUInt64(A, I), GetRawUInt64(B, I))
+    else if (A.TypeCode = acUnicode) or (B.TypeCode = acUnicode) then
+    begin
+      { a character and a number differ, but none is the smaller one }
+      if Sign <> '=' then
+        RaiseItem('''' + Sign + ''' not supported between instances of ''' +
+          TypeNameOf(A) + ''' and ''' + TypeNameOf(B) + '''');
+      Result := 2;
+    end
+    else
+      Result := CompareNumbers(ItemNumber(A, I), ItemNumber(B, I));
+    if Result <> 0 then
+      Exit;
+  end;
+  { all the same as far as both go: the shorter one is smaller }
+  Result := Ord(ArrayLength(A) > ArrayLength(B)) -
+    Ord(ArrayLength(A) < ArrayLength(B));
+end;
+
+function ArrayEqual(const A, B: TArrayX): Boolean;
+begin
+  Result := (ArrayLength(A) = ArrayLength(B)) and
+    (CompareArrays(A, B, '=') = 0);
+end;
+
+function ArrayLess(const A, B: TArrayX): Boolean;
+begin
+  Result := CompareArrays(A, B, '<') = -1;
+end;
+
+function ArrayLessEqual(const A, B: TArrayX): Boolean;
+begin
+  Result := CompareArrays(A, B, '<=') <= 0;
+end;
+
+function ArrayGreater(const A, B: TArrayX): Boolean;
+begin
+  Result := CompareArrays(A, B, '>') = 1;
+end;
+
+function ArrayGreaterEqual(const A, B: TArrayX): Boolean;
+begin
+  Result := CompareArrays(A, B, '>=') in [0, 1];
+end;
+
+// ---- repr -------------------------------------------------------------------
+
+function ArrayRepr(const A: TArrayX): string;
+var
+  I: Integer;
+begin
+  Result := 'array(''' + TypeCodeChar(A.TypeCode) + '''';
+  if ArrayLength(A) = 0 then
+    Exit(Result + ')');
+  if A.TypeCode = acUnicode then
+    Exit(Result + ', ' + StringX.PythonReprStr(ArrayToUnicode(A)) + ')');
+  Result := Result + ', [';
+  for I := 0 to ArrayLength(A) - 1 do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    if IsFloatTypeCode(A.TypeCode) then
+      Result := Result + StringX.PythonReprOf(Json.JsonNumber(
+        NumericDoubleAt(A, I)))
+    else if IsUnsignedTypeCode(A.TypeCode) then
+      Result := Result + UIntToStr(GetRawUInt64(A, I))
+    else
+      Result := Result + IntToStr(ArrayGetInt64(A, I));
+  end;
+  Result := Result + '])';
+end;
+
+// ---- Files ------------------------------------------------------------------
+
+procedure ArrayFromFile(var A: TArrayX; F: TStream; Count: Int64);
+var
+  Data: TByteArray;
+  Size, Got: Int64;
+begin
+  if Count < 0 then
+    RaiseItem('negative count');
+  Size := Count * ItemSizeOf(A.TypeCode);
+  Data := nil;
+  SetLength(Data, Size);
+  Got := 0;
+  if Size > 0 then
+    Got := F.Read(Data[0], Size);
+  SetLength(Data, Got);
+  { what is there is added, before the end of the file is an error }
+  ArrayFromBytes(A, Data);
+  if Got <> Size then
+    RaiseItem('read() didn''t return enough bytes');
+end;
+
+procedure ArrayToFile(const A: TArrayX; F: TStream);
+begin
+  if Length(A.Data) > 0 then
+    F.WriteBuffer(A.Data[0], Length(A.Data));
+end;
+
+procedure ArrayBufferInfo(const A: TArrayX; out Address: Pointer;
+  out Count: Integer);
+begin
+  Address := Pointer(A.Data);
+  Count := ArrayLength(A);
 end;
 
 end.

@@ -12,8 +12,9 @@ unit Typing;
   Generic, Protocol with _ProtocolMeta's runtime checks and
   runtime_checkable, TypedDict (_TypedDictMeta, Required, NotRequired,
   is_typeddict), NamedTuple (NamedTupleMeta and the namedtuple it makes),
-  overload, get_overloads, clear_overloads, ForwardRef, NewType,
-  get_origin, get_args, get_type_hints, cast, assert_type and final
+  overload, get_overloads, clear_overloads, TypeVarTuple with Unpack and
+  *Ts, override, no_type_check, assert_never, reveal_type, ForwardRef,
+  NewType, get_origin, get_args, get_type_hints, cast, assert_type and final
   (typing_classes.inc has ParamSpec, TypedDict, NamedTuple, the protocol
   checks and overload). typing_source.inc is the docstring and
   those defs of typing.py, collections_abc_source.inc the classes of
@@ -41,9 +42,10 @@ unit Typing;
     gives no DeprecationWarning;
   - P.args and P.kwargs are made once with P (CPython makes them at each
     access; they compare equal either way);
-  - TypeVarTuple, Unpack, override, TypeAliasType, assert_never,
-    reveal_type, no_type_check and dataclass_transform are not
-    modelled.
+  - override, assert_never and reveal_type have no annotations and no
+    type parameters in their signatures;
+  - TypeAliasType, no_type_check_decorator and dataclass_transform are
+    not modelled.
 
   The TTypeExpr data model below (from the 2026-12-13 port):
 
@@ -936,6 +938,7 @@ initialization
   { lets the object model handle X[...], X | Y and bases of classes }
   PyTypingSubscript := @TypingSubscript;
   PyTypingOr := @TypingOr;
+  PyTypingIter := @TypingIter;
   PyMroEntries := @TypingMroEntries;
   GAny := nil;
   GNever := nil;

@@ -6134,6 +6134,12 @@ var
     end;
   end;
 
+  { the token N places on is the operator Text }
+  function AfterStar(N: Integer; const Text: string): Boolean;
+  begin
+    Result := (PeekTok(N).Kind = tkOp) and (PeekTok(N).Text = Text);
+  end;
+
   function AtEnd: Boolean;
   begin
     { a lambda's list ends at its colon, a function's at the bracket }
@@ -6209,7 +6215,17 @@ begin
       begin
         { invalid_star_etc }
         if SeenStar then
+        begin
+          { the rule wants "*" and then a comma, or a name without a
+            starred annotation, at both places }
+          if (AstIsNode(Vararg) and AstIsNode(AstGetField(Vararg,
+            'annotation')) and (AstNodeType(AstGetField(Vararg,
+            'annotation')) = 'Starred')) or AfterStar(1, ')') or
+            ((PeekTok(1).Kind = tkName) and AfterStar(2, ':') and
+            AfterStar(3, '*')) then
+            raise ErrHere('invalid syntax');
           raise ErrHere('* argument may appear only once');
+        end;
         { a "*" alone needs a named parameter after it }
         StarTok := Cur;
         Advance;
@@ -6236,11 +6252,17 @@ begin
           PName := Cur.Text;
           Advance;
           AnnotNode := JsonNull;
+          { star_annotation: ':' star_expression }
           if (not IsLambda) and AcceptOp(':') then
-            AnnotNode := ParseConditional;
+            AnnotNode := ParseStarExpression;
           Vararg := MakeArg(PName, ParamTok, AnnotNode);
           if AtOp('=') then
+          begin
+            if AstIsNode(AnnotNode) and (AstNodeType(AnnotNode) = 'Starred')
+            then
+              raise ErrHere('invalid syntax');
             raise ErrHere('var-positional argument cannot have default value');
+          end;
         end;
       end
       else
@@ -7963,7 +7985,7 @@ function TParser.ParseDefStatement(
   IsAsync: Boolean;
   const Deco: TJsonValueArray): TJsonValueArray;
 var
-  StartTok: TToken;
+  StartTok, ArrowTok: TToken;
   NameStr: string;
   ArgsNode, RetNode: TJsonValue;
   Body, TypeParams: TJsonValueArray;
@@ -7990,8 +8012,22 @@ begin
   ExpectOp(')');
   RetNode := JsonNull;
   { "-> type" before the colon }
-  if AcceptOp('->') then
-    RetNode := ParseConditional;
+  if AtOp('->') then
+  begin
+    ArrowTok := Cur;
+    Advance;
+    try
+      RetNode := ParseConditional;
+    except
+      { without a valid type the arrow is not read, and &&':' fails there }
+      on E: ESyntaxError do
+        if IsGenericError(E) or ((E.ClassType = ESyntaxError) and
+          (E.Msg = 'invalid syntax. Perhaps you forgot a comma?')) then
+          raise ErrAt(ArrowTok, 'expected '':''')
+        else
+          raise;
+    end;
+  end;
   Body := ParseSuite('function definition', StartTok.Line, True);
   SetLength(Result, 1);
   if IsAsync then

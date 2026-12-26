@@ -10,7 +10,7 @@ program test_ArrayX;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, MathX, Json, PyTypes, ArrayX;
+  SysUtils, Classes, MathX, Json, PyTypes, ArrayX;
 
 var
   PassCount, FailCount: Integer;
@@ -311,6 +311,241 @@ begin
   end;
 end;
 
+{ an array from its text in the table }
+function WholeArray(const S: string): TArrayX;
+begin
+  if S[1] = 'u' then
+    Exit(ArrayFromText(Copy(S, 2, MaxInt)));
+  if S[1] = 'w' then
+    Result := NewArray(acUnicode)
+  else
+    Result := NewArray(TypeCodeOf(S[1]));
+  ArrayFromBytes(Result, ArHexBytes(Copy(S, 2, MaxInt)));
+end;
+
+function RunWhole(const F: TStringArray; var A: TArrayX): string;
+var
+  Start, Stop, Step: Int64;
+  Values: TInt64Array;
+  Big: TUInt64Array;
+  Reals: TDoubleArray;
+  Parts: TStringArray;
+  Stream: TMemoryStream;
+  B: TArrayX;
+  Data: TByteArray;
+  Address: Pointer;
+  AnyBig: Boolean;
+  I: Integer;
+
+  procedure TakeSlice;
+
+    function One(const S: string; None: Int64): Int64;
+    begin
+      Result := None;
+      if S <> '' then
+        Result := StrToInt64(S);
+    end;
+
+  begin
+    Start := One(F[2], ARRAY_NONE);
+    Stop := One(F[3], ARRAY_NONE);
+    Step := One(F[4], 1);
+  end;
+
+  function Compared(Number: Integer): string;
+  var
+    R: Boolean;
+  begin
+    try
+      case Number of
+        0: R := ArrayEqual(A, B);
+        1: R := ArrayLess(A, B);
+        2: R := ArrayLessEqual(A, B);
+        3: R := ArrayGreater(A, B);
+      else
+        R := ArrayGreaterEqual(A, B);
+      end;
+      Result := IntToStr(Ord(R));
+    except
+      on E: EArrayError do
+        Result := '(' + E.Message + ')';
+    end;
+  end;
+
+begin
+  Result := 'None';
+  case F[0] of
+    'slice':
+      begin
+        TakeSlice;
+        Result := ArrayRepr(ArraySlice(A, Start, Stop, Step));
+      end;
+    'set':
+      begin
+        TakeSlice;
+        ArraySetSlice(A, Start, Stop, Step, WholeArray(F[5]));
+      end;
+    'delslice':
+      begin
+        TakeSlice;
+        ArrayDeleteSlice(A, Start, Stop, Step);
+      end;
+    'del': ArrayDelete(A, StrToInt(F[2]));
+    'add': Result := ArrayRepr(ArrayConcat(A, WholeArray(F[2])));
+    'extend': ArrayExtend(A, WholeArray(F[2]));
+    'mul': Result := ArrayRepr(ArrayRepeat(A, StrToInt(F[2])));
+    'cmp':
+      begin
+        B := WholeArray(F[2]);
+        Result := '';
+        for I := 0 to 4 do
+          Result := Result + Compared(I);
+      end;
+    'repr': Result := ArrayRepr(A);
+    'in':
+      if A.TypeCode = acUnicode then
+        Result := BoolToStr(ArrayContainsChar(A, F[2]), 'True', 'False')
+      else if F[2][1] = 'f' then
+        Result := BoolToStr(ArrayContainsDouble(A,
+          ArHex(Copy(F[2], 2, MaxInt))), 'True', 'False')
+      else if ArBig(F[2]) then
+        Result := BoolToStr(ArrayContainsUInt64(A, StrToQWord(F[2])), 'True',
+          'False')
+      else
+        Result := BoolToStr(ArrayContainsInt64(A, StrToInt64(F[2])), 'True',
+          'False');
+    'fromlist':
+      begin
+        Parts := ArSplit(F[2], ',');
+        if F[2] = '' then
+          Parts := nil;
+        Values := nil;
+        Big := nil;
+        Reals := nil;
+        AnyBig := False;
+        SetLength(Reals, Length(Parts));
+        SetLength(Values, Length(Parts));
+        SetLength(Big, Length(Parts));
+        for I := 0 to High(Parts) do
+          if IsFloatTypeCode(A.TypeCode) then
+            Reals[I] := ArHex(Parts[I])
+          else if ArBig(Parts[I]) then
+          begin
+            Big[I] := StrToQWord(Parts[I]);
+            AnyBig := True;
+          end
+          else
+          begin
+            Values[I] := StrToInt64(Parts[I]);
+            Big[I] := UInt64(Values[I]);
+          end;
+        if IsFloatTypeCode(A.TypeCode) then
+          ArrayFromListDoubles(A, Reals)
+        else if AnyBig then
+          ArrayFromListUInts(A, Big)
+        else
+          ArrayFromListInts(A, Values);
+      end;
+    'fromfile':
+      begin
+        Data := ArHexBytes(F[2]);
+        Stream := TMemoryStream.Create;
+        try
+          if Length(Data) > 0 then
+            Stream.WriteBuffer(Data[0], Length(Data));
+          Stream.Position := 0;
+          ArrayFromFile(A, Stream, StrToInt(F[3]));
+        finally
+          Stream.Free;
+        end;
+      end;
+    'tofile':
+      begin
+        Stream := TMemoryStream.Create;
+        try
+          ArrayToFile(A, Stream);
+          Data := nil;
+          SetLength(Data, Stream.Size);
+          if Length(Data) > 0 then
+            Move(Stream.Memory^, Data[0], Length(Data));
+          Result := ArBytesHex(Data);
+        finally
+          Stream.Free;
+        end;
+        ArrayBufferInfo(A, Address, I);
+        Check((I = ArrayLength(A)) and ((I = 0) or (Address = @A.Data[0])),
+          'buffer_info');
+      end;
+    'char':
+      case F[2] of
+        'append': ArrayAppendChar(A, F[3]);
+        'insert': ArrayInsertChar(A, StrToInt(F[4]), F[3]);
+        'setitem': ArraySetChar(A, StrToInt(F[4]), F[3]);
+        'pop': Result := ArrayPopChar(A, StrToInt(F[4]));
+        'remove': ArrayRemoveChar(A, F[3]);
+        'index': Result := IntToStr(ArrayIndexChar(A, F[3], StrToInt(F[4])));
+        'count': Result := IntToStr(ArrayCountChar(A, F[3]));
+      else
+        Result := ArrayGetChar(A, StrToInt(F[4]));
+      end;
+  else
+    ArrayFromUnicode(A, F[2]);
+    Result := ArrayToUnicode(A);
+  end;
+end;
+
+procedure TestWhole;
+var
+  N: Integer;
+  F: TStringArray;
+  A: TArrayX;
+  Got, Shown: string;
+begin
+  for N := 0 to High(ArWholeCases) do
+  begin
+    F := ArSplit(ArWholeCases[N, 0], #1);
+    { these hold a wchar_t of four bytes }
+    if (F[1][1] = 'w') and (ItemSizeOf(acUnicode) <> 4) then
+      Continue;
+    A := WholeArray(F[1]);
+    try
+      Got := RunWhole(F, A);
+    except
+      on E: EArrayError do
+        Got := 'ERR ' + E.Message;
+    end;
+    try
+      Shown := ArrayRepr(A);
+    except
+      on E: EArrayError do
+        Shown := '?';
+    end;
+    Got := Got + ';' + Shown;
+    Check(Got = ArWholeCases[N, 1], 'whole ' + IntToStr(N) + ' ' +
+      StringReplace(ArWholeCases[N, 0], #1, ' | ', [rfReplaceAll]) +
+      LineEnding + '  expected ' + ArWholeCases[N, 1] + LineEnding +
+      '  got      ' + Got);
+  end;
+end;
+
+{ what the table cannot show on every computer }
+procedure TestWideCharacters;
+var
+  A: TArrayX;
+begin
+  A := ArrayFromText('x'#$F0#$9F#$98#$80);
+  if ItemSizeOf(acUnicode) = 4 then
+    Check(ArrayLength(A) = 2, 'one item outside the BMP')
+  else
+    Check(ArrayLength(A) = 3, 'a surrogate pair');
+  Check(ArrayToUnicode(A) = 'x'#$F0#$9F#$98#$80, 'and back');
+  A := ArrayFromInts(acInt, [1, 2, 3]);
+  ArraySetSlice(A, 1, 1, 1, A);
+  CheckInts([1, 1, 2, 3, 2, 3], A, 'a[1:1] = a');
+  ArrayExtend(A, A);
+  Check(ArrayLength(A) = 12, 'a.extend(a)');
+end;
+
 begin
   PassCount := 0;
   FailCount := 0;
@@ -498,6 +733,8 @@ begin
   end;
 
   TestGoldens;
+  TestWhole;
+  TestWideCharacters;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

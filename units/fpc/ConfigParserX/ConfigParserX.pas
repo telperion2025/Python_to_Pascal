@@ -368,7 +368,7 @@ function ConfigNone: TConfigValue;
 implementation
 
 uses
-  PyErrors, StringX, HtmlParser, Csv, Logging;
+  PyErrors, StringX, HtmlParser, Csv;
 
 { ---- values and dicts ---- }
 
@@ -1002,8 +1002,8 @@ function TLegacyInterpolation.BeforeGet(Parser: TConfigParser;
   const Section, Option: string; const Value: TConfigValue;
   const Map: TConfigMap): TConfigValue;
 var
-  Depth, I, K, P: Integer;
-  Text, Name: string;
+  Depth, I, K: Integer;
+  Text: string;
   Vars: TJsonValue;
   V: TConfigValue;
 
@@ -1011,7 +1011,7 @@ var
     optionxform }
   function TransformNames(const S: string): string;
   var
-    At: Integer;
+    At, P: Integer;
   begin
     Result := '';
     At := 1;
@@ -1068,27 +1068,14 @@ begin
     Text := TransformNames(Text);
     { a missing name comes back as a KeyError }
     try
-      Text := Logging.LogPercentFormat(Text, Vars);
+      Text := StringX.PercentFormat(Text, Vars);
     except
-      on E: Logging.ELoggingError do
-      begin
-        { any other error of formatting has no class of its own here }
-        if E.PyType <> 'KeyError' then
-          { DOWNPORT: raise -> error code }
-          raise EConfigParserError.Create(E.Message);
-        { the message is the repr of the key: find the key itself }
-        Name := '';
-        P := Pos('%(', Text);
-        while P > 0 do
-        begin
-          K := Pos(')', Text, P);
-          Name := Copy(Text, P + 2, K - P - 2);
-          if Quote(Name) = E.Message then
-            Break;
-          P := Pos('%(', Text, P + 2);
-        end;
-        RaiseMissingReference(Option, Section, Value, Name);
-      end;
+      on E: StringX.EFormatterKeyError do
+        RaiseMissingReference(Option, Section, Value, E.KeyName);
+      { any other error of formatting has no class of its own here }
+      on E: StringX.EStringFormatterError do
+        { DOWNPORT: raise -> error code }
+        raise EConfigParserError.Create(E.Message);
     end;
   end;
   { still references after the last round }

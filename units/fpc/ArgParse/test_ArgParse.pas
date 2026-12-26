@@ -321,6 +321,21 @@ begin
     Result := Json.JsonInt(StrToInt64('$' + Text));
 end;
 
+type
+  { a registered action }
+  TShout = class(TArgument)
+  public
+    procedure Call(Parser: TArgumentParser; Namespace: TParsedArguments;
+      const Values: TArgData; const OptionString: string); override;
+  end;
+
+procedure TShout.Call(Parser: TArgumentParser; Namespace: TParsedArguments;
+  const Values: TArgData; const OptionString: string);
+begin
+  Namespace.SetData(Dest, Json.JsonString(UpperCase(Values.StringValue) +
+    '!'));
+end;
+
 function HasKey(const V: TJsonValue; const Key: string;
   out Data: TJsonValue): Boolean;
 var
@@ -379,6 +394,8 @@ begin
       Result.SetArgumentDefaultData(V);
     if HasKey(O, 'fromfile_prefix_chars', V) then
       Result.FromFilePrefixChars := V.StringValue;
+    if HasKey(O, 'exit_on_error', V) then
+      Result.ExitOnError := V.BoolValue;
     Result.HelpWidth := 78;
     if HasKey(O, 'width', V) then
       Result.HelpWidth := V.IntValue;
@@ -426,10 +443,20 @@ const
     'extend', 'boolean');
 var
   A: TArgument;
-  V: TJsonValue;
+  V, D: TJsonValue;
   I: Integer;
+  Own: Boolean;
 begin
-  if HasKey(Kw, 'dest', V) then
+  HasKey(Kw, 'dest', D);
+  { a name of RegisterAction, or one that nobody knows }
+  Own := False;
+  if HasKey(Kw, 'action', V) then
+    for I := 0 to High(ACTIONS) do
+      if ACTIONS[I] = V.StringValue then
+        Own := True;
+  if (V.Kind = jkString) and (not Own or (V.StringValue = 'store')) then
+    A := C.AddArgumentAction(Names, V.StringValue, D.StringValue)
+  else if HasKey(Kw, 'dest', V) then
     A := C.AddArgument(Names, V.StringValue)
   else
     A := C.AddArgument(Names);
@@ -439,7 +466,9 @@ begin
         A.Action := TArgumentAction(I);
   if HasKey(Kw, 'nargs', V) then
     SetNargsText(A, V);
-  if HasKey(Kw, 'type', V) then
+  if HasKey(Kw, 'type', V) and (Copy(V.StringValue, 1, 1) = '@') then
+    A.RegisteredType := Copy(V.StringValue, 2, MaxInt)
+  else if HasKey(Kw, 'type', V) then
   begin
     A.TypeName := V.StringValue;
     if V.StringValue = 'int' then
@@ -576,6 +605,13 @@ begin
             Made[Op.Items[1].IntValue].SetDefaultData(Op.Items[2].Keys[J],
               Op.Items[2].Values[J]);
         end
+        else if Kind = 'register' then
+        begin
+          if Op.Items[2].StringValue = 'type' then
+            Made[J].RegisterType(Op.Items[3].StringValue, @Hexa)
+          else
+            Made[J].RegisterAction(Op.Items[3].StringValue, TShout);
+        end
         else if Kind = 'parent' then
           TArgumentParser(Made[J]).AddParent(
             TArgumentParser(Made[Op.Items[2].IntValue]))
@@ -602,7 +638,15 @@ begin
         on E: EArgParseVersion do
           Line := '0:' + E.Message + #10;
         on E: EArgumentError do
-          Line := '2:' + E.StderrText;
+          if E.Exits then
+            Line := '2:' + E.StderrText
+          else
+          begin
+            Line := E.ArgumentName;
+            if Line = '' then
+              Line := 'None';
+            Line := 'E:' + Line + '|' + E.BareMessage + '|' + E.Message;
+          end;
         on E: EArgParseError do
           Line := 'X:' + E.Message;
       end;
