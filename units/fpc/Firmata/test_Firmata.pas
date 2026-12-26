@@ -118,8 +118,6 @@ procedure RecordUno(const PortName: string);
 var
   Port: TSerialRecorder;
   Text: TextFile;
-  Line, Bytes: string;
-  Mark: Char;
 begin
   Port := TSerialRecorder.CreateFor(TSerialPort.Create(PortName, 57600));
   { a real board starts anew now }
@@ -129,19 +127,7 @@ begin
   AssignFile(Text, 'uno.txt');
   Rewrite(Text);
   WriteLn(Text, '# StandardFirmata 2.5 on a simulated Arduino Uno');
-  { lines of the same kind in a row become one }
-  Bytes := '';
-  Mark := ' ';
-  for Line in Port.Script.Split([#10]) do
-    if (Line = '') or (Line[1] <> Mark) then
-    begin
-      if Bytes <> '' then
-        WriteLn(Text, Mark, Bytes);
-      Mark := (Line + ' ')[1];
-      Bytes := System.Copy(Line, 2, MaxInt);
-    end
-    else
-      Bytes := Bytes + System.Copy(Line, 2, MaxInt);
+  Write(Text, Port.Script);
   CloseFile(Text);
   Port.Free;
 end;

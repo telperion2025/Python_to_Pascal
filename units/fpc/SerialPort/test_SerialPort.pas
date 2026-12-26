@@ -256,7 +256,7 @@ begin
   Recorder.ReadAll;
   Script := Recorder.Script;
   Recorder.Free;
-  TestKit.CheckStr('> 6162'#10'< 61'#10'< 62'#10'> ff'#10'< ff'#10, Script,
+  TestKit.CheckStr('> 6162'#10'< 61 62'#10'> ff'#10'< ff'#10, Script,
     'recorded');
 
   Replay := TSerialReplay.CreateScript('# a remark'#10 + Script);

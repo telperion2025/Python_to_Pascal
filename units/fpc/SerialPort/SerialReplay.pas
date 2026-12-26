@@ -59,6 +59,8 @@ type
   private
     FTarget: TSerialBase;
     FScript: string;
+    { of the last line }
+    FMark: Char;
     procedure Note(Mark: Char; const Data: RawByteString);
   protected
     procedure DoOpen; override;
@@ -226,8 +228,16 @@ end;
 
 procedure TSerialRecorder.Note(Mark: Char; const Data: RawByteString);
 begin
-  if Data <> '' then
-    FScript := FScript + Mark + ' ' + BytesToHex(Data) + #10;
+  if Data = '' then
+    Exit;
+  { how the bytes were cut into pieces is chance, so what follows in the same
+    direction goes to the same line }
+  if Mark = FMark then
+    SetLength(FScript, Length(FScript) - 1)
+  else
+    FScript := FScript + Mark;
+  FScript := FScript + ' ' + BytesToHex(Data) + #10;
+  FMark := Mark;
 end;
 
 procedure TSerialRecorder.DoOpen;
