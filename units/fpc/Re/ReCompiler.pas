@@ -101,6 +101,7 @@ begin
   CounterCount := 0;
 end;
 
+{ walks through the parsed pattern and writes the instructions }
 type
   TCompiler = class
   private
@@ -126,23 +127,28 @@ begin
   Prog := TReProgram.Create;
 end;
 
+{ add an instruction and give its number; the caller fills it in }
 function TCompiler.Emit(Op: Integer): Integer;
 begin
   SetLength(Prog.Code, Length(Prog.Code) + 1);
   Result := High(Prog.Code);
   FillChar(Prog.Code[Result], SizeOf(TReInstr), 0);
   Prog.Code[Result].Op := Op;
+  { -1 means none, as 0 is a real number here }
   Prog.Code[Result].CharsetIdx := -1;
   Prog.Code[Result].UnitIdx := -1;
 end;
 
+{ the flags inside a group such as (?i-s:...) }
 function TCompiler.CombineFlags(Flags, AddF, DelF: Integer): Integer;
 begin
+  { a, L and u replace each other }
   if (AddF and TYPE_FLAGS) <> 0 then
     Flags := Flags and (not TYPE_FLAGS);
   Result := (Flags or AddF) and (not DelF);
 end;
 
+{ how the matcher has to compare a character }
 function TCompiler.IgnoreMode(Flags: Integer): Integer;
 begin
   if (Flags and RE_FLAG_IGNORECASE) = 0 then
@@ -153,6 +159,7 @@ begin
     Result := LITMODE_UNI;
 end;
 
+{ does the character belong to the category? only for codes below 128 }
 function AsciiCatMatches(Cat, CP: Integer; AsciiOnly: Boolean): Boolean;
 var
   IsDig, IsSpc, IsWrd, IsLB: Boolean;
@@ -163,6 +170,7 @@ begin
   else
     { Unicode space below 128 also includes FS/GS/RS/US (28..31) }
     IsSpc := ((CP >= 9) and (CP <= 13)) or ((CP >= 28) and (CP <= 32));
+  { digits, letters and the underscore }
   IsWrd := IsDig or ((CP >= 65) and (CP <= 90)) or
     ((CP >= 97) and (CP <= 122)) or (CP = 95);
   IsLB := (CP >= 10) and (CP <= 13) or (CP = 28) or (CP = 29);
@@ -180,6 +188,7 @@ begin
   end;
 end;
 
+{ collect a character class in one record and give its number }
 function TCompiler.AddCharset(const Node: TReNode; Flags: Integer): Integer;
 var
   CS: TReCharset;
@@ -190,6 +199,7 @@ begin
   FillChar(CS, SizeOf(CS), 0);
   CS.IgnoreCase := (Flags and RE_FLAG_IGNORECASE) <> 0;
   CS.AsciiOnly := (Flags and RE_FLAG_ASCII) <> 0;
+  { the parser puts the mark for [^...] first }
   if (Length(Node.Items) > 0) and (Node.Items[0].Op = ReParser.OP_NEGATE) then
     CS.Negate := True;
   for I := 0 to High(Node.Items) do
@@ -198,6 +208,7 @@ begin
     case M.Op of
       ReParser.OP_NEGATE:
         ;
+      { a single character is a range of one }
       ReParser.OP_LITERAL:
         begin
           SetLength(CS.RangesLo, Length(CS.RangesLo) + 1);
@@ -212,6 +223,7 @@ begin
           CS.RangesLo[High(CS.RangesLo)] := M.Code;
           CS.RangesHi[High(CS.RangesHi)] := M.Hi;
         end;
+      { \d, \w, \s and their opposites }
       ReParser.OP_CATEGORY:
         begin
           SetLength(CS.Cats, Length(CS.Cats) + 1);
@@ -223,6 +235,7 @@ begin
   for CP := 0 to 127 do
   begin
     Raw := False;
+    { first the ranges, then the categories }
     for I := 0 to High(CS.RangesLo) do
       if (CP >= CS.RangesLo[I]) and (CP <= CS.RangesHi[I]) then
         Raw := True;
@@ -231,6 +244,7 @@ begin
         if AsciiCatMatches(CS.Cats[I], CP, CS.AsciiOnly) then
           Raw := True;
     if Raw then
+      { one bit for each code }
       if CP < 64 then
         CS.AsciiLo := CS.AsciiLo or (UInt64(1) shl CP)
       else
@@ -242,6 +256,7 @@ begin
   Result := Idx;
 end;
 
+{ one character out of a class }
 procedure TCompiler.CompileCharset(const Node: TReNode; Flags: Integer);
 begin
   Emit(OP_CLASS);
@@ -260,8 +275,10 @@ begin
   if Length(Sub.Data) <> 1 then
     Exit;
   N := Sub.Data[0];
+  { look inside a plain group }
   if N.Op = ReParser.OP_SUBPATTERN then
   begin
+    { a group that saves its text is not simple }
     if N.Group <> 0 then
       Exit;
     Result := SimpleUnit(N.Child, CombineFlags(Flags, N.AddFlags, N.DelFlags),
@@ -279,6 +296,7 @@ begin
   end;
 end;
 
+{ a repeat of one single character runs in a fast loop }
 function TCompiler.TryRepeatOne(const Node: TReNode; Flags: Integer): Boolean;
 var
   UnitNode, CatNode: TReNode;
@@ -288,6 +306,7 @@ begin
   Result := False;
   if not SimpleUnit(Node.Child, Flags, UnitNode, UnitFlags) then
     Exit;
+  { the instruction to repeat is kept outside the program }
   FillChar(U, SizeOf(U), 0);
   U.CharsetIdx := -1;
   U.UnitIdx := -1;
@@ -314,6 +333,7 @@ begin
         U.Op := OP_CLASS;
         U.CharsetIdx := AddCharset(UnitNode, UnitFlags);
       end;
+    { a category alone becomes a class with one entry }
     ReParser.OP_CATEGORY:
       begin
         U.Op := OP_CLASS;
@@ -323,12 +343,14 @@ begin
         CatNode.Items[0] := UnitNode;
         U.CharsetIdx := AddCharset(CatNode, UnitFlags);
       end;
+  { anything else needs the general loop }
   else
     Exit;
   end;
   Idx := Length(Prog.Units);
   SetLength(Prog.Units, Idx + 1);
   Prog.Units[Idx] := U;
+  { the repeat points to that instruction }
   Emit(OP_REPEAT_ONE);
   Prog.Code[High(Prog.Code)].UnitIdx := Idx;
   Prog.Code[High(Prog.Code)].MinRep := Node.MinRep;
@@ -339,6 +361,7 @@ begin
   Result := True;
 end;
 
+{ write the instructions for one node of the pattern }
 procedure TCompiler.CompileNode(const Node: TReNode; Flags: Integer);
 var
   I, SplitIdx, JmpIdx, AssertIdx, BodyStart, LoopHead, Cid: Integer;
@@ -379,21 +402,25 @@ begin
       begin
         Emit(OP_AT);
         Prog.Code[High(Prog.Code)].X := Node.AtCode;
+        { with MULTILINE, ^ and $ also match at line ends }
         if (Node.AtCode = AT_BEGINNING) and
           ((Flags and RE_FLAG_MULTILINE) <> 0) then
           Prog.Code[High(Prog.Code)].X := AT_BEGINNING_LINE
         else if (Node.AtCode = AT_END) and
           ((Flags and RE_FLAG_MULTILINE) <> 0) then
           Prog.Code[High(Prog.Code)].X := AT_END_LINE;
+        { Y tells \b which letters count }
         if (Flags and RE_FLAG_ASCII) <> 0 then
           Prog.Code[High(Prog.Code)].Y := 1;
       end;
+    { a|b|c: each split tries its branch, then the next one }
     ReParser.OP_BRANCH:
       begin
         Jumps := nil;
         for I := 0 to High(Node.Branches) - 1 do
         begin
           SplitIdx := Emit(OP_SPLIT);
+          { X is the place to go first, Y the one to try later }
           Prog.Code[SplitIdx].X := Length(Prog.Code);
           CompileSeq(Node.Branches[I], Flags);
           JmpIdx := Emit(OP_JMP);
@@ -402,12 +429,14 @@ begin
           Prog.Code[SplitIdx].Y := Length(Prog.Code);
         end;
         CompileSeq(Node.Branches[High(Node.Branches)], Flags);
+        { every branch that matched jumps behind the last one }
         for I := 0 to High(Jumps) do
           Prog.Code[Jumps[I]].X := Length(Prog.Code);
       end;
     ReParser.OP_SUBPATTERN:
       begin
         SubFlags := CombineFlags(Flags, Node.AddFlags, Node.DelFlags);
+        { the start and the end of the group are saved }
         if Node.Group > 0 then
         begin
           Emit(OP_SAVE);
@@ -420,12 +449,14 @@ begin
           Prog.Code[High(Prog.Code)].X := Node.Group * 2 + 1;
         end;
       end;
+    { (?>...): once matched, nothing inside is tried again }
     ReParser.OP_ATOMIC_GROUP:
       begin
         Emit(OP_ATOMIC_BEGIN);
         CompileSeq(Node.Child, Flags);
         Emit(OP_ATOMIC_END);
       end;
+    { look ahead and look behind }
     ReParser.OP_ASSERT, ReParser.OP_ASSERT_NOT:
       begin
         if Node.Op = ReParser.OP_ASSERT then
@@ -433,6 +464,7 @@ begin
         else
           AssertIdx := Emit(OP_ASSERT_NOT);
         Prog.Code[AssertIdx].X := Node.Dir;
+        { looking back needs to know how far }
         if Node.Dir < 0 then
         begin
           Node.Child.GetWidth(Lo, Hi);
@@ -443,21 +475,25 @@ begin
               'look-behind requires fixed-width pattern', '', -1);
           Prog.Code[AssertIdx].Z := Integer(Lo);
         end;
+        { the body is run by itself, from Y up to Ch }
         Prog.Code[AssertIdx].Y := Length(Prog.Code);
         CompileSeq(Node.Child, Flags);
         BodyStart := Length(Prog.Code);
+        { the normal way jumps over the body }
         JmpIdx := Emit(OP_JMP);
         Prog.Code[AssertIdx].Z := Prog.Code[AssertIdx].Z;
         { store body end in a second field via Ch }
         Prog.Code[AssertIdx].Ch := BodyStart;
         Prog.Code[JmpIdx].X := Length(Prog.Code);
       end;
+    { the text of a group once more }
     ReParser.OP_GROUPREF:
       begin
         Emit(OP_BACKREF);
         Prog.Code[High(Prog.Code)].Ch := Node.Group;
         Prog.Code[High(Prog.Code)].X := IgnoreMode(Flags);
       end;
+    { (?(1)yes|no) }
     ReParser.OP_GROUPREF_EXISTS:
       begin
         AssertIdx := Emit(OP_GROUP_EXISTS);
@@ -466,6 +502,7 @@ begin
         if Assigned(Node.NoSub) then
         begin
           JmpIdx := Emit(OP_JMP);
+          { the place to go when the group did not match }
           Prog.Code[AssertIdx].Y := Length(Prog.Code);
           CompileSeq(Node.NoSub, Flags);
           Prog.Code[JmpIdx].X := Length(Prog.Code);
@@ -475,21 +512,26 @@ begin
       end;
     ReParser.OP_MIN_REPEAT, ReParser.OP_MAX_REPEAT, ReParser.OP_POSSESSIVE_REPEAT:
       begin
+        { the general loop, for bodies with several parts }
         if not TryRepeatOne(Node, Flags) then
         begin
+        { a possessive repeat keeps what it got }
         if Node.Op = ReParser.OP_POSSESSIVE_REPEAT then
           Emit(OP_ATOMIC_BEGIN);
+        { every loop has a counter of its own }
         Cid := Prog.CounterCount;
         Inc(Prog.CounterCount);
         Emit(OP_COUNTER_INIT);
         Prog.Code[High(Prog.Code)].X := Cid;
         LoopHead := Emit(OP_REPEAT_LOOP);
         Prog.Code[LoopHead].X := Cid;
+        { Y is the body, Z the place behind the loop }
         Prog.Code[LoopHead].Y := Length(Prog.Code);
         Prog.Code[LoopHead].MinRep := Node.MinRep;
         Prog.Code[LoopHead].MaxRep := Node.MaxRep;
         Prog.Code[LoopHead].Greedy := Node.Op <> ReParser.OP_MIN_REPEAT;
         CompileSeq(Node.Child, Flags);
+        { back to the head after each round }
         JmpIdx := Emit(OP_JMP);
         Prog.Code[JmpIdx].X := LoopHead;
         Prog.Code[LoopHead].Z := Length(Prog.Code);
@@ -503,6 +545,7 @@ begin
   end;
 end;
 
+{ one node after the other }
 procedure TCompiler.CompileSeq(Sub: TReSubPattern; Flags: Integer);
 var
   I: Integer;
@@ -511,6 +554,7 @@ begin
     CompileNode(Sub.Data[I], Flags);
 end;
 
+{ the whole match is group 0: save its start and end }
 function TCompiler.Run(Sub: TReSubPattern; Flags: Integer): TReProgram;
 begin
   Prog.Groups := Sub.State.GroupsCount - 1;
@@ -523,6 +567,7 @@ begin
   Result := Prog;
 end;
 
+{ the program belongs to the caller }
 function ReCompileProgram(Sub: TReSubPattern;
   EffectiveFlags: Integer): TReProgram;
 var
