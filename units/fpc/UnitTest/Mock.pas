@@ -233,10 +233,12 @@ uses
   TypInfo, StrUtils, PyIO, PPrint, UnitTest;
 
 const
+  { values with these module names have a special meaning }
   cRaiseModule = 'unittest.mock.raise';
   cSentinelModule = 'unittest.mock.sentinel';
   cReprModule = 'repr';
   cDefaultName = 'DEFAULT';
+  { the name of a call in a chain of names }
   cReturnName = '()';
   cReprWidth = 80;
   { The names that _ATTRIB_DENY_LIST holds, and misspelt assertions }
@@ -254,7 +256,9 @@ type
   { The state of mock_open's file }
   TMockOpen = class(TMock)
   private
+    { what the file holds }
     FData: string;
+    { the place where the next read goes on }
     FStream: TStringIO;
     function OnOpen(const ACall: TMockCall): TPickleValue;
     function OnRead(const ACall: TMockCall): TPickleValue;
@@ -284,6 +288,7 @@ end;
 
 function MockDefault: TPickleValue;
 begin
+  { this value from a side effect means: use the return value }
   Result := Pickle.PickleGlobal(cSentinelModule, cDefaultName);
 end;
 
@@ -299,6 +304,7 @@ var
 begin
   EnterCriticalSection(RaisesLock);
   try
+    { the same exception is kept only once }
     for N := 0 to High(Raises) do
       if (Raises[N].ErrorClass = ErrorClass) and (Raises[N].Msg = Msg) then
         Exit(Pickle.PickleGlobal(cRaiseModule, IntToStr(N)));
@@ -306,6 +312,7 @@ begin
     SetLength(Raises, N + 1);
     Raises[N].ErrorClass := ErrorClass;
     Raises[N].Msg := Msg;
+    { the value holds the number of the exception }
     Result := Pickle.PickleGlobal(cRaiseModule, IntToStr(N));
   finally
     LeaveCriticalSection(RaisesLock);
@@ -317,6 +324,7 @@ procedure CheckRaise(const V: TPickleValue);
 var
   R: TMockRaise;
 begin
+  { most values are just values }
   if (V.Kind <> pkGlobal) or (V.GlobalModule <> cRaiseModule) then
     Exit;
   EnterCriticalSection(RaisesLock);
@@ -340,6 +348,7 @@ begin
   SetLength(Result.Args, Length(Args));
   for I := 0 to High(Args) do
     Result.Args[I] := Args[I];
+  { names and values take turns }
   N := Length(Kwargs) div 2;
   SetLength(Result.KwNames, N);
   SetLength(Result.KwValues, N);
@@ -384,6 +393,7 @@ begin
   begin
     Found := False;
     for J := 0 to High(B.KwNames) do
+      { the order of the keywords does not matter }
       Found := Found or ((A.KwNames[I] = B.KwNames[J]) and
         PyArgs.PyIsEqual(A.KwValues[I], B.KwValues[J]));
     if not Found then
@@ -394,6 +404,7 @@ end;
 
 function MockCallsEqual(const Actual, Expected: TMockCall): Boolean;
 begin
+  { a call without a name fits any name }
   Result := ((Actual.Name = '') or (Actual.Name = Expected.Name)) and
     SameArguments(Actual, Expected);
 end;
@@ -403,6 +414,7 @@ function SameSlice(const Actual: TMockCalls; Start: Integer;
 var
   I: Integer;
 begin
+  { Expected must stand in one piece from Start on }
   for I := 0 to High(Expected) do
     if not MockCallsEqual(Actual[Start + I], Expected[I]) then
       Exit(False);
@@ -433,6 +445,7 @@ var
   I: Integer;
 begin
   Result := '';
+  { the plain arguments, then those with a name }
   for I := 0 to High(ACall.Args) do
   begin
     if I > 0 then
@@ -454,8 +467,10 @@ var
   Name: string;
 begin
   Name := 'call';
+  { the call of a result, such as call()() }
   if AnsiStartsStr(cReturnName, ACall.Name) then
     Name := Name + ACall.Name
+  { the call of an attribute, such as call.read() }
   else if ACall.Name <> '' then
     Name := Name + '.' + ACall.Name;
   Result := CallSignature(Name, ACall);
@@ -468,6 +483,7 @@ var
 begin
   Result := 0;
   for C in S do
+    { bytes that go on with a character are not counted }
     Inc(Result, Ord(Ord(C) and $C0 <> $80));
 end;
 
@@ -477,6 +493,7 @@ var
   I: Integer;
   Lines: string;
 begin
+  { all calls in one line, and the same with a line for each }
   Result := '';
   Lines := '';
   for I := 0 to High(Calls) do
@@ -489,6 +506,7 @@ begin
     Result := Result + MockCallRepr(Calls[I]);
     Lines := Lines + MockCallRepr(Calls[I]);
   end;
+  { as pprint does, with the two brackets }
   if CodePoints(Result) + 2 > cReprWidth then
     Result := Lines;
   Result := '[' + Result + ']';
@@ -503,6 +521,7 @@ end;
 
 function IsMagic(const Name: string): Boolean;
 begin
+  { at least one letter between the underscores }
   Result := (Length(Name) > 4) and AnsiStartsStr('__', Name) and
     AnsiEndsStr('__', Name);
 end;
@@ -532,6 +551,7 @@ var
   I: Integer;
 begin
   if FOwned <> nil then
+    { the mocks that were made on demand }
     for I := 0 to FOwned.Count - 1 do
       TObject(FOwned[I]).Free;
   FOwned.Free;
@@ -541,12 +561,15 @@ end;
 { _get_child_mock }
 function TMock.NewChild(const AName, ANewName: string): TMock;
 begin
+  { a sealed mock makes no new ones }
   if FSealed then
     raise EPyAttributeError.Create(FullName +
       IfThen(AName <> '', '.' + AName, cReturnName));
   Result := TMock.Create(AName);
+  { the name in the chain of the parent }
   Result.FNewName := ANewName;
   Result.FNewParent := Self;
+  { only an attribute counts as a method of the parent }
   if AName <> '' then
     Result.FParent := Self;
   FOwned.Add(Result);
@@ -554,6 +577,7 @@ end;
 
 function TMock.FindChild(const AttrName: string): Integer;
 begin
+  { -1 if it is not there }
   Result := High(FChildNames);
   while (Result >= 0) and (FChildNames[Result] <> AttrName) do
     Dec(Result);
@@ -568,8 +592,10 @@ var
 begin
   InSpec := AnsiMatchStr(AttrName, FSpec);
   Quoted := PPrint.PpReprStr(AttrName);
+  { a name that the real class does not have }
   if FHasSpec and not InSpec then
     raise EPyAttributeError.Create('Mock object has no attribute ' + Quoted);
+  { a typing mistake in an assertion would otherwise pass silently }
   if not InSpec then
   begin
     Wrong := AnsiMatchStr(AttrName, cDenied);
@@ -580,6 +606,7 @@ begin
         'Use a spec for the mock if ' + Quoted + ' is meant to be an ' +
         'attribute.');
   end;
+  { the program has deleted it before }
   if AnsiMatchStr(AttrName, FDeleted) then
     raise EPyAttributeError.Create(AttrName);
 end;
@@ -587,9 +614,11 @@ end;
 { The checks of __setattr__ }
 procedure TMock.CheckCanSet(const AttrName: string);
 begin
+  { only names of the specification may be set }
   if FSpecSet and not AnsiMatchStr(AttrName, FSpec) then
     raise EPyAttributeError.Create('Mock object has no attribute ''' +
       AttrName + '''');
+  { no new names after Seal }
   if FSealed and not HasAttr(AttrName) then
     raise EPyAttributeError.Create('Cannot set ' + FullName + '.' + AttrName);
 end;
@@ -598,17 +627,21 @@ function TMock.GetChild(const AttrName: string): TMock;
 var
   N: Integer;
 begin
+  { it was made before }
   N := FindChild(AttrName);
   if N >= 0 then
     Exit(FChildren[N]);
+  { the program has set a value here }
   if AnsiMatchStr(AttrName, FAttrNames) then
     raise EPyAttributeError.Create(PPrint.PpReprStr(AttrName) +
       ' is a value, not a mock');
+  { raises if this name is not allowed }
   CheckName(AttrName);
   Result := NewChild(AttrName, AttrName);
   if IsMagic(AttrName) then
     { Magic methods are in mock_calls but not in method_calls }
     Result.FParent := nil;
+  { the same mock comes back the next time }
   N := Length(FChildNames);
   SetLength(FChildNames, N + 1);
   SetLength(FChildren, N + 1);
@@ -620,6 +653,7 @@ function TMock.HasAttr(const AttrName: string): Boolean;
 begin
   if (FindChild(AttrName) >= 0) or AnsiMatchStr(AttrName, FAttrNames) then
     Exit(True);
+  { any allowed name would be made on demand }
   Result := not FSealed;
   if Result then
     try
@@ -637,6 +671,7 @@ begin
   for I := 0 to High(FAttrNames) do
     if FAttrNames[I] = AttrName then
       Exit(FAttrValues[I]);
+  { a mock itself is shown by its text }
   Result := Pickle.PickleGlobal(cReprModule, GetChild(AttrName).Repr);
 end;
 
@@ -644,6 +679,7 @@ procedure RemoveName(var Names: TStringArray; const Name: string);
 var
   I, N: Integer;
 begin
+  { moves the names that stay to the front }
   N := 0;
   for I := 0 to High(Names) do
     if Names[I] <> Name then
@@ -659,7 +695,9 @@ var
   I: Integer;
 begin
   CheckCanSet(AttrName);
+  { a mock or value with this name goes first }
   DeleteAttr(AttrName);
+  { which DeleteAttr has just noted as deleted }
   RemoveName(FDeleted, AttrName);
   I := Length(FAttrNames);
   SetLength(FAttrNames, I + 1);
@@ -672,6 +710,7 @@ procedure TMock.DeleteAttr(const AttrName: string);
 var
   I, N: Integer;
 begin
+  { a mock with this name }
   N := FindChild(AttrName);
   if N >= 0 then
   begin
@@ -680,6 +719,7 @@ begin
     SetLength(FChildren, High(FChildren));
     RemoveName(FChildNames, AttrName);
   end;
+  { then a value with this name }
   N := 0;
   for I := 0 to High(FAttrNames) do
     if FAttrNames[I] <> AttrName then
@@ -690,6 +730,7 @@ begin
     end;
   SetLength(FAttrNames, N);
   SetLength(FAttrValues, N);
+  { noted only once }
   RemoveName(FDeleted, AttrName);
   N := Length(FDeleted);
   SetLength(FDeleted, N + 1);
@@ -698,6 +739,7 @@ end;
 
 function TMock.GetReturnMock: TMock;
 begin
+  { made at the first use }
   if FReturnMock = nil then
   begin
     FReturnMock := NewChild('', cReturnName);
@@ -717,16 +759,20 @@ end;
 procedure TMock.SetReturnValue(const Value: TPickleValue);
 begin
   FReturnValue := Value;
+  { DEFAULT means: back to a mock as the result }
   FReturnSet := not IsDefault(Value);
+  { a mock that was there before stays in FOwned }
   FReturnMock := nil;
 end;
 
 { _check_and_set_parent }
 function Adoptable(AParent, Value: TMock): Boolean;
 begin
+  { a mock with a name or a parent stays independent }
   if (Value.FName <> '') or (Value.FNewName <> '') or
     (Value.FParent <> nil) or (Value.FNewParent <> nil) then
     Exit(False);
+  { a mock must not become its own ancestor }
   while AParent <> nil do
   begin
     if AParent = Value then
@@ -738,11 +784,13 @@ end;
 
 procedure TMock.SetReturnMock(Value: TMock);
 begin
+  { its calls also show up in this mock }
   if Adoptable(Self, Value) then
   begin
     Value.FNewParent := Self;
     Value.FNewName := cReturnName;
   end;
+  { this mock frees it, but only once }
   if (Value <> Self) and (FOwned.IndexOf(Value) < 0) then
     FOwned.Add(Value);
   FReturnMock := Value;
@@ -751,6 +799,7 @@ end;
 
 procedure TMock.DropEffects;
 begin
+  { only one kind of side effect at a time }
   FHasEffects := False;
   FHasError := False;
   FEffects := nil;
@@ -804,18 +853,22 @@ begin
   if Odd(Length(NamesAndValues)) then
     raise EPyValueError.Create('ConfigureMock takes names and values in pairs');
   { Attributes are set before the attributes of attributes }
+  { one round for each number of points in the names }
   MaxDepth := 0;
   Depth := 0;
   while Depth <= MaxDepth do
   begin
     I := 0;
+    { names and values in turns }
     while I < Length(NamesAndValues) do
     begin
       Parts := NamesAndValues[I].StringValue.Split(['.']);
       if High(Parts) > MaxDepth then
         MaxDepth := High(Parts);
+      { the others have their round later }
       if High(Parts) = Depth then
       begin
+        { follow the path to the mock that owns the attribute }
         Target := Self;
         for J := 0 to High(Parts) - 1 do
           if Parts[J] = 'return_value' then
@@ -825,12 +878,14 @@ begin
         Last := Parts[High(Parts)];
         if Last = 'return_value' then
           Target.ReturnValue := NamesAndValues[I + 1]
+        { a list gives one result for each call }
         else if Last = 'side_effect' then
         begin
           if NamesAndValues[I + 1].Kind in [pkList, pkTuple] then
             Target.SetSideEffect(NamesAndValues[I + 1].Items)
           else
           begin
+            { an exception, or None for no side effect }
             Target.DropEffects;
             Target.FHasError := not PyArgs.PyIsNone(NamesAndValues[I + 1]);
             Target.FError := NamesAndValues[I + 1];
@@ -853,12 +908,15 @@ begin
   if FindChild(AttrName) >= 0 then
     DeleteAttr(AttrName);
   RemoveName(FDeleted, AttrName);
+  { take it from its former parent }
   if AMock.FNewParent <> nil then
     AMock.FNewParent.FOwned.Remove(AMock);
+  { forget the names it had there }
   AMock.FParent := nil;
   AMock.FNewParent := nil;
   AMock.FName := '';
   AMock.FNewName := '';
+  { now it is free, so this only fails for a circle }
   if Adoptable(Self, AMock) then
   begin
     AMock.FNewParent := Self;
@@ -881,8 +939,10 @@ var
 begin
   if FSealed then
     Exit;
+  { set first, as mocks may refer to each other }
   FSealed := True;
   for I := 0 to High(FChildren) do
+    { only its own mocks, not those that were put in }
     if FChildren[I].FNewParent = Self then
       FChildren[I].Seal;
   if (FReturnMock <> nil) and (FReturnMock.FNewParent = Self) then
@@ -895,6 +955,7 @@ procedure TMock.ResetMock(AReturnValue, ASideEffect: Boolean);
   var
     I: Integer;
   begin
+    { a mock may be in several places, or in a circle }
     if Visited.IndexOf(M) >= 0 then
       Exit;
     Visited.Add(M);
@@ -908,8 +969,10 @@ procedure TMock.ResetMock(AReturnValue, ASideEffect: Boolean);
     end;
     if EffectToo then
       M.DropEffects;
+    { the children too }
     for I := 0 to High(M.FChildren) do
       Reset(M.FChildren[I], Visited, ReturnToo, EffectToo);
+    { without the options, as in Python }
     if M.FReturnMock <> nil then
       Reset(M.FReturnMock, Visited, False, False);
   end;
@@ -943,18 +1006,23 @@ var
   DoMethods, IsCall: Boolean;
   P: TMock;
 begin
+  { the list of this mock itself }
   AddCall(FCallArgsList, '', ACall);
+  { is this mock a method of its parent }
   DoMethods := FParent <> nil;
   AttrPath := FName;
   CallName := FNewName;
   IsCall := CallName = cReturnName;
   AddCall(FMockCalls, '', ACall);
+  { tell all parents, with a longer name at each step }
   P := FNewParent;
   while P <> nil do
   begin
+    { the names of the attributes only, without calls }
     if DoMethods then
     begin
       AddCall(P.FMethodCalls, AttrPath, ACall);
+      { the chain ends where a parent has no name }
       DoMethods := P.FParent <> nil;
       if DoMethods then
         AttrPath := P.FName + '.' + AttrPath;
@@ -963,6 +1031,7 @@ begin
     if P.FNewName <> '' then
     begin
       if not IsCall then
+        { no point in front of a call }
         CallName := '.' + CallName;
       IsCall := P.FNewName = cReturnName;
       CallName := P.FNewName + CallName;
@@ -978,18 +1047,23 @@ begin
   C := MockCallOf('', Args, Kwargs);
   IncrementCall(C);
   { _execute_mock_call }
+  { the call is noted even if it raises }
   if FHasError then
     CheckRaise(FError);
+  { the next result of the list }
   if FHasEffects then
   begin
+    { the list has been used up }
     if FNextEffect > High(FEffects) then
       raise EMockStopIteration.Create('');
     Result := FEffects[FNextEffect];
     Inc(FNextEffect);
     CheckRaise(Result);
+    { DEFAULT goes on to the return value }
     if not IsDefault(Result) then
       Exit;
   end
+  { a function of the program gets the call }
   else if FFunction <> nil then
   begin
     Result := FFunction(C);
@@ -1024,6 +1098,7 @@ function TMock.GetCallArgs: TMockCall;
 begin
   if FCallArgsList = nil then
     raise EPyTypeError.Create('the mock was not called');
+  { the last call }
   Result := FCallArgsList[High(FCallArgsList)];
 end;
 
@@ -1042,8 +1117,10 @@ var
   P, Last: TMock;
   I: Integer;
 begin
+  { the names from the root down to this mock }
   Names := [FNewName];
   Dot := '.';
+  { a call follows the name without a point }
   if FNewName = cReturnName then
     Dot := '';
   Last := Self;
@@ -1057,7 +1134,9 @@ begin
       Dot := '';
     P := P.FNewParent;
   end;
+  { the root has its given name, or mock }
   First := Last.ShownName;
+  { the first place is taken by the name of the root }
   if (Length(Names) > 1) and (Names[1] <> '()') and (Names[1] <> '().') then
     First := First + '.';
   Names[0] := First;
@@ -1071,6 +1150,7 @@ var
   Name: string;
 begin
   Name := FullName;
+  { a mock without a name of its own }
   if (Name = 'mock') or (Name = 'mock.') then
     Name := ''
   else
@@ -1086,6 +1166,7 @@ end;
 function TMock.CallsRepr(const Prefix: string): string;
 begin
   Result := '';
+  { only if there were any calls }
   if FMockCalls <> nil then
     Result := #10 + Prefix + ': ' + MockCallsRepr(FMockCalls) + '.';
 end;
@@ -1121,6 +1202,7 @@ var
   Actual: string;
 begin
   Expected := MockCallOf('', Args, Kwargs);
+  { the last call counts }
   if Called and SameArguments(CallArgs, Expected) then
     Exit;
   Actual := 'not called.';
@@ -1138,6 +1220,7 @@ end;
 procedure TMock.AssertCalledOnceWith(const Args,
   Kwargs: array of TPickleValue);
 begin
+  { the number of calls first, then the arguments }
   if CallCount <> 1 then
     Refuse(Format('Expected ''%s'' to be called once. Called %d times.%s',
       [ShownName, CallCount, CallsRepr('Calls')]));
@@ -1173,22 +1256,26 @@ var
   Left: TMockCalls;
   Missing, Actual: string;
 begin
+  { one after the other, without others between them }
   if not AnyOrder then
   begin
     for I := 0 to Length(FMockCalls) - Length(Calls) do
       if SameSlice(FMockCalls, I, Calls) then
         Exit;
     Actual := CallsRepr('  Actual');
+    { without the point at the end }
     while (Actual <> '') and (Actual[Length(Actual)] = '.') do
       SetLength(Actual, Length(Actual) - 1);
     Refuse('Calls not found.'#10'Expected: ' + CallListRepr(Calls) + Actual);
   end;
+  { a copy, from which each call found is taken away }
   Left := Copy(FMockCalls);
   Missing := '';
   N := 0;
   for I := 0 to High(Calls) do
   begin
     J := 0;
+    { the first call that fits }
     while (J < Length(Left)) and not MockCallsEqual(Left[J], Calls[I]) do
       Inc(J);
     if J < Length(Left) then
@@ -1203,6 +1290,7 @@ begin
   end;
   if N = 0 then
     Exit;
+  { a tuple with one item }
   if N = 1 then
     Missing := Missing + ',';
   Actual := '';
@@ -1221,6 +1309,7 @@ end;
 constructor TPatch.Create(var ATarget: T; const AValue: T);
 begin
   inherited Create;
+  { the address, to put the old value back later }
   FTarget := @ATarget;
   FOriginal := ATarget;
   ATarget := AValue;
@@ -1229,6 +1318,7 @@ end;
 
 procedure TPatch.Stop;
 begin
+  { a second Stop has no effect }
   if FActive then
     FTarget^ := FOriginal;
   FActive := False;
@@ -1247,13 +1337,16 @@ var
   Props: PPropList;
   I, N: Integer;
 begin
+  { the names of the published methods }
   Result := UnitTest.PublishedMethodNames(AClass);
+  { without type information there are no properties }
   if AClass.ClassInfo = nil then
     Exit;
   Props := nil;
   N := GetPropList(PTypeInfo(AClass.ClassInfo), Props);
   if N > 0 then
   begin
+    { then those of the published properties }
     for I := 0 to N - 1 do
       if not AnsiMatchStr(Props^[I]^.Name, Result) then
       begin
@@ -1273,15 +1366,19 @@ begin
   Create('open');
   FData := ReadData;
   FStream := TStringIO.Create(FData);
+  { what the open function gives back }
   Handle := TMock.Create;
+  { None means here: the program has set no result of its own }
   Handle.Child['write'].ReturnValue := PyArgs.PyNone;
   Handle.Child['close'].ReturnValue := PyArgs.PyNone;
   Handle.Child['read'].ReturnValue := PyArgs.PyNone;
   Handle.Child['readline'].ReturnValue := PyArgs.PyNone;
   Handle.Child['readlines'].ReturnValue := PyArgs.PyNone;
+  { reading goes through these functions }
   Handle.Child['read'].SetSideEffect(@OnRead);
   Handle.Child['readline'].SetSideEffect(@OnReadLine);
   Handle.Child['readlines'].SetSideEffect(@OnReadLines);
+  { the handle now belongs to this mock }
   ReturnMock := Handle;
   SetSideEffect(@OnOpen);
 end;
@@ -1294,6 +1391,7 @@ end;
 
 function TMockOpen.OnOpen(const ACall: TMockCall): TPickleValue;
 begin
+  { each open starts at the beginning }
   FStream.Free;
   FStream := TStringIO.Create(FData);
   Result := MockDefault;
@@ -1310,6 +1408,7 @@ end;
 function TMockOpen.OnRead(const ACall: TMockCall): TPickleValue;
 begin
   Result := ReturnMock['read'].ReturnValue;
+  { a result set by the program has priority }
   if PyArgs.PyIsNone(Result) then
     Result := Pickle.PickleStr(FStream.Read(SizeArgument(ACall)));
 end;
@@ -1329,6 +1428,7 @@ begin
   if not PyArgs.PyIsNone(Result) then
     Exit;
   Result := Pickle.PickleList;
+  { until the end of the text }
   repeat
     Line := FStream.ReadLine;
     if Line <> '' then
