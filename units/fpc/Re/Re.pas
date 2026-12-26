@@ -108,11 +108,11 @@ type
     function DecodeCached(const S: string): TIntArray;
     procedure ComputeFirstPredicate;
     function TryAt(const SubjectCPs: TIntArray; StartPos, Limit: Integer;
-      RequireEnd, MustAdvance: Boolean; RealLength: Integer): TReMatch;
+      RequireEnd, MustAdvance: Boolean): TReMatch;
     function SearchCPs(const SubjectCPs: TIntArray; Limit: Integer;
       FromPos: Integer; MustAdv: Boolean): TReMatch;
     function TryAtRun(const SubjectCPs: TIntArray; StartPos, Limit: Integer;
-      RequireEnd, MustAdvance: Boolean; RealLength: Integer;
+      RequireEnd, MustAdvance: Boolean;
       var WS: TReVMWorkspace; var Saves: TIntArray;
       out EndPos, LastGroup: Integer): Boolean;
     function SearchRunWS(const SubjectCPs: TIntArray; Limit: Integer;
@@ -713,7 +713,7 @@ end;
 { one attempt at one place; Saves gets the groups }
 function TRePattern.TryAtRun(const SubjectCPs: TIntArray;
   StartPos, Limit: Integer; RequireEnd, MustAdvance: Boolean;
-  RealLength: Integer; var WS: TReVMWorkspace; var Saves: TIntArray;
+  var WS: TReVMWorkspace; var Saves: TIntArray;
   out EndPos, LastGroup: Integer): Boolean;
 var
   I: Integer;
@@ -724,14 +724,13 @@ begin
   for I := 0 to High(Saves) do
     Saves[I] := -1;
   Result := ReVMMatchRangeWS(FProg, SubjectCPs, 0, High(FProg.Code),
-    StartPos, Limit, RealLength, RequireEnd, MustAdvance, Saves, EndPos,
+    StartPos, Limit, RequireEnd, MustAdvance, Saves, EndPos,
     LastGroup, WS);
 end;
 
 { one attempt that gives a match object }
 function TRePattern.TryAt(const SubjectCPs: TIntArray;
-  StartPos, Limit: Integer; RequireEnd, MustAdvance: Boolean;
-  RealLength: Integer): TReMatch;
+  StartPos, Limit: Integer; RequireEnd, MustAdvance: Boolean): TReMatch;
 var
   Saves, Owned: TIntArray;
   EndPos, LastGroup, I: Integer;
@@ -743,7 +742,7 @@ begin
   WSP := AcquireVMWorkspace;
   try
     Ok := TryAtRun(SubjectCPs, StartPos, Limit, RequireEnd, MustAdvance,
-      RealLength, WSP^, Saves, EndPos, LastGroup);
+      WSP^, Saves, EndPos, LastGroup);
     if Ok then
     begin
       { The match owns its saves; the workspace slot buffer is reused. }
@@ -806,8 +805,7 @@ begin
       Continue;
     { only at the first place must the match be longer than nothing }
     if TryAtRun(SubjectCPs, S, Limit, False,
-      MustAdv and (S = FromPos), Length(SubjectCPs), WS, Saves, EndPos,
-      LastGroup) then
+      MustAdv and (S = FromPos), WS, Saves, EndPos, LastGroup) then
     begin
       AttemptStart := S;
       Result := True;
@@ -836,7 +834,7 @@ begin
       SetLength(Owned, Length(Saves));
       for I := 0 to High(Saves) do
         Owned[I] := Saves[I];
-      Result := MakeMatch(SubjectCPs, Owned, LastGroup, AttemptStart, Limit);
+      Result := MakeMatch(SubjectCPs, Owned, LastGroup, FromPos, Limit);
     end;
   finally
     ReleaseVMWorkspace(WSP);
@@ -878,7 +876,7 @@ begin
   CPs := DecodeCached(S);
   P0 := ClampPos(Pos, Length(CPs));
   L0 := ResolveEndPos(EndPos, Length(CPs));
-  Result := TryAt(CPs, P0, L0, False, False, Length(CPs));
+  Result := TryAt(CPs, P0, L0, False, False);
   if Assigned(Result) then
     Result.SubjectStr := S;
 end;
@@ -910,7 +908,7 @@ begin
   CPs := DecodeCached(S);
   P0 := ClampPos(Pos, Length(CPs));
   L0 := ResolveEndPos(EndPos, Length(CPs));
-  Result := TryAt(CPs, P0, L0, True, False, Length(CPs));
+  Result := TryAt(CPs, P0, L0, True, False);
   if Assigned(Result) then
     Result.SubjectStr := S;
 end;
@@ -944,7 +942,8 @@ begin
       SetLength(Owned, Length(Saves));
       for I := 0 to High(Saves) do
         Owned[I] := Saves[I];
-      M := MakeMatch(CPs, Owned, LastGroup, AttemptStart, Len);
+      { Pos is where the search began, not where this match was found }
+      M := MakeMatch(CPs, Owned, LastGroup, 0, Len);
       M.SubjectStr := S;
       SetLength(Result, Length(Result) + 1);
       Result[High(Result)] := M;
