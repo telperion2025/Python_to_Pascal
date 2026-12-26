@@ -243,8 +243,60 @@ const
     '        True'#10'        >>> is_typeddict(dict)'#10 +
     '        False'#10'    """'#10 +
     '    return isinstance(tp, _TypedDictMeta)'#10#10#10 +
-    'def _overload_dummy(*args, **kwds):'#10 +
-    '    """Helper for @overload to raise when called."""'#10 +
+    'def assert_never(arg, /):'#10 +
+    '    """Statically assert that a line of code is unreachable.' +
+    #10#10'    Example::'#10#10 +
+    '        def int_or_str(arg: int | str) -> None:'#10 +
+    '            match arg:'#10'                case int():'#10 +
+    '                    print("It''s an int")'#10 +
+    '                case str():'#10 +
+    '                    print("It''s a str")'#10 +
+    '                case _:'#10 +
+    '                    assert_never(arg)'#10#10 +
+    '    If a type checker finds that a call to assert_never() is' +
+    #10'    reachable, it will emit an error.'#10#10 +
+    '    At runtime, this throws an exception when called.'#10 +
+    '    """'#10'    value = repr(arg)'#10 +
+    '    if len(value) > _ASSERT_NEVER_REPR_MAX_LENGTH:'#10 +
+    '        value = value[:_ASSERT_NEVER_REPR_MAX_LENGTH] + ''...' +
+    ''''#10 +
+    '    raise AssertionError(f"Expected code to be unreachable, b' +
+    'ut got: {value}")'#10#10#10'def no_type_check(arg):'#10 +
+    '    """Decorator to indicate that annotations are not type hi' +
+    'nts.'#10#10 +
+    '    The argument must be a class or function; if it is a clas' +
+    's, it'#10 +
+    '    applies recursively to all methods and classes defined in' +
+    ' that class'#10 +
+    '    (but not to methods defined in its superclasses or subcla' +
+    'sses).'#10#10 +
+    '    This mutates the function(s) or class(es) in place.'#10 +
+    '    """'#10'    if isinstance(arg, type):'#10 +
+    '        for key in dir(arg):'#10 +
+    '            obj = getattr(arg, key)'#10'            if ('#10 +
+    '                not hasattr(obj, ''__qualname__'')'#10 +
+    '                or obj.__qualname__ != f''{arg.__qualname__}.' +
+    '{obj.__name__}'''#10 +
+    '                or getattr(obj, ''__module__'', None) != arg.' +
+    '__module__'#10'            ):'#10 +
+    '                # We only modify objects that are defined in ' +
+    'this type directly.'#10 +
+    '                # If classes / methods are nested in multiple' +
+    ' layers,'#10 +
+    '                # we will modify them when processing their d' +
+    'irect holders.'#10'                continue'#10 +
+    '            # Instance, class, and static methods:'#10 +
+    '            if isinstance(obj, types.FunctionType):'#10 +
+    '                obj.__no_type_check__ = True'#10 +
+    '            if isinstance(obj, types.MethodType):'#10 +
+    '                obj.__func__.__no_type_check__ = True'#10 +
+    '            # Nested types:'#10 +
+    '            if isinstance(obj, type):'#10 +
+    '                no_type_check(obj)'#10'    try:'#10 +
+    '        arg.__no_type_check__ = True'#10 +
+    '    except TypeError:  # built-in classes'#10'        pass'#10 +
+    '    return arg'#10#10#10'def _overload_dummy(*args, **kwds):' +
+    #10'    """Helper for @overload to raise when called."""'#10 +
     '    raise NotImplementedError('#10 +
     '        "You should not call an overloaded function. "'#10 +
     '        "A series of @overload-decorated functions "'#10 +
@@ -406,4 +458,49 @@ const
     'ict classes pickleable.'#10 +
     '        ns[''__module__''] = module'#10#10 +
     '    td = _TypedDictMeta(typename, (), ns, total=total)'#10 +
-    '    td.__orig_bases__ = (TypedDict,)'#10'    return td'#10#10;
+    '    td.__orig_bases__ = (TypedDict,)'#10'    return td'#10#10 +
+    #10'def reveal_type(obj, /):'#10 +
+    '    """Ask a static type checker to reveal the inferred type ' +
+    'of an expression.'#10#10 +
+    '    When a static type checker encounters a call to ``reveal_' +
+    'type()``,'#10 +
+    '    it will emit the inferred type of the argument::'#10#10 +
+    '        x: int = 1'#10'        reveal_type(x)'#10#10 +
+    '    Running a static type checker (e.g., mypy) on this exampl' +
+    'e'#10 +
+    '    will produce output similar to ''Revealed type is "builti' +
+    'ns.int"''.'#10#10 +
+    '    At runtime, the function prints the runtime type of the'#10 +
+    '    argument and returns the argument unchanged.'#10'    """' +
+    #10 +
+    '    print(f"Runtime type is {type(obj).__name__!r}", file=sys' +
+    '.stderr)'#10'    return obj'#10#10#10'def override(method, /):' +
+    #10 +
+    '    """Indicate that a method is intended to override a metho' +
+    'd in a base class.'#10#10'    Usage::'#10#10 +
+    '        class Base:'#10'            def method(self) -> None:' +
+    #10'                pass'#10#10'        class Child(Base):'#10 +
+    '            @override'#10 +
+    '            def method(self) -> None:'#10 +
+    '                super().method()'#10#10 +
+    '    When this decorator is applied to a method, the type chec' +
+    'ker will'#10 +
+    '    validate that it overrides a method or attribute with the' +
+    ' same name on a'#10 +
+    '    base class.  This helps prevent bugs that may occur when ' +
+    'a base class is'#10 +
+    '    changed without an equivalent change to a child class.'#10 +
+    #10 +
+    '    There is no runtime checking of this property. The decora' +
+    'tor attempts to'#10 +
+    '    set the ``__override__`` attribute to ``True`` on the dec' +
+    'orated object to'#10'    allow runtime introspection.'#10#10 +
+    '    See PEP 698 for details.'#10'    """'#10'    try:'#10 +
+    '        method.__override__ = True'#10 +
+    '    except (AttributeError, TypeError):'#10 +
+    '        # Skip the attribute silently if it is not writable.' +
+    #10 +
+    '        # AttributeError happens if the object has __slots__ ' +
+    'or a'#10 +
+    '        # read-only property, TypeError if it''s a builtin cl' +
+    'ass.'#10'        pass'#10'    return method'#10#10;

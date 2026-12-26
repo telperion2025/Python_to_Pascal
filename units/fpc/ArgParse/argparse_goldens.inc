@@ -2,7 +2,7 @@
   Do not edit. }
 
 const
-  ARGPARSE_GOLDENS: array[0..397, 0..1] of string = (
+  ARGPARSE_GOLDENS: array[0..408, 0..1] of string = (
     ('[[["parser", {"prog": "PROG"}], ["arg", 0, ["-a", "--aaaaaaa' +
       'aaa"], {"help": "This is a long text about what the option d' +
       'oes, which has to be wrapped because it does not fit, with a' +
@@ -1077,6 +1077,140 @@ const
       'G: error: argument -a: expected one argument'#10#0'2:usage: ' +
       'PROG [-h] [-a A] [b ...]'#10'PROG: error: unrecognized argum' +
       'ents: -'#10'1'#10#0'Namespace(a=None, b=[''=''])'),
+    ('[[["parser", {"prog": "PROG", "exit_on_error": false}], ["ar' +
+      'g", 0, ["-a"], {"type": "int"}], ["arg", 0, ["b"], {"nargs":' +
+      ' "?", "choices": ["x", "y"]}], ["mutex", 0, true], ["arg", 1' +
+      ', ["--foo"], {}], ["arg", 1, ["--bar"], {}], ["arg", 0, ["-V' +
+      '"], {"action": "version", "version": "v"}]], [["args", 0, ["' +
+      '--foo", "1"]], ["args", 0, []], ["args", 0, ["-a", "x"]], ["' +
+      'args", 0, ["-a"]], ["args", 0, ["--foo", "1", "--bar", "2"]]' +
+      ', ["args", 0, ["--foo", "1", "z"]], ["args", 0, ["--foo", "1' +
+      '", "x", "q", "-r"]], ["args", 0, ["--foo", "1", "--zz"]], ["' +
+      'args", 0, ["-h"]], ["args", 0, ["-V"]], ["args", 0, ["--f", ' +
+      '"1"]], ["args", 0, ["--foo", "1", "-a="]], ["known", 0, ["--' +
+      'foo", "1", "--zz"]], ["known", 0, ["-a", "q"]], ["inter", 0,' +
+      ' ["--foo", "1", "x", "q"]], ["inter", 0, ["-a", "q"]], ["int' +
+      'er", 0, ["--foo", "1", "z"]], ["knowninter", 0, ["--foo", "1' +
+      '", "x", "q"]], ["knowninter", 0, ["-a"]]]]',
+     'Namespace(a=None, b=None, foo=''1'', bar=None)'#0'E:None|one' +
+      ' of the arguments --foo --bar is required|one of the argumen' +
+      'ts --foo --bar is required'#0'E:-a|invalid int value: ''x''|ar' +
+      'gument -a: invalid int value: ''x'''#0'E:-a|expected one arg' +
+      'ument|argument -a: expected one argument'#0'E:--bar|not allo' +
+      'wed with argument --foo|argument --bar: not allowed with arg' +
+      'ument --foo'#0'E:b|invalid choice: ''z'' (choose from x, y)|ar' +
+      'gument b: invalid choice: ''z'' (choose from x, y)'#0'E:None' +
+      '|unrecognized arguments: q -r|unrecognized arguments: q -r' +
+      #0'E:None|unrecognized arguments: --zz|unrecognized arguments' +
+      ': --zz'#0'0:usage: PROG [-h] [-a A] (--foo FOO | --bar BAR) ' +
+      '[-V] [{x,y}]'#10#10'positional arguments:'#10'  {x,y}'#10#10 +
+      'options:'#10'  -h, --help  show this help message and exit' +
+      #10'  -a A'#10'  --foo FOO'#10'  --bar BAR'#10'  -V          ' +
+      'show program''s version number and exit'#10#0'0:v'#10#0'Name' +
+      'space(a=None, b=None, foo=''1'', bar=None)'#0'E:-a|invalid i' +
+      'nt value: ''''|argument -a: invalid int value: '''''#0'(Name' +
+      'space(a=None, b=None, foo=''1'', bar=None), [''--zz''])'#0'E' +
+      ':-a|invalid int value: ''q''|argument -a: invalid int value: ''' +
+      'q'''#0'E:None|unrecognized arguments: q|unrecognized argumen' +
+      'ts: q'#0'E:-a|invalid int value: ''q''|argument -a: invalid in' +
+      't value: ''q'''#0'E:b|invalid choice: ''z'' (choose from x, y)' +
+      '|argument b: invalid choice: ''z'' (choose from x, y)'#0'(Na' +
+      'mespace(a=None, b=''x'', foo=''1'', bar=None), [''q''])'#0'E' +
+      ':-a|expected one argument|argument -a: expected one argument'),
+    ('[[["parser", {"prog": "PROG", "exit_on_error": false}], ["ar' +
+      'g", 0, ["--food"], {}], ["arg", 0, ["--foot"], {}], ["arg", ' +
+      '0, ["n"], {}]], [["args", 0, ["--foo", "1", "2"]], ["args", ' +
+      '0, []], ["args", 0, ["1", "2"]]]]',
+     'E:None|ambiguous option: --foo could match --food, --foot|am' +
+      'biguous option: --foo could match --food, --foot'#0'E:None|t' +
+      'he following arguments are required: n|the following argumen' +
+      'ts are required: n'#0'E:None|unrecognized arguments: 2|unrec' +
+      'ognized arguments: 2'),
+    ('[[["parser", {"prog": "PROG", "exit_on_error": false, "fromf' +
+      'ile_prefix_chars": "@"}], ["arg", 0, ["n"], {}]], [["args", ' +
+      '0, ["@FILE1"]], ["args", 0, ["@FILE4"]]]]',
+     'E:None|unrecognized arguments: two words  -a three|unrecogni' +
+      'zed arguments: two words  -a three'#0'E:None|the following a' +
+      'rguments are required: n|the following arguments are require' +
+      'd: n'),
+    ('[[["parser", {"prog": "PROG", "exit_on_error": false}], ["su' +
+      'bs", 0, {"dest": "cmd"}], ["sub", 0, "one", [], "", ""], ["a' +
+      'rg", 1, ["n"], {"type": "int"}]], [["args", 0, ["one", "1"]]' +
+      ', ["args", 0, ["one", "x"]], ["args", 0, ["one"]], ["args", ' +
+      '0, ["two"]], ["args", 0, ["one", "1", "2"]], ["args", 0, ["o' +
+      'ne", "1", "-x"]]]]',
+     'Namespace(cmd=''one'', n=1)'#0'2:usage: PROG one [-h] n'#10 +
+      'PROG one: error: argument n: invalid int value: ''x'''#10#0 +
+      '2:usage: PROG one [-h] n'#10'PROG one: error: the following ' +
+      'arguments are required: n'#10#0'E:cmd|invalid choice: ''two'' ' +
+      '(choose from one)|argument cmd: invalid choice: ''two'' (choos' +
+      'e from one)'#0'E:None|unrecognized arguments: 2|unrecognized' +
+      ' arguments: 2'#0'E:None|unrecognized arguments: -x|unrecogni' +
+      'zed arguments: -x'),
+    ('[[["parser", {"prog": "PROG"}], ["register", 0, "type", "hx"' +
+      ', "hexa"], ["register", 0, "action", "loud", "shout"], ["arg' +
+      '", 0, ["-a"], {"type": "@hx", "help": "type %(type)s"}], ["a' +
+      'rg", 0, ["-b"], {"action": "loud"}], ["arg", 0, ["-c"], {"ac' +
+      'tion": "store_true"}], ["group", 0, "g", ""], ["arg", 1, ["-' +
+      'd"], {"type": "@hx", "nargs": "+", "choices": [1, 255], "def' +
+      'ault": "1"}], ["register", 1, "type", "more", "hexa"], ["arg' +
+      '", 0, ["-e"], {"type": "@more"}], ["arg", 0, ["-f"], {"actio' +
+      'n": "loud", "dest": "b"}]], [["help", 0], ["args", 0, ["-a",' +
+      ' "ff"]], ["args", 0, ["-a", "zz"]], ["args", 0, ["-a", "bad"' +
+      ']], ["args", 0, ["-b", "hey"]], ["args", 0, ["-d", "ff", "01' +
+      '"]], ["args", 0, ["-d", "2"]], ["args", 0, ["-e", "10", "-c"' +
+      ']], ["args", 0, ["-e", "x"]], ["args", 0, ["-f", "y", "-b", ' +
+      '"z"]], ["args", 0, ["-b"]]]]',
+     'usage: PROG [-h] [-a A] [-b B] [-c] [-d {1,255} [{1,255} ...' +
+      ']] [-e E] [-f B]'#10#10'options:'#10'  -h, --help           ' +
+      ' show this help message and exit'#10'  -a A                 ' +
+      ' type hx'#10'  -b B'#10'  -c'#10'  -e E'#10'  -f B'#10#10'g:' +
+      #10'  -d {1,255} [{1,255} ...]'#10#0'Namespace(a=255, b=None,' +
+      ' c=False, d=1, e=None)'#0'2:usage: PROG [-h] [-a A] [-b B] [' +
+      '-c] [-d {1,255} [{1,255} ...]] [-e E] [-f B]'#10'PROG: error' +
+      ': argument -a: invalid ''hx'' value: ''zz'''#10#0'2:usage: P' +
+      'ROG [-h] [-a A] [-b B] [-c] [-d {1,255} [{1,255} ...]] [-e E' +
+      '] [-f B]'#10'PROG: error: argument -a: no bad here'#10#0'Nam' +
+      'espace(a=None, b=''HEY!'', c=False, d=1, e=None)'#0'Namespac' +
+      'e(a=None, b=None, c=False, d=[255, 1], e=None)'#0'2:usage: P' +
+      'ROG [-h] [-a A] [-b B] [-c] [-d {1,255} [{1,255} ...]] [-e E' +
+      '] [-f B]'#10'PROG: error: argument -d: invalid choice: ''2'' (' +
+      'choose from 1, 255)'#10#0'Namespace(a=None, b=None, c=True, ' +
+      'd=1, e=16)'#0'2:usage: PROG [-h] [-a A] [-b B] [-c] [-d {1,2' +
+      '55} [{1,255} ...]] [-e E] [-f B]'#10'PROG: error: argument -' +
+      'e: invalid ''more'' value: ''x'''#10#0'Namespace(a=None, b=''' +
+      'Z!'', c=False, d=1, e=None)'#0'2:usage: PROG [-h] [-a A] [-b' +
+      ' B] [-c] [-d {1,255} [{1,255} ...]] [-e E] [-f B]'#10'PROG: ' +
+      'error: argument -b: expected one argument'#10),
+    ('[[["parser", {"prog": "PROG"}], ["arg", 0, ["-a"], {"type": ' +
+      '"@nope"}]], []]',
+     'X:''nope'' is not callable'),
+    ('[[["parser", {"prog": "PROG"}], ["register", 0, "type", "hx"' +
+      ', "hexa"], ["arg", 0, ["-a"], {"type": "@Hx"}]], []]',
+     'X:''Hx'' is not callable'),
+    ('[[["parser", {"prog": "PROG"}], ["arg", 0, ["-a"], {"action"' +
+      ': "nope"}]], []]',
+     'X:unknown action "nope"'),
+    ('[[["parser", {"prog": "PROG"}], ["register", 0, "action", "s' +
+      'tore", "shout"], ["arg", 0, ["-a"], {"action": "store"}], ["' +
+      'arg", 0, ["-b"], {}]], [["args", 0, ["-a", "x", "-b", "y"]]]' +
+      ']',
+     'Namespace(a=''X!'', b=''y'')'),
+    ('[[["parser", {"prog": "PROG", "add_help": false}], ["registe' +
+      'r", 0, "type", "hx", "hexa"], ["arg", 0, ["-a"], {"type": "@' +
+      'hx"}], ["parser", {"prog": "PROG"}], ["parent", 1, 0]], [["a' +
+      'rgs", 0, ["-a", "ff"]], ["args", 1, []], ["args", 1, ["-a", ' +
+      '"ff"]]]]',
+     'Namespace(a=255)'#0'Namespace(a=None)'#0'2:usage: PROG [-h] ' +
+      '[-a A]'#10'PROG: error: argument -a: ''hx'' is not callable' +
+      #10),
+    ('[[["parser", {"prog": "PROG", "add_help": false}], ["registe' +
+      'r", 0, "type", "hx", "hexa"], ["arg", 0, ["-a"], {"type": "@' +
+      'hx"}], ["parser", {"prog": "PROG", "exit_on_error": false}],' +
+      ' ["parent", 1, 0], ["register", 1, "type", "hx", "hexa"]], [' +
+      '["args", 1, ["-a", "ff"]], ["args", 1, ["-a", "x"]]]]',
+     'Namespace(a=255)'#0'E:-a|invalid ''hx'' value: ''x''|argument -a' +
+      ': invalid ''hx'' value: ''x'''),
     ('[[["parser", {"prog": "PROG", "allow_abbrev": false}], ["mut' +
       'ex", 0, false], ["arg", 0, ["the-name"], {"nargs": 1, "type"' +
       ': "str"}], ["arg", 0, ["file"], {"nargs": "...", "type": "fl' +

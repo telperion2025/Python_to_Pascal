@@ -341,6 +341,122 @@ CP = Callable[P, int]
 CC = Callable[Concatenate[int, P], int]
 '''
 
+M3 = '''import typing
+from typing import (Callable, Dict, Generic, List, Optional, ParamSpec, Tuple,
+                    TypeVar, TypeVarTuple, Union, Unpack, no_type_check,
+                    override)
+
+T = TypeVar('T')
+T1 = TypeVar('T1')
+P = ParamSpec('P')
+Ts = TypeVarTuple('Ts')
+Us = TypeVarTuple('Us')
+
+
+class A(Generic[*Ts]):
+    pass
+
+
+class AU(Generic[Unpack[Ts]]):
+    pass
+
+
+class B(Generic[T, *Ts]):
+    pass
+
+
+class C(Generic[*Ts, T]):
+    pass
+
+
+class D(Generic[T, *Ts, T1]):
+    pass
+
+
+class E(Tuple[*Ts], A[*Ts]):
+    pass
+
+
+class PT(Generic[P, *Ts]):
+    pass
+
+
+class F(A[int, *Ts]):
+    pass
+
+
+class Base:
+    @override
+    def m(self):
+        pass
+
+    def n(self, x: int):
+        pass
+
+
+@override
+class Marked:
+    pass
+
+
+@no_type_check
+class NTC:
+    a: int
+
+    def f(self, x: int):
+        pass
+
+    @staticmethod
+    def s(x: int):
+        pass
+
+    @classmethod
+    def c(cls, x: int):
+        pass
+
+    class Inner:
+        b: int
+
+        def g(self, y: str):
+            pass
+
+
+class NTCSub(NTC, Base):
+    d: int
+
+
+@no_type_check
+def ntf(x: int):
+    pass
+
+
+def va(*args: *Ts):
+    pass
+
+
+def vb(*args: *tuple[int, ...]):
+    pass
+
+
+def vc(*args: '*Ts', x: '*tuple[int, str]' = None):
+    pass
+
+
+def vd(*args: Unpack[Tuple[int, 'T']], **kw: Unpack['Marked']):
+    pass
+
+
+def ve(x: list[*tuple['T', int]], y: tuple[*Ts]):
+    pass
+
+
+TT = tuple[*Ts]
+TT1 = tuple[T, *Ts]
+TT2 = Tuple[*Ts, T]
+CT = Callable[[*Ts], T]
+UT = Union[T, A[*Ts]]
+'''
+
 FORMS = [
     'List[int]', 'list[int]', 'Dict[str, int]', 'dict[str, int]',
     'Set[int]', 'FrozenSet[str]', 'Type[int]', 'type[int]',
@@ -629,13 +745,139 @@ def build():
     step('isinst', 'P', 'ParamSpec')
     step('isinst', 'P.args', 'typing.ParamSpecArgs')
     step('isinst', 'P.kwargs', 'typing.ParamSpecKwargs')
+    title('TypeVarTuple and Unpack')
+    step('module', 'm3', M3)
+    for e in ['Ts', 'typing.Unpack', 'Unpack[Ts]', '(*Ts,)', 'Unpack[int]',
+              'Unpack[int, str]', 'Unpack[tuple[int, str]]',
+              'Unpack[Tuple[int, ...]]', 'Unpack["Ts"]', 'Unpack[Unpack]',
+              'TypeVarTuple()', 'TypeVarTuple(1)', 'TypeVarTuple("A", 1)',
+              'TypeVarTuple("A", bound=1)', 'TypeVarTuple(name="A")',
+              'Unpack[Ts] | int', 'int | Unpack[Ts]', 'Unpack[int] | None',
+              'Ts | int', 'int | Ts', 'Union[Ts, int]', 'Optional[Ts]',
+              '(*tuple[int, str],)', '[*tuple[int, str], int]',
+              '(*list[int],)',
+              'tuple[*tuple[int, str]]', 'list[*tuple[int, str]]',
+              'Tuple[*tuple[int, str]]', 'Tuple[*Tuple[int, str]]',
+              '(*List,)', '(*Tuple,)', '(*Callable,)', '(*Optional[int],)',
+              '(*Callable[[int], int],)', '(*typing.Union,)', '(*T,)',
+              '(*typing.Literal[1],)', '(*List[int],)', '(*Unpack[Ts],)',
+              '(*(1, 2), int)', '[*[int, str], *()]', '(*5, int)',
+              'Generic[Ts]', 'Generic[*Ts]', 'Generic[*Ts, *Ts]',
+              'Generic[*Ts, *Us]', 'Generic[T, *Ts, T]',
+              'Generic[*tuple[int]]', 'typing.Protocol[*Ts]',
+              'A', 'A[()]', 'A[int]', 'A[int, str]', 'A[*tuple[int, str]]',
+              'A[*tuple[int, ...]]', 'A[Unpack[Tuple[int, str]]]',
+              'A[*Us]', 'A[int, *Us]', 'A[*Us, int]', 'A[*Us][int, str]',
+              'A[int, *Us][()]', 'A[int, *Us][str]', 'A[int][str]',
+              'A[[int]]', 'A[None]', 'A["Marked"]', 'A[1]', 'A[...]',
+              'A[T]', 'A[T][int]', 'A[T, *Ts][int]', 'A[T, *Ts][int, str, T]',
+              'A[T, *Ts][()]', 'A[*Ts, T, *Ts][int, str]', 'AU[int, str]',
+              'B[()]', 'B[int]', 'B[int, str]', 'B[int, str, bytes]',
+              'B[*tuple[int, ...]]', 'B[*tuple[int, str]]',
+              'B[int, *tuple[str, ...]]', 'B[*Us]', 'B[T, *Us][int]',
+              'C[()]', 'C[int]', 'C[int, str, bytes]', 'C[*tuple[int, ...]]',
+              'C[int, *tuple[str, ...]]', 'C[*tuple[str, ...], int]',
+              'D[int]', 'D[int, str]', 'D[int, str, bytes]',
+              'D[*tuple[int, ...]]', 'D[int, *tuple[str, ...]]',
+              'D[*tuple[str, ...], int]', 'D[int, *tuple[str, ...], bytes]',
+              'D[int, str, *tuple[bytes, ...], int, str]',
+              'D[*tuple[int, ...], *tuple[str, ...]]',
+              'D[int, *Ts, str]', 'E[int, str]', 'F[str]', 'F[()]',
+              'PT[[int], str, bytes]', 'PT[[int]]', 'PT[int, str]',
+              'PT[..., *tuple[int, ...]]',
+              'TT', 'TT[()]', 'TT[int]', 'TT[int, str]', 'TT[None]',
+              'TT["x"]', 'TT[*tuple[int, str]]', 'TT[*tuple[int, ...]]',
+              'TT[*Us]', 'TT[int, *Us]', 'TT[Unpack[tuple[int, str]]]',
+              'TT1', 'TT1[()]', 'TT1[int]', 'TT1[int, str, bytes]',
+              'TT1[*tuple[int, ...]]', 'TT1[*Us]',
+              'TT1[int, *tuple[str, ...]]', 'TT1[None, None]',
+              'TT2', 'TT2[()]', 'TT2[int]', 'TT2[int, str, bytes]',
+              'TT2[*tuple[int, ...]]', 'TT2[*tuple[int, str]]',
+              'TT2[None, None]', 'CT', 'CT[int]', 'CT[()]',
+              'CT[int, str, bytes]', 'CT[*tuple[int, ...]]',
+              'CT[*tuple[int, ...], str]', 'UT', 'UT[int]',
+              'UT[int, str, bytes]', 'List[Ts]', 'List[Ts][int]',
+              'list[Ts][int]', 'Tuple[*Ts, *Us]', 'Tuple[*Ts, *Us][int]',
+              'tuple[*Ts, *Us][int]', 'List[T][*tuple[int]]',
+              'List[T][*tuple[int, ...]]', 'list[T][*tuple[int, ...]]',
+              'List[T][*Ts]', 'list[T][*tuple[int, str]]',
+              'Dict[T, T1][*tuple[int, str]]', 'Unpack[list[int]][int]',
+              'Unpack[tuple[T, int]][str]', 'A[*tuple[T, int]][str]',
+              'tuple[*tuple[T, int]][str]', 'A[Unpack[Tuple[T, ...]]][str]',
+              'A[Unpack[int]]', 'TT2[Unpack[list[int]]]',
+              'TT[Unpack[int]]', 'TT[*list[int]]',
+              'tuple[A[*Ts], T][int, str, bytes]',
+              'Tuple[A[*Ts], T][int, str, bytes]',
+              'tuple[A[*Ts], *Ts][int, str]',
+              'Callable[P, A[*Ts]][[int, str], bytes, int]',
+              'A[int, str].__args__',
+              'Unpack[Ts].__args__', 'Ts.__name__', 'Ts.__module__',
+              'tuple[int].__unpacked__', 'A.__parameters__',
+              'B.__parameters__', 'D.__parameters__', 'E.__parameters__',
+              'E.__orig_bases__', 'F.__orig_bases__', 'PT.__parameters__',
+              'Base.m.__override__', 'Base.n.__override__',
+              'Marked.__override__', 'override(1)', 'override(int)',
+              'override(len)', 'override()',
+              'typing.assert_never(1)', 'typing.assert_never("x" "é")',
+              'typing.assert_never("%s")' % ('é' * 98),
+              'typing.assert_never("%s")' % ('é' * 99),
+              'typing.assert_never()', 'typing.assert_never(1, 2)',
+              'typing.reveal_type()', 'typing.no_type_check()',
+              'typing.no_type_check(1)', 'typing.no_type_check(int)',
+              'NTC.__no_type_check__', 'NTC.f.__no_type_check__',
+              'NTC.s.__no_type_check__', 'NTC.c.__no_type_check__',
+              'NTC.Inner.__no_type_check__',
+              'NTC.Inner.g.__no_type_check__', 'NTCSub.__no_type_check__',
+              'Base.n.__no_type_check__', 'ntf.__no_type_check__',
+              'ntf.__annotations__', 'va.__annotations__',
+              'vb.__annotations__', 'vc.__annotations__',
+              'vd.__annotations__', 've.__annotations__']:
+        step('eval', e)
+    for e in ['Unpack[Ts]', 'Unpack[tuple[int, str]]', 'TT', 'TT1', 'CT',
+              'A[int, str]', 'A[*tuple[int, ...]]', 'A[()]', 'D[int, *Ts, str]',
+              'UT', 'Ts', 'typing.Unpack']:
+        step('origin', e)
+        step('args', e)
+    for e in ['TT', 'TT1', 'TT2', 'CT', 'UT', 'Unpack[Ts]',
+              'A[T, *Us, int]', 'tuple[*tuple[T, *Ts]]']:
+        step('attr', e, '__parameters__')
+    for a, b in [('Unpack[Ts]', 'Unpack[Ts]'), ('Unpack[Ts]', 'Unpack[Us]'),
+                 ('tuple[*tuple[int, ...]]', 'tuple[tuple[int, ...]]'),
+                 ('tuple[*tuple[int, ...]]', 'tuple[*tuple[int, ...]]'),
+                 ('A[int]', 'A[*tuple[int]]'), ('Ts', 'Ts'), ('Ts', 'Us')]:
+        step('eq', a, b)
+    step('isinst', 'Ts', 'TypeVarTuple')
+    step('type', 'Ts')
+    for e in ['va', 'vb', 'vc', 'vd', 've', 'NTC', 'NTC.f', 'NTC.s', 'NTC.c',
+              'NTC.Inner', 'NTC.Inner.g', 'NTCSub', 'Base.n', 'ntf',
+              'Marked']:
+        step('hints', e)
+    step('module', 'bad_ts1',
+         'from typing import Generic, List, TypeVar, TypeVarTuple, Unpack'
+         '\n\nT = TypeVar("T")\n'
+         'Ts = TypeVarTuple("Ts")\n\n\n'
+         'class B(Generic[T], List[Unpack[Ts]]):\n    pass\n')
+    step('module', 'bad_ts2',
+         'from typing import Unpack, TypeVarTuple\n\n'
+         'Ts = TypeVarTuple("Ts")\n\n\n'
+         'class B(Unpack[Ts]):\n    pass\n')
     return '\n'.join(out) + '\n'
 
 
 TYPING_DEFS = ('cast', 'assert_type', 'get_type_hints', 'get_origin',
                'get_args', 'final', 'overload', 'get_overloads',
                'clear_overloads', '_overload_dummy', 'runtime_checkable',
-               'is_typeddict', 'NamedTuple', 'TypedDict')
+               'is_typeddict', 'NamedTuple', 'TypedDict', 'override',
+               'no_type_check', 'assert_never', 'reveal_type')
+
+# the model has no type parameters, and the defs run before the forms are
+# made: these two parts of the heads are left out
+HEADS = {
+    'def assert_never(arg: Never, /) -> Never:':
+        'def assert_never(arg, /):',
+    'def reveal_type[T](obj: T, /) -> T:': 'def reveal_type(obj, /):',
+    'def override[F: _Func](method: F, /) -> F:': 'def override(method, /):',
+}
 
 
 def typing_source():
@@ -650,7 +892,9 @@ def typing_source():
         if isinstance(node, ast.FunctionDef) and node.name in TYPING_DEFS:
             if node.decorator_list:
                 raise SystemExit('a decorator on ' + node.name)
-            out.append(''.join(lines[node.lineno - 1:node.end_lineno]))
+            text = ''.join(lines[node.lineno - 1:node.end_lineno])
+            head, rest = text.split('\n', 1)
+            out.append(HEADS.get(head, head) + '\n' + rest)
     return '\n\n'.join(out) + '\n'
 
 

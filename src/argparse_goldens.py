@@ -36,6 +36,16 @@ def hexa(text):
 TYPES = {'int': int, 'float': float, 'bool': bool, 'str': str, 'hexa': hexa}
 
 
+class Shout(argparse.Action):
+    """a registered action"""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        setattr(namespace, self.dest, values.upper() + '!')
+
+
+REGISTRIES = {'type': {'hexa': hexa}, 'action': {'shout': Shout}}
+
+
 class Skip(Exception):
     """a case whose message Pascal cannot have"""
 
@@ -44,7 +54,8 @@ def new_parser(o):
     kw = {}
     for name in ('prog', 'description', 'epilog', 'usage', 'prefix_chars',
                  'add_help', 'allow_abbrev', 'conflict_handler',
-                 'argument_default', 'fromfile_prefix_chars'):
+                 'argument_default', 'fromfile_prefix_chars',
+                 'exit_on_error'):
         if name in o:
             kw[name] = o[name]
     cls = FORMATTERS[o.get('fmt', 'plain')]
@@ -83,6 +94,8 @@ def build(ops):
                 made.append(subs[op[1]].add_parser(op[2], **kw))
             elif kind == 'defaults':
                 made[op[1]].set_defaults(**op[2])
+            elif kind == 'register':
+                made[op[1]].register(op[2], op[3], REGISTRIES[op[2]][op[4]])
             elif kind == 'parent':
                 # what the constructor does with parents=
                 made[op[1]]._add_container_actions(made[op[2]])
@@ -90,7 +103,9 @@ def build(ops):
             elif kind == 'arg':
                 kw = dict(op[3])
                 if 'type' in kw:
-                    kw['type'] = TYPES[kw['type']]
+                    # @name is the name of a registered type
+                    kw['type'] = (kw['type'][1:] if kw['type'][0] == '@'
+                                  else TYPES[kw['type']])
                 if kw.get('action') == 'boolean':
                     kw['action'] = argparse.BooleanOptionalAction
                 if isinstance(kw.get('metavar'), list):
@@ -120,6 +135,9 @@ def run(made, what):
                     'knowninter': where.parse_known_intermixed_args}[kind]
             r = call(what[2])
             return repr(r)
+    except argparse.ArgumentError as e:
+        return 'E:%s|%s|%s%s%s' % (e.argument_name, e.message, e,
+                                   out.getvalue(), err.getvalue())
     except SystemExit as e:
         return '%s:%s%s' % (e.code, out.getvalue(), err.getvalue())
     except (ValueError, KeyError) as e:
@@ -425,6 +443,49 @@ HAND = [
       ['args', 0, ['-a', '']], ['args', 0, ["it's", 'a"b\'', '\n\t\\']],
       ['args', 0, ['--=x']], ['args', 0, ['-=x']], ['args', 0, ['--', '--']],
       ['args', 0, ['-a', '--']], ['args', 0, ['-\n1']], ['args', 0, ['=']]]),
+]
+HAND += [
+    # exit_on_error
+    ([P(exit_on_error=False), A('-a', type='int'), A('b', nargs='?',
+                                                     choices=['x', 'y']),
+      ['mutex', 0, True], A('--foo', 1), A('--bar', 1),
+      A('-V', action='version', version='v')],
+     lines('args', '--foo 1', '', '-a x', '-a', '--foo 1 --bar 2',
+           '--foo 1 z', '--foo 1 x q -r', '--foo 1 --zz', '-h', '-V',
+           '--f 1', '--foo 1 -a=') +
+     lines('known', '--foo 1 --zz', '-a q') +
+     lines('inter', '--foo 1 x q', '-a q', '--foo 1 z') +
+     lines('knowninter', '--foo 1 x q', '-a')),
+    ([P(exit_on_error=False), A('--food'), A('--foot'), A('n')],
+     lines('args', '--foo 1 2', '', '1 2')),
+    ([P(exit_on_error=False, fromfile_prefix_chars='@'), A('n')],
+     lines('args', '@FILE1', '@FILE4')),
+    # the sub-parsers of such a parser exit
+    ([P(exit_on_error=False), ['subs', 0, {'dest': 'cmd'}],
+      ['sub', 0, 'one', [], '', ''], A('n', 1, type='int')],
+     lines('args', 'one 1', 'one x', 'one', 'two', 'one 1 2', 'one 1 -x')),
+    # registered types and actions
+    ([P(), ['register', 0, 'type', 'hx', 'hexa'],
+      ['register', 0, 'action', 'loud', 'shout'],
+      A('-a', type='@hx', help='type %(type)s'), A('-b', action='loud'),
+      A('-c', action='store_true'), ['group', 0, 'g', ''],
+      A('-d', 1, type='@hx', nargs='+', choices=[1, 255], default='1'),
+      ['register', 1, 'type', 'more', 'hexa'], A('-e', type='@more'),
+      A('-f', action='loud', dest='b')],
+     [H] + lines('args', '-a ff', '-a zz', '-a bad', '-b hey', '-d ff 01',
+                 '-d 2', '-e 10 -c', '-e x', '-f y -b z', '-b')),
+    ([P(), A('-a', type='@nope')], []),
+    ([P(), ['register', 0, 'type', 'hx', 'hexa'], A('-a', type='@Hx')], []),
+    ([P(), A('-a', action='nope')], []),
+    ([P(), ['register', 0, 'action', 'store', 'shout'],
+      A('-a', action='store'), A('-b')], lines('args', '-a x -b y')),
+    ([P(add_help=False), ['register', 0, 'type', 'hx', 'hexa'],
+      A('-a', type='@hx'), P(), ['parent', 1, 0]],
+     lines('args', '-a ff') + lines('args', '', '-a ff', where=1)),
+    ([P(add_help=False), ['register', 0, 'type', 'hx', 'hexa'],
+      A('-a', type='@hx'), P(exit_on_error=False), ['parent', 1, 0],
+      ['register', 1, 'type', 'hx', 'hexa']],
+     lines('args', '-a ff', '-a x', where=1)),
 ]
 FILES = {'FILE1': 'one\ntwo words\n\n-a\r\nthree', 'FILE2': '@FILE1\nx\x0by',
          'FILE3': '--nope\n', 'FILE4': ''}

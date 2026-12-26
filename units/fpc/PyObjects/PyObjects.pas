@@ -46,7 +46,8 @@ unit PyObjects;
   For CopyReg: type(None) is the class NoneType, which is not a name of
   the builtins. For Copy: PyCheckArgs checks the arguments of a Pascal
   function with CPython's messages. For Typing: the hooks
-  PyTypingSubscript, PyTypingOr and PyMroEntries (with __orig_bases__),
+  PyTypingSubscript, PyTypingOr, PyTypingIter (*X in a display, an index
+  or a call) and PyMroEntries (with __orig_bases__),
   a native __init_subclass__ of a base called when a class is made,
   calls of a class with a native __new__ and of an instance with a native
   __call__, lists of objects (IsList), and the model's own typing module
@@ -164,6 +165,7 @@ type
       and an Annotated's __metadata__ }
     TypingForm: string;
     Params, Metadata: TPyObjArray;
+    Starred: Boolean;           { *list[int]: __unpacked__ }
     { a tuple of objects that is a list (Callable's arguments) }
     IsList: Boolean;
     { a tuple of objects that is a set or a frozenset ('set',
@@ -279,12 +281,15 @@ type
   { Base[Item] of a typing form, and L | R with one }
   TPyTypingSubscript = function(Base, Item: TPyObj): TPyObj;
   TPyTypingOr = function(L, R: TPyObj): TPyObj;
+  { the one item that iterating a form gives; nil when it is no form }
+  TPyTypingIter = function(O: TPyObj): TPyObj;
   { Base.__mro_entries__(Bases) of a base that is not a class }
   TPyMroEntries = function(Base: TPyObj;
     const Bases: TPyObjArray): TPyObjArray;
 var
   PyTypingSubscript: TPyTypingSubscript = nil;
   PyTypingOr: TPyTypingOr = nil;
+  PyTypingIter: TPyTypingIter = nil;
   PyMroEntries: TPyMroEntries = nil;
 
 { the module whose source PyLoadModule is running, or nil }
@@ -1725,6 +1730,8 @@ begin
           R := PyTupleOf(Obj.Params)
         else if (Obj.TypingForm = 'annotated') and (Name = '__metadata__') then
           R := PyTupleOf(Obj.Metadata)
+        else if (Obj.TypingForm = 'ga') and (Name = '__unpacked__') then
+          R := PyData(Json.JsonBool(Obj.Starred))
         { ga_getattro: the other attributes are the origin's }
         else if (Obj.Kind = okGenericAlias) and (Obj.Func <> nil) and
           not InStrs(GA_ATTR_EXCEPTIONS, Name) then
@@ -2031,6 +2038,32 @@ begin
 end;
 
 { evaluate the nodes of a list, from left to right }
+{ the items of O in *O }
+function StarItems(O: TPyObj): TPyObjArray;
+var
+  V: TJsonValue;
+  Item: TPyObj;
+begin
+  Result := nil;
+  if O.Kind = okTuple then
+    Exit(Copy(O.Items));
+  { a tuple or list of plain values }
+  if (O.Kind = okData) and (O.Value.Kind = jkArray) then
+  begin
+    for V in O.Value.Items do
+      AddObj(Result, PyData(V));
+    Exit;
+  end;
+  { *Ts and *tuple[int, str] }
+  Item := nil;
+  if Assigned(PyTypingIter) then
+    Item := PyTypingIter(O);
+  if Item = nil then
+    raise TypeErr(Format('Value after * must be an iterable, not %s',
+      [PyTpName(PyTypeOf(O))]));
+  Result := TPyObjArray.Create(Item);
+end;
+
 function EvalList(const Items: TJsonValue; const Scope: TScope):
   TPyObjArray;
 var
@@ -2038,7 +2071,11 @@ var
 begin
   Result := nil;
   for I := 0 to High(Items.Items) do
-    AddObj(Result, EvalNode(Items.Items[I], Scope));
+    if Ast.AstNodeType(Items.Items[I]) = 'Starred' then
+      Result := Concat(Result, StarItems(EvalNode(
+        Ast.AstGetField(Items.Items[I], 'value'), Scope)))
+    else
+      AddObj(Result, EvalNode(Items.Items[I], Scope));
 end;
 
 function MakeFunctionObj(const Node: TJsonValue; const Scope: TScope;
@@ -2267,6 +2304,11 @@ begin
       (R.Kind = okClassMethod) and PyIsNative(R.Func) then
       Exit(PyCall(NewMethod(R.Func, L), TPyObjArray.Create(Sl),
         Default(TPyNamespace)));
+    { one that a class inherits from list, dict, tuple and so on }
+    if Assigned(PyTypingSubscript) and IsClass(L) and
+      MroLookup(L, '__class_getitem__', R) and
+      (R.Kind = okClassMethodDescriptor) then
+      Exit(PyTypingSubscript(L, Sl));
     Exit(Subscript(L, Items));
   end;
   { X | Y }
@@ -2396,7 +2438,20 @@ end;
 
 { an annotation is evaluated like any other expression }
 function EvalAnnotation(const A: TJsonValue; const Scope: TScope): TPyObj;
+var
+  Items: TPyObjArray;
 begin
+  { def f(*args: *Ts): the one item of *Ts }
+  if Ast.AstNodeType(A) = 'Starred' then
+  begin
+    Items := StarItems(EvalNode(Ast.AstGetField(A, 'value'), Scope));
+    if Length(Items) = 0 then
+      raise EPyValueError.Create('not enough values to unpack (expected 1, ' +
+        'got 0)');
+    if Length(Items) > 1 then
+      raise EPyValueError.Create('too many values to unpack (expected 1)');
+    Exit(Items[0]);
+  end;
   Result := EvalNode(A, Scope);
 end;
 

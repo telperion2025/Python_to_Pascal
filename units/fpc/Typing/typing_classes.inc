@@ -191,6 +191,47 @@ begin
       '.kwargs');
 end;
 
+{ ---- TypeVarTuple ---- }
+
+{ the first argument is the class }
+function TypeVarTupleNew_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+var
+  M: TPyObj;
+  N: Integer;
+  Name: TPyObj;
+begin
+  { the messages of the C code, which counts the keywords too }
+  N := Length(Args) - 1 + Length(Kwargs.Names);
+  if N > 1 then
+    raise TyTypeErr(Format('typevartuple() takes at most 1 argument (%d ' +
+      'given)', [N]));
+  if Length(Args) > 1 then
+    Name := Args[1]
+  else
+    Name := KwGet(Kwargs, 'name', nil);
+  if Name = nil then
+    raise TyTypeErr('typevartuple() missing required argument ''name'' ' +
+      '(pos 1)');
+  if not PyObjects.IsStrObj(Name) then
+    raise TyTypeErr(Format('typevartuple() argument ''name'' must be str, ' +
+      'not %s', [Name.TypeName]));
+  Result := PyObjects.PyNewInstance(TypeVarTupleCls);
+  PyObjects.NsSet(Result.Dict, '__name__', Name);
+  M := PyCurrentModule;
+  if M <> nil then
+    PyObjects.NsSet(Result.Dict, '__module__', PyObjects.PyStr(M.Name))
+  else
+    PyObjects.NsSet(Result.Dict, '__module__', PyObjects.PyStr('typing'));
+end;
+
+{ only the name, as it has no variance }
+function TypeVarTupleRepr_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  Result := PyObjects.PyGetAttr(Args[0], '__name__');
+end;
+
 { ---- TypedDict ---- }
 
 { isinstance(O, _TypedDictMeta) }

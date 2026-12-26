@@ -8,7 +8,8 @@ program test_ReprLib;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, PyTypes, Json, Pickle, ReprLib;
+  {$IFDEF UNIX}cthreads,{$ENDIF}
+  Classes, SysUtils, PyTypes, Json, Pickle, ReprLib;
 
 {$I reprlib_goldens.inc}
 {$I objects_goldens.inc}
@@ -161,6 +162,130 @@ begin
   end;
 end;
 
+{ ---- recursive_repr: the texts are what CPython 3.12 gives for the same
+  class with a list of children ---- }
+
+type
+  TNode = class
+    Name: string;
+    Children: array of TNode;
+    constructor Create(const AName: string);
+    procedure Add(Child: TNode);
+  end;
+
+  TReprThread = class(TThread)
+  public
+    Node: TNode;
+    Text: string;
+    procedure Execute; override;
+  end;
+
+var
+  NodeRepr: TRecursiveRepr;
+
+constructor TNode.Create(const AName: string);
+begin
+  inherited Create;
+  Name := AName;
+end;
+
+procedure TNode.Add(Child: TNode);
+begin
+  SetLength(Children, Length(Children) + 1);
+  Children[High(Children)] := Child;
+end;
+
+function ReprOfNode(Obj: TObject): string;
+var
+  I: Integer;
+begin
+  if TNode(Obj).Name = 'bad' then
+    raise Exception.Create('no repr');
+  Result := '<' + TNode(Obj).Name;
+  for I := 0 to High(TNode(Obj).Children) do
+    Result := Result + ', ' + NodeRepr.Repr(TNode(Obj).Children[I]);
+  Result := Result + '>';
+end;
+
+procedure TReprThread.Execute;
+var
+  I: Integer;
+begin
+  { each thread has its own running calls }
+  for I := 1 to 2000 do
+  begin
+    Text := NodeRepr.Repr(Node);
+    if Text <> '<a, <b, +++>, <c, <b, +++>, <c>>>' then
+      Exit;
+  end;
+end;
+
+procedure TestRecursiveRepr;
+var
+  A, B, C, D, Bad: TNode;
+  Threads: array[0..3] of TReprThread;
+  I: Integer;
+  Msg: string;
+begin
+  NodeRepr := TRecursiveRepr.Create(@ReprOfNode);
+  A := TNode.Create('a');
+  CheckStr('<a>', NodeRepr.Repr(A), 'recursive_repr alone');
+  A.Add(A);
+  A.Add(A);
+  CheckStr('<a, ..., ...>', NodeRepr.Repr(A), 'recursive_repr of itself');
+  NodeRepr.Free;
+  { a circle, and a child that stands at two places }
+  NodeRepr := TRecursiveRepr.Create(@ReprOfNode, '+++');
+  CheckStr('+++', NodeRepr.FillValue, 'recursive_repr fillvalue');
+  A.Children := nil;
+  B := TNode.Create('b');
+  C := TNode.Create('c');
+  D := TNode.Create('c');
+  A.Add(B);
+  B.Add(A);
+  A.Add(C);
+  C.Add(B);
+  C.Add(D);
+  CheckStr('<a, <b, +++>, <c, <b, +++>, <c>>>', NodeRepr.Repr(A),
+    'recursive_repr of a circle');
+  CheckStr('<b, <a, +++, <c, +++, <c>>>>', NodeRepr.Repr(B),
+    'recursive_repr from another node');
+  { after an error the objects are free again }
+  Bad := TNode.Create('bad');
+  D.Add(Bad);
+  Msg := '';
+  try
+    NodeRepr.Repr(A);
+  except
+    on E: Exception do
+      Msg := E.Message;
+  end;
+  CheckStr('no repr', Msg, 'recursive_repr error');
+  D.Children := nil;
+  CheckStr('<a, <b, +++>, <c, <b, +++>, <c>>>', NodeRepr.Repr(A),
+    'recursive_repr after an error');
+  for I := 0 to High(Threads) do
+  begin
+    Threads[I] := TReprThread.Create(True);
+    Threads[I].Node := A;
+  end;
+  for I := 0 to High(Threads) do
+    Threads[I].Start;
+  for I := 0 to High(Threads) do
+  begin
+    Threads[I].WaitFor;
+    CheckStr('<a, <b, +++>, <c, <b, +++>, <c>>>', Threads[I].Text,
+      'recursive_repr in threads');
+    Threads[I].Free;
+  end;
+  NodeRepr.Free;
+  A.Free;
+  B.Free;
+  C.Free;
+  D.Free;
+  Bad.Free;
+end;
+
 begin
   PassCount := 0;
   FailCount := 0;
@@ -282,6 +407,7 @@ begin
 
   TestGoldens;
   TestObjects;
+  TestRecursiveRepr;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

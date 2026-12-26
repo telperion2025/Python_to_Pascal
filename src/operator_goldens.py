@@ -18,6 +18,8 @@ with str keys. A case is fields joined with '`':
                            l<start>,<stop>,<step> (N for None)
     m`name`ARGS`KW`OBJ     methodcaller(name, *ARGS, **KW)(OBJ); ARGS
                            a JSON list, KW a JSON object
+    f`FMT`K`ARGS           mod(FMT, ARGS) of a str; K is T when ARGS is a
+                           tuple and V for one value
 The expected value is the result as compact JSON (tuples and dict
 views as lists); for i, d and m it is followed by '`' and the operand
 afterwards (in-place ops and methods may mutate it). An exception
@@ -144,7 +146,7 @@ for name in INPLACE:
     while n < 110:
         a, b = rv(), rv()
         if name in ('imod',) and isinstance(a, str):
-            continue  # str % formatting is a documented gap
+            continue  # has cases of its own below
         if name in ('imul', 'ilshift', 'ipow') and isinstance(b, int) and \
                 abs(b) > 100:
             continue
@@ -283,6 +285,72 @@ for v in [1, 'a', None, True, 1.5, [1], {}]:
         operator.methodcaller('frobnicate')(v)
     except AttributeError as e:
         add('m`frobnicate`[]`{}`%s' % dump(v), err(e))
+
+# str % args (PyUnicode_Format)
+FARGS = [0, 1, -1, 42, -255, 65, 0x20AC, 2 ** 40, -(2 ** 63), True, False,
+         None, 1.5, -0.0, 0.1, -2.5, 1e16, 1e300, 123456.789, 1e-7, 1e22,
+         'a', 'text', '', 'é', '中文字', "it's", 'a\nb', [], [1, 'a'],
+         [1.0, None], {}, {'a': 1}, {'k': 'v', 'n': -7, 'x': 2.5}]
+FIXED = [('%', [1]), ('%', []), ('100%', []), ('100%%', []), ('%%%s', ['a']),
+         ('%d%%', [5]), ('%s', []), ('%s %s', [1]), ('%s', [1, 2]),
+         ('x', [1]), ('x', []), ('%(a)s', [1]), ('%5', [1]), ('%.', [1]),
+         ('%.5', [1]), ('%l', [1]), ('%ld %hi %Lu', [1, 2, 3]),
+         ('%lld', [1]), ('%*d', [5, 42]), ('%-*d|', [5, 42]),
+         ('%*d|', [-5, 42]), ('%.*f', [2, 1.239]), ('%.*f', [-2, 1.7]),
+         ('%*.*f', [9, 3, 2.5]), ('%*d', ['a', 1]), ('%.*d', [1.5, 1]),
+         ('%*d', [1]), ('%99999999999999999999d', [1]),
+         ('%.99999999999d', [1]), ('%y', [1]), ('é%y', [1]), ('é%中', [1]),
+         ('%\x01', [1]), ('%c', ['ab']), ('%c', [-1]), ('%c', [0x110000]),
+         ('%c%c', [0x1F600, 'é']), ('%5c|%-5c|', ['é', 66]), ('%c', [1.5]),
+         ('%c', [None]), ('%c', [2 ** 40]), ('%c', [True]),
+         ('%#o %#x %#X', [8, 255, 255]), ('%#010x|%-#10X|', [255, -255]),
+         ('%#.5x', [-10]), ('%+.3d', [7]), ('% 05d', [42]), ('%05s', ['a']),
+         ('%-05d|', [3]), ('%#g %#.0f %#.0e', [1.0, 2.0, 3.0]),
+         ('%.0f %.0f %.0f', [0.5, 1.5, 2.5]), ('%.30f', [0.1]),
+         ('%.3s|%.3r|%.3a', ['中文字x', 'abc', 'é']), ('%F %G', [1.5, 1e-9])]
+KEYED = ['%(a)s', '%(a)d and %(a)05.1f', '%(b)s', '%(k)s %(n)+d', '%(a',
+         '%()s', '%(k)s %s', '%s', 'x', '%', '%(n)#x|%(x)8.3e|%(k)-4r|',
+         '%(a(b))s', '%(a)*d', '%(k)', '%(k)y', '%% %(a)%', '%d']
+
+
+def percent(fmt, kind, args):
+    try:
+        r = operator.mod(fmt, tuple(args) if kind == 'T' else args)
+        exp = dump(r)
+    except Exception as e:
+        exp = err(e)
+    add('f`%s`%s`%s' % (dump(fmt), kind, dump(args)), exp)
+
+
+for fmt, args in FIXED:
+    percent(fmt, 'T', args)
+for fmt in KEYED + ['%s', '%r', '%s %s', 'x', '%d', '%5s']:
+    for a in ({'a': 1}, {'k': 'v', 'n': -7, 'x': 2.5}, {}, [1, 2], [], 'str',
+              '', 7, None, 2.5):
+        percent(fmt, 'V', a)
+for _ in range(1500):
+    fmt, args = '', []
+    for _ in range(random.choice([1, 1, 2, 3])):
+        fmt += random.choice(['', '', 'x', ' ', 'é=', '%%'])
+        spec = '%' + ''.join(random.sample('-+ #0', random.choice(
+            [0, 0, 0, 1, 1, 2, 3])))
+        spec += random.choice(['', '', '', '1', '6', '12', '*'])
+        spec += random.choice(['', '', '', '.', '.0', '.1', '.4', '.12', '.*'])
+        args += [random.choice([0, 3, 8, -6])] * spec.count('*')
+        conv = random.choice('sradiuoxXeEfFgGc')
+        # mostly a value that the letter takes
+        pool = FARGS
+        if random.random() < 0.8:
+            if conv in 'diuoxX':
+                pool = FARGS[:11]
+            elif conv in 'eEfFgG':
+                pool = FARGS[:21]
+        fmt += spec + conv
+        args.append(random.choice(pool))
+    if random.random() < 0.05:
+        args = args[:-1]
+    percent(fmt, 'T', args)
+
 
 def lit(s, indent='    '):
     """Pascal literal; non-ASCII (only in error messages) as #nnn

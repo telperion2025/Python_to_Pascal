@@ -12,7 +12,7 @@ program test_PyOperator;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, PyTypes, Json, PyOperator;
+  SysUtils, PyTypes, Json, StringX, PyOperator;
 
 {$I operator_goldens.inc}
 
@@ -83,6 +83,7 @@ begin
   else if E is EOperatorValueError then Result := 'ValueError'
   else if E is EOperatorIndexError then Result := 'IndexError'
   else if E is EOperatorKeyError then Result := 'KeyError'
+  else if E is EOperatorOverflowError then Result := 'OverflowError'
   else if E is EOperatorAttributeError then Result := 'AttributeError'
   else if E is EOperatorZeroDivisionError then Result := 'ZeroDivisionError'
   else Result := E.ClassName;
@@ -185,6 +186,15 @@ begin
           A := JsonParse(F[1]);
           OpDelItem(A, GKey(F[2]));
           Result := 'null`' + JsonDump(A, -1, True);
+        end;
+      'f':
+        begin
+          A := JsonParse(F[1]);
+          B := JsonParse(F[3]);
+          if F[2] = 'T' then
+            B := StringX.PyTuple(B.Items);
+          R := OpMod(A, B);
+          Result := JsonDump(R, -1, True);
         end;
       'm':
         begin
