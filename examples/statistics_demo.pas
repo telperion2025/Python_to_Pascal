@@ -15,6 +15,7 @@ const
   cDays = 120;
   cMonths = 120;
 
+{ the state of the generator }
 var
   Seed: Integer = 7;
 
@@ -41,14 +42,17 @@ var
   I: Integer;
   Beta: Double;
 begin
+  { a day for each value }
   SetLength(Market, cDays);
   SetLength(Share, cDays);
   for I := 0 to cDays - 1 do
   begin
     Beta := 0.8;
+    { the change that the rolling regression is to find }
     if I >= cDays div 2 then
       Beta := 1.6;
     Market[I] := Noise;
+    { a small gain of its own, the share in the market, and noise }
     Share[I] := 0.05 + Beta * Market[I] + 0.4 * Noise;
   end;
   Result := Tables.TableCreate;
@@ -65,6 +69,7 @@ var
 begin
   Result := Tables.TableCreate;
   for Name in Tables.TableColumnNames(T) do
+    { text can not be rounded }
     if Tables.TableColumnKindOf(T, Name) = tckString then
       Tables.TableAddStringColumn(Result, Name,
         Tables.TableColumnStrings(T, Name))
@@ -77,11 +82,13 @@ begin
     end;
 end;
 
+{ one number for all days, then one for each day }
 procedure ShowBeta(var T: TTable);
 var
   Fit: TOlsResult;
 begin
   { sm.OLS(share, sm.add_constant(market)).fit().summary() }
+  { the constant is added by itself }
   Fit := TablesStats.TableOls(T, 'share', ['market']);
   WriteLn('One regression over all days:');
   WriteLn(TablesText.TableToText(Rounded(
@@ -89,14 +96,17 @@ begin
   WriteLn('R squared ', Fit.RSquared:0:3, ', ', Fit.NObs, ' days');
   WriteLn;
   { RollingOLS(share, sm.add_constant(market), window=40).fit() }
+  { no keys: the table is one series }
   TablesStats.TableRollingOls(T, 'beta_', 'share', ['market'], 40, []);
   WriteLn('Beta over the last 40 days:');
+  { row 59 is day 60 }
   WriteLn('  day  60: ', Tables.TableGet(T, 59, 'beta_market'):0:2);
   WriteLn('  day  80: ', Tables.TableGet(T, 79, 'beta_market'):0:2);
   WriteLn('  day 120: ', Tables.TableGet(T, 119, 'beta_market'):0:2);
   WriteLn;
 end;
 
+{ a small p speaks against a unit root, that is, for a stationary series }
 procedure ShowUnitRoot(const Name: string; const X: TDoubleArray);
 var
   R: TAdfResult;
@@ -110,6 +120,8 @@ begin
     WriteLn(', may have a unit root');
 end;
 
+{ a price is the sum of its returns: the returns are stationary, the price is
+  not }
 procedure ShowStationarity(const T: TTable);
 var
   Returns: TDoubleArray;
@@ -127,6 +139,7 @@ begin
   WriteLn;
 end;
 
+{ a rise, a wave a year and noise }
 procedure ShowSales;
 var
   Sales: TDoubleArray = nil;
@@ -144,6 +157,7 @@ begin
   for I := 0 to cMonths - 1 do
   begin
     Month[I] := I;
+    { 0.6 a month makes 7.2 a year }
     Sales[I] := 200.0 + 0.6 * I + 30.0 * Sin(2.0 * Pi * I / 12.0) +
       4.0 * Noise;
   end;
@@ -152,12 +166,15 @@ begin
   Line := StatsModels.PolyFit(Month, Sales, 1);
   for I := 0 to cMonths - 1 do
     Level[I] := Sales[I] - StatsModels.PolyVal(Line, Month[I]);
+  { looks at 24 months and asks about 12 }
   Season := StatsTime.CheckSeasonality(Level, 24, 12);
   WriteLn('Sales repeat every 12 months: ', Season.Seasonal);
   { mk.seasonal_test(sales, period=12) }
+  { the slope is that of a whole year }
   Trend := StatsModels.MannKendallSeasonal(Sales, 12);
   WriteLn('They grow by ', Trend.Slope:0:1, ' a year (p ',
     Trend.PValue:0:4, ')');
+  { the parts become columns of the table }
   T := Tables.TableCreate;
   Tables.TableAddColumn(T, 'sales', TTableColumnData(Sales));
   { STL(sales, period=12).fit() }

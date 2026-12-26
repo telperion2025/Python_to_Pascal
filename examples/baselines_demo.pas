@@ -16,12 +16,14 @@ uses
   ForecastSeasons, ForecastIntermittent;
 
 const
+  { five weeks of hours; two days are held back }
   cHours = 5 * 168;
   cHeldBack = 48;
   { a part sold on 8 of 30 days }
   cSold: array[0..29] of Double = (0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 0, 4, 0, 0,
     3, 0, 0, 0, 0, 2, 0, 0, 5, 0, 0, 3, 0, 0, 0, 2);
 
+{ the made-up hourly use }
 function HourlyUse: TDoubleArray;
 var
   R: TNumpyRandom;
@@ -34,11 +36,13 @@ begin
   Rest := 0.0;
   for I := 0 to cHours - 1 do
   begin
+    { the hour as an angle: one turn a day }
     Hour := 2.0 * Pi * (I mod 24) / 24.0;
     Rest := 0.6 * Rest + NumpyRandom.Normal(R, 0, 1.2);
     { the last digits of a sine differ between processors: leave them out }
     Result[I] := 60.0 - 14.0 * Cos(Hour) - 6.0 * Sin(2.0 * Hour) + Rest;
     { the weekend }
+    { Saturday and Sunday need less }
     if (I div 24) mod 7 >= 5 then
       Result[I] := Result[I] - 9.0;
     Result[I] := Round(4.0 * Result[I]) / 4.0;
@@ -48,6 +52,7 @@ end;
 var
   Use, Train: TDoubleArray;
 
+{ the held back hours come right after the training part }
 { mean_absolute_error(test, forecast) }
 function ErrorOf(const F: TForecast): Double;
 var
@@ -58,6 +63,7 @@ begin
     Result := Result + Abs(Use[Length(Train) + I] - F.Mean[I]) / cHeldBack;
 end;
 
+{ one line: the error, and how many hours were inside the limits }
 procedure Show(const Name: string; const F: TForecast);
 var
   Inside, I: Integer;
@@ -70,6 +76,7 @@ begin
     cHeldBack]));
 end;
 
+{ these are only used below }
 var
   Model: TTbatsModel;
   Options: TTbatsOptions;
@@ -84,6 +91,7 @@ begin
   WriteLn('Mean absolute error over two days, and the hours within the');
   WriteLn('limits of 90 percent:');
   { SeasonalNaive(season_length=168) }
+  { 168 hours are a week }
   Show('a week before', Forecast.SeasonalNaive(Train, 168, cHeldBack, 90));
   { AutoTheta(season_length=24) }
   Theta := ForecastTheta.ThetaForecast(ForecastTheta.ThetaFit(Train, 24),
@@ -93,6 +101,7 @@ begin
   Show('MSTL', ForecastSeasons.MstlForecast(Train, [24, 168], cHeldBack,
     tmEts, 90));
   { TBATS(season_length=[24, 168], use_boxcox=False, use_trend=False) }
+  { a plain model is enough here and is found much faster }
   Options := ForecastTbats.TbatsOptions;
   Options.BoxCox := chNo;
   Options.Trend := chNo;
@@ -110,8 +119,10 @@ begin
 
   Part := nil;
   SetLength(Part, Length(cSold));
+  { an open array becomes a dynamic one }
   for I := 0 to High(cSold) do
     Part[I] := cSold[I];
+  { whether the demand comes seldom, varies a lot, or both }
   if ForecastIntermittent.DemandPattern(Part, Interval, Variation) =
     dpIntermittent then
     WriteLn(Format('The part is sold every %.1f days. Its demand per day:',

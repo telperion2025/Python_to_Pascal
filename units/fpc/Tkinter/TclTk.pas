@@ -178,6 +178,7 @@ uses
   DynLibs{$IFDEF WINDOWS}, Windows{$ENDIF};
 
 type
+  { a Tcl library and the Tk library that fits it }
   TPair = record
     Tcl, Tk: string;
   end;
@@ -185,9 +186,12 @@ type
 var
   TclHandle: TLibHandle = NilHandle;
   TkHandle: TLibHandle = NilHandle;
+  { the names of the files that were loaded }
   TclFileUsed: string = '';
   TkFileUsed: string = '';
+  { the files that the program has asked for }
   Chosen: TPair = (Tcl: ''; Tk: '');
+  { the files to try, in this order }
   Pairs: array of TPair;
   LoadLock: TRTLCriticalSection;
 
@@ -205,6 +209,7 @@ begin
     AddPair(Dir + ATcl, Dir + ATk);
 end;
 
+{ fills Pairs with the places where Tcl/Tk is usually found }
 procedure FindCandidates;
 {$IFDEF WINDOWS}
 var
@@ -221,6 +226,7 @@ var
 {$ENDIF}
 begin
   Pairs := nil;
+  { a choice of the program or the environment allows no others }
   if Chosen.Tcl <> '' then
   begin
     AddPair(Chosen.Tcl, Chosen.Tk);
@@ -233,10 +239,12 @@ begin
     Exit;
   end;
   {$IFDEF WINDOWS}
+  { first beside the program, then on the search path }
   AddFiles(ExtractFilePath(ParamStr(0)), 'tcl86t.dll', 'tk86t.dll');
   AddFiles(ExtractFilePath(ParamStr(0)), 'tcl86.dll', 'tk86.dll');
   AddPair('tcl86t.dll', 'tk86t.dll');
   AddPair('tcl86.dll', 'tk86.dll');
+  { the Tcl/Tk that comes with Python; newer versions first }
   Bases[0] := SysUtils.GetEnvironmentVariable('LOCALAPPDATA') +
     '\Programs\Python\Python3';
   Bases[1] := SysUtils.GetEnvironmentVariable('ProgramFiles') + '\Python3';
@@ -250,11 +258,14 @@ begin
   Path := SysUtils.GetEnvironmentVariable('pythonLocation');
   if Path <> '' then
     AddFiles(Path + '\DLLs\', 'tcl86t.dll', 'tk86t.dll');
+  { Git for Windows brings one too }
   AddFiles(SysUtils.GetEnvironmentVariable('ProgramFiles') +
     '\Git\mingw64\bin\', 'tcl86.dll', 'tk86.dll');
+  { version 9 only if there is no 8.6 }
   AddPair('tcl90.dll', 'tcl9tk90.dll');
   {$ENDIF}
   {$IFDEF DARWIN}
+  { Homebrew, then MacPorts, then the frameworks }
   for Base in BREW do
   begin
     AddFiles(Base + 'tcl-tk@8/lib/', 'libtcl8.6.dylib', 'libtk8.6.dylib');
@@ -264,6 +275,7 @@ begin
   for Minor := 15 downto 8 do
     AddFiles('/Library/Frameworks/Python.framework/Versions/3.' +
       IntToStr(Minor) + '/lib/', 'libtcl8.6.dylib', 'libtk8.6.dylib');
+  { a framework that was installed by hand }
   if FileExists('/Library/Frameworks/Tcl.framework/Versions/8.6/Tcl') then
     AddPair('/Library/Frameworks/Tcl.framework/Versions/8.6/Tcl',
       '/Library/Frameworks/Tk.framework/Versions/8.6/Tk');
@@ -274,6 +286,7 @@ begin
   AddFiles('/opt/local/lib/', 'libtcl9.0.dylib', 'libtcl9tk9.0.dylib');
   {$ENDIF}
   {$IF NOT DEFINED(WINDOWS) AND NOT DEFINED(DARWIN)}
+  { the names differ among the distributions }
   AddPair('libtcl8.6.so', 'libtk8.6.so');
   AddPair('libtcl8.6.so.0', 'libtk8.6.so.0');
   AddPair('libtcl86.so', 'libtk86.so');
@@ -281,6 +294,7 @@ begin
   {$ENDIF}
 end;
 
+{ NilHandle if the file cannot be loaded }
 function OpenFile(const Name: string): TLibHandle;
 begin
   {$IFDEF WINDOWS}
@@ -293,6 +307,7 @@ begin
   Result := DynLibs.LoadLibrary(Name);
 end;
 
+{ the address of a function; a missing one is an error }
 function Sym(Lib: TLibHandle; const Name: string): Pointer;
 begin
   Result := DynLibs.GetProcAddress(Lib, Name);
@@ -300,6 +315,7 @@ begin
     raise EPyImportError.Create('the Tcl/Tk library is missing ' + Name);
 end;
 
+{ fills the variables with the addresses in the library }
 procedure BindTcl;
 begin
   Pointer(Tcl_FindExecutable) := Sym(TclHandle, 'Tcl_FindExecutable');
@@ -335,6 +351,7 @@ begin
     Sym(TclHandle, 'Tcl_CreateTimerHandler');
   Pointer(Tcl_DeleteTimerHandler) :=
     Sym(TclHandle, 'Tcl_DeleteTimerHandler');
+  { not in the library for Windows, so they may be nil }
   Pointer(Tcl_CreateFileHandler) :=
     GetProcAddress(TclHandle, 'Tcl_CreateFileHandler');
   Pointer(Tcl_DeleteFileHandler) :=
@@ -358,6 +375,7 @@ begin
     Sym(TclHandle, 'Tcl_ListObjGetElements');
 end;
 
+{ loads each library once }
 procedure LoadBoth(WithTk: Boolean);
 var
   I: Integer;
@@ -366,6 +384,7 @@ begin
   if TclHandle = NilHandle then
   begin
     FindCandidates;
+    { the first pair that can be loaded is taken }
     for I := 0 to High(Pairs) do
     begin
       H := OpenFile(Pairs[I].Tcl);
@@ -390,8 +409,10 @@ begin
       raise EPyImportError.Create('the Tcl library was not found; ' +
         'install Tcl/Tk 8.6 (see the unit TclTk)');
     BindTcl;
+    { Tcl looks for its scripts from the place of the program }
     Tcl_FindExecutable(PAnsiChar(ParamStr(0)));
   end;
+  { Tk may be wanted later than Tcl }
   if WithTk and not Assigned(Tk_Init) then
   begin
     if TkHandle = NilHandle then
@@ -404,12 +425,14 @@ begin
   end;
 end;
 
+{ takes effect if nothing is loaded yet }
 procedure TclSetLibraries(const TclFile, TkFile: string);
 begin
   Chosen.Tcl := TclFile;
   Chosen.Tk := TkFile;
 end;
 
+{ several threads may ask for it at the same time }
 procedure TclLoad(WithTk: Boolean);
 begin
   EnterCriticalSection(LoadLock);
@@ -420,6 +443,7 @@ begin
   end;
 end;
 
+{ loads both as a side effect }
 function TclTkAvailable: Boolean;
 begin
   try
@@ -444,6 +468,7 @@ begin
     Result := '';
 end;
 
+{ where the scripts of Tcl are, if Tcl may not find them itself }
 function TclScriptDirectory: string;
 begin
   Result := '';
@@ -451,6 +476,7 @@ begin
   if (SysUtils.GetEnvironmentVariable('TCL_LIBRARY') = '') and
     (ExtractFilePath(TclFileUsed) <> '') then
   begin
+    { a sister of the folder with the library, as Python has it }
     Result := ExtractFilePath(ExcludeTrailingPathDelimiter(
       ExtractFilePath(TclFileUsed))) + 'tcl\tcl8.6';
     if not FileExists(Result + '\init.tcl') then

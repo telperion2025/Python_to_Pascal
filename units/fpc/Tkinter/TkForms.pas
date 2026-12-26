@@ -279,6 +279,7 @@ const
 
 { ---- TFieldChecker }
 
+{ connects a widget with its checks }
 constructor TFieldChecker.Create(AWidget: TWidget; OnKey: TKeyCheck;
   OnLeave: TTextCheck);
 begin
@@ -286,11 +287,13 @@ begin
   FWidget := AWidget;
   FOnKey := OnKey;
   FOnLeave := OnLeave;
+  { Tk calls the function for each key and when the focus leaves }
   FWidget.Configure(['validate', 'all', 'validatecommand',
     TkTuple([FWidget.RegisterFunc(@Called), '%P', '%s', '%S', '%V', '%i',
     '%d'])]);
 end;
 
+{ an empty text means that there is no fault }
 procedure TFieldChecker.SetError(const Text: string);
 begin
   FError := Text;
@@ -302,19 +305,24 @@ begin
     FOnChecked();
 end;
 
+{ the arguments are in the order given above }
 function TFieldChecker.Called(const Args: array of TTkValue): TTkValue;
 var
   Key: TKeyTry;
   Event: string;
 begin
   Result := True;
+  { a disabled field is not checked }
   if FWidget.CGet('state').AsStr = 'disabled' then
     Exit;
   Event := Args[3].AsStr;
+  { the full check, when the user goes to another field }
   if Event = 'focusout' then
     Result := Check
+  { the check for one key or a pasted text }
   else if Event = 'key' then
   begin
+    { the user is changing it, so the fault is out of date }
     if FError <> '' then
       SetError('');
     Key.Proposed := Args[0].AsStr;
@@ -350,12 +358,14 @@ end;
 destructor TRequiredEntry.Destroy;
 begin
   inherited Destroy;
+  { after the widget, which may still call it }
   FChecker.Free;
 end;
 
 function TRequiredEntry.LeaveCheck: string;
 begin
   Result := '';
+  { anything but an empty text will do }
   if not FOptional and (Get() = '') then
     Result := cRequired;
 end;
@@ -375,6 +385,7 @@ begin
   FChecker.Free;
 end;
 
+{ digits and hyphens, each in its place }
 function TDateEntry.KeyCheck(const Key: TKeyTry): Boolean;
 var
   I: Integer;
@@ -383,6 +394,7 @@ begin
   if Key.Deleting then
     Exit;
   for I := 1 to Length(Key.Part) do
+    { the place in the whole text of each new character }
     case Key.Index + I of
       5, 8: Result := Result and (Key.Part[I] = '-');
       1..4, 6, 7, 9, 10: Result := Result and (Key.Part[I] in ['0'..'9']);
@@ -391,6 +403,7 @@ begin
     end;
 end;
 
+{ now it must be a real date }
 function TDateEntry.LeaveCheck: string;
 var
   Text: string;
@@ -410,6 +423,7 @@ begin
   if (Length(Parts) = 3) and (Length(Parts[0]) = 4) then
     if TryStrToInt(Parts[0], Year) and TryStrToInt(Parts[1], Month) and
       TryStrToInt(Parts[2], DayOf) then
+      { the year 0 does not exist }
       if (Year in [1..255]) or ((Year > 255) and (Year <= 9999)) then
         if (Month in [1..12]) and (DayOf in [1..31]) then
           if TryEncodeDate(Year, Month, DayOf, Day) then
@@ -431,12 +445,14 @@ begin
   FChecker.Free;
 end;
 
+{ finishes the text when only one value is left }
 function TValidatedCombobox.KeyCheck(const Key: TKeyTry): Boolean;
 var
   All: TTkValue;
   I, Found: Integer;
   One: string;
 begin
+  { deleting takes the whole text away }
   if Key.Deleting then
   begin
     SetValue('');
@@ -444,6 +460,7 @@ begin
   end;
   Found := 0;
   One := '';
+  { how many values begin with this text }
   All := CGet('values');
   for I := 0 to All.Count - 1 do
     if LowerCase(All[I].AsStr).StartsWith(LowerCase(Key.Proposed)) then
@@ -492,6 +509,7 @@ begin
   if Pos('.', Number) = 0 then
     Exit(0);
   Text := Number;
+  { not beyond the point, as there is one }
   while Text[Length(Text)] = '0' do
     SetLength(Text, Length(Text) - 1);
   Result := Length(Text) - Pos('.', Text);
@@ -505,6 +523,7 @@ var
 begin
   Value := 0;
   Digits := False;
+  { digits, a sign at the start, and one point }
   for I := 1 to Length(Text) do
     if Text[I] in ['0'..'9'] then
       Digits := True
@@ -521,6 +540,7 @@ constructor TValidatedSpinbox.Create(AMaster: TMisc;
 var
   Cnf: TTkValue;
 begin
+  { without limits, any number is allowed }
   Cnf := TkCnfMerge(Pairs);
   if not Cnf.HasKey('from') and not Cnf.HasKey('from_') then
     Cnf.Put('from', '-Infinity');
@@ -530,12 +550,14 @@ begin
     FDecimals := DecimalsOf(Cnf['increment'].AsStr);
   inherited Create(AMaster, [Cnf]);
   FChecker := TFieldChecker.Create(Self, @KeyCheck, @LeaveCheck);
+  { beside the check, passes the value on as a limit }
   Bind('<FocusOut>', @Pass, True);
 end;
 
 destructor TValidatedSpinbox.Destroy;
 var
   I: Integer;
+{ others may have a reference to this one }
 begin
   for I := 0 to High(FLowerOf) do
     FLowerOf[I].Forget(Self);
@@ -547,6 +569,7 @@ begin
   FChecker.Free;
 end;
 
+{ takes all references to Other away }
 procedure TValidatedSpinbox.Forget(Other: TValidatedSpinbox);
 var
   I: Integer;
@@ -562,6 +585,7 @@ begin
       System.Delete(FSources, I, 1);
 end;
 
+{ characters that can be part of a valid number }
 function TValidatedSpinbox.KeyCheck(const Key: TKeyTry): Boolean;
 var
   I, Points: Integer;
@@ -573,9 +597,11 @@ begin
   for I := 1 to Length(Key.Proposed) do
     case Key.Proposed[I] of
       '0'..'9': ;
+      { only at the start, and only if the range has values below 0 }
       '-':
         if (I > 1) or (CGet('from').AsFloat >= 0) then
           Exit(False);
+      { one point, and not more digits than the increment has }
       '.':
         begin
           Inc(Points);
@@ -589,6 +615,7 @@ begin
   Result := True;
   { '-' and '.' may become a number }
   if NumberOf(Key.Proposed, Value) then
+    { too low is allowed, as more digits may follow }
     Result := Value <= CGet('to').AsFloat;
 end;
 
@@ -613,12 +640,14 @@ begin
       Json.PythonFloatRepr(CGet('to').AsFloat) + ')';
 end;
 
+{ the value here is the lowest that Other may have }
 procedure TValidatedSpinbox.LowerLimitOf(Other: TValidatedSpinbox);
 begin
   System.Insert(Other, FLowerOf, Length(FLowerOf));
   System.Insert(Self, Other.FSources, Length(Other.FSources));
 end;
 
+{ the value here is the highest that Other may have }
 procedure TValidatedSpinbox.UpperLimitOf(Other: TValidatedSpinbox);
 begin
   System.Insert(Other, FUpperOf, Length(FUpperOf));
@@ -631,11 +660,13 @@ begin
     PassLimits;
 end;
 
+{ tells the value to the fields that depend on it }
 procedure TValidatedSpinbox.PassLimits;
 var
   Value: Double;
   I: Integer;
 begin
+  { a wrong value is no limit }
   if (LeaveCheck <> '') or not NumberOf(Get(), Value) then
     Exit;
   for I := 0 to High(FLowerOf) do
@@ -644,6 +675,7 @@ begin
     FUpperOf[I].NewLimit('to', Value);
 end;
 
+{ a limit has changed in another field }
 procedure TValidatedSpinbox.NewLimit(const Option: string; Value: Double);
 var
   Before: string;
@@ -652,6 +684,7 @@ begin
     user should see that it is wrong }
   Before := Get();
   Configure([Option, Value]);
+  { put the value of the user back }
   if Get() <> Before then
     SetValue(Before);
   if Before <> '' then
@@ -660,6 +693,7 @@ end;
 
 { ---- TValidatedRadioGroup }
 
+{ one button for each value, all with the same variable }
 constructor TValidatedRadioGroup.Create(AMaster: TMisc;
   Variable: TVariable; const Values: array of string);
 var
@@ -668,6 +702,7 @@ begin
   inherited Create(AMaster, []);
   FVariable := Variable;
   if FVariable = nil then
+    { its own variable if none is given }
     FVariable := TStringVar.Create(Self);
   SetLength(FButtons, Length(Values));
   for I := 0 to High(Values) do
@@ -685,6 +720,7 @@ begin
   Check;
 end;
 
+{ a value must be chosen, unless it is optional }
 function TValidatedRadioGroup.Check: Boolean;
 begin
   FError := '';
@@ -710,6 +746,7 @@ end;
 
 { ---- traces that end with the widget, whether or not the variable lives }
 
+{ calls Callback when the variable changes; gives the name of the trace }
 function Follow(W: TMisc; Variable: TVariable; const Callback: TTkValue):
   string;
 begin
@@ -718,6 +755,7 @@ begin
     TkTuple([Result])]);
 end;
 
+{ also possible when the variable is gone }
 procedure Unfollow(W: TMisc; const VariableName: string; var Trace: string);
 begin
   if Trace = '' then
@@ -726,6 +764,7 @@ begin
     W.Tk.Call(['trace', 'remove', 'variable', VariableName, 'write',
       TkTuple([Trace])]);
   except
+    { the trace has ended with the variable }
     on ETclError do
       ;
   end;
@@ -734,12 +773,14 @@ end;
 
 { ---- TBoundText }
 
+{ a text field for several lines that follows a variable }
 constructor TBoundText.Create(AMaster: TMisc; Variable: TVariable;
   const Pairs: array of TTkValue);
 begin
   inherited Create(AMaster, Pairs);
   FVariable := Variable;
   Insert('1.0', FVariable.Get.AsStr);
+  { the text just put in is no change by the user }
   EditModified(False);
   FTrace := Follow(Self, FVariable, @FromVariable);
   Bind('<<Modified>>', @ToVariable);
@@ -752,8 +793,10 @@ begin
   inherited CloseWindow;
 end;
 
+{ the variable was changed by the program }
 procedure TBoundText.FromVariable;
 begin
+  { the change came from this widget }
   if FBusy then
     Exit;
   FBusy := True;
@@ -765,6 +808,7 @@ begin
   end;
 end;
 
+{ the user has typed something }
 procedure TBoundText.ToVariable;
 begin
   if not EditModified then
@@ -773,16 +817,19 @@ begin
   begin
     FBusy := True;
     try
+      { without the line end that Tk adds to each text }
       FVariable.SetValue(Get('1.0', 'end-1c'));
     finally
       FBusy := False;
     end;
   end;
+  { else Tk would not tell the next change }
   EditModified(False);
 end;
 
 { ---- the specifications }
 
+{ the functions below describe the kinds of fields }
 function SpecOf(Kind: TFieldKind): TFieldSpec;
 begin
   Result := Default(TFieldSpec);
@@ -832,6 +879,7 @@ begin
   Result.Kind := fkButtons;
 end;
 
+{ the limits are texts, so that they stay exact }
 function DecimalField(const Low, High, Increment: string): TFieldSpec;
 begin
   Result := SpecOf(fkNumber);
@@ -847,6 +895,7 @@ end;
 
 { ---- TLabelInput }
 
+{ a field with its caption above and its fault below }
 constructor TLabelInput.Create(AMaster: TMisc; const Caption: string;
   const Spec: TFieldSpec);
 var
@@ -859,13 +908,16 @@ begin
   inherited Create(AMaster, []);
   FSpec := Spec;
   FCaption := Caption;
+  { the variable has the kind of the value }
   if Spec.Kind = fkCheck then
     FVariable := TBooleanVar.Create(Self)
   else
     FVariable := TStringVar.Create(Self);
+  { a check box shows its caption itself }
   if Spec.Kind <> fkCheck then
     TkTtk.TLabel.Create(Self, ['text', Caption]).Grid(['row', 0, 'column',
       0, 'sticky', 'we']);
+  { the widget for the kind of field }
   case Spec.Kind of
     fkText:
       begin
@@ -891,6 +943,7 @@ begin
       end;
     fkNumber:
       begin
+        { only the limits that are given }
         Cnf := TkDict(['textvariable', FVariable]);
         if Spec.Low <> '' then
           Cnf.Put('from', Spec.Low);
@@ -917,6 +970,7 @@ begin
       FInput := TkTtk.TCheckbutton.Create(Self, ['text', Caption,
         'variable', FVariable]);
   end;
+  { the fault is shown after each check }
   if FChecker <> nil then
     FChecker.OnChecked := @Checked;
   FInput.Grid(['row', 1, 'column', 0, 'sticky', 'we']);
@@ -925,6 +979,7 @@ begin
   FFault.Grid(['row', 2, 'column', 0, 'sticky', 'we']);
 end;
 
+{ the trace ends with the field }
 procedure TLabelInput.CloseWindow;
 begin
   if FTrace <> '' then
@@ -946,6 +1001,7 @@ begin
   FFault.Configure(['text', GetError]);
 end;
 
+{ a field without a checker is always right }
 function TLabelInput.Check: Boolean;
 begin
   Result := True;
@@ -955,6 +1011,7 @@ begin
     Result := FGroup.Check;
 end;
 
+{ a check box gives True or False }
 function TLabelInput.GetText: string;
 begin
   if FSpec.Kind = fkCheck then
@@ -971,6 +1028,7 @@ begin
     FVariable.SetValue(Text);
 end;
 
+{ fails if it is another kind of field }
 function TLabelInput.GetSpin: TValidatedSpinbox;
 begin
   Result := FInput as TValidatedSpinbox;
@@ -985,6 +1043,7 @@ begin
     Result := FInput.CGet('state').AsStr <> 'disabled';
 end;
 
+{ the group of buttons has its own way }
 procedure TLabelInput.SetEnabled(Value: Boolean);
 begin
   if FGroup <> nil then
@@ -995,8 +1054,10 @@ begin
     FInput.Configure(['state', 'disabled']);
 end;
 
+{ the field is empty and disabled while Switch is on }
 procedure TLabelInput.DisableBy(Switch: TLabelInput);
 begin
+  { only one switch at a time }
   if FTrace <> '' then
     Unfollow(Self, FDisabledBy.TclName, FTrace);
   FDisabledBy := Switch.Variable;
@@ -1019,6 +1080,7 @@ end;
 
 { ---- TEntryForm }
 
+{ a caption can be used once, as it is the name of the field }
 function TEntryForm.AddField(const Caption: string; const Spec: TFieldSpec;
   Parent: TMisc): TLabelInput;
 var
@@ -1034,6 +1096,7 @@ begin
   Insert(Result, FFields, Length(FFields));
 end;
 
+{ the field with this caption, or an error }
 function TEntryForm.GetField(const Caption: string): TLabelInput;
 var
   I: Integer;
@@ -1075,6 +1138,7 @@ begin
       Result := False;
 end;
 
+{ the faults with the captions, for a message }
 function TEntryForm.Faults: TStringArray;
 var
   I: Integer;
@@ -1086,6 +1150,7 @@ begin
         Length(Result));
 end;
 
+{ empties all fields but those in Keep }
 procedure TEntryForm.Reset(const Keep: array of string);
 var
   I: Integer;

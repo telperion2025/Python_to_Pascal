@@ -158,6 +158,7 @@ uses
   SysUtils, Csv, OsPath, FnMatch, TkSimpleDialog, TkDialog;
 
 type
+  { where a dialog with a key was when it was last used }
   TDialogState = record
     Key, Directory, Pattern: string;
   end;
@@ -167,6 +168,7 @@ var
   { os.path }
   PathLib: TPathLib;
 
+{ -1 if the key is new }
 function FindState(const Key: string): Integer;
 begin
   Result := High(DialogStates);
@@ -184,6 +186,7 @@ var
   First: string;
   N: Integer;
 begin
+  { the first tag is the widget itself; it goes to the end }
   Tags := W.BindTags;
   First := Tags[0];
   for N := 0 to High(Tags) - 1 do
@@ -192,6 +195,7 @@ begin
   W.BindTags(Tags);
 end;
 
+{ builds the window; Go shows it }
 constructor TFileDialog.Create(AMaster: TMisc; const ATitle: string);
 var
   S: string;
@@ -200,6 +204,7 @@ begin
   S := ATitle;
   if S = '' then
     S := DefaultTitle;
+  { any window will do if none is given }
   if AMaster = nil then
     AMaster := GetDefaultRoot;
   FMaster := AMaster;
@@ -209,20 +214,25 @@ begin
   FTop.IconName(S);
   SetupDialogWindow(FTop);
 
+  { the buttons at the bottom }
   FBotFrame := TFrame.Create(FTop);
   FBotFrame.Pack(['side', 'bottom', 'fill', 'x']);
 
+  { the name of the file }
   FSelection := TEntry.Create(FTop);
   FSelection.Pack(['side', 'bottom', 'fill', 'x']);
   FSelection.Bind('<Return>', @OkCommand);
 
+  { the folder and the pattern }
   FFilter := TEntry.Create(FTop);
   FFilter.Pack(['side', 'top', 'fill', 'x']);
   FFilter.Bind('<Return>', @FilterCommand);
 
+  { the two lists beside each other }
   FMidFrame := TFrame.Create(FTop);
   FMidFrame.Pack(['expand', 1, 'fill', 'both']);
 
+  { the files, with a scroll bar }
   FFilesBar := TScrollbar.Create(FMidFrame);
   FFilesBar.Pack(['side', 'right', 'fill', 'y']);
   FFiles := TListbox.Create(FMidFrame, ['exportselection', 0,
@@ -233,6 +243,7 @@ begin
   FFiles.Bind('<Double-ButtonRelease-1>', @OkCommand);
   FFilesBar.Config(['command', TkTuple([FFiles, 'yview'])]);
 
+  { the folders in the same way }
   FDirsBar := TScrollbar.Create(FMidFrame);
   FDirsBar.Pack(['side', 'left', 'fill', 'y']);
   FDirs := TListbox.Create(FMidFrame, ['exportselection', 0,
@@ -243,6 +254,7 @@ begin
   FDirs.Bind('<ButtonRelease-1>', @DirsSelectEvent);
   FDirs.Bind('<Double-ButtonRelease-1>', @FilterCommand);
 
+  { the three buttons }
   FOkButton := TButton.Create(FBotFrame, ['text', 'OK', 'command',
     @OkCommand]);
   FOkButton.Pack(['side', 'left']);
@@ -253,6 +265,7 @@ begin
     @CancelCommand]);
   FCancelButton.Pack(['side', 'right']);
 
+  { closing the window is the same as Cancel }
   FTop.Protocol('WM_DELETE_WINDOW', @CancelCommand);
   FTop.Bind('<Alt-w>', @CancelCommand);
   FTop.Bind('<Alt-W>', @CancelCommand);
@@ -275,6 +288,7 @@ begin
   Result := 'File Selection Dialog';
 end;
 
+{ shows the dialog and waits; the result is empty after Cancel }
 function TFileDialog.Go(const DirOrFile, Pattern, Default,
   Key: string): string;
 var
@@ -285,6 +299,7 @@ begin
   Pat := Pattern;
   Sel := Default;
   N := -1;
+  { go on where the last dialog with this key was }
   if Key <> '' then
     N := FindState(Key);
   if N >= 0 then
@@ -294,6 +309,7 @@ begin
   end
   else
   begin
+    { the name of a folder, or a file in a folder }
     Path := PathLib.ExpandUser(DirOrFile);
     if PathLib.IsDir(Path) then
       FDirectory := Path
@@ -306,12 +322,14 @@ begin
   end;
   SetFilter(FDirectory, Pat);
   SetSelection(Sel);
+  { fills the lists }
   FilterCommand;
   FSelection.FocusSet;
   FTop.WaitVisibility; { window needs to be visible for the grab }
   FTop.GrabSet;
   FHow := '';
   FMaster.MainLoop; { exited by Quit }
+  { remember the folder and the pattern for the next time }
   if Key <> '' then
   begin
     GetFilter(Dir, Pat);
@@ -327,16 +345,19 @@ begin
     DialogStates[N].Directory := Dir;
     DialogStates[N].Pattern := Pat;
   end;
+  { the object stays until it is freed }
   FTop.DestroyWidget;
   Result := FHow;
 end;
 
+{ ends the waiting in Go }
 procedure TFileDialog.Quit(const How: string);
 begin
   FHow := How;
   FMaster.Quit; { exit MainLoop }
 end;
 
+{ a click on a folder puts it into the filter }
 procedure TFileDialog.DirsSelectEvent(Event: TTkEvent);
 var
   Dir, Pat: string;
@@ -346,6 +367,7 @@ begin
   SetFilter(Dir, Pat);
 end;
 
+{ a click on a file puts it into the field }
 procedure TFileDialog.FilesSelectEvent(Event: TTkEvent);
 begin
   SetSelection(FFiles.Get('active'));
@@ -356,6 +378,7 @@ begin
   Quit(GetSelection);
 end;
 
+{ by their bytes, as Python sorts them }
 procedure SortStrings(var A: TStringArray);
 var
   N, M: Integer;
@@ -383,6 +406,7 @@ begin
   Names := nil;
   if not PathLib.IsDir(Dir) then
     Exit(False);
+  { also hidden files }
   if FindFirst(PathLib.Join([Dir, '*']), faAnyFile, Rec) = 0 then
     repeat
       if (Rec.Name <> '.') and (Rec.Name <> '..') then
@@ -395,6 +419,7 @@ begin
   Result := True;
 end;
 
+{ reads the folder of the filter and fills the lists }
 procedure TFileDialog.FilterCommand;
 var
   Dir, Pat, Name, Tail: string;
@@ -408,6 +433,7 @@ var
 
 begin
   GetFilter(Dir, Pat);
+  { not a folder that can be read }
   if not ListDir(Dir, Names) then
   begin
     FMaster.Bell;
@@ -418,10 +444,12 @@ begin
   SortStrings(Names);
   SubDirs := nil;
   Matching := nil;
+  { the way up }
   Add(SubDirs, '..');
   for Name in Names do
     if PathLib.IsDir(PathLib.Join([Dir, Name])) then
       Add(SubDirs, Name)
+    { a folder is always shown, a file only if it fits }
     else if FnMatch.FnMatch(Name, Pat, PathLib.Flavor) then
       Add(Matching, Name);
   FDirs.Delete(0, 'end');
@@ -430,18 +458,21 @@ begin
   FFiles.Delete(0, 'end');
   for Name in Matching do
     FFiles.Insert('end', [Name]);
+  { keep the name of the file in the field }
   Tail := PathLib.Split(GetSelection).Tail;
   if Tail = '.' then
     Tail := '';
   SetSelection(Tail);
 end;
 
+{ the folder and the pattern from the field }
 procedure TFileDialog.GetFilter(out Dir, Pat: string);
 var
   S: string;
   Parts: TStringPair;
 begin
   S := PathLib.ExpandUser(FFilter.Get);
+  { a folder alone gets the pattern for all files }
   if ((S <> '') and (S[Length(S)] = PathLib.Sep)) or PathLib.IsDir(S) then
     S := PathLib.Join([S, '*']);
   Parts := PathLib.Split(S);
@@ -459,6 +490,7 @@ begin
   Quit;
 end;
 
+{ writes both into the field, with the full path }
 procedure TFileDialog.SetFilter(const Dir, Pat: string);
 var
   D, P, Pwd: string;
@@ -479,6 +511,7 @@ begin
   FFilter.Insert('end', PathLib.Join([D, P]));
 end;
 
+{ the folder is that of the lists }
 procedure TFileDialog.SetSelection(const FileName: string);
 begin
   FSelection.Delete(0, 'end');
@@ -492,6 +525,7 @@ begin
   Result := 'Load File Selection Dialog';
 end;
 
+{ only a file that exists }
 procedure TLoadFileDialog.OkCommand;
 var
   Name: string;
@@ -508,6 +542,7 @@ begin
   Result := 'Save File Selection Dialog';
 end;
 
+{ asks before a file is overwritten }
 procedure TSaveFileDialog.OkCommand;
 var
   Name: string;
@@ -516,6 +551,7 @@ begin
   Name := GetSelection;
   if PathLib.Exists(Name) then
   begin
+    { a folder cannot be a file }
     if PathLib.IsDir(Name) then
     begin
       FMaster.Bell;
@@ -525,9 +561,11 @@ begin
       'text', 'Overwrite existing file ' + PyStrRepr(Name) + '?',
       'bitmap', 'questhead', 'default', 1,
       'strings', TkTuple(['Yes', 'Cancel'])]);
+    { 0 is the button Yes }
     if D.Num <> 0 then
       Exit;
   end
+  { the folder of the new file must exist }
   else if not PathLib.IsDir(PathLib.Split(Name).Head) then
   begin
     FMaster.Bell;
@@ -538,6 +576,7 @@ end;
 
 { ---- The dialogs of the system ---- }
 
+{ the name of the file, or empty }
 function TSystemFileDialog.FixResult(Widget: TMisc;
   const Value: TTkValue): TTkValue;
 var
@@ -560,6 +599,7 @@ begin
   Result := 'tk_getOpenFile';
 end;
 
+{ several names are a tuple }
 function TOpenDialog.FixResult(Widget: TMisc;
   const Value: TTkValue): TTkValue;
 var
@@ -571,6 +611,7 @@ begin
     Result := TkTuple(Value.Items);
     for N := 0 to High(Result.Items) do
       Result.Items[N] := Result.Items[N].AsStr;
+    { the next dialog starts in the same folder }
     if Result.Items <> nil then
       FOptions.Put('initialdir', PathLib.Split(Result.Items[0].S).Head);
     Exit;
@@ -586,6 +627,7 @@ begin
   Result := 'tk_getSaveFile';
 end;
 
+{ chooses a folder }
 function TDirectoryDialog.Command: string;
 begin
   Result := 'tk_chooseDirectory';
@@ -613,6 +655,7 @@ begin
   end;
 end;
 
+{ an empty tuple also means that nothing was chosen }
 function NameOf(const V: TTkValue): string;
 begin
   if V.Kind = tvTuple then
@@ -621,6 +664,7 @@ begin
     Result := V.AsStr;
 end;
 
+{ the short forms: one call shows a dialog and gives the result }
 function AskOpenFileName(const Pairs: array of TTkValue): string;
 begin
   Result := NameOf(ShowAndFree(TOpenDialog.Create(Pairs)));
@@ -640,6 +684,7 @@ begin
   Options.Put('multiple', 1);
   Res := ShowAndFree(TOpenDialog.Create([Options]));
   Result := nil;
+  { one name, or none }
   if Res.Kind <> tvTuple then
   begin
     if Res.AsStr <> '' then
@@ -654,6 +699,7 @@ begin
     Result[N] := Res.Items[N].AsStr;
 end;
 
+{ nil if the user has cancelled }
 function AskOpenFile(const Pairs: array of TTkValue;
   Mode: Word): TFileStream;
 var
@@ -678,6 +724,7 @@ begin
   try
     for N := 0 to High(Names) do
       Result[N] := TFileStream.Create(Names[N], Mode);
+  { close the files that are open already }
   except
     for N := 0 to High(Result) do
       Result[N].Free;

@@ -423,6 +423,7 @@ implementation
 uses
   {$IFDEF UNIX} BaseUnix, {$ELSE} Windows, {$ENDIF} StringX;
 
+{ the kinds of reference that one class stands for }
 const
   RefKind = 0;
   ProxyKind = 1;
@@ -524,11 +525,13 @@ begin
   Result := 'ReferenceError';
 end;
 
+{ an address as Python shows it }
 function AddressText(P: Pointer): string;
 begin
   Result := '0x' + LowerCase(IntToHex(PtrUInt(P), 1));
 end;
 
+{ an error in a callback has nobody to catch it: the hook or stderr gets it }
 procedure WriteUnraisable(E: Exception);
 var
   Name: string;
@@ -538,6 +541,7 @@ begin
     OnUnraisable(E);
     Exit;
   end;
+  { Python's name of the exception where it has one }
   Name := E.ClassName;
   if E is EPyError then
     Name := EPyError(E).PyName;
@@ -547,12 +551,15 @@ end;
 
 { ---- pointers to links ---- }
 
+{ the lowest four bits of an address are always 0, so they are left out }
 function BucketOf(Key: Pointer; Size: Integer): Integer;
 begin
+  { Size is a power of 2 }
   Result := (PtrUInt(Key) shr 4 xor PtrUInt(Key) shr 12) and
     PtrUInt(Size - 1);
 end;
 
+{ the link of a pointer, or nil }
 function TPointerTable.Find(Key: Pointer): PLink;
 begin
   Result := nil;
@@ -563,12 +570,14 @@ begin
     Result := Result^.Next;
 end;
 
+{ a new link; the caller has made sure that the pointer has none }
 function TPointerTable.Add(Key: Pointer): PLink;
 var
   Old: array of PLink;
   I, J: Integer;
   P: PLink;
 begin
+  { as many links as buckets: double the buckets and spread the links again }
   if Count >= Length(Buckets) then
   begin
     Old := Buckets;
@@ -584,16 +593,20 @@ begin
         Buckets[J] := P;
       end;
   end;
+  { all fields start empty }
   New(Result);
   FillChar(Result^, SizeOf(Result^), 0);
   Result^.Key := Key;
+  { at the front of its bucket }
   J := BucketOf(Key, Length(Buckets));
   Result^.Next := Buckets[J];
   Buckets[J] := Result;
   Inc(Count);
 end;
 
+{ before points to the pointer that leads to the link, so that the first }
 procedure TPointerTable.Remove(Key: Pointer);
+{ link of a bucket is no special case }
 var
   Before: ^PLink;
   P: PLink;
@@ -609,6 +622,7 @@ begin
   Dec(Count);
 end;
 
+{ frees all links, not what they lead to }
 procedure TPointerTable.Free;
 var
   I: Integer;
@@ -633,10 +647,12 @@ var
   P: PLink;
   Original: TDestruction;
 begin
+  { the class is known, for this routine is only called through its table }
   EnterCriticalSection(Lock);
   P := Classes.Find(Obj.ClassType);
   Original := P^.Original;
   LeaveCriticalSection(Lock);
+  { the method of the class itself goes first, then the callbacks }
   Original(Obj);
   ClearWeakRefs(Obj);
 end;
@@ -655,9 +671,12 @@ var
   Old: DWORD;
   {$ENDIF}
 begin
+  { the field of the method table that holds BeforeDestruction }
   Slot := @PVmt(C)^.vBeforeDestruction;
   {$IFDEF UNIX}
+  { the table lies in memory that is read only: allow writing to its page, }
   Size := c_getpagesize;
+  { or to two pages when the field crosses the border }
   Start := PtrUInt(Slot) and not (Size - 1);
   if PtrUInt(Slot) + SizeOf(Pointer) > Start + Size then
     Size := Size * 2;
@@ -675,13 +694,16 @@ procedure Watch(C: TClass);
 var
   P: PLink;
 begin
+  { each class is changed once, at its first weak reference }
   if Classes.Find(C) <> nil then
     Exit;
   P := Classes.Add(C);
+  { keep the method that was there, then put Destruction in its place }
   P^.Original := TDestruction(PVmt(C)^.vBeforeDestruction);
   SetDestruction(C, @Destruction);
 end;
 
+{ gives all classes their own method back, at the end of the program }
 procedure UnwatchAll;
 var
   I: Integer;
@@ -700,7 +722,9 @@ end;
 
 { ---- the references ---- }
 
+{ the interface methods, written out here because the count is also }
 function TWeakReference.QueryInterface({$IFDEF FPC_HAS_CONSTREF} constref
+  { used by Revive }
   {$ELSE} const {$ENDIF} IId: TGuid; out Obj): LongInt;
   {$IFDEF WINDOWS} stdcall {$ELSE} cdecl {$ENDIF};
 begin
@@ -720,12 +744,14 @@ function TWeakReference._Release: LongInt;
   {$IFDEF WINDOWS} stdcall {$ELSE} cdecl {$ENDIF};
 begin
   Result := InterlockedDecrement(FRefCount);
+  { the last strong reference has gone }
   if Result = 0 then
     Destroy;
 end;
 
 function TWeakReference.Revive: Boolean;
 begin
+  { a count that was 0 means that the object is being destroyed }
   Result := InterlockedIncrement(FRefCount) > 1;
   if not Result then
     { another thread is about to destroy it, and waits for the lock }
@@ -737,14 +763,18 @@ procedure Unlink(R: TWeakReference);
 var
   P: PLink;
 begin
+  { already unlinked, or its object is dead }
   if R.FObj = nil then
     Exit;
+  { take it out of the list of the references to its object }
   if R.FPrev <> nil then
     R.FPrev.FNext := R.FNext
   else
   begin
+    { it was the first one, which the table points to }
     P := Objects.Find(R.FObj);
     P^.Head := R.FNext;
+    { no references are left: the object needs no entry }
     if P^.Head = nil then
       Objects.Remove(R.FObj);
   end;
@@ -755,6 +785,7 @@ begin
   R.FNext := nil;
 end;
 
+{ a reference that goes before its object must leave the list }
 destructor TWeakReference.Destroy;
 begin
   EnterCriticalSection(Lock);
@@ -763,6 +794,7 @@ begin
   inherited Destroy;
 end;
 
+{ the object, or nil when it is dead }
 function TWeakReference.Call: TObject;
 begin
   Result := FObj;
@@ -778,12 +810,15 @@ begin
   Result := FKind = ProxyKind;
 end;
 
+{ the hash of the object, kept so that a dead key can still be found }
 function TWeakReference.HashCode: PtrInt;
 begin
   if FHasHash then
     Exit(FHash);
+  { as Python, where a proxy can't be a key }
   if FKind = ProxyKind then
     raise EPyTypeError.Create('unhashable type: ''weakref.ProxyType''');
+  { too late: the hash was never asked for while the object lived }
   if FObj = nil then
     raise EPyTypeError.Create('weak object has gone away');
   FHash := FObj.GetHashCode;
@@ -791,7 +826,9 @@ begin
   Result := FHash;
 end;
 
+{ live references are equal when their objects are, dead ones only to }
 function TWeakReference.EqualTo(const Other: IWeakRef): Boolean;
+{ themselves }
 var
   A, B: TObject;
   Ref: TWeakReference;
@@ -810,14 +847,17 @@ begin
   end;
   A := FObj;
   B := Other.Call;
+  { one is dead: only the same reference is equal }
   if (A = nil) or (B = nil) then
     Exit((Other as TObject) = Self);
   Result := (A = B) or A.Equals(B);
   Ref := Other as TWeakReference;
+  { references to methods must also name the same method }
   if Result and (FKind = MethodKind) and (Ref.FKind = MethodKind) then
     Result := Ref.FCode = FCode;
 end;
 
+{ the text of repr, with addresses and the name of the class }
 function TWeakReference.Repr: string;
 var
   Name: string;
@@ -847,6 +887,7 @@ begin
   FTag := Value;
 end;
 
+{ the object of a proxy; an error when it is dead }
 function TWeakReference.Target: TObject;
 begin
   Result := FObj;
@@ -855,6 +896,7 @@ begin
       'weakly-referenced object no longer exists');
 end;
 
+{ the method, or an empty one when its object is dead }
 function TWeakReference.Method: TMethod;
 begin
   Result.Data := FObj;
@@ -869,6 +911,7 @@ var
   M: TWeakRefMethod;
   P: TWeakRefProc;
 begin
+  { empty the fields first, so that the callback can't be called twice }
   M := FMethodCallback;
   P := FProcCallback;
   FMethodCallback := nil;
@@ -878,6 +921,7 @@ begin
       M(Self)
     else if Assigned(P) then
       P(Self);
+  { an error in a callback must not stop the destruction }
   except
     on E: Exception do
       WriteUnraisable(E);
@@ -889,6 +933,7 @@ procedure GetBasicRefs(Head: TWeakReference; out Ref, Proxy: TWeakReference);
 begin
   Ref := nil;
   Proxy := nil;
+  { the plain reference is always first, the plain proxy after it }
   if (Head <> nil) and (Head.FKind = RefKind) and not Head.HasCallback then
   begin
     Ref := Head;
@@ -910,16 +955,19 @@ begin
   if Obj = nil then
     raise EPyTypeError.Create(
       'cannot create weak reference to ''NoneType'' object');
+  { without a callback one reference serves all callers }
   Plain := (Kind <> MethodKind) and not Assigned(MethodCallback) and
     not Assigned(ProcCallback);
   EnterCriticalSection(Lock);
   try
+    { make sure that the death of the object will be noticed }
     Watch(Obj.ClassType);
     P := Objects.Find(Obj);
     if P = nil then
       P := Objects.Add(Obj);
     GetBasicRefs(P^.Head, Ref, Proxy);
     { We can re-use an existing reference. }
+    { a reference that is just being destroyed can't be taken again }
     if Plain then
     begin
       Result := Ref;
@@ -928,13 +976,16 @@ begin
       if (Result <> nil) and Result.Revive then
         Exit;
     end;
+    { make a new one, with the strong reference for the caller }
     Result := TWeakReference.Create;
     Result.FRefCount := 1;
     Result.FObj := Obj;
     Result.FKind := Kind;
     Result.FMethodCallback := MethodCallback;
     Result.FProcCallback := ProcCallback;
+    { where it goes: a plain one first, a plain proxy second, and those with }
     if Plain and (Kind = RefKind) then
+      { a callback right after these, so that the newest is called first }
       Before := nil
     else if Plain then
       Before := Ref
@@ -944,6 +995,7 @@ begin
       if Before = nil then
         Before := Ref;
     end;
+    { link it in after Before, or at the head of the list }
     Result.FPrev := Before;
     if Before = nil then
     begin
@@ -965,10 +1017,12 @@ end;
 { gives the strong reference of NewReference away }
 function AsRef(R: TWeakReference): IWeakRef;
 begin
+  { the interface variable has its own reference now }
   Result := R;
   R._Release;
 end;
 
+{ the public routines differ only in kind and callback }
 function WeakRefTo(Obj: TObject): IWeakRef;
 begin
   Result := AsRef(NewReference(Obj, RefKind, nil, nil));
@@ -999,6 +1053,7 @@ begin
   Result := AsRef(NewReference(Obj, ProxyKind, nil, Callback)) as IWeakProxy;
 end;
 
+{ a weak reference to a method: the object is weak, the code is kept }
 function NewMethod(const Method: TMethod; MethodCallback: TWeakRefMethod;
   ProcCallback: TWeakRefProc): IWeakMethod;
 var
@@ -1009,6 +1064,7 @@ begin
       '<class ''function''>');
   R := NewReference(TObject(Method.Data), MethodKind, MethodCallback,
     ProcCallback);
+  { the method can be set later, for such references are never shared }
   R.FCode := Method.Code;
   Result := AsRef(R) as IWeakMethod;
 end;
@@ -1030,6 +1086,7 @@ begin
   Result := NewMethod(Method, nil, Callback);
 end;
 
+{ getweakrefs: all references to the object, in their order }
 function GetWeakRefs(Obj: TObject): TWeakRefArray;
 var
   P: PLink;
@@ -1044,10 +1101,12 @@ begin
     R := P^.Head;
     while R <> nil do
     begin
+      { leave out one that another thread is destroying }
       if R.Revive then
       begin
         N := Length(Result);
         SetLength(Result, N + 1);
+        { the array holds it now, so the reference of Revive goes back }
         Result[N] := R;
         R._Release;
       end;
@@ -1057,6 +1116,7 @@ begin
   LeaveCriticalSection(Lock);
 end;
 
+{ getweakrefcount: just the length of the list }
 function GetWeakRefCount(Obj: TObject): Integer;
 var
   P: PLink;
@@ -1077,11 +1137,14 @@ begin
   LeaveCriticalSection(Lock);
 end;
 
+{ takes all references off the object without calling anything back; }
 function ForgetWeakRefs(Obj: TObject): TWeakRefArray;
+{ the caller gets them to do that }
 var
   I: Integer;
 begin
   Result := nil;
+  { a quick way out for programs without weak references }
   if Objects.Count = 0 then
     Exit;
   EnterCriticalSection(Lock);
@@ -1091,6 +1154,7 @@ begin
   LeaveCriticalSection(Lock);
 end;
 
+{ the same for one reference }
 procedure ForgetWeakRef(const Ref: IWeakRef);
 begin
   EnterCriticalSection(Lock);
@@ -1098,11 +1162,13 @@ begin
   LeaveCriticalSection(Lock);
 end;
 
+{ calls the callback of a reference that was forgotten }
 procedure CallForgotten(const Ref: IWeakRef);
 begin
   (Ref as TWeakReference).Notify;
 end;
 
+{ the object dies: all references are dead before the first callback runs }
 procedure ClearWeakRefs(Obj: TObject);
 var
   Refs: TWeakRefArray;
@@ -1115,6 +1181,7 @@ end;
 
 { ---- the table of the containers ---- }
 
+{ closes the holes and makes the table fit for more entries }
 procedure TWeakTable.Rebuild;
 var
   I, J, N, Size: Integer;
@@ -1122,6 +1189,7 @@ begin
   { without the holes, unless a loop has a position in it }
   if FIterating = 0 then
   begin
+    { N is the next free place, never behind I }
     N := 0;
     for I := 0 to FUsed - 1 do
       if FEntries[I].InUse then
@@ -1130,20 +1198,24 @@ begin
         begin
           FEntries[N] := FEntries[I];
           FEntries[I] := Default(TEntry);
+          { whoever keeps the place of an entry is told the new one }
           Moved(N);
         end;
         Inc(N);
       end;
     FUsed := N;
   end;
+  { the index has at least twice as many places as entries }
   Size := 8;
   while Size < (FUsed + 1) * 2 do
     Size := Size * 2;
   SetLength(FEntries, Size div 2);
   SetLength(FIndex, Size);
+  { -1 marks a free place in the index }
   for I := 0 to Size - 1 do
     FIndex[I] := -1;
   for I := 0 to FUsed - 1 do
+    { enter each one by its hash; a taken place leads to the next one }
     if FEntries[I].InUse then
     begin
       J := FEntries[I].Hash and (Size - 1);
@@ -1153,6 +1225,7 @@ begin
     end;
 end;
 
+{ the place in the index of the key, or the free one where it would go }
 function TWeakTable.Place(Hash: PtrInt; const Key: K): Integer;
 var
   I: Integer;
@@ -1160,6 +1233,7 @@ begin
   Result := Hash and (Length(FIndex) - 1);
   repeat
     I := FIndex[Result];
+    { a hole matches no key, but the search goes on past it }
     if (I = -1) or FEntries[I].InUse and (FEntries[I].Hash = Hash) and
       SameKey(FEntries[I].Key, Key) then
       Exit;
@@ -1167,17 +1241,21 @@ begin
   until False;
 end;
 
+{ the entry of the key, or -1 }
 function TWeakTable.Find(const Key: K): Integer;
 var
   Hash: PtrInt;
 begin
   Hash := HashOf(Key);
+  { bring high bits down, for only the low ones choose the place }
   Hash := Hash xor (Hash shr 16);
   Result := -1;
+  { an empty table may have no index yet }
   if FCount > 0 then
     Result := FIndex[Place(Hash, Key)];
 end;
 
+{ sets the value of a key, new or old; returns its entry }
 function TWeakTable.Store(const Key: K; const Value: V): Integer;
 var
   Hash: PtrInt;
@@ -1185,15 +1263,18 @@ var
 begin
   Hash := HashOf(Key);
   Hash := Hash xor (Hash shr 16);
+  { all entries are used, holes included }
   if FUsed >= Length(FEntries) then
     Rebuild;
   J := Place(Hash, Key);
   Result := FIndex[J];
+  { the key is there: only the value changes, as in a dict }
   if Result >= 0 then
   begin
     FEntries[Result].Value := Value;
     Exit;
   end;
+  { a new entry goes to the end, which keeps the order of insertion }
   Result := FUsed;
   FIndex[J] := Result;
   FEntries[Result].Hash := Hash;
@@ -1216,6 +1297,7 @@ begin
     Dec(FCount);
 end;
 
+{ one by one, since each release can call other code }
 procedure TWeakTable.Clear;
 var
   I: Integer;
@@ -1225,6 +1307,7 @@ begin
       Drop(I);
 end;
 
+{ the first entry in use from Entry on, or -1 }
 function TWeakTable.Next(Entry: Integer): Integer;
 begin
   while (Entry < FUsed) and not FEntries[Entry].InUse do
@@ -1234,6 +1317,7 @@ begin
     Result := -1;
 end;
 
+{ the last entry in use, or -1 }
 function TWeakTable.Last: Integer;
 begin
   Result := FUsed - 1;
@@ -1251,6 +1335,7 @@ begin
   Result := FEntries[Entry].Value;
 end;
 
+{ nothing to do here; the table of weak values needs it }
 procedure TWeakTable.Moved(Entry: Integer);
 begin
   if Entry < 0 then
@@ -1262,6 +1347,7 @@ begin
   raise EPyKeyError.Create(ReprOf(Key));
 end;
 
+{ while a loop runs, the entries must stay where they are }
 procedure TWeakTable.BeginLoop;
 begin
   Inc(FIterating);
@@ -1272,6 +1358,7 @@ begin
   Dec(FIterating);
 end;
 
+{ in this table the keys are the weak references }
 function TWeakKeyTable.HashOf(const Key: IWeakRef): PtrInt;
 begin
   Result := Key.HashCode;
@@ -1287,6 +1374,7 @@ begin
   Result := Key.Repr;
 end;
 
+{ the callback of a dying key: its hash was kept, so it can be found }
 procedure TWeakKeyTable.Remove(const Ref: IWeakRef);
 var
   I: Integer;
@@ -1296,6 +1384,7 @@ begin
     Self.Drop(I);
 end;
 
+{ moves Entry to the next one whose object lives }
 function TWeakKeyTable.NextAlive(var Entry: Integer; out Obj: TObject):
   Boolean;
 begin
@@ -1303,6 +1392,7 @@ begin
   Entry := Self.Next(Entry);
   while Entry >= 0 do
   begin
+    { a key may be dead and not yet removed }
     Obj := Self.KeyOf(Entry).Call;
     if Obj <> nil then
       Exit(True);
@@ -1311,7 +1401,9 @@ begin
   Result := False;
 end;
 
+{ in this table the values are the weak references; keys use the hash }
 function TWeakValueTable.HashOf(const Key: K): PtrInt;
+{ and comparison of their type }
 type
   TComparer = specialize TEqualityComparer<K>;
 begin
@@ -1325,6 +1417,7 @@ begin
   Result := TComparer.Default.Equals(A, B);
 end;
 
+{ repr of a key of a simple type, for the text of a KeyError }
 function ReprOfValue(Info: PTypeInfo; const Value): string;
 begin
   case Info^.Kind of
@@ -1352,17 +1445,21 @@ begin
   Result := ReprOfValue(TypeInfo(K), Key);
 end;
 
+{ the reference carries the number of its entry in its tag }
 procedure TWeakValueTable.Moved(Entry: Integer);
 begin
   Self.ValueOf(Entry).Tag := Entry;
 end;
 
+{ the callback of a dying value: the tag tells its entry at once }
 procedure TWeakValueTable.Remove(const Ref: IWeakRef);
 begin
+  { the entry may hold another value by now }
   if Self.ValueOf(Ref.Tag) = Ref then
     Self.Drop(Ref.Tag);
 end;
 
+{ moves Entry to the next one whose value lives }
 function TWeakValueTable.NextAlive(var Entry: Integer; out Obj: TObject):
   Boolean;
 begin
@@ -1380,6 +1477,7 @@ end;
 
 { ---- WeakKeyDictionary ---- }
 
+{ the loop variable starts before the first entry }
 constructor TWeakKeyDictionary.TEnumerator.Create(ATable: TTable);
 begin
   inherited Create;
@@ -1394,6 +1492,7 @@ begin
   inherited Destroy;
 end;
 
+{ dead keys are passed over }
 function TWeakKeyDictionary.TEnumerator.MoveNext: Boolean;
 begin
   Inc(FEntry);
@@ -1406,6 +1505,7 @@ begin
   FTable := TTable.Create;
 end;
 
+{ a copy of another dictionary }
 constructor TWeakKeyDictionary.Create(Other: TWeakKeyDictionary);
 begin
   Create;
@@ -1423,16 +1523,19 @@ begin
   Result := FTable.Count;
 end;
 
+{ nil has no weak reference, so it is never a key }
 function TWeakKeyDictionary.Contains(Key: TObject): Boolean;
 begin
   Result := (Key <> nil) and (FTable.Find(WeakRefTo(Key)) >= 0);
 end;
 
+{ the lookup that the others are built on }
 function TWeakKeyDictionary.TryGet(Key: TObject; out Value: V): Boolean;
 var
   I: Integer;
 begin
   Value := Default(V);
+  { a plain reference is enough to find the one with the callback }
   I := FTable.Find(WeakRefTo(Key));
   Result := I >= 0;
   if Result then
@@ -1451,6 +1554,7 @@ begin
     FTable.RaiseKeyError(WeakRefTo(Key));
 end;
 
+{ the callback takes the entry out when the key dies }
 procedure TWeakKeyDictionary.SetItem(Key: TObject; const Value: V);
 begin
   FTable.Store(WeakRefTo(Key, @FTable.Remove), Value);
@@ -1461,6 +1565,7 @@ begin
   Pop(Key);
 end;
 
+{ the first form raises KeyError when the key is missing }
 function TWeakKeyDictionary.Pop(Key: TObject): V;
 begin
   Result := GetItem(Key);
@@ -1473,6 +1578,7 @@ begin
   FTable.Remove(WeakRefTo(Key));
 end;
 
+{ the newest entry, as dict.popitem }
 function TWeakKeyDictionary.PopItem(out Value: V): TObject;
 var
   I: Integer;
@@ -1484,9 +1590,11 @@ begin
     Result := FTable.KeyOf(I).Call;
     Value := FTable.ValueOf(I);
     FTable.Drop(I);
+  { one whose key has died is dropped and the next one tried }
   until Result <> nil;
 end;
 
+{ the value of the key, stored first when it is missing }
 function TWeakKeyDictionary.SetDefault(Key: TObject; const ADefault: V): V;
 begin
   if not TryGet(Key, Result) then
@@ -1496,11 +1604,13 @@ begin
   end;
 end;
 
+{ adds all living entries of the other one }
 procedure TWeakKeyDictionary.Update(Other: TWeakKeyDictionary);
 var
   I: Integer;
   Obj: TObject;
 begin
+  { nothing to do, and the loop would meet its own changes }
   if Other = Self then
     Exit;
   I := 0;
@@ -1521,6 +1631,7 @@ begin
   Result := TWeakKeyDictionary.Create(Self);
 end;
 
+{ the living keys; an array, so that the caller can change the dictionary }
 function TWeakKeyDictionary.Keys: TWeakObjectArray;
 var
   I, N: Integer;
@@ -1536,6 +1647,7 @@ begin
     Inc(N);
     Inc(I);
   end;
+  { dead ones were passed over }
   SetLength(Result, N);
 end;
 
@@ -1557,6 +1669,7 @@ begin
   SetLength(Result, N);
 end;
 
+{ the references themselves, dead ones included }
 function TWeakKeyDictionary.KeyRefs: TWeakRefArray;
 var
   I, N: Integer;
@@ -1592,6 +1705,7 @@ begin
   inherited Destroy;
 end;
 
+{ a key counts only while its value lives }
 function TWeakValueDictionary.TEnumerator.MoveNext: Boolean;
 var
   Obj: TObject;
@@ -1625,6 +1739,7 @@ begin
   Result := FTable.Count;
 end;
 
+{ a dead value counts as missing }
 function TWeakValueDictionary.Get(const Key: K; ADefault: TObject):
   TObject;
 var
@@ -1650,14 +1765,17 @@ begin
     FTable.RaiseKeyError(Key);
 end;
 
+{ the callback takes the entry out when the value dies }
 procedure TWeakValueDictionary.SetItem(const Key: K; Value: TObject);
 var
   I: Integer;
 begin
   I := FTable.Store(Key, WeakRefTo(Value, @FTable.Remove));
+  { the reference must know its entry }
   FTable.Moved(I);
 end;
 
+{ unlike the others this one also finds a dead value }
 procedure TWeakValueDictionary.Delete(const Key: K);
 begin
   if FTable.Find(Key) < 0 then
@@ -1672,6 +1790,7 @@ begin
     FTable.RaiseKeyError(Key);
 end;
 
+{ with a default, a missing key is no error }
 function TWeakValueDictionary.Pop(const Key: K; ADefault: TObject): TObject;
 var
   I: Integer;
@@ -1682,6 +1801,7 @@ begin
     FTable.Drop(I);
 end;
 
+{ the newest entry whose value lives }
 function TWeakValueDictionary.PopItem(out Key: K): TObject;
 var
   I: Integer;
@@ -1732,6 +1852,7 @@ begin
   Result := TWeakValueDictionary.Create(Self);
 end;
 
+{ the keys of living values }
 function TWeakValueDictionary.Keys: TKeys;
 var
   I, N: Integer;
@@ -1768,6 +1889,7 @@ begin
   SetLength(Result, N);
 end;
 
+{ the references themselves, dead ones included }
 function TWeakValueDictionary.ValueRefs: TWeakRefArray;
 var
   I, N: Integer;
@@ -1837,6 +1959,7 @@ begin
   Result := (Item <> nil) and (FTable.Find(WeakRefTo(Item)) >= 0);
 end;
 
+{ the set is a table of weak keys whose values mean nothing }
 procedure TWeakSet.Add(Item: TObject);
 begin
   FTable.Store(WeakRefTo(Item, @FTable.Remove), True);
@@ -1847,6 +1970,7 @@ begin
   FTable.Clear;
 end;
 
+{ any element; here the oldest one that lives }
 function TWeakSet.Pop: TObject;
 var
   I: Integer;
@@ -1860,6 +1984,7 @@ begin
   until Result <> nil;
 end;
 
+{ KeyError when it is missing; Discard does not mind }
 procedure TWeakSet.Remove(Item: TObject);
 var
   I: Integer;
@@ -1893,6 +2018,7 @@ begin
   SetLength(Result, N);
 end;
 
+{ from a list of the living elements }
 function TWeakSet.Copy: TWeakSet;
 begin
   Result := TWeakSet.Create(ToArray);
@@ -1919,8 +2045,10 @@ var
   Both: TWeakSet;
   Item: TObject;
 begin
+  { a set of the others makes the test for each element fast }
   Both := TWeakSet.Create(Other);
   try
+    { ToArray is a copy, so the set may change in the loop }
     for Item in ToArray do
       if not Both.Contains(Item) then
         Discard(Item);
@@ -1947,6 +2075,7 @@ begin
   end;
 end;
 
+{ the operations below leave the set as it is and return a new one }
 function TWeakSet.Union(const Other: array of TObject): TWeakSet;
 begin
   Result := Copy;
@@ -1976,6 +2105,7 @@ begin
   Result.SymmetricDifferenceUpdate(Other);
 end;
 
+{ every element of this set must be in Other }
 function TWeakSet.IsSubset(const Other: array of TObject): Boolean;
 var
   Others: TWeakSet;
@@ -1992,6 +2122,7 @@ begin
   end;
 end;
 
+{ every element of Other must be in this set }
 function TWeakSet.IsSuperset(const Other: array of TObject): Boolean;
 var
   I: Integer;
@@ -2002,6 +2133,7 @@ begin
   Result := True;
 end;
 
+{ no element of Other is in this set }
 function TWeakSet.IsDisjoint(const Other: array of TObject): Boolean;
 var
   I: Integer;
@@ -2012,11 +2144,13 @@ begin
   Result := True;
 end;
 
+{ the same number, and one within the other }
 function TWeakSet.SameAs(Other: TWeakSet): Boolean;
 begin
   Result := (Count = Other.Count) and IsSubset(Other.ToArray);
 end;
 
+{ the text of the underlying set of references }
 function TWeakSet.Repr: string;
 var
   I: Integer;
@@ -2043,6 +2177,7 @@ end;
 
 { ---- finalize ---- }
 
+{ a finalizer: it lives in the registry until it is called or detached }
 function NewFinalizer(Obj: TObject; Method: TFinalizeMethod;
   Proc: TFinalizeProc; Data: Pointer): IFinalizer;
 var
@@ -2051,15 +2186,18 @@ var
 begin
   F := TFinalizerObject.Create;
   Result := F;
+  { not in the registry yet }
   F.FIndex := -1;
   F.FInfo.Obj := Obj;
   F.FInfo.Method := Method;
   F.FInfo.Proc := Proc;
   F.FInfo.Data := Data;
   F.FAtExit := True;
+  { the death of the object calls Died }
   F.FRef := WeakRefTo(Obj, @F.Died);
   EnterCriticalSection(Lock);
   try
+    { the array is full: close the holes, then make room }
     if RegistryUsed = Length(Registry) then
     begin
       { without those that are dead, or larger }
@@ -2078,6 +2216,7 @@ begin
       RegistryUsed := N;
       SetLength(Registry, N * 2 + 16);
     end;
+    { enter it at the end; the registry now holds a reference }
     F.FIndex := RegistryUsed;
     Registry[RegistryUsed] := Result;
     Inc(RegistryUsed);
@@ -2107,23 +2246,29 @@ begin
   EnterCriticalSection(Lock);
   Result := FIndex >= 0;
   if Result then
+    { the hole keeps the order of the others }
     Registry[FIndex] := nil;
   FIndex := -1;
   LeaveCriticalSection(Lock);
+  { may free this object, so nothing may come after it }
   Self_ := nil;
 end;
 
+{ the callback of the weak reference }
 procedure TFinalizerObject.Died(const Ref: IWeakRef);
 begin
   if Ref <> nil then
     Call;
 end;
 
+{ calls the function, unless that was done before }
 function TFinalizerObject.Call: Boolean;
 var
   Kept: IFinalizer;
 begin
+  { stay alive during the call, after the registry has let go }
   Kept := Self;
+  { Unregister says yes to one caller only, so it runs once }
   Result := Kept.Alive and Unregister and not ShutDown;
   if not Result then
     Exit;
@@ -2133,6 +2278,7 @@ begin
     FInfo.Proc(FInfo.Data);
 end;
 
+{ the object and the function, while both are there }
 function TFinalizerObject.Peek(out Info: TFinalizeInfo): Boolean;
 begin
   Info := Default(TFinalizeInfo);
@@ -2141,6 +2287,7 @@ begin
     Info := FInfo;
 end;
 
+{ the same, and the finalizer is dead afterwards }
 function TFinalizerObject.Detach(out Info: TFinalizeInfo): Boolean;
 begin
   Result := Peek(Info) and Unregister;
@@ -2153,6 +2300,7 @@ begin
   Result := Detach(Info);
 end;
 
+{ it is alive while it stands in the registry }
 function TFinalizerObject.Alive: Boolean;
 begin
   Result := FIndex >= 0;
@@ -2168,6 +2316,7 @@ begin
   FAtExit := Value;
 end;
 
+{ the text of repr }
 function TFinalizerObject.Repr: string;
 var
   Obj: TObject;
@@ -2183,6 +2332,7 @@ begin
       AddressText(Obj) + '>';
 end;
 
+{ at the end of the program: calls those still alive, the newest first }
 procedure FinalizeAtExit;
 var
   I: Integer;
@@ -2190,6 +2340,7 @@ var
 begin
   repeat
     { new ones may come from what is called }
+    { search from the end each time }
     I := RegistryUsed - 1;
     while (I >= 0) and ((Registry[I] = nil) or not Registry[I].AtExit) do
       Dec(I);
@@ -2198,20 +2349,24 @@ begin
     F := Registry[I];
     try
       F.Call;
+    { the others still get their turn }
     except
       on E: Exception do
         WriteUnraisable(E);
     end;
   until False;
   F := nil;
+  { from here on nothing is called any more }
   ShutDown := True;
 end;
 
 initialization
   InitCriticalSection(Lock);
 finalization
+  { the finalizers go first, while everything else still works }
   FinalizeAtExit;
   Registry := nil;
+  { objects that are freed later must not come here any more }
   UnwatchAll;
   Objects.Free;
   Classes.Free;

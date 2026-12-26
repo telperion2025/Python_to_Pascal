@@ -135,6 +135,7 @@ const
 
 { ---- small helpers ---- }
 
+{ division that rounds down, for times before 1970 }
 function FloorDivI64(A, B: Int64): Int64;
 var
   Q, R: Int64;
@@ -146,6 +147,7 @@ begin
   Result := Q;
 end;
 
+{ the place after all items that are not larger than Value }
 function BisectRightI64(const Arr: TInt64Array; Value: Int64): Integer;
 var
   Lo, Hi, Mid: Integer;
@@ -163,12 +165,14 @@ begin
   Result := Lo;
 end;
 
+{ the file must have this many bytes at Pos }
 procedure RequireBytes(const Data: string; Pos, Count: Integer);
 begin
   if (Count < 0) or (Pos < 1) or (Pos + Count - 1 > Length(Data)) then
     raise EZoneInfoError.Create('Invalid TZif file: truncated data');
 end;
 
+{ numbers in a TZif file have the high byte first }
 function ReadI32BE(const Data: string; var Pos: Integer): Int64;
 var
   V: Int64;
@@ -177,6 +181,7 @@ begin
   V := (Int64(Ord(Data[Pos])) shl 24) or (Int64(Ord(Data[Pos + 1])) shl 16) or
     (Int64(Ord(Data[Pos + 2])) shl 8) or Int64(Ord(Data[Pos + 3]));
   Inc(Pos, 4);
+  { the sign, as two's complement }
   if V >= 2147483648 then
     Dec(V, 4294967296);
   Result := V;
@@ -213,6 +218,7 @@ end;
 
 { ---- POSIX TZ string rule (_DayOffset/_CalendarOffset/_TZStr) ---- }
 
+{ the days from 1970 to the last day of the year before }
 function PostEpochDaysBeforeYear(Year: Integer): Int64;  { entry point }
 var
   Y: Int64;
@@ -222,17 +228,20 @@ begin
     FloorDivI64(Y, 400) - EPOCH_ORDINAL;
 end;
 
+{ _DayOffset.year_to_epoch: a rule with the number of a day }
 function DayRuleYearToEpoch(const R: TZoneTransRule; Year: Integer): Int64;
 var
   D: Int64;
 begin
   D := R.DayNum;
+  { "J" days never count 29 February }
   if R.Julian and (D >= 59) and IsLeapYear(Year) then
     Inc(D);
   Result := (PostEpochDaysBeforeYear(Year) + D) * 86400 +
     Int64(R.Hour) * 3600 + Int64(R.Minute) * 60 + R.Second;
 end;
 
+{ _CalendarOffset.year_to_epoch: "the third Sunday of March" }
 function CalendarRuleYearToEpoch(const R: TZoneTransRule;
   Year: Integer): Int64;
 const
@@ -243,8 +252,10 @@ var
 begin
   FirstDay := DateWeekday(DateCreate(Year, R.Month, 1));  { Monday=0 }
   DaysInMonth := DateTimeX.DaysInMonth(Year, R.Month);
+  { the first such weekday of the month, then go on by weeks }
   MonthDay := (((R.Weekday - (FirstDay + 1)) mod 7) + 7) mod 7 + 1;
   MonthDay := MonthDay + (R.Week - 1) * 7;
+  { week 5 means the last one, which can be the fourth }
   if MonthDay > DaysInMonth then
     MonthDay := MonthDay - 7;
   OrdinalEpoch := Integer(PostEpochDaysBeforeYear(Year)) +
@@ -254,6 +265,7 @@ begin
     Int64(R.Hour) * 3600 + Int64(R.Minute) * 60 + R.Second;
 end;
 
+{ the time of the change in local time, as seconds since 1970 }
 function RuleYearToEpoch(const R: TZoneTransRule; Year: Integer): Int64;
 begin
   if R.Kind = rkCalendar then
@@ -262,6 +274,7 @@ begin
     Result := DayRuleYearToEpoch(R, Year);
 end;
 
+{ the two changes of a year: start and end of summer time }
 procedure RuleTransitions(const Rule: TZoneTzRule; Year: Integer;
   out StartTs, EndTs: Int64);
 begin
@@ -269,6 +282,7 @@ begin
   EndTs := RuleYearToEpoch(Rule.EndRule, Year);
 end;
 
+{ what holds at a local time, after the last change in the file }
 function RuleInfoForLocal(const Rule: TZoneTzRule; Ts: Int64;
   Year, Fold: Integer): TZoneTtInfo;
 var
@@ -276,10 +290,13 @@ var
   IsDst: Boolean;
 begin
   RuleTransitions(Rule, Year, StartTs, EndTs);
+  { fold tells which of two equal times is meant when the clock went back; }
   if Fold = Ord(Rule.DstDiffSec >= 0) then
+    { so the end moves by the difference, or else the start does }
     EndTs := EndTs - Rule.DstDiffSec
   else
     StartTs := StartTs + Rule.DstDiffSec;
+  { in the south summer time goes over the new year }
   if StartTs < EndTs then
     IsDst := (StartTs <= Ts) and (Ts < EndTs)
   else
@@ -290,6 +307,7 @@ begin
     Result := Rule.Std;
 end;
 
+{ the same for a time in UTC, which also gives the fold }
 function RuleInfoForUtc(const Rule: TZoneTzRule; Ts: Int64;
   Year: Integer; out Fold: Integer): TZoneTtInfo;
 var
@@ -297,12 +315,14 @@ var
   IsDst: Boolean;
 begin
   RuleTransitions(Rule, Year, StartTs, EndTs);
+  { each change happens in the offset that held before it }
   StartTs := StartTs - Rule.Std.UtcOffSec;
   EndTs := EndTs - Rule.Dst.UtcOffSec;
   if StartTs < EndTs then
     IsDst := (StartTs <= Ts) and (Ts < EndTs)
   else
     IsDst := not ((EndTs <= Ts) and (Ts < StartTs));
+  { the hour that comes twice follows the change that sets the clock back }
   if Rule.DstDiffSec > 0 then
   begin
     AmbigStart := EndTs;
@@ -322,11 +342,13 @@ end;
 
 { ---- TZ string parsing (_parse_tz_str transliteration, no regex) ---- }
 
+{ all but digits, signs and the characters with a meaning }
 function IsAbbrChar(C: AnsiChar): Boolean;
 begin
   Result := not (C in ['<', ':', '.', '+', '-']) and not (C in ['0'..'9']);
 end;
 
+{ a name, or a name in angle brackets which may have digits and signs }
 function TryParseAbbr(const S: string; var P: Integer;
   out Abbr: string): Boolean;
 var
@@ -380,6 +402,7 @@ begin
   if (P > Length(S)) or not (S[P] in ['0'..'9', '+', '-']) then
     Exit;
   SignCh := #0;
+  { without a sign the zone lies west of Greenwich }
   if S[P] in ['+', '-'] then
   begin
     SignCh := S[P];
@@ -398,6 +421,7 @@ begin
     P := StartPos;
     Exit;
   end;
+  { minutes and seconds only when both digits are there }
   M := 0;
   Sec := 0;
   if (P + 2 <= Length(S)) and (S[P] = ':') and
@@ -412,15 +436,18 @@ begin
       Inc(P, 3);
     end;
   end;
+  { the caller changes this text into the message that it needs }
   if H > 24 then
     raise EZoneInfoError.Create('OFFSET_HOURS_SENTINEL');
   V := H * 3600 + M * 60 + Sec;
+  { POSIX counts west as positive, Python east }
   if SignCh <> '-' then
     V := -V;
   TotalSec := V;
   Result := True;
 end;
 
+{ all characters from StartPos to EndPos must be digits }
 function TryParseUint(const S: string; StartPos, EndPos: Integer;
   out Value: Integer): Boolean;
 var
@@ -439,6 +466,7 @@ begin
   Result := True;
 end;
 
+{ the time of a change; up to 167 hours, so it can be on another day }
 procedure ParseTransitionTime(const S: string;
   out H, M, Sec: Integer);  { entry point }
 var
@@ -482,6 +510,7 @@ begin
       Inc(P, 3);
     end;
   end;
+  { nothing may follow }
   if P <= Length(S) then
     raise EZoneInfoError.Create('Invalid time: ' + S);
   if HH > 167 then
@@ -497,6 +526,7 @@ begin
   end;
 end;
 
+{ the day of a change and its time, "M3.2.0/2" or "J60" }
 procedure ParseDstStartEnd(const DstStr: string;
   out Rule: TZoneTransRule);  { entry point }
 var
@@ -504,6 +534,7 @@ var
   Julian: Boolean;
   DatePart, TimePart: string;
 begin
+  { the time is 2 o'clock unless the text has one }
   Rule.Kind := rkDay;
   Rule.DayNum := 0;
   Rule.Julian := False;
@@ -536,6 +567,7 @@ begin
       Inc(P);
       Inc(Count);
     end;
+    { exactly the pattern: week and weekday have one digit each }
     if (Count = 0) or (P + 3 <> Length(DatePart)) or
       not (DatePart[P + 1] in ['0'..'9']) or
       not (DatePart[P + 3] in ['0'..'9']) then
@@ -554,6 +586,7 @@ begin
     Rule.Week := V2;
     Rule.Weekday := V3;
   end
+  { a day of the year: from 1 with a J, else from 0 }
   else
   begin
     Julian := (Length(DatePart) >= 1) and (DatePart[1] = 'J');
@@ -588,6 +621,7 @@ type
     Rule: TZoneTzRule;
   end;
 
+{ a whole TZ string: names, offsets and the rules of the changes }
 function ParseTzStr(const TzStr: string): TTzStrParseResult;  { entry point }
 var
   Comma, P: Integer;
@@ -602,6 +636,7 @@ begin
   Result.StaticInfo.DstOffSec := 0;
   Result.StaticInfo.IsDst := False;
   Result.StaticInfo.Abbrev := '';
+  { before the comma the names, behind it the rules }
   Comma := Pos(',', TzStr);
   if Comma > 0 then
   begin
@@ -624,6 +659,7 @@ begin
   if (P <= Length(OffsetPart)) and
     (OffsetPart[P] in ['0'..'9', '+', '-']) then
   begin
+    { the message must name the whole string }
     try
       HasStdOff := TryParseOffsetToken(OffsetPart, P, StdOff);
     except
@@ -635,6 +671,7 @@ begin
           raise;
       end;
     end;
+    { a second name is that of summer time }
     if HasStdOff and (P <= Length(OffsetPart)) then
     begin
       if TryParseAbbr(OffsetPart, P, DstAbbr) then
@@ -658,12 +695,15 @@ begin
       end;
     end;
   end;
+  { something is left that fits nowhere }
   if P <= Length(OffsetPart) then
     raise EZoneInfoError.Create(TzStr + ' is not a valid TZ string');
   if DstAbbr <> '' then
   begin
+    { one hour more than the standard time by default }
     if not HasDstOff then
       DstOff := StdOff + 3600;
+    { summer time without rules is an error here }
     if RestPart = '' then
       raise EZoneInfoError.Create('Missing transition rules: ' + TzStr);
     Comma2 := Pos(',', RestPart);
@@ -677,6 +717,7 @@ begin
       StartStr := RestPart;
       EndStr := '';
     end;
+    { an error in a rule is reported for the whole string }
     try
       ParseDstStartEnd(StartStr, Result.Rule.StartRule);
       ParseDstStartEnd(EndStr, Result.Rule.EndRule);
@@ -695,6 +736,7 @@ begin
     Result.Rule.Dst.Abbrev := DstAbbr;
     Result.Rule.DstDiffSec := DstOff - StdOff;
   end
+  { rules without summer time make no sense }
   else if RestPart <> '' then
     raise EZoneInfoError.Create(
       'Transition rule present without DST: ' + TzStr)
@@ -715,6 +757,7 @@ type
     IsUtCnt, IsStdCnt, LeapCnt, TimeCnt, TypeCnt, CharCnt: Int64;
   end;
 
+{ the header before each block of data }
 function ReadTzifHeader(const Data: string; var Pos: Integer): TTzifHeader;
 var
   VByte: Integer;
@@ -732,6 +775,7 @@ begin
     Result.Version := VByte - Ord('0')
   else
     Result.Version := VByte;
+  { 15 bytes that are not used }
   Inc(Pos, 15);
   Result.IsUtCnt := ReadI32BE(Data, Pos);
   Result.IsStdCnt := ReadI32BE(Data, Pos);
@@ -739,6 +783,7 @@ begin
   Result.TimeCnt := ReadI32BE(Data, Pos);
   Result.TypeCnt := ReadI32BE(Data, Pos);
   Result.CharCnt := ReadI32BE(Data, Pos);
+  { no count can be negative }
   if (Result.IsUtCnt < 0) or (Result.IsStdCnt < 0) or
     (Result.LeapCnt < 0) or (Result.TimeCnt < 0) or
     (Result.TypeCnt < 0) or (Result.CharCnt < 0) then
@@ -757,12 +802,14 @@ begin
       'Invalid TZif file: unterminated abbreviation');
 end;
 
+{ the same offset, difference and name }
 function TtiEqual(const A, B: TZoneTtInfo): Boolean;
 begin
   Result := (A.UtcOffSec = B.UtcOffSec) and (A.DstOffSec = B.DstOffSec) and
     (A.Abbrev = B.Abbrev);
 end;
 
+{ _common.load_data and the constructor of ZoneInfo }
 function ZoneInfoParseTzif(const Data: string;
   const Key: string): TZoneInfo;  { entry point }
 var
@@ -786,10 +833,12 @@ var
 begin
   Pos := 1;
   Header := ReadTzifHeader(Data, Pos);
+  { version 1 has times of 4 bytes only }
   if Header.Version = 1 then
     TimeSize := 4
   else
   begin
+    { otherwise a second block follows with 8 bytes; skip the first one }
     TimeSize := 8;
     Skip := Header.TimeCnt * 5 + Header.TypeCnt * 6 + Header.CharCnt +
       Header.LeapCnt * 8 + Header.IsStdCnt + Header.IsUtCnt;
@@ -802,6 +851,7 @@ begin
   ChC := Integer(Header.CharCnt);
   SetLength(TransUtc, TC);
   SetLength(TransIdx, TC);
+  { the times of the changes, then the type of each one }
   for I := 0 to TC - 1 do
   begin
     if TimeSize = 4 then
@@ -814,6 +864,7 @@ begin
   SetLength(UtcOffs, TyC);
   SetLength(IsDsts, TyC);
   SetLength(AbbrInds, TyC);
+  { the types: offset, summer time or not, place of the name }
   for I := 0 to TyC - 1 do
   begin
     UtcOffs[I] := Integer(ReadI32BE(Data, Pos));
@@ -823,6 +874,7 @@ begin
   RequireBytes(Data, Pos, ChC);
   AbbrChars := Copy(Data, Pos, ChC);
   Inc(Pos, ChC);
+  { the names lie in one text, with a zero byte behind each }
   SetLength(TtList, TyC);
   for I := 0 to TyC - 1 do
   begin
@@ -836,8 +888,10 @@ begin
     TtList[I].DstOffSec := 0;
   end;
   TzStr := '';
+  { behind the second block stands a TZ string for later years }
   if Header.Version >= 2 then
   begin
+    { skip what this unit doesn't need: leap seconds and two lists }
     Skip := Header.IsUtCnt + Header.IsStdCnt + Header.LeapCnt * 12;
     Inc(Pos, Integer(Skip));
     RequireBytes(Data, Pos, 1);
@@ -852,7 +906,9 @@ begin
   end;
 
   { _utcoff_to_dstoff }
+  { how much summer time adds is not in the file: take it from the }
   SetLength(DstOffs, TyC);
+  { standard time before or after }
   for I := 0 to TyC - 1 do
     DstOffs[I] := 0;
   DstCnt := 0;
@@ -861,8 +917,10 @@ begin
       Inc(DstCnt);
   DstFound := 0;
   CompletedWithoutBreak := True;
+  { look at each change to a summer time not yet known }
   for I := 1 to TC - 1 do
   begin
+    { all are known }
     if DstCnt = DstFound then
     begin
       CompletedWithoutBreak := False;
@@ -878,8 +936,10 @@ begin
       Continue;
     DstOff := 0;
     CompIdx := TransIdx[I - 1];
+    { the time before was standard time: that gives the difference }
     if not IsDsts[CompIdx] then
       DstOff := UtcOffs[Idx] - UtcOffs[CompIdx];
+    { no difference: try the one that comes after }
     if (DstOff = 0) and (Idx < TyC - 1) then
     begin
       CompIdx := TransIdx[I + 1];
@@ -896,6 +956,7 @@ begin
       DstOffs[Idx] := DstOff;
     end;
   end;
+  { what is still unknown is taken as one hour }
   if CompletedWithoutBreak then
   begin
     for I := 0 to TyC - 1 do
@@ -905,6 +966,7 @@ begin
   for I := 0 to TyC - 1 do
     TtList[I].DstOffSec := DstOffs[I];
 
+  { the times of the changes and what holds after each }
   Result.Key := Key;
   Result.TransUtc := TransUtc;
   SetLength(Result.TransTti, TC);
@@ -917,12 +979,15 @@ begin
   end;
 
   { _ts_to_local }
+  { the times of the changes on the local clock, once for each fold: one }
   SetLength(Result.TransLocal[0], TC);
+  { with the larger and one with the smaller of the offsets around it }
   SetLength(Result.TransLocal[1], TC);
   if TC > 0 then
   begin
     if TyC > 1 then
     begin
+      { before the first change the first type holds }
       Off0 := UtcOffs[0];
       Off1 := UtcOffs[TransIdx[0]];
       if Off1 > Off0 then
@@ -968,6 +1033,7 @@ begin
     end;
   end;
 
+  { what holds after the last change: rules, or one offset for ever }
   { _tz_after }
   Result.TzAfterIsRule := False;
   if TzStr <> '' then
@@ -981,6 +1047,7 @@ begin
     else
       Result.TzAfter := TzParsed.StaticInfo;
   end
+  { no string: the last state goes on }
   else
   begin
     if (TC = 0) and (TyC = 0) then
@@ -992,6 +1059,7 @@ begin
   end;
 
   { _fixed_offset }
+  { a zone that never changes can answer without a date }
   if (TyC > 1) or Result.TzAfterIsRule then
     Result.FixedOffset := False
   else if TyC = 0 then
@@ -1002,6 +1070,7 @@ end;
 
 { ---- timestamps / lookup ---- }
 
+{ the local time as if it were UTC, in seconds since 1970 }
 function ZoneInfoWallSeconds(const Dt: TDateTimeRec): Int64;
 begin
   Result := (Int64(DateOrdinal(Dt.Date)) - EPOCH_ORDINAL) * 86400 +
@@ -1009,6 +1078,7 @@ begin
     Dt.Time.Second;
 end;
 
+{ the reverse, for years 1 to 9999 }
 function ZoneInfoDateTimeFromWallSeconds(WallTs: Int64;
   Microsecond: Integer): TDateTimeRec;
 var
@@ -1029,6 +1099,7 @@ begin
   Result.OffsetMicroseconds := 0;
 end;
 
+{ _find_trans: before, within or after the changes in the file }
 function FindTrans(const Z: TZoneInfo; Ts: Int64;
   Year, Fold: Integer): TZoneTtInfo;
 var
@@ -1048,17 +1119,20 @@ begin
   end
   else
   begin
+    { the last change that is not later }
     Idx := BisectRightI64(Lt, Ts) - 1;
     Result := Z.TransTti[Idx];
   end;
 end;
 
+{ utcoffset, dst and tzname of a local time, all in one }
 function ZoneInfoInfoForLocal(const Z: TZoneInfo;
   const Local: TDateTimeRec; Fold: Integer): TZoneTtInfo;
 begin
   Result := FindTrans(Z, ZoneInfoWallSeconds(Local), Local.Date.Year, Fold);
 end;
 
+{ the same without a date; False when that depends on the date }
 function ZoneInfoFixedInfo(const Z: TZoneInfo;
   out Info: TZoneTtInfo): Boolean;
 begin
@@ -1074,6 +1148,7 @@ begin
   end;
 end;
 
+{ fromutc }
 function ZoneInfoUtcToLocal(const Z: TZoneInfo;
   UtcTs: Int64): TZoneLocalResult;
 var
@@ -1084,11 +1159,13 @@ var
 begin
   NumTrans := Length(Z.TransUtc);
   Fold := 0;
+  { before the first change }
   if (NumTrans >= 1) and (UtcTs < Z.TransUtc[0]) then
   begin
     Info := Z.TtiBefore;
     Fold := 0;
   end
+  { after the last one, where the rules hold }
   else if ((NumTrans = 0) or (UtcTs > Z.TransUtc[NumTrans - 1])) and
     Z.TzAfterIsRule then
   begin
@@ -1102,6 +1179,7 @@ begin
   end
   else
   begin
+    { the last change and what held before it }
     Idx := BisectRightI64(Z.TransUtc, UtcTs);
     if (NumTrans > 1) and (UtcTs >= Z.TransUtc[1]) then
     begin
@@ -1118,6 +1196,8 @@ begin
       PrevInfo := Z.TtiBefore;
       Info := Z.TransTti[0];
     end;
+    { fold: less time has passed since the change than the clock was set back
+      }
     Fold := Ord(Int64(PrevInfo.UtcOffSec) - Info.UtcOffSec >
       UtcTs - Z.TransUtc[Idx - 1]);
   end;
@@ -1130,6 +1210,7 @@ begin
   Result.Fold := Fold;
 end;
 
+{ the reverse: take away the offset of the local time }
 function ZoneInfoLocalToUtc(const Z: TZoneInfo;
   const Local: TDateTimeRec; Fold: Integer): TZoneUtcResult;
 begin
@@ -1143,6 +1224,7 @@ var
   FTzPathOverride: TStringArray;
   FHasTzPathOverride: Boolean;
 
+{ posixpath.normpath: without "." and "..", and with single slashes }
 function PosixNormPath(const P: string): string;
 var
   I, Start, PartLen, StackLen: Integer;
@@ -1168,6 +1250,7 @@ begin
         { skip }
       else if Part = '..' then
       begin
+        { one part back, but not above the root }
         if (Length(Parts) > 0) and (Parts[High(Parts)] <> '..') then
           SetLength(Parts, Length(Parts) - 1)
         else if not Absolute then
@@ -1188,6 +1271,7 @@ begin
   Res := '';
   if Absolute then
     Res := '/';
+  { put the parts together again }
   for I := 0 to StackLen - 1 do
   begin
     if I > 0 then
@@ -1199,6 +1283,7 @@ begin
   Result := Res;
 end;
 
+{ a key must not lead out of the folder of the zones }
 procedure ValidateTzKey(const Path: string);  { entry point }
 var
   Norm, Resolved: string;
@@ -1207,9 +1292,11 @@ begin
     raise EZoneInfoError.CreateFmt(
       'ZoneInfo keys may not be absolute paths, got: %s', [Path]);
   Norm := PosixNormPath(Path);
+  { a path that is not normal would have changed its length }
   if Length(Norm) <> Length(Path) then
     raise EZoneInfoError.CreateFmt(
       'ZoneInfo keys must be normalized relative paths, got: %s', [Path]);
+  { "_" stands for the folder: the path must still begin with it }
   Resolved := PosixNormPath('_/' + Norm);
   if Copy(Resolved, 1, 2) <> '_/' then
     raise EZoneInfoError.CreateFmt(
@@ -1217,6 +1304,7 @@ begin
       [Path]);
 end;
 
+{ split(Sep), which keeps empty parts }
 function SplitChar(const S: string; Sep: AnsiChar): TStringArray;
 var
   I, Start: Integer;
@@ -1258,6 +1346,7 @@ begin
 end;
 {$ENDIF}
 
+{ ResetTzPath first, then the variable, then the usual folders }
 function ZoneInfoGetTzPath: TStringArray;
 var
   EnvVal: string;
@@ -1277,9 +1366,11 @@ begin
   if Found then
   begin
     if EnvVal = '' then
+      { set but empty: no folder at all }
       Exit(nil);
     Raw := SplitChar(EnvVal, ':');
     Filtered := nil;
+    { relative paths are left out }
     for I := 0 to High(Raw) do
       if (Length(Raw[I]) > 0) and (Raw[I][1] = '/') then
       begin
@@ -1313,6 +1404,7 @@ begin
 {$ENDIF}
 end;
 
+{ reset_tzpath: all paths must be absolute }
 procedure ZoneInfoResetTzPath(const Paths: array of string);
 var
   I: Integer;
@@ -1334,6 +1426,7 @@ begin
   FHasTzPathOverride := True;
 end;
 
+{ the bytes of a file }
 function ReadWholeFile(const Path: string): string;
 var
   Stream: TFileStream;
@@ -1350,11 +1443,13 @@ begin
   end;
 end;
 
+{ ZoneInfo.from_file }
 function ZoneInfoFromFile(const Path, Key: string): TZoneInfo;
 begin
   Result := ZoneInfoParseTzif(ReadWholeFile(Path), Key);
 end;
 
+{ the path of a key within a folder of the search path }
 function JoinTzPath(const Dir, Key: string): string;
 begin
   if (Length(Dir) > 0) and (Dir[Length(Dir)] = '/') then
@@ -1373,6 +1468,7 @@ var
   GCacheKeys: TStringArray;
   GCacheZones: array of TZoneInfo;
 
+{ the place of a key in the cache, or -1 }
 function CacheIndex(const Key: string): Integer;
 var
   I: Integer;
@@ -1393,6 +1489,7 @@ var
 begin
   ValidateTzKey(Key);
   TzPath := ZoneInfoGetTzPath;
+  { the first folder with such a file wins }
   for I := 0 to High(TzPath) do
   begin
     Path := JoinTzPath(TzPath[I], Key);
@@ -1438,6 +1535,7 @@ begin
     I := CacheIndex(OnlyKeys[K]);
     if I < 0 then
       Continue;
+    { close the gap in both lists }
     for J := I to High(GCacheKeys) - 1 do
     begin
       GCacheKeys[J] := GCacheKeys[J + 1];
@@ -1448,6 +1546,7 @@ begin
   end;
 end;
 
+{ insertion sort }
 procedure SortStringsInPlace(var A: TStringArray);
 var
   I, J: Integer;
@@ -1466,6 +1565,7 @@ begin
   end;
 end;
 
+{ adds the keys of all zone files in a folder and those below it }
 procedure WalkTzDir(const Root, Dir, RelPrefix: string; IsRoot: Boolean;
   var Zones: TStringArray);
 var
@@ -1487,6 +1587,7 @@ begin
       IsDir := (SR.Attr and faDirectory) <> 0;
       if IsDir then
       begin
+        { these two hold the same zones once more }
         IsSpecial := IsRoot and ((Name = 'right') or (Name = 'posix'));
         if not IsSpecial then
           WalkTzDir(Root, Dir + Name + '/', RelPrefix + Name + '/', False,
@@ -1495,12 +1596,14 @@ begin
       else
       begin
         RelKey := RelPrefix + Name;
+        { another folder may have given the key already }
         Duplicate := False;
         for I := 0 to High(Zones) do
           if Zones[I] = RelKey then
             Duplicate := True;
         if not Duplicate and (RelKey <> '') then
         begin
+          { only files that begin with the mark of a zone file }
           try
             F := TFileStream.Create(Dir + Name, fmOpenRead);
             try
@@ -1525,6 +1628,7 @@ begin
   FindClose(SR);
 end;
 
+{ available_timezones, sorted here }
 function ZoneInfoAvailable: TStringArray;
 var
   TzPath: TStringArray;

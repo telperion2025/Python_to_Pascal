@@ -157,6 +157,7 @@ var
   Cache: array of TCachedDirectory = nil;
   CacheGuard: TRTLCriticalSection;
 
+{ the names that Python shows for these errors }
 function EZipImportError.PyName: string;
 begin
   Result := 'ZipImportError';
@@ -167,6 +168,7 @@ begin
   Result := 'error';
 end;
 
+{ an error with the name and the path that ImportError carries }
 function ZipError(const Msg, Name, Path: string): EZipImportError;
 begin
   Result := EZipImportError.Create(Msg);
@@ -180,6 +182,7 @@ constructor TZipDirectory.Create;
 begin
   inherited Create;
   FNames := TStringList.Create;
+  { compare names byte by byte, as Python compares texts }
   FNames.CaseSensitive := True;
   FNames.UseLocale := False;
   FNames.Sorted := True;
@@ -191,6 +194,7 @@ begin
   inherited Destroy;
 end;
 
+{ dict[name] = entry; the entries keep the order in which they came }
 procedure TZipDirectory.SetItem(const Name: string;
   const Entry: TZipTocEntry);
 var
@@ -204,6 +208,7 @@ begin
     N := FNames.Count;
     if N >= Length(FEntries) then
       SetLength(FEntries, 2 * N + 8);
+    { the number of the entry travels as the object of the name }
     FNames.AddObject(Name, TObject(PtrInt(N)));
   end;
   FEntries[N] := Entry;
@@ -227,6 +232,7 @@ begin
     Entry := Default(TZipTocEntry);
 end;
 
+{ in the order of the archive, not in that of the sorted list }
 function TZipDirectory.Names: TStringArray;
 var
   I: Integer;
@@ -237,6 +243,7 @@ begin
     Result[PtrInt(FNames.Objects[I])] := FNames[I];
 end;
 
+{ the place of an archive in the cache; the caller holds the lock }
 function CacheIndex(const Archive: string): Integer;
 begin
   for Result := 0 to High(Cache) do
@@ -282,6 +289,7 @@ begin
     end
     else if I >= 0 then
     begin
+      { close the gap }
       for J := I + 1 to High(Cache) do
         Cache[J - 1] := Cache[J];
       SetLength(Cache, Length(Cache) - 1);
@@ -329,6 +337,7 @@ var
 begin
   Result := '';
   Got := 0;
+  { a read can give less than was asked for }
   while Got < Count do
   begin
     if Count - Got > 1 shl 20 then
@@ -345,6 +354,7 @@ begin
 end;
 
 { _unpack_uint16 and _unpack_uint32 at an offset from 0 }
+{ numbers in a zip file have the low byte first }
 function U16(const S: RawByteString; At: Integer): Word;
 begin
   Result := Ord(S[At + 1]) or Ord(S[At + 2]) shl 8;
@@ -363,6 +373,7 @@ begin
     Move(S[1], Result[0], Length(S));
 end;
 
+{ the last place of Sub in S, from 1; 0 when it is not there }
 function RFindBytes(const Sub, S: RawByteString): Integer;
 begin
   Result := Length(S) - Length(Sub) + 1;
@@ -386,6 +397,7 @@ var
   Flags: Word;
   Entry: TZipTocEntry;
 
+  { the error for all failures while reading }
   function CannotRead: EZipImportError;
   begin
     Result := ZipError('can''t read Zip file: ' + Quoted, '', Archive);
@@ -412,6 +424,7 @@ var
   end;
 
 begin
+  { the path as it stands in the messages }
   Quoted := PythonReprStr(Archive);
   try
     Fd := OpenArchive(Archive);
@@ -419,6 +432,7 @@ begin
     on EPyOSError do
       raise ZipError('can''t open Zip file: ' + Quoted, '', Archive);
   end;
+  { the end record is the last thing in the file, if there is no comment }
   try
     HeaderPosition := Seek(-EndCentralDirSize, 2);
     Buffer := Read(EndCentralDirSize);
@@ -428,6 +442,7 @@ begin
     begin
       { Bad: End of Central Dir signature
         Check if there's a comment. }
+      { with a comment it lies somewhere in the last 64 KB }
       FileSize := Seek(0, 2);
       CommentStart := FileSize - MaxCommentLen - EndCentralDirSize;
       if CommentStart < 0 then
@@ -449,7 +464,9 @@ begin
     if HeaderPosition < HeaderOffset then
       raise ZipError('bad central directory offset: ' + Quoted, '',
         Archive);
+    { the directory ends where the end record begins }
     Dec(HeaderPosition, HeaderSize);
+    { more than 0 when something stands in front of the archive }
     ArcOffset := HeaderPosition - HeaderOffset;
     if ArcOffset < 0 then
       raise ZipError('bad central directory size or offset: ' + Quoted, '',
@@ -477,6 +494,7 @@ begin
       Entry.DataSize := U32(Buffer, 20);
       Entry.FileSize := U32(Buffer, 24);
       NameSize := U16(Buffer, 28);
+      { the length of name, extra field and comment together }
       HeaderSize := NameSize + U16(Buffer, 30) + U16(Buffer, 32);
       FileOffset := U32(Buffer, 42);
       if FileOffset > HeaderOffset then
@@ -499,6 +517,7 @@ begin
       {$IFDEF WINDOWS}
       Name := StringReplace(Name, '/', PathSep, [rfReplaceAll]);
       {$ENDIF}
+      { the path of a file is the archive's path with its name behind }
       Entry.Path := ImportPathJoin([Archive, Name]);
       Files.SetItem(Name, Entry);
       Inc(Count);
@@ -518,6 +537,7 @@ var
   Chunk: array[0..16383] of Byte;
 begin
   Result := '';
+  { -15: data without a header }
   FillChar(Strm, SizeOf(Strm), 0);
   Ret := inflateInit2_(Strm, -15, zlibVersion, SizeOf(Strm));
   if Ret <> Z_OK then
@@ -539,6 +559,7 @@ begin
         SetLength(Result, Length(Result) + Got);
         Move(Chunk[0], Result[Length(Result) - Got + 1], Got);
       end;
+    { Z_OK means that there may be more }
     until (Ret <> Z_OK);
     if Ret = Z_STREAM_END then
       Exit;
@@ -576,6 +597,7 @@ var
   end;
 
 begin
+  { the archive is opened again for each file }
   Quoted := PythonReprStr(FArchive);
   Fd := OpenArchive(FArchive);
   try
@@ -587,6 +609,7 @@ begin
     if Copy(Buffer, 1, 4) <> 'PK'#3#4 then
       { Bad: Local File Header }
       raise ZipError('bad local file header: ' + Quoted, '', FArchive);
+    { name and extra field stand between the header and the data }
     { Start of file data }
     Seek(Entry.FileOffset + 30 + U16(Buffer, 26) + U16(Buffer, 28));
     Data := ReadBytes(Fd, Entry.DataSize);
@@ -599,6 +622,7 @@ begin
     { data is not compressed }
     Exit(ToBytes(Data));
   { Decompress with zlib }
+  { the message about zlib is the one of Python in verbose mode }
   VerboseMessage('zipimport: zlib available');
   Result := ToBytes(Inflate15(Data));
 end;
@@ -627,12 +651,15 @@ var
   Tm: TTmRec;
 begin
   FillChar(Tm, SizeOf(Tm), 0);
+  { DOS counts years from 1980, C from 1900 }
   Tm.Year := (D shr 9) + 80;
   Tm.Mon := ((D shr 5) and $0F) - 1;
   Tm.MDay := D and $1F;
   Tm.Hour := T shr 11;
   Tm.Min := (T shr 5) and $3F;
+  { seconds are stored in steps of two }
   Tm.Sec := (T and $1F) * 2;
+  { let the library find out about summer time }
   Tm.IsDst := -1;
   Result := c_mktime(Tm);
 end;
@@ -655,7 +682,9 @@ begin
   Rest := StringReplace(Rest, '/', PathSep, [rfReplaceAll]);
   {$ENDIF}
   Parts := nil;
+  { the path may go on inside of the archive: take parts off its end until }
   repeat
+    { a file is found }
     try
       St := OsStat(Rest);
       Found := True;
@@ -663,6 +692,7 @@ begin
       on EPyOSError do
         Found := False;
     end;
+    { only a regular file can be an archive }
     if Found then
     begin
       { it exists; stat.S_ISREG }
@@ -674,11 +704,13 @@ begin
     { On Windows a ValueError is raised for too long paths. Back up one path
       element. }
     ImportPathSplit(Rest, Head, Tail);
+    { nothing left to take off }
     if Head = Rest then
       raise ZipError('not a Zip file', '', Rest);
     Rest := Head;
     Insert(Tail, Parts, 0);
   until False;
+  { read each archive only once }
   if not CachedDirectory(Rest, FFiles) then
   begin
     FFiles := ReadDirectory(Rest);
@@ -687,6 +719,7 @@ begin
   FArchive := Rest;
   { a prefix directory following the ZIP file path. }
   FPrefix := '';
+  { the parts taken off lead to the folder within the archive }
   for I := 0 to High(Parts) do
     if Parts[I] <> '' then
       FPrefix := FPrefix + Parts[I] + PathSep;
@@ -698,6 +731,7 @@ function TZipImporter.ModulePath(const Fullname: string): string;
 var
   I: Integer;
 begin
+  { only the last name counts, for the prefix holds the packages }
   I := Length(Fullname);
   while (I > 0) and (Fullname[I] <> '.') do
     Dec(I);
@@ -713,6 +747,7 @@ var
 begin
   IsPkg := False;
   Path := ModulePath(Fullname);
+  { the first suffix that the archive has decides }
   for I := 0 to High(SearchOrder) do
     if FFiles.Contains(Path + SearchOrder[I].Suffix) then
     begin
@@ -729,6 +764,7 @@ var
   Path: string;
   Locations: ISearchPath;
 begin
+  { a module or a package of its own }
   if ModuleInfo(Fullname, IsPkg) then
     Exit(SpecFromLoader(Fullname, Self, '', IsPkg));
   { Not a module or regular package. See if this is a directory, and therefore
@@ -757,6 +793,7 @@ var
   HasSource: Boolean;
   Mtime: Int64;
 
+  { a number of four bytes in the header of the file }
   function Stored(At: Integer): LongWord;
   begin
     Result := LongWord(Data[At]) or LongWord(Data[At + 1]) shl 8 or
@@ -764,11 +801,14 @@ var
   end;
 
 begin
+  { checks the magic number and gives the flags }
   Flags := ClassifyPyc(Data, Fullname, FullPath);
   { strip 'c' from *.pyc }
   HasSource := FFiles.TryGet(Copy(FullPath, 1, Length(FullPath) - 1),
     Source);
+  { bit 0: the file is checked by a hash and not by its time }
   if Flags and 1 <> 0 then
+  { bit 1: the hash must be checked }
   begin
     if HasSource and (CheckHashBasedPycs <> 'never') and
       ((Flags and 2 <> 0) or (CheckHashBasedPycs = 'always')) then
@@ -777,6 +817,7 @@ begin
   end
   else if HasSource then
   begin
+    { otherwise by time and size of the source }
     Mtime := ParseDosTime(Source.Date, Source.Time);
     StoredTime := Stored(8);
     StoredSize := Stored(12);
@@ -790,6 +831,7 @@ begin
       Exit(nil);
     end;
   end;
+  { the code begins behind 16 bytes of header }
   Result := UnmarshalCode(Copy(Data, 16, MaxInt), Pathname);
   if Result = nil then
     raise EPyTypeError.Create('compiled module ' + PythonReprStr(Pathname) +
@@ -811,6 +853,7 @@ begin
   Path := ModulePath(Fullname);
   HasError := False;
   ImportError := '';
+  { try each kind of file in turn }
   for I := 0 to High(SearchOrder) do
   begin
     FullPath := Path + SearchOrder[I].Suffix;
@@ -823,6 +866,7 @@ begin
       try
         Result := Unmarshal(Entry.Path, FullPath, Fullname, Data);
       except
+        { remember the error; the source may still work }
         on E: EPyImportError do
         begin
           HasError := True;
@@ -837,6 +881,7 @@ begin
       SetLength(Source, Length(Data));
       if Data <> nil then
         Move(Data[0], Source[1], Length(Data));
+      { compile() wants line feeds only }
       Source := StringReplace(Source, #13#10, #10, [rfReplaceAll]);
       Source := StringReplace(Source, #13, #10, [rfReplaceAll]);
       Result := CompileSource(ToBytes(Source), Entry.Path);
@@ -848,6 +893,7 @@ begin
     ModPath := Entry.Path;
     Exit;
   end;
+  { a file was there, but it could not be used }
   if HasError then
     raise ZipError('module load failed: ' + ImportError, Fullname, '');
   raise ZipError('can''t find module ' + PythonReprStr(Fullname), Fullname,
@@ -862,6 +908,7 @@ begin
   Result := ModuleCode(Fullname, IsPkg, ModPath);
 end;
 
+{ get_data: a path in the archive, with or without the archive's path }
 function TZipImporter.GetData(const Path: string): TByteArray;
 var
   Key: string;
@@ -890,6 +937,7 @@ begin
   Result := ModPath;
 end;
 
+{ False when there is only byte code }
 function TZipImporter.GetSource(const Fullname: string;
   out Source: string): Boolean;
 var
@@ -919,6 +967,7 @@ begin
       Fullname, '');
 end;
 
+{ load_module: the old way, still there for old callers }
 function TZipImporter.LoadModule(const Fullname: string): IModule;
 var
   Code: ICode;
@@ -929,6 +978,7 @@ begin
     'and slated for removal in Python 3.12; use exec_module() instead',
     EDeprecationWarning, '<frozen zipimport>', 1, 'zipimport');
   Code := ModuleCode(Fullname, IsPkg, ModPath);
+  { a module that is loaded again stays the same object }
   Result := SysModules.Get(Fullname);
   if Result = nil then
   begin
@@ -943,22 +993,26 @@ begin
         ModulePath(Fullname)])]));
     FixUpModule(Result, Fullname, ModPath);
     ExecuteCode(Code, Result);
+  { a module that failed must not stay in the list }
   except
     SysModules.Pop(Fullname);
     raise;
   end;
+  { the code may have put another module in its place }
   if not SysModules.TryGet(Fullname, Result) then
     raise EPyImportError.Create('Loaded module ' + PythonReprStr(Fullname) +
       ' not found in sys.modules');
   VerboseMessage('import ' + Fullname + ' # loaded from Zip ' + ModPath);
 end;
 
+{ read the directory again, for the archive may have changed }
 procedure TZipImporter.InvalidateCaches;
 begin
   try
     FFiles := ReadDirectory(FArchive);
     SetCached(FArchive, FFiles);
   except
+    { the archive is gone or damaged: it has no files then }
     on EZipImportError do
     begin
       SetCached(FArchive, nil);
@@ -977,6 +1031,7 @@ begin
   Result := '<zipimporter object "' + FArchive + PathSep + FPrefix + '">';
 end;
 
+{ the path hook: an importer, or an error when Path is no archive }
 function TZipImporterHook.Hook(const Path: string): IPathEntryFinder;
 begin
   Result := TZipImporter.Create(Path);
@@ -984,6 +1039,7 @@ end;
 
 initialization
   InitCriticalSection(CacheGuard);
+  { from now on archives in the search path work }
   AddStandardPathHook(TZipImporterHook.Create);
 
 finalization

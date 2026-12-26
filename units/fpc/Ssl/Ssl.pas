@@ -651,6 +651,7 @@ uses
 { ---- OpenSSL ---- }
 
 type
+  { in which of the two files a function is; "maybe" may be missing }
   TEntryKind = (skSsl, skCrypto, skMaybe);
   TEntryPoint = record
     Lib: TEntryKind;
@@ -765,6 +766,7 @@ const
   SocketInvalid = {$IFDEF WINDOWS} 10022 {$ELSE} 22 {$ENDIF};
 
 
+{ the functions of the library, filled in by LoadPair }
 var
   TLS_method: function: Pointer; cdecl;
   TLS_client_method: function: Pointer; cdecl;
@@ -983,6 +985,7 @@ var
   RAND_bytes_: function(Buf: Pointer; Num: LongInt): LongInt; cdecl;
   RAND_status_: function: LongInt; cdecl;
 
+{ name and variable of each function }
 const
   ENTRY_POINTS: array[0..185] of TEntryPoint = (
     (Lib: skSsl; Name: 'TLS_method'; Old: ''; Entry: @TLS_method),
@@ -1301,6 +1304,7 @@ var
 procedure ClearErrno;
 begin
   {$IFDEF WINDOWS}
+  { the C runtime was not found }
   if c_errno = nil then
     Exit;
   {$ENDIF}
@@ -1324,6 +1328,7 @@ var
   H: TLibHandle;
 begin
   Result := False;
+  { the second file needs the first, so load that one first }
   LibCrypto := LoadLibrary(CryptoFile);
   if LibCrypto = HANDLE_NONE then
     Exit;
@@ -1337,12 +1342,15 @@ begin
       if ENTRY_POINTS[I].Lib = skCrypto then
         H := LibCrypto;
       P := GetProcAddress(H, ENTRY_POINTS[I].Name);
+      { older libraries know it by another name }
       if (P = nil) and (ENTRY_POINTS[I].Old <> '') then
         P := GetProcAddress(H, ENTRY_POINTS[I].Old);
+      { a function that may be missing stays nil }
       if (P = nil) and (ENTRY_POINTS[I].Lib = skMaybe) then
         P := GetProcAddress(LibCrypto, ENTRY_POINTS[I].Name)
       else if P = nil then
       begin
+        { one is missing: the files are of no use }
         Result := False;
         Break;
       end;
@@ -1361,6 +1369,7 @@ procedure IgnoreSigPipe;
 var
   Old: SigActionRec;
 begin
+  { only if the program has not chosen something itself }
   if (FpSigAction(SIGPIPE, nil, @Old) = 0) and
     (PtrUInt(Pointer(Old.sa_handler)) = SIG_DFL) then
     FpSignal(SIGPIPE, SignalHandler(SIG_IGN));
@@ -1394,17 +1403,20 @@ var
   I: Integer;
 begin
   Result := False;
+  { the program named the files itself }
   if SslFileName <> '' then
     Result := LoadPair(SslFileName, CryptoFileName)
   else
     for I := 0 to High(FILES) do
     begin
+      { the newest version first }
       Result := LoadPair(FILES[I, 0], FILES[I, 1]);
       if Result then
         Break;
     end;
   if not Result then
     Exit;
+  { the first digits of the version number }
   LibMajor := OpenSSL_version_num() shr 28;
   {$IFDEF UNIX}
   IgnoreSigPipe;
@@ -1417,6 +1429,7 @@ function SslAvailable: Boolean;
 begin
   EnterCriticalSection(LibLock);
   try
+    { look for the library only once }
     if not LibTried then
     begin
       LibTried := True;
@@ -1444,8 +1457,10 @@ procedure UseSslLibraries(const SslFile, CryptoFile: string);
 begin
   EnterCriticalSection(LibLock);
   try
+    { too late to take other files }
     if LibTried and LibOk then
       raise EPyRuntimeError.Create('OpenSSL is already loaded');
+    { look again, now with the new names }
     LibTried := False;
     SslFileName := SslFile;
     CryptoFileName := CryptoFile;
@@ -1474,6 +1489,7 @@ begin
   V := OpenSSLVersionNumber;
   Result := nil;
   SetLength(Result, 5);
+  { five fields packed into one number }
   Result[4] := V and $F;
   Result[3] := (V shr 4) and $FF;
   Result[2] := (V shr 12) and $FF;
@@ -1486,6 +1502,7 @@ end;
 constructor ESSLError.CreateSsl(AErrno: Integer; const Text: string);
 begin
   CreateErrno(AErrno, Text);
+  { CreateErrno would put the number in front of the text }
   Message := Text;
 end;
 
@@ -1527,11 +1544,13 @@ end;
 { ERR_GET_LIB and ERR_GET_REASON }
 procedure SplitError(Code: QWord; out Lib, Reason: LongWord);
 begin
+  { the number is built in another way since version 3 }
   if LibMajor < 3 then
   begin
     Lib := (Code shr 24) and $FF;
     Reason := Code and $FFF;
   end
+  { this bit marks an error of the system }
   else if Code and $80000000 <> 0 then
   begin
     Lib := ERR_LIB_SYS;
@@ -1568,9 +1587,11 @@ var
   Key, Have: QWord;
 begin
   Result := '';
+  { one number for both, as the table is sorted by it }
   Key := QWord(Lib) shl 32 or Reason;
   Lo := 0;
   Hi := High(SSL_REASON_NAMES);
+  { halve the range until it is found }
   while Lo <= Hi do
   begin
     Mid := (Lo + Hi) div 2;
@@ -1603,6 +1624,7 @@ begin
     SplitError(Code, Lib, Reason);
     RName := ReasonName(Lib, Reason);
     LibName := LibraryName(Lib);
+    { without a text of our own take the one of the library }
     if Text = '' then
     begin
       P := ERR_reason_error_string(CULong(Code));
@@ -1612,6 +1634,7 @@ begin
   end;
   if Text = '' then
     Text := 'unknown error';
+  { say why the certificate was refused }
   if (Conn <> nil) and (Cls = ESSLCertVerificationError) then
   begin
     VerifyCode := SSL_get_verify_result(Conn.FSsl);
@@ -1626,6 +1649,7 @@ begin
       Verify := X509_verify_cert_error_string(VerifyCode);
     end;
   end;
+  { the text begins with what is known of the error }
   if (Verify <> '') and (RName <> '') and (LibName <> '') then
     Msg := Format('[%s: %s] %s: %s (_ssl.c:%d)',
       [LibName, RName, Text, Verify, Line])
@@ -1652,6 +1676,7 @@ begin
   Code := ERR_peek_last_error();
   SplitError(Code, Lib, Reason);
   E := NewSslError(nil, ESSLError, Integer(Reason), '', Line, Code);
+  { the next call must not find this error again }
   ERR_clear_error();
   raise E;
 end;
@@ -1669,6 +1694,7 @@ var
   E: Integer;
 begin
   E := GetErrno;
+  { the system knows the reason best }
   if E <> 0 then
   begin
     ERR_clear_error();
@@ -1681,6 +1707,7 @@ end;
   on the stack }
 procedure Keep(var Slot: Exception);
 begin
+  { only the last one is kept }
   FreeAndNil(Slot);
   Slot := Exception(AcquireExceptionObject);
 end;
@@ -1690,6 +1717,7 @@ var
   E: Exception;
 begin
   E := Slot;
+  { cleared first, so that it is raised only once }
   Slot := nil;
   raise E;
 end;
@@ -1748,6 +1776,7 @@ end;
 { a memory BIO over B; BIO_new_mem_buf wants an address even for nothing }
 function BioOf(const B: TByteArray): Pointer;
 begin
+  { any address will do }
   if B = nil then
     Result := BIO_new_mem_buf(PAnsiChar(''), 0)
   else
@@ -1757,6 +1786,7 @@ end;
 function PyHex(V: Int64): string;
 begin
   Result := '0x' + LowerCase(HexStr(LongWord(V and $FFFFFFFF), 8));
+  { without the zeros in front }
   while (Length(Result) > 3) and (Result[3] = '0') do
     Delete(Result, 3, 1);
 end;
@@ -1775,11 +1805,13 @@ var
   Len: LongInt;
 begin
   Result := '';
+  { the first call only asks for the length }
   Len := OBJ_obj2txt(nil, 0, Obj, NoName);
   if Len < 0 then
     RaiseLastError(1020);
   if Len = 0 then
     Exit;
+  { one more for the zero byte at the end }
   SetLength(Result, Len + 1);
   Len := OBJ_obj2txt(PAnsiChar(Result), Len + 1, Obj, NoName);
   if Len < 0 then
@@ -1801,6 +1833,7 @@ begin
   for I := 0 to X509_NAME_entry_count(Name) - 1 do
   begin
     Entry := X509_NAME_get_entry(Name, I);
+    { this part belongs to another group than the last one }
     if (Level >= 0) and (Level <> X509_NAME_ENTRY_set(Entry)) then
     begin
       SetLength(Result, Length(Result) + 1);
@@ -1811,6 +1844,7 @@ begin
     Value := X509_NAME_ENTRY_get_data(Entry);
     Attr.Key := ObjText(X509_NAME_ENTRY_get_object(Entry), 0);
     Attr.IsBytes := ASN1_STRING_type(Value) = V_ASN1_BIT_STRING;
+    { these are no text }
     if Attr.IsBytes then
       Attr.Value := BytesToRaw(MemToBytes(ASN1_STRING_get0_data(Value),
         ASN1_STRING_length(Value)))
@@ -1829,6 +1863,7 @@ begin
     SetLength(Rdn, Length(Rdn) + 1);
     Rdn[High(Rdn)] := Attr;
   end;
+  { the last group }
   if Rdn <> nil then
   begin
     SetLength(Result, Length(Result) + 1);
@@ -1859,6 +1894,7 @@ begin
   else if Len = 16 then
     for I := 0 to 7 do
     begin
+      { two bytes in capital letters, without zeros in front }
       H := UpperCase(Copy(PyHex(P[2 * I] shl 8 or P[2 * I + 1]), 3, 4));
       if I > 0 then
         Result := Result + ':';
@@ -1881,6 +1917,7 @@ var
   Text: string;
 begin
   Names := X509_get_ext_d2i(Cert, NID_subject_alt_name, nil, nil);
+  { the certificate has no other names }
   if Names = nil then
     Exit;
   Res.HasSubjectAltName := True;
@@ -1888,6 +1925,7 @@ begin
     for I := 0 to OPENSSL_sk_num(Names) - 1 do
     begin
       G := OPENSSL_sk_value(Names, I);
+      { most kinds hold a text; the others are read in their own way }
       S := G^.D;
       Item.Value := '';
       Item.DirName := nil;
@@ -1923,6 +1961,7 @@ begin
             Item.Kind := 'IP Address';
             Item.Value := IpText(S^.Data, S^.Length);
           end;
+      { the library writes the rare kinds as "kind:value" }
       else
         BIO_ctrl(Bio, BIO_CTRL_RESET, 0, nil);
         GENERAL_NAME_print(Bio, G);
@@ -1957,6 +1996,7 @@ begin
     for I := 0 to OPENSSL_sk_num(Info) - 1 do
     begin
       D := OPENSSL_sk_value(Info, I);
+      { another service, or no address }
       if (OBJ_obj2nid(D^.Method) <> Nid) or
         (D^.Location^.Kind <> GEN_URI) then
         Continue;
@@ -2027,6 +2067,7 @@ begin
   Result := EmptyCert(csFull);
   Result.Subject := DecodeName(X509_get_subject_name(Cert));
   Result.Issuer := DecodeName(X509_get_issuer_name(Cert));
+  { the number in the file begins with 0 }
   Result.Version := X509_get_version(Cert) + 1;
   Bio := BIO_new(BIO_s_mem());
   if Bio = nil then
@@ -2034,6 +2075,7 @@ begin
   try
     i2a_ASN1_INTEGER(Bio, X509_get_serialNumber(Cert));
     Result.SerialNumber := BioLine(Bio, 1623);
+    { empty it for the next text }
     BIO_ctrl(Bio, BIO_CTRL_RESET, 0, nil);
     ASN1_TIME_print(Bio, X509_get0_notBefore(Cert));
     Result.NotBefore := BioLine(Bio, 1640);
@@ -2070,6 +2112,7 @@ var
   Bio, Cert: Pointer;
 begin
   NeedSsl;
+  { any trouble with the file gives the same error }
   try
     F := TFileIO.Create(Path);
   except
@@ -2130,6 +2173,7 @@ var
   Q: AnsiChar;
 begin
   Q := '''';
+  { single quotes, unless this saves a backslash }
   if (Pos('''', S) > 0) and (Pos('"', S) = 0) then
     Q := '"';
   Result := 'b' + Q;
@@ -2139,6 +2183,7 @@ begin
       #10: Result := Result + '\n';
       #13: Result := Result + '\r';
       '\': Result := Result + '\\';
+      { all plain letters but the backslash }
       ' '..'[', ']'..'~':
         if S[I] = Q then
           Result := Result + '\' + Q
@@ -2162,6 +2207,7 @@ begin
       Result := Result + ', ';
     Result := Result + Items[I];
   end;
+  { a tuple with one item needs the comma }
   if Length(Items) = 1 then
     Result := Result + ',';
   Result := Result + ')';
@@ -2206,6 +2252,7 @@ var
   var
     J: Integer;
   begin
+    { Python leaves an empty list out }
     if List = nil then
       Exit;
     Items := nil;
@@ -2294,6 +2341,7 @@ var
   I: Integer;
 begin
   Spki := nil;
+  { the public key in the form that the sums were made from }
   Len := i2d_X509_PUBKEY(X509_get_X509_PUBKEY(Cert), @Spki);
   if (Len <= 0) or (Spki = nil) then
     Exit(-1);
@@ -2303,6 +2351,7 @@ begin
   if (Ok = 0) or (DigestLen <> 32) then
     Exit(-1);
   for I := 0 to High(DISTRUSTED_SPKI) do
+    { the key is on the list }
     if CompareByte(Digest[0], DISTRUSTED_SPKI[I][0], 32) = 0 then
       Exit(1);
   Result := 0;
@@ -2315,11 +2364,13 @@ var
   Cert: Pointer;
 begin
   Result := PreverifyOk;
+  { refused already }
   if PreverifyOk = 0 then
     Exit;
   Cert := X509_STORE_CTX_get_current_cert(Store);
   if Cert = nil then
     Exit;
+  { trust nothing that cannot be checked }
   case HasDistrustedKey(Cert) of
     0: ;
     1:
@@ -2340,6 +2391,7 @@ begin
   inherited Create;
   FSession := ASession;
   FCtx := ACtx;
+  { the session needs the context as long as it lives }
   SSL_CTX_up_ref(FCtx);
 end;
 
@@ -2356,12 +2408,14 @@ function TSSLSession.Equals(Obj: TObject): Boolean;
 var
   A, B: TByteArray;
 begin
+  { the same object }
   if Obj = Self then
     Exit(True);
   if not (Obj is TSSLSession) then
     Exit(False);
   A := Id;
   B := TSSLSession(Obj).Id;
+  { the same name of the session }
   Result := (Length(A) = Length(B)) and
     ((A = nil) or (CompareByte(A[0], B[0], Length(A)) = 0));
 end;
@@ -2423,6 +2477,7 @@ end;
 
 function TMemoryBIO.GetEof: Boolean;
 begin
+  { nothing left, and nothing more will come }
   Result := (BIO_ctrl_pending(FBio) = 0) and FEofWritten;
 end;
 
@@ -2435,6 +2490,7 @@ begin
   Avail := BIO_ctrl_pending(FBio);
   if Avail > High(LongInt) then
     Avail := High(LongInt);
+  { not more than there is }
   if (Size < 0) or (PtrUInt(Size) > Avail) then
     Size := Avail;
   if Size = 0 then
@@ -2456,6 +2512,7 @@ begin
   if Length(Data) > High(LongInt) then
     raise EPyOverflowError.CreateFmt('string longer than %d bytes',
       [High(LongInt)]);
+  { after the end nothing may follow }
   if FEofWritten then
     raise ESSLError.Create('cannot write() after write_eof()');
   Result := BIO_write(FBio, DataOf(Data), Length(Data));
@@ -2487,8 +2544,10 @@ var
   Direction: string;
 begin
   Conn := TSSLConnection(SSL_get_ex_data(S, 0));
+  { the program does not want to see the messages }
   if (Conn = nil) or not Assigned(Conn.FCtx.FMsgCallback) then
     Exit;
+  { where the kind of the message stands }
   case ContentType of
     SSL3_RT_CHANGE_CIPHER_SPEC: MsgType := TLSMessageType_CHANGE_CIPHER_SPEC;
     SSL3_RT_ALERT: MsgType := ShortInt(Buf[1]);
@@ -2496,6 +2555,7 @@ begin
       MsgType := ShortInt(Buf[0]);
     TLSContentType_HEADER:
       begin
+        { the version is in the head of the record }
         Version := ShortInt(Buf[1]) * 256 or ShortInt(Buf[2]);
         MsgType := ShortInt(Buf[0]);
       end;
@@ -2509,6 +2569,7 @@ begin
   try
     Conn.FCtx.FMsgCallback(Conn.FOwner, Direction, Version, ContentType,
       MsgType, MemToBytes(Buf, Len));
+  { no exception may go through the library; raise it later }
   except
     Keep(Conn.FExc);
   end;
@@ -2524,6 +2585,7 @@ begin
   Conn := TSSLConnection(SSL_get_ex_data(S, 0));
   if (Conn = nil) or (Conn.FCtx.FKeylog = nil) then
     Exit;
+  { lines of several threads must not mix }
   EnterCriticalSection(KeylogLock);
   try
     try
@@ -2547,6 +2609,7 @@ var
   Host: string;
   I, Answer: Integer;
 begin
+  { go on with the handshake, unless told otherwise }
   Result := SSL_TLSEXT_ERR_OK;
   Name := SSL_get_servername(S, 0);
   Conn := TSSLConnection(SSL_get_ex_data(S, 0));
@@ -2564,9 +2627,11 @@ begin
       Exit(SSL_TLSEXT_ERR_ALERT_FATAL);
     end;
   try
+    { the older kind of callback wants the encoded name }
     if Ctx.FSniEncode then
       Host := Ctx.EncodeHostname(Host);
     Answer := Ctx.FSniCallback(Conn.FOwner, Host, Name <> nil, Ctx);
+    { the program refuses with a number of its own }
     if Answer <> SniOk then
     begin
       Al^ := Answer;
@@ -2588,6 +2653,7 @@ var
 begin
   Ctx := TSSLContext(Arg);
   Result := SSL_TLSEXT_ERR_OK;
+  { the first of our names that the other side knows too }
   if SSL_select_next_proto(Res, ResLen, PAnsiChar(Ctx.FAlpn),
     Length(Ctx.FAlpn), Client, ClientLen) <> OPENSSL_NPN_NEGOTIATED then
     Result := SSL_TLSEXT_ERR_NOACK;
@@ -2602,9 +2668,11 @@ var
 begin
   Ctx := TSSLContext(Arg);
   { OpenSSL may ask again after a failure }
+  { no second try }
   if Ctx.FPwExc <> nil then
     Exit(-1);
   try
+    { a text was given, or a function that finds it }
     if Assigned(Ctx.FPwCallback) then
       Ctx.FPwText := Ctx.FPwCallback();
     if Length(Ctx.FPwText) > Size then
@@ -2615,6 +2683,7 @@ begin
       Move(Ctx.FPwText[1], Buf^, Result);
   except
     Keep(Ctx.FPwExc);
+    { tells the library that there is no password }
     Result := -1;
   end;
   if RwFlag <> 0 then ;
@@ -2638,9 +2707,11 @@ var
   Mode: LongInt;
 begin
   inherited Create;
+  { more than one call may use the connection at a time }
   FRefs := 1;
   if Pos(#0, AHostname) > 0 then
     raise EPyValueError.Create('embedded null character');
+  { the context is only for the other side }
   if AServerSide and (ACtx.FProtocol = PROTOCOL_TLS_CLIENT) then
     RaiseTextError('Cannot create a server socket with a ' +
       'PROTOCOL_TLS_CLIENT context', 799);
@@ -2655,7 +2726,9 @@ begin
   FSsl := SSL_new(ACtx.FCtx);
   if FSsl = nil then
     RaiseLastError(832);
+  { so that the callbacks find this object }
   SSL_set_ex_data(FSsl, 0, Self);
+  { the library reads and writes the socket itself }
   if ASock <> nil then
     SSL_set_fd(FSsl, ASock.Fileno)
   else
@@ -2665,8 +2738,10 @@ begin
     BIO_up_ref(OutBio.FBio);
     SSL_set_bio(FSsl, InBio.FBio, OutBio.FBio);
   end;
+  { a call that is repeated may use another buffer }
   SSL_ctrl(FSsl, SSL_CTRL_MODE,
     SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER or SSL_MODE_AUTO_RETRY, nil);
+  { the server may ask for a certificate later }
   if ACtx.FPostHandshakeAuth then
     if AServerSide then
     begin
@@ -2679,6 +2754,7 @@ begin
       SSL_set_post_handshake_auth(FSsl, 1);
   if AHostname <> '' then
     ConfigureHostname(AHostname);
+  { with a time limit the waiting is done here }
   if (ASock <> nil) and (ASock.TimeoutNs >= 0) then
   begin
     BIO_ctrl(SSL_get_rbio(FSsl), BIO_C_SET_NBIO, 1, nil);
@@ -2706,6 +2782,7 @@ end;
 
 procedure TSSLConnection.DropRef;
 begin
+  { the last one that uses it cleans up }
   if InterlockedDecrement(FRefs) = 0 then
     Free;
 end;
@@ -2753,6 +2830,7 @@ procedure TSSLConnection.NoteError(Failed: Boolean; Ret: LongInt);
 begin
   if Failed then
   begin
+    { the numbers must be read before any other call changes them }
     {$IFDEF WINDOWS}
     FErrWs := GetLastOSError;
     {$ENDIF}
@@ -2781,6 +2859,7 @@ begin
   FreeAndNil(FExc);
   Code := ERR_peek_last_error();
   SplitError(Code, Lib, Reason);
+  { what is raised when nothing better is known }
   Cls := ESSLError;
   Number := FErrSsl;
   Text := '';
@@ -2806,9 +2885,11 @@ begin
     SSL_ERROR_WANT_CONNECT:
       Text := 'The operation did not complete (connect)';
     SSL_ERROR_SYSCALL:
+      { the library itself has no error to report }
       if Code = 0 then
       begin
         if (Ret = -1) and (FSock <> nil) and
+          { the system has one }
           ((FErrC <> 0) or (FErrWs <> 0)) then
         begin
           {$IFDEF WINDOWS}
@@ -2818,6 +2899,7 @@ begin
           {$ENDIF}
             E := PyOSError(FErrC);
         end
+        { the other side went away without saying so }
         else if (Ret = 0) or (FSock <> nil) then
         begin
           Number := SSL_ERROR_EOF;
@@ -2830,6 +2912,7 @@ begin
           Text := 'Some I/O error occurred';
         end;
       end
+      { an error of the system in the list of the library }
       else if Lib = ERR_LIB_SYS then
         E := PyOSError(Integer(Reason))
       else if IsError(Code, ERR_LIB_SSL, SSL_R_CERTIFICATE_VERIFY_FAILED)
@@ -2856,6 +2939,7 @@ begin
     Text := 'Invalid error code';
   end;
   if E = nil then
+    { all but the errors of the system }
     E := NewSslError(Self, Cls, Number, Text, Line, Code);
   ERR_clear_error();
   raise E;
@@ -2865,6 +2949,7 @@ end;
 procedure TSSLConnection.Verdict(Failed: Boolean; Ret: LongInt;
   Line: Integer);
 begin
+  { the error of the library comes first }
   if Failed then
     SetError(Ret, Line);
   if FExc <> nil then
@@ -2882,6 +2967,7 @@ begin
   if FSock <> nil then
   begin
     Timeout := FSock.TimeoutNs;
+    { with a time limit no call may wait inside the library }
     NonBlocking := Ord(Timeout >= 0);
     BIO_ctrl(SSL_get_rbio(FSsl), BIO_C_SET_NBIO, NonBlocking, nil);
     BIO_ctrl(SSL_get_wbio(FSsl), BIO_C_SET_NBIO, NonBlocking, nil);
@@ -2890,6 +2976,7 @@ begin
   if Result then
   begin
     Deadline := MonotonicNs;
+    { so long that it never ends }
     if Deadline > High(Int64) - Timeout then
       Deadline := High(Int64)
     else
@@ -2900,8 +2987,10 @@ end;
 { PySSL_select }
 function TSSLConnection.Wait(Writing: Boolean; Timeout: Int64): Integer;
 begin
+  { without a socket the program must bring the data }
   if (FSock = nil) or (Timeout = 0) then
     Exit(WAIT_NONBLOCKING);
+  { no time is left, or there is no limit }
   if Timeout < 0 then
     if FSock.TimeoutNs > 0 then
       Exit(WAIT_TIMED_OUT)
@@ -2927,7 +3016,9 @@ begin
     Ret := SSL_do_handshake(FSsl);
     NoteError(Ret < 1, Ret);
     if HasTimeout then
+      { the rest of the time }
       Timeout := Deadline - MonotonicNs;
+    { the library says what it is waiting for }
     case FErrSsl of
       SSL_ERROR_WANT_READ: State := Wait(False, Timeout);
       SSL_ERROR_WANT_WRITE: State := Wait(True, Timeout);
@@ -2947,6 +3038,7 @@ begin
           raise ESSLError.Create(
             '_ssl.c:987: Underlying socket has been closed.');
         end;
+      { the program tries again itself }
       WAIT_NONBLOCKING: Break;
     end;
   until (FErrSsl <> SSL_ERROR_WANT_READ) and
@@ -2964,6 +3056,7 @@ var
 
   procedure Judge;
   begin
+    { end with the right message }
     case State of
       WAIT_TIMED_OUT:
         begin
@@ -2980,6 +3073,7 @@ var
 
 begin
   HasTimeout := BeginCall(Timeout, Deadline);
+  { wait for room before the first try }
   State := Wait(True, Timeout);
   Judge;
   Done := 0;
@@ -3021,6 +3115,7 @@ var
 begin
   if Count < 0 then
     raise EPyValueError.Create('size should not be negative');
+  { nothing wanted }
   if Count = 0 then
     Exit(0);
   HasTimeout := BeginCall(Timeout, Deadline);
@@ -3071,6 +3166,7 @@ begin
       SSL_set_read_ahead(FSsl, 0);
     Ret := SSL_shutdown(FSsl);
     NoteError(Ret < 0, Ret);
+    { both sides are done }
     if Ret > 0 then
       Break;
     if Ret = 0 then
@@ -3082,6 +3178,7 @@ begin
       FSeenZero := True;
       Continue;
     end;
+    { the rest of the time }
     if HasTimeout then
       Timeout := Deadline - MonotonicNs;
     if FErrSsl = SSL_ERROR_WANT_READ then
@@ -3106,6 +3203,7 @@ end;
 { the peer's certificate, to be freed; nil when there is none }
 function TakePeerCert(S: Pointer): Pointer;
 begin
+  { there is no certificate before the handshake }
   if SSL_is_init_finished(S) = 0 then
     raise EPyValueError.Create('handshake not done yet');
   Result := SSL_get1_peer_certificate(S);
@@ -3119,6 +3217,7 @@ begin
   if Cert = nil then
     Exit(EmptyCert(csNone));
   try
+    { not checked, so show nothing of it }
     if SSL_CTX_get_verify_mode(SSL_get_SSL_CTX(FSsl)) and
       SSL_VERIFY_PEER = 0 then
       Result := EmptyCert(csEmpty)
@@ -3174,6 +3273,7 @@ begin
   if Peer = nil then
     Exit;
   Chain := Result;
+  { put it in front of the others }
   Result := nil;
   SetLength(Result, Length(Chain) + 1);
   try
@@ -3211,11 +3311,13 @@ begin
   List := nil;
   Server := SSL_get_ciphers(FSsl);
   Client := SSL_get_client_ciphers(FSsl);
+  { not known on the side of the client }
   if (Server = nil) or (Client = nil) then
     Exit(False);
   for I := 0 to OPENSSL_sk_num(Server) - 1 do
   begin
     C := OPENSSL_sk_value(Server, I);
+    { only those that both sides have }
     if OPENSSL_sk_find(Client, C) < 0 then
       Continue;
     SetLength(List, Length(List) + 1);
@@ -3229,6 +3331,7 @@ begin
   if SSL_is_init_finished(FSsl) = 0 then
     Exit('');
   Result := Str(SSL_get_version(FSsl));
+  { Python shows nothing in this case }
   if Result = 'unknown' then
     Result := '';
 end;
@@ -3241,6 +3344,7 @@ begin
   P := nil;
   Len := 0;
   SSL_get0_alpn_selected(FSsl, @P, @Len);
+  { the two sides did not agree on one }
   if P = nil then
     Result := ''
   else
@@ -3265,6 +3369,7 @@ begin
   if CbType <> 'tls-unique' then
     raise EPyValueError.Create('''' + CbType +
       ''' channel binding type not implemented');
+  { the first of the two final messages counts }
   if SessionReused xor not FServerSide then
     Len := SSL_get_finished(FSsl, @Buf[0], SizeOf(Buf))
   else
@@ -3294,11 +3399,13 @@ procedure TSSLConnection.SetSession(Session: TSSLSession);
 begin
   if Session = nil then
     raise EPyTypeError.Create('Value is not a SSLSession.');
+  { a session works only with the context it was made with }
   if FCtx.FCtx <> Session.FCtx then
     raise EPyValueError.Create('Session refers to a different SSLContext.');
   if FServerSide then
     raise EPyValueError.Create(
       'Cannot set session for server-side SSLSocket.');
+  { too late }
   if SSL_is_init_finished(FSsl) <> 0 then
     raise EPyValueError.Create('Cannot set session after handshake.');
   if SSL_set_session(FSsl, Session.FSession) = 0 then
@@ -3315,6 +3422,7 @@ procedure TSSLConnection.SetContext(Ctx: TSSLContext);
 begin
   if Ctx = nil then
     raise EPyTypeError.Create('The value must be a SSLContext');
+  { for a server with several names }
   FCtx := Ctx;
   SSL_set_SSL_CTX(FSsl, Ctx.FCtx);
   if Assigned(Ctx.FMsgCallback) then
@@ -3350,6 +3458,7 @@ begin
   Method := nil;
   case Protocol of
     PROTOCOL_TLSv1:
+      { the old versions may be missing in the library }
       if Assigned(TLSv1_method) then
         Method := TLSv1_method();
     PROTOCOL_TLSv1_1:
@@ -3370,6 +3479,7 @@ begin
     RaiseLastError(3076);
   FHostFlags := X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS;
   FProtocol := Protocol;
+  { a client checks the server unless told otherwise }
   if Protocol = PROTOCOL_TLS_CLIENT then
   begin
     FCheckHostname := True;
@@ -3377,10 +3487,12 @@ begin
   end
   else
     StoreVerifyMode(CERT_NONE);
+  { the settings that Python uses }
   SSL_CTX_set_options(FCtx, OP_ALL or OP_NO_SSLv2 or OP_NO_SSLv3 or
     OP_NO_COMPRESSION or OP_CIPHER_SERVER_PREFERENCE or OP_SINGLE_DH_USE or
     OP_SINGLE_ECDH_USE);
   SetCiphers(SslDefaultCiphers);
+  { the older versions are not safe any more }
   if (Protocol = PROTOCOL_TLS) or (Protocol = PROTOCOL_TLS_CLIENT) or
     (Protocol = PROTOCOL_TLS_SERVER) then
     if SSL_CTX_ctrl(FCtx, SSL_CTRL_SET_MIN_PROTO_VERSION,
@@ -3411,6 +3523,7 @@ end;
 
 function TSSLContext.GetVerifyMode: Int64;
 begin
+  { only the two bits that Python knows }
   case SSL_CTX_get_verify_mode(FCtx) and
     (SSL_VERIFY_PEER or SSL_VERIFY_FAIL_IF_NO_PEER_CERT) of
     SSL_VERIFY_NONE: Result := CERT_NONE;
@@ -3428,6 +3541,7 @@ procedure TSSLContext.StoreVerifyMode(V: Int64);
 var
   Mode: LongInt;
 begin
+  { "required" sets one more bit than "optional" }
   case V of
     CERT_NONE: Mode := SSL_VERIFY_NONE;
     CERT_OPTIONAL: Mode := SSL_VERIFY_PEER;
@@ -3441,6 +3555,7 @@ end;
 
 procedure TSSLContext.SetVerifyMode(V: Int64);
 begin
+  { the name of the host means nothing without the certificate }
   if (V = CERT_NONE) and FCheckHostname then
     raise EPyValueError.Create('Cannot set verify_mode to CERT_NONE when ' +
       'check_hostname is enabled.');
@@ -3449,6 +3564,7 @@ end;
 
 procedure TSSLContext.SetCheckHostname(V: Boolean);
 begin
+  { checking the name needs the certificate }
   if V and (SSL_CTX_get_verify_mode(FCtx) = SSL_VERIFY_NONE) then
     StoreVerifyMode(CERT_REQUIRED);
   FCheckHostname := V;
@@ -3467,6 +3583,7 @@ begin
     raise EPyOverflowError.Create(
       'can''t convert negative int to unsigned');
   Old := SSL_CTX_get_options(FCtx);
+  { the bits to take away and the bits to add }
   Clear := Old and not QWord(V);
   Add := not Old and QWord(V);
   if Clear <> 0 then
@@ -3499,6 +3616,7 @@ end;
 function TSSLContext.GetMinimumVersion: Int64;
 begin
   Result := SSL_CTX_ctrl(FCtx, SSL_CTRL_GET_MIN_PROTO_VERSION, 0, nil);
+  { 0 means no limit }
   if Result = 0 then
     Result := TLSVersion_MINIMUM_SUPPORTED;
 end;
@@ -3517,6 +3635,7 @@ var
 begin
   if V > High(LongInt) then
     raise EPyOverflowError.Create('Option is too long');
+  { the other protocols have only one version }
   if (FProtocol <> PROTOCOL_TLS_CLIENT) and
     (FProtocol <> PROTOCOL_TLS_SERVER) and (FProtocol <> PROTOCOL_TLS) then
     raise EPyValueError.Create('The context''s protocol doesn''t support ' +
@@ -3524,6 +3643,7 @@ begin
   case V of
     TLSVersion_SSLv3, TLSVersion_TLSv1, TLSVersion_TLSv1_1,
     TLSVersion_TLSv1_2, TLSVersion_TLSv1_3: ;
+    { 0 means no limit in this direction }
     TLSVersion_MINIMUM_SUPPORTED:
       if Maximum then
         V := PROTO_MINIMUM_AVAILABLE
@@ -3537,6 +3657,7 @@ begin
   else
     raise EPyValueError.Create('Unsupported TLS/SSL version ' + PyHex(V));
   end;
+  { the same way for both limits }
   if Maximum then
     Cmd := SSL_CTRL_SET_MAX_PROTO_VERSION
   else
@@ -3547,6 +3668,7 @@ end;
 
 procedure TSSLContext.SetMinimumVersion(V: Int64);
 begin
+  { the option would forbid it all the same }
   if V = TLSVersion_SSLv3 then
     SetOptions(GetOptions and not Int64(OP_NO_SSLv3));
   SetVersion(V, False);
@@ -3565,6 +3687,7 @@ end;
 
 function TSSLContext.GetHncc: Boolean;
 begin
+  { the bit says the opposite }
   Result := FHostFlags and HOSTFLAG_NEVER_CHECK_SUBJECT = 0;
 end;
 
@@ -3602,6 +3725,7 @@ const
 var
   Data: TByteArray;
 begin
+  { stop writing before the file is closed }
   SSL_CTX_set_keylog_callback(FCtx, nil);
   FKeylogFilename := '';
   FreeAndNil(FKeylog);
@@ -3623,6 +3747,7 @@ begin
   if FProtocol = PROTOCOL_TLS_CLIENT then
     raise EPyValueError.Create(
       'sni_callback cannot be set on TLS_CLIENT context');
+  { the newer kind gets the name as it is }
   FSniCallback := V;
   FSniEncode := False;
   if Assigned(V) then
@@ -3636,6 +3761,7 @@ procedure TSSLContext.SetServernameCallback(Callback: TSniCallback);
 begin
   SetSniCallback(Callback);
   { shim_cb }
+  { the older kind gets the encoded name }
   FSniEncode := True;
 end;
 
@@ -3652,6 +3778,7 @@ function TSSLContext.EncodeHostname(const Name: string): string;
 begin
   if Name = '' then
     Exit('');
+  { names with other letters go into plain letters }
   Result := BytesToRaw(CodecEncodeText(Name, 'idna'));
 end;
 
@@ -3662,7 +3789,9 @@ procedure TSSLContext.DoLoadCertChain(const Certfile, Keyfile: string;
   var
     E: Integer;
   begin
+    { read it before any other call changes it }
     E := GetErrno;
+    { the error of the program that was asked for the password }
     if FPwExc <> nil then
     begin
       ERR_clear_error();
@@ -3682,10 +3811,12 @@ begin
   FreeAndNil(FPwExc);
   ERR_clear_error();
   Cert := FsPath(Certfile);
+  { both are in one file }
   if Keyfile = '' then
     Key := Cert
   else
     Key := FsPath(Keyfile);
+  { without a password the library would ask at the terminal }
   if WithPassword then
   begin
     SSL_CTX_set_default_passwd_cb(FCtx, @PasswordCallbackC);
@@ -3697,6 +3828,7 @@ begin
       Fail(3895);
     if SSL_CTX_use_PrivateKey_file(FCtx, Key, SSL_FILETYPE_PEM) <> 1 then
       Fail(3916);
+    { the key must belong to the certificate }
     if SSL_CTX_check_private_key(FCtx) <> 1 then
       RaiseLastError(3924);
   finally
@@ -3705,6 +3837,7 @@ begin
     { no copy of the password stays behind }
     if FPwText <> '' then
     begin
+      { other variables may share the text }
       UniqueString(AnsiString(FPwText));
       FillChar(FPwText[1], Length(FPwText), 0);
     end;
@@ -3749,11 +3882,13 @@ begin
   if Bio = nil then
     RaiseTextError('Can''t allocate buffer', 3965);
   Store := SSL_CTX_get_cert_store(FCtx);
+  { count what was found }
   Loaded := 0;
   AtEof := False;
   try
     while True do
     begin
+      { one after the other until the end }
       if Pem then
         Cert := PEM_read_bio_X509(Bio, nil, nil, nil)
       else
@@ -3765,12 +3900,14 @@ begin
         end;
         Cert := d2i_X509_bio(Bio, nil);
       end;
+      { the end or an error; this is found out below }
       if Cert = nil then
         Break;
       R := X509_STORE_add_cert(Store, Cert);
       X509_free(Cert);
       if R = 0 then
       begin
+        { one that is there already does no harm }
         if not IsError(ERR_peek_last_error(), ERR_LIB_X509,
           X509_R_CERT_ALREADY_IN_HASH_TABLE) then
           Break;
@@ -3788,6 +3925,7 @@ begin
         RaiseTextError('not enough data: cadata does not contain a ' +
           'certificate', 4014);
     end;
+    { this is how the end of the data looks }
     if (not Pem and AtEof) or
       (Pem and IsError(Code, ERR_LIB_PEM, PEM_R_NO_START_LINE)) then
       ERR_clear_error()
@@ -3806,6 +3944,7 @@ begin
   D := FsPathOrNil(Capath);
   ClearErrno;
   if SSL_CTX_load_verify_locations(FCtx, F, D) <> 1 then
+    { the system may know why }
     RaiseFileError(4146);
 end;
 
@@ -3820,11 +3959,13 @@ begin
   if Cadata <> '' then
   begin
     for I := 1 to Length(Cadata) do
+      { bytes from 128 on are no text of a certificate }
       if Ord(Cadata[I]) >= 128 then
         raise EPyTypeError.Create('cadata should be an ASCII string or a ' +
           'bytes-like object');
     AddCaCerts(PAnsiChar(Cadata), Length(Cadata), True);
   end;
+  { the files come after the text }
   if (Cafile <> '') or (Capath <> '') then
     LoadLocations(Cafile, Capath);
 end;
@@ -3861,6 +4002,7 @@ begin
       Certs := EnumCertificates(STORES[I]);
       for J := 0 to High(Certs) do
       begin
+        { may be used for all, or for this purpose }
         Use := Certs[J].TrustAll;
         for K := 0 to High(Certs[J].Trust) do
           Use := Use or (Certs[J].Trust[K] = Purpose.Oid);
@@ -3913,6 +4055,7 @@ procedure TSSLContext.SetEcdhCurve(const Name: string);
 var
   Nid: LongInt;
 begin
+  { the short name of the curve }
   Nid := OBJ_sn2nid(FsPath(Name));
   if Nid = 0 then
     raise EPyValueError.Create('unknown elliptic curve name ' +
@@ -3939,6 +4082,7 @@ var
 
   function LongName(Nid: LongInt): string;
   begin
+    { not known, or none }
     if Nid = 0 then
       Result := ''
     else
@@ -3952,6 +4096,7 @@ begin
   FillChar(Buf, SizeOf(Buf), 0);
   SSL_CIPHER_description(C, @Buf[0], SizeOf(Buf) - 1);
   Result.Description := PAnsiChar(@Buf[0]);
+  { without the end of the line }
   if (Length(Result.Description) > 1) and
     (Result.Description[Length(Result.Description)] = #10) then
     SetLength(Result.Description, Length(Result.Description) - 1);
@@ -3970,6 +4115,7 @@ var
   I: Integer;
 begin
   Result := nil;
+  { only a connection has the full list }
   S := SSL_new(FCtx);
   if S = nil then
     RaiseLastError(3272);
@@ -3996,9 +4142,11 @@ begin
   for I := 0 to High(Protocols) do
   begin
     B := CodecEncodeText(Protocols[I], 'ascii');
+    { the length must fit into one byte }
     if (B = nil) or (Length(B) > 255) then
       raise ESSLError.Create(What +
         ' protocols must be 1 to 255 in length');
+    { the length, then the name }
     Result := Result + AnsiChar(Length(B)) + Protocols[I];
   end;
 end;
@@ -4008,11 +4156,13 @@ begin
   FAlpn := JoinProtocols(Protocols, 'ALPN');
   if SSL_CTX_set_alpn_protos(FCtx, PAnsiChar(FAlpn), Length(FAlpn)) <> 0 then
     raise EPyMemoryError.Create('');
+  { the server chooses with the callback }
   SSL_CTX_set_alpn_select_cb(FCtx, @SelectAlpnC, Self);
 end;
 
 procedure TSSLContext.SetNpnProtocols(const Protocols: array of string);
 begin
+  { Python checks the names and then fails, so do the same }
   JoinProtocols(Protocols, 'NPN');
   raise EPyAttributeError.Create(
     '''SSLContext'' object has no attribute ''_set_npn_protocols''');
@@ -4043,6 +4193,7 @@ begin
       X509_LU_X509:
         begin
           Inc(Result.X509);
+          { certificates that may sign others }
           if X509_check_ca(X509_OBJECT_get0_X509(Obj)) <> 0 then
             Inc(Result.X509Ca);
         end;
@@ -4066,6 +4217,7 @@ begin
       if X509_OBJECT_get_type(Obj) <> X509_LU_X509 then
         Continue;
       Cert := X509_OBJECT_get0_X509(Obj);
+      { only those that may sign others }
       if X509_check_ca(Cert) = 0 then
         Continue;
       SetLength(Result, Length(Result) + 1);
@@ -4082,6 +4234,7 @@ var
   I: Integer;
 begin
   Result := nil;
+  { as bytes first, as the list is locked meanwhile }
   Ders := GetCaCertsDer;
   SetLength(Result, Length(Ders));
   for I := 0 to High(Ders) do
@@ -4112,6 +4265,7 @@ end;
 procedure CheckClientOnly(ServerSide: Boolean; const Hostname: string;
   Session: TSSLSession);
 begin
+  { a client may have both }
   if not ServerSide then
     Exit;
   if Hostname <> '' then
@@ -4129,6 +4283,7 @@ begin
   if Sock.GetSockOpt(SOL_SOCKET, SO_TYPE) <> SOCK_STREAM then
     raise EPyNotImplementedError.Create('only stream sockets are supported');
   CheckClientOnly(ServerSide, ServerHostname, Session);
+  { there would be nothing to compare }
   if FCheckHostname and (ServerHostname = '') then
     raise EPyValueError.Create('check_hostname requires server_hostname');
   Result := TSSLSocket.CreateWrapped(Self, Sock, ServerSide, ServerHostname,
@@ -4166,7 +4321,9 @@ begin
   { first of all: the destructor needs it }
   InitCriticalSection(FLock);
   Timeout := Sock.GetTimeout;
+  { take over the open socket }
   inherited CreateFd(Sock.Fileno, Sock.Family, Sock.Kind, Sock.Proto);
+  { the old object has nothing left to close }
   Sock.Detach;
   FContext := ACtx;
   FSession := ASession;
@@ -4177,6 +4334,7 @@ begin
   Number := 0;
   try
     GetPeerName;
+  { is the socket connected? }
   except
     on X: EPyOSError do
       if X.Errno = SocketNotConnected then
@@ -4187,10 +4345,12 @@ begin
   IsConnected := Number = 0;
   if not IsConnected then
   begin
+    { look without waiting }
     WasBlocking := GetBlocking;
     SetBlocking(False);
     Got := 0;
     try
+      { one byte is enough to know }
       Got := RecvBuf(@B, 1);
     except
       on X: EPyOSError do
@@ -4211,10 +4371,12 @@ begin
   FConnected := IsConnected;
   if IsConnected then
   begin
+    { now begin with TLS }
     SetConn(TSSLConnection.CreateNative(ACtx, Self, AServerSide,
       FServerHostname, Self, ASession, nil, nil));
     if ADoHandshake then
     begin
+      { the handshake needs to wait }
       if TimeoutNs = 0 then
         raise EPyValueError.Create('do_handshake_on_connect should not be ' +
           'specified for non-blocking sockets');
@@ -4225,6 +4387,7 @@ end;
 
 destructor TSSLSocket.Destroy;
 begin
+  { before the socket under it is closed }
   SetConn(nil);
   inherited Destroy;
   DoneCriticalSection(FLock);
@@ -4234,6 +4397,7 @@ end;
 function TSSLSocket.Grab: TSSLConnection;
 begin
   EnterCriticalSection(FLock);
+  { nobody may take it away in between }
   Result := FConn;
   if Result <> nil then
     InterlockedIncrement(Result.FRefs);
@@ -4257,6 +4421,7 @@ begin
   Old := FConn;
   FConn := AConn;
   LeaveCriticalSection(FLock);
+  { freed when the last call is done }
   if Old <> nil then
     Old.DropRef;
 end;
@@ -4296,6 +4461,7 @@ function TSSLSocket.Accept(out Addr: TSockAddress): TPySocket;
 var
   Plain: TPySocket;
 begin
+  { the usual way first, then put TLS around it }
   Plain := inherited Accept(Addr);
   try
     Result := FContext.WrapSocket(Plain, True, '', FDoHandshake, FSuppress);
@@ -4310,9 +4476,11 @@ function TSSLSocket.RealConnect(const Addr: TSockAddress; Ex: Boolean):
 begin
   if FServerSide then
     raise EPyValueError.Create('can''t connect in server-side mode');
+  { only once }
   if FConnected or (FConn <> nil) then
     raise EPyValueError.Create(
       'attempt to connect already-connected SSLSocket!');
+  { the object is there before the connection }
   SetConn(TSSLConnection.CreateNative(FContext, Self, False,
     FServerHostname, Self, FSession, nil, nil));
   Result := 0;
@@ -4330,6 +4498,7 @@ begin
   except
     on E: Exception do
     begin
+      { back to an open socket without TLS }
       if (E is EPyOSError) or (E is EPyValueError) then
         SetConn(nil);
       raise;
@@ -4349,12 +4518,14 @@ end;
 
 function TSSLSocket.Dup: TPySocket;
 begin
+  { the state of TLS cannot be doubled }
   raise EPyNotImplementedError.Create('Can''t dup() SSLSocket instances');
   Result := nil;
 end;
 
 procedure TSSLSocket.Shutdown(How: Integer);
 begin
+  { go on without TLS }
   SetConn(nil);
   inherited Shutdown(How);
 end;
@@ -4383,6 +4554,7 @@ begin
       Result := C.Read(Buf, Count);
     except
       on E: ESSLError do
+        { many servers end without saying so }
         if FSuppress and (E.Errno = SSL_ERROR_EOF) then
           Result := 0
         else
@@ -4426,6 +4598,7 @@ end;
 function TSSLSocket.RecvBuf(Buf: PByte; Count: SizeInt; Flags: Integer):
   SizeInt;
 begin
+  { without TLS it is a normal socket }
   if FConn = nil then
     Exit(inherited RecvBuf(Buf, Count, Flags));
   NoFlags(Flags, 'recv');
@@ -4435,6 +4608,7 @@ end;
 function TSSLSocket.RecvInto(var Buffer: TByteArray; NBytes: SizeInt;
   Flags: Integer): SizeInt;
 begin
+  { the same in the calls below }
   if FConn = nil then
     Exit(inherited RecvInto(Buffer, NBytes, Flags));
   NoFlags(Flags, 'recv_into');
@@ -4464,6 +4638,7 @@ function TSSLSocket.SendBuf(Buf: PByte; Count: SizeInt; Flags: Integer):
   SizeInt;
 begin
   if FConn = nil then
+    { a normal socket }
     Exit(inherited SendBuf(Buf, Count, Flags));
   NoFlags(Flags, 'send');
   Result := WriteBuf(Buf, Count);
@@ -4480,6 +4655,7 @@ begin
   end;
   NoFlags(Flags, 'sendall');
   Done := 0;
+  { the record may be sent in parts }
   while Done < Count do
     Inc(Done, SendBuf(Buf + Done, Count - Done));
 end;
@@ -4528,6 +4704,7 @@ end;
 
 function TSSLSocket.SendFile(AFile: TIOBase; Offset, Count: Int64): Int64;
 begin
+  { the system cannot encrypt, so send it piece by piece }
   if FConn <> nil then
     Result := SendFileUseSend(AFile, Offset, Count)
   else
@@ -4542,6 +4719,7 @@ begin
   CheckConnected;
   Timeout := GetTimeout;
   try
+    { wait for this one time }
     if (TimeoutNs = 0) and Block then
       SetTimeout(TimeoutNone);
     C := Need('do_handshake');
@@ -4567,6 +4745,7 @@ begin
   finally
     C.DropRef;
   end;
+  { the clear socket stays open }
   SetConn(nil);
   Result := Self;
 end;
@@ -4613,6 +4792,7 @@ end;
 
 function TSSLSocket.SelectedNpnProtocol: string;
 begin
+  { this older way is not in use any more }
   Result := '';
 end;
 
@@ -4685,6 +4865,7 @@ begin
     finally
       C.DropRef;
     end
+  { Python checks the name even without a connection }
   else if CbType <> 'tls-unique' then
     raise EPyValueError.Create(CbType +
       ' channel binding type not implemented');
@@ -4736,6 +4917,7 @@ procedure TSSLSocket.SetSession(ASession: TSSLSession);
 var
   C: TSSLConnection;
 begin
+  { used for the next connection }
   FSession := ASession;
   C := Grab;
   if C <> nil then
@@ -4767,6 +4949,7 @@ constructor TSSLObject.CreateWrapped(ACtx: TSSLContext; Incoming,
   ASession: TSSLSession);
 begin
   inherited Create;
+  { the data goes through memory, so there is no socket }
   FConn := TSSLConnection.CreateNative(ACtx, nil, AServerSide, AHostname,
     Self, ASession, Incoming, Outgoing);
 end;
@@ -4915,6 +5098,7 @@ end;
 function PurposeOf(Obj: Pointer): TPurpose;
 begin
   Result.Nid := OBJ_obj2nid(Obj);
+  { 0 stands for "not known" }
   if Result.Nid = 0 then
     raise EPyValueError.Create('Unknown object');
   Result.ShortName := Str(OBJ_nid2sn(Result.Nid));
@@ -4930,6 +5114,7 @@ begin
   NeedSsl;
   if Pos(#0, Text) > 0 then
     raise EPyValueError.Create('embedded null character');
+  { a name or a number with points }
   Obj := OBJ_txt2obj(PAnsiChar(Text), NoName);
   if Obj = nil then
   begin
@@ -4992,6 +5177,7 @@ end;
 
 procedure BadPurpose(const P: TPurpose);
 begin
+  { the text of the object in Python }
   raise EPyValueError.Create('_ASN1Object(nid=' + IntToStr(P.Nid) +
     ', shortname=' + PythonReprStr(P.ShortName) + ', longname=' +
     PythonReprStr(P.LongName) + ', oid=' + PythonReprStr(P.Oid) + ')');
@@ -5008,10 +5194,12 @@ begin
   Value := '';
   I := 1;
   { GetEnvironmentVariableCount counts only once }
+  { until the list ends }
   S := GetEnvironmentString(I);
   while S <> '' do
   begin
     P := Pos('=', S);
+    { capital letters do not count on Windows }
     if (P > 1) and
       {$IFDEF WINDOWS} SameText(Copy(S, 1, P - 1), Name)
       {$ELSE} (Copy(S, 1, P - 1) = Name) {$ENDIF} then
@@ -5031,10 +5219,12 @@ procedure AddRoots(Ctx: TSSLContext; const Purpose: TPurpose;
 var
   LogFile: string;
 begin
+  { what the program gave, or else the certificates of the system }
   if (Cafile <> '') or (Capath <> '') or (Cadata <> '') then
     Ctx.LoadVerifyLocations(Cafile, Capath, Cadata)
   else if Ctx.VerifyMode <> CERT_NONE then
     Ctx.LoadDefaultCerts(Purpose);
+  { for looking into the traffic while testing }
   if EnvLookup('SSLKEYLOGFILE', LogFile) and (LogFile <> '') then
     Ctx.KeylogFilename := LogFile;
 end;
@@ -5048,6 +5238,7 @@ function CreateDefaultContext(const Purpose: TPurpose; const Cafile: string;
   const Capath: string; const Cadata: string): TSSLContext;
 begin
   Result := nil;
+  { the purpose tells the side of the other one }
   if PurposeIsServerAuth(Purpose) then
     Result := TSSLContext.Create(PROTOCOL_TLS_CLIENT)
   else if PurposeIsClientAuth(Purpose) then
@@ -5081,6 +5272,7 @@ function CreateUnverifiedContext(Protocol: Int64; CertReqs: Int64;
 begin
   if PurposeIsServerAuth(Purpose) then
   begin
+    { choose the side only if the program has not }
     if Protocol = ProtocolNone then
       Protocol := PROTOCOL_TLS_CLIENT;
   end
@@ -5093,11 +5285,13 @@ begin
     BadPurpose(Purpose);
   Result := TSSLContext.Create(Protocol);
   try
+    { off first, as "none" is not allowed while it is on }
     Result.CheckHostname := CheckHostname;
     if CertReqs <> CertReqsNone then
       Result.VerifyMode := CertReqs;
     if CheckHostname then
       Result.CheckHostname := True;
+    { the key alone is of no use }
     if (Keyfile <> '') and (Certfile = '') then
       raise EPyValueError.Create('certfile must be specified');
     if Certfile <> '' then
@@ -5127,6 +5321,7 @@ var
     From: Integer;
   begin
     From := P;
+    { the blanks of Python }
     while (P <= Length(S)) and (S[P] in [#9..#13, #28..#32]) do
       Inc(P);
     Ok := Ok and (P > From);
@@ -5136,6 +5331,7 @@ var
   function Num(Limit: Integer): Integer;
   begin
     Result := 0;
+    { at least one digit }
     if (P > Length(S)) or not (S[P] in ['0'..'9']) then
     begin
       Ok := False;
@@ -5143,6 +5339,7 @@ var
     end;
     Result := Ord(S[P]) - 48;
     Inc(P);
+    { a second one only if the number stays in range }
     if (P <= Length(S)) and (S[P] in ['0'..'9']) and
       (Result * 10 + Ord(S[P]) - 48 <= Limit) then
     begin
@@ -5159,6 +5356,7 @@ var
 
 begin
   Month := 0;
+  { the names of the months do not depend on the language }
   for M := 1 to 12 do
     if SameText(Copy(CertTime, 1, 3), MONTHS[M]) then
       Month := M;
@@ -5176,9 +5374,11 @@ begin
   Colon;
   Minute := Num(59);
   Colon;
+  { Python allows leap seconds }
   Second := Num(61);
   Spaces;
   Year := 0;
+  { always four digits }
   for M := 1 to 4 do
   begin
     if (P <= Length(S)) and (S[P] in ['0'..'9']) then
@@ -5193,6 +5393,7 @@ begin
   if not Ok then
     raise EPyValueError.Create('time data ' + PythonReprStr(S) +
       ' does not match format ' + PythonReprStr(FMT));
+  { nothing may follow }
   if P <= Length(S) then
     raise EPyValueError.Create('unconverted data remains: ' +
       Copy(S, P, MaxInt));
@@ -5215,6 +5416,7 @@ begin
   I := 1;
   while I <= Length(F) do
   begin
+    { lines of 64 letters }
     Result := Result + Copy(F, I, 64) + #10;
     Inc(I, 64);
   end;
@@ -5232,6 +5434,7 @@ begin
       PEM_HEADER);
   First := 1;
   Last := Length(Pem);
+  { blanks at the end do not matter }
   while (Last >= First) and (Pem[Last] in [#9..#13, #28..#32]) do
     Dec(Last);
   S := Copy(Pem, First, Last - First + 1);
@@ -5256,10 +5459,12 @@ var
   Der: TByteArray;
 begin
   Reqs := CERT_NONE;
+  { check only if there is something to check with }
   if CaCerts <> '' then
     Reqs := CERT_REQUIRED;
   Sock := nil;
   Tls := nil;
+  { the name of the host is not checked here }
   Ctx := CreateUnverifiedContext(SslVersion, Reqs, False, PurposeServerAuth,
     '', '', CaCerts, '', '');
   try
@@ -5275,6 +5480,7 @@ begin
 end;
 
 function GetProtocolName(Code: Int64): string;
+{ only for messages }
 begin
   case Code of
     PROTOCOL_TLS: Result := 'PROTOCOL_TLS';
@@ -5295,10 +5501,12 @@ begin
   Result.OpensslCafile := Str(X509_get_default_cert_file());
   Result.OpensslCapathEnv := Str(X509_get_default_cert_dir_env());
   Result.OpensslCapath := Str(X509_get_default_cert_dir());
+  { the environment wins over the values of the library }
   if not EnvLookup(Result.OpensslCafileEnv, Result.Cafile) then
     Result.Cafile := Result.OpensslCafile;
   if not EnvLookup(Result.OpensslCapathEnv, Result.Capath) then
     Result.Capath := Result.OpensslCapath;
+  { only what is really there }
   Result.HasCafile := FileExists(Result.Cafile) and
     not DirectoryExists(Result.Cafile);
   if not Result.HasCafile then
@@ -5328,12 +5536,14 @@ begin
   for I := 1 to Length(Dn) do
     if Dn[I] = '*' then
       Inc(Stars);
+  { no star: a plain comparison }
   if Stars = 0 then
     Exit(LowerCase(Dn) = LowerCase(Hostname));
   if Stars > 1 then
     Fail('too many wildcards in certificate DNS name: ');
   Dot := Pos('.', Dn);
   Rest := '';
+  { all behind the first point }
   if Dot > 0 then
     Rest := Copy(Dn, Dot + 1, MaxInt);
   if Pos('*', Rest) > 0 then
@@ -5342,6 +5552,7 @@ begin
     Fail('sole wildcard without additional labels are not support: ');
   if Copy(Dn, 1, Dot - 1) <> '*' then
     Fail('partial wildcards in leftmost label are not supported: ');
+  { the star stands for exactly one part of the name }
   Dot := Pos('.', Hostname);
   { the wildcard must match something }
   if Dot <= 1 then
@@ -5351,6 +5562,7 @@ end;
 
 function InetPaton(const Ipname: string): TByteArray;
 begin
+  { the older form first }
   try
     Result := InetAton(Ipname);
   except
@@ -5384,6 +5596,7 @@ begin
   while (Last > 0) and (CertIpaddress[Last] in [#9..#13, #28..#32]) do
     Dec(Last);
   Ip := InetPaton(Copy(CertIpaddress, 1, Last));
+  { both have the same number of bytes }
   Result := (Length(Ip) = Length(HostIp)) and
     (CompareByte(Ip[0], HostIp[0], Length(Ip)) = 0);
 end;
@@ -5406,6 +5619,7 @@ begin
   if Num < 0 then
     raise EPyValueError.Create('num must be positive');
   SetLength(Result, Num);
+  { 1 is the only good answer }
   if RAND_bytes_(DataOf(Result), Num) <> 1 then
   begin
     Code := ERR_get_error();
@@ -5490,6 +5704,7 @@ var
 begin
   if Pos(#0, Name) > 0 then
     raise EPyValueError.Create('embedded null character');
+  { a list that takes in the other stores }
   Result := CertOpenStore(PAnsiChar(PtrUInt(CERT_STORE_PROV_COLLECTION)), 0,
     0, 0, nil);
   if Result = nil then
@@ -5500,6 +5715,7 @@ begin
   begin
     Store := CertOpenStore(PAnsiChar(PtrUInt(CERT_STORE_PROV_SYSTEM_A)), 0,
       0, CERT_STORE_READONLY_FLAG or SYSTEM_STORES[I], PAnsiChar(Name));
+    { one that is missing does no harm }
     if Store = nil then
       Code := GetLastOSError
     else
@@ -5510,6 +5726,7 @@ begin
       CertCloseStore(Store, 0);
     end;
   end;
+  { not a single one }
   if Added = 0 then
   begin
     CertCloseStore(Result, CERT_CLOSE_STORE_FORCE_FLAG);
@@ -5530,6 +5747,7 @@ begin
   Oids := nil;
   Size := 0;
   Buf := nil;
+  { the first call only asks for the size }
   Result := CertGetEnhancedKeyUsage(C, Flags, nil, @Size);
   if Result then
   begin
@@ -5540,6 +5758,7 @@ begin
   if not Result then
   begin
     Code := GetLastOSError;
+    { no list means any use }
     if LongWord(Code) <> CRYPT_E_NOT_FOUND then
       raise PyWindowsError(Code);
     Exit;
@@ -5612,6 +5831,7 @@ begin
     Item.Data := MemToBytes(C^.Data, C^.Size);
     Item.Encoding := EncodingName(C^.Encoding);
     Seen := False;
+    { only once each }
     for I := 0 to High(Result) do
       if (Length(Result[I].Data) = Length(Item.Data)) and
         (CompareByte(Result[I].Data[0], Item.Data[0],

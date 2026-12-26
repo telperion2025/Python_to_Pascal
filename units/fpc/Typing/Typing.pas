@@ -259,6 +259,7 @@ uses
 {$I typing_model.inc}
 {$I collections_abc_source.inc}
 
+{ the defaults: a plain type has neither origin nor arguments }
 function TTypeExpr.Origin: string;
 begin
   Result := '';
@@ -274,11 +275,13 @@ begin
   Result := 'typing.Any';
 end;
 
+{ also written NoReturn in other places }
 function TNeverType.Repr: string;
 begin
   Result := 'typing.Never';
 end;
 
+{ a type that is known by its name only }
 constructor TNamedType.Create(const AName: string);
 begin
   inherited Create;
@@ -290,6 +293,7 @@ begin
   Result := FName;
 end;
 
+{ a value within a type, as in Literal }
 constructor TValueExpr.Create(const AValue: TJsonValue);
 begin
   inherited Create;
@@ -298,9 +302,11 @@ end;
 
 function TValueExpr.Repr: string;
 begin
+  { as Python would write the value }
   Result := PythonReprOf(FValue);
 end;
 
+{ the parameters in brackets that Callable has }
 constructor TArgListExpr.Create(const AItems: TTypeExprArray);
 begin
   inherited Create;
@@ -339,6 +345,7 @@ begin
   end;
 end;
 
+{ types are equal if their texts are equal }
 constructor TUnionType.Create(const AMembers: TTypeExprArray);
 var
   I, J: Integer;
@@ -354,6 +361,7 @@ begin
         Dup := True;
     if Dup then
       Continue;
+    { a union within the union gives its members }
     if AMembers[I] is TUnionType then
     begin
       for J := 0 to High(TUnionType(AMembers[I]).FMembers) do
@@ -374,6 +382,7 @@ var
   I: Integer;
   NoneCount: Integer;
 begin
+  { X or None is shown as Optional[X] }
   if Length(FMembers) = 2 then
   begin
     NoneCount := 0;
@@ -384,6 +393,7 @@ begin
     if NoneCount = 1 then
     begin
       for I := 0 to High(FMembers) do
+        { the member that is not None }
         if not ((FMembers[I] is TNamedType) and
           (TNamedType(FMembers[I]).Name = 'NoneType')) then
           Exit('typing.Optional[' + FMembers[I].Repr + ']');
@@ -402,6 +412,7 @@ begin
   Result := System.Copy(FMembers);
 end;
 
+{ the first name is for get_origin, the second for the text }
 constructor TGenericType.Create(const AOriginName,
   AOriginLabel: string;
   const AArgs: TTypeExprArray);
@@ -431,6 +442,7 @@ begin
   Result := System.Copy(FArgs);
 end;
 
+{ the parameters and the type of the result }
 constructor TCallableType.Create(
   const AParams: TTypeExprArray; ARet: TTypeExpr);
 begin
@@ -468,6 +480,7 @@ begin
   Result[1] := FRet;
 end;
 
+{ a type and further data about it }
 constructor TAnnotatedType.Create(AInner: TTypeExpr;
   const AMeta: array of TJsonValue);
 var
@@ -495,6 +508,7 @@ begin
   Result := 'typing.Annotated';
 end;
 
+{ the data come after the type, as values }
 function TAnnotatedType.Args: TTypeExprArray;
 var
   I: Integer;
@@ -506,6 +520,7 @@ begin
     Result[I + 1] := TValueExpr.Create(FMeta[I]);
 end;
 
+{ a form without arguments }
 constructor TSpecialForm.Create(const AName,
   AOriginName: string);
 begin
@@ -514,6 +529,7 @@ begin
   FOriginName := AOriginName;
 end;
 
+{ in 3.12 a class, but shown in the same way }
 function TSpecialForm.Repr: string;
 begin
   Result := 'typing.' + FName;
@@ -537,6 +553,7 @@ end;
 
 { ---- constructors ---- }
 
+{ made at the first use, shared by all, freed at the end of the program }
 var
   GAny: TAnyType = nil;
   GNever: TNeverType = nil;
@@ -567,6 +584,7 @@ end;
 
 function NamedType(const Name: string): TTypeExpr;
 begin
+  { Text is another name for str }
   if Name = 'Text' then
   begin
     if GText = nil then
@@ -576,6 +594,7 @@ begin
   Result := TNamedType.Create(Name);
 end;
 
+{ the three points in Tuple[X, ...] }
 function EllipsisType: TTypeExpr;
 begin
   if GEllipsis = nil then
@@ -594,6 +613,7 @@ begin
   Result := TUnionType.Create(Arr);
 end;
 
+{ the same as Union[X, None] }
 function OptionalOf(Inner: TTypeExpr): TTypeExpr;
 begin
   Result := UnionOf([Inner, NoneTypeExpr]);
@@ -631,12 +651,14 @@ begin
   Result := TGenericType.Create('tuple', 'Tuple', Arr);
 end;
 
+{ any number of elements of one type }
 function TupleVariadic(Elem: TTypeExpr): TTypeExpr;
 begin
   Result := TGenericType.Create('tuple', 'Tuple',
     [Elem, EllipsisType]);
 end;
 
+{ the parameters in order, then the result }
 function CallableOf(const Params: array of TTypeExpr;
   Ret: TTypeExpr): TTypeExpr;
 var
@@ -649,6 +671,7 @@ begin
   Result := TCallableType.Create(Arr, Ret);
 end;
 
+{ the values are wrapped, so that they fit among the types }
 function LiteralOf(const Values: array of TJsonValue): TTypeExpr;
 var
   Arr: TTypeExprArray;
@@ -688,6 +711,7 @@ begin
   Result := TTypeVarType.Create(Name);
 end;
 
+{ only these two have an origin }
 function SpecialFormOf(const Name: string): TTypeExpr;
 begin
   if Name = 'ByteString' then
@@ -706,6 +730,7 @@ begin
     'Iterable', [Inner]);
 end;
 
+{ nil stands for None }
 function ExprRepr(E: TTypeExpr): string;
 begin
   if E = nil then
@@ -727,6 +752,7 @@ begin
   Result := E.Args;
 end;
 
+{ equal texts mean equal types }
 function ExprEqual(A, B: TTypeExpr): Boolean;
 begin
   if (A = nil) or (B = nil) then
@@ -736,6 +762,7 @@ end;
 
 function JsonValuesEqual(A, B: TJsonValue): Boolean;
 begin
+  { 1 and 1.0 are equal in Python }
   if (A.Kind = jkNumber) and (B.Kind = jkNumber) then
   begin
     if A.IsInt and B.IsInt then
@@ -748,6 +775,7 @@ begin
   end;
   if A.Kind <> B.Kind then
   begin
+    { True is equal to 1 }
     if (A.Kind = jkBool) and (B.Kind = jkNumber) and B.IsInt then
       Exit(Ord(A.BoolValue) = B.IntValue);
     if (B.Kind = jkBool) and (A.Kind = jkNumber) and A.IsInt then
@@ -763,10 +791,12 @@ begin
   end;
 end;
 
+{ the types that JSON values can have }
 function MatchesNamed(const Name: string;
   const V: TJsonValue): Boolean;
 begin
   if Name = 'int' then
+    { bool is a kind of int }
     Exit((V.Kind = jkNumber) and V.IsInt or (V.Kind = jkBool));
   if Name = 'float' then
     Exit((V.Kind = jkNumber) and (not V.IsInt));
@@ -785,6 +815,7 @@ begin
   Result := False;
 end;
 
+{ does the value have this type, as far as JSON can show it }
 function MatchesValue(E: TTypeExpr;
   const V: TJsonValue): Boolean;
 var
@@ -802,6 +833,7 @@ begin
     Exit(MatchesNamed(TNamedType(E).Name, V));
   if E is TUnionType then
   begin
+    { one member is enough }
     for I := 0 to High(TUnionType(E).Members) do
       if MatchesValue(TUnionType(E).Members[I], V) then
         Exit(True);
@@ -813,8 +845,10 @@ begin
     Exit(JsonValuesEqual(TValueExpr(E).Value, V));
   if E is TGenericType then
   begin
+    { look at the container and at each element }
     Args := TGenericType(E).Args;
     case TGenericType(E).OriginName of
+      { JSON has only one kind of sequence }
       'list', 'set', 'frozenset':
         begin
           if V.Kind <> jkArray then
@@ -832,6 +866,7 @@ begin
             Exit(False);
           if Length(Args) < 2 then
             Exit(True);
+          { all keys and all values }
           for I := 0 to High(V.Keys) do
           begin
             if not MatchesValue(Args[0],
@@ -846,6 +881,7 @@ begin
         begin
           if V.Kind <> jkArray then
             Exit(False);
+          { the form with the three points }
           IsVariadic := (Length(Args) = 2) and
             (Args[1] is TNamedType) and
             (TNamedType(Args[1]).Name = '...');
@@ -856,6 +892,7 @@ begin
                 Exit(False);
             Exit(True);
           end;
+          { one type for each element }
           if Length(V.Items) <> Length(Args) then
             Exit(False);
           for I := 0 to High(Args) do
@@ -863,6 +900,7 @@ begin
               Exit(False);
           Exit(True);
         end;
+      { one of the values }
       'typing.Literal':
         begin
           for I := 0 to High(Args) do
@@ -871,6 +909,7 @@ begin
               Exit(True);
           Exit(False);
         end;
+      { anything that a for loop can go through }
       'collections.abc.Iterable':
         Exit((V.Kind = jkArray) or (V.Kind = jkString) or
           (V.Kind = jkObject));
@@ -879,6 +918,7 @@ begin
   end;
   if E is TSpecialForm then
   begin
+    { anything that has a length }
     if TSpecialForm(E).Origin = 'collections.abc.Sized' then
       Exit((V.Kind = jkArray) or (V.Kind = jkObject) or
         (V.Kind = jkString));
@@ -887,11 +927,13 @@ begin
   Result := False;
 end;
 
+{ the source of both modules, loaded when first needed }
 initialization
   PyRegisterModuleSource('collections.abc', '_collections_abc.py',
     COLLECTIONS_ABC_SOURCE);
   PyRegisterModuleSource('typing', 'typing.py', TYPING_SOURCE,
     @TypingAfterLoad);
+  { lets the object model handle X[...], X | Y and bases of classes }
   PyTypingSubscript := @TypingSubscript;
   PyTypingOr := @TypingOr;
   PyMroEntries := @TypingMroEntries;

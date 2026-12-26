@@ -506,6 +506,7 @@ type
   { The test should stop: failfast in a subtest }
   EShouldStop = class(Exception);
 
+  { what is known about the class of a test }
   TClassState = record
     Cls: TTestCaseClass;
     SetUpFailed: Boolean;
@@ -517,11 +518,13 @@ type
   end;
 
 var
+  { these live as long as the program, as the classes do }
   ClassStates: array of TClassState;
   ModuleFixtures: array of TModuleFixture;
   ModuleCleanups: array of TProcedure;
 
 const
+  { how long a value may be in a message, and what is kept of it }
   cMaxLength = 80;
   cPlaceholderLen = 12;
   cMinBeginLen = 5;
@@ -529,7 +532,9 @@ const
   cMinCommonLen = 5;
   cMinDiffLen = cMaxLength - (cMinBeginLen + cPlaceholderLen +
     cMinCommonLen + cPlaceholderLen + cMinEndLen);
+  { longer texts are not compared line by line }
   cDiffThreshold = 65536;
+  { a longer list of differences is left out of the message }
   cDefaultMaxDiff = 80 * 8;
 
 function ESkipTest.PyName: string;
@@ -552,13 +557,16 @@ end;
 
 function RaisedOf(E: TObject): TRaised;
 begin
+  { kept, because the exception object is gone after the handler }
   Result.ClassRef := E.ClassType;
   Result.Name := E.ClassName;
   Result.Text := '';
   Result.IsSkip := E is ESkipTest;
+  { a wrong assertion, not an error in the test }
   Result.IsFailure := (E is EPyAssertionError) or (E is EAssertionFailed);
   if E is Exception then
     Result.Text := Exception(E).Message;
+  { the name that Python has for it }
   if E is EPyError then
     Result.Name := EPyError(E).PyName
   else if E is EAssertionFailed then
@@ -568,6 +576,7 @@ end;
 function RaisedText(const R: TRaised): string;
 begin
   Result := R.Name;
+  { a line for the report, without the place in the program }
   if R.Text <> '' then
     Result := Result + ': ' + R.Text;
   Result := Result + #10;
@@ -596,12 +605,14 @@ var
   I, N, Len: Integer;
 begin
   Result := nil;
+  { at most one character for each byte }
   SetLength(Result, Length(S));
   I := 1;
   N := 0;
   while I <= Length(S) do
   begin
     Len := 1;
+    { the first byte of a longer character }
     if Ord(S[I]) >= $C0 then
       while (I + Len <= Length(S)) and (Ord(S[I + Len]) and $C0 = $80) do
         Inc(Len);
@@ -627,6 +638,7 @@ var
 begin
   Result := 0;
   for I := 1 to Length(S) do
+    { not the bytes that go on with a character }
     if Ord(S[I]) and $C0 <> $80 then
       Inc(Result);
 end;
@@ -638,8 +650,10 @@ var
 begin
   C := CharsOf(S);
   Skip := Length(C) - PrefixLen - SuffixLen;
+  { the note would not be shorter than the text }
   if Skip <= cPlaceholderLen then
     Exit(S);
+  { the start, a note, and the end }
   Result := JoinChars(C, 0, PrefixLen) + '[' + IntToStr(Skip) + ' chars]' +
     JoinChars(C, Length(C) - SuffixLen, SuffixLen);
 end;
@@ -658,15 +672,19 @@ begin
   MaxLen := Length(C1);
   if Length(C2) > MaxLen then
     MaxLen := Length(C2);
+  { short enough as they are }
   if MaxLen <= cMaxLength then
     Exit;
   PrefixLen := 0;
+  { the part at the start that both have in common }
   while (PrefixLen < Length(C1)) and (PrefixLen < Length(C2)) and
     (C1[PrefixLen] = C2[PrefixLen]) do
     Inc(PrefixLen);
   Prefix := JoinChars(C1, 0, PrefixLen);
+  { how much of the common part may stay }
   CommonLen := cMaxLength - (MaxLen - PrefixLen + cMinBeginLen +
     cPlaceholderLen);
+  { shorten only the common part }
   if CommonLen > cMinCommonLen then
   begin
     Prefix := Shorten(Prefix, cMinBeginLen, CommonLen);
@@ -674,6 +692,7 @@ begin
     S2 := Prefix + JoinChars(C2, PrefixLen, Length(C2) - PrefixLen);
   end
   else
+  { shorten the common part and also what follows }
   begin
     Prefix := Shorten(Prefix, cMinBeginLen, cMinCommonLen);
     S1 := Prefix + Shorten(JoinChars(C1, PrefixLen, Length(C1) - PrefixLen),
@@ -693,9 +712,11 @@ begin
   Start := 1;
   while I <= Length(S) do
   begin
+    { also vertical tab and form feed }
     if S[I] in [#10, #11, #12, #13] then
     begin
       Stop := I;
+      { two characters, but one line end }
       if (S[I] = #13) and (I < Length(S)) and (S[I + 1] = #10) then
         Inc(I);
       if KeepEnds then
@@ -706,6 +727,7 @@ begin
     end;
     Inc(I);
   end;
+  { a last line without an end }
   if Start <= Length(S) then
     Push(Result, Copy(S, Start, MaxInt));
 end;
@@ -720,6 +742,7 @@ var
   Lines: TStringArray;
   I: Integer;
 begin
+  { each value takes several lines, then the lines are compared }
   Lines := DiffLib.NDiff(SplitLines(PFormat(A), False),
     SplitLines(PFormat(B), False));
   Result := '';
@@ -741,27 +764,34 @@ var
   Exponent: Integer;
   Left, Right: TBigNum;
 begin
+  { take the number apart into its bits }
   Bits := 0;
   Move(Diff, Bits, SizeOf(Bits));
   Exponent := Integer((Bits shr 52) and $7FF);
+  { infinite, or not a number }
   if Exponent = $7FF then
     Exit(False);
   Mant := Int64(Bits and $FFFFFFFFFFFFF);
+  { zero }
   if Mant or Exponent = 0 then
     Exit(True);
+  { a very small number has no hidden bit }
   if Exponent = 0 then
     Exponent := 1
   else
     Mant := Mant or $10000000000000;
+  { now the value is Mant * 2^Exponent }
   Exponent := Exponent - 1075;
   { Mant * 2^Exponent * 10^Places * 2 <= 1 }
   Left := BigNum.BigMul(BigNum.BigFromInt64(Mant), BigNum.BigFromInt64(2));
   Right := BigNum.BigFromInt64(1);
+  { a negative number of places goes to the other side }
   if Places >= 0 then
     Left := BigNum.BigMul(Left, BigNum.BigPow(BigNum.BigFromInt64(10),
       Places))
   else
     Right := BigNum.BigPow(BigNum.BigFromInt64(10), -Places);
+  { the same for the power of two }
   if Exponent >= 0 then
     Left := BigNum.BigShl(Left, Exponent)
   else
@@ -783,6 +813,7 @@ begin
   for Result := 0 to High(ClassStates) do
     if ClassStates[Result].Cls = Cls then
       Exit;
+  { a class that is seen for the first time }
   SetLength(ClassStates, Length(ClassStates) + 1);
   Result := High(ClassStates);
   ClassStates[Result].Cls := Cls;
@@ -804,6 +835,7 @@ procedure SetModuleFixture(const UnitName: string; ASetUp,
 var
   I: Integer;
 begin
+  { a unit has only one pair of these }
   I := 0;
   while (I < Length(ModuleFixtures)) and
     not SameText(ModuleFixtures[I].Name, UnitName) do
@@ -828,15 +860,18 @@ var
 begin
   Result := True;
   Err := Default(TRaised);
+  { the last one that was added runs first }
   while ModuleCleanups <> nil do
   begin
     Proc := ModuleCleanups[High(ModuleCleanups)];
+    { taken off before it runs, as it may add others }
     SetLength(ModuleCleanups, High(ModuleCleanups));
     try
       Proc();
     except
       on E: TObject do
       begin
+        { only the first error is reported }
         if Result then
           Err := RaisedOf(E);
         Result := False;
@@ -889,6 +924,7 @@ function TTestMarks.IsSkipped(const TestName: string;
 var
   I: Integer;
 begin
+  { the reason of the whole class goes first }
   Reason := FClassReason;
   Result := FClassSkip;
   for I := 0 to High(FNames) do
@@ -951,9 +987,12 @@ begin
   inherited Create;
   FMethodName := AMethodName;
   LongMessage := True;
+  { the usual values of Python }
   MaxDiff := cDefaultMaxDiff;
   FMarks := TTestMarks.Create;
+  { the class marks its tests here }
   Configure(FMarks);
+  { RunTest can be overridden instead }
   if (MethodAddress(AMethodName) = nil) and
     not SameText(AMethodName, 'RunTest') then
     raise EPyValueError.Create('no such test method in <class ''' +
@@ -966,6 +1005,7 @@ begin
   inherited Destroy;
 end;
 
+{ for the descendants }
 procedure TTestCase.SetUp;
 begin
 end;
@@ -984,6 +1024,7 @@ end;
 
 class procedure TTestCase.Configure(Marks: TTestMarks);
 begin
+  { nothing to mark here; the check is for a wrong call }
   if Marks = nil then
     raise EPyValueError.Create('no marks');
 end;
@@ -993,6 +1034,7 @@ var
   M: TMethod;
   Method: TTestMethod;
 begin
+  { a method value from the address and this object }
   M.Code := MethodAddress(FMethodName);
   M.Data := Self;
   Method := TTestMethod(M);
@@ -1017,6 +1059,7 @@ class procedure TTestCase.AddClassCleanup(Proc: TProcedure);
 var
   I: Integer;
 begin
+  { the class itself, not an object }
   I := IndexOfClass(TTestCaseClass(ClassType));
   SetLength(ClassStates[I].Cleanups, Length(ClassStates[I].Cleanups) + 1);
   ClassStates[I].Cleanups[High(ClassStates[I].Cleanups)] := Proc;
@@ -1025,6 +1068,7 @@ end;
 procedure TTestCase.CallMethod(Method: TTestMethod; Nested: TTestNested;
   Proc: TProcedure);
 begin
+  { only one of the three is given }
   if Assigned(Method) then
     Method()
   else if Assigned(Nested) then
@@ -1040,29 +1084,35 @@ var
   OldSuccess: Boolean;
   Err: TRaised;
 begin
+  { the success of this part alone is wanted }
   OldSuccess := FOutcome.FSuccess;
   FOutcome.FSuccess := True;
   try
     CallMethod(Method, Nested, Proc);
+    { a subtest that went well }
     if IsSubTest and FOutcome.FSuccess then
       FOutcome.FResult.AddSubTest(Self, TSubTest(Test), False,
         Default(TRaised));
   except
+    { the test stops, but everything has been reported }
     on EShouldStop do ;
     on E: TObject do
     begin
       Err := RaisedOf(E);
+      { not an error: the test was left out }
       if Err.IsSkip then
       begin
         FOutcome.FSuccess := False;
         FOutcome.FResult.AddSkip(Test, Err.Text);
       end
+      { kept until the end of the test }
       else if FOutcome.FExpectingFailure then
       begin
         FOutcome.FHasExpectedFailure := True;
         FOutcome.FExpectedFailure := Err;
       end
       else
+      { a failed assertion, or some other error }
       begin
         FOutcome.FSuccess := False;
         if IsSubTest then
@@ -1074,6 +1124,7 @@ begin
       end;
     end;
   end;
+  { the test is only right if all of its parts are }
   FOutcome.FSuccess := FOutcome.FSuccess and OldSuccess;
 end;
 
@@ -1085,6 +1136,7 @@ var
 begin
   AResult.StartTest(Self);
   try
+    { skipped by a mark: not even SetUp runs }
     if FMarks.IsSkipped(FMethodName, Reason) then
     begin
       AResult.AddSkip(Self, Reason);
@@ -1094,6 +1146,7 @@ begin
     FOutcome := TTestOutcome.Create(AResult);
     try
       StartTime := TimeX.PerfCounter;
+      { without SetUp, neither the test nor TearDown runs }
       ExecutePart(Self, @SetUp, nil, nil, False);
       if FOutcome.FSuccess then
       begin
@@ -1102,14 +1155,17 @@ begin
         FOutcome.FExpectingFailure := False;
         ExecutePart(Self, @TearDown, nil, nil, False);
       end;
+      { the cleanups run in any case }
       DoCleanups;
       AResult.AddDuration(Self, TimeX.PerfCounter - StartTime);
       if FOutcome.FSuccess then
       begin
+        { nothing went wrong }
         if not Expecting then
           AResult.AddSuccess(Self)
         else if FOutcome.FHasExpectedFailure then
           AResult.AddExpectedFailure(Self, FOutcome.FExpectedFailure)
+        { the failure was expected but did not come }
         else
           AResult.AddUnexpectedSuccess(Self);
       end;
@@ -1117,6 +1173,7 @@ begin
       FreeAndNil(FOutcome);
     end;
   finally
+    { also after a test that was skipped }
     AResult.StopTest(Self);
   end;
 end;
@@ -1125,10 +1182,12 @@ function TTestCase.DoCleanups: Boolean;
 var
   C: TTestCleanup;
 begin
+  { the last one that was added runs first }
   while FCleanups <> nil do
   begin
     C := FCleanups[High(FCleanups)];
     SetLength(FCleanups, High(FCleanups));
+    { inside of a test, errors go into the result }
     if FOutcome <> nil then
       ExecutePart(Self, C.Method, nil, C.Proc, False)
     else
@@ -1141,6 +1200,7 @@ procedure TTestCase.Debug;
 var
   Reason: string;
 begin
+  { here nothing is caught, so that a debugger sees all errors }
   if FMarks.IsSkipped(FMethodName, Reason) then
     raise ESkipTest.Create(Reason);
   SetUp;
@@ -1169,6 +1229,7 @@ var
   P: Integer;
 begin
   Result := Trim(FMarks.DocOf(FMethodName));
+  { the first line only }
   P := Pos(#10, Result);
   if P > 0 then
     Result := Trim(Copy(Result, 1, P - 1));
@@ -1193,13 +1254,16 @@ var
   I, J, N: Integer;
   Known: Boolean;
 begin
+  { names and values take turns }
   if Odd(Length(Params)) then
     raise EPyValueError.Create('SubTest takes names and values in pairs');
+  { in Debug there is no result }
   if FOutcome = nil then
   begin
     CallMethod(Method, Nested, nil);
     Exit;
   end;
+  { a subtest may stand inside another one }
   Parent := FSubTest;
   Part := TSubTest.Create;
   try
@@ -1212,12 +1276,14 @@ begin
       SetLength(Part.FValues, I + 1);
       Part.FValues[I] := Params[2 * I + 1];
     end;
+    { the values of the outer subtest are shown too }
     if Parent <> nil then
       for I := 0 to High(TSubTest(Parent).FNames) do
       begin
         Known := False;
         for J := 0 to High(Part.FNames) do
           Known := Known or (Part.FNames[J] = TSubTest(Parent).FNames[I]);
+        { a name of the inner one wins }
         if not Known then
         begin
           N := Length(Part.FNames);
@@ -1229,11 +1295,13 @@ begin
     FSubTest := Part;
     try
       ExecutePart(Part, Method, Nested, nil, True);
+      { a wrong subtest does not stop the test, unless it is told so }
       if not FOutcome.FSuccess then
       begin
         if FOutcome.FResult.FailFast then
           raise EShouldStop.Create('failfast');
       end
+      { the expected failure has come, so the rest is not needed }
       else if FOutcome.FHasExpectedFailure then
         raise EShouldStop.Create('expected failure');
     finally
@@ -1274,6 +1342,7 @@ function TTestCase.FormatMessage(const Msg, StandardMsg: string): string;
 begin
   if Msg = '' then
     Result := StandardMsg
+  { both texts }
   else if LongMessage then
     Result := StandardMsg + ' : ' + Msg
   else
@@ -1285,6 +1354,7 @@ var
   N: Integer;
 begin
   N := CharCount(Diff);
+  { the differences may be too long }
   if (MaxDiff = cNoMaxDiff) or (N <= MaxDiff) then
     Result := Message + Diff
   else
@@ -1294,6 +1364,7 @@ end;
 
 procedure TTestCase.Fail(const Msg: string);
 begin
+  { Python shows None if there is no message }
   if Msg = '' then
     raise EPyAssertionError.Create('None');
   raise EPyAssertionError.Create(Msg);
@@ -1316,6 +1387,7 @@ procedure TTestCase.AssertEqual(const First, Second: TPickleValue;
 var
   S1, S2: string;
 begin
+  { the special checks give a better message; most of them raise }
   if First.Kind = Second.Kind then
     case First.Kind of
       pkDict: AssertDictEqual(First, Second, Msg);
@@ -1325,6 +1397,7 @@ begin
       pkStr: AssertMultiLineEqual(First.StringValue, Second.StringValue,
         Msg);
     end;
+  { different kinds, or a kind without a check of its own }
   if not PyArgs.PyIsEqual(First, Second) then
   begin
     CommonShortenRepr(First, Second, S1, S2);
@@ -1345,6 +1418,7 @@ procedure TTestCase.AssertAlmostEqual(First, Second: Double;
 var
   Diff: Double;
 begin
+  { also for two infinite values }
   if First = Second then
     Exit;
   Diff := Abs(First - Second);
@@ -1370,6 +1444,7 @@ begin
   if First = Second then
     Exit;
   Diff := Abs(First - Second);
+  { written with not, so that NaN counts as different }
   if not (Diff <= Delta) then
     Fail(FormatMessage(Msg, PyArgs.PyRepr(First) + ' != ' +
       PyArgs.PyRepr(Second) + ' within ' + PyArgs.PyRepr(Delta) +
@@ -1399,6 +1474,7 @@ var
   Differing, S1, S2, Capital: string;
   I, Len1, Len2: Integer;
 begin
+  { what differs, for the message }
   Differing := '';
   Len1 := Length(Seq1.Items);
   Len2 := Length(Seq2.Items);
@@ -1411,14 +1487,17 @@ begin
       ' has no length.    Non-sequence?'
   else
   begin
+    { nothing to report }
     if PyArgs.PyIsEqual(Seq1, Seq2) then
       Exit;
     CommonShortenRepr(Seq1, Seq2, S1, S2);
     Differing := Capital + 's differ: ' + S1 + ' != ' + S2 + #10;
+    { the first place where they differ }
     I := 0;
     while (I < Len1) and (I < Len2) and
       PyArgs.PyIsEqual(Seq1.Items[I], Seq2.Items[I]) do
       Inc(I);
+    { there is such a place in both }
     if (I < Len1) and (I < Len2) then
     begin
       CommonShortenRepr(Seq1.Items[I], Seq2.Items[I], S1, S2);
@@ -1427,6 +1506,7 @@ begin
     end
     else if Len1 = Len2 then
       Exit;   { the same items in sequences of another type }
+    { one has more items than the other }
     if Len1 > Len2 then
       Differing := Differing + #10'First ' + SeqTypeName + ' contains ' +
         IntToStr(Len1 - Len2) + ' additional elements.'#10 +
@@ -1438,6 +1518,7 @@ begin
         'First extra element ' + IntToStr(Len1) + ':'#10 +
         PyArgs.PyRepr(Seq2.Items[Len1]) + #10;
   end;
+  { the message ends with a comparison of the lines }
   Fail(FormatMessage(Msg, TruncateMessage(Differing,
     DiffOfPrints(Seq1, Seq2))));
 end;
@@ -1474,6 +1555,7 @@ var
   Lines1, Lines2: string;
   I: Integer;
 begin
+  { fails in the same way as Python does without the method }
   if not (Set1.Kind in [pkSet, pkFrozenSet]) then
     Fail('first argument does not support set difference: ''' +
       Pickle.PickleTypeName(Set1) +
@@ -1484,6 +1566,7 @@ begin
       ''' object has no attribute ''difference''');
   Lines1 := '';
   Lines2 := '';
+  { the items that the other one does not have }
   for I := 0 to High(Set1.Items) do
     if not PyArgs.PyContains(Set2, Set1.Items[I]) then
       Lines1 := Lines1 + #10 + PyArgs.PyRepr(Set1.Items[I]);
@@ -1497,6 +1580,7 @@ begin
   if Lines2 <> '' then
   begin
     Lines2 := 'Items in the second set but not the first:' + Lines2;
+    { an empty line between the two parts }
     if Lines1 <> '' then
       Lines2 := #10 + Lines2;
   end;
@@ -1514,6 +1598,7 @@ begin
   if D2.Kind <> pkDict then
     Fail(PyArgs.PyRepr(D2) + ' is not an instance of <class ''dict''> : ' +
       'Second argument is not a dictionary');
+  { equal, whatever the order of the keys }
   if PyArgs.PyIsEqual(D1, D2) then
     Exit;
   CommonShortenRepr(D1, D2, S1, S2);
@@ -1530,6 +1615,7 @@ begin
   if First = Second then
     Exit;
   CommonShortenRepr(First, Second, S1, S2);
+  { this would take too long }
   if (CharCount(First) > cDiffThreshold) or
     (CharCount(Second) > cDiffThreshold) then
     Fail(FormatMessage(Msg, S1 + ' != ' + S2));
@@ -1537,6 +1623,7 @@ begin
   S := Second;
   if (F <> '') and (S <> '') then
   begin
+    { without a line end, the last line would not fit the others }
     if (F[Length(F)] <> #10) or (S[Length(S)] <> #10) then
     begin
       F := F + #10;
@@ -1547,6 +1634,7 @@ begin
     S := S + #10
   else if (F <> '') and (F[Length(F)] <> #10) then
     F := F + #10;
+  { the lines keep their ends, so they need none here }
   Diff := #10;
   for Line in DiffLib.NDiff(SplitLines(F, True), SplitLines(S, True)) do
     Diff := Diff + Line;
@@ -1556,6 +1644,7 @@ end;
 procedure TTestCase.AssertCountEqual(const First, Second: TPickleValue;
   const Msg: string);
 var
+  { items that have been counted already }
   Used1, Used2: array of Boolean;
   Lines: string;
 
@@ -1571,6 +1660,7 @@ var
   var
     I, N1, N2: Integer;
   begin
+    { counts the items equal to this one on both sides }
     N1 := 0;
     N2 := 0;
     for I := 0 to High(Used1) do
@@ -1585,6 +1675,7 @@ var
         Used2[I] := True;
         Inc(N2);
       end;
+    { the same number: no difference }
     if N1 = N2 then
       Exit;
     if Lines <> '' then
@@ -1601,6 +1692,7 @@ begin
   SetLength(Used1, ItemsOf(First));
   SetLength(Used2, ItemsOf(Second));
   Lines := '';
+  { each different item is counted once }
   for I := 0 to High(Used1) do
     if not Used1[I] then
       Count(First.Items[I]);
@@ -1630,6 +1722,7 @@ end;
 
 procedure TTestCase.AssertLess(const A, B: TPickleValue; const Msg: string);
 begin
+  { less than is the only order that all kinds have }
   if not ReprLib.PyValueLt(A, B) then
     Fail(FormatMessage(Msg, PyArgs.PyRepr(A) + ' not less than ' +
       PyArgs.PyRepr(B)));
@@ -1646,6 +1739,7 @@ end;
 procedure TTestCase.AssertGreater(const A, B: TPickleValue;
   const Msg: string);
 begin
+  { the same with the two values changed over }
   if not ReprLib.PyValueLt(B, A) then
     Fail(FormatMessage(Msg, PyArgs.PyRepr(A) + ' not greater than ' +
       PyArgs.PyRepr(B)));
@@ -1720,6 +1814,7 @@ var
   M: TReMatch;
 begin
   M := Re.ReSearch(Pattern, Text);
+  { nil if nothing was found }
   Result := M <> nil;
   Matched := '';
   if Result then
@@ -1734,6 +1829,7 @@ procedure TTestCase.AssertRegex(const Text, Pattern: string;
 var
   Matched: string;
 begin
+  { an empty pattern would always match }
   if Pattern = '' then
     Fail('expected_regex must not be empty.');
   if not Searched(Pattern, Text, Matched) then
@@ -1761,19 +1857,23 @@ var
   Matched: string;
 begin
   Raised := False;
+  { the call must raise the expected exception }
   try
     CallMethod(Method, Nested, nil);
   except
     on E: Exception do
     begin
+      { some other exception goes on to the runner }
       if not E.InheritsFrom(Expected) then
         raise;
+      { the test can look at it afterwards }
       FRaised := RaisedOf(E);
       Raised := True;
     end;
   end;
   if not Raised then
     Fail(FormatMessage(Msg, NameOfClass(Expected) + ' not raised'));
+  { the pattern must be somewhere in the text }
   if HasPattern and not Searched(Pattern, FRaised.Text, Matched) then
     Fail(FormatMessage(Msg, '"' + Pattern + '" does not match "' +
       FRaised.Text + '"'));
@@ -1815,29 +1915,36 @@ var
 begin
   HasFirst := False;
   First := '';
+  { True: the warnings are recorded and not shown }
   Catcher := TCatchWarnings.Create(Registry, True);
   try
     Catcher.Enter;
     Entered := True;
+    { there may be older records }
     Start := Registry.RecordCount;
     try
+      { each warning is wanted, not only the first of a kind }
       Registry.FilterWarnings(waAlways, Expected);
       CallMethod(Method, Nested, nil);
       for I := Start to Registry.RecordCount - 1 do
       begin
         Rec := Registry.GetRecord(I);
+        { some other warning }
         if not Rec.Category.InheritsFrom(Expected) then
           Continue;
         First2 := Rec.Message;
+        { the first one is shown if none fits the pattern }
         if not HasFirst then
           First := First2;
         HasFirst := True;
         if HasPattern and not Searched(Pattern, First2, Matched) then
           Continue;
+        { the test can look at it afterwards }
         FWarning := Rec;
         Exit;
       end;
     finally
+      { also runs after the Exit above }
       if Entered then
         Catcher.Exit(Default(TContextExcInfo));
     end;
@@ -1847,6 +1954,7 @@ begin
   if HasFirst then
     Fail(FormatMessage(Msg, '"' + Pattern + '" does not match "' + First +
       '"'));
+  { the name without the E that Pascal classes begin with }
   Matched := Expected.ClassName;
   if Matched[1] = 'E' then
     Delete(Matched, 1, 1);
@@ -1889,6 +1997,7 @@ type
 
 procedure TCapturingHandler.Emit(var Rec: TLogRecord);
 begin
+  { keeps the texts instead of writing them }
   Push(Output, FormatRecord(Rec));
   Push(Records, Rec.Message);
 end;
@@ -1908,9 +2017,11 @@ begin
     Handler.SetLevel(Level);
     Handler.SetFormatter(TLogFormatter.Create(
       '%(levelname)s:%(name)s:%(message)s'));
+    { what must be restored at the end }
     OldHandlers := Logger.Handlers;
     OldLevel := Logger.Level;
     OldPropagate := Logger.Propagate;
+    { only our handler listens, and no parent gets the records }
     Logger.Handlers := nil;
     SetLength(Logger.Handlers, 1);
     Logger.Handlers[0] := Handler;
@@ -1923,13 +2034,16 @@ begin
       Logger.Propagate := OldPropagate;
       Logger.SetLevel(OldLevel);
     end;
+    { the test can look at them }
     FLogRecords := Handler.Records;
     FLogOutput := Handler.Output;
   finally
+    { the handler does not own its formatter }
     Handler.Formatter.Free;
     Handler.Formatter := nil;
     Handler.Free;
   end;
+  { no logs were expected, but there are some }
   if NoLogs and (FLogOutput <> nil) then
   begin
     Found := Pickle.PickleList;
@@ -1975,6 +2089,7 @@ constructor TFunctionTestCase.CreateFunction(ATest: TProcedure;
   const AName: string; ASetUp, ATearDown: TProcedure;
   const ADescription: string);
 begin
+  { without a method name, as a function is called }
   Create;
   FTest := ATest;
   FName := AName;
@@ -2032,6 +2147,7 @@ var
   I: Integer;
   Params: string;
 begin
+  { the message in brackets, then the values }
   Result := '';
   if FHasMessage then
     Result := '[' + FMessage + ']';
@@ -2048,6 +2164,7 @@ begin
       Result := Result + ' ';
     Result := Result + '(' + Params + ')';
   end;
+  { neither of them was given }
   if Result = '' then
     Result := '(<subtest>)';
 end;
@@ -2107,6 +2224,7 @@ destructor TTestSuite.Destroy;
 var
   I: Integer;
 begin
+  { the suite owns its tests }
   for I := 0 to FTests.Count - 1 do
     TObject(FTests[I]).Free;
   FTests.Free;
@@ -2140,6 +2258,7 @@ function TTestSuite.CountTestCases: Integer;
 var
   I: Integer;
 begin
+  { a suite may hold other suites }
   Result := 0;
   for I := 0 to FTests.Count - 1 do
     Result := Result + Tests[I].CountTestCases;
@@ -2151,6 +2270,7 @@ procedure AddFixtureError(AResult: TTestResult; const Err: TRaised;
 var
   Holder: TErrorHolder;
 begin
+  { an object that only carries the name in the report }
   Holder := TErrorHolder.Create(MethodName + ' (' + Parent + ')');
   try
     if Err.IsSkip then
@@ -2171,6 +2291,7 @@ begin
   I := IndexOfClass(Cls);
   while ClassStates[I].Cleanups <> nil do
   begin
+    { the last one that was added runs first }
     Proc := ClassStates[I].Cleanups[High(ClassStates[I].Cleanups)];
     SetLength(ClassStates[I].Cleanups, High(ClassStates[I].Cleanups));
     try
@@ -2188,6 +2309,7 @@ var
   I: Integer;
 begin
   Cls := TTestCaseClass(Test.ClassType);
+  { the class is the same, or its tests will not run }
   if (Cls = AResult.FPreviousClass) or AResult.FModuleSetUpFailed or
     Test.FMarks.ClassSkipped then
     Exit;
@@ -2202,6 +2324,7 @@ begin
       AddFixtureError(AResult, RaisedOf(E), 'setUpClass', StrClass(Cls));
     end;
   end;
+  { what was prepared before the error must still be cleaned up }
   if ClassStates[I].SetUpFailed then
     DoClassCleanups(AResult, Cls, 'setUpClass');
 end;
@@ -2213,15 +2336,19 @@ var
   Marks: TTestMarks;
 begin
   Previous := AResult.FPreviousClass;
+  { this is the first class, or still the same one }
   if (Previous = nil) or
     ((Test <> nil) and (Test.ClassType = TClass(Previous))) then
     Exit;
+  { what was not set up is not torn down }
   if SetUpFailed(Previous) or
     AResult.FModuleSetUpFailed then
     Exit;
+  { asks the class for its marks }
   Marks := TTestMarks.Create;
   try
     Previous.Configure(Marks);
+    { a skipped class was not set up either }
     if Marks.ClassSkipped then
       Exit;
   finally
@@ -2244,9 +2371,11 @@ var
   Err: TRaised;
 begin
   Module := Test.UnitName;
+  { still in the same unit }
   if (AResult.FPreviousClass <> nil) and
     (AResult.FPreviousClass.UnitName = Module) then
     Exit;
+  { the former unit has ended }
   ModuleTearDown(AResult);
   AResult.FModuleSetUpFailed := False;
   for I := 0 to High(ModuleFixtures) do
@@ -2262,6 +2391,7 @@ begin
           AddFixtureError(AResult, RaisedOf(E), 'setUpModule', Module);
         end;
       end;
+      { clean up at once, as the tests will not run }
       if AResult.FModuleSetUpFailed and not DoModuleCleanups(Err) then
         AddFixtureError(AResult, Err, 'setUpModule', Module);
     end;
@@ -2273,6 +2403,7 @@ var
   I: Integer;
   Err: TRaised;
 begin
+  { no unit yet, or its setup has failed }
   if (AResult.FPreviousClass = nil) or AResult.FModuleSetUpFailed then
     Exit;
   Module := AResult.FPreviousClass.UnitName;
@@ -2295,19 +2426,23 @@ var
   I: Integer;
   Test: TTestBase;
 begin
+  { only the outermost suite ends the last class and unit }
   TopLevel := not AResult.FTestRunEntered;
   AResult.FTestRunEntered := True;
   for I := 0 to FTests.Count - 1 do
   begin
+    { somebody has called Stop }
     if AResult.ShouldStop then
       Break;
     Test := Tests[I];
     if Test is TTestCase then
     begin
+      { the order matters: the old class ends before the unit changes }
       TearDownPreviousClass(TTestCase(Test), AResult);
       ModuleFixture(TTestCase(Test), AResult);
       SetUpClassOf(TTestCase(Test), AResult);
       AResult.FPreviousClass := TTestCaseClass(Test.ClassType);
+      { the error has been reported already }
       if AResult.FModuleSetUpFailed or
         SetUpFailed(AResult.FPreviousClass) then
         Continue;
@@ -2316,6 +2451,7 @@ begin
   end;
   if TopLevel then
   begin
+    { nil: there is no next test }
     TearDownPreviousClass(nil, AResult);
     ModuleTearDown(AResult);
     AResult.FTestRunEntered := False;
@@ -2328,6 +2464,7 @@ end;
 procedure TTestResult.Add(var List: TTestIssues; Test: TTestBase;
   const Text: string);
 begin
+  { the texts are kept, as the test may be freed before the report }
   SetLength(List, Length(List) + 1);
   with List[High(List)] do
   begin
@@ -2351,6 +2488,7 @@ end;
 
 procedure TTestResult.StopTest(Test: TTestBase);
 begin
+  { for the descendants }
   if Test = nil then
     Exit;
 end;
@@ -2365,6 +2503,7 @@ end;
 
 procedure TTestResult.AddError(Test: TTestBase; const Err: TRaised);
 begin
+  { the run ends after the first error, if wanted }
   if FailFast then
     Stop;
   Add(Errors, Test, RaisedText(Err));
@@ -2380,6 +2519,7 @@ end;
 procedure TTestResult.AddSubTest(Test: TTestCase; SubTest: TSubTest;
   Failed: Boolean; const Err: TRaised);
 begin
+  { subtests that went well are not counted }
   if not Failed or (Test = nil) then
     Exit;
   if FailFast then
@@ -2427,6 +2567,7 @@ end;
 
 function TTestResult.WasSuccessful: Boolean;
 begin
+  { a success that was not expected is also a fault }
   Result := (Failures = nil) and (Errors = nil) and
     (UnexpectedSuccesses = nil);
 end;
@@ -2449,15 +2590,18 @@ constructor TTextTestResult.Create(AStream: TStream; ADescriptions: Boolean;
   Verbosity: Integer);
 begin
   FStream := AStream;
+  { 2 shows a line for each test, 1 a letter, 0 nothing }
   FShowAll := Verbosity > 1;
   FDots := Verbosity = 1;
   FDescriptions := ADescriptions;
+  { the text output is at the start of a line }
   FNewLine := True;
 end;
 
 procedure WriteText(Stream: TStream; const S: string);
 begin
   if S <> '' then
+    { S[1] of an empty string would be a range error }
     Stream.WriteBuffer(S[1], Length(S));
 end;
 
@@ -2486,6 +2630,7 @@ begin
   inherited StartTest(Test);
   if FShowAll then
   begin
+    { the result comes behind this }
     Write(GetDescription(Test) + ' ... ');
     FNewLine := False;
   end;
@@ -2494,11 +2639,13 @@ end;
 procedure TTextTestResult.WriteStatus(Test: TTestBase;
   const Status: string);
 begin
+  { the name must be written again on a new line }
   if (Test is TSubTest) or FNewLine then
   begin
     if not FNewLine then
       WriteLine;
     if Test is TSubTest then
+      { subtests are indented }
       Write('  ');
     Write(GetDescription(Test) + ' ... ');
   end;
@@ -2513,6 +2660,7 @@ const
 begin
   if Failed then
   begin
+    { a subtest that went well shows nothing }
     if FShowAll then
       WriteStatus(SubTest, cLong[Err.IsFailure])
     else if FDots then
@@ -2580,8 +2728,10 @@ procedure TTextTestResult.PrintErrors;
 var
   I: Integer;
 begin
+  { the line with the letters has no end yet }
   if FDots or FShowAll then
     WriteLine;
+  { errors first, then failures }
   PrintErrorList('ERROR', Errors);
   PrintErrorList('FAIL', Failures);
   if UnexpectedSuccesses <> nil then
@@ -2612,6 +2762,7 @@ end;
 constructor TTextTestRunner.Create(AStream: TStream; AVerbosity: Integer);
 begin
   FStream := AStream;
+  { the usual output is the error output }
   if AStream = nil then
   begin
     FOwned := THandleStream.Create(StdErrorHandle);
@@ -2642,9 +2793,11 @@ var
   Hidden: Boolean;
   S: string;
 begin
+  { not measured }
   if AResult.Durations = nil then
     Exit;
   List := Copy(AResult.Durations);
+  { the slowest first }
   for I := 1 to High(List) do
   begin
     Item := List[I];
@@ -2657,12 +2810,14 @@ begin
     List[J + 1] := Item;
   end;
   N := Length(List);
+  { 0 means all of them }
   if (Durations > 0) and (Durations < N) then
     N := Durations;
   WriteText(FStream, 'Slowest test durations'#10 + StringOfChar('-', 70) +
     #10);
   Hidden := False;
   for I := 0 to N - 1 do
+    { very short ones only with -v }
     if (Verbosity < 2) and (List[I].Elapsed < 0.001) then
       Hidden := True
     else
@@ -2686,6 +2841,7 @@ var
 
   procedure Info(const Name: string; Count: Integer);
   begin
+    { only numbers above zero are shown }
     if Count = 0 then
       Exit;
     if Infos <> '' then
@@ -2694,6 +2850,7 @@ var
   end;
 
 const
+  { indexed by whether the number is 1 }
   cPlural: array[Boolean] of string = ('s', '');
 begin
   Result := TTextTestResult.Create(FStream, Descriptions, Verbosity);
@@ -2706,9 +2863,11 @@ begin
     Result.StopTestRun;
   end;
   TimeTaken := TimeX.PerfCounter - StartTime;
+  { errors and failures with their texts }
   Result.PrintErrors;
   if Durations <> cNoDurations then
     PrintDurations(Result);
+  { the closing lines }
   WriteText(FStream, StringOfChar('-', 70) + #10'Ran ' +
     IntToStr(Result.TestsRun) + ' test' + cPlural[Result.TestsRun = 1] +
     ' in ' + SecondsText(TimeTaken) + #10#10);
@@ -2735,6 +2894,7 @@ end;
 
 { The published methods of a class and its ancestors; the layout is that
   of the RTL's tmethodnametable. }
+{ the compiler keeps the published methods of a class in this form }
 type
   TMethodNameRec = packed record
     Name: PShortString;
@@ -2759,17 +2919,20 @@ var
   Known: Boolean;
 begin
   Result := nil;
+  { this class and then its ancestors }
   while AClass <> nil do
   begin
     Table := PMethodNameTable(PVmt(AClass)^.vMethodTable);
     if Table <> nil then
       for I := 0 to Integer(Table^.Count) - 1 do
       begin
+        { the array is longer than its type says }
         {$PUSH}{$R-}
         Name := Table^.Entries[I].Name^;
         {$POP}
         Known := False;
         for J := 0 to High(Result) do
+          { an overridden method counts once }
           Known := Known or SameText(Result[J], Name);
         if not Known then
           Push(Result, Name);
@@ -2790,10 +2953,13 @@ begin
   Published := PublishedMethodNames(AClass);
   for Name in Published do
   begin
+    { the case does not matter in Pascal }
     if not SameText(Copy(Name, 1, 4), 'test') then
       Continue;
+    { without a pattern, all tests are wanted }
     Wanted := Length(Patterns) = 0;
     for Pattern in Patterns do
+      { a pattern without a star may stand anywhere in the name }
       if Pos('*', Pattern) > 0 then
         Wanted := Wanted or FnMatch.FnMatchCase(StrClass(AClass) + '.' +
           Name, Pattern)
@@ -2803,6 +2969,7 @@ begin
     if Wanted then
       Push(Result, Name);
   end;
+  { in the order of their names, as in Python }
   for I := 1 to High(Result) do
   begin
     Swap := Result[I];
@@ -2841,6 +3008,7 @@ begin
       for Name in Names do
         Result.AddTest(Cls.Create(Name));
     end;
+  { an unknown name, or an error in Configure }
   except
     Result.Free;
     raise;
@@ -2870,6 +3038,7 @@ var
 
   function NextArg: string;
   begin
+    { the option is the last argument }
     if I = ParamCount then
       Usage('argument ' + Arg + ': expected one argument');
     Inc(I);
@@ -2902,11 +3071,13 @@ begin
     else if Copy(Arg, 1, 1) = '-' then
       Usage('unrecognized arguments: ' + Arg)
     else
+      { a plain argument is a pattern too, as there are no modules here }
       Push(Patterns, Arg);
     Inc(I);
   end;
   Suite := LoadTests(Classes, Patterns);
   Outcome := Runner.Run(Suite);
+  { 5 is what Python gives when no test ran }
   if (Outcome.TestsRun = 0) and (Outcome.Skipped = nil) and
     Outcome.WasSuccessful then
     Code := 5

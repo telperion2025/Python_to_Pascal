@@ -11,6 +11,7 @@ program tomltest_driver;
 uses
   SysUtils, Classes, Math, PyTypes, Json, TomlLib;
 
+{ all of standard input, as bytes }
 function ReadStdinAll: string;
 var
   Stream: THandleStream;
@@ -35,12 +36,14 @@ begin
   end;
 end;
 
+{ the form that the test suite wants: a type and a text }
 function Tagged(const Typ, Val: string): TJsonValue;
 begin
   Result := JsonObject(['type', 'value'],
     [JsonString(Typ), JsonString(Val)]);
 end;
 
+{ the type is seen from the text }
 function EncodeDatetime(const S: string): TJsonValue;
 var
   TPos, I: Integer;
@@ -50,6 +53,7 @@ begin
   if TPos > 0 then
   begin
     Typ := 'datetime-local';
+    { an offset after the time makes it a full date and time }
     for I := TPos to Length(S) do
       if S[I] in ['Z', '+', '-'] then
       begin
@@ -64,6 +68,7 @@ begin
     Result := Tagged('time-local', S);
 end;
 
+{ the value and all below it }
 function EncodeValue(const V: TTomlValue): TJsonValue;
 var
   I: Integer;
@@ -79,6 +84,7 @@ begin
       Result := Tagged('integer', IntToStr(V.I));
     tkFloat:
       begin
+        { the suite has its own names for these }
         if IsNaN(V.F) then
           FStr := 'nan'
         else if IsInfinite(V.F) then
@@ -100,6 +106,7 @@ begin
     tkDateTime:
       Result := EncodeDatetime(V.S);
     tkArray:
+      { arrays and tables have no tag }
       begin
         SetLength(Items, Length(V.Items));
         for I := 0 to High(V.Items) do
@@ -124,6 +131,7 @@ end;
 var
   Text: string;
   V: TTomlValue;
+{ the exit code tells the suite if the document is valid }
 begin
   Text := ReadStdinAll;
   try

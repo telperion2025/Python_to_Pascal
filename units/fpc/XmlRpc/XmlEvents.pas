@@ -310,6 +310,7 @@ procedure InitTypes;
 var
   C: Char;
 begin
+  { every byte belongs to one class, which most scanners look at first }
   for C := #0 to #255 do
     case C of
       #9, ' ': Types[C] := btS;
@@ -340,6 +341,7 @@ begin
       ':', 'G'..'Z', 'g'..'z', '_': Types[C] := btNmStrt;
       '[': Types[C] := btLsqb;
       ']': Types[C] := btRsqb;
+      { these may stand in text, but mean nothing to markup }
       '|': Types[C] := btVerbar;
       '$', '@', '\', '^', '`', '{', '}', '~', #127: Types[C] := btOther;
       #$80..#$BF: Types[C] := btTrail;
@@ -347,6 +349,7 @@ begin
       #$E0..#$EF: Types[C] := btLead3;
       #$F0..#$F4: Types[C] := btLead4;
       #$FE, #$FF: Types[C] := btMalform;
+    { the control characters and bytes that never occur in UTF-8 }
     else
       Types[C] := btNonXml;
     end;
@@ -354,8 +357,11 @@ end;
 
 { ---- characters, xmltok.c ---- }
 
+{ whether the N bytes at P are no proper character: a wrong byte after }
 function InvalidChar(P: PChar; N: Integer): Boolean;
+{ the first, an overlong form, a surrogate, U+FFFE or U+FFFF, or a number }
 var
+  { that is too large }
   A, B, C, D: Byte;
 begin
   A := Byte(P[0]);
@@ -378,7 +384,9 @@ begin
   end;
 end;
 
+{ the tables have a bit for each character: the first bytes give a page }
 function IsNameChar(P: PChar; N: Integer; Start: Boolean): Boolean;
+{ and a word in it, the last five bits the bit }
 var
   A, B, Last, Page, Index: Integer;
 begin
@@ -399,8 +407,10 @@ begin
         Last := Last and $1F;
       end;
   else
+    { characters of four bytes are never part of a name here }
     Exit(False);
   end;
+  { names may begin with fewer characters than they go on with }
   if Start then
     Page := NmStrtPages[Page]
   else
@@ -408,6 +418,7 @@ begin
   Result := NamingBitmap[Page shl 3 + Index] and (LongWord(1) shl Last) <> 0;
 end;
 
+{ the number of bytes that a class of first bytes stands for }
 function LeadLength(T: TByteType): Integer;
 begin
   Result := Ord(T) - Ord(btLead2) + 2;
@@ -432,6 +443,7 @@ begin
         Inc(P);
         Result := stDone;
       end;
+    { digits, dot and dash can't begin a name }
     btDigit, btName, btMinus:
       if Start then
         Result := stOther
@@ -444,6 +456,7 @@ begin
       begin
         N := LeadLength(T);
         Result := stFail;
+        { the rest of the character has not come yet }
         if E - P < N then
           Tok := tkPartialChar
         else if InvalidChar(P, N) or not IsNameChar(P, N, Start) then
@@ -496,6 +509,7 @@ end;
 
 { ---- tokens, xmltok_impl.c ---- }
 
+{ stops at P, the place that the error message will name }
 function Invalid(P: PChar; var Next: PChar): Integer;
 begin
   Next := P;
@@ -513,6 +527,7 @@ begin
     while P < E do
       case AnyStep(P, E, Result, Next) of
         stFail: Exit;
+        { only a dash can lead to the end of the comment }
         stOther:
           begin
             Inc(P);
@@ -520,6 +535,7 @@ begin
             begin
               if P >= E then
                 Exit(tkPartial);
+              { two dashes must be followed by the end }
               if P^ = '-' then
               begin
                 Inc(P);
@@ -538,11 +554,13 @@ begin
 end;
 
 { P points beyond "<!" }
+{ a declaration: only its opening word is read here }
 function ScanDecl(P, E: PChar; var Next: PChar): Integer;
 begin
   if P >= E then
     Exit(tkPartial);
   case Types[P^] of
+    { a comment begins in the same way }
     btMinus: Exit(ScanComment(P + 1, E, Next));
     btLsqb:
       begin
@@ -565,6 +583,7 @@ begin
           Next := P;
           Exit(tkDeclOpen);
         end;
+      { white space ends the word, and is not part of the token }
       btS, btCr, btLf:
         begin
           Next := P;
@@ -580,11 +599,13 @@ end;
 { False for a target like "XML" }
 function CheckPiTarget(P, E: PChar; out Tok: Integer): Boolean;
 begin
+  { a target is an ordinary one unless it is some form of "xml" }
   Tok := tkPi;
   Result := True;
   if (E - P <> 3) or not (P[0] in ['x', 'X']) or not (P[1] in ['m', 'M']) or
     not (P[2] in ['l', 'L']) then
     Exit;
+  { only the small letters are the XML declaration }
   if (P[0] = 'X') or (P[1] = 'M') or (P[2] = 'L') then
     Exit(False);
   Tok := tkXmlDecl;
@@ -596,6 +617,7 @@ var
   Target: PChar;
   Tok: Integer;
 begin
+  { the name comes first, then anything up to the closing mark }
   Target := P;
   if P >= E then
     Exit(tkPartial);
@@ -610,6 +632,7 @@ begin
         case Types[P^] of
           btS, btCr, btLf:
             begin
+              { the target is complete: is it allowed? }
               if not CheckPiTarget(Target, P, Tok) then
                 Exit(Invalid(P, Next));
               Inc(P);
@@ -634,6 +657,7 @@ begin
               Exit(tkPartial);
             end;
           btQuest:
+            { no white space: the instruction must end at once }
             begin
               if not CheckPiTarget(Target, P, Tok) then
                 Exit(Invalid(P, Next));
@@ -654,6 +678,7 @@ begin
   Result := tkPartial;
 end;
 
+{ P points beyond the "<![" of a section }
 function ScanCdataSection(P, E: PChar; var Next: PChar): Integer;
 const
   Word: array[0..5] of Char = 'CDATA[';
@@ -696,11 +721,13 @@ begin
   end;
 end;
 
+{ one token inside a CDATA section: a line end, a run of text or the end }
 function CdataSectionTok(P, E: PChar; var Next: PChar): Integer;
 begin
   if P >= E then
     Exit(tkNone);
   case Types[P^] of
+    { a bracket may begin the end of the section }
     btRsqb:
       begin
         Inc(P);
@@ -716,9 +743,11 @@ begin
             Next := P + 1;
             Exit(tkCdataClose);
           end;
+          { only one bracket was real; the second may still begin the end }
           Dec(P);
         end;
       end;
+    { CR and CR LF both count as one line end }
     btCr:
       begin
         Inc(P);
@@ -734,6 +763,7 @@ begin
         Next := P + 1;
         Exit(tkDataNewline);
       end;
+  { at least one character is taken here, whatever it is }
   else
     case AnyStep(P, E, Result, Next) of
       stFail: Exit;
@@ -757,6 +787,7 @@ function ScanEndTag(P, E: PChar; var Next: PChar): Integer;
 begin
   if P >= E then
     Exit(tkPartial);
+  { the name, then white space, then the closing mark }
   case NameStep(P, E, True, Result, Next) of
     stFail: Exit;
     stOther: Exit(Invalid(P, Next));
@@ -784,6 +815,7 @@ function ScanCharRef(P, E: PChar; var Next: PChar): Integer;
 var
   Digits: set of TByteType;
 begin
+  { after an x the hex digits are allowed too }
   Digits := [btDigit];
   if P < E then
   begin
@@ -794,6 +826,7 @@ begin
       if P >= E then
         Exit(tkPartial);
     end;
+    { at least one digit }
     if not (Types[P^] in Digits) then
       Exit(Invalid(P, Next));
     Inc(P);
@@ -837,6 +870,7 @@ begin
   case NameStep(P, E, True, Result, Next) of
     stFail: Exit;
     stOther:
+      { a number sign begins a reference by number }
       if P^ = '#' then
         Exit(ScanCharRef(P + 1, E, Next))
       else
@@ -845,6 +879,7 @@ begin
   Result := ScanNameRef(P, E, tkEntityRef, Next);
 end;
 
+{ the last character may be missing, then more text is needed }
 { the ">" or "/>" of a start tag }
 function ScanTagEnd(P, E: PChar; Atts: Boolean; var Next: PChar): Integer;
 begin
@@ -880,6 +915,7 @@ begin
       stFail: Exit;
       stOther:
         begin
+          { white space may stand on both sides of the equals sign }
           while Types[P^] in [btS, btCr, btLf] do
           begin
             Inc(P);
@@ -893,6 +929,7 @@ begin
             if P >= E then
               Exit(tkPartial);
           until not (Types[P^] in [btS, btCr, btLf]);
+          { the value ends at the same quote that opened it }
           Open := P^;
           if not (Open in ['"', '''']) then
             Exit(Invalid(P, Next));
@@ -908,6 +945,8 @@ begin
               stOther:
                 case P^ of
                   '&':
+                    { a reference in the value must be complete, but is not
+                      looked up }
                     begin
                       Rest := P;
                       Result := ScanRef(P + 1, E, Rest);
@@ -919,6 +958,7 @@ begin
                         Exit;
                       end;
                     end;
+                  { a tag can't begin in a value }
                   '<': Exit(Invalid(P, Next));
                 else
                   Inc(P);
@@ -928,6 +968,8 @@ begin
           Inc(P);
           if P >= E then
             Exit(tkPartial);
+          { after the value: the end of the tag, or white space and a new name
+            }
           if P^ in ['/', '>'] then
             Exit(ScanTagEnd(P, E, True, Next));
           if not (Types[P^] in [btS, btCr, btLf]) then
@@ -952,6 +994,7 @@ begin
 end;
 
 { P points beyond "<" }
+{ what follows decides: comment, CDATA, instruction, end tag or start tag }
 function ScanLt(P, E: PChar; var Next: PChar): Integer;
 begin
   if P >= E then
@@ -982,6 +1025,7 @@ begin
     case NameStep(P, E, False, Result, Next) of
       stFail: Exit;
       stOther:
+        { after the name: white space and attributes, or the end of the tag }
         case Types[P^] of
           btS, btCr, btLf:
             begin
@@ -989,6 +1033,8 @@ begin
                 Inc(P);
               if P >= E then
                 Exit(tkPartial);
+              { a name begins an attribute; without one the tag has only white
+                space }
               case NameStep(P, E, True, Result, Next) of
                 stFail: Exit;
                 stOther:
@@ -1007,6 +1053,7 @@ begin
   Result := tkPartial;
 end;
 
+{ one token of the content of an element }
 function ContentTok(P, E: PChar; var Next: PChar): Integer;
 begin
   if P >= E then
@@ -1014,6 +1061,7 @@ begin
   case Types[P^] of
     btLt: Exit(ScanLt(P + 1, E, Next));
     btAmp: Exit(ScanRef(P + 1, E, Next));
+    { the LF of a CR LF may still be on its way }
     btCr:
       begin
         Inc(P);
@@ -1029,6 +1077,7 @@ begin
         Next := P + 1;
         Exit(tkDataNewline);
       end;
+    { two brackets and a greater sign are not allowed in text }
     btRsqb:
       begin
         Inc(P);
@@ -1041,6 +1090,7 @@ begin
             Exit(tkTrailingRsqb);
           if P^ = '>' then
             Exit(Invalid(P, Next));
+          { one bracket is text; the next one is looked at again }
           Dec(P);
         end;
       end;
@@ -1053,11 +1103,13 @@ begin
   repeat
     SkipData(P, E);
     { a bracket that cannot begin the end of a CDATA section }
+    { only a bracket stops SkipData without being the end of the run }
     if (E - P >= 2) and (P^ = ']') then
     begin
       if P[1] = ']' then
       begin
         if E - P < 3 then
+          { leave the brackets until the third character is there }
           Break;
         if P[2] = '>' then
           Exit(Invalid(P + 2, Next));
@@ -1079,6 +1131,7 @@ begin
   case NameStep(P, E, True, Result, Next) of
     stFail: Exit;
     stOther:
+      { a percent sign alone, as in the declaration of a parameter entity }
       begin
         Next := P;
         if Types[P^] in [btS, btLf, btCr, btPercnt] then
@@ -1091,6 +1144,7 @@ begin
   Result := ScanNameRef(P, E, tkParamEntityRef, Next);
 end;
 
+{ a word like #PCDATA; P points beyond the number sign }
 function ScanPoundName(P, E: PChar; var Next: PChar): Integer;
 begin
   if P >= E then
@@ -1113,9 +1167,11 @@ begin
           Exit;
         end;
     end;
+  { minus the token: complete only if nothing more comes }
   Result := -tkPoundName;
 end;
 
+{ a quoted text; P points beyond the opening quote }
 function ScanLit(Open: Char; P, E: PChar; var Next: PChar): Integer;
 begin
   while P < E do
@@ -1126,6 +1182,7 @@ begin
           Inc(P);
           if P[-1] = Open then
           begin
+            { what follows the quote decides whether it is right }
             if P >= E then
               Exit(-tkLiteral);
             Next := P;
@@ -1140,6 +1197,7 @@ begin
   Result := tkPartial;
 end;
 
+{ one token of the part before the document element }
 function PrologTok(P, E: PChar; var Next: PChar): Integer;
 var
   Tok, N: Integer;
@@ -1152,6 +1210,8 @@ begin
     btQuot, btApos: Exit(ScanLit(P^, P + 1, E, Next));
     btLt:
       begin
+        { a letter begins the document element, which is no token of the
+          prolog }
         Inc(P);
         if P >= E then
           Exit(tkPartial);
@@ -1160,6 +1220,7 @@ begin
           btQuest: Exit(ScanPi(P + 1, E, Next));
           btNmStrt, btHex, btLead2, btLead3, btLead4:
             begin
+              { stop at the "<", for the content starts there }
               Next := P - 1;
               Exit(tkInstanceStart);
             end;
@@ -1191,6 +1252,7 @@ begin
         if P >= E then
           Exit(-tkCloseBracket);
         if P^ = ']' then
+        { two brackets and ">" would end a conditional section }
         begin
           if E - P < 2 then
             Exit(tkPartial);
@@ -1208,6 +1270,7 @@ begin
         Inc(P);
         if P >= E then
           Exit(-tkCloseParen);
+        { a mark after the parenthesis tells how often the group occurs }
         case Types[P^] of
           btAst: Result := tkCloseParenAsterisk;
           btQuest: Result := tkCloseParenQuestion;
@@ -1223,6 +1286,7 @@ begin
     btVerbar: Exit(tkOr);
     btGt: Exit(tkDeclClose);
     btNum: Exit(ScanPoundName(P + 1, E, Next));
+    { a name, or a token that starts with a character no name starts with }
     btLead2, btLead3, btLead4:
       begin
         N := LeadLength(Types[P^]);
@@ -1257,6 +1321,7 @@ begin
       stOther:
         begin
           Next := P;
+          { what may follow a name, or a mark as after a parenthesis }
           case Types[P^] of
             btGt, btRpar, btComma, btVerbar, btLsqb, btPercnt, btS, btCr,
             btLf: Exit(Tok);
@@ -1266,6 +1331,7 @@ begin
           else
             Exit(tkInvalid);
           end;
+          { a name token can't have such a mark }
           if Tok = tkNmToken then
             Exit(tkInvalid);
           Next := P + 1;
@@ -1283,6 +1349,7 @@ begin
   if P >= E then
     Exit(tkNone);
   Start := P;
+  { the value was scanned before, so its characters are complete }
   while P < E do
   begin
     case Types[P^] of
@@ -1292,6 +1359,7 @@ begin
           Continue;
         end;
       btAmp:
+        { each special character is a token of its own, so stop before it }
         if P = Start then
           Exit(ScanRef(P + 1, E, Next))
         else
@@ -1300,6 +1368,7 @@ begin
         { this is for inside entity references }
         if not IsEntity then
           Exit(Invalid(P, Next));
+      { parameter entities count only in the value of an entity }
       btPercnt:
         if IsEntity then
         begin
@@ -1329,6 +1398,7 @@ begin
           Next := P;
           Exit(tkDataNewline);
         end;
+      { in an attribute white space is normalized, so it is a token too }
       btS:
         if not IsEntity then
         begin
@@ -1348,6 +1418,7 @@ end;
   not have }
 function CharRefNumber(P: PChar): Integer;
 begin
+  { the scanner has made sure that there are digits and a semicolon }
   Result := 0;
   Inc(P, 2);
   if P^ = 'x' then
@@ -1361,6 +1432,7 @@ begin
         'A'..'F': Inc(Result, Ord(P^) - Ord('A') + 10);
         'a'..'f': Inc(Result, Ord(P^) - Ord('a') + 10);
       end;
+      { stop before the number can overflow }
       if Result >= $110000 then
         Exit(-1);
       Inc(P);
@@ -1381,6 +1453,7 @@ begin
     Result := -1;
 end;
 
+{ the UTF-8 bytes of one code point }
 function EncodeUtf8(Cp: Integer): string;
 begin
   if Cp < $80 then
@@ -1401,6 +1474,7 @@ begin
 end;
 
 { XmlPredefinedEntityName; #0 for another name }
+{ the five names that every document has }
 function PredefinedEntity(const Name: string): Char;
 begin
   case Name of
@@ -1415,6 +1489,7 @@ begin
 end;
 
 { the end of the name at P }
+{ also for a name that the scanner has not yet passed }
 function NameEnd(P: PChar): PChar;
 begin
   Result := P;
@@ -1442,6 +1517,7 @@ function PseudoAttribute(P, E: PChar; out Name, Value: string;
 var
   Open: Char;
 
+  { the character at Q; #255 when the text is at its end }
   function At(Q: PChar): Char;
   begin
     if Q < E then
@@ -1467,6 +1543,7 @@ begin
     Exit;
   if not IsDeclSpace(P^) then
     Exit(Bad);
+  { white space comes first, then name, equals sign and value }
   while IsDeclSpace(At(P)) do
     Inc(P);
   if P = E then
@@ -1486,6 +1563,7 @@ begin
   Inc(P);
   while IsDeclSpace(At(P)) do
     Inc(P);
+  { the value stands between equal quotes and has only simple characters }
   Open := At(P);
   if not (Open in ['"', '''']) then
     Exit(Bad);
@@ -1513,6 +1591,7 @@ end;
 
 { ---- the parser, xmlparse.c ---- }
 
+{ the text for an error number, as expat has it }
 function XmlErrorString(Code: Integer): string;
 begin
   case Code of
@@ -1532,6 +1611,7 @@ begin
   Result := 'xml.parsers.expat.ExpatError';
 end;
 
+{ with ProtocolUtf8 the encoding in the declaration is ignored }
 constructor TXmlEventParser.Create(ProtocolUtf8: Boolean);
 begin
   inherited Create;
@@ -1542,6 +1622,7 @@ begin
 end;
 
 { XmlUpdatePosition }
+{ brings line and column up to Position in the buffer }
 procedure TXmlEventParser.CountTo(Position: Integer);
 var
   P, E: PChar;
@@ -1551,6 +1632,7 @@ begin
   P := PChar(FBuf) + FCounted;
   E := PChar(FBuf) + Position;
   while P < E do
+    { a character of several bytes is one column }
     case Types[P^] of
       btLead2, btLead3, btLead4:
         begin
@@ -1563,6 +1645,7 @@ begin
           Inc(FLine);
           Inc(P);
         end;
+      { CR LF is one line end }
       btCr:
         begin
           Inc(FLine);
@@ -1578,6 +1661,7 @@ begin
   FCounted := Position;
 end;
 
+{ raises the error for the place that FEvent marks; nothing more is read }
 procedure TXmlEventParser.Fail(Code: Integer);
 var
   E: EExpatError;
@@ -1598,7 +1682,9 @@ begin
   Fail(Code);
 end;
 
+{ counts the bytes that were read directly and those from entities, for }
 procedure TXmlEventParser.Account(Main: Boolean; Count: Integer);
+{ a small document with nested entities could grow without end }
 var
   Total: Int64;
 begin
@@ -1608,6 +1694,7 @@ begin
   begin
     Inc(FIndirect, Count);
     Total := FDirect + FIndirect;
+    { below the threshold every factor is allowed }
     if (Total >= AmplificationThreshold) and
       (Total > FDirect * MaxAmplification) then
       Fail(xerAmplification);
@@ -1620,6 +1707,7 @@ begin
     FOnData(TextOf(P, E));
 end;
 
+{ the buffer can move, so its end is asked for each time }
 function TXmlEventParser.MainEnd: PChar;
 begin
   Result := PChar(FBuf) + Length(FBuf);
@@ -1627,11 +1715,13 @@ end;
 
 { ---- encodings ---- }
 
+{ UTF-16 to UTF-8, as far as whole characters have come }
 procedure TXmlEventParser.ConvertUtf16;
 var
   I, N, U, V: Integer;
   Text: string;
 
+  { one unit of 16 bits in the byte order of the document }
   function UnitAt(Index: Integer): Integer;
   begin
     if FEncoding = xeUtf16LE then
@@ -1648,6 +1738,7 @@ begin
   while I < N do
   begin
     U := UnitAt(I);
+    { the first half of a pair: the second one must follow }
     if (U >= $D800) and (U < $DC00) then
     begin
       if I + 3 > N then
@@ -1663,14 +1754,17 @@ begin
         Continue;
       end;
     end;
+    { half a pair or a non-character: a byte that the scanners refuse }
     if ((U >= $D800) and (U < $E000)) or (U >= $FFFE) then
       Text := Text + #$FF
     else
       Text := Text + EncodeUtf8(U);
     Inc(I, 2);
   end;
+  { one byte is left, half a unit }
   if I = N then
     FTail := tkPartial;
+  { keep what could not be converted yet }
   FRaw := Copy(FRaw, I, MaxInt);
   FBuf := FBuf + Text;
 end;
@@ -1695,6 +1789,7 @@ begin
         Fail(xerUnclosedToken);
       Exit;
     end;
+    { without a mark a zero byte beside the first character tells UTF-16 }
     FEncoding := xeUtf8;
     if (N > 1) and (((FRaw[1] = #$FE) and (FRaw[2] = #$FF)) or
       (FRaw[1] = #0)) then
@@ -1702,9 +1797,11 @@ begin
     else if (N > 1) and (((FRaw[1] = #$FF) and (FRaw[2] = #$FE)) or
       (FRaw[2] = #0)) then
       FEncoding := xeUtf16LE;
+    { the mark is skipped later, for it counts in the position }
     FHasBom := (Copy(FRaw, 1, 2) = #$FE#$FF) or
       (Copy(FRaw, 1, 2) = #$FF#$FE) or (Copy(FRaw, 1, 3) = #$EF#$BB#$BF);
   end;
+  { now convert, each encoding in its way }
   case FEncoding of
     xeUtf8:
       begin
@@ -1715,6 +1812,7 @@ begin
         FRaw := '';
       end;
     xeUtf16LE, xeUtf16BE: ConvertUtf16;
+  { a table gives the UTF-8 text of each byte; find the length first }
   else
     N := 0;
     for I := 1 to Length(FRaw) do
@@ -1722,6 +1820,7 @@ begin
     SetLength(Text, N);
     N := 1;
     for I := 1 to Length(FRaw) do
+      { most bytes give one byte }
       if Length(FMap[FRaw[I]]) = 1 then
       begin
         Text[N] := FMap[FRaw[I]][1];
@@ -1747,6 +1846,7 @@ var
   I, N, Count: Integer;
   P, E: PChar;
 begin
+  { decode all 256 bytes at once to see what the codec makes of them }
   Bytes := nil;
   SetLength(Bytes, 256);
   for I := 0 to 255 do
@@ -1761,6 +1861,7 @@ begin
   E := P + Length(Text);
   Count := 0;
   while P < E do
+  { the code points of the result, at most 256 of them kept }
   begin
     N := 1;
     if Types[P^] in [btLead2, btLead3, btLead4] then
@@ -1779,8 +1880,10 @@ begin
     Inc(Count);
     Inc(P, N);
   end;
+  { with fewer or more characters some took more than one byte }
   if Count <> 256 then
     raise EPyValueError.Create('multi-byte encodings are not supported');
+  { bytes without a character become the one that the scanners refuse }
   for I := 0 to 255 do
     if (Cps[I] = $FFFD) or ((Cps[I] >= $D800) and (Cps[I] <= $DFFF)) then
       FMap[Chr(I)] := #$FF
@@ -1791,6 +1894,7 @@ begin
     if not (Types[Chr(I)] in [btOther, btNonXml]) and
       (FMap[Chr(I)] <> Chr(I)) then
       Fail(xerUnknownEncoding);
+  { and no other byte may give a markup character }
   for I := 0 to 255 do
     if (Cps[I] < 128) and (Cps[I] <> I) and
       not (Types[Chr(Cps[I])] in [btOther, btNonXml]) then
@@ -1798,6 +1902,7 @@ begin
 end;
 
 { processXmlDecl and doParseXmlDecl }
+{ the declaration, from S up to Next }
 procedure TXmlEventParser.XmlDecl(S, Next: PChar);
 var
   Name, Value, Encoding: string;
@@ -1805,17 +1910,20 @@ var
   EncodingAt, Rest: Integer;
   C: Char;
 
+  { an error at a place in the declaration }
   procedure Bad(At: PChar);
   begin
     FailAt(xerXmlDecl, At - PChar(FBuf));
   end;
 
+  { the next name and value; P moves on }
   procedure Attribute;
   begin
     if not PseudoAttribute(P, E, Name, Value, NameAt, ValueAt, P) then
       Bad(P);
   end;
 
+  { the last part, which only this may be }
   procedure Standalone;
   begin
     if Name <> 'standalone' then
@@ -1831,10 +1939,12 @@ var
   end;
 
 begin
+  { without the opening and closing marks }
   P := S + 5;
   E := Next - 2;
   Encoding := '';
   EncodingAt := 0;
+  { the version must be there and come first }
   Attribute;
   if Name = '' then
     Bad(P);
@@ -1843,6 +1953,7 @@ begin
   if not CheckVersion(Value) then
     Bad(ValueAt);
   Attribute;
+  { the encoding may follow }
   if Name = 'encoding' then
   begin
     if (Value = '') or not (Value[1] in ['a'..'z', 'A'..'Z']) then
@@ -1853,11 +1964,14 @@ begin
   end;
   if Name <> '' then
     Standalone;
+  { a caller who gave a str has decoded the text already }
   if FProtocolUtf8 or (Encoding = '') then
     Exit;
+  { from here on errors are reported at the name of the encoding }
   FEvent := EncodingAt;
   Rest := Next - PChar(FBuf);
   case LowerCase(Encoding) of
+    { the name must agree with what the first bytes told }
     'utf-8':
       if FEncoding <> xeUtf8 then
         Fail(xerIncorrectEncoding);
@@ -1871,11 +1985,13 @@ begin
       if FEncoding <> xeUtf16BE then
         Fail(xerIncorrectEncoding);
   else
+    { any other encoding is one of single bytes, with a table }
     case LowerCase(Encoding) of
       'iso-8859-1', 'us-ascii':
         begin
           if FEncoding <> xeUtf8 then
             Fail(xerIncorrectEncoding);
+          { the simple ones need no codec; us-ascii has no bytes from 128 on }
           for C := #0 to #255 do
             if C < #128 then
               FMap[C] := C
@@ -1904,6 +2020,7 @@ end;
 
 { ---- the roles of the tokens of the prolog, xmlrole.c ---- }
 
+{ state and token give the next state; what isn't listed is an error }
 function TXmlEventParser.Role(Tok: Integer; S, Next: PChar): Integer;
 
   procedure Go(State: Integer);
@@ -1935,6 +2052,7 @@ begin
       FState := psProlog1;
     Exit(roNone);
   end;
+  { the declaration may only be the very first thing }
   case FState of
     psProlog0, psProlog1, psProlog2:
       case Tok of
@@ -1946,11 +2064,13 @@ begin
             Go(psProlog1)
           else
             Result := roNone;
+        { one DOCTYPE at most }
         tkDeclOpen:
           if (FState <> psProlog2) and (Word(2) = 'DOCTYPE') then
             Go(psDoctype0);
         tkInstanceStart: GoRole(psError, roInstanceStart);
       end;
+    { the name of the document type, then its identifiers }
     psDoctype0:
       if Tok = tkName then
         Go(psDoctype1);
@@ -1964,6 +2084,7 @@ begin
             'PUBLIC': Go(psDoctype2);
           end;
       end;
+    { PUBLIC has two literals, SYSTEM one }
     psDoctype2:
       if Tok = tkLiteral then
         GoRole(psDoctype3, roDoctypePublicId);
@@ -1978,6 +2099,7 @@ begin
     psDoctype5:
       if Tok = tkDeclClose then
         Go(psProlog2);
+    { the declarations between the brackets }
     psInternalSubset:
       case Tok of
         tkDeclOpen:
@@ -1991,6 +2113,7 @@ begin
         tkParamEntityRef: Result := roParamEntityRef;
         tkCloseBracket: Go(psDoctype5);
       end;
+    { a percent sign makes it a parameter entity }
     psEntity0:
       case Tok of
         tkPercent: Go(psEntity1);
@@ -1999,6 +2122,7 @@ begin
     psEntity1:
       if Tok = tkName then
         GoRole(psEntity7, roParamEntityName);
+    { general and parameter entities have the same states, 5 apart }
     psEntity2, psEntity7:
       case Tok of
         tkName:
@@ -2017,6 +2141,7 @@ begin
     psEntity5:
       case Tok of
         tkDeclClose: Go(psInternalSubset);
+        { NDATA and the name of a notation: not text but data }
         tkName:
           if Word = 'NDATA' then
             Go(psEntity6);
@@ -2027,6 +2152,7 @@ begin
     psEntity10:
       if Tok = tkDeclClose then
         Go(psInternalSubset);
+    { NOTATION: a name and its identifiers }
     psNotation0:
       if Tok = tkName then
         Go(psNotation1);
@@ -2047,6 +2173,7 @@ begin
         tkLiteral: Go(psDeclClose);
         tkDeclClose: Go(psInternalSubset);
       end;
+    { ATTLIST: the element, then name, type and default of each attribute }
     psAttlist0:
       if Tok = tkName then
         Go(psAttlist1);
@@ -2055,6 +2182,7 @@ begin
         tkDeclClose: Go(psInternalSubset);
         tkName: Go(psAttlist2);
       end;
+    { the type: a word, or a list of values in parentheses }
     psAttlist2:
       case Tok of
         tkName:
@@ -2097,6 +2225,7 @@ begin
     psAttlist9:
       if Tok = tkLiteral then
         GoRole(psAttlist1, roAttributeValue);
+    { ELEMENT: a word, a mixed content or a group of elements }
     psElement0:
       if Tok = tkName then
         Go(psElement1);
@@ -2105,6 +2234,7 @@ begin
         tkName:
           if (Word = 'EMPTY') or (Word = 'ANY') then
             Go(psDeclClose);
+        { FLevel counts the open parentheses }
         tkOpenParen:
           begin
             FLevel := 1;
@@ -2126,6 +2256,7 @@ begin
           end;
         tkName, tkNameQuestion, tkNameAsterisk, tkNamePlus: Go(psElement7);
       end;
+    { after #PCDATA only names with "|" between them may follow }
     psElement3:
       case Tok of
         tkCloseParen, tkCloseParenAsterisk: Go(psDeclClose);
@@ -2139,6 +2270,7 @@ begin
         tkCloseParenAsterisk: Go(psDeclClose);
         tkOr: Go(psElement4);
       end;
+    { after a member: a connector, or the end of the group }
     psElement7:
       case Tok of
         tkCloseParen, tkCloseParenAsterisk, tkCloseParenQuestion,
@@ -2153,16 +2285,19 @@ begin
         tkComma: GoRole(psElement6, roGroupSequence);
         tkOr: GoRole(psElement6, roGroupChoice);
       end;
+    { all declarations end here }
     psDeclClose:
       if Tok = tkDeclClose then
         Go(psInternalSubset);
   end;
+  { after an error everything else is ignored }
   if Result = roError then
     FState := psError;
 end;
 
 { ---- entities ---- }
 
+{ the number of an entity, or -1 }
 function TXmlEventParser.FindEntity(const Name: string): Integer;
 begin
   for Result := 0 to High(FEntities) do
@@ -2171,6 +2306,7 @@ begin
   Result := -1;
 end;
 
+{ at the end of the list, still without text }
 function TXmlEventParser.NewEntity(const Name: string): Integer;
 begin
   Result := Length(FEntities);
@@ -2185,7 +2321,9 @@ var
   Tok, N: Integer;
 begin
   Result := '';
+  { the text is kept with its references to other entities, which are read }
   while P < E do
+  { when the entity is used; numbers become characters at once }
   begin
     Next := P;
     Tok := ValueTok(P, E, True, Next);
@@ -2200,6 +2338,7 @@ begin
           Next := P + 1;
           Result := Result + #10;
         end;
+      { every line end becomes a line feed }
       tkDataNewline: Result := Result + #10;
       tkCharRef:
         begin
@@ -2223,12 +2362,14 @@ var
   Next: PChar;
   Name: string;
   Tok, I, Depth: Integer;
+  { where to go on after an entity has been read }
   Stack: array of record
     P, E: PChar;
     Main: Boolean;
     Entity: Integer;
   end;
 
+  { errors within an entity are reported at the place FEvent has }
   procedure FailHere(Code: Integer; At: PChar);
   begin
     if Main then
@@ -2239,12 +2380,14 @@ var
 begin
   Stack := nil;
   Depth := 0;
+  { no recursion: entities within entities go on the stack }
   repeat
     Next := P;
     Tok := ValueTok(P, E, False, Next);
     if not Main then
       Account(False, Next - P);
     case Tok of
+      { the end of a text: go on in the one before it }
       tkNone:
         begin
           if Depth = 0 then
@@ -2258,6 +2401,7 @@ begin
       tkInvalid: FailHere(xerInvalidToken, Next);
       tkPartial, tkPartialChar: FailHere(xerInvalidToken, P);
       tkCharRef:
+        { only the check matters, the character is not kept }
         if CharRefNumber(P) < 0 then
           FailHere(xerBadCharRef, P);
       tkTrailingCr: Next := P + 1;
@@ -2266,6 +2410,8 @@ begin
           Name := TextOf(P + 1, Next - 1);
           if PredefinedEntity(Name) = #0 then
           begin
+            { a missing entity is an error unless an external part could have
+              it }
             I := FindEntity(Name);
             if I < 0 then
             begin
@@ -2282,6 +2428,7 @@ begin
             begin
               if Depth = Length(Stack) then
                 SetLength(Stack, Depth * 2 + 4);
+              { remember this place and read the text of the entity }
               Stack[Depth].P := Next;
               Stack[Depth].E := E;
               Stack[Depth].Main := Main;
@@ -2311,6 +2458,7 @@ var
 begin
   Names := nil;
   Count := 0;
+  { behind the name of the element }
   P := NameEnd(P + 1);
   repeat
     while Types[P^] in [btS, btCr, btLf] do
@@ -2320,6 +2468,7 @@ begin
     Start := P;
     P := NameEnd(P);
     Name := TextOf(Start, P);
+    { a name may occur only once in a tag }
     for I := 0 to Count - 1 do
       if Names[I] = Name then
       begin
@@ -2331,12 +2480,14 @@ begin
       SetLength(Names, Count * 2 + 4);
     Names[Count] := Name;
     Inc(Count);
+    { the scanner has checked the form, so there is a quote }
     while not (P^ in ['"', '''']) do
       Inc(P);
     Open := P^;
     Inc(P);
     Start := P;
     HasRef := False;
+    { a value without a reference has nothing to check }
     while P^ <> Open do
     begin
       HasRef := HasRef or (P^ = '&');
@@ -2351,6 +2502,7 @@ end;
 { XmlIsPublicId: the literal from P to E }
 procedure TXmlEventParser.CheckPublicId(P, E: PChar);
 begin
+  { without the quotes }
   Inc(P);
   Dec(E);
   while P < E do
@@ -2380,20 +2532,24 @@ var
   Name: string;
 begin
   Result := False;
+  { go on where the last call stopped }
   S := PChar(FBuf) + FEvent;
   if FHasBom then
   begin
+    { the mark is not all there yet }
     if Length(FBuf) < 3 then
       Exit;
     FHasBom := False;
     Consume(S, S + 3);
   end;
   repeat
+    { the buffer may have changed, so ask again }
     E := MainEnd;
     Next := S;
     Tok := PrologTok(S, E, Next);
     if (Tok = tkNone) and FFinal then
       Tok := FTail;
+    { not complete: wait for more, unless this is all }
     if Tok <= 0 then
     begin
       if not FFinal and (Tok <> tkInvalid) then
@@ -2404,13 +2560,16 @@ begin
         tkPartialChar: Fail(xerPartialChar);
         tkNone: Fail(xerNoElements);
       end;
+      { at the end the token counts as it is }
       if Tok <> -tkPrologS then
         Next := E;
       Tok := -Tok;
     end;
     Account(True, Next - S);
+    { most tokens only change the state }
     case Role(Tok, S, Next) of
       roXmlDecl:
+        { kept as a number, for the buffer may move }
         begin
           Tok := Next - PChar(FBuf);
           XmlDecl(S, Next);
@@ -2427,6 +2586,7 @@ begin
       roDoctypeSystemId: FHasParamRefs := True;
       roGeneralEntityName:
         begin
+          { an entity that is declared again keeps its first text }
           FHasDeclEntity := False;
           Name := TextOf(S, Next);
           { the first declaration counts }
@@ -2440,6 +2600,7 @@ begin
       roParamEntityName: FHasDeclEntity := False;
       roEntityValue:
         if FKeepProcessing then
+        { the value is checked even when it is not kept }
         begin
           Name := EntityValue(S + 1, Next - 1);
           if FHasDeclEntity then
@@ -2454,6 +2615,7 @@ begin
       roAttributeValue:
         if FKeepProcessing then
           CheckAttributeValue(True, S + 1, Next - 1);
+      { each level of a group has one kind of connector, "," or "|" }
       roGroupOpen:
         begin
           if Length(FConnectors) < FLevel then
@@ -2505,6 +2667,7 @@ begin
     Tok := CdataSectionTok(S, E, Next);
     if (Tok = tkNone) and Main and FFinal then
       Tok := FTail;
+    { count before the callback runs }
     Account(Main, Next - S);
     case Tok of
       tkCdataClose:
@@ -2522,7 +2685,9 @@ begin
             FEvent := Next - PChar(FBuf);
           Fail(xerInvalidToken);
         end;
+    { the text ends within the section }
     else
+      { more may come: the caller goes on here with the next piece }
       if Main and not FFinal then
         Exit(False);
       if Tok = tkPartialChar then
@@ -2545,7 +2710,9 @@ var
   Name: string;
   C: Char;
 
+  { the text of an entity must end at the level where it began }
   procedure CheckLevel;
+  { at level 0 the document ends without its closing tag }
   begin
     if StartLevel = 0 then
       Fail(xerNoElements);
@@ -2563,9 +2730,11 @@ begin
     if (Tok = tkNone) and Main and FFinal then
       Tok := FTail;
     Account(Main, Next - S);
+    { wait for the rest of the token }
     if (Tok < 0) and Main and not FFinal then
       Exit;
     case Tok of
+      { at the end of the text a lone CR is a line end }
       tkTrailingCr:
         begin
           if Assigned(FOnData) then
@@ -2579,6 +2748,7 @@ begin
           CheckLevel;
           Exit;
         end;
+      { one or two brackets at the end are just text }
       tkTrailingRsqb:
         begin
           Data(S, E);
@@ -2606,6 +2776,7 @@ begin
               FOnData(C);
           end
           else
+          { the text of the entity is read next, by RunContent }
           begin
             I := FindEntity(Name);
             { First, determine if a check for an existing declaration is
@@ -2621,11 +2792,13 @@ begin
               Fail(xerBinaryEntity)
             else if FEntities[I].HasText then
             begin
+              { the flag finds an entity that contains itself }
               FEntities[I].IsOpen := True;
               N := Length(FOpen);
               SetLength(FOpen, N + 1);
               FOpen[N].Index := I;
               FOpen[N].Position := 0;
+              { the tags within the entity must be closed within it }
               FOpen[N].StartLevel := FTagCount;
               S := Next;
               Exit(True);
@@ -2635,6 +2808,7 @@ begin
       tkStartTag, tkStartTagAtts, tkEmptyElement, tkEmptyElementAtts:
         begin
           Name := TextOf(S + 1, NameEnd(S + 1));
+          { attributes are only checked; XML-RPC has no use for them }
           if Tok in [tkStartTagAtts, tkEmptyElementAtts] then
             CheckAttributes(Main, S);
           if Tok in [tkStartTag, tkStartTagAtts] then
@@ -2646,12 +2820,14 @@ begin
             if Assigned(FOnStart) then
               FOnStart(Name);
           end
+          { an empty element begins and ends }
           else
           begin
             if Assigned(FOnStart) then
               FOnStart(Name);
             if Assigned(FOnEnd) then
               FOnEnd(Name);
+            { it was the document element }
             if FTagCount = 0 then
             begin
               S := Next;
@@ -2662,6 +2838,7 @@ begin
         end;
       tkEndTag:
         begin
+          { an end tag for an element that began outside of this entity }
           if FTagCount = StartLevel then
             Fail(xerAsyncEntity);
           NameAt := S + 2;
@@ -2694,6 +2871,7 @@ begin
       tkDataNewline:
         if Assigned(FOnData) then
           FOnData(#10);
+      { the section is read to its end here, or later when it is cut off }
       tkCdataOpen:
         if not Cdata(Main, Next, E) then
         begin
@@ -2716,16 +2894,19 @@ var
   Text: string;
   More: Boolean;
 begin
+  { the innermost open entity goes first, then the document }
   repeat
     Top := High(FOpen);
     if Top >= 0 then
     begin
       Entity := FOpen[Top].Index;
       Text := FEntities[Entity].Text;
+      { go on where the entity was left }
       S := PChar(Text) + FOpen[Top].Position;
       More := Content(False, S, PChar(Text) + Length(Text),
         FOpen[Top].StartLevel);
       FOpen[Top].Position := S - PChar(Text);
+      { at its end: the one before it goes on }
       if not More then
       begin
         FEntities[Entity].IsOpen := False;
@@ -2733,10 +2914,12 @@ begin
       end;
       Continue;
     end;
+    { the place behind the reference, once the entity is done }
     if FAfter > 0 then
       FEvent := FAfter;
     FAfter := 0;
     S := PChar(FBuf) + FEvent;
+    { a section that was cut off comes first }
     if FInCdata then
     begin
       More := Cdata(True, S, MainEnd);
@@ -2747,6 +2930,7 @@ begin
     end;
     More := Content(True, S, MainEnd, 0);
     { an error in an entity is reported at the reference to it }
+    { without an entity just go on from here }
     if High(FOpen) < 0 then
       FEvent := S - PChar(FBuf)
     else
@@ -2765,12 +2949,14 @@ var
 begin
   Result := False;
   S := PChar(FBuf) + FEvent;
+  { after the document element only white space, comments and instructions }
   repeat
     Next := S;
     Tok := PrologTok(S, MainEnd, Next);
     if (Tok = tkNone) and FFinal then
       Tok := FTail;
     case Tok of
+      { white space at the end: all is read }
       -tkPrologS:
         begin
           Consume(S, Next);
@@ -2788,6 +2974,7 @@ begin
           else
             Fail(xerPartialChar);
         end;
+    { any other token }
     else
       Fail(xerJunkAfterDoc);
     end;
@@ -2795,6 +2982,7 @@ begin
   until False;
 end;
 
+{ each phase goes over into the next one within one call }
 procedure TXmlEventParser.Run;
 begin
   if (FPhase = phProlog) and RunProlog then
@@ -2809,6 +2997,7 @@ end;
 procedure TXmlEventParser.Feed(const Bytes: RawByteString;
   IsFinal: Boolean);
 begin
+  { after the end or an error nothing is read any more }
   if FFinished then
   begin
     FEvent := 0;
@@ -2819,6 +3008,7 @@ begin
   Delete(FBuf, 1, FEvent);
   Dec(FCounted, FEvent);
   FEvent := 0;
+  { what has come before may wait for its other half }
   if FRaw = '' then
     FRaw := Bytes
   else
@@ -2831,6 +3021,7 @@ begin
     Exit;
   Run;
   FWaiting := 0;
+  { nothing was used up: note how much there is }
   if FEvent = 0 then
     FWaiting := Length(FBuf);
   FFinished := IsFinal;

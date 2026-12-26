@@ -17,10 +17,12 @@ uses
   TablesPortfolio;
 
 const
+  { so many shares; so many are bought, and as many sold }
   cAssets = 16;
   cChosen = 4;
   cSectors: array[0..2] of string = ('Energy', 'Health', 'Tech');
 
+{ the trading days, and the same as a table with one column }
 var
   Days: TDayArray;
   Dates: TTable;
@@ -40,15 +42,20 @@ begin
   Close := Factors.NewPanel(cAssets, Length(Days));
   Volume := Factors.NewPanel(cAssets, Length(Days));
   SetLength(Common, Length(Days));
+  { the return of the whole market on each day }
   for J := 0 to High(Days) do
     Common[J] := RandomX.Gauss(State, 0.0003, 0.007);
   for I := 0 to cAssets - 1 do
   begin
     Names[I] := 'SHARE' + Format('%.2d', [I + 1]);
+    { the price at the start }
     Price := 20 + 8 * I;
     for J := 0 to High(Days) do
     begin
+      { the pace of its own: a slow wave that starts elsewhere for each share
+        }
       Drift := 0.0011 * Sin(2 * Pi * (J / 700 + I / cAssets));
+      { how strongly it follows the market }
       Market := (0.6 + 0.05 * I) * Common[J];
       Price := Price * Exp(Market + RandomX.Gauss(State, Drift, 0.011));
       Close[I][J] := Math.RoundTo(Price, -2);
@@ -67,11 +74,13 @@ var
   I: Integer;
 begin
   Copied := T;
+  { dates and names of shares stay }
   for Name in Tables.TableColumnNames(T) do
   begin
     C := Tables.TableColumnOf(T, Name);
     if C.Kind <> tckFloat then
       Continue;
+    { a copy, so that T keeps its digits }
     C.Data := Copy(C.Data);
     for I := 0 to High(C.Data) do
       if not (Math.IsNan(C.Data[I]) or Math.IsInfinite(C.Data[I])) then
@@ -81,6 +90,7 @@ begin
   Result := TablesText.TableToText(Copied);
 end;
 
+{ the part that chooses and trades }
 { The rebalance function of the book, on each bar with Weekly }
 function RunStrategy(const Market: TMarketData; const Factor: TPanel;
   const Weekly: TDayFlags): TPortfolioResult;
@@ -90,6 +100,8 @@ var
   Longs, Shorts: TIntArray;
   I: Integer;
 
+  { an order for this part of the account; nothing while an earlier one is
+    still open }
   { exec_trades }
   procedure Bring(Asset: Integer; Part: Double);
   begin
@@ -107,16 +119,21 @@ begin
   try
     while Sim.NextBar do
     begin
+      { only on the first day of a week, and not on the first bar, which has
+        no day before }
       if (Sim.Bar = 0) or not Weekly[Sim.Bar] then
         Continue;
       { the pipeline of a day knows the prices up to the day before }
       Known := Factors.PanelRow(Factor, Sim.Bar - 1);
       Longs := Factors.TopAssets(Known, cChosen);
       Shorts := Factors.BottomAssets(Known, cChosen);
+      { what is in neither list is sold }
       for I := 0 to cAssets - 1 do
         if not Factors.HasAsset(Longs, I) and
           not Factors.HasAsset(Shorts, I) then
           Bring(I, 0.0);
+      { a quarter of the account for each one that is bought, and minus a
+        quarter for each one that is sold short }
       for I := 0 to High(Longs) do
         Bring(Longs[I], 1.0 / cChosen);
       for I := 0 to High(Shorts) do
@@ -142,6 +159,7 @@ var
   I, Start: Integer;
 begin
   { get_calendar('XNYS').sessions_in_range(...) }
+  { the days on which the exchange in New York is open }
   Days := MarketCalendar.SessionsInRange(EncodeDate(2021, 1, 1),
     EncodeDate(2023, 12, 31));
   SetLength(Texts, Length(Days));
@@ -150,6 +168,7 @@ begin
   Dates := Tables.TableCreate;
   Tables.TableAddDateColumn(Dates, 'date', Texts);
   Market := MadeUpMarket;
+  { the first day has no return }
   Returns := Factors.PanelReturns(Market.Close);
   for I := 0 to cAssets - 1 do
     Returns[I] := Copy(Returns[I], 1, High(Days));
@@ -162,6 +181,7 @@ begin
   WriteLn;
 
   { MomentumFactor of the book, with half a year instead of a whole one }
+  { 126 days back, without the last 21, over the spread of the returns }
   Factor := Factors.MomentumFactor(Market.Close, 126, 21, 63);
   R := RunStrategy(Market, Factor, MarketCalendar.WeekStarts(Days));
   WriteLn('the last days of the account');
@@ -172,18 +192,24 @@ begin
     'date'), 5), 2));
 
   { get_clean_factor_and_forward_returns(factor, prices, periods=(5, 21)) }
+  { the returns of the next 5 and 21 days, and the factor in four groups }
   Data := FactorAnalysis.CleanFactor(Factor, Market.Close, [5, 21],
     FactorAnalysis.CleanOptions(4));
   WriteLn('mean return by quantile of the factor');
   WriteLn(Rounded(TablesPortfolio.TableQuantiles(
     FactorAnalysis.MeanReturnByQuantile(Data)), 5));
+  { how well the order of the factor agrees with the order of the returns that
+    follow }
   WriteLn('information coefficient');
   WriteLn(Rounded(TablesPortfolio.TableInformation(
     FactorAnalysis.InformationSummary(
     FactorAnalysis.InformationCoefficient(Data))), 3));
 
   { pf.create_returns_tear_sheet(...) from the first trade on }
+  { before that the account only holds cash }
   Start := R.Fills[0].Bar;
+  { the mean of all shares, moved by one because the returns begin on the
+    second day }
   Benchmark := FactorModels.MeanOfAssets(Returns);
   SetLength(Benchmark, Length(Days));
   for I := High(Days) downto 1 do
@@ -197,6 +223,7 @@ begin
   WriteLn('largest positions');
   WriteLn(Rounded(TablesPortfolio.TableTopPositions(R, tpBoth, 3), 3));
 
+  { each third share belongs to the same sector }
   { pf.pos.get_sector_exposures(positions, sector_map) on the last day }
   SetLength(SectorOf, cAssets);
   for I := 0 to cAssets - 1 do
@@ -207,13 +234,16 @@ begin
   WriteLn;
 
   { pf.round_trips.extract_round_trips(...) }
+  { a trip: from the first purchase until nothing is held any more }
   Trips := PortfolioReport.RoundTrips(R);
   WriteLn('round trips');
   WriteLn(Rounded(TablesPortfolio.TableRoundTripStats(Trips), 3));
 
   { the hedge of the book: sell beta times the benchmark }
+  { how much the account moves with the market }
   Line := FactorModels.FitBeta(R.Returns, Benchmark);
   Hedged := FactorModels.HedgedReturns(R.Returns, Benchmark, Line.Beta);
   WriteLn('beta ', Line.Beta:0:3, ', after the hedge ',
+    { nothing is left of it }
     Abs(FactorModels.FitBeta(Hedged, Benchmark).Beta):0:3);
 end.

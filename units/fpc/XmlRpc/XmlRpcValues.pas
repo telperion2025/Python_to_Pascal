@@ -23,6 +23,7 @@ implementation
 uses
   Csv;
 
+{ reads the short notation from S, at place P }
 type
   TValueReader = record
     S: string;
@@ -39,6 +40,7 @@ begin
     Move(S[1], Result[0], Length(S));
 end;
 
+{ a text up to the next quote of the same kind; there are no escapes }
 function TValueReader.Quoted: string;
 var
   Q: Char;
@@ -53,6 +55,7 @@ begin
   Inc(P);
 end;
 
+{ one value, with its items when it is a list or a struct }
 function TValueReader.One: TXmlRpcValue;
 var
   Kind: Char;
@@ -60,6 +63,7 @@ var
   Key: string;
   V: TXmlRpcValue;
 begin
+  { separators mean nothing }
   while S[P] in [' ', ',', ':'] do
     Inc(P);
   Kind := S[P];
@@ -70,6 +74,7 @@ begin
       Result := XrMkList
     else
       Result := XrMkStruct;
+    { items up to the closing bracket }
     while not (S[P] in [']', '}']) do
       if Kind = '[' then
       begin
@@ -78,6 +83,7 @@ begin
       end
       else
       begin
+        { a struct has a quoted key before each value }
         while S[P] in [' ', ','] do
           Inc(P);
         Key := Quoted;
@@ -89,6 +95,7 @@ begin
   end;
   if Kind in ['''', '"'] then
     Exit(XrMkStr(Quoted));
+  { a letter and a quoted text: one of the special types }
   if Copy(S, P + 1, 1) = '''' then
   begin
     Inc(P);
@@ -98,11 +105,13 @@ begin
       'B': Result := XrMkBinary(StrToBytes(Key));
       'D': Result := XrDateTimeStr(Key);
       'E': Result := XrDecimalStr(Key);
+    { any other letter gives a datetime }
     else
       Result := XrDateTimeTuple(XrDateTimeStr(Key));
     end;
     Exit;
   end;
+  { a word: a constant or a number }
   Start := P;
   while (P <= Length(S)) and not (S[P] in [' ', ',', ':', ']', '}']) do
     Inc(P);
@@ -112,6 +121,7 @@ begin
     'T': Result := XrMkBool(True);
     'F': Result := XrMkBool(False);
   else
+    { a point, an exponent, inf or nan makes it a float }
     if (LastDelimiter('.en', Key) > 0) then
       Result := XrMkFloat(PyFloatFromStr(Key))
     else
@@ -119,6 +129,7 @@ begin
   end;
 end;
 
+{ the value that Spec describes }
 function XrValue(const Spec: string): TXmlRpcValue;
 var
   R: TValueReader;
@@ -128,6 +139,7 @@ begin
   Result := R.One;
 end;
 
+{ the items of a list, as an array for the parameters of a call }
 function XrValues(const Spec: string): TXmlRpcValueArray;
 var
   V: TXmlRpcValue;

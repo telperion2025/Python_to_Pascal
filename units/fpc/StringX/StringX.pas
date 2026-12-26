@@ -193,6 +193,7 @@ implementation
 uses
   BigNum, PyErrors;
 
+{ a simple repr() for the keys in messages; it always uses single quotes }
 function ReprStr(const S: string): string;
 var
   I, B: Integer;
@@ -208,6 +209,7 @@ begin
       13: Result := Result + '\r';
       9: Result := Result + '\t';
     else
+      { control bytes; bytes above 127 are kept as they are }
       if (B < 32) or (B = 127) then
         Result := Result + Format('\x%.2x', [B])
       else
@@ -219,6 +221,7 @@ end;
 
 { ---- capwords ---- }
 
+{ the first letter in upper case, the rest in lower case, ASCII letters only }
 function CapitalizeWord(const W: string): string;
 var
   I, B: Integer;
@@ -242,6 +245,7 @@ begin
   Result := (B = 32) or (B = 9) or (B = 10) or (B = 13) or (B = 11) or (B = 12);
 end;
 
+{ without a separator: split at runs of white space, join with one space }
 function Capwords(const S: string): string;
 var
   Words: TStringArray;
@@ -249,6 +253,7 @@ var
 begin
   Words := nil;
   I := 1;
+  { skip the white space, then take the word up to the next }
   while I <= Length(S) do
   begin
     while (I <= Length(S)) and IsAsciiSpaceByte(Byte(Ord(S[I]))) do
@@ -271,6 +276,7 @@ begin
   end;
 end;
 
+{ with a separator: split at each one, so empty pieces are kept }
 function Capwords(const S: string; const Sep: string): string;
 var
   Pieces: TStringArray;
@@ -281,6 +287,7 @@ begin
   Pieces := nil;
   Start := 1;
   I := 1;
+  { no match can start in the last Length(Sep) - 1 bytes }
   while I <= Length(S) - Length(Sep) + 1 do
   begin
     if Copy(S, I, Length(Sep)) = Sep then
@@ -293,6 +300,7 @@ begin
     else
       Inc(I);
   end;
+  { what follows the last separator, perhaps nothing }
   SetLength(Pieces, Length(Pieces) + 1);
   Pieces[High(Pieces)] := Copy(S, Start, Length(S) - Start + 1);
   Result := '';
@@ -313,12 +321,14 @@ begin
   FDelimiter := '$';
 end;
 
+{ the caller can change the delimiter, so it is checked at each use }
 procedure TTemplate.ValidateDelimiter;
 begin
   if FDelimiter = '' then
     raise EStringTemplateError.Create('delimiter must not be empty');
 end;
 
+{ 0 past either end, so the scanning loops need no bounds test }
 function TTemplate.ByteAt(Pos: Integer): Byte;
 begin
   if (Pos >= 1) and (Pos <= Length(FTemplate)) then
@@ -334,6 +344,7 @@ begin
   Result := Copy(FTemplate, Pos, Length(Sub)) = Sub;
 end;
 
+{ the pattern [_a-z] of Python, which ignores the case }
 function TTemplate.IsIdStartAt(Pos: Integer): Boolean;
 var
   B: Byte;
@@ -351,6 +362,7 @@ begin
   Result := IsIdStartAt(Pos) or ((B >= Ord('0')) and (B <= Ord('9')));
 end;
 
+{ finds the next placeholder at or after Cursor and moves Cursor past it }
 function TTemplate.NextMatch(var Cursor: Integer; out Kind: TMatchKind;
   out Name: string; out MatchStart, MatchEnd: Integer): Boolean;
 var
@@ -406,6 +418,7 @@ begin
           Exit;
         end;
       end;
+      { bare: neither a name, a brace nor a second delimiter follows }
       { invalid: bare delimiter }
       Kind := mkInvalid;
       MatchEnd := AfterDelim - 1;
@@ -417,6 +430,7 @@ begin
   end;
 end;
 
+{ invalid bytes count as one character each }
 function DecodeCPsUpTo(const S: string; ByteCount: Integer): TIntArray;
 { Decode the first ByteCount bytes as UTF-8 codepoints (invalid bytes
   become their byte value). Used only for _invalid line/col math. }
@@ -430,6 +444,7 @@ begin
   I := 1;
   while I <= ByteCount do
   begin
+    { the lead byte tells how many bytes follow }
     B := Byte(Ord(S[I]));
     if B < $80 then
     begin
@@ -457,6 +472,7 @@ begin
       Extra := 0;
     end;
     Valid := True;
+    { the bytes that follow must all be there and look like 10xxxxxx }
     if Extra > 0 then
     begin
       if I + Extra > ByteCount then
@@ -471,6 +487,7 @@ begin
           end;
           CP := (CP shl 6) or (Byte(Ord(S[I + J])) and $3F);
         end;
+      { refuse overlong forms, values above the limit, and surrogates }
       if Valid then
       begin
         if (Extra = 1) and (CP < $80) then Valid := False
@@ -480,6 +497,7 @@ begin
         else if (CP >= $D800) and (CP <= $DFFF) then Valid := False;
       end;
     end;
+    { a valid sequence is one character; else only this byte is taken }
     if Valid then
     begin
       Result[N] := CP;
@@ -496,6 +514,7 @@ begin
   SetLength(Result, N);
 end;
 
+{ the line ends that str.splitlines knows }
 function IsLineBoundaryStart(const CPs: TIntArray; I: Integer): Boolean;
 var
   CP: Integer;
@@ -515,15 +534,18 @@ var
   LineLens: TIntArray;
   I, Cur, Total, SumPrev: Integer;
 begin
+  { only the text before the bad placeholder counts }
   CPs := DecodeCPsUpTo(S, InvalidBytePos - 1);
   LineLens := nil;
   Cur := 0;
   I := 0;
+  { collect the length of each line, its line end included }
   while I < Length(CPs) do
   begin
     Inc(Cur);
     if IsLineBoundaryStart(CPs, I) then
     begin
+      { CR LF is one line end }
       if (CPs[I] = 13) and (I + 1 < Length(CPs)) and (CPs[I + 1] = 10) then
       begin
         Inc(Cur);
@@ -535,17 +557,21 @@ begin
     end;
     Inc(I);
   end;
+  { the last line, which has no line end }
   if Cur > 0 then
   begin
     SetLength(LineLens, Length(LineLens) + 1);
     LineLens[High(LineLens)] := Cur;
   end;
+  { the placeholder is at the very start }
   if Length(LineLens) = 0 then
   begin
     LineNo := 1;
     ColNo := 1;
     Exit;
   end;
+  { the column is the length of the last line, as the formula of Python has it
+    }
   Total := Length(CPs);
   SumPrev := 0;
   for I := 0 to Length(LineLens) - 2 do
@@ -554,6 +580,7 @@ begin
   ColNo := Total - SumPrev;
 end;
 
+{ a linear search; the first entry of that name wins }
 function LookupPair(const Names, Values: TStringArray;
   const Key: string; out Value: string): Boolean;
 var
@@ -570,6 +597,7 @@ begin
     end;
 end;
 
+{ the common part of substitute and safe_substitute }
 function TTemplate.SubstituteCore(Safe: Boolean;
   const MapNames, MapValues, KwNames, KwValues: TStringArray): string;
 var
@@ -588,6 +616,7 @@ begin
   Result := '';
   Cursor := 1;
   SegStart := 1;
+  { copy the text between the placeholders, and replace each one }
   while NextMatch(Cursor, Kind, Name, MatchStart, MatchEnd) do
   begin
     Result := Result + Copy(FTemplate, SegStart, MatchStart - SegStart);
@@ -596,15 +625,19 @@ begin
         Result := Result + FDelimiter;
       mkNamed, mkBraced:
         begin
+          { the keyword arguments win over the mapping }
           Found := LookupPair(KwNames, KwValues, Name, Value) or
             LookupPair(MapNames, MapValues, Name, Value);
           if Found then
             Result := Result + Value
           else if Safe then
+            { safe: the placeholder stays in the text as it was written }
             Result := Result +
               Copy(FTemplate, MatchStart, MatchEnd - MatchStart + 1)
           else
           begin
+            { KeyError shows the repr of the name; KeyName holds the plain
+              name }
             KeyErr := EStringTemplateKeyError.Create(ReprStr(Name));
             KeyErr.KeyName := Name;
             raise KeyErr;
@@ -616,6 +649,7 @@ begin
           Copy(FTemplate, MatchStart, MatchEnd - MatchStart + 1)
       else
       begin
+        { MatchEnd + 1 is just after the delimiter }
         InvalidLineCol(FTemplate, MatchEnd + 1, LineNo, ColNo);
         raise EStringTemplateError.Create(Format(
           'Invalid placeholder in string: line %d, col %d',
@@ -624,6 +658,7 @@ begin
     end;
     SegStart := MatchEnd + 1;
   end;
+  { the text after the last placeholder }
   Result := Result + Copy(FTemplate, SegStart, Length(FTemplate) - SegStart + 1);
 end;
 
@@ -659,6 +694,7 @@ begin
   Result := True;
   Cursor := 1;
   while NextMatch(Cursor, Kind, Name, MatchStart, MatchEnd) do
+    { one bad delimiter is enough }
     if Kind = mkInvalid then
       Exit(False);
 end;
@@ -675,9 +711,11 @@ begin
   Cursor := 1;
   while NextMatch(Cursor, Kind, Name, MatchStart, MatchEnd) do
   begin
+    { escaped and invalid ones have no name }
     if (Kind = mkNamed) or (Kind = mkBraced) then
     begin
       Seen := False;
+      { each name once, in the order of its first use }
       for I := 0 to High(Result) do
         if Result[I] = Name then
           Seen := True;
@@ -709,6 +747,7 @@ begin
       Exit(False);
 end;
 
+{ two hexadecimal digits, in lower case }
 function FmtHex2(V: Integer): string;
 const
   HexD: string = '0123456789abcdef';
@@ -737,7 +776,9 @@ begin
   Len := 1;
   Result := True;
   if Cp < $80 then
+    { one byte: ASCII }
     Exit;
+  { two bytes; $C0 and $C1 would be overlong, so they are not valid }
   if (Cp >= $C2) and (Cp <= $DF) then
   begin
     if Pos + 1 > Length(S) then
@@ -749,6 +790,7 @@ begin
     Len := 2;
     Exit;
   end;
+  { three bytes: also check for overlong forms and surrogates }
   if (Cp >= $E0) and (Cp <= $EF) then
   begin
     if Pos + 2 > Length(S) then
@@ -765,6 +807,7 @@ begin
     Len := 3;
     Exit;
   end;
+  { four bytes, up to U+10FFFF }
   if (Cp >= $F0) and (Cp <= $F4) then
   begin
     if Pos + 3 > Length(S) then
@@ -783,11 +826,13 @@ begin
     Len := 4;
     Exit;
   end;
+  { a byte that cannot start a sequence }
   Result := False;
   Cp := Byte(S[Pos]);
   Len := 1;
 end;
 
+{ len() of Python: the number of code points, not of bytes }
 function FmtCpCount(const S: string): Integer;
 var
   I, Cp, L: Integer;
@@ -828,6 +873,7 @@ function FmtIsPrintableCp(Cp: Integer): Boolean;
 var
   Lo, Hi, Mid: Integer;
 begin
+  { the quick way for ASCII }
   if (Cp >= 32) and (Cp < 127) then
     Exit(True);
   Lo := 0;
@@ -845,6 +891,7 @@ begin
   Result := True;
 end;
 
+{ the shortest escape that can hold the code point }
 function FmtEscapeCp(Cp: Integer): string;
 begin
   if Cp <= $FF then
@@ -855,6 +902,7 @@ begin
     Result := '\U' + FmtHex8(Cp);
 end;
 
+{ AsciiMode is for ascii(), which escapes all that is not ASCII }
 function PythonReprStrCore(const S: string;
   AsciiMode: Boolean): string;
 var
@@ -862,6 +910,7 @@ var
   Quote: Char;
   Valid: Boolean;
 begin
+  { double quotes only when the text has a single quote and no double one }
   if (Pos('''', S) > 0) and (Pos('"', S) = 0) then
     Quote := '"'
   else
@@ -878,6 +927,7 @@ begin
         10: Result := Result + '\n';
         13: Result := Result + '\r';
         9: Result := Result + '\t';
+        { 39 is the single quote, 34 the double quote }
         39:
           begin
             if Quote = Chr(39) then
@@ -893,12 +943,14 @@ begin
               Result := Result + '"';
           end;
       else
+        { the other control characters get a \x escape }
         if (Cp >= 32) and (Cp < 127) then
           Result := Result + Chr(Cp)
         else
           Result := Result + '\x' + FmtHex2(Cp);
       end;
     end
+    { a character of more than one byte }
     else if Valid then
     begin
       if AsciiMode or (not FmtIsPrintableCp(Cp)) then
@@ -917,6 +969,7 @@ begin
       L := 3;
       Result := Result + FmtEscapeCp(Cp);
     end
+    { a byte that is no valid UTF-8 }
     else
       Result := Result + '\x' + FmtHex2(Byte(S[I]));
     Inc(I, L);
@@ -960,12 +1013,14 @@ function SeqClose(const V: TJsonValue): string;
 begin
   if not IsPyTuple(V) then
     Result := ']'
+  { one item needs the comma, or it would not be a tuple }
   else if Length(V.Items) = 1 then
     Result := ',)'
   else
     Result := ')';
 end;
 
+{ str() of a value; the items inside a container always use repr() }
 function PythonStrOf(const V: TJsonValue): string;
 var
   I: Integer;
@@ -1009,6 +1064,7 @@ begin
   end;
 end;
 
+{ repr() differs from str() only for strings, alone or inside containers }
 function PythonReprOf(const V: TJsonValue): string;
 var
   I: Integer;
@@ -1043,6 +1099,7 @@ begin
   end;
 end;
 
+{ as PythonReprOf, with all that is not ASCII escaped }
 function PythonAsciiOf(const V: TJsonValue): string;
 var
   I: Integer;
@@ -1082,12 +1139,14 @@ end;
 function TStringFormatter.Parse(
   const FormatString: string): TFormatParseArray;
 var
+  { the pieces found so far, and the plain text since the last one }
   Items: TFormatParseArray;
   Lit: string;
   I, N, Depth, BDepth: Integer;
   C: Char;
   FieldName, Spec, Conv: string;
 
+  { adds one piece: text, with or without a field after it }
   procedure AddItem(const LitText: string; HasF: Boolean;
     const FN, FS, CV: string);
   begin
@@ -1109,6 +1168,8 @@ begin
     C := FormatString[I];
     if C = '{' then
     begin
+      { a doubled brace is a plain one; the text up to it is a piece of its
+        own }
       if (I < N) and (FormatString[I + 1] = '{') then
       begin
         Lit := Lit + '{';
@@ -1123,6 +1184,7 @@ begin
         raise EFormatterValueError.Create(
           'Single ''{'' encountered in format string');
       FieldName := '';
+      { the field name goes up to the conversion, the format spec or the end }
       while I <= N do
       begin
         C := FormatString[I];
@@ -1131,6 +1193,7 @@ begin
         if C = '{' then
           raise EFormatterValueError.Create(
             'unexpected ''{'' in field name');
+        { inside brackets the characters ! and : are part of the key }
         if C = '[' then
         begin
           BDepth := 0;
@@ -1152,6 +1215,7 @@ begin
           'expected ''}'' before end of string');
       Conv := '';
       Spec := '';
+      { the conversion is a single character, then : or the end must follow }
       if FormatString[I] = '!' then
       begin
         Inc(I);
@@ -1168,6 +1232,7 @@ begin
           raise EFormatterValueError.Create(
             'expected '':'' after conversion specifier');
       end;
+      { the format spec may hold fields itself, so count the braces }
       if FormatString[I] = ':' then
       begin
         Inc(I);
@@ -1179,6 +1244,7 @@ begin
             Inc(Depth)
           else if C = '}' then
           begin
+            { the brace that closes this field }
             if Depth = 0 then
               Break;
             Dec(Depth);
@@ -1196,6 +1262,7 @@ begin
     end
     else if C = '}' then
     begin
+      { a doubled closing brace is a plain one too }
       if (I < N) and (FormatString[I + 1] = '}') then
       begin
         Lit := Lit + '}';
@@ -1214,6 +1281,7 @@ begin
       Inc(I);
     end;
   end;
+  { text after the last field }
   if Lit <> '' then
     AddItem(Lit, False, '', '', '');
   Result := Items;
@@ -1221,6 +1289,7 @@ end;
 
 { ---- field access ---- }
 
+{ the type name that Python would show in an error message }
 function FmtTypeName(const V: TJsonValue): string;
 begin
   case V.Kind of
@@ -1256,6 +1325,7 @@ begin
     Exit;
   { parse with saturation beyond Int64 }
   IntVal := 0;
+  { more digits than an Int64 holds: any index that large is out of range }
   for I := 1 to Length(S) do
   begin
     if IntVal > 100000000000000000 then
@@ -1265,6 +1335,7 @@ begin
   end;
 end;
 
+{ only numbers have attributes that a format string can use here }
 function FmtGetAttr(const Obj: TJsonValue;
   const Name: string): TJsonValue;
 var
@@ -1278,6 +1349,7 @@ begin
     jkNumber:
       if Obj.IsInt then
       begin
+        { an int has four of them, and is its own real part and numerator }
         if Name = 'real' then
           Result := JsonInt(Obj.IntValue)
         else if Name = 'imag' then
@@ -1292,6 +1364,7 @@ begin
       end
       else
       begin
+        { a float has only real and imag }
         if Name = 'real' then
           Result := JsonNumber(Obj.NumberValue)
         else if Name = 'imag' then
@@ -1300,6 +1373,7 @@ begin
           raise EFormatterAttributeError.Create(Format(
             '''float'' object has no attribute ''%s''', [Name]));
       end;
+    { a bool answers like the int 0 or 1 }
     jkBool:
       if Name = 'real' then
       begin
@@ -1329,6 +1403,7 @@ begin
   end;
 end;
 
+{ obj[key], where a key of digits only is an integer }
 function FmtGetItem(const Obj: TJsonValue;
   IsIntKey: Boolean; IntKey: Int64; const StrKey: string): TJsonValue;
 var
@@ -1348,10 +1423,12 @@ begin
       end;
     jkObject:
       begin
+        { the keys of a JSON object are strings, so an integer never matches }
         if IsIntKey then
           raise EFormatterKeyError.Create(IntToStr(IntKey));
         Found := False;
         Result := JsonNull;
+        { no early exit: the last of equal keys wins, as in a dict }
         for I := 0 to High(Obj.Keys) do
           if Obj.Keys[I] = StrKey then
           begin
@@ -1367,6 +1444,7 @@ begin
           raise EFormatterTypeError.Create(
             'string indices must be integers, not ''str''');
         if (IntKey < 0) or
+          { a string is indexed by characters, not by bytes }
           (IntKey >= FmtCpCount(Obj.StringValue)) then
           raise EFormatterIndexError.Create(
             'string index out of range');
@@ -1392,7 +1470,9 @@ var
   IntKey: Int64;
   Found: Boolean;
 begin
+  { the errors are exceptions, so the result is always True }
   Result := True;
+  { the first part names an argument, by number or by keyword }
   { split first component }
   I := 1;
   while (I <= Length(FieldName)) and
@@ -1426,6 +1506,7 @@ begin
   { rest components }
   while I <= Length(FieldName) do
   begin
+    { .name asks for an attribute }
     if FieldName[I] = '.' then
     begin
       Inc(I);
@@ -1442,6 +1523,7 @@ begin
     end
     else if FieldName[I] = '[' then
     begin
+      { [key] asks for an item; the key ends at the next closing bracket }
       Inc(I);
       J := I;
       while (J <= Length(FieldName)) and
@@ -1462,6 +1544,7 @@ begin
   end;
 end;
 
+{ !s, !r and !a turn the value into a string first }
 function TStringFormatter.ConvertField(const Value: TJsonValue;
   const Conversion: string): TJsonValue;
 begin
@@ -1480,6 +1563,8 @@ end;
 
 { ---- format-spec parsing ---- }
 
+{ one parsed spec:
+  [[fill]align][sign][#][0][width][grouping][.precision][type] }
 type
   TFormatSpecRec = record
     Fill: string;
@@ -1499,6 +1584,7 @@ type
     Raw: string;
   end;
 
+{ a limit of ours, so that a width cannot use up the memory }
 const
   FmtMaxWidth = 16777216;
 
@@ -1514,6 +1600,7 @@ begin
   Result := (C = '<') or (C = '>') or (C = '=') or (C = '^');
 end;
 
+{ reads the parts in their fixed order, each of them optional }
 function ParseFormatSpec(const Spec, TypeName: string): TFormatSpecRec;
 var
   P, L, Cp, CLen: Integer;
@@ -1527,6 +1614,7 @@ var
   end;
 
 begin
+  { start with no part given; #0 means that a character is absent }
   Result.Fill := '';
   Result.HasFill := False;
   Result.Align := #0;
@@ -1546,6 +1634,7 @@ begin
   P := 1;
   { [[fill]align] }
   if L >= 2 then
+  { a fill is any one character, but only when an align sign follows it }
   begin
     FmtUtf8Decode(Spec, 1, Cp, CLen);
     if (P + CLen <= L) and FmtIsAlign(Spec[P + CLen]) and
@@ -1558,6 +1647,7 @@ begin
       P := P + CLen + 1;
     end;
   end;
+  { an align sign without a fill }
   if (not Result.HasAlign) and (P <= L) and
     FmtIsAlign(Spec[P]) then
   begin
@@ -1592,6 +1682,7 @@ begin
   begin
     V := 0;
     SawDigit := False;
+    { the digits of the width }
     while (P <= L) and FmtIsDigit(Spec[P]) do
     begin
       SawDigit := True;
@@ -1613,6 +1704,7 @@ begin
     if (Spec[P] = ',') or (Spec[P] = '_') then
     begin
       Result.Grouping := Spec[P];
+      { the two grouping signs exclude each other }
       Inc(P);
       if (P <= L) and ((Spec[P] = ',') or (Spec[P] = '_')) and
         (Spec[P] <> Result.Grouping) then
@@ -1628,6 +1720,7 @@ begin
     begin
       Result.HasPrecision := True;
       Inc(P);
+      { a point without digits is taken as precision 0 }
       V := 0;
       while (P <= L) and FmtIsDigit(Spec[P]) do
       begin
@@ -1643,6 +1736,7 @@ begin
   { type }
   if P <= L then
   begin
+    { one ASCII character at most may be left; anything else is an error }
     FmtUtf8Decode(Spec, P, Cp, CLen);
     if P + CLen - 1 <> L then
       Fail;
@@ -1653,6 +1747,7 @@ begin
   end;
 end;
 
+{ the fill and the alignment after the defaults for numbers and texts }
 procedure EffectiveFillAlign(const SP: TFormatSpecRec;
   Numeric: Boolean; out Fill: string; out Align: Char);
 begin
@@ -1660,12 +1755,14 @@ begin
   if not SP.HasFill then
     Fill := ' ';
   Align := SP.Align;
+  { the 0 flag fills with zeros, unless a fill was given }
   if SP.Zero and (not SP.HasFill) then
     Fill := '0';
   if not SP.HasAlign then
   begin
     if SP.Zero then
     begin
+      { = puts the zeros between the sign and the digits }
       if Numeric then
         Align := '='
       else
@@ -1687,6 +1784,7 @@ begin
     Result := Result + Fill;
 end;
 
+{ pads the parts to the width, which counts characters }
 function FmtPad(const SignS, Prefix, Body, Suffix: string;
   const SP: TFormatSpecRec; Numeric: Boolean): string;
 var
@@ -1698,6 +1796,7 @@ begin
   Core := SignS + Prefix + Body + Suffix;
   if not SP.HasWidth then
     Exit(Core);
+  { the width of the whole, sign and prefix included }
   Total := FmtCpCount(Core);
   Pad := SP.Width - Total;
   if Pad <= 0 then
@@ -1706,11 +1805,13 @@ begin
   case Align of
     '<': Result := Core + RepeatFill(Fill, Pad);
     '^':
+      { centered: an odd blank goes to the right }
       begin
         Left := Pad div 2;
         Result := RepeatFill(Fill, Left) + Core +
           RepeatFill(Fill, Pad - Left);
       end;
+    { the padding stands after the sign and the prefix }
     '=':
       Result := SignS + Prefix + RepeatFill(Fill, Pad) +
         Body + Suffix;
@@ -1719,6 +1820,7 @@ begin
   end;
 end;
 
+{ puts the separator between groups, counted from the right }
 function GroupDigits(const Digits: string; Grouping: Char;
   GroupSize: Integer): string;
 var
@@ -1729,6 +1831,7 @@ begin
   N := Length(Digits);
   if N <= GroupSize then
     Exit(Digits);
+  { the first group is the one that may be shorter }
   First := N mod GroupSize;
   if First = 0 then
     First := GroupSize;
@@ -1741,6 +1844,7 @@ begin
   end;
 end;
 
+{ joins sign, prefix, whole part and rest, with grouping and padding }
 function AssembleNumeric(const SignS, Prefix, IntRaw, Rest: string;
   const SP: TFormatSpecRec; GroupSize: Integer): string;
 var
@@ -1751,6 +1855,7 @@ var
 begin
   Grouped := GroupDigits(IntRaw, SP.Grouping, GroupSize);
   EffectiveFillAlign(SP, True, Fill, Align);
+  { padding zeros are grouped as well, so add them before the separators }
   if (SP.Grouping <> #0) and SP.HasWidth and
     (Align = '=') and (Fill = '0') then
   begin
@@ -1762,6 +1867,8 @@ begin
       Grouped := GroupDigits(Zeros + IntRaw,
         SP.Grouping, GroupSize);
       Total := FmtCpCount(SignS + Prefix + Grouped + Rest);
+      { a separator can make the result one longer than the width, as in
+        Python }
       if Total >= SP.Width then
         Break;
       Inc(Z);
@@ -1771,6 +1878,7 @@ begin
   Result := FmtPad(SignS, Prefix, Grouped + Rest, '', SP, True);
 end;
 
+{ the sign to show: always for negative numbers, else as the spec asks }
 function SignFor(const SP: TFormatSpecRec; Neg: Boolean): string;
 begin
   if Neg then
@@ -1785,6 +1893,7 @@ end;
 
 { ---- exact decimal core ---- }
 
+{ a number as an exact decimal, so that rounding is always right }
 type
   TExactDec = record
     Neg: Boolean;
@@ -1800,9 +1909,11 @@ var
   Mant: UInt64;
   E2: Integer;
 begin
+  { take the double apart: 1 sign, 11 exponent and 52 mantissa bits }
   Move(V, Bits, SizeOf(Bits));
   Result.Neg := (Bits shr 63) <> 0;
   ExpField := Integer((Bits shr 52) and $7FF);
+  { exponent 0: a subnormal number or zero, without the hidden bit }
   if ExpField = 0 then
   begin
     Mant := Bits and UInt64($FFFFFFFFFFFFF);
@@ -1814,6 +1925,7 @@ begin
       (UInt64(1) shl 52);
     E2 := ExpField - 1075;
   end;
+  { zero keeps its sign, so -0.0 can be shown }
   Result.IsZero := Mant = 0;
   if Result.IsZero then
   begin
@@ -1821,12 +1933,14 @@ begin
     Result.Q := 0;
     Exit;
   end;
+  { a whole number: shift it }
   if E2 >= 0 then
   begin
     Result.Num := BigShl(BigFromUInt64(Mant), UInt32(E2));
     Result.Q := 0;
   end
   else
+  { m / 2^k is m * 5^k / 10^k, so a fraction becomes a decimal too }
   begin
     Result.Num := BigMul(BigFromUInt64(Mant),
       BigPow(BigFromInt64(5), UInt64(-E2)));
@@ -1840,6 +1954,8 @@ var
 begin
   Result.Neg := V < 0;
   if V < 0 then
+    { the detour over V + 1 is for the lowest Int64, whose negation overflows
+      }
     Mag := UInt64(-(V + 1)) + 1
   else
     Mag := UInt64(V);
@@ -1856,6 +1972,7 @@ begin
   Result := not BigIsZero(R2);
 end;
 
+{ num / den, where a half goes to the even neighbour }
 function BigRoundDivHalfEven(const Num, Den: TBigNum): TBigNum;
 var
   Qr, Rr: TBigNum;
@@ -1864,6 +1981,7 @@ begin
   BigFloorDivMod(Num, Den, Qr, Rr);
   if BigIsZero(Rr) then
     Exit(Qr);
+  { compare twice the remainder with the divisor }
   Cmp := BigCompare(BigShl(Rr, 1), Den);
   if Cmp > 0 then
     Qr := BigAdd(Qr, BigFromInt64(1))
@@ -1872,6 +1990,7 @@ begin
   Result := Qr;
 end;
 
+{ the exponent of the first digit in scientific notation }
 function ExactExp10(const E: TExactDec): Integer;
 begin
   if E.IsZero then
@@ -1889,6 +2008,7 @@ var
 begin
   if E.IsZero then
     Exit('0');
+  { the power of ten to multiply with, or to divide by when negative }
   T := E.Q + ScaleExp;
   if T >= 0 then
     R := BigMul(E.Num, BigPow(BigFromInt64(10), UInt64(T)))
@@ -1899,6 +2019,7 @@ end;
 
 { ---- float presentation renderers (body = intpart + rest) ---- }
 
+{ splits the scaled digits at the decimal point }
 procedure SplitFixedFromScaled(const Scaled: string; Prec: Integer;
   out IntRaw, FracRaw: string);
 var
@@ -1906,6 +2027,7 @@ var
   S: string;
 begin
   S := Scaled;
+  { at least one digit must stand before the point }
   Need := Prec + 1;
   while Length(S) < Need do
     S := '0' + S;
@@ -1921,6 +2043,7 @@ begin
   end;
 end;
 
+{ e+05: a sign always, and two digits at least }
 function ExpSuffix(Exp10: Integer; Upper: Boolean): string;
 var
   Dig: string;
@@ -1956,6 +2079,7 @@ end;
 
 { ---- presentation renderers ---- }
 
+{ %f: a fixed number of digits after the point }
 procedure RenderFixedBody(const E: TExactDec; Prec: Integer;
   Alt: Boolean; out IntRaw, Rest: string);
 var
@@ -1966,10 +2090,12 @@ begin
   Rest := '';
   if Prec > 0 then
     Rest := '.' + FracRaw
+  { the # flag keeps the point though no digit follows }
   else if Alt then
     Rest := '.';
 end;
 
+{ %e: one digit before the point, then Prec digits and the exponent }
 procedure RenderExpBody(const E: TExactDec; Prec: Integer;
   Alt, Upper: Boolean; out IntRaw, Rest: string);
 var
@@ -1985,6 +2111,7 @@ begin
   begin
     Exp10 := ExactExp10(E);
     Scaled := ExactRoundScaled(E, Prec - Exp10);
+    { rounding went up to the next power of ten: 9.99 became 10.0 }
     if Length(Scaled) > Prec + 1 then
     begin
       Scaled := Copy(Scaled, 1, Prec + 1);
@@ -2002,7 +2129,9 @@ begin
   Rest := Rest + ExpSuffix(Exp10, Upper);
 end;
 
+{ %g: Prec significant digits, in fixed or exponent notation }
 procedure RenderGBody(const E: TExactDec; Prec: Integer;
+  { EmptyStyle is the case of a precision without a type }
   Alt, Upper, EmptyStyle: Boolean; out IntRaw, Rest: string);
 var
   Scaled, FracDigits, F: string;
@@ -2021,6 +2150,7 @@ begin
   end;
   Exp10 := ExactExp10(E);
   Scaled := ExactRoundScaled(E, Prec - 1 - Exp10);
+  { rounding made one digit more: move the exponent }
   if Length(Scaled) > Prec then
   begin
     Scaled := Copy(Scaled, 1, Prec);
@@ -2029,9 +2159,11 @@ begin
   while Length(Scaled) < Prec do
     Scaled := Scaled + '0';
   X := Exp10;
+  { fixed notation for exponents from -4 up to the precision }
   if (X >= -4) and (X < Prec) and
     ((not EmptyStyle) or (X < Prec - 1)) then
   begin
+    { all digits are before the point }
     if X + 1 >= Prec then
     begin
       IntRaw := Scaled + RepeatFill('0', X + 1 - Prec);
@@ -2040,10 +2172,12 @@ begin
       else
         Rest := '';
     end
+    { the point is within the digits }
     else if X >= 0 then
     begin
       IntRaw := Copy(Scaled, 1, X + 1);
       FracDigits := Copy(Scaled, X + 2, Prec - X - 1);
+      { the # flag keeps the trailing zeros }
       if Alt then
         Rest := '.' + FracDigits
       else
@@ -2057,6 +2191,7 @@ begin
           Rest := '';
       end;
     end
+    { smaller than 1: zeros follow the point }
     else
     begin
       IntRaw := '0';
@@ -2073,6 +2208,7 @@ begin
       end;
     end;
   end
+  { exponent notation }
   else
   begin
     IntRaw := Scaled[1];
@@ -2091,6 +2227,7 @@ begin
   end;
 end;
 
+{ the types e, f and g for a finite number, and % as f with a suffix }
 function FormatExactPresentation(const E: TExactDec; Typ: Char;
   const SP: TFormatSpecRec; const Suffix: string): string;
 var
@@ -2100,6 +2237,7 @@ var
 begin
   Upper := (Typ = 'E') or (Typ = 'F') or (Typ = 'G');
   case Typ of
+    { without a precision Python uses 6 digits }
     'e', 'E':
       begin
         if SP.HasPrecision then
@@ -2114,6 +2252,7 @@ begin
           Sig := SP.Precision
         else
           Sig := 6;
+        { precision 0 means 1 for %g }
         if Sig = 0 then
           Sig := 1;
         RenderGBody(E, Sig, SP.Alt, Upper, False, IntRaw, Rest);
@@ -2132,6 +2271,7 @@ begin
     Rest, SP, 3);
 end;
 
+{ True for infinity and NaN, seen in the bits: all exponent bits set }
 function FloatClassify(V: Double;
   out IsInf, IsNaN, NegSign: Boolean): Boolean;
 var
@@ -2142,6 +2282,7 @@ begin
   NegSign := (Bits shr 63) <> 0;
   ExpField := Integer((Bits shr 52) and $7FF);
   IsInf := ExpField = $7FF;
+  { a NaN has mantissa bits, infinity has none }
   IsNaN := IsInf and
     ((Bits and UInt64($FFFFFFFFFFFFF)) <> 0);
   IsInf := IsInf and (not IsNaN);
@@ -2159,6 +2300,7 @@ var
   I: Integer;
 begin
   Typ := SP.TypeChar;
+  { these two messages come first, as they do in Python }
   if (Typ = 's') and (SP.Grouping = ',') then
     raise EFormatterValueError.Create(
       'Cannot specify '','' with ''s''.');
@@ -2172,11 +2314,13 @@ begin
   Suffix := '';
   if Typ = '%' then
     Suffix := '%';
+  { infinity and NaN have no digits to round }
   if FloatClassify(V, IsInf, IsNaN, NegSign) then
   begin
     if IsNaN then
     begin
       Body := 'nan';
+      { the sign of a NaN is not shown }
       NegSign := False;
     end
     else
@@ -2186,6 +2330,7 @@ begin
     Exit(AssembleNumeric(SignFor(SP, NegSign), '', Body,
       Suffix, SP, 3));
   end;
+  { a percentage: the value times 100, which may overflow to infinity }
   if Typ = '%' then
   begin
     if FloatClassify(V * 100.0, IsInf, IsNaN, NegSign) then
@@ -2203,6 +2348,7 @@ begin
   E := ExactFromDouble(V);
   if Typ = #0 then
   begin
+    { a precision without a type: like %g, but always seen to be a float }
     if SP.HasPrecision then
     begin
       Sig := SP.Precision;
@@ -2212,10 +2358,13 @@ begin
       Exit(AssembleNumeric(SignFor(SP, E.Neg), '', IntRaw,
         Rest, SP, 3));
     end;
+    { neither type nor precision: the digits of repr() }
     ReprS := PythonFloatRepr(Abs(V));
     IntRaw := '';
     Rest := '';
     I := 1;
+    { split at the point or the exponent, so that only the whole part is
+      grouped }
     while (I <= Length(ReprS)) and (ReprS[I] <> '.') and
       (ReprS[I] <> 'e') and (ReprS[I] <> 'E') do
       Inc(I);
@@ -2227,6 +2376,7 @@ begin
     Exit(AssembleNumeric(SignFor(SP, E.Neg), '', IntRaw,
       Rest, SP, 3));
   end;
+  { n is %g with the separators of the locale, which are not used here }
   if Typ = 'n' then
   begin
     if SP.HasPrecision then
@@ -2242,6 +2392,7 @@ begin
   Result := FormatExactPresentation(E, Typ, SP, '');
 end;
 
+{ the UTF-8 bytes of one code point }
 function Utf8EncodeCp(Cp: Integer): string;
 begin
   if Cp < $80 then
@@ -2260,6 +2411,7 @@ begin
       Chr($80 or (Cp and $3F));
 end;
 
+{ TypeName is int or bool, for the messages }
 function FormatIntValue(V: Int64;
   const TypeName: string; const SP: TFormatSpecRec): string;
 var
@@ -2271,6 +2423,7 @@ var
   Upper: Boolean;
 begin
   Typ := SP.TypeChar;
+  { without a type an integer is shown in decimal }
   Eff := Typ;
   if Eff = #0 then
     Eff := 'd';
@@ -2284,6 +2437,7 @@ begin
     raise EFormatterValueError.Create(SysUtils.Format(
       'Unknown format code ''%s'' for object of type ''%s''',
       [Typ, TypeName]));
+  { the comma is for decimal digits only }
   if (SP.Grouping = ',') and (Pos(Eff, 'boxXc') > 0) then
     raise EFormatterValueError.Create(SysUtils.Format(
       'Cannot specify '','' with ''%s''.', [Eff]));
@@ -2293,6 +2447,7 @@ begin
   if SP.HasPrecision and (Pos(Eff, 'eEfFgG%') = 0) then
     raise EFormatterValueError.Create(
       'Precision not allowed in integer format specifier');
+  { the float types take the integer as a double }
   if Pos(Eff, 'eEfFgG') > 0 then
   begin
     E := ExactFromDouble(Double(V));
@@ -2303,6 +2458,7 @@ begin
     E := ExactFromDouble(Double(V) * 100.0);
     Exit(FormatExactPresentation(E, 'f', SP, '%'));
   end;
+  { c: the character with this code }
   if Eff = 'c' then
   begin
     if SP.Sign <> #0 then
@@ -2318,6 +2474,7 @@ begin
     Exit(FmtPad('', '', Utf8EncodeCp(Integer(V)), '', SP, True));
   end;
   { integral presentations }
+  { the size without the sign; the detour is for the lowest Int64 }
   if V < 0 then
     Mag := UInt64(-(V + 1)) + 1
   else
@@ -2332,6 +2489,7 @@ begin
   else
     Base := 10;
   end;
+  { the # flag shows the base }
   if SP.Alt then
   begin
     if Eff = 'b' then
@@ -2349,6 +2507,7 @@ begin
     Digits := BigToStringBase(BigFromUInt64(Mag), Base);
   if Upper then
     Digits := UpperCase(Digits);
+  { the underscore groups decimal digits by 3, others by 4 }
   if SP.Grouping = '_' then
   begin
     if Base = 10 then
@@ -2372,6 +2531,7 @@ begin
     raise EFormatterValueError.Create(SysUtils.Format(
       'Unknown format code ''%s'' for object of type ''str''',
       [SP.TypeChar]));
+  { none of the options for numbers may be used with a string }
   if (SP.Sign = '+') or (SP.Sign = '-') then
     raise EFormatterValueError.Create(
       'Sign not allowed in string format specifier');
@@ -2395,6 +2555,7 @@ begin
       'Unknown format code ''%s'' for object of type ''str''',
       [SP.TypeChar]));
   Body := S;
+  { the precision cuts the text to so many characters }
   if SP.HasPrecision then
   begin
     Keep := SP.Precision;
@@ -2411,11 +2572,13 @@ begin
   Result := FmtPad('', '', Body, '', SP, False);
 end;
 
+{ format(value, spec), by the kind of the value }
 function TStringFormatter.FormatField(const Value: TJsonValue;
   const FormatSpec: string): string;
 var
   SP: TFormatSpecRec;
 begin
+  { a bool shows its name only without a spec; with one it is a number }
   if (Value.Kind = jkBool) and (FormatSpec = '') then
   begin
     if Value.BoolValue then
@@ -2424,6 +2587,7 @@ begin
       Exit('False');
   end;
   case Value.Kind of
+    { None, list and dict accept only an empty spec }
     jkNull, jkArray, jkObject:
       begin
         if FormatSpec = '' then
@@ -2465,11 +2629,13 @@ end;
 
 { ---- vformat ---- }
 
+{ AutoIdx counts the automatic fields; AutoOff is set by a numbered one }
 function TStringFormatter.VFormat(const FormatString: string;
   const Args: array of TJsonValue;
   const KwNames: TStringArray;
   const KwValues: array of TJsonValue): string;
 
+  { a format spec can hold fields too, so this calls itself with it }
   function VFormatInternal(const S: string; Depth: Integer;
     var AutoIdx: Integer; var AutoOff: Boolean): string;
   var
@@ -2479,6 +2645,7 @@ function TStringFormatter.VFormat(const FormatString: string;
     Obj: TJsonValue;
     ArgUsed: string;
   begin
+    { only two levels are allowed: the text and its format specs }
     if Depth < 0 then
       raise EFormatterValueError.Create(
         'Max string recursion exceeded');
@@ -2490,6 +2657,7 @@ function TStringFormatter.VFormat(const FormatString: string;
       if Items[I].HasField then
       begin
         FN := Items[I].FieldName;
+        { an empty name takes the next number; both ways may not be mixed }
         if FN = '' then
         begin
           if AutoOff then
@@ -2507,6 +2675,7 @@ function TStringFormatter.VFormat(const FormatString: string;
               'specification to automatic field numbering');
           AutoOff := True;
         end;
+        { get the value, convert it, work out the spec, then format }
         GetField(FN, Args, KwNames, KwValues, Obj, ArgUsed);
         Obj := ConvertField(Obj, Items[I].Conversion);
         Spec := VFormatInternal(Items[I].FormatSpec,
@@ -2549,6 +2718,7 @@ var
   I: Integer;
   Q: AnsiChar;
 begin
+  { the quote is chosen as for a string }
   Q := '''';
   if (Pos('''', S) > 0) and (Pos('"', S) = 0) then
     Q := '"';
@@ -2559,6 +2729,7 @@ begin
       #10: Result := Result + '\n';
       #13: Result := Result + '\r';
       '\': Result := Result + '\\';
+      { all printable ASCII but the backslash }
       ' '..'[', ']'..'~':
         if S[I] = Q then
           Result := Result + '\' + Q
@@ -2575,6 +2746,7 @@ function SpaceAt(const S: string; I: Integer; Unicode: Boolean): Integer;
 var
   Left: Integer;
 begin
+  { ASCII white space first; the codes 28 to 31 count for str, not for bytes }
   Result := 0;
   case S[I] of
     #9..#13, ' ':
@@ -2584,8 +2756,10 @@ begin
         Exit(1);
   end;
   Left := System.Length(S) - I;
+  { what follows is white space of more than one byte }
   if not Unicode or (S[I] < #$80) or (Left < 1) then
     Exit;
+  { U+0085 and the no-break space }
   if S[I] = #$C2 then
   begin
     if S[I + 1] in [#$85, #$A0] then
@@ -2593,24 +2767,29 @@ begin
   end
   else if Left >= 2 then
     case S[I] of
+      { U+1680 }
       #$E1:
         if (S[I + 1] = #$9A) and (S[I + 2] = #$80) then
           Result := 3;
+      { U+2000 to U+200A, U+2028, U+2029, U+202F and U+205F }
       #$E2:
         if ((S[I + 1] = #$80) and
           (S[I + 2] in [#$80..#$8A, #$A8, #$A9, #$AF])) or
           ((S[I + 1] = #$81) and (S[I + 2] = #$9F)) then
           Result := 3;
+      { U+3000 }
       #$E3:
         if (S[I + 1] = #$80) and (S[I + 2] = #$80) then
           Result := 3;
     end;
 end;
 
+{ str.split() or bytes.split() without a separator }
 function PythonSplit(const S: string; Unicode: Boolean): TStringArray;
 var
   I, Start, W: Integer;
 
+  { adds the word that ends before I, if there is one }
   procedure Take;
   begin
     if I > Start then
@@ -2639,6 +2818,7 @@ begin
   Take;
 end;
 
+{ False when int() would raise ValueError }
 function PythonInt(const S: string; out V: Int64): Boolean;
 var
   I, Last, D: Integer;
@@ -2648,12 +2828,14 @@ begin
   V := 0;
   I := 1;
   Last := System.Length(S);
+  { white space around the number is allowed }
   while (I <= Last) and (SpaceAt(S, I, False) > 0) do
     Inc(I);
   while (Last >= I) and (SpaceAt(S, Last, False) > 0) do
     Dec(Last);
   if I > Last then
     Exit;
+  { one sign at most }
   Neg := S[I] = '-';
   if S[I] in ['+', '-'] then
     Inc(I);
@@ -2682,6 +2864,7 @@ begin
   Result := True;
 end;
 
+{ these two are built here because they hold control characters }
 initialization
   Whitespace := ' ' + #9 + #10 + #13 + #11 + #12;
   Printable := Digits + AsciiLetters + Punctuation + Whitespace;
