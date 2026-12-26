@@ -252,6 +252,7 @@ end;
 
 function LogNoAtTime: TLogAtTime;
 begin
+  { all fields 0, so not present }
   Result := Default(TLogAtTime);
 end;
 
@@ -264,6 +265,7 @@ end;
 function LogQueueSentinel: TLogQueueItem;
 begin
   Result := Default(TLogQueueItem);
+  { the listener stops when it finds this one }
   Result.IsNone := True;
 end;
 
@@ -276,12 +278,14 @@ var
 begin
   Result := 0;
   for I := 1 to Length(S) do
+    { count each byte but the followers }
     if (Ord(S[I]) and $C0) <> $80 then
       Inc(Result);
 end;
 
 function PathExists(const P: string): Boolean;
 begin
+  { a folder counts too }
   Result := FileExists(P) or DirectoryExists(P);
 end;
 
@@ -298,6 +302,7 @@ end;
 
 procedure OsRename(const Src, Dst: string);
 begin
+  { both names go into the message }
   if not RenameFile(Src, Dst) then
     PyRaise('OSError', OSErrorMsg(GetLastOSError, Src) + ' -> ' +
       PythonReprStr(Dst));
@@ -321,6 +326,7 @@ begin
   begin
     try
       repeat
+        { the folder itself and the one above }
         if (SR.Name <> '.') and (SR.Name <> '..') then
         begin
           SetLength(Result, N + 1);
@@ -332,6 +338,7 @@ begin
       SysUtils.FindClose(SR);
     end;
   end
+  { an empty folder is fine, a missing one is not }
   else if not DirectoryExists(Dir) then
     PyRaise('FileNotFoundError', '[Errno 2] No such file or directory: ' +
       PythonReprStr(Dir));
@@ -384,6 +391,7 @@ begin
   if fpStat(P, St) <> 0 then
   begin
     E := fpgeterrno;
+    { only a missing file is no error }
     if E = ESysENOENT then
       Exit(False);
     PyRaise('OSError', OSErrorMsg(E, P));
@@ -400,6 +408,7 @@ var
   E: DWORD;
 begin
   W := UnicodeString(P);
+  { no access rights are asked for, only the information }
   H := CreateFileW(PWideChar(W), 0, FILE_SHARE_READ or FILE_SHARE_WRITE or
     FILE_SHARE_DELETE, nil, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, 0);
   if H = INVALID_HANDLE_VALUE then
@@ -413,6 +422,7 @@ begin
     if not GetFileInformationByHandle(H, Info) then
       PyRaise('OSError', OSErrorMsg(GetLastError, P));
     ADev := Info.dwVolumeSerialNumber;
+    { Windows has this number in two halves }
     AIno := (Int64(Info.nFileIndexHigh) shl 32) or Info.nFileIndexLow;
   finally
     CloseHandle(H);
@@ -427,6 +437,7 @@ procedure OsFStatDevIno(S: TStream; out ADev, AIno: Int64);
 var
   St: Stat;
 begin
+  { only a stream with a file behind it has these numbers }
   if not (S is THandleStream) then
     PyRaise('io.UnsupportedOperation', 'fileno');
   if fpFStat(THandleStream(S).Handle, St) <> 0 then
@@ -450,6 +461,7 @@ end;
 { tm_wday: Monday = 0 }
 function WeekDay(const T: TLogStructTime): Integer;
 begin
+  { the library counts Monday as 1 }
   Result := DayOfTheWeek(EncodeDate(T.DT.Date.Year, T.DT.Date.Month,
     T.DT.Date.Day)) - 1;
 end;
@@ -470,6 +482,7 @@ end;
 
 procedure TLogBaseRotatingHandler.Emit(var Rec: TLogRecord);
 begin
+  { an error on the way must not stop the program }
   try
     if ShouldRollover(Rec) then
       DoRollover;
@@ -483,6 +496,7 @@ end;
 function TLogBaseRotatingHandler.RotationFilename(
   const DefaultName: string): string;
 begin
+  { a program can build the names in its own way }
   if not Assigned(Namer) then
     Result := DefaultName
   else
@@ -493,6 +507,7 @@ procedure TLogBaseRotatingHandler.Rotate(const Source, Dest: string);
 begin
   if not Assigned(Rotator) then
   begin
+    { without the file there is nothing to move }
     if PathExists(Source) then
       OsRename(Source, Dest);
   end
@@ -509,6 +524,7 @@ var
   M, Enc: string;
 begin
   M := AMode;
+  { with mode w each start would throw the old text away }
   if AMaxBytes > 0 then
     M := 'a';
   Enc := AEncoding;
@@ -526,6 +542,7 @@ var
   Sfn, Dfn: string;
   S: TStream;
 begin
+  { close the file first, as Windows cannot rename an open one }
   if (not FStreamIsNone) and (FStream <> nil) then
   begin
     S := FStream;
@@ -535,17 +552,20 @@ begin
   end;
   if BackupCount > 0 then
   begin
+    { from the oldest to the newest, so nothing is lost }
     for I := BackupCount - 1 downto 1 do
     begin
       Sfn := RotationFilename(BaseFilename + '.' + IntToStr(I));
       Dfn := RotationFilename(BaseFilename + '.' + IntToStr(I + 1));
       if PathExists(Sfn) then
       begin
+        { the oldest one falls out }
         if PathExists(Dfn) then
           OsRemove(Dfn);
         OsRename(Sfn, Dfn);
       end;
     end;
+    { the newest old file always has the number 1 }
     Dfn := RotationFilename(BaseFilename + '.1');
     if PathExists(Dfn) then
       OsRemove(Dfn);
@@ -563,6 +583,7 @@ var
   P: Int64;
   Msg: string;
 begin
+  { the size is needed, so the file must be open }
   if FStreamIsNone or (FStream = nil) then
   begin
     FStream := OpenFile;
@@ -571,11 +592,14 @@ begin
   if MaxBytes > 0 then
   begin
     P := FStream.Position;
+    { one message is always written, even when it is too long }
     if P = 0 then
       Exit(False);
     Msg := FormatRecord(Rec) + #10;
+    { Python counts characters here, not bytes }
     if P + CodePointLen(Msg) >= MaxBytes then
     begin
+      { a device such as /dev/null cannot be moved }
       if PathExists(BaseFilename) and not PathIsFile(BaseFilename) then
         Exit(False);
       Exit(True);
@@ -591,6 +615,7 @@ constructor TLogTimedRotatingFileHandler.CreateTimed(const AFilename: string;
   const AEncoding: string; ADelay: Boolean; AUtc: Boolean;
   const AErrors: string);
 begin
+  { the same without a time of the day }
   CreateTimed(AFilename, AWhen, AInterval, ABackupCount, AEncoding, ADelay,
     AUtc, LogNoAtTime, AErrors);
 end;
@@ -611,6 +636,7 @@ begin
   BackupCount := ABackupCount;
   Utc := AUtc;
   AtTime := AAtTime;
+  { each kind has a length in seconds, a name and a pattern for it }
   if When = 'S' then
   begin
     Interval := 1;
@@ -635,6 +661,7 @@ begin
     Suffix := '%Y-%m-%d';
     Pat := '(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)';
   end
+  { W0 to W6, for one day of the week }
   else if (When <> '') and (When[1] = 'W') then
   begin
     Interval := 60 * 60 * 24 * 7;
@@ -651,8 +678,10 @@ begin
   else
     PyRaise('ValueError', 'Invalid rollover interval specified: ' + When);
   ExtMatch := TRePattern.Create(Pat, RE_ASCII);
+  { so every second or third day can be asked for }
   Interval := Interval * AInterval;
   Filename := BaseFilename;
+  { count from the last change, so a restart does not matter }
   if PathExists(Filename) then
     T := OsMTime(Filename)
   else
@@ -674,7 +703,9 @@ var
     DaysToWait, DstNow, DstAtRollover: Integer;
   RotateTs, R, Addend: Int64;
 begin
+  { the simple kinds: just add }
   Result := CurrentTime + Interval;
+  { these two are tied to a time of the day }
   if (When = 'MIDNIGHT') or ((When <> '') and (When[1] = 'W')) then
   begin
     if Utc then
@@ -688,15 +719,19 @@ begin
     if not AtTime.Present then
       RotateTs := MIDNIGHT
     else
+      { the time of the day in seconds }
       RotateTs := (AtTime.Hour * 60 + AtTime.Minute) * 60 + AtTime.Second;
+    { so long until that time comes }
     R := RotateTs - ((CurrentHour * 60 + CurrentMinute) * 60 +
       CurrentSecond);
+    { it is over for today, so take tomorrow }
     if R <= 0 then
     begin
       R := R + MIDNIGHT;
       CurrentDay := (CurrentDay + 1) mod 7;
     end;
     Result := CurrentTime + R;
+    { now find the right day of the week }
     if When[1] = 'W' then
     begin
       Day := CurrentDay;
@@ -705,26 +740,32 @@ begin
         if Day < DayOfWeek then
           DaysToWait := DayOfWeek - Day
         else
+          { only next week }
           DaysToWait := 6 - Day + DayOfWeek + 1;
         Result := Result + DaysToWait * MIDNIGHT;
       end;
+      { a week is in it already; add more for a longer interval }
       Result := Result + Interval - MIDNIGHT * 7;
     end
     else
       Result := Result + Interval - MIDNIGHT;
+    { the clock may change before that time }
     if not Utc then
     begin
       DstNow := T.IsDst;
       DstAtRollover := LogLocalTime(Result).IsDst;
       if DstNow <> DstAtRollover then
       begin
+        { summer time begins in between, so one hour less }
         if DstNow = 0 then
         begin
           Addend := -3600;
+          { that hour does not exist, so stay }
           if LogLocalTime(Result - 3600).IsDst = 0 then
             Addend := 0;
         end
         else
+          { summer time ends in between, so one hour more }
           Addend := 3600;
         Result := Result + Addend;
       end;
@@ -740,6 +781,7 @@ begin
   T := Trunc(LogTime);
   if T >= RolloverAt then
   begin
+    { a device such as /dev/null cannot be moved, so wait again }
     if PathExists(BaseFilename) and not PathIsFile(BaseFilename) then
     begin
       RolloverAt := ComputeRollover(T);
@@ -750,6 +792,7 @@ begin
   Result := False;
 end;
 
+{ few names, so a simple way is enough }
 procedure SortStrings(var A: TStringArray);
 var
   I, J: Integer;
@@ -780,6 +823,7 @@ begin
   FileNames := OsListDir(DirName);
   Res := nil;
   N := 0;
+  { the names are known: base, dot and date }
   if not Assigned(Namer) then
   begin
     Prefix := BaseName + '.';
@@ -789,6 +833,7 @@ begin
       FileName := FileNames[I];
       if Copy(FileName, 1, PLen) = Prefix then
       begin
+        { the rest must be a date and nothing else }
         M := ExtMatch.FullMatch(Copy(FileName, PLen + 1, MaxInt));
         if M <> nil then
         begin
@@ -800,6 +845,7 @@ begin
       end;
     end;
   end
+  { the program builds the names, so try each date that is found }
   else
   begin
     for I := 0 to High(FileNames) do
@@ -811,6 +857,7 @@ begin
         M2 := nil;
         try
           Dfn := Namer(BaseFilename + '.' + M.Group(0));
+          { the same name comes out, so it is one of ours }
           if ExtractFileName(Dfn) = FileName then
           begin
             SetLength(Res, N + 1);
@@ -818,6 +865,7 @@ begin
             Inc(N);
           end
           else
+            { not this one, so look for another date behind it }
             M2 := ExtMatch.Search(FileName, M.Start(0) + 1);
         finally
           M.Free;
@@ -826,11 +874,14 @@ begin
       end;
     end;
   end;
+  { there are fewer than may stay }
   if N < BackupCount then
     Res := nil
   else
   begin
+    { the dates sort like texts, so the oldest come first }
     SortStrings(Res);
+    { the newest ones stay }
     SetLength(Res, N - BackupCount);
   end;
   Result := Res;
@@ -847,6 +898,7 @@ var
   I: Integer;
 begin
   CurrentTime := Trunc(LogTime);
+  { the name tells when the file was begun }
   T := RolloverAt - Interval;
   if Utc then
     TimeTuple := LogGmTime(T)
@@ -855,6 +907,7 @@ begin
     TimeTuple := LogLocalTime(T);
     DstNow := LogLocalTime(CurrentTime).IsDst;
     DstThen := TimeTuple.IsDst;
+    { the clock was changed since then }
     if DstNow <> DstThen then
     begin
       if DstNow <> 0 then
@@ -868,6 +921,7 @@ begin
     LogStrftime(Suffix, TimeTuple));
   if PathExists(Dfn) then
     Exit;   { Already rolled over. }
+  { close the file first, as Windows cannot rename an open one }
   if (not FStreamIsNone) and (FStream <> nil) then
   begin
     S := FStream;
@@ -876,6 +930,7 @@ begin
     S.Free;
   end;
   Rotate(BaseFilename, Dfn);
+  { throw away what is too old }
   if BackupCount > 0 then
   begin
     Del := GetFilesToDelete;
@@ -887,6 +942,7 @@ begin
     FStream := OpenFile;
     FStreamIsNone := False;
   end;
+  { the next time counts from now }
   RolloverAt := ComputeRollover(CurrentTime);
 end;
 
@@ -903,6 +959,7 @@ begin
     if Enc = '' then
       Enc := 'utf-8';   { io.text_encoding(None) }
   inherited CreateFile(AFilename, AMode, Enc, ADelay, AErrors);
+  { numbers that no file has }
   Dev := -1;
   Ino := -1;
   StatStream;
@@ -922,7 +979,9 @@ var
 begin
   D := 0;
   I := 0;
+  { the file under this name may be another one now }
   Found := OsStatDevIno(BaseFilename, D, I);
+  { another program has moved or removed it }
   if (not Found) or (D <> Dev) or (I <> Ino) then
   begin
     if (not FStreamIsNone) and (FStream <> nil) then
@@ -931,9 +990,11 @@ begin
       S := FStream;
       FStream := nil;
       FStreamIsNone := True;
+      { let go of the old file and open the new one }
       S.Free;
       FStream := OpenFile;
       FStreamIsNone := False;
+      { remember the numbers of the new file }
       StatStream;
     end;
   end;
@@ -962,6 +1023,7 @@ end;
 procedure TLogBufferingHandler.Emit(var Rec: TLogRecord);
 begin
   SetLength(Buffer, Length(Buffer) + 1);
+  { a copy of the record, so later changes do not matter }
   Buffer[High(Buffer)] := Rec;
   if ShouldFlush(Rec) then
     Flush;
@@ -979,6 +1041,7 @@ end;
 
 procedure TLogBufferingHandler.CloseBuffering;
 begin
+  { also when the last flush fails }
   try
     Flush;
   finally
@@ -1004,6 +1067,7 @@ end;
 
 function TLogMemoryHandler.ShouldFlush(const Rec: TLogRecord): Boolean;
 begin
+  { full, or a message that is too important to wait }
   Result := (Length(Buffer) >= Capacity) or (Rec.LevelNo >= FlushLevel);
 end;
 
@@ -1023,6 +1087,7 @@ var
 begin
   Acquire;
   try
+    { without a target the records are kept }
     if Target <> nil then
     begin
       for I := 0 to High(Buffer) do
@@ -1042,6 +1107,7 @@ begin
   finally
     Acquire;
     try
+      { no more records from here on }
       Target := nil;
       CloseBuffering;
     finally
@@ -1065,6 +1131,7 @@ begin
   FDoneEvent := RTLEventCreate;
   FMaxSize := AMaxSize;
   FTaskDone := ATaskDone;
+  { grows when needed }
   SetLength(FItems, 16);
   FHead := 0;
   FCount := 0;
@@ -1087,19 +1154,23 @@ begin
   while True do
   begin
     EnterCriticalSection(FLock);
+    { 0 or less means no limit; the lock stays with us }
     if (FMaxSize <= 0) or (FCount < FMaxSize) then
       Break;
     LeaveCriticalSection(FLock);
     if not Block then
       PyRaise('queue.Full', '');
+    { wait a little, as nobody tells when there is room }
     Sleep(1);
   end;
   try
+    { the ring is full, so take one of double size }
     if FCount = Length(FItems) then
     begin
       NewItems := nil;
       SetLength(NewItems, Length(FItems) * 2);
       for I := 0 to FCount - 1 do
+        { from the oldest on, so the ring starts at 0 again }
         NewItems[I] := FItems[(FHead + I) mod Length(FItems)];
       FItems := NewItems;
       FHead := 0;
@@ -1107,6 +1178,7 @@ begin
     FItems[(FHead + FCount) mod Length(FItems)] := Item;
     Inc(FCount);
     Inc(FUnfinished);
+    { wake up the one who waits }
     RTLEventSetEvent(FEvent);
   finally
     LeaveCriticalSection(FLock);
@@ -1127,17 +1199,20 @@ begin
       if FCount > 0 then
       begin
         Result := FItems[FHead];
+        { let go of the texts in it }
         FItems[FHead] := Default(TLogQueueItem);
         FHead := (FHead + 1) mod Length(FItems);
         Dec(FCount);
         Exit;
       end;
+      { reset under the lock, so no new item is missed }
       RTLEventResetEvent(FEvent);
     finally
       LeaveCriticalSection(FLock);
     end;
     if not Block then
       PyRaise('queue.Empty', '');
+    { look again after a while in any case }
     RTLEventWaitFor(FEvent, 50);
   end;
 end;
@@ -1178,6 +1253,7 @@ begin
       PyRaise('ValueError', 'task_done() called too many times');
     Dec(FUnfinished);
     if FUnfinished = 0 then
+      { all is done, so wake up those in Join }
       RTLEventSetEvent(FDoneEvent);
   finally
     LeaveCriticalSection(FLock);
@@ -1214,6 +1290,7 @@ end;
 
 procedure TLogQueueHandler.Enqueue(const Rec: TLogRecord);
 begin
+  { never wait, as this is the thread of the program }
   Queue.PutNoWait(LogQueueRecord(Rec));
 end;
 
@@ -1221,11 +1298,13 @@ function TLogQueueHandler.Prepare(var Rec: TLogRecord): TLogRecord;
 var
   Msg: string;
 begin
+  { the finished text, as the values may not live long enough }
   Msg := FormatRecord(Rec);
   Result := Rec;   { copy.copy(record) }
   Result.Message := Msg;
   Result.HasMessage := True;
   Result.Msg := Msg;
+  { it is formatted already, so no values and no error are left }
   Result.Args := JsonNull;
   Result.ExcInfo := LogExcInfoNone;
   Result.ExcText := '';
@@ -1259,6 +1338,7 @@ type
 constructor TListenerThread.Create(AListener: TLogQueueListener);
 begin
   FListener := AListener;
+  { the owner frees it }
   FreeOnTerminate := False;
   inherited Create(True);
 end;
@@ -1286,6 +1366,7 @@ end;
 destructor TLogQueueListener.Destroy;
 begin
   if FThread <> nil then
+  { wait for it, as it uses this object }
   begin
     FThread.WaitFor;
     FreeAndNil(FThread);
@@ -1306,6 +1387,7 @@ end;
 
 function TLogQueueListener.Prepare(const Rec: TLogRecord): TLogRecord;
 begin
+  { a class below can change the record here }
   Result := Rec;
 end;
 
@@ -1318,6 +1400,7 @@ begin
   R := Prepare(Rec);
   for I := 0 to High(Handlers) do
   begin
+    { normally each handler gets all records }
     if not RespectHandlerLevel then
       Process := True
     else
@@ -1337,6 +1420,7 @@ begin
   HasTaskDone := Q.HasTaskDone;
   while True do
   begin
+    { one record after the other, until the mark for the end }
     try
       Item := Dequeue(True);
       if Item.IsNone then
@@ -1345,11 +1429,13 @@ begin
           Q.TaskDone;
         Break;
       end;
+      { here the handlers do the slow work }
       Handle(Item.Rec);
       if HasTaskDone then
         Q.TaskDone;
     except
       on E: ELoggingError do
+        { the queue was closed }
         if E.PyType = 'queue.Empty' then
           Break
         else
@@ -1365,7 +1451,9 @@ end;
 
 procedure TLogQueueListener.Stop;
 begin
+  { all records before this one are still handled }
   EnqueueSentinel;
+  { it was never started }
   if FThread = nil then
     PyRaise('AttributeError', '''NoneType'' object has no attribute ''join''');
   FThread.WaitFor;

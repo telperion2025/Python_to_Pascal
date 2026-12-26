@@ -409,6 +409,7 @@ begin
   Result := PythonReprStr(Path);
 end;
 
+{ the rules for paths of this system }
 function PathLib: TPathLib;
 begin
   {$IFDEF WINDOWS}
@@ -483,6 +484,7 @@ const
   HANDLE_FLAG_INHERIT_ = 1;
   ERROR_FILE_NOT_FOUND_ = 2;
   ERROR_PATH_NOT_FOUND_ = 3;
+  { the list of codes that Windows gives back in GetLastError }
   ERROR_ACCESS_DENIED_ = 5;
   ERROR_SHARING_VIOLATION_ = 32;
   ERROR_ALREADY_EXISTS_ = 183;
@@ -498,11 +500,13 @@ begin
   Result := '';
   if S = '' then
     Exit;
+  { never more units than bytes, and one for the end }
   SetLength(Result, Length(S) + 1);
   N := Utf8ToUnicode(PUnicodeChar(Result), Length(S) + 1, PChar(S),
     Length(S));
   if N = 0 then
     N := 1;
+  { the end mark does not belong to the text }
   SetLength(Result, N - 1);
 end;
 
@@ -513,6 +517,7 @@ begin
   Result := '';
   if W = '' then
     Exit;
+  { at most three bytes for one unit }
   SetLength(Result, Length(W) * 3 + 1);
   N := UnicodeToUtf8(PChar(Result), Length(W) * 3 + 1, PUnicodeChar(W),
     Length(W));
@@ -525,6 +530,7 @@ function WinErr(const Path: string; const Path2: string = ''): EPyOSError;
 var
   P2: string;
 begin
+  { the message can name one path or two }
   P2 := '';
   if Path2 <> '' then
     P2 := R(Path2);
@@ -552,6 +558,7 @@ const
   S_IFLNK_ = $A000;
   S_IFCHR_ = $2000;
   S_IFIFO_ = $1000;
+  { from 1601 to 1970, in steps of 100 ns }
   EPOCH_DIFF = 116444736000000000;
 
 procedure FileTimeTo(const Ft: TFileTime; out Secs: Double; out Ns: Int64;
@@ -563,6 +570,7 @@ begin
   T := (Int64(Ft.dwHighDateTime) shl 32) or Ft.dwLowDateTime;
   T := T - EPOCH_DIFF;
   ISecs := T div 10000000;
+  { a step has 100 ns }
   Ns := ISecs * 1000000000 + (T mod 10000000) * 100;
   Secs := ISecs + (T mod 10000000) * 100 * 1e-9;
 end;
@@ -592,6 +600,7 @@ procedure InfoToStat(const Info: TByHandleFileInformation; Tag: DWORD;
 begin
   FillChar(S, SizeOf(S), 0);
   S.st_mode := AttributesToMode(Info.dwFileAttributes);
+  { the number comes in two halves }
   S.st_size := (Int64(Info.nFileSizeHigh) shl 32) or Info.nFileSizeLow;
   S.st_dev := Info.dwVolumeSerialNumber;
   S.st_rdev := S.st_dev;
@@ -603,6 +612,7 @@ begin
   S.st_ino := (QWord(Info.nFileIndexHigh) shl 32) or Info.nFileIndexLow;
   S.st_file_attributes := Info.dwFileAttributes;
   S.st_reparse_tag := Tag;
+  { a link is shown as such, not as a file }
   if ((Info.dwFileAttributes and FILE_ATTRIBUTE_REPARSE_POINT_) <> 0) and
     (Tag = IO_REPARSE_TAG_SYMLINK) then
     S.st_mode := (S.st_mode and not $F000) or S_IFLNK_;
@@ -642,6 +652,7 @@ const
 
 function IsReparseTagNameSurrogate(Tag: DWORD): Boolean;
 begin
+  { this bit tells that it only stands for something else }
   Result := (Tag and $20000000) <> 0;
 end;
 
@@ -655,6 +666,7 @@ begin
   FH := FindFirstFileW(PWideChar(WS(Path)), FD);
   if FH = INVALID_HANDLE_VALUE then
     Exit(False);
+  { only the first answer is wanted }
   Windows.FindClose(FH);
   FindDataToStat(FD, S);
   Result := True;
@@ -672,6 +684,7 @@ var
   Err, FType: DWORD;
 begin
   FillChar(S, SizeOf(S), 0);
+  { the flag is needed to open a directory }
   Flags := FILE_ATTRIBUTE_NORMAL or FILE_FLAG_BACKUP_SEMANTICS_;
   if not Traverse then
     Flags := Flags or FILE_FLAG_OPEN_REPARSE_POINT_;
@@ -726,6 +739,7 @@ begin
       end;
     end;
     FType := GetFileType(H);
+    { a console, a pipe or something like that }
     if FType <> FILE_TYPE_DISK then
     begin
       if (FType = FILE_TYPE_UNKNOWN) and (GetLastError <> 0) then
@@ -766,6 +780,7 @@ var
   M: HMODULE;
   SetH: function(H: TInvalidParamHandler): TInvalidParamHandler; cdecl;
 begin
+  { tell the C library to keep quiet about bad numbers }
   M := GetModuleHandle('msvcrt.dll');
   if M = 0 then
     Exit;
@@ -826,6 +841,7 @@ function libc_setenv(Name, Value: PChar; Overwrite: Integer): Integer;
 begin
   Result := raw_setenv(Name, Value, Overwrite);
   if Result < 0 then
+    { pass the code on to where the errors are read }
     fpseterrno(libc_errno_location^);
 end;
 
@@ -889,7 +905,9 @@ begin
 end;
 
 const
+  { paths start in the current directory }
   AT_FDCWD = -100;
+  { the link itself, not what it points to }
   AT_SYMLINK_NOFOLLOW = $100;
   UTIME_NOW = (1 shl 30) - 1;
   F_DUPFD_CLOEXEC = 1030;
@@ -939,6 +957,7 @@ var
 begin
   FillChar(S, SizeOf(S), 0);
   { the RTL declares the time fields unsigned; they are time_t }
+  { before 1970 the time is below 0 }
   A := Int64(St.st_atime);
   M := Int64(St.st_mtime);
   C := Int64(St.st_ctime);
@@ -967,6 +986,7 @@ function CStrings(const A: array of string): PPChar;
 var
   I: Integer;
 begin
+  { one more for the empty pointer at the end }
   Result := AllocMem((Length(A) + 1) * SizeOf(PChar));
   for I := 0 to High(A) do
     Result[I] := StrNew(PChar(A[I]));
@@ -1006,6 +1026,7 @@ begin
     Rc := fpStat(PChar(Path), St)
   else
     Rc := fpLStat(PChar(Path), St);
+  { the error text names the path }
   if Rc <> 0 then
     raise PathErr(Path);
   FillStat(St, Result);
@@ -1035,6 +1056,7 @@ begin
     raise PyWindowsError(6);
   FillChar(Result, SizeOf(Result), 0);
   T := GetFileType(H);
+  { only a real file has all the data }
   if T = FILE_TYPE_DISK then
   begin
     if not GetFileInformationByHandle(H, Info) then
@@ -1055,6 +1077,7 @@ end;
 
 function OsStatRepr(const S: TOsStatResult): string;
 begin
+  { the ten fields that Python shows }
   Result := Format('os.stat_result(st_mode=%d, st_ino=%d, st_dev=%d, ' +
     'st_nlink=%d, st_uid=%d, st_gid=%d, st_size=%d, st_atime=%d, ' +
     'st_mtime=%d, st_ctime=%d)', [S.st_mode, S.st_ino, S.st_dev,
@@ -1077,6 +1100,7 @@ begin
     defining hidden environment variables }
   if (Key = '') or (Pos('=', Copy(Key, 2, MaxInt)) > 0) then
     raise EPyValueError.Create('illegal environment variable name');
+  { a name without a value takes the variable away }
   if Unset then
     Env := WS(Key) + '='
   else
@@ -1098,6 +1122,7 @@ begin
     raise EPyValueError.Create('embedded null byte');
   if Pos('=', Key) > 0 then
     raise EPyValueError.Create('illegal environment variable name');
+  { 1 means that an old value is replaced }
   if libc_setenv(PChar(Key), PChar(Value), 1) <> 0 then
     raise FdErr;
   {$ENDIF}
@@ -1119,6 +1144,7 @@ end;
 function EncodeKey(const Key: string): string;
 begin
   {$IFDEF WINDOWS}
+  { names do not care for big and small letters on Windows }
   Result := US(WideUpperCase(WS(Key)));
   {$ELSE}
   Result := Key;
@@ -1128,6 +1154,7 @@ end;
 constructor TOsEnviron.Create;
 begin
   inherited Create;
+  { names and values side by side, in the order of the system }
   FKeys := TStringList.Create;
   FValues := TStringList.Create;
   Reload;
@@ -1158,6 +1185,7 @@ begin
     Exit;
   Q := P;
   try
+    { the texts stand one after the other, an empty one ends the list }
     while Q^ <> #0 do
     begin
       S := US(UnicodeString(Q));
@@ -1177,6 +1205,7 @@ begin
     FreeEnvironmentStringsW(P);
   end;
   {$ELSE}
+  { the list of the C library, which also has later changes }
   P := libc_environ_var;
   if P = nil then
     Exit;
@@ -1201,6 +1230,7 @@ function TOsEnviron.IndexOfKey(const Key: string): Integer;
 var
   I: Integer;
 begin
+  { few enough for a simple search }
   for I := 0 to FKeys.Count - 1 do
     if FKeys[I] = Key then
       Exit(I);
@@ -1241,6 +1271,7 @@ var
   I: Integer;
 begin
   K := EncodeKey(Key);
+  { first for the system, as that can fail }
   OsPutenv(K, Value);
   I := IndexOfKey(K);
   if I >= 0 then
@@ -1258,6 +1289,7 @@ var
   I: Integer;
 begin
   K := EncodeKey(Key);
+  { also when it is not in our list, as in Python }
   OsUnsetenv(K);
   I := IndexOfKey(K);
   if I < 0 then
@@ -1300,6 +1332,7 @@ function TOsEnviron.SetDefault(const Key, Value: string): string;
 begin
   if not Contains(Key) then
     SetItem(Key, Value);
+  { the value that was there wins }
   Result := GetItem(Key);
 end;
 
@@ -1343,6 +1376,7 @@ end;
 function SplitPath(const S: string): TStringArray;
 begin
   Result := S.Split([OsPathSep]);
+  { an empty text is one empty folder, not no folder }
   if S = '' then
   begin
     SetLength(Result, 1);
@@ -1355,6 +1389,7 @@ var
   P: string;
 begin
   if not OsEnviron.GetHas('PATH', P) then
+    { without PATH a few usual folders are searched }
     P := OsDefPath;
   Result := SplitPath(P);
 end;
@@ -1390,6 +1425,7 @@ begin
   N := GetCurrentDirectoryW(Length(Buf), @Buf[0]);
   if N = 0 then
     raise WinErrNoPath;
+  { only to give the result a value before }
   SetString(Result, nil, 0);
   Result := US(Copy(UnicodeString(PWideChar(@Buf[0])), 1, N));
 end;
@@ -1439,6 +1475,7 @@ end;
 function PathIsDir(const P: string): Boolean;
 begin
   try
+    { the bits for the kind of file }
     Result := (OsStat(P).st_mode and $F000) = $4000;
   except
     on EPyOSError do
@@ -1461,9 +1498,11 @@ var
   HT: TStringPair;
   Head, Tail: string;
 begin
+  { the last part is the new folder, the rest must exist }
   HT := PathLib.Split(Name);
   Head := HT.Head;
   Tail := HT.Tail;
+  { the name ends with a slash, so split once more }
   if Tail = '' then
   begin
     HT := PathLib.Split(Head);
@@ -1473,6 +1512,7 @@ begin
   if (Head <> '') and (Tail <> '') and not PathExists(Head) then
   begin
     try
+      { first all folders above, with the usual rights }
       OsMakedirs(Head, $1FF, ExistOk);
     except
       { Defeats race condition when another thread created the path }
@@ -1509,6 +1549,7 @@ var
   HT: TStringPair;
   Head, Tail: string;
 begin
+  { this one must work, the ones above only if they are empty }
   OsRmdir(Name);
   HT := PathLib.Split(Name);
   Head := HT.Head;
@@ -1524,6 +1565,7 @@ begin
     try
       OsRmdir(Head);
     except
+      { not empty, so stop here }
       on EPyOSError do
         Break;
     end;
@@ -1575,6 +1617,7 @@ begin
   {$IFDEF WINDOWS}
   Flags := 0;
   if Replace then
+    { as on Unix, the old file goes away }
     Flags := MOVEFILE_REPLACE_EXISTING;
   if not MoveFileExW(PWideChar(WS(Src)), PWideChar(WS(Dst)), Flags) then
     raise PyWindowsError(GetLastError, R(Src), R(Dst));
@@ -1598,15 +1641,18 @@ procedure OsRenames(const Old, New: string);
 var
   HT: TStringPair;
 begin
+  { make the folders for the new name }
   HT := PathLib.Split(New);
   if (HT.Head <> '') and (HT.Tail <> '') and not PathExists(HT.Head) then
     OsMakedirs(HT.Head);
   OsRename(Old, New);
   HT := PathLib.Split(Old);
+  { the old folders, if they are empty now }
   if (HT.Head <> '') and (HT.Tail <> '') then
     try
       OsRemovedirs(HT.Head);
     except
+      { there is still something in them }
       on EPyOSError do ;
     end;
 end;
@@ -1643,6 +1689,7 @@ begin
   if (Parent = '') or ((Src <> '') and (Src[1] in ['\', '/'])) or
     ((Length(Src) >= 2) and (Src[2] = ':')) then
     Resolved := Src
+  { the target is seen from the folder of the link }
   else
     Resolved := Parent + '\' + Src;
   Attr := GetFileAttributesW(PWideChar(WS(Resolved)));
@@ -1684,6 +1731,7 @@ var
   P: PWideChar;
   W: UnicodeString;
 begin
+  { open the link itself, not what it points to }
   H := CreateFileW(PWideChar(WS(Path)), 0, 0, nil, OPEN_EXISTING,
     FILE_FLAG_OPEN_REPARSE_POINT_ or FILE_FLAG_BACKUP_SEMANTICS_, 0);
   if H = INVALID_HANDLE_VALUE then
@@ -1700,6 +1748,7 @@ begin
     print name offsets and lengths }
   if Tag = IO_REPARSE_TAG_SYMLINK then
   begin
+    { where the name begins and how long it is, in bytes }
     Off := PWord(@Buf[8])^;
     Len := PWord(@Buf[10])^;
     P := PWideChar(@Buf[20 + Off]);
@@ -1714,6 +1763,7 @@ begin
   begin
     raise EPyValueError.Create('not a symbolic link');
   end;
+  { two bytes for each unit }
   SetString(W, P, Len div 2);
   { the \??\ prefix of the substitute name becomes \\?\ }
   if Copy(W, 1, 4) = '\??\' then
@@ -1725,6 +1775,7 @@ var
   Buf: array[0..4095] of Char;
   N: SizeInt;
 begin
+  { the answer has no end mark }
   N := fpReadLink(PChar(Path), @Buf[0], SizeOf(Buf));
   if N < 0 then
     raise PathErr(Path);
@@ -1738,6 +1789,7 @@ function JoinEntry(const Dir, Name: string): string;
 begin
   { DirEntry path: join(scandir_path, name) }
   {$IFDEF WINDOWS}
+  { after the colon of a drive no slash is needed }
   if (Dir <> '') and not (Dir[Length(Dir)] in ['\', '/', ':']) then
     Result := Dir + '\' + Name
   else
@@ -1781,6 +1833,7 @@ begin
   H := FindFirstFileW(PWideChar(WS(Pat)), FD);
   if H = INVALID_HANDLE_VALUE then
   begin
+    { an empty drive has not even the dot entries }
     if GetLastError = ERROR_FILE_NOT_FOUND_ then
       Exit;
     raise WinErr(Path);
@@ -1798,6 +1851,7 @@ begin
       if (FD.dwFileAttributes and FILE_ATTRIBUTE_REPARSE_POINT_) <> 0 then
         E.ReparseTag := FD.dwReserved0;
       FindDataToStat(FD, E.WinStat);
+      { more room in big steps }
       if N = Length(Result) then
         SetLength(Result, N * 2 + 8);
       Result[N] := E;
@@ -1814,6 +1868,7 @@ begin
     raise PathErr(Path);
   try
     repeat
+      { to tell an error from the end of the list }
       fpseterrno(0);
       Ent := fpReadDir(D^);
       if Ent = nil then
@@ -1829,6 +1884,7 @@ begin
         SetLength(Result, N * 2 + 8);
       Result[N].Name := Name;
       Result[N].Path := JoinEntry(Path, Name);
+      { this comes for free, so later questions are quick }
       Result[N].Ino := Ent^.d_fileno;
       Result[N].DType := Ent^.d_type;
       Inc(N);
@@ -1837,6 +1893,7 @@ begin
     fpCloseDir(D^);
   end;
   {$ENDIF}
+  { cut off the room that is left }
   SetLength(Result, N);
 end;
 
@@ -1880,6 +1937,7 @@ begin
   Result := ((E.Attributes and FILE_ATTRIBUTE_REPARSE_POINT_) <> 0) and
     (E.ReparseTag = IO_REPARSE_TAG_SYMLINK);
   {$ELSE}
+  { not all file systems tell the kind }
   if E.DType <> DT_UNKNOWN then
     Result := E.DType = DT_LNK
   else
@@ -1905,6 +1963,7 @@ var
   NeedStat: Boolean;
 begin
   {$IFDEF WINDOWS}
+  { for a link look at what it points to }
   NeedStat := FollowSymlinks and OsEntryIsSymlink(E);
   {$ELSE}
   NeedStat := (E.DType = DT_UNKNOWN) or
@@ -1928,6 +1987,7 @@ begin
   else
     Result := (E.Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0;
   {$ELSE}
+  { no extra call is needed }
   if ModeBits = $4000 then
     Result := E.DType = DT_DIR
   else
@@ -1999,6 +2059,7 @@ constructor TOsWalk.Create(const ATop: string; ATopDown: Boolean;
   AOnError: TOsWalkError; AFollowLinks: Boolean);
 begin
   inherited Create;
+  { the last one added is the next one }
   FStack := TList.Create;
   FTopDown := ATopDown;
   FOnError := AOnError;
@@ -2027,6 +2088,7 @@ begin
   FStack.Add(W);
 end;
 
+{ a folder that is finished, with its lists }
 procedure TOsWalk.PushTuple(const ATop: string; ADirs, AFiles: TStringList);
 var
   W: TWalkItem;
@@ -2071,12 +2133,14 @@ begin
   DirPath := '';
   Dirs := nil;
   Files := nil;
+  { until something can be given back }
   while FStack.Count > 0 do
   begin
     W := TWalkItem(FStack[FStack.Count - 1]);
     FStack.Delete(FStack.Count - 1);
     if W.IsTuple then
     begin
+      { all below it has been seen, so give it back now }
       DirPath := W.Top;
       FDirs := W.Dirs;
       FFiles := W.Files;
@@ -2094,6 +2158,7 @@ begin
     except
       on Ex: EPyOSError do
       begin
+        { the program can look at the error; the walk goes on }
         if Assigned(FOnError) then
           FOnError(Ex);
         Continue;
@@ -2109,6 +2174,7 @@ begin
           IsDir := OsEntryIsDir(E);
         except
           on EPyOSError do
+            { something that cannot be looked at counts as a file }
             IsDir := False;
         end;
         if IsDir then
@@ -2152,10 +2218,12 @@ begin
       else
       begin
         { Yield after sub-directory traversal if going bottom up }
+        { below all its folders, so it comes after them }
         PushTuple(Top, DirL, NonDirs);
         DirL := nil;
         NonDirs := nil;
         { Traverse into sub-directories }
+        { from the end, so that the first one comes first }
         for I := WalkDirs.Count - 1 downto 0 do
           Push(WalkDirs[I]);
       end;
@@ -2225,6 +2293,7 @@ begin
   if H = INVALID_HANDLE_VALUE then
     raise WinErr(Path);
   try
+    { the time of creation stays }
     if not SetFileTime(H, nil, @A, @M) then
       raise WinErrNoPath;
   finally
@@ -2244,6 +2313,7 @@ begin
     Dec(Sec);
     Inc(Rem, 1000000000);
   end;
+  { Windows counts steps of 100 ns from 1601 on }
   T := (Sec + 11644473600) * 10000000 + Rem div 100;
   Result.dwLowDateTime := DWORD(T and $FFFFFFFF);
   Result.dwHighDateTime := DWORD(T shr 32);
@@ -2297,6 +2367,7 @@ function SecsToNs(T: Double): Int64;
 var
   IntPart, FloatPart: Double;
 begin
+  { whole seconds and the rest, also right below 0 }
   IntPart := Int(T);
   FloatPart := (T - IntPart) * 1e9;
   FloatPart := Floor(FloatPart);
@@ -2330,6 +2401,7 @@ begin
   SystemTimeToFileTime(St, Now_);
   SetTimes(Path, Now_, Now_);
   {$ELSE}
+  { without times the system takes its own clock }
   DoUtimens(Path, nil);
   {$ENDIF}
 end;
@@ -2374,12 +2446,14 @@ end;
 function OsOpen(const Path: string; Flags: Integer; Mode: Integer): Integer;
 begin
   {$IFDEF WINDOWS}
+  { child processes do not get it, as in Python }
   Result := crt_wopen(PWideChar(WS(Path)), Flags or O_NOINHERIT, Mode);
   if Result < 0 then
     raise CrtPathErr(Path);
   {$ELSE}
   repeat
     Result := fpOpen(PChar(Path), Flags or O_CLOEXEC, Mode);
+  { a signal came in between, so try again }
   until (Result >= 0) or (fpgeterrno <> ESysEINTR);
   if Result < 0 then
     raise PathErr(Path);
@@ -2426,6 +2500,7 @@ begin
     {$ENDIF}
   end;
   { a zero count still calls read(), which checks the fd }
+  { one more, so that there is an address also for a count of 0 }
   SetLength(Result, Count + 1);
   {$IFDEF WINDOWS}
   N := crt_read(Fd, @Result[0], Count);
@@ -2438,6 +2513,7 @@ begin
   if N < 0 then
     raise FdErr;
   {$ENDIF}
+  { fewer bytes can come }
   SetLength(Result, N);
 end;
 
@@ -2447,6 +2523,7 @@ var
 begin
   Dummy := 0;
   {$IFDEF WINDOWS}
+  { an empty array has no address, so use another one }
   if Length(Data) = 0 then
     Result := crt_write(Fd, @Dummy, 0)
   else
@@ -2486,6 +2563,7 @@ begin
     raise CrtErr;
   OsSetInheritable(Result, False);
   {$ELSE}
+  { the copy is not for child processes }
   Result := fpFcntl(Fd, F_DUPFD_CLOEXEC, 0);
   if Result < 0 then
     raise FdErr;
@@ -2502,6 +2580,7 @@ begin
   Result := Fd2;
   {$ELSE}
   if Inheritable then
+    { the simple call makes it open for child processes }
     Result := fpDup2(Fd, Fd2)
   else
     Result := libc_dup3(Fd, Fd2, O_CLOEXEC);
@@ -2526,8 +2605,10 @@ begin
   Sa.bInheritHandle := False;
   if not CreatePipe(Rh, Wh, @Sa, 0) then
     raise WinErrNoPath;
+  { from now on the C library owns the handles }
   ReadFd := crt_open_osfhandle(PtrInt(Rh), O_RDONLY);
   WriteFd := crt_open_osfhandle(PtrInt(Wh), O_WRONLY);
+  { give back whatever was made }
   if (ReadFd < 0) or (WriteFd < 0) then
   begin
     if ReadFd >= 0 then
@@ -2541,6 +2622,7 @@ begin
     raise CrtErr;
   end;
   {$ELSE}
+  { both ends at once, not for child processes }
   if libc_pipe2(@Fds[0], O_CLOEXEC) <> 0 then
     raise FdErr;
   ReadFd := Fds[0];
@@ -2600,6 +2682,7 @@ begin
   Flags := fpFcntl(Fd, F_GETFD);
   if Flags < 0 then
     raise FdErr;
+  { the bit says that it is closed there }
   Result := (Flags and FD_CLOEXEC) = 0;
   {$ENDIF}
 end;
@@ -2631,6 +2714,7 @@ begin
   if Inheritable then
     Flags := Flags and not FD_CLOEXEC
   else
+    { only this bit changes }
     Flags := Flags or FD_CLOEXEC;
   if fpFcntl(Fd, F_SETFD, Flags) < 0 then
     raise FdErr;
@@ -2680,6 +2764,7 @@ begin
   Flags := fpFcntl(Fd, F_GETFL);
   if Flags < 0 then
     raise FdErr;
+  { the bit says that a call does not wait }
   Result := (Flags and O_NONBLOCK) = 0;
 end;
 
@@ -2768,8 +2853,10 @@ begin
     WArgs[I] := WS(Args[I]);
     P[I] := PWideChar(WArgs[I]);
   end;
+  { an empty pointer ends the list }
   P[Length(Args)] := nil;
   if Mode = P_OVERLAY then
+    { the value that the C library has for it }
     Mode := 2;
   Result := crt_wspawnv(Mode, PWideChar(WS(Path)), @P[0]);
   if Result = -1 then
@@ -2819,6 +2906,7 @@ var
   N: Integer;
 begin
   Result := nil;
+  { first ask only how many there are }
   N := libc_getgroups(0, nil);
   if N < 0 then
     raise FdErr;
@@ -2849,6 +2937,7 @@ begin
     raise EPyValueError.Create('execv() arg 2 first element cannot be empty');
   A := CStrings(Args);
   try
+    { comes back only after an error }
     fpExecv(PChar(Path), A);
   finally
     FreeCStrings(A);
@@ -2867,6 +2956,7 @@ begin
   begin
     if Pos('=', EnvKeys[I]) > 0 then
       raise EPyValueError.Create('illegal environment variable name');
+    { the form that the system wants }
     S[I] := EnvKeys[I] + '=' + EnvValues[I];
   end;
   Result := CStrings(S);
@@ -2902,6 +2992,7 @@ var
   SavedErr: EPyOSError;
   E: EPyOSError;
 begin
+  { a name with a folder is not searched }
   if PathLib.DirName(FileName) <> '' then
   begin
     if HasEnv then
@@ -2916,6 +3007,7 @@ begin
   else
     PathList := OsGetExecPath;
   try
+    { try one folder after the other }
     for Dir in PathList do
     begin
       FullName := PathLib.Join([Dir, FileName]);
@@ -2928,6 +3020,7 @@ begin
         on Ex: EPyOSError do
         begin
           E := Ex;
+          { not there is normal; keep the first other error }
           if (E.Errno <> ESysENOENT) and (E.Errno <> ESysENOTDIR) and
             (SavedErr = nil) then
           begin
@@ -2963,6 +3056,7 @@ var
 begin
   St := 0;
   repeat
+    { a signal came in between, so try again }
     Result := fpWaitPid(Pid, St, Options);
   until (Result >= 0) or (fpgeterrno <> ESysEINTR);
   if Result < 0 then
@@ -3001,6 +3095,7 @@ begin
       else
         OsExecv(FileName, Args);
     except
+      { never go back into the code of the parent }
       libc_exit(127);
     end;
     libc_exit(127);
@@ -3011,6 +3106,7 @@ begin
   while True do
   begin
     WPid := OsWaitpid(Pid, 0, Sts);
+    { only stopped, so it still runs }
     if WIFSTOPPED(Sts) then
       Continue;
     Exit(OsWaitstatusToExitcode(Sts));
@@ -3044,6 +3140,7 @@ begin
   FillChar(U, SizeOf(U), 0);
   if fpUname(U) <> 0 then
     raise FdErr;
+  { the texts end with a zero byte }
   Result.Sysname := StrPas(PChar(@U.Sysname[0]));
   Result.Nodename := StrPas(PChar(@U.Nodename[0]));
   Result.Release := StrPas(PChar(@U.Release[0]));
@@ -3064,6 +3161,7 @@ end;
 
 function WIFEXITED(Status: Integer): Boolean;
 begin
+  { the low bits hold the signal, 0 for none }
   Result := (Status and $7F) = 0;
 end;
 
@@ -3087,6 +3185,7 @@ end;
 
 function WIFSTOPPED(Status: Integer): Boolean;
 begin
+  { this value stands for a process that was stopped }
   Result := (Status and $FF) = $7F;
 end;
 
@@ -3106,6 +3205,7 @@ begin
   if WIFEXITED(Status) then
     Exit(WEXITSTATUS(Status));
   if WIFSIGNALED(Status) then
+    { below 0 for a signal, as in Python }
     Exit(-WTERMSIG(Status));
   if WIFSTOPPED(Status) then
     raise EPyValueError.CreateFmt('process stopped by delivery of signal %d',
@@ -3130,6 +3230,7 @@ var
 
   function Secs(const F: TFileTime): Double;
   begin
+    { steps of 100 ns }
     Result := ((Int64(F.dwHighDateTime) shl 32) or F.dwLowDateTime) * 1e-7;
   end;
 
@@ -3154,6 +3255,7 @@ begin
   C := libc_times(@T);
   if C = -1 then
     raise FdErr;
+  { how many steps a second has }
   Ticks := libc_sysconf(SC_CLK_TCK);
   Result.User := T.Utime / Ticks;
   Result.System := T.Stime / Ticks;
@@ -3166,6 +3268,7 @@ end;
 function OsCpuCount: Integer;
 begin
   {$IFDEF WINDOWS}
+  { of all groups of processors }
   Result := W_GetActiveProcessorCount($FFFF);
   {$ELSE}
   Result := libc_sysconf(SC_NPROCESSORS_ONLN);
@@ -3190,6 +3293,7 @@ begin
   if not RtlGenRandom(@Result[0], Count) then
     raise WinErrNoPath;
   {$ELSE}
+  { the random numbers of the system }
   Fd := fpOpen('/dev/urandom', O_RDONLY or O_CLOEXEC);
   if Fd < 0 then
     raise PathErr('/dev/urandom');
@@ -3197,6 +3301,7 @@ begin
     Got := 0;
     while Got < Count do
     begin
+      { fewer bytes can come at once }
       N := fpRead(Fd, Result[Got], Count - Got);
       if N < 0 then
       begin
@@ -3204,6 +3309,7 @@ begin
           Continue;
         raise FdErr;
       end;
+      { this file never ends, so something is wrong }
       if N = 0 then
         raise PyOSError(ESysEIO);
       Inc(Got, N);

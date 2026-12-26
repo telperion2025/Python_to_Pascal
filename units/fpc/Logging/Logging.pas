@@ -764,6 +764,7 @@ end;
 
 procedure LogBeforeFork;
 begin
+  { held during the fork, so the child gets the lists in a good state }
   AcquireLock;
 end;
 
@@ -774,6 +775,7 @@ begin
   if InChild then
   begin
     { the old locks may be held by threads that do not exist here }
+    { only the thread that forked lives on in the child }
     InitCriticalSection(FLock);
     for I := 0 to High(FHandlerList) do
       FHandlerList[I].CreateLock;
@@ -782,6 +784,7 @@ begin
     ReleaseLock;
 end;
 
+{ raise an error under the name of the Python class }
 procedure PyRaise(const PyType, Msg: string);
 begin
   raise ELoggingError.CreatePy(PyType, Msg);
@@ -814,6 +817,7 @@ begin
   else if (B and $E0) = $C0 then Result := 2
   else if (B and $F0) = $E0 then Result := 3
   else if (B and $F8) = $F0 then Result := 4
+  { no valid first byte: count it as one character }
   else Result := 1;
 end;
 
@@ -842,6 +846,7 @@ begin
     Inc(I, Utf8SeqLen(Byte(S[I])));
     Inc(K);
   end;
+  { the last character may be cut short }
   if I > Length(S) + 1 then
     I := Length(S) + 1;
   Result := Copy(S, 1, I - 1);
@@ -867,6 +872,7 @@ var
 begin
   L := Utf8SeqLen(Byte(S[1]));
   if L = 1 then
+    { one byte: plain ASCII }
     Exit(Byte(S[1]));
   case L of
     2: Result := Byte(S[1]) and $1F;
@@ -886,6 +892,7 @@ begin
   case V.VType of
     vtInteger: Result := JsonInt(V.VInteger);
     vtInt64: Result := JsonInt(V.VInt64^);
+    { a very big value turns negative here }
     vtQWord: Result := JsonInt(Int64(V.VQWord^));
     vtBoolean: Result := JsonBool(V.VBoolean);
     vtExtended: Result := JsonNumber(V.VExtended^);
@@ -939,6 +946,7 @@ end;
 function AsTuple(const V: TLogValue): TLogValue;
 begin
   Result := V;
+  { JSON knows no tuple, so a tag on the list marks it }
   if Result.Kind = jkArray then
     Result.StringValue := PyTupleTag;
 end;
@@ -957,6 +965,7 @@ begin
     jkNumber: if V.IsInt then Result := 'int' else Result := 'float';
     jkString: Result := 'str';
     jkArray:
+      { list and tuple differ only by that tag }
       if IsPyTuple(V) then
         Result := 'tuple'
       else
@@ -1029,6 +1038,7 @@ begin
   if ArgIdx < Ctx.ArgLen then
   begin
     Inc(Ctx.ArgIdx);
+    { -1 stands for one single value that is no tuple }
     if Ctx.ArgLen < 0 then
       Exit(Ctx.Args)
     else
@@ -1072,9 +1082,11 @@ var
 begin
   if Arg.Ch = '(' then
   begin
+    { the name may have parentheses inside }
     PCount := 1;
     if not Ctx.HasDict then
       PyRaise('TypeError', 'format requires a mapping');
+    { step over the opening one }
     Inc(Ctx.Pos);
     Dec(Ctx.Cnt);
     KeyStart := Ctx.Pos;
@@ -1093,13 +1105,16 @@ begin
     KeyLen := Ctx.Pos - KeyStart - 1;
     if (Ctx.Cnt < 0) or (PCount > 0) then
       PyRaise('ValueError', 'incomplete format key');
+    { the name without the last parenthesis }
     Key := Copy(Ctx.Fmt, KeyStart + 1, KeyLen);
     if not MapLookup(Ctx.Dict, Key, V) then
       PyRaise('KeyError', PythonReprStr(Key));
+    { from here on the only value is the one with this name }
     Ctx.Args := V;
     Ctx.ArgLen := -1;
     Ctx.ArgIdx := -2;
   end;
+  { all flags, in any order }
   while True do
   begin
     Dec(Ctx.Cnt);
@@ -1122,6 +1137,7 @@ begin
     if not IsPyInt(V) then
       PyRaise('TypeError', '* wants int');
     Arg.Width := PyIntValue(V);
+    { a negative width means: put the text to the left }
     if Arg.Width < 0 then
     begin
       Arg.Flags := Arg.Flags or F_LJUST;
@@ -1146,6 +1162,7 @@ begin
       Inc(Ctx.Pos);
       if not (Arg.Ch in ['0'..'9']) then
         Break;
+      { stop before the number gets too big }
       if Arg.Width > (High(Int64) - (Ord(Arg.Ch) - Ord('0'))) div 10 then
         PyRaise('ValueError', 'width too big');
       Arg.Width := Arg.Width * 10 + (Ord(Arg.Ch) - Ord('0'));
@@ -1168,6 +1185,7 @@ begin
       if (PyIntValue(V) > High(LongInt)) or (PyIntValue(V) < Low(LongInt)) then
         PyRaise('OverflowError', 'Python int too large to convert to C int');
       Arg.Prec := Integer(PyIntValue(V));
+      { a negative precision counts as 0 }
       if Arg.Prec < 0 then
         Arg.Prec := 0;
       Dec(Ctx.Cnt);
@@ -1195,6 +1213,7 @@ begin
       end;
     end;
   end;
+  { C has these letters for the size; Python reads and ignores them }
   if Ctx.Cnt >= 0 then
     if Arg.Ch in ['h', 'l', 'L'] then
     begin
@@ -1217,6 +1236,7 @@ begin
   if IsInfinite(F) then
     PyRaise('OverflowError', 'cannot convert float infinity to integer');
   F := Int(F);
+  { small enough for an Int64 }
   if Abs(F) < 9.0e18 then
     Result := IntToStr(Trunc(F))
   else
@@ -1243,6 +1263,7 @@ begin
     Body := '0'
   else
     while not BigIsZero(B) do
+    { the lowest digit comes first, so build the text from the right }
     begin
       BigFloorDivMod(B, BigFromInt64(Base), Q, R);
       BigTryToInt64(R, D);
@@ -1277,18 +1298,23 @@ begin
   Sign := Buf[1] = '-';
   if Sign then
     Inc(NumNonDigits);
+  { digits without the sign and without the 0x }
   NumDigits := Length(Buf) - NumNonDigits;
+  { without the # flag the 0x is taken away again }
   if (not Alt) and (TypeCh in ['o', 'x', 'X']) then
   begin
     Dec(NumNonDigits, 2);
+    { keep the sign in front }
     if Sign then
       Buf := '-' + Copy(Buf, 4, Length(Buf))
     else
       Buf := Copy(Buf, 3, Length(Buf));
   end;
+  { the precision asks for more digits, so fill up with zeros }
   if Prec > NumDigits then
     Buf := Copy(Buf, 1, NumNonDigits) + StringOfChar('0', Prec - NumDigits) +
       Copy(Buf, NumNonDigits + 1, Length(Buf));
+  { also the x of the prefix gets big }
   if TypeCh = 'X' then
     for I := 1 to Length(Buf) do
       if Buf[I] in ['a'..'x'] then
@@ -1320,12 +1346,14 @@ begin
     WrongType;
   if (V.Kind = jkNumber) and not V.IsInt then
   begin
+    { these three take whole numbers only }
     if TypeCh in ['o', 'x', 'X'] then
       WrongType;
     DecS := FloatToIntText(V.NumberValue);
   end
   else
     DecS := IntToStr(PyIntValue(V));
+  { no width and no flags, so write it at once }
   if (V.Kind = jkNumber) and V.IsInt and (Arg.Width = -1) and (Arg.Prec = -1)
     and ((Arg.Flags and (F_SIGN or F_BLANK)) = 0) and (TypeCh <> 'X') then
   begin
@@ -1380,6 +1408,7 @@ begin
     'f', 'F': Result := FormatFloatFixed(X, Prec, Alt);
     'e', 'E': Result := FormatFloatExp(X, Prec, Upper, Alt);
   else
+    { a precision of 0 counts as 1 here }
     if Prec = 0 then
       Prec := 1;
     Result := FormatFloatGeneral(X, Prec, Upper, Alt);
@@ -1392,6 +1421,7 @@ var
 begin
   if V.Kind = jkString then
   begin
+    { the text must be one character long, not one byte }
     if CpLength(V.StringValue) = 1 then
       Exit(V.StringValue);
     PyRaise('TypeError', '%c requires int or char');
@@ -1418,6 +1448,7 @@ begin
   case Arg.Ch of
     's', 'r', 'a':
       begin
+        { a whole number reads the same in all three forms }
         if (V.Kind = jkNumber) and V.IsInt and (Arg.Width = -1) and
           (Arg.Prec = -1) then
         begin
@@ -1440,6 +1471,7 @@ begin
     'e', 'E', 'f', 'F', 'g', 'G':
       begin
         Prec := Arg.Prec;
+        { the default of C and Python }
         if Prec < 0 then
           Prec := 6;
         if (Arg.Width = -1) and (Arg.Prec = -1) and
@@ -1463,6 +1495,7 @@ begin
         end;
       end;
   else
+    { show only what can be printed }
     if (Ord(Arg.Ch) >= 31) and (Ord(Arg.Ch) <= 126) then
       Shown := Arg.Ch
     else
@@ -1483,9 +1516,11 @@ var
   Body: string;
 begin
   Fill := ' ';
+  { zeros are only used for numbers }
   if Arg.Sign and ((Arg.Flags and F_ZERO) <> 0) then
     Fill := '0';
   Len := CpLength(Str);
+  { nothing to fill and nothing to cut }
   if ((Arg.Width = -1) or (Arg.Width <= Len)) and
     ((Arg.Prec = -1) or (Arg.Prec >= Len)) and
     ((Arg.Flags and (F_SIGN or F_BLANK)) = 0) then
@@ -1495,6 +1530,7 @@ begin
   end;
   Body := Str;
   if Arg.Ch in ['s', 'r', 'a'] then
+    { for texts the precision is the greatest length }
     if (Arg.Prec >= 0) and (Len > Arg.Prec) then
     begin
       Body := CpCopy(Str, Arg.Prec);
@@ -1504,6 +1540,7 @@ begin
   SignChar := '';
   if Arg.Sign then
   begin
+    { the number has a sign: take it out and write it on its own }
     if (Body <> '') and (Body[1] in ['-', '+']) then
     begin
       SignChar := Body[1];
@@ -1517,10 +1554,12 @@ begin
     else
       Arg.Sign := False;
   end;
+  { the text is never cut by the width }
   if Arg.Width < Len then
     Arg.Width := Len;
   if Arg.Sign then
   begin
+    { zeros come between the sign and the digits }
     if Fill <> ' ' then
       Ctx.Output := Ctx.Output + SignChar;
     if Arg.Width > Len then
@@ -1528,6 +1567,7 @@ begin
   end;
   if ((Arg.Flags and F_ALT) <> 0) and (Arg.Ch in ['x', 'X', 'o']) then
   begin
+    { the same for the 0x: it stands before the zeros }
     if Fill <> ' ' then
     begin
       Ctx.Output := Ctx.Output + '0' + Arg.Ch;
@@ -1538,11 +1578,13 @@ begin
       Arg.Width := 0;
     Dec(Len, 2);
   end;
+  { fill on the left side }
   if (Arg.Width > Len) and ((Arg.Flags and F_LJUST) = 0) then
   begin
     Ctx.Output := Ctx.Output + StringOfChar(Fill, Arg.Width - Len);
     Arg.Width := Len;
   end;
+  { spaces come before the sign and the 0x }
   if Fill = ' ' then
   begin
     if Arg.Sign then
@@ -1555,6 +1597,7 @@ begin
   end;
   if Len > 0 then
     Ctx.Output := Ctx.Output + CpCopy(Copy(Body, PIndex, Length(Body)), Len);
+  { with the - flag the spaces come behind }
   if Arg.Width > Len then
     Ctx.Output := Ctx.Output + StringOfChar(' ', Arg.Width - Len);
 end;
@@ -1565,6 +1608,7 @@ var
   Str: string;
 begin
   Arg.Ch := FmtRead(Ctx);
+  { two percent signs stand for one }
   if Arg.Ch = '%' then
   begin
     Inc(Ctx.Pos);
@@ -1572,6 +1616,7 @@ begin
     Ctx.Output := Ctx.Output + '%';
     Exit;
   end;
+  { the values that mean: not given }
   Arg.Flags := 0;
   Arg.Width := -1;
   Arg.Prec := -1;
@@ -1579,6 +1624,7 @@ begin
   FmtArgParse(Ctx, Arg);
   if not FmtArgFormat(Ctx, Arg, Str) then
     FmtArgOutput(Ctx, Arg, Str);
+  { a single value was given, but the format has not used it }
   if Ctx.HasDict and (Ctx.ArgIdx < Ctx.ArgLen) then
     PyRaise('TypeError', 'not all arguments converted during string formatting');
 end;
@@ -1593,12 +1639,14 @@ begin
   Ctx.Cnt := Length(Fmt);
   Ctx.Output := '';
   Ctx.Args := Args;
+  { a tuple gives one value after the other }
   if IsPyTuple(Args) then
   begin
     Ctx.ArgLen := Length(Args.Items);
     Ctx.ArgIdx := 0;
   end
   else
+  { anything else is one single value }
   begin
     Ctx.ArgLen := -1;
     Ctx.ArgIdx := -2;
@@ -1612,6 +1660,7 @@ begin
     if Ctx.Cnt < 0 then
       Break;
     if FmtRead(Ctx) <> '%' then
+    { copy the plain text up to the next format }
     begin
       NonFmtPos := Ctx.Pos;
       while (Ctx.Pos < Length(Fmt)) and (FmtRead(Ctx) <> '%') do
@@ -1625,6 +1674,7 @@ begin
       FmtArg(Ctx);
     end;
   end;
+  { too many values }
   if (Ctx.ArgIdx < Ctx.ArgLen) and not Ctx.HasDict then
     PyRaise('TypeError', 'not all arguments converted during string formatting');
   Result := Ctx.Output;
@@ -1636,6 +1686,7 @@ function LogKw: TLogKw;
 begin
   Result := Default(TLogKw);
   Result.ExcMode := lemNone;
+  { 1 is the caller itself }
   Result.StackLevel := 1;
 end;
 
@@ -1663,6 +1714,7 @@ var
   I: Integer;
 begin
   Result := Kw;
+  { the names and values belong together by their place }
   Result.HasExtra := True;
   Result.ExtraNames := nil;
   Result.ExtraValues := nil;
@@ -1703,6 +1755,7 @@ begin
   Result.Traceback := Traceback;
 end;
 
+{ the name that the class of this error has in Python }
 function LogPyTypeOf(E: Exception): string;
 begin
   if E is ELoggingError then
@@ -1744,6 +1797,7 @@ end;
 { sys.exc_info() }
 function LogExcInfoCurrent: TLogExcInfo;
 begin
+  { only inside of an except block is there such an object }
   if (ExceptObject <> nil) and (ExceptObject is Exception) then
     Result := LogExcInfo(Exception(ExceptObject))
   else
@@ -1771,6 +1825,7 @@ begin
   FLevelToNameNames := nil;
   FNameToLevelNames := nil;
   FNameToLevelLevels := nil;
+  { WARN and FATAL are second names, so one list is longer }
   FLevelToNameLevels := TIntArray.Create(LOG_CRITICAL, LOG_ERROR,
     LOG_WARNING, LOG_INFO, LOG_DEBUG, LOG_NOTSET);
   FLevelToNameNames := TStringArray.Create('CRITICAL', 'ERROR', 'WARNING',
@@ -1793,6 +1848,7 @@ end;
 
 function LogGetLevelNamesMapping(out Names: TStringArray): TIntArray;
 begin
+  { a copy, so that the caller cannot change the table }
   Names := Copy(FNameToLevelNames);
   Result := Copy(FNameToLevelLevels);
 end;
@@ -1804,6 +1860,7 @@ begin
   for I := 0 to High(FLevelToNameLevels) do
     if FLevelToNameLevels[I] = ALevel then
       Exit(FLevelToNameNames[I]);
+  { a level without a name }
   Result := 'Level ' + IntToStr(ALevel);
 end;
 
@@ -1826,6 +1883,7 @@ var
 begin
   AcquireLock;
   try
+    { a level that is known gets the new name }
     Found := False;
     for I := 0 to High(FLevelToNameLevels) do
       if FLevelToNameLevels[I] = ALevel then
@@ -1833,6 +1891,7 @@ begin
         FLevelToNameNames[I] := LevelName;
         Found := True;
       end;
+    { a new level goes to the end }
     if not Found then
     begin
       SetLength(FLevelToNameLevels, Length(FLevelToNameLevels) + 1);
@@ -1840,6 +1899,7 @@ begin
       SetLength(FLevelToNameNames, Length(FLevelToNameNames) + 1);
       FLevelToNameNames[High(FLevelToNameNames)] := LevelName;
     end;
+    { the other direction, from the name to the level }
     I := NameToLevelIndex(LevelName);
     if I >= 0 then
       FNameToLevelLevels[I] := ALevel
@@ -1888,6 +1948,7 @@ end;
 
 function LogTime: Double;
 begin
+  { a test can set a clock of its own }
   if Assigned(LogTimeHook) then
     Result := LogTimeHook()
   else
@@ -1925,26 +1986,31 @@ begin
 {$ELSE}
   TZName := GetEnvironmentVariable('TZ');
 {$ENDIF}
+  { the variable is the same as last time, so nothing to load }
   if FLocalZoneTried and (TZName = FLocalZoneTZ) then
     Exit(FLocalZoneLoaded);
   FLocalZoneTried := True;
   FLocalZoneTZ := TZName;
   FLocalZoneLoaded := False;
   Key := TZName;
+  { a colon in front is allowed by POSIX and means nothing }
   if (Length(Key) > 0) and (Key[1] = ':') then
     Key := Copy(Key, 2, Length(Key));
   try
     if Key <> '' then
     begin
+      { a path to a file, or the name of a zone }
       if (Key[1] = '/') or ((Length(Key) > 2) and (Key[2] = ':')) then
         FLocalZone := ZoneInfoFromFile(Key, 'localtime')
       else
         FLocalZone := ZoneInfoLoad(Key);
       FLocalZoneLoaded := True;
     end;
+  { a bad name is no reason to stop }
   except
     FLocalZoneLoaded := False;
   end;
+  { the setting of the system }
   if not FLocalZoneLoaded then
     try
       if FileExists('/etc/localtime') then
@@ -1960,6 +2026,7 @@ end;
 
 function FloorSecs(Secs: Double): Int64;
 begin
+  { Trunc goes toward zero, so negative times need one less }
   Result := Trunc(Secs);
   if (Secs < 0) and (Result <> Secs) then
     Dec(Result);
@@ -1979,6 +2046,7 @@ function LogLocalTime(Secs: Double): TLogStructTime;
 var
   L: TZoneLocalResult;
 begin
+  { without any zone, use UTC }
   if not LoadLocalZone then
     Exit(LogGmTime(Secs));
   L := ZoneInfoUtcToLocal(FLocalZone, FloorSecs(Secs));
@@ -2002,9 +2070,11 @@ begin
   begin
     if (Fmt[I] = '%') and (I < Length(Fmt)) then
     begin
+      { the name of the zone goes in now; its % signs are doubled }
       if Fmt[I + 1] = 'Z' then
         Pre := Pre + StringReplace(T.Zone, '%', '%%', [rfReplaceAll])
       else
+        { all others stay for the next step }
         Pre := Pre + Fmt[I] + Fmt[I + 1];
       Inc(I, 2);
     end
@@ -2025,6 +2095,7 @@ var
 begin
   Last := 0;
   for I := 1 to Length(Path) do
+    { the last separator; Windows has more kinds of it }
     if (Path[I] = '/') {$IFDEF WINDOWS} or (Path[I] = '\') or
       ((Path[I] = ':') and (I = 2)) {$ENDIF} then
       Last := I;
@@ -2058,6 +2129,7 @@ function CurrentThreadName: string;
 begin
   if GetCurrentThreadID = MainThreadID then
     Result := 'MainThread'
+  { a program can tell the names of its threads }
   else if Assigned(LogThreadNameHook) then
     Result := LogThreadNameHook()
   else
@@ -2072,13 +2144,16 @@ function LogRecordCreate(const AName: string; ALevel: Integer;
 var
   Ct: Double;
 begin
+  { one time for all fields }
   Ct := LogTime;
   Result := Default(TLogRecord);
   Result.Name := AName;
   Result.Msg := Msg;
   Result.Args := AsTuple(Args);
+  { no values means an empty tuple }
   if Result.Args.Kind = jkNull then
     Result.Args := PyTuple([]);
+  { one object alone gives its fields by name }
   if (Args.Kind = jkArray) and (Length(Args.Items) = 1) and
     (Args.Items[0].Kind = jkObject) and (Length(Args.Items[0].Keys) > 0) then
     Result.Args := Args.Items[0];
@@ -2096,8 +2171,10 @@ begin
   Result.FuncName := Func;
   Result.FuncNameIsNone := FuncIsNone;
   Result.Created := Ct;
+  { the part after the full second }
   Result.Msecs := Trunc((Ct - Trunc(Ct)) * 1000) + 0.0;
   Result.RelativeCreated := (Result.Created - FStartTime) * 1000;
+  { these fields cost time, so they can be switched off }
   if LogThreads then
   begin
     Result.Thread := Int64(GetCurrentThreadID);
@@ -2136,6 +2213,7 @@ end;
 function LogRecordGetMessage(const Rec: TLogRecord): string;
 begin
   Result := Rec.Msg;
+  { without values, a % in the text stays as it is }
   if ValueTruthy(Rec.Args) then
     Result := LogPercentFormat(Result, Rec.Args);
 end;
@@ -2163,6 +2241,7 @@ const
     'relativeCreated', 'thread', 'threadName', 'processName', 'process',
     'taskName');
 
+{ the numbers are the places in the list above }
 function BuiltinAttr(const Rec: TLogRecord; Idx: Integer): TLogValue;
 begin
   case Idx of
@@ -2205,12 +2284,14 @@ begin
       V := BuiltinAttr(Rec, I);
       Exit(True);
     end;
+  { fields that the program has added }
   for I := 0 to High(Rec.ExtraNames) do
     if Rec.ExtraNames[I] = AName then
     begin
       V := Rec.ExtraValues[I];
       Exit(True);
     end;
+  { these two exist only after formatting }
   if (AName = 'message') and Rec.HasMessage then
   begin
     V := JsonString(Rec.Message);
@@ -2289,6 +2370,7 @@ begin
         0: begin if not ValueAsString(V, S, IsNone) then Bad;
              Rec.Name := S; Rec.NameIsNone := IsNone; end;
         1: begin if V.Kind = jkString then Rec.Msg := V.StringValue
+             { any other kind is turned into its text }
              else Rec.Msg := PythonStrOf(V); end;
         2: Rec.Args := V;   { makeLogRecord keeps lists as given }
         3: begin if not ValueAsString(V, S, IsNone) or IsNone then Bad;
@@ -2324,6 +2406,7 @@ begin
       end;
       Exit;
     end;
+  { no field of the record, so it is one of the program }
   for I := 0 to High(Rec.ExtraNames) do
     if Rec.ExtraNames[I] = AName then
     begin
@@ -2344,6 +2427,7 @@ var
 begin
   Names := nil;
   Values := nil;
+  { two more for the message and the time }
   SetLength(Names, Length(RecordAttrNames) + Length(Rec.ExtraNames) + 2);
   SetLength(Values, Length(Names));
   N := 0;
@@ -2371,6 +2455,7 @@ begin
     Values[N] := JsonString(Rec.Asctime);
     Inc(N);
   end;
+  { cut off what was not used }
   SetLength(Names, N);
   SetLength(Values, N);
 end;
@@ -2391,6 +2476,7 @@ function CallFactory(const AName: string; ALevel: Integer;
   FuncIsNone: Boolean; const SInfo: string;
   SInfoIsNone: Boolean): TLogRecord;
 begin
+  { the program may build its records in its own way }
   if Assigned(FRecordFactory) then
     Result := FRecordFactory(AName, ALevel, Pathname, Lineno, Msg, Args,
       ExcInfo, Func, FuncIsNone, SInfo, SInfoIsNone)
@@ -2427,10 +2513,12 @@ end;
 function TLogFilter.Filter(var Rec: TLogRecord;
   var NewRec: TLogRecord): TLogFilterVerdict;
 begin
+  { an empty name lets all pass }
   if NLen = 0 then
     Exit(lfvAccept);
   if Name = Rec.Name then
     Exit(lfvAccept);
+  { another branch of the tree }
   if Copy(Rec.Name, 1, NLen) <> Name then
     Exit(lfvReject);
   { record.name[self.nlen] == '.' (IndexError cannot occur: the names
@@ -2443,6 +2531,7 @@ end;
 
 function SameEntry(const A, B: TLogFilterEntry): Boolean;
 begin
+  { a method is two pointers: the code and the object }
   Result := (A.Obj = B.Obj) and (A.Fn = B.Fn) and
     (TMethod(A.Meth).Code = TMethod(B.Meth).Code) and
     (TMethod(A.Meth).Data = TMethod(B.Meth).Data);
@@ -2453,6 +2542,7 @@ var
   I: Integer;
 begin
   for I := 0 to High(Self.Filters) do
+    { each filter only once }
     if SameEntry(Self.Filters[I], E) then
       Exit;
   SetLength(Self.Filters, Length(Self.Filters) + 1);
@@ -2466,6 +2556,7 @@ begin
   for I := 0 to High(Self.Filters) do
     if SameEntry(Self.Filters[I], E) then
     begin
+      { move the later ones down }
       for J := I to High(Self.Filters) - 1 do
         Self.Filters[J] := Self.Filters[J + 1];
       SetLength(Self.Filters, Length(Self.Filters) - 1);
@@ -2522,18 +2613,22 @@ var
 begin
   Replaced := False;
   Cur := @Rec;
+  { a copy, as a filter may remove itself }
   Snapshot := Copy(Filters);
   for I := 0 to High(Snapshot) do
   begin
+    { a copy that the filter may fill and give back }
     Tmp := Cur^;
     if Assigned(Snapshot[I].Obj) then
       V := Snapshot[I].Obj.Filter(Cur^, Tmp)
+    { three kinds of filters: object, function and method }
     else if Assigned(Snapshot[I].Fn) then
       V := Snapshot[I].Fn(Cur^, Tmp)
     else
       V := Snapshot[I].Meth(Cur^, Tmp);
     if V = lfvReject then
       Exit(False);
+    { from here on the next filters see the new record }
     if V = lfvReplace then
     begin
       Final := Tmp;
@@ -2551,6 +2646,7 @@ var
   FStrFmtSpec: TRePattern = nil;
   FStrFieldSpec: TRePattern = nil;
 
+{ made at the first use, as most programs never need it }
 function PercentValidation: TRePattern;
 begin
   if FPercentValidation = nil then
@@ -2575,6 +2671,7 @@ begin
   Result := FStrFieldSpec;
 end;
 
+{ only the answer counts, so free the match }
 function ReHit(M: TReMatch): Boolean;
 begin
   Result := M <> nil;
@@ -2591,6 +2688,7 @@ var
   Dup: Boolean;
 begin
   LogRecordDict(Rec, RN, RV);
+  { no defaults, so the fields of the record are all }
   if not (Style.HasDefaults and (Length(Style.DefaultsNames) > 0)) then
   begin
     Names := RN;
@@ -2611,6 +2709,7 @@ begin
         Dup := True;
         Break;
       end;
+    { the record has this field, so the default is not used }
     if Dup then
       Continue;
     Names[N] := Style.DefaultsNames[I];
@@ -2662,6 +2761,7 @@ end;
 
 function TLogStyle.UsesTime: Boolean;
 begin
+  { only then the time has to be made into a text }
   Result := Pos(AsctimeSearch, Fmt) > 0;
 end;
 
@@ -2686,6 +2786,7 @@ begin
   try
     Result := DoFormat(Rec);
   except
+    { a missing name gets a better message }
     on E: Exception do
       if LogPyTypeOf(E) = 'KeyError' then
         PyRaise('ValueError', 'Formatting field not found in record: ' +
@@ -2747,6 +2848,7 @@ begin
   begin
     C := S[P];
     Inc(P);
+    { plain text up to the next brace }
     if C in ['{', '}'] then
     begin
       MarkupFollows := True;
@@ -2755,18 +2857,22 @@ begin
   end;
   AtEnd := P > Length(S);
   LitLen := P - LitStart;
+  { a closing brace alone is an error }
   if (C = '}') and MarkupFollows and (AtEnd or (S[P] <> C)) then
     PyRaise('ValueError', 'Single ''}'' encountered in format string');
+  { so is an opening one at the very end }
   if AtEnd and MarkupFollows and (C = '{') then
     PyRaise('ValueError', 'Single ''{'' encountered in format string');
   if (not AtEnd) and MarkupFollows then
   begin
+    { a double brace stands for one, so no field follows }
     if S[P] = C then
     begin
       Inc(P);
       MarkupFollows := False;
     end
     else
+      { the brace does not belong to the text }
       Dec(LitLen);
   end;
   Item.Literal := Copy(S, LitStart, LitLen);
@@ -2782,12 +2888,14 @@ begin
     Inc(P);
     if C = '{' then
       PyRaise('ValueError', 'unexpected ''{'' in field name');
+    { inside of brackets all signs belong to the name }
     if C = '[' then
     begin
       while (P <= Length(S)) and (S[P] <> ']') do
         Inc(P);
       Continue;
     end;
+    { one of these ends the name }
     if C in ['}', ':', '!'] then
       Break;
   end;
@@ -2799,6 +2907,7 @@ begin
       if P > Length(S) then
         PyRaise('ValueError',
           'end of string while looking for conversion specifier');
+      { one character, which can have more than one byte }
       Item.Conversion := Copy(S, P, Utf8SeqLen(Byte(S[P])));
       Inc(P, Length(Item.Conversion));
       if P <= Length(S) then
@@ -2812,6 +2921,7 @@ begin
       end;
     end;
     SpecStart := P;
+    { braces in the format can be nested }
     Count := 1;
     while P <= Length(S) do
     begin
@@ -2854,6 +2964,7 @@ var
   AllDigits: Boolean;
   Cp: LongInt;
 begin
+  { fields inside of fields go only one level deep }
   if Depth <= 0 then
     PyRaise('ValueError', 'Max string recursion exceeded');
   Result := '';
@@ -2882,6 +2993,7 @@ begin
         ' out of range for positional args tuple');
     end;
     F.GetField(Item.FieldName, [], Names, Values, Obj, Used);
+    { !r, !s and !a }
     if Item.Conversion <> '' then
     begin
       Cp := Utf8FirstCodePoint(Item.Conversion);
@@ -2894,6 +3006,7 @@ begin
         PyRaise('ValueError', 'Unknown conversion specifier \x' +
           LowerCase(IntToHex(Cp, 1)));
     end;
+    { the format may hold fields of its own }
     Spec := Item.Spec;
     if Item.NeedsExpanding then
       Spec := StrDotFormat(Spec, Names, Values, F, Depth - 1);
@@ -2924,6 +3037,7 @@ var
 begin
   HaveFields := False;
   P := 1;
+  { read it all once, only to find mistakes }
   try
     while MarkupNext(Fmt, P, Item) do
     begin
@@ -2934,12 +3048,14 @@ begin
             PythonReprStr(Item.FieldName));
         HaveFields := True;
       end;
+      { only these three are known }
       if (Item.Conversion <> '') and (Pos(Item.Conversion, 'rsa') = 0) then
         PyRaise('ValueError', 'invalid conversion: ' +
           PythonReprStr(Item.Conversion));
       if (Item.Spec <> '') and not ReHit(StrFmtSpec.Match(Item.Spec)) then
         PyRaise('ValueError', 'bad specifier: ' + PythonReprStr(Item.Spec));
     end;
+  { one text for all mistakes }
   except
     on E: ELoggingError do
       if E.PyType = 'ValueError' then
@@ -2968,6 +3084,7 @@ end;
 
 function TLogStringTemplateStyle.UsesTime: Boolean;
 begin
+  { this style has two ways to write a name }
   Result := (Pos('$asctime', Fmt) > 0) or (Pos(AsctimeSearch, Fmt) > 0);
 end;
 
@@ -3002,6 +3119,7 @@ var
   T: TTemplate;
 begin
   StyleValues(Self, Rec, Names, Values);
+  { a template takes texts only }
   Strs := nil;
   SetLength(Strs, Length(Values));
   for I := 0 to High(Values) do
@@ -3040,6 +3158,7 @@ end;
 constructor TLogFormatter.Create(const AFmt: string; const ADateFmt: string;
   AStyle: Char; AValidate: Boolean);
 begin
+  { the names of the defaults are missing here }
   Create(AFmt, ADateFmt, AStyle, AValidate, nil, []);
   Style.HasDefaults := False;
 end;
@@ -3055,6 +3174,7 @@ begin
   if SC = nil then
     PyRaise('ValueError', 'Style must be one of: %,{,$');
   Style := SC.Create(AFmt, DNames, DValues, True);
+  { find a mistake now, not at the first message }
   if AValidate then
     try
       Style.Validate;
@@ -3064,6 +3184,7 @@ begin
     end;
   Fmt := Style.Fmt;
   DateFmt := ADateFmt;
+  { the time of this place; UTC can be set instead }
   Converter := @LogLocalTime;
   DefaultTimeFormat := '%Y-%m-%d %H:%M:%S';
   DefaultMsecFormat := '%s,%03d';
@@ -3086,6 +3207,7 @@ begin
   else
   begin
     Result := LogStrftime(DefaultTimeFormat, Ct);
+    { the milliseconds have a format of their own }
     if DefaultMsecFormat <> '' then
       Result := LogPercentFormat(DefaultMsecFormat,
         PyTuple([JsonString(Result), JsonNumber(Rec.Msecs)]));
@@ -3095,6 +3217,7 @@ end;
 { traceback.print_exception(ei) without the final newline }
 function TLogFormatter.FormatException(const Ei: TLogExcInfo): string;
 begin
+  { this text ends with a new line when it is there }
   Result := Ei.Traceback;
   if Ei.TypeName = '' then
     Result := Result + 'NoneType: None'
@@ -3128,6 +3251,7 @@ function TLogFormatter.FormatRecord(var Rec: TLogRecord): string;
 begin
   Rec.Message := LogRecordGetMessage(Rec);
   Rec.HasMessage := True;
+  { make the time only when it is used }
   if UsesTime then
   begin
     Rec.Asctime := FormatTime(Rec, DateFmt);
@@ -3135,6 +3259,7 @@ begin
   end;
   Result := FormatMessage(Rec);
   if Rec.ExcInfo.Present then
+    { the text is kept, so the next handler need not make it }
     if Rec.ExcTextIsNone or (Rec.ExcText = '') then
     begin
       Rec.ExcText := FormatException(Rec.ExcInfo);
@@ -3142,6 +3267,7 @@ begin
     end;
   if (not Rec.ExcTextIsNone) and (Rec.ExcText <> '') then
   begin
+    { the error begins on a line of its own }
     if not EndsWithLF(Result) then
       Result := Result + #10;
     Result := Result + Rec.ExcText;
@@ -3182,6 +3308,7 @@ begin
   if Length(Records) > 0 then
   begin
     F := LineFmt;
+    { without a formatter, use the common one }
     if F = nil then
       F := LogDefaultFormatter;
     Result := Result + FormatHeader(Records);
@@ -3199,6 +3326,7 @@ procedure StderrWrite(const S: string);
 begin
   if S = '' then
     Exit;
+  { a test can send it into a stream }
   if LogStderr <> nil then
     LogStderr.WriteBuffer(S[1], Length(S))
   else
@@ -3255,6 +3383,7 @@ var
   I, J: Integer;
 begin
   I := HandlerIndex(AName);
+  { not there, so nothing to do }
   if I < 0 then
     Exit;
   for J := I to High(FHandlerNames) - 1 do
@@ -3273,6 +3402,7 @@ begin
   I := HandlerIndex(AName);
   if I >= 0 then
   begin
+    { a name that is known gets the new handler }
     FHandlerObjs[I] := H;
     Exit;
   end;
@@ -3304,6 +3434,7 @@ constructor TLogHandler.Create(ALevel: Integer);
 begin
   inherited Create;
   FName := '';
+  { an unknown level raises an error }
   Level := LogCheckLevel(ALevel);
   Formatter := nil;
   Closed := False;
@@ -3318,6 +3449,7 @@ begin
   AcquireLock;
   try
     I := HandlerIndex(FName);
+    { another handler may have taken the name since }
     if (FName <> '') and (I >= 0) and (FHandlerObjs[I] = Self) then
       DelHandlerName(FName);
   finally
@@ -3333,6 +3465,7 @@ procedure TLogHandler.SetNameProp(const AName: string);
 begin
   AcquireLock;
   try
+    { the old name becomes free }
     if HandlerIndex(FName) >= 0 then
       DelHandlerName(FName);
     FName := AName;
@@ -3384,6 +3517,7 @@ end;
 
 procedure TLogHandler.Emit(var Rec: TLogRecord);
 begin
+  { a class below has to write this }
   PyRaise('NotImplementedError',
     'emit must be implemented by Handler subclasses');
 end;
@@ -3397,8 +3531,10 @@ begin
   Result := FilterRecord(Rec, Replaced, NewRec);
   if Result then
   begin
+    { only one thread at a time may write }
     Acquire;
     try
+      { a filter has put another record in its place }
       if Replaced then
         Emit(NewRec)
       else
@@ -3423,6 +3559,7 @@ begin
   AcquireLock;
   try
     Closed := True;
+    { the name can be used again }
     if (FName <> '') and (HandlerIndex(FName) >= 0) then
       DelHandlerName(FName);
   finally
@@ -3435,8 +3572,10 @@ var
   Ei: TLogExcInfo;
   Line: string;
 begin
+  { a program that is finished should not show this }
   if not LogRaiseExceptions then
     Exit;
+  { the error that is just being handled }
   Ei := LogExcInfoCurrent;
   try
     StderrWrite('--- Logging error ---'#10);
@@ -3448,11 +3587,13 @@ begin
       Line := Ei.TypeName + ': ' + Ei.Message;
     StderrWrite(Ei.Traceback + Line + #10);
     StderrWrite('Call stack:'#10);
+    { the place in the program that sent the message }
     StderrWrite('Logged from file ' + Rec.Filename + ', line ' +
       IntToStr(Rec.Lineno) + #10);
     StderrWrite('Message: ' + PythonReprStr(Rec.Msg) + #10 +
       'Arguments: ' + LogArgsStr(Rec.Args) + #10);
   except
+    { nothing left where this could be told }
     on EStreamError do ;
     on EInOutError do ;
   end;
@@ -3485,6 +3626,7 @@ begin
   FStream := AStream;
   if AStream <> nil then
   begin
+    { a file has a name to show, another stream has none }
     if AStream is TFileStream then
       StreamName := TFileStream(AStream).FileName
     else
@@ -3511,9 +3653,11 @@ procedure StreamWrite(H: TLogStreamHandler; const S: string);
 var
   St: TStream;
 begin
+  { no stream at all is an error, as in Python }
   if H.FStreamIsNone then
     PyRaise('AttributeError', '''NoneType'' object has no attribute ''write''');
   St := H.Stream;
+  { nil without that mark is the error output }
   if St = nil then
     StderrWrite(S)
   else if S <> '' then
@@ -3529,8 +3673,10 @@ begin
     StreamWrite(Self, Msg + Terminator);
     Flush;
   except
+    { this one is too grave to be hidden }
     on E: EStackOverflow do
       raise;
+    { a log message must never stop the program }
     on E: Exception do
       HandleError(Rec);
   end;
@@ -3541,11 +3687,13 @@ end;
   None. }
 function TLogStreamHandler.SetStream(AStream: TStream): TStream;
 begin
+  { nil can mean two things, so look at the mark too }
   if (AStream = FStream) and not ((AStream = nil) and not FStreamIsNone) then
     Exit(nil);
   Result := FStream;
   Acquire;
   try
+    { the old stream gets all its text first }
     Flush;
     FStream := AStream;
     FStreamIsNone := AStream = nil;
@@ -3586,14 +3734,17 @@ constructor TLogFileHandler.CreateFile(const AFilename: string;
   const AMode: string; const AEncoding: string; ADelay: Boolean;
   const AErrors: string);
 begin
+  { the full path, as the program may change its folder }
   BaseFilename := AbsPath(AFilename);
   Mode := AMode;
   Encoding := AEncoding;
+  { a binary file has no encoding }
   if Pos('b', AMode) = 0 then
     if Encoding = '' then
       Encoding := 'utf-8';
   Errors := AErrors;
   Delay := ADelay;
+  { open the file only with the first message }
   if ADelay then
   begin
     { Handler.__init__ only; the stream is None until first emit }
@@ -3611,6 +3762,7 @@ end;
 
 destructor TLogFileHandler.Destroy;
 begin
+  { the file was opened here, so close it here }
   if not FStreamIsNone then
     FreeAndNil(FStream);
   inherited Destroy;
@@ -3635,6 +3787,7 @@ var
   M: string;
   Exists: Boolean;
 begin
+  { b and t make no difference here }
   M := StringReplace(StringReplace(Mode, 'b', '', []), 't', '', []);
   Exists := FileExists(BaseFilename);
   try
@@ -3642,6 +3795,7 @@ begin
       Result := TFileStream.Create(BaseFilename, fmCreate or fmShareDenyNone)
     else if (M = 'x') or (M = 'x+') then
     begin
+      { x is only for files that do not exist }
       if Exists then
         PyRaise('OSError', '[Errno 17] File exists: ' +
           PythonReprStr(BaseFilename));
@@ -3655,6 +3809,7 @@ begin
       else
         Result := TLogAppendStream.Create(BaseFilename, fmCreate or
           fmShareDenyNone);
+      { so that Position is right from the start }
       Result.Seek(0, soEnd);
     end
     else if (M = 'r+') then
@@ -3668,6 +3823,7 @@ begin
     else
       PyRaise('ValueError', 'invalid mode: ' + PythonReprStr(Mode));
   except
+    { one kind of error for all, with the Python name }
     on E: EFOpenError do
       PyRaise('OSError', E.Message);
     on E: EFCreateError do
@@ -3695,10 +3851,12 @@ begin
   Acquire;
   try
     try
+      { the file may never have been opened }
       if (not FStreamIsNone) and (FStream <> nil) then
       begin
         try
           Flush;
+        { let go of the file also when the last write fails }
         finally
           S := FStream;
           FStream := nil;
@@ -3716,12 +3874,15 @@ end;
 
 procedure TLogFileHandler.Emit(var Rec: TLogRecord);
 begin
+  { the file is opened when it is needed }
   if FStreamIsNone or (FStream = nil) then
+    { a closed file in mode w would lose its text if opened again }
     if (Mode <> 'w') or not Closed then
     begin
       FStream := OpenFile;
       FStreamIsNone := False;
     end;
+  { without a file the message is dropped }
   if (not FStreamIsNone) and (FStream <> nil) then
     inherited Emit(Rec);
 end;
@@ -3751,6 +3912,7 @@ begin
 end;
 
 procedure TLogNullHandler.CreateLock;
+{ it writes nothing, so it needs no lock }
 begin
   HasLock := False;
 end;
@@ -3764,6 +3926,7 @@ begin
   if Obj is TLogStderrHandler then
     Exit('_StderrHandler');
   N := Obj.ClassName;
+  { take off the letters that all these classes begin with }
   if (Length(N) > 4) and (Copy(N, 1, 4) = 'TLog') then
     Result := Copy(N, 5, Length(N))
   else
@@ -3792,6 +3955,7 @@ begin
   except
     Exit;
   end;
+  { without debug information there is no line number }
   P := Pos(' line ', S);
   if P = 0 then
     Exit;
@@ -3821,6 +3985,7 @@ end;
 function IsInternalFrame(const F: TFrameInfo): Boolean;
 begin
   Result := F.HasInfo and
+    { routines of this unit are not the caller }
     (LowerCase(ExtractFileName(F.Filename)) = 'logging.pas');
 end;
 
@@ -3839,6 +4004,7 @@ begin
   Result := Default(TLogCallerInfo);
   Result.StackInfoIsNone := True;
   Frames := nil;
+  { a stop, in case the stack is damaged }
   SetLength(Frames, MaxFrames);
   N := 0;
   Fr := get_frame;
@@ -3850,6 +4016,7 @@ begin
     Frames[N] := FrameInfoOf(Addr);
     Inc(N);
     NextFr := get_caller_frame(Fr);
+    { the next frame must lie higher, or the chain is broken }
     if (NextFr = nil) or (PtrUInt(NextFr) <= PtrUInt(Fr)) then
       Break;
     Fr := NextFr;
@@ -3860,6 +4027,7 @@ begin
   Idx := -1;
   I := 0;
   while StackLevel > 0 do
+  { more levels asked for than there are }
   begin
     if I >= N then
       Break;
@@ -3868,6 +4036,7 @@ begin
     if not IsInternalFrame(Frames[Idx]) then
       Dec(StackLevel);
   end;
+  { a program built without line information ends here }
   if (Idx < 0) or not Frames[Idx].HasInfo then
   begin
     Result.Filename := '(unknown file)';
@@ -3882,10 +4051,12 @@ begin
   if StackInfo then
   begin
     S := 'Stack (most recent call last):'#10;
+    { from the outermost call to the place of the message }
     for I := N - 1 downto Idx do
       if Frames[I].HasInfo then
         S := S + '  File "' + Frames[I].Filename + '", line ' +
           IntToStr(Frames[I].Lineno) + ', in ' + Frames[I].FuncName + #10;
+    { the last line has no end }
     if EndsWithLF(S) then
       Delete(S, Length(S), 1);
     Result.StackInfo := S;
@@ -3908,6 +4079,7 @@ var
   I: Integer;
 begin
   for I := 0 to High(LoggerMap) do
+    { each logger only once }
     if LoggerMap[I] = ALogger then
       Exit;
   SetLength(LoggerMap, Length(LoggerMap) + 1);
@@ -3944,6 +4116,7 @@ destructor TLogManager.Destroy;
 var
   I: Integer;
 begin
+  { also frees all loggers, but not the root }
   for I := 0 to High(LoggerDictObjs) do
     LoggerDictObjs[I].Free;
   inherited Destroy;
@@ -3988,18 +4161,21 @@ var
 begin
   AcquireLock;
   try
+    { the class for this manager, or else the one for all }
     Cls := LoggerClass;
     if Cls = nil then
       Cls := FLoggerClass;
     I := LookupDict(AName);
     if I >= 0 then
     begin
+      { only a child was made so far, and this name kept a place }
       if LoggerDictObjs[I] is TLogPlaceHolder then
       begin
         PH := TLogPlaceHolder(LoggerDictObjs[I]);
         Result := Cls.Create(AName);
         Result.Manager := Self;
         LoggerDictObjs[I] := Result;
+        { its children now hang below the new logger }
         FixupChildren(PH, Result);
         FixupParents(Result);
         PH.Free;
@@ -4034,6 +4210,7 @@ function RFindDot(const S: string; EndEx: Integer): Integer;
 var
   I: Integer;
 begin
+  { the search starts before this place }
   if EndEx > Length(S) then
     EndEx := Length(S);
   for I := EndEx - 1 downto 0 do
@@ -4049,20 +4226,24 @@ var
   Rv: TLogLogger;
 begin
   AName := ALogger.Name;
+  { go up in the name, one dot after the other }
   I := RFindDot(AName, Length(AName));
   Rv := nil;
   while (I > 0) and (Rv = nil) do
   begin
     SubStr := Copy(AName, 1, I);
     J := LookupDict(SubStr);
+    { nobody has made this one yet, so keep the place }
     if J < 0 then
       DictPut(Self, SubStr, TLogPlaceHolder.Create(ALogger))
     else if LoggerDictObjs[J] is TLogLogger then
       Rv := TLogLogger(LoggerDictObjs[J])
     else
+      { the place is kept already, so note one more child }
       TLogPlaceHolder(LoggerDictObjs[J]).Append(ALogger);
     I := RFindDot(AName, I - 1);
   end;
+  { no logger with a name above, so it is the root }
   if Rv = nil then
     Rv := Root;
   ALogger.Parent := Rv;
@@ -4079,6 +4260,7 @@ begin
   for I := 0 to High(PH.LoggerMap) do
   begin
     C := PH.LoggerMap[I];
+    { the child may hang below one that is nearer to it }
     if Copy(C.Parent.Name, 1, NameLen) <> AName then
     begin
       ALogger.Parent := C.Parent;
@@ -4093,6 +4275,7 @@ var
 begin
   AcquireLock;
   try
+    { all of them, as a change goes down to the children }
     for I := 0 to High(LoggerDictObjs) do
       if LoggerDictObjs[I] is TLogLogger then
         TLogLogger(LoggerDictObjs[I]).CacheClear;
@@ -4110,6 +4293,7 @@ begin
   Name := AName;
   Level := LogCheckLevel(ALevel);
   Parent := nil;
+  { also hand messages on to the parent }
   Propagate := True;
   Handlers := nil;
   Disabled := False;
@@ -4126,6 +4310,7 @@ end;
 procedure TLogLogger.SetLevel(ALevel: Integer);
 begin
   Level := LogCheckLevel(ALevel);
+  { the kept answers may be wrong now }
   Manager.ClearCache;
 end;
 
@@ -4221,6 +4406,7 @@ function ExcDefault(const Kw: TLogKw): TLogKw;
 begin
   Result := Kw;
   if Result.ExcMode = lemNone then
+    { an error that was given stays }
     Result.ExcMode := lemCurrent;
 end;
 
@@ -4291,6 +4477,7 @@ end;
 function TLogLogger.FindCaller(StackInfo: Boolean;
   StackLevel: Integer): TLogCallerInfo;
 begin
+  { a program can tell the place on its own }
   if Assigned(LogFindCallerHook) then
     Result := LogFindCallerHook(StackInfo, StackLevel)
   else
@@ -4309,6 +4496,7 @@ var
 begin
   Result := CallFactory(AName, ALevel, Fn, Lno, Msg, Args, ExcInfo, Func,
     FuncIsNone, SInfo, SInfoIsNone);
+  { names that are used already are not allowed }
   if Kw.HasExtra then
     for I := 0 to High(Kw.ExtraNames) do
     begin
@@ -4328,7 +4516,9 @@ var
   Ei: TLogExcInfo;
   Rec: TLogRecord;
 begin
+  { the place in the program }
   CI := FindCaller(Kw.StackInfo, Kw.StackLevel);
+  { the current error, a given one, or none }
   case Kw.ExcMode of
     lemCurrent: Ei := LogExcInfoCurrent;
     lemGiven: Ei := Kw.Exc;
@@ -4363,6 +4553,7 @@ begin
   AcquireLock;
   try
     for I := 0 to High(Handlers) do
+      { each handler only once }
       if Handlers[I] = H then
         Exit;
     SetLength(Handlers, Length(Handlers) + 1);
@@ -4384,6 +4575,7 @@ begin
         for J := I to High(Handlers) - 1 do
           Handlers[J] := Handlers[J + 1];
         SetLength(Handlers, Length(Handlers) - 1);
+        { the lock is given back on the way out }
         Exit;
       end;
   finally
@@ -4397,10 +4589,12 @@ var
 begin
   C := Self;
   Result := False;
+  { this logger, and then all above it }
   while C <> nil do
   begin
     if Length(C.Handlers) > 0 then
       Exit(True);
+    { the way up ends here }
     if not C.Propagate then
       Break
     else
@@ -4419,9 +4613,11 @@ begin
   while C <> nil do
   begin
     I := 0;
+    { the length may change while a handler works }
     while I < Length(C.Handlers) do
     begin
       H := C.Handlers[I];
+      { a handler counts also when its level is too high }
       Inc(Found);
       if Rec.LevelNo >= H.Level then
         H.Handle(Rec);
@@ -4432,6 +4628,7 @@ begin
     else
       C := C.Parent;
   end;
+  { nobody listens, so use the last resort }
   if Found = 0 then
   begin
     if LogLastResort <> nil then
@@ -4439,6 +4636,7 @@ begin
       if Rec.LevelNo >= LogLastResort.Level then
         LogLastResort.Handle(Rec);
     end
+    { tell this only once }
     else if LogRaiseExceptions and not Manager.EmittedNoHandlerWarning then
     begin
       StderrWrite('No handlers could be found for logger "' + Name + '"'#10);
@@ -4454,6 +4652,7 @@ begin
   L := Self;
   while L <> nil do
   begin
+    { 0 means: ask the parent }
     if L.Level <> 0 then
       Exit(L.Level);
     L := L.Parent;
@@ -4467,6 +4666,7 @@ var
 begin
   if Disabled then
     Exit(False);
+  { every message asks this, so the answers are kept }
   { CPython reads the cache without the lock, because its interpreter lock
     makes that safe. Here another thread may be growing the arrays. }
   AcquireLock;
@@ -4492,6 +4692,7 @@ var
   S: string;
 begin
   S := Suffix;
+  { the root has no name to put in front }
   if FRoot <> Self then
     S := Name + '.' + Suffix;
   Result := Manager.GetLogger(S);
@@ -4503,6 +4704,7 @@ var
 begin
   if L = L.Manager.Root then
     Exit(0);
+  { the depth is the number of dots plus one }
   Result := 1;
   for I := 1 to Length(L.Name) do
     if L.Name[I] = '.' then
@@ -4521,6 +4723,7 @@ begin
       if Manager.LoggerDictObjs[I] is TLogLogger then
       begin
         Item := TLogLogger(Manager.LoggerDictObjs[I]);
+        { only direct children, not those with a gap between }
         if (Item.Parent = Self) and
           (HierLevel(Item) = 1 + HierLevel(Item.Parent)) then
         begin
@@ -4568,6 +4771,7 @@ end;
 
 procedure TLogLoggerAdapter.Process(var Msg: string; var Kw: TLogKw);
 begin
+  { the fields of the adapter take the place of those of the call }
   Kw.HasExtra := HasExtra;
   Kw.ExtraNames := Copy(ExtraNames);
   Kw.ExtraValues := Copy(ExtraValues);
@@ -4579,6 +4783,7 @@ var
   M: string;
   K: TLogKw;
 begin
+  { ask first, as Process may be slow }
   if IsEnabledFor(ALevel) then
   begin
     M := Msg;
@@ -4729,6 +4934,7 @@ end;
 
 function LogGetLogger(const AName: string): TLogLogger;
 begin
+  { the name of the root means the root }
   if (AName = '') or (AName = FRoot.Name) then
     Exit(FRoot);
   Result := FManager.GetLogger(AName);
@@ -4760,7 +4966,9 @@ begin
     Errors := Cfg.Errors;
     if Errors = '' then
       Errors := 'backslashreplace';
+    { bad characters are written with a backslash }
     Encoding := Cfg.Encoding;
+    { start again: take all old handlers away }
     if Cfg.Force then
     begin
       HList := Copy(FRoot.Handlers);
@@ -4770,9 +4978,11 @@ begin
         HList[I].Close;
       end;
     end;
+    { only the first call counts }
     if Length(FRoot.Handlers) <> 0 then
       Exit;
     HList := nil;
+    { look for settings that exclude each other }
     if not Cfg.HasHandlers then
     begin
       if Cfg.HasStream and (Cfg.Filename <> '') then
@@ -4789,6 +4999,7 @@ begin
         Mode := 'a';
       if Cfg.Filename <> '' then
       begin
+        { a binary file has no encoding, so no rule for errors }
         if Pos('b', Mode) > 0 then
           Errors := ''
         else if Encoding = '' then
@@ -4800,6 +5011,7 @@ begin
         H := TLogStreamHandler.CreateStream(Cfg.Stream)
       else
         H := TLogStreamHandler.Create(LOG_NOTSET);
+      { made here, so it is freed at the end }
       AddObj(FOwned, H);
       SetLength(HList, 1);
       HList[0] := H;
@@ -4819,10 +5031,12 @@ begin
     AddObj(FOwned, Fmt);
     for I := 0 to High(HList) do
     begin
+      { a formatter of its own stays }
       if HList[I].Formatter = nil then
         HList[I].SetFormatter(Fmt);
       FRoot.AddHandler(HList[I]);
     end;
+    { the level can come as a name or as a number }
     if Cfg.HasLevel then
     begin
       if Cfg.LevelName <> '' then
@@ -4837,6 +5051,7 @@ end;
 
 procedure EnsureRootConfigured;
 begin
+  { the first message makes a simple setup }
   if Length(FRoot.Handlers) = 0 then
     LogBasicConfig;
 end;
@@ -4944,6 +5159,7 @@ end;
 procedure LogDisable(ALevel: Integer);
 begin
   FRoot.Manager.Disable := ALevel;
+  { the kept answers may be wrong now }
   FRoot.Manager.ClearCache;
 end;
 
@@ -4959,7 +5175,9 @@ var
   I: Integer;
   H: TLogHandler;
 begin
+  { a copy, as closing changes the list }
   L := Copy(FHandlerList);
+  { the last one made is closed first }
   for I := High(L) downto 0 do
   begin
     H := L[I];
@@ -4973,6 +5191,7 @@ begin
         H.Release;
       end;
     except
+      { the stream may be gone already, which is no harm at the end }
       on E: Exception do
         if (LogPyTypeOf(E) <> 'OSError') and (LogPyTypeOf(E) <> 'ValueError') and
           LogRaiseExceptions then
@@ -4998,6 +5217,7 @@ var
 begin
   S := DefaultWarnings.FormatWarningText(Rec);
   L := LogGetLogger('py.warnings');
+  { so that the last resort is not used for warnings }
   if Length(L.Handlers) = 0 then
   begin
     NH := TLogNullHandler.Create(LOG_NOTSET);
@@ -5014,6 +5234,7 @@ begin
     if not FWarningsCaptured then
     begin
       if FWarningsSink = nil then
+        { made once and kept, as the pointer stays in use }
         FWarningsSink := TWarningsSink.Create;
       DefaultWarnings.OnShowWarning := @TWarningsSink(FWarningsSink).Show;
       FWarningsCaptured := True;
@@ -5021,6 +5242,7 @@ begin
   end
   else if FWarningsCaptured then
   begin
+    { back to the normal way }
     DefaultWarnings.OnShowWarning := nil;
     FWarningsCaptured := False;
   end;
@@ -5044,6 +5266,7 @@ begin
   FreeAndNil(FRoot);
 end;
 
+{ used before a new configuration is read }
 procedure LogClearExistingHandlers;
 var
   L: array of TLogHandler;
@@ -5059,6 +5282,7 @@ begin
     ReleaseLock;
   end;
   { shutdown(handlerList) }
+  { the last one made is closed first }
   for I := High(L) downto 0 do
   begin
     H := L[I];
@@ -5103,6 +5327,7 @@ end;
 
 procedure LogResetForTests;
 begin
+  { back to the state of the start }
   if FWarningsCaptured then
     LogCaptureWarnings(False);
   FreeModuleState;
@@ -5122,6 +5347,7 @@ procedure FreeOwned;
 var
   I: Integer;
 begin
+  { handlers first, as they may still use a formatter }
   for I := High(FOwned) downto 0 do
     if FOwned[I] is TLogHandler then
       FreeAndNil(FOwned[I]);
@@ -5142,6 +5368,7 @@ end;
 
 initialization
   InitCriticalSection(FLock);
+  { the times of all records count from here }
   FStartTime := SystemTime;
   CreateModuleState;
   FDefaultFormatter := TLogFormatter.Create;
@@ -5149,6 +5376,7 @@ initialization
   LogLastResort := FDefaultLastResort;
 
 finalization
+  { an error must not stop the end of the program }
   try
     LogShutdown;
   except

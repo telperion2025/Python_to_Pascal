@@ -89,6 +89,7 @@ begin
   D.Year := Year;
   D.Month := Month;
   D.Day := Day;
+  { the date as days, then down to seconds }
   Result := ((Int64(DateTimeX.DateOrdinal(D)) * 24 + Hour) * 60 + Minute) *
     60 + Second;
 end;
@@ -97,6 +98,7 @@ function Local(U: Int64): Int64;
 var
   T: TStructTime;
 begin
+  { a time read as if it was UTC, turned into the clock on the wall }
   T := TimeX.LocalTime(U - EPOCH);
   Result := UtcToSeconds(T.TmYear, T.TmMon, T.TmMday, T.TmHour, T.TmMin,
     T.TmSec);
@@ -109,6 +111,7 @@ begin
   T := UtcToSeconds(DT.Date.Year, DT.Date.Month, DT.Date.Day, DT.Time.Hour,
     DT.Time.Minute, DT.Time.Second);
   { Our goal is to solve t = local(u) for u. }
+  { the offset at a time close to the wanted one }
   A := Local(T) - T;
   U1 := T - A;
   T1 := Local(U1);
@@ -120,20 +123,25 @@ begin
       U2 := U1 + MAX_FOLD_SECONDS
     else
       U2 := U1 - MAX_FOLD_SECONDS;
+    { the offset on the other side of a possible change }
     B := Local(U2) - U2;
+    { no change of the clocks near here, so this is the only answer }
     if A = B then
       Exit(U1);
   end
   else
     B := T1 - U1;
+  { try the other offset as well }
   U2 := T - B;
   T2 := Local(U2);
+  { the wall clock agrees, so this is the one }
   if T2 = T then
     Exit(U2);
   if T1 = T then
     Exit(U1);
   { We have found both offsets a and b, but neither t - a nor t - b is a
     solution. This means t is in the gap. }
+  { the time was skipped, so take one side of the gap as fold says }
   if (Fold <> 0) = (U1 < U2) then
     Result := U1
   else
@@ -143,6 +151,7 @@ end;
 function LocalTimestamp(const DT: TDateTimeRec; Fold: Integer): Double;
 begin
   if DT.HasTz then
+    { with an offset of its own the local time does not matter }
     Exit(DateTimeX.DateTimeTimestamp(DT));
   Result := (LocalToSeconds(DT, Fold) - EPOCH) + DT.Time.Microsecond / 1e6;
 end;
@@ -171,11 +180,14 @@ begin
     ResultSeconds := UtcToSeconds(T.TmYear, T.TmMon, T.TmMday, T.TmHour,
       T.TmMin, Second);
     { Probe max_fold_seconds to detect a fold. }
+    { the wall clock one day before }
     ProbeSeconds := Local(EPOCH + Timet - MAX_FOLD_SECONDS);
+    { below 0 the clock was set back within that day }
     Transition := ResultSeconds - ProbeSeconds - MAX_FOLD_SECONDS;
     if Transition < 0 then
     begin
       ProbeSeconds := Local(EPOCH + Timet + Transition);
+      { the same wall clock came before, so this is the second time }
       if ProbeSeconds = ResultSeconds then
         Fold := 1;
     end;
@@ -234,6 +246,7 @@ var
   Seconds, Seconds2: Int64;
 begin
   Seconds := LocalToSeconds(DT, Fold);
+  { the same with the other fold }
   Seconds2 := LocalToSeconds(DT, Ord(Fold = 0));
   { Detect gap }
   if (Seconds2 <> Seconds) and ((Seconds2 > Seconds) = (Fold <> 0)) then
@@ -250,6 +263,7 @@ begin
   Aware := DT;
   if not DT.HasTz then
   begin
+    { a time without a zone counts as local time }
     LocalTimezoneOf(DT, Fold, Aware.OffsetSeconds, ZoneName);
     Aware.OffsetMicroseconds := 0;
     Aware.HasTz := True;
@@ -303,6 +317,7 @@ procedure Clock(out UtcMicroseconds: Int64; out LocalOffsetSeconds: Integer);
 var
   ZoneName: string;
 begin
+  { from nanoseconds to microseconds }
   UtcMicroseconds := TimeX.PyTimeNs div 1000;
   ZoneAt(UtcMicroseconds div 1000000, LocalOffsetSeconds, ZoneName);
 end;
@@ -319,6 +334,7 @@ begin
 end;
 
 initialization
+  { another unit may have set a clock of its own }
   if not Assigned(DateTimeX.DateTimeClockHook) then
     DateTimeX.DateTimeClockHook := @Clock;
   DateTimeX.DateTimeLocalSecondsHook := @SecondsForStrftime;

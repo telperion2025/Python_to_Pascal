@@ -148,6 +148,7 @@ begin
   for I := 0 to High(Data) do
   begin
     B := Data[I];
+    { the quote itself and the backslash }
     if (B = Ord(Quote)) or (B = 92) then
       Result := Result + '\' + Chr(B)
     else if B = 9 then
@@ -158,6 +159,7 @@ begin
       Result := Result + '\r'
     else if (B >= 32) and (B < 127) then
       Result := Result + Chr(B)
+    { all others as a number }
     else
       Result := Result + '\x' + LowerHex2(B);
   end;
@@ -231,6 +233,7 @@ end;
 function TCursor.ReadByte: Integer;
 begin
   if FPos >= Length(FData) then
+    { -1 means the end of the data }
     Exit(-1);
   Result := FData[FPos];
   Inc(FPos);
@@ -243,6 +246,7 @@ begin
   if N < 0 then
     N := 0;
   Avail := Length(FData) - FPos;
+  { give what is there, the caller looks at the length }
   if Avail < N then
     N := Avail;
   Result := nil;
@@ -259,6 +263,7 @@ begin
   Start := FPos;
   while FPos < Length(FData) do
   begin
+    { the line end belongs to the line }
     if FData[FPos] = 10 then
     begin
       Inc(FPos);
@@ -269,6 +274,7 @@ begin
   Result := nil;
   SetLength(Result, FPos - Start);
   if FPos > Start then
+    { also when the data ended without a line end }
     Move(FData[Start], Result[0], FPos - Start);
 end;
 
@@ -294,6 +300,7 @@ begin
   D := C.ReadBytes(2);
   if Length(D) <> 2 then
     PTError('not enough data in stream to read uint2');
+  { the low byte comes first }
   Result := D[0] or (D[1] shl 8);
 end;
 
@@ -307,6 +314,7 @@ begin
     PTError('not enough data in stream to read int4');
   U := UInt32(D[0]) or (UInt32(D[1]) shl 8) or
     (UInt32(D[2]) shl 16) or (UInt32(D[3]) shl 24);
+  { first signed with 32 bits, then larger }
   Result := Int64(Integer(U));
 end;
 
@@ -330,6 +338,7 @@ begin
   if Length(D) <> 8 then
     PTError('not enough data in stream to read uint8');
   Result := 0;
+  { from the highest byte down }
   for I := 7 downto 0 do
     Result := (Result shl 8) or D[I];
 end;
@@ -343,6 +352,7 @@ begin
   while I <= High(Data) do
   begin
     B := Data[I];
+    { a normal character }
     if B <> 92 then
     begin
       SetLength(Result, Length(Result) + 1);
@@ -351,9 +361,11 @@ begin
       Continue;
     end;
     Inc(I);
+    { nothing after the backslash }
     if I > High(Data) then
       PTError('Trailing \ in string');
     B := Data[I];
+    { the letters a, b, f, n, r, t, v and the characters \, ' and " }
     case B of
       97: V := 7;
       98: V := 8;
@@ -365,8 +377,10 @@ begin
       92: V := 92;
       39: V := 39;
       34: V := 34;
+      { a line end is left out }
       10: V := -1;
     else
+      { looked at below }
       V := -2;
     end;
     if V >= 0 then
@@ -381,6 +395,7 @@ begin
     begin
       V := 0;
       Digits := 0;
+      { up to three octal digits }
       while (I <= High(Data)) and (Digits < 3) and
         (Data[I] >= 48) and (Data[I] <= 55) do
       begin
@@ -389,6 +404,7 @@ begin
         Inc(Digits);
       end;
       SetLength(Result, Length(Result) + 1);
+      { above 255 only the low byte stays }
       Result[High(Result)] := Byte(V and $FF);
     end
     else if B = Ord('x') then
@@ -408,6 +424,7 @@ begin
     else
     begin
       SetLength(Result, Length(Result) + 1);
+      { not known, so the backslash stays }
       Result[High(Result)] := 92;
       SetLength(Result, Length(Result) + 1);
       Result[High(Result)] := Byte(B);
@@ -443,10 +460,12 @@ begin
   Data := C.ReadLineRaw;
   if (Length(Data) = 0) or (Data[High(Data)] <> 10) then
     PTError('no newline found when trying to read stringnl');
+  { without the line end }
   SetLength(Data, Length(Data) - 1);
   if StripQuotes then
   begin
     Q := nil;
+    { first try ", then ' }
     for I := 0 to 1 do
     begin
       if I = 0 then
@@ -456,6 +475,7 @@ begin
       if (Length(Data) > 0) and (Data[0] = Q[0]) then
       begin
         if Data[High(Data)] <> Q[0] then
+          { the word strinq is written like this in Python }
           PTError(Format(
             'strinq quote %s not found at both ends of %s',
             [BytesReprOf(Q), BytesReprOf(Data)]));
@@ -463,6 +483,7 @@ begin
           Data := nil
         else
           Data := System.Copy(Data, 1, Length(Data) - 2);
+        { nil says that quotes were found }
         Q := nil;
         Break;
       end;
@@ -484,6 +505,7 @@ begin
   if N < 0 then
     PTError(Format('%s byte count < 0: %d', [IsBytesName, N]));
   { f.read(n) returns what remains when n is larger }
+  { ask for no more than there is }
   if N > C.Remaining then
     Result := C.ReadBytes(C.Remaining)
   else
@@ -503,6 +525,7 @@ var
 begin
   Start := 0;
   Stop := High(S);
+  { blanks at both ends are fine }
   while (Start <= Stop) and
     ((S[Start] = 32) or (S[Start] = 9) or (S[Start] = 10) or
      (S[Start] = 13) or (S[Start] = 11) or (S[Start] = 12)) do
@@ -521,6 +544,7 @@ begin
   else if (I <= Stop) and (S[I] = 43) then
     Inc(I);
   Digits := '';
+  { True at the start, so a line in front is an error }
   PrevUnderscore := True;
   while I <= Stop do
   begin
@@ -529,6 +553,7 @@ begin
       Digits := Digits + Chr(S[I]);
       PrevUnderscore := False;
     end
+    { one line between two digits is fine }
     else if (S[I] = 95) and (not PrevUnderscore) then
       PrevUnderscore := True
     else
@@ -537,6 +562,7 @@ begin
         [Copy(BytesReprOf(S), 1, 200)]));  { %.200R }
     Inc(I);
   end;
+  { no digit, or a line at the end }
   if (Digits = '') or PrevUnderscore then
     PTError(Format(
       'invalid literal for int() with base 10: %s',
@@ -552,6 +578,7 @@ var
 begin
   if BigTryToInt64(B, V) then
     Result := JsonInt(V)
+  { too large for Int64, so keep it as text }
   else
     Result := JsonString(BigToString(B));
 end;
@@ -562,11 +589,13 @@ var
   Acc: TBigNum;
 begin
   Acc := BigZero;
+  { from the highest byte down }
   for I := High(Data) downto 0 do
   begin
     Acc := BigShl(Acc, 8);
     Acc := BigAdd(Acc, BigFromInt64(Data[I]));
   end;
+  { the highest bit is the sign, so take 2 to the power of all bits away }
   if (Length(Data) > 0) and
     ((Data[High(Data)] and $80) <> 0) then
     Acc := BigSub(Acc, BigPow(BigFromInt64(2),
@@ -615,6 +644,7 @@ var
 begin
   T := BytesToByteString(S);
   LC := LowerCase(Trim(T));
+  { the words are made by hand, as FPC knows them only in part }
   if (LC = 'inf') or (LC = '+inf') or (LC = 'infinity') or
     (LC = '+infinity') then
   begin
@@ -640,6 +670,7 @@ begin
     Move(Bits, Result, SizeOf(Result));
     Exit;
   end;
+  { with a point on all systems }
   FS := DefaultFormatSettings;
   FS.DecimalSeparator := '.';
   FS.ThousandSeparator := #0;
@@ -672,6 +703,7 @@ var
   D: Double;
   Bits: UInt64;
 begin
+  { whether there is one, then what it is }
   Item.HasArg := Kind <> akNone;
   Item.ArgIsBytes := False;
   Item.Arg := JsonNull;
@@ -691,6 +723,7 @@ begin
         U8 := ReadUint8(C);
         if U8 <= UInt64(High(Int64)) then
           Item.Arg := JsonInt(Int64(U8))
+        { too large for Int64, so keep it as text }
         else
           Item.Arg := JsonString(IntToStr(U8));
       end;
@@ -700,6 +733,7 @@ begin
         if Length(Data) <> 8 then
           PTError('not enough data in stream to read float8');
         Bits := 0;
+        { the high byte comes first here }
         for I := 0 to 7 do
           Bits := (Bits shl 8) or Data[I];
         Move(Bits, D, SizeOf(D));
@@ -713,6 +747,7 @@ begin
     akDecimalShort:
       begin
         Data := ReadLineStringNL(C, False, False);
+        { 00 and 01 stand for False and True }
         if (Length(Data) = 2) and (Data[0] = Ord('0')) and
           (Data[1] = Ord('0')) then
           Item.Arg := JsonBool(False)
@@ -725,6 +760,7 @@ begin
     akDecimalLong:
       begin
         Data := ReadLineStringNL(C, False, False);
+        { the L at the end is not a part of the number }
         if (Length(Data) > 0) and
           (Data[High(Data)] = Ord('L')) then
           SetLength(Data, Length(Data) - 1);
@@ -763,6 +799,7 @@ begin
     akStringNLPair:
       begin
         Data := ReadLineStringNL(C, True, False);
+        { the module, then the name }
         Pair1 := CodecDecodeBytes(Data, 'utf-8', 'strict');
         Data := ReadLineStringNL(C, True, False);
         Item.Arg := JsonString(Pair1 + ' ' +
@@ -784,6 +821,7 @@ begin
       begin
         N := ReadUint1(C);
         Data := ReadCounted(C, 'bytes1', N, 'bytes1');
+        { kept as raw bytes, and marked as such }
         Item.Arg := JsonString(BytesToByteString(Data));
         Item.ArgIsBytes := True;
       end;
@@ -864,6 +902,7 @@ var
 begin
   for I := 0 to High(PT_OPCODES) do
     if PT_OPCODES[I].Code = Code then
+      { -1 means that it is not known }
       Exit(I);
   Result := -1;
 end;
@@ -887,11 +926,13 @@ var
   B, Idx, P: Integer;
 begin
   Item := Default(TOpItem);
+  { after the end, or after an error }
   if FDone then
     Exit(False);
   C := TCursor(FCursor);
   P := C.Pos;
   B := C.ReadByte;
+  { the data ended too early }
   if B < 0 then
   begin
     FDone := True;
@@ -909,10 +950,12 @@ begin
   try
     ReadArgInto(C, PT_OPCODES[Idx].ArgKind, Item);
   except
+    { the place in the data is not known any more }
     FDone := True;
     raise;
   end;
   Item.EndPos := C.Pos;
+  { STOP is the last one }
   if B = Ord('.') then
     FDone := True;
   Result := True;
@@ -941,6 +984,7 @@ var
   Q: Integer;
 begin
   V := '';
+  { the first entry with this number counts }
   for Q := 0 to High(Keys) do
     if Keys[Q] = K then
     begin
@@ -979,6 +1023,7 @@ end;
 function CodeStrOf(Code: Byte): string;
 begin
   if (Code >= 32) and (Code < 127) and (Code <> 92) and
+    { the backslash and the quote are shown as numbers }
     (Code <> 39) then
     Result := Chr(Code)
   else
@@ -1000,6 +1045,7 @@ begin
   begin
     Result := BytesReprOf(ByteStringToBytes(Item.Arg.StringValue));
     if PT_OPCODES[Item.InfoIndex].ArgKind = akByteArray8 then
+      { the only one that is shown with its type }
       Result := 'bytearray(' + Result + ')';
     Exit;
   end;
@@ -1025,6 +1071,7 @@ var
 begin
   Result := 0;
   for Q := 1 to Length(S) do
+    { not the bytes: following bytes do not count }
     if (Ord(S[Q]) and $C0) <> $80 then
       Inc(Result);
 end;
@@ -1059,6 +1106,7 @@ var
     P, Q: Integer;
   begin
     After := nil;
+    { leaves nothing on the stack }
     if S = '' then
       Exit;
     P := 1;
@@ -1067,6 +1115,7 @@ var
       Q := PosEx(',', S, P);
       SetLength(After, Length(After) + 1);
       if Q = 0 then
+      { the last one }
       begin
         After[High(After)] := Copy(S, P, MaxInt);
         Break;
@@ -1094,6 +1143,7 @@ begin
   Stack := nil;
   MarkStack := nil;
   OwnMemo := Memo = nil;
+  { one of its own, if the caller gave none }
   if OwnMemo then
     Memo := TDisMemo.Create;
   MaxProto := -1;
@@ -1105,17 +1155,20 @@ begin
     begin
       Info := PT_OPCODES[Item.InfoIndex];
       AName := Info.Name;
+      { the place in the data }
       WriteStr(OutStream, Format('%5d: ', [Item.Pos]));
       { "%-4s %s%s" % (repr(code)[1:-1], indentchunk*len(markstack), name) }
       Line := CodeStrOf(Info.Code);
       while Length(Line) < 4 do
         Line := Line + ' ';
       Line := Line + ' ';
+      { one step in for each open mark }
       for J := 1 to Length(MarkStack) do
         Line := Line + IndentChunk;
       Line := Line + AName;
       if Info.Proto > MaxProto then
         MaxProto := Info.Proto;
+      { what the opcode leaves on the stack }
       SplitAfter(PT_STACK_AFTER[Item.InfoIndex]);
       NumToPop := Info.BeforeLen;
       MarkMsg := '';
@@ -1128,6 +1181,7 @@ begin
         if Length(MarkStack) > 0 then
         begin
           MarkMsg := Format('(MARK at %d)', [MarkStack[High(MarkStack)]]);
+          { this mark is closed now }
           SetLength(MarkStack, Length(MarkStack) - 1);
           { Pop everything at and after the topmost markobject. }
           while Top <> MarkObj do
@@ -1149,6 +1203,7 @@ begin
         (AName = 'LONG_BINPUT') or (AName = 'MEMOIZE') then
       begin
         if AName = 'MEMOIZE' then
+        { it counts by itself }
         begin
           MemoIdx := Memo.Count;
           MarkMsg := Format('(as %d)', [MemoIdx]);
@@ -1198,6 +1253,7 @@ begin
         for J := 1 to AnnoCol - CpLength(Line) do
           Line := Line + ' ';
         { make a mild effort to align annotations }
+        { later lines keep to this column, if it is not too far right }
         AnnoCol := CpLength(Line);
         if AnnoCol > 50 then
           AnnoCol := Annotate;
@@ -1208,12 +1264,14 @@ begin
       if ErrMsg <> '' then
         PTError(ErrMsg);
       { Emulate the stack effects. }
+      { an opcode needs more than there is }
       if Length(Stack) < NumToPop then
         PTError(Format(
           'tries to pop %d items from stack with only %d items',
           [NumToPop, Length(Stack)]));
       if NumToPop > 0 then
         SetLength(Stack, Length(Stack) - NumToPop);
+      { remember where the mark was }
       for J := 0 to High(After) do
         if After[J] = MarkObj then
         begin
@@ -1232,6 +1290,7 @@ begin
     if Length(Stack) > 0 then
       PTError('stack not empty after STOP: ' + StackRepr);
   finally
+    { also after an error }
     It.Free;
     if OwnMemo then
       Memo.Free;
@@ -1245,6 +1304,7 @@ var
 begin
   MS := TStringStream.Create('');
   try
+    { the text up to an error is lost, as the error goes on }
     DisToStream(Data, MS, Annotate, IndentLevel, Memo);
     Result := MS.DataString;
   finally
@@ -1263,10 +1323,12 @@ begin
   if Proto >= 4 then
   begin
     SetLength(Result, 1);
+    { MEMOIZE has no number }
     Result[0] := $94;
   end
   else if Bin then
   begin
+    { BINPUT, one byte }
     if Idx < 256 then
     begin
       SetLength(Result, 2);
@@ -1275,6 +1337,7 @@ begin
     end
     else
     begin
+      { LONG_BINPUT, four bytes }
       SetLength(Result, 5);
       Result[0] := Ord('r');
       for I := 0 to 3 do
@@ -1283,6 +1346,7 @@ begin
   end
   else
   begin
+    { PUT, as text }
     Result := ByteStringToBytes('p' + IntToStr(Idx) + #10);
   end;
 end;
@@ -1294,6 +1358,7 @@ begin
   Result := nil;
   if Bin then
   begin
+    { BINGET, one byte }
     if Idx < 256 then
     begin
       SetLength(Result, 2);
@@ -1302,6 +1367,7 @@ begin
     end
     else
     begin
+      { LONG_BINGET, four bytes }
       SetLength(Result, 5);
       Result[0] := Ord('j');
       for I := 0 to 3 do
@@ -1309,10 +1375,12 @@ begin
     end;
   end
   else
+    { GET, as text }
     Result := ByteStringToBytes('g' + IntToStr(Idx) + #10);
 end;
 
 type
+  { store, fetch, or copy as it is }
   TOpEntryKind = (oePut, oeGet, oeRaw);
   TOpEntry = record
     Kind: TOpEntryKind;
@@ -1357,12 +1425,15 @@ var
   begin
     if not Framing then
       Exit;
+    { about 64 KB for one frame }
     if (Length(FrameBuf) >= 65536) or Force then
     begin
+      { a very short frame would not pay for its head }
       if Length(FrameBuf) >= 4 then
       begin
         SetLength(Hdr, 9);
         Hdr[0] := $95;
+        { the low byte of the length comes first }
         for K := 0 to 7 do
           Hdr[1 + K] :=
             Byte((UInt64(Length(FrameBuf)) shr (8 * K)) and $FF);
@@ -1378,6 +1449,7 @@ var
   begin
     if Length(B) = 0 then
       Exit;
+    { collect it, as the length must be written first }
     if Framing then
     begin
       SetLength(FrameBuf, Length(FrameBuf) + Length(B));
@@ -1397,10 +1469,13 @@ begin
   Entries := nil;
   Proto := 0;
   ProtoHeader := nil;
+  { first pass: find out which values are fetched at all }
   for I := 0 to High(Items) do
   begin
+    { PUT, BINPUT and LONG_BINPUT }
     if Pos('PUT', PT_OPCODES[Items[I].InfoIndex].Name) > 0 then
     begin
+      { each number only once, as MEMOIZE counts them }
       if not IntSetContains(OldIds, Items[I].Arg.IntValue) then
       begin
         SetLength(OldIds, Length(OldIds) + 1);
@@ -1421,11 +1496,13 @@ begin
     end
     else if Pos('FRAME',
       PT_OPCODES[Items[I].InfoIndex].Name) > 0 then
+      { new frames are made later }
       begin
       end
     else if Pos('GET',
       PT_OPCODES[Items[I].InfoIndex].Name) > 0 then
     begin
+      { the protocol of the result must know this opcode }
       if PT_OPCODES[Items[I].InfoIndex].Proto > Proto then
         Proto := PT_OPCODES[Items[I].InfoIndex].Proto;
       Found := False;
@@ -1437,6 +1514,7 @@ begin
         SetLength(NewKeys, Length(NewKeys) + 1);
         SetLength(NewVals, Length(NewVals) + 1);
         NewKeys[High(NewKeys)] := Items[I].Arg.IntValue;
+        { it gets its new number later }
         NewVals[High(NewVals)] := -1;
       end;
       SetLength(Entries, Length(Entries) + 1);
@@ -1447,11 +1525,13 @@ begin
     begin
       if Items[I].Arg.IntValue > Proto then
         Proto := Integer(Items[I].Arg.IntValue);
+      { the head of the data, which stays as it is }
       if Items[I].Pos = 0 then
         ProtoHeader := System.Copy(Data, 0,
           Integer(Items[I].EndPos))
       else
       begin
+        { a second one is copied like all others }
         SetLength(Entries, Length(Entries) + 1);
         Entries[High(Entries)].Kind := oeRaw;
         Entries[High(Entries)].Pos := Items[I].Pos;
@@ -1467,6 +1547,7 @@ begin
     end;
   end;
   { pickle._Pickler(out, proto) }
+  { second pass: write it, with new and smaller numbers }
   if Proto > 5 then
     PTError('pickle protocol must be <= 5');
   OutStream := TMemoryStream.Create;
@@ -1483,10 +1564,12 @@ begin
       Frameless := False;
       if E.Kind = oePut then
       begin
+        { is it ever fetched }
         Found := False;
         for J := 0 to High(NewKeys) do
           if NewKeys[J] = E.Arg then
             Found := True;
+        { never fetched, so leave it out }
         if not Found then
           Continue;
         Chunk := PackPutIdx(Idx, Proto, Bin);
@@ -1501,6 +1584,7 @@ begin
         for J := 0 to High(NewKeys) do
           if NewKeys[J] = E.Arg then
           begin
+            { it was stored before }
             if NewVals[J] >= 0 then
               Chunk := PackGetIdx(NewVals[J], Bin)
             else if Bin then
@@ -1513,8 +1597,10 @@ begin
       end
       else
       begin
+        { straight from the old data }
         Chunk := System.Copy(Data, Integer(E.Pos),
           Integer(E.EndPos - E.Pos));
+        { so large that it stands outside of the frame }
         Frameless := Length(Chunk) > 65536;
       end;
       CommitFrame(Frameless);
@@ -1528,6 +1614,7 @@ begin
     end;
     if Framing then
     begin
+      { what is left goes into the last frame }
       if Length(FrameBuf) > 0 then
         CommitFrame(True);
     end;

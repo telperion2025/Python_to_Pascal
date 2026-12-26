@@ -83,6 +83,7 @@ var
   Possibilities: TStringArray;
   I: Integer;
 begin
+  { collect all names that begin with what was typed }
   Possibilities := nil;
   for I := 0 to High(LongOpts) do
     if Copy(LongOpts[I], 1, Length(Opt)) = Opt then
@@ -103,6 +104,7 @@ begin
   if Length(Possibilities) > 1 then
     RaiseGetopt('option --%s not a unique prefix', Opt);
   Opt := Possibilities[0];
+  { the = tells that a value must follow }
   Result := Opt[Length(Opt)] = '=';
   if Result then
     SetLength(Opt, Length(Opt) - 1);
@@ -116,6 +118,7 @@ var
   OptArg: string;
   HasOptArg: Boolean;
 begin
+  { the value can stand in the same argument }
   I := Pos('=', Opt);
   HasOptArg := I > 0;
   OptArg := '';
@@ -128,6 +131,7 @@ begin
   begin
     if not HasOptArg then
     begin
+      { else it is the next argument }
       if Next > High(Args) then
         RaiseGetopt('option --%s requires argument', Opt);
       OptArg := Args[Next];
@@ -144,6 +148,7 @@ function CharLength(const S: string; Index: Integer): Integer;
 begin
   Result := 1;
   while (Index + Result <= Length(S)) and
+    { the followers of a character in UTF-8 }
     ((Ord(S[Index + Result]) and $C0) = $80) do
     Inc(Result);
 end;
@@ -158,6 +163,7 @@ begin
   begin
     Len := CharLength(ShortOpts, I);
     if (Opt <> ':') and (Copy(ShortOpts, I, Len) = Opt) then
+      { a colon behind the letter tells that a value must follow }
       Exit((I + Len <= Length(ShortOpts)) and (ShortOpts[I + Len] = ':'));
     Inc(I, Len);
   end;
@@ -173,10 +179,12 @@ begin
   while OptString <> '' do
   begin
     Opt := Copy(OptString, 1, CharLength(OptString, 1));
+    { the rest can be more letters or the value }
     OptString := Copy(OptString, Length(Opt) + 1, MaxInt);
     OptArg := '';
     if ShortHasArg(Opt, ShortOpts) then
     begin
+      { nothing left here, so the value is the next argument }
       if OptString = '' then
       begin
         if Next > High(Args) then
@@ -214,11 +222,13 @@ begin
   Rest := nil;
   Next := 0;
   while (Next <= High(Args)) and (Copy(Args[Next], 1, 1) = '-') and
+    { a lone dash is a name, as for the standard input }
     (Args[Next] <> '-') do
   begin
     Arg := Args[Next];
     Inc(Next);
     if Arg = '--' then
+      { two dashes end the options }
       Break;
     if Copy(Arg, 1, 2) = '--' then
       DoLongs(Result, Copy(Arg, 3, MaxInt), LongOpts, Args, Next)
@@ -253,20 +263,24 @@ begin
     Inc(Next);
     if Arg = '--' then
     begin
+      { all that comes after the two dashes is no option }
       AddRest(Rest, Args, Next);
       Break;
     end;
     if Copy(Arg, 1, 2) = '--' then
       DoLongs(Result, Copy(Arg, 3, MaxInt), LongOpts, Args, Next)
+    { a lone dash is a name, not an option }
     else if (Copy(Arg, 1, 1) = '-') and (Arg <> '-') then
       DoShorts(Result, Copy(Arg, 2, MaxInt), Shorts, Args, Next)
     else if AllOptionsFirst then
     begin
+      { the first name ends the options }
       AddRest(Rest, Args, Next - 1);
       Break;
     end
     else
     begin
+      { keep the name and go on with the options }
       SetLength(Rest, Length(Rest) + 1);
       Rest[High(Rest)] := Arg;
     end;

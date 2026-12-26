@@ -245,6 +245,7 @@ uses
 
 constructor EPlatformOSError.CreateErrno(AErrno: Integer; const Msg: string);
 begin
+  { below 0 means that there was no error of the system }
   if AErrno < 0 then
     inherited Create('[Errno None] ' + Msg)
   else
@@ -281,17 +282,20 @@ begin
     Inc(I);
     Exit(B);
   end;
+  { the first byte tells how many follow }
   if B >= $F0 then begin Result := B and 7; N := 3; end
   else if B >= $E0 then begin Result := B and 15; N := 2; end
   else if B >= $C0 then begin Result := B and 31; N := 1; end
   else
   begin
+    { no first byte, so take it as it is }
     Inc(I);
     Exit(B);
   end;
   Inc(I);
   for K := 1 to N do
   begin
+    { the character is cut off, so give what is there }
     if (I > Length(S)) or ((Ord(S[I]) and $C0) <> $80) then
       Exit;
     Result := (Result shl 6) or (Ord(S[I]) and $3F);
@@ -301,6 +305,7 @@ end;
 
 function IsPySpace(CP: Integer): Boolean;
 begin
+  { all that Python calls a blank }
   case CP of
     9..13, $1C..$20, $85, $A0, $1680, $2000..$200A, $2028, $2029, $202F,
     $205F, $3000:
@@ -322,6 +327,7 @@ begin
     P := I;
     if not IsPySpace(DecodeCP(S, I)) then
     begin
+      { the first character that is no blank }
       if Start = 0 then
         Start := P;
       Stop := I;   { just past this code point }
@@ -338,6 +344,7 @@ var
   I, CP: Integer;
   Body: string;
 begin
+  { as Python picks them }
   if (Pos('''', S) > 0) and (Pos('"', S) = 0) then
     Q := '"'
   else
@@ -376,6 +383,7 @@ var
   Neg, PrevDigit: Boolean;
 begin
   Digits := '';
+  { blanks at both ends are fine }
   T := PyStrip(S);
   Neg := False;
   I := 1;
@@ -394,6 +402,7 @@ begin
       Digits := Digits + T[I];
       PrevDigit := True;
     end
+    { one line between two digits is fine }
     else if (T[I] = '_') and PrevDigit and (I < Length(T)) and
       (T[I + 1] in ['0'..'9']) then
       PrevDigit := False
@@ -401,6 +410,7 @@ begin
       Exit(False);
     Inc(I);
   end;
+  { no zeros in front, so that texts can be compared }
   while (Length(Digits) > 1) and (Digits[1] = '0') do
     Delete(Digits, 1, 1);
   if Neg and (Digits <> '0') then
@@ -429,6 +439,7 @@ begin
   N := 0;
   Start := 1;
   for I := 1 to Length(S) + 1 do
+    { one step behind the end, for the last part }
     if (I > Length(S)) or (S[I] = Sep) then
     begin
       SetLength(Result, N + 1);
@@ -514,8 +525,10 @@ var
   N: size_t;
 begin
   Value := '';
+  { also a text if the call writes nothing }
   Buf[0] := #0;
   N := libc_confstr(CS_GNU_LIBC_VERSION, @Buf[0], SizeOf(Buf));
+  { 0 is an error }
   if N = 0 then
     Exit(False);
   Value := StrPas(@Buf[0]);
@@ -531,6 +544,7 @@ end;
 
 function DefaultEnviron(const Name: string; out Value: string): Boolean;
 begin
+  { an empty value counts as not there }
   Value := SysUtils.GetEnvironmentVariable(Name);
   Result := Value <> '';
 end;
@@ -581,6 +595,7 @@ begin
   V := Default(TWindowsVersion);
   I := Default(TOSVersionInfoExW);
   I.dwOSVersionInfoSize := SizeOf(I);
+  { 0 means that it worked }
   if RtlGetVersion(I) <> 0 then
     Exit(False);
   V.Major := I.dwMajorVersion;
@@ -604,6 +619,7 @@ var
 begin
   Value := '';
   N := SizeOf(Buf);
+  { also gives an error if the value is no text }
   if RegGetValueW(HKLM,
     PWideChar(UnicodeString('SOFTWARE\Microsoft\Windows NT\CurrentVersion')),
     PWideChar(UnicodeString(ValueName)), RRF_RT_REG_SZ, nil, @Buf[0],
@@ -658,6 +674,7 @@ begin
   Output := '';
   P := TProcess.Create(nil);
   try
+    { let the shell take the command apart }
     if Shell then
     begin
       {$IFDEF WINDOWS}
@@ -687,6 +704,7 @@ begin
     end;
     P.Options := [poUsePipes, poStderrToOutPut, poNoConsole];
     try
+      { raises an error if there is no such program }
       P.Execute;
     except
       Exit(False);
@@ -694,6 +712,7 @@ begin
     { stderr goes to DEVNULL in CPython; it is merged here and the
       exit status decides }
     repeat
+      { read until the program closes its end }
       N := P.Output.Read(Buf[0], SizeOf(Buf));
       if N > 0 then
       begin
@@ -737,6 +756,7 @@ var
 begin
   Result := nil;
   N := 0;
+  { the parts in the brackets are given back too }
   Parts := ReSplit('([0-9]+|[._+-])', Version);
   for I := 0 to High(Parts) do
   begin
@@ -750,11 +770,13 @@ begin
     begin
       Item.IsInt := True;
       Item.Value := Digits;
+      { a number comes after the letters of a test version }
       Item.Stage := 100;
     end
     else
     begin
       Item.Value := V;
+      { 0 for words that are not known }
       Item.Stage := 0;
       for K := 0 to High(VerStages) - 1 do
         if VerStages[K].Name = V then
@@ -773,15 +795,18 @@ var
 begin
   NA := (A <> '') and (A[1] = '-');
   NB := (B <> '') and (B[1] = '-');
+  { a negative number is always smaller }
   if NA <> NB then
     if NA then Exit(-1) else Exit(1);
   X := A;
   Y := B;
+  { both negative: the larger one without its sign is smaller }
   if NA then
   begin
     X := Copy(B, 2, MaxInt);
     Y := Copy(A, 2, MaxInt);
   end;
+  { both without zeros in front, so the longer one is larger }
   if Length(X) <> Length(Y) then
     if Length(X) < Length(Y) then Exit(-1) else Exit(1);
   if X < Y then Exit(-1);
@@ -796,6 +821,7 @@ begin
   { [t0, v0, t1, v1, ...] compared element by element }
   for I := 0 to Min(High(A), High(B)) do
   begin
+    { the stage counts before the value }
     if A[I].Stage <> B[I].Stage then
       if A[I].Stage < B[I].Stage then Exit(-1) else Exit(1);
     if A[I].IsInt then
@@ -809,6 +835,7 @@ begin
     if C <> 0 then
       Exit(C);
   end;
+  { all is equal so far: the longer one is larger }
   if Length(A) < Length(B) then Exit(-1);
   if Length(A) > Length(B) then Exit(1);
   Result := 0;
@@ -852,6 +879,7 @@ var
   R: PChar;
 begin
   R := libc_realpath(PChar(P), @Buf[0]);
+  { no such file, for example }
   if R = nil then
     Result := ExpandFileName(P)
   else
@@ -887,6 +915,7 @@ var
     if ChunkSize <= 0 then
       Exit('');
     SetLength(Result, ChunkSize);
+    { can be less at the end of the file }
     N := FS.Read(Result[1], ChunkSize);
     SetLength(Result, N);
   end;
@@ -905,6 +934,7 @@ begin
   L := Lib;
   V := Version;
   Exe := Executable;
+  { none given, so ask the system about this program }
   if Exe = '' then
   begin
     if ConfstrHook(Ver) then
@@ -924,6 +954,7 @@ begin
       end;
     end;
     Exe := SysExecutable;
+    { nobody knows the program, so give the defaults back }
     if Exe = '' then
     begin
       Result := nil;
@@ -938,6 +969,7 @@ begin
     '(libc(_\w+)?\.so(?:\.(\d[0-9.]*))?)', RE_ASCII);
   M := nil;
   try
+    { follow links, as the file itself is needed }
     Exe := RealPath(Exe);
     FS := TFileStream.Create(Exe, fmOpenRead or fmShareDenyNone);
     try
@@ -946,18 +978,22 @@ begin
       while P < Length(Binary) do
       begin
         FreeAndNil(M);
+        { a quick test, as the search is slow }
         if (Pos('libc', Binary) > 0) or (Pos('GLIBC', Binary) > 0) then
           M := Pat.Search(BytesToCPString(Binary), P)
         else
           M := nil;
+        { the match can go on in the next part of the file }
         if (not HasM) or (M.EndOf(0) = Length(Binary)) then
         begin
           Chunk := ReadChunk;
           if Chunk <> '' then
           begin
+            { keep the last 1000 bytes, as a text can lie across the border }
             Start := Length(Binary) - 1000;
             if P > Start then
               Start := P;
+            { from here on the places count from the new start }
             Binary := Copy(Binary, Start + 1, MaxInt) + Chunk;
             P := 0;
             Continue;
@@ -971,20 +1007,24 @@ begin
         So := M.Group(4);
         Threads := M.Group(5);
         SoVersion := M.Group(6);
+        { the C library of other systems }
         if (LibcInit <> '') and (L = '') then
           L := 'libc'
         else if Glibc <> '' then
         begin
+          { the first one of this kind replaces what was found before }
           if L <> 'glibc' then
           begin
             L := 'glibc';
             V := GlibcVersion;
           end
+          { the highest version that is needed }
           else if CompareComparableVersion(V_(GlibcVersion), V_(V)) > 0 then
             V := GlibcVersion;
         end
         else if So <> '' then
         begin
+          { once it is glibc, other names do not count }
           if L <> 'glibc' then
           begin
             L := 'libc';
@@ -992,6 +1032,7 @@ begin
               (CompareComparableVersion(V_(SoVersion), V_(V)) > 0)) then
               V := SoVersion;
             if (Threads <> '') and
+              { add it only once }
               (Copy(V, Length(V) - Length(Threads) + 1, MaxInt) <> Threads)
             then
               V := V + Threads;
@@ -1021,6 +1062,7 @@ begin
   L := SplitOn(Version, '.');
   if Build <> '' then
   begin
+    { the build number comes as one more part }
     SetLength(L, Length(L) + 1);
     L[High(L)] := Build;
   end;
@@ -1035,8 +1077,10 @@ begin
       Ok := False;
       Break;
     end;
+  { one part is no number, so take all as they were }
   if not Ok then
     Strings := L;
+  { only the first three parts }
   Result := JoinStr(Strings, '.', 3);
 end;
 
@@ -1059,6 +1103,7 @@ begin
     Exit;
   { Try some common cmd strings }
   Found := False;
+  { the first command that works }
   for I := 0 to High(Cmds) do
     if CheckOutputHook([Cmds[I]], True, Info) then
     begin
@@ -1134,6 +1179,7 @@ end;
 
 function Win32Edition(out Edition: string): Boolean;
 begin
+  { from the registry }
   Result := WinRegQueryHook('EditionId', Edition) = wrOK;
   if not Result then
     Edition := '';
@@ -1149,15 +1195,18 @@ var
   Ok: Boolean;
 begin
   { _wmi_query raises OSError: fall back to getwindowsversion and "ver" }
+  { not on Windows }
   if not GetWindowsVersionHook(WinVer) then
   begin
     IsClient := True;
     Exit;
   end;
+  { 1 stands for a workstation }
   IsClient := WinVer.ProductType = 1;
   S := '';
   Rel := '';
   Ver := '';
+  { this shows the version without the compatibility mode }
   SyscmdVer(S, Rel, Ver);
   Version := Ver;
   Parts := SplitOn(Version, '.');
@@ -1174,6 +1223,7 @@ begin
     on EPlatformValueError do
       Ok := False;
   end;
+  { no useful output, so use the numbers of the system }
   if not Ok then
   begin
     Major := WinVer.PlatformVersion[0];
@@ -1203,8 +1253,10 @@ var
   begin
     { tuple v <= intversion }
     for J := 0 to Min(2, High(IntVersion)) do
+      { the first part that differs decides }
       if V[J] <> IntVersion[J] then
         Exit(V[J] < IntVersion[J]);
+    { all is equal: the shorter one is smaller }
     Result := 3 <= Length(IntVersion);
   end;
 
@@ -1222,6 +1274,7 @@ begin
     for I := 0 to High(Parts) do
       IntVersion[I] := PyIntVal(Parts[I]);
     Releases := nil;
+    { clients and servers have different names }
     if IsClient then
     begin
       SetLength(Releases, Length(WIN32_CLIENT_RELEASES));
@@ -1235,6 +1288,7 @@ begin
         Releases[K] := WIN32_SERVER_RELEASES[K];
     end;
     for K := 0 to High(Releases) do
+      { from new to old, so the first one that is not newer }
       if LessEq(Releases[K].V) then
       begin
         Result.Release := Releases[K].Name;
@@ -1262,6 +1316,7 @@ var
   U: TOsUname;
 begin
   Info := Default(TMacVer);
+  { only a Mac has it }
   if not FileExists(MacPlistPath) then
     Exit(False);
   Pl := PlistLoadFromFile(MacPlistPath);
@@ -1319,6 +1374,7 @@ begin
   if System = 'SunOS' then
   begin
     { Sun's OS }
+    { the first versions had another name }
     if Release < '5' then
       Exit;
     { Modify release (marketing release = SunOS release - 3) }
@@ -1326,6 +1382,7 @@ begin
     if Length(L) > 0 then
       if PyIntStr(L[0], D) then
       begin
+        { SunOS 5.8 is Solaris 2.8 }
         L[0] := IntToStr(StrToInt64(D) - 3);
         Release := JoinStr(L, '.');
       end;
@@ -1379,6 +1436,7 @@ begin
   begin
     if Result = '' then
       raise EPlatformIndexError.Create('string index out of range');
+    { all characters behind the last word are gone }
     if Result[Length(Result)] <> '-' then
       Break;
     SetLength(Result, Length(Result) - 1);
@@ -1402,9 +1460,11 @@ begin
   try
     Result := PL.AbsPath(FilePath);
     St := Default(BaseUnix.Stat);
+    { one link can lead to the next }
     while (FpLstat(Result, St) = 0) and fpS_ISLNK(St.st_mode) do
     begin
       Target := FpReadLink(Result);
+      { it can be relative to the place of the link }
       Result := PL.NormPath(PL.Join([PL.DirName(Result), Target]));
     end;
   finally
@@ -1421,6 +1481,7 @@ function SyscmdFile(const Target: string; const Default: string): string;
 var
   T, Output: string;
 begin
+  { no such program there }
   if InList(SysPlatform, ['dos', 'win32', 'win16']) then
     Exit(Default);
   T := FollowSymlinks(Target);
@@ -1454,6 +1515,7 @@ begin
     FileOut := SyscmdFile(Executable, '')
   else
     FileOut := '';
+  { the program file is only a help here }
   if (FileOut = '') and (Executable = SysExecutable) then
   begin
     { _default_architecture }
@@ -1552,6 +1614,7 @@ begin
   if UnameCached then
     Exit;
   { Get some infos from the builtin os.uname API... }
+  { the usual way, on all but Windows }
   if OsUnameHook(Infos) then
   begin
     System := Infos.SysName;
@@ -1564,6 +1627,7 @@ begin
   end
   else
   begin
+    { only what this program knows about itself }
     System := SysPlatform;
     Node := NodeName;
     Release := '';
@@ -1585,6 +1649,7 @@ begin
         Machine := GetMachineWin32;
     end;
     { Try the 'ver' system command available on some platforms }
+    { still not known }
     if not ((Release <> '') and (Version <> '')) then
     begin
       Release := '';
@@ -1653,6 +1718,7 @@ function PlatformProcessor: string;
 begin
   UnameBase;
   { functools.cached_property }
+  { only when it is asked for, as it starts a program }
   if not UnameProcessorSet then
   begin
     UnameCache.Processor := UnknownAsBlank(ProcessorGet);
@@ -1664,6 +1730,7 @@ end;
 function PlatformUname: TUnameResult;
 begin
   UnameBase;
+  { fill in the last field }
   PlatformProcessor;
   Result := UnameCache;
 end;
@@ -1799,6 +1866,7 @@ begin
 
   { Add the patchlevel version if missing }
   L := SplitOn(Result.Version, '.');
+  { only two parts, like 3.12 }
   if Length(L) = 2 then
     Result.Version := Result.Version + '.0';
 
@@ -1880,9 +1948,11 @@ begin
   Version := U.Version;
   Machine := U.Machine;
   Processor := U.Processor;
+  { do not say it twice }
   if Machine = Processor then
     Processor := '';
   if Aliased then
+    { the names that the maker uses }
     SystemAlias(System, Release, Version);
 
   if System = 'Darwin' then
@@ -1966,6 +2036,7 @@ begin
       if M <> nil then
         try
           Name := M.Group('name');
+          { a backslash in front of a special character goes away }
           Value := Unescape.Sub('\1', M.Group('value'));
           { info[name] = value: an existing key keeps its place }
           Idx := Result.IndexOfName(Name);
@@ -2007,6 +2078,7 @@ begin
   begin
     if (Raw[I] = #13) or (Raw[I] = #10) then
     begin
+      { two characters, but one line end }
       if (Raw[I] = #13) and (I < Length(Raw)) and (Raw[I + 1] = #10) then
         Inc(I);
       SetLength(Result, N + 1);
@@ -2018,6 +2090,7 @@ begin
       Line := Line + Raw[I];
     Inc(I);
   end;
+  { the last line has no line end }
   if Line <> '' then
   begin
     SetLength(Result, N + 1);
@@ -2037,6 +2110,7 @@ begin
     Loaded := False;
     for I := 0 to High(OsReleaseCandidates) do
     begin
+      { the first one that is there }
       if FileExists(OsReleaseCandidates[I]) then
       begin
         Lines := ReadTextLines(OsReleaseCandidates[I]);
@@ -2045,6 +2119,7 @@ begin
         Break;
       end;
       if DirectoryExists(OsReleaseCandidates[I]) then
+        { the number of the error: a directory, or no such file }
         Err := 21
       else
         Err := 2;
@@ -2054,6 +2129,7 @@ begin
         JoinStr(OsReleaseCandidates, ', '));
   end;
   Result := TStringList.Create;
+  { a copy, as the caller may change it }
   Result.Assign(OsReleaseCache);
 end;
 

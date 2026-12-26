@@ -12,6 +12,7 @@ const
 constructor TMpQueue.Create(AMaxSize: Integer; ACtx: TMpContext);
 begin
   inherited Create;
+  { 0 and below mean without a limit }
   if AMaxSize <= 0 then
     AMaxSize := SEM_VALUE_MAX;
   FMaxSize := AMaxSize;
@@ -19,6 +20,7 @@ begin
   FRLock := TMpLock.Create(ACtx);
   if NEED_WRITE_LOCK then
     FWLock := TMpLock.Create(ACtx);
+  { counts the free places }
   FSem := TMpBoundedSemaphore.Create(AMaxSize, ACtx);
   Reset;
   {$IFDEF UNIX}
@@ -31,6 +33,7 @@ begin
   if FFeeder <> nil then
   begin
     Close;
+    { it may hang in a write that never ends }
     if FJoinCancelled and FFeeder.IsAlive then
       FAbandoned := True
     else
@@ -38,6 +41,7 @@ begin
   end;
   if not FAbandoned then
   begin
+    { its thread has ended already }
     if FJoiner <> nil then
       TFinalizer(FJoiner).Cancel;
     FFeeder.Free;
@@ -73,6 +77,7 @@ end;
 function TMpQueue.GetState: TPickleValue;
 begin
   AssertSpawning;
+  { the values that still wait here stay with their owner }
   Result := MpArgs([FMaxSize, FReader, FWriter, FRLock, FWLock, FSem]);
 end;
 
@@ -90,6 +95,7 @@ begin
   {$ENDIF}
 end;
 
+{ the threads of the parent do not exist in the child }
 procedure TMpQueue.AfterFork;
 begin
   Debug('Queue._after_fork()');
@@ -98,6 +104,7 @@ end;
 
 procedure TMpQueue.Reset;
 begin
+  { not freed before, as it belongs to the parent }
   FNotEmptyLock := TThrLock.Create;
   FNotEmpty := TThrCondition.Create(FNotEmptyLock);
   FBuffer := nil;
@@ -118,6 +125,7 @@ end;
 
 procedure TMpQueue.Append(const V: TPickleValue);
 begin
+  { the feeder pickles it later }
   SetLength(FBuffer, Length(FBuffer) + 1);
   { An object may be freed before the feeder comes to it. If it cannot be
     pickled, the feeder reports that. }
@@ -136,6 +144,7 @@ begin
   if not Result then
     Exit;
   V := FBuffer[FHead];
+  { let go of the value, the array itself stays for now }
   FBuffer[FHead] := PickleNone;
   Inc(FHead);
   if FHead = Length(FBuffer) then
@@ -143,6 +152,7 @@ begin
     FBuffer := nil;
     FHead := 0;
   end
+  { cut off the used part now and then }
   else if (FHead > 1000) and (FHead * 2 > Length(FBuffer)) then
   begin
     FBuffer := Copy(FBuffer, FHead, Length(FBuffer) - FHead);
@@ -154,10 +164,12 @@ procedure TMpQueue.Put(const V: TPickleValue; Block: Boolean;
   Timeout: Double);
 begin
   CheckOpen;
+  { no free place }
   if not FSem.Acquire(Block, Timeout) then
     raise EMpFull.Create('');
   FNotEmpty.Acquire;
   try
+    { only a process that puts something needs the thread }
     if FFeeder = nil then
       StartThread;
     Append(V);
@@ -182,16 +194,19 @@ begin
   begin
     FRLock.Acquire;
     try
+      { one message, and no other process in between }
       Data := FReader.RecvBytes;
     finally
       FRLock.Release;
     end;
+    { a place is free again }
     FSem.Release;
   end
   else
   begin
     Deadline := 0;
     if Block then
+      { the time for the lock counts too }
       Deadline := MonoTime + Timeout;
     if not FRLock.Acquire(Block, Timeout) then
       raise EMpEmpty.Create('');
@@ -208,6 +223,7 @@ begin
       FRLock.Release;
     end;
   end;
+  { outside of the lock, as this can take time }
   Result := MpLoads(Data);
 end;
 
@@ -218,6 +234,7 @@ end;
 
 function TMpQueue.QSize: Integer;
 begin
+  { full size minus the free places }
   Result := FMaxSize - FSem.GetValue;
 end;
 
@@ -235,8 +252,10 @@ procedure TMpQueue.Close;
 var
   F: TFinalizer;
 begin
+  { no more puts from here }
   FClosed := True;
   F := TFinalizer(FCloser);
+  { so a second call does nothing }
   FCloser := nil;
   if F <> nil then
     F.Call;
@@ -263,6 +282,7 @@ begin
   FJoinCancelled := True;
   F := TFinalizer(FJoiner);
   FJoiner := nil;
+  { after this the process does not wait for the thread }
   if F <> nil then
     F.Cancel;
 end;
@@ -278,6 +298,7 @@ begin
   try
     FFeeder.Start;
   except
+    { a later Put can try again }
     FreeAndNil(FFeeder);
     raise;
   end;
@@ -285,6 +306,7 @@ begin
   { so that all is sent before the process ends }
   if not FJoinCancelled then
     FJoiner := TFinalizer.Create(@FinalJoin, -5);
+  { a higher number, so it runs before the join }
   FCloser := TFinalizer.Create(@FinalClose, 10);
 end;
 
@@ -300,6 +322,7 @@ begin
   Debug('telling queue thread to quit');
   FNotEmpty.Acquire;
   try
+    { the thread ends when the buffer is empty }
     FSentinel := True;
     FNotEmpty.Notify;
   finally
@@ -329,6 +352,7 @@ begin
     try
       FNotEmpty.Acquire;
       try
+        { a value, or the sign to stop when none is left }
         repeat
           Got := Next(V);
           if Got or FSentinel then
@@ -338,6 +362,7 @@ begin
       finally
         FNotEmpty.Release;
       end;
+      { stop, and all has been sent }
       if not Got then
       begin
         Debug('feeder thread got sentinel -- exiting');
@@ -345,6 +370,7 @@ begin
         FWriter.Close;
         Exit;
       end;
+      { outside of the lock, so Put need not wait }
       Data := MpDumps(V);
       if FWLock <> nil then
         FWLock.Acquire;
@@ -357,6 +383,7 @@ begin
     except
       on E: Exception do
       begin
+        { the process ends, so nobody can use the message }
         if Exiting then
         begin
           Info('error in queue thread: ' + E.Message);
@@ -374,7 +401,9 @@ end;
 
 constructor TMpJoinableQueue.Create(AMaxSize: Integer; ACtx: TMpContext);
 begin
+  { on top of the plain queue }
   inherited Create(AMaxSize, ACtx);
+  { counts the values that are not done yet }
   FUnfinished := TMpSemaphore.Create(0, ACtx);
   FCond := TMpCondition.Create(nil, ACtx);
 end;
@@ -401,6 +430,7 @@ end;
 procedure TMpJoinableQueue.SetState(const State: TPickleValue);
 begin
   inherited SetState(State);
+  { the first six belong to the plain queue }
   FCond := TMpCondition(MpObj(State.Items[6]));
   FUnfinished := TMpSemaphore(MpObj(State.Items[7]));
 end;
@@ -411,6 +441,7 @@ begin
   CheckOpen;
   if not FSem.Acquire(Block, Timeout) then
     raise EMpFull.Create('');
+  { always in this order, else two processes could block }
   FNotEmpty.Acquire;
   try
     FCond.Acquire;
@@ -418,6 +449,7 @@ begin
       if FFeeder = nil then
         StartThread;
       Append(V);
+      { one more that is not done }
       FUnfinished.Release;
       FNotEmpty.Notify;
     finally
@@ -432,8 +464,10 @@ procedure TMpJoinableQueue.TaskDone;
 begin
   FCond.Acquire;
   try
+    { below 0 there is nothing to be done }
     if not FUnfinished.Acquire(False) then
       raise EPyValueError.Create('task_done() called too many times');
+    { that was the last one }
     if FUnfinished.IsZero then
       FCond.NotifyAll;
   finally
@@ -445,6 +479,7 @@ procedure TMpJoinableQueue.Join;
 begin
   FCond.Acquire;
   try
+    { nothing to wait for }
     if not FUnfinished.IsZero then
       FCond.Wait;
   finally
@@ -504,6 +539,7 @@ end;
 
 function TMpSimpleQueue.Empty: Boolean;
 begin
+  { looks without taking anything }
   Result := not FReader.Poll;
 end;
 
@@ -513,10 +549,12 @@ var
 begin
   FRLock.Acquire;
   try
+    { one message, and no other process in between }
     Data := FReader.RecvBytes;
   finally
     FRLock.Release;
   end;
+  { outside of the lock, as this can take time }
   Result := MpLoads(Data);
 end;
 
@@ -524,6 +562,7 @@ procedure TMpSimpleQueue.Put(const V: TPickleValue);
 var
   Data: TByteArray;
 begin
+  { before the lock, as this can take time }
   Data := MpDumps(V);
   if FWLock <> nil then
     FWLock.Acquire;

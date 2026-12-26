@@ -179,12 +179,14 @@ var
 begin
   Result := 0;
   for I := 1 to Length(S) do
+    { not the bytes: following bytes do not count }
     if (Ord(S[I]) and $C0) <> $80 then
       Inc(Result);
 end;
 
 function Truthy(const S: TXmlStr): Boolean;
 begin
+  { there, and not empty }
   Result := S.Has and (S.S <> '');
 end;
 
@@ -227,6 +229,7 @@ begin
   I := IndexOf(Key);
   if I < 0 then
   begin
+    { the key can be None }
     if Key.Has then
       raise EPyKeyError.Create(PythonReprStr(Key.S))
     else
@@ -238,6 +241,7 @@ end;
 function TNsDict.Copy: TNsDict;
 begin
   Result := TNsDict.Create;
+  { dynamic arrays are shared, so copy them }
   Result.Keys := System.Copy(Keys);
   Result.Values := System.Copy(Values);
 end;
@@ -254,12 +258,15 @@ begin
   inherited Create;
   FCells := TObjectList.Create(True);
   DocumentFactory := ADocumentFactory;
+  { an empty cell, whose Next is the first event }
   FirstEvent := TPullCell.Create;
   FCells.Add(FirstEvent);
   LastEvent := FirstEvent;
+  { the elements that are open }
   ElementStack := TFPList.Create;
   FNsContexts := TObjectList.Create(True);
   FCurrentContext := TNsDict.Create;
+  { this prefix is always known }
   FCurrentContext.Put(XStr(XML_NAMESPACE), XStr('xml'));
   FNsContexts.Add(FCurrentContext);
   FPendingEvents := TFPList.Create;
@@ -280,6 +287,7 @@ function TPullDOM.NewCell(const Token: string; Node: TDomNode): TPullCell;
 begin
   Result := TPullCell.Create;
   FCells.Add(Result);
+  { the first cell has none }
   Result.HasEvent := True;
   Result.Event.Token := Token;
   Result.Event.Node := Node;
@@ -287,6 +295,7 @@ end;
 
 procedure TPullDOM.Append(Cell: TPullCell);
 begin
+  { at the end of the chain }
   LastEvent.Next := Cell;
   LastEvent := Cell;
 end;
@@ -319,9 +328,11 @@ begin
   FXmlnsAttrs[N].Value := Uri;
   { self._ns_contexts.append(self._current_context.copy()): the copy is
     what endPrefixMapping restores, and the current dict changes }
+  { the current one always stays the last in the list }
   FNsContexts.Add(FCurrentContext.Copy);
   FNsContexts.Exchange(FNsContexts.Count - 1, FNsContexts.Count - 2);
   if Truthy(Prefix) then
+    { an empty prefix is the same as none }
     P := Prefix
   else
     P := XNone;
@@ -336,6 +347,7 @@ begin
   if FNsContexts.Count < 2 then
     raise EPyIndexError.Create('pop from empty list');
   Popped := TNsDict(FNsContexts[FNsContexts.Count - 2]);
+  { the list owns it, so it is freed here }
   FNsContexts.Delete(FNsContexts.Count - 1);
   FCurrentContext := Popped;
 end;
@@ -357,8 +369,10 @@ var
 begin
   Names := Attrs.Keys;
   SetLength(Vals, Length(Names));
+  { a copy, as more can be added }
   for I := 0 to High(Names) do
     Vals[I] := XStr(Attrs.GetValue(Names[I]));
+  { the namespaces of this element become attributes too }
   if FHasXmlnsAttrs then
   begin
     for I := 0 to High(FXmlnsAttrs) do
@@ -367,6 +381,7 @@ begin
       Key.Local := FXmlnsAttrs[I].Name;
       Found := False;
       for J := 0 to High(Names) do
+        { the same name again gets the new value }
         if SameKey(Names[J].Uri, Key.Uri) and (Names[J].Local = Key.Local)
         then
         begin
@@ -382,10 +397,12 @@ begin
         Vals[N] := FXmlnsAttrs[I].Value;
       end;
     end;
+    { they only belong to this element }
     FXmlnsAttrs := nil;
   end;
   if Truthy(Name.Uri) then
   begin
+    { build the name from the prefix that is in use }
     if not QName.Has then
     begin
       Prefix := FCurrentContext.Get(Name.Uri);
@@ -396,6 +413,7 @@ begin
     end
     else
       TagName := QName.S;
+    { the first element makes the document }
     if Document <> nil then
       Node := Document.CreateElementNS(Name.Uri, TagName)
     else
@@ -410,6 +428,7 @@ begin
   begin
     if SameKey(Names[I].Uri, XStr(xmlns_uri)) then
     begin
+      { without a prefix }
       if Names[I].Local = 'xmlns' then
         AQName := Names[I].Local
       else
@@ -432,15 +451,18 @@ begin
       Attr := Document.CreateAttribute(Names[I].Local);
       Node.SetAttributeNode(Attr);
     end;
+    { the value comes last, for all three kinds }
     Attr.NodeValue := Vals[I];
   end;
 
   Append(NewCell(EVT_START_ELEMENT, Node));
+  { open until its end comes }
   Push(Node);
 end;
 
 procedure TPullDOM.EndElementNS(const Name: TSaxName; const QName: TXmlStr);
 begin
+  { the same node as at its start }
   Append(NewCell(EVT_END_ELEMENT, Pop));
 end;
 
@@ -477,6 +499,7 @@ var
 begin
   if Document <> nil then
     Append(NewCell(EVT_COMMENT, Document.CreateComment(S)))
+  { no document yet, so keep it until there is one }
   else
   begin
     Cell := NewCell(EVT_COMMENT, nil);
@@ -527,12 +550,15 @@ var
   I: Integer;
   E: TPullCell;
 begin
+  { also makes the first element }
   Node := DocumentFactory.CreateDocument(Uri, XStr(TagName), nil);
   FOwnedDocument.Free;
   FOwnedDocument := Node;
   Document := Node;
+  { this event must come first }
   Append(NewCell(EVT_START_DOCUMENT, Node));
   Push(Node);
+  { what came before the first element }
   for I := 0 to FPendingEvents.Count - 1 do
   begin
     E := TPullCell(FPendingEvents[I]);
@@ -547,12 +573,14 @@ begin
     LastEvent := E;
   end;
   FPendingEvents.Clear;
+  { from now on nothing is kept any more }
   FPendingNone := True;
   Result := Node.FirstChild;
 end;
 
 procedure TPullDOM.EndDocument;
 begin
+  { LastEvent stays where it is, as in Python }
   LastEvent.Next := NewCell(EVT_END_DOCUMENT, Document);
   Pop;
 end;
@@ -610,6 +638,7 @@ end;
 procedure TDOMEventStream.Reset;
 begin
   if PullDom <> nil then
+    { its nodes may still be in use }
     FOldPullDoms.Add(PullDom);
   PullDom := TPullDOM.Create;
   Parser.SetFeature(feature_namespaces, True);
@@ -627,16 +656,20 @@ var
   Got: Boolean;
   Parents: TFPList;
 begin
+  { the first event behind the start of Node }
   Got := GetEvent(Event);
   Parents := TFPList.Create;
   try
     Parents.Add(Node);
     while Got do
     begin
+      { the end of Node itself }
       if Event.Node = Node then
         Exit;
+      { the end of an element is no new node }
       if Event.Token <> EVT_END_ELEMENT then
         TDomNode(Parents[Parents.Count - 1]).AppendChild(Event.Node);
+      { what follows lies in it }
       if Event.Token = EVT_START_ELEMENT then
         Parents.Add(Event.Node)
       else if Event.Token = EVT_END_ELEMENT then
@@ -655,17 +688,21 @@ var
 begin
   Event.Token := '';
   Event.Node := nil;
+  { all was read before, so only hand it out }
   if FEmit then
     Exit(Emit(Event));
   if FSlurp then
     Exit(Slurp(Event));
+  { the chain was used up, so start a new one }
   if PullDom.FirstEvent.Next = nil then
     PullDom.LastEvent := PullDom.FirstEvent;
+  { read on until there is an event }
   while PullDom.FirstEvent.Next = nil do
   begin
     if Stream is TTextIOBase then
     begin
       Text := TTextIOBase(Stream).Read(BufSize);
+      { the end of the stream }
       if Text = '' then
       begin
         TIncrementalParser(Parser).Close;
@@ -684,6 +721,7 @@ begin
       TIncrementalParser(Parser).FeedBytes(BytesToRaw(Bytes));
     end;
   end;
+  { take the first one out of the chain }
   Event := PullDom.FirstEvent.Next.Event;
   PullDom.FirstEvent.Next := PullDom.FirstEvent.Next.Next;
   Result := True;
@@ -691,6 +729,7 @@ end;
 
 function TDOMEventStream.Slurp(out Event: TPullEvent): Boolean;
 begin
+  { all at once, as this parser cannot stop }
   Parser.Parse(Stream);
   FEmit := True;
   Result := Emit(Event);
@@ -709,6 +748,7 @@ procedure TDOMEventStream.Clear;
 begin
   PullDom.Clear;
   if FOwnsParser then
+    { only what this object made or was given to keep }
     Parser.Free;
   Parser := nil;
   if FOwnsStream then
@@ -727,6 +767,7 @@ var
 begin
   inherited StartElementNS(Name, QName, Attrs);
   CurNode := TDomNode(ElementStack[ElementStack.Count - 1]);
+  { the one below is its parent }
   ParentNode := TDomNode(ElementStack[ElementStack.Count - 2]);
   ParentNode.AppendChild(CurNode);
 end;
@@ -747,6 +788,7 @@ begin
   if not P.LastEvent.HasEvent then
     raise EPyTypeError.Create('''NoneType'' object is not subscriptable');
   Result := P.LastEvent.Event.Node;
+{ the node that the call above has just made }
 end;
 
 procedure TSAX2DOM.ProcessingInstruction(const Target, Data: string);
@@ -774,6 +816,7 @@ function Parse(Stream: TIOBase; Parser: TXMLReader; BufSize: Integer):
 var
   Owns: Boolean;
 begin
+  { 0 stands for the usual size }
   if BufSize = 0 then
     BufSize := default_bufsize;
   Owns := Parser = nil;
@@ -796,6 +839,7 @@ begin
     if Owns then
       Parser := MakeParser;
   except
+    { nobody else would free it }
     Stream.Free;
     raise;
   end;
