@@ -1059,7 +1059,7 @@ end;
 function TConfigurator.CfgConvert(const Value: string): TLogCfgValue;
 var
   Rest, Idx: string;
-  M: TReMatch;
+  M, Digits: TReMatch;
   D: TLogCfgValue;
   N: Int64;
 begin
@@ -1078,37 +1078,39 @@ begin
   while Rest <> '' do
   begin
     M := FDotPattern.Match(Rest);
-    if M <> nil then
-      D := Item(D, M.Group(1))
-    else
-    begin
-      M := FIndexPattern.Match(Rest);
+    try
       if M <> nil then
+        D := Item(D, M.Group(1))
+      else
       begin
-        { what stands in the brackets }
-        Idx := M.Group(1);
-        { digits alone count as a number }
-        if FDigitPattern.Match(Idx) = nil then
-          D := Item(D, Idx)
-        else
+        M := FIndexPattern.Match(Rest);
+        if M <> nil then
         begin
-          N := StrToInt64(Idx);
-          if D.Kind = lcDict then
-            D := Item(D, Idx)   { d[n] raises KeyError(n): str is the digits }
+          { what stands in the brackets }
+          Idx := M.Group(1);
+          { digits alone count as a number }
+          Digits := FDigitPattern.Match(Idx);
+          if Digits = nil then
+            D := Item(D, Idx)
           else
-            D := ItemAt(D, N);
+          begin
+            Digits.Free;
+            N := StrToInt64(Idx);
+            if D.Kind = lcDict then
+              D := Item(D, Idx)   { d[n] raises KeyError(n): str is the digits }
+            else
+              D := ItemAt(D, N);
+          end;
         end;
       end;
-    end;
-    if M <> nil then
-    begin
+      if M = nil then
+        PyRaise('ValueError', 'Unable to convert ' + PythonReprStr(Value) +
+          ' at ' + PythonReprStr(Rest));
       { go on behind the part that was used }
       Rest := Copy(Rest, MatchEnd(M) + 1, MaxInt);
+    finally
       M.Free;
-    end
-    else
-      PyRaise('ValueError', 'Unable to convert ' + PythonReprStr(Value) +
-        ' at ' + PythonReprStr(Rest));
+    end;
   end;
   Result := D;
 end;
@@ -2393,6 +2395,22 @@ begin
   end;
 end;
 
+{ the UTF-8 bytes of a code point. A surrogate gives three bytes, as it does
+  elsewhere in these units }
+function Utf8OfCp(Cp: LongInt): string;
+begin
+  if Cp < $80 then
+    Result := Chr(Cp)
+  else if Cp < $800 then
+    Result := Chr($C0 or (Cp shr 6)) + Chr($80 or (Cp and $3F))
+  else if Cp < $10000 then
+    Result := Chr($E0 or (Cp shr 12)) + Chr($80 or ((Cp shr 6) and $3F)) +
+      Chr($80 or (Cp and $3F))
+  else
+    Result := Chr($F0 or (Cp shr 18)) + Chr($80 or ((Cp shr 12) and $3F)) +
+      Chr($80 or ((Cp shr 6) and $3F)) + Chr($80 or (Cp and $3F));
+end;
+
 function TEvaluator.ParseString: TLogCfgValue;
 var
   Q, C: Char;
@@ -2440,9 +2458,10 @@ begin
             Hex := Copy(S, P, Len);
             Inc(P, Len);
             Cp := StrToIntDef('$' + Hex, -1);
-            if (Length(Hex) <> Len) or (Cp < 0) then
+            { there is no character beyond U+10FFFF }
+            if (Length(Hex) <> Len) or (Cp < 0) or (Cp > $10FFFF) then
               PyRaise('SyntaxError', 'invalid escape sequence');
-            R := R + UTF8Encode(UnicodeString(WideChar(Cp)));
+            R := R + Utf8OfCp(Cp);
           end;
       else
         { an unknown escape stays as it is }
