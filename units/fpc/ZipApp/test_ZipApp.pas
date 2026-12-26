@@ -118,6 +118,8 @@ begin
     end;
 end;
 
+{$ENDIF}
+
 procedure ZaDeleteTree(const Dir: string);
 var
   SR: TSearchRec;
@@ -138,6 +140,7 @@ begin
   RemoveDir(Dir);
 end;
 
+{$IFDEF UNIX}
 { links in the source, as CPython 3.12.13 treats them }
 procedure TestLinks(const Dir: string);
 var
