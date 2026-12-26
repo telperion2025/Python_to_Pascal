@@ -17,7 +17,10 @@ unit OsPopen;
       code times 256 as in Python, so a command that was ended by a signal
       gives a number below 0.
     - Freeing the object closes it, as the end of a with block does in
-      Python. Errors of this are not raised; call Close to see them. }
+      Python. Errors of this are not raised; call Close to see them.
+    - On Windows a descriptor of Os belongs to the C library, and a file of
+      PyIO has a handle of Windows. FdOpen gives the file a second handle of
+      the open file, and closes the descriptor if CloseFd is True. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -63,7 +66,12 @@ function FdOpen(Fd: PtrInt; const Mode: string = 'r';
 implementation
 
 uses
-  StringX;
+  {$IFDEF WINDOWS}Windows, Os,{$ENDIF} StringX;
+
+{$IFDEF WINDOWS}
+function crt_get_osfhandle(Fd: Integer): PtrInt; cdecl;
+  external 'msvcrt.dll' name '_get_osfhandle';
+{$ENDIF}
 
 constructor TOsPipe.Create(AStream: TTextIOBase; AProc: TPopen);
 begin
@@ -152,9 +160,41 @@ end;
 
 function FdOpen(Fd: PtrInt; const Mode: string; Buffering: Integer;
   const Encoding, Errors, Newline: string; CloseFd: Boolean): TIOBase;
+{$IFDEF WINDOWS}
+const
+  { a number that is never a handle }
+  NoHandle = $7FFFFFFC;
+var
+  Mine: THandle;
+  Old: PtrInt;
+{$ENDIF}
 begin
+  {$IFDEF WINDOWS}
+  Mine := NoHandle;
+  Old := crt_get_osfhandle(Fd);
+  { both handles have the same position in the file }
+  if (Old <> -1) and not Windows.DuplicateHandle(Windows.GetCurrentProcess,
+    THandle(Old), Windows.GetCurrentProcess, @Mine, 0, False,
+    DUPLICATE_SAME_ACCESS) then
+    { DOWNPORT: raise -> error code }
+    raise PyErrors.PyWindowsError(Windows.GetLastError);
+  try
+    { for a descriptor that is not open, this raises the error of an invalid
+      handle, after it has looked at the mode }
+    Result := PyIO.IoOpenFd(PtrInt(Mine), Mode, Buffering, Encoding, Errors,
+      Newline, True);
+  except
+    { the descriptor stays open, as in Python }
+    if Old <> -1 then
+      Windows.CloseHandle(Mine);
+    raise;
+  end;
+  if CloseFd then
+    Os.OsClose(Fd);
+  {$ELSE}
   Result := PyIO.IoOpenFd(Fd, Mode, Buffering, Encoding, Errors, Newline,
     CloseFd);
+  {$ENDIF}
 end;
 
 end.

@@ -154,6 +154,26 @@ begin
   end;
 end;
 
+{ the answer in the goldens, or the one of Windows where that is another }
+function Expected(const Step: TStep): string;
+{$IFDEF WINDOWS}
+const
+  ERROR_INVALID_HANDLE = 6;
+var
+  E: EPyOSError;
+{$ENDIF}
+begin
+  Result := Step.Res;
+  {$IFDEF WINDOWS}
+  if Step.Op = 'fdopenbad|r' then
+  begin
+    E := PyErrors.PyWindowsError(ERROR_INVALID_HANDLE);
+    Result := 'ERR ' + E.PyName + ': ' + E.Message;
+    E.Free;
+  end;
+  {$ENDIF}
+end;
+
 procedure Play(const Steps: array of TStep; UnixShell: Boolean);
 var
   I: Integer;
@@ -177,7 +197,7 @@ begin
       Continue;
     end;
     if not Skip then
-      TestKit.CheckStr(Steps[I].Res, RunStep(Steps[I].Op),
+      TestKit.CheckStr(Expected(Steps[I]), RunStep(Steps[I].Op),
         Format('step %d: %s', [I, Steps[I].Op]));
   end;
   FreeAndNil(Pipe);
@@ -189,7 +209,7 @@ end;
 procedure TestShell;
 var
   P: TOsPipe;
-  Expected: Int64;
+  Status: Int64;
 begin
   P := OsPopen.POpen('echo hello');
   TestKit.CheckStr('hello'#10, P.Read, 'what echo prints');
@@ -197,11 +217,11 @@ begin
   P.Free;
   P := OsPopen.POpen('exit 3');
   { Windows gives the code itself }
-  Expected := 3;
+  Status := 3;
   {$IFNDEF WINDOWS}
-  Expected := 3 * 256;
+  Status := 3 * 256;
   {$ENDIF}
-  TestKit.CheckInt64(Expected, P.Close, 'the end of exit 3');
+  TestKit.CheckInt64(Status, P.Close, 'the end of exit 3');
   P.Free;
   { without Close }
   P := OsPopen.POpen('echo hello');

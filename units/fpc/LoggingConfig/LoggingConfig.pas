@@ -48,7 +48,11 @@ unit LoggingConfig;
     configured handler that no logger holds whenever the collector frees
     it; here such a handler stays registered (getHandlerByName finds it)
     until the next configuration clears the registry.
-  - listen() and stopListening() (a socket server) are not ported.
+  - listen() and stopListening() are in the unit LoggingListen, so that a
+    program that only reads configurations does not get the network units.
+  - Only one thread at a time makes a configuration. A program that builds
+    TLogCfgValue nodes itself while another thread can make one does so
+    between LogConfigAcquire and LogConfigRelease.
 
   Verification: 908 CPython 3.12.13 sessions
   (src/logging_config_goldens.py) of dictConfig and fileConfig over
@@ -163,6 +167,13 @@ procedure LogFileConfig(const FName: string; const DefaultNames,
   const Encoding: string = ''); overload;
 procedure LogFileConfig(const FName: string;
   DisableExistingLoggers: Boolean = True); overload;
+{ fileConfig of an open file: Text is what is in it }
+procedure LogFileConfigText(const Text: string; const DefaultNames,
+  DefaultValues: TStringArray; DisableExistingLoggers: Boolean = True);
+
+{ the lock that a configuration holds; a thread can take it more than once }
+procedure LogConfigAcquire;
+procedure LogConfigRelease;
 
 implementation
 
@@ -219,6 +230,19 @@ var
   FPoolCount: Integer = 0;
   FPoolLock: TRTLCriticalSection;
   FKeepFrom: Integer = 0;    { nodes below this index are registry nodes }
+  { held for a whole configuration: it frees all nodes that are newer than
+    its first one, whoever made them }
+  FConfigLock: TRTLCriticalSection;
+
+procedure LogConfigAcquire;
+begin
+  EnterCriticalSection(FConfigLock);
+end;
+
+procedure LogConfigRelease;
+begin
+  LeaveCriticalSection(FConfigLock);
+end;
 
 function NewNode(AKind: TLogCfgKind): TLogCfgValue;
 begin
@@ -2143,19 +2167,24 @@ var
   C: TConfigurator;
   Mark: Integer;
 begin
-  { all nodes from here on belong to this configuration }
-  Mark := PoolMark;
-  C := TConfigurator.Create;
+  LogConfigAcquire;
   try
-    C.Config := Config;
+    { all nodes from here on belong to this configuration }
+    Mark := PoolMark;
+    C := TConfigurator.Create;
     try
-      C.Configure;
+      C.Config := Config;
+      try
+        C.Configure;
+      finally
+        { also after an error, as some objects are made already }
+        OwnObjects(Mark);
+      end;
     finally
-      { also after an error, as some objects are made already }
-      OwnObjects(Mark);
+      C.Free;
     end;
   finally
-    C.Free;
+    LogConfigRelease;
   end;
 end;
 
@@ -2163,12 +2192,17 @@ procedure LogDictConfig(const Config: TJsonValue);
 var
   Mark: Integer;
 begin
-  Mark := PoolMark;
+  LogConfigAcquire;
   try
-    LogDictConfig(LogCfgFromJson(Config));
+    Mark := PoolMark;
+    try
+      LogDictConfig(LogCfgFromJson(Config));
+    finally
+      { the tree itself is not needed any more }
+      PoolRelease(Mark);
+    end;
   finally
-    { the tree itself is not needed any more }
-    PoolRelease(Mark);
+    LogConfigRelease;
   end;
 end;
 
@@ -2851,9 +2885,11 @@ begin
   end;
 end;
 
-procedure LogFileConfig(const FName: string; const DefaultNames,
-  DefaultValues: TStringArray; DisableExistingLoggers: Boolean;
-  const Encoding: string);
+{ Source is the text of an open file, or the name of a file. Shown is what
+  Python shows of it in a message. }
+procedure ApplyFileConfig(const Source, Shown: string; IsText: Boolean;
+  const DefaultNames, DefaultValues: TStringArray;
+  DisableExistingLoggers: Boolean);
 var
   Cp: TConfigParser;
   Mark: Integer;
@@ -2861,11 +2897,6 @@ var
   FObjs, HObjs: TLogCfgValueArray;
   Names: TStringArray;
 begin
-  { tell these two apart from a file with mistakes }
-  if not FileExists(FName) then
-    PyRaise('FileNotFoundError', FName + ' doesn''t exist')
-  else if FileSizeOf(FName) = 0 then
-    PyRaise('RuntimeError', FName + ' is an empty file');
   Mark := PoolMark;
   Cp := TConfigParser.Create;
   try
@@ -2874,12 +2905,17 @@ begin
         if DefaultNames <> nil then
           { values that can be used in all sections }
           Cp.ReadDictSection('DEFAULT', DefaultNames, DefaultValues);
-        SetLength(Names, 1);
-        Names[0] := FName;
-        Cp.ReadFiles(Names);
+        if IsText then
+          Cp.ReadString(Source, '<???>')
+        else
+        begin
+          SetLength(Names, 1);
+          Names[0] := Source;
+          Cp.ReadFiles(Names);
+        end;
       except
         on E: EParsingError do
-          PyRaise('RuntimeError', FName + ' is invalid: ' + E.Message);
+          PyRaise('RuntimeError', Shown + ' is invalid: ' + E.Message);
       end;
       try
         { read these before the old handlers are closed }
@@ -2898,6 +2934,37 @@ begin
   finally
     Cp.Free;
     PoolRelease(Mark);
+  end;
+end;
+
+procedure LogFileConfig(const FName: string; const DefaultNames,
+  DefaultValues: TStringArray; DisableExistingLoggers: Boolean;
+  const Encoding: string);
+begin
+  { tell these two apart from a file with mistakes }
+  if not FileExists(FName) then
+    PyRaise('FileNotFoundError', FName + ' doesn''t exist')
+  else if FileSizeOf(FName) = 0 then
+    PyRaise('RuntimeError', FName + ' is an empty file');
+  LogConfigAcquire;
+  try
+    ApplyFileConfig(FName, FName, False, DefaultNames, DefaultValues,
+      DisableExistingLoggers);
+  finally
+    LogConfigRelease;
+  end;
+end;
+
+procedure LogFileConfigText(const Text: string; const DefaultNames,
+  DefaultValues: TStringArray; DisableExistingLoggers: Boolean);
+begin
+  LogConfigAcquire;
+  try
+    { without the address that Python shows }
+    ApplyFileConfig(Text, '<_io.StringIO object>', True, DefaultNames,
+      DefaultValues, DisableExistingLoggers);
+  finally
+    LogConfigRelease;
   end;
 end;
 
@@ -3228,6 +3295,7 @@ end;
 initialization
   { the patterns are used by all configurations }
   InitCriticalSection(FPoolLock);
+  InitCriticalSection(FConfigLock);
   FIdentifier := TRePattern.Create('^[a-z_][a-z0-9_]*$', RE_IGNORECASE);
   FConvertPattern := TRePattern.Create('^(?P<prefix>[a-z]+)://(?P<suffix>.*)$', 0);
   FWordPattern := TRePattern.Create('^\s*(\w+)\s*', 0);
@@ -3247,4 +3315,5 @@ finalization
   FreeAndNil(FIndexPattern);
   FreeAndNil(FDigitPattern);
   DoneCriticalSection(FPoolLock);
+  DoneCriticalSection(FConfigLock);
 end.
