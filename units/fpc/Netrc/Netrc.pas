@@ -15,9 +15,10 @@ unit Netrc;
     for missing parts).
   - The default ~/.netrc path uses HOME via SysUtils; the
     POSIX security check runs for the default file only.
-  - No UTF-8-decode fallback: file bytes are used as-is
-    (CPython retries with the locale encoding on decode
-    errors; observable only for non-UTF-8 files).
+  - A file that is not UTF-8 is read again in the encoding of
+    the locale (PyIO.DefaultEncoding), as in CPython; when it
+    is not in that either, the error is the
+    ECodecsUnicodeDecodeError of the Codecs unit.
   - Missing files raise ENetrcError with an errno-style
     message instead of OSError.
   - Pascal-ergonomic addition: TNetrc.CreateFromText parses
@@ -83,10 +84,11 @@ type
 
 implementation
 
-{$IFDEF UNIX}
 uses
-  BaseUnix, UnixType, PyErrors, PwdX;
+{$IFDEF UNIX}
+  BaseUnix, UnixType, PyErrors, PwdX,
 {$ENDIF}
+  Codecs, PyIO;
 
 { ---- helpers ---- }
 
@@ -119,9 +121,10 @@ end;
 function ReadWholeFile(const FileName: string): string;
 var
   FS: TFileStream;
-  Bytes: array of Byte;
+  Bytes: TByteArray;
   N: Integer;
 begin
+  Bytes := nil;
   FS := TFileStream.Create(FileName, fmOpenRead);
   try
     SetLength(Bytes, FS.Size);
@@ -133,9 +136,12 @@ begin
   finally
     FS.Free;
   end;
-  SetLength(Result, Length(Bytes));
-  if Length(Bytes) > 0 then
-    Move(Bytes[0], Result[1], Length(Bytes));
+  try
+    Result := Codecs.CodecDecodeBytes(Bytes, 'utf-8');
+  except
+    on ECodecsUnicodeDecodeError do
+      Result := Codecs.CodecDecodeBytes(Bytes, PyIO.DefaultEncoding);
+  end;
   Result := UniversalNewlines(Result);
 end;
 

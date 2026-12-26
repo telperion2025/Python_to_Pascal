@@ -8,7 +8,7 @@ program test_Netrc;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, PyTypes, TestKit, Netrc, Tempfile
+  SysUtils, Classes, PyTypes, Codecs, TestKit, Netrc, Tempfile
   {$IFDEF UNIX}, BaseUnix{$ENDIF};
 
 var
@@ -75,6 +75,47 @@ begin
   CheckStr(ExpAccount, A, What + ' account');
   CheckStr(ExpPassword, P, What + ' password');
 end;
+
+{$IFDEF UNIX}
+var
+  { the environment after setenv, which may have moved it }
+  c_environ: PPChar; external name 'environ';
+
+{ A file in Latin-1: read in the encoding of the locale, and an error where
+  that is UTF-8 too. The answers are CPython 3.12.13's. }
+procedure TestLocale;
+var
+  Path, Old: string;
+begin
+  Old := GetEnvironmentVariable('LC_ALL');
+  Path := WriteRawScratch('latin',
+    'machine m login caf'#$E9' password p'#13#10);
+  libc_setenv('LC_ALL', 'en_US.ISO-8859-1', 1);
+  System.envp := c_environ;
+  N := TNetrc.CreateFromFile(Path);
+  CheckAuth('m', 'caf'#$C3#$A9, '', 'p', 'a file in the locale''s encoding');
+  N.Free;
+  libc_setenv('LC_ALL', 'en_US.UTF-8', 1);
+  System.envp := c_environ;
+  Caught := False;
+  try
+    N := TNetrc.CreateFromFile(Path);
+  except
+    on Ex: ECodecsUnicodeDecodeError do
+    begin
+      Caught := True;
+      CheckStr('''utf-8'' codec can''t decode byte 0xe9 in position 19: ' +
+        'invalid continuation byte', Ex.Message, 'the error');
+    end;
+  end;
+  Check(Caught, 'neither UTF-8 nor the locale''s encoding');
+  if Old <> '' then
+    libc_setenv('LC_ALL', Old, 1)
+  else
+    libc_unsetenv('LC_ALL');
+  System.envp := c_environ;
+end;
+{$ENDIF}
 
 begin
   Scratch := IncludeTrailingPathDelimiter(GetTempDir) +
@@ -286,6 +327,7 @@ begin
   N := TNetrc.CreateDefault;
   CheckAuth('m', 'anonymous', '', 'p', 'anonymous ok');
   N.Free;
+  TestLocale;
   if OldHome <> '' then
     libc_setenv('HOME', OldHome, 1)
   else

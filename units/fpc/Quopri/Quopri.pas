@@ -21,8 +21,10 @@ unit Quopri;
       the stream forms encode/decode map to EncodeStream/
       DecodeStream over StreamX byte streams (read-all, transform,
       write - matching the C path's read-all behavior).
-    - binascii's istext=False encode mode is not exposed (quopri
-      never uses it); quote()/needsquoting() take a Byte instead
+    - binascii's istext=False encode mode, which quopri never uses,
+      is B2aQp of the Binascii unit.
+    - The command line "python -m quopri" is QuopriMain, or
+      QuopriOutput over TStream. quote()/needsquoting() take a Byte instead
       of a one-byte bytes object. }
 
 {$mode objfpc}{$H+}
@@ -31,7 +33,7 @@ unit Quopri;
 interface
 
 uses
-  SysUtils, PyTypes, StreamX;
+  SysUtils, Classes, PyTypes, StreamX;
 
 const
   MaxLineSize = 76;
@@ -51,7 +53,19 @@ procedure EncodeStream(var Input, Output: TByteStream;
 procedure DecodeStream(var Input, Output: TByteStream;
   Header: Boolean = False);
 
+{ main(), the command line: encodes or decodes the files of Args, or Input,
+  to Output. ErrorText is what goes to standard error, and the result the
+  exit status. }
+function QuopriOutput(const Args: array of string; Input, Output: TStream;
+  out ErrorText: string): Integer;
+{ main() itself, over standard input and output; it ends the program after
+  an error }
+procedure QuopriMain;
+
 implementation
+
+uses
+  GetOptX, PyErrors, PyIO;
 
 function NeedsQuoting(B: Byte; Quotetabs, Header: Boolean): Boolean;
 begin
@@ -280,6 +294,119 @@ begin
   StreamRead(Input, StreamAvailable(Input), Data);
   Decoded := DecodeString(Data, Header);
   StreamWriteBytes(Output, Decoded);
+end;
+
+{ ---- main ---- }
+
+{ read(): all that is left }
+function ReadRest(Input: TStream): TByteArray;
+var
+  Got, N: Integer;
+begin
+  Result := nil;
+  N := 0;
+  repeat
+    SetLength(Result, N + 65536);
+    Got := Input.Read(Result[N], 65536);
+    if Got > 0 then
+      Inc(N, Got);
+  until Got <= 0;
+  SetLength(Result, N);
+end;
+
+function QuopriOutput(const Args: array of string; Input, Output: TStream;
+  out ErrorText: string): Integer;
+var
+  Opts: TOptPairArray;
+  Opt: TOptPair;
+  Files: TStringArray;
+  FileName: string;
+  Deco, Tabs: Boolean;
+  F: TBinaryIOBase;
+  Data: TByteArray;
+begin
+  Result := 0;
+  ErrorText := '';
+  try
+    Opts := GetOptX.GetOpt(Args, 'td', [], Files);
+  except
+    on E: EGetoptError do
+    begin
+      ErrorText := E.Message + #10 +
+        'usage: quopri [-t | -d] [file] ...'#10 +
+        '-t: quote tabs'#10 +
+        '-d: decode; default encode'#10;
+      Exit(2);
+    end;
+  end;
+  Deco := False;
+  Tabs := False;
+  for Opt in Opts do
+    if Opt.Name = '-t' then
+      Tabs := True
+    else if Opt.Name = '-d' then
+      Deco := True;
+  if Tabs and Deco then
+  begin
+    ErrorText := '-t and -d are mutually exclusive'#10;
+    Exit(2);
+  end;
+  if Length(Files) = 0 then
+    Files := ['-'];
+  for FileName in Files do
+  begin
+    if FileName = '-' then
+      Data := ReadRest(Input)
+    else
+    begin
+      try
+        F := PyIO.OpenBinary(FileName, 'rb');
+      except
+        on E: EPyOSError do
+        begin
+          ErrorText := ErrorText + FileName + ': can''t open (' + E.Message +
+            ')'#10;
+          Result := 1;
+          Continue;
+        end;
+      end;
+      try
+        Data := F.Read;
+      finally
+        F.Free;
+      end;
+    end;
+    if Deco then
+      Data := DecodeString(Data)
+    else
+      Data := EncodeString(Data, Tabs);
+    if Data <> nil then
+      Output.WriteBuffer(Data[0], Length(Data));
+  end;
+end;
+
+procedure QuopriMain;
+var
+  Args: TStringArray;
+  Input, Output: THandleStream;
+  ErrorText: string;
+  I, Code: Integer;
+begin
+  Args := nil;
+  SetLength(Args, ParamCount);
+  for I := 1 to ParamCount do
+    Args[I - 1] := ParamStr(I);
+  Input := THandleStream.Create(StdInputHandle);
+  Output := THandleStream.Create(StdOutputHandle);
+  try
+    Code := QuopriOutput(Args, Input, Output, ErrorText);
+  finally
+    Output.Free;
+    Input.Free;
+  end;
+  Write(ErrOutput, ErrorText);
+  if Code <> 0 then
+    Halt(Code);
 end;
 
 end.

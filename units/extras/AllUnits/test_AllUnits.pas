@@ -57,6 +57,7 @@ uses
   TkTtk, Tkinter, Tokenize, TomlLib,
   Traceback, TypesX, Typing, UrlParser, UrlRequest, Warnings, WaveX, Weakref,
   Wsgiref, XmlEvents, XmlRpc, XmlRpcValues, XmlRpcServer, ZipApp, ZipFileX,
+  ZipPath,
   MachineLearning, MlBoost, MlCluster, MlInspect, MlLinear, MlNgboost,
   MlSearch, MlTree, NumpyRandom, TablesLearn,
   ForecastClean, ForecastCombine, ForecastConformal, ForecastErrors,

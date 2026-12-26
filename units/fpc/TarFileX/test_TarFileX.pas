@@ -8,11 +8,14 @@ program test_TarFileX;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, PyTypes, TestKit, Bz2X, TarFileX, md5, Json
+  Tempfile, SysUtils, Classes, PyTypes, TestKit, Bz2X, TarFileX, md5, Json,
+  PyErrors, Codecs, ArgParse, ZipFileX
   {$IFDEF UNIX}, BaseUnix, Unix{$ENDIF};
 
 {$I tarfile_goldens.inc}
 {$I tarfile_bz2_goldens.inc}
+{$I archive_main_goldens.inc}
+{$I archive_main_test.inc}
 
 function StrBytes(const S: string): TByteArray;
 var
@@ -1231,6 +1234,8 @@ begin
     'getmember missing msg golden');
   TF.Close;
   TF.Free;
+
+  TestArchiveMain('tar', @TarFileX.TarFileCommand);
 
   if TestFinish <> 0 then
     Halt(1);

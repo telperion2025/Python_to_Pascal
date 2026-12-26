@@ -33,9 +33,12 @@ unit TarFileX;
     not emitted.
   - os.path.realpath(strict=ALLOW_MISSING) is translated from
     posixpath for POSIX hosts; on Windows it falls back to abspath.
-  - TarInfo.tarfile and the main() command line are not ported. }
+  - TarInfo.tarfile is not ported.
+  - The command line "python -m tarfile" is TarFileMain, or
+    TarFileCommand, which gives the texts. }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 interface
 
@@ -568,11 +571,21 @@ function TarPyBytesRepr(const B: string): string;
 { os.path.realpath(P, strict=ALLOW_MISSING) }
 function TarRealPath(const P: string): string;
 
+{ main(), the command line: Text is what it writes to standard output, up to
+  an exception too, and ErrorText what goes to standard error. The result is
+  the exit status. EArgParseHelp for -h, EArgumentError for a mistake in
+  Args; the errors of the archive are raised, as in Python. }
+function TarFileCommand(const Args: array of string; var Text: string;
+  out ErrorText: string): Integer;
+{ main() itself; it ends the program after an error }
+procedure TarFileMain;
+
 implementation
 
 uses
-  Math, zlib, Codecs, Encodings, Lzma, Bz2X, PyErrors, OsPath, Stat, Json
-  {$IFDEF UNIX}, BaseUnix, Unix{$ENDIF};
+  Math, zlib, Codecs, Encodings, Lzma, Bz2X, PyErrors, OsPath, Stat, Json,
+  ArgParse, StringX
+  {$IFDEF UNIX}, BaseUnix, Unix{$ELSE}, TimeX{$ENDIF};
 
 {$IFDEF UNIX}
 type
@@ -589,6 +602,22 @@ function c_mknod(Path: PChar; Mode: LongWord; Dev: QWord): LongInt; cdecl;
   external 'c' name 'mknod';
 function c_lchown(Path: PChar; Owner, Group: LongWord): LongInt; cdecl;
   external 'c' name 'lchown';
+{$ENDIF}
+{$IFDEF WINDOWS}
+const
+  TF_FILE_WRITE_ATTRIBUTES = $100;
+  TF_SHARE_ALL = 7;
+  TF_OPEN_EXISTING = 3;
+  { without it a directory cannot be opened }
+  TF_FLAG_BACKUP_SEMANTICS = $02000000;
+
+function TF_CreateFileW(Name: PWideChar; Access, Share: LongWord;
+  Security: Pointer; Disposition, Flags: LongWord; Template: THandle):
+  THandle;
+  stdcall; external 'kernel32.dll' name 'CreateFileW';
+{ a FILETIME is 64 bits, the low half first }
+function TF_SetFileTime(H: THandle; C, A, W: PInt64): LongBool;
+  stdcall; external 'kernel32.dll' name 'SetFileTime';
 {$ENDIF}
 
 const
@@ -6603,9 +6632,7 @@ var
   St: TTarIterState;
   Info: TTarInfo;
   S: string;
-  {$IFDEF UNIX}
-  Tm: TTarLibcTm;
-  {$ENDIF}
+  Tm: {$IFDEF UNIX}TTarLibcTm{$ELSE}TStructTime{$ENDIF};
   T: Int64;
 
   procedure SafePrint(const X: string);
@@ -6662,8 +6689,10 @@ begin
           [Tm.tm_year + 1900, Tm.tm_mon + 1, Tm.tm_mday, Tm.tm_hour,
           Tm.tm_min, Tm.tm_sec]));
         {$ELSE}
-        SafePrint(FormatDateTime('yyyy-mm-dd hh:nn:ss',
-          EncodeDate(1970, 1, 1) + T / 86400.0));
+        Tm := TimeX.LocalTime(T);
+        SafePrint(SysUtils.Format('%d-%.2d-%.2d %.2d:%.2d:%.2d',
+          [Tm.TmYear, Tm.TmMon, Tm.TmMday, Tm.TmHour, Tm.TmMin,
+          Tm.TmSec]));
         {$ENDIF}
       end;
     end;
@@ -7351,6 +7380,9 @@ var
   T: Int64;
   {$IFDEF UNIX}
   Buf: TUTimBuf;
+  {$ELSE}
+  H: THandle;
+  Done: Boolean;
   {$ENDIF}
 begin
   if Info.MtimeNum.Kind = tnNone then
@@ -7362,8 +7394,15 @@ begin
   if fpUtime(TargetPath, @Buf) <> 0 then
     raise EExtractError.Create('could not change modification time');
   {$ELSE}
-  if FileSetDate(TargetPath, DateTimeToFileDate(EncodeDate(1970, 1, 1) +
-    T / 86400.0)) <> 0 then
+  { 100 ns since 1601 }
+  T := T * 10000000 + 116444736000000000;
+  H := TF_CreateFileW(PWideChar(UnicodeString(TargetPath)),
+    TF_FILE_WRITE_ATTRIBUTES, TF_SHARE_ALL, nil, TF_OPEN_EXISTING,
+    TF_FLAG_BACKUP_SEMANTICS, 0);
+  Done := (H <> THandle(-1)) and TF_SetFileTime(H, nil, @T, @T);
+  if H <> THandle(-1) then
+    FileClose(H);
+  if not Done then
     raise EExtractError.Create('could not change modification time');
   {$ENDIF}
 end;
@@ -7595,6 +7634,199 @@ begin
     on ETarError do
       Result := False;
   end;
+end;
+
+{ ---- main ---- }
+
+function TarFileCommand(const Args: array of string; var Text: string;
+  out ErrorText: string): Integer;
+var
+  Parser: TArgumentParser;
+  Options: TParsedArguments;
+  Group: TMutuallyExclusiveGroup;
+  A: TArgument;
+  List, Names: TStringArray;
+  Tar: TTarFile;
+  Infos: TTarInfoArray;
+  Src, Dir, Filter, Mode, Reprs: string;
+  Verbose: Boolean;
+  I: Integer;
+
+  { is_tarfile(Src), with the message for one that is not }
+  function IsTar: Boolean;
+  begin
+    Result := IsTarFile(Src);
+    if not Result then
+    begin
+      ErrorText := StringX.PythonReprStr(Src) + ' is not a tar archive.'#10;
+      TarFileCommand := 1;
+    end;
+  end;
+
+begin
+  Result := 0;
+  ErrorText := '';
+  List := nil;
+  SetLength(List, Length(Args));
+  for I := 0 to High(Args) do
+    List[I] := Args[I];
+  Options := nil;
+  Tar := nil;
+  Parser := TArgumentParser.Create('tarfile.py');
+  try
+    Parser.Description :=
+      'A simple command-line interface for tarfile module.';
+    A := Parser.AddArgument(['-v', '--verbose']);
+    A.Action := aaStoreTrue;
+    A.HelpText := 'Verbose output';
+    A := Parser.AddArgument('--filter');
+    A.Metavar := '<filtername>';
+    A.Choices := ['fully_trusted', 'tar', 'data'];
+    A.HelpText := 'Filter for extraction';
+    Group := Parser.AddMutuallyExclusiveGroup(True);
+    A := Group.AddArgument(['-l', '--list']);
+    A.Metavar := '<tarfile>';
+    A.HelpText := 'Show listing of a tarfile';
+    A := Group.AddArgument(['-e', '--extract']);
+    A.Nargs := anOneOrMore;
+    A.Metavars := ['<tarfile>', '<output_dir>'];
+    A.HelpText := 'Extract tarfile into target dir';
+    A := Group.AddArgument(['-c', '--create']);
+    A.Nargs := anOneOrMore;
+    A.Metavars := ['<name>', '<file>'];
+    A.HelpText := 'Create tarfile from sources';
+    A := Group.AddArgument(['-t', '--test']);
+    A.Metavar := '<tarfile>';
+    A.HelpText := 'Test if a tarfile is valid';
+
+    Options := Parser.ParseArgs(List);
+    Verbose := Options.GetBoolean('verbose');
+    Filter := Options.GetString('filter');
+
+    if (Filter <> '') and not Options.IsSet('extract') then
+    begin
+      ErrorText := '--filter is only valid for extraction'#10;
+      Exit(1);
+    end;
+
+    if Options.IsSet('test') then
+    begin
+      Src := Options.GetString('test');
+      if not IsTar then
+        Exit;
+      Tar := TTarFile.Open(Src, 'r');
+      Infos := Tar.GetMembers;
+      Reprs := '';
+      for I := 0 to High(Infos) do
+      begin
+        if I > 0 then
+          Reprs := Reprs + ', ';
+        Reprs := Reprs + Infos[I].Repr;
+      end;
+      ErrorText := '[' + Reprs + ']'#10;
+      if Verbose then
+        Text := Text + StringX.PythonReprStr(Src) + ' is a tar archive.'#10;
+    end
+    else if Options.IsSet('list') then
+    begin
+      Src := Options.GetString('list');
+      if not IsTar then
+        Exit;
+      Tar := TTarFile.Open(Src, 'r:*');
+      Tar.ListTo(Verbose, Text);
+    end
+    else if Options.IsSet('extract') then
+    begin
+      Names := Options.GetList('extract');
+      Src := Names[0];
+      Dir := '.';
+      if Length(Names) = 2 then
+        Dir := Names[1]
+      else if Length(Names) > 2 then
+      begin
+        ErrorText := Parser.FormatHelp;
+        Exit(1);
+      end;
+      if not IsTar then
+        Exit;
+      Tar := TTarFile.Open(Src, 'r:*');
+      Tar.ExtractAll(Dir, False, Filter);
+      if Verbose then
+      begin
+        Text := Text + StringX.PythonReprStr(Src) + ' file is extracted';
+        if Dir <> '.' then
+          Text := Text + ' into ' + StringX.PythonReprStr(Dir) +
+            ' directory';
+        Text := Text + '.'#10;
+      end;
+    end
+    else
+    begin
+      Names := Options.GetList('create');
+      case HostPath.SplitExt(Names[0]).Tail of
+        '.gz', '.tgz': Mode := 'w:gz';
+        '.xz', '.txz': Mode := 'w:xz';
+        '.bz2', '.tbz', '.tbz2', '.tb2': Mode := 'w:bz2';
+      else
+        Mode := 'w';
+      end;
+      Tar := TTarFile.Open(Names[0], Mode);
+      try
+        for I := 1 to High(Names) do
+          Tar.Add(Names[I]);
+      except
+        Tar.Abandon;
+        { DOWNPORT: raise -> error code }
+        raise;
+      end;
+      Tar.Close;
+      if Verbose then
+        Text := Text + StringX.PythonReprStr(Names[0]) + ' file created.'#10;
+    end;
+  finally
+    Tar.Free;
+    Options.Free;
+    Parser.Free;
+  end;
+end;
+
+procedure TarFileMain;
+var
+  Args: TStringArray;
+  Text, ErrorText: string;
+  I, Code: Integer;
+begin
+  Args := nil;
+  SetLength(Args, ParamCount);
+  for I := 1 to ParamCount do
+    Args[I - 1] := ParamStr(I);
+  Text := '';
+  try
+    Code := TarFileCommand(Args, Text, ErrorText);
+  except
+    on E: EArgParseHelp do
+    begin
+      Text := E.Message;
+      Code := 0;
+    end;
+    on E: EArgumentError do
+    begin
+      ErrorText := E.StderrText;
+      Code := 2;
+    end;
+    on E: Exception do
+    begin
+      ErrorText := TarExcName(E) + ': ' + E.Message + #10;
+      Code := 1;
+    end;
+  end;
+  { print() to a text file has the line ends of the system }
+  Write(StringReplace(Text, #10, LineEnding, [rfReplaceAll]));
+  Flush(Output);
+  Write(ErrOutput, StringReplace(ErrorText, #10, LineEnding,
+    [rfReplaceAll]));
+  if Code <> 0 then
+    Halt(Code);
 end;
 
 end.

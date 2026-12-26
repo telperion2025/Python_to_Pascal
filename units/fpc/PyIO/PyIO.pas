@@ -5588,7 +5588,8 @@ end;
 
 function Ucs4ToUtf8(P: PLongWord; Count: Int64): string;
 var
-  I, O: Int64;
+  { a for loop cannot have an Int64 on 32-bit systems }
+  I, O: SizeInt;
   C: LongWord;
 begin
   Result := '';

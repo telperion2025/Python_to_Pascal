@@ -13,7 +13,9 @@ program test_Base64X;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, Base64X;
+  SysUtils, Classes, PyErrors, Codecs, Json, Tempfile, Base64X;
+
+{$I base64_main_goldens.inc}
 
 var
   PassCount, FailCount: Integer;
@@ -190,6 +192,64 @@ end;
 
 var
   E: TByteArray;
+
+{ The command line, against src/base64_main_goldens.py }
+procedure TestMain;
+var
+  J: TJsonValue;
+  Bytes: TByteArray;
+  Args: TStringArray;
+  Tmp, Home, ErrorText, Text: string;
+  Input, Output: TBytesStream;
+  F: TFileStream;
+  I, K, Code: Integer;
+begin
+  Home := GetCurrentDir;
+  Tmp := Tempfile.Mkdtemp;
+  SetCurrentDir(Tmp);
+  for I := 0 to MainCount - 1 do
+  begin
+    J := Json.JsonParse(MainCases[I]);
+    Args := nil;
+    SetLength(Args, Length(J.Items[0].Items));
+    for K := 0 to High(Args) do
+      Args[K] := J.Items[0].Items[K].StringValue;
+    Bytes := Codecs.CodecEncodeText(J.Items[1].StringValue, 'latin-1');
+    F := TFileStream.Create('x.txt', fmCreate);
+    if Bytes <> nil then
+      F.WriteBuffer(Bytes[0], Length(Bytes));
+    F.Free;
+    Input := TBytesStream.Create(TBytes(Bytes));
+    Output := TBytesStream.Create;
+    try
+      Code := Base64X.Base64Output(Args, Input, Output, ErrorText);
+    except
+      on E: EBase64Error do
+      begin
+        Code := 1;
+        ErrorText := 'binascii.Error: ' + E.Message + #10;
+      end;
+      on E: EPyError do
+      begin
+        Code := 1;
+        ErrorText := E.PyName + ': ' + E.Message + #10;
+      end;
+    end;
+    Bytes := nil;
+    SetLength(Bytes, Output.Size);
+    if Output.Size > 0 then
+      Move(Output.Bytes[0], Bytes[0], Output.Size);
+    Text := Codecs.CodecDecodeBytes(Bytes, 'latin-1');
+    Output.Free;
+    Input.Free;
+    CheckStr(MainExpected[I], Json.JsonDump(Json.JsonArray([
+      Json.JsonInt(Code), Json.JsonString(Text),
+      Json.JsonString(ErrorText)])), MainCases[I]);
+  end;
+  DeleteFile('x.txt');
+  SetCurrentDir(Home);
+  RemoveDir(Tmp);
+end;
 
 begin
   { ---- base64 encode: RFC 4648 vectors + binary + altchars ---- }
@@ -575,6 +635,8 @@ begin
   end;
 
   TestLegacy;
+
+  TestMain;
 
   { ---- summary ---- }
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');

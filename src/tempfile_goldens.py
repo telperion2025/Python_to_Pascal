@@ -5,9 +5,9 @@ Run with CPython 3.12 (the checked-in .inc was made with 3.12.13):
     python3.12 src/tempfile_goldens.py
 
 Writes units/fpc/Tempfile/tempfile_goldens.inc. Each case is a script of
-ops run in /tmp/tfgold (the working directory during the case). A case
+ops run in /tmp/tmpgold (the working directory during the case). A case
 starts with 'reset', which reloads tempfile, points TMPDIR at
-/tmp/tfgold/tmp and seeds the random name sequence
+/tmp/tmpgold/tmp and seeds the random name sequence
 (tempfile._name_sequence) with random.Random(seed), so the 8-character
 names are the same in every run. Ops create temporary files and
 directories, call their methods and look at the file system. Ops are
@@ -17,7 +17,7 @@ joined by #2, an op's fields by #1, and the expected value is the
 
 Host independence: the cases give the owner back every permission
 they take away before they write, so they run the same as root and as
-another user; TEMP names /tmp/tfgold/alt, so a case whose
+another user; TEMP names /tmp/tmpgold/alt, so a case whose
 TMPDIR is unusable never reaches the host's /tmp; paths under the root print as '<root>/...'; file
 descriptors print as 'int'; data longer than 64 bytes prints as its
 length and md5; a text-mode tell() whose cookie carries decoder state
@@ -41,7 +41,7 @@ import warnings
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..',
                    'units', 'fpc', 'Tempfile', 'tempfile_goldens.inc')
 
-ROOT = '/tmp/tfgold'
+ROOT = '/tmp/tmpgold'
 NONE = '\x06'
 
 

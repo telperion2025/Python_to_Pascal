@@ -1647,6 +1647,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   Tokenize; users and groups by name in Subprocess, OsPath, PathLib and
   Netrc. New units: DateTimeLocal (local time of datetime), GetOptX
   (getopt), PwdX (pwd) and GrpX (grp).
+- **Gaps of partly ported modules** (2026-12-25), the third batch, all
+  against CPython 3.12.13: the command lines of Base64X, Quopri, TimeIt,
+  TarFileX and ZipFileX; files that are not UTF-8 in Netrc. New unit:
+  ZipPath (zipfile.Path). base64, quopri and netrc are now relabelled
+  full; PyZipFile stays a gap, because it compiles Python modules.
 
 ## Roadmap priorities (2026-12-11 review)
 

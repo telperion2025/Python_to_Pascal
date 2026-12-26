@@ -22,8 +22,9 @@ unit Base64X;
       B85Encode/B85Decode transliterate _85encode + wrappers incl.
       foldspaces, wrapcol, pad, adobe framing and CPython error messages.
     - The legacy interface: EncodeBytes, DecodeBytes, and encode and
-      decode of files as EncodeStream and DecodeStream over TStream. The
-      command line (main) is not ported.
+      decode of files as EncodeStream and DecodeStream over TStream.
+    - The command line "python -m base64" is Base64Main, or Base64Output
+      over streams.
     - b64decode lenient mode reproduces binascii.a2b_base64 (CPython
       3.12) streaming semantics: non-alphabet bytes are discarded;
       '=' padding inside a quantum is skipped or completes it; once a
@@ -36,7 +37,7 @@ unit Base64X;
     - Errors map to EBase64Error at the same guard points, carrying
       CPython-style messages where the behaviour matches.
 
-  Layers: this unit is entirely portable core. Down-port seams:
+  Layers: portable core, but for the command line. Down-port seams:
     - exceptions -> error codes (raise sites are marked)
     - dynamic byte arrays (TByteArray) -> caller buffers + count
     - default arguments -> explicit routine variants }
@@ -93,7 +94,20 @@ function DecodeBytes(const S: string): TByteArray;
 procedure EncodeStream(Input, Output: TStream);
 procedure DecodeStream(Input, Output: TStream);
 
+{ main(), the command line: encodes or decodes the file of Args, or Input,
+  to Output. Prog is sys.argv[0], ErrorText what goes to standard error and
+  the result the exit status. An error in the data or in opening the file
+  is raised, as in Python. }
+function Base64Output(const Args: array of string; Input, Output: TStream;
+  out ErrorText: string; const Prog: string = 'base64.py'): Integer;
+{ main() itself, over standard input and output; it ends the program after
+  an error }
+procedure Base64Main;
+
 implementation
+
+uses
+  GetOptX, PyErrors, StringX;
 
 { the order of the characters gives their values }
 const
@@ -986,6 +1000,121 @@ begin
   { the last line has no line end }
   if Line <> '' then
     DecodeLine;
+end;
+
+{ ---- main ---- }
+
+{ open(Path, 'rb'). Not with PyIO: that needs the Codecs unit, and so
+  zlib1.dll on Windows, in every program that uses base64 }
+function OpenSource(const Path: string): THandle;
+const
+  { of a directory: IsADirectoryError, PermissionError on Windows }
+  DirError = {$IFDEF WINDOWS}13{$ELSE}21{$ENDIF};
+begin
+  if DirectoryExists(Path) then
+    { DOWNPORT: raise -> error code }
+    raise PyErrors.PyOSError(DirError, StringX.PythonReprStr(Path));
+  Result := FileOpen(Path, fmOpenRead or fmShareDenyNone);
+  if Result = THandle(-1) then
+    { DOWNPORT: raise -> error code }
+{$IFDEF WINDOWS}
+    { open() of Python gives the errno, not the Windows code }
+    raise PyErrors.PyOSError(PyTypes.PyWinErrToErrno(GetLastOSError),
+      StringX.PythonReprStr(Path));
+{$ELSE}
+    raise PyErrors.PyLastOSError(StringX.PythonReprStr(Path));
+{$ENDIF}
+end;
+
+function Base64Output(const Args: array of string; Input, Output: TStream;
+  out ErrorText: string; const Prog: string): Integer;
+var
+  Opts: TOptPairArray;
+  Opt: TOptPair;
+  Rest: TStringArray;
+  Usage: string;
+  Decoding: Boolean;
+  Source: THandleStream;
+begin
+  Result := 0;
+  ErrorText := '';
+  Usage := 'usage: ' + Prog + ' [-h|-d|-e|-u] [file|-]'#10 +
+    '        -h: print this help message and exit'#10 +
+    '        -d, -u: decode'#10 +
+    '        -e: encode (default)'#10;
+  try
+    Opts := GetOptX.GetOpt(Args, 'hdeu', [], Rest);
+  except
+    on E: EGetoptError do
+    begin
+      ErrorText := E.Message + #10 + Usage;
+      Exit(2);
+    end;
+  end;
+  Decoding := False;
+  for Opt in Opts do
+    case Opt.Name of
+      '-e': Decoding := False;
+      '-d', '-u': Decoding := True;
+      '-h':
+        begin
+          WriteText(Output, Usage);
+          Exit;
+        end;
+    end;
+  Source := nil;
+  try
+    if (Length(Rest) > 0) and (Rest[0] <> '-') then
+    begin
+      Source := THandleStream.Create(OpenSource(Rest[0]));
+      Input := Source;
+    end;
+    if Decoding then
+      DecodeStream(Input, Output)
+    else
+      EncodeStream(Input, Output);
+  finally
+    if Source <> nil then
+      FileClose(Source.Handle);
+    Source.Free;
+  end;
+end;
+
+procedure Base64Main;
+var
+  Args: TStringArray;
+  Input, Output: THandleStream;
+  ErrorText: string;
+  I, Code: Integer;
+begin
+  Args := nil;
+  SetLength(Args, ParamCount);
+  for I := 1 to ParamCount do
+    Args[I - 1] := ParamStr(I);
+  Input := THandleStream.Create(StdInputHandle);
+  Output := THandleStream.Create(StdOutputHandle);
+  try
+    try
+      Code := Base64Output(Args, Input, Output, ErrorText, ParamStr(0));
+    except
+      on E: EBase64Error do
+      begin
+        ErrorText := 'binascii.Error: ' + E.Message + #10;
+        Code := 1;
+      end;
+      on E: EPyError do
+      begin
+        ErrorText := E.PyName + ': ' + E.Message + #10;
+        Code := 1;
+      end;
+    end;
+  finally
+    Output.Free;
+    Input.Free;
+  end;
+  Write(ErrOutput, ErrorText);
+  if Code <> 0 then
+    Halt(Code);
 end;
 
 end.
