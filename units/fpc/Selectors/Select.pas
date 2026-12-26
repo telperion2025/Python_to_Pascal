@@ -168,6 +168,7 @@ function c_errno_location: PInteger; cdecl;
 
 type
   TCFdSet = record
+    { one bit for each descriptor }
     Bits: array[0..FD_SETSIZE div (8 * SizeOf(PtrUInt)) - 1] of PtrUInt;
   end;
   PCFdSet = ^TCFdSet;
@@ -190,12 +191,14 @@ function c_poll(Fds: PCPollFd; N: PtrUInt; Timeout: LongInt): LongInt;
 
 function LibcErrno: Integer;
 begin
+  { where the C library puts its error number }
   Result := c_errno_location^;
 end;
 {$ENDIF}
 
 {$IFDEF LINUX}
 type
+  { without gaps on this processor, as the kernel wants it }
   TCEpollEvent = {$IFDEF CPUX86_64}packed{$ENDIF} record
     Events: LongWord;
     Data: QWord;
@@ -218,6 +221,7 @@ const
 {$ENDIF}
 
 const
+  { interrupted by a signal, and no such entry }
   C_EINTR = 4;
   C_ENOENT = 2;
 
@@ -272,6 +276,7 @@ end;
 
 function SelectOSError(E: Integer): ESelectOSError;
 begin
+  { Python's text and the name of its exception class }
   Result := ESelectOSError.CreateFmt('[Errno %d] %s', [E, ErrnoText(E)]);
   Result.PyName := OSErrorName(E);
   Result.Errno := E;
@@ -311,6 +316,7 @@ end;
   nanoseconds). }
 function CeilF(X: Double): Double;
 begin
+  { Int cuts off, so numbers above it need one more }
   Result := Int(X);
   if Result < X then
     Result := Result + 1;
@@ -319,6 +325,7 @@ end;
 function FloorF(X: Double): Double;
 begin
   Result := Int(X);
+  { and negative ones need one less }
   if Result > X then
     Result := Result - 1;
 end;
@@ -330,11 +337,13 @@ function SecondsToNs(Seconds: Double): Int64;
 var
   D: Double;
 begin
+  { a billionth of a second }
   D := Seconds * 1e9;
   if D >= 0 then
     D := CeilF(D)
   else
     D := FloorF(D);
+  { the limits of Int64 }
   if (D >= 9.2233720368547758e18) or (D < -9.2233720368547758e18) then
     raise OverflowErr('timestamp too large to convert to C _PyTime_t');
   Result := Trunc(D);
@@ -351,6 +360,7 @@ end;
 {$IFDEF UNIX}
 function MonotonicNs: Int64;
 begin
+  { a clock that never goes back }
   Result := Int64(GetTickCount64) * 1000000;
 end;
 
@@ -360,14 +370,17 @@ function Seq2Set(const L: array of Integer; var S: TCFdSet;
 var
   I, Fd: Integer;
 begin
+  { start with an empty set }
   FillChar(S, SizeOf(S), 0);
   for I := 0 to High(L) do
   begin
     Fd := AsFileDescriptor(L[I]);
     if Fd >= FD_SETSIZE then
       raise ValueErr('filedescriptor out of range in select()');
+    { select wants to know the highest one }
     if Fd > MaxFd then
       MaxFd := Fd;
+    { the right word, then the right bit in it }
     S.Bits[Fd div (8 * SizeOf(PtrUInt))] :=
       S.Bits[Fd div (8 * SizeOf(PtrUInt))] or
       (PtrUInt(1) shl (Fd mod (8 * SizeOf(PtrUInt))));
@@ -389,6 +402,7 @@ begin
   Result := nil;
   N := 0;
   for I := 0 to High(L) do
+    { keep the order of the caller }
     if FdIsSet(S, L[I]) then
     begin
       SetLength(Result, N + 1);
@@ -419,15 +433,18 @@ begin
     if Ns < 0 then
       raise ValueErr('timeout must be non-negative');
   end;
+  { no descriptor yet }
   MaxFd := -1;
   Seq2Set(RList, R, MaxFd);
   Seq2Set(WList, W, MaxFd);
   Seq2Set(XList, X, MaxFd);
   if HasTimeout then
     Deadline := MonotonicNs + Ns;
+  { the time at which the waiting must end }
   repeat
     if HasTimeout then
     begin
+      { select counts in millionths; round up }
       Us := Ns div 1000;
       if Ns mod 1000 > 0 then
         Inc(Us);
@@ -436,11 +453,13 @@ begin
       PTv := @Tv;
     end
     else
+      { nil waits without an end }
       PTv := nil;
     N := c_select(MaxFd + 1, @R, @W, @X, PTv);
     if N >= 0 then
       Break;
     E := LibcErrno;
+    { anything but a signal is an error }
     if E <> C_EINTR then
       raise SelectOSError(E);
     { PEP 475: retry with the recomputed timeout }
@@ -449,9 +468,11 @@ begin
     Seq2Set(XList, X, MaxFd);
     if HasTimeout then
     begin
+      { the time that is left }
       Ns := Deadline - MonotonicNs;
       if Ns < 0 then
       begin
+        { it is over: nothing is ready }
         FillChar(R, SizeOf(R), 0);
         FillChar(W, SizeOf(W), 0);
         FillChar(X, SizeOf(X), 0);
@@ -459,6 +480,7 @@ begin
       end;
     end;
   until False;
+  { the sets hold only what is ready now }
   RReady := Set2List(RList, R);
   WReady := Set2List(WList, W);
   XReady := Set2List(XList, X);
@@ -492,6 +514,7 @@ begin
   F := AsFileDescriptor(Fd);
   M := UShortMask(EventMask);
   I := Find(F);
+  { known already: only the mask changes }
   if I >= 0 then
     FMasks[I] := M
   else
@@ -530,6 +553,7 @@ begin
     E.PyName := 'KeyError';
     raise E;
   end;
+  { close the gap }
   for J := I to High(FFds) - 1 do
   begin
     FFds[J] := FFds[J + 1];
@@ -552,6 +576,7 @@ var
   I, N, E, K: Integer;
 begin
   Result := nil;
+  { -1 waits without an end }
   Ms := -1;
   Ns := -1;
   Deadline := 0;
@@ -565,6 +590,7 @@ begin
       Ms := -((-Ns) div 1000000);
     if (Ms < Low(LongInt)) or (Ms > High(LongInt)) then
       raise OverflowErr('timeout is too large');
+    { a negative time also waits for ever, so it needs no end }
     if Ns >= 0 then
       Deadline := MonotonicNs + Ns;
   end;
@@ -579,6 +605,7 @@ begin
     if Length(Ufds) > 0 then
       N := c_poll(@Ufds[0], Length(Ufds), Ms)
     else
+      { no descriptors: this is only a pause }
       N := c_poll(nil, 0, Ms);
     if N >= 0 then
       Break;
@@ -590,6 +617,7 @@ begin
       Ns := Deadline - MonotonicNs;
       if Ns < 0 then
       begin
+        { the time is over: nothing is ready }
         N := 0;
         Break;
       end;
@@ -599,6 +627,7 @@ begin
   SetLength(Result, N);
   K := 0;
   for I := 0 to High(Ufds) do
+    { only those that something happened to }
     if (K < N) and (Ufds[I].REvents <> 0) then
     begin
       Result[K].Fd := Ufds[I].Fd;
@@ -619,12 +648,14 @@ constructor TEpollObject.Create(SizeHint: Integer; Flags: Integer);
 begin
   inherited Create;
   FEpfd := -1;
+  { the size is checked but has no other use today }
   if SizeHint = -1 then
     SizeHint := FD_SETSIZE - 1
   else if SizeHint <= 0 then
     raise ValueErr('negative sizehint');
   if (Flags <> 0) and (Flags <> EPOLL_CLOEXEC) then
     raise PlainOSError('invalid flags');
+  { not passed on to programs that this one starts }
   FEpfd := c_epoll_create1(EPOLL_CLOEXEC);
   if FEpfd < 0 then
     raise SelectOSError(LibcErrno);
@@ -640,6 +671,7 @@ procedure TEpollObject.Close;
 begin
   if FEpfd >= 0 then
   begin
+    { the number can be closed only once }
     c_close(FEpfd);
     FEpfd := -1;
   end;
@@ -664,12 +696,14 @@ var
 begin
   if FEpfd < 0 then
     raise ClosedEpoll;
+  { the kernel gives Data back with each event }
   Ev.Events := LongWord(EventMask and $FFFFFFFF);
   Ev.Data := QWord(LongWord(Fd));
   if Op = EPOLL_CTL_DEL then
     R := c_epoll_ctl(FEpfd, Op, Fd, @Ev)
   else
     R := c_epoll_ctl(FEpfd, Op, Fd, @Ev);
+  { for instance a descriptor that is not open }
   if R < 0 then
     raise SelectOSError(LibcErrno);
 end;
@@ -714,9 +748,11 @@ begin
       Ms := -((-Ns) div 1000000);
     if (Ms < Low(LongInt)) or (Ms > High(LongInt)) then
       raise OverflowErr('timeout is too large');
+    { any negative time means no end }
     if Ms < 0 then
       Ms := -1;
   end;
+  { as many as Python takes by default }
   if MaxEvents = -1 then
     MaxEvents := FD_SETSIZE - 1
   else if MaxEvents < 1 then
@@ -726,6 +762,7 @@ begin
     Deadline := MonotonicNs + Ns;
   SetLength(Evs, MaxEvents);
   repeat
+    { waits until something happens or the time is over }
     N := c_epoll_wait(FEpfd, @Evs[0], MaxEvents, Ms);
     if N >= 0 then
       Break;
@@ -734,6 +771,7 @@ begin
       raise SelectOSError(E);
     if Ns > 0 then
     begin
+      { the time that is left after a signal }
       Ns := Deadline - MonotonicNs;
       if Ns < 0 then
       begin
@@ -746,6 +784,7 @@ begin
   SetLength(Result, N);
   for I := 0 to N - 1 do
   begin
+    { the descriptor that was kept in Data }
     Result[I].Fd := LongInt(LongWord(Evs[I].Data));
     Result[I].Events := LongInt(Evs[I].Events);
   end;
@@ -770,6 +809,7 @@ var
     I: Integer;
   begin
     FD_ZERO(S);
+    { the set of Windows is a list with a fixed size }
     if Length(L) > FD_SETSIZE then
       raise ValueErr('too many file descriptors in select()');
     for I := 0 to High(L) do
@@ -783,6 +823,7 @@ var
     Result := nil;
     K := 0;
     for I := 0 to High(L) do
+      { those that are still in the set are ready }
       if FD_ISSET(TSocket(L[I]), S) then
       begin
         SetLength(Result, K + 1);
@@ -805,6 +846,7 @@ begin
   Fill(RList, R);
   Fill(WList, W);
   Fill(XList, X);
+  { round up to millionths of a second }
   Us := Ns div 1000;
   if Ns mod 1000 > 0 then
     Inc(Us);
@@ -824,6 +866,7 @@ begin
       Sleep(INFINITE);
     Exit;
   end;
+  { the first number has no meaning on Windows }
   N := WinSock2.select(0, @R, @W, @X, PTv);
   if N = SOCKET_ERROR then
   begin
@@ -832,6 +875,7 @@ begin
       [E, Trim(SysErrorMessage(E))]);
     Err.PyName := 'OSError';
     Err.WinError := E;
+    { 22 is "invalid argument" }
     Err.Errno := 22;
     raise Err;
   end;

@@ -155,6 +155,7 @@ begin
   Result := Timeout < -1e299;
 end;
 
+{ the class names without the prefix, as Python prints them }
 function EQueueEmpty.PyName: string;
 begin
   Result := 'Empty';
@@ -170,13 +171,16 @@ end;
 constructor TPyQueueBase.Create(AMaxSize: Integer);
 begin
   inherited Create;
+  { 0 or less means no limit }
   FMaxSize := AMaxSize;
+  { one lock and three conditions on it: whoever holds one, holds all }
   FMutex := TThrLock.Create;
   FNotEmpty := TThrCondition.Create(FMutex);
   FNotFull := TThrCondition.Create(FMutex);
   FAllTasksDone := TThrCondition.Create(FMutex);
 end;
 
+{ the conditions use the lock, so it goes last }
 destructor TPyQueueBase.Destroy;
 begin
   FAllTasksDone.Free;
@@ -190,9 +194,11 @@ procedure TPyQueueBase.TaskDone;
 begin
   FAllTasksDone.Acquire;
   try
+    { every item can be reported done only once }
     if FUnfinished <= 0 then
       raise EPyValueError.Create('task_done() called too many times');
     Dec(FUnfinished);
+    { the last one wakes the threads waiting in Join }
     if FUnfinished = 0 then
       FAllTasksDone.NotifyAll;
   finally
@@ -204,6 +210,7 @@ procedure TPyQueueBase.Join;
 begin
   FAllTasksDone.Acquire;
   try
+    { test again after waking: another thread may have added an item }
     while FUnfinished > 0 do
       FAllTasksDone.Wait;
   finally
@@ -211,6 +218,7 @@ begin
   end;
 end;
 
+{ only right at this moment; other threads can change it at once }
 function TPyQueueBase.QSize: Integer;
 begin
   FMutex.Acquire;
@@ -231,16 +239,19 @@ begin
   Result := (FMaxSize > 0) and (QSize >= FMaxSize);
 end;
 
+{ the special value for None is negative too, so it is tested first }
 procedure TPyQueueBase.CheckTimeout(Timeout: Double);
 begin
   if not IsNone(Timeout) and (Timeout < 0) then
     raise EPyValueError.Create('''timeout'' must be a non-negative number');
 end;
 
+{ wait until there is an item; the caller holds the lock }
 procedure TPyQueueBase.WaitForItem(Block: Boolean; Timeout: Double);
 var
   EndTime, Remaining: Double;
 begin
+  { without waiting: an error at once }
   if not Block then
   begin
     if Size = 0 then
@@ -248,15 +259,18 @@ begin
     Exit;
   end;
   CheckTimeout(Timeout);
+  { no limit: wait as long as it takes }
   if IsNone(Timeout) then
   begin
     while Size = 0 do
       FNotEmpty.Wait;
     Exit;
   end;
+  { a monotonic clock, so that setting the time does no harm }
   EndTime := TimeX.PerfCounter + Timeout;
   while Size = 0 do
   begin
+    { what is left of the time after each wake-up }
     Remaining := EndTime - TimeX.PerfCounter;
     if Remaining <= 0 then
       raise EQueueEmpty.Create('');
@@ -264,10 +278,12 @@ begin
   end;
 end;
 
+{ the same for a free place }
 procedure TPyQueueBase.WaitForRoom(Block: Boolean; Timeout: Double);
 var
   EndTime, Remaining: Double;
 begin
+  { a queue without a limit always has room }
   if FMaxSize <= 0 then
     Exit;
   if not Block then
@@ -293,6 +309,7 @@ begin
   end;
 end;
 
+{ one more item to be reported done; wake one reader }
 procedure TPyQueueBase.Added;
 begin
   Inc(FUnfinished);
@@ -306,11 +323,13 @@ begin
   Result := FCount;
 end;
 
+{ add an item behind the last one }
 procedure TPyQueue.PutItem(const Item: T);
 var
   Grown: array of T;
   I: Integer;
 begin
+  { full: move the items to a bigger array, the first one to the front }
   if FCount = Length(FItems) then
   begin
     Grown := nil;
@@ -320,18 +339,22 @@ begin
     FItems := Grown;
     FHead := 0;
   end;
+  { the place after the last item, going round at the end }
   FItems[(FHead + FCount) mod Length(FItems)] := Item;
   Inc(FCount);
 end;
 
+{ take the first item }
 procedure TPyQueue.GetItem(out Item: T);
 begin
   Item := FItems[FHead];
+  { let go of a text or an array in the item }
   FItems[FHead] := Default(T);
   FHead := (FHead + 1) mod Length(FItems);
   Dec(FCount);
 end;
 
+{ the lock is held from the wait to the change }
 procedure TPyQueue.Put(const Item: T; Block: Boolean; Timeout: Double);
 begin
   FNotFull.Acquire;
@@ -344,6 +367,7 @@ begin
   end;
 end;
 
+{ raises EQueueFull when there is no room }
 procedure TPyQueue.PutNowait(const Item: T);
 begin
   Put(Item, False);
@@ -355,17 +379,20 @@ begin
   try
     WaitForItem(Block, Timeout);
     GetItem(Result);
+    { a writer may be waiting for this place }
     FNotFull.Notify;
   finally
     FNotEmpty.Release;
   end;
 end;
 
+{ raises EQueueEmpty when there is nothing }
 function TPyQueue.GetNowait: T;
 begin
   Result := Get(False);
 end;
 
+{ the same without an exception }
 function TPyQueue.TryGet(out Item: T): Boolean;
 begin
   FNotEmpty.Acquire;
@@ -381,6 +408,7 @@ begin
   end;
 end;
 
+{ last in, first out: take the item at the other end }
 procedure TPyLifoQueue.GetItem(out Item: T);
 var
   Last: Integer;
@@ -393,6 +421,7 @@ end;
 
 { ---- TPyPriorityQueue: FHead stays 0 ---- }
 
+{ ALess decides which item comes out first }
 constructor TPyPriorityQueue.Create(ALess: TLess; AMaxSize: Integer);
 begin
   inherited Create(AMaxSize);
@@ -403,14 +432,17 @@ procedure TPyPriorityQueue.PutItem(const Item: T);
 var
   Pos, Parent: Integer;
 begin
+  { at the end first, then up to its place }
   inherited PutItem(Item);
   { heapq.heappush: _siftdown }
   Pos := Self.FCount - 1;
   while Pos > 0 do
   begin
+    { the parent in a heap stored in an array }
     Parent := (Pos - 1) div 2;
     if not FLess(Item, Self.FItems[Parent]) then
       Break;
+    { the parent is larger: it moves down }
     Self.FItems[Pos] := Self.FItems[Parent];
     Pos := Parent;
   end;
@@ -422,8 +454,10 @@ var
   Pos, Child, Parent: Integer;
   Last: T;
 begin
+  { the smallest item is always at the front }
   Item := Self.FItems[0];
   Dec(Self.FCount);
+  { the last item has to find a new place }
   Last := Self.FItems[Self.FCount];
   Self.FItems[Self.FCount] := Default(T);
   if Self.FCount = 0 then
@@ -433,6 +467,7 @@ begin
   Child := 1;
   while Child < Self.FCount do
   begin
+    { move the smaller child up, down to the last row }
     if (Child + 1 < Self.FCount) and
       not FLess(Self.FItems[Child], Self.FItems[Child + 1]) then
       Inc(Child);
@@ -440,6 +475,7 @@ begin
     Pos := Child;
     Child := 2 * Pos + 1;
   end;
+  { then let the last item climb from there }
   while Pos > 0 do
   begin
     Parent := (Pos - 1) div 2;
@@ -453,9 +489,11 @@ end;
 
 { ---- TPySimpleQueue ---- }
 
+{ a queue without a limit and without Join }
 constructor TPySimpleQueue.Create;
 begin
   inherited Create;
+  { it is an ordinary queue inside }
   FQueue := TItems.Create;
 end;
 
@@ -465,6 +503,7 @@ begin
   inherited Destroy;
 end;
 
+{ never has to wait, as there is no limit }
 procedure TPySimpleQueue.Put(const Item: T);
 begin
   FQueue.Put(Item);
@@ -497,12 +536,14 @@ end;
 
 { ---- TPyPrioritized ---- }
 
+{ the lower number first, then the one that was put in earlier }
 class function TPyPrioritized.Before(const A, B: TEntry): Boolean;
 begin
   Result := (A.Priority < B.Priority) or
     ((A.Priority = B.Priority) and (A.Order < B.Order));
 end;
 
+{ the numbers for the order have a lock of their own }
 constructor TPyPrioritized.Create(AMaxSize: Integer);
 begin
   inherited Create;
@@ -524,6 +565,7 @@ var
 begin
   Entry.Priority := Priority;
   Entry.Data := Data;
+  { two threads must not get the same number }
   FNextLock.Acquire;
   Entry.Order := FNext;
   Inc(FNext);
@@ -531,6 +573,7 @@ begin
   FQueue.Put(Entry, Block, Timeout);
 end;
 
+{ the data as the result, its priority in the variable }
 function TPyPrioritized.Get(out Priority: Double; Block: Boolean;
   Timeout: Double): T;
 var
@@ -541,6 +584,7 @@ begin
   Result := Entry.Data;
 end;
 
+{ the rest is passed on to the queue inside }
 procedure TPyPrioritized.TaskDone;
 begin
   FQueue.TaskDone;

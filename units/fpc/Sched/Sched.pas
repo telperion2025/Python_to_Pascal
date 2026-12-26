@@ -101,6 +101,7 @@ implementation
 
 function DefaultTimeFunc: Double;
 begin
+  { seconds since the computer was started; only differences matter }
   Result := Double(GetTickCount64) / 1000.0;
 end;
 
@@ -109,6 +110,7 @@ begin
   if Seconds > 0 then
     Sleep(Cardinal(Trunc(Seconds * 1000.0)))
   else
+    { a pause of 0 gives the other threads a turn }
     Sleep(0);
 end;
 
@@ -119,6 +121,7 @@ begin
   FQueue := nil;
   FTimeFunc := TimeFunc;
   FDelayFunc := DelayFunc;
+  { the functions are used unless there are methods }
   FTimeMethod := nil;
   FDelayMethod := nil;
   FSequence := 0;
@@ -128,6 +131,7 @@ end;
 constructor TScheduler.CreateM(TimeMethod: TSchedTimeMethod;
   DelayMethod: TSchedDelayMethod);
 begin
+  { the queue and the lock are set up in the same way }
   Create(nil, nil);
   FTimeMethod := TimeMethod;
   FDelayMethod := DelayMethod;
@@ -141,6 +145,7 @@ end;
 
 function TScheduler.CurrentTime: Double;
 begin
+  { a method comes first, then a function, then the default }
   if Assigned(FTimeMethod) then
     Result := FTimeMethod()
   else if Assigned(FTimeFunc) then
@@ -161,6 +166,7 @@ end;
 
 function TScheduler.EventLess(const A, B: TSchedEvent): Boolean;
 begin
+  { the time, then the priority; the number keeps the order of entering }
   if A.Time <> B.Time then
     Exit(A.Time < B.Time);
   if A.Priority <> B.Priority then
@@ -173,12 +179,14 @@ var
   I, Parent: Integer;
   Tmp: TSchedEvent;
 begin
+  { put it at the end and let it move up }
   SetLength(FQueue, Length(FQueue) + 1);
   I := High(FQueue);
   FQueue[I] := Ev;
   while I > 0 do
   begin
     Parent := (I - 1) div 2;
+    { the parent is not later: the heap is in order again }
     if not EventLess(FQueue[I], FQueue[Parent]) then
       Break;
     Tmp := FQueue[I];
@@ -196,6 +204,7 @@ begin
   I := Start;
   while True do
   begin
+    { find the earliest of the event and its two children }
     Smallest := I;
     Child := I * 2 + 1;
     if (Child < Length(FQueue)) and
@@ -205,6 +214,7 @@ begin
     if (Child < Length(FQueue)) and
       EventLess(FQueue[Child], FQueue[Smallest]) then
       Smallest := Child;
+    { it is earlier than both: done }
     if Smallest = I then
       Break;
     Tmp := FQueue[I];
@@ -216,12 +226,14 @@ end;
 
 function TScheduler.HeapPop: TSchedEvent;
 begin
+  { the event at the top is the next one }
   Result := FQueue[0];
   if Length(FQueue) = 1 then
   begin
     SetLength(FQueue, 0);
     Exit;
   end;
+  { the last one takes the free place and moves down }
   FQueue[0] := FQueue[High(FQueue)];
   SetLength(FQueue, Length(FQueue) - 1);
   SiftDown(0);
@@ -231,6 +243,7 @@ procedure TScheduler.HeapRebuild;
 var
   I: Integer;
 begin
+  { every event that has children, from the bottom up }
   for I := (Length(FQueue) div 2) - 1 downto 0 do
     SiftDown(I);
 end;
@@ -239,10 +252,12 @@ function TScheduler.DoEnterAbs(ATime: Double; Priority: Integer;
   Action: TSchedAction; ActionMethod: TSchedActionMethod;
   Arg: Pointer): TSchedEvent;
 begin
+  { another thread may run the scheduler at the same time }
   EnterCriticalSection(FLock);
   try
     Result.Time := ATime;
     Result.Priority := Priority;
+    { the number makes each event different from all others }
     Result.Sequence := FSequence;
     Inc(FSequence);
     Result.Action := Action;
@@ -272,6 +287,7 @@ function TScheduler.Enter(Delay: Double;
   Priority: Integer; Action: TSchedAction;
   Arg: Pointer): TSchedEvent;
 begin
+  { a delay counts from now }
   Result := EnterAbs(CurrentTime + Delay, Priority, Action,
     Arg);
 end;
@@ -306,6 +322,7 @@ begin
     for I := 0 to High(FQueue) do
       if SameEvent(FQueue[I], Ev) then
       begin
+        { close the gap; the heap must be put in order again after that }
         if I < High(FQueue) then
           Move(FQueue[I + 1], FQueue[I],
             (Length(FQueue) - I - 1) * SizeOf(TSchedEvent));
@@ -313,6 +330,7 @@ begin
         HeapRebuild;
         Exit;
       end;
+    { the message of Python's ValueError }
     raise ESchedError.Create('list.remove(x): x not in list');
   finally
     LeaveCriticalSection(FLock);
@@ -335,13 +353,16 @@ var
   Now: Double;
   Delayed: Boolean;
 begin
+  { 0 stands for None: no events left }
   Result := 0;
   while True do
   begin
+    { the lock is not held while waiting or while an action runs }
     EnterCriticalSection(FLock);
     try
       if Length(FQueue) = 0 then
         Break;
+      { look first; the event stays in the queue when it is not due yet }
       Ev := FQueue[0];
       Now := CurrentTime;
       if Ev.Time > Now then
@@ -356,8 +377,10 @@ begin
     end;
     if Delayed then
     begin
+      { tell the caller how long to wait }
       if not Blocking then
         Exit(Ev.Time - Now);
+      { the queue may have changed after the pause, so look again }
       DoDelay(Ev.Time - Now);
     end
     else
@@ -379,6 +402,7 @@ var
 begin
   EnterCriticalSection(FLock);
   try
+    { work with a copy, so that the scheduler can go on }
     CopyQ := Copy(FQueue);
   finally
     LeaveCriticalSection(FLock);

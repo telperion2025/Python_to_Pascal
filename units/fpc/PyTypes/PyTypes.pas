@@ -117,6 +117,7 @@ function PW_GetFileAttributesW(FileName: PWideChar): Cardinal;
 
 function FileTimeToUnixNs(const FT: TFileTime): Int64;
 begin
+  { count from 1970, in steps of 100 ns }
   Result := ((Int64(FT.dwHighDateTime) shl 32) or
     Int64(FT.dwLowDateTime) - PW_FILETIME_UNIX_EPOCH) * 100;
 end;
@@ -130,11 +131,13 @@ begin
   if not Result then
     Exit;
   St.Attributes := Info.dwFileAttributes;
+  { the bits that Unix would show }
   if (Info.dwFileAttributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
     St.Mode := $4000 or $49
   else
     St.Mode := $8000;
   if (Info.dwFileAttributes and FILE_ATTRIBUTE_READONLY) <> 0 then
+    { read only, or read and write, for all }
     St.Mode := St.Mode or $124
   else
     St.Mode := St.Mode or $1B6;
@@ -162,6 +165,7 @@ begin
   Err := 0;
   W := UnicodeString(Path);
   IsLink := False;
+  { the link itself is wanted, so see if it is one }
   if not FollowLinks then
   begin
     Attr := PW_GetFileAttributesW(PWideChar(W));
@@ -172,6 +176,7 @@ begin
     end;
     if (Attr and PW_FILE_ATTRIBUTE_REPARSE_POINT) <> 0 then
     begin
+      { only this call tells the kind of the link }
       FH := PW_FindFirstFileW(PWideChar(W), FD);
       if FH <> INVALID_HANDLE_VALUE then
       begin
@@ -180,8 +185,10 @@ begin
       end;
     end;
   end;
+  { also needed to open a directory }
   Flags := PW_FILE_FLAG_BACKUP_SEMANTICS;
   if IsLink then
+    { open the link, not the file that it leads to }
     Flags := Flags or PW_FILE_FLAG_OPEN_REPARSE_POINT;
   H := CreateFileW(PWideChar(W), PW_FILE_READ_ATTRIBUTES,
     FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE, nil,
@@ -195,6 +202,7 @@ begin
     Result := PyWinHandleStat(H, St);
     if not Result then
       Err := GetLastError
+    { show it as a link }
     else if IsLink then
       St.Mode := (St.Mode and not Cardinal($F000)) or $A000;
   finally
@@ -205,6 +213,7 @@ end;
 function PyWinErrorText(Code: Cardinal): string;
 begin
   Result := SysErrorMessage(Code);
+  { without the point and the line end }
   while (Length(Result) > 0) and
     (Result[Length(Result)] in ['.', #13, #10, ' ']) do
     SetLength(Result, Length(Result) - 1);
@@ -275,6 +284,7 @@ var
 
 function InvariantFloatSettings: TFormatSettings;
 begin
+  { made once, at the first use }
   if not _InvariantFSInit then
   begin
     _InvariantFS := DefaultFormatSettings;
@@ -293,6 +303,7 @@ begin
   Cap := Length(B.Buf);
   if Need <= Cap then
     Exit;
+  { grow by doubling, so that this is rare }
   if Cap < 16 then
     Cap := 16;
   while Cap < Need do
@@ -318,6 +329,7 @@ begin
     Exit;
   SBEnsure(B, Length(S));
   Move(S[1], B.Buf[B.Len], Length(S));
+  { the length is kept apart from the room }
   Inc(B.Len, Length(S));
 end;
 

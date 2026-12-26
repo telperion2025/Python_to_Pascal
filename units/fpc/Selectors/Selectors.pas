@@ -215,6 +215,7 @@ var
   E: ESelectorValueError;
 begin
   Result := FileObj;
+  { a file is given by its number here }
   if Result < 0 then
   begin
     E := ESelectorValueError.Create(Format('Invalid file descriptor: %d',
@@ -251,6 +252,7 @@ function TSelectorMapping.GetItem(FileObj: Integer): TSelectorKey;
 var
   I: Integer;
 begin
+  { looks up closed files as well }
   I := FSelector.IndexOfFd(FSelector.FileObjLookup(FileObj));
   if I < 0 then
     raise KeyErr(Format('%d is not registered', [FileObj]));
@@ -259,6 +261,7 @@ end;
 
 function TSelectorMapping.Contains(FileObj: Integer): Boolean;
 begin
+  { not registered means not in the mapping }
   try
     GetItem(FileObj);
     Result := True;
@@ -275,6 +278,7 @@ begin
   Result := nil;
   SetLength(Result, Length(FSelector.FFdToKey));
   for I := 0 to High(FSelector.FFdToKey) do
+    { in the order in which they were registered }
     Result[I] := FSelector.FFdToKey[I].Fd;
 end;
 
@@ -284,6 +288,7 @@ constructor TBaseSelectorImpl.Create;
 begin
   inherited Create;
   FFdToKey := nil;
+  { the mapping only shows the data of the selector }
   FMap := TSelectorMapping.Create(Self);
 end;
 
@@ -312,6 +317,7 @@ begin
   except
     on ESelectorValueError do
     begin
+      { a closed file may have lost its number, so look at the entries }
       { exhaustive search }
       for I := 0 to High(FFdToKey) do
         if FFdToKey[I].FileObj = FileObj then
@@ -355,6 +361,7 @@ function TBaseSelectorImpl.BaseRegister(FileObj, Events: Integer;
 var
   E: ESelectorValueError;
 begin
+  { at least one of the two, and nothing else }
   if (Events = 0) or ((Events and not (EVENT_READ or EVENT_WRITE)) <> 0)
     then
   begin
@@ -366,6 +373,7 @@ begin
   Result.Fd := FileObjLookup(FileObj);
   Result.Events := Events;
   Result.Data := Data;
+  { one entry for each descriptor }
   if IndexOfFd(Result.Fd) >= 0 then
     raise KeyErr(Format('%d (FD %d) is already registered',
       [FileObj, Result.Fd]));
@@ -398,6 +406,7 @@ begin
   if I < 0 then
     raise KeyErr(Format('%d is not registered', [FileObj]));
   Result := FFdToKey[I];
+  { new events need a new registration }
   if Events <> Result.Events then
   begin
     Unregister(FileObj);
@@ -414,16 +423,19 @@ end;
 function TBaseSelectorImpl.SelectTimeout(Timeout: Double):
   TSelectorReadyArray;
 begin
+  { waits for this number of seconds }
   Result := DoSelect(Timeout, True);
 end;
 
 function TBaseSelectorImpl.SelectNone: TSelectorReadyArray;
 begin
+  { waits until something is ready }
   Result := DoSelect(0, False);
 end;
 
 procedure TBaseSelectorImpl.Close;
 begin
+  { without a mapping the selector counts as closed }
   FFdToKey := nil;
   FreeAndNil(FMap);
 end;
@@ -471,6 +483,7 @@ procedure AddFd(var A: TIntArray; Fd: Integer);
 var
   I: Integer;
 begin
+  { used like a set, so each number is in it once }
   for I := 0 to High(A) do
     if A[I] = Fd then
       Exit;
@@ -497,6 +510,7 @@ function InArr(const A: TIntArray; Fd: Integer): Boolean;
 var
   I: Integer;
 begin
+  { is the number in the set? }
   for I := 0 to High(A) do
     if A[I] = Fd then
       Exit(True);
@@ -507,6 +521,7 @@ function TSelectSelector.RegisterFd(FileObj, Events: Integer;
   Data: Pointer): TSelectorKey;
 begin
   Result := inherited RegisterFd(FileObj, Events, Data);
+  { remember what to ask for }
   if (Events and EVENT_READ) <> 0 then
     AddFd(FReaders, Result.Fd);
   if (Events and EVENT_WRITE) <> 0 then
@@ -516,6 +531,7 @@ end;
 function TSelectSelector.Unregister(FileObj: Integer): TSelectorKey;
 begin
   Result := inherited Unregister(FileObj);
+  { it may be in both or in one of them }
   DiscardFd(FReaders, Result.Fd);
   DiscardFd(FWriters, Result.Fd);
 end;
@@ -534,10 +550,12 @@ var
 begin
   Result := nil;
   if HasTimeout then
+    { a negative time means not to wait }
     Timeout := Max(Timeout, 0);
   try
     {$IFDEF WINDOWS}
     SelectFds(FReaders, FWriters, FWriters, Timeout, HasTimeout, R, W2, X);
+    { a failed connection is reported as an exception, so count it as ready }
     W := W2;
     for I := 0 to High(X) do
     begin
@@ -549,6 +567,7 @@ begin
     {$ENDIF}
   except
     on E: ESelectOSError do
+      { a signal: nothing is ready }
       if E.PyName = 'InterruptedError' then
         Exit
       else
@@ -572,6 +591,7 @@ begin
     begin
       SetLength(Result, N + 1);
       Result[N].Key := Key;
+      { only what was asked for }
       Result[N].Events := Events and Key.Events;
       Inc(N);
     end;
@@ -587,6 +607,7 @@ var
   PollerEvents: Integer;
 begin
   Result := inherited RegisterFd(FileObj, Events, Data);
+  { the names of the events differ from system to system }
   PollerEvents := 0;
   if (Events and EVENT_READ) <> 0 then
     PollerEvents := PollerEvents or FEventRead;
@@ -595,6 +616,7 @@ begin
   try
     PollerRegister(Result.Fd, PollerEvents);
   except
+    { it was refused, so forget the entry }
     BaseUnregister(FileObj);
     raise;
   end;
@@ -625,6 +647,7 @@ begin
   if Events <> Result.Events then
   begin
     SelectorEvents := 0;
+    { the same table as in RegisterFd }
     if (Events and EVENT_READ) <> 0 then
       SelectorEvents := SelectorEvents or FEventRead;
     if (Events and EVENT_WRITE) <> 0 then
@@ -632,6 +655,7 @@ begin
     try
       PollerModify(Result.Fd, SelectorEvents);
     except
+      { the entry is not in the poller any more }
       BaseUnregister(FileObj);
       raise;
     end;
@@ -658,6 +682,7 @@ begin
   for I := 0 to High(R) do
   begin
     Events := 0;
+    { errors and hang-ups count for both, so test for "anything else" }
     if (R[I].Events and not FEventRead) <> 0 then
       Events := Events or EVENT_WRITE;
     if (R[I].Events and not FEventWrite) <> 0 then
@@ -689,6 +714,7 @@ begin
   try
     R := PollerPoll(Timeout, HasTimeout);
   except
+    { a signal: nothing is ready }
     on E: ESelectOSError do
       if E.PyName = 'InterruptedError' then
         Exit
@@ -704,6 +730,7 @@ constructor TPollSelector.Create;
 begin
   inherited Create;
   FPoller := TPollObject.Create;
+  { the events of poll }
   FEventRead := POLLIN;
   FEventWrite := POLLOUT;
 end;
@@ -750,6 +777,7 @@ constructor TEpollSelector.Create;
 begin
   inherited Create;
   FPoller := TEpollObject.Create;
+  { the events of epoll }
   FEventRead := EPOLLIN;
   FEventWrite := EPOLLOUT;
 end;
@@ -795,6 +823,7 @@ var
 begin
   Result := nil;
   if not HasTimeout then
+    { epoll waits for ever with -1 }
     Timeout := -1
   else if Timeout <= 0 then
     Timeout := 0
@@ -816,6 +845,7 @@ begin
   for I := 0 to High(R) do
   begin
     Events := 0;
+    { as in MapEvents }
     if (R[I].Events and not EPOLLIN) <> 0 then
       Events := Events or EVENT_WRITE;
     if (R[I].Events and not EPOLLOUT) <> 0 then
@@ -832,6 +862,7 @@ end;
 
 procedure TEpollSelector.Close;
 begin
+  { frees the number that the kernel gave out }
   FPoller.Close;
   inherited Close;
 end;

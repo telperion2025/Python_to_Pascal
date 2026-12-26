@@ -72,6 +72,7 @@ function ReFoldEq(PatCP, SubjCP, Mode: Integer): Boolean;
 
 implementation
 
+{ the small letter of a character }
 function ReUniLower(CP: Integer): Integer;
 { RE_LOWER_MAP is stored as flattened (from,to) pairs sorted by from;
   use a direct binary search over pair starts. }
@@ -90,9 +91,11 @@ begin
     else
       Exit(RE_LOWER_MAP[Mid * 2 + 1]);
   end;
+  { not in the table: it has no other form }
   Result := CP;
 end;
 
+{ the capital letter, from a table built in the same way }
 function ReUniUpper(CP: Integer): Integer;
 var
   Lo, Hi, Mid: Integer;
@@ -112,6 +115,7 @@ begin
   Result := CP;
 end;
 
+{ only A to Z change }
 function AsciiLower(CP: Integer): Integer;
 begin
   if (CP >= 65) and (CP <= 90) then
@@ -120,6 +124,7 @@ begin
     Result := CP;
 end;
 
+{ is CP in one of the sorted ranges? pairs of first and last }
 function InRanges(const Flat: array of Integer; CP: Integer): Boolean;
 var
   Lo, Hi, Mid: Integer;
@@ -139,6 +144,7 @@ begin
   Result := False;
 end;
 
+{ what \w matches }
 function IsWordCP(CP: Integer; AsciiOnly: Boolean): Boolean;
 begin
   if CP < 128 then
@@ -151,6 +157,7 @@ begin
     Result := InRanges(RE_WORD_RANGES, CP);
 end;
 
+{ what \d matches }
 function IsDigitCP(CP: Integer; AsciiOnly: Boolean): Boolean;
 begin
   if CP < 128 then
@@ -161,6 +168,7 @@ begin
     Result := InRanges(RE_DIGIT_RANGES, CP);
 end;
 
+{ what \s matches }
 function IsSpaceCP(CP: Integer; AsciiOnly: Boolean): Boolean;
 begin
   if AsciiOnly then
@@ -172,12 +180,14 @@ begin
     Result := InRanges(RE_SPACE_RANGES, CP);
 end;
 
+{ the characters that end a line }
 function IsLineBreakCP(CP: Integer): Boolean;
 begin
   Result := (CP = 10) or (CP = 11) or (CP = 12) or (CP = 13) or
     (CP = 28) or (CP = 29) or (CP = 133) or (CP = 8232) or (CP = 8233);
 end;
 
+{ a category and its opposite have neighbouring numbers }
 function CatMatches(Cat: Integer; CP: Integer; AsciiOnly: Boolean): Boolean;
 begin
   case Cat of
@@ -194,6 +204,7 @@ begin
   end;
 end;
 
+{ other characters that count as the same letter when case is ignored }
 function CasefixContains(LoKey, CP: Integer): Boolean;
 var
   Lo, Hi, Mid, I: Integer;
@@ -209,6 +220,7 @@ begin
       Lo := Mid + 1
     else
     begin
+      { the values of one key stand side by side }
       for I := RE_CASEFIX_STARTS[Mid] to RE_CASEFIX_STARTS[Mid + 1] - 1 do
         if RE_CASEFIX_VALS[I] = CP then
           Exit(True);
@@ -218,12 +230,14 @@ begin
   Result := False;
 end;
 
+{ are the two the same character? Mode says how to treat case }
 function FoldEq(PatCP, SubjCP, Mode: Integer): Boolean;
 var
   LoPat: Integer;
 begin
   if Mode = 0 then
     Exit(PatCP = SubjCP);
+  { A to Z only }
   if Mode = 2 then
     Exit(AsciiLower(PatCP) = AsciiLower(SubjCP));
   { Unicode ignorecase (CPython LITERAL_UNI_IGNORE): tolower equality
@@ -234,10 +248,12 @@ begin
   Result := CasefixContains(LoPat, SubjCP);
 end;
 
+{ without looking at case or at [^...] }
 function CharsetRawMatch(const CS: TReCharset; CP: Integer): Boolean;
 var
   I: Integer;
 begin
+  { the bits for the first 128 codes answer at once }
   if CP < 128 then
   begin
     if CP < 64 then
@@ -245,6 +261,7 @@ begin
     else
       Exit(((CS.AsciiHi shr UInt32(CP - 64)) and UInt64(1)) <> 0);
   end;
+  { then the ranges, then the categories }
   for I := 0 to High(CS.RangesLo) do
     if (CP >= CS.RangesLo[I]) and (CP <= CS.RangesHi[I]) then
       Exit(True);
@@ -254,6 +271,7 @@ begin
   Result := False;
 end;
 
+{ the full answer for one character }
 function CharsetMatch(const CS: TReCharset; CP: Integer): Boolean;
 var
   I, J, Key: Integer;
@@ -279,6 +297,7 @@ begin
   end
   else
     Found := CharsetRawMatch(CS, CP);
+  { not found: try the other forms of the letter }
   if (not Found) and CS.IgnoreCase then
   begin
     if CharsetRawMatch(CS, ReUniLower(CP)) or
@@ -302,12 +321,14 @@ begin
       end;
     end;
   end;
+  { [^...] turns the answer round }
   if CS.Negate then
     Result := not Found
   else
     Result := Found;
 end;
 
+{ a copy of its own }
 function CloneInts(const A: TIntArray): TIntArray;
 var
   I: Integer;
@@ -318,6 +339,7 @@ begin
     Result[I] := A[I];
 end;
 
+{ reuses the memory of the target when it is big enough }
 procedure CopyIntsInto(var Dst: TIntArray; const Src: TIntArray);
 begin
   if Length(Dst) < Length(Src) then
@@ -327,6 +349,7 @@ begin
   SetLength(Dst, Length(Src));
 end;
 
+{ copy a state into a used one, keeping its arrays }
 procedure CloneIntoState(var Dst: TVMState; const Src: TVMState);
 begin
   Dst.PC := Src.PC;
@@ -344,6 +367,7 @@ begin
   CopyIntsInto(Dst.AtomStack, Src.AtomStack);
 end;
 
+{ copy a state into a new one }
 function CloneState(const S: TVMState): TVMState;
 begin
   Result.PC := S.PC;
@@ -361,6 +385,7 @@ begin
   Result.AtomStack := CloneInts(S.AtomStack);
 end;
 
+{ one step of a repeat of a single character }
 function UnitMatches(Prog: TReProgram; const U: TReInstr;
   CP: Integer): Boolean;
 begin
@@ -375,6 +400,7 @@ begin
   end;
 end;
 
+{ for the unit Re, which tests the first character itself }
 function ReCharsetMatch(const CS: TReCharset; CP: Integer): Boolean;
 begin
   Result := CharsetMatch(CS, CP);
@@ -385,6 +411,7 @@ begin
   Result := FoldEq(PatCP, SubjCP, Mode);
 end;
 
+{ run a part of the program; the stack holds the choices still open }
 function RunCore(Prog: TReProgram;
   const Subject: TIntArray; RangeStart, RangeEnd: Integer;
   StartPos, Limit, RealLength: Integer; RequireEnd: Boolean;
@@ -409,8 +436,10 @@ var
   G, S0, E0, K: Integer;
   Cnt: Int64;
 
+  { remember this state, to come back to it when the way ahead fails }
   procedure PushState(const S: TVMState);
   begin
+    { the shared stack: the old arrays of this place are used again }
     if UseWS then
     begin
       if StackLen >= Length(WS^.Stack) then
@@ -432,6 +461,7 @@ var
 begin
   Result := False;
   EndPos := StartPos;
+  { the workspace has eight levels; deeper ones use their own memory }
   UseWS := (WS <> nil) and (Depth < 8);
   FillChar(Cur, SizeOf(Cur), 0);
   Cur.PC := RangeStart;
@@ -439,6 +469,7 @@ begin
   if UseWS then
   begin
     Stack := WS^.Stack;
+    { this run may not go below Base, the part of its caller }
     StackLen := Base;
     if Length(WS^.SlotSaves[Depth]) < Length(Saves) then
       SetLength(WS^.SlotSaves[Depth], Length(Saves));
@@ -452,6 +483,7 @@ begin
     if Length(WS^.SlotIterStarts[Depth]) <> Prog.CounterCount then
       SetLength(WS^.SlotIterStarts[Depth], Prog.CounterCount);
     Cur.IterStarts := WS^.SlotIterStarts[Depth];
+    { -1: no round of the loop has begun }
     for I := 0 to Prog.CounterCount - 1 do
     begin
       Cur.Counters[I] := 0;
@@ -474,11 +506,14 @@ begin
   end;
   Cur.AtomStack := nil;
   Cur.LastGroup := 0;
+  { one way after the other }
   while True do
   begin
     Failed := False;
+    { follow this way until it matches or fails }
     while True do
     begin
+      { the end of the part: a match, if it is long enough }
       if Cur.PC >= RangeEnd then
       begin
         if (RequireEnd and (Cur.SP <> Limit)) or
@@ -510,6 +545,7 @@ begin
               WS^.Stack := Stack;
             Exit(True);
           end;
+        { a character: compare, then go on in text and program }
         OP_LITERAL:
           if (Cur.SP < Limit) and
             FoldEq(Prog.Code[Cur.PC].Ch, Subject[Cur.SP], Prog.Code[Cur.PC].X) then
@@ -553,13 +589,16 @@ begin
           end
           else
             Failed := True;
+        { the start or the end of a group }
         OP_SAVE:
           begin
             Cur.Saves[Prog.Code[Cur.PC].X] := Cur.SP;
+            { the end of a group makes it the last one }
             if Odd(Prog.Code[Cur.PC].X) and (Prog.Code[Cur.PC].X > 1) then
               Cur.LastGroup := Prog.Code[Cur.PC].X div 2;
             Inc(Cur.PC);
           end;
+        { try X now and keep Y for later }
         OP_SPLIT:
           begin
             PushState(Cur);
@@ -568,16 +607,19 @@ begin
           end;
         OP_JMP:
           Cur.PC := Prog.Code[Cur.PC].X;
+        { the group's text must come again }
         OP_BACKREF:
           begin
             G := Prog.Code[Cur.PC].Ch;
             S0 := Cur.Saves[G * 2];
             E0 := Cur.Saves[G * 2 + 1];
+            { a group that has not matched cannot come again }
             if (S0 < 0) or (E0 < 0) then
               Failed := True
             else
             begin
               K := E0 - S0;
+              { it must fit into what is left }
               Ok := Cur.SP + K <= Limit;
               if Ok then
                 for I := 0 to K - 1 do
@@ -596,26 +638,35 @@ begin
                 Failed := True;
             end;
           end;
+        { go on, or jump to the "no" part }
         OP_GROUP_EXISTS:
           if Cur.Saves[Prog.Code[Cur.PC].Ch * 2] >= 0 then
             Inc(Cur.PC)
           else
             Cur.PC := Prog.Code[Cur.PC].Y;
+        { a condition on the place; nothing is read }
         OP_AT:
           begin
             Ok := False;
             case Prog.Code[Cur.PC].X of
+              { the start of the text }
               0, 2: Ok := Cur.SP = 0;
+              { the start of a line }
               1: Ok := (Cur.SP = 0) or
                 ((Cur.SP > 0) and (Subject[Cur.SP - 1] = 10));
+              { the end, or before a line break at the end }
               5: Ok := (Cur.SP = Limit) or
                 ((Cur.SP = Limit - 1) and (Cur.SP >= 0) and
                   (Subject[Cur.SP] = 10));
+              { the end of a line }
               6: Ok := (Cur.SP = Limit) or
                 ((Cur.SP < Limit) and (Subject[Cur.SP] = 10));
+              { the very end }
               7: Ok := Cur.SP = RealLength;
+              { a word boundary: one side is a letter, the other is not }
               3, 4:
                 begin
+                  { in an empty text neither \b nor \B matches }
                   if Limit = 0 then
                   begin
                     Ok := False;
@@ -623,12 +674,14 @@ begin
                     Break;
                   end;
                   Ok := False;
+                  { turned round for each side that has a letter }
                   if (Cur.SP > 0) and IsWordCP(Subject[Cur.SP - 1],
                     Prog.Code[Cur.PC].Y <> 0) then
                     Ok := not Ok;
                   if (Cur.SP < Limit) and IsWordCP(Subject[Cur.SP],
                     Prog.Code[Cur.PC].Y <> 0) then
                     Ok := not Ok;
+                  { \B is the opposite }
                   if Prog.Code[Cur.PC].X = 4 then
                     Ok := not Ok;
                 end;
@@ -640,6 +693,7 @@ begin
             else
               Failed := True;
           end;
+        { take as many as possible in one go }
         OP_REPEAT_ONE:
           begin
             UnitInstr := Prog.Units[Prog.Code[Cur.PC].UnitIdx];
@@ -652,16 +706,20 @@ begin
               Inc(N64);
               Inc(TmpSP);
             end;
+            { too few }
             if N64 < Prog.Code[Cur.PC].MinRep then
               Failed := True
+            { nothing to come back to }
             else if Prog.Code[Cur.PC].Possessive then
             begin
               Cur.SP := TmpSP;
               Inc(Cur.PC);
             end
+            { as many as possible; one less for each time we come back }
             else if Prog.Code[Cur.PC].Greedy then
             begin
               if N64 > Prog.Code[Cur.PC].MinRep then
+              { one entry on the stack stands for all shorter lengths }
               begin
                 PushState(Cur);
                 Stack[StackLen - 1].Kind := 1;
@@ -674,6 +732,7 @@ begin
               Cur.SP := TmpSP;
               Inc(Cur.PC);
             end
+            { as few as possible; one more each time }
             else
             begin
               if N64 > Prog.Code[Cur.PC].MinRep then
@@ -690,26 +749,31 @@ begin
               Inc(Cur.PC);
             end;
           end;
+        { before the first round }
         OP_COUNTER_INIT:
           begin
             Cur.Counters[Prog.Code[Cur.PC].X] := 0;
             Cur.IterStarts[Prog.Code[Cur.PC].X] := -1;
             Inc(Cur.PC);
           end;
+        { the head of a loop: decide about another round }
         OP_REPEAT_LOOP:
           begin
             Cnt := Cur.Counters[Prog.Code[Cur.PC].X];
+            { not enough rounds yet }
             if Cnt < Prog.Code[Cur.PC].MinRep then
             begin
               Cur.Counters[Prog.Code[Cur.PC].X] := Integer(Cnt + 1);
               Cur.IterStarts[Prog.Code[Cur.PC].X] := Cur.SP;
               Cur.PC := Prog.Code[Cur.PC].Y;
             end
+            { the last round matched nothing: another one would do the same }
             else if (Cur.IterStarts[Prog.Code[Cur.PC].X] >= 0) and
               (Cur.SP = Cur.IterStarts[Prog.Code[Cur.PC].X]) then
               Cur.PC := Prog.Code[Cur.PC].Z
             else if Prog.Code[Cur.PC].Greedy then
             begin
+              { try a round; leaving the loop is kept for later }
               if Cnt < Prog.Code[Cur.PC].MaxRep then
               begin
                 PushState(Cur);
@@ -721,6 +785,7 @@ begin
               else
                 Cur.PC := Prog.Code[Cur.PC].Z;
             end
+            { leave the loop now; another round is kept for later }
             else
             begin
               if Cnt < Prog.Code[Cur.PC].MaxRep then
@@ -733,12 +798,14 @@ begin
               Cur.PC := Prog.Code[Cur.PC].Z;
             end;
           end;
+        { remember how many choices were open }
         OP_ATOMIC_BEGIN:
           begin
             SetLength(Cur.AtomStack, Length(Cur.AtomStack) + 1);
             Cur.AtomStack[High(Cur.AtomStack)] := StackLen;
             Inc(Cur.PC);
           end;
+        { forget all choices made since then }
         OP_ATOMIC_END:
           begin
             if Length(Cur.AtomStack) > 0 then
@@ -748,16 +815,20 @@ begin
             end;
             Inc(Cur.PC);
           end;
+        { run the body by itself; the place in the text does not change }
         OP_ASSERT, OP_ASSERT_NOT:
           begin
+            { the next level can share the workspace while there is one }
             if (WS <> nil) and (Depth + 1 < 8) then
               NextWS := WS
             else
               NextWS := nil;
+            { it may have grown here, and may grow again below }
             if UseWS then
               WS^.Stack := Stack;
             AttemptSaves := CloneInts(Cur.Saves);
             AttemptLastGroup := Cur.LastGroup;
+            { look ahead from here }
             if Prog.Code[Cur.PC].X >= 0 then
             begin
               Ok := RunCore(Prog, Subject, Prog.Code[Cur.PC].Y, Prog.Code[Cur.PC].Ch,
@@ -766,6 +837,7 @@ begin
               if UseWS then
                 Stack := WS^.Stack;
             end
+            { look behind: start as many characters back }
             else
             begin
               if Cur.SP - Prog.Code[Cur.PC].Z < 0 then
@@ -775,6 +847,7 @@ begin
                 Ok := RunCore(Prog, Subject, Prog.Code[Cur.PC].Y, Prog.Code[Cur.PC].Ch,
                   Cur.SP - Prog.Code[Cur.PC].Z, Limit, RealLength, False, False, AttemptSaves,
                   AttemptEnd, AttemptLastGroup, NextWS, Depth + 1,
+                  { the body must end exactly here }
                   StackLen) and (AttemptEnd = Cur.SP);
                 if UseWS then
                   Stack := WS^.Stack;
@@ -782,12 +855,14 @@ begin
             end;
             if Prog.Code[Cur.PC].Op = OP_ASSERT then
             begin
+              { what the body saved stays valid }
               if Ok then
               begin
                 if UseWS then
                   CopyIntsInto(Cur.Saves, AttemptSaves)
                 else
                   Cur.Saves := AttemptSaves;
+                { go on behind the body and its jump }
                 Cur.LastGroup := AttemptLastGroup;
                 Cur.PC := Prog.Code[Cur.PC].Ch + 1;
               end
@@ -805,24 +880,29 @@ begin
       else
         Failed := True;
       end;
+      { this way is a dead end }
       if Failed then
         Break;
     end;
+    { no choice left: no match }
     if StackLen <= Base then
     begin
       if UseWS then
         WS^.Stack := Stack;
       Exit(False);
     end;
+    { take back the last choice }
     Dec(StackLen);
     if UseWS then
       CloneIntoState(Cur, Stack[StackLen])
     else
       Cur := Stack[StackLen];
+    { the entry of a repeat of single characters }
     if Cur.Kind = 1 then
     begin
       Cand := Cur.RepNext;
       NextN := Cand + Cur.RepStep;
+      { there are more lengths to try after this one: keep the entry }
       if ((Cur.RepStep > 0) and (NextN <= Cur.RepBound)) or
         ((Cur.RepStep < 0) and (NextN >= Cur.RepBound)) then
       begin
@@ -830,6 +910,7 @@ begin
         Stack[StackLen - 1].RepNext := NextN;
       end;
       Cur.Kind := 0;
+      { continue behind the repeat with this length }
       Cur.SP := Cur.RepStart + Integer(Cand);
       Cur.PC := Cur.RepExit;
     end;
@@ -837,6 +918,7 @@ begin
 end;
 
 
+{ without a workspace }
 function ReVMMatchRange(Prog: TReProgram;
   const Subject: TIntArray; RangeStart, RangeEnd: Integer;
   StartPos, Limit, RealLength: Integer; RequireEnd: Boolean;
@@ -849,6 +931,7 @@ begin
     nil, 0, 0);
 end;
 
+{ with the workspace of the caller }
 function ReVMMatchRangeWS(Prog: TReProgram;
   const Subject: TIntArray; RangeStart, RangeEnd: Integer;
   StartPos, Limit, RealLength: Integer; RequireEnd: Boolean;

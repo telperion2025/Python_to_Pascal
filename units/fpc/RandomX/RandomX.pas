@@ -238,6 +238,7 @@ uses
 
 // ---- Private MT19937 core (_randommodule.c) --------------------------
 
+{ the numbers that define the Mersenne Twister MT19937 }
 const
   MTN = 624;
   MTM = 397;
@@ -245,6 +246,7 @@ const
   UpperMask: UInt32 = $80000000;
   LowerMask: UInt32 = $7FFFFFFF;
 
+{ fill the state from one number (init_genrand) }
 procedure InitGenRand(var State: TRandomState; S: UInt32);
 var
   I: Integer;
@@ -254,18 +256,22 @@ begin
     State.MT[I] := UInt32(UInt64(1812433253) *
       (UInt64(State.MT[I - 1] xor (State.MT[I - 1] shr 30))) +
       UInt64(I));
+  { all used up: the first draw mixes the state }
   State.Index := MTN;
 end;
 
+{ fill the state from many numbers (init_by_array) }
 procedure InitByArray(var State: TRandomState;
   const Key: array of UInt32);
 var
   I, J, K, KeyLen: Integer;
 begin
+  { start from a fixed state }
   InitGenRand(State, 19650218);
   KeyLen := Length(Key);
   I := 1;
   J := 0;
+  { every key word and every state word gets its turn }
   K := MTN;
   if KeyLen > K then
     K := KeyLen;
@@ -276,15 +282,18 @@ begin
       UInt64(1664525))) + UInt64(Key[J]) + UInt64(J));
     Inc(I);
     Inc(J);
+    { word 0 is a copy of the last one at each round }
     if I >= MTN then
     begin
       State.MT[0] := State.MT[MTN - 1];
       I := 1;
     end;
+    { the key starts again when it is shorter than the state }
     if J >= KeyLen then
       J := 0;
     Dec(K);
   end;
+  { a second round without the key }
   for K := MTN - 1 downto 1 do
   begin
     State.MT[I] := UInt32((UInt64(State.MT[I]) xor
@@ -297,15 +306,18 @@ begin
       I := 1;
     end;
   end;
+  { one bit is always set, so the state is never all zero }
   State.MT[0] := UInt32($80000000);
 end;
 
+{ make the next 624 numbers from the last ones }
 procedure Twist(var State: TRandomState);
 var
   KK: Integer;
   Y: UInt32;
   Mag: UInt32;
 begin
+  { the words whose partner is still ahead }
   for KK := 0 to MTN - MTM - 1 do
   begin
     Y := (State.MT[KK] and UpperMask) or
@@ -316,6 +328,7 @@ begin
       Mag := 0;
     State.MT[KK] := State.MT[KK + MTM] xor (Y shr 1) xor Mag;
   end;
+  { the words whose partner was changed already }
   for KK := MTN - MTM to MTN - 2 do
   begin
     Y := (State.MT[KK] and UpperMask) or
@@ -326,6 +339,7 @@ begin
       Mag := 0;
     State.MT[KK] := State.MT[KK + MTM - MTN] xor (Y shr 1) xor Mag;
   end;
+  { the last word is joined with the first }
   Y := (State.MT[MTN - 1] and UpperMask) or
     (State.MT[0] and LowerMask);
   if (Y and 1) <> 0 then
@@ -336,6 +350,7 @@ begin
   State.Index := 0;
 end;
 
+{ the next 32 bits }
 function GenRandUInt32(var State: TRandomState): UInt32;
 var
   Y: UInt32;
@@ -344,6 +359,7 @@ begin
     Twist(State);
   Y := State.MT[State.Index];
   Inc(State.Index);
+  { the tempering spreads the bits evenly }
   Y := Y xor (Y shr 11);
   Y := Y xor ((Y shl 7) and UInt32($9D2C5680));
   Y := Y xor ((Y shl 15) and UInt32($EFC60000));
@@ -351,6 +367,7 @@ begin
   Result := Y;
 end;
 
+{ the size without the sign, also for Low(Int64) }
 function Magnitude(X: Int64): UInt64;
 begin
   if X >= 0 then
@@ -365,11 +382,13 @@ const
   { no record that holds what the stack held has this by chance }
   SYSTEM_SOURCE = UInt64($53797374656D526E);
 
+{ true for a state that draws from the operating system }
 function IsSystem(const State: TRandomState): Boolean; inline;
 begin
   Result := State.Source = SYSTEM_SOURCE;
 end;
 
+{ N random bytes; a test can put its own source in }
 function Entropy(N: Integer): TByteArray;
 begin
   if N < 0 then
@@ -381,6 +400,7 @@ begin
     Result := Os.OsUrandom(N);
 end;
 
+{ a state without numbers of its own, only the mark }
 function SystemRandom: TRandomState;
 begin
   Result := Default(TRandomState);
@@ -397,31 +417,38 @@ begin
   Result := nil;
   if K < 0 then
     raise ERandomValueError.Create('number of bits must be non-negative');
+  { whole bytes first }
   N := (K + 7) div 8;
   B := Entropy(N);
   SetLength(Result, (N + 3) div 4);
+  { the first byte is the highest one }
   for I := 0 to N - 1 do
     Result[(N - 1 - I) div 4] := Result[(N - 1 - I) div 4] or
       (UInt32(B[I]) shl (8 * ((N - 1 - I) mod 4)));
+  { then drop the bits that are too many }
   Extra := N * 8 - K;
   if Extra > 0 then
     for I := 0 to High(Result) do
     begin
       Result[I] := Result[I] shr Extra;
+      { the low bits of the next word move in at the top }
       if I < High(Result) then
         Result[I] := Result[I] or
           UInt32((UInt64(Result[I + 1]) shl (32 - Extra)) and $FFFFFFFF);
     end;
 end;
 
+{ seed with a number, cut into 32-bit words }
 procedure SeedFromUInt64(var State: TRandomState; V: UInt64);
 var
   Key: array of UInt32 = nil;
   W: UInt64;
 begin
+  { the system source has no seed }
   if IsSystem(State) then
     Exit;
   W := V;
+  { zero is one word with 0 }
   if W = 0 then
   begin
     SetLength(Key, 1);
@@ -437,10 +464,12 @@ begin
     end;
   end;
   InitByArray(State, Key);
+  { the second number of a pair belongs to the old seed }
   State.HasGaussNext := False;
   State.GaussNext := 0.0;
 end;
 
+{ how many bits V needs }
 function BitLength64(V: UInt64): Integer;
 begin
   Result := 0;
@@ -453,6 +482,7 @@ end;
 
 // ---- Seeding ----------------------------------------------------------
 
+{ the sign makes no difference, as in CPython }
 procedure SeedInt(var State: TRandomState; Seed: Int64);
 begin
   SeedFromUInt64(State, Magnitude(Seed));
@@ -463,6 +493,7 @@ begin
   SeedFromUInt64(State, Seed);
 end;
 
+{ seed from the operating system }
 procedure SeedNone(var State: TRandomState);
 var
   B: TByteArray;
@@ -471,6 +502,7 @@ var
 begin
   if IsSystem(State) then
     Exit;
+  { as many bytes as the state has }
   B := Entropy(MTN * 4);
   SetLength(Key, MTN);
   for I := 0 to MTN - 1 do
@@ -479,6 +511,7 @@ begin
   SeedByWords(State, Key);
 end;
 
+{ seed with the words of a number of any size }
 procedure SeedByWords(var State: TRandomState;
   const Words: array of UInt32);
 begin
@@ -493,6 +526,7 @@ end;
 
 // ---- Core generators ----------------------------------------------------
 
+{ a float from 0 up to, but not including, 1, with 53 random bits }
 function Random(var State: TRandomState): Double;
 var
   A, B: UInt32;
@@ -507,6 +541,7 @@ begin
     BD := W[0];
     Exit((AD * 4294967296.0 + BD) * (1.0 / 9007199254740992.0));
   end;
+  { 27 and 26 bits from two draws }
   A := GenRandUInt32(State) shr 5;
   B := GenRandUInt32(State) shr 6;
   { Explicit Double temporaries: FPC otherwise evaluates
@@ -516,6 +551,7 @@ begin
   Result := (AD * 67108864.0 + BD) * (1.0 / 9007199254740992.0);
 end;
 
+{ a number with K random bits }
 function GetRandBits(var State: TRandomState; K: Integer): UInt64;
 var
   Lo, Hi: UInt32;
@@ -533,22 +569,26 @@ begin
       'getrandbits limited to 64 bits in the core port (BigNum deferred)');
   if IsSystem(State) then
   begin
+    { one word, or two for more than 32 bits }
     W := SystemBits(K);
     Result := W[0];
     if Length(W) > 1 then
       Result := Result or (UInt64(W[1]) shl 32);
     Exit;
   end;
+  { the upper bits of one draw }
   if K <= 32 then
   begin
     Result := GenRandUInt32(State) shr (32 - K);
     Exit;
   end;
+  { the low word is drawn first }
   Lo := GenRandUInt32(State);
   Hi := GenRandUInt32(State) shr (64 - K);
   Result := UInt64(Lo) or (UInt64(Hi) shl 32);
 end;
 
+{ N random bytes, like randbytes }
 procedure RandBytes(var State: TRandomState; N: Integer;
   out Bytes: TByteArray);
 var
@@ -566,11 +606,13 @@ begin
   if N = 0 then
     Exit;
   SetLength(Bytes, N);
+  { four bytes from each draw, low byte first }
   Words := (N + 3) div 4;
   Remaining := N * 8;
   for I := 0 to Words - 1 do
   begin
     R := GenRandUInt32(State);
+    { the last draw gives only the bytes that are needed }
     if Remaining < 32 then
       R := R shr (32 - Remaining);
     Tmp := I * 4;
@@ -585,6 +627,7 @@ begin
   end;
 end;
 
+{ the system source cannot be saved or put back }
 procedure CheckHasState(const State: TRandomState);
 begin
   if IsSystem(State) then
@@ -593,6 +636,7 @@ begin
       'System entropy source does not have state.');
 end;
 
+{ a copy of everything, so that the numbers can be repeated }
 function GetState(const State: TRandomState): TRandomState;
 begin
   CheckHasState(State);
@@ -602,6 +646,7 @@ end;
 procedure SetState(var State: TRandomState; const Saved: TRandomState);
 begin
   CheckHasState(State);
+  { an index outside the table would read wrong memory }
   if (Saved.Index < 0) or (Saved.Index > MTN) then
     raise ERandomValueError.Create('invalid state');
   State := Saved;
@@ -609,6 +654,7 @@ end;
 
 // ---- Integers -------------------------------------------------------------
 
+{ a number from 0 to N - 1, all equally likely }
 function RandBelow(var State: TRandomState; N: UInt64): UInt64;
 var
   K: Integer;
@@ -617,10 +663,12 @@ begin
     raise ERandomValueError.Create('randbelow argument must be positive');
   K := BitLength64(N);
   Result := GetRandBits(State, K);
+  { draw again when it is too large; a remainder would be uneven }
   while Result >= N do
     Result := GetRandBits(State, K);
 end;
 
+{ randrange(stop) }
 function RandRange(var State: TRandomState; Stop: Int64): Int64;
 begin
   if Stop <= 0 then
@@ -628,6 +676,7 @@ begin
   Result := Int64(RandBelow(State, UInt64(Stop)));
 end;
 
+{ randrange(start, stop) }
 function RandRange(var State: TRandomState; Start, Stop: Int64): Int64;
 var
   Width: UInt64;
@@ -641,6 +690,7 @@ begin
   {$pop}
 end;
 
+{ randrange(start, stop, step) }
 function RandRange(var State: TRandomState; Start, Stop,
   Step: Int64): Int64;
 var
@@ -672,6 +722,7 @@ begin
     StepAbs := Magnitude(Step);
   end;
   {$pop}
+  { how many numbers there are, rounded up }
   N := Width div StepAbs;
   if (Width mod StepAbs) <> 0 then
     Inc(N);
@@ -683,6 +734,7 @@ begin
   {$pop}
 end;
 
+{ both ends are possible }
 function RandInt(var State: TRandomState; A, B: Int64): Int64;
 begin
   Result := RandRange(State, A, B + 1);
@@ -690,6 +742,7 @@ end;
 
 // ---- Sequences --------------------------------------------------------------
 
+{ one of the values }
 function Choice(var State: TRandomState;
   const A: array of Double): Double;
 begin
@@ -698,6 +751,7 @@ begin
   Result := A[Integer(RandBelow(State, UInt64(Length(A))))];
 end;
 
+{ swap each value with one at or before its place }
 procedure Shuffle(var State: TRandomState; var A: TDoubleArray);
 var
   I, J: Integer;
@@ -712,6 +766,7 @@ begin
   end;
 end;
 
+{ K values from different places }
 procedure SampleCore(var State: TRandomState;
   const Population: array of Double; K: Integer;
   out Result: TDoubleArray);
@@ -727,6 +782,7 @@ begin
     raise ERandomValueError.Create(
       'Sample larger than population or is negative');
   SetLength(Result, K);
+  { the same choice of method as CPython, or the numbers would differ }
   SetSize := 21;
   if K > 5 then
   begin
@@ -736,6 +792,7 @@ begin
       P := P * 4;
     SetSize := SetSize + P;
   end;
+  { few values: take from a copy of the list }
   if N <= SetSize then
   begin
     SetLength(Pool, N);
@@ -745,9 +802,11 @@ begin
     begin
       J := Integer(RandBelow(State, UInt64(N - I)));
       Result[I] := Pool[J];
+      { the last unused value fills the hole }
       Pool[J] := Pool[N - I - 1];
     end;
   end
+  { many values: draw places and skip those used before }
   else
   begin
     SetLength(Selected, 0);
@@ -771,6 +830,7 @@ begin
   end;
 end;
 
+{ random.sample }
 procedure Sample(var State: TRandomState;
   const Population: array of Double; K: Integer;
   out Result: TDoubleArray);
@@ -778,6 +838,7 @@ begin
   SampleCore(State, Population, K, Result);
 end;
 
+{ each value counts as often as its count says }
 procedure SampleCounts(var State: TRandomState;
   const Population: array of Double; const Counts: array of Int64;
   K: Integer; out Result: TDoubleArray);
@@ -790,6 +851,7 @@ begin
   if Length(Counts) <> Length(Population) then
     raise ERandomValueError.Create(
       'The number of counts does not match the population');
+  { the running sums of the counts }
   Total := 0;
   SetLength(Cum, Length(Counts));
   for I := 0 to High(Counts) do
@@ -817,6 +879,7 @@ begin
   SampleCore(State, Expanded, K, Result);
 end;
 
+{ K values, the same one can come more than once }
 procedure Choices(var State: TRandomState;
   const Population: array of Double; K: Integer;
   out Result: TDoubleArray);
@@ -829,6 +892,7 @@ begin
   Nf := Length(Population);
   for I := 0 to K - 1 do
   begin
+    { floor of the draw times the length }
     Idx := MathX.Floor(Random(State) * Nf);
     if Idx > High(Population) then
       Idx := High(Population);
@@ -836,6 +900,7 @@ begin
   end;
 end;
 
+{ choices with running sums of weights }
 procedure ChoicesCumWeights(var State: TRandomState;
   const Population, CumWeights: array of Double; K: Integer;
   out Result: TDoubleArray);
@@ -858,12 +923,14 @@ begin
   SetLength(Result, K);
   for I := 0 to K - 1 do
   begin
+    { the first sum above the draw belongs to the value }
     Idx := Bisect.BisectRight(CumWeights, Random(State) * Total,
       0, Length(Population) - 1);
     Result[I] := Population[Idx];
   end;
 end;
 
+{ make the running sums from plain weights }
 procedure ChoicesWeights(var State: TRandomState;
   const Population, Weights: array of Double; K: Integer;
   out Result: TDoubleArray);
@@ -884,11 +951,13 @@ end;
 
 // ---- Distributions ----------------------------------------------------------
 
+{ evenly between A and B }
 function Uniform(var State: TRandomState; A, B: Double): Double;
 begin
   Result := A + (B - A) * Random(State);
 end;
 
+{ more likely near Mode, which is the middle when not given }
 function TriangularCore(var State: TRandomState;
   Low, High, Mode: Double; HasMode: Boolean): Double;
 var
@@ -897,6 +966,7 @@ begin
   U := Random(State);
   if HasMode then
   begin
+    { no width: only one value is possible }
     if High = Low then
     begin
       Result := Low;
@@ -913,6 +983,7 @@ begin
   end;
   L := Low;
   H := High;
+  { above the mode: the same shape, seen from the other end }
   if U > C then
   begin
     U := 1.0 - U;
@@ -935,11 +1006,13 @@ begin
   Result := TriangularCore(State, Low, High, Mode, True);
 end;
 
+{ the constants of random.py: 4*exp(-0.5)/sqrt(2), log(4), 1+log(4.5) }
 const
   NVMagicConst: Double = 1.7155277699214135;
   Log4Const: Double = 1.3862943611198906;
   SGMagicConst: Double = 2.504077396776274;
 
+{ the normal distribution by the method of Kinderman and Monahan }
 function Normalvariate(var State: TRandomState;
   Mu: Double; Sigma: Double): Double;
 var
@@ -948,6 +1021,7 @@ begin
   while True do
   begin
     U1 := Random(State);
+    { never 0, because of the logarithm }
     U2 := 1.0 - Random(State);
     Z := NVMagicConst * (U1 - 0.5) / U2;
     try
@@ -956,17 +1030,20 @@ begin
       on EOverflow do
         ZZ := MathX.Inf;
     end;
+    { accept the pair, or draw a new one }
     if ZZ <= -MathX.Log(U2) then
       Break;
   end;
   Result := Mu + Z * Sigma;
 end;
 
+{ the same distribution; two numbers are made at a time }
 function Gauss(var State: TRandomState;
   Mu: Double; Sigma: Double): Double;
 var
   Z, X2Pi, G2Rad: Double;
 begin
+  { the second one of the last pair }
   if State.HasGaussNext then
   begin
     Z := State.GaussNext;
@@ -974,6 +1051,7 @@ begin
   end
   else
   begin
+    { a random direction and a random distance }
     X2Pi := Random(State) * MathX.Tau;
     G2Rad := MathX.Sqrt(-2.0 * MathX.Log(1.0 - Random(State)));
     Z := MathX.Cos(X2Pi) * G2Rad;
@@ -983,12 +1061,14 @@ begin
   Result := Mu + Z * Sigma;
 end;
 
+{ its logarithm has a normal distribution }
 function Lognormvariate(var State: TRandomState;
   Mu, Sigma: Double): Double;
 begin
   Result := MathX.Exp(Normalvariate(State, Mu, Sigma));
 end;
 
+{ the time between events that come at the rate Lambd }
 function Expovariate(var State: TRandomState; Lambd: Double): Double;
 begin
   if (not MathX.IsNaN(Lambd)) and (Lambd = 0.0) then
@@ -1001,6 +1081,7 @@ begin
   Result := -MathX.Log(1.0 - Random(State)) / Lambd;
 end;
 
+{ V modulo a full circle, never negative }
 function VonmisesMod(V: Double): Double;
 begin
   Result := MathX.Fmod(V, MathX.Tau);
@@ -1010,11 +1091,13 @@ begin
     Result := Result + MathX.Tau;
 end;
 
+{ an angle around Mu; the larger Kappa, the closer to it }
 function Vonmisesvariate(var State: TRandomState;
   Mu, Kappa: Double): Double;
 var
   S, R, U1, Z, D, U2, Q, F, U3, Theta: Double;
 begin
+  { almost no preference: any direction }
   if (not MathX.IsNaN(Kappa)) and (Kappa <= 1e-6) then
   begin
     Result := MathX.Tau * Random(State);
@@ -1022,6 +1105,7 @@ begin
   end;
   S := 0.5 / Kappa;
   R := S + MathX.Sqrt(1.0 + S * S);
+  { draw until one is accepted }
   while True do
   begin
     U1 := Random(State);
@@ -1034,6 +1118,7 @@ begin
   Q := 1.0 / R;
   F := (Q + Z) / (1.0 + Q * Z);
   U3 := Random(State);
+  { to one side or the other }
   if U3 > 0.5 then
     Theta := VonmisesMod(Mu + MathX.Acos(F))
   else
@@ -1050,6 +1135,7 @@ begin
       ((not MathX.IsNaN(Beta)) and (Beta <= 0.0)) then
     raise ERandomValueError.Create(
       'gammavariate: alpha and beta must be > 0.0');
+  { three methods, depending on Alpha }
   if Alpha > 1.0 then
   begin
     AInv := MathX.Sqrt(2.0 * Alpha - 1.0);
@@ -1058,6 +1144,7 @@ begin
     while True do
     begin
       U1 := Random(State);
+      { too near 0 or 1 for the logarithm below }
       if not ((U1 > 1e-7) and (U1 < 0.9999999)) then
         Continue;
       U2 := 1.0 - Random(State);
@@ -1073,10 +1160,12 @@ begin
       end;
     end;
   end
+  { this case is the exponential distribution }
   else if Alpha = 1.0 then
   begin
     Result := -MathX.Log(1.0 - Random(State)) * Beta;
   end
+  { Alpha between 0 and 1 }
   else
   begin
     while True do
@@ -1104,6 +1193,7 @@ begin
   end;
 end;
 
+{ made from two gamma values }
 function Betavariate(var State: TRandomState;
   Alpha, Beta: Double): Double;
 var
@@ -1116,6 +1206,7 @@ begin
     Result := 0.0;
 end;
 
+{ how many of N tries succeed when each has the chance P }
 function Binomialvariate(var State: TRandomState;
   N: Integer; P: Double): Int64;
 var
@@ -1131,6 +1222,7 @@ begin
   if MathX.IsNaN(P) then
     raise ERandomValueError.Create(
       'p must be in the range 0.0 <= p <= 1.0');
+  { the two certain cases, and chances that make no sense }
   if (P <= 0.0) or (P >= 1.0) then
   begin
     if P = 0.0 then
@@ -1146,6 +1238,7 @@ begin
     raise ERandomValueError.Create(
       'p must be in the range 0.0 <= p <= 1.0');
   end;
+  { a single try }
   if N = 1 then
   begin
     if Random(State) < P then
@@ -1154,16 +1247,19 @@ begin
       Result := 0;
     Exit;
   end;
+  { count the failures instead, as P must not be above one half }
   if P > 0.5 then
   begin
     Result := N - Binomialvariate(State, N, 1.0 - P);
     Exit;
   end;
+  { few successes expected: jump from one to the next }
   if N * P < 10.0 then
   begin
     XI := 0;
     YI := 0;
     C := MathX.Log2(1.0 - P);
+    { P is too small to matter }
     if C = 0.0 then
     begin
       Result := 0;
@@ -1188,6 +1284,7 @@ begin
   C1 := N * P + 0.5;
   VR := 0.92 - 4.2 / B;
   while True do
+  { a point under the curve that covers the distribution }
   begin
     U := Random(State) - 0.5;
     US := 0.5 - MathX.Fabs(U);
@@ -1197,11 +1294,13 @@ begin
     if (K < 0) or (K > N) then
       Continue;
     V := Random(State);
+    { most points are accepted here at once }
     if (US >= 0.07) and (V <= VR) then
     begin
       Result := K;
       Exit;
     end;
+    { the slower test needs values that are worked out only once }
     if not SetupComplete then
     begin
       Alpha := (2.83 + 5.1 / B) * SPQ;
@@ -1220,6 +1319,7 @@ begin
   end;
 end;
 
+{ the Pareto distribution }
 function Paretovariate(var State: TRandomState; Alpha: Double): Double;
 var
   U: Double;
@@ -1228,6 +1328,7 @@ begin
   Result := MathX.Pow(U, -1.0 / Alpha);
 end;
 
+{ the Weibull distribution }
 function Weibullvariate(var State: TRandomState;
   Alpha, Beta: Double): Double;
 var
@@ -1239,6 +1340,7 @@ end;
 
 // ==== Depth pass 2026-12-17 ===============================================
 
+{ seed with the bytes of a large number }
 procedure SeedFromBigEndian(var State: TRandomState; const B: TByteArray);
 var
   Key: array of UInt32 = nil;
@@ -1255,6 +1357,7 @@ begin
     Key[(N - 1 - I) div 4] := Key[(N - 1 - I) div 4] or
       (UInt32(B[I]) shl (8 * ((N - 1 - I) mod 4)));
   W := Length(Key);
+  { leave out leading words that are zero }
   while (W > 1) and (Key[W - 1] = 0) do
     Dec(W);
   if W = 0 then
@@ -1269,6 +1372,7 @@ begin
   State.GaussNext := 0.0;
 end;
 
+{ version 2: the bytes, followed by their SHA-512 }
 procedure SeedV2(var State: TRandomState; const B: TByteArray);
 var
   H: THashState;
@@ -1308,6 +1412,7 @@ begin
   SeedFromUInt64(State, X);
 end;
 
+{ the code points of UTF-8 text, for the old way to seed }
 function Utf8CodePoints(const S: string): TUInt32Array;
 var
   I, N, Need: Integer;
@@ -1320,6 +1425,7 @@ begin
   I := 1;
   while I <= Length(S) do
   begin
+    { the first byte gives the length and the first bits }
     C := Byte(S[I]);
     if C < $80 then
     begin
@@ -1341,6 +1447,7 @@ begin
       Cp := C and $1F;
       Need := 1;
     end;
+    { then six bits from each of the others }
     Inc(I);
     while (Need > 0) and (I <= Length(S)) do
     begin
@@ -1354,6 +1461,7 @@ begin
   SetLength(Result, N);
 end;
 
+{ seed with a text }
 procedure SeedStr(var State: TRandomState; const S: string;
   Version: Integer = 2);
 var
@@ -1368,12 +1476,14 @@ begin
   if Version <> 2 then
     raise ERandomTypeError.Create('The only supported seed types are: None,' +
       LineEnding + 'int, float, str, bytes, and bytearray.');
+  { version 2 works on the UTF-8 bytes }
   SetLength(B, Length(S));
   for I := 1 to Length(S) do
     B[I - 1] := Byte(S[I]);
   SeedV2(State, B);
 end;
 
+{ seed with bytes }
 procedure SeedBytes(var State: TRandomState; const B: TByteArray;
   Version: Integer = 2);
 var
@@ -1381,6 +1491,7 @@ var
   I: Integer;
 begin
   if Version = 1 then
+  { version 1 takes each byte as a character }
   begin
     SetLength(Cps, Length(B));
     for I := 0 to High(B) do
@@ -1394,6 +1505,7 @@ begin
   SeedV2(State, B);
 end;
 
+{ hash(X) of a float, the same on every computer }
 function PyHashDouble(X: Double): Int64;
 const
   HashBits = 61;
@@ -1405,14 +1517,17 @@ var
   H, Y: UInt64;
 begin
   if MathX.IsNaN(X) then
+    { in Python it depends on the address of the object }
     raise ERandomValueError.Create('NaN has no reproducible hash');
   if MathX.IsInf(X) then
   begin
     if X > 0 then
+      { the values of sys.hash_info.inf }
       Exit(314159)
     else
       Exit(-314159);
   end;
+  { X = M * 2^E, with M below 1 }
   MathX.Frexp(X, M, E);
   Sign := 1;
   if M < 0 then
@@ -1422,6 +1537,7 @@ begin
   end;
   H := 0;
   {$PUSH}{$Q-}{$R-}
+  { take 28 bits at a time and reduce modulo 2^61 - 1 }
   while M <> 0 do
   begin
     H := ((H shl 28) and Modulus) or (H shr (HashBits - 28));
@@ -1433,24 +1549,28 @@ begin
     if H >= Modulus then
       H := H - Modulus;
   end;
+  { multiplying by a power of two is turning the bits round }
   if E >= 0 then
     E := E mod HashBits
   else
     E := HashBits - 1 - ((-1 - E) mod HashBits);
   H := ((H shl E) and Modulus) or (H shr (HashBits - E));
   H := UInt64(Int64(H) * Sign);
+  { -1 means an error in C, so it becomes -2 }
   if H = High(UInt64) then
     H := UInt64(-2);
   Result := Int64(H);
   {$POP}
 end;
 
+{ a float seeds through its hash }
 procedure SeedFloat(var State: TRandomState; X: Double);
 begin
   { (size_t)hash: a negative hash wraps to 2**64 + hash }
   SeedFromUInt64(State, UInt64(PyHashDouble(X)));
 end;
 
+{ K random bits as 32-bit words, the low one first }
 function GetRandBitsWords(var State: TRandomState; K: Integer): TUInt32Array;
 var
   I, Words: Integer;
@@ -1474,6 +1594,7 @@ begin
   for I := 0 to Words - 1 do
   begin
     R := GenRandUInt32(State);
+    { the last word has only the bits that are left }
     if K < 32 then
       R := R shr (32 - K);
     Result[I] := R;
@@ -1481,6 +1602,7 @@ begin
   end;
 end;
 
+{ the same number in decimal, for any size }
 function GetRandBitsDec(var State: TRandomState; K: Integer): string;
 var
   W: TUInt32Array;
@@ -1492,6 +1614,7 @@ begin
   if Length(W) = 0 then
     Exit('0');
   Result := '';
+  { divide by ten again and again; the rests are the digits }
   repeat
     Rem := 0;
     AllZero := True;
@@ -1508,6 +1631,7 @@ begin
   until AllZero;
 end;
 
+{ the places that sample would take, for values of any type }
 function SampleIndices(var State: TRandomState; N, K: Integer): TIndexArray;
 var
   SetSize, I, J, P, T: Integer;
@@ -1543,6 +1667,7 @@ begin
   end
   else
   begin
+    { one mark for each place shows what was taken }
     SetLength(Selected, N);
     for I := 0 to K - 1 do
     begin
@@ -1555,6 +1680,7 @@ begin
   end;
 end;
 
+{ the places when each value counts several times }
 function SampleCountsIndices(var State: TRandomState;
   const Counts: array of Int64; K: Integer): TIndexArray;
 var
@@ -1596,6 +1722,7 @@ begin
   end;
 end;
 
+{ the places that choices would take }
 function ChoicesIndices(var State: TRandomState; N, K: Integer): TIndexArray;
 var
   I: Integer;
@@ -1616,6 +1743,7 @@ begin
     Result[I] := Trunc(Random(State) * Nf);  { floor of a non-negative }
 end;
 
+{ the same with running sums of weights }
 function ChoicesCumWeightsIndices(var State: TRandomState;
   const CumWeights: array of Double; K: Integer): TIndexArray;
 var
@@ -1639,6 +1767,7 @@ begin
     { bisect_right(cum_weights, random() * total, 0, n - 1) }
     X := Random(State) * Total;
     Lo := 0;
+    { the last value catches a draw that rounds up to the total }
     Hi := High(CumWeights);
     while Lo < Hi do
     begin
@@ -1652,6 +1781,7 @@ begin
   end;
 end;
 
+{ the same with plain weights }
 function ChoicesWeightsIndices(var State: TRandomState;
   const Weights: array of Double; K: Integer): TIndexArray;
 var
@@ -1669,6 +1799,7 @@ begin
   Result := ChoicesCumWeightsIndices(State, Cum, K);
 end;
 
+{ the generic class: the same draws for values of any type }
 class function TRandomSeq.Choice(var State: TRandomState;
   const A: array of T): T;
 begin
@@ -1692,6 +1823,7 @@ begin
   end;
 end;
 
+{ the numbers of the places come from the routines above }
 class function TRandomSeq.Sample(var State: TRandomState;
   const Population: array of T; K: Integer): TArr;
 var

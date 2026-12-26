@@ -663,6 +663,7 @@ var
 
 { ==== helpers ==== }
 
+{ a number that may be missing, as Python's int or None }
 function OptInt(V: Int64): TOptInt;
 begin
   Result.Has := True;
@@ -675,6 +676,7 @@ begin
   Result.Value := 0;
 end;
 
+{ a name without a namespace }
 function SaxName(const Local: string): TSaxName;
 begin
   Result.Uri := XmlStrNone;
@@ -687,6 +689,7 @@ begin
   Result.Local := Local;
 end;
 
+{ the Python text of a string or None }
 function XmlRepr(const S: TXmlStr): string;
 begin
   if S.Has then
@@ -710,6 +713,7 @@ begin
     Result := 'None';
 end;
 
+{ two missing ones are the same }
 function SameXmlStr(const A, B: TXmlStr): Boolean;
 begin
   Result := (A.Has = B.Has) and (not A.Has or (A.S = B.S));
@@ -750,12 +754,14 @@ end;
 constructor ESAXException.Create(const Msg: string; AException: Exception);
 begin
   inherited Create(Msg);
+  { the message without the place, for GetMessage }
   FMsg := Msg;
   FException := AException;
 end;
 
 destructor ESAXException.Destroy;
 begin
+  { the inner exception belongs to this one }
   FException.Free;
   inherited Destroy;
 end;
@@ -770,6 +776,7 @@ begin
   Result := FException;
 end;
 
+{ the name of the Python class, for messages }
 function ESAXException.PyName: string;
 begin
   Result := 'SAXException';
@@ -781,6 +788,7 @@ var
   SysId, LineNum, ColNum: string;
 begin
   inherited Create(Msg, AException);
+  { ask the locator now, as it moves on }
   FSystemId := Locator.GetSystemId;
   FColNum := Locator.GetColumnNumber;
   FLineNum := Locator.GetLineNumber;
@@ -845,6 +853,7 @@ end;
 
 procedure TErrorHandler.Error(E: ESAXParseException);
 begin
+  { the caller made the exception; raising it hands it over }
   raise E;
 end;
 
@@ -855,6 +864,7 @@ end;
 
 procedure TErrorHandler.Warning(E: ESAXParseException);
 begin
+  { a warning is only printed }
   WriteLn(E.Message);
 end;
 
@@ -869,6 +879,7 @@ begin
   FLocator := ALocator;
 end;
 
+{ the handlers do nothing; a program overrides what it needs }
 procedure TContentHandler.StartDocument;
 begin
 end;
@@ -965,7 +976,9 @@ end;
 constructor TXMLReader.Create;
 begin
   inherited Create;
+  { the default handlers belong to the reader }
   FDefaults := TObjectList.Create(True);
+  { so do the sources that the reader made itself }
   FSources := TObjectList.Create(True);
   FContHandler := TContentHandler.Create;
   FDefaults.Add(FContHandler);
@@ -986,6 +999,7 @@ end;
 
 function TXMLReader.Own(Source: TInputSource): TInputSource;
 begin
+  { free Source together with the reader }
   if (Source <> nil) and (FSources.IndexOf(Source) < 0) then
     FSources.Add(Source);
   Result := Source;
@@ -993,11 +1007,13 @@ end;
 
 procedure TXMLReader.Parse(Source: TInputSource);
 begin
+  { only a real parser can do this }
   raise EPyNotImplementedError.Create('This method must be implemented!');
 end;
 
 procedure TXMLReader.Parse(const SystemId: string);
 begin
+  { a file name or an address }
   Parse(Own(PrepareInputSource(SystemId)));
 end;
 
@@ -1048,11 +1064,13 @@ end;
 
 procedure TXMLReader.SetLocale(const Locale: string);
 begin
+  { Python's reader does not support this either }
   raise ESAXNotSupportedException.Create('Locale support not implemented');
 end;
 
 function TXMLReader.GetFeature(const Name: string): Boolean;
 begin
+  { the basic reader has no features and no properties }
   Result := False;
   raise ESAXNotRecognizedException.Create('Feature ''' + Name +
     ''' not recognized');
@@ -1080,6 +1098,7 @@ end;
 function TXMLReader.GetPropertyString(const Name: string): RawByteString;
 begin
   Result := '';
+  { raises an error when the name is not known }
   { getProperty for a property whose value is a string }
   GetProperty(Name);
   raise EPyTypeError.Create('Property ''' + Name + ''' is not a string');
@@ -1098,13 +1117,16 @@ var
   Buffer: string;
   Bytes: TByteArray;
 begin
+  { make sure that there is something to read from }
   Source := PrepareInputSource(Source);
   PrepareParser(Source);
   CharFile := Source.GetCharacterStream;
+  { text comes first, then bytes }
   if CharFile <> nil then
     while True do
     begin
       Buffer := CharFile.Read(FBufSize);
+      { the end of the input }
       if Buffer = '' then
         Break;
       Feed(Buffer);
@@ -1120,6 +1142,7 @@ begin
       FeedBytes(BytesToRaw(Bytes));
     end;
   end;
+  { tells the parser that nothing more will come }
   Close;
 end;
 
@@ -1130,6 +1153,7 @@ end;
 
 procedure TIncrementalParser.Feed(const Data: string; IsFinal: Boolean);
 begin
+  { the following ones are for the real parser }
   raise EPyNotImplementedError.Create('This method must be implemented!');
 end;
 
@@ -1156,6 +1180,7 @@ end;
 
 function TLocator.GetColumnNumber: TOptInt;
 begin
+  { -1: the place is not known }
   Result := OptInt(-1);
 end;
 
@@ -1177,6 +1202,7 @@ end;
 constructor TInputSource.Create;
 begin
   inherited Create;
+  { nothing is known at first }
   FSystemId := XmlStrNone;
   FPublicId := XmlStrNone;
   FEncoding := XmlStrNone;
@@ -1190,6 +1216,7 @@ end;
 
 destructor TInputSource.Destroy;
 begin
+  { only a file that was opened for this source }
   FOwnedFile.Free;
   inherited Destroy;
 end;
@@ -1264,6 +1291,7 @@ end;
 constructor TAttributesImpl.Create(const Names, Values: TStringArray);
 begin
   inherited Create;
+  { copies, so that the caller can go on using its arrays }
   FNames := System.Copy(Names);
   FValues := System.Copy(Values);
 end;
@@ -1272,6 +1300,7 @@ function TAttributesImpl.IndexOf(const Name: string): Integer;
 var
   I: Integer;
 begin
+  { elements have few attributes, so a simple search is enough }
   for I := 0 to High(FNames) do
     if FNames[I] = Name then
       Exit(I);
@@ -1285,6 +1314,7 @@ end;
 
 function TAttributesImpl.GetType(const Name: string): string;
 begin
+  { expat does not check types, so this is always CDATA }
   Result := 'CDATA';
 end;
 
@@ -1294,11 +1324,13 @@ var
 begin
   I := IndexOf(Name);
   if I < 0 then
+    { as a Python dictionary does }
     raise EPyKeyError.Create(PythonReprStr(Name));
   Result := FValues[I];
 end;
 
 function TAttributesImpl.GetValueByQName(const Name: string): string;
+{ without namespaces both kinds of name are the same }
 begin
   Result := GetValue(Name);
 end;
@@ -1380,6 +1412,7 @@ var
   I: Integer;
 begin
   for I := 0 to High(FNames) do
+    { the namespace and the local name must both fit }
     if SameSaxName(FNames[I], Name) then
       Exit(I);
   Result := -1;
@@ -1409,6 +1442,7 @@ function TAttributesNSImpl.GetValueByQName(const Name: string): string;
 var
   I: Integer;
 begin
+  { QName is the name as written, with its prefix }
   for I := 0 to High(FQNames) do
     if FQNames[I] = Name then
       Exit(FValues[I]);
@@ -1432,6 +1466,7 @@ begin
   I := IndexOf(Name);
   if I < 0 then
     raise EPyKeyError.Create(SaxNameRepr(Name));
+  { the arrays have the same order }
   Result := FQNames[I];
 end;
 
@@ -1491,6 +1526,7 @@ var
 begin
   Result := S;
   I := 0;
+  { pairs: the text to look for and what replaces it }
   while I + 1 <= High(D) do
   begin
     Result := StringReplace(Result, D[I], D[I + 1], [rfReplaceAll]);
@@ -1506,6 +1542,7 @@ end;
 function Escape(const Data: string; const Entities: array of string):
   string;
 begin
+  { the & must come first, or it would change the other ones }
   Result := StringReplace(Data, '&', '&amp;', [rfReplaceAll]);
   Result := StringReplace(Result, '>', '&gt;', [rfReplaceAll]);
   Result := StringReplace(Result, '<', '&lt;', [rfReplaceAll]);
@@ -1525,6 +1562,7 @@ begin
   Result := StringReplace(Result, '&gt;', '>', [rfReplaceAll]);
   if Length(Entities) > 0 then
     Result := DictReplace(Result, Entities);
+  { the & comes last for the same reason }
   Result := StringReplace(Result, '&amp;', '&', [rfReplaceAll]);
 end;
 
@@ -1543,6 +1581,7 @@ var
   Found: Boolean;
 begin
   // {**entities, '\n': '&#10;', '\r': '&#13;', '\t': '&#9;'}
+  { an entry of the caller is replaced by the one from here }
   N := Length(Entities) div 2;
   SetLength(D, 2 * N);
   for I := 0 to 2 * N - 1 do
@@ -1562,6 +1601,7 @@ begin
       end;
       Inc(J, 2);
     end;
+    { not there yet: add it }
     if not Found then
     begin
       SetLength(D, Length(D) + 2);
@@ -1571,8 +1611,10 @@ begin
     Inc(I, 2);
   end;
   Result := Escape(Data, D);
+  { choose the quotes that need the least work }
   if Pos('"', Result) > 0 then
   begin
+    { both kinds are in the text, so one must be written as an entity }
     if Pos('''', Result) > 0 then
       Result := '"' + StringReplace(Result, '"', '&quot;',
         [rfReplaceAll]) + '"'
@@ -1590,6 +1632,7 @@ var
   I: Integer;
 begin
   for I := 0 to High(FUris) do
+    { the namespace may be missing }
     if SameXmlStr(FUris[I], Uri) then
       Exit(I);
   Result := -1;
@@ -1598,6 +1641,7 @@ end;
 function TNsContext.Copy: TNsContext;
 begin
   Result := TNsContext.Create;
+  { a new scope starts with what the outer one has }
   Result.FUris := System.Copy(FUris);
   Result.FPrefixes := System.Copy(FPrefixes);
 end;
@@ -1606,6 +1650,7 @@ procedure TNsContext.Put(const Uri, Prefix: TXmlStr);
 var
   I: Integer;
 begin
+  { one prefix for each address; the last one wins }
   I := IndexOf(Uri);
   if I < 0 then
   begin
@@ -1623,6 +1668,7 @@ var
 begin
   I := IndexOf(Uri);
   if I < 0 then
+    { the address was never declared }
     raise EPyKeyError.Create(XmlRepr(Uri));
   Result := FPrefixes[I];
 end;
@@ -1643,21 +1689,25 @@ begin
   { _gettextwriter }
   if AOut = nil then
   begin
+    { no stream: write to the standard output }
     FStdout := TFileIO.CreateFd(1, 'w', False);
     FWrapper := TTextIOWrapper.Create(FStdout, 'utf-8', '', #10, False,
       True);
     FOut := FWrapper;
   end
   else if AOut is TTextIOBase then
+    { a text stream is used as it is }
     FOut := TTextIOBase(AOut)
   else if AOut is TBinaryIOBase then
   begin
+    { bytes: characters that do not fit are written as numbers }
     FWrapper := TTextIOWrapper.Create(TBinaryIOBase(AOut), Encoding,
       'xmlcharrefreplace', #10, False, True);
     FOut := FWrapper;
   end
   else
     raise EPyTypeError.Create('XMLGenerator needs a text or binary stream');
+  { all scopes ever made, to free them; the other list is the stack }
   FContexts := TObjectList.Create(True);
   FNsContexts := TFPList.Create;
   Ctx := TNsContext.Create;
@@ -1675,6 +1725,7 @@ destructor TXMLGenerator.Destroy;
 begin
   if FWrapper <> nil then
   begin
+    { the stream of the caller must stay open }
     FWrapper.Detach;
     FWrapper.Free;
   end;
@@ -1712,6 +1763,7 @@ end;
 procedure TXMLGenerator.FinishPendingStartElement;
 begin
   if FPendingStartElement then
+  { the ">" was held back, in case the element has no content }
   begin
     Write('>');
     FPendingStartElement := False;
@@ -1725,6 +1777,7 @@ end;
 
 procedure TXMLGenerator.EndDocument;
 begin
+  { the caller may read the stream now }
   FOut.Flush;
 end;
 
@@ -1733,10 +1786,12 @@ var
   Ctx: TNsContext;
   N: Integer;
 begin
+  { keep the old state on the stack, then change the current one }
   Ctx := FCurrentContext.Copy;
   FContexts.Add(Ctx);
   FNsContexts.Add(Ctx);
   FCurrentContext.Put(Uri, Prefix);
+  { the declaration is written with the next start tag }
   N := Length(FUndeclaredPrefixes);
   SetLength(FUndeclaredPrefixes, N + 1);
   SetLength(FUndeclaredUris, N + 1);
@@ -1748,6 +1803,7 @@ procedure TXMLGenerator.EndPrefixMapping(const Prefix: TXmlStr);
 begin
   if FNsContexts.Count = 0 then
     raise EPyIndexError.Create('list index out of range');
+  { back to the state before the mapping }
   FCurrentContext := TNsContext(FNsContexts[FNsContexts.Count - 1]);
   FNsContexts.Delete(FNsContexts.Count - 1);
 end;
@@ -1758,12 +1814,14 @@ var
   Names, Values: TStringArray;
   I: Integer;
 begin
+  { the element around this one has content now }
   FinishPendingStartElement;
   Write('<' + Name);
   Names := Attrs.GetNames;
   Values := Attrs.Values;
   for I := 0 to High(Names) do
     Write(' ' + Names[I] + '=' + QuoteAttr(Values[I]));
+  { it can still become an empty element }
   if FShortEmptyElements then
     FPendingStartElement := True
   else
@@ -1772,6 +1830,7 @@ end;
 
 procedure TXMLGenerator.EndElement(const Name: string);
 begin
+  { no content came: end the start tag with a slash }
   if FPendingStartElement then
   begin
     Write('/>');
@@ -1790,11 +1849,13 @@ var
 begin
   FinishPendingStartElement;
   Write('<' + QualName(Name));
+  { the namespaces declared since the last start tag }
   for I := 0 to High(FUndeclaredPrefixes) do
     if FUndeclaredPrefixes[I].Has and (FUndeclaredPrefixes[I].S <> '') then
       Write(' xmlns:' + FUndeclaredPrefixes[I].S + '="' +
         XmlStrText(FUndeclaredUris[I]) + '"')
     else
+      { without a prefix it is the default namespace }
       Write(' xmlns="' + XmlStrText(FUndeclaredUris[I]) + '"');
   FUndeclaredPrefixes := nil;
   FUndeclaredUris := nil;
@@ -1825,6 +1886,7 @@ begin
   if Content <> '' then
   begin
     FinishPendingStartElement;
+    { only text needs entities }
     Write(Escape(Content));
   end;
 end;
@@ -1834,6 +1896,7 @@ begin
   if Content <> '' then
   begin
     FinishPendingStartElement;
+    { white space is written as it is }
     Write(Content);
   end;
 end;
@@ -1848,6 +1911,7 @@ end;
 
 procedure TFilterContent.SetDocumentLocator(ALocator: TLocator);
 begin
+  { each of these calls is passed on to the filter }
   FFilter.SetDocumentLocator(ALocator);
 end;
 
@@ -1952,6 +2016,7 @@ constructor TXMLFilterBase.Create(AParent: TXMLReader);
 begin
   inherited Create;
   FParent := AParent;
+  { Pascal has no multiple inheritance, so four small objects stand in }
   FAsContent := TFilterContent.Create;
   FAsContent.FFilter := Self;
   FAsDTD := TFilterDTD.Create;
@@ -1973,6 +2038,7 @@ end;
 
 procedure TXMLFilterBase.Error(E: ESAXParseException);
 begin
+  { the filter itself hands every event to its own handlers }
   FErrHandler.Error(E);
 end;
 
@@ -2074,6 +2140,7 @@ end;
 
 procedure TXMLFilterBase.Parse(Source: TInputSource);
 begin
+  { the filter takes the place of all handlers, then the parent reads }
   FParent.SetContentHandler(FAsContent);
   FParent.SetErrorHandler(FAsError);
   FParent.SetEntityResolver(FAsResolver);
@@ -2083,6 +2150,7 @@ end;
 
 procedure TXMLFilterBase.SetLocale(const Locale: string);
 begin
+  { settings go to the parent }
   FParent.SetLocale(Locale);
 end;
 
@@ -2131,26 +2199,32 @@ var
   SysId, BaseHead, SysIdFileName, Url: string;
 begin
   {$IFDEF WINDOWS}
+  { the path rules of this system }
   Lib := NtPathLib;
   {$ELSE}
   Lib := PosixPathLib;
   {$ENDIF}
   try
+    { Python's message when there is no name }
     if not Source.GetSystemId.Has then
       raise EPyTypeError.Create('join() argument must be str, bytes, or ' +
         'os.PathLike object, not ''NoneType''');
     SysId := Source.GetSystemId.S;
+    { a relative name is meant from the place of the base }
     BaseHead := Lib.DirName(Lib.NormPath(Base));
     SysIdFileName := Lib.Join([BaseHead, SysId]);
+    { a file on this computer }
     if Lib.IsFile(SysIdFileName) then
     begin
       Source.SetSystemId(SysIdFileName);
+      { a source used before may still have a file }
       Source.FOwnedFile.Free;
       Source.FOwnedFile := nil;
       Source.FOwnedFile := OpenBinary(SysIdFileName, 'rb');
     end
     else
     begin
+      { otherwise it is an address }
       Url := UrlJoin(Base, SysId);
       Source.SetSystemId(Url);
       { urllib.request.urlopen }
@@ -2158,6 +2232,7 @@ begin
         raise EPyValueError.Create('unknown url type: ' + PythonReprStr(Url));
       raise EPyNotImplementedError.Create('urlopen is not ported: ' + Url);
     end;
+    { the source frees the file }
     Source.SetByteStream(Source.FOwnedFile);
     Result := Source;
   finally
@@ -2171,6 +2246,7 @@ begin
   Result := TInputSource.Create(SystemId);
   try
     PrepareInputSource(Result, Base);
+  { nobody else has the source yet }
   except
     Result.Free;
     raise;
@@ -2182,6 +2258,7 @@ function PrepareInputSource(Stream: TIOBase; const Base: string):
 begin
   Result := TInputSource.Create;
   try
+    { the type of the stream tells what it gives }
     if Stream is TTextIOBase then
       Result.SetCharacterStream(TTextIOBase(Stream))
     else if Stream is TBinaryIOBase then
@@ -2201,6 +2278,7 @@ end;
 function PrepareInputSource(Source: TInputSource; const Base: string):
   TInputSource;
 begin
+  { it has only a name, so open it }
   if (Source.GetCharacterStream = nil) and (Source.GetByteStream = nil) then
     OpenSystemId(Source, Base);
   Result := Source;
@@ -2216,6 +2294,7 @@ end;
 
 function TExpatLocator.GetColumnNumber: TOptInt;
 begin
+  { ask the parser, which knows the place }
   Result := FRef.GetColumnNumber;
 end;
 
@@ -2239,8 +2318,10 @@ constructor TSaxExpatParser.Create(NamespaceHandling: Boolean;
 begin
   inherited Create(BufSize);
   FLocators := TObjectList.Create(True);
+  { the locator that is used for errors }
   FSelf := TExpatLocator.Create(Self);
   FLocators.Add(FSelf);
+  { an empty source, so that FSource is never nil }
   FSource := Own(TInputSource.Create);
   FParser := nil;
   FParserState := psNone;
@@ -2276,15 +2357,18 @@ procedure TSaxExpatParser.Parse(Source: TInputSource);
 var
   Loc: TExpatLocator;
 begin
+  { open the file when only its name is known }
   Source := PrepareInputSource(Source);
   FSource := Source;
   try
     Reset;
+    { the program gets a locator of its own, as in Python }
     Loc := TExpatLocator.Create(Self);
     FLocators.Add(Loc);
     FContHandler.SetDocumentLocator(Loc);
     IncrementalParse(Source);
   except
+    { also close the input when something fails }
     CloseSource;
     raise;
   end;
@@ -2293,18 +2377,21 @@ end;
 procedure TSaxExpatParser.PrepareParser(Source: TInputSource);
 begin
   if Source.GetSystemId.Has then
+    { names inside the document are meant from here }
     FParser.SetBase(Source.GetSystemId.S);
 end;
 
 procedure TSaxExpatParser.SetContentHandler(Handler: TContentHandler);
 begin
   inherited SetContentHandler(Handler);
+  { the parser is running, so tell it about the new handler }
   if FParsing then
     ResetContHandler;
 end;
 
 function TSaxExpatParser.GetFeature(const Name: string): Boolean;
 begin
+  { the features that expat knows }
   if Name = feature_namespaces then
     Exit(FNamespaces)
   else if Name = feature_string_interning then
@@ -2320,6 +2407,7 @@ end;
 
 procedure TSaxExpatParser.SetFeature(const Name: string; State: Boolean);
 begin
+  { expat has been set up already }
   if FParsing then
     raise ESAXNotSupportedException.Create(
       'Cannot set features while parsing');
@@ -2334,6 +2422,7 @@ begin
       if FInterning = nil then
       begin
         // self._interning = {}
+        { only stands for "on"; nothing is looked up in it }
         if FInterningDict = nil then
           FInterningDict := TObject.Create;
         FInterning := FInterningDict;
@@ -2344,6 +2433,7 @@ begin
   end
   else if Name = feature_validation then
   begin
+    { switching off what is always off is allowed }
     if State then
       raise ESAXNotSupportedException.Create(
         'expat does not support validation');
@@ -2386,6 +2476,7 @@ function TSaxExpatParser.GetPropertyString(const Name: string):
 begin
   if Name = property_xml_string then
   begin
+    { the part of the input that is being read }
     if FParserState = psOpen then
     begin
       if not FParser.GetInputContext(Result) then
@@ -2408,9 +2499,11 @@ procedure TSaxExpatParser.SetProperty(const Name: string; Value: TObject);
 begin
   if Name = property_lexical_handler then
   begin
+    { the handler must have the right type }
     if (Value <> nil) and not (Value is TLexicalHandler) then
       raise EPyTypeError.Create('the lexical handler is a TLexicalHandler');
     FLexHandlerProp := TLexicalHandler(Value);
+    { change it while the parser is running }
     if FParsing then
       ResetLexHandlerProp;
   end
@@ -2430,6 +2523,7 @@ var
   Exc: ESAXParseException;
 begin
   { exc = SAXParseException(expat.ErrorString(e.code), e, self) }
+  { a copy, as the original is freed at the end of its except block }
   Inner := EExpatError.Create(E.Message);
   Inner.Code := E.Code;
   Inner.Lineno := E.Lineno;
@@ -2440,17 +2534,20 @@ begin
   except
     on X: TObject do
     begin
+      { the handler raised another error }
       if X <> Exc then
         Exc.Free;
       raise;
     end;
   end;
+  { the handler raised nothing, so the error is not needed any more }
   Exc.Free;
 end;
 
 procedure TSaxExpatParser.FeedData(const Data: RawByteString;
   IsStr, IsFinal: Boolean);
 begin
+  { the first piece of a document }
   if not FParsing then
   begin
     Reset;
@@ -2487,8 +2584,10 @@ procedure TSaxExpatParser.Flush;
 var
   WasEnabled: Boolean;
 begin
+  { nothing to do before the start and after the end }
   if FParserState <> psOpen then
     Exit;
+  { expat waits for more input before it reports an unfinished part }
   WasEnabled := FParser.GetReparseDeferralEnabled;
   try
     try
@@ -2498,6 +2597,7 @@ begin
       on E: EExpatError do
         FatalExpatError(E);
     end;
+  { the setting of the program comes back in any case }
   finally
     FParser.SetReparseDeferralEnabled(WasEnabled);
   end;
@@ -2510,6 +2610,8 @@ begin
   try
     F := FSource.GetCharacterStream;
     if F <> nil then
+      { the text stream may be there without a byte stream, and the other way
+        }
       F.Close;
   finally
     F := FSource.GetByteStream;
@@ -2524,6 +2626,7 @@ begin
     { If we are completing an external entity, do nothing here }
     Exit;
   try
+    { an empty last piece makes expat check the whole document }
     FeedBytes('', True);
     FContHandler.EndDocument;
     FParsing := False;
@@ -2532,6 +2635,7 @@ begin
     FParserState := psNone;
   finally
     FParsing := False;
+    { only after an error: keep the place, as the parser goes away }
     if FParserState = psOpen then
     begin
       FClosedColumn := FParser.ErrorColumnNumber;
@@ -2545,6 +2649,7 @@ end;
 
 procedure TSaxExpatParser.ResetContHandler;
 begin
+  { expat calls the handler of the program directly }
   FParser.ProcessingInstructionHandler := @ProcessingInstructionH;
   FParser.CharacterDataHandler := @FContHandler.Characters;
 end;
@@ -2554,6 +2659,7 @@ var
   Lex: TLexicalHandler;
 begin
   Lex := FLexHandlerProp;
+  { switch all of them off }
   if Lex = nil then
   begin
     FParser.CommentHandler := nil;
@@ -2576,10 +2682,12 @@ procedure TSaxExpatParser.Reset;
 var
   Enc: TXmlStr;
 begin
+  { drop the old parsers and make a new one }
   FreeParsers;
   Enc := FSource.GetEncoding;
   if FNamespaces then
   begin
+    { the names come as address, local name and prefix with blanks between }
     FParser := TExpatParser.CreateParser(Enc.S, Enc.Has, ' ', True);
     FParser.NamespacePrefixes := True;
     FParser.StartElementHandler := @StartElementNSH;
@@ -2587,10 +2695,12 @@ begin
   end
   else
   begin
+    { without namespaces the names come as they are written }
     FParser := TExpatParser.CreateParser(Enc.S, Enc.Has, '', False);
     FParser.StartElementHandler := @StartElementH;
     FParser.EndElementHandler := @EndElementH;
   end;
+  { tell the new parser which routines to call }
   FParserState := psOpen;
   ResetContHandler;
   FParser.UnparsedEntityDeclHandler := @UnparsedEntityDeclH;
@@ -2601,6 +2711,7 @@ begin
     ResetLexHandlerProp;
   FParser.ExternalEntityRefHandler := @ExternalEntityRefH;
   FParser.SkippedEntityHandler := @SkippedEntityH;
+  { ask for the outer DTD, unless the document is standalone }
   FParser.SetParamEntityParsing(XML_PARAM_ENTITY_PARSING_UNLESS_STANDALONE);
   FParsing := False;
   FEntityStack := nil;
@@ -2609,7 +2720,9 @@ end;
 function TSaxExpatParser.GetColumnNumber: TOptInt;
 begin
   case FParserState of
+    { before the start }
     psNone: Result := OptIntNone;
+    { the place kept by Close }
     psClosed: Result := OptInt(FClosedColumn);
   else
     Result := OptInt(FParser.ErrorColumnNumber);
@@ -2643,6 +2756,7 @@ var
   I: Integer;
   A: TAttributesImpl;
 begin
+  { names and values take turns in Attrs }
   SetLength(Names, Length(Attrs) div 2);
   SetLength(Values, Length(Attrs) div 2);
   for I := 0 to High(Names) do
@@ -2654,6 +2768,7 @@ begin
   try
     FContHandler.StartElement(Name, A);
   finally
+    { the object is valid only during the call; use Copy to keep it }
     A.Free;
   end;
 end;
@@ -2668,6 +2783,7 @@ function NsPair(const Name: string): TSaxName;
 var
   Pair: TStringArray;
 begin
+  { the parts are separated by blanks }
   Pair := SplitWhite(Name);
   if Length(Pair) = 1 then
     Result := SaxName(Name)
@@ -2695,11 +2811,13 @@ begin
   begin
     AName := Attrs[2 * I];
     Parts := SplitWhite(AName);
+    { an attribute without a namespace }
     if Length(Parts) = 1 then
     begin
       QNames[I] := AName;
       NewNames[I] := SaxName(AName);
     end
+    { address, local name and prefix }
     else if Length(Parts) = 3 then
     begin
       QNames[I] := Parts[2] + ':' + Parts[1];
@@ -2729,6 +2847,7 @@ end;
 procedure TSaxExpatParser.ProcessingInstructionH(const Target: string;
   const Data: TXmlStr);
 begin
+  { missing data is the empty string }
   FContHandler.ProcessingInstruction(Target, Data.S);
 end;
 
@@ -2750,6 +2869,7 @@ end;
 procedure TSaxExpatParser.StartDoctypeDeclH(const Name, SysId,
   PubId: TXmlStr; HasInternalSubset: Integer);
 begin
+  { expat gives the two ids in another order }
   FLexHandlerProp.StartDTD(Name, PubId, SysId);
 end;
 
@@ -2773,14 +2893,17 @@ var
   N: Integer;
   Sub: TExpatParser;
 begin
+  { the program does not want them: act as if it was read }
   if not FExternalGes then
     Exit(1);
   Source := Own(FEntHandler.ResolveEntity(PubId, SysId));
+  { names are meant from the place of the current source }
   if FSource.GetSystemId.Has then
     Base2 := FSource.GetSystemId.S
   else
     Base2 := '';
   Source := PrepareInputSource(Source, Base2);
+  { keep the current parser and go on with one for the entity }
   N := Length(FEntityStack);
   SetLength(FEntityStack, N + 1);
   FEntityStack[N].Parser := FParser;
@@ -2791,8 +2914,10 @@ begin
     IncrementalParse(Source);
   except
     on Exception do
+      { 0 tells expat that it failed }
       Exit(0);  { FIXME: save error info here? }
   end;
+  { the entity has been read: back to the outer parser }
   N := High(FEntityStack);
   Sub := FParser;
   FParser := FEntityStack[N].Parser;
@@ -2808,6 +2933,7 @@ var
   S: string;
 begin
   S := Name.S;
+  { a parameter entity is marked with a percent sign }
   if IsPe <> 0 then
     S := '%' + S;
   FContHandler.SkippedEntity(S);
@@ -2827,11 +2953,13 @@ var
   Parser: TXMLReader;
   OwnErr: TErrorHandler;
 begin
+  { the shared part: make a parser, use it and free everything }
   OwnErr := nil;
   Parser := nil;
   try
     if ErrorHandler = nil then
     begin
+      { without a handler errors are raised }
       OwnErr := TErrorHandler.Create;
       ErrorHandler := OwnErr;
     end;
@@ -2853,6 +2981,7 @@ var
   OwnErr: TErrorHandler;
 begin
   OwnErr := nil;
+  { as RunParse, but the parser opens the file itself }
   Parser := MakeParser;
   try
     if ErrorHandler = nil then
@@ -2876,6 +3005,7 @@ var
   OwnErr: TErrorHandler;
 begin
   OwnErr := nil;
+  { as RunParse, but the parser makes the source itself }
   Parser := MakeParser;
   try
     if ErrorHandler = nil then
@@ -2904,6 +3034,7 @@ var
   InpSrc: TInputSource;
   Stream: TStringIO;
 begin
+  { the string is read like a text file }
   Stream := TStringIO.Create(S);
   try
     InpSrc := TInputSource.Create;
@@ -2920,6 +3051,7 @@ var
   InpSrc: TInputSource;
   Stream: TBytesIO;
 begin
+  { the same for bytes, whose encoding the parser finds out }
   Stream := TBytesIO.Create(BytesOf(B));
   try
     InpSrc := TInputSource.Create;
@@ -2940,6 +3072,7 @@ function CreateNamedParser(const ParserName: string; out Reader: TXMLReader):
   Boolean;
 begin
   { __import__(parser_name): the one driver module there is }
+  { there is only one }
   Result := ParserName = 'xml.sax.expatreader';
   if Result then
     Reader := CreateParser;
@@ -2955,6 +3088,7 @@ begin
   for I := 0 to High(ParserList) do
     if CreateNamedParser(ParserList[I], Result) then
       Exit;
+  { then the default ones }
   for I := 0 to High(GDefaultParserList) do
     if CreateNamedParser(GDefaultParserList[I], Result) then
       Exit;
@@ -2970,6 +3104,7 @@ var
   EnvParsers: string;
 
 initialization
+  { the variable replaces the list, as in Python }
   SetLength(GDefaultParserList, 1);
   GDefaultParserList[0] := 'xml.sax.expatreader';
   EnvParsers := GetEnvironmentVariable('PY_SAX_PARSER');

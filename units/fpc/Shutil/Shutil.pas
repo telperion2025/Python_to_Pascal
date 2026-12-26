@@ -288,6 +288,7 @@ var
 
 function ShutilPyRepr(const S: string): string;
 begin
+  { Python's repr of a file name }
   Result := TarPyStrRepr(S);
 end;
 
@@ -295,6 +296,7 @@ end;
 
 function ErrnoName(E: EShutilOSError): string;
 begin
+  { Python shows None for a number that is not there }
   if E.HasErrno then
     Result := IntToStr(E.Errno)
   else
@@ -306,10 +308,12 @@ var
   SE, Head: string;
 begin
   if HasStrError then SE := StrError else SE := 'None';
+  { the error of Windows comes first when there is one }
   if WinError <> 0 then
     Head := '[WinError ' + IntToStr(WinError) + '] ' + SE
   else
     Head := '[Errno ' + ErrnoName(Self) + '] ' + SE;
+  { the names are shown behind the text }
   if HasFilename then
   begin
     if HasFilename2 then
@@ -325,6 +329,7 @@ end;
 constructor EShutilOSError.CreateErrno(AErrno: Integer;
   const AStrError: string);
 begin
+  { each of these fills in what is known and builds the message }
   inherited Create('');
   Errno := AErrno;
   HasErrno := True;
@@ -366,6 +371,7 @@ constructor EShutilOSError.CreateWin(AWinError: Integer;
 begin
   inherited Create('');
   WinError := AWinError;
+  { 22 is "invalid argument"; WinErr sets a better number }
   Errno := 22;
   HasErrno := True;
   StrError := AStrError;
@@ -379,6 +385,7 @@ procedure EShutilOSError.SetFilename(const F: string);
 begin
   Filename := F;
   HasFilename := True;
+  { the message holds the name, so build it again }
   Refresh;
 end;
 
@@ -391,6 +398,7 @@ begin
   begin
     if I > 0 then
       Result := Result + ', ';
+    { most items are a source, a target and the reason }
     if Items[I].IsTuple then
       Result := Result + '(' + ShutilPyRepr(Items[I].Src) + ', ' +
         ShutilPyRepr(Items[I].Dst) + ', ' + ShutilPyRepr(Items[I].Why) + ')'
@@ -403,12 +411,14 @@ end;
 constructor EShutilError.CreateList(const AItems: TShutilErrorItems);
 begin
   inherited Create(ShutilErrorItemsRepr(AItems));
+  { the program can go through the items }
   Items := System.Copy(AItems);
   IsList := True;
 end;
 
 function ShutilExcName(E: Exception): string;
 begin
+  { the classes further down must come after the special ones }
   if E is ESameFileError then Exit('SameFileError');
   if E is EShutilError then Exit('Error');
   if E is ESpecialFileError then Exit('SpecialFileError');
@@ -427,6 +437,7 @@ begin
   if E is EShutilKeyError then Exit('KeyError');
   if E is EShutilNotImplementedError then Exit('NotImplementedError');
   if E is EShutilAttributeError then Exit('AttributeError');
+  { the errors of the zip unit tell their number only in the text }
   if E is EZipOSError then
   begin
     if AnsiStartsStr('[Errno 2]', E.Message) then Exit('FileNotFoundError');
@@ -446,6 +457,7 @@ begin
   if E is EZipEOFError then Exit('EOFError');
   if E is EZipZlibError then Exit('error');
   if E is EZipAttributeError then Exit('AttributeError');
+  { all others belong to the tar unit }
   Result := TarExcName(E);
 end;
 
@@ -471,6 +483,7 @@ begin
     39: Result := 'Directory not empty';
     40: Result := 'Too many levels of symbolic links';
   else
+    { not in the list: ask the system }
     Result := SysErrorMessage(Code);
   end;
 end;
@@ -494,6 +507,7 @@ type
 
 function OsErr(Code: Integer; const AFile: string): EShutilOSError;
 begin
+  { the class, the number and its text belong together }
   Result := EShutilOSErrorClass(OsErrClass(Code)).CreateErrnoFile(Code,
     ErrnoText(Code), AFile);
 end;
@@ -552,6 +566,7 @@ const
 
 function S_ISDIR_(M: LongWord): Boolean;
 begin
+  { the upper bits hold the type of the file }
   Result := (M and S_IFMT_) = S_IFDIR_;
 end;
 
@@ -572,6 +587,7 @@ end;
 
 function S_IMODE_(M: LongWord): LongWord;
 begin
+  { the lower bits hold the permissions }
   Result := M and $FFF;
 end;
 
@@ -612,6 +628,7 @@ var
   R: LongInt;
 begin
   St := Default(TOsStat);
+  { with Follow a link stands for its target }
   if Follow then
     R := fpStat(P, S)
   else
@@ -629,6 +646,7 @@ begin
   St.Uid := S.st_uid;
   St.Gid := S.st_gid;
   St.Size := S.st_size;
+  { both parts of the time in one number }
   St.AtimeNs := Int64(S.st_atime) * 1000000000 + Int64(S.st_atime_nsec);
   St.MtimeNs := Int64(S.st_mtime) * 1000000000 + Int64(S.st_mtime_nsec);
   Result := True;
@@ -639,6 +657,7 @@ var
   S: BaseUnix.Stat;
 begin
   St := Default(TOsStat);
+  { the same for a file that is open }
   if fpFStat(Fd, S) <> 0 then
     Exit(False);
   St.Mode := S.st_mode;
@@ -700,6 +719,7 @@ function WinErrorText(Code: DWORD): string;
 begin
   Result := SysErrorMessage(Code);
   while (Length(Result) > 0) and
+    { Python's messages have none of these at the end }
     (Result[Length(Result)] in ['.', #13, #10, ' ']) do
     SetLength(Result, Length(Result) - 1);
 end;
@@ -710,6 +730,7 @@ function WinErr(Code: DWORD; const Path: string;
 var
   E: Integer;
 begin
+  { the number that the C library would give }
   case Code of
     2, 3, 15, 53, 161, 206: E := 2;
     5, 32, 33, 19: E := 13;
@@ -757,6 +778,7 @@ end;
 
 function FileTimeToNs(const FT: TFileTime): Int64;
 begin
+  { Windows counts from the year 1601, in steps of 100 ns }
   Result := (((Int64(FT.dwHighDateTime) shl 32) or
     Int64(FT.dwLowDateTime)) - 116444736000000000) * 100;
 end;
@@ -765,6 +787,7 @@ function NsToFileTime(Ns: Int64): TFileTime;
 var
   V: Int64;
 begin
+  { the way back }
   V := Ns div 100 + 116444736000000000;
   Result.dwLowDateTime := DWORD(V and $FFFFFFFF);
   Result.dwHighDateTime := DWORD(V shr 32);
@@ -786,6 +809,7 @@ var
 begin
   St := Default(TOsStat);
   Result := False;
+  { not found, until something better is known }
   Err := 2;
   IsLink := False;
   if not Follow then
@@ -796,6 +820,7 @@ begin
       Err := GetLastError;
       Exit;
     end;
+    { it may be a link; the tag tells for sure }
     if (Attr and SH_FILE_ATTRIBUTE_REPARSE_POINT) <> 0 then
     begin
       FH := SH_FindFirstFileW(PWideChar(UnicodeString(P)), FD);
@@ -807,8 +832,10 @@ begin
     end;
   end;
   Flags := SH_FILE_FLAG_BACKUP_SEMANTICS;
+  { open the link itself }
   if IsLink then
     Flags := Flags or SH_FILE_FLAG_OPEN_REPARSE_POINT;
+  { only its data is needed, so others may use the file }
   H := CreateFileW(PWideChar(UnicodeString(P)), SH_FILE_READ_ATTRIBUTES,
     FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE, nil,
     OPEN_EXISTING, Flags, 0);
@@ -825,18 +852,22 @@ begin
     end;
     { CPython attributes_to_mode }
     if (Info.dwFileAttributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+      { a directory gets the x bits as well }
       St.Mode := $4000 or $49
     else
       St.Mode := $8000;
     if (Info.dwFileAttributes and FILE_ATTRIBUTE_READONLY) <> 0 then
+      { r for all, or r and w for all }
       St.Mode := St.Mode or $124
     else
       St.Mode := St.Mode or $1B6;
     if IsLink then
       St.Mode := (St.Mode and not LongWord($F000)) or $A000;
+    { the size comes in two halves }
     St.Size := (Int64(Info.nFileSizeHigh) shl 32) or
       Int64(Info.nFileSizeLow);
     St.Dev := Info.dwVolumeSerialNumber;
+    { volume and index together name one file }
     St.Ino := (QWord(Info.nFileIndexHigh) shl 32) or
       QWord(Info.nFileIndexLow);
     St.Nlink := Info.nNumberOfLinks;
@@ -868,6 +899,7 @@ var
   St: TOsStat;
   Err: Integer;
 begin
+  { a broken link does not exist, but lexists sees it }
   Result := DoStat(P, True, St, Err);
 end;
 
@@ -908,6 +940,7 @@ var
   SA, SB: TOsStat;
   Err: Integer;
 begin
+  { two names of one file }
   Result := DoStat(A, True, SA, Err) and DoStat(B, True, SB, Err) and
     (SA.Dev = SB.Dev) and (SA.Ino = SB.Ino);
 end;
@@ -921,6 +954,7 @@ begin
   Result := fpOpen(P, O_RDONLY);
   if Result < 0 then
     raise OsErr(fpgeterrno, P);
+  { opening a directory works, reading it would not }
   if DoFStat(Result, St) and S_ISDIR_(St.Mode) then
   begin
     fpClose(Result);
@@ -930,6 +964,7 @@ end;
 
 function OsOpenWrite(const P: string): LongInt;
 begin
+  { make it, or empty the old one }
   Result := fpOpen(P, O_WRONLY or O_CREAT or O_TRUNC, &666);
   if Result < 0 then
     raise OsErr(fpgeterrno, P);
@@ -943,10 +978,12 @@ begin
   Buf := nil;
   SetLength(Buf, COPY_BUFSIZE);
   repeat
+    { 0 bytes are the end of the file }
     N := fpRead(InFd, @Buf[0], COPY_BUFSIZE);
     if N < 0 then
       raise OsErrNoFile(fpgeterrno);
     Off := 0;
+    { a write may take less than what it was given }
     while Off < N do
     begin
       W := fpWrite(OutFd, @Buf[Off], N - Off);
@@ -972,6 +1009,7 @@ begin
   Attr := SH_GetFileAttributesW(PWideChar(UnicodeString(P)));
   if Attr = SH_INVALID_FILE_ATTRIBUTES then
     raise WinErr(GetLastError, P);
+  { the bit for writing by the owner }
   if (Mode and $80) <> 0 then
     Attr := Attr and not DWORD(FILE_ATTRIBUTE_READONLY)
   else
@@ -990,6 +1028,7 @@ var
 begin
   T[0].tv_sec := ANs div 1000000000;
   T[0].tv_nsec := ANs mod 1000000000;
+  { keep the part below one second positive }
   if T[0].tv_nsec < 0 then
   begin
     Inc(T[0].tv_nsec, 1000000000);
@@ -1002,6 +1041,7 @@ begin
     Inc(T[1].tv_nsec, 1000000000);
     Dec(T[1].tv_sec);
   end;
+  { the link itself, or the file it points to }
   if Follow then Flags := 0 else Flags := SH_AT_SYMLINK_NOFOLLOW;
   { os.utime reports no file name }
   if c_utimensat(SH_AT_FDCWD, PChar(P), @T[0], Flags) <> 0 then
@@ -1013,6 +1053,7 @@ var
   A, M: TFileTime;
   Flags: DWORD;
 begin
+  { this flag is needed for directories }
   Flags := SH_FILE_FLAG_BACKUP_SEMANTICS;
   if not Follow then
     Flags := Flags or SH_FILE_FLAG_OPEN_REPARSE_POINT;
@@ -1067,6 +1108,7 @@ end;
 procedure OsRename(const Src, Dst: string);
 begin
   {$IFDEF UNIX}
+  { replaces an existing file on Unix }
   if fpRename(Src, Dst) <> 0 then
     raise OsErr2(fpgeterrno, Src, Dst);
   {$ELSE}
@@ -1087,6 +1129,7 @@ var
   Flags: DWORD;
 begin
   Flags := 2;   { SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE }
+  { Windows needs to know if the target is a directory }
   if PathIsDir(HostPath.Join([HostPath.DirName(LinkPath), Target])) then
     Flags := Flags or 1;
   if SH_CreateSymbolicLinkW(PWideChar(UnicodeString(LinkPath)),
@@ -1102,6 +1145,7 @@ var
   N: TSsize;
   Size: Integer;
 begin
+  { the length is not known, so try with more and more room }
   Size := 4096;
   repeat
     Buf := nil;
@@ -1109,6 +1153,7 @@ begin
     N := fpReadLink(PChar(P), @Buf[0], Size);
     if N < 0 then
       raise OsErr(fpgeterrno, P);
+    { it did not fill the buffer, so it is complete }
     if N < Size then
     begin
       SetString(Result, PChar(@Buf[0]), N);
@@ -1146,8 +1191,10 @@ begin
       if E = nil then
         Break;
       N := StrPas(PChar(@E^.d_name[0]));
+      { the directory itself and its parent }
       if (N = '.') or (N = '..') then
         Continue;
+      { some file systems do not tell the type }
       case E^.d_type of
         0: K := 0;
         4: K := 1;
@@ -1174,10 +1221,12 @@ var
   Err: Integer;
 begin
   Result := nil;
+  { a missing directory and a file have errors of their own }
   if not DoStat(P, True, St, Err) then
     raise WinErr(3, P);
   if not S_ISDIR_(St.Mode) then
     raise WinErr(267, P);
+  { all entries }
   H := SH_FindFirstFileW(PWideChar(UnicodeString(HostPath.Join([P, '*']))),
     FD);
   if H = INVALID_HANDLE_VALUE then
@@ -1207,6 +1256,7 @@ end;
 
 function EntryIsSymlink(const E: TOsDirEntry): Boolean;
 begin
+  { not known yet: ask the file system }
   if E.Kind = 0 then
     Result := PathIsLink(E.Path)
   else
@@ -1221,6 +1271,7 @@ begin
     if Follow then
       Result := PathIsDir(E.Path)
     else
+      { a link counts as a directory only when it is followed }
       Result := (E.Kind = 0) and PathIsDir(E.Path) and
         not PathIsLink(E.Path);
   end
@@ -1233,6 +1284,7 @@ function EnvGet(const Name: string; out Has: Boolean): string;
 var
   P: PChar;
 begin
+  { the RTL has a copy that misses later changes }
   P := c_getenv(PChar(Name));
   Has := P <> nil;
   if Has then Result := StrPas(P) else Result := '';
@@ -1250,6 +1302,7 @@ begin
   Result := fpAccess(P, Mode) = 0;
   {$ELSE}
   Result := PathExists(P);
+  { writing needs the attribute as well }
   if Result and ((Mode and SH_W_OK) <> 0) then
     Result := (SH_GetFileAttributesW(PWideChar(UnicodeString(P))) and
       FILE_ATTRIBUTE_READONLY) = 0;
@@ -1281,17 +1334,20 @@ begin
   HT := HostPath.Split(Name);
   Head := HT.Head;
   Tail := HT.Tail;
+  { the name ends with a slash }
   if Tail = '' then
   begin
     HT := HostPath.Split(Head);
     Head := HT.Head;
     Tail := HT.Tail;
   end;
+  { make the parents first }
   if (Head <> '') and (Tail <> '') and not PathExists(Head) then
   begin
     try
       OsMakedirs(Head, ExistOk);
     except
+      { somebody else was faster: fine }
       on EShutilFileExistsError do
         ;
     end;
@@ -1302,6 +1358,7 @@ begin
     OsMkdir(Name);
   except
     on E: EShutilOSError do
+      { it may be there already when ExistOk is set }
       if (not ExistOk) or not PathIsDir(Name) then
         raise;
   end;
@@ -1314,6 +1371,7 @@ var
   Buf: array of Byte;
   N: LongInt;
 begin
+  { 0 stands for the usual size }
   if Length_ = 0 then
     Length_ := COPY_BUFSIZE;
   Buf := nil;
@@ -1332,6 +1390,7 @@ procedure CopyData(const Src, Dst: string);
 var
   InFd, OutFd: LongInt;
 begin
+  { open the source first, so that an error leaves the target alone }
   InFd := OsOpenRead(Src);
   try
     try
@@ -1383,6 +1442,7 @@ begin
         if not SH_ReadFile(InH, @Buf[0], Length(Buf), N, nil) then
           raise CrtErr(GetLastError, Src);
         if N > 0 then
+          { less written than read means that the disk is full }
           if not SH_WriteFile(OutH, @Buf[0], N, W, nil) or (W <> N) then
             raise CrtErr(GetLastError, Dst);
       until N = 0;
@@ -1404,16 +1464,19 @@ var
   Err, I: Integer;
   Fn: string;
 begin
+  { copying a file onto itself would empty it }
   if SameFile(Src, Dst) then
     raise ESameFileError.Create(SrcRepr + ' and ' +
       ShutilPyRepr(Dst) + ' are the same file');
   for I := 0 to 1 do
   begin
+    { a pipe would block for ever }
     if I = 0 then Fn := Src else Fn := Dst;
     if DoStat(Fn, True, St, Err) then
       if S_ISFIFO_(St.Mode) then
         raise ESpecialFileError.Create('`' + Fn + '` is a named pipe');
   end;
+  { copy the link, not what it points to }
   if (not FollowSymlinks) and PathIsLink(Src) then
     OsSymlink(OsReadlink(Src), Dst)
   else
@@ -1431,6 +1494,7 @@ procedure CopyMode(const Src, Dst: string; FollowSymlinks: Boolean = True);
 var
   St: TOsStat;
 begin
+  { both are links: work on the links themselves }
   if (not FollowSymlinks) and PathIsLink(Src) and PathIsLink(Dst) then
   begin
     {$IFDEF WINDOWS}
@@ -1440,6 +1504,7 @@ begin
     { no lchmod on Linux: nothing to do }
     Exit;
   end;
+  { only the permissions }
   OsStat(Src, True, St);
   OsChmod(Dst, S_IMODE_(St.Mode));
 end;
@@ -1449,6 +1514,7 @@ var
   Follow: Boolean;
   St: TOsStat;
 begin
+  { follow unless both are links }
   Follow := FollowSymlinks or not (PathIsLink(Src) and PathIsLink(Dst));
   OsStat(Src, Follow, St);
   OsUtimeNs(Dst, St.AtimeNs, St.MtimeNs, Follow);
@@ -1472,8 +1538,10 @@ var
 begin
   D := Dst;
   if PathIsDir(D) then
+    { into a directory: under the same name }
     D := HostPath.Join([D, HostPath.BaseName(Src)]);
   CopyFileImpl(Src, D, FollowSymlinks, SrcRepr);
+  { the permissions as well }
   CopyMode(Src, D, FollowSymlinks);
   Result := D;
 end;
@@ -1487,6 +1555,7 @@ begin
   if PathIsDir(D) then
     D := HostPath.Join([D, HostPath.BaseName(Src)]);
   CopyFileImpl(Src, D, FollowSymlinks, SrcRepr);
+  { permissions and times as well }
   CopyStat(Src, D, FollowSymlinks);
   Result := D;
 end;
@@ -1494,6 +1563,7 @@ end;
 function Copy(const Src, Dst: string;
   FollowSymlinks: Boolean = True): string;
 begin
+  { the messages show the name in quotes }
   Result := CopyImpl(Src, Dst, FollowSymlinks, ShutilPyRepr(Src));
 end;
 
@@ -1518,6 +1588,7 @@ begin
       + '>')
   else
   begin
+    { a function of the program; its result is not needed }
     R := CopyFunction(SrcName, DstName, True);
     if R = '' then ;
   end;
@@ -1532,6 +1603,7 @@ begin
   Result := nil;
   for I := 0 to High(Patterns) do
     for J := 0 to High(Names) do
+      { a name that fits several patterns is listed once }
       if FnMatch.FnMatch(Names[J], Patterns[I],
         {$IFDEF WINDOWS}pfNt{$ELSE}pfPosix{$ENDIF}) then
       begin
@@ -1552,6 +1624,7 @@ var
   R: TShutilIgnorePatterns;
   I: Integer;
 begin
+  { the caller frees the object }
   R := TShutilIgnorePatterns.Create;
   SetLength(R.Patterns, Length(Patterns));
   for I := 0 to High(Patterns) do
@@ -1562,6 +1635,7 @@ end;
 procedure AddItem(var Items: TShutilErrorItems; const Src, Dst,
   Why: string);
 begin
+  { one more error for the list at the end }
   SetLength(Items, Length(Items) + 1);
   Items[High(Items)].IsTuple := True;
   Items[High(Items)].Src := Src;
@@ -1577,6 +1651,7 @@ var
 begin
   if E.IsList then
   begin
+    { the errors of a directory below }
     for I := 0 to High(E.Items) do
     begin
       SetLength(Items, Length(Items) + 1);
@@ -1621,6 +1696,7 @@ var
   SrcName, DstName, LinkTo: string;
   Skip: Boolean;
 begin
+  { ask which names to leave out }
   IgnoredNames := nil;
   if Ignore <> nil then
   begin
@@ -1630,6 +1706,7 @@ begin
       Names[I] := Entries[I].Name;
     IgnoredNames := Ignore.Ignored(Src, Names);
   end;
+  { make the target first }
   OsMakedirs(Dst, DirsExistOk);
   Errors := nil;
   for I := 0 to High(Entries) do
@@ -1640,11 +1717,14 @@ begin
         Skip := True;
     if Skip then
       Continue;
+    { the same name on both sides }
     SrcName := HostPath.Join([Src, Entries[I].Name]);
     DstName := HostPath.Join([Dst, Entries[I].Name]);
+    { one bad file does not stop the others }
     try
       if EntryIsSymlink(Entries[I]) then
       begin
+        { a link: copy it or what it points to }
         LinkTo := OsReadlink(SrcName);
         if Symlinks then
         begin
@@ -1653,6 +1733,7 @@ begin
         end
         else
         begin
+          { the target does not exist; only leave it out when asked to }
           if (not PathExists(LinkTo)) and IgnoreDanglingSymlinks then
             Continue;
           if EntryIsDir(Entries[I]) then
@@ -1662,25 +1743,31 @@ begin
             CallCopyFunction(CopyFunction, SrcName, Entries[I].Name, DstName);
         end;
       end
+      { a directory: go down }
       else if EntryIsDir(Entries[I]) then
         DoCopyTree(SrcName, DstName, Symlinks, Ignore, CopyFunction,
           IgnoreDanglingSymlinks, DirsExistOk)
       else
         CallCopyFunction(CopyFunction, SrcName, Entries[I].Name, DstName);
     except
+      { a list from below }
       on E: EShutilError do
         ExtendItems(Errors, E);
       on E: EShutilOSError do
+        { a single error }
         AddItem(Errors, SrcName, DstName, E.Message);
     end;
   end;
   try
+    { the times last, as copying files changes them }
     CopyStat(Src, Dst);
   except
     on E: EShutilOSError do
+      { Windows cannot set the times of all directories }
       if E.WinError = 0 then
         AddItem(Errors, Src, Dst, E.Message);
   end;
+  { report all errors together }
   if Errors <> nil then
     raise EShutilError.CreateList(Errors);
   Result := Dst;
@@ -1692,6 +1779,7 @@ function DoCopyTree(const Src, Dst: string; Symlinks: Boolean;
 var
   Entries: TOsDirEntries;
 begin
+  { read the list before anything is changed }
   Entries := OsScandir(Src);
   Result := CopyTreeEntries(Entries, Src, Dst, Symlinks, Ignore,
     CopyFunction, IgnoreDanglingSymlinks, DirsExistOk);
@@ -1702,6 +1790,7 @@ function CopyTreeEx(const Src, Dst: string; Symlinks: Boolean;
   IgnoreDanglingSymlinks: Boolean; DirsExistOk: Boolean): string;
 begin
   if not Assigned(CopyFunction) then
+    { Copy2 keeps the times }
     CopyFunction := @Copy2;
   Result := DoCopyTree(Src, Dst, Symlinks, Ignore, CopyFunction,
     IgnoreDanglingSymlinks, DirsExistOk);
@@ -1724,6 +1813,7 @@ type
 function TFuncIgnore.Ignored(const Dir: string;
   const Names: TStringArray): TStringArray;
 begin
+  { calls the function of the program }
   Result := Fn(Dir, Names);
 end;
 
@@ -1758,10 +1848,12 @@ type
 function RmHandled(const Ctx: TRmCtx; const FuncName, Path: string;
   E: Exception): Boolean;
 begin
+  { pretend that nothing happened }
   if Ctx.IgnoreErrors then
     Exit(True);
   if Assigned(Ctx.OnExc) then
   begin
+    { the program decides, and may raise an error itself }
     Ctx.OnExc(FuncName, Path, E);
     Exit(True);
   end;
@@ -1781,6 +1873,7 @@ type
 
 procedure RmPush(var Stack: TRmStack; const Func: string; Fd: LongInt;
   const Path: string; HasEntry: Boolean; const EntryName: string);
+{ the last one pushed is done first }
 begin
   SetLength(Stack, Length(Stack) + 1);
   Stack[High(Stack)].Func := Func;
@@ -1810,8 +1903,10 @@ var
   I: Integer;
   IsDir: Boolean;
 begin
+  { one step; it may push more }
   It := RmPop(Stack);
   Func := It.Func;
+  { the name that an error shows }
   if It.HasEntry then Name := It.EntryName else Name := It.Path;
   try
     if Func = 'close' then
@@ -1820,15 +1915,18 @@ begin
         raise OsErrNoFile(fpgeterrno);
       Exit;
     end;
+    { it is empty by now }
     if Func = 'rmdir' then
     begin
       if fpRmdir(It.Path) <> 0 then
         raise OsErr(fpgeterrno, Name);
       Exit;
     end;
+    { what it is now }
     if not DoStat(It.Path, False, OrigSt, Err) then
       raise OsErr(Err, Name);
     Func := 'open';
+    { open it, then check that it is still the same }
     TopFd := fpOpen(It.Path, O_RDONLY or O_NONBLOCK);
     if TopFd < 0 then
       raise OsErr(fpgeterrno, Name);
@@ -1836,9 +1934,12 @@ begin
     try
       if (not DoFStat(TopFd, FdSt)) or (FdSt.Ino <> OrigSt.Ino) or
         (FdSt.Dev <> OrigSt.Dev) then
+        { it was replaced by a link in between }
         raise OsErrMsg('Cannot call rmtree on a symbolic link');
+      { pushed first, so it runs after everything inside is gone }
       RmPush(Stack, 'rmdir', It.Fd, It.Path, It.HasEntry, It.EntryName);
     finally
+      { the descriptor is always closed }
       RmPush(Stack, 'close', TopFd, It.Path, It.HasEntry, It.EntryName);
     end;
     Func := 'scandir';
@@ -1849,16 +1950,19 @@ begin
       IsDir := (Entries[I].Kind = 1) or
         ((Entries[I].Kind = 0) and DoStat(FullName, False, FdSt, Err) and
         S_ISDIR_(FdSt.Mode));
+      { a directory: put it on the stack for later }
       if IsDir then
       begin
         RmPush(Stack, 'lstat', TopFd, FullName, True, Entries[I].Name);
         Continue;
       end;
       try
+        { everything else can be deleted at once }
         if fpUnlink(FullName) <> 0 then
           raise OsErr(fpgeterrno, Entries[I].Name);
       except
         on E: EShutilOSError do
+          { the program may want to go on }
           if not RmHandled(Ctx, 'unlink', FullName, E) then
             raise;
       end;
@@ -1866,6 +1970,7 @@ begin
   except
     on E: EShutilOSError do
     begin
+      { errors show the whole path }
       E.SetFilename(It.Path);
       if not RmHandled(Ctx, Func, It.Path, E) then
         raise;
@@ -1901,6 +2006,7 @@ begin
     Full := HostPath.Join([Top, Entries[I].Name]);
     IsDir := (Entries[I].Kind = 1) or ((Entries[I].Kind = 0) and
       PathIsDir(Full) and not PathIsLink(Full));
+    { the directories are empty now }
     if IsDir then
       try
         OsRmdir(Full);
@@ -1915,6 +2021,7 @@ begin
     Full := HostPath.Join([Top, Entries[I].Name]);
     IsDir := (Entries[I].Kind = 1) or ((Entries[I].Kind = 0) and
       PathIsDir(Full) and not PathIsLink(Full));
+    { then the files and the links }
     if not IsDir then
       try
         OsUnlink(Full);
@@ -1949,22 +2056,26 @@ begin
   Ctx.OnExc := OnExc;
   {$IFDEF UNIX}
   Stack := nil;
+  { start with the directory itself }
   RmPush(Stack, 'lstat', -1, Path, False, '');
   try
     while Length(Stack) > 0 do
       RmTreeSafeFdStep(Stack, Ctx);
   finally
+    { after an error close what is still open }
     while Length(Stack) > 0 do
     begin
       It := RmPop(Stack);
       if It.Func <> 'close' then
         Continue;
+      { there is nobody to tell about another error }
       if fpClose(It.Fd) <> 0 then
         ;
     end;
   end;
   {$ELSE}
   try
+    { the target of a link must not be emptied }
     if PathIsLink(Path) then
       raise OsErrMsg('Cannot call rmtree on a symbolic link');
   except
@@ -1977,6 +2088,7 @@ begin
   end;
   RmTreeUnsafeWalk(Path, Ctx);
   try
+    { last of all the directory itself }
     OsRmdir(Path);
   except
     on E: EShutilOSError do
@@ -1999,6 +2111,7 @@ var
 begin
   S := P;
   {$IFDEF WINDOWS}
+  { without the slashes at the end, or the name would be empty }
   while (S <> '') and (S[Length(S)] in ['\', '/']) do
   {$ELSE}
   while (S <> '') and (S[Length(S)] = '/') do
@@ -2013,10 +2126,12 @@ var
 begin
   S := HostPath.AbsPath(Src);
   D := HostPath.AbsPath(Dst);
+  { with a slash, so that "ab" is not taken for a part of "a" }
   if not AnsiEndsStr(HostPath.Sep, S) then
     S := S + HostPath.Sep;
   if not AnsiEndsStr(HostPath.Sep, D) then
     D := D + HostPath.Sep;
+  { the source is the beginning of the target }
   Result := AnsiStartsStr(S, D);
 end;
 
@@ -2030,21 +2145,26 @@ begin
   RealDst := Dst;
   if PathIsDir(Dst) then
   begin
+    { only the case of the name changes, on systems that ignore it }
     if SameFile(Src, Dst) and not PathIsLink(Src) then
     begin
       OsRename(Src, Dst);
       Exit('');
     end;
+    { into the directory, under the same name }
     RealDst := HostPath.Join([Dst, BaseNameStripped(Src)]);
     if PathExists(RealDst) then
       raise EShutilError.Create('Destination path ''' + RealDst +
         ''' already exists');
   end;
   try
+    { the quick way, on the same disk }
     OsRename(Src, RealDst);
   except
+    { it failed, perhaps as the target is on another disk: copy }
     on EShutilOSError do
     begin
+      { make the link again }
       if PathIsLink(Src) then
       begin
         LinkTo := OsReadlink(Src);
@@ -2053,9 +2173,11 @@ begin
       end
       else if PathIsDir(Src) then
       begin
+        { it would copy into itself without an end }
         if DestInSrc(Src, Dst) then
           raise EShutilError.Create('Cannot move a directory ''' + Src +
             ''' into itself ''' + Dst + '''.');
+        { links are kept as links }
         CopyTreeEx(Src, RealDst, True, nil, CopyFunction, False, False);
         RmTree(Src);
       end
@@ -2086,6 +2208,7 @@ begin
   SL := TStringList.Create;
   try
     try
+      { the file may be there but closed to us }
       SL.LoadFromFile(DbPath);
     except
       on EStreamError do
@@ -2093,6 +2216,7 @@ begin
     end;
     for I := 0 to SL.Count - 1 do
     begin
+      { name, password, number and so on }
       F := SL[I].Split([':']);
       if (Length(F) >= 3) and (F[0] = AName) then
         if TryStrToInt64(F[2], Id) then
@@ -2165,6 +2289,7 @@ function FindArg(const Args: TShutilArgs; const Name: string;
 var
   I: Integer;
 begin
+  { the last one wins, as in a Python dictionary }
   for I := High(Args) downto 0 do
     if Args[I].Name = Name then
     begin
@@ -2177,6 +2302,7 @@ end;
 
 function SetUidGid(Info: TTarInfo): TTarInfo;
 begin
+  { called for each file, to set the owner in the archive }
   if TarGidSet then
   begin
     Info.Gid := TarGid;
@@ -2202,6 +2328,7 @@ var
   Tar: TTarFile;
 begin
   FindArg(Kw.Extra, 'compress', A);
+  { no compression }
   if A.IsNone then
     TarCompression := ''
   else if A.Value = 'gzip' then
@@ -2213,26 +2340,31 @@ begin
   else
     raise EShutilValueError.Create('bad value for ''compress'', or ' +
       'compression format not supported : ' + A.Value);
+  { the ending tells the compression }
   if (not A.IsNone) and (A.Value <> '') then
     CompressExt := '.' + TarCompression
   else
     CompressExt := '';
   ArchiveName := BaseName + '.tar' + CompressExt;
   ArchiveDir := HostPath.DirName(ArchiveName);
+  { make the directory for the archive }
   if (ArchiveDir <> '') and not PathExists(ArchiveDir) then
     if not Kw.DryRun then
       OsMakedirs(ArchiveDir, False);
+  { a name that is not known leaves the owner as it is }
   TarUidSet := Kw.HasOwner and GetUid(Kw.Owner, TarUid);
   TarGidSet := Kw.HasGroup and GetGid(Kw.Group, TarGid);
   TarOwner := Kw.Owner;
   TarGroup := Kw.Group;
   if not Kw.DryRun then
   begin
+    { write as a stream }
     Tar := TTarFile.Open(ArchiveName, 'w|' + TarCompression);
     try
       Arc := BaseDir;
       BD := BaseDir;
       if Kw.HasRootDir then
+        { the names in the archive do not have the root }
         BD := HostPath.Join([Kw.RootDir, BaseDir]);
       try
         Tar.Add(BD, Arc, True, True, @SetUidGid);
@@ -2244,6 +2376,7 @@ begin
     end;
   end;
   if Kw.HasRootDir then
+    { a full path, as the caller may be somewhere else }
     ArchiveName := HostPath.AbsPath(ArchiveName);
   Result := ArchiveName;
 end;
@@ -2267,6 +2400,7 @@ begin
   try
     Entries := OsScandir(Top);
   except
+    { a directory that cannot be read is left out }
     on EShutilOSError do
       Exit;
   end;
@@ -2284,11 +2418,13 @@ begin
       SetLength(It.FileNames, Length(It.FileNames) + 1);
       It.FileNames[High(It.FileNames)] := Entries[I].Name;
     end;
+  { first the directory, then those inside }
   SetLength(Items, Length(Items) + 1);
   Items[High(Items)] := It;
   for I := 0 to High(It.DirNames) do
   begin
     P := HostPath.Join([Top, It.DirNames[I]]);
+    { a link to a directory is listed but not entered }
     if not PathIsLink(P) then
       OsWalk(P, Items);
   end;
@@ -2300,6 +2436,7 @@ var
   T: string;
 begin
   Result := System.Copy(A);
+  { insertion sort by bytes }
   for I := 1 to High(Result) do
   begin
     T := Result[I];
@@ -2322,6 +2459,7 @@ var
   I, J: Integer;
   Names: TStringArray;
 begin
+  { the ending is always added }
   ZipFilename := BaseName + '.zip';
   ArchiveDir := HostPath.DirName(BaseName);
   if (ArchiveDir <> '') and not PathExists(ArchiveDir) then
@@ -2337,6 +2475,7 @@ begin
         if Kw.HasRootDir then
           BD := HostPath.Join([Kw.RootDir, BD]);
         BD := HostPath.NormPath(BD);
+        { the directory itself, unless it is the current one }
         if ArcName <> HostPath.CurDirStr then
           Zf.Write(BD, ArcName);
         Items := nil;
@@ -2345,8 +2484,10 @@ begin
         begin
           ArcDirPath := Items[I].DirPath;
           if Kw.HasRootDir then
+            { the name in the archive begins at the root }
             ArcDirPath := HostPath.RelPath(ArcDirPath, Kw.RootDir);
           ArcDirPath := HostPath.NormPath(ArcDirPath);
+          { directories have entries of their own, so empty ones are kept }
           Names := SortedStrings(Items[I].DirNames);
           for J := 0 to High(Names) do
           begin
@@ -2357,6 +2498,7 @@ begin
           begin
             P := HostPath.NormPath(HostPath.Join([Items[I].DirPath,
               Items[I].FileNames[J]]));
+            { only real files }
             if PathIsFile(P) then
               Zf.Write(P, HostPath.Join([ArcDirPath,
                 Items[I].FileNames[J]]));
@@ -2378,6 +2520,7 @@ function ArchiveIndex(const Name: string): Integer;
 var
   I: Integer;
 begin
+  { the place in the list, or -1 }
   for I := 0 to High(ArchiveFormats) do
     if ArchiveFormats[I].Name = Name then
       Exit(I);
@@ -2400,6 +2543,7 @@ function CompareExts(const A, B: TStringArray): Integer;
 var
   I: Integer;
 begin
+  { the first difference decides, then the length }
   for I := 0 to Min(High(A), High(B)) do
   begin
     Result := CompareStr(A[I], B[I]);
@@ -2420,6 +2564,7 @@ begin
     J := I - 1;
     while J >= 0 do
     begin
+      { the name, then the endings, then the description }
       C := CompareStr(R[J].Name, T.Name);
       if (C = 0) and WithExts then
         C := CompareExts(R[J].Extensions, T.Extensions);
@@ -2441,6 +2586,7 @@ begin
   Result := nil;
   SetLength(Result, Length(ArchiveFormats));
   for I := 0 to High(ArchiveFormats) do
+  { without the functions }
   begin
     Result[I].Name := ArchiveFormats[I].Name;
     Result[I].Description := ArchiveFormats[I].Description;
@@ -2458,6 +2604,7 @@ begin
   if not Assigned(Func) then
     raise EShutilTypeError.Create('The None object is not callable');
   I := ArchiveIndex(Name);
+  { a new one; a known name is replaced }
   if I < 0 then
   begin
     SetLength(ArchiveFormats, Length(ArchiveFormats) + 1);
@@ -2477,6 +2624,7 @@ begin
   I := ArchiveIndex(Name);
   if I < 0 then
     raise EShutilKeyError.Create(ShutilPyRepr(Name));
+  { close the gap }
   for J := I to High(ArchiveFormats) - 1 do
     ArchiveFormats[J] := ArchiveFormats[J + 1];
   SetLength(ArchiveFormats, Length(ArchiveFormats) - 1);
@@ -2499,6 +2647,7 @@ begin
   if I < 0 then
     raise EShutilValueError.Create('unknown archive format ''' + Format +
       '''');
+  { everything that the function may want to know }
   Kw := Default(TShutilArchiveKw);
   Kw.DryRun := DryRun;
   Kw.Owner := Owner;
@@ -2512,10 +2661,12 @@ begin
   SaveCwd := '';
   if HasRootDir then
   begin
+    { raises an error when it is not there }
     OsStat(RootDir, True, St);
     if not S_ISDIR_(St.Mode) then
       raise EShutilNotADirectoryError.CreateErrnoFile(20, 'Not a directory',
         RootDir);
+    { the function can work from outside }
     if ArchiveFormats[I].SupportsRootDir then
     begin
       Kw.RootDir := RootDir;
@@ -2523,8 +2674,10 @@ begin
     end
     else
     begin
+      { an old function needs the current directory changed }
       SaveCwd := OsGetcwd;
       HasSave := True;
+      { the target must not move with it }
       BN := HostPath.AbsPath(BN);
       if not DryRun then
         OsChdir(RootDir);
@@ -2534,6 +2687,7 @@ begin
     Result := ArchiveFormats[I].Func(BN, BD, Kw);
   finally
     if HasSave then
+      { also after an error }
       OsChdir(SaveCwd);
   end;
 end;
@@ -2561,6 +2715,7 @@ var
   Owner: string;
 begin
   for K := 0 to High(Extensions) do
+  { every ending can belong to one format only }
   begin
     Owner := '';
     for I := 0 to High(UnpackFormats) do
@@ -2575,6 +2730,7 @@ begin
     raise EShutilTypeError.Create('The registered function must be a ' +
       'callable');
   I := UnpackIndex(Name);
+  { a new one; a known name is replaced }
   if I < 0 then
   begin
     SetLength(UnpackFormats, Length(UnpackFormats) + 1);
@@ -2596,6 +2752,7 @@ begin
   I := UnpackIndex(Name);
   if I < 0 then
     raise EShutilKeyError.Create(ShutilPyRepr(Name));
+  { close the gap }
   for J := I to High(UnpackFormats) - 1 do
     UnpackFormats[J] := UnpackFormats[J + 1];
   SetLength(UnpackFormats, Length(UnpackFormats) - 1);
@@ -2607,6 +2764,7 @@ var
   D: string;
 begin
   D := HostPath.DirName(P);
+  { only when it is not there yet }
   if not PathIsDir(D) then
     OsMakedirs(D, False);
 end;
@@ -2628,6 +2786,7 @@ var
   FS: TFileStream;
   {$ENDIF}
 begin
+  { Python's function for zip files has no filter }
   if HasFilter then
     raise EShutilTypeError.Create('_unpack_zipfile() got an unexpected ' +
       'keyword argument ''filter''');
@@ -2640,8 +2799,10 @@ begin
       for I := 0 to High(Infos) do
       begin
         Name := Infos[I].Filename;
+        { names that would leave the directory are not unpacked }
         if AnsiStartsStr('/', Name) or (Pos('..', Name) > 0) then
           Continue;
+        { zip files always use the slash }
         Parts := Name.Split(['/']);
         TargetPath := ExtractDir;
         for J := 0 to High(Parts) do
@@ -2649,6 +2810,7 @@ begin
         if TargetPath = '' then
           Continue;
         EnsureDirectory(TargetPath);
+        { a name with a slash at the end is a directory }
         if not AnsiEndsStr('/', Name) then
         begin
           Src := Zip.Open(Name);
@@ -2657,6 +2819,7 @@ begin
             Fd := OsOpenWrite(TargetPath);
             try
               repeat
+                { piece by piece, as the file may be large }
                 Data := Src.Read(COPY_BUFSIZE);
                 if Data = '' then
                   Break;
@@ -2705,6 +2868,7 @@ var
   TarObj: TTarFile;
 begin
   try
+    { finds out the compression by itself }
     TarObj := TTarFile.Open(Filename);
   except
     on ETarError do
@@ -2733,9 +2897,11 @@ var
   ED, Fmt: string;
   I, J, K: Integer;
 begin
+  { by default into the current directory }
   if HasExtractDir then ED := ExtractDir else ED := OsGetcwd;
   if Format <> '' then
   begin
+    { the caller knows the format }
     I := UnpackIndex(Format);
     if I < 0 then
       raise EShutilValueError.Create('Unknown unpack format ''' + Format +
@@ -2746,6 +2912,7 @@ begin
   else
   begin
     Fmt := '';
+    { find it by the ending of the name }
     for J := 0 to High(UnpackFormats) do
     begin
       for K := 0 to High(UnpackFormats[J].Extensions) do
@@ -2796,9 +2963,11 @@ begin
   if (User.Kind = okNone) and (Group.Kind = okNone) then
     raise EShutilValueError.Create('user and/or group must be set');
   case User.Kind of
+    { -1 leaves it as it is }
     okNone: U := -1;
     okId: U := User.Id;
   else
+    { a name must be known on this computer }
     if not GetUid(User.Name, U) then
       raise EShutilLookupError.Create('no such user: ' +
         ShutilPyRepr(User.Name));
@@ -2831,6 +3000,7 @@ var
   Acc: QWord;
 begin
   V := 0;
+  { blanks around the number are allowed }
   T := Trim(S);
   Result := False;
   if T = '' then
@@ -2847,6 +3017,7 @@ begin
   Acc := 0;
   while I <= Length(T) do
   begin
+    { an underscore needs a digit on both sides }
     if T[I] = '_' then
     begin
       if (I = Length(T)) or not (T[I + 1] in ['0'..'9']) then
@@ -2854,6 +3025,7 @@ begin
     end
     else if T[I] in ['0'..'9'] then
     begin
+      { it would not fit }
       if Acc > QWord(High(Int64)) div 10 then
         Exit;
       Acc := Acc * 10 + QWord(Ord(T[I]) - 48);
@@ -2881,6 +3053,7 @@ var
   WS: TWinSize;
   {$ENDIF}
 begin
+  { the variables come first, even when there is a terminal }
   if not PyIntParse(EnvGet('COLUMNS', Has), Columns) then
     Columns := 0;
   if not PyIntParse(EnvGet('LINES', Has), Lines) then
@@ -2890,6 +3063,7 @@ begin
     SizeCols := FallbackColumns;
     SizeLines := FallbackLines;
     {$IFDEF UNIX}
+    { ask the terminal of the standard output }
     if fpIOCtl(1, TIOCGWINSZ, @WS) = 0 then
     begin
       SizeCols := WS.ws_col;
@@ -2899,6 +3073,7 @@ begin
     if Columns <= 0 then
     begin
       Columns := SizeCols;
+      { some terminals say 0 }
       if Columns = 0 then
         Columns := FallbackColumns;
     end;
@@ -2917,6 +3092,7 @@ end;
 { _access_check }
 function AccessCheck(const Fn: string; Mode: Integer): Boolean;
 begin
+  { a directory is not a program }
   Result := PathExists(Fn) and OsAccess(Fn, Mode) and not PathIsDir(Fn);
 end;
 
@@ -2938,6 +3114,7 @@ begin
   Result := '';
   DT := HostPath.Split(Cmd);
   C := DT.Tail;
+  { a name with a directory is looked for only there }
   if DT.Head <> '' then
   begin
     Dirs := nil;
@@ -2951,6 +3128,7 @@ begin
     else
     begin
       P := EnvGet('PATH', HasEnv);
+      { no variable: the usual places }
       if not HasEnv then
         { os.confstr("CS_PATH"), else os.defpath }
         {$IFDEF UNIX}
@@ -2967,6 +3145,7 @@ begin
       (SysUtils.GetEnvironmentVariable('NoDefaultCurrentDirectoryInExePath') = '')
       then
     begin
+      { Windows looks in the current directory first }
       SetLength(Dirs, Length(Dirs) + 1);
       for I := High(Dirs) downto 1 do
         Dirs[I] := Dirs[I - 1];
@@ -2983,21 +3162,25 @@ begin
     if E <> '' then
     begin
       SetLength(Exts, Length(Exts) + 1);
+      { without the dot at the end }
       Exts[High(Exts)] := TrimRightSet(E, ['.']);
     end;
   Files := nil;
   for E in Exts do
   begin
     SetLength(Files, Length(Files) + 1);
+    { try the name with each ending }
     Files[High(Files)] := C + E;
   end;
   NormCmd := UpperCase(C);
   InExt := False;
   for E in Exts do
+    { the name has one of the endings already }
     if AnsiEndsStr(UpperCase(E), NormCmd) then
       InExt := True;
   if ((Mode and SH_X_OK) = 0) or InExt then
   begin
+    { then try it as it is, before the others }
     SetLength(Files, Length(Files) + 1);
     for I := High(Files) downto 1 do
       Files[I] := Files[I - 1];
@@ -3014,6 +3197,7 @@ begin
     Dir := Dirs[I];
     NormDir := HostPath.NormCase(Dir);
     Dup := False;
+    { the same directory twice in the path }
     for K := 0 to High(Seen) do
       if Seen[K] = NormDir then
         Dup := True;
@@ -3033,6 +3217,7 @@ end;
 function Which(const Cmd: string; PathEnv: string = ''): string;
 begin
   if PathEnv = '' then
+    { without a path take the one of the system }
     Result := WhichEx(Cmd, SH_F_OK or SH_X_OK, '', False)
   else
     Result := WhichEx(Cmd, SH_F_OK or SH_X_OK, PathEnv, True);
@@ -3043,6 +3228,7 @@ var
   I: Integer;
 begin
   Result := 0;
+  { the lowest byte comes first }
   for I := 7 downto 0 do
     Result := (Result shl 8) or UInt64(Buf[Off + I]);
 end;
@@ -3063,8 +3249,10 @@ var
   BSize, FrSize, Blocks, BFree, BAvail: UInt64;
 begin
   FillChar(Buf, SizeOf(Buf), 0);
+  { a buffer larger than the record of any system }
   if libc_statvfs(PChar(Path), @Buf[0]) <> 0 then
     raise OsErr(LibcErrno, Path);
+  { the two block sizes come first }
   BSize := ReadU64At(Buf, 0);
   FrSize := ReadU64At(Buf, 8);
   {$IFDEF DARWIN}
@@ -3077,9 +3265,11 @@ begin
   BFree := ReadU64At(Buf, 24);
   BAvail := ReadU64At(Buf, 32);
   {$ENDIF}
+  { some systems leave the second one empty }
   if FrSize = 0 then
     FrSize := BSize;
   Result.Total := Int64(Blocks * FrSize);
+  { what a normal user may use }
   Result.Free := Int64(BAvail * FrSize);
   Result.Used := Int64((Blocks - BFree) * FrSize);
 end;
@@ -3109,6 +3299,7 @@ var
   A: TShutilArgs;
 begin
   A := nil;
+  { one function makes all kinds of tar files }
   SetLength(A, 1);
   A[0] := ArgNone('compress');
   RegisterArchiveFormat('tar', @MakeTarball, A, 'uncompressed tar file',
@@ -3116,6 +3307,7 @@ begin
   A[0] := Arg('compress', 'gzip');
   RegisterArchiveFormat('gztar', @MakeTarball, A, 'gzip''ed tar-file', True);
   RegisterArchiveFormat('zip', @MakeZipfile, nil, 'ZIP file', True);
+  { only when the library is there }
   if Bz2X.Bz2Available then
   begin
     A[0] := Arg('compress', 'bzip2');
@@ -3124,6 +3316,7 @@ begin
   end;
   A[0] := Arg('compress', 'xz');
   RegisterArchiveFormat('xztar', @MakeTarball, A, 'xz''ed tar-file', True);
+  { the endings tell the format when unpacking }
   RegisterUnpackFormat('tar', ['.tar'], @UnpackTarfile, nil,
     'uncompressed tar file');
   RegisterUnpackFormat('zip', ['.zip'], @UnpackZipfile, nil, 'ZIP file');
@@ -3138,6 +3331,7 @@ end;
 
 procedure ResetShutilRegistries;
 begin
+  { for the tests: back to the start }
   ArchiveFormats := nil;
   UnpackFormats := nil;
   InitRegistries;
