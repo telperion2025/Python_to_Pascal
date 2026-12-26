@@ -8,7 +8,9 @@ program test_UrlParser;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, PyTypes, TestKit, UrlParser;
+  SysUtils, PyTypes, TestKit, Json, Codecs, Encodings, UrlParser;
+
+{$I urlparse_goldens.inc}
 
 var
   EMsg: string;
@@ -235,6 +237,430 @@ begin
     CheckStr('netloc ''a' + Bad[I] + 'b'' contains invalid characters ' +
       'under NFKC normalization', EMsg, 'netloc sign ' + IntToStr(I));
   end;
+end;
+
+{ ---- the cases of CPython ---- }
+
+function JStr(const S: string): TJsonValue;
+begin
+  Result := Json.JsonString(S);
+end;
+
+function StrOrNone(const S: string; Has: Boolean): TJsonValue;
+begin
+  if Has then
+    Result := Json.JsonString(S)
+  else
+    Result := Json.JsonNull;
+end;
+
+function Strings(const A: array of string): TJsonValue;
+var
+  I: Integer;
+begin
+  Result := Json.JsonArray([]);
+  SetLength(Result.Items, Length(A));
+  for I := 0 to High(A) do
+    Result.Items[I] := Json.JsonString(A[I]);
+end;
+
+function Two(const A, B: TJsonValue): TJsonValue;
+begin
+  Result := Json.JsonArray([A, B]);
+end;
+
+function ErrorValue(const Msg: string): TJsonValue;
+begin
+  Result := Json.JsonNull;
+  Result.Kind := jkObject;
+  SetLength(Result.Keys, 1);
+  SetLength(Result.Values, 1);
+  Result.Keys[0] := 'error';
+  Result.Values[0] := Json.JsonString(Msg);
+end;
+
+{ the attributes of a result: username, password, hostname, port }
+function NetlocValues(const Netloc: string): TJsonValue;
+var
+  Port: Integer;
+begin
+  Result := Json.JsonArray([]);
+  SetLength(Result.Items, 4);
+  Result.Items[0] := StrOrNone(UrlParser.NetlocUsername(Netloc),
+    UrlParser.NetlocHasUsername(Netloc));
+  Result.Items[1] := StrOrNone(UrlParser.NetlocPassword(Netloc),
+    UrlParser.NetlocHasPassword(Netloc));
+  Result.Items[2] := StrOrNone(UrlParser.NetlocHostname(Netloc),
+    UrlParser.NetlocHostname(Netloc) <> '');
+  try
+    Port := UrlParser.NetlocPort(Netloc);
+    if Port < 0 then
+      Result.Items[3] := Json.JsonNull
+    else
+      Result.Items[3] := Json.JsonInt(Port);
+  except
+    on E: EUrlParseError do
+      Result.Items[3] := ErrorValue(E.Message);
+  end;
+end;
+
+
+function BytesOf(const S: string): TByteArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(S));
+  for I := 1 to Length(S) do
+    Result[I - 1] := Ord(S[I]);
+end;
+
+function StringOf(const B: TByteArray): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  SetLength(Result, Length(B));
+  for I := 0 to High(B) do
+    Result[I + 1] := Chr(B[I]);
+end;
+
+function PairsValue(const Pairs: TNameValueArray): TJsonValue;
+var
+  I: Integer;
+begin
+  Result := Json.JsonArray([]);
+  SetLength(Result.Items, Length(Pairs));
+  for I := 0 to High(Pairs) do
+    Result.Items[I] := Strings([Pairs[I].Name, Pairs[I].Value]);
+end;
+
+{ the same for bytes, which the cases hold as Latin-1 }
+function BytePairsValue(const Pairs: TNameValueArray): TJsonValue;
+var
+  I: Integer;
+  Copied: TNameValueArray;
+begin
+  Copied := nil;
+  SetLength(Copied, Length(Pairs));
+  for I := 0 to High(Pairs) do
+  begin
+    Copied[I].Name := Codecs.CodecDecodeBytes(
+      BytesOf(Pairs[I].Name), 'latin-1');
+    Copied[I].Value := Codecs.CodecDecodeBytes(
+      BytesOf(Pairs[I].Value), 'latin-1');
+  end;
+  Result := PairsValue(Copied);
+end;
+
+function GroupsValue(const Groups: TQueryGroups): TJsonValue;
+var
+  I: Integer;
+  Name, Values: TJsonValue;
+begin
+  Result := Json.JsonArray([]);
+  SetLength(Result.Items, Length(Groups));
+  for I := 0 to High(Groups) do
+  begin
+    Name := JStr(Groups[I].Name);
+    Values := Strings(Groups[I].Values);
+    Result.Items[I] := Two(Name, Values);
+  end;
+end;
+
+{ the bytes of a text that has a character for each byte }
+function Latin1(const S: string): RawByteString;
+begin
+  Result := StringOf(Codecs.CodecEncodeText(S, 'latin-1'));
+end;
+
+{ the functions with a longer list of arguments }
+function CallParse(const Name: string; const A: TJsonValue): TJsonValue;
+var
+  S: TSplitResult;
+  P: TParseResult;
+  D: TUrlDefragResult;
+  Parts, Whole: TJsonValue;
+
+  function Arg(I: Integer): string;
+  begin
+    Result := A.Items[I].StringValue;
+  end;
+
+  function Limit(I: Integer): Integer;
+  begin
+    if A.Items[I].Kind = jkNull then
+      Result := -1
+    else
+      Result := A.Items[I].IntValue;
+  end;
+
+  function Flag(I: Integer): Boolean;
+  begin
+    Result := A.Items[I].BoolValue;
+  end;
+
+  function Via: TQuoteVia;
+  begin
+    if Arg(5) = 'quote' then
+      Result := @UrlParser.Quote
+    else
+      Result := @UrlParser.QuotePlus;
+  end;
+
+begin
+  case Name of
+    'split':
+    begin
+      S := UrlParser.UrlSplit(Arg(0), Arg(1), Flag(2));
+      Parts := Strings([S.Scheme, S.Netloc, S.Path, S.Query, S.Fragment]);
+      Whole := JStr(UrlParser.SplitResultGetUrl(S));
+      Result := Two(Parts, Whole);
+      SetLength(Result.Items, 3);
+      Result.Items[2] := NetlocValues(S.Netloc);
+    end;
+    'parse':
+    begin
+      P := UrlParser.UrlParse(Arg(0), Arg(1), Flag(2));
+      Parts := Strings([P.Scheme, P.Netloc, P.Path, P.Params, P.Query,
+        P.Fragment]);
+      Whole := JStr(UrlParser.ParseResultGetUrl(P));
+      Result := Two(Parts, Whole);
+    end;
+    'join':
+      Result := JStr(UrlParser.UrlJoin(Arg(0), Arg(1), Flag(2)));
+    'defrag':
+    begin
+      D := UrlParser.UrlDefrag(Arg(0));
+      Result := Strings([D.Url, D.Fragment]);
+    end;
+    'unsplit':
+    begin
+      S.Scheme := Arg(0);
+      S.Netloc := Arg(1);
+      S.Path := Arg(2);
+      S.Query := Arg(3);
+      S.Fragment := Arg(4);
+      Result := JStr(UrlParser.UrlUnsplit(S));
+    end;
+    'unparse':
+    begin
+      P.Scheme := Arg(0);
+      P.Netloc := Arg(1);
+      P.Path := Arg(2);
+      P.Params := Arg(3);
+      P.Query := Arg(4);
+      P.Fragment := Arg(5);
+      Result := JStr(UrlParser.UrlUnparse(P));
+    end;
+    'qsl':
+      Result := PairsValue(UrlParser.ParseQsl(Arg(0), Flag(1), Flag(2),
+        Arg(3), Arg(4), Limit(5), Arg(6)));
+    'qs':
+      Result := GroupsValue(UrlParser.ParseQs(Arg(0), Flag(1), Flag(2),
+        Arg(3), Arg(4), Limit(5), Arg(6)));
+    'qsl_bytes':
+      Result := BytePairsValue(UrlParser.ParseQslBytes(Latin1(Arg(0)),
+        Flag(1), Flag(2), Limit(3), Arg(4)));
+    'urlencode':
+      Result := JStr(UrlParser.UrlEncodeQuery(A.Items[0], Flag(1), Arg(2),
+        Arg(3), Arg(4), Via()));
+  else
+    raise Exception.Create('no such function: ' + Name);
+  end;
+end;
+
+function CallQuote(const Name: string; const A: TJsonValue): TJsonValue;
+var
+  T, Text, First, Second: string;
+begin
+  T := A.Items[0].StringValue;
+  First := '';
+  if Length(A.Items) > 1 then
+    First := A.Items[1].StringValue;
+  Second := '';
+  if Length(A.Items) > 2 then
+    Second := A.Items[2].StringValue;
+  Text := '';
+  case Name + IntToStr(Length(A.Items)) of
+    'quote2': Text := UrlParser.Quote(T, First);
+    'quote3': Text := UrlParser.Quote(T, First, Second);
+    'quote4': Text := UrlParser.Quote(T, First, Second,
+      A.Items[3].StringValue);
+    'quote_plus2': Text := UrlParser.QuotePlus(T, First);
+    'quote_plus4': Text := UrlParser.QuotePlus(T, First, Second,
+      A.Items[3].StringValue);
+    'unquote1': Text := UrlParser.Unquote(T);
+    'unquote2': Text := UrlParser.Unquote(T, First);
+    'unquote3': Text := UrlParser.Unquote(T, First, Second);
+    'unquote_plus1': Text := UrlParser.UnquotePlus(T);
+    'unquote_plus3': Text := UrlParser.UnquotePlus(T, First, Second);
+    'to_bytes1': Text := UrlParser.ToBytes(T);
+    'unwrap1': Text := UrlParser.Unwrap(T);
+  end;
+  Result := JStr(Text);
+end;
+
+function CallSplitter(const Name: string; const A: TJsonValue): TJsonValue;
+var
+  T, First, Second: string;
+  One, Other: TJsonValue;
+  Rest: TStringArray;
+  Found, FirstIsNone: Boolean;
+  Port: Integer;
+begin
+  T := A.Items[0].StringValue;
+  First := '';
+  Second := '';
+  Found := True;
+  { which of the two is None if there is no separator }
+  FirstIsNone := (Name = 'splittype') or (Name = 'splithost') or
+    (Name = 'splituser');
+  case Name of
+    'splittype': UrlParser.SplitType(T, First, Second, Found);
+    'splithost': UrlParser.SplitHost(T, First, Second, Found);
+    'splituser': UrlParser.SplitUser(T, First, Second, Found);
+    'splitpasswd': UrlParser.SplitPasswd(T, First, Second, Found);
+    'splitport': UrlParser.SplitPort(T, First, Second, Found);
+    'splitquery': UrlParser.SplitQuery(T, First, Second, Found);
+    'splittag': UrlParser.SplitTag(T, First, Second, Found);
+    'splitvalue': UrlParser.SplitValue(T, First, Second, Found);
+    'splitattr':
+    begin
+      UrlParser.SplitAttr(T, First, Rest);
+      One := JStr(First);
+      Other := Strings(Rest);
+      Exit(Two(One, Other));
+    end;
+    'splitnport':
+    begin
+      UrlParser.SplitNPort(T, A.Items[1].IntValue, First, Port, Found);
+      One := JStr(First);
+      Other := Json.JsonInt(Port);
+      if Found then
+        Other := Json.JsonNull;
+      Exit(Two(One, Other));
+    end;
+  end;
+  One := StrOrNone(First, Found or not FirstIsNone);
+  Other := StrOrNone(Second, Found or FirstIsNone);
+  Result := Two(One, Other);
+end;
+
+procedure TestCases;
+var
+  I: Integer;
+  Item, Got: TJsonValue;
+  Name, Wanted: string;
+begin
+  Encodings.RegisterEncodings;
+  for I := 0 to High(cUrlCases) do
+  begin
+    Item := Json.JsonParse(cUrlCases[I]);
+    Name := Item.Items[0].StringValue;
+    try
+      case Name of
+        'quote', 'quote_plus', 'unquote', 'unquote_plus', 'to_bytes',
+          'unwrap':
+          Got := CallQuote(Name, Item.Items[1]);
+        'splita'..'splitz':
+          Got := CallSplitter(Name, Item.Items[1]);
+      else
+        Got := CallParse(Name, Item.Items[1]);
+      end;
+    except
+      on E: EUrlParseError do
+        Got := ErrorValue(E.Message);
+    end;
+    Wanted := Json.JsonDump(Item.Items[2]);
+    CheckStr(Wanted, Json.JsonDump(Got), Json.JsonDump(Item));
+  end;
+end;
+
+{ every character of a host, against the normal forms of CPython }
+procedure TestForbiddenCharacters;
+var
+  Cp, I, Bad: Integer;
+  Refused, Known: Boolean;
+  S: string;
+begin
+  Bad := 0;
+  for Cp := 128 to $10FFFF do
+  begin
+    { half of a surrogate pair is no character }
+    if (Cp >= $D800) and (Cp <= $DFFF) then
+      Continue;
+    if Cp < $800 then
+      S := Chr($C0 or (Cp shr 6)) + Chr($80 or (Cp and 63))
+    else if Cp < $10000 then
+      S := Chr($E0 or (Cp shr 12)) + Chr($80 or ((Cp shr 6) and 63)) +
+        Chr($80 or (Cp and 63))
+    else
+      S := Chr($F0 or (Cp shr 18)) + Chr($80 or ((Cp shr 12) and 63)) +
+        Chr($80 or ((Cp shr 6) and 63)) + Chr($80 or (Cp and 63));
+    Known := False;
+    for I := 0 to High(cForbidden) do
+      if cForbidden[I] = Cp then
+        Known := True;
+    { an exception for each character would take too long in the debugger,
+      but there are only a few }
+    Refused := False;
+    try
+      UrlParser.UrlSplit('//a' + S);
+    except
+      on EUrlParseError do
+        Refused := True;
+    end;
+    if Refused <> Known then
+      Inc(Bad);
+  end;
+  CheckInt(0, Bad, 'characters that are taken or refused wrongly');
+end;
+
+{ a quote_via of the program }
+function QuoteLoud(const S, Safe, Encoding, Errors: string): string;
+begin
+  Result := UpperCase(UrlParser.Quote(S, Safe, Encoding, Errors)) + '!';
+end;
+
+procedure TestLongPort;
+var
+  Host: string;
+  Port: Integer;
+  IsNone: Boolean;
+begin
+  UrlParser.SplitNPort('h:99999999999999', -1, Host, Port, IsNone);
+  CheckStr('h', Host, 'the host before a long port');
+  CheckInt(MaxInt, Port, 'a port that is too long');
+end;
+
+procedure TestBytesAndQuoteVia;
+var
+  Pairs: TNameValueArray;
+  Groups: TQueryGroups;
+begin
+  CheckStr('http://h/', UrlParser.CheckAsciiUrl('http://h/'), 'ascii url');
+  ResetCatch;
+  try
+    UrlParser.CheckAsciiUrl('http://h' + #$C3#$A9);
+  except
+    on E: EUrlParseError do
+      EMsg := E.Message;
+  end;
+  CheckStr('''ascii'' codec can''t decode byte 0xc3 in position 8: ' +
+    'ordinal not in range(128)', EMsg, 'url with other bytes');
+  Groups := UrlParser.ParseQsBytes('a=%FF&b=1&a=+');
+  CheckInt(2, Length(Groups), 'parse_qs of bytes');
+  CheckStr(#$FF, Groups[0].Values[0], 'bytes are not decoded');
+  CheckStr(' ', Groups[0].Values[1], 'a plus sign in bytes');
+  Pairs := MkPairs(['a b', 'c/d', 'e', 'f']);
+  CheckStr('a%20b=c/d&e=f', UrlParser.UrlEncode(Pairs, '/', 'utf-8',
+    'strict', @UrlParser.Quote), 'quote_via of urlencode');
+  CheckStr('A%20B!=C%2FD!&E!=F!', UrlParser.UrlEncode(Pairs, '', 'utf-8',
+    'strict', @QuoteLoud), 'quote_via of the program');
+  CheckStr('a=%E9&a=%3F', UrlParser.UrlEncodeDoseq(SA(['a']),
+    [SA([#$C3#$A9, #$E2#$82#$AC])], '', 'latin-1', 'replace'),
+    'urlencode with an encoding');
 end;
 
 begin
@@ -510,6 +936,10 @@ begin
   CheckStr('h|-1', SplitNPortStr('h', -1), 'splitnport def golden');
 
   TestLaterFixes;
+  TestCases;
+  TestLongPort;
+  TestForbiddenCharacters;
+  TestBytesAndQuoteVia;
 
   if TestFinish <> 0 then
     Halt(1);

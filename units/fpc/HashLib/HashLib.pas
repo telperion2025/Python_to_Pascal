@@ -18,9 +18,12 @@ unit HashLib;
   SHA-1 are included for compatibility, not security.
 
   Documented gaps/adaptations:
-    - No OpenSSL-only digests (md4, ripemd160, sm3,
-      whirlpool, ...): HashNew raises 'unsupported hash type X'
-      for them, as CPython does for unknown names.
+    - The digests that only OpenSSL adds are ripemd160, sm3 and
+      md5-sha1, as in Python with OpenSSL 3.5. md4, mdc2 and
+      whirlpool are unknown names there, and here too. HashNew
+      takes the names of OpenSSL, such as SHA2-256 or RMD160, but
+      not those of the digests that Python calls 'undefined'
+      (sha256-192, keccak-256 and the like, null).
     - The keyword arguments of blake2b() and blake2s() are the fields
       of a TBlake2Params record; Blake2Params gives the defaults.
     - Bytes are TByteArray; string overloads take the string's
@@ -28,11 +31,14 @@ unit HashLib;
     - SHAKE Digest requires an explicit length
       (DigestOfLength); Digest on SHAKE raises EHashLibError
       carrying CPython's TypeError message.
-    - scrypt validation messages mirror CPython's wrapper
-      checks where probed; maxmem is accepted and ignored
-      (documented adaptation).
-    - file_digest is offered over StreamX streams
-      (FileDigestStream) instead of Python file objects. }
+    - scrypt() checks its arguments as CPython and OpenSSL do, also
+      maxmem, with 32 megabytes as the default.
+    - CompareDigest of two strings compares their bytes. Python
+      raises a TypeError for text beyond ASCII.
+    - hashlib_goldens.inc has the cases of CPython for all this,
+      written by src/hashlib_goldens.py.
+    - file_digest is offered over TStream (FileDigest) and over
+      StreamX streams (FileDigestStream). }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -40,7 +46,7 @@ unit HashLib;
 interface
 
 uses
-  SysUtils, PyTypes, StreamX;
+  SysUtils, Classes, PyTypes, StreamX;
 
 type
   EHashLibError = class(EArgumentException);
@@ -49,7 +55,8 @@ type
     haMD5, haSHA1, haSHA224, haSHA256, haSHA384, haSHA512,
     haSHA512_224, haSHA512_256,
     haSHA3_224, haSHA3_256, haSHA3_384, haSHA3_512,
-    haShake128, haShake256, haBLAKE2b, haBLAKE2s);
+    haShake128, haShake256, haBLAKE2b, haBLAKE2s,
+    haRIPEMD160, haSM3, haMD5SHA1);
 
   { The keyword arguments of blake2b() and blake2s(). DigestSize 0 is the
     largest one, Depth 1 and Fanout 1 are sequential hashing. }
@@ -86,6 +93,8 @@ type
     procedure Blake2Block(Count: Integer);
     procedure FeedBlake2(const Data: TByteArray);
     procedure ProcessBlock;
+    procedure ProcessRipemd160;
+    procedure ProcessSm3;
     procedure FeedRaw(const Data: TByteArray);
     procedure FinalizeDigestInto(out OutDigest: TByteArray);
     procedure KeccakPermute;
@@ -109,24 +118,35 @@ type
     property DigestSize: Integer read FDigestSize;
   end;
 
+  { a function that makes a hash object, such as Sha256 }
+  THashFactory = function(const Data: TByteArray): THashState;
+
   THmac = class
   private
-    FAlg: THashAlgorithm;
-    FBlockSize: Integer;
-    FDigestSize: Integer;
-    FInner: THashState;
-    FOpad: TByteArray;
+    FInner, FOuter: THashState;
+    procedure SetKey(const Key: TByteArray);
+    function GetAlg: THashAlgorithm;
+    function GetBlockSize: Integer;
+    function GetDigestSize: Integer;
+    function GetName: string;
   public
     constructor Create(const Key: TByteArray; Alg: THashAlgorithm);
+    { with the hash objects that Factory makes, for example a BLAKE2 with
+      a shorter digest }
+    constructor CreateWith(const Key: TByteArray; Factory: THashFactory);
+    { a separate copy, as Copy gives it }
+    constructor CreateCopy(const Source: THmac);
     destructor Destroy; override;
     function Copy: THmac;
     procedure Update(const Data: TByteArray); overload;
     procedure Update(const S: string); overload;
     function Digest: TByteArray;
     function HexDigest: string;
-    property Algorithm: THashAlgorithm read FAlg;
-    property DigestSize: Integer read FDigestSize;
-    property BlockSize: Integer read FBlockSize;
+    property Algorithm: THashAlgorithm read GetAlg;
+    property DigestSize: Integer read GetDigestSize;
+    property BlockSize: Integer read GetBlockSize;
+    { such as hmac-sha256 }
+    property Name: string read GetName;
   end;
 
 function HashAlgFromName(const Name: string): THashAlgorithm;
@@ -154,16 +174,33 @@ function Blake2b(const Data: TByteArray;
 function Blake2s(const Data: TByteArray): THashState; overload;
 function Blake2s(const Data: TByteArray;
   const Params: TBlake2Params): THashState; overload;
+function Ripemd160(const Data: TByteArray): THashState;
+function Sm3(const Data: TByteArray): THashState;
 function AlgorithmsGuaranteed: TStringArray;
+{ the names of the guaranteed ones and those of OpenSSL }
+function AlgorithmsAvailable: TStringArray;
 
-function HmacDigest(const Key, Msg: TByteArray; Alg: THashAlgorithm): TByteArray;
+{ hmac.new }
+function HmacNew(const Key, Msg: TByteArray;
+  const DigestMod: string): THmac; overload;
+function HmacNew(const Key, Msg: TByteArray;
+  DigestMod: THashFactory): THmac; overload;
+
+function HmacDigest(const Key, Msg: TByteArray;
+  Alg: THashAlgorithm): TByteArray; overload;
+{ hmac.digest }
+function HmacDigest(const Key, Msg: TByteArray;
+  const DigestName: string): TByteArray; overload;
 function CompareDigest(const A, B: TByteArray): Boolean; overload;
 function CompareDigest(const A, B: string): Boolean; overload;
 
 function Pbkdf2Hmac(const HashName: string; const Password, Salt: TByteArray;
   Iterations: Integer; DkLen: Integer = -1): TByteArray;
 function Scrypt(const Password, Salt: TByteArray;
-  N, R, P: Integer; DkLen: Integer = 64): TByteArray;
+  N, R, P: Integer; DkLen: Integer = 64;
+  MaxMem: Int64 = 0): TByteArray;
+{ file_digest: the hash object after the rest of the stream }
+function FileDigest(Stream: TStream; const Name: string): THashState;
 function FileDigestStream(var S: TByteStream; Alg: THashAlgorithm): TByteArray;
 
 function BytesToHex(const B: TByteArray): string;
@@ -211,6 +248,36 @@ const
   BLAKE2_MIX: array[0..7, 0..3] of Byte = (
     (0, 4, 8, 12), (1, 5, 9, 13), (2, 6, 10, 14), (3, 7, 11, 15),
     (0, 5, 10, 15), (1, 6, 11, 12), (2, 7, 8, 13), (3, 4, 9, 14));
+  SM3_H0: array[0..7] of UInt32 = ($7380166F, $4914B2B9, $172442D7,
+    $DA8A0600, $A96F30BC, $163138AA, $E38DEE4D, $B0FB0E4E);
+  { RIPEMD-160 hashes each block in two lines; these are the orders of the
+    words in both of them }
+  RMD_WORD: array[0..1, 0..79] of Byte = (
+    (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+     7, 4, 13, 1, 10, 6, 15, 3, 12, 0, 9, 5, 2, 14, 11, 8,
+     3, 10, 14, 4, 9, 15, 8, 1, 2, 7, 0, 6, 13, 11, 5, 12,
+     1, 9, 11, 10, 0, 8, 12, 4, 13, 3, 7, 15, 14, 5, 6, 2,
+     4, 0, 5, 9, 7, 12, 2, 10, 14, 1, 3, 8, 11, 6, 15, 13),
+    (5, 14, 7, 0, 9, 2, 11, 4, 13, 6, 15, 8, 1, 10, 3, 12,
+     6, 11, 3, 7, 0, 13, 5, 10, 14, 15, 8, 12, 4, 9, 1, 2,
+     15, 5, 1, 3, 7, 14, 6, 9, 11, 8, 12, 2, 10, 0, 4, 13,
+     8, 6, 4, 1, 3, 11, 15, 0, 5, 12, 2, 13, 9, 7, 10, 14,
+     12, 15, 10, 4, 1, 5, 8, 7, 6, 2, 13, 14, 0, 3, 9, 11));
+  { and how far it turns the sum in each step }
+  RMD_SHIFT: array[0..1, 0..79] of Byte = (
+    (11, 14, 15, 12, 5, 8, 7, 9, 11, 13, 14, 15, 6, 7, 9, 8,
+     7, 6, 8, 13, 11, 9, 7, 15, 7, 12, 15, 9, 11, 7, 13, 12,
+     11, 13, 6, 7, 14, 9, 13, 15, 14, 8, 13, 6, 5, 12, 7, 5,
+     11, 12, 14, 15, 14, 15, 9, 8, 9, 14, 5, 6, 8, 6, 5, 12,
+     9, 15, 5, 11, 6, 8, 13, 12, 5, 12, 13, 14, 11, 8, 5, 6),
+    (8, 9, 9, 11, 13, 15, 15, 5, 7, 7, 8, 11, 14, 14, 12, 6,
+     9, 13, 15, 7, 12, 8, 9, 11, 7, 7, 12, 7, 6, 15, 13, 11,
+     9, 7, 15, 11, 8, 6, 6, 14, 12, 13, 5, 14, 13, 13, 7, 5,
+     15, 5, 8, 11, 14, 14, 6, 14, 6, 9, 12, 9, 12, 5, 15, 8,
+     8, 5, 12, 9, 12, 5, 14, 6, 8, 13, 6, 5, 15, 13, 11, 11));
+  RMD_K: array[0..1, 0..4] of UInt32 = (
+    ($00000000, $5A827999, $6ED9EBA1, $8F1BBCDC, $A953FD4E),
+    ($50A28BE6, $5C4DD124, $6D703EF3, $7A6D76E9, $00000000));
   { how far MD5 turns the word in each of its 64 steps }
   MD5_S: array[0..63] of Integer = (
     7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
@@ -339,6 +406,10 @@ begin
     haShake256: begin BlockSize := 136; DigestSize := 0; end;
     haBLAKE2b: begin BlockSize := 128; DigestSize := 64; end;
     haBLAKE2s: begin BlockSize := 64; DigestSize := 32; end;
+    haRIPEMD160: begin BlockSize := 64; DigestSize := 20; end;
+    haSM3: begin BlockSize := 64; DigestSize := 32; end;
+    { both digests, one after the other }
+    haMD5SHA1: begin BlockSize := 64; DigestSize := 36; end;
   end;
 end;
 
@@ -361,6 +432,9 @@ begin
     haShake256: Result := 'shake_256';
     haBLAKE2b: Result := 'blake2b';
     haBLAKE2s: Result := 'blake2s';
+    haRIPEMD160: Result := 'ripemd160';
+    haSM3: Result := 'sm3';
+    haMD5SHA1: Result := 'md5-sha1';
   end;
 end;
 
@@ -467,7 +541,8 @@ begin
         FMD5[2] := UInt32($98BADCFE);
         FMD5[3] := UInt32($10325476);
       end;
-    haSHA1:
+    { RIPEMD-160 starts with the same words }
+    haSHA1, haRIPEMD160:
       begin
         FSHA1[0] := UInt32($67452301);
         FSHA1[1] := UInt32($EFCDAB89);
@@ -475,6 +550,18 @@ begin
         FSHA1[3] := UInt32($10325476);
         FSHA1[4] := UInt32($C3D2E1F0);
       end;
+    haMD5SHA1:
+      begin
+        { each of the two sets its own part of the state }
+        FAlg := haMD5;
+        InitState;
+        FAlg := haSHA1;
+        InitState;
+        FAlg := haMD5SHA1;
+      end;
+    haSM3:
+      for I := 0 to 7 do
+        FSHA256[I] := SM3_H0[I];
     haSHA224:
       for I := 0 to 7 do
         FSHA256[I] := SHA224_H0[I];
@@ -527,6 +614,118 @@ end;
 { ---- block compression ---- }
 
 {$OVERFLOWCHECKS OFF}{$RANGECHECKS OFF}
+{ the function of each group of 16 steps of RIPEMD-160 }
+function RmdMix(Group: Integer; X, Y, Z: UInt32): UInt32;
+begin
+  case Group of
+    0: Result := X xor Y xor Z;
+    1: Result := (X and Y) or ((not X) and Z);
+    2: Result := (X or (not Y)) xor Z;
+    3: Result := (X and Z) or (Y and (not Z));
+  else
+    Result := X xor (Y or (not Z));
+  end;
+end;
+
+procedure THashState.ProcessRipemd160;
+var
+  M: array[0..15] of UInt32;
+  { A to E of both lines }
+  V: array[0..1, 0..4] of UInt32;
+  I, Line, Group: Integer;
+  T: UInt32;
+begin
+  for I := 0 to 15 do
+    M[I] := LoadLE32(FBuffer, I * 4);
+  for Line := 0 to 1 do
+  begin
+    for I := 0 to 4 do
+      V[Line, I] := FSHA1[I];
+    for I := 0 to 79 do
+    begin
+      { the second line uses the functions from the last to the first }
+      Group := I div 16;
+      if Line = 1 then
+        Group := 4 - Group;
+      T := V[Line, 0] + RmdMix(Group, V[Line, 1], V[Line, 2], V[Line, 3]) +
+        M[RMD_WORD[Line, I]] + RMD_K[Line, I div 16];
+      T := RotL32(T, RMD_SHIFT[Line, I]) + V[Line, 4];
+      V[Line, 0] := V[Line, 4];
+      V[Line, 4] := V[Line, 3];
+      V[Line, 3] := RotL32(V[Line, 2], 10);
+      V[Line, 2] := V[Line, 1];
+      V[Line, 1] := T;
+    end;
+  end;
+  { both lines go into the state, each turned by one word more }
+  T := FSHA1[1] + V[0, 2] + V[1, 3];
+  FSHA1[1] := FSHA1[2] + V[0, 3] + V[1, 4];
+  FSHA1[2] := FSHA1[3] + V[0, 4] + V[1, 0];
+  FSHA1[3] := FSHA1[4] + V[0, 0] + V[1, 1];
+  FSHA1[4] := FSHA1[0] + V[0, 1] + V[1, 2];
+  FSHA1[0] := T;
+end;
+
+{ a turn by 0 to 31 bits }
+function TurnL32(X: UInt32; N: Integer): UInt32;
+begin
+  { a shift by all 32 bits is not defined }
+  if N = 0 then
+    Exit(X);
+  Result := RotL32(X, N);
+end;
+
+procedure THashState.ProcessSm3;
+var
+  W: array[0..67] of UInt32;
+  { the state, from A to H }
+  V: array[0..7] of UInt32;
+  I: Integer;
+  T, S1, S2, T1, T2: UInt32;
+begin
+  for I := 0 to 15 do
+    W[I] := LoadBE32(FBuffer, I * 4);
+  { stretch the 16 words of the block to 68 }
+  for I := 16 to 67 do
+  begin
+    T := W[I - 16] xor W[I - 9] xor RotL32(W[I - 3], 15);
+    W[I] := T xor RotL32(T, 15) xor RotL32(T, 23) xor
+      RotL32(W[I - 13], 7) xor W[I - 6];
+  end;
+  for I := 0 to 7 do
+    V[I] := FSHA256[I];
+  for I := 0 to 63 do
+  begin
+    { the first 16 rounds have simpler functions and another constant }
+    if I < 16 then
+    begin
+      T := TurnL32(UInt32($79CC4519), I);
+      T1 := V[0] xor V[1] xor V[2];
+      T2 := V[4] xor V[5] xor V[6];
+    end
+    else
+    begin
+      T := TurnL32(UInt32($7A879D8A), I mod 32);
+      T1 := (V[0] and V[1]) or (V[0] and V[2]) or (V[1] and V[2]);
+      T2 := (V[4] and V[5]) or ((not V[4]) and V[6]);
+    end;
+    S1 := RotL32(RotL32(V[0], 12) + V[4] + T, 7);
+    S2 := S1 xor RotL32(V[0], 12);
+    T1 := T1 + V[3] + S2 + (W[I] xor W[I + 4]);
+    T2 := T2 + V[7] + S1 + W[I];
+    V[3] := V[2];
+    V[2] := RotL32(V[1], 9);
+    V[1] := V[0];
+    V[0] := T1;
+    V[7] := V[6];
+    V[6] := RotL32(V[5], 19);
+    V[5] := V[4];
+    V[4] := T2 xor RotL32(T2, 9) xor RotL32(T2, 17);
+  end;
+  for I := 0 to 7 do
+    FSHA256[I] := FSHA256[I] xor V[I];
+end;
+
 procedure THashState.ProcessBlock;
 var
   W32: array[0..79] of UInt32;
@@ -539,6 +738,19 @@ var
   FF, GG: UInt32;
 begin
   case FAlg of
+    haRIPEMD160:
+      ProcessRipemd160;
+    haSM3:
+      ProcessSm3;
+    haMD5SHA1:
+      begin
+        { the same block for both }
+        FAlg := haMD5;
+        ProcessBlock;
+        FAlg := haSHA1;
+        ProcessBlock;
+        FAlg := haMD5SHA1;
+      end;
     haMD5:
       begin
         { MD5 reads its words with the low byte first }
@@ -1023,8 +1235,24 @@ var
   I, LenFieldSize, Target: Integer;
   BitLo, BitHi: UInt64;
   Suffix: Byte;
+  Other: THashState;
 begin
   OutDigest := nil;
+  if FAlg = haMD5SHA1 then
+  begin
+    { they need their own padding, so take a copy for the first one }
+    Other := Copy;
+    Other.FAlg := haMD5;
+    Other.FDigestSize := 16;
+    Other.FinalizeDigestInto(OutDigest);
+    Other.Free;
+    FAlg := haSHA1;
+    FDigestSize := 20;
+    FinalizeDigestInto(Pad);
+    SetLength(OutDigest, 36);
+    Move(Pad[0], OutDigest[16], 20);
+    Exit;
+  end;
   if IsBlake2Alg(FAlg) then
   begin
     { no padding, only a mark on the last block and zeros up to its end }
@@ -1088,8 +1316,8 @@ begin
     LenBytes[I] := 0;
   if LenFieldSize = 8 then
   begin
-    { MD5 stores it with the low byte first }
-    if FAlg = haMD5 then
+    { these two store it with the low byte first }
+    if (FAlg = haMD5) or (FAlg = haRIPEMD160) then
       for I := 0 to 7 do
         LenBytes[I] := Byte(BitLo shr (8 * I))
     else
@@ -1116,7 +1344,10 @@ begin
     haSHA1:
       for I := 0 to 4 do
         StoreBE32(FBuffer, I * 4, FSHA1[I]);
-    haSHA224, haSHA256:
+    haRIPEMD160:
+      for I := 0 to 4 do
+        StoreLE32(FBuffer, I * 4, FSHA1[I]);
+    haSHA224, haSHA256, haSM3:
       for I := 0 to 7 do
         StoreBE32(FBuffer, I * 4, FSHA256[I]);
   else
@@ -1186,41 +1417,64 @@ begin
   end;
 end;
 
-function NormalizedAlgKey(const S: string): string;
-var
-  I: Integer;
+{ the name as OpenSSL knows it: without regard to case, and with the
+  numbers of the algorithms }
+function OpensslAlg(const Name: string; out Alg: THashAlgorithm): Boolean;
 begin
-  Result := '';
-  for I := 1 to Length(S) do
-    { 'sha-256' is the same as 'sha256' }
-    if S[I] <> '-' then
-      Result := Result + LowerAsciiName(Copy(S, I, 1));
+  Result := True;
+  case LowerAsciiName(Name) of
+    'md5', 'ssl3-md5', '1.2.840.113549.2.5': Alg := haMD5;
+    'sha1', 'sha-1', 'ssl3-sha1', '1.3.14.3.2.26': Alg := haSHA1;
+    'sha224', 'sha2-224', 'sha-224', '2.16.840.1.101.3.4.2.4':
+      Alg := haSHA224;
+    'sha256', 'sha2-256', 'sha-256', '2.16.840.1.101.3.4.2.1':
+      Alg := haSHA256;
+    'sha384', 'sha2-384', 'sha-384', '2.16.840.1.101.3.4.2.2':
+      Alg := haSHA384;
+    'sha512', 'sha2-512', 'sha-512', '2.16.840.1.101.3.4.2.3':
+      Alg := haSHA512;
+    'sha512-224', 'sha2-512/224', 'sha-512/224', '2.16.840.1.101.3.4.2.5':
+      Alg := haSHA512_224;
+    'sha512-256', 'sha2-512/256', 'sha-512/256', '2.16.840.1.101.3.4.2.6':
+      Alg := haSHA512_256;
+    'sha3-224', '2.16.840.1.101.3.4.2.7': Alg := haSHA3_224;
+    'sha3-256', '2.16.840.1.101.3.4.2.8': Alg := haSHA3_256;
+    'sha3-384', '2.16.840.1.101.3.4.2.9': Alg := haSHA3_384;
+    'sha3-512', '2.16.840.1.101.3.4.2.10': Alg := haSHA3_512;
+    'shake128', 'shake-128', '2.16.840.1.101.3.4.2.11': Alg := haShake128;
+    'shake256', 'shake-256', '2.16.840.1.101.3.4.2.12': Alg := haShake256;
+    'blake2b512', 'blake2b-512', '1.3.6.1.4.1.1722.12.2.1.16':
+      Alg := haBLAKE2b;
+    'blake2s256', 'blake2s-256', '1.3.6.1.4.1.1722.12.2.2.8':
+      Alg := haBLAKE2s;
+    'ripemd160', 'ripemd-160', 'ripemd', 'rmd160', '1.3.36.3.2.1':
+      Alg := haRIPEMD160;
+    'sm3', '1.2.156.10197.1.401': Alg := haSM3;
+    'md5-sha1': Alg := haMD5SHA1;
+  else
+    Alg := haMD5;
+    Result := False;
+  end;
 end;
 
 function HashAlgFromName(const Name: string): THashAlgorithm;
-var
-  Key: string;
 begin
-  Key := NormalizedAlgKey(Name);
-  case Key of
-    'md5': Result := haMD5;
-    'sha1': Result := haSHA1;
-    'sha224': Result := haSHA224;
-    'sha256': Result := haSHA256;
-    'sha384': Result := haSHA384;
-    'sha512': Result := haSHA512;
-    'sha512_224': Result := haSHA512_224;
-    'sha512_256': Result := haSHA512_256;
+  { the names that only Python has are written exactly so }
+  case Name of
+    'sha512_224', 'SHA512_224': Result := haSHA512_224;
+    'sha512_256', 'SHA512_256': Result := haSHA512_256;
     'sha3_224': Result := haSHA3_224;
     'sha3_256': Result := haSHA3_256;
     'sha3_384': Result := haSHA3_384;
     'sha3_512': Result := haSHA3_512;
-    'shake_128', 'shake128': Result := haShake128;
-    'shake_256', 'shake256': Result := haShake256;
+    'shake_128': Result := haShake128;
+    'shake_256': Result := haShake256;
     'blake2b': Result := haBLAKE2b;
     'blake2s': Result := haBLAKE2s;
   else
-    raise EHashLibError.Create(Format('unsupported hash type %s', [Name]));
+    if not OpensslAlg(Name, Result) then
+      { DOWNPORT: raise -> error code }
+      raise EHashLibError.Create('unsupported hash type ' + Name);
   end;
 end;
 
@@ -1297,82 +1551,127 @@ begin Result := MakeBlake2(haBLAKE2s, Data, Params); end;
 function Shake256(const Data: TByteArray): THashState;
 begin Result := MakeHash(haShake256, Data, True); end;
 
-function AlgorithmsGuaranteed: TStringArray;
+function Ripemd160(const Data: TByteArray): THashState;
 begin
-  Result := nil;
-  SetLength(Result, 14);
-  Result[0] := 'md5';
-  Result[1] := 'sha1';
-  Result[2] := 'sha224';
-  Result[3] := 'sha256';
-  Result[4] := 'sha384';
-  Result[5] := 'sha512';
-  Result[6] := 'sha3_224';
-  Result[7] := 'sha3_256';
-  Result[8] := 'sha3_384';
-  Result[9] := 'sha3_512';
-  Result[10] := 'shake_128';
-  Result[11] := 'shake_256';
-  Result[12] := 'blake2b';
-  Result[13] := 'blake2s';
+  Result := MakeHash(haRIPEMD160, Data, True);
 end;
 
-{ ---- HMAC ---- }
+function Sm3(const Data: TByteArray): THashState;
+begin
+  Result := MakeHash(haSM3, Data, True);
+end;
+
+function AlgorithmsGuaranteed: TStringArray;
+begin
+  Result := TStringArray.Create('md5', 'sha1', 'sha224', 'sha256', 'sha384',
+    'sha512', 'sha3_224', 'sha3_256', 'sha3_384', 'sha3_512', 'shake_128',
+    'shake_256', 'blake2b', 'blake2s');
+end;
+
+function AlgorithmsAvailable: TStringArray;
+var
+  N: Integer;
+begin
+  Result := AlgorithmsGuaranteed;
+  N := Length(Result);
+  SetLength(Result, N + 5);
+  Result[N] := 'sha512_224';
+  Result[N + 1] := 'sha512_256';
+  Result[N + 2] := 'ripemd160';
+  Result[N + 3] := 'sm3';
+  Result[N + 4] := 'md5-sha1';
+end;
+
+{ ---- hmac ---- }
 
 constructor THmac.Create(const Key: TByteArray; Alg: THashAlgorithm);
+begin
+  inherited Create;
+  if IsShakeAlg(Alg) then
+    { OpenSSL refuses it, but does not say why }
+    { DOWNPORT: raise -> error code }
+    raise EHashLibError.Create('no reason supplied');
+  FInner := THashState.Create(Alg);
+  FOuter := THashState.Create(Alg);
+  SetKey(Key);
+end;
+
+constructor THmac.CreateWith(const Key: TByteArray; Factory: THashFactory);
+begin
+  inherited Create;
+  FInner := Factory(nil);
+  FOuter := Factory(nil);
+  if IsShakeAlg(FInner.Algorithm) then
+    { DOWNPORT: raise -> error code }
+    raise EHashLibError.Create('no reason supplied');
+  SetKey(Key);
+end;
+
+{ both new hash objects get their form of the key }
+procedure THmac.SetKey(const Key: TByteArray);
 var
   K, Block: TByteArray;
   I: Integer;
   Tmp: THashState;
 begin
-  inherited Create;
-  FAlg := Alg;
-  AlgInfo(Alg, FBlockSize, FDigestSize);
-  K := Key;
+  K := System.Copy(Key);
   { a key longer than a block is replaced by its digest }
-  if Length(K) > FBlockSize then
+  if Length(K) > FInner.BlockSize then
   begin
-    Tmp := THashState.Create(Alg);
+    Tmp := FInner.Copy;
     Tmp.Update(K);
     K := Tmp.Digest;
     Tmp.Free;
   end;
-  { the inner key: xor with $36, and zeros of the key give $36 }
-  SetLength(Block, FBlockSize);
-  for I := 0 to FBlockSize - 1 do
-  begin
-    if I < Length(K) then
-      Block[I] := K[I] xor $36
-    else
-      Block[I] := $36;
-  end;
-  FInner := THashState.Create(Alg);
-  { the inner digest starts with this block }
+  { a shorter one is filled up with zeros }
+  SetLength(K, FInner.BlockSize);
+  Block := nil;
+  SetLength(Block, Length(K));
+  for I := 0 to High(K) do
+    Block[I] := K[I] xor $36;
   FInner.Update(Block);
-  { keep the outer key for the end }
-  SetLength(FOpad, FBlockSize);
-  for I := 0 to FBlockSize - 1 do
-  begin
-    if I < Length(K) then
-      FOpad[I] := K[I] xor $5C
-    else
-      FOpad[I] := $5C;
-  end;
+  for I := 0 to High(K) do
+    Block[I] := K[I] xor $5C;
+  FOuter.Update(Block);
+end;
+
+constructor THmac.CreateCopy(const Source: THmac);
+begin
+  inherited Create;
+  FInner := Source.FInner.Copy;
+  FOuter := Source.FOuter.Copy;
 end;
 
 destructor THmac.Destroy;
 begin
   FInner.Free;
+  FOuter.Free;
   inherited Destroy;
 end;
 
 function THmac.Copy: THmac;
 begin
-  { the key does not matter, as both keys are replaced now }
-  Result := THmac.Create(StrToBytes(''), FAlg);
-  Result.FInner.Free;
-  Result.FInner := FInner.Copy;
-  Result.FOpad := System.Copy(FOpad);
+  Result := THmac.CreateCopy(Self);
+end;
+
+function THmac.GetAlg: THashAlgorithm;
+begin
+  Result := FInner.Algorithm;
+end;
+
+function THmac.GetBlockSize: Integer;
+begin
+  Result := FInner.BlockSize;
+end;
+
+function THmac.GetDigestSize: Integer;
+begin
+  Result := FInner.DigestSize;
+end;
+
+function THmac.GetName: string;
+begin
+  Result := 'hmac-' + FInner.AlgorithmName;
 end;
 
 procedure THmac.Update(const Data: TByteArray);
@@ -1392,8 +1691,7 @@ var
 begin
   { the inner digest is hashed once more, after the outer key }
   InnerDigest := FInner.Digest;
-  Outer := THashState.Create(FAlg);
-  Outer.Update(FOpad);
+  Outer := FOuter.Copy;
   Outer.Update(InnerDigest);
   Result := Outer.Digest;
   Outer.Free;
@@ -1404,7 +1702,26 @@ begin
   Result := BytesToHex(Digest);
 end;
 
-function HmacDigest(const Key, Msg: TByteArray; Alg: THashAlgorithm): TByteArray;
+function HmacNew(const Key, Msg: TByteArray;
+  const DigestMod: string): THmac;
+begin
+  if DigestMod = '' then
+    { DOWNPORT: raise -> error code }
+    raise EHashLibError.Create(
+      'Missing required argument ''digestmod''.');
+  Result := THmac.Create(Key, HashAlgFromName(DigestMod));
+  Result.Update(Msg);
+end;
+
+function HmacNew(const Key, Msg: TByteArray;
+  DigestMod: THashFactory): THmac;
+begin
+  Result := THmac.CreateWith(Key, DigestMod);
+  Result.Update(Msg);
+end;
+
+function HmacDigest(const Key, Msg: TByteArray;
+  Alg: THashAlgorithm): TByteArray;
 var
   H: THmac;
 begin
@@ -1412,6 +1729,12 @@ begin
   H.Update(Msg);
   Result := H.Digest;
   H.Free;
+end;
+
+function HmacDigest(const Key, Msg: TByteArray;
+  const DigestName: string): TByteArray;
+begin
+  Result := HmacDigest(Key, Msg, HashAlgFromName(DigestName));
 end;
 
 function CompareDigest(const A, B: TByteArray): Boolean;
@@ -1450,20 +1773,23 @@ var
   Alg: THashAlgorithm;
   HLen, BlockCount, BlockIndex, I, J, OutLen: Integer;
   U, T, IdxBytes: TByteArray;
-  H: THmac;
-  Probe: THashState;
+  Start, H: THmac;
+  Block: Integer;
 begin
   Alg := HashAlgFromName(HashName);
   if Iterations < 1 then
     raise EHashLibError.Create('iteration value must be greater than 0.');
-  Probe := THashState.Create(Alg);
-  HLen := Probe.DigestSize;
-  Probe.Free;
+  AlgInfo(Alg, Block, HLen);
   if DkLen < 0 then
     DkLen := HLen;
   if DkLen = 0 then
     raise EHashLibError.Create('key length must be greater than 0.');
+  if IsShakeAlg(Alg) then
+    { DOWNPORT: raise -> error code }
+    raise EHashLibError.Create('[Provider routines] xof digests not allowed');
   Result := nil;
+  { every round starts with this key, so work it in only once }
+  Start := THmac.Create(Password, Alg);
   { round up to whole blocks }
   BlockCount := (DkLen + HLen - 1) div HLen;
   for BlockIndex := 1 to BlockCount do
@@ -1475,7 +1801,7 @@ begin
     IdxBytes[2] := Byte((BlockIndex shr 8) and $FF);
     IdxBytes[3] := Byte(BlockIndex and $FF);
     { the first round hashes the salt and the number }
-    H := THmac.Create(Password, Alg);
+    H := Start.Copy;
     H.Update(Salt);
     H.Update(IdxBytes);
     U := H.Digest;
@@ -1484,7 +1810,10 @@ begin
     for J := 2 to Iterations do
     begin
       { the others hash the result of the one before }
-      U := HmacDigest(Password, U, Alg);
+      H := Start.Copy;
+      H.Update(U);
+      U := H.Digest;
+      H.Free;
       for I := 0 to High(T) do
         T[I] := T[I] xor U[I];
     end;
@@ -1492,6 +1821,7 @@ begin
     SetLength(Result, OutLen + HLen);
     Move(T[0], Result[OutLen], HLen);
   end;
+  Start.Free;
   { drop what is over }
   SetLength(Result, DkLen);
 end;
@@ -1618,21 +1948,58 @@ begin
   B := X;
 end;
 
+{ the checks of EVP_PBE_scrypt: False if this needs too much memory }
+function ScryptFits(N, R, P: UInt64; MaxMem: UInt64): Boolean;
+begin
+  { OpenSSL: not more than 2^30 - 1 blocks }
+  if P > ((UInt64(1) shl 30) - 1) div R then
+    Exit(False);
+  { N must be smaller than 2^(16 * R) }
+  if (R < 4) and (N >= UInt64(1) shl (16 * R)) then
+    Exit(False);
+  { the lanes, the table and two blocks to work with }
+  Result := P * 128 * R + 128 * R * (N + 2) <= MaxMem;
+end;
+
 function Scrypt(const Password, Salt: TByteArray;
-  N, R, P: Integer; DkLen: Integer = 64): TByteArray;
+  N, R, P: Integer; DkLen: Integer = 64;
+  MaxMem: Int64 = 0): TByteArray;
 var
   B, Chunk: TByteArray;
   I: Integer;
+
+  procedure CheckUnsigned(Value: Integer; const Name: string);
+  begin
+    if Value < 0 then
+      { DOWNPORT: raise -> error code }
+      raise EHashLibError.Create(Name +
+        ' is required and must be an unsigned int');
+  end;
+
 begin
+  CheckUnsigned(N, 'n');
   { a power of 2 has only one bit set }
   if (N <= 1) or ((N and (N - 1)) <> 0) then
     raise EHashLibError.Create('n must be a power of 2.');
+  CheckUnsigned(R, 'r');
+  CheckUnsigned(P, 'p');
+  if (MaxMem < 0) or (MaxMem > MaxInt) then
+    { DOWNPORT: raise -> error code }
+    raise EHashLibError.Create(
+      'maxmem must be positive and smaller than 2147483647');
+  if DkLen <= 0 then
+    raise EHashLibError.Create(
+      'dklen must be greater than 0 and smaller than 2147483647');
   if (R < 1) or (P < 1) then
     raise EHashLibError.Create(
       'Invalid parameter combination for n, r, p, maxmem.');
-  if (DkLen <= 0) or (DkLen >= 2147483647) then
+  { SCRYPT_MAX_MEM }
+  if MaxMem = 0 then
+    MaxMem := 1024 * 1024 * 32;
+  if not ScryptFits(N, R, P, MaxMem) then
+    { DOWNPORT: raise -> error code }
     raise EHashLibError.Create(
-      'dklen must be greater than 0 and smaller than 2147483647');
+      '[digital envelope routines] memory limit exceeded');
   { one block for each of the P lanes }
   B := Pbkdf2Hmac('sha256', Password, Salt, 1, P * 128 * R);
   for I := 0 to P - 1 do
@@ -1644,6 +2011,25 @@ begin
   end;
   { the mixed blocks are the salt for the final key }
   Result := Pbkdf2Hmac('sha256', Password, B, 1, DkLen);
+end;
+
+function FileDigest(Stream: TStream; const Name: string): THashState;
+var
+  Chunk: TByteArray;
+  N: LongInt;
+begin
+  Result := HashNew(Name);
+  Chunk := nil;
+  repeat
+    { read in parts, so that a large file does not have to fit into memory }
+    SetLength(Chunk, 262144);
+    N := Stream.Read(Chunk[0], Length(Chunk));
+    if N > 0 then
+    begin
+      SetLength(Chunk, N);
+      Result.Update(Chunk);
+    end;
+  until N <= 0;
 end;
 
 function FileDigestStream(var S: TByteStream; Alg: THashAlgorithm): TByteArray;

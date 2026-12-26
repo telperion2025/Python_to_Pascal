@@ -10,7 +10,7 @@ program test_HashLib;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, PyTypes, TestKit, HashLib, StreamX;
+  SysUtils, Classes, PyTypes, TestKit, HashLib, StreamX;
 
 var
   EMsg: string;
@@ -35,6 +35,7 @@ begin
 end;
 
 {$I blake2_goldens.inc}
+{$I hashlib_goldens.inc}
 
 { Digests, updates in pieces and errors recorded from CPython by
   src/blake2_goldens.py }
@@ -163,6 +164,157 @@ var
   ShortData: TByteArray;
   CopyState: THashState;
   I2: Integer;
+
+{ the bytes of hexadecimal digits }
+function FromHex(const S: string): TByteArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(S) div 2);
+  for I := 0 to High(Result) do
+    Result[I] := StrToInt('$' + Copy(S, 2 * I + 1, 2));
+end;
+
+function SplitBars(const S: string): TStringArray;
+var
+  Rest: string;
+  P: Integer;
+begin
+  Result := nil;
+  Rest := S + '|';
+  while Rest <> '' do
+  begin
+    P := Pos('|', Rest);
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := Copy(Rest, 1, P - 1);
+    Delete(Rest, 1, P);
+  end;
+end;
+
+{ the names in the order of their characters }
+function Sorted(const Names: TStringArray): string;
+var
+  L: TStringList;
+  I: Integer;
+begin
+  L := TStringList.Create;
+  L.UseLocale := False;
+  L.CaseSensitive := True;
+  for I := 0 to High(Names) do
+    L.Add(Names[I]);
+  L.Sort;
+  Result := '';
+  for I := 0 to L.Count - 1 do
+  begin
+    if I > 0 then
+      Result := Result + ' ';
+    Result := Result + L[I];
+  end;
+  L.Free;
+end;
+
+{ one case of CPython; F has the kind, the arguments and the result }
+function Answer(const F: TStringArray): string;
+var
+  H: THashState;
+  M: THmac;
+begin
+  H := nil;
+  M := nil;
+  Result := '';
+  try
+    try
+      case F[0] of
+        'name':
+        begin
+          H := HashLib.HashNew(F[1]);
+          Result := Format('%s %d %d', [H.AlgorithmName, H.DigestSize,
+            H.BlockSize]);
+        end;
+        'hash':
+        begin
+          H := HashLib.HashNew(F[1], FromHex(F[2]));
+          Result := H.HexDigest;
+        end;
+        'hmac':
+        begin
+          M := HashLib.HmacNew(FromHex(F[2]), FromHex(F[3]), F[1]);
+          Result := Format('%s %d %d %s', [M.Name, M.DigestSize, M.BlockSize,
+            M.HexDigest]);
+          CheckStr(M.HexDigest, HashLib.BytesToHex(HashLib.HmacDigest(
+            FromHex(F[2]), FromHex(F[3]), F[1])), 'hmac.digest ' + F[1]);
+        end;
+        'pbkdf2':
+          Result := HashLib.BytesToHex(HashLib.Pbkdf2Hmac(F[1],
+            FromHex(F[2]), FromHex(F[3]), StrToInt(F[4]), StrToInt(F[5])));
+        'scrypt':
+          Result := HashLib.BytesToHex(HashLib.Scrypt(
+            HashLib.StrToBytes('password'), HashLib.StrToBytes('NaCl'),
+            StrToInt(F[1]), StrToInt(F[2]), StrToInt(F[3]), StrToInt(F[5]),
+            StrToInt64(F[4])));
+        'available':
+          Result := Sorted(HashLib.AlgorithmsAvailable);
+        'guaranteed':
+          Result := Sorted(HashLib.AlgorithmsGuaranteed);
+      end;
+    except
+      on E: EHashLibError do
+        Result := '!' + E.Message;
+    end;
+  finally
+    H.Free;
+    M.Free;
+  end;
+end;
+
+procedure TestCases;
+var
+  I: Integer;
+  F: TStringArray;
+begin
+  for I := 0 to High(cHashCases) do
+  begin
+    F := SplitBars(cHashCases[I]);
+    CheckStr(F[High(F)], Answer(F), Copy(cHashCases[I], 1, 60));
+  end;
+end;
+
+function ShortBlake2b(const Data: TByteArray): THashState;
+begin
+  Result := HashLib.Blake2b(Data, HashLib.Blake2Params(20));
+end;
+
+procedure TestNewDigests;
+var
+  Key: TByteArray;
+  M, Other: THmac;
+  H: THashState;
+  S: TStringStream;
+begin
+  CheckSplit(haRIPEMD160, PatternBytes(200), 'ripemd160 stream');
+  CheckSplit(haSM3, PatternBytes(200), 'sm3 stream');
+  CheckSplit(haMD5SHA1, PatternBytes(200), 'md5-sha1 stream');
+  Key := HashLib.StrToBytes(StringOfChar('k', 200));
+  M := HashLib.HmacNew(Key, HashLib.StrToBytes('m'), @ShortBlake2b);
+  CheckStr('hmac-blake2b', M.Name, 'name of an hmac');
+  CheckStr('71314b3d5e694056fdaab761f2bb0a20b8b18ea3', M.HexDigest,
+    'hmac with a hash of the program');
+  { a copy goes on by itself }
+  Other := M.Copy;
+  Other.Update('x');
+  Check(Other.HexDigest <> M.HexDigest, 'copy of an hmac');
+  CheckStr('71314b3d5e694056fdaab761f2bb0a20b8b18ea3', M.HexDigest,
+    'the first one is as before');
+  Other.Free;
+  M.Free;
+  S := TStringStream.Create('abc');
+  H := HashLib.FileDigest(S, 'rmd160');
+  CheckStr('8eb208f7e05d987a9b044a8e98c6b087f15a0bfc', H.HexDigest,
+    'file_digest');
+  H.Free;
+  S.Free;
+end;
 
 begin
   SetLength(BA2, 1);
@@ -435,6 +587,9 @@ begin
   FS := StreamFromBytes(PatternBytes(1000));
   CheckStr('5097e7d587352f5097062ae679f37bda5802d9f875aba14c8cb4d1a188ada179', BytesToHex(FileDigestStream(FS, haSHA256)),
     'file digest golden');
+
+  TestCases;
+  TestNewDigests;
 
   if TestFinish <> 0 then
     Halt(1);
