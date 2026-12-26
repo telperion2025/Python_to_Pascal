@@ -107,6 +107,7 @@ uses
 
 {$IFNDEF WINDOWS}
 var
+  { the random device stays open for all calls }
   UrF: file;
   UrOpened: Boolean = False;
 {$ENDIF}
@@ -116,6 +117,7 @@ type
     BufLen: LongWord; Flags: LongWord): LongWord; stdcall;
 var
   BCLib: TLibHandle = 0;
+  { the library is looked for only once }
   BCResolved: Boolean = False;
   BCResolveFailed: Boolean = False;
   BCGen: TBCryptGenRandom = nil;
@@ -156,6 +158,7 @@ begin
     end;
   end;
   if BCResolveFailed then
+    { without it there is no safe source, so give up }
     raise ESecretsError.Create(
       'failed to load bcrypt.dll');
   Lib := BCLib;
@@ -169,6 +172,7 @@ begin
 {$ELSE}
   if not UrOpened then
   begin
+    { the random source of the system }
     AssignFile(UrF, '/dev/urandom');
     {$I-}
     Reset(UrF, 1);
@@ -180,6 +184,7 @@ begin
   Filled := 0;
   while Filled < N do
   begin
+    { a read may give less than what was asked for }
     BlockRead(UrF, Result[Filled], N - Filled, Got);
     if Got <= 0 then
       raise ESecretsError.Create('failed to read OS entropy source');
@@ -192,6 +197,7 @@ end;
 
 function BitLength64(V: UInt64): Integer;
 begin
+  { how many bits are needed to write V }
   Result := 0;
   while V > 0 do
   begin
@@ -202,6 +208,7 @@ end;
 
 function LnGammaImpl(X: Double): Double;
 const
+  { the numbers of the Lanczos approximation }
   C: array[0..8] of Double = (0.99999999999980993, 676.5203681218851,
     -1259.1392167224028, 771.32342877765313, -176.61502916214059,
     12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6,
@@ -211,11 +218,13 @@ var
   Z, A, T: Double;
 begin
   if X < 0.5 then
+    { the reflection formula for small arguments }
     Exit(Ln(Pi) - Ln(Sin(Pi * X)) - LnGammaImpl(1 - X));
   Z := X - 1;
   A := C[0];
   for I := 1 to 8 do
     A := A + C[I] / (Z + I);
+  { Stirling's form with the corrected sum }
   T := Z + 7.5;
   Result := 0.5 * Ln(2 * Pi) + (Z + 0.5) * Ln(T) - T + Ln(A);
 end;
@@ -226,6 +235,7 @@ constructor TSystemRandom.Create;
 begin
   inherited Create;
   FGaussNext := 0;
+  { no second value is waiting yet }
   FHasGaussNext := False;
 end;
 
@@ -241,11 +251,14 @@ begin
     Exit(0);
   if K > 64 then
     raise ESecretsError.Create('getrandbits too large (adaptation)');
+  { whole bytes, rounded up }
   NumBytes := (K + 7) div 8;
   Buf := OsRandomBytes(NumBytes);
   V := 0;
+  { the first byte is the highest one }
   for I := 0 to NumBytes - 1 do
     V := (V shl 8) or UInt64(Buf[I]);
+  { drop the bits that are too many }
   Result := V shr (NumBytes * 8 - K);
 end;
 
@@ -256,6 +269,7 @@ end;
 
 function TSystemRandom.Random: Double;
 begin
+  { 53 bits are what a Double can hold exactly }
   Result := Double(GetRandBits(53)) / 9007199254740992.0;
 end;
 
@@ -268,6 +282,7 @@ begin
     raise ESecretsError.Create('Upper bound must be positive.');
   K := BitLength64(N);
   R := GetRandBits(K);
+  { try again when the number is too big; a remainder would favour some }
   while R >= N do
     R := GetRandBits(K);
   Result := R;
@@ -293,6 +308,7 @@ var
 begin
   Width := Stop - Start;
   if Width > 0 then
+    { the width is counted from Start }
     Exit(Start + Int64(RandBelowUInt64(UInt64(Width))));
   raise ESecretsError.Create(Format('empty range in randrange(%d, %d)',
     [Start, Stop]));
@@ -305,6 +321,7 @@ begin
   Width := Stop - Start;
   if Step = 1 then
     Exit(RandRange(Start, Stop));
+  { round up: the last step may be shorter }
   if Step > 0 then
     N := (Width + Step - 1) div Step
   else if Step < 0 then
@@ -319,6 +336,7 @@ end;
 
 function TSystemRandom.RandInt(A, B: Int64): Int64;
 begin
+  { B itself is allowed }
   Result := RandRange(A, B + 1);
 end;
 
@@ -326,6 +344,7 @@ function TSystemRandom.ChoiceStr(const Arr: TStringArray): string;
 begin
   if Length(Arr) = 0 then
     raise ESecretsIndexError.Create('Cannot choose from an empty sequence');
+  { the array is counted from 0 }
   Result := Arr[RandBelowUInt64(UInt64(Length(Arr)))];
 end;
 
@@ -349,11 +368,13 @@ var
   I, J, Tmp: Integer;
 begin
   Perm := Idx;
+  { nothing to mix; Perm must not share the array of the caller }
   if Length(Perm) < 2 then
   begin
     Perm := System.Copy(Idx);
     Exit;
   end;
+  { Fisher-Yates: each place gets one of those not yet fixed }
   for I := High(Perm) downto 1 do
   begin
     J := Integer(SR.RandBelowUInt64(UInt64(I + 1)));
@@ -371,6 +392,7 @@ var
 begin
   SetLength(Idx, Length(Arr));
   for I := 0 to High(Idx) do
+    { mix the places, then take the items from there }
     Idx[I] := I;
   ShuffleIndices(Idx, Self, Perm);
   Src := System.Copy(Arr);
@@ -418,9 +440,11 @@ begin
   if (K < 0) or (K > N) then
     raise ESecretsError.Create('Sample larger than population or is negative');
   SetLength(Result, K);
+  { the size of a small set, as Python estimates it }
   SetSize := 21;
   if K > 5 then
     SetSize := SetSize + Trunc(Power(4, Ceil(Ln(K * 3) / Ln(4))));
+  { many of all: take them out of a list }
   if N <= SetSize then
   begin
     SetLength(Pool, N);
@@ -430,11 +454,13 @@ begin
     begin
       J := Integer(SR.RandBelowUInt64(UInt64(N - I)));
       Result[I] := Pool[J];
+      { the last one that is free fills the gap }
       Pool[J] := Pool[N - I - 1];
     end;
   end
   else
   begin
+    { only a few: draw again when one was taken already }
     SetLength(Selected, N);
     for I := 0 to N - 1 do
       Selected[I] := False;
@@ -455,6 +481,7 @@ var
   Idx: TIntArray;
   I: Integer;
 begin
+  { the places first, then the items }
   Idx := SampleIndices(Self, Length(Population), K);
   Result := nil;
   SetLength(Result, Length(Idx));
@@ -498,6 +525,7 @@ begin
   if Length(Counts) <> Length(Population) then
     raise ESecretsError.Create(
       'The number of counts does not match the population');
+  { the running total tells where each item ends }
   SetLength(CumCounts, Length(Counts));
   Total := 0;
   for I := 0 to High(Counts) do
@@ -512,6 +540,7 @@ begin
   begin
     At := Idx[I];
     J := 0;
+    { the first item whose end is behind the drawn number }
     while (J < Length(CumCounts)) and (CumCounts[J] <= At) do
       Inc(J);
     Result[I] := Population[J];
@@ -528,6 +557,7 @@ begin
   begin
     Mid := (Lo + Hi) div 2;
     if X < Cum[Mid] then
+      { behind all entries that are not greater than X }
       Hi := Mid
     else
       Lo := Mid + 1;
@@ -545,6 +575,7 @@ begin
   SetLength(Result, K);
   N := Length(Population);
   for I := 0 to K - 1 do
+    { every draw is from the whole list }
     Result[I] := Population[Floor(Random * N)];
 end;
 
@@ -562,6 +593,7 @@ begin
     if I = 0 then
       Cum[I] := Weights[I]
     else
+      { the sum of all weights so far }
       Cum[I] := Cum[I - 1] + Weights[I];
   end;
   Result := ChoicesStrCum(Population, Cum, K);
@@ -578,6 +610,7 @@ begin
       'The number of weights does not match the population');
   if Length(CumWeights) = 0 then
     raise ESecretsError.Create('Total of weights must be greater than zero');
+  { the last sum is the total }
   Total := CumWeights[High(CumWeights)] + 0.0;
   if Total <= 0.0 then
     raise ESecretsError.Create('Total of weights must be greater than zero');
@@ -586,6 +619,7 @@ begin
   Result := nil;
   SetLength(Result, K);
   for I := 0 to K - 1 do
+    { the last place is left out, in case rounding goes past the end }
     Result[I] := Population[BisectRightD(CumWeights, Random * Total,
       Length(Population) - 1)];
 end;
@@ -597,6 +631,7 @@ end;
 
 function TSystemRandom.Triangular(Low: Double = 0.0; High: Double = 1.0): Double;
 begin
+  { the peak is in the middle }
   Result := TriangularMode(Low, High, Low + 0.5 * (High - Low));
 end;
 
@@ -605,9 +640,11 @@ var
   U, C: Double;
 begin
   U := Random;
+  { no width: Python would divide by zero here }
   if High = Low then
     Exit(Low);
   C := (Mode - Low) / (High - Low);
+  { above the peak: mirror the calculation }
   if U > C then
   begin
     U := 1.0 - U;
@@ -622,6 +659,7 @@ function TSystemRandom.NormalVariate(Mu: Double = 0.0; Sigma: Double = 1.0): Dou
 var
   U1, U2, Z, ZZ, Magic: Double;
 begin
+  { the method of Kinderman and Monahan }
   Magic := 4 * Exp(-0.5) / Sqrt(2.0);
   while True do
   begin
@@ -629,6 +667,7 @@ begin
     U2 := 1.0 - Random;
     Z := Magic * (U1 - 0.5) / U2;
     ZZ := Z * Z / 4.0;
+    { inside the accepted area }
     if ZZ <= -Ln(U2) then
       Break;
   end;
@@ -639,6 +678,7 @@ function TSystemRandom.Gauss(Mu: Double = 0.0; Sigma: Double = 1.0): Double;
 var
   X2Pi, G2Rad, Z: Double;
 begin
+  { the method gives two values; the second one is kept }
   if FHasGaussNext then
   begin
     Z := FGaussNext;
@@ -657,16 +697,19 @@ end;
 
 function TSystemRandom.LogNormVariate(Mu, Sigma: Double): Double;
 begin
+  { the logarithm of the result is normal }
   Result := Exp(NormalVariate(Mu, Sigma));
 end;
 
 function TSystemRandom.Expovariate(Lambd: Double = 1.0): Double;
 begin
+  { 1 - Random is never 0, so Ln is safe }
   Result := -Ln(1.0 - Random) / Lambd;
 end;
 
 function ModTwoPi(X: Double): Double;
 begin
+  { bring an angle into the range from 0 to 2 Pi }
   Result := X - Floor(X / (2 * Pi)) * 2 * Pi;
 end;
 
@@ -674,10 +717,12 @@ function TSystemRandom.VonMisesVariate(Mu, Kappa: Double): Double;
 var
   S, R, U1, Z, D, U2, Q, F, U3: Double;
 begin
+  { nothing to prefer: any angle }
   if Kappa <= 1e-6 then
     Exit(2 * Pi * Random);
   S := 0.5 / Kappa;
   R := S + Sqrt(1.0 + S * S);
+  { the method of Fisher and Best }
   while True do
   begin
     U1 := Random;
@@ -690,6 +735,7 @@ begin
   Q := 1.0 / R;
   F := (Q + Z) / (1.0 + Q * Z);
   U3 := Random;
+  { one half to each side of the middle }
   if U3 > 0.5 then
     Result := ModTwoPi(Mu + ArcCos(F))
   else
@@ -704,6 +750,7 @@ begin
   if (Alpha <= 0.0) or (Beta <= 0.0) then
     raise ESecretsError.Create('gammavariate: alpha and beta must be > 0.0');
   SG := 1.0 + Ln(4.5);
+  { the method of Cheng }
   if Alpha > 1.0 then
   begin
     Ainv := Sqrt(2.0 * Alpha - 1.0);
@@ -712,6 +759,7 @@ begin
     while True do
     begin
       U1 := Random;
+      { too close to the ends for the logarithm below }
       if not ((U1 > 1e-7) and (U1 < 0.9999999)) then
         Continue;
       U2 := 1.0 - Random;
@@ -724,9 +772,11 @@ begin
     end;
   end
   else if Alpha = 1.0 then
+    { this is the exponential distribution }
     Result := -Ln(1.0 - Random) * Beta
   else
   begin
+    { the algorithm GS for small Alpha }
     while True do
     begin
       U := Random;
@@ -754,6 +804,7 @@ var
   Y: Double;
 begin
   Y := GammaVariate(Alpha, 1.0);
+  { two gamma values give a beta value }
   if Y <> 0 then
     Result := Y / (Y + GammaVariate(Beta, 1.0))
   else
@@ -765,6 +816,7 @@ var
   U: Double;
 begin
   U := 1.0 - Random;
+  { turn round the distribution function }
   Result := Power(U, -1.0 / Alpha);
 end;
 
@@ -785,6 +837,7 @@ var
 begin
   if N < 0 then
     raise ESecretsError.Create('n must be non-negative');
+  { the ends need no chance; other values are errors }
   if (P <= 0.0) or (P >= 1.0) then
   begin
     if P = 0.0 then
@@ -800,13 +853,16 @@ begin
     else
       Exit(0);
   end;
+  { count the failures instead }
   if P > 0.5 then
     Exit(N - BinomialVariate(N, 1.0 - P));
+  { few hits are expected: jump from one to the next }
   if N * P < 10.0 then
   begin
     X := 0;
     Y := 0;
     C := Log2(1.0 - P);
+    { P is too small to change anything }
     if C = 0 then
       Exit(Trunc(X));
     while True do
@@ -827,17 +883,21 @@ begin
   Lpq := 0;
   M := 0;
   Hh := 0;
+  { many hits: the method BTRS of Hoermann }
   while True do
   begin
     U := Random - 0.5;
     Us := 0.5 - Abs(U);
     K := Floor((2.0 * A / Us + B) * U + Cc);
     KK := Trunc(K);
+    { outside of the possible range: try again }
     if (KK < 0) or (KK > N) then
       Continue;
     V := Random;
+    { this simple test is enough most of the time }
     if (Us >= 0.07) and (V <= Vr) then
       Exit(KK);
+    { these numbers are needed only now }
     if not SetupComplete then
     begin
       Alpha := (2.83 + 5.1 / B) * Spq;
@@ -847,6 +907,7 @@ begin
       SetupComplete := True;
     end;
     V := V * Alpha / (A / (Us * Us) + B);
+    { the exact test }
     if Ln(V) <= Hh - LnGammaImpl(KK + 1) - LnGammaImpl(N - KK + 1) +
       (KK - M) * Lpq then
       Exit(KK);
@@ -878,6 +939,7 @@ var
 function SysRand: TSystemRandom;
 begin
   if FSharedRand = nil then
+    { made at the first call when the unit has been closed already }
     FSharedRand := TSystemRandom.Create;
   Result := FSharedRand;
 end;
@@ -914,6 +976,7 @@ var
 begin
   S := UrlsafeB64Encode(OsRandomBytes(N));
   I := Length(S);
+  { the padding at the end is not needed }
   while (I > 0) and (S[I] = '=') do
     Dec(I);
   Result := Copy(S, 1, I);
@@ -921,6 +984,7 @@ end;
 
 function CompareDigest(const A, B: TByteArray): Boolean;
 begin
+  { always takes the same time for the same length }
   Result := HashLib.CompareDigest(A, B);
 end;
 
