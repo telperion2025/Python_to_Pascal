@@ -560,6 +560,21 @@ begin
     'ValueError', IntText('') + ' ' + IntText('_1') + ' ' + IntText('1_') +
     ' ' + IntText('1__0') + ' ' + IntText('- 1') + ' ' + IntText('0x1'),
     'int of no number');
+  { integers that Int64 cannot hold, in repr() and with % }
+  CheckStr('[1180591620717411303424, -1180591620717411303424]',
+    StringX.PythonReprOf(Json.JsonArray([
+    Json.JsonBigInt('1180591620717411303424'),
+    Json.JsonBigInt('-1180591620717411303424')])), 'repr of big integers');
+  CheckStr('1180591620717411303424|-400000000000000000|' +
+    '0o200000000000000000000000|       +1180591620717411303424|' +
+    '1180591620717411303424|0001180591620717411303424',
+    StringX.PercentFormat('%d|%x|%#o|%+30d|%s|%.25d', StringX.PyTuple([
+    Json.JsonBigInt('1180591620717411303424'),
+    Json.JsonBigInt('-1180591620717411303424'),
+    Json.JsonBigInt('1180591620717411303424'),
+    Json.JsonBigInt('1180591620717411303424'),
+    Json.JsonBigInt('1180591620717411303424'),
+    Json.JsonBigInt('1180591620717411303424')])), 'big integers with %');
   CheckStr('OverflowError OverflowError', IntText('9223372036854775808') +
     ' ' + IntText('-9223372036854775809'), 'int out of range');
 

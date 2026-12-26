@@ -1704,6 +1704,15 @@ required before breadth elsewhere but may be revisited when scheduled.
   the tables of HTML 4. FileType of argparse and URLopener of
   urllib.request stay out: Python 3.14 deprecates the one and has dropped
   the other.
+- **ProcessPoolExecutor, type aliases and asynchronous tests**
+  (2026-12-26), against CPython 3.12.13. The new unit FuturesProcess
+  completes concurrent.futures with the pool of processes, started by fork
+  or by spawn. Typing has TypeAliasType, the statement type X[T] = ...,
+  no_type_check_decorator and dataclass_transform. The new unit
+  UnitTestAsync has IsolatedAsyncioTestCase and AsyncMock; UnitTest has the
+  options -b and -c, enterContext and addTypeEqualityFunc. Discovery of
+  tests by file name and create_autospec stay out, because they need
+  Python's run time. Integers of any size are printed exactly by StringX.
 
 ## Roadmap priorities (2026-12-11 review)
 

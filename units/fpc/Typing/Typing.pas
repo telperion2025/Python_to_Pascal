@@ -43,9 +43,11 @@ unit Typing;
   - P.args and P.kwargs are made once with P (CPython makes them at each
     access; they compare equal either way);
   - override, assert_never and reveal_type have no annotations and no
-    type parameters in their signatures;
-  - TypeAliasType, no_type_check_decorator and dataclass_transform are
-    not modelled.
+    type parameters in their signatures, dataclass_transform has no
+    annotations;
+  - the statement type X[T] = ... is run (the value and the bounds are
+    evaluated when they are asked for), but the model has no type
+    parameters of functions and classes.
 
   The TTypeExpr data model below (from the 2026-12-13 port):
 
@@ -940,6 +942,7 @@ initialization
   PyTypingOr := @TypingOr;
   PyTypingIter := @TypingIter;
   PyMroEntries := @TypingMroEntries;
+  PyTypingTypeAlias := @TypingTypeAlias;
   GAny := nil;
   GNever := nil;
   GNone := nil;

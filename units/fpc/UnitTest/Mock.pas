@@ -28,9 +28,9 @@ unit Mock;
   - A mock used as a value is held as its repr. ReturnMock is the mock that
     a call returns when nothing else was set.
   - An attribute that is a plain value is set and read with Attr.
-  - AsyncMock, create_autospec and patch by an import path need Python's
-    run time, and are left out. MockSpecOf gives the published names of a
-    class as a spec. }
+  - create_autospec and patch by an import path need Python's run time,
+    and are left out. MockSpecOf gives the published names of a class as a
+    spec. AsyncMock is in the unit UnitTestAsync. }
 
 {$mode objfpc}{$H+}
 {$modeswitch nestedprocvars}
@@ -59,6 +59,9 @@ type
 
   TMockFunction = function(const ACall: TMockCall): TPickleValue is nested;
   TMockMethod = function(const ACall: TMockCall): TPickleValue of object;
+
+  TMock = class;
+  TMockClass = class of TMock;
 
   TMock = class
   private
@@ -94,12 +97,23 @@ type
     function GetReturnMock: TMock;
     procedure SetReturnMock(Value: TMock);
     function GetCallArgs: TMockCall;
-    procedure IncrementCall(const ACall: TMockCall);
     function ShownName: string;
     function FullName: string;
-    function Signature(const ACall: TMockCall): string;
     function CallsRepr(const Prefix: string): string;
     procedure DropEffects;
+  protected
+    { a call is noted first and then carried out }
+    procedure IncrementCall(const ACall: TMockCall);
+    function ExecuteCall(const ACall: TMockCall): TPickleValue; virtual;
+    { the class of a new attribute, '' for what a call returns }
+    function ChildClass(const AName: string): TMockClass; virtual;
+    { the name of the class in Repr }
+    function KindName: string; virtual;
+    { what ResetMock does with this mock alone }
+    procedure ForgetCalls; virtual;
+    function SpecHas(const AName: string): Boolean;
+    function Signature(const ACall: TMockCall): string;
+    property MockName: string read FName;
   public
     constructor Create(const AName: string = ''); overload;
     { SpecSet: only the names of the spec can be set, too }
@@ -558,6 +572,29 @@ begin
   inherited Destroy;
 end;
 
+function TMock.ChildClass(const AName: string): TMockClass;
+begin
+  { the descendants look at the name }
+  Result := TMock;
+end;
+
+function TMock.KindName: string;
+begin
+  Result := 'Mock';
+end;
+
+procedure TMock.ForgetCalls;
+begin
+  FCallArgsList := nil;
+  FMockCalls := nil;
+  FMethodCalls := nil;
+end;
+
+function TMock.SpecHas(const AName: string): Boolean;
+begin
+  Result := AnsiMatchStr(AName, FSpec);
+end;
+
 { _get_child_mock }
 function TMock.NewChild(const AName, ANewName: string): TMock;
 begin
@@ -565,7 +602,7 @@ begin
   if FSealed then
     raise EPyAttributeError.Create(FullName +
       IfThen(AName <> '', '.' + AName, cReturnName));
-  Result := TMock.Create(AName);
+  Result := ChildClass(AName).Create(AName);
   { the name in the chain of the parent }
   Result.FNewName := ANewName;
   Result.FNewParent := Self;
@@ -959,9 +996,7 @@ procedure TMock.ResetMock(AReturnValue, ASideEffect: Boolean);
     if Visited.IndexOf(M) >= 0 then
       Exit;
     Visited.Add(M);
-    M.FCallArgsList := nil;
-    M.FMockCalls := nil;
-    M.FMethodCalls := nil;
+    M.ForgetCalls;
     if ReturnToo then
     begin
       M.FReturnSet := False;
@@ -1046,7 +1081,12 @@ var
 begin
   C := MockCallOf('', Args, Kwargs);
   IncrementCall(C);
-  { _execute_mock_call }
+  Result := ExecuteCall(C);
+end;
+
+{ _execute_mock_call }
+function TMock.ExecuteCall(const ACall: TMockCall): TPickleValue;
+begin
   { the call is noted even if it raises }
   if FHasError then
     CheckRaise(FError);
@@ -1066,13 +1106,13 @@ begin
   { a function of the program gets the call }
   else if FFunction <> nil then
   begin
-    Result := FFunction(C);
+    Result := FFunction(ACall);
     if not IsDefault(Result) then
       Exit;
   end
   else if FMethod <> nil then
   begin
-    Result := FMethod(C);
+    Result := FMethod(ACall);
     if not IsDefault(Result) then
       Exit;
   end;
@@ -1155,7 +1195,7 @@ begin
     Name := ''
   else
     Name := ' name=' + PPrint.PpReprStr(Name);
-  Result := '<Mock' + Name + ' id=''' + IntToStr(PtrUInt(Self)) + '''>';
+  Result := '<' + KindName + Name + ' id=''' + IntToStr(PtrUInt(Self)) + '''>';
 end;
 
 function TMock.Signature(const ACall: TMockCall): string;

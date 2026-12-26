@@ -21,6 +21,7 @@ const
   TF_UNPACK = 'unpack';                { _UnpackGenericAlias }
   TF_GA = 'ga';                        { types.GenericAlias }
   TF_UNIONTYPE = 'uniontype';          { types.UnionType }
+  TF_TYPEALIAS = 'typealias';          { TypeAliasType }
 
 { the module object, and the generation of the model it belongs to }
 var
@@ -28,7 +29,7 @@ var
   TyGeneration: Integer = -1;
   { the objects that the functions below compare with }
   GenericCls, ProtocolCls, TypeVarCls, ForwardRefCls, AnnotatedCls,
-    NewTypeCls, TupleCls: TPyObj;
+    NewTypeCls, TypeAliasTypeCls, TupleCls: TPyObj;
   AnyForm, UnionForm, OptionalForm, ClassVarForm, FinalForm, LiteralForm,
     NoReturnForm, NeverForm, SelfForm, LiteralStringForm, TypeAliasForm,
     TypeGuardForm, ConcatenateForm, RequiredForm, NotRequiredForm,
@@ -130,6 +131,12 @@ end;
 function IsForwardRef(O: TPyObj): Boolean;
 begin
   Result := (O.Kind = okInstance) and (O.Cls = ForwardRefCls);
+end;
+
+{ an alias made by TypeAliasType or by the statement type X = ... }
+function IsTypeAlias(O: TPyObj): Boolean;
+begin
+  Result := (O.Kind = okInstance) and (O.Cls = TypeAliasTypeCls);
 end;
 
 { isinstance(O, _GenericAlias) (and its subclasses) }
@@ -1209,6 +1216,18 @@ end;
 
 function AliasGetItem(Alias, Item: TPyObj): TPyObj; forward;
 
+{ X[...] of an alias made by TypeAliasType (typealias_subscript of
+  Objects/typevarobject.c) }
+function TypeAliasGetItem(Alias, Item: TPyObj): TPyObj;
+begin
+  if Length(Alias.Items) = 0 then
+    raise TyTypeErr('Only generic type aliases are subscriptable');
+  if IsTupleObj(Item) then
+    Result := GANew(Alias, SeqItems(Item))
+  else
+    Result := GANew(Alias, TPyObjArray.Create(Item));
+end;
+
 { puts the new arguments in the place of the variables }
 function MakeSubstitution(Alias: TPyObj; const Args: TPyObjArray;
   const Params, NewArgs: TPyObjArray): TPyObjArray;
@@ -1256,7 +1275,10 @@ begin
               SubArgs := Concat(SubArgs, SeqItems(NewArgs[I]))
             else
               PyObjects.AddObj(SubArgs, NewArgs[I]);
-      NewArg := AliasGetItem(OldArg, PyTupleOf(SubArgs));
+      if IsTypeAlias(OldArg) then
+        NewArg := TypeAliasGetItem(OldArg, PyObjects.PyTupleOf(SubArgs))
+      else
+        NewArg := AliasGetItem(OldArg, PyObjects.PyTupleOf(SubArgs));
     end;
     { a list of parameters becomes part of the row, and so does what
       stands for *Ts }
@@ -1551,6 +1573,8 @@ begin
   end;
   if IsSpecialForm(Base) then
     Exit(SpecialFormGetItem(Base, Item));
+  if IsTypeAlias(Base) then
+    Exit(TypeAliasGetItem(Base, Item));
   if (Base.Kind = okTyping) and (Base.TypingForm = TF_SPECIAL_GENERIC) then
     Exit(SpecialGenericGetItem(Base, Item));
   { an alias with variables, or an error }
@@ -1560,7 +1584,8 @@ end;
 { the types X | Y makes a types.UnionType of }
 function Unionable(O: TPyObj): Boolean;
 begin
-  Result := IsNone(O) or (O.Kind = okClass) or IsGA(O) or IsUnionType(O);
+  Result := PyObjects.IsNone(O) or (O.Kind = okClass) or IsGA(O) or
+    IsUnionType(O) or IsTypeAlias(O);
 end;
 
 { L | R }
@@ -2065,6 +2090,276 @@ begin
   Result := Args[1];
 end;
 
+{ ---- TypeAliasType ---- }
+
+const
+  { typealias_doc of Objects/typevarobject.c }
+  TYPEALIAS_DOC =
+    'Type alias.'#10#10 +
+    'Type aliases are created through the type statement::'#10#10 +
+    '    type Alias = int'#10#10 +
+    'In this example, Alias and int will be treated equivalently by static'#10 +
+    'type checkers.'#10#10 +
+    'At runtime, Alias is an instance of TypeAliasType. The __name__'#10 +
+    'attribute holds the name of the type alias. The value of the type ' +
+    'alias'#10 +
+    'is stored in the __value__ attribute. It is evaluated lazily, so the'#10 +
+    'value is computed only if the attribute is accessed.'#10#10 +
+    'Type aliases can also be generic::'#10#10 +
+    '    type ListOrSet[T] = list[T] | set[T]'#10#10 +
+    'In this case, the type parameters of the alias are stored in the'#10 +
+    '__type_params__ attribute.'#10#10 +
+    'See PEP 695 for more information.'#10;
+
+{ An alias keeps its type parameters in Items, its __parameters__ in
+  Params and its value in Func. For one of the statement type X = ...,
+  Func is nil until the value is asked for: Node is the expression,
+  CodeObj the module and SelfObj the class or the locals around it. }
+
+{ the evaluation of an expression of the statement, in the scope of the
+  type parameters }
+function EvalLazily(const Node: TJsonValue; Owner: TPyObj;
+  const TypeParams: TPyObjArray): TPyObj;
+var
+  Scope, P: TPyObj;
+  I: Integer;
+begin
+  Scope := PyObjects.NewObj(okDict);
+  for P in TypeParams do
+    PyObjects.NsSet(Scope.Dict, StrOf(PyObjects.PyGetAttr(P, '__name__')),
+      P);
+  { the names of the class around the statement, as they are now, hide
+    the type parameters (CPython looks there first) }
+  if Owner.SelfObj <> nil then
+    for I := 0 to High(Owner.SelfObj.Dict.Names) do
+      PyObjects.NsSet(Scope.Dict, Owner.SelfObj.Dict.Names[I],
+        Owner.SelfObj.Dict.Objs[I]);
+  Result := PyObjects.PyEvalNodeIn(Node, Owner.CodeObj, Scope);
+end;
+
+function TypeAliasValue_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+var
+  A: TPyObj;
+begin
+  A := Args[0];
+  { evaluated once; after an error, again at the next access }
+  if A.Func = nil then
+    A.Func := EvalLazily(A.Node, A, A.Items);
+  Result := A.Func;
+end;
+
+function TypeAliasName_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  Result := PyObjects.PyStr(Args[0].Name);
+end;
+
+function TypeAliasTypeParams_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  Result := PyObjects.PyTupleOf(Args[0].Items);
+end;
+
+function TypeAliasParameters_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  Result := PyObjects.PyTupleOf(Args[0].Params);
+end;
+
+{ the type parameters of an alias; in its __parameters__, a TypeVarTuple
+  is unpacked (unpack_typevartuples) }
+procedure SetTypeParams(Alias: TPyObj; const TypeParams: TPyObjArray);
+var
+  P: TPyObj;
+begin
+  Alias.Items := Copy(TypeParams);
+  Alias.Params := nil;
+  for P in TypeParams do
+    if IsTypeVarTuple(P) then
+      PyObjects.AddObj(Alias.Params, SpecialFormGetItem(UnpackForm, P))
+    else
+      PyObjects.AddObj(Alias.Params, P);
+end;
+
+{ make_typealias: the alias without its value }
+function TypeAliasMake(const Name: string; const TypeParams: TPyObjArray;
+  Module: TPyObj): TPyObj;
+begin
+  Result := PyObjects.PyNewInstance(TypeAliasTypeCls);
+  { X[...] and what looks for __parameters__ then find it }
+  Result.TypingForm := TF_TYPEALIAS;
+  Result.Name := Name;
+  SetTypeParams(Result, TypeParams);
+  if Module <> nil then
+    PyObjects.NsSet(Result.Dict, '__module__',
+      PyObjects.PyStr(Module.Name));
+end;
+
+{ TypeAliasType(name, value, *, type_params=()): the checks that
+  Argument Clinic makes, in its order }
+function TypeAliasNew_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+const
+  NAMES: array[0..1] of string = ('name', 'value');
+var
+  Vals: array[0..1] of TPyObj;
+  Params: TPyObj;
+  TypeParams: TPyObjArray;
+  N, I: Integer;
+  S: string;
+begin
+  { Args[0] is the class }
+  N := Length(Args) - 1;
+  if N + Length(Kwargs.Names) > 3 then
+  begin
+    S := '';
+    if N = 0 then
+      S := 'keyword ';
+    raise TyTypeErr(Format('typealias() takes at most 3 %sarguments ' +
+      '(%d given)', [S, N + Length(Kwargs.Names)]));
+  end;
+  if N > 2 then
+    raise TyTypeErr(Format('typealias() takes exactly 2 positional ' +
+      'arguments (%d given)', [N]));
+  for I := 0 to 1 do
+    if I < N then
+      Vals[I] := Args[I + 1]
+    else if not PyObjects.NsFind(Kwargs, NAMES[I], Vals[I]) then
+      raise TyTypeErr(Format('typealias() missing required argument ' +
+        '''%s'' (pos %d)', [NAMES[I], I + 1]));
+  { a keyword for what was given by position, or one it does not know }
+  for I := 0 to N - 1 do
+    if PyObjects.NsIndex(Kwargs, NAMES[I]) >= 0 then
+      raise TyTypeErr(Format('argument for typealias() given by name ' +
+        '(''%s'') and position (%d)', [NAMES[I], I + 1]));
+  for S in Kwargs.Names do
+    if not PyObjects.InStrs(['name', 'value', 'type_params'], S) then
+      raise TyTypeErr(Format('''%s'' is an invalid keyword argument for ' +
+        'typealias()', [S]));
+  if not PyObjects.IsStrObj(Vals[0]) then
+    raise TyTypeErr(Format('typealias() argument ''name'' must be str, ' +
+      'not %s', [PyObjects.PyTpName(PyObjects.PyTypeOf(Vals[0]))]));
+  TypeParams := nil;
+  if PyObjects.NsFind(Kwargs, 'type_params', Params) then
+  begin
+    if not IsTupleObj(Params) then
+      raise TyTypeErr('type_params must be a tuple');
+    TypeParams := SeqItems(Params);
+  end;
+  Result := TypeAliasMake(StrOf(Vals[0]), TypeParams,
+    PyObjects.PyCurrentModule);
+  Result.Func := Vals[1];
+end;
+
+function ParamSpecNew_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj; forward;
+function TypeVarTupleNew_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj; forward;
+
+{ the variable of a type parameter list, such as T: int }
+function TypeParamNew(const Node: TJsonValue; Alias: TPyObj): TPyObj;
+var
+  Kind, Name: string;
+  Kw: TPyNamespace;
+begin
+  Kind := Ast.AstNodeType(Node);
+  Name := Ast.AstGetField(Node, 'name').StringValue;
+  Kw := Default(TPyNamespace);
+  { the others find their variance out for themselves }
+  if Kind <> 'TypeVarTuple' then
+    PyObjects.NsSet(Kw, 'infer_variance', PyObjects.PyData(
+      Json.JsonBool(True)));
+  if Kind = 'TypeVarTuple' then
+    Result := TypeVarTupleNew_(TPyObjArray.Create(TypeVarTupleCls,
+      PyObjects.PyStr(Name)), Kw)
+  else if Kind = 'ParamSpec' then
+    Result := ParamSpecNew_(TPyObjArray.Create(ParamSpecCls,
+      PyObjects.PyStr(Name)), Kw)
+  else
+  begin
+    Result := TypeVarNew_(TPyObjArray.Create(TypeVarCls,
+      PyObjects.PyStr(Name)), Kw);
+    { a bound is evaluated when it is asked for }
+    if Ast.AstGetField(Node, 'bound').Kind <> jkNull then
+    begin
+      PyObjects.NsDelete(Result.Dict, '__bound__');
+      PyObjects.NsDelete(Result.Dict, '__constraints__');
+      Result.Node := Ast.AstGetField(Node, 'bound');
+      Result.CodeObj := Alias;
+    end;
+  end;
+  PyObjects.NsSet(Result.Dict, '__module__', PyObjects.PyStr('typing'));
+end;
+
+{ __bound__ and __constraints__ of such a variable: (int, str) after the
+  colon stands for constraints, anything else is the bound }
+procedure EvalBound(T: TPyObj);
+var
+  V, Bound, Constraints: TPyObj;
+begin
+  V := EvalLazily(T.Node, T.CodeObj, T.CodeObj.Items);
+  Bound := PyObjects.PyNone;
+  Constraints := PyObjects.PyTupleOf(nil);
+  if Ast.AstNodeType(T.Node) = 'Tuple' then
+    Constraints := V
+  else
+    Bound := V;
+  PyObjects.NsSet(T.Dict, '__bound__', Bound);
+  PyObjects.NsSet(T.Dict, '__constraints__', Constraints);
+end;
+
+function TypeVarBound_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  EvalBound(Args[0]);
+  PyObjects.NsFind(Args[0].Dict, '__bound__', Result);
+end;
+
+function TypeVarConstraints_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  EvalBound(Args[0]);
+  PyObjects.NsFind(Args[0].Dict, '__constraints__', Result);
+end;
+
+{ the statement type X[T] = ... }
+function TypingTypeAlias(const Node: TJsonValue;
+  Globals, Local: TPyObj): TPyObj;
+var
+  Params: TJsonValue;
+  Vars: TPyObjArray;
+  I: Integer;
+  Name: string;
+begin
+  TyEnsure;
+  Name := Ast.AstGetField(Ast.AstGetField(Node, 'name'), 'id').StringValue;
+  { the variables need the alias, for the scope of their bounds }
+  Result := TypeAliasMake(Name, nil, Globals);
+  Params := Ast.AstGetField(Node, 'type_params');
+  Vars := nil;
+  for I := 0 to High(Params.Items) do
+    PyObjects.AddObj(Vars, TypeParamNew(Params.Items[I], Result));
+  SetTypeParams(Result, Vars);
+  Result.Node := Ast.AstGetField(Node, 'value');
+  Result.CodeObj := Globals;
+  Result.SelfObj := Local;
+end;
+
+{ an attribute of a C class whose getter is Func }
+procedure SetGetter(Cls: TPyObj; const Name: string; Func: TPyNativeFunc);
+var
+  D: TPyObj;
+begin
+  D := PyObjects.NewObj(okGetSetDescriptor);
+  D.Name := Name;
+  D.QualName := Cls.Name + '.' + Name;
+  D.ModuleName := 'typing';
+  D.Cls := Cls;
+  D.Native := Func;
+  PyObjects.NsSet(Cls.Dict, Name, D);
+end;
+
 { ---- the natives of the module ---- }
 
 function GenericClassGetItem_(const Args: TPyObjArray;
@@ -2216,6 +2511,92 @@ begin
   else
     raise EPyAttributeError.CreateFmt('''%s'' object has no attribute ' +
       '''__no_type_check__''', [Result.TypeName]);
+end;
+
+{ the function that no_type_check_decorator makes: Args[0] is the
+  decorator it wraps }
+function WrappedDecorator_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  Result := NoTypeCheck_(TPyObjArray.Create(PyObjects.PyCall(Args[0],
+    Copy(Args, 1, MaxInt), Kwargs)), Default(TPyNamespace));
+end;
+
+{ a decorator that does what Args[0] does and then no_type_check }
+function NoTypeCheckDecorator_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  PyObjects.PyCheckArgs('no_type_check_decorator', Args, Kwargs,
+    ['decorator'], 1, False);
+  Result := PyObjects.PyMakeNative(
+    'def wrapped_decorator(*args, **kwds):' + #10 + '    pass' + #10, TyMod,
+    'no_type_check_decorator.<locals>.', @WrappedDecorator_);
+  { functools.wraps }
+  PyObjects.PyUpdateWrapper(Result, Args[0]);
+  Result.SelfObj := Args[0];
+end;
+
+{ the function that dataclass_transform makes: Args[0] is the dict it
+  leaves on the class or function }
+function DataclassDecorator_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  PyObjects.PyCheckArgs('dataclass_transform.<locals>.decorator',
+    Copy(Args, 1, MaxInt), Kwargs, ['cls_or_fn'], 1, False);
+  Result := Args[1];
+  if (Result.Kind = okClass) and Result.Builtin then
+    raise TyTypeErr(Format('cannot set ''__dataclass_transform__'' ' +
+      'attribute of immutable type ''%s''', [PyObjects.PyTpName(Result)]));
+  if not (Result.Kind in [okClass, okFunction]) then
+    raise EPyAttributeError.CreateFmt('''%s'' object has no attribute ' +
+      '''__dataclass_transform__''', [Result.TypeName]);
+  { a dict of its own for each use of the decorator }
+  PyObjects.NsSet(Result.Dict, '__dataclass_transform__',
+    PyObjects.PyDictOf(Args[0].Dict));
+end;
+
+{ marks what gives classes the behaviour of a dataclass }
+function DataclassTransform_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+const
+  NAMES: array[0..4] of string = ('eq_default', 'order_default',
+    'kw_only_default', 'frozen_default', 'field_specifiers');
+var
+  D, Rest: TPyNamespace;
+  V: TPyObj;
+  I: Integer;
+  S: string;
+begin
+  { every parameter is for keywords only }
+  if Length(Args) > 0 then
+  begin
+    S := 'was';
+    if Length(Args) > 1 then
+      S := 'were';
+    raise TyTypeErr(Format('dataclass_transform() takes 0 positional ' +
+      'arguments but %d %s given', [Length(Args), S]));
+  end;
+  D := Default(TPyNamespace);
+  for I := 0 to High(NAMES) do
+  begin
+    { the defaults: True, False three times and an empty tuple }
+    if not PyObjects.NsFind(Kwargs, NAMES[I], V) then
+      if I = High(NAMES) then
+        V := PyObjects.PyTupleOf(nil)
+      else
+        V := PyObjects.PyData(Json.JsonBool(I = 0));
+    PyObjects.NsSet(D, NAMES[I], V);
+  end;
+  { what it does not know is kept too }
+  Rest := Default(TPyNamespace);
+  for I := 0 to High(Kwargs.Names) do
+    if PyObjects.NsIndex(D, Kwargs.Names[I]) < 0 then
+      PyObjects.NsSet(Rest, Kwargs.Names[I], Kwargs.Objs[I]);
+  PyObjects.NsSet(D, 'kwargs', PyObjects.PyDictOf(Rest));
+  Result := PyObjects.PyMakeNative(
+    'def decorator(cls_or_fn):' + #10 + '    pass' + #10, TyMod,
+    'dataclass_transform.<locals>.', @DataclassDecorator_);
+  Result.SelfObj := PyObjects.PyDictOf(D);
 end;
 
 { always an error, as the call should never be reached }
@@ -2523,6 +2904,23 @@ begin
     'def __repr__(self):' + #10 + '    pass' + #10, @NewTypeRepr_));
   NsSet(NewTypeCls.Dict, '__call__', MethodNative(NewTypeCls,
     'def __call__(self, x):' + #10 + '    pass' + #10, @NewTypeCall_));
+  { TypeAliasType, a C type }
+  TypeAliasTypeCls := NewTypingClass('TypeAliasType', nil);
+  TypeAliasTypeCls.Builtin := True;
+  TypeAliasTypeCls.Doc := PyObjects.PyStr(TYPEALIAS_DOC);
+  SetStaticMethod(TypeAliasTypeCls, '__new__',
+    'def __new__(cls, name, value, *, type_params=()):' + #10 +
+    '    pass' + #10, @TypeAliasNew_);
+  PyObjects.NsSet(TypeAliasTypeCls.Dict, '__repr__', MethodNative(
+    TypeAliasTypeCls, 'def __repr__(self):' + #10 + '    pass' + #10,
+    @TypeAliasName_));
+  SetGetter(TypeAliasTypeCls, '__name__', @TypeAliasName_);
+  SetGetter(TypeAliasTypeCls, '__value__', @TypeAliasValue_);
+  SetGetter(TypeAliasTypeCls, '__type_params__', @TypeAliasTypeParams_);
+  SetGetter(TypeAliasTypeCls, '__parameters__', @TypeAliasParameters_);
+  { for a variable of a type parameter list }
+  SetGetter(TypeVarCls, '__bound__', @TypeVarBound_);
+  SetGetter(TypeVarCls, '__constraints__', @TypeVarConstraints_);
   { types.UnionType }
   UnionTypeCls := PyKindClass('UnionType');
   NsSet(M.Dict, 'TYPE_CHECKING', PyData(JsonBool(False)));
@@ -2546,6 +2944,8 @@ begin
   TySetNative(M, 'final', @Final_);
   TySetNative(M, 'override', @Override_);
   TySetNative(M, 'no_type_check', @NoTypeCheck_);
+  TySetNative(M, 'no_type_check_decorator', @NoTypeCheckDecorator_);
+  TySetNative(M, 'dataclass_transform', @DataclassTransform_);
   TySetNative(M, 'assert_never', @AssertNever_);
   TySetNative(M, 'reveal_type', @RevealType_);
   TySetNative(M, 'overload', @Overload_);

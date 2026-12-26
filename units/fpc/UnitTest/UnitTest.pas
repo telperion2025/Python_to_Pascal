@@ -7,10 +7,12 @@ unit UnitTest;
   subtests, cleanups, skips and expected failures, FunctionTestCase,
   _Outcome, _AssertRaisesContext, _AssertWarnsContext), _log.py
   (assertLogs, assertNoLogs), suite.py (TestSuite with class and module
-  fixtures), result.py (TestResult), runner.py (TextTestResult,
-  TextTestRunner) and, of loader.py and main.py, what a program needs:
-  the tests of a class in alphabetical order, -k patterns and a main
-  routine with the options -v, -q, -f, -k and --durations.
+  fixtures), result.py (TestResult with its buffer), signals.py, runner.py
+  (TextTestResult, TextTestRunner) and, of loader.py and main.py, what a
+  program needs: the tests of a class in alphabetical order, -k patterns
+  and a main routine with the options -v, -q, -f, -c, -b, -k and
+  --durations. The unit UnitTestAsync has IsolatedAsyncioTestCase and
+  AsyncMock, the unit Mock the other mocks.
 
   A test class is a descendant of TTestCase whose published methods with
   a name that starts with "test" (in any letter case) are the tests:
@@ -51,9 +53,16 @@ unit UnitTest;
     with SetModuleFixture.
   - The lines for the items of a set come in the order of the set, which
     Python leaves open.
-  - Not ported: discovery by file name, buffering of the output (-b),
-    IsolatedAsyncioTestCase, signal handling (-c), enterContext and
-    addTypeEqualityFunc. }
+  - EnterContext and its relatives take a manager of the unit ContextLib
+    over: it is freed after its Exit.
+  - -b keeps what the test writes to the text files Output, StdErr and
+    ErrOutput of its thread; what goes to a handle directly is not kept.
+  - With -c, Ctrl-C ends the run after the test that runs now. Pascal
+    programs notice a signal only when they look for one, so a second
+    Ctrl-C ends a test that waits in vain only if the test calls
+    Signal.SignalCheckSignals or something that does.
+  - Not ported: discovery by file name, since a Pascal program cannot load
+    the source of a test. }
 
 {$mode objfpc}{$H+}
 {$modeswitch nestedprocvars}
@@ -70,6 +79,9 @@ const
   { durations = None, and all of them }
   cNoDurations = -1;
   cAllDurations = 0;
+  { the lines above the output in the text of an error }
+  STDOUT_LINE = #10'Stdout:'#10;
+  STDERR_LINE = #10'Stderr:'#10;
 
 type
   EPyAssertionError = PyErrors.EPyAssertionError;
@@ -129,9 +141,15 @@ type
   end;
   {$M-}
 
+  { compares two values of one type; raises when they differ }
+  TTestEquality = procedure(const First, Second: TPickleValue;
+    const Msg: string) of object;
+
   TTestCleanup = record
     Method: TTestMethod;
     Proc: TProcedure;
+    Manager: TAbstractContextManager;  { to be left and freed }
+    IsAsync: Boolean;       { for UnitTestAsync: may wait for something }
   end;
   TTestCleanups = array of TTestCleanup;
 
@@ -157,6 +175,10 @@ type
     FRaised: TRaised;
     FWarning: TWarningRecord;
     FLogRecords, FLogOutput: TStringArray;
+    FCleanup: TTestCleanup;
+    FEqualKinds: array of TPickleKind;
+    FEqualFuncs: array of TTestEquality;
+    procedure RunCleanup;
     procedure ExecutePart(Test: TTestBase; Method: TTestMethod;
       Nested: TTestNested; Proc: TProcedure; IsSubTest: Boolean);
     procedure CallMethod(Method: TTestMethod; Nested: TTestNested;
@@ -178,6 +200,12 @@ type
   protected
     { The method that Run calls: the published method of that name }
     procedure RunTest; virtual;
+    { what Run calls for the parts of a test (_callSetUp and so on) }
+    procedure CallSetUp; virtual;
+    procedure CallTestMethod; virtual;
+    procedure CallTearDown; virtual;
+    procedure CallCleanup(const Cleanup: TTestCleanup); virtual;
+    procedure PushCleanup(const Cleanup: TTestCleanup);
   public
     LongMessage: Boolean;
     MaxDiff: Integer;
@@ -191,10 +219,16 @@ type
     procedure AddCleanup(Method: TTestMethod); overload;
     procedure AddCleanup(Proc: TProcedure); overload;
     class procedure AddClassCleanup(Proc: TProcedure);
+    { Enters the context manager and leaves it, with the cleanups, at the
+      end of the test, the class or the unit; returns what Enter gives. }
+    function EnterContext(CM: TAbstractContextManager): Pointer;
+    class function EnterClassContext(CM: TAbstractContextManager): Pointer;
+    { AssertEqual compares two values of this kind with Func. }
+    procedure AddTypeEqualityFunc(Kind: TPickleKind; Func: TTestEquality);
     function DoCleanups: Boolean;
     procedure Run(AResult: TTestResult); override;
     { Runs the test and lets its exceptions out }
-    procedure Debug;
+    procedure Debug; virtual;
     function CountTestCases: Integer; override;
     function Id: string; override;
     function Str: string; override;
@@ -386,22 +420,38 @@ type
     Elapsed: Double;
   end;
 
+  { how a text file wrote before its output was kept }
+  TSavedText = record
+    InOutFunc, FlushFunc: CodePointer;
+    UserData: array[1..32] of Byte;
+  end;
+
   TTestResult = class
   private
     FPreviousClass: TTestCaseClass;
     FTestRunEntered: Boolean;
     FModuleSetUpFailed: Boolean;
+    FMirrorOutput, FBuffering: Boolean;
+    FStdout, FStderr: string;
+    FTexts: array[0..2] of TSavedText;
     procedure Add(var List: TTestIssues; Test: TTestBase;
       const Text: string);
+    procedure FlushOutput;
+    function ErrorText(const Err: TRaised): string;
+    procedure SetUpOutput;
+    procedure RestoreOutput;
   protected
     function GetDescription(Test: TTestBase): string; virtual;
   public
     FailFast: Boolean;
     ShouldStop: Boolean;
+    { Keeps the output of a test, and shows it if the test fails }
+    Buffer: Boolean;
     TestsRun: Integer;
     Failures, Errors, Skipped, ExpectedFailures,
       UnexpectedSuccesses: TTestIssues;
     Durations: array of TTestDuration;
+    destructor Destroy; override;
     procedure StartTest(Test: TTestBase); virtual;
     procedure StopTest(Test: TTestBase); virtual;
     procedure StartTestRun; virtual;
@@ -459,6 +509,7 @@ type
     Descriptions: Boolean;
     Verbosity: Integer;
     FailFast: Boolean;
+    Buffer: Boolean;
     Durations: Integer;
     { AStream nil writes to standard error. }
     constructor Create(AStream: TStream = nil; AVerbosity: Integer = 1);
@@ -486,6 +537,15 @@ function LoadTests(const Classes: array of TTestCaseClass;
 procedure SetModuleFixture(const UnitName: string; ASetUp,
   ATearDown: TProcedure);
 procedure AddModuleCleanup(Proc: TProcedure);
+function EnterModuleContext(CM: TAbstractContextManager): Pointer;
+
+{ signals.py: after InstallHandler, the first Ctrl-C stops the registered
+  results after the test that runs, and the second one does what it did
+  before. TTextTestRunner registers its result. }
+procedure InstallHandler;
+procedure RemoveHandler;
+procedure RegisterResult(AResult: TTestResult);
+function RemoveResult(AResult: TTestResult): Boolean;
 
 { unittest.main() for these classes: reads the command line, runs the
   tests and ends the program with exit code 0, 1 (failures) or 5 (no
@@ -500,7 +560,7 @@ function RaisedText(const R: TRaised): string;
 implementation
 
 uses
-  BigNum, ReprLib, PPrint, DiffLib, Re, FnMatch, TimeX;
+  BigNum, ReprLib, PPrint, DiffLib, Re, FnMatch, TimeX, Signal;
 
 type
   { The test should stop: failfast in a subtest }
@@ -510,7 +570,7 @@ type
   TClassState = record
     Cls: TTestCaseClass;
     SetUpFailed: Boolean;
-    Cleanups: array of TProcedure;
+    Cleanups: TTestCleanups;
   end;
   TModuleFixture = record
     Name: string;
@@ -521,7 +581,7 @@ var
   { these live as long as the program, as the classes do }
   ClassStates: array of TClassState;
   ModuleFixtures: array of TModuleFixture;
-  ModuleCleanups: array of TProcedure;
+  ModuleCleanups: TTestCleanups;
 
 const
   { how long a value may be in a message, and what is kept of it }
@@ -847,28 +907,84 @@ begin
   ModuleFixtures[I].TearDown := ATearDown;
 end;
 
+{ one more to do at the end }
+procedure AddTo(var List: TTestCleanups; const Cleanup: TTestCleanup);
+begin
+  SetLength(List, Length(List) + 1);
+  List[High(List)] := Cleanup;
+end;
+
+{ the last one that was added, which is taken off before it runs, as it
+  may add others }
+function TakeFrom(var List: TTestCleanups): TTestCleanup;
+begin
+  Result := List[High(List)];
+  SetLength(List, High(List));
+end;
+
+function ProcCleanup(Proc: TProcedure): TTestCleanup;
+begin
+  Result := Default(TTestCleanup);
+  Result.Proc := Proc;
+end;
+
+{ enters a manager and gives the cleanup that leaves it }
+function EnterManager(CM: TAbstractContextManager;
+  out Cleanup: TTestCleanup): Pointer;
+begin
+  Cleanup := Default(TTestCleanup);
+  Cleanup.Manager := CM;
+  try
+    Result := CM.Enter;
+  except
+    { it was not entered, so it is not left }
+    CM.Free;
+    raise;
+  end;
+end;
+
+procedure DoCleanup(const Cleanup: TTestCleanup);
+begin
+  if Assigned(Cleanup.Method) then
+    Cleanup.Method()
+  else if Assigned(Cleanup.Proc) then
+    Cleanup.Proc()
+  else if Cleanup.Manager <> nil then
+    try
+      { __exit__(None, None, None) }
+      Cleanup.Manager.Exit(Default(TContextExcInfo));
+    finally
+      Cleanup.Manager.Free;
+    end;
+end;
+
 procedure AddModuleCleanup(Proc: TProcedure);
 begin
-  SetLength(ModuleCleanups, Length(ModuleCleanups) + 1);
-  ModuleCleanups[High(ModuleCleanups)] := Proc;
+  AddTo(ModuleCleanups, ProcCleanup(Proc));
+end;
+
+function EnterModuleContext(CM: TAbstractContextManager): Pointer;
+var
+  Cleanup: TTestCleanup;
+begin
+  Result := EnterManager(CM, Cleanup);
+  AddTo(ModuleCleanups, Cleanup);
 end;
 
 { Runs all of them; the first exception is what remains. }
 function DoModuleCleanups(out Err: TRaised): Boolean;
-var
-  Proc: TProcedure;
 begin
   Result := True;
   Err := Default(TRaised);
   { the last one that was added runs first }
   while ModuleCleanups <> nil do
   begin
-    Proc := ModuleCleanups[High(ModuleCleanups)];
-    { taken off before it runs, as it may add others }
-    SetLength(ModuleCleanups, High(ModuleCleanups));
     try
-      Proc();
+      DoCleanup(TakeFrom(ModuleCleanups));
     except
+      { Ctrl-C ends the run }
+      on ESignalKeyboardInterrupt do
+        raise;
       on E: TObject do
       begin
         { only the first error is reported }
@@ -1042,17 +1158,17 @@ begin
 end;
 
 procedure TTestCase.AddCleanup(Method: TTestMethod);
+var
+  Cleanup: TTestCleanup;
 begin
-  SetLength(FCleanups, Length(FCleanups) + 1);
-  FCleanups[High(FCleanups)].Method := Method;
-  FCleanups[High(FCleanups)].Proc := nil;
+  Cleanup := Default(TTestCleanup);
+  Cleanup.Method := Method;
+  PushCleanup(Cleanup);
 end;
 
 procedure TTestCase.AddCleanup(Proc: TProcedure);
 begin
-  SetLength(FCleanups, Length(FCleanups) + 1);
-  FCleanups[High(FCleanups)].Method := nil;
-  FCleanups[High(FCleanups)].Proc := Proc;
+  PushCleanup(ProcCleanup(Proc));
 end;
 
 class procedure TTestCase.AddClassCleanup(Proc: TProcedure);
@@ -1061,8 +1177,49 @@ var
 begin
   { the class itself, not an object }
   I := IndexOfClass(TTestCaseClass(ClassType));
-  SetLength(ClassStates[I].Cleanups, Length(ClassStates[I].Cleanups) + 1);
-  ClassStates[I].Cleanups[High(ClassStates[I].Cleanups)] := Proc;
+  AddTo(ClassStates[I].Cleanups, ProcCleanup(Proc));
+end;
+
+class function TTestCase.EnterClassContext(
+  CM: TAbstractContextManager): Pointer;
+var
+  I: Integer;
+  Cleanup: TTestCleanup;
+begin
+  Result := EnterManager(CM, Cleanup);
+  I := IndexOfClass(TTestCaseClass(ClassType));
+  AddTo(ClassStates[I].Cleanups, Cleanup);
+end;
+
+function TTestCase.EnterContext(CM: TAbstractContextManager): Pointer;
+var
+  Cleanup: TTestCleanup;
+begin
+  Result := EnterManager(CM, Cleanup);
+  PushCleanup(Cleanup);
+end;
+
+procedure TTestCase.AddTypeEqualityFunc(Kind: TPickleKind;
+  Func: TTestEquality);
+var
+  I: Integer;
+begin
+  { the last one for a kind counts }
+  I := 0;
+  while (I < Length(FEqualKinds)) and (FEqualKinds[I] <> Kind) do
+    Inc(I);
+  if I = Length(FEqualKinds) then
+  begin
+    SetLength(FEqualKinds, I + 1);
+    SetLength(FEqualFuncs, I + 1);
+  end;
+  FEqualKinds[I] := Kind;
+  FEqualFuncs[I] := Func;
+end;
+
+procedure TTestCase.PushCleanup(const Cleanup: TTestCleanup);
+begin
+  AddTo(FCleanups, Cleanup);
 end;
 
 procedure TTestCase.CallMethod(Method: TTestMethod; Nested: TTestNested;
@@ -1096,6 +1253,9 @@ begin
   except
     { the test stops, but everything has been reported }
     on EShouldStop do ;
+    { Ctrl-C ends the run }
+    on ESignalKeyboardInterrupt do
+      raise;
     on E: TObject do
     begin
       Err := RaisedOf(E);
@@ -1147,13 +1307,13 @@ begin
     try
       StartTime := TimeX.PerfCounter;
       { without SetUp, neither the test nor TearDown runs }
-      ExecutePart(Self, @SetUp, nil, nil, False);
+      ExecutePart(Self, @CallSetUp, nil, nil, False);
       if FOutcome.FSuccess then
       begin
         FOutcome.FExpectingFailure := Expecting;
-        ExecutePart(Self, @RunTest, nil, nil, False);
+        ExecutePart(Self, @CallTestMethod, nil, nil, False);
         FOutcome.FExpectingFailure := False;
-        ExecutePart(Self, @TearDown, nil, nil, False);
+        ExecutePart(Self, @CallTearDown, nil, nil, False);
       end;
       { the cleanups run in any case }
       DoCleanups;
@@ -1178,20 +1338,47 @@ begin
   end;
 end;
 
-function TTestCase.DoCleanups: Boolean;
+procedure TTestCase.CallSetUp;
+begin
+  SetUp;
+end;
+
+procedure TTestCase.CallTestMethod;
+begin
+  RunTest;
+end;
+
+procedure TTestCase.CallTearDown;
+begin
+  TearDown;
+end;
+
+procedure TTestCase.CallCleanup(const Cleanup: TTestCleanup);
+begin
+  DoCleanup(Cleanup);
+end;
+
+{ the cleanup that DoCleanups has taken }
+procedure TTestCase.RunCleanup;
 var
-  C: TTestCleanup;
+  Cleanup: TTestCleanup;
+begin
+  { a copy, as the cleanup may call DoCleanups }
+  Cleanup := FCleanup;
+  CallCleanup(Cleanup);
+end;
+
+function TTestCase.DoCleanups: Boolean;
 begin
   { the last one that was added runs first }
   while FCleanups <> nil do
   begin
-    C := FCleanups[High(FCleanups)];
-    SetLength(FCleanups, High(FCleanups));
+    FCleanup := TakeFrom(FCleanups);
     { inside of a test, errors go into the result }
     if FOutcome <> nil then
-      ExecutePart(Self, C.Method, nil, C.Proc, False)
+      ExecutePart(Self, @RunCleanup, nil, nil, False)
     else
-      CallMethod(C.Method, nil, C.Proc);
+      RunCleanup;
   end;
   Result := (FOutcome = nil) or FOutcome.FSuccess;
 end;
@@ -1203,9 +1390,9 @@ begin
   { here nothing is caught, so that a debugger sees all errors }
   if FMarks.IsSkipped(FMethodName, Reason) then
     raise ESkipTest.Create(Reason);
-  SetUp;
-  RunTest;
-  TearDown;
+  CallSetUp;
+  CallTestMethod;
+  CallTearDown;
   DoCleanups;
 end;
 
@@ -1386,7 +1573,16 @@ procedure TTestCase.AssertEqual(const First, Second: TPickleValue;
   const Msg: string);
 var
   S1, S2: string;
+  I: Integer;
 begin
+  { a check of the test itself goes first }
+  if First.Kind = Second.Kind then
+    for I := 0 to High(FEqualKinds) do
+      if FEqualKinds[I] = First.Kind then
+      begin
+        FEqualFuncs[I](First, Second, Msg);
+        Exit;
+      end;
   { the special checks give a better message; most of them raise }
   if First.Kind = Second.Kind then
     case First.Kind of
@@ -2286,17 +2482,17 @@ procedure DoClassCleanups(AResult: TTestResult; Cls: TTestCaseClass;
   const MethodName: string);
 var
   I: Integer;
-  Proc: TProcedure;
 begin
   I := IndexOfClass(Cls);
   while ClassStates[I].Cleanups <> nil do
   begin
     { the last one that was added runs first }
-    Proc := ClassStates[I].Cleanups[High(ClassStates[I].Cleanups)];
-    SetLength(ClassStates[I].Cleanups, High(ClassStates[I].Cleanups));
     try
-      Proc();
+      DoCleanup(TakeFrom(ClassStates[I].Cleanups));
     except
+      { Ctrl-C ends the run }
+      on ESignalKeyboardInterrupt do
+        raise;
       on E: TObject do
         AddFixtureError(AResult, RaisedOf(E), MethodName, StrClass(Cls));
     end;
@@ -2315,18 +2511,26 @@ begin
     Exit;
   I := IndexOfClass(Cls);
   ClassStates[I].SetUpFailed := False;
+  AResult.SetUpOutput;
   try
-    Cls.SetUpClass;
-  except
-    on E: TObject do
-    begin
-      ClassStates[I].SetUpFailed := True;
-      AddFixtureError(AResult, RaisedOf(E), 'setUpClass', StrClass(Cls));
+    try
+      Cls.SetUpClass;
+    except
+      { Ctrl-C ends the run }
+      on ESignalKeyboardInterrupt do
+        raise;
+      on E: TObject do
+      begin
+        ClassStates[I].SetUpFailed := True;
+        AddFixtureError(AResult, RaisedOf(E), 'setUpClass', StrClass(Cls));
+      end;
     end;
+    { what was prepared before the error must still be cleaned up }
+    if ClassStates[I].SetUpFailed then
+      DoClassCleanups(AResult, Cls, 'setUpClass');
+  finally
+    AResult.RestoreOutput;
   end;
-  { what was prepared before the error must still be cleaned up }
-  if ClassStates[I].SetUpFailed then
-    DoClassCleanups(AResult, Cls, 'setUpClass');
 end;
 
 procedure TTestSuite.TearDownPreviousClass(Test: TTestCase;
@@ -2354,14 +2558,22 @@ begin
   finally
     Marks.Free;
   end;
+  AResult.SetUpOutput;
   try
-    Previous.TearDownClass;
-  except
-    on E: TObject do
-      AddFixtureError(AResult, RaisedOf(E), 'tearDownClass',
-        StrClass(Previous));
+    try
+      Previous.TearDownClass;
+    except
+      { Ctrl-C ends the run }
+      on ESignalKeyboardInterrupt do
+        raise;
+      on E: TObject do
+        AddFixtureError(AResult, RaisedOf(E), 'tearDownClass',
+          StrClass(Previous));
+    end;
+    DoClassCleanups(AResult, Previous, 'tearDownClass');
+  finally
+    AResult.RestoreOutput;
   end;
-  DoClassCleanups(AResult, Previous, 'tearDownClass');
 end;
 
 procedure TTestSuite.ModuleFixture(Test: TTestCase; AResult: TTestResult);
@@ -2382,18 +2594,26 @@ begin
     if SameText(ModuleFixtures[I].Name, Module) and
       Assigned(ModuleFixtures[I].SetUp) then
     begin
+      AResult.SetUpOutput;
       try
-        ModuleFixtures[I].SetUp();
-      except
-        on E: TObject do
-        begin
-          AResult.FModuleSetUpFailed := True;
-          AddFixtureError(AResult, RaisedOf(E), 'setUpModule', Module);
+        try
+          ModuleFixtures[I].SetUp();
+        except
+          { Ctrl-C ends the run }
+          on ESignalKeyboardInterrupt do
+            raise;
+          on E: TObject do
+          begin
+            AResult.FModuleSetUpFailed := True;
+            AddFixtureError(AResult, RaisedOf(E), 'setUpModule', Module);
+          end;
         end;
+        { clean up at once, as the tests will not run }
+        if AResult.FModuleSetUpFailed and not DoModuleCleanups(Err) then
+          AddFixtureError(AResult, Err, 'setUpModule', Module);
+      finally
+        AResult.RestoreOutput;
       end;
-      { clean up at once, as the tests will not run }
-      if AResult.FModuleSetUpFailed and not DoModuleCleanups(Err) then
-        AddFixtureError(AResult, Err, 'setUpModule', Module);
     end;
 end;
 
@@ -2407,17 +2627,25 @@ begin
   if (AResult.FPreviousClass = nil) or AResult.FModuleSetUpFailed then
     Exit;
   Module := AResult.FPreviousClass.UnitName;
-  for I := 0 to High(ModuleFixtures) do
-    if SameText(ModuleFixtures[I].Name, Module) and
-      Assigned(ModuleFixtures[I].TearDown) then
-      try
-        ModuleFixtures[I].TearDown();
-      except
-        on E: TObject do
-          AddFixtureError(AResult, RaisedOf(E), 'tearDownModule', Module);
-      end;
-  if not DoModuleCleanups(Err) then
-    AddFixtureError(AResult, Err, 'tearDownModule', Module);
+  AResult.SetUpOutput;
+  try
+    for I := 0 to High(ModuleFixtures) do
+      if SameText(ModuleFixtures[I].Name, Module) and
+        Assigned(ModuleFixtures[I].TearDown) then
+        try
+          ModuleFixtures[I].TearDown();
+        except
+          { Ctrl-C ends the run }
+          on ESignalKeyboardInterrupt do
+            raise;
+          on E: TObject do
+            AddFixtureError(AResult, RaisedOf(E), 'tearDownModule', Module);
+        end;
+    if not DoModuleCleanups(Err) then
+      AddFixtureError(AResult, Err, 'tearDownModule', Module);
+  finally
+    AResult.RestoreOutput;
+  end;
 end;
 
 procedure TTestSuite.Run(AResult: TTestResult);
@@ -2431,6 +2659,8 @@ begin
   AResult.FTestRunEntered := True;
   for I := 0 to FTests.Count - 1 do
   begin
+    { a Ctrl-C during the test before this one }
+    Signal.SignalCheckSignals;
     { somebody has called Stop }
     if AResult.ShouldStop then
       Break;
@@ -2480,17 +2710,126 @@ begin
   Result := Test.Str;
 end;
 
+destructor TTestResult.Destroy;
+begin
+  { the handler of Ctrl-C must not find it any more }
+  RemoveResult(Self);
+  inherited Destroy;
+end;
+
+{ what a text file does with its buffer while the output is kept: the
+  user data hold the address of the text it goes to }
+function KeepText(var F: TextRec): Integer;
+var
+  Target: PString;
+  Part: string;
+begin
+  Move(F.UserData, Target, SizeOf(Target));
+  Part := '';
+  SetString(Part, PChar(F.BufPtr), F.BufPos);
+  Target^ := Target^ + Part;
+  F.BufPos := 0;
+  Result := 0;
+end;
+
+procedure KeepOutputOf(var F: Text; Target: PString; out Saved: TSavedText);
+begin
+  { what was written before goes where it belongs }
+  Flush(F);
+  Saved.InOutFunc := TextRec(F).InOutFunc;
+  Saved.FlushFunc := TextRec(F).FlushFunc;
+  Move(TextRec(F).UserData, Saved.UserData, SizeOf(Saved.UserData));
+  TextRec(F).InOutFunc := @KeepText;
+  TextRec(F).FlushFunc := @KeepText;
+  Move(Target, TextRec(F).UserData, SizeOf(Target));
+end;
+
+procedure LetOutputOf(var F: Text; const Saved: TSavedText);
+begin
+  Flush(F);
+  TextRec(F).InOutFunc := Saved.InOutFunc;
+  TextRec(F).FlushFunc := Saved.FlushFunc;
+  Move(Saved.UserData, TextRec(F).UserData, SizeOf(Saved.UserData));
+end;
+
+{ _setupStdout }
+procedure TTestResult.SetUpOutput;
+begin
+  if not Buffer or FBuffering then
+    Exit;
+  FBuffering := True;
+  KeepOutputOf(Output, @FStdout, FTexts[0]);
+  { these two are both the standard error }
+  KeepOutputOf(StdErr, @FStderr, FTexts[1]);
+  KeepOutputOf(ErrOutput, @FStderr, FTexts[2]);
+end;
+
+{ with a line end, if there is anything }
+function EndedLine(const S: string): string;
+begin
+  Result := S;
+  if (S <> '') and (S[Length(S)] <> #10) then
+    Result := Result + #10;
+end;
+
+{ _restoreStdout }
+procedure TTestResult.RestoreOutput;
+begin
+  if not FBuffering then
+    Exit;
+  LetOutputOf(Output, FTexts[0]);
+  LetOutputOf(StdErr, FTexts[1]);
+  LetOutputOf(ErrOutput, FTexts[2]);
+  FBuffering := False;
+  { after an error it is shown after all }
+  if FMirrorOutput then
+  begin
+    if FStdout <> '' then
+      System.Write(Output, STDOUT_LINE, EndedLine(FStdout));
+    if FStderr <> '' then
+      System.Write(StdErr, STDERR_LINE, EndedLine(FStderr));
+    Flush(Output);
+    Flush(StdErr);
+  end;
+  FStdout := '';
+  FStderr := '';
+end;
+
+{ what the text files still hold }
+procedure TTestResult.FlushOutput;
+begin
+  Flush(Output);
+  Flush(StdErr);
+  Flush(ErrOutput);
+end;
+
+{ _exc_info_to_string: the exception, and the output up to now }
+function TTestResult.ErrorText(const Err: TRaised): string;
+begin
+  Result := RaisedText(Err);
+  if not FBuffering then
+    Exit;
+  FlushOutput;
+  if FStdout <> '' then
+    Result := Result + STDOUT_LINE + EndedLine(FStdout);
+  if FStderr <> '' then
+    Result := Result + STDERR_LINE + EndedLine(FStderr);
+end;
+
 procedure TTestResult.StartTest(Test: TTestBase);
 begin
   if Test <> nil then
     Inc(TestsRun);
+  FMirrorOutput := False;
+  SetUpOutput;
 end;
 
 procedure TTestResult.StopTest(Test: TTestBase);
 begin
-  { for the descendants }
-  if Test = nil then
-    Exit;
+  RestoreOutput;
+  { Test is for the descendants }
+  if Test <> nil then
+    FMirrorOutput := False;
 end;
 
 procedure TTestResult.StartTestRun;
@@ -2506,14 +2845,16 @@ begin
   { the run ends after the first error, if wanted }
   if FailFast then
     Stop;
-  Add(Errors, Test, RaisedText(Err));
+  Add(Errors, Test, ErrorText(Err));
+  FMirrorOutput := True;
 end;
 
 procedure TTestResult.AddFailure(Test: TTestBase; const Err: TRaised);
 begin
   if FailFast then
     Stop;
-  Add(Failures, Test, RaisedText(Err));
+  Add(Failures, Test, ErrorText(Err));
+  FMirrorOutput := True;
 end;
 
 procedure TTestResult.AddSubTest(Test: TTestCase; SubTest: TSubTest;
@@ -2525,9 +2866,10 @@ begin
   if FailFast then
     Stop;
   if Err.IsFailure then
-    Add(Failures, SubTest, RaisedText(Err))
+    Add(Failures, SubTest, ErrorText(Err))
   else
-    Add(Errors, SubTest, RaisedText(Err));
+    Add(Errors, SubTest, ErrorText(Err));
+  FMirrorOutput := True;
 end;
 
 procedure TTestResult.AddSuccess(Test: TTestBase);
@@ -2544,7 +2886,7 @@ end;
 procedure TTestResult.AddExpectedFailure(Test: TTestBase;
   const Err: TRaised);
 begin
-  Add(ExpectedFailures, Test, RaisedText(Err));
+  Add(ExpectedFailures, Test, ErrorText(Err));
 end;
 
 procedure TTestResult.AddUnexpectedSuccess(Test: TTestBase);
@@ -2582,6 +2924,91 @@ begin
   Result := '<' + StrClass(ClassType) + ' run=' + IntToStr(TestsRun) +
     ' errors=' + IntToStr(Length(Errors)) + ' failures=' +
     IntToStr(Length(Failures)) + '>';
+end;
+
+{ ---- signals.py ---- }
+
+type
+  { _InterruptHandler }
+  TInterruptHandler = class
+  private
+    FCalled: Boolean;
+    FOriginal: TSignalDisposition;
+    procedure CallDefault(Signum: Integer);
+    procedure Handle(Signum: Integer);
+  end;
+
+var
+  InterruptHandler: TInterruptHandler = nil;
+  { _results }
+  RunningResults: array of TTestResult;
+
+procedure TInterruptHandler.CallDefault(Signum: Integer);
+begin
+  case FOriginal.Kind of
+    { the action of the system is treated as Python's own handler }
+    shDefault, shDefaultIntHandler: Signal.SignalDefaultIntHandler(Signum);
+    shHandler: FOriginal.Handler(Signum);
+  end;
+  { an ignored signal is ignored }
+end;
+
+procedure TInterruptHandler.Handle(Signum: Integer);
+var
+  Installed: TSignalDisposition;
+  R: TTestResult;
+begin
+  Installed := Signal.SignalGetSignal(SIG_INT);
+  { called by the handler that has taken its place }
+  if (Installed.Kind <> shHandler) or
+    (TMethod(Installed.Handler).Data <> Pointer(Self)) then
+    CallDefault(Signum);
+  { the second time }
+  if FCalled then
+    CallDefault(Signum);
+  FCalled := True;
+  for R in RunningResults do
+    R.Stop;
+end;
+
+procedure InstallHandler;
+begin
+  if InterruptHandler <> nil then
+    Exit;
+  InterruptHandler := TInterruptHandler.Create;
+  InterruptHandler.FOriginal := Signal.SignalGetSignal(SIG_INT);
+  Signal.SignalSetHandler(SIG_INT, @InterruptHandler.Handle);
+end;
+
+procedure RemoveHandler;
+begin
+  if InterruptHandler <> nil then
+    Signal.SignalSignal(SIG_INT, InterruptHandler.FOriginal);
+end;
+
+procedure RegisterResult(AResult: TTestResult);
+var
+  R: TTestResult;
+begin
+  { once is enough }
+  for R in RunningResults do
+    if R = AResult then
+      Exit;
+  SetLength(RunningResults, Length(RunningResults) + 1);
+  RunningResults[High(RunningResults)] := AResult;
+end;
+
+function RemoveResult(AResult: TTestResult): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := High(RunningResults) downto 0 do
+    if RunningResults[I] = AResult then
+    begin
+      System.Delete(RunningResults, I, 1);
+      Result := True;
+    end;
 end;
 
 { ---- TTextTestResult ---- }
@@ -2854,7 +3281,9 @@ const
   cPlural: array[Boolean] of string = ('s', '');
 begin
   Result := TTextTestResult.Create(FStream, Descriptions, Verbosity);
+  RegisterResult(Result);
   Result.FailFast := FailFast;
+  Result.Buffer := Buffer;
   StartTime := TimeX.PerfCounter;
   Result.StartTestRun;
   try
@@ -3020,7 +3449,8 @@ procedure UnitTestMain(const Classes: array of TTestCaseClass);
   procedure Usage(const Problem: string);
   begin
     WriteLn(StdErr, 'usage: ', ExtractFileName(ParamStr(0)),
-      ' [-h] [-v] [-q] [-f] [-k PATTERN] [--durations N] [pattern ...]');
+      ' [-h] [-v] [-q] [-f] [-c] [-b] [-k PATTERN] [--durations N] ',
+      '[pattern ...]');
     if Problem <> '' then
       WriteLn(StdErr, ExtractFileName(ParamStr(0)), ': error: ', Problem);
     if Problem <> '' then
@@ -3060,6 +3490,10 @@ begin
       Runner.Verbosity := 0
     else if (Arg = '-f') or (Arg = '--failfast') then
       Runner.FailFast := True
+    else if (Arg = '-c') or (Arg = '--catch') then
+      InstallHandler
+    else if (Arg = '-b') or (Arg = '--buffer') then
+      Runner.Buffer := True
     else if Arg = '-k' then
       Push(Patterns, NextArg)
     else if Arg = '--durations' then
@@ -3090,5 +3524,9 @@ begin
   Runner.Free;
   Halt(Code);
 end;
+
+finalization
+  { the classes and units that never came to their end }
+  InterruptHandler.Free;
 
 end.

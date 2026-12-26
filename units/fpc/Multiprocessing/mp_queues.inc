@@ -287,6 +287,18 @@ begin
     F.Cancel;
 end;
 
+procedure TMpQueue.TerminateBroken;
+begin
+  { no more writing to a pipe that nobody reads }
+  FReader.Close;
+  {$IFDEF WINDOWS}
+  { this ends a write that hangs }
+  FWriter.Close;
+  {$ENDIF}
+  Close;
+  JoinThread;
+end;
+
 procedure TMpQueue.StartThread;
 begin
   Debug('Queue._start_thread()');
@@ -383,6 +395,8 @@ begin
     except
       on E: Exception do
       begin
+        if FIgnoreEpipe and (E is EPyBrokenPipeError) then
+          Exit;
         { the process ends, so nobody can use the message }
         if Exiting then
         begin

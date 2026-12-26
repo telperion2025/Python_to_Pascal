@@ -519,7 +519,7 @@ type
     FHead: Integer;
     FSentinel: Boolean;          { after the buffer }
     FFeeder: TMpQueueFeeder;
-    FJoinCancelled, FClosed, FAbandoned: Boolean;
+    FJoinCancelled, FClosed, FAbandoned, FIgnoreEpipe: Boolean;
     FCloser, FJoiner: TObject;
     procedure Reset;
     procedure StartThread;
@@ -554,6 +554,10 @@ type
     procedure Close;
     procedure JoinThread;
     procedure CancelJoinThread;
+    { after the death of a reader: closes also when the feeder hangs }
+    procedure TerminateBroken;
+    { the feeder says nothing when no process reads any more }
+    property IgnoreEpipe: Boolean read FIgnoreEpipe write FIgnoreEpipe;
   end;
 
   TMpQueueFeeder = class(TThrThread)
@@ -596,6 +600,8 @@ type
     function Empty: Boolean;
     function Get: TPickleValue;
     procedure Put(const V: TPickleValue);
+    { the end that gets the values, for MpWait }
+    property Reader: TMpConnection read FReader;
   end;
 
   {$I mp_memory_decl.inc}

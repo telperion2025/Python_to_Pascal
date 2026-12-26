@@ -88,6 +88,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Ftplib/Ftplib \
     units/fpc/FunctUtils/FunctUtils \
     units/fpc/Futures/Futures \
+    units/fpc/Futures/FuturesProcess \
     units/fpc/Gc/Gc \
     units/fpc/GenericPath/GenericPath \
     units/fpc/GeoIp/GeoIp \
@@ -301,6 +302,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/UnitTest/Mock \
     units/fpc/UnitTest/PyArgs \
     units/fpc/UnitTest/UnitTest \
+    units/fpc/UnitTest/UnitTestAsync \
     units/fpc/UrlParser/UrlParser \
     units/fpc/UrlRequest/UrlRequest \
     units/fpc/Warnings/Warnings \

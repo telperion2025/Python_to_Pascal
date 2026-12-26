@@ -130,7 +130,8 @@ type
     Bases: TPyObjArray;
     MetaClass: TPyObj;          { a class's type, nil for type }
     Func: TPyObj;               { method, partial, staticmethod, ... }
-    SelfObj: TPyObj;            { __self__ }
+    SelfObj: TPyObj;            { __self__; what a function written in
+                                  Pascal keeps of the one around it }
     Cls: TPyObj;                { an instance's class; __objclass__ }
     CodeObj: TPyObj;            { a function's __code__ }
     { code object fields }
@@ -285,11 +286,16 @@ type
   { Base.__mro_entries__(Bases) of a base that is not a class }
   TPyMroEntries = function(Base: TPyObj;
     const Bases: TPyObjArray): TPyObjArray;
+  { the object of the statement "type X[T] = ...", run with these globals
+    and locals (a class, an okDict or nil) }
+  TPyTypingTypeAlias = function(const Node: TJsonValue;
+    Globals, Local: TPyObj): TPyObj;
 var
   PyTypingSubscript: TPyTypingSubscript = nil;
   PyTypingOr: TPyTypingOr = nil;
   PyTypingIter: TPyTypingIter = nil;
   PyMroEntries: TPyMroEntries = nil;
+  PyTypingTypeAlias: TPyTypingTypeAlias = nil;
 
 { the module whose source PyLoadModule is running, or nil }
 function PyCurrentModule: TPyObj;
@@ -315,6 +321,8 @@ function TypeHasSet(O: TPyObj): Boolean;
 function PyEval(const Source: string; Module: TPyObj = nil): TPyObj;
 { eval(Source, Globals, Local): Local is a class or an okDict, or nil }
 function PyEvalIn(const Source: string; Globals, Local: TPyObj): TPyObj;
+{ the same for the Ast of an expression }
+function PyEvalNodeIn(const Node: TJsonValue; Globals, Local: TPyObj): TPyObj;
 { frees every object of the model and forgets the loaded modules }
 procedure PyObjectsReset;
 { keyword.iskeyword and str.isidentifier }
@@ -2212,6 +2220,9 @@ begin
         EvalNode(AstGetField(Kws.Items[I], 'value'), Scope));
     Exit(PyCall(F, Args, KwNs));
   end;
+  { a class without __call__ }
+  if (F.Kind = okInstance) and not MroLookup(F.Cls, '__call__', V) then
+    raise TypeErr(Format('''%s'' object is not callable', [PyTpName(F.Cls)]));
   { a function written in Python: its body cannot be run }
   raise EPyObjectsError.CreateFmt('the model cannot call %s', [PyRepr(F)]);
 end;
@@ -2266,6 +2277,11 @@ begin
   begin
     L := EvalNode(AstGetField(Node, 'value'), Scope);
     Sl := EvalNode(AstGetField(Node, 'slice'), Scope);
+    { an item of a tuple of objects, by its place }
+    if (L.Kind = okTuple) and (Sl.Kind = okData) and
+      (Sl.Value.Kind = jkNumber) and (Sl.Value.NumberValue >= 0) and
+      (Sl.Value.NumberValue < Length(L.Items)) then
+      Exit(L.Items[Trunc(Sl.Value.NumberValue)]);
     { a form of the Typing unit }
     if Assigned(PyTypingSubscript) and ((L.TypingForm <> '') or
       (IsClass(L) and L.Builtin)) then
@@ -3138,6 +3154,10 @@ begin
     end
     else if (T = 'Import') or (T = 'ImportFrom') then
       ImportNames(S, Target)
+    else if (T = 'TypeAlias') and Assigned(PyTypingTypeAlias) then
+      { type X = ...: the value is evaluated when it is asked for }
+      NsSet(Target.Dict, Ast.AstGetField(Ast.AstGetField(S, 'name'), 'id')
+        .StringValue, PyTypingTypeAlias(S, Scope.Globals, Scope.Local))
     else if T = 'If' then
     begin
       { only a constant can be tested }
@@ -3393,6 +3413,9 @@ begin
   if (F.Kind in [okFunction, okBuiltin, okMethodDescriptor,
     okWrapperDescriptor, okMethodWrapper]) and Assigned(F.Native) then
   begin
+    { a function made inside another one: what it keeps goes first }
+    if (F.Kind = okFunction) and (F.SelfObj <> nil) then
+      Exit(F.Native(Concat(TPyObjArray.Create(F.SelfObj), Args), Kwargs));
     { a bound method of a built-in class: its self first }
     if (F.Kind in [okBuiltin, okMethodWrapper]) and (F.Cls <> nil) then
       { a descriptor bound to an object has a class, a function has not }
@@ -3467,6 +3490,17 @@ begin
   Scope.Local := Local;
   Scope.Globals := Globals;
   Result := EvalString(Source, Scope);
+end;
+
+{ evaluate an expression that has been parsed before }
+function PyEvalNodeIn(const Node: TJsonValue; Globals, Local: TPyObj): TPyObj;
+var
+  Scope: TScope;
+begin
+  PyBuiltins;
+  Scope.Local := Local;
+  Scope.Globals := Globals;
+  Result := EvalNode(Node, Scope);
 end;
 
 { free what is left when the program ends }
