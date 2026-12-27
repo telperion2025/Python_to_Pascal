@@ -21,7 +21,7 @@ KINDS = [None, configparser.BasicInterpolation(),
 SECTIONS = ['s', 't', 'S', 'a b', 'x]y', '\u00e9t\u00e9', 'DEFAULT',
             'common']
 OPTIONS = ['a', 'b', 'B', 'path', 'key with spaces', '\u00c9', 'none', 'n']
-VALUES = ['1', 'yes', 'Off', '-7', '1_000', '0x10', '1.5', '1e400', 'nan',
+VALUES = ['1', 'yes', 'Off', '-7', '1_000', '\u0661\u0662', '12345678901234567890123', '-5\u2003', '0x10', '1.5', '1e400', 'nan',
           '', 'x y', '100%', '100%%', '%(a)s', '%(b)s/%(PATH)s', '%(none)s',
           '%(a)', '%()s', '%x', '${a}', '${s:a}/${t:B}', '${s:a:b}', '$$5',
           '$', '$x', '${', '${}', '${nope:a}', 'a # b', 'a ; b', 'a;b',
@@ -76,6 +76,7 @@ def script(rng):
         'inline_comment_prefixes': rng.choice([[]] * 3 +
                                               [[';'], ['#', ';'], ['//'],
                                                ['e', '# ']]),
+        'raw': rng.random() < 0.2,
         'strict': rng.random() < 0.35,
         'empty_lines_in_values': rng.random() < 0.7,
         'default_section': rng.choice(['DEFAULT'] * 4 + ['common', 't'])}]]
@@ -86,7 +87,7 @@ def script(rng):
     for _ in range(rng.randint(5, 14)):
         s, o = rng.choice(SECTIONS + ['s', 't', 's', '']), rng.choice(OPTIONS)
         name = rng.choice([
-            'read', 'dict', 'get', 'get', 'raw', 'vars', 'fallback', 'int',
+            'read', 'dict', 'get', 'get', 'raw', 'vars', 'fallback', 'int', 'intvars',
             'float', 'boolean', 'list', 'len', 'items', 'items', 'itemsvars',
             'options', 'sections', 'has', 'set', 'set', 'none', 'delopt',
             'delsect', 'add', 'write', 'tight', 'proxy', 'proxyget',
@@ -96,7 +97,7 @@ def script(rng):
         elif name == 'dict':
             call = [name, [[rng.choice(SECTIONS), options(rng)]
                            for _ in range(rng.randint(1, 3))]]
-        elif name in ('vars', 'itemsvars'):
+        elif name in ('vars', 'intvars', 'itemsvars'):
             call = [name, s, o, options(rng)]
         elif name in ('fallback', 'set', 'proxyset', 'proxyget'):
             call = [name, s, o, rng.choice(VALUES)]
@@ -146,6 +147,8 @@ def run_call(p, call):
         return repr(p.get(args[0], args[1], vars=args[2]))
     elif name == 'fallback':
         return repr(p.get(args[0], args[1], fallback=args[2]))
+    elif name == 'intvars':
+        return repr(p.getint(args[0], args[1], vars=args[2]))
     elif name in ('int', 'float', 'boolean', 'list', 'len'):
         return repr(getattr(p, 'get' + name)(*args))
     elif name == 'items':
@@ -194,15 +197,12 @@ def run_call(p, call):
     return 'ok'
 
 
-# where Python raises its own errors, whose texts are not configparser's
-OWN = {'KeyError': 'ConfigKeyError', 'ValueError': 'ConfigParserError',
-       'TypeError': 'ConfigParserError', 'AttributeError': 'ConfigParserError'}
-
-
 def run(calls):
     kind, settings = calls[0][1], dict(calls[0][2])
     settings['delimiters'] = tuple(settings['delimiters'])
-    p = configparser.ConfigParser(
+    raw = settings.pop('raw')
+    cls = configparser.RawConfigParser if raw else configparser.ConfigParser
+    p = cls(
         converters=CONVERTERS, **settings,
         interpolation=(configparser.LegacyInterpolation() if kind == 3
                        else KINDS[kind]))
@@ -215,7 +215,7 @@ def run(calls):
             if (kind in ('TypeError', 'AttributeError') and
                     call[0] in ('list', 'len')):
                 return None    # str.split(None) says how Python is made
-            out.append('%s: %s' % (OWN.get(kind, kind), e))
+            out.append('%s: %s' % (kind, e))
     return '\n'.join(out)
 
 

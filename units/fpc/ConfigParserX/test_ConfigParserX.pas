@@ -10,7 +10,8 @@ program test_ConfigParserX;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, PyTypes, Json, StringX, PyIO, TestKit, ConfigParserX;
+  SysUtils, Classes, PyTypes, Json, StringX, PyIO, TestKit, BigNum, PyErrors,
+  ConfigParserX;
 
 {$I configparser_goldens.inc}
 
@@ -174,7 +175,11 @@ begin
         if (V.StringValue = '') and P.HasOption(S, O) and (S <> '') then
           V := OneValue(P.GetValue(S, O));
       end;
-    'int', 'float', 'boolean', 'list', 'len':
+    'int': Exit(BigNum.BigToString(P.GetBigInt(S, O)));
+    'intvars':
+      Exit(BigNum.BigToString(P.GetBigInt(S, O, False,
+        DictOf(Call.Items[3]))));
+    'float', 'boolean', 'list', 'len':
       V := P.GetConverted(Name, S, O);
     'items':
       V := PairsOf(P.ItemsSection(S, False, ConfigParserX.ConfigDict([], [])));
@@ -243,7 +248,10 @@ begin
   Result := '';
   Calls := Json.JsonParse(Script);
   Settings := Calls.Items[0].Items[2];
-  P := TConfigParser.Create(Round(Calls.Items[0].Items[1].NumberValue));
+  if Json.JsonGet(Settings, 'raw').BoolValue then
+    P := TRawConfigParser.Create(Calls.Items[0].Items[1].IntValue)
+  else
+    P := TConfigParser.Create(Calls.Items[0].Items[1].IntValue);
   try
     P.AddConverter('list', @SplitConverter);
     P.AddConverter('len', @LenConverter);
@@ -261,8 +269,8 @@ begin
       try
         Answer := RunCall(P, Calls.Items[I]);
       except
-        on E: EConfigParserError do
-          Answer := Copy(E.ClassName, 2, MaxInt) + ': ' + E.Message;
+        on E: EPyError do
+          Answer := E.PyName + ': ' + E.Message;
       end;
       if I > 1 then
         Result := Result + #10;

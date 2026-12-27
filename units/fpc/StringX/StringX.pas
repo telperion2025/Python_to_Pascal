@@ -55,7 +55,7 @@ unit StringX;
 interface
 
 uses
-  SysUtils, PyTypes, Json;
+  SysUtils, PyTypes, Json, BigNum;
 
 const
   AsciiLowercase: string = 'abcdefghijklmnopqrstuvwxyz';
@@ -179,9 +179,18 @@ function PythonReprBytes(const S: RawByteString): string;
 { split() of bytes, or with Unicode of a str, at white space }
 function PythonSplit(const S: string; Unicode: Boolean = False):
   TStringArray;
-{ int(S) of ASCII digits; False for ValueError. A number that Int64
-  cannot hold raises an OverflowError. }
+{ int(S) of ASCII digits, as of bytes; False for ValueError. A number that
+  Int64 cannot hold raises an OverflowError. }
 function PythonInt(const S: string; out V: Int64): Boolean;
+{ int(S) of a str, with the digits and the white space of every script }
+function PythonIntOfStr(const S: string; out V: Int64): Boolean;
+{ the same for a number of any size. More than 4300 digits are an
+  EPyValueError. }
+function PythonBigOfStr(const S: string; out V: TBigNum): Boolean;
+{ S with ASCII digits in place of the digits of other scripts, and spaces in
+  place of white space; any other character beyond ASCII is a question mark
+  (_PyUnicode_TransformDecimalAndSpaceToASCII) }
+function PythonAsciiDecimal(const S: string): string;
 { str.isidentifier(), with the letters and digits of every script }
 function PythonIsIdentifier(const S: string): Boolean;
 { shared helpers: decode one UTF-8 code point at Pos (False when the
@@ -198,7 +207,7 @@ function PercentFormat(const Fmt: string; const Args: TJsonValue): string;
 implementation
 
 uses
-  Math, BigNum, FormatX, PyErrors;
+  Math, FormatX, PyErrors;
 
 { a simple repr() for the keys in messages; it always uses single quotes }
 function ReprStr(const S: string): string;
@@ -2878,6 +2887,105 @@ begin
     V := -V;
   end;
   Result := True;
+end;
+
+{ the digit zero of every script beside ASCII, in order; the other nine
+  follow each (Unicode 15.0) }
+const
+  DECIMAL_ZEROS: array[0..66] of LongInt = (
+    $660, $6F0, $7C0, $966, $9E6, $A66, $AE6, $B66, $BE6, $C66, $CE6, $D66,
+    $DE6, $E50, $ED0, $F20, $1040, $1090, $17E0, $1810, $1946, $19D0, $1A80,
+    $1A90, $1B50, $1BB0, $1C40, $1C50, $A620, $A8D0, $A900, $A9D0, $A9F0,
+    $AA50, $ABF0, $FF10, $104A0, $10D30, $11066, $110F0, $11136, $111D0,
+    $112F0, $11450, $114D0, $11650, $116C0, $11730, $118E0, $11950, $11C50,
+    $11D50, $11DA0, $11F50, $16A60, $16AC0, $16B50, $1D7CE, $1D7D8, $1D7E2,
+    $1D7EC, $1D7F6, $1E140, $1E2F0, $1E4F0, $1E950, $1FBF0);
+
+function PythonAsciiDecimal(const S: string): string;
+var
+  I, W, Cp, Low, High, Middle: Integer;
+begin
+  Result := '';
+  I := 1;
+  while I <= System.Length(S) do
+  begin
+    if S[I] < #128 then
+    begin
+      Result := Result + S[I];
+      Inc(I);
+      Continue;
+    end;
+    W := SpaceAt(S, I, True);
+    if W > 0 then
+    begin
+      Result := Result + ' ';
+      Inc(I, W);
+      Continue;
+    end;
+    if not FmtUtf8Decode(S, I, Cp, W) then
+      Cp := 0;
+    Inc(I, W);
+    { the last zero that is not above Cp }
+    Low := 0;
+    High := System.High(DECIMAL_ZEROS);
+    while Low < High do
+    begin
+      Middle := (Low + High + 1) div 2;
+      if DECIMAL_ZEROS[Middle] <= Cp then
+        Low := Middle
+      else
+        High := Middle - 1;
+    end;
+    Cp := Cp - DECIMAL_ZEROS[Low];
+    if (Cp >= 0) and (Cp <= 9) then
+      Result := Result + Chr(Ord('0') + Cp)
+    else
+      Result := Result + '?';
+  end;
+end;
+
+function PythonIntOfStr(const S: string; out V: Int64): Boolean;
+begin
+  Result := PythonInt(PythonAsciiDecimal(S), V);
+end;
+
+function PythonBigOfStr(const S: string; out V: TBigNum): Boolean;
+const
+  MAX_STR_DIGITS = 4300;
+var
+  T: string;
+  I, Last, Count: Integer;
+begin
+  V := BigNum.BigFromInt64(0);
+  T := PythonAsciiDecimal(S);
+  I := 1;
+  Last := System.Length(T);
+  while (I <= Last) and (SpaceAt(T, I, False) > 0) do
+    Inc(I);
+  while (Last >= I) and (SpaceAt(T, Last, False) > 0) do
+    Dec(Last);
+  T := System.Copy(T, I, Last - I + 1);
+  Count := 0;
+  for I := 1 to System.Length(T) do
+    if T[I] in ['0'..'9'] then
+      Inc(Count)
+    else if not (T[I] = '_') and not ((I = 1) and (T[1] in ['+', '-'])) then
+      { also a space inside, and a second sign }
+      Exit(False);
+  try
+    if Count > MAX_STR_DIGITS then
+      { DOWNPORT: raise -> error code }
+      raise EPyValueError.Create(Format('Exceeds the limit (%d digits) for ' +
+        'integer string conversion: value has %d digits; use ' +
+        'sys.set_int_max_str_digits() to increase the limit',
+        [MAX_STR_DIGITS, Count]));
+    V := BigNum.BigFromString(T);
+    Result := True;
+  except
+    { underscores in the wrong place, or no digit }
+    on EBigNumError do
+      Result := False;
+  end;
 end;
 
 { ---- the str % operator (PyUnicode_Format) ---- }

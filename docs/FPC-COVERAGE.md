@@ -15,8 +15,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| full | 68 | repo port documents complete in-scope API |
-| subset | 69 | partial repo port; documented gaps remain |
+| full | 71 | repo port documents complete in-scope API |
+| subset | 66 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 6 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 0 | portable core possible; OS/external backend needed |
@@ -66,7 +66,7 @@ Total inventoried public module names: **212**.
 | `colorsys` | full | solid | ColorSys | all six conversions + constants; out-param tuple returns | units/fpc + per-unit NOTICE/header |
 | `compileall` | out of scope | — | — | not currently targeted | curated scope |
 | `concurrent` | full | solid | Futures | translation of futures/_base.py, thread.py and process.py (unit FuturesProcess): Future, wait, as_completed, map, ThreadPoolExecutor, and ProcessPoolExecutor over Multiprocessing with fork and spawn; method callables; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `configparser` | subset | solid | ConfigParserX | configparser translated whole: read_dict, converters, section proxies, options without a value, all interpolations; 450 CPython scripts; one parser class | units/fpc + per-unit NOTICE/header |
+| `configparser` | full | solid | ConfigParserX | configparser.py translated whole: ConfigParser and RawConfigParser, read_dict, converters, section proxies, all interpolations, numbers of any size; 450 CPython scripts | units/fpc + per-unit NOTICE/header |
 | `contextlib` | subset | solid | ContextLib/ContextGen/ContextAsync | ExitStack/closing/suppress/nullcontext/chdir/redirect_stdout/redirect_stderr/ContextDecorator; contextmanager (ContextGen); asynccontextmanager, AsyncExitStack, aclosing (ContextAsync); 2400 CPython goldens; suppress does not split exception groups | units/fpc + per-unit NOTICE/header |
 | `contextvars` | subset | solid | ContextVars | ContextVar/Token/Context incl. the Mapping API over explicit contexts; single-context model; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `copy` | subset | solid | Copy | copy/deepcopy of model objects (reduce, _reconstruct, slots, cycles, memo) and over TJsonValue; no Python __copy__/__deepcopy__ hooks; see NOTICE | units/fpc + per-unit NOTICE/header |
@@ -98,7 +98,7 @@ Total inventoried public module names: **212**.
 | `gc` | subset | solid | Gc | collector for reference cycles of interfaced objects (TGcObject), from gcmodule.c: generations, finalizers, resurrection, weak references, callbacks, debug flags; see NOTICE for what it cannot see | units/fpc + per-unit NOTICE/header |
 | `genericpath` | full | solid | GenericPath | all functions over the unit Os; strings only | units/fpc + per-unit NOTICE/header |
 | `getopt` | full | solid | GetOptX | getopt, gnu_getopt, GetoptError; 1500 CPython goldens | units/fpc + per-unit NOTICE/header |
-| `getpass` | subset | solid | Getpass | getuser cascade + getpwuid; tty echo-off prompt with universal-newline stdin fallback; 1500 CPython goldens; win_getpass via _getwch | units/fpc + per-unit NOTICE/header |
+| `getpass` | full | solid | Getpass | getpass.py translated over PyIO: the terminal, stdin and streams, GetPassWarning, getuser; win_getpass; 1500 CPython goldens and 18 runs in a terminal | units/fpc + per-unit NOTICE/header |
 | `gettext` | RTL already | — | gettext | FPC shipped unit name match; API parity not claimed | curated FPC RTL/FCL |
 | `glob` | full | solid | Glob | line-by-line _iglob translation: root_dir, dir_fd, recursive, hidden, escape; 6814 CPython goldens; strings only | units/fpc + per-unit NOTICE/header |
 | `graphlib` | full | solid | GraphLib | TopologicalSorter for any node type (generic, hash/eq/repr functions) + CycleError; materialized static_order; see NOTICE | units/fpc + per-unit NOTICE/header |
@@ -180,7 +180,7 @@ Total inventoried public module names: **212**.
 | `secrets` | full | solid | Secrets | SystemRandom distributions and tokens over OS entropy, numbers of any size; compare_digest via HashLib | units/fpc + per-unit NOTICE/header |
 | `select` | full | solid | Select | select(), poll and epoll objects translated from selectmodule.c over libc (Winsock select on Windows); no kqueue/devpoll; fd ints only | units/fpc + per-unit NOTICE/header |
 | `selectors` | full | solid | Selectors | selectors.py translated: SelectSelector, PollSelector, EpollSelector, DefaultSelector, _SelectorMapping; fd-based file objects; 900 CPython goldens; no kqueue/devpoll | units/fpc + per-unit NOTICE/header |
-| `shelve` | subset | solid | Dbm | Shelf over dumb dbm + Pickle values, writeback cache; 300 CPython session goldens; no BsdDbShelf per NOTICE | units/fpc + per-unit NOTICE/header |
+| `shelve` | full | solid | Dbm | Shelf over any store of byte strings, writeback, keyencoding, DbfilenameShelf, BsdDbShelf; a changed value has to be set again; 700 CPython sessions | units/fpc + per-unit NOTICE/header |
 | `shlex` | full | solid | Shlex | whole shlex class (streams, push_source/sourcehook, punctuation_chars, debug) + split/quote/join; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `shutil` | subset | solid | Shutil | shutil translated: copy*/copytree/rmtree(onexc)/move, make_archive/unpack_archive (tar, gz, bz2, xz, zip) + registries, chown, which, get_terminal_size; extended attributes on Linux; 1300 CPython goldens; no Windows symlink copies | units/fpc + per-unit NOTICE/header |
 | `signal` | subset | solid | Signal | signalmodule.c translated: handler table, trip/check, raise_signal, strsignal, valid_signals, alarm/pause, setitimer/getitimer, siginterrupt, set_wakeup_fd, pthread_kill/sigmask, sigpending, sigwait/sigwaitinfo/sigtimedwait; 700 CPython goldens; Windows C-runtime backend; handlers run at C-level check points | units/fpc + per-unit NOTICE/header |
@@ -215,7 +215,7 @@ Total inventoried public module names: **212**.
 | `this` | out of scope | — | — | not currently targeted | curated scope |
 | `threading` | subset | solid | Threading | translation of threading.py over the _thread primitives (lock, RLock, _local); method targets; no settrace/setprofile or fork support | units/fpc + per-unit NOTICE/header |
 | `time` | full | solid | TimeX | timemodule.c translated: every clock with get_clock_info, sleep, struct_time, gmtime/localtime/mktime/strftime over the C library, _strptime.py; 5941 CPython goldens; see NOTICE for the changed names | units/fpc + per-unit NOTICE/header |
-| `timeit` | subset | solid | TimeIt | Timer/timeit/repeat/autorange with injectable clock; the command line; statements are procedures, not strings; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `timeit` | subset | solid | TimeIt | Timer, timeit, repeat, autorange, print_exc, the command line; statements are procedures, not strings; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `tkinter` | subset | usable | Tkinter | _tkinter and Lib/tkinter translated over the Tcl/Tk 8.6 libraries of the system: all widgets, ttk, font, the dialogs, scrolledtext, dnd; 890 steps recorded from CPython 3.12 on Linux; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `token` | full | solid | Tokenize | token.py: the token numbers, tok_name, EXACT_TOKEN_TYPES, ISTERMINAL, ISNONTERMINAL, ISEOF; checked against CPython 3.12 | units/fpc + per-unit NOTICE/header |
 | `tokenize` | full | solid | Tokenize | generate_tokens translated from Parser/tokenizer.c in its extra-token mode, with tokenize.py's untokenize (both modes), detect_encoding, tokenize over bytes, open, the command line, and token.py; 2164 CPython steps; see NOTICE | units/fpc + per-unit NOTICE/header |

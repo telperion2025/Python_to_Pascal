@@ -1110,7 +1110,7 @@ var
   T: string;
 begin
   T := Delocalize(S);
-  if not PythonInt(T, Result) then
+  if not StringX.PythonIntOfStr(T, Result) then
     raise EPyValueError.Create('invalid literal for int() with base 10: ' +
       PythonReprStr(T));
 end;

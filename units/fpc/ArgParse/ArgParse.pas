@@ -47,7 +47,7 @@ unit ArgParse;
       by its name.
     - FileType is not here: it opens files that nobody closes, and Python
       3.14 deprecates it. Take the name and use PyIO.
-    - int() takes ASCII digits, and its range is that of Int64.
+    - The range of int() is that of Int64.
     - AddParser gives the sub-parser the prefix characters and AllowAbbrev
       of its parent, and lists it in the help when it has a HelpText.
     - AddParent borrows the arguments of the parent, as Python shares
@@ -936,7 +936,7 @@ var
   {$ENDIF}
 begin
   { the variable COLUMNS comes first, then the size of the terminal, then 80 }
-  if StringX.PythonInt(GetEnvironmentVariable('COLUMNS'), V) and (V > 0) and
+  if StringX.PythonIntOfStr(GetEnvironmentVariable('COLUMNS'), V) and (V > 0) and
     (V <= High(Integer)) then
     Exit(Integer(V));
   Result := 80;
@@ -1072,7 +1072,7 @@ end;
 function ParseInt(const S: string; out Value: Int64): Boolean;
 begin
   try
-    Result := StringX.PythonInt(S, Value);
+    Result := StringX.PythonIntOfStr(S, Value);
   except
     { Python has no limit here, but this port stores Int64 }
     on EPyOverflowError do
