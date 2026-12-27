@@ -56,6 +56,9 @@ units=units/fpc/Abc/Abc \
     units/fpc/DateTimeTz/ZoneInfoTz \
     units/fpc/DateTimeX/DateTimeX \
     units/fpc/Dbm/Dbm \
+    units/fpc/Dbm/DbmGnu \
+    units/fpc/Dbm/DbmLib \
+    units/fpc/Dbm/DbmNdbm \
     units/fpc/DecimalX/DecimalX \
     units/fpc/DeltaLake/DeltaLake \
     units/fpc/DeviceApi/DeviceApi \

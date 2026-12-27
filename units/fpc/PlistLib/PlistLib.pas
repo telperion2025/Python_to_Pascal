@@ -21,20 +21,25 @@ unit PlistLib;
     -2**63 to 2**64 - 1 can be written. Its OverflowError
     is EPyOverflowError, the ValueError of int() is
     EPlistError.
-  - XML is parsed by an own event scanner, not expat:
-    encodings are UTF-8 (UTF-16 BOM inputs are transcoded),
-    unknown elements inside containers raise instead of
-    CPython's handler-reset quirk, and invalid dates raise
-    EPlistError (CPython leaks an AttributeError).
-  - No shared/cyclic container identity: values are trees,
-    so a binary file reusing one container object via refs
-    loads as independent copies, and cyclic refs raise.
-  - Lone UTF-16 surrogates in binary strings load as CESU-8
-    (WTF-8) sequences rather than Python surrogate chars.
+  - XML is parsed by Expat, as in CPython, and errors in it
+    are EExpatError. On a machine without that library an
+    own scanner reads UTF-8 and UTF-16 for the same
+    handlers; there errors in the XML are EPlistError
+    "Invalid file".
+  - Values are trees. An array or a dict that a binary file
+    has once and uses in several places is loaded as copies
+    which know that they are one object (Ident), and as long
+    as they are equal they are written as one again. A
+    container that holds itself raises EPlistError.
+  - The keys of a dict in a binary file must be strings
+    (CPython also takes numbers, but cannot write them).
   - UID values are not writable in XML (CPython raises
     TypeError there too); keys are strings by construction,
     so skipkeys is unnecessary and unsupported.
-  - InvalidFileException maps to EPlistError. }
+  - InvalidFileException maps to EPlistError, as ValueError;
+    what CPython leaks for a date without its form or for
+    half a date is EPyAttributeError and EPyTypeError, as
+    there. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -63,7 +68,13 @@ type
     Keys: TStringArray;
     DictValues: array of TPlistValue;
     Items: array of TPlistValue;
+    { the id() of an array, a dict or a UID that was loaded from a binary
+      file; 0 for one of its own }
+    Ident: Int64;
   end;
+
+  { the argument fmt: pfAuto (None) looks at the first bytes }
+  TPlistFormat = (pfAuto, pfXml, pfBinary);
 
 function PlistDict: TPlistValue;
 function PlistArray: TPlistValue;
@@ -89,8 +100,10 @@ procedure PlistArrayAppend(var V: TPlistValue;
   const Val: TPlistValue);
 function PlistEqual(const A, B: TPlistValue): Boolean;
 
-function PlistLoadFromFile(const FileName: string): TPlistValue;
-function PlistLoadFromBytes(const Data: TByteArray): TPlistValue;
+function PlistLoadFromFile(const FileName: string;
+  Fmt: TPlistFormat = pfAuto): TPlistValue;
+function PlistLoadFromBytes(const Data: TByteArray;
+  Fmt: TPlistFormat = pfAuto): TPlistValue;
 function PlistLoadFromText(const XML: string): TPlistValue;
 procedure PlistDumpToFile(const V: TPlistValue;
   const FileName: string; Binary: Boolean;
@@ -103,7 +116,8 @@ function PlistDumpToText(const V: TPlistValue;
 implementation
 
 uses
-  Math, MathX, Json, BigNum, PyErrors;
+  Math, MathX, Json, BigNum, PyErrors, contnrs, StringX, Csv, Binascii,
+  Expat;
 
 const
   PlistHeader =
@@ -283,7 +297,9 @@ begin
   end;
 end;
 
-function Utf16BEToUtf8(const Data: TByteArray): string;
+{ Strict: half a pair is an error, as for the codec utf-16-be }
+function Utf16BEToUtf8(const Data: TByteArray;
+  Strict: Boolean = False): string;
 var
   I, Unit1, Unit2, CP, Len: Integer;
 begin
@@ -308,6 +324,9 @@ begin
         Continue;
       end;
     end;
+    if Strict and (Unit1 >= $D800) and (Unit1 <= $DFFF) then
+      { DOWNPORT: raise -> error code }
+      raise EPlistError.Create('Invalid file');
     { a half that stands alone stays }
     Result := Result + EncodeCodepoint(Unit1, True);
     Len := 0;
@@ -598,6 +617,7 @@ begin
   Result.Keys := nil;
   Result.DictValues := nil;
   Result.Items := nil;
+  Result.Ident := 0;
 end;
 
 function PlistDict: TPlistValue;
@@ -756,6 +776,12 @@ var
 begin
   if A.Kind <> B.Kind then
     Exit(False);
+  { copies of one object share its parts }
+  if (Pointer(A.Items) = Pointer(B.Items)) and (A.Items <> nil) then
+    Exit(True);
+  if (Pointer(A.Keys) = Pointer(B.Keys)) and
+    (Pointer(A.DictValues) = Pointer(B.DictValues)) and (A.Keys <> nil) then
+    Exit(True);
   case A.Kind of
     pkString: Result := A.StringValue = B.StringValue;
     pkInt:
@@ -815,42 +841,6 @@ const
   B64Alphabet =
     'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
-function B64Value(C: Char): Integer;
-begin
-  { -1 when it is no such letter }
-  Result := Pos(C, B64Alphabet) - 1;
-end;
-
-function DecodeBase64Loose(const S: string): TByteArray;
-var
-  Clean: string;
-  I, Acc, AccBits, V: Integer;
-begin
-  Result := nil;
-  Clean := '';
-  for I := 1 to Length(S) do
-    { blanks and all others are left out }
-    if (B64Value(S[I]) >= 0) or (S[I] = '=') then
-      Clean := Clean + S[I];
-  Acc := 0;
-  AccBits := 0;
-  for I := 1 to Length(Clean) do
-  begin
-    if Clean[I] = '=' then
-      Break;
-    V := B64Value(Clean[I]);
-    { each letter holds 6 bits }
-    Acc := (Acc shl 6) or V;
-    Inc(AccBits, 6);
-    { one more byte is full }
-    if AccBits >= 8 then
-    begin
-      Dec(AccBits, 8);
-      AppendByte(Result, Byte((Acc shr AccBits) and $FF));
-    end;
-  end;
-end;
-
 function EncodeBase64Chunk(const Data: TByteArray;
   Start, Count: Integer): string;
 var
@@ -901,9 +891,9 @@ var
 begin
   A := 1;
   B := Length(S);
-  while (A <= B) and (S[A] in [' ', #9, #10, #13]) do
+  while (A <= B) and (S[A] in [' ', #9..#13]) do
     Inc(A);
-  while (B >= A) and (S[B] in [' ', #9, #10, #13]) do
+  while (B >= A) and (S[B] in [' ', #9..#13]) do
     Dec(B);
   Result := Copy(S, A, B - A + 1);
 end;
@@ -917,7 +907,8 @@ var
   Base, I, Count: Integer;
   Valid: Boolean;
 begin
-  T := TrimPyWs(Raw);
+  { digits and spaces of any script }
+  T := TrimPyWs(StringX.PythonAsciiDecimal(Raw));
   Base := 10;
   { only at the very start, as in Python }
   if (Copy(Raw, 1, 2) = '0x') or (Copy(Raw, 1, 2) = '0X') then
@@ -972,167 +963,88 @@ begin
     raise EPyOverflowError.Create(V.BigInt);
 end;
 
-function LowerAscii(const S: string): string;
-var
-  I: Integer;
-begin
-  Result := S;
-  for I := 1 to Length(Result) do
-    if (Result[I] >= 'A') and (Result[I] <= 'Z') then
-      Result[I] := Char(Ord(Result[I]) + 32);
-end;
-
+{ float(Raw) }
 function ParsePlistRealText(const Raw: string): Double;
-var
-  T, Low: string;
-  I: Integer;
-  Neg: Boolean;
-  FS: TFormatSettings;
 begin
-  T := TrimPyWs(Raw);
-  Low := LowerAscii(T);
-  Neg := False;
-  if (Low = 'inf') or (Low = 'infinity') then
-    Exit(MathX.Inf);
-  if (Low = '-inf') or (Low = '-infinity') then
-    Exit(-MathX.Inf);
-  if (Low = 'nan') or (Low = '+nan') or (Low = '-nan') then
-    Exit(MathX.NaN);
-  { as in numbers of Python }
-  T := StringReplace(T, '_', '', [rfReplaceAll]);
-  if (Length(T) > 0) and (T[1] = '+') then
-    Delete(T, 1, 1);
-  { Json wants a digit in front of the point }
-  if (Length(T) > 1) and (T[1] = '.') and
-    (T[2] >= '0') and (T[2] <= '9') then
-    T := '0' + T
-  else if (Length(T) > 2) and (T[1] = '-') and (T[2] = '.') then
-    T := '-0' + Copy(T, 2, Length(T) - 1);
-  { and one behind it }
-  if (Length(T) > 0) and (T[Length(T)] = '.') then
-    T := T + '0';
-  { JSON-grammar fast path through the exact parser }
   try
-    Result := JsonParse(T).NumberValue;
-    { JsonParse may have taken the Int64 path for pure
-      integers; that is exact for in-range values and the
-      exact float parser handles the rest, matching
-      float() bit-for-bit on both paths. }
-    Exit;
+    Result := Csv.PyFloatFromStr(Raw);
   except
-    on E: Exception do
-    begin
-      { not a form that Json knows }
-      FS := DefaultFormatSettings;
-      FS.DecimalSeparator := '.';
-      try
-        Result := StrToFloat(T, FS);
-        Exit;
-      except
-        raise EPlistError.Create(Format(
-          'could not convert string to float: %s',
-          [PyReprStr(Raw)]));
-      end;
-    end;
+    { DOWNPORT: raise -> error code }
+    on E: ECsvValueError do
+      raise EPlistError.Create(E.Message);
   end;
 end;
 
+{ _date_from_string: YYYY-MM-DDThh:mm:ssZ, where parts at the end may be
+  missing. What stands behind the Z does not count }
 function ParsePlistDateText(const Raw: string): string;
+const
+  { the character in front of each part, and its name }
+  MARKS: array[1..5] of Char = ('-', '-', 'T', ':', ':');
 var
-  Y, Mo, D, H, Mi, Se, I, P: Integer;
-  HasMo, HasD, HasH, HasMi, HasSe, IsZ: Boolean;
+  V: array[0..5] of Integer;
+  Count, P, I: Integer;
 
-  function Take2PP: Integer;
+  function Digits(N: Integer): Boolean;
+  var
+    K: Integer;
   begin
-    if (P + 1 > Length(Raw)) or (Raw[P] < '0') or
-      (Raw[P] > '9') or (Raw[P + 1] < '0') or
-      (Raw[P + 1] > '9') then
-      { -1 means that there are no two digits }
-      Exit(-1);
-    Result := (Ord(Raw[P]) - Ord('0')) * 10 +
-      (Ord(Raw[P + 1]) - Ord('0'));
-    Inc(P, 2);
+    V[Count] := 0;
+    for K := P to P + N - 1 do
+    begin
+      if (K > Length(Raw)) or not (Raw[K] in ['0'..'9']) then
+        Exit(False);
+      V[Count] := V[Count] * 10 + Ord(Raw[K]) - Ord('0');
+    end;
+    Result := True;
+    Inc(P, N);
+  end;
+
+  { the ValueError of datetime }
+  procedure Need(Ok: Boolean; const Msg: string);
+  begin
+    { DOWNPORT: raise -> error code }
+    if not Ok then
+      raise EPlistError.Create(Msg);
   end;
 
 begin
   P := 1;
-  Y := 0;
-  for I := 1 to 4 do
+  Count := 0;
+  if Digits(4) then
   begin
-    if (P > Length(Raw)) or (Raw[P] < '0') or
-      (Raw[P] > '9') then
-      raise EPlistError.Create('Invalid date string');
-    Y := Y * 10 + (Ord(Raw[P]) - Ord('0'));
-    Inc(P);
-  end;
-  { parts that are missing get the first value }
-  Mo := 1;
-  D := 1;
-  H := 0;
-  Mi := 0;
-  Se := 0;
-  HasMo := False;
-  HasD := False;
-  HasH := False;
-  HasMi := False;
-  HasSe := False;
-  { each part can only stand behind the one before }
-  if (P <= Length(Raw)) and (Raw[P] = '-') then
-  begin
-    Inc(P);
-    Mo := Take2PP;
-    if Mo < 0 then
-      raise EPlistError.Create('Invalid date string');
-    HasMo := True;
-    if (P <= Length(Raw)) and (Raw[P] = '-') then
+    Count := 1;
+    for I := 1 to 5 do
     begin
+      if Copy(Raw, P, 1) <> MARKS[I] then
+        Break;
       Inc(P);
-      D := Take2PP;
-      if D < 0 then
-        raise EPlistError.Create('Invalid date string');
-      HasD := True;
-      if (P <= Length(Raw)) and (Raw[P] = 'T') then
-      begin
-        Inc(P);
-        H := Take2PP;
-        if H < 0 then
-          raise EPlistError.Create('Invalid date string');
-        HasH := True;
-        if (P <= Length(Raw)) and (Raw[P] = ':') then
-        begin
-          Inc(P);
-          Mi := Take2PP;
-          if Mi < 0 then
-            raise EPlistError.Create('Invalid date string');
-          HasMi := True;
-          if (P <= Length(Raw)) and (Raw[P] = ':') then
-          begin
-            Inc(P);
-            Se := Take2PP;
-            if Se < 0 then
-              raise EPlistError.Create('Invalid date string');
-            HasSe := True;
-          end;
-        end;
-      end;
+      if not Digits(2) then
+        Break;
+      Inc(Count);
     end;
   end;
-  { the Z must be the last character }
-  IsZ := (P <= Length(Raw)) and (Raw[P] = 'Z') and
-    (P = Length(Raw));
-  { -1 counts as too small here, as it was seen above }
-  if not IsZ or (Mo < 1) or (Mo > 12) or (D < 1) or
-    (D > DaysInMonth(Y, Mo)) or (H > 23) or (Mi > 59) or
-    (Se > 59) or (Y < 1) then
-    raise EPlistError.Create('Invalid date string');
-  Result := Pad4(Y) + '-' + Pad2(Mo) + '-' + Pad2(D) + 'T' +
-    Pad2(H) + ':' + Pad2(Mi) + ':' + Pad2(Se) + 'Z';
-  { only so that the compiler does not warn }
-  HasMo := HasMo;
-  HasD := HasD;
-  HasH := HasH;
-  HasMi := HasMi;
-  HasSe := HasSe;
+  { DOWNPORT: raise -> error code }
+  if (Count = 0) or (Copy(Raw, P, 1) <> 'Z') then
+    raise EPyAttributeError.Create(
+      '''NoneType'' object has no attribute ''groupdict''');
+  if Count = 1 then
+    raise EPyTypeError.Create(
+      'function missing required argument ''month'' (pos 2)');
+  if Count = 2 then
+    raise EPyTypeError.Create(
+      'function missing required argument ''day'' (pos 3)');
+  for I := Count to 5 do
+    V[I] := 0;
+  Need(V[0] >= 1, Format('year %d is out of range', [V[0]]));
+  Need((V[1] >= 1) and (V[1] <= 12), 'month must be in 1..12');
+  Need((V[2] >= 1) and (V[2] <= DaysInMonth(V[0], V[1])),
+    'day is out of range for month');
+  Need(V[3] <= 23, 'hour must be in 0..23');
+  Need(V[4] <= 59, 'minute must be in 0..59');
+  Need(V[5] <= 59, 'second must be in 0..59');
+  Result := Pad4(V[0]) + '-' + Pad2(V[1]) + '-' + Pad2(V[2]) + 'T' +
+    Pad2(V[3]) + ':' + Pad2(V[4]) + ':' + Pad2(V[5]) + 'Z';
 end;
 
 { ---- XML event scanner ---- }
@@ -1151,7 +1063,6 @@ type
   private
     FText: string;
     FPos: Integer;
-    FPushback: array of TXmlEvent;
     function LineAt(Pos: Integer): Integer;
     procedure SkipTo(const Marker: string);
     function ParseName: string;
@@ -1159,15 +1070,15 @@ type
   public
     constructor Create(const Text: string);
     function NextEvent: TXmlEvent;
-    procedure PushEvent(const Ev: TXmlEvent);
   end;
 
 constructor TPlistXmlScanner.Create(const Text: string);
 begin
   inherited Create;
-  FText := Text;
+  { each kind of line end is one #10 }
+  FText := StringReplace(StringReplace(Text, #13#10, #10, [rfReplaceAll]),
+    #13, #10, [rfReplaceAll]);
   FPos := 1;
-  FPushback := nil;
 end;
 
 function TPlistXmlScanner.LineAt(Pos: Integer): Integer;
@@ -1179,13 +1090,6 @@ begin
   for I := 1 to Pos - 1 do
     if (I <= Length(FText)) and (FText[I] = #10) then
       Inc(Result);
-end;
-
-procedure TPlistXmlScanner.PushEvent(const Ev: TXmlEvent);
-begin
-  SetLength(FPushback, Length(FPushback) + 1);
-  { comes back first }
-  FPushback[High(FPushback)] := Ev;
 end;
 
 procedure TPlistXmlScanner.SkipTo(const Marker: string);
@@ -1215,7 +1119,7 @@ end;
 
 function TPlistXmlScanner.DecodeEntities(const Raw: string): string;
 var
-  I, CP, Len: Integer;
+  I, Len: Integer;
   Name: string;
 begin
   Result := '';
@@ -1245,16 +1149,11 @@ begin
       Result := Result + ''''
     else if (Length(Name) > 1) and (Name[1] = '#') then
     begin
-      CP := 0;
       { a number with base 16 }
       if (Length(Name) > 2) and ((Name[2] = 'x') or
         (Name[2] = 'X')) then
-      begin
         Result := Result + EncodeCodepoint(StrToIntDef(
-          '$' + Copy(Name, 3, Length(Name)), -1), False);
-        CP := 0;
-        CP := CP;
-      end
+          '$' + Copy(Name, 3, Length(Name)), -1), False)
       else
         Result := Result + EncodeCodepoint(StrToIntDef(
           Copy(Name, 2, Length(Name)), -1), False);
@@ -1262,7 +1161,7 @@ begin
     else
       raise EPlistError.Create(Format(
         'undefined entity: &%s;', [Name]));
-    Inc(I, Len + 1);
+    Inc(I, Len);
   end;
 end;
 
@@ -1277,13 +1176,6 @@ begin
   Result.Name := '';
   Result.Text := '';
   Result.Line := 0;
-  { one that was given back }
-  if Length(FPushback) > 0 then
-  begin
-    Result := FPushback[High(FPushback)];
-    SetLength(FPushback, Length(FPushback) - 1);
-    Exit;
-  end;
   while True do
   begin
     if FPos > Length(FText) then
@@ -1305,7 +1197,7 @@ begin
       Exit;
     end;
     StartPos := FPos;
-    Rest := Copy(FText, FPos, Length(FText) - FPos + 1);
+    Rest := Copy(FText, FPos, 9);
     { a comment }
     if Copy(Rest, 1, 4) = '<!--' then
     begin
@@ -1419,224 +1311,298 @@ begin
   end;
 end;
 
-{ ---- XML recursive parser ---- }
+{ ---- _PlistParser ---- }
 
-function NextNonText(Scan: TPlistXmlScanner): TXmlEvent;
+type
+  { a container that is not finished, and the key under which it goes into
+    the one around it }
+  TOpenContainer = record
+    Value: TPlistValue;
+    Key: string;
+    HasKey: Boolean;
+  end;
+
+  TPlistParser = class
+  private
+    FExpat: TExpatParser;
+    { the line for the messages, when the own scanner reads }
+    FLine: Int64;
+    FStack: array of TOpenContainer;
+    FDepth: Integer;
+    { current_key, which may be None }
+    FKey: string;
+    FHasKey: Boolean;
+    FRoot: TPlistValue;
+    FData: string;
+    function Line: Int64;
+    procedure Fail(const Fmt: string);
+    procedure CheckPlace;
+    procedure Attach(const Value: TPlistValue; const Key: string;
+      HasKey: Boolean);
+    procedure AddObject(const Value: TPlistValue);
+    function GetData: string;
+    procedure BeginContainer(const Value: TPlistValue);
+    procedure EndContainer;
+    procedure EndKey;
+    procedure HandleEntityDecl(const EntityName: TXmlStr;
+      IsParameterEntity: Integer; const Value, Base, SystemId, PublicId,
+      NotationName: TXmlStr);
+    procedure HandleBeginElement(const Element: string;
+      const Attrs: TStringArray);
+    procedure HandleEndElement(const Element: string);
+    procedure HandleData(const Data: string);
+    procedure Scan(const Text: string);
+  public
+    { Source is bytes, or a text in UTF-8 whatever its head says }
+    function Parse(const Source: RawByteString; IsText: Boolean): TPlistValue;
+  end;
+
+function TPlistParser.Line: Int64;
 begin
-  Result := Scan.NextEvent;
-  { text between the elements has no meaning }
-  while Result.Kind = xeText do
-    Result := Scan.NextEvent;
+  if FExpat <> nil then
+    Result := FExpat.CurrentLineNumber
+  else
+    Result := FLine;
 end;
 
-function CollectText(Scan: TPlistXmlScanner;
-  const EndName: string; EndLine: Integer): string;
-var
-  Ev: TXmlEvent;
+procedure TPlistParser.Fail(const Fmt: string);
 begin
-  Result := '';
-  while True do
+  { DOWNPORT: raise -> error code }
+  raise EPlistError.CreateFmt(Fmt, [Line]);
+end;
+
+procedure TPlistParser.HandleEntityDecl(const EntityName: TXmlStr;
+  IsParameterEntity: Integer; const Value, Base, SystemId, PublicId,
+  NotationName: TXmlStr);
+begin
+  { DOWNPORT: raise -> error code }
+  raise EPlistError.Create(
+    'XML entity declarations are not supported in plist files');
+end;
+
+procedure TPlistParser.HandleBeginElement(const Element: string;
+  const Attrs: TStringArray);
+begin
+  FData := '';
+  if Element = 'dict' then
+    BeginContainer(PlistDict)
+  else if Element = 'array' then
+    BeginContainer(PlistArray);
+end;
+
+{ an element without a meaning is passed over }
+procedure TPlistParser.HandleEndElement(const Element: string);
+begin
+  case Element of
+    'dict':
+      begin
+        { an empty key does not count here, as in Python }
+        if FHasKey and (FKey <> '') then
+          Fail('missing value for key ''' +
+            StringReplace(FKey, '%', '%%', [rfReplaceAll]) + ''' at line %d');
+        EndContainer;
+      end;
+    'array': EndContainer;
+    'key': EndKey;
+    'true': AddObject(PlistBool(True));
+    'false': AddObject(PlistBool(False));
+    'integer': AddObject(ParsePlistIntText(GetData));
+    'real': AddObject(PlistFloat(ParsePlistRealText(GetData)));
+    'string': AddObject(PlistString(GetData));
+    'data':
+      try
+        AddObject(PlistData(Binascii.A2bBase64(GetData)));
+      except
+        { DOWNPORT: raise -> error code }
+        on E: EBinasciiValueError do
+          raise EPlistError.Create(E.Message);
+      end;
+    'date': AddObject(PlistDate(ParsePlistDateText(GetData)));
+  end;
+end;
+
+procedure TPlistParser.HandleData(const Data: string);
+begin
+  FData := FData + Data;
+end;
+
+function TPlistParser.GetData: string;
+begin
+  Result := FData;
+  FData := '';
+end;
+
+{ the checks of add_object }
+procedure TPlistParser.CheckPlace;
+begin
+  if FHasKey then
   begin
-    Ev := Scan.NextEvent;
-    case Ev.Kind of
-      { can come in several parts }
-      xeText: Result := Result + Ev.Text;
-      xeEnd:
-        if Ev.Name = EndName then
-          Exit
-        else
-          raise EPlistError.Create(Format(
-            'unexpected element at line %d', [Ev.Line]));
-      xeEof:
-        raise EPlistError.Create('Invalid file');
-    else
-      raise EPlistError.Create(Format(
-        'unexpected element at line %d', [Ev.Line]));
+    { DOWNPORT: raise -> error code }
+    if FDepth = 0 then
+      raise EPyIndexError.Create('list index out of range');
+    if FStack[FDepth - 1].Value.Kind <> pkDict then
+      Fail('unexpected element at line %d');
+  end
+  else if (FDepth > 0) and (FStack[FDepth - 1].Value.Kind <> pkArray) then
+    Fail('unexpected element at line %d');
+end;
+
+procedure TPlistParser.Attach(const Value: TPlistValue; const Key: string;
+  HasKey: Boolean);
+begin
+  if HasKey then
+    PlistDictSet(FStack[FDepth - 1].Value, Key, Value)
+  else if FDepth = 0 then
+    { this is the root object }
+    FRoot := Value
+  else
+    PlistArrayAppend(FStack[FDepth - 1].Value, Value);
+end;
+
+procedure TPlistParser.AddObject(const Value: TPlistValue);
+begin
+  CheckPlace;
+  Attach(Value, FKey, FHasKey);
+  FHasKey := False;
+end;
+
+{ a record is a copy, so a container goes into its place when it is full }
+procedure TPlistParser.BeginContainer(const Value: TPlistValue);
+begin
+  CheckPlace;
+  if FDepth = Length(FStack) then
+    SetLength(FStack, 2 * FDepth + 8);
+  FStack[FDepth].Value := Value;
+  FStack[FDepth].Key := FKey;
+  FStack[FDepth].HasKey := FHasKey;
+  Inc(FDepth);
+  FHasKey := False;
+end;
+
+procedure TPlistParser.EndContainer;
+begin
+  Dec(FDepth);
+  Attach(FStack[FDepth].Value, FStack[FDepth].Key, FStack[FDepth].HasKey);
+  { free its memory }
+  FStack[FDepth].Value := BlankValue;
+end;
+
+procedure TPlistParser.EndKey;
+begin
+  if not (FHasKey and (FKey <> '')) then
+  begin
+    { DOWNPORT: raise -> error code }
+    if FDepth = 0 then
+      raise EPyIndexError.Create('list index out of range');
+    if FStack[FDepth - 1].Value.Kind = pkDict then
+    begin
+      FKey := GetData;
+      FHasKey := True;
+      Exit;
     end;
   end;
-  { only so that the compiler does not warn }
-  EndLine := EndLine;
+  Fail('unexpected key at line %d');
 end;
 
-function ParsePlistValueFromEvent(Scan: TPlistXmlScanner;
-  First: TXmlEvent): TPlistValue; forward;
-
-function ParsePlistValue(Scan: TPlistXmlScanner): TPlistValue;
+{ reads the text without Expat }
+procedure TPlistParser.Scan(const Text: string);
 var
+  Scanner: TPlistXmlScanner;
   Ev: TXmlEvent;
+  Names: TStringList;
+  Seen: Boolean;
 begin
-  Ev := NextNonText(Scan);
-  if Ev.Kind = xeEof then
-    raise EPlistError.Create('Invalid file');
-  if Ev.Kind = xeEnd then
-    raise EPlistError.Create(Format(
-      'unexpected element at line %d', [Ev.Line]));
-  Result := ParsePlistValueFromEvent(Scan, Ev);
-end;
-
-function ParsePlistValueFromEvent(Scan: TPlistXmlScanner;
-  First: TXmlEvent): TPlistValue;
-var
-  Ev: TXmlEvent;
-  KeyText, Raw: string;
-  Item: TPlistValue;
-  SelfClosed: Boolean;
-begin
-  { like <true/> }
-  SelfClosed := First.Kind = xeSelfClose;
-  if SelfClosed or (First.Kind = xeStart) then
-  begin
-    if First.Name = 'dict' then
-    begin
-      Result := PlistDict;
-      if SelfClosed then
-        Exit;
-      while True do
-      begin
-        { first the key }
-        Ev := NextNonText(Scan);
-        if Ev.Kind = xeEnd then
-        begin
-          if Ev.Name = 'dict' then
-            Exit
-          else
-            raise EPlistError.Create(Format(
-              'unexpected element at line %d', [Ev.Line]));
-        end;
-        if Ev.Kind = xeEof then
-          raise EPlistError.Create('Invalid file');
-        if Ev.Name <> 'key' then
-          raise EPlistError.Create(Format(
-            'unexpected element at line %d', [Ev.Line]));
-        if Ev.Kind = xeSelfClose then
-          KeyText := ''
-        else
-          KeyText := CollectText(Scan, 'key', Ev.Line);
-        { then the value }
-        Ev := NextNonText(Scan);
-        if (Ev.Kind = xeEnd) and (Ev.Name = 'dict') then
-          raise EPlistError.Create(Format(
-            'missing value for key ''%s'' at line %d',
-            [KeyText, Ev.Line]));
-        if Ev.Kind = xeEof then
-          raise EPlistError.Create('Invalid file');
-        Item := ParsePlistValueFromEvent(Scan, Ev);
-        PlistDictSet(Result, KeyText, Item);
-      end;
-    end
-    else if First.Name = 'array' then
-    begin
-      Result := PlistArray;
-      { it has no end tag of its own }
-      if SelfClosed then
-        Exit;
-      while True do
-      begin
-        Ev := NextNonText(Scan);
-        if Ev.Kind = xeEnd then
-        begin
-          if Ev.Name = 'array' then
-            Exit
-          else
-            raise EPlistError.Create(Format(
-              'unexpected element at line %d', [Ev.Line]));
-        end;
-        if Ev.Kind = xeEof then
-          raise EPlistError.Create('Invalid file');
-        Item := ParsePlistValueFromEvent(Scan, Ev);
-        PlistArrayAppend(Result, Item);
-      end;
-    end
-    else if First.Name = 'string' then
-    begin
-      if SelfClosed then
-        Result := PlistString('')
-      else
-        Result := PlistString(CollectText(Scan, 'string', First.Line));
-    end
-    else if First.Name = 'integer' then
-    begin
-      if SelfClosed then
-        Raw := ''
-      else
-        Raw := CollectText(Scan, 'integer', First.Line);
-      Result := ParsePlistIntText(Raw);
-    end
-    else if First.Name = 'real' then
-    begin
-      if SelfClosed then
-        Raw := ''
-      else
-        Raw := CollectText(Scan, 'real', First.Line);
-      Result := PlistFloat(ParsePlistRealText(Raw));
-    end
-    else if First.Name = 'data' then
-    begin
-      if SelfClosed then
-        Raw := ''
-      else
-        Raw := CollectText(Scan, 'data', First.Line);
-      Result := PlistData(DecodeBase64Loose(Raw));
-    end
-    else if First.Name = 'date' then
-    begin
-      if SelfClosed then
-        Raw := ''
-      else
-        Raw := CollectText(Scan, 'date', First.Line);
-      Result := PlistDate(ParsePlistDateText(Raw));
-    end
-    else if First.Name = 'true' then
-    begin
-      if not SelfClosed then
-        CollectText(Scan, 'true', First.Line);
-      Result := PlistBool(True);
-    end
-    else if First.Name = 'false' then
-    begin
-      if not SelfClosed then
-        CollectText(Scan, 'false', First.Line);
-      Result := PlistBool(False);
-    end
-    else
-      raise EPlistError.Create(Format(
-        'unexpected element at line %d', [First.Line]));
-  end
-  else
-    raise EPlistError.Create('Invalid file');
-end;
-
-function ParsePlistXmlText(const Text: string): TPlistValue;
-var
-  Scan: TPlistXmlScanner;
-  Ev: TXmlEvent;
-begin
-  Scan := TPlistXmlScanner.Create(Text);
+  Seen := False;
+  Names := TStringList.Create;
+  Scanner := TPlistXmlScanner.Create(Text);
   try
-    Ev := NextNonText(Scan);
-    if Ev.Kind = xeEof then
-      raise EPlistError.Create('Invalid file');
-    if (Ev.Kind = xeEnd) then
-      raise EPlistError.Create('Invalid file');
-    { usually all stands in it }
-    if Ev.Name = 'plist' then
-    begin
-      if Ev.Kind = xeSelfClose then
-      begin
-        Result := PlistNull;
-        Exit;
+    repeat
+      Ev := Scanner.NextEvent;
+      FLine := Ev.Line;
+      case Ev.Kind of
+        xeStart, xeSelfClose:
+          begin
+            { DOWNPORT: raise -> error code }
+            if Seen and (Names.Count = 0) then
+              raise EPlistError.Create('Invalid file');
+            Seen := True;
+            HandleBeginElement(Ev.Name, nil);
+            if Ev.Kind = xeSelfClose then
+              HandleEndElement(Ev.Name)
+            else
+              Names.Add(Ev.Name);
+          end;
+        xeEnd:
+          begin
+            if (Names.Count = 0) or (Names[Names.Count - 1] <> Ev.Name) then
+              raise EPlistError.Create('Invalid file');
+            Names.Delete(Names.Count - 1);
+            HandleEndElement(Ev.Name);
+          end;
+        xeText:
+          if Names.Count > 0 then
+            HandleData(Ev.Text)
+          else if TrimPyWs(Ev.Text) <> '' then
+            raise EPlistError.Create('Invalid file');
       end;
-      Result := ParsePlistValue(Scan);
-      { nothing may follow the value }
-      Ev := NextNonText(Scan);
-      if (Ev.Kind <> xeEnd) or (Ev.Name <> 'plist') then
-        raise EPlistError.Create('Invalid file');
-    end
-    else
-      { a value alone is good too }
-      Result := ParsePlistValueFromEvent(Scan, Ev);
+    until Ev.Kind = xeEof;
+    if (Names.Count > 0) or not Seen then
+      raise EPlistError.Create('Invalid file');
   finally
-    Scan.Free;
+    Scanner.Free;
+    Names.Free;
+  end;
+end;
+
+function DecodeMaybeUtf16(const Data: TByteArray): string; forward;
+
+function TPlistParser.Parse(const Source: RawByteString;
+  IsText: Boolean): TPlistValue;
+begin
+  FRoot := PlistNull;
+  FStack := nil;
+  FDepth := 0;
+  FHasKey := False;
+  try
+    FExpat := Expat.ParserCreate;
+  except
+    { no such library on this machine }
+    on E: EPyImportError do
+      FExpat := nil;
+  end;
+  if FExpat = nil then
+  begin
+    if IsText then
+      Scan(Source)
+    else
+      Scan(DecodeMaybeUtf16(StringToBytes(Source)));
+    Exit(FRoot);
+  end;
+  try
+    FExpat.StartElementHandler := @HandleBeginElement;
+    FExpat.EndElementHandler := @HandleEndElement;
+    FExpat.CharacterDataHandler := @HandleData;
+    FExpat.EntityDeclHandler := @HandleEntityDecl;
+    if IsText then
+      FExpat.Parse(Source, True)
+    else
+      FExpat.ParseBytes(Source, True);
+  finally
+    FreeAndNil(FExpat);
+  end;
+  Result := FRoot;
+end;
+
+function ParsePlistXml(const Source: RawByteString;
+  IsText: Boolean): TPlistValue;
+var
+  Parser: TPlistParser;
+begin
+  Parser := TPlistParser.Create;
+  try
+    Result := Parser.Parse(Source, IsText);
+  finally
+    Parser.Free;
   end;
 end;
 
@@ -1823,25 +1789,12 @@ type
 
 var
   FlatList: TFlatArray;
-  FlatKeys: TStringArray;
-  FlatRefNums: array of Integer;
+  { the numbers of the scalars, by ScalarKey }
+  FlatTable: TFPDataHashTable;
+  { the numbers of the objects with an Ident }
+  FlatIdents: TFPDataHashTable;
   FlatSortKeys: Boolean;
   NanCounter: Integer;
-
-function UInt64ToStr(V: UInt64): string;
-var
-  Digits: string;
-begin
-  if V = 0 then
-    Exit('0');
-  Digits := '';
-  while V > 0 do
-  begin
-    Digits := Char(Ord('0') + Integer(V mod 10)) + Digits;
-    V := V div 10;
-  end;
-  Result := Digits;
-end;
 
 function ScalarKey(const V: TPlistValue;
   out IsScalar: Boolean): string;
@@ -1891,8 +1844,6 @@ begin
       else
         Result := 'T' + V.DateValue;
     end;
-    pkUID:
-      Result := 'U' + UInt64ToStr(V.UIDValue);
     pkNull:
       Result := 'N';
   else
@@ -1901,14 +1852,13 @@ begin
 end;
 
 
-function FindScalarRef(const Key: string): Integer;
+{ the number under Key in one of the tables, or -1 }
+function FindRef(Table: TFPDataHashTable; const Key: string): Integer;
 var
-  I: Integer;
+  P: Pointer;
 begin
-  Result := -1;
-  for I := 0 to High(FlatKeys) do
-    if FlatKeys[I] = Key then
-      Exit(I);
+  P := Table.Items[Key];
+  Result := Integer(PtrUInt(P)) - 1;
 end;
 
 function FlattenValue(const V: TPlistValue): Integer;
@@ -1923,20 +1873,25 @@ begin
   if IsScalar then
   begin
     { each value is written only once }
-    Idx := FindScalarRef(Key);
+    Idx := FindRef(FlatTable, Key);
     if Idx >= 0 then
       Exit(Idx);
+    FlatTable.Add(Key, Pointer(PtrUInt(Length(FlatList) + 1)));
+  end
+  else if V.Ident <> 0 then
+  begin
+    { so is an object, unless one of its copies has been changed }
+    Key := IntToStr(V.Ident);
+    Idx := FindRef(FlatIdents, Key);
+    if (Idx >= 0) and PlistEqual(FlatList[Idx].Val, V) then
+      Exit(Idx);
+    FlatIdents.Items[Key] := Pointer(PtrUInt(Length(FlatList) + 1));
   end;
   { its place comes before those of its parts }
   Result := Length(FlatList);
   SetLength(FlatList, Result + 1);
-  SetLength(FlatKeys, Result + 1);
   FlatList[Result].Val := V;
   FlatList[Result].ChildRefs := nil;
-  if IsScalar then
-    FlatKeys[Result] := Key
-  else
-    FlatKeys[Result] := '';
   if V.Kind = pkDict then
   begin
     Order := SortedKeyIndices(V, FlatSortKeys);
@@ -2029,11 +1984,17 @@ begin
     Exit;
   end;
   FlatList := nil;
-  FlatKeys := nil;
   FlatSortKeys := SortKeys;
   NanCounter := 0;
   { give each object a number }
-  TopObject := FlattenValue(V);
+  FlatTable := TFPDataHashTable.Create;
+  FlatIdents := TFPDataHashTable.Create;
+  try
+    TopObject := FlattenValue(V);
+  finally
+    FreeAndNil(FlatTable);
+    FreeAndNil(FlatIdents);
+  end;
   RefSize := CountToSize(UInt64(Length(FlatList)));
   SetLength(Offsets, Length(FlatList));
   Result := nil;
@@ -2202,6 +2163,8 @@ var
   BinState: array of Integer; { 0 unread, 1 reading, 2 done }
   BinNumObjects: UInt64;
   BinRefSize: Integer;
+  { the last Ident given }
+  LastIdent: Int64 = 0;
 
 function BinInvalid: EPlistError;
 begin
@@ -2222,17 +2185,19 @@ begin
     Result[I] := BinData[Pos + I];
 end;
 
+{ a number of Count bytes. More than 8 count only if the first ones are 0; no
+  valid offset, reference or UID is as large as that }
 function BinReadUIntBE(Pos: Integer; Count: Integer): UInt64;
 var
   I: Integer;
 begin
   Result := 0;
-  { more do not fit }
-  if Count > 8 then
+  { DOWNPORT: raise -> error code }
+  if (Pos < 0) or (Count < 0) or (Count > Length(BinData) - Pos) then
     raise BinInvalid;
   for I := 0 to Count - 1 do
   begin
-    if (Pos + I < 0) or (Pos + I >= Length(BinData)) then
+    if Result >= UInt64(1) shl 56 then
       raise BinInvalid;
     Result := (Result shl 8) or BinData[Pos + I];
   end;
@@ -2259,19 +2224,49 @@ end;
 
 function BinReadObject(Ref: Integer): TPlistValue; forward;
 
+{ the number of an object, which must exist }
+function BinRefOf(V: UInt64): Integer;
+begin
+  { DOWNPORT: raise -> error code }
+  if V >= BinNumObjects then
+    raise BinInvalid;
+  Result := Integer(V);
+end;
+
 function BinReadRefs(Pos: Integer; Count: UInt64;
   out Refs: TIntArray): Integer;
 var
   I: Integer;
 begin
-  { far too many, so the file is broken }
-  if Count > 100000000 then
+  { more than there is, so the file is broken. Python does not take the size
+    0 even when there is nothing to read }
+  if (BinRefSize = 0) or
+    (Count > UInt64((Length(BinData) - Pos) div BinRefSize)) then
     raise BinInvalid;
   SetLength(Refs, Integer(Count));
   for I := 0 to Integer(Count) - 1 do
-    Refs[I] := Integer(BinReadUIntBE(
+    Refs[I] := BinRefOf(BinReadUIntBE(
       Pos + I * BinRefSize, BinRefSize));
   Result := Pos + Integer(Count) * BinRefSize;
+end;
+
+{ datetime(2001, 1, 1) + timedelta(seconds=F), in microseconds from 1970 }
+function DateOfSeconds(F: Double): Int64;
+const
+  FIRST: Int64 = -62135596800;
+  LAST: Int64 = 253402300799;
+  FROM_2001: Int64 = 978307200;
+var
+  Whole: Int64;
+begin
+  { DOWNPORT: raise -> error code }
+  if MathX.IsNaN(F) or (Abs(F) > 1e12) then
+    raise BinInvalid;
+  Whole := MathX.Trunc(F);
+  { the part behind the point alone keeps all its digits }
+  Result := Round((F - Whole) * 1e6) + (Whole + FROM_2001) * 1000000;
+  if (Result < FIRST * 1000000) or (Result >= (LAST + 1) * 1000000) then
+    raise BinInvalid;
 end;
 
 function BinReadObject(Ref: Integer): TPlistValue;
@@ -2280,14 +2275,12 @@ var
   Size, UV: UInt64;
   B: TBigNum;
   Raw: TByteArray;
-  KeyRefs, ValRefs: array of Integer;
+  KeyRefs, ValRefs: TIntArray;
   KeyVal, ItemVal: TPlistValue;
   F: Double;
   FSingle: Single;
   SingleBits: UInt32;
   Bits: UInt64;
-  Micros, UnixMicros: Int64;
-  SignedVal: Int64;
 begin
   if (Ref < 0) or (UInt64(Ref) >= BinNumObjects) then
     raise BinInvalid;
@@ -2297,11 +2290,11 @@ begin
   { it holds itself }
   if BinState[Ref] = 1 then
     raise EPlistError.Create(
-      'cyclic object reference in binary plist (documented subset)');
+      'the binary plist has a container that holds itself');
   BinState[Ref] := 1;
-  Offset := Integer(BinOffsets[Ref]);
-  if (Offset < 0) or (Offset >= Length(BinData)) then
+  if BinOffsets[Ref] >= UInt64(Length(BinData)) then
     raise BinInvalid;
+  Offset := Integer(BinOffsets[Ref]);
   Pos := Offset;
   Token := BinData[Pos];
   Inc(Pos);
@@ -2348,9 +2341,7 @@ begin
     begin
       Bits := BinReadUIntBE(Pos, 8);
       Move(Bits, F, SizeOf(F));
-      Micros := Round(F * 1000000.0);
-      UnixMicros := Micros + Int64(978307200) * 1000000;
-      Result := PlistDate(UnixMicrosToDateText(UnixMicros));
+      Result := PlistDate(UnixMicrosToDateText(DateOfSeconds(F)));
     end
     { bytes }
     else if TokenH = $40 then
@@ -2380,14 +2371,13 @@ begin
       if Size > UInt64(Length(BinData) div 2) then
         raise BinInvalid;
       Raw := BinReadBytes(Pos, Integer(Size) * 2);
-      Result := PlistString(Utf16BEToUtf8(Raw));
+      Result := PlistString(Utf16BEToUtf8(Raw, True));
     end
     { a UID }
     else if TokenH = $80 then
     begin
-      NBytes := 1 + TokenL;
-      if NBytes > 8 then
-        raise BinInvalid;
+      { a file that ends too early gives fewer bytes }
+      NBytes := Min(1 + TokenL, Length(BinData) - Pos);
       UV := BinReadUIntBE(Pos, NBytes);
       Result := PlistUID(UV);
     end
@@ -2428,6 +2418,11 @@ begin
     else
       raise BinInvalid;
   end;
+  if Result.Kind in [pkArray, pkDict, pkUID] then
+  begin
+    Inc(LastIdent);
+    Result.Ident := LastIdent;
+  end;
   BinObjects[Ref] := Result;
   BinState[Ref] := 2;
 end;
@@ -2437,10 +2432,8 @@ var
   TrailerPos, OffsetSize, TopObject, I: Integer;
   OffsetTableOffset, NumObjects: UInt64;
 begin
-  { the head, an object and the end of the file need this much }
-  if Length(Data) < 40 then
-    raise BinInvalid;
-  if BytesToString(Copy(Data, 0, 8)) <> 'bplist00' then
+  { the end of the file; Python does not look at its head here }
+  if Length(Data) < 32 then
     raise BinInvalid;
   BinData := Data;
   { the last 32 bytes say how to read the rest }
@@ -2448,14 +2441,16 @@ begin
   OffsetSize := Data[TrailerPos + 6];
   BinRefSize := Data[TrailerPos + 7];
   NumObjects := BinReadUIntBE(TrailerPos + 8, 8);
-  TopObject := Integer(BinReadUIntBE(TrailerPos + 16, 8));
   OffsetTableOffset := BinReadUIntBE(TrailerPos + 24, 8);
   { each object needs at least one byte }
   if NumObjects > UInt64(Length(Data)) then
     raise BinInvalid;
   BinNumObjects := NumObjects;
-  if OffsetSize = 0 then
+  if (OffsetSize = 0) or (OffsetTableOffset > UInt64(Length(Data))) or
+    (NumObjects > (UInt64(Length(Data)) - OffsetTableOffset) div
+    UInt64(OffsetSize)) then
     raise BinInvalid;
+  TopObject := BinRefOf(BinReadUIntBE(TrailerPos + 16, 8));
   SetLength(BinOffsets, Integer(NumObjects));
   { where each object starts }
   for I := 0 to Integer(NumObjects) - 1 do
@@ -2471,39 +2466,30 @@ end;
 
 { ---- format detection / public load ---- }
 
+{ _is_fmt_xml }
 function IsXmlPlistData(const Data: TByteArray): Boolean;
+const
+  STARTS: array[0..1] of string = ('<?xml', '<plist');
 var
-  S: string;
+  Head, Start, Wide: string;
+  C: Char;
 begin
-  if Length(Data) >= 5 then
+  Head := BytesToString(Copy(Data, 0, 32));
+  for Start in STARTS do
   begin
-    S := BytesToString(Copy(Data, 0, Min(5, Length(Data))));
-    if (Copy(S, 1, 5) = '<?xml') or (Copy(S, 1, 6) = '<plist') then
+    { as it is, behind the mark of UTF-8, or in UTF-16 behind its mark }
+    if (Copy(Head, 1, Length(Start)) = Start) or
+      (Copy(Head, 1, Length(Start) + 3) = #$EF#$BB#$BF + Start) then
       Exit(True);
-  end;
-  if Length(Data) >= 6 then
-  begin
-    S := BytesToString(Copy(Data, 0, 6));
-    if Copy(S, 1, 6) = '<plist' then
+    Wide := #$FE#$FF;
+    for C in Start do
+      Wide := Wide + #0 + C;
+    if Copy(Head, 1, Length(Wide)) = Wide then
       Exit(True);
-  end;
-  { BOM-prefixed variants }
-  if (Length(Data) >= 3) and (Data[0] = $EF) and
-    (Data[1] = $BB) and (Data[2] = $BF) then
-  begin
-    if Length(Data) > 3 then
-    begin
-      S := BytesToString(Copy(Data, 3, Min(6, Length(Data) - 3)));
-      Result := (Copy(S, 1, 5) = '<?xml') or
-        (Copy(S, 1, 6) = '<plist');
-      Exit;
-    end;
-  end;
-  if Length(Data) >= 4 then
-  begin
-    { the marks of UTF-16 }
-    if ((Data[0] = $FE) and (Data[1] = $FF)) or
-      ((Data[0] = $FF) and (Data[1] = $FE)) then
+    Wide := #$FF#$FE;
+    for C in Start do
+      Wide := Wide + C + #0;
+    if Copy(Head, 1, Length(Wide)) = Wide then
       Exit(True);
   end;
   Result := False;
@@ -2541,32 +2527,50 @@ begin
   Result := BytesToString(StripUtf8Bom(Data));
 end;
 
-function PlistLoadFromBytes(const Data: TByteArray): TPlistValue;
+function PlistLoadFromBytes(const Data: TByteArray;
+  Fmt: TPlistFormat): TPlistValue;
 begin
-  { the head tells the form }
-  if (Length(Data) >= 8) and
-    (BytesToString(Copy(Data, 0, 8)) = 'bplist00') then
-    Exit(ParsePlistBinary(Data));
-  if IsXmlPlistData(Data) then
-    Exit(ParsePlistXmlText(DecodeMaybeUtf16(Data)));
-  raise BinInvalid;
+  if Fmt = pfAuto then
+  begin
+    { the head tells the form }
+    if IsXmlPlistData(Data) then
+      Fmt := pfXml
+    else if (Length(Data) >= 8) and
+      (BytesToString(Copy(Data, 0, 8)) = 'bplist00') then
+      Fmt := pfBinary
+    else
+      { DOWNPORT: raise -> error code }
+      raise BinInvalid;
+  end;
+  if Fmt = pfXml then
+    Exit(ParsePlistXml(BytesToString(Data), False));
+  try
+    Result := ParsePlistBinary(Data);
+  finally
+    BinData := nil;
+    BinOffsets := nil;
+    BinObjects := nil;
+    BinState := nil;
+  end;
 end;
 
 function PlistLoadFromText(const XML: string): TPlistValue;
 begin
-  Result := ParsePlistXmlText(XML);
+  Result := ParsePlistXml(XML, True);
 end;
 
-function PlistLoadFromFile(const FileName: string): TPlistValue;
+function PlistLoadFromFile(const FileName: string;
+  Fmt: TPlistFormat): TPlistValue;
 var
   Data: TByteArray;
 begin
   if not FileExists(FileName) then
+    { DOWNPORT: raise -> error code }
     raise EPlistError.Create(Format(
       '[Errno 2] No such file or directory: ''%s''',
       [FileName]));
   Data := ReadWholeFileBytes(FileName);
-  Result := PlistLoadFromBytes(Data);
+  Result := PlistLoadFromBytes(Data, Fmt);
 end;
 
 procedure PlistDumpToFile(const V: TPlistValue;

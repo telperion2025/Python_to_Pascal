@@ -1783,6 +1783,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   nested blocks. New are the units CodecStreams (the streams of codecs),
   OsNt (what os has on Windows only) and Wmi. OsPosix has posix_spawn.
 
+- **dbm, io, plistlib, re, socket and threading** (2026-12-27), against
+  CPython 3.12.13: complete now. New are the units DbmGnu, DbmNdbm and
+  DbmLib, the console of Windows in PyIO, the address families of SocketX
+  and the flag LOCALE of Re.
+
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

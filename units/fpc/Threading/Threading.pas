@@ -57,14 +57,20 @@ unit Threading;
   - ident and native_id are 0 while Python has None. get_native_id is
     gettid() on Linux and the thread id elsewhere.
   - local stores TJsonValue attributes (GetAttr/SetAttr/DelAttr/
-    HasAttr); subclasses with __init__ are not supported.
+    HasAttr); the __init__ of a subclass is the method InitThread.
   - Thread objects are freed by their owner after the thread ends;
     freeing waits for the thread. _DummyThread objects belong to the
     unit. _shutdown runs in the unit's finalization.
-  - Not ported: settrace/setprofile and their _all_threads and get
-    variants (no interpreter tracing), the deprecated camelCase
-    aliases, _at_fork_reinit, _dangling. ThreadingAfterFork has to be
-    called by hand.
+  - After a fork made with Os, its child has cleaned up by itself
+    (_after_fork). A program that calls fpFork without Os calls
+    ThreadingAfterFork in the child. The thread that goes on has its
+    new native_id, where Python 3.12 keeps the old one.
+  - Pascal does not tell isSet from is_set, notifyAll from notify_all,
+    currentThread from current_thread or activeCount from
+    active_count, so these old names are there without the warning
+    that Python gives. GetName, SetName, IsDaemon and SetDaemon warn.
+  - settrace, setprofile and their variants have no use without an
+    interpreter to trace, and are not there.
   - Programs using this unit must list cthreads first in their uses
     clause on UNIX (FPC requirement). }
 
@@ -103,6 +109,8 @@ type
     function Acquire(Blocking: Boolean = True; Timeout: Double = -1): Boolean;
     procedure Release;
     function Locked: Boolean;
+    { _at_fork_reinit(): free, whoever held it. For the child of a fork }
+    procedure AtForkReinit;
     function Repr: string;
   end;
 
@@ -126,6 +134,7 @@ type
     function ReleaseSave: TThrRLockState;
     function IsOwned: Boolean;
     function RecursionCount: QWord;
+    procedure AtForkReinit;
     function Repr: string;
   end;
 
@@ -152,6 +161,7 @@ type
     procedure Notify(N: Int64 = 1);
     procedure NotifyAll;
     function WaiterCount: Integer;
+    procedure AtForkReinit;
     function Repr: string;
     property Lock: TObject read FLock;
   end;
@@ -190,6 +200,7 @@ type
     procedure SetEvent;
     procedure Clear;
     function Wait(Timeout: Double = THR_NONE): Boolean;
+    procedure AtForkReinit;
     function Repr: string;
   end;
 
@@ -241,6 +252,7 @@ type
   public
     constructor CreateFor(AOwner: TThrThread; AStackSize: SizeUInt);
     procedure WaitFor;
+    procedure Forget;
     destructor Destroy; override;
   end;
 
@@ -269,8 +281,8 @@ type
     FRunner: TThrRunner;
     procedure Init(const AName: string; ADaemon: TThrDaemon;
       const ATargetName: string; HasTarget: Boolean);
-    procedure SetName(const AName: string);
-    procedure SetDaemon(ADaemon: Boolean);
+    procedure PutName(const AName: string);
+    procedure PutDaemon(ADaemon: Boolean);
     procedure Bootstrap;
     procedure BootstrapInner;
     procedure InvokeExceptHook(E: TObject);
@@ -281,6 +293,7 @@ type
     procedure Stop; virtual;
     procedure Delete;
     procedure WaitForTStateLock(Block: Boolean = True; Timeout: Double = -1);
+    procedure ResetInternalLocks(Alive: Boolean);
     function PyClassName: string; virtual;
   public
     { Thread() for subclasses that override Run }
@@ -297,8 +310,13 @@ type
     procedure Run; virtual;
     procedure Join(Timeout: Double = THR_NONE); virtual;
     function IsAlive: Boolean; virtual;
-    property Name: string read FName write SetName;
-    property Daemon: Boolean read FDaemonic write SetDaemon;
+    { the old names for Name and Daemon, each with a DeprecationWarning }
+    function GetName: string;
+    procedure SetName(const AName: string);
+    function IsDaemon: Boolean;
+    procedure SetDaemon(ADaemon: Boolean);
+    property Name: string read FName write PutName;
+    property Daemon: Boolean read FDaemonic write PutDaemon;
     property Ident: QWord read FIdent;
     property NativeId: Int64 read FNativeId;
   end;
@@ -347,9 +365,17 @@ type
     FValues: array of array of TJsonValue;
     function Slot(AddIt: Boolean): Integer;
     procedure Drop(AIdent: QWord);
+    procedure EnsureInit;
+  protected
+    { __init__ of a subclass: runs in each thread before its first use of
+      the object, and in the thread that makes the object at once. If it
+      raises, the thread has no attributes, and its next use tries again }
+    procedure InitThread; virtual;
+    function PyClassName: string; virtual;
   public
     constructor Create;
     destructor Destroy; override;
+    procedure AfterConstruction; override;
     function GetAttr(const AName: string): TJsonValue;
     procedure SetAttr(const AName: string; const V: TJsonValue);
     procedure DelAttr(const AName: string);
@@ -374,7 +400,8 @@ function ThreadingStackSize(Size: Int64): Int64; overload;
 procedure ThreadingDefaultExceptHook(const Args: TThrExceptHookArgs);
 procedure ThreadingRegisterAtExit(Proc: TThrTarget);
 { _after_fork(), for the child of a fork: the thread that called it is the
-  only one and becomes the main thread }
+  only one and becomes the main thread. Os calls it after OsFork and the
+  other routines that fork }
 procedure ThreadingAfterFork;
 procedure ThreadingShutdown;
 function ThreadingPyTypeOf(E: TObject): string;
@@ -384,7 +411,7 @@ implementation
 uses
   {$IFDEF UNIX}BaseUnix,{$ENDIF}
   {$IFDEF WINDOWS}Windows,{$ENDIF}
-  Math;
+  Math, Os, Warnings;
 
 { the RTL has no gettid(), so ask the kernel by the number of the call }
 {$IFDEF LINUX}
@@ -569,6 +596,14 @@ begin
   Result := AcquireTimed(Self, ParseAcquire(Blocking, Timeout));
 end;
 
+procedure TThrLock.AtForkReinit;
+begin
+  { new ones: a thread that is gone may have been inside the old ones }
+  InitCriticalSection(FCS);
+  FEvent := RTLEventCreate;
+  FLocked := False;
+end;
+
 { any thread may release the lock, not only the one that took it }
 procedure TThrLock.Release;
 begin
@@ -601,6 +636,13 @@ begin
 end;
 
 { a lock that its owner can take again }
+procedure TThrRLock.AtForkReinit;
+begin
+  FLock.AtForkReinit;
+  FOwner := 0;
+  FCount := 0;
+end;
+
 constructor TThrRLock.Create;
 begin
   inherited Create;
@@ -716,6 +758,15 @@ begin
   else if not ((ALock is TThrLock) or (ALock is TThrRLock)) then
     PyRaise('TypeError', 'Condition needs a Lock or an RLock');
   FLock := ALock;
+end;
+
+procedure TThrCondition.AtForkReinit;
+begin
+  if FLock is TThrRLock then
+    TThrRLock(FLock).AtForkReinit
+  else
+    TThrLock(FLock).AtForkReinit;
+  FWaiters := nil;
 end;
 
 destructor TThrCondition.Destroy;
@@ -1030,6 +1081,11 @@ end;
 { a flag that threads can wait for }
 { ---- Event ---- }
 
+procedure TThrEvent.AtForkReinit;
+begin
+  FCond.AtForkReinit;
+end;
+
 constructor TThrEvent.Create;
 begin
   inherited Create;
@@ -1297,7 +1353,10 @@ var
   FAtExits: array of TThrTarget;
   FShuttingDown: Boolean = False;
   { guards the lists of thread-local data }
+  { guards FLocals and FDangling }
   FLocalsLock: TRTLCriticalSection;
+  { all thread objects, started or not }
+  FDangling: TThrThreadArray;
   FLocals: array of TThrLocal;
 
 { each default name has a new number }
@@ -1484,16 +1543,54 @@ begin
     end;
 end;
 
-procedure NoAttr(const AName: string);
+procedure NoAttr(const ClassText, AName: string);
 begin
-  PyRaise('AttributeError', '''_thread._local'' object has no attribute ''' +
-    AName + '''');
+  PyRaise('AttributeError', '''' + ClassText +
+    ''' object has no attribute ''' + AName + '''');
+end;
+
+procedure TThrLocal.InitThread;
+begin
+  { nothing for local itself }
+end;
+
+function TThrLocal.PyClassName: string;
+begin
+  Result := '_thread._local';
+end;
+
+procedure TThrLocal.AfterConstruction;
+begin
+  inherited AfterConstruction;
+  EnsureInit;
+end;
+
+procedure TThrLocal.EnsureInit;
+begin
+  EnterCriticalSection(FLocalsLock);
+  try
+    if Slot(False) >= 0 then
+      Exit;
+    { first, because InitThread uses the attributes }
+    Slot(True);
+  finally
+    LeaveCriticalSection(FLocalsLock);
+  end;
+  try
+    InitThread;
+  except
+    EnterCriticalSection(FLocalsLock);
+    Drop(ThreadingGetIdent);
+    LeaveCriticalSection(FLocalsLock);
+    raise;
+  end;
 end;
 
 function TThrLocal.GetAttr(const AName: string): TJsonValue;
 var
   S, I: Integer;
 begin
+  EnsureInit;
   EnterCriticalSection(FLocalsLock);
   try
     { no entry means that this thread has set nothing yet }
@@ -1506,7 +1603,7 @@ begin
     LeaveCriticalSection(FLocalsLock);
   end;
   { outside the critical section }
-  NoAttr(AName);
+  NoAttr(PyClassName, AName);
   Result := JsonNull;
 end;
 
@@ -1514,6 +1611,7 @@ procedure TThrLocal.SetAttr(const AName: string; const V: TJsonValue);
 var
   S, I: Integer;
 begin
+  EnsureInit;
   EnterCriticalSection(FLocalsLock);
   try
     S := Slot(True);
@@ -1537,6 +1635,7 @@ procedure TThrLocal.DelAttr(const AName: string);
 var
   S, I, J: Integer;
 begin
+  EnsureInit;
   EnterCriticalSection(FLocalsLock);
   try
     S := Slot(False);
@@ -1556,13 +1655,14 @@ begin
   finally
     LeaveCriticalSection(FLocalsLock);
   end;
-  NoAttr(AName);
+  NoAttr(PyClassName, AName);
 end;
 
 function TThrLocal.HasAttr(const AName: string): Boolean;
 var
   S, I: Integer;
 begin
+  EnsureInit;
   Result := False;
   EnterCriticalSection(FLocalsLock);
   try
@@ -1615,6 +1715,12 @@ begin
 end;
 
 { waits for the end, so nothing uses the object afterwards }
+procedure TThrRunner.Forget;
+begin
+  FHandle := TThreadID(0);
+  FJoined := True;
+end;
+
 destructor TThrRunner.Destroy;
 begin
   if FHandle <> TThreadID(0) then
@@ -1683,6 +1789,11 @@ begin
   FTStateLock := nil;
   FStarted := TThrEvent.Create;
   FIsStopped := False;
+  { for ThreadingAfterFork }
+  EnterCriticalSection(FLocalsLock);
+  SetLength(FDangling, Length(FDangling) + 1);
+  FDangling[High(FDangling)] := Self;
+  LeaveCriticalSection(FLocalsLock);
   { _make_invoke_excepthook }
   { kept, as the variable may be cleared when the program ends }
   FOldExceptHook := ThreadingExceptHook;
@@ -1727,7 +1838,18 @@ end;
 
 { waits for the thread, as it uses this object }
 destructor TThrThread.Destroy;
+var
+  I: Integer;
 begin
+  EnterCriticalSection(FLocalsLock);
+  for I := High(FDangling) downto 0 do
+    if FDangling[I] = Self then
+    begin
+      FDangling[I] := FDangling[High(FDangling)];
+      SetLength(FDangling, High(FDangling));
+      Break;
+    end;
+  LeaveCriticalSection(FLocalsLock);
   if FRunner <> nil then
   begin
     FRunner.WaitFor;
@@ -1926,7 +2048,7 @@ begin
   end;
 end;
 
-procedure TThrThread.SetName(const AName: string);
+procedure TThrThread.PutName(const AName: string);
 begin
   FName := AName;
 end;
@@ -1940,7 +2062,57 @@ begin
   Result := not FIsStopped;
 end;
 
+procedure Deprecated(const Msg: string);
+begin
+  Warnings.Warn(Msg, EDeprecationWarning);
+end;
+
+function TThrThread.IsDaemon: Boolean;
+begin
+  Deprecated('isDaemon() is deprecated, get the daemon attribute instead');
+  Result := Daemon;
+end;
+
 procedure TThrThread.SetDaemon(ADaemon: Boolean);
+begin
+  Deprecated('setDaemon() is deprecated, set the daemon attribute instead');
+  Daemon := ADaemon;
+end;
+
+function TThrThread.GetName: string;
+begin
+  Deprecated('getName() is deprecated, get the name attribute instead');
+  Result := Name;
+end;
+
+procedure TThrThread.SetName(const AName: string);
+begin
+  Deprecated('setName() is deprecated, set the name attribute instead');
+  Name := AName;
+end;
+
+{ for the child of a fork: the locks may be held by threads that are gone }
+procedure TThrThread.ResetInternalLocks(Alive: Boolean);
+begin
+  FStarted.AtForkReinit;
+  if Alive then
+  begin
+    { nil once the program has ended its threads }
+    if FTStateLock <> nil then
+    begin
+      FTStateLock.AtForkReinit;
+      FTStateLock.Acquire;
+    end;
+    Exit;
+  end;
+  FIsStopped := True;
+  FTStateLock := nil;
+  if FRunner <> nil then
+    { there is no such thread to wait for }
+    FRunner.Forget;
+end;
+
+procedure TThrThread.PutDaemon(ADaemon: Boolean);
 begin
   if FStarted.IsSet then
     PyRaise('RuntimeError', 'cannot set daemon status of active thread');
@@ -2214,7 +2386,7 @@ end;
 { to be called in the child of a fork }
 procedure ThreadingAfterFork;
 var
-  T: TThrThread;
+  T, Other: TThrThread;
 begin
   { the old locks may be held by threads that do not exist here }
   FActiveLimboLock := TThrRLock.Create;
@@ -2228,16 +2400,26 @@ begin
   FActive := nil;
   FLimbo := nil;
   FDummies := nil;
+  { whoever joins one of the others must not wait }
+  for Other in Copy(FDangling) do
+    if Other <> T then
+      Other.ResetInternalLocks(False);
   if T = nil then
     T := TThrMainThread.CreateMain
   else
   begin
-    T.SetNativeId;
-    if T.FTStateLock = nil then
+    T.ResetInternalLocks(True);
+    if T is TThrDummyThread then
     begin
-      T.FTStateLock := TThrLock.Create;
-      T.FTStateLock.Acquire;
+      { it is an object of the other class from now on; neither class has
+        fields of its own }
+      PPointer(T)^ := Pointer(TThrMainThread);
+      T.FName := 'MainThread';
+      T.FDaemonic := False;
+      T.SetTStateLock;
     end;
+    T.SetIdent;
+    T.SetNativeId;
     SetActive(T);
   end;
   { whichever thread it was, it is the main one now }
@@ -2294,6 +2476,9 @@ initialization
   FActiveLimboLock := TThrRLock.Create;
   FShutdownLocksLock := TThrLock.Create;
   FMainThread := TThrMainThread.CreateMain;
+  {$IFDEF UNIX}
+  Os.OsRegisterAtFork(nil, @ThreadingAfterFork, nil);
+  {$ENDIF}
 
 finalization
   { wait before anything is freed }
