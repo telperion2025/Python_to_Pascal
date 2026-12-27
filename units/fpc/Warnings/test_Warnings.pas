@@ -9,7 +9,7 @@ program test_Warnings;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, Warnings, ContextLib;
+  SysUtils, Classes, PyTypes, StringX, Warnings, ContextLib;
 
 var
   PassCount, FailCount: Integer;
@@ -86,7 +86,7 @@ end;
 procedure TestGoldens;
 var
   I, J, K, Depth, Mark: Integer;
-  Ops, Op, Exp: TStringArray;
+  Ops, Op: TStringArray;
   G: TWarnRegistry;
   GOut: TStringStream;
   Got, Mods, R: string;
@@ -183,6 +183,191 @@ begin
     end;
     CheckStr(WnGoldenExpected[I], Got, Format('golden %d', [I]));
   end;
+end;
+
+{$I warnings_options_goldens.inc}
+
+type
+  EMyWarning = class(EUserWarning);
+
+const
+  ACTION_NAMES: array[TWarnAction] of string = ('default', 'ignore',
+    'always', 'module', 'once', 'error');
+
+{ the filters as src/warnings_options_goldens.py shows them }
+function ShowFilters(G: TWarnRegistry): string;
+var
+  I: Integer;
+  F: TWarnFilter;
+
+  function Pattern(Has: Boolean; const Text: string): string;
+  begin
+    Result := 'None';
+    if Has then
+      Result := StringX.PythonReprStr(Text);
+  end;
+
+begin
+  Result := '';
+  for I := 0 to G.FilterCount - 1 do
+  begin
+    F := G.GetFilter(I);
+    if I > 0 then
+      Result := Result + #10;
+    Result := Result + ACTION_NAMES[F.Action] + ' ' +
+      Pattern(F.HasMessage, F.MessagePattern) + ' ' +
+      Warnings.CategoryDisplayName(F.Category) + ' ' +
+      Pattern(F.HasModule, F.ModulePattern) + ' ' + IntToStr(F.Lineno);
+  end;
+end;
+
+procedure TestOptions;
+var
+  I, P: Integer;
+  G: TWarnRegistry;
+  Said: TStringStream;
+  Name, Got: string;
+  Rec: TWarningRecord;
+begin
+  Warnings.RegisterCategory('pack.kind.MyWarning', EMyWarning);
+  for I := 0 to High(OPTION_CASES) do
+  begin
+    G := TWarnRegistry.Create;
+    Said := TStringStream.Create('');
+    G.OutputStream := Said;
+    G.ResetFilters;
+    G.ProcessOptions(WnSplit(OPTION_CASES[I, 0], #10));
+    CheckStr(OPTION_CASES[I, 1], Said.DataString + ShowFilters(G),
+      'options ' + OPTION_CASES[I, 0]);
+    Said.Free;
+    G.Free;
+  end;
+  for I := 0 to High(TEXT_CASES) do
+  begin
+    P := Pos(#10, TEXT_CASES[I, 0]);
+    Name := Copy(TEXT_CASES[I, 0], 1, P - 1);
+    Rec := Default(TWarningRecord);
+    Rec.Message := 'it''s ' + Name;
+    Rec.CategoryName := 'UserWarning';
+    Rec.Filename := Name;
+    Rec.Lineno := 7;
+    Rec.HasLine := TEXT_CASES[I, 0][P + 1] = 'L';
+    Rec.Line := Copy(TEXT_CASES[I, 0], P + 2, MaxInt);
+    if Rec.HasLine then
+      Got := Warnings.FormatWarning(Rec.Message, nil, Name, 7, Rec.Line)
+    else
+      Got := Warnings.FormatWarning(Rec.Message, nil, Name, 7);
+    CheckStr(TEXT_CASES[I, 1], Got + Warnings.WarningMessageStr(Rec),
+      'text ' + TEXT_CASES[I, 0]);
+  end;
+end;
+
+type
+  THooks = class
+    Shown: Integer;
+    procedure Show(const Rec: TWarningRecord);
+    function Text(const Rec: TWarningRecord): string;
+  end;
+
+procedure THooks.Show(const Rec: TWarningRecord);
+begin
+  if Rec.Message <> '' then
+    Inc(Shown);
+end;
+
+function THooks.Text(const Rec: TWarningRecord): string;
+begin
+  Result := '<' + Rec.Message + '>';
+end;
+
+{ the blocks of catch_warnings, the hooks and the memory of a module; what
+  CPython 3.12.13 does with the same steps }
+procedure TestBlocks;
+var
+  G: TWarnRegistry;
+  Said: TStringStream;
+  Outer, Inner: TCatchWarnings;
+  Hooks: THooks;
+  Memory: TWarnMemory;
+
+  { the text of the error of a step }
+  function ErrorOf(Step: Integer): string;
+  begin
+    Result := '';
+    try
+      case Step of
+        1: Inner.Exit(EmptyExcInfo);
+        2: Outer.Enter;
+        3: G.SimpleFilter(waError, nil, -1);
+        4: G.FilterWarnings(waError, Exception);
+        5: G.Warn('x', Exception, 'f', 1, 'm');
+      end;
+    except
+      on E: Exception do
+        Result := E.ClassName + ': ' + E.Message;
+    end;
+  end;
+
+begin
+  G := TWarnRegistry.Create;
+  Said := TStringStream.Create('');
+  G.OutputStream := Said;
+  Hooks := THooks.Create;
+  Memory := TWarnMemory.Create;
+  G.OnShowWarning := @Hooks.Show;
+  G.ResetFilters;
+  Outer := TCatchWarnings.Create(G, True);
+  Inner := TCatchWarnings.CreateFilter(G, True, waIgnore, ERuntimeWarning,
+    3);
+  CheckStr('EPyRuntimeError: Cannot exit catch_warnings(record=True) ' +
+    'without entering first', ErrorOf(1), 'exit without enter');
+  G.Warn('before', nil, 'f', 1, 'm');
+  Outer.Enter;
+  G.Warn('one', nil, 'f', 1, 'm');
+  Inner.Enter;
+  Check(G.FilterCount = 1, 'the filter of the block');
+  G.Warn('two', nil, 'f', 1, 'm');
+  G.Warn('three', ERuntimeWarning, 'f', 3, 'm');
+  G.Warn('four', ERuntimeWarning, 'f', 4, 'm');
+  Inner.Exit(EmptyExcInfo);
+  G.Warn('five', nil, 'f', 1, 'm');
+  CheckStr('EPyRuntimeError: Cannot enter catch_warnings(record=True) twice',
+    ErrorOf(2), 'enter twice');
+  Outer.Exit(EmptyExcInfo);
+  G.Warn('after', nil, 'f', 1, 'm');
+  Check((Outer.RecordCount = 2) and (Outer.GetRecord(0).Message = 'one') and
+    (Outer.GetRecord(1).Message = 'five'), 'the outer log');
+  Check((Inner.RecordCount = 2) and (Inner.GetRecord(0).Message = 'two') and
+    (Inner.GetRecord(1).Message = 'four'), 'the inner log');
+  Check(Hooks.Shown = 2, 'the hook comes back');
+  Check(G.FilterCount = 0, 'the filters come back');
+  G.OnShowWarning := nil;
+  G.OnFormatWarning := @Hooks.Text;
+  { a module that has its own memory }
+  G.WarnExplicit('m', nil, 'f', 1, 'm', Memory);
+  G.WarnExplicit('m', nil, 'f', 1, 'm', Memory);
+  G.Warn('m', nil, 'f', 1, 'm');
+  Memory.Clear;
+  G.WarnExplicit('m', nil, 'f', 1, 'm', Memory);
+  CheckStr('<m><m><m>', Said.DataString, 'the hook for the text');
+  G.OnFormatWarning := nil;
+  Said.Size := 0;
+  G.WarnExplicit('open', EResourceWarning, 'sys', 1, 'sys', nil, True);
+  CheckStr('sys:1: ResourceWarning: open'#10'ResourceWarning: Enable ' +
+    'tracemalloc to get the object allocation traceback'#10,
+    Said.DataString, 'with a source');
+  CheckStr('EWarningsError: lineno must be an int >= 0', ErrorOf(3),
+    'lineno below 0');
+  CheckStr('EWarningsError: category must be a Warning subclass', ErrorOf(4),
+    'filter for no warning');
+  CheckStr('EPyTypeError: category must be a Warning subclass, not ''type''',
+    ErrorOf(5), 'warn with no warning');
+  Inner.Free;
+  Outer.Free;
+  Memory.Free;
+  Hooks.Free;
+  G.Free;
+  Said.Free;
 end;
 
 begin
@@ -374,6 +559,8 @@ begin
   OutStream.Free;
 
   TestGoldens;
+  TestOptions;
+  TestBlocks;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

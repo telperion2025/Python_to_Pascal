@@ -32,6 +32,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Codecs/Codecs \
     units/fpc/CollectionsX/CollectionsX \
     units/fpc/ColorSys/ColorSys \
+    units/fpc/CompressIO/CompressIO \
     units/fpc/ConfigParserX/ConfigParserX \
     units/fpc/ContextLib/ContextAsync \
     units/fpc/ContextLib/ContextGen \
@@ -378,6 +379,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Codecs \
     -Fu./units/fpc/CollectionsX \
     -Fu./units/fpc/ColorSys \
+    -Fu./units/fpc/CompressIO \
     -Fu./units/fpc/ConfigParserX \
     -Fu./units/fpc/ContextLib \
     -Fu./units/fpc/ContextVars \

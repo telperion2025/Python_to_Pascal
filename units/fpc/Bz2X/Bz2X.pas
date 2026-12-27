@@ -6,10 +6,10 @@ unit Bz2X;
   NOTICE.md at the repository root.
 
   Like Python's module this one calls libbz2, which is loaded when it is
-  first used; EBz2Error tells that it is missing. Data are bytes; a file
-  has ReadText and WriteText for UTF-8 text. bz2.open() with a "t" in the
-  mode is Bz2OpenText: a TTextIOWrapper of the PyIO unit, with its
-  encodings, error handlers and newline translation. }
+  first used; EBz2Error tells that it is missing. A file is a stream of the
+  PyIO unit; what it shares with those of lzma is in CompressIO. bz2.open()
+  is Bz2Open, whose result with a "t" in the mode is a TTextIOWrapper;
+  Bz2OpenText is the same for texts only. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -17,7 +17,7 @@ unit Bz2X;
 interface
 
 uses
-  SysUtils, Classes, PyTypes, PyErrors, PyIO;
+  SysUtils, Classes, PyTypes, PyErrors, PyIO, CompressIO;
 
 type
   { libbz2 cannot be loaded }
@@ -36,7 +36,7 @@ type
   {$POP}
 
   { BZ2Compressor }
-  TBz2Compressor = class
+  TBz2Compressor = class(TStreamCompressor)
   private
     FStream: TBzStream;
     FFlushed, FOpen: Boolean;
@@ -44,13 +44,13 @@ type
   public
     constructor Create(CompressLevel: Integer = 9);
     destructor Destroy; override;
-    function Compress(const Data: TByteArray): TByteArray;
+    function Compress(const Data: TByteArray): TByteArray; override;
     { Ends the stream; the compressor cannot be used any more }
-    function Flush: TByteArray;
+    function Flush: TByteArray; override;
   end;
 
   { BZ2Decompressor: one stream. What follows its end is UnusedData. }
-  TBz2Decompressor = class
+  TBz2Decompressor = class(TStreamDecompressor)
   private
     FStream: TBzStream;
     FOpen, FEof, FNeedsInput: Boolean;
@@ -61,57 +61,44 @@ type
     { At most MaxLength bytes, or all with -1. With NeedsInput False there
       is more to come for the data already given. }
     function Decompress(const Data: TByteArray;
-      MaxLength: Integer = -1): TByteArray;
-    property Eof: Boolean read FEof;
-    property NeedsInput: Boolean read FNeedsInput;
-    property UnusedData: TByteArray read FUnused;
+      MaxLength: Int64 = -1): TByteArray; override;
+    function Eof: Boolean; override;
+    function NeedsInput: Boolean; override;
+    function UnusedData: TByteArray; override;
   end;
 
   { BZ2File; modes r, w, x and a, each also with b }
-  TBz2File = class
+  TBz2File = class(TCompressedFile)
   private
-    FFile: TStream;
-    FOwnsFile, FClosed, FReading, FAtEnd: Boolean;
-    FCompressor: TBz2Compressor;
-    FDecompressor: TBz2Decompressor;
-    FBuffer: TByteArray;    { decompressed, from FBufferPos on unread }
-    FBufferPos: Integer;
-    FPosition: Int64;
-    procedure Start(const Mode: string; CompressLevel: Integer);
-    procedure CheckOpen;
-    procedure CheckReading;
-    procedure CheckWriting;
-    function Fill: Boolean;
-    procedure WriteRaw(const Data: TByteArray);
+    procedure Open(const FileName, AMode: string; FileObj: TBinaryIOBase;
+      AStream: TStream; CompressLevel: Integer);
+  protected
+    function NewDecompressor: TStreamDecompressor; override;
+    function TrailingError: ExceptClass; override;
   public
-    constructor Create(const FileName: string; const Mode: string = 'r';
+    constructor Create(const FileName: string; const AMode: string = 'r';
+      CompressLevel: Integer = 9);
+    { FileObj is left open }
+    constructor Create(FileObj: TBinaryIOBase; const AMode: string = 'r';
       CompressLevel: Integer = 9);
     { The stream is left open }
-    constructor CreateFromStream(AStream: TStream; const Mode: string = 'r';
-      CompressLevel: Integer = 9);
-    destructor Destroy; override;
-    procedure Close;
-    { At most Size bytes, or the rest with -1 }
-    function Read(Size: Int64 = -1): TByteArray;
-    { A line with its line end; '' at the end }
-    function ReadLine: string;
-    { readlines(): no more lines once they have more than Hint bytes, if
-      that is above 0 }
-    function ReadLines(Hint: Int64 = -1): TStringArray;
-    function ReadText: string;
-    { readinto(): the number of bytes read, 0 at the end }
-    function ReadInto(var Buffer; Count: Int64): Int64;
-    function Peek: TByteArray;
-    function Write(const Data: TByteArray): Int64;
-    procedure WriteText(const S: string);
-    procedure WriteLines(const Lines: array of string);
-    function Seekable: Boolean;
-    function Readable: Boolean;
-    function Writable: Boolean;
-    function Seek(Offset: Int64; Whence: Integer = 0): Int64;
-    function Tell: Int64;
-    property Closed: Boolean read FClosed;
+    constructor CreateFromStream(AStream: TStream;
+      const AMode: string = 'r'; CompressLevel: Integer = 9);
+    function PyClass: string; override;
+    function ReadLines(Hint: Int64 = -1): TBytesList; override;
   end;
+
+{ open(): a TBz2File, or for a mode with t a TTextIOWrapper. The result is
+  the caller's. Encoding, Errors and Newline are for texts only. }
+function Bz2Open(const FileName: string; const Mode: string = 'rb';
+  CompressLevel: Integer = 9; const Encoding: string = '';
+  const Errors: string = '';
+  const Newline: string = NewlineNone): TIOBase;
+{ The same over a file object, which is left open }
+function Bz2Open(FileObj: TBinaryIOBase; const Mode: string = 'rb';
+  CompressLevel: Integer = 9; const Encoding: string = '';
+  const Errors: string = '';
+  const Newline: string = NewlineNone): TIOBase;
 
 { open() in text mode (rt, wt, xt, at; the t may be left out). Encoding ''
   is that of the locale. The result is the caller's; Close or Free ends
@@ -135,7 +122,7 @@ function Bz2Decompress(const Data: TByteArray): TByteArray;
 implementation
 
 uses
-  DynLibs;
+  DynLibs, StringX;
 
 { numbers from bzlib.h: what to do and what happened }
 const
@@ -351,9 +338,10 @@ end;
 
 { MaxLength limits what comes out in one call; -1 means no limit }
 function TBz2Decompressor.Decompress(const Data: TByteArray;
-  MaxLength: Integer): TByteArray;
+  MaxLength: Int64): TByteArray;
 var
-  Used, Size, Code: Integer;
+  Used, Size: Int64;
+  Code: Integer;
 begin
   if FEof then
     raise EPyEOFError.Create('End of stream already reached');
@@ -405,6 +393,21 @@ begin
   { Output still held back by libbz2 needs no further input }
   FNeedsInput := not FEof and (FStream.AvailIn = 0) and
     ((MaxLength < 0) or (Used < MaxLength));
+end;
+
+function TBz2Decompressor.Eof: Boolean;
+begin
+  Result := FEof;
+end;
+
+function TBz2Decompressor.NeedsInput: Boolean;
+begin
+  Result := FNeedsInput;
+end;
+
+function TBz2Decompressor.UnusedData: TByteArray;
+begin
+  Result := FUnused;
 end;
 
 { ---- One-shot functions ---- }
@@ -460,497 +463,127 @@ end;
 
 { ---- TBz2File ---- }
 
-{ opens the file itself; Mode is that of Python, with or without the b }
-constructor TBz2File.Create(const FileName, Mode: string;
-  CompressLevel: Integer);
+{ one of FileName, FileObj and AStream is what to open }
+procedure TBz2File.Open(const FileName, AMode: string;
+  FileObj: TBinaryIOBase; AStream: TStream; CompressLevel: Integer);
 var
   Plain: string;
-  Flags: Word;
+  Packer: TBz2Compressor;
 begin
-  inherited Create;
   CheckLevel(CompressLevel);
-  { the b has no effect }
-  Plain := StringReplace(Mode, 'b', '', []);
-  case Plain of
-    '', 'r': Flags := fmOpenRead or fmShareDenyNone;
-    'w', 'x': Flags := fmCreate;
-    'a':
-      { append to a file, or make a new one }
-      if FileExists(FileName) then
-        Flags := fmOpenReadWrite
-      else
-        Flags := fmCreate;
-  else
-    raise EPyValueError.Create('Invalid mode: ''' + Mode + '''');
-  end;
-  { x never overwrites }
-  if (Plain = 'x') and FileExists(FileName) then
-    raise EPyFileExistsError.Create('[Errno 17] File exists: ''' +
-      FileName + '''');
-  if (Flags and fmCreate <> fmCreate) and not FileExists(FileName) then
-    raise EPyFileNotFoundError.Create('[Errno 2] No such file or ' +
-      'directory: ''' + FileName + '''');
-  FFile := TFileStream.Create(FileName, Flags);
-  FOwnsFile := True;
-  if Plain = 'a' then
-    FFile.Seek(0, soEnd);
-  Start(Plain, CompressLevel);
-end;
-
-{ the stream belongs to the caller and is not freed }
-constructor TBz2File.CreateFromStream(AStream: TStream; const Mode: string;
-  CompressLevel: Integer);
-begin
-  inherited Create;
-  CheckLevel(CompressLevel);
-  FFile := AStream;
-  Start(StringReplace(Mode, 'b', '', []), CompressLevel);
-end;
-
-procedure TBz2File.Start(const Mode: string; CompressLevel: Integer);
-begin
-  case Mode of
-    '', 'r': FReading := True;
-    'w', 'x', 'a': FCompressor := TBz2Compressor.Create(CompressLevel);
-  else
-    raise EPyValueError.Create('Invalid mode: ''' + Mode + '''');
-  end;
-  { raise the error now and not when reading }
-  if FReading then
-    NeedLibrary;
-end;
-
-destructor TBz2File.Destroy;
-begin
-  if FFile <> nil then
-    Close;
-  FCompressor.Free;
-  FDecompressor.Free;
-  inherited Destroy;
-end;
-
-procedure TBz2File.WriteRaw(const Data: TByteArray);
-begin
-  if Data <> nil then
-    FFile.WriteBuffer(Data[0], Length(Data));
-end;
-
-procedure TBz2File.Close;
-begin
-  { closing twice does nothing }
-  if FClosed then
-    Exit;
-  FClosed := True;
-  try
-    { the last block and the end mark }
-    if FCompressor <> nil then
-      WriteRaw(FCompressor.Flush);
-  finally
-    if FOwnsFile then
-      FFile.Free;
-    FFile := nil;
-  end;
-end;
-
-procedure TBz2File.CheckOpen;
-begin
-  if FClosed then
-    raise EPyValueError.Create('I/O operation on closed file');
-end;
-
-procedure TBz2File.CheckReading;
-begin
-  CheckOpen;
-  if not FReading then
-    raise EPyUnsupportedOperation.Create('File not open for reading');
-end;
-
-procedure TBz2File.CheckWriting;
-begin
-  CheckOpen;
-  if FReading then
-    raise EPyUnsupportedOperation.Create('File not open for writing');
-end;
-
-{ The next decompressed bytes into the empty buffer; False at the end }
-function TBz2File.Fill: Boolean;
-var
-  Raw: TByteArray;
-  N: Integer;
-begin
-  FBuffer := nil;
-  FBufferPos := 0;
-  while (FBuffer = nil) and not FAtEnd do
-  begin
-    Raw := nil;
-    { a stream has ended: another one may follow }
-    if (FDecompressor <> nil) and FDecompressor.Eof then
-    begin
-      Raw := FDecompressor.UnusedData;
-      { nothing was left in memory, so read on in the file }
-      if Raw = nil then
+  Plain := AMode;
+  Packer := nil;
+  case AMode of
+    '', 'r', 'rb':
       begin
-        SetLength(Raw, cChunk);
-        SetLength(Raw, FFile.Read(Raw[0], cChunk));
-        if Raw = nil then
-        begin
-          FAtEnd := True;
-          Break;
-        end;
+        Plain := 'rb';
+        { raise the error now and not when reading }
+        NeedLibrary;
       end;
-      FreeAndNil(FDecompressor);
-      FDecompressor := TBz2Decompressor.Create;
-      try
-        FBuffer := FDecompressor.Decompress(Raw, cChunk);
-      except
-        { Trailing data that is not bzip2 }
-        on EPyOSError do
-          FAtEnd := True;
-      end;
-      Continue;
-    end;
-    if FDecompressor = nil then
-      FDecompressor := TBz2Decompressor.Create;
-    { only when no output is held back }
-    if FDecompressor.NeedsInput then
-    begin
-      SetLength(Raw, cChunk);
-      N := FFile.Read(Raw[0], cChunk);
-      SetLength(Raw, N);
-      if N = 0 then
-        raise EPyEOFError.Create('Compressed file ended before the ' +
-          'end-of-stream marker was reached');
-    end;
-    FBuffer := FDecompressor.Decompress(Raw, cChunk);
-  end;
-  Result := FBuffer <> nil;
-end;
-
-function TBz2File.Read(Size: Int64): TByteArray;
-var
-  N, Used: Int64;
-begin
-  CheckReading;
-  Result := nil;
-  Used := 0;
-  while (Size < 0) or (Used < Size) do
-  begin
-    { the buffer is empty: take the next piece, or stop at the end }
-    if (FBufferPos >= Length(FBuffer)) and not Fill then
-      Break;
-    { as much as there is and as is still wanted }
-    N := Length(FBuffer) - FBufferPos;
-    if (Size >= 0) and (N > Size - Used) then
-      N := Size - Used;
-    if Used + N > Length(Result) then
-      SetLength(Result, 2 * Length(Result) + N);
-    Move(FBuffer[FBufferPos], Result[Used], N);
-    Inc(FBufferPos, N);
-    Inc(Used, N);
-  end;
-  SetLength(Result, Used);
-  Inc(FPosition, Used);
-end;
-
-{ one line with its line end; an empty string at the end of the file }
-function TBz2File.ReadLine: string;
-var
-  I: Integer;
-  Part: string;
-begin
-  CheckReading;
-  Result := '';
-  while (FBufferPos < Length(FBuffer)) or Fill do
-  begin
-    I := FBufferPos;
-    { look for the line feed }
-    while (I < Length(FBuffer)) and (FBuffer[I] <> 10) do
-      Inc(I);
-    { it belongs to the line }
-    if I < Length(FBuffer) then
-      Inc(I);
-    SetString(Part, PChar(@FBuffer[FBufferPos]), I - FBufferPos);
-    Result := Result + Part;
-    Inc(FPosition, Length(Part));
-    FBufferPos := I;
-    if Result[Length(Result)] = #10 then
-      Break;
-  end;
-end;
-
-function TBz2File.ReadText: string;
-var
-  Data: TByteArray;
-begin
-  Data := Read;
-  Result := '';
-  if Data <> nil then
-    SetString(Result, PChar(@Data[0]), Length(Data));
-end;
-
-function TBz2File.ReadLines(Hint: Int64): TStringArray;
-var
-  Line: string;
-  Total: Int64;
-begin
-  Result := nil;
-  Total := 0;
-  repeat
-    Line := ReadLine;
-    if Line = '' then
-      Break;
-    Insert(Line, Result, Length(Result));
-    Inc(Total, Length(Line));
-  { Hint is a size after which no new line is started }
-  until (Hint > 0) and (Total > Hint);
-end;
-
-function TBz2File.ReadInto(var Buffer; Count: Int64): Int64;
-var
-  Data: TByteArray;
-begin
-  if Count < 0 then
-    Count := 0;
-  Data := Read(Count);
-  Result := Length(Data);
-  if Data <> nil then
-    Move(Data[0], Buffer, Result);
-end;
-
-function TBz2File.Seekable: Boolean;
-begin
-  CheckOpen;
-  Result := FReading;
-end;
-
-function TBz2File.Readable: Boolean;
-begin
-  CheckOpen;
-  Result := FReading;
-end;
-
-function TBz2File.Writable: Boolean;
-begin
-  CheckOpen;
-  Result := not FReading;
-end;
-
-procedure TBz2File.WriteLines(const Lines: array of string);
-var
-  Line: string;
-begin
-  CheckWriting;
-  for Line in Lines do
-    WriteText(Line);
-end;
-
-{ what is in the buffer, without moving on }
-function TBz2File.Peek: TByteArray;
-begin
-  CheckReading;
-  if FBufferPos >= Length(FBuffer) then
-    Fill;
-  Result := Copy(FBuffer, FBufferPos, Length(FBuffer) - FBufferPos);
-end;
-
-function TBz2File.Write(const Data: TByteArray): Int64;
-begin
-  CheckWriting;
-  { the compressor keeps data until a block is full }
-  WriteRaw(FCompressor.Compress(Data));
-  Result := Length(Data);
-  Inc(FPosition, Result);
-end;
-
-procedure TBz2File.WriteText(const S: string);
-var
-  Data: TByteArray;
-begin
-  Data := nil;
-  SetLength(Data, Length(S));
-  if S <> '' then
-    Move(S[1], Data[0], Length(S));
-  Write(Data);
-end;
-
-{ only reading can move; there is no way to jump, so the data in between is
-  read }
-function TBz2File.Seek(Offset: Int64; Whence: Integer): Int64;
-begin
-  CheckReading;
-  case Whence of
-    0: ;
-    { from here }
-    1: Inc(Offset, FPosition);
-    2:
+    'w', 'wb', 'x', 'xb', 'a', 'ab':
       begin
-        { the length is only known after reading everything }
-        Read;
-        Inc(Offset, FPosition);
+        Plain := AMode[1] + 'b';
+        Packer := TBz2Compressor.Create(CompressLevel);
       end;
   else
-    raise EPyValueError.Create('Invalid value for whence: ' +
-      IntToStr(Whence));
+    raise EPyValueError.Create('Invalid mode: ' +
+      StringX.PythonReprStr(AMode));
   end;
-  { Backwards means from the start again }
-  if Offset < FPosition then
-  begin
-    FFile.Seek(0, soBeginning);
-    FreeAndNil(FDecompressor);
-    FBuffer := nil;
-    FBufferPos := 0;
-    FAtEnd := False;
-    FPosition := 0;
-  end;
-  { read over what is between; at the end of the file it stops there }
-  if Offset > FPosition then
-    Read(Offset - FPosition);
-  Result := FPosition;
-end;
-
-function TBz2File.Tell: Int64;
-begin
-  CheckOpen;
-  Result := FPosition;
-end;
-
-{ ---- Text mode ---- }
-
-type
-  { A TBz2File as the buffer of a TTextIOWrapper }
-  TBz2Buffer = class(TBufferedIOBase)
-  private
-    FFile: TBz2File;
-  public
-    constructor Create(AFile: TBz2File);
-    destructor Destroy; override;
-    procedure Close; override;
-    function Seekable: Boolean; override;
-    function Readable: Boolean; override;
-    function Writable: Boolean; override;
-    function TryRead(Size: Int64; out Data: TByteArray): Boolean; override;
-    function TryRead1(Size: Int64; out Data: TByteArray): Boolean; override;
-    function WriteBuf(Buf: PByte; Count: SizeInt): SizeInt; override;
-    function Seek(Offset: Int64; Whence: Integer = SEEK_SET): Int64;
-      override;
-    function Tell: Int64; override;
-  end;
-
-constructor TBz2Buffer.Create(AFile: TBz2File);
-begin
-  inherited Create;
-  FFile := AFile;
-end;
-
-destructor TBz2Buffer.Destroy;
-begin
-  FFile.Free;
-  inherited Destroy;
-end;
-
-{ the text layer writes what it still holds before the file is closed }
-procedure TBz2Buffer.Close;
-begin
-  try
-    inherited Close;
-  finally
-    FFile.Close;
-  end;
-end;
-
-function TBz2Buffer.Seekable: Boolean;
-begin
-  Result := FFile.Seekable;
-end;
-
-function TBz2Buffer.Readable: Boolean;
-begin
-  Result := FFile.Readable;
-end;
-
-function TBz2Buffer.Writable: Boolean;
-begin
-  Result := FFile.Writable;
-end;
-
-function TBz2Buffer.TryRead(Size: Int64; out Data: TByteArray): Boolean;
-begin
-  Data := FFile.Read(Size);
-  Result := True;
-end;
-
-{ read1(): what one step of decompression gives }
-function TBz2Buffer.TryRead1(Size: Int64; out Data: TByteArray): Boolean;
-begin
-  Data := FFile.Peek;
-  if (Size < 0) or (Size > Length(Data)) then
-    Size := Length(Data);
-  Data := FFile.Read(Size);
-  Result := True;
-end;
-
-function TBz2Buffer.WriteBuf(Buf: PByte; Count: SizeInt): SizeInt;
-var
-  Data: TByteArray;
-begin
-  Data := nil;
-  SetLength(Data, Count);
-  if Count > 0 then
-    Move(Buf^, Data[0], Count);
-  Result := FFile.Write(Data);
-end;
-
-function TBz2Buffer.Seek(Offset: Int64; Whence: Integer): Int64;
-begin
-  Result := FFile.Seek(Offset, Whence);
-end;
-
-function TBz2Buffer.Tell: Int64;
-begin
-  Result := FFile.Tell;
-end;
-
-{ a wrapper for text over a buffer over the compressed file; each one frees
-  the one below }
-function OpenText(const FileName: string; AStream: TStream;
-  const Mode: string; CompressLevel: Integer; const Encoding, Errors,
-  Newline: string): TTextIOWrapper;
-var
-  Plain: string;
-  Raw: TBz2File;
-  Buffer: TBz2Buffer;
-begin
-  if Pos('b', Mode) > 0 then
-    raise EPyValueError.Create('Invalid mode: ''' + Mode + '''');
-  Plain := StringReplace(Mode, 't', '', [rfReplaceAll]);
   if AStream <> nil then
-    Raw := TBz2File.CreateFromStream(AStream, Plain, CompressLevel)
+    StartStream(AStream, Packer)
   else
-    Raw := TBz2File.Create(FileName, Plain, CompressLevel);
-  Buffer := TBz2Buffer.Create(Raw);
-  try
-    Result := TTextIOWrapper.Create(Buffer, Encoding, Errors, Newline);
-  { when the wrapper cannot be made, nobody else would free the buffer }
-  except
-    Buffer.Free;
-    raise;
-  end;
+    Start(FileName, Plain, FileObj, Packer);
+end;
+
+constructor TBz2File.Create(const FileName: string; const AMode: string;
+  CompressLevel: Integer);
+begin
+  inherited Create;
+  Open(FileName, AMode, nil, nil, CompressLevel);
+end;
+
+constructor TBz2File.Create(FileObj: TBinaryIOBase; const AMode: string;
+  CompressLevel: Integer);
+begin
+  inherited Create;
+  Open('', AMode, FileObj, nil, CompressLevel);
+end;
+
+constructor TBz2File.CreateFromStream(AStream: TStream;
+  const AMode: string; CompressLevel: Integer);
+begin
+  inherited Create;
+  Open('', AMode, nil, AStream, CompressLevel);
+end;
+
+function TBz2File.NewDecompressor: TStreamDecompressor;
+begin
+  Result := TBz2Decompressor.Create;
+end;
+
+function TBz2File.TrailingError: ExceptClass;
+begin
+  Result := EPyOSError;
+end;
+
+function TBz2File.PyClass: string;
+begin
+  Result := 'bz2.BZ2File';
+end;
+
+{ LZMAFile leaves this to IOBase, whose text for a closed file is another }
+function TBz2File.ReadLines(Hint: Int64): TBytesList;
+begin
+  CheckCanRead;
+  Result := inherited ReadLines(Hint);
+end;
+
+{ ---- open ---- }
+
+function Bz2Open(const FileName: string; const Mode: string;
+  CompressLevel: Integer; const Encoding: string; const Errors: string;
+  const Newline: string): TIOBase;
+begin
+  CompressIO.CheckOpenArguments(Mode, Encoding, Errors, Newline);
+  Result := CompressIO.WrapText(TBz2File.Create(FileName,
+    CompressIO.BinaryMode(Mode), CompressLevel), Mode, Encoding, Errors,
+    Newline);
+end;
+
+function Bz2Open(FileObj: TBinaryIOBase; const Mode: string;
+  CompressLevel: Integer; const Encoding: string; const Errors: string;
+  const Newline: string): TIOBase;
+begin
+  CompressIO.CheckOpenArguments(Mode, Encoding, Errors, Newline);
+  Result := CompressIO.WrapText(TBz2File.Create(FileObj,
+    CompressIO.BinaryMode(Mode), CompressLevel), Mode, Encoding, Errors,
+    Newline);
+end;
+
+{ the mode of a text, whose t may be left out }
+function TextMode(const Mode: string): string;
+begin
+  Result := Mode;
+  if Pos('t', Mode) = 0 then
+    Result := Mode + 't';
 end;
 
 function Bz2OpenText(const FileName: string; const Mode: string;
   CompressLevel: Integer; const Encoding: string; const Errors: string;
   const Newline: string): TTextIOWrapper;
 begin
-  Result := OpenText(FileName, nil, Mode, CompressLevel, Encoding, Errors,
-    Newline);
+  Result := Bz2Open(FileName, TextMode(Mode), CompressLevel, Encoding,
+    Errors, Newline) as TTextIOWrapper;
 end;
 
 function Bz2OpenTextStream(AStream: TStream; const Mode: string;
   CompressLevel: Integer; const Encoding: string; const Errors: string;
   const Newline: string): TTextIOWrapper;
 begin
-  Result := OpenText('', AStream, Mode, CompressLevel, Encoding, Errors,
-    Newline);
+  CompressIO.CheckOpenArguments(TextMode(Mode), Encoding, Errors, Newline);
+  Result := CompressIO.WrapText(TBz2File.CreateFromStream(AStream,
+    CompressIO.BinaryMode(Mode), CompressLevel), TextMode(Mode), Encoding,
+    Errors, Newline) as TTextIOWrapper;
 end;
 
 initialization

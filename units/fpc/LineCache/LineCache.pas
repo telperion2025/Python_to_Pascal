@@ -62,7 +62,7 @@ implementation
 
 uses
   {$IFDEF UNIX} BaseUnix, {$ENDIF} {$IFDEF WINDOWS} Windows, {$ENDIF}
-  Codecs, Encodings, PyIO, StringX, Re;
+  Codecs, Encodings, PyIO, StringX, Re, Warnings;
 
 type
   TEntry = class
@@ -586,8 +586,11 @@ initialization
   Cache.Sorted := True;
   { one empty entry: the current folder }
   SetLength(SearchPath, 1);
+  { the lines that a warning shows }
+  Warnings.GetLineHook := @GetLine;
 
 finalization
+  Warnings.GetLineHook := nil;
   ClearCache;
   Cache.Free;
   DoneCriticalSection(Lock);

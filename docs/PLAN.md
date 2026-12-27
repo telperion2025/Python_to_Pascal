@@ -1749,6 +1749,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   of socket, subprocess, shutil, glob and tempfile (unit PyAudit), IMAP over
   a command (IMAP4_stream), URLopener and FancyURLopener, the debug output
   of http.cookiejar and the tracebacks of socketserver.
+- **the small modules** (2026-12-27), against CPython 3.12.13: struct, gzip,
+  bz2, lzma, filecmp, fileinput, stat, genericpath, secrets, warnings and
+  glob are complete now, and fnmatch, nturl2path, stringprep, wave, select
+  and selectors were found to be. New is the unit CompressIO, the
+  _compression module that the files of bz2 and lzma are built on.
 
 ## Roadmap priorities (2026-12-11 review)
 

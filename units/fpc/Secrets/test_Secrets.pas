@@ -9,7 +9,7 @@ program test_Secrets;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, PyTypes, TestKit, Secrets;
+  SysUtils, PyTypes, BigNum, TestKit, Secrets;
 
 var
   EMsg: string;
@@ -134,6 +134,41 @@ begin
   finally
     R.Free;
   end;
+end;
+
+{ numbers of any size }
+procedure TestBig;
+var
+  Seen, Limit, N: TBigNum;
+  I: Integer;
+  Text: string;
+begin
+  Seen := BigNum.BigZero;
+  Limit := BigNum.BigShl(BigNum.BigFromInt64(1), 203);
+  for I := 1 to 60 do
+  begin
+    N := Secrets.RandBitsBig(203);
+    Check(BigNum.BigCompare(N, Limit) < 0, '203 bits');
+    Seen := BigNum.BigOr(Seen, N);
+  end;
+  CheckStr(BigNum.BigToString(BigNum.BigSub(Limit,
+    BigNum.BigFromInt64(1))), BigNum.BigToString(Seen), 'each bit is used');
+  Limit := BigNum.BigFromString('100000000000000000000000000001');
+  for I := 1 to 60 do
+  begin
+    N := Secrets.RandBelowBig(Limit);
+    Check((BigNum.BigSign(N) >= 0) and (BigNum.BigCompare(N, Limit) < 0),
+      'below a big number');
+  end;
+  CheckStr('0', BigNum.BigToString(Secrets.RandBitsBig(0)), 'no bits');
+  Text := '';
+  try
+    Secrets.RandBelowBig(BigNum.BigZero);
+  except
+    on E: ESecretsError do
+      Text := E.Message;
+  end;
+  CheckStr('Upper bound must be positive.', Text, 'below 0');
 end;
 
 begin
@@ -353,6 +388,7 @@ begin
   SR.Free;
 
   TestLaterFixes;
+  TestBig;
 
   if TestFinish <> 0 then
     Halt(1);

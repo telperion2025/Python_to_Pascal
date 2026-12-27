@@ -8,14 +8,14 @@ program test_FileInput;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, PyTypes, FileInput, Tempfile;
+  SysUtils, StrUtils, Classes, PyTypes, PyErrors, PyIO, Sys, Os, StringX,
+  Binascii, FileInput, Tempfile;
 
 var
   PassCount, FailCount: Integer;
   Caught: Boolean;
   EMsg, EClass, Scratch, P1, P2, P3: string;
   FI: TFileInput;
-  MS: TMemoryStream;
   Line: string;
   Lines: TStringArray;
 
@@ -101,7 +101,23 @@ begin
 end;
 
 
-{$IFDEF UNIX}
+{ sys.stdin with this text }
+procedure SetStdin(const Text: string);
+var
+  Data: TByteArray = nil;
+begin
+  SetLength(Data, Length(Text));
+  if Text <> '' then
+    Move(Text[1], Data[0], Length(Text));
+  Sys.SysStdin := TTextIOWrapper.Create(TBytesIO.Create(Data), 'utf-8');
+end;
+
+procedure RestoreStdin;
+begin
+  Sys.SysStdin.Free;
+  Sys.SysStdin := Sys.SysStdin0;
+end;
+
 {$I fileinput_goldens.inc}
 
 function FiSplit(const S: string; Sep: Char): TStringArray;
@@ -132,7 +148,6 @@ var
   I, J, K: Integer;
   Dir, OldDir, Got, Op, R: string;
   Contents, Files, Ops: TStringArray;
-  StdinMS: TMemoryStream;
   G: TFileInput;
   B: TByteArray;
   FS: TFileStream;
@@ -154,14 +169,12 @@ begin
         FS.Free;
       end;
     end;
-    StdinMS := TMemoryStream.Create;
-    if FiGoldenStdin[I] <> '' then
-      StdinMS.WriteBuffer(FiGoldenStdin[I][1], Length(FiGoldenStdin[I]));
-    StdinMS.Position := 0;
+    SetStdin(FiGoldenStdin[I]);
     Files := FiSplit(FiGoldenFiles[I], #1);
     Ops := FiSplit(FiGoldenOps[I], #1);
     Got := '';
-    G := TFileInput.Create(Files, False, '', FiGoldenModes[I], nil, StdinMS);
+    G := TFileInput.Create(Files, False, '', FiGoldenModes[I], nil,
+      'utf-8');
     try
       for J := 0 to High(Ops) do
       begin
@@ -197,7 +210,7 @@ begin
           else
             R := FiBool(G.IsStdin);
         except
-          on E: EFileInputOSError do
+          on E: EPyOSError do
             R := 'OSError ' + E.Message;
         end;
         if J > 0 then
@@ -207,7 +220,7 @@ begin
       G.Close;
     finally
       G.Free;
-      StdinMS.Free;
+      RestoreStdin;
     end;
     for J := 0 to High(Contents) do
       DeleteFile(Format('f%d.txt', [J]));
@@ -216,7 +229,217 @@ begin
   end;
   RemoveDir(Dir);
 end;
+
+{$I fileinput_files_goldens.inc}
+
+function ErrorText(E: Exception): string;
+begin
+  if E is EPyError then
+    Result := EPyError(E).PyName
+  else
+    Result := StringReplace(E.ClassName, 'ECodecs', '', []);
+  Result := '!' + Result + ': ' + E.Message;
+{$IFDEF WINDOWS}
+  { the goldens have the text of Linux }
+  Result := StringReplace(Result, '[WinError 2] The system cannot find the ' +
+    'file specified', '[Errno 2] No such file or directory', []);
 {$ENDIF}
+end;
+
+{ the bytes of a file that was written as text, with the line ends of
+  Linux: Python writes those of the system, which are two characters on
+  Windows }
+function UnixLines(const Data: TByteArray; const Encoding: string):
+  TByteArray;
+{$IFDEF WINDOWS}
+var
+  Text, EndOfLine: string;
+begin
+  SetString(Text, PChar(Data), Length(Data));
+  EndOfLine := #13#10;
+  if Copy(Encoding, 1, 6) = 'utf-16' then
+    EndOfLine := #13#0#10#0;
+  Result := PyIO.BytesOf(StringReplace(Text, EndOfLine,
+    Copy(EndOfLine, Length(EndOfLine) div 2 + 1, 2), [rfReplaceAll]));
+end;
+{$ELSE}
+begin
+  Result := Data;
+end;
+{$ENDIF}
+
+function HexOf(const Data: TByteArray): string;
+var
+  B: Byte;
+begin
+  Result := '';
+  for B in Data do
+    Result := Result + LowerCase(HexStr(B, 2));
+end;
+
+function ReadBytes(const Name: string): TByteArray;
+var
+  F: TBinaryIOBase;
+begin
+  F := PyIO.OpenBinary(Name);
+  try
+    Result := (F as TBufferedIOBase).Read;
+  finally
+    F.Free;
+  end;
+end;
+
+{ one case of src/fileinput_files_goldens.py }
+function RunFiles(const Text: string): string;
+const
+  BASES: array[0..4] of string = ('a.txt', 'b.gz', 'c.bz2', 'd.GZ', 'e');
+  ENDS: array[0..2] of string = ('', '.bak', '.old');
+var
+  Part, Files: TStringArray;
+  F: TFileInput;
+  Hook: TOpenHook = nil;
+  Saved: TTextIOBase;
+  Out1: TBinaryIOBase;
+  N: Integer;
+  Line, Shown, Base, Last, AsText: string;
+  Data: TByteArray;
+  Binary, Inplace: Boolean;
+
+  procedure Add(const S: string);
+  begin
+    if Result <> '' then
+      Result := Result + #10;
+    Result := Result + S;
+  end;
+
+begin
+  Result := '';
+  Part := Text.Split(['|']);
+  Files := Part[0].Split([' ']);
+  for N := 0 to High(Files) div 2 do
+  begin
+    Out1 := PyIO.OpenBinary(Files[2 * N], 'wb');
+    Out1.Write(Binascii.Unhexlify(Files[2 * N + 1]));
+    Out1.Free;
+  end;
+  Inplace := Part[2] = '1';
+  Binary := Part[4] = 'rb';
+  if Part[5] = 'compressed' then
+    Hook := FileInput.HookCompressed
+  else if Pos(',', Part[5]) > 0 then
+    Hook := FileInput.HookEncoded(Part[5].Split([','])[0],
+      Part[5].Split([','])[1])
+  else if Part[5] <> '' then
+    Hook := FileInput.HookEncoded(Part[5]);
+  AsText := '';
+  Saved := Sys.SysStdout;
+  try
+    F := TFileInput.Create(Part[1].Split([' ']), Inplace, Part[3], Part[4],
+      Hook, Part[6], Part[7]);
+  except
+    on E: Exception do
+      Exit(ErrorText(E));
+  end;
+  for N := 0 to 11 do
+    try
+      Line := F.Readline;
+      if Binary then
+        Shown := StringX.PythonReprBytes(Line)
+      else
+        Shown := StringX.PythonReprStr(Line);
+      Add(Format('%s %d %d %s %s %s', [F.Filename, F.Lineno, F.FileLineno,
+        FiBool(F.IsFirstLine), FiBool(F.HasOpenFile), Shown]));
+      if Line = '' then
+        Break;
+      if Inplace and Binary then
+        (F.InplaceOutput as TBinaryIOBase).Write(
+          PyIO.BytesOf(ReverseString(Line)))
+      else if Inplace then
+      begin
+        Sys.SysStdout.Write(IntToStr(F.Lineno) + ': ' + Line);
+        AsText := AsText + '|' + F.Filename + '|';
+      end;
+      if IntToStr(N) = Part[8] then
+        F.NextFile;
+    except
+      on E: Exception do
+        Add(ErrorText(E));
+    end;
+  try
+    F.Close;
+  except
+    on E: Exception do
+      Add(ErrorText(E));
+  end;
+  F.Free;
+  Check(Sys.SysStdout = Saved, 'stdout is back');
+  { in order }
+  for Base in BASES do
+    for Last in ENDS do
+      if Os.OsAccess(Base + Last, Os.F_OK) then
+      begin
+        if Inplace then
+        begin
+          Data := ReadBytes(Base + Last);
+          if Pos('|' + Base + Last + '|', AsText) > 0 then
+            Data := UnixLines(Data, Part[6]);
+          Add(Base + Last + ' ' + HexOf(Data));
+        end;
+        Os.OsUnlink(Base + Last);
+      end;
+  Check(Length(Os.OsListdir('.')) = 0, 'no other file');
+end;
+
+procedure TestFiles;
+var
+  Old, Dir: string;
+  I: Integer;
+begin
+  Old := GetCurrentDir;
+  Dir := Tempfile.MkDTemp;
+  SetCurrentDir(Dir);
+  for I := 0 to High(FILE_CASES) do
+    CheckStr(FILE_CASES[I, 1], RunFiles(FILE_CASES[I, 0]),
+      'files ' + FILE_CASES[I, 0]);
+  SetCurrentDir(Old);
+  RemoveDir(Dir);
+end;
+
+{ the loop, the functions and the command line }
+procedure TestLoop;
+var
+  F: TFileInput;
+  Text: string;
+  Got: TStringIO;
+  Saved: TTextIOBase;
+begin
+  F := FileInput.FIInput([P1, P2]);
+  Text := '';
+  for Line in F do
+    Text := Text + IntToStr(FILineno) + Trim(Line) + ' ';
+  CheckStr('1a1 2a2 3a3 4b1 5b2 ', Text, 'for loop');
+  F.Free;
+  Text := '';
+  try
+    FIFileno;
+  except
+    on E: EPyRuntimeError do
+      Text := E.Message;
+  end;
+  CheckStr('no active input()', Text, 'a freed object is not active');
+  Saved := Sys.SysStdout;
+  Got := TStringIO.Create;
+  Sys.SysStdout := Got;
+  try
+    FileInput.Demo([P1, P2]);
+    CheckStr(Format('1: %s[1]* a1'#10'2: %0:s[2] a2'#10'3: %0:s[3] a3'#10 +
+      '4: %1:s[1]* b1'#10'5: %1:s[2] b2'#10'5: %1:s[2]'#10, [P1, P2]),
+      Got.GetValue, 'command line');
+  finally
+    Sys.SysStdout := Saved;
+    Got.Free;
+  end;
+end;
 
 begin
   PassCount := 0;
@@ -235,7 +458,7 @@ begin
   try FIFilename;
   except on E: Exception do begin Caught := True; EMsg := E.Message; EClass := E.ClassName; end; end;
   Check(Caught, 'no active filename raises golden');
-  CheckStr('EFileInputRuntimeError', EClass, 'no active class golden');
+  CheckStr('EPyRuntimeError', EClass, 'no active class golden');
   CheckStr('no active input()', EMsg, 'no active msg golden');
 
   { iteration over three files incl empty }
@@ -274,31 +497,25 @@ begin
   FI.Free;
 
   { stdin mix via injected stream }
-  MS := TMemoryStream.Create;
-  Line := 's1' + #10 + 's2' + #10;
-  MS.Write(Line[1], Length(Line));
-  MS.Position := 0;
-  FI := TFileInput.Create(SA(['-', P1]), False, '', 'r', nil, MS);
+  SetStdin('s1' + #10 + 's2' + #10);
+  FI := TFileInput.Create(SA(['-', P1]));
   CollectLines;
   CheckLines('s1' + #10 + '|s2' + #10 + '|a1' + #10 + '|a2' + #10 + '|a3' + #10 + '|',
     'stdin mix golden');
   CheckStr(P1, FI.Filename, 'stdin mix end filename golden');
   FI.Close;
   FI.Free;
-  MS.Free;
+  RestoreStdin;
 
   { stdin '<stdin>' name + isstdin during }
-  MS := TMemoryStream.Create;
-  Line := 'only' + #10;
-  MS.Write(Line[1], Length(Line));
-  MS.Position := 0;
-  FI := TFileInput.Create(SA(['-']), False, '', 'r', nil, MS);
+  SetStdin('only' + #10);
+  FI := TFileInput.Create(SA(['-']));
   CheckStr('only' + #10, FI.Readline, 'stdin line golden');
   CheckStr('<stdin>', FI.Filename, 'stdin name golden');
   Check(FI.IsStdin, 'stdin isstdin golden');
   FI.Close;
   FI.Free;
-  MS.Free;
+  RestoreStdin;
 
   { missing file }
   ResetCatch;
@@ -306,7 +523,7 @@ begin
   try FI.Readline;
   except on E: Exception do begin Caught := True; EMsg := E.Message; EClass := E.ClassName; end; end;
   Check(Caught, 'missing raises golden');
-  CheckStr('EFileInputOSError', EClass, 'missing class golden');
+  CheckStr('EPyFileNotFoundError', EClass, 'missing class golden');
   { CPython shows repr(path): backslashes doubled on Windows }
   CheckStr('[Errno 2] No such file or directory: ''' +
     StringReplace(Scratch + '/nope.txt', '\', '\\', [rfReplaceAll]) +
@@ -319,7 +536,7 @@ begin
   try FI := TFileInput.Create(SA([P1]), False, '', 'w');
   except on E: Exception do begin Caught := True; EMsg := E.Message; EClass := E.ClassName; end; end;
   Check(Caught, 'bad mode raises golden');
-  CheckStr('EFileInputValueError', EClass, 'bad mode class golden');
+  CheckStr('EPyValueError', EClass, 'bad mode class golden');
   CheckStr('FileInput opening mode must be ''r'' or ''rb''', EMsg, 'bad mode msg golden');
 
   { binary mode }
@@ -360,10 +577,10 @@ begin
   while FI.TryNextLine(Line) do
   begin
     Line := UpperCase(Line);
-    FI.InplaceOutput.Write(Line[1], Length(Line));
+    Sys.SysStdout.Write(Line);
   end;
   FI.Close;
-  CheckStr('KEEP1' + #10 + 'KEEP2' + #10,
+  CheckStr('KEEP1' + LineEnding + 'KEEP2' + LineEnding,
     ReadTextFile(Scratch + '/inplace.txt'), 'inplace result golden');
   Check(not FileExists(Scratch + '/inplace.txt.bak'),
     'inplace backup deleted golden');
@@ -375,29 +592,26 @@ begin
   while FI.TryNextLine(Line) do
   begin
     Line := 'X' + Line;
-    FI.InplaceOutput.Write(Line[1], Length(Line));
+    Sys.SysStdout.Write(Line);
   end;
   FI.Close;
-  CheckStr('Xdata' + #10, ReadTextFile(Scratch + '/inplace2.txt'),
+  CheckStr('Xdata' + LineEnding, ReadTextFile(Scratch + '/inplace2.txt'),
     'inplace2 result golden');
   CheckStr('data' + #10, ReadTextFile(Scratch + '/inplace2.txt.orig'),
     'inplace2 backup golden');
   FI.Free;
 
   { empty file list defaults to stdin }
-  MS := TMemoryStream.Create;
-  Line := 'via-stdin' + #10;
-  MS.Write(Line[1], Length(Line));
-  MS.Position := 0;
-  FI := TFileInput.Create(SA([]), False, '', 'r', nil, MS);
+  SetStdin('via-stdin' + #10);
+  FI := TFileInput.Create(SA([]));
   CheckStr('via-stdin' + #10, FI.Readline, 'default stdin golden');
   FI.Close;
   FI.Free;
-  MS.Free;
+  RestoreStdin;
 
-  {$IFDEF UNIX}
   TestGoldens;
-  {$ENDIF}
+  TestFiles;
+  TestLoop;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

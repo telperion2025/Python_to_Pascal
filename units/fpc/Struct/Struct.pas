@@ -8,26 +8,27 @@ unit Struct;
   behaviour fills gaps. See NOTICE.md for attribution and the change
   summary (PSF-2.0; full license text in LICENSE-PSF.txt).
 
-  v0.1 scope / adaptations:
-    - Python's variadic pack(fmt, *values) becomes three kind-split
-      routines (PackInts / PackUInts / PackDoubles, and the Unpack
-      counterparts): integer fields consume the Int64 (or UInt64)
-      array in format order, float fields (f/d/e) the Double array,
-      and s/p fields consume ByteFields entries (one byte-array per
-      s/p field, in order, zero-padded/truncated as in CPython).
-      Count errors use CPython's 'pack expected %d items...' wording
-      with per-kind counts (documented deviation).
-    - Byte orders: '<' little, '>'/'!' big with standard sizes;
-      '=' native order (little-endian on the reference targets) with
-      standard sizes and no alignment; '@' native order with native
-      (LP64) sizes and natural alignment padding. 'n'/'N'/'P' are
-      native-only, as in CPython ('bad char in struct format'
-      otherwise). 'u' is omitted (deprecated in 3.12).
-    - struct.error / OverflowError / TypeError / ValueError from the
-      CPython entry points all map to EStructError, with CPython 3.12
-      message strings.
+    Struct                     TStruct
+    pack, pack_into            Pack, PackInto
+    unpack, unpack_from        Unpack, UnpackFrom
+    iter_unpack                IterUnpack, for a for-in loop
+    calcsize, error            CalcSize, EStructError
 
-  Layers: this unit is entirely portable core. The FPC veneer is deferred.
+  Values are given as in Python, Struct.Pack('<ihd5s', [1, -2, 1.5, 'abc']):
+  a string stands for bytes, a wide string for a str and nil for None, which
+  no format takes. With bytes in an array use PackValues and Bytes(...).
+  What comes back are TStructValue records.
+
+  Unlike Python, a native format always has the sizes of a 64-bit Linux, so
+  that l, L, n, N and P have 8 bytes on each computer. OverflowError is
+  EStructOverflow, which is an EStructError, too.
+
+  Packing '0p' writes no byte; Python writes one behind the field.
+
+  Pascal additions: PackInts, UnpackDoubles and the others like them take
+  and give the numbers as an array of one type. They count the numbers and
+  the bytes one by one in their errors.
+
   Down-port seams:
     - open-array parameters -> pointer+count parameters
     - default parameter values -> explicit overloads
@@ -44,13 +45,125 @@ uses
 
 type
   EStructError = class(EArgumentException);
+  { the OverflowError of a float that is too large }
+  EStructOverflow = class(EStructError);
   TByteArray = PyTypes.TByteArray;
   TBytesArray = array of TByteArray;
   TInt64Array = PyTypes.TInt64Array;
   TUInt64Array = PyTypes.TUInt64Array;
   TDoubleArray = PyTypes.TDoubleArray;
 
+  { int, float, bytes and bool; the last two are never packed or given }
+  TStructKind = (skInt, skFloat, skBytes, skBool, skNone, skText);
+
+  { one value of a record }
+  TStructValue = record
+    Kind: TStructKind;
+    { of an int: below 0. Bits has its lowest 64 bits, that is Int64(Bits)
+      if it is negative. For a bool Bits is 0 or 1. }
+    Negative: Boolean;
+    Bits: UInt64;
+    Float: Double;
+    Bytes: TByteArray;
+  end;
+  TStructValues = array of TStructValue;
+
+  TStructIterator = class;
+
+  { a field of a format: formatcode of C }
+  TStructField = record
+    Code: Char;
+    Count: Int64;    { how many values; 1 for s and p }
+    Size: Int64;     { of one value }
+    Offset: Int64;
+  end;
+
+  { Struct: a compiled format }
+  TStruct = class
+  private
+    FFormat: string;
+    FFields: array of TStructField;
+    FSize, FCount: Int64;
+    FNative, FBigEndian: Boolean;
+    procedure Parse;
+    procedure PackOne(const F: TStructField; P: PByte;
+      const V: TStructValue);
+    procedure PackAt(P: PByte; const Values: array of TStructValue);
+    function UnpackAt(P: PByte): TStructValues;
+    { a pointer to the place in Buffer; What is the name of the routine }
+    function Locate(const Buffer: TByteArray; Offset: Int64;
+      Packing: Boolean): PByte;
+  public
+    constructor Create(const AFormat: string);
+    function Pack(const Values: array of const): TByteArray;
+    function PackValues(const Values: array of TStructValue): TByteArray;
+    { a negative Offset counts from the end of Buffer }
+    procedure PackInto(var Buffer: TByteArray; Offset: Int64;
+      const Values: array of const);
+    procedure PackValuesInto(var Buffer: TByteArray; Offset: Int64;
+      const Values: array of TStructValue);
+    function Unpack(const Data: TByteArray): TStructValues;
+    function UnpackFrom(const Data: TByteArray; Offset: Int64 = 0):
+      TStructValues;
+    { for Values in S.IterUnpack(Data) do. Data without the loop is the
+      caller's to free. }
+    function IterUnpack(const Data: TByteArray): TStructIterator;
+    property Format: string read FFormat;
+    property Size: Int64 read FSize;
+    { the number of values }
+    property Count: Int64 read FCount;
+  end;
+
+  { unpack_iterator; its enumerator frees it }
+  TStructIterator = class
+  private
+    FStruct: TStruct;
+    FOwned: TStruct;
+    FData: TByteArray;
+    FIndex: Int64;
+    FCurrent: TStructValues;
+  public
+    destructor Destroy; override;
+    function GetEnumerator: TStructIterator;
+    { next(): False at the end }
+    function MoveNext: Boolean;
+    { __length_hint__: how many records are left }
+    function LengthHint: Int64;
+    property Current: TStructValues read FCurrent;
+  end;
+
 function CalcSize(const Fmt: string): Int64;
+function Pack(const Fmt: string; const Values: array of const): TByteArray;
+function PackValues(const Fmt: string; const Values: array of TStructValue):
+  TByteArray;
+procedure PackInto(const Fmt: string; var Buffer: TByteArray;
+  Offset: Int64; const Values: array of const);
+function Unpack(const Fmt: string; const Data: TByteArray): TStructValues;
+function UnpackFrom(const Fmt: string; const Data: TByteArray;
+  Offset: Int64 = 0): TStructValues;
+function IterUnpack(const Fmt: string; const Data: TByteArray):
+  TStructIterator;
+
+{ values for PackValues }
+function Int(V: Int64): TStructValue;
+function UInt(V: UInt64): TStructValue;
+function Float(V: Double): TStructValue;
+function Bytes(const V: TByteArray): TStructValue;
+function Bool(V: Boolean): TStructValue;
+{ from the item of an array of const }
+function ValueOf(const V: TVarRec): TStructValue;
+
+{ what a value holds; an EStructError if it has another kind, or if the
+  number does not fit }
+function AsInt64(const V: TStructValue): Int64;
+function AsUInt64(const V: TStructValue): UInt64;
+{ of a float or an int }
+function AsDouble(const V: TStructValue): Double;
+function AsBytes(const V: TStructValue): TByteArray;
+function AsBool(const V: TStructValue): Boolean;
+{ repr() of a value and of a tuple of them }
+function ReprValue(const V: TStructValue): string;
+function ReprValues(const Values: array of TStructValue): string;
 
 procedure PackInts(const Fmt: string; const Values: array of Int64;
   const ByteFields: array of TByteArray; out Result: TByteArray);
@@ -68,256 +181,140 @@ procedure UnpackDoubles(const Fmt: string; const Data: TByteArray;
   out Values: TDoubleArray; out ByteFields: TBytesArray);
 
 procedure UnpackFromInts(const Fmt: string; const Data: TByteArray;
-  Offset: Integer; out Values: TInt64Array; out ByteFields: TBytesArray);
+  Offset: Int64; out Values: TInt64Array; out ByteFields: TBytesArray);
 procedure UnpackFromUInts(const Fmt: string; const Data: TByteArray;
-  Offset: Integer; out Values: TUInt64Array; out ByteFields: TBytesArray);
+  Offset: Int64; out Values: TUInt64Array; out ByteFields: TBytesArray);
 procedure UnpackFromDoubles(const Fmt: string; const Data: TByteArray;
-  Offset: Integer; out Values: TDoubleArray; out ByteFields: TBytesArray);
+  Offset: Int64; out Values: TDoubleArray; out ByteFields: TBytesArray);
 
 implementation
 
 uses
-  MathX;
+  MathX, StringX, Json;
 
-// ---- Private types ----------------------------------------------------
+{ ---- Formats ---- }
 
-type
-  TMode = (smLittle, smBig, smNative, smNativeAlign);
-  TKindMode = (kmInts, kmUInts, kmDoubles);
-
-  TField = record
-    Code: Char;
-    Count: Int64;   { scalar repeat count (s/p/x use Size directly) }
-    Size: Int64;    { total bytes occupied }
-    Align: Int64;
-    Offset: Int64;
-  end;
-  TFieldArray = array of TField;
-
-// ---- Format parsing ----------------------------------------------------
-
-function IsSpaceCh(C: Char): Boolean;
+function StructSpace(C: Char): Boolean;
 begin
   Result := C in [' ', #9, #10, #11, #12, #13];
 end;
 
-function IsDigitCh(C: Char): Boolean;
-begin
-  Result := (C >= '0') and (C <= '9');
-end;
-
-{ Item size for a scalar code under the mode's size rules, 0 if the
-  code is not a scalar (x/s/p handled by caller, bad codes error). }
-function ScalarSize(Code: Char; Mode: TMode): Integer;
+{ the size of a value, or 0 for a letter that is none. Native has larger
+  sizes, and some codes of its own. }
+function CodeSize(Code: Char; Native: Boolean): Integer;
 begin
   case Code of
-    'b', 'B': Result := 1;
-    'h', 'H': Result := 2;
-    'e': Result := 2;
-    'f': Result := 4;
-    'i', 'I': Result := 4;
-    { only native mode has the larger size }
-    'l', 'L': if Mode = smNativeAlign then Result := 8 else Result := 4;
-    'q', 'Q', 'n', 'N', 'P': Result := 8;
-    'd': Result := 8;
-    else
-      Result := 0;
+    'x', 'b', 'B', 'c', 's', 'p', '?': Result := 1;
+    'h', 'H', 'e': Result := 2;
+    'i', 'I', 'f': Result := 4;
+    'l', 'L': if Native then Result := 8 else Result := 4;
+    'q', 'Q', 'd': Result := 8;
+    'n', 'N', 'P': if Native then Result := 8 else Result := 0;
+  else
+    Result := 0;
   end;
 end;
 
-function IsScalarCode(Code: Char): Boolean;
+constructor TStruct.Create(const AFormat: string);
 begin
-  Result := Code in ['b', 'B', 'h', 'H', 'i', 'I', 'l', 'L', 'q', 'Q',
-    'n', 'N', 'P', 'e', 'f', 'd'];
+  inherited Create;
+  FFormat := AFormat;
+  Parse;
 end;
 
-procedure ParseFormat(const Fmt: string; out Fields: TFieldArray;
-  out Total: Int64; out Mode: TMode);
+{ prepare_s, in one pass }
+procedure TStruct.Parse;
 var
-  Pos, L: Integer;
-  Count: Int64;
-  HasCount: Boolean;
-  Code: Char;
-  F: TField;
-  ItemSize: Int64;
-  Pad: Int64;
-begin
-  Fields := nil;
-  Total := 0;
-  { what counts without a sign in front }
-  Mode := smNativeAlign;
-  L := Length(Fmt);
-  Pos := 1;
-  if L >= 1 then
+  P, Item: Integer;
+  Num: Int64;
+  C: Char;
+  F: TStructField;
+
+  procedure Overflow;
   begin
-    case Fmt[1] of
-      '<': begin Mode := smLittle; Inc(Pos); end;
-      '>': begin Mode := smBig; Inc(Pos); end;
-      '!': begin Mode := smBig; Inc(Pos); end;
-      '=': begin Mode := smNative; Inc(Pos); end;
-      '@': begin Mode := smNativeAlign; Inc(Pos); end;
-    end;
+    { DOWNPORT: raise -> error code }
+    raise EStructError.Create('total struct size too long');
   end;
-  while Pos <= L do
+
+begin
+  if Pos(#0, FFormat) > 0 then
+    { DOWNPORT: raise -> error code }
+    raise EStructError.Create('embedded null character');
+  { whichtable }
+  P := 1;
+  FNative := True;
+  if FFormat <> '' then
   begin
-    { blanks may stand between the items }
-    while (Pos <= L) and IsSpaceCh(Fmt[Pos]) do
-      Inc(Pos);
-    if Pos > L then
-      Break;
-    Count := 0;
-    HasCount := False;
-    while (Pos <= L) and IsDigitCh(Fmt[Pos]) do
-    begin
-      { the next digit could make it too large }
-      if Count > 100000000000000000 then
-        raise EStructError.Create('total struct size too long');
-      Count := Count * 10 + (Ord(Fmt[Pos]) - Ord('0'));
-      HasCount := True;
-      Inc(Pos);
-    end;
+    FNative := not (FFormat[1] in ['<', '>', '!', '=']);
+    FBigEndian := (FFormat[1] in ['>', '!'])
+      {$IFDEF ENDIAN_BIG} or (FFormat[1] <> '<'){$ENDIF};
+    if not FNative or (FFormat[1] = '@') then
+      Inc(P);
+  end;
+  while P <= Length(FFormat) do
+  begin
+    C := FFormat[P];
+    Inc(P);
+    if StructSpace(C) then
+      Continue;
     { no number means once }
-    if not HasCount then
-      Count := 1;
-    if Pos > L then
+    Num := 1;
+    if C in ['0'..'9'] then
     begin
-      if HasCount then
+      Num := Ord(C) - Ord('0');
+      while (P <= Length(FFormat)) and (FFormat[P] in ['0'..'9']) do
+      begin
+        Item := Ord(FFormat[P]) - Ord('0');
+        if Num > (High(Int64) - Item) div 10 then
+          Overflow;
+        Num := Num * 10 + Item;
+        Inc(P);
+      end;
+      if P > Length(FFormat) then
+        { DOWNPORT: raise -> error code }
         raise EStructError.Create(
           'repeat count given without format specifier');
-      Break;
+      C := FFormat[P];
+      Inc(P);
     end;
-    Code := Fmt[Pos];
-    Inc(Pos);
-    F.Code := Code;
-    F.Count := Count;
-    F.Align := 1;
-    { bytes that are only skipped }
-    if Code = 'x' then
-    begin
-      F.Size := Count;
-    end
-    { the number is the length, not a repetition }
-    else if Code = 's' then
-    begin
-      F.Size := Count;
-    end
-    else if Code = 'p' then
-    begin
-      F.Size := Count;
-    end
-    else if IsScalarCode(Code) then
-    begin
-      { sizes that differ between computers need native mode }
-      if ((Code = 'n') or (Code = 'N') or (Code = 'P')) and
-          (Mode <> smNativeAlign) then
-        raise EStructError.Create('bad char in struct format');
-      ItemSize := ScalarSize(Code, Mode);
-      { the product would not fit }
-      if (ItemSize > 0) and (Count > (High(Int64) div ItemSize)) then
-        raise EStructError.Create('total struct size too long');
-      F.Size := Count * ItemSize;
-      { a value begins at a multiple of its size }
-      F.Align := ItemSize;
-    end
-    else
+    Item := CodeSize(C, FNative);
+    if Item = 0 then
+      { DOWNPORT: raise -> error code }
       raise EStructError.Create('bad char in struct format');
-    { only native mode leaves gaps }
-    if Mode = smNativeAlign then
+    { only native values begin at a multiple of their size }
+    if FNative and (FSize mod Item > 0) then
     begin
-      Pad := (F.Align - (Total mod F.Align)) mod F.Align;
-      Total := Total + Pad;
+      if Item - FSize mod Item > High(Int64) - FSize then
+        Overflow;
+      Inc(FSize, Item - FSize mod Item);
     end;
-    F.Offset := Total;
-    Total := Total + F.Size;
-    { the sum ran over }
-    if Total < 0 then
-      raise EStructError.Create('total struct size too long');
-    SetLength(Fields, Length(Fields) + 1);
-    Fields[High(Fields)] := F;
+    if Num > (High(Int64) - FSize) div Item then
+      Overflow;
+    F.Code := C;
+    F.Offset := FSize;
+    F.Count := Num;
+    F.Size := Item;
+    Inc(FSize, Num * Item);
+    case C of
+      { bytes that are only skipped }
+      'x': Continue;
+      { the number is the length, not a repetition }
+      's', 'p':
+        begin
+          F.Count := 1;
+          F.Size := Num;
+        end;
+    else
+      if Num = 0 then
+        Continue;
+    end;
+    Inc(FCount, F.Count);
+    SetLength(FFields, Length(FFields) + 1);
+    FFields[High(FFields)] := F;
   end;
 end;
 
-function IsIntFieldCode(Code: Char): Boolean;
-begin
-  Result := Code in ['b', 'B', 'h', 'H', 'i', 'I', 'l', 'L', 'q', 'Q',
-    'n', 'N', 'P'];
-end;
-
-function IsFloatFieldCode(Code: Char): Boolean;
-begin
-  Result := Code in ['e', 'f', 'd'];
-end;
-
-function SignedMinStr(Size: Integer): string;
-begin
-  { the shift would run over }
-  if Size >= 8 then
-    Result := '-9223372036854775808'
-  else
-    Result := IntToStr(-(Int64(1) shl (Size * 8 - 1)));
-end;
-
-function SignedMaxStr(Size: Integer): string;
-begin
-  if Size >= 8 then
-    Result := '9223372036854775807'
-  else
-    Result := IntToStr((Int64(1) shl (Size * 8 - 1)) - 1);
-end;
-
-function UnsignedMaxStr(Size: Integer): string;
-begin
-  if Size >= 8 then
-    Result := '18446744073709551615'
-  else
-    Result := IntToStr((UInt64(1) shl (Size * 8)) - 1);
-end;
-
-function RangeMessage(Code: Char; MinS, MaxS: string): string;
-begin
-  Result := Format('''%s'' format requires %s <= number <= %s',
-    [Code, MinS, MaxS]);
-end;
-
-procedure CheckIntRangeFor(Code: Char; Mode: TMode; V: Int64);
-var
-  Size: Integer;
-  MinV, MaxV: Int64;
-  MinS, MaxS: string;
-begin
-  Size := ScalarSize(Code, Mode);
-  if Size >= 8 then
-  begin
-    { int64 range always fits }
-    Exit;
-  end;
-  MaxV := (Int64(1) shl (Size * 8 - 1)) - 1;
-  MinV := -MaxV - 1;
-  MinS := IntToStr(MinV);
-  MaxS := IntToStr(MaxV);
-  if V > MaxV then
-    raise EStructError.Create(RangeMessage(Code, MinS, MaxS));
-  if V < MinV then
-    raise EStructError.Create(RangeMessage(Code, MinS, MaxS));
-end;
-
-procedure CheckUIntRangeFor(Code: Char; Mode: TMode; V: UInt64);
-var
-  Size: Integer;
-  MaxV: UInt64;
-  MaxS: string;
-begin
-  Size := ScalarSize(Code, Mode);
-  { all 64 bits are allowed }
-  if Size >= 8 then
-    Exit;
-  MaxV := (UInt64(1) shl (Size * 8)) - 1;
-  MaxS := IntToStr(MaxV);
-  if V > MaxV then
-    raise EStructError.Create(RangeMessage(Code, '0', MaxS));
-end;
-
-// ---- Half float conversion ---------------------------------------------
+{ ---- Half float conversion ---- }
 
 function DoubleToHalfBits(V: Double): UInt32;
 var
@@ -418,10 +415,9 @@ begin
   Move(Bits, Result, SizeOf(Result));
 end;
 
-// ---- Byte order primitives ------------------------------------------------
+{ ---- Byte order primitives ---- }
 
-procedure PutUIntEndian(var Data: TByteArray; Offset: Int64;
-  V: UInt64; Size: Integer; BigEndian: Boolean);
+procedure PutUInt(Data: PByte; V: UInt64; Size: Integer; BigEndian: Boolean);
 var
   I: Integer;
 begin
@@ -431,7 +427,7 @@ begin
     { begin with the low byte at the far end }
     for I := Size - 1 downto 0 do
     begin
-      Data[Offset + I] := Byte(V and $FF);
+      Data[I] := Byte(V and $FF);
       V := V shr 8;
     end;
   end
@@ -439,14 +435,13 @@ begin
   begin
     for I := 0 to Size - 1 do
     begin
-      Data[Offset + I] := Byte(V and $FF);
+      Data[I] := Byte(V and $FF);
       V := V shr 8;
     end;
   end;
 end;
 
-function GetUIntEndian(const Data: TByteArray; Offset: Int64;
-  Size: Integer; BigEndian: Boolean): UInt64;
+function GetUInt(Data: PByte; Size: Integer; BigEndian: Boolean): UInt64;
 var
   I: Integer;
 begin
@@ -455,12 +450,12 @@ begin
   begin
     for I := 0 to Size - 1 do
       { the high byte comes first in both loops }
-      Result := (Result shl 8) or Data[Offset + I];
+      Result := (Result shl 8) or Data[I];
   end
   else
   begin
     for I := Size - 1 downto 0 do
-      Result := (Result shl 8) or Data[Offset + I];
+      Result := (Result shl 8) or Data[I];
   end;
 end;
 
@@ -478,431 +473,858 @@ begin
   Result := Int64(V);
 end;
 
-// ---- Pack core -----------------------------------------------------------------
+{ ---- Values ---- }
 
-procedure PackCore(const Fmt: string; const Ints: array of Int64;
-  const UInts: array of UInt64; const Doubles: array of Double;
-  const ByteFields: array of TByteArray; KindMode: TKindMode;
-  out Result: TByteArray);
-var
-  Fields: TFieldArray;
-  Total: Int64;
-  Mode: TMode;
-  BigEndian: Boolean;
-  I, J: Integer;
-  F: TField;
-  ExpectedInts, ExpectedBytes: Integer;
-  IntIdx, ByteIdx: Integer;
-  V64: UInt64;
-  IV: Int64;
-  DV: Double;
-  Bits: UInt64;
-  S: Single;
-  Count: Int64;
-  L: Int64;
+function Int(V: Int64): TStructValue;
 begin
-  ParseFormat(Fmt, Fields, Total, Mode);
-  BigEndian := Mode = smBig;
-  ExpectedInts := 0;
-  ExpectedBytes := 0;
-  { how many values the format needs }
-  for I := 0 to High(Fields) do
-  begin
-    if IsIntFieldCode(Fields[I].Code) or
-        IsFloatFieldCode(Fields[I].Code) then
-      Inc(ExpectedInts, Integer(Fields[I].Count))
-    else if (Fields[I].Code = 's') or (Fields[I].Code = 'p') then
-      Inc(ExpectedBytes);
-  end;
-  { per-kind count checks (documented deviation from CPython totals) }
-  if KindMode = kmInts then
-  begin
-    if Length(Ints) <> ExpectedInts then
-      raise EStructError.Create(Format(
-        'pack expected %d items for packing (got %d)',
-        [ExpectedInts, Length(Ints)]));
-  end
-  else if KindMode = kmUInts then
-  begin
-    if Length(UInts) <> ExpectedInts then
-      raise EStructError.Create(Format(
-        'pack expected %d items for packing (got %d)',
-        [ExpectedInts, Length(UInts)]));
-  end
-  else
-  begin
-    if Length(Doubles) <> ExpectedInts then
-      raise EStructError.Create(Format(
-        'pack expected %d items for packing (got %d)',
-        [ExpectedInts, Length(Doubles)]));
-  end;
-  if Length(ByteFields) <> ExpectedBytes then
-    raise EStructError.Create(Format(
-      'pack expected %d items for packing (got %d)',
-      [ExpectedBytes, Length(ByteFields)]));
+  Result := Default(TStructValue);
+  Result.Negative := V < 0;
+  Result.Bits := UInt64(V);
+end;
 
-  { more than an array can hold }
-  if Total > 2000000000 then
-    raise EStructError.Create('total struct size too long');
-  SetLength(Result, Integer(Total));
-  IntIdx := 0;
-  ByteIdx := 0;
-  for I := 0 to High(Fields) do
-  { the place of each field was found by ParseFormat }
-  begin
-    F := Fields[I];
-    if F.Code = 'x' then
-      Continue;
-    if F.Code = 's' then
-    begin
-      L := Length(ByteFields[ByteIdx]);
-      { longer data is cut off, shorter data leaves zeros }
-      if L > F.Size then
-        L := F.Size;
-      for J := 0 to Integer(L) - 1 do
-        Result[F.Offset + J] := ByteFields[ByteIdx][J];
-      Inc(ByteIdx);
-      Continue;
-    end;
-    if F.Code = 'p' then
-    { the length stands in the first byte }
-    begin
-      if F.Size > 0 then
-      begin
-        L := Length(ByteFields[ByteIdx]);
-        if L > F.Size - 1 then
-          L := F.Size - 1;
-        { one byte cannot tell more than 255, but all the data is kept }
-        if L > 255 then
-          Result[F.Offset] := 255
-        else
-          Result[F.Offset] := Byte(L);
-        for J := 0 to Integer(L) - 1 do
-          Result[F.Offset + 1 + J] := ByteFields[ByteIdx][J];
-      end;
-      Inc(ByteIdx);
-      Continue;
-    end;
-    { scalar fields }
-    for Count := 0 to F.Count - 1 do
-    begin
-      if IsIntFieldCode(F.Code) then
-      begin
-        if KindMode = kmInts then
-        begin
-          IV := Ints[IntIdx];
-          { small letters have a sign }
-          if F.Code in ['b', 'h', 'i', 'l', 'q', 'n'] then
-            CheckIntRangeFor(F.Code, Mode, IV)
-          else
-          begin
-            if IV < 0 then
-              raise EStructError.Create(RangeMessage(F.Code, '0',
-                UnsignedMaxStr(ScalarSize(F.Code, Mode))));
-            CheckUIntRangeFor(F.Code, Mode, UInt64(IV));
-          end;
-          V64 := UInt64(IV);
-        end
-        else if KindMode = kmUInts then
-        begin
-          V64 := UInts[IntIdx];
-          { the value has none, but the field may have one }
-          if F.Code in ['b', 'h', 'i', 'l', 'q', 'n'] then
-          begin
-            if V64 > UInt64($7FFFFFFFFFFFFFFF) then
-              raise EStructError.Create(RangeMessage(F.Code,
-                SignedMinStr(ScalarSize(F.Code, Mode)),
-                SignedMaxStr(ScalarSize(F.Code, Mode))));
-            CheckIntRangeFor(F.Code, Mode, Int64(V64));
-          end
-          else
-            CheckUIntRangeFor(F.Code, Mode, V64);
-        end
-        else
-          raise EStructError.Create(
-            'integer field in PackDoubles format');
-        PutUIntEndian(Result, F.Offset + Count * ScalarSize(F.Code, Mode),
-          V64, ScalarSize(F.Code, Mode), BigEndian);
-      end
+function UInt(V: UInt64): TStructValue;
+begin
+  Result := Default(TStructValue);
+  Result.Bits := V;
+end;
+
+function Float(V: Double): TStructValue;
+begin
+  Result := Default(TStructValue);
+  Result.Kind := skFloat;
+  Result.Float := V;
+end;
+
+function Bytes(const V: TByteArray): TStructValue;
+begin
+  Result := Default(TStructValue);
+  Result.Kind := skBytes;
+  Result.Bytes := V;
+end;
+
+function Bool(V: Boolean): TStructValue;
+begin
+  Result := Default(TStructValue);
+  Result.Kind := skBool;
+  Result.Bits := Ord(V);
+end;
+
+function BytesOfText(const S: RawByteString): TStructValue;
+begin
+  Result := Bytes(nil);
+  SetLength(Result.Bytes, Length(S));
+  if S <> '' then
+    Move(S[1], Result.Bytes[0], Length(S));
+end;
+
+function ValueOf(const V: TVarRec): TStructValue;
+begin
+  case V.VType of
+    vtInteger: Result := Int(V.VInteger);
+    vtInt64: Result := Int(V.VInt64^);
+    vtQWord: Result := UInt(V.VQWord^);
+    vtBoolean: Result := Bool(V.VBoolean);
+    vtExtended: Result := Float(V.VExtended^);
+    vtChar: Result := BytesOfText(V.VChar);
+    vtString: Result := BytesOfText(V.VString^);
+    vtPChar: Result := BytesOfText(V.VPChar);
+    vtAnsiString: Result := BytesOfText(RawByteString(V.VAnsiString));
+  else
+    { None, or a str if there is something }
+    Result := Default(TStructValue);
+    Result.Kind := skNone;
+    if (V.VType <> vtPointer) or (V.VPointer <> nil) then
+      Result.Kind := skText;
+  end;
+end;
+
+function ValuesOf(const Values: array of const): TStructValues;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(Values));
+  for I := 0 to High(Values) do
+    Result[I] := ValueOf(Values[I]);
+end;
+
+procedure NotInteger;
+begin
+  { DOWNPORT: raise -> error code }
+  raise EStructError.Create('required argument is not an integer');
+end;
+
+function AsInt64(const V: TStructValue): Int64;
+begin
+  if not (V.Kind in [skInt, skBool]) then
+    NotInteger;
+  if not V.Negative and (V.Bits > UInt64(High(Int64))) then
+    { DOWNPORT: raise -> error code }
+    raise EStructError.Create('int too large to convert');
+  Result := Int64(V.Bits);
+end;
+
+function AsUInt64(const V: TStructValue): UInt64;
+begin
+  if not (V.Kind in [skInt, skBool]) then
+    NotInteger;
+  if V.Negative then
+    { DOWNPORT: raise -> error code }
+    raise EStructError.Create('can''t convert negative int to unsigned');
+  Result := V.Bits;
+end;
+
+{ PyFloat_AsDouble }
+function AsDouble(const V: TStructValue): Double;
+begin
+  case V.Kind of
+    skFloat: Result := V.Float;
+    skInt, skBool:
+      if V.Negative or (V.Bits <= UInt64(High(Int64))) then
+        Result := Int64(V.Bits)
       else
       begin
-        { all kinds become a row of bits first }
-        { float fields }
-        if KindMode <> kmDoubles then
+        { half of it, where the lowest bit only says which way to round }
+        Result := Int64((V.Bits shr 1) or (V.Bits and 1));
+        Result := 2 * Result;
+      end;
+  else
+    { DOWNPORT: raise -> error code }
+    raise EStructError.Create('required argument is not a float');
+  end;
+end;
+
+function AsBytes(const V: TStructValue): TByteArray;
+begin
+  if V.Kind <> skBytes then
+    { DOWNPORT: raise -> error code }
+    raise EStructError.Create('required argument is not a bytes object');
+  Result := V.Bytes;
+end;
+
+{ PyObject_IsTrue }
+function AsBool(const V: TStructValue): Boolean;
+begin
+  case V.Kind of
+    skInt, skBool: Result := V.Bits <> 0;
+    { a NaN is true }
+    skFloat: Result := MathX.IsNan(V.Float) or (V.Float <> 0);
+    skBytes: Result := V.Bytes <> nil;
+  else
+    Result := V.Kind = skText;
+  end;
+end;
+
+function ReprValue(const V: TStructValue): string;
+var
+  S: RawByteString;
+begin
+  case V.Kind of
+    skInt:
+      if V.Negative then
+        Result := IntToStr(Int64(V.Bits))
+      else
+        Result := UIntToStr(V.Bits);
+    skFloat: Result := Json.PythonFloatRepr(V.Float);
+    skBytes:
+      begin
+        S := '';
+        SetLength(S, Length(V.Bytes));
+        if V.Bytes <> nil then
+          Move(V.Bytes[0], S[1], Length(V.Bytes));
+        Result := StringX.PythonReprBytes(S);
+      end;
+    skBool:
+      if V.Bits <> 0 then
+        Result := 'True'
+      else
+        Result := 'False';
+  else
+    Result := 'None';
+  end;
+end;
+
+function ReprValues(const Values: array of TStructValue): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(Values) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + ReprValue(Values[I]);
+  end;
+  { a tuple of one value }
+  if Length(Values) = 1 then
+    Result := Result + ',';
+  Result := '(' + Result + ')';
+end;
+
+{ ---- Packing ---- }
+
+{ _range_error }
+procedure RangeError(const F: TStructField; Unsigned: Boolean);
+var
+  Largest: UInt64;
+begin
+  Largest := High(UInt64) shr (64 - 8 * F.Size);
+  if Unsigned then
+    { DOWNPORT: raise -> error code }
+    raise EStructError.CreateFmt('''%s'' format requires 0 <= number <= %u',
+      [F.Code, Largest]);
+  Largest := Largest shr 1;
+  { DOWNPORT: raise -> error code }
+  raise EStructError.CreateFmt('''%s'' format requires %d <= number <= %d',
+    [F.Code, not Int64(Largest), Int64(Largest)]);
+end;
+
+procedure FloatTooLarge(Code: Char; Kind: TStructKind);
+begin
+  if Kind <> skFloat then
+    { DOWNPORT: raise -> error code }
+    raise EStructError.Create('int too large to convert');
+  { DOWNPORT: raise -> error code }
+  raise EStructOverflow.CreateFmt('float too large to pack with %s format',
+    [Code]);
+end;
+
+{ the bits of the short form of a double; an infinity if it is too large.
+  A NaN goes without the processor, which may raise an error. }
+function SingleBits(V: Double): UInt32;
+const
+  { half way from the largest Single to the next power of 2 }
+  TOO_LARGE = UInt64($47EFFFFFF0000000);
+var
+  S: Single;
+  Raw, Number: UInt64;
+begin
+  Move(V, Raw, SizeOf(V));
+  Number := Raw and UInt64($7FFFFFFFFFFFFFFF);
+  Result := 0;
+  if Number > UInt64($7FF0000000000000) then
+    Result := $7FC00000 or UInt32((Number shr 29) and $3FFFFF)
+  else if Number >= TOO_LARGE then
+    Result := $7F800000
+  else
+  begin
+    S := V;
+    Move(S, Result, SizeOf(S));
+  end;
+  Result := (Result and $7FFFFFFF) or (UInt32(Raw shr 63) shl 31);
+end;
+
+function BitsToFloat(Bits: UInt32): TStructValue;
+var
+  S: Single;
+  Raw: UInt64;
+begin
+  if Bits and $7FFFFFFF > $7F800000 then
+  begin
+    { a NaN, see above }
+    Raw := (UInt64(Bits and $80000000) shl 32) or
+      UInt64($7FF8000000000000) or (UInt64(Bits and $3FFFFF) shl 29);
+    Result := Float(0);
+    Move(Raw, Result.Float, SizeOf(Raw));
+    Exit;
+  end;
+  Move(Bits, S, SizeOf(S));
+  Result := Float(S);
+end;
+
+procedure TStruct.PackOne(const F: TStructField; P: PByte;
+  const V: TStructValue);
+var
+  Limit, Bits: UInt64;
+  D: Double;
+  N: Int64;
+begin
+  case F.Code of
+    'b', 'h', 'i', 'l', 'q', 'n':
+      begin
+        if not (V.Kind in [skInt, skBool]) then
+          NotInteger;
+        { the largest number, whose bits the smallest has turned round }
+        Limit := High(UInt64) shr (65 - 8 * F.Size);
+        if V.Negative then
+          Bits := not V.Bits
+        else
+          Bits := V.Bits;
+        if Bits > Limit then
+          RangeError(F, False);
+        PutUInt(P, V.Bits, F.Size, FBigEndian);
+      end;
+    'B', 'H', 'I', 'L', 'Q', 'N', 'P':
+      begin
+        if not (V.Kind in [skInt, skBool]) then
+          NotInteger;
+        { an address may be negative }
+        if (F.Code <> 'P') and (V.Negative or
+          (V.Bits > High(UInt64) shr (64 - 8 * F.Size))) then
+          RangeError(F, True);
+        PutUInt(P, V.Bits, F.Size, FBigEndian);
+      end;
+    'c':
+      begin
+        if (V.Kind <> skBytes) or (Length(V.Bytes) <> 1) then
+          { DOWNPORT: raise -> error code }
           raise EStructError.Create(
-            'float field in PackInts/PackUInts format');
-        DV := Doubles[IntIdx];
-        if F.Code = 'd' then
+            'char format requires a bytes object of length 1');
+        P^ := V.Bytes[0];
+      end;
+    '?': P^ := Ord(AsBool(V));
+    'e':
+      begin
+        D := AsDouble(V);
+        Bits := DoubleToHalfBits(D);
+        { a number must not become infinite }
+        if (Bits and $7FFF = $7C00) and MathX.IsFinite(D) then
+          FloatTooLarge('e', V.Kind);
+        PutUInt(P, Bits, 2, FBigEndian);
+      end;
+    'f':
+      begin
+        D := AsDouble(V);
+        Bits := SingleBits(D);
+        { in a native format the C compiler does it, and nobody asks }
+        if (Bits and $7FFFFFFF = $7F800000) and MathX.IsFinite(D) and
+          not FNative then
+          FloatTooLarge('f', V.Kind);
+        PutUInt(P, Bits, 4, FBigEndian);
+      end;
+    'd':
+      begin
+        D := AsDouble(V);
+        Move(D, Bits, SizeOf(D));
+        PutUInt(P, Bits, 8, FBigEndian);
+      end;
+    's', 'p':
+      begin
+        if V.Kind <> skBytes then
+          { DOWNPORT: raise -> error code }
+          raise EStructError.CreateFmt(
+            'argument for ''%s'' must be a bytes object', [F.Code]);
+        { longer data is cut off, shorter data leaves zeros }
+        N := Length(V.Bytes);
+        if F.Code = 's' then
         begin
-          Move(DV, Bits, SizeOf(Bits));
-          PutUIntEndian(Result, F.Offset + Count * 8, Bits, 8, BigEndian);
+          if N > F.Size then
+            N := F.Size;
+          if N > 0 then
+            Move(V.Bytes[0], P^, N);
         end
-        else if F.Code = 'f' then
+        else if F.Size > 0 then
         begin
-          { too large for the short form }
-          try
-            S := Single(DV);
-          except
-            on EOverflow do
-              raise EStructError.Create(
-                'float too large to pack with f format');
-            on ERangeError do
-              raise EStructError.Create(
-                'float too large to pack with f format');
-          end;
-          { the same when no error was raised: only infinity itself may
-            become infinity }
-          if MathX.IsInf(S) and not MathX.IsInf(DV) then
-            raise EStructError.Create(
-              'float too large to pack with f format');
-          Bits := 0;
-          Move(S, Bits, SizeOf(S));
-          PutUIntEndian(Result, F.Offset + Count * 4, Bits, 4, BigEndian);
-        end
-        else { 'e' half }
-        begin
-          Bits := DoubleToHalfBits(DV);
-          { the exponent for infinity }
-          if (Bits and $7C00) = $7C00 then
-          begin
-            { infinite result from a finite input is a range error;
-              genuine inf/nan inputs encode normally }
-            if MathX.IsFinite(DV) and ((Bits and $03FF) = 0) then
-              raise EStructError.Create(
-                'float too large to pack with e format');
-          end;
-          PutUIntEndian(Result, F.Offset + Count * 2, Bits, 2, BigEndian);
+          if N > F.Size - 1 then
+            N := F.Size - 1;
+          if N > 0 then
+            Move(V.Bytes[0], P[1], N);
+          { one byte cannot tell more, but all the data is kept }
+          if N > 255 then
+            N := 255;
+          P^ := N;
         end;
       end;
-      Inc(IntIdx);
+  end;
+end;
+
+{ s_pack_internal }
+procedure TStruct.PackAt(P: PByte; const Values: array of TStructValue);
+var
+  F: TStructField;
+  I: Integer;
+  J: Int64;
+begin
+  if FSize > 0 then
+    FillChar(P^, FSize, 0);
+  I := 0;
+  for F in FFields do
+  begin
+    J := 0;
+    while J < F.Count do
+    begin
+      PackOne(F, P + F.Offset + J * F.Size, Values[I]);
+      Inc(I);
+      Inc(J);
     end;
   end;
+end;
+
+function TStruct.PackValues(const Values: array of TStructValue): TByteArray;
+begin
+  if Length(Values) <> FCount then
+    { DOWNPORT: raise -> error code }
+    raise EStructError.CreateFmt(
+      'pack expected %d items for packing (got %d)',
+      [FCount, Length(Values)]);
+  Result := nil;
+  SetLength(Result, FSize);
+  PackAt(PByte(Result), Values);
+end;
+
+function TStruct.Pack(const Values: array of const): TByteArray;
+begin
+  Result := PackValues(ValuesOf(Values));
+end;
+
+function TStruct.Locate(const Buffer: TByteArray; Offset: Int64;
+  Packing: Boolean): PByte;
+const
+  SHORT: array[Boolean] of string = ('not enough data to unpack',
+    'no space to pack');
+  NAMES: array[Boolean] of string = ('unpack', 'pack');
+  ROUTINES: array[Boolean] of string = ('unpack_from', 'pack_into');
+var
+  Len: Int64;
+begin
+  Len := Length(Buffer);
+  if Offset < 0 then
+  begin
+    { Check that negative offset is low enough to fit data }
+    if Offset + FSize > 0 then
+      { DOWNPORT: raise -> error code }
+      raise EStructError.CreateFmt('%s %d bytes at offset %d',
+        [SHORT[Packing], FSize, Offset]);
+    { Check that negative offset is not crossing buffer boundary }
+    if Offset + Len < 0 then
+      { DOWNPORT: raise -> error code }
+      raise EStructError.CreateFmt(
+        'offset %d out of range for %d-byte buffer', [Offset, Len]);
+    Inc(Offset, Len);
+  end;
+  if Len - Offset < FSize then
+    { DOWNPORT: raise -> error code }
+    raise EStructError.CreateFmt('%s requires a buffer of at least %u ' +
+      'bytes for %sing %d bytes at offset %d (actual buffer size is %d)',
+      [ROUTINES[Packing], UInt64(FSize) + UInt64(Offset), NAMES[Packing],
+      FSize, Offset, Len]);
+  Result := PByte(Buffer) + Offset;
+end;
+
+procedure TStruct.PackValuesInto(var Buffer: TByteArray; Offset: Int64;
+  const Values: array of TStructValue);
+begin
+  if Length(Values) <> FCount then
+    { DOWNPORT: raise -> error code }
+    raise EStructError.CreateFmt(
+      'pack_into expected %d items for packing (got %d)',
+      [FCount, Length(Values)]);
+  { another array may share these bytes }
+  SetLength(Buffer, Length(Buffer));
+  PackAt(Locate(Buffer, Offset, True), Values);
+end;
+
+procedure TStruct.PackInto(var Buffer: TByteArray; Offset: Int64;
+  const Values: array of const);
+begin
+  PackValuesInto(Buffer, Offset, ValuesOf(Values));
+end;
+
+{ ---- Unpacking ---- }
+
+{ s_unpack_internal }
+function TStruct.UnpackAt(P: PByte): TStructValues;
+var
+  F: TStructField;
+  I: Integer;
+  J, N: Int64;
+  Q: PByte;
+  Raw: UInt64;
+  D: Double;
+  Data: TByteArray;
+begin
+  Result := nil;
+  SetLength(Result, FCount);
+  I := 0;
+  for F in FFields do
+  begin
+    J := 0;
+    while J < F.Count do
+    begin
+      Q := P + F.Offset + J * F.Size;
+      Raw := 0;
+      if not (F.Code in ['s', 'p']) then
+        Raw := GetUInt(Q, F.Size, FBigEndian);
+      case F.Code of
+        'b', 'h', 'i', 'l', 'q', 'n':
+          Result[I] := Int(SignExtend(Raw, F.Size));
+        '?': Result[I] := Bool(Raw <> 0);
+        'e': Result[I] := Float(HalfBitsToDouble(UInt32(Raw)));
+        'f': Result[I] := BitsToFloat(UInt32(Raw));
+        'd':
+          begin
+            Move(Raw, D, SizeOf(D));
+            Result[I] := Float(D);
+          end;
+        'c', 's', 'p':
+          begin
+            N := F.Size;
+            if F.Code = 'p' then
+            begin
+              N := 0;
+              if F.Size > 0 then
+                N := Q^;
+              { a wrong length must not lead out of the field }
+              if N >= F.Size then
+                N := F.Size - 1;
+              if N < 0 then
+                N := 0;
+              Inc(Q);
+            end;
+            Data := nil;
+            SetLength(Data, N);
+            if N > 0 then
+              Move(Q^, Data[0], N);
+            Result[I] := Bytes(Data);
+          end;
+      else
+        Result[I] := UInt(Raw);
+      end;
+      Inc(I);
+      Inc(J);
+    end;
+  end;
+end;
+
+function TStruct.Unpack(const Data: TByteArray): TStructValues;
+begin
+  if Length(Data) <> FSize then
+    { DOWNPORT: raise -> error code }
+    raise EStructError.CreateFmt('unpack requires a buffer of %d bytes',
+      [FSize]);
+  Result := UnpackAt(PByte(Data));
+end;
+
+function TStruct.UnpackFrom(const Data: TByteArray; Offset: Int64):
+  TStructValues;
+begin
+  Result := UnpackAt(Locate(Data, Offset, False));
+end;
+
+function TStruct.IterUnpack(const Data: TByteArray): TStructIterator;
+begin
+  if FSize = 0 then
+    { DOWNPORT: raise -> error code }
+    raise EStructError.Create(
+      'cannot iteratively unpack with a struct of length 0');
+  if Length(Data) mod FSize <> 0 then
+    { DOWNPORT: raise -> error code }
+    raise EStructError.CreateFmt('iterative unpacking requires a buffer ' +
+      'of a multiple of %d bytes', [FSize]);
+  Result := TStructIterator.Create;
+  Result.FStruct := Self;
+  Result.FData := Data;
+end;
+
+destructor TStructIterator.Destroy;
+begin
+  FOwned.Free;
+  inherited Destroy;
+end;
+
+function TStructIterator.GetEnumerator: TStructIterator;
+begin
+  Result := Self;
+end;
+
+function TStructIterator.MoveNext: Boolean;
+begin
+  Result := FIndex < Length(FData);
+  if not Result then
+    Exit;
+  FCurrent := FStruct.UnpackAt(PByte(FData) + FIndex);
+  Inc(FIndex, FStruct.FSize);
+end;
+
+function TStructIterator.LengthHint: Int64;
+begin
+  Result := (Length(FData) - FIndex) div FStruct.FSize;
+end;
+
+{ ---- Functions of the module ---- }
+
+function CalcSize(const Fmt: string): Int64;
+var
+  S: TStruct;
+begin
+  S := TStruct.Create(Fmt);
+  Result := S.Size;
+  S.Free;
+end;
+
+function PackValues(const Fmt: string; const Values: array of TStructValue):
+  TByteArray;
+var
+  S: TStruct;
+begin
+  S := TStruct.Create(Fmt);
+  try
+    Result := S.PackValues(Values);
+  finally
+    S.Free;
+  end;
+end;
+
+function Pack(const Fmt: string; const Values: array of const): TByteArray;
+begin
+  Result := PackValues(Fmt, ValuesOf(Values));
+end;
+
+procedure PackInto(const Fmt: string; var Buffer: TByteArray;
+  Offset: Int64; const Values: array of const);
+var
+  S: TStruct;
+begin
+  S := TStruct.Create(Fmt);
+  try
+    S.PackInto(Buffer, Offset, Values);
+  finally
+    S.Free;
+  end;
+end;
+
+function Unpack(const Fmt: string; const Data: TByteArray): TStructValues;
+var
+  S: TStruct;
+begin
+  S := TStruct.Create(Fmt);
+  try
+    Result := S.Unpack(Data);
+  finally
+    S.Free;
+  end;
+end;
+
+function UnpackFrom(const Fmt: string; const Data: TByteArray;
+  Offset: Int64): TStructValues;
+var
+  S: TStruct;
+begin
+  S := TStruct.Create(Fmt);
+  try
+    Result := S.UnpackFrom(Data, Offset);
+  finally
+    S.Free;
+  end;
+end;
+
+function IterUnpack(const Fmt: string; const Data: TByteArray):
+  TStructIterator;
+var
+  S: TStruct;
+begin
+  S := TStruct.Create(Fmt);
+  try
+    Result := S.IterUnpack(Data);
+    Result.FOwned := S;
+  except
+    S.Free;
+    raise;
+  end;
+end;
+
+{ ---- Numbers of one type ---- }
+
+type
+  TNumberKind = (nkInts, nkUInts, nkDoubles);
+
+{ the numbers and the bytes in the order of the format }
+procedure Merge(const Fmt: string; Kind: TNumberKind;
+  const Numbers: TStructValues; const ByteFields: array of TByteArray;
+  out Data: TByteArray);
+var
+  S: TStruct;
+  F: TStructField;
+  Values: TStructValues;
+  I, N, B: Integer;
+  J, NumberCount, BytesCount: Int64;
+
+  procedure CheckCount(Expected, Got: Int64);
+  begin
+    if Expected <> Got then
+      { DOWNPORT: raise -> error code }
+      raise EStructError.CreateFmt(
+        'pack expected %d items for packing (got %d)', [Expected, Got]);
+  end;
+
+begin
+  S := TStruct.Create(Fmt);
+  try
+    BytesCount := 0;
+    for F in S.FFields do
+      if F.Code in ['s', 'p', 'c'] then
+        Inc(BytesCount, F.Count);
+    NumberCount := S.FCount - BytesCount;
+    CheckCount(NumberCount, Length(Numbers));
+    CheckCount(BytesCount, Length(ByteFields));
+    Values := nil;
+    SetLength(Values, S.FCount);
+    I := 0;
+    N := 0;
+    B := 0;
+    for F in S.FFields do
+    begin
+      J := 0;
+      while J < F.Count do
+      begin
+        if F.Code in ['s', 'p', 'c'] then
+        begin
+          Values[I] := Bytes(ByteFields[B]);
+          Inc(B);
+        end
+        else
+        begin
+          if (F.Code in ['e', 'f', 'd']) and (Kind <> nkDoubles) then
+            { DOWNPORT: raise -> error code }
+            raise EStructError.Create(
+              'float field in PackInts/PackUInts format');
+          if not (F.Code in ['e', 'f', 'd']) and (Kind = nkDoubles) then
+            { DOWNPORT: raise -> error code }
+            raise EStructError.Create(
+              'integer field in PackDoubles format');
+          Values[I] := Numbers[N];
+          Inc(N);
+        end;
+        Inc(I);
+        Inc(J);
+      end;
+    end;
+    Data := S.PackValues(Values);
+  finally
+    S.Free;
+  end;
+end;
+
+{ the other way round }
+procedure Split(Kind: TNumberKind;
+  const Values: TStructValues; out Ints: TInt64Array;
+  out UInts: TUInt64Array; out Doubles: TDoubleArray;
+  out ByteFields: TBytesArray);
+var
+  V: TStructValue;
+begin
+  Ints := nil;
+  UInts := nil;
+  Doubles := nil;
+  ByteFields := nil;
+  for V in Values do
+    case V.Kind of
+      skBytes: Insert(V.Bytes, ByteFields, Length(ByteFields));
+      skFloat:
+        begin
+          if Kind <> nkDoubles then
+            { DOWNPORT: raise -> error code }
+            raise EStructError.Create(
+              'float field in UnpackInts/UnpackUInts format');
+          Insert(V.Float, Doubles, Length(Doubles));
+        end;
+    else
+      case Kind of
+        { the bits as they are, also if the number needs all 64 }
+        nkInts: Insert(Int64(V.Bits), Ints, Length(Ints));
+        nkUInts: Insert(V.Bits, UInts, Length(UInts));
+      else
+        { DOWNPORT: raise -> error code }
+        raise EStructError.Create(
+          'integer field in UnpackDoubles format');
+      end;
+    end;
 end;
 
 procedure PackInts(const Fmt: string; const Values: array of Int64;
   const ByteFields: array of TByteArray; out Result: TByteArray);
 var
-  EmptyU: TUInt64Array = nil;
-  EmptyD: TDoubleArray = nil;
+  Numbers: TStructValues;
+  I: Integer;
 begin
-  PackCore(Fmt, Values, EmptyU, EmptyD, ByteFields, kmInts, Result);
+  Numbers := nil;
+  SetLength(Numbers, Length(Values));
+  for I := 0 to High(Values) do
+    Numbers[I] := Int(Values[I]);
+  Merge(Fmt, nkInts, Numbers, ByteFields, Result);
 end;
 
 procedure PackUInts(const Fmt: string; const Values: array of UInt64;
   const ByteFields: array of TByteArray; out Result: TByteArray);
 var
-  EmptyI: TInt64Array = nil;
-  EmptyD: TDoubleArray = nil;
+  Numbers: TStructValues;
+  I: Integer;
 begin
-  PackCore(Fmt, EmptyI, Values, EmptyD, ByteFields, kmUInts, Result);
+  Numbers := nil;
+  SetLength(Numbers, Length(Values));
+  for I := 0 to High(Values) do
+    Numbers[I] := UInt(Values[I]);
+  Merge(Fmt, nkUInts, Numbers, ByteFields, Result);
 end;
 
-procedure PackDoubles(const Fmt: string;
-  const Values: array of Double;
+procedure PackDoubles(const Fmt: string; const Values: array of Double;
   const ByteFields: array of TByteArray; out Result: TByteArray);
 var
-  EmptyI: TInt64Array = nil;
-  EmptyU: TUInt64Array = nil;
-begin
-  PackCore(Fmt, EmptyI, EmptyU, Values, ByteFields, kmDoubles, Result);
-end;
-
-// ---- Unpack core -----------------------------------------------------------------
-
-procedure UnpackCore(const Fmt: string; const Data: TByteArray;
-  Offset: Integer; Exact: Boolean; KindMode: TKindMode;
-  out Ints: TInt64Array; out UInts: TUInt64Array;
-  out Doubles: TDoubleArray; out ByteFields: TBytesArray);
-var
-  Fields: TFieldArray;
-  Total: Int64;
-  Mode: TMode;
-  BigEndian: Boolean;
+  Numbers: TStructValues;
   I: Integer;
-  F: TField;
-  Count: Int64;
-  Raw: UInt64;
-  Size: Integer;
-  BF: TByteArray;
-  USingle: Single;
-  J: Integer;
 begin
-  ParseFormat(Fmt, Fields, Total, Mode);
-  BigEndian := Mode = smBig;
-  { the data must fit exactly, or only be long enough }
-  if Exact then
-  begin
-    if Int64(Length(Data)) <> Total then
-      raise EStructError.Create(
-        'unpack requires a buffer of ' + IntToStr(Total) + ' bytes');
-  end
-  else
-  begin
-    if Offset < 0 then
-      raise EStructError.Create(
-        'unpack_from requires a buffer of at least ' +
-        IntToStr(Total) + ' bytes for unpacking ' +
-        IntToStr(Total) + ' bytes at offset ' + IntToStr(Offset) +
-        ' (actual buffer size is ' + IntToStr(Length(Data)) + ')');
-    if Int64(Length(Data)) - Offset < Total then
-      raise EStructError.Create(
-        'unpack_from requires a buffer of at least ' +
-        IntToStr(Offset + Total) + ' bytes for unpacking ' +
-        IntToStr(Total) + ' bytes at offset ' + IntToStr(Offset) +
-        ' (actual buffer size is ' + IntToStr(Length(Data)) + ')');
-  end;
-  Ints := nil;
-  UInts := nil;
-  Doubles := nil;
-  ByteFields := nil;
-  for I := 0 to High(Fields) do
-  begin
-    F := Fields[I];
-    if F.Code = 'x' then
-      Continue;
-    if (F.Code = 's') or (F.Code = 'p') then
-    begin
-      SetLength(ByteFields, Length(ByteFields) + 1);
-      BF := nil;
-      if F.Code = 's' then
-      begin
-        SetLength(BF, Integer(F.Size));
-        for J := 0 to Integer(F.Size) - 1 do
-          BF[J] := Data[Offset + F.Offset + J];
-      end
-      else
-      begin
-        { the first byte is the length }
-        if F.Size > 0 then
-        begin
-          Count := Data[Offset + F.Offset];
-          { a wrong length must not lead out of the field }
-          if Count > F.Size - 1 then
-            Count := F.Size - 1;
-          SetLength(BF, Integer(Count));
-          for J := 0 to Integer(Count) - 1 do
-            BF[J] := Data[Offset + F.Offset + 1 + J];
-        end;
-      end;
-      ByteFields[High(ByteFields)] := BF;
-      Continue;
-    end;
-    Size := ScalarSize(F.Code, Mode);
-    for Count := 0 to F.Count - 1 do
-    begin
-      Raw := GetUIntEndian(Data, Offset + F.Offset + Count * Size,
-        Size, BigEndian);
-      if IsIntFieldCode(F.Code) then
-      begin
-        if KindMode = kmUInts then
-        begin
-          SetLength(UInts, Length(UInts) + 1);
-          UInts[High(UInts)] := Raw;
-        end
-        else if KindMode = kmInts then
-        begin
-          SetLength(Ints, Length(Ints) + 1);
-          if F.Code in ['B', 'H', 'I', 'L', 'Q', 'N'] then
-            { no sign }
-            Ints[High(Ints)] := Int64(Raw)
-          else
-            Ints[High(Ints)] := SignExtend(Raw, Size);
-        end
-        else
-          raise EStructError.Create(
-            'integer field in UnpackDoubles format');
-      end
-      else
-      begin
-        if KindMode <> kmDoubles then
-          raise EStructError.Create(
-            'float field in UnpackInts/UnpackUInts format');
-        SetLength(Doubles, Length(Doubles) + 1);
-        if F.Code = 'd' then
-        begin
-          Move(Raw, Doubles[High(Doubles)], SizeOf(Double));
-        end
-        else if F.Code = 'f' then
-        begin
-          Move(Raw, USingle, 4);
-          { the short form becomes a long one }
-          Doubles[High(Doubles)] := USingle;
-        end
-        else
-          Doubles[High(Doubles)] := HalfBitsToDouble(UInt32(Raw));
-      end;
-    end;
-  end;
+  Numbers := nil;
+  SetLength(Numbers, Length(Values));
+  for I := 0 to High(Values) do
+    Numbers[I] := Float(Values[I]);
+  Merge(Fmt, nkDoubles, Numbers, ByteFields, Result);
 end;
 
 procedure UnpackInts(const Fmt: string; const Data: TByteArray;
   out Values: TInt64Array; out ByteFields: TBytesArray);
 var
-  DummyU: TUInt64Array;
-  DummyD: TDoubleArray;
+  U: TUInt64Array;
+  D: TDoubleArray;
 begin
-  UnpackCore(Fmt, Data, 0, True, kmInts, Values, DummyU, DummyD,
-    ByteFields);
+  Split(nkInts, Unpack(Fmt, Data), Values, U, D, ByteFields);
 end;
 
 procedure UnpackUInts(const Fmt: string; const Data: TByteArray;
   out Values: TUInt64Array; out ByteFields: TBytesArray);
 var
-  DummyI: TInt64Array;
-  DummyD: TDoubleArray;
+  I: TInt64Array;
+  D: TDoubleArray;
 begin
-  UnpackCore(Fmt, Data, 0, True, kmUInts, DummyI, Values, DummyD,
-    ByteFields);
+  Split(nkUInts, Unpack(Fmt, Data), I, Values, D, ByteFields);
 end;
 
 procedure UnpackDoubles(const Fmt: string; const Data: TByteArray;
   out Values: TDoubleArray; out ByteFields: TBytesArray);
 var
-  DummyI: TInt64Array;
-  DummyU: TUInt64Array;
+  I: TInt64Array;
+  U: TUInt64Array;
 begin
-  UnpackCore(Fmt, Data, 0, True, kmDoubles, DummyI, DummyU, Values,
-    ByteFields);
+  Split(nkDoubles, Unpack(Fmt, Data), I, U, Values, ByteFields);
 end;
 
 procedure UnpackFromInts(const Fmt: string; const Data: TByteArray;
-  Offset: Integer; out Values: TInt64Array; out ByteFields: TBytesArray);
+  Offset: Int64; out Values: TInt64Array; out ByteFields: TBytesArray);
 var
-  DummyU: TUInt64Array;
-  DummyD: TDoubleArray;
+  U: TUInt64Array;
+  D: TDoubleArray;
 begin
-  UnpackCore(Fmt, Data, Offset, False, kmInts, Values, DummyU, DummyD,
+  Split(nkInts, UnpackFrom(Fmt, Data, Offset), Values, U, D,
     ByteFields);
 end;
 
 procedure UnpackFromUInts(const Fmt: string; const Data: TByteArray;
-  Offset: Integer; out Values: TUInt64Array; out ByteFields: TBytesArray);
+  Offset: Int64; out Values: TUInt64Array; out ByteFields: TBytesArray);
 var
-  DummyI: TInt64Array;
-  DummyD: TDoubleArray;
+  I: TInt64Array;
+  D: TDoubleArray;
 begin
-  UnpackCore(Fmt, Data, Offset, False, kmUInts, DummyI, Values, DummyD,
+  Split(nkUInts, UnpackFrom(Fmt, Data, Offset), I, Values, D,
     ByteFields);
 end;
 
 procedure UnpackFromDoubles(const Fmt: string; const Data: TByteArray;
-  Offset: Integer; out Values: TDoubleArray; out ByteFields: TBytesArray);
+  Offset: Int64; out Values: TDoubleArray; out ByteFields: TBytesArray);
 var
-  DummyI: TInt64Array;
-  DummyU: TUInt64Array;
+  I: TInt64Array;
+  U: TUInt64Array;
 begin
-  UnpackCore(Fmt, Data, Offset, False, kmDoubles, DummyI, DummyU, Values,
+  Split(nkDoubles, UnpackFrom(Fmt, Data, Offset), I, U, Values,
     ByteFields);
-end;
-
-function CalcSize(const Fmt: string): Int64;
-var
-  Fields: TFieldArray;
-  Total: Int64;
-  Mode: TMode;
-begin
-  ParseFormat(Fmt, Fields, Total, Mode);
-  Result := Total;
 end;
 
 end.

@@ -8,7 +8,7 @@ program test_GenericPath;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, GenericPath, Tempfile
+  SysUtils, Classes, GenericPath, Os, PyErrors, Tempfile
   {$IFDEF UNIX}, BaseUnix{$ENDIF};
 
 {$IFDEF WINDOWS}
@@ -143,7 +143,7 @@ begin
   try GenericGetSize(Scratch + '/nope');
   except on E: Exception do begin Caught := True; EMsg := E.Message; EClass := E.ClassName; end; end;
   Check(Caught, 'getsize missing raises golden');
-  CheckStr('EGenericPathOSError', EClass, 'getsize missing class golden');
+  CheckStr('EPyFileNotFoundError', EClass, 'getsize missing class golden');
   CheckStr(MissingMsg(Scratch + '/nope'), EMsg, 'getsize missing msg golden');
 
   CheckStr('', GenericCommonPrefix([]), 'commonprefix empty golden');
@@ -162,30 +162,21 @@ begin
     Check(GenericSameFile(F, LinkP), 'samefile link golden');
   Check(not GenericSameFile(F, Sub), 'samefile diff golden');
   { Two independent opens of the same file (through the link if there
-    is one). Descriptors on Windows are handles from FileOpen. }
-  {$IFDEF UNIX}
-  Fd1 := FpOpen(PChar(F), O_RDONLY, $1B6);
+    is one). }
+  Fd1 := Os.OsOpen(F, O_RDONLY);
   if CanLink then
-    Fd2 := FpOpen(PChar(LinkP), O_RDONLY, $1B6)
+    Fd2 := Os.OsOpen(LinkP, O_RDONLY)
   else
-    Fd2 := FpOpen(PChar(F), O_RDONLY, $1B6);
-  {$ELSE}
-  Fd1 := Integer(FileOpen(F, fmOpenRead or fmShareDenyNone));
-  if CanLink then
-    Fd2 := Integer(FileOpen(LinkP, fmOpenRead or fmShareDenyNone))
-  else
-    Fd2 := Integer(FileOpen(F, fmOpenRead or fmShareDenyNone));
-  {$ENDIF}
+    Fd2 := Os.OsOpen(F, O_RDONLY);
   Check(Fd1 >= 0, 'fd1 open golden');
   Check(Fd2 >= 0, 'fd2 open golden');
   Check(GenericSameOpenFile(Fd1, Fd2), 'sameopenfile golden');
-  {$IFDEF UNIX}
-  FpClose(Fd1);
-  FpClose(Fd2);
-  {$ELSE}
-  FileClose(THandle(Fd1));
-  FileClose(THandle(Fd2));
-  {$ENDIF}
+  Os.OsClose(Fd1);
+  Os.OsClose(Fd2);
+  Caught := False;
+  try GenericPath.GenericSameOpenFile(Fd1, Fd2);
+  except on E: EPyOSError do Caught := True; end;
+  Check(Caught, 'sameopenfile closed raises');
   Caught := False; EMsg := '';
   try GenericSameFile(F, Scratch + '/nope');
   except on E: Exception do begin Caught := True; EMsg := E.Message; end; end;
@@ -195,6 +186,20 @@ begin
   Check(AllowMissing = AllowMissing, 'allow_missing singleton golden');
   CheckStr('os.path.ALLOW_MISSING', AllowMissingRepr,
     'allow_missing repr golden');
+
+  { times with fractions, and errors }
+  Os.OsUtimeNs(F, 1000000000500000000, 1234567890250000000);
+  Check(GenericPath.GenericGetAtime(F) = 1000000000.5, 'getatime');
+  Check(GenericPath.GenericGetMtime(F) = 1234567890.25, 'getmtime');
+  Check(not GenericPath.GenericExists(F + #0), 'exists with a null');
+  EMsg := '';
+  try
+    GenericPath.GenericGetSize(F + #0);
+  except
+    on E: EPyValueError do
+      EMsg := E.Message;
+  end;
+  CheckStr('embedded null byte', EMsg, 'getsize with a null');
 
   TestLaterFixes;
 

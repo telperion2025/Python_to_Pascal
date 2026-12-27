@@ -8,7 +8,9 @@ program test_GzipX;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, PyTypes, TestKit, GzipX;
+  SysUtils, Classes, PyTypes, PyErrors, PyIO, StringX, Warnings, ArgParse,
+  ContextLib,
+  TestKit, GzipX;
 
 function StrBytes(const S: string): TByteArray;
 var
@@ -80,6 +82,7 @@ end;
 
 
 {$I gzip_goldens.inc}
+{$I gzipfile_goldens.inc}
 
 function GzUnhex(const H: string): TByteArray;
 var
@@ -113,10 +116,401 @@ begin
         Got := 'BadGzipFile ' + E.Message;
       on E: EZlibError do
         Got := 'zlib.error ' + E.Message;
-      on E: EGzipError do
+      on E: EPyEOFError do
         Got := 'EOFError ' + E.Message;
     end;
     CheckStr(GzDecExpected[I], Got, Format('golden decompress %d', [I]));
+  end;
+end;
+
+{ ---- the steps of src/gzipfile_goldens.py ---- }
+
+type
+  TMachine = class
+  public
+    Buf: TBytesIO;
+    Target: TIOBase;
+    Raw: TBinaryIOBase;
+    constructor Create;
+    destructor Destroy; override;
+    procedure Fill(const Data: TByteArray);
+    function SetTarget(T: TIOBase): string;
+    function Command(const Args: array of string): string;
+    function Step(const Line: string): string;
+    function Outcome(const Line: string): string;
+  end;
+
+constructor TMachine.Create;
+begin
+  inherited Create;
+  Buf := TBytesIO.Create;
+end;
+
+destructor TMachine.Destroy;
+begin
+  Target.Free;
+  Raw.Free;
+  Buf.Free;
+  inherited Destroy;
+end;
+
+{ bytes as hex; long ones as their length and sum }
+function Show(const B: TByteArray): string;
+begin
+  if Length(B) > 60 then
+    Exit(Format('%d:%s', [Length(B),
+      LowerCase(IntToHex(GzipX.Crc32Of(B), 8))]));
+  Result := HexOf(B);
+  if Result = '' then
+    Result := '-';
+end;
+
+{ text*count, or =hex }
+function Payload(const Arg: string): TByteArray;
+var
+  P, I, Count: Integer;
+  Part, All: string;
+begin
+  if Copy(Arg, 1, 1) = '=' then
+    Exit(GzUnhex(Copy(Arg, 2, MaxInt)));
+  P := Pos('*', Arg);
+  Count := 1;
+  Part := Arg;
+  if P > 0 then
+  begin
+    Count := StrToInt(Copy(Arg, P + 1, MaxInt));
+    Part := Copy(Arg, 1, P - 1);
+  end;
+  Part := StringReplace(Part, '~', #10, [rfReplaceAll]);
+  All := '';
+  SetLength(All, Length(Part) * Count);
+  for I := 0 to Count - 1 do
+    if Part <> '' then
+      Move(Part[1], All[I * Length(Part) + 1], Length(Part));
+  Result := StrBytes(All);
+end;
+
+function NoneName(const Arg: string): string;
+begin
+  if Arg = 'None' then
+    Result := GzipNoName
+  else
+    Result := Arg;
+end;
+
+function NoneEmpty(const Arg: string): string;
+begin
+  if Arg = 'None' then
+    Result := ''
+  else
+    Result := Arg;
+end;
+
+function NewlineArg(const Arg: string): string;
+begin
+  case Arg of
+    'EMPTY': Result := '';
+    'LF': Result := #10;
+    'CRLF': Result := #13#10;
+  else
+    Result := NewlineNone;
+  end;
+end;
+
+function BoolStr(B: Boolean): string;
+begin
+  if B then
+    Result := 'True'
+  else
+    Result := 'False';
+end;
+
+function ReadDisk(const Name: string; Count: Integer): TByteArray;
+var
+  F: TBinaryIOBase;
+begin
+  F := PyIO.OpenBinary(Name, 'rb');
+  try
+    Result := F.Read(Count);
+  finally
+    F.Free;
+  end;
+end;
+
+procedure TMachine.Fill(const Data: TByteArray);
+begin
+  { a file over the old buffer is not used any more }
+  Target.Free;
+  Target := nil;
+  Buf.Free;
+  Buf := TBytesIO.Create(Data);
+end;
+
+function TMachine.SetTarget(T: TIOBase): string;
+begin
+  Target.Free;
+  Target := T;
+  if T is TTextIOWrapper then
+    Result := 'TextIOWrapper'
+  else
+    Result := 'GzipFile';
+end;
+
+function TMachine.Command(const Args: array of string): string;
+var
+  Output: TBytesIO;
+  Data: TByteArray;
+  Text, Err: string;
+  Code: Integer;
+begin
+  Output := TBytesIO.Create;
+  try
+    Text := '';
+    try
+      Code := GzipX.GzipCommand(Args, Buf, Output, Err);
+    except
+      on E: EArgParseHelp do
+      begin
+        Text := E.Message;
+        Code := 0;
+      end;
+      on E: EArgumentError do
+      begin
+        Err := E.StderrText;
+        Code := 2;
+      end;
+    end;
+    Data := Output.GetValue;
+    if (Length(Data) > 1) and (Data[0] = $1F) and (Data[1] = $8B) then
+      Data := BytesConcat2(BytesConcat2(Copy(Data, 0, 4), Copy(Data, 8, 2)),
+        GzipX.GzipDecompressBytes(Data));
+    Result := Format('(%d, %s, ''%s'', %s)', [Code,
+      StringX.PythonAsciiStr(Text), Show(Data),
+      StringX.PythonAsciiStr(Err)]);
+  finally
+    Output.Free;
+  end;
+end;
+
+function TMachine.Step(const Line: string): string;
+var
+  A, Rest: TStringArray;
+  Data: TByteArray;
+  T: TBinaryIOBase;
+  Name, Mode: string;
+  N, I: Integer;
+
+  function Gz: TGzipFile;
+  begin
+    Result := Target as TGzipFile;
+  end;
+
+begin
+  A := Line.Split([' ']);
+  Result := '';
+  case A[0] of
+    'new':
+      begin
+        Data := nil;
+        if Length(A) > 1 then
+          Data := Payload(A[1]);
+        Fill(Data);
+      end;
+    'pack': Fill(BytesConcat2(Buf.GetValue, GzipX.GzipCompressBytes(
+      Payload(A[1]), 6, StrToInt64(A[2]))));
+    'more': Fill(BytesConcat2(Buf.GetValue, Payload(A[1])));
+    'cut':
+      begin
+        Data := Buf.GetValue;
+        Fill(Copy(Data, 0, Length(Data) - StrToInt(A[1])));
+      end;
+    'flip':
+      begin
+        Data := Copy(Buf.GetValue);
+        N := Length(Data) - StrToInt(A[1]);
+        Data[N] := Data[N] xor StrToInt(A[2]);
+        Fill(Data);
+      end;
+    'start': Result := IntToStr(Buf.Seek(0));
+    'buf':
+      begin
+        Data := Buf.GetValue;
+        Result := HexOf(Copy(Data, 0, 10)) + ' ' +
+          Show(GzipX.GzipDecompressBytes(Data));
+      end;
+    'exact': Result := Show(Buf.GetValue);
+    'raw':
+      begin
+        FreeAndNil(Target);
+        FreeAndNil(Raw);
+        Raw := PyIO.OpenBinary(A[1], A[2]);
+      end;
+    'rawclose': Raw.Close;
+    'gz':
+      begin
+        T := Raw;
+        if A[1] = 'buf' then
+          T := Buf;
+        N := -1;
+        if A[5] = 'None' then
+          Result := SetTarget(TGzipFile.Create(NoneName(A[2]),
+            NoneEmpty(A[3]), StrToInt(A[4]), T))
+        else
+          Result := SetTarget(TGzipFile.Create(NoneName(A[2]),
+            NoneEmpty(A[3]), StrToInt(A[4]), T, StrToInt64(A[5])));
+      end;
+    'file': Result := SetTarget(TGzipFile.CreateFromFile(A[1],
+      NoneEmpty(A[2]), StrToInt(A[3]), StrToInt64(A[4])));
+    'open':
+      if A[1] = 'buf' then
+        Result := SetTarget(GzipX.GzipOpen(Buf, A[2], 9, NoneEmpty(A[3]),
+          NoneEmpty(A[4]), NewlineArg(A[5])))
+      else
+        Result := SetTarget(GzipX.GzipOpen(A[1], A[2], 9, NoneEmpty(A[3]),
+          NoneEmpty(A[4]), NewlineArg(A[5])));
+    'read': Result := Show(Gz.Read(StrToInt64(A[1])));
+    'read1': Result := Show(Gz.Read1(StrToInt64(A[1])));
+    'readline': Result := Show(Gz.ReadLine(StrToInt64(A[1])));
+    'peek': Result := Show(Gz.Peek(StrToInt64(A[1])));
+    'readinto':
+      begin
+        Data := nil;
+        SetLength(Data, StrToInt(A[1]) + 1);
+        N := Gz.ReadInto(@Data[0], StrToInt(A[1]));
+        Result := IntToStr(N) + ' ' + Show(Copy(Data, 0, N));
+      end;
+    'lines':
+      for Data in Gz do
+      begin
+        if Result <> '' then
+          Result := Result + ' ';
+        Result := Result + Show(Data);
+      end;
+    'all': Result := Show(Gz.Read);
+    'write': Result := IntToStr(Gz.Write(Payload(A[1])));
+    'text': Result := StringX.PythonAsciiStr(
+      (Target as TTextIOWrapper).Read);
+    'puttext': Result := IntToStr((Target as TTextIOWrapper).Write(
+      StringReplace(A[1], '~', #10, [rfReplaceAll])));
+    'seek': Result := IntToStr(Gz.Seek(StrToInt64(A[1]), StrToInt(A[2])));
+    'tell': Result := IntToStr(Target.Tell);
+    'readable': Result := BoolStr(Target.Readable);
+    'writable': Result := BoolStr(Target.Writable);
+    'seekable': Result := BoolStr(Target.Seekable);
+    'isatty': Result := BoolStr(Target.IsATTY);
+    'closed': Result := BoolStr(Target.Closed);
+    'rewind', 'flush', 'close', 'flushmode':
+      begin
+        case A[0] of
+          'rewind': Gz.Rewind;
+          'flush': Gz.Flush;
+          'close': Target.Close;
+        else
+          Gz.FlushMode(StrToInt(A[1]));
+        end;
+        Result := 'None';
+      end;
+    'mode': Result := IntToStr(Gz.ModeCode);
+    'mtime':
+      if Gz.Mtime < 0 then
+        Result := 'None'
+      else
+        Result := IntToStr(Gz.Mtime);
+    'name': Result := StringX.PythonAsciiStr(Gz.Name);
+    'fileno': Result := BoolStr(Gz.Fileno > 2);
+    'repr': Result := Gz.Repr;
+    'disk':
+      begin
+        Data := ReadDisk(A[1], -1);
+        if (Length(Data) > 1) and (Data[0] = $1F) and (Data[1] = $8B) then
+          Data := GzipX.GzipDecompressBytes(Data);
+        Result := Show(Data);
+      end;
+    'head': Result := HexOf(ReadDisk(A[1], StrToInt(A[2])));
+    'put':
+      begin
+        T := PyIO.OpenBinary(A[1], 'wb');
+        T.Write(Payload(A[2]));
+        T.Free;
+      end;
+    'exists': Result := BoolStr(FileExists(A[1]));
+    'command':
+      begin
+        Rest := nil;
+        SetLength(Rest, High(A));
+        for I := 1 to High(A) do
+          Rest[I - 1] := A[I];
+        Result := Command(Rest);
+      end;
+  else
+    Result := 'no such step: ' + Line;
+  end;
+end;
+
+function TMachine.Outcome(const Line: string): string;
+var
+  Catcher: TCatchWarnings;
+  I, Before: Integer;
+  Reg: TWarnRegistry;
+begin
+  Reg := Warnings.DefaultWarnings;
+  Catcher := TCatchWarnings.Create(Reg, True);
+  Catcher.Enter;
+  Before := Reg.RecordCount;
+  try
+    Warnings.SimpleFilter(waAlways);
+    try
+      Result := Step(Line);
+    except
+      on E: EPyError do
+        Result := '!' + E.PyName + ': ' + E.Message;
+      on E: Exception do
+        Result := '!' + StringReplace(E.ClassName, 'ECodecs', '', []) +
+          ': ' + E.Message;
+    end;
+    for I := Before to Reg.RecordCount - 1 do
+      Result := Result + ' [' + Warnings.CategoryDisplayName(
+        Reg.GetRecord(I).Category) + ': ' + Reg.GetRecord(I).Message + ']';
+  finally
+    Catcher.Exit(Default(TContextExcInfo));
+    Catcher.Free;
+  end;
+end;
+
+procedure TestSteps;
+var
+  M: TMachine;
+  I: Integer;
+  Old, Dir, Got: string;
+  Found: TSearchRec;
+begin
+  Old := GetCurrentDir;
+  Dir := IncludeTrailingPathDelimiter(GetTempDir) + 'fpc_gzipx_' +
+    IntToStr(GetProcessID);
+  Check(CreateDir(Dir) and SetCurrentDir(Dir), 'a directory for the files');
+  M := TMachine.Create;
+  try
+    for I := 0 to High(GzSteps) do
+    begin
+      Got := M.Outcome(GzSteps[I, 0]);
+      {$IFNDEF UNIX}
+      { another zlib may pack in another way }
+      if GzSteps[I, 0] = 'exact' then
+        Continue;
+      {$ENDIF}
+      CheckStr(GzSteps[I, 1], Got, Format('step %d: %s', [I,
+        Copy(GzSteps[I, 0], 1, 60)]));
+    end;
+  finally
+    M.Free;
+    if FindFirst('*', faAnyFile, Found) = 0 then
+      repeat
+        if Found.Attr and faDirectory = 0 then
+          DeleteFile(Found.Name);
+      until FindNext(Found) <> 0;
+    FindClose(Found);
+    SetCurrentDir(Old);
+    RemoveDir(Dir);
   end;
 end;
 
@@ -178,7 +572,7 @@ begin
   ResetCatch;
   try GzipDecompressBytes(Data);
   except on E: Exception do begin Caught := True; EMsg := E.ClassName + ':' + E.Message; end; end;
-  CheckStr('EGzipError:Compressed file ended before the end-of-stream marker was reached',
+  CheckStr('EPyEOFError:Compressed file ended before the end-of-stream marker was reached',
     EMsg, 'truncated msg golden');
 
   Data := GzipCompressBytes(StrBytes('hello hello hello'), 9, 0);
@@ -233,6 +627,7 @@ begin
   DeleteFile(TmpPath);
 
   TestGoldens;
+  TestSteps;
 
   if TestFinish <> 0 then
     Halt(1);

@@ -1,6 +1,6 @@
 unit Secrets;
 
-{ Secrets - Free Pascal port of Python's secrets module (subset).
+{ Secrets - Free Pascal port of Python's secrets module.
 
   Translated from CPython Lib/secrets.py and the SystemRandom
   methods of Lib/random.py (3.12 branch, SHA 40533a4). All
@@ -14,8 +14,8 @@ unit Secrets;
   Documented adaptations:
     - Sequences are TStringArray/TByteArray/TIntArray (choice,
       choices, sample, shuffle overloads per element type).
-    - GetRandBits is capped at 64 bits (UInt64); RandBelowUInt64
-      is the UInt64 form of _randbelow.
+    - GetRandBits and RandBelow give numbers of up to 64 bits, and
+      GetRandBitsBig and RandBelowBig those of any size.
     - ValueError maps to ESecretsError, TypeError/
       NotImplementedError to ESecretsTypeError, IndexError to
       ESecretsIndexError; messages are CPython's where probed.
@@ -31,7 +31,7 @@ unit Secrets;
 interface
 
 uses
-  SysUtils, PyTypes;
+  SysUtils, PyTypes, BigNum;
 
 type
   ESecretsError = class(EArgumentException);
@@ -45,6 +45,10 @@ type
   public
     constructor Create;
     function GetRandBits(K: Integer): UInt64;
+    { any number of bits }
+    function GetRandBitsBig(K: Integer): TBigNum;
+    { below any number above 0 }
+    function RandBelowBig(const N: TBigNum): TBigNum;
     function RandBytes(N: Integer): TByteArray;
     function Random: Double;
     function RandBelowUInt64(N: UInt64): UInt64;
@@ -90,7 +94,10 @@ type
 function SysRand: TSystemRandom;
 function RandBelow(N: Int64): UInt64;
 function RandBelowUInt64(N: UInt64): UInt64;
+{ up to 64 bits; RandBitsBig gives any number of them }
 function RandBits(K: Integer): UInt64;
+function RandBitsBig(K: Integer): TBigNum;
+function RandBelowBig(const N: TBigNum): TBigNum;
 function TokenBytes(N: Integer = 32): TByteArray;
 function TokenHex(N: Integer = 32): string;
 function TokenUrlSafe(N: Integer = 32): string;
@@ -260,6 +267,34 @@ begin
     V := (V shl 8) or UInt64(Buf[I]);
   { drop the bits that are too many }
   Result := V shr (NumBytes * 8 - K);
+end;
+
+function TSystemRandom.GetRandBitsBig(K: Integer): TBigNum;
+var
+  NumBytes: Integer;
+begin
+  if K < 0 then
+    raise ESecretsError.Create('number of bits must be non-negative');
+  if K = 0 then
+    Exit(BigNum.BigZero);
+  { bits / 8 and rounded up }
+  NumBytes := (K - 1) div 8 + 1;
+  Result := BigNum.BigFromStringBase(
+    HashLib.BytesToHex(OsRandomBytes(NumBytes)), 16);
+  { trim excess bits }
+  Result := BigNum.BigShr(Result, UInt32(Int64(NumBytes) * 8 - K));
+end;
+
+function TSystemRandom.RandBelowBig(const N: TBigNum): TBigNum;
+var
+  K: Integer;
+begin
+  if BigNum.BigSign(N) <= 0 then
+    raise ESecretsError.Create('Upper bound must be positive.');
+  K := BigNum.BigBitLength(N);
+  repeat
+    Result := GetRandBitsBig(K);
+  until BigNum.BigCompare(Result, N) < 0;
 end;
 
 function TSystemRandom.RandBytes(N: Integer): TByteArray;
@@ -975,6 +1010,16 @@ end;
 function RandBits(K: Integer): UInt64;
 begin
   Result := SysRand.GetRandBits(K);
+end;
+
+function RandBitsBig(K: Integer): TBigNum;
+begin
+  Result := SysRand.GetRandBitsBig(K);
+end;
+
+function RandBelowBig(const N: TBigNum): TBigNum;
+begin
+  Result := SysRand.RandBelowBig(N);
 end;
 
 function TokenBytes(N: Integer = 32): TByteArray;

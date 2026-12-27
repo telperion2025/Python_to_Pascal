@@ -14,7 +14,7 @@ program test_FileCmp;
 uses
   {$IFDEF UNIX}BaseUnix,{$ENDIF}
   SysUtils, Classes, PyTypes, TestKit, FileCmp, Tempfile,
-  DateUtils;
+  DateUtils, GetOptX, PyIO, StringX, Sys;
 
 var
   A, B, Scratch: string;
@@ -198,6 +198,60 @@ begin
 end;
 {$ENDIF}
 
+type
+  { a subclass makes its own kind for the folders below }
+  TMyDircmp = class(TDircmp)
+  end;
+
+{ what the reports print, and the command line }
+procedure TestPrinted;
+var
+  Saved: TTextIOBase;
+  Got: TStringIO;
+  Mine: TMyDircmp;
+
+  procedure CheckPrinted(const Expected, What: string);
+  begin
+    CheckStr(Expected, Got.GetValue, What);
+    Got.Seek(0);
+    Got.Truncate;
+  end;
+
+begin
+  Saved := Sys.SysStdout;
+  Got := TStringIO.Create;
+  Sys.SysStdout := Got;
+  Mine := TMyDircmp.Create(A, B);
+  try
+    CheckStr('TMyDircmp', Mine.Subdir('sub').ClassName, 'class below');
+    Mine.Phase4Closure;
+    CheckStr('TMyDircmp', Mine.Subdir('sub').ClassName, 'class again');
+    CheckInt(8, Length(Mine.Ignore), 'ignore');
+    CheckStrArray(['.', '..'], Mine.Hide, 'hide');
+    Mine.Report;
+    CheckPrinted(Mine.ReportText, 'report printed');
+    Mine.ReportPartialClosure;
+    CheckPrinted(Mine.ReportPartialClosureText, 'partial closure printed');
+    Mine.ReportFullClosure;
+    CheckPrinted(Mine.ReportFullClosureText, 'full closure printed');
+    FileCmp.Demo([A, B]);
+    CheckPrinted(Mine.ReportText, 'demo');
+    FileCmp.Demo(['-r', A, B]);
+    CheckPrinted(Mine.ReportFullClosureText, 'demo -r');
+    ResetCatch;
+    try
+      FileCmp.Demo([A]);
+    except on Ex: EGetoptError do
+      EMsg := Ex.Message;
+    end;
+    CheckStr('need exactly two args', EMsg, 'demo with one argument');
+  finally
+    Mine.Free;
+    Sys.SysStdout := Saved;
+    Got.Free;
+  end;
+end;
+
 begin
   EpochSec := 1700000000;
   FixedTime := 25569.0 + EpochSec / 86400.0;
@@ -233,9 +287,10 @@ begin
   except on Ex: Exception do
     begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
   Check(Caught, 'cmp missing raises');
-  CheckStr('EFileCmpError', EClass, 'cmp missing class');
-  CheckStr(Format('[Errno 2] No such file or directory: ''%s''',
-    [A + '/nope.txt']), EMsg, 'cmp missing msg golden');
+  CheckStr('EPyFileNotFoundError', EClass, 'cmp missing class');
+  CheckStr({$IFDEF WINDOWS}'[WinError 2] The system cannot find the ' +
+    'file specified: '{$ELSE}'[Errno 2] No such file or directory: '{$ENDIF}
+    + StringX.PythonReprStr(A + '/nope.txt'), EMsg, 'cmp missing msg golden');
 
   CmpFiles(A, B, ['same.txt', 'diff.txt', 'only_a.txt'], True,
     Same, Diff, Funny);
@@ -332,15 +387,24 @@ begin
   CheckCmp(A + '/diff.txt', B + '/diff.txt', False, True,
     'cache cleared recomputes golden');
 
-  { missing directory raises from constructor (documented
-    eager-phase deviation from CPython laziness) }
+  { a missing folder is no error until a list is needed, and then it is one
+    each time }
+  DC := FileCmp.TDircmp.Create(A + '/nope', B);
+  CheckStr(A + '/nope', DC.Left, 'left of a missing folder');
   ResetCatch;
   try
-    DC := TDircmp.Create(A + '/nope', B);
+    DC.Common;
   except on Ex: Exception do
     begin Caught := True; EClass := Ex.ClassName; end; end;
-  Check(Caught, 'dircmp missing raises golden');
-  CheckStr('EFileCmpError', EClass, 'dircmp missing class');
+  CheckStr('EPyFileNotFoundError', EClass, 'dircmp missing class');
+  ResetCatch;
+  try
+    DC.LeftList;
+  except on Ex: Exception do
+    begin Caught := True; EClass := Ex.ClassName; end; end;
+  CheckStr('EPyFileNotFoundError', EClass, 'dircmp missing again');
+  DC.Free;
+  TestPrinted;
 
   {$IFDEF UNIX}
   TestGoldens;

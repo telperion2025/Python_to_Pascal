@@ -21,7 +21,7 @@ uses
   SysUtils, Classes, Types, DateUtils, StrUtils, Math, Base64, fphttpclient,
   { the ports }
   Abc, ArgParse, ArrayX, Ast, AsyncNet, Asyncio, Fibers, Backtest, Base64X,
-  BigNum, Binascii, Bisect, CMath, Calendar, Cmd, Code, Codecs,
+  BigNum, Binascii, Bisect, CMath, Calendar, Cmd, Code, Codecs, CompressIO,
   CollectionsX, ColorSys, ConfigParserX, ContextAsync, ContextGen,
   ContextLib, ContextVars, Copy,
   CopyReg, Csv, Curses, Dataclasses, DateTimeLocal, DateTimeTz, DateTimeX,

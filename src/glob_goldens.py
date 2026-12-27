@@ -105,12 +105,16 @@ def main():
     root = tempfile.mkdtemp(prefix='globgold')
     try:
         build(root)
+        fd = os.open(root, os.O_RDONLY)
         for pat in gen_patterns(rng, 1500):
             for rec in (False, True):
                 for hid in (False, True):
                     res = sorted(glob.glob(pat, root_dir=root,
                                            recursive=rec,
                                            include_hidden=hid))
+                    # the test runs these with dir_fd, too
+                    assert res == sorted(glob.glob(
+                        pat, dir_fd=fd, recursive=rec, include_hidden=hid))
                     flags = ('R' if rec else 'r') + ('H' if hid else 'h')
                     cases.append((flags + '\t' + pat, '\n'.join(res)))
         # Absolute patterns, no root_dir: '@' stands for the tree root.
@@ -123,6 +127,7 @@ def main():
                 flags = 'A' + ('R' if rec else 'r')
                 cases.append((flags + '\t' + pat, '\n'.join(res)))
     finally:
+        os.close(fd)
         shutil.rmtree(root)
     esc = ['', 'abc', '*', '?', '[', ']', '[*?]', 'a*b?c[d]e', '/x/*.txt',
            '**/[!a]?', 'café*', 'a\\*', '[[[', 'x]]*']
