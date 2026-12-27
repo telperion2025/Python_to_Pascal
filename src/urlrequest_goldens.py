@@ -1463,15 +1463,15 @@ uget|local-file:x
 uget|file://host/x
 uget|file:%D/none|b:x
 uget|ftp:nothing
-uget|ftp://127.0.0.1:x1/x
 uget|ftp://127.0.0.1/x|b:x
 uget|data:nothing
 
-= URLopener: no such file (Unix)
+= URLopener: no such file or host (Unix)
 urlopener|plain
 uget|file:%D/none
 uget|none
 uretrieve|file:%D/none
+uget|ftp://127.0.0.1:x1/x
 
 = URLopener: data
 urlopener|plain

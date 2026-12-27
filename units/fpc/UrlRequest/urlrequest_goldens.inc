@@ -1665,15 +1665,12 @@ const
     ' but 3 were given'),
   (C: 'uget|ftp:nothing';
     R: 'URLError: <urlopen error ftp error: no host given>'),
-  (C: 'uget|ftp://127.0.0.1:x1/x';
-    R: 'OSError: [Errno socket error] [Errno -2] Name or service not ' +
-    'known'),
   (C: 'uget|ftp://127.0.0.1/x|b:x';
     R: 'TypeError: URLopener.open_ftp() takes 2 positional arguments ' +
     'but 3 were given'),
   (C: 'uget|data:nothing';
     R: 'OSError: [Errno socket error] [Errno data error] bad data URL'),
-  (C: ''; R: 'URLopener: no such file (Unix)'),
+  (C: ''; R: 'URLopener: no such file or host (Unix)'),
   (C: 'urlopener|plain';
     R: 'URLopener style of invoking requests is deprecated. Use newer' +
     ' urlopen functions/methods'),
@@ -1683,6 +1680,9 @@ const
     R: 'URLError: <urlopen error No such file or directory>'),
   (C: 'uretrieve|file:%D/none';
     R: 'URLError: <urlopen error No such file or directory>'),
+  (C: 'uget|ftp://127.0.0.1:x1/x';
+    R: 'OSError: [Errno socket error] [Errno -2] Name or service not ' +
+    'known'),
   (C: ''; R: 'URLopener: data'),
   (C: 'urlopener|plain';
     R: 'URLopener style of invoking requests is deprecated. Use newer' +

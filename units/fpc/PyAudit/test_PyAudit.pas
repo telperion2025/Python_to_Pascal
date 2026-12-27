@@ -264,7 +264,7 @@ end;
 
 procedure TestEvents;
 var
-  Top, Old: string;
+  Top, Old, Want: string;
   I: Integer;
 begin
   Old := GetCurrentDir;
@@ -290,7 +290,15 @@ begin
         Add('error');
     end;
     Watching := False;
-    TestKit.CheckStr(GOLDENS[I][1], HidePorts(Log), GOLDENS[I][0]);
+    Want := GOLDENS[I][1];
+    {$IFDEF WINDOWS}
+    { the getaddrinfo() of Windows leaves the protocol 0 when it was not
+      asked for one, so create_connection() makes its socket with 0 }
+    if GOLDENS[I][0] = 'tcp' then
+      Want := StringReplace(Want, ', 2, 1, 6)', ', 2, 1, 0)',
+        [rfReplaceAll]);
+    {$ENDIF}
+    TestKit.CheckStr(Want, HidePorts(Log), GOLDENS[I][0]);
   end;
   SetCurrentDir(Old);
   Shutil.RmTree(Top);
