@@ -12,7 +12,8 @@ unit UnitTest;
   program needs: the tests of a class in alphabetical order, -k patterns
   and a main routine with the options -v, -q, -f, -c, -b, -k and
   --durations. The unit UnitTestAsync has IsolatedAsyncioTestCase and
-  AsyncMock, the unit Mock the other mocks.
+  AsyncMock, the unit Mock the other mocks, MockSpec create_autospec and
+  MockPatch the patch of environment variables.
 
   A test class is a descendant of TTestCase whose published methods with
   a name that starts with "test" (in any letter case) are the tests:
