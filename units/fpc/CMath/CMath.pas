@@ -33,15 +33,17 @@ unit CMath;
     - Exceptions: ECMathError is the common base (kept from the
       first version of this unit). ECMathValueError is CPython's
       ValueError, ECMathOverflowError its OverflowError, and
-      ECMathZeroDivisionError its ZeroDivisionError (CDiv only).
+      ECMathZeroDivisionError its ZeroDivisionError (CDiv and
+      CPow).
       The TypeError paths for non-numeric arguments are
       unreachable through the Pascal types.
     - Constants: CMathPi, CMathE, CMathTau, CMathInf, CMathNan,
       CMathInfJ and CMathNanJ stand for cmath.pi .. cmath.nanj.
     - Complex arithmetic helpers (ComplexFrom, CAdd, CSub, CMul,
-      CDiv, CNeg, CConj, CAbs) mirror Python's complex type: CDiv is
-      _Py_c_quot and raises 'complex division by zero', CAbs is
-      abs(z) and raises OverflowError 'absolute value too large'.
+      CDiv, CPow, CNeg, CConj, CAbs) mirror Python's complex type:
+      CDiv is _Py_c_quot and raises 'complex division by zero', CAbs
+      is abs(z) and raises OverflowError 'absolute value too large',
+      CPow is a ** b with the errors of complex_pow.
     - Every public routine masks FPU exceptions while it runs and
       restores the caller's mask, because FPC traps invalid
       operations (NaN comparisons) and overflow by default.
@@ -84,6 +86,7 @@ function CAdd(const A, B: TComplex): TComplex;
 function CSub(const A, B: TComplex): TComplex;
 function CMul(const A, B: TComplex): TComplex;
 function CDiv(const A, B: TComplex): TComplex;
+function CPow(const A, B: TComplex): TComplex;
 function CNeg(const A: TComplex): TComplex;
 function CConj(const A: TComplex): TComplex;
 function CAbs(const A: TComplex): Double;
@@ -117,7 +120,7 @@ function CIsFinite(const A: TComplex): Boolean;
 implementation
 
 uses
-  Fdlibm;
+  Fdlibm, MathX;
 
 const
   { the error codes of C: a wrong argument and a result out of range }
@@ -1086,6 +1089,98 @@ begin
   end;
   if Err = EDOM then
     raise ECMathZeroDivisionError.Create('complex division by zero');
+end;
+
+function IsZeroD(D: Double): Boolean;
+begin
+  Result := (not IsNanD(D)) and (D = 0.0);
+end;
+
+{ pow() of C: infinite where MathX.Pow raises an error }
+function c_realpow(X, Y: Double): Double;
+begin
+  try
+    Result := MathX.Pow(X, Y);
+  except
+    on EMathError do
+      Result := CMathInf;
+  end;
+end;
+
+{ _Py_c_pow }
+function c_pow(const A, B: TComplex; var Err: Integer): TComplex;
+var
+  VAbs, Len, At, Phase: Double;
+begin
+  if IsZeroD(B.Re) and IsZeroD(B.Im) then
+    Exit(Cx(1.0, 0.0));
+  if IsZeroD(A.Re) and IsZeroD(A.Im) then
+  begin
+    if not IsZeroD(B.Im) or ((not IsNanD(B.Re)) and (B.Re < 0.0)) then
+      Err := EDOM;
+    Exit(Cx(0.0, 0.0));
+  end;
+  VAbs := Fdlibm.FdHypot(A.Re, A.Im);
+  Len := c_realpow(VAbs, B.Re);
+  At := Fdlibm.FdAtan2(A.Im, A.Re);
+  Phase := At * B.Re;
+  if not IsZeroD(B.Im) then
+  begin
+    Len := Len * Fdlibm.FdExp(Neg(At) * B.Im);
+    Phase := Phase + B.Im * Fdlibm.FdLog(VAbs);
+  end;
+  { the sine and the cosine of infinity are errors in C }
+  if IsInfD(Phase) then
+    Err := EDOM;
+  Result := Cx(Len * Fdlibm.FdCos(Phase), Len * Fdlibm.FdSin(Phase));
+end;
+
+{ c_powu and c_powi: a whole exponent, by repeated multiplication }
+function c_powi(const A: TComplex; N: Integer; var Err: Integer): TComplex;
+var
+  P: TComplex;
+  Mask, K: Integer;
+begin
+  K := Abs(N);
+  Result := Cx(1.0, 0.0);
+  P := A;
+  Mask := 1;
+  while K >= Mask do
+  begin
+    if (K and Mask) <> 0 then
+      Result := CMul(Result, P);
+    Mask := Mask shl 1;
+    P := CMul(P, P);
+  end;
+  if N <= 0 then
+    Result := c_quot(Cx(1.0, 0.0), Result, Err);
+end;
+
+{ complex_pow }
+function CPow(const A, B: TComplex): TComplex;
+var
+  M: TFPUExceptionMask;
+  Err: Integer;
+begin
+  Err := EOK;
+  EnterFP(M);
+  try
+    { a small whole exponent is done faster and more exactly }
+    if IsFiniteD(B.Re) and IsZeroD(B.Im) and (Abs(B.Re) <= 100.0) and
+      (Frac(B.Re) = 0.0) then
+      Result := c_powi(A, MathX.Trunc(B.Re), Err)
+    else
+      Result := c_pow(A, B, Err);
+    if (Err = EOK) and (IsInfD(Result.Re) or IsInfD(Result.Im)) then
+      Err := ERANGE;
+  finally
+    LeaveFP(M);
+  end;
+  if Err = EDOM then
+    raise ECMathZeroDivisionError.Create(
+      '0.0 to a negative or complex power');
+  if Err = ERANGE then
+    raise ECMathOverflowError.Create('complex exponentiation');
 end;
 
 function CNeg(const A: TComplex): TComplex;

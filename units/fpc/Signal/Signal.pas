@@ -31,17 +31,20 @@ unit Signal;
   - The handler table is set up on first use rather than at import;
     a program that wants CPython's start-up state ignores SIGPIPE and
     SIGXFSZ itself first (the interpreter does that, not the module).
-  - The main-thread checks are not made (the caller decides which thread
-    handles signals). A failed wakeup-fd write is dropped silently
-    instead of being reported through sys.unraisablehook.
+  - As in Python only the main thread can set handlers and only it runs
+    them; the main thread is the one in Classes.MainThreadID, which
+    Threading sets anew after a fork. A failed write to the wakeup fd is
+    reported with sys.unraisablehook (Sys.SysUnraisableHook) by the next
+    SignalCheckSignals of the main thread.
   - Results that Python returns as sets are ascending arrays; enum
     members are integers with SignalName/SignalRepr for their names.
   - System calls go through libc on Linux. On Windows the C runtime's
     signal()/raise() are used with CPython's Windows rules (only SIGABRT,
     SIGBREAK, SIGFPE, SIGILL, SIGINT, SIGSEGV and SIGTERM; 'invalid
     signal value'; the handler re-installs itself), set_wakeup_fd takes a
-    socket, and alarm/pause/itimers/sigmask/sigwait are absent, as in
-    CPython. Other hosts are not supported. }
+    socket or a descriptor of msvcrt.dll, and
+    alarm/pause/itimers/sigmask/sigwait are absent, as in CPython. Other
+    hosts are not supported. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -220,7 +223,7 @@ function SignalSigtimedwait(const SigSet: array of Integer;
 implementation
 
 uses
-  Math
+  Classes, Math, PyErrors, Sys
   {$IFDEF WINDOWS}, Windows, WinSock2{$ENDIF};
 
 type
@@ -237,6 +240,10 @@ var
   SlotsInit: Boolean = False;
   IsTripped: Boolean = False;
   WakeupFd: Integer = -1;
+  WakeupWarn: Boolean = True;
+  { the errors of writing to it that wait for a report }
+  WakeupErrors: array[0..31] of Integer;
+  WakeupErrorCount: Integer = 0;
   {$IFDEF WINDOWS}
   WakeupIsSocket: Boolean = False;
   {$ENDIF}
@@ -349,6 +356,10 @@ function crt_signal(Sig: LongInt; H: TCHandler): TCHandler; cdecl;
   external 'msvcrt.dll' name 'signal';
 function crt_raise(Sig: LongInt): LongInt; cdecl;
   external 'msvcrt.dll' name 'raise';
+function crt_write(Fd: LongInt; Buf: Pointer; N: LongWord): LongInt;
+  cdecl; external 'msvcrt.dll' name '_write';
+function crt_get_osfhandle(Fd: LongInt): PtrInt; cdecl;
+  external 'msvcrt.dll' name '_get_osfhandle';
 function crt_errno: PInteger; cdecl; external 'msvcrt.dll' name '_errno';
 
 function LibcErrno: Integer;
@@ -418,11 +429,65 @@ begin
     Result := Result + 1;
 end;
 
+{ _Py_ThreadCanHandleSignals }
+function IsMainThread: Boolean;
+begin
+  Result := (not IsMultiThread) or (GetCurrentThreadId = MainThreadID);
+end;
+
 { ---- trip_signal and the C handler ---- }
+
+{ _PyEval_AddPendingCall: the queue has place for 32 calls }
+procedure NoteWakeupError(Err: Integer; Full: Boolean);
+begin
+  { a full pipe is only told on request }
+  if Full and not WakeupWarn then
+    Exit;
+  if WakeupErrorCount > High(WakeupErrors) then
+    Exit;
+  WakeupErrors[WakeupErrorCount] := Err;
+  Inc(WakeupErrorCount);
+end;
+
+{ report_wakeup_write_error and report_wakeup_send_error }
+procedure ReportWakeupErrors;
+var
+  I, Count, Err: Integer;
+  Waiting: array[0..High(WakeupErrors)] of Integer;
+begin
+  { a hook can raise signals itself }
+  Count := WakeupErrorCount;
+  Waiting := WakeupErrors;
+  WakeupErrorCount := 0;
+  for I := 0 to Count - 1 do
+  begin
+    Err := Waiting[I];
+    try
+      {$IFDEF WINDOWS}
+      { an error of WinSock }
+      if Err >= 10000 then
+        raise PyErrors.PyWindowsError(Err);
+      {$ENDIF}
+      raise PyErrors.PyOSError(Err);
+    except
+      on E: EPyOSError do
+        {$IFDEF WINDOWS}
+        if Err >= 10000 then
+          Sys.SysWriteUnraisable('', 'Exception ignored when trying to ' +
+            'send to the signal wakeup fd')
+        else
+        {$ENDIF}
+          Sys.SysWriteUnraisable('', 'Exception ignored when trying to ' +
+            'write to the signal wakeup fd');
+    end;
+  end;
+end;
 
 procedure TripSignal(Signum: Integer);
 var
   B: Byte;
+  Res: PtrInt;
+  Err: Integer;
   {$IFDEF LINUX}
   SaveErrno: Integer;
   {$ENDIF}
@@ -440,13 +505,32 @@ begin
     {$IFDEF LINUX}
     { the interrupted code may be about to look at the error number }
     SaveErrno := LibcErrno;
-    c_write(WakeupFd, @B, 1);
-    { a failed write is not reported (see the header) }
+    { _Py_write_noraise }
+    repeat
+      Res := c_write(WakeupFd, @B, 1);
+      Err := LibcErrno;
+    until (Res >= 0) or (Err <> C_EINTR);
+    if Res < 0 then
+      NoteWakeupError(Err, Err = C_EAGAIN);
     SetLibcErrno(SaveErrno);
     {$ENDIF}
     {$IFDEF WINDOWS}
     if WakeupIsSocket then
-      send(TSocket(WakeupFd), B, 1, 0);
+    begin
+      Res := send(TSocket(WakeupFd), B, 1, 0);
+      if Res < 0 then
+      begin
+        Err := WSAGetLastError;
+        NoteWakeupError(Err, Err = WSAEWOULDBLOCK);
+      end;
+    end
+    else
+    begin
+      Res := crt_write(WakeupFd, @B, 1);
+      Err := LibcErrno;
+      if Res < 0 then
+        NoteWakeupError(Err, Err = 11);
+    end;
     {$ENDIF}
   end;
 end;
@@ -607,6 +691,10 @@ var
 begin
   Result := 0;
   EnsureInit;
+  if not IsMainThread then
+    Exit;
+  if WakeupErrorCount > 0 then
+    ReportWakeupErrors;
   { nothing has come: the usual case }
   if not IsTripped then
     Exit;
@@ -619,10 +707,18 @@ begin
     { each signal is handled once, even if it came several times }
     Slots[I].Tripped := False;
     Slot := Slots[I];
-    { no Python handler: CPython reports 'Signal %i ignored due to race
-      condition' as unraisable; nothing runs }
+    { the handler has been taken away since the signal came }
     if not (Slot.Kind in [shHandler, shDefaultIntHandler]) then
+    begin
+      try
+        raise EPyOSError.CreateFmt(
+          'Signal %d ignored due to race condition', [I]);
+      except
+        on EPyOSError do
+          Sys.SysWriteUnraisable('');
+      end;
       Continue;
+    end;
     try
       { the number of handlers that ran }
       Inc(Result);
@@ -662,6 +758,9 @@ begin
     raise ValueErr('invalid signal value');
   end;
   {$ENDIF}
+  if not IsMainThread then
+    raise ValueErr('signal only works in main thread of the main ' +
+      'interpreter');
   CheckRange(Signum);
   { what the system has to do when the signal comes }
   case Disp.Kind of
@@ -849,9 +948,16 @@ var
 var
   Res, ResSize, Err: LongInt;
   E: ESignalOSError;
+  IsSocket: Boolean;
 {$ENDIF}
 begin
   EnsureInit;
+  if not IsMainThread then
+    raise ValueErr('set_wakeup_fd only works in main thread of the main ' +
+      'interpreter');
+  {$IFDEF WINDOWS}
+  IsSocket := False;
+  {$ENDIF}
   if Fd <> -1 then
   begin
     {$IFDEF LINUX}
@@ -868,25 +974,32 @@ begin
     ResSize := SizeOf(Res);
     { only a socket has this option }
     if getsockopt(TSocket(Fd), SOL_SOCKET, SO_ERROR, PChar(@Res),
-      ResSize) <> 0
-      then
+      ResSize) <> 0 then
     begin
       Err := WSAGetLastError;
-      E := ESignalOSError.CreateFmt('[WinError %d] %s',
-        [Err, Trim(SysErrorMessage(Err))]);
-      E.PyName := 'OSError';
-      E.Errno := 22;
-      raise E;
-    end;
-    WakeupIsSocket := True;
+      if (Err <> WSAENOTSOCK) and (Err <> WSANOTINITIALISED) then
+      begin
+        E := ESignalOSError.CreateFmt('[WinError %d] %s',
+          [Err, Trim(SysErrorMessage(Err))]);
+        E.PyName := 'OSError';
+        E.Errno := 22;
+        raise E;
+      end;
+      { no socket, so it has to be a descriptor of the C runtime }
+      if crt_get_osfhandle(Fd) = -1 then
+        raise OSErr(9);
+    end
+    else
+      IsSocket := True;
     {$ENDIF}
   end;
   { give back the one used before }
   Result := WakeupFd;
   WakeupFd := Fd;
-  { WarnOnFullBuffer only chooses whether a failed write is reported,
-    and failed writes are not reported here }
-  if WarnOnFullBuffer then ;
+  WakeupWarn := WarnOnFullBuffer;
+  {$IFDEF WINDOWS}
+  WakeupIsSocket := IsSocket;
+  {$ENDIF}
 end;
 
 { ---- Signals enum ---- }

@@ -37,9 +37,10 @@ unit Code;
   - compile_command and CommandCompiler return nil for None; the caller
     frees the code objects. With PyCF_ONLY_AST, CompileSource gives a code
     object whose Tree is the tree compile() would return.
-  - The compiler's SyntaxErrors that are reported here are the ones
-    listed above. Not modelled are the SyntaxWarnings and the errors that
-    need constant folding beyond negative and complex literals.
+  - Constants are folded as Python/ast_opt.c does it (the unit AstOpt),
+    because warnings and errors depend on it. The SyntaxWarnings of the
+    tokenizer, the parser and the compiler go through
+    Warnings.WarnExplicit; the DeprecationWarning for ~True is not given.
   - str() of a SyntaxError is SyntaxErrorStr.
   - sys.ps1, sys.ps2, sys.stdin, sys.stdout, sys.stderr and
     sys.excepthook are the variables SysPs1/SysPs2 (with SysPs1Set and
@@ -246,7 +247,7 @@ var
 implementation
 
 uses
-  Platform, Readline, Signal;
+  ContextLib, Platform, Readline, Signal, Warnings, AstOpt;
 
 { ---- the compiler's SyntaxErrors (future.c, symtable.c, compile.c) ---- }
 
@@ -266,7 +267,8 @@ const
   DEF_BOUND = DEF_LOCAL or DEF_PARAM or DEF_IMPORT;
 
 type
-  TBlockType = (btModule, btFunction, btClass, btTypeParams);
+  TBlockType = (btModule, btFunction, btClass, btAnnotation,
+    btTypeVarBound, btTypeAlias, btTypeParams);
 
   TSymEntry = class
   public
@@ -288,14 +290,32 @@ type
     { above 0 while the part after "in" of a comprehension is read }
     CompIterExpr: Integer;
     Coroutine, Generator: Boolean;
+    { a block of type parameters, a bound or the value of a type alias
+      right in a class }
+    CanSeeClassScope: Boolean;
     constructor Create(ABlock: TBlockType; AParent: TSymEntry);
     destructor Destroy; override;
     function Lookup(const Name: string): Integer;
   end;
 
   TUnitKind = (ukModule, ukClass, ukFunction, ukAsyncFunction, ukLambda,
-    ukComprehension);
-  TFBlock = (fbLoop, fbExceptStar, fbOther);
+    ukComprehension, ukTypeParams);
+  TFBlockKind = (fbLoop, fbExceptStar, fbFinally, fbWith, fbOther);
+
+  { a block that a statement can leave: struct fblockinfo }
+  TFBlock = record
+    Kind: TFBlockKind;
+    { for fbFinally: the statements to run on the way out }
+    Final: TJsonValue;
+  end;
+  TFBlocks = array of TFBlock;
+
+  { a unit of the compiler that waits while one inside it is compiled }
+  TSavedUnit = record
+    Kind: TUnitKind;
+    Ste: TSymEntry;
+    Blocks: TFBlocks;
+  end;
 
   { walks the tree twice, as CPython does: the Sym methods collect the names
     and the C methods check what only the compiler refuses }
@@ -314,9 +334,20 @@ type
     FUnitKind: TUnitKind;
     FUnitSte: TSymEntry;
     { the loops and try blocks around the statement, innermost last }
-    FBlocks: array of TFBlock;
+    FBlocks: TFBlocks;
+    function EnterUnit(Kind: TUnitKind; Ste: TSymEntry): TSavedUnit;
+    procedure LeaveUnit(const U: TSavedUnit);
     { S is where an error is shown; null is nowhere }
-    procedure PushBlock(B: TFBlock; const S: TJsonValue);
+    procedure PushBlock(B: TFBlockKind; const S: TJsonValue);
+    function UnwindStack(var Loc: TJsonValue; Value,
+      ToLoop: Boolean): Boolean;
+    { the warnings of the compiler }
+    procedure Warn(const Msg: string; const N: TJsonValue);
+    procedure CheckCompare(const E: TJsonValue);
+    procedure CheckCaller(const E: TJsonValue);
+    procedure CheckSubscripter(const E: TJsonValue);
+    procedure CheckIndex(const E, S: TJsonValue);
+    procedure CTypeParams(const TP: TJsonValue);
     procedure PopBlock;
     function Err(const Msg: string; const N: TJsonValue): ESyntaxError;
     function ErrLoc(const Msg: string; L, C, EL, EC: Integer): ESyntaxError;
@@ -335,6 +366,8 @@ type
     procedure SymStmt(const S: TJsonValue);
     procedure SymExpr(const E: TJsonValue);
     procedure SymArgs(const A: TJsonValue);
+    procedure SymAnnotation(const E: TJsonValue);
+    procedure NotInAnnotation(const What: string; const E: TJsonValue);
     procedure SymAnnotations(const A, Returns: TJsonValue);
     procedure SymTypeParams(const TP: TJsonValue);
     procedure SymPattern(const P: TJsonValue);
@@ -343,7 +376,8 @@ type
     procedure SymNamedExpr(const E: TJsonValue);
     procedure SymAlias(const A: TJsonValue);
     procedure SymDirective(const S: TJsonValue; Global: Boolean);
-    procedure Analyze(Ste: TSymEntry; Bound: TStringList);
+    procedure Analyze(Ste: TSymEntry;
+      OuterBound, OuterTypeParams: TStringList);
     { compile.c }
     function SteOf(const N: TJsonValue): TSymEntry;
     procedure NameOp(const Name: string; const Ctx: string;
@@ -370,7 +404,7 @@ type
   public
     constructor Create(const AFilename: string; InheritedFlags: Integer);
     destructor Destroy; override;
-    procedure Check(const Tree: TJsonValue);
+    procedure Check(const Source: TJsonValue);
     property FutureFeatures: Integer read FFutureFeatures;
   end;
 
@@ -518,6 +552,9 @@ end;
 function TCompileChecker.Err(const Msg: string;
   const N: TJsonValue): ESyntaxError;
 begin
+  { NO_LOCATION }
+  if IsNull(N) then
+    Exit(ErrLoc(Msg, -1, -1, -1, -1));
   Result := ErrLoc(Msg, PosOf(N, '_lineno'), PosOf(N, '_col'),
     PosOf(N, '_endlineno'), PosOf(N, '_endcol'));
 end;
@@ -595,7 +632,12 @@ begin
   if FCur = nil then
     FTop := Ste
   else
+  begin
     FCur.Children.Add(Ste);
+    { no assignment expression in the outermost iterator of a
+      comprehension, also not inside another block in it }
+    Ste.CompIterExpr := FCur.CompIterExpr;
+  end;
   if not IsNull(N) then
     FKeys.AddObject(KeyOf(N), Ste);
   FCur := Ste;
@@ -643,6 +685,18 @@ begin
     Ste.Names.Add(Name);
     SetLength(Ste.Flags, Ste.Names.Count);
     Ste.Flags[High(Ste.Flags)] := Val;
+  end;
+  { the module knows every name that is declared global }
+  if ((Flag and DEF_GLOBAL) <> 0) and (Ste <> FTop) then
+  begin
+    I := FTop.Names.IndexOf(Name);
+    if I < 0 then
+    begin
+      I := FTop.Names.Add(Name);
+      SetLength(FTop.Flags, FTop.Names.Count);
+      FTop.Flags[I] := 0;
+    end;
+    FTop.Flags[I] := FTop.Flags[I] or Flag;
   end;
 end;
 
@@ -712,7 +766,21 @@ begin
     AddDef(FStr(Fld(A, 'kwarg'), 'arg'), DEF_PARAM, Fld(A, 'kwarg'));
 end;
 
+procedure TCompileChecker.SymAnnotation(const E: TJsonValue);
+var
+  Future: Boolean;
+begin
+  Future := (FFutureFeatures and CO_FUTURE_ANNOTATIONS) <> 0;
+  if Future then
+    EnterBlock(btAnnotation, JsonNull);
+  SymExpr(E);
+  if Future then
+    ExitBlock;
+end;
+
 procedure TCompileChecker.SymAnnotations(const A, Returns: TJsonValue);
+var
+  Future: Boolean;
 
   procedure Ann(const L: TJsonValue);
   var
@@ -724,7 +792,11 @@ procedure TCompileChecker.SymAnnotations(const A, Returns: TJsonValue);
   end;
 
 begin
-  { annotations are read in the block around the function }
+  { annotations are read in the block around the function; as strings
+    they have one that nobody else sees }
+  Future := (FFutureFeatures and CO_FUTURE_ANNOTATIONS) <> 0;
+  if Future then
+    EnterBlock(btAnnotation, JsonNull);
   Ann(Fld(A, 'posonlyargs'));
   Ann(Fld(A, 'args'));
   if (not IsNull(Fld(A, 'vararg'))) and
@@ -734,23 +806,35 @@ begin
     not IsNull(Fld(Fld(A, 'kwarg'), 'annotation')) then
     SymExpr(Fld(Fld(A, 'kwarg'), 'annotation'));
   Ann(Fld(A, 'kwonlyargs'));
+  if Future then
+    ExitBlock;
   if not IsNull(Returns) then
-    SymExpr(Returns);
+    SymAnnotation(Returns);
 end;
 
+{ enter a block of type parameters and read them }
 procedure TCompileChecker.SymTypeParams(const TP: TJsonValue);
 var
   I: Integer;
   P: TJsonValue;
+  InClass: Boolean;
 begin
+  InClass := FCur.BlockType = btClass;
+  EnterBlock(btTypeParams, JsonNull);
+  FCur.CanSeeClassScope := InClass;
   for I := 0 to High(TP.Items) do
   begin
     P := TP.Items[I];
+    if FStr(P, 'name') = '__classdict__' then
+      raise Err('reserved name ''__classdict__'' cannot be used for ' +
+        'type parameter', P);
     AddDef(FStr(P, 'name'), DEF_TYPE_PARAM or DEF_LOCAL, P);
     if (NodeKind(P) = 'TypeVar') and not IsNull(Fld(P, 'bound')) then
     begin
       { a bound is worked out later, so it has a block of its own }
-      EnterBlock(btTypeParams, JsonNull);
+      InClass := FCur.CanSeeClassScope;
+      EnterBlock(btTypeVarBound, JsonNull);
+      FCur.CanSeeClassScope := InClass;
       SymExpr(Fld(P, 'bound'));
       ExitBlock;
     end;
@@ -876,6 +960,7 @@ var
   I: Integer;
   L, T, A: TJsonValue;
   Cur: Integer;
+  InClass: Boolean;
 begin
   K := NodeKind(S);
   if (K = 'FunctionDef') or (K = 'AsyncFunctionDef') then
@@ -888,11 +973,9 @@ begin
     SymSeq(Fld(A, 'kw_defaults'));
     SymSeq(Fld(S, 'decorator_list'));
     if Length(Fld(S, 'type_params').Items) > 0 then
-    { the type parameters are visible in the annotations and in the body }
-    begin
-      EnterBlock(btTypeParams, JsonNull);
+      { the type parameters are visible in the annotations and in the
+        body }
       SymTypeParams(Fld(S, 'type_params'));
-    end;
     SymAnnotations(A, Fld(S, 'returns'));
     { the parameters and the body have a block of their own }
     EnterBlock(btFunction, S);
@@ -910,10 +993,7 @@ begin
     AddDef(FStr(S, 'name'), DEF_LOCAL, S);
     SymSeq(Fld(S, 'decorator_list'));
     if Length(Fld(S, 'type_params').Items) > 0 then
-    begin
-      EnterBlock(btTypeParams, JsonNull);
       SymTypeParams(Fld(S, 'type_params'));
-    end;
     { the bases may use the type parameters }
     SymSeq(Fld(S, 'bases'));
     SymSeq(Fld(S, 'keywords'));
@@ -926,13 +1006,12 @@ begin
   else if K = 'TypeAlias' then
   begin
     SymExpr(Fld(S, 'name'));
+    InClass := FCur.BlockType = btClass;
     if Length(Fld(S, 'type_params').Items) > 0 then
-    begin
-      EnterBlock(btTypeParams, JsonNull);
       SymTypeParams(Fld(S, 'type_params'));
-    end;
     { the value is worked out later, so it has a block of its own }
-    EnterBlock(btTypeParams, JsonNull);
+    EnterBlock(btTypeAlias, JsonNull);
+    FCur.CanSeeClassScope := InClass;
     SymExpr(Fld(S, 'value'));
     ExitBlock;
     if Length(Fld(S, 'type_params').Items) > 0 then
@@ -976,7 +1055,7 @@ begin
     end
     else
       SymExpr(T);
-    SymExpr(Fld(S, 'annotation'));
+    SymAnnotation(Fld(S, 'annotation'));
     if not IsNull(Fld(S, 'value')) then
       SymExpr(Fld(S, 'value'));
   end
@@ -1020,6 +1099,7 @@ begin
   else if (K = 'Try') or (K = 'TryStar') then
   begin
     SymSeq(Fld(S, 'body'));
+    SymSeq(Fld(S, 'orelse'));
     L := Fld(S, 'handlers');
     for I := 0 to High(L.Items) do
     begin
@@ -1030,7 +1110,6 @@ begin
         AddDef(FStr(L.Items[I], 'name'), DEF_LOCAL, L.Items[I]);
       SymSeq(Fld(L.Items[I], 'body'));
     end;
-    SymSeq(Fld(S, 'orelse'));
     SymSeq(Fld(S, 'finalbody'));
   end
   else if K = 'Assert' then
@@ -1064,6 +1143,19 @@ begin
   end;
 end;
 
+{ symtable_raise_if_annotation_block }
+procedure TCompileChecker.NotInAnnotation(const What: string;
+  const E: TJsonValue);
+const
+  PLACES: array[btAnnotation .. btTypeParams] of string = (
+    'an annotation', 'a TypeVar bound', 'a type alias',
+    'the definition of a generic');
+begin
+  if FCur.BlockType >= btAnnotation then
+    raise Err(What + ' cannot be used within ' +
+      PLACES[FCur.BlockType], E);
+end;
+
 { symtable_raise_if_comprehension_block and the rest of the expression
   visitor }
 procedure TCompileChecker.SymExpr(const E: TJsonValue);
@@ -1077,9 +1169,13 @@ begin
   if K = '' then
     Exit;
   if K = 'NamedExpr' then
-    SymNamedExpr(E)
+  begin
+    NotInAnnotation('named expression', E);
+    SymNamedExpr(E);
+  end
   else if (K = 'Yield') or (K = 'YieldFrom') then
   begin
+    NotInAnnotation('yield expression', E);
     if not IsNull(Fld(E, 'value')) then
       SymExpr(Fld(E, 'value'));
     { a yield makes the function a generator }
@@ -1089,12 +1185,16 @@ begin
   end
   else if K = 'Await' then
   begin
+    NotInAnnotation('await expression', E);
     SymExpr(Fld(E, 'value'));
     { noted for the rule about comprehensions with await }
     FCur.Coroutine := True;
   end
   else if K = 'Lambda' then
   begin
+    if FCur.CanSeeClassScope then
+      raise Err('Cannot use lambda in annotation scope within class ' +
+        'scope', E);
     A := Fld(E, 'args');
     SymSeq(Fld(A, 'defaults'));
     SymSeq(Fld(A, 'kw_defaults'));
@@ -1140,6 +1240,9 @@ var
   I: Integer;
   IsGenerator, IsAsync: Boolean;
 begin
+  if FCur.CanSeeClassScope then
+    raise Err('Cannot use comprehension in annotation scope within ' +
+      'class scope', E);
   Gens := Fld(E, 'generators');
   IsGenerator := NodeKind(E) = 'GeneratorExp';
   { the outermost iterator is evaluated in the current scope }
@@ -1232,11 +1335,19 @@ begin
         AddDefHelper(Name, DEF_GLOBAL, Ste, Target);
         Break;
       end;
-      if Ste.BlockType = btClass then
-        raise Err('assignment expression within a comprehension cannot ' +
-          'be used in a class body', Target);
+      { a class body and the scopes of types cannot take it }
+      case Ste.BlockType of
+        btClass: Name := 'in a class body';
+        btTypeVarBound: Name := 'in a TypeVar bound';
+        btTypeAlias: Name := 'in a type alias';
+        btTypeParams: Name := 'within the definition of a generic';
+      else
+        { the block of an annotation has no rule of its own }
+        Ste := Ste.Parent;
+        Continue;
+      end;
       raise Err('assignment expression within a comprehension cannot ' +
-        'be used within the definition of a generic', Target);
+        'be used ' + Name, Target);
     end;
   end;
   { the value first and then the target, as the program runs them }
@@ -1245,12 +1356,23 @@ begin
 end;
 
 { analyze_block and analyze_name: the global and nonlocal declarations }
-procedure TCompileChecker.Analyze(Ste: TSymEntry; Bound: TStringList);
+procedure TCompileChecker.Analyze(Ste: TSymEntry;
+  OuterBound, OuterTypeParams: TStringList);
 var
   I, J, Fl: Integer;
   Name: string;
-  Local, NewBound: TStringList;
+  Local, NewBound, Bound, TypeParams: TStringList;
   Child: TSymEntry;
+
+  procedure Discard(L: TStringList);
+  var
+    K: Integer;
+  begin
+    if L <> nil then
+      for K := L.Count - 1 downto 0 do
+        if L[K] = Name then
+          L.Delete(K);
+  end;
 
   function Directive: TJsonValue;
   var
@@ -1264,11 +1386,23 @@ var
   end;
 
 begin
-  { Bound holds the names that the functions around this block bind; it is nil
-    for the module }
+  { Bound holds the names that the functions around this block bind; it
+    is nil for the module.  TypeParams are the names that belong to type
+    parameters.  Both are changed here, so they are copies }
+  Bound := nil;
   Local := TStringList.Create;
   NewBound := TStringList.Create;
+  TypeParams := TStringList.Create;
   try
+    TypeParams.CaseSensitive := True;
+    if OuterTypeParams <> nil then
+      TypeParams.Assign(OuterTypeParams);
+    if OuterBound <> nil then
+    begin
+      Bound := TStringList.Create;
+      Bound.CaseSensitive := True;
+      Bound.Assign(OuterBound);
+    end;
     Local.CaseSensitive := True;
     NewBound.CaseSensitive := True;
     { the class namespace has no effect on the names that nested
@@ -1285,6 +1419,7 @@ begin
         if (Fl and DEF_NONLOCAL) <> 0 then
           raise Err(Format('name ''%s'' is nonlocal and global', [Name]),
             Directive);
+        Discard(Bound);
         Continue;
       end;
       if (Fl and DEF_NONLOCAL) <> 0 then
@@ -1297,16 +1432,24 @@ begin
         if Bound.IndexOf(Name) < 0 then
           raise Err(Format('no binding for nonlocal ''%s'' found', [Name]),
             Directive);
+        if TypeParams.IndexOf(Name) >= 0 then
+          raise Err(Format('nonlocal binding not allowed for type ' +
+            'parameter ''%s''', [Name]), Directive);
         Continue;
       end;
       { the name belongs to this block }
       if (Fl and DEF_BOUND) <> 0 then
+      begin
         Local.Add(Name);
+        Discard(TypeParams);
+        if (Fl and DEF_TYPE_PARAM) <> 0 then
+          TypeParams.Add(Name);
+      end;
     end;
     if Ste.BlockType <> btClass then
     begin
       { functions show their names to the blocks inside, a class does not }
-      if Ste.BlockType in [btFunction, btTypeParams] then
+      if Ste.BlockType in [btFunction, btTypeVarBound .. btTypeParams] then
         NewBound.AddStrings(Local);
       if Bound <> nil then
         NewBound.AddStrings(Bound);
@@ -1320,9 +1463,13 @@ begin
     for J := 0 to Ste.Children.Count - 1 do
     begin
       Child := TSymEntry(Ste.Children[J]);
-      Analyze(Child, NewBound);
+      { an annotation that stays a string has no effect on the names }
+      if Child.BlockType <> btAnnotation then
+        Analyze(Child, NewBound, TypeParams);
     end;
   finally
+    Bound.Free;
+    TypeParams.Free;
     Local.Free;
     NewBound.Free;
   end;
@@ -1345,7 +1492,7 @@ end;
 function TCompileChecker.IsFunctionLike: Boolean;
 begin
   Result := FUnitKind in [ukFunction, ukAsyncFunction, ukLambda,
-    ukComprehension];
+    ukComprehension, ukTypeParams];
 end;
 
 { forbidden_name }
@@ -1425,14 +1572,174 @@ begin
   CSeq(Fld(A, 'kw_defaults'));
 end;
 
-procedure TCompileChecker.PushBlock(B: TFBlock; const S: TJsonValue);
+{ compiler_warn: where a filter makes the warning an error, it is a
+  SyntaxError, as that has a more accurate place }
+procedure TCompileChecker.Warn(const Msg: string; const N: TJsonValue);
+begin
+  try
+    Warnings.WarnExplicit(Msg, ESyntaxWarning, FFilename,
+      PosOf(N, '_lineno'), '');
+  except
+    on ESyntaxWarning do
+      raise Err(Msg, N);
+  end;
+end;
+
+{ infer_type: the name of the type that an expression will have, or '' when
+  that is not known }
+function InferType(const E: TJsonValue): string;
+begin
+  case NodeKind(E) of
+    'Tuple': Result := 'tuple';
+    'List', 'ListComp': Result := 'list';
+    'Dict', 'DictComp': Result := 'dict';
+    'Set', 'SetComp': Result := 'set';
+    'GeneratorExp': Result := 'generator';
+    'Lambda': Result := 'function';
+    'JoinedStr', 'FormattedValue': Result := 'str';
+    'Constant':
+      Result := AstOpt.AstConstTypeName(AstOpt.AstConstValue(E));
+  else
+    Result := '';
+  end;
+end;
+
+{ check_is_arg: False for a constant other than None, True, False and
+  Ellipsis }
+function IsArg(const E: TJsonValue): Boolean;
+var
+  T: string;
+begin
+  if NodeKind(E) <> 'Constant' then
+    Exit(True);
+  T := InferType(E);
+  Result := (T = 'NoneType') or (T = 'bool') or (T = 'ellipsis');
+end;
+
+{ check_compare: "is" with a literal }
+procedure TCompileChecker.CheckCompare(const E: TJsonValue);
+var
+  Ops, Args, Left, Literal: TJsonValue;
+  I: Integer;
+  Op: string;
+begin
+  Ops := Fld(E, 'ops');
+  Args := Fld(E, 'comparators');
+  Left := Fld(E, 'left');
+  for I := 0 to High(Ops.Items) do
+  begin
+    Op := NodeKind(Ops.Items[I]);
+    if ((Op = 'Is') or (Op = 'IsNot')) and
+      not (IsArg(Left) and IsArg(Args.Items[I])) then
+    begin
+      if IsArg(Left) then
+        Literal := Args.Items[I]
+      else
+        Literal := Left;
+      { one warning for each comparison }
+      if Op = 'Is' then
+        Warn('"is" with ''' + InferType(Literal) + ''' literal. ' +
+          'Did you mean "=="?', E)
+      else
+        Warn('"is not" with ''' + InferType(Literal) + ''' literal. ' +
+          'Did you mean "!="?', E);
+      Exit;
+    end;
+    Left := Args.Items[I];
+  end;
+end;
+
+{ check_caller: a call of something that is no function }
+procedure TCompileChecker.CheckCaller(const E: TJsonValue);
+var
+  T: string;
+begin
+  T := InferType(E);
+  if (T <> '') and (T <> 'function') then
+    Warn('''' + T + ''' object is not callable; perhaps you missed a ' +
+      'comma?', E);
+end;
+
+procedure TCompileChecker.CheckSubscripter(const E: TJsonValue);
+var
+  T: string;
+begin
+  T := InferType(E);
+  case T of
+    'NoneType', 'ellipsis', 'bool', 'int', 'float', 'complex', 'set',
+    'frozenset', 'generator', 'function':
+      Warn('''' + T + ''' object is not subscriptable; perhaps you ' +
+        'missed a comma?', E);
+  end;
+end;
+
+procedure TCompileChecker.CheckIndex(const E, S: TJsonValue);
+var
+  T, Idx: string;
+begin
+  Idx := InferType(S);
+  if (Idx = '') or (Idx = 'int') or (Idx = 'bool') then
+    Exit;
+  T := InferType(E);
+  if (T = 'str') or (T = 'bytes') or (T = 'tuple') or (T = 'list') then
+    Warn(T + ' indices must be integers or slices, not ' + Idx + '; ' +
+      'perhaps you missed a comma?', E);
+end;
+
+{ compiler_type_params }
+procedure TCompileChecker.CTypeParams(const TP: TJsonValue);
+var
+  I: Integer;
+  P: TJsonValue;
+  U: TSavedUnit;
+begin
+  if TP.Kind <> jkArray then
+    Exit;
+  for I := 0 to High(TP.Items) do
+  begin
+    P := TP.Items[I];
+    if (NodeKind(P) = 'TypeVar') and not IsNull(Fld(P, 'bound')) then
+    begin
+      U := EnterUnit(ukTypeParams, nil);
+      CExpr(Fld(P, 'bound'));
+      LeaveUnit(U);
+    end;
+    NameOp(FStr(P, 'name'), 'Store', P);
+  end;
+end;
+
+{ compiler_enter_scope: a unit starts with no blocks around it }
+function TCompileChecker.EnterUnit(Kind: TUnitKind;
+  Ste: TSymEntry): TSavedUnit;
+begin
+  Result.Kind := FUnitKind;
+  Result.Ste := FUnitSte;
+  Result.Blocks := FBlocks;
+  FUnitKind := Kind;
+  FUnitSte := Ste;
+  FBlocks := nil;
+end;
+
+{ compiler_exit_scope }
+procedure TCompileChecker.LeaveUnit(const U: TSavedUnit);
+begin
+  FUnitKind := U.Kind;
+  FUnitSte := U.Ste;
+  FBlocks := U.Blocks;
+end;
+
+procedure TCompileChecker.PushBlock(B: TFBlockKind; const S: TJsonValue);
 const
   CO_MAXBLOCKS = 21;
 begin
   if Length(FBlocks) >= CO_MAXBLOCKS then
     raise Err('too many statically nested blocks', S);
   SetLength(FBlocks, Length(FBlocks) + 1);
-  FBlocks[High(FBlocks)] := B;
+  FBlocks[High(FBlocks)].Kind := B;
+  if B = fbFinally then
+    FBlocks[High(FBlocks)].Final := Fld(S, 'finalbody')
+  else
+    FBlocks[High(FBlocks)].Final := JsonNull;
 end;
 
 procedure TCompileChecker.PopBlock;
@@ -1440,13 +1747,49 @@ begin
   SetLength(FBlocks, Length(FBlocks) - 1);
 end;
 
+{ compiler_unwind_fblock_stack and compiler_unwind_fblock: what return, break
+  and continue do on their way out of the blocks. The statements of a
+  "finally" are compiled for each of them. Loc is the place of the errors,
+  Value tells that a value is kept meanwhile. With ToLoop it stops at the
+  first loop and gives True. }
+function TCompileChecker.UnwindStack(var Loc: TJsonValue; Value,
+  ToLoop: Boolean): Boolean;
+var
+  Top: TFBlock;
+begin
+  Result := False;
+  if Length(FBlocks) = 0 then
+    Exit;
+  Top := FBlocks[High(FBlocks)];
+  if Top.Kind = fbExceptStar then
+    raise Err('''break'', ''continue'' and ''return'' cannot appear in ' +
+      'an except* block', Loc);
+  if ToLoop and (Top.Kind = fbLoop) then
+    Exit(True);
+  PopBlock;
+  if Top.Kind = fbFinally then
+  begin
+    if Value then
+      PushBlock(fbOther, Loc);
+    CBody(Top.Final);
+    if Value then
+      PopBlock;
+  end;
+  { what follows has no place of its own }
+  if Top.Kind in [fbFinally, fbWith] then
+    Loc := JsonNull;
+  Result := UnwindStack(Loc, Value, ToLoop);
+  SetLength(FBlocks, Length(FBlocks) + 1);
+  FBlocks[High(FBlocks)] := Top;
+end;
+
 { compiler_function: the body is compiled in a unit of its own }
 procedure TCompileChecker.CFunction(const S: TJsonValue; IsAsync: Boolean);
 var
   A, Returns: TJsonValue;
-  SaveKind: TUnitKind;
-  SaveSte: TSymEntry;
-  SaveBlocks: array of TFBlock;
+  Outer, U: TSavedUnit;
+  Kind: TUnitKind;
+  Generic: Boolean;
 
   procedure Ann(const L: TJsonValue);
   var
@@ -1463,6 +1806,10 @@ begin
   CheckDebugArgs(A);
   CSeq(Fld(S, 'decorator_list'));
   CArgDefaults(A);
+  Generic := Length(Fld(S, 'type_params').Items) > 0;
+  if Generic then
+    Outer := EnterUnit(ukTypeParams, nil);
+  CTypeParams(Fld(S, 'type_params'));
   { compiler_visit_annotations, unless they are strings
     (from __future__ import annotations) }
   if (FFutureFeatures and CO_FUTURE_ANNOTATIONS) = 0 then
@@ -1481,42 +1828,32 @@ begin
       CExpr(Returns);
   end;
   { the body starts with no loops around it, so keep those of the caller }
-  SaveKind := FUnitKind;
-  SaveSte := FUnitSte;
-  SaveBlocks := FBlocks;
   if IsAsync then
-    FUnitKind := ukAsyncFunction
+    Kind := ukAsyncFunction
   else
-    FUnitKind := ukFunction;
-  FUnitSte := SteOf(S);
-  FBlocks := nil;
+    Kind := ukFunction;
+  U := EnterUnit(Kind, SteOf(S));
   { a generator or a coroutine has a block for StopIteration }
   if (FUnitSte <> nil) and (FUnitSte.Coroutine or FUnitSte.Generator) then
     PushBlock(fbOther, S);
   CBody(Fld(S, 'body'));
-  FUnitKind := SaveKind;
-  FUnitSte := SaveSte;
-  FBlocks := SaveBlocks;
+  LeaveUnit(U);
+  if Generic then
+    LeaveUnit(Outer);
   { the name is bound last }
   NameOp(FStr(S, 'name'), 'Store', S);
 end;
 
-{ compiler_break and compiler_continue over compiler_unwind_fblock_stack }
+{ compiler_break and compiler_continue }
 procedure TCompileChecker.CLoopControl(const S: TJsonValue;
   const What: string);
 var
-  I: Integer;
+  Loc: TJsonValue;
 begin
   { look outwards for the loop to which the statement belongs }
-  for I := High(FBlocks) downto 0 do
-  begin
-    { an except* block cannot be left this way }
-    if FBlocks[I] = fbExceptStar then
-      raise Err('''break'', ''continue'' and ''return'' cannot appear in ' +
-        'an except* block', S);
-    if FBlocks[I] = fbLoop then
-      Exit;
-  end;
+  Loc := S;
+  if UnwindStack(Loc, False, True) then
+    Exit;
   if What = 'break' then
     raise Err('''break'' outside loop', S)
   else
@@ -1533,7 +1870,7 @@ begin
     block, the handlers, then the finally block }
   HasFinally := Length(Fld(S, 'finalbody').Items) > 0;
   if HasFinally then
-    PushBlock(fbOther, S);
+    PushBlock(fbFinally, S);
   { without a handler there is only the "finally" }
   if Length(Fld(S, 'handlers').Items) = 0 then
     CBody(Fld(S, 'body'))
@@ -1584,9 +1921,8 @@ var
   K: string;
   I: Integer;
   L, T, V: TJsonValue;
-  SaveKind: TUnitKind;
-  SaveSte: TSymEntry;
-  SaveFB: array of TFBlock;
+  Outer, U: TSavedUnit;
+  Generic: Boolean;
 begin
   K := NodeKind(S);
   if K = 'FunctionDef' then
@@ -1596,23 +1932,22 @@ begin
   else if K = 'ClassDef' then
   begin
     CSeq(Fld(S, 'decorator_list'));
-    SaveKind := FUnitKind;
-    SaveSte := FUnitSte;
-    SaveFB := FBlocks;
-    FUnitKind := ukClass;
+    Generic := Length(Fld(S, 'type_params').Items) > 0;
+    if Generic then
+      Outer := EnterUnit(ukTypeParams, nil);
+    CTypeParams(Fld(S, 'type_params'));
     { the class body has a block of its own and no loops around it }
-    FUnitSte := SteOf(S);
-    FBlocks := nil;
+    U := EnterUnit(ukClass, SteOf(S));
     CBody(Fld(S, 'body'));
-    FUnitKind := SaveKind;
-    FUnitSte := SaveSte;
-    FBlocks := SaveFB;
+    LeaveUnit(U);
     { compiler_call_helper for the bases and keywords }
     ValidateKeywords(Fld(S, 'keywords'));
     CSeq(Fld(S, 'bases'));
     L := Fld(S, 'keywords');
     for I := 0 to High(L.Items) do
       CExpr(Fld(L.Items[I], 'value'));
+    if Generic then
+      LeaveUnit(Outer);
     NameOp(FStr(S, 'name'), 'Store', S);
   end
   else if K = 'Return' then
@@ -1627,11 +1962,13 @@ begin
       raise Err('''return'' with value in async generator', S);
     if not IsNull(V) then
       CExpr(V);
-    { any except* block around it is an error, however far out }
-    for I := High(FBlocks) downto 0 do
-      if FBlocks[I] = fbExceptStar then
-        raise Err('''break'', ''continue'' and ''return'' cannot appear ' +
-          'in an except* block', S);
+    { the error of an except* block is shown at a constant, too }
+    T := S;
+    if NodeKind(V) = 'Constant' then
+      T := V;
+    if IsNull(V) or (PosOf(V, '_lineno') <> PosOf(S, '_lineno')) then
+      T := S;
+    UnwindStack(T, (not IsNull(V)) and (NodeKind(V) <> 'Constant'), False);
   end
   else if K = 'Delete' then
     CSeq(Fld(S, 'targets'))
@@ -1706,9 +2043,12 @@ begin
   begin
     if (K = 'AsyncFor') and (FUnitKind <> ukAsyncFunction) then
       raise Err('''async for'' outside async function', S);
-    CExpr(Fld(S, 'iter'));
+    if K = 'AsyncFor' then
+      CExpr(Fld(S, 'iter'));
     { break and continue are allowed in the body, not in the else block }
     PushBlock(fbLoop, S);
+    if K = 'For' then
+      CExpr(Fld(S, 'iter'));
     { the target is assigned in each turn, after the source is known }
     CExpr(Fld(S, 'target'));
     CBody(Fld(S, 'body'));
@@ -1717,9 +2057,11 @@ begin
   end
   else if K = 'While' then
   begin
-    CExpr(Fld(S, 'test'));
     PushBlock(fbLoop, S);
+    CExpr(Fld(S, 'test'));
     CBody(Fld(S, 'body'));
+    { the test is compiled again for the end of the loop }
+    CExpr(Fld(S, 'test'));
     PopBlock;
     CBody(Fld(S, 'orelse'));
   end
@@ -1744,7 +2086,12 @@ begin
     CTry(S, True)
   else if K = 'Assert' then
   begin
-    CExpr(Fld(S, 'test'));
+    T := Fld(S, 'test');
+    if ((NodeKind(T) = 'Tuple') and (Length(Fld(T, 'elts').Items) > 0)) or
+      ((InferType(T) = 'tuple') and (NodeKind(T) = 'Constant') and
+      (Length(AstOpt.AstConstValue(T).Items) > 0)) then
+      Warn('assertion is always true, perhaps remove parentheses?', S);
+    CExpr(T);
     if not IsNull(Fld(S, 'msg')) then
       CExpr(Fld(S, 'msg'));
   end
@@ -1807,7 +2154,7 @@ begin
     begin
       CExpr(Fld(L.Items[I], 'context_expr'));
       { each of them has a block around what follows }
-      PushBlock(fbOther, Fld(L.Items[I], 'context_expr'));
+      PushBlock(fbWith, Fld(L.Items[I], 'context_expr'));
       if not IsNull(Fld(L.Items[I], 'optional_vars')) then
         CExpr(Fld(L.Items[I], 'optional_vars'));
     end;
@@ -1816,7 +2163,15 @@ begin
       PopBlock;
   end
   else if K = 'TypeAlias' then
-    CExpr(Fld(S, 'name'));
+  begin
+    Outer := EnterUnit(ukTypeParams, nil);
+    CTypeParams(Fld(S, 'type_params'));
+    U := EnterUnit(ukFunction, nil);
+    CExpr(Fld(S, 'value'));
+    LeaveUnit(U);
+    LeaveUnit(Outer);
+    NameOp(FStr(Fld(S, 'name'), 'id'), 'Store', S);
+  end;
 end;
 
 procedure TCompileChecker.CExpr(const E: TJsonValue);
@@ -1824,9 +2179,7 @@ var
   K: string;
   I, N, Star: Integer;
   L, A, V: TJsonValue;
-  SaveKind: TUnitKind;
-  SaveSte: TSymEntry;
-  SaveFB: array of TFBlock;
+  U: TSavedUnit;
   Children: TAstNodeArray;
 begin
   K := NodeKind(E);
@@ -1843,16 +2196,9 @@ begin
     CheckDebugArgs(A);
     CArgDefaults(A);
     { a lambda is a unit of its own, like a function }
-    SaveKind := FUnitKind;
-    SaveSte := FUnitSte;
-    SaveFB := FBlocks;
-    FUnitKind := ukLambda;
-    FUnitSte := SteOf(E);
-    FBlocks := nil;
+    U := EnterUnit(ukLambda, SteOf(E));
     CExpr(Fld(E, 'body'));
-    FUnitKind := SaveKind;
-    FUnitSte := SaveSte;
-    FBlocks := SaveFB;
+    LeaveUnit(U);
   end
   else if K = 'Dict' then
   begin
@@ -1899,6 +2245,7 @@ begin
   else if K = 'Call' then
   begin
     ValidateKeywords(Fld(E, 'keywords'));
+    CheckCaller(Fld(E, 'func'));
     CExpr(Fld(E, 'func'));
     L := Fld(E, 'args');
     for I := 0 to High(L.Items) do
@@ -1960,6 +2307,13 @@ begin
   else if K = 'Constant' then
   else
   begin
+    if K = 'Compare' then
+      CheckCompare(E)
+    else if (K = 'Subscript') and (CtxOf(E) = 'Load') then
+    begin
+      CheckSubscripter(Fld(E, 'value'));
+      CheckIndex(Fld(E, 'value'), Fld(E, 'slice'));
+    end;
     { all other expressions: visit the parts }
     Children := AstIterChildNodes(E);
     for I := 0 to High(Children) do
@@ -1974,27 +2328,23 @@ var
   Gens, G: TJsonValue;
   I: Integer;
   Ste: TSymEntry;
-  SaveKind: TUnitKind;
-  SaveSte: TSymEntry;
-  SaveFB: array of TFBlock;
+  U: TSavedUnit;
 begin
   Gens := Fld(E, 'generators');
   Ste := SteOf(E);
-  { the first source is worked out outside the comprehension }
-  CExpr(Fld(Gens.Items[0], 'iter'));
+  { the first source is worked out outside the comprehension: before it when
+    that is compiled in line, else after it }
+  if not IsGenExp then
+    CExpr(Fld(Gens.Items[0], 'iter'));
   { a comprehension that awaits needs an async function around it }
   if (Ste <> nil) and Ste.Coroutine and (not IsGenExp) and
     not (FUnitKind in [ukAsyncFunction, ukComprehension]) then
     raise Err('asynchronous comprehension outside of an asynchronous ' +
       'function', E);
-  SaveKind := FUnitKind;
-  SaveSte := FUnitSte;
-  SaveFB := FBlocks;
-  FUnitKind := ukComprehension;
-  FUnitSte := Ste;
+  U := EnterUnit(ukComprehension, Ste);
   { the others are compiled in line, so the blocks around them count }
-  if IsGenExp then
-    FBlocks := nil;
+  if not IsGenExp then
+    FBlocks := U.Blocks;
   for I := 0 to High(Gens.Items) do
   begin
     G := Gens.Items[I];
@@ -2013,43 +2363,9 @@ begin
   end
   else
     CExpr(Fld(E, 'elt'));
-  FUnitKind := SaveKind;
-  FUnitSte := SaveSte;
-  FBlocks := SaveFB;
-end;
-
-{ the constant of a mapping pattern's key, folded as the AST optimizer
-  does; Key is a text equal for keys that compare equal }
-function PatternKey(const N: TJsonValue; out Key, Rep: string): Boolean;
-var
-  V: TJsonValue;
-  D: Double;
-begin
-  Result := False;
-  try
-    { only literals have a value here; anything else gives False }
-    V := AstLiteralEvalNode(N);
-  except
-    Exit;
-  end;
-  Rep := AstLiteralRepr(V);
-  Key := Rep;
-  { True equals 1 and False equals 0, so their keys must be the same text }
-  if V.Kind = jkBool then
-  begin
-    if V.BoolValue then
-      Key := '1'
-    else
-      Key := '0';
-  end
-  else if (V.Kind = jkNumber) and not V.IsInt then
-  begin
-    D := V.NumberValue;
-    { 1.0 equals 1 in the same way }
-    if (Frac(D) = 0) and (Abs(D) < 1e18) then
-      Key := IntToStr(Trunc(D));
-  end;
-  Result := True;
+  LeaveUnit(U);
+  if IsGenExp then
+    CExpr(Fld(Gens.Items[0], 'iter'));
 end;
 
 procedure TCompileChecker.CStoreName(const Name: TJsonValue;
@@ -2081,17 +2397,25 @@ end;
 procedure TCompileChecker.CPattern(const P: TJsonValue; var Allow: Boolean;
   Stores: TStringList);
 var
-  K, Key, Rep: string;
+  K: string;
   I, J, Star: Integer;
   L, Attrs, Pats: TJsonValue;
-  Seen: TStringList;
+  Key: TJsonValue;
+  Seen: array of TJsonValue;
   Control, Alt: TStringList;
   SaveAllow: Boolean;
 begin
   { Allow says whether a pattern that always matches may stand here }
   K := NodeKind(P);
   if K = 'MatchValue' then
-    CExpr(Fld(P, 'value'))
+  begin
+    { an f-string is neither }
+    if (NodeKind(Fld(P, 'value')) <> 'Constant') and
+      (NodeKind(Fld(P, 'value')) <> 'Attribute') then
+      raise Err('patterns may only match literals and attribute lookups',
+        P);
+    CExpr(Fld(P, 'value'));
+  end
   else if K = 'MatchSingleton' then
   else if K = 'MatchSequence' then
   begin
@@ -2114,9 +2438,7 @@ begin
   else if K = 'MatchMapping' then
   begin
     L := Fld(P, 'keys');
-    Seen := TStringList.Create;
-    try
-      Seen.CaseSensitive := True;
+    Seen := nil;
       for I := 0 to High(L.Items) do
       begin
         { the value of an attribute is not known here, so it cannot be
@@ -2126,16 +2448,17 @@ begin
           CExpr(L.Items[I]);
           Continue;
         end;
-        if not PatternKey(L.Items[I], Key, Rep) then
+        if NodeKind(L.Items[I]) <> 'Constant' then
           raise Err('mapping pattern keys may only match literals and ' +
             'attribute lookups', P);
-        if Seen.IndexOf(Key) >= 0 then
-          raise Err('mapping pattern checks duplicate key (' + Rep + ')', P);
-        Seen.Add(Key);
+        Key := AstOpt.AstConstValue(L.Items[I]);
+        for J := 0 to High(Seen) do
+          if AstOpt.AstConstEqual(Seen[J], Key) then
+            raise Err('mapping pattern checks duplicate key (' +
+              AstOpt.AstConstRepr(Key) + ')', P);
+        SetLength(Seen, Length(Seen) + 1);
+        Seen[High(Seen)] := Key;
       end;
-    finally
-      Seen.Free;
-    end;
     Pats := Fld(P, 'patterns');
     for I := 0 to High(Pats.Items) do
       CSubPattern(Pats.Items[I], Allow, Stores);
@@ -2276,13 +2599,17 @@ begin
   end;
 end;
 
-procedure TCompileChecker.Check(const Tree: TJsonValue);
+procedure TCompileChecker.Check(const Source: TJsonValue);
 var
   K: string;
+  Tree: TJsonValue;
 begin
-  K := NodeKind(Tree);
+  K := NodeKind(Source);
   if (K = 'Module') or (K = 'Interactive') then
-    FutureParse(Fld(Tree, 'body'));
+    FutureParse(Fld(Source, 'body'));
+  { the rest sees the tree with its constants folded }
+  Tree := AstOpt.AstOptimize(Source,
+    (FFutureFeatures and CO_FUTURE_ANNOTATIONS) <> 0);
   { _PySymtable_Build }
   { the first walk, over the names }
   EnterBlock(btModule, JsonNull);
@@ -2290,7 +2617,7 @@ begin
     SymExpr(Fld(Tree, 'body'))
   else
     SymSeq(Fld(Tree, 'body'));
-  Analyze(FTop, nil);
+  Analyze(FTop, nil, nil);
   { compiler_codegen }
   { the second walk, over the rules of the compiler }
   FUnitKind := ukModule;
@@ -2346,7 +2673,7 @@ begin
   end;
   try
     { the parser reports its own errors, without a file name }
-    Tree := AstParse(Source, Mode, Flags);
+    Tree := Ast.AstParse(Source, Mode, Flags, Filename);
   except
     on PE: ESyntaxError do
     begin
@@ -2464,6 +2791,49 @@ begin
   Result := Copy(S, A, B - A + 1);
 end;
 
+{ the two trial runs of _maybe_compile: True when there is an answer, nil,
+  the source is not complete }
+function NeedsMore(Compiler: TCompileFunc;
+  const Src, Filename, Symbol: string): Boolean;
+var
+  Quiet: TCatchWarnings;
+begin
+  Result := False;
+  { Disable compiler warnings when checking for incomplete input. }
+  Quiet := TCatchWarnings.Create(Warnings.DefaultWarnings);
+  try
+    Quiet.Enter;
+    try
+      Warnings.DefaultWarnings.SimpleFilter(waIgnore, EDeprecationWarning);
+      Warnings.DefaultWarnings.SimpleFilter(waIgnore, ESyntaxWarning);
+      try
+        { first try the source as it is }
+        Compiler(Src, Filename, Symbol, True).Free;
+      except
+        on ESyntaxError do
+        begin
+          try
+            { with one more newline it is complete, or the input needs more
+              lines }
+            Compiler(Src + #10, Filename, Symbol, True).Free;
+            { nil asks the user for another line }
+            Result := True;
+          except
+            on E: ESyntaxError do
+              { this error also means that more is to come }
+              Result := Pos('incomplete input', SyntaxErrorStr(E)) > 0;
+          end;
+        end;
+      end;
+    finally
+      Quiet.Exit(ContextLib.EmptyExcInfo);
+    end;
+  finally
+    Quiet.Free;
+  end;
+end;
+
+{ codeop._maybe_compile }
 function MaybeCompile(Compiler: TCompileFunc;
   const Source, Filename, Symbol: string): TCodeObject;
 var
@@ -2490,26 +2860,8 @@ begin
   { a source with nothing in it is compiled as "pass" }
   if AllBlank and (Symbol <> 'eval') then
     Src := 'pass';
-  try
-    { first try the source as it is }
-    Compiler(Src, Filename, Symbol, True).Free;
-  except
-    on ESyntaxError do
-    begin
-      try
-        { with one more newline it is complete, or the input needs more lines
-          }
-        Compiler(Src + #10, Filename, Symbol, True).Free;
-        { nil asks the user for another line }
-        Exit(nil);
-      except
-        on E: ESyntaxError do
-          { this error also means that more is to come }
-          if Pos('incomplete input', SyntaxErrorStr(E)) > 0 then
-            Exit(nil);
-      end;
-    end;
-  end;
+  if NeedsMore(Compiler, Src, Filename, Symbol) then
+    Exit(nil);
   { now for real, so that a true error is reported }
   Result := Compiler(Src, Filename, Symbol, False);
 end;

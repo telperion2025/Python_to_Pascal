@@ -133,6 +133,112 @@ begin
   end;
 end;
 
+{ an operand of an 'x' case: an object with the one key _t is a tuple }
+function XValue(const V: TJsonValue): TJsonValue;
+var
+  I: Integer;
+begin
+  Result := V;
+  if (V.Kind = jkObject) and (Length(V.Keys) = 1) and
+    (V.Keys[0] = '_t') then
+    Result := StringX.PyTuple(V.Values[0].Items);
+  Result.Items := Copy(Result.Items);
+  Result.Values := Copy(Result.Values);
+  for I := 0 to High(Result.Items) do
+    Result.Items[I] := XValue(Result.Items[I]);
+  for I := 0 to High(Result.Values) do
+    Result.Values[I] := XValue(Result.Values[I]);
+end;
+
+{ tuples, complex numbers and wrong numbers of arguments }
+function RunXCase(const F: TStringArray): string;
+var
+  A, B, R, V, W: TJsonValue;
+  G: TAttrGetter;
+  IG: TItemGetter;
+  MC: TMethodCaller;
+begin
+  R := Json.JsonNull;
+  Result := '';
+  A := XValue(Json.JsonParse(F[3]));
+  B := Json.JsonNull;
+  if Length(F) > 4 then
+    B := XValue(Json.JsonParse(F[4]));
+  case F[1] of
+    'u':
+      case F[2] of
+        'not_': R := Json.JsonBool(PyOperator.OpNot(A));
+        'truth': R := Json.JsonBool(PyOperator.OpTruth(A));
+        'pos': R := PyOperator.OpPos(A);
+        'neg': R := PyOperator.OpNeg(A);
+        'abs': R := PyOperator.OpAbs(A);
+        'invert': R := PyOperator.OpInvert(A);
+        'index': R := PyOperator.OpIndexNumber(A);
+        'length_hint': R := Json.JsonInt(PyOperator.OpLengthHint(A));
+      else
+        begin
+          G := TAttrGetter.CreateOne(Copy(F[2], 2, MaxInt));
+          try
+            R := G.Get(A);
+          finally
+            G.Free;
+          end;
+        end;
+      end;
+    'b':
+      case F[2] of
+        'add': R := PyOperator.OpAdd(A, B);
+        'sub': R := PyOperator.OpSub(A, B);
+        'mul': R := PyOperator.OpMul(A, B);
+        'truediv': R := PyOperator.OpTrueDiv(A, B);
+        'floordiv': R := PyOperator.OpFloorDiv(A, B);
+        'mod': R := PyOperator.OpMod(A, B);
+        'pow': R := PyOperator.OpPow(A, B);
+        'and_': R := PyOperator.OpAnd(A, B);
+        'or_': R := PyOperator.OpOr(A, B);
+        'lshift': R := PyOperator.OpLShift(A, B);
+        'matmul': R := PyOperator.OpMatMul(A, B);
+        'eq': R := Json.JsonBool(PyOperator.OpEq(A, B));
+        'ne': R := Json.JsonBool(PyOperator.OpNe(A, B));
+        'lt': R := Json.JsonBool(PyOperator.OpLt(A, B));
+        'ge': R := Json.JsonBool(PyOperator.OpGe(A, B));
+        'contains': R := Json.JsonBool(PyOperator.OpContains(A, B));
+        'concat': R := PyOperator.OpConcat(A, B);
+        'countOf': R := Json.JsonInt(PyOperator.OpCountOf(A, B));
+        'indexOf': R := Json.JsonInt(PyOperator.OpIndexOf(A, B));
+      end;
+    'i':
+      begin
+        R := RunInplace(F[2], A, B);
+        Exit(StringX.PythonReprOf(R) + '`' + StringX.PythonReprOf(A));
+      end;
+    'd':
+      PyOperator.OpDelItem(A, GKey(F[2]));
+    'g':
+      begin
+        IG := TItemGetter.CreateOne(GKey(F[2]));
+        try
+          R := IG.Get(A);
+        finally
+          IG.Free;
+        end;
+      end;
+    'm':
+      begin
+        V := XValue(Json.JsonParse(F[4]));
+        W := XValue(Json.JsonParse(F[5]));
+        MC := TMethodCaller.CreateKw(F[2], A.Items, V.Keys, V.Values);
+        try
+          R := MC.Call(W);
+        finally
+          MC.Free;
+        end;
+        Exit(StringX.PythonReprOf(R) + '`' + StringX.PythonReprOf(W));
+      end;
+  end;
+  Result := StringX.PythonReprOf(R);
+end;
+
 function RunOperatorCase(const C: string): string;
 var
   F: TStringArray;
@@ -145,6 +251,8 @@ begin
   F := C.Split(['`']);
   try
     case F[0] of
+      'x':
+        Result := RunXCase(F);
       'u':
         begin
           A := JsonParse(F[2]);

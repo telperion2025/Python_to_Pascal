@@ -20,6 +20,12 @@ with str keys. A case is fields joined with '`':
                            a JSON list, KW a JSON object
     f`FMT`K`ARGS           mod(FMT, ARGS) of a str; K is T when ARGS is a
                            tuple and V for one value
+    x`KIND`op`...          tuples, complex numbers and the messages for a
+                           wrong number of arguments; KIND is u, b, i, d,
+                           g (itemgetter) or m, with fields as above, but
+                           {"_t":[...]} is a tuple and {"_lit":"complex",
+                           "re":x,"im":y} a complex number, and results
+                           are written with repr()
 The expected value is the result as compact JSON (tuples and dict
 views as lists); for i, d and m it is followed by '`' and the operand
 afterwards (in-place ops and methods may mutate it). An exception
@@ -428,6 +434,186 @@ for name, args, obj in (
     except Exception as e:
         exp = err(e)
     add('m`%s`%s`{}`%s' % (name, dump(args), o0), exp)
+
+
+# tuples, complex numbers and wrong numbers of arguments
+xrng = random.Random(20261228)
+CPLX = [0j, complex(-0.0, -0.0), 1j, 1 + 0j, 2 - 3j, -0.5 + 0.25j, 3 + 4j,
+        complex(0.0, float('inf')), complex(float('nan'), 1.0), 1e200 + 1e200j,
+        complex(1, -0.0), 2 ** 53 + 0j]
+TUPS = [(), (1,), (1, 2), ('a', 'b'), ('a', ('b', 2)), (1, [2]), (2, 1, 2),
+        (1j, None), (1.5, 'x', (3,))]
+XPOOL = (CPLX * 2 + TUPS * 3 + [[], [1, 2], [1, (2, 'a')], [('a', 1)],
+         {}, {'a': 1}, {'k': (1, 2j)}, None, True, 0, 1, -2, 3, 10 ** 400,
+         0.5, -1.5, 'a', '', 'ab'])
+
+
+def enc(v):
+    if isinstance(v, tuple):
+        return {'_t': [enc(x) for x in v]}
+    if isinstance(v, list):
+        return [enc(x) for x in v]
+    if isinstance(v, dict):
+        return {k: enc(x) for k, x in v.items()}
+    if isinstance(v, complex):
+        return {'_lit': 'complex', 're': v.real, 'im': v.imag}
+    return v
+
+
+def show(v):
+    if type(v).__name__ in ('dict_keys', 'dict_values', 'dict_items'):
+        v = list(v)
+    return repr(v)
+
+
+def xv():
+    return copy.deepcopy(xrng.choice(XPOOL))
+
+
+def xadd(kind, name, args, call, after=None):
+    case = '`'.join(['x', kind, name] + [
+        a if isinstance(a, bytes) else dump(enc(a)) for a in args])
+    try:
+        r = show(call())
+        if after is not None:
+            r += '`' + show(after)
+    except MemoryError:
+        return
+    except Exception as e:
+        r = err(e)
+    if len(r) < 900:
+        add(case, r)
+
+
+for name in ('not_', 'truth', 'pos', 'neg', 'abs', 'invert', 'index', '.real',
+             '.imag', '.foo', 'length_hint'):
+    for v in CPLX + TUPS:
+        f = operator.attrgetter(name[1:]) if name[0] == '.' else \
+            getattr(operator, name)
+        xadd('u', name, [v], lambda: f(v))
+for name in ('add', 'sub', 'mul', 'truediv', 'floordiv', 'mod', 'pow', 'and_',
+             'or_', 'lshift', 'matmul', 'eq', 'ne', 'lt', 'ge', 'contains',
+             'concat', 'countOf', 'indexOf'):
+    for _ in range(90 if name in ('add', 'mul', 'pow', 'eq', 'lt') else 45):
+        a, b = xv(), xv()
+        if name == 'pow':
+            a, b = (xrng.choice(CPLX + [2, -8, 0, 0.5, -2.0, -1.5, True]),
+                    xrng.choice(CPLX + [2, -1, 0, 3, 0.5, -0.5, 1.5, 7, 100]))
+            if repr(a) == '(1e+200+1e+200j)':
+                continue
+            try:
+                # the last digit of other powers depends on the C library
+                if isinstance(a ** b, complex) and b != int(b.real):
+                    continue
+            except Exception:
+                pass
+        if name == 'mul' and (a == 10 ** 400) != (b == 10 ** 400) and \
+                not isinstance(a, complex) and not isinstance(b, complex):
+            continue
+        xadd('b', name, [a, b], lambda: getattr(operator, name)(a, b))
+for name in ('iadd', 'isub', 'imul', 'ipow', 'ior', 'iconcat', 'itruediv'):
+    for _ in range(40):
+        a, b = xv(), xv()
+        if name in ('imul', 'ipow') and 10 ** 400 in [
+                x for x in (a, b) if isinstance(x, int)]:
+            continue
+        if name == 'ior' and isinstance(b, (list, tuple)) and \
+                isinstance(a, dict) and b not in ([], (), [('a', 1)]):
+            continue
+        e = [copy.deepcopy(a), copy.deepcopy(b)]
+        if name == 'ipow':
+            continue
+        xadd('i', name, e, lambda: getattr(operator, name)(a, b), a)
+for v in TUPS + CPLX[:2] + [[1, (2,)], 'abc']:
+    for k in KEYS[:6] + KEYS[8:]:
+        xadd('g', enc_key(k), [v], lambda: operator.itemgetter(k)(v))
+        w = copy.deepcopy(v)
+        if isinstance(v, (tuple, complex)):
+            xadd('d', enc_key(k), [v], lambda: operator.delitem(w, k))
+for fmt, v in (('%s|%r', (1j, -0.0 - 1j)), ('%d', 1j), ('%f', (1j,)),
+               ('%s', 2 + 1j), ('%s', ((1,),)), ('x', 1j), ('%s', (1, 2))):
+    xadd('b', 'mod', [fmt, v], lambda: operator.mod(fmt, v))
+
+
+def xm(name, args, kw, obj):
+    o0 = copy.deepcopy(obj)
+    a0 = copy.deepcopy(args)
+    xadd('m', name, [a0, kw, o0],
+         lambda: operator.methodcaller(name, *args, **kw)(obj), obj)
+
+
+XOBJ = {'list': [[], [3, 1, 2], ['b', 'a', 'C'], [1, 'a'], [(2, 'b'), (1, 'z'),
+                 (2, 'a')], [1.5, 1, True, 0], [1j, 2]],
+        'dict': [{}, {'a': 1}, {'a': 1, 'b': (2, 3)}],
+        'tuple': TUPS,
+        'str': ['', 'ab', 'a\tbc\td', '-42', '+7', 'one\r\ntwo\nthree\n',
+                'hELLO wORLD', '\u00e9t\u00e9', '\u00df', '\u0660\u00b2',
+                '{} {a}', '{0[1]}|{0}', '{0.real}{a!r:>5}', 'x\x85y', 'abcab',
+                '{', '{:d}', '12', ' '],
+        'int': [0, 1, -5, 255, 10 ** 40, -2 ** 64], 'bool': [True, False],
+        'float': [0.0, -1.5, 0.1, 1e300, 5e-324, 3.0, float('inf'),
+                  float('nan')],
+        'complex': CPLX}
+METHODS = {
+    'list': 'append extend insert pop remove index count clear copy reverse '
+            'sort'.split(),
+    'dict': 'get keys values items pop popitem setdefault copy clear update '
+            'fromkeys'.split(),
+    'tuple': ['index', 'count'],
+    'str': 'find rfind index rindex count startswith endswith replace join '
+           'split rsplit strip lstrip rstrip partition rpartition '
+           'removeprefix removesuffix capitalize casefold lower swapcase '
+           'title upper isalnum isalpha isascii isdecimal isdigit '
+           'isidentifier islower isnumeric isprintable isspace istitle '
+           'isupper center ljust rjust zfill expandtabs splitlines format '
+           'format_map'.split(),
+    'int': 'bit_length bit_count conjugate as_integer_ratio is_integer'
+           .split(),
+    'float': 'conjugate as_integer_ratio is_integer'.split(),
+    'complex': ['conjugate']}
+METHODS['bool'] = METHODS['int']
+XARGS = [0, 1, 2, 7, -1, None, 'a', 'b', 'ab', '', ('a',), ('b', 'x'),
+         ('a', 1), (), [1], 1j, 1.5, True, 2 ** 70, {'a': (1, 2)}]
+NAMES = {'split': ['sep', 'maxsplit'], 'rsplit': ['sep', 'maxsplit'],
+         'expandtabs': ['tabsize'], 'splitlines': ['keepends'],
+         'sort': ['reverse', 'reverse', 'key'], 'format': ['a', 'b'],
+         'update': ['a', 'b']}
+
+
+def safe(kind, name, args):
+    # what the value model cannot hold, or CPython would run out of memory
+    if name in ('center', 'ljust', 'rjust', 'zfill', 'expandtabs'):
+        return 2 ** 70 not in args[:1] or name == 'expandtabs'
+    if name in ('setdefault', 'fromkeys', 'update'):
+        for a in args[:1]:
+            its = a if isinstance(a, (tuple, list)) else [a]
+            if name == 'setdefault' and isinstance(a, tuple):
+                return False
+            if name != 'setdefault' and not isinstance(a, (tuple, list)):
+                continue
+            if any(not isinstance(x, str) for x in its):
+                return False
+    return True
+
+
+for kind, names in METHODS.items():
+    for name in names:
+        tries = 34 if kind in ('str', 'list', 'tuple') else 22
+        if name.startswith('is') or name in ('capitalize', 'casefold', 'lower',
+                                             'swapcase', 'title', 'upper'):
+            for o in XOBJ[kind]:
+                xm(name, [], {}, copy.deepcopy(o))
+            tries = 3
+        for _ in range(tries):
+            n = xrng.choice([0, 1, 1, 1, 2, 2, 3, 4])
+            args = [copy.deepcopy(xrng.choice(XARGS)) for _ in range(n)]
+            kw = {}
+            if xrng.random() < 0.15 or name in NAMES and xrng.random() < 0.5:
+                args = args[:xrng.choice([0, 0, 1])]
+                kw = {xrng.choice(NAMES.get(name, ['x']) + ['x']):
+                      xrng.choice(XARGS[:6] + [True, 'a'])}
+            if safe(kind, name, args):
+                xm(name, args, kw, copy.deepcopy(xrng.choice(XOBJ[kind])))
 
 
 def lit(s, indent='    '):

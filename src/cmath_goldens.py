@@ -14,7 +14,7 @@ CPython 3.12.13, the 3.12 branch tip). Inputs are:
     NaN, subnormals, values near the overflow thresholds) for every
     function, which walks all 49 cells of each special-value table;
   - seeded random arguments;
-  - phase/polar/rect/abs/isclose/log-with-base/division cases.
+  - phase/polar/rect/abs/isclose/log-with-base/division/power cases.
 Doubles are written as 16-digit hex bit patterns; spaces in messages
 become underscores. Expect is
 'R:<re>,<im>' (im empty for real results), 'B:0'/'B:1' for bools,
@@ -128,6 +128,15 @@ def main():
         a, b = complex(a), complex(b)
         add('logbase', (a.real, a.imag, b.real, b.imag), run(lambda: cmath.log(a, b)))
         add('div', (a.real, a.imag, b.real, b.imag), run(lambda: a / b))
+    whole = [-101.0, -100.0, -3.0, -1.0, 2.0, 3.0, 7.0, 100.0, 101.0]
+    for i in range(700):
+        a = complex(rng.choice(small + [rng.uniform(-5, 5)] * 6),
+                    rng.choice(small + [rng.uniform(-5, 5)] * 6))
+        b = complex(rng.choice(small + whole + [rng.uniform(-9, 9)] * 6),
+                    rng.choice(small + [0.0] * 20 + [rng.uniform(-5, 5)] * 6))
+        if b.imag == 1e308:
+            continue  # the angle would have no correct digit
+        add('pow', (a.real, a.imag, b.real, b.imag), run(lambda: a ** b))
     iso = [(1 + 1j, 1 + 1j, 1e-9, 0.0), (1 + 1j, 1 + 1.0000000001j, 1e-9, 0.0),
            (1 + 1j, 1 + 1.00001j, 1e-9, 0.0), (1 + 1j, 1 + 1.00001j, 1e-4, 0.0),
            (0j, 1e-10j, 1e-9, 0.0), (0j, 1e-10j, 1e-9, 1e-9),

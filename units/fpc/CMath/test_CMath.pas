@@ -12,6 +12,7 @@ program test_CMath;
   sign, other values must agree within max(5e-323, 2e-15*|expected|)
   (2e-15 absolute for the real part of log and log10, as test_cmath
   does). Results of a complex quotient (log with a base, division)
+  and a power (there times the size of the exponent)
   use 2e-15*|expected| as the absolute bound for both parts: the
   quotient's error is bounded relative to its modulus, not
   per component, and the libm here is fdlibm rather than glibc. Errors must match class and message exactly. Exits 0 on
@@ -148,6 +149,8 @@ begin
       R := CLog(Z, ComplexFrom(A[2], A[3]))
     else if Func = 'div' then
       R := CDiv(Z, ComplexFrom(A[2], A[3]))
+    else if Func = 'pow' then
+      R := CMath.CPow(Z, CMath.ComplexFrom(A[2], A[3]))
     else if Func = 'polar' then
     begin
       P := CPolar(Z);
@@ -191,6 +194,7 @@ var
   Re, Im, AbsRe, AbsIm: Double;
   HasIm, Ok: Boolean;
   P: Integer;
+  Mask: TFPUExceptionMask;
 begin
   for I := 0 to CMathCaseCount - 1 do
   begin
@@ -221,12 +225,21 @@ begin
     else
       AbsRe := 5e-323;
     AbsIm := 5e-323;
-    if ((Parts[0] = 'logbase') or (Parts[0] = 'div')) and
+    if ((Parts[0] = 'logbase') or (Parts[0] = 'div') or
+      (Parts[0] = 'pow')) and
       not (IsNanBits(FromHex(ERe)) or IsInfBits(FromHex(ERe)) or
       IsNanBits(FromHex(EIm)) or IsInfBits(FromHex(EIm))) then
     begin
+      { the bounds can be too small or too large for a number }
+      Mask := GetExceptionMask;
+      SetExceptionMask([Low(TFPUException)..High(TFPUException)]);
       AbsRe := Max(5e-323, 2e-15 * Hypot(FromHex(ERe), FromHex(EIm)));
+      { an error of the angle grows with the exponent }
+      if Parts[0] = 'pow' then
+        AbsRe := AbsRe * Max(1.0, 4.0 * (Abs(Args[2]) + Abs(Args[3])));
       AbsIm := AbsRe;
+      ClearExceptions(False);
+      SetExceptionMask(Mask);
     end;
     Ok := AlmostEqual(FromHex(ERe), Re, AbsRe);
     if HasIm and (EIm <> '') then
