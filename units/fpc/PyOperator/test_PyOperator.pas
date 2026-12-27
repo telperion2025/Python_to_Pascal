@@ -152,11 +152,11 @@ begin
             'not_': R := JsonBool(OpNot(A));
             'pos': R := OpPos(A);
             'invert': R := OpInvert(A);
-            'inv': R := OpInv(A);
-            'truth': R := JsonBool(OpTruth(A));
-            'neg': R := OpNeg(A);
-            'abs': R := OpAbs(A);
-            'index': R := OpIndexNumber(A);
+            'inv': R := PyOperator.OpInv(A);
+            'truth': R := Json.JsonBool(PyOperator.OpTruth(A));
+            'neg': R := PyOperator.OpNeg(A);
+            'abs': R := PyOperator.OpAbs(A);
+            'index': R := PyOperator.OpIndexNumber(A);
           else
             begin
               { .name for attrgetter }
@@ -183,18 +183,18 @@ begin
             'matmul': R := OpMatMul(A, B);
             'floordiv': R := OpFloorDiv(A, B);
             'mod': R := OpMod(A, B);
-            'add': R := OpAdd(A, B);
-            'sub': R := OpSub(A, B);
-            'mul': R := OpMul(A, B);
-            'truediv': R := OpTrueDiv(A, B);
-            'pow': R := OpPow(A, B);
-            'eq': R := JsonBool(OpEq(A, B));
-            'ne': R := JsonBool(OpNe(A, B));
-            'lt': R := JsonBool(OpLt(A, B));
-            'le': R := JsonBool(OpLe(A, B));
-            'gt': R := JsonBool(OpGt(A, B));
-            'ge': R := JsonBool(OpGe(A, B));
-            'contains': R := JsonBool(OpContains(A, B));
+            'add': R := PyOperator.OpAdd(A, B);
+            'sub': R := PyOperator.OpSub(A, B);
+            'mul': R := PyOperator.OpMul(A, B);
+            'truediv': R := PyOperator.OpTrueDiv(A, B);
+            'pow': R := PyOperator.OpPow(A, B);
+            'eq': R := Json.JsonBool(PyOperator.OpEq(A, B));
+            'ne': R := Json.JsonBool(PyOperator.OpNe(A, B));
+            'lt': R := Json.JsonBool(PyOperator.OpLt(A, B));
+            'le': R := Json.JsonBool(PyOperator.OpLe(A, B));
+            'gt': R := Json.JsonBool(PyOperator.OpGt(A, B));
+            'ge': R := Json.JsonBool(PyOperator.OpGe(A, B));
+            'contains': R := Json.JsonBool(PyOperator.OpContains(A, B));
           else
             R := OpConcat(A, B);
           end;

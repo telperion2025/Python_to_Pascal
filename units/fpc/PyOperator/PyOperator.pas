@@ -882,8 +882,8 @@ begin
     if IsIntLike(A) and IsIntLike(B) then
       Exit(CompareInts(A, B) = 0);
     { NaN is equal to nothing }
-    if (IsFloat(A) and IsNan(A.NumberValue)) or
-      (IsFloat(B) and IsNan(B.NumberValue)) then
+    if (IsFloat(A) and MathX.IsNan(A.NumberValue)) or
+      (IsFloat(B) and MathX.IsNan(B.NumberValue)) then
       Exit(False);
     if IsIntLike(A) then
       Exit(CompareToFloat(A, B.NumberValue) = 0);
@@ -1562,14 +1562,14 @@ begin
     begin
       if not PyOperator.OpTruth(B) then
         raise EOperatorZeroDivisionError.Create('division by zero');
-      Exit(JsonNumber(DivideInts(A, B)));
+      Exit(Json.JsonNumber(DivideInts(A, B)));
     end;
     DA := NumAsDouble(A);
     DB := NumAsDouble(B);
     if DB = 0.0 then
       raise EOperatorZeroDivisionError.Create(
         'float division by zero');
-    Exit(JsonNumber(DA / DB));
+    Exit(Json.JsonNumber(DA / DB));
   end;
   raise EOperatorTypeError.Create(UnsupportedOp(Sym, A, B));
 end;
@@ -1748,7 +1748,7 @@ begin
       IA := IA mod IB;
       if (IA <> 0) and ((IA < 0) <> (IB < 0)) then
         IA := IA + IB;
-      Exit(JsonInt(IA));
+      Exit(Json.JsonInt(IA));
     end;
     DA := NumAsDouble(A);
     DB := NumAsDouble(B);
@@ -1852,7 +1852,7 @@ begin
     if (DA = 0.0) and (DB < 0) then
       raise EOperatorZeroDivisionError.Create(
         '0.0 cannot be raised to a negative power');
-    Exit(JsonNumber(FloatPow(DA, DB)));
+    Exit(Json.JsonNumber(FloatPow(DA, DB)));
   end;
   raise EOperatorTypeError.Create(UnsupportedOp(Sym, A, B));
 end;

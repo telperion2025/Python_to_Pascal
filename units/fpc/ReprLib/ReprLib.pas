@@ -1139,7 +1139,7 @@ end;
 { the text of type(V) }
 function PyTypeStr(const V: TPickleValue): string;
 begin
-  Result := '<class ''' + PickleTypeName(V) + '''>';
+  Result := '<class ''' + Pickle.PickleTypeName(V) + '''>';
 end;
 
 { reprlib._possibly_sorted }

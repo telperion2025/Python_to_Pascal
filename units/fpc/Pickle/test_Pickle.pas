@@ -850,16 +850,17 @@ begin
     'q':
       begin
         F := PkSplitInts(Body);
-        Result := PickleDate(F[0], F[1], F[2]);
+        Result := Pickle.PickleDate(F[0], F[1], F[2]);
       end;
     { a time or a datetime with a fold, and with a zone after it }
     'c', 'w':
       begin
         F := PkSplitInts(Copy(Body, 2, MaxInt));
         if T[1] = 'c' then
-          Result := PickleTime(F[0], F[1], F[2], F[3])
+          Result := Pickle.PickleTime(F[0], F[1], F[2], F[3])
         else
-          Result := PickleDateTime(F[1], F[2], F[3], F[4], F[5], F[6], F[7]);
+          Result := Pickle.PickleDateTime(F[1], F[2], F[3], F[4], F[5], F[6],
+            F[7]);
         if T[1] = 'c' then
           Result.DTFold := F[4]
         else
@@ -867,17 +868,17 @@ begin
         if Result.DTFold = 1 then
           FoldSeen := True;
         if Body[1] = '+' then
-          Result := PickleWithZone(Result, PkBuild(Toks, P));
+          Result := Pickle.PickleWithZone(Result, PkBuild(Toks, P));
       end;
     { zones: an offset, an offset with a name, a key }
-    'o': Result := PickleTimezone(StrToInt64(Body));
+    'o': Result := Pickle.PickleTimezone(StrToInt64(Body));
     'n':
       begin
         I := Pos(',', Body);
-        Result := PickleTimezone(StrToInt64(Copy(Body, 1, I - 1)),
+        Result := Pickle.PickleTimezone(StrToInt64(Copy(Body, 1, I - 1)),
           PkHexToStr(Copy(Body, I + 1, MaxInt)));
       end;
-    'k': Result := PickleZoneInfo(PkHexToStr(Copy(Body, 2, MaxInt)),
+    'k': Result := Pickle.PickleZoneInfo(PkHexToStr(Copy(Body, 2, MaxInt)),
         Body[1] = '1');
     'L', 'U', 'S':
       begin
@@ -913,13 +914,13 @@ var
 begin
   Raised := False;
   try
-    PickleTimedelta(999999999, 86400, 0);
+    Pickle.PickleTimedelta(999999999, 86400, 0);
   except
     on E: EPickleOverflowError do
       Raised := True;
   end;
   Check(Raised, 'timedelta beyond 999999999 days raises EPickleOverflowError');
-  Check(PickleTimedelta(999999999, 86399, 999999).Kind = pkTimedelta,
+  Check(Pickle.PickleTimedelta(999999999, 86399, 999999).Kind = pkTimedelta,
     'timedelta.max representable');
 end;
 
@@ -951,7 +952,7 @@ begin
     { loads(CPython bytes) then dumps again with the same protocol }
     try
       Back := PickleLoads(PkHexToBytes(PkGoldenExpected[N]));
-      Check(PickleEqual(Back, V) = not (FoldSeen and (Proto < 4)),
+      Check(Pickle.PickleEqual(Back, V) = not (FoldSeen and (Proto < 4)),
         Format('golden %d loads equal', [N]));
       Got2 := PkBytesToHex(PickleDumps(Back, Proto));
     except

@@ -5,6 +5,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Algorithms/Algorithms \
     units/fpc/ApiClient/ApiClient \
     units/fpc/ArgParse/ArgParse \
+    units/fpc/ArgParse/ArgParseFiles \
     units/fpc/ArrayX/ArrayX \
     units/fpc/Arrow/Arrow \
     units/fpc/Asn1/Asn1 \
@@ -49,6 +50,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/DataPrep/DataPrep \
     units/fpc/Dataclasses/Dataclasses \
     units/fpc/DateTimeLocal/DateTimeLocal \
+    units/fpc/DateTimeTz/DateTimePickle \
     units/fpc/DateTimeTz/DateTimeTz \
     units/fpc/DateTimeTz/ZoneInfoTz \
     units/fpc/DateTimeX/DateTimeX \
@@ -61,6 +63,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/ElemTree/ElemTree \
     units/fpc/Email/Email \
     units/fpc/EmailAddr/EmailAddr \
+    units/fpc/Encodings/CodePages \
     units/fpc/Encodings/Encodings \
     units/fpc/Enum/Enum \
     units/fpc/EventSourcing/EventSourcing \
@@ -228,6 +231,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/PyCompile/PyCompile \
     units/fpc/PyErrors/ExceptionGroups \
     units/fpc/PyErrors/PyErrors \
+    units/fpc/PyHash/PyHash \
     units/fpc/PyIO/PyIO \
     units/fpc/PyObjects/PyObjects \
     units/fpc/PyOperator/PyOperator \
@@ -243,6 +247,8 @@ units=units/fpc/Abc/Abc \
     units/fpc/Re/ReParser \
     units/fpc/Re/ReTables \
     units/fpc/Re/ReVM \
+    units/fpc/Readline/Readline \
+    units/fpc/Readline/SceneKit \
     units/fpc/ReprLib/ReprLib \
     units/fpc/Resilience/Resilience \
     units/fpc/RobotParser/RobotParser \
@@ -283,6 +289,8 @@ units=units/fpc/Abc/Abc \
     units/fpc/Struct/Struct \
     units/fpc/Subprocess/Subprocess \
     units/fpc/Sys/Sys \
+    units/fpc/Sysconfig/AixSupport \
+    units/fpc/Sysconfig/OsxSupport \
     units/fpc/Sysconfig/Sysconfig \
     units/fpc/Tables/Tables \
     units/fpc/Tables/TablesText \
@@ -521,6 +529,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/PyAudit \
     -Fu./units/fpc/PyCompile \
     -Fu./units/fpc/PyErrors \
+    -Fu./units/fpc/PyHash \
     -Fu./units/fpc/PyIO \
     -Fu./units/fpc/PyObjects \
     -Fu./units/fpc/PyOperator \
@@ -531,6 +540,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/RFiles \
     -Fu./units/fpc/RandomX \
     -Fu./units/fpc/Re \
+    -Fu./units/fpc/Readline \
     -Fu./units/fpc/ReprLib \
     -Fu./units/fpc/Resilience \
     -Fu./units/fpc/RobotParser \

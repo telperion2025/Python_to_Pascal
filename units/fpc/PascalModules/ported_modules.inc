@@ -3,7 +3,7 @@
   from src/fpc_coverage.py and CPython 3.12.13. Do not edit. }
 
 const
-  PORTED_MODULES: array[0..140] of TPortedModule = (
+  PORTED_MODULES: array[0..141] of TPortedModule = (
     (Name: 'abc'; UnitName: 'Abc'; IsPackage: False),
     (Name: 'argparse'; UnitName: 'ArgParse'; IsPackage: False),
     (Name: 'array'; UnitName: 'ArrayX'; IsPackage: False),
@@ -96,6 +96,7 @@ const
     (Name: 'quopri'; UnitName: 'Quopri'; IsPackage: False),
     (Name: 'random'; UnitName: 'RandomX'; IsPackage: False),
     (Name: 're'; UnitName: 'Re'; IsPackage: True),
+    (Name: 'readline'; UnitName: 'Readline'; IsPackage: False),
     (Name: 'reprlib'; UnitName: 'ReprLib'; IsPackage: False),
     (Name: 'sched'; UnitName: 'Sched'; IsPackage: False),
     (Name: 'secrets'; UnitName: 'Secrets'; IsPackage: False),

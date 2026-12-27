@@ -3557,10 +3557,10 @@ begin
       'timedelta ' + Name + ' component: ' +
       PickleTypeName(Args.Items[Index]));
   { far more days than a timedelta can have }
-  if BigBitLength(Args.Items[Index].IntValue) > 62 then
+  if BigNum.BigBitLength(Args.Items[Index].IntValue) > 62 then
     raise EPickleOverflowError.Create(
       'Python int too large to convert to C int');
-  Result := BigToInt64(Args.Items[Index].IntValue);
+  Result := BigNum.BigToInt64(Args.Items[Index].IntValue);
 end;
 
 procedure TUnpickler.DoReduce;
@@ -3769,7 +3769,7 @@ begin
     else
       FStack[High(FStack)] := PickleZoneInfo(
         Args.Items[0].StringValue,
-        BigSign(Args.Items[1].IntValue) <> 0);
+        BigNum.BigSign(Args.Items[1].IntValue) <> 0);
     Exit;
   end;
   raise EUnpicklingError.Create(Format(
