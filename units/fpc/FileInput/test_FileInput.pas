@@ -239,7 +239,34 @@ begin
   else
     Result := StringReplace(E.ClassName, 'ECodecs', '', []);
   Result := '!' + Result + ': ' + E.Message;
+{$IFDEF WINDOWS}
+  { the goldens have the text of Linux }
+  Result := StringReplace(Result, '[WinError 2] The system cannot find the ' +
+    'file specified', '[Errno 2] No such file or directory', []);
+{$ENDIF}
 end;
+
+{ the bytes of a file that was written as text, with the line ends of
+  Linux: Python writes those of the system, which are two characters on
+  Windows }
+function UnixLines(const Data: TByteArray; const Encoding: string):
+  TByteArray;
+{$IFDEF WINDOWS}
+var
+  Text, EndOfLine: string;
+begin
+  SetString(Text, PChar(Data), Length(Data));
+  EndOfLine := #13#10;
+  if Copy(Encoding, 1, 6) = 'utf-16' then
+    EndOfLine := #13#0#10#0;
+  Result := PyIO.BytesOf(StringReplace(Text, EndOfLine,
+    Copy(EndOfLine, Length(EndOfLine) div 2 + 1, 2), [rfReplaceAll]));
+end;
+{$ELSE}
+begin
+  Result := Data;
+end;
+{$ENDIF}
 
 function HexOf(const Data: TByteArray): string;
 var
@@ -274,7 +301,8 @@ var
   Saved: TTextIOBase;
   Out1: TBinaryIOBase;
   N: Integer;
-  Line, Shown, Base, Last: string;
+  Line, Shown, Base, Last, AsText: string;
+  Data: TByteArray;
   Binary, Inplace: Boolean;
 
   procedure Add(const S: string);
@@ -303,6 +331,7 @@ begin
       Part[5].Split([','])[1])
   else if Part[5] <> '' then
     Hook := FileInput.HookEncoded(Part[5]);
+  AsText := '';
   Saved := Sys.SysStdout;
   try
     F := TFileInput.Create(Part[1].Split([' ']), Inplace, Part[3], Part[4],
@@ -326,7 +355,10 @@ begin
         (F.InplaceOutput as TBinaryIOBase).Write(
           PyIO.BytesOf(ReverseString(Line)))
       else if Inplace then
+      begin
         Sys.SysStdout.Write(IntToStr(F.Lineno) + ': ' + Line);
+        AsText := AsText + '|' + F.Filename + '|';
+      end;
       if IntToStr(N) = Part[8] then
         F.NextFile;
     except
@@ -347,7 +379,12 @@ begin
       if Os.OsAccess(Base + Last, Os.F_OK) then
       begin
         if Inplace then
-          Add(Base + Last + ' ' + HexOf(ReadBytes(Base + Last)));
+        begin
+          Data := ReadBytes(Base + Last);
+          if Pos('|' + Base + Last + '|', AsText) > 0 then
+            Data := UnixLines(Data, Part[6]);
+          Add(Base + Last + ' ' + HexOf(Data));
+        end;
         Os.OsUnlink(Base + Last);
       end;
   Check(Length(Os.OsListdir('.')) = 0, 'no other file');
@@ -543,7 +580,7 @@ begin
     Sys.SysStdout.Write(Line);
   end;
   FI.Close;
-  CheckStr('KEEP1' + #10 + 'KEEP2' + #10,
+  CheckStr('KEEP1' + LineEnding + 'KEEP2' + LineEnding,
     ReadTextFile(Scratch + '/inplace.txt'), 'inplace result golden');
   Check(not FileExists(Scratch + '/inplace.txt.bak'),
     'inplace backup deleted golden');
@@ -558,7 +595,7 @@ begin
     Sys.SysStdout.Write(Line);
   end;
   FI.Close;
-  CheckStr('Xdata' + #10, ReadTextFile(Scratch + '/inplace2.txt'),
+  CheckStr('Xdata' + LineEnding, ReadTextFile(Scratch + '/inplace2.txt'),
     'inplace2 result golden');
   CheckStr('data' + #10, ReadTextFile(Scratch + '/inplace2.txt.orig'),
     'inplace2 backup golden');
