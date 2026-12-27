@@ -80,7 +80,50 @@ class Session:
             out.sort()
         return ' '.join(out + errors)
 
+    def spawn(self, func, path, args, env, actions, opts):
+        """The lists have '~' between their items; '' is no item."""
+        def items(s):
+            return s.split('~') if s else []
+
+        args = ['' if x == '<empty>' else x for x in items(args)]
+        env = dict(x.split(':', 1) for x in items(env))
+        kw = {}
+        if actions:
+            kw['file_actions'] = todo = []
+            for x in items(actions):
+                kind, *r = x.split(',')
+                if kind == 'open':
+                    todo.append((os.POSIX_SPAWN_OPEN, int(r[0]), r[1],
+                                 {'r': os.O_RDONLY,
+                                  'w': os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+                                  }[r[2]], int(r[3], 8)))
+                elif kind == 'close':
+                    todo.append((os.POSIX_SPAWN_CLOSE, int(r[0])))
+                elif kind == 'dup2':
+                    todo.append((os.POSIX_SPAWN_DUP2, int(r[0]), int(r[1])))
+                else:
+                    todo.append((7,))
+        for x in items(opts):
+            name, _, v = x.partition('=')
+            if name in ('resetids', 'setsid'):
+                kw[name] = v == '1'
+            elif name == 'setpgroup':
+                kw[name] = int(v)
+            elif name == 'scheduler':
+                pol, prio = v.split(',')
+                kw[name] = (None if pol == 'None' else int(pol),
+                            os.sched_param(int(prio)))
+            else:
+                kw[name] = [int(n) for n in v.split(',') if n]
+        pid = getattr(os, func)(path, args, env, **kw)
+        same = 'group%s sid%s' % (b(os.getpgid(pid) == pid),
+                                  b(os.getsid(pid) == pid))
+        _, status = os.waitpid(pid, 0)
+        return '%s exit%d' % (same, os.waitstatus_to_exitcode(status))
+
     def do(self, k, *a):
+        if k == 'spawn':
+            return self.spawn(*a)
         # files, with the functions that Os has
         if k == 'w':
             with open(a[0], 'w') as f:
@@ -548,6 +591,74 @@ SESSIONS = [
 ]
 
 # only where the file system has them
+SH = '/bin/sh'
+
+
+def sp(script='', env='', actions='', opts='', func='posix_spawn', path=SH,
+       args=None):
+    if args is None:
+        args = 'sh~-c~' + script
+    return '|'.join(['spawn', func, path, args, env, actions, opts])
+
+
+OUT1 = 'open,1,out,w,644'
+GREP = 'grep~SigBlk~/proc/self/status'
+SPAWN = [
+    [sp('exit 0'), sp('exit 7'), sp('kill -9 $$'), sp('kill -15 $$'),
+     sp('echo "$A$B" $#; exit 3', 'A:x~B:=y z', OUT1), 'cat|out',
+     sp('echo ${A-none}; exit $#', '', OUT1), 'cat|out',
+     sp(args='other name~-c~echo $0 $# $1~zero~one~~',
+        actions=OUT1), 'cat|out',
+     sp('exit 0', func='posix_spawnp', path='sh'),
+     sp('exit 0', func='posix_spawnp'),
+     sp('exit 0', path='sh'),
+     sp('exit 0', func='posix_spawnp', path='no such program'),
+     sp('exit 0', path='/no such/program'),
+     sp('exit 0', path='.'), sp('exit 0', path='')],
+    # what is wrong with the arguments
+    [sp(func=f, **k) for f in ('posix_spawn', 'posix_spawnp') for k in (
+        {'args': ''}, {'args': '<empty>'}, {'args': '<empty>~x'},
+        {'env': ':x'}, {'env': 'A=B:x'}, {'env': '=A:x'}, {'env': '=A=:x'},
+        {'actions': 'bad'}, {'opts': 'setsigmask=0'},
+        {'opts': 'setsigdef=65'}, {'opts': 'setsigmask=1,-4,99'},
+        {'actions': 'bad', 'opts': 'setsigdef=65'},
+        {'args': '<empty>', 'env': 'A=B:x'})],
+    # the files of the child
+    ['w|in|some text\nand more',
+     sp('cat; echo err >&2', actions='open,0,in,r,0~open,1,out,w,600~'
+        'open,2,err,w,666'),
+     'cat|out', 'cat|err', 'stat|.|out|1', 'stat|.|err|1',
+     sp('echo both; echo err >&2', actions=OUT1 + '~dup2,1,2'), 'cat|out',
+     sp('echo to three >&3', actions='open,3,out,w,644'), 'cat|out',
+     sp('echo x >&3', actions=OUT1.replace(',1,', ',3,') +
+        '~open,2,err,w,644~close,3'), 'cat|out',
+     sp('echo x', actions='close,1~open,2,err,w,644'),
+     sp(actions='open,0,missing,r,0'), sp(actions='open,1,.,w,0'),
+     sp(actions='dup2,700,1'), sp(actions='close,700'),
+     sp(actions='close,-1'), sp(actions='dup2,-1,1'),
+     sp(actions='dup2,1,-1'), sp(actions='open,-1,out,r,0'),
+     sp(actions='dup2,1,1')],
+    # the process group, the signals and the scheduler. This CPython is made
+    # without setsid, so that is only in the test program
+    [sp(opts='setpgroup=0'), sp(opts='setsid=0'),
+     sp(opts='resetids=1'), sp(opts='resetids=0'),
+     sp(opts='setpgroup=1'),
+     sp(opts='setpgroup=-5'),
+     sp(func='posix_spawnp', path='grep', args=GREP, actions=OUT1,
+        opts='setsigmask=1,10,34,64'),
+     'cat|out',
+     sp(func='posix_spawnp', path='grep', args=GREP, actions=OUT1,
+        opts='setsigmask='),
+     'cat|out',
+     sp('kill -USR1 $$; exit 4', opts='setsigmask=10'),
+     sp('kill -USR1 $$; exit 4', opts='setsigmask=12~setsigdef=10'),
+     sp(opts='setsigdef=9,19,13'), sp(opts='setsigdef='),
+     sp(opts='scheduler=0,0'), sp(opts='scheduler=None,0'),
+     sp(opts='scheduler=0,5'), sp(opts='scheduler=None,3'),
+     sp(opts='scheduler=77,0'), sp(opts='scheduler=3,0'),
+     sp(opts='scheduler=5,0'), sp(opts='scheduler=3,1')],
+]
+
 XATTR = [
     ['w|f|x', 'symlink|f|.|l', 'open|d|.|f|r|0', 'listx|f|1',
      'setx|f|user.a|one|1|0|1', 'setx|f|user.b||1|0|1', 'listx|f|1',
@@ -696,6 +807,14 @@ def write(path, tables):
         print(name, len(rows), 'rows',
               sum(r.startswith('ERR') for _, r in rows), 'errors',
               file=sys.stderr)
+    if path == OUT:
+        for name, names in [
+                ('cSupportsDirFd', os.supports_dir_fd),
+                ('cSupportsEffectiveIds', os.supports_effective_ids),
+                ('cSupportsFd', os.supports_fd),
+                ('cSupportsFollowSymlinks', os.supports_follow_symlinks)]:
+            text += '  %s =\n      %s;\n' % (
+                name, lit(','.join(sorted(f.__name__ for f in names))))
     with open(path, 'w', encoding='ascii', newline='\n') as f:
         f.write(text)
 
@@ -704,7 +823,7 @@ def main():
     rng = random.Random(20261226)
     write(OUT, [('Steps', SESSIONS + [random_session(rng)
                                       for _ in range(60)]),
-                ('XattrSteps', XATTR)])
+                ('SpawnSteps', SPAWN), ('XattrSteps', XATTR)])
     write(POUT, [('PopenSteps', POPEN)])
 
 

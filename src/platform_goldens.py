@@ -20,8 +20,10 @@ the host:
   function's code object is pointed at a fixture file)
   platform._os_release_candidates
 
-_wmi is absent (as on CPython builds without it), so _wmi_query raises
-OSError('not supported'). Ops are joined by #2, an op's fields by #1,
+_wmi is absent on Linux, so platform._wmi_query raises OSError('not
+supported'); the cases with a 'wmi' op put the _wmi_query of Windows in its
+place, compiled from platform.py's own source, over a scripted
+_wmi.exec_query. Ops are joined by #2, an op's fields by #1,
 and the expected value is the #2-joined list of results: 'ok', the
 repr() of the value, or 'ERR <exception name> <message>'. Paths under
 the case root print as '<root>/...'. Every case starts from the same
@@ -34,6 +36,7 @@ The first op, 'reset', carries 'P' when the case runs the same on
 every host; cases that make symlinks are 'U' (POSIX only).
 """
 
+import ast
 import os
 import plistlib
 import random
@@ -56,8 +59,24 @@ REAL = dict(platform=sys.platform, executable=sys.executable,
             uname=os.uname, confstr=os.confstr, environ=os.environ,
             gethostname=socket.gethostname,
             check_output=subprocess.check_output)
+NO_WMI = platform._wmi_query
 MAC_CODE = platform._mac_ver_xml.__code__
 PLIST = '/System/Library/CoreServices/SystemVersion.plist'
+
+
+def windows_wmi_query(exec_query):
+    """platform.py's _wmi_query for a system that has _wmi"""
+    with open(platform.__file__, encoding='utf-8') as f:
+        tree = ast.parse(f.read())
+    for node in tree.body:
+        if (isinstance(node, ast.Try) and
+                isinstance(node.body[0], ast.Import) and
+                node.body[0].names[0].name == '_wmi'):
+            space = {'_wmi': types.SimpleNamespace(exec_query=exec_query)}
+            exec(compile(ast.Module(node.orelse, []), 'platform.py',
+                         'exec'), space)
+            return space['_wmi_query']
+    raise ValueError('no _wmi_query')
 
 
 def unhx(s):
@@ -125,11 +144,19 @@ class Session:
         self.environ = {}
         self.winver = None
         self.winreg = None
+        self.wmi = None
         self.apply()
 
     # -- the scripted sources -----------------------------------------
     def apply(self):
         s = self
+        platform._wmi_query = NO_WMI
+        if s.wmi is not None:
+            def exec_query(query):
+                if query not in s.wmi:
+                    raise OSError(22, 'no answer')
+                return s.wmi[query].replace('|', '\0')
+            platform._wmi_query = windows_wmi_query(exec_query)
         if s.uname is None:
             if hasattr(os, 'uname'):
                 del os.uname
@@ -279,6 +306,10 @@ class Session:
                                    product_type=n[3],
                                    platform_version=tuple(n[4:7]),
                                    sp=n[7])
+        elif key == 'wmi':
+            self.wmi = self.wmi or {}
+            if v:
+                self.wmi[v[0]] = v[1]
         elif key == 'winreg':
             self.winreg = None if v[0] == NONE else {}
         elif key == 'winregval':
@@ -385,6 +416,7 @@ def restore():
     sys.modules.pop('winreg', None)
     sys.modules.pop('_winreg', None)
     platform._mac_ver_xml.__code__ = MAC_CODE
+    platform._wmi_query = NO_WMI
 
 
 # -- picking ops --------------------------------------------------------
@@ -649,10 +681,67 @@ def case_links(rng):
     return ops
 
 
+WMI_OS = ('SELECT Version,ProductType,BuildType,ServicePackMajorVersion,'
+          'ServicePackMinorVersion FROM Win32_OperatingSystem')
+WMI_ARCH = 'SELECT Architecture FROM Win32_Processor'
+WMI_CPU = 'SELECT Manufacturer,Caption FROM Win32_Processor'
+
+
+def case_wmi(rng):
+    ops = [('set', 'platform', 'win32')]
+    if rng.random() < 0.5:
+        ops.append(('set', 'env', 'PROCESSOR_ARCHITECTURE', 'x86'))
+    if rng.random() < 0.3:
+        ops.append(('set', 'env', 'PROCESSOR_IDENTIFIER', 'Intel64 Family'))
+    if rng.random() < 0.5:
+        ops.append(('set', 'winver', '6', '1', '7601', '1', '6', '1', '7601',
+                    '2'))
+    ops.append(('set', 'wmi'))
+    if rng.random() < 0.85:
+        pairs = [
+            ('BuildType', rng.choice(['Multiprocessor Free', '', 'a=b'])),
+            ('ProductType', rng.choice(['1', '1', '2', '3', '', 'x'])),
+            ('ServicePackMajorVersion', rng.choice(['0', '1', ''])),
+            ('ServicePackMinorVersion', rng.choice(['0', '0', '3', ''])),
+            ('Version', rng.choice(['10.0.22631', '10.0.26100', '6.3.9600',
+                                    '10.0.20348', '5.1.2600', '', '10.x',
+                                    '4.0'])),
+        ]
+        if rng.random() < 0.1:
+            del pairs[rng.randrange(5)]
+        text = '|'.join('='.join(p) for p in pairs) + rng.choice(['|', ''])
+        ops.append(('set', 'wmi', WMI_OS, text))
+    if rng.random() < 0.85:
+        text = 'Architecture=' + rng.choice(
+            ['9', '9', '0', '5', '12', '6', '4', '13', '-1', '-13', '-14',
+             'x', ''])
+        # a machine with two processors
+        if rng.random() < 0.3:
+            text += '||Architecture=0'
+        ops.append(('set', 'wmi', WMI_ARCH, rng.choice([text] * 9 + ['x'])))
+    if rng.random() < 0.85:
+        ops.append(('set', 'wmi', WMI_CPU, rng.choice([
+            'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|',
+            'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|', 'Caption=x|',
+            'Caption=a||Caption=b|Manufacturer=c|'])))
+    for _ in range(rng.randint(2, 5)):
+        c = rng.choice(['uname', 'machine', 'processor', 'platform', 'release',
+                        'win32ver', 'win32ver', 'version', 'clear'])
+        if c == 'platform':
+            ops.append(('platform', rng.choice('01'), rng.choice('01')))
+        elif c == 'win32ver':
+            ops.append(('win32ver', rng.choice(['', 'r']),
+                        rng.choice(['', '1.2.3']), rng.choice(['', 'SP9']),
+                        rng.choice(['', 'pt'])))
+        else:
+            ops.append((c,))
+    return ops
+
+
 def main():
     rng = random.Random(20261224)
     gens = [(case_pure, 350), (case_libc, 200), (case_env, 600),
-            (case_links, 50)]
+            (case_links, 50), (case_wmi, 300)]
     cases = []
     try:
         for gen, n in gens:

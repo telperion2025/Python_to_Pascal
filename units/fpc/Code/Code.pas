@@ -38,9 +38,8 @@ unit Code;
     frees the code objects. With PyCF_ONLY_AST, CompileSource gives a code
     object whose Tree is the tree compile() would return.
   - The compiler's SyntaxErrors that are reported here are the ones
-    listed above. "too many statically nested blocks", SyntaxWarnings
-    (which codeop silences) and the errors that need constant folding
-    beyond negative and complex literals are not modelled.
+    listed above. Not modelled are the SyntaxWarnings and the errors that
+    need constant folding beyond negative and complex literals.
   - str() of a SyntaxError is SyntaxErrorStr.
   - sys.ps1, sys.ps2, sys.stdin, sys.stdout, sys.stderr and
     sys.excepthook are the variables SysPs1/SysPs2 (with SysPs1Set and
@@ -48,7 +47,9 @@ unit Code;
     (nil for the process's own), ErrOutput and SysStderr (nil for
     standard error) and ExceptHook, which gets the exception as a
     TExcValue; sys.version and sys.platform come from the Platform unit.
-    sys.last_type, last_value, last_exc and last_traceback are not kept.
+    sys.last_exc, with its type, value and traceback, is Traceback.LastExc,
+    so that Traceback.PrintLast shows it again. It belongs to this unit
+    then, until the next exception is shown.
     The traceback of an exception that the excepthook raises has no
     frames.
   - KeyboardInterrupt, which a read function may raise, is
@@ -145,6 +146,8 @@ type
   ECodeException = class(Exception)
   public
     Exc: TExcValue;
+    { False when sys.last_exc has taken it over }
+    OwnsExc: Boolean;
     constructor Create(AExc: TExcValue);
     destructor Destroy; override;
   end;
@@ -312,7 +315,8 @@ type
     FUnitSte: TSymEntry;
     { the loops and try blocks around the statement, innermost last }
     FBlocks: array of TFBlock;
-    procedure PushBlock(B: TFBlock);
+    { S is where an error is shown; null is nowhere }
+    procedure PushBlock(B: TFBlock; const S: TJsonValue);
     procedure PopBlock;
     function Err(const Msg: string; const N: TJsonValue): ESyntaxError;
     function ErrLoc(const Msg: string; L, C, EL, EC: Integer): ESyntaxError;
@@ -1421,8 +1425,12 @@ begin
   CSeq(Fld(A, 'kw_defaults'));
 end;
 
-procedure TCompileChecker.PushBlock(B: TFBlock);
+procedure TCompileChecker.PushBlock(B: TFBlock; const S: TJsonValue);
+const
+  CO_MAXBLOCKS = 21;
 begin
+  if Length(FBlocks) >= CO_MAXBLOCKS then
+    raise Err('too many statically nested blocks', S);
   SetLength(FBlocks, Length(FBlocks) + 1);
   FBlocks[High(FBlocks)] := B;
 end;
@@ -1482,6 +1490,9 @@ begin
     FUnitKind := ukFunction;
   FUnitSte := SteOf(S);
   FBlocks := nil;
+  { a generator or a coroutine has a block for StopIteration }
+  if (FUnitSte <> nil) and (FUnitSte.Coroutine or FUnitSte.Generator) then
+    PushBlock(fbOther, S);
   CBody(Fld(S, 'body'));
   FUnitKind := SaveKind;
   FUnitSte := SaveSte;
@@ -1516,13 +1527,28 @@ procedure TCompileChecker.CTry(const S: TJsonValue; Star: Boolean);
 var
   Handlers, H: TJsonValue;
   I: Integer;
+  HasFinally: Boolean;
 begin
   { compiler_try_finally around compiler_try_except: the body, the else
     block, the handlers, then the finally block }
-  PushBlock(fbOther);
-  CBody(Fld(S, 'body'));
-  PopBlock;
-  CBody(Fld(S, 'orelse'));
+  HasFinally := Length(Fld(S, 'finalbody').Items) > 0;
+  if HasFinally then
+    PushBlock(fbOther, S);
+  { without a handler there is only the "finally" }
+  if Length(Fld(S, 'handlers').Items) = 0 then
+    CBody(Fld(S, 'body'))
+  else
+  begin
+    PushBlock(fbOther, S);
+    CBody(Fld(S, 'body'));
+    PopBlock;
+    CBody(Fld(S, 'orelse'));
+    { the block that holds the exception }
+    if Star then
+      PushBlock(fbExceptStar, S)
+    else
+      PushBlock(fbOther, S);
+  end;
   { the handlers come after the else block here, because CPython compiles them
     in this order, which decides the error that is reported first }
   Handlers := Fld(S, 'handlers');
@@ -1537,15 +1563,18 @@ begin
       CExpr(Fld(H, 'type'));
     if FStr(H, 'name') <> '' then
       NameOp(FStr(H, 'name'), 'Store', H);
-    { only an except* block limits break, continue and return }
-    if Star then
-      PushBlock(fbExceptStar)
-    else
-      PushBlock(fbOther);
+    PushBlock(fbOther, H);
     CBody(Fld(H, 'body'));
     PopBlock;
   end;
-  PushBlock(fbOther);
+  if Length(Handlers.Items) > 0 then
+    PopBlock;
+  if not HasFinally then
+    Exit;
+  PopBlock;
+  { it is compiled once for the normal way, and once for an exception }
+  CBody(Fld(S, 'finalbody'));
+  PushBlock(fbOther, JsonNull);
   CBody(Fld(S, 'finalbody'));
   PopBlock;
 end;
@@ -1678,10 +1707,10 @@ begin
     if (K = 'AsyncFor') and (FUnitKind <> ukAsyncFunction) then
       raise Err('''async for'' outside async function', S);
     CExpr(Fld(S, 'iter'));
+    { break and continue are allowed in the body, not in the else block }
+    PushBlock(fbLoop, S);
     { the target is assigned in each turn, after the source is known }
     CExpr(Fld(S, 'target'));
-    { break and continue are allowed in the body, not in the else block }
-    PushBlock(fbLoop);
     CBody(Fld(S, 'body'));
     PopBlock;
     CBody(Fld(S, 'orelse'));
@@ -1689,7 +1718,7 @@ begin
   else if K = 'While' then
   begin
     CExpr(Fld(S, 'test'));
-    PushBlock(fbLoop);
+    PushBlock(fbLoop, S);
     CBody(Fld(S, 'body'));
     PopBlock;
     CBody(Fld(S, 'orelse'));
@@ -1777,12 +1806,14 @@ begin
     for I := 0 to High(L.Items) do
     begin
       CExpr(Fld(L.Items[I], 'context_expr'));
+      { each of them has a block around what follows }
+      PushBlock(fbOther, Fld(L.Items[I], 'context_expr'));
       if not IsNull(Fld(L.Items[I], 'optional_vars')) then
         CExpr(Fld(L.Items[I], 'optional_vars'));
     end;
-    PushBlock(fbOther);
     CBody(Fld(S, 'body'));
-    PopBlock;
+    for I := 0 to High(L.Items) do
+      PopBlock;
   end
   else if K = 'TypeAlias' then
     CExpr(Fld(S, 'name'));
@@ -1961,13 +1992,17 @@ begin
   SaveFB := FBlocks;
   FUnitKind := ukComprehension;
   FUnitSte := Ste;
-  FBlocks := nil;
+  { the others are compiled in line, so the blocks around them count }
+  if IsGenExp then
+    FBlocks := nil;
   for I := 0 to High(Gens.Items) do
   begin
     G := Gens.Items[I];
     { the source of the first "for" was visited above }
     if I > 0 then
       CExpr(Fld(G, 'iter'));
+    if Fld(G, 'is_async').IntValue <> 0 then
+      PushBlock(fbOther, E);
     CExpr(Fld(G, 'target'));
     CSeq(Fld(G, 'ifs'));
   end;
@@ -2558,11 +2593,13 @@ constructor ECodeException.Create(AExc: TExcValue);
 begin
   inherited Create(AExc.Text);
   Exc := AExc;
+  OwnsExc := True;
 end;
 
 destructor ECodeException.Destroy;
 begin
-  Exc.Free;
+  if OwnsExc then
+    Exc.Free;
   inherited Destroy;
 end;
 
@@ -2731,11 +2768,7 @@ begin
     (msg, (filename, lineno, offset, line)) that would let the filename
     be stuffed in, so the error is shown as it is }
   Exc := ShownExcValue(E);
-  try
-    DoShowTraceback(Exc);
-  finally
-    Exc.Free;
-  end;
+  DoShowTraceback(Exc);
 end;
 
 procedure TInteractiveInterpreter.ShowTraceback(E: Exception);
@@ -2751,23 +2784,30 @@ begin
       for I := 0 to High(Exc.Stack) do
         if Exc.Stack[I].FileName = '' then
           Exc.Stack[I].FileName := FExecCode.Filename;
+    ECodeException(E).OwnsExc := False;
     DoShowTraceback(Exc);
   end
   else
   begin
     Exc := ShownExcValue(E);
-    try
-      DoShowTraceback(Exc);
-    finally
-      Exc.Free;
-    end;
+    DoShowTraceback(Exc);
   end;
 end;
 
+var
+  { what sys.last_exc holds, when it comes from here }
+  LastOwned: TExcValue = nil;
+
 procedure TInteractiveInterpreter.DoShowTraceback(Exc: TExcValue);
 var
-  HookExc: TExcValue;
+  HookExc, Old: TExcValue;
 begin
+  { it belongs to sys.last_exc from now on }
+  Traceback.LastExc := Exc;
+  Old := LastOwned;
+  LastOwned := Exc;
+  if Old <> Exc then
+    Old.Free;
   if not Assigned(ExceptHook) then
   begin
     { no hook: write the traceback like Python }
@@ -3012,4 +3052,8 @@ begin
   end;
 end;
 
+finalization
+  if Traceback.LastExc = LastOwned then
+    Traceback.LastExc := nil;
+  LastOwned.Free;
 end.

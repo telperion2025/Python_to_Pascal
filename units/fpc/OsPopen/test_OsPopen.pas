@@ -11,8 +11,8 @@ program test_OsPopen;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  SysUtils, PyTypes, PyErrors, StringX, PyIO, Os, OsPopen, Shutil, Tempfile,
-  TestKit;
+  SysUtils, PyTypes, PyErrors, StringX, Locale, PyIO, Os, OsPopen, Shutil,
+  Tempfile, TestKit;
 
 {$I os_popen_goldens.inc}
 
@@ -234,9 +234,29 @@ begin
   P.Free;
 end;
 
+procedure TestDeviceEncoding;
+var
+  Dir: string;
+  Fd: Integer;
+begin
+  Dir := Tempfile.Mkdtemp;
+  Fd := Os.OsOpen(Dir + '/f', Os.O_WRONLY or Os.O_CREAT);
+  TestKit.CheckStr('', OsPopen.DeviceEncoding(Fd), 'a file is no terminal');
+  Os.OsClose(Fd);
+  Shutil.RmTree(Dir);
+  TestKit.CheckStr('', OsPopen.DeviceEncoding(BadFd), 'no file at all');
+  {$IFDEF LINUX}
+  Fd := Os.OsOpen('/dev/ptmx', Os.O_RDWR);
+  TestKit.CheckStr(Locale.GetEncoding, OsPopen.DeviceEncoding(Fd),
+    'a terminal');
+  Os.OsClose(Fd);
+  {$ENDIF}
+end;
+
 begin
   Pipe := nil;
   Play(PopenSteps, {$IFDEF UNIX}True{$ELSE}False{$ENDIF});
   TestShell;
+  TestDeviceEncoding;
   Halt(TestKit.TestFinish);
 end.

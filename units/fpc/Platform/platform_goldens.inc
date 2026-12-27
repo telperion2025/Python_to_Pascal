@@ -2,8 +2,8 @@
   Ops joined by #2, fields by #1; results likewise. }
 
 const
-  PlGoldenCount = 1200;
-  PlGoldenOps: array[0..1199] of string = (
+  PlGoldenCount = 1500;
+  PlGoldenOps: array[0..1499] of string = (
     'reset'#1'P'#2'osrelparse'#1'=nokey'#1'Q="\n"'#1'NAME=Debian'#10#1'BAD LINE'#1'NAME="Ubuntu"'#1'Y="mismatch'''#2'osrelparse'#1'NAME=Debian'#10#1'ID_LIKE="rhel fedora"'#1'NAME="Ubuntu"'#1'ID="x"y"'#1'NAME="Ubuntu"'#2'norm'#1'+4.5'#1'05'#2'osrelparse'#1'X=unquoted ' +
     'value'#1'NAME=Debian'#10,
     'reset'#1'P'#2'osrelparse'#1'Q="\n"'#1'ID="x"y"'#1#1'NAME=''Fedora Linux'''#1'lower_case=1'#2'alias'#1'unknown'#1'10'#1'unknown'#2'set'#1'git'#1#1#2'sysversion'#1'3.12.1 (main, Dec  8 2023, 05:40:51) [GCC 11.4.0]'#2'norm'#1'2.9'#1'7601'#2'cv'#1'1..2'#2'osrelparse',
@@ -2802,8 +2802,841 @@ const
     'cmdfile'#1'l1'#1,
     'reset'#1'U'#2'mkfile'#1'real'#1'G5:1'#2'set'#1'executable'#1'real'#2'symlink'#1'l1'#1'real'#2'symlink'#1'l2'#1'l1'#2'set'#1'platform'#1'linux'#2'set'#1'cmd'#1'file -b'#1'MS-DOS executable'#2'syscmdfile'#1'l1'#1'd'#2'syscmdfile'#1'l1'#1'd',
     'reset'#1'U'#2'mkfile'#1'real'#1'G5:1'#2'set'#1'executable'#1'real'#2'symlink'#1'l1'#1'real'#2'symlink'#1'l2'#1'l1'#2'set'#1'platform'#1'linux'#2'set'#1'cmd'#1'file -b'#1'ELF 64-bit LSB executable, x86-64, {base}'#2'syscmdfile'#1'l1'#1#2'follow'#1'real'#2'syscmdfile'#1'real'#1,
-    'reset'#1'U'#2'mkfile'#1'real'#1'G5:1'#2'set'#1'executable'#1'real'#2'symlink'#1'l1'#1'real'#2'symlink'#1'l2'#1'l1'#2'symlink'#1'l3'#1'./l2'#2'set'#1'platform'#1'linux'#2'set'#1'cmd'#1'file -b'#1'ELF 64-bit LSB executable, x86-64, {base}'#2'syscmdfile'#1'l3'#1'd'#2'follow'#1'l1');
-  PlGoldenExpected: array[0..1199] of string = (
+    'reset'#1'U'#2'mkfile'#1'real'#1'G5:1'#2'set'#1'executable'#1'real'#2'symlink'#1'l1'#1'real'#2'symlink'#1'l2'#1'l1'#2'symlink'#1'l3'#1'./l2'#2'set'#1'platform'#1'linux'#2'set'#1'cmd'#1'file -b'#1'ELF 64-bit LSB executable, x86-64, {base}'#2'syscmdfile'#1'l3'#1'd'#2'follow'#1'l1',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'uname'#2'win32ver'#1#1'1.2.3'#1#1 +
+    #2'platform'#1'1'#1'0'#2'release'#2'machine',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    '|ProductType=1|ServicePackMajorVersion=1|ServicePackMinorVersion=|Version=4.0|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-13'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processo' +
+    'r'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'release'#2'win32ver'#1#1#1'SP9'#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=b|ProductType=3|ServicePackMajorV' +
+    'ersion=1|ServicePackMinorVersion=0|Version=5.1.2600'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-14'#2'platform'#1'0'#1'0'#2'version'#2'win32ver'#1'r'#1#1'SP9'#1'pt'#2'machine'#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVer' +
+    'sion FROM Win32_OperatingSystem'#1'BuildType=a=b|ProductType=2|ServicePackMajorVersion=0|ServicePackMinorVersion=0|Version=10.0.22631'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=5||Arch' +
+    'itecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'win32ver'#1#1#1'SP9'#1'pt'#2'uname'#2'win32ver'#1#1'1.2.3'#1#1'pt',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVer' +
+    'sion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=1|ServicePackMinorVersion=3|Version=10.x'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=x||Architecture=0'#2'set'#1'wmi'#1'SELECT Manufactu' +
+    'rer,Caption FROM Win32_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'machine'#2'machine',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    '|ProductType=|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version='#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture='#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Capti' +
+    'on=x|'#2'clear'#2'clear'#2'win32ver'#1'r'#1#1'SP9'#1'pt'#2'win32ver'#1'r'#1#1#1#2'clear',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=|ProductType=x|ServicePackMajorVersion=1|ServicePackMinorVersion=3|Version=6.3.9600'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=a||Caption=b|Manuf' +
+    'acturer=c|'#2'win32ver'#1#1'1.2.3'#1'SP9'#1'pt'#2'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=|ServicePackMajorVersion=0|ServicePackMinorVersion=0|Version=|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM' +
+    ' Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'uname'#2'machine',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=|P' +
+    'roductType=1|ServicePackMajorVersion=1|ServicePackMinorVersion=0|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=x||Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Process' +
+    'or'#1'Caption=a||Caption=b|Manufacturer=c|'#2'machine'#2'release'#2'win32ver'#1#1'1.2.3'#1#1'pt'#2'version'#2'clear',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVer' +
+    'sion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=3|ServicePackMajorVersion=|ServicePackMinorVersion=0|Version=10.x'#2'release'#2'uname'#2'uname'#2'win32ver'#1#1'1.2.3'#1'SP9'#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    '|ProductType=1|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=5.1.2600|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=x||Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption' +
+    ' FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'uname'#2'version'#2'uname'#2'win32ver'#1'r'#1#1'SP9'#1'pt'#2'win32ver'#1#1'1.2.3'#1#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVer' +
+    'sion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=2|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=5.1.2600|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-13||Archit' +
+    'ecture=0'#2'win32ver'#1#1'1.2.3'#1#1#2'uname'#2'processor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'B' +
+    'uildType=Multiprocessor Free|ProductType=1|ServicePackMajorVersion=0|ServicePackMinorVersion=|Version=10.x'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-1||Architecture=0'#2'set'#1'wmi'#1'SELE' +
+    'CT Manufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'version'#2'clear'#2'processor'#2'clear',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    'Multiprocessor Free|ProductType=x|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=6.3.9600'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|' +
+    #2'processor'#2'platform'#1'1'#1'1'#2'machine',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVer' +
+    'sion FROM Win32_OperatingSystem'#1'BuildType=a=b|ProductType=3|ServicePackMajorVersion=1|ServicePackMinorVersion=|Version=10.0.20348|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=13||Arc' +
+    'hitecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'processor'#2'processor'#2'version',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorV' +
+    'ersion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=x|ServicePackMajorVersion=0|ServicePackMinorVersion=|Version=10.0.22631|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9||Archi' +
+    'tecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'win32ver'#1#1#1#1'pt'#2'win32ver'#1'r'#1#1'SP9'#1#2'platform'#1'0'#1'1',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=b|ProductType=1|ServicePackMajorV' +
+    'ersion=|ServicePackMinorVersion=3|Version=4.0|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'x'#2'processor'#2'release'#2'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=|ProductType=1|ServicePackMajorVersion=0|ServicePackMinorVersion=0|Version=10.0.22631'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-14'#2'set'#1'wmi'#1'SELECT ' +
+    'Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'clear'#2'uname'#2'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=' +
+    'b|ProductType=1|ServicePackMinorVersion=|Version=10.0.20348|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-13'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'relea' +
+    'se'#2'win32ver'#1#1'1.2.3'#1'SP9'#1#2'version'#2'win32ver'#1'r'#1#1#1#2'platform'#1'0'#1'0',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=a=b|ProductType=|ServicePackMajorVersion=|ServicePackMinorVersion=|Version=5.1.2600|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=6'#2'set'#1'wmi'#1'SELECT Man' +
+    'ufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'platform'#1'1'#1'0'#2'release'#2'clear',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=1|S' +
+    'ervicePackMajorVersion=0|ServicePackMinorVersion=|Version=10.0.26100|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=5||Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Pro' +
+    'cessor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'platform'#1'0'#1'1'#2'processor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=|ProductType=1|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=10.0.20348|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'x'#2'set'#1'wmi'#1'SELECT Manufacturer,C' +
+    'aption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'win32ver'#1#1#1#1'pt'#2'platform'#1'1'#1'1'#2'win32ver'#1'r'#1'1.2.3'#1#1#2'processor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=12'#2'processor'#2'release'#2'clear'#2'platform' +
+    #1'0'#1'1'#2'win32ver'#1'r'#1'1.2.3'#1#1'pt',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorV' +
+    'ersion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=1|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-14||Architecture' +
+    '=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'clear'#2'clear'#2'win32ver'#1'r'#1'1.2.3'#1#1'pt',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorV' +
+    'ersion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=3|ServicePackMajorVersion=|ServicePackMinorVersion=3|Version=10.0.26100|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-13||Arc' +
+    'hitecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'win32ver'#1#1'1.2.3'#1#1'pt'#2'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=' +
+    'b|ProductType=3|ServicePackMajorVersion=|ServicePackMinorVersion=3|Version=10.x|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9||Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FRO' +
+    'M Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'clear'#2'win32ver'#1'r'#1#1'SP9'#1#2'clear'#2'processor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=a=b|ProductType=3|ServicePackMajorVersion=0|ServicePackMinorVersion=0|Version=|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=0'#2'set'#1'wmi'#1'SELECT Manufact' +
+    'urer,Caption FROM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'platform'#1'1'#1'0'#2'platform'#1'1'#1'1',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=1|S' +
+    'ervicePackMajorVersion=|ServicePackMinorVersion=0|Version=10.x|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'plat' +
+    'form'#1'1'#1'1'#2'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    '|ProductType=x|ServicePackMajorVersion=|ServicePackMinorVersion=0|Version=10.0.26100|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-1||Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Capti' +
+    'on FROM Win32_Processor'#1'Caption=x|'#2'processor'#2'processor'#2'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'B' +
+    'uildType=|ProductType=|ServicePackMajorVersion=|ServicePackMinorVersion=|Version=6.3.9600'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32' +
+    '_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'win32ver'#1'r'#1'1.2.3'#1#1#2'win32ver'#1'r'#1'1.2.3'#1#1'pt'#2'platform'#1'1'#1'0'#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=|P' +
+    'roductType=1|ServicePackMajorVersion=|ServicePackMinorVersion=|Version=10.0.26100|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'x'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x' +
+    '|'#2'uname'#2'win32ver'#1#1#1'SP9'#1#2'version'#2'platform'#1'1'#1'1'#2'win32ver'#1#1#1'SP9'#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=|ServicePackMajorVersion=0|ServicePackMinorVersion=3|Version=|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=12||Archit' +
+    'ecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'platform'#1'1'#1'0'#2'clear',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Mu' +
+    'ltiprocessor Free|ProductType=3|ServicePackMajorVersion=0|ServicePackMinorVersion=3|Version=10.0.20348|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=x||Architecture=0'#2'set'#1'wmi'#1'SELECT M' +
+    'anufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'platform'#1'1'#1'0'#2'version',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServiceP' +
+    'ackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=b|ProductType=1|ServicePackMajorVersion=|ServicePackMinorVersion=3|Version=10.0.26100'#2'set'#1'wmi'#1'SELECT Architecture FROM Wi' +
+    'n32_Processor'#1'Architecture='#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'processor'#2'platform'#1'1'#1'0'#2'win32ver'#1'r'#1#1'SP9'#1'pt',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Mu' +
+    'ltiprocessor Free|ProductType=3|ServicePackMajorVersion=1|ServicePackMinorVersion=3|Version=10.0.26100|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Capt' +
+    'ion FROM Win32_Processor'#1'Caption=x|'#2'clear'#2'win32ver'#1#1'1.2.3'#1#1'pt',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorV' +
+    'ersion FROM Win32_OperatingSystem'#1'BuildType=a=b|ProductType=3|ServicePackMajorVersion=0|ServicePackMinorVersion=0|Version=10.0.22631|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9'#2'se' +
+    't'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'version'#2'uname'#2'clear'#2'uname'#2'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVer' +
+    'sion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=1|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=5.1.2600'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-14||Archite' +
+    'cture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'processor'#2'win32ver'#1'r'#1#1#1'pt'#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorV' +
+    'ersion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=3|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=6.3.9600|'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=ARMv8 ' +
+    '(64-bit)|Manufacturer=Q=R|'#2'platform'#1'1'#1'0'#2'win32ver'#1'r'#1'1.2.3'#1'SP9'#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=|ProductType=x|ServicePackMajorVersion=|ServicePackMinorVersion=|Version=|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=13'#2'processor'#2'clear'#2'win32ver'#1'r'#1 +
+    #1#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=|P' +
+    'roductType=2|ServicePackMajorVersion=0|ServicePackMinorVersion=0|Version=|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Capt' +
+    'ion=a||Caption=b|Manufacturer=c|'#2'machine'#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Mu' +
+    'ltiprocessor Free|ProductType=x|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=10.0.26100|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'x'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win3' +
+    '2_Processor'#1'Caption=x|'#2'clear'#2'win32ver'#1'r'#1'1.2.3'#1#1#2'processor'#2'win32ver'#1#1#1'SP9'#1'pt'#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=4'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x' +
+    '|'#2'release'#2'platform'#1'0'#1'0'#2'machine',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Mu' +
+    'ltiprocessor Free|ProductType=3|ServicePackMajorVersion=|ServicePackMinorVersion=0|Version=4.0'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=5||Architecture=0'#2'machine'#2'win32ver'#1'r'#1'1.2.3'#1 +
+    #1#2'win32ver'#1'r'#1#1'SP9'#1'pt'#2'win32ver'#1'r'#1#1#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Mu' +
+    'ltiprocessor Free|ProductType=x|ServicePackMajorVersion=0|ServicePackMinorVersion=0|Version=6.3.9600'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption' +
+    ' FROM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'clear'#2'platform'#1'0'#1'0'#2'win32ver'#1'r'#1'1.2.3'#1#1#2'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Capti' +
+    'on FROM Win32_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'release'#2'platform'#1'1'#1'1',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=x|ServicePackMajorVers' +
+    'ion=1|ServicePackMinorVersion=0|Version=10.0.26100'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'platform'#1'1'#1'1'#2'uname'#2'win32ver'#1'r'#1'1.2.3'#1#1#2'clear',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=1|ServicePackMajorVers' +
+    'ion=|ServicePackMinorVersion=0|Version=10.0.20348|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Mod' +
+    'el 85|Manufacturer=GenuineIntel|'#2'version'#2'processor'#2'processor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVer' +
+    'sion FROM Win32_OperatingSystem'#1'BuildType=a=b|ProductType=2|ServicePackMajorVersion=|ServicePackMinorVersion=|Version=5.1.2600|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-13'#2'set'#1'wm' +
+    'i'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'processor'#2'processor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    'Multiprocessor Free|ProductType=3|ServicePackMajorVersion=|ServicePackMinorVersion=|Version='#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-14||Architecture=0'#2'set'#1'wmi'#1'SELECT Manufactur' +
+    'er,Caption FROM Win32_Processor'#1'Caption=x|'#2'win32ver'#1'r'#1'1.2.3'#1#1'pt'#2'win32ver'#1#1'1.2.3'#1'SP9'#1#2'win32ver'#1'r'#1#1#1#2'clear'#2'machine',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9'#2'set'#1'wmi'#1'SELECT Manufacturer,Capti' +
+    'on FROM Win32_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'processor'#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'processor'#2'machine'#2'processor'#2'relea' +
+    'se'#2'machine',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    'Multiprocessor Free|ProductType=x|ServicePackMajorVersion=0|ServicePackMinorVersion=0|Version=5.1.2600|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=13'#2'set'#1'wmi'#1'SELECT Manufacturer,Cap' +
+    'tion FROM Win32_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'uname'#2'platform'#1'0'#1'1'#2'win32ver'#1'r'#1#1'SP9'#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    'a=b|ProductType=|ServicePackMajorVersion=0|ServicePackMinorVersion=0|Version=5.1.2600|'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'win32ver'#1'r'#1#1#1'pt' +
+    #2'clear'#2'platform'#1'1'#1'0'#2'machine',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'B' +
+    'uildType=|ProductType=1|ServicePackMajorVersion=|ServicePackMinorVersion=3|Version=6.3.9600'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=x'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win' +
+    '32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'platform'#1'0'#1'0'#2'uname'#2'win32ver'#1#1#1'SP9'#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    '|ProductType=x|ServicePackMajorVersion=0|ServicePackMinorVersion=|Version=10.0.26100|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'x'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Captio' +
+    'n=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'machine'#2'version'#2'processor'#2'win32ver'#1'r'#1'1.2.3'#1#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=' +
+    'b|ProductType=1|ServicePackMajorVersion=|ServicePackMinorVersion=0|Version=4.0'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=12||Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM' +
+    ' Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'win32ver'#1#1#1#1'pt'#2'win32ver'#1'r'#1#1#1#2'uname'#2'release'#2'platform'#1'0'#1'0',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'B' +
+    'uildType=|ProductType=1|ServicePackMajorVersion=1|ServicePackMinorVersion=3|Version='#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Proc' +
+    'essor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'version'#2'clear'#2'machine'#2'machine'#2'machine',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=1|ServicePackMajorVers' +
+    'ion=|ServicePackMinorVersion=0|Version=10.0.20348'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-14'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=a||Caption=b|Manufa' +
+    'cturer=c|'#2'platform'#1'0'#1'1'#2'clear'#2'win32ver'#1'r'#1#1#1'pt'#2'platform'#1'1'#1'0'#2'win32ver'#1'r'#1#1#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVer' +
+    'sion FROM Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=|ServicePackMinorVersion=3|Version=|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-1'#2'set'#1'wmi'#1'SELECT Manufactu' +
+    'rer,Caption FROM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'win32ver'#1#1#1'SP9'#1#2'uname'#2'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'B' +
+    'uildType=Multiprocessor Free|ProductType=2|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=5.1.2600|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=0'#2'set'#1'wmi'#1'SELECT Manufact' +
+    'urer,Caption FROM Win32_Processor'#1'Caption=x|'#2'clear'#2'win32ver'#1#1#1#1'pt'#2'version'#2'clear',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    'Multiprocessor Free|ProductType=2|ServicePackMajorVersion=|ServicePackMinorVersion=0|Version='#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=5||Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacture' +
+    'r,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'release'#2'processor'#2'win32ver'#1'r'#1'1.2.3'#1#1'pt'#2'platform'#1'0'#1'1',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=6||Architecture=0'#2'set'#1'wmi'#1 +
+    'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'win32ver'#1'r'#1#1#1#2'platform'#1'0'#1'1'#2'machine',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Mu' +
+    'ltiprocessor Free|ProductType=2|ServicePackMajorVersion=|ServicePackMinorVersion=0|Version=10.0.26100'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=12'#2'set'#1'wmi'#1'SELECT Manufacturer,Capti' +
+    'on FROM Win32_Processor'#1'Caption=x|'#2'machine'#2'win32ver'#1'r'#1'1.2.3'#1'SP9'#1'pt'#2'processor'#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=|ProductType=1|ServicePackMajorVersion=1|ServicePackMinorVersion=3|Version=6.3.9600|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=0'#2'set'#1'wmi'#1'SELECT Man' +
+    'ufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'version'#2'win32ver'#1'r'#1#1#1#2'win32ver'#1#1'1.2.3'#1'SP9'#1'pt',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVer' +
+    'sion FROM Win32_OperatingSystem'#1'BuildType=a=b|ProductType=3|ServicePackMajorVersion=0|ServicePackMinorVersion=0|Version=10.x|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=||Architectu' +
+    're=0'#2'version'#2'version'#2'version',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=b|ProductType=3|ServicePackMajorV' +
+    'ersion=0|ServicePackMinorVersion=3|Version=10.0.22631'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=0'#2'win32ver'#1'r'#1#1#1#2'platform'#1'1'#1'0'#2'win32ver'#1'r'#1'1.2.3'#1'SP9'#1#2'machine'#2'version',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorV' +
+    'ersion FROM Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ServicePackMajorVersion=1|ServicePackMinorVersion=3|Version=10.0.22631|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9'#2 +
+    'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'version'#2'win32ver'#1'r'#1#1'SP9'#1'pt'#2'release'#2'version'#2'processor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-13'#2'release'#2'win32ver'#1#1#1#1'pt',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServiceP' +
+    'ackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=x|ServicePackMajorVersion=0|ServicePackMinorVersion=|Version=10.x'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Proce' +
+    'ssor'#1'x'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'processor'#2'uname'#2'win32ver'#1'r'#1#1'SP9'#1'pt'#2'clear',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServiceP' +
+    'ackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=b|ProductType=1|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=4.0|'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM' +
+    ' Win32_Processor'#1'Caption=x|'#2'machine'#2'version',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=5'#2'set'#1'wmi'#1'SELECT Manufacturer,Capti' +
+    'on FROM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'machine'#2'uname'#2'processor'#2'machine',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVer' +
+    'sion FROM Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=x|ServicePackMajorVersion=0|ServicePackMinorVersion=0|Version=10.0.22631'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Arch' +
+    'itecture=4'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'win32ver'#1#1'1.2.3'#1#1'pt'#2'release'#2'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=a=b|ProductType=2|ServicePackMajorVersion=0|ServicePackMinorVersion=3|Version=10.0.26100|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture='#2'set'#1'wmi'#1'SELECT' +
+    ' Manufacturer,Caption FROM Win32_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'win32ver'#1'r'#1'1.2.3'#1#1'pt'#2'machine'#2'platform'#1'1'#1'0'#2'release'#2'machine',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'B' +
+    'uildType=Multiprocessor Free|ProductType=|ServicePackMajorVersion=0|ServicePackMinorVersion=0|Version=10.0.22631'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=6||Architecture=0'#2'set'#1'wmi' +
+    #1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'win32ver'#1#1'1.2.3'#1'SP9'#1'pt'#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'x'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32' +
+    '_Processor'#1'Caption=x|'#2'clear'#2'release'#2'win32ver'#1'r'#1'1.2.3'#1'SP9'#1#2'uname'#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=a=b|ProductType=3|ServicePackMajorVersion=|ServicePackMinorVersion=|Version=6.3.9600'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9'#2'set'#1'wmi'#1'SELECT Man' +
+    'ufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'uname'#2'uname'#2'uname'#2'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=2|ServicePackMajorVers' +
+    'ion=0|ServicePackMinorVersion=3|Version=6.3.9600|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-14'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=ARMv8 (64-bit)|Manu' +
+    'facturer=Q=R|'#2'machine'#2'version'#2'platform'#1'1'#1'0'#2'clear',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=12||Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Pr' +
+    'ocessor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'uname'#2'release'#2'version',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Arch' +
+    'itecture=9'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'clear'#2'win32ver'#1#1'1.2.3'#1#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=a=b|ProductType=2|ServicePackMajorVersion=0|ServicePackMinorVersion=3|Version=5.1.2600'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9'#2'set'#1'wmi'#1'SELECT M' +
+    'anufacturer,Caption FROM Win32_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'win32ver'#1'r'#1'1.2.3'#1'SP9'#1#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    'a=b|ProductType=1|ServicePackMajorVersion=0|ServicePackMinorVersion=|Version=10.0.20348|'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'win32ver'#1#1'1.2.3'#1#1'pt'#2'uname'#2'win32ver'#1'r'#1'1.2.3'#1 +
+    #1'pt',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Mode' +
+    'l 85|Manufacturer=GenuineIntel|'#2'machine'#2'clear'#2'clear'#2'version',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=x|ServicePackMajorVers' +
+    'ion=|ServicePackMinorVersion=3|Version=10.x'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'x'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'clear'#2'clear'#2'platform'#1'0'#1'0'#2'win32ver'#1'r'#1#1 +
+    'SP9'#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVer' +
+    'sion FROM Win32_OperatingSystem'#1'BuildType=a=b|ProductType=|ServicePackMajorVersion=0|ServicePackMinorVersion=|Version=4.0|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture='#2'set'#1'wmi'#1'SELECT' +
+    ' Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'platform'#1'0'#1'0'#2'platform'#1'0'#1'1'#2'win32ver'#1#1#1'SP9'#1'pt'#2'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Mu' +
+    'ltiprocessor Free|ProductType=1|ServicePackMajorVersion=1|ServicePackMinorVersion=3|Version=5.1.2600'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption' +
+    ' FROM Win32_Processor'#1'Caption=x|'#2'win32ver'#1'r'#1#1#1'pt'#2'version'#2'platform'#1'1'#1'0'#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServiceP' +
+    'ackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=b|ProductType=2|ServicePackMajorVersion=|Version=10.0.26100'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture' +
+    '=-13'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'win32ver'#1#1#1#1#2'win32ver'#1#1'1.2.3'#1#1'pt'#2'version'#2'machine',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=|ProductType=3|ServicePackMajorVersion=1|ServicePackMinorVersion=3|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=12'#2'set'#1'wmi'#1'SELECT Manufacturer,Captio' +
+    'n FROM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'version'#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=x|ServicePackMajorVersion=1|ServicePackMinorVersion=3|Version=10.0.22631|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture' +
+    '=9||Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'clear'#2'processor'#2'platform'#1'0'#1'0'#2'uname'#2'win32ver'#1#1#1#1'pt',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=b|ProductType=|ServicePackMajorVe' +
+    'rsion=|ServicePackMinorVersion=|Version=6.3.9600|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-14'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=a||Caption=b|Manufa' +
+    'cturer=c|'#2'processor'#2'win32ver'#1'r'#1#1'SP9'#1'pt'#2'clear'#2'clear'#2'win32ver'#1'r'#1'1.2.3'#1'SP9'#1'pt',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    '|ProductType=1|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=5.1.2600|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=5'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Proc' +
+    'essor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'release'#2'uname'#2'clear',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=|P' +
+    'roductType=x|ServicePackMajorVersion=0|ServicePackMinorVersion=0|Version=10.0.22631'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'x'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=' +
+    'Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'processor'#2'win32ver'#1#1'1.2.3'#1'SP9'#1'pt',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=2|ServicePackMajorVersion=|ServicePackMinorVersion=0|Version=10.0.22631|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=' +
+    '9'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'clear'#2'processor'#2'win32ver'#1#1#1'SP9'#1'pt'#2'win32ver'#1#1#1#1'pt'#2'machine',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServiceP' +
+    'ackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=|ServicePackMajorVersion=1|ServicePackMinorVersion=|Version=4.0|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Proces' +
+    'sor'#1'Architecture=13'#2'win32ver'#1'r'#1#1#1'pt'#2'machine'#2'processor'#2'version'#2'machine',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServiceP' +
+    'ackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=1|ServicePackMajorVersion=|ServicePackMinorVersion=0|Version=5.1.2600'#2'set'#1'wmi'#1'SELECT Archit' +
+    'ecture FROM Win32_Processor'#1'Architecture=5'#2'processor'#2'processor'#2'release'#2'win32ver'#1#1#1'SP9'#1'pt',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=|ProductType=x|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=10.x|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=||Architecture=0'#2'set'#1'wmi' +
+    #1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'machine'#2'win32ver'#1'r'#1'1.2.3'#1'SP9'#1'pt'#2'clear'#2'version',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServiceP' +
+    'ackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=|ServicePackMajorVersion=0|ServicePackMinorVersion=0|Version=4.0|'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win' +
+    '32_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'uname'#2'win32ver'#1#1#1'SP9'#1#2'processor'#2'processor'#2'version',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=3|ServicePackMajorVers' +
+    'ion=1|ServicePackMinorVersion=0|Version=6.3.9600|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=x'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=a||Caption=b|Manufact' +
+    'urer=c|'#2'win32ver'#1#1#1#1'pt'#2'machine'#2'platform'#1'0'#1'0'#2'machine',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorV' +
+    'ersion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=1|ServicePackMajorVersion=|ServicePackMinorVersion=3|Version=4.0|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=12'#2'win32ver'#1'r'#1'1' +
+    '.2.3'#1#1#2'uname'#2'machine',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=b|ProductType=1|ServicePackMajorV' +
+    'ersion=0|ServicePackMinorVersion=3|Version=4.0|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-13||Architecture=0'#2'platform'#1'0'#1'1'#2'win32ver'#1'r'#1#1'SP9'#1#2'platform'#1'0'#1'1'#2'machine'#2'platform'#1'1'#1'1',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServiceP' +
+    'ackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=1|ServicePackMajorVersion=1|ServicePackMinorVersion=|Version=10.x|'#2'set'#1'wmi'#1'SELECT Architect' +
+    'ure FROM Win32_Processor'#1'Architecture=x'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'machine'#2'win32ver'#1'r'#1#1#1#2'clear',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=x|S' +
+    'ervicePackMajorVersion=0|ServicePackMinorVersion=0|Version=4.0'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=a||Capti' +
+    'on=b|Manufacturer=c|'#2'win32ver'#1#1'1.2.3'#1#1#2'win32ver'#1'r'#1#1#1#2'win32ver'#1#1#1'SP9'#1'pt'#2'version',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    'a=b|ProductType=2|ServicePackMajorVersion=|ServicePackMinorVersion=|Version=10.0.20348|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=x'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_P' +
+    'rocessor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'clear'#2'clear'#2'win32ver'#1'r'#1'1.2.3'#1#1#2'win32ver'#1'r'#1#1'SP9'#1'pt'#2'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'B' +
+    'uildType=Multiprocessor Free|ProductType=|ServicePackMajorVersion=0|ServicePackMinorVersion=0|Version=5.1.2600|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-1'#2'set'#1'wmi'#1'SELECT Manufact' +
+    'urer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'release'#2'version',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'B' +
+    'uildType=Multiprocessor Free|ProductType=3|ServicePackMajorVersion=|ServicePackMinorVersion=3|Version=6.3.9600|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=4||Architecture=0'#2'set'#1'wmi'#1 +
+    'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'release'#2'machine'#2'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=12'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=AR' +
+    'Mv8 (64-bit)|Manufacturer=Q=R|'#2'release'#2'platform'#1'1'#1'1'#2'uname'#2'win32ver'#1'r'#1#1#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=b|ProductType=3|ServicePackMajorV' +
+    'ersion=0|ServicePackMinorVersion=0|Version=6.3.9600'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=x||Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2 +
+    'win32ver'#1#1'1.2.3'#1#1'pt'#2'processor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    'a=b|ProductType=1|ServicePackMajorVersion=|ServicePackMinorVersion=|Version='#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=5'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Ca' +
+    'ption=a||Caption=b|Manufacturer=c|'#2'machine'#2'version',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=4'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2 +
+    'clear'#2'clear'#2'platform'#1'1'#1'0',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=b|ProductType=|ServicePackMajorVe' +
+    'rsion=1|ServicePackMinorVersion=0|Version=|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=x'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'platform'#1'0'#1'0'#2'version',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=12'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'clear'#2 +
+    'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    'Multiprocessor Free|ProductType=x|ServicePackMajorVersion=0|ServicePackMinorVersion=0|Version=|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-14'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FR' +
+    'OM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'processor'#2'platform'#1'0'#1'1',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=' +
+    'b|ProductType=x|ServicePackMajorVersion=|ServicePackMinorVersion=3|Version=10.x'#2'machine'#2'release'#2'uname'#2'win32ver'#1'r'#1#1'SP9'#1'pt'#2'win32ver'#1#1'1.2.3'#1'SP9'#1'pt',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Mu' +
+    'ltiprocessor Free|ProductType=2|ServicePackMajorVersion=0|ServicePackMinorVersion=0|Version=10.0.22631'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9'#2'set'#1'wmi'#1'SELECT Manufacturer,Capti' +
+    'on FROM Win32_Processor'#1'Caption=x|'#2'win32ver'#1#1'1.2.3'#1'SP9'#1'pt'#2'win32ver'#1#1'1.2.3'#1#1'pt'#2'win32ver'#1'r'#1'1.2.3'#1'SP9'#1'pt',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=1|ServicePackMajorVersion=0|ServicePackMinorVersion=3|Version=10.x'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=12||Ar' +
+    'chitecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'release'#2'win32ver'#1#1'1.2.3'#1#1#2'clear'#2'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Mu' +
+    'ltiprocessor Free|ProductType=2|ServicePackMinorVersion=0|Version='#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=5'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=ARMv' +
+    '8 (64-bit)|Manufacturer=Q=R|'#2'platform'#1'1'#1'0'#2'uname'#2'release'#2'uname'#2'win32ver'#1#1#1'SP9'#1'pt',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'B' +
+    'uildType=Multiprocessor Free|ProductType=3|ServicePackMajorVersion=0|ServicePackMinorVersion=3|Version='#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9||Architecture=0'#2'set'#1'wmi'#1'SELECT M' +
+    'anufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'version'#2'win32ver'#1#1'1.2.3'#1'SP9'#1#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVer' +
+    'sion FROM Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=1|ServicePackMajorVersion=|ServicePackMinorVersion=|Version=5.1.2600|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Archite' +
+    'cture=-14'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'processor'#2'release'#2'machine'#2'platform'#1'0'#1'0',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=10.0.26100'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9'#2'set'#1'wmi'#1'SELE' +
+    'CT Manufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'uname'#2'version'#2'win32ver'#1#1#1'SP9'#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=|ProductType=3|ServicePackMajorVersion=|ServicePackMinorVersion=3|Version=4.0|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=x'#2'set'#1'wmi'#1'SELECT Manufactu' +
+    'rer,Caption FROM Win32_Processor'#1'Caption=x|'#2'processor'#2'clear'#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=a=b|ProductType=2|ServicePackMajorVersion=1|ServicePackMinorVersion=3|Version=5.1.2600'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=6'#2'set'#1'wmi'#1'SELECT M' +
+    'anufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'version'#2'clear'#2'machine'#2'clear',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorV' +
+    'ersion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=|ServicePackMajorVersion=1|ServicePackMinorVersion=0|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9'#2'set'#1'wmi'#1'SELECT Manufactur' +
+    'er,Caption FROM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'win32ver'#1#1#1#1#2'uname'#2'version'#2'clear'#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVer' +
+    'sion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=3|ServicePackMajorVersion=1|ServicePackMinorVersion=|Version=10.0.26100|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=13'#2'set'#1'wmi' +
+    #1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'win32ver'#1'r'#1'1.2.3'#1'SP9'#1'pt'#2'processor'#2'clear'#2'clear'#2'processor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'B' +
+    'uildType=a=b|ProductType=3|ServicePackMajorVersion=|ServicePackMinorVersion=|Version=5.1.2600|'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'uname'#2'r' +
+    'elease',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    'a=b|ProductType=2|ServicePackMajorVersion=0|ServicePackMinorVersion=|Version=10.0.26100|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_' +
+    'Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'win32ver'#1#1#1#1'pt'#2'clear'#2'win32ver'#1#1'1.2.3'#1'SP9'#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=a=b|ProductType=2|ServicePackMajorVersion=|ServicePackMinorVersion=0|Version=10.0.22631|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-14'#2'set'#1'wmi'#1'SELE' +
+    'CT Manufacturer,Caption FROM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'platform'#1'1'#1'1'#2'platform'#1'0'#1'0'#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServiceP' +
+    'ackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=|ServicePackMajorVersion=|ServicePackMinorVersion=0|Version=10.0.22631'#2'set'#1'wmi'#1'SELECT Archi' +
+    'tecture FROM Win32_Processor'#1'Architecture=x'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'win32ver'#1'r'#1'1.2.3'#1'SP9'#1#2'version'#2'machine'#2 +
+    'clear',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVer' +
+    'sion FROM Win32_OperatingSystem'#1'ProductType=x|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=6.3.9600|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture='#2'set'#1'wmi'#1'SELECT Manufa' +
+    'cturer,Caption FROM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'platform'#1'0'#1'0'#2'clear'#2'clear'#2'processor'#2'processor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=x|S' +
+    'ervicePackMajorVersion=1|ServicePackMinorVersion=|Version=10.0.26100'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=4'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=AR' +
+    'Mv8 (64-bit)|Manufacturer=Q=R|'#2'platform'#1'0'#1'1'#2'version'#2'release'#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Mu' +
+    'ltiprocessor Free|ProductType=|ServicePackMajorVersion=0|ServicePackMinorVersion=0|Version=10.0.26100'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=4||Architecture=0'#2'set'#1'wmi'#1'SELECT Man' +
+    'ufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'machine'#2'uname'#2'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=1|S' +
+    'ervicePackMajorVersion=0|ServicePackMinorVersion=3|Version=10.0.26100'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=12'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=' +
+    'ARMv8 (64-bit)|Manufacturer=Q=R|'#2'platform'#1'1'#1'1'#2'clear',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServiceP' +
+    'ackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=x|ServicePackMajorVersion=1|ServicePackMinorVersion=3|Version=10.0.22631'#2'set'#1'wmi'#1'SELECT Arc' +
+    'hitecture FROM Win32_Processor'#1'Architecture=-14||Architecture=0'#2'platform'#1'0'#1'1'#2'processor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=5'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x' +
+    '|'#2'machine'#2'processor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=6'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=A' +
+    'RMv8 (64-bit)|Manufacturer=Q=R|'#2'platform'#1'0'#1'0'#2'clear'#2'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=|ProductType=1|ServicePackMajorVersion=1|ServicePackMinorVersion=3|Version=10.0.26100|'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'uname'#2'releas' +
+    'e',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=a=b|ProductType=1|ServicePackMajorVersion=0|ServicePackMinorVersion=3|Version=6.3.9600'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9'#2'set'#1'wmi'#1'SELECT M' +
+    'anufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'platform'#1'1'#1'0'#2'platform'#1'0'#1'0',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'machine'#2'rele' +
+    'ase'#2'uname'#2'uname'#2'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    'Multiprocessor Free|ProductType=|ServicePackMajorVersion=0|ServicePackMinorVersion=|Version=4.0'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=13||Architecture=0'#2'set'#1'wmi'#1'SELECT Manufact' +
+    'urer,Caption FROM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'uname'#2'uname'#2'machine'#2'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=|ProductType=x|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=4.0|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=12'#2'set'#1'wmi'#1'SELECT Manufac' +
+    'turer,Caption FROM Win32_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'clear'#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    'a=b|ProductType=2|ServicePackMajorVersion=1|ServicePackMinorVersion=3|'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'release'#2'cle' +
+    'ar'#2'uname'#2'win32ver'#1'r'#1#1'SP9'#1#2'processor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=3|ServicePackMajorVers' +
+    'ion=|ServicePackMinorVersion=0|Version=5.1.2600|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=5'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=a||Caption=b|Manufactu' +
+    'rer=c|'#2'win32ver'#1#1#1'SP9'#1#2'win32ver'#1#1#1'SP9'#1#2'processor'#2'processor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    'a=b|ProductType=2|ServicePackMajorVersion=|ServicePackMinorVersion=0|Version=4.0'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=4'#2'uname'#2'platform'#1'1'#1'1'#2'version'#2'win32ver'#1#1#1#1#2'processor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=|ServicePackMajorVersion=0|ServicePackMinorVersion=3|Version=10.0.22631'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9' +
+    '||Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'platform'#1'0'#1'0'#2'uname'#2'release'#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-1'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=' +
+    'a||Caption=b|Manufacturer=c|'#2'platform'#1'0'#1'1'#2'clear'#2'processor'#2'machine'#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    'a=b|ProductType=1|ServicePackMajorVersion=0|Version='#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'win32ver'#1#1'1.2.3'#1'SP9'#1#2'machine'#2 +
+    'platform'#1'0'#1'1'#2'platform'#1'0'#1'0'#2'win32ver'#1#1#1'SP9'#1'pt',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-13'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=A' +
+    'RMv8 (64-bit)|Manufacturer=Q=R|'#2'win32ver'#1'r'#1#1'SP9'#1'pt'#2'platform'#1'0'#1'1'#2'version'#2'clear'#2'processor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServiceP' +
+    'ackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=b|ProductType=1|ServicePackMajorVersion=0|ServicePackMinorVersion=|Version=10.x'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Pr' +
+    'ocessor'#1'Architecture=13'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'platform'#1'1'#1'1'#2'machine'#2'release'#2'clear'#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-13||Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_P' +
+    'rocessor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'release'#2'clear',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'B' +
+    'uildType=a=b|ProductType=3|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=10.x'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win' +
+    '32_Processor'#1'Caption=x|'#2'machine'#2'win32ver'#1'r'#1'1.2.3'#1'SP9'#1#2'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=a=b|ProductType=2|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=10.0.20348|'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Fami' +
+    'ly 6 Model 85|Manufacturer=GenuineIntel|'#2'version'#2'clear'#2'win32ver'#1#1'1.2.3'#1'SP9'#1#2'platform'#1'0'#1'1',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=b|ProductType=2|ServicePackMajorV' +
+    'ersion=1|ServicePackMinorVersion=|Version=10.0.26100|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'x'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=' +
+    'R|'#2'version'#2'uname'#2'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    'a=b|ProductType=1|ServicePackMajorVersion=|ServicePackMinorVersion=3|Version=10.x'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-13'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Proce' +
+    'ssor'#1'Caption=x|'#2'version'#2'release'#2'platform'#1'0'#1'1'#2'win32ver'#1#1'1.2.3'#1#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=x||Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Pro' +
+    'cessor'#1'Caption=x|'#2'win32ver'#1#1#1#1#2'release'#2'version'#2'platform'#1'1'#1'0',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=2|ServicePackMajorVersion=|ServicePackMinorVersion=0|Version=10.0.26100|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=' +
+    'x'#2'machine'#2'release'#2'win32ver'#1#1'1.2.3'#1'SP9'#1#2'processor'#2'win32ver'#1'r'#1#1#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=a=b|ProductType=|ServicePackMajorVersion=|ServicePackMinorVersion=0|Version=10.0.26100|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=5||Architecture=0' +
+    #2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'uname'#2'uname'#2'win32ver'#1#1'1.2.3'#1#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    'Multiprocessor Free|ProductType=2|ServicePackMajorVersion=|ServicePackMinorVersion=0|Version=4.0|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FR' +
+    'OM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'uname'#2'platform'#1'1'#1'0'#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=13'#2'set'#1'wmi'#1'SELECT Manufacturer,Capt' +
+    'ion FROM Win32_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'win32ver'#1#1#1#1'pt'#2'uname'#2'win32ver'#1'r'#1'1.2.3'#1#1'pt'#2'win32ver'#1'r'#1'1.2.3'#1#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=|ServicePackMajorVersi' +
+    'on=0|ServicePackMinorVersion=|Version=10.0.26100'#2'win32ver'#1#1'1.2.3'#1#1#2'processor'#2'version',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorV' +
+    'ersion FROM Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=2|ServicePackMajorVersion=|ServicePackMinorVersion=|Version=6.3.9600|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Archi' +
+    'tecture=9'#2'version'#2'machine',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    '|ProductType=3|ServicePackMajorVersion=|ServicePackMinorVersion=|Version=10.0.20348'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-1||Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption' +
+    ' FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'platform'#1'1'#1'0'#2'machine'#2'win32ver'#1#1#1#1#2'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=' +
+    'b|ProductType=3|ServicePackMajorVersion=1|Version=10.0.20348|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=a||Captio' +
+    'n=b|Manufacturer=c|'#2'processor'#2'win32ver'#1#1#1#1'pt'#2'win32ver'#1'r'#1'1.2.3'#1#1#2'version'#2'win32ver'#1'r'#1'1.2.3'#1#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=2|ServicePackMajorVersion=|ServicePackMinorVersion=|Version='#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=5'#2'set'#1'wmi'#1'SE' +
+    'LECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'uname'#2'clear'#2'platform'#1'0'#1'1'#2'win32ver'#1#1#1#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=|Se' +
+    'rvicePackMajorVersion=0|ServicePackMinorVersion=3|Version=10.0.26100'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=x'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=a|' +
+    '|Caption=b|Manufacturer=c|'#2'win32ver'#1#1#1'SP9'#1#2'version'#2'platform'#1'1'#1'1'#2'processor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=b|ProductType=2|ServicePackMajorV' +
+    'ersion=1|ServicePackMinorVersion=0|Version=4.0|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=5'#2'version'#2'machine'#2'version'#2'platform'#1'1'#1'0',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServiceP' +
+    'ackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=b|ProductType=1|ServicePackMajorVersion=1|Version=10.x'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-1||' +
+    'Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'win32ver'#1'r'#1'1.2.3'#1'SP9'#1'pt'#2'win32ver'#1#1'1.2.3'#1'SP9'#1'pt'#2'clear',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Mu' +
+    'ltiprocessor Free|ProductType=1|ServicePackMajorVersion=0|ServicePackMinorVersion=0|Version=5.1.2600'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption' +
+    ' FROM Win32_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'win32ver'#1'r'#1#1'SP9'#1#2'processor'#2'processor'#2'processor'#2'win32ver'#1#1#1'SP9'#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=x|S' +
+    'ervicePackMajorVersion=0|ServicePackMinorVersion=3|Version=6.3.9600'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=6'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=Int' +
+    'el64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'processor'#2'clear'#2'win32ver'#1#1#1'SP9'#1#2'platform'#1'1'#1'1',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=b|ProductType=2|ServicePackMajorV' +
+    'ersion=0|ServicePackMinorVersion=0|Version=5.1.2600|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=x'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'release'#2'version' +
+    #2'processor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServiceP' +
+    'ackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=b|ProductType=2|ServicePackMajorVersion=0|ServicePackMinorVersion=|Version=10.0.20348|'#2'set'#1'wmi'#1'SELECT Architecture FROM W' +
+    'in32_Processor'#1'Architecture=5||Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'uname'#2'version'#2'processor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'P' +
+    'roductType=1|ServicePackMajorVersion=|ServicePackMinorVersion=0|Version=10.0.20348'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=12||Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption ' +
+    'FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'clear'#2'version'#2'clear'#2'platform'#1'0'#1'0',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'B' +
+    'uildType=a=b|ProductType=1|ServicePackMajorVersion=1|ServicePackMinorVersion=|Version=10.0.20348'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=x'#2'win32ver'#1'r'#1#1'SP9'#1'pt'#2'version'#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'B' +
+    'uildType=a=b|ProductType=1|ServicePackMajorVersion=0|ServicePackMinorVersion=3|Version=10.0.26100|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-14'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption' +
+    ' FROM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'win32ver'#1'r'#1'1.2.3'#1'SP9'#1'pt'#2'win32ver'#1'r'#1'1.2.3'#1#1'pt',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'B' +
+    'uildType=a=b|ProductType=2|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=10.x'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-14||Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacture' +
+    'r,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'version'#2'uname'#2'uname'#2'uname'#2'win32ver'#1'r'#1'1.2.3'#1'SP9'#1'pt',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVer' +
+    'sion FROM Win32_OperatingSystem'#1'BuildType=a=b|ProductType=x|ServicePackMajorVersion=|ServicePackMinorVersion=|Version=10.x'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=a||Caption=b' +
+    '|Manufacturer=c|'#2'release'#2'win32ver'#1'r'#1#1'SP9'#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=|ProductType=1|ServicePackMajorVersion=|ServicePackMinorVersion=3|Version=10.x'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=5'#2'set'#1'wmi'#1'SELECT Manufactu' +
+    'rer,Caption FROM Win32_Processor'#1'Caption=x|'#2'uname'#2'machine',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorV' +
+    'ersion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=1|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=6.3.9600'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=6'#2'clear'#2'pr' +
+    'ocessor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=' +
+    'b|ProductType=|ServicePackMajorVersion=|ServicePackMinorVersion=0|Version=10.0.22631'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-14'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Pr' +
+    'ocessor'#1'Caption=x|'#2'uname'#2'release'#2'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=1|ServicePackMajorVersion=0|ServicePackMinorVersion=3|Version=5.1.2600'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture='#2's' +
+    'et'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'win32ver'#1'r'#1'1.2.3'#1#1'pt'#2'clear'#2'win32ver'#1'r'#1'1.2.3'#1'SP9'#1#2'uname'#2'clear',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServiceP' +
+    'ackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=b|ProductType=1|ServicePackMajorVersion=|Version=10.0.26100|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architectur' +
+    'e=9'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'uname'#2'platform'#1'1'#1'1'#2'win32ver'#1#1'1.2.3'#1'SP9'#1#2'win32ver'#1#1'1.2.3'#1#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=|P' +
+    'roductType=|ServicePackMajorVersion=1|ServicePackMinorVersion=|Version=10.0.22631|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=4'#2'platform'#1'1'#1'0'#2'platform'#1'0'#1'1'#2'win32ver'#1'r'#1#1'SP9'#1'pt',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServiceP' +
+    'ackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=3|ServicePackMajorVersion=|ServicePackMinorVersion=|Version=10.x'#2'set'#1'wmi'#1'SELECT Architectur' +
+    'e FROM Win32_Processor'#1'Architecture=4'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'processor'#2'processor'#2'platform'#1'1'#1'1',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=1|S' +
+    'ervicePackMajorVersion=|ServicePackMinorVersion=|Version=10.x'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=12'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=a||Capti' +
+    'on=b|Manufacturer=c|'#2'processor'#2'version',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture='#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacture' +
+    'r=GenuineIntel|'#2'uname'#2'version'#2'uname'#2'machine',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    'Multiprocessor Free|ProductType=x|ServicePackMajorVersion=0|ServicePackMinorVersion=3|Version=10.0.26100'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'x'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win' +
+    '32_Processor'#1'Caption=x|'#2'platform'#1'0'#1'0'#2'win32ver'#1#1#1#1#2'clear'#2'win32ver'#1#1'1.2.3'#1#1'pt'#2'processor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'x'#2'se' +
+    't'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'win32ver'#1#1#1'SP9'#1'pt'#2'clear'#2'win32ver'#1'r'#1#1'SP9'#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=b|ProductType=1|ServicePackMajorV' +
+    'ersion=0|ServicePackMinorVersion=0|Version=|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-14'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'clear'#2'version'#2'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Mu' +
+    'ltiprocessor Free|ProductType=x|ServicePackMajorVersion=|ServicePackMinorVersion=0|Version=5.1.2600|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=x'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption' +
+    ' FROM Win32_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'release'#2'processor'#2'win32ver'#1#1'1.2.3'#1#1'pt'#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=' +
+    'b|ProductType=3|ServicePackMajorVersion=1|ServicePackMinorVersion=3|Version=10.x'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'version'#2'clear'#2'win32ver'#1#1'1' +
+    '.2.3'#1#1'pt'#2'machine'#2'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=|P' +
+    'roductType=1|ServicePackMajorVersion=|ServicePackMinorVersion=|Version=10.0.20348|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'x'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=I' +
+    'ntel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'processor'#2'machine',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=1|S' +
+    'ervicePackMajorVersion=|ServicePackMinorVersion=0|Version=10.0.26100'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-14'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=' +
+    'Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'machine'#2'platform'#1'0'#1'0'#2'release'#2'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'B' +
+    'uildType=Multiprocessor Free|ProductType=2|ServicePackMajorVersion=|ServicePackMinorVersion=|Version=10.0.20348'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9'#2'set'#1'wmi'#1'SELECT Manufactu' +
+    'rer,Caption FROM Win32_Processor'#1'Caption=x|'#2'machine'#2'uname'#2'platform'#1'0'#1'1'#2'win32ver'#1#1'1.2.3'#1#1'pt',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    '|ProductType=|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=10.x|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=13'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processo' +
+    'r'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'clear'#2'win32ver'#1#1#1#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVer' +
+    'sion FROM Win32_OperatingSystem'#1'BuildType=a=b|ProductType=1|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=4.0|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-13'#2'set'#1'wmi'#1'S' +
+    'ELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'processor'#2'processor'#2'version',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=|Se' +
+    'rvicePackMajorVersion=0|ServicePackMinorVersion=0|Version=6.3.9600|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9||Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Proce' +
+    'ssor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'release'#2'processor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=' +
+    'b|ProductType=2|ServicePackMajorVersion=|ServicePackMinorVersion=|Version=4.0'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'C' +
+    'aption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'clear'#2'platform'#1'0'#1'1'#2'machine',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    'Multiprocessor Free|ProductType=|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=5.1.2600'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9'#2'set'#1'wmi'#1'SELECT Manufacturer,Captio' +
+    'n FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'win32ver'#1#1#1#1#2'win32ver'#1'r'#1'1.2.3'#1'SP9'#1#2'win32ver'#1'r'#1'1.2.3'#1#1#2'version'#2'processor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServiceP' +
+    'ackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=2|ServicePackMajorVersion=0|ServicePackMinorVersion=3|Version=4.0'#2'set'#1'wmi'#1'SELECT Architectu' +
+    're FROM Win32_Processor'#1'Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'clear'#2'win32ver'#1#1'1.2.3'#1'SP9'#1'pt'#2'processor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorV' +
+    'ersion FROM Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=x|ServicePackMajorVersion=|ServicePackMinorVersion=|Version='#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9' +
+    #2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'machine'#2'win32ver'#1#1#1'SP9'#1'pt'#2'machine'#2'win32ver'#1'r'#1#1#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=5'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'win32ve' +
+    'r'#1#1#1'SP9'#1#2'platform'#1'0'#1'0'#2'processor'#2'clear',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'release'#2'processor'#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVer' +
+    'sion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=2|ServicePackMajorVersion=1|ServicePackMinorVersion=3|Version=|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-13'#2'set'#1'wmi'#1'SELECT ' +
+    'Manufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'win32ver'#1'r'#1'1.2.3'#1#1#2'processor'#2'uname'#2'version'#2'processor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=4'#2'set'#1'wmi'#1'SELECT Manufacturer,Capti' +
+    'on FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'processor'#2'machine'#2'machine',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    '|ProductType=2|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=10.0.20348'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=4'#2'platform'#1'1'#1'0'#2'machine'#2'machine'#2'win32ver'#1#1'1.2.3'#1#1'pt'#2'c' +
+    'lear',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=1|ServicePackMajorVersion=|ServicePackMinorVersion=3|Version=10.x'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=x'#2'set'#1'w' +
+    'mi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'win32ver'#1'r'#1'1.2.3'#1'SP9'#1#2'processor'#2'version'#2'win32ver'#1#1#1'SP9'#1'pt',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=1|S' +
+    'ervicePackMajorVersion=|ServicePackMinorVersion=3|Version=10.x'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=||Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'C' +
+    'aption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'win32ver'#1#1'1.2.3'#1#1'pt'#2'version'#2'machine'#2'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorV' +
+    'ersion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=1|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=5.1.2600|'#2'clear'#2'machine',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorV' +
+    'ersion FROM Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=2|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=4.0|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architec' +
+    'ture=13'#2'release'#2'processor'#2'win32ver'#1#1#1'SP9'#1'pt'#2'platform'#1'1'#1'1'#2'win32ver'#1#1'1.2.3'#1#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'uname'#2'machine',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=12||Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Proc' +
+    'essor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'win32ver'#1#1#1'SP9'#1#2'win32ver'#1#1'1.2.3'#1#1#2'clear'#2'win32ver'#1#1'1.2.3'#1#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=1|ServicePackMajorVersion=|ServicePackMinorVersion=0|Version=10.0.20348|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=' +
+    '6'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'release'#2'platform'#1'1'#1'0'#2'release'#2'win32ver'#1#1#1'SP9'#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    '|ProductType=3|ServicePackMajorVersion=|ServicePackMinorVersion=0|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-13||Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Proc' +
+    'essor'#1'Caption=x|'#2'processor'#2'win32ver'#1'r'#1'1.2.3'#1#1'pt'#2'win32ver'#1#1#1#1#2'platform'#1'0'#1'0',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=' +
+    'b|ProductType=2|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version='#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'processor'#2'processor'#2'clear'#2'pro' +
+    'cessor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServiceP' +
+    'ackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=b|ProductType=1|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=10.0.20348|'#2'set'#1'wmi'#1'SELECT Architecture FROM ' +
+    'Win32_Processor'#1'Architecture=9||Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'win32ver'#1'r'#1'1.2.3'#1#1#2'processor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'B' +
+    'uildType=a=b|ProductType=x|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=10.0.20348'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FR' +
+    'OM Win32_Processor'#1'Caption=x|'#2'platform'#1'0'#1'1'#2'uname'#2'win32ver'#1#1'1.2.3'#1#1'pt'#2'win32ver'#1#1#1'SP9'#1'pt',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=1|ServicePackMajorVers' +
+    'ion=0|ServicePackMinorVersion=0|Version=10.0.20348|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=5'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Mo' +
+    'del 85|Manufacturer=GenuineIntel|'#2'win32ver'#1'r'#1'1.2.3'#1'SP9'#1'pt'#2'platform'#1'1'#1'1'#2'win32ver'#1#1#1#1'pt'#2'machine'#2'version',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorV' +
+    'ersion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=1|ServicePackMajorVersion=1|ServicePackMinorVersion=3|Version=4.0|'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=a||Caption=' +
+    'b|Manufacturer=c|'#2'platform'#1'1'#1'0'#2'release'#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Mu' +
+    'ltiprocessor Free|ProductType=3|ServicePackMajorVersion=0|ServicePackMinorVersion=0|Version=10.0.26100'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=6'#2'set'#1'wmi'#1'SELECT Manufacturer,Capti' +
+    'on FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'win32ver'#1#1'1.2.3'#1#1#2'platform'#1'0'#1'0'#2'uname'#2'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorV' +
+    'ersion FROM Win32_OperatingSystem'#1'BuildType=a=b|ProductType=1|ServicePackMajorVersion=0|ServicePackMinorVersion=3|Version=|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=13||Architectu' +
+    're=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'win32ver'#1'r'#1#1#1#2'clear'#2'win32ver'#1'r'#1'1.2.3'#1'SP9'#1'pt'#2'win32ver'#1#1'1.2.3'#1'SP9'#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=|Se' +
+    'rvicePackMajorVersion=1|ServicePackMinorVersion=0|Version=10.0.20348'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=AR' +
+    'Mv8 (64-bit)|Manufacturer=Q=R|'#2'win32ver'#1#1'1.2.3'#1'SP9'#1#2'clear'#2'machine',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=|ProductType=|ServicePackMajorVersion=1|ServicePackMinorVersion=3|Version=6.3.9600|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9'#2'set'#1'wmi'#1'SELECT Manu' +
+    'facturer,Caption FROM Win32_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'release'#2'release'#2'platform'#1'0'#1'0',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=5||Architecture=0'#2'set'#1'wmi'#1'SELECT Ma' +
+    'nufacturer,Caption FROM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'win32ver'#1'r'#1#1#1'pt'#2'processor'#2'platform'#1'0'#1'0'#2'version',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    'Multiprocessor Free|ProductType=1|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=10.0.26100'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=0||Architecture=0'#2'set'#1'wmi'#1'SELECT ' +
+    'Manufacturer,Caption FROM Win32_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'uname'#2'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'B' +
+    'uildType=Multiprocessor Free|ProductType=x|ServicePackMajorVersion=1|ServicePackMinorVersion=|Version=10.0.22631|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=13'#2'set'#1'wmi'#1'SELECT Manufa' +
+    'cturer,Caption FROM Win32_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'platform'#1'1'#1'1'#2'processor'#2'platform'#1'0'#1'1'#2'release'#2'version',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=1|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=10.0.20348|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture' +
+    '=x'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'uname'#2'platform'#1'1'#1'0',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    '|ProductType=x|ServicePackMajorVersion=0|ServicePackMinorVersion=0|Version=|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Ca' +
+    'ption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'version'#2'win32ver'#1'r'#1#1#1#2'release'#2'release'#2'clear',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=1|ServicePackMajorVers' +
+    'ion=1|ServicePackMinorVersion=3|Version=10.0.20348|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-14'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=a||Caption=b|Manu' +
+    'facturer=c|'#2'uname'#2'version'#2'release'#2'release'#2'win32ver'#1'r'#1'1.2.3'#1'SP9'#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorV' +
+    'ersion FROM Win32_OperatingSystem'#1'BuildType=a=b|ProductType=|ServicePackMajorVersion=|ServicePackMinorVersion=0|Version=10.0.22631'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=0'#2'set'#1'w' +
+    'mi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'platform'#1'0'#1'1'#2'version'#2'processor'#2'win32ver'#1'r'#1'1.2.3'#1#1#2'version',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=2|ServicePackMajorVersion=0|ServicePackMinorVersion=0|Version=10.0.22631'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=' +
+    '4'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'machine'#2'win32ver'#1'r'#1'1.2.3'#1#1#2'version'#2'win32ver'#1'r'#1'1.2.3'#1'SP9'#1'pt'#2'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9'#2'set'#1'wmi'#1'SELECT Manufacturer,Capti' +
+    'on FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'win32ver'#1#1#1#1'pt'#2'uname'#2'win32ver'#1#1'1.2.3'#1'SP9'#1#2'win32ver'#1'r'#1#1#1'pt'#2'clear',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=|ProductType=2|ServicePackMajorVersion=|ServicePackMinorVersion=|Version=5.1.2600'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-13'#2'set'#1'wmi'#1'SELECT Manu' +
+    'facturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'platform'#1'0'#1'1'#2'win32ver'#1#1'1.2.3'#1'SP9'#1#2'processor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    'Multiprocessor Free|ProductType=1|ServicePackMajorVersion=1|ServicePackMinorVersion=3|Version=4.0|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'x'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Pro' +
+    'cessor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'platform'#1'0'#1'0'#2'win32ver'#1#1#1#1'pt'#2'version',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=' +
+    'b|ProductType=2|ServicePackMajorVersion=0|ServicePackMinorVersion=3|Version=6.3.9600'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=4'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Proc' +
+    'essor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'release'#2'win32ver'#1'r'#1'1.2.3'#1#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    'a=b|ProductType=|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=10.x|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=6||Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption F' +
+    'ROM Win32_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'version'#2'win32ver'#1#1#1#1#2'platform'#1'0'#1'0'#2'processor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-14'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=A' +
+    'RMv8 (64-bit)|Manufacturer=Q=R|'#2'win32ver'#1'r'#1'1.2.3'#1'SP9'#1'pt'#2'clear'#2'uname'#2'win32ver'#1#1'1.2.3'#1'SP9'#1'pt'#2'processor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=' +
+    'b|ProductType=|ServicePackMajorVersion=|ServicePackMinorVersion=|Version=4.0|'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'clear'#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    'Multiprocessor Free|ProductType=x|ServicePackMajorVersion=|ServicePackMinorVersion=3|Version=|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-1'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM' +
+    ' Win32_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'win32ver'#1'r'#1'1.2.3'#1#1'pt'#2'platform'#1'1'#1'0',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=12||Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Pr' +
+    'ocessor'#1'Caption=x|'#2'uname'#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Mu' +
+    'ltiprocessor Free|ProductType=1|ServicePackMajorVersion=0|ServicePackMinorVersion=3|Version=10.x'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=6||Architecture=0'#2'set'#1'wmi'#1'SELECT Manufact' +
+    'urer,Caption FROM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'uname'#2'machine'#2'clear'#2'platform'#1'0'#1'1',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=|ProductType=1|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=4.0'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-1||Architecture=0'#2'set'#1'wmi' +
+    #1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'win32ver'#1'r'#1'1.2.3'#1#1'pt'#2'clear'#2'uname'#2'win32ver'#1#1'1.2.3'#1#1'pt'#2'win32ver'#1'r'#1#1'SP9'#1'pt',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=' +
+    'b|ProductType=|ServicePackMajorVersion=|ServicePackMinorVersion=|Version=10.0.20348|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=13'#2'clear'#2'win32ver'#1#1#1#1#2'platform'#1'1'#1'0'#2'platform'#1'0'#1'1',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=x|S' +
+    'ervicePackMajorVersion=1|ServicePackMinorVersion=0|Version=4.0|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64' +
+    ' Family 6 Model 85|Manufacturer=GenuineIntel|'#2'machine'#2'win32ver'#1'r'#1'1.2.3'#1'SP9'#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=2|S' +
+    'ervicePackMajorVersion=1|ServicePackMinorVersion=3|Version=10.0.20348|'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'version'#2'release'#2'platform'#1'0'#1'0'#2'platform'#1'1'#1'1',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=a=b|ProductType=1|ServicePackMajorVersion=0|ServicePackMinorVersion=0'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'x'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32' +
+    '_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'processor'#2'machine',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=a=b|ProductType=1|ServicePackMajorVersion=|ServicePackMinorVersion=0|Version=10.x'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=0'#2'set'#1'wmi'#1'SELECT Manufa' +
+    'cturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'machine'#2'win32ver'#1#1'1.2.3'#1#1'pt'#2'platform'#1'1'#1'1'#2'win32ver'#1#1#1'SP9'#1#2'platform'#1'1'#1'1',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    '|ProductType=|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=10.0.20348'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-13'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Pr' +
+    'ocessor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'processor'#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=x|ServicePackMajorVersion=0|ServicePackMinorVersion=0|Version=5.1.2600|'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Captio' +
+    'n=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'processor'#2'clear',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServiceP' +
+    'ackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=1|ServicePackMajorVersion=0|ServicePackMinorVersion=0|Version=6.3.9600'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_' +
+    'Processor'#1'Architecture=x||Architecture=0'#2'win32ver'#1#1'1.2.3'#1'SP9'#1'pt'#2'version'#2'machine'#2'machine'#2'clear',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    'Multiprocessor Free|ProductType=|ServicePackMajorVersion=0|ServicePackMinorVersion=|Version=6.3.9600'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-14'#2'set'#1'wmi'#1'SELECT Manufacturer,Capti' +
+    'on FROM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'processor'#2'win32ver'#1'r'#1#1#1#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=x|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version='#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'mach' +
+    'ine'#2'machine'#2'clear',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=1|ServicePackMajorVersion=|ServicePackMinorVersion=|Version=10.0.26100'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=6'#2 +
+    'machine'#2'win32ver'#1#1#1#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=|ProductType=1|ServicePackMajorVersion=0|ServicePackMinorVersion=0|Version=|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=x'#2'set'#1'wmi'#1'SELECT Manufacture' +
+    'r,Caption FROM Win32_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'release'#2'machine'#2'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=|P' +
+    'roductType=1|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=10.0.22631'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'win32ver'#1'r'#1'1.2.3'#1#1'pt'#2'win32ver'#1#1#1'SP9'#1#2'win32ver'#1'r'#1 +
+    #1#1#2'clear',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'B' +
+    'uildType=|ProductType=1|ServicePackMajorVersion=|ServicePackMinorVersion=0|Version=|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9||Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption' +
+    ' FROM Win32_Processor'#1'Caption=x|'#2'machine'#2'version'#2'win32ver'#1#1#1'SP9'#1#2'processor'#2'machine',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=12'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=' +
+    'Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'uname'#2'win32ver'#1#1'1.2.3'#1'SP9'#1'pt',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Mu' +
+    'ltiprocessor Free|ProductType=x|ServicePackMajorVersion=|ServicePackMinorVersion=|Version=6.3.9600|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-1'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption' +
+    ' FROM Win32_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'win32ver'#1'r'#1#1#1'pt'#2'platform'#1'1'#1'1'#2'machine'#2'release'#2'machine',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    '|ProductType=3|ServicePackMajorVersion=1|ServicePackMinorVersion=3|Version=10.x|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=5'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processo' +
+    'r'#1'Caption=a||Caption=b|Manufacturer=c|'#2'release'#2'win32ver'#1'r'#1'1.2.3'#1'SP9'#1'pt'#2'platform'#1'0'#1'0'#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Mu' +
+    'ltiprocessor Free|ProductType=1|ServicePackMajorVersion=|ServicePackMinorVersion=|Version=10.0.20348'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'version'#2'win32ver'#1#1#1'SP9'#1#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=a=b|ProductType=2|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=10.0.22631|'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=ARMv8 (64-bi' +
+    't)|Manufacturer=Q=R|'#2'win32ver'#1#1'1.2.3'#1#1#2'machine',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=x||Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Pro' +
+    'cessor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'version'#2'platform'#1'0'#1'1'#2'release'#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVer' +
+    'sion FROM Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=1|ServicePackMajorVersion=1|ServicePackMinorVersion=3|Version=10.0.22631|'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Proce' +
+    'ssor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'clear'#2'machine',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=|P' +
+    'roductType=|ServicePackMinorVersion=3|Version=|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=5||Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=a||Capt' +
+    'ion=b|Manufacturer=c|'#2'machine'#2'clear'#2'win32ver'#1'r'#1'1.2.3'#1#1'pt'#2'clear',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServiceP' +
+    'ackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=|ServicePackMajorVersion=0|ServicePackMinorVersion=|Version='#2'set'#1'wmi'#1'SELECT Manufacturer,Ca' +
+    'ption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'machine'#2'clear'#2'platform'#1'0'#1'0'#2'win32ver'#1#1'1.2.3'#1'SP9'#1'pt',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorV' +
+    'ersion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=1|ServicePackMajorVersion=0|ServicePackMinorVersion=3|Version=6.3.9600'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=5'#2'set'#1'wmi'#1 +
+    'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'uname'#2'win32ver'#1#1'1.2.3'#1#1'pt'#2'win32ver'#1#1#1'SP9'#1'pt',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=|P' +
+    'roductType=x|ServicePackMajorVersion=0|ServicePackMinorVersion=3'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=6'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'rel' +
+    'ease'#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVer' +
+    'sion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=x|ServicePackMajorVersion=|ServicePackMinorVersion=0|Version=6.3.9600|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=4'#2'set'#1'wmi'#1'SE' +
+    'LECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'machine'#2'win32ver'#1#1#1#1#2'platform'#1'0'#1'1'#2'platform'#1'0'#1'0',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-13'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=A' +
+    'RMv8 (64-bit)|Manufacturer=Q=R|'#2'uname'#2'machine'#2'machine',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=1|S' +
+    'ervicePackMajorVersion=1|ServicePackMinorVersion=3|Version=4.0|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64' +
+    ' Family 6 Model 85|Manufacturer=GenuineIntel|'#2'uname'#2'win32ver'#1'r'#1'1.2.3'#1'SP9'#1'pt'#2'release'#2'win32ver'#1#1'1.2.3'#1#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=a=b|ProductType=3|ServicePackMajorVersion=0|ServicePackMinorVersion=|Version=10.0.26100'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=12'#2'set'#1'wmi'#1'SELECT' +
+    ' Manufacturer,Caption FROM Win32_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'processor'#2'uname'#2'release'#2'uname'#2'machine',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Mu' +
+    'ltiprocessor Free|ProductType=2|ServicePackMajorVersion=0|ServicePackMinorVersion=0|Version=10.0.22631|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=x'#2'set'#1'wmi'#1'SELECT Manufacturer,Capt' +
+    'ion FROM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'platform'#1'0'#1'0'#2'processor'#2'win32ver'#1'r'#1#1#1'pt'#2'win32ver'#1'r'#1'1.2.3'#1'SP9'#1'pt'#2'clear',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=|P' +
+    'roductType=1|ServicePackMajorVersion=0|ServicePackMinorVersion=0|Version=10.0.26100|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=6'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Proc' +
+    'essor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'uname'#2'machine'#2'clear'#2'win32ver'#1#1'1.2.3'#1#1'pt',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-13'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufact' +
+    'urer=GenuineIntel|'#2'version'#2'version',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'B' +
+    'uildType=|ProductType=1|ServicePackMajorVersion=1|ServicePackMinorVersion=|Version=4.0'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=6'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Pr' +
+    'ocessor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'win32ver'#1#1#1#1'pt'#2'version'#2'version',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=1|S' +
+    'ervicePackMajorVersion=|ServicePackMinorVersion=|Version=10.0.22631|'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'platform'#1'1'#1'1'#2'win32ver'#1'r'#1#1'SP9'#1#2'platform'#1'0'#1'1'#2'win32ver'#1#1#1#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=|ServicePackMajorVersion=1|ServicePackMinorVersion=3|Version=10.x'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9'#2'versi' +
+    'on'#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=b|ProductType=3|ServicePackMajorV' +
+    'ersion=|ServicePackMinorVersion=|Version=10.0.22631'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'release'#2'release'#2'version',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=' +
+    'b|ProductType=1|ServicePackMajorVersion=|ServicePackMinorVersion=0|Version=10.x|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=5||Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FRO' +
+    'M Win32_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'uname'#2'uname'#2'win32ver'#1#1#1'SP9'#1'pt'#2'win32ver'#1'r'#1'1.2.3'#1#1'pt',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVer' +
+    'sion FROM Win32_OperatingSystem'#1'BuildType=a=b|ProductType=|ServicePackMajorVersion=0|ServicePackMinorVersion=|Version=6.3.9600'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-14'#2'set'#1'wmi' +
+    #1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'processor'#2'uname'#2'clear',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=1|ServicePackMajorVers' +
+    'ion=0|ServicePackMinorVersion=3|Version=6.3.9600|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-1'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Mod' +
+    'el 85|Manufacturer=GenuineIntel|'#2'version'#2'uname'#2'win32ver'#1'r'#1'1.2.3'#1'SP9'#1'pt'#2'clear'#2'uname',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVer' +
+    'sion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=1|ServicePackMajorVersion=1|ServicePackMinorVersion=|Version=6.3.9600'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=4'#2'set'#1'wmi'#1'SEL' +
+    'ECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'platform'#1'0'#1'1'#2'release'#2'processor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=Mu' +
+    'ltiprocessor Free|ProductType=|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=10.0.26100|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=||Architecture=0'#2'set'#1'wmi'#1'SELECT Man' +
+    'ufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'clear'#2'platform'#1'1'#1'1'#2'platform'#1'0'#1'1'#2'win32ver'#1'r'#1'1.2.3'#1#1'pt',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-1'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor' +
+    #1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'version'#2'uname'#2'release'#2'clear'#2'processor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=1|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=12||Archi' +
+    'tecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'release'#2'clear'#2'processor'#2'processor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=2|ServicePackMajorVersion=1|ServicePackMinorVersion=|Version=6.3.9600'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=-1|' +
+    '|Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'platform'#1'0'#1'1'#2'win32ver'#1'r'#1#1'SP9'#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=|P' +
+    'roductType=1|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=10.0.20348|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=4||Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption' +
+    ' FROM Win32_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'win32ver'#1#1'1.2.3'#1'SP9'#1'pt'#2'uname'#2'uname'#2'uname'#2'win32ver'#1'r'#1#1'SP9'#1,
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=|ProductType=3|ServicePackMajorVersion=1|ServicePackMinorVersion=|Version=4.0|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=x'#2'set'#1'wmi'#1'SELECT Manufactu' +
+    'rer,Caption FROM Win32_Processor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'machine'#2'clear'#2'platform'#1'0'#1'0',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9'#2'machine'#2'platform'#1'0'#1'1',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Arch' +
+    'itecture=12||Architecture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer=Q=R|'#2'version'#2'processor'#2'win32ver'#1#1#1#1'pt',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=|ServicePackMajorVersion=0|ServicePackMinorVersion=0|Version=4.0|'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=ARMv' +
+    '8 (64-bit)|Manufacturer=Q=R|'#2'clear'#2'win32ver'#1#1'1.2.3'#1'SP9'#1'pt'#2'win32ver'#1'r'#1'1.2.3'#1'SP9'#1'pt',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorV' +
+    'ersion FROM Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ProductType=1|ServicePackMajorVersion=0|ServicePackMinorVersion=0|Version=6.3.9600'#2'machine'#2'processor'#2'win32ver'#1#1'1.2.3'#1#1'pt'#2'release'#2'platfor' +
+    'm'#1'0'#1'0',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=x'#2'set'#1'wmi'#1'SELECT Manufac' +
+    'turer,Caption FROM Win32_Processor'#1'Caption=x|'#2'win32ver'#1#1#1#1'pt'#2'clear',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorV' +
+    'ersion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=2|ServicePackMajorVersion=1|ServicePackMinorVersion=|Version=4.0|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=x'#2'uname'#2'machine' +
+    #2'win32ver'#1#1#1'SP9'#1'pt'#2'win32ver'#1'r'#1'1.2.3'#1#1'pt',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVer' +
+    'sion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=1|ServicePackMajorVersion=1|ServicePackMinorVersion=|Version=10.0.26100|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=0'#2'set'#1'wmi'#1 +
+    'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'release'#2'release'#2'processor'#2'processor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVer' +
+    'sion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=3|ServicePackMajorVersion=0|ServicePackMinorVersion=|Version=10.0.20348|'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64' +
+    ' Family 6 Model 85|Manufacturer=GenuineIntel|'#2'version'#2'machine'#2'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM' +
+    ' Win32_OperatingSystem'#1'BuildType=Multiprocessor Free|ServicePackMajorVersion=0|ServicePackMinorVersion=3|Version=5.1.2600'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=x||Architecture=' +
+    '0'#2'processor'#2'release'#2'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=' +
+    'b|ProductType=3|ServicePackMajorVersion=|ServicePackMinorVersion=0|Version=10.0.22631|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=5'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Pr' +
+    'ocessor'#1'Caption=x|'#2'clear'#2'processor',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'winver'#1'6'#1'1'#1'7601'#1'1'#1'6'#1'1'#1'7601'#1'2'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=|P' +
+    'roductType=1|ServicePackMajorVersion=0|ServicePackMinorVersion=|Version=10.0.22631|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=x'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Proce' +
+    'ssor'#1'Caption=a||Caption=b|Manufacturer=c|'#2'machine'#2'win32ver'#1'r'#1#1'SP9'#1#2'release',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'B' +
+    'uildType=Multiprocessor Free|ProductType=1|ServicePackMajorVersion=1|ServicePackMinorVersion=0|Version=|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=4'#2'set'#1'wmi'#1'SELECT Manufacturer,Cap' +
+    'tion FROM Win32_Processor'#1'Caption=x|'#2'win32ver'#1#1#1#1#2'uname'#2'clear'#2'win32ver'#1'r'#1'1.2.3'#1'SP9'#1'pt',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorV' +
+    'ersion FROM Win32_OperatingSystem'#1'BuildType=a=b|ProductType=1|ServicePackMajorVersion=1|ServicePackMinorVersion=|Version=5.1.2600|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=4'#2'set'#1'w' +
+    'mi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'processor'#2'version',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=' +
+    '|ProductType=1|ServicePackMajorVersion=0|ServicePackMinorVersion=0|Version=4.0|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=4'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor' +
+    #1'Caption=Intel64 Family 6 Model 85|Manufacturer=GenuineIntel|'#2'machine'#2'version'#2'win32ver'#1'r'#1'1.2.3'#1'SP9'#1'pt'#2'version',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'env'#1'PROCESSOR_ARCHITECTURE'#1'x86'#2'set'#1'env'#1'PROCESSOR_IDENTIFIER'#1'Intel64 Family'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorV' +
+    'ersion FROM Win32_OperatingSystem'#1'BuildType=|ProductType=1|ServicePackMajorVersion=0|ServicePackMinorVersion=0|Version=5.1.2600'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9||Archite' +
+    'cture=0'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=x|'#2'uname'#2'win32ver'#1#1'1.2.3'#1#1'pt'#2'clear',
+    'reset'#1'P'#2'set'#1'platform'#1'win32'#2'set'#1'wmi'#2'set'#1'wmi'#1'SELECT Version,ProductType,BuildType,ServicePackMajorVersion,ServicePackMinorVersion FROM Win32_OperatingSystem'#1'BuildType=a=b|ProductType=2|ServicePackMajorV' +
+    'ersion=|ServicePackMinorVersion=0|Version=|'#2'set'#1'wmi'#1'SELECT Architecture FROM Win32_Processor'#1'Architecture=9'#2'set'#1'wmi'#1'SELECT Manufacturer,Caption FROM Win32_Processor'#1'Caption=ARMv8 (64-bit)|Manufacturer' +
+    '=Q=R|'#2'win32ver'#1'r'#1#1'SP9'#1'pt'#2'processor'#2'processor'#2'version'#2'win32ver'#1'r'#1'1.2.3'#1'SP9'#1);
+  PlGoldenExpected: array[0..1499] of string = (
     'ok'#2'{''NAME'': ''Ubuntu'', ''ID'': ''linux'', ''PRETTY_NAME'': ''Linux'', ''Q'': ''\\n'', ''Y'': ''"mismatch\''''}'#2'{''NAME'': ''Ubuntu'', ''ID'': ''x"y'', ''PRETTY_NAME'': ''Linux'', ''ID_LIKE'': ''rhel fedora''}'#2'''4.5.5'''#2'{''NAME'': ''Debian''' +
     ', ''ID'': ''linux'', ''PRETTY_NAME'': ''Linux'', ''X'': ''unquoted value''}',
     'ok'#2'{''NAME'': ''Fedora Linux'', ''ID'': ''x"y'', ''PRETTY_NAME'': ''Linux'', ''Q'': ''\\n'', ''lower_case'': ''1''}'#2'(''unknown'', ''10'', ''unknown'')'#2'ok'#2'(''CPython'', ''3.12.1'', '''', '''', ''main'', ''Dec  8 2023 05:40:51'', ''GCC 11.4.' +
@@ -4416,4 +5249,355 @@ const
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''ELF 64-bit LSB executable, x86-64, l3'''#2'''<root>/real'''#2'''ELF 64-bit LSB executable, x86-64, real'''#2'''ELF 64-bit LSB executable, x86-64, real''',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''MS-DOS executable'''#2'''MS-DOS executable''',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''ELF 64-bit LSB executable, x86-64, real'''#2'''<root>/real'''#2'''ELF 64-bit LSB executable, x86-64, real''',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''ELF 64-bit LSB executable, x86-64, real'''#2'''<root>/real''');
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''ELF 64-bit LSB executable, x86-64, real'''#2'''<root>/real''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''Windows'', ''host'', '''', ''32bit'', '''', ''ARMv8 (64-bit), Q=R'')'#2'('''', ''1.2.3'', '''', '''')'#2'''Windows-32bit'''#2''''''#2'''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2''''''#2'('''', ''4.0'', ''SP1'', '''')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''Windows-2000Server-5.1.2600-SP1'''#2'''5.1.2600'''#2'(''2000Server'', ''5.1.2600'', ''SP1'', ''a=b'')'#2''''''#2'(''Windows'', ''host'', ''2000Server'', ''5.1.2600'', '''', '''')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''2022Server'', ''10.0.22631'', ''SP0'', ''a=b'')'#2'ERR KeyError ''Manufacturer'''#2'(''2022Server'', ''10.0.22631'', ''SP0'', ''a=b'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''ServicePackMajorVersion'''#2'ERR KeyError ''ServicePackMajorVersion''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ok',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''ProductType'''#2'ERR KeyError ''ProductType''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''Version'''#2'ERR KeyError ''Version'''#2'ERR KeyError ''Version'''#2'ERR KeyError ''Version'''#2'ok',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR V' +
+    'alueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''Windows'', ''host'', ''XP'', ''5.1.2600'', ''x86'', ''Intel64 Family 6 Model 85, GenuineIntel'')'#2'''5.1.2600'''#2'(''Windows'', ''host'', ''XP'', ''5.1.2600'', ''x86'', ''Intel64 Family 6 Model 85, Genuine' +
+    'Intel'')'#2'(''XP'', ''5.1.2600'', ''SP1'', '''')'#2'(''XP'', ''5.1.2600'', ''SP1'', '''')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''2000Server'', ''5.1.2600'', ''SP1'', '''')'#2'(''Windows'', ''host'', ''2000Server'', ''5.1.2600'', ''x86'', ''Intel64 Family'')'#2'''Intel64 Family''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ok',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''Intel64 Family 6 Model 85, GenuineIntel'''#2'''Intel64 Family 6 Model 85, GenuineIntel'''#2'''10.0.20348''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''Architecture'''#2'ERR KeyError ''Architecture'''#2'ERR KeyError ''Architecture''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''Manufacturer'''#2'''11''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''ServicePackMajorVersion'''#2'ERR KeyError ''ServicePackMajorVersion'''#2'ERR KeyError ''ServicePackMajorVersion'''#2'ERR KeyError ''ServicePackMajorVersion'''#2'ERR KeyError ''ServicePa' +
+    'ckMajorVersion''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ok',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''Windows-11'''#2'''ARMv8 (64-bit), Q=R''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''10'', ''10.0.20348'', ''SP1'', '''')'#2'ERR KeyError ''Architecture'''#2'(''10'', ''10.0.20348'', ''SP1'', '''')'#2'ERR KeyError ''Architecture''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''ARM64'''#2'''7'''#2'ok'#2'''Windows-7'''#2'(''7'', ''6.1.7601'', ''SP2'', ''pt'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''r'', '''', ''SP1'', '''')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''2025Server'', ''10.0.26100'', ''SP.3'', '''')'#2'''2025Server''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''Windows-32bit-SP0'''#2'''Windows''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR V' +
+    'alueError invalid literal for int() with base 10: ''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''Architecture'''#2'(''11'', ''10.0.26100'', ''SP'', '''')'#2'ERR KeyError ''Architecture'''#2'ERR KeyError ''Architecture'''#2'(''11'', ''10.0.26100'', ''SP'', '''')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ok',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''Manufacturer'''#2'''10.0.20348''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''Intel64 Family 6 Model 85, GenuineIntel'''#2'''Windows-11-10.0.26100-SP.3'''#2'(''11'', ''10.0.26100'', ''SP.3'', ''a=b'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''2025Server'', ''10.0.26100'', ''SP1.3'', ''Multiprocessor Free'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''10.0.22631'''#2'(''Windows'', ''host'', ''2022Server'', ''10.0.22631'', ''AMD64'', ''b, c'')'#2'ok'#2'(''Windows'', ''host'', ''2022Server'', ''10.0.22631'', ''AMD64'', ''b, c'')'#2'''2022Server''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''Manufacturer'''#2'(''XP'', ''5.1.2600'', ''SP1'', '''')'#2'ERR KeyError ''Manufacturer''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''Windows-2012ServerR2-6.3.9600-SP1'''#2'(''2012ServerR2'', ''6.3.9600'', ''SP1'', '''')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''AMD64'''#2'(''Windows'', ''host'', '''', ''32bit'', ''AMD64'', ''b, c'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x''' +
+    #2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2''''''#2'ERR KeyError ''Manufacturer'''#2'''x86''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''x86'''#2'(''r'', ''4.0'', ''SP'', ''Multiprocessor Free'')'#2'(''r'', ''4.0'', ''SP'', ''Multiprocessor Free'')'#2'(''r'', ''4.0'', ''SP'', ''Multiprocessor Free'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''7'''#2'''Windows-7''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ok',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''10.0.20348'''#2'''Intel64 Family 6 Model 85, GenuineIntel'''#2'''Intel64 Family 6 Model 85, GenuineIntel''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''Manufacturer'''#2'ERR KeyError ''Manufacturer''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''r'', '''', ''SP'', ''Multiprocessor Free'')'#2'('''', '''', ''SP'', ''Multiprocessor Free'')'#2'(''r'', '''', ''SP'', ''Multiprocessor Free'')'#2'ok'#2'''x86''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''ARMv8 (64-bit), Q=R'''#2'(''Windows'', ''host'', ''7'', ''6.1.7601'', ''AMD64'', ''ARMv8 (64-bit), Q=R'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''Manufacturer'''#2'''x86'''#2'ERR KeyError ''Manufacturer'''#2''''''#2'''x86''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: ''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''Windows-8.1-6.3.9600-SP.3'''#2'(''Windows'', ''host'', ''8.1'', ''6.3.9600'', '''', ''Intel64 Family 6 Model 85, GenuineIntel'')'#2'(''8.1'', ''6.3.9600'', ''SP.3'', '''')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ER' +
+    'R ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'('''', ''4.0'', ''SP'', ''a=b'')'#2'(''r'', ''4.0'', ''SP'', ''a=b'')'#2'(''Windows'', ''host'', '''', ''32bit'', ''x86'', ''Intel64 Family 6 Model 85, GenuineIntel'')'#2''''''#2'''Windows-32bit-SP''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''32bit'''#2'ok'#2'''AMD64'''#2'''AMD64'''#2'''AMD64''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''Windows-10'''#2'ok'#2'(''10'', ''10.0.20348'', ''SP'', '''')'#2'''Windows-10-10.0.20348-SP'''#2'(''10'', ''10.0.20348'', ''SP'', '''')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''ServicePackMajorVersion'''#2'ERR KeyError ''ServicePackMajorVersion'''#2'ERR KeyError ''ServicePackMajorVersion''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''2000Server'', ''5.1.2600'', ''SP1'', ''Multiprocessor Free'')'#2'''5.1.2600'''#2'ok',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2''''''#2'''Intel64 Family 6 Model 85, GenuineIntel'''#2'(''r'', '''', ''SP'', ''Multiprocessor Free'')'#2'''Windows''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''7'', ''6.1.7601'', ''SP2'', '''')'#2'''Windows-7'''#2'''x86''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''ARM64'''#2'(''2025Server'', ''10.0.26100'', ''SP'', ''Multiprocessor Free'')'#2'ERR KeyError ''Manufacturer'''#2'ERR KeyError ''Manufacturer''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''6.3.9600'''#2'(''8.1'', ''6.3.9600'', ''SP1.3'', '''')'#2'(''8.1'', ''6.3.9600'', ''SP1.3'', '''')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''2022Server'', ''10.0.22631'', ''SP0.3'', ''a=b'')'#2'''Windows-2022Server-10.0.22631-SP0.3'''#2'(''2022Server'', ''10.0.22631'', ''SP0.3'', ''a=b'')'#2'''x86'''#2'''10.0.22631''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''ProductType'''#2'ERR KeyError ''ProductType'''#2'ERR KeyError ''ProductType'''#2'ERR KeyError ''ProductType'''#2'ERR KeyError ''ProductType''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''7'''#2'(''7'', ''6.1.7601'', ''SP2'', ''pt'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ' +
+    '''x'''#2'ok',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''x86'''#2'''32bit''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''ARM'''#2'(''Windows'', ''host'', ''7'', ''6.1.7601'', ''ARM'', ''b, c'')'#2'''b, c'''#2'''ARM''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''2025Server'', ''10.0.26100'', ''SP0.3'', ''a=b'')'#2'''x86'''#2'''Windows-2025Server-10.0.26100-SP0.3'''#2'''2025Server'''#2'''x86''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: ''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''Architecture'''#2'(''7'', ''6.1.7601'', ''SP2'', '''')'#2'ERR KeyError ''Architecture'''#2'ERR KeyError ''Architecture''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''Manufacturer'''#2'ERR KeyError ''Manufacturer'''#2'ERR KeyError ''Manufacturer'''#2'''2012ServerR2''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2''''''#2'''6.3.9600'''#2'''Windows-2012ServerR2-6.3.9600-SP0.3'''#2'ok',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''Windows'', ''host'', '''', ''32bit'', ''x86'', ''ARMv8 (64-bit), Q=R'')'#2''''''#2'''32bit''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''7'', ''6.1.7601'', ''SP2'', '''')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''2000Server'', ''5.1.2600'', ''SP0.3'', ''a=b'')'#2'(''Windows'', ''host'', ''2000Server'', ''5.1.2600'', ''AMD64'', ''ARMv8 (64-bit), Q=R'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''10'', ''10.0.20348'', ''SP0'', ''a=b'')'#2'ERR KeyError ''Manufacturer'''#2'(''10'', ''10.0.20348'', ''SP0'', ''a=b'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''x86'''#2'ok'#2'ok'#2'''32bit''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ER' +
+    'R ValueError invalid literal for int() with base 10: ''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''XP'', ''5.1.2600'', ''SP1.3'', ''Multiprocessor Free'')'#2'''5.1.2600'''#2'ERR KeyError ''Manufacturer'''#2'ERR KeyError ''Manufacturer''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''ServicePackMinorVersion'''#2'ERR KeyError ''ServicePackMinorVersion'''#2'ERR KeyError ''ServicePackMinorVersion'''#2'ERR KeyError ''ServicePackMinorVersion''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''Version'''#2'ERR KeyError ''Version''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ' +
+    '''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''XP'''#2'(''Windows'', ''host'', ''XP'', ''5.1.2600'', ''ARM'', ''b, c'')'#2'ok',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''b, c'''#2'(''2022Server'', ''10.0.22631'', ''SP'', ''Multiprocessor Free'')'#2'(''2022Server'', ''10.0.22631'', ''SP'', ''Multiprocessor Free'')'#2'''AMD64''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ER' +
+    'R ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: ''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''Intel64 Family'''#2'''Intel64 Family'''#2'''XP'''#2'(''XP'', ''5.1.2600'', ''SP'', ''Multiprocessor Free'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ' +
+    '''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ER' +
+    'R ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: ''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''2012ServerR2'', ''6.3.9600'', ''SP1'', '''')'#2''''''#2'''Windows-2012ServerR2-6.3.9600-SP1'''#2'''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''r'', ''4.0'', ''SP.3'', '''')'#2'(''Windows'', ''host'', '''', ''32bit'', ''ARM64'', ''Intel64 Family'')'#2'''ARM64''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''Windows'''#2'(''r'', ''4.0'', ''SP0.3'', ''a=b'')'#2'''Windows'''#2'''x86'''#2'''Windows''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ok',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR V' +
+    'alueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''2022Server'', ''10.0.20348'', ''SP'', ''a=b'')'#2'(''2022Server'', ''10.0.20348'', ''SP'', ''a=b'')'#2'''2022Server''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: ''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''2012ServerR2'''#2'''x86'''#2'''2012ServerR2''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''7'''#2'''Windows-7'''#2'(''Windows'', ''host'', ''7'', ''6.1.7601'', ''ARM64'', ''ARMv8 (64-bit), Q=R'')'#2'(''7'', ''6.1.7601'', ''SP2'', '''')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''2012ServerR2'', ''6.3.9600'', ''SP0'', ''a=b'')'#2'ERR KeyError ''Manufacturer''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''ARM'''#2'''32bit''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''Manufacturer''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: ''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR Valu' +
+    'eError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''2022Server'', ''10.0.22631'', ''SP0'', ''Multiprocessor Free'')'#2'(''2022Server'', ''10.0.22631'', ''SP0'', ''Multiprocessor Free'')'#2'(''2022Server'', ''10.0.22631'', ''SP0'', ''Multiprocessor Free'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ' +
+    '''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''ServicePackMajorVersion'''#2'ERR KeyError ''ServicePackMajorVersion'''#2'ERR KeyError ''ServicePackMajorVersion'''#2'ERR KeyError ''ServicePackMajorVersion'''#2'ERR KeyError ''ServicePa' +
+    'ckMajorVersion''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''32bit'''#2'('''', '''', ''SP0.3'', ''Multiprocessor Free'')'#2'ERR KeyError ''Manufacturer''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''ARMv8 (64-bit), Q=R'''#2'''XP'''#2''''''#2'''Windows-XP-5.1.2600-SP''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''ProductType'''#2'ERR KeyError ''ProductType'''#2'ERR KeyError ''ProductType''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''Manufacturer'''#2'ok'#2'ERR KeyError ''Manufacturer''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''5.1.2600'''#2'ok'#2'''ia64'''#2'ok',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''Version'''#2'ERR KeyError ''Version'''#2'ERR KeyError ''Version'''#2'ok'#2'ERR KeyError ''Version''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''2025Server'', ''10.0.26100'', ''SP1'', '''')'#2'''b, c'''#2'ok'#2'ok'#2'''b, c''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''Windows'', ''host'', ''2000Server'', ''5.1.2600'', '''', ''ARMv8 (64-bit), Q=R'')'#2'''2000Server''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''2025Server'', ''10.0.26100'', ''SP0'', ''a=b'')'#2'ok'#2'(''2025Server'', ''10.0.26100'', ''SP0'', ''a=b'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''Windows-2022Server'''#2'''Windows-2022Server-10.0.22631-SP'''#2'(''Windows'', ''host'', ''2022Server'', ''10.0.22631'', ''x86'', ''b, c'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: ''''' +
+    #2'ok',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''BuildType'''#2'ok'#2'ok'#2'ERR KeyError ''BuildType'''#2'ERR KeyError ''BuildType''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR V' +
+    'alueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: ''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''Windows-11'''#2'ok',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''ARM'''#2'ERR KeyError ''Manufacturer''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''Windows-32bit'''#2'ok'#2'''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''Manufacturer'''#2'''11''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''Windows-8.1-6.3.9600-SP0.3'''#2'''Windows-8.1-6.3.9600-SP0.3''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''x86'''#2''''''#2'(''Windows'', ''host'', '''', ''32bit'', ''x86'', ''Intel64 Family 6 Model 85, GenuineIntel'')'#2'(''Windows'', ''host'', '''', ''32bit'', ''x86'', ''Intel64 Family 6 Model 85, GenuineIntel'')'#2'''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR V' +
+    'alueError invalid literal for int() with base 10: ''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''Version'''#2'ok'#2'ERR KeyError ''Version'''#2'ERR KeyError ''Version'''#2'ERR KeyError ''Version''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''2000Server'', ''5.1.2600'', ''SP'', '''')'#2'(''2000Server'', ''5.1.2600'', ''SP'', '''')'#2'''b, c'''#2'''b, c''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''Windows'', ''host'', '''', ''32bit'', ''x86'', ''x86'')'#2'''Windows'''#2'''32bit'''#2'('''', ''4.0'', ''SP'', ''a=b'')'#2'''x86''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ER' +
+    'R ValueError invalid literal for int() with base 10: ''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''Windows'''#2'ok'#2'''b, c'''#2'''ARM64'''#2'(''Windows'', ''host'', '''', ''32bit'', ''ARM64'', ''b, c'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''ServicePackMinorVersion'''#2'ERR KeyError ''ServicePackMinorVersion'''#2'ERR KeyError ''ServicePackMinorVersion'''#2'ERR KeyError ''ServicePackMinorVersion'''#2'ERR KeyError ''ServicePackM' +
+    'inorVersion''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''7'', ''6.1.7601'', ''SP2'', ''pt'')'#2'''Windows-7'''#2'''6.1.7601'''#2'ok'#2'''ARMv8 (64-bit), Q=R''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ' +
+    '''x'''#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2''''''#2'ok',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''10.0.20348'''#2'ok'#2'(''2022Server'', ''10.0.20348'', ''SP1'', ''a=b'')'#2'''Windows-2022Server''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''Architecture'''#2'ERR KeyError ''Architecture'''#2'ERR KeyError ''Architecture''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ER' +
+    'R ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'('''', '''', '''', '''')'#2''''''#2'''32bit'''#2'ERR KeyError ''Manufacturer''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''x86'''#2'''2025Server'''#2'(''2025Server'', ''10.0.26100'', ''SP'', ''Multiprocessor Free'')'#2'''x86'''#2'(''2025Server'', ''10.0.26100'', ''SP'', ''Multiprocessor Free'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: ''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''Windows'', ''host'', '''', ''32bit'', ''AMD64'', ''b, c'')'#2'''Windows-32bit-SP'''#2'(''Windows'', ''host'', '''', ''32bit'', ''AMD64'', ''b, c'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''7'', ''6.1.7601'', ''SP2'', ''pt'')'#2'(''Windows'', ''host'', ''7'', ''6.1.7601'', ''x86'', ''ARMv8 (64-bit), Q=R'')'#2'(''7'', ''6.1.7601'', ''SP2'', ''pt'')'#2'(''7'', ''6.1.7601'', ''SP2'', '''')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: ''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''6.3.9600'''#2'''AMD64''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''Windows-2022Server-10.0.20348-SP'''#2'''x86'''#2'(''2022Server'', ''10.0.20348'', ''SP'', '''')'#2'''2022Server''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''ServicePackMinorVersion'''#2'ERR KeyError ''ServicePackMinorVersion'''#2'ERR KeyError ''ServicePackMinorVersion'''#2'ERR KeyError ''ServicePackMinorVersion'''#2'ERR KeyError ''ServicePa' +
+    'ckMinorVersion''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''Windows'', ''host'', '''', ''32bit'', ''ARM'', ''b, c'')'#2'ok'#2'''Windows'''#2'('''', '''', ''SP'', ''Multiprocessor Free'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR Valu' +
+    'eError invalid literal for int() with base 10: ''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''32bit'''#2'''ARM'''#2'''32bit'''#2'''Windows-32bit-SP1''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''ServicePackMinorVersion'''#2'ERR KeyError ''ServicePackMinorVersion'''#2'ok',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''XP'', ''5.1.2600'', ''SP0'', ''Multiprocessor Free'')'#2'''ARMv8 (64-bit), Q=R'''#2'''ARMv8 (64-bit), Q=R'''#2'''ARMv8 (64-bit), Q=R'''#2'(''XP'', ''5.1.2600'', ''SP0'', ''Multiprocessor Free'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''2000Server'''#2'''5.1.2600'''#2'ERR KeyError ''Manufacturer''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''Windows'', ''host'', ''2022Server'', ''10.0.20348'', ''x86'', ''b, c'')'#2'''10.0.20348'''#2'''b, c''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''BuildType'''#2'ok'#2'ERR KeyError ''BuildType''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''10'', ''10.0.20348'', ''SP1'', ''a=b'')'#2'''10.0.20348'''#2'(''Windows'', ''host'', ''10'', ''10.0.20348'', '''', ''Intel64 Family'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''11'', ''10.0.26100'', ''SP0.3'', ''a=b'')'#2'(''11'', ''10.0.26100'', ''SP0.3'', ''a=b'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ER' +
+    'R ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''Intel64 Family''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: ''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''XP'', ''5.1.2600'', ''SP0.3'', ''Multiprocessor Free'')'#2'ok'#2'(''XP'', ''5.1.2600'', ''SP0.3'', ''Multiprocessor Free'')'#2'(''Windows'', ''host'', ''XP'', ''5.1.2600'', ''x86'', ''Intel64 Family 6 Model 85' +
+    ', GenuineIntel'')'#2'ok',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''ServicePackMinorVersion'''#2'ERR KeyError ''ServicePackMinorVersion'''#2'ERR KeyError ''ServicePackMinorVersion'''#2'ERR KeyError ''ServicePackMinorVersion''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: ''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ' +
+    '''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''Windows'', ''host'', '''', ''32bit'', '''', ''Intel64 Family 6 Model 85, GenuineIntel'')'#2'''32bit'''#2'(''Windows'', ''host'', '''', ''32bit'', '''', ''Intel64 Family 6 Model 85, GenuineIntel'')'#2'''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x''' +
+    #2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''7'', ''6.1.7601'', ''SP2'', ''pt'')'#2'ok'#2'(''7'', ''6.1.7601'', ''SP2'', '''')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''32bit'''#2'''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ER' +
+    'R ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ER' +
+    'R ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''Architecture'''#2'ERR KeyError ''Architecture''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2''''''#2'''Windows-11-10.0.26100-SP'''#2'''11'''#2'''11''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''AMD64'''#2'ERR KeyError ''Manufacturer'''#2'ERR KeyError ''Manufacturer'''#2'(''2022Server'', ''10.0.20348'', ''SP'', ''Multiprocessor Free'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''Manufacturer'''#2'ERR KeyError ''Manufacturer'''#2'''32bit''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: ''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''Windows'''#2'''AMD64''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR V' +
+    'alueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: ''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'('''', ''4.0'', ''SP0.3'', ''Multiprocessor Free'')'#2'''b, c''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x''' +
+    #2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'('''', '''', ''SP9'', '''')'#2'''Windows-32bit'''#2'''b, c'''#2'ok',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2''''''#2'ERR KeyError ''Manufacturer'''#2'ERR KeyError ''Manufacturer''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''r'', '''', ''SP1.3'', '''')'#2'''Intel64 Family 6 Model 85, GenuineIntel'''#2'(''Windows'', ''host'', '''', ''32bit'', ''x86'', ''Intel64 Family 6 Model 85, GenuineIntel'')'#2'''32bit'''#2'''Intel64 Family 6 Mo' +
+    'del 85, GenuineIntel''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''Intel64 Family 6 Model 85, GenuineIntel'''#2'''x86'''#2'''x86''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''Windows-2022Server-10.0.20348-SP1'''#2'''x86'''#2'''x86'''#2'(''2022Server'', ''10.0.20348'', ''SP1'', '''')'#2'ok',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x''' +
+    #2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR V' +
+    'alueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''x86''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2''''''#2'''Intel64 Family'''#2'('''', ''4.0'', ''SP1'', ''Multiprocessor Free'')'#2'''Windows'''#2'('''', ''4.0'', ''SP1'', ''Multiprocessor Free'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''Windows'', ''host'', '''', ''32bit'', '''', ''b, c'')'#2'''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''7'', ''6.1.7601'', ''SP2'', '''')'#2'(''7'', ''6.1.7601'', ''SP2'', '''')'#2'ok'#2'(''7'', ''6.1.7601'', ''SP2'', '''')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''10'''#2'''Windows-10-10.0.20348-SP'''#2'''10'''#2'(''10'', ''10.0.20348'', ''SP'', ''Multiprocessor Free'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''Version'''#2'ERR KeyError ''Version'''#2'ERR KeyError ''Version'''#2'ERR KeyError ''Version''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''b, c'''#2'''b, c'''#2'ok'#2'''b, c''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''10'', ''10.0.20348'', ''SP1'', ''a=b'')'#2'''b, c''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ER' +
+    'R ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''10'', ''10.0.20348'', ''SP0'', '''')'#2'''Windows-10'''#2'(''10'', ''10.0.20348'', ''SP0'', '''')'#2'''ARM'''#2'''10.0.20348''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''Windows-32bit-SP1.3'''#2''''''#2'(''Windows'', ''host'', '''', ''32bit'', ''x86'', ''b, c'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''2025Server'', ''10.0.26100'', ''SP0'', ''Multiprocessor Free'')'#2'''Windows-2025Server-10.0.26100-SP0'''#2'(''Windows'', ''host'', ''2025Server'', ''10.0.26100'', ''ia64'', ''Intel64 Family 6 Model 85, ' +
+    'GenuineIntel'')'#2'''2025Server''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''r'', '''', ''SP0.3'', ''a=b'')'#2'ok'#2'(''r'', '''', ''SP0.3'', ''a=b'')'#2'('''', '''', ''SP0.3'', ''a=b'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: ''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''7'', ''6.1.7601'', ''SP2'', ''pt'')'#2'''b, c'''#2'''Windows-7-6.1.7601-SP2'''#2'''6.1.7601''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''Windows'', ''host'', ''11'', ''10.0.26100'', ''x86'', ''ARMv8 (64-bit), Q=R'')'#2'''11''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ER' +
+    'R ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''Windows'', ''host'', ''10'', ''10.0.20348'', ''x86'', ''ARMv8 (64-bit), Q=R'')'#2'''Windows-10-10.0.20348-SP1''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ER' +
+    'R ValueError invalid literal for int() with base 10: ''x'''#2'ok',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''Windows'', ''host'', ''10'', ''10.0.20348'', '''', ''b, c'')'#2'''10.0.20348'''#2'''10'''#2'''10'''#2'(''10'', ''10.0.20348'', ''SP1.3'', '''')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ER' +
+    'R ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: ''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''x86'''#2'(''2022Server'', ''10.0.22631'', ''SP0'', ''Multiprocessor Free'')'#2'''10.0.22631'''#2'(''2022Server'', ''10.0.22631'', ''SP0'', ''Multiprocessor Free'')'#2'''2022Server''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''7'', ''6.1.7601'', ''SP2'', ''pt'')'#2'(''Windows'', ''host'', ''7'', ''6.1.7601'', ''AMD64'', ''Intel64 Family 6 Model 85, GenuineIntel'')'#2'(''7'', ''6.1.7601'', ''SP2'', '''')'#2'(''7'', ''6.1.7601'', ''SP2'', ''pt'')' +
+    #2'ok',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''Windows-2000Server'''#2'(''2000Server'', ''5.1.2600'', ''SP'', '''')'#2'''Intel64 Family 6 Model 85, GenuineIntel''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''Architecture'''#2'('''', ''4.0'', ''SP1.3'', ''Multiprocessor Free'')'#2'ERR KeyError ''Architecture''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''2012ServerR2'''#2'(''2012ServerR2'', ''6.3.9600'', ''SP0.3'', ''a=b'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR V' +
+    'alueError invalid literal for int() with base 10: ''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''7'', ''6.1.7601'', ''SP2'', ''pt'')'#2'ok'#2'(''Windows'', ''host'', ''7'', ''6.1.7601'', '''', ''ARMv8 (64-bit), Q=R'')'#2'(''7'', ''6.1.7601'', ''SP2'', ''pt'')'#2'''ARMv8 (64-bit), Q=R''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''Manufacturer'''#2'ERR KeyError ''Manufacturer''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''r'', ''4.0'', ''SP1'', '''')'#2'ok'#2'(''Windows'', ''host'', '''', ''32bit'', ''x86'', ''Intel64 Family 6 Model 85, GenuineIntel'')'#2'('''', ''4.0'', ''SP1'', '''')'#2'(''r'', ''4.0'', ''SP1'', '''')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: ''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''10.0.20348'''#2'''2022Server'''#2'ERR KeyError ''Manufacturer'''#2'ERR KeyError ''Manufacturer''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''Version'''#2'ERR KeyError ''Version''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x''' +
+    #2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: ''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ok',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''8.1'', ''6.3.9600'', ''SP0'', '''')'#2'''6.3.9600'''#2'''x86'''#2'''x86'''#2'ok',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: ''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ok',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''ia64'''#2'(''11'', ''10.0.26100'', ''SP'', ''Multiprocessor Free'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2''''''#2'''x86'''#2'''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''11'', ''10.0.22631'', ''SP1'', '''')'#2'(''11'', ''10.0.22631'', ''SP1'', '''')'#2'(''11'', ''10.0.22631'', ''SP1'', '''')'#2'ok',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''x86'''#2'''32bit'''#2'('''', '''', ''SP'', '''')'#2'ERR KeyError ''Manufacturer'''#2'''x86''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''Windows'', ''host'', '''', ''32bit'', ''ARM64'', ''Intel64 Family 6 Model 85, GenuineIntel'')'#2'('''', ''1.2.3'', ''SP9'', ''pt'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ER' +
+    'R ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ER' +
+    'R ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''10.0.20348'''#2'(''10'', ''10.0.20348'', ''SP'', ''Multiprocessor Free'')'#2'ERR KeyError ''Manufacturer''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''2022Server'', ''10.0.22631'', ''SP1'', ''a=b'')'#2'''x86''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''32bit'''#2'''Windows'''#2''''''#2'(''Windows'', ''host'', '''', ''32bit'', ''x86'', ''b, c'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''ServicePackMajorVersion'''#2'ok'#2'ERR KeyError ''ServicePackMajorVersion'''#2'ok',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: ''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''Windows'', ''host'', ''8.1'', ''6.3.9600'', ''ARM'', ''b, c'')'#2'(''8.1'', ''6.3.9600'', ''SP0.3'', '''')'#2'(''8.1'', ''6.3.9600'', ''SP0.3'', '''')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''Version'''#2'ERR KeyError ''Version''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x''' +
+    #2'ERR ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''Windows'', ''host'', ''7'', ''6.1.7601'', ''x86'', ''ARMv8 (64-bit), Q=R'')'#2'''x86'''#2'''x86''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''Windows'', ''host'', '''', ''32bit'', ''x86'', ''Intel64 Family 6 Model 85, GenuineIntel'')'#2'(''r'', ''4.0'', ''SP1.3'', ''Multiprocessor Free'')'#2''''''#2'('''', ''4.0'', ''SP1.3'', ''Multiprocessor Free'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''ARMv8 (64-bit), Q=R'''#2'(''Windows'', ''host'', ''2025Server'', ''10.0.26100'', ''ARM64'', ''ARMv8 (64-bit), Q=R'')'#2'''2025Server'''#2'(''Windows'', ''host'', ''2025Server'', ''10.0.26100'', ''ARM64'', ''ARM' +
+    'v8 (64-bit), Q=R'')'#2'''ARM64''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''Windows-2022Server-10.0.22631-SP0'''#2'''b, c'''#2'(''2022Server'', ''10.0.22631'', ''SP0'', ''Multiprocessor Free'')'#2'(''2022Server'', ''10.0.22631'', ''SP0'', ''Multiprocessor Free'')'#2'ok',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''Windows'', ''host'', ''11'', ''10.0.26100'', ''ia64'', ''ARMv8 (64-bit), Q=R'')'#2'''ia64'''#2'ok'#2'(''11'', ''10.0.26100'', ''SP0'', '''')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''32bit'''#2'''32bit''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'('''', ''4.0'', ''SP1'', '''')'#2'''32bit'''#2'''32bit''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''Manufacturer'''#2'(''11'', ''10.0.22631'', ''SP'', ''Multiprocessor Free'')'#2'ERR KeyError ''Manufacturer'''#2'(''11'', ''10.0.22631'', ''SP'', ''Multiprocessor Free'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: ''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''2022Server'''#2'''2022Server'''#2'''10.0.22631''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ERR ValueError invalid literal for int() with base 10: ''x'''#2'ER' +
+    'R ValueError invalid literal for int() with base 10: ''x''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ok',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''6.3.9600'''#2'(''Windows'', ''host'', ''8.1'', ''6.3.9600'', ''ARM64'', ''Intel64 Family 6 Model 85, GenuineIntel'')'#2'(''8.1'', ''6.3.9600'', ''SP0.3'', '''')'#2'ok'#2'(''Windows'', ''host'', ''8.1'', ''6.3.9600'', ''ARM6' +
+    '4'', ''Intel64 Family 6 Model 85, GenuineIntel'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''Windows-8.1'''#2'''8.1'''#2'''b, c''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: ''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''32bit'''#2'(''Windows'', ''host'', '''', ''32bit'', ''ARM64'', ''ARMv8 (64-bit), Q=R'')'#2''''''#2'ok'#2'''ARMv8 (64-bit), Q=R''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2''''''#2'ok'#2'''Intel64 Family 6 Model 85, GenuineIntel'''#2'''Intel64 Family 6 Model 85, GenuineIntel''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''Windows-2012ServerR2'''#2'(''2012ServerR2'', ''6.3.9600'', ''SP1'', ''Multiprocessor Free'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''10'', ''10.0.20348'', ''SP1'', '''')'#2'(''Windows'', ''host'', ''10'', ''10.0.20348'', ''x86'', ''ARMv8 (64-bit), Q=R'')'#2'(''Windows'', ''host'', ''10'', ''10.0.20348'', ''x86'', ''ARMv8 (64-bit), Q=R'')'#2'(''Windo' +
+    'ws'', ''host'', ''10'', ''10.0.20348'', ''x86'', ''ARMv8 (64-bit), Q=R'')'#2'(''10'', ''10.0.20348'', ''SP1'', '''')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''x86'''#2'ok'#2'''Windows-32bit-SP1''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''AMD64'''#2'''Windows-7''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''6.1.7601'''#2'''ARMv8 (64-bit), Q=R'''#2'(''7'', ''6.1.7601'', ''SP2'', ''pt'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError invalid literal for int() with base 10: '''''#2'ERR ValueError invalid literal for int() with base 10: ''''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''x86'''#2'''Intel64 Family'''#2'(''8.1'', ''6.3.9600'', ''SP0'', ''Multiprocessor Free'')'#2'''8.1'''#2'''Windows-8.1-6.3.9600-SP0''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'('''', '''', '''', ''pt'')'#2'ok',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''Windows'', ''host'', '''', ''32bit'', ''x86'', ''Intel64 Family'')'#2'''x86'''#2'('''', ''4.0'', ''SP1'', '''')'#2'(''r'', ''4.0'', ''SP1'', '''')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''11'''#2'''11'''#2'ERR KeyError ''Manufacturer'''#2'ERR KeyError ''Manufacturer''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''10.0.20348'''#2''''''#2'''2022Server''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''ProductType'''#2'ERR KeyError ''ProductType'''#2'ERR KeyError ''ProductType''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''Manufacturer''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2''''''#2'(''11'', ''10.0.22631'', ''SP0'', '''')'#2'''11''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'('''', '''', ''SP1'', ''Multiprocessor Free'')'#2'ERR KeyError ''Manufacturer'''#2'ok'#2'(''r'', '''', ''SP1'', ''Multiprocessor Free'')',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''Intel64 Family 6 Model 85, GenuineIntel'''#2'''5.1.2600''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'''x86'''#2'''32bit'''#2'(''r'', ''4.0'', ''SP0'', '''')'#2'''32bit''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR KeyError ''Manufacturer'''#2'(''XP'', ''5.1.2600'', ''SP0'', '''')'#2'ok',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'(''r'', '''', ''SP'', ''a=b'')'#2'''ARMv8 (64-bit), Q=R'''#2'''ARMv8 (64-bit), Q=R'''#2'''32bit'''#2'(''r'', '''', ''SP'', ''a=b'')');

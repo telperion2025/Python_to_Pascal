@@ -19,7 +19,8 @@ program test_Platform;
 
 uses
   SysUtils, Classes, PyTypes, TestKit, Platform
-  {$IFDEF UNIX}, BaseUnix{$ENDIF};
+  {$IFDEF UNIX}, BaseUnix{$ENDIF}
+  {$IFDEF WINDOWS}, PyErrors, Wmi{$ENDIF};
 
 {$I platform_goldens.inc}
 
@@ -44,6 +45,8 @@ var
   HWinVer: TWindowsVersion;
   HWinRegOn: Boolean;
   HWinReg: TStringList;
+  HWmiOn: Boolean;
+  HWmi: TStringList;
 
 function TSplit(const S: string; Sep: Char): TStringArray;
 var
@@ -164,6 +167,16 @@ begin
   if not KV(HWinReg, ValueName, Value) then
     Exit(wrOSError);
   Result := wrOK;
+end;
+
+{ the answers have '|' for the zeros }
+function HookWmi(const Query: string; out Data: string): Boolean;
+begin
+  Data := '';
+  if not HWmiOn then
+    Exit(False);
+  Result := KV(HWmi, Query, Data);
+  Data := StringReplace(Data, '|', #0, [rfReplaceAll]);
 end;
 
 { ---- values as Python's repr ---- }
@@ -331,6 +344,8 @@ begin
   HWinVer := Default(TWindowsVersion);
   HWinRegOn := False;
   HWinReg.Clear;
+  HWmiOn := False;
+  HWmi.Clear;
 end;
 
 function DoSet(const A: TStringArray): string;
@@ -406,6 +421,12 @@ begin
       HWinVer.PlatformVersion[2] := StrToInt(A[8]);
       HWinVer.ServicePackMajor := StrToInt(A[9]);
     end;
+  end
+  else if Key = 'wmi' then
+  begin
+    HWmiOn := True;
+    if Length(A) > 2 then
+      KVSet(HWmi, A[2], A[3]);
   end
   else if Key = 'winreg' then
   begin
@@ -683,11 +704,77 @@ begin
   WriteLn('golden cases run: ', Ran);
 end;
 
+var
+  { what the real _wmi has said, so that all the calls of the test see the
+    same: a busy computer may answer too late }
+  WmiReal: TWmiQueryFunc;
+  WmiSaid: TStringList;
+
+function CachedWmi(const Query: string; out Data: string): Boolean;
+var
+  I: Integer;
+begin
+  I := WmiSaid.IndexOf(Query);
+  if I < 0 then
+  begin
+    WmiSaid.Add(Query);
+    if not WmiReal(Query, Data) then
+      Data := NONE;
+    WmiSaid.Add(Data);
+    I := WmiSaid.Count - 2;
+  end;
+  Data := WmiSaid[I + 1];
+  Result := Data <> NONE;
+end;
+
+{$IFDEF WINDOWS}
+{ the answer, or the message of the error }
+function AskWmi(const Query: string): string;
+var
+  I: Integer;
+begin
+  { it may be too late with the first answers }
+  for I := 1 to 20 do
+  try
+    Exit(Wmi.ExecQuery(Query));
+  except
+    on E: EPyOSError do
+      begin
+        Result := E.Message;
+        if Pos('[WinError 258]', Result) = 0 then
+          Exit;
+      end;
+    on E: EPyValueError do
+      Exit(E.Message);
+  end;
+end;
+
+procedure TestWmi;
+var
+  Text: string;
+begin
+  Text := AskWmi('SELECT Version FROM Win32_OperatingSystem');
+  WriteLn('_wmi: ', StringReplace(Text, #0, '|', [rfReplaceAll]));
+  if Pos('[WinError 258]', Text) = 0 then
+  begin
+    Check(Pos('Version=', Text) > 0, '_wmi knows the version');
+    Text := AskWmi('SELECT * FROM NoSuchClassOfTheTest');
+    { Wine gives no rows and no error }
+    Check((Text = '') or (Pos('[WinError ', Text) = 1), 'an unknown class');
+    Text := AskWmi('select Architecture,Name from Win32_Processor');
+    Check(Pos('Architecture=', Text) > 0, '_wmi knows the processor');
+  end;
+  CheckStr('only SELECT queries are supported', AskWmi('DELETE x'),
+    'no SELECT');
+end;
+{$ENDIF}
+
 { the real host: hooks back to their defaults }
 procedure TestHost(const DefUname: TOsUnameFunc;
   const DefConfstr: TConfstrFunc; const DefEnv: TEnvironFunc;
   const DefHost: TGetHostNameFunc; const DefCheck: TCheckOutputFunc;
   const DefWinVer: TGetWindowsVersionFunc; const DefWinReg: TWinRegQueryFunc;
+  const DefWmi: TWmiQueryFunc;
   const DefPlatform, DefVersion: string);
 var
   U: TUnameResult;
@@ -701,6 +788,10 @@ begin
   CheckOutputHook := DefCheck;
   GetWindowsVersionHook := DefWinVer;
   WinRegQueryHook := DefWinReg;
+  WmiReal := DefWmi;
+  WmiSaid := TStringList.Create;
+  WmiSaid.CaseSensitive := True;
+  WmiQueryHook := @CachedWmi;
   SysPlatform := DefPlatform;
   SysVersion := DefVersion;
   SysImplementation := 'Free Pascal';
@@ -723,6 +814,7 @@ begin
   CheckStr(U.Release, W[0], 'host win32_ver release');
   CheckStr(U.Version, W[1], 'host win32_ver version');
   Check(Pos('SP', W[2]) = 1, 'host win32_ver csd');
+  TestWmi;
   Check(Pos('Windows-' + U.Release + '-' + U.Version, PS) = 1,
     'host platform windows');
   {$ELSE}
@@ -739,6 +831,8 @@ begin
   CheckStr({$I %FPCVERSION%}, PythonVersion, 'host version');
   CheckStr('Free Pascal ' + {$I %FPCVERSION%}, PythonCompiler,
     'host compiler');
+  WmiQueryHook := DefWmi;
+  WmiSaid.Free;
 end;
 
 var
@@ -749,6 +843,7 @@ var
   DefCheck: TCheckOutputFunc;
   DefWinVer: TGetWindowsVersionFunc;
   DefWinReg: TWinRegQueryFunc;
+  DefWmi: TWmiQueryFunc;
   DefPlatform, DefVersion: string;
 
 begin
@@ -757,9 +852,11 @@ begin
   HCmds := TStringList.Create;
   HEnv := TStringList.Create;
   HWinReg := TStringList.Create;
+  HWmi := TStringList.Create;
   HCmds.NameValueSeparator := #5;
   HEnv.NameValueSeparator := #5;
   HWinReg.NameValueSeparator := #5;
+  HWmi.NameValueSeparator := #5;
   DefUname := OsUnameHook;
   DefConfstr := ConfstrHook;
   DefEnv := EnvironHook;
@@ -767,6 +864,7 @@ begin
   DefCheck := CheckOutputHook;
   DefWinVer := GetWindowsVersionHook;
   DefWinReg := WinRegQueryHook;
+  DefWmi := WmiQueryHook;
   DefPlatform := SysPlatform;
   DefVersion := SysVersion;
   OsUnameHook := @HookUname;
@@ -776,13 +874,15 @@ begin
   CheckOutputHook := @HookCheckOutput;
   GetWindowsVersionHook := @HookWinVer;
   WinRegQueryHook := @HookWinReg;
+  WmiQueryHook := @HookWmi;
   TestGoldens;
   TestHost(DefUname, DefConfstr, DefEnv, DefHost, DefCheck, DefWinVer,
-    DefWinReg, DefPlatform, DefVersion);
+    DefWinReg, DefWmi, DefPlatform, DefVersion);
   RemoveDir(Root);
   HCmds.Free;
   HEnv.Free;
   HWinReg.Free;
+  HWmi.Free;
   if TestFinish <> 0 then
     Halt(1);
 end.

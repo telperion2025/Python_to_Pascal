@@ -1778,6 +1778,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   AixSupport, ArgParseFiles (FileType) and CodePages (mbcs and oem). The
   files of tempfile are those of PyIO.
 
+- **codecs, os, subprocess and platform** (2026-12-27), against CPython
+  3.12.13: complete now; code keeps sys.last_exc and knows the limit of
+  nested blocks. New are the units CodecStreams (the streams of codecs),
+  OsNt (what os has on Windows only) and Wmi. OsPosix has posix_spawn.
+
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

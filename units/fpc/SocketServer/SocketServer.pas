@@ -322,7 +322,7 @@ type
 implementation
 
 uses
-  Selectors, Traceback;
+  Selectors, Traceback{$IFDEF UNIX}, Os{$ENDIF};
 
 type
   { poll/select have the advantage of not requiring any extra file
@@ -892,10 +892,7 @@ begin
   { what is in the buffers must not be written twice }
   Flush(Output);
   Flush(ErrOutput);
-  Pid := FpFork;
-  if Pid < 0 then
-    { no new process: report the error }
-    raise EPyOSError.CreateErrno(FpGetErrno, SysErrorMessage(FpGetErrno));
+  Pid := Os.OsFork;
   if Pid > 0 then
   begin
     { Parent process }

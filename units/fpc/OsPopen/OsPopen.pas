@@ -1,11 +1,12 @@
 unit OsPopen;
 
-{ OsPopen - popen and fdopen of Python's os module: a pipe to or from a shell
-  command, and a file object for an open descriptor.
+{ OsPopen - popen, fdopen and device_encoding of Python's os module: a pipe to
+  or from a shell command, a file object for an open descriptor, and the
+  encoding of a terminal.
 
-  Translated from CPython 3.12.13 Lib/os.py (popen, _wrap_close, fdopen). See
-  NOTICE.md for attribution and the change summary (PSF-2.0; full license
-  text in LICENSE-PSF.txt).
+  Translated from CPython 3.12.13 Lib/os.py (popen, _wrap_close, fdopen) and
+  Python/fileutils.c (_Py_device_encoding). See NOTICE.md for attribution and
+  the change summary (PSF-2.0; full license text in LICENSE-PSF.txt).
 
   They are apart from the unit Os because they need Subprocess and PyIO, and
   Subprocess needs Os.
@@ -63,10 +64,14 @@ function FdOpen(Fd: PtrInt; const Mode: string = 'r';
   const Errors: string = ''; const Newline: string = NewlineNone;
   CloseFd: Boolean = True): TIOBase;
 
+{ device_encoding(fd): the encoding of the terminal behind a descriptor, and
+  '' (None) when it is no terminal }
+function DeviceEncoding(Fd: Integer): string;
+
 implementation
 
 uses
-  {$IFDEF WINDOWS}Windows, Os,{$ENDIF} StringX;
+  {$IFDEF WINDOWS}Windows,{$ELSE}Locale,{$ENDIF} Os, StringX;
 
 {$IFDEF WINDOWS}
 function crt_get_osfhandle(Fd: Integer): PtrInt; cdecl;
@@ -194,6 +199,30 @@ begin
   {$ELSE}
   Result := PyIO.IoOpenFd(Fd, Mode, Buffering, Encoding, Errors, Newline,
     CloseFd);
+  {$ENDIF}
+end;
+
+{ _Py_device_encoding }
+function DeviceEncoding(Fd: Integer): string;
+{$IFDEF WINDOWS}
+var
+  Page: UINT;
+{$ENDIF}
+begin
+  Result := '';
+  if not Os.OsIsatty(Fd) then
+    Exit;
+  {$IFDEF WINDOWS}
+  Page := 0;
+  if Fd = 0 then
+    Page := GetConsoleCP
+  else if (Fd = 1) or (Fd = 2) then
+    Page := GetConsoleOutputCP;
+  { 0 when the program has no console }
+  if Page <> 0 then
+    Result := 'cp' + IntToStr(Page);
+  {$ELSE}
+  Result := Locale.GetEncoding;
   {$ENDIF}
 end;
 

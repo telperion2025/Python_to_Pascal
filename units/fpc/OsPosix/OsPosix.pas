@@ -20,10 +20,10 @@ unit OsPosix;
       major, minor, makedev, statvfs, fstatvfs, the four functions of the
       extended attributes, lockf, posix_fallocate, posix_fadvise, fdatasync,
       sync, sendfile, splice, readv, writev, preadv, pwritev, pipe2,
-      memfd_create, eventfd, eventfd_read and eventfd_write.
+      copy_file_range, getrandom, memfd_create, eventfd, eventfd_read and eventfd_write.
     - terminals: get_terminal_size, ttyname, ctermid, openpty, login_tty,
       forkpty, tcgetpgrp and tcsetpgrp.
-    - processes: the process groups and sessions, killpg, nice, getpriority,
+    - processes: posix_spawn, posix_spawnp, the process groups and sessions, killpg, nice, getpriority,
       setpriority, the user and group ids, getgrouplist, initgroups,
       setgroups, getlogin, wait3, wait4, waitid, WCOREDUMP, WIFCONTINUED,
       pidfd_open, unshare, setns and abort.
@@ -43,8 +43,10 @@ unit OsPosix;
       priority. None from confstr and waitid is False from the function.
     - chmod has no follow_symlinks=False, which Linux does not support, and
       Python raises NotImplementedError for it.
-    - Not here: posix_spawn, posix_spawnp (Subprocess starts programs),
-      getrandom, copy_file_range and the sets of supported functions.
+    - The keyword arguments of posix_spawn are the record TSpawnOptions,
+      and the tuples of file_actions are made by SpawnOpen, SpawnClose and
+      SpawnDup2.
+    - The sets of functions that take a dir_fd and so on are lists of names.
     - The numbers of the constants are those of Linux. }
 
 {$mode objfpc}{$H+}
@@ -141,6 +143,53 @@ const
   MFD_CLOEXEC = 1;
   MFD_ALLOW_SEALING = 2;
   MFD_HUGETLB = 4;
+  { the sizes of the pages that MFD_HUGETLB asks for }
+  MFD_HUGE_SHIFT = 26;
+  MFD_HUGE_MASK = 63;
+  MFD_HUGE_64KB = 16 shl MFD_HUGE_SHIFT;
+  MFD_HUGE_512KB = 19 shl MFD_HUGE_SHIFT;
+  MFD_HUGE_1MB = 20 shl MFD_HUGE_SHIFT;
+  MFD_HUGE_2MB = 21 shl MFD_HUGE_SHIFT;
+  MFD_HUGE_8MB = 23 shl MFD_HUGE_SHIFT;
+  MFD_HUGE_16MB = 24 shl MFD_HUGE_SHIFT;
+  MFD_HUGE_32MB = 25 shl MFD_HUGE_SHIFT;
+  MFD_HUGE_256MB = 28 shl MFD_HUGE_SHIFT;
+  MFD_HUGE_512MB = 29 shl MFD_HUGE_SHIFT;
+  MFD_HUGE_1GB = 30 shl MFD_HUGE_SHIFT;
+  MFD_HUGE_2GB = LongWord(31) shl MFD_HUGE_SHIFT;
+  MFD_HUGE_16GB = LongWord(34) shl MFD_HUGE_SHIFT;
+
+  { for getrandom }
+  GRND_NONBLOCK = 1;
+  GRND_RANDOM = 2;
+
+  { the kinds of a file action of posix_spawn }
+  POSIX_SPAWN_OPEN = 0;
+  POSIX_SPAWN_CLOSE = 1;
+  POSIX_SPAWN_DUP2 = 2;
+
+  { for libraries that are loaded while the program runs }
+  RTLD_LOCAL = 0;
+  RTLD_LAZY = 1;
+  RTLD_NOW = 2;
+  RTLD_NOLOAD = 4;
+  RTLD_DEEPBIND = 8;
+  RTLD_GLOBAL = $100;
+  RTLD_NODELETE = $1000;
+
+  NGROUPS_MAX = 65536;
+  TMP_MAX = 238328;
+
+  { os.supports_dir_fd and its kin }
+  SUPPORTS_DIR_FD: array[0..14] of string = ('access', 'chmod', 'chown',
+    'link', 'mkdir', 'mkfifo', 'mknod', 'open', 'readlink', 'rename',
+    'rmdir', 'stat', 'symlink', 'unlink', 'utime');
+  SUPPORTS_EFFECTIVE_IDS: array[0..0] of string = ('access');
+  SUPPORTS_FD: array[0..10] of string = ('chdir', 'chmod', 'chown',
+    'execve', 'listdir', 'pathconf', 'scandir', 'stat', 'statvfs',
+    'truncate', 'utime');
+  SUPPORTS_FOLLOW_SYMLINKS: array[0..4] of string = ('access', 'chown',
+    'link', 'stat', 'utime');
 
   { for getpriority and setpriority }
   PRIO_PROCESS = 0;
@@ -185,6 +234,32 @@ const
   CLONE_NEWUSER = $10000000;
   CLONE_NEWPID = $20000000;
   CLONE_NEWNET = $40000000;
+
+const
+  { None for an offset }
+  cNoOffset = Low(Int64);
+
+type
+  { a tuple in the file_actions of posix_spawn }
+  TSpawnFileAction = record
+    Kind: Integer;
+    Fd, NewFd: Integer;
+    Path: string;
+    Flags, Mode: Integer;
+  end;
+
+  { the keyword arguments of posix_spawn }
+  TSpawnOptions = record
+    FileActions: array of TSpawnFileAction;
+    HasSetPGroup: Boolean;
+    SetPGroup: Integer;
+    ResetIds, SetSid: Boolean;
+    HasSetSigMask, HasSetSigDef: Boolean;
+    SetSigMask, SetSigDef: TIntArray;
+    { scheduler=(policy, sched_param(priority)); the policy may be None }
+    HasScheduler, HasSchedPolicy: Boolean;
+    SchedPolicy, SchedPriority: Integer;
+  end;
 
 type
   { os.terminal_size }
@@ -374,6 +449,11 @@ function PReadV(Fd: Integer; const Buffers: array of TByteArray;
 function PWriteV(Fd: Integer; const Buffers: array of TByteArray;
   Offset: Int64): Int64;
 procedure Pipe2(out ReadFd, WriteFd: Integer; Flags: Integer);
+{ an offset of cNoOffset is None: go on where the file stands }
+function CopyFileRange(Src, Dst: Integer; Count: Int64;
+  OffsetSrc: Int64 = cNoOffset; OffsetDst: Int64 = cNoOffset): Int64;
+{ at most Size bytes }
+function GetRandom(Size: Int64; Flags: LongWord = 0): TByteArray;
 { a file that has no name in any directory }
 function MemfdCreate(const Name: string; Flags: LongWord = MFD_CLOEXEC):
   Integer;
@@ -397,6 +477,25 @@ procedure TcSetPgrp(Fd, PGid: Integer);
 
 { ---- processes ---- }
 
+{ the tuples in file_actions }
+function SpawnOpen(Fd: Integer; const Path: string;
+  Flags, Mode: Integer): TSpawnFileAction;
+function SpawnClose(Fd: Integer): TSpawnFileAction;
+function SpawnDup2(Fd, NewFd: Integer): TSpawnFileAction;
+{ no file actions, and nothing changed }
+function SpawnOptions: TSpawnOptions;
+{ start a program; gives the number of the process }
+function PosixSpawn(const Path: string; const Args: array of string;
+  const EnvKeys, EnvValues: array of string;
+  const Options: TSpawnOptions): Integer; overload;
+function PosixSpawn(const Path: string; const Args: array of string;
+  const EnvKeys, EnvValues: array of string): Integer; overload;
+{ the same, but the program is looked for in PATH }
+function PosixSpawnP(const Path: string; const Args: array of string;
+  const EnvKeys, EnvValues: array of string;
+  const Options: TSpawnOptions): Integer; overload;
+function PosixSpawnP(const Path: string; const Args: array of string;
+  const EnvKeys, EnvValues: array of string): Integer; overload;
 function GetPGid(Pid: Integer): Integer;
 function GetPGrp: Integer;
 procedure SetPGid(Pid, PGrp: Integer);
@@ -558,13 +657,19 @@ const
   DT_REG = 8;
   DT_LNK = 10;
 {$IFDEF CPUAARCH64}
+  NR_GETRANDOM = 278;
+  NR_COPY_FILE_RANGE = 285;
   NR_MKNODAT = 33;
   NR_MEMFD_CREATE = 279;
 {$ELSE}
   {$IFDEF CPUI386}
+  NR_GETRANDOM = 355;
+  NR_COPY_FILE_RANGE = 377;
   NR_MKNODAT = 297;
   NR_MEMFD_CREATE = 356;
   {$ELSE}
+  NR_GETRANDOM = 318;
+  NR_COPY_FILE_RANGE = 326;
   NR_MKNODAT = 259;
   NR_MEMFD_CREATE = 319;
   {$ENDIF}
@@ -743,6 +848,41 @@ function c_sched_getaffinity(Pid: cint; Size: size_t; Mask: Pointer): cint;
   cdecl; external 'c' name 'sched_getaffinity';
 function c_sched_setaffinity(Pid: cint; Size: size_t; Mask: Pointer): cint;
   cdecl; external 'c' name 'sched_setaffinity';
+function c_posix_spawn(out Pid: cint; Path: PChar; Actions, Attr: Pointer;
+  Argv, Envp: PPChar): cint; cdecl; external 'c' name 'posix_spawn';
+function c_posix_spawnp(out Pid: cint; Path: PChar; Actions, Attr: Pointer;
+  Argv, Envp: PPChar): cint; cdecl; external 'c' name 'posix_spawnp';
+function c_actions_init(Actions: Pointer): cint; cdecl;
+  external 'c' name 'posix_spawn_file_actions_init';
+function c_actions_destroy(Actions: Pointer): cint; cdecl;
+  external 'c' name 'posix_spawn_file_actions_destroy';
+function c_actions_addopen(Actions: Pointer; Fd: cint; Path: PChar;
+  Flags: cint; Mode: cuint): cint; cdecl;
+  external 'c' name 'posix_spawn_file_actions_addopen';
+function c_actions_addclose(Actions: Pointer; Fd: cint): cint; cdecl;
+  external 'c' name 'posix_spawn_file_actions_addclose';
+function c_actions_adddup2(Actions: Pointer; Fd, NewFd: cint): cint; cdecl;
+  external 'c' name 'posix_spawn_file_actions_adddup2';
+function c_attr_init(Attr: Pointer): cint; cdecl;
+  external 'c' name 'posix_spawnattr_init';
+function c_attr_destroy(Attr: Pointer): cint; cdecl;
+  external 'c' name 'posix_spawnattr_destroy';
+function c_attr_setflags(Attr: Pointer; Flags: csshort): cint; cdecl;
+  external 'c' name 'posix_spawnattr_setflags';
+function c_attr_setpgroup(Attr: Pointer; PGroup: cint): cint; cdecl;
+  external 'c' name 'posix_spawnattr_setpgroup';
+function c_attr_setsigmask(Attr, SigSet: Pointer): cint; cdecl;
+  external 'c' name 'posix_spawnattr_setsigmask';
+function c_attr_setsigdefault(Attr, SigSet: Pointer): cint; cdecl;
+  external 'c' name 'posix_spawnattr_setsigdefault';
+function c_attr_setschedpolicy(Attr: Pointer; Policy: cint): cint; cdecl;
+  external 'c' name 'posix_spawnattr_setschedpolicy';
+function c_attr_setschedparam(Attr: Pointer; var Param: cint): cint; cdecl;
+  external 'c' name 'posix_spawnattr_setschedparam';
+function c_sigemptyset(SigSet: Pointer): cint; cdecl;
+  external 'c' name 'sigemptyset';
+function c_sigaddset(SigSet: Pointer; Sig: cint): cint; cdecl;
+  external 'c' name 'sigaddset';
 function c_sysconf(Name: cint): clong; cdecl; external 'c' name 'sysconf';
 function c_confstr(Name: cint; Buf: PChar; Size: size_t): size_t; cdecl;
   external 'c' name 'confstr';
@@ -1869,6 +2009,44 @@ begin
   WriteFd := Fds[1];
 end;
 
+function CopyFileRange(Src, Dst: Integer; Count, OffsetSrc,
+  OffsetDst: Int64): Int64;
+var
+  PSrc, PDst: PInt64;
+begin
+  if Count < 0 then
+    { DOWNPORT: raise -> error code }
+    raise EPyValueError.Create('negative value for ''count'' not allowed');
+  PSrc := nil;
+  PDst := nil;
+  if OffsetSrc <> cNoOffset then
+    PSrc := @OffsetSrc;
+  if OffsetDst <> cNoOffset then
+    PDst := @OffsetDst;
+  repeat
+    Result := c_syscall(NR_COPY_FILE_RANGE, Src, clong(PtrInt(PSrc)), Dst,
+      clong(PtrInt(PDst)), clong(Count), clong(0));
+  until not Interrupted(Result);
+  CheckPosix(Result);
+end;
+
+function GetRandom(Size: Int64; Flags: LongWord): TByteArray;
+var
+  N: Int64;
+begin
+  Result := nil;
+  if Size < 0 then
+    { DOWNPORT: raise -> error code }
+    raise PyErrors.PyOSError(C_EINVAL);
+  SetLength(Result, Size);
+  repeat
+    N := c_syscall(NR_GETRANDOM, clong(PtrInt(Pointer(Result))),
+      clong(Size), clong(Flags), 0);
+  until not Interrupted(N);
+  CheckPosix(N);
+  SetLength(Result, N);
+end;
+
 function MemfdCreate(const Name: string; Flags: LongWord): Integer;
 begin
   CheckPath(Name);
@@ -1998,6 +2176,247 @@ begin
 end;
 
 { ---- processes ---- }
+
+type
+  { the objects of the C library, with room to spare }
+  TSpawnBuffer = array[0..127] of QWord;
+  TSigSetBuffer = array[0..15] of QWord;
+
+const
+  SPAWN_RESETIDS = 1;
+  SPAWN_SETPGROUP = 2;
+  SPAWN_SETSIGDEF = 4;
+  SPAWN_SETSIGMASK = 8;
+  SPAWN_SETSCHEDPARAM = $10;
+  SPAWN_SETSCHEDULER = $20;
+  SPAWN_SETSID = $80;
+  PY_NSIG = 65;
+
+function SpawnOpen(Fd: Integer; const Path: string;
+  Flags, Mode: Integer): TSpawnFileAction;
+begin
+  Result.Kind := POSIX_SPAWN_OPEN;
+  Result.Fd := Fd;
+  Result.NewFd := -1;
+  Result.Path := Path;
+  Result.Flags := Flags;
+  Result.Mode := Mode;
+end;
+
+function SpawnClose(Fd: Integer): TSpawnFileAction;
+begin
+  Result := SpawnOpen(Fd, '', 0, 0);
+  Result.Kind := POSIX_SPAWN_CLOSE;
+end;
+
+function SpawnDup2(Fd, NewFd: Integer): TSpawnFileAction;
+begin
+  Result := SpawnOpen(Fd, '', 0, 0);
+  Result.Kind := POSIX_SPAWN_DUP2;
+  Result.NewFd := NewFd;
+end;
+
+function SpawnOptions: TSpawnOptions;
+begin
+  Result := Default(TSpawnOptions);
+end;
+
+{ a function that gives the number of its error }
+procedure CheckCode(Code: cint);
+begin
+  if Code <> 0 then
+    { DOWNPORT: raise -> error code }
+    raise PyErrors.PyOSError(Code);
+end;
+
+{ _Py_Sigset_Converter }
+procedure SigSetOf(const Signals: array of Integer; out S: TSigSetBuffer);
+var
+  Sig: Integer;
+begin
+  S := Default(TSigSetBuffer);
+  c_sigemptyset(@S);
+  for Sig in Signals do
+  begin
+    if (Sig <= 0) or (Sig >= PY_NSIG) then
+      { DOWNPORT: raise -> error code }
+      raise EPyValueError.CreateFmt(
+        'signal number %d out of range [1; %d]', [Sig, PY_NSIG - 1]);
+    { Python only warns about the signals that the C library keeps }
+    c_sigaddset(@S, Sig);
+  end;
+end;
+
+{ parse_file_actions }
+procedure FillActions(const List: array of TSpawnFileAction;
+  Actions: Pointer);
+var
+  I: Integer;
+begin
+  for I := 0 to High(List) do
+    case List[I].Kind of
+      POSIX_SPAWN_OPEN:
+        begin
+          CheckPath(List[I].Path);
+          CheckCode(c_actions_addopen(Actions, List[I].Fd,
+            PChar(List[I].Path), List[I].Flags, List[I].Mode));
+        end;
+      POSIX_SPAWN_CLOSE:
+        CheckCode(c_actions_addclose(Actions, List[I].Fd));
+      POSIX_SPAWN_DUP2:
+        CheckCode(c_actions_adddup2(Actions, List[I].Fd, List[I].NewFd));
+    else
+      { DOWNPORT: raise -> error code }
+      raise EPyTypeError.Create('Unknown file_actions identifier');
+    end;
+end;
+
+{ parse_posix_spawn_flags }
+procedure FillAttr(const O: TSpawnOptions; Attr: Pointer);
+var
+  Flags: Integer;
+  S: TSigSetBuffer;
+  Priority: cint;
+begin
+  Flags := 0;
+  if O.HasSetPGroup then
+  begin
+    CheckCode(c_attr_setpgroup(Attr, O.SetPGroup));
+    Flags := Flags or SPAWN_SETPGROUP;
+  end;
+  if O.ResetIds then
+    Flags := Flags or SPAWN_RESETIDS;
+  if O.SetSid then
+    Flags := Flags or SPAWN_SETSID;
+  if O.HasSetSigMask then
+  begin
+    SigSetOf(O.SetSigMask, S);
+    CheckCode(c_attr_setsigmask(Attr, @S));
+    Flags := Flags or SPAWN_SETSIGMASK;
+  end;
+  if O.HasSetSigDef then
+  begin
+    SigSetOf(O.SetSigDef, S);
+    CheckCode(c_attr_setsigdefault(Attr, @S));
+    Flags := Flags or SPAWN_SETSIGDEF;
+  end;
+  if O.HasScheduler then
+  begin
+    if O.HasSchedPolicy then
+    begin
+      CheckCode(c_attr_setschedpolicy(Attr, O.SchedPolicy));
+      Flags := Flags or SPAWN_SETSCHEDULER;
+    end;
+    Priority := O.SchedPriority;
+    CheckCode(c_attr_setschedparam(Attr, Priority));
+    Flags := Flags or SPAWN_SETSCHEDPARAM;
+  end;
+  CheckCode(c_attr_setflags(Attr, Flags));
+end;
+
+{ py_posix_spawn }
+function DoSpawn(const FuncName, Path: string; Search: Boolean;
+  const Args, EnvKeys, EnvValues: array of string;
+  const Options: TSpawnOptions): Integer;
+var
+  Env: array of string;
+  Argv, Envp: array of PChar;
+  Actions, Attr: TSpawnBuffer;
+  PActions: Pointer;
+  I: Integer;
+  Pid, Code: cint;
+begin
+  CheckPath(Path, FuncName);
+  if Length(Args) = 0 then
+    { DOWNPORT: raise -> error code }
+    raise EPyValueError.Create(FuncName + ': argv must not be empty');
+  Argv := nil;
+  SetLength(Argv, Length(Args) + 1);
+  for I := 0 to High(Args) do
+  begin
+    CheckPath(Args[I]);
+    Argv[I] := PChar(Args[I]);
+  end;
+  if Args[0] = '' then
+    { DOWNPORT: raise -> error code }
+    raise EPyValueError.Create(FuncName +
+      ': argv first element cannot be empty');
+  Env := nil;
+  Envp := nil;
+  SetLength(Env, Length(EnvKeys));
+  SetLength(Envp, Length(EnvKeys) + 1);
+  for I := 0 to High(EnvKeys) do
+  begin
+    CheckPath(EnvKeys[I]);
+    CheckPath(EnvValues[I]);
+    if (EnvKeys[I] = '') or (Pos('=', EnvKeys[I], 2) > 0) then
+      { DOWNPORT: raise -> error code }
+      raise EPyValueError.Create('illegal environment variable name');
+    Env[I] := EnvKeys[I] + '=' + EnvValues[I];
+    Envp[I] := PChar(Env[I]);
+  end;
+  Actions := Default(TSpawnBuffer);
+  Attr := Default(TSpawnBuffer);
+  PActions := nil;
+  if Length(Options.FileActions) > 0 then
+  begin
+    CheckCode(c_actions_init(@Actions));
+    PActions := @Actions;
+  end;
+  try
+    if PActions <> nil then
+      FillActions(Options.FileActions, PActions);
+    CheckCode(c_attr_init(@Attr));
+    try
+      FillAttr(Options, @Attr);
+      if Search then
+        Code := c_posix_spawnp(Pid, PChar(Path), PActions, @Attr,
+          PPChar(Argv), PPChar(Envp))
+      else
+        Code := c_posix_spawn(Pid, PChar(Path), PActions, @Attr,
+          PPChar(Argv), PPChar(Envp));
+    finally
+      c_attr_destroy(@Attr);
+    end;
+  finally
+    if PActions <> nil then
+      c_actions_destroy(PActions);
+  end;
+  if Code <> 0 then
+    { DOWNPORT: raise -> error code }
+    raise PyErrors.PyOSError(Code, StringX.PythonReprStr(Path));
+  Result := Pid;
+end;
+
+function PosixSpawn(const Path: string; const Args: array of string;
+  const EnvKeys, EnvValues: array of string;
+  const Options: TSpawnOptions): Integer;
+begin
+  Result := DoSpawn('posix_spawn', Path, False, Args, EnvKeys, EnvValues,
+    Options);
+end;
+
+function PosixSpawn(const Path: string; const Args: array of string;
+  const EnvKeys, EnvValues: array of string): Integer;
+begin
+  Result := DoSpawn('posix_spawn', Path, False, Args, EnvKeys, EnvValues,
+    SpawnOptions);
+end;
+
+function PosixSpawnP(const Path: string; const Args: array of string;
+  const EnvKeys, EnvValues: array of string;
+  const Options: TSpawnOptions): Integer;
+begin
+  Result := DoSpawn('posix_spawnp', Path, True, Args, EnvKeys, EnvValues,
+    Options);
+end;
+
+function PosixSpawnP(const Path: string; const Args: array of string;
+  const EnvKeys, EnvValues: array of string): Integer;
+begin
+  Result := DoSpawn('posix_spawnp', Path, True, Args, EnvKeys, EnvValues,
+    SpawnOptions);
+end;
 
 function GetPGid(Pid: Integer): Integer;
 begin

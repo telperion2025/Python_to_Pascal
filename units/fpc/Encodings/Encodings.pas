@@ -492,9 +492,10 @@ begin
       { an ASCII byte is the same in UTF-8 }
       Result := Result + Chr(B[I])
     else if Errors = 'strict' then
-      raise ECodecsUnicodeDecodeError.Create(Format(
+      raise ECodecsUnicodeDecodeError.CreateAt(Format(
         '''ascii'' codec can''t decode byte 0x%s in position %d: ordinal not in range(128)',
-        [Hex2Lower(B[I]), I - StartPos]))
+        [Hex2Lower(B[I]), I - StartPos]),
+          I - StartPos, I - StartPos + 1)
     else if Errors = 'replace' then
       Result := Result + Utf8OfCp2($FFFD);
     { ignore: drop byte }
@@ -528,9 +529,10 @@ begin
     { extended part is decoded as strict ASCII then uppered }
     for I := 0 to High(Ext) do
       if Ext[I] >= 128 then
-        raise ECodecsUnicodeDecodeError.Create(Format(
+        raise ECodecsUnicodeDecodeError.CreateAt(Format(
           '''ascii'' codec can''t decode byte 0x%s in position %d: ordinal not in range(128)',
-          [Hex2Lower(Ext[I]), I]));
+          [Hex2Lower(Ext[I]), I]),
+          I, I + 1);
   end
   else
   begin
@@ -540,9 +542,10 @@ begin
       Ext[I - LastDelim - 1] := B[I];
     for I := 0 to High(Ext) do
       if Ext[I] >= 128 then
-        raise ECodecsUnicodeDecodeError.Create(Format(
+        raise ECodecsUnicodeDecodeError.CreateAt(Format(
           '''ascii'' codec can''t decode byte 0x%s in position %d: ordinal not in range(128)',
-          [Hex2Lower(Ext[I]), I]));
+          [Hex2Lower(Ext[I]), I]),
+          I, I + 1);
   end;
   { uppercase extended (CPython .upper() on the ASCII string) }
   for I := 0 to High(Ext) do
@@ -1015,9 +1018,10 @@ begin
     { CPython: str(label, 'ascii') raises UnicodeDecodeError }
     for I := 1 to Length(LabelText) do
       if Byte(LabelText[I]) >= 128 then
-        raise ECodecsUnicodeDecodeError.Create(Format(
+        raise ECodecsUnicodeDecodeError.CreateAt(Format(
           '''ascii'' codec can''t decode byte 0x%s in position %d: ordinal not in range(128)',
-          [Hex2Lower(Byte(LabelText[I])), I - 1]));
+          [Hex2Lower(Byte(LabelText[I])), I - 1]),
+          I - 1, I - 1 + 1);
   end;
   Result := LabelText;
 end;
