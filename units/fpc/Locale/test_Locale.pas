@@ -9,7 +9,7 @@ program test_Locale;
 
 uses
   {$IFDEF UNIX} cthreads, BaseUnix, {$ENDIF} SysUtils, PyTypes, PyErrors,
-  Json, StringX, TestKit, ServerKit, Warnings, Locale;
+  Json, StringX, TestKit, ServerKit, ContextLib, Warnings, Locale;
 
 {$I locale_goldens.inc}
 
@@ -595,6 +595,8 @@ begin
     on EDeprecationWarning do
       Check(True, 'the warning as an error');
   end;
+  { the filters from before }
+  Log.Exit(ContextLib.EmptyExcInfo);
   Log.Free;
 end;
 

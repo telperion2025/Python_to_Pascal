@@ -1597,20 +1597,41 @@ end;
 // ---- frexp / ldexp / modf / nextafter / ulp ----------------------------
 
 procedure FrexpImpl(X: Double; out Mantissa: Double; out Exponent: Integer);
+const
+  FRACTION = QWord($000FFFFFFFFFFFFF);
+  HIDDEN = QWord($0010000000000000);
 var
-  M: Extended;
-  E: LongInt;
+  Bits: QWord;
+  Field: Integer;
 begin
-  if not IsFinite(X) then
-  begin
-    Mantissa := X;
-    Exponent := 0;
+  { by the bits, as the routine of the unit Math loses the sign of the
+    smallest numbers where Extended is Double }
+  Mantissa := X;
+  Exponent := 0;
+  Move(X, Bits, SizeOf(Bits));
+  Field := Integer((Bits shr 52) and $7FF);
+  Bits := Bits and FRACTION;
+  { infinity and NaN }
+  if Field = $7FF then
     Exit;
+  if Field = 0 then
+  begin
+    { a zero of either sign }
+    if Bits = 0 then
+      Exit;
+    { a subnormal number: move its first digit to where others have it }
+    Field := 1;
+    while Bits and HIDDEN = 0 do
+    begin
+      Bits := Bits shl 1;
+      Dec(Field);
+    end;
   end;
-  { the routine of the library works with a longer number }
-  Math.Frexp(Extended(X), M, E);
-  Mantissa := Double(M);
-  Exponent := Integer(E);
+  Exponent := Field - 1022;
+  { the exponent of a number from 0.5 to below 1 }
+  Bits := (Bits and FRACTION) or (QWord(1022) shl 52);
+  Move(Bits, Mantissa, SizeOf(Mantissa));
+  Mantissa := Copysign(Mantissa, X);
 end;
 
 { Exact power of two for -512 <= E <= 512, built from bits. }
