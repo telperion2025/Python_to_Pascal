@@ -27,7 +27,7 @@ uses
   CopyReg, Csv, Curses, Dataclasses, DateTimeLocal, DateTimeTz, DateTimeX,
   Dbm, DecimalX, DiffLib, ChartData, Charts,
   ElemTree, Email, EmailAddr, Encodings, Enum, Expat, FactorAnalysis,
-  FactorModels, Factors, FileCmp,
+  FactorModels, Factors, Fdlibm, FileCmp,
   FileInput, FnMatch, Forecast, ForecastArima, ForecastEts,
   ForecastIntermittent, ForecastSeasons, ForecastTbats, ForecastTheta,
   ForecastOptim, FormatX, Fractions, Ftplib, FunctUtils, Futures,

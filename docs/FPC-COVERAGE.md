@@ -15,8 +15,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| full | 71 | repo port documents complete in-scope API |
-| subset | 66 | partial repo port; documented gaps remain |
+| full | 80 | repo port documents complete in-scope API |
+| subset | 57 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 6 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 0 | portable core possible; OS/external backend needed |
@@ -78,7 +78,7 @@ Total inventoried public module names: **212**.
 | `dataclasses` | subset | solid | Dataclasses | _process_class and helpers translated over the PyObjects model, which runs dataclasses.py's definitions: @dataclass/field/fields/is_dataclass/make_dataclass with CPython's signatures, reprs, hash table, frozen/kw_only/slots and errors; 495 CPython steps; plus the TJsonValue instance API; instances of model classes not made, per NOTICE | units/fpc + per-unit NOTICE/header |
 | `datetime` | subset | solid | DateTimeX/DateTimeTz | naive + fixed-offset (to the microsecond); C-module timedelta, fromisoformat and strptime; strftime with glibc's flags and widths; isocalendar/ctime/combine; unit DateTimeLocal: local-time timestamps, astimezone, fold; unit DateTimeTz: tzinfo subclasses of the program, timezone with a name, aware datetime and time with fold; 12800 CPython goldens; no hash and pickle | units/fpc + per-unit NOTICE/header |
 | `dbm` | subset | solid | Dbm | dbm.dumb format + whichdb/open dispatch; 900 CPython session goldens incl. file bytes; gnu/ndbm recognized only per NOTICE | units/fpc + per-unit NOTICE/header |
-| `decimal` | subset | solid | DecimalX | translation of Lib/_pydecimal.py: every Decimal and Context method, signals/flags/traps, exp/ln/log10/power, formatting; 9000 CPython goldens; typed operands per NOTICE | units/fpc + per-unit NOTICE/header |
+| `decimal` | full | solid | DecimalX | translation of Lib/_pydecimal.py: every Decimal and Context method, signals/flags/traps, exp/ln/log10/power, formatting; 9054 CPython goldens; typed operands per NOTICE | units/fpc + per-unit NOTICE/header |
 | `difflib` | full | solid | DiffLib | SequenceMatcher, get_close_matches, Differ/ndiff/restore, unified/context_diff, diff_bytes, HtmlDiff; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `dis` | out of scope | — | — | not currently targeted | curated scope |
 | `doctest` | out of scope | — | — | not currently targeted | curated scope |
@@ -120,16 +120,16 @@ Total inventoried public module names: **212**.
 | `json` | full | solid | Json/JsonTool | JSONDecoder with all hooks, JSONEncoder, load/loads/dump/dumps, bytes input, integers of any size, json.tool; 2431 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `keyword` | out of scope | — | — | not currently targeted | curated scope |
 | `lib2to3` | out of scope | — | — | not currently targeted | curated scope |
-| `linecache` | subset | solid | LineCache | full module over a search path and source loaders, with detect_encoding of tokenize; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `locale` | subset | solid | Locale | full module over the C library, with number and currency formats, collation, langinfo and the alias tables; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `linecache` | full | solid | LineCache | full module over a search path and source loaders, with detect_encoding of tokenize; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `locale` | full | solid | Locale | full module over the C library, with number and currency formats, collation, langinfo and the alias tables; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `logging` | subset | solid | Logging | translation of logging/__init__.py; logging.handlers in LoggingHandlers and LoggingNet (no NTEventLogHandler); logging.config (dictConfig, fileConfig) in LoggingConfig, and listen in LoggingListen | units/fpc + per-unit NOTICE/header |
 | `lzma` | full | solid | Lzma | all of lzma.py and _lzmamodule.c over dynamic liblzma: XZ, ALONE, RAW, AUTO, filters, LZMAFile, open(); CPython goldens | units/fpc + per-unit NOTICE/header |
-| `mailbox` | subset | solid | Mailbox | mailbox.py translated: Maildir, mbox, MMDF, MH, Babyl and all six message classes with their conversions, plus the compat32 parse/flatten mailbox relies on; messages with parts and as_string through Email; 900 CPython goldens; byte-string messages per NOTICE | units/fpc + per-unit NOTICE/header |
+| `mailbox` | full | solid | Mailbox | mailbox.py translated: Maildir, mbox, MMDF, MH, Babyl and all six message classes with their conversions, plus the compat32 parse/flatten mailbox relies on; messages with parts and as_string through Email; 900 CPython goldens; byte-string messages per NOTICE | units/fpc + per-unit NOTICE/header |
 | `mailcap` | out of scope | — | — | not currently targeted | curated scope |
 | `marshal` | out of scope | — | — | not currently targeted | curated scope |
-| `math` | subset | solid | MathX | full scope with documented BigNum/overload deviations | units/fpc + per-unit NOTICE/header |
+| `math` | full | solid | MathX | every function, with whole numbers of any size; exact argument reduction, Python's own gamma, fdlibm for the rest; 11400 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `mimetypes` | full | solid | Mimetypes | CPython 3.12 tables, guess/add/read, the Windows registry and the command line; 1400 CPython goldens; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `mmap` | subset | solid | Mmap | mmapmodule.c translated with POSIX and Windows backends: find/rfind, flush, madvise, move, read*, resize, seek, size, write*, slicing, buffer exports; 1300 CPython goldens | units/fpc + per-unit NOTICE/header |
+| `mmap` | full | solid | Mmap | mmapmodule.c translated with POSIX and Windows backends: find/rfind, flush, madvise, move, read*, resize, seek, size, write*, slicing, buffer exports; 1300 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `modulefinder` | out of scope | — | — | not currently targeted | curated scope |
 | `msilib` | out of scope | — | — | not currently targeted | curated scope |
 | `msvcrt` | out of scope | — | — | not currently targeted | curated scope |
@@ -166,7 +166,7 @@ Total inventoried public module names: **212**.
 | `pyclbr` | out of scope | — | — | not currently targeted | curated scope |
 | `pydoc` | out of scope | — | — | not currently targeted | curated scope |
 | `pydoc_data` | out of scope | — | — | not currently targeted | curated scope |
-| `pyexpat` | subset | solid | Expat | Modules/pyexpat.c translated over dynamic libexpat: xmlparser with all 22 handlers, character buffering, ordered/specified attributes, namespaces, Parse/ParseFile, ExpatError, external entity parsers, errors/model; 231 CPython steps; no intern dict | units/fpc + per-unit NOTICE/header |
+| `pyexpat` | full | solid | Expat | Modules/pyexpat.c translated over dynamic libexpat: xmlparser with all 22 handlers, character buffering, ordered/specified attributes, namespaces, Parse/ParseFile, memory limits, ExpatError, external entity parsers, errors/model; 231 CPython steps | units/fpc + per-unit NOTICE/header |
 | `queue` | full | usable | QueueX | Queue, LifoQueue, PriorityQueue and SimpleQueue as generic classes, with timeouts, task_done and join | units/fpc + per-unit NOTICE/header |
 | `quopri` | full | solid | Quopri | b2a_qp/a2b_qp transliteration over TByteArray, streams and the command line; istext=False is in Binascii | units/fpc + per-unit NOTICE/header |
 | `random` | full | solid | RandomX | MT19937 bit-identical streams; int/str/bytes/float/None seeds; SystemRandom; any-size getrandbits; every distribution; generic sequences; see NOTICE | units/fpc + per-unit NOTICE/header |
@@ -221,7 +221,7 @@ Total inventoried public module names: **212**.
 | `tokenize` | full | solid | Tokenize | generate_tokens translated from Parser/tokenizer.c in its extra-token mode, with tokenize.py's untokenize (both modes), detect_encoding, tokenize over bytes, open, the command line, and token.py; 2164 CPython steps; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `tomllib` | full | solid | TomlLib | load and loads with parse_float, integers of any size, dates and times as text or DateTimeX records; 1958 CPython goldens; toml-test 208/208 valid and 509/509 invalid | units/fpc + per-unit NOTICE/header |
 | `trace` | out of scope | — | — | not currently targeted | curated scope |
-| `traceback` | subset | solid | Traceback | full module with stacks of the running program, exception groups, carets and suggestions; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `traceback` | full | solid | Traceback | full module with stacks of the running program, exception groups, carets and suggestions; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `tracemalloc` | out of scope | — | — | not currently targeted | curated scope |
 | `tty` | out of scope | — | — | not currently targeted | curated scope |
 | `turtle` | out of scope | — | — | not currently targeted | curated scope |
@@ -248,7 +248,7 @@ Total inventoried public module names: **212**.
 | `zipfile` | subset | solid | ZipFileX/ZipPath | ZipFile/ZipInfo/ZipExtFile translated: stored/deflated/bzip2/lzma, zip64 read+write, ZipCrypto reads, extract; CPython goldens; warnings, output that cannot seek; the command line; zipfile.Path (ZipPath); no PyZipFile | units/fpc + per-unit NOTICE/header |
 | `zipimport` | subset | usable | ZipImport | Lib/zipimport.py translated: zipimporter as path hook, finder and loader, the directory cache, .pyc checks against the source; running code as in importlib | units/fpc + per-unit NOTICE/header |
 | `zlib` | RTL already | — | zlib | FPC shipped unit name match; API parity not claimed | curated FPC RTL/FCL |
-| `zoneinfo` | subset | solid | ZoneInfo | TZif parse + PEP 495 lookup + POSIX footer rules + ZoneInfo(key) cache; 4800 CPython goldens; as a tzinfo in the unit ZoneInfoTz; host TZPATH backend (no tzdata package) | units/fpc + per-unit NOTICE/header |
+| `zoneinfo` | full | solid | ZoneInfo | TZif parse + PEP 495 lookup + POSIX footer rules + ZoneInfo(key) cache, TZPATH and the package tzdata; 4800 CPython goldens; as a tzinfo in the unit ZoneInfoTz; all but pickling | units/fpc + per-unit NOTICE/header |
 
 ## Support units
 

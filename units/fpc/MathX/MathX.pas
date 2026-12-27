@@ -2,53 +2,53 @@ unit MathX;
 
 { MathX - Free Pascal port of Python's math module.
 
-  Translated from CPython Modules/mathmodule.c (3.12 branch, SHA 40533a4),
-  per the Python_to_Pascal doctrine: translate the source as closely as
-  possible; documented behaviour fills gaps. Where the FPC Math unit
-  provides the same libm function it is used (qualified Math.X, since
-  this unit's own routines shadow those names); functions FPC lacks
-  (erf/erfc, gamma/lgamma, log1p, expm1, exp2, cbrt, modf, remainder,
-  copysign, isfinite) are implemented here from the standard algorithms
-  CPython's C library counterparts use. See NOTICE.md for attribution
-  and the change summary (PSF-2.0; full license text in LICENSE-PSF.txt).
+  Translated from CPython Modules/mathmodule.c (3.12 branch, SHA 40533a4,
+  checked against 3.12.13), per the Python_to_Pascal doctrine: translate the
+  source as closely as possible; documented behaviour fills gaps. CPython
+  calls the C library for the elementary functions. Here they come from the
+  unit Fdlibm, which gives the same digits on every platform, and from FPC's
+  Math and System units (qualified Math.X, since this unit's own routines
+  shadow those names) where these are at least as exact. See NOTICE.md for
+  attribution and the change summary (PSF-2.0; full license text in
+  LICENSE-PSF.txt).
 
-  v0.1 scope / adaptations:
-    - Float functions take/return Double; int-valued functions
-      (factorial, comb, perm, gcd, lcm, isqrt, ceil/floor/trunc) return
-      Int64. Python big integers are not available until the BigNum
-      unit exists: results exceeding Int64 raise EMathError
-      ('math range error') instead of wrapping.
-    - Variadic Python argument lists become fixed-arity Pascal
-      routines: hypot is 2-argument (Python hypot(*coords) - use Dist
-      for n-dimensional), gcd/lcm are 2-argument plus GcdAll/LcmAll
-      over arrays.
-    - Error mapping: CPython ValueError (domain) and OverflowError
-      (range) both become EMathError, with CPython 3.12's message
-      strings where the source defines them ('math domain error',
-      'math range error', and the function-specific texts). Domain
-      checks are done up front; residual FPC floating-point exceptions
-      (EOverflow/EInvalidOp) and infinite results from finite inputs
-      are mapped to the same errors. This unit does not alter the
-      process/thread FP exception mask: libm calls that can signal
-      are masked only for the duration of each public call (FP-
-      arithmetic routines are wrappers that save the caller's FP
-      mask, mask InvalidOp/ZeroDivide/Overflow, call the
-      implementation, clear any pending FP flags, and restore the
-      mask; pure integer/bit helpers are unwrapped since they cannot
-      signal), so hardware traps (enabled by default
-      on Linux/Windows) become EMathError inside MathX only, on any
-      thread, without affecting caller code.
-    - fsum ports mathmodule.c's Shewchuk implementation including
-      special-value handling (intermediate overflow raises, as in
-      CPython). sumprod ports CPython's Dekker triple-length
-      accumulation (the UNRELIABLE_FMA dl_mul variant); the Dekker
-      split overflows for |factors| above ~2^971, where the error term
-      degrades - a CPython-FMA build has no such limit.
-    - remainder implements the IEEE 754 remainder (nearest quotient,
-      ties to even) as m_remainder does; fmod and remainder are exact,
-      as in C (Math.FMod rounds the quotient).
+  Adaptations:
+    - Float functions take and return Double. Functions that give a whole
+      number (factorial, comb, perm, gcd, lcm, isqrt, ceil, floor, trunc)
+      exist twice: the plain name takes and returns Int64 and raises
+      EMathOverflowError ('math range error') where the result does not
+      fit, and the name with Big in front gives Python's result of any
+      size as a TBigNum. BigProd and BigSumProd are prod and sumprod of
+      whole numbers; Log, Log2 and Log10 take a TBigNum, too. In lists of
+      whole numbers and floats together, every number becomes a Double
+      first.
+    - log(x, base) is Log with two arguments. gcd and lcm of any number of
+      values are GcdAll and LcmAll, and hypot of any number of values is
+      Hypot of an array. frexp and modf give their two results in out
+      parameters.
+    - Errors: EMathValueError, EMathOverflowError and
+      EMathZeroDivisionError are Python's ValueError, OverflowError and
+      ZeroDivisionError with CPython 3.12's messages; EMathError is above
+      all three. The TypeErrors for other kinds of arguments cannot occur
+      with Pascal's types.
+    - Results of the elementary functions differ from those of CPython on
+      Linux by at most 3 units in the last place (gamma and lgamma, which
+      are CPython's own formulas on top of them, by 8; near its zeros
+      lgamma by 4e-15). sqrt, hypot, dist, fsum, sumprod, prod, fmod,
+      remainder, ldexp, frexp, modf, nextafter, ulp, degrees and radians
+      are the same to the last digit.
+    - This unit does not alter the process/thread FP exception mask for its
+      callers: each public routine that computes with floats saves the
+      mask, masks InvalidOp/ZeroDivide/Overflow, clears any pending FP
+      flags at the end and restores the mask. So hardware traps (enabled
+      by default on Linux/Windows) become Python's errors or results
+      inside MathX only, on any thread.
+    - sumprod ports CPython's triple-length accumulation. The product
+      without rounding error, for which C has fma, is made with Dekker's
+      splitting on scaled numbers.
     - pow with a whole exponent multiplies with double-double
-      arithmetic; other exponents use Math.Power.
+      arithmetic; other exponents use Math.Power, or that arithmetic
+      again where Extended is only a Double.
 
   Layers: this unit is entirely portable core. The FPC veneer is deferred.
   Down-port seams:
@@ -62,10 +62,14 @@ unit MathX;
 interface
 
 uses
-  SysUtils, PyTypes;
+  SysUtils, PyTypes, BigNum;
 
 type
   EMathError = class(EArgumentException);
+  { Python's ValueError, OverflowError and ZeroDivisionError }
+  EMathValueError = class(EMathError);
+  EMathOverflowError = class(EMathError);
+  EMathZeroDivisionError = class(EMathError);
   TDoubleArray = PyTypes.TDoubleArray;
 
 const
@@ -99,13 +103,15 @@ function Atanh(X: Double): Double;
 function Exp(X: Double): Double;
 function Exp2(X: Double): Double;
 function Expm1(X: Double): Double;
-function Log(X: Double): Double;
-function Log2(X: Double): Double;
-function Log10(X: Double): Double;
+function Log(X: Double): Double; overload;
+function Log(X, Base: Double): Double; overload;
+function Log2(X: Double): Double; overload;
+function Log10(X: Double): Double; overload;
 function Log1p(X: Double): Double;
 
 function Pow(X, Y: Double): Double;
-function Hypot(X, Y: Double): Double;
+function Hypot(X, Y: Double): Double; overload;
+function Hypot(const Coordinates: array of Double): Double; overload;
 function Fabs(X: Double): Double;
 function Copysign(X, Y: Double): Double;
 function Fmod(X, Y: Double): Double;
@@ -124,9 +130,10 @@ function Ceil(X: Double): Int64;
 function Floor(X: Double): Int64;
 function Trunc(X: Double): Int64;
 
-function Factorial(N: Integer): Int64;
-function Comb(N, K: Integer): Int64;
-function Perm(N, K: Integer): Int64;
+function Factorial(N: Int64): Int64;
+function Comb(N, K: Int64): Int64;
+function Perm(N, K: Int64): Int64; overload;
+function Perm(N: Int64): Int64; overload;
 function Gcd(A, B: Int64): Int64;
 function GcdAll(const Values: array of Int64): Int64;
 function Lcm(A, B: Int64): Int64;
@@ -134,9 +141,12 @@ function LcmAll(const Values: array of Int64): Int64;
 function Isqrt(N: Int64): Int64;
 
 procedure Frexp(X: Double; out Mantissa: Double; out Exponent: Integer);
-function Ldexp(X: Double; I: Integer): Double;
+function Ldexp(X: Double; I: Int64): Double;
 procedure Modf(X: Double; out FracPart: Double; out IntPart: Double);
-function Nextafter(X, Y: Double): Double;
+function Nextafter(X, Y: Double): Double; overload;
+function Nextafter(X, Y: Double; Steps: Int64): Double; overload;
+function Nextafter(X, Y: Double; const Steps: BigNum.TBigNum): Double;
+  overload;
 function Ulp(X: Double): Double;
 
 function IsClose(A, B: Double; RelTol: Double = 1e-09;
@@ -147,12 +157,38 @@ function SumProd(const X, Y: array of Double): Double;
 function Prod(const Data: array of Double; Start: Double = 1.0): Double;
 function Dist(const P, Q: array of Double): Double;
 
+{ The same for whole numbers of any size: Python's results in full }
+function BigCeil(X: Double): BigNum.TBigNum;
+function BigFloor(X: Double): BigNum.TBigNum;
+function BigTrunc(X: Double): BigNum.TBigNum;
+function BigFactorial(N: Int64): BigNum.TBigNum; overload;
+function BigFactorial(const N: BigNum.TBigNum): BigNum.TBigNum; overload;
+function BigComb(N, K: Int64): BigNum.TBigNum; overload;
+function BigComb(const N, K: BigNum.TBigNum): BigNum.TBigNum; overload;
+function BigPerm(N, K: Int64): BigNum.TBigNum; overload;
+function BigPerm(N: Int64): BigNum.TBigNum; overload;
+function BigPerm(const N, K: BigNum.TBigNum): BigNum.TBigNum; overload;
+function BigGcdAll(const Values: array of BigNum.TBigNum): BigNum.TBigNum;
+function BigLcmAll(const Values: array of BigNum.TBigNum): BigNum.TBigNum;
+function BigIsqrt(const N: BigNum.TBigNum): BigNum.TBigNum;
+function BigSumProd(const P, Q: array of BigNum.TBigNum): BigNum.TBigNum;
+function BigProd(const Data: array of BigNum.TBigNum): BigNum.TBigNum;
+  overload;
+function BigProd(const Data: array of BigNum.TBigNum;
+  const Start: BigNum.TBigNum): BigNum.TBigNum; overload;
+{ also for numbers that are too large for a Double }
+function Log(const X: BigNum.TBigNum): Double; overload;
+function Log(const X, Base: BigNum.TBigNum): Double; overload;
+function Log2(const X: BigNum.TBigNum): Double; overload;
+function Log10(const X: BigNum.TBigNum): Double; overload;
+
 implementation
 
 uses
-  Math;
+  Math, Fdlibm;
 
-{ Implementations (renamed Impl; public wrappers at end of unit mask FP traps per call). }
+{ Implementations (renamed Impl; public wrappers at the end of the unit mask
+  FP traps per call). }
 function SqrtImpl(X: Double): Double forward;
 function SinImpl(X: Double): Double forward;
 function CosImpl(X: Double): Double forward;
@@ -175,7 +211,7 @@ function Log2Impl(X: Double): Double forward;
 function Log10Impl(X: Double): Double forward;
 function Log1pImpl(X: Double): Double forward;
 function PowImpl(X, Y: Double): Double forward;
-function HypotImpl(X, Y: Double): Double forward;
+function HypotImpl(const Coordinates: array of Double): Double forward;
 function FmodImpl(X, Y: Double): Double forward;
 function RemainderImpl(X, Y: Double): Double forward;
 function DegreesImpl(X: Double): Double forward;
@@ -185,9 +221,11 @@ function ErfcImpl(X: Double): Double forward;
 function GammaImpl(X: Double): Double forward;
 function LgammaImpl(X: Double): Double forward;
 function CbrtImpl(X: Double): Double forward;
-procedure FrexpImpl(X: Double; out Mantissa: Double; out Exponent: Integer) forward;
-function LdexpImpl(X: Double; I: Integer): Double forward;
-procedure ModfImpl(X: Double; out FracPart: Double; out IntPart: Double) forward;
+procedure FrexpImpl(X: Double; out Mantissa: Double; out Exponent: Integer);
+  forward;
+function LdexpImpl(X: Double; I: Int64): Double forward;
+procedure ModfImpl(X: Double; out FracPart: Double; out IntPart: Double);
+  forward;
 function NextafterImpl(X, Y: Double): Double forward;
 function UlpImpl(X: Double): Double forward;
 function IsCloseImpl(A, B: Double; RelTol: Double ;
@@ -196,7 +234,6 @@ function FsumImpl(const Data: array of Double): Double forward;
 function SumProdImpl(const X, Y: array of Double): Double forward;
 function ProdImpl(const Data: array of Double; Start: Double ): Double forward;
 function DistImpl(const P, Q: array of Double): Double forward;
-
 
 // ---- Private helpers ------------------------------------------------
 
@@ -225,14 +262,26 @@ begin
   Result := (Bits and QWord($8000000000000000)) <> 0;
 end;
 
+procedure ValueError(const Msg: string);
+begin
+  { DOWNPORT: raise -> error code }
+  raise EMathValueError.Create(Msg);
+end;
+
+procedure OverflowError(const Msg: string);
+begin
+  { DOWNPORT: raise -> error code }
+  raise EMathOverflowError.Create(Msg);
+end;
+
 procedure DomainError;
 begin
-  raise EMathError.Create('math domain error');
+  ValueError('math domain error');
 end;
 
 procedure RangeError;
 begin
-  raise EMathError.Create('math range error');
+  OverflowError('math range error');
 end;
 
 { Overflow mapping for a computed result: infinite from finite inputs. }
@@ -242,116 +291,6 @@ begin
       (not Math.IsNaN(X)) then
     RangeError;
   Result := Value;
-end;
-
-// Lanczos coefficients (g = 7, n = 9), as widely published.
-const
-  LanczosP: array[0..8] of Double = (
-    0.99999999999980993, 676.5203681218851, -1259.1392167224028,
-    771.32342877765313, -176.61502916214059, 12.507343278686905,
-    -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7);
-
-{ ln Gamma(z) for z > 0, via the Lanczos approximation with reflection
-  for z < 0.5. }
-function LnGammaPos(Z: Double): Double;
-var
-  X, A, T: Double;
-  I: Integer;
-begin
-  { the series only works to the right of this }
-  if Z < 0.5 then
-  begin
-    Result := Ln(Pi) - Ln(System.Abs(System.Sin(Pi * Z))) -
-      LnGammaPos(1.0 - Z);
-    Exit;
-  end;
-  X := Z - 1.0;
-  A := LanczosP[0];
-  { the sum of the series }
-  for I := 1 to 8 do
-    A := A + LanczosP[I] / (X + I);
-  T := X + 7.5;
-  Result := (X + 0.5) * System.Ln(T) - T + 0.5 * System.Ln(2.0 * Pi) +
-    System.Ln(A);
-end;
-
-{ Regularised lower/upper incomplete gamma P(a, z) / Q(a, z) by series
-  / continued fraction (Numerical Recipes gser/gcf), for erf/erfc. }
-function GammaPSeries(A, Z: Double): Double;
-var
-  Api, Sum, Del: Double;
-  I: Integer;
-begin
-  { nothing lies below zero }
-  if Z = 0.0 then
-  begin
-    Result := 0.0;
-    Exit;
-  end;
-  { the first term of the sum }
-  Api := A;
-  Sum := 1.0 / A;
-  Del := Sum;
-  for I := 1 to 1000 do
-  begin
-    { each term comes from the one before }
-    Api := Api + 1.0;
-    Del := Del * Z / Api;
-    Sum := Sum + Del;
-    { the terms no longer change the sum }
-    if System.Abs(Del) < System.Abs(Sum) * 1e-15 then
-      Break;
-  end;
-  Result := Sum * System.Exp(-Z + A * System.Ln(Z) - LnGammaPos(A));
-end;
-
-function GammaQContinuedFraction(A, Z: Double): Double;
-var
-  Tiny, B, C, D, H, An, Del: Double;
-  I: Integer;
-begin
-  { stands for zero, as zero cannot be divided by }
-  Tiny := 1e-300;
-  B := Z + 1.0 - A;
-  C := 1.0 / Tiny;
-  D := 1.0 / B;
-  H := D;
-  { the fraction from the top down, one step each round }
-  for I := 1 to 1000 do
-  begin
-    An := -I * (I - A);
-    B := B + 2.0;
-    D := An * D + B;
-    if System.Abs(D) < Tiny then
-      D := Tiny;
-    C := B + An / C;
-    if System.Abs(C) < Tiny then
-      C := Tiny;
-    D := 1.0 / D;
-    Del := D * C;
-    H := H * Del;
-    { the last step changed nothing }
-    if System.Abs(Del - 1.0) < 1e-15 then
-      Break;
-  end;
-  Result := System.Exp(-Z + A * System.Ln(Z) - LnGammaPos(A)) * H;
-end;
-
-function GammaP(A, Z: Double): Double;
-begin
-  { each of the two ways is fast on its own side }
-  if Z < A + 1.0 then
-    Result := GammaPSeries(A, Z)
-  else
-    Result := 1.0 - GammaQContinuedFraction(A, Z);
-end;
-
-function GammaQ(A, Z: Double): Double;
-begin
-  if Z < A + 1.0 then
-    Result := 1.0 - GammaPSeries(A, Z)
-  else
-    Result := GammaQContinuedFraction(A, Z);
 end;
 
 // Dekker error-free transformations (mathmodule.c dl_*/tl_*).
@@ -384,19 +323,44 @@ begin
   Result.Lo := X - Result.Hi;
 end;
 
+{ X * Y = Hi + Lo: Hi is the rounded product, and Lo what the rounding has
+  lost, rounded once, as fma of C gives it (dl_mul) }
 function DlMul(X, Y: Double): TDoubleLength;
 var
   XX, YY: TDoubleLength;
-  P, Q, Z: Double;
+  MX, MY, P: Double;
+  EX, EY: Integer;
 begin
-  XX := DlSplit(X);
-  YY := DlSplit(Y);
-  P := XX.Hi * YY.Hi;
-  { products of halves fit without rounding }
-  Q := XX.Hi * YY.Lo + XX.Lo * YY.Hi;
-  Z := P + Q;
-  Result.Hi := Z;
-  Result.Lo := P - Z + Q + XX.Lo * YY.Lo;
+  Result.Hi := X * Y;
+  Result.Lo := 0.0;
+  if (Result.Hi = 0.0) or not IsFinite(Result.Hi) then
+    Exit;
+  { far from the ends of what a Double holds nothing can go wrong }
+  if (System.Abs(Result.Hi) > 1e-250) and (System.Abs(X) < 1e250) and
+    (System.Abs(Y) < 1e250) then
+  begin
+    MX := X;
+    MY := Y;
+    EX := 0;
+    EY := 0;
+  end
+  else
+  begin
+    { the product is below the normal numbers, so what is lost is too small
+      for any number }
+    if System.Abs(Result.Hi) < 2.2250738585072014e-308 then
+      Exit;
+    FrexpImpl(X, MX, EX);
+    FrexpImpl(Y, MY, EY);
+  end;
+  { after Dekker: products of halves fit without rounding }
+  XX := DlSplit(MX);
+  YY := DlSplit(MY);
+  P := MX * MY;
+  Result.Lo := ((XX.Hi * YY.Hi - P) + XX.Hi * YY.Lo + XX.Lo * YY.Hi) +
+    XX.Lo * YY.Lo;
+  if EX + EY <> 0 then
+    Result.Lo := LdexpImpl(Result.Lo, EX + EY);
 end;
 
 function TlFma(X, Y: Double; const Total: TTripleLength): TTripleLength;
@@ -491,42 +455,91 @@ begin
   Result := System.Sqrt(X);
 end;
 
-function SinImpl(X: Double): Double;
+{ sine and cosine need the angle within a quarter turn: X is Y0 + Y1 and
+  the result counts the quarter turns }
+function Reduce(X: Double; out Y0, Y1: Double): LongInt;
 begin
+  Result := 0;
+  Y0 := X;
+  Y1 := 0.0;
+  if System.Abs(X) > 0.785398163397448 then
+    Result := Fdlibm.FdRemPio2(X, Y0, Y1) and 3;
+end;
+
+function SinImpl(X: Double): Double;
+{$IFDEF FPC_HAS_TYPE_EXTENDED}
+var
+  Y0, Y1: Double;
+begin
+  if Math.IsNaN(X) then
+    Exit(X);
   { Python calls this a domain error }
   if Math.IsInfinite(X) then
     DomainError;
-  try
-    Result := System.Sin(X);
-  except
-    on EInvalidOp do
-      DomainError;
+  { both parts fit into an Extended together }
+  case Reduce(X, Y0, Y1) of
+    0: Result := System.Sin(Extended(Y0) + Y1);
+    1: Result := System.Cos(Extended(Y0) + Y1);
+    2: Result := -System.Sin(Extended(Y0) + Y1);
+  else
+    Result := -System.Cos(Extended(Y0) + Y1);
   end;
 end;
+{$ELSE}
+begin
+  if Math.IsInfinite(X) then
+    DomainError;
+  Result := Fdlibm.FdSin(X);
+end;
+{$ENDIF}
 
 function CosImpl(X: Double): Double;
+{$IFDEF FPC_HAS_TYPE_EXTENDED}
+var
+  Y0, Y1: Double;
+begin
+  if Math.IsNaN(X) then
+    Exit(X);
+  if Math.IsInfinite(X) then
+    DomainError;
+  case Reduce(X, Y0, Y1) of
+    0: Result := System.Cos(Extended(Y0) + Y1);
+    1: Result := -System.Sin(Extended(Y0) + Y1);
+    2: Result := -System.Cos(Extended(Y0) + Y1);
+  else
+    Result := System.Sin(Extended(Y0) + Y1);
+  end;
+end;
+{$ELSE}
 begin
   if Math.IsInfinite(X) then
     DomainError;
-  try
-    Result := System.Cos(X);
-  except
-    on EInvalidOp do
-      DomainError;
-  end;
+  Result := Fdlibm.FdCos(X);
 end;
+{$ENDIF}
 
 function TanImpl(X: Double): Double;
+{$IFDEF FPC_HAS_TYPE_EXTENDED}
+var
+  Y0, Y1: Double;
+begin
+  if Math.IsNaN(X) then
+    Exit(X);
+  if Math.IsInfinite(X) then
+    DomainError;
+  { the tangent repeats after half a turn }
+  if Odd(Reduce(X, Y0, Y1)) then
+    Result := -1.0 / Extended(Math.Tan(Extended(Y0) + Y1))
+  else
+    Result := Math.Tan(Extended(Y0) + Y1);
+end;
+{$ELSE}
 begin
   if Math.IsInfinite(X) then
     DomainError;
-  try
-    Result := Math.Tan(X);
-  except
-    on EInvalidOp do
-      DomainError;
-  end;
+  Result := Fdlibm.FdTan(X);
 end;
+{$ENDIF}
 
 function AsinImpl(X: Double): Double;
 begin
@@ -557,76 +570,102 @@ begin
   Result := System.ArcTan(X);
 end;
 
+{ m_atan2: the special cases first, as some C libraries get them wrong }
 function Atan2Impl(Y, X: Double): Double;
 begin
+  if Math.IsNaN(X) or Math.IsNaN(Y) then
+    Exit(MakeNaN);
+  if Math.IsInfinite(Y) then
+  begin
+    if not Math.IsInfinite(X) then
+      Exit(Copysign(0.5 * Pi, Y));
+    if SignBit(X) then
+      Exit(Copysign(0.75 * Pi, Y));
+    Exit(Copysign(0.25 * Pi, Y));
+  end;
+  if Math.IsInfinite(X) or (Y = 0.0) then
+  begin
+    if SignBit(X) then
+      Exit(Copysign(Pi, Y));
+    Exit(Copysign(0.0, Y));
+  end;
+  {$IFDEF FPC_HAS_TYPE_EXTENDED}
   Result := Math.ArcTan2(Y, X);
+  {$ELSE}
+  Result := Fdlibm.FdAtan2(Y, X);
+  {$ENDIF}
 end;
 
 function SinhImpl(X: Double): Double;
 begin
-  { asinh(DBL_MAX) ~ 710.476; pre-check because Extended->Double
-    conversion saturates to a finite value instead of signalling. }
+  { sinh(DBL_MAX) ~ 710.476 }
   if IsFinite(X) and (System.Abs(X) > 710.4758600739439) then
     { far too big for a Double }
     RangeError;
-  try
-    Result := CheckRange(Math.Sinh(X), X);
-  except
-    on EOverflow do
-      RangeError;
-    on EInvalidOp do
-      DomainError;
-  end;
+  Result := Fdlibm.FdSinh(X);
 end;
 
 function CoshImpl(X: Double): Double;
 begin
   if IsFinite(X) and (System.Abs(X) > 710.4758600739439) then
     RangeError;
-  try
-    Result := CheckRange(Math.Cosh(X), X);
-  except
-    on EOverflow do
-      RangeError;
-    on EInvalidOp do
-      DomainError;
-  end;
+  Result := Fdlibm.FdCosh(X);
 end;
 
 function TanhImpl(X: Double): Double;
 begin
-  Result := Math.Tanh(X);
+  Result := Fdlibm.FdTanh(X);
 end;
 
 function AsinhImpl(X: Double): Double;
 begin
-  Result := Math.ArcSinh(X);
+  Result := Fdlibm.FdAsinh(X);
 end;
 
+{ e_acosh.c }
 function AcoshImpl(X: Double): Double;
+var
+  T: Double;
 begin
-  if (not Math.IsNaN(X)) and (X < 1.0) then
+  if Math.IsNaN(X) then
+    Exit(X);
+  if X < 1.0 then
     { below 1 there is no real result }
     DomainError;
-  try
-    Result := Math.ArcCosh(X);
-  except
-    on EInvalidOp do
-      DomainError;
-  end;
+  if Math.IsInfinite(X) then
+    Exit(X);
+  if X = 1.0 then
+    Exit(0.0);
+  { the 1 under the root does not matter any more }
+  if X >= 268435456.0 then
+    Exit(LogImpl(X) + System.Ln(2.0));
+  if X > 2.0 then
+    Exit(LogImpl(2.0 * X - 1.0 / (X + System.Sqrt(X * X - 1.0))));
+  { near 1 the difference to 1 is what counts }
+  T := X - 1.0;
+  Result := Fdlibm.FdLog1p(T + System.Sqrt(2.0 * T + T * T));
 end;
 
+{ e_atanh.c }
 function AtanhImpl(X: Double): Double;
+var
+  AX, T: Double;
 begin
-  if (not Math.IsNaN(X)) and ((X <= -1.0) or (X >= 1.0)) then
+  if Math.IsNaN(X) then
+    Exit(X);
+  AX := System.Abs(X);
+  if AX >= 1.0 then
     { at -1 and 1 the result would be infinite }
     DomainError;
-  try
-    Result := Math.ArcTanh(X);
-  except
-    on EInvalidOp do
-      DomainError;
-  end;
+  { so small that atanh(x) = x }
+  if AX < 3.725290298461914e-9 then
+    Exit(X);
+  T := AX + AX;
+  if AX < 0.5 then
+    T := 0.5 * Fdlibm.FdLog1p(T + T * AX / (1.0 - AX))
+  else
+    T := 0.5 * Fdlibm.FdLog1p(T / (1.0 - AX));
+  Result := Copysign(T, X);
 end;
 
 // ---- Exponential / logarithmic ---------------------------------------
@@ -647,57 +686,36 @@ begin
   end;
 end;
 
+{ 2**X: the whole part of X only changes the exponent }
 function Exp2Impl(X: Double): Double;
 var
-  A: Double;
+  N: Double;
 begin
-  A := X * System.Ln(2.0);
-  { the same limit as for e }
-  if IsFinite(X) and (A > 709.782712893384) then
+  if Math.IsNaN(X) then
+    Exit(X);
+  if X >= 1024.0 then
+  begin
+    if Math.IsInfinite(X) then
+      Exit(X);
     RangeError;
-  try
-    Result := CheckRange(System.Exp(A), X);
-  except
-    on EOverflow do
-      RangeError;
-    on EInvalidOp do
-      DomainError;
   end;
+  if X < -1100.0 then
+    Exit(0.0);
+  N := System.Int(X);
+  { from -0.5 to 0.5 }
+  if X - N > 0.5 then
+    N := N + 1.0
+  else if X - N < -0.5 then
+    N := N - 1.0;
+  Result := LdexpImpl(System.Exp((X - N) * System.Ln(2.0)),
+    System.Trunc(N));
 end;
 
 function Expm1Impl(X: Double): Double;
-var
-  U: Double;
 begin
-  if Math.IsNaN(X) then
-  begin
-    Result := X;
-    Exit;
-  end;
-  if System.Abs(X) < 1.0 then
-  { near 0 the plain way would lose most digits }
-  begin
-    U := System.Exp(X);
-    { too small to see beside the 1 }
-    if U = 1.0 then
-      Result := X
-    else
-      { this quotient takes the rounding errors out again }
-      Result := (U - 1.0) * X / System.Ln(U);
-  end
-  else
-  begin
-    if IsFinite(X) and (X > 709.782712893384) then
-      RangeError;
-    try
-      Result := CheckRange(System.Exp(X) - 1.0, X);
-    except
-      on EOverflow do
-        RangeError;
-      on EInvalidOp do
-        DomainError;
-    end;
-  end;
+  if IsFinite(X) and (X > 709.782712893384) then
+    RangeError;
+  Result := Fdlibm.FdExpm1(X);
 end;
 
 function LogImpl(X: Double): Double;
@@ -705,42 +723,54 @@ begin
   { zero is an error here, not minus infinity }
   if (not Math.IsNaN(X)) and (X <= 0) then
     DomainError;
+  if not IsFinite(X) then
+    Exit(X);
   Result := System.Ln(X);
 end;
 
 function Log2Impl(X: Double): Double;
+{$IFNDEF FPC_HAS_TYPE_EXTENDED}
+var
+  M: Double;
+  E: Integer;
+{$ENDIF}
 begin
   if (not Math.IsNaN(X)) and (X <= 0) then
     DomainError;
+  if not IsFinite(X) then
+    Exit(X);
+  {$IFDEF FPC_HAS_TYPE_EXTENDED}
   Result := Math.Log2(X);
+  {$ELSE}
+  { the exponent is the whole part, so powers of two are exact }
+  FrexpImpl(X, M, E);
+  if M < 0.70710678118654757 then
+  begin
+    M := M * 2.0;
+    Dec(E);
+  end;
+  Result := E + System.Ln(M) / System.Ln(2.0);
+  {$ENDIF}
 end;
 
 function Log10Impl(X: Double): Double;
 begin
   if (not Math.IsNaN(X)) and (X <= 0) then
     DomainError;
-  Result := Math.Log10(X);
+  if not IsFinite(X) then
+    Exit(X);
+  Result := Fdlibm.FdLog10(X);
 end;
 
 function Log1pImpl(X: Double): Double;
-var
-  Y: Double;
 begin
   if (not Math.IsNaN(X)) and (X <= -1.0) then
     DomainError;
-  if Math.IsInfinite(X) then
-  { the way below would divide infinity by infinity }
-  begin
-    Result := X;
-    Exit;
-  end;
-  Y := 1.0 + X;
-  { too small to see beside the 1 }
-  if Y = 1.0 then
+  { the C library may lose the sign of -0.0 }
+  if X = 0.0 then
     Result := X
   else
-    { this quotient takes the rounding errors out again }
-    Result := System.Ln(Y) * X / (Y - 1.0);
+    Result := Fdlibm.FdLog1p(X);
 end;
 
 // ---- Power / hypot / fabs / copysign / fmod / remainder ---------------
@@ -836,6 +866,34 @@ begin
   Result := LdexpImpl(RH, Integer(Exp2));
 end;
 
+{$IFNDEF FPC_HAS_TYPE_EXTENDED}
+{ X to a power Y that is not whole, where no longer number than a Double
+  exists. The logarithm of X**Y would need more digits, so only the part of
+  the power that is less than a factor of two goes through a logarithm }
+function FractionPower(X, Y: Double): Double;
+var
+  Whole, Part, M, K: Double;
+  E: Integer;
+  Pr: TDoubleLength;
+begin
+  Whole := System.Int(Y);
+  Part := Y - Whole;
+  { X = M * 2**E with M near 1 }
+  FrexpImpl(X, M, E);
+  if M < 0.70710678118654757 then
+  begin
+    M := M * 2.0;
+    Dec(E);
+  end;
+  { 2**(E * Part): the whole part of the exponent is a factor by itself }
+  Pr := DlMul(E, Part);
+  K := System.Int(Pr.Hi);
+  Result := Fdlibm.FdExp(Part * Fdlibm.FdLog(M) +
+    ((Pr.Hi - K) + Pr.Lo) * 0.69314718055994531);
+  Result := LdexpImpl(WholePower(X, Whole) * Result, System.Trunc(K));
+end;
+{$ENDIF}
+
 function PowImpl(X, Y: Double): Double;
 var
   AX: Double;
@@ -893,25 +951,23 @@ begin
   end;
   if (System.Frac(Y) = 0.0) and (X <> 0.0) and IsFinite(X) then
     Exit(WholePower(X, Y));
-  if (System.Frac(Y) = 0.0) and Math.IsInfinite(X) then
+  if Math.IsInfinite(X) then
   begin
     if Y > 0.0 then
       Result := PosInf
     else
       Result := 0.0;
     { an odd power keeps the sign }
-    if (X < 0.0) and (System.Frac(Y * 0.5) <> 0.0) then
+    if (X < 0.0) and (System.Frac(Y) = 0.0) and
+      (System.Frac(Y * 0.5) <> 0.0) then
       Result := -Result;
     Exit;
   end;
-  try
-    Result := Math.Power(X, Y);
-  except
-    on EOverflow do
-      RangeError;
-    on EInvalidOp do
-      DomainError;
-  end;
+  {$IFDEF FPC_HAS_TYPE_EXTENDED}
+  Result := Math.Power(X, Y);
+  {$ELSE}
+  Result := FractionPower(X, Y);
+  {$ENDIF}
   { an infinite result of normal numbers }
   if Math.IsInfinite(Result) and IsFinite(X) and IsFinite(Y) then
     RangeError;
@@ -920,7 +976,8 @@ end;
 { vector_norm of mathmodule.c: the root of the sum of the squares. Vec holds
   absolute values and Largest is the largest of them. The squares and their
   sum are kept in two parts, and a last step corrects the root. }
-function VectorNorm(var Vec: array of Double; Largest: Double): Double;
+function VectorNorm(var Vec: array of Double; Largest: Double;
+  FoundNaN: Boolean): Double;
 const
   SmallestNormal = 2.2250738585072014e-308;
 var
@@ -940,6 +997,11 @@ var
   end;
 
 begin
+  { infinity wins even against NaN }
+  if Math.IsInfinite(Largest) then
+    Exit(Largest);
+  if FoundNaN then
+    Exit(MakeNaN);
   if (Largest = 0.0) or (Length(Vec) <= 1) then
     Exit(Largest);
   Math.Frexp(Largest, Mant, MaxE);
@@ -948,7 +1010,8 @@ begin
     { the scale would overflow: make normal numbers of subnormal ones }
     for I := 0 to High(Vec) do
       Vec[I] := Vec[I] / SmallestNormal;
-    Exit(SmallestNormal * VectorNorm(Vec, Largest / SmallestNormal));
+    Exit(SmallestNormal * VectorNorm(Vec,
+      Largest / SmallestNormal, False));
   end;
   Scale := Math.Ldexp(1.0, -MaxE);
   CSum := 1.0;
@@ -970,24 +1033,25 @@ begin
   Result := H / Scale;
 end;
 
-function HypotImpl(X, Y: Double): Double;
+function HypotImpl(const Coordinates: array of Double): Double;
 var
-  Vec: array[0..1] of Double;
+  Vec: TDoubleArray = nil;
+  Largest: Double;
+  I: Integer;
+  FoundNaN: Boolean;
 begin
-  { infinity wins even against NaN }
-  if Math.IsInfinite(X) or Math.IsInfinite(Y) then
+  SetLength(Vec, Length(Coordinates));
+  Largest := 0.0;
+  FoundNaN := False;
+  for I := 0 to High(Coordinates) do
   begin
-    Result := PosInf;
-    Exit;
+    Vec[I] := System.Abs(Coordinates[I]);
+    if Math.IsNaN(Vec[I]) then
+      FoundNaN := True
+    else if Vec[I] > Largest then
+      Largest := Vec[I];
   end;
-  if Math.IsNaN(X) or Math.IsNaN(Y) then
-  begin
-    Result := MakeNaN;
-    Exit;
-  end;
-  Vec[0] := System.Abs(X);
-  Vec[1] := System.Abs(Y);
-  Result := VectorNorm(Vec, Math.Max(Vec[0], Vec[1]));
+  Result := VectorNorm(Vec, Largest, FoundNaN);
 end;
 
 function Fabs(X: Double): Double;
@@ -1115,207 +1179,245 @@ begin
     Result := -Result;
 end;
 
+const
+  { rounded to a Double, as in C }
+  DEG_TO_RAD: Double = 0.017453292519943295;
+  RAD_TO_DEG: Double = 57.29577951308232;
+
 function DegreesImpl(X: Double): Double;
 begin
-  Result := Math.RadToDeg(X);
+  Result := X * RAD_TO_DEG;
 end;
 
 function RadiansImpl(X: Double): Double;
 begin
-  Result := Math.DegToRad(X);
+  Result := X * DEG_TO_RAD;
 end;
 
 // ---- Special functions -------------------------------------------------
 
 function ErfImpl(X: Double): Double;
 begin
-  if Math.IsNaN(X) then
-  begin
-    Result := X;
-    Exit;
-  end;
-  if Math.IsInfinite(X) then
-  begin
-    { the curve reaches these values at both ends }
-    if X > 0 then
-      Result := 1.0
-    else
-      Result := -1.0;
-    Exit;
-  end;
-  if X = 0.0 then
-  begin
-    Result := X;
-    Exit;
-  end;
-  { the square below would be too big }
-  if System.Abs(X) > 1.0e154 then
-  begin
-    if X > 0 then
-      Result := 1.0
-    else
-      Result := -1.0;
-    Exit;
-  end;
-  { the function is odd, so the sign comes at the end }
-  Result := GammaP(0.5, X * X);
-  if X < 0 then
-    Result := -Result;
+  Result := Fdlibm.FdErf(X);
 end;
 
 function ErfcImpl(X: Double): Double;
 begin
-  if Math.IsNaN(X) then
-  begin
-    Result := X;
-    Exit;
-  end;
-  if Math.IsInfinite(X) then
-  begin
-    if X > 0 then
-      Result := 0.0
-    else
-      Result := 2.0;
-    Exit;
-  end;
-  { the square below would be too big }
-  if System.Abs(X) > 1.0e154 then
-  begin
-    if X > 0 then
-      Result := 0.0
-    else
-      Result := 2.0;
-    Exit;
-  end;
-  { this way keeps the digits of a very small result }
-  if X >= 0 then
-    Result := GammaQ(0.5, X * X)
-  else
-    Result := 2.0 - GammaQ(0.5, X * X);
+  Result := Fdlibm.FdErfc(X);
 end;
 
-procedure CheckGammaDomain(X: Double);
+{ Lanczos' formula for the gamma function as CPython uses it: the parameters
+  are those of the Boost library }
+const
+  LANCZOS_G = 6.024680040776729583740234375;
+  LANCZOS_G_MINUS_HALF = 5.524680040776729583740234375;
+  LANCZOS_NUM: array[0..12] of Double = (
+    23531376880.410759688572007674451636754734846804940,
+    42919803642.649098768957899047001988850926355848959,
+    35711959237.355668049440185451547166705960488635843,
+    17921034426.037209699919755754458931112671403265390,
+    6039542586.3520280050642916443072979210699388420708,
+    1439720407.3117216736632230727949123939715485786772,
+    248874557.86205415651146038641322942321632125127801,
+    31426415.585400194380614231628318205362874684987640,
+    2876370.6289353724412254090516208496135991145378768,
+    186056.26539522349504029498971604569928220784236328,
+    8071.6720023658162106380029022722506138218516325024,
+    210.82427775157934587250973392071336271166969580291,
+    2.5066282746310002701649081771338373386264310793408);
+  { the denominator is X * (X + 1) * ... * (X + 11) }
+  LANCZOS_DEN: array[0..12] of Double = (
+    0.0, 39916800.0, 120543840.0, 150917976.0, 105258076.0, 45995730.0,
+    13339535.0, 2637558.0, 357423.0, 32670.0, 1925.0, 66.0, 1.0);
+  { the gamma function for 1 to 23 }
+  GAMMA_INTEGRAL: array[1..23] of Double = (
+    1.0, 1.0, 2.0, 6.0, 24.0, 120.0, 720.0, 5040.0, 40320.0, 362880.0,
+    3628800.0, 39916800.0, 479001600.0, 6227020800.0, 87178291200.0,
+    1307674368000.0, 20922789888000.0, 355687428096000.0,
+    6402373705728000.0, 121645100408832000.0, 2432902008176640000.0,
+    51090942171709440000.0, 1124000727777607680000.0);
+  LOG_PI = 1.144729885849400174143427351353058711647;
+
+{ sin(pi * X), right also for X near a whole number (m_sinpi) }
+function SinPi(X: Double): Double;
+var
+  Y: Double;
+begin
+  Y := ExactFMod(System.Abs(X), 2.0);
+  { the quarter of a turn that is nearest; Python rounds half away from 0 }
+  case System.Trunc(2.0 * Y + 0.5) of
+    0: Result := SinImpl(Pi * Y);
+    1: Result := CosImpl(Pi * (Y - 0.5));
+    { not -sin(pi * (Y - 1)): that would give -0.0 for 1 }
+    2: Result := SinImpl(Pi * (1.0 - Y));
+    3: Result := -CosImpl(Pi * (Y - 1.5));
+  else
+    Result := SinImpl(Pi * (Y - 2.0));
+  end;
+  if SignBit(X) then
+    Result := -Result;
+end;
+
+{ the sum of Lanczos for X above 0 (lanczos_sum) }
+function LanczosSum(X: Double): Double;
+var
+  Num, Den: Double;
+  I: Integer;
+begin
+  Num := 0.0;
+  Den := 0.0;
+  { for large X the plain way could overflow: then count in 1 / X }
+  if X < 5.0 then
+    for I := 12 downto 0 do
+    begin
+      Num := Num * X + LANCZOS_NUM[I];
+      Den := Den * X + LANCZOS_DEN[I];
+    end
+  else
+    for I := 0 to 12 do
+    begin
+      Num := Num / X + LANCZOS_NUM[I];
+      Den := Den / X + LANCZOS_DEN[I];
+    end;
+  Result := Num / Den;
+end;
+
+{ m_tgamma }
+function GammaImpl(X: Double): Double;
+var
+  AbsX, Y, Z, Q, SqrtPow: Double;
 begin
   if not IsFinite(X) then
-    Exit;
+  begin
+    { NaN stays NaN, infinity stays infinity }
+    if Math.IsNaN(X) or (X > 0.0) then
+      Exit(X);
+    DomainError;
+  end;
   { the curve has poles at 0 and at all negative whole numbers }
-  if X <= 0.0 then
+  if X = 0.0 then
+    DomainError;
+  if System.Frac(X) = 0.0 then
   begin
-    { doubles at/below -2^63 are integer-valued by construction }
-    if (X <= -9223372036854775808.0) or (X = Math.Floor64(X)) then
+    if X < 0.0 then
       DomainError;
+    if X <= High(GAMMA_INTEGRAL) then
+      Exit(GAMMA_INTEGRAL[System.Trunc(X)]);
   end;
-end;
-
-function GammaImpl(X: Double): Double;
-begin
-  if Math.IsNaN(X) then
+  AbsX := System.Abs(X);
+  { tiny arguments: gamma(x) is about 1 / x }
+  if AbsX < 1e-20 then
   begin
-    Result := X;
-    Exit;
+    { 1 / X would be infinite }
+    if AbsX <= 5.562684646268003e-309 then
+      RangeError;
+    Exit(1.0 / X);
   end;
-  if Math.IsInfinite(X) then
+  { large arguments: too large for a Double, or 0 with a sign }
+  if AbsX > 200.0 then
   begin
-    if X > 0 then
-      Result := PosInf
-    else
-      Result := MakeNaN;
-    Exit;
+    if X > 0.0 then
+      RangeError;
+    Exit(0.0 / SinPi(X));
   end;
-  CheckGammaDomain(X);
+  Y := AbsX + LANCZOS_G_MINUS_HALF;
+  { the error of this sum }
+  if AbsX > LANCZOS_G_MINUS_HALF then
+  begin
+    Q := Y - AbsX;
+    Z := Q - LANCZOS_G_MINUS_HALF;
+  end
+  else
+  begin
+    Q := Y - LANCZOS_G_MINUS_HALF;
+    Z := Q - AbsX;
+  end;
+  Z := Z * LANCZOS_G / Y;
   if X < 0.0 then
   begin
-    try
-      { the mirror rule leads to the positive side }
-      Result := Pi / (System.Sin(Pi * X) * Gamma(1.0 - X));
-    except
-      on EOverflow do
-        RangeError;
-      on EInvalidOp do
-        DomainError;
+    { the mirror rule leads to the positive side }
+    Result := -Pi / SinPi(AbsX) / AbsX * ExpImpl(Y) / LanczosSum(AbsX);
+    Result := Result - Z * Result;
+    if AbsX < 140.0 then
+      Result := Result / PowImpl(Y, AbsX - 0.5)
+    else
+    begin
+      { in two steps, as the whole power would overflow }
+      SqrtPow := PowImpl(Y, AbsX / 2.0 - 0.25);
+      Result := Result / SqrtPow;
+      Result := Result / SqrtPow;
     end;
-    Exit;
-  end;
-  { ln(DBL_MAX); exponentiating beyond this is a range error, and the
-    Extended intermediate would hide it if exponentiated first. }
-  if LnGammaPos(X) > 709.782712893384 then
-    RangeError;
-  try
-    Result := System.Exp(LnGammaPos(X));
-  except
-    on EOverflow do
-      RangeError;
-    on EInvalidOp do
-      DomainError;
+  end
+  else
+  begin
+    Result := LanczosSum(AbsX) / ExpImpl(Y);
+    Result := Result + Z * Result;
+    if AbsX < 140.0 then
+      Result := Result * PowImpl(Y, AbsX - 0.5)
+    else
+    begin
+      SqrtPow := PowImpl(Y, AbsX / 2.0 - 0.25);
+      Result := Result * SqrtPow;
+      Result := Result * SqrtPow;
+    end;
   end;
   if Math.IsInfinite(Result) then
     RangeError;
 end;
 
+{ m_lgamma }
 function LgammaImpl(X: Double): Double;
+var
+  AbsX: Double;
 begin
-  try
-  if Math.IsNaN(X) then
+  if not IsFinite(X) then
   begin
-    Result := X;
-    Exit;
+    if Math.IsNaN(X) then
+      Exit(X);
+    Exit(PosInf);
   end;
-  if Math.IsInfinite(X) then
+  if (System.Frac(X) = 0.0) and (X <= 2.0) then
   begin
-    Result := PosInf;
-    Exit;
-  end;
-  CheckGammaDomain(X);
-  { the mirror rule leads to the positive side }
-  if X < 0.0 then
-    Result := System.Ln(Pi) - System.Ln(System.Abs(System.Sin(Pi * X))) -
-      LnGammaPos(1.0 - X)
-  else
-    Result := LnGammaPos(X);
-  except
-    on EOverflow do
-      RangeError;
-    on EInvalidOp do
+    { the poles }
+    if X <= 0.0 then
       DomainError;
+    { lgamma(1) = lgamma(2) = 0 }
+    Exit(0.0);
   end;
+  AbsX := System.Abs(X);
+  if AbsX < 1e-20 then
+    Exit(-LogImpl(AbsX));
+  { LogImpl rounds each step to a Double, as C does }
+  Result := LogImpl(LanczosSum(AbsX)) - LANCZOS_G;
+  Result := Result + (AbsX - 0.5) *
+    (LogImpl(AbsX + LANCZOS_G - 0.5) - 1.0);
+  if X < 0.0 then
+    { the mirror rule leads to the positive side }
+    Result := LOG_PI - LogImpl(System.Abs(SinPi(AbsX))) -
+      LogImpl(AbsX) - Result;
+  if Math.IsInfinite(Result) then
+    RangeError;
 end;
 
 function CbrtImpl(X: Double): Double;
-var
-  A, Y: Double;
-  I: Integer;
 begin
-  if Math.IsNaN(X) or Math.IsInfinite(X) then
-  begin
-    Result := X;
-    Exit;
-  end;
-  { this keeps the sign of -0.0 }
-  if X = 0.0 then
-  begin
-    Result := X;
-    Exit;
-  end;
-  A := System.Abs(X);
-  { a first value, then two steps of Newton }
-  Y := System.Exp(System.Ln(A) / 3.0);
-  for I := 1 to 2 do
-    Y := (2.0 * Y + A / (Y * Y)) / 3.0;
-  { a cube root also exists for negative numbers }
-  if X < 0 then
-    Result := -Y
-  else
-    Result := Y;
+  Result := Fdlibm.FdCbrt(X);
 end;
 
 // ---- Integer-valued functions -------------------------------------------
 
-function Ceil(X: Double): Int64;
+{ the errors of int(x) for a float }
+procedure CheckWhole(X: Double);
 begin
   if Math.IsNaN(X) then
-    raise EMathError.Create('cannot convert float NaN to integer');
+    ValueError('cannot convert float NaN to integer');
   if Math.IsInfinite(X) then
-    raise EMathError.Create('cannot convert float infinity to integer');
+    OverflowError('cannot convert float infinity to integer');
+end;
+
+function Ceil(X: Double): Int64;
+begin
+  CheckWhole(X);
   { the result must fit into an Int64 }
   if (X >= 9223372036854775808.0) or (X < -9223372036854775808.0) then
     RangeError;
@@ -1324,10 +1426,7 @@ end;
 
 function Floor(X: Double): Int64;
 begin
-  if Math.IsNaN(X) then
-    raise EMathError.Create('cannot convert float NaN to integer');
-  if Math.IsInfinite(X) then
-    raise EMathError.Create('cannot convert float infinity to integer');
+  CheckWhole(X);
   if (X >= 9223372036854775808.0) or (X < -9223372036854775808.0) then
     RangeError;
   Result := Math.Floor64(X);
@@ -1335,88 +1434,90 @@ end;
 
 function Trunc(X: Double): Int64;
 begin
-  if Math.IsNaN(X) then
-    raise EMathError.Create('cannot convert float NaN to integer');
-  if Math.IsInfinite(X) then
-    raise EMathError.Create('cannot convert float infinity to integer');
-  if (X >= 9223372036854775808.0) or (X <= -9223372036854775808.0) then
+  CheckWhole(X);
+  if (X >= 9223372036854775808.0) or (X < -9223372036854775808.0) then
     RangeError;
+  { the smallest number would look like an error to the processor }
+  if X = -9223372036854775808.0 then
+    Exit(Low(Int64));
   Result := System.Trunc(X);
 end;
 
-const
-  MaxInt64AsExtended: Extended = 9223372036854775807;
-
-function Factorial(N: Integer): Int64;
+function Factorial(N: Int64): Int64;
 var
-  Acc: Extended;
   I: Integer;
 begin
   if N < 0 then
-    raise EMathError.Create('factorial() not defined for negative values');
-  Acc := 1.0;
-  for I := 2 to N do
-  begin
-    { test before the step }
-    if Acc > MaxInt64AsExtended / I then
-      RangeError;
-    Acc := Acc * I;
-  end;
-  Result := System.Trunc(Acc);
+    ValueError('factorial() not defined for negative values');
+  { 21! does not fit }
+  if N > 20 then
+    RangeError;
+  Result := 1;
+  for I := 2 to Integer(N) do
+    Result := Result * I;
 end;
 
-function Comb(N, K: Integer): Int64;
-var
-  Acc: Extended;
-  I, KK: Integer;
+{ the checks of comb and perm }
+procedure CheckCounts(NIsNegative, KIsNegative: Boolean);
 begin
-  if N < 0 then
-    raise EMathError.Create('n must be a non-negative integer');
-  if K < 0 then
-    raise EMathError.Create('k must be a non-negative integer');
+  if NIsNegative then
+    ValueError('n must be a non-negative integer');
+  if KIsNegative then
+    ValueError('k must be a non-negative integer');
+end;
+
+{ A * B, or an error where it does not fit }
+function MulChecked(A, B: UInt64): UInt64;
+begin
+  if (B <> 0) and (A > UInt64(High(Int64)) div B) then
+    RangeError;
+  Result := A * B;
+end;
+
+function Comb(N, K: Int64): Int64;
+var
+  Acc, G, I: UInt64;
+begin
+  CheckCounts(N < 0, K < 0);
   if K > N then
-  begin
-    Result := 0;
-    Exit;
-  end;
-  KK := K;
+    Exit(0);
   { choosing few is the same as leaving few out }
-  if KK > N - KK then
-    KK := N - KK;
-  Acc := 1.0;
-  for I := 1 to KK do
+  if K > N - K then
+    K := N - K;
+  Acc := 1;
+  I := 1;
+  while I <= UInt64(K) do
   begin
-    { each division has no rest }
-    Acc := Acc * (N - KK + I) / I;
-    if Acc > MaxInt64AsExtended then
-      RangeError;
+    { Acc * (N - K + I) / I without a rest: shorten the fraction first, so
+      that only a result that is too large overflows }
+    G := GcdUInt64(Acc, I);
+    Acc := MulChecked(Acc div G, (UInt64(N - K) + I) div (I div G));
+    Inc(I);
   end;
-  Result := System.Trunc(Acc);
+  Result := Int64(Acc);
 end;
 
-function Perm(N, K: Integer): Int64;
+function Perm(N, K: Int64): Int64;
 var
-  Acc: Extended;
-  I: Integer;
+  Acc: UInt64;
+  I: Int64;
 begin
-  if N < 0 then
-    raise EMathError.Create('n must be a non-negative integer');
-  if K < 0 then
-    raise EMathError.Create('k must be a non-negative integer');
+  CheckCounts(N < 0, K < 0);
   if K > N then
+    Exit(0);
+  Acc := 1;
+  I := 0;
+  while I < K do
   begin
-    Result := 0;
-    Exit;
+    Acc := MulChecked(Acc, UInt64(N - I));
+    Inc(I);
   end;
-  Acc := 1.0;
-  for I := 0 to K - 1 do
-  begin
-    { test before the step }
-    if Acc > MaxInt64AsExtended / (N - I) then
-      RangeError;
-    Acc := Acc * (N - I);
-  end;
-  Result := System.Trunc(Acc);
+  Result := Int64(Acc);
+end;
+
+function Perm(N: Int64): Int64;
+begin
+  Result := Factorial(N);
 end;
 
 function Gcd(A, B: Int64): Int64;
@@ -1476,7 +1577,7 @@ var
   X, Y, UN: UInt64;
 begin
   if N < 0 then
-    raise EMathError.Create('isqrt() argument must be nonnegative');
+    ValueError('isqrt() argument must be nonnegative');
   UN := UInt64(N);
   { Integer Newton iteration: exact on every platform
     (Extended is 80-bit on x86 but only Double on ARM,
@@ -1496,20 +1597,41 @@ end;
 // ---- frexp / ldexp / modf / nextafter / ulp ----------------------------
 
 procedure FrexpImpl(X: Double; out Mantissa: Double; out Exponent: Integer);
+const
+  FRACTION = QWord($000FFFFFFFFFFFFF);
+  HIDDEN = QWord($0010000000000000);
 var
-  M: Extended;
-  E: LongInt;
+  Bits: QWord;
+  Field: Integer;
 begin
-  if not IsFinite(X) then
-  begin
-    Mantissa := X;
-    Exponent := 0;
+  { by the bits, as the routine of the unit Math loses the sign of the
+    smallest numbers where Extended is Double }
+  Mantissa := X;
+  Exponent := 0;
+  Move(X, Bits, SizeOf(Bits));
+  Field := Integer((Bits shr 52) and $7FF);
+  Bits := Bits and FRACTION;
+  { infinity and NaN }
+  if Field = $7FF then
     Exit;
+  if Field = 0 then
+  begin
+    { a zero of either sign }
+    if Bits = 0 then
+      Exit;
+    { a subnormal number: move its first digit to where others have it }
+    Field := 1;
+    while Bits and HIDDEN = 0 do
+    begin
+      Bits := Bits shl 1;
+      Dec(Field);
+    end;
   end;
-  { the routine of the library works with a longer number }
-  Math.Frexp(Extended(X), M, E);
-  Mantissa := Double(M);
-  Exponent := Integer(E);
+  Exponent := Field - 1022;
+  { the exponent of a number from 0.5 to below 1 }
+  Bits := (Bits and FRACTION) or (QWord(1022) shl 52);
+  Move(Bits, Mantissa, SizeOf(Mantissa));
+  Mantissa := Copysign(Mantissa, X);
 end;
 
 { Exact power of two for -512 <= E <= 512, built from bits. }
@@ -1522,49 +1644,50 @@ begin
   Move(Bits, Result, SizeOf(Result));
 end;
 
-function LdexpImpl(X: Double; I: Integer): Double;
+{ X * 2**I, rounded once }
+function LdexpImpl(X: Double; I: Int64): Double;
 var
-  Remaining: Integer;
+  M: Double;
+  E: Integer;
 begin
-  if Math.IsNaN(X) or Math.IsInfinite(X) or (X = 0.0) then
-  begin
-    Result := X;
-    Exit;
-  end;
-  { Scale in chunks of at most 512 bits in Double arithmetic: the FPC
-    Math.Ldexp works in Extended, whose result saturates (finite)
-    instead of becoming infinite when converted back to Double.
-    Multiplication overflow raises EOverflow, mapped to RangeError. }
-  Result := X;
-  Remaining := I;
-  try
-    while Remaining > 512 do
-    begin
-      Result := Result * PowerOfTwo(512);
-      Remaining := Remaining - 512;
-    end;
-    while Remaining < -512 do
-    begin
-      Result := Result * PowerOfTwo(-512);
-      Remaining := Remaining + 512;
-    end;
-    if Remaining <> 0 then
-      Result := Result * PowerOfTwo(Remaining);
-  except
-    on EOverflow do
-      RangeError;
-    on EInvalidOp do
-      RangeError;
-  end;
-  { also when no error was raised }
-  if Math.IsInfinite(Result) then
+  if (not IsFinite(X)) or (X = 0.0) then
+    Exit(X);
+  FrexpImpl(X, M, E);
+  { more than this changes nothing; I + E must not overflow }
+  if I > 10000 then
+    I := 10000
+  else if I < -10000 then
+    I := -10000;
+  I := I + E;
+  if I > 1024 then
     RangeError;
+  { M is at least 0.5, so this is less than half of the smallest number }
+  if I < -1074 then
+    Exit(Copysign(0.0, X));
+  if I = 1024 then
+    Exit(M * 2.0 * PowerOfTwo(1023));
+  if I >= -1021 then
+    Exit(M * PowerOfTwo(Integer(I)));
+  { a subnormal result: only the last step rounds }
+  Result := M * PowerOfTwo(-1021) * PowerOfTwo(Integer(I) + 1021);
 end;
 
 procedure ModfImpl(X: Double; out FracPart: Double; out IntPart: Double);
 begin
-  IntPart := System.Int(X);
-  FracPart := System.Frac(X);
+  { infinity has no part behind the point, NaN is NaN twice }
+  IntPart := X;
+  FracPart := X;
+  if Math.IsNaN(X) then
+    Exit;
+  if IsFinite(X) then
+  begin
+    IntPart := Copysign(System.Int(X), X);
+    FracPart := X - IntPart;
+  end
+  else
+    FracPart := 0.0;
+  { both have the sign of X, also for 0 }
+  FracPart := Copysign(FracPart, X);
 end;
 
 function NextafterImpl(X, Y: Double): Double;
@@ -1641,33 +1764,28 @@ end;
 function IsCloseImpl(A, B: Double; RelTol: Double; AbsTol: Double): Boolean;
 var
   Diff: Double;
+
+  { Diff <= Limit, where NaN is a limit that nothing is below }
+  function Within(Limit: Double): Boolean;
+  begin
+    Result := (not Math.IsNaN(Limit)) and (Diff <= System.Abs(Limit));
+  end;
+
 begin
   { also a test against a mistake in the call }
-  if (RelTol < 0.0) or (AbsTol < 0.0) then
-    raise EMathError.Create('tolerances must be non-negative');
+  if ((not Math.IsNaN(RelTol)) and (RelTol < 0.0)) or
+    ((not Math.IsNaN(AbsTol)) and (AbsTol < 0.0)) then
+    ValueError('tolerances must be non-negative');
+  { NaN is close to nothing }
   if Math.IsNaN(A) or Math.IsNaN(B) then
-  begin
-    { CPython: the final <= comparison is false for NaN. This guard must
-      precede every other comparison: FPC traps EInvalidOp on ordered
-      comparisons involving NaN. }
-    Result := False;
-    Exit;
-  end;
+    Exit(False);
   { also for two equal infinities }
   if A = B then
-  begin
-    Result := True;
-    Exit;
-  end;
+    Exit(True);
   if Math.IsInfinite(A) or Math.IsInfinite(B) then
-  begin
-    Result := False;
-    Exit;
-  end;
+    Exit(False);
   Diff := System.Abs(B - A);
-  { the bigger number sets the scale }
-  Result := Diff <= Math.Max(RelTol * Math.Max(System.Abs(A),
-    System.Abs(B)), AbsTol);
+  Result := Within(RelTol * B) or Within(RelTol * A) or Within(AbsTol);
 end;
 
 // ---- fsum (mathmodule.c Shewchuk implementation, with specials) -----------
@@ -1752,7 +1870,7 @@ begin
       begin
         { Reachable only via Hi overflow from finite inputs (non-finite
           inputs take the early branch above). }
-        raise EMathError.Create('intermediate overflow in fsum');
+        OverflowError('intermediate overflow in fsum');
       end
       else
       begin
@@ -1764,7 +1882,7 @@ begin
     end;
   end;
   if HasPosInf and HasNegInf then
-    raise EMathError.Create('-inf + inf in fsum');
+    ValueError('-inf + inf in fsum');
   { NaN wins against infinity }
   if SawNaN then
   begin
@@ -1831,80 +1949,39 @@ begin
   end;
   except
     on EOverflow do
-      raise EMathError.Create('intermediate overflow in fsum');
+      OverflowError('intermediate overflow in fsum');
   end;
 end;
 
 function SumProdImpl(const X, Y: array of Double): Double;
 var
-  Total: TTripleLength;
-  HasPosInf, HasNegInf, SawNaN: Boolean;
-  XI, YI: Double;
+  Total, Next: TTripleLength;
+  InTriple: Boolean;
   I: Integer;
 begin
   if Length(X) <> Length(Y) then
-    raise EMathError.Create('Inputs are not the same length');
-  Total.Hi := 0.0;
-  Total.Lo := 0.0;
-  Total.Tiny := 0.0;
-  HasPosInf := False;
-  HasNegInf := False;
-  SawNaN := False;
+    ValueError('Inputs are not the same length');
+  Total := Default(TTripleLength);
+  Result := 0.0;
+  InTriple := True;
   for I := 0 to High(X) do
   begin
-    XI := X[I];
-    YI := Y[I];
-    if Math.IsNaN(XI) or Math.IsNaN(YI) then
-      SawNaN := True
-    else if Math.IsInfinite(XI) or Math.IsInfinite(YI) then
+    if InTriple then
     begin
-      { zero times infinity }
-      if (XI = 0.0) or (YI = 0.0) then
-        SawNaN := True
-      else if SignBit(XI) xor SignBit(YI) then
-        HasNegInf := True
-      else
-        HasPosInf := True;
-    end
-    else
-    begin
-      try
-        Total := TlFma(XI, YI, Total);
-      except
-        { the product itself is too big }
-        on EOverflow do
-        begin
-          if SignBit(XI) xor SignBit(YI) then
-            HasNegInf := True
-          else
-            HasPosInf := True;
-        end;
-        on EInvalidOp do
-          SawNaN := True;
-      end;
-    end;
-  end;
-  { both infinities together make no number }
-  if SawNaN or (HasPosInf and HasNegInf) then
-    Result := MakeNaN
-  else if HasPosInf then
-    Result := PosInf
-  else if HasNegInf then
-    Result := -PosInf
-  else
-  begin
-    try
-      Result := TlToD(Total);
-    except
-      on EOverflow do
+      Next := TlFma(X[I], Y[I], Total);
+      if IsFinite(Next.Hi) then
       begin
-        if Total.Hi < 0 then
-          Result := -PosInf
-        else
-          Result := PosInf;
+        Total := Next;
+        Continue;
       end;
+      { infinity or NaN: from here on Python adds plain products }
+      InTriple := False;
+      Result := Result + TlToD(Total);
     end;
+    Result := Result + X[I] * Y[I];
   end;
+  if InTriple then
+    Result := Result + TlToD(Total);
 end;
 
 function ProdImpl(const Data: array of Double; Start: Double): Double;
@@ -1912,73 +1989,36 @@ var
   I: Integer;
 begin
   Result := Start;
+  { too large a product becomes infinite, as in Python }
   for I := 0 to High(Data) do
-  begin
-    try
-      Result := Result * Data[I];
-    except
-      on EOverflow do
-      begin
-        { the sign of a product that is too big }
-        if SignBit(Result) xor SignBit(Data[I]) then
-          Result := -PosInf
-        else
-          Result := PosInf;
-      end;
-      on EInvalidOp do
-        Result := MakeNaN;
-    end;
-  end;
+    Result := Result * Data[I];
 end;
 
 function DistImpl(const P, Q: array of Double): Double;
 var
   Diffs: TDoubleArray = nil;
-  MaxD: Double;
+  Largest: Double;
   I: Integer;
   FoundNaN: Boolean;
 begin
   if Length(P) <> Length(Q) then
-    raise EMathError.Create(
-      'both points must have the same number of dimensions');
+    ValueError('both points must have the same number of dimensions');
   SetLength(Diffs, Length(P));
-  MaxD := 0.0;
+  Largest := 0.0;
   FoundNaN := False;
   for I := 0 to High(P) do
   begin
-    try
-      Diffs[I] := System.Abs(P[I] - Q[I]);
-    except
-      on EOverflow do
-        Diffs[I] := PosInf;
-      on EInvalidOp do
-        Diffs[I] := MakeNaN;
-    end;
+    Diffs[I] := System.Abs(P[I] - Q[I]);
     { remember it, but go on }
-    FoundNaN := FoundNaN or Math.IsNaN(Diffs[I]);
-    if (not Math.IsNaN(Diffs[I])) and (Diffs[I] > MaxD) then
-      MaxD := Diffs[I];
+    if Math.IsNaN(Diffs[I]) then
+      FoundNaN := True
+    else if Diffs[I] > Largest then
+      Largest := Diffs[I];
   end;
-  if FoundNaN then
-  begin
-    Result := MakeNaN;
-    Exit;
-  end;
-  if Math.IsInfinite(MaxD) then
-  begin
-    Result := PosInf;
-    Exit;
-  end;
-  Result := VectorNorm(Diffs, MaxD);
+  Result := VectorNorm(Diffs, Largest, FoundNaN);
 end;
 
-
 { ---- FP-trap-scoped public wrappers ---- }
-
-
-
-
-
 
 function Sqrt(X: Double): Double;
 var
@@ -2290,21 +2330,19 @@ begin
   end;
 end;
 
-function Hypot(X, Y: Double): Double;
+function Hypot(const Coordinates: array of Double): Double;
 var
   OldMask: TFPUExceptionMask;
 begin
   OldMask := GetExceptionMask;
   try
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
-    Result := HypotImpl(X, Y);
+    Result := HypotImpl(Coordinates);
   finally
     ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
-
-
 
 function Fmod(X, Y: Double): Double;
 var
@@ -2432,17 +2470,6 @@ begin
   end;
 end;
 
-
-
-
-
-
-
-
-
-
-
-
 procedure Frexp(X: Double; out Mantissa: Double; out Exponent: Integer);
 var
   OldMask: TFPUExceptionMask;
@@ -2457,7 +2484,7 @@ begin
   end;
 end;
 
-function Ldexp(X: Double; I: Integer): Double;
+function Ldexp(X: Double; I: Int64): Double;
 var
   OldMask: TFPUExceptionMask;
 begin
@@ -2582,6 +2609,393 @@ begin
     ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
+end;
+
+function Hypot(X, Y: Double): Double;
+begin
+  Result := Hypot([X, Y]);
+end;
+
+function Nextafter(X, Y: Double; Steps: Int64): Double;
+var
+  UX, UY, AX, AY, N: QWord;
+const
+  SignBitOnly = QWord($8000000000000000);
+begin
+  if Steps < 0 then
+    ValueError('steps must be a non-negative integer');
+  if (Steps = 0) or Math.IsNaN(X) then
+    Exit(X);
+  if Math.IsNaN(Y) then
+    Exit(Y);
+  N := QWord(Steps);
+  Move(X, UX, SizeOf(UX));
+  Move(Y, UY, SizeOf(UY));
+  if UX = UY then
+    Exit(X);
+  { read as whole numbers, the bits of neighbours differ by one }
+  AX := UX and not SignBitOnly;
+  AY := UY and not SignBitOnly;
+  if ((UX xor UY) and SignBitOnly) <> 0 then
+  begin
+    { opposite signs: through zero }
+    if AX + AY <= N then
+      UX := UY
+    else if AX < N then
+      UX := (UY and SignBitOnly) or (N - AX)
+    else
+      UX := UX - N;
+  end
+  else if AX > AY then
+  begin
+    if AX - AY >= N then
+      UX := UX - N
+    else
+      UX := UY;
+  end
+  else if AY - AX >= N then
+    UX := UX + N
+  else
+    UX := UY;
+  Move(UX, Result, SizeOf(Result));
+end;
+
+function Nextafter(X, Y: Double; const Steps: BigNum.TBigNum): Double;
+var
+  N: Int64;
+begin
+  if BigNum.BigTryToInt64(Steps, N) then
+    Exit(Nextafter(X, Y, N));
+  if Steps.Negative then
+    ValueError('steps must be a non-negative integer');
+  { in two parts; no two numbers are further apart than twice this }
+  if not BigNum.BigTryToInt64(BigNum.BigSub(Steps,
+    BigNum.BigFromInt64(High(Int64))), N) then
+    N := High(Int64);
+  Result := Nextafter(Nextafter(X, Y, High(Int64)), Y, N);
+end;
+
+// ---- Whole numbers of any size --------------------------------------------
+
+function BigCeil(X: Double): BigNum.TBigNum;
+begin
+  CheckWhole(X);
+  { from here on every number is whole }
+  if System.Abs(X) >= 9007199254740992.0 then
+    Exit(BigNum.BigFromDoubleExact(X));
+  Result := BigNum.BigFromInt64(Ceil(X));
+end;
+
+function BigFloor(X: Double): BigNum.TBigNum;
+begin
+  CheckWhole(X);
+  if System.Abs(X) >= 9007199254740992.0 then
+    Exit(BigNum.BigFromDoubleExact(X));
+  Result := BigNum.BigFromInt64(Floor(X));
+end;
+
+function BigTrunc(X: Double): BigNum.TBigNum;
+begin
+  CheckWhole(X);
+  if System.Abs(X) >= 9007199254740992.0 then
+    Exit(BigNum.BigFromDoubleExact(X));
+  Result := BigNum.BigFromInt64(Trunc(X));
+end;
+
+{ the number of bits without the zeros at the top }
+function BitLength(N: UInt64): Integer;
+begin
+  Result := 0;
+  if N <> 0 then
+    Result := BsrQWord(N) + 1;
+end;
+
+{ the product of Start, Start + 2, ... below Stop, both odd. The halves are
+  of about the same size, which is fastest (factorial_partial_product) }
+function OddProduct(Start, Stop: UInt64; MaxBits: Integer): BigNum.TBigNum;
+var
+  Total, J, Midpoint, Operands: UInt64;
+begin
+  Operands := (Stop - Start) div 2;
+  if (Operands <= 64) and (Integer(Operands) * MaxBits <= 64) then
+  begin
+    { this fits into 64 bits }
+    Total := Start;
+    J := Start + 2;
+    while J < Stop do
+    begin
+      Total := Total * J;
+      J := J + 2;
+    end;
+    Exit(BigNum.BigFromUInt64(Total));
+  end;
+  Midpoint := (Start + Operands) or 1;
+  Result := BigNum.BigMul(
+    OddProduct(Start, Midpoint, BitLength(Midpoint - 2)),
+    OddProduct(Midpoint, Stop, MaxBits));
+end;
+
+{ N! without its factors of two: the product of the odd numbers up to N, of
+  those up to N / 2, up to N / 4 and so on (factorial_odd_part) }
+function FactorialOddPart(N: UInt64): BigNum.TBigNum;
+var
+  I: Integer;
+  V, Lower, Upper: UInt64;
+  Inner: BigNum.TBigNum;
+begin
+  Inner := BigNum.BigFromInt64(1);
+  Result := Inner;
+  Upper := 3;
+  for I := BitLength(N) - 2 downto 0 do
+  begin
+    V := N shr I;
+    if V <= 2 then
+      Continue;
+    Lower := Upper;
+    { the least odd number above V }
+    Upper := (V + 1) or 1;
+    Inner := BigNum.BigMul(Inner,
+      OddProduct(Lower, Upper, BitLength(Upper - 2)));
+    Result := BigNum.BigMul(Result, Inner);
+  end;
+end;
+
+function BigFactorial(N: Int64): BigNum.TBigNum;
+begin
+  if N <= 20 then
+    { the message for negative numbers comes from there, too }
+    Exit(BigNum.BigFromInt64(Factorial(N)));
+  { the factors of two are N less the number of its bits }
+  Result := BigNum.BigShl(FactorialOddPart(UInt64(N)),
+    UInt32(N - PopCnt(QWord(N))));
+end;
+
+function BigFactorial(const N: BigNum.TBigNum): BigNum.TBigNum;
+var
+  Small: Int64;
+begin
+  if not BigNum.BigTryToInt64(N, Small) then
+  begin
+    if not N.Negative then
+      OverflowError('factorial() argument should not exceed ' +
+        IntToStr(High(Int64)));
+    Small := -1;
+  end;
+  Result := BigFactorial(Small);
+end;
+
+{ perm_comb: P(n, k) = P(n, j) * P(n - j, k - j), and
+  C(n, k) = C(n, j) * C(n - j, k - j) / C(k, j) }
+function PermComb(const N: BigNum.TBigNum; K: Int64;
+  IsComb: Boolean): BigNum.TBigNum;
+var
+  J: Int64;
+  Product, Rest: BigNum.TBigNum;
+begin
+  if K = 0 then
+    Exit(BigNum.BigFromInt64(1));
+  if K = 1 then
+    Exit(N);
+  J := K div 2;
+  Product := BigNum.BigMul(PermComb(N, J, IsComb), PermComb(
+    BigNum.BigSub(N, BigNum.BigFromInt64(J)), K - J, IsComb));
+  if not IsComb then
+    Exit(Product);
+  BigNum.BigFloorDivMod(Product,
+    PermComb(BigNum.BigFromInt64(K), J, True), Result, Rest);
+end;
+
+function BigComb(const N, K: BigNum.TBigNum): BigNum.TBigNum;
+var
+  Few: BigNum.TBigNum;
+  Count: Int64;
+begin
+  CheckCounts(N.Negative, K.Negative);
+  { choosing few is the same as leaving few out }
+  Few := BigNum.BigSub(N, K);
+  if Few.Negative then
+    Exit(BigNum.BigZero);
+  if BigNum.BigCompare(K, Few) <= 0 then
+    Few := K;
+  if not BigNum.BigTryToInt64(Few, Count) then
+    OverflowError('min(n - k, k) must not exceed ' + IntToStr(High(Int64)));
+  Result := PermComb(N, Count, True);
+end;
+
+function BigComb(N, K: Int64): BigNum.TBigNum;
+begin
+  Result := BigComb(BigNum.BigFromInt64(N), BigNum.BigFromInt64(K));
+end;
+
+function BigPerm(const N, K: BigNum.TBigNum): BigNum.TBigNum;
+var
+  Count: Int64;
+begin
+  CheckCounts(N.Negative, K.Negative);
+  if BigNum.BigCompare(N, K) < 0 then
+    Exit(BigNum.BigZero);
+  if not BigNum.BigTryToInt64(K, Count) then
+    OverflowError('k must not exceed ' + IntToStr(High(Int64)));
+  Result := PermComb(N, Count, False);
+end;
+
+function BigPerm(N, K: Int64): BigNum.TBigNum;
+begin
+  Result := BigPerm(BigNum.BigFromInt64(N), BigNum.BigFromInt64(K));
+end;
+
+function BigPerm(N: Int64): BigNum.TBigNum;
+begin
+  Result := BigFactorial(N);
+end;
+
+function BigGcdAll(const Values: array of BigNum.TBigNum): BigNum.TBigNum;
+var
+  I: Integer;
+begin
+  { 0 is neutral: the first number stays as it is }
+  Result := BigNum.BigZero;
+  for I := 0 to High(Values) do
+    Result := BigNum.BigGCD(Result, Values[I]);
+end;
+
+function BigLcmAll(const Values: array of BigNum.TBigNum): BigNum.TBigNum;
+var
+  I: Integer;
+  Q, Rest: BigNum.TBigNum;
+begin
+  { 1 is neutral here }
+  Result := BigNum.BigFromInt64(1);
+  for I := 0 to High(Values) do
+  begin
+    if BigNum.BigIsZero(Values[I]) then
+      Exit(BigNum.BigZero);
+    BigNum.BigFloorDivMod(Result, BigNum.BigGCD(Result, Values[I]), Q, Rest);
+    Result := BigNum.BigAbs(BigNum.BigMul(Q, Values[I]));
+  end;
+end;
+
+function BigIsqrt(const N: BigNum.TBigNum): BigNum.TBigNum;
+begin
+  if N.Negative then
+    ValueError('isqrt() argument must be nonnegative');
+  Result := BigNum.BigISqrt(N);
+end;
+
+function BigSumProd(const P, Q: array of BigNum.TBigNum): BigNum.TBigNum;
+var
+  I: Integer;
+begin
+  if Length(P) <> Length(Q) then
+    ValueError('Inputs are not the same length');
+  Result := BigNum.BigZero;
+  for I := 0 to High(P) do
+    Result := BigNum.BigAdd(Result, BigNum.BigMul(P[I], Q[I]));
+end;
+
+function BigProd(const Data: array of BigNum.TBigNum): BigNum.TBigNum;
+begin
+  Result := BigProd(Data, BigNum.BigFromInt64(1));
+end;
+
+function BigProd(const Data: array of BigNum.TBigNum;
+  const Start: BigNum.TBigNum): BigNum.TBigNum;
+var
+  I: Integer;
+begin
+  Result := Start;
+  for I := 0 to High(Data) do
+    Result := BigNum.BigMul(Result, Data[I]);
+end;
+
+{ the number as a Double (between 0.5 and 1) times 2**Exponent, where it is
+  too large for a Double (_PyLong_Frexp); otherwise Exponent is 0 }
+function LogArgument(const X: BigNum.TBigNum; out Exponent: Integer): Double;
+begin
+  if BigNum.BigSign(X) <= 0 then
+    DomainError;
+  Exponent := 0;
+  Result := BigNum.BigScaleToDouble(X, 0);
+  if not Math.IsInfinite(Result) then
+    Exit;
+  Exponent := BigNum.BigBitLength(X);
+  Result := BigNum.BigScaleToDouble(X, -Exponent);
+  { rounded up }
+  if Result = 1.0 then
+  begin
+    Result := 0.5;
+    Inc(Exponent);
+  end;
+end;
+
+function Log(const X: BigNum.TBigNum): Double;
+var
+  Exponent: Integer;
+  M: Double;
+begin
+  M := LogArgument(X, Exponent);
+  { the logarithm of a product is a sum }
+  Result := Log(M);
+  if Exponent <> 0 then
+    Result := Result + Log(2.0) * Exponent;
+end;
+
+function Log2(const X: BigNum.TBigNum): Double;
+var
+  Exponent: Integer;
+  M: Double;
+begin
+  M := LogArgument(X, Exponent);
+  Result := Log2(M);
+  if Exponent <> 0 then
+    Result := Result + Exponent;
+end;
+
+function Log10(const X: BigNum.TBigNum): Double;
+var
+  Exponent: Integer;
+  M: Double;
+begin
+  M := LogArgument(X, Exponent);
+  Result := Log10(M);
+  if Exponent <> 0 then
+    Result := Result + Log10(2.0) * Exponent;
+end;
+
+{ the logarithm to a base from the two logarithms }
+function LogQuotient(Num, Den: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    { infinity by infinity is NaN }
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    if Den = 0.0 then
+      { DOWNPORT: raise -> error code }
+      raise EMathZeroDivisionError.Create('float division by zero');
+    Result := Num / Den;
+  finally
+    ClearExceptions(False);
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Log(X, Base: Double): Double;
+var
+  Num: Double;
+begin
+  { X first, so that its error comes first }
+  Num := Log(X);
+  Result := LogQuotient(Num, Log(Base));
+end;
+
+function Log(const X, Base: BigNum.TBigNum): Double;
+var
+  Num: Double;
+begin
+  Num := Log(X);
+  Result := LogQuotient(Num, Log(Base));
 end;
 
 end.

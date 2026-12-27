@@ -1758,6 +1758,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   3.12.13: complete now. getpass is tested in a real terminal, configparser
   has RawConfigParser and numbers of any size, and a shelf is over any
   store. int() and float() of a text read the digits of every script.
+- **math, decimal, locale, mailbox and pyexpat** (2026-12-27), against
+  CPython 3.12.13: complete now. math has exact sines of large numbers,
+  Python's gamma and whole numbers of any size; its routines of fdlibm are
+  the unit Fdlibm, shared with cmath. zoneinfo has the warning for
+  PYTHONTZPATH and the package tzdata. mmap, linecache and traceback were
+  complete already and are marked so.
 
 ## Roadmap priorities (2026-12-11 review)
 

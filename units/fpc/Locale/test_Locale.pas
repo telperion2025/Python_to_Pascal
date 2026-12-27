@@ -9,7 +9,7 @@ program test_Locale;
 
 uses
   {$IFDEF UNIX} cthreads, BaseUnix, {$ENDIF} SysUtils, PyTypes, PyErrors,
-  Json, StringX, TestKit, ServerKit, Locale;
+  Json, StringX, TestKit, ServerKit, ContextLib, Warnings, Locale;
 
 {$I locale_goldens.inc}
 
@@ -560,6 +560,46 @@ begin
 end;
 {$ENDIF}
 
+{ both routines are deprecated in Python 3.12 }
+procedure CheckWarnings;
+var
+  Log: TCatchWarnings;
+begin
+  Log := TCatchWarnings.Create(Warnings.DefaultWarnings, True);
+  Log.Enter;
+  Warnings.SimpleFilter(waAlways);
+  GetDefaultLocale;
+  { the default locale need not exist here }
+  try
+    ResetLocale(LC_CTYPE);
+  except
+    on ELocaleError do;
+  end;
+  SetLocale(LC_ALL, 'C');
+  Check(Log.RecordCount = 2, 'a warning each');
+  if Log.RecordCount = 2 then
+  begin
+    CheckStr('''locale.getdefaultlocale'' is deprecated and slated for ' +
+      'removal in Python 3.15. Use setlocale(), getencoding() and ' +
+      'getlocale() instead.', Log.GetRecord(0).Message, 'GetDefaultLocale');
+    CheckStr('Use locale.setlocale(locale.LC_ALL, "") instead',
+      Log.GetRecord(1).Message, 'ResetLocale');
+    Check((Log.GetRecord(0).Category = EDeprecationWarning) and
+      (Log.GetRecord(1).Category = EDeprecationWarning), 'their category');
+  end;
+  Warnings.SimpleFilter(waError);
+  try
+    GetDefaultLocale;
+    Check(False, 'the warning as an error');
+  except
+    on EDeprecationWarning do
+      Check(True, 'the warning as an error');
+  end;
+  { the filters from before }
+  Log.Exit(ContextLib.EmptyExcInfo);
+  Log.Free;
+end;
+
 {$IFDEF WINDOWS}
 { what Lib/test/test__locale.py and test_locale.py of CPython expect }
 procedure CheckWindows;
@@ -598,6 +638,8 @@ var
 begin
   PassCount := 0;
   FailCount := 0;
+  { the calls below would show the warnings of deprecated routines }
+  Warnings.SimpleFilter(waIgnore);
   DefaultFormatSettings.DecimalSeparator := '.';
   LocaleConvHook := @Override;
   EndAll;
@@ -614,6 +656,7 @@ begin
   end;
   {$ENDIF}
   KitRun(STEPS[0..Count - 1], @DoStep);
+  CheckWarnings;
   {$IFDEF WINDOWS}
   CheckWindows;
   {$ENDIF}

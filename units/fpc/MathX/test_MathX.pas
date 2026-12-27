@@ -2,13 +2,14 @@ program test_MathX;
 
 { Console test runner for the MathX unit.
   Known-answer golden values were generated from real CPython 3.12
-  (Modules/mathmodule.c) on 2026-12-06. Exits 0 on success, 1 on failure. }
+  (Modules/mathmodule.c) on 2026-12-06; those of math_goldens.inc come from
+  src/math_goldens.py. Exits 0 on success, 1 on failure. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, MathX;
+  SysUtils, PyTypes, BigNum, MathX;
 
 var
   PassCount, FailCount: Integer;
@@ -34,6 +35,418 @@ procedure CheckInt64(Expected, Actual: Int64; const What: string);
 begin
   Check(Expected = Actual, What +
     Format(' (expected %d, got %d)', [Expected, Actual]));
+end;
+
+{$I math_goldens.inc}
+
+type
+  { one argument or result of a golden line: a float, a whole number, a
+    truth value or an error }
+  TGolden = record
+    Kind: Char;
+    Float: Double;
+    Whole: BigNum.TBigNum;
+    Error: string;
+  end;
+  TGoldens = array of TGolden;
+
+function FloatValue(X: Double): TGolden;
+begin
+  Result := Default(TGolden);
+  Result.Kind := 'f';
+  Result.Float := X;
+end;
+
+function WholeValue(const X: BigNum.TBigNum): TGolden;
+begin
+  Result := Default(TGolden);
+  Result.Kind := 'i';
+  Result.Whole := X;
+end;
+
+function BoolValue(X: Boolean): TGolden;
+begin
+  Result := WholeValue(BigNum.BigFromInt64(Ord(X)));
+end;
+
+function ParseGolden(const S: string): TGolden;
+var
+  Bits: QWord;
+begin
+  Result := Default(TGolden);
+  case S[1] of
+    'n': Result := FloatValue(MathX.NaN);
+    'f':
+      begin
+        Bits := StrToQWord('$' + Copy(S, 2, 16));
+        Result.Kind := 'f';
+        Move(Bits, Result.Float, SizeOf(Bits));
+      end;
+    'b', 'i': Result := WholeValue(BigNum.BigFromString(Copy(S, 2, MaxInt)));
+  else
+    Result.Kind := '!';
+    Result.Error := Copy(S, 2, MaxInt);
+  end;
+end;
+
+{ the values between the blanks; an error keeps its blanks }
+function ParseGoldens(S: string): TGoldens;
+var
+  P: Integer;
+begin
+  Result := nil;
+  while S <> '' do
+  begin
+    P := Pos(' ', S);
+    if (S[1] = '!') or (P = 0) then
+      P := Length(S) + 1;
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := ParseGolden(Copy(S, 1, P - 1));
+    Delete(S, 1, P);
+  end;
+end;
+
+function Floats(const A: TGoldens): PyTypes.TDoubleArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(A));
+  for I := 0 to High(A) do
+    Result[I] := A[I].Float;
+end;
+
+type
+  TWholes = array of BigNum.TBigNum;
+
+function Wholes(const A: TGoldens): TWholes;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(A));
+  for I := 0 to High(A) do
+    Result[I] := A[I].Whole;
+end;
+
+function CallOne(const Name: string; X: Double; out R: Double): Boolean;
+begin
+  Result := True;
+  case Name of
+    'sin': R := MathX.Sin(X);
+    'cos': R := MathX.Cos(X);
+    'tan': R := MathX.Tan(X);
+    'asin': R := MathX.Asin(X);
+    'acos': R := MathX.Acos(X);
+    'atan': R := MathX.Atan(X);
+    'sinh': R := MathX.Sinh(X);
+    'cosh': R := MathX.Cosh(X);
+    'tanh': R := MathX.Tanh(X);
+    'asinh': R := MathX.Asinh(X);
+    'acosh': R := MathX.Acosh(X);
+    'atanh': R := MathX.Atanh(X);
+    'exp': R := MathX.Exp(X);
+    'exp2': R := MathX.Exp2(X);
+    'expm1': R := MathX.Expm1(X);
+    'log': R := MathX.Log(X);
+    'log2': R := MathX.Log2(X);
+    'log10': R := MathX.Log10(X);
+    'log1p': R := MathX.Log1p(X);
+    'erf': R := MathX.Erf(X);
+    'erfc': R := MathX.Erfc(X);
+    'gamma': R := MathX.Gamma(X);
+    'lgamma': R := MathX.Lgamma(X);
+    'cbrt': R := MathX.Cbrt(X);
+    'sqrt': R := MathX.Sqrt(X);
+    'degrees': R := MathX.Degrees(X);
+    'radians': R := MathX.Radians(X);
+    'fabs': R := MathX.Fabs(X);
+    'ulp': R := MathX.Ulp(X);
+  else
+    R := 0.0;
+    Result := False;
+  end;
+end;
+
+{ calls the function with the arguments A, or with the two lists A and B }
+function CallGolden(const Name: string; const A, B: TGoldens): TGoldens;
+var
+  R, F, W: Double;
+  E: Integer;
+  N, K: BigNum.TBigNum;
+begin
+  Result := nil;
+  SetLength(Result, 1);
+  R := 0.0;
+  if (Length(A) = 1) and (A[0].Kind = 'f') and
+    CallOne(Name, A[0].Float, R) then
+  begin
+    Result[0] := FloatValue(R);
+    Exit;
+  end;
+  N := BigNum.BigZero;
+  K := BigNum.BigZero;
+  if Length(A) > 0 then
+    N := A[0].Whole;
+  if Length(A) > 1 then
+    K := A[1].Whole;
+  case Name of
+    'isnan': Result[0] := BoolValue(MathX.IsNaN(A[0].Float));
+    'isinf': Result[0] := BoolValue(MathX.IsInf(A[0].Float));
+    'isfinite': Result[0] := BoolValue(MathX.IsFinite(A[0].Float));
+    'ceil': Result[0] := WholeValue(MathX.BigCeil(A[0].Float));
+    'floor': Result[0] := WholeValue(MathX.BigFloor(A[0].Float));
+    'trunc': Result[0] := WholeValue(MathX.BigTrunc(A[0].Float));
+    'frexp':
+      begin
+        MathX.Frexp(A[0].Float, F, E);
+        SetLength(Result, 2);
+        Result[0] := FloatValue(F);
+        Result[1] := WholeValue(BigNum.BigFromInt64(E));
+      end;
+    'modf':
+      begin
+        MathX.Modf(A[0].Float, F, W);
+        SetLength(Result, 2);
+        Result[0] := FloatValue(F);
+        Result[1] := FloatValue(W);
+      end;
+    'atan2': Result[0] := FloatValue(MathX.Atan2(A[0].Float, A[1].Float));
+    'pow': Result[0] := FloatValue(MathX.Pow(A[0].Float, A[1].Float));
+    'copysign':
+      Result[0] := FloatValue(MathX.Copysign(A[0].Float, A[1].Float));
+    'fmod': Result[0] := FloatValue(MathX.Fmod(A[0].Float, A[1].Float));
+    'remainder':
+      Result[0] := FloatValue(MathX.Remainder(A[0].Float, A[1].Float));
+    'hypot': Result[0] := FloatValue(MathX.Hypot(A[0].Float, A[1].Float));
+    'nextafter':
+      if Length(A) = 2 then
+        Result[0] := FloatValue(MathX.Nextafter(A[0].Float, A[1].Float))
+      else
+        Result[0] := FloatValue(MathX.Nextafter(A[0].Float, A[1].Float,
+          A[2].Whole));
+    'ldexp': Result[0] := FloatValue(MathX.Ldexp(A[0].Float,
+      BigNum.BigToInt64(K)));
+    'isclose': Result[0] := BoolValue(MathX.IsClose(A[0].Float, A[1].Float,
+      A[2].Float, A[3].Float));
+    'hypots': Result[0] := FloatValue(MathX.Hypot(Floats(A)));
+    'fsum': Result[0] := FloatValue(MathX.Fsum(Floats(A)));
+    'prod': Result[0] := FloatValue(MathX.Prod(Floats(A)));
+    'dist': Result[0] := FloatValue(MathX.Dist(Floats(A), Floats(B)));
+    'sumprod': Result[0] := FloatValue(MathX.SumProd(Floats(A), Floats(B)));
+    'log':
+      if Length(A) = 1 then
+        Result[0] := FloatValue(MathX.Log(N))
+      else if A[0].Kind = 'f' then
+        Result[0] := FloatValue(MathX.Log(A[0].Float, A[1].Float))
+      else
+        Result[0] := FloatValue(MathX.Log(N, K));
+    'log2': Result[0] := FloatValue(MathX.Log2(N));
+    'log10': Result[0] := FloatValue(MathX.Log10(N));
+    'factorial': Result[0] := WholeValue(MathX.BigFactorial(N));
+    'comb': Result[0] := WholeValue(MathX.BigComb(N, K));
+    'perm':
+      if Length(A) = 1 then
+        Result[0] := WholeValue(MathX.BigPerm(BigNum.BigToInt64(N)))
+      else
+        Result[0] := WholeValue(MathX.BigPerm(N, K));
+    'gcd': Result[0] := WholeValue(MathX.BigGcdAll(Wholes(A)));
+    'lcm': Result[0] := WholeValue(MathX.BigLcmAll(Wholes(A)));
+    'isqrt': Result[0] := WholeValue(MathX.BigIsqrt(N));
+    'bigprod': Result[0] := WholeValue(MathX.BigProd(Wholes(A)));
+    'bigprod3': Result[0] := WholeValue(MathX.BigProd(Wholes(A),
+      BigNum.BigFromInt64(-3)));
+    'bigsumprod':
+      Result[0] := WholeValue(MathX.BigSumProd(Wholes(A), Wholes(B)));
+  else
+    raise Exception.Create('no such golden: ' + Name);
+  end;
+end;
+
+{ the Int64 function gives the same where the result fits, and otherwise
+  'math range error'; False where there is no such function }
+function CallSmall(const Name: string; const A: TGoldens;
+  out R: Int64): Boolean;
+var
+  Small: array of Int64 = nil;
+  I: Integer;
+begin
+  R := 0;
+  SetLength(Small, Length(A));
+  Result := False;
+  for I := 0 to High(A) do
+    if A[I].Kind = 'f' then
+    begin
+      case Name of
+        'ceil': R := MathX.Ceil(A[0].Float);
+        'floor': R := MathX.Floor(A[0].Float);
+        'trunc': R := MathX.Trunc(A[0].Float);
+      else
+        Exit;
+      end;
+      Exit(True);
+    end
+    else if not BigNum.BigTryToInt64(A[I].Whole, Small[I]) then
+      Exit;
+  Result := True;
+  case Name of
+    'factorial': R := MathX.Factorial(Small[0]);
+    'comb': R := MathX.Comb(Small[0], Small[1]);
+    'perm':
+      if Length(A) = 1 then
+        R := MathX.Perm(Small[0])
+      else
+        R := MathX.Perm(Small[0], Small[1]);
+    'gcd': R := MathX.GcdAll(Small);
+    'lcm': R := MathX.LcmAll(Small);
+    'isqrt': R := MathX.Isqrt(Small[0]);
+  else
+    Result := False;
+  end;
+end;
+
+{ how many numbers lie between A and B }
+function Steps(A, B: Double): Double;
+var
+  IA, IB: Int64;
+begin
+  Move(A, IA, SizeOf(IA));
+  Move(B, IB, SizeOf(IB));
+  { negative numbers go below 0, and -0.0 is one step from 0.0 }
+  if IA < 0 then
+    IA := Low(Int64) - IA - 1;
+  if IB < 0 then
+    IB := Low(Int64) - IB - 1;
+  Result := Abs(Double(IA) - Double(IB));
+end;
+
+{ the name of Python's error }
+function ErrorName(E: Exception): string;
+begin
+  if E is MathX.EMathValueError then
+    Result := 'ValueError'
+  else if E is MathX.EMathOverflowError then
+    Result := 'OverflowError'
+  else if E is MathX.EMathZeroDivisionError then
+    Result := 'ZeroDivisionError'
+  else
+    Result := E.ClassName;
+  Result := Result + ':' + E.Message;
+end;
+
+function Show(const A: TGoldens): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(A) do
+    case A[I].Kind of
+      'f':
+        if MathX.IsNaN(A[I].Float) then
+          Result := Result + ' nan'
+        else
+          Result := Result + Format(' %.17g', [A[I].Float]);
+      'i': Result := Result + ' ' + BigNum.BigToString(A[I].Whole);
+    else
+      Result := Result + ' ' + A[I].Error;
+    end;
+end;
+
+{ Expected and Actual are the same, but for the last digits of a float where
+  the C library of Python and this unit may differ by Allowed numbers }
+function SameGoldens(const Name: string; const Expected, Actual: TGoldens;
+  Allowed: Integer): Boolean;
+var
+  I: Integer;
+begin
+  Result := Length(Expected) = Length(Actual);
+  if not Result then
+    Exit;
+  for I := 0 to High(Expected) do
+  begin
+    if Expected[I].Kind <> Actual[I].Kind then
+      Exit(False);
+    case Expected[I].Kind of
+      'f':
+        if MathX.IsNaN(Expected[I].Float) or MathX.IsNaN(Actual[I].Float) then
+          Result := MathX.IsNaN(Expected[I].Float) and
+            MathX.IsNaN(Actual[I].Float)
+        else
+          Result := (Steps(Expected[I].Float, Actual[I].Float) <= Allowed) or
+            { near its zeros lgamma is the difference of larger numbers }
+            ((Name = 'lgamma') and not MathX.IsInf(Expected[I].Float) and
+            (Abs(Expected[I].Float - Actual[I].Float) < 4e-15));
+      'i': Result := BigNum.BigEqual(Expected[I].Whole, Actual[I].Whole);
+    else
+      Result := Expected[I].Error = Actual[I].Error;
+    end;
+    if not Result then
+      Exit;
+  end;
+end;
+
+procedure TestGoldens;
+var
+  I, P, Allowed: Integer;
+  Line, Name, Args, Error: string;
+  A, B, Expected, Actual: TGoldens;
+  Small, Wanted: Int64;
+begin
+  for I := 0 to High(Goldens) do
+  begin
+    Line := Goldens[I];
+    P := Pos('|', Line);
+    Name := Copy(Line, 1, P - 1);
+    Delete(Line, 1, P);
+    P := Pos('|', Line);
+    Args := Copy(Line, 1, P - 1);
+    Expected := ParseGoldens(Copy(Line, P + 1, MaxInt));
+    P := Pos('/', Args + '/');
+    A := ParseGoldens(Copy(Args, 1, P - 1));
+    B := ParseGoldens(Copy(Args, P + 1, MaxInt));
+    case Name of
+      'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'sinh', 'cosh', 'tanh',
+      'asinh', 'acosh', 'atanh', 'exp', 'exp2', 'expm1', 'log', 'log2',
+      'log10', 'log1p', 'erf', 'erfc', 'cbrt', 'pow', 'atan2':
+        Allowed := 3;
+      'gamma', 'lgamma': Allowed := 8;
+    else
+      Allowed := 0;
+    end;
+    SetLength(Actual, 1);
+    Actual[0] := Default(TGolden);
+    try
+      Actual := CallGolden(Name, A, B);
+    except
+      on E: Exception do
+      begin
+        Actual[0].Kind := '!';
+        Actual[0].Error := ErrorName(E);
+      end;
+    end;
+    Check(SameGoldens(Name, Expected, Actual, Allowed), Name + '(' +
+      Show(A) + ' /' + Show(B) + ') expected' + Show(Expected) + ', got' +
+      Show(Actual));
+    { once more with Int64 }
+    Error := '';
+    Small := 0;
+    try
+      if not CallSmall(Name, A, Small) then
+        Continue;
+    except
+      on E: Exception do
+        Error := ErrorName(E);
+    end;
+    if Expected[0].Kind = '!' then
+      Check(Error = Expected[0].Error, 'small ' + Name + '(' + Show(A) +
+        '): ' + Error)
+    else if BigNum.BigTryToInt64(Expected[0].Whole, Wanted) then
+      Check((Error = '') and (Small = Wanted), 'small ' + Name + '(' +
+        Show(A) + '): ' + Error + IntToStr(Small))
+    else
+      Check(Error = 'OverflowError:math range error', 'small ' + Name + '(' +
+        Show(A) + '): ' + Error + IntToStr(Small));
+  end;
 end;
 
 { values from Python 3.12 for faults that were found while commenting }
@@ -511,6 +924,7 @@ begin
   end;
 
   TestLaterFixes;
+  TestGoldens;
 
   { hypot and dist to the last digit, on every platform }
   Check(MathX.Hypot(0.5, 3.409135037380275) = Double(3.4456061445112685),

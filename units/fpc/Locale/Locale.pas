@@ -23,7 +23,6 @@ unit Locale;
   - There is no UTF-8 mode; GetPreferredEncoding always asks the C library.
     Python sets LC_CTYPE when it starts. A program here does it itself,
     with SetLocale(LC_CTYPE, '').
-  - No warnings that GetDefaultLocale and ResetLocale are deprecated.
   - On Windows the C library is the Universal CRT, as in Python. It has no
     langinfo, no LC_MESSAGES and no catalogs. }
 
@@ -220,7 +219,8 @@ function WindowsLocale(Id: Integer): string;
 implementation
 
 uses
-  {$IFDEF WINDOWS} Windows, {$ENDIF} StringX, Csv, Re, Logging, HtmlParser;
+  {$IFDEF WINDOWS} Windows, {$ENDIF} StringX, Csv, Re, Logging, HtmlParser,
+  Warnings;
 
 type
   TLocaleAlias = record
@@ -1363,7 +1363,8 @@ begin
     Result := FromWideZ(@Buf[0]);
 end;
 
-function GetDefaultLocale(const EnvVars: array of string): TLocaleName;
+{ _getdefaultlocale }
+function FindDefaultLocale(const EnvVars: array of string): TLocaleName;
 var
   Lang, Country: string;
 begin
@@ -1380,7 +1381,8 @@ begin
   Result := LocaleName(Lang, 'cp' + IntToStr(GetACP));
 end;
 {$ELSE}
-function GetDefaultLocale(const EnvVars: array of string): TLocaleName;
+{ _getdefaultlocale }
+function FindDefaultLocale(const EnvVars: array of string): TLocaleName;
 var
   Variable, Loc, Rest: string;
 begin
@@ -1401,6 +1403,14 @@ begin
 end;
 {$ENDIF}
 
+function GetDefaultLocale(const EnvVars: array of string): TLocaleName;
+begin
+  Warnings.Warn('''locale.getdefaultlocale'' is deprecated and slated for ' +
+    'removal in Python 3.15. Use setlocale(), getencoding() and ' +
+    'getlocale() instead.', EDeprecationWarning);
+  Result := FindDefaultLocale(EnvVars);
+end;
+
 function GetDefaultLocale: TLocaleName;
 begin
   Result := GetDefaultLocale(['LC_ALL', 'LC_CTYPE', 'LANG', 'LANGUAGE']);
@@ -1419,7 +1429,11 @@ end;
 
 procedure ResetLocale(Category: Integer);
 begin
-  SetLocale(Category, BuildLocaleName(GetDefaultLocale));
+  Warnings.Warn('Use locale.setlocale(locale.LC_ALL, "") instead',
+    EDeprecationWarning);
+  { without the other warning }
+  SetLocale(Category, BuildLocaleName(FindDefaultLocale(
+    ['LC_ALL', 'LC_CTYPE', 'LANG', 'LANGUAGE'])));
 end;
 
 function GetEncoding: string;

@@ -154,6 +154,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/MachineLearning/TablesLearn \
     units/fpc/MachineX/MachineX \
     units/fpc/Mailbox/Mailbox \
+    units/fpc/MathX/Fdlibm \
     units/fpc/MathX/MathX \
     units/fpc/MicroPython/MicroPython \
     units/fpc/Mimetypes/Mimetypes \

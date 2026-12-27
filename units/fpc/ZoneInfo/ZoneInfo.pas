@@ -1,7 +1,7 @@
 unit ZoneInfo;
 
-{ ZoneInfo - Free Pascal port of Python's zoneinfo module (pure-Python
-  implementation subset).
+{ ZoneInfo - Free Pascal port of Python's zoneinfo module (its pure-Python
+  implementation).
 
   Translated from CPython Lib/zoneinfo/_zoneinfo.py, _common.py and
   _tzpath.py (3.12 branch, SHA 40533a4). TZif parsing (v1-v4, incl.
@@ -27,8 +27,13 @@ unit ZoneInfo;
       ZoneInfoAvailable, TZPATH from PYTHONTZPATH) is the backend
       section; the parser/lookup core works on in-memory bytes.
     - available_timezones returns a sorted array (CPython returns a
-      set); PYTHONTZPATH relative-path entries are filtered silently
-      (CPython warns).
+      set).
+    - TZPATH is worked out when it is first needed, not when the program
+      starts, so that a program can set a filter for the warning
+      (EInvalidTZPathWarning) that relative paths in PYTHONTZPATH bring.
+    - ZoneInfoTzDataDir is the folder of the Python package tzdata, which
+      Python uses for keys that TZPATH does not have. It is '' (no such
+      package) until the program sets it.
     - ZoneInfoNotFoundError maps to EZoneInfoNotFoundError; other
       ValueErrors map to EZoneInfoError. Malformed-file structural
       errors that CPython surfaces as struct.error/AssertionError
@@ -43,11 +48,13 @@ unit ZoneInfo;
 interface
 
 uses
-  SysUtils, PyTypes, DateTimeX;
+  SysUtils, PyTypes, DateTimeX, Warnings;
 
 type
   EZoneInfoError = class(EArgumentException);
   EZoneInfoNotFoundError = class(EZoneInfoError);
+  { Warning raised if an invalid path is specified in PYTHONTZPATH. }
+  EInvalidTZPathWarning = class(ERuntimeWarning);
 
   TZoneTtInfo = record
     UtcOffSec: Integer;   { utcoffset }
@@ -117,13 +124,19 @@ function ZoneInfoFixedInfo(const Z: TZoneInfo; out Info: TZoneTtInfo): Boolean;
 
 { ---- Backend: TZPATH search + host files (FPC) ---- }
 function ZoneInfoGetTzPath: TStringArray;
-procedure ZoneInfoResetTzPath(const Paths: array of string);
+procedure ZoneInfoResetTzPath(const Paths: array of string); overload;
+{ reads PYTHONTZPATH again }
+procedure ZoneInfoResetTzPath; overload;
 function ZoneInfoFromFile(const Path, Key: string): TZoneInfo;
 function ZoneInfoLoad(const Key: string): TZoneInfo;
 function ZoneInfoNoCache(const Key: string): TZoneInfo;
 procedure ZoneInfoClearCache;
 procedure ZoneInfoClearCacheKeys(const OnlyKeys: array of string);
 function ZoneInfoAvailable: TStringArray;
+
+var
+  { the folder of the package tzdata, or '' }
+  ZoneInfoTzDataDir: string = '';
 
 implementation
 
@@ -1221,8 +1234,9 @@ end;
 { ---- backend: TZPATH + host files ---- }
 
 var
-  FTzPathOverride: TStringArray;
-  FHasTzPathOverride: Boolean;
+  { TZPATH, once it is known }
+  FTzPath: TStringArray;
+  FHasTzPath: Boolean;
 
 { posixpath.normpath: without "." and "..", and with single slashes }
 function PosixNormPath(const P: string): string;
@@ -1363,24 +1377,29 @@ begin
 {$ENDIF}
 end;
 
-{ ResetTzPath first, then the variable, then the usual folders }
-function ZoneInfoGetTzPath: TStringArray;
+{ _get_invalid_paths_message; '' if all paths are absolute }
+function InvalidPathsMessage(const Paths: array of string): string;
 var
-  EnvVal: string;
-  Found: Boolean;
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(Paths) do
+    if not TzPathIsAbs(Paths[I]) then
+      Result := Result + #10'    ' + Paths[I];
+  if Result <> '' then
+    Result := 'Paths should be absolute but found the following relative ' +
+      'paths:' + Result;
+end;
+
+{ the variable, or without it the usual folders }
+function DefaultTzPath: TStringArray;
+var
+  EnvVal, Msg: string;
   Raw, Filtered: TStringArray;
   I: Integer;
 begin
   Result := nil;
-  if FHasTzPathOverride then
-  begin
-    SetLength(Result, Length(FTzPathOverride));
-    for I := 0 to High(FTzPathOverride) do
-      Result[I] := FTzPathOverride[I];
-    Exit;
-  end;
-  Found := TryGetEnv('PYTHONTZPATH', EnvVal);
-  if Found then
+  if TryGetEnv('PYTHONTZPATH', EnvVal) then
   begin
     if EnvVal = '' then
       { set but empty: no folder at all }
@@ -1395,9 +1414,12 @@ begin
         SetLength(Filtered, Length(Filtered) + 1);
         Filtered[High(Filtered)] := Raw[I];
       end;
+    Msg := InvalidPathsMessage(Raw);
+    if Msg <> '' then
+      Warnings.Warn('Invalid paths specified in PYTHONTZPATH environment ' +
+        'variable. ' + Msg, EInvalidTZPathWarning);
     Exit(Filtered);
   end;
-  Result := nil;
   SetLength(Result, 4);
   Result[0] := '/usr/share/zoneinfo';
   Result[1] := '/usr/lib/zoneinfo';
@@ -1409,22 +1431,30 @@ end;
 procedure ZoneInfoResetTzPath(const Paths: array of string);
 var
   I: Integer;
-  Msg, BadName: string;
+  Msg: string;
 begin
-  Msg := '';
-  for I := 0 to High(Paths) do
-    if not TzPathIsAbs(Paths[I]) then
-    begin
-      BadName := #10 + '    ' + Paths[I];
-      Msg := Msg + BadName;
-    end;
+  Msg := InvalidPathsMessage(Paths);
   if Msg <> '' then
-    raise EZoneInfoError.Create(
-      'Paths should be absolute but found the following relative paths:' + Msg);
-  SetLength(FTzPathOverride, Length(Paths));
+    raise EZoneInfoError.Create(Msg);
+  FTzPath := nil;
+  SetLength(FTzPath, Length(Paths));
   for I := 0 to High(Paths) do
-    FTzPathOverride[I] := Paths[I];
-  FHasTzPathOverride := True;
+    FTzPath[I] := Paths[I];
+  FHasTzPath := True;
+end;
+
+procedure ZoneInfoResetTzPath;
+begin
+  FTzPath := DefaultTzPath;
+  FHasTzPath := True;
+end;
+
+{ zoneinfo.TZPATH }
+function ZoneInfoGetTzPath: TStringArray;
+begin
+  if not FHasTzPath then
+    ZoneInfoResetTzPath;
+  Result := Copy(FTzPath);
 end;
 
 { the bytes of a file }
@@ -1494,6 +1524,13 @@ begin
   for I := 0 to High(TzPath) do
   begin
     Path := JoinTzPath(TzPath[I], Key);
+    if FileExists(Path) then
+      Exit(ZoneInfoFromFile(Path, Key));
+  end;
+  { load_tzdata: the package tzdata, if there is one }
+  if ZoneInfoTzDataDir <> '' then
+  begin
+    Path := JoinTzPath(JoinTzPath(ZoneInfoTzDataDir, 'zoneinfo'), Key);
     if FileExists(Path) then
       Exit(ZoneInfoFromFile(Path, Key));
   end;
@@ -1634,9 +1671,29 @@ function ZoneInfoAvailable: TStringArray;
 var
   TzPath: TStringArray;
   I, J: Integer;
-  Root: string;
+  Root, Zone: string;
+  Zones: TStringList;
 begin
   Result := nil;
+  { the package tzdata has a list of its zones }
+  if (ZoneInfoTzDataDir <> '') and
+    FileExists(JoinTzPath(ZoneInfoTzDataDir, 'zones')) then
+  begin
+    Zones := TStringList.Create;
+    try
+      Zones.LoadFromFile(JoinTzPath(ZoneInfoTzDataDir, 'zones'));
+      for I := 0 to Zones.Count - 1 do
+      begin
+        Zone := Trim(Zones[I]);
+        if Zone = '' then
+          Continue;
+        SetLength(Result, Length(Result) + 1);
+        Result[High(Result)] := Zone;
+      end;
+    finally
+      Zones.Free;
+    end;
+  end;
   TzPath := ZoneInfoGetTzPath;
   for I := 0 to High(TzPath) do
   begin
