@@ -1,109 +1,48 @@
 program test_Getpass;
 
-{ Console test runner for Getpass. Goldens from real
-  CPython 3.12 getpass (probed 2026-12-12). The /dev/tty
-  echo-off path is not exercised here (no controlling
-  terminal in CI); GetPassFromStreams covers the fallback
-  logic deterministically. Exits 0 on success, 1 on failure.
-  TestGoldens replays src/getpass_goldens.py (CPython 3.12.13). }
+{ Console test runner for Getpass: the 1500 inputs of
+  src/getpass_goldens.py for fallback_getpass(), the name of the user, and
+  on Unix this program itself in a terminal of its own, whose output is
+  compared with that of Python in the same case. Exits 0 on success, 1 on
+  failure. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, PyTypes, TestKit, Getpass
-  {$IFDEF UNIX}, BaseUnix{$ENDIF}{$IFDEF WINDOWS}, Windows{$ENDIF};
-
-{$IFDEF UNIX}
-function libc_setenv(Name, Value: PChar;
-  Overwrite: Integer): Integer; cdecl;
-  external 'c' name 'setenv';
-
-function libc_unsetenv(Name: PChar): Integer; cdecl;
-  external 'c' name 'unsetenv';
-
-function libc_getpwuid_test(Uid: UInt32): Pointer; cdecl;
-  external 'c' name 'getpwuid';
-
-procedure SetEnv(const Name, Value: string);
-begin
-  libc_setenv(PChar(Name), PChar(Value), 1);
-end;
-
-procedure UnsetEnv(const Name: string);
-begin
-  libc_unsetenv(PChar(Name));
-end;
-{$ELSE}
-procedure SetEnv(const Name, Value: string);
-begin
-  Windows.SetEnvironmentVariable(PChar(Name), PChar(Value));
-end;
-
-procedure UnsetEnv(const Name: string);
-begin
-  Windows.SetEnvironmentVariable(PChar(Name), nil);
-end;
-{$ENDIF}
-
-var
-  Caught: Boolean;
-  EMsg: string;
-  OldEnv: array[0..3] of string;
-  OldSet: array[0..3] of Boolean;
-  InStream, OutStream: TMemoryStream;
-  Warned: Boolean;
-  ResultStr, OutText: string;
-  I, Uid: Integer;
-  ExpectedUser: string;
-  Pw: Pointer;
-
-procedure ResetCatch;
-begin
-  EMsg := '';
-  Caught := False;
-end;
-
-function StreamText(S: TMemoryStream): string;
-begin
-  Result := '';
-  SetLength(Result, S.Size);
-  if S.Size > 0 then
-  begin
-    S.Position := 0;
-    S.Read(Result[1], S.Size);
-  end;
-end;
-
-procedure SetInput(const S: string);
-begin
-  InStream := TMemoryStream.Create;
-  if Length(S) > 0 then
-    InStream.Write(S[1], Length(S));
-  InStream.Position := 0;
-  OutStream := TMemoryStream.Create;
-end;
-
-procedure FreeStreams;
-begin
-  InStream.Free;
-  OutStream.Free;
-end;
-
+  SysUtils, StrUtils, PyTypes, TestKit, PyErrors, PyIO, Codecs, Warnings,
+  Os, Sys, Getpass
+  {$IFDEF UNIX}, BaseUnix, TermIO, PwdX, PExpect{$ENDIF};
 
 {$I getpass_goldens.inc}
 
-{ CPython 3.12.13 goldens (src/getpass_goldens.py): fallback_getpass
-  over a universal-newlines text stdin, called until EOFError. }
+{ fallback_getpass over a universal-newlines text stdin, called until
+  EOFError }
 procedure TestGoldens;
 var
-  I, Mark: Integer;
-  Got, Line: string;
-  Warned, AtEof: Boolean;
-begin
-  for I := 0 to GpGoldenCount - 1 do
+  I: Integer;
+  Got: string;
+  Output: TStringIO;
+  Source: TTextIOWrapper;
+  Saved: TTextIOBase;
+  AtEof: Boolean;
+
+  { what was written since the last call }
+  function Written: string;
   begin
-    SetInput(GpGoldenInputs[I]);
+    Result := Output.GetValue;
+    Output.Seek(0);
+    Output.Truncate(0);
+  end;
+
+begin
+  Saved := Sys.SysStdin;
+  for I := 0 to High(GpGoldenInputs) do
+  begin
+    Output := TStringIO.Create;
+    Source := TTextIOWrapper.Create(TBytesIO.Create(
+      Codecs.CodecEncodeText(GpGoldenInputs[I])), 'utf-8');
+    Sys.SysStdin := Source;
     try
       Got := '';
       AtEof := False;
@@ -111,120 +50,195 @@ begin
       begin
         if Got <> '' then
           Got := Got + #2;
-        Mark := OutStream.Size;
         try
-          Line := GetPassFromStreams(GpGoldenPrompts[I], InStream,
-            OutStream, Warned);
-          Got := Got + 'OK ' + Line + #1 +
-            Copy(StreamText(OutStream), Mark + 1, MaxInt);
+          Got := Got + 'OK ' + Getpass.FallbackGetPass(GpGoldenPrompts[I],
+            Output) + #1;
         except
-          on E: EGetpassError do
+          on EPyEOFError do
           begin
-            Got := Got + 'EOF ' + Copy(StreamText(OutStream), Mark + 1, MaxInt);
+            Got := Got + 'EOF ';
             AtEof := True;
           end;
         end;
-        OutStream.Position := OutStream.Size;
+        Got := Got + Written;
       end;
     finally
-      FreeStreams;
+      Sys.SysStdin := Saved;
+      Source.Free;
+      Output.Free;
     end;
     CheckStr(GpGoldenExpected[I], Got, Format('golden %d', [I]));
   end;
 end;
 
+procedure TestUser;
 const
-  EnvNames: array[0..3] of string =
-    ('LOGNAME', 'USER', 'LNAME', 'USERNAME');
+  NAMES: array[0..3] of string = ('LOGNAME', 'USER', 'LNAME', 'USERNAME');
+var
+  I: Integer;
+  Keys, Values: TStringArray;
+  Got: string;
+
+  procedure RemoveAll;
+  var
+    J: Integer;
+  begin
+    for J := 0 to High(NAMES) do
+      if Os.OsEnviron.Contains(NAMES[J]) then
+        Os.OsEnviron.DelItem(NAMES[J]);
+  end;
 
 begin
-  for I := 0 to 3 do
-  begin
-    OldEnv[I] := SysUtils.GetEnvironmentVariable(EnvNames[I]);
-    OldSet[I] := OldEnv[I] <> '';
-  end;
-
-  { environment cascade (probed) }
-  UnsetEnv('LOGNAME');
-  SetEnv('USER', 'envuser');
-  CheckStr('envuser', GetUser, 'getuser USER golden');
-  SetEnv('LOGNAME', 'loguser');
-  CheckStr('loguser', GetUser, 'getuser LOGNAME wins golden');
-  SetEnv('LOGNAME', '');
-  CheckStr('envuser', GetUser, 'getuser empty skipped golden');
-  for I := 0 to 3 do
-    UnsetEnv(EnvNames[I]);
-
-  {$IFDEF UNIX}
-  { password database fallback (probed on this machine) }
-  Uid := Integer(FpGetuid);
-  Pw := libc_getpwuid_test(UInt32(Uid));
-  if Pw <> nil then
-    ExpectedUser := StrPas(PChar(Pw^))
-  else
-    ExpectedUser := '';
-  Check(ExpectedUser <> '', 'passwd entry exists golden');
-  CheckStr(ExpectedUser, GetUser, 'getuser passwd golden');
-  {$ELSE}
-  { no pwd module on Windows: CPython 3.12 fails the import }
-  ResetCatch;
+  Os.OsEnviron.Copy(Keys, Values);
   try
-    GetUser;
-  except
-    on E: Exception do
+    RemoveAll;
+    try
+      Got := Getpass.GetUser;
+    except
+      on E: EPyError do
+        Got := E.PyName + ': ' + E.Message;
+    end;
+{$IFDEF UNIX}
+    CheckStr(PwdX.GetPwUid(FpGetuid).PwName, Got, 'getuser from pwd');
+{$ELSE}
+    CheckStr('ModuleNotFoundError: No module named ''pwd''', Got,
+      'getuser without pwd');
+{$ENDIF}
+    { the first name that is set and not empty }
+    for I := High(NAMES) downto 0 do
     begin
-      Caught := True;
-      EMsg := E.Message;
+      Os.OsEnviron.SetItem(NAMES[I], 'user' + IntToStr(I));
+      CheckStr('user' + IntToStr(I), Getpass.GetUser, 'getuser ' + NAMES[I]);
+    end;
+    Os.OsEnviron.SetItem('LOGNAME', '');
+    CheckStr('user1', Getpass.GetUser, 'getuser skips empty');
+  finally
+    RemoveAll;
+    for I := 0 to High(Keys) do
+      if IndexStr(Keys[I], NAMES) >= 0 then
+        Os.OsEnviron.SetItem(Keys[I], Values[I]);
+  end;
+end;
+
+{$IFDEF UNIX}
+{ child() of the generator }
+procedure RunChild(const Mode: string);
+const
+  PROMPT = 'Pw'#195#169': ';
+var
+  Fd: LongInt;
+  Shown: TTextIOWrapper;
+  Stream: TTextIOBase;
+  Log: TCatchWarnings;
+  Res: string;
+  I: Integer;
+begin
+  if Copy(Mode, 1, 6) = 'noctty' then
+  begin
+    { a program that gives up its terminal is told to hang up }
+    FpSignal(SIGHUP, SignalHandler(SIG_IGN));
+    Fd := FpOpen('/dev/tty', O_RDONLY);
+    FpIoctl(Fd, TIOCNOTTY, nil);
+    FpClose(Fd);
+  end;
+  Shown := nil;
+  Stream := nil;
+  case Mode of
+    'stderr', 'noctty-stream':
+      Stream := Sys.SysStderr;
+    'ascii', 'noctty-ascii':
+      begin
+        Shown := TTextIOWrapper.Create(TFileIO.CreateFd(2, 'w', False),
+          'ascii');
+        Stream := Shown;
+      end;
+    'noctty-text':
+      Sys.SysStdin := TStringIO.Create('one'#10'two'#10);
+    'noctty-empty':
+      Sys.SysStdin := TStringIO.Create('');
+    'noctty-null', 'noctty-closed':
+      begin
+        Sys.SysStdin := PyIO.OpenText('/dev/null');
+        if Mode = 'noctty-closed' then
+          Sys.SysStdin.Close;
+      end;
+    'noctty-none':
+      Sys.SysStdin := nil;
+  end;
+  Log := TCatchWarnings.Create(Warnings.DefaultWarnings, True);
+  Log.Enter;
+  if Mode = 'error' then
+    Warnings.SimpleFilter(waError)
+  else
+    Warnings.SimpleFilter(waAlways);
+  try
+    if (Mode = 'fallback') or (Mode = 'error') then
+      Res := Getpass.FallbackGetPass(PROMPT)
+    else
+      Res := Getpass.GetPass(PROMPT, Stream);
+    Res := '<' + Res + '>';
+  except
+    on E: EPyError do
+      Res := '!' + E.PyName + ' ' + E.Message;
+    on E: Exception do
+      Res := '!' + Copy(E.ClassName, 2, MaxInt) + ' ' + E.Message;
+  end;
+  if Stream <> nil then
+    Stream.Flush;
+  WriteLn(Res);
+  for I := 0 to Log.RecordCount - 1 do
+    WriteLn(Copy(Log.GetRecord(I).Category.ClassName, 2, MaxInt), ' ',
+      Log.GetRecord(I).Message);
+  Flush(Output);
+  Shown.Free;
+end;
+
+procedure TestTerminal;
+var
+  I: Integer;
+  Child: TSpawn;
+  Got: string;
+begin
+  Os.OsEnviron.SetItem('LC_ALL', 'C.UTF-8');
+  for I := 0 to High(GP_TTY) do
+  begin
+    Child := TSpawn.CreateArgs(ParamStr(0),
+      TStringArray.Create('--child', GP_TTY[I, 0]));
+    try
+      Got := '';
+      if GP_TTY[I, 1] <> '' then
+      begin
+        repeat
+          Child.ExpectExact(': ');
+          Got := Got + Child.Before + Child.After;
+          { a warning comes before the question }
+        until Pos('Pw', Got) > 0;
+        Child.Send(GP_TTY[I, 1]);
+      end;
+      Got := Got + Child.Read;
+      CheckStr(GP_TTY[I, 2], Got, 'terminal ' + GP_TTY[I, 0] + ' ' +
+        IntToStr(I));
+    finally
+      Child.Free;
     end;
   end;
-  Check(Caught, 'getuser no pwd raises golden');
-  CheckStr('No module named ''pwd''', EMsg, 'getuser no pwd msg golden');
-  {$ENDIF}
+end;
+{$ENDIF}
 
-  for I := 0 to 3 do
-    if OldSet[I] then
-      SetEnv(EnvNames[I], OldEnv[I])
-    else
-      UnsetEnv(EnvNames[I]);
-
-  { fallback stream behaviour (probed) }
-  SetInput('secret' + #10 + 'rest');
-  ResultStr := GetPassFromStreams('Password: ', InStream,
-    OutStream, Warned);
-  CheckStr('secret', ResultStr, 'fallback secret golden');
-  Check(Warned, 'fallback warned golden');
-  OutText := StreamText(OutStream);
-  CheckStr('Warning: Password input may be echoed.' + #10 +
-    'Password: ', OutText, 'fallback output golden');
-  FreeStreams;
-
-  SetInput('no-newline');
-  ResultStr := GetPassFromStreams('', InStream,
-    OutStream, Warned);
-  CheckStr('no-newline', ResultStr, 'fallback partial line golden');
-  FreeStreams;
-
-  SetInput('');
-  ResetCatch;
-  try
-    ResultStr := GetPassFromStreams('Password: ', InStream,
-      OutStream, Warned);
-  except on Ex: Exception do
-    begin Caught := True; EMsg := Ex.Message; end; end;
-  Check(Caught, 'fallback EOF raises golden');
-  CheckStr('Warning: Password input may be echoed.' + #10 +
-    'Password: ', StreamText(OutStream),
-    'fallback EOF output golden');
-  FreeStreams;
-
-  SetInput('a' + #13 + #10 + 'b');
-  ResultStr := GetPassFromStreams('', InStream,
-    OutStream, Warned);
-  CheckStr('a', ResultStr, 'fallback CRLF golden');
-  FreeStreams;
-
+begin
+{$IFDEF UNIX}
+  if ParamStr(1) = '--child' then
+  begin
+    RunChild(ParamStr(2));
+    Exit;
+  end;
+{$ENDIF}
+  Warnings.SimpleFilter(waIgnore);
+  TestUser;
   TestGoldens;
-
+{$IFDEF UNIX}
+  TestTerminal;
+{$ENDIF}
   if TestFinish <> 0 then
     Halt(1);
 end.

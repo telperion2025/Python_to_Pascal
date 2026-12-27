@@ -178,7 +178,7 @@ procedure LogConfigRelease;
 implementation
 
 uses
-  StringX, Re, ConfigParserX;
+  PyErrors, StringX, Re, ConfigParserX;
 
 { ---- errors ---- }
 
@@ -2946,9 +2946,9 @@ begin
         OwnObjects(Mark);
       end;
     except
-      on E: EConfigParserError do
-        { configparser's exceptions keep their Python names }
-        PyRaise(Copy(E.ClassName, 2, MaxInt), E.Message);
+      on E: EPyError do
+        { the exceptions of configparser keep their Python names }
+        PyRaise(E.PyName, E.Message);
     end;
   finally
     Cp.Free;

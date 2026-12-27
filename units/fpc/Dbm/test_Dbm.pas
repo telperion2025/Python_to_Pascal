@@ -6,7 +6,8 @@ program test_Dbm;
   Exits 0 on success, 1 on failure. }
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
-uses SysUtils, Classes, md5, PyTypes, StringX, Json, Ast, Pickle, Dbm;
+uses SysUtils, Classes, md5, PyTypes, PyErrors, StringX, Json, Ast, Codecs,
+  Pickle, Dbm;
 
 {$I dbm_goldens.inc}
 
@@ -1276,6 +1277,267 @@ begin
   end;
 end;
 
+type
+  { the class Cursor of src/shelf_goldens.py: a sorted database }
+  TSortedStore = class(TBsdStore)
+  private
+    FItems: TDbmItemArray;
+    FPlace: Integer;
+    function At(Place: Integer): TDbmItem;
+    function Find(const Key: string): Integer;
+  public
+    function GetItem(const Key: string): string; override;
+    procedure SetItem(const Key, Val: string); override;
+    procedure DelItem(const Key: string); override;
+    function Contains(const Key: string): Boolean; override;
+    function KeysList: TStringArray; override;
+    function Count: Integer; override;
+    function SetLocation(const Key: string): TDbmItem; override;
+    function First: TDbmItem; override;
+    function Last: TDbmItem; override;
+    function Next: TDbmItem; override;
+    function Previous: TDbmItem; override;
+  end;
+
+{ the first place whose key is not below Key }
+function TSortedStore.Find(const Key: string): Integer;
+begin
+  Result := 0;
+  while (Result < Length(FItems)) and (FItems[Result].Key < Key) do
+    Inc(Result);
+end;
+
+function TSortedStore.At(Place: Integer): TDbmItem;
+begin
+  if (Place < 0) or (Place >= Length(FItems)) then
+    raise EDbmKeyError.CreateKey('end');
+  FPlace := Place;
+  Result := FItems[Place];
+end;
+
+function TSortedStore.Contains(const Key: string): Boolean;
+var
+  I: Integer;
+begin
+  I := Find(Key);
+  Result := (I < Length(FItems)) and (FItems[I].Key = Key);
+end;
+
+function TSortedStore.GetItem(const Key: string): string;
+begin
+  if not Contains(Key) then
+    raise EDbmKeyError.CreateKey(Key);
+  Result := FItems[Find(Key)].Value;
+end;
+
+procedure TSortedStore.SetItem(const Key, Val: string);
+var
+  Item: TDbmItem;
+begin
+  Item.Key := Key;
+  Item.Value := Val;
+  if Contains(Key) then
+    FItems[Find(Key)] := Item
+  else
+    Insert(Item, FItems, Find(Key));
+end;
+
+procedure TSortedStore.DelItem(const Key: string);
+begin
+  if not Contains(Key) then
+    raise EDbmKeyError.CreateKey(Key);
+  Delete(FItems, Find(Key), 1);
+end;
+
+function TSortedStore.KeysList: TStringArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(FItems));
+  for I := 0 to High(FItems) do
+    Result[I] := FItems[I].Key;
+end;
+
+function TSortedStore.Count: Integer;
+begin
+  Result := Length(FItems);
+end;
+
+function TSortedStore.SetLocation(const Key: string): TDbmItem;
+begin
+  Result := At(Find(Key));
+end;
+
+function TSortedStore.First: TDbmItem;
+begin
+  Result := At(0);
+end;
+
+function TSortedStore.Last: TDbmItem;
+begin
+  Result := At(High(FItems));
+end;
+
+function TSortedStore.Next: TDbmItem;
+begin
+  Result := At(FPlace + 1);
+end;
+
+function TSortedStore.Previous: TDbmItem;
+begin
+  Result := At(FPlace - 1);
+end;
+
+{$I shelf_goldens.inc}
+
+{ src/shelf_goldens.py: scripts over shelves of a dict and of the class
+  above }
+function ShelfRunScript(const Script: string): string;
+var
+  Ops, F, Keys: TStringArray;
+  Store: TDbmStore;
+  Shelf: TShelf;
+  Bsd: TBsdDbShelf;
+  V: TPickleValue;
+  All: TShelfItemArray;
+  I, J: Integer;
+  R: string;
+
+  function Shown(const Value: TPickleValue): string;
+  begin
+    Result := DbHexStr(DbBytesStr(Pickle.PickleDumps(Value, 2)));
+  end;
+
+  function ShownItem(const Item: TShelfItem): string;
+  begin
+    Result := DbHexStr(Item.Key) + '=' + Shown(Item.Value);
+  end;
+
+  function ValueOf(N: Integer): TPickleValue;
+  begin
+    Result := Pickle.PickleInt(StrToInt64(F[N]));
+  end;
+
+begin
+  Result := '';
+  Shelf := nil;
+  Bsd := nil;
+  Store := nil;
+  Ops := DbSplit(Script, ';');
+  for I := 0 to High(Ops) do
+  begin
+    F := DbSplit(Ops[I], ' ');
+    R := 'ok';
+    try
+      case F[0] of
+        'mem':
+          begin
+            Store := TMemoryStore.Create;
+            Shelf := TShelf.Create(Store, StrToInt(F[1]), F[2] = '1', F[3]);
+          end;
+        'bsd':
+          begin
+            Store := TSortedStore.Create;
+            Bsd := TBsdDbShelf.Create(TSortedStore(Store), StrToInt(F[1]),
+              F[2] = '1', F[3]);
+            Shelf := Bsd;
+          end;
+        'set': Shelf.SetItem(DbUnhex(F[1]), ValueOf(2));
+        'get': R := Shown(Shelf.GetItem(DbUnhex(F[1])));
+        'getor':
+          begin
+            Shelf.GetOr(DbUnhex(F[1]), ValueOf(2), V);
+            R := Shown(V);
+          end;
+        'del': Shelf.DelItem(DbUnhex(F[1]));
+        'has': R := BoolToStr(Shelf.Contains(DbUnhex(F[1])), 'True', 'False');
+        'pop': R := Shown(Shelf.Pop(DbUnhex(F[1])));
+        'popor': R := Shown(Shelf.Pop(DbUnhex(F[1]), ValueOf(2)));
+        'popitem': R := ShownItem(Shelf.PopItem);
+        'clear': Shelf.Clear;
+        'default': R := Shown(Shelf.SetDefault(DbUnhex(F[1]), ValueOf(2)));
+        'update':
+          begin
+            All := nil;
+            SetLength(All, 2);
+            for J := 0 to 1 do
+            begin
+              All[J].Key := DbUnhex(F[1 + 2 * J]);
+              All[J].Value := ValueOf(2 + 2 * J);
+            end;
+            Shelf.Update(All);
+          end;
+        'items':
+          begin
+            R := '';
+            All := Shelf.Items;
+            for J := 0 to High(All) do
+              R := R + ShownItem(All[J]) + ',';
+          end;
+        'keys':
+          begin
+            R := '';
+            Keys := Shelf.KeysList;
+            for J := 0 to High(Keys) do
+              R := R + DbHexStr(Keys[J]) + ',';
+          end;
+        'len': R := IntToStr(Shelf.Count);
+        'sync': Shelf.Sync;
+        'close':
+          begin
+            Shelf.Close;
+            Store := nil;
+          end;
+        'raw':
+          begin
+            R := '';
+            if Store <> nil then
+            begin
+              Keys := Store.KeysList;
+              for J := 0 to High(Keys) do
+                R := R + DbHexStr(Keys[J]) + '=' +
+                  DbHexStr(Store.GetItem(Keys[J])) + ',';
+            end;
+          end;
+        'location': R := ShownItem(Bsd.SetLocation(DbUnhex(F[1])));
+        'first': R := ShownItem(Bsd.First);
+        'last': R := ShownItem(Bsd.Last);
+        'next': R := ShownItem(Bsd.Next);
+        'previous': R := ShownItem(Bsd.Previous);
+      end;
+    except
+      on E: EPyError do
+        R := 'ERR ' + E.PyName + ': ' + E.Message;
+      on E: ECodecsUnicodeEncodeError do
+        R := 'ERR UnicodeEncodeError: ' + E.Message;
+      on E: Exception do
+        R := 'ERR ' + DbErrName(E) + ': ' + E.Message;
+    end;
+    Result := Result + R + ';';
+  end;
+  Shelf.Free;
+end;
+
+procedure TestShelves;
+var
+  I: Integer;
+  Got: string;
+begin
+  for I := 0 to High(SHELF_GOLDENS) do
+  begin
+    Got := ShelfRunScript(SHELF_GOLDENS[I, 0]);
+    Inc(Total);
+    if Got <> SHELF_GOLDENS[I, 1] then
+    begin
+      Inc(Bad);
+      WriteLn('FAIL: shelf ', I, ' ', SHELF_GOLDENS[I, 0]);
+      WriteLn('  exp=[', SHELF_GOLDENS[I, 1], ']');
+      WriteLn('  got=[', Got, ']');
+    end;
+  end;
+end;
+
 begin
   Total := 0; Bad := 0; CaseNo := 0;
   Chunk0;
@@ -1286,6 +1548,7 @@ begin
   Chunk5;
   CleanFiles;
   TestGoldens;
+  TestShelves;
   WriteLn('passed: ', Total - Bad, ' failed: ', Bad);
   if Bad > 0 then Halt(1);
 end.

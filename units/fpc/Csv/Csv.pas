@@ -215,7 +215,7 @@ function PyStrRepr(const S: string): string;
 implementation
 
 uses
-  StrUtils, MathX, Re;
+  StrUtils, MathX, Re, StringX;
 
 // ---- Dialect registry ------------------------------------------------------
 
@@ -850,14 +850,14 @@ end;
 
 function PyFloatFromStr(const S: string): Double;
 var
-  I, J, L, SpaceLen: Integer;
+  I, J: Integer;
   T, Low, Digits: string;
   Neg, SawDigit, PrevDigit, Ok: Boolean;
 
   procedure Fail;
   begin
     raise ECsvValueError.Create('could not convert string to float: ' +
-      PyStrRepr(S));
+      StringX.PythonReprStr(S));
   end;
 
   { digitpart: digit (["_"] digit)*; appends the digits to Digits }
@@ -883,25 +883,16 @@ var
   end;
 
 begin
-  { strip leading and trailing whitespace }
+  { white space and the digits of all scripts become ASCII }
+  T := StringX.PythonAsciiDecimal(S);
   I := 1;
-  L := Length(S);
-  while (I <= L) and IsPyFloatSpace(S, I, SpaceLen) do
-    Inc(I, SpaceLen);
-  J := L;
-  while J >= I do
-  begin
-    { find the start of the last code point }
-    L := J;
-    while (L > I) and ((Ord(S[L]) and $C0) = $80) do
-      Dec(L);
-    { the whole character has to be one of white space }
-    if IsPyFloatSpace(S, L, SpaceLen) and (L + SpaceLen - 1 = J) then
-      J := L - 1
-    else
-      Break;
-  end;
-  T := Copy(S, I, J - I + 1);
+  J := Length(T);
+  { strip leading and trailing whitespace }
+  while (I <= J) and (T[I] in [#9..#13, ' ']) do
+    Inc(I);
+  while (J >= I) and (T[J] in [#9..#13, ' ']) do
+    Dec(J);
+  T := Copy(T, I, J - I + 1);
   if T = '' then
     Fail;
   Low := LowerCase(T);

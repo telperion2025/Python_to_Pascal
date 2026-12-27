@@ -20,7 +20,9 @@ unit Dbm;
   - A corrupt .dir line raises ESyntaxError from the Ast
     literal_eval transliteration (CPython raises SyntaxError
     with its own message rendering).
-  - BsdDbShelf is not ported; Shelf wraps a TDumbDbm.
+  - Shelf is over any TDbmStore: TDumbDbm, the dict TMemoryStore or one of
+    the program. For BsdDbShelf the program brings a TBsdStore, as Python
+    has no package bsddb any more.
   - Text is byte strings (UTF-8 assumed for str keys).
   Checked against 900 CPython 3.12.13 scripted sessions
   (dbm_goldens.inc from src/dbm_goldens.py), including the
@@ -54,7 +56,45 @@ type
   end;
   TDbmItemArray = array of TDbmItem;
 
-  TDumbDbm = class
+  { a database of byte strings, what a shelf keeps its pickles in }
+  TDbmStore = class
+  public
+    function GetItem(const Key: string): string; virtual; abstract;
+    procedure SetItem(const Key, Val: string); virtual; abstract;
+    procedure DelItem(const Key: string); virtual; abstract;
+    function Contains(const Key: string): Boolean; virtual; abstract;
+    function KeysList: TStringArray; virtual; abstract;
+    function Count: Integer; virtual; abstract;
+    { these need not do anything }
+    procedure Sync; virtual;
+    procedure Close; virtual;
+  end;
+
+  { a dict, for a shelf in memory }
+  TMemoryStore = class(TDbmStore)
+  private
+    FItems: TDbmItemArray;
+    function Find(const Key: string): Integer;
+  public
+    function GetItem(const Key: string): string; override;
+    procedure SetItem(const Key, Val: string); override;
+    procedure DelItem(const Key: string); override;
+    function Contains(const Key: string): Boolean; override;
+    function KeysList: TStringArray; override;
+    function Count: Integer; override;
+  end;
+
+  { a database with a place in it, like those of the package bsddb }
+  TBsdStore = class(TDbmStore)
+  public
+    function SetLocation(const Key: string): TDbmItem; virtual; abstract;
+    function First: TDbmItem; virtual; abstract;
+    function Last: TDbmItem; virtual; abstract;
+    function Next: TDbmItem; virtual; abstract;
+    function Previous: TDbmItem; virtual; abstract;
+  end;
+
+  TDumbDbm = class(TDbmStore)
   private
     FMode: Integer;
     FReadOnly: Boolean;
@@ -79,16 +119,16 @@ type
     constructor Create(const FileBasename: string;
       Mode: Integer; const Flag: string);
     destructor Destroy; override;
-    procedure Close;
-    procedure Sync;
+    procedure Close; override;
+    procedure Sync; override;
     function IsClosed: Boolean;
-    function GetItem(const Key: string): string;
-    procedure SetItem(const Key, Val: string);
-    procedure DelItem(const Key: string);
-    function Contains(const Key: string): Boolean;
-    function KeysList: TStringArray;
+    function GetItem(const Key: string): string; override;
+    procedure SetItem(const Key, Val: string); override;
+    procedure DelItem(const Key: string); override;
+    function Contains(const Key: string): Boolean; override;
+    function KeysList: TStringArray; override;
     function ItemsList: TDbmItemArray;
-    function Count: Integer;
+    function Count: Integer; override;
   end;
 
 function DumbOpen(const Filename: string;
@@ -99,23 +139,36 @@ function DbmOpenFile(const Filename: string;
   Mode: Integer = $1A6): TDumbDbm;
 
 type
+  { an entry of a shelf }
+  TShelfItem = record
+    Key: string;
+    Value: TPickleValue;
+  end;
+  TShelfItemArray = array of TShelfItem;
+
+  { Shelf: a dict of values, which are kept as pickles }
   TShelf = class
   private
-    FDict: TDumbDbm;
+    FDict: TDbmStore;
     FClosed: Boolean;
     FProtocol: Integer;
     FWriteback: Boolean;
+    FKeyEncoding: string;
     FCacheKeys: TStringArray;
     FCacheVals: array of TPickleValue;
     procedure CheckOpen;
+    function EncodeKey(const Key: string): string;
+    function DecodeKey(const Key: string): string;
     function CacheFind(const Key: string): Integer;
     procedure CacheSet(const Key: string;
       const V: TPickleValue);
     procedure CacheRemove(const Key: string);
   public
-    constructor Create(D: TDumbDbm;
+    { the shelf frees D }
+    constructor Create(D: TDbmStore;
       Protocol: Integer = 4;
-      Writeback: Boolean = False);
+      Writeback: Boolean = False;
+      const KeyEncoding: string = 'utf-8');
     destructor Destroy; override;
     function GetItem(const Key: string): TPickleValue;
     procedure SetItem(const Key: string;
@@ -127,8 +180,35 @@ type
       out V: TPickleValue): Boolean;
     function KeysList: TStringArray;
     function Count: Integer;
+    { the rest of a dict; without a default Pop raises EDbmKeyError }
+    function Items: TShelfItemArray;
+    function Pop(const Key: string): TPickleValue; overload;
+    function Pop(const Key: string; const Default: TPickleValue):
+      TPickleValue; overload;
+    function PopItem: TShelfItem;
+    procedure Clear;
+    function SetDefault(const Key: string; const Default: TPickleValue):
+      TPickleValue;
+    procedure Update(const Entries: array of TShelfItem);
     procedure Sync;
     procedure Close;
+  end;
+
+  { BsdDbShelf: a shelf over a database with a place in it }
+  TBsdDbShelf = class(TShelf)
+  private
+    function Store(const Method: string): TBsdStore;
+    function Entry(const Item: TDbmItem): TShelfItem;
+  public
+    constructor Create(D: TBsdStore;
+      Protocol: Integer = 4;
+      Writeback: Boolean = False;
+      const KeyEncoding: string = 'utf-8');
+    function SetLocation(const Key: string): TShelfItem;
+    function First: TShelfItem;
+    function Last: TShelfItem;
+    function Next: TShelfItem;
+    function Previous: TShelfItem;
   end;
 
 function ShelfOpen(const Filename: string;
@@ -139,7 +219,7 @@ function ShelfOpen(const Filename: string;
 implementation
 
 uses
-  {$IFDEF UNIX}BaseUnix,{$ENDIF} StringX;
+  {$IFDEF UNIX}BaseUnix,{$ENDIF} Codecs, PyErrors, StringX;
 
 const
   { values begin at a multiple of this size, as in dumb.py }
@@ -991,11 +1071,83 @@ begin
   Result := DumbOpen(Filename, Flag, Mode);
 end;
 
+{ ---- the kinds of databases ---- }
+
+procedure TDbmStore.Sync;
+begin
+end;
+
+procedure TDbmStore.Close;
+begin
+end;
+
+function TMemoryStore.Find(const Key: string): Integer;
+begin
+  Result := High(FItems);
+  while (Result >= 0) and (FItems[Result].Key <> Key) do
+    Dec(Result);
+end;
+
+function TMemoryStore.GetItem(const Key: string): string;
+var
+  I: Integer;
+begin
+  I := Find(Key);
+  if I < 0 then
+    { DOWNPORT: raise -> error code }
+    raise EDbmKeyError.CreateKey(Key);
+  Result := FItems[I].Value;
+end;
+
+procedure TMemoryStore.SetItem(const Key, Val: string);
+var
+  I: Integer;
+begin
+  I := Find(Key);
+  if I < 0 then
+  begin
+    I := Length(FItems);
+    SetLength(FItems, I + 1);
+    FItems[I].Key := Key;
+  end;
+  FItems[I].Value := Val;
+end;
+
+procedure TMemoryStore.DelItem(const Key: string);
+var
+  I: Integer;
+begin
+  I := Find(Key);
+  if I < 0 then
+    { DOWNPORT: raise -> error code }
+    raise EDbmKeyError.CreateKey(Key);
+  Delete(FItems, I, 1);
+end;
+
+function TMemoryStore.Contains(const Key: string): Boolean;
+begin
+  Result := Find(Key) >= 0;
+end;
+
+function TMemoryStore.KeysList: TStringArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(FItems));
+  for I := 0 to High(FItems) do
+    Result[I] := FItems[I].Key;
+end;
+
+function TMemoryStore.Count: Integer;
+begin
+  Result := Length(FItems);
+end;
+
 { ---- shelve ---- }
 
-constructor TShelf.Create(D: TDumbDbm;
-  Protocol: Integer = 4;
-  Writeback: Boolean = False);
+constructor TShelf.Create(D: TDbmStore; Protocol: Integer;
+  Writeback: Boolean; const KeyEncoding: string);
 begin
   inherited Create;
   { the shelf owns the database from now on }
@@ -1004,8 +1156,24 @@ begin
   FProtocol := Protocol;
   { with writeback, values that were read are written again on closing }
   FWriteback := Writeback;
+  FKeyEncoding := KeyEncoding;
   FCacheKeys := nil;
   FCacheVals := nil;
+end;
+
+{ the bytes of a key; a string is UTF-8 already }
+function TShelf.EncodeKey(const Key: string): string;
+begin
+  Result := Key;
+  if FKeyEncoding <> 'utf-8' then
+    Result := BytesToStrDbm(Codecs.CodecEncodeText(Key, FKeyEncoding));
+  { the methods of _ClosedDict come after the encoding }
+  CheckOpen;
+end;
+
+function TShelf.DecodeKey(const Key: string): string;
+begin
+  Result := Codecs.CodecDecodeBytes(StrToBytesDbm(Key), FKeyEncoding);
 end;
 
 destructor TShelf.Destroy;
@@ -1082,9 +1250,9 @@ begin
   Idx := CacheFind(Key);
   if Idx >= 0 then
     Exit(FCacheVals[Idx]);
-  CheckOpen;
   { the value is the text of a pickle }
-  Raw := FDict.GetItem(Key);
+  Raw := EncodeKey(Key);
+  Raw := FDict.GetItem(Raw);
   Result := PickleLoads(StrToBytesDbm(Raw));
   if FWriteback then
     CacheSet(Key, Result);
@@ -1093,6 +1261,7 @@ end;
 procedure TShelf.SetItem(const Key: string;
   const V: TPickleValue);
 var
+  Raw: string;
   Data: TByteArray;
 begin
   { the cache gets the value too, as the caller may change it later }
@@ -1100,31 +1269,34 @@ begin
     CacheSet(Key, V);
   { pickled before the check, so its error comes first }
   Data := PickleDumps(V, FProtocol);
-  CheckOpen;
-  FDict.SetItem(Key, BytesToStrDbm(Data));
+  Raw := EncodeKey(Key);
+  FDict.SetItem(Raw, BytesToStrDbm(Data));
 end;
 
 procedure TShelf.DelItem(const Key: string);
+var
+  Raw: string;
 begin
-  CheckOpen;
   { raises when the key is missing, then the cache stays as it was }
-  FDict.DelItem(Key);
+  Raw := EncodeKey(Key);
+  FDict.DelItem(Raw);
   CacheRemove(Key);
 end;
 
 function TShelf.Contains(const Key: string): Boolean;
+var
+  Raw: string;
 begin
-  CheckOpen;
-  Result := FDict.Contains(Key);
+  Raw := EncodeKey(Key);
+  Result := FDict.Contains(Raw);
 end;
 
 function TShelf.GetOr(const Key: string;
   const Default: TPickleValue;
   out V: TPickleValue): Boolean;
 begin
-  CheckOpen;
   { no exception for a missing key }
-  if FDict.Contains(Key) then
+  if Contains(Key) then
   begin
     V := GetItem(Key);
     Result := True;
@@ -1137,15 +1309,95 @@ begin
 end;
 
 function TShelf.KeysList: TStringArray;
+var
+  I: Integer;
 begin
   CheckOpen;
   Result := FDict.KeysList;
+  for I := 0 to High(Result) do
+    Result[I] := DecodeKey(Result[I]);
 end;
 
 function TShelf.Count: Integer;
 begin
   CheckOpen;
   Result := FDict.Count;
+end;
+
+{ the methods that Shelf has from MutableMapping }
+
+function TShelf.Items: TShelfItemArray;
+var
+  Keys: TStringArray;
+  I: Integer;
+begin
+  Keys := KeysList;
+  Result := nil;
+  SetLength(Result, Length(Keys));
+  for I := 0 to High(Keys) do
+  begin
+    Result[I].Key := Keys[I];
+    Result[I].Value := GetItem(Keys[I]);
+  end;
+end;
+
+function TShelf.Pop(const Key: string): TPickleValue;
+begin
+  Result := GetItem(Key);
+  DelItem(Key);
+end;
+
+function TShelf.Pop(const Key: string; const Default: TPickleValue):
+  TPickleValue;
+begin
+  try
+    Result := GetItem(Key);
+  except
+    on EDbmKeyError do
+      Exit(Default);
+  end;
+  DelItem(Key);
+end;
+
+function TShelf.PopItem: TShelfItem;
+var
+  Keys: TStringArray;
+begin
+  Keys := KeysList;
+  if Length(Keys) = 0 then
+    { DOWNPORT: raise -> error code }
+    raise EDbmKeyError.Create('');
+  Result.Key := Keys[0];
+  Result.Value := GetItem(Result.Key);
+  DelItem(Result.Key);
+end;
+
+procedure TShelf.Clear;
+begin
+  while Count > 0 do
+    PopItem;
+end;
+
+function TShelf.SetDefault(const Key: string; const Default: TPickleValue):
+  TPickleValue;
+begin
+  try
+    Result := GetItem(Key);
+  except
+    on EDbmKeyError do
+    begin
+      SetItem(Key, Default);
+      Result := Default;
+    end;
+  end;
+end;
+
+procedure TShelf.Update(const Entries: array of TShelfItem);
+var
+  I: Integer;
+begin
+  for I := 0 to High(Entries) do
+    SetItem(Entries[I].Key, Entries[I].Value);
 end;
 
 procedure TShelf.Sync;
@@ -1192,6 +1444,59 @@ begin
       FClosed := True;
     end;
   end;
+end;
+
+{ ---- BsdDbShelf ---- }
+
+constructor TBsdDbShelf.Create(D: TBsdStore; Protocol: Integer;
+  Writeback: Boolean; const KeyEncoding: string);
+begin
+  inherited Create(D, Protocol, Writeback, KeyEncoding);
+end;
+
+function TBsdDbShelf.Store(const Method: string): TBsdStore;
+begin
+  { _ClosedDict has none of these methods }
+  if FClosed then
+    { DOWNPORT: raise -> error code }
+    if Method = 'next' then
+      raise EPyTypeError.Create('''_ClosedDict'' object is not an iterator')
+    else
+      raise EPyAttributeError.Create('''_ClosedDict'' object has no ' +
+        'attribute ''' + Method + '''');
+  Result := FDict as TBsdStore;
+end;
+
+function TBsdDbShelf.Entry(const Item: TDbmItem): TShelfItem;
+begin
+  Result.Key := DecodeKey(Item.Key);
+  Result.Value := Pickle.PickleLoads(StrToBytesDbm(Item.Value));
+end;
+
+{ as in Python, Key goes to the database as it is, without the encoding }
+function TBsdDbShelf.SetLocation(const Key: string): TShelfItem;
+begin
+  Result := Entry(Store('set_location').SetLocation(Key));
+end;
+
+function TBsdDbShelf.First: TShelfItem;
+begin
+  Result := Entry(Store('first').First);
+end;
+
+function TBsdDbShelf.Last: TShelfItem;
+begin
+  Result := Entry(Store('last').Last);
+end;
+
+function TBsdDbShelf.Next: TShelfItem;
+begin
+  Result := Entry(Store('next').Next);
+end;
+
+function TBsdDbShelf.Previous: TShelfItem;
+begin
+  Result := Entry(Store('previous').Previous);
 end;
 
 function ShelfOpen(const Filename: string;

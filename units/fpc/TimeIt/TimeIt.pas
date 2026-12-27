@@ -25,7 +25,7 @@ unit TimeIt;
   - The command line "python -m timeit" is TimeItOutput and
     TimeItMain. There is no Python source to run, so a function
     of the program says what the text of a statement stands for.
-    print_exc is the last line of the traceback only. }
+    Of a failing statement it shows the last line of the traceback. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -33,7 +33,7 @@ unit TimeIt;
 interface
 
 uses
-  SysUtils, PyTypes;
+  SysUtils, PyTypes, PyIO;
 
 type
   ETimeItError = class(Exception);
@@ -62,6 +62,9 @@ type
       Number: Int64 = 1000000): TTimeResultArray;
     function AutoRange(out Number: Int64;
       CallBack: TRangeCallback = nil): Double;
+    { print_exc(): prints the exception that is being handled, with its
+      traceback, to Dest or else to standard error }
+    procedure PrintExc(Dest: TTextIOBase = nil);
   private
     function CallTimer: Double;
   end;
@@ -92,7 +95,7 @@ procedure TimeItMain(Statement: TStatementFunc);
 implementation
 
 uses
-  PyErrors, GetOptX, StringX, FormatX, TimeX;
+  PyErrors, GetOptX, StringX, FormatX, TimeX, Traceback;
 
 {$IFDEF WINDOWS}
 { the count of a fast clock, and how often it counts in a second }
@@ -185,6 +188,9 @@ var
   I: Int64;
 begin
   Result := nil;
+  { range() of a negative number is empty }
+  if RepeatCount <= 0 then
+    Exit;
   SetLength(Result, RepeatCount);
   for I := 0 to RepeatCount - 1 do
     Result[I] := TimeIt(Number);
@@ -222,6 +228,11 @@ begin
     end;
     I := I * 10;
   end;
+end;
+
+procedure TTimer.PrintExc(Dest: TTextIOBase);
+begin
+  Traceback.PrintExc(NoLimit, Dest);
 end;
 
 { the same without an object, as timeit.timeit() }
@@ -379,7 +390,7 @@ end;
 { int() }
 function IntOf(const S: string): Int64;
 begin
-  if not StringX.PythonInt(S, Result) then
+  if not StringX.PythonIntOfStr(S, Result) then
     { DOWNPORT: raise -> error code }
     raise EPyValueError.Create('invalid literal for int() with base 10: ' +
       StringX.PythonReprStr(S));

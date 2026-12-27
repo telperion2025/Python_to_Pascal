@@ -8,7 +8,7 @@ program test_StringX;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, md5, PyTypes, Json, PyErrors, StringX;
+  SysUtils, md5, PyTypes, Json, PyErrors, BigNum, StringX;
 
 var
   PassCount, FailCount: Integer;
@@ -236,6 +236,53 @@ begin
   finally
     F.Free;
   end;
+end;
+
+{ int() of a str, as CPython 3.12.13 answers }
+procedure TestIntOfStr;
+
+  function BigText(const S: string): string;
+  var
+    V: TBigNum;
+    Small: Int64;
+  begin
+    try
+      if not StringX.PythonBigOfStr(S, V) then
+        Result := 'ValueError'
+      else
+        Result := BigNum.BigToString(V);
+      { a number that fits is the same from both functions }
+      if (Length(Result) < 18) and (StringX.PythonIntOfStr(S, Small) <>
+        (Result <> 'ValueError')) then
+        Result := Result + ' but not as Int64';
+    except
+      on E: EPyValueError do
+        Result := E.Message;
+    end;
+  end;
+
+begin
+  CheckStr('12', BigText(#$D9#$A1#$D9#$A2), 'Arabic digits');
+  CheckStr('10', BigText(#$C2#$A0'1_0'), 'no-break space');
+  CheckStr('-7', BigText(#9'-7'#$E2#$80#$83), 'em space');
+  CheckStr('90', BigText(#$F0#$9D#$9F#$97'0'), 'mathematical digit');
+  CheckStr('ValueError', BigText(#28'5'), 'the character 28');
+  CheckStr('ValueError', BigText('5'#127), 'the character 127');
+  CheckStr('ValueError', BigText(#$C2#$B2), 'superscript two');
+  CheckStr('ValueError', BigText('1__0'), 'two underscores');
+  CheckStr('ValueError', BigText('_1'), 'underscore first');
+  CheckStr('ValueError', BigText('+ 5'), 'space after the sign');
+  CheckStr('ValueError', BigText('+-5'), 'two signs');
+  CheckStr('ValueError', BigText('1 2'), 'space inside');
+  CheckStr('ValueError', BigText('5'#0), 'zero byte');
+  CheckStr('ValueError', BigText(''), 'empty');
+  CheckStr('123456789012345678901234567890',
+    BigText('123456789012345678901234567890'), 'big');
+  CheckStr('ValueError', BigText(StringOfChar('9', 4301) + 'x'),
+    'long and wrong');
+  CheckStr('Exceeds the limit (4300 digits) for integer string ' +
+    'conversion: value has 4301 digits; use sys.set_int_max_str_digits() ' +
+    'to increase the limit', BigText(StringOfChar('9', 4301)), 'too long');
 end;
 
 begin
@@ -661,6 +708,7 @@ begin
 
   TestIdentifiers;
   TestBigFormats;
+  TestIntOfStr;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

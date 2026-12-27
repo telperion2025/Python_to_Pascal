@@ -1754,6 +1754,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   glob are complete now, and fnmatch, nturl2path, stringprep, wave, select
   and selectors were found to be. New is the unit CompressIO, the
   _compression module that the files of bz2 and lzma are built on.
+- **getpass, configparser and shelve** (2026-12-27), against CPython
+  3.12.13: complete now. getpass is tested in a real terminal, configparser
+  has RawConfigParser and numbers of any size, and a shelf is over any
+  store. int() and float() of a text read the digits of every script.
 
 ## Roadmap priorities (2026-12-11 review)
 

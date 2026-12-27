@@ -14,25 +14,19 @@ unit ConfigParserX;
       makes one. None, the value of an option without one, is the flag
       IsNone beside the value; Get gives '' for it, and GetValue the
       TConfigValue itself.
-    - ConfigParser and RawConfigParser are one class. The interpolation is
-      chosen at construction (0 none, as RawConfigParser, 1 basic, 2
+    - ConfigParser is TConfigParser, and RawConfigParser TRawConfigParser.
+      The interpolation is chosen at construction (0 none, 1 basic, 2
       extended, 3 legacy), or is an object of one's own.
     - The other parameters of the constructor are properties: set them
       before anything is read. ReadDefaults is defaults=.
-    - Where CPython raises ValueError, TypeError or AttributeError (an
-      invalid section name, a bad boolean, bad interpolation syntax in
-      set(), int and float conversion), this unit raises the base class
-      EConfigParserError with the same message. KeyError is
-      EConfigKeyError.
+    - ValueError, KeyError and the other errors that are not
+      configparser's own are the classes of PyErrors.
     - A converter gives a TJsonValue. The unit's name for getX() of a
       converter X is GetConverted('X', ...).
     - optionxform is the virtual OptionXform or the function
       OptionXformFunc.
-    - ReadFiles without an encoding keeps the bytes of the file as they
-      are; Python decodes them.
-    - The numbers of GetInt and GetFloat have ASCII digits, and an integer
-      beyond Int64 is an EPyOverflowError.
-    - LegacyInterpolation gives no DeprecationWarning.
+    - An integer beyond Int64 is an EPyOverflowError in GetInt; GetBigInt
+      reads numbers of any size.
 
   See NOTICE.md. }
 
@@ -42,16 +36,18 @@ unit ConfigParserX;
 interface
 
 uses
-  SysUtils, PyTypes, Json, PyIO;
+  SysUtils, PyTypes, PyErrors, BigNum, Json, PyIO;
 
 const
   DEFAULTSECT = 'DEFAULT';
   MAX_INTERPOLATION_DEPTH = 10;
 
 type
-  { Error, and the errors that are not of configparser's own }
-  EConfigParserError = class(Exception);
-  EConfigKeyError = class(EConfigParserError);
+  { configparser.Error }
+  EConfigParserError = class(EPyError)
+  public
+    function PyName: string; override;
+  end;
   ENoSectionError = class(EConfigParserError)
   public
     Section: string;
@@ -159,6 +155,7 @@ type
 
   TLegacyInterpolation = class(TConfigInterpolation)
   public
+    constructor Create;
     function BeforeGet(Parser: TConfigParser; const Section, Option: string;
       const Value: TConfigValue; const Map: TConfigMap): TConfigValue; override;
   end;
@@ -195,7 +192,7 @@ type
     function Repr: string;
     property Parser: TConfigParser read FParser;
     property Name: string read FName;
-    { EConfigKeyError for a missing option }
+    { EPyKeyError for a missing option }
     property Item[const Option: string]: string read GetItem write SetItem;
       default;
   end;
@@ -229,8 +226,10 @@ type
     function MatchOption(const S: string; out Option: string;
       out Value: TConfigValue): Boolean;
     function ToInt(const V: TConfigValue): Int64;
+    function ToBigInt(const V: TConfigValue): TBigNum;
     function ToFloat(const V: TConfigValue): Double;
     function ToBoolean(const V: TConfigValue): Boolean;
+    function ObjectName: string;
     function GetInlineText: string;
     procedure SetInlineText(const Value: string);
     procedure SetInterpolation(Value: TConfigInterpolation);
@@ -249,7 +248,7 @@ type
 
     function ReadString(const S: string;
       const Source: string = '<string>'): Boolean;
-    { The files that could be opened. Encoding '' keeps the bytes. }
+    { The files that could be opened. Encoding '' is that of the system. }
     function ReadFiles(const Names: TStringArray;
       const Encoding: string = ''): TStringArray;
     { read_file(f, source) }
@@ -283,15 +282,28 @@ type
       TConfigValue; overload;
     function GetValue(const Section, Option: string; Raw: Boolean;
       const Vars: TConfigSection): TConfigValue; overload;
-    function GetInt(const Section, Option: string): Int64;
+    function GetInt(const Section, Option: string): Int64; overload;
+    function GetInt(const Section, Option: string; Raw: Boolean;
+      const Vars: TConfigSection): Int64; overload;
     function GetIntFallback(const Section, Option: string;
       Fallback: Int64): Int64;
-    function GetFloat(const Section, Option: string): Double;
+    function GetFloat(const Section, Option: string): Double; overload;
+    function GetFloat(const Section, Option: string; Raw: Boolean;
+      const Vars: TConfigSection): Double; overload;
     function GetFloatFallback(const Section, Option: string;
       Fallback: Double): Double;
-    function GetBoolean(const Section, Option: string): Boolean;
+    function GetBoolean(const Section, Option: string): Boolean; overload;
+    function GetBoolean(const Section, Option: string; Raw: Boolean;
+      const Vars: TConfigSection): Boolean; overload;
     function GetBooleanFallback(const Section, Option: string;
       Fallback: Boolean): Boolean;
+
+    { getint() for a number of any size }
+    function GetBigInt(const Section, Option: string): TBigNum; overload;
+    function GetBigInt(const Section, Option: string; Raw: Boolean;
+      const Vars: TConfigSection): TBigNum; overload;
+    function GetBigIntFallback(const Section, Option: string;
+      const Fallback: TBigNum): TBigNum;
 
     { converters[Name] := Func, after which GetConverted(Name, ...) is
       getName(...); 'int', 'float' and 'boolean' are there already }
@@ -329,7 +341,7 @@ type
     procedure DeleteSection(const Name: string);
     { popitem(): removes the first section and gives its name }
     function PopItem: string;
-    { parser[name]; EConfigKeyError when there is none }
+    { parser[name]; EPyKeyError when there is none }
     property Proxy[const Name: string]: TSectionProxy read GetSection;
       default;
 
@@ -354,6 +366,13 @@ type
       write SetInterpolation;
   end;
 
+  { RawConfigParser: no interpolation unless one is given, and the value
+    None is always allowed }
+  TRawConfigParser = class(TConfigParser)
+  public
+    constructor Create(InterpKind: Integer = ciNone); overload;
+  end;
+
 { a dict of options }
 function ConfigDict(const Keys, Values: array of string): TConfigSection;
 { the same with the name of a section, for ReadDict }
@@ -368,7 +387,16 @@ function ConfigNone: TConfigValue;
 implementation
 
 uses
-  PyErrors, StringX, HtmlParser, Csv;
+  StringX, HtmlParser, Csv, Warnings;
+
+function EConfigParserError.PyName: string;
+begin
+  { the classes have the names of Python after the E }
+  if ClassType = EConfigParserError then
+    Result := 'Error'
+  else
+    Result := Copy(ClassName, 2, MaxInt);
+end;
 
 { ---- values and dicts ---- }
 
@@ -455,7 +483,7 @@ var
 begin
   if Length(Keys) <> Length(Values) then
     { DOWNPORT: raise -> error code }
-    raise EConfigParserError.Create('ConfigDict keys/values length mismatch');
+    raise EPyValueError.Create('ConfigDict keys/values length mismatch');
   Result := Default(TConfigSection);
   Result.Name := Name;
   SetLength(Result.Keys, Length(Keys));
@@ -798,14 +826,14 @@ begin
       Inc(N);
   end;
   { DOWNPORT: raise -> error code }
-  raise EConfigParserError.Create('invalid interpolation syntax in ' +
+  raise EPyValueError.Create('invalid interpolation syntax in ' +
     Quote(Value) + ' at position ' + IntToStr(N));
 end;
 
 procedure RaiseNotIterable;
 begin
   { DOWNPORT: raise -> error code }
-  raise EConfigParserError.Create(
+  raise EPyTypeError.Create(
     'argument of type ''NoneType'' is not iterable');
 end;
 
@@ -998,6 +1026,15 @@ begin
   Result := Value;
 end;
 
+constructor TLegacyInterpolation.Create;
+begin
+  inherited Create;
+  Warnings.Warn('LegacyInterpolation has been deprecated since Python 3.2 ' +
+    'and will be removed from the configparser module in Python 3.13. ' +
+    'Use BasicInterpolation or ExtendedInterpolation instead.',
+    EDeprecationWarning, 'configparser.py');
+end;
+
 function TLegacyInterpolation.BeforeGet(Parser: TConfigParser;
   const Section, Option: string; const Value: TConfigValue;
   const Map: TConfigMap): TConfigValue;
@@ -1072,10 +1109,13 @@ begin
     except
       on E: StringX.EFormatterKeyError do
         RaiseMissingReference(Option, Section, Value, E.KeyName);
-      { any other error of formatting has no class of its own here }
+      { DOWNPORT: raise -> error code }
+      on E: StringX.EFormatterTypeError do
+        raise EPyTypeError.Create(E.Message);
+      on E: StringX.EFormatterOverflowError do
+        raise EPyOverflowError.Create(E.Message);
       on E: StringX.EStringFormatterError do
-        { DOWNPORT: raise -> error code }
-        raise EConfigParserError.Create(E.Message);
+        raise EPyValueError.Create(E.Message);
     end;
   end;
   { still references after the last round }
@@ -1099,7 +1139,7 @@ end;
 procedure RaiseKey(const Key: string);
 begin
   { DOWNPORT: raise -> error code }
-  raise EConfigKeyError.Create(Quote(Key));
+  raise EPyKeyError.Create(Quote(Key));
 end;
 
 function TSectionProxy.GetItem(const Option: string): string;
@@ -1181,7 +1221,7 @@ begin
     ciLegacy: Create(TLegacyInterpolation.Create);
   else
     { DOWNPORT: raise -> error code }
-    raise EConfigParserError.Create('unknown kind of interpolation');
+    raise EPyValueError.Create('unknown kind of interpolation');
   end;
 end;
 
@@ -1402,16 +1442,35 @@ begin
     Default(TConfigSection));
 end;
 
-function TConfigParser.ToInt(const V: TConfigValue): Int64;
+{ the errors of int() }
+procedure CheckIntText(const V: TConfigValue);
+begin
+  if V.IsNone then
+    { DOWNPORT: raise -> error code }
+    raise EPyTypeError.Create('int() argument must be a string, a ' +
+      'bytes-like object or a real number, not ''NoneType''');
+end;
+
+procedure RaiseBadInt(const V: TConfigValue);
 begin
   { DOWNPORT: raise -> error code }
-  if V.IsNone then
-    raise EConfigParserError.Create('int() argument must be a string, a ' +
-      'bytes-like object or a real number, not ''NoneType''');
-  { PythonInt also takes white space and underscores }
-  if not StringX.PythonInt(V.Text, Result) then
-    raise EConfigParserError.Create(
-      'invalid literal for int() with base 10: ' + Quote(V.Text));
+  raise EPyValueError.Create(
+    'invalid literal for int() with base 10: ' + Quote(V.Text));
+end;
+
+function TConfigParser.ToInt(const V: TConfigValue): Int64;
+begin
+  CheckIntText(V);
+  { white space and underscores are allowed }
+  if not StringX.PythonIntOfStr(V.Text, Result) then
+    RaiseBadInt(V);
+end;
+
+function TConfigParser.ToBigInt(const V: TConfigValue): TBigNum;
+begin
+  CheckIntText(V);
+  if not StringX.PythonBigOfStr(V.Text, Result) then
+    RaiseBadInt(V);
 end;
 
 function TConfigParser.ToFloat(const V: TConfigValue): Double;
@@ -1419,14 +1478,14 @@ begin
   Result := 0;
   { DOWNPORT: raise -> error code }
   if V.IsNone then
-    raise EConfigParserError.Create('float() argument must be a string or a ' +
+    raise EPyTypeError.Create('float() argument must be a string or a ' +
       'real number, not ''NoneType''');
   { the Csv unit has the port of float() }
   try
     Result := Csv.PyFloatFromStr(V.Text);
   except
     on E: Csv.ECsvError do
-      raise EConfigParserError.Create(E.Message);
+      raise EPyValueError.Create(E.Message);
   end;
 end;
 
@@ -1436,18 +1495,24 @@ var
 begin
   { DOWNPORT: raise -> error code }
   if V.IsNone then
-    raise EConfigParserError.Create(
+    raise EPyAttributeError.Create(
       '''NoneType'' object has no attribute ''lower''');
   Lower := HtmlParser.PyStrLower(V.Text);
   Result := HasText(FTrueStates, Lower);
   { a word of neither list is an error, not False }
   if not Result and not HasText(FFalseStates, Lower) then
-    raise EConfigParserError.Create('Not a boolean: ' + V.Text);
+    raise EPyValueError.Create('Not a boolean: ' + V.Text);
 end;
 
 function TConfigParser.GetInt(const Section, Option: string): Int64;
 begin
   Result := ToInt(GetValue(Section, Option));
+end;
+
+function TConfigParser.GetInt(const Section, Option: string; Raw: Boolean;
+  const Vars: TConfigSection): Int64;
+begin
+  Result := ToInt(GetValue(Section, Option, Raw, Vars));
 end;
 
 function TConfigParser.GetIntFallback(const Section, Option: string;
@@ -1467,6 +1532,12 @@ begin
   Result := ToFloat(GetValue(Section, Option));
 end;
 
+function TConfigParser.GetFloat(const Section, Option: string; Raw: Boolean;
+  const Vars: TConfigSection): Double;
+begin
+  Result := ToFloat(GetValue(Section, Option, Raw, Vars));
+end;
+
 function TConfigParser.GetFloatFallback(const Section, Option: string;
   Fallback: Double): Double;
 var
@@ -1484,6 +1555,12 @@ begin
   Result := ToBoolean(GetValue(Section, Option));
 end;
 
+function TConfigParser.GetBoolean(const Section, Option: string; Raw: Boolean;
+  const Vars: TConfigSection): Boolean;
+begin
+  Result := ToBoolean(GetValue(Section, Option, Raw, Vars));
+end;
+
 function TConfigParser.GetBooleanFallback(const Section,
   Option: string; Fallback: Boolean): Boolean;
 var
@@ -1496,6 +1573,42 @@ begin
     Result := Fallback;
 end;
 
+function TConfigParser.GetBigInt(const Section, Option: string): TBigNum;
+begin
+  Result := ToBigInt(GetValue(Section, Option));
+end;
+
+function TConfigParser.GetBigInt(const Section, Option: string; Raw: Boolean;
+  const Vars: TConfigSection): TBigNum;
+begin
+  Result := ToBigInt(GetValue(Section, Option, Raw, Vars));
+end;
+
+function TConfigParser.GetBigIntFallback(const Section, Option: string;
+  const Fallback: TBigNum): TBigNum;
+var
+  V: TConfigValue;
+begin
+  if Lookup(Section, Option, False, Default(TConfigSection), V) then
+    Result := ToBigInt(V)
+  else
+    Result := Fallback;
+end;
+
+{ the class in the messages of errors }
+function TConfigParser.ObjectName: string;
+begin
+  if Self is TRawConfigParser then
+    Result := '''RawConfigParser'''
+  else
+    Result := '''ConfigParser''';
+end;
+
+constructor TRawConfigParser.Create(InterpKind: Integer);
+begin
+  inherited Create(InterpKind);
+end;
+
 { ---- converters ---- }
 
 procedure TConfigParser.AddConverter(const Name: string;
@@ -1505,7 +1618,7 @@ var
 begin
   if Name = '' then
     { DOWNPORT: raise -> error code }
-    raise EConfigParserError.Create(
+    raise EPyValueError.Create(
       'Incompatible key: cannot use "" as a name');
   I := 0;
   { a converter with the same name is replaced }
@@ -1560,7 +1673,7 @@ var
 begin
   if not HasText(ConverterNames, Name) then
     { DOWNPORT: raise -> error code }
-    raise EConfigParserError.Create('''ConfigParser'' object has no ' +
+    raise EPyAttributeError.Create(ObjectName + ' object has no ' +
       'attribute ''get' + Name + '''');
   if not Lookup(Section, Option, False, Default(TConfigSection), V) then
     Exit(Fallback);
@@ -1842,7 +1955,7 @@ begin
         begin
           if CurrentIsNone then
             { DOWNPORT: raise -> error code }
-            raise EConfigParserError.Create(
+            raise EPyAttributeError.Create(
               '''NoneType'' object has no attribute ''append''');
           AppendLine(Value);
           Continue;
@@ -1968,35 +2081,17 @@ var
 
   function ReadText(const FileName: string): Boolean;
   var
-    B: TBinaryIOBase;
     T: TTextIOWrapper;
-    Data: TByteArray;
   begin
     Result := False;
     Text := '';
     try
-      if Encoding <> '' then
-      begin
-        { PyIO turns line ends into #10 }
-        T := PyIO.OpenText(FileName, 'r', Encoding);
-        try
-          Text := T.Read;
-        finally
-          T.Free;
-        end;
-      end
-      else
-      begin
-        { no encoding given: the bytes are taken as they are }
-        B := PyIO.OpenBinary(FileName);
-        try
-          Data := B.Read;
-        finally
-          B.Free;
-        end;
-        SetString(Text, PChar(Data), Length(Data));
-        Text := StringReplace(Text, #13#10, #10, [rfReplaceAll]);
-        Text := StringReplace(Text, #13, #10, [rfReplaceAll]);
+      { PyIO turns line ends into #10 }
+      T := PyIO.OpenText(FileName, 'r', Encoding);
+      try
+        Text := T.Read;
+      finally
+        T.Free;
       end;
       Result := True;
     except
@@ -2055,7 +2150,7 @@ procedure TConfigParser.ReadDictSection(const Section: string;
 begin
   if Length(Keys) <> Length(Values) then
     { DOWNPORT: raise -> error code }
-    raise EConfigParserError.Create(
+    raise EPyValueError.Create(
       'ReadDictSection keys/values length mismatch');
   ReadDict([ConfigDict(Section, Keys, Values)]);
 end;
@@ -2099,7 +2194,7 @@ begin
   { the defaults always exist }
   if Name = FDefaults.Name then
     { DOWNPORT: raise -> error code }
-    raise EConfigParserError.Create('Invalid section name: ' + Quote(Name));
+    raise EPyValueError.Create('Invalid section name: ' + Quote(Name));
   if FindSectionIdx(Name) >= 0 then
     RaiseDuplicateSection(Name);
   NewSection(Name);
@@ -2164,9 +2259,10 @@ var
   V: TConfigValue;
 begin
   { None has to be allowed }
-  if Value.IsNone and not FAllowNoValue then
+  if Value.IsNone and not FAllowNoValue and
+    not (Self is TRawConfigParser) then
     { DOWNPORT: raise -> error code }
-    raise EConfigParserError.Create('option values must be strings');
+    raise EPyTypeError.Create('option values must be strings');
   V := Value;
   { an empty value needs no check }
   if V.Text <> '' then
@@ -2382,7 +2478,7 @@ procedure TConfigParser.DeleteSection(const Name: string);
 begin
   if Name = FDefaults.Name then
     { DOWNPORT: raise -> error code }
-    raise EConfigParserError.Create('Cannot remove the default section.');
+    raise EPyValueError.Create('Cannot remove the default section.');
   if not RemoveSection(Name) then
     RaiseKey(Name);
 end;
@@ -2392,7 +2488,7 @@ begin
   { the defaults are never taken out }
   if Length(FSections) = 0 then
     { DOWNPORT: raise -> error code }
-    raise EConfigKeyError.Create('');
+    raise EPyKeyError.Create('');
   Result := FSections[0].Name;
   RemoveSection(Result);
 end;
