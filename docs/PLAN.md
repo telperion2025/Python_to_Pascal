@@ -1617,6 +1617,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   and servers with threads, TLS, compression, proxies, reconnecting and
   broadcasts, and the protocol without input and output. 7,442 checks;
   tried in both directions against the Python package.
+- **Zstandard** (2026-12-27): port of python-zstandard 0.26.0: one-shot,
+  streaming, dictionaries and parameters. The decoder needs no library,
+  compressing loads libzstd. 3,470 checks; the decoder agreed with the C
+  library on every valid frame of 2,000 random tests.
 - **SerialPort, Firmata, MicroPython, PiRemote, LinuxGpio, Boards**
   (2026-12-27): Arduino, ESP32, micro:bit, Pico, Raspberry Pi and STM32
   controlled from this computer. Boards is the common way, the others are

@@ -379,6 +379,44 @@ begin
   Result := T(V);
 end;
 
+{ The records of struct utmpx as they are on this machine. Python wrote them
+  on an x86-64, where the session and the time are of 32 bits. }
+function NativeUtmp(const Data: string): string;
+{$IF defined(CPU64) and not defined(CPUX86_64) and
+  not defined(CPUPOWERPC64)}
+const
+  { from the kind to the exit status }
+  HEAD = 336;
+  RECORD_SIZE = 384;
+var
+  At, I: SizeInt;
+  Number: Int64;
+  Bytes: string[8];
+begin
+  Result := '';
+  SetLength(Bytes, 8);
+  At := 1;
+  while At < Length(Data) do
+  begin
+    Result := Result + System.Copy(Data, At, HEAD);
+    { session, seconds, microseconds }
+    for I := 0 to 2 do
+    begin
+      Number := PLongInt(@Data[At + HEAD + 4 * I])^;
+      Move(Number, Bytes[1], 8);
+      Result := Result + Bytes;
+    end;
+    { the address and the unused rest, with 4 bytes to align it }
+    Result := Result + System.Copy(Data, At + HEAD + 12, 36) + #0#0#0#0;
+    Inc(At, RECORD_SIZE);
+  end;
+end;
+{$ELSE}
+begin
+  Result := Data;
+end;
+{$ENDIF}
+
 procedure WriteFile(const Path, Data: string);
 var
   S: TFileStream;
@@ -915,7 +953,11 @@ begin
             {$ENDIF}
           end;
         {$IFDEF LINUX}
-        'file': WriteFile(Root + '/' + F[1], Unesc(F[2]));
+        'file':
+          if F[1] = 'proc/utmp' then
+            WriteFile(Root + '/' + F[1], NativeUtmp(Unesc(F[2])))
+          else
+            WriteFile(Root + '/' + F[1], Unesc(F[2]));
         'dir': ForceDirectories(Root + '/' + F[1]);
         'link':
           begin

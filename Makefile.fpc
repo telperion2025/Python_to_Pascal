@@ -384,6 +384,9 @@ units=units/fpc/Abc/Abc \
     units/fpc/ZipImport/ZipImport \
     units/fpc/ZipPath/ZipPath \
     units/fpc/ZoneInfo/ZoneInfo \
+    units/fpc/Zstandard/Zstandard \
+    units/fpc/Zstandard/ZstdDecoder \
+    units/fpc/Zstandard/ZstdLib \
     units/extras/DataModels/DataModels \
     units/extras/FakerX/FakerX \
     units/extras/ImageX/ImageX \
@@ -647,6 +650,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/ZipImport \
     -Fu./units/fpc/ZipPath \
     -Fu./units/fpc/ZoneInfo \
+    -Fu./units/fpc/Zstandard \
     -Fu./units/extras/DataModels \
     -Fu./units/extras/FakerX \
     -Fu./units/extras/ImageX \

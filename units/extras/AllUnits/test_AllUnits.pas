@@ -81,7 +81,7 @@ uses
   PsLinux, PsWindows, PdfBasics, PdfColors, PdfObjects, PdfFonts,
   PdfPictures, PdfPageSizes, PdfCanvas, PdfStyles, PdfLayout, PdfParagraphs,
   PdfTables, PdfContents, WordXml, WordImages, WordPackage, WordX, WsCommon,
-  WsDeflate, WsProtocol, WebSockets;
+  WsDeflate, WsProtocol, WebSockets, ZstdDecoder, ZstdLib, Zstandard;
 
 var
   PassCount: Integer = 0;
