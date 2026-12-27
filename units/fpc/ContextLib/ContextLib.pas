@@ -14,17 +14,16 @@ unit ContextLib;
   and re-raise).
 
   Documented gaps and adaptations:
-  - Generator-based context managers (@contextmanager,
-    _GeneratorContextManager) and async variants
-    (AsyncExitStack, aclosing) are not ported: Pascal has
-    no generator/coroutine machinery to build them on.
+  - @contextmanager is in the unit ContextGen, and the
+    asynchronous managers are in the unit ContextAsync.
   - redirect_stdout(f) is TRedirectStream.Create(
     @Sys.SysStdout, F), and redirect_stderr the same with
     @Sys.SysStderr. The variable is a parameter, so that
     this unit does not need the Sys unit; what writes
     through SysStdout goes to F, and WriteLn does not.
   - ContextDecorator is TDecorated: a procedure and the
-    manager that each call runs it in. It takes any
+    manager that each call runs it in, or that makes the
+    manager for each call (RecreateCm). It takes any
     manager, not only those that Python has made
     decorators.
   - Enter returns a Pointer (the entered value); callbacks
@@ -68,6 +67,10 @@ type
     function Enter: Pointer; virtual; abstract;
     function Exit(const Exc: TContextExcInfo): Boolean;
       virtual; abstract;
+    { ContextDecorator._recreate_cm: the manager for one
+      more call of a decorated function, which is Self or
+      a new object that the caller frees }
+    function RecreateCm: TAbstractContextManager; virtual;
   end;
 
   TExitFunc = function(const Exc: TContextExcInfo): Boolean
@@ -239,6 +242,12 @@ begin
       Exit(True);
     P := P.ClassParent;
   end;
+end;
+
+function TAbstractContextManager.RecreateCm:
+  TAbstractContextManager;
+begin
+  Result := Self;
 end;
 
 { ---- ExitStack ---- }
@@ -553,9 +562,17 @@ begin
 end;
 
 procedure TDecorated.Call(Arg: Pointer);
+var
+  Manager: TAbstractContextManager;
 begin
-  { runs the function within the context }
-  RunContext(FManager, @Body, Arg);
+  Manager := FManager.RecreateCm;
+  try
+    { runs the function within the context }
+    RunContext(Manager, @Body, Arg);
+  finally
+    if Manager <> FManager then
+      Manager.Free;
+  end;
 end;
 
 { ---- with helper ---- }

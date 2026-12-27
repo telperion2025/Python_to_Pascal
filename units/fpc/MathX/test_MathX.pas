@@ -512,6 +512,14 @@ begin
 
   TestLaterFixes;
 
+  { hypot and dist to the last digit, on every platform }
+  Check(MathX.Hypot(0.5, 3.409135037380275) = Double(3.4456061445112685),
+    'hypot last digit golden');
+  Check(MathX.Hypot(1.0, 7.389975281125157) = Double(7.457327581355189),
+    'hypot last digit golden 2');
+  Check(MathX.Dist([0.5, 0.0], [0.0, 8.316662355154357]) =
+    Double(8.331678866209476), 'dist last digit golden');
+
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then
     Halt(1);

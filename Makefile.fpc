@@ -33,6 +33,8 @@ units=units/fpc/Abc/Abc \
     units/fpc/CollectionsX/CollectionsX \
     units/fpc/ColorSys/ColorSys \
     units/fpc/ConfigParserX/ConfigParserX \
+    units/fpc/ContextLib/ContextAsync \
+    units/fpc/ContextLib/ContextGen \
     units/fpc/ContextLib/ContextLib \
     units/fpc/ContextVars/ContextVars \
     units/fpc/CookieJar/CookieJar \
@@ -260,6 +262,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Stat/Stat \
     units/fpc/StatFiles/StatFiles \
     units/fpc/Statistics/Statistics \
+    units/fpc/StatisticsExact/StatisticsExact \
     units/fpc/StatsModels/StatsCharts \
     units/fpc/StatsModels/StatsChecks \
     units/fpc/StatsModels/StatsModels \
@@ -537,6 +540,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Stat \
     -Fu./units/fpc/StatFiles \
     -Fu./units/fpc/Statistics \
+    -Fu./units/fpc/StatisticsExact \
     -Fu./units/fpc/StatsModels \
     -Fu./units/fpc/StreamX \
     -Fu./units/fpc/StringX \

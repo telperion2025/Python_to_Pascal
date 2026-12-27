@@ -7,36 +7,32 @@ unit Statistics;
   possible; documented behaviour fills gaps. See NOTICE.md for attribution
   and the change summary (PSF-2.0; full license text in LICENSE-PSF.txt).
 
-  v0.1 scope:
-    - Float-only data (open arrays of Double). Python's exact-Fraction
-      machinery (_sum/_ss partials keyed by denominator) is substituted by
-      MathX.Fsum (CPython math.fsum port incl. specials) plus a two-pass
-      deviation sum, and dot products by MathX.SumProd; this preserves
-      observable results for float inputs while avoiding a Fraction
-      dependency until the BigNum unit exists. Note EMathError from
-      MathX may escape mean-like entry points on intermediate overflow
-      (CPython raises OverflowError there).
-    - NormalDist is implemented; samples() is NormalDistSamples /
-      NormalDistSamplesSeeded via RandomX.Gauss. Operator syntax and
-      __repr__/__hash__ have no core analogue (named functions
-      NormalDistAdd/... instead; record assignment copies state). FPC traps EInvalidOp on ordered comparisons with
-      NaN: NormalDist guards NaN before comparisons, other routines in
-      this unit do not yet (documented follow-up, see MathX NOTICE).
-    - correlation(method='ranked') (Spearman) is implemented via a
-      private _rank translation (ties averaged, ranks centred on zero);
-      bisection comes from the Bisect unit.
-    - Mode/Multimode support floats only (Python's nominal/string mode is
-      a StringX follow-up).
-    - linear_regression proportional mode is implemented as in CPython
-      (uncentred fit through the origin; intercept 0.0).
+  This unit takes floats (open arrays of Double). Data of whole numbers of any
+  size, Fractions, Decimals and mixtures of them is the subject of the unit
+  StatisticsExact.
+
+  Adaptations:
+    - The sums of _sum and _ss are exact, as in Python, and are rounded once.
+      Where Python keeps one partial sum for each denominator, this unit
+      keeps one for each exponent of a Double, and then puts them together
+      as whole numbers of the BigNum unit.
+    - Python gives inf where an intermediate result of the median or of the
+      quantiles is too large; here this raises EOverflow. A result that is
+      too large for a float raises EFractionError or EMathError
+      (OverflowError in Python).
+    - stdev of data with an infinity or NaN is an AttributeError in Python;
+      here it is an EStatisticsError with the same message.
+    - Data to sort must not hold NaN: Free Pascal raises EInvalidOp when NaN
+      is compared.
     - Python optional arguments are split into separate routines
       (fmean/harmonic_mean weights -> FMeanWeighted/HarmonicMeanWeighted;
       variance/pvariance/stdev/pstdev centre -> *WithXbar/*WithMu) so the
       portable core needs no default parameters for down-porting.
-    - HarmonicMean checks for negatives up front, unlike CPython's lazy
-      _fail_neg: HarmonicMean([0, -1]) raises here, returns 0 in Python.
-    - Stdev/Pstdev use Sqrt in Double (CPython: correctly-rounded sqrt of
-      the exact fraction); results may differ by <= 1 ulp.
+    - NormalDist is a record with functions; samples() is NormalDistSamples /
+      NormalDistSamplesSeeded via RandomX.Gauss. Record assignment copies
+      the state (__getstate__, __pos__).
+    - exp, log and erf come from MathX; their last digit can differ from
+      that of the C library.
 
   Layers: this unit is entirely portable core. The FPC veneer (generic
   containers, for-in iterators) is deferred until the first unit that
@@ -52,7 +48,7 @@ unit Statistics;
 interface
 
 uses
-  SysUtils, RandomX, PyTypes;
+  SysUtils, RandomX, BigNum, PyTypes;
 
 type
   { Public dynamic-array type. Down-level ports substitute caller buffers. }
@@ -112,6 +108,9 @@ function StdevWithXbar(const Data: array of Double; Xbar: Double): Double;
 function Pstdev(const Data: array of Double): Double;
 function PstdevWithMu(const Data: array of Double; Mu: Double): Double;
 
+{ _float_sqrt_of_frac: the square root of N / M, correctly rounded }
+function FloatSqrtOfFrac(const N, M: TBigNum): Double;
+
 // === Statistics for relations between two inputs ===
 
 function Covariance(const X, Y: array of Double): Double;
@@ -153,62 +152,278 @@ function NormalDistMul(const D: TNormalDist; C: Double): TNormalDist;
 function NormalDistDiv(const D: TNormalDist; C: Double): TNormalDist;
 function NormalDistNeg(const D: TNormalDist): TNormalDist;
 function NormalDistEqual(const A, B: TNormalDist): Boolean;
+{ constant - distribution (__rsub__) }
+function NormalDistRSubConst(C: Double; const D: TNormalDist): TNormalDist;
+{ __repr__: NormalDist(mu=0.0, sigma=1.0) }
+function NormalDistRepr(const D: TNormalDist): string;
+{ __hash__, that of a 64-bit Python. NaN has no fixed hash there; here it
+  counts as 0 }
+function NormalDistHash(const D: TNormalDist): Int64;
 
 implementation
 
 uses
-  Math, Bisect, MathX;
+  Math, Bisect, MathX, Fractions, Json;
 
 // ---- Private utilities ----------------------------------------------
 
-{ Exact summation and dot products are delegated to the MathX unit
-  (MathX.Fsum / MathX.SumProd, the CPython math.fsum / math.sumprod
-  ports). }
-
-{ _sum with a supplied centre: exact sum of squared deviations from Xbar,
-  plus the count. Two-pass float translation of _ss(data, c). }
-procedure SSWithCentre(const Data: array of Double; Xbar: Double;
-  out SS: Double; out Count: Integer);
-var
-  Devs: array of Double = nil;
-  I: Integer;
-begin
-  Count := Length(Data);
-  SetLength(Devs, Count);
-  { the squares are summed without rounding errors }
-  for I := 0 to Count - 1 do
-    Devs[I] := Sqr(Data[I] - Xbar);
-  SS := FSum(Devs);
-end;
-
-{ _ss without a centre: float translation using the two-pass algorithm
-  (mean first, then squared deviations) rather than Python's
-  Fraction-exact count*sxx-sx*sx form, which has poor numeric properties
-  once Fractions are replaced by floats. Returns mean in C and sum of
-  squared deviations in SS. }
-procedure SSCentred(const Data: array of Double;
-  out SS: Double; out C: Double; out Count: Integer);
-begin
-  Count := Length(Data);
-  { nothing to divide by }
-  if Count = 0 then
-  begin
-    SS := 0.0;
-    C := 0.0;
-    Exit;
+type
+  { An exact sum of Doubles: Num * 2**Scale. When the data holds an infinity
+    or NaN, only their sum counts, and it is in Special. }
+  TExactSum = record
+    IsSpecial: Boolean;
+    Special: Double;
+    Num: TBigNum;
+    Scale: Integer;
   end;
-  C := FSum(Data) / Count;
-  SSWithCentre(Data, C, SS, { out } Count);
+
+  { one partial sum for each exponent }
+  TPartials = array of Int64;
+
+const
+  { so many products of two halves of a mantissa fit into an Int64 }
+  FlushEvery = 256;
+
+{ a value as Mant * 2**(E - 1075); False for infinity and NaN }
+function SplitDouble(V: Double; out Mant: Int64; out E: Integer): Boolean;
+var
+  Bits: UInt64;
+begin
+  Bits := 0;
+  Move(V, Bits, SizeOf(Bits));
+  E := Integer((Bits shr 52) and $7FF);
+  Mant := Int64(Bits and UInt64($FFFFFFFFFFFFF));
+  Result := E <> $7FF;
+  if E = 0 then
+    E := 1
+  else
+    Mant := Mant or (Int64(1) shl 52);
+  if (Bits shr 63) <> 0 then
+    Mant := -Mant;
 end;
 
-{ _fail_neg: verify no negative weights/values. }
-procedure FailNeg(const Data: array of Double; const ErrMsg: string);
+{ move the partial sums into Total, which counts units of
+  2**(Step * First - 1075 * Step + Extra) }
+procedure Flush(var Partials: TPartials; First, Step, Extra: Integer;
+  var Total: TBigNum);
 var
-  I: Integer;
+  E: Integer;
 begin
+  for E := First to High(Partials) do
+    if Partials[E] <> 0 then
+    begin
+      Total := BigNum.BigAdd(Total, BigNum.BigShl(
+        BigNum.BigFromInt64(Partials[E]),
+        UInt32(Step * (E - First) + Extra)));
+      Partials[E] := 0;
+    end;
+end;
+
+{ the smallest and the largest exponent of the finite values }
+procedure ExponentRange(const Data: array of Double;
+  out First, Last: Integer);
+var
+  I, E: Integer;
+  Mant: Int64;
+begin
+  First := 2047;
+  Last := 0;
   for I := 0 to High(Data) do
-    if Data[I] < 0 then
-      raise EStatisticsError.Create(ErrMsg);
+    if SplitDouble(Data[I], Mant, E) and (Mant <> 0) then
+    begin
+      if E < First then
+        First := E;
+      if E > Last then
+        Last := E;
+    end;
+  if Last = 0 then
+    First := 0;
+end;
+
+{ _sum(data) }
+function ExactSum(const Data: array of Double): TExactSum;
+var
+  Partials: TPartials = nil;
+  First, Last, I, E, Pending: Integer;
+  Mant: Int64;
+begin
+  Result.IsSpecial := False;
+  Result.Special := 0.0;
+  Result.Num := BigNum.BigZero;
+  ExponentRange(Data, First, Last);
+  Result.Scale := First - 1075;
+  SetLength(Partials, Last + 1);
+  Pending := 0;
+  for I := 0 to High(Data) do
+  begin
+    if not SplitDouble(Data[I], Mant, E) then
+    begin
+      Result.IsSpecial := True;
+      Result.Special := Result.Special + Data[I];
+    end
+    else if Mant <> 0 then
+    begin
+      Inc(Partials[E], Mant);
+      Inc(Pending);
+      if Pending = FlushEvery then
+      begin
+        Flush(Partials, First, 1, 0, Result.Num);
+        Pending := 0;
+      end;
+    end;
+  end;
+  Flush(Partials, First, 1, 0, Result.Num);
+end;
+
+{ the exact sum of the squares of the finite values, in units of
+  2**(2 * scale of ExactSum) }
+function ExactSquares(const Data: array of Double): TBigNum;
+var
+  High2, Mid, Low2: TPartials;
+  First, Last, I, E, Pending: Integer;
+  Mant, A, B: Int64;
+
+  procedure FlushAll;
+  begin
+    Flush(High2, First, 2, 54, Result);
+    { the product in the middle counts twice }
+    Flush(Mid, First, 2, 28, Result);
+    Flush(Low2, First, 2, 0, Result);
+    Pending := 0;
+  end;
+
+begin
+  Result := BigNum.BigZero;
+  ExponentRange(Data, First, Last);
+  High2 := nil;
+  Mid := nil;
+  Low2 := nil;
+  SetLength(High2, Last + 1);
+  SetLength(Mid, Last + 1);
+  SetLength(Low2, Last + 1);
+  Pending := 0;
+  for I := 0 to High(Data) do
+    if SplitDouble(Data[I], Mant, E) and (Mant <> 0) then
+    begin
+      Mant := Abs(Mant);
+      A := Mant shr 27;
+      B := Mant and ((Int64(1) shl 27) - 1);
+      Inc(High2[E], A * A);
+      Inc(Mid[E], A * B);
+      Inc(Low2[E], B * B);
+      Inc(Pending);
+      if Pending = FlushEvery then
+        FlushAll;
+    end;
+  FlushAll;
+end;
+
+{ Num * 2**Scale / Den, not in its shortest form }
+function MakeRatio(const Num: TBigNum; Scale: Integer;
+  const Den: TBigNum): TFraction;
+begin
+  Result.Num := Num;
+  Result.Den := Den;
+  if Scale >= 0 then
+    Result.Num := BigNum.BigShl(Num, UInt32(Scale))
+  else
+    Result.Den := BigNum.BigShl(Den, UInt32(-Scale));
+end;
+
+{ the sum divided by a whole number, as a float }
+function DivideSum(const S: TExactSum; Den: Int64): Double;
+begin
+  if S.IsSpecial then
+    Result := S.Special / Den
+  else
+    Result := Fractions.FractionToDouble(MakeRatio(S.Num, S.Scale,
+      BigNum.BigFromInt64(Den)));
+end;
+
+type
+  { what _ss gives: the sum of the squares of the deviations, and the mean }
+  TDeviations = record
+    IsSpecial: Boolean;
+    Special: Double;
+    SS, C: TFraction;
+  end;
+
+{ infinities and NaN go through the additions as in Python }
+function MaskFloatErrors: TFPUExceptionMask;
+begin
+  Result := Math.GetExceptionMask;
+  Math.SetExceptionMask(Result + [exInvalidOp, exZeroDivide, exOverflow]);
+end;
+
+procedure RestoreFloatErrors(const Mask: TFPUExceptionMask);
+begin
+  Math.ClearExceptions(False);
+  Math.SetExceptionMask(Mask);
+end;
+
+{ _ss(data, c): _sum((d := x - c) * d for x in data) }
+function SSWithCentre(const Data: array of Double;
+  Centre: Double): TDeviations;
+var
+  Squares: array of Double = nil;
+  I: Integer;
+  D: Double;
+  S: TExactSum;
+begin
+  SetLength(Squares, Length(Data));
+  for I := 0 to High(Data) do
+  begin
+    D := Data[I] - Centre;
+    Squares[I] := D * D;
+  end;
+  S := ExactSum(Squares);
+  Result.IsSpecial := S.IsSpecial;
+  Result.Special := S.Special;
+  Result.C := Fractions.FractionInt(0);
+  Result.SS := MakeRatio(S.Num, S.Scale, BigNum.BigFromInt64(1));
+end;
+
+{ _ss(data) }
+function SSCentred(const Data: array of Double): TDeviations;
+var
+  Sx: TExactSum;
+  Count: TBigNum;
+begin
+  Sx := ExactSum(Data);
+  Result.IsSpecial := Sx.IsSpecial;
+  Result.Special := Sx.Special;
+  Result.SS := Fractions.FractionInt(0);
+  Result.C := Result.SS;
+  if (Length(Data) = 0) or Sx.IsSpecial then
+    Exit;
+  Count := BigNum.BigFromInt64(Length(Data));
+  { This formula has poor numeric properties for floats, but with fractions
+    it is exact: ssd = (count * sxx - sx * sx) / count }
+  Result.SS := MakeRatio(BigNum.BigSub(
+    BigNum.BigMul(Count, ExactSquares(Data)),
+    BigNum.BigMul(Sx.Num, Sx.Num)), 2 * Sx.Scale, Count);
+  Result.C := MakeRatio(Sx.Num, Sx.Scale, Count);
+end;
+
+{ _convert(ss / den, float) }
+function DeviationsDiv(const D: TDeviations; Den: Integer): Double;
+begin
+  if D.IsSpecial then
+    Result := D.Special / Den
+  else
+    Result := Fractions.FractionToDouble(MakeRatio(D.SS.Num, 0,
+      BigNum.BigMul(D.SS.Den, BigNum.BigFromInt64(Den))));
+end;
+
+{ _float_sqrt_of_frac(ss / den) }
+function DeviationsRoot(const D: TDeviations; Den: Integer): Double;
+begin
+  if D.IsSpecial then
+    { DOWNPORT: raise -> error code }
+    raise EStatisticsError.Create(
+      '''float'' object has no attribute ''numerator''');
+  Result := FloatSqrtOfFrac(D.SS.Num,
+    BigNum.BigMul(D.SS.Den, BigNum.BigFromInt64(Den)));
 end;
 
 { sorted(): private ascending quicksort (portable core; observable
@@ -276,6 +491,45 @@ begin
   SortDoubles(Result);
 end;
 
+{ order the places by their values; equal values keep their order }
+procedure SortIndices(const Data: array of Double; var Idx: array of Integer);
+var
+  Other: array of Integer = nil;
+  Width, Left, Middle, Right, I, J, K, N: Integer;
+begin
+  { merge runs of twice the width in each round }
+  N := Length(Idx);
+  SetLength(Other, N);
+  Width := 1;
+  while Width < N do
+  begin
+    Left := 0;
+    while Left < N do
+    begin
+      Middle := Min(Left + Width, N);
+      Right := Min(Middle + Width, N);
+      I := Left;
+      J := Middle;
+      for K := Left to Right - 1 do
+        if (I < Middle) and ((J >= Right) or
+            (Data[Idx[I]] <= Data[Idx[J]])) then
+        begin
+          Other[K] := Idx[I];
+          Inc(I);
+        end
+        else
+        begin
+          Other[K] := Idx[J];
+          Inc(J);
+        end;
+      Left := Right;
+    end;
+    for K := 0 to N - 1 do
+      Idx[K] := Other[K];
+    Width := Width * 2;
+  end;
+end;
+
 { _rank(data, start=Start): ranks with ties averaged (statistics.py).
   Lowest value gets rank Start; equal values share the average of the
   ranks they span. Only the correlation(method='ranked') settings are
@@ -283,7 +537,7 @@ end;
 function RankData(const Data: array of Double; Start: Double): TDoubleArray;
 var
   Idx: array of Integer = nil;
-  N, I, J, K, GroupStart, GroupSize, TmpIdx: Integer;
+  N, I, K, GroupStart, GroupSize: Integer;
   RankBase, Rank: Double;
 begin
   Result := nil;
@@ -292,19 +546,8 @@ begin
   SetLength(Idx, N);
   for I := 0 to N - 1 do
     Idx[I] := I;
-  { insertion-sort the indices by data value; ties are averaged below }
   { only the places move, the data stays as it is }
-  for I := 1 to N - 1 do
-  begin
-    TmpIdx := Idx[I];
-    J := I - 1;
-    while (J >= 0) and (Data[Idx[J]] > Data[TmpIdx]) do
-    begin
-      Idx[J + 1] := Idx[J];
-      Dec(J);
-    end;
-    Idx[J + 1] := TmpIdx;
-  end;
+  SortIndices(Data, Idx);
   { the first rank minus one }
   RankBase := Start - 1.0;
   GroupStart := 0;
@@ -331,19 +574,25 @@ end;
 
 function Mean(const Data: array of Double): Double;
 var
-  N: Integer;
+  Mask: TFPUExceptionMask;
 begin
-  N := Length(Data);
-  if N < 1 then
+  if Length(Data) < 1 then
     raise EStatisticsError.Create('mean requires at least one data point');
-  { the exact sum, rounded only at the end }
-  Result := FSum(Data) / N;
+  Mask := MaskFloatErrors;
+  try
+    { the exact sum, rounded only at the end }
+    Result := DivideSum(ExactSum(Data), Length(Data));
+  finally
+    RestoreFloatErrors(Mask);
+  end;
 end;
 
 function FMean(const Data: array of Double): Double;
 begin
-  { Python's fmean is the float fast path of mean; identical here. }
-  Result := Mean(Data);
+  if Length(Data) = 0 then
+    raise EStatisticsError.Create('fmean requires at least one data point');
+  { rounded twice: the sum, and then the quotient }
+  Result := MathX.Fsum(Data) / Length(Data);
 end;
 
 function FMeanWeighted(const Data, Weights: array of Double): Double;
@@ -352,8 +601,6 @@ var
 begin
   if Length(Data) <> Length(Weights) then
     raise EStatisticsError.Create('data and weights must be the same length');
-  if Length(Data) = 0 then
-    raise EStatisticsError.Create('fmean requires at least one data point');
   Num := SumProd(Data, Weights);
   Den := FSum(Weights);
   if Den = 0.0 then
@@ -382,60 +629,102 @@ begin
   Result := Exp(FMean(Logs));
 end;
 
-function HarmonicMean(const Data: array of Double): Double;
+{ the common part of both forms; Weights is empty for equal weights }
+function HarmonicCore(const Data, Weights: array of Double;
+  const SumWeights: TExactSum): Double;
+const
+  ErrMsg = 'harmonic mean does not support negative values';
 var
   Recips: array of Double = nil;
   I: Integer;
+  Weight: Double;
+  Total: TExactSum;
+begin
+  SetLength(Recips, Length(Data));
+  Weight := 1.0;
+  for I := 0 to High(Data) do
+  begin
+    { _fail_neg is lazy: a zero that comes before a negative value ends the
+      loop first }
+    if (not MathX.IsNaN(Data[I])) and (Data[I] < 0) then
+      raise EStatisticsError.Create(ErrMsg);
+    if Length(Weights) > 0 then
+      Weight := Weights[I];
+    { without weight the value does not matter, not even zero }
+    if (not MathX.IsNaN(Weight)) and (Weight = 0) then
+      Recips[I] := 0.0
+    else if (not MathX.IsNaN(Data[I])) and (Data[I] = 0) then
+      Exit(0.0)
+    else
+      Recips[I] := Weight / Data[I];
+  end;
+  Total := ExactSum(Recips);
+  if Total.IsSpecial then
+  begin
+    if (not MathX.IsNaN(Total.Special)) and (Total.Special <= 0) then
+      raise EStatisticsError.Create('Weighted sum must be positive');
+    if SumWeights.IsSpecial then
+      Result := SumWeights.Special / Total.Special
+    else
+      Result := DivideSum(SumWeights, 1) / Total.Special;
+    Exit;
+  end;
+  if BigNum.BigSign(Total.Num) <= 0 then
+    raise EStatisticsError.Create('Weighted sum must be positive');
+  if SumWeights.IsSpecial then
+    Exit(SumWeights.Special / DivideSum(Total, 1));
+  { sum_weights / total, rounded once }
+  Result := Fractions.FractionToDouble(MakeRatio(SumWeights.Num,
+    SumWeights.Scale - Total.Scale, Total.Num));
+end;
+
+function HarmonicMean(const Data: array of Double): Double;
+var
+  Count: TExactSum;
+  Mask: TFPUExceptionMask;
 begin
   if Length(Data) < 1 then
     raise EStatisticsError.Create(
       'harmonic_mean requires at least one data point');
-  FailNeg(Data, 'harmonic mean does not support negative values');
-  SetLength(Recips, Length(Data));
-  for I := 0 to High(Data) do
+  if Length(Data) = 1 then
   begin
-    if Data[I] = 0 then
-    begin
-      Result := 0.0;   { Python: ZeroDivisionError path returns 0 }
-      Exit;
-    end;
-    Recips[I] := 1.0 / Data[I];
+    if (not MathX.IsNaN(Data[0])) and (Data[0] < 0) then
+      raise EStatisticsError.Create(
+        'harmonic mean does not support negative values');
+    Exit(Data[0]);
   end;
-  Result := Length(Data) / FSum(Recips);
+  Count.IsSpecial := False;
+  Count.Special := 0.0;
+  Count.Num := BigNum.BigFromInt64(Length(Data));
+  Count.Scale := 0;
+  Mask := MaskFloatErrors;
+  try
+    Result := HarmonicCore(Data, [], Count);
+  finally
+    RestoreFloatErrors(Mask);
+  end;
 end;
 
 function HarmonicMeanWeighted(const Data, Weights: array of Double): Double;
 var
-  Recips: array of Double = nil;
-  SumWeights, Total: Double;
   I: Integer;
+  Mask: TFPUExceptionMask;
 begin
   if Length(Data) < 1 then
     raise EStatisticsError.Create(
       'harmonic_mean requires at least one data point');
   if Length(Data) <> Length(Weights) then
     raise EStatisticsError.Create('Number of weights does not match data size');
-  FailNeg(Weights, 'harmonic mean does not support negative values');
-  FailNeg(Data, 'harmonic mean does not support negative values');
-  SumWeights := FSum(Weights);
-  SetLength(Recips, Length(Data));
-  for I := 0 to High(Data) do
-  begin
-    { without weight the value does not matter, not even zero }
-    if Weights[I] = 0 then
-      Recips[I] := 0.0
-    else if Data[I] = 0 then
-    begin
-      Result := 0.0;   { ZeroDivisionError path returns 0 }
-      Exit;
-    end
-    else
-      Recips[I] := Weights[I] / Data[I];
+  for I := 0 to High(Weights) do
+    if (not MathX.IsNaN(Weights[I])) and (Weights[I] < 0) then
+      raise EStatisticsError.Create(
+        'harmonic mean does not support negative values');
+  Mask := MaskFloatErrors;
+  try
+    Result := HarmonicCore(Data, Weights, ExactSum(Weights));
+  finally
+    RestoreFloatErrors(Mask);
   end;
-  Total := FSum(Recips);
-  if Total <= 0 then
-    raise EStatisticsError.Create('Weighted sum must be positive');
-  Result := SumWeights / Total;
 end;
 
 function Median(const Data: array of Double): Double;
@@ -566,7 +855,8 @@ procedure Quantiles(const Data: array of Double; out Cuts: TDoubleArray;
   N: Integer; Method: TQuantileMethod);
 var
   S: TDoubleArray;
-  LD, M, I, J, Delta: Integer;
+  LD, I: Integer;
+  M, J, Delta: Int64;
   Interpolated: Double;
 begin
   SetLength(Cuts, 0);
@@ -609,76 +899,165 @@ end;
 
 // ---- Measures of spread ----------------------------------------------
 
+function FloatSqrtOfFrac(const N, M: TBigNum): Double;
+const
+  { For 53 bit precision floats, the bit width used here is 109. }
+  SqrtBitWidth = 2 * 53 + 3;
+var
+  Q: Integer;
+  F: TFraction;
+
+  { _integer_sqrt_of_frac_rto: the root of A / B, rounded to odd }
+  function RootToOdd(const A, B: TBigNum): TBigNum;
+  var
+    Quotient, Rest: TBigNum;
+  begin
+    BigNum.BigFloorDivMod(A, B, Quotient, Rest);
+    Result := BigNum.BigISqrt(Quotient);
+    if not BigNum.BigEqual(BigNum.BigMul(BigNum.BigMul(Result, Result), B),
+        A) and not Odd(Result.Limbs[0]) then
+      Result := BigNum.BigAdd(Result, BigNum.BigFromInt64(1));
+  end;
+
+begin
+  if BigNum.BigIsZero(N) then
+    Exit(0.0);
+  Q := BigNum.BigBitLength(N) - BigNum.BigBitLength(M) - SqrtBitWidth;
+  { a floor division by 2 }
+  if Q < 0 then
+    Q := -((1 - Q) div 2)
+  else
+    Q := Q div 2;
+  if Q >= 0 then
+    F := MakeRatio(RootToOdd(N, BigNum.BigShl(M, UInt32(2 * Q))), Q,
+      BigNum.BigFromInt64(1))
+  else
+    F := MakeRatio(RootToOdd(BigNum.BigShl(N, UInt32(-2 * Q)), M), Q,
+      BigNum.BigFromInt64(1));
+  Result := Fractions.FractionToDouble(F);
+end;
+
+{ With xbar given, the mean of the data is not computed. The variance of a
+  sample divides by one less, as the mean was made from the same data. }
+
 function Variance(const Data: array of Double): Double;
 var
-  SS: Double;
-  C: Double;
-  Count: Integer;
+  Mask: TFPUExceptionMask;
 begin
-  SSCentred(Data, SS, C, Count);
-  if Count < 2 then
-    raise EStatisticsError.Create('variance requires at least two data points');
-  { one less, as the mean was made from the same data }
-  Result := SS / (Count - 1);
+  if Length(Data) < 2 then
+    raise EStatisticsError.Create(
+      'variance requires at least two data points');
+  Mask := MaskFloatErrors;
+  try
+    Result := DeviationsDiv(SSCentred(Data), Length(Data) - 1);
+  finally
+    RestoreFloatErrors(Mask);
+  end;
 end;
 
 function VarianceWithXbar(const Data: array of Double; Xbar: Double): Double;
 var
-  SS: Double;
-  Count: Integer;
+  Mask: TFPUExceptionMask;
 begin
-  SSWithCentre(Data, Xbar, SS, Count);
-  if Count < 2 then
-    raise EStatisticsError.Create('variance requires at least two data points');
-  { the same here, although the mean was given }
-  Result := SS / (Count - 1);
+  if Length(Data) < 2 then
+    raise EStatisticsError.Create(
+      'variance requires at least two data points');
+  Mask := MaskFloatErrors;
+  try
+    Result := DeviationsDiv(SSWithCentre(Data, Xbar), Length(Data) - 1);
+  finally
+    RestoreFloatErrors(Mask);
+  end;
 end;
 
 function Pvariance(const Data: array of Double): Double;
 var
-  SS: Double;
-  C: Double;
-  Count: Integer;
+  Mask: TFPUExceptionMask;
 begin
-  SSCentred(Data, SS, C, Count);
-  if Count < 1 then
+  if Length(Data) < 1 then
     raise EStatisticsError.Create(
       'pvariance requires at least one data point');
-  { the data is the whole, so divide by all of it }
-  Result := SS / Count;
+  Mask := MaskFloatErrors;
+  try
+    Result := DeviationsDiv(SSCentred(Data), Length(Data));
+  finally
+    RestoreFloatErrors(Mask);
+  end;
 end;
 
 function PvarianceWithMu(const Data: array of Double; Mu: Double): Double;
 var
-  SS: Double;
-  Count: Integer;
+  Mask: TFPUExceptionMask;
 begin
-  SSWithCentre(Data, Mu, SS, Count);
-  if Count < 1 then
+  if Length(Data) < 1 then
     raise EStatisticsError.Create(
       'pvariance requires at least one data point');
-  Result := SS / Count;
+  Mask := MaskFloatErrors;
+  try
+    Result := DeviationsDiv(SSWithCentre(Data, Mu), Length(Data));
+  finally
+    RestoreFloatErrors(Mask);
+  end;
 end;
 
 function Stdev(const Data: array of Double): Double;
+var
+  Mask: TFPUExceptionMask;
 begin
-  { the root of the spread }
-  Result := Sqrt(Variance(Data));
+  if Length(Data) < 2 then
+    raise EStatisticsError.Create(
+      'stdev requires at least two data points');
+  Mask := MaskFloatErrors;
+  try
+    Result := DeviationsRoot(SSCentred(Data), Length(Data) - 1);
+  finally
+    RestoreFloatErrors(Mask);
+  end;
 end;
 
 function StdevWithXbar(const Data: array of Double; Xbar: Double): Double;
+var
+  Mask: TFPUExceptionMask;
 begin
-  Result := Sqrt(VarianceWithXbar(Data, Xbar));
+  if Length(Data) < 2 then
+    raise EStatisticsError.Create(
+      'stdev requires at least two data points');
+  Mask := MaskFloatErrors;
+  try
+    Result := DeviationsRoot(SSWithCentre(Data, Xbar), Length(Data) - 1);
+  finally
+    RestoreFloatErrors(Mask);
+  end;
 end;
 
 function Pstdev(const Data: array of Double): Double;
+var
+  Mask: TFPUExceptionMask;
 begin
-  Result := Sqrt(Pvariance(Data));
+  if Length(Data) < 1 then
+    raise EStatisticsError.Create(
+      'pstdev requires at least one data point');
+  Mask := MaskFloatErrors;
+  try
+    Result := DeviationsRoot(SSCentred(Data), Length(Data));
+  finally
+    RestoreFloatErrors(Mask);
+  end;
 end;
 
 function PstdevWithMu(const Data: array of Double; Mu: Double): Double;
+var
+  Mask: TFPUExceptionMask;
 begin
-  Result := Sqrt(PvarianceWithMu(Data, Mu));
+  if Length(Data) < 1 then
+    raise EStatisticsError.Create(
+      'pstdev requires at least one data point');
+  Mask := MaskFloatErrors;
+  try
+    Result := DeviationsRoot(SSWithCentre(Data, Mu), Length(Data));
+  finally
+    RestoreFloatErrors(Mask);
+  end;
 end;
 
 // ---- Statistics for relations between two inputs ---------------------
@@ -856,20 +1235,32 @@ begin
   Result.Sigma := Sigma;
 end;
 
+{ _mean_stdev }
 function NormalDistFromSamples(const Data: array of Double): TNormalDist;
 var
-  SS: Double;
-  Cnt: Integer;
-  Mu: Double;
+  D: TDeviations;
+  Mask: TFPUExceptionMask;
 begin
   if Length(Data) < 2 then
     raise EStatisticsError.Create(
       'stdev requires at least two data points');
-  Mu := FSum(Data) / Length(Data);
-  SSWithCentre(Data, Mu, SS, Cnt);
-  { the mean and the spread of the data }
-  Result.Mu := Mu;
-  Result.Sigma := System.Sqrt(SS / (Length(Data) - 1));
+  Mask := MaskFloatErrors;
+  try
+    D := SSCentred(Data);
+    if D.IsSpecial then
+    begin
+      { Handle Nans and Infs gracefully }
+      Result.Mu := D.Special;
+      Result.Sigma := D.Special / D.Special;
+    end
+    else
+    begin
+      Result.Mu := Fractions.FractionToDouble(D.C);
+      Result.Sigma := DeviationsRoot(D, Length(Data) - 1);
+    end;
+  finally
+    RestoreFloatErrors(Mask);
+  end;
 end;
 
 function NormalDistPdf(const D: TNormalDist; X: Double): Double;
@@ -1130,5 +1521,55 @@ begin
   end;
   Result := (A.Mu = B.Mu) and (A.Sigma = B.Sigma);
 end;
+
+function NormalDistRSubConst(C: Double; const D: TNormalDist): TNormalDist;
+begin
+  Result := NormalDistNeg(NormalDistSubConst(D, C));
+end;
+
+function NormalDistRepr(const D: TNormalDist): string;
+begin
+  Result := 'NormalDist(mu=' + Json.PythonFloatRepr(D.Mu) + ', sigma=' +
+    Json.PythonFloatRepr(D.Sigma) + ')';
+end;
+
+{ float.__hash__ }
+function FloatHash(V: Double): Int64;
+begin
+  if MathX.IsNaN(V) then
+    Result := 0
+  else if MathX.IsInf(V) then
+    Result := 314159 * Math.Sign(V)
+  else
+    Result := Fractions.FractionHash(Fractions.FractionFromDouble(V));
+end;
+
+{$PUSH}{$Q-}{$R-}
+{ tuple.__hash__: the xxHash of the hashes of both numbers }
+function NormalDistHash(const D: TNormalDist): Int64;
+const
+  Prime1 = UInt64($9E3779B185EBCA87);
+  Prime2 = UInt64($C2B2AE3D27D4EB4F);
+  Prime5 = UInt64($27D4EB2F165667C5);
+var
+  Acc: UInt64;
+
+  procedure Lane(H: Int64);
+  begin
+    Acc := Acc + UInt64(H) * Prime2;
+    Acc := (Acc shl 31) or (Acc shr 33);
+    Acc := Acc * Prime1;
+  end;
+
+begin
+  Acc := Prime5;
+  Lane(FloatHash(D.Mu));
+  Lane(FloatHash(D.Sigma));
+  Acc := Acc + (UInt64(2) xor (Prime5 xor UInt64(3527539)));
+  if Acc = High(UInt64) then
+    Exit(1546275796);
+  Result := Int64(Acc);
+end;
+{$POP}
 
 end.
