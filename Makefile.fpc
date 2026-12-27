@@ -362,6 +362,10 @@ units=units/fpc/Abc/Abc \
     units/fpc/WaveX/WaveX \
     units/fpc/Weakref/Weakref \
     units/fpc/WebAuth/WebAuth \
+    units/fpc/WordX/WordImages \
+    units/fpc/WordX/WordPackage \
+    units/fpc/WordX/WordX \
+    units/fpc/WordX/WordXml \
     units/fpc/Wsgiref/Wsgiref \
     units/fpc/XmlRpc/XmlEvents \
     units/fpc/XmlRpc/XmlRpc \
@@ -626,6 +630,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/WaveX \
     -Fu./units/fpc/Weakref \
     -Fu./units/fpc/WebAuth \
+    -Fu./units/fpc/WordX \
     -Fu./units/fpc/Wsgiref \
     -Fu./units/fpc/XmlRpc \
     -Fu./units/fpc/XmlRpcServer \

@@ -1609,6 +1609,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   files: drawing on pages, fonts, pictures, and documents of paragraphs,
   tables and lists that fill their pages by themselves. 1,124 checks,
   among them 369 whole files that are the same as those of reportlab.
+- **WordX** (2026-12-27): port of python-docx 1.2.0, which reads, makes
+  and changes Word documents (.docx): paragraphs, runs, styles, tables,
+  pictures, sections, headers, comments and properties. 411 checks; the
+  parts of the saved files are the same as those of python-docx.
 - **SerialPort, Firmata, MicroPython, PiRemote, LinuxGpio, Boards**
   (2026-12-27): Arduino, ESP32, micro:bit, Pico, Raspberry Pi and STM32
   controlled from this computer. Boards is the common way, the others are
