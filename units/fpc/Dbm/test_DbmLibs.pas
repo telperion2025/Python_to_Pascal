@@ -289,6 +289,61 @@ begin
       SysUtils.DeleteFile(Name);
 end;
 
+{ libgdbm takes the bytes of a key as the type char of C when it chooses a
+  place for it. On ARM that type has no sign, so keys with bytes from 128 on
+  come in another order there than on the machine of the recording. The keys
+  must still be the same, and firstkey and nextkey must go through them in
+  the order of keys. }
+function OtherOrder(const Script, Op, Got, Want: string): Boolean;
+{$IF defined(CPUAARCH64) or defined(CPUARM)}
+var
+  A, B: TStringList;
+  Keys: TStringArray;
+  I, Place: Integer;
+{$ENDIF}
+begin
+  Result := False;
+  {$IF defined(CPUAARCH64) or defined(CPUARM)}
+  if not (DB is TGnuDbm) or ((Pos(' ff00', Script) = 0) and
+    (Pos(' 636166c3a9', Script) = 0)) then
+    Exit;
+  if Op = 'keys' then
+  begin
+    A := TStringList.Create;
+    B := TStringList.Create;
+    try
+      A.CommaText := Got;
+      B.CommaText := Want;
+      A.Sort;
+      B.Sort;
+      Result := A.Text = B.Text;
+    finally
+      A.Free;
+      B.Free;
+    end;
+    Exit;
+  end;
+  if ((Op <> 'first') and (Pos('next ', Op) <> 1)) or ((Want <> 'None') and
+    (Want[1] <> 'x') and (Want[1] <> 'L')) then
+    Exit;
+  Keys := KeysText.Split([',']);
+  Place := 0;
+  if Op <> 'first' then
+  begin
+    Place := -1;
+    for I := 0 to High(Keys) do
+      if Keys[I] = Show(UnHex(Copy(Op, 6, MaxInt))) then
+        Place := I + 1;
+    if Place < 0 then
+      Exit;
+  end;
+  if Place > High(Keys) then
+    Result := Got = 'None'
+  else
+    Result := Got = Keys[Place];
+  {$ENDIF}
+end;
+
 procedure RunCases;
 var
   I, J: Integer;
@@ -319,6 +374,8 @@ begin
         on E: Exception do
           Got := ErrorText(E);
       end;
+      if (Got <> Want[J]) and OtherOrder(Script, Ops[J], Got, Want[J]) then
+        Got := Want[J];
       Check(Format('case %d step %d (%s)', [I, J, Ops[J]]), Got, Want[J]);
     end;
     FreeAndNil(DB);
