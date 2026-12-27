@@ -342,13 +342,17 @@ procedure TestCallAndLimits;
   procedure Limit(const Expected: string; Shift: Boolean; const A, B: string);
   var
     Got: string;
+    X, Y: TJsonValue;
   begin
     Got := 'no error';
+    { in locals first, see the note about AArch64 below }
+    X := Json.JsonParse(A);
+    Y := Json.JsonParse(B);
     try
       if Shift then
-        PyOperator.OpLShift(Json.JsonParse(A), Json.JsonParse(B))
+        PyOperator.OpLShift(X, Y)
       else
-        PyOperator.OpPow(Json.JsonParse(A), Json.JsonParse(B));
+        PyOperator.OpPow(X, Y);
     except
       on E: EOperatorError do
         Got := E.Message;
