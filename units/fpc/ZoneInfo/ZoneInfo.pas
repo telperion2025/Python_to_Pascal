@@ -86,8 +86,13 @@ type
     EndRule: TZoneTransRule;
   end;
 
+  { what made a zone: the parser (from_file), no_cache(key) or
+    ZoneInfo(key). Pickle needs to know. }
+  TZoneSource = (zsFile, zsNoCache, zsCache);
+
   TZoneInfo = record
     Key: string;
+    Source: TZoneSource;
     TransUtc: TInt64Array;                 { transition instants (UTC) }
     TransTti: array of TZoneTtInfo;        { ttinfo per transition }
     TransLocal: array[0..1] of TInt64Array; { wall-clock transitions by fold }
@@ -981,6 +986,7 @@ begin
 
   { the times of the changes and what holds after each }
   Result.Key := Key;
+  Result.Source := zsFile;
   Result.TransUtc := TransUtc;
   SetLength(Result.TransTti, TC);
   for I := 0 to TC - 1 do
@@ -1513,27 +1519,30 @@ end;
 { ZoneInfo.no_cache(key) / _new_instance: always reads the file and
   leaves the cache alone. }
 function ZoneInfoNoCache(const Key: string): TZoneInfo;
+
+  function FromPath(const Path: string): Boolean;
+  begin
+    Result := FileExists(Path);
+    if not Result then
+      Exit;
+    ZoneInfoNoCache := ZoneInfoFromFile(Path, Key);
+    ZoneInfoNoCache.Source := zsNoCache;
+  end;
+
 var
   TzPath: TStringArray;
   I: Integer;
-  Path: string;
 begin
   ValidateTzKey(Key);
   TzPath := ZoneInfoGetTzPath;
   { the first folder with such a file wins }
   for I := 0 to High(TzPath) do
-  begin
-    Path := JoinTzPath(TzPath[I], Key);
-    if FileExists(Path) then
-      Exit(ZoneInfoFromFile(Path, Key));
-  end;
+    if FromPath(JoinTzPath(TzPath[I], Key)) then
+      Exit;
   { load_tzdata: the package tzdata, if there is one }
-  if ZoneInfoTzDataDir <> '' then
-  begin
-    Path := JoinTzPath(JoinTzPath(ZoneInfoTzDataDir, 'zoneinfo'), Key);
-    if FileExists(Path) then
-      Exit(ZoneInfoFromFile(Path, Key));
-  end;
+  if (ZoneInfoTzDataDir <> '') and FromPath(JoinTzPath(
+    JoinTzPath(ZoneInfoTzDataDir, 'zoneinfo'), Key)) then
+    Exit;
   { CPython's ZoneInfoNotFoundError derives from KeyError, whose
     str() reprs the message argument (hence the quotes). }
   raise EZoneInfoNotFoundError.CreateFmt(
@@ -1550,6 +1559,7 @@ begin
   if I >= 0 then
     Exit(GCacheZones[I]);
   Result := ZoneInfoNoCache(Key);
+  Result.Source := zsCache;
   SetLength(GCacheKeys, Length(GCacheKeys) + 1);
   GCacheKeys[High(GCacheKeys)] := Key;
   SetLength(GCacheZones, Length(GCacheZones) + 1);

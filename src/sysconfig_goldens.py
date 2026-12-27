@@ -373,6 +373,33 @@ def build_vars(rng, osname):
     return pairs
 
 
+MORE_LINES = [
+    'CC=\u00a0gcc\u3000', 'AB\u2003=\u2003wide\u2009', 'NUM=\u0664\u0662',
+    'NUM2=\u00a07\x85', 'NB=\u20285', 'E=\u00e9 ', 'SUP=\u00b2']
+MORE_FORMATS = [
+    '{n:x}', '{n:#o}', '{n:b}', '{n:c}', '{n:e}', '{n:.2f}', '{n:%}',
+    '{n:g}', '{n:n}', '{n:08,}', '{n:010_x}', '{n:+z}', '{n:{b}}',
+    '{a:{n}}', '{a:>{n}}|', '{a:{b:{n}}}', '{a[0]}', '{a[9]}', '{a[x]}',
+    '{n[0]}', '{n.real}', '{n.imag:>4}', '{a.nope}', '{n.nope}', '{a.}',
+    '{a[]}', '{a[0}', '{a[0]x}', '{a!x}', '{u!a}', '{u!r:>9}', '{u:*^9}',
+    '{n:s}', '{a:d}', '{a:=9}', '{a:+}', '{none}', '{none:>9}', '{n!s:>5}',
+    '{a[0].nope}', '{n:,_}', '{n:.3}', '{n:q}', '{n:12q}', '{0}', '{}',
+    '{a[!]}', '{a[:]}']
+
+
+def case_more(rng):
+    ops = []
+    lines = [rng.choice(MORE_LINES + MK_LINES) for _ in range(6)]
+    ops.append(('mkfile', 'Makefile', '\n'.join(lines)))
+    ops.append(('parse_makefile', 'Makefile', '1', NONE))
+    for s in rng.sample(MORE_FORMATS, 6):
+        ops.append(('subst_vars', s, 'a', 's:A', 'b', 's:3', 'n',
+                    rng.choice(['i:7', 'i:-1234567', 'i:0', 'i:65',
+                                'i:%d' % 10 ** 25]),
+                    'u', 's:\u00e9\u4e2d', 'none', NONE))
+    return ops
+
+
 def case_env(rng, posix_build=False):
     ops = []
     nt = (not posix_build) and rng.random() < 0.35
@@ -509,7 +536,7 @@ def on_alarm(signum, frame):
 
 def main():
     rng = random.Random(20261225)
-    gens = [('parse', 350), ('env', 500), ('build', 50)]
+    gens = [('parse', 350), ('env', 500), ('build', 50), ('more', 200)]
     cases = []
     hung = 0
     signal.signal(signal.SIGALRM, on_alarm)
@@ -522,6 +549,8 @@ def main():
                 os.environ = {}
                 if fam == 'parse':
                     ops = case_parse(rng)
+                elif fam == 'more':
+                    ops = case_more(rng)
                 else:
                     ops = case_env(rng, posix_build=fam == 'build')
                 ops = [('reset', 'U' if fam == 'build' else 'P')] + ops

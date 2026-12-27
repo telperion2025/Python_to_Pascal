@@ -388,7 +388,7 @@ begin
         end;
         Result := Result + '}';
       end;
-    pkDateTime: Result := PickleDateTimeText(V);
+    pkDate, pkTime, pkDateTime: Result := PickleDateTimeText(V);
   else
     if MpIsObj(V) then
       Result := MpObj(V).Repr

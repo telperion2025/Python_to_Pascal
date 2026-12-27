@@ -797,6 +797,10 @@ begin
     end;
 end;
 
+var
+  { the last tree has a fold, which old protocols do not keep }
+  FoldSeen: Boolean;
+
 function PkBuild(const Toks: TStringArray; var P: Integer): TPickleValue;
 var
   T, Body: string;
@@ -843,6 +847,38 @@ begin
         F := PkSplitInts(Body);
         Result := PickleTimedelta(F[0], F[1], F[2]);
       end;
+    'q':
+      begin
+        F := PkSplitInts(Body);
+        Result := PickleDate(F[0], F[1], F[2]);
+      end;
+    { a time or a datetime with a fold, and with a zone after it }
+    'c', 'w':
+      begin
+        F := PkSplitInts(Copy(Body, 2, MaxInt));
+        if T[1] = 'c' then
+          Result := PickleTime(F[0], F[1], F[2], F[3])
+        else
+          Result := PickleDateTime(F[1], F[2], F[3], F[4], F[5], F[6], F[7]);
+        if T[1] = 'c' then
+          Result.DTFold := F[4]
+        else
+          Result.DTFold := F[0];
+        if Result.DTFold = 1 then
+          FoldSeen := True;
+        if Body[1] = '+' then
+          Result := PickleWithZone(Result, PkBuild(Toks, P));
+      end;
+    { zones: an offset, an offset with a name, a key }
+    'o': Result := PickleTimezone(StrToInt64(Body));
+    'n':
+      begin
+        I := Pos(',', Body);
+        Result := PickleTimezone(StrToInt64(Copy(Body, 1, I - 1)),
+          PkHexToStr(Copy(Body, I + 1, MaxInt)));
+      end;
+    'k': Result := PickleZoneInfo(PkHexToStr(Copy(Body, 2, MaxInt)),
+        Body[1] = '1');
     'L', 'U', 'S':
       begin
         N := StrToInt(Body);
@@ -875,18 +911,16 @@ procedure CheckTimedeltaRange;
 var
   Raised: Boolean;
 begin
-  { documented limit: Int64 microseconds (CPython allows
-    +-999999999 days) }
   Raised := False;
   try
-    PickleTimedelta(999999999, 0, 0);
+    PickleTimedelta(999999999, 86400, 0);
   except
     on E: EPickleOverflowError do
       Raised := True;
   end;
-  Check(Raised, 'timedelta beyond Int64 micros raises EPickleOverflowError');
-  Check(PickleTimedelta(106751, 0, 0).Kind = pkTimedelta,
-    'timedelta(106751) representable');
+  Check(Raised, 'timedelta beyond 999999999 days raises EPickleOverflowError');
+  Check(PickleTimedelta(999999999, 86399, 999999).Kind = pkTimedelta,
+    'timedelta.max representable');
 end;
 
 procedure CheckGoldens;
@@ -900,6 +934,7 @@ begin
   begin
     Toks := PkGoldenTree[N].Split([#1]);
     P := 0;
+    FoldSeen := False;
     Proto := StrToInt(PkGoldenProto[N]);
     try
       V := PkBuild(Toks, P);
@@ -916,7 +951,8 @@ begin
     { loads(CPython bytes) then dumps again with the same protocol }
     try
       Back := PickleLoads(PkHexToBytes(PkGoldenExpected[N]));
-      Check(PickleEqual(Back, V), Format('golden %d loads equal', [N]));
+      Check(PickleEqual(Back, V) = not (FoldSeen and (Proto < 4)),
+        Format('golden %d loads equal', [N]));
       Got2 := PkBytesToHex(PickleDumps(Back, Proto));
     except
       on E: Exception do

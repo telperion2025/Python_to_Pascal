@@ -13,29 +13,30 @@ unit Pickle;
 
   Supported types: None, bool, int (arbitrary precision,
   via BigNum), float, str, bytes, bytearray, list, tuple,
-  dict, set, frozenset, datetime (naive and tz-aware with
-  fixed offsets), timedelta.
+  dict, set, frozenset, and the types of datetime: date,
+  time, datetime, timedelta, timezone and the ZoneInfo of
+  zoneinfo. The unit DateTimePickle makes them from the
+  records and zones of the unit DateTimeTz, and back.
 
   Documented deviations:
   - Values are trees: shared subobjects dump as copies
     (memo indices may differ from CPython's identity-based
     memo when the same container appears twice). str and
-    bytes leaves, globals and timezone.utc are memoized by
-    value, which matches CPython when equal values are the
-    same object (literals, interned or reused objects);
-    bytearray, datetime, timedelta, other timezones and the
+    bytes leaves, globals, timezone.utc and ZoneInfo(key)
+    are memoized by value, which matches CPython when equal
+    values are the same object (literals, interned or reused
+    objects); bytearray, date, time, datetime, timedelta,
+    other zones and the
     payloads the pickler builds for __reduce__ (bytearray
     and datetime state bytes, latin-1 strings longer than
     one character) are new objects per occurrence, as in
     CPython. Cyclic structures cannot be represented.
-  - timedelta values are held as Int64 microseconds, so
-    only about +-106751 days are representable (CPython:
-    +-999999999); larger values raise EPickleOverflowError.
   - REDUCE reconstruction is supported only for the
     globals CPython emits for the supported types
     (_codecs.encode, builtins.bytes/bytearray/set/
-    frozenset/getattr, datetime.datetime/timezone/
-    timedelta). Globals are inert references: nothing is
+    frozenset/getattr, datetime.date/time/datetime/
+    timezone/timedelta, zoneinfo.ZoneInfo._unpickle).
+    Globals are inert references: nothing is
     imported or called. Other REDUCE targets, NEWOBJ/
     NEWOBJ_EX/INST/OBJ and persistent IDs raise
     EUnpicklingError after CPython's own stack and type
@@ -88,10 +89,15 @@ type
   TPickleKind = (pkNone, pkBool, pkInt, pkFloat, pkStr,
     pkBytes, pkByteArray, pkList, pkTuple, pkDict, pkSet,
     pkFrozenSet, pkDateTime, pkTimedelta, pkGlobal,
-    pkTZOffset,
+    pkTZOffset, pkDate, pkTime,
     { an object of another class, made by the ReprLib unit for
       reprlib and pprint; it cannot be pickled }
     pkObject);
+
+  { a timezone without and with a name, and a ZoneInfo from
+    its cache or made with no_cache }
+  TPickleZoneKind = (pzOffset, pzNamed, pzZoneInfo,
+    pzZoneInfoNoCache);
 
   TPickleValue = record
     Kind: TPickleKind;
@@ -105,9 +111,18 @@ type
     DictValues: array of TPickleValue;
     DTYear, DTMonth, DTDay, DTHour, DTMinute, DTSecond,
       DTMicro: Integer;
+    DTFold: Integer;
+    { the zone: of a pkTZOffset itself, and of a pkDateTime
+      or pkTime if DTHasTZ is set. The offset is for the
+      kinds pzOffset and pzNamed. }
     DTHasTZ: Boolean;
+    DTZoneKind: TPickleZoneKind;
     DTOffsetMicros: Int64;
-    TDTotalMicros: Int64;
+    { the name of a timezone, or the key of a ZoneInfo }
+    DTZoneName: string;
+    { a timedelta as Python holds it: only the days can be
+      negative }
+    TDDays, TDSeconds, TDMicros: Int64;
     GlobalModule: string;
     GlobalName: string;
     { Internal to the pickler: the value stands for a newly
@@ -132,6 +147,21 @@ function PickleFrozenSet: TPickleValue;
 function PickleDateTime(Y, Mo, D, H, Mi, Se, Micro: Integer;
   HasTZ: Boolean = False;
   TZOffsetMicros: Int64 = 0): TPickleValue;
+function PickleDate(Y, Mo, D: Integer): TPickleValue;
+function PickleTime(H, Mi, Se, Micro: Integer): TPickleValue;
+{ the timezone with this offset, and with a name }
+function PickleTimezone(OffsetMicros: Int64): TPickleValue;
+  overload;
+function PickleTimezone(OffsetMicros: Int64;
+  const Name: string): TPickleValue; overload;
+{ zoneinfo.ZoneInfo(Key), or ZoneInfo.no_cache(Key) }
+function PickleZoneInfo(const Key: string;
+  FromCache: Boolean = True): TPickleValue;
+{ V, a datetime or a time, with this zone }
+function PickleWithZone(const V, Zone: TPickleValue):
+  TPickleValue;
+{ the zone of a datetime or a time that has one }
+function PickleZoneOf(const V: TPickleValue): TPickleValue;
 function PickleTimedelta(Days, Seconds, Micros: Int64):
   TPickleValue;
 function PickleGlobal(const ModuleName, Name: string): TPickleValue;
@@ -142,7 +172,11 @@ procedure PickleDictSet(var V: TPickleValue;
   const Key, Val: TPickleValue);
 function PickleDictGet(const V, Key: TPickleValue;
   out Val: TPickleValue): Boolean;
+{ repr() of a timedelta }
+function PickleTimedeltaRepr(const V: TPickleValue): string;
 function PickleEqual(const A, B: TPickleValue): Boolean;
+{ a date, time or datetime in the ISO form; the key of a
+  ZoneInfo stands in brackets, as its offset is not known }
 function PickleDateTimeText(const V: TPickleValue): string;
 
 function PickleDumps(const V: TPickleValue;
@@ -271,9 +305,14 @@ begin
   Result.DTMinute := 0;
   Result.DTSecond := 0;
   Result.DTMicro := 0;
+  Result.DTFold := 0;
   Result.DTHasTZ := False;
+  Result.DTZoneKind := pzOffset;
+  Result.DTZoneName := '';
   Result.DTOffsetMicros := 0;
-  Result.TDTotalMicros := 0;
+  Result.TDDays := 0;
+  Result.TDSeconds := 0;
+  Result.TDMicros := 0;
   Result.GlobalModule := '';
   Result.GlobalName := '';
   Result.Fresh := False;
@@ -390,41 +429,128 @@ begin
     Result := - ((-A + B - 1) div B);
 end;
 
-function NormalizeTimedeltaMicros(TotalMicros: Int64;
-  out Days, Seconds, Micros: Int64): Boolean;
-var
-  Rem: Int64;
+function PickleDate(Y, Mo, D: Integer): TPickleValue;
 begin
-  { only the days can be negative }
-  Days := FloorDiv64(TotalMicros, 86400000000);
-  Rem := TotalMicros - Days * 86400000000;
-  Seconds := Rem div 1000000;
-  Micros := Rem - Seconds * 1000000;
-  { the range that Python allows }
-  Result := (Days >= -999999999) and (Days <= 999999999);
+  Result := BlankPickle;
+  Result.Kind := pkDate;
+  Result.DTYear := Y;
+  Result.DTMonth := Mo;
+  Result.DTDay := D;
+end;
+
+function PickleTime(H, Mi, Se, Micro: Integer): TPickleValue;
+begin
+  Result := BlankPickle;
+  Result.Kind := pkTime;
+  Result.DTHour := H;
+  Result.DTMinute := Mi;
+  Result.DTSecond := Se;
+  Result.DTMicro := Micro;
+end;
+
+function PickleTimezone(OffsetMicros: Int64): TPickleValue;
+begin
+  Result := BlankPickle;
+  Result.Kind := pkTZOffset;
+  Result.DTOffsetMicros := OffsetMicros;
+end;
+
+function PickleTimezone(OffsetMicros: Int64;
+  const Name: string): TPickleValue;
+begin
+  Result := PickleTimezone(OffsetMicros);
+  Result.DTZoneKind := pzNamed;
+  Result.DTZoneName := Name;
+end;
+
+function PickleZoneInfo(const Key: string;
+  FromCache: Boolean): TPickleValue;
+begin
+  Result := PickleTimezone(0);
+  if FromCache then
+    Result.DTZoneKind := pzZoneInfo
+  else
+    Result.DTZoneKind := pzZoneInfoNoCache;
+  Result.DTZoneName := Key;
+end;
+
+procedure CopyZone(var Target: TPickleValue;
+  const Source: TPickleValue);
+begin
+  Target.DTZoneKind := Source.DTZoneKind;
+  Target.DTOffsetMicros := Source.DTOffsetMicros;
+  Target.DTZoneName := Source.DTZoneName;
+end;
+
+function PickleWithZone(const V, Zone: TPickleValue):
+  TPickleValue;
+begin
+  Result := V;
+  Result.DTHasTZ := True;
+  CopyZone(Result, Zone);
+end;
+
+function PickleZoneOf(const V: TPickleValue): TPickleValue;
+begin
+  Result := PickleTimezone(0);
+  CopyZone(Result, V);
+end;
+
+function SameZone(const A, B: TPickleValue): Boolean;
+begin
+  Result := (A.DTZoneKind = B.DTZoneKind) and
+    (A.DTOffsetMicros = B.DTOffsetMicros) and
+    (A.DTZoneName = B.DTZoneName);
 end;
 
 function PickleTimedelta(Days, Seconds, Micros: Int64):
   TPickleValue;
 var
-  Total, D2, S2, U2: Int64;
-  Approx: Extended;
+  Carry: Int64;
 begin
-  { first a rough sum, which cannot overflow }
-  { the value is held as Int64 microseconds (about +-106751 days);
-    CPython's own range is +-999999999 days }
-  Approx := Extended(Days) * 86400000000.0 + Extended(Seconds) * 1000000.0 +
-    Extended(Micros);
-  if (Approx >= 9223372036854775807.0) or
-    (Approx < -9223372036854775808.0) then
-    raise EPickleOverflowError.Create(
-      'timedelta out of the supported range (Int64 microseconds)');
-  Total := Days * Int64(86400000000) + Seconds * 1000000 +
-    Micros;
+  { normalize_d_s_us: only the days can be negative }
+  Carry := FloorDiv64(Micros, 1000000);
+  Micros := Micros - Carry * 1000000;
+  { first the days of the seconds, so that the sum with the
+    carry has room }
+  if Abs(Days) <= 2000000000000 then
+    Days := Days + FloorDiv64(Seconds, 86400);
+  Seconds := Seconds - FloorDiv64(Seconds, 86400) * 86400 +
+    Carry;
+  Carry := FloorDiv64(Seconds, 86400);
+  Seconds := Seconds - Carry * 86400;
+  if Abs(Days) <= 2000000000000 then
+    Days := Days + Carry;
+  if Abs(Days) > 999999999 then
+    raise EPickleOverflowError.CreateFmt(
+      'days=%d; must have magnitude <= 999999999', [Days]);
   Result := BlankPickle;
   Result.Kind := pkTimedelta;
-  Result.TDTotalMicros := Total;
-  NormalizeTimedeltaMicros(Total, D2, S2, U2);
+  Result.TDDays := Days;
+  Result.TDSeconds := Seconds;
+  Result.TDMicros := Micros;
+end;
+
+function PickleTimedeltaRepr(const V: TPickleValue): string;
+
+  procedure Part(const Name: string; Value: Int64);
+  begin
+    { parts that are zero are left out }
+    if Value = 0 then
+      Exit;
+    if Result <> '' then
+      Result := Result + ', ';
+    Result := Result + Name + '=' + IntToStr(Value);
+  end;
+
+begin
+  Result := '';
+  Part('days', V.TDDays);
+  Part('seconds', V.TDSeconds);
+  Part('microseconds', V.TDMicros);
+  if Result = '' then
+    Result := '0';
+  Result := 'datetime.timedelta(' + Result + ')';
 end;
 
 function PickleGlobal(const ModuleName, Name: string): TPickleValue;
@@ -480,12 +606,23 @@ var
   AbsOff, OffH, OffM, OffS, OffUs: Int64;
   SignC: Char;
 begin
-  Result := Format('%.4d-%.2d-%.2dT%.2d:%.2d:%.2d',
-    [V.DTYear, V.DTMonth, V.DTDay, V.DTHour, V.DTMinute,
-     V.DTSecond]);
+  Result := Format('%.4d-%.2d-%.2d',
+    [V.DTYear, V.DTMonth, V.DTDay]);
+  if V.Kind = pkDate then
+    Exit;
+  if V.Kind = pkTime then
+    Result := ''
+  else
+    Result := Result + 'T';
+  Result := Result + Format('%.2d:%.2d:%.2d',
+    [V.DTHour, V.DTMinute, V.DTSecond]);
   if V.DTMicro <> 0 then
     Result := Result + Format('.%.6d', [V.DTMicro]);
-  if V.DTHasTZ then
+  { the offset of a ZoneInfo needs its rules }
+  if V.DTHasTZ and
+    (V.DTZoneKind in [pzZoneInfo, pzZoneInfoNoCache]) then
+    Result := Result + '[' + V.DTZoneName + ']'
+  else if V.DTHasTZ then
   begin
     { the sign stands in front, so take the size without it }
     if V.DTOffsetMicros < 0 then
@@ -598,23 +735,26 @@ begin
           Exit(False);
       end;
     end;
-    pkDateTime:
+    { fields that a date or a time does not have are 0 }
+    pkDate, pkTime, pkDateTime:
       Result := (A.DTYear = B.DTYear) and
         (A.DTMonth = B.DTMonth) and (A.DTDay = B.DTDay) and
         (A.DTHour = B.DTHour) and (A.DTMinute = B.DTMinute) and
         (A.DTSecond = B.DTSecond) and
         (A.DTMicro = B.DTMicro) and
         (A.DTHasTZ = B.DTHasTZ) and
-        { an offset only counts if there is one }
-        ((not A.DTHasTZ) or
-         (A.DTOffsetMicros = B.DTOffsetMicros));
+        (A.DTFold = B.DTFold) and
+        { a zone only counts if there is one }
+        ((not A.DTHasTZ) or SameZone(A, B));
     pkTimedelta:
-      Result := A.TDTotalMicros = B.TDTotalMicros;
+      Result := (A.TDDays = B.TDDays) and
+        (A.TDSeconds = B.TDSeconds) and
+        (A.TDMicros = B.TDMicros);
     pkGlobal:
       Result := (A.GlobalModule = B.GlobalModule) and
         (A.GlobalName = B.GlobalName);
     pkTZOffset:
-      Result := A.DTOffsetMicros = B.DTOffsetMicros;
+      Result := SameZone(A, B);
   else
     Result := False;
   end;
@@ -953,8 +1093,9 @@ type
       const Args: TPickleValue;
       const ResultMemoKey: string);
     procedure SaveDateTime(const V: TPickleValue);
+    procedure SaveZoneInfo(const V: TPickleValue);
     procedure SaveTimedelta(const V: TPickleValue);
-    procedure SaveTZ(const OffsetMicros: Int64);
+    procedure SaveTZ(const V: TPickleValue);
     function DateTimeState(const V: TPickleValue): TByteArray;
   public
     constructor Create(Protocol: Integer);
@@ -1165,18 +1306,8 @@ begin
     pkByteArray:
       Key := 'Y' + IntToStr(Length(V.DataValue)) + ':' +
         BytesToText(V.DataValue);
-    pkDateTime:
-      Key := 'T' + IntToStr(V.DTYear) + ',' +
-        IntToStr(V.DTMonth) + ',' + IntToStr(V.DTDay) +
-        ',' + IntToStr(V.DTHour) + ',' +
-        IntToStr(V.DTMinute) + ',' + IntToStr(V.DTSecond) +
-        ',' + IntToStr(V.DTMicro) + ',' +
-        IntToStr(Ord(V.DTHasTZ)) + ',' +
-        IntToStr(V.DTOffsetMicros);
-    pkTimedelta:
-      Key := 'D' + IntToStr(V.TDTotalMicros);
     pkTZOffset:
-      Key := 'Z' + IntToStr(V.DTOffsetMicros);
+      Key := 'Z' + IntToStr(V.DTOffsetMicros) + V.DTZoneName;
     pkGlobal:
       Key := 'G' + V.GlobalModule + '.' + V.GlobalName;
   else
@@ -1189,9 +1320,9 @@ end;
 { CPython's memo is keyed by object identity. The tree model
   shares by value exactly the objects that are shared in CPython:
   str and bytes leaves (one object per distinct value, as interned
-  or reused objects are), globals, and the timezone.utc singleton.
-  bytearray, datetime, timedelta and other timezone values are
-  distinct objects per occurrence, as are reduce payloads the
+  or reused objects are), globals, the timezone.utc singleton and
+  the zones that ZoneInfo keeps in its cache. bytearray, date, time,
+  datetime, timedelta and other timezone values are distinct objects per occurrence, as are reduce payloads the
   pickler builds itself (Fresh). }
 function TPickler.SharesByValue(const V: TPickleValue): Boolean;
 begin
@@ -1201,8 +1332,9 @@ begin
     pkStr, pkBytes, pkGlobal:
       Result := True;
     pkTZOffset:
-      { a zone without an offset is always the same object }
-      Result := V.DTOffsetMicros = 0;
+      { timezone.utc, or a ZoneInfo from the cache }
+      Result := (V.DTZoneKind = pzZoneInfo) or
+        ((V.DTZoneKind = pzOffset) and (V.DTOffsetMicros = 0));
   else
     Result := False;
   end;
@@ -1800,14 +1932,27 @@ end;
 
 function TPickler.DateTimeState(
   const V: TPickleValue): TByteArray;
+var
+  FoldBit: Integer;
 begin
   Result := nil;
+  { the fold is the highest bit of the month of a datetime,
+    or of the hour of a time; old protocols leave it out }
+  FoldBit := 0;
+  if (V.DTFold <> 0) and (FProto > 3) then
+    FoldBit := $80;
   { the high byte comes first in all parts }
-  AppendByte(Result, Byte((V.DTYear shr 8) and $FF));
-  AppendByte(Result, Byte(V.DTYear and $FF));
-  AppendByte(Result, Byte(V.DTMonth));
-  AppendByte(Result, Byte(V.DTDay));
-  AppendByte(Result, Byte(V.DTHour));
+  if V.Kind <> pkTime then
+  begin
+    AppendByte(Result, Byte((V.DTYear shr 8) and $FF));
+    AppendByte(Result, Byte(V.DTYear and $FF));
+    AppendByte(Result, Byte(V.DTMonth or FoldBit));
+    AppendByte(Result, Byte(V.DTDay));
+    FoldBit := 0;
+  end;
+  if V.Kind = pkDate then
+    Exit;
+  AppendByte(Result, Byte(V.DTHour or FoldBit));
   AppendByte(Result, Byte(V.DTMinute));
   AppendByte(Result, Byte(V.DTSecond));
   AppendByte(Result, Byte((V.DTMicro shr 16) and $FF));
@@ -1818,37 +1963,58 @@ end;
 procedure TPickler.SaveTimedelta(const V: TPickleValue);
 var
   Args: TPickleValue;
-  D2, S2, U2: Int64;
 begin
-  NormalizeTimedeltaMicros(V.TDTotalMicros, D2, S2, U2);
   Args := PickleTuple;
-  PickleListAppend(Args, PickleInt(D2));
-  PickleListAppend(Args, PickleInt(S2));
-  PickleListAppend(Args, PickleInt(U2));
+  PickleListAppend(Args, PickleInt(V.TDDays));
+  PickleListAppend(Args, PickleInt(V.TDSeconds));
+  PickleListAppend(Args, PickleInt(V.TDMicros));
   SaveReduceGlobal('datetime', 'timedelta', Args, MemoKeyFor(V));
 end;
 
-procedure TPickler.SaveTZ(const OffsetMicros: Int64);
+procedure TPickler.SaveTZ(const V: TPickleValue);
 var
   TD, Args: TPickleValue;
 begin
-  TD := BlankPickle;
-  TD.Kind := pkTimedelta;
-  TD.TDTotalMicros := OffsetMicros;
+  if V.DTZoneKind in [pzZoneInfo, pzZoneInfoNoCache] then
+  begin
+    SaveZoneInfo(V);
+    Exit;
+  end;
+  TD := PickleTimedelta(0, 0, V.DTOffsetMicros);
   TD.Fresh := True;
   Args := PickleTupleOf(TD);
+  { a name can be empty and still be there }
+  if V.DTZoneKind = pzNamed then
+    PickleListAppend(Args, PickleStr(V.DTZoneName));
   { only timezone.utc is a shared singleton }
-  if OffsetMicros = 0 then
-    SaveReduceGlobal('datetime', 'timezone', Args, 'Z0')
-  else
-    SaveReduceGlobal('datetime', 'timezone', Args,
-      'F' + IntToStr(FMemoCount));
+  SaveReduceGlobal('datetime', 'timezone', Args, MemoKeyFor(V));
+end;
+
+procedure TPickler.SaveZoneInfo(const V: TPickleValue);
+var
+  Method, Args: TPickleValue;
+begin
+  { ZoneInfo.__reduce__ gives the method _unpickle of the
+    class, which itself is written as getattr(ZoneInfo, ...)
+    in every protocol }
+  Method := PickleStr('_unpickle');
+  Method.Fresh := True;
+  Args := PickleTupleOf(PickleGlobal('zoneinfo', 'ZoneInfo'));
+  PickleListAppend(Args, Method);
+  SaveReduceGlobal('builtins', 'getattr', Args, '');
+  Args := PickleTupleOf(PickleStr(V.DTZoneName));
+  PickleListAppend(Args,
+    PickleInt(Ord(V.DTZoneKind = pzZoneInfo)));
+  SaveValue(Args);
+  { REDUCE calls the method with its arguments }
+  WriteByte(Byte($52));
+  MemoizeKey(MemoKeyFor(V));
 end;
 
 procedure TPickler.SaveDateTime(const V: TPickleValue);
 var
   State: TByteArray;
-  StateVal, Args, ArgTZ: TPickleValue;
+  StateVal, Args: TPickleValue;
   Key: string;
 begin
   Key := MemoKeyFor(V);
@@ -1859,13 +2025,13 @@ begin
   Args := PickleTuple;
   PickleListAppend(Args, StateVal);
   if V.DTHasTZ then
-  begin
-    ArgTZ := BlankPickle;
-    ArgTZ.Kind := pkTZOffset;
-    ArgTZ.DTOffsetMicros := V.DTOffsetMicros;
-    PickleListAppend(Args, ArgTZ);
+    PickleListAppend(Args, PickleZoneOf(V));
+  case V.Kind of
+    pkDate: SaveReduceGlobal('datetime', 'date', Args, Key);
+    pkTime: SaveReduceGlobal('datetime', 'time', Args, Key);
+  else
+    SaveReduceGlobal('datetime', 'datetime', Args, Key);
   end;
-  SaveReduceGlobal('datetime', 'datetime', Args, Key);
 end;
 
 procedure TPickler.SaveValue(const V: TPickleValue);
@@ -1912,9 +2078,9 @@ begin
     pkDict: SaveDict(V);
     pkSet: SaveSet(V, False);
     pkFrozenSet: SaveSet(V, True);
-    pkDateTime: SaveDateTime(V);
+    pkDate, pkTime, pkDateTime: SaveDateTime(V);
     pkTimedelta: SaveTimedelta(V);
-    pkTZOffset: SaveTZ(V.DTOffsetMicros);
+    pkTZOffset: SaveTZ(V);
     pkGlobal: SaveGlobalFunc(V.GlobalModule, V.GlobalName);
   else
     raise EPicklingError.Create('unsupported pickle value kind');
@@ -1980,7 +2146,13 @@ begin
     pkFrozenSet: Result := 'frozenset';
     pkDateTime: Result := 'datetime.datetime';
     pkTimedelta: Result := 'datetime.timedelta';
-    pkTZOffset: Result := 'datetime.timezone';
+    pkTZOffset:
+      if V.DTZoneKind in [pzOffset, pzNamed] then
+        Result := 'datetime.timezone'
+      else
+        Result := 'zoneinfo.ZoneInfo';
+    pkDate: Result := 'datetime.date';
+    pkTime: Result := 'datetime.time';
     pkObject: Result := V.GlobalName;
   else
     Result := 'type';
@@ -2901,8 +3073,8 @@ type
     function ReadGlobalName(Ascii: Boolean): string;
     function LoadNext: Boolean;
     procedure DoReduce;
-    function DecodeDateState(const Data: TByteArray;
-      out V: TPickleValue): Boolean;
+    function DecodeDateState(const Args: TPickleValue;
+      Kind: TPickleKind): TPickleValue;
   public
     constructor Create(const Data: TByteArray);
     function Load: TPickleValue;
@@ -3301,27 +3473,94 @@ begin
   Result := BytesToText(Data);
 end;
 
-function TUnpickler.DecodeDateState(const Data: TByteArray;
-  out V: TPickleValue): Boolean;
+function TUnpickler.DecodeDateState(const Args: TPickleValue;
+  Kind: TPickleKind): TPickleValue;
+const
+  { the sizes of a date, a time and a datetime }
+  Sizes: array[pkDate..pkTime] of Integer = (4, 6);
+var
+  Data: TByteArray;
+  At, Size: Integer;
 begin
-  Result := False;
-  V := BlankPickle;
-  { any other length is not from a datetime }
-  if Length(Data) <> 10 then
-    Exit;
-  V.Kind := pkDateTime;
+  Result := BlankPickle;
+  Result.Kind := Kind;
+  if Length(Args.Items) = 0 then
+  begin
+    { time() is midnight, the others need a year }
+    if Kind = pkTime then
+      Exit;
+    raise EPickleTypeError.Create(
+      'function missing required argument ''year'' (pos 1)');
+  end;
+  Size := 10;
+  if Kind <> pkDateTime then
+    Size := Sizes[Kind];
+  Data := nil;
+  if Args.Items[0].Kind = pkBytes then
+    Data := Args.Items[0].DataValue;
+  { bytes that are no state are taken for the first number }
+  if (Length(Data) <> Size) or
+    (Length(Args.Items) > 2 - Ord(Kind = pkDate)) or
+    ((Kind <> pkTime) and
+      not ((Data[2] and $7F) in [1..12])) or
+    ((Kind = pkDate) and (Data[2] > $7F)) or
+    ((Kind = pkTime) and ((Data[0] and $7F) > 23)) then
+  begin
+    if Args.Items[0].Kind = pkBytes then
+      raise EPickleTypeError.Create('''bytes'' object ' +
+        'cannot be interpreted as an integer');
+    raise EUnpicklingError.Create(
+      'invalid ' + PickleTypeName(Result) +
+      '() arguments in pickle');
+  end;
+  At := 0;
   { the high byte comes first in all parts }
-  V.DTYear := (Integer(Data[0]) shl 8) or Data[1];
-  V.DTMonth := Data[2];
-  V.DTDay := Data[3];
-  V.DTHour := Data[4];
-  V.DTMinute := Data[5];
-  V.DTSecond := Data[6];
-  V.DTMicro := (Integer(Data[7]) shl 16) or
-    (Integer(Data[8]) shl 8) or Data[9];
-  V.DTHasTZ := False;
-  V.DTOffsetMicros := 0;
-  Result := True;
+  if Kind <> pkTime then
+  begin
+    Result.DTYear := (Integer(Data[0]) shl 8) or Data[1];
+    { the highest bit is the fold }
+    Result.DTMonth := Data[2] and $7F;
+    Result.DTFold := Data[2] shr 7;
+    Result.DTDay := Data[3];
+    At := 4;
+  end;
+  if Kind = pkDate then
+    Exit;
+  Result.DTHour := Data[At];
+  if Kind = pkTime then
+  begin
+    Result.DTHour := Data[At] and $7F;
+    Result.DTFold := Data[At] shr 7;
+  end;
+  Result.DTMinute := Data[At + 1];
+  Result.DTSecond := Data[At + 2];
+  Result.DTMicro := (Integer(Data[At + 3]) shl 16) or
+    (Integer(Data[At + 4]) shl 8) or Data[At + 5];
+  { the second one is the zone }
+  if (Length(Args.Items) = 2) and
+    (Args.Items[1].Kind <> pkNone) then
+  begin
+    if Args.Items[1].Kind <> pkTZOffset then
+      raise EPickleTypeError.Create('bad tzinfo state arg');
+    Result := PickleWithZone(Result, Args.Items[1]);
+  end;
+end;
+
+{ an argument of timedelta(), 0 if it is not there }
+function DeltaPart(const Args: TPickleValue; Index: Integer;
+  const Name: string): Int64;
+begin
+  if Index > High(Args.Items) then
+    Exit(0);
+  if Args.Items[Index].Kind <> pkInt then
+    raise EPickleTypeError.Create('unsupported type for ' +
+      'timedelta ' + Name + ' component: ' +
+      PickleTypeName(Args.Items[Index]));
+  { far more days than a timedelta can have }
+  if BigBitLength(Args.Items[Index].IntValue) > 62 then
+    raise EPickleOverflowError.Create(
+      'Python int too large to convert to C int');
+  Result := BigToInt64(Args.Items[Index].IntValue);
 end;
 
 procedure TUnpickler.DoReduce;
@@ -3458,12 +3697,12 @@ begin
   end;
   if Key = 'datetime.timedelta' then
   begin
-    if Length(Args.Items) <> 3 then
+    if Length(Args.Items) > 3 then
       raise EUnpicklingError.Create(
         'invalid timedelta() arguments in pickle');
-    Days := BigToInt64(Args.Items[0].IntValue);
-    Secs := BigToInt64(Args.Items[1].IntValue);
-    Micros := BigToInt64(Args.Items[2].IntValue);
+    Days := DeltaPart(Args, 0, 'days');
+    Secs := DeltaPart(Args, 1, 'seconds');
+    Micros := DeltaPart(Args, 2, 'microseconds');
     FStack[High(FStack)] :=
       PickleTimedelta(Days, Secs, Micros);
     Exit;
@@ -3471,41 +3710,66 @@ begin
   if Key = 'datetime.timezone' then
   begin
     if (Length(Args.Items) < 1) or
-      (Args.Items[0].Kind <> pkTimedelta) then
+      (Length(Args.Items) > 2) then
       raise EUnpicklingError.Create(
         'invalid timezone() arguments in pickle');
-    Total := Args.Items[0].TDTotalMicros;
+    if Args.Items[0].Kind <> pkTimedelta then
+      raise EPickleTypeError.Create('timezone() argument 1 ' +
+        'must be datetime.timedelta, not ' +
+        PickleTypeName(Args.Items[0]));
+    if (Length(Args.Items) = 2) and
+      (Args.Items[1].Kind <> pkStr) then
+      raise EPickleTypeError.Create('timezone() argument 2 ' +
+        'must be str, not ' + PickleTypeName(Args.Items[1]));
     { one day or more is not allowed }
-    if (Total <= -86400000000) or (Total >= 86400000000) then
-      raise EUnpicklingError.Create(
-        'UTC offset must be between -timedelta(hours=24) ' +
-        'and timedelta(hours=24)');
-    Arg0 := BlankPickle;
-    Arg0.Kind := pkTZOffset;
-    Arg0.DTOffsetMicros := Total;
-    FStack[High(FStack)] := Arg0;
+    if (Args.Items[0].TDDays < -1) or
+      (Args.Items[0].TDDays > 0) or
+      ((Args.Items[0].TDDays = -1) and
+        (Args.Items[0].TDSeconds = 0) and
+        (Args.Items[0].TDMicros = 0)) then
+      raise EPickleValueError.Create('offset must be a ' +
+        'timedelta strictly between -timedelta(hours=24) ' +
+        'and timedelta(hours=24), not ' +
+        PickleTimedeltaRepr(Args.Items[0]) + '.');
+    Total := (Args.Items[0].TDDays * 86400 +
+      Args.Items[0].TDSeconds) * 1000000 +
+      Args.Items[0].TDMicros;
+    if Length(Args.Items) = 2 then
+      FStack[High(FStack)] := PickleTimezone(Total,
+        Args.Items[1].StringValue)
+    else
+      FStack[High(FStack)] := PickleTimezone(Total);
     Exit;
   end;
   if Key = 'datetime.datetime' then
   begin
-    if Length(Args.Items) = 0 then
+    FStack[High(FStack)] := DecodeDateState(Args, pkDateTime);
+    Exit;
+  end;
+  if Key = 'datetime.date' then
+  begin
+    FStack[High(FStack)] := DecodeDateState(Args, pkDate);
+    Exit;
+  end;
+  if Key = 'datetime.time' then
+  begin
+    FStack[High(FStack)] := DecodeDateState(Args, pkTime);
+    Exit;
+  end;
+  if Key = 'zoneinfo.ZoneInfo._unpickle' then
+  begin
+    if (Length(Args.Items) <> 2) or
+      (Args.Items[0].Kind <> pkStr) or
+      not (Args.Items[1].Kind in [pkInt, pkBool]) then
       raise EUnpicklingError.Create(
-        'invalid datetime() arguments in pickle');
-    BData := Args.Items[0].DataValue;
-    if not DecodeDateState(BData, Arg0) then
-      raise EUnpicklingError.Create(
-        'invalid datetime state in pickle');
-    { the second one is the zone }
-    if Length(Args.Items) >= 2 then
-    begin
-      if Args.Items[1].Kind <> pkTZOffset then
-        raise EUnpicklingError.Create(
-          'unsupported tzinfo in datetime pickle');
-      Arg0.DTHasTZ := True;
-      Arg0.DTOffsetMicros :=
-        Args.Items[1].DTOffsetMicros;
-    end;
-    FStack[High(FStack)] := Arg0;
+        'invalid ZoneInfo._unpickle() arguments in pickle');
+    if Args.Items[1].Kind = pkBool then
+      FStack[High(FStack)] := PickleZoneInfo(
+        Args.Items[0].StringValue, Args.Items[1].BoolValue)
+    else
+      FStack[High(FStack)] := PickleZoneInfo(
+        Args.Items[0].StringValue,
+        BigSign(Args.Items[1].IntValue) <> 0);
     Exit;
   end;
   raise EUnpicklingError.Create(Format(

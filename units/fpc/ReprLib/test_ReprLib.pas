@@ -9,12 +9,15 @@ program test_ReprLib;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  Classes, SysUtils, PyTypes, Json, Pickle, ReprLib;
+  Classes, SysUtils, PyTypes, Json, Pickle, ReprLib, ZoneInfo,
+  DateTimePickle;
 
 {$I reprlib_goldens.inc}
 {$I objects_goldens.inc}
 
 var
+  { a directory with the zones of the goldens }
+  ZoneDir: string;
   PassCount, FailCount: Integer;
   Caught: Boolean;
   EMsg: string;
@@ -286,6 +289,67 @@ begin
   Bad.Free;
 end;
 
+procedure MakeZones;
+var
+  I, J: Integer;
+  Name: string;
+  Data: TByteArray;
+  F: TFileStream;
+begin
+  ZoneDir := GetTempDir(False) + 'reprlib' + IntToStr(GetProcessID);
+  for I := 0 to High(ReprZones) do
+  begin
+    Name := ZoneDir + '/' + ReprZones[I, 0];
+    ForceDirectories(ExtractFileDir(Name));
+    Data := nil;
+    SetLength(Data, Length(ReprZones[I, 1]) div 2);
+    for J := 0 to High(Data) do
+      Data[J] := StrToInt('$' + Copy(ReprZones[I, 1], 2 * J + 1, 2));
+    F := TFileStream.Create(Name, fmCreate);
+    F.WriteBuffer(Data[0], Length(Data));
+    F.Free;
+  end;
+  ZoneInfo.ZoneInfoResetTzPath([ExpandFileName(ZoneDir)]);
+end;
+
+procedure RemoveZones;
+var
+  I: Integer;
+begin
+  for I := 0 to High(ReprZones) do
+  begin
+    DeleteFile(ZoneDir + '/' + ReprZones[I, 0]);
+    RemoveDir(ExtractFileDir(ZoneDir + '/' + ReprZones[I, 0]));
+  end;
+  RemoveDir(ZoneDir);
+end;
+
+procedure TestDates;
+var
+  A, B: TPickleValue;
+  Hook: TPickleDateTimeCompare;
+  Message: string;
+begin
+  { without the rules of the zones, two of them cannot be compared }
+  A := Pickle.PickleWithZone(Pickle.PickleTime(1, 2, 3, 4),
+    Pickle.PickleZoneInfo('Australia/Sydney'));
+  B := Pickle.PickleWithZone(Pickle.PickleTime(1, 2, 3, 4),
+    Pickle.PickleTimezone(0));
+  Hook := ReprLib.DateTimeCompareHook;
+  ReprLib.DateTimeCompareHook := nil;
+  Message := '';
+  try
+    ReprLib.PyValueEq(A, B);
+  except
+    on E: EPyCompareError do
+      Message := E.Message;
+  end;
+  CheckStr('comparing with a ZoneInfo needs the unit DateTimePickle',
+    Message, 'without the hook');
+  ReprLib.DateTimeCompareHook := Hook;
+  Check(not ReprLib.PyValueEq(A, B), 'with the hook');
+end;
+
 begin
   PassCount := 0;
   FailCount := 0;
@@ -405,7 +469,10 @@ begin
     'repr module golden');
   CheckStr(#39 + 'cafe' + #39, ReprOf(JsonString('cafe')), 'repr module str golden');
 
+  MakeZones;
   TestGoldens;
+  TestDates;
+  RemoveZones;
   TestObjects;
   TestRecursiveRepr;
 
