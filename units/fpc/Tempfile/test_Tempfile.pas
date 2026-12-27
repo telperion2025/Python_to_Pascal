@@ -866,6 +866,22 @@ begin
   raise Exception.Create('bad file op ' + K);
 end;
 
+{ GetEnvironmentVariable looks into the environment that the program was
+  started with, in which the first of two entries counts }
+procedure UseCLocale;
+var
+  N: Integer;
+  E: PPChar;
+begin
+  N := 0;
+  while envp[N] <> nil do
+    Inc(N);
+  E := AllocMem((N + 2) * SizeOf(PChar));
+  E[0] := 'LC_ALL=C';
+  System.Move(envp^, E[1], N * SizeOf(PChar));
+  envp := E;
+end;
+
 procedure TestGoldens;
 var
   C, J: Integer;
@@ -873,6 +889,9 @@ var
   Ses: TTSession;
   Cwd: string;
 begin
+  { the results are those of a Python in the C locale, whose default encoding
+    has the name utf-8; in others it is UTF-8 or another one }
+  UseCLocale;
   fpUmask(&022);
   Cwd := GetCurrentDir;
   for C := 0 to TfGoldenCount - 1 do
