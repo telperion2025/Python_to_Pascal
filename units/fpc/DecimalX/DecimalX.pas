@@ -24,9 +24,9 @@ unit DecimalX;
   - The exponent is an Int64 (Python int); a string whose exponent is
     outside +/- 4e18 raises EDecimalPyError(OverflowError). Every value
     reachable inside the context limits (MAX_EMAX, MIN_ETINY) fits.
-  - String parsing accepts the ASCII digits and ASCII whitespace that
-    _parser and str.strip() accept; Unicode digits and Unicode spaces
-    are not recognised.
+  - The digits and the white space of every script are read, as Python
+    does. The letters of Infinity and NaN are ASCII, as in the C module
+    (_pydecimal also takes a dotless i and a long s there).
   - The hash of a quiet NaN is object identity in CPython; here it is 0.
   - Signals are TDecimalSignal values and flags/traps are sets. Python
     raises a signal class that may have several bases (Overflow is
@@ -425,7 +425,7 @@ function CLocaleConv: TDecimalLocaleConv;
 implementation
 
 uses
-  Math, Json;
+  Math, Json, StringX;
 
 { ------------------------------------------------------------------ }
 { small string and integer helpers                                     }
@@ -1642,42 +1642,6 @@ begin
   Result := System.Copy(S, A, B - A + 1);
 end;
 
-{ repr() of a str }
-function PyStrRepr(const S: string): string;
-var
-  Q: Char;
-  I: Integer;
-  C: Char;
-begin
-  { double quotes only if that saves escaping }
-  if (System.Pos('''', S) > 0) and (System.Pos('"', S) = 0) then
-    Q := '"'
-  else
-    Q := '''';
-  Result := Q;
-  for I := 1 to Length(S) do
-  begin
-    C := S[I];
-    { the quote, the backslash and three control characters }
-    if C = Q then
-      Result := Result + '\' + C
-    else if C = '\' then
-      Result := Result + '\\'
-    else if C = #9 then
-      Result := Result + '\t'
-    else if C = #10 then
-      Result := Result + '\n'
-    else if C = #13 then
-      Result := Result + '\r'
-    { other control characters in hexadecimal }
-    else if (C < ' ') or (C = #127) then
-      Result := Result + '\x' + LowerCase(IntToHex(Ord(C), 2))
-    else
-      Result := Result + C;
-  end;
-  Result := Result + Q;
-end;
-
 function IsDigitCh(C: Char): Boolean; inline;
 begin
   Result := C in ['0'..'9'];
@@ -1787,14 +1751,25 @@ begin
   Result := True;
 end;
 
+{ S with ASCII digits and spaces in place of those of other scripts }
+function AsciiText(const S: string): string;
+var
+  C: Char;
+begin
+  for C in S do
+    if C >= #128 then
+      Exit(StringX.PythonAsciiDecimal(S));
+  Result := S;
+end;
+
 function Decimal(const S: string; Ctx: TDecimalContext): TDecimal;
 begin
   { white space around and underscores between do not matter }
-  if not ParseDecimalText(StringReplace(PyStrip(S), '_', '', [rfReplaceAll]),
-    Result) then
+  if not ParseDecimalText(StringReplace(PyStrip(AsciiText(S)), '_', '',
+    [rfReplaceAll]), Result) then
     { an invalid text signals and gives NaN if that is not trapped }
     Result := Ctx0(Ctx).RaiseError(condConversionSyntax,
-      'Invalid literal for Decimal: ' + PyStrRepr(S));
+      'Invalid literal for Decimal: ' + StringX.PythonReprStr(S));
 end;
 
 function DecimalFromTuple(ASign: Integer; const ADigits: array of Integer;
@@ -5612,7 +5587,8 @@ var
   D: TDecimal;
 begin
   { stricter than Decimal(): no spaces and no underscores }
-  if (S <> PyStrip(S)) or (System.Pos('_', S) > 0) then
+  if (AsciiText(S) <> PyStrip(AsciiText(S))) or
+    (System.Pos('_', S) > 0) then
     Exit(RaiseError(condConversionSyntax,
       'trailing or leading whitespace and underscores are not permitted.'));
   D := Decimal(S, Self);

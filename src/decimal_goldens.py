@@ -179,6 +179,16 @@ def rand_literal():
     return ''.join(rnd.choice(pieces) for _ in range(rnd.randint(1, 5)))
 
 
+# digits and white space of other scripts, and what only looks like them
+SCRIPTS = ['\u0661\u0662.\u0663', '\u2003 5', '\u20035e\u0664\xa0',
+           'nan\u0967', 'sNaN\uff11\u0662', '\uff11\uff12\uff25\uff0b\uff13',
+           '\uff11\uff12E+\uff13', '\xb2', '1\u20092', '\x1f5\x85',
+           '1_\u0662', '\xe91', '\uff15_', '\u200b5', '-\uff10',
+           '\U0001d7d8\U0001d7e1.\U0001d7f6', '\u0e50\u0e51', '\u30005',
+           '\u20285\u2029', '\u2460', '\u4e94', '\u06f1\u06f2\u06f3e-\u06f9',
+           '\u20ac5', 'x\u2028', '\xad5', "'\xe9'", '\u0967\u0966' * 20]
+
+
 def rand_float():
     r = rnd.random()
     if r < 0.15:
@@ -444,8 +454,14 @@ def run(mod, op, c, args):
 def main():
     cases = []
     mismatches = 0
-    while len(cases) < N_CASES:
-        op, c, args = gen_case(len(cases))
+    scripts = [(op, text) for text in SCRIPTS
+               for op in ('decimal', 'create_decimal')]
+    while len(cases) < N_CASES + len(scripts):
+        if len(cases) < N_CASES:
+            op, c, args = gen_case(len(cases))
+        else:
+            op, text = scripts[len(cases) - N_CASES]
+            c, args = rand_context(), [text]
         res, flags = run(P, op, c, args)
         cres, cflags = run(C, op, c, args)
         same = (res == cres or (res.startswith('E:') and cres.startswith('E:')

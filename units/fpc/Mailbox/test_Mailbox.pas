@@ -1404,6 +1404,13 @@ begin
   CheckInt64(1, Box.AddMessage(Msg), 'scenario add 2');
   Msg.Free;
   CheckInt(2, Box.Count, 'scenario len');
+  Got := Box.Next;
+  CheckStr('First', Got.GetHeader('Subject'), 'next');
+  Got.Free;
+  Got := Box.Next;
+  CheckStr('Second', Got.GetHeader('Subject'), 'next 2');
+  Got.Free;
+  Check(Box.Next = nil, 'next at the end');
   CheckStr('0,1', KeysStr(Box.Keys), 'scenario keys');
   CheckStr('From alice@example.com Mon Jan  1 00:00:00 2024'#10 +
     'Subject: First'#10'From: alice@example.com'#10#10'body one'#10#10 +
@@ -1688,6 +1695,14 @@ begin
   Key2 := MD.Add(SrcBytesStr('Subject: plain'#10#10'b'#10));
   Names := ListDir(IncludeTrailingPathDelimiter(MD.Path) + 'new');
   CheckStr(Key2, JoinStrs(Names, ','), 'scenario maildir plain in new');
+  { next(): one time through the keys that the first call finds }
+  Got := MD.Next;
+  CheckStr('md', Got.GetHeader('Subject'), 'maildir next');
+  Got.Free;
+  MD.Add(SrcBytesStr('Subject: late'#10#10'c'#10));
+  MD.Remove(Key2);
+  Check(MD.Next = nil, 'maildir next skips a removed message');
+  Check(MD.Next = nil, 'maildir next stays at the end');
   Name := IncludeTrailingPathDelimiter(MD.Path) + 'tmp' + PathDelim;
   WriteFileStr(Name + 'old', '');
   WriteFileStr(Name + 'young', '');

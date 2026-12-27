@@ -16,7 +16,7 @@ program test_ZoneInfo;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, PyTypes, DateTimeX, ZoneInfo;
+  SysUtils, Classes, Process, PyTypes, DateTimeX, Warnings, ZoneInfo;
 
 {$I zoneinfo_goldens.inc}
 
@@ -190,6 +190,126 @@ begin
   ZoneInfoResetTzPath(SavedPath);
 end;
 
+{ The package tzdata, for keys that TZPATH does not have. }
+procedure TestPackage;
+var
+  SavedPath: TStringArray;
+  Dir: string;
+
+  procedure Put(const Name, Data: string);
+  var
+    F: TFileStream;
+  begin
+    F := TFileStream.Create(Dir + Name, fmCreate);
+    try
+      F.WriteBuffer(Data[1], Length(Data));
+    finally
+      F.Free;
+    end;
+  end;
+
+  function Abbr(const Z: TZoneInfo): string;
+  begin
+    Result := ZoneInfoInfoForLocal(Z, DateTimeCreate(2020, 1, 1, 0, 0, 0, 0),
+      0).Abbrev;
+  end;
+
+begin
+  SavedPath := ZoneInfoGetTzPath;
+  Dir := ExpandFileName(GetTempDir(False)) + 'zi_package_' +
+    IntToStr(GetProcessID);
+  ForceDirectories(Dir + '/zoneinfo/Test');
+  ForceDirectories(Dir + '/path/Test');
+  Put('/zoneinfo/Test/Zone', HexBytes(CACHE_A_HEX));
+  Put('/zoneinfo/Test/Other', HexBytes(CACHE_A_HEX));
+  Put('/path/Test/Zone', HexBytes(CACHE_B_HEX));
+  Put('/path/Test/Third', HexBytes(CACHE_B_HEX));
+  Put('/zones', 'Test/Zone'#10'Test/Other'#10#10);
+  ZoneInfoClearCache;
+  ZoneInfoResetTzPath([Dir + '/path']);
+  ZoneInfoTzDataDir := Dir;
+  Check(Abbr(ZoneInfoLoad('Test/Zone')) = 'CCC', 'TZPATH before tzdata');
+  Check(Abbr(ZoneInfoLoad('Test/Other')) = 'AAA', 'a key of tzdata');
+  Check(string.Join(' ', ZoneInfoAvailable) =
+    'Test/Other Test/Third Test/Zone', 'available with tzdata');
+  ZoneInfoTzDataDir := '';
+  ZoneInfoClearCache;
+  Check(string.Join(' ', ZoneInfoAvailable) = 'Test/Third Test/Zone',
+    'available without tzdata');
+  DeleteFile(Dir + '/zoneinfo/Test/Zone');
+  DeleteFile(Dir + '/zoneinfo/Test/Other');
+  DeleteFile(Dir + '/path/Test/Zone');
+  DeleteFile(Dir + '/path/Test/Third');
+  DeleteFile(Dir + '/zones');
+  RemoveDir(Dir + '/zoneinfo/Test');
+  RemoveDir(Dir + '/zoneinfo');
+  RemoveDir(Dir + '/path/Test');
+  RemoveDir(Dir + '/path');
+  RemoveDir(Dir);
+  ZoneInfoResetTzPath(SavedPath);
+end;
+
+{ In a process of its own, as PYTHONTZPATH is part of the environment: shows
+  the search path and the warnings. }
+procedure ShowTzPath;
+var
+  Log: TCatchWarnings;
+  I: Integer;
+begin
+  Log := TCatchWarnings.Create(Warnings.DefaultWarnings, True);
+  Log.Enter;
+  Warnings.SimpleFilter(waAlways);
+  WriteLn(string.Join('|', ZoneInfoGetTzPath));
+  { the second time the path is known }
+  ZoneInfoGetTzPath;
+  for I := 0 to Log.RecordCount - 1 do
+    WriteLn(Log.GetRecord(I).Category.ClassName, ' ',
+      Log.GetRecord(I).Message);
+  Log.Free;
+end;
+
+procedure CheckEnvironment(const Value, Expected: string);
+var
+  P: TProcess;
+  I: Integer;
+  Text: string;
+  Buffer: array[0..4095] of Char;
+  N: LongInt;
+begin
+  P := TProcess.Create(nil);
+  try
+    P.Executable := ParamStr(0);
+    P.Parameters.Add('tzpath');
+    for I := 1 to GetEnvironmentVariableCount do
+      P.Environment.Add(GetEnvironmentString(I));
+    P.Environment.Values['PYTHONTZPATH'] := Value;
+    P.Options := [poUsePipes];
+    P.Execute;
+    Text := '';
+    repeat
+      N := P.Output.Read(Buffer, SizeOf(Buffer));
+      if N > 0 then
+        Text := Text + Copy(Buffer, 1, N);
+    until N <= 0;
+    P.WaitOnExit;
+  finally
+    P.Free;
+  end;
+  Text := StringReplace(Text, #13, '', [rfReplaceAll]);
+  Check(Text = Expected, 'PYTHONTZPATH ' + Value + ': ' + Text);
+end;
+
+procedure TestEnvironment;
+begin
+  CheckEnvironment('/one' + PathSeparator + '/two', '/one|/two'#10);
+  { from CPython 3.12.13 }
+  CheckEnvironment('/one' + PathSeparator + 'two/three' + PathSeparator +
+    '/four' + PathSeparator, '/one|/four'#10'EInvalidTZPathWarning ' +
+    'Invalid paths specified in PYTHONTZPATH environment variable. Paths ' +
+    'should be absolute but found the following relative paths:'#10 +
+    '    two/three'#10'    '#10);
+end;
+
 { ---- CPython goldens (src/zoneinfo_goldens.py) ---- }
 
 function ZiFields(const S: string): TStringArray;
@@ -276,6 +396,11 @@ var
   HasNY: Boolean;
 
 begin
+  if ParamStr(1) = 'tzpath' then
+  begin
+    ShowTzPath;
+    Halt;
+  end;
   PassCount := 0;
   FailCount := 0;
 
@@ -412,6 +537,8 @@ begin
     #10 + '    relative/path'), 'reset tzpath relative golden');
 
   TestCache;
+  TestPackage;
+  TestEnvironment;
 
   { system tzdata integration (where present) }
   TzPath := ZoneInfoGetTzPath;

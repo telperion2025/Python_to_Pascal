@@ -33,7 +33,13 @@ unit Expat;
     own hash secret).
   - A parser from ExternalEntityParserCreate must be freed before its
     parent (CPython's sub-parser keeps a reference to the parent).
-  Not ported: SetAllocTracker* (libexpat 2.7.2 and later). }
+  - Expat divides floating point numbers and expects infinity for x / 0,
+    as C does. The floating point exceptions are therefore masked while
+    it works, but not in the handlers.
+  - SetAllocTrackerActivationThreshold and
+    SetAllocTrackerMaximumAmplification need libexpat 2.7.2 or later.
+    With an older library they raise the AttributeError that Python has
+    for a module compiled against it. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -41,7 +47,7 @@ unit Expat;
 interface
 
 uses
-  SysUtils, Classes, PyTypes, PyErrors;
+  SysUtils, Math, Classes, PyTypes, PyErrors;
 
 const
   { errors: the codes of enum XML_Error }
@@ -188,6 +194,9 @@ type
     FOrderedAttributes: Boolean;
     FSpecifiedAttributes: Boolean;
     FInCallback: Boolean;
+    { XML_Parse is running, and the mask of its caller }
+    FInLibrary: Boolean;
+    FMask: TFPUExceptionMask;
     FNsPrefixes: Boolean;
     FBuffer: string;
     FHasBuffer: Boolean;
@@ -197,12 +206,16 @@ type
     FHandlers: array[THandlerKind] of TMethod;
     { the exception in hand, as PyErr_Occurred() }
     FError: Exception;
+    procedure SetInCallback(V: Boolean);
+    { every handler runs between True and False }
+    property InCallback: Boolean read FInCallback write SetInCallback;
     procedure SetHandler(Kind: THandlerKind; const M: TMethod);
     function GetHandler(Kind: THandlerKind): TMethod;
     function HaveHandler(Kind: THandlerKind): Boolean;
     procedure ClearHandlers(Initial: Boolean);
     procedure FlagError;
     procedure Caught(E: Exception);
+    function RunParser(S: PChar; Len: Integer; IsFinal: Boolean): Integer;
     function CallCharacterHandler(Data: PChar; Len: Integer): Integer;
     function FlushCharacterBuffer: Integer;
     procedure GetParseResult(Rv: Integer);
@@ -285,6 +298,11 @@ type
     procedure UseForeignDTD(Flag: Boolean = True);
     procedure SetReparseDeferralEnabled(Enabled: Boolean);
     function GetReparseDeferralEnabled: Boolean;
+    { the protection against texts that make Expat use far more memory than
+      they take themselves: from how many bytes on it looks, and how many
+      times the size of the text it allows (at least 1.0) }
+    procedure SetAllocTrackerActivationThreshold(Threshold: QWord);
+    procedure SetAllocTrackerMaximumAmplification(MaxFactor: Single);
     property BufferText: Boolean read GetBufferText write SetBufferText;
     property BufferSize: Integer read FBufferSize;
     procedure SetBufferSizeValue(V: Int64);
@@ -451,6 +469,10 @@ var
   XML_UseForeignDTD: function(P: Pointer; Use: Byte): LongInt; cdecl;
   XML_SetReparseDeferralEnabled: function(P: Pointer; E: Byte): Byte;
     cdecl;
+  XML_SetAllocTrackerActivationThreshold: function(P: Pointer;
+    Threshold: QWord): Byte; cdecl;
+  XML_SetAllocTrackerMaximumAmplification: function(P: Pointer;
+    MaxFactor: Single): Byte; cdecl;
   XML_FreeContentModel: procedure(P: Pointer; M: PXmlCp); cdecl;
   XML_ExpatVersion: function: PChar; cdecl;
   XML_ExpatVersionInfo: function: TXmlExpatVersion; cdecl;
@@ -532,9 +554,13 @@ begin
     Need('XML_ExternalEntityParserCreate');
   Pointer(XML_SetParamEntityParsing) := Need('XML_SetParamEntityParsing');
   Pointer(XML_UseForeignDTD) := Need('XML_UseForeignDTD');
-  { only new versions of the library have this one }
+  { only new versions of the library have these }
   Pointer(XML_SetReparseDeferralEnabled) := GetProcAddress(LibHandle,
     'XML_SetReparseDeferralEnabled');
+  Pointer(XML_SetAllocTrackerActivationThreshold) := GetProcAddress(LibHandle,
+    'XML_SetAllocTrackerActivationThreshold');
+  Pointer(XML_SetAllocTrackerMaximumAmplification) := GetProcAddress(
+    LibHandle, 'XML_SetAllocTrackerMaximumAmplification');
   Pointer(XML_FreeContentModel) := Need('XML_FreeContentModel');
   Pointer(XML_ExpatVersion) := Need('XML_ExpatVersion');
   Pointer(XML_ExpatVersionInfo) := Need('XML_ExpatVersionInfo');
@@ -663,6 +689,29 @@ begin
   XML_StopParser(FItself, 0);
 end;
 
+{ no floating point exceptions, as C expects; the answer is for UnmaskFloat }
+function MaskFloat: TFPUExceptionMask;
+begin
+  Result := Math.GetExceptionMask;
+  Math.SetExceptionMask(Result + [exInvalidOp, exZeroDivide, exOverflow]);
+end;
+
+procedure UnmaskFloat(const Mask: TFPUExceptionMask);
+begin
+  { no old error may show up later }
+  Math.ClearExceptions(False);
+  Math.SetExceptionMask(Mask);
+end;
+
+procedure TExpatParser.SetInCallback(V: Boolean);
+begin
+  FInCallback := V;
+  if V then
+    UnmaskFloat(FMask)
+  else
+    MaskFloat;
+end;
+
 function TExpatParser.CallCharacterHandler(Data: PChar;
   Len: Integer): Integer;
 var
@@ -672,26 +721,35 @@ begin
   if not HaveHandler(hkCharacterData) then
     Exit(-1);
   S := ConvLen(Data, Len);
-  FInCallback := True;
+  InCallback := True;
   try
     TCharacterDataHandler(FHandlers[hkCharacterData])(S.S);
   except
-    FInCallback := False;
+    InCallback := False;
     Caught(Exception(AcquireExceptionObject));
     FlagError;
     XML_SetCharacterDataHandler(FItself, @NoopCharacterDataHandler);
     Exit(-1);
   end;
-  FInCallback := False;
+  InCallback := False;
   Result := 0;
 end;
 
 function TExpatParser.FlushCharacterBuffer: Integer;
+var
+  Mask, Caller: TFPUExceptionMask;
 begin
   { nothing has been collected }
   if not FHasBuffer or (FBufferUsed = 0) then
     Exit(0);
+  { this may be outside of Expat, or in another handler }
+  Mask := Math.GetExceptionMask;
+  Caller := FMask;
+  if not FInLibrary or FInCallback then
+    FMask := Mask;
   Result := CallCharacterHandler(PChar(FBuffer), FBufferUsed);
+  FMask := Caller;
+  UnmaskFloat(Mask);
   { empty now, even after an error }
   FBufferUsed := 0;
 end;
@@ -772,17 +830,17 @@ begin
     for I := 0 to Max - 1 do
       Container[I] := string(Atts^[I]);
     { some questions are allowed only during a call }
-    Self.FInCallback := True;
+    Self.InCallback := True;
     try
       TStartElementHandler(Self.FHandlers[hkStartElement])(string(Name),
         Container);
     except
-      Self.FInCallback := False;
+      Self.InCallback := False;
       Self.Caught(Exception(AcquireExceptionObject));
       Self.FlagError;
       Exit;
     end;
-    Self.FInCallback := False;
+    Self.InCallback := False;
   end;
 end;
 
@@ -800,14 +858,14 @@ begin
   if Self.FlushCharacterBuffer < 0 then
     Exit;
   { the caller clears this when the handler is done }
-  Self.FInCallback := True;
+  Self.InCallback := True;
   Result := True;
 end;
 
 procedure CallFailed(Self: TExpatParser);
 begin
   { always called inside "except", so there is an exception to take }
-  Self.FInCallback := False;
+  Self.InCallback := False;
   Self.Caught(Exception(AcquireExceptionObject));
   Self.FlagError;
 end;
@@ -825,7 +883,7 @@ begin
     CallFailed(Self);
     Exit;
   end;
-  Self.FInCallback := False;
+  Self.InCallback := False;
 end;
 
 procedure MyProcessingInstructionHandler(UserData: Pointer; Target,
@@ -843,7 +901,7 @@ begin
     CallFailed(Self);
     Exit;
   end;
-  Self.FInCallback := False;
+  Self.InCallback := False;
 end;
 
 procedure MyUnparsedEntityDeclHandler(UserData: Pointer; EntityName, Base,
@@ -862,7 +920,7 @@ begin
     CallFailed(Self);
     Exit;
   end;
-  Self.FInCallback := False;
+  Self.InCallback := False;
 end;
 
 procedure MyEntityDeclHandler(UserData: Pointer; EntityName: PChar;
@@ -882,7 +940,7 @@ begin
     CallFailed(Self);
     Exit;
   end;
-  Self.FInCallback := False;
+  Self.InCallback := False;
 end;
 
 procedure MyXmlDeclHandler(UserData: Pointer; Version, Encoding: PChar;
@@ -900,7 +958,7 @@ begin
     CallFailed(Self);
     Exit;
   end;
-  Self.FInCallback := False;
+  Self.InCallback := False;
 end;
 
 { conv_content_model }
@@ -934,14 +992,14 @@ begin
       if Self.FlushCharacterBuffer < 0 then
         Exit;
       M := ConvContentModel(Model);
-      Self.FInCallback := True;
+      Self.InCallback := True;
       try
         TElementDeclHandler(Self.FHandlers[hkElementDecl])(Conv(Name), M);
       except
         CallFailed(Self);
         Exit;
       end;
-      Self.FInCallback := False;
+      Self.InCallback := False;
     end;
   { the library leaves this to the handler }
   finally
@@ -964,7 +1022,7 @@ begin
     CallFailed(Self);
     Exit;
   end;
-  Self.FInCallback := False;
+  Self.InCallback := False;
 end;
 
 procedure MySkippedEntityHandler(UserData: Pointer; EntityName: PChar;
@@ -982,7 +1040,7 @@ begin
     CallFailed(Self);
     Exit;
   end;
-  Self.FInCallback := False;
+  Self.InCallback := False;
 end;
 
 procedure MyNotationDeclHandler(UserData: Pointer; NotationName, Base,
@@ -1000,7 +1058,7 @@ begin
     CallFailed(Self);
     Exit;
   end;
-  Self.FInCallback := False;
+  Self.InCallback := False;
 end;
 
 procedure MyStartNamespaceDeclHandler(UserData: Pointer; Prefix,
@@ -1018,7 +1076,7 @@ begin
     CallFailed(Self);
     Exit;
   end;
-  Self.FInCallback := False;
+  Self.InCallback := False;
 end;
 
 procedure MyEndNamespaceDeclHandler(UserData: Pointer; Prefix: PChar);
@@ -1036,7 +1094,7 @@ begin
     CallFailed(Self);
     Exit;
   end;
-  Self.FInCallback := False;
+  Self.InCallback := False;
 end;
 
 procedure MyCommentHandler(UserData: Pointer; Data: PChar); cdecl;
@@ -1052,7 +1110,7 @@ begin
     CallFailed(Self);
     Exit;
   end;
-  Self.FInCallback := False;
+  Self.InCallback := False;
 end;
 
 procedure MyStartCdataSectionHandler(UserData: Pointer); cdecl;
@@ -1068,7 +1126,7 @@ begin
     CallFailed(Self);
     Exit;
   end;
-  Self.FInCallback := False;
+  Self.InCallback := False;
 end;
 
 procedure MyEndCdataSectionHandler(UserData: Pointer); cdecl;
@@ -1084,7 +1142,7 @@ begin
     CallFailed(Self);
     Exit;
   end;
-  Self.FInCallback := False;
+  Self.InCallback := False;
 end;
 
 procedure MyDefaultHandler(UserData: Pointer; S: PChar; Len: LongInt);
@@ -1101,7 +1159,7 @@ begin
     CallFailed(Self);
     Exit;
   end;
-  Self.FInCallback := False;
+  Self.InCallback := False;
 end;
 
 procedure MyDefaultHandlerExpand(UserData: Pointer; S: PChar;
@@ -1119,7 +1177,7 @@ begin
     CallFailed(Self);
     Exit;
   end;
-  Self.FInCallback := False;
+  Self.InCallback := False;
 end;
 
 function MyNotStandaloneHandler(UserData: Pointer): LongInt; cdecl;
@@ -1137,7 +1195,7 @@ begin
     CallFailed(Self);
     Exit(0);
   end;
-  Self.FInCallback := False;
+  Self.InCallback := False;
 end;
 
 function MyExternalEntityRefHandler(Parser: Pointer; Context, Base,
@@ -1160,7 +1218,7 @@ begin
     CallFailed(Self);
     Exit(0);
   end;
-  Self.FInCallback := False;
+  Self.InCallback := False;
 end;
 
 procedure MyStartDoctypeDeclHandler(UserData: Pointer; DoctypeName, SysId,
@@ -1178,7 +1236,7 @@ begin
     CallFailed(Self);
     Exit;
   end;
-  Self.FInCallback := False;
+  Self.InCallback := False;
 end;
 
 procedure MyEndDoctypeDeclHandler(UserData: Pointer); cdecl;
@@ -1194,7 +1252,7 @@ begin
     CallFailed(Self);
     Exit;
   end;
-  Self.FInCallback := False;
+  Self.InCallback := False;
 end;
 
 function CHandler(Kind: THandlerKind): Pointer;
@@ -1432,6 +1490,28 @@ begin
   end;
 end;
 
+{ XML_Parse, or XML_ParseBuffer without a text }
+function TExpatParser.RunParser(S: PChar; Len: Integer;
+  IsFinal: Boolean): Integer;
+var
+  Mask: TFPUExceptionMask;
+  Inside: Boolean;
+begin
+  { a handler may have called this }
+  Mask := FMask;
+  Inside := FInLibrary;
+  FMask := MaskFloat;
+  FInLibrary := True;
+  { errors of the handlers do not get out of here }
+  if S = nil then
+    Result := XML_ParseBuffer(FItself, Len, Ord(IsFinal))
+  else
+    Result := XML_Parse(FItself, S, Len, Ord(IsFinal));
+  FInLibrary := Inside;
+  UnmaskFloat(FMask);
+  FMask := Mask;
+end;
+
 function TExpatParser.ParseBytes(const Data: RawByteString;
   IsFinal: Boolean): Integer;
 var
@@ -1445,7 +1525,7 @@ begin
   { large data in pieces, as the length has only 32 bits }
   while SLen > MAX_CHUNK_SIZE do
   begin
-    Rc := XML_Parse(FItself, S, MAX_CHUNK_SIZE, 0);
+    Rc := RunParser(S, MAX_CHUNK_SIZE, False);
     { the error is dealt with below }
     if Rc = 0 then
       Break;
@@ -1453,15 +1533,19 @@ begin
     Dec(SLen, MAX_CHUNK_SIZE);
   end;
   if Rc <> 0 then
-    Rc := XML_Parse(FItself, S, SLen, Ord(IsFinal));
+    Rc := RunParser(S, SLen, IsFinal);
   GetParseResult(Rc);
   Result := Rc;
 end;
 
 function TExpatParser.Parse(const Data: string; IsFinal: Boolean): Integer;
+var
+  Mask: TFPUExceptionMask;
 begin
   { Explicitly set UTF-8 encoding. Return code ignored. }
+  Mask := MaskFloat;
   XML_SetEncoding(FItself, 'utf-8');
+  UnmaskFloat(Mask);
   Result := ParseBytes(Data, IsFinal);
 end;
 
@@ -1469,12 +1553,15 @@ function TExpatParser.ParseFile(Source: TStream): Integer;
 var
   Rv, BytesRead: Integer;
   Buf: Pointer;
+  Mask: TFPUExceptionMask;
 begin
   Rv := 1;
   while True do
   begin
     { read straight into the memory of the library }
+    Mask := MaskFloat;
     Buf := XML_GetBuffer(FItself, BUF_SIZE);
+    UnmaskFloat(Mask);
     if Buf = nil then
     { no memory, or the parser cannot go on }
     begin
@@ -1483,7 +1570,7 @@ begin
     end;
     BytesRead := Source.Read(Buf^, BUF_SIZE);
     { nothing read means the end of the file }
-    Rv := XML_ParseBuffer(FItself, BytesRead, Ord(BytesRead = 0));
+    Rv := RunParser(nil, BytesRead, BytesRead = 0);
     { do not read on after an error in a handler }
     if FError <> nil then
       GetParseResult(Rv);
@@ -1495,9 +1582,15 @@ begin
 end;
 
 procedure TExpatParser.SetBase(const Base: string);
+var
+  Mask: TFPUExceptionMask;
+  Rc: Integer;
 begin
   { it copies the text }
-  if XML_SetBase(FItself, PChar(Base)) = 0 then
+  Mask := MaskFloat;
+  Rc := XML_SetBase(FItself, PChar(Base));
+  UnmaskFloat(Mask);
+  if Rc = 0 then
     raise EPyMemoryError.Create('');
 end;
 
@@ -1533,6 +1626,7 @@ function TExpatParser.ExternalEntityParserCreate(const Context: TXmlStr;
 var
   Ctx, Enc: PChar;
   K: THandlerKind;
+  Mask: TFPUExceptionMask;
 begin
   { make the object without a constructor, which would open a new parser }
   Result := TExpatParser.NewInstance as TExpatParser;
@@ -1554,7 +1648,9 @@ begin
   else
     Enc := nil;
   { shares the state of this parser }
+  Mask := MaskFloat;
   Result.FItself := XML_ExternalEntityParserCreate(FItself, Ctx, Enc);
+  UnmaskFloat(Mask);
   { the parent must live longer than this one }
   Result.FParent := Self;
   if FHasBuffer then
@@ -1611,6 +1707,33 @@ end;
 function TExpatParser.GetReparseDeferralEnabled: Boolean;
 begin
   Result := FReparseDeferralEnabled;
+end;
+
+procedure TExpatParser.SetAllocTrackerActivationThreshold(Threshold: QWord);
+begin
+  if Pointer(XML_SetAllocTrackerActivationThreshold) = nil then
+    raise EPyAttributeError.Create('''pyexpat.xmlparser'' object has no ' +
+      'attribute ''SetAllocTrackerActivationThreshold''');
+  { it fails for a parser of ExternalEntityParserCreate }
+  if XML_SetAllocTrackerActivationThreshold(FItself, Threshold) = 0 then
+    RaiseError(XML_ERROR_INVALID_ARGUMENT, 'parser must be a root parser',
+      True);
+end;
+
+procedure TExpatParser.SetAllocTrackerMaximumAmplification(
+  MaxFactor: Single);
+begin
+  if Pointer(XML_SetAllocTrackerMaximumAmplification) = nil then
+    raise EPyAttributeError.Create('''pyexpat.xmlparser'' object has no ' +
+      'attribute ''SetAllocTrackerMaximumAmplification''');
+  if XML_SetAllocTrackerMaximumAmplification(FItself, MaxFactor) <> 0 then
+    Exit;
+  { Expat does not tell which of its two reasons it was }
+  if Math.IsNan(MaxFactor) or (MaxFactor < 1.0) then
+    RaiseError(XML_ERROR_INVALID_ARGUMENT,
+      '''max_factor'' must be at least 1.0', True);
+  RaiseError(XML_ERROR_INVALID_ARGUMENT, 'parser must be a root parser',
+    True);
 end;
 
 function TExpatParser.GetBufferText: Boolean;

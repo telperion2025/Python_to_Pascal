@@ -9,7 +9,7 @@ program test_Expat;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, PyTypes, PyErrors, StringX, TestKit, ServerKit, Expat;
+  SysUtils, Classes, Math, PyTypes, PyErrors, StringX, TestKit, ServerKit, Expat;
 
 {$I expat_goldens.inc}
 
@@ -42,6 +42,7 @@ type
     procedure StartNamespaceDecl(const Prefix, Uri: TXmlStr);
     procedure EndNamespaceDecl(const Prefix: TXmlStr);
     procedure Comment(const Data: TXmlStr);
+    procedure Divide(const Data: TXmlStr);
     procedure StartCdata;
     procedure EndCdata;
     procedure Default(const Data: string);
@@ -125,6 +126,9 @@ begin
   else
     Result := E.ClassName;
 end;
+
+var
+  Zero: Double = 0;
 
 function ErrorText(E: Exception): string;
 begin
@@ -214,6 +218,11 @@ end;
 procedure TRecorder.Comment(const Data: TXmlStr);
 begin
   Call(hkComment, [RX(Data)]);
+end;
+
+procedure TRecorder.Divide(const Data: TXmlStr);
+begin
+  Log.Add(FloatToStr(Length(Data.S) / Zero));
 end;
 
 procedure TRecorder.StartCdata;
@@ -714,12 +723,85 @@ begin
     raise Exception.Create('unknown verb ' + Verb);
 end;
 
+{ The answers are those of Python 3.12.13 with libexpat 2.8.1, and with 2.6.1
+  for a library without the two functions. }
+procedure CheckAllocTracker;
+const
+  NO_ATTRIBUTE = 'AttributeError ''pyexpat.xmlparser'' object has no ' +
+    'attribute ''SetAllocTracker';
+  AT_LEAST = 'ExpatError ''max_factor'' must be at least 1.0';
+  NO_ROOT = 'ExpatError parser must be a root parser';
+var
+  P, Sub: TExpatParser;
+
+  function Answer(Who: TExpatParser; Factor: Double;
+    Threshold: Int64): string;
+  begin
+    Result := 'None';
+    try
+      if Threshold >= 0 then
+        Who.SetAllocTrackerActivationThreshold(Threshold)
+      else
+        Who.SetAllocTrackerMaximumAmplification(Factor);
+    except
+      on E: Exception do
+        Result := PyNameOf(E) + ' ' + E.Message;
+    end;
+  end;
+
+begin
+  P := Expat.ParserCreate;
+  try
+    if Copy(Answer(P, 0, 0), 1, 14) = 'AttributeError' then
+    begin
+      CheckStr(NO_ATTRIBUTE + 'ActivationThreshold''', Answer(P, 0, 0),
+        'no threshold');
+      CheckStr(NO_ATTRIBUTE + 'MaximumAmplification''', Answer(P, 1, -1),
+        'no amplification');
+      Exit;
+    end;
+    CheckStr(AT_LEAST, Answer(P, 0.5, -1), 'amplification 0.5');
+    CheckStr(AT_LEAST, Answer(P, NaN, -1), 'amplification nan');
+    CheckStr('None', Answer(P, 1.0, -1), 'amplification 1.0');
+    CheckStr('None', Answer(P, 0, 0), 'threshold 0');
+    try
+      P.Parse('<a><b x="1"/><b x="1"/>', True);
+      Check(False, 'more memory than allowed');
+    except
+      on E: EExpatError do
+        CheckStr('out of memory: line 1, column 0', E.Message,
+          'more memory than allowed');
+    end;
+  finally
+    P.Free;
+  end;
+  { floating point exceptions work in a handler and afterwards }
+  P := Expat.ParserCreate;
+  P.CommentHandler := @Rec.Divide;
+  try
+    P.Parse('<a><!--b--></a>', True);
+    Check(False, 'a handler divides by 0');
+  except
+    on EZeroDivide do
+      Check(True, 'a handler divides by 0');
+  end;
+  Check(not (exZeroDivide in Math.GetExceptionMask), 'the mask');
+  P.Free;
+  P := Expat.ParserCreate;
+  Sub := P.ExternalEntityParserCreate(Expat.XmlStrNone);
+  CheckStr(NO_ROOT, Answer(Sub, 2.0, -1), 'amplification of a subparser');
+  CheckStr(NO_ROOT, Answer(Sub, 0, 2), 'threshold of a subparser');
+  Sub.Free;
+  P.Free;
+end;
+
 begin
   Log := TStringList.Create;
   Raising := TStringList.Create;
   Rec := TRecorder.Create;
   try
     KitRun(STEPS, @Step, @ErrorText);
+    CheckAllocTracker;
   finally
     Drop;
     Rec.Free;

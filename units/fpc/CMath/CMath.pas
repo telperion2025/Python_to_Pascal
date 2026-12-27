@@ -14,7 +14,7 @@ unit CMath;
   overflow-avoiding large-argument branches.
 
   The C code calls the platform libm. This unit carries its own
-  libm in fdlibm.inc: exp, log, log1p, expm1, atan, hypot, sin,
+  libm in the unit Fdlibm: exp, log, log1p, expm1, atan, hypot, sin,
   cos and tan (with full argument reduction) are transliterated
   from fdlibm (FreeBSD msun), and atan2, sinh, cosh, tanh and asinh
   follow the fdlibm algorithms on top of them. Results are then
@@ -116,6 +116,9 @@ function CIsFinite(const A: TComplex): Boolean;
 
 implementation
 
+uses
+  Fdlibm;
+
 const
   { the error codes of C: a wrong argument and a result out of range }
   EOK = 0;
@@ -130,8 +133,6 @@ const
     scale is odd, as the square root of its double is needed }
   CM_SCALE_UP = 2 * (DBL_MANT_DIG div 2) + 1;
   CM_SCALE_DOWN = -((CM_SCALE_UP + 1) div 2);
-  { what is missing from the Double nearest to pi }
-  PI_LO = 1.2246467991473531772E-16;
   SIGN_MASK = QWord($8000000000000000);
   PiD: Double = 3.141592653589793238462643383279502884;
 
@@ -216,105 +217,6 @@ begin
   Result.Im := Im;
 end;
 
-{$I fdlibm.inc}
-
-{ ---- C99 libm entry points over fdlibm ----------------------------- }
-
-function CLibAtan2(Y, X: Double): Double;
-var
-  M, K: Integer;
-  Z: Double;
-begin
-  { a NaN makes the result a NaN }
-  if IsNanD(X) or IsNanD(Y) then
-    Exit(X + Y);
-  if Bits(X) = Bits(Double(1.0)) then
-    Exit(FdAtan(Y));
-  { bit 0 is the sign of Y, bit 1 the sign of X; they give the quadrant }
-  M := Ord(SignBit(Y)) or (Ord(SignBit(X)) shl 1);
-  { on the axis of X: 0 or pi, with the sign of Y }
-  if Y = 0.0 then
-  begin
-    case M of
-      0, 1: Exit(Y);
-      2: Exit(PiD + PI_LO);
-    else
-      Exit(-PiD - PI_LO);
-    end;
-  end;
-  { on the axis of Y: half of pi }
-  if X = 0.0 then
-  begin
-    if SignBit(Y) then
-      Exit(-PiD / 2 - PI_LO / 2)
-    else
-      Exit(PiD / 2 + PI_LO / 2);
-  end;
-  { with infinite values the angle is a multiple of a quarter of pi }
-  if IsInfD(X) then
-  begin
-    if IsInfD(Y) then
-      case M of
-        0: Exit(PiD / 4 + PI_LO / 4);
-        1: Exit(-PiD / 4 - PI_LO / 4);
-        2: Exit(3.0 * PiD / 4 + 3.0 * PI_LO / 4);
-      else
-        Exit(-3.0 * PiD / 4 - 3.0 * PI_LO / 4);
-      end
-    else
-      case M of
-        0: Exit(0.0);
-        1: Exit(Neg(0.0));
-        2: Exit(PiD + PI_LO);
-      else
-        Exit(-PiD - PI_LO);
-      end;
-  end;
-  if IsInfD(Y) then
-  begin
-    if SignBit(Y) then
-      Exit(-PiD / 2 - PI_LO / 2)
-    else
-      Exit(PiD / 2 + PI_LO / 2);
-  end;
-  { the difference of the exponents: is Y / X very large or very small? }
-  K := Integer((Bits(Y) shr 52) and $7FF) - Integer((Bits(X) shr 52) and $7FF);
-  if K > 60 then
-  begin
-    { so steep that the angle is half of pi }
-    Z := PiD / 2 + 0.5 * PI_LO;
-    M := M and 1;
-  end
-  else if SignBit(X) and (K < -60) then
-    { so flat that the quotient could underflow }
-    Z := 0.0
-  else
-    Z := FdAtan(Fabs(Y / X));
-  { move the angle into the right quadrant }
-  case M of
-    0: Result := Z;
-    1: Result := Neg(Z);
-    2: Result := PiD - (Z - PI_LO);
-  else
-    Result := (Z - PI_LO) - PiD;
-  end;
-end;
-
-function CLibHypot(X, Y: Double): Double;
-begin
-  Result := FdHypot(X, Y);
-end;
-
-function CLibExpm1(X: Double): Double;
-begin
-  Result := FdExpm1(X);
-end;
-
-function CLibLog1p(X: Double): Double;
-begin
-  Result := FdLog1p(X);
-end;
-
 { _Py_log1p: log1p with the zero sign kept. }
 function m_log1p(X: Double): Double;
 begin
@@ -322,161 +224,7 @@ begin
   if X = 0.0 then
     Result := X
   else
-    Result := CLibLog1p(X);
-end;
-
-function CLibLog(X: Double): Double;
-begin
-  Result := FdLog(X);
-end;
-
-function CLibExp(X: Double): Double;
-begin
-  Result := FdExp(X);
-end;
-
-function CLibSin(X: Double): Double;
-begin
-  Result := FdSin(X);
-end;
-
-function CLibCos(X: Double): Double;
-begin
-  Result := FdCos(X);
-end;
-
-function CLibTan(X: Double): Double;
-begin
-  Result := FdTan(X);
-end;
-
-function CLibSinh(X: Double): Double;
-var
-  H, T, W, AX: Double;
-begin
-  if not IsFiniteD(X) then
-    { infinity stays infinity, NaN stays NaN }
-    Exit(X + X);
-  if SignBit(X) then
-    H := -0.5
-  else
-    H := 0.5;
-  AX := Fabs(X);
-  { up to 22 the part with the negative exponent still counts }
-  if AX < 22.0 then
-  begin
-    { so small that sinh(x) = x }
-    if AX < 3.725290298461914E-9 then
-      Exit(X);
-    { expm1 stays exact for small arguments }
-    T := CLibExpm1(AX);
-    if AX < 1.0 then
-      Exit(H * (2.0 * T - T * T / (T + 1.0)));
-    Exit(H * (T + T / (T + 1.0)));
-  end;
-  if AX < 709.782712893384 then
-    { the negative part is too small to matter }
-    Exit(H * CLibExp(AX));
-  { exp would overflow, but half of it does not: multiply in two steps }
-  if AX <= 710.4758600739439 then
-  begin
-    W := CLibExp(0.5 * AX);
-    T := H * W;
-    Exit(T * W);
-  end;
-  Result := Copysign(INF, X);
-end;
-
-function CLibCosh(X: Double): Double;
-var
-  T, W, AX: Double;
-begin
-  if IsNanD(X) then
-    Exit(X);
-  AX := Fabs(X);
-  if IsInfD(X) then
-    Exit(AX);
-  { a formula that stays exact near 0 }
-  if AX < 0.5 * M_LN2 then
-  begin
-    T := CLibExpm1(AX);
-    W := 1.0 + T;
-    { so small that the result is 1 }
-    if AX < 2.7755575615628914E-17 then
-      Exit(W);
-    Exit(1.0 + (T * T) / (W + W));
-  end;
-  if AX < 22.0 then
-  begin
-    T := CLibExp(AX);
-    Exit(0.5 * T + 0.5 / T);
-  end;
-  if AX < 709.782712893384 then
-    Exit(0.5 * CLibExp(AX));
-  { exp would overflow, but half of it does not }
-  if AX <= 710.4758600739439 then
-  begin
-    W := CLibExp(0.5 * AX);
-    T := 0.5 * W;
-    Exit(T * W);
-  end;
-  Result := INF;
-end;
-
-function CLibTanh(X: Double): Double;
-var
-  T, Z, AX: Double;
-begin
-  if IsNanD(X) then
-    Exit(X);
-  if IsInfD(X) then
-    Exit(Copysign(1.0, X));
-  AX := Fabs(X);
-  if AX < 22.0 then
-  begin
-    { so small that tanh(x) = x }
-    if AX < 2.7755575615628914E-17 then
-      Exit(X);
-    if AX >= 1.0 then
-    begin
-      T := CLibExpm1(2.0 * AX);
-      Z := 1.0 - 2.0 / (T + 2.0);
-    end
-    else
-    begin
-      { a formula without loss of digits for small arguments }
-      T := CLibExpm1(-2.0 * AX);
-      Z := Neg(T) / (T + 2.0);
-    end;
-  end
-  else
-    { from 22 on the result is 1 in double precision }
-    Z := 1.0;
-  Result := Copysign(Z, X);
-end;
-
-function CLibAsinh(X: Double): Double;
-var
-  AX, T, W: Double;
-begin
-  if not IsFiniteD(X) then
-    Exit(X + X);
-  AX := Fabs(X);
-  { so small that asinh(x) = x }
-  if AX < 3.725290298461914E-9 then
-    Exit(X);
-  { 2 to the power of 28: the 1 under the root does not matter any more }
-  if AX > 268435456.0 then
-    W := CLibLog(AX) + M_LN2
-  else if AX > 2.0 then
-    W := CLibLog(2.0 * AX + 1.0 / (System.Sqrt(X * X + 1.0) + AX))
-  else
-  begin
-    T := X * X;
-    { a formula that stays exact near 0 }
-    W := CLibLog1p(AX + T / (1.0 + System.Sqrt(1.0 + T)));
-  end;
-  Result := Copysign(W, X);
+    Result := Fdlibm.FdLog1p(X);
 end;
 
 { ---- complexobject.c helpers -------------------------------------- }
@@ -544,7 +292,7 @@ begin
     end;
     Exit(NAN_);
   end;
-  Result := CLibHypot(Z.Re, Z.Im);
+  Result := Fdlibm.FdHypot(Z.Re, Z.Im);
   if not IsFiniteD(Result) then
     Err := ERANGE
   else
@@ -617,12 +365,13 @@ begin
     factor }
   if (Fabs(Z.Re) > CM_LARGE_DOUBLE) or (Fabs(Z.Im) > CM_LARGE_DOUBLE) then
   begin
-    R.Re := CLibAtan2(Fabs(Z.Im), Z.Re);
+    R.Re := Fdlibm.FdAtan2(Fabs(Z.Im), Z.Re);
     if Z.Re < 0.0 then
-      R.Im := Neg(Copysign(CLibLog(CLibHypot(Z.Re / 2.0, Z.Im / 2.0)) +
+      R.Im := Neg(Copysign(
+        Fdlibm.FdLog(Fdlibm.FdHypot(Z.Re / 2.0, Z.Im / 2.0)) +
         M_LN2 * 2.0, Z.Im))
     else
-      R.Im := Copysign(CLibLog(CLibHypot(Z.Re / 2.0, Z.Im / 2.0)) +
+      R.Im := Copysign(Fdlibm.FdLog(Fdlibm.FdHypot(Z.Re / 2.0, Z.Im / 2.0)) +
         M_LN2 * 2.0, Neg(Z.Im));
   end
   else
@@ -635,8 +384,8 @@ begin
     S2.Re := 1.0 + Z.Re;
     S2.Im := Z.Im;
     S2 := cmath_sqrt_impl(S2, Err);
-    R.Re := 2.0 * CLibAtan2(S1.Re, S2.Re);
-    R.Im := CLibAsinh(S2.Re * S1.Im - S2.Im * S1.Re);
+    R.Re := 2.0 * Fdlibm.FdAtan2(S1.Re, S2.Re);
+    R.Im := Fdlibm.FdAsinh(S2.Re * S1.Im - S2.Im * S1.Re);
   end;
   { the roots may have set it, but there is no error }
   Err := EOK;
@@ -653,8 +402,8 @@ begin
   begin
     { too large for the square: halve the parts and add the logarithm of the
       factor }
-    R.Re := CLibLog(CLibHypot(Z.Re / 2.0, Z.Im / 2.0)) + M_LN2 * 2.0;
-    R.Im := CLibAtan2(Z.Im, Z.Re);
+    R.Re := Fdlibm.FdLog(Fdlibm.FdHypot(Z.Re / 2.0, Z.Im / 2.0)) + M_LN2 * 2.0;
+    R.Im := Fdlibm.FdAtan2(Z.Im, Z.Re);
   end
   else
   begin
@@ -665,8 +414,8 @@ begin
     S2.Re := Z.Re + 1.0;
     S2.Im := Z.Im;
     S2 := cmath_sqrt_impl(S2, Err);
-    R.Re := CLibAsinh(S1.Re * S2.Re + S1.Im * S2.Im);
-    R.Im := 2.0 * CLibAtan2(S1.Im, S2.Re);
+    R.Re := Fdlibm.FdAsinh(S1.Re * S2.Re + S1.Im * S2.Im);
+    R.Im := 2.0 * Fdlibm.FdAtan2(S1.Im, S2.Re);
   end;
   Err := EOK;
   Result := R;
@@ -694,12 +443,13 @@ begin
   begin
     { the sign goes through copysign so that -0.0 comes out right }
     if Z.Im >= 0.0 then
-      R.Re := Copysign(CLibLog(CLibHypot(Z.Re / 2.0, Z.Im / 2.0)) +
+      R.Re := Copysign(Fdlibm.FdLog(Fdlibm.FdHypot(Z.Re / 2.0, Z.Im / 2.0)) +
         M_LN2 * 2.0, Z.Re)
     else
-      R.Re := Neg(Copysign(CLibLog(CLibHypot(Z.Re / 2.0, Z.Im / 2.0)) +
+      R.Re := Neg(Copysign(
+        Fdlibm.FdLog(Fdlibm.FdHypot(Z.Re / 2.0, Z.Im / 2.0)) +
         M_LN2 * 2.0, Neg(Z.Re)));
-    R.Im := CLibAtan2(Z.Im, Fabs(Z.Re));
+    R.Im := Fdlibm.FdAtan2(Z.Im, Fabs(Z.Re));
   end
   else
   begin
@@ -710,8 +460,8 @@ begin
     S2.Re := 1.0 - Z.Im;
     S2.Im := Z.Re;
     S2 := cmath_sqrt_impl(S2, Err);
-    R.Re := CLibAsinh(S1.Re * S2.Im - S2.Re * S1.Im);
-    R.Im := CLibAtan2(Z.Im, S1.Re * S2.Re - S1.Im * S2.Im);
+    R.Re := Fdlibm.FdAsinh(S1.Re * S2.Im - S2.Re * S1.Im);
+    R.Im := Fdlibm.FdAtan2(Z.Im, S1.Re * S2.Re - S1.Im * S2.Im);
   end;
   Err := EOK;
   Result := R;
@@ -758,7 +508,7 @@ begin
     else
       Exit(Copysign(PiD, Z.Im));
   end;
-  Result := CLibAtan2(Z.Im, Z.Re);
+  Result := Fdlibm.FdAtan2(Z.Im, Z.Re);
   if (Result = 0.0) and (Z.Im <> 0.0) and IsFiniteD(Z.Re) then
     Err := ERANGE;
 end;
@@ -778,7 +528,7 @@ begin
     }
   if (Z.Re > CM_SQRT_LARGE_DOUBLE) or (AY > CM_SQRT_LARGE_DOUBLE) then
   begin
-    H := CLibHypot(Z.Re / 2.0, Z.Im / 2.0);
+    H := Fdlibm.FdHypot(Z.Re / 2.0, Z.Im / 2.0);
     R.Re := Z.Re / 4.0 / H / H;
     R.Im := Neg(Copysign(PiD / 2.0, Neg(Z.Im)));
     Err := EOK;
@@ -795,8 +545,9 @@ begin
     end
     else
     begin
-      R.Re := Neg(CLibLog(System.Sqrt(AY) / System.Sqrt(CLibHypot(AY, 2.0))));
-      R.Im := Copysign(CLibAtan2(2.0, Neg(AY)) / 2, Z.Im);
+      R.Re := Neg(Fdlibm.FdLog(System.Sqrt(AY) /
+        System.Sqrt(Fdlibm.FdHypot(AY, 2.0))));
+      R.Im := Copysign(Fdlibm.FdAtan2(2.0, Neg(AY)) / 2, Z.Im);
       Err := EOK;
     end;
   end
@@ -804,7 +555,8 @@ begin
   begin
     { the general formula }
     R.Re := m_log1p(4.0 * Z.Re / ((1 - Z.Re) * (1 - Z.Re) + AY * AY)) / 4.0;
-    R.Im := Neg(CLibAtan2(-2.0 * Z.Im, (1 - Z.Re) * (1 + Z.Re) - AY * AY) / 2.0);
+    R.Im := Neg(Fdlibm.FdAtan2(-2.0 * Z.Im,
+      (1 - Z.Re) * (1 + Z.Re) - AY * AY) / 2.0);
     Err := EOK;
   end;
   Result := R;
@@ -833,13 +585,13 @@ begin
     begin
       if Z.Re > 0 then
       begin
-        R.Re := Copysign(INF, CLibCos(Z.Im));
-        R.Im := Copysign(INF, CLibSin(Z.Im));
+        R.Re := Copysign(INF, Fdlibm.FdCos(Z.Im));
+        R.Im := Copysign(INF, Fdlibm.FdSin(Z.Im));
       end
       else
       begin
-        R.Re := Copysign(INF, CLibCos(Z.Im));
-        R.Im := Neg(Copysign(INF, CLibSin(Z.Im)));
+        R.Re := Copysign(INF, Fdlibm.FdCos(Z.Im));
+        R.Im := Neg(Copysign(INF, Fdlibm.FdSin(Z.Im)));
       end;
     end
     else
@@ -856,13 +608,13 @@ begin
   if Fabs(Z.Re) > CM_LOG_LARGE_DOUBLE then
   begin
     XMinusOne := Z.Re - Copysign(1.0, Z.Re);
-    R.Re := CLibCos(Z.Im) * CLibCosh(XMinusOne) * CMathE;
-    R.Im := CLibSin(Z.Im) * CLibSinh(XMinusOne) * CMathE;
+    R.Re := Fdlibm.FdCos(Z.Im) * Fdlibm.FdCosh(XMinusOne) * CMathE;
+    R.Im := Fdlibm.FdSin(Z.Im) * Fdlibm.FdSinh(XMinusOne) * CMathE;
   end
   else
   begin
-    R.Re := CLibCos(Z.Im) * CLibCosh(Z.Re);
-    R.Im := CLibSin(Z.Im) * CLibSinh(Z.Re);
+    R.Re := Fdlibm.FdCos(Z.Im) * Fdlibm.FdCosh(Z.Re);
+    R.Im := Fdlibm.FdSin(Z.Im) * Fdlibm.FdSinh(Z.Re);
   end;
   { now it is really too large }
   if IsInfD(R.Re) or IsInfD(R.Im) then
@@ -884,13 +636,13 @@ begin
       { exp of infinity is infinity, exp of -infinity is 0 }
       if Z.Re > 0 then
       begin
-        R.Re := Copysign(INF, CLibCos(Z.Im));
-        R.Im := Copysign(INF, CLibSin(Z.Im));
+        R.Re := Copysign(INF, Fdlibm.FdCos(Z.Im));
+        R.Im := Copysign(INF, Fdlibm.FdSin(Z.Im));
       end
       else
       begin
-        R.Re := Copysign(0.0, CLibCos(Z.Im));
-        R.Im := Copysign(0.0, CLibSin(Z.Im));
+        R.Re := Copysign(0.0, Fdlibm.FdCos(Z.Im));
+        R.Im := Copysign(0.0, Fdlibm.FdSin(Z.Im));
       end;
     end
     else
@@ -906,15 +658,15 @@ begin
   { take a factor e out, so that only results that are too large overflow }
   if Z.Re > CM_LOG_LARGE_DOUBLE then
   begin
-    L := CLibExp(Z.Re - 1.0);
-    R.Re := L * CLibCos(Z.Im) * CMathE;
-    R.Im := L * CLibSin(Z.Im) * CMathE;
+    L := Fdlibm.FdExp(Z.Re - 1.0);
+    R.Re := L * Fdlibm.FdCos(Z.Im) * CMathE;
+    R.Im := L * Fdlibm.FdSin(Z.Im) * CMathE;
   end
   else
   begin
-    L := CLibExp(Z.Re);
-    R.Re := L * CLibCos(Z.Im);
-    R.Im := L * CLibSin(Z.Im);
+    L := Fdlibm.FdExp(Z.Re);
+    R.Re := L * Fdlibm.FdCos(Z.Im);
+    R.Im := L * Fdlibm.FdSin(Z.Im);
   end;
   if IsInfD(R.Re) or IsInfD(R.Im) then
     Err := ERANGE
@@ -934,26 +686,26 @@ begin
   AY := Fabs(Z.Im);
   { halve the parts, so that hypot does not overflow }
   if (AX > CM_LARGE_DOUBLE) or (AY > CM_LARGE_DOUBLE) then
-    R.Re := CLibLog(CLibHypot(AX / 2.0, AY / 2.0)) + M_LN2
+    R.Re := Fdlibm.FdLog(Fdlibm.FdHypot(AX / 2.0, AY / 2.0)) + M_LN2
   else if (AX < DBL_MIN) and (AY < DBL_MIN) then
   begin
     if (AX > 0.0) or (AY > 0.0) then
       { catch cases where hypot(ax, ay) is subnormal }
       { scale up, so that no digits are lost }
-      R.Re := CLibLog(CLibHypot(Ldexp(AX, DBL_MANT_DIG),
+      R.Re := Fdlibm.FdLog(Fdlibm.FdHypot(Ldexp(AX, DBL_MANT_DIG),
         Ldexp(AY, DBL_MANT_DIG))) - DBL_MANT_DIG * M_LN2
     else
     begin
       { log(+/-0. +/- 0i) }
       R.Re := Neg(INF);
-      R.Im := CLibAtan2(Z.Im, Z.Re);
+      R.Im := Fdlibm.FdAtan2(Z.Im, Z.Re);
       Err := EDOM;
       Exit(R);
     end;
   end
   else
   begin
-    H := CLibHypot(AX, AY);
+    H := Fdlibm.FdHypot(AX, AY);
     { near 1 the logarithm loses digits; use log1p with (h - 1)(h + 1) }
     if (0.71 <= H) and (H <= 1.73) then
     begin
@@ -971,9 +723,9 @@ begin
       R.Re := m_log1p((AM - 1) * (AM + 1) + AN * AN) / 2.0;
     end
     else
-      R.Re := CLibLog(H);
+      R.Re := Fdlibm.FdLog(H);
   end;
-  R.Im := CLibAtan2(Z.Im, Z.Re);
+  R.Im := Fdlibm.FdAtan2(Z.Im, Z.Re);
   Err := EOK;
   Result := R;
 end;
@@ -1009,13 +761,13 @@ begin
     begin
       if Z.Re > 0 then
       begin
-        R.Re := Copysign(INF, CLibCos(Z.Im));
-        R.Im := Copysign(INF, CLibSin(Z.Im));
+        R.Re := Copysign(INF, Fdlibm.FdCos(Z.Im));
+        R.Im := Copysign(INF, Fdlibm.FdSin(Z.Im));
       end
       else
       begin
-        R.Re := Neg(Copysign(INF, CLibCos(Z.Im)));
-        R.Im := Copysign(INF, CLibSin(Z.Im));
+        R.Re := Neg(Copysign(INF, Fdlibm.FdCos(Z.Im)));
+        R.Im := Copysign(INF, Fdlibm.FdSin(Z.Im));
       end;
     end
     else
@@ -1030,13 +782,13 @@ begin
   if Fabs(Z.Re) > CM_LOG_LARGE_DOUBLE then
   begin
     XMinusOne := Z.Re - Copysign(1.0, Z.Re);
-    R.Re := CLibCos(Z.Im) * CLibSinh(XMinusOne) * CMathE;
-    R.Im := CLibSin(Z.Im) * CLibCosh(XMinusOne) * CMathE;
+    R.Re := Fdlibm.FdCos(Z.Im) * Fdlibm.FdSinh(XMinusOne) * CMathE;
+    R.Im := Fdlibm.FdSin(Z.Im) * Fdlibm.FdCosh(XMinusOne) * CMathE;
   end
   else
   begin
-    R.Re := CLibCos(Z.Im) * CLibSinh(Z.Re);
-    R.Im := CLibSin(Z.Im) * CLibCosh(Z.Re);
+    R.Re := Fdlibm.FdCos(Z.Im) * Fdlibm.FdSinh(Z.Re);
+    R.Im := Fdlibm.FdSin(Z.Im) * Fdlibm.FdCosh(Z.Re);
   end;
   if IsInfD(R.Re) or IsInfD(R.Im) then
     Err := ERANGE
@@ -1066,14 +818,14 @@ begin
     { here we catch cases where hypot(ax, ay) is subnormal }
     { scale by an even power of two; its root is taken out again below }
     AX := Ldexp(AX, CM_SCALE_UP);
-    S := Ldexp(System.Sqrt(AX + CLibHypot(AX, Ldexp(AY, CM_SCALE_UP))),
+    S := Ldexp(System.Sqrt(AX + Fdlibm.FdHypot(AX, Ldexp(AY, CM_SCALE_UP))),
       CM_SCALE_DOWN);
   end
   else
   begin
     { divide by 8, so that the sum cannot overflow }
     AX := AX / 8.0;
-    S := 2.0 * System.Sqrt(AX + CLibHypot(AX, AY / 8.0));
+    S := 2.0 * System.Sqrt(AX + Fdlibm.FdHypot(AX, AY / 8.0));
   end;
   { the other part follows from 2 * S * D = AY }
   D := AY / (2.0 * S);
@@ -1118,12 +870,12 @@ begin
       if Z.Re > 0 then
       begin
         R.Re := 1.0;
-        R.Im := Copysign(0.0, 2.0 * CLibSin(Z.Im) * CLibCos(Z.Im));
+        R.Im := Copysign(0.0, 2.0 * Fdlibm.FdSin(Z.Im) * Fdlibm.FdCos(Z.Im));
       end
       else
       begin
         R.Re := -1.0;
-        R.Im := Copysign(0.0, 2.0 * CLibSin(Z.Im) * CLibCos(Z.Im));
+        R.Im := Copysign(0.0, 2.0 * Fdlibm.FdSin(Z.Im) * Fdlibm.FdCos(Z.Im));
       end;
     end
     else
@@ -1139,14 +891,15 @@ begin
   begin
     { exp(-2x) is the small rest of the formula here }
     R.Re := Copysign(1.0, Z.Re);
-    R.Im := 4.0 * CLibSin(Z.Im) * CLibCos(Z.Im) * CLibExp(-2.0 * Fabs(Z.Re));
+    R.Im := 4.0 * Fdlibm.FdSin(Z.Im) * Fdlibm.FdCos(Z.Im) *
+      Fdlibm.FdExp(-2.0 * Fabs(Z.Re));
   end
   else
   begin
     { the formula with tanh and tan }
-    TX := CLibTanh(Z.Re);
-    TY := CLibTan(Z.Im);
-    CX := 1.0 / CLibCosh(Z.Re);
+    TX := Fdlibm.FdTanh(Z.Re);
+    TY := Fdlibm.FdTan(Z.Im);
+    CX := 1.0 / Fdlibm.FdCosh(Z.Re);
     TXTY := TX * TY;
     Denom := 1.0 + TXTY * TXTY;
     R.Re := TX * (1.0 + TY * TY) / Denom;
@@ -1169,13 +922,13 @@ begin
     begin
       if R > 0 then
       begin
-        Z.Re := Copysign(INF, CLibCos(Phi));
-        Z.Im := Copysign(INF, CLibSin(Phi));
+        Z.Re := Copysign(INF, Fdlibm.FdCos(Phi));
+        Z.Im := Copysign(INF, Fdlibm.FdSin(Phi));
       end
       else
       begin
-        Z.Re := Neg(Copysign(INF, CLibCos(Phi)));
-        Z.Im := Neg(Copysign(INF, CLibSin(Phi)));
+        Z.Re := Neg(Copysign(INF, Fdlibm.FdCos(Phi)));
+        Z.Im := Neg(Copysign(INF, Fdlibm.FdSin(Phi)));
       end;
     end
     else
@@ -1195,8 +948,8 @@ begin
   end
   else
   begin
-    Z.Re := R * CLibCos(Phi);
-    Z.Im := R * CLibSin(Phi);
+    Z.Re := R * Fdlibm.FdCos(Phi);
+    Z.Im := R * Fdlibm.FdSin(Phi);
     Err := EOK;
   end;
   Result := Z;
@@ -1731,7 +1484,7 @@ initialization
   NAN_ := FromBits($7FF8000000000000);
   CM_LARGE_DOUBLE := MaxDouble / 4.0;
   CM_SQRT_LARGE_DOUBLE := System.Sqrt(CM_LARGE_DOUBLE);
-  CM_LOG_LARGE_DOUBLE := FdLog(CM_LARGE_DOUBLE);
+  CM_LOG_LARGE_DOUBLE := Fdlibm.FdLog(CM_LARGE_DOUBLE);
   CM_SQRT_DBL_MIN := System.Sqrt(DBL_MIN);
   InitTables;
 end.

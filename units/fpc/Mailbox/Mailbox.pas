@@ -59,8 +59,8 @@ unit Mailbox;
     writes an empty visible-header block for BabylMessage objects
     (vis_buffer is not rewound), and get_message/get_bytes then fail
     with AssertionError when the body has no blank line.
-  - Maildir.next() is not ported. MaildirColon is the class attribute
-    Maildir.colon, and LineSep is the module global linesep (os.linesep,
+  - next() is Next, which gives nil at the end. MaildirColon is the class
+    attribute Maildir.colon, and LineSep is the module global linesep (os.linesep,
     so CRLF on Windows); both are variables so a caller can change them
     as a Python program can.
   - Python exceptions raised by the translated code map to
@@ -335,6 +335,10 @@ type
 
   { the Mailbox dict-like methods for integer keys }
   TIntKeyMailbox = class(TMailbox)
+  private
+    { the keys that Next has not reached yet }
+    FOneTimeKeys: TInt64Array;
+    FOneTimeStarted: Boolean;
   public
     function Add(const Src: TMbSource): Int64; virtual; abstract;
     procedure Remove(Key: Int64); virtual; abstract;
@@ -364,6 +368,8 @@ type
     procedure Clear;
     procedure Update(const Pairs: TIntKeyPairArray);
     function Values: TMailboxMessageArray;
+    { the next message in a one-time iteration, or nil }
+    function Next: TMailboxMessage;
   end;
 
   TTocEntry = record
@@ -530,6 +536,9 @@ type
     FTocMtimeCur, FTocMtimeNew: Double;
     FLastRead: Double;
     FSkewFactor: Double;
+    { the keys that Next has not reached yet }
+    FOneTimeKeys: TStringArray;
+    FOneTimeStarted: Boolean;
     function TocFind(const Key: string): Integer;
     function CreateTmp(out TmpName: string): TStream;
     procedure Refresh;
@@ -557,6 +566,8 @@ type
     procedure Clear;
     procedure Update(const Pairs: TStrKeyPairArray);
     function Values: TMailboxMessageArray;
+    { the next message in a one-time iteration, or nil }
+    function Next: TMailboxMessage;
     function Keys: TStringArray;
     function Contains(const Key: string): Boolean;
     function Count: Integer;
@@ -4254,6 +4265,30 @@ begin
     raise KeyErr('No message with key(s)');
 end;
 
+{ for backward compatibility only }
+function TIntKeyMailbox.Next: TMailboxMessage;
+var
+  Key: Int64;
+begin
+  { the keys are those of the first call }
+  if not FOneTimeStarted then
+    FOneTimeKeys := Keys;
+  FOneTimeStarted := True;
+  while Length(FOneTimeKeys) > 0 do
+  begin
+    Key := FOneTimeKeys[0];
+    System.Delete(FOneTimeKeys, 0, 1);
+    try
+      Exit(Item(Key));
+    except
+      { removed in the meantime }
+      on EMailboxKeyError do
+        Continue;
+    end;
+  end;
+  Result := nil;
+end;
+
 function TIntKeyMailbox.Values: TMailboxMessageArray;
 var
   K: TInt64Array;
@@ -6623,6 +6658,30 @@ begin
     end;
   if Bad then
     raise KeyErr('No message with key(s)');
+end;
+
+{ for backward compatibility only }
+function TMaildir.Next: TMailboxMessage;
+var
+  Key: string;
+begin
+  { the keys are those of the first call }
+  if not FOneTimeStarted then
+    FOneTimeKeys := Keys;
+  FOneTimeStarted := True;
+  while Length(FOneTimeKeys) > 0 do
+  begin
+    Key := FOneTimeKeys[0];
+    System.Delete(FOneTimeKeys, 0, 1);
+    try
+      Exit(Item(Key));
+    except
+      { removed in the meantime }
+      on EMailboxKeyError do
+        Continue;
+    end;
+  end;
+  Result := nil;
 end;
 
 function TMaildir.Values: TMailboxMessageArray;
