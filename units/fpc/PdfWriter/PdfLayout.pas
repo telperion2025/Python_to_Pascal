@@ -284,6 +284,7 @@ type
     end that }
   TIndenter = class(TFrameAction)
   protected
+    function FixedWidth(out W: Double): Boolean; override;
     function IsIndenter: Boolean; override;
     function ZeroSize: Boolean; override;
   public
@@ -426,13 +427,14 @@ type
     function LineCount: Integer; override;
     function IsJustified: Boolean; override;
   public
-    constructor Create(Part: TFlowable; Left, Right: Double);
+    constructor Create(APart: TFlowable; Left, Right: Double);
     procedure Wrap(AvailWidth, AvailHeight: Double;
       out W, H: Double); override;
     function Split(AvailWidth, AvailHeight: Double): TFlowables; override;
     function MinWidth: Double; override;
     procedure DrawOn(C: TPdfCanvas; X, Y: Double; Rest: Double = 0);
       override;
+    property Part: TFlowable read FPart;
   end;
 
   { ListItem }
@@ -1249,6 +1251,8 @@ procedure TPictureFlowable.Wrap(AvailWidth, AvailHeight: Double;
 begin
   W := DrawWidth;
   H := DrawHeight;
+  Width := W;
+  Height := H;
 end;
 
 procedure TPictureFlowable.Draw;
@@ -1325,6 +1329,12 @@ end;
 
 function TIndenter.ZeroSize: Boolean;
 begin
+  Result := True;
+end;
+
+function TIndenter.FixedWidth(out W: Double): Boolean;
+begin
+  W := 0;
   Result := True;
 end;
 
@@ -1865,10 +1875,10 @@ begin
     S.BulletFormat), S.BulletFontName, S.BulletFontSize);
 end;
 
-constructor TListPart.Create(Part: TFlowable; Left, Right: Double);
+constructor TListPart.Create(APart: TFlowable; Left, Right: Double);
 begin
   inherited Create;
-  FPart := Keep(Part);
+  FPart := Keep(APart);
   FLeft := Left;
   FRight := Right;
 end;

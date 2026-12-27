@@ -9,7 +9,7 @@ program test_PdfWriter;
 uses
   SysUtils, Classes, PyTypes, PyErrors, PyStr, TestKit, PdfBasics,
   PdfColors, PdfObjects, PdfFonts, PdfPictures, PdfPageSizes, PdfCanvas,
-  PdfStyles, PdfLayout, PdfParagraphs;
+  PdfStyles, PdfLayout, PdfParagraphs, PdfTables;
 
 {$I pdfwriter_goldens.inc}
 {$I pdflayout_goldens.inc}
@@ -499,6 +499,7 @@ type
     function Make(const F: TStringArray): TFlowable;
     function Block: TFlowables;
     function MakeList(const F: TStringArray): TFlowable;
+    function MakeTable(const F: TStringArray): TFlowable;
     procedure SetDocument(Doc: TDocTemplate; const F: TStringArray);
     procedure AddTemplate(Doc: TDocTemplate; const F: TStringArray);
   public
@@ -521,6 +522,8 @@ end;
 
 procedure TStoryReader.OnPage(C: TPdfCanvas; Doc: TDocTemplate);
 begin
+  if Doc.Page > 40 then
+    raise Exception.Create('too many pages');
   C.SetNamedCallback('dot', @Dot);
   if Doc.Page = 1 then
     C.BookmarkPage('here');
@@ -689,6 +692,199 @@ begin
   end;
 end;
 
+function NumList(const S: string): TDoubles;
+var
+  P: TStringArray;
+  I: Integer;
+begin
+  Result := nil;
+  if S = '' then
+    Exit;
+  P := PyStr.Split(S, ' ');
+  SetLength(Result, Length(P));
+  for I := 0 to High(P) do
+    if P[I] = 'auto' then
+      Result[I] := PDF_AUTO
+    else
+      Result[I] := Num(P[I]);
+end;
+
+function ColorOrNone(const S: string): TPdfColor;
+begin
+  if S = 'None' then
+    Result := PdfColors.NoColor
+  else
+    Result := PdfColors.ToColor(S);
+end;
+
+function ColorList(const P: TStringArray; First: Integer):
+  TPdfColorArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(P) - First);
+  for I := First to High(P) do
+    Result[I - First] := ColorOrNone(P[I]);
+end;
+
+{ one order for the style of a table }
+procedure TableOrder(T: TTableOrders; const F: TStringArray);
+var
+  P: TStringArray;
+  C0, R0, C1, R1: Integer;
+  Op: string;
+  Space: Double;
+  N: TDoubles;
+
+  function Row(const S: string): Integer;
+  begin
+    case S of
+      'sf': Result := ROW_SPLIT_FIRST;
+      'sl': Result := ROW_SPLIT_LAST;
+      'si': Result := ROW_IN_SPLIT_START;
+      'se': Result := ROW_IN_SPLIT_END;
+    else
+      Result := StrToInt(S);
+    end;
+  end;
+
+begin
+  Op := F[1];
+  P := PyStr.Split(F[2], ',');
+  C0 := StrToInt(P[0]);
+  R0 := Row(P[1]);
+  C1 := StrToInt(P[2]);
+  R1 := Row(P[3]);
+  case Op of
+    'SPAN', 'NOSPLIT':
+      T.Add(Op, C0, R0, C1, R1);
+    'FONT':
+      if Length(F) = 4 then
+        T.Add(Op, C0, R0, C1, R1, F[3])
+      else if Length(F) = 5 then
+        T.Add(Op, C0, R0, C1, R1, F[3], Num(F[4]))
+      else
+        T.Add(Op, C0, R0, C1, R1, F[3], Num(F[4]), Num(F[5]));
+    'FONTNAME', 'ALIGN', 'VALIGN', 'HREF', 'DESTINATION':
+      T.Add(Op, C0, R0, C1, R1, F[3]);
+    'TEXTCOLOR':
+      T.Add(Op, C0, R0, C1, R1, ColorOrNone(F[3]));
+    'ROWBACKGROUNDS', 'COLBACKGROUNDS':
+      T.Add(Op, C0, R0, C1, R1, ColorList(PyStr.Split(F[3], ' '), 0));
+    'BACKGROUND':
+      begin
+        P := PyStr.Split(F[3], ' ');
+        if P[0] = 'LINEARGRADIENT' then
+          T.AddLinearGradient(C0, R0, C1, R1, Num(P[1]), Num(P[2]),
+            Num(P[3]), Num(P[4]), ColorList(P, 6), P[5] = '1')
+        else if P[0] = 'RADIALGRADIENT' then
+          T.AddRadialGradient(C0, R0, C1, R1, Num(P[1]), Num(P[2]),
+            Num(P[3]), P[4], ColorList(P, 6), P[5] = '1')
+        else if Length(P) > 1 then
+          T.Add(Op, C0, R0, C1, R1, P[0], ColorList(P, 1))
+        else
+          T.Add(Op, C0, R0, C1, R1, ColorOrNone(P[0]));
+      end;
+    'LEADING', 'FONTSIZE', 'LEFTPADDING', 'RIGHTPADDING', 'TOPPADDING',
+    'BOTTOMPADDING':
+      T.Add(Op, C0, R0, C1, R1, Num(F[3]));
+  else
+    N := NumList(F[6]);
+    Space := NumOrAuto(F[9]);
+    if N = nil then
+      T.Add(Op, C0, R0, C1, R1, Num(F[3]), ColorOrNone(F[4]),
+        StrToInt(F[5]), StrToInt(F[7]), StrToInt(F[8]), Space)
+    else
+      T.AddDashed(Op, C0, R0, C1, R1, Num(F[3]), ColorOrNone(F[4]), N,
+        StrToInt(F[5]), StrToInt(F[7]), StrToInt(F[8]), Space);
+  end;
+end;
+
+function TStoryReader.MakeTable(const F: TStringArray): TFlowable;
+var
+  T: TTable;
+  S: TTableStyle;
+  G, P: TStringArray;
+  I, J: Integer;
+  K, V: string;
+  N: TDoubles;
+begin
+  T := TTable.Create(StrToInt(F[1]), StrToInt(F[2]));
+  Result := T;
+  P := PyStr.Split(F[3], ' ');
+  case Length(P) of
+    1: T.SetColWidths([P[0]]);
+    2: T.SetColWidths([P[0], P[1]]);
+    3: T.SetColWidths([P[0], P[1], P[2]]);
+  else
+    T.SetColWidths([P[0], P[1], P[2], P[3]]);
+  end;
+  T.SetRowHeights(NumList(F[4]));
+  P := PyStr.Split(F[5], ';');
+  for I := 0 to High(P) do
+  begin
+    J := Pos('=', P[I]);
+    if J = 0 then
+      Continue;
+    K := System.Copy(P[I], 1, J - 1);
+    V := System.Copy(P[I], J + 1, MaxInt);
+    case K of
+      'repeatRows':
+        if Pos(' ', V) > 0 then
+        begin
+          G := PyStr.Split(V, ' ');
+          SetLength(T.RepeatRowList, Length(G));
+          for J := 0 to High(G) do
+            T.RepeatRowList[J] := StrToInt(G[J]);
+        end
+        else
+          T.RepeatRows := StrToInt(V);
+      'splitInRow': T.SplitInRow := Num(V);
+      'splitByRow': T.SplitByRow := V = '1';
+      'hAlign': T.HAlign := PdfStyles.ParseAlign(V);
+      'cornerRadii': T.SetCornerRadii(NumList(V));
+      'minRowHeights': T.MinRowHeights := NumList(V);
+      'longTableOptimize': T.LongTable := V = '1';
+      'spaceBefore': T.SpaceBefore := Num(V);
+      'spaceAfter': T.SpaceAfter := Num(V);
+      'rowSplitRange':
+        begin
+          N := NumList(V);
+          T.SetRowSplitRange(Round(N[0]), Round(N[1]));
+        end;
+      'shadow':
+        begin
+          G := PyStr.Split(V, ' ');
+          T.SetShadow(Num(G[0]), Num(G[1]), ColorOrNone(G[2]),
+            ColorOrNone(G[3]), StrToInt(G[4]));
+        end;
+    else
+      Unknown(K);
+    end;
+  end;
+  S := TTableStyle.Create;
+  try
+    while FAt < Length(FLines) do
+    begin
+      G := PyStr.Split(FLines[FAt], '|');
+      Inc(FAt);
+      if G[0] = '}' then
+        Break;
+      case G[0] of
+        'o': TableOrder(S, G);
+        'c': T[StrToInt(G[1]), StrToInt(G[2])] :=
+          StringReplace(G[3], '~', #10, [rfReplaceAll]);
+      else
+        T.Put(StrToInt(G[1]), StrToInt(G[2]), Block);
+      end;
+    end;
+    T.SetStyle(S);
+  finally
+    S.Free;
+  end;
+end;
+
 function TStoryReader.Make(const F: TStringArray): TFlowable;
 const
   KINDS: array[0..2] of string = ('direct', 'percentage',
@@ -746,6 +942,7 @@ begin
               M);
       end;
     'list': Result := MakeList(F);
+    'table': Result := MakeTable(F);
   end;
   if Result = nil then
     Unknown(F[0]);
@@ -843,6 +1040,9 @@ begin
   try
     for I := 0 to High(STORIES) do
     begin
+      { with a name as argument only this one }
+      if (ParamCount > 0) and (ParamStr(1) <> STORIES[I].Name) then
+        Continue;
       R := TStoryReader.Create(STORIES[I].Spec);
       try
         try

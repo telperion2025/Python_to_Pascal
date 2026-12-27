@@ -12,6 +12,7 @@ import hashlib
 import io
 import os
 import random
+import signal
 import tempfile
 from pathlib import Path
 
@@ -25,7 +26,8 @@ from reportlab.platypus import (
     HRFlowable, Image, Indenter, KeepInFrame, KeepTogether, ListFlowable,
     ListItem, NextFrameFlowable, NextPageTemplate, NotAtTopPageBreak,
     PageBreak, PageBreakIfNotEmpty, PageTemplate, Paragraph, Preformatted,
-    SimpleDocTemplate, Spacer)
+    SimpleDocTemplate, Spacer, Table)
+from reportlab.platypus import tables
 
 from pascal_literals import pas
 
@@ -39,6 +41,20 @@ PNG = io.BytesIO()
 PilImage.frombytes("RGB", (4, 3), bytes(range(36))).save(PNG, "png")
 PNG = PNG.getvalue()
 Path("pygold.png").write_bytes(PNG)
+
+
+
+class SortedSet(set):
+    """When a table cuts joined cells it goes through a set of them, in an
+    order that is not specified. The port goes from the left to the right."""
+
+    def __iter__(self):
+        return iter(sorted(set.__iter__(self)))
+
+
+tables.set = SortedSet
+ROWS = dict(sf="splitfirst", sl="splitlast", si="inrowsplitstart",
+            se="inrowsplitend")
 
 ALIGN = dict(left=TA_LEFT, center=TA_CENTER, right=TA_RIGHT,
              justify=TA_JUSTIFY)
@@ -76,6 +92,62 @@ def style(spec, cls=ParagraphStyle):
             v = float(v)
         kw[k] = v
     return cls("s", **kw)
+
+
+def color(s):
+    return None if s == "None" else colors.toColor(s)
+
+
+def numbers(s, auto=None):
+    return [auto if x == "auto" else float(x) for x in s.split(" ")]
+
+
+def order(f):
+    """One order of a TableStyle."""
+    op = f[1]
+    c0, r0, c1, r1 = f[2].split(",")
+    a = f[3:]
+    start, stop = ((int(c), ROWS.get(r) or int(r))
+                   for c, r in ((c0, r0), (c1, r1)))
+    if op in ("SPAN", "NOSPLIT"):
+        a = []
+    elif op == "FONT":
+        a = a[:1] + [float(x) for x in a[1:]]
+    elif op in ("FONTNAME", "ALIGN", "VALIGN", "HREF", "DESTINATION"):
+        pass
+    elif op == "TEXTCOLOR":
+        a = [color(a[0])]
+    elif op in ("ROWBACKGROUNDS", "COLBACKGROUNDS"):
+        a = [[color(x) for x in a[0].split(" ")]]
+    elif op == "BACKGROUND":
+        k = a[0].split(" ")
+        if k[0] == "LINEARGRADIENT":
+            n = [float(x) for x in k[1:5]]
+            a = [[k[0], n[:2], n[2:], int(k[5]),
+                  [color(x) for x in k[6:]], None]]
+        elif k[0] == "RADIALGRADIENT":
+            n = [float(x) for x in k[1:4]]
+            a = [[k[0], n[:2], (n[2], k[4]), int(k[5]),
+                  [color(x) for x in k[6:]], None]]
+        elif len(k) > 1:
+            a = [[k[0]] + [color(x) for x in k[1:]]]
+        else:
+            a = [color(k[0])]
+    elif "GRID" in op or op in ("BOX", "OUTLINE") or "LINE" in op:
+        w, c, cap, dash, join, count, space = a
+        a = [float(w), color(c), None if cap == "-1" else int(cap),
+             [float(x) for x in dash.split(" ")] if dash else None,
+             None if join == "-1" else int(join), int(count),
+             float(space) if space else None]
+    else:
+        a = [float(a[0])]
+    return (op, start, stop) + tuple(a)
+
+
+def width(s):
+    if s == "auto":
+        return None
+    return s if s == "*" or s.endswith("%") else float(s)
 
 
 def number(s):
@@ -136,6 +208,8 @@ class Reader:
         if k == "kif":
             return KeepInFrame(float(f[1]), float(f[2]), self.block(),
                                mode=f[3])
+        if k == "table":
+            return self.table(f)
         if k == "list":
             st = style(f[1], ListStyle)
             return ListFlowable(self.block(), style=st)
@@ -148,13 +222,62 @@ class Reader:
             return ListItem(self.block(), **kw)
         raise ValueError(f)
 
+    def table(self, f):
+        rows, cols = int(f[1]), int(f[2])
+        data = [["" for _ in range(cols)] for _ in range(rows)]
+        orders = []
+        kw = dict(colWidths=[width(x) for x in f[3].split(" ")],
+                  rowHeights=numbers(f[4]))
+        if len(kw["rowHeights"]) == 1:
+            kw["rowHeights"] *= rows
+        for item in filter(None, f[5].split(";")):
+            k, v = item.split("=")
+            if k == "repeatRows" and " " in v:
+                v = tuple(int(x) for x in v.split(" "))
+            elif k in ("cornerRadii", "minRowHeights"):
+                v = numbers(v)
+            elif k == "rowSplitRange":
+                v = tuple(int(x) for x in v.split(" "))
+            elif k == "shadow":
+                v = v.split(" ")
+                v = tables.ShadowStyle(float(v[0]), float(v[1]), v[2], v[3],
+                                       int(v[4]))
+            elif k != "hAlign":
+                v = int(v)
+            kw[k] = v
+        while True:
+            f = self.lines[self.at].split("|")
+            self.at += 1
+            if f[0] == "}":
+                break
+            if f[0] == "o":
+                orders.append(order(f))
+            elif f[0] == "c":
+                data[int(f[1])][int(f[2])] = f[3].replace("~", "\n")
+            else:
+                data[int(f[1])][int(f[2])] = self.block()
+        return Table(data, style=orders, **kw)
+
 
 def dot(c, kind, label):
     t = c._curr_tx_info
     c.circle(t["cur_x"], t["cur_y"], len(label or "x"))
 
 
+class Endless(BaseException):
+    """The document is left out, as when reportlab cuts a row for ever."""
+
+
+def on_alarm(*_):
+    raise Endless
+
+
+signal.signal(signal.SIGALRM, on_alarm)
+
+
 def on_page(c, doc):
+    if doc.page > 40:
+        raise Endless
     c.setNamedCB("dot", dot)
     if doc.page == 1:
         c.bookmarkPage("here")
@@ -191,6 +314,13 @@ def build(spec):
             doc = SimpleDocTemplate(b, **kw)
             doc.build(story, onFirstPage=on_page, onLaterPages=on_page)
     except Exception as e:  # whatever it is, the port has it too
+        if isinstance(e, (TypeError, AttributeError, RecursionError)):
+            # The text of a LayoutError for a table can have an error of
+            # its own. An indenter in a row with a height, and lists that
+            # are drawn after a split was tried, work in the port. A range
+            # for splits that does not fit the table is an endless
+            # recursion here and a ValueError there.
+            raise Endless from e
         if DUMP:
             print(type(e).__name__, str(e)[-300:].replace("\n", " "))
         return type(e).__name__.encode()
@@ -202,7 +332,14 @@ stories = []
 
 def story(name, spec):
     spec = spec.strip("\n")
-    data = build(spec)
+    signal.alarm(20)
+    try:
+        data = build(spec)
+    except Endless:
+        print("mark-endless", name) if DUMP else 0
+        return
+    finally:
+        signal.alarm(0)
     if DUMP:
         Path(DUMP, name + ".py.pdf").write_bytes(data)
     if len(data) < 30:
@@ -424,6 +561,159 @@ def make_list(depth=0):
     return out + ["}"]
 
 
+def table_order(rows, cols):
+    """A random order of a style."""
+    def cells():
+        r = rnd.random()
+        if r < .4:
+            return "0,0,-1,-1"
+        c = sorted(rnd.randrange(cols) for _ in range(2))
+        q = sorted(rnd.randrange(rows) for _ in range(2))
+        if r < .5:
+            return "%d,%d,%d,-1" % (c[0], q[0], c[1])
+        if r < .58:
+            k = rnd.choice(["sf", "sl", "si"])
+            return "%d,%s,%d,%s" % (c[0], k, c[1], k)
+        if r < .6:
+            return "%d,-2,%d,-1" % (c[0], c[1])
+        return "%d,%d,%d,%d" % (c[0], q[0], c[1], q[1])
+
+    k = rnd.randrange(20)
+    c = rnd.choice(COLORS)
+    if k < 8:
+        op = rnd.choice("GRID GRID BOX INNERGRID OUTLINE LINEBELOW "
+                        "LINEABOVE LINEBEFORE LINEAFTER".split())
+        a = "|%s|%s|%s|%s|%s|%s|%s" % (
+            rnd.choice([.25, .5, 1, 3, 0]), rnd.choice([c, c, "None"]),
+            rnd.choice([1, 1, 0, 2, -1]), rnd.choice(["", "", "3", "4 2"]),
+            rnd.choice([1, 1, 0, 2, -1]), rnd.choice([1, 1, 1, 2, 3]),
+            rnd.choice(["", "", "1", "2.5"]))
+    elif k < 11:
+        op = "BACKGROUND"
+        a = "|" + rnd.choice(
+            [c, c, c, "VERTICAL red blue", "HORIZONTAL %s green navy" % c,
+             "VERTICAL2 red %s" % c, "HORIZONTAL2 yellow %s" % c,
+             "LINEARGRADIENT 0.1 0.2 0.9 1 1 red %s" % c,
+             "RADIALGRADIENT 0.5 0.5 0.7 %s 0 white %s" % (rnd.choice(
+                 ["width", "height", "min", "max"]), c)])
+    elif k == 11:
+        op = rnd.choice(["ROWBACKGROUNDS", "COLBACKGROUNDS"])
+        a = "|" + rnd.choice(["yellow None", "red green " + c, c])
+    else:
+        op, a = rnd.choice([
+            ("FONT", "|Courier|8"), ("FONT", "|Times-Roman|12|15"),
+            ("FONT", "|Helvetica-Bold"), ("FONTNAME", "|Courier-Bold"),
+            ("FONTSIZE", "|14"), ("LEADING", "|16"),
+            ("TEXTCOLOR", "|" + c), ("ALIGN", "|RIGHT"),
+            ("ALIGN", "|CENTER"), ("ALIGN", "|DECIMAL"), ("ALIGN", "|LEFT"),
+            ("VALIGN", "|TOP"), ("VALIGN", "|MIDDLE"),
+            ("VALIGN", "|BOTTOM"), ("LEFTPADDING", "|2"),
+            ("RIGHTPADDING", "|0"), ("TOPPADDING", "|8"),
+            ("BOTTOMPADDING", "|1.5"), ("HREF", "|https://example.com/t"),
+            ("DESTINATION", "|here"), ("VALIGN", "|TOP"),
+            ("VALIGN", "|MIDDLE")])
+    return "o|%s|%s%s" % (op, cells(), a)
+
+
+def make_table(depth=0):
+    rows = rnd.choice([1, 2, 3, 5, 9, 25]) if not depth else 2
+    cols = rnd.randrange(1, 5) if not depth else 2
+    widths = " ".join(rnd.choice(
+        ["auto", "auto", "auto", "*", "30%", "50", "71.3"])
+        for _ in range(cols))
+    if rnd.random() < .35:
+        widths = "auto"
+    elif rnd.random() < .3:
+        widths = rnd.choice(["60", "*", "25%"])
+    heights = "auto"
+    if rnd.random() < .15:
+        heights = " ".join(rnd.choice(["auto", "20", "33.3"])
+                           for _ in range(rows))
+    elif rnd.random() < .1:
+        heights = "25"
+    opts = []
+
+    def maybe(p, text):
+        if rnd.random() < p:
+            opts.append(text)
+
+    maybe(.35, "repeatRows=%s" % rnd.choice([1, 1, 2]))
+    if not opts:
+        maybe(.05, "repeatRows=0 2")
+    in_row = rnd.random() < .5
+    if in_row:
+        maybe(1, "splitInRow=%d" % rnd.choice([1, 1, 20]))
+        maybe(.2, "splitByRow=0")
+    maybe(.2, "hAlign=" + rnd.choice(["LEFT", "RIGHT"]))
+    maybe(.1, "cornerRadii=" + rnd.choice(["8 8 8 8", "5 10", "0 0 12 4"]))
+    maybe(.05, "rowSplitRange=" + rnd.choice(["2 -2", "1 4"]))
+    maybe(.05, "shadow=5 -5 grey white 4")
+    maybe(.05, "longTableOptimize=0")
+    maybe(.05, "minRowHeights=30 10")
+    maybe(.1, "spaceBefore=7")
+    maybe(.1, "spaceAfter=9")
+    out = ["table|%d|%d|%s|%s|%s" % (rows, cols, widths, heights,
+                                     ";".join(opts))]
+    if rnd.random() < .5:
+        out.append("o|GRID|0,0,-1,-1|0.5|black|1||1|1|")
+    if in_row and rnd.random() < .7:
+        out.append("o|VALIGN|0,0,-1,-1|" + rnd.choice(["TOP", "MIDDLE"]))
+    for _ in range(rnd.randrange(8)):
+        out.append(table_order(rows, cols))
+    taken = set()
+    if rnd.random() < .4:
+        for _ in range(rnd.randrange(1, 4)):
+            c = rnd.randrange(cols)
+            r = rnd.randrange(rows)
+            c1 = min(cols - 1, c + rnd.randrange(3))
+            r1 = min(rows - 1, r + rnd.choice([0, 0, 1, 2, 6]))
+            now = {(x, y) for x in range(c, c1 + 1)
+                   for y in range(r, r1 + 1)}
+            if now & taken:
+                continue
+            taken |= now
+            out.append("o|SPAN|%d,%d,%d,%d" % (
+                c, r, c1 if c1 < cols - 1 else -1, r1))
+    if rnd.random() < .1 and rows > 2:
+        out.append("o|NOSPLIT|0,1,0,%d" % rnd.randrange(1, rows))
+    for r in range(rows):
+        for c in range(cols):
+            k = rnd.random()
+            if k < .07:
+                continue
+            if k < .7 or depth == 2:
+                out.append("c|%d|%d|%s" % (r, c, rnd.choice(
+                    [str(rnd.randrange(1000) / 10), words(1), words(2),
+                     words(2) + "~" + words(1), "a~b~c~d", "x"])
+                    .replace("&amp;", "&")))
+                continue
+            out.append("f|%d|%d" % (r, c))
+            for _ in range(rnd.choice([1, 1, 1, 2, 3])):
+                k = rnd.random()
+                if k < .75:
+                    out.append(para(pstyle(.2), rnd.choice([2, 8, 25])))
+                elif k < .8 and not depth:
+                    out += make_table(depth + 1)
+                elif k < .85:
+                    out.append("indent|10|5")
+                elif k < .88 and "auto" not in widths and \
+                        "*" not in widths and not depth:
+                    # else reportlab measures the text "<... object at
+                    # 0x...>", which is never the same
+                    out += make_list(1)
+                else:
+                    # the same for lines with a width in percent
+                    x = simple_item(1)
+                    if x.startswith("rule") and "%" in x:
+                        x = "rule|40|1|red|LEFT"
+                    out.append(x)
+            out.append("}")
+    # reportlab has errors of its own with a picture in percent in a cell
+    out = [x.replace('width="10%" height="50%"', 'width="9" height="7"')
+           .replace('valign="-20%"', 'valign="-2"') for x in out]
+    return out + ["}"]
+
+
 def random_story(name, rich):
     w, h = rnd.choice([(300, 300), (400, 250), (220, 500)])
     out = ["doc|%s|%s|%s|%d" % (w, h, rnd.choice(
@@ -503,6 +793,15 @@ for i in range(60):
     random_story("para%d" % i, False)
 for i in range(120):
     random_story("story%d" % i, True)
+for i in range(150):
+    w, h = rnd.choice([(300, 300), (400, 250), (500, 400)])
+    spec = ["doc|%d|%d|30,30,20,20|0" % (w, h)]
+    if rnd.random() < .5:
+        spec.append(para(pstyle(.2), rnd.choice([4, 40])))
+    spec += make_table()
+    if rnd.random() < .5:
+        spec.append(para(pstyle(.2), 4))
+    story("table%d" % i, "\n".join(spec))
 
 
 def main():
