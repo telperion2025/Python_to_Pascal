@@ -30,7 +30,8 @@ unit Platform;
   and winreg. Here those are the variables SysPlatform,
   SysExecutable, SysVersion, SysGit*, and the hook variables
   OsUnameHook, ConfstrHook, EnvironHook, GetHostNameHook,
-  CheckOutputHook, GetWindowsVersionHook and WinRegQueryHook, whose
+  CheckOutputHook, GetWindowsVersionHook, WinRegQueryHook and
+  WmiQueryHook (_wmi.exec_query, from the Wmi unit), whose
   defaults read the real host. Tests replace them, as the goldens
   replace the Python sources. MacPlistPath (the path _mac_ver_xml
   reads) and OsReleaseCandidates are variables for the same reason.
@@ -38,10 +39,9 @@ unit Platform;
   _sys_version_cache and _os_release_cache.
 
   Adaptations:
-  - _wmi is absent, so _wmi_query raises OSError('not supported') as
-    on CPython builds without it; Windows values come from the
-    getwindowsversion/'ver'/registry fallback (RtlGetVersion stands
-    for sys.getwindowsversion, platform_version included).
+  - _wmi_query gives False for the OSError; the Windows values then come
+    from the getwindowsversion/'ver'/registry fallback (RtlGetVersion
+    stands for sys.getwindowsversion, platform_version included).
   - Windows has no os.uname, as in CPython, so uname() there takes
     the win32_ver() path.
   - SysVersion defaults to FpcSysVersion, the Free Pascal toolchain
@@ -151,6 +151,8 @@ type
   TGetWindowsVersionFunc = function(out V: TWindowsVersion): Boolean;
   { winreg.QueryValueEx under HKLM\SOFTWARE\Microsoft\Windows NT\
     CurrentVersion }
+  { _wmi.exec_query(Query); False: OSError, or no _wmi at all }
+  TWmiQueryFunc = function(const Query: string; out Data: string): Boolean;
   TWinRegQueryFunc = function(const ValueName: string;
     out Value: string): TWinRegResult;
 
@@ -177,6 +179,7 @@ var
   CheckOutputHook: TCheckOutputFunc;
   GetWindowsVersionHook: TGetWindowsVersionFunc;
   WinRegQueryHook: TWinRegQueryFunc;
+  WmiQueryHook: TWmiQueryFunc;
 
 function ComparableVersion(const Version: string): TComparableVersion;
 { -1, 0, 1 as Python compares the two lists }
@@ -241,7 +244,8 @@ implementation
 
 uses
   Math, Re, PlistLib, OsPath
-  {$IFDEF UNIX}, BaseUnix, UnixType, Unix{$ENDIF}, Process;
+  {$IFDEF UNIX}, BaseUnix, UnixType, Unix{$ENDIF}
+  {$IFDEF WINDOWS}, PyErrors, Wmi{$ENDIF}, Process;
 
 constructor EPlatformOSError.CreateErrno(AErrno: Integer; const Msg: string);
 begin
@@ -541,6 +545,22 @@ begin
   Result := False;
 end;
 {$ENDIF}
+
+function DefaultWmiQuery(const Query: string; out Data: string): Boolean;
+begin
+  Data := '';
+  {$IFDEF WINDOWS}
+  try
+    Data := Wmi.ExecQuery(Query);
+    Result := True;
+  except
+    on EPyOSError do
+      Result := False;
+  end;
+  {$ELSE}
+  Result := Query = #0;
+  {$ENDIF}
+end;
 
 function DefaultEnviron(const Name: string; out Value: string): Boolean;
 begin
@@ -1132,7 +1152,50 @@ begin
     end;
 end;
 
-{ _wmi is absent: _wmi_query raises OSError('not supported') }
+{ _wmi_query; False for an OSError }
+function WmiQuery(const Table: string; const Keys: array of string;
+  out Values: TStringArray): Boolean;
+var
+  Query, Data: string;
+  Items: TStringArray;
+  I, J, P: Integer;
+  Found: Boolean;
+begin
+  Values := nil;
+  Query := 'SELECT ';
+  for I := 0 to High(Keys) do
+  begin
+    if I > 0 then
+      Query := Query + ',';
+    Query := Query + Keys[I];
+  end;
+  if Table = 'OS' then
+    Query := Query + ' FROM Win32_OperatingSystem'
+  else
+    Query := Query + ' FROM Win32_Processor';
+  Result := WmiQueryHook(Query, Data);
+  if not Result then
+    Exit;
+  Items := SplitOn(Data, #0);
+  SetLength(Values, Length(Keys));
+  for I := 0 to High(Keys) do
+  begin
+    Found := False;
+    { as in a dict, the last one of the same name counts }
+    for J := High(Items) downto 0 do
+    begin
+      P := Pos('=', Items[J] + '=');
+      if Copy(Items[J], 1, P - 1) = Keys[I] then
+      begin
+        Values[I] := Copy(Items[J], P + 1, MaxInt);
+        Found := True;
+        Break;
+      end;
+    end;
+    if not Found then
+      raise EPlatformKeyError.Create(PyStrRepr(Keys[I]));
+  end;
+end;
 
 type
   TRelease = record
@@ -1194,7 +1257,19 @@ var
   Major, Minor, Build: Int64;
   Ok: Boolean;
 begin
-  { _wmi_query raises OSError: fall back to getwindowsversion and "ver" }
+  { try WMI first, as this is the canonical source of data }
+  if WmiQuery('OS', ['Version', 'ProductType', 'BuildType',
+    'ServicePackMajorVersion', 'ServicePackMinorVersion'], Parts) then
+  begin
+    IsClient := PyIntVal(Parts[1]) = 1;
+    Csd := 'SP' + Parts[3];
+    if (Parts[4] <> '') and (Parts[4] <> '0') then
+      Csd := Csd + '.' + Parts[4];
+    Version := Parts[0];
+    PType := Parts[2];
+    Exit;
+  end;
+  { fall back to getwindowsversion and "ver" }
   { not on Windows }
   if not GetWindowsVersionHook(WinVer) then
   begin
@@ -1563,8 +1638,29 @@ begin
 end;
 
 function GetMachineWin32: string;
+const
+  { '' is None }
+  Names: array[0..12] of string = ('x86', 'MIPS', 'Alpha', 'PowerPC', '',
+    'ARM', 'ia64', '', '', 'AMD64', '', '', 'ARM64');
+var
+  Values: TStringArray;
+  I: Int64;
 begin
-  { _wmi_query raises OSError: use the PROCESSOR_* variables }
+  { WOW64 processes mask the native architecture }
+  if WmiQuery('CPU', ['Architecture'], Values) then
+  begin
+    try
+      I := PyIntVal(Values[0]);
+      { a negative index counts from the end }
+      if I < 0 then
+        I := I + Length(Names);
+      if (I >= 0) and (I <= High(Names)) and (Names[I] <> '') then
+        Exit(Names[I]);
+    except
+      on EPlatformValueError do
+        { go on with the variables } ;
+    end;
+  end;
   Result := EnvGet('PROCESSOR_ARCHITEW6432', '');
   if Result = '' then
     Result := EnvGet('PROCESSOR_ARCHITECTURE', '');
@@ -1574,10 +1670,16 @@ end;
 function ProcessorGet: string;
 var
   Output: string;
+  Values: TStringArray;
 begin
   if SysPlatform = 'win32' then
-    { get_win32: _wmi_query raises OSError }
-    Result := EnvGet('PROCESSOR_IDENTIFIER', GetMachineWin32)
+  begin
+    { get_win32 }
+    if WmiQuery('CPU', ['Manufacturer', 'Caption'], Values) then
+      Result := Values[1] + ', ' + Values[0]
+    else
+      Result := EnvGet('PROCESSOR_IDENTIFIER', GetMachineWin32);
+  end
   else if SysPlatform = 'OpenVMS' then
     { get_OpenVMS: no vms_lib, so None }
     Result := ''
@@ -2179,6 +2281,7 @@ initialization
   CheckOutputHook := @DefaultCheckOutput;
   GetWindowsVersionHook := @DefaultGetWindowsVersion;
   WinRegQueryHook := @DefaultWinRegQuery;
+  WmiQueryHook := @DefaultWmiQuery;
 
 finalization
   FreeAndNil(OsReleaseCache);

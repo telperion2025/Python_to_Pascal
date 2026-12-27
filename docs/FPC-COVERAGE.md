@@ -15,8 +15,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| full | 99 | repo port documents complete in-scope API |
-| subset | 40 | partial repo port; documented gaps remain |
+| full | 103 | repo port documents complete in-scope API |
+| subset | 36 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 6 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 0 | portable core possible; OS/external backend needed |
@@ -59,8 +59,8 @@ Total inventoried public module names: **212**.
 | `chunk` | out of scope | — | — | not currently targeted | curated scope |
 | `cmath` | full | solid | CMath | all functions + constants incl. inf/nan special tables and errno rules; portable fdlibm libm; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `cmd` | full | solid | Cmd | the whole module: do_*, help_* and complete_* as published methods or registered, parseline, help, columnize, line editing and completion through Readline; 2300 CPython goldens | units/fpc + per-unit NOTICE/header |
-| `code` | subset | solid | Code | code.py and codeop.py translated over a compile() with the parser's incomplete-input flags and the compiler's SyntaxErrors; code runs through an exec hook; line editing through Readline; 1220 CPython steps; sys.last_* are not kept; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `codecs` | subset | solid | Codecs | registry + utf-8/16/32/ascii/latin-1/cp1252/escapes/utf-7/rot13/base64/hex/zlib/quopri/uu/bz2; stateful incremental codecs; CPython error-handler semantics; 4000 CPython goldens; namereplace and \N with every name through UnicodeDataX | units/fpc + per-unit NOTICE/header |
+| `code` | subset | solid | Code | code.py and codeop.py translated over a compile() with the parser's incomplete-input flags and the compiler's SyntaxErrors, but no SyntaxWarnings; code runs through an exec hook, for there is no interpreter; line editing through Readline, sys.last_exc in Traceback; 1420 CPython steps; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `codecs` | full | solid | Codecs/CodecStreams | every codec of the C core, the registry, error handlers, incremental codecs with state, and the streams: StreamReader, StreamWriter, StreamReaderWriter, StreamRecoder, open, EncodedFile, iterencode, iterdecode (CodecStreams); 7550 CPython goldens; no charmap_build | units/fpc + per-unit NOTICE/header |
 | `codeop` | out of scope | — | — | not currently targeted | curated scope |
 | `collections` | subset | solid | CollectionsX | deque of any type (TPyDeque<T>, 4005 CPython steps); Counter/defaultdict/ChainMap over numbers + namedtuple/UserDict/UserList, UserString with all of Unicode; see NOTICE for adaptations | units/fpc + per-unit NOTICE/header |
 | `colorsys` | full | solid | ColorSys | all six conversions + constants; out-param tuple returns | units/fpc + per-unit NOTICE/header |
@@ -144,7 +144,7 @@ Total inventoried public module names: **212**.
 | `opcode` | out of scope | — | — | not currently targeted | curated scope |
 | `operator` | subset | solid | PyOperator | all operators incl. bitwise/in-place over TJsonValue, with ints of any size; methodcaller via a method registry (list/dict/str built-ins); call; str % args; no complex results; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `optparse` | RTL already | — | CustApp/GetOpts | short/long option scanning; no Python optparse OptionParser match | curated FPC RTL/FCL |
-| `os` | subset | solid | Os | in Os, OsPosix and OsPopen: translation of os.py + posixmodule functions, POSIX and Windows: environ, makedirs/walk/renames, stat/scandir/links/chmod/utime, fd I/O, pipe/dup/inheritable, fork/exec/spawn/wait (POSIX), system, urandom; OsPosix has dir_fd, fwalk, statvfs, xattrs, terminals, sessions, sched_*, sysconf; OsPopen has popen and fdopen; str paths only, no posix_spawn; CPython sessions per OS | units/fpc + per-unit NOTICE/header |
+| `os` | full | solid | Os/OsPosix/OsPopen/OsNt | os.py and posixmodule.c translated, POSIX and Windows: environ, makedirs/walk/renames, stat/scandir/links/chmod/utime, fd I/O, fork/exec/spawn/wait, register_at_fork, system, urandom (Os); dir_fd, fwalk, posix_spawn, statvfs, xattrs, terminals, sessions, sched_*, sysconf, copy_file_range (OsPosix); popen, fdopen, device_encoding (OsPopen); startfile, add_dll_directory, drives and volumes (OsNt); a name is one string for str and bytes; CPython sessions per OS | units/fpc + per-unit NOTICE/header |
 | `ossaudiodev` | out of scope | — | — | not currently targeted | curated scope |
 | `pathlib` | full | solid | PathLib | pathlib.py translated: pure posix/windows paths, match, glob/rglob selectors, walk, stat/lstat and is_* tests, read/write, resolve, owner/group, chmod/lchmod, symlink_to/hardlink_to (Windows too), expanduser with ~user; 1500 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `pdb` | out of scope | — | — | not currently targeted | curated scope |
@@ -152,7 +152,7 @@ Total inventoried public module names: **212**.
 | `pickletools` | full | solid | PickleTools | genops (lazy)/dis (indentlevel, memo, annotate)/optimize with generated opcode and stack tables; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `pipes` | out of scope | — | — | not currently targeted | curated scope |
 | `pkgutil` | out of scope | — | — | not currently targeted | curated scope |
-| `platform` | subset | solid | Platform | platform.py translated: uname/processor, libc_ver, win32_ver/edition, mac_ver, architecture, _sys_version/python_*, platform(), os-release; host sources behind hooks; 1200 CPython goldens; no _wmi | units/fpc + per-unit NOTICE/header |
+| `platform` | full | solid | Platform/Wmi | platform.py translated: uname/processor, libc_ver, win32_ver/edition with _wmi (Wmi), mac_ver, architecture, _sys_version/python_*, platform(), os-release; host sources behind hooks; 1500 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `plistlib` | subset | solid | PlistLib | XML + binary both directions; integers of any size; tree values; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `poplib` | full | solid | Poplib | POP3 over sockets, POP3_SSL and STLS over Ssl, every command, APOP, capabilities, timeouts, debug output; CPython goldens against a scripted server | units/fpc + per-unit NOTICE/header |
 | `posix` | out of scope | — | — | not currently targeted | curated scope |
@@ -200,7 +200,7 @@ Total inventoried public module names: **212**.
 | `string` | full | solid | StringX/StringTemplate | constants, capwords, Template with patterns of its own (StringTemplate) and Formatter (PEP 3101 over TJsonValue); the methods of str are in the unit PyStr; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `stringprep` | full | solid | Stringprep | RFC3454 tables generated from unicodedata 3.2.0; codepoint API; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `struct` | full | solid | Struct | _struct.c translated: Struct, pack, unpack, pack_into, unpack_from, iter_unpack, calcsize, mixed records; native sizes of 64-bit Linux; 6113 CPython goldens | units/fpc + per-unit NOTICE/header |
-| `subprocess` | subset | solid | Subprocess | Lib/subprocess.py translated with fork_exec (POSIX) and CreateProcess (Windows), users and groups by id or name; no posix_spawn/vfork or bytes args per NOTICE | units/fpc + per-unit NOTICE/header |
+| `subprocess` | full | solid | Subprocess | Lib/subprocess.py translated with fork_exec (POSIX) and CreateProcess (Windows), users and groups by id or name; always fork, never vfork or posix_spawn, which is a matter of speed; 243 CPython steps; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `sunau` | out of scope | — | — | not currently targeted | curated scope |
 | `symtable` | out of scope | — | — | not currently targeted | curated scope |
 | `sys` | subset | solid | Sys | argv, exit and SystemExit, the standard streams, exc_info, excepthook, unraisablehook, audit hooks, recursion limit, intern, version_info/implementation/float_info/flags and their kin; a program ends as in Python; nothing about the interpreter (settrace, frames, monitoring); see NOTICE | units/fpc + per-unit NOTICE/header |

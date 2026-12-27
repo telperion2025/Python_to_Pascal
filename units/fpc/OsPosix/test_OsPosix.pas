@@ -60,7 +60,7 @@ begin
     end;
 end;
 
-function Join(const A: TStringArray; const Sep: string): string;
+function Join(const A: array of string; const Sep: string): string;
 var
   I: Integer;
 begin
@@ -180,6 +180,131 @@ begin
   if (St.st_mode and $F000) <> $4000 then
     Result := Result + ' ' + IntToStr(St.st_size) + ' ' +
       IntToStr(St.st_nlink);
+end;
+
+{ a list with '~' between its items; '' is no item }
+function Items(const S: string): TStringArray;
+begin
+  Result := nil;
+  if S <> '' then
+    Result := Split(S, '~');
+end;
+
+function IntsOf(const S: string): TIntArray;
+var
+  Parts: TStringArray;
+  I: Integer;
+begin
+  Result := nil;
+  if S = '' then
+    Exit;
+  Parts := Split(S, ',');
+  SetLength(Result, Length(Parts));
+  for I := 0 to High(Parts) do
+    Result[I] := StrToInt(Parts[I]);
+end;
+
+function ActionOf(const Text: string): TSpawnFileAction;
+var
+  P: TStringArray;
+  Flags: Integer;
+begin
+  P := Split(Text, ',');
+  case P[0] of
+    'open':
+      begin
+        Flags := Os.O_RDONLY;
+        if P[3] = 'w' then
+          Flags := Os.O_WRONLY or Os.O_CREAT or Os.O_TRUNC;
+        Result := OsPosix.SpawnOpen(StrToInt(P[1]), P[2], Flags,
+          OctToInt(P[4]));
+      end;
+    'close': Result := OsPosix.SpawnClose(StrToInt(P[1]));
+    'dup2':
+      Result := OsPosix.SpawnDup2(StrToInt(P[1]), StrToInt(P[2]));
+  else
+    Result := OsPosix.SpawnClose(0);
+    Result.Kind := 7;
+  end;
+end;
+
+function OptionsOf(const Actions, Text: string): TSpawnOptions;
+var
+  List, Pair, Two: TStringArray;
+  I: Integer;
+begin
+  Result := OsPosix.SpawnOptions;
+  List := Items(Actions);
+  SetLength(Result.FileActions, Length(List));
+  for I := 0 to High(List) do
+    Result.FileActions[I] := ActionOf(List[I]);
+  List := Items(Text);
+  for I := 0 to High(List) do
+  begin
+    Pair := Split(List[I], '=');
+    case Pair[0] of
+      'resetids': Result.ResetIds := Pair[1] = '1';
+      'setsid': Result.SetSid := Pair[1] = '1';
+      'setpgroup':
+        begin
+          Result.HasSetPGroup := True;
+          Result.SetPGroup := StrToInt(Pair[1]);
+        end;
+      'scheduler':
+        begin
+          Two := Split(Pair[1], ',');
+          Result.HasScheduler := True;
+          Result.HasSchedPolicy := Two[0] <> 'None';
+          if Result.HasSchedPolicy then
+            Result.SchedPolicy := StrToInt(Two[0]);
+          Result.SchedPriority := StrToInt(Two[1]);
+        end;
+      'setsigmask':
+        begin
+          Result.HasSetSigMask := True;
+          Result.SetSigMask := IntsOf(Pair[1]);
+        end;
+      'setsigdef':
+        begin
+          Result.HasSetSigDef := True;
+          Result.SetSigDef := IntsOf(Pair[1]);
+        end;
+    end;
+  end;
+end;
+
+{ spawn|function|path|arguments|environment|file actions|options }
+function SpawnText(const A: TStringArray): string;
+var
+  Args, Env, Keys, Values: TStringArray;
+  Options: TSpawnOptions;
+  I, Pid, Status: Integer;
+begin
+  Args := Items(A[3]);
+  for I := 0 to High(Args) do
+    if Args[I] = '<empty>' then
+      Args[I] := '';
+  Env := Items(A[4]);
+  Keys := nil;
+  Values := nil;
+  SetLength(Keys, Length(Env));
+  SetLength(Values, Length(Env));
+  for I := 0 to High(Env) do
+  begin
+    Keys[I] := System.Copy(Env[I], 1, Pos(':', Env[I]) - 1);
+    Values[I] := System.Copy(Env[I], Pos(':', Env[I]) + 1, MaxInt);
+  end;
+  Options := OptionsOf(A[5], A[6]);
+  if A[1] = 'posix_spawnp' then
+    Pid := OsPosix.PosixSpawnP(A[2], Args, Keys, Values, Options)
+  else if (A[5] = '') and (A[6] = '') then
+    Pid := OsPosix.PosixSpawn(A[2], Args, Keys, Values)
+  else
+    Pid := OsPosix.PosixSpawn(A[2], Args, Keys, Values, Options);
+  Result := 'group' + B(OsPosix.GetPGid(Pid) = Pid) + ' sid' +
+    B(OsPosix.GetSid(Pid) = Pid);
+  Os.OsWaitpid(Pid, 0, Status);
+  Result := Result + ' exit' + IntToStr(Os.OsWaitstatusToExitcode(Status));
 end;
 
 function ScanText(Fd: Integer): string;
@@ -551,6 +676,7 @@ begin
     'rename': OsPosix.RenameAt(At(A[1]), A[2], At(A[3]), A[4]);
     'rmdir': OsPosix.RmdirAt(At(A[1]), A[2]);
     'symlink': OsPosix.SymlinkAt(A[1], At(A[2]), A[3]);
+    'spawn': Result := SpawnText(A);
     'unlink': OsPosix.UnlinkAt(At(A[1]), A[2]);
     'utime':
       OsPosix.UtimeNsAt(At(A[1]), A[2], StrToInt64(A[3]), StrToInt64(A[4]),
@@ -917,6 +1043,109 @@ begin
   Shutil.RmTree(Dir);
 end;
 
+{ the answers are from CPython 3.12.3 of Ubuntu; the build that the steps come
+  from was made without these two }
+procedure TestCopyAndRandom;
+var
+  Dir: string;
+  Src, Dst: Integer;
+
+  procedure Copies(const Expected: string; Count: Int64;
+    OffsetSrc: Int64 = OsPosix.cNoOffset;
+    OffsetDst: Int64 = OsPosix.cNoOffset);
+  var
+    Got: string;
+  begin
+    try
+      Got := IntToStr(OsPosix.CopyFileRange(Src, Dst, Count, OffsetSrc,
+        OffsetDst));
+    except
+      on E: Exception do
+        Got := E.Message;
+    end;
+    TestKit.CheckStr(Expected, Got, 'copy_file_range ' + IntToStr(Count));
+  end;
+
+  procedure Randoms(const Expected: string; Size: Int64;
+    Flags: LongWord = 0);
+  var
+    Got: string;
+  begin
+    try
+      Got := IntToStr(Length(OsPosix.GetRandom(Size, Flags)));
+    except
+      on E: Exception do
+        Got := E.Message;
+    end;
+    TestKit.CheckStr(Expected, Got, 'getrandom ' + IntToStr(Size));
+  end;
+
+begin
+  Dir := Tempfile.Mkdtemp;
+  Dst := Os.OsOpen(Dir + '/s', Os.O_WRONLY or Os.O_CREAT);
+  Os.OsWrite(Dst, BytesOf('0123456789'));
+  Os.OsClose(Dst);
+  Src := Os.OsOpen(Dir + '/s', Os.O_RDONLY);
+  Dst := Os.OsOpen(Dir + '/d', Os.O_RDWR or Os.O_CREAT);
+  Copies('4', 4);
+  Copies('3', 3);
+  Copies('2', 100, 8, 1);
+  Copies('3', 100);
+  Copies('0', 100);
+  Copies('0', 0);
+  Copies('negative value for ''count'' not allowed', -1);
+  Copies('[Errno 75] Value too large for defined data type', 5, -3);
+  Os.OsClose(Src);
+  Src := BadFd;
+  Copies('[Errno 9] Bad file descriptor', 5);
+  Os.OsLseek(Dst, 0, 0);
+  TestKit.CheckStr('0893456789', TextOf(Os.OsRead(Dst, 100)),
+    'what copy_file_range wrote');
+  Os.OsClose(Dst);
+  Shutil.RmTree(Dir);
+  Randoms('0', 0);
+  Randoms('1', 1);
+  Randoms('300', 300);
+  Randoms('16', 16, OsPosix.GRND_NONBLOCK);
+  Randoms('16', 16, OsPosix.GRND_RANDOM);
+  Randoms('[Errno 22] Invalid argument', 16, 64);
+  Randoms('[Errno 22] Invalid argument', -1);
+  TestKit.Check(TextOf(OsPosix.GetRandom(32)) <>
+    TextOf(OsPosix.GetRandom(32)), 'two random numbers differ');
+end;
+
+{ setsid=True, which the build that the steps come from does not have either }
+procedure TestSpawnSetSid;
+begin
+  TestKit.CheckStr('group1 sid1 exit0', SpawnText(Split(
+    'spawn|posix_spawn|/bin/sh|sh~-c~exit 0|||setsid=1', '|')),
+    'a session of its own');
+  try
+    SpawnText(Split(
+      'spawn|posix_spawn|/bin/sh|sh~-c~|||setsid=1~setpgroup=0', '|'));
+    TestKit.Check(False, 'a session and a group');
+  except
+    on E: EPyPermissionError do
+      TestKit.CheckStr('[Errno 1] Operation not permitted: ''/bin/sh''',
+        E.Message, 'a session and a group');
+  end;
+end;
+
+{ the constants and the sets, against those of CPython }
+procedure TestNames;
+begin
+  TestKit.CheckStr(cSupportsDirFd, Join(SUPPORTS_DIR_FD, ','),
+    'supports_dir_fd');
+  TestKit.CheckStr(cSupportsEffectiveIds, Join(SUPPORTS_EFFECTIVE_IDS, ','),
+    'supports_effective_ids');
+  TestKit.CheckStr(cSupportsFd, Join(SUPPORTS_FD, ','), 'supports_fd');
+  TestKit.CheckStr(cSupportsFollowSymlinks,
+    Join(SUPPORTS_FOLLOW_SYMLINKS, ','), 'supports_follow_symlinks');
+  TestKit.CheckInt64(2281701376, OsPosix.MFD_HUGE_16GB, 'MFD_HUGE_16GB');
+  TestKit.CheckInt64(2080374784, OsPosix.MFD_HUGE_2GB, 'MFD_HUGE_2GB');
+  TestKit.CheckInt64(1073741824, OsPosix.MFD_HUGE_64KB, 'MFD_HUGE_64KB');
+end;
+
 {$ENDIF}
 
 begin
@@ -924,6 +1153,7 @@ begin
   FillChar(Fds, SizeOf(Fds), $FF);
   Sink := TErrorSink.Create;
   Play(Steps);
+  Play(SpawnSteps);
   if HasXattr then
     Play(XattrSteps)
   else
@@ -931,6 +1161,9 @@ begin
   TestNullBytes;
   TestMachine;
   TestWalkCloses;
+  TestCopyAndRandom;
+  TestSpawnSetSid;
+  TestNames;
   Sink.Free;
   {$ELSE}
   { Python has none of this on Windows; the unit only has to compile }

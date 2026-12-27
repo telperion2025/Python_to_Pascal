@@ -1,7 +1,6 @@
 unit Codecs;
 
-{ Codecs - Pascal port of Python's codecs module
-  (subset).
+{ Codecs - Pascal port of Python's codecs module.
 
   Ported from CPython 3.12 Lib/codecs.py and the C
   built-in codecs: the codec registry (lookup with
@@ -15,7 +14,13 @@ unit Codecs;
   undefined, unicode_escape, raw-unicode-escape,
   utf-7, rot13, base64, hex, zlib.
 
+  The streams of the module, such as StreamReader, open() and
+  EncodedFile(), are in the unit CodecStreams.
+
   Documented gaps and adaptations:
+  - The helpers for writing charmap codecs in Python
+    (charmap_build, make_identity_dict, make_encoding_map) are
+    not here: a TCharmapCodec is made from its decoding table.
   - Text is byte strings (UTF-8 assumed for str values);
     utf-16/32 codecs decode to UTF-8 strings.
   - UTF-8/16/32/7 decode error positions/reasons mirror
@@ -52,7 +57,12 @@ type
   ECodecsError = class(Exception);
   ECodecsLookupError = class(ECodecsError);
   ECodecsUnicodeError = class(ECodecsError);
-  ECodecsUnicodeDecodeError = class(ECodecsUnicodeError);
+  ECodecsUnicodeDecodeError = class(ECodecsUnicodeError)
+  public
+    { the attributes start and end }
+    StartPos, EndPos: Integer;
+    constructor CreateAt(const Msg: string; AStart, AEnd: Integer);
+  end;
   ECodecsUnicodeEncodeError = class(ECodecsUnicodeError);
   ECodecsTypeError = class(ECodecsError);
   ECodecsAssertionError = class(ECodecsError);
@@ -168,6 +178,8 @@ type
 function NormalizeEncodingName(const Name: string): string;
 function LookupCodec(const Name: string): TCodec;
 procedure RegisterSearchFunction(Func: TCodecSearchFunc);
+{ codecs.unregister(); does nothing if Func is not registered }
+procedure UnregisterSearchFunction(Func: TCodecSearchFunc);
 procedure RegisterCodec(C: TCodec);
 procedure RegisterErrorHandler(const Name: string;
   Func: TErrorHandlerFunc);
@@ -380,6 +392,14 @@ end;
 
 { ---- error raising ---- }
 
+constructor ECodecsUnicodeDecodeError.CreateAt(const Msg: string;
+  AStart, AEnd: Integer);
+begin
+  inherited Create(Msg);
+  StartPos := AStart;
+  EndPos := AEnd;
+end;
+
 procedure RaiseDecodeError(const Enc: string;
   const B: TByteArray; StartPos, EndPos: Integer;
   const Reason: string);
@@ -392,13 +412,13 @@ begin
     ByteVal := B[StartPos];
   { one byte is shown itself, more than one as a range }
   if EndPos - StartPos <= 1 then
-    raise ECodecsUnicodeDecodeError.Create(Format(
+    raise ECodecsUnicodeDecodeError.CreateAt(Format(
       '''%s'' codec can''t decode byte 0x%s in position %d: %s',
-      [Enc, HexN(ByteVal, 2), StartPos, Reason]))
+      [Enc, HexN(ByteVal, 2), StartPos, Reason]), StartPos, EndPos)
   else
-    raise ECodecsUnicodeDecodeError.Create(Format(
+    raise ECodecsUnicodeDecodeError.CreateAt(Format(
       '''%s'' codec can''t decode bytes in position %d-%d: %s',
-      [Enc, StartPos, EndPos - 1, Reason]));
+      [Enc, StartPos, EndPos - 1, Reason]), StartPos, EndPos);
 end;
 
 function DefaultEncodeReason(const Enc: string): string;
@@ -530,6 +550,19 @@ procedure RegisterSearchFunction(Func: TCodecSearchFunc);
 begin
   SetLength(GSearchFuncs, Length(GSearchFuncs) + 1);
   GSearchFuncs[High(GSearchFuncs)] := Func;
+end;
+
+procedure UnregisterSearchFunction(Func: TCodecSearchFunc);
+var
+  I: Integer;
+begin
+  for I := 0 to High(GSearchFuncs) do
+    if (TMethod(GSearchFuncs[I]).Code = TMethod(Func).Code) and
+      (TMethod(GSearchFuncs[I]).Data = TMethod(Func).Data) then
+    begin
+      Delete(GSearchFuncs, I, 1);
+      Exit;
+    end;
 end;
 
 function NormalizeEncodingName(const Name: string): string;
@@ -1090,7 +1123,7 @@ begin
   end;
   if Errors = 'xmlcharrefreplace' then
   begin
-    raise ECodecsRuntimeError.Create(
+    raise ECodecsTypeError.Create(
       'don''t know how to handle UnicodeDecodeError in error callback');
   end;
   if LookupErrorHandler(Errors, Func) then

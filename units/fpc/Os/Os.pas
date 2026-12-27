@@ -8,9 +8,9 @@ unit Os;
   Translated from os.py: the path constants (curdir, pardir, sep,
   altsep, extsep, pathsep, linesep, defpath, devnull, name), makedirs,
   removedirs, renames, walk (the 3.12 stack form), _execvpe with
-  execvp / execvpe / execl.. (POSIX), get_exec_path, _Environ (with
+  execvp / execvpe, get_exec_path, _Environ (with
   the upper-case keys of nt), getenv, _spawnvef with spawnv /
-  spawnve / spawnvp / spawnvpe (POSIX; nt has _wspawnv).
+  spawnve / spawnvp (POSIX; nt has _wspawnv and _wspawnve).
 
   Following posixmodule.c (its checks, error values and messages):
   stat / lstat / fstat and stat_result, DirEntry and scandir (with
@@ -20,9 +20,9 @@ unit Os;
   unsetenv, strerror, open (non-inheritable, as PEP 446 says), close,
   closerange, read, write, lseek, pread / pwrite (POSIX), dup, dup2,
   pipe, isatty, fsync, ftruncate, get_inheritable / set_inheritable,
-  get_blocking / set_blocking (POSIX), getpid, getppid (POSIX), the
-  uid and gid functions, getgroups, kill, fork, execv, execve,
-  waitpid, wait (POSIX), the W* status helpers,
+  get_blocking / set_blocking, getpid, getppid, the
+  uid and gid functions, getgroups, kill, fork, register_at_fork,
+  execv, execve, waitpid, wait (POSIX), the W* status helpers,
   waitstatus_to_exitcode, _exit, system, uname, getloadavg, times,
   cpu_count, urandom. On Windows, stat builds st_mode the way
   win32_xstat does (attribute bits, 0o111 for .exe/.bat/.cmd/.com),
@@ -52,9 +52,16 @@ unit Os;
   - fwalk, the functions with dir_fd and the others that only Unix
     has (statvfs, sched_*, the extended attributes, terminals and
     sessions) are in OsPosix, and popen and fdopen are in OsPopen.
-  - Not ported: the bytes environ, fsencode / fsdecode, PathLike,
-    register_at_fork, posix_spawn, add_dll_directory, startfile; on Windows also fork/exec, the uid
-    and gid functions, getppid, uname and getloadavg (as in nt).
+  - What only Windows has (startfile, add_dll_directory, listdrives,
+    listvolumes, listmounts, the inheritance of handles, getlogin) is in
+    OsNt.
+  - The names are strings with the same bytes here, so PathLike, fspath,
+    environb, getenvb, fsencode and fsdecode have nothing to do. A list
+    of arguments is an open array, so execl, spawnl and their kin are
+    execv and spawnv. On Windows there is no fork, wait, uid or gid,
+    uname and getloadavg, as in nt.
+  - The functions of register_at_fork are run by OsFork, and so by every
+    unit that uses it. A callback is a procedure; nil is no argument.
   - Programs that fork must take care with threads, as in C. }
 
 {$mode objfpc}{$H+}
@@ -161,6 +168,10 @@ const
   WNOHANG = 1;
   WUNTRACED = 2;
 {$ENDIF}
+
+type
+  { what register_at_fork() takes }
+  TOsForkHook = procedure;
 
 type
   { os.stat_result }
@@ -343,12 +354,13 @@ procedure OsFsync(Fd: Integer);
 procedure OsFtruncate(Fd: Integer; Length: Int64);
 function OsGetInheritable(Fd: Integer): Boolean;
 procedure OsSetInheritable(Fd: Integer; Inheritable: Boolean);
+{ on Windows for pipes only }
+function OsGetBlocking(Fd: Integer): Boolean;
+procedure OsSetBlocking(Fd: Integer; Blocking: Boolean);
 {$IFNDEF WINDOWS}
 function OsPread(Fd: Integer; Count: Integer; Offset: Int64): TByteArray;
 function OsPwrite(Fd: Integer; const Data: TByteArray; Offset: Int64)
   : Integer;
-function OsGetBlocking(Fd: Integer): Boolean;
-procedure OsSetBlocking(Fd: Integer; Blocking: Boolean);
 {$ENDIF}
 
 { ---- processes ---- }
@@ -357,26 +369,35 @@ procedure OsKill(Pid, Sig: Integer);
 function OsSystem(const Command: string): Integer;
 function OsSpawnv(Mode: Integer; const Path: string;
   const Args: array of string): Int64;
-{$IFNDEF WINDOWS}
+function OsSpawnve(Mode: Integer; const Path: string;
+  const Args: array of string;
+  const EnvKeys, EnvValues: array of string): Int64;
 function OsGetppid: Integer;
-function OsGetuid: Integer;
-function OsGeteuid: Integer;
-function OsGetgid: Integer;
-function OsGetegid: Integer;
-function OsGetgroups: TIntArray;
-function OsFork: Integer;
 procedure OsExecv(const Path: string; const Args: array of string);
 procedure OsExecve(const Path: string; const Args: array of string;
   const EnvKeys, EnvValues: array of string);
 procedure OsExecvp(const FileName: string; const Args: array of string);
 procedure OsExecvpe(const FileName: string; const Args: array of string;
   const EnvKeys, EnvValues: array of string);
+{$IFNDEF WINDOWS}
+function OsGetuid: Integer;
+function OsGeteuid: Integer;
+function OsGetgid: Integer;
+function OsGetegid: Integer;
+function OsGetgroups: TIntArray;
+{ register_at_fork(): called by OsFork before the fork, and after it on
+  each side }
+procedure OsRegisterAtFork(Before, AfterInChild,
+  AfterInParent: TOsForkHook);
+{ PyOS_BeforeFork, PyOS_AfterFork_Child and PyOS_AfterFork_Parent, for units
+  that call fork() themselves }
+procedure OsBeforeFork;
+procedure OsAfterForkInChild;
+procedure OsAfterForkInParent;
+function OsFork: Integer;
 { waitpid(pid, options) -> (pid, status) }
 function OsWaitpid(Pid, Options: Integer; out Status: Integer): Integer;
 function OsWait(out Status: Integer): Integer;
-function OsSpawnve(Mode: Integer; const Path: string;
-  const Args: array of string;
-  const EnvKeys, EnvValues: array of string): Int64;
 function OsSpawnvp(Mode: Integer; const FileName: string;
   const Args: array of string): Int64;
 function OsUname: TOsUname;
@@ -456,6 +477,13 @@ function crt_wsystem(Cmd: PWideChar): Integer; cdecl;
 function crt_wspawnv(Mode: Integer; Path: PWideChar;
   Argv: PPWideChar): PtrInt; cdecl;
   external 'msvcrt.dll' name '_wspawnv';
+function crt_wspawnve(Mode: Integer; Path: PWideChar;
+  Argv, Envp: PPWideChar): PtrInt; cdecl;
+  external 'msvcrt.dll' name '_wspawnve';
+function crt_wexecv(Path: PWideChar; Argv: PPWideChar): PtrInt; cdecl;
+  external 'msvcrt.dll' name '_wexecv';
+function crt_wexecve(Path: PWideChar; Argv, Envp: PPWideChar): PtrInt;
+  cdecl; external 'msvcrt.dll' name '_wexecve';
 function crt_cwait(Status: PInteger; Pid: PtrInt; Action: Integer): PtrInt;
   cdecl; external 'msvcrt.dll' name '_cwait';
 function RtlGenRandom(Buf: Pointer; Len: ULONG): BOOLEAN; stdcall;
@@ -2721,6 +2749,37 @@ begin
   {$ENDIF}
 end;
 
+{$IFDEF WINDOWS}
+{ the state of the pipe behind the descriptor }
+function PipeState(Fd: Integer; out H: THandle): DWORD;
+begin
+  H := THandle(crt_get_osfhandle(Fd));
+  if H = INVALID_HANDLE_VALUE then
+    raise PyErrors.PyOSError(9);
+  if not GetNamedPipeHandleStateW(H, @Result, nil, nil, nil, nil, 0) then
+    raise WinErrNoPath;
+end;
+
+function OsGetBlocking(Fd: Integer): Boolean;
+var
+  H: THandle;
+begin
+  Result := PipeState(Fd, H) and PIPE_NOWAIT = 0;
+end;
+
+procedure OsSetBlocking(Fd: Integer; Blocking: Boolean);
+var
+  H: THandle;
+  Mode: DWORD;
+begin
+  Mode := PipeState(Fd, H) and not PIPE_NOWAIT;
+  if not Blocking then
+    Mode := Mode or PIPE_NOWAIT;
+  if not SetNamedPipeHandleState(H, @Mode, nil, nil) then
+    raise WinErrNoPath;
+end;
+{$ENDIF}
+
 {$IFNDEF WINDOWS}
 function OsPread(Fd: Integer; Count: Integer; Offset: Int64): TByteArray;
 var
@@ -2835,32 +2894,133 @@ begin
 end;
 
 {$IFDEF WINDOWS}
+type
+  { the texts, and the list of pointers to them that ends with nil }
+  TWideList = record
+    Texts: array of UnicodeString;
+    P: array of PWideChar;
+  end;
+
+function WideList(const Items: array of string): TWideList;
+var
+  I: Integer;
+begin
+  Result := Default(TWideList);
+  SetLength(Result.Texts, Length(Items));
+  SetLength(Result.P, Length(Items) + 1);
+  for I := 0 to High(Items) do
+  begin
+    Result.Texts[I] := WS(Items[I]);
+    Result.P[I] := PWideChar(Result.Texts[I]);
+  end;
+end;
+
+{ parse_envlist }
+function WideEnv(const EnvKeys, EnvValues: array of string): TWideList;
+var
+  Items: array of string;
+  I: Integer;
+begin
+  Items := nil;
+  SetLength(Items, Length(EnvKeys));
+  for I := 0 to High(EnvKeys) do
+  begin
+    if (EnvKeys[I] = '') or (Pos('=', EnvKeys[I], 2) > 0) then
+      raise EPyValueError.Create('illegal environment variable name');
+    Items[I] := EnvKeys[I] + '=' + EnvValues[I];
+  end;
+  Result := WideList(Items);
+end;
+
 function OsSpawnv(Mode: Integer; const Path: string;
   const Args: array of string): Int64;
 var
-  WArgs: array of UnicodeString;
-  P: array of PWideChar;
-  I: Integer;
+  A: TWideList;
 begin
   if Length(Args) = 0 then
     raise EPyValueError.Create('spawnv() arg 2 cannot be empty');
   if Args[0] = '' then
     raise EPyValueError.Create('spawnv() arg 2 first element cannot be empty');
-  SetLength(WArgs, Length(Args));
-  SetLength(P, Length(Args) + 1);
-  for I := 0 to High(Args) do
-  begin
-    WArgs[I] := WS(Args[I]);
-    P[I] := PWideChar(WArgs[I]);
-  end;
-  { an empty pointer ends the list }
-  P[Length(Args)] := nil;
+  A := WideList(Args);
   if Mode = P_OVERLAY then
     { the value that the C library has for it }
     Mode := 2;
-  Result := crt_wspawnv(Mode, PWideChar(WS(Path)), @P[0]);
+  Result := crt_wspawnv(Mode, PWideChar(WS(Path)), @A.P[0]);
   if Result = -1 then
     raise CrtErr;
+end;
+
+function OsSpawnve(Mode: Integer; const Path: string;
+  const Args: array of string;
+  const EnvKeys, EnvValues: array of string): Int64;
+var
+  A, E: TWideList;
+begin
+  if Length(Args) = 0 then
+    raise EPyValueError.Create('spawnve() arg 2 cannot be empty');
+  if Args[0] = '' then
+    raise EPyValueError.Create('spawnv() arg 2 first element cannot be empty');
+  A := WideList(Args);
+  E := WideEnv(EnvKeys, EnvValues);
+  if Mode = P_OVERLAY then
+    { the value that the C library has for it }
+    Mode := 2;
+  Result := crt_wspawnve(Mode, PWideChar(WS(Path)), @A.P[0], @E.P[0]);
+  if Result = -1 then
+    raise CrtErr;
+end;
+
+procedure OsExecv(const Path: string; const Args: array of string);
+var
+  A: TWideList;
+begin
+  if Length(Args) = 0 then
+    raise EPyValueError.Create('execv() arg 2 must not be empty');
+  if Args[0] = '' then
+    raise EPyValueError.Create('execv() arg 2 first element cannot be empty');
+  A := WideList(Args);
+  { comes back only after an error }
+  crt_wexecv(PWideChar(WS(Path)), @A.P[0]);
+  raise CrtErr;
+end;
+
+procedure OsExecve(const Path: string; const Args: array of string;
+  const EnvKeys, EnvValues: array of string);
+var
+  A, E: TWideList;
+begin
+  if Length(Args) = 0 then
+    raise EPyValueError.Create('execve: argv must not be empty');
+  if Args[0] = '' then
+    raise EPyValueError.Create(
+      'execve: argv first element cannot be empty');
+  A := WideList(Args);
+  E := WideEnv(EnvKeys, EnvValues);
+  crt_wexecve(PWideChar(WS(Path)), @A.P[0], @E.P[0]);
+  raise CrtPathErr(Path);
+end;
+
+{ win32_getppid. CPython takes the number from PssQuerySnapshot; this is where
+  that has it from, and it is there on older systems too }
+function NtQueryInformationProcess(Process: THandle; InfoClass: LongInt;
+  Info: Pointer; Size: ULONG; ReturnSize: PULONG): LongInt; stdcall;
+  external 'ntdll.dll' name 'NtQueryInformationProcess';
+function RtlNtStatusToDosError(Status: LongInt): ULONG; stdcall;
+  external 'ntdll.dll' name 'RtlNtStatusToDosError';
+
+function OsGetppid: Integer;
+var
+  { PROCESS_BASIC_INFORMATION: the last of its six fields is the parent }
+  Info: array[0..5] of PtrUInt;
+  Status: LongInt;
+begin
+  Info[5] := 0;
+  { 0 is ProcessBasicInformation }
+  Status := NtQueryInformationProcess(GetCurrentProcess, 0, @Info[0],
+    SizeOf(Info), nil);
+  if Status < 0 then
+    raise PyErrors.PyWindowsError(RtlNtStatusToDosError(Status));
+  Result := Integer(Info[5]);
 end;
 
 function OsWaitpid(Pid: Int64; Options: Integer; out Status: Integer): Int64;
@@ -2920,11 +3080,69 @@ begin
   end;
 end;
 
-function OsFork: Integer;
+type
+  TOsForkHooks = array of TOsForkHook;
+
+var
+  GBeforeFork, GAfterInChild, GAfterInParent: TOsForkHooks;
+
+procedure AddForkHook(var List: TOsForkHooks;
+  Hook: TOsForkHook);
 begin
+  if Hook = nil then
+    Exit;
+  SetLength(List, Length(List) + 1);
+  List[High(List)] := Hook;
+end;
+
+procedure OsRegisterAtFork(Before, AfterInChild, AfterInParent: TOsForkHook);
+begin
+  if (Before = nil) and (AfterInChild = nil) and (AfterInParent = nil) then
+    { DOWNPORT: raise -> error code }
+    raise EPyTypeError.Create('At least one argument is required.');
+  AddForkHook(GBeforeFork, Before);
+  AddForkHook(GAfterInChild, AfterInChild);
+  AddForkHook(GAfterInParent, AfterInParent);
+end;
+
+procedure OsBeforeFork;
+var
+  I: Integer;
+begin
+  { the last one registered comes first }
+  for I := High(GBeforeFork) downto 0 do
+    GBeforeFork[I]();
+end;
+
+procedure OsAfterForkInChild;
+var
+  I: Integer;
+begin
+  for I := 0 to High(GAfterInChild) do
+    GAfterInChild[I]();
+end;
+
+procedure OsAfterForkInParent;
+var
+  I: Integer;
+begin
+  for I := 0 to High(GAfterInParent) do
+    GAfterInParent[I]();
+end;
+
+function OsFork: Integer;
+var
+  Code: Integer;
+begin
+  OsBeforeFork;
   Result := fpFork;
+  Code := fpGetErrno;
+  if Result = 0 then
+    OsAfterForkInChild
+  else
+    OsAfterForkInParent;
   if Result < 0 then
-    raise FdErr;
+    raise PyErrors.PyOSError(Code);
 end;
 
 procedure OsExecv(const Path: string; const Args: array of string);
@@ -2954,7 +3172,7 @@ begin
   SetLength(S, Length(EnvKeys));
   for I := 0 to High(EnvKeys) do
   begin
-    if Pos('=', EnvKeys[I]) > 0 then
+    if (EnvKeys[I] = '') or (Pos('=', EnvKeys[I], 2) > 0) then
       raise EPyValueError.Create('illegal environment variable name');
     { the form that the system wants }
     S[I] := EnvKeys[I] + '=' + EnvValues[I];
@@ -2981,73 +3199,6 @@ begin
     FreeCStrings(E);
   end;
   raise PathErr(Path);
-end;
-
-{ _execvpe(file, args, env=None) }
-procedure ExecvpeImpl(const FileName: string; const Args: array of string;
-  HasEnv: Boolean; const EnvKeys, EnvValues: array of string);
-var
-  PathList: TStringArray;
-  Dir, FullName: string;
-  SavedErr: EPyOSError;
-  E: EPyOSError;
-begin
-  { a name with a folder is not searched }
-  if PathLib.DirName(FileName) <> '' then
-  begin
-    if HasEnv then
-      OsExecve(FileName, Args, EnvKeys, EnvValues)
-    else
-      OsExecv(FileName, Args);
-    Exit;
-  end;
-  SavedErr := nil;
-  if HasEnv then
-    PathList := OsGetExecPath(EnvKeys, EnvValues)
-  else
-    PathList := OsGetExecPath;
-  try
-    { try one folder after the other }
-    for Dir in PathList do
-    begin
-      FullName := PathLib.Join([Dir, FileName]);
-      try
-        if HasEnv then
-          OsExecve(FullName, Args, EnvKeys, EnvValues)
-        else
-          OsExecv(FullName, Args);
-      except
-        on Ex: EPyOSError do
-        begin
-          E := Ex;
-          { not there is normal; keep the first other error }
-          if (E.Errno <> ESysENOENT) and (E.Errno <> ESysENOTDIR) and
-            (SavedErr = nil) then
-          begin
-            SavedErr := EPyOSError(AcquireExceptionObject);
-          end;
-        end;
-      end;
-    end;
-  except
-    SavedErr.Free;
-    raise;
-  end;
-  if SavedErr <> nil then
-    raise SavedErr;
-  { the last error: ENOENT for the last directory }
-  raise PyOSError(ESysENOENT, R(FileName));
-end;
-
-procedure OsExecvp(const FileName: string; const Args: array of string);
-begin
-  ExecvpeImpl(FileName, Args, False, [], []);
-end;
-
-procedure OsExecvpe(const FileName: string; const Args: array of string;
-  const EnvKeys, EnvValues: array of string);
-begin
-  ExecvpeImpl(FileName, Args, True, EnvKeys, EnvValues);
 end;
 
 function OsWaitpid(Pid, Options: Integer; out Status: Integer): Integer;
@@ -3196,6 +3347,77 @@ end;
 {$ENDIF}
 
 { os.waitstatus_to_exitcode }
+const
+  ENOENT_ = 2;
+  ENOTDIR_ = 20;
+
+{ _execvpe(file, args, env=None) }
+procedure ExecvpeImpl(const FileName: string; const Args: array of string;
+  HasEnv: Boolean; const EnvKeys, EnvValues: array of string);
+var
+  PathList: TStringArray;
+  Dir, FullName: string;
+  SavedErr: EPyOSError;
+  E: EPyOSError;
+begin
+  { a name with a folder is not searched }
+  if PathLib.DirName(FileName) <> '' then
+  begin
+    if HasEnv then
+      OsExecve(FileName, Args, EnvKeys, EnvValues)
+    else
+      OsExecv(FileName, Args);
+    Exit;
+  end;
+  SavedErr := nil;
+  if HasEnv then
+    PathList := OsGetExecPath(EnvKeys, EnvValues)
+  else
+    PathList := OsGetExecPath;
+  try
+    { try one folder after the other }
+    for Dir in PathList do
+    begin
+      FullName := PathLib.Join([Dir, FileName]);
+      try
+        if HasEnv then
+          OsExecve(FullName, Args, EnvKeys, EnvValues)
+        else
+          OsExecv(FullName, Args);
+      except
+        on Ex: EPyOSError do
+        begin
+          E := Ex;
+          { not there is normal; keep the first other error }
+          if (E.Errno <> ENOENT_) and (E.Errno <> ENOTDIR_) and
+            (SavedErr = nil) then
+          begin
+            SavedErr := EPyOSError(AcquireExceptionObject);
+          end;
+        end;
+      end;
+    end;
+  except
+    SavedErr.Free;
+    raise;
+  end;
+  if SavedErr <> nil then
+    raise SavedErr;
+  { the last error: ENOENT for the last directory }
+  raise PyErrors.PyOSError(ENOENT_, R(FileName));
+end;
+
+procedure OsExecvp(const FileName: string; const Args: array of string);
+begin
+  ExecvpeImpl(FileName, Args, False, [], []);
+end;
+
+procedure OsExecvpe(const FileName: string; const Args: array of string;
+  const EnvKeys, EnvValues: array of string);
+begin
+  ExecvpeImpl(FileName, Args, True, EnvKeys, EnvValues);
+end;
+
 function OsWaitstatusToExitcode(Status: Integer): Integer;
 begin
   {$IFDEF WINDOWS}

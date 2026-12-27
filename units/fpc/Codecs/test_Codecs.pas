@@ -791,6 +791,16 @@ begin
     'search function codec');
   CheckText('6869', CodecDecodeBytes(SB('hi'), 'x-test'),
     'search function decode');
+  Codecs.UnregisterSearchFunction(@TestSearch.Find);
+  ResetCatch;
+  try
+    Codecs.LookupCodec('X-Test');
+  except
+    on E: Exception do Capture(E);
+  end;
+  CheckErr('unknown encoding: X-Test', 'a search function that is gone');
+  { one that is not registered is no error }
+  Codecs.UnregisterSearchFunction(@TestSearch.Find);
   TestHandler.Free;
   TestSearch.Free;
 

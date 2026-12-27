@@ -30,6 +30,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/CjkCodecs/CjkCodecs \
     units/fpc/Cmd/Cmd \
     units/fpc/Code/Code \
+    units/fpc/Codecs/CodecStreams \
     units/fpc/Codecs/Codecs \
     units/fpc/CollectionsX/CollectionsX \
     units/fpc/ColorSys/ColorSys \
@@ -195,6 +196,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Options/Options \
     units/fpc/Options/TablesOptions \
     units/fpc/Os/Os \
+    units/fpc/Os/OsNt \
     units/fpc/OsPath/OsPath \
     units/fpc/OsPopen/OsPopen \
     units/fpc/OsPosix/OsPosix \
@@ -215,6 +217,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Pickle/Pickle \
     units/fpc/PickleTools/PickleTools \
     units/fpc/Platform/Platform \
+    units/fpc/Platform/Wmi \
     units/fpc/PlistLib/PlistLib \
     units/fpc/Poplib/Poplib \
     units/fpc/Portfolio/FactorAnalysis \

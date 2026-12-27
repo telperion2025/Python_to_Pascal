@@ -736,7 +736,7 @@ function MpExcName(E: Exception): string;
 implementation
 
 uses
-  {$IFDEF UNIX}InitC, {$ENDIF}{$IFDEF LINUX}Syscall, {$ENDIF}
+  {$IFDEF UNIX}InitC, Os, {$ENDIF}{$IFDEF LINUX}Syscall, {$ENDIF}
   Math, BigNum, StringX, Json, HashLib, Signal, Logging, Traceback,
   Tempfile, Secrets;
 

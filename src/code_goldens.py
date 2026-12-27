@@ -21,6 +21,8 @@ real CPython. Source text in an argument has the escapes of netscript
                              read function writes the prompt and gives
                              the next line of IN; a line '^C' raises
                              KeyboardInterrupt, the end EOFError
+    last|IN                  what is in sys.last_type, last_value, last_exc
+                             and last_traceback after a console
     hook|IN                  console with a sys.excepthook that writes
                              'hook: TYPE: VALUE'
 
@@ -38,6 +40,7 @@ import code
 import codeop
 import io
 import sys
+import traceback
 import warnings
 
 import netscript
@@ -148,6 +151,21 @@ class Runner(netscript.Runner):
         code.interact('', Lines(text), None, '')
         return ''
 
+    def do_last(self, text):
+        for name in ('type', 'value', 'exc', 'traceback'):
+            if hasattr(sys, 'last_' + name):
+                delattr(sys, 'last_' + name)
+        self.console(text,
+                     lambda: code.InteractiveConsole().interact('', ''))
+        if not hasattr(sys, 'last_exc'):
+            return 'none'
+        e = sys.last_exc
+        assert e is sys.last_value and type(e) is sys.last_type
+        assert e.__traceback__ is sys.last_traceback
+        frames = traceback.extract_tb(sys.last_traceback)
+        return ' '.join(['', '%s: %s' % (type(e).__name__, e)] +
+                        ['%s:%d' % (f.filename, f.lineno) for f in frames])
+
     def do_hook(self, text):
         def hook(typ, value, tb):
             sys.stderr.write('hook: %s: %s\n' % (typ.__name__, value))
@@ -159,6 +177,66 @@ class Runner(netscript.Runner):
                                     '', ''))
         finally:
             sys.excepthook = old
+
+
+def nested(n, *kinds):
+    """a function with n blocks, one in the other"""
+    out = ['async def f():']
+    for i in range(n):
+        pad = ' ' * (i + 1)
+        out += [pad + line for line in kinds[i % len(kinds)].split('~')]
+    out.append(' ' * (n + 1) + 'pass')
+    return out
+
+
+def close_try(lines):
+    """the part that each open try still needs"""
+    for i in range(len(lines) - 1, -1, -1):
+        s = lines[i]
+        if s.strip() == 'try:':
+            pad = s[:len(s) - 4]
+            lines += [pad + 'finally:', pad + ' pass']
+    return lines
+
+
+def deep():
+    """sources at the limit of the nested blocks, and beyond it"""
+    kinds = [('while x:',), ('for x in y:',), ('async for x in y:',),
+             ('with x as y:',), ('with x, y as z:',), ('async with x, y, z:',),
+             ('try:',), ('try:~  pass~except A as b:',),
+             ('try:~  pass~except* A as b:',), ('try:~  pass~except:',),
+             ('try:~  pass~finally:',),
+             ('try:~  pass~except A:~  pass~else:',),
+             ('try:~  pass~except A:~  pass~finally:',),
+             ('while x:~  pass~else:',), ('if x:',),
+             ('while x:', 'try:', 'with x:'),
+             ('for x in y:', 'try:~  pass~except A:', 'with x, y:')]
+    out = []
+    for k in kinds:
+        # the finally body is compiled twice at each level
+        for n in (5, 6, 7, 9, 10, 11, 18, 19, 20, 21, 22):
+            if any(x.endswith('finally:') for x in k) and n > 11:
+                continue
+            out.append('\n'.join(close_try(nested(n, *k))))
+    head = '\n'.join(nested(18, 'while x:')[:-1])
+    pad = '\n' + ' ' * 19
+    for tail in ('[a async for a in b]',
+                 '[a async for a in b async for c in a]',
+                 '[a async for a in b for c in a async for d in c]',
+                 '(a async for a in b async for c in a)',
+                 '[[d async for d in a] async for a in b]',
+                 'try:' + pad + '  pass' + pad + 'finally:' + pad +
+                 '  while y: pass',
+                 'try:' + pad + '  while x: pass' + pad + 'finally:' + pad +
+                 '  pass',
+                 'try:' + pad + '  pass' + pad + 'except A:' + pad + '  pass',
+                 'try:' + pad + '  pass' + pad + 'except* A:' + pad + '  pass',
+                 'lambda: [x for x in y]', 'def g():' + pad +
+                 '  while y: pass', 'class C:' + pad + '  while y: pass'):
+        out.append(head + pad + tail)
+        out.append(head.replace('async def', 'def') + pad +
+                   'while z:' + pad + ' ' + tail.replace(pad, pad + ' '))
+    return out
 
 
 # the compile-time errors of the compiler: future.c, symtable.c and
@@ -373,6 +451,9 @@ def build():
         step('compile', 'exec', '0', esc(s))
     for s in CERR:
         step('compile', 'single', '16896', esc(s + '\n'))
+    title('compile: nested blocks')
+    for s in deep():
+        step('compile', 'exec', '0', esc(s))
     title('compile: modes and flags')
     for s in COMMANDS[:60]:
         for m in ('exec', 'single', 'eval'):
@@ -415,6 +496,10 @@ def build():
     title('sys.excepthook')
     for s in HOOKS:
         step('hook', esc(s))
+    title('sys.last_exc after a console')
+    for s in HOOKS + ['x = 1\n', '1/0\na b\n', "raise TypeError('t')\n\n",
+                      'a b\n1/0\n', 'return\n']:
+        step('last', esc(s))
     return '\n'.join(out) + '\n'
 
 

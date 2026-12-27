@@ -1041,6 +1041,8 @@ begin
   { closes when the parent has gone }
   OpenPipe(ChildR, ParentW);
   Code := 1;
+  { the functions of os.register_at_fork }
+  Os.OsBeforeFork;
   { only then another thread can be inside of the heap }
   Threads := IsMultiThread;
   { no other thread may be in our lists or in the log now }
@@ -1059,6 +1061,7 @@ begin
     InForkedChild := True;
     try
       ThreadingAfterFork;
+      Os.OsAfterForkInChild;
       fpClose(ParentR);
       fpClose(ParentW);
       Code := P.Bootstrap(ChildR);
@@ -1072,6 +1075,7 @@ begin
   Code := fpGetCErrno;
   LogAfterFork(False);
   LeaveCriticalSection(BaseLock);
+  Os.OsAfterForkInParent;
   { these belong to the child }
   fpClose(ChildW);
   fpClose(ChildR);

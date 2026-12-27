@@ -257,6 +257,25 @@ begin
     Result := S;
 end;
 
+{ what is in sys.last_exc }
+function LastText: string;
+var
+  E: TExcValue;
+  I: Integer;
+begin
+  E := Traceback.LastExc;
+  if E = nil then
+    Exit('none');
+  Result := ' ' + E.TypeName + ': ' + E.Text;
+  { str() of a SyntaxError has the place too }
+  if E.IsSyntaxError then
+    Result := Result + ' (' + E.FileName + ', line ' + IntToStr(E.LineNo) +
+      ')';
+  for I := 0 to High(E.Stack) do
+    Result := Result + ' ' + E.Stack[I].FileName + ':' +
+      IntToStr(E.Stack[I].LineNo);
+end;
+
 function Step(const Verb: string; const A: TStringArray): string;
 var
   Out: TStringStream;
@@ -324,7 +343,7 @@ begin
       end;
       Exit(Out.DataString + Res);
     end;
-    if (Verb = 'console') or (Verb = 'hook') then
+    if (Verb = 'console') or (Verb = 'hook') or (Verb = 'last') then
     begin
       Hook := THook.Create;
       Hook.Out := Out;
@@ -334,7 +353,9 @@ begin
       else
       begin
         Inp := TStringStream.Create(KitArg(A, 0));
-        ExceptHook := @Hook.Hook;
+        if Verb = 'hook' then
+          ExceptHook := @Hook.Hook;
+        Traceback.LastExc := nil;
       end;
       Res := '';
       try
@@ -357,6 +378,8 @@ begin
         Inp.Free;
         Hook.Free;
       end;
+      if Verb = 'last' then
+        Res := LastText;
       Exit(Out.DataString + Res);
     end;
     if Verb = 'interact' then

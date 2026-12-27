@@ -5465,6 +5465,213 @@ const
      Res: 'ok'),
     (Op: 'scan|p';
      Res: 'd:10010:40000'));
+  SpawnSteps: array[0..90] of TStep = (
+    (Op: '';
+     Res: ''),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~exit 0|||';
+     Res: 'group0 sid0 exit0'),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~exit 7|||';
+     Res: 'group0 sid0 exit7'),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~kill -9 $$|||';
+     Res: 'group0 sid0 exit-9'),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~kill -15 $$|||';
+     Res: 'group0 sid0 exit-15'),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~echo "$A$B" $#; exit 3|A:x~B' +
+      ':=y z|open,1,out,w,644|';
+     Res: 'group0 sid0 exit3'),
+    (Op: 'cat|out';
+     Res: 'x=y z 0'#10),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~echo ${A-none}; exit $#||ope' +
+      'n,1,out,w,644|';
+     Res: 'group0 sid0 exit0'),
+    (Op: 'cat|out';
+     Res: 'none'#10),
+    (Op: 'spawn|posix_spawn|/bin/sh|other name~-c~echo $0 $# $1~zero~o' +
+      'ne~~||open,1,out,w,644|';
+     Res: 'group0 sid0 exit0'),
+    (Op: 'cat|out';
+     Res: 'zero 3 one'#10),
+    (Op: 'spawn|posix_spawnp|sh|sh~-c~exit 0|||';
+     Res: 'group0 sid0 exit0'),
+    (Op: 'spawn|posix_spawnp|/bin/sh|sh~-c~exit 0|||';
+     Res: 'group0 sid0 exit0'),
+    (Op: 'spawn|posix_spawn|sh|sh~-c~exit 0|||';
+     Res: 'ERR FileNotFoundError: [Errno 2] No such file or directory: ' +
+      '''sh'''),
+    (Op: 'spawn|posix_spawnp|no such program|sh~-c~exit 0|||';
+     Res: 'ERR FileNotFoundError: [Errno 2] No such file or directory: ' +
+      '''no such program'''),
+    (Op: 'spawn|posix_spawn|/no such/program|sh~-c~exit 0|||';
+     Res: 'ERR FileNotFoundError: [Errno 2] No such file or directory: ' +
+      '''/no such/program'''),
+    (Op: 'spawn|posix_spawn|.|sh~-c~exit 0|||';
+     Res: 'ERR PermissionError: [Errno 13] Permission denied: ''.'''),
+    (Op: 'spawn|posix_spawn||sh~-c~exit 0|||';
+     Res: 'ERR FileNotFoundError: [Errno 2] No such file or directory: ' +
+      ''''''),
+    (Op: '';
+     Res: ''),
+    (Op: 'spawn|posix_spawn|/bin/sh||||';
+     Res: 'ERR ValueError: posix_spawn: argv must not be empty'),
+    (Op: 'spawn|posix_spawn|/bin/sh|<empty>|||';
+     Res: 'ERR ValueError: posix_spawn: argv first element cannot be em' +
+      'pty'),
+    (Op: 'spawn|posix_spawn|/bin/sh|<empty>~x|||';
+     Res: 'ERR ValueError: posix_spawn: argv first element cannot be em' +
+      'pty'),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~|:x||';
+     Res: 'ERR ValueError: illegal environment variable name'),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~|A=B:x||';
+     Res: 'ERR ValueError: illegal environment variable name'),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~|=A:x||';
+     Res: 'group0 sid0 exit0'),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~|=A=:x||';
+     Res: 'ERR ValueError: illegal environment variable name'),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~||bad|';
+     Res: 'ERR TypeError: Unknown file_actions identifier'),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~|||setsigmask=0';
+     Res: 'ERR ValueError: signal number 0 out of range [1; 64]'),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~|||setsigdef=65';
+     Res: 'ERR ValueError: signal number 65 out of range [1; 64]'),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~|||setsigmask=1,-4,99';
+     Res: 'ERR ValueError: signal number -4 out of range [1; 64]'),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~||bad|setsigdef=65';
+     Res: 'ERR TypeError: Unknown file_actions identifier'),
+    (Op: 'spawn|posix_spawn|/bin/sh|<empty>|A=B:x||';
+     Res: 'ERR ValueError: posix_spawn: argv first element cannot be em' +
+      'pty'),
+    (Op: 'spawn|posix_spawnp|/bin/sh||||';
+     Res: 'ERR ValueError: posix_spawnp: argv must not be empty'),
+    (Op: 'spawn|posix_spawnp|/bin/sh|<empty>|||';
+     Res: 'ERR ValueError: posix_spawnp: argv first element cannot be e' +
+      'mpty'),
+    (Op: 'spawn|posix_spawnp|/bin/sh|<empty>~x|||';
+     Res: 'ERR ValueError: posix_spawnp: argv first element cannot be e' +
+      'mpty'),
+    (Op: 'spawn|posix_spawnp|/bin/sh|sh~-c~|:x||';
+     Res: 'ERR ValueError: illegal environment variable name'),
+    (Op: 'spawn|posix_spawnp|/bin/sh|sh~-c~|A=B:x||';
+     Res: 'ERR ValueError: illegal environment variable name'),
+    (Op: 'spawn|posix_spawnp|/bin/sh|sh~-c~|=A:x||';
+     Res: 'group0 sid0 exit0'),
+    (Op: 'spawn|posix_spawnp|/bin/sh|sh~-c~|=A=:x||';
+     Res: 'ERR ValueError: illegal environment variable name'),
+    (Op: 'spawn|posix_spawnp|/bin/sh|sh~-c~||bad|';
+     Res: 'ERR TypeError: Unknown file_actions identifier'),
+    (Op: 'spawn|posix_spawnp|/bin/sh|sh~-c~|||setsigmask=0';
+     Res: 'ERR ValueError: signal number 0 out of range [1; 64]'),
+    (Op: 'spawn|posix_spawnp|/bin/sh|sh~-c~|||setsigdef=65';
+     Res: 'ERR ValueError: signal number 65 out of range [1; 64]'),
+    (Op: 'spawn|posix_spawnp|/bin/sh|sh~-c~|||setsigmask=1,-4,99';
+     Res: 'ERR ValueError: signal number -4 out of range [1; 64]'),
+    (Op: 'spawn|posix_spawnp|/bin/sh|sh~-c~||bad|setsigdef=65';
+     Res: 'ERR TypeError: Unknown file_actions identifier'),
+    (Op: 'spawn|posix_spawnp|/bin/sh|<empty>|A=B:x||';
+     Res: 'ERR ValueError: posix_spawnp: argv first element cannot be e' +
+      'mpty'),
+    (Op: '';
+     Res: ''),
+    (Op: 'w|in|some text'#10'and more';
+     Res: 'ok'),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~cat; echo err >&2||open,0,in' +
+      ',r,0~open,1,out,w,600~open,2,err,w,666|';
+     Res: 'group0 sid0 exit0'),
+    (Op: 'cat|out';
+     Res: 'some text'#10'and more'),
+    (Op: 'cat|err';
+     Res: 'err'#10),
+    (Op: 'stat|.|out|1';
+     Res: '100600 18 1'),
+    (Op: 'stat|.|err|1';
+     Res: '100644 4 1'),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~echo both; echo err >&2||ope' +
+      'n,1,out,w,644~dup2,1,2|';
+     Res: 'group0 sid0 exit0'),
+    (Op: 'cat|out';
+     Res: 'both'#10'err'#10),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~echo to three >&3||open,3,ou' +
+      't,w,644|';
+     Res: 'group0 sid0 exit0'),
+    (Op: 'cat|out';
+     Res: 'to three'#10),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~echo x >&3||open,3,out,w,644' +
+      '~open,2,err,w,644~close,3|';
+     Res: 'group0 sid0 exit2'),
+    (Op: 'cat|out';
+     Res: ''),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~echo x||close,1~open,2,err,w' +
+      ',644|';
+     Res: 'group0 sid0 exit1'),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~||open,0,missing,r,0|';
+     Res: 'ERR FileNotFoundError: [Errno 2] No such file or directory: ' +
+      '''/bin/sh'''),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~||open,1,.,w,0|';
+     Res: 'ERR IsADirectoryError: [Errno 21] Is a directory: ''/bin/sh'''),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~||dup2,700,1|';
+     Res: 'ERR OSError: [Errno 9] Bad file descriptor: ''/bin/sh'''),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~||close,700|';
+     Res: 'group0 sid0 exit0'),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~||close,-1|';
+     Res: 'ERR OSError: [Errno 9] Bad file descriptor'),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~||dup2,-1,1|';
+     Res: 'ERR OSError: [Errno 9] Bad file descriptor'),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~||dup2,1,-1|';
+     Res: 'ERR OSError: [Errno 9] Bad file descriptor'),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~||open,-1,out,r,0|';
+     Res: 'ERR OSError: [Errno 9] Bad file descriptor'),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~||dup2,1,1|';
+     Res: 'group0 sid0 exit0'),
+    (Op: '';
+     Res: ''),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~|||setpgroup=0';
+     Res: 'group1 sid0 exit0'),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~|||setsid=0';
+     Res: 'group0 sid0 exit0'),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~|||resetids=1';
+     Res: 'group0 sid0 exit0'),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~|||resetids=0';
+     Res: 'group0 sid0 exit0'),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~|||setpgroup=1';
+     Res: 'ERR PermissionError: [Errno 1] Operation not permitted: ''/bi' +
+      'n/sh'''),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~|||setpgroup=-5';
+     Res: 'ERR OSError: [Errno 22] Invalid argument: ''/bin/sh'''),
+    (Op: 'spawn|posix_spawnp|grep|grep~SigBlk~/proc/self/status||open,' +
+      '1,out,w,644|setsigmask=1,10,34,64';
+     Res: 'group0 sid0 exit0'),
+    (Op: 'cat|out';
+     Res: 'SigBlk:'#9'8000000200000201'#10),
+    (Op: 'spawn|posix_spawnp|grep|grep~SigBlk~/proc/self/status||open,' +
+      '1,out,w,644|setsigmask=';
+     Res: 'group0 sid0 exit0'),
+    (Op: 'cat|out';
+     Res: 'SigBlk:'#9'0000000000000000'#10),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~kill -USR1 $$; exit 4|||sets' +
+      'igmask=10';
+     Res: 'group0 sid0 exit4'),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~kill -USR1 $$; exit 4|||sets' +
+      'igmask=12~setsigdef=10';
+     Res: 'group0 sid0 exit-10'),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~|||setsigdef=9,19,13';
+     Res: 'group0 sid0 exit0'),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~|||setsigdef=';
+     Res: 'group0 sid0 exit0'),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~|||scheduler=0,0';
+     Res: 'group0 sid0 exit0'),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~|||scheduler=None,0';
+     Res: 'group0 sid0 exit0'),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~|||scheduler=0,5';
+     Res: 'ERR OSError: [Errno 22] Invalid argument: ''/bin/sh'''),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~|||scheduler=None,3';
+     Res: 'ERR OSError: [Errno 22] Invalid argument: ''/bin/sh'''),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~|||scheduler=77,0';
+     Res: 'ERR OSError: [Errno 22] Invalid argument'),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~|||scheduler=3,0';
+     Res: 'ERR OSError: [Errno 22] Invalid argument'),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~|||scheduler=5,0';
+     Res: 'ERR OSError: [Errno 22] Invalid argument'),
+    (Op: 'spawn|posix_spawn|/bin/sh|sh~-c~|||scheduler=3,1';
+     Res: 'ERR OSError: [Errno 22] Invalid argument'));
   XattrSteps: array[0..38] of TStep = (
     (Op: '';
      Res: ''),
@@ -5547,3 +5754,13 @@ const
      Res: 'ERR OSError: [Errno 9] Bad file descriptor: <fd>'),
     (Op: 'fdelx|!|user.a';
      Res: 'ERR OSError: [Errno 9] Bad file descriptor: <fd>'));
+  cSupportsDirFd =
+      'access,chmod,chown,link,mkdir,mkfifo,mknod,open,readlink,ren' +
+      'ame,rmdir,stat,symlink,unlink,utime';
+  cSupportsEffectiveIds =
+      'access';
+  cSupportsFd =
+      'chdir,chmod,chown,execve,listdir,pathconf,scandir,stat,statv' +
+      'fs,truncate,utime';
+  cSupportsFollowSymlinks =
+      'access,chown,link,stat,utime';
