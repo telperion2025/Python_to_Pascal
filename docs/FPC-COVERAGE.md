@@ -313,6 +313,7 @@ Repo units that are not ports of a stdlib module.
 | PsUtil | usable | port of psutil 7.2.2: processes, processors, memory, disks, network, sensors and users on Linux and Windows |
 | PdfWriter | usable | port of reportlab 5.2.0: makes PDF files, with drawings, fonts, pictures, paragraphs, tables, lists and a table of contents |
 | WordX | usable | port of python-docx 1.2.0: reads, makes and changes Word documents (.docx) with styles, tables, pictures, sections, headers and comments |
+| WebSockets | usable | port of websockets 17.4: WebSocket clients and servers with threads, TLS, compression, proxies and reconnecting |
 | SerialPort | usable | serial ports in the shape of pySerial 3.5, with the list of ports, socket:// and loop:// |
 | Firmata | usable | the pins of an Arduino with StandardFirmata, after pyFirmata |
 | MicroPython | usable | Python code run on ESP32, Pico, micro:bit and STM32, and files copied there, after mpremote |

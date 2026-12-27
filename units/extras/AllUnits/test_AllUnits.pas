@@ -80,7 +80,8 @@ uses
   DateUtilX, DateUtilTz, DateParser, RRule, ICalTz, PsUtil, PsTypes,
   PsLinux, PsWindows, PdfBasics, PdfColors, PdfObjects, PdfFonts,
   PdfPictures, PdfPageSizes, PdfCanvas, PdfStyles, PdfLayout, PdfParagraphs,
-  PdfTables, PdfContents, WordXml, WordImages, WordPackage, WordX;
+  PdfTables, PdfContents, WordXml, WordImages, WordPackage, WordX, WsCommon,
+  WsDeflate, WsProtocol, WebSockets;
 
 var
   PassCount: Integer = 0;

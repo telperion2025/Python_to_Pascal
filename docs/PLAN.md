@@ -1613,6 +1613,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   and changes Word documents (.docx): paragraphs, runs, styles, tables,
   pictures, sections, headers, comments and properties. 411 checks; the
   parts of the saved files are the same as those of python-docx.
+- **WebSockets** (2026-12-27): port of websockets 17.4: WebSocket clients
+  and servers with threads, TLS, compression, proxies, reconnecting and
+  broadcasts, and the protocol without input and output. 7,442 checks;
+  tried in both directions against the Python package.
 - **SerialPort, Firmata, MicroPython, PiRemote, LinuxGpio, Boards**
   (2026-12-27): Arduino, ESP32, micro:bit, Pico, Raspberry Pi and STM32
   controlled from this computer. Boards is the common way, the others are
