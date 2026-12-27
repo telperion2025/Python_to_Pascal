@@ -11,8 +11,8 @@ program test_OsPopen;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  SysUtils, PyTypes, PyErrors, StringX, Locale, PyIO, Os, OsPopen, Shutil, Tempfile,
-  TestKit;
+  SysUtils, PyTypes, PyErrors, StringX, Locale, PyIO, Os, OsPopen, Shutil,
+  Tempfile, TestKit;
 
 {$I os_popen_goldens.inc}
 

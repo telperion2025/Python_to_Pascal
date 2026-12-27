@@ -5,8 +5,8 @@ unit OsPopen;
   encoding of a terminal.
 
   Translated from CPython 3.12.13 Lib/os.py (popen, _wrap_close, fdopen) and
-  Python/fileutils.c (_Py_device_encoding). See NOTICE.md for attribution and the change summary (PSF-2.0; full license
-  text in LICENSE-PSF.txt).
+  Python/fileutils.c (_Py_device_encoding). See NOTICE.md for attribution and
+  the change summary (PSF-2.0; full license text in LICENSE-PSF.txt).
 
   They are apart from the unit Os because they need Subprocess and PyIO, and
   Subprocess needs Os.
