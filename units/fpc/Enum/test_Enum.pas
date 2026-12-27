@@ -3,14 +3,15 @@ program test_Enum;
 { Console test runner for Enum. Expected values from real
   CPython 3.12 enum probed 2026-12-12, plus 1500
   recorded functional-API cases in enum_goldens.inc
-  (src/enum_goldens.py). Exits 0 on success,
+  and 1500 more in enum_steps.inc for the data types, boundaries,
+  operators and checks (src/enum_goldens.py). Exits 0 on success,
   1 on failure. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, PyTypes, Json, Enum;
+  SysUtils, PyTypes, Json, BigNum, StringX, Enum;
 
 var
   PassCount, FailCount: Integer;
@@ -54,6 +55,7 @@ begin
 end;
 
 {$I enum_goldens.inc}
+{$I enum_steps.inc}
 
 function EnSplit(const S: string; Sep: Char): TStringArray;
 var
@@ -116,6 +118,12 @@ begin
     Result := 'KeyError'
   else if E is EEnumTypeError then
     Result := 'TypeError'
+  else if E is EEnumOverflowError then
+    Result := 'OverflowError'
+  else if E is EFormatterValueError then
+    Result := 'ValueError'
+  else if E.ClassType = EEnumError then
+    Result := 'AttributeError'
   else
     Result := E.ClassName;
   Result := Result + ': ' + E.Message;
@@ -239,6 +247,350 @@ begin
     finally
       T.Free;
     end;
+  end;
+end;
+
+{ ---- the second set of goldens ---- }
+
+{ a member by its name, or by its value }
+function StepMember(T: TEnumType; const V: TJsonValue): TEnumMember;
+begin
+  if V.Kind = jkString then
+    Result := T.ByName(V.StringValue)
+  else
+    Result := T.ByValue(V);
+end;
+
+function StepNumbers(T: TEnumType; const Op: string;
+  const Args: TJsonValue): string;
+var
+  A, B: TEnumMember;
+begin
+  A := StepMember(T, Args.Items[1]);
+  if Length(Op) = 2 then
+    case Op[1] of
+      '|': B := A.BitOr(Args.Items[2]);
+      '&': B := A.BitAnd(Args.Items[2]);
+    else
+      B := A.BitXor(Args.Items[2]);
+    end
+  else
+  begin
+    B := StepMember(T, Args.Items[2]);
+    case Op[1] of
+      '|': B := A.BitOr(B);
+      '&': B := A.BitAnd(B);
+    else
+      B := A.BitXor(B);
+    end;
+  end;
+  Result := EnShow(B);
+end;
+
+function RunStep(T: TEnumType; const Step: TJsonValue): string;
+var
+  Op, S: string;
+  Names: TStringArray;
+  Ms: TEnumMemberArray;
+  M: TEnumMember;
+  Checks: array of TEnumCheck;
+  Plain: TJsonValue;
+  I: Integer;
+begin
+  Op := Step.Items[0].StringValue;
+  Result := 'fine';
+  case Op of
+    'list':
+      begin
+        Result := '';
+        Names := T.MemberNames;
+        for I := 0 to High(Names) do
+        begin
+          if I > 0 then
+            Result := Result + ';';
+          Result := Result + EnShow(T.ByName(Names[I]));
+        end;
+        Result := Result + '/';
+        Ms := T.Members;
+        for I := 0 to High(Ms) do
+        begin
+          if I > 0 then
+            Result := Result + ',';
+          Result := Result + Ms[I].Name;
+        end;
+        Result := Result + '/' + IntToStr(T.Count);
+      end;
+    'V':
+      begin
+        M := T.ByValueOrPlain(Step.Items[1], Plain);
+        if M = nil then
+          Result := 'plain ' + StringX.PythonReprOf(Plain)
+        else
+          Result := EnShow(M);
+      end;
+    'in': Result := EnBool(T.ContainsValue(Step.Items[1]));
+    '~': Result := EnShow(StepMember(T, Step.Items[1]).Invert);
+    '~~': Result := EnShow(StepMember(T, Step.Items[1]).Invert.Invert);
+    'len':
+      Result := IntToStr(StepMember(T, Step.Items[1]).BitCount);
+    'bool': Result := EnBool(StepMember(T, Step.Items[1]).Truth);
+    'it': Result := EnParts(T, StepMember(T, Step.Items[1]));
+    'on':
+      begin
+        M := StepMember(T, Step.Items[1]);
+        Result := EnBool(StepMember(T, Step.Items[2]).Contains(M));
+      end;
+    'fmt':
+      Result := StepMember(T, Step.Items[1]).ToFormat(
+        Step.Items[2].StringValue);
+    'global': T.GlobalEnum(Step.Items[1].StringValue,
+        Step.Items[2].BoolValue);
+    'order': T.CheckOrder(Step.Items[1].StringValue);
+    'unique', 'verify':
+      begin
+        if Op = 'unique' then
+          T.CheckUnique
+        else
+        begin
+          Checks := nil;
+          SetLength(Checks, Length(Step.Items[1].Items));
+          for I := 0 to High(Checks) do
+          begin
+            S := Step.Items[1].Items[I].StringValue;
+            Checks[I] := ecUnique;
+            if S = 'CONTINUOUS' then
+              Checks[I] := ecContinuous
+            else if S = 'NAMED_FLAGS' then
+              Checks[I] := ecNamedFlags;
+          end;
+          T.Verify(Checks);
+        end;
+        Result := '<enum ''E''>';
+        if T.IsFlagKind then
+          Result := '<flag ''E''>';
+      end;
+  else
+    Result := StepNumbers(T, Op, Step);
+  end;
+end;
+
+function StepType(const C: TJsonValue): TEnumType;
+var
+  B: TFlagBoundary;
+  D: TEnumDataType;
+  K, S: string;
+begin
+  K := C.Items[0].StringValue;
+  D := edObject;
+  S := C.Items[1].StringValue;
+  if S = 'int' then
+    D := edInt
+  else if S = 'str' then
+    D := edStr
+  else if S = 'float' then
+    D := edFloat;
+  B := fbStrict;
+  if K = 'IntFlag' then
+    B := fbKeep;
+  case C.Items[2].StringValue of
+    'STRICT': B := fbStrict;
+    'CONFORM': B := fbConform;
+    'EJECT': B := fbEject;
+    'KEEP': B := fbKeep;
+  end;
+  if K = 'IntFlag' then
+    Result := TEnumType.Create('E', enkIntFlag, B)
+  else if K = 'IntEnum' then
+    Result := TEnumType.Create('E', enkInt)
+  else if K = 'StrEnum' then
+    Result := TEnumType.Create('E', enkStr)
+  else
+    Result := TEnumType.CreateMixed('E', D, K = 'Flag', B);
+end;
+
+procedure TestSteps;
+var
+  N, I: Integer;
+  C, Defs: TJsonValue;
+  T: TEnumType;
+  Got, Error: string;
+begin
+  for N := 0 to High(EnSteps) do
+  begin
+    C := Json.JsonParse(EnSteps[N]);
+    T := StepType(C);
+    try
+      Defs := C.Items[3];
+      Error := '';
+      try
+        if Defs.Kind = jkString then
+          T.DefineNames(Defs.StringValue, C.Items[4].IntValue)
+        else
+          for I := 0 to High(Defs.Items) do
+            if Length(Defs.Items[I].Items) = 1 then
+              T.DefineAuto(Defs.Items[I].Items[0].StringValue)
+            else
+              T.Define(Defs.Items[I].Items[0].StringValue,
+                Defs.Items[I].Items[1]);
+      except
+        on E: Exception do
+          Error := EnPyExc(E);
+      end;
+      if (Length(C.Items[5].Items) = 0) or (Error <> '') then
+      begin
+        CheckStr(C.Items[6].Items[0].StringValue, Error,
+          Format('step case %d definition', [N]));
+        Continue;
+      end;
+      for I := 0 to High(C.Items[5].Items) do
+      begin
+        try
+          Got := RunStep(T, C.Items[5].Items[I]);
+        except
+          on E: EEnumPlainValue do
+            Got := 'plain ' + StringX.PythonReprOf(E.Value);
+          on E: Exception do
+            Got := EnPyExc(E);
+        end;
+        CheckStr(C.Items[6].Items[I].StringValue, Got,
+          Format('step case %d: %s', [N,
+          Json.JsonDump(C.Items[5].Items[I])]));
+      end;
+    finally
+      T.Free;
+    end;
+  end;
+end;
+
+{ ---- _missing_ and _generate_next_value_ of one's own ---- }
+
+type
+  TOwnEnum = class(TEnumType)
+    Other: TEnumMember;
+    function GenerateNextValue(const MemberName: string;
+      const Start: TJsonValue; Defined: Integer;
+      const LastValues: TEnumValueArray): TJsonValue; override;
+    function Missing(const V: TJsonValue): TEnumMember; override;
+  end;
+
+function TOwnEnum.GenerateNextValue(const MemberName: string;
+  const Start: TJsonValue; Defined: Integer;
+  const LastValues: TEnumValueArray): TJsonValue;
+begin
+  Result := Json.JsonString(MemberName + IntToStr(Start.IntValue) +
+    IntToStr(Defined) + IntToStr(Length(LastValues)));
+end;
+
+function TOwnEnum.Missing(const V: TJsonValue): TEnumMember;
+begin
+  Result := nil;
+  if V.Kind <> jkString then
+    Exit;
+  if V.StringValue = 'first' then
+    Result := ByName('A')
+  else if V.StringValue = 'other' then
+    Result := Other
+  else if V.StringValue = 'error' then
+    raise EEnumKeyError.Create('''z''');
+end;
+
+procedure TestOwn;
+var
+  T: TOwnEnum;
+  I: TEnumType;
+
+  function Try_(const V: string): string;
+  begin
+    try
+      Result := T.ByValue(Json.JsonString(V)).ToRepr;
+    except
+      on E: Exception do
+        Result := EnPyExc(E);
+    end;
+  end;
+
+begin
+  I := TEnumType.Create('I', enkInt);
+  T := TOwnEnum.Create('Z');
+  try
+    I.DefineNames(['A', 'B']);
+    T.Other := I.ByName('A');
+    T.DefineAuto('A');
+    T.DefineAuto('B');
+    CheckStr('A="A100",B="B111"', NamesJoined(T), 'own auto values');
+    CheckStr('<Z.A: ''A100''>', Try_('first'), '_missing_: a member');
+    CheckStr('TypeError: error in Z._missing_: returned <I.A: 1> instead ' +
+      'of None or a valid member', Try_('other'),
+      '_missing_: a member of another enum');
+    CheckStr('KeyError: ''z''', Try_('error'), '_missing_: an error');
+    CheckStr('ValueError: ''q'' is not a valid Z', Try_('q'),
+      '_missing_: None');
+    Check(T.ContainsValue(Json.JsonString('first')), 'in with _missing_');
+    Check(not T.ContainsValue(Json.JsonString('q')), 'not in');
+    Check(T.ByName('B').SortOrder = 1, 'sort order');
+    CheckStr('[2, 8]', StringX.PythonReprOf(Json.JsonArray(
+      Enum.ShowFlagValues(Json.JsonInt(10)))), 'show_flag_values');
+    CheckStr('0b1 011', Enum.EnumBin(BigNum.BigFromInt64(-5)), 'bin');
+    CheckStr('0b0 0000101', Enum.EnumBin(BigNum.BigFromInt64(5), 7),
+      'bin with a width');
+  finally
+    T.Free;
+    I.Free;
+  end;
+end;
+
+{ members of different types with one operator }
+procedure TestTwoTypes;
+var
+  F, G, H, N, P: TEnumType;
+
+  function Pair(A, B: TEnumMember; Op: Char): string;
+  begin
+    try
+      case Op of
+        '|': Result := A.BitOr(B).ToRepr;
+        'i': Result := EnBool(B.Contains(A));
+      else
+        Result := A.BitXor(B).ToRepr;
+      end;
+    except
+      on E: Exception do
+        Result := EnPyExc(E);
+    end;
+  end;
+
+begin
+  F := TEnumType.CreateMixed('F', edInt, True);
+  G := TEnumType.Create('G', enkFlag);
+  H := TEnumType.Create('H', enkIntFlag);
+  N := TEnumType.Create('N', enkInt);
+  P := TEnumType.Create('P');
+  try
+    F.DefineNames('A B C');
+    G.DefineNames('A B C');
+    H.DefineNames('A B C');
+    N.DefineNames('A B C');
+    P.DefineNames('A B C');
+    CheckStr('TypeError: unsupported operand type(s) for |: ''G'' and ''F''',
+      Pair(G.ByName('A'), F.ByName('A'), '|'), 'Flag | int Flag');
+    CheckStr('TypeError: unsupported operand type(s) for |: ''F'' and ''G''',
+      Pair(F.ByName('A'), G.ByName('A'), '|'), 'int Flag | Flag');
+    CheckStr('TypeError: unsupported operand type(s) for ''in'': ''F'' and ' +
+      '''G''', Pair(F.ByName('A'), G.ByName('A'), 'i'), 'in of two types');
+    CheckStr('<H.A|B: 3>', Pair(H.ByName('A'), F.ByName('B'), '|'),
+      'IntFlag | int Flag');
+    CheckStr('<F.B|C: 6>', Pair(F.ByName('B'), H.ByName('C'), '|'),
+      'int Flag | IntFlag');
+    CheckStr('<H.A|B: 3>', Pair(H.ByName('A'), N.ByName('B'), '^'),
+      'IntFlag ^ IntEnum');
+    CheckStr('TypeError: unsupported operand type(s) for ^: ''H'' and ''P''',
+      Pair(H.ByName('A'), P.ByName('B'), '^'), 'IntFlag ^ Enum');
+  finally
+    F.Free;
+    G.Free;
+    H.Free;
+    N.Free;
+    P.Free;
   end;
 end;
 
@@ -388,6 +740,9 @@ begin
   Mixed.Free;
 
   TestGoldens;
+  TestSteps;
+  TestOwn;
+  TestTwoTypes;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

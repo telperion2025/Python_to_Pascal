@@ -840,6 +840,55 @@ begin
   Cell.Free;
 end;
 
+{ longer texts first, then by the text; the amount is no 1 on purpose }
+function ByLength(const A, B: TJsonValue): Integer;
+begin
+  Result := 3 * (Length(B.StringValue) - Length(A.StringValue));
+end;
+
+{ cmp_to_key(), cache_parameters(), and a union and .registry of
+  singledispatch; the answers are those of Python 3.12 }
+procedure TestAdditions;
+var
+  A, B, C: FunctUtils.TCmpKey;
+  Cache: TLRUCacheV;
+  D: TSingleDispatch;
+begin
+  A := FunctUtils.CmpToKey(@ByLength, Json.JsonString('aaa'));
+  B := FunctUtils.CmpToKey(@ByLength, Json.JsonString('b'));
+  C := FunctUtils.CmpToKey(@ByLength, Json.JsonString('ccc'));
+  Check((A < B) and (A <= B) and (A <> B) and not (A > B) and
+    not (A >= B) and not (A = B), 'cmp_to_key: smaller');
+  Check((A = C) and (A <= C) and (A >= C) and not (A <> C) and
+    not (A < C) and not (A > C), 'cmp_to_key: equal');
+  Check((B > C) and (B.Compare(C) = 6), 'cmp_to_key: larger');
+  Cache := TLRUCacheV.Create(@LoggingEcho, 5, True);
+  try
+    Check(Json.JsonDump(Cache.CacheParameters) =
+      '{"maxsize": 5, "typed": true}', 'cache_parameters');
+  finally
+    Cache.Free;
+  end;
+  Cache := FunctUtils.CacheV(@LoggingEcho);
+  try
+    Check(Json.JsonDump(Cache.CacheParameters) =
+      '{"maxsize": null, "typed": false}', 'cache_parameters of cache()');
+  finally
+    Cache.Free;
+  end;
+  D := TSingleDispatch.Create('fun', nil);
+  try
+    D.Register(['int', 'str'], @LoggingEcho);
+    D.Register('int', nil);
+    Check(string.Join(' ', D.Registry) = 'object int str', 'registry');
+    Check(D.DispatchFor('str') = TPyCallable(@LoggingEcho),
+      'register a union');
+    Check(D.DispatchFor('bool') = nil, 'bool goes to int');
+  finally
+    D.Free;
+  end;
+end;
+
 begin
   PassCount := 0;
   FailCount := 0;
@@ -968,6 +1017,7 @@ begin
   TestGoldens;
   TestDispatch;
   TestMethods;
+  TestAdditions;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

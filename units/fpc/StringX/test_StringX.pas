@@ -157,6 +157,87 @@ begin
   end;
 end;
 
+{ format() of integers that Int64 cannot hold, from Python 3.12 }
+procedure TestBigFormats;
+const
+  Rows: array[0..14, 0..2] of string = (
+    ('1180591620717411303424',
+    '',
+    '1180591620717411303424'),
+    ('1180591620717411303424',
+    'd',
+    '1180591620717411303424'),
+    ('1180591620717411303424',
+    'x',
+    '400000000000000000'),
+    ('-1180591620717411303424',
+    '#X',
+    '-0X400000000000000000'),
+    ('1180591620717411303424',
+    '_b',
+    '100_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_00' +
+    '00_0000_0000_0000_0000'),
+    ('1180591620717411303424',
+    '+,',
+    '+1,180,591,620,717,411,303,424'),
+    ('-1180591620717411303424',
+    '>40_d',
+    '          -1_180_591_620_717_411_303_424'),
+    ('1180591620717411303424',
+    '.3e',
+    '1.181e+21'),
+    ('1180591620717411303424',
+    '.0f',
+    '1180591620717411303424'),
+    ('-1180591620717411303424',
+    '%',
+    '-118059162071741130342400.000000%'),
+    ('1180591620717411303424',
+    'c',
+    'OverflowError: Python int too large to convert to C long'),
+    ('1180591620717411303424',
+    '.2',
+    'ValueError: Precision not allowed in integer format specifier'),
+    ('1180591620717411303424',
+    's',
+    'ValueError: Unknown format code ''s'' for object of type ''int'''),
+    ('-9223372036854775808',
+    'x',
+    '-8000000000000000'),
+    ('1180591620717411303424',
+    '060,d',
+    '0,000,000,000,000,000,000,000,001,180,591,620,717,411,303,424'));
+var
+  F: TStringFormatter;
+  I: Integer;
+
+  function Try_(const Digits, Spec: string): string;
+  begin
+    try
+      Result := F.FormatField(Json.JsonBigInt(Digits), Spec);
+    except
+      on E: EFormatterOverflowError do
+        Result := 'OverflowError: ' + E.Message;
+      on E: EFormatterValueError do
+        Result := 'ValueError: ' + E.Message;
+    end;
+  end;
+
+begin
+  F := TStringFormatter.Create;
+  try
+    for I := 0 to High(Rows) do
+      CheckStr(Rows[I, 2], Try_(Rows[I, 0], Rows[I, 1]),
+        'format(' + Rows[I, 0] + ', ' + Rows[I, 1] + ')');
+    CheckStr('OverflowError: int too large to convert to float',
+      Try_('1' + StringOfChar('0', 400), '.2f'), 'format: too large');
+    CheckStr('inf%', Try_('1' + StringOfChar('0', 307), '%'),
+      'format: too large for a percentage');
+  finally
+    F.Free;
+  end;
+end;
+
 begin
   PassCount := 0;
   FailCount := 0;
@@ -579,6 +660,7 @@ begin
     ' ' + IntText('-9223372036854775809'), 'int out of range');
 
   TestIdentifiers;
+  TestBigFormats;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

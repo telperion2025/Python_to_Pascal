@@ -1,6 +1,6 @@
 unit IpAddress;
 
-{ IpAddress - Free Pascal port of Python's ipaddress module (subset).
+{ IpAddress - Free Pascal port of Python's ipaddress module.
 
   Translated from CPython Lib/ipaddress.py (3.12 branch,
   SHA 40533a4): IPv4/IPv6 addresses (parsing with CPython's exact
@@ -22,10 +22,14 @@ unit IpAddress;
       NetSubnetsNext, no cap). The same pass added network
       indexing (NetGetItem), address +/- int (IpAddInt/IpSubInt,
       Int64 operands), int() (IpToDecimal), v4/v6_int_to_packed,
-      summarize_address_range and collapse_addresses (networks
-      only: pass an address as its host network).
+      summarize_address_range and collapse_addresses (networks,
+      or networks, addresses and interfaces as TIpMixedKey).
     - get_mixed_type_key gives a TIpMixedKey, for IpMixedCompare and
-      IpMixedSort. An interface is not taken: pass its address.
+      IpMixedSort. An interface goes behind all addresses and
+      networks, as its __lt__ and __gt__ in CPython have it.
+    - A pair (address, mask) is NetFromMask and IfaceFromMask, and an
+      int goes through IpFromDecimal, which takes the digits. hash()
+      and pickling are left to the program.
     - num_addresses returns a decimal string (NetNumAddresses);
       NetNumAddresses64 raises EIpError past UInt64 range.
     - Strings are UTF-8 bytes; IPv6 scope ids are preserved on
@@ -67,9 +71,10 @@ type
   TIpNetworkArray = array of TIpNetwork;
 
   { get_mixed_type_key(): (version, address), or (version, network
-    address, netmask) }
+    address, netmask). An interface is an address with a prefix }
   TIpMixedKey = record
     IsNetwork: Boolean;
+    IsInterface: Boolean;
     Addr: TIpAddress;
     NetMask: TIpAddress;
     PrefixLen: Integer;
@@ -193,6 +198,10 @@ function NetSubnetsNext(var It: TIpSubnetIterator;
 
 { int(address) as a decimal string. }
 function IpToDecimal(const A: TIpAddress): string;
+{ ip_address(int), the int as its decimal digits: IPv4 if it fits. With
+  Version 4 or 6 it is IPv4Address(int) or IPv6Address(int) }
+function IpFromDecimal(const Digits: string;
+  Version: Integer = 0): TIpAddress;
 { address + Delta and address - Delta, raising EAddressValueError
   '<n> (< 0) ...' or '<n> (>= 2**32) ...' as the address class
   constructor does; the scope id is dropped, as in CPython. }
@@ -207,12 +216,17 @@ function SummarizeAddressRange(const First, Last: TIpAddress): TIpNetworkArray;
 { collapse_addresses over networks (pass an address as its /32 or
   /128 host network). }
 function CollapseAddresses(const Nets: array of TIpNetwork): TIpNetworkArray;
+  overload;
+{ the same for networks, addresses and interfaces together }
+function CollapseAddresses(const Items: array of TIpMixedKey):
+  TIpNetworkArray; overload;
 
 { A key for sorting networks and addresses together: IPv4 before IPv6,
   then by the address, where the address itself goes before a network
   that begins with it, and then the larger network first. }
 function GetMixedTypeKey(const A: TIpAddress): TIpMixedKey; overload;
 function GetMixedTypeKey(const N: TIpNetwork): TIpMixedKey; overload;
+function GetMixedTypeKey(const I: TIpInterface): TIpMixedKey; overload;
 { less than 0, 0 or more }
 function IpMixedCompare(const A, B: TIpMixedKey): Integer;
 { sorted(..., key=get_mixed_type_key), which is stable }
@@ -220,7 +234,43 @@ procedure IpMixedSort(var Keys: array of TIpMixedKey);
 { the address or the network of the key }
 function IpMixedToString(const Key: TIpMixedKey): string;
 
+{ format(address, spec): b, x, X and n with # and _, or a spec for the
+  text of the address }
+function IpFormat(const A: TIpAddress; const Spec: string): string;
+function IfaceFormat(const I: TIpInterface; const Spec: string): string;
+{ repr() }
+function IpRepr(const A: TIpAddress): string;
+function NetRepr(const N: TIpNetwork): string;
+function IfaceRepr(const I: TIpInterface): string;
+
+{ network.exploded and network.reverse_pointer }
+function NetExploded(const N: TIpNetwork): string;
+function NetReversePointer(const N: TIpNetwork): string;
+{ network.compare_networks(other): -1, 0 or 1 }
+function NetCompareNetworks(const A, B: TIpNetwork): Integer;
+{ ip_network((address, mask)), the mask as the text after a slash }
+function NetFromMask(const Addr: TIpAddress; const Mask: string;
+  Strict: Boolean = True): TIpNetwork;
+
+{ ip_interface((address, mask)) }
+function IfaceFromMask(const Addr: TIpAddress;
+  const Mask: string): TIpInterface;
+function IfaceNetmask(const I: TIpInterface): TIpAddress;
+function IfaceHostmask(const I: TIpInterface): TIpAddress;
+function IfaceExploded(const I: TIpInterface): string;
+function IfaceReversePointer(const I: TIpInterface): string;
+function IfaceEqual(const A, B: TIpInterface): Boolean;
+{ first the networks, then the addresses }
+function IfaceCompare(const A, B: TIpInterface): Integer;
+{ for IPv6 the whole network has to be so; all other properties are those
+  of the address }
+function IfaceIsUnspecified(const I: TIpInterface): Boolean;
+function IfaceIsLoopback(const I: TIpInterface): Boolean;
+
 implementation
+
+uses
+  Json, BigNum, StringX;
 
 { ---- small helpers ---- }
 
@@ -1041,13 +1091,27 @@ begin
     Result := V6ExplodedPlain(A);
 end;
 
+{ the characters from the last to the first, without the colons }
+function ReverseDigits(const S: string): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := Length(S) downto 1 do
+    if S[I] <> ':' then
+      Result := Result + S[I] + '.';
+  Result := Result + 'ip6.arpa';
+end;
+
 function IpReversePointer(const A: TIpAddress): string;
 var
   V4: TIpAddress;
   S: string;
-  I: Integer;
-  Chars: string;
+  Hi, Lo: UInt64;
 begin
+  { CPython reads the text with the scope id here, and fails }
+  if A.ScopeId <> '' then
+    V6IntFromString(IpToString(A), Hi, Lo);
   if A.Version = 4 then
     { the last number comes first in the DNS }
     Exit(Format('%d.%d.%d.%d.in-addr.arpa', [
@@ -1059,19 +1123,7 @@ begin
   end
   else
     S := V6ExplodedPlain(A);
-  Chars := '';
-  { one digit after the other, from the end }
-  for I := Length(S) downto 1 do
-    if S[I] <> ':' then
-      Chars := Chars + S[I];
-  Result := '';
-  for I := 1 to Length(Chars) do
-  begin
-    if I > 1 then
-      Result := Result + '.';
-    Result := Result + Chars[I];
-  end;
-  Result := Result + '.ip6.arpa';
+  Result := ReverseDigits(S);
 end;
 
 function IpEqual(const A, B: TIpAddress): Boolean;
@@ -2061,13 +2113,9 @@ begin
 end;
 
 function IfaceNetwork(const I: TIpInterface): TIpNetwork;
-var
-  MHi, MLo: UInt64;
 begin
   { the interface keeps its host bits, the network does not }
-  Mask128For(I.Addr.Version, I.PrefixLen, MHi, MLo);
-  Result.Addr := MakeAddr(I.Addr.Version, I.Addr.Hi and MHi, I.Addr.Lo and MLo);
-  Result.PrefixLen := I.PrefixLen;
+  Result := MakeNetworkFromAddr(I.Addr, I.PrefixLen, False);
 end;
 
 function IfaceToString(const I: TIpInterface): string;
@@ -2612,94 +2660,10 @@ begin
   end;
 end;
 
-function CollapseAddresses(const Nets: array of TIpNetwork): TIpNetworkArray;
-var
-  Ips: array of TIpAddress = nil;
-  NetList, Addrs, Part: TIpNetworkArray;
-  I, J, K: Integer;
-  Tmp, First, Last: TIpAddress;
-begin
-  NetList := nil;
-  Addrs := nil;
-  for I := 0 to High(Nets) do
-    { single addresses and networks are kept apart }
-    if Nets[I].PrefixLen = MaxPrefixOf(Nets[I]) then
-    begin
-      if (Length(Ips) > 0) and
-        (Ips[High(Ips)].Version <> Nets[I].Addr.Version) then
-        raise EIpTypeError.Create(Format(
-          '%s and %s are not of the same version',
-          { only the last one is compared, as all others were the same }
-          [IpNetworkToString(Nets[I]), IpToString(Ips[High(Ips)])]));
-      SetLength(Ips, Length(Ips) + 1);
-      Ips[High(Ips)] := MakeAddr(Nets[I].Addr.Version, Nets[I].Addr.Hi,
-        Nets[I].Addr.Lo);
-    end
-    else
-    begin
-      if (Length(NetList) > 0) and
-        (NetList[High(NetList)].Addr.Version <> Nets[I].Addr.Version) then
-        raise EIpTypeError.Create(Format(
-          '%s and %s are not of the same version',
-          [IpNetworkToString(Nets[I]), IpNetworkToString(NetList[High(NetList)])]));
-      AppendNet(NetList, Nets[I]);
-    end;
-  { sorted(set(ips)) }
-  for I := 1 to High(Ips) do
-  begin
-    Tmp := Ips[I];
-    K := I - 1;
-    while (K >= 0) and (IpCompare(Tmp, Ips[K]) < 0) do
-    begin
-      Ips[K + 1] := Ips[K];
-      Dec(K);
-    end;
-    Ips[K + 1] := Tmp;
-  end;
-  J := 0;
-  { drop equal ones, which stand side by side now }
-  for I := 0 to High(Ips) do
-    if (J = 0) or not IpEqual(Ips[I], Ips[J - 1]) then
-    begin
-      Ips[J] := Ips[I];
-      Inc(J);
-    end;
-  SetLength(Ips, J);
-  { _find_address_range + summarize_address_range }
-  if Length(Ips) > 0 then
-  begin
-    First := Ips[0];
-    Last := Ips[0];
-    { one round more, to close the last range }
-    for I := 1 to High(Ips) + 1 do
-      if (I > High(Ips)) or
-        { not the address right after the last one }
-        not (((Last.Lo <> High(UInt64)) and (Ips[I].Hi = Last.Hi) and
-              (Ips[I].Lo = Last.Lo + 1)) or
-             ((Last.Lo = High(UInt64)) and (Ips[I].Lo = 0) and
-              (Last.Hi <> High(UInt64)) and (Ips[I].Hi = Last.Hi + 1))) then
-      begin
-        Part := SummarizeAddressRange(First, Last);
-        for K := 0 to High(Part) do
-          AppendNet(Addrs, Part[K]);
-        if I <= High(Ips) then
-        begin
-          First := Ips[I];
-          Last := Ips[I];
-        end;
-      end
-      else
-        { the range goes on }
-        Last := Ips[I];
-  end;
-  for I := 0 to High(NetList) do
-    AppendNet(Addrs, NetList[I]);
-  Result := CollapseInternal(Addrs);
-end;
-
 function GetMixedTypeKey(const A: TIpAddress): TIpMixedKey;
 begin
   Result.IsNetwork := False;
+  Result.IsInterface := False;
   Result.Addr := A;
   Result.NetMask := A;
   { no mask for an address }
@@ -2709,15 +2673,40 @@ end;
 function GetMixedTypeKey(const N: TIpNetwork): TIpMixedKey;
 begin
   Result.IsNetwork := True;
+  Result.IsInterface := False;
   Result.Addr := N.Addr;
   Result.NetMask := NetNetmask(N);
   Result.PrefixLen := N.PrefixLen;
+end;
+
+function GetMixedTypeKey(const I: TIpInterface): TIpMixedKey;
+begin
+  Result.IsNetwork := False;
+  Result.IsInterface := True;
+  Result.Addr := I.Addr;
+  Result.NetMask := NetNetmask(IfaceNetwork(I));
+  Result.PrefixLen := I.PrefixLen;
+end;
+
+{ the interface of a key }
+function KeyInterface(const Key: TIpMixedKey): TIpInterface;
+begin
+  Result.Addr := Key.Addr;
+  Result.PrefixLen := Key.PrefixLen;
 end;
 
 function IpMixedCompare(const A, B: TIpMixedKey): Integer;
 begin
   { IPv4 before IPv6 }
   Result := A.Addr.Version - B.Addr.Version;
+  if (Result = 0) and (A.IsInterface or B.IsInterface) then
+  begin
+    { everything else goes before an interface }
+    Result := Ord(A.IsInterface) - Ord(B.IsInterface);
+    if Result = 0 then
+      Result := IfaceCompare(KeyInterface(A), KeyInterface(B));
+    Exit;
+  end;
   if Result = 0 then
     Result := IpCompare(A.Addr, B.Addr);
   if Result <> 0 then
@@ -2750,11 +2739,390 @@ function IpMixedToString(const Key: TIpMixedKey): string;
 var
   N: TIpNetwork;
 begin
-  if not Key.IsNetwork then
+  if not (Key.IsNetwork or Key.IsInterface) then
     Exit(IpToString(Key.Addr));
   N.Addr := Key.Addr;
   N.PrefixLen := Key.PrefixLen;
   Result := IpNetworkToString(N);
+end;
+
+function CollapseAddresses(const Items: array of TIpMixedKey):
+  TIpNetworkArray;
+var
+  Ips: array of TIpMixedKey = nil;
+  NetList, Addrs, Part: TIpNetworkArray;
+  I, J, K: Integer;
+  Tmp: TIpMixedKey;
+  First, Last, Next: TIpAddress;
+begin
+  NetList := nil;
+  Addrs := nil;
+  for I := 0 to High(Items) do
+    { single addresses and networks are kept apart }
+    if (not Items[I].IsNetwork) or
+      (Items[I].PrefixLen = MaxPrefixOfVersion(Items[I].Addr.Version)) then
+    begin
+      if (Length(Ips) > 0) and
+        (Ips[High(Ips)].Addr.Version <> Items[I].Addr.Version) then
+        raise EIpTypeError.Create(Format(
+          '%s and %s are not of the same version',
+          { only the last one is compared, as all others were the same }
+          [IpMixedToString(Items[I]), IpMixedToString(Ips[High(Ips)])]));
+      SetLength(Ips, Length(Ips) + 1);
+      Ips[High(Ips)] := Items[I];
+      if Items[I].IsNetwork then
+        Ips[High(Ips)] := GetMixedTypeKey(MakeAddr(Items[I].Addr.Version,
+          Items[I].Addr.Hi, Items[I].Addr.Lo));
+    end
+    else
+    begin
+      if (Length(NetList) > 0) and
+        (NetList[High(NetList)].Addr.Version <>
+        Items[I].Addr.Version) then
+        raise EIpTypeError.Create(Format(
+          '%s and %s are not of the same version',
+          [IpMixedToString(Items[I]),
+          IpNetworkToString(NetList[High(NetList)])]));
+      SetLength(NetList, Length(NetList) + 1);
+      NetList[High(NetList)].Addr := Items[I].Addr;
+      NetList[High(NetList)].PrefixLen := Items[I].PrefixLen;
+    end;
+  { sorted(set(ips)) }
+  for I := 1 to High(Ips) do
+  begin
+    Tmp := Ips[I];
+    K := I - 1;
+    while (K >= 0) and (IpMixedCompare(Tmp, Ips[K]) < 0) do
+    begin
+      Ips[K + 1] := Ips[K];
+      Dec(K);
+    end;
+    Ips[K + 1] := Tmp;
+  end;
+  J := 0;
+  { drop equal ones, which stand side by side now }
+  for I := 0 to High(Ips) do
+    if (J = 0) or (IpMixedCompare(Ips[I], Ips[J - 1]) <> 0) then
+    begin
+      Ips[J] := Ips[I];
+      Inc(J);
+    end;
+  SetLength(Ips, J);
+  { _find_address_range + summarize_address_range }
+  if Length(Ips) > 0 then
+  begin
+    First := Ips[0].Addr;
+    Last := First;
+    { one round more, to close the last range }
+    for I := 1 to High(Ips) + 1 do
+    begin
+      if I <= High(Ips) then
+      begin
+        Next := Ips[I].Addr;
+        { the address right after the last one: the range goes on }
+        if ((Last.Lo <> High(UInt64)) and (Next.Hi = Last.Hi) and
+          (Next.Lo = Last.Lo + 1)) or
+          ((Last.Lo = High(UInt64)) and (Next.Lo = 0) and
+          (Last.Hi <> High(UInt64)) and (Next.Hi = Last.Hi + 1)) then
+        begin
+          Last := Next;
+          Continue;
+        end;
+      end;
+      Part := SummarizeAddressRange(First, Last);
+      for K := 0 to High(Part) do
+        AppendNet(Addrs, Part[K]);
+      if I <= High(Ips) then
+      begin
+        First := Next;
+        Last := Next;
+      end;
+    end;
+  end;
+  for I := 0 to High(NetList) do
+    AppendNet(Addrs, NetList[I]);
+  Result := CollapseInternal(Addrs);
+end;
+
+function CollapseAddresses(const Nets: array of TIpNetwork): TIpNetworkArray;
+var
+  Items: array of TIpMixedKey;
+  I: Integer;
+begin
+  Items := nil;
+  SetLength(Items, Length(Nets));
+  for I := 0 to High(Nets) do
+    Items[I] := GetMixedTypeKey(Nets[I]);
+  Result := CollapseAddresses(Items);
+end;
+
+{ the lowest 64 bits of a number that is not negative }
+function LowLimbs(const B: TBigNum): UInt64;
+begin
+  Result := 0;
+  if Length(B.Limbs) > 0 then
+    Result := B.Limbs[0];
+  if Length(B.Limbs) > 1 then
+    Result := Result or (UInt64(B.Limbs[1]) shl 32);
+end;
+
+function IpFromDecimal(const Digits: string;
+  Version: Integer): TIpAddress;
+var
+  B, High64: TBigNum;
+  Bits: Integer;
+begin
+  B := BigNum.BigFromString(Digits);
+  Bits := 128;
+  if (Version = 4) or ((Version = 0) and (BigNum.BigSign(B) >= 0) and
+    (BigNum.BigBitLength(B) <= 32)) then
+    Bits := 32;
+  if (BigNum.BigSign(B) < 0) or (BigNum.BigBitLength(B) > Bits) then
+  begin
+    { ip_address() tries both classes and has a message of its own }
+    if Version = 0 then
+      raise EIpError.Create(BigNum.BigToString(B) +
+        ' does not appear to be an IPv4 or IPv6 address');
+    if BigNum.BigSign(B) < 0 then
+      raise EAddressValueError.Create(Format('%s (< 0) is not permitted ' +
+        'as an IPv%d address', [BigNum.BigToString(B), Version]));
+    raise EAddressValueError.Create(Format('%s (>= 2**%d) is not ' +
+      'permitted as an IPv%d address',
+      [BigNum.BigToString(B), Bits, Version]));
+  end;
+  High64 := BigNum.BigShr(B, 64);
+  B := BigNum.BigSub(B, BigNum.BigShl(High64, 64));
+  Result := MakeAddr(4 + 2 * Ord(Bits = 128), LowLimbs(High64),
+    LowLimbs(B));
+end;
+
+{ the address as an int in the bases 2 and 16 }
+function FormatNumber(const A: TIpAddress; const Spec: string;
+  out Text: string): Boolean;
+var
+  I, Bits, Step, Digit: Integer;
+  Base: Char;
+  Alt, Group: Boolean;
+  Part: string;
+begin
+  { (#?)(_?)([xbnX]) }
+  I := 1;
+  Alt := Copy(Spec, I, 1) = '#';
+  Inc(I, Ord(Alt));
+  Group := Copy(Spec, I, 1) = '_';
+  Inc(I, Ord(Group));
+  Result := (I = Length(Spec)) and (Spec[I] in ['x', 'b', 'n', 'X']);
+  Text := '';
+  if not Result then
+    Exit;
+  Base := Spec[I];
+  { binary is usual for IPv4 and hex for IPv6 }
+  if Base = 'n' then
+    if A.Version = 4 then
+      Base := 'b'
+    else
+      Base := 'x';
+  Bits := MaxPrefixOfVersion(A.Version);
+  Step := 4;
+  if Base = 'b' then
+    Step := 1;
+  for I := 0 to Bits div Step - 1 do
+  begin
+    { an underscore after each four digits, counted from the right }
+    if Group and (I > 0) and (I mod 4 = 0) then
+      Text := '_' + Text;
+    Digit := ExtractBits(A.Hi, A.Lo, I * Step, Step);
+    Part := IntToHex(Digit, 1);
+    if Base = 'x' then
+      Part := LowerCase(Part);
+    Text := Part + Text;
+  end;
+  if Alt then
+    Text := '0' + Base + Text;
+end;
+
+{ Text is the str() of the object, and Name its class }
+function FormatAny(const A: TIpAddress; const Text, Name,
+  Spec: string): string;
+var
+  F: TStringFormatter;
+begin
+  if Spec = '' then
+    Exit(Text);
+  if Spec[Length(Spec)] = 's' then
+  begin
+    F := TStringFormatter.Create;
+    try
+      try
+        Exit(F.FormatField(Json.JsonString(Text), Spec));
+      except
+        { the ValueError of this unit }
+        on E: EFormatterValueError do
+          raise EIpError.Create(E.Message);
+      end;
+    finally
+      F.Free;
+    end;
+  end;
+  if not FormatNumber(A, Spec, Result) then
+    raise EIpTypeError.Create('unsupported format string passed to ' +
+      Name + '.__format__');
+end;
+
+function IpFormat(const A: TIpAddress; const Spec: string): string;
+begin
+  Result := FormatAny(A, IpToString(A),
+    Format('IPv%dAddress', [A.Version]), Spec);
+end;
+
+function IfaceFormat(const I: TIpInterface; const Spec: string): string;
+begin
+  Result := FormatAny(I.Addr, IfaceToString(I),
+    Format('IPv%dInterface', [I.Addr.Version]), Spec);
+end;
+
+function IpRepr(const A: TIpAddress): string;
+begin
+  Result := Format('IPv%dAddress(%s)', [A.Version,
+    ReprStr(IpToString(A))]);
+end;
+
+function NetRepr(const N: TIpNetwork): string;
+begin
+  Result := Format('IPv%dNetwork(%s)', [N.Addr.Version,
+    ReprStr(IpNetworkToString(N))]);
+end;
+
+function IfaceRepr(const I: TIpInterface): string;
+begin
+  Result := Format('IPv%dInterface(%s)', [I.Addr.Version,
+    ReprStr(IfaceToString(I))]);
+end;
+
+function NetExploded(const N: TIpNetwork): string;
+var
+  Hi, Lo: UInt64;
+begin
+  if N.Addr.Version = 4 then
+    Exit(IpNetworkToString(N));
+  { CPython reads the text again, which fails with a scope id }
+  if N.Addr.ScopeId <> '' then
+    V6IntFromString(IpToString(N.Addr), Hi, Lo);
+  { without the dots of a mapped IPv4 address, unlike IpExploded }
+  Result := Format('%s/%d', [V6ExplodedPlain(N.Addr), N.PrefixLen]);
+end;
+
+{ str(self).split('.') from the last to the first, with the prefix where
+  it stands }
+function ReverseParts(const S: string): string;
+var
+  Parts: TStringArray;
+  I: Integer;
+begin
+  Parts := SplitChar(S, '.');
+  Result := '';
+  for I := High(Parts) downto 0 do
+    Result := Result + Parts[I] + '.';
+  Result := Result + 'in-addr.arpa';
+end;
+
+function NetReversePointer(const N: TIpNetwork): string;
+begin
+  if N.Addr.Version = 4 then
+    Result := ReverseParts(IpNetworkToString(N))
+  else
+    Result := ReverseDigits(NetExploded(N));
+end;
+
+function NetCompareNetworks(const A, B: TIpNetwork): Integer;
+begin
+  if A.Addr.Version <> B.Addr.Version then
+    raise EIpTypeError.Create(Format('%s and %s are not of the same type',
+      [IpNetworkToString(A), IpNetworkToString(B)]));
+  Result := NetCompare(A, B);
+end;
+
+function NetFromMask(const Addr: TIpAddress; const Mask: string;
+  Strict: Boolean): TIpNetwork;
+begin
+  if Addr.Version = 4 then
+    Result := MakeNetworkFromAddr(Addr, NetMaskPrefixV4(Mask, True), Strict)
+  else
+    Result := MakeNetworkFromAddr(Addr, NetMaskPrefixV6(Mask, True),
+      Strict);
+end;
+
+function IfaceFromMask(const Addr: TIpAddress;
+  const Mask: string): TIpInterface;
+begin
+  Result.Addr := Addr;
+  Result.PrefixLen := NetFromMask(Addr, Mask, False).PrefixLen;
+end;
+
+function IfaceNetmask(const I: TIpInterface): TIpAddress;
+begin
+  Result := NetNetmask(IfaceNetwork(I));
+end;
+
+function IfaceHostmask(const I: TIpInterface): TIpAddress;
+begin
+  Result := NetHostmask(IfaceNetwork(I));
+end;
+
+function IfaceExploded(const I: TIpInterface): string;
+var
+  V4: TIpAddress;
+begin
+  if I.Addr.Version = 4 then
+    Exit(IfaceToString(I));
+  { a mapped IPv4 address loses the prefix in CPython }
+  if Ipv4MappedAddr(I.Addr, V4) then
+    Exit(Copy(V6ExplodedPlain(I.Addr), 1, 30) + IpToString(V4));
+  Result := Format('%s/%d', [V6ExplodedPlain(I.Addr), I.PrefixLen]);
+end;
+
+function IfaceReversePointer(const I: TIpInterface): string;
+var
+  V4: TIpAddress;
+begin
+  if I.Addr.Version = 4 then
+    Exit(ReverseParts(IfaceToString(I)));
+  { the prefix belongs to the text that is turned round, but for a mapped
+    IPv4 address }
+  if Ipv4MappedAddr(I.Addr, V4) then
+    Result := IpReversePointer(IfaceIp(I))
+  else
+    Result := ReverseDigits(IfaceExploded(I));
+end;
+
+function IfaceEqual(const A, B: TIpInterface): Boolean;
+begin
+  Result := IpEqual(A.Addr, B.Addr) and (A.PrefixLen = B.PrefixLen);
+end;
+
+function IfaceCompare(const A, B: TIpInterface): Integer;
+begin
+  if A.Addr.Version <> B.Addr.Version then
+    raise EIpTypeError.Create(Format(
+      '%s and %s are not of the same version',
+      [IfaceToString(A), IfaceToString(B)]));
+  Result := NetCompare(IfaceNetwork(A), IfaceNetwork(B));
+  if Result = 0 then
+    Result := IpCompare(A.Addr, B.Addr);
+end;
+
+function IfaceIsUnspecified(const I: TIpInterface): Boolean;
+begin
+  { CPython compares an IPv4 interface with the address 0.0.0.0, which is
+    never equal to it }
+  Result := (I.Addr.Version = 6) and (I.Addr.Hi = 0) and
+    (I.Addr.Lo = 0) and NetIsUnspecified(IfaceNetwork(I));
+end;
+
+function IfaceIsLoopback(const I: TIpInterface): Boolean;
+begin
+  Result := IpIsLoopback(I.Addr) and ((I.Addr.Version = 4) or
+    NetIsLoopback(IfaceNetwork(I)));
 end;
 
 end.
