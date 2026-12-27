@@ -107,8 +107,12 @@ const
   PyCF_ONLY_AST = $0400;
   PyCF_ALLOW_INCOMPLETE_INPUT = $4000;
 
+{ ast.parse. A SyntaxWarning of the parser goes to Warnings.WarnExplicit
+  for the file Filename; where a filter makes it an error, it is raised as
+  an ESyntaxError. }
 function AstParse(const Source: string;
-  const Mode: string = 'exec'; Flags: Integer = 0): TJsonValue;
+  const Mode: string = 'exec'; Flags: Integer = 0;
+  const Filename: string = '<unknown>'): TJsonValue;
 function AstDump(const Node: TJsonValue): string;
 function AstDumpOpts(const Node: TJsonValue;
   AnnotateFields: Boolean;
@@ -183,6 +187,8 @@ function AstGetSourceSegment(const Source: string;
   hash, which is not modelled). }
 function AstLiteralEval(const Source: string): TJsonValue; overload;
 function AstLiteralEvalNode(const Node: TJsonValue): TJsonValue;
+{ the value of a Constant node }
+function AstConstantValue(const Node: TJsonValue): TJsonValue;
 function AstLiteralRepr(const V: TJsonValue;
   SortSets: Boolean = False): string;
 
@@ -218,7 +224,7 @@ type
 implementation
 
 uses
-  Math, StringX, ReTables;
+  Math, StringX, ReTables, Warnings;
 
 { the table of node types with their fields, made from Python's own }
 {$I ast_fields.inc}
@@ -334,11 +340,22 @@ begin
     end;
 end;
 
+function HasNodeKey(const E: TJsonValue; const K: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  if E.Kind = jkObject then
+    for I := 0 to High(E.Keys) do
+      if E.Keys[I] = K then
+        Exit(True);
+end;
+
 function NodeTypeOf(const V: TJsonValue): string;
 begin
   Result := '';
   { every node is a JSON object with its type under "_node" }
-  if V.Kind = jkObject then
+  if (V.Kind = jkObject) and HasNodeKey(V, '_node') then
     Result := JsonGet(V, '_node').StringValue;
 end;
 
@@ -810,6 +827,7 @@ type
     Text: string;   { op/name text, number raw, string content }
     Prefix: string; { string token prefix letters (lowercase) }
     QuoteLen: Integer; { string token quote length 1 or 3 }
+    Quote: Char; { its quote character }
     Line: Integer;
     Col: Integer;
     EndLine: Integer;
@@ -821,6 +839,35 @@ type
   end;
 
   TTokenArray = array of TToken;
+
+  { a SyntaxWarning of the tokenizer or of the string decoder }
+  TParseWarning = record
+    { where the parser comes across it, for the order of the warnings: a
+      line, a column of bytes and a place within the token }
+    KeyLine, KeyCol, KeySub: Integer;
+    Msg: string;
+    Line: Integer;
+    { the SyntaxError that it becomes under an "error" filter: byte columns
+      from 1 }
+    Offset, EndOffset: Integer;
+    { it comes from the tokenizer, and from the middle of an f-string }
+    Token, InFString: Boolean;
+  end;
+  TParseWarningArray = array of TParseWarning;
+
+  TParseWarnings = class
+  private
+    FItems: TParseWarningArray;
+  public
+    { does nothing when the same warning is there: a rule that the parser
+      tries again reads the string again }
+    procedure Add(const W: TParseWarning);
+    { gives those of the tokens up to a line and a column, in order, and
+      behind them, if Rest is set, those of the tokenizer. With LexError an
+      error of the tokenizer follows, which goes before one of the parser. }
+    procedure Emit(const Filename: string; const Lines: TStringArray;
+      MaxLine, MaxCol: Integer; Rest, LexError: Boolean);
+  end;
 
   TLexer = class
   private
@@ -850,11 +897,19 @@ type
     { the indentation levels still open at the end (tok->indent), when
       the source does not end with a newline outside exec mode }
     EofIndents: Integer;
+    { gets the warnings }
+    FWarnings: TParseWarnings;
+    { where the tokenizer's buffer starts: the first line of the token, or
+      of the lines that a backslash joins }
+    FBufStart: Integer;
+    { the f-strings that Pos is in }
+    FStrDepth: Integer;
     function ColAt(P: Integer): Integer;
     function Cur: Char;
     function Peek(Off: Integer): Char;
     function AtEof: Boolean;
     procedure AdvanceLine;
+    procedure LineContError;
     procedure AddTok(AKind: TTokKind;
       const AText: string;
       SLine, SCol, ELine, ECol: Integer);
@@ -875,9 +930,10 @@ type
     procedure FStrNestedString(var Content: string;
       OuterQuote: Char; OuterTriple: Boolean);
     procedure FStrScanField(var Content: string; Quote: Char;
-      Triple: Boolean; StartLine, StartCol: Integer);
+      Triple, Raw: Boolean; StartLine, StartCol: Integer);
     procedure FStrScanBody(var Content: string; Quote: Char;
-      Triple: Boolean; StartLine, StartCol: Integer);
+      Triple, Raw: Boolean; StartLine, StartCol: Integer);
+    procedure WarnBrace;
     procedure ScanString(const Prefix: string;
       StartPos: Integer);
     procedure ScanNumber;
@@ -890,6 +946,121 @@ type
     function SourceLines: TStringArray;
   end;
 
+function HasPrefixChar(const Prefix: string;
+  C: Char): Boolean;
+var
+  I: Integer;
+  LC: Char;
+begin
+  Result := False;
+  for I := 1 to Length(Prefix) do
+  begin
+    { the prefix may be in either case }
+    LC := Prefix[I];
+    if (LC >= 'A') and (LC <= 'Z') then
+      LC := Chr(Ord(LC) + 32);
+    if LC = C then
+      Exit(True);
+  end;
+end;
+
+{ ---- warnings ---- }
+
+procedure TParseWarnings.Add(const W: TParseWarning);
+var
+  I: Integer;
+begin
+  for I := 0 to High(FItems) do
+    if (FItems[I].KeyLine = W.KeyLine) and (FItems[I].KeyCol = W.KeyCol) and
+      (FItems[I].KeySub = W.KeySub) and (FItems[I].Msg = W.Msg) then
+      Exit;
+  { they come nearly in order }
+  I := Length(FItems);
+  while (I > 0) and ((FItems[I - 1].KeyLine > W.KeyLine) or
+    ((FItems[I - 1].KeyLine = W.KeyLine) and
+    ((FItems[I - 1].KeyCol > W.KeyCol) or
+    ((FItems[I - 1].KeyCol = W.KeyCol) and
+    (FItems[I - 1].KeySub > W.KeySub))))) do
+    Dec(I);
+  Insert(W, FItems, I);
+end;
+
+{ _PyPegen_byte_offset_to_character_offset, for an offset from 1 in a line
+  that has its newline; one behind the end counts to the null byte }
+function CharOffset(const Lines: TStringArray; Line, Offset: Integer): Integer;
+var
+  I: Integer;
+  S: string;
+begin
+  if (Line < 1) or (Line > Length(Lines)) then
+    Exit(Offset);
+  S := Lines[Line - 1];
+  Result := 0;
+  for I := 1 to Math.Min(Offset, Length(S) + 2) do
+    if (I > Length(S)) or ((Byte(S[I]) and $C0) <> $80) then
+      Inc(Result);
+end;
+
+procedure TParseWarnings.Emit(const Filename: string;
+  const Lines: TStringArray; MaxLine, MaxCol: Integer;
+  Rest, LexError: Boolean);
+var
+  W: TParseWarning;
+  E, Keep: ESyntaxError;
+  Behind: Boolean;
+begin
+  E := nil;
+  Behind := False;
+  try
+    for W in FItems do
+    begin
+      if (W.KeyLine > MaxLine) or
+        ((W.KeyLine = MaxLine) and (W.KeyCol > MaxCol)) then
+        Behind := True;
+      { after an error only the tokenizer goes on, to look for errors of its
+        own (_PyPegen_tokenize_full_source_to_check_for_errors) }
+      if (Behind or (E <> nil)) and not (W.Token and (Rest or (E <> nil)))
+        then
+        Continue;
+      Keep := E;
+      try
+        Warnings.WarnExplicit(W.Msg, ESyntaxWarning, Filename, W.Line, '');
+      except
+        on ESyntaxWarning do
+        begin
+          { a SyntaxError gives a more accurate report }
+          E := ESyntaxError.Create(W.Msg);
+          E.Msg := W.Msg;
+          E.Lineno := W.Line;
+          E.Offset := CharOffset(Lines, W.Line, W.Offset);
+          E.EndLineno := W.Line;
+          E.EndOffset := CharOffset(Lines, W.Line, W.EndOffset);
+          if (W.Line >= 1) and (W.Line <= Length(Lines)) then
+            E.SourceText := Lines[W.Line - 1] + #10;
+        end;
+      end;
+      if (E = Keep) or not W.Token then
+        Continue;
+      if W.InFString and (Behind or (Keep <> nil)) then
+      begin
+        E.Free;
+        E := Keep;
+      end
+      else
+        Keep.Free;
+      LexError := False;
+      Break;
+    end;
+  except
+    E.Free;
+    raise;
+  end;
+  if (E <> nil) and LexError then
+    FreeAndNil(E);
+  if E <> nil then
+    raise E;
+end;
+
 constructor TLexer.Create(const Source: string; AExecInput: Boolean);
 var
   I: Integer;
@@ -901,6 +1072,9 @@ begin
   Src := '';
   CurLine := '';
   Lines := nil;
+  FWarnings := nil;
+  FBufStart := 1;
+  FStrDepth := 0;
   I := 1;
   while I <= Length(Source) do
   begin
@@ -1000,6 +1174,17 @@ begin
   Result := Pos > Length(Src);
 end;
 
+procedure TLexer.LineContError;
+begin
+  { E_LINECONT: the column is where the tokenizer stands in its buffer, less
+    one; at the end of the source it stands on the backslash's end }
+  if Pos + 1 > Length(Src) then
+    LexError('unexpected character after line continuation character',
+      Line, CharOffset(Lines, Line, Pos - FBufStart + 1) - 1);
+  LexError('unexpected character after line continuation character',
+    Line, CharOffset(Lines, Line, Pos - FBufStart + 2) - 1);
+end;
+
 procedure TLexer.AdvanceLine;
 begin
   { Pos is on the newline: step past it and note where the new line starts }
@@ -1020,6 +1205,7 @@ begin
   Toks[High(Toks)].Kind := AKind;
   Toks[High(Toks)].Text := AText;
   Toks[High(Toks)].Prefix := '';
+  Toks[High(Toks)].Quote := #0;
   Toks[High(Toks)].QuoteLen := 1;
   { the start is inclusive, the end is the column after the last character }
   Toks[High(Toks)].Line := SLine;
@@ -1182,6 +1368,7 @@ begin
       Inc(Pos);
     if Pos <= Length(Src) then
       AdvanceLine;
+    FBufStart := LineStart;
     Exit;
   end;
   if Col = Indents[High(Indents)] then
@@ -1318,12 +1505,13 @@ procedure TLexer.FStrNestedString(var Content: string;
   OuterQuote: Char; OuterTriple: Boolean);
 var
   Q: Char;
-  Tri, NestF: Boolean;
+  Tri, NestF, NestRaw: Boolean;
   K, SL, SC: Integer;
 begin
   Q := Cur;
   Tri := (Peek(1) = Q) and (Peek(2) = Q);
   NestF := False;
+  NestRaw := False;
   { the letters just copied are the prefix; an "f" among them makes this an
     f-string too }
   K := Length(Content);
@@ -1331,6 +1519,8 @@ begin
   begin
     if Content[K] in ['f', 'F'] then
       NestF := True;
+    if Content[K] in ['r', 'R'] then
+      NestRaw := True;
     Dec(K);
   end;
   { where the string starts, for the errors below }
@@ -1349,7 +1539,7 @@ begin
   { an f-string inside the field has fields of its own }
   if NestF then
   begin
-    FStrScanBody(Content, Q, Tri, SL, SC);
+    FStrScanBody(Content, Q, Tri, NestRaw, SL, SC);
     if Tri then
       Content := Content + Q + Q + Q
     else
@@ -1421,7 +1611,7 @@ end;
   including the matching closing brace (or stops at the enclosing closing
   quote, leaving the parser to report the bad field) }
 procedure TLexer.FStrScanField(var Content: string; Quote: Char;
-  Triple: Boolean; StartLine, StartCol: Integer);
+  Triple, Raw: Boolean; StartLine, StartCol: Integer);
 var
   StCh: string;
   StLine, StCol: array of Integer;
@@ -1488,17 +1678,10 @@ begin
         Exit;
       if Cur = '{' then
       begin
-        { two braces stand for one brace as text }
-        if Peek(1) = '{' then
-        begin
-          Content := Content + '{{';
-          Inc(Pos, 2);
-          Continue;
-        end;
         Content := Content + Cur;
         Inc(Pos);
         { a field inside the specification }
-        FStrScanField(Content, Quote, Triple, StartLine, StartCol);
+        FStrScanField(Content, Quote, Triple, Raw, StartLine, StartCol);
         Continue;
       end;
       if Cur = '}' then
@@ -1538,7 +1721,12 @@ begin
       if Cur = '\' then
       begin
         Inc(Pos);
-        if (not AtEof) and (not FStrAtClose(Quote, Triple)) then
+        if (not AtEof) and (Cur in ['{', '}']) then
+        begin
+          if not Raw then
+            WarnBrace;
+        end
+        else if (not AtEof) and (not FStrAtClose(Quote, Triple)) then
         begin
           Content := Content + Cur;
           if Cur = #10 then
@@ -1562,6 +1750,16 @@ begin
     begin
       Content := Content + Cur;
       AdvanceLine;
+      FBufStart := LineStart;
+      Continue;
+    end;
+    if Cur = '\' then
+    begin
+      { a line continuation }
+      if Peek(1) <> #10 then
+        LineContError;
+      Content := Content + Cur;
+      Inc(Pos);
       Continue;
     end;
     { brackets must match before the field can end }
@@ -1593,11 +1791,32 @@ begin
   end;
 end;
 
+{ a backslash before the brace at Pos: warn_invalid_escape_sequence }
+procedure TLexer.WarnBrace;
+var
+  W: TParseWarning;
+begin
+  if FWarnings = nil then
+    Exit;
+  W.KeyLine := Line;
+  W.KeyCol := ColAt(Pos);
+  W.KeySub := 0;
+  W.Msg := Format('invalid escape sequence ''\%s''', [Cur]);
+  W.Line := Line;
+  W.Offset := ColAt(Pos) + 1;
+  W.EndOffset := W.Offset;
+  W.Token := True;
+  W.InFString := True;
+  FWarnings.Add(W);
+end;
+
 { the literal part of an f-string body (Pos after the opening
   quotes); stops at, and consumes, the closing quotes }
 procedure TLexer.FStrScanBody(var Content: string; Quote: Char;
-  Triple: Boolean; StartLine, StartCol: Integer);
+  Triple, Raw: Boolean; StartLine, StartCol: Integer);
 begin
+  { an error leaves it as it is, so that InFString tells of it }
+  Inc(FStrDepth);
   while True do
   begin
     if AtEof then
@@ -1608,6 +1827,7 @@ begin
         Inc(Pos, 3)
       else
         Inc(Pos);
+      Dec(FStrDepth);
       Exit;
     end;
     { only triple quotes may go over several lines }
@@ -1624,7 +1844,13 @@ begin
     begin
       Content := Content + Cur;
       Inc(Pos);
-      if not AtEof then
+      { a brace keeps its meaning after a backslash }
+      if (not AtEof) and (Cur in ['{', '}']) then
+      begin
+        if not Raw then
+          WarnBrace;
+      end
+      else if not AtEof then
       begin
         Content := Content + Cur;
         if Cur = #10 then
@@ -1643,12 +1869,13 @@ begin
         Inc(Pos, 2);
         Continue;
       end;
+      if Cur = '}' then
+        LexError('f-string: single ''}'' is not allowed', Line,
+          CharCol(Pos));
       Content := Content + Cur;
       Inc(Pos);
-      { a single opening brace starts a field; a single closing one is left
-        for the parser to report }
-      if Content[Length(Content)] = '{' then
-        FStrScanField(Content, Quote, Triple, StartLine, StartCol);
+      { a single opening brace starts a field }
+      FStrScanField(Content, Quote, Triple, Raw, StartLine, StartCol);
       Continue;
     end;
     Content := Content + Cur;
@@ -1686,10 +1913,12 @@ begin
     text }
   if IsF then
   begin
-    FStrScanBody(Content, Quote, Triple, StartLine, StartCol);
+    FStrScanBody(Content, Quote, Triple, HasPrefixChar(Prefix, 'r'),
+      StartLine, StartCol);
     AddTok(tkString, Content, StartLine, StartCol,
       Line, ColAt(Pos));
     Toks[High(Toks)].Prefix := Prefix;
+    Toks[High(Toks)].Quote := Quote;
     if Triple then
       Toks[High(Toks)].QuoteLen := 3
     else
@@ -1836,6 +2065,7 @@ begin
   AddTok(tkString, Content, StartLine, StartCol,
     Line, ColAt(Pos));
   Toks[High(Toks)].Prefix := Prefix;
+  Toks[High(Toks)].Quote := Quote;
   if Triple then
     Toks[High(Toks)].QuoteLen := 3
   else
@@ -1848,8 +2078,7 @@ procedure TLexer.ScanNumber;
 { the number part of tok_get in Parser/tokenizer.c, with
   tok_decimal_tail and verify_end_of_number; NextC and Backup stand for
   tok_nextc and tok_backup. A literal followed by a keyword that may
-  follow it ('1if') is let through, as there, without the
-  SyntaxWarning. }
+  follow it ('1if') is let through, with a SyntaxWarning. }
 type
   TNumState = (nsDone, nsFraction, nsAfterFraction, nsExponent,
     nsImaginary);
@@ -1927,6 +2156,7 @@ var
   procedure VerifyEnd(Ch: Char; const Kind: string);
   var
     R: Boolean;
+    W: TParseWarning;
   begin
     { the letter starts a keyword such as "and" or "else", which may follow a
       number }
@@ -1941,7 +2171,23 @@ var
       R := False;
     end;
     if R then
+    begin
+      if FWarnings = nil then
+        Exit;
+      Backup(Ch);
+      W.KeyLine := Line;
+      W.KeyCol := ColAt(Pos);
+      W.KeySub := 0;
+      W.Msg := Format('invalid %s literal', [Kind]);
+      W.Line := Line;
+      W.Offset := ColAt(Pos);
+      W.EndOffset := W.Offset;
+      W.Token := True;
+      W.InFString := False;
+      FWarnings.Add(W);
+      NextC;
       Exit;
+    end;
     { any other letter right after the number is an error }
     if (Byte(Ch) < 128) and IsIdentChar(Ch) then
     begin
@@ -2386,6 +2632,7 @@ begin
         AddNewline;
       CommentCol := -1;
       AdvanceLine;
+      FBufStart := LineStart;
       InContinuation := False;
       Continue;
     end;
@@ -2420,13 +2667,7 @@ begin
       end;
       if (Pos + 1 > Length(Src)) and ExecInput then
         LexError('unexpected EOF while parsing', Line, CharCol(Pos + 1));
-      { E_LINECONT: the column is where the tokenizer stands, less one;
-        at the end of the source it stands on the backslash's end }
-      if Pos + 1 > Length(Src) then
-        LexError('unexpected character after line continuation character',
-          Line, CharCol(Pos));
-      LexError('unexpected character after line continuation character',
-        Line, CharCol(Pos + 1));
+      LineContError;
     end;
     AtLineStart := False;
     { the first character tells the kind of token }
@@ -2455,12 +2696,14 @@ begin
   Result := Lines;
 end;
 
-function LexAll(const Source: string): TTokenArray;
+function LexAll(const Source: string;
+  Found: TParseWarnings): TTokenArray;
 var
   Lx: TLexer;
 begin
   Lx := TLexer.Create(Source);
   try
+    Lx.FWarnings := Found;
     Lx.Run;
     Result := Lx.Tokens;
   finally
@@ -2500,6 +2743,10 @@ type
     FBarry: Boolean; { PyPARSE_BARRY_AS_BDFL }
     FEscBase: Integer; { content index where the escape-decoded
       segment starts (positions in escape errors count from it) }
+    FWarnings: TParseWarnings;
+    { the first invalid escape sequence after FEscBase: the index of the
+      character after the backslash, or 0 }
+    FBadEscape: Integer;
     BCh: TStringArray;
     BLine: array of Integer;
     BCol: array of Integer;
@@ -2536,6 +2783,9 @@ type
       const CKind: string;
       const Tok: TToken): TJsonValue;
     function NumberConstant(const Tok: TToken): TJsonValue;
+    procedure WarnEscape(Found: TParseWarnings;
+      const Content, Quotes: string;
+      TokLine, TokCol, KeyLine, KeyCol, KeySub: Integer);
     function StringConstant(const Tok: TToken): TJsonValue;
     function ParseFString(const Content: string;
       IsRaw: Boolean; const Tok: TToken): TJsonValue;
@@ -2764,6 +3014,13 @@ begin
   Result := MakeSyntaxError(Msg, Tok.Line, CharCol(Tok.Line, Tok.Col));
   Result.EndLineno := Tok.EndLine;
   Result.EndOffset := CharCol(Tok.EndLine, Tok.EndCol) + 1;
+  { an f-string starts with a token of its own, the prefix and the quote }
+  if (Tok.Kind = tkString) and (Pos('f', Tok.Prefix) > 0) and
+    (Msg = 'invalid syntax') then
+  begin
+    Result.EndLineno := Tok.Line;
+    Result.EndOffset := Result.Offset + Length(Tok.Prefix) + Tok.QuoteLen;
+  end;
   if (Tok.Line >= 1) and (Tok.Line <= Length(Lines)) then
     Result.SourceText := Lines[Tok.Line - 1] + #10;
 end;
@@ -3242,6 +3499,8 @@ begin
         Inc(I);
         Inc(Digits);
       end;
+      if (V > 255) and (FBadEscape = 0) then
+        FBadEscape := BsIdx + 1;
       { bytes keep only the low eight bits }
       if IsBytes then
         Result := Chr(V and $FF)
@@ -3329,28 +3588,71 @@ begin
     else
     begin
       { not an escape: the backslash stays, as in Python }
+      if (FBadEscape = 0) and (Byte(C) < 128) then
+        FBadEscape := I;
       Result := '\' + C;
       Inc(I);
     end;
   end;
 end;
 
-function HasPrefixChar(const Prefix: string;
-  C: Char): Boolean;
+{ warn_invalid_escape_sequence of string_parser.c, for the text of Content
+  from FEscBase on. The place is counted as there: from the start of the
+  token, over a text in which a character outside ASCII takes ten places,
+  and with the quotes that the token starts with. }
+procedure TParser.WarnEscape(Found: TParseWarnings;
+  const Content, Quotes: string;
+  TokLine, TokCol, KeyLine, KeyCol, KeySub: Integer);
 var
-  I: Integer;
-  LC: Char;
+  W: TParseWarning;
+  I, Ln, Cl, Slashes: Integer;
 begin
-  Result := False;
-  for I := 1 to Length(Prefix) do
-  begin
-    { the prefix may be in either case }
-    LC := Prefix[I];
-    if (LC >= 'A') and (LC <= 'Z') then
-      LC := Chr(Ord(LC) + 32);
-    if LC = C then
-      Exit(True);
-  end;
+  { what only the invalid_* rules read gives no warnings }
+  if (FBadEscape = 0) or (FWarnings = nil) or (FFrozen > 0) then
+    Exit;
+  if Content[FBadEscape] in ['4'..'7'] then
+    W.Msg := Format('invalid octal escape sequence ''\%s''',
+      [Copy(Content, FBadEscape, 3)])
+  else
+    W.Msg := Format('invalid escape sequence ''\%s''',
+      [Content[FBadEscape]]);
+  Ln := TokLine;
+  Cl := TokCol;
+  for I := FEscBase to FBadEscape - 1 do
+    if Content[I] = #10 then
+    begin
+      Inc(Ln);
+      Cl := 0;
+    end
+    else if Byte(Content[I]) < 128 then
+      Inc(Cl)
+    else if (Byte(Content[I]) and $C0) <> $80 then
+    begin
+      Inc(Cl, 10);
+      { a backslash before it is written as one with five more places }
+      Slashes := 0;
+      while (I - Slashes > FEscBase) and (Content[I - Slashes - 1] = '\') do
+        Inc(Slashes);
+      if Odd(Slashes) then
+        Inc(Cl, 5);
+    end;
+  if Ln = TokLine then
+    for I := 1 to Length(Quotes) do
+    begin
+      if not (Quotes[I] in ['''', '"']) then
+        Break;
+      if Quotes[I] = Quotes[1] then
+        Inc(Cl);
+    end;
+  W.KeyLine := KeyLine;
+  W.KeyCol := KeyCol;
+  W.KeySub := KeySub;
+  W.Line := Ln;
+  W.Offset := Cl;
+  W.EndOffset := Cl + 2;
+  W.Token := False;
+  W.InFString := False;
+  Found.Add(W);
 end;
 
 function CKindOfNode(const V: TJsonValue): string;
@@ -3378,6 +3680,7 @@ begin
   IsU := HasPrefixChar(Tok.Prefix, 'u');
   { positions in escape errors count from here }
   FEscBase := 1;
+  FBadEscape := 0;
   if IsF and (not IsBytes) then
   begin
     Result := ParseFString(Tok.Text, IsRaw, Tok);
@@ -3411,6 +3714,9 @@ begin
         Inc(I);
       end;
     end;
+    { the token starts with its prefix, so no quotes are counted }
+    Self.WarnEscape(FWarnings, Tok.Text, '', Tok.Line, Tok.Col,
+      Tok.EndLine, Tok.EndCol, 0);
     B := nil;
     SetLength(B, Length(OutText));
     for I := 1 to Length(OutText) do
@@ -3440,6 +3746,13 @@ begin
       Inc(I);
     end;
   end;
+  if (FBadEscape > 0) and (Tok.Prefix = '') then
+    Self.WarnEscape(FWarnings, Content,
+      StringOfChar(Tok.Quote, Tok.QuoteLen) + Content,
+      Tok.Line, Tok.Col, Tok.EndLine, Tok.EndCol, 0)
+  else
+    Self.WarnEscape(FWarnings, Content, '', Tok.Line, Tok.Col,
+      Tok.EndLine, Tok.EndCol, 0);
   if IsU then
     Result := ConstNode(JsonString(OutText), 'u', Tok)
   else
@@ -3520,7 +3833,10 @@ var
   ExprNode, SpecNode, SpecValues: TJsonValue;
   SubParser: TParser;
   SubToks: TTokenArray;
-  K: Integer;
+  SubWarnings: TParseWarnings;
+  SubWarning, Moved: TParseWarning;
+  Pending: TParseWarnings;
+  K, ChunkStart, BadEscape: Integer;
   FoundConv, FoundSpec: Boolean;
   ConvChar, Q, NX: Char;
   TrimEnd, ColonIdx, SpecStartInField: Integer;
@@ -3589,6 +3905,33 @@ var
     end;
   end;
 
+  { the tokenizer ends a token at each field and after the first of two
+    braces, and the decoder tells of the first invalid escape of a token }
+  procedure EndChunk(Next: Integer);
+  var
+    Ln, Cl: Integer;
+  begin
+    if BadEscape > 0 then
+    begin
+      FBadEscape := BadEscape;
+      FEscBase := ChunkStart;
+      if IsSpec then
+      begin
+        PosOf(ChunkStart, Ln, Cl);
+        Self.WarnEscape(FWarnings, Content, Copy(Content, ChunkStart, MaxInt),
+          Ln, Cl, Ln, Cl, 0);
+      end
+      else
+        { the parts of an f-string are decoded when it is complete, at the
+          place of its closing quotes }
+        Self.WarnEscape(Pending, Content, StringOfChar('"', Tok.QuoteLen),
+          Tok.EndLine, Tok.EndCol - Tok.QuoteLen, Tok.EndLine, Tok.EndCol,
+          BadEscape);
+    end;
+    BadEscape := 0;
+    ChunkStart := Next;
+  end;
+
   procedure FlushLiteral;
   begin
     { the text between two fields becomes one constant }
@@ -3606,499 +3949,559 @@ var
   end;
 
 begin
-  Parts := nil;
-  Literal := '';
-  I := 1;
-  RunStart := 1;
-  RunOpen := False;
-  while I <= Length(Content) do
-  begin
-    if Content[I] = '{' then
+  Pending := TParseWarnings.Create;
+  try
+    Parts := nil;
+    Literal := '';
+    I := 1;
+    RunStart := 1;
+    RunOpen := False;
+    ChunkStart := 1;
+    BadEscape := 0;
+    while I <= Length(Content) do
     begin
-      { a doubled brace is one brace of text }
-      if (I < Length(Content)) and (Content[I + 1] = '{') then
+      if Content[I] = '{' then
       begin
-        if not RunOpen then
+        { a doubled brace is one brace of text }
+        if (I < Length(Content)) and (Content[I + 1] = '{') and not IsSpec then
         begin
-          RunStart := I;
-          RunOpen := True;
-        end;
-        Literal := Literal + '{';
-        Inc(I, 2);
-        Continue;
-      end;
-      FlushLiteral;
-      BraceIdx := I;
-      { no closing brace: find out what is missing, for the right message }
-      if not FindFieldEnd(Content, I + 1, FieldEnd) then
-      begin
-        Depth := 1;
-        SpecStarted := False;
-        NestedOpen := False;
-        NestedClosed := False;
-        K := I + 1;
-        while K <= Length(Content) do
-        begin
-          { skip strings }
-          if (Content[K] = Chr(39)) or (Content[K] = '"') then
+          if not RunOpen then
           begin
-            Q := Content[K];
-            Inc(K);
-            while K <= Length(Content) do
+            RunStart := I;
+            RunOpen := True;
+          end;
+          Literal := Literal + '{';
+          Inc(I, 2);
+          EndChunk(I);
+          Continue;
+        end;
+        EndChunk(I);
+        FlushLiteral;
+        BraceIdx := I;
+        { no closing brace: find out what is missing, for the right message }
+        if not FindFieldEnd(Content, I + 1, FieldEnd) then
+        begin
+          Depth := 1;
+          SpecStarted := False;
+          NestedOpen := False;
+          NestedClosed := False;
+          K := I + 1;
+          while K <= Length(Content) do
+          begin
+            { skip strings }
+            if (Content[K] = Chr(39)) or (Content[K] = '"') then
             begin
-              if Content[K] = '\' then
+              Q := Content[K];
+              Inc(K);
+              while K <= Length(Content) do
               begin
-                Inc(K, 2);
+                if Content[K] = '\' then
+                begin
+                  Inc(K, 2);
+                  Continue;
+                end;
+                if Content[K] = Q then
+                begin
+                  Inc(K);
+                  Break;
+                end;
+                Inc(K);
+              end;
+              Continue;
+            end;
+            if Content[K] in ['{', '[', '('] then
+            begin
+              if (Depth = 1) and SpecStarted and
+                (Content[K] = '{') then
+                NestedOpen := True;
+              Inc(Depth);
+            end
+            else if Content[K] in ['}', ']', ')'] then
+            begin
+              Dec(Depth);
+              if (Depth = 1) and NestedOpen then
+                NestedClosed := True;
+            end
+            else if (Content[K] = ':') and (Depth = 1) then
+              SpecStarted := True;
+            Inc(K);
+          end;
+          { inside a specification Python names it as well }
+          if IsSpec or
+            (SpecStarted and ((not NestedOpen) or NestedClosed)) then
+            raise FErrAt(Length(Content) + 1, Length(Content) + 2,
+              'f-string: expecting ''}'', or format specs')
+          else
+            raise FErrAt(Length(Content) + 1, Length(Content) + 1,
+              'f-string: expecting ''}''');
+        end;
+        FieldStartIdx := I + 1;
+        FieldText := Copy(Content, I + 1, FieldEnd - I - 1);
+        { split conversion / spec at depth 0, skipping quotes }
+        ExprPart := FieldText;
+        SpecText := '';
+        FoundSpec := False;
+        FoundConv := False;
+        Conversion := -1;
+        Depth := 0;
+        ColonIdx := -1;
+        SpecStartInField := -1;
+        J := 1;
+        while J <= Length(FieldText) do
+        begin
+          { skip strings, which may hold a colon or an exclamation mark }
+          if (FieldText[J] = Chr(39)) or
+            (FieldText[J] = '"') then
+          begin
+            Q := FieldText[J];
+            Inc(J);
+            while J <= Length(FieldText) do
+            begin
+              if FieldText[J] = '\' then
+              begin
+                Inc(J, 2);
                 Continue;
               end;
-              if Content[K] = Q then
+              if FieldText[J] = Q then
               begin
-                Inc(K);
+                Inc(J);
                 Break;
               end;
-              Inc(K);
+              Inc(J);
             end;
             Continue;
           end;
-          if Content[K] in ['{', '[', '('] then
+          { only a mark outside inner brackets splits the field }
+          if FieldText[J] in ['{', '[', '('] then
+            Inc(Depth)
+          else if FieldText[J] in ['}', ']', ')'] then
+            Dec(Depth)
+          else if (Depth = 0) and (FieldText[J] = '!') then
           begin
-            if (Depth = 1) and SpecStarted and
-              (Content[K] = '{') then
-              NestedOpen := True;
-            Inc(Depth);
-          end
-          else if Content[K] in ['}', ']', ')'] then
-          begin
-            Dec(Depth);
-            if (Depth = 1) and NestedOpen then
-              NestedClosed := True;
-          end
-          else if (Content[K] = ':') and (Depth = 1) then
-            SpecStarted := True;
-          Inc(K);
-        end;
-        { inside a specification Python names it as well }
-        if IsSpec or
-          (SpecStarted and ((not NestedOpen) or NestedClosed)) then
-          raise FErrAt(Length(Content) + 1, Length(Content) + 2,
-            'f-string: expecting ''}'', or format specs')
-        else
-          raise FErrAt(Length(Content) + 1, Length(Content) + 1,
-            'f-string: expecting ''}''');
-      end;
-      FieldStartIdx := I + 1;
-      FieldText := Copy(Content, I + 1, FieldEnd - I - 1);
-      { split conversion / spec at depth 0, skipping quotes }
-      ExprPart := FieldText;
-      SpecText := '';
-      FoundSpec := False;
-      FoundConv := False;
-      Conversion := -1;
-      Depth := 0;
-      ColonIdx := -1;
-      SpecStartInField := -1;
-      J := 1;
-      while J <= Length(FieldText) do
-      begin
-        { skip strings, which may hold a colon or an exclamation mark }
-        if (FieldText[J] = Chr(39)) or
-          (FieldText[J] = '"') then
-        begin
-          Q := FieldText[J];
-          Inc(J);
-          while J <= Length(FieldText) do
-          begin
-            if FieldText[J] = '\' then
-            begin
-              Inc(J, 2);
-              Continue;
-            end;
-            if FieldText[J] = Q then
-            begin
-              Inc(J);
-              Break;
-            end;
-            Inc(J);
-          end;
-          Continue;
-        end;
-        { only a mark outside inner brackets splits the field }
-        if FieldText[J] in ['{', '[', '('] then
-          Inc(Depth)
-        else if FieldText[J] in ['}', ']', ')'] then
-          Dec(Depth)
-        else if (Depth = 0) and (FieldText[J] = '!') then
-        begin
-          if J = Length(FieldText) then
-            raise FErrAt(FieldEnd, FieldEnd + 1,
-              'f-string: missing conversion character');
-          NX := FieldText[J + 1];
-          { "!=" is the operator, not a conversion }
-          if NX = '=' then
-            Inc(J)
-          else if NX in [' ', #9, #10, #13] then
-          begin
-            K2 := J + 1;
-            while (K2 <= Length(FieldText)) and
-              (FieldText[K2] in [' ', #9, #10, #13]) do
-              Inc(K2);
-            if K2 > Length(FieldText) then
+            if J = Length(FieldText) then
               raise FErrAt(FieldEnd, FieldEnd + 1,
                 'f-string: missing conversion character');
-            if FieldText[K2] = '=' then
-              raise FErrAt(FieldStartIdx + K2 - 1,
-                FieldStartIdx + K2,
-                'f-string: invalid conversion character');
-            raise FErrAt(FieldStartIdx + J - 1,
-              FieldStartIdx + K2,
-              'f-string: conversion type must come right after the exclamanation mark');
-          end
-          else if NX = ':' then
-            raise FErrAt(FieldStartIdx + J,
-              FieldStartIdx + J + 1,
-              'f-string: missing conversion character')
-          { one of the three conversions; the numbers are the codes of the
-            letters }
-          else if (NX = 's') or (NX = 'r') or (NX = 'a') then
-          begin
-            ExprPart := Copy(FieldText, 1, J - 1);
-            ConvChar := NX;
-            if ConvChar = 's' then
-              Conversion := 115
-            else if ConvChar = 'r' then
-              Conversion := 114
-            else
-              Conversion := 97;
-            FoundConv := True;
-            { after the letter only the end, a space or a colon may follow }
-            K2 := J + 2;
-            if K2 > Length(FieldText) then
-              Break;
-            if FieldText[K2] in [' ', #9, #10, #13] then
+            NX := FieldText[J + 1];
+            { "!=" is the operator, not a conversion }
+            if NX = '=' then
+              Inc(J)
+            else if NX in [' ', #9, #10, #13] then
             begin
-              K3 := K2;
-              while (K3 <= Length(FieldText)) and
-                (FieldText[K3] in [' ', #9, #10, #13]) do
-                Inc(K3);
-              if K3 > Length(FieldText) then
+              K2 := J + 1;
+              while (K2 <= Length(FieldText)) and
+                (FieldText[K2] in [' ', #9, #10, #13]) do
+                Inc(K2);
+              if K2 > Length(FieldText) then
+                raise FErrAt(FieldEnd, FieldEnd + 1,
+                  'f-string: missing conversion character');
+              if FieldText[K2] = '=' then
+                raise FErrAt(FieldStartIdx + K2 - 1,
+                  FieldStartIdx + K2,
+                  'f-string: invalid conversion character');
+              raise FErrAt(FieldStartIdx + J - 1,
+                FieldStartIdx + K2,
+                'f-string: conversion type must come right after ' +
+                'the exclamanation mark');
+            end
+            else if NX = ':' then
+              raise FErrAt(FieldStartIdx + J,
+                FieldStartIdx + J + 1,
+                'f-string: missing conversion character')
+            { one of the three conversions; the numbers are the codes of the
+              letters }
+            else if (NX = 's') or (NX = 'r') or (NX = 'a') then
+            begin
+              ExprPart := Copy(FieldText, 1, J - 1);
+              ConvChar := NX;
+              if ConvChar = 's' then
+                Conversion := 115
+              else if ConvChar = 'r' then
+                Conversion := 114
+              else
+                Conversion := 97;
+              FoundConv := True;
+              { after the letter only the end, a space or a colon may follow }
+              K2 := J + 2;
+              if K2 > Length(FieldText) then
                 Break;
-              if FieldText[K3] <> ':' then
-                raise FErrAt(FieldStartIdx + K3 - 1,
-                  FieldStartIdx + K3,
+              if FieldText[K2] in [' ', #9, #10, #13] then
+              begin
+                K3 := K2;
+                while (K3 <= Length(FieldText)) and
+                  (FieldText[K3] in [' ', #9, #10, #13]) do
+                  Inc(K3);
+                if K3 > Length(FieldText) then
+                  Break;
+                if FieldText[K3] <> ':' then
+                  raise FErrAt(FieldStartIdx + K3 - 1,
+                    FieldStartIdx + K3,
+                    'f-string: expecting '':'' or ''}''');
+                FoundSpec := True;
+                SpecText := Copy(FieldText, K3 + 1,
+                  Length(FieldText) - K3);
+                SpecStartInField := K3 + 1;
+                Break;
+              end;
+              if FieldText[K2] = ':' then
+              begin
+                FoundSpec := True;
+                SpecText := Copy(FieldText, J + 3,
+                  Length(FieldText) - J - 2);
+                SpecStartInField := J + 3;
+                Break;
+              end;
+              { the rest of this branch only builds the error for a longer name
+                }
+              if FieldText[K2] = '!' then
+                raise FErrAt(FieldStartIdx + K2 - 1,
+                  FieldStartIdx + K2,
                   'f-string: expecting '':'' or ''}''');
-              FoundSpec := True;
-              SpecText := Copy(FieldText, K3 + 1,
-                Length(FieldText) - K3);
-              SpecStartInField := K3 + 1;
-              Break;
-            end;
-            if FieldText[K2] = ':' then
+              if not (((FieldText[K2] >= 'a') and
+                (FieldText[K2] <= 'z')) or
+                ((FieldText[K2] >= 'A') and
+                (FieldText[K2] <= 'Z')) or
+                ((FieldText[K2] >= '0') and
+                (FieldText[K2] <= '9')) or
+                (FieldText[K2] = '_')) then
+                raise FErrAt(FieldStartIdx + K2 - 1,
+                  FieldStartIdx + K2,
+                  'f-string: expecting '':'' or ''}''');
+              K3 := J + 1;
+              while (K3 <= Length(FieldText)) and
+                (((FieldText[K3] >= 'a') and
+                (FieldText[K3] <= 'z')) or
+                ((FieldText[K3] >= 'A') and
+                (FieldText[K3] <= 'Z')) or
+                ((FieldText[K3] >= '0') and
+                (FieldText[K3] <= '9')) or
+                (FieldText[K3] = '_')) do
+                Inc(K3);
+              if K3 > J + 2 then
+                raise FErrAt(FieldStartIdx + J,
+                  FieldStartIdx + K3 - 1,
+                  'f-string: invalid conversion character ' +
+                  Chr(39) + Copy(FieldText, J + 1, K3 - J - 1) +
+                  Chr(39) + ': expected ''s'', ''r'', or ''a''');
+              raise FErrAt(FieldStartIdx + J,
+                FieldStartIdx + J + 2,
+                'f-string: invalid conversion character ' +
+                Chr(39) + NX + FieldText[K2] + Chr(39) +
+                ': expected ''s'', ''r'', or ''a''');
+            end
+            else if ((NX >= 'a') and (NX <= 'z')) or
+              ((NX >= 'A') and (NX <= 'Z')) or (NX = '_') then
             begin
-              FoundSpec := True;
-              SpecText := Copy(FieldText, J + 3,
-                Length(FieldText) - J - 2);
-              SpecStartInField := J + 3;
-              Break;
-            end;
-            { the rest of this branch only builds the error for a longer name
-              }
-            if FieldText[K2] = '!' then
-              raise FErrAt(FieldStartIdx + K2 - 1,
-                FieldStartIdx + K2,
-                'f-string: expecting '':'' or ''}''');
-            if not (((FieldText[K2] >= 'a') and
-              (FieldText[K2] <= 'z')) or
-              ((FieldText[K2] >= 'A') and
-              (FieldText[K2] <= 'Z')) or
-              ((FieldText[K2] >= '0') and
-              (FieldText[K2] <= '9')) or
-              (FieldText[K2] = '_')) then
-              raise FErrAt(FieldStartIdx + K2 - 1,
-                FieldStartIdx + K2,
-                'f-string: expecting '':'' or ''}''');
-            K3 := J + 1;
-            while (K3 <= Length(FieldText)) and
-              (((FieldText[K3] >= 'a') and
-              (FieldText[K3] <= 'z')) or
-              ((FieldText[K3] >= 'A') and
-              (FieldText[K3] <= 'Z')) or
-              ((FieldText[K3] >= '0') and
-              (FieldText[K3] <= '9')) or
-              (FieldText[K3] = '_')) do
-              Inc(K3);
-            if K3 > J + 2 then
+              K3 := J + 1;
+              while (K3 <= Length(FieldText)) and
+                (((FieldText[K3] >= 'a') and
+                (FieldText[K3] <= 'z')) or
+                ((FieldText[K3] >= 'A') and
+                (FieldText[K3] <= 'Z')) or
+                ((FieldText[K3] >= '0') and
+                (FieldText[K3] <= '9')) or
+                (FieldText[K3] = '_')) do
+                Inc(K3);
               raise FErrAt(FieldStartIdx + J,
                 FieldStartIdx + K3 - 1,
                 'f-string: invalid conversion character ' +
                 Chr(39) + Copy(FieldText, J + 1, K3 - J - 1) +
                 Chr(39) + ': expected ''s'', ''r'', or ''a''');
-            raise FErrAt(FieldStartIdx + J,
-              FieldStartIdx + J + 2,
-              'f-string: invalid conversion character ' +
-              Chr(39) + NX + FieldText[K2] + Chr(39) +
-              ': expected ''s'', ''r'', or ''a''');
+            end
+            else if (NX >= '0') and (NX <= '9') then
+            begin
+              K3 := J + 1;
+              while (K3 <= Length(FieldText)) and
+                (FieldText[K3] >= '0') and
+                (FieldText[K3] <= '9') do
+                Inc(K3);
+              raise FErrAt(FieldStartIdx + J,
+                FieldStartIdx + K3 - 1,
+                'f-string: invalid conversion character');
+            end
+            else
+              raise FErrAt(FieldStartIdx + J,
+                FieldStartIdx + J + 1,
+                'f-string: invalid conversion character');
           end
-          else if ((NX >= 'a') and (NX <= 'z')) or
-            ((NX >= 'A') and (NX <= 'Z')) or (NX = '_') then
+          { a colon starts the specification, and the rest of the field belongs
+            to it }
+          else if (Depth = 0) and (FieldText[J] = ':') then
           begin
-            K3 := J + 1;
-            while (K3 <= Length(FieldText)) and
-              (((FieldText[K3] >= 'a') and
-              (FieldText[K3] <= 'z')) or
-              ((FieldText[K3] >= 'A') and
-              (FieldText[K3] <= 'Z')) or
-              ((FieldText[K3] >= '0') and
-              (FieldText[K3] <= '9')) or
-              (FieldText[K3] = '_')) do
-              Inc(K3);
-            raise FErrAt(FieldStartIdx + J,
-              FieldStartIdx + K3 - 1,
-              'f-string: invalid conversion character ' +
-              Chr(39) + Copy(FieldText, J + 1, K3 - J - 1) +
-              Chr(39) + ': expected ''s'', ''r'', or ''a''');
-          end
-          else if (NX >= '0') and (NX <= '9') then
-          begin
-            K3 := J + 1;
-            while (K3 <= Length(FieldText)) and
-              (FieldText[K3] >= '0') and
-              (FieldText[K3] <= '9') do
-              Inc(K3);
-            raise FErrAt(FieldStartIdx + J,
-              FieldStartIdx + K3 - 1,
-              'f-string: invalid conversion character');
-          end
-          else
-            raise FErrAt(FieldStartIdx + J,
-              FieldStartIdx + J + 1,
-              'f-string: invalid conversion character');
-        end
-        { a colon starts the specification, and the rest of the field belongs
-          to it }
-        else if (Depth = 0) and (FieldText[J] = ':') then
-        begin
-          ExprPart := Copy(FieldText, 1, J - 1);
-          FoundSpec := True;
-          SpecText := Copy(FieldText, J + 1,
-            Length(FieldText) - J);
-          SpecStartInField := J + 1;
-          Break;
+            ExprPart := Copy(FieldText, 1, J - 1);
+            FoundSpec := True;
+            SpecText := Copy(FieldText, J + 1,
+              Length(FieldText) - J);
+            SpecStartInField := J + 1;
+            Break;
+          end;
+          Inc(J);
         end;
-        Inc(J);
-      end;
-      { the colon as an index into the whole string }
-      if FoundSpec then
-        ColonIdx := FieldStartIdx + SpecStartInField - 2;
-      if FoundSpec then
-      begin
-        { the colon of a lambda without brackets was taken for the one that
-          starts the specification }
-        WPos := 1;
-        while (WPos <= Length(ExprPart)) and
-          (ExprPart[WPos] in [' ', #9, #10, #13]) do
-          Inc(WPos);
-        if (Length(ExprPart) - WPos + 1 >= 6) and
-          (Copy(ExprPart, WPos, 6) = 'lambda') and
-          ((WPos + 6 > Length(ExprPart)) or
-          (ExprPart[WPos + 6] in [' ', #9, #10, #13])) then
-          raise FErrAt(FieldStartIdx + WPos - 1, ColonIdx + 1,
-            'f-string: lambda expressions are not allowed without parentheses');
-      end;
-      { debug '=' specifier: trailing '=' (after optional
-        whitespace) that is not part of ==, <=, >=, !=, :=
-        or a format spec; the verbatim text becomes a
-        Constant preceding the FormattedValue and the
-        conversion defaults to repr when no explicit
-        conversion or format spec is given }
-      TrimEnd := Length(ExprPart);
-      while (TrimEnd > 0) and
-        (ExprPart[TrimEnd] in [' ', #9, #10, #13]) do
-        Dec(TrimEnd);
-      IsDebug := (TrimEnd > 0) and
-        (ExprPart[TrimEnd] = '=') and
-        ((TrimEnd = 1) or
-        (not (ExprPart[TrimEnd - 1] in
-        ['=', '<', '>', '!', ':'])));
-      ExprToParse := ExprPart;
-      if IsDebug then
-      begin
-        { "=" at the end of the field: its text is shown as well }
-        PosOf(FieldStartIdx, SL, SC);
-        PosOf(FieldStartIdx + Length(ExprPart), EL, EC);
-        SetLength(Parts, Length(Parts) + 1);
-        Parts[High(Parts)] := MkNode('Constant',
-          ['value', 'kind'],
-          [JsonString(ExprPart), JsonNull], SL, SC, EL, EC);
-        ExprToParse := Copy(ExprPart, 1, TrimEnd - 1);
-        { without anything else the value is shown with repr }
-        if (not FoundConv) and (not FoundSpec) then
-          Conversion := 114;
-      end;
-      { an empty expression has its own message for what follows it }
-      WOnly := True;
-      for K := 1 to Length(ExprToParse) do
-        if not (ExprToParse[K] in [' ', #9, #10, #13]) then
-          WOnly := False;
-      if WOnly then
-      begin
-        EqOnly := False;
+        { the colon as an index into the whole string }
+        if FoundSpec then
+          ColonIdx := FieldStartIdx + SpecStartInField - 2;
+        if FoundSpec then
+        begin
+          { the colon of a lambda without brackets was taken for the one that
+            starts the specification }
+          WPos := 1;
+          while (WPos <= Length(ExprPart)) and
+            (ExprPart[WPos] in [' ', #9, #10, #13]) do
+            Inc(WPos);
+          if (Length(ExprPart) - WPos + 1 >= 6) and
+            (Copy(ExprPart, WPos, 6) = 'lambda') and
+            ((WPos + 6 > Length(ExprPart)) or
+            (ExprPart[WPos + 6] in [' ', #9, #10, #13])) then
+            raise FErrAt(FieldStartIdx + WPos - 1, ColonIdx + 1,
+              'f-string: lambda expressions are not allowed without ' +
+              'parentheses');
+        end;
+        { debug '=' specifier: trailing '=' (after optional
+          whitespace) that is not part of ==, <=, >=, !=, :=
+          or a format spec; the verbatim text becomes a
+          Constant preceding the FormattedValue and the
+          conversion defaults to repr when no explicit
+          conversion or format spec is given }
+        TrimEnd := Length(ExprPart);
+        while (TrimEnd > 0) and
+          (ExprPart[TrimEnd] in [' ', #9, #10, #13]) do
+          Dec(TrimEnd);
+        IsDebug := (TrimEnd > 0) and
+          (ExprPart[TrimEnd] = '=') and
+          ((TrimEnd = 1) or
+          (not (ExprPart[TrimEnd - 1] in
+          ['=', '<', '>', '!', ':'])));
+        ExprToParse := ExprPart;
         if IsDebug then
         begin
-          EqOnly := True;
-          for K := 1 to TrimEnd - 1 do
-            if not (ExprPart[K] in [' ', #9, #10, #13]) then
-              EqOnly := False;
+          { "=" at the end of the field: its text is shown as well }
+          PosOf(FieldStartIdx, SL, SC);
+          PosOf(FieldStartIdx + Length(ExprPart), EL, EC);
+          SetLength(Parts, Length(Parts) + 1);
+          Parts[High(Parts)] := MkNode('Constant',
+            ['value', 'kind'],
+            [Json.JsonString(ExprPart), JsonNull], SL, SC, EL, EC);
+          ExprToParse := Copy(ExprPart, 1, TrimEnd - 1);
+          { without anything else the value is shown with repr }
+          if (not FoundConv) and (not FoundSpec) then
+            Conversion := 114;
         end;
-        if EqOnly then
-          raise FErrAt(FieldStartIdx + TrimEnd - 1,
-            FieldStartIdx + TrimEnd,
-            'f-string: valid expression required before ''=''')
-        else if FoundConv then
-          raise FErrAt(FieldStartIdx + Length(ExprPart),
-            FieldStartIdx + Length(ExprPart) + 1,
-            'f-string: valid expression required before ''!''')
-        else if FoundSpec then
-          raise FErrAt(ColonIdx, ColonIdx + 1,
-            'f-string: valid expression required before '':''')
-        else
-          raise FErrAt(FieldEnd, FieldEnd + 1,
-            'f-string: valid expression required before ''}''');
-      end;
-      { trailing incomplete operator }
-      TEnd := Length(ExprToParse);
-      while (TEnd > 0) and
-        (ExprToParse[TEnd] in [' ', #9, #10, #13]) do
-        Dec(TEnd);
-      OpLen := 0;
-      if TEnd >= 2 then
-      begin
-        Two := Copy(ExprToParse, TEnd - 1, 2);
-        if (Two = '==') or (Two = '!=') or (Two = '<=') or
-          (Two = '>=') or (Two = '**') or (Two = '//') or
-          (Two = '<<') or (Two = '>>') then
-          OpLen := 2;
-      end;
-      if (OpLen = 0) and (TEnd >= 1) then
-        if ExprToParse[TEnd] in ['+', '-', '*', '/', '%',
-          '<', '>', '&', '|', '^', '@', '='] then
-          OpLen := 1;
-      if OpLen > 0 then
-      begin
-        if IsDebug and (OpLen = 1) and
-          (ExprToParse[TEnd] = '=') then
-          raise FErrAt(FieldStartIdx + TrimEnd - 1,
-            FieldStartIdx + TrimEnd,
-            'f-string: expecting ''!'', or '':'', or ''}''')
-        else
-          raise FErrAt(FieldStartIdx + TEnd - OpLen,
-            FieldStartIdx + TEnd,
-            'f-string: expecting ''='', or ''!'', or '':'', or ''}''');
-      end;
-      { white space in front would be an indentation error }
-      WPos := 1;
-      while (WPos <= Length(ExprToParse)) and
-        (ExprToParse[WPos] in [' ', #9, #10, #13]) do
-        Inc(WPos);
-      ExprLex := Copy(ExprToParse, WPos,
-        Length(ExprToParse) - WPos + 1);
-      SubToks := LexAll(ExprLex);
-      { drop newline/indent tokens: inside f-string braces
-        newlines are implicit continuations, and tokens
-        retain absolute line/col for AdjustToks }
-      K := 0;
-      for J := 0 to High(SubToks) do
-        if not (SubToks[J].Kind in
-          [tkNewline, tkIndent, tkDedent]) then
+        { an empty expression has its own message for what follows it }
+        WOnly := True;
+        for K := 1 to Length(ExprToParse) do
+          if not (ExprToParse[K] in [' ', #9, #10, #13]) then
+            WOnly := False;
+        if WOnly then
         begin
-          SubToks[K] := SubToks[J];
-          Inc(K);
+          EqOnly := False;
+          if IsDebug then
+          begin
+            EqOnly := True;
+            for K := 1 to TrimEnd - 1 do
+              if not (ExprPart[K] in [' ', #9, #10, #13]) then
+                EqOnly := False;
+          end;
+          if EqOnly then
+            raise FErrAt(FieldStartIdx + TrimEnd - 1,
+              FieldStartIdx + TrimEnd,
+              'f-string: valid expression required before ''=''')
+          else if FoundConv then
+            raise FErrAt(FieldStartIdx + Length(ExprPart),
+              FieldStartIdx + Length(ExprPart) + 1,
+              'f-string: valid expression required before ''!''')
+          else if FoundSpec then
+            raise FErrAt(ColonIdx, ColonIdx + 1,
+              'f-string: valid expression required before '':''')
+          else
+            raise FErrAt(FieldEnd, FieldEnd + 1,
+              'f-string: valid expression required before ''}''');
         end;
-      SetLength(SubToks, K);
-      { the tokens of the field get their true positions in the source }
-      PosOf(FieldStartIdx + WPos - 1, FLn, FCl);
-      AdjustToks;
-      { a field is parsed on its own, by a parser of its own }
-      SubParser := TParser.Create(SubToks, Lines);
-      SubParser.FBarry := FBarry;
-      try
-        ExprNode := SubParser.ParseYieldOrStarExpressions;
-        if SubParser.Cur.Kind = tkNewline then
-          SubParser.Advance;
-        { something is left behind the expression }
-        if not SubParser.AtEofTok then
-          raise ErrAt(SubParser.Cur, 'invalid syntax');
-      finally
-        SubParser.Free;
-      end;
-      if FoundSpec then
-      begin
-        { the spec of a single-quoted f-string ends at a newline }
-        if (Tok.QuoteLen <> 3) and (System.Pos(#10, SpecText) > 0) then
-          SpecText := Copy(SpecText, 1, System.Pos(#10, SpecText) - 1);
-        { the specification is parsed like an f-string, because it may hold
-          fields }
-        SpecNode := Self.ParseFStringAt(SpecText, IsRaw, Tok,
-          BaseIdx + ColonIdx, True);
-        SpecValues := JsonGet(SpecNode, 'values');
-        PosOf(ColonIdx, SL, SC);
-        PosOf(ColonIdx + 1 + Length(SpecText), EL, EC);
-        SpecNode := MkNode('JoinedStr', ['values'],
-          [SpecValues], SL, SC, EL, EC);
-      end
-      else
-        SpecNode := JsonNull;
-      PosOf(BraceIdx, SL, SC);
-      PosOf(FieldEnd + 1, EL, EC);
-      SetLength(Parts, Length(Parts) + 1);
-      { one field: its value, conversion and specification }
-      Parts[High(Parts)] := MkNode('FormattedValue',
-        ['value', 'conversion', 'format_spec'],
-        [ExprNode, JsonInt(Conversion), SpecNode],
-        SL, SC, EL, EC);
-      I := FieldEnd + 1;
-      Continue;
-    end;
-    if Content[I] = '}' then
-    begin
-      if (I < Length(Content)) and (Content[I + 1] = '}') then
-      begin
-        if not RunOpen then
+        { trailing incomplete operator }
+        TEnd := Length(ExprToParse);
+        while (TEnd > 0) and
+          (ExprToParse[TEnd] in [' ', #9, #10, #13]) do
+          Dec(TEnd);
+        OpLen := 0;
+        if TEnd >= 2 then
         begin
-          RunStart := I;
-          RunOpen := True;
+          Two := Copy(ExprToParse, TEnd - 1, 2);
+          if (Two = '==') or (Two = '!=') or (Two = '<=') or
+            (Two = '>=') or (Two = '**') or (Two = '//') or
+            (Two = '<<') or (Two = '>>') then
+            OpLen := 2;
         end;
-        Literal := Literal + '}';
-        Inc(I, 2);
+        if (OpLen = 0) and (TEnd >= 1) then
+          if ExprToParse[TEnd] in ['+', '-', '*', '/', '%',
+            '<', '>', '&', '|', '^', '@', '='] then
+            OpLen := 1;
+        if OpLen > 0 then
+        begin
+          if IsDebug and (OpLen = 1) and
+            (ExprToParse[TEnd] = '=') then
+            raise FErrAt(FieldStartIdx + TrimEnd - 1,
+              FieldStartIdx + TrimEnd,
+              'f-string: expecting ''!'', or '':'', or ''}''')
+          else
+            raise FErrAt(FieldStartIdx + TEnd - OpLen,
+              FieldStartIdx + TEnd,
+              'f-string: expecting ''='', or ''!'', or '':'', or ''}''');
+        end;
+        { white space in front would be an indentation error }
+        WPos := 1;
+        while (WPos <= Length(ExprToParse)) and
+          (ExprToParse[WPos] in [' ', #9, #10, #13]) do
+          Inc(WPos);
+        ExprLex := Copy(ExprToParse, WPos,
+          Length(ExprToParse) - WPos + 1);
+        SubWarnings := TParseWarnings.Create;
+        try
+          SubToks := LexAll(ExprLex, SubWarnings);
+          { the warnings get their true positions, like the tokens below }
+          PosOf(FieldStartIdx + WPos - 1, FLn, FCl);
+          if FWarnings <> nil then
+            for SubWarning in SubWarnings.FItems do
+            begin
+              Moved := SubWarning;
+              Moved.InFString := True;
+              { the braces of an f-string in it were seen with the outer
+                one }
+              if Copy(Moved.Msg, 1, 14) = 'invalid escape' then
+                Continue;
+              if Moved.Line = 1 then
+              begin
+                Inc(Moved.KeyCol, FCl);
+                Inc(Moved.Offset, FCl);
+                Inc(Moved.EndOffset, FCl);
+              end;
+              Inc(Moved.KeyLine, FLn - 1);
+              Inc(Moved.Line, FLn - 1);
+              FWarnings.Add(Moved);
+            end;
+        finally
+          SubWarnings.Free;
+        end;
+        { drop newline/indent tokens: inside f-string braces
+          newlines are implicit continuations, and tokens
+          retain absolute line/col for AdjustToks }
+        K := 0;
+        for J := 0 to High(SubToks) do
+          if not (SubToks[J].Kind in
+            [tkNewline, tkIndent, tkDedent]) then
+          begin
+            SubToks[K] := SubToks[J];
+            Inc(K);
+          end;
+        SetLength(SubToks, K);
+        { the tokens of the field get their true positions in the source }
+        PosOf(FieldStartIdx + WPos - 1, FLn, FCl);
+        AdjustToks;
+        { the braces of the field are brackets as well }
+        for J := 0 to High(SubToks) do
+          Inc(SubToks[J].Level);
+        { a field is parsed on its own, by a parser of its own }
+        SubParser := TParser.Create(SubToks, Lines);
+        SubParser.FBarry := FBarry;
+        SubParser.FWarnings := FWarnings;
+        try
+          ExprNode := SubParser.ParseYieldOrStarExpressions;
+          if SubParser.Cur.Kind = tkNewline then
+            SubParser.Advance;
+          { something is left behind the expression }
+          if not SubParser.AtEofTok then
+            raise ErrAt(SubParser.Cur, 'invalid syntax');
+        finally
+          SubParser.Free;
+        end;
+        if FoundSpec then
+        begin
+          { the spec of a single-quoted f-string ends at a newline }
+          if (Tok.QuoteLen <> 3) and (System.Pos(#10, SpecText) > 0) then
+            SpecText := Copy(SpecText, 1, System.Pos(#10, SpecText) - 1);
+          { the specification is parsed like an f-string, because it may hold
+            fields }
+          { its escapes are decoded even in a raw f-string }
+          SpecNode := Self.ParseFStringAt(SpecText, False, Tok,
+            BaseIdx + ColonIdx, True);
+          SpecValues := Json.JsonGet(SpecNode, 'values');
+          PosOf(ColonIdx, SL, SC);
+          PosOf(ColonIdx + 1 + Length(SpecText), EL, EC);
+          SpecNode := MkNode('JoinedStr', ['values'],
+            [SpecValues], SL, SC, EL, EC);
+        end
+        else
+          SpecNode := JsonNull;
+        PosOf(BraceIdx, SL, SC);
+        PosOf(FieldEnd + 1, EL, EC);
+        SetLength(Parts, Length(Parts) + 1);
+        { one field: its value, conversion and specification }
+        Parts[High(Parts)] := MkNode('FormattedValue',
+          ['value', 'conversion', 'format_spec'],
+          [ExprNode, Json.JsonInt(Conversion), SpecNode],
+          SL, SC, EL, EC);
+        I := FieldEnd + 1;
+        ChunkStart := I;
         Continue;
       end;
-      { a closing brace alone }
-      raise FErrAt(I, I, 'f-string: single ''}'' is not allowed');
-    end;
-    if not RunOpen then
-    begin
-      RunStart := I;
-      RunOpen := True;
-    end;
-    if Content[I] = '\' then
-    begin
-      Inc(I);
-      if I > Length(Content) then
+      if Content[I] = '}' then
       begin
-        Literal := Literal + '\';
-        Break;
+        if (I < Length(Content)) and (Content[I + 1] = '}') then
+        begin
+          if not RunOpen then
+          begin
+            RunStart := I;
+            RunOpen := True;
+          end;
+          Literal := Literal + '}';
+          Inc(I, 2);
+          EndChunk(I);
+          Continue;
+        end;
+        { a closing brace alone }
+        raise FErrAt(I, I, 'f-string: single ''}'' is not allowed');
       end;
-      FEscBase := RunStart;
-      { positions in escape errors count from the start of this run of text }
-      Literal := Literal + EvalEscapeAt(Content, I,
-        IsRaw, False, Tok);
-      Continue;
+      if not RunOpen then
+      begin
+        RunStart := I;
+        RunOpen := True;
+      end;
+      if Content[I] = '\' then
+      begin
+        Inc(I);
+        if I > Length(Content) then
+        begin
+          Literal := Literal + '\';
+          Break;
+        end;
+        { a backslash does not hide a brace }
+        if Content[I] in ['{', '}'] then
+        begin
+          Literal := Literal + '\';
+          Continue;
+        end;
+        FEscBase := RunStart;
+        FBadEscape := 0;
+        { positions in escape errors count from the start of this run of text }
+        Literal := Literal + EvalEscapeAt(Content, I,
+          IsRaw, False, Tok);
+        if BadEscape = 0 then
+          BadEscape := FBadEscape;
+        { the tokenizer ends a token after a named character }
+        if (not IsRaw) and (Content[I - 1] = '}') then
+          EndChunk(I);
+        Continue;
+      end;
+      Literal := Literal + Content[I];
+      Inc(I);
     end;
-    Literal := Literal + Content[I];
-    Inc(I);
+    EndChunk(I);
+    if (Pending <> nil) and (FWarnings <> nil) then
+      for SubWarning in Pending.FItems do
+        FWarnings.Add(SubWarning);
+    FlushLiteral;
+    Result := MkNode('JoinedStr', ['values'], [Json.JsonArray(Parts)],
+      Tok.Line, Tok.Col, Tok.EndLine, Tok.EndCol);
+  finally
+    Pending.Free;
   end;
-  FlushLiteral;
-  Result := MkNode('JoinedStr', ['values'], [JsonArray(Parts)],
-    Tok.Line, Tok.Col, Tok.EndLine, Tok.EndCol);
 end;
 
 
@@ -4297,6 +4700,15 @@ begin
     [JsonArray(Items), CtxNode('Load')], StartTok);
 end;
 
+{ an error of a string itself (_PyPegen_concatenate_strings and
+  _PyPegen_parse_string), which the parser cannot go back over }
+function IsStringError(const Msg: string): Boolean;
+begin
+  Result := (Msg = 'cannot mix bytes and nonbytes literals') or
+    (Msg = 'bytes can only contain ASCII literal characters') or
+    (Pos('(unicode error) ', Msg) = 1) or (Pos('(value error) ', Msg) = 1);
+end;
+
 { invalid_legacy_expression: a=NAME !'(' b=star_expressions for print
   and exec; invalid_expression: !(NAME STRING | SOFT_KEYWORD)
   a=disjunction b=expression_without_invalid inside brackets - two
@@ -4306,7 +4718,7 @@ procedure TParser.CheckMissingComma(StartP: Integer; const A: TJsonValue);
 var
   SaveP: Integer;
   B: TJsonValue;
-  Starts, Fires, Legacy: Boolean;
+  Starts, Fires, Legacy, Silent: Boolean;
   StartTok: TToken;
 begin
   Inc(FFrozen);
@@ -4331,16 +4743,13 @@ begin
   { "print x" and "exec x" from Python 2 get a message of their own }
   Legacy := (P = StartP + 1) and (StartTok.Kind = tkName) and
     ((StartTok.Text = 'print') or (StartTok.Text = 'exec'));
-  if not Legacy then
-  begin
-    { outside brackets two expressions side by side are an ordinary error }
-    if (P = 0) or (Toks[P - 1].Level = 0) or (Cur.Text = '*') then
-      Exit;
-    if (StartTok.Kind = tkName) and ((Toks[StartP + 1].Kind = tkString) or
-      (StartTok.Text = 'match') or (StartTok.Text = 'case') or
-      (StartTok.Text = '_') or (StartTok.Text = 'type')) then
-      Exit;
-  end;
+  { outside brackets two expressions side by side are an ordinary error,
+    but a wrong string in the second one is told all the same }
+  Silent := (not Legacy) and ((P = 0) or (Toks[P - 1].Level = 0) or
+    (Cur.Text = '*') or
+    ((StartTok.Kind = tkName) and ((Toks[StartP + 1].Kind = tkString) or
+    (StartTok.Text = 'match') or (StartTok.Text = 'case') or
+    (StartTok.Text = '_') or (StartTok.Text = 'type'))));
   SaveP := P;
   Fires := False;
   B := JsonNull;
@@ -4352,12 +4761,15 @@ begin
       B := ParseConditional;
     Fires := True;
   except
-    on ESyntaxError do
-      Fires := False;
+    on E: ESyntaxError do
+      if IsStringError(E.Msg) then
+        raise
+      else
+        Fires := False;
   end;
   { go back; this was only a look ahead }
   P := SaveP;
-  if not Fires then
+  if Silent or not Fires then
     Exit;
   if Legacy then
     raise NodeRangeError(A, B, Format('Missing parentheses in call to ' +
@@ -5272,17 +5684,6 @@ begin
     [JsonArray(Items), CtxNode('Store')], StartTok);
 end;
 
-function HasNodeKey(const E: TJsonValue; const K: string): Boolean;
-var
-  I: Integer;
-begin
-  Result := False;
-  if E.Kind = jkObject then
-    for I := 0 to High(E.Keys) do
-      if E.Keys[I] = K then
-        Exit(True);
-end;
-
 { _PyPegen_get_expr_name }
 function ExprName(const E: TJsonValue): string;
 var
@@ -5606,11 +6007,10 @@ function TParser.ParseStringConcat(
 var
   WholeTok, SpanTok: TToken;
   Strings, Flat, Values: TJsonValueArray;
-  FStringFound, FirstIsBytes: Boolean;
+  FStringFound, FirstIsBytes, Mixed: Boolean;
   Item, Elem, FirstElem, LastElem, JV: TJsonValue;
   I, J, N: Integer;
   Concat: string;
-  MixErr: ESyntaxError;
 
   function IsConst(const V: TJsonValue): Boolean;
   begin
@@ -5628,6 +6028,7 @@ begin
   Strings := nil;
   FStringFound := False;
   FirstIsBytes := False;
+  Mixed := False;
   while Cur.Kind = tkString do
   begin
     Item := StringConstant(Cur);
@@ -5635,18 +6036,15 @@ begin
     if Length(Strings) = 0 then
       FirstIsBytes := CKindOfNode(Item) = 'bytes'
     else if (CKindOfNode(Item) = 'bytes') <> FirstIsBytes then
-    begin
-      MixErr := ErrAt(Cur,
-        'cannot mix bytes and nonbytes literals');
-      MixErr.Offset := Cur.EndCol + 1;
-      raise MixErr;
-    end;
+      Mixed := True;
     if NodeTypeOf(Item) = 'JoinedStr' then
       FStringFound := True;
     SetLength(Strings, Length(Strings) + 1);
     Strings[High(Strings)] := Item;
     Advance;
   end;
+  if Mixed then
+    raise ErrLast(Cur, 'cannot mix bytes and nonbytes literals');
   { the whole runs from the first string to the last }
   WholeTok := FirstTok;
   WholeTok.EndLine := Prev.EndLine;
@@ -6463,7 +6861,10 @@ begin
           Break;
       end;
       if Cur.Kind = tkNewline then
-        Advance;
+        Advance
+      else if not (Cur.Kind in [tkEOF, tkDedent]) then
+        { simple_stmts ends with a NEWLINE }
+        raise ErrHere('invalid syntax');
     end;
   end
   else if Cur.Kind = tkNewline then
@@ -6596,11 +6997,8 @@ begin
   end
   else if Cur.Kind = tkString then
   begin
-    C1 := ParseStringConcat(Cur);
-    { an f-string is not a constant, so it cannot be a pattern }
-    if NodeTypeOf(C1) <> 'Constant' then
-      raise ErrHere('invalid syntax');
-    Exit(C1);
+    { an f-string is no constant, but only the compiler refuses it }
+    Exit(ParseStringConcat(Cur));
   end
   else
     raise ErrHere('invalid syntax');
@@ -8309,19 +8707,40 @@ begin
   Result := I - 1 + (C - N);
 end;
 
-function AstParse(const Source: string;
-  const Mode: string; Flags: Integer): TJsonValue;
+{ the tree, with the warnings in Found; at an error MaxLine and MaxCol are the
+  end of the last token that the parser has read, and LexError tells of a true
+  error of the tokenizer }
+function ParseSource(const Source, Mode: string; Flags: Integer;
+  Found: TParseWarnings; out SourceLines: TStringArray;
+  out MaxLine, MaxCol: Integer; out LexError: Boolean): TJsonValue;
 var
   Lx: TLexer;
   Parser: TParser;
   Toks: TTokenArray;
   Lines: TStringArray;
   LexErr: ESyntaxError;
-  LexAtEnd: Boolean;
+  LexAtEnd, LexInFString: Boolean;
   EofIndents, N, I, K, Seen: Integer;
+
+  procedure NoteSeen;
+  var
+    S: Integer;
+  begin
+    S := Parser.FSeen;
+    if S > High(Toks) then
+      S := High(Toks);
+    MaxLine := Toks[S].EndLine;
+    MaxCol := Toks[S].EndCol;
+    { a token with no column stands at the end }
+    if MaxCol = -1 then
+      MaxCol := MaxInt;
+    if (LexErr <> nil) and (S = High(Toks)) then
+      MaxLine := MaxInt;
+  end;
 
   function ParseMode: TJsonValue;
   begin
+    Parser.FWarnings := Found;
     Parser.FExecInput := Mode = 'exec';
     { the flag of "from __future__ import barry_as_FLUFL" }
     Parser.FBarry := (Flags and $400000) <> 0;
@@ -8407,9 +8826,14 @@ begin
       'compile() mode must be ''exec'', ''eval'', ''single'' or ' +
       '''func_type''');
   LexErr := nil;
+  SourceLines := nil;
+  MaxLine := 0;
+  MaxCol := 0;
+  LexError := False;
   { all tokens are read before the parser starts; an error is kept for later,
     because the parser may find an earlier one }
   Lx := TLexer.Create(Source, Mode = 'exec');
+  Lx.FWarnings := Found;
   try
     try
       Lx.Run;
@@ -8420,7 +8844,9 @@ begin
     end;
     Toks := Lx.Tokens;
     Lines := Lx.SourceLines;
+    SourceLines := Lines;
     LexAtEnd := Lx.ErrAtEnd;
+    LexInFString := (LexErr <> nil) and (Lx.FStrDepth > 0);
     EofIndents := Lx.EofIndents;
   finally
     Lx.Free;
@@ -8469,6 +8895,7 @@ begin
         end;
       end;
     finally
+      NoteSeen;
       Parser.Free;
     end;
     Exit;
@@ -8554,7 +8981,7 @@ begin
         end;
         { a token the parser fetched raised the tokenizer's error }
         if (Parser.FMaxP < N) and (Parser.FSeenAll < N) and
-          ((PE.Msg = 'unexpected indent') or
+          ((PE.Msg = 'unexpected indent') or LexInFString or
           IsDoneCodeError(LexErr) and
           not ((Copy(LexErr.Msg, Length(LexErr.Msg) - 15, 16) =
           'was never closed') and
@@ -8567,6 +8994,7 @@ begin
     end;
   { done with the parser; what is left is the tokenizer's error }
   finally
+    NoteSeen;
     Parser.Free;
   end;
   { the parser read up to the tokenizer's error }
@@ -8585,7 +9013,37 @@ begin
     end;
   end;
   { no better error was found }
+  LexError := not IsDoneCodeError(LexErr) and not LexInFString;
   raise LexErr;
+end;
+
+function AstParse(const Source: string; const Mode: string; Flags: Integer;
+  const Filename: string): TJsonValue;
+var
+  Found: TParseWarnings;
+  Lines: TStringArray;
+  Line, Col: Integer;
+  LexError: Boolean;
+begin
+  Found := TParseWarnings.Create;
+  try
+    try
+      Result := ParseSource(Source, Mode, Flags, Found, Lines, Line, Col,
+        LexError);
+    except
+      on PE: ESyntaxError do
+      begin
+        { those that the parser met before the error come first, and one of
+          them may be an error itself }
+        Found.Emit(Filename, Lines, Line, Col,
+          not (PE is EIndentationError), LexError);
+        raise;
+      end;
+    end;
+    Found.Emit(Filename, Lines, MaxInt, MaxInt, False, False);
+  finally
+    Found.Free;
+  end;
 end;
 
 
@@ -9750,6 +10208,11 @@ begin
   Result := V;
 end;
 
+function AstConstantValue(const Node: TJsonValue): TJsonValue;
+begin
+  Result := ConstantValue(Node);
+end;
+
 function ConvertNum(const Node: TJsonValue): TJsonValue;
 var
   V: TJsonValue;
@@ -9955,33 +10418,6 @@ begin
     Result := Convert(Node);
 end;
 
-{ PyOS_double_to_string(x, 'r', 0, flags): repr without the '.0' }
-function ComplexPart(F: Double; WithSign: Boolean): string;
-begin
-  Result := PythonFloatRepr(F);
-  if (Length(Result) > 2) and (Copy(Result, Length(Result) - 1, 2) = '.0') then
-    Result := Copy(Result, 1, Length(Result) - 2);
-  { the imaginary part needs a sign after the real part }
-  if WithSign and (Result[1] <> '-') then
-    Result := '+' + Result;
-end;
-
-function SignBitSet(D: Double): Boolean;
-begin
-  { the sign bit also shows -0.0, which equals 0 }
-  Result := PInt64(@D)^ < 0;
-end;
-
-function ComplexRepr(Re, Im: Double): string;
-begin
-  { Objects/complexobject.c complex_repr }
-  { without a real part there are no brackets }
-  if (Re = 0) and (not SignBitSet(Re)) then
-    Result := ComplexPart(Im, False) + 'j'
-  else
-    Result := '(' + ComplexPart(Re, False) + ComplexPart(Im, True) + 'j)';
-end;
-
 function AstLiteralRepr(const V: TJsonValue; SortSets: Boolean): string;
 var
   T: string;
@@ -10031,7 +10467,7 @@ begin
   if T = 'ellipsis' then
     Exit('Ellipsis');
   if T = 'complex' then
-    Exit(ComplexRepr(JsonGet(V, 're').NumberValue,
+    Exit(StringX.PythonComplexRepr(Json.JsonGet(V, 're').NumberValue,
       JsonGet(V, 'im').NumberValue));
   if T = 'set' then
   begin

@@ -22,7 +22,8 @@ uses
   { the ports }
   AixSupport, ArgParseFiles, CodePages, DateTimePickle, OsxSupport, PyHash,
   Readline, SceneKit,
-  Abc, ArgParse, ArrayX, Ast, AsyncNet, Asyncio, Fibers, Backtest, Base64X,
+  Abc, ArgParse, ArrayX, Ast, AstOpt, AsyncNet, Asyncio, Fibers,
+  Backtest, Base64X,
   BigNum, Binascii, Bisect, CMath, Calendar, Cmd, Code, Codecs, CompileKit,
   CompressIO,
   CollectionsX, ColorSys, ConfigParserX, ContextAsync, ContextGen, ContextLib,

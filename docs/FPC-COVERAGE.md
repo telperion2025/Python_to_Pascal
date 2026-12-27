@@ -15,8 +15,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| full | 109 | repo port documents complete in-scope API |
-| subset | 30 | partial repo port; documented gaps remain |
+| full | 110 | repo port documents complete in-scope API |
+| subset | 29 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 6 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 0 | portable core possible; OS/external backend needed |
@@ -42,7 +42,7 @@ Total inventoried public module names: **212**.
 | `antigravity` | out of scope | — | — | not currently targeted | curated scope |
 | `argparse` | full | solid | ArgParse/ArgParseFiles | argparse translated whole: groups, sub-parsers, parents, formatters, intermixed parsing, argument files, own actions and types, registries, exit_on_error, FileType (ArgParseFiles); 409 CPython parsers; int is Int64, no gettext catalogues | units/fpc + per-unit NOTICE/header |
 | `array` | full | solid | ArrayX | all of arraymodule.c but for pickling: every typecode (u too), slices, concatenation, comparisons, repr, files; LP64 l/L=q/Q; 5000 CPython goldens | units/fpc + per-unit NOTICE/header |
-| `ast` | subset | solid | Ast | Lib/ast.py translated over a parser of the full 3.12 grammar: parse (4 modes), dump, literal_eval, unparse, visitors, locations; nodes are TJsonValue objects; 1477 CPython steps; adaptations per NOTICE | units/fpc + per-unit NOTICE/header |
+| `ast` | subset | solid | Ast/AstOpt | Lib/ast.py translated over a parser of the full 3.12 grammar: parse (4 modes) with its SyntaxWarnings, dump, literal_eval, unparse, visitors, locations; nodes are TJsonValue objects; constant folding of the compiler (AstOpt); 1477 CPython steps; adaptations per NOTICE | units/fpc + per-unit NOTICE/header |
 | `asyncio` | subset | solid | Asyncio | event loop, coroutines, tasks, groups, timeouts, locks, queues, threads, signals, Runner; unit AsyncNet: transports, TLS, streams, datagrams, sock_ methods, pipes and subprocesses (Unix) | units/fpc + per-unit NOTICE/header |
 | `atexit` | RTL already | — | SysUtils | AddExitProc; no Python atexit register/unregister API match | curated FPC RTL/FCL |
 | `audioop` | out of scope | — | — | not currently targeted | curated scope |
@@ -59,7 +59,7 @@ Total inventoried public module names: **212**.
 | `chunk` | out of scope | — | — | not currently targeted | curated scope |
 | `cmath` | full | solid | CMath | all functions + constants incl. inf/nan special tables and errno rules; portable fdlibm libm; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `cmd` | full | solid | Cmd | the whole module: do_*, help_* and complete_* as published methods or registered, parseline, help, columnize, line editing and completion through Readline; 2300 CPython goldens | units/fpc + per-unit NOTICE/header |
-| `code` | subset | solid | Code | code.py and codeop.py translated over a compile() with the parser's incomplete-input flags and the compiler's SyntaxErrors, but no SyntaxWarnings; code runs through an exec hook, for there is no interpreter; line editing through Readline, sys.last_exc in Traceback; 1420 CPython steps; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `code` | subset | solid | Code | code.py and codeop.py translated over a compile() with the parser's incomplete-input flags, constant folding and the compiler's SyntaxErrors and SyntaxWarnings; code runs through an exec hook, for there is no interpreter; line editing through Readline, sys.last_exc in Traceback; 3600 CPython steps; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `codecs` | full | solid | Codecs/CodecStreams | every codec of the C core, the registry, error handlers, incremental codecs with state, and the streams: StreamReader, StreamWriter, StreamReaderWriter, StreamRecoder, open, EncodedFile, iterencode, iterdecode (CodecStreams); 7550 CPython goldens; no charmap_build | units/fpc + per-unit NOTICE/header |
 | `codeop` | out of scope | — | — | not currently targeted | curated scope |
 | `collections` | subset | solid | CollectionsX | deque of any type (TPyDeque<T>, 4005 CPython steps); Counter/defaultdict/ChainMap over numbers + namedtuple/UserDict/UserList, UserString with all of Unicode; see NOTICE for adaptations | units/fpc + per-unit NOTICE/header |
@@ -69,8 +69,8 @@ Total inventoried public module names: **212**.
 | `configparser` | full | solid | ConfigParserX | configparser.py translated whole: ConfigParser and RawConfigParser, read_dict, converters, section proxies, all interpolations, numbers of any size; 450 CPython scripts | units/fpc + per-unit NOTICE/header |
 | `contextlib` | full | solid | ContextLib/ContextGen/ContextAsync | ExitStack/closing/suppress (exception groups too)/nullcontext/chdir/redirect_stdout/redirect_stderr/ContextDecorator; contextmanager (ContextGen); asynccontextmanager, AsyncExitStack, aclosing (ContextAsync); 2400 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `contextvars` | full | solid | ContextVars | ContextVar/Token/Context incl. the Mapping API; a context for each thread and each task of Asyncio; 1500 CPython goldens; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `copy` | subset | solid | Copy | copy/deepcopy of model objects (reduce, _reconstruct, slots, cycles, memo) and over TJsonValue; no Python __copy__/__deepcopy__ hooks; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `copyreg` | subset | solid | CopyReg | reduction dispatch table, extension registry, _reduce_ex/_reconstructor/__newobj__/_slotnames on the object model; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `copy` | subset | solid | Copy | copy/deepcopy of model objects (reduce, _reconstruct, slots, cycles, memo, hooks written in Pascal) and over TJsonValue; no hooks written in Python; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `copyreg` | subset | solid | CopyReg | reduction dispatch table, extension registry, _reduce_ex/_reconstructor/__newobj__/__newobj_ex__/_slotnames on the object model; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `crypt` | out of scope | — | — | not currently targeted | curated scope |
 | `csv` | full | solid | Csv | reader/writer/Sniffer transliterated; value API with QUOTE_NONNUMERIC/STRINGS/NOTNULL; DictReader/Writer; in-memory strings; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `ctypes` | RTL already | — | DynLibs | FPC native FFI + DynLibs; no Python ctypes API match | curated FPC RTL/FCL |
@@ -142,7 +142,7 @@ Total inventoried public module names: **212**.
 | `nturl2path` | full | solid | NtUrl2Path | url2pathname/pathname2url transliteration over UrlParser; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `numbers` | subset | solid | Numbers | Lib/numbers.py itself run by the PyObjects model: the tower, docstrings, abstract methods, registrations; isinstance of values; 222 CPython steps; method bodies not run, no complex or Fraction values, per NOTICE | units/fpc + per-unit NOTICE/header |
 | `opcode` | out of scope | — | — | not currently targeted | curated scope |
-| `operator` | subset | solid | PyOperator | all operators incl. bitwise/in-place over TJsonValue, with ints of any size; methodcaller via a method registry (list/dict/str built-ins); call; str % args; no complex results; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `operator` | subset | solid | PyOperator | all operators incl. bitwise/in-place over TJsonValue, with ints of any size, complex numbers and tuples; methodcaller via a method registry (list/tuple/dict/str/number built-ins); call; str % args; dict keys are strings; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `optparse` | RTL already | — | CustApp/GetOpts | short/long option scanning; no Python optparse OptionParser match | curated FPC RTL/FCL |
 | `os` | full | solid | Os/OsPosix/OsPopen/OsNt | os.py and posixmodule.c translated, POSIX and Windows: environ, makedirs/walk/renames, stat/scandir/links/chmod/utime, fd I/O, fork/exec/spawn/wait, register_at_fork, system, urandom (Os); dir_fd, fwalk, posix_spawn, statvfs, xattrs, terminals, sessions, sched_*, sysconf, copy_file_range (OsPosix); popen, fdopen, device_encoding (OsPopen); startfile, add_dll_directory, drives and volumes (OsNt); a name is one string for str and bytes; CPython sessions per OS | units/fpc + per-unit NOTICE/header |
 | `ossaudiodev` | out of scope | — | — | not currently targeted | curated scope |
@@ -183,7 +183,7 @@ Total inventoried public module names: **212**.
 | `shelve` | full | solid | Dbm | Shelf over any store of byte strings, writeback, keyencoding, DbfilenameShelf, BsdDbShelf; a changed value has to be set again; 700 CPython sessions | units/fpc + per-unit NOTICE/header |
 | `shlex` | full | solid | Shlex | whole shlex class (streams, push_source/sourcehook, punctuation_chars, debug) + split/quote/join; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `shutil` | full | solid | Shutil | shutil translated: copy*/copytree/rmtree(onexc)/move, make_archive/unpack_archive (tar, gz, bz2, xz, zip) + registries, chown, which, get_terminal_size; extended attributes on Linux, links on Windows; 1300 CPython goldens | units/fpc + per-unit NOTICE/header |
-| `signal` | subset | solid | Signal | signalmodule.c translated: handler table, trip/check, raise_signal, strsignal, valid_signals, alarm/pause, setitimer/getitimer, siginterrupt, set_wakeup_fd, pthread_kill/sigmask, sigpending, sigwait/sigwaitinfo/sigtimedwait; 700 CPython goldens; Windows C-runtime backend; handlers run at C-level check points | units/fpc + per-unit NOTICE/header |
+| `signal` | full | solid | Signal | signalmodule.c translated: handler table, trip/check, main-thread rules, raise_signal, strsignal, valid_signals, alarm/pause, setitimer/getitimer, siginterrupt, set_wakeup_fd, pthread_kill/sigmask, sigpending, sigwait/sigwaitinfo/sigtimedwait; 700 CPython goldens; Windows C-runtime backend; handlers run at C-level check points | units/fpc + per-unit NOTICE/header |
 | `site` | out of scope | — | — | not currently targeted | curated scope |
 | `smtplib` | full | solid | Smtplib | SMTP, SMTP_SSL, STARTTLS and LMTP over real sockets, AUTH, sendmail, and send_message for messages of the Email unit; audit events | units/fpc + per-unit NOTICE/header |
 | `sndhdr` | out of scope | — | — | not currently targeted | curated scope |

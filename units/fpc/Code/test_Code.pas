@@ -1,7 +1,9 @@
 program test_Code;
 
 { Console test runner for Code. The steps of code_goldens.inc have the
-  answers of real CPython 3.12 (src/code_goldens.py). The consoles run
+  answers of real CPython 3.12 (src/code_goldens.py), and the programs of
+  compile_goldens.inc have its errors and warnings
+  (src/compile_goldens.py). The consoles run
   their code with a small runner of their own (TRunner) that does what
   Python does for the few kinds of statement the goldens use. Exits 0 on
   success, 1 on failure. }
@@ -11,9 +13,10 @@ program test_Code;
 
 uses
   SysUtils, Classes, PyTypes, PyErrors, Json, TestKit, ServerKit, Ast,
-  Traceback, Platform, Code;
+  Traceback, Platform, ContextLib, Warnings, Code;
 
 {$I code_goldens.inc}
+{$I compile_goldens.inc}
 
 type
   { exec(code, locals) for the statements of the goldens }
@@ -449,9 +452,82 @@ begin
   end;
 end;
 
+{ compile() of a program: 'ok' or the error, then the warnings }
+function Compiled(const Source: string; Action: TWarnAction): string;
+var
+  Log: TCatchWarnings;
+  Rec: TWarningRecord;
+  I: Integer;
+begin
+  Log := TCatchWarnings.Create(Warnings.DefaultWarnings, True);
+  try
+    Log.Enter;
+    Warnings.DefaultWarnings.SimpleFilter(waIgnore);
+    Warnings.DefaultWarnings.SimpleFilter(Action, ESyntaxWarning);
+    try
+      Code.CompileSource(Source, '<c>', 'exec').Free;
+      Result := 'ok';
+    except
+      on E: ESyntaxError do
+        Result := Format('%s %d %d %d %d', [E.Msg, E.Lineno, E.Offset,
+          E.EndLineno, E.EndOffset]);
+      on E: EPyError do
+        Result := E.PyName + ': ' + E.Message;
+    end;
+    for I := 0 to Log.RecordCount - 1 do
+    begin
+      Rec := Log.GetRecord(I);
+      Result := Result + Format(' [%d %s]', [Rec.Lineno, Rec.Message]);
+    end;
+    Log.Exit(ContextLib.EmptyExcInfo);
+  finally
+    Log.Free;
+  end;
+end;
+
+procedure TestErrorsAndWarnings;
+var
+  I: Integer;
+  Got, Want: string;
+begin
+  for I := 0 to High(COMPILES) do
+  begin
+    Got := Compiled(COMPILES[I, 0], waAlways);
+    Check(Got = COMPILES[I, 1], COMPILES[I, 0] + #10'always: ' + Got +
+      #10'wanted: ' + COMPILES[I, 1]);
+    Want := COMPILES[I, 2];
+    if Want = '=' then
+      Want := COMPILES[I, 1];
+    Got := Compiled(COMPILES[I, 0], waError);
+    Check(Got = Want, COMPILES[I, 0] + #10'error: ' + Got +
+      #10'wanted: ' + Want);
+  end;
+end;
+
+{ the trial runs of compile_command give no warnings }
+procedure TestQuietCommand;
+var
+  Log: TCatchWarnings;
+begin
+  Log := TCatchWarnings.Create(Warnings.DefaultWarnings, True);
+  try
+    Log.Enter;
+    Warnings.DefaultWarnings.SimpleFilter(waAlways);
+    Code.CompileCommand('1 is 1').Free;
+    Check(Log.RecordCount = 1, 'one warning for a whole command');
+    Code.CompileCommand('if 1 is 1:').Free;
+    Check(Log.RecordCount = 1, 'no warning for a part of a command');
+    Log.Exit(ContextLib.EmptyExcInfo);
+  finally
+    Log.Free;
+  end;
+end;
+
 begin
   TestBanner;
   TestCompile;
+  TestErrorsAndWarnings;
+  TestQuietCommand;
   KitRun(STEPS, @Step, @ErrorText);
   Inc(PassCount, TestKit.PassCount);
   Inc(FailCount, TestKit.FailCount);

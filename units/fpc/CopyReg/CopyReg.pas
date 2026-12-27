@@ -130,6 +130,9 @@ function CrObjectGetState(Obj: TPyObj): TPyObj;
   state, None, None) from 2; a bound method's __reduce__ gives
   (getattr, (self, name)) }
 function CrObjectReduceEx(Obj: TPyObj; Proto: Int64): TPyObj;
+{ the items of a dict whose keys are strings, a dict of the model or a
+  value; False for anything else }
+function CrDictItems(D: TPyObj; out Items: TPyNamespace): Boolean;
 { copyreg.pickle(ObType, Func) and copyreg.constructor(Obj) }
 procedure CrPickle(ObType, Func: TPyObj);
 procedure CrConstructor(Obj: TPyObj);
@@ -665,6 +668,45 @@ begin
   raise TypeErr(Format('''%s'' object is not iterable', [O.TypeName]));
 end;
 
+function CrDictItems(D: TPyObj; out Items: TPyNamespace): Boolean;
+var
+  V, Keys, Values: TJsonValue;
+  Tag: string;
+  I: Integer;
+begin
+  Items := Default(TPyNamespace);
+  Result := True;
+  if D.Kind = okDict then
+  begin
+    for I := 0 to High(D.Dict.Names) do
+      PyObjects.NsSet(Items, D.Dict.Names[I], D.Dict.Objs[I]);
+    Exit;
+  end;
+  if (D.Kind <> okData) or (D.Value.Kind <> jkObject) then
+    Exit(False);
+  V := D.Value;
+  Tag := PyObjects.JGet(V, '_lit').StringValue;
+  if Tag = '' then
+  begin
+    { a plain value: its keys are the keys }
+    for I := 0 to High(V.Keys) do
+      PyObjects.NsSet(Items, V.Keys[I], PyObjects.PyData(V.Values[I]));
+    Exit;
+  end;
+  if Tag <> 'dict' then
+    Exit(False);
+  { a dict display: the keys and the values are lists }
+  Keys := PyObjects.JGet(V, 'keys');
+  Values := PyObjects.JGet(V, 'values');
+  for I := 0 to High(Keys.Items) do
+  begin
+    if Keys.Items[I].Kind <> jkString then
+      Exit(False);
+    PyObjects.NsSet(Items, Keys.Items[I].StringValue,
+      PyObjects.PyData(Values.Items[I]));
+  end;
+end;
+
 function NewObj_(const Args: TPyObjArray;
   const Kwargs: TPyNamespace): TPyObj;
 begin
@@ -677,18 +719,10 @@ function NewObjEx_(const Args: TPyObjArray;
   const Kwargs: TPyNamespace): TPyObj;
 var
   Kw: TPyNamespace;
-  I: Integer;
 begin
   PyCheckArgs('__newobj_ex__', Args, Kwargs, ['cls', 'args', 'kwargs'], 3,
     False);
-  Kw := Default(TPyNamespace);
-  { the keywords may be a dict of the model or a plain value }
-  if Args[2].Kind = okDict then
-    Kw := Args[2].Dict
-  else if (Args[2].Kind = okData) and (Args[2].Value.Kind = jkObject) then
-    for I := 0 to High(Args[2].Value.Keys) do
-      NsSet(Kw, Args[2].Value.Keys[I], PyData(Args[2].Value.Values[I]))
-  else
+  if not CrDictItems(Args[2], Kw) then
     { the message Python gives for a wrong "**" }
     raise TypeErr(Format('argument after ** must be a mapping, not %s',
       [Args[2].TypeName]));
@@ -915,9 +949,63 @@ end;
 
 { reduce_newobj of Objects/typeobject.c, for an object without
   __getnewargs_ex__ and __getnewargs__ }
+{ _PyObject_GetNewArguments: the arguments for __new__ that __getnewargs_ex__
+  or __getnewargs__ of the object gives. False when it has neither. }
+function GetNewArguments(Obj: TPyObj; out Args: TPyObjArray;
+  out Kwargs: TPyObj): Boolean;
+var
+  G, R: TPyObj;
+
+  function IsTuple(O: TPyObj): Boolean;
+  begin
+    Result := PyObjects.PyTypeOf(O).Name = 'tuple';
+  end;
+
+begin
+  Args := nil;
+  Kwargs := nil;
+  Result := True;
+  if PyObjects.MroLookup(Obj.Cls, '__getnewargs_ex__', G) then
+  begin
+    R := PyObjects.PyCall(G, TPyObjArray.Create(Obj), Default(TPyNamespace));
+    if not IsTuple(R) then
+      raise TypeErr(Format('__getnewargs_ex__ should return a tuple, ' +
+        'not ''%s''', [PyObjects.PyTypeOf(R).Name]));
+    Args := ItemsOf(R);
+    if Length(Args) <> 2 then
+      raise EPyValueError.CreateFmt('__getnewargs_ex__ should return a ' +
+        'tuple of length 2, not %d', [Length(Args)]);
+    R := Args[0];
+    Kwargs := Args[1];
+    if not IsTuple(R) then
+      raise TypeErr(Format('first item of the tuple returned by ' +
+        '__getnewargs_ex__ must be a tuple, not ''%s''',
+        [PyObjects.PyTypeOf(R).Name]));
+    if PyObjects.PyTypeOf(Kwargs).Name <> 'dict' then
+      raise TypeErr(Format('second item of the tuple returned by ' +
+        '__getnewargs_ex__ must be a dict, not ''%s''',
+        [PyObjects.PyTypeOf(Kwargs).Name]));
+    Args := ItemsOf(R);
+    Exit;
+  end;
+  if PyObjects.MroLookup(Obj.Cls, '__getnewargs__', G) then
+  begin
+    R := PyObjects.PyCall(G, TPyObjArray.Create(Obj), Default(TPyNamespace));
+    if not IsTuple(R) then
+      raise TypeErr(Format('__getnewargs__ should return a tuple, ' +
+        'not ''%s''', [PyObjects.PyTypeOf(R).Name]));
+    Args := ItemsOf(R);
+    Exit;
+  end;
+  Result := False;
+end;
+
 function ReduceNewObj(Obj: TPyObj): TPyObj;
 var
-  Cls, G, State: TPyObj;
+  Cls, G, State, Func, Kwargs: TPyObj;
+  Args, NewArgs: TPyObjArray;
+  Names: TPyNamespace;
+  I: Integer;
 begin
   if Obj.Kind <> okInstance then
   begin
@@ -928,10 +1016,26 @@ begin
     raise ModelErr(Format('the model cannot reduce a %s', [Obj.TypeName]));
   end;
   Cls := Obj.Cls;
-  { their arguments for __new__ are beyond the model }
-  if MroLookup(Cls, '__getnewargs_ex__', G) or
-    MroLookup(Cls, '__getnewargs__', G) then
-    raise ModelErr(Format('the model cannot call %s', [PyRepr(G)]));
+  Func := nil;
+  NewArgs := nil;
+  PyObjects.AddObj(NewArgs, Cls);
+  Names := Default(TPyNamespace);
+  if GetNewArguments(Obj, Args, Kwargs) and (Kwargs <> nil) and
+    not CrDictItems(Kwargs, Names) then
+    raise ModelErr('the model takes keywords from a dict of strings only');
+  if Length(Names.Names) > 0 then
+  begin
+    { keywords need the other function }
+    Func := ModFunc('__newobj_ex__');
+    PyObjects.AddObj(NewArgs, PyObjects.PyTupleOf(Args));
+    PyObjects.AddObj(NewArgs, Kwargs);
+  end
+  else
+  begin
+    Func := ModFunc('__newobj__');
+    for I := 0 to High(Args) do
+      PyObjects.AddObj(NewArgs, Args[I]);
+  end;
   { state = object_getstate(obj, required) }
   if not MroLookup(Cls, '__getstate__', G) then
     raise ModelErr('no __getstate__');
@@ -941,8 +1045,9 @@ begin
     State := PyCall(PyGetAttr(Obj, '__getstate__'), nil,
       Default(TPyNamespace));
   { func, args, state, and no items of a list or a dict }
-  Result := PyTupleOf(TPyObjArray.Create(ModFunc('__newobj__'),
-    PyTupleOf(TPyObjArray.Create(Cls)), State, PyNone, PyNone));
+  G := PyObjects.PyTupleOf(NewArgs);
+  Result := PyObjects.PyTupleOf(TPyObjArray.Create(Func, G, State, PyNone,
+    PyNone));
 end;
 
 function CrObjectReduceEx(Obj: TPyObj; Proto: Int64): TPyObj;

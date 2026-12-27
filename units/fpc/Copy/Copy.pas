@@ -15,10 +15,12 @@ unit Copy;
   - the items of a list, dict or tuple of the value model are values,
     so a copy shares them (identity inside a value is not observable);
   - memo is an okDict keyed by decimal ids; _keep_alive keeps a tuple;
-  - _reconstruct calls Pascal functions and getattr only: Python
-    __copy__, __deepcopy__, __setstate__, __reduce__ and
-    __getnewargs__ methods, which the model does not run, and listiter
-    and dictiter raise EPyObjectsError.
+  - _reconstruct calls Pascal functions, classes and getattr. The hooks
+    of a class (__copy__, __deepcopy__, __reduce_ex__, __reduce__,
+    __getstate__, __setstate__, __getnewargs_ex__, __getnewargs__, and
+    append and __setitem__ for the items of a reduction) are called when
+    they are written in Pascal (TPyObj.Native, PyMakeNative). The model
+    does not run Python bodies: those raise EPyObjectsError.
 
   The TJsonValue API below (CopyValue, DeepCopyValue):
 
@@ -377,7 +379,9 @@ begin
   Result := PyCall(F, Args, Default(TPyNamespace));
 end;
 
-function ItemsOf(O: TPyObj): TPyObjArray;
+{ the items of a list or tuple; Refuse is the message for all others }
+function ItemsOf(O: TPyObj;
+  const Refuse: string = '''%s'' object is not iterable'): TPyObjArray;
 var
   I: Integer;
 begin
@@ -391,7 +395,7 @@ begin
       AddObj(Result, PyData(O.Value.Items[I]));
     Exit;
   end;
-  raise TypeErr(Format('''%s'' object is not iterable', [O.TypeName]));
+  raise TypeErr(Format(Refuse, [O.TypeName]));
 end;
 
 
@@ -418,9 +422,10 @@ function CpReconstruct(X, Memo, Func: TPyObj; const Args: TPyObjArray;
   State, ListIter, DictIter: TPyObj): TPyObj;
 var
   Deep: Boolean;
-  A: TPyObjArray;
+  A, Pair: TPyObjArray;
   I: Integer;
   SlotState, S: TPyObj;
+  Names: TPyNamespace;
 begin
   { with a memo, everything is copied in depth }
   Deep := Memo <> nil;
@@ -444,61 +449,99 @@ begin
     begin
       SlotState := nil;
       { a pair holds the state of __dict__ and that of the slots }
-      if (State.Kind = okTuple) and (Length(State.Items) = 2) then
+      if PyObjects.PyTypeOf(State).Name = 'tuple' then
       begin
-        SlotState := State.Items[1];
-        State := State.Items[0];
+        Pair := ItemsOf(State);
+        if Length(Pair) = 2 then
+        begin
+          State := Pair[0];
+          SlotState := Pair[1];
+        end;
       end;
       if not IsNone(State) then
       begin
         { y.__dict__.update(state) }
-        if State.Kind = okDict then
-          for I := 0 to High(State.Dict.Names) do
-            NsSet(Result.Dict, State.Dict.Names[I], State.Dict.Objs[I])
-        else if (State.Kind = okData) and (State.Value.Kind = jkObject) and
-          (JGet(State.Value, '_lit').StringValue = '') then
-          for I := 0 to High(State.Value.Keys) do
-            NsSet(Result.Dict, State.Value.Keys[I],
-              PyData(State.Value.Values[I]))
-        else
-          raise ModelErr('the model updates a __dict__ from a dict only');
+        if not CopyReg.CrDictItems(State, Names) then
+          raise ModelErr('the model updates a __dict__ from a dict of ' +
+            'strings only');
+        for I := 0 to High(Names.Names) do
+          PyObjects.NsSet(Result.Dict, Names.Names[I], Names.Objs[I]);
       end;
       if (SlotState <> nil) and not IsNone(SlotState) then
       begin
         { setattr(y, key, value) for the slot state's items }
-        if SlotState.Kind <> okDict then
-          raise ModelErr('the model sets slots from a dict only');
-        for I := 0 to High(SlotState.Dict.Names) do
-        begin
-          S := SlotState.Dict.Objs[I];
-          NsSet(Result.Dict, SlotState.Dict.Names[I], S);
-        end;
+        if not CopyReg.CrDictItems(SlotState, Names) then
+          raise ModelErr('the model sets slots from a dict of strings ' +
+            'only');
+        for I := 0 to High(Names.Names) do
+          PyObjects.NsSet(Result.Dict, Names.Names[I], Names.Objs[I]);
       end;
     end;
   end;
-  if ((ListIter <> nil) and not IsNone(ListIter)) or
-    ((DictIter <> nil) and not IsNone(DictIter)) then
-    raise ModelErr('the model has no list or dict items to reconstruct');
+  if (ListIter <> nil) and not PyObjects.IsNone(ListIter) then
+  begin
+    A := ItemsOf(ListIter);
+    for I := 0 to High(A) do
+    begin
+      S := A[I];
+      if Deep then
+        S := CpDeepCopy(S, Memo);
+      PyObjects.PyCall(PyObjects.PyGetAttr(Result, 'append'),
+        TPyObjArray.Create(S), Default(TPyNamespace));
+    end;
+  end;
+  if (DictIter <> nil) and not PyObjects.IsNone(DictIter) then
+  begin
+    A := ItemsOf(DictIter);
+    for I := 0 to High(A) do
+    begin
+      { for key, value in dictiter }
+      Pair := ItemsOf(A[I], 'cannot unpack non-iterable %s object');
+      if Length(Pair) < 2 then
+        raise EPyValueError.CreateFmt('not enough values to unpack ' +
+          '(expected 2, got %d)', [Length(Pair)]);
+      if Length(Pair) > 2 then
+        raise EPyValueError.Create('too many values to unpack (expected 2)');
+      if Deep then
+      begin
+        Pair[0] := CpDeepCopy(Pair[0], Memo);
+        Pair[1] := CpDeepCopy(Pair[1], Memo);
+      end;
+      { y[key] = value }
+      if not PyObjects.MroLookup(PyObjects.PyTypeOf(Result), '__setitem__',
+        S) then
+        raise TypeErr(Format('''%s'' object does not support item ' +
+          'assignment', [Result.TypeName]));
+      PyObjects.PyCall(S, TPyObjArray.Create(Result, Pair[0], Pair[1]),
+        Default(TPyNamespace));
+    end;
+  end;
 end;
+
+const
+  RECONSTRUCT_ARGS: array[0..6] of string = ('x', 'memo', 'func', 'args',
+    'state', 'listiter', 'dictiter');
 
 { _reconstruct(x, memo, *rv) }
 function ReconstructRv(X, Memo, Rv: TPyObj): TPyObj;
 var
-  Items: TPyObjArray;
+  Items, All: TPyObjArray;
   I: Integer;
 begin
   { a string is dealt with by the callers }
-  if Rv.Kind <> okTuple then
-    raise ModelErr('the model reconstructs from a tuple only');
-  Items := Rv.Items;
-  if Length(Items) < 2 then
-    { x and memo are always there, so two arguments can be missing }
-    raise TypeErr(Format('_reconstruct() missing %d required positional ' +
-      'argument%s', [4 - 2 - Length(Items), '']));
+  if (Rv.Kind <> okTuple) and not ((Rv.Kind = okData) and
+    (Rv.Value.Kind = jkArray)) then
+    raise TypeErr(Format('Value after * must be an iterable, not %s',
+      [Rv.TypeName]));
+  Items := ItemsOf(Rv);
+  All := TPyObjArray.Create(X, PyNone);
+  for I := 0 to High(Items) do
+    PyObjects.AddObj(All, Items[I]);
+  PyObjects.PyCheckArgs('_reconstruct', All, Default(TPyNamespace),
+    RECONSTRUCT_ARGS, 4, False);
   { missing parts of the reduction become nil }
-  SetLength(Items, 5);
-  for I := Length(Rv.Items) to 4 do
-    Items[I] := nil;
+  for I := Length(Items) to 4 do
+    PyObjects.AddObj(Items, nil);
   Result := CpReconstruct(X, Memo, Items[0], ItemsOf(Items[1]), Items[2],
     Items[3], Items[4]);
 end;
@@ -683,8 +726,8 @@ var
   I: Integer;
   Memo: TPyObj;
 begin
-  PyCheckArgs('_reconstruct', Args, Kwargs, ['x', 'memo', 'func', 'args',
-    'state', 'listiter', 'dictiter'], 4, False);
+  PyObjects.PyCheckArgs('_reconstruct', Args, Kwargs, RECONSTRUCT_ARGS, 4,
+    False);
   for I := 0 to 6 do
     if I <= High(Args) then
       A[I] := Args[I]

@@ -867,17 +867,58 @@ begin
 end;
 
 {$IFNDEF FPC_HAS_TYPE_EXTENDED}
+{ A + B, both of double length }
+function DdAdd(const A, B: TDoubleLength): TDoubleLength;
+begin
+  Result := DlSum(A.Hi, B.Hi);
+  Result := DlSum(Result.Hi, Result.Lo + (A.Lo + B.Lo));
+end;
+
+{ A * B, both of double length }
+function DdMul(const A, B: TDoubleLength): TDoubleLength;
+begin
+  Result := DlMul(A.Hi, B.Hi);
+  Result := DlSum(Result.Hi, Result.Lo + (A.Hi * B.Lo + A.Lo * B.Hi));
+end;
+
+{ e to the power X, of double length, for an X between -1 and 1: the power
+  series of X / 256, and eight squares }
+function DdExp(const X: TDoubleLength): TDoubleLength;
+var
+  R: TDoubleLength;
+  Q, P, E: TDoubleLength;
+  I: Integer;
+begin
+  R.Hi := X.Hi / 256.0;
+  R.Lo := X.Lo / 256.0;
+  { 1 + R * (1 + R / 2 * (1 + R / 3 * ...)) }
+  Result.Hi := 1.0;
+  Result.Lo := 0.0;
+  for I := 12 downto 1 do
+  begin
+    P := DdMul(Result, R);
+    { P / I, the quotient made better by what is left }
+    Q.Hi := P.Hi / I;
+    E := DlMul(Q.Hi, I);
+    Q.Lo := (((P.Hi - E.Hi) - E.Lo) + P.Lo) / I;
+    P := DlSum(1.0, Q.Hi);
+    Result := DlSum(P.Hi, P.Lo + Q.Lo);
+  end;
+  for I := 1 to 8 do
+    Result := DdMul(Result, Result);
+end;
+
 { X to a power Y that is not whole, where no longer number than a Double
-  exists. The logarithm of X**Y would need more digits, so only the part of
-  the power that is less than a factor of two goes through a logarithm }
+  exists. The logarithm of X**Y needs more digits than a Double has, so it
+  is calculated with numbers of double length }
 function FractionPower(X, Y: Double): Double;
 var
-  Whole, Part, M, K: Double;
+  M, K: Double;
   E: Integer;
-  Pr: TDoubleLength;
+  Log2, L, T: TDoubleLength;
 begin
-  Whole := System.Int(Y);
-  Part := Y - Whole;
+  Log2.Hi := 0.69314718055994531;
+  Log2.Lo := 2.3190468138462996e-17;
   { X = M * 2**E with M near 1 }
   FrexpImpl(X, M, E);
   if M < 0.70710678118654757 then
@@ -885,12 +926,33 @@ begin
     M := M * 2.0;
     Dec(E);
   end;
-  { 2**(E * Part): the whole part of the exponent is a factor by itself }
-  Pr := DlMul(E, Part);
-  K := System.Int(Pr.Hi);
-  Result := Fdlibm.FdExp(Part * Fdlibm.FdLog(M) +
-    ((Pr.Hi - K) + Pr.Lo) * 0.69314718055994531);
-  Result := LdexpImpl(WholePower(X, Whole) * Result, System.Trunc(K));
+  { log(M) = L + log(M * exp(-L)), and M * exp(-L) is almost 1 }
+  L.Hi := -Fdlibm.FdLog(M);
+  L.Lo := 0.0;
+  T.Hi := M;
+  T.Lo := 0.0;
+  T := DdMul(DdExp(L), T);
+  L := DlSum(-L.Hi, (T.Hi - 1.0) + T.Lo);
+  { log(X) }
+  T.Hi := E;
+  T.Lo := 0.0;
+  L := DdAdd(DdMul(T, Log2), L);
+  { far outside of what a Double holds }
+  if System.Abs(Y) * System.Abs(L.Hi) > 2000.0 then
+  begin
+    if (Y > 0.0) = (L.Hi > 0.0) then
+      Exit(LdexpImpl(1.0, 5000));
+    Exit(0.0);
+  end;
+  T.Hi := Y;
+  T.Lo := 0.0;
+  T := DdMul(T, L);
+  { e**T = 2**K * e**(T - K * log(2)) }
+  K := System.Int(T.Hi / Log2.Hi);
+  L.Hi := -K;
+  L.Lo := 0.0;
+  T := DdExp(DdAdd(T, DdMul(L, Log2)));
+  Result := LdexpImpl(T.Hi, System.Trunc(K));
 end;
 {$ENDIF}
 

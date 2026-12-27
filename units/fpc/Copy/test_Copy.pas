@@ -95,6 +95,124 @@ begin
       Result := PyGetAttr(Result, Parts[I]);
 end;
 
+{ ---- the methods of the module hk, in Pascal ---- }
+
+function Attr(const Args: TPyObjArray; const Name: string): TPyObj;
+begin
+  Result := PyObjects.PyGetAttr(Args[0], Name);
+end;
+
+function TagOf(const Args: TPyObjArray; const Kwargs: TPyNamespace): TPyObj;
+begin
+  Result := Attr(Args, 'tag');
+end;
+
+function GetState(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  Result := PyObjects.PyTupleOf([PyObjects.PyStr('state'), Attr(Args, 'x')]);
+end;
+
+function SetState(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  PyObjects.NsSet(Args[0].Dict, 'got', Args[1]);
+  Result := PyNone;
+end;
+
+function NewArgs(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+var
+  Names: TPyObjArray;
+  I: Integer;
+begin
+  Names := nil;
+  for I := 0 to High(Kwargs.Names) do
+    PyObjects.AddObj(Names, PyObjects.PyStr(Kwargs.Names[I]));
+  Result := PyObjects.PyNewInstance(Args[0]);
+  if Length(Args) > 1 then
+    PyObjects.NsSet(Result.Dict, 'args',
+      PyObjects.PyTupleOf(System.Copy(Args, 1, MaxInt)));
+  if Length(Names) > 0 then
+    PyObjects.NsSet(Result.Dict, 'names', PyObjects.PyTupleOf(Names));
+end;
+
+function GetNewArgs(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  Result := Attr(Args, 'new');
+end;
+
+function GetNewArgsEx(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  Result := Attr(Args, 'newex');
+end;
+
+function ReductionOf(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  Result := Attr(Args, 'rv');
+end;
+
+{ self.items += (Item,) }
+procedure AddItem(Self, Item: TPyObj);
+var
+  Old: TPyObj;
+  Items: TPyObjArray;
+begin
+  Old := PyObjects.PyGetAttr(Self, 'items');
+  Items := nil;
+  { the attribute of the class is the empty tuple, a value }
+  if Old.Kind = okTuple then
+    Items := System.Copy(Old.Items);
+  PyObjects.AddObj(Items, Item);
+  PyObjects.NsSet(Self.Dict, 'items', PyObjects.PyTupleOf(Items));
+end;
+
+function Append(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  AddItem(Args[0], Args[1]);
+  Result := PyNone;
+end;
+
+function SetItem(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  AddItem(Args[0], PyObjects.PyTupleOf([Args[1], Args[2]]));
+  Result := PyNone;
+end;
+
+procedure SetHooks(M: TPyObj);
+
+  procedure Hook(const ClassName, Method: string; Func: TPyNativeFunc);
+  var
+    C, F: TPyObj;
+  begin
+    C := PyObjects.PyGetAttr(M, ClassName);
+    if not PyObjects.NsFind(C.Dict, Method, F) then
+      raise Exception.Create('no method ' + Method);
+    { __new__ is a static method }
+    if F.Kind = okStaticMethod then
+      F := F.Func;
+    F.Native := Func;
+  end;
+
+begin
+  Hook('Copies', '__copy__', @TagOf);
+  Hook('Copies', '__deepcopy__', @TagOf);
+  Hook('State', '__getstate__', @GetState);
+  Hook('State', '__setstate__', @SetState);
+  Hook('Args', '__new__', @NewArgs);
+  Hook('Args', '__getnewargs__', @GetNewArgs);
+  Hook('ArgsEx', '__getnewargs_ex__', @GetNewArgsEx);
+  Hook('Reduces', '__reduce_ex__', @ReductionOf);
+  Hook('Reduces', 'append', @Append);
+  Hook('Reduces', '__setitem__', @SetItem);
+  Hook('Reduces0', '__reduce__', @ReductionOf);
+end;
+
 function Step(const Verb: string; const A: TStringArray): string;
 var
   X, Y: TPyObj;
@@ -105,7 +223,11 @@ begin
   if Verb = '' then
     Exit;
   if Verb = 'module' then
-    PyLoadModule(A[0], DIR + '/' + A[0] + '.py', A[1])
+  begin
+    PyObjects.PyLoadModule(A[0], DIR + '/' + A[0] + '.py', A[1]);
+    if A[0] = 'hk' then
+      SetHooks(PyObjects.PyModule(A[0]));
+  end
   else if Verb = 'new' then
     NsSet(Vars, A[0], PyNewInstance(Resolve(A[1])))
   else if Verb = 'set' then
