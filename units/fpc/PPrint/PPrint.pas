@@ -32,8 +32,9 @@ unit PPrint;
     arise (value trees are acyclic).
   - depth=None is Depth 0; CPython's depth=0 ValueError is
     therefore not representable (negative depths raise it).
-  - Output is returned as a string (Pp*Print writes it with WriteLn)
-    instead of going to a stream.
+  - PpFormat returns the text. PpPrint and PpPrintValue write it with
+    WriteLn; with a third parameter, to a stream of PyIO or to
+    Sys.SysStdout.
   - The TJsonValue formatter keeps its documented scope: no
     underscore_numbers, sort key approximated by (key, safe-repr). }
 
@@ -43,7 +44,7 @@ unit PPrint;
 interface
 
 uses
-  SysUtils, PyTypes, Json, Pickle;
+  SysUtils, PyTypes, PyIO, Json, Pickle;
 
 type
   EPPrintError = class(Exception);
@@ -71,11 +72,21 @@ function PpFormatValue(const V: TPickleValue;
   const Opts: TPPrintOptions): string;
 function PpSafeReprValue(const V: TPickleValue): string;
 procedure PpPrintValue(const V: TPickleValue; const Opts: TPPrintOptions);
+{ into Stream; nil is sys.stdout }
+procedure PpPrintValue(const V: TPickleValue; const Opts: TPPrintOptions;
+  Stream: TTextIOBase); overload;
+{ pp(): pprint with the dictionaries as they are }
+procedure Pp(const V: TPickleValue; Stream: TTextIOBase = nil);
+{ isreadable(): would eval() read saferepr() of it? The method of a
+  PrettyPrinter gives the same, because it passes its depth over }
+function PpIsReadable(const V: TPickleValue): Boolean;
+{ isrecursive(): False, because a value cannot contain itself here }
+function PpIsRecursive(const V: TPickleValue): Boolean;
 
 implementation
 
 uses
-  StringX, BigNum, ReprLib;
+  StringX, BigNum, ReprLib, Sys;
 
 type
   TSafeRepr = record
@@ -1528,6 +1539,51 @@ end;
 procedure PpPrintValue(const V: TPickleValue; const Opts: TPPrintOptions);
 begin
   WriteLn(PpFormatValue(V, Opts));
+end;
+
+procedure PpPrintValue(const V: TPickleValue; const Opts: TPPrintOptions;
+  Stream: TTextIOBase);
+begin
+  if Stream = nil then
+    Stream := Sys.SysStdout;
+  Stream.Write(PpFormatValue(V, Opts) + #10);
+end;
+
+procedure Pp(const V: TPickleValue; Stream: TTextIOBase);
+var
+  Opts: TPPrintOptions;
+begin
+  Opts := PpDefaultOptions;
+  Opts.SortDicts := False;
+  PpPrintValue(V, Opts, Stream);
+end;
+
+{ the second value of _safe_repr }
+function PpIsReadable(const V: TPickleValue): Boolean;
+var
+  I: Integer;
+  Rep: string;
+begin
+  Result := True;
+  case V.Kind of
+    pkDict:
+      for I := 0 to High(V.Keys) do
+        Result := Result and PpIsReadable(V.Keys[I]) and
+          PpIsReadable(V.DictValues[I]);
+    pkList, pkTuple:
+      for I := 0 to High(V.Items) do
+        Result := Result and PpIsReadable(V.Items[I]);
+  else
+    { such as <object at 0x7f...> }
+    Rep := ReprLib.PyValueRepr(V);
+    Result := (Rep <> '') and (Rep[1] <> '<');
+  end;
+end;
+
+function PpIsRecursive(const V: TPickleValue): Boolean;
+begin
+  { it is a tree }
+  Result := False;
 end;
 
 

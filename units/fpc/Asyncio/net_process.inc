@@ -84,7 +84,7 @@ begin
   if Exc = nil then
     Result := Result + 'None)'
   else
-    Result := Result + Exc.Repr + ')';
+    Result := Result + AsyncExcRepr(Exc.Exc) + ')';
 end;
 
 { ---- TPipeTransport ---- }

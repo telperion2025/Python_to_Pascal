@@ -722,6 +722,105 @@ begin
   WriteLn('golden cases run: ', Ran);
 end;
 
+{ links, on Windows as elsewhere }
+{ letters and line ends outside ASCII; the answers are from CPython 3.12.13 }
+procedure TestLetters;
+const
+  { o with two dots, small and capital, and the line separator }
+  OE = #$C3#$B6;
+  OE_UP = #$C3#$96;
+  LS = #$E2#$80#$A8;
+
+  procedure Same(const A, B: string; Expected: Boolean);
+  begin
+    Check(PathLib.PurePathEqual(PathLib.PureWindowsPath(A),
+      PathLib.PureWindowsPath(B)) = Expected, 'equal ' + A + ' ' + B);
+  end;
+
+  procedure Match(const Path, Pattern: string; Expected: Boolean);
+  begin
+    Check(PathLib.PurePathMatch(PathLib.PurePosixPath(Path), Pattern) =
+      Expected, 'match ' + Path + ' ' + Pattern);
+  end;
+
+begin
+  Same(OE_UP + 'L/X', OE + 'l/x', True);
+  Same('GR' + OE_UP + 'SSE', 'gr' + OE + #$C3#$9F'e', False);
+  { a sigma at the end of a word }
+  Same(#$CE#$91#$CE#$A3, #$CE#$B1#$CF#$82, True);
+  Check(PathLib.PurePathMatch(PathLib.PureWindowsPath(OE_UP + 'L'),
+    OE + '*'), 'match capital');
+  Check(PathLib.PurePathIsRelativeTo(PathLib.PureWindowsPath(
+    OE_UP + 'L/x'), OE + 'l'), 'is_relative_to capital');
+  { COM with a small 1, and NU with a long s }
+  Check(PathLib.PurePathIsReserved(PathLib.PureWindowsPath('com'#$C2#$B9)),
+    'is_reserved com1');
+  Check(not PathLib.PurePathIsReserved(PathLib.PureWindowsPath(
+    'nu'#$C5#$BF)), 'is_reserved nus');
+  { a pattern is cut at every end of a line that Python knows }
+  Match('a' + LS + 'b', 'a' + LS + '*', True);
+  Match('a'#13'b', '*', True);
+  Match('a'#13'b', 'a'#13'*', True);
+  Match('x'#11, 'x'#11, True);
+  Match('a/b'#13, '*', True);
+  Match('b'#13, #13'*', False);
+  Match('q' + LS, '?' + LS + '*', False);
+end;
+
+procedure TestLinks(const Tmp: TPath);
+var
+  Target, Link, DirLink, Hard, Full: TPath;
+begin
+  Target := PathJoin(Tmp, 'target.txt');
+  Link := PathJoin(Tmp, 'link');
+  DirLink := PathJoin(Tmp, 'dirlink');
+  Hard := PathJoin(Tmp, 'hard');
+  Full := PathResolve(Tmp);
+  try
+    PathSymlinkTo(Link, 'target.txt');
+  except
+    on E: EPathLibOSError do
+    begin
+      { ERROR_PRIVILEGE_NOT_HELD }
+      if E.WinError <> 1314 then
+        raise;
+      WriteLn('note: this user may not make links; checks skipped');
+      Exit;
+    end;
+  end;
+  { it leads nowhere yet }
+  Check(PathIsSymlink(Link) and not PathExists(Link), 'a link to nothing');
+  CheckStr('target.txt', PathStr(PathReadLink(Link)), 'readlink');
+  { through Full, as Windows leaves a short name in front of such a link }
+  CheckStr(PathStr(PathJoin(Full, 'target.txt')),
+    PathStr(PathResolve(PathJoin(Full, 'link'))), 'resolve a link to nothing');
+  PathWriteText(Target, 'text');
+  Check(PathIsFile(Link) and PathSameFile(Link, Target), 'the link is good');
+  CheckInt64(4, PathStatSize(Link), 'the size behind it');
+  CheckStr(PathStr(PathJoin(Full, 'target.txt')),
+    PathStr(PathResolve(Link, True)), 'resolve');
+  Check(not PathIsJunction(Link), 'it is no junction');
+  PathHardlinkTo(Hard, PathStr(Target));
+  Check(PathSameFile(Hard, Target) and not PathIsSymlink(Hard), 'hard link');
+  CheckInt64(2, PathStat(Target).NLink, 'st_nlink');
+  PathSymlinkTo(DirLink, PathStr(Tmp), True);
+  Check(PathIsDir(DirLink) and PathIsSymlink(DirLink), 'link to a directory');
+  CheckStr(PathStr(PathJoin(Full, 'hard')),
+    PathStr(PathResolve(PathJoin(DirLink, 'hard'))), 'resolve through it');
+  try
+    PathReadLink(Target);
+    Check(False, 'readlink of a file');
+  except
+    on E: EPathLibOSError do
+      Check((E.Errno = 22) or (E.WinError = 4390), 'readlink of a file');
+  end;
+  PathUnlink(DirLink);
+  PathUnlink(Link);
+  PathUnlink(Hard);
+  Check(PathExists(Target), 'only the links are gone');
+  PathUnlink(Target);
+end;
+
 procedure TestHost;
 var
   Tmp, Sub: TPath;
@@ -764,6 +863,7 @@ begin
   PathTouch(Sub);
   Check(PathExists(Sub), 'host touch');
   PathUnlink(Sub);
+  TestLinks(Tmp);
   PathRmDir(Tmp);
   Check(not PathExists(Tmp), 'host rmdir');
 end;
@@ -777,6 +877,7 @@ begin
   {$ENDIF}
   P := PurePosixPath('');
   TestGoldens;
+  TestLetters;
   TestHost;
   Halt(TestFinish);
 end.

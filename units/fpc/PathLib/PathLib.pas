@@ -35,20 +35,15 @@ unit PathLib;
     walk() can.
   - Text is UTF-8 (read_text/write_text with the default encoding of a
     UTF-8 locale; write_text returns the number of code points).
-  - case-insensitive comparison and str.splitlines in match() act on
-    ASCII and on '\n' only.
   - POSIX host: os.stat/lstat/open/mkdir/chmod/utime/unlink/rmdir/
     rename/symlink/link/readlink over BaseUnix and libc;
     owner()/group() use getpwuid/getgrgid; realpath and ismount are
     translated from posixpath. chmod(follow_symlinks=False) is
     lstat + chmod, raising NotImplementedError for a symlink as
     glibc's fchmodat(AT_SYMLINK_NOFOLLOW) does under CPython.
-  - Windows host: stat comes from the file attributes (mode built as
-    CPython's attributes_to_mode), symlinks and junctions are not
-    detected (is_symlink/is_junction are False), resolve() is
-    abspath, readlink/symlink_to/hardlink_to/owner/group raise
-    NotImplementedError, and OSError messages carry the Windows
-    error text.
+  - Windows host: stat, links and junctions come from the unit Os, and
+    resolve() is ntpath.realpath of OsPath. owner and group raise
+    NotImplementedError, as in Python.
   - ~user in expanduser follows OsPath, with the users of PwdX. }
 
 {$mode objfpc}{$H+}
@@ -269,9 +264,9 @@ function PathPyRepr(const S: string): string;
 implementation
 
 uses
-  Classes, OsPath, FnMatch, Re
+  Classes, PyStr, OsPath, FnMatch, Re
   {$IFDEF UNIX}, BaseUnix, Unix, PwdX{$ENDIF}
-  {$IFDEF WINDOWS}, Windows{$ENDIF};
+  {$IFDEF WINDOWS}, PyErrors, Os, Windows{$ENDIF};
 
 const
   { the bits of the mode that tell the kind of a file }
@@ -504,27 +499,6 @@ begin
   Result := 0;
 end;
 
-function LowerAscii(const S: string): string;
-var
-  I: Integer;
-begin
-  Result := S;
-  { other letters stay as they are }
-  for I := 1 to Length(Result) do
-    if Result[I] in ['A'..'Z'] then
-      Result[I] := Chr(Ord(Result[I]) + 32);
-end;
-
-function UpperAscii(const S: string): string;
-var
-  I: Integer;
-begin
-  Result := S;
-  for I := 1 to Length(Result) do
-    if Result[I] in ['a'..'z'] then
-      Result[I] := Chr(Ord(Result[I]) - 32);
-end;
-
 { ---- PurePath core ---- }
 
 { _is_case_sensitive(flavour) }
@@ -735,7 +709,7 @@ begin
   if IsCaseSensitive(P.Kind) then
     Result := PurePathToString(P)
   else
-    Result := LowerAscii(PurePathToString(P));
+    Result := PyStr.Lower(PurePathToString(P));
 end;
 
 function PartsNormCase(const P: TPurePath): TStringArray;
@@ -1082,7 +1056,7 @@ begin
   while (I >= 1) and (Name[I] = ' ') do
     Dec(I);
   Name := Copy(Name, 1, I);
-  Result := IsWinReservedName(UpperAscii(Name));
+  Result := IsWinReservedName(PyStr.Upper(Name));
 end;
 
 function PurePathIsRelativeTo(const P, Other: TPurePath): Boolean;
@@ -1191,30 +1165,20 @@ end;
 function CompilePatternLines(const PatternLines: string;
   CaseSensitive: Boolean): TRePattern;
 var
-  Parts: string;
-  I, Start: Integer;
-  Part: string;
+  Parts, Part: string;
 begin
   { the whole path, from the first line on }
   Parts := '^';
-  Start := 1;
-  I := 1;
-  while Start <= Length(PatternLines) do
-  { one line is one part of the pattern }
+  { one line, with its end, is one part of the pattern }
+  for Part in PyStr.SplitLines(PatternLines, True) do
   begin
-    I := Start;
-    while (I <= Length(PatternLines)) and (PatternLines[I] <> #10) do
-      Inc(I);
-    Part := Copy(PatternLines, Start, I - Start + 1);  { keeps the #10 }
-    Start := I + 1;
     { a star needs at least one character }
     if Part = '*'#10 then
-      Part := '.+\n'
+      Parts := Parts + '.+\n'
     else if Part = '*' then
-      Part := '.+'
+      Parts := Parts + '.+'
     else
-      Part := TranslateSliced(Part);
-    Parts := Parts + Part;
+      Parts := Parts + TranslateSliced(Part);
   end;
   { up to the end }
   Parts := Parts + '\Z';
@@ -1401,28 +1365,23 @@ begin
 end;
 {$ELSE}
 var
-  Data: TWin32FileAttributeData;
-  W: UnicodeString;
-  Mode: LongWord;
+  St: Os.TOsStatResult;
 begin
-  W := UnicodeString(F);
-  if not GetFileAttributesExW(PWideChar(W), GetFileExInfoStandard, @Data) then
-    raise WinErr(GetLastError, F);
+  try
+    St := Os.OsStat(F, Follow);
+  except
+    on E: EPyOSError do
+      raise WinErr(E.WinError, F);
+  end;
   Result := Default(TStatResult);
-  { attributes_to_mode }
-  { only these few things are known here }
-  if (Data.dwFileAttributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
-    Mode := S_IFDIR or $49   { 0o111 }
-  else
-    Mode := S_IFREG;
-  if (Data.dwFileAttributes and FILE_ATTRIBUTE_READONLY) <> 0 then
-    Mode := Mode or $124     { 0o444 }
-  else
-    Mode := Mode or $1B6;    { 0o666 }
-  Result.Mode := Mode;
-  Result.NLink := 1;
-  { the size comes in two halves }
-  Result.Size := (Int64(Data.nFileSizeHigh) shl 32) or Data.nFileSizeLow;
+  Result.Mode := St.st_mode;
+  Result.Ino := St.st_ino;
+  Result.Dev := St.st_dev;
+  Result.NLink := St.st_nlink;
+  Result.Size := St.st_size;
+  Result.ATime := St.st_atime;
+  Result.MTime := St.st_mtime;
+  Result.CTime := St.st_ctime;
 end;
 {$ENDIF}
 
@@ -1622,9 +1581,17 @@ end;
 
 function PathIsJunction(const P: TPath): Boolean;
 begin
-  { posixpath.isjunction is always False; junctions are not detected on
-    Windows (see the header) }
+  { only Windows has them }
   Result := False;
+  {$IFDEF WINDOWS}
+  try
+    { IO_REPARSE_TAG_MOUNT_POINT }
+    Result := Os.OsLstat(PathStr(P)).st_reparse_tag = LongWord($A0000003);
+  except
+    on EPyOSError do
+      ;
+  end;
+  {$ENDIF}
 end;
 
 { posix realpath with strict; Ok=False for an unresolved loop }
@@ -1760,8 +1727,12 @@ begin
   F := PathStr(P);
   if P.Pure.Kind = pkWindows then
   begin
-    { ntpath.ismount: a drive root or a UNC share root }
+    { ntpath.ismount: a drive root or a UNC share root, or on Windows a
+      directory where another disk begins }
     Result := (P.Pure.Root <> '') and (Length(P.Pure.Parts) = 0);
+    {$IFDEF WINDOWS}
+    Result := NtPathLib.IsMount(F);
+    {$ENDIF}
     Exit;
   end;
   try
@@ -2508,13 +2479,29 @@ end;
 function PathResolve(const P: TPath; Strict: Boolean): TPath;
 var
   S: string;
+  {$IFDEF WINDOWS}
+  Wrapped: EPathLibOSError;
+  {$ENDIF}
 begin
   try
     if P.Pure.Kind = pkWindows then
-      S := NtPathLib.AbsPath(PathStr(P))
+      S := NtPathLib.RealPath(PathStr(P), Strict)
     else
       S := PosixRealPath(PathStr(P), Strict);
   except
+    {$IFDEF WINDOWS}
+    on E: EPyOSError do
+    begin
+      Wrapped := WinErr(E.WinError, PathStr(P));
+      try
+        CheckEloop(Wrapped);
+      except
+        Wrapped.Free;
+        raise;
+      end;
+      raise Wrapped;
+    end;
+    {$ENDIF}
     on E: EPathLibOSError do
     begin
       CheckEloop(E);
@@ -2522,7 +2509,7 @@ begin
     end;
   end;
   Result.Pure := PurePathNew(P.Pure.Kind, [S]);
-  { AbsPath does not look at the disk }
+  { the Windows rules look at the disk on Windows only }
   if Strict and (P.Pure.Kind = pkWindows) then
     PathStat(Result);
   { only to notice a loop; all else is no error }
@@ -2596,8 +2583,14 @@ begin
 end;
 {$ELSE}
 begin
-  raise EPathLibNotImplementedError.Create(
-    'os.readlink() not available on this system');
+  try
+    Result.Pure := PurePathNew(P.Pure.Kind, [Os.OsReadlink(PathStr(P))]);
+  except
+    on E: EPyOSError do
+      raise WinErr(E.WinError, PathStr(P));
+    on E: EPyValueError do
+      raise EPathLibValueError.Create(E.Message);
+  end;
 end;
 {$ENDIF}
 
@@ -2731,11 +2724,13 @@ begin
     if FpUnlink(F) <> 0 then
       raise OsErr(fpgeterrno, F);
     {$ELSE}
-    { a directory must be removed in another way }
-    if DirectoryExists(F) then
-      raise WinErr(5, F);
-    if not DeleteFileW(PWideChar(UnicodeString(F))) then
-      raise WinErr(GetLastError, F);
+    try
+      { it removes a link to a directory too }
+      Os.OsUnlink(F);
+    except
+      on E: EPyOSError do
+        raise WinErr(E.WinError, F);
+    end;
     {$ENDIF}
   except
     on E: EPathLibOSError do
@@ -2798,8 +2793,12 @@ begin
   if FpSymlink(PChar(Target), PChar(PathStr(P))) <> 0 then
     raise OsErr2(fpgeterrno, Target, PathStr(P));
   {$ELSE}
-  raise EPathLibNotImplementedError.Create(
-    'os.symlink() not available on this system');
+  try
+    Os.OsSymlink(Target, PathStr(P), TargetIsDirectory);
+  except
+    on E: EPyOSError do
+      raise WinErr2(E.WinError, Target, PathStr(P));
+  end;
   {$ENDIF}
 end;
 
@@ -2809,8 +2808,12 @@ begin
   if FpLink(Target, PathStr(P)) <> 0 then
     raise OsErr2(fpgeterrno, Target, PathStr(P));
   {$ELSE}
-  raise EPathLibNotImplementedError.Create(
-    'os.link() not available on this system');
+  try
+    Os.OsLink(Target, PathStr(P));
+  except
+    on E: EPyOSError do
+      raise WinErr2(E.WinError, Target, PathStr(P));
+  end;
   {$ENDIF}
 end;
 

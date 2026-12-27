@@ -765,6 +765,16 @@ function LoadModuleShim(const Loader: ILoader; const Fullname: string):
   IModule;
 procedure FixUpModule(const Module: IModule; const Name, Pathname: string;
   const CPathname: string = '');
+{ _code_to_timestamp_pyc, _code_to_hash_pyc: the contents of a .pyc file,
+  where Code is marshal.dumps() of the code object }
+function TimestampPyc(const Code: TByteArray; Mtime, SourceSize: Int64):
+  TByteArray;
+function HashPyc(const Code, Hash: TByteArray; Checked: Boolean): TByteArray;
+{ _calc_mode: the mode of the bytecode file of a source file }
+function PycMode(const Path: string): Integer;
+{ _write_atomic: other programs see the old file or the new one }
+procedure WriteAtomic(const Path: string; const Data: TByteArray;
+  Mode: Integer);
 { _path_join, _path_split: only the separators count }
 function ImportPathJoin(const Parts: array of string): string;
 procedure ImportPathSplit(const Path: string; out Head, Tail: string);
@@ -2602,6 +2612,23 @@ begin
   end;
 end;
 
+function PycMode(const Path: string): Integer;
+var
+  St: TOsStatResult;
+begin
+  try
+    St := Os.OsStat(Path);
+    Result := St.st_mode;
+  except
+    on EPyOSError do
+      { rw for all when the source tells nothing }
+      Result := $1B6;
+  end;
+  { We always ensure write access so we can update cached files later even
+    when the source files are read-only on Windows (#6074) }
+  Result := Result or $80;
+end;
+
 function RelaxCase: Boolean;
 {$IFDEF WINDOWS}
 var
@@ -2622,6 +2649,26 @@ function MagicNumber: TByteArray;
 begin
   Result := nil;
   AddUInt32(Result, RawMagicNumber);
+end;
+
+function TimestampPyc(const Code: TByteArray; Mtime, SourceSize: Int64):
+  TByteArray;
+begin
+  Result := MagicNumber;
+  { no flags: time and size follow }
+  AddUInt32(Result, 0);
+  AddUInt32(Result, Mtime);
+  AddUInt32(Result, SourceSize);
+  AddBytes(Result, Code);
+end;
+
+function HashPyc(const Code, Hash: TByteArray; Checked: Boolean): TByteArray;
+begin
+  Result := MagicNumber;
+  { bit 0: a hash in place of the time; bit 1: check it }
+  AddUInt32(Result, 1 or Ord(Checked) shl 1);
+  AddBytes(Result, Hash);
+  AddBytes(Result, Code);
 end;
 
 function DefaultOptimization: string;
@@ -3748,25 +3795,15 @@ begin
   if Marshalled = nil then
     { there is nothing that could be written }
     Exit;
-  Data := MagicNumber;
   if HashBased then
   begin
-    { _code_to_hash_pyc }
     if Hash = nil then
       Hash := SourceHash(Source);
     { the flags, as they were read above }
-    AddUInt32(Data, 1 or Ord(CheckSource) shl 1);
-    AddBytes(Data, Hash);
+    Data := HashPyc(Marshalled, Hash, CheckSource);
   end
   else
-  begin
-    { _code_to_timestamp_pyc }
-    { no flags: time and size follow }
-    AddUInt32(Data, 0);
-    AddUInt32(Data, Mtime);
-    AddUInt32(Data, Length(Source));
-  end;
-  AddBytes(Data, Marshalled);
+    Data := TimestampPyc(Marshalled, Mtime, Length(Source));
   try
     CacheBytecode(SourcePath, BytecodePath, Data);
   except
@@ -3788,23 +3825,9 @@ end;
 
 procedure TSourceFileLoader.CacheBytecode(const SourcePath,
   CachePath: string; const Data: TByteArray);
-var
-  Mode: Integer;
-  St: TOsStatResult;
 begin
   { Adapt between the two APIs }
-  { _calc_mode: Calculate the mode permissions for a bytecode file. }
-  try
-    St := OsStat(SourcePath);
-    Mode := St.st_mode;
-  except
-    on EPyOSError do
-      { rw for all when the source tells nothing }
-      Mode := $1B6;
-  end;
-  { We always ensure write access so we can update cached files later even
-    when the source files are read-only on Windows (#6074) }
-  WriteData(CachePath, Data, Mode or $80);
+  WriteData(CachePath, Data, PycMode(SourcePath));
 end;
 
 procedure TSourceFileLoader.SetData(const APath: string;

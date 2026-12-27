@@ -18,7 +18,8 @@ program test_LoggingHandlers;
 uses
   {$IFDEF UNIX}cthreads, BaseUnix,{$ENDIF}
   {$IFDEF WINDOWS}Windows,{$ENDIF}
-  SysUtils, Classes, PyTypes, Json, StringX, Logging, LoggingHandlers;
+  SysUtils, Classes, PyTypes, PyErrors, Json, StringX, Logging,
+  LoggingHandlers;
 
 {$I logging_handlers_goldens.inc}
 
@@ -949,6 +950,80 @@ begin
   end;
 end;
 
+type
+  { keeps the events, where there is no log }
+  TEventRecorder = class(TLogNTEventLogHandler)
+  public
+    procedure AddSource; override;
+    procedure ReportEvent(EventId, Category: LongWord; Kind: Word;
+      const Text: string); override;
+  protected
+    function Available: Boolean; override;
+  end;
+
+var
+  Events: string;
+
+procedure TEventRecorder.AddSource;
+begin
+  Events := Events + 'source ' + AppName + ' ' + LogType + '|';
+  { an ordinary user may not do this }
+  raise PyErrors.EPyOSError.CreateWin(5, 13, 'Access is denied', '');
+end;
+
+procedure TEventRecorder.ReportEvent(EventId, Category: LongWord; Kind: Word;
+  const Text: string);
+begin
+  Events := Events + IntToStr(EventId) + ' ' + IntToStr(Category) + ' ' +
+    IntToStr(Kind) + ' ' + Text + '|';
+end;
+
+function TEventRecorder.Available: Boolean;
+begin
+  Result := True;
+end;
+
+procedure TestEventLog;
+var
+  Log: TLogLogger;
+  Recorder: TEventRecorder;
+  {$IFDEF WINDOWS}
+  Real: TLogNTEventLogHandler;
+  {$ENDIF}
+begin
+  Events := '';
+  Recorder := TEventRecorder.CreateEventLog('prog');
+  Log := Logging.LogGetLogger('eventlog');
+  Log.Propagate := False;
+  Log.SetLevel(1);
+  Log.AddHandler(Recorder);
+  Log.Debug('d');
+  Log.Info('i');
+  Log.Warning('w');
+  Log.Error('e');
+  Log.Critical('c');
+  Log.Log(7, 'own');
+  Log.RemoveHandler(Recorder);
+  Recorder.Free;
+  CheckStr('source prog Application|1 0 4 d|1 0 4 i|1 0 2 w|1 0 1 e|' +
+    '1 0 1 c|1 0 1 own|', Events, 'NTEventLogHandler');
+  {$IFDEF WINDOWS}
+  { it writes to the registry and to the log of the computer, so only on a
+    computer that is there for tests }
+  if SysUtils.GetEnvironmentVariable('CI') <> '' then
+  begin
+    Real := TLogNTEventLogHandler.CreateEventLog('python_to_pascal test');
+    Log.AddHandler(Real);
+    { HandleError would write to stderr; ReportEvent raises }
+    Real.ReportEvent(1, 0, EVENTLOG_INFORMATION_TYPE, 'a test');
+    Log.Info('another test');
+    Log.RemoveHandler(Real);
+    Real.Free;
+    Check(True, 'the event log of Windows');
+  end;
+  {$ENDIF}
+end;
+
 procedure Setup;
 var
   I: Integer;
@@ -986,7 +1061,10 @@ begin
   try
     TestGoldens;
     if GetEnvironmentVariable('LHCASE') = '' then
+    begin
       TestManual;
+      TestEventLog;
+    end;
   finally
     TearDown;
   end;

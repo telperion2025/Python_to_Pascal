@@ -129,7 +129,7 @@ begin
   AddString(Result, States[FState]);
   if FState = fsFinished then
     if FExc <> nil then
-      AddString(Result, 'exception=' + FExc.Repr)
+      AddString(Result, 'exception=' + AsyncExcRepr(FExc.Exc))
     else
       AddString(Result, 'result=' + ShortValue(FResult));
   N := Length(FCallbacks);

@@ -9,7 +9,7 @@ program test_PPrint;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, PyTypes, Json, Pickle, ReprLib, PPrint;
+  SysUtils, PyTypes, PyIO, Json, Pickle, ReprLib, Sys, PPrint;
 
 {$I pprint_goldens.inc}
 {$I objects_goldens.inc}
@@ -95,8 +95,32 @@ begin
   end;
 end;
 
+{ the forms that write into a stream }
+procedure TestStreams;
+var
+  Dest: TStringIO;
+  Before: TTextIOBase;
+  D: TPickleValue;
+begin
+  D := Pickle.PickleDict;
+  Pickle.PickleDictSet(D, Pickle.PickleStr('b'), Pickle.PickleInt(1));
+  Pickle.PickleDictSet(D, Pickle.PickleStr('a'), Pickle.PickleInt(2));
+  Dest := TStringIO.Create;
+  PPrint.PpPrintValue(D, PPrint.PpDefaultOptions, Dest);
+  PPrint.Pp(D, Dest);
+  Before := Sys.SysStdout;
+  Sys.SysStdout := Dest;
+  PPrint.Pp(D);
+  Sys.SysStdout := Before;
+  CheckStr('{''a'': 2, ''b'': 1}'#10'{''b'': 1, ''a'': 2}'#10 +
+    '{''b'': 1, ''a'': 2}'#10, Dest.GetValue, 'pprint and pp');
+  Dest.Free;
+  Check(not PPrint.PpIsRecursive(D), 'isrecursive');
+end;
+
 procedure TestGoldens;
 var
+  J: TJsonValue;
   I, Bad: Integer;
   Got: string;
 begin
@@ -113,6 +137,11 @@ begin
           '  expected ', Copy(PpExpected[I], 1, 700));
     end;
     Check(Got = PpExpected[I], 'pprint golden ' + IntToStr(I));
+    J := Json.JsonParse(PpCases[I]);
+    if J.Keys[High(J.Keys)] = 'r' then
+      Check(PPrint.PpIsReadable(Pickle.PickleLoads(FromHex(
+        Json.JsonGet(J, 'p').StringValue))) =
+        Json.JsonGet(J, 'r').BoolValue, 'isreadable ' + IntToStr(I));
   end;
 end;
 
@@ -189,6 +218,7 @@ begin
 
   TestGoldens;
   TestObjects;
+  TestStreams;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

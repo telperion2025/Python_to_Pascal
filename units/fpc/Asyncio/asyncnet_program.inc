@@ -243,7 +243,7 @@ function ExcText(const Exc: IAsyncExc): string;
 begin
   Result := 'None';
   if Exc <> nil then
-    Result := Exc.Repr;
+    Result := AsyncExcRepr(Exc.Exc);
 end;
 
 { ---- TNetVar ---- }
@@ -387,7 +387,7 @@ end;
 procedure TLogProtocol.ErrorReceived(const Exc: IAsyncExc);
 begin
   FProgram.EventOf(FName + '.err').SetEvent;
-  Event('error ' + Exc.Repr, 'error');
+  Event('error ' + AsyncExcRepr(Exc.Exc), 'error');
 end;
 
 procedure TLogProtocol.PipeDataReceived(Fd: Integer;

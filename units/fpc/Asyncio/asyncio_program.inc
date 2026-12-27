@@ -718,7 +718,7 @@ begin
     if Res.Exceptions[I] = nil then
       Text := Text + 'None'
     else
-      Text := Text + Res.Exceptions[I].Repr;
+      Text := Text + AsyncExcRepr(Res.Exceptions[I].Exc);
   end;
   Log('(' + AsyncValueRepr(Res.Value) + ', ' + Winner + ', [' + Text +
     '])');
@@ -777,7 +777,7 @@ begin
       begin
         E := Fut.GetExc;
         if E <> nil then
-          Result := E.Repr;
+          Result := AsyncExcRepr(E.Exc);
       end;
     'get_name': Result := PythonReprStr(Task.GetName);
     'set_name': Task.SetName(ArgText(Args));

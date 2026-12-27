@@ -32,8 +32,6 @@ unit TarFileX;
     function variable. A missing filter gives CPython's
     DeprecationWarning through the unit Warnings, whose filters ignore
     it unless the program asks for deprecations.
-  - os.path.realpath(strict=ALLOW_MISSING) is translated from
-    posixpath for POSIX hosts; on Windows it falls back to abspath.
   - The command line "python -m tarfile" is TarFileMain, or
     TarFileCommand, which gives the texts. }
 
@@ -588,7 +586,7 @@ implementation
 uses
   Math, zlib, Codecs, Encodings, Lzma, Bz2X, PyErrors, OsPath, Stat, Json,
   ArgParse, StringX, Warnings
-  {$IFDEF UNIX}, BaseUnix, Unix{$ELSE}, TimeX{$ENDIF};
+  {$IFDEF UNIX}, Os, BaseUnix, Unix{$ELSE}, TimeX, Os{$ENDIF};
 
 {$IFDEF UNIX}
 type
@@ -5523,168 +5521,35 @@ begin
   Result := PaxHeaders.Get(Key, Default);
 end;
 
-{ ---- os.path.realpath(strict=ALLOW_MISSING) ---- }
 
-{$IFDEF UNIX}
-{ the type and the rights of a file or a link itself; False when it is missing
-  }
-function LstatMode(const P: string; out Mode: LongWord): Boolean;
-var
-  St: BaseUnix.Stat;
-  E: Integer;
-begin
-  if fpLstat(P, St) = 0 then
-  begin
-    Mode := St.st_mode;
-    Exit(True);
-  end;
-  E := fpGetErrno;
-  if E = ESysENOENT then
-    Exit(False);
-  raise OsErr(E, P);
-end;
-
-{ where a link points to }
+{ os.readlink }
 function ReadLinkStr(const P: string): string;
-var
-  Buf: array[0..4095] of Char;
-  N: TSsize;
 begin
-  N := fpReadLink(PChar(P), @Buf[0], SizeOf(Buf));
-  if N < 0 then
-    raise OsErr(fpGetErrno, P);
-  SetString(Result, PChar(@Buf[0]), N);
-end;
-
-{ the links that were followed already, with their targets }
-type
-  TSeenMap = record
-    Keys: array of string;
-    Vals: array of string;
-    Resolved: array of Boolean;
+  try
+    Result := Os.OsReadlink(P);
+  except
+    on E: EPyOSError do
+      raise OsErr(E.Errno, P);
   end;
-
-function SeenIndex(const Seen: TSeenMap; const K: string): Integer;
-var
-  I: Integer;
-begin
-  for I := 0 to High(Seen.Keys) do
-    if Seen.Keys[I] = K then
-      Exit(I);
-  Result := -1;
 end;
-
-{ follow all links in Rest, starting from Path; Ok is False for a loop }
-function JoinRealPath(Path, Rest: string; var Seen: TSeenMap;
-  out Ok: Boolean): string;
-var
-  PL: TPathLib;
-  NameS, NewPath: string;
-  P, Idx: Integer;
-  SP: TStringPair;
-  Mode: LongWord;
-  IsLink, SubOk: Boolean;
-  St: BaseUnix.Stat;
-begin
-  PL := PosixPathLib;
-  { from the root again }
-  if PL.IsAbs(Rest) then
-  begin
-    Rest := Copy(Rest, 2, MaxInt);
-    Path := '/';
-  end;
-  { one part of the path after the other }
-  while Rest <> '' do
-  begin
-    P := Pos('/', Rest);
-    if P > 0 then
-    begin
-      NameS := Copy(Rest, 1, P - 1);
-      Rest := Copy(Rest, P + 1, MaxInt);
-    end
-    else
-    begin
-      NameS := Rest;
-      Rest := '';
-    end;
-    { these two change nothing }
-    if (NameS = '') or (NameS = '.') then
-      Continue;
-    if NameS = '..' then
-    begin
-      { go up, but not above a path that starts with two points }
-      if Path <> '' then
-      begin
-        SP := PL.Split(Path);
-        Path := SP.Head;
-        if SP.Tail = '..' then
-          Path := PL.Join([Path, '..', '..']);
-      end
-      else
-        Path := '..';
-      Continue;
-    end;
-    NewPath := PL.Join([Path, NameS]);
-    { a name that is missing counts as a plain one }
-    IsLink := LstatMode(NewPath, Mode) and fpS_ISLNK(Mode);
-    if not IsLink then
-    begin
-      Path := NewPath;
-      Continue;
-    end;
-    Idx := SeenIndex(Seen, NewPath);
-    if Idx >= 0 then
-    begin
-      { this link was resolved before }
-      if Seen.Resolved[Idx] then
-      begin
-        Path := Seen.Vals[Idx];
-        Continue;
-      end;
-      { symlink loop; strict: os.stat raises ELOOP }
-      if fpStat(NewPath, St) <> 0 then
-        raise OsErr(fpGetErrno, NewPath);
-      raise OsErr(40, NewPath);
-    end;
-    { not resolved yet: seen again before the end it is a loop }
-    SetLength(Seen.Keys, Length(Seen.Keys) + 1);
-    SetLength(Seen.Vals, Length(Seen.Vals) + 1);
-    SetLength(Seen.Resolved, Length(Seen.Resolved) + 1);
-    Idx := High(Seen.Keys);
-    Seen.Keys[Idx] := NewPath;
-    Seen.Vals[Idx] := '';
-    Seen.Resolved[Idx] := False;
-    Path := JoinRealPath(Path, ReadLinkStr(NewPath), Seen, SubOk);
-    if not SubOk then
-    begin
-      Ok := False;
-      Exit(PL.Join([Path, Rest]));
-    end;
-    Idx := SeenIndex(Seen, NewPath);
-    Seen.Vals[Idx] := Path;
-    Seen.Resolved[Idx] := True;
-  end;
-  Ok := True;
-  Result := Path;
-end;
-{$ENDIF}
 
 { the path without links, so that no link can lead out of a directory }
 function TarRealPath(const P: string): string;
-{$IFDEF UNIX}
 var
-  Seen: TSeenMap;
-  Ok: Boolean;
-{$ENDIF}
+  Name: string;
 begin
-  {$IFDEF UNIX}
-  Seen.Keys := nil;
-  Seen.Vals := nil;
-  Seen.Resolved := nil;
-  Result := PosixPathLib.AbsPath(JoinRealPath('', P, Seen, Ok));
-  {$ELSE}
-  Result := HostPath.AbsPath(P);
-  {$ENDIF}
+  try
+    Result := HostPath.RealPathAllowMissing(P);
+  except
+    on E: EPyOSError do
+    begin
+      { the name without its quotes }
+      Name := E.Filename;
+      if Length(Name) > 1 then
+        Name := Copy(Name, 2, Length(Name) - 2);
+      raise OsErr(E.Errno, Name);
+    end;
+  end;
 end;
 
 { ---- extraction filters (PEP 706) ---- }
@@ -5923,7 +5788,7 @@ begin
   {$IFDEF UNIX}
   Result := fpStat(P, St) = 0;
   {$ELSE}
-  Result := FileExists(P) or DirectoryExists(P);
+  Result := HostPath.Exists(P);
   {$ENDIF}
 end;
 
@@ -5937,7 +5802,7 @@ begin
   {$IFDEF UNIX}
   Result := fpLstat(P, St) = 0;
   {$ELSE}
-  Result := PathExists(P);
+  Result := HostPath.Lexists(P);
   {$ENDIF}
 end;
 
@@ -6740,6 +6605,8 @@ var
   R: LongInt;
   Nm: string;
   Id: Int64;
+  {$ELSE}
+  St: Os.TOsStatResult;
   {$ENDIF}
   Info: TTarInfo;
   StMode: LongWord;
@@ -6775,35 +6642,24 @@ begin
   StNlink := St.st_nlink;
   StRdev := St.st_rdev;
   {$ELSE}
-  if DirectoryExists(AName) then
-  begin
-    { Windows has no mode, so make one: a directory with 777, or a file with
-      666 }
-    StMode := $41FF;
-    StSize := 0;
-  end
-  else if FileExists(AName) then
-  begin
-    StMode := $81B6;
-    with TFileStream.Create(AName, fmOpenRead or fmShareDenyNone) do
-    try
-      StSize := Size;
-    finally
-      Free;
-    end;
-  end
-  else
-    raise OsErr(2, AName);
-  StMtimeSec := 0;
-  if FileAge(AName) <> -1 then
-    StMtimeSec := Trunc((FileDateToDateTime(FileAge(AName)) -
-      EncodeDate(1970, 1, 1)) * 86400.0);
-  StMtimeNsec := 0;
+  try
+    if not Dereference then
+      St := Os.OsLstat(AName)
+    else
+      St := Os.OsStat(AName);
+  except
+    on E: EPyOSError do
+      raise OsErr(E.Errno, AName);
+  end;
+  StMode := St.st_mode;
+  StSize := St.st_size;
+  StMtimeSec := St.st_mtime_ns div 1000000000;
+  StMtimeNsec := St.st_mtime_ns mod 1000000000;
   StUid := 0;
   StGid := 0;
-  StIno := 0;
-  StDev := 0;
-  StNlink := 1;
+  StIno := St.st_ino;
+  StDev := St.st_dev;
+  StNlink := St.st_nlink;
   StRdev := 0;
   {$ENDIF}
   LinkName_ := '';
@@ -6851,9 +6707,7 @@ begin
   else if (StMode and $F000) = $A000 then
   begin
     T := SYMTYPE;
-    {$IFDEF UNIX}
     LinkName_ := ReadLinkStr(AName);
-    {$ENDIF}
   end
   else if (StMode and $F000) = $2000 then
     T := CHRTYPE
@@ -7819,11 +7673,25 @@ begin
       end;
     end;
     {$ELSE}
-    raise ETarOSError.Create('symbolic links are not supported');
+    if Info.IsSym then
+    begin
+      if PathLexists(TargetPath) then
+        Os.OsUnlink(TargetPath);
+      { not all users have the right to do this }
+      Os.OsSymlink(Info.LinkName, TargetPath);
+      Done := True;
+    end
+    else if PathExists(Info.LinkTarget) then
+    begin
+      Os.OsLink(Info.LinkTarget, TargetPath);
+      Done := True;
+    end;
     {$ENDIF}
   except
     { go on and copy the file from the archive }
-    on E: ETarOSError do
+    on ETarOSError do
+      KeyErrorToExtractError := True;
+    on EPyOSError do
       KeyErrorToExtractError := True;
   end;
   if Done then
@@ -7918,6 +7786,13 @@ begin
   {$IFDEF UNIX}
   if fpChmod(TargetPath, TMode(Info.Mode and $FFF)) <> 0 then
     raise EExtractError.Create('could not change mode');
+  {$ELSE}
+  try
+    Os.OsChmod(TargetPath, Info.Mode and $FFF);
+  except
+    on EPyOSError do
+      raise EExtractError.Create('could not change mode');
+  end;
   {$ENDIF}
 end;
 

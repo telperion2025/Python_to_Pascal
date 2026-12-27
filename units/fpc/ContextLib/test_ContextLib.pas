@@ -10,7 +10,7 @@ program test_ContextLib;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, PyIO, Sys, ContextLib;
+  SysUtils, Classes, PyErrors, PyIO, Sys, ContextLib;
 
 type
   EMyValueError = class(Exception);
@@ -457,7 +457,7 @@ begin
     try
       D.Enter;
     except
-      on E: EContextError do
+      on E: EPyFileNotFoundError do
       begin
         Raised := True;
         Msg := E.Message;

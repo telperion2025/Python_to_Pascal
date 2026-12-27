@@ -1,7 +1,6 @@
 unit ContextLib;
 
-{ ContextLib - Pascal port of Python's contextlib module
-  (subset).
+{ ContextLib - Pascal port of Python's contextlib module.
 
   Ported from CPython 3.12 Lib/contextlib.py: the
   AbstractContextManager protocol, ExitStack/_BaseExitStack
@@ -31,7 +30,9 @@ unit ContextLib;
     Exit callbacks registered with Push receive the
     TContextExcInfo record instead of the CPython
     (exc_type, exc_value, traceback) triple; there is no
-    traceback and no exception-group splitting in suppress.
+    traceback.
+  - An exception group is the EExceptionGroup of the unit
+    ExceptionGroups, whose exceptions suppress picks out.
   - When an exit callback raises during unwinding, the new
     exception replaces the pending one and propagates out
     of Exit directly (Pascal has no interpreter exception
@@ -39,9 +40,7 @@ unit ContextLib;
     exception __context__ chaining is not reproduced.
   - EnterContext(nil) raises EContextError with CPython's
     TypeError message for NoneType.
-  - chdir raises EContextError with an "[Errno N] <strerror>:
-    '<path>'" message where CPython raises an OSError
-    subclass (FileNotFoundError and so on). }
+  - chdir raises the OSError of PyErrors. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -49,10 +48,11 @@ unit ContextLib;
 interface
 
 uses
-  SysUtils, Classes;
+  SysUtils, Classes, PyErrors, ExceptionGroups;
 
 type
-  EContextError = class(Exception);
+  { the TypeError for something that is no context manager }
+  EContextError = class(EPyTypeError);
 
   TContextExcInfo = record
     HasExc: Boolean;
@@ -200,6 +200,9 @@ procedure RunContext(CM: TAbstractContextManager;
   Body: TContextBodyProc; Arg: Pointer);
 
 implementation
+
+uses
+  StringX;
 
 function EmptyExcInfo: TContextExcInfo;
 begin
@@ -357,7 +360,7 @@ var
   SuppressedExc, PendingRaise: Boolean;
   CurInfo: TContextExcInfo;
   E: TExitEntry;
-  PendingExc: Exception;
+  PendingExc, Copied: Exception;
   Sup: Boolean;
 begin
   ReceivedExc := Exc.HasExc;
@@ -387,6 +390,8 @@ begin
       if Sup then
       begin
         SuppressedExc := True;
+        if PendingRaise then
+          PendingExc.Free;
         PendingRaise := False;
         PendingExc := nil;
         CurInfo := EmptyExcInfo;
@@ -394,11 +399,12 @@ begin
     except
       on Ex: Exception do
       begin
-        { FPC frees the caught instance at handler exit, so the
-          pending exception is recreated from its class and
-          message (custom exception fields are not preserved). }
+        { FPC frees the caught instance at handler exit }
+        Copied := PyErrors.CopyException(Ex);
+        if PendingRaise then
+          PendingExc.Free;
         PendingRaise := True;
-        PendingExc := TExceptionClass(Ex.ClassType).Create(Ex.Message);
+        PendingExc := Copied;
         CurInfo := MakeExcInfo(PendingExc);
       end;
     end;
@@ -450,13 +456,23 @@ end;
 function TSuppress.Exit(const Exc: TContextExcInfo): Boolean;
 var
   I: Integer;
+  Match, Rest: EExceptionGroup;
 begin
   Result := False;
-  if Exc.HasExc then
-    for I := 0 to High(FClasses) do
-      { also for classes derived from the one that was named }
-      if IsSubclassOf(Exc.ExcClass, FClasses[I]) then
-        Result := True;
+  if not Exc.HasExc then
+    System.Exit;
+  for I := 0 to High(FClasses) do
+    { also for classes derived from the one that was named }
+    if IsSubclassOf(Exc.ExcClass, FClasses[I]) then
+      Result := True;
+  if not Result and (Exc.ExcObj is EExceptionGroup) then
+  begin
+    EExceptionGroup(Exc.ExcObj).Split(FClasses, Match, Rest);
+    Match.Free;
+    if Rest <> nil then
+      raise Rest;
+    Result := True;
+  end;
 end;
 
 { ---- nullcontext ---- }
@@ -480,16 +496,9 @@ end;
 { ---- chdir ---- }
 
 procedure ChdirOrRaise(const Path: string);
-var
-  Err: Integer;
 begin
   if not SetCurrentDir(Path) then
-  begin
-    { read the error number before another call changes it }
-    Err := GetLastOSError;
-    raise EContextError.Create(Format('[Errno %d] %s: ''%s''',
-      [Err, SysErrorMessage(Err), Path]));
-  end;
+    raise PyErrors.PyLastOSError(StringX.PythonReprStr(Path));
 end;
 
 constructor TChdir.Create(const APath: string);

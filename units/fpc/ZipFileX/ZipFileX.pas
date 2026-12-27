@@ -50,7 +50,7 @@ unit ZipFileX;
       objects must be freed before their ZipFile.
     - zipfile.Path is in the ZipPath unit. The command line "python -m
       zipfile" is ZipFileMain, or ZipFileCommand, which gives the texts.
-    - PyZipFile is not ported: it compiles Python modules. }
+    - PyZipFile is in the unit PyZipFileX. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}

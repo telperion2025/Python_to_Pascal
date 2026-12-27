@@ -69,7 +69,7 @@ function TTaskStep.Describe: string;
 begin
   Result := 'Task.__step()';
   if FExc <> nil then
-    Result := 'Task.__step(' + ShortRepr(FExc.Repr) + ')';
+    Result := 'Task.__step(' + ShortRepr(AsyncExcRepr(FExc.Exc)) + ')';
 end;
 
 constructor TAsyncTask.CreateTask(ALoop: TAsyncLoop; const ACoro: ICoroutine;
@@ -306,7 +306,7 @@ begin
   begin
     Text := 'None';
     if Thrown <> nil then
-      Text := Thrown.Repr;
+      Text := AsyncExcRepr(Thrown.Exc);
     raise EAsyncInvalidStateError.Create('_step(): already done: ' + Repr +
       ', ' + Text);
   end;

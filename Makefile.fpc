@@ -140,6 +140,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/LoggingHandlers/LoggingHandlers \
     units/fpc/LoggingListen/LoggingListen \
     units/fpc/LoggingNet/LoggingNet \
+    units/fpc/LoggingNet/LoggingNetConfig \
     units/fpc/Lz4X/Lz4X \
     units/fpc/Lzma/Lzma \
     units/fpc/MachineLearning/MachineLearning \
@@ -223,10 +224,14 @@ units=units/fpc/Abc/Abc \
     units/fpc/PullDom/PullDom \
     units/fpc/PwdX/PwdX \
     units/fpc/PyAudit/PyAudit \
+    units/fpc/PyCompile/CompileKit \
+    units/fpc/PyCompile/PyCompile \
+    units/fpc/PyErrors/ExceptionGroups \
     units/fpc/PyErrors/PyErrors \
     units/fpc/PyIO/PyIO \
     units/fpc/PyObjects/PyObjects \
     units/fpc/PyOperator/PyOperator \
+    units/fpc/PyStr/PyStr \
     units/fpc/PyTypes/PyTypes \
     units/fpc/QueueX/QueueX \
     units/fpc/Quopri/Quopri \
@@ -272,6 +277,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/StatsModels/StatsTime \
     units/fpc/StatsModels/TablesStats \
     units/fpc/StreamX/StreamX \
+    units/fpc/StringX/StringTemplate \
     units/fpc/StringX/StringX \
     units/fpc/Stringprep/Stringprep \
     units/fpc/Struct/Struct \
@@ -330,6 +336,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/XmlRpc/XmlRpcValues \
     units/fpc/XmlRpcServer/XmlRpcServer \
     units/fpc/ZipApp/ZipApp \
+    units/fpc/ZipFileX/PyZipFileX \
     units/fpc/ZipFileX/ZipFileX \
     units/fpc/ZipImport/ZipImport \
     units/fpc/ZipPath/ZipPath \
@@ -512,10 +519,12 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/PullDom \
     -Fu./units/fpc/PwdX \
     -Fu./units/fpc/PyAudit \
+    -Fu./units/fpc/PyCompile \
     -Fu./units/fpc/PyErrors \
     -Fu./units/fpc/PyIO \
     -Fu./units/fpc/PyObjects \
     -Fu./units/fpc/PyOperator \
+    -Fu./units/fpc/PyStr \
     -Fu./units/fpc/PyTypes \
     -Fu./units/fpc/QueueX \
     -Fu./units/fpc/Quopri \
