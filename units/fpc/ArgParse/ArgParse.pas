@@ -45,8 +45,7 @@ unit ArgParse;
       argument names the type in RegisteredType; register('action', ...) is
       RegisterAction, and AddArgumentAction adds an argument with an action
       by its name.
-    - FileType is not here: it opens files that nobody closes, and Python
-      3.14 deprecates it. Take the name and use PyIO.
+    - FileType is in the unit ArgParseFiles.
     - The range of int() is that of Int64.
     - AddParser gives the sub-parser the prefix characters and AllowAbbrev
       of its parent, and lists it in the help when it has a HelpText.

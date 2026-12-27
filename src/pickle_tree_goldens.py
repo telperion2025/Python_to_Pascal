@@ -3,7 +3,8 @@
 Each case builds a random value tree (None, bools, ints from small to
 beyond 64 bits, floats, str and bytes drawn from fixed pools, fresh
 bytearrays, lists, tuples, dicts, naive and fixed-offset datetimes,
-timedeltas), plus lists, dicts and sets of ints around the 1000-item
+timedeltas), lists with dates, times and datetimes with folds and all
+kinds of zones, plus lists, dicts and sets of ints around the 1000-item
 batch boundaries, and records pickle.dumps(value, protocol) for a random
 protocol 0-5 as hex. The tree is passed to Pascal in prefix form:
 tokens joined by #1. Pool strings and bytes are single objects, so
@@ -19,6 +20,7 @@ import pickle
 import random
 import struct
 import sys
+import zoneinfo
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..',
                    'units', 'fpc', 'Pickle', 'pickle_tree_goldens.inc')
@@ -77,8 +79,7 @@ def gen(rng, depth, toks):
             toks.append('z%d,%d,%d,%d,%d,%d,%d,%d' % (y, mo, d, h, mi, s, us, off))
             return dt.datetime(y, mo, d, h, mi, s, us,
                                dt.timezone(dt.timedelta(microseconds=off)))
-        # the port holds timedeltas as Int64 microseconds (+-106751 days)
-        days = rng.choice([0, 1, -1, 106750, -106750, 365])
+        days = rng.choice([0, 1, -1, 999999998, -999999999, 365])
         secs, us = rng.randint(0, 86399), rng.choice([0, 5, 999999])
         toks.append('t%d,%d,%d' % (days, secs, us))
         return dt.timedelta(days, secs, us)
@@ -114,6 +115,49 @@ def gen(rng, depth, toks):
     return out
 
 
+KEYS = ['Europe/London', 'America/New_York', 'UTC']
+NAMES = ['CET', '', 'caf\u00e9', 'UTC']
+
+
+def gen_zone(rng, toks):
+    k = rng.randrange(5)
+    us = rng.choice([0, 3600000000, -5400000000, 86399999999, -86399999999,
+                     1])
+    if k <= 1:
+        toks.append('o%d' % (us * k))
+        return dt.timezone(dt.timedelta(microseconds=us * k))
+    if k == 2:
+        name = rng.choice(NAMES)
+        toks.append('n%d,%s' % (us, name.encode('utf-8').hex()))
+        return dt.timezone(dt.timedelta(microseconds=us), name)
+    key = rng.choice(KEYS)
+    toks.append('k%d%s' % (k - 3, key.encode('ascii').hex()))
+    return (zoneinfo.ZoneInfo.no_cache, zoneinfo.ZoneInfo)[k - 3](key)
+
+
+def gen_date(rng, toks):
+    """a date, a time or datetime with a fold and maybe a zone, or a zone"""
+    k = rng.randrange(8)
+    if k == 0:
+        return gen_zone(rng, toks)
+    ymd = rng.randint(1, 9999), rng.randint(1, 12), rng.randint(1, 28)
+    if k == 1:
+        toks.append('q%d,%d,%d' % ymd)
+        return dt.date(*ymd)
+    clock = (rng.randint(0, 23), rng.randint(0, 59), rng.randint(0, 59),
+             rng.choice([0, 1, 999999, 70000]))
+    fold = rng.randrange(2)
+    aware = rng.randrange(3) > 0
+    if k <= 3:
+        toks.append('c%s%d,%d,%d,%d,%d' % ('-+'[aware], *clock, fold))
+        return dt.time(*clock, fold=fold,
+                       tzinfo=gen_zone(rng, toks) if aware else None)
+    toks.append('w%s%d,%d,%d,%d,%d,%d,%d,%d' % ('-+'[aware], fold, *ymd,
+                                                *clock))
+    return dt.datetime(*ymd, *clock, fold=fold,
+                       tzinfo=gen_zone(rng, toks) if aware else None)
+
+
 def lit(s):
     b = s.encode('utf-8')
     if not b:
@@ -146,6 +190,12 @@ def main():
         toks = []
         v = gen(rng, 0, toks)
         proto = rng.randint(0, 5)
+        cases.append((str(proto), '\x01'.join(toks),
+                      pickle.dumps(v, protocol=proto).hex()))
+    for i in range(400):
+        toks = ['L%d' % (i % 4)]
+        proto = i % 6
+        v = [gen_date(rng, toks) for _ in range(i % 4)]
         cases.append((str(proto), '\x01'.join(toks),
                       pickle.dumps(v, protocol=proto).hex()))
     # batch boundaries of batch_list_exact / batch_dict_exact / save_set

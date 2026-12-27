@@ -85,8 +85,8 @@ type
     function Repr1(const V: TJsonValue; Level: Integer): string;
       overload;
     { Full Python value model (TPickleValue): tuple, set,
-      frozenset, bytes, bytearray, big ints, datetime,
-      timedelta and timezone besides the JSON kinds. }
+      frozenset, bytes, bytearray, big ints, and the types
+      of datetime and zoneinfo besides the JSON kinds. }
     function Repr(const V: TPickleValue): string; overload;
     function Repr1(const V: TPickleValue; Level: Integer): string;
       overload;
@@ -138,6 +138,18 @@ type
 type
   { CPython's TypeError from an unsupported < comparison }
   EPyCompareError = class(Exception);
+  { compares two datetimes or two times that have a ZoneInfo: below 0, 0
+    or above 0. ForEquality is True for ==, which never raises. }
+  TPickleDateTimeCompare = function(const A, B: TPickleValue;
+    ForEquality: Boolean): Integer;
+
+var
+  { This needs the rules of the zones, so the unit DateTimePickle sets it.
+    Without that unit such a comparison raises EPyCompareError, unless both
+    have the same zone. }
+  DateTimeCompareHook: TPickleDateTimeCompare = nil;
+
+type
   TPickleValueArray = array of TPickleValue;
   TPyLessFunc = function(const A, B: TPickleValue): Boolean;
 
@@ -808,8 +820,8 @@ begin
     Result := 0;
 end;
 
-function DtUtcMicros(const V: TPickleValue): Int64;
-{ microseconds since 0001-01-01 of the (UTC-adjusted) instant }
+function DtMicros(const V: TPickleValue): Int64;
+{ microseconds since 0001-01-01 of the clock of the datetime }
 var
   Y, M, Days: Int64;
 const
@@ -829,9 +841,88 @@ begin
   Days := Days + V.DTDay - 1;
   Result := ((Days * 24 + V.DTHour) * 60 + V.DTMinute) * 60 + V.DTSecond;
   Result := Result * 1000000 + V.DTMicro;
-  { take off the offset to get UTC }
-  if V.DTHasTZ then
-    Result := Result - V.DTOffsetMicros;
+end;
+
+function CompareInt64(A, B: Int64): Integer;
+begin
+  Result := Ord(A > B) - Ord(A < B);
+end;
+
+{ the clock of a time in seconds, less the seconds of its offset }
+function UtcSeconds(const V: TPickleValue): Int64;
+var
+  Offset: TPickleValue;
+begin
+  Offset := Pickle.PickleTimedelta(0, 0, V.DTOffsetMicros);
+  Result := (V.DTHour * 60 + V.DTMinute) * 60 + V.DTSecond -
+    Offset.TDDays * 86400 - Offset.TDSeconds;
+end;
+
+function HasZoneInfo(const V: TPickleValue): Boolean;
+begin
+  Result := V.DTHasTZ and
+    (V.DTZoneKind in [pzZoneInfo, pzZoneInfoNoCache]);
+end;
+
+{ compares two datetimes or two times }
+function DtCompare(const A, B: TPickleValue;
+  ForEquality: Boolean): Integer;
+var
+  ClockA, ClockB: TPickleValue;
+begin
+  if (HasZoneInfo(A) or HasZoneInfo(B)) and not (HasZoneInfo(A) and
+    HasZoneInfo(B) and (A.DTZoneKind = B.DTZoneKind) and
+    (A.DTZoneName = B.DTZoneName)) then
+  begin
+    if DateTimeCompareHook = nil then
+      raise EPyCompareError.Create(
+        'comparing with a ZoneInfo needs the unit DateTimePickle');
+    Exit(DateTimeCompareHook(A, B, ForEquality));
+  end;
+  { with and without a time zone: never equal }
+  if A.DTHasTZ <> B.DTHasTZ then
+  begin
+    if ForEquality then
+      Exit(1);
+    if A.Kind = pkTime then
+      raise EPyCompareError.Create(
+        'can''t compare offset-naive and offset-aware times');
+    raise EPyCompareError.Create(
+      'can''t compare offset-naive and offset-aware datetimes');
+  end;
+  ClockA := A;
+  ClockB := B;
+  if (not A.DTHasTZ) or (A.DTOffsetMicros = B.DTOffsetMicros) then
+  begin
+    { the same offset, which then does not matter }
+    ClockA.DTOffsetMicros := 0;
+    ClockB.DTOffsetMicros := 0;
+  end;
+  if A.Kind = pkTime then
+  begin
+    { Python leaves the microseconds of the offsets out here }
+    Result := CompareInt64(UtcSeconds(ClockA), UtcSeconds(ClockB));
+    if Result = 0 then
+      Result := CompareInt64(A.DTMicro, B.DTMicro);
+  end
+  else
+    Result := CompareInt64(DtMicros(ClockA) - ClockA.DTOffsetMicros,
+      DtMicros(ClockB) - ClockB.DTOffsetMicros);
+end;
+
+function DateCompare(const A, B: TPickleValue): Integer;
+begin
+  Result := CompareInt64((A.DTYear * 16 + A.DTMonth) * 32 + A.DTDay,
+    (B.DTYear * 16 + B.DTMonth) * 32 + B.DTDay);
+end;
+
+function DeltaCompare(const A, B: TPickleValue): Integer;
+begin
+  Result := CompareInt64(A.TDDays, B.TDDays);
+  if Result = 0 then
+    Result := CompareInt64(A.TDSeconds, B.TDSeconds);
+  if Result = 0 then
+    Result := CompareInt64(A.TDMicros, B.TDMicros);
 end;
 
 function PyEq(const A, B: TPickleValue): Boolean; forward;
@@ -907,14 +998,17 @@ begin
         end;
         Result := True;
       end;
-    pkDateTime:
-      { with and without a time zone: never equal }
-      if A.DTHasTZ <> B.DTHasTZ then
-        Result := False
+    pkDateTime, pkTime: Result := DtCompare(A, B, True) = 0;
+    pkDate: Result := DateCompare(A, B) = 0;
+    pkTimedelta: Result := DeltaCompare(A, B) = 0;
+    pkTZOffset:
+      if (A.DTZoneKind in [pzOffset, pzNamed]) and
+        (B.DTZoneKind in [pzOffset, pzNamed]) then
+        { the name does not count }
+        Result := A.DTOffsetMicros = B.DTOffsetMicros
       else
-        Result := DtUtcMicros(A) = DtUtcMicros(B);
-    pkTimedelta: Result := A.TDTotalMicros = B.TDTotalMicros;
-    pkTZOffset: Result := A.DTOffsetMicros = B.DTOffsetMicros;
+        Result := (A.DTZoneKind = B.DTZoneKind) and
+          (A.DTZoneName = B.DTZoneName);
     pkGlobal:
       Result := (A.GlobalModule = B.GlobalModule) and
         (A.GlobalName = B.GlobalName);
@@ -935,7 +1029,6 @@ end;
 function PyLt(const A, B: TPickleValue): Boolean;
 var
   I, N: Integer;
-  TA, TB: Int64;
 begin
   if IsNumKind(A.Kind) and IsNumKind(B.Kind) then
     Exit(NumCompare(A, B) = -1);
@@ -944,6 +1037,10 @@ begin
   if IsSetKind(A.Kind) and IsSetKind(B.Kind) then
     { for sets, less means a true subset }
     Exit((Length(A.Items) < Length(B.Items)) and SetIsSubset(A, B));
+  if (A.Kind <> B.Kind) and (A.Kind in [pkDate, pkDateTime]) and
+    (B.Kind in [pkDate, pkDateTime]) then
+    raise EPyCompareError.Create(
+      'can''t compare datetime.datetime to datetime.date');
   if A.Kind <> B.Kind then
     RaiseNoLt(A, B);
   case A.Kind of
@@ -960,16 +1057,9 @@ begin
         { one is the beginning of the other }
         Result := Length(A.Items) < Length(B.Items);
       end;
-    pkDateTime:
-      begin
-        if A.DTHasTZ <> B.DTHasTZ then
-          raise EPyCompareError.Create(
-            'can''t compare offset-naive and offset-aware datetimes');
-        TA := DtUtcMicros(A);
-        TB := DtUtcMicros(B);
-        Result := TA < TB;
-      end;
-    pkTimedelta: Result := A.TDTotalMicros < B.TDTotalMicros;
+    pkDateTime, pkTime: Result := DtCompare(A, B, False) < 0;
+    pkDate: Result := DateCompare(A, B) < 0;
+    pkTimedelta: Result := DeltaCompare(A, B) < 0;
   else
     RaiseNoLt(A, B);
     Result := False;
@@ -1048,16 +1138,8 @@ end;
 
 { the text of type(V) }
 function PyTypeStr(const V: TPickleValue): string;
-const
-  Names: array[TPickleKind] of string = ('NoneType', 'bool', 'int',
-    'float', 'str', 'bytes', 'bytearray', 'list', 'tuple', 'dict', 'set',
-    'frozenset', 'datetime.datetime', 'datetime.timedelta', '',
-    'datetime.timezone', '');
 begin
-  if V.Kind = pkGlobal then
-    Result := '<class ''' + PickleTypeName(V) + '''>'
-  else
-    Result := '<class ''' + Names[V.Kind] + '''>';
+  Result := '<class ''' + Pickle.PickleTypeName(V) + '''>';
 end;
 
 { reprlib._possibly_sorted }
@@ -1117,49 +1199,23 @@ begin
   Result := Result + Q;
 end;
 
-function TimedeltaRepr(TotalMicros: Int64): string;
-var
-  Days, Secs, Micros, Rest: Int64;
-  Parts: string;
+{ repr() of the zone of a value }
+function ZoneRepr(const V: TPickleValue): string;
 begin
-  { Python keeps seconds and microseconds positive, so round days down }
-  Days := TotalMicros div 86400000000;
-  Rest := TotalMicros mod 86400000000;
-  if Rest < 0 then
-  begin
-    Dec(Days);
-    Rest := Rest + 86400000000;
+  case V.DTZoneKind of
+    pzZoneInfo, pzZoneInfoNoCache:
+      Exit('zoneinfo.ZoneInfo(key=' +
+        StringX.PythonReprStr(V.DTZoneName) + ')');
+    pzOffset:
+      { no offset has a name of its own }
+      if V.DTOffsetMicros = 0 then
+        Exit('datetime.timezone.utc');
   end;
-  Secs := Rest div 1000000;
-  Micros := Rest mod 1000000;
-  { parts that are zero are left out }
-  Parts := '';
-  if Days <> 0 then
-    Parts := 'days=' + IntToStr(Days);
-  if Secs <> 0 then
-  begin
-    if Parts <> '' then
-      Parts := Parts + ', ';
-    Parts := Parts + 'seconds=' + IntToStr(Secs);
-  end;
-  if Micros <> 0 then
-  begin
-    if Parts <> '' then
-      Parts := Parts + ', ';
-    Parts := Parts + 'microseconds=' + IntToStr(Micros);
-  end;
-  if Parts = '' then
-    Parts := '0';
-  Result := 'datetime.timedelta(' + Parts + ')';
-end;
-
-function TimezoneRepr(OffsetMicros: Int64): string;
-begin
-  { no offset has a name of its own }
-  if OffsetMicros = 0 then
-    Result := 'datetime.timezone.utc'
-  else
-    Result := 'datetime.timezone(' + TimedeltaRepr(OffsetMicros) + ')';
+  Result := 'datetime.timezone(' + Pickle.PickleTimedeltaRepr(
+    Pickle.PickleTimedelta(0, 0, V.DTOffsetMicros));
+  if V.DTZoneKind = pzNamed then
+    Result := Result + ', ' + StringX.PythonReprStr(V.DTZoneName);
+  Result := Result + ')';
 end;
 
 function PyBuiltinRepr(const V: TPickleValue): string; forward;
@@ -1546,20 +1602,31 @@ begin
     pkStr: Result := PythonReprStr(V.StringValue);
     pkBytes: Result := PyBytesRepr(V.DataValue);
     pkByteArray: Result := 'bytearray(' + PyBytesRepr(V.DataValue, True) + ')';
-    pkTimedelta: Result := TimedeltaRepr(V.TDTotalMicros);
-    pkTZOffset: Result := TimezoneRepr(V.DTOffsetMicros);
+    pkTimedelta: Result := Pickle.PickleTimedeltaRepr(V);
+    pkTZOffset: Result := ZoneRepr(V);
     pkObject: Result := ObjectRepr(V);
-    pkDateTime:
+    pkDate:
+      Result := Format('datetime.date(%d, %d, %d)',
+        [V.DTYear, V.DTMonth, V.DTDay]);
+    pkDateTime, pkTime:
       begin
-        Result := Format('datetime.datetime(%d, %d, %d, %d, %d',
-          [V.DTYear, V.DTMonth, V.DTDay, V.DTHour, V.DTMinute]);
+        if V.Kind = pkTime then
+          Result := Format('datetime.time(%d, %d', [V.DTHour, V.DTMinute])
+        else
+          Result := Format('datetime.datetime(%d, %d, %d, %d, %d',
+            [V.DTYear, V.DTMonth, V.DTDay, V.DTHour, V.DTMinute]);
         { seconds are shown only when they or the microseconds are not zero }
         if V.DTMicro <> 0 then
           Result := Result + Format(', %d, %d', [V.DTSecond, V.DTMicro])
         else if V.DTSecond <> 0 then
           Result := Result + Format(', %d', [V.DTSecond]);
+        if (V.DTFold <> 0) and (V.Kind = pkDateTime) then
+          Result := Result + ', fold=1';
         if V.DTHasTZ then
-          Result := Result + ', tzinfo=' + TimezoneRepr(V.DTOffsetMicros);
+          Result := Result + ', tzinfo=' + ZoneRepr(V);
+        { a time has the fold after the zone }
+        if (V.DTFold <> 0) and (V.Kind = pkTime) then
+          Result := Result + ', fold=1';
         Result := Result + ')';
       end;
   else

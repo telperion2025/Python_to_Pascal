@@ -1111,7 +1111,7 @@ var
   { the pieces found so far, and the plain text since the last one }
   Items: TFormatParseArray;
   Lit: string;
-  I, N, Depth, BDepth: Integer;
+  I, N, Depth: Integer;
   C: Char;
   FieldName, Spec, Conv: string;
 
@@ -1165,15 +1165,12 @@ begin
         { inside brackets the characters ! and : are part of the key }
         if C = '[' then
         begin
-          BDepth := 0;
-          repeat
+          { up to the bracket that closes it, or to the end }
+          while (I <= N) and (FormatString[I] <> ']') do
+          begin
             FieldName := FieldName + FormatString[I];
-            if FormatString[I] = '[' then
-              Inc(BDepth)
-            else if FormatString[I] = ']' then
-              Dec(BDepth);
             Inc(I);
-          until (I > N) or (BDepth = 0);
+          end;
           Continue;
         end;
         FieldName := FieldName + C;
@@ -1265,7 +1262,7 @@ begin
     jkNull: Result := 'NoneType';
     jkBool: Result := 'bool';
     jkNumber:
-      if V.IsInt then
+      if V.IsInt or (V.IntText <> '') then
         Result := 'int'
       else
         Result := 'float';
@@ -1316,15 +1313,15 @@ begin
       raise EFormatterAttributeError.Create(SysUtils.Format(
         '''dict'' object has no attribute ''%s''', [Name]));
     jkNumber:
-      if Obj.IsInt then
+      if Obj.IsInt or (Obj.IntText <> '') then
       begin
         { an int has four of them, and is its own real part and numerator }
         if Name = 'real' then
-          Result := JsonInt(Obj.IntValue)
+          Result := Obj
         else if Name = 'imag' then
           Result := JsonInt(0)
         else if Name = 'numerator' then
-          Result := JsonInt(Obj.IntValue)
+          Result := Obj
         else if Name = 'denominator' then
           Result := JsonInt(1)
         else
@@ -1498,18 +1495,20 @@ begin
       while (J <= Length(FieldName)) and
         (FieldName[J] <> ']') do
         Inc(J);
+      if J > Length(FieldName) then
+        raise EFormatterValueError.Create(
+          'Missing '']'' in format string');
       Comp := Copy(FieldName, I, J - I);
       if Comp = '' then
         raise EFormatterValueError.Create(
           'Empty attribute in format string');
       FmtKeyIndex(Comp, IsIntKey, IntKey);
       Obj := FmtGetItem(Obj, IsIntKey, IntKey, Comp);
-      I := J;
-      if (I <= Length(FieldName)) and (FieldName[I] = ']') then
-        Inc(I);
+      I := J + 1;
     end
     else
-      Inc(I);
+      raise EFormatterValueError.Create('Only ''.'' or ''['' may follow ' +
+        ''']'' in format field specifier');
   end;
 end;
 
@@ -1541,6 +1540,8 @@ type
     Align: Char;
     HasAlign: Boolean;
     Sign: Char;
+    { z: no minus sign for a number that is shown as zero }
+    NoNegZero: Boolean;
     Alt: Boolean;
     Zero: Boolean;
     Width: Integer;
@@ -1560,8 +1561,7 @@ const
 function FmtInvalidSpec(const Spec, TypeName: string): string;
 begin
   Result := 'Invalid format specifier ' +
-    PythonReprStr(Spec) + ' for object of type ' +
-    PythonReprStr(TypeName);
+    '''' + Spec + ''' for object of type ''' + TypeName + '''';
 end;
 
 function FmtIsAlign(C: Char): Boolean;
@@ -1569,19 +1569,58 @@ begin
   Result := (C = '<') or (C = '>') or (C = '=') or (C = '^');
 end;
 
-{ reads the parts in their fixed order, each of them optional }
+{ a type character in a message }
+function FmtTypeText(C: Char): string;
+begin
+  if (C > ' ') and (C <= #126) then
+    Result := C
+  else
+    Result := '\x' + LowerCase(IntToHex(Ord(C), 1));
+end;
+
+procedure FmtUnknownCode(C: Char; const TypeName: string);
+begin
+  raise EFormatterValueError.CreateFmt(
+    'Unknown format code ''%s'' for object of type ''%s''',
+    [FmtTypeText(C), TypeName]);
+end;
+
+{ parse_internal_render_format_spec: reads the parts in their fixed order,
+  each of them optional }
 function ParseFormatSpec(const Spec, TypeName: string): TFormatSpecRec;
 var
   P, L, Cp, CLen: Integer;
-  V: Int64;
-  SawDigit: Boolean;
 
-  procedure Fail;
+  { the digits at P as a number; False if there are none. Python would run
+    out of memory with a number that is cut here. }
+  function ReadNumber(out Value: Integer): Boolean;
+  var
+    V: Int64;
   begin
-    raise EFormatterValueError.Create(
-      FmtInvalidSpec(Spec, TypeName));
+    V := 0;
+    Result := False;
+    while (P <= L) and FmtIsDigit(Spec[P]) do
+    begin
+      Result := True;
+      if V > (High(Int64) - (Ord(Spec[P]) - Ord('0'))) div 10 then
+        raise EFormatterValueError.Create(
+          'Too many decimal digits in format string');
+      V := V * 10 + (Ord(Spec[P]) - Ord('0'));
+      Inc(P);
+    end;
+    if V > High(Integer) then
+      V := High(Integer);
+    Value := Integer(V);
   end;
 
+  procedure CommaAndUnderscore;
+  begin
+    raise EFormatterValueError.Create(
+      'Cannot specify both '','' and ''_''.');
+  end;
+
+var
+  Shown: Char;
 begin
   { start with no part given; #0 means that a character is absent }
   Result.Fill := '';
@@ -1589,6 +1628,7 @@ begin
   Result.Align := #0;
   Result.HasAlign := False;
   Result.Sign := #0;
+  Result.NoNegZero := False;
   Result.Alt := False;
   Result.Zero := False;
   Result.Width := 0;
@@ -1606,8 +1646,7 @@ begin
   { a fill is any one character, but only when an align sign follows it }
   begin
     FmtUtf8Decode(Spec, 1, Cp, CLen);
-    if (P + CLen <= L) and FmtIsAlign(Spec[P + CLen]) and
-      (Spec[1] <> '{') and (Spec[1] <> '}') then
+    if (P + CLen <= L) and FmtIsAlign(Spec[P + CLen]) then
     begin
       Result.Fill := Copy(Spec, 1, CLen);
       Result.HasFill := True;
@@ -1624,96 +1663,82 @@ begin
     Result.HasAlign := True;
     Inc(P);
   end;
-  { sign }
-  if P <= L then
+  if (P <= L) and (Spec[P] in ['+', '-', ' ']) then
   begin
-    if (Spec[P] = '+') or (Spec[P] = '-') or
-      (Spec[P] = ' ') then
-    begin
-      Result.Sign := Spec[P];
-      Inc(P);
-    end;
+    Result.Sign := Spec[P];
+    Inc(P);
   end;
-  { alternate }
+  if (P <= L) and (Spec[P] = 'z') then
+  begin
+    Result.NoNegZero := True;
+    Inc(P);
+  end;
   if (P <= L) and (Spec[P] = '#') then
   begin
     Result.Alt := True;
     Inc(P);
   end;
-  { zero flag }
-  if (P <= L) and (Spec[P] = '0') then
+  { with a fill this 0 is a digit of the width }
+  if (P <= L) and (Spec[P] = '0') and not Result.HasFill then
   begin
     Result.Zero := True;
     Inc(P);
   end;
-  { width }
-  if P <= L then
+  Result.HasWidth := ReadNumber(Result.Width);
+  if Result.Width > FmtMaxWidth then
+    raise EFormatterOverflowError.Create('string width too large');
+  { the two grouping signs exclude each other }
+  if (P <= L) and (Spec[P] = ',') then
   begin
-    V := 0;
-    SawDigit := False;
-    { the digits of the width }
-    while (P <= L) and FmtIsDigit(Spec[P]) do
-    begin
-      SawDigit := True;
-      V := V * 10 + (Ord(Spec[P]) - Ord('0'));
-      if V > FmtMaxWidth then
-        raise EFormatterOverflowError.Create(
-          'string width too large');
-      Inc(P);
-    end;
-    if SawDigit then
-    begin
-      Result.Width := Integer(V);
-      Result.HasWidth := True;
-    end;
+    Result.Grouping := ',';
+    Inc(P);
   end;
-  { grouping }
-  if P <= L then
+  if (P <= L) and (Spec[P] = '_') then
   begin
-    if (Spec[P] = ',') or (Spec[P] = '_') then
-    begin
-      Result.Grouping := Spec[P];
-      { the two grouping signs exclude each other }
-      Inc(P);
-      if (P <= L) and ((Spec[P] = ',') or (Spec[P] = '_')) and
-        (Spec[P] <> Result.Grouping) then
-        raise EFormatterValueError.Create(
-          'Cannot specify both ' + Chr(39) + ',' + Chr(39) +
-          ' and ' + Chr(39) + '_' + Chr(39) + '.');
-    end;
+    if Result.Grouping <> #0 then
+      CommaAndUnderscore;
+    Result.Grouping := '_';
+    Inc(P);
   end;
-  { precision }
-  if P <= L then
+  if (P <= L) and (Spec[P] = ',') and (Result.Grouping = '_') then
+    CommaAndUnderscore;
+  if (P <= L) and (Spec[P] = '.') then
   begin
-    if Spec[P] = '.' then
-    begin
-      Result.HasPrecision := True;
-      Inc(P);
-      { a point without digits is taken as precision 0 }
-      V := 0;
-      while (P <= L) and FmtIsDigit(Spec[P]) do
-      begin
-        V := V * 10 + (Ord(Spec[P]) - Ord('0'));
-        if V > FmtMaxWidth then
-          raise EFormatterOverflowError.Create(
-            'string width too large');
-        Inc(P);
-      end;
-      Result.Precision := Integer(V);
-    end;
+    Inc(P);
+    Result.HasPrecision := ReadNumber(Result.Precision);
+    if not Result.HasPrecision then
+      raise EFormatterValueError.Create(
+        'Format specifier missing precision');
   end;
-  { type }
+  { one character at most may be left }
   if P <= L then
   begin
-    { one ASCII character at most may be left; anything else is an error }
     FmtUtf8Decode(Spec, P, Cp, CLen);
     if P + CLen - 1 <> L then
-      Fail;
+      raise EFormatterValueError.Create(FmtInvalidSpec(Spec, TypeName));
+    { no type is beyond ASCII }
     if Cp > 127 then
-      Fail;
+    begin
+      if Result.Grouping <> #0 then
+        raise EFormatterValueError.CreateFmt(
+          'Cannot specify ''%s'' with ''\x%s''.', [Result.Grouping,
+          LowerCase(IntToHex(Cp, 1))]);
+      raise EFormatterValueError.CreateFmt(
+        'Unknown format code ''\x%s'' for object of type ''%s''',
+        [LowerCase(IntToHex(Cp, 1)), TypeName]);
+    end;
     Result.TypeChar := Chr(Cp);
     Result.HasType := True;
   end;
+  { the types that can have separators; Shown is the type of a str }
+  Shown := Result.TypeChar;
+  if (Shown = #0) and (TypeName = 'str') then
+    Shown := 's';
+  if (Result.Grouping <> #0) and
+    not (Shown in [#0, 'd', 'e', 'f', 'g', 'E', 'G', '%', 'F']) and
+    not ((Result.Grouping = '_') and (Shown in ['b', 'o', 'x', 'X'])) then
+    raise EFormatterValueError.CreateFmt('Cannot specify ''%s'' with ' +
+      '''%s''.', [Result.Grouping, FmtTypeText(Shown)]);
 end;
 
 { the fill and the alignment after the defaults for numbers and texts }
@@ -1858,6 +1883,29 @@ begin
     Result := ' '
   else
     Result := '';
+end;
+
+{ the same for a float with these digits, for the z flag }
+function FloatSignFor(const SP: TFormatSpecRec; Neg: Boolean;
+  const IntRaw, Rest: string): string;
+var
+  I: Integer;
+  Digits: string;
+begin
+  if Neg and SP.NoNegZero then
+  begin
+    Neg := False;
+    Digits := IntRaw + Rest;
+    for I := 1 to Length(Digits) do
+    begin
+      { the digits of an exponent do not count }
+      if Digits[I] in ['e', 'E'] then
+        Break;
+      if Digits[I] in ['1'..'9'] then
+        Neg := True;
+    end;
+  end;
+  Result := SignFor(SP, Neg);
 end;
 
 { ---- exact decimal core ---- }
@@ -2115,6 +2163,13 @@ begin
       Rest := '.0'   { Py_DTSF_ADD_DOT_0 }
     else
       Rest := '';
+    { one digit without a type is always in exponent notation }
+    if EmptyStyle and (Prec <= 1) then
+    begin
+      Rest := ExpSuffix(0, Upper);
+      if Alt then
+        Rest := '.' + Rest;
+    end;
     Exit;
   end;
   Exp10 := ExactExp10(E);
@@ -2236,7 +2291,7 @@ begin
     end;
   end;
   Rest := Rest + Suffix;
-  Result := AssembleNumeric(SignFor(SP, E.Neg), '', IntRaw,
+  Result := AssembleNumeric(FloatSignFor(SP, E.Neg, IntRaw, Rest), '', IntRaw,
     Rest, SP, 3);
 end;
 
@@ -2265,6 +2320,7 @@ const
   LargestShare: Double = 1.7976931348623157e306;
 var
   Typ: Char;
+  Plain: TFormatSpecRec;
   IsInf, IsNaN, NegSign: Boolean;
   Body, Suffix, IntRaw, Rest, ReprS: string;
   E, E100: TExactDec;
@@ -2272,21 +2328,19 @@ var
   I: Integer;
 begin
   Typ := SP.TypeChar;
-  { these two messages come first, as they do in Python }
-  if (Typ = 's') and (SP.Grouping = ',') then
-    raise EFormatterValueError.Create(
-      'Cannot specify '','' with ''s''.');
-  if (Typ = 's') and (SP.Grouping = '_') then
-    raise EFormatterValueError.Create(
-      'Cannot specify ''_'' with ''s''.');
   if (Typ <> #0) and (Pos(Typ, 'eEfFgGn%') = 0) then
-    raise EFormatterValueError.Create(Format(
-      'Unknown format code ''%s'' for object of type ''float''',
-      [Typ]));
+    FmtUnknownCode(Typ, 'float');
+  if SP.Precision = High(Integer) then
+    raise EFormatterValueError.Create('precision too big');
+  if SP.Precision > FmtMaxWidth then
+    raise EFormatterOverflowError.Create('string width too large');
   Suffix := '';
   if Typ = '%' then
     Suffix := '%';
-  { infinity and NaN have no digits to round }
+  { zeros before infinity and NaN are not grouped, as they have no digits }
+  Plain := SP;
+  Plain.Grouping := #0;
+  { they have none to round either }
   if FloatClassify(V, IsInf, IsNaN, NegSign) then
   begin
     if IsNaN then
@@ -2300,14 +2354,14 @@ begin
     if (Typ = 'E') or (Typ = 'F') or (Typ = 'G') then
       Body := UpperCase(Body);
     Exit(AssembleNumeric(SignFor(SP, NegSign), '', Body,
-      Suffix, SP, 3));
+      Suffix, Plain, 3));
   end;
   { a percentage: the value times 100, which may overflow to infinity }
   if Typ = '%' then
   begin
     { asked before, as the product itself may be an error }
     if Abs(V) > LargestShare then
-      Exit(AssembleNumeric(SignFor(SP, NegSign), '', 'inf', '%', SP, 3));
+      Exit(AssembleNumeric(SignFor(SP, NegSign), '', 'inf', '%', Plain, 3));
     E100 := ExactFromDouble(V * 100.0);
     Exit(FormatExactPresentation(E100, 'f', SP, '%'));
   end;
@@ -2321,7 +2375,7 @@ begin
       if Sig = 0 then
         Sig := 1;
       RenderGBody(E, Sig, SP.Alt, False, True, IntRaw, Rest);
-      Exit(AssembleNumeric(SignFor(SP, E.Neg), '', IntRaw,
+      Exit(AssembleNumeric(FloatSignFor(SP, E.Neg, IntRaw, Rest), '', IntRaw,
         Rest, SP, 3));
     end;
     { neither type nor precision: the digits of repr() }
@@ -2336,10 +2390,10 @@ begin
       Inc(I);
     IntRaw := Copy(ReprS, 1, I - 1);
     Rest := Copy(ReprS, I, Length(ReprS) - I + 1);
-    if SP.Alt and (Pos('.', ReprS) = 0) and
-      (Pos('e', ReprS) = 0) and (Pos('E', ReprS) = 0) then
-      Rest := Rest + '.0';
-    Exit(AssembleNumeric(SignFor(SP, E.Neg), '', IntRaw,
+    { the # flag wants a point before an exponent too }
+    if SP.Alt and (Pos('.', ReprS) = 0) then
+      Rest := '.' + Rest;
+    Exit(AssembleNumeric(FloatSignFor(SP, E.Neg, IntRaw, Rest), '', IntRaw,
       Rest, SP, 3));
   end;
   { n is %g with the separators of the locale, which are not used here }
@@ -2352,7 +2406,7 @@ begin
     if Sig = 0 then
       Sig := 1;
     RenderGBody(E, Sig, SP.Alt, False, False, IntRaw, Rest);
-    Exit(AssembleNumeric(SignFor(SP, E.Neg), '', IntRaw,
+    Exit(AssembleNumeric(FloatSignFor(SP, E.Neg, IntRaw, Rest), '', IntRaw,
       Rest, SP, 3));
   end;
   Result := FormatExactPresentation(E, Typ, SP, '');
@@ -2395,26 +2449,14 @@ begin
   Eff := Typ;
   if Eff = #0 then
     Eff := 'd';
-  if (Eff = 's') and (SP.Grouping = ',') then
-    raise EFormatterValueError.Create(
-      'Cannot specify '','' with ''s''.');
-  if (Eff = 's') and (SP.Grouping = '_') then
-    raise EFormatterValueError.Create(
-      'Cannot specify ''_'' with ''s''.');
   if (Typ <> #0) and (Pos(Typ, 'bcdeEfFgGnoxX%') = 0) then
-    raise EFormatterValueError.Create(SysUtils.Format(
-      'Unknown format code ''%s'' for object of type ''%s''',
-      [Typ, TypeName]));
-  { the comma is for decimal digits only }
-  if (SP.Grouping = ',') and (Pos(Eff, 'boxXc') > 0) then
-    raise EFormatterValueError.Create(SysUtils.Format(
-      'Cannot specify '','' with ''%s''.', [Eff]));
-  if (SP.Grouping = '_') and (Eff = 'c') then
-    raise EFormatterValueError.Create(
-      'Cannot specify ''_'' with ''c''.');
+    FmtUnknownCode(Typ, TypeName);
   if SP.HasPrecision and (Pos(Eff, 'eEfFgG%') = 0) then
     raise EFormatterValueError.Create(
       'Precision not allowed in integer format specifier');
+  if SP.NoNegZero and (Pos(Eff, 'eEfFgG%') = 0) then
+    raise EFormatterValueError.Create('Negative zero coercion (z) not ' +
+      'allowed in integer format specifier');
   { the float types take the integer as a double }
   if Pos(Eff, 'eEfFgG%') > 0 then
   begin
@@ -2494,9 +2536,7 @@ var
   Keep, I, Cp, L: Integer;
 begin
   if (SP.TypeChar <> #0) and (SP.TypeChar <> 's') then
-    raise EFormatterValueError.Create(SysUtils.Format(
-      'Unknown format code ''%s'' for object of type ''str''',
-      [SP.TypeChar]));
+    FmtUnknownCode(SP.TypeChar, 'str');
   { none of the options for numbers may be used with a string }
   if (SP.Sign = '+') or (SP.Sign = '-') then
     raise EFormatterValueError.Create(
@@ -2504,22 +2544,15 @@ begin
   if SP.Sign = ' ' then
     raise EFormatterValueError.Create(
       'Space not allowed in string format specifier');
-  if SP.Grouping = ',' then
-    raise EFormatterValueError.Create(
-      'Cannot specify '','' with ''s''.');
-  if SP.Grouping = '_' then
-    raise EFormatterValueError.Create(
-      'Cannot specify ''_'' with ''s''.');
-  if SP.HasAlign and (SP.Align = '=') then
-    raise EFormatterValueError.Create(
-      '''='' alignment not allowed in string format specifier');
+  if SP.NoNegZero then
+    raise EFormatterValueError.Create('Negative zero coercion (z) not ' +
+      'allowed in string format specifier');
   if SP.Alt then
     raise EFormatterValueError.Create(
       'Alternate form (#) not allowed in string format specifier');
-  if (SP.TypeChar <> #0) and (SP.TypeChar <> 's') then
-    raise EFormatterValueError.Create(Format(
-      'Unknown format code ''%s'' for object of type ''str''',
-      [SP.TypeChar]));
+  if SP.HasAlign and (SP.Align = '=') then
+    raise EFormatterValueError.Create(
+      '''='' alignment not allowed in string format specifier');
   Body := S;
   { the precision cuts the text to so many characters }
   if SP.HasPrecision then

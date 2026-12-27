@@ -26,6 +26,11 @@ import pickle
 import random
 import reprlib
 import sys
+import zoneinfo
+
+# -P leaves this directory out
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from zoneinfo_goldens import tzif_footer_only
 
 assert sys.version_info[:2] == (3, 12), sys.version
 
@@ -198,6 +203,58 @@ def has_nan_in_hashable(v, in_hash=False):
     return False
 
 
+# the rules of these zones in 2024, for hosts that have no database
+FOOTERS = {"Europe/London": "GMT0BST,M3.5.0/1,M10.5.0",
+           "America/New_York": "EST5EDT,M3.2.0,M11.1.0",
+           "Australia/Sydney": "AEST-10AEDT,M10.1.0,M4.1.0/3"}
+KEYS = list(FOOTERS)
+
+
+def rand_zone(keys):
+    k = rnd.randrange(5)
+    if k == 0:
+        return datetime.timezone.utc
+    if k == 1:
+        return rand_tz()
+    if k == 2:
+        return datetime.timezone(rand_tz().utcoffset(None),
+                                 rnd.choice(["CET", "", "it's"]))
+    return zoneinfo.ZoneInfo(rnd.choice(keys))
+
+
+def rand_clock(kind, aware, keys):
+    """a date, time or datetime near to others, with a fold and a zone"""
+    ymd = 2024, rnd.choice([3, 11]), rnd.choice([3, 10, 30])
+    if kind == "date":
+        return datetime.date(*ymd)
+    more = (rnd.randint(0, 5), rnd.choice([0, 30]), rnd.choice([0, 0, 9]),
+            rnd.choice([0, 0, 7]))
+    opts = dict(fold=rnd.randrange(2),
+                tzinfo=rand_zone(keys) if aware else None)
+    if kind == "time":
+        return datetime.time(*more, **opts)
+    return datetime.datetime(2024, *rnd.choice([(3, 10), (11, 3), (3, 31),
+                                                (10, 27)]), *more, **opts)
+
+
+def rand_clocks():
+    kinds = rnd.choice([["date"], ["time"], ["datetime"], ["datetime"],
+                        ["date", "datetime", "time"]])
+    aware = rnd.choice([True, True, False, None])
+    keys = rnd.choice([KEYS, KEYS[:1]])
+    items = [rand_clock(rnd.choice(kinds),
+                        rnd.random() < .8 if aware is None else aware, keys)
+             for _ in range(rnd.randint(1, 7))]
+    k = rnd.randrange(4)
+    if k == 0:
+        return items + [rand_zone(KEYS)]
+    if k == 1:
+        return set(items)
+    if k == 2:
+        return {x: 0 for x in items}
+    return set(rand_zone(KEYS) for _ in items)
+
+
 def rand_config():
     def lim(hi):
         return rnd.choice([0, 1, 2, 3, rnd.randint(0, hi), rnd.randint(0, hi)])
@@ -262,6 +319,8 @@ def main():
         if has_nan_in_hashable(v):
             continue
         cases.append((v,) + rand_config())
+    for _ in range(600):
+        cases.append((rand_clocks(),) + rand_config())
     lines = []
     out_cases, out_expected = [], []
     for v, c, fill, indent in cases:
@@ -279,6 +338,12 @@ def main():
     lines.append("  );")
     lines.append("  ReprExpected: array[0..%d] of string = (" % (len(out_cases) - 1))
     lines.append(",\n".join("    " + lit(s) for s in out_expected))
+    lines.append("  );")
+    lines.append("  { zones as files of the database, in hex }")
+    lines.append("  ReprZones: array[0..%d, 0..1] of string = ("
+                 % (len(FOOTERS) - 1))
+    lines.append(",\n".join("    (%s, %s)" % (lit(k), lit(
+        tzif_footer_only(f).hex())) for k, f in FOOTERS.items()))
     lines.append("  );")
     with open(OUT, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")

@@ -1771,6 +1771,13 @@ required before breadth elsewhere but may be revisited when scheduled.
   Windows, links, junctions and inodes are real in pathlib, shutil and
   tarfile, and logging can write to the event log.
 
+- **readline, cmd, datetime, sysconfig, timeit, argparse, encodings and
+  tempfile** (2026-12-27), against CPython 3.12.13: complete now, and
+  operator counts with whole numbers of any size. New are the units
+  Readline, PyHash (Python's own hash values), DateTimePickle, OsxSupport,
+  AixSupport, ArgParseFiles (FileType) and CodePages (mbcs and oem). The
+  files of tempfile are those of PyIO.
+
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

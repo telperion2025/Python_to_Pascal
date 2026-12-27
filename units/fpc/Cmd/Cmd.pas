@@ -1,6 +1,6 @@
 unit Cmd;
 
-{ Cmd - Pascal port of Python's cmd module (subset).
+{ Cmd - Pascal port of Python's cmd module.
 
   Ported from CPython 3.12 Lib/cmd.py: the Cmd command
   loop (cmdloop/precmd/postcmd/preloop/postloop hooks),
@@ -15,30 +15,28 @@ unit Cmd;
   against 2300 goldens recorded from CPython 3.12.13
   (src/cmd_goldens.py).
 
-  Documented gaps and adaptations:
-  - Commands are registered explicitly with
-    RegisterCommand(name, handler, doc) instead of
-    subclass do_<name> methods discovered via getattr;
-    help topics via RegisterHelpTopic and per-command
-    completers via RegisterCompleter replace the
-    help_<name>/complete_<name> method conventions.
-  - Input/output are injected TStreams (default: raw
-    fd 0/1 wrappers, never closed by the loop). The
-    rawinput/readline interactive path is not ported:
-    the prompt is always written to the output stream
-    and lines are read from the input stream.
+  Adaptations:
+  - A command is a published method do_NAME of a descendant, with the
+    parameters of TCmdHandler; help_NAME (TCmdHelp) and complete_NAME
+    (TCmdCompleter) work the same way. The compiler does not check their
+    parameters. Pascal methods have no docstring: SetDoc gives it.
+  - Commands, help topics and completers can also be registered while the
+    program runs, by RegisterCommand, RegisterHelpTopic and
+    RegisterCompleter.
+  - stdin and stdout are TStreams. Without them the program's own are used,
+    and UseRawInput is True as in Python: lines come from input(), with
+    line editing and completion where the unit Readline finds the library.
+    With a stream of its own a program gets UseRawInput False.
+  - CmdLoop('') keeps the intro, as cmdloop(None) does.
   - EOF is processed as the command 'EOF' exactly as
     in CPython (whose base Cmd defines no do_EOF, so an
     unhandled EOF prints '*** Unknown syntax: EOF' and
-    repeats, mirroring CPython); register
-    @Cmd.DoEOF to end the loop on EOF. The loop always
-    writes the prompt before reading, so EOF output is
-    a trailing prompt with no newline (CPython's
-    input() variant prints a newline on EOFError; the
-    stream variant does not).
+    repeats); register @Cmd.DoEOF to end the loop on EOF.
   - Columnize is public with displaywidth defaulting to 80
     as in CPython; help listings use 79 as CPython's
-    print_topics does. }
+    print_topics does.
+  - A list of completions is in alphabetical order; that of help has no
+    order in Python. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -46,7 +44,7 @@ unit Cmd;
 interface
 
 uses
-  SysUtils, Classes;
+  SysUtils, Classes, Readline;
 
 type
   ECmdError = class(Exception);
@@ -57,6 +55,8 @@ type
 
   TCmdHandler = function(
     const Arg: string): Boolean of object;
+  { writes a help text }
+  TCmdHelp = procedure of object;
   TCmdCompleter = function(Cmd: TCmd;
     const Text, Line: string;
     BegIdx, EndIdx: Integer): TStringArrayT of object;
@@ -69,12 +69,16 @@ type
   TTopicEntry = record
     Name: string;
     Text: string;
+    { a method of the program instead of Text }
+    Show: TCmdHelp;
   end;
   TCompleterEntry = record
     Name: string;
     Func: TCmdCompleter;
   end;
 
+  { with $M+ the compiler keeps the names of published methods }
+  {$M+}
   TCmd = class
   private
     FPrompt: string;
@@ -90,12 +94,23 @@ type
     FCompleters: array of TCompleterEntry;
     FDefaultInputStream: TStream;
     FDefaultOutputStream: TStream;
+    FOldCompleter: Readline.TCompleter;
+    FMatches: TStringArrayT;
+    function FindMethod(const Name: string; out M: TMethod): Boolean;
+    function MethodNames(const Prefix: string): TStringArrayT;
     function FindCommand(const Name: string;
-      out Idx: Integer): Boolean;
+      out Entry: TCmdEntry): Boolean;
     function FindTopic(const Name: string;
-      out Idx: Integer): Boolean;
+      out Entry: TTopicEntry): Boolean;
     function FindCompleter(const Name: string;
-      out Idx: Integer): Boolean;
+      out Func: TCmdCompleter): Boolean;
+    { the names of all topics }
+    function TopicNames: TStringArrayT;
+    function CompleteHelp(Cmd: TCmd; const Text, Line: string;
+      BegIdx, EndIdx: Integer): TStringArrayT;
+    { what the library readline calls for the State-th completion }
+    function CompleteState(const Text: string; State: Integer;
+      out Match: string): Boolean;
     function IsIdentChar(C: Char): Boolean;
     function ReadLoopLine(out Line: string): Boolean;
     procedure WriteToOutput(const S: string);
@@ -110,11 +125,18 @@ type
     UndocHeader: string;
     NoHelp: string;
     IdentChars: string;
+    { input() with line editing, on the program's terminal; False: lines are
+      read from StdIn, and StdOut gets the prompt }
+    UseRawInput: Boolean;
+    { the key that completes, as the library readline names it; '' for none }
+    CompleteKey: string;
     constructor Create(InputStream: TStream = nil;
       OutputStream: TStream = nil);
     destructor Destroy; override;
     procedure RegisterCommand(const Name: string;
       Handler: TCmdHandler; const Doc: string = '');
+    { the docstring of a method do_NAME }
+    procedure SetDoc(const Name, Doc: string);
     procedure RegisterHelpTopic(const Name,
       Text: string);
     procedure RegisterCompleter(const Name: string;
@@ -127,15 +149,16 @@ type
     procedure PostLoop; virtual;
     function ParseLine(const Line: string;
       out CmdName, Arg, Rest: string): Boolean;
-    function OneCmd(const Line: string): Boolean;
+    function OneCmd(const Line: string): Boolean; virtual;
     function EmptyLine: Boolean; virtual;
     function DefaultCmd(const Line: string): Boolean; virtual;
-    function CompleteNames(const Text: string): TStringArrayT;
+    function CompleteNames(const Text: string): TStringArrayT; virtual;
     function CompleteDefault(const Text, Line: string;
       BegIdx, EndIdx: Integer): TStringArrayT; virtual;
     function Complete(const Text, Line: string;
       BegIdx, EndIdx: Integer): TStringArrayT;
-    function GetNames: TStringArrayT;
+    { the names of all commands }
+    function GetNames: TStringArrayT; virtual;
     { columnize(list, displaywidth=80): widths count codepoints }
     procedure Columnize(const List: TStringArrayT;
       DisplayWidth: Integer = 80);
@@ -147,13 +170,12 @@ type
     property StdIn: TStream read FInput;
     property StdOut: TStream read FOutput;
   end;
+  {$M-}
 
 implementation
 
-{$IFDEF UNIX}
 uses
-  BaseUnix;
-{$ENDIF}
+  {$IFDEF UNIX}BaseUnix, {$ENDIF}PyErrors, PyStr;
 
 type
   { a stream over an open file number, for standard input and output }
@@ -182,6 +204,37 @@ begin
   end;
 end;
 {$ENDIF}
+
+procedure SortStrings(var A: TStringArrayT);
+var
+  I, J: Integer;
+  Tmp: string;
+begin
+  { insertion sort; the lists are short }
+  for I := 1 to High(A) do
+  begin
+    Tmp := A[I];
+    J := I - 1;
+    while (J >= 0) and (A[J] > Tmp) do
+    begin
+      A[J + 1] := A[J];
+      Dec(J);
+    end;
+    A[J + 1] := Tmp;
+  end;
+end;
+
+{ adds a name that is not there yet }
+procedure AddName(var A: TStringArrayT; const Name: string);
+var
+  I: Integer;
+begin
+  for I := 0 to High(A) do
+    if A[I] = Name then
+      Exit;
+  SetLength(A, Length(A) + 1);
+  A[High(A)] := Name;
+end;
 
 constructor TFdStream.CreateFd(AFd: Integer);
 begin
@@ -258,9 +311,13 @@ begin
   NoHelp := '*** No help on %s';
   IdentChars :=
     'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_';
+  { Python's use_rawinput is always 1; a stream given here is to be used }
+  UseRawInput := (InputStream = nil) and (OutputStream = nil);
+  CompleteKey := 'tab';
   { help is always there }
   RegisterCommand('help', @DoHelp,
     'List available commands with "help" or detailed help with "help cmd".');
+  RegisterCompleter('help', @CompleteHelp);
 end;
 
 destructor TCmd.Destroy;
@@ -274,19 +331,34 @@ end;
 procedure TCmd.RegisterCommand(const Name: string;
   Handler: TCmdHandler; const Doc: string);
 var
-  Idx: Integer;
+  I: Integer;
 begin
   { the same name again replaces the command }
-  if FindCommand(Name, Idx) then
-  begin
-    FCommands[Idx].Handler := Handler;
-    FCommands[Idx].Doc := Doc;
-    Exit;
-  end;
+  for I := 0 to High(FCommands) do
+    if FCommands[I].Name = Name then
+    begin
+      FCommands[I].Handler := Handler;
+      FCommands[I].Doc := Doc;
+      Exit;
+    end;
   SetLength(FCommands, Length(FCommands) + 1);
   FCommands[High(FCommands)].Name := Name;
   FCommands[High(FCommands)].Handler := Handler;
   FCommands[High(FCommands)].Doc := Doc;
+end;
+
+procedure TCmd.SetDoc(const Name, Doc: string);
+var
+  I: Integer;
+begin
+  for I := 0 to High(FCommands) do
+    if FCommands[I].Name = Name then
+    begin
+      FCommands[I].Doc := Doc;
+      Exit;
+    end;
+  { without a handler it only holds the text }
+  RegisterCommand(Name, nil, Doc);
 end;
 
 procedure TCmd.RegisterHelpTopic(const Name,
@@ -303,6 +375,7 @@ begin
   SetLength(FTopics, Length(FTopics) + 1);
   FTopics[High(FTopics)].Name := Name;
   FTopics[High(FTopics)].Text := Text;
+  FTopics[High(FTopics)].Show := nil;
 end;
 
 procedure TCmd.RegisterCompleter(const Name: string;
@@ -322,49 +395,135 @@ begin
   FCompleters[High(FCompleters)].Func := Func;
 end;
 
-function TCmd.FindCommand(const Name: string;
-  out Idx: Integer): Boolean;
+type
+  { what the compiler makes of the published methods of one class }
+  TMethodEntry = packed record
+    Name: PShortString;
+    Addr: CodePointer;
+  end;
+  PMethodTable = ^TMethodTable;
+  TMethodTable = packed record
+    Count: LongWord;
+    Entries: packed array[0..High(Word)] of TMethodEntry;
+  end;
+
+{ getattr(self, Name) for a published method; upper and lower case differ,
+  as in Python }
+function TCmd.FindMethod(const Name: string; out M: TMethod): Boolean;
 var
+  C: TClass;
+  Table: PMethodTable;
   I: Integer;
 begin
+  M.Code := nil;
+  M.Data := Self;
+  C := ClassType;
+  { the class itself comes before its parents }
+  while C <> nil do
+  begin
+    Table := PMethodTable(PVmt(C)^.vMethodTable);
+    if Table <> nil then
+      for I := 0 to Integer(Table^.Count) - 1 do
+        if Table^.Entries[I].Name^ = Name then
+        begin
+          M.Code := Table^.Entries[I].Addr;
+          Exit(True);
+        end;
+    C := C.ClassParent;
+  end;
   Result := False;
-  Idx := -1;
+end;
+
+{ the published methods that begin with Prefix, without it; sorted }
+function TCmd.MethodNames(const Prefix: string): TStringArrayT;
+var
+  C: TClass;
+  Table: PMethodTable;
+  Name: string;
+  I: Integer;
+begin
+  Result := nil;
+  C := ClassType;
+  while C <> nil do
+  begin
+    Table := PMethodTable(PVmt(C)^.vMethodTable);
+    if Table <> nil then
+      for I := 0 to Integer(Table^.Count) - 1 do
+      begin
+        Name := Table^.Entries[I].Name^;
+        if Copy(Name, 1, Length(Prefix)) = Prefix then
+          AddName(Result, Copy(Name, Length(Prefix) + 1, Length(Name)));
+      end;
+    C := C.ClassParent;
+  end;
+end;
+
+{ a method do_NAME comes before what was registered }
+function TCmd.FindCommand(const Name: string;
+  out Entry: TCmdEntry): Boolean;
+var
+  I: Integer;
+  M: TMethod;
+begin
+  Entry.Name := Name;
+  Entry.Handler := nil;
+  Entry.Doc := '';
+  Result := False;
   for I := 0 to High(FCommands) do
     if FCommands[I].Name = Name then
     begin
-      Idx := I;
-      Exit(True);
+      Entry := FCommands[I];
+      Result := Assigned(Entry.Handler);
     end;
+  if FindMethod('do_' + Name, M) then
+  begin
+    Entry.Handler := TCmdHandler(M);
+    Result := True;
+  end;
 end;
 
 function TCmd.FindTopic(const Name: string;
-  out Idx: Integer): Boolean;
+  out Entry: TTopicEntry): Boolean;
 var
   I: Integer;
+  M: TMethod;
 begin
-  Result := False;
-  Idx := -1;
+  Entry.Name := Name;
+  Entry.Text := '';
+  Entry.Show := nil;
+  if FindMethod('help_' + Name, M) then
+  begin
+    Entry.Show := TCmdHelp(M);
+    Exit(True);
+  end;
   for I := 0 to High(FTopics) do
     if FTopics[I].Name = Name then
     begin
-      Idx := I;
+      Entry := FTopics[I];
       Exit(True);
     end;
+  Result := False;
 end;
 
 function TCmd.FindCompleter(const Name: string;
-  out Idx: Integer): Boolean;
+  out Func: TCmdCompleter): Boolean;
 var
   I: Integer;
+  M: TMethod;
 begin
-  Result := False;
-  Idx := -1;
+  Func := nil;
+  if FindMethod('complete_' + Name, M) then
+  begin
+    Func := TCmdCompleter(M);
+    Exit(True);
+  end;
   for I := 0 to High(FCompleters) do
     if FCompleters[I].Name = Name then
     begin
-      Idx := I;
+      Func := FCompleters[I].Func;
       Exit(True);
     end;
+  Result := False;
 end;
 
 function TCmd.IsIdentChar(C: Char): Boolean;
@@ -457,6 +616,7 @@ function TCmd.ParseLine(const Line: string;
 var
   L: string;
   I: Integer;
+  Entry: TCmdEntry;
 begin
   L := TrimWs(Line);
   Rest := L;
@@ -471,7 +631,7 @@ begin
   { ! is short for shell, if the program has such a command }
   else if L[1] = '!' then
   begin
-    if FindCommand('shell', I) then
+    if FindCommand('shell', Entry) then
       L := 'shell ' + Copy(L, 2, Length(L) - 1)
     else
     begin
@@ -528,7 +688,7 @@ function TCmd.OneCmd(const Line: string): Boolean;
 var
   CmdName, Arg, Rest: string;
   Ok: Boolean;
-  Idx: Integer;
+  Entry: TCmdEntry;
 begin
   Ok := ParseLine(Line, CmdName, Arg, Rest);
   if Rest = '' then
@@ -543,8 +703,8 @@ begin
   { the line does not start with a name }
   if CmdName = '' then
     Exit(DefaultCmd(Rest));
-  if FindCommand(CmdName, Idx) then
-    Exit(FCommands[Idx].Handler(Arg));
+  if FindCommand(CmdName, Entry) then
+    Exit(Entry.Handler(Arg));
   Result := DefaultCmd(Rest);
 end;
 
@@ -611,37 +771,58 @@ end;
 
 procedure TCmd.CmdLoop(const IntroText: string);
 var
-  Stop: Boolean;
+  Stop, Completes: Boolean;
   Line: string;
 begin
   PreLoop;
-  if IntroText <> '' then
-    FIntro := IntroText;
-  if FIntro <> '' then
-    WriteToOutput(FIntro + #10);
-  Stop := False;
-  while not Stop do
+  Completes := UseRawInput and (CompleteKey <> '') and
+    Readline.ReadlineAvailable;
+  if Completes then
   begin
-    { the queue comes first }
-    if Length(FCmdQueue) > 0 then
-    begin
-      Line := FCmdQueue[0];
-      FCmdQueue := System.Copy(FCmdQueue, 1,
-        Length(FCmdQueue) - 1);
-    end
-    else
-    begin
-      WriteToOutput(FPrompt);
-      if not ReadLoopLine(Line) then
-        { the end of the input runs the command EOF }
-        Line := 'EOF';
-    end;
-    { a program can change the line before, and the answer after the command }
-    Line := PreCmd(Line);
-    Stop := OneCmd(Line);
-    Stop := PostCmd(Stop, Line);
+    FOldCompleter := Readline.GetCompleter();
+    Readline.SetCompleter(@CompleteState);
+    Readline.ParseAndBind(CompleteKey + ': complete');
   end;
-  PostLoop;
+  try
+    if IntroText <> '' then
+      FIntro := IntroText;
+    if FIntro <> '' then
+      WriteToOutput(FIntro + #10);
+    Stop := False;
+    while not Stop do
+    begin
+      { the queue comes first }
+      if Length(FCmdQueue) > 0 then
+      begin
+        Line := FCmdQueue[0];
+        FCmdQueue := System.Copy(FCmdQueue, 1,
+          Length(FCmdQueue) - 1);
+      end
+      else if UseRawInput then
+        try
+          Line := Readline.PyInput(FPrompt);
+        except
+          on EPyEOFError do
+            Line := 'EOF';
+        end
+      else
+      begin
+        WriteToOutput(FPrompt);
+        if not ReadLoopLine(Line) then
+          { the end of the input runs the command EOF }
+          Line := 'EOF';
+      end;
+      { a program can change the line before, and the answer after the
+        command }
+      Line := PreCmd(Line);
+      Stop := OneCmd(Line);
+      Stop := PostCmd(Stop, Line);
+    end;
+    PostLoop;
+  finally
+    if Completes then
+      Readline.SetCompleter(FOldCompleter);
+  end;
 end;
 
 function TCmd.DoEOF(const Arg: string): Boolean;
@@ -767,50 +948,31 @@ begin
   WriteToOutput(#10);
 end;
 
-procedure SortStrings(var A: TStringArrayT);
-var
-  I, J: Integer;
-  Tmp: string;
-begin
-  { insertion sort; the lists are short }
-  for I := 1 to High(A) do
-  begin
-    Tmp := A[I];
-    J := I - 1;
-    while (J >= 0) and (A[J] > Tmp) do
-    begin
-      A[J + 1] := A[J];
-      Dec(J);
-    end;
-    A[J + 1] := Tmp;
-  end;
-end;
-
 function TCmd.DoHelp(const Arg: string): Boolean;
 var
-  Idx: Integer;
+  Entry: TCmdEntry;
+  Topic: TTopicEntry;
   DocCmds, UndocCmds, Topics: TStringArrayT;
   Names: TStringArrayT;
   I, J: Integer;
-  CmdName, PrevName: string;
-  InTopics: Boolean;
+  CmdName: string;
 begin
   Result := False;
   if Arg <> '' then
   begin
     { a help text of its own comes before the one of the command }
-    if FindTopic(Arg, Idx) then
+    if FindTopic(Arg, Topic) then
     begin
-      WriteToOutput(FTopics[Idx].Text);
+      if Assigned(Topic.Show) then
+        Topic.Show()
+      else
+        WriteToOutput(Topic.Text);
       Exit;
     end;
-    if FindCommand(Arg, Idx) then
+    if FindCommand(Arg, Entry) and (Entry.Doc <> '') then
     begin
-      if FCommands[Idx].Doc <> '' then
-      begin
-        WriteToOutput(FCommands[Idx].Doc + #10);
-        Exit;
-      end;
+      WriteToOutput(Entry.Doc + #10);
+      Exit;
     end;
     WriteToOutput(Format(NoHelp + #10, [Arg]));
     Exit;
@@ -821,45 +983,25 @@ begin
   DocCmds := nil;
   UndocCmds := nil;
   Topics := nil;
-  PrevName := '';
   for I := 0 to High(Names) do
   begin
     CmdName := Names[I];
-    { the same name twice }
-    if CmdName = PrevName then
-      Continue;
-    PrevName := CmdName;
-    InTopics := FindTopic(CmdName, Idx);
-    if InTopics then
     { documented is what has a topic or a text }
-    begin
-      SetLength(DocCmds, Length(DocCmds) + 1);
-      DocCmds[High(DocCmds)] := CmdName;
-    end
-    else if FindCommand(CmdName, Idx) and
-      (FCommands[Idx].Doc <> '') then
-    begin
-      SetLength(DocCmds, Length(DocCmds) + 1);
-      DocCmds[High(DocCmds)] := CmdName;
-    end
+    if FindTopic(CmdName, Topic) or
+      (FindCommand(CmdName, Entry) and (Entry.Doc <> '')) then
+      AddName(DocCmds, CmdName)
     else
-    begin
-      SetLength(UndocCmds, Length(UndocCmds) + 1);
-      UndocCmds[High(UndocCmds)] := CmdName;
-    end;
+      AddName(UndocCmds, CmdName);
   end;
   { topics that belong to no command }
-  for I := 0 to High(FTopics) do
+  Names := TopicNames;
+  for I := 0 to High(Names) do
   begin
     J := 0;
-    while (J <= High(DocCmds)) and
-      (DocCmds[J] <> FTopics[I].Name) do
+    while (J <= High(DocCmds)) and (DocCmds[J] <> Names[I]) do
       Inc(J);
     if J > High(DocCmds) then
-    begin
-      SetLength(Topics, Length(Topics) + 1);
-      Topics[High(Topics)] := FTopics[I].Name;
-    end;
+      AddName(Topics, Names[I]);
   end;
   SortStrings(Topics);
   WriteToOutput(DocLeader + #10);
@@ -872,12 +1014,19 @@ function TCmd.GetNames: TStringArrayT;
 var
   I: Integer;
 begin
-  Result := nil;
+  Result := MethodNames('do_');
   for I := 0 to High(FCommands) do
-  begin
-    SetLength(Result, Length(Result) + 1);
-    Result[High(Result)] := FCommands[I].Name;
-  end;
+    if Assigned(FCommands[I].Handler) then
+      AddName(Result, FCommands[I].Name);
+end;
+
+function TCmd.TopicNames: TStringArrayT;
+var
+  I: Integer;
+begin
+  Result := MethodNames('help_');
+  for I := 0 to High(FTopics) do
+    AddName(Result, FTopics[I].Name);
 end;
 
 function TCmd.CompleteNames(
@@ -898,6 +1047,20 @@ begin
     end;
 end;
 
+{ complete_help: the commands and the topics }
+function TCmd.CompleteHelp(Cmd: TCmd; const Text, Line: string;
+  BegIdx, EndIdx: Integer): TStringArrayT;
+var
+  Name: string;
+begin
+  Result := CompleteNames(Text);
+  for Name in TopicNames do
+    if Copy(Name, 1, Length(Text)) = Text then
+      AddName(Result, Name);
+  { Python leaves the order open }
+  SortStrings(Result);
+end;
+
 function TCmd.CompleteDefault(const Text, Line: string;
   BegIdx, EndIdx: Integer): TStringArrayT;
 begin
@@ -909,7 +1072,7 @@ function TCmd.Complete(const Text, Line: string;
 var
   Stripped: string;
   CmdName, Arg, Rest: string;
-  Idx: Integer;
+  Func: TCmdCompleter;
 begin
   Stripped := TrimWs(Line);
   { not at the start of the line: the command decides about its arguments }
@@ -918,12 +1081,34 @@ begin
     if not ParseLine(Stripped, CmdName, Arg, Rest) or
       (CmdName = '') then
       Exit(CompleteDefault(Text, Line, BegIdx, EndIdx));
-    if FindCompleter(CmdName, Idx) then
-      Exit(FCompleters[Idx].Func(Self, Text, Line,
-        BegIdx, EndIdx));
+    if FindCompleter(CmdName, Func) then
+      Exit(Func(Self, Text, Line, BegIdx, EndIdx));
     Exit(CompleteDefault(Text, Line, BegIdx, EndIdx));
   end;
   Result := CompleteNames(Text);
+end;
+
+function TCmd.CompleteState(const Text: string; State: Integer;
+  out Match: string): Boolean;
+var
+  Whole, Line: string;
+  Stripped: Integer;
+begin
+  { all of them are found at once, for the first question }
+  if State = 0 then
+  begin
+    FMatches := nil;
+    Whole := Readline.GetLineBuffer;
+    Line := PyStr.LStrip(Whole);
+    Stripped := PyStr.Len(Whole) - PyStr.Len(Line);
+    FMatches := Complete(Text, Line, Readline.GetBegIdx - Stripped,
+      Readline.GetEndIdx - Stripped);
+  end;
+  Result := State <= High(FMatches);
+  if Result then
+    Match := FMatches[State]
+  else
+    Match := '';
 end;
 
 end.

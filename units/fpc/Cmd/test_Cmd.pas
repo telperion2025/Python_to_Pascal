@@ -8,9 +8,15 @@ program test_Cmd;
 {$MINFPCONSTPREC 64}
 
 uses
+  {$IFDEF UNIX}
+  cthreads, SceneKit, Readline,
+  {$ENDIF}
   SysUtils, Classes, Cmd, Json;
 
 {$I cmd_goldens.inc}
+{$IFDEF UNIX}
+{$I cmd_readline_goldens.inc}
+{$ENDIF}
 
 type
   TMyCmd = class(TCmd)
@@ -50,6 +56,148 @@ begin
   Result := False;
 end;
 
+{ ---- commands as published methods; the same as the program of
+  src/cmd_readline_goldens.py ---- }
+
+type
+  TBaseShell = class(TCmd)
+  protected
+    procedure Say(const Text: string);
+  published
+    function do_quit(const Arg: string): Boolean;
+    function do_base(const Arg: string): Boolean;
+  end;
+
+  TShell = class(TBaseShell)
+  public
+    constructor CreateShell(Output: TStream);
+    function CompleteDefault(const Text, Line: string;
+      BegIdx, EndIdx: Integer): TStringArrayT; override;
+  published
+    function do_greet(const Arg: string): Boolean;
+    function do_grow(const Arg: string): Boolean;
+    procedure help_grow;
+    procedure help_topic;
+    function do_base(const Arg: string): Boolean;
+    function do_shell(const Arg: string): Boolean;
+    function do_EOF(const Arg: string): Boolean;
+    function complete_greet(Cmd: TCmd; const Text, Line: string;
+      BegIdx, EndIdx: Integer): TStringArrayT;
+  end;
+
+procedure TBaseShell.Say(const Text: string);
+var
+  Line: string;
+begin
+  Line := Text + #10;
+  StdOut.WriteBuffer(Line[1], Length(Line));
+end;
+
+function TBaseShell.do_quit(const Arg: string): Boolean;
+begin
+  Result := True;
+end;
+
+function TBaseShell.do_base(const Arg: string): Boolean;
+begin
+  Say('base ' + Arg);
+  Result := False;
+end;
+
+constructor TShell.CreateShell(Output: TStream);
+begin
+  inherited Create(nil, Output);
+  Prompt := '$ ';
+  SetDoc('quit', 'Leave.');
+  SetDoc('greet', 'Greet someone.');
+end;
+
+function TShell.do_greet(const Arg: string): Boolean;
+begin
+  Say('greet ' + Arg);
+  Result := False;
+end;
+
+function TShell.do_grow(const Arg: string): Boolean;
+begin
+  Say('grow ' + Arg);
+  Result := False;
+end;
+
+procedure TShell.help_grow;
+begin
+  Say('how to grow');
+end;
+
+procedure TShell.help_topic;
+begin
+  Say('a topic');
+end;
+
+function TShell.do_base(const Arg: string): Boolean;
+begin
+  Say('shell base ' + Arg);
+  Result := False;
+end;
+
+function TShell.do_shell(const Arg: string): Boolean;
+begin
+  Say('shell ' + Arg);
+  Result := False;
+end;
+
+function TShell.do_EOF(const Arg: string): Boolean;
+begin
+  Say('end');
+  Result := True;
+end;
+
+function TShell.complete_greet(Cmd: TCmd; const Text, Line: string;
+  BegIdx, EndIdx: Integer): TStringArrayT;
+const
+  NAMES: array[0..2] of string = ('anna', 'anton', #$C3#$B6'zil');
+var
+  Name: string;
+begin
+  Say(Format('C|%s|%s|%d|%d', [Text, Line, BegIdx, EndIdx]));
+  Result := nil;
+  for Name in NAMES do
+    if Copy(Name, 1, Length(Text)) = Text then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Name;
+    end;
+end;
+
+function TShell.CompleteDefault(const Text, Line: string;
+  BegIdx, EndIdx: Integer): TStringArrayT;
+begin
+  Say(Format('D|%s|%s|%d|%d', [Text, Line, BegIdx, EndIdx]));
+  Result := nil;
+end;
+
+{$IFDEF UNIX}
+procedure RunScene;
+var
+  Shell: TShell;
+  Log: TFileStream;
+begin
+  Log := TFileStream.Create(GetEnvironmentVariable('RL_LOG'),
+    fmCreate or fmShareDenyNone);
+  Shell := TShell.CreateShell(Log);
+  try
+    Shell.UseRawInput := True;
+    if GetEnvironmentVariable('RL_MODE') = 'nokey' then
+      Shell.CompleteKey := '';
+    Shell.CmdLoop('Welcome');
+    Shell.Say('last ' + Shell.LastCmd);
+  finally
+    Shell.Free;
+    Log.Free;
+  end;
+end;
+{$ENDIF}
+
 var
   PassCount, FailCount: Integer;
   InS, OutS: TStringStream;
@@ -75,6 +223,67 @@ begin
     What + Format(' (expected [%s], got [%s])', [Expected, Actual]));
 end;
 
+{ a class whose commands are published methods }
+procedure TestMethods;
+var
+  Shell: TShell;
+  Output: TStringStream;
+  List: TStringArrayT;
+
+  procedure Line(const Text, Expected: string);
+  begin
+    Output.Size := 0;
+    Shell.OneCmd(Text);
+    CheckStr(Expected, Output.DataString, 'line ' + Text);
+  end;
+
+begin
+  Output := TStringStream.Create('');
+  Shell := TShell.CreateShell(Output);
+  try
+    Check(not Shell.UseRawInput, 'a stream of its own');
+    Line('greet you', 'greet you'#10);
+    Line('GREET you', '*** Unknown syntax: GREET you'#10);
+    { the class itself comes before its parent }
+    Line('base x', 'shell base x'#10);
+    Line('help greet', 'Greet someone.'#10);
+    Line('help grow', 'how to grow'#10);
+    Line('help topic', 'a topic'#10);
+    Line('help base', '*** No help on base'#10);
+    Line('! ls -l', 'shell ls -l'#10);
+    List := Shell.CompleteNames('g');
+    Check((Length(List) = 2) and (List[0] = 'greet') and
+      (List[1] = 'grow'), 'completenames');
+    List := Shell.Complete('g', 'help g', 5, 6);
+    Check((Length(List) = 2) and (List[0] = 'greet') and
+      (List[1] = 'grow'), 'complete_help');
+    List := Shell.Complete('to', 'help to', 5, 7);
+    Check((Length(List) = 1) and (List[0] = 'topic'),
+      'complete_help with a topic');
+  finally
+    Shell.Free;
+    Output.Free;
+  end;
+end;
+
+{$IFDEF UNIX}
+procedure TestScenes;
+var
+  I: Integer;
+  Terminal: string;
+begin
+  if not Readline.ReadlineAvailable or
+    (Pos('GNU', Readline.ModuleDoc) = 0) then
+  begin
+    WriteLn('note: GNU readline is not here; checks skipped');
+    Exit;
+  end;
+  for I := 0 to High(READLINE_SCENES) do
+    CheckStr(READLINE_SCENES[I].Log, SceneKit.PlayScene(
+      READLINE_SCENES[I].Mode, READLINE_SCENES[I].Keys, '$ ', Terminal),
+      'scene ' + IntToStr(I));
+end;
+{$ENDIF}
 
 { ---- CPython 3.12.13 goldens (src/cmd_goldens.py) ---- }
 
@@ -278,6 +487,13 @@ begin
 end;
 
 begin
+  {$IFDEF UNIX}
+  if ParamStr(1) = '--scene' then
+  begin
+    RunScene;
+    Halt(0);
+  end;
+  {$ENDIF}
   PassCount := 0;
   FailCount := 0;
 
@@ -371,6 +587,10 @@ begin
   OutS.Free;
 
   TestReadError;
+  TestMethods;
+  {$IFDEF UNIX}
+  TestScenes;
+  {$ENDIF}
   TestGoldens;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');

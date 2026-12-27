@@ -20,6 +20,8 @@ uses
   { units of Free Pascal }
   SysUtils, Classes, Types, DateUtils, StrUtils, Math, Base64, fphttpclient,
   { the ports }
+  AixSupport, ArgParseFiles, CodePages, DateTimePickle, OsxSupport, PyHash,
+  Readline, SceneKit,
   Abc, ArgParse, ArrayX, Ast, AsyncNet, Asyncio, Fibers, Backtest, Base64X,
   BigNum, Binascii, Bisect, CMath, Calendar, Cmd, Code, Codecs, CompileKit,
   CompressIO,

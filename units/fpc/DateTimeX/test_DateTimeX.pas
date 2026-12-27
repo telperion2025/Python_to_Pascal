@@ -569,6 +569,34 @@ begin
         'date overflow raises');
   end;
 
+  { repr() of the constants in CPython }
+  Check((DateTimeX.MinYear = 1) and (DateTimeX.MaxYear = 9999), 'MINYEAR');
+  Check(DateTimeX.DateIsoFormat(DateTimeX.DateMin) = '0001-01-01',
+    'date.min');
+  Check(DateTimeX.DateIsoFormat(DateTimeX.DateMax) = '9999-12-31',
+    'date.max');
+  Check(DateTimeX.TimeIsoFormat(DateTimeX.TimeMin) = '00:00:00',
+    'time.min');
+  Check(DateTimeX.TimeIsoFormat(DateTimeX.TimeMax) = '23:59:59.999999',
+    'time.max');
+  Check(DateTimeX.DateTimeIsoFormat(DateTimeX.DateTimeMin) =
+    '0001-01-01T00:00:00', 'datetime.min');
+  Check(DateTimeX.DateTimeIsoFormat(DateTimeX.DateTimeMax) =
+    '9999-12-31T23:59:59.999999', 'datetime.max');
+  Check(DateTimeX.TimedeltaRepr(DateTimeX.TimedeltaMin) =
+    'datetime.timedelta(days=-999999999)', 'timedelta.min');
+  Check(DateTimeX.TimedeltaRepr(DateTimeX.TimedeltaMax) =
+    'datetime.timedelta(days=999999999, seconds=86399, ' +
+    'microseconds=999999)', 'timedelta.max');
+  Check(DateTimeX.TimedeltaRepr(DateTimeX.DateResolution) =
+    'datetime.timedelta(days=1)', 'date.resolution');
+  Check((DateTimeX.TimedeltaRepr(DateTimeX.TimeResolution) =
+    'datetime.timedelta(microseconds=1)') and
+    (DateTimeX.TimedeltaRepr(DateTimeX.DateTimeResolution) =
+    'datetime.timedelta(microseconds=1)') and
+    (DateTimeX.TimedeltaRepr(DateTimeX.TimedeltaResolution) =
+    'datetime.timedelta(microseconds=1)'), 'other resolutions');
+
   TestGoldens;
   TestStrftimeFlags;
   TestClock;

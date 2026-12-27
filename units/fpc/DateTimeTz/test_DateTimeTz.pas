@@ -9,7 +9,7 @@ program test_DateTimeTz;
 
 uses
   SysUtils, Classes, Math, PyTypes, TestKit, Json, StringX, TimeX, DateTimeX,
-  DateTimeTz, ZoneInfo, ZoneInfoTz;
+  DateTimeTz, ZoneInfo, ZoneInfoTz, Pickle, DateTimePickle;
 
 {$I datetimetz_goldens.inc}
 
@@ -531,6 +531,40 @@ begin
   end;
 end;
 
+{ the pickle in hex; what comes back from it must be the same }
+function Dumps(const F: TStringArray): string;
+var
+  V, Back: TPickleValue;
+  Data: TByteArray;
+  I, Protocol: Integer;
+begin
+  Protocol := StrToInt(F[2]);
+  case F[0] of
+    'pickle': V := DateTimePickle.FromDateTime(DT(F[1]));
+    'tpickle': V := DateTimePickle.FromTime(TM(F[1]));
+    'zpickle': V := DateTimePickle.FromZone(ZoneOf(F[1]));
+    'datepickle': V := DateTimePickle.FromDate(DT(F[1]).Date);
+  else
+    V := DateTimePickle.FromTimedelta(TD(F[1]));
+  end;
+  Data := Pickle.PickleDumps(V, Protocol);
+  Result := '';
+  for I := 0 to High(Data) do
+    Result := Result + LowerCase(IntToHex(Data[I], 2));
+  V := Pickle.PickleLoads(Data);
+  case F[0] of
+    'pickle': Back := DateTimePickle.FromDateTime(
+      DateTimePickle.ToDateTime(V));
+    'tpickle': Back := DateTimePickle.FromTime(DateTimePickle.ToTime(V));
+    'zpickle': Back := DateTimePickle.FromZone(DateTimePickle.ToZone(V));
+    'datepickle': Back := DateTimePickle.FromDate(DateTimePickle.ToDate(V));
+  else
+    Back := DateTimePickle.FromTimedelta(DateTimePickle.ToTimedelta(V));
+  end;
+  if not Pickle.PickleEqual(V, Back) then
+    Result := Result + ' but not the same after it';
+end;
+
 function Answer(const F: TStringArray): string;
 begin
   case F[0] of
@@ -558,6 +592,13 @@ begin
       TM(F[2])));
     'same': Result := Bool(DateTimeTz.SameTimezone(ZoneOf(F[1]),
       ZoneOf(F[2])));
+    'pickle', 'tpickle', 'zpickle', 'datepickle', 'dpickle':
+      Result := Dumps(F);
+    'hash': Result := IntToStr(DateTimeTz.Hash(DT(F[1])));
+    'datehash': Result := IntToStr(DateTimeTz.Hash(DT(F[1]).Date));
+    'thash': Result := IntToStr(DateTimeTz.Hash(TM(F[1])));
+    'zhash': Result := IntToStr(ZoneOf(F[1]).Hash);
+    'dhash': Result := IntToStr(DateTimeTz.Hash(TD(F[1])));
   else
     Result := Deltas(F);
   end;
@@ -592,6 +633,8 @@ begin
       Got := Answer(F);
     except
       on E: EDateTimeError do
+        Got := '!' + E.Message;
+      on E: EPicklingError do
         Got := '!' + E.Message;
     end;
     TestKit.CheckStr(F[High(F)], Got, cTzCases[I]);
@@ -664,6 +707,26 @@ begin
       Raised := E.Message;
   end;
   Check(Raised <> '', 'a zone that is not there');
+  Raised := '';
+  try
+    DateTimePickle.FromZone(ZoneOf('East'));
+  except
+    on E: EPicklingError do
+      Raised := E.Message;
+  end;
+  CheckStr('cannot pickle a TUsZone object', Raised,
+    'a zone of the program has no pickle');
+  Raised := '';
+  try
+    DateTimePickle.ToDate(DateTimePickle.FromTime(T));
+  except
+    on E: EPickleTypeError do
+      Raised := E.Message;
+  end;
+  CheckStr('datetime.date expected, not datetime.time', Raised,
+    'a value of another kind');
+  Check(ZoneOf('NewYork').Hash <> ZoneOf('London').Hash,
+    'zones of the program differ in their hashes');
 end;
 
 begin

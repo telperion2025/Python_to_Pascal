@@ -37,6 +37,7 @@ type
     function Text: string; override;
     { the name in the database, '' for a zone that has none }
     property Key: string read FZone.Key;
+    property Source: TZoneSource read FZone.Source;
   end;
 
 { zoneinfo.ZoneInfo(Key); raises EZoneInfoNotFoundError }

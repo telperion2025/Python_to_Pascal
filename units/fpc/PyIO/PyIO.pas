@@ -235,6 +235,9 @@ type
     function ReadInto(Buf: PByte; Count: SizeInt): SizeInt; override;
     function WriteBuf(Buf: PByte; Count: SizeInt): SizeInt; override;
     function Repr: string; override;
+    { sets the name attribute, to a str or to an int }
+    procedure SetName(const AName: string);
+    procedure SetName(AName: PtrInt);
     property CloseFd: Boolean read FCloseFd;
     { _blksize }
     property BlkSize: Integer read FBlkSize;
@@ -2124,6 +2127,20 @@ begin
   AName := FName;
   ARepr := FNameRepr;
   Result := FHasName;
+end;
+
+procedure TFileIO.SetName(const AName: string);
+begin
+  FHasName := True;
+  FName := AName;
+  FNameRepr := StringX.PythonReprStr(AName);
+end;
+
+procedure TFileIO.SetName(AName: PtrInt);
+begin
+  FHasName := True;
+  FName := IntToStr(Int64(AName));
+  FNameRepr := FName;
 end;
 
 { mode_string }

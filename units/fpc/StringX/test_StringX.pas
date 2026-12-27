@@ -10,6 +10,8 @@ program test_StringX;
 uses
   SysUtils, md5, PyTypes, Json, PyErrors, BigNum, StringX;
 
+{$I string_format_goldens.inc}
+
 var
   PassCount, FailCount: Integer;
 
@@ -283,6 +285,61 @@ begin
   CheckStr('Exceeds the limit (4300 digits) for integer string ' +
     'conversion: value has 4301 digits; use sys.set_int_max_str_digits() ' +
     'to increase the limit', BigText(StringOfChar('9', 4301)), 'too long');
+end;
+
+{ "!TypeName: message" for an error of the formatter }
+function FormatError(E: Exception): string;
+var
+  Name: string;
+begin
+  Name := 'ValueError';
+  if E is EFormatterKeyError then
+    Name := 'KeyError'
+  else if E is EFormatterIndexError then
+    Name := 'IndexError'
+  else if E is EFormatterAttributeError then
+    Name := 'AttributeError'
+  else if E is EFormatterTypeError then
+    Name := 'TypeError'
+  else if E is EFormatterOverflowError then
+    Name := 'OverflowError';
+  Result := '!' + Name + ': ' + E.Message;
+end;
+
+{ format() and Formatter().format, recorded from CPython }
+procedure TestFormatGoldens;
+var
+  F: TStringFormatter;
+  V, Names: TJsonValue;
+  Got: string;
+  I: Integer;
+begin
+  F := TStringFormatter.Create;
+  for I := 0 to High(cFormatCases) do
+  begin
+    V := Json.JsonParse(cFormatCases[I]);
+    try
+      Got := F.FormatField(V.Items[0], V.Items[1].StringValue);
+    except
+      on E: EStringFormatterError do
+        Got := FormatError(E);
+    end;
+    CheckStr(V.Items[2].StringValue, Got, 'format ' + cFormatCases[I]);
+  end;
+  Names := Json.JsonParse(cFormatNames);
+  for I := 0 to High(cFormatTexts) do
+  begin
+    V := Json.JsonParse(cFormatTexts[I]);
+    try
+      Got := F.Format(V.Items[0].StringValue, [Json.JsonInt(5),
+        Json.JsonString('x')], Names.Keys, Names.Values);
+    except
+      on E: EStringFormatterError do
+        Got := FormatError(E);
+    end;
+    CheckStr(V.Items[1].StringValue, Got, 'Formatter ' + cFormatTexts[I]);
+  end;
+  F.Free;
 end;
 
 begin
@@ -709,6 +766,7 @@ begin
   TestIdentifiers;
   TestBigFormats;
   TestIntOfStr;
+  TestFormatGoldens;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

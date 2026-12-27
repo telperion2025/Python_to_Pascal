@@ -40,9 +40,9 @@ unit Sysconfig;
   ESysconfigOSError; PyName gives the Python name.
 
   Documented gaps and adaptations:
-  - get_platform() on Darwin (_osx_support) and AIX (_aix_support)
-    raise ESysconfigNotImplemented; _init_config_vars skips the Darwin
-    _osx_support.customize_config_vars step.
+  - _osx_support and _aix_support, which get_config_vars() and
+    get_platform() use on Darwin and AIX, are the units OsxSupport and
+    AixSupport.
   - os.path.realpath: the posix flavour is posixpath.realpath (symlinks
     are resolved through lstat/readlink on a UNIX host; elsewhere no
     component is a link); the nt flavour is ntpath's abspath fallback
@@ -50,15 +50,9 @@ unit Sysconfig;
   - posixpath.expanduser without HOME and '~user' forms need the users of
     the system: they expand in a program that uses the PwdX unit, and are
     returned unchanged without it (as in OsPath).
-  - str.format (used by _subst_vars) supports field names, the !r !s !a
-    conversions and the fill/align/sign/zero/width/grouping/precision
-    format spec for str and int with types '', 's' and 'd'; positional
-    fields raise IndexError as Python does with no positional
-    arguments; attribute/index field names, nested replacement fields
-    in a spec and other presentation types raise
-    ESysconfigNotImplemented.
-  - Python's str.strip/lower/\s/\d handle Unicode; here they act on
-    ASCII.
+  - Attributes in the format fields of _subst_vars: those of int that are
+    numbers. Methods, whose text has an address in Python, are not found.
+  - str.lower for the name of the system acts on ASCII.
   - _parse_makefile and expand_makefile_vars never return on a
     reference cycle (A=$(B), B=$(A)), exactly as in CPython.
   - The default ScBuildVarsHook has no _sysconfigdata module (a Pascal
@@ -107,9 +101,15 @@ type
   ESysconfigOSError = class(ESysconfigError)
   public
     Errno: Integer;
+    { FileNotFoundError }
+    constructor CreateNotFound(const FileName: string);
     function PyName: string; override;
   end;
-  ESysconfigNotImplemented = class(ESysconfigError)
+  ESysconfigOverflowError = class(ESysconfigError)
+  public
+    function PyName: string; override;
+  end;
+  ESysconfigSystemError = class(ESysconfigError)
   public
     function PyName: string; override;
   end;
@@ -248,10 +248,11 @@ function GetConfigVar(const Name: string; out Value: string): Boolean;
 
 implementation
 
-{$IFDEF UNIX}
 uses
-  BaseUnix;
-{$ENDIF}
+  {$IFDEF UNIX}
+  BaseUnix,
+  {$ENDIF}
+  Json, StringX, OsxSupport, AixSupport;
 
 { variables that stay strings although they look like numbers }
 const
@@ -325,6 +326,13 @@ begin
   Result := 'ModuleNotFoundError';
 end;
 
+constructor ESysconfigOSError.CreateNotFound(const FileName: string);
+begin
+  inherited Create('[Errno 2] No such file or directory: ' +
+    Sysconfig.PyStrRepr(FileName));
+  Errno := 2;
+end;
+
 function ESysconfigOSError.PyName: string;
 begin
   { 2 is ENOENT }
@@ -334,9 +342,14 @@ begin
     Result := 'OSError';
 end;
 
-function ESysconfigNotImplemented.PyName: string;
+function ESysconfigOverflowError.PyName: string;
 begin
-  Result := 'NotImplementedError';
+  Result := 'OverflowError';
+end;
+
+function ESysconfigSystemError.PyName: string;
+begin
+  Result := 'SystemError';
 end;
 
 { the message of a KeyError is the repr of the key }
@@ -435,24 +448,47 @@ begin
   end;
 end;
 
-{ ---- Python string helpers (ASCII) ---- }
+{ ---- Python string helpers ---- }
 
-{ the white space of str.strip(), ASCII part }
-function IsPySpace(C: Char): Boolean;
+{ the length of the white space of str.strip() at byte I, or 0 }
+function SpaceAt(const S: string; I: Integer): Integer;
+var
+  Cp: Integer;
 begin
-  Result := C in [' ', #9, #10, #11, #12, #13, #28..#31];
+  if (I > Length(S)) or (S[I] in ['!'..#$C1]) then
+    Exit(0);
+  if not StringX.FmtUtf8Decode(S, I, Cp, Result) then
+    Exit(0);
+  case Cp of
+    9..13, 28..32, $85, $A0, $1680, $2000..$200A, $2028, $2029, $202F,
+      $205F, $3000: ;
+  else
+    Result := 0;
+  end;
 end;
 
 function PyStrip(const S: string): string;
 var
-  A, B: Integer;
+  A, B, I, L: Integer;
 begin
   A := 1;
+  L := SpaceAt(S, A);
+  while L > 0 do
+  begin
+    Inc(A, L);
+    L := SpaceAt(S, A);
+  end;
   B := Length(S);
-  while (A <= B) and IsPySpace(S[A]) do
-    Inc(A);
-  while (B >= A) and IsPySpace(S[B]) do
-    Dec(B);
+  while B >= A do
+  begin
+    { the first byte of the last character }
+    I := B;
+    while (I > A) and ((Ord(S[I]) and $C0) = $80) do
+      Dec(I);
+    if SpaceAt(S, I) = 0 then
+      Break;
+    B := I - 1;
+  end;
   Result := Copy(S, A, B - A + 1);
 end;
 
@@ -481,7 +517,8 @@ var
   Neg: Boolean;
 begin
   Digits := '';
-  T := PyStrip(S);
+  { digits of other scripts count too }
+  T := PyStrip(StringX.PythonAsciiDecimal(S));
   Neg := False;
   I := 1;
   if (I <= Length(T)) and (T[I] in ['+', '-']) then
@@ -966,358 +1003,146 @@ end;
 
 { ---- str.format (the subset _subst_vars needs) ---- }
 
-{ the number of characters, not bytes }
-function Utf8Len(const S: string): Integer;
-var
-  I: Integer;
+{ the value for the unit StringX }
+function ToJson(const V: TScValue): TJsonValue;
 begin
-  Result := 0;
-  for I := 1 to Length(S) do
-    if (Ord(S[I]) and $C0) <> $80 then
-      Inc(Result);
+  case V.Kind of
+    skInt: Result := Json.JsonBigInt(V.S);
+    skStr: Result := Json.JsonString(V.S);
+  else
+    Result := Json.JsonNull;
+  end;
 end;
 
-{ the first N characters }
-function Utf8Head(const S: string; N: Integer): string;
-var
-  I, K: Integer;
+{ the errors of the unit StringX as those of this unit }
+procedure RaiseFormatError(E: EStringFormatterError);
 begin
-  K := 0;
-  for I := 1 to Length(S) do
-    if (Ord(S[I]) and $C0) <> $80 then
-    begin
-      if K = N then
-        Exit(Copy(S, 1, I - 1));
-      Inc(K);
-    end;
-  Result := S;
+  if E is EFormatterTypeError then
+    raise ESysconfigTypeError.Create(E.Message);
+  if E is EFormatterAttributeError then
+    raise ESysconfigAttributeError.Create(E.Message);
+  if E is EFormatterIndexError then
+    raise ESysconfigIndexError.Create(E.Message);
+  if E is EFormatterOverflowError then
+    raise ESysconfigOverflowError.Create(E.Message);
+  if E is EFormatterKeyError then
+    raise ESysconfigKeyError.Create(E.Message);
+  raise ESysconfigValueError.Create(E.Message);
 end;
 
-{ the same with all bytes above 127 escaped }
-function AsciiRepr(const S: string): string;
+{ format(V, Spec) }
+function ApplySpec(const V: TJsonValue; const Spec: string): string;
 var
-  R: string;
-  I: Integer;
-begin
-  R := PyStrRepr(S);
-  Result := '';
-  for I := 1 to Length(R) do
-    if Ord(R[I]) >= $80 then
-      Result := Result + '\x' + LowerCase(IntToHex(Ord(R[I]), 2))
-    else
-      Result := Result + R[I];
-end;
-
-{ puts Sep after each three digits, counted from the right }
-function GroupDigits(const D: string; Sep: Char): string;
-var
-  I, K: Integer;
+  Formatter: TStringFormatter;
 begin
   Result := '';
-  K := 0;
-  for I := Length(D) downto 1 do
-  begin
-    if (K > 0) and (K mod 3 = 0) then
-      Result := Sep + Result;
-    Result := D[I] + Result;
-    Inc(K);
+  Formatter := TStringFormatter.Create;
+  try
+    try
+      Result := Formatter.FormatField(V, Spec);
+    except
+      on E: EStringFormatterError do
+        RaiseFormatError(E);
+    end;
+  finally
+    Formatter.Free;
   end;
 end;
 
-{ format(V, Spec); options no scheme can need raise an error }
-function ApplySpec(const V: TScValue; const Spec: string): string;
+{ V with the attributes and indexes after the name of a field }
+function PartOf(const V: TJsonValue; const Rest: string): TJsonValue;
 var
-  I: Integer;
-  Fill, Align, Sign, Grouping, PType: Char;
-  HasFill, ZeroPad, HasPrec: Boolean;
-  Width, Prec, Pad, L: Integer;
-  Body, SignStr, Digits, TName: string;
+  Formatter: TStringFormatter;
+  Name: string;
 begin
-  { no spec: just str() }
-  if Spec = '' then
-    Exit(ScToStr(V));
-  TName := TypeName(V);
-  if V.Kind = skNone then
-    raise ESysconfigTypeError.Create(
-      'unsupported format string passed to NoneType.__format__');
-  I := 1;
-  Fill := ' ';
-  HasFill := False;
-  Align := #0;
-  { a fill character counts only when an align sign follows }
-  if (Length(Spec) >= 2) and (Spec[2] in ['<', '>', '=', '^']) then
-  begin
-    Fill := Spec[1];
-    HasFill := True;
-    Align := Spec[2];
-    I := 3;
-  end
-  else if Spec[1] in ['<', '>', '=', '^'] then
-  begin
-    Align := Spec[1];
-    I := 2;
-  end;
-  { the parts follow in a fixed order, each may be missing }
-  Sign := #0;
-  if (I <= Length(Spec)) and (Spec[I] in ['+', '-', ' ']) then
-  begin
-    Sign := Spec[I];
-    Inc(I);
-  end;
-  if (I <= Length(Spec)) and (Spec[I] in ['z', '#']) then
-    raise ESysconfigNotImplemented.Create('format spec flag ' + Spec[I]);
-  ZeroPad := False;
-  if (I <= Length(Spec)) and (Spec[I] = '0') then
-  begin
-    ZeroPad := True;
-    Inc(I);
-  end;
-  Width := -1;
-  while (I <= Length(Spec)) and (Spec[I] in ['0'..'9']) do
-  begin
-    if Width < 0 then
-      Width := 0;
-    Width := Width * 10 + Ord(Spec[I]) - Ord('0');
-    Inc(I);
-  end;
-  Grouping := #0;
-  if (I <= Length(Spec)) and (Spec[I] in [',', '_']) then
-  begin
-    Grouping := Spec[I];
-    Inc(I);
-  end;
-  HasPrec := False;
-  Prec := 0;
-  { a point needs digits after it }
-  if (I <= Length(Spec)) and (Spec[I] = '.') then
-  begin
-    Inc(I);
-    if (I > Length(Spec)) or not (Spec[I] in ['0'..'9']) then
-      raise ESysconfigValueError.Create('Format specifier missing precision');
-    HasPrec := True;
-    while (I <= Length(Spec)) and (Spec[I] in ['0'..'9']) do
-    begin
-      Prec := Prec * 10 + Ord(Spec[I]) - Ord('0');
-      Inc(I);
+  Result := V;
+  if Rest = '' then
+    Exit;
+  Formatter := TStringFormatter.Create;
+  try
+    try
+      Formatter.GetField('x' + Rest, [], TStringArray.Create('x'), [V],
+        Result, Name);
+    except
+      on E: EStringFormatterError do
+        RaiseFormatError(E);
     end;
-  end;
-  PType := #0;
-  { one letter at most may be left }
-  if I <= Length(Spec) then
-  begin
-    if I < Length(Spec) then
-      raise ESysconfigValueError.Create('Invalid format specifier ''' + Spec +
-        ''' for object of type ''' + TName + '''');
-    PType := Spec[I];
-  end;
-  { the 0 flag: zeros between the sign and the number }
-  if ZeroPad and not HasFill then
-  begin
-    Fill := '0';
-    if Align = #0 then
-      Align := '=';
-  end;
-  { strings take fewer options than numbers }
-  if V.Kind = skStr then
-  begin
-    if not (PType in [#0, 's']) then
-      raise ESysconfigValueError.Create('Unknown format code ''' + PType +
-        ''' for object of type ''str''');
-    if Sign <> #0 then
-      raise ESysconfigValueError.Create(
-        'Sign not allowed in string format specifier');
-    if Grouping <> #0 then
-      raise ESysconfigValueError.Create('Cannot specify ''' + Grouping +
-        ''' with ''s''.');
-    if Align = '=' then
-      raise ESysconfigValueError.Create(
-        '''='' alignment not allowed in string format specifier');
-    Body := V.S;
-    { the precision cuts a string }
-    if HasPrec then
-      Body := Utf8Head(Body, Prec);
-    SignStr := '';
-    if Align = #0 then
-      Align := '<';
-  end
-  { integers }
-  else
-  begin
-    if PType in ['b', 'c', 'o', 'x', 'X', 'n', 'e', 'E', 'f', 'F', 'g', 'G',
-      '%'] then
-      raise ESysconfigNotImplemented.Create('format type ' + PType);
-    if not (PType in [#0, 'd']) then
-      raise ESysconfigValueError.Create('Unknown format code ''' + PType +
-        ''' for object of type ''int''');
-    if HasPrec then
-      raise ESysconfigValueError.Create(
-        'Precision not allowed in integer format specifier');
-    { take the sign off, so that the padding can go after it }
-    Digits := V.S;
-    SignStr := '';
-    if StartsWith(Digits, '-') then
-    begin
-      SignStr := '-';
-      Digits := Copy(Digits, 2, MaxInt);
-    end
-    else if Sign = '+' then
-      SignStr := '+'
-    else if Sign = ' ' then
-      SignStr := ' ';
-    if Grouping <> #0 then
-      Digits := GroupDigits(Digits, Grouping);
-    Body := Digits;
-    if Align = #0 then
-      Align := '>';
-  end;
-  { no width, no padding }
-  if Width < 0 then
-    Width := 0;
-  L := Utf8Len(SignStr + Body);
-  Pad := Width - L;
-  if Pad <= 0 then
-    Exit(SignStr + Body);
-  case Align of
-    '<': Result := SignStr + Body + StringOfChar(Fill, Pad);
-    '>': Result := StringOfChar(Fill, Pad) + SignStr + Body;
-    '^': Result := StringOfChar(Fill, Pad div 2) + SignStr + Body +
-      StringOfChar(Fill, Pad - Pad div 2);
-  else
-    { '=': padding after the sign }
-    if (V.Kind = skInt) and (Fill = '0') and (Grouping <> #0) then
-      raise ESysconfigNotImplemented.Create('zero padding with grouping');
-    Result := SignStr + StringOfChar(Fill, Pad) + Body;
+  finally
+    Formatter.Free;
   end;
 end;
 
 { s.format(**Vars) or s.format(**os.environ); a missing key raises
   EFmtKeyError }
 { replaces each field in braces by its value }
-function FormatMap(const S: string; Vars: TScDict; UseEnv: Boolean): string;
+function FormatMap(const S: string; Vars: TScDict; UseEnv: Boolean;
+  Levels: Integer = 2): string;
 var
-  I, N, Depth, J: Integer;
-  C: Char;
-  Field, Name, Conv, Spec, EnvV: string;
-  P: Integer;
+  Formatter: TStringFormatter;
+  Items: TFormatParseArray;
+  I, P: Integer;
+  Name, Conv, Spec, Text: string;
   V: TScValue;
+  Shown: TJsonValue;
   E: EFmtKeyError;
 begin
-  Result := '';
-  I := 1;
-  N := Length(S);
-  while I <= N do
-  begin
-    C := S[I];
-    if C = '{' then
-    begin
-      { a doubled brace stands for one }
-      if (I < N) and (S[I + 1] = '{') then
-      begin
-        Result := Result + '{';
-        Inc(I, 2);
-        Continue;
-      end;
-      { find the matching brace }
-      { J stops at the brace that closes the field }
-      Depth := 1;
-      J := I + 1;
-      while (J <= N) and (Depth > 0) do
-      begin
-        if S[J] = '{' then
-          Inc(Depth)
-        else if S[J] = '}' then
-          Dec(Depth);
-        if Depth > 0 then
-          Inc(J);
-      end;
-      if Depth > 0 then
-        raise ESysconfigValueError.Create(
-          'expected ''}'' before end of string');
-      { the text between the braces }
-      Field := Copy(S, I + 1, J - I - 1);
-      I := J + 1;
-      { split name ! conv : spec }
-      P := 1;
-      while (P <= Length(Field)) and not (Field[P] in ['!', ':']) do
-      begin
-        if Field[P] in ['.', '['] then
-          raise ESysconfigNotImplemented.Create(
-            'attribute or index field names');
-        Inc(P);
-      end;
-      Name := Copy(Field, 1, P - 1);
-      Conv := '';
-      Spec := '';
-      { a conversion is a single letter after the ! }
-      if (P <= Length(Field)) and (Field[P] = '!') then
-      begin
-        if P + 1 > Length(Field) then
-          raise ESysconfigValueError.Create(
-            'end of string while looking for conversion specifier');
-        Conv := Field[P + 1];
-        P := P + 2;
-        if (P <= Length(Field)) and (Field[P] <> ':') then
-          raise ESysconfigValueError.Create(
-            'expected '':'' after conversion specifier');
-      end;
-      if (P <= Length(Field)) and (Field[P] = ':') then
-        Spec := Copy(Field, P + 1, MaxInt);
-      if (Pos('{', Spec) > 0) then
-        raise ESysconfigNotImplemented.Create('nested replacement fields');
-      { no positional arguments are ever given }
-      if (Name = '') or (Name[1] in ['0'..'9']) then
-        raise ESysconfigIndexError.Create('Replacement index ' +
-          IntToStr(StrToIntDef(Name, 0)) +
-          ' out of range for positional args tuple');
-      { the values come from the environment or from the dict }
-      if UseEnv then
-      begin
-        if not EnvGet(Name, EnvV) then
-        begin
-          E := EFmtKeyError.Create(Name);
-          E.Key := Name;
-          raise E;
-        end;
-        V := ScStr(EnvV);
-      end
-      else if not Vars.Get(Name, V) then
-      begin
-        E := EFmtKeyError.Create(Name);
-        E.Key := Name;
-        raise E;
-      end;
-      { the conversion comes before the format }
-      if Conv <> '' then
-        case Conv of
-          'r': V := ScStr(ScRepr(V));
-          's': V := ScStr(ScToStr(V));
-          'a':
-            if V.Kind = skStr then
-              V := ScStr(AsciiRepr(V.S))
-            else
-              V := ScStr(ScRepr(V));
-        else
-          raise ESysconfigValueError.Create('Unknown conversion specifier ' +
-            Conv);
-        end;
-      Result := Result + ApplySpec(V, Spec);
-    end
-    else if C = '}' then
-    begin
-      if (I < N) and (S[I + 1] = '}') then
-      begin
-        Result := Result + '}';
-        Inc(I, 2);
-        Continue;
-      end;
-      raise ESysconfigValueError.Create(
-        'Single ''}'' encountered in format string');
-    end
-    else
-    begin
-      Result := Result + C;
-      Inc(I);
+  { a format spec may have fields, but no fields within those }
+  if Levels = 0 then
+    raise ESysconfigValueError.Create('Max string recursion exceeded');
+  Items := nil;
+  Formatter := TStringFormatter.Create;
+  try
+    try
+      Items := Formatter.Parse(S);
+    except
+      on F: EStringFormatterError do
+        RaiseFormatError(F);
     end;
+  finally
+    Formatter.Free;
+  end;
+  Result := '';
+  for I := 0 to High(Items) do
+  begin
+    Result := Result + Items[I].LiteralText;
+    if not Items[I].HasField then
+      Continue;
+    { the name goes up to the attributes and indexes }
+    P := 1;
+    while (P <= Length(Items[I].FieldName)) and
+      not (Items[I].FieldName[P] in ['.', '[']) do
+      Inc(P);
+    Name := Copy(Items[I].FieldName, 1, P - 1);
+    { no positional arguments are ever given }
+    if (Name = '') or (Name[1] in ['0'..'9']) then
+      raise ESysconfigIndexError.Create('Replacement index ' +
+        IntToStr(StrToIntDef(Name, 0)) +
+        ' out of range for positional args tuple');
+    { the values come from the environment or from the dict }
+    if UseEnv and EnvGet(Name, Text) then
+      V := ScStr(Text)
+    else if UseEnv or not Vars.Get(Name, V) then
+    begin
+      E := EFmtKeyError.Create(Name);
+      E.Key := Name;
+      raise E;
+    end;
+    Shown := PartOf(ToJson(V), Copy(Items[I].FieldName, P, MaxInt));
+    { the conversion comes before the format }
+    Conv := Items[I].Conversion;
+    if Conv = 'r' then
+      Shown := Json.JsonString(StringX.PythonReprOf(Shown))
+    else if Conv = 's' then
+      Shown := Json.JsonString(StringX.PythonStrOf(Shown))
+    else if Conv = 'a' then
+      Shown := Json.JsonString(StringX.PythonAsciiOf(Shown))
+    else if Conv <> '' then
+      raise ESysconfigValueError.Create('Unknown conversion specifier ' +
+        Conv);
+    Spec := Items[I].FormatSpec;
+    if Pos('{', Spec) > 0 then
+      Spec := FormatMap(Spec, Vars, UseEnv, Levels - 1);
+    Result := Result + ApplySpec(Shown, Spec);
   end;
 end;
 
@@ -1841,7 +1666,9 @@ begin
     Src := SrcV.S;
   end;
   CV.PutStr('srcdir', SafeRealPath(Src));
-  { Darwin: _osx_support.customize_config_vars is not ported }
+  { the flags of the compiler depend on the version of macOS }
+  if SysPlatform = 'darwin' then
+    OsxSupport.CustomizeConfigVars(CV);
   FConfigInitialized := True;
 end;
 
@@ -2089,7 +1916,7 @@ begin
     end;
   end
   else if Copy(OsName, 1, 3) = 'aix' then
-    raise ESysconfigNotImplemented.Create('_aix_support is not ported')
+    Exit(AixSupport.AixPlatform)
   { only the digits of the release }
   else if Copy(OsName, 1, 6) = 'cygwin' then
   begin
@@ -2101,7 +1928,7 @@ begin
       Release := Copy(Release, 1, I - 1);
   end
   else if Copy(OsName, 1, 6) = 'darwin' then
-    raise ESysconfigNotImplemented.Create('_osx_support is not ported');
+    OsxSupport.GetPlatformOsx(ConfigVarsLive, OsName, Release, Machine);
   Result := OsName + '-' + Release + '-' + Machine;
 end;
 
@@ -2118,8 +1945,7 @@ begin
     on E: EFOpenError do
     begin
       if not FileExists(FileName) then
-        raise ESysconfigOSError.Create(
-          '[Errno 2] No such file or directory: ' + PyStrRepr(FileName))
+        raise ESysconfigOSError.CreateNotFound(FileName)
       else
         raise ESysconfigOSError.Create(E.Message);
     end;
@@ -2190,8 +2016,8 @@ begin
   if I < 3 then
     Exit;
   Name := Copy(Line, 1, I - 1);
-  while (I <= Length(Line)) and IsPySpace(Line[I]) do
-    Inc(I);
+  while SpaceAt(Line, I) > 0 do
+    Inc(I, SpaceAt(Line, I));
   if (I > Length(Line)) or (Line[I] <> '=') then
     Exit;
   Inc(I);

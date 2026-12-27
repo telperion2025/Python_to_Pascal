@@ -20,8 +20,8 @@ unit TimeIt;
     source strings: there is no code-string compilation
     or exec namespace model. A nil stmt/setup means the
     CPython default 'pass'.
-  - gc disable/enable bracketing around the loop is not
-    reproduced (no GC to toggle in this runtime).
+  - The collector that is off during a measurement, and on
+    again afterwards if it was, is the one of the unit Gc.
   - The command line "python -m timeit" is TimeItOutput and
     TimeItMain. There is no Python source to run, so a function
     of the program says what the text of a statement stands for.
@@ -95,7 +95,7 @@ procedure TimeItMain(Statement: TStatementFunc);
 implementation
 
 uses
-  PyErrors, GetOptX, StringX, FormatX, TimeX, Traceback;
+  PyErrors, Gc, GetOptX, StringX, FormatX, TimeX, Traceback;
 
 {$IFDEF WINDOWS}
 { the count of a fast clock, and how often it counts in a second }
@@ -169,16 +169,25 @@ function TTimer.TimeIt(Number: Int64): Double;
 var
   T0, T1: Double;
   I: Int64;
+  WasOn: Boolean;
 begin
-  { the preparation is not timed }
-  if TMethod(FSetup).Code <> nil then
-    FSetup();
-  T0 := CallTimer();
-  if TMethod(FStmt).Code <> nil then
-    for I := 1 to Number do
-      FStmt();
-  T1 := CallTimer();
-  Result := T1 - T0;
+  { no collection may fall into the measurement }
+  WasOn := Gc.GcIsEnabled;
+  Gc.GcDisable;
+  try
+    { the preparation is not timed }
+    if TMethod(FSetup).Code <> nil then
+      FSetup();
+    T0 := CallTimer();
+    if TMethod(FStmt).Code <> nil then
+      for I := 1 to Number do
+        FStmt();
+    T1 := CallTimer();
+    Result := T1 - T0;
+  finally
+    if WasOn then
+      Gc.GcEnable;
+  end;
 end;
 
 { repeat(): measure several times }

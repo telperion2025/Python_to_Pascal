@@ -16,7 +16,7 @@ program test_Tempfile;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, PyTypes, TestKit, Tempfile, Shutil, TarFileX, md5
+  SysUtils, Classes, PyTypes, TestKit, PyIO, Encodings, Tempfile, Shutil, TarFileX, md5
   {$IFDEF UNIX}, BaseUnix{$ENDIF};
 
 {$IFDEF UNIX}
@@ -219,6 +219,16 @@ begin
   Result := Result + ')';
 end;
 
+function TOption(const S: string): TIOOption;
+begin
+  if S = TNONE then
+    Result := ioKeep
+  else if S = '1' then
+    Result := ioTrue
+  else
+    Result := ioFalse;
+end;
+
 procedure TChmodTree(const Dir: string);
 var
   D: PDir;
@@ -316,6 +326,8 @@ type
   TTSession = class
   public
     Slots: array of TSlot;
+    { what detach() has given }
+    Kept: TBinaryIOBase;
     destructor Destroy; override;
     function Find(const Name: string): Integer;
     procedure Put(const Name: string; Kind: TObjKind; F: TTempFileIO;
@@ -331,6 +343,7 @@ destructor TTSession.Destroy;
 begin
   while Length(Slots) > 0 do
     Drop(0);
+  Kept.Free;
   inherited Destroy;
 end;
 
@@ -396,6 +409,8 @@ var
   St: Stat;
   Lst: TStringArray;
   FS: TFileStream;
+  Disk: TBinaryIOBase;
+  Data: TBytes;
   Buf: string;
   F: TTempFileIO;
   S: TSpooledTemporaryFile;
@@ -477,14 +492,12 @@ begin
   end;
   if K = 'readfile' then
   begin
-    FS := TFileStream.Create(TAbs(A[0]), fmOpenRead or fmShareDenyNone);
+    Disk := PyIO.OpenBinary(TAbs(A[0]));
     try
-      Buf := '';
-      SetLength(Buf, FS.Size);
-      if Length(Buf) > 0 then
-        FS.ReadBuffer(Buf[1], Length(Buf));
+      Data := Disk.Read;
+      SetString(Buf, PAnsiChar(Data), Length(Data));
     finally
-      FS.Free;
+      Disk.Free;
     end;
     Exit(TShow(Buf, False));
   end;
@@ -545,6 +558,9 @@ begin
     Put(A[0], okDir, nil, nil, D);
     Exit(ShutilPyRepr(TRel(D.Name)));
   end;
+  if K = 'bytes' then
+    Exit(TShow(StringReplace(Tempfile.GetTempDirB, TROOT, '<root>', []),
+      False) + TShow(Tempfile.GetTempPrefixB, False));
   I := Find(A[0]);
   if I < 0 then
     raise Exception.Create('no slot ' + A[0]);
@@ -631,6 +647,38 @@ begin
       Exit('ok');
     end;
     raise Exception.Create('bad dir op ' + K);
+  end;
+  if Sl.Kind = okSpooled then
+    F := S.FileObject;
+  { these have the same name in both classes }
+  if K = 'read1' then
+  begin
+    if S <> nil then
+      Exit(TShow(S.Read1(StrToInt64(A[0])), False));
+    Exit(TShow(F.Read1(StrToInt64(A[0])), False));
+  end;
+  if (K = 'readinto') or (K = 'readinto1') then
+  begin
+    M := '';
+    SetLength(M, StrToInt(A[0]) + 1);
+    if (K = 'readinto') and (S <> nil) then
+      I := S.ReadInto(@M[1], Length(M) - 1)
+    else if K = 'readinto' then
+      I := F.ReadInto(@M[1], Length(M) - 1)
+    else if S <> nil then
+      I := S.ReadInto1(@M[1], Length(M) - 1)
+    else
+      I := F.ReadInto1(@M[1], Length(M) - 1);
+    Exit(IntToStr(I) + ' ' + TShow(System.Copy(M, 1, I), False));
+  end;
+  if K = 'detach' then
+  begin
+    if S <> nil then
+      Kept := S.Detach
+    else
+      Kept := F.Detach;
+    M := Kept.PyClass;
+    Exit(System.Copy(M, Pos('.', M) + 1, MaxInt));
   end;
   if Sl.Kind = okSpooled then
   begin
@@ -722,6 +770,20 @@ begin
     end;
     raise Exception.Create('bad spooled op ' + K);
   end;
+  if K = 'disk' then
+    Exit(DoOp(TStringArray.Create('readfile', F.Name)));
+  if K = 'peek' then
+    Exit(TShow(F.Peek(StrToInt64(A[0])), False));
+  if K = 'reconfigure' then
+  begin
+    for I := 0 to 1 do
+      if A[I] = TNONE then
+        A[I] := '';
+    if A[2] = TNONE then
+      A[2] := PyIO.NewlineKeep;
+    F.Reconfigure(A[0], A[1], A[2], TOption(A[3]), TOption(A[4]));
+    Exit('None');
+  end;
   T := F.IsText;
   if K = 'write' then
     Exit(IntToStr(F.Write(TData(A[0]))));
@@ -804,6 +866,22 @@ begin
   raise Exception.Create('bad file op ' + K);
 end;
 
+{ GetEnvironmentVariable looks into the environment that the program was
+  started with, in which the first of two entries counts }
+procedure UseCLocale;
+var
+  N: Integer;
+  E: PPChar;
+begin
+  N := 0;
+  while envp[N] <> nil do
+    Inc(N);
+  E := AllocMem((N + 2) * SizeOf(PChar));
+  E[0] := 'LC_ALL=C';
+  System.Move(envp^, E[1], N * SizeOf(PChar));
+  envp := E;
+end;
+
 procedure TestGoldens;
 var
   C, J: Integer;
@@ -811,6 +889,9 @@ var
   Ses: TTSession;
   Cwd: string;
 begin
+  { the results are those of a Python in the C locale, whose default encoding
+    has the name utf-8; in others it is UTF-8 or another one }
+  UseCLocale;
   fpUmask(&022);
   Cwd := GetCurrentDir;
   for C := 0 to TfGoldenCount - 1 do

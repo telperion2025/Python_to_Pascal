@@ -10,6 +10,7 @@ Run: python3.12 src/datetimetz_goldens.py
 
 import io
 import os
+import pickle
 import random
 import sys
 import time
@@ -182,6 +183,13 @@ def td(text):
     return timedelta(*map(int, text.split(',')))
 
 
+def dumps(x, protocol):
+    """the pickle in hex, after a look at the way back"""
+    data = pickle.dumps(x, int(protocol))
+    assert type(pickle.loads(data)) is type(x)
+    return data.hex()
+
+
 def show(x):
     if isinstance(x, datetime):
         return '%s fold=%d' % (x.isoformat(), x.fold)
@@ -242,6 +250,16 @@ OPS = {
     'combine': lambda x, t: datetime.combine(dt(x).date(), tm(t)),
     'names': lambda z: names(zone(z)),
     'same': lambda a, b: zone(a) == zone(b),
+    'pickle': lambda x, p: dumps(dt(x), p),
+    'tpickle': lambda x, p: dumps(tm(x), p),
+    'zpickle': lambda z, p: dumps(zone(z), p),
+    'datepickle': lambda x, p: dumps(dt(x).date(), p),
+    'dpickle': lambda x, p: dumps(td(x), p),
+    'hash': lambda x: hash(dt(x)),
+    'thash': lambda x: hash(tm(x)),
+    'zhash': lambda z: hash(zone(z)),
+    'datehash': lambda x: hash(dt(x).date()),
+    'dhash': lambda x: hash(td(x)),
     'dmake': lambda *a: timedelta(*map(float, a)),
     'ddiv': lambda a, n: td(a) / int(n),
     'dfloor': lambda a, n: td(a) // int(n),
@@ -385,6 +403,28 @@ def cases():
             yield 'dquot', a, b
     yield 'dquot', '1,2,3', '0,0,0'
     yield 'dtrue', '1,2,3', '0,0,0'
+    yield from (('zhash', z) for z in NAMED if z[:2] in ('ut', 'tz'))
+    for x in moments(rng, every, 200):
+        yield 'hash', x
+        yield 'datehash', x
+    yield 'hash', '1,1,1,0,0,0,0,0,-'
+    yield 'hash', '9999,12,31,23,59,59,999999,0,tz:-86399999999'
+    for x in times(rng, 100):
+        yield 'thash', x
+    for x in deltas(rng, 100):
+        yield 'dhash', x
+    # zones that can be pickled; the zones of files give an error
+    known = [z for z in NAMED if z[:2] in ('ut', 'tz')]
+    yield from (('zpickle', z, p) for z in known + list(FOOTERS)
+                for p in range(6))
+    for n, x in enumerate(moments(rng, known + ['-', 'London'], 60)):
+        yield 'pickle', x, n % 6
+        yield 'datepickle', x, n % 6
+    for n, x in enumerate(times(rng, 200)):
+        if x.rpartition(',')[2] in known + ['-', 'Same']:
+            yield 'tpickle', x, n % 6
+    for n, x in enumerate(deltas(rng, 40)):
+        yield 'dpickle', x, n % 6
     # from here on with the zone of the host
     for host in ('CET-1CEST,M3.5.0,M10.5.0/3', 'EST5EDT,M3.2.0,M11.1.0'):
         yield 'settz', host
@@ -402,6 +442,10 @@ def cases():
 def main():
     if sys.version_info[:2] != (3, 12):
         sys.exit('needs CPython 3.12')
+    if os.environ.get('PYTHONHASHSEED') != '0':
+        # Python reads this at its start only
+        os.environ['PYTHONHASHSEED'] = '0'
+        os.execv(sys.executable, [sys.executable, '-B', __file__])
     os.environ['TZ'] = 'UTC0'
     time.tzset()
     lines, seen = [], set()

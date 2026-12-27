@@ -33,8 +33,10 @@ unit DateTimeTz;
     - A naive datetime counts as local time where Python takes it so
       (Timestamp, AsTimezone), with the rules of the host from the unit
       DateTimeLocal.
-    - hash() and pickle are not here. For a key of a mapping, use
-      IsoFormat(AsTimezone(DT, Utc)).
+    - Hash is hash(), with the values of a 64-bit Python that has
+      PYTHONHASHSEED=0 (see the unit PyHash). A zone of the program has its
+      address as its hash, unless it overrides Hash.
+    - The unit DateTimePickle has what pickle needs.
     - Errors are EDateTimeError with the messages of CPython.
   Down-port seams:
     - default parameter values -> explicit overloads
@@ -84,6 +86,8 @@ type
     function Repr: string; virtual;
     { str() }
     function Text: string; virtual;
+    { hash() }
+    function Hash: Int64; virtual;
   end;
 
   { timezone; use the functions Timezone and Utc to get one }
@@ -102,6 +106,10 @@ type
     function FromUtc(const DT: TDateTimeTz): TDateTimeTz; override;
     function Repr: string; override;
     function Text: string; override;
+    function Hash: Int64; override;
+    property Offset: TTimedelta read FOffset;
+    property HasName: Boolean read FHasName;
+    property Name: string read FName;
   end;
 
 { timezone.utc }
@@ -168,6 +176,11 @@ function FromIsoFormat(const S: string): TDateTimeTz;
 function StrPTime(const Input, Fmt: string): TDateTimeTz;
 function TimeTuple(const DT: TDateTimeTz): TStructTime;
 function UtcTimeTuple(const DT: TDateTimeTz): TStructTime;
+{ hash() of a datetime, a date, a timedelta and a time }
+function Hash(const DT: TDateTimeTz): Int64; overload;
+function Hash(const D: TDateRec): Int64; overload;
+function Hash(const D: TTimedelta): Int64; overload;
+function Hash(const T: TTimeTz): Int64; overload;
 
 { ---- time ---- }
 
@@ -189,7 +202,7 @@ function TimeFromIsoFormat(const S: string): TTimeTz;
 implementation
 
 uses
-  StringX, DateTimeLocal;
+  StringX, DateTimeLocal, PyHash;
 
 var
   { the objects that the functions Timezone and Utc have made }
@@ -1007,6 +1020,100 @@ begin
   for I := 0 to High(Zones) do
     Zones[I].Free;
   Zones := nil;
+end;
+
+{ ---- hash() ---- }
+
+function TTzInfo.Hash: Int64;
+begin
+  { _Py_HashPointer: the low bits of an address are always 0 }
+  Result := Int64(RorQWord(PtrUInt(Pointer(Self)), 4));
+  if Result = -1 then
+    Result := -2;
+end;
+
+function TTimezone.Hash: Int64;
+begin
+  { the name does not count, as == does not look at it }
+  Result := DateTimeTz.Hash(FOffset);
+end;
+
+{ the bytes that CPython holds a date in, the high byte first }
+procedure PutDate(var Data: TByteArray; const D: TDateRec);
+begin
+  Data[0] := D.Year shr 8;
+  Data[1] := D.Year and $FF;
+  Data[2] := D.Month;
+  Data[3] := D.Day;
+end;
+
+procedure PutTime(var Data: TByteArray; At: Integer; const T: TTimeRec);
+begin
+  Data[At] := T.Hour;
+  Data[At + 1] := T.Minute;
+  Data[At + 2] := T.Second;
+  Data[At + 3] := T.Microsecond shr 16;
+  Data[At + 4] := (T.Microsecond shr 8) and $FF;
+  Data[At + 5] := T.Microsecond and $FF;
+end;
+
+function Hash(const D: TTimedelta): Int64;
+begin
+  Result := PyHash.HashTuple([PyHash.HashInt(D.Days),
+    PyHash.HashInt(D.Seconds), PyHash.HashInt(D.Microseconds)]);
+end;
+
+function Hash(const D: TDateRec): Int64;
+var
+  Data: TByteArray;
+begin
+  Data := nil;
+  SetLength(Data, 4);
+  PutDate(Data, D);
+  Result := PyHash.HashBytes(Data);
+end;
+
+{ the clock as a time since the start of day 0 }
+function SinceMidnight(Days: Integer; const T: TTimeRec): TTimedelta;
+begin
+  Result := DateTimeX.TimedeltaMake(Days,
+    (T.Hour * 60 + T.Minute) * 60 + T.Second, T.Microsecond);
+end;
+
+function Hash(const DT: TDateTimeTz): Int64;
+var
+  First: TDateTimeTz;
+  Offset: TTimedelta;
+  Data: TByteArray;
+begin
+  { equal times must have equal hashes, so the fold does not count }
+  First := DT;
+  First.Fold := 0;
+  if UtcOffset(First, Offset) then
+    Exit(DateTimeTz.Hash(DateTimeX.TimedeltaSub(
+      SinceMidnight(DateTimeX.DateOrdinal(DT.Date), DT.Time), Offset)));
+  Data := nil;
+  SetLength(Data, 10);
+  PutDate(Data, DT.Date);
+  PutTime(Data, 4, DT.Time);
+  Result := PyHash.HashBytes(Data);
+end;
+
+function Hash(const T: TTimeTz): Int64;
+var
+  First: TTimeTz;
+  Offset: TTimedelta;
+  Data: TByteArray;
+begin
+  First := T;
+  First.Fold := 0;
+  if UtcOffset(First, Offset) then
+    Exit(DateTimeTz.Hash(DateTimeX.TimedeltaSub(
+      SinceMidnight(0, T.Time), Offset)));
+  Data := nil;
+  SetLength(Data, 6);
+  PutTime(Data, 0, T.Time);
+  Result := PyHash.HashBytes(Data);
 end;
 
 initialization
