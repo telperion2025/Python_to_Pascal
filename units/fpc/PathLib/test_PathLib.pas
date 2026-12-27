@@ -791,8 +791,9 @@ begin
   { it leads nowhere yet }
   Check(PathIsSymlink(Link) and not PathExists(Link), 'a link to nothing');
   CheckStr('target.txt', PathStr(PathReadLink(Link)), 'readlink');
+  { through Full, as Windows leaves a short name in front of such a link }
   CheckStr(PathStr(PathJoin(Full, 'target.txt')),
-    PathStr(PathResolve(Link)), 'resolve a link to nothing');
+    PathStr(PathResolve(PathJoin(Full, 'link'))), 'resolve a link to nothing');
   PathWriteText(Target, 'text');
   Check(PathIsFile(Link) and PathSameFile(Link, Target), 'the link is good');
   CheckInt64(4, PathStatSize(Link), 'the size behind it');

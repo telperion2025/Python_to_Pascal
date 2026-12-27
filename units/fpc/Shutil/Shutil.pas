@@ -1097,13 +1097,25 @@ begin
   {$ENDIF}
 end;
 
+{$IFDEF WINDOWS}
+function RmIsLink(const P: string): Boolean; forward;
+{$ENDIF}
+
 procedure OsUnlink(const P: string);
 begin
   {$IFDEF UNIX}
   if fpUnlink(P) <> 0 then
     raise OsErr(fpgeterrno, P);
   {$ELSE}
-  if not SH_DeleteFileW(PWideChar(UnicodeString(P))) then
+  { Py_DeleteFileW: a link to a directory goes like a directory }
+  if RmIsLink(P) and
+    ((GetFileAttributesW(PWideChar(UnicodeString(P))) and
+    FILE_ATTRIBUTE_DIRECTORY) <> 0) then
+  begin
+    if not SH_RemoveDirectoryW(PWideChar(UnicodeString(P))) then
+      raise WinErr(GetLastError, P);
+  end
+  else if not SH_DeleteFileW(PWideChar(UnicodeString(P))) then
     raise WinErr(GetLastError, P);
   {$ENDIF}
 end;
