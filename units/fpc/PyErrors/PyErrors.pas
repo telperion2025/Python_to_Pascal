@@ -241,6 +241,11 @@ function PyWindowsError(Code: Integer; const FilenameRepr: string = '';
 { the last BaseUnix / Win32 error as an exception }
 function PyLastOSError(const FilenameRepr: string = ''): EPyOSError;
 
+{ a copy of an exception, to raise it a second time (Free Pascal frees an
+  exception after its handler): of the whole object, or only of its message
+  when its class has a destructor }
+function CopyException(E: Exception): Exception;
+
 implementation
 
 {$IFDEF WINDOWS}
@@ -769,6 +774,84 @@ end;
 function EPyTimeoutError.PyName: string;
 begin
   Result := 'TimeoutError';
+end;
+
+{$IFDEF VER3_2}
+{ The class of an exception may have strings and other counted fields. A copy
+  of the bytes needs the counts put right, for each class up to TObject. The
+  tables are those of the run-time library (rtl/inc/rttidecl.inc). }
+type
+  TInitHeader =
+    {$IFNDEF FPC_REQUIRES_PROPER_ALIGNMENT} packed {$ENDIF} record
+    Terminator: Pointer;
+    Size: LongInt;
+    OpTable, RecordOp: Pointer;
+    Count: LongInt;
+  end;
+  PInitHeader = ^TInitHeader;
+  TInitElement =
+    {$IFNDEF FPC_REQUIRES_PROPER_ALIGNMENT} packed {$ENDIF} record
+    TypeInfo: PPointer;
+    Offset: SizeInt;
+  end;
+  PInitElement = ^TInitElement;
+
+procedure AddRefTo(Data, TypeInfo: Pointer); external name 'FPC_ADDREF';
+
+procedure CountFields(E: TObject);
+var
+  Vmt: PVmt;
+  Table: Pointer;
+  Item: PInitElement;
+  I: Integer;
+begin
+  { the class itself first, then each class above it }
+  Vmt := PVmt(E.ClassType);
+  while Vmt <> nil do
+  begin
+    { the class has no table when it adds no counted fields }
+    Table := Vmt^.vInitTable;
+    if Table <> nil then
+    begin
+      { the table follows a kind byte and the class name, which starts with
+        its length }
+      Table := Table + 2 + PByte(Table)[1];
+      {$IFDEF FPC_REQUIRES_PROPER_ALIGNMENT}
+      Table := Align(Table, 8);
+      {$ENDIF}
+      Item := PInitElement(Table + SizeOf(TInitHeader));
+      for I := 1 to PInitHeader(Table)^.Count do
+      begin
+        { one more user for each string, array or interface that was copied }
+        AddRefTo(Pointer(E) + Item^.Offset, Item^.TypeInfo^);
+        Inc(Item);
+      end;
+    end;
+    Vmt := Vmt^.vParent;
+  end;
+end;
+{$ENDIF}
+
+function CopyException(E: Exception): Exception;
+{$IFDEF VER3_2}
+var
+  Made: TObject;
+{$ENDIF}
+begin
+  {$IFDEF VER3_2}
+  { only a class without a destructor of its own can be copied byte by byte;
+    another could free the same thing twice }
+  if PVmt(E.ClassType)^.vDestroy = PVmt(Exception)^.vDestroy then
+  begin
+    Made := E.ClassType.NewInstance;
+    Move(Pointer(E)^, Pointer(Made)^, E.InstanceSize);
+    CountFields(Made);
+    Result := Exception(Made);
+    Exit;
+  end;
+  {$ENDIF}
+  { another class: a new exception with the same message }
+  Result := ExceptClass(E.ClassType).Create(E.Message);
 end;
 
 end.

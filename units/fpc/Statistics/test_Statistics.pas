@@ -8,10 +8,16 @@ program test_Statistics;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Math, RandomX, Statistics;
+  SysUtils, Math, MathX, RandomX, PyTypes, Json, Fractions, Statistics;
+
+{$I statistics_goldens.inc}
+
+type
+  TCaseParts = array[0..4] of string;
 
 var
   PassCount, FailCount: Integer;
+  Dots: TFormatSettings;
 
 procedure Check(Cond: Boolean; const What: string);
 begin
@@ -50,6 +56,215 @@ begin
     = 1.0, 'cdf far above');
   Check(Statistics.NormalDistCdf(Statistics.NormalDist(0, 1e-5), -1e308)
     = 0.0, 'cdf far below');
+end;
+
+{ the parts of a golden line: name|argument|x|y|result }
+procedure SplitCase(const Line: string; out Parts: TCaseParts);
+var
+  I, P: Integer;
+  Rest: string;
+begin
+  Rest := Line;
+  for I := 0 to 3 do
+  begin
+    P := Pos('|', Rest);
+    Parts[I] := Copy(Rest, 1, P - 1);
+    Delete(Rest, 1, P);
+  end;
+  Parts[4] := Rest;
+end;
+
+{ equal, or for results of exp, log, pow and erf equal up to a relative
+  distance of 1e-12: their last digits depend on the C library }
+function SameResult(const Name, Expected, Got: string): Boolean;
+var
+  A, B: TStringArray;
+  I: Integer;
+  X, Y: Double;
+begin
+  if Expected = Got then
+    Exit(True);
+  Result := False;
+  if Pos(' ' + Name + ' ', ' geometric nd_pdf nd_cdf nd_overlap ' +
+      'nd_quantiles ') = 0 then
+    Exit;
+  A := Expected.Split([' ']);
+  B := Got.Split([' ']);
+  if Length(A) <> Length(B) then
+    Exit;
+  for I := 0 to High(A) do
+    if A[I] <> B[I] then
+    begin
+      if not (TryStrToFloat(A[I], X, Dots) and
+          TryStrToFloat(B[I], Y, Dots)) then
+        Exit;
+      if Abs(X - Y) > 1e-12 * Abs(X) + 1e-15 then
+        Exit;
+    end;
+  Result := True;
+end;
+
+{ numbers such as f:0.5 f:inf }
+function ParseNumbers(const Text: string): PyTypes.TDoubleArray;
+var
+  Words: TStringArray;
+  I: Integer;
+  W: string;
+begin
+  Result := nil;
+  if Text = '' then
+    Exit;
+  Words := Text.Split([' ']);
+  SetLength(Result, Length(Words));
+  for I := 0 to High(Words) do
+  begin
+    W := Copy(Words[I], 3, MaxInt);
+    case W of
+      'inf': Result[I] := MathX.Inf;
+      '-inf': Result[I] := -MathX.Inf;
+      'nan': Result[I] := MathX.NaN;
+    else
+      Result[I] := Json.PythonFloatParse(W);
+    end;
+  end;
+end;
+
+function JoinFloats(const Values: array of Double): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(Values) do
+    Result := Result + ' ' + Json.PythonFloatRepr(Values[I]);
+  Delete(Result, 1, 1);
+end;
+
+function JoinDist(const D: TNormalDist): string;
+begin
+  Result := JoinFloats([D.Mu, D.Sigma]);
+end;
+
+function JoinLine(const R: TLinearRegression): string;
+begin
+  Result := JoinFloats([R.Slope, R.Intercept]);
+end;
+
+function RunDist(const Name: string; const P, Q: TNormalDist;
+  C: Double): string;
+var
+  Cuts: PyTypes.TDoubleArray;
+begin
+  case Name of
+    'nd_repr': Result := Statistics.NormalDistRepr(P);
+    'nd_hash': Result := IntToStr(Statistics.NormalDistHash(P));
+    'nd_add': Result := JoinDist(Statistics.NormalDistAdd(P, Q));
+    'nd_sub': Result := JoinDist(Statistics.NormalDistSub(P, Q));
+    'nd_addc': Result := JoinDist(Statistics.NormalDistAddConst(P, C));
+    'nd_rsubc': Result := JoinDist(Statistics.NormalDistRSubConst(C, P));
+    'nd_mul': Result := JoinDist(Statistics.NormalDistMul(P, C));
+    'nd_div': Result := JoinDist(Statistics.NormalDistDiv(P, C));
+    'nd_neg': Result := JoinDist(Statistics.NormalDistNeg(P));
+    'nd_eq': Result := IntToStr(Ord(Statistics.NormalDistEqual(P, Q)));
+    'nd_pdf': Result := JoinFloats([Statistics.NormalDistPdf(P, C)]);
+    'nd_cdf': Result := JoinFloats([Statistics.NormalDistCdf(P, C)]);
+    'nd_z': Result := JoinFloats([Statistics.NormalDistZscore(P, C)]);
+    'nd_overlap': Result := JoinFloats([Statistics.NormalDistOverlap(P, Q)]);
+  else
+    Statistics.NormalDistQuantiles(P, Cuts, 5);
+    Result := JoinFloats(Cuts);
+  end;
+end;
+
+{ functions with more than one list, or a list as the result }
+function RunOther(const Name, Arg: string;
+  const X, Y: PyTypes.TDoubleArray): string;
+var
+  R: PyTypes.TDoubleArray;
+begin
+  case Name of
+    'multimode': Statistics.Multimode(X, R);
+    'exclusive': Statistics.Quantiles(X, R, StrToInt(Arg));
+    'inclusive': Statistics.Quantiles(X, R, StrToInt(Arg), qmInclusive);
+    'from_samples': Exit(JoinDist(Statistics.NormalDistFromSamples(X)));
+    'regression': Exit(JoinLine(Statistics.LinearRegression(X, Y)));
+    'proportional':
+      Exit(JoinLine(Statistics.LinearRegression(X, Y, True)));
+  else
+    Exit(RunDist(Name, Statistics.NormalDist(X[0], X[1]),
+      Statistics.NormalDist(Y[0], Y[1]), Y[0]));
+  end;
+  Result := JoinFloats(R);
+end;
+
+function RunCase(const Name, Arg: string;
+  const X, Y: PyTypes.TDoubleArray): string;
+var
+  R: Double;
+begin
+  case Name of
+    'mean': R := Statistics.Mean(X);
+    'fmean': R := Statistics.FMean(X);
+    'fmean_w': R := Statistics.FMeanWeighted(X, Y);
+    'geometric': R := Statistics.GeometricMean(X);
+    'harmonic': R := Statistics.HarmonicMean(X);
+    'harmonic_w': R := Statistics.HarmonicMeanWeighted(X, Y);
+    'median': R := Statistics.Median(X);
+    'median_low': R := Statistics.MedianLow(X);
+    'median_high': R := Statistics.MedianHigh(X);
+    'grouped': R := Statistics.MedianGrouped(X, 2.0);
+    'mode': R := Statistics.Mode(X);
+    'variance': R := Statistics.Variance(X);
+    'variance_c': R := Statistics.VarianceWithXbar(X, Y[0]);
+    'pvariance': R := Statistics.Pvariance(X);
+    'pvariance_c': R := Statistics.PvarianceWithMu(X, Y[0]);
+    'stdev': R := Statistics.Stdev(X);
+    'stdev_c': R := Statistics.StdevWithXbar(X, Y[0]);
+    'pstdev': R := Statistics.Pstdev(X);
+    'pstdev_c': R := Statistics.PstdevWithMu(X, Y[0]);
+    'covariance': R := Statistics.Covariance(X, Y);
+    'correlation': R := Statistics.Correlation(X, Y);
+    'ranked': R := Statistics.Correlation(X, Y, cmRanked);
+  else
+    Exit(RunOther(Name, Arg, X, Y));
+  end;
+  Result := JoinFloats([R]);
+end;
+
+procedure TestGoldens;
+var
+  I: Integer;
+  P: TCaseParts;
+  Got: string;
+begin
+  for I := 0 to High(Goldens) do
+  begin
+    SplitCase(Goldens[I], P);
+    try
+      Got := RunCase(P[0], P[1], ParseNumbers(P[2]), ParseNumbers(P[3]));
+    except
+      on E: EStatisticsError do
+        Got := 'Error: ' + E.Message;
+      { a result that no float can hold }
+      on E: EFractionError do
+        Got := 'OverflowError';
+      on E: EMathError do
+        { a ValueError of math.fsum }
+        if E.Message = '-inf + inf in fsum' then
+          Got := 'Error: ' + E.Message
+        else
+          Got := 'OverflowError';
+    end;
+    { Python returns the int 0 when a value is zero }
+    if (Copy(P[0], 1, 8) = 'harmonic') and (P[4] = '0') then
+      P[4] := '0.0';
+    { ZeroDivisionError; float division by zero }
+    if (P[4] = 'ArithmeticError') and
+        (Got = 'Error: division by zero') then
+      Got := P[4];
+    Check(SameResult(P[0], P[4], Got), P[0] + ' ' + P[1] + ' ' +
+      Copy(P[2], 1, 200) + ' / ' + Copy(P[3], 1, 200) + ': expected ' +
+      P[4] + ', got ' + Got);
+  end;
 end;
 
 var
@@ -431,16 +646,9 @@ begin
     on E: EStatisticsError do
       Check(True, 'harmonic_mean negative weight raises');
   end;
-  { Documented deviation: CPython's lazy _fail_neg returns 0 for [0, -1]
-    (ZeroDivisionError caught before the negative is seen); the Pascal
-    core checks negatives up front and raises. See unit header. }
-  try
-    HarmonicMean([0, -1]);
-    Check(False, 'harmonic_mean [0, -1] raises (documented deviation)');
-  except
-    on E: EStatisticsError do
-      Check(True, 'harmonic_mean [0, -1] raises (documented deviation)');
-  end;
+  { CPython's lazy _fail_neg returns 0 for [0, -1]: the ZeroDivisionError
+    comes before the negative value is seen }
+  Check(Statistics.HarmonicMean([0, -1]) = 0, 'harmonic_mean [0, -1] golden');
   try
     Pvariance(Empty);
     Check(False, 'pvariance empty raises (no exception)');
@@ -574,6 +782,9 @@ begin
   Check(Length(Modes) = 0, 'multimode empty');
   CheckNear(0.0, HarmonicMean([0]), 'harmonic_mean zero returns 0');
 
+  Dots := DefaultFormatSettings;
+  Dots.DecimalSeparator := '.';
+  TestGoldens;
   TestLaterFixes;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
