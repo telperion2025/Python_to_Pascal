@@ -286,6 +286,7 @@ begin
   TestHost(OsxSupport.OsxReadOutputHook, OsxSupport.OsxSystemHook);
   Sysconfig.ScOsName := 'posix';
   Sysconfig.SysPlatform := 'linux';
+  Sysconfig.SysHasAbiflags := True;
   Sysconfig.ScEnvironHook := @HookEnv;
   Sysconfig.ScIsFileHook := @HookIsFile;
   Sysconfig.ScBuildVarsHook := @HookBuildVars;
