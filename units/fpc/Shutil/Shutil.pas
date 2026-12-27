@@ -12,7 +12,8 @@ unit Shutil;
   register_/unregister_archive_format, unpack_archive,
   _unpack_tarfile, _unpack_zipfile, get_unpack_formats,
   register_/unregister_unpack_format), chown with _get_uid/_get_gid,
-  get_terminal_size, which and disk_usage. The os calls shutil makes
+  get_terminal_size, which and disk_usage; the audit events of all
+  these (unit PyAudit). The os calls shutil makes
   are done here with the same syscalls (open(2) with CPython's flags,
   utimensat for nanosecond times, ...) so errno and the file names in
   each OSError match CPython's.
@@ -277,7 +278,7 @@ function ShutilErrorItemsRepr(const Items: TShutilErrorItems): string;
 implementation
 
 uses
-  StrUtils, Math, OsPath, FnMatch, TarFileX, ZipFileX, Bz2X
+  StrUtils, Math, PyAudit, OsPath, FnMatch, TarFileX, ZipFileX, Bz2X
   {$IFDEF UNIX}, BaseUnix, Unix, TermIO{$ENDIF}
   {$IFDEF LINUX}, PyErrors, OsPosix{$ENDIF}
   {$IFDEF WINDOWS}, Windows{$ENDIF};
@@ -1464,6 +1465,7 @@ var
   Err, I: Integer;
   Fn: string;
 begin
+  PyAudit.AuditEvent('shutil.copyfile', [Src, Dst]);
   { copying a file onto itself would empty it }
   if SameFile(Src, Dst) then
     raise ESameFileError.Create(SrcRepr + ' and ' +
@@ -1494,6 +1496,7 @@ procedure CopyMode(const Src, Dst: string; FollowSymlinks: Boolean = True);
 var
   St: TOsStat;
 begin
+  PyAudit.AuditEvent('shutil.copymode', [Src, Dst]);
   { both are links: work on the links themselves }
   if (not FollowSymlinks) and PathIsLink(Src) and PathIsLink(Dst) then
   begin
@@ -1548,6 +1551,7 @@ var
   Follow: Boolean;
   St: TOsStat;
 begin
+  PyAudit.AuditEvent('shutil.copystat', [Src, Dst]);
   { follow unless both are links }
   Follow := FollowSymlinks or not (PathIsLink(Src) and PathIsLink(Dst));
   OsStat(Src, Follow, St);
@@ -1816,6 +1820,7 @@ function DoCopyTree(const Src, Dst: string; Symlinks: Boolean;
 var
   Entries: TOsDirEntries;
 begin
+  PyAudit.AuditEvent('shutil.copytree', [Src, Dst]);
   { read the list before anything is changed }
   Entries := OsScandir(Src);
   Result := CopyTreeEntries(Entries, Src, Dst, Symlinks, Ignore,
@@ -2089,6 +2094,7 @@ var
   It: TRmItem;
   {$ENDIF}
 begin
+  PyAudit.AuditEvent('shutil.rmtree', [Path, nil]);
   Ctx.IgnoreErrors := IgnoreErrors;
   Ctx.OnExc := OnExc;
   {$IFDEF UNIX}
@@ -2177,6 +2183,7 @@ function Move(const Src, Dst: string;
 var
   RealDst, LinkTo: string;
 begin
+  PyAudit.AuditEvent('shutil.move', [Src, Dst]);
   if not Assigned(CopyFunction) then
     CopyFunction := @Copy2;
   RealDst := Dst;
@@ -2680,6 +2687,11 @@ var
   St: TOsStat;
   HasSave: Boolean;
 begin
+  if PyAudit.Auditing then
+    PyAudit.AuditEvent('shutil.make_archive', PyAudit.TAuditArgs.Create(
+      PyAudit.AuditText(BaseName), PyAudit.AuditText(Format),
+      PyAudit.AuditText(RootDir, HasRootDir),
+      PyAudit.AuditText(BaseDir, HasBaseDir)));
   I := ArchiveIndex(Format);
   if I < 0 then
     raise EShutilValueError.Create('unknown archive format ''' + Format +
@@ -2940,6 +2952,11 @@ var
   ED, Fmt: string;
   I, J, K: Integer;
 begin
+  if PyAudit.Auditing then
+    PyAudit.AuditEvent('shutil.unpack_archive', PyAudit.TAuditArgs.Create(
+      PyAudit.AuditText(Filename),
+      PyAudit.AuditText(ExtractDir, HasExtractDir),
+      PyAudit.AuditText(Format, Format <> '')));
   { by default into the current directory }
   if HasExtractDir then ED := ExtractDir else ED := OsGetcwd;
   if Format <> '' then
@@ -3002,7 +3019,19 @@ end;
 procedure Chown(const Path: string; const User, Group: TShutilOwner);
 var
   U, G: Int64;
+  { an owner as an argument of the audit event }
+  function OwnerArg(constref Owner: TShutilOwner): TVarRec;
+  begin
+    if Owner.Kind = okId then
+      Result := PyAudit.AuditInt(Owner.Id)
+    else
+      Result := PyAudit.AuditText(Owner.Name, Owner.Kind <> okNone);
+  end;
+
 begin
+  if PyAudit.Auditing then
+    PyAudit.AuditEvent('shutil.chown', PyAudit.TAuditArgs.Create(
+      PyAudit.AuditText(Path), OwnerArg(User), OwnerArg(Group)));
   if (User.Kind = okNone) and (Group.Kind = okNone) then
     raise EShutilValueError.Create('user and/or group must be set');
   case User.Kind of

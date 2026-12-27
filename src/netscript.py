@@ -11,6 +11,12 @@ below are common to all of them; the others belong to a client.
                               script has '(Unix)' and Windows skips it
     end                       close the client; the answer is what the
                               server received
+    audit|PREFIX              records the audit events whose names begin so
+    audited                   ends that; the answer is the events. Bytes are
+                              shown as text, the client as 'self', and the
+                              port of the server as <port>.
+    veto|EVENT                refuses the event with a ValueError, until
+                              audit or audited
 
 Operations of the server, one a line:
 
@@ -266,6 +272,52 @@ class Server(threading.Thread):
                 os.unlink(self.path)
 
 
+class Audit:
+    """records the audit events of the main thread"""
+    prefix = veto = None
+    log = []
+    hooked = False
+
+    @classmethod
+    def hook(cls, event, args):
+        if cls.prefix is None or not event.startswith(cls.prefix) or \
+                threading.current_thread() is not threading.main_thread():
+            return
+        prefix, cls.prefix = cls.prefix, None
+        try:
+            cls.log.append(event + cls.text(args))
+        finally:
+            cls.prefix = prefix
+        if event == cls.veto:
+            raise ValueError('veto')
+
+    @staticmethod
+    def text(args):
+        out = []
+        for a in args:
+            if isinstance(a, bytes):
+                out.append(repr(a)[1:])
+            elif a is None or isinstance(a, (str, int, float)):
+                out.append(repr(a))
+            elif isinstance(a, (list, tuple, dict)):
+                out.append(repr(repr(a)))
+            else:
+                out.append('self')
+        return '(' + ', '.join(out) + (',)' if len(out) == 1 else ')')
+
+    @classmethod
+    def start(cls, prefix):
+        if not cls.hooked:
+            sys.addaudithook(cls.hook)
+            cls.hooked = True
+        cls.log, cls.veto, cls.prefix = [], None, prefix
+
+    @classmethod
+    def stop(cls, port):
+        cls.prefix = cls.veto = None
+        return '\n'.join(cls.log).replace(str(port), '<port>')
+
+
 class Runner:
     """runs the steps; a subclass has a method do_VERB for each of its
     verbs, close() to drop the client, and error() for its exceptions"""
@@ -307,6 +359,14 @@ class Runner:
             return ''
         if verb == 'end':
             return self.end()
+        if verb == 'audit':
+            Audit.start(rest)
+            return ''
+        if verb == 'audited':
+            return Audit.stop(self.server.port)
+        if verb == 'veto':
+            Audit.veto = rest
+            return ''
         args = [unescape(a).decode('utf-8', 'surrogateescape')
                 for a in rest.split('|')] if rest else []
         out = io.StringIO()
@@ -320,6 +380,8 @@ class Runner:
                         e.__traceback__.tb_next is None:
                     raise
                 r = self.error(e)
+        # the line of _ssl.c differs between the releases of 3.12
+        r = re.sub(r'\(_ssl\.c:\d+\)', '(_ssl.c:1000)', r)
         return out.getvalue() + r
 
 

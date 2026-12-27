@@ -33,7 +33,10 @@ unit CookieJar;
     nearest Int64.
   - The functions of the module that may return None are Boolean, with the
     result in an out parameter.
-  - The debug variable, which logs each decision, is left out.
+  - The debug variable, which logs each decision, is CookieDebugHook. Give
+    it a procedure that hands the lines to a logger, or prints them.
+    The headers are shown as they are, where Python makes encoded words of
+    those that are not ASCII.
   - The warning for an unexpected error ('http.cookiejar bug!') has the name
     and text of the error where Python has a traceback.
   - time.time() is CookieTimeHook, if that is set. }
@@ -89,6 +92,19 @@ type
   end;
   TCookieAttrs = array of TCookieAttr;
   TCookieAttrLists = array of TCookieAttrs;
+
+  { the attributes that the standards name; saNone is any other }
+  TCookieStandard = (saNone, saVersion, saExpires, saMaxAge, saDomain, saPath,
+    saPort, saComment, saCommentUrl, saDiscard, saSecure);
+
+  { what _normalized_cookie_tuples makes of the attributes of a cookie }
+  TCookieTuple = record
+    { the name and the value of the cookie }
+    Pair: TCookieAttr;
+    Standard: array[TCookieStandard] of TCookieAttr;
+    Present: array[TCookieStandard] of Boolean;
+    Rest: TCookieAttrs;
+  end;
 
   { Cookie }
   TCookie = class
@@ -189,6 +205,7 @@ type
     { set_allowed_domains(None) }
     procedure AllowAllDomains;
     function IsNotAllowed(const Domain: string): Boolean;
+    function IsRefused(const Domain: string): Boolean;
 
     function SetOk(Cookie: TCookie; Req: TUrlRequest): Boolean; override;
     function SetOkVersion(Cookie: TCookie; Req: TUrlRequest): Boolean;
@@ -242,7 +259,9 @@ type
     procedure StartRequest;
     function IndexOfDomain(const Domain: string): Integer;
     function IndexOfPath(D: Integer; const Path: string): Integer;
-    function CookieFromAttrs(const Attrs: TCookieAttrs; Req: TUrlRequest):
+    function NormalizedTuple(const Attrs: TCookieAttrs;
+      out T: TCookieTuple): Boolean;
+    function CookieFromTuple(const T: TCookieTuple; Req: TUrlRequest):
       TCookie;
     function CookiesFromAttrLists(const Lists: TCookieAttrLists;
       Req: TUrlRequest): TCookieArray;
@@ -341,11 +360,14 @@ type
     function Dump(IgnoreDiscard, IgnoreExpires: Boolean): string; override;
   end;
 
+  TCookieDebugProc = procedure(const Line: string);
   TCookieTimeFunc = function: Double;
 
 var
   { if set, the time instead of time.time() }
   CookieTimeHook: TCookieTimeFunc = nil;
+  { http.cookiejar.debug: gets a line for each decision, if it is set }
+  CookieDebugHook: TCookieDebugProc = nil;
 
 { None as a text }
 function NoText: TCookieText;
@@ -1266,6 +1288,13 @@ begin
     Result := '/' + Result;
 end;
 
+{ _debug: one decision, for the program that wants to know }
+procedure Debug(const Text: string; const Args: array of const);
+begin
+  if CookieDebugHook <> nil then
+    CookieDebugHook(SysUtils.Format(Text, Args));
+end;
+
 function RequestPort(Req: TUrlRequest; out Port: string): Boolean;
 var
   I: Integer;
@@ -1280,7 +1309,10 @@ begin
   Result := TryInt(Port, V);
   { a port that is no number counts as missing }
   if not Result then
+  begin
+    Debug('nonnumeric port: ''%s''', [Port]);
     Port := '';
+  end;
 end;
 
 function EscapePath(const Path: string): string;
@@ -1566,10 +1598,25 @@ end;
 function TDefaultCookiePolicy.SetOk(Cookie: TCookie; Req: TUrlRequest):
   Boolean;
 begin
+  Debug(' - checking cookie %s=%s', [Cookie.Name, Cookie.Value.ToStr]);
   { stops at the first check that fails }
   Result := SetOkVersion(Cookie, Req) and SetOkVerifiability(Cookie, Req) and
     SetOkName(Cookie, Req) and SetOkPath(Cookie, Req) and
     SetOkDomain(Cookie, Req) and SetOkPort(Cookie, Req);
+end;
+
+{ is Domain on the wrong side of a list of the user? }
+function TDefaultCookiePolicy.IsRefused(const Domain: string): Boolean;
+begin
+  Result := IsBlocked(Domain);
+  if Result then
+    Debug('   domain %s is in user block-list', [Domain])
+  else
+  begin
+    Result := IsNotAllowed(Domain);
+    if Result then
+      Debug('   domain %s is not in user allow-list', [Domain]);
+  end;
 end;
 
 function TDefaultCookiePolicy.SetOkVersion(Cookie: TCookie;
@@ -1577,22 +1624,19 @@ function TDefaultCookiePolicy.SetOkVersion(Cookie: TCookie;
 begin
   { The parser gives a Netscape cookie a version of 0. One without a version
     is an invalid RFC 2965 cookie. }
-  if Cookie.Version = NoNumber then
-    Result := False
+  Result := Cookie.Version <> NoNumber;
+  if Result then
+    Result := ReturnOkVersion(Cookie, Req)
   else
-    Result := ReturnOkVersion(Cookie, Req);
+    Debug('   Set-Cookie2 without version attribute (%s=%s)', [Cookie.Name,
+      Cookie.Value.ToStr]);
 end;
 
 function TDefaultCookiePolicy.SetOkVerifiability(Cookie: TCookie;
   Req: TUrlRequest): Boolean;
 begin
-  Result := True;
-  { an image from another site, for example }
-  if Req.Unverifiable and IsThirdParty(Req) then
-    if Cookie.Version > 0 then
-      Result := not StrictRfc2965Unverifiable
-    else if Cookie.Version = 0 then
-      Result := not StrictNsUnverifiable;
+  { the same rule for both ways }
+  Result := ReturnOkVerifiability(Cookie, Req);
 end;
 
 function TDefaultCookiePolicy.SetOkName(Cookie: TCookie; Req: TUrlRequest):
@@ -1602,6 +1646,8 @@ begin
     and V1 }
   Result := (Cookie.Version <> 0) or not StrictNsSetInitialDollar or
     not StartsWith('$', Cookie.Name);
+  if not Result then
+    Debug('   illegal name (starts with ''$''): ''%s''', [Cookie.Name]);
 end;
 
 function TDefaultCookiePolicy.SetOkPath(Cookie: TCookie; Req: TUrlRequest):
@@ -1612,6 +1658,9 @@ begin
     not ((Cookie.Version > 0) or
       ((Cookie.Version = 0) and StrictNsSetPath)) or
     PathReturnOk(Cookie.Path, Req);
+  if not Result then
+    Debug('   path attribute %s is not a prefix of request path %s',
+      [Cookie.Path, RequestPath(Req)]);
 end;
 
 { may Domain not be set because it is one like .co.uk? }
@@ -1642,7 +1691,7 @@ var
 begin
   Domain := Cookie.Domain;
   { the lists of the user come before all else }
-  if IsBlocked(Domain) or IsNotAllowed(Domain) then
+  if IsRefused(Domain) then
     Exit(False);
   { the domain is then the host itself, which is always fine }
   if not Cookie.DomainSpecified then
@@ -1650,25 +1699,39 @@ begin
   Result := False;
   EffRequestHost(Req, ReqHost, Erhn);
   if StrictDomain and IsCountrySecondLevel(Domain) then
+  begin
+    Debug('   country-code second level domain %s', [Domain]);
     Exit;
+  end;
   Undotted := Domain;
   { without the dot in front }
   if StartsWith('.', Domain) then
     Delete(Undotted, 1, 1);
   if (Pos('.', Undotted) = 0) and not EndsWith('.local', Erhn) then
-    { a domain that is not local without a dot in it }
+  { a domain that is not local without a dot in it }
+  begin
+    Debug('   non-local domain %s contains no embedded dot', [Domain]);
     Exit;
+  end;
   { the host must lie in the domain }
   if (Cookie.Version = 0) and
     not (EndsWith(Domain, Erhn) or
       EndsWith(Undotted + '.local', Erhn)) and
     not StartsWith('.', Erhn) and not EndsWith(Domain, '.' + Erhn) then
+  begin
+    Debug('   effective request-host %s (even with added initial dot) ' +
+      'does not end with %s', [Erhn, Domain]);
     Exit;
+  end;
   { RFC 2965 has the stricter rule }
   if ((Cookie.Version > 0) or
     (StrictNsDomain and DomainRFC2965Match <> 0)) and
     not DomainMatch(Erhn, Domain) then
+  begin
+    Debug('   effective request-host %s does not domain-match %s', [Erhn,
+      Domain]);
     Exit;
+  end;
   { a.b.example.com may not set a cookie for .example.com }
   if (Cookie.Version > 0) or (StrictNsDomain and DomainStrictNoDots <> 0)
   then
@@ -1679,8 +1742,12 @@ begin
       Prefix := '';
     { an IP address has dots of its own }
     if (Pos('.', Prefix) > 0) and not EndsInNumber(ReqHost) then
-      { the part of the host before the domain has a dot }
+    { the part of the host before the domain has a dot }
+    begin
+      Debug('   host prefix %s for domain %s contains a dot', [Prefix,
+        Domain]);
       Exit;
+    end;
   end;
   Result := True;
 end;
@@ -1703,16 +1770,21 @@ begin
   begin
     { a list with something else than numbers is refused }
     if not TryInt(P, V) then
+    begin
+      Debug('   bad port %s (not numeric)', [P]);
       Exit;
+    end;
     { compared as text, as in Python }
     if P = ReqPort then
       Exit(True);
   end;
+  Debug('   request port (%s) not found in %s', [ReqPort, Cookie.Port.Text]);
 end;
 
 function TDefaultCookiePolicy.ReturnOk(Cookie: TCookie; Req: TUrlRequest):
   Boolean;
 begin
+  Debug(' - checking cookie %s=%s', [Cookie.Name, Cookie.Value.ToStr]);
   { PathReturnOk has checked the path, and DomainReturnOk the domains that
     are blocked }
   Result := ReturnOkVersion(Cookie, Req) and
@@ -1729,6 +1801,12 @@ begin
     Result := Rfc2965
   else
     Result := (Cookie.Version <> 0) or Netscape;
+  if Result then
+    Exit;
+  if Cookie.Version > 0 then
+    Debug('   RFC 2965 cookies are switched off', [])
+  else
+    Debug('   Netscape cookies are switched off', []);
 end;
 
 function TDefaultCookiePolicy.ReturnOkVerifiability(Cookie: TCookie;
@@ -1737,10 +1815,18 @@ begin
   Result := True;
   { an image from another site, for example }
   if Req.Unverifiable and IsThirdParty(Req) then
-    if Cookie.Version > 0 then
-      Result := not StrictRfc2965Unverifiable
-    else if Cookie.Version = 0 then
-      Result := not StrictNsUnverifiable;
+    if (Cookie.Version > 0) and StrictRfc2965Unverifiable then
+    begin
+      Debug('   third-party RFC 2965 cookie during unverifiable ' +
+        'transaction', []);
+      Result := False;
+    end
+    else if (Cookie.Version = 0) and StrictNsUnverifiable then
+    begin
+      Debug('   third-party Netscape cookie during unverifiable ' +
+        'transaction', []);
+      Result := False;
+    end;
 end;
 
 function TDefaultCookiePolicy.ReturnOkSecure(Cookie: TCookie;
@@ -1752,6 +1838,8 @@ begin
   Result := not Cookie.Secure;
   for I := 0 to High(SecureProtocols) do
     Result := Result or (SecureProtocols[I] = Req.Kind);
+  if not Result then
+    Debug('   secure cookie with non-secure request', []);
 end;
 
 function TDefaultCookiePolicy.ReturnOkExpires(Cookie: TCookie;
@@ -1759,6 +1847,8 @@ function TDefaultCookiePolicy.ReturnOkExpires(Cookie: TCookie;
 begin
   { the same time for all cookies of one request }
   Result := not Cookie.IsExpired(FNow);
+  if not Result then
+    Debug('   cookie expired', []);
 end;
 
 function TDefaultCookiePolicy.ReturnOkPort(Cookie: TCookie;
@@ -1777,6 +1867,8 @@ begin
   for P in Ports do
     if P = ReqPort then
       Exit(True);
+  Debug('   request port %s does not match cookie port %s', [ReqPort,
+    Cookie.Port.Text]);
   Result := False;
 end;
 
@@ -1796,11 +1888,22 @@ begin
   if (Cookie.Version = 0) and
     (StrictNsDomain and DomainStrictNonDomain <> 0) and
     not Cookie.DomainSpecified and (Cookie.Domain <> Erhn) then
+  begin
+    Debug('   cookie with unspecified domain does not string-compare ' +
+      'equal to request domain', []);
     Exit(False);
+  end;
   if (Cookie.Version > 0) and not DomainMatch(Erhn, Cookie.Domain) then
+  begin
+    Debug('   effective request-host name %s does not domain-match ' +
+      'RFC 2965 cookie domain %s', [Erhn, Cookie.Domain]);
     Exit(False);
+  end;
   { the host must lie in the domain }
   Result := (Cookie.Version <> 0) or EndsWith(DotDomain, '.' + Erhn);
+  if not Result then
+    Debug('   request-host %s does not match Netscape cookie domain %s',
+      [ReqHost, Cookie.Domain]);
 end;
 
 function TDefaultCookiePolicy.DomainReturnOk(const Domain: string;
@@ -1819,8 +1922,7 @@ begin
     DotDomain := '.' + Domain;
   { a quick check for a whole domain, before any cookie is looked at }
   Result := (EndsWith(DotDomain, ReqHost) or
-    EndsWith(DotDomain, Erhn)) and not IsBlocked(Domain) and
-    not IsNotAllowed(Domain);
+    EndsWith(DotDomain, Erhn)) and not IsRefused(Domain);
 end;
 
 function TDefaultCookiePolicy.PathReturnOk(const Path: string;
@@ -1828,10 +1930,13 @@ function TDefaultCookiePolicy.PathReturnOk(const Path: string;
 var
   ReqPath: string;
 begin
+  Debug('- checking cookie path=%s', [Path]);
   ReqPath := RequestPath(Req);
   { /a covers /a and /a/b but not /ab }
   Result := (ReqPath = Path) or ((Copy(ReqPath, 1, Length(Path)) = Path) and
     (EndsWith('/', Path) or (Copy(ReqPath, Length(Path) + 1, 1) = '/')));
+  if not Result then
+    Debug('  %s does not path-match %s', [ReqPath, Path]);
 end;
 
 { ---- TCookieJar ---- }
@@ -1903,12 +2008,23 @@ begin
   Result := nil;
   { domains, then paths, then cookies: refused branches are not searched }
   for D := 0 to High(FNodes) do
-    if FPolicy.DomainReturnOk(FNodes[D].Domain, Req) then
-      for P := 0 to High(FNodes[D].Paths) do
-        if FPolicy.PathReturnOk(FNodes[D].Paths[P].Path, Req) then
-          for I := 0 to High(FNodes[D].Paths[P].Items) do
-            if FPolicy.ReturnOk(FNodes[D].Paths[P].Items[I], Req) then
-              Append(Result, FNodes[D].Paths[P].Items[I]);
+  begin
+    if not FPolicy.DomainReturnOk(FNodes[D].Domain, Req) then
+      Continue;
+    Debug('Checking %s for cookies to return', [FNodes[D].Domain]);
+    for P := 0 to High(FNodes[D].Paths) do
+      if FPolicy.PathReturnOk(FNodes[D].Paths[P].Path, Req) then
+        for I := 0 to High(FNodes[D].Paths[P].Items) do
+        begin
+          if not FPolicy.ReturnOk(FNodes[D].Paths[P].Items[I], Req) then
+          begin
+            Debug('   not returning cookie', []);
+            Continue;
+          end;
+          Debug('   it''s a match', []);
+          Append(Result, FNodes[D].Paths[P].Items[I]);
+        end;
+  end;
 end;
 
 function TCookieJar.CookieAttrs(var List: TCookieArray): TStringArray;
@@ -1982,6 +2098,7 @@ var
   Attrs: TStringArray;
   Cookie: TCookie;
 begin
+  Debug('add_cookie_header', []);
   { the lock can be taken again by the same thread }
   EnterCriticalSection(FLock);
   try
@@ -2009,42 +2126,33 @@ end;
 
 { _normalized_cookie_tuples and _cookie_from_cookie_tuple: nil if the cookie
   is not valid or has ended }
-function TCookieJar.CookieFromAttrs(const Attrs: TCookieAttrs;
-  Req: TUrlRequest): TCookie;
-type
-  TStandard = (saNone, saVersion, saExpires, saMaxAge, saDomain, saPath,
-    saPort, saComment, saCommentUrl, saDiscard, saSecure);
+{ False: the cookie is ignored }
+function TCookieJar.NormalizedTuple(const Attrs: TCookieAttrs;
+  out T: TCookieTuple): Boolean;
 const
-  Names: array[TStandard] of string = ('', 'version', 'expires', 'max-age',
-    'domain', 'path', 'port', 'comment', 'commenturl', 'discard', 'secure');
+  Names: array[TCookieStandard] of string = ('', 'version', 'expires',
+    'max-age', 'domain', 'path', 'port', 'comment', 'commenturl', 'discard',
+    'secure');
 var
-  Standard: array[TStandard] of TCookieAttr;
-  Present: array[TStandard] of Boolean;
-  Rest: TCookieAttrs;
   A: TCookieAttr;
-  Kind, K: TStandard;
-  MaxAgeSet, Discard, Secure: Boolean;
-  PathSpecified, DomainSpecified, InitialDot, PortSpecified: Boolean;
+  Kind, K: TCookieStandard;
+  MaxAgeSet: Boolean;
   I, P: Integer;
-  Version, V, Expires: Int64;
-  Path, Domain, ReqHost, PortText: string;
-  Port: TCookieText;
+  V: Int64;
 begin
-  Result := nil;
-  Rest := nil;
+  Result := False;
+  T := Default(TCookieTuple);
+  T.Pair := Attrs[0];
   MaxAgeSet := False;
-  for K := Low(TStandard) to High(TStandard) do
-  { nothing seen yet }
-  begin
-    Present[K] := False;
-    Standard[K] := NoneAttr(Names[K]);
-  end;
+  for K := Low(TCookieStandard) to High(TCookieStandard) do
+    { nothing seen yet }
+    T.Standard[K] := NoneAttr(Names[K]);
   { the first pair is the cookie itself }
   for I := 1 to High(Attrs) do
   begin
     A := Attrs[I];
     Kind := saNone;
-    for K := saVersion to High(TStandard) do
+    for K := saVersion to High(TCookieStandard) do
       { attributes of the standards are found in any case }
       if Lower(A.Name) = Names[K] then
         Kind := K;
@@ -2052,23 +2160,31 @@ begin
       { present without a value }
       A := TextAttr(A.Name, 'True');
     { saNone is never marked as present, so other attributes pass }
-    if Present[Kind] then
+    if T.Present[Kind] then
       { only the first value counts }
       Continue;
     case Kind of
       saDomain:
         begin
           if A.Kind = caNone then
+          begin
+            Debug('   missing value for domain attribute', []);
             Exit;
+          end;
           { RFC 2965 section 3.3.3 }
           A.Text := Lower(A.Text);
         end;
       saExpires:
-        { Max-Age wins, whichever comes first }
-        { Max-Age comes before Expires, as in Mozilla. A bad value makes a
-          session cookie. }
-        if MaxAgeSet or (A.Kind = caNone) then
+        { Max-Age wins, whichever comes first, as in Mozilla. A bad value
+          makes a session cookie. }
+        if MaxAgeSet then
+          Continue
+        else if A.Kind = caNone then
+        begin
+          Debug('   missing or invalid value for expires attribute: ' +
+            'treating as session cookie', []);
           Continue;
+        end;
       saMaxAge:
         begin
           MaxAgeSet := True;
@@ -2078,8 +2194,12 @@ begin
             raise EPyTypeError.Create('int() argument must be a string, a ' +
               'bytes-like object or a real number, not ''NoneType''');
           if not TryInt(A.Text, V) then
-            { no number: the cookie is ignored }
+          { no number: the cookie is ignored }
+          begin
+            Debug('   missing or invalid (non-numeric) value for ' +
+              'max-age attribute', []);
             Exit;
+          end;
           { seconds since 1970. A Max-Age of 0 asks to drop the cookie. }
           Kind := saExpires;
           A.Kind := caNumber;
@@ -2089,36 +2209,53 @@ begin
     if Kind = saNone then
     begin
       { the last value of an attribute that is not in the standards counts }
-      for P := 0 to High(Rest) do
-        if Rest[P].Name = A.Name then
+      for P := 0 to High(T.Rest) do
+        if T.Rest[P].Name = A.Name then
         begin
-          Rest[P] := A;
+          T.Rest[P] := A;
           { an empty name marks it as done }
           A.Name := '';
           Break;
         end;
       if A.Name <> '' then
-        Append(Rest, A);
+        Append(T.Rest, A);
       Continue;
     end;
     { only these may stand without a value }
     if (A.Kind = caNone) and not (Kind in [saPort, saComment, saCommentUrl])
     then
+    begin
+      Debug('   missing value for %s attribute', [Names[Kind]]);
       Exit;
-    Present[Kind] := True;
-    Standard[Kind] := A;
+    end;
+    T.Present[Kind] := True;
+    T.Standard[Kind] := A;
   end;
+  Result := True;
+end;
 
+function TCookieJar.CookieFromTuple(const T: TCookieTuple;
+  Req: TUrlRequest): TCookie;
+var
+  Discard, Secure: Boolean;
+  PathSpecified, DomainSpecified, InitialDot, PortSpecified: Boolean;
+  P: Integer;
+  Version, Expires: Int64;
+  Path, Domain, ReqHost, PortText: string;
+  Port: TCookieText;
+begin
+  Result := nil;
   Version := NoNumber;
-  if Present[saVersion] and not TryInt(Standard[saVersion].Text, Version) then
+  if T.Present[saVersion] and
+    not TryInt(T.Standard[saVersion].Text, Version) then
     { invalid version, ignore cookie }
     Exit;
   { any text at all counts as yes, even "False" }
-  Secure := Standard[saSecure].Text <> '';
-  Discard := Standard[saDiscard].Text <> '';
+  Secure := T.Standard[saSecure].Text <> '';
+  Discard := T.Standard[saDiscard].Text <> '';
 
   { set the default path }
-  Path := Standard[saPath].Text;
+  Path := T.Standard[saPath].Text;
   PathSpecified := Path <> '';
   if PathSpecified then
     Path := EscapePath(Path)
@@ -2139,8 +2276,8 @@ begin
   end;
 
   { set the default domain }
-  DomainSpecified := Present[saDomain];
-  Domain := Standard[saDomain].Text;
+  DomainSpecified := T.Present[saDomain];
+  Domain := T.Standard[saDomain].Text;
   InitialDot := DomainSpecified and StartsWith('.', Domain);
   if not DomainSpecified then
     EffRequestHost(Req, ReqHost, Domain)
@@ -2152,8 +2289,8 @@ begin
   PortSpecified := False;
   { without a port attribute, the cookie can go back on any port }
   Port := NoText;
-  if Present[saPort] then
-    if Standard[saPort].Kind = caNone then
+  if T.Present[saPort] then
+    if T.Standard[saPort].Kind = caNone then
     begin
       { a port attribute without a value: only the port of the request }
       { with an invalid port of the request there is none }
@@ -2163,49 +2300,59 @@ begin
     else
     begin
       PortSpecified := True;
-      Port := Re.ReSub('\s+', '', Standard[saPort].Text);
+      Port := Re.ReSub('\s+', '', T.Standard[saPort].Text);
     end;
 
   { set the default expires and discard }
   Expires := NoNumber;
-  if not Present[saExpires] then
+  if not T.Present[saExpires] then
     Discard := True
   else
   begin
     { a header of RFC 2965 may hold a text here }
-    if Standard[saExpires].Kind <> caNumber then
+    if T.Standard[saExpires].Kind <> caNumber then
       { DOWNPORT: raise -> error code }
       raise EPyTypeError.Create('''<='' not supported between instances of ' +
         '''str'' and ''int''');
-    Expires := Standard[saExpires].Number;
+    Expires := T.Standard[saExpires].Number;
     if Expires <= FNow then
     begin
       { a time in the past asks to delete the cookie }
-      if Find(Domain, Path, Attrs[0].Name) <> nil then
-        Clear(Domain, Path, Attrs[0].Name);
+      if Find(Domain, Path, T.Pair.Name) <> nil then
+        Clear(Domain, Path, T.Pair.Name);
+      Debug('Expiring cookie, domain=''%s'', path=''%s'', name=''%s''',
+        [Domain, Path, T.Pair.Name]);
       Exit;
     end;
   end;
 
   { the lists of attributes are copied by the cookie }
-  Result := TCookie.Create(Version, Attrs[0].Name, AttrText(Attrs[0]), Port,
+  Result := TCookie.Create(Version, T.Pair.Name, AttrText(T.Pair), Port,
     PortSpecified, Domain, DomainSpecified, InitialDot, Path, PathSpecified,
-    Secure, Expires, Discard, AttrText(Standard[saComment]),
-    AttrText(Standard[saCommentUrl]), Rest);
+    Secure, Expires, Discard, AttrText(T.Standard[saComment]),
+    AttrText(T.Standard[saCommentUrl]), T.Rest);
 end;
 
 function TCookieJar.CookiesFromAttrLists(const Lists: TCookieAttrLists;
   Req: TUrlRequest): TCookieArray;
 var
-  I: Integer;
+  I, Good: Integer;
   Cookie: TCookie;
+  Tuples: array of TCookieTuple;
 begin
   Result := nil;
   { one bad cookie drops them all, with a warning, as in Python }
   try
+    { all headers are looked through before the first cookie is made }
+    Tuples := nil;
+    SetLength(Tuples, Length(Lists));
+    Good := 0;
     for I := 0 to High(Lists) do
+      if NormalizedTuple(Lists[I], Tuples[Good]) then
+        Inc(Good);
+    for I := 0 to Good - 1 do
     begin
-      Cookie := CookieFromAttrs(Lists[I], Req);
+      Cookie := CookieFromTuple(Tuples[I], Req);
       if Cookie <> nil then
         Append(Result, Cookie);
     end;
@@ -2347,13 +2494,26 @@ procedure TCookieJar.ExtractCookies(Headers: THTTPMessage;
   Req: TUrlRequest);
 var
   Cookie: TCookie;
+  I: Integer;
+  Text: string;
 begin
+  if CookieDebugHook <> nil then
+  begin
+    { str() of the headers }
+    Text := '';
+    for I := 0 to Headers.Count - 1 do
+      Text := Text + Headers.NameAt(I) + ': ' + Headers.ValueAt(I) + #10;
+    Debug('extract_cookies: %s', [Text + #10]);
+  end;
   EnterCriticalSection(FLock);
   try
     { a cookie that is refused is freed }
     for Cookie in MakeCookies(Headers, Req) do
       if FPolicy.SetOk(Cookie, Req) then
-        SetCookie(Cookie)
+      begin
+        Debug(' setting cookie: %s', [Cookie.AsString]);
+        SetCookie(Cookie);
+      end
       else
         { the jar takes the others }
         Cookie.Free;

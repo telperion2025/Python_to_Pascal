@@ -26,7 +26,7 @@ unit Ftplib;
   - The class attribute FTP.port is the class variable DefaultPort.
   - What set_debuglevel() prints goes to OnDebug, or to the standard
     output without one.
-  - The audit events and the program test() are not there. }
+  - The program test() is not there. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -34,7 +34,7 @@ unit Ftplib;
 interface
 
 uses
-  SysUtils, Classes, PyTypes, PyErrors, PyIO, SocketX, Ssl;
+  SysUtils, Classes, PyTypes, PyErrors, PyAudit, PyIO, SocketX, Ssl;
 
 type
   { ftplib.Error }
@@ -515,6 +515,7 @@ begin
       'Non-blocking socket (timeout=0) is not supported');
   if ASource.Shape <> asNone then
     FSourceAddress := ASource;
+  PyAudit.AuditEvent('ftplib.connect', [Self, FHost, FPort]);
   { connect first, so that a failure leaves the old connection alone }
   NewSock := CreateConnectionFrom(FHost, FPort, FSourceAddress, FTimeout);
   Close;
@@ -642,6 +643,7 @@ begin
   if (Pos(#13, Line) > 0) or (Pos(#10, Line) > 0) then
     raise EPyValueError.Create(
       'an illegal newline character should not be contained');
+  PyAudit.AuditEvent('ftplib.sendcmd', [Self, Line]);
   if FDebugging > 1 then
     Debug('*put* ' + Sanitize(Line + #13#10));
   SendLine(Line + #13#10);

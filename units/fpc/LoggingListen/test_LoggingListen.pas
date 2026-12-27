@@ -59,6 +59,9 @@ begin
   { after the rule and one more line }
   for I := 1 to 2 do
     Delete(Result, 1, Pos(#10, Result));
+  { then the frames, which are not those of Python }
+  while (Pos('Traceback ', Result) = 1) or (Pos('  ', Result) = 1) do
+    Delete(Result, 1, Pos(#10, Result));
   Result := 'handler: ' + Copy(Result, 1, Pos(#10, Result));
 end;
 

@@ -30,6 +30,7 @@ import sys
 import tempfile
 import urllib.error
 import urllib.request as R
+import warnings
 
 import netscript
 
@@ -125,13 +126,51 @@ class Jar:
         print('cookies', resp.info().get_all('Set-Cookie'), req.full_url)
 
 
+class Login(R.FancyURLopener):
+    """answers the questions itself, and has methods of its own"""
+
+    def __init__(self, proxies, answers):
+        super().__init__(proxies)
+        self.answers = answers
+
+    def http_error_401(self, url, fp, code, msg, headers, data=None):
+        return super().http_error_401(url, fp, code, msg, headers, data, True)
+
+    def http_error_407(self, url, fp, code, msg, headers, data=None):
+        return super().http_error_407(url, fp, code, msg, headers, data, True)
+
+    def prompt_user_passwd(self, host, realm):
+        print('prompt', host, realm)
+        return self.answers.pop(0).split(':') if self.answers else (None, None)
+
+    def open_my_type(self, url, data=None):
+        print('open_my_type', url)
+        return self.open_data(',' + url)
+
+    def http_error_404(self, url, fp, code, msg, headers, data=None):
+        print('error 404', url, msg, items(headers), fp.readline(), fp.read(3),
+              fp.read())
+
+    def http_error_500(self, url, fp, code, msg, headers, data=None):
+        print('error 500', url, msg)
+        return self.http_error_default(url, fp, code, msg, headers)
+
+
+def undate(s):
+    """without the date of today"""
+    return re.sub(r"(Date(?:: |', ')).{25} GMT", r'\1<now>', s)
+
+
 def items(h):
     return repr(list(h.items()))
 
 
 def summary(r):
-    return '%r %r %s %s' % (r.code, getattr(r, 'msg', ''), r.geturl(),
-                            items(r.info()))
+    msg = getattr(r, 'msg', '')
+    if msg is r.info():
+        # the msg of an HTTPResponse that urlopen() did not change
+        msg = r.fp.reason
+    return '%r %r %s %s' % (r.code, msg, r.geturl(), items(r.info()))
 
 
 class Runner(netscript.Runner):
@@ -140,6 +179,7 @@ class Runner(netscript.Runner):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = R.pathname2url(self.tmp.name)
         self.opener = self.pw = self.req = self.resp = None
+        self.urlopener = None
         self.do_env()
 
     def port(self):
@@ -163,8 +203,9 @@ class Runner(netscript.Runner):
     def error(self, e):
         r = '%s: %s' % (type(e).__name__, e)
         if isinstance(e, urllib.error.HTTPError):
-            r += ' [%r %r %s %s] %r' % (e.code, e.reason, e.url,
-                                        items(e.headers), e.read())
+            r += ' [%r %r %s %s] %r' % (
+                e.code, e.reason, e.url, items(e.headers),
+                'closed' if e.closed else e.read())
             e.close()
         elif isinstance(e, urllib.error.ContentTooShortError):
             with open(e.content[0], 'rb') as f:
@@ -181,6 +222,12 @@ class Runner(netscript.Runner):
             if isinstance(h, R.CacheFTPHandler):
                 h.clear_cache()
         self.opener = self.req = self.resp = None
+        if self.urlopener:
+            self.urlopener.close()
+            self.urlopener = None
+        for c in R.ftpcache.values():
+            c.close()
+        R.ftpcache.clear()
         R.urlcleanup()
 
     def handler(self, token):
@@ -297,6 +344,58 @@ class Runner(netscript.Runner):
     def do_data(self, spec):
         self.req.data = body(spec)
         return '%s %s' % (self.req.get_method(), items(self.req.headers))
+
+    # URLopener
+
+    def do_urlopener(self, kind, proxies='', *answers):
+        proxies = dict(p.split('=', 1)
+                       for p in self.arg(proxies).split(' ') if p)
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter('always')
+            if kind == 'env':
+                self.urlopener = R.URLopener()
+            elif kind == 'login':
+                self.urlopener = Login(proxies, list(answers))
+            else:
+                self.urlopener = {'plain': R.URLopener,
+                                  'fancy': R.FancyURLopener}[kind](proxies)
+        return '' if kind == 'login' else str(w[0].message)
+
+    def do_uheader(self, name, value):
+        self.urlopener.addheader(name, value)
+        return ''
+
+    def do_uset(self, name, value):
+        if name == 'tempcache':
+            self.urlopener.tempcache = {}
+        else:
+            setattr(self.urlopener, name, int(value))
+        return ''
+
+    def do_uget(self, url, spec='-'):
+        args = [] if spec == '-' else [body(spec)]
+        return undate(self.opened(self.urlopener.open(self.arg(url), *args)))
+
+    def do_uread(self):
+        r = self.resp.read()
+        return undate(repr(r.encode() if isinstance(r, str) else r))
+
+    def do_uretrieve(self, url, name='', spec='-'):
+        name, headers = self.urlopener.retrieve(
+            self.arg(url), os.path.join(self.tmp.name, name) if name else None,
+            print, body(spec))
+        with open(name, 'rb') as f:
+            data = f.read()
+        ext = os.path.splitext(name)[1]
+        return '%r %s %s' % (ext, items(headers),
+                             data if len(data) < 100 else len(data))
+
+    def do_ustate(self):
+        return '%s %d' % (self.urlopener.type, len(R.ftpcache))
+
+    def do_uclean(self):
+        self.urlopener.cleanup()
+        return ''
 
     def do_addheader(self, name, value):
         self.req.add_header(name, value)
@@ -1297,6 +1396,365 @@ server
 retrieve|http://127.0.0.1:%P/
 retrieve|http://127.0.0.1:%P/|n.txt
 retrieve|http://127.0.0.1:%P/|n.txt|b:xy
+end
+
+= audit events
+server
+ head
+ send HTTP/1.0 200 OK\r\n\r\nx
+ accept
+ until xy
+ send HTTP/1.0 200 OK\r\n\r\ny
+opener
+audit|urllib.
+get|http://127.0.0.1:%P/a#b
+req|http://127.0.0.1:%P/x|PUT|b:xy|content-type:x/y|user-agent:it's
+open
+get|data:,abc
+get|data:,abc|l:ab,cde
+veto|urllib.Request
+get|http://127.0.0.1:1/
+audited
+end
+
+= URLopener: http
+server
+ head
+ send HTTP/1.1 200 OK\r\nContent-Length: 2\r\nX: y\r\n\r\nabcd
+ accept
+ until a=2
+ send HTTP/1.0 201 Made\r\n\r\nz
+ accept
+ head
+ send HTTP/1.0 404 Not here\r\nA: b\r\n\r\ngone
+ accept
+ head
+ send HTTP/1.0 302 There\r\nLocation: /x\r\n\r\n
+ accept
+ head
+ send nonsense\r\n
+ accept
+ head
+urlopener|plain
+uget|http://127.0.0.1:%P/a b
+uread
+rclose
+uheader|X-Mine|1
+uheader|Accept|text/html
+uget|<URL:http://us%20er:p%40ss@127.0.0.1:%P/b?q=1>|b:a=2
+uread
+uget|http://127.0.0.1:%P/none
+uget|http://127.0.0.1:%P/moved
+uget|http://127.0.0.1:%P/bad
+uget|http://127.0.0.1:%P/closed
+ustate
+end
+
+= URLopener: errors
+urlopener|plain
+uget|http:nothing
+uget|http:///path
+uget|http://user@/path
+uget|http://é/
+uget|what://h/
+uget|my-type:x
+uget|unknown:x
+uget|local-file:x
+uget|file://host/x
+uget|file:%D/none|b:x
+uget|ftp:nothing
+uget|ftp://127.0.0.1:x1/x
+uget|ftp://127.0.0.1/x|b:x
+uget|data:nothing
+
+= URLopener: no such file (Unix)
+urlopener|plain
+uget|file:%D/none
+uget|none
+uretrieve|file:%D/none
+
+= URLopener: data
+urlopener|plain
+uget|data:,A%20b%C3%A9
+uread
+uget|data:text/plain;charset=latin-1,x|b:ignored
+uread
+uget|data:image/png;base64,w6nDqQ==
+uread
+uget|data:image/png;charset=x;base64,YQ==
+uread
+uget|data:;base64,YQ
+uget|data:;a=b,c
+uread
+uget|data:x;hex,c
+uread
+uretrieve|data:,abc
+uretrieve|data:,abc|n.txt
+
+= URLopener: files
+file|u.txt|contents
+file|u|plain
+urlopener|fancy
+uget|file:%D/u.txt
+uread
+uget|file://localhost%D/u.txt
+uread
+uget|%D/u
+uread
+uretrieve|file:%D/u.txt
+uretrieve|%D/u
+uretrieve|file:%D/u.txt|copy.txt
+uretrieve|file://localhost%D/u.txt
+
+= URLopener: retrieve
+server
+ head
+ rep 1 HTTP/1.1 200 OK\r\nContent-Length: 20000\r\n\r\n
+ rep 2000 0123456789
+ accept
+ head
+ send HTTP/1.1 200 OK\r\n\r\nno length
+ accept
+ until xy
+ send HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nx
+ accept
+ head
+ send HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nx
+ accept
+ head
+ send HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\ny
+urlopener|plain
+uretrieve|http://127.0.0.1:%P/a/b.tar.gz;x=y?q
+uretrieve|http://127.0.0.1:%P/n|m.txt
+uretrieve|http://127.0.0.1:%P/|m.txt|b:xy
+uset|tempcache|1
+uretrieve|http://127.0.0.1:%P/c
+uretrieve|http://127.0.0.1:%P/c
+uget|http://127.0.0.1:%P/c
+uread
+uclean
+uretrieve|http://127.0.0.1:%P/c
+end
+
+= URLopener: proxies
+server
+ head
+ send HTTP/1.0 200 OK\r\n\r\n1
+ accept
+ head
+ send HTTP/1.0 200 OK\r\n\r\n2
+ accept
+ head
+ send HTTP/1.0 200 OK\r\n\r\n3
+urlopener|plain|http=http://us:p%25w@127.0.0.1:%P/ ftp=http://127.0.0.1:%P what=no://x file=file://h data=data:x https=ftp://h x=nothing y=http:h
+uget|http://a.example/path
+uread
+uget|http://me:secret@a.example:81/path
+uread
+uget|ftp://a.example/file
+uread
+uget|what://x
+uget|file:/x
+uget|data:,x
+uget|https://h/
+uget|x:y
+uget|y:z
+end
+
+= URLopener: proxies of the environment
+server
+ head
+ send HTTP/1.0 200 OK\r\n\r\n1
+ accept
+ head
+ send HTTP/1.0 200 OK\r\n\r\n2
+env|http_proxy=http://127.0.0.1:%P|no_proxy=localhost
+urlopener|env
+uget|http://a.example/path
+uget|http://localhost:%P/direct
+end
+env
+
+= URLopener: ftp
+server
+ send 220 hi\r\n
+ line
+ send 331 pass\r\n
+ line
+ send 230 in\r\n
+ line
+ send 250 cwd\r\n
+ line
+ send 200 type\r\n
+ listen
+ line
+ send 227 pasv (%P)\r\n
+ line
+ send 150 open (5 bytes)\r\n
+ daccept
+ dsend hello
+ dclose
+ send 226 done\r\n
+ line
+ send 200 type\r\n
+ listen
+ line
+ send 227 pasv (%P)\r\n
+ line
+ send 150 open\r\n
+ daccept
+ dsend 2
+ dclose
+ send 226 done\r\n
+urlopener|plain
+uget|ftp://me:se%20cret@127.0.0.1:%P//dir/a%20b.txt
+uread
+rclose
+uget|ftp://me:se%20cret@127.0.0.1:%P//dir/two;type=a
+uread
+rclose
+ustate
+end
+
+= URLopener: ftp that fails
+server
+ send 220 hi\r\n
+ line
+ send 530 no\r\n
+urlopener|plain
+uget|ftp://127.0.0.1:%P/x
+ustate
+end
+
+= FancyURLopener: errors and redirects
+server
+ head
+ send HTTP/1.1 404 Not here\r\nContent-Length: 4\r\n\r\ngone
+ accept
+ head
+ send HTTP/1.1 301 There\r\nLocation: /x\r\n\r\n
+ accept
+ head
+ send HTTP/1.1 302 There\r\nURI: y?z\r\n\r\n
+ accept
+ head
+ send HTTP/1.1 307 There\r\nLocation: last\r\n\r\n
+ accept
+ head
+ send HTTP/1.1 200 OK\r\n\r\nend
+ accept
+ until xy
+ send HTTP/1.1 303 There\r\nLocation: /seen\r\n\r\n
+ accept
+ head
+ send HTTP/1.1 200 OK\r\n\r\nseen
+ accept
+ until xy
+ send HTTP/1.1 307 There\r\nLocation: /seen\r\n\r\n
+ accept
+ head
+ send HTTP/1.1 308 There\r\nLocation: file:///etc/passwd\r\n\r\n
+ accept
+ head
+ send HTTP/1.1 302 Nowhere\r\n\r\n
+ accept
+ head
+ send HTTP/1.1 401 Who\r\n\r\n
+ accept
+ head
+ send HTTP/1.1 401 Who\r\nWWW-Authenticate: Digest realm="r"\r\n\r\n
+ accept
+ head
+ send HTTP/1.1 401 Who\r\nWWW-Authenticate: Basic realm="r"\r\n\r\n
+ accept
+ head
+ send HTTP/1.1 407 Who\r\nProxy-Authenticate: Basic\r\n\r\n
+urlopener|fancy
+uget|http://127.0.0.1:%P/none
+uread
+readline
+uget|http://127.0.0.1:%P/a/b
+uread
+uget|http://127.0.0.1:%P/post|b:xy
+uread
+uget|http://127.0.0.1:%P/post|b:xy
+uget|http://127.0.0.1:%P/evil
+uget|http://127.0.0.1:%P/no
+uget|http://127.0.0.1:%P/401
+uget|http://127.0.0.1:%P/401
+uget|http://127.0.0.1:%P/401
+uget|http://127.0.0.1:%P/407
+end
+
+= FancyURLopener: too many redirects
+server
+ head
+ send HTTP/1.1 302 There\r\nLocation: /1\r\n\r\n
+ accept
+ head
+ send HTTP/1.1 302 There\r\nLocation: /2\r\n\r\n
+ accept
+ head
+ send HTTP/1.1 302 There\r\nLocation: /3\r\n\r\n
+ accept
+ head
+ send HTTP/1.1 302 There\r\nLocation: /4\r\n\r\n
+ accept
+ head
+ send HTTP/1.1 302 There\r\nLocation: /5\r\n\r\n
+urlopener|fancy
+uset|maxtries|3
+uget|http://127.0.0.1:%P/0
+urlopener|login
+uset|maxtries|2
+uget|http://127.0.0.1:%P/0
+end
+
+= FancyURLopener: logins
+server
+ head
+ send HTTP/1.1 401 Who\r\nWWW-Authenticate: Basic realm="My r"\r\n\r\n
+ accept
+ head
+ send HTTP/1.1 200 OK\r\n\r\nin
+ accept
+ until xy
+ send HTTP/1.1 401 Who\r\nWWW-Authenticate: basic realm="My r"\r\n\r\n
+ accept
+ until xy
+ send HTTP/1.1 401 Who\r\nWWW-Authenticate: Basic realm="My r"\r\n\r\n
+ accept
+ until xy
+ send HTTP/1.1 401 Who\r\nWWW-Authenticate: Basic realm="My r"\r\n\r\n
+ accept
+ head
+ send HTTP/1.1 404 No\r\nA: b\r\n\r\nline\r\nabcdef
+urlopener|login||us er:p/w|second:
+uget|http://127.0.0.1:%P/a
+uread
+uget|http://127.0.0.1:%P/b|b:xy
+uget|http://127.0.0.1:%P/c
+uget|my-type:x
+uread
+end
+
+= FancyURLopener: logins of a proxy
+server
+ head
+ send HTTP/1.1 407 Who\r\nProxy-Authenticate: Basic realm="P"\r\n\r\n
+ accept
+ head
+ send HTTP/1.1 407 Who\r\nProxy-Authenticate: Basic realm="P"\r\n\r\n
+ accept
+ head
+ send HTTP/1.1 200 OK\r\n\r\nin
+ accept
+ until xy
+ send HTTP/1.1 407 Who\r\nProxy-Authenticate: Basic realm="Q"\r\n\r\n
+urlopener|login|http=http://127.0.0.1:%P/|a:b|c:d
+uget|http://a.example/a
+uread
+uget|http://a.example/b|b:xy
 end
 '''
 

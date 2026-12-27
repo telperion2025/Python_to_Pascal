@@ -13,6 +13,7 @@ unit Glob;
     - Host filesystem only; no dir_fd, no bytes patterns.
     - Result order is directory-listing order (readdir, as
       CPython's scandir); callers needing determinism should sort.
+    - In the audit event glob.glob/2, root_dir is None when it is ''.
 
   See NOTICE.md. }
 
@@ -34,7 +35,7 @@ function Glob(const Pattern: string; const RootDir: string = '';
 implementation
 
 uses
-  PyErrors, Os;
+  PyErrors, PyAudit, Os;
 
 function HostLib: TPathLib;
 begin
@@ -309,6 +310,12 @@ var
   Lib: TPathLib;
   I: Integer;
 begin
+  PyAudit.AuditEvent('glob.glob', [Pattern, Recursive]);
+  if PyAudit.Auditing then
+    PyAudit.AuditEvent('glob.glob/2', PyAudit.TAuditArgs.Create(
+      PyAudit.AuditText(Pattern), PyAudit.AuditBool(Recursive),
+      PyAudit.AuditText(RootDir, RootDir <> ''),
+      PyAudit.AuditInt(0, False)));
   Lib := HostLib;
   try
     Result := IGlob(Lib, Pattern, RootDir, Recursive, False, IncludeHidden);

@@ -42,7 +42,7 @@ unit HttpClient;
   - What set_debuglevel() prints goes to OnDebug, one call a print(), or
     to the standard output without one. repr() of a file object holds
     no address.
-  - The audit events are not there. }
+  - In the audit event http.client.send a list of bytes is its repr(). }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -50,7 +50,7 @@ unit HttpClient;
 interface
 
 uses
-  SysUtils, Classes, PyTypes, PyErrors, PyIO, SocketX, Ssl;
+  SysUtils, Classes, PyTypes, PyErrors, PyAudit, PyIO, SocketX, Ssl;
 
 const
   HTTP_PORT = 80;
@@ -425,6 +425,8 @@ function Latin1Text(const S: RawByteString): string;
 function CodePoints(const S: string): TIntArray;
 { s.encode('latin-1') or s.encode('ascii'), strict }
 function EncodeText(const S: string; Ascii: Boolean = False): RawByteString;
+{ repr() of a body, for the debug output and the audit events }
+function BodyRepr(const Body: THTTPBody): string;
 
 implementation
 
@@ -2401,6 +2403,7 @@ end;
 procedure THTTPConnection.Connect;
 begin
   { Connect to the host and port specified in __init__. }
+  PyAudit.AuditEvent('http.client.connect', [Self, FHost, FPort]);
   FSock := CreateConnection;
   { Might fail in OSs that don't implement TCP_NODELAY }
   try
@@ -2486,15 +2489,24 @@ begin
             Block := StrOf(Body.BinaryFile.Read(FBlockSize));
           if Block = '' then
             Break;
+          PyAudit.AuditEvent('http.client.send', [Self, Block]);
           FSock.SendAllStr(Block);
         end;
       end;
     bkBytes:
-      FSock.SendAllStr(Body.Data);
+      begin
+        PyAudit.AuditEvent('http.client.send', [Self, Body.Data]);
+        FSock.SendAllStr(Body.Data);
+      end;
     bkChunks:
-      { sendall() refuses a list, which is iterable }
-      for I := 0 to High(Body.Chunks) do
-        FSock.SendAllStr(Body.Chunks[I]);
+      begin
+        { one event for the whole list }
+        if PyAudit.Auditing then
+          PyAudit.AuditEvent('http.client.send', [Self, BodyRepr(Body)]);
+        { sendall() refuses a list, which is iterable }
+        for I := 0 to High(Body.Chunks) do
+          FSock.SendAllStr(Body.Chunks[I]);
+      end;
     bkText:
       { sendall() refuses a str, and then each of its characters }
       if Body.Data <> '' then

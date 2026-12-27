@@ -13,7 +13,8 @@ unit Tempfile;
   TemporaryFile (O_TMPFILE first on Linux, then mkstemp + unlink),
   SpooledTemporaryFile (rollover, _check, max_size truncate) and
   TemporaryDirectory (ignore_cleanup_errors, delete, the _rmtree
-  onexc that resets permissions, cleanup/finalizer).
+  onexc that resets permissions, cleanup/finalizer); the audit events
+  of mkstemp and mkdtemp.
 
   The file objects tempfile returns come from io.open(); the parts of
   io they use are translated here as TTempFileIO: io.open's mode
@@ -62,7 +63,7 @@ unit Tempfile;
 interface
 
 uses
-  SysUtils, Classes, PyTypes, Shutil, RandomX;
+  SysUtils, Classes, PyTypes, PyAudit, Shutil, RandomX;
 
 const
   { None for the str arguments }
@@ -2954,6 +2955,7 @@ begin
   for Seq := 0 to TMP_MAX - 1 do
   begin
     FileName := HostPath.Join([Dir, Pre + GetCandidateNames.Next + Suf]);
+    PyAudit.AuditEvent('tempfile.mkstemp', [FileName]);
     Done := False;
     try
       Fd := OsOpenExcl(FileName, Temporary);
@@ -3038,6 +3040,7 @@ begin
   for Seq := 0 to TMP_MAX - 1 do
   begin
     FileName := HostPath.Join([D, Pre + GetCandidateNames.Next + Suf]);
+    PyAudit.AuditEvent('tempfile.mkdtemp', [FileName]);
     Done := False;
     try
       OsMkdir700(FileName);

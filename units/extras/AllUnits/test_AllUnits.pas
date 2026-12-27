@@ -42,7 +42,7 @@ uses
   NtUrl2Path, Numbers, OnnxRuntime, Options, Os, OsPath, PPrint, PaperTrading,
   PasDemoApi,
   PascalModules, PathLib, Pickle, Portfolio, PortfolioReport,
-  PickleTools, Platform, PlistLib, Poplib, PullDom, PwdX, PyErrors, PyIO,
+  PickleTools, Platform, PlistLib, Poplib, PullDom, PwdX, PyAudit, PyErrors, PyIO,
   PyObjects, PyOperator, PyTypes, Quopri, RandomX, Re, ReCompiler, RiskMetrics,
   ReDebug, ReParser, ReTables, ReVM, RelativeValue, ReprLib, Sax, Sched, Secrets, Select,
   Selectors, ServerKit, Shlex, Shutil, Signal, Smtplib, SocketServer,

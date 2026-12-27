@@ -34,8 +34,8 @@ unit Nntplib;
     without one.
   - decode_header is NntpDecodeHeader, with the part of email.header that
     it needs.
-  - The audit events and the deprecation warning are not there, nor is the
-    demo that runs as a script. }
+  - Text and bytes are the same in the audit events. The deprecation
+    warning is not there, nor is the demo that runs as a script. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -43,7 +43,7 @@ unit Nntplib;
 interface
 
 uses
-  SysUtils, Classes, PyTypes, PyErrors, PyIO, SocketX, Ssl;
+  SysUtils, Classes, PyTypes, PyErrors, PyAudit, PyIO, SocketX, Ssl;
 
 type
   { base class of the exceptions }
@@ -1014,6 +1014,7 @@ begin
   if Timeout = 0 then
     raise EPyValueError.Create(
       'Non-blocking socket (timeout=0) is not supported');
+  PyAudit.AuditEvent('nntplib.connect', [Self, FHost, FPort]);
   Result := CreateConnection(FHost, FPort, Timeout);
 end;
 
@@ -1094,6 +1095,7 @@ end;
 
 procedure TNntpClient.PutLine(const Line: string);
 begin
+  PyAudit.AuditEvent('nntplib.putline', [Self, Line]);
   if FDebugging > 1 then
     Debug('*put* ' + PythonReprBytes(Line + CRLF));
   CheckOpen;

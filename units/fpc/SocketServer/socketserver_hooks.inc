@@ -31,7 +31,7 @@ end;
 
 procedure HOOKED.PrintError(const Line: string);
 begin
-  Log('handle_error'#10 + Hide(StringReplace(Line, LineEnding, #10,
+  Log('handle_error'#10 + Hide(StringReplace(NoFrames(Line), LineEnding, #10,
     [rfReplaceAll])));
 end;
 

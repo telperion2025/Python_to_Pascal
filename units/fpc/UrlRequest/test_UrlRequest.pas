@@ -9,7 +9,7 @@ program test_UrlRequest;
 {$MINFPCONSTPREC 64}
 uses {$IFDEF UNIX} cthreads, {$ENDIF} SysUtils, Classes, PyTypes, PyErrors,
   PyIO, Shutil, StringX, Ssl, SocketX, TestKit, ServerKit, HttpClient, Os,
-  Binascii, Tempfile, UrlRequest;
+  Binascii, Tempfile, Warnings, UrlRequest;
 
 {$I urlrequest_goldens.inc}
 
@@ -80,12 +80,36 @@ type
       override;
   end;
 
+  { answers the questions itself, and has methods of its own }
+  TLogin = class(TFancyUrlOpener)
+  private
+    FAnswers: TStringArray;
+    function OpenMyType(const Url: TOpenerUrl; const Data: THTTPBody):
+      TUrlResponse;
+    function HttpError404(const Url: string; Fp: TBinaryIOBase;
+      ErrCode: Integer; const ErrMsg: string; Headers: THTTPMessage;
+      const Data: THTTPBody): TUrlResponse;
+    function HttpError500(const Url: string; Fp: TBinaryIOBase;
+      ErrCode: Integer; const ErrMsg: string; Headers: THTTPMessage;
+      const Data: THTTPBody): TUrlResponse;
+  protected
+    function OpenMethod(const AType: string): TOpenerMethod; override;
+    function ErrorMethod(ErrCode: Integer): TOpenerErrorMethod; override;
+  public
+    procedure PromptUserPasswd(const Host, Realm: string; out User,
+      Passwd: string); override;
+  end;
+
   TReporter = class
+    { a warning of the unit Warnings }
+    procedure Show(const Rec: TWarningRecord);
     procedure Report(BlockNum: Integer; BlockSize, TotalSize: Int64);
   end;
 
 var
   Opener: TOpenerDirector;
+  Old: TUrlOpener;
+  Warned: string;
   PwMgr: TPasswordMgr;
   Req: TUrlRequest;
   Resp: TUrlResponse;
@@ -282,6 +306,56 @@ begin
   Say('cookies ' + Text + ' ' + Req.FullUrl);
 end;
 
+function TLogin.OpenMethod(const AType: string): TOpenerMethod;
+begin
+  if AType = 'my_type' then
+    Result := @OpenMyType
+  else
+    Result := inherited OpenMethod(AType);
+end;
+
+function TLogin.ErrorMethod(ErrCode: Integer): TOpenerErrorMethod;
+begin
+  case ErrCode of
+    404: Result := @HttpError404;
+    500: Result := @HttpError500;
+  else
+    Result := inherited ErrorMethod(ErrCode);
+  end;
+end;
+
+function TLogin.OpenMyType(const Url: TOpenerUrl; const Data: THTTPBody):
+  TUrlResponse;
+var
+  Changed: TOpenerUrl;
+begin
+  KitPrint('open_my_type ' + Url.Url);
+  Changed := Url;
+  Changed.Url := ',' + Url.Url;
+  Result := OpenData(Changed, Data);
+end;
+
+procedure TLogin.PromptUserPasswd(const Host, Realm: string; out User,
+  Passwd: string);
+var
+  P: Integer;
+begin
+  Say('prompt ' + Host + ' ' + Realm);
+  User := '';
+  Passwd := '';
+  if FAnswers = nil then
+    Exit;
+  P := Pos(':', FAnswers[0]);
+  User := System.Copy(FAnswers[0], 1, P - 1);
+  Passwd := System.Copy(FAnswers[0], P + 1, MaxInt);
+  System.Delete(FAnswers, 0, 1);
+end;
+
+procedure TReporter.Show(const Rec: TWarningRecord);
+begin
+  Warned := Rec.Message;
+end;
+
 procedure TReporter.Report(BlockNum: Integer; BlockSize, TotalSize: Int64);
 begin
   KitPrint(Format('%d %d %d', [BlockNum, BlockSize, TotalSize]));
@@ -327,6 +401,28 @@ begin
   Result := '[' + Result + ']';
 end;
 
+function TLogin.HttpError404(const Url: string; Fp: TBinaryIOBase;
+  ErrCode: Integer; const ErrMsg: string; Headers: THTTPMessage;
+  const Data: THTTPBody): TUrlResponse;
+var
+  S: string;
+begin
+  S := BytesText(Fp.ReadLine);
+  S := S + ' ' + BytesText(Fp.Read(3));
+  S := S + ' ' + BytesText(Fp.Read);
+  Say('error 404 ' + Url + ' ' + ErrMsg + ' ' + ItemsText(Headers) + ' ' +
+    S);
+  Result := nil;
+end;
+
+function TLogin.HttpError500(const Url: string; Fp: TBinaryIOBase;
+  ErrCode: Integer; const ErrMsg: string; Headers: THTTPMessage;
+  const Data: THTTPBody): TUrlResponse;
+begin
+  Say('error 500 ' + Url + ' ' + ErrMsg);
+  Result := HttpErrorDefault(Url, Fp, ErrCode, ErrMsg, Headers, Data);
+end;
+
 function OrNone(Has: Boolean; const S: string): string;
 begin
   Result := 'None';
@@ -368,6 +464,7 @@ end;
 function ErrorText(E: Exception): string;
 var
   H: EHTTPError;
+  Content: string;
 begin
   Result := '';
   if E is EPyError then
@@ -379,9 +476,12 @@ begin
   if E is EHTTPError then
   begin
     H := EHTTPError(E);
+    if H.Fp.Closed then
+      Content := '''closed'''
+    else
+      Content := BytesText(H.Fp.Read);
     Result := Result + Format(' [%d %s %s %s] %s', [H.Code,
-      PythonReprStr(H.Reason), H.Url, ItemsText(H.Headers),
-      BytesText(H.Fp.Read)]);
+      PythonReprStr(H.Reason), H.Url, ItemsText(H.Headers), Content]);
   end
   else if E is EContentTooShortError then
     Result := Result + ' ' +
@@ -418,6 +518,26 @@ begin
       Result[High(Result)] := System.Copy(S, Start, I - Start);
       Start := I + 1;
     end;
+end;
+
+{ without the date of today }
+function Undate(const S: string): string;
+const
+  KEYS: array[0..1] of string = ('Date: ', #39'Date'#39', '#39);
+var
+  I, P: Integer;
+begin
+  Result := S;
+  for I := 0 to 1 do
+  begin
+    P := Pos(KEYS[I], Result);
+    if P > 0 then
+    begin
+      P := P + Length(KEYS[I]);
+      System.Delete(Result, P, 29);
+      System.Insert('<now>', Result, P);
+    end;
+  end;
 end;
 
 { ---- verbs ---- }
@@ -532,6 +652,9 @@ begin
     FreeAndNil(Resp);
   finally
     FreeAndNil(Opener);
+    if Old <> nil then
+      Old.FtpCache.Clear;
+    FreeAndNil(Old);
     FreeAndNil(Req);
     FreeAndNil(Body1);
     UrlCleanup;
@@ -598,6 +721,53 @@ begin
     L.Free;
   end;
   Result := DictText(R);
+end;
+
+{ gives the warning of the constructor }
+function NewOpener(const A: TStringArray): string;
+var
+  Proxies: TUrlDict;
+begin
+  FreeAndNil(Old);
+  Proxies := DictOf(Arg(KitArg(A, 1)));
+  Warned := '';
+  case A[0] of
+    'env': Old := TUrlOpener.Create;
+    'plain': Old := TUrlOpener.Create(Proxies);
+    'fancy': Old := TFancyUrlOpener.Create(Proxies);
+    'login':
+      begin
+        Old := TLogin.Create(Proxies);
+        TLogin(Old).FAnswers := System.Copy(A, 2, MaxInt);
+        TLogin(Old).RetryAuth := True;
+        Warned := '';
+      end;
+  end;
+  Result := Warned;
+end;
+
+function RetrieveOld(const A: TStringArray): string;
+var
+  Name: string;
+  M: THTTPMessage;
+  B: TByteArray;
+begin
+  Name := KitArg(A, 1);
+  if Name <> '' then
+    Name := TmpDir + PathDelim + Name;
+  Name := Old.Retrieve(Arg(A[0]), Name, @Reporter.Report,
+    BodyOf(KitArg(A, 2, '-')), M);
+  try
+    B := ReadAllOf(Name);
+    Result := PythonReprStr(ExtractFileExt(Name)) + ' ' + ItemsText(M) +
+      ' ';
+    if Length(B) < 100 then
+      Result := Result + BytesText(B)
+    else
+      Result := Result + IntToStr(Length(B));
+  finally
+    M.Free;
+  end;
 end;
 
 function Step(const Verb: string; const A: TStringArray): string;
@@ -767,6 +937,26 @@ begin
           M.Free;
         end;
       end;
+    'urlopener':
+      Result := NewOpener(A);
+    'uheader':
+      Old.AddHeader(A[0], A[1]);
+    'uset':
+      if A[0] = 'tempcache' then
+        Old.UseTempCache := True
+      else
+        TFancyUrlOpener(Old).MaxTries := StrToInt(A[1]);
+    'uget':
+      Result := Undate(Opened(Old.Open(Arg(A[0]),
+        BodyOf(KitArg(A, 1, '-')))));
+    'uread':
+      Result := Undate(BytesText(Resp.Read));
+    'uretrieve':
+      Result := RetrieveOld(A);
+    'ustate':
+      Result := Old.Kind + ' ' + IntToStr(Old.FtpCache.Count);
+    'uclean':
+      Old.Cleanup;
     'cached':
       for I := 0 to High(Opener.Handlers) do
         if Opener.Handlers[I] is TCacheFTPHandler then
@@ -926,10 +1116,13 @@ begin
   Reporter := TReporter.Create;
   Checking := CreateDefaultContext(PurposeServerAuth, '', '', KitCaCert);
   SetEnv(nil);
+  Warnings.DefaultWarnings.SimpleFilterStr('always');
+  Warnings.DefaultWarnings.OnShowWarning := @Reporter.Show;
   KitRun(STEPS, @Step, @ErrorText);
   CloseAll;
   TestOwners;
   UrlCleanup;
+  Warnings.DefaultWarnings.OnShowWarning := nil;
   PwMgr.Free;
   Checking.Free;
   Reporter.Free;

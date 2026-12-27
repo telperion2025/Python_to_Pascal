@@ -1430,6 +1430,27 @@ close
 isclosed
 read
 end
+= audit events
+server
+ head
+ send HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello
+audit|http.client.
+conn|127.0.0.1|%P
+request|GET|/a
+getresponse
+read
+veto|http.client.send
+request|GET|/b
+audited
+end
+= a refused connection
+server
+conn|127.0.0.1|%P
+audit|http.client.
+veto|http.client.connect
+request|GET|/a
+audited
+end
 '''
 
 if __name__ == '__main__':

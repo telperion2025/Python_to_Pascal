@@ -220,6 +220,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Portfolio/TablesPortfolio \
     units/fpc/PullDom/PullDom \
     units/fpc/PwdX/PwdX \
+    units/fpc/PyAudit/PyAudit \
     units/fpc/PyErrors/PyErrors \
     units/fpc/PyIO/PyIO \
     units/fpc/PyObjects/PyObjects \
@@ -507,6 +508,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Portfolio \
     -Fu./units/fpc/PullDom \
     -Fu./units/fpc/PwdX \
+    -Fu./units/fpc/PyAudit \
     -Fu./units/fpc/PyErrors \
     -Fu./units/fpc/PyIO \
     -Fu./units/fpc/PyObjects \

@@ -40,7 +40,10 @@ class Runner(netscript.Runner):
         imaplib.Debug = 0
         imaplib.Commands = dict(COMMANDS)
         imap, self.imap = self.imap, None
-        if imap and imap.sock.fileno() >= 0:
+        if isinstance(imap, imaplib.IMAP4_stream):
+            if imap.process.returncode is None:
+                imap.shutdown()
+        elif imap and imap.sock.fileno() >= 0:
             imap.shutdown()
 
     def run(self, line):
@@ -62,6 +65,12 @@ class Runner(netscript.Runner):
     def do_connect(self, host='127.0.0.1', timeout='20'):
         self.close()
         self.imap = imaplib.IMAP4(host, self.server.port, float(timeout))
+        return self.about()
+
+    def do_stream(self, command):
+        """over the pipes of a command"""
+        self.close()
+        self.imap = imaplib.IMAP4_stream(command)
         return self.about()
 
     def do_connectany(self):
@@ -951,6 +960,25 @@ fromdate|25 (INTERNALDATE "17-Jan-2011 02:44:25 -0700")
 tz|LMT0:01:15
 todate|0
 tz|UTC0
+@ Audit events
+server
+ @HELLO
+ > #1 OK in
+audit|imaplib.open
+connect
+login|bob|secret
+audited
+end
+@ IMAP4_stream (Unix)
+stream|r() { read a; printf "$1 OK done\\r\\n"; }; printf '* OK ready\r\n'; read a; printf '* CAPABILITY IMAP4rev1 STARTTLS\r\nBCDE0 OK done\r\n'; r BCDE1; r BCDE2; r BCDE3; read a; printf "* BYE $a\\n"; printf 'BCDE4 OK bye\r\n'
+tls
+login|bob|secret
+noop
+logout
+end
+stream|printf '* BYE no\r\n'
+stream|exit 3
+end
 '''
 SCRIPT = re.sub('(?m)^@ ', '= ', SCRIPT)
 HELLO = ''' + * OK ready

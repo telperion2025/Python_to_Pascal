@@ -19,11 +19,13 @@ unit Telnetlib;
     unit Re.
   - interact shows what comes as it is, Python only shows ASCII. On
     Windows a thread reads the standard input as in Python, but the thread
-    that calls does the rest. mt_interact and listener are not there.
+    that calls does the rest. MtInteract is the same, so listener, which
+    helps mt_interact, is not there.
   - __exit__ is Close. DEBUGLEVEL is TelnetDebugLevel.
   - What the debug level prints goes to OnDebug, or to the standard output
     without one.
-  - The audit events, the deprecation warning and test() are not there. }
+  - The deprecation warning and test() are not there. Bytes are strings in
+    the audit events, too. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -31,7 +33,7 @@ unit Telnetlib;
 interface
 
 uses
-  SysUtils, PyTypes, PyErrors, SocketX;
+  SysUtils, PyTypes, PyErrors, PyAudit, SocketX;
 
 const
   TELNET_PORT = 23;
@@ -198,6 +200,8 @@ type
       const Timeout: Double = TimeoutNone; Flags: Integer = 0): Integer;
     { a very dumb telnet client on the standard input and output }
     procedure Interact;
+    { mt_interact }
+    procedure MtInteract;
     property Host: string read FHost;
     property Port: Integer read FPort;
     property Sock: TPySocket read FSock;
@@ -305,6 +309,7 @@ begin
     APort := TELNET_PORT;
   FHost := AHost;
   FPort := APort;
+  PyAudit.AuditEvent('telnetlib.Telnet.open', [Self, FHost, FPort]);
   { connect first, so that a failure leaves the old socket alone }
   NewSock := CreateConnection(FHost, FPort, Timeout);
   FSock.Free;
@@ -400,6 +405,7 @@ var
 begin
   Data := StringReplace(Buffer, Chr(TELNET_IAC),
     Chr(TELNET_IAC) + Chr(TELNET_IAC), [rfReplaceAll]);
+  PyAudit.AuditEvent('telnetlib.Telnet.write', [Self, Data]);
   Msg('send ' + PythonReprBytes(Data));
   CheckSock('sendall');
   FSock.SendAllStr(Data);
@@ -799,6 +805,11 @@ begin
   if Text <> '' then
     Show(Text);
   Result := True;
+end;
+
+procedure TTelnet.MtInteract;
+begin
+  Interact;
 end;
 
 { takes the first line out of Text; the rest too if Final }

@@ -42,9 +42,10 @@ unit Sys;
     by then.
   - Exceptions of finalization sections and of threads do not come here.
     The Threading unit has threading.excepthook.
-  - Audit events are those that the program raises with SysAudit, and
-    sys.excepthook, sys.unraisablehook and sys.addaudithook. The ports of
-    other modules raise none. The arguments are an array of const.
+  - The hooks of the audit events are in the unit PyAudit. The events are
+    those that the program raises with SysAudit, sys.excepthook,
+    sys.unraisablehook and sys.addaudithook, and those of the ports whose
+    notes say so. The arguments are an array of const.
   - The recursion limit is only checked by SysEnterRecursiveCall, which a
     recursive procedure calls, with SysLeaveRecursiveCall at its end.
   - SysGetSizeOf has the sizes of Free Pascal. SysGetRefCount counts, like
@@ -70,7 +71,7 @@ unit Sys;
 interface
 
 uses
-  SysUtils, PyTypes, PyErrors, PyIO, Traceback;
+  SysUtils, PyTypes, PyErrors, PyAudit, PyIO, Traceback;
 
 type
   { SystemExit. HasCode is False for None. }
@@ -187,9 +188,8 @@ type
   end;
   TUnraisableHook = procedure(const Args: TUnraisableHookArgs);
 
-  TAuditHook = procedure(const Event: string; const Args: array of const);
-  TAuditMethod = procedure(const Event: string;
-    const Args: array of const) of object;
+  TAuditHook = PyAudit.TAuditHook;
+  TAuditMethod = PyAudit.TAuditMethod;
 
 const
   SysMaxSize = High(SizeInt);
@@ -1173,86 +1173,25 @@ end;
 { programs can watch events by adding hooks }
 { ---- audit events ---- }
 
-type
-  TAuditEntry = record
-    Proc: TAuditHook;
-    Method: TAuditMethod;
-  end;
-
-var
-  { guards the hooks and the interned strings }
-  Lock: TRTLCriticalSection;
-  AuditHooks: array of TAuditEntry;
-
-{ calls all hooks; one that raises stops the event }
+{ the unit PyAudit has the hooks, for the units that Sys itself uses }
 procedure SysAudit(const Event: string; const Args: array of const);
-var
-  Hooks: array of TAuditEntry;
-  I: Integer;
 begin
-  if AuditHooks = nil then
-    Exit;
-  { only the reference to the array is copied; it is never changed in place }
-  EnterCriticalSection(Lock);
-  Hooks := AuditHooks;
-  LeaveCriticalSection(Lock);
-  for I := 0 to High(Hooks) do
-    if Assigned(Hooks[I].Proc) then
-      Hooks[I].Proc(Event, Args)
-    else
-      Hooks[I].Method(Event, Args);
-end;
-
-{ one entry holds a plain procedure or a method }
-procedure AddAuditEntry(const Entry: TAuditEntry);
-var
-  Hooks: array of TAuditEntry;
-  I: Integer;
-begin
-  { Invoke existing audit hooks to allow them an opportunity to abort. }
-  try
-    SysAudit('sys.addaudithook', []);
-  except
-    on E: Exception do
-    begin
-      { We do not report errors derived from Exception, and SystemExit is
-        not one in Python }
-      if (E is EPyError) and (EPyError(E).PyName = 'SystemExit') then
-        raise;
-      Exit;
-    end;
-  end;
-  EnterCriticalSection(Lock);
-  try
-    { a new array, for SysAudit may be at work with the old one }
-    Hooks := nil;
-    SetLength(Hooks, Length(AuditHooks) + 1);
-    for I := 0 to High(AuditHooks) do
-      Hooks[I] := AuditHooks[I];
-    Hooks[High(Hooks)] := Entry;
-    AuditHooks := Hooks;
-  finally
-    LeaveCriticalSection(Lock);
-  end;
+  PyAudit.AuditEvent(Event, Args);
 end;
 
 procedure SysAddAuditHook(Hook: TAuditHook);
-var
-  Entry: TAuditEntry;
 begin
-  Entry.Proc := Hook;
-  Entry.Method := nil;
-  AddAuditEntry(Entry);
+  PyAudit.AuditAddHook(Hook);
 end;
 
 procedure SysAddAuditHook(Hook: TAuditMethod);
-var
-  Entry: TAuditEntry;
 begin
-  Entry.Proc := nil;
-  Entry.Method := Hook;
-  AddAuditEntry(Entry);
+  PyAudit.AuditAddHook(Hook);
 end;
+
+var
+  { guards the interned strings }
+  Lock: TRTLCriticalSection;
 
 { only code that calls the two procedures below is counted }
 { ---- recursion ---- }
@@ -1542,7 +1481,7 @@ begin
   FreeAndNil(Std[1]);
   FreeAndNil(Std[2]);
   FreeAndNil(LastExc);
-  AuditHooks := nil;
+  PyAudit.AuditClearHooks;
   ClearInterned;
   DoneCriticalSection(Lock);
 end;
