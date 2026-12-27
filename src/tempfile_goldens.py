@@ -21,8 +21,7 @@ another user; TEMP names /tmp/tmpgold/alt, so a case whose
 TMPDIR is unusable never reaches the host's /tmp; paths under the root print as '<root>/...'; file
 descriptors print as 'int'; data longer than 64 bytes prints as its
 length and md5; a text-mode tell() whose cookie carries decoder state
-(cookie >= 2**64) prints as 'cookie'; reads of a file by name are made
-only after a flush (CPython buffers writes, the port does not). The
+(cookie >= 2**64) prints as 'cookie'. The
 default text encoding is the locale's, which is UTF-8 on the hosts the
 goldens were made on. umask is 022. All cases are POSIX-only.
 """
@@ -231,9 +230,40 @@ class Session:
                 ignore_cleanup_errors=a[4] == '1', delete=a[5] == '1')
             self.objs[a[0]] = d
             return repr(rel(d.name))
+        if k == 'bytes':
+            return show(tempfile.gettempdirb().replace(
+                ROOT.encode(), b'<root>')) + show(tempfile.gettempprefixb())
         # operations on an object
         o = self.objs[a[0]]
         a = a[1:]
+        if k == 'disk':
+            # what has reached the file, without a flush
+            with open(o.name, 'rb') as fh:
+                return show(fh.read())
+        if k == 'read1':
+            return show(o.read1(int(a[0])))
+        if k == 'peek':
+            return show(o.peek(int(a[0])))
+        if k in ('readinto', 'readinto1'):
+            b = bytearray(int(a[0]))
+            n = getattr(o, k)(b)
+            return '%r %s' % (n, show(bytes(b[:n])))
+        if k == 'detach':
+            self.kept = o.detach()
+            return type(self.kept).__name__
+        if k == 'reconfigure':
+            kw = {}
+            if a[0] != NONE:
+                kw['encoding'] = a[0]
+            if a[1] != NONE:
+                kw['errors'] = a[1]
+            if a[2] != NONE:
+                kw['newline'] = a[2]
+            if a[3] != NONE:
+                kw['line_buffering'] = a[3] == '1'
+            if a[4] != NONE:
+                kw['write_through'] = a[4] == '1'
+            return repr(o.reconfigure(**kw))
         if k == 'del':
             del self.objs[op[1]]
             del o
@@ -564,6 +594,62 @@ def case_td(rng):
     return ops
 
 
+ENCODINGS2 = ['utf-8', 'utf-16', 'utf-16-le', 'utf-32', 'utf-8-sig',
+              'cp1252', 'koi8-r', 'shift_jis', 'utf-7', 'iso2022_jp',
+              'latin-1', 'hex', 'bogus']
+ERRORS2 = [NONE, 'strict', 'replace', 'ignore', 'backslashreplace',
+           'xmlcharrefreplace', 'surrogateescape', 'surrogatepass', 'nope']
+
+
+def case_buffered(rng):
+    """The buffers, what only a binary or a text file has, and codecs."""
+    ops = setup(rng)
+    slot = 'f0'
+    binary = rng.random() < 0.5
+    spooled = rng.random() < 0.3
+    mode = (rng.choice(['w+b', 'w+b', 'r+b', 'wb', 'a+b']) if binary
+            else rng.choice(['w+', 'w+', 'r+', 'w', 'a+']))
+    enc = errs = nl = NONE
+    if not binary:
+        enc = rng.choice(ENCODINGS2)
+        errs = rng.choice(ERRORS2)
+        nl = rng.choice([NONE, '', '\n', '\r\n'])
+    buf = rng.choice(['-1', '-1', '1', '16', '100']
+                     + (['0'] if binary else []))
+    if spooled:
+        ops.append(('stf', slot, str(rng.choice([0, 5, 100, 9000])), mode,
+                    buf, enc, nl, NONE, NONE, NONE, errs))
+    else:
+        ops.append(('ntf', slot, mode, buf, enc, nl, NONE, NONE, NONE, '1',
+                    errs, '1'))
+    more = ['read1', 'peek', 'readinto', 'readinto1']
+    for _ in range(rng.randint(3, 12)):
+        r = rng.random()
+        if r < 0.45:
+            ops += file_ops(rng, slot, binary, 1, spooled)
+        elif r < 0.65 and not spooled:
+            ops.append(('disk', slot))
+        elif r < 0.9 if binary else r < 0.7:
+            k = rng.choice(more[:1] + more[2:] if spooled else more)
+            ops.append((k, slot, str(rng.choice([0, 1, 3, 20, 200, 9000]))))
+        elif not binary and not spooled:
+            ops.append(('reconfigure', slot,
+                        rng.choice([NONE, NONE] + ENCODINGS2),
+                        rng.choice([NONE, NONE] + ERRORS2),
+                        rng.choice([NONE, '', '\n', '\r\n']),
+                        rng.choice([NONE, '0', '1']),
+                        rng.choice([NONE, '0', '1'])))
+    if rng.random() < 0.25:
+        ops.append(('detach', slot))
+        ops += file_ops(rng, slot, binary, 2, spooled)
+    if not spooled:
+        ops.append(('disk', slot))
+        ops.append(('close', slot))
+    ops.append(('bytes',))
+    ops.append(('listdir', '<root>/tmp'))
+    return ops
+
+
 class TDSession(Session):
     def do(self, op):
         if op[0] == 'fill':
@@ -594,10 +680,12 @@ class TDSession(Session):
 
 def main():
     warnings.simplefilter('ignore')
+    # __del__ of a spooled file that was detached or never made
+    sys.unraisablehook = lambda info: None
     os.umask(0o022)
     rng = random.Random(20261222)
     gens = [(case_names, 200), (case_ntf, 350), (case_tf, 150),
-            (case_stf, 300), (case_td, 200)]
+            (case_stf, 300), (case_td, 200), (case_buffered, 600)]
     cases = []
     for gen, n in gens:
         for _ in range(n):

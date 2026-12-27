@@ -101,6 +101,35 @@ type
     Microseconds: Int64;
   end;
 
+const
+  { datetime.MINYEAR and MAXYEAR }
+  MinYear = 1;
+  MaxYear = 9999;
+
+  { date.min, max and resolution, and those of the other classes }
+  DateMin: TDateRec = (Year: MinYear; Month: 1; Day: 1);
+  DateMax: TDateRec = (Year: MaxYear; Month: 12; Day: 31);
+  DateResolution: TTimedelta = (Days: 1; Seconds: 0; Microseconds: 0);
+  TimeMin: TTimeRec = (Hour: 0; Minute: 0; Second: 0; Microsecond: 0);
+  TimeMax: TTimeRec = (Hour: 23; Minute: 59; Second: 59;
+    Microsecond: 999999);
+  TimeResolution: TTimedelta = (Days: 0; Seconds: 0; Microseconds: 1);
+  DateTimeMin: TDateTimeRec = (
+    Date: (Year: MinYear; Month: 1; Day: 1);
+    Time: (Hour: 0; Minute: 0; Second: 0; Microsecond: 0);
+    HasTz: False; OffsetSeconds: 0; OffsetMicroseconds: 0);
+  DateTimeMax: TDateTimeRec = (
+    Date: (Year: MaxYear; Month: 12; Day: 31);
+    Time: (Hour: 23; Minute: 59; Second: 59; Microsecond: 999999);
+    HasTz: False; OffsetSeconds: 0; OffsetMicroseconds: 0);
+  DateTimeResolution: TTimedelta = (Days: 0; Seconds: 0; Microseconds: 1);
+  TimedeltaMin: TTimedelta = (Days: -999999999; Seconds: 0;
+    Microseconds: 0);
+  TimedeltaMax: TTimedelta = (Days: 999999999; Seconds: 86399;
+    Microseconds: 999999);
+  TimedeltaResolution: TTimedelta = (Days: 0; Seconds: 0;
+    Microseconds: 1);
+
 { ---- date ---- }
 function DateCreate(Year, Month, Day: Integer): TDateRec;
 function IsLeapYear(Year: Integer): Boolean;
@@ -251,8 +280,6 @@ uses
 // ---- Calendar helpers ---------------------------------------------------------
 
 const
-  MinYear = 1;
-  MaxYear = 9999;
   { the number of 31 December 9999, counted from 1 January of year 1 }
   MaxOrdinal = 3652059;
   MaxDeltaDays = 999999999;
