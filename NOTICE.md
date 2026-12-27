@@ -44,6 +44,12 @@ units/fpc/MachineLearning contains parts of LightGBM (MIT, see
 with a part of SciPy, see `LICENSE-scipy.txt`) in MlSearch, and of
 scikit-learn (BSD-3-Clause, see `LICENSE-scikit-learn.txt`) in MlTree and
 NumpyRandom.
+units/fpc/SerialPort is translated from pySerial (BSD-3-Clause, see
+`LICENSE-pyserial.txt`), units/fpc/MicroPython follows mpremote of the
+MicroPython project (MIT, see `LICENSE-micropython.txt`) and
+units/fpc/Firmata follows pyFirmata (MIT, see `LICENSE-pyfirmata.txt`).
+units/fpc/PiRemote follows the Python module rgpio, which is in the public
+domain (the Unlicense).
 Rule of thumb for any file: its header (and the table below) names a
 CPython module → PSF-2.0 derivative; no Python source named → original
 to this project, MIT.
@@ -404,3 +410,9 @@ this tree. FPC rows describe the current `main` units.
 | units/fpc/GetOptX | getopt | Lib/getopt.py (CPython 3.12.13, PSF) | FPC-only port, whole module: getopt, gnu_getopt and GetoptError. Unit GetOptX because Free Pascal has a unit GetOpts. Options are an array of name and value. The messages are not passed to gettext. 1500 goldens (src/getopt_goldens.py). |
 | units/fpc/PwdX | pwd | Modules/pwdmodule.c (CPython 3.12.13, PSF) | FPC-only port, whole module: getpwuid, getpwnam, getpwall and struct_passwd with its repr. Unit PwdX because Free Pascal has a unit Pwd. KeyError is EPyKeyError. On Windows, where Python has no such module, the functions raise EPyModuleNotFoundError. The unit gives OsPath the homes for ~user. |
 | units/fpc/GrpX | grp | Modules/grpmodule.c (CPython 3.12.13, PSF) | FPC-only port, whole module: getgrgid, getgrnam, getgrall and struct_group with its repr. Unit GrpX because Free Pascal has a unit Grp. On Windows as PwdX. 2026-12-26: a gid above the largest one gives the message that CPython 3.12.13 gives, "gid is less than minimum", and the largest gid is shown as -1. |
+| units/fpc/SerialPort | pySerial 3.5 | serial/serialposix.py, serialwin32.py, serialutil.py, rs485.py, urlhandler/protocol_loop.py and protocol_socket.py, tools/list_ports*.py | FPC-only (2026-12-27). Serial ports on Linux, macOS and Windows with all settings of pySerial, the list of ports with their USB details, `socket://` and `loop://`; SerialReplay records a talk with a device and plays it again in tests. The changes are listed in the unit. Not here: RFC 2217, `spy://`, `hwgrep://`, `cp2110://`. Goldens: src/serial_goldens.py; 150 checks on Linux (52 on Windows, where there are no pseudo terminals) pass plain and -Cr -Co -Sew. |
+| units/fpc/Firmata | pyFirmata 1.1.0 | pyfirmata/pyfirmata.py, and the description of the Firmata protocol 2.6 | FPC-only (2026-12-27). Pins, PWM, servos, analog inputs and I2C of a board with StandardFirmata. The board is asked for its pins instead of tables of known boards, and reading waits for the answer. Recorded with the real StandardFirmata 2.5 for the Uno in the simulator simavr; 63 checks pass plain and -Cr -Co -Sew. |
+| units/fpc/MicroPython | mpremote 1.29.0 | mpremote/transport.py, transport_serial.py | FPC-only (2026-12-27). Runs Python code on a board with MicroPython and copies files, by the raw REPL with and without raw paste. Not here: mount, WebREPL, the commands of the command line. Recorded with the real MicroPython 1.22.1; 65 checks pass plain and -Cr -Co -Sew. |
+| units/fpc/PiRemote | rgpio 0.2.2 | rgpio.py | FPC-only (2026-12-27). Client of rgpiod on a Raspberry Pi: pins, alerts, PWM, servos, I2C, SPI, serial lines and the login. Alerts are read instead of called. Not here: groups of pins, waves, scripts, files, shell commands. Recorded with the real rgpiod 0.2.0 on Linux 6.8 with simulated pins; 48 checks pass plain and -Cr -Co -Sew. |
+| units/fpc/LinuxGpio | (none) | original code, from linux/gpio.h, linux/i2c-dev.h, linux/spi/spidev.h | FPC-only (2026-12-27). Pins, edges, I2C, SPI and hardware PWM of the computer itself, by the kernel alone. Tried with Linux 6.8 and the modules gpio-sim and i2c-stub; SPI and PWM only against a made-up kernel. 54 checks pass plain and -Cr -Co -Sew. |
+| units/fpc/Boards | (none) | original code on top of the five units above | FPC-only (2026-12-27). One class for the pins of all boards, and OpenBoard, which finds out what is plugged in. 89 checks, replayed from simulated boards with their real programs (src/boards), pass plain and -Cr -Co -Sew. |

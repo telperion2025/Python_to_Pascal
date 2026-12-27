@@ -13,6 +13,9 @@ Helper programs:
   `name ::= python.expression` per line) or `-e "expr"`. Namespace:
   statistics/st, math/m, bisect, heapq, random, struct, array.
   Copy outputs into the unit's `test_<Name>.pas` expected arguments.
+- **boards/**: simulated boards (Arduino Uno, MicroPython, Raspberry Pi)
+  that run the real programs, to record the talks which the tests of
+  Firmata, MicroPython, PiRemote and Boards replay. See its README.
 - **goldens/**: golden expression files per ported module
   (statistics, decimal, fractions, json, base64, textwrap, math,
   bisect, heapq, random, struct, array, datetime, csv, itertools so

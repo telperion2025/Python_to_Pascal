@@ -5,7 +5,7 @@ program test_Boards;
   python.txt and microbit.txt with MicroPython 1.22.1 and made-up modules
   machine and microbit, and pi.txt with rgpiod 0.2.0 on Linux 6.8 with
   simulated pins. The units Firmata, MicroPython and PiRemote have more about
-  them in their own tests.
+  them in their own tests, and src/boards/README.md tells how to build them.
 
   To record one of them once more:
     test_Boards record uno PORT        (also python and microbit)

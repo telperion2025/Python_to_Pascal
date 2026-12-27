@@ -1599,6 +1599,13 @@ required before breadth elsewhere but may be revisited when scheduled.
   functions are left out on purpose.
 - **Snmp** (2026-12-25): SNMP versions 1 and 2c, client and agent, in the
   shape of pysnmp. 303 checks; the agent was also asked by Net-SNMP.
+- **SerialPort, Firmata, MicroPython, PiRemote, LinuxGpio, Boards**
+  (2026-12-27): Arduino, ESP32, micro:bit, Pico, Raspberry Pi and STM32
+  controlled from this computer. Boards is the common way, the others are
+  the ways to each kind: serial ports as pySerial has them, StandardFirmata,
+  the prompt of MicroPython, rgpiod, and the Linux kernel. 150, 63, 65, 48,
+  54 and 89 checks, against talks recorded from the real programs on
+  simulated hardware (src/boards). Still to do: a try with real boards.
 - **NetFlow, SFlow** (2026-12-25): NetFlow 1, 5 and 9, IPFIX and sFlow 5
   read, collected and summed up. 926 checks against softflowd, nfdump, the
   netflow package and sflowtool.

@@ -1,9 +1,9 @@
 program test_MicroPython;
 
 { Test of MicroPython. board.txt is a talk with a real MicroPython 1.22.1,
-  the unix port with the prompt for devices built in (see README.md in this
-  directory). TalkBoard plays it again, and every byte that is written must be
-  the same as then.
+  the unix port with the prompt for devices built in (src/boards/README.md
+  tells how). TalkBoard plays it again, and every byte that is written must
+  be the same as then.
 
   To record it once more, with a board that has a file system:
   test_MicroPython record PORT
