@@ -97,12 +97,13 @@ type
     function FileExec(const Code, Path: string): RawByteString;
   public
     { opens the port. SoftReset clears the memory of the board first, so that
-      nothing is left of an earlier program }
+      nothing is left of an earlier program. StartTimeout is how long the
+      board may need to answer }
     constructor Create(const PortName: string; BaudRate: Integer = 115200;
-      SoftReset: Boolean = True);
+      SoftReset: Boolean = True; const StartTimeout: Double = 10);
     { with a port that is open already }
     constructor CreateOn(APort: TSerialBase; OwnsPort: Boolean = True;
-      SoftReset: Boolean = True);
+      SoftReset: Boolean = True; const StartTimeout: Double = 10);
     { goes back to the normal prompt and closes the port }
     destructor Destroy; override;
 
@@ -175,7 +176,7 @@ function ParseQuoted(const Text: string; var Position: Integer):
 implementation
 
 uses
-  Classes, SocketX{$IFDEF UNIX}, BaseUnix{$ENDIF};
+  Classes{$IFDEF UNIX}, BaseUnix{$ENDIF};
 
 const
   { keys of the prompt }
@@ -382,7 +383,7 @@ end;
 { ---- Start and end ---- }
 
 constructor TMicroPython.Create(const PortName: string; BaudRate: Integer;
-  SoftReset: Boolean);
+  SoftReset: Boolean; const StartTimeout: Double);
 var
   APort: TSerialBase;
   {$IFDEF WINDOWS}
@@ -425,11 +426,11 @@ begin
       raise;
     end;
   end;
-  CreateOn(APort, True, SoftReset);
+  CreateOn(APort, True, SoftReset, StartTimeout);
 end;
 
 constructor TMicroPython.CreateOn(APort: TSerialBase; OwnsPort,
-  SoftReset: Boolean);
+  SoftReset: Boolean; const StartTimeout: Double);
 begin
   inherited Create;
   FPort := APort;
@@ -437,7 +438,7 @@ begin
   FUseRawPaste := True;
   FTimeout := 10;
   FPort.Timeout := SLICE;
-  EnterRawRepl(SoftReset);
+  EnterRawRepl(SoftReset, StartTimeout);
 end;
 
 destructor TMicroPython.Destroy;
@@ -491,7 +492,7 @@ var
   Part, Got: RawByteString;
 begin
   Data := '';
-  Began := SocketX.MonotonicNs;
+  Began := SerialPort.MonotonicNs;
   LastByte := Began;
   { up to here there is no Ending in FBuffer }
   Scanned := 0;
@@ -525,7 +526,7 @@ begin
     Got := FPort.ReadAll;
     if Got = '' then
       Got := FPort.Read(1);
-    Now_ := SocketX.MonotonicNs;
+    Now_ := SerialPort.MonotonicNs;
     if Got <> '' then
     begin
       LastByte := Now_;
@@ -546,12 +547,12 @@ var
   Began: Int64;
   Got: RawByteString;
 begin
-  Began := SocketX.MonotonicNs;
+  Began := SerialPort.MonotonicNs;
   while Length(FBuffer) < Count do
   begin
     Got := FPort.Read(Count - Length(FBuffer));
     FBuffer := FBuffer + Got;
-    if (Got = '') and ((SocketX.MonotonicNs - Began) / 1e9 >= 10) then
+    if (Got = '') and ((SerialPort.MonotonicNs - Began) / 1e9 >= 10) then
       raise EMicroPythonError.Create('the board does not answer');
   end;
   Result := Copy(FBuffer, 1, Count);
@@ -569,7 +570,7 @@ var
 
   function Rest: Double;
   begin
-    Result := Limit - (SocketX.MonotonicNs - Began) / 1e9;
+    Result := Limit - (SerialPort.MonotonicNs - Began) / 1e9;
     if Result < 0 then
       Result := 0;
   end;
@@ -589,7 +590,7 @@ var
 
 begin
   FInRawRepl := False;
-  Began := SocketX.MonotonicNs;
+  Began := SerialPort.MonotonicNs;
   Tries := 0;
   repeat
     Inc(Tries);

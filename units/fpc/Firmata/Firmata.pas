@@ -269,7 +269,7 @@ function FromPairs(const Data: RawByteString): RawByteString;
 implementation
 
 uses
-  Math, SocketX;
+  Math;
 
 const
   { how long one look at the port lasts, in seconds }
@@ -338,14 +338,14 @@ var
 
   function Seconds(Since: Int64): Double;
   begin
-    Result := (SocketX.MonotonicNs - Since) / 1e9;
+    Result := (SerialPort.MonotonicNs - Since) / 1e9;
   end;
 
   { sends a question again and again until its answer is there }
   procedure Ask(Command: Byte; constref Answered: Boolean);
   begin
     SendSysex(Command);
-    Asked := SocketX.MonotonicNs;
+    Asked := SerialPort.MonotonicNs;
     while not Answered do
     begin
       if Seconds(Started) > Limit then
@@ -355,13 +355,13 @@ var
       if (not Answered) and (Seconds(Asked) >= 1) then
       begin
         SendSysex(Command);
-        Asked := SocketX.MonotonicNs;
+        Asked := SerialPort.MonotonicNs;
       end;
     end;
   end;
 
 begin
-  Started := SocketX.MonotonicNs;
+  Started := SerialPort.MonotonicNs;
   Ask(REPORT_FIRMWARE, FHasFirmware);
   Ask(CAPABILITY_QUERY, FHasCapabilities);
   Ask(ANALOG_MAPPING_QUERY, FHasMapping);
@@ -375,7 +375,7 @@ var
   Got: RawByteString;
 begin
   Result := False;
-  Until_ := SocketX.MonotonicNs + Round(Seconds * 1e9);
+  Until_ := SerialPort.MonotonicNs + Round(Seconds * 1e9);
   repeat
     Got := FPort.ReadAll;
     { a wait for the first byte }
@@ -387,7 +387,7 @@ begin
       Digest;
       Exit(True);
     end;
-  until SocketX.MonotonicNs >= Until_;
+  until SerialPort.MonotonicNs >= Until_;
 end;
 
 procedure TFirmata.Digest;
@@ -776,10 +776,10 @@ begin
   Count := FDigitalCount[Number];
   { the board answers to this with the pins as they are }
   ReportDigital(Number, True);
-  Started := SocketX.MonotonicNs;
+  Started := SerialPort.MonotonicNs;
   while FDigitalCount[Number] = Count do
   begin
-    if (SocketX.MonotonicNs - Started) / 1e9 > FReplyTimeout then
+    if (SerialPort.MonotonicNs - Started) / 1e9 > FReplyTimeout then
       raise EFirmataTimeout.CreateFmt('no answer about pin %d', [Pin]);
     Pump(SLICE);
   end;
@@ -792,13 +792,13 @@ var
   Started: Int64;
   Mask: Integer;
 begin
-  Started := SocketX.MonotonicNs;
+  Started := SerialPort.MonotonicNs;
   { this also switches on that the board tells of changes }
   if DigitalRead(Pin) = Value then
     Exit(True);
   Mask := 1 shl (Pin mod 8);
   while (Timeout < 0) or
-      ((SocketX.MonotonicNs - Started) / 1e9 < Timeout) do
+      ((SerialPort.MonotonicNs - Started) / 1e9 < Timeout) do
   begin
     Pump(SLICE);
     if (FInputs[Pin div 8] and Mask <> 0) = Value then
@@ -821,10 +821,10 @@ begin
   Count := FAnalogCount[Channel];
   { this is answered at once as well }
   ReportAnalog(Channel, True);
-  Started := SocketX.MonotonicNs;
+  Started := SerialPort.MonotonicNs;
   while FAnalogCount[Channel] = Count do
   begin
-    if (SocketX.MonotonicNs - Started) / 1e9 > FReplyTimeout then
+    if (SerialPort.MonotonicNs - Started) / 1e9 > FReplyTimeout then
       raise EFirmataTimeout.CreateFmt('no answer about analog input %d',
         [Channel]);
     Pump(SLICE);
@@ -908,10 +908,10 @@ begin
   CheckPin(Pin);
   Count := FStateReplies;
   SendSysex(PIN_STATE_QUERY, Chr(Pin));
-  Started := SocketX.MonotonicNs;
+  Started := SerialPort.MonotonicNs;
   while (FStateReplies = Count) or (FStatePin <> Pin) do
   begin
-    if (SocketX.MonotonicNs - Started) / 1e9 > FReplyTimeout then
+    if (SerialPort.MonotonicNs - Started) / 1e9 > FReplyTimeout then
       raise EFirmataTimeout.CreateFmt('no answer about the state of pin %d',
         [Pin]);
     Pump(SLICE);
@@ -961,11 +961,11 @@ begin
   Replies := FI2cReplies;
   FNoDevice := False;
   RequestI2c(Address, I2C_READ_ONCE, Request);
-  Started := SocketX.MonotonicNs;
+  Started := SerialPort.MonotonicNs;
   while (FI2cReplies = Replies) or (FI2cAddress <> Address) or
       (FI2cRegister <> Max(Register, 0)) do
   begin
-    if (SocketX.MonotonicNs - Started) / 1e9 > FReplyTimeout then
+    if (SerialPort.MonotonicNs - Started) / 1e9 > FReplyTimeout then
       raise EFirmataTimeout.CreateFmt('no answer about I2C device %d',
         [Address]);
     Pump(SLICE);

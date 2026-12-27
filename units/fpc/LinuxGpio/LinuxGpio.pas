@@ -418,6 +418,7 @@ const
 
 function TLinuxKernel.Open(const Path: string): Integer;
 begin
+  Result := 0;
   raise EPyNotImplementedError.Create(ONLY_LINUX + ': ' + Path);
 end;
 
@@ -429,17 +430,20 @@ end;
 function TLinuxKernel.Ioctl(Fd: Integer; Request: LongWord; Data: Pointer):
   Integer;
 begin
+  Result := 0;
   raise EPyNotImplementedError.Create(ONLY_LINUX);
 end;
 
 function TLinuxKernel.Read(Fd: Integer; Data: Pointer; Count: Integer):
   Integer;
 begin
+  Result := 0;
   raise EPyNotImplementedError.Create(ONLY_LINUX);
 end;
 
 function TLinuxKernel.Wait(Fd: Integer; const Seconds: Double): Integer;
 begin
+  Result := 0;
   raise EPyNotImplementedError.Create(ONLY_LINUX);
 end;
 {$ENDIF}

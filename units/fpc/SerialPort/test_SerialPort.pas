@@ -9,7 +9,7 @@ program test_SerialPort;
 
 uses
   {$IFDEF UNIX}cthreads, BaseUnix,{$ENDIF}
-  SysUtils, Classes, SocketX,
+  SysUtils, Classes, Sockets,
   {$IFDEF LINUX}OsPosix, Shutil, Tempfile,{$ENDIF}
   TestKit, SerialPort, SerialReplay;
 
@@ -174,25 +174,25 @@ end;
 { ---- socket:// ---- }
 
 var
-  Server: TPySocket;
+  Server: Sockets.TSocket;
 
 { answers each line with the same in brackets, until "bye" }
 function ServeLines(Parameter: Pointer): PtrInt;
 var
-  Client: TPySocket;
-  Text: string;
+  Client: Sockets.TSocket;
+  Buffer: array[0..99] of Char;
+  Answer: string;
+  Count: Integer;
 begin
-  Client := Server.Accept;
-  Client.SetTimeout(20);
-  Text := '';
-  while Pos('bye', Text) = 0 do
-  begin
-    Text := Client.RecvStr(100);
-    if Text = '' then
+  Client := Sockets.fpAccept(Server, nil, nil);
+  repeat
+    Count := Sockets.fpRecv(Client, @Buffer, SizeOf(Buffer), 0);
+    if Count <= 0 then
       Break;
-    Client.SendAllStr('[' + Text + ']');
-  end;
-  Client.Free;
+    Answer := '[' + System.Copy(Buffer, 1, Count) + ']';
+    Sockets.fpSend(Client, @Answer[1], Length(Answer), 0);
+  until Pos('bye', Answer) > 0;
+  Sockets.CloseSocket(Client);
   Result := 0;
 end;
 
@@ -202,19 +202,27 @@ var
   Thread: TThreadID;
   Started: Int64;
   Got: string;
+  Address: TInetSockAddr;
+  Size: TSockLen;
 begin
-  Server := TPySocket.Create(SocketX.AF_INET);
-  Server.Bind(SocketX.InetAddr('127.0.0.1', 0));
-  Server.Listen(1);
+  Server := Sockets.fpSocket(AF_INET, SOCK_STREAM, 0);
+  Address := Default(TInetSockAddr);
+  Address.sin_family := AF_INET;
+  Address.sin_addr := Sockets.StrToNetAddr('127.0.0.1');
+  { any port that is free }
+  Sockets.fpBind(Server, @Address, SizeOf(Address));
+  Size := SizeOf(Address);
+  Sockets.fpGetSockName(Server, @Address, @Size);
+  Sockets.fpListen(Server, 1);
   Thread := BeginThread(@ServeLines, nil);
   Port := SerialPort.SerialForUrl('socket://127.0.0.1:' +
-    IntToStr(Server.GetSockName.Port), 9600, 5);
+    IntToStr(Sockets.NToHs(Address.sin_port)), 9600, 5);
   Port.Write('hello');
   TestKit.CheckStr('[hello]', Port.Read(7), 'an answer');
   Port.Timeout := 0.05;
-  Started := SocketX.MonotonicNs;
+  Started := SerialPort.MonotonicNs;
   TestKit.CheckStr('', Port.Read(1), 'no answer');
-  TestKit.CheckBool(True, SocketX.MonotonicNs - Started >= 45000000,
+  TestKit.CheckBool(True, SerialPort.MonotonicNs - Started >= 45000000,
     'it has waited');
   Port.Timeout := 0;
   TestKit.CheckStr('', Port.Read(1), 'without waiting');
@@ -236,7 +244,7 @@ begin
   Port.Free;
   WaitForThreadTerminate(Thread, 10000);
   CloseThread(Thread);
-  Server.Free;
+  Sockets.CloseSocket(Server);
 end;
 
 { ---- SerialReplay ---- }
@@ -473,15 +481,15 @@ begin
   TestKit.CheckStr(#3#4#10#13#17#19#26#255, System.Copy(Buffer, 1, I), 'bytes out');
   BaseUnix.fpWrite(Master, 'abc', 3);
   { a pty hands the bytes over a moment later }
-  Started := SocketX.MonotonicNs;
+  Started := SerialPort.MonotonicNs;
   while (Port.InWaiting < 3) and
-      (SocketX.MonotonicNs - Started < 5000000000) do
+      (SerialPort.MonotonicNs - Started < 5000000000) do
     Sleep(1);
   TestKit.CheckInt(3, Port.InWaiting, 'waiting');
   Port.Timeout := 0.1;
-  Started := SocketX.MonotonicNs;
+  Started := SerialPort.MonotonicNs;
   TestKit.CheckStr('abc', Port.Read(4), 'fewer when the time is over');
-  TestKit.CheckBool(True, SocketX.MonotonicNs - Started >= 95000000,
+  TestKit.CheckBool(True, SerialPort.MonotonicNs - Started >= 95000000,
     'it has waited');
   BaseUnix.fpWrite(Master, 'abc', 3);
   while Port.InWaiting < 3 do

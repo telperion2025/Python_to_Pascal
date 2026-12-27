@@ -16,7 +16,7 @@ program test_LinuxGpio;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  SysUtils, Classes, PyErrors, TestKit, Tempfile, Shutil, LinuxGpio;
+  SysUtils, Classes, PyErrors, TestKit, LinuxGpio;
 
 type
   TFakeKernel = class(TLinuxKernel)
@@ -366,7 +366,8 @@ var
   Pwm: THardwarePwm;
   Text: TextFile;
 begin
-  Root := Tempfile.MkDTemp;
+  Root := SysUtils.GetTempFileName(SysUtils.GetTempDir, 'pwm');
+  SysUtils.DeleteFile(Root);
   Where := Root + '/pwmchip0/pwm1';
   SysUtils.ForceDirectories(Where);
   for Name in TStringArray.Create('period', 'duty_cycle', 'enable') do
@@ -387,7 +388,11 @@ begin
   Pwm.Free;
   TestKit.CheckStr('0', System.Copy(FileLine(Where + '/enable'), 1, 1),
     'off at the end');
-  Shutil.RmTree(Root);
+  for Name in TStringArray.Create('period', 'duty_cycle', 'enable') do
+    SysUtils.DeleteFile(Where + '/' + Name);
+  SysUtils.RemoveDir(Where);
+  SysUtils.RemoveDir(Root + '/pwmchip0');
+  SysUtils.RemoveDir(Root);
 end;
 
 type

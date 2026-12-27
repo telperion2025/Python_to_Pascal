@@ -37,7 +37,7 @@ unit SerialPort;
 interface
 
 uses
-  SysUtils, PyTypes, PyErrors, SocketX;
+  SysUtils, PyTypes, PyErrors, Sockets;
 
 const
   { wait as long as it takes }
@@ -46,6 +46,8 @@ const
   NO_LIMIT = -1;
 
 type
+  TTcpSocket = Sockets.TSocket;
+
   { serial.SerialException }
   ESerialError = class(EPyOSError)
     function PyName: string; override;
@@ -264,7 +266,7 @@ type
     or a board with Wi-Fi. The settings of the line have no effect. }
   TSocketSerial = class(TSerialBase)
   private
-    FSocket: TPySocket;
+    FSocket: TTcpSocket;
     FBuffer: RawByteString;
     { takes what has come; waits up to Seconds, negative for ever }
     procedure Fetch(const Seconds: Double);
@@ -318,12 +320,15 @@ function ComPortsIn(const DevDir, SysDir: string; IncludeLinks: Boolean):
 { the settings of RS485Settings() }
 function DefaultRs485: TRs485Settings;
 
+{ time.monotonic_ns: a clock for time limits, exact to some milliseconds }
+function MonotonicNs: Int64;
+
 implementation
 
 uses
   Classes, Re
   {$IFDEF UNIX}, BaseUnix, Unix, TermIO{$ENDIF}
-  {$IFDEF WINDOWS}, Windows, Registry{$ENDIF};
+  {$IFDEF WINDOWS}, Windows, WinSock2, Registry{$ENDIF};
 
 {$IFDEF DARWIN}
   {$linkframework IOKit}
@@ -354,11 +359,16 @@ end;
 
 { ---- Time limits ---- }
 
+function MonotonicNs: Int64;
+begin
+  Result := Int64(SysUtils.GetTickCount64) * 1000000;
+end;
+
 type
   { serial.serialutil.Timeout }
   TTimeLimit = record
     Infinite, NonBlocking: Boolean;
-    { on the clock of SocketX.MonotonicNs }
+    { on the clock of MonotonicNs }
     Target: Int64;
   end;
 
@@ -366,7 +376,7 @@ function StartLimit(const Seconds: Double): TTimeLimit;
 begin
   Result.Infinite := Seconds < 0;
   Result.NonBlocking := Seconds = 0;
-  Result.Target := SocketX.MonotonicNs;
+  Result.Target := MonotonicNs;
   if Seconds > 0 then
     Result.Target := Result.Target + Round(Seconds * 1e9);
 end;
@@ -378,7 +388,7 @@ begin
     Exit(-1);
   if Limit.NonBlocking then
     Exit(0);
-  Result := (Limit.Target - SocketX.MonotonicNs) / 1e9;
+  Result := (Limit.Target - MonotonicNs) / 1e9;
   if Result < 0 then
     Result := 0;
 end;
@@ -865,6 +875,8 @@ end;
 
 { ---- TSocketSerial ---- }
 
+{$I tcp_client.inc}
+
 procedure TSocketSerial.DoOpen;
 const
   SCHEME = 'socket://';
@@ -886,60 +898,45 @@ begin
   { [::1]:7000 }
   if (Host[1] = '[') and (Host[Length(Host)] = ']') then
     Host := Copy(Host, 2, Length(Host) - 2);
-  if Pos(':', Host) > 0 then
-    FSocket := TPySocket.Create(SocketX.AF_INET6)
-  else
-    FSocket := TPySocket.Create(SocketX.AF_INET);
+  FSocket := NO_SOCKET;
   try
-    FSocket.SetTimeout(5);
-    if Pos(':', Host) > 0 then
-      FSocket.Connect(SocketX.Inet6Addr(Host, Number))
-    else
-      FSocket.Connect(SocketX.InetAddr(Host, Number));
-    { small messages should leave at once }
-    FSocket.SetSockOpt(SocketX.IPPROTO_TCP, SocketX.TCP_NODELAY, 1);
+    FSocket := TcpConnect(Host, Number, 5);
   except
-    on E: EPyOSError do
-    begin
-      FreeAndNil(FSocket);
+    on E: ESerialError do
       raise ESerialError.Create('Could not open port ' + Port + ': ' +
         E.Message);
-    end;
   end;
 end;
 
 procedure TSocketSerial.DoClose;
 begin
-  FreeAndNil(FSocket);
-end;
-
-{ no limit has another number there }
-function SocketLimit(const Seconds: Double): Double;
-begin
-  Result := Seconds;
-  if Seconds < 0 then
-    Result := SocketX.TimeoutNone;
+  Sockets.CloseSocket(FSocket);
+  FSocket := NO_SOCKET;
 end;
 
 procedure TSocketSerial.Fetch(const Seconds: Double);
 var
   Got: RawByteString;
+  Count, Error: Integer;
 begin
-  try
-    FSocket.SetTimeout(SocketLimit(Seconds));
-    Got := FSocket.RecvStr(4096);
-  except
-    { nothing there, or not in time }
-    on EPyBlockingIOError do
+  { nothing there, or not in time }
+  if not TcpWait(FSocket, False, Seconds) then
+    Exit;
+  Got := '';
+  SetLength(Got, 4096);
+  Count := Sockets.fpRecv(FSocket, @Got[1], Length(Got), 0);
+  if Count < 0 then
+  begin
+    Error := Sockets.SocketError;
+    if MustWait(Error) then
       Exit;
-    on EPyTimeoutError do
-      Exit;
-    on E: EPyOSError do
-      raise ESerialError.Create('connection failed (' + E.Message + ')');
+    raise ESerialError.Create('connection failed (' + TcpErrorText(Error) +
+      ')');
   end;
   { an empty answer is the end of the connection }
-  if Got = '' then
+  if Count = 0 then
     raise ESerialError.Create('socket disconnected');
+  SetLength(Got, Count);
   FBuffer := FBuffer + Got;
 end;
 
@@ -959,17 +956,28 @@ begin
 end;
 
 function TSocketSerial.DoWrite(const Data: RawByteString): Integer;
+var
+  Clock: TTimeLimit;
+  Count, Error: Integer;
 begin
-  try
-    FSocket.SetTimeout(SocketLimit(WriteTimeout));
-    FSocket.SendAllStr(Data);
-  except
-    on EPyTimeoutError do
+  Result := 0;
+  Clock := StartLimit(WriteTimeout);
+  while Result < Length(Data) do
+  begin
+    Count := Sockets.fpSend(FSocket, @Data[Result + 1],
+      Length(Data) - Result, SEND_FLAGS);
+    if Count >= 0 then
+    begin
+      Inc(Result, Count);
+      Continue;
+    end;
+    Error := Sockets.SocketError;
+    if not MustWait(Error) then
+      raise ESerialError.Create('connection failed (' + TcpErrorText(Error) +
+        ')');
+    if not TcpWait(FSocket, True, TimeLeft(Clock)) then
       raise ESerialTimeout.Create('Write timeout');
-    on E: EPyOSError do
-      raise ESerialError.Create('connection failed (' + E.Message + ')');
   end;
-  Result := Length(Data);
 end;
 
 function TSocketSerial.DoInWaiting: Integer;

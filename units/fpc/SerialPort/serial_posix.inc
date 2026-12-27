@@ -54,6 +54,8 @@ const
   IO_IN_COUNT = $4004667F;     { FIONREAD }
   IO_OUT_COUNT = $40047473;    { TIOCOUTQ }
   IO_ANY_SPEED = $80045402;    { IOSSIOSPEED }
+  { TermIO does not have this one here }
+  OCRNL = $10;
   { mark and space parity do not exist here }
   STICK_PARITY = 0;
   { taken before the real speed is set }

@@ -238,7 +238,7 @@ function ErrorText(Code: Integer): string;
 implementation
 
 uses
-  MD5, SocketX;
+  MD5;
 
 const
   MAGIC = 1818715245;
@@ -486,7 +486,8 @@ destructor TPiRemote.Destroy;
 begin
   { a destructor must not raise; the Pi may be gone }
   try
-    if FNotesHandle >= 0 then
+    { there are none if the constructor has failed }
+    if (FCommands <> nil) and (FNotesHandle >= 0) then
     begin
       Command(FCommands, CMD_NC, [FNotesHandle]);
       Command(FCommands, CMD_FREE, []);
@@ -580,7 +581,7 @@ var
   Salt, Name, Answer: string;
 begin
   { both sides choose a salt, and only a digest of the secret travels }
-  Salt := LowerCase(IntToHex(SocketX.MonotonicNs and $FFFFFFFFFFFFFFF, 15));
+  Salt := LowerCase(IntToHex(SerialPort.MonotonicNs and $FFFFFFFFFFFFFFF, 15));
   Name := Trim(User);
   if Name = '' then
     Name := 'default';
@@ -738,7 +739,7 @@ var
   Flags: Byte;
 begin
   Alert := Default(TPiAlert);
-  Started := SocketX.MonotonicNs;
+  Started := SerialPort.MonotonicNs;
   while True do
   begin
     while Length(FNotesBuffer) >= ALERT_SIZE do
@@ -757,7 +758,7 @@ begin
     Left := Timeout;
     if Timeout > 0 then
     begin
-      Left := Timeout - (SocketX.MonotonicNs - Started) / 1e9;
+      Left := Timeout - (SerialPort.MonotonicNs - Started) / 1e9;
       if Left < 0 then
         Left := 0;
     end;
@@ -765,7 +766,7 @@ begin
     Got := FNotes.Read(ALERT_SIZE - Length(FNotesBuffer));
     FNotesBuffer := FNotesBuffer + Got;
     if (Length(FNotesBuffer) < ALERT_SIZE) and (Timeout >= 0) and
-        ((SocketX.MonotonicNs - Started) / 1e9 >= Timeout) then
+        ((SerialPort.MonotonicNs - Started) / 1e9 >= Timeout) then
       Exit(False);
   end;
 end;
