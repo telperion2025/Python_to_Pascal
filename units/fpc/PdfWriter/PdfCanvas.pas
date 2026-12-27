@@ -182,6 +182,9 @@ type
     procedure SetTextRenderMode(Mode: Integer);
     procedure SetRise(ARise: Double);
     procedure TextOut(const Text: string);
+    { without a change of the place that X and Y tell; NewLine goes to the
+      next line }
+    procedure TextRaw(const Text: string; NewLine: Boolean);
     procedure TextLine(const Text: string = '');
     { the lines of a text; Trim takes the blanks off them }
     procedure TextLines(const Text: string; Trim: Boolean = True);
@@ -262,6 +265,10 @@ type
 
   TPageCallback = procedure(PageNumber: Integer) of object;
 
+  { for <onDraw> in a paragraph: X and Y are where it stands }
+  TNamedCallback = procedure(C: TPdfCanvas; const Kind, Name,
+    ALabel: string; X, Y: Double) of object;
+
   { Canvas }
   TPdfCanvas = class(TPdfPainter)
   private
@@ -282,6 +289,11 @@ type
     { crop, art, bleed and trim }
     FBoxes: array[0..3] of TDoubles;
     FOnPage: TPageCallback;
+    FTag: TObject;
+    FCallbacks: array of record
+      Name: string;
+      Proc: TNamedCallback;
+    end;
     function NewList: TStringList;
     procedure NewParts;
     procedure FreeParts;
@@ -576,6 +588,11 @@ type
     property StrokeColor: TPdfColor read FState.StrokeColor;
     property LineWidth: Double read FState.LineWidth;
     property Matrix: TPdfMatrix read FState.Matrix;
+    { what <onDraw name="..."/> in a paragraph calls }
+    procedure SetNamedCallback(const Name: string; Proc: TNamedCallback);
+    procedure CallNamed(const Kind, Name, ALabel: string; X, Y: Double);
+    { the document that draws on this canvas }
+    property Tag: TObject read FTag write FTag;
     { called after each page }
     property OnPage: TPageCallback read FOnPage write FOnPage;
   end;
@@ -800,7 +817,7 @@ begin
   Xh := Max(X, X + Width);
   Yl := Min(Y, Y + Height);
   Yh := Max(Y, Y + Height);
-  T := 0.4472 * Radius;
+  T := Double(0.4472) * Radius;
   MoveTo(Xl + Radius, Yl);
   LineTo(Xh - Radius, Yl);
   CurveTo(Xh - T, Yl, Xh, Yl + T, Xh, Yl + Radius);
@@ -833,25 +850,25 @@ begin
   LineTo(Xh - R[3], Yl);
   if R[3] > 0 then
   begin
-    T := 0.4472 * R[3];
+    T := Double(0.4472) * R[3];
     CurveTo(Xh - T, Yl, Xh, Yl + T, Xh, Yl + R[3]);
   end;
   LineTo(Xh, Yh - R[1]);
   if R[1] > 0 then
   begin
-    T := 0.4472 * R[1];
+    T := Double(0.4472) * R[1];
     CurveTo(Xh, Yh - T, Xh - T, Yh, Xh - R[1], Yh);
   end;
   LineTo(Xl + R[0], Yh);
   if R[0] > 0 then
   begin
-    T := 0.4472 * R[0];
+    T := Double(0.4472) * R[0];
     CurveTo(Xl + T, Yh, Xl, Yh - T, Xl, Yh - R[0]);
   end;
   LineTo(Xl, Yl + R[2]);
   if R[2] > 0 then
   begin
-    T := 0.4472 * R[2];
+    T := Double(0.4472) * R[2];
     CurveTo(Xl, Yl + T, Xl + T, Yl, Xl + R[2], Yl);
   end;
   Close;
@@ -1145,7 +1162,7 @@ begin
   FFontName := Name;
   FFontSize := Size;
   if PdfBasics.IsAuto(ALeading) then
-    ALeading := Size * 1.2;
+    ALeading := Size * Double(1.2);
   FLeading := ALeading;
   if PdfFonts.GetFont(Name).Dynamic then
     FSubset := -1
@@ -1267,6 +1284,14 @@ begin
   Add(FormatText(Text));
 end;
 
+procedure TPdfText.TextRaw(const Text: string; NewLine: Boolean);
+begin
+  if NewLine then
+    Add(FormatText(Text) + ' T*')
+  else
+    Add(FormatText(Text));
+end;
+
 procedure TPdfText.TextLine(const Text: string);
 begin
   FX := FX0;
@@ -1333,7 +1358,7 @@ begin
   FFileName := AFileName;
   FOptions := Options;
   if PdfBasics.IsAuto(FOptions.InitialLeading) then
-    FOptions.InitialLeading := FOptions.InitialFontSize * 1.2;
+    FOptions.InitialLeading := FOptions.InitialFontSize * Double(1.2);
   FEnforce := Options.EnforceColorSpace;
   FLists := TList.Create;
   FDoc := TPdfDocument.Create(Options.Compression, Options.Invariant,
@@ -2062,6 +2087,30 @@ begin
   Py := FState.Matrix[1] * X + FState.Matrix[3] * Y + FState.Matrix[5];
 end;
 
+procedure TPdfCanvas.SetNamedCallback(const Name: string;
+  Proc: TNamedCallback);
+begin
+  SetLength(FCallbacks, Length(FCallbacks) + 1);
+  FCallbacks[High(FCallbacks)].Name := Name;
+  FCallbacks[High(FCallbacks)].Proc := Proc;
+end;
+
+procedure TPdfCanvas.CallNamed(const Kind, Name, ALabel: string;
+  X, Y: Double);
+var
+  I: Integer;
+begin
+  for I := High(FCallbacks) downto 0 do
+    if FCallbacks[I].Name = Name then
+    begin
+      FCallbacks[I].Proc(Self, Kind, Name, ALabel, X, Y);
+      Exit;
+    end;
+  { DOWNPORT: raise -> error code }
+  raise EPyAttributeError.Create('Missing ' + Kind +
+    ' callback attribute ''' + Name + '''');
+end;
+
 { ---- lines and shapes ---- }
 
 procedure TPdfCanvas.Line(X1, Y1, X2, Y2: Double);
@@ -2498,7 +2547,7 @@ begin
   FState.FontName := Name;
   FState.FontSize := Size;
   if PdfBasics.IsAuto(Leading) then
-    Leading := Size * 1.2;
+    Leading := Size * Double(1.2);
   FState.Leading := Leading;
   if not PdfFonts.GetFont(Name).Dynamic then
     Add('BT ' + FDoc.InternalFontName(Name) + ' ' +

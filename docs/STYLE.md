@@ -24,6 +24,9 @@ folds real constant expressions (e.g. `2.0/3.0`, `86400000000.0 * 1e9`)
 at Single precision with no warning (verified on FPC 3.2.2, 2026-12-11;
 found via ColorSys HLS goldens). Note a bare literal in a comparison
 (`A = 0.4`) can still fold to Single - compare via a Double variable.
+On x86-64 Linux a literal that is not exact in binary is used in Extended,
+so `X * 0.01` can differ from CPython in the last bit (found via PdfWriter,
+where 3480 * 0.01 gave 34.8): write `X * Double(0.01)`.
 Warning-free + `-Cr -Co`. No OS-specific units in
 interface/core data plane; backend units declare backend APIs separately.
 

@@ -8,9 +8,11 @@ program test_PdfWriter;
 
 uses
   SysUtils, Classes, PyTypes, PyErrors, PyStr, TestKit, PdfBasics,
-  PdfColors, PdfObjects, PdfFonts, PdfPictures, PdfPageSizes, PdfCanvas;
+  PdfColors, PdfObjects, PdfFonts, PdfPictures, PdfPageSizes, PdfCanvas,
+  PdfStyles, PdfLayout, PdfParagraphs;
 
 {$I pdfwriter_goldens.inc}
+{$I pdflayout_goldens.inc}
 
 function Bytes(const Hex: string): string;
 var
@@ -483,6 +485,394 @@ begin
   RunFile('pictures', @DrawPictures, Plain);
 end;
 
+{ ---- whole documents ---- }
+
+type
+  { builds the documents of src/reportlab_layout_goldens.py }
+  TStoryReader = class
+  private
+    FLines: TStringArray;
+    FAt: Integer;
+    procedure OnPage(C: TPdfCanvas; Doc: TDocTemplate);
+    procedure Dot(C: TPdfCanvas; const Kind, Name, ALabel: string;
+      X, Y: Double);
+    function Make(const F: TStringArray): TFlowable;
+    function Block: TFlowables;
+    function MakeList(const F: TStringArray): TFlowable;
+    procedure SetDocument(Doc: TDocTemplate; const F: TStringArray);
+    procedure AddTemplate(Doc: TDocTemplate; const F: TStringArray);
+  public
+    constructor Create(const Spec: string);
+    function Build: string;
+  end;
+
+constructor TStoryReader.Create(const Spec: string);
+begin
+  inherited Create;
+  FLines := PyStr.Split(Spec, #10);
+end;
+
+procedure TStoryReader.Dot(C: TPdfCanvas; const Kind, Name,
+  ALabel: string; X, Y: Double);
+begin
+  if (Kind = 'onDraw') and (Name = 'dot') then
+    C.Circle(X, Y, Length(ALabel));
+end;
+
+procedure TStoryReader.OnPage(C: TPdfCanvas; Doc: TDocTemplate);
+begin
+  C.SetNamedCallback('dot', @Dot);
+  if Doc.Page = 1 then
+    C.BookmarkPage('here');
+  C.DrawString(5, 5, 'Page ' + IntToStr(Doc.Page));
+end;
+
+procedure Unknown(const S: string);
+begin
+  raise Exception.Create('the test does not know ' + S);
+end;
+
+function PStyle(const Spec: string): TParagraphStyle;
+var
+  L, P: TStringArray;
+  I, J: Integer;
+  K, V: string;
+  D: array of Double;
+begin
+  Result := PdfStyles.DefaultParagraphStyle;
+  L := PyStr.Split(Spec, ';');
+  for I := 0 to High(L) do
+  begin
+    J := Pos('=', L[I]);
+    if J = 0 then
+      Continue;
+    K := System.Copy(L[I], 1, J - 1);
+    V := System.Copy(L[I], J + 1, MaxInt);
+    case K of
+      'fontName': Result.FontName := V;
+      'fontSize': Result.FontSize := Num(V);
+      'leading': Result.Leading := Num(V);
+      'alignment': Result.Alignment := PdfStyles.ParseAlign(V);
+      'leftIndent': Result.LeftIndent := Num(V);
+      'rightIndent': Result.RightIndent := Num(V);
+      'firstLineIndent': Result.FirstLineIndent := Num(V);
+      'spaceBefore': Result.SpaceBefore := Num(V);
+      'spaceAfter': Result.SpaceAfter := Num(V);
+      'autoLeading': Result.AutoLeading := V;
+      'textColor': Result.TextColor := PdfColors.ToColor(V);
+      'backColor': Result.BackColor := PdfColors.ToColor(V);
+      'borderColor': Result.BorderColor := PdfColors.ToColor(V);
+      'borderWidth': Result.BorderWidth := Num(V);
+      'borderRadius': Result.BorderRadius := Num(V);
+      'borderPadding':
+        begin
+          P := PyStr.Split(V, ' ');
+          D := nil;
+          SetLength(D, Length(P));
+          for J := 0 to High(P) do
+            D[J] := Num(P[J]);
+          Result.BorderPadding := PdfStyles.Padding(D);
+        end;
+      'allowWidows': Result.AllowWidows := V = '1';
+      'allowOrphans': Result.AllowOrphans := V = '1';
+      'textTransform': Result.TextTransform := V;
+      'endDots': Result.EndDots := V;
+      'splitLongWords': Result.SplitLongWords := V = '1';
+      'justifyLastLine': Result.JustifyLastLine := StrToInt(V);
+      'justifyBreaks': Result.JustifyBreaks := V = '1';
+      'spaceShrinkage': Result.SpaceShrinkage := Num(V);
+      'underlineWidth': Result.UnderlineWidth := V;
+      'underlineOffset': Result.UnderlineOffset := V;
+      'underlineColor': Result.UnderlineColor := PdfColors.ToColor(V);
+      'strikeColor': Result.StrikeColor := PdfColors.ToColor(V);
+      'strikeWidth': Result.StrikeWidth := V;
+      'strikeOffset': Result.StrikeOffset := V;
+      'strikeGap': Result.StrikeGap := V;
+      'linkUnderline': Result.LinkUnderline := V = '1';
+      'bulletIndent': Result.BulletIndent := Num(V);
+      'bulletAnchor': Result.BulletAnchor := V;
+      'keepWithNext': Result.KeepWithNext := V = '1';
+      'pageBreakBefore': Result.PageBreakBefore := V = '1';
+      'frameBreakBefore': Result.FrameBreakBefore := V = '1';
+    else
+      Unknown(K);
+    end;
+  end;
+end;
+
+function LStyle(const Spec: string): TListStyle;
+var
+  L: TStringArray;
+  I, J: Integer;
+  K, V: string;
+begin
+  Result := PdfStyles.DefaultListStyle;
+  L := PyStr.Split(Spec, ';');
+  for I := 0 to High(L) do
+  begin
+    J := Pos('=', L[I]);
+    if J = 0 then
+      Continue;
+    K := System.Copy(L[I], 1, J - 1);
+    V := System.Copy(L[I], J + 1, MaxInt);
+    case K of
+      'leftIndent': Result.LeftIndent := Num(V);
+      'rightIndent': Result.RightIndent := Num(V);
+      'bulletAlign': Result.BulletAlign := V;
+      'bulletType': Result.BulletType := V;
+      'bulletColor': Result.BulletColor := PdfColors.ToColor(V);
+      'bulletFontSize': Result.BulletFontSize := Num(V);
+      'bulletOffsetY': Result.BulletOffsetY := Num(V);
+      'bulletFormat': Result.BulletFormat := V;
+      'bulletDir': Result.BulletRight := V = 'rtl';
+      'bulletDedent':
+        if V = 'auto' then
+          Result.BulletDedent := PDF_AUTO
+        else
+          Result.BulletDedent := Num(V);
+      'start': Result.Start := PyStr.Split(V, ' ');
+      'spaceBefore': Result.SpaceBefore := Num(V);
+      'spaceAfter': Result.SpaceAfter := Num(V);
+    else
+      Unknown(K);
+    end;
+  end;
+end;
+
+function NumOrAuto(const S: string): Double;
+begin
+  Result := PDF_AUTO;
+  if S <> '' then
+    Result := Num(S);
+end;
+
+function TStoryReader.Block: TFlowables;
+var
+  F: TStringArray;
+begin
+  Result := nil;
+  while FAt < Length(FLines) do
+  begin
+    F := PyStr.Split(FLines[FAt], '|');
+    Inc(FAt);
+    if F[0] = '}' then
+      Break;
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := Make(F);
+  end;
+end;
+
+function TStoryReader.MakeList(const F: TStringArray): TFlowable;
+var
+  L: TListFlowable;
+  G: TStringArray;
+  It: TListItem;
+begin
+  L := TListFlowable.Create(LStyle(F[1]));
+  Result := L;
+  while FAt < Length(FLines) do
+  begin
+    G := PyStr.Split(FLines[FAt], '|');
+    Inc(FAt);
+    if G[0] = '}' then
+      Break;
+    if G[0] <> 'item' then
+    begin
+      L.Add(Make(G));
+      Continue;
+    end;
+    It := L.AddItem(Block);
+    It.Value := G[1];
+    It.HasStyle := G[2] <> '';
+    if It.HasStyle then
+      It.Style := LStyle(G[2]);
+  end;
+end;
+
+function TStoryReader.Make(const F: TStringArray): TFlowable;
+const
+  KINDS: array[0..2] of string = ('direct', 'percentage',
+    'proportional');
+  MODES: array[TOverflowMode] of string = ('error', 'overflow', 'shrink',
+    'truncate');
+var
+  R: TRule;
+  I: Integer;
+  M: TOverflowMode;
+  Inside: TFlowables;
+begin
+  Result := nil;
+  case F[0] of
+    'p': Result := TParagraph.Create(F[3], PStyle(F[1]), F[2]);
+    'pre': Result := TPreformatted.Create(StringReplace(F[2], '~', #10,
+      [rfReplaceAll]), PStyle(F[1]));
+    'sp': Result := TSpacer.Create(Num(F[1]), Num(F[2]));
+    'pb': Result := TPageBreak.Create(F[1]);
+    'pbne': Result := TPageBreakIfNotEmpty.Create(F[1]);
+    'cond': Result := TCondPageBreak.Create(Num(F[1]));
+    'nat': Result := TNotAtTopPageBreak.Create;
+    'rule':
+      begin
+        R := TRule.Create(0, Num(F[2]));
+        if F[1][Length(F[1])] = '%' then
+          R.Percent := Num(System.Copy(F[1], 1, Length(F[1]) - 1))
+        else
+          R.Width := Num(F[1]);
+        R.Color := PdfColors.ToColor(F[3]);
+        R.HAlign := PdfStyles.ParseAlign(F[4]);
+        Result := R;
+      end;
+    'anchor': Result := TAnchor.Create(F[1]);
+    'indent': Result := TIndenter.Create(Num(F[1]), Num(F[2]));
+    'fb': Result := TFrameBreak.Create(F[1]);
+    'nf': Result := TNextFrame.Create(F[1]);
+    'npt': Result := TNextPageTemplate.Create(PyStr.Split(F[1], ','));
+    'img':
+      for I := 0 to High(KINDS) do
+        if KINDS[I] = F[3] then
+        begin
+          Result := TPictureFlowable.CreateFrom(
+            TPdfPicture.CreateFromData(Bytes(STORY_PNG)),
+            NumOrAuto(F[1]), NumOrAuto(F[2]), TPictureKind(I));
+          Result.HAlign := PdfStyles.ParseAlign(F[4]);
+        end;
+    'kt': Result := TKeepTogether.Create(Block);
+    'kif':
+      begin
+        Inside := Block;
+        for M := Low(M) to High(M) do
+          if MODES[M] = F[3] then
+            Result := TKeepInFrame.Create(Num(F[1]), Num(F[2]), Inside,
+              M);
+      end;
+    'list': Result := MakeList(F);
+  end;
+  if Result = nil then
+    Unknown(F[0]);
+end;
+
+procedure TStoryReader.SetDocument(Doc: TDocTemplate;
+  const F: TStringArray);
+var
+  M: TStringArray;
+begin
+  Doc.Options.PageSize := PdfPageSizes.PageSize(Num(F[1]), Num(F[2]));
+  Doc.Options.Compression := False;
+  Doc.Options.Invariant := True;
+  M := PyStr.Split(F[3], ',');
+  Doc.LeftMargin := Num(M[0]);
+  Doc.RightMargin := Num(M[1]);
+  Doc.TopMargin := Num(M[2]);
+  Doc.BottomMargin := Num(M[3]);
+  Doc.ShowBoundary := F[4] = '1';
+  Doc.Title := 'T';
+  Doc.Author := 'A';
+end;
+
+procedure TStoryReader.AddTemplate(Doc: TDocTemplate;
+  const F: TStringArray);
+var
+  L, N: TStringArray;
+  I: Integer;
+  Frames: array of TFrame;
+  T: TPageTemplate;
+begin
+  L := PyStr.Split(F[3], ';');
+  Frames := nil;
+  SetLength(Frames, Length(L));
+  for I := 0 to High(L) do
+  begin
+    N := PyStr.Split(L[I], ',');
+    Frames[I] := TFrame.Create(Num(N[0]), Num(N[1]), Num(N[2]),
+      Num(N[3]), N[4]);
+  end;
+  T := Doc.AddPageTemplate(TPageTemplate.Create(F[1], Frames));
+  T.AutoNext := F[2];
+  T.OnPage := @OnPage;
+end;
+
+function TStoryReader.Build: string;
+var
+  Doc: TDocTemplate;
+  Simple: TSimpleDoc;
+  Story: TStory;
+  L: TFlowables;
+  I: Integer;
+begin
+  PdfStyles.Sequencer.Clear;
+  Doc := nil;
+  Story := TStory.Create;
+  try
+    FAt := 1;
+    if (Length(FLines) > 1) and (System.Copy(FLines[1], 1, 4) = 'tpl|')
+      then
+      Doc := TDocTemplate.Create
+    else
+    begin
+      Simple := TSimpleDoc.Create;
+      Simple.OnFirstPage := @OnPage;
+      Simple.OnLaterPages := @OnPage;
+      Doc := Simple;
+    end;
+    SetDocument(Doc, PyStr.Split(FLines[0], '|'));
+    while (FAt < Length(FLines)) and
+      (System.Copy(FLines[FAt], 1, 4) = 'tpl|') do
+    begin
+      AddTemplate(Doc, PyStr.Split(FLines[FAt], '|'));
+      Inc(FAt);
+    end;
+    L := Block;
+    for I := 0 to High(L) do
+      Story.Add(L[I]);
+    Doc.Build(Story);
+    Result := Doc.Data;
+  finally
+    Story.Free;
+    Doc.Free;
+  end;
+end;
+
+procedure CheckStories;
+var
+  I: Integer;
+  R: TStoryReader;
+  Actual, Dir: string;
+begin
+  Dir := GetEnvironmentVariable('PDFWRITER_DUMP');
+  WriteFile('pygold.png', Bytes(STORY_PNG));
+  try
+    for I := 0 to High(STORIES) do
+    begin
+      R := TStoryReader.Create(STORIES[I].Spec);
+      try
+        try
+          Actual := R.Build;
+          if Dir <> '' then
+            WriteFile(Dir + '/' + STORIES[I].Name + '.pas.pdf', Actual);
+          Actual := PdfBasics.Md5Hex(Actual);
+        except
+          on E: EPyError do
+          begin
+            Actual := E.ClassName;
+            if Actual = 'ELayoutError' then
+              Actual := 'error: LayoutError'
+            else
+              Actual := 'error: ' + System.Copy(Actual, 4, MaxInt);
+            if Dir <> '' then
+              WriteFile(Dir + '/' + STORIES[I].Name + '.pas.pdf',
+                Actual + #10 + E.Message);
+          end;
+        end;
+        CheckStr(STORIES[I].Sum, Actual, 'document ' + STORIES[I].Name);
+      finally
+        R.Free;
+      end;
+    end;
+  finally
+    DeleteFile('pygold.png');
+  end;
+end;
+
 { ---- the rows ---- }
 
 procedure CheckPng(const F: TStringArray);
@@ -548,5 +938,6 @@ begin
   RegisterFonts;
   CheckFiles;
   CheckRows;
+  CheckStories;
   TestFinish;
 end.

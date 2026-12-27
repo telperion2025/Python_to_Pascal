@@ -216,6 +216,9 @@ procedure AddMapping(const Family: string; Bold, Italic: Boolean;
 
 { the text in PDFDocEncoding; False if a letter is not in it }
 function EncodePdfDoc(const Text: string; out Bytes: string): Boolean;
+{ the signs that the font Symbol has at the places of these letters: a
+  gives alpha }
+function SymbolText(const Text: string): string;
 
 var
   { where font files are looked for }
@@ -300,6 +303,31 @@ begin
       Hi := M - 1;
   end;
   Result := -1;
+end;
+
+function SymbolText(const Text: string): string;
+const
+  SYMBOLS = 3;
+var
+  Cps: TIntArray;
+  I, J: Integer;
+begin
+  LoadEncoding(SYMBOLS);
+  Cps := PyStr.CodePoints(Text);
+  for I := 0 to High(Cps) do
+  begin
+    if Cps[I] > 255 then
+      { DOWNPORT: raise -> error code }
+      raise EPyKeyError.Create(IntToStr(Cps[I]));
+    J := High(EncCodes[SYMBOLS]);
+    while (J >= 0) and (EncCodes[SYMBOLS][J] <> Cps[I]) do
+      Dec(J);
+    if J >= 0 then
+      Cps[I] := EncChars[SYMBOLS][J]
+    else
+      Cps[I] := 0;
+  end;
+  Result := PyStr.FromCodePoints(Cps);
 end;
 
 function EncodePdfDoc(const Text: string; out Bytes: string): Boolean;

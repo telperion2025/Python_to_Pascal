@@ -57,7 +57,7 @@ uses
 
 function IsAuto(V: Double): Boolean;
 begin
-  Result := V < 0.9 * PDF_AUTO;
+  Result := V < Double(0.9) * PDF_AUTO;
 end;
 
 function Doubles(const V: array of Double): TDoubles;
