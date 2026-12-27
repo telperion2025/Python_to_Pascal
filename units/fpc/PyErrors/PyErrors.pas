@@ -246,6 +246,11 @@ function PyLastOSError(const FilenameRepr: string = ''): EPyOSError;
   when its class has a destructor }
 function CopyException(E: Exception): Exception;
 
+var
+  { sys.stderr.write(), set by the unit Sys, for units that write there but
+    do not use Sys. Without a sys.stderr the text is lost. }
+  StderrHook: procedure(const Text: string) = nil;
+
 implementation
 
 {$IFDEF WINDOWS}

@@ -1,6 +1,6 @@
 unit Glob;
 
-{ Glob - Free Pascal port of Python's glob module (host subset).
+{ Glob - Free Pascal port of Python's glob module.
 
   Translated from CPython Lib/glob.py (3.12 branch, SHA 40533a4):
   a line-by-line translation of _iglob/_glob0/_glob1/_glob2/_rlistdir
@@ -10,7 +10,9 @@ unit Glob;
   host normcase); split/join/splitdrive come from OsPath.
 
   Documented gaps:
-    - Host filesystem only; no dir_fd, no bytes patterns.
+    - No bytes patterns: a string has the bytes of the names.
+    - glob() and iglob() are one function, and its array works in a for-in
+      loop. dir_fd is the last parameter; Windows has none.
     - Result order is directory-listing order (readdir, as
       CPython's scandir); callers needing determinism should sort.
     - In the audit event glob.glob/2, root_dir is None when it is ''.
@@ -28,14 +30,19 @@ uses
 type
   EGlobError = class(EArgumentException);
 
+const
+  { no dir_fd }
+  NO_DIR_FD = Low(Integer);
+
 function GlobEscape(const S: string): string;
 function Glob(const Pattern: string; const RootDir: string = '';
-  Recursive: Boolean = False; IncludeHidden: Boolean = False): TStringArray;
+  Recursive: Boolean = False; IncludeHidden: Boolean = False;
+  DirFd: Integer = NO_DIR_FD): TStringArray;
 
 implementation
 
 uses
-  PyErrors, PyAudit, Os;
+  PyErrors, PyAudit, Os{$IFDEF UNIX}, OsPosix, Stat{$ENDIF};
 
 function HostLib: TPathLib;
 begin
@@ -103,26 +110,87 @@ begin
     Result := Lib.Join([DirName, BaseName]);
 end;
 
-function GIsDir(const P: string): Boolean;
+function GIsDir(Lib: TPathLib; DirFd: Integer; const P: string): Boolean;
 begin
-  { as os.path.isdir }
   { os.path.isdir('') is False }
-  Result := (P <> '') and DirectoryExists(P);
+  if P = '' then
+    Exit(False);
+  {$IFDEF UNIX}
+  if DirFd <> NO_DIR_FD then
+    try
+      Exit(Stat.StatIsDir(OsPosix.StatAt(DirFd, P).st_mode));
+    except
+      on EPyOSError do
+        Exit(False);
+    end;
+  {$ENDIF}
+  Result := Lib.IsDir(P);
 end;
 
-function GLexists(Lib: TPathLib; const P: string): Boolean;
+function GLexists(Lib: TPathLib; DirFd: Integer;
+  const P: string): Boolean;
 { also for a link that points to nothing }
 begin
-  Result := (P <> '') and Lib.Lexists(P);
+  if P = '' then
+    Exit(False);
+  {$IFDEF UNIX}
+  if DirFd <> NO_DIR_FD then
+    try
+      OsPosix.StatAt(DirFd, P, False);
+      Exit(True);
+    except
+      on EPyOSError do
+        Exit(False);
+    end;
+  {$ENDIF}
+  Result := Lib.Lexists(P);
 end;
 
+{$IFDEF UNIX}
+{ the same from an open directory }
+function ListDirFd(DirFd: Integer; const Dir: string; DirOnly: Boolean):
+  TStringArray;
+var
+  Entry: TOsDirEntry;
+  Fd: Integer;
+begin
+  Result := nil;
+  try
+    Fd := DirFd;
+    if Dir <> '' then
+      Fd := OsPosix.OpenAt(DirFd, Dir, O_RDONLY or O_DIRECTORY);
+    try
+      for Entry in OsPosix.ScanDirFd(Fd) do
+        try
+          if not DirOnly or OsPosix.EntryIsDirAt(Fd, Entry) then
+            Push(Result, Entry.Name);
+        except
+          on EPyOSError do
+            { left out };
+        end;
+    finally
+      if Dir <> '' then
+        Os.OsClose(Fd);
+    end;
+  except
+    on EPyOSError do
+      Exit;
+  end;
+end;
+{$ENDIF}
+
 { _iterdir/_listdir: names in listing order; OSError -> empty. }
-function ListDir(Lib: TPathLib; const Dir: string; DirOnly: Boolean): TStringArray;
+function ListDir(Lib: TPathLib; DirFd: Integer;
+  const Dir: string; DirOnly: Boolean): TStringArray;
 var
   Names: TStringArray;
   Arg: string;
   I: Integer;
 begin
+  {$IFDEF UNIX}
+  if DirFd <> NO_DIR_FD then
+    Exit(ListDirFd(DirFd, Dir, DirOnly));
+  {$ENDIF}
   { the current folder if there is no name }
   Result := nil;
   if Dir = '' then
@@ -138,18 +206,19 @@ begin
   end;
   for I := 0 to High(Names) do
     { entry.is_dir() follows symlinks }
-    if (not DirOnly) or DirectoryExists(GJoin(Lib, Arg, Names[I])) then
+    if (not DirOnly) or Lib.IsDir(GJoin(Lib, Arg, Names[I])) then
       Push(Result, Names[I]);
 end;
 
-function Glob1(Lib: TPathLib; const DirName, Pattern: string;
+function Glob1(Lib: TPathLib; DirFd: Integer;
+  const DirName, Pattern: string;
   DirOnly, IncludeHidden: Boolean): TStringArray;
 var
   Names, Kept: TStringArray;
   I: Integer;
 begin
   { a folder that cannot be read has no names }
-  Names := ListDir(Lib, DirName, DirOnly);
+  Names := ListDir(Lib, DirFd, DirName, DirOnly);
   { a pattern with a dot in front asks for hidden names }
   if IncludeHidden or not IsHidden(Pattern) then
   begin
@@ -162,28 +231,30 @@ begin
   Result := FnMatchFilter(Names, Pattern, HostFlavor);
 end;
 
-function Glob0(Lib: TPathLib; const DirName, BaseName: string): TStringArray;
+function Glob0(Lib: TPathLib; DirFd: Integer;
+  const DirName, BaseName: string): TStringArray;
 begin
   Result := nil;
   if BaseName <> '' then
   { no signs in the name, so only look if it is there }
   begin
-    if GLexists(Lib, GJoin(Lib, DirName, BaseName)) then
+    if GLexists(Lib, DirFd, GJoin(Lib, DirName, BaseName)) then
       Push(Result, BaseName);
   { a pattern with a separator at the end means a folder }
   end
-  else if GIsDir(DirName) then
+  else if GIsDir(Lib, DirFd, DirName) then
     Push(Result, BaseName);
 end;
 
-procedure RListDir(Lib: TPathLib; const DirName: string; DirOnly,
+procedure RListDir(Lib: TPathLib; DirFd: Integer;
+  const DirName: string; DirOnly,
   IncludeHidden: Boolean; var Acc: TStringArray);
 var
   Names, Sub: TStringArray;
   I, J: Integer;
   Path: string;
 begin
-  Names := ListDir(Lib, DirName, DirOnly);
+  Names := ListDir(Lib, DirFd, DirName, DirOnly);
   for I := 0 to High(Names) do
     if IncludeHidden or not IsHidden(Names[I]) then
     begin
@@ -194,24 +265,26 @@ begin
       else
         Path := Names[I];
       Sub := nil;
-      RListDir(Lib, Path, DirOnly, IncludeHidden, Sub);
+      RListDir(Lib, DirFd, Path, DirOnly, IncludeHidden, Sub);
       for J := 0 to High(Sub) do
         { the names count from the first folder }
         Push(Acc, GJoin(Lib, Names[I], Sub[J]));
     end;
 end;
 
-function Glob2(Lib: TPathLib; const DirName: string;
+function Glob2(Lib: TPathLib; DirFd: Integer;
+  const DirName: string;
   DirOnly, IncludeHidden: Boolean): TStringArray;
 begin
   Result := nil;
-  if (DirName = '') or GIsDir(DirName) then
+  if (DirName = '') or GIsDir(Lib, DirFd, DirName) then
     { two stars also stand for no folder at all }
     Push(Result, '');
-  RListDir(Lib, DirName, DirOnly, IncludeHidden, Result);
+  RListDir(Lib, DirFd, DirName, DirOnly, IncludeHidden, Result);
 end;
 
-function IGlob(Lib: TPathLib; const PathName, RootDir: string;
+function IGlob(Lib: TPathLib; DirFd: Integer;
+  const PathName, RootDir: string;
   Recursive, DirOnly, IncludeHidden: Boolean): TStringArray;
 var
   SP: TStringPair;
@@ -230,10 +303,10 @@ begin
     if BaseName <> '' then
     { the root counts only for the look, not for the answer }
     begin
-      if GLexists(Lib, GJoin(Lib, RootDir, PathName)) then
+      if GLexists(Lib, DirFd, GJoin(Lib, RootDir, PathName)) then
         Push(Result, PathName);
     end
-    else if GIsDir(GJoin(Lib, RootDir, DirName)) then
+    else if GIsDir(Lib, DirFd, GJoin(Lib, RootDir, DirName)) then
       Push(Result, PathName);
     Exit;
   end;
@@ -241,14 +314,14 @@ begin
   if DirName = '' then
   begin
     if Recursive and IsRecursive(BaseName) then
-      Result := Glob2(Lib, RootDir, DirOnly, IncludeHidden)
+      Result := Glob2(Lib, DirFd, RootDir, DirOnly, IncludeHidden)
     else
-      Result := Glob1(Lib, RootDir, BaseName, DirOnly, IncludeHidden);
+      Result := Glob1(Lib, DirFd, RootDir, BaseName, DirOnly, IncludeHidden);
     Exit;
   end;
   { the folder has signs too, so find all that fit first }
   if (DirName <> PathName) and HasMagic(DirName) then
-    Dirs := IGlob(Lib, DirName, RootDir, Recursive, True, IncludeHidden)
+    Dirs := IGlob(Lib, DirFd, DirName, RootDir, Recursive, True, IncludeHidden)
   else
   begin
     Dirs := nil;
@@ -268,12 +341,12 @@ begin
   for I := 0 to High(Dirs) do
   begin
     case Kind of
-      2: Names := Glob2(Lib, GJoin(Lib, RootDir, Dirs[I]), DirOnly,
+      2: Names := Glob2(Lib, DirFd, GJoin(Lib, RootDir, Dirs[I]), DirOnly,
            IncludeHidden);
-      1: Names := Glob1(Lib, GJoin(Lib, RootDir, Dirs[I]), BaseName,
+      1: Names := Glob1(Lib, DirFd, GJoin(Lib, RootDir, Dirs[I]), BaseName,
            DirOnly, IncludeHidden);
     else
-      Names := Glob0(Lib, GJoin(Lib, RootDir, Dirs[I]), BaseName);
+      Names := Glob0(Lib, DirFd, GJoin(Lib, RootDir, Dirs[I]), BaseName);
     end;
     for J := 0 to High(Names) do
       { with the folder in front, as in the pattern }
@@ -305,7 +378,7 @@ begin
 end;
 
 function Glob(const Pattern: string; const RootDir: string;
-  Recursive, IncludeHidden: Boolean): TStringArray;
+  Recursive, IncludeHidden: Boolean; DirFd: Integer): TStringArray;
 var
   Lib: TPathLib;
   I: Integer;
@@ -315,10 +388,16 @@ begin
     PyAudit.AuditEvent('glob.glob/2', PyAudit.TAuditArgs.Create(
       PyAudit.AuditText(Pattern), PyAudit.AuditBool(Recursive),
       PyAudit.AuditText(RootDir, RootDir <> ''),
-      PyAudit.AuditInt(0, False)));
+      PyAudit.AuditInt(DirFd, DirFd <> NO_DIR_FD)));
+  {$IFDEF WINDOWS}
+  if DirFd <> NO_DIR_FD then
+    raise EPyNotImplementedError.Create(
+      'dir_fd unavailable on this platform');
+  {$ENDIF}
   Lib := HostLib;
   try
-    Result := IGlob(Lib, Pattern, RootDir, Recursive, False, IncludeHidden);
+    Result := IGlob(Lib, DirFd, Pattern, RootDir, Recursive, False,
+      IncludeHidden);
   finally
     Lib.Free;
   end;

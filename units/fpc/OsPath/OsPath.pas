@@ -18,8 +18,9 @@ unit OsPath;
     basename, dirname, normpath, abspath (explicit-cwd core + host
     convenience), relpath (explicit-cwd core + host convenience),
     commonpath, commonprefix, expanduser, expandvars.
-  Host queries (SysUtils-backed, host-decoded): exists, lexists,
-  isfile, isdir, getsize, getmtime.
+  Host queries, whose errors are those of PyErrors: exists, lexists,
+  isfile, isdir, islink, ismount, realpath, getsize, getmtime, getatime,
+  getctime, samefile, sameopenfile. samestat is in the unit GenericPath.
 
   Documented gaps:
     - No bytes paths; strings only.
@@ -27,8 +28,6 @@ unit OsPath;
       system: they expand in a program that uses the PwdX unit (or PathLib,
       which uses it), which sets UserHomeHook. Without it the path is
       returned unchanged, as Python does without its pwd module.
-    - samefile/sameopenfile/samestat and the other times of a file are in
-      the unit GenericPath, where Python has them too.
     - RealPath of the Windows rules follows the links on Windows only;
       elsewhere it is abspath(), as in Python. On Windows Python also reads
       a link that leads nowhere by itself, to resolve the part before it;
@@ -97,7 +96,7 @@ type
     function CommonPath(const Paths: array of string): string;
     function CommonPrefix(const Paths: array of string): string;
 
-    { Host queries (host-decoded; SysUtils backend). }
+    { Host queries. }
     function Exists(const P: string): Boolean;
     { True also for a link that leads nowhere }
     function Lexists(const P: string): Boolean;
@@ -111,7 +110,13 @@ type
     function IsFile(const P: string): Boolean;
     function IsDir(const P: string): Boolean;
     function GetSize(const P: string): Int64;
-    function GetMtime(const P: string): TDateTime;
+    { seconds since 1970 }
+    function GetMtime(const P: string): Double;
+    function GetAtime(const P: string): Double;
+    function GetCtime(const P: string): Double;
+    function SameFile(const P1, P2: string): Boolean;
+    { of two descriptors }
+    function SameOpenFile(Fd1, Fd2: Integer): Boolean;
   end;
 
 { the path rules of POSIX and of Windows. Each call gives the same object, which
@@ -126,7 +131,7 @@ var
 implementation
 
 uses
-  Classes, PyErrors{$IFDEF UNIX}, BaseUnix{$ENDIF}
+  Classes, PyErrors, GenericPath{$IFDEF UNIX}, BaseUnix{$ENDIF}
   {$IFDEF WINDOWS}, Windows{$ENDIF};
 
 { used before they are written }
@@ -1219,7 +1224,7 @@ end;
 
 function TPathLib.Exists(const P: string): Boolean;
 begin
-  Result := FileExists(P) or DirectoryExists(P);
+  Result := GenericPath.GenericExists(P);
 end;
 
 {$IFDEF WINDOWS}
@@ -1581,32 +1586,42 @@ end;
 
 function TPathLib.IsFile(const P: string): Boolean;
 begin
-  Result := FileExists(P);
+  Result := GenericPath.GenericIsFile(P);
 end;
 
 function TPathLib.IsDir(const P: string): Boolean;
 begin
-  Result := DirectoryExists(P);
+  Result := GenericPath.GenericIsDir(P);
 end;
 
 function TPathLib.GetSize(const P: string): Int64;
-var
-  SR: TSearchRec;
 begin
-  if FindFirst(P, faAnyFile, SR) <> 0 then
-    raise EOsPathError.Create('No such file or directory: ' + P);
-  try
-    Result := SR.Size;
-  finally
-    SysUtils.FindClose(SR);
-  end;
+  Result := GenericPath.GenericGetSize(P);
 end;
 
-function TPathLib.GetMtime(const P: string): TDateTime;
+function TPathLib.GetMtime(const P: string): Double;
 begin
-  Result := FileAge(P);
-  if Result < 0 then
-    raise EOsPathError.Create('No such file or directory: ' + P);
+  Result := GenericPath.GenericGetMtime(P);
+end;
+
+function TPathLib.GetAtime(const P: string): Double;
+begin
+  Result := GenericPath.GenericGetAtime(P);
+end;
+
+function TPathLib.GetCtime(const P: string): Double;
+begin
+  Result := GenericPath.GenericGetCtime(P);
+end;
+
+function TPathLib.SameFile(const P1, P2: string): Boolean;
+begin
+  Result := GenericPath.GenericSameFile(P1, P2);
+end;
+
+function TPathLib.SameOpenFile(Fd1, Fd2: Integer): Boolean;
+begin
+  Result := GenericPath.GenericSameOpenFile(Fd1, Fd2);
 end;
 
 initialization

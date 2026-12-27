@@ -3,21 +3,17 @@ unit Stat;
 { Stat - Pascal port of CPython 3.12 Lib/stat.py plus the
   os.stat_result surface: mode-bit constants, S_IS* tests,
   filemode(), and StatFile/StatLstat returning TStatResult
-  records backed by BaseUnix FpStat/FpLstat.
+  records.
+
+  StatFile is os.stat; Os.OsStat gives the other fields, too. Errors are
+  those of PyErrors.
 
   Deviations:
-  - Times carry whole-second precision (FPC TStat exposes
-    seconds on this RTL); the *_ns fields equal sec*10^9
-    and StatTuple times are integers (CPython yields floats
-    when nanoseconds are nonzero).
-  - No st_birthtime/st_flags/st_file_attributes extras
-    beyond the portable fields (flags are 0).
-  - Errors raise EStatOSError with CPython's
-    '[Errno n] message: path' rendering (errno via
-    FpGetErrNo, message via libc strerror).
+  - Atime, Mtime and Ctime are the whole seconds, as in the tuple of
+    Python; the times with a fraction are AtimeFloat and so on.
   - Text is byte strings (UTF-8 assumed for str).
   - On Windows StatFile follows CPython 3.12 there (via
-    PyTypes.PyWinStat): st_mode from the file attributes (S_IFLNK
+    unit Os): st_mode from the file attributes (S_IFLNK
     for lstat of a symlink), st_ino/st_dev from the file index and
     volume serial, st_nlink, st_uid = st_gid = 0, st_ctime = the
     creation time, *_ns at 100 ns resolution, and errors as
@@ -29,10 +25,10 @@ unit Stat;
 interface
 
 uses
-  SysUtils, Classes, PyTypes;
+  SysUtils, Classes, PyTypes, PyErrors;
 
 type
-  EStatOSError = class(Exception);
+  EStatOSError = PyErrors.EPyOSError;
 
 const
   ST_MODE = 0;
@@ -137,6 +133,9 @@ type
     AtimeNs: Int64;
     MtimeNs: Int64;
     CtimeNs: Int64;
+    AtimeFloat: Double;
+    MtimeFloat: Double;
+    CtimeFloat: Double;
     Flags: Int64;
   end;
 
@@ -151,12 +150,7 @@ function StatIsLnkR(const V: TStatResult): Boolean;
 implementation
 
 uses
-  {$IFDEF UNIX}BaseUnix,{$ENDIF} StringX;
-
-{$IFDEF UNIX}
-function libc_strerror_h(ErrNum: Integer): PChar; cdecl;
-  external 'c' name 'strerror';
-{$ENDIF}
+  Os;
 
 function StatSImode(Mode: Integer): Integer;
 begin
@@ -302,70 +296,30 @@ begin
     Result := Result + '-';
 end;
 
-function StatFile(const Path: string;
-  FollowLinks: Boolean = True): TStatResult;
-{$IFDEF WINDOWS}
+function StatFile(const Path: string; FollowLinks: Boolean): TStatResult;
 var
-  W: TPyWinStat;
-  Err: Cardinal;
-begin
-  { the unit PyWinStat asks Windows }
-  if not PyWinStat(Path, FollowLinks, W, Err) then
-    raise EStatOSError.Create(Format('[WinError %d] %s: %s',
-      [Err, PyWinErrorText(Err), PythonReprStr(Path)]));
-  Result.Mode := W.Mode;
-  Result.Ino := Int64(W.Ino);
-  Result.Dev := Int64(W.Dev);
-  Result.Nlink := W.Nlink;
-  { Windows has no such numbers }
-  Result.Uid := 0;
-  Result.Gid := 0;
-  Result.Size := Int64(W.Size);
-  Result.AtimeNs := W.AtimeNs;
-  Result.MtimeNs := W.MtimeNs;
-  Result.CtimeNs := W.CtimeNs;
-  Result.Atime := W.AtimeNs div 1000000000;
-  Result.Mtime := W.MtimeNs div 1000000000;
-  Result.Ctime := W.CtimeNs div 1000000000;
-  Result.Flags := 0;
-end;
-{$ELSE}
-var
-  St: TStat;
-  Rc: Integer;
-  ErrNo: Integer;
-  ErrMsg: string;
+  St: TOsStatResult;
 begin
   { a link itself or the file behind it }
-  if FollowLinks then
-    Rc := FpStat(PChar(Path), St)
-  else
-    Rc := FpLstat(PChar(Path), St);
-  if Rc <> 0 then
-  begin
-    { read it before any other call changes it }
-    ErrNo := FpGetErrNo;
-    ErrMsg := StrPas(libc_strerror_h(ErrNo));
-    raise EStatOSError.Create(Format('[Errno %d] %s: %s',
-      [ErrNo, ErrMsg, PythonReprStr(Path)]));
-  end;
+  St := Os.OsStat(Path, FollowLinks);
   Result.Mode := St.st_mode;
-  Result.Ino := St.st_ino;
-  Result.Dev := St.st_dev;
+  Result.Ino := Int64(St.st_ino);
+  Result.Dev := Int64(St.st_dev);
   Result.Nlink := St.st_nlink;
   Result.Uid := St.st_uid;
   Result.Gid := St.st_gid;
   Result.Size := St.st_size;
-  Result.Atime := St.st_atime;
-  Result.Mtime := St.st_mtime;
-  Result.Ctime := St.st_ctime;
-  { the system call used here gives only whole seconds }
-  Result.AtimeNs := Result.Atime * 1000000000;
-  Result.MtimeNs := Result.Mtime * 1000000000;
-  Result.CtimeNs := Result.Ctime * 1000000000;
+  Result.Atime := St.st_atime_i;
+  Result.Mtime := St.st_mtime_i;
+  Result.Ctime := St.st_ctime_i;
+  Result.AtimeNs := St.st_atime_ns;
+  Result.MtimeNs := St.st_mtime_ns;
+  Result.CtimeNs := St.st_ctime_ns;
+  Result.AtimeFloat := St.st_atime;
+  Result.MtimeFloat := St.st_mtime;
+  Result.CtimeFloat := St.st_ctime;
   Result.Flags := 0;
 end;
-{$ENDIF}
 
 function StatTuple(const V: TStatResult): TInt64Array;
 begin

@@ -8,7 +8,7 @@ program test_Lzma;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, PyTypes, TestKit, Lzma, Tempfile;
+  SysUtils, Classes, PyTypes, PyErrors, PyIO, TestKit, Lzma, Tempfile;
 
 var
   Caught: Boolean;
@@ -76,10 +76,11 @@ begin
     Move(Data[0], Result[1], Length(Data));
 end;
 
-procedure ExpectError(const What, ExpMsg: string);
+procedure ExpectError(const What, ExpMsg: string;
+  const ExpClass: string = 'ELzmaError');
 begin
   Check(Caught, What + ' raises');
-  CheckStr('ELzmaError', EClass, What + ' class');
+  CheckStr(ExpClass, EClass, What + ' class');
   CheckStr(ExpMsg, EMsg, What + ' msg');
 end;
 
@@ -233,20 +234,23 @@ begin
   try Comp := TLzmaCompressor.Create(99);
   except on Ex: Exception do
     begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
-  ExpectError('bad format comp', 'Invalid container format: 99');
+  ExpectError('bad format comp', 'Invalid container format: 99',
+    'EPyValueError');
 
   ResetCatch;
   try Decomp := TLzmaDecompressor.Create(99);
   except on Ex: Exception do
     begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
-  ExpectError('bad format decomp', 'Invalid container format: 99');
+  ExpectError('bad format decomp', 'Invalid container format: 99',
+    'EPyValueError');
 
   ResetCatch;
   try Comp := TLzmaCompressor.Create(FORMAT_RAW);
   except on Ex: Exception do
     begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
   ExpectError('raw no filters',
-    'Must specify filters for FORMAT_RAW');
+    'Must specify filters for FORMAT_RAW',
+    'EPyValueError');
 
   ResetCatch;
   try
@@ -255,7 +259,8 @@ begin
   except on Ex: Exception do
     begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
   ExpectError('raw preset+filters',
-    'Cannot specify both preset and filter chain');
+    'Cannot specify both preset and filter chain',
+    'EPyValueError');
 
   ResetCatch;
   try
@@ -264,7 +269,8 @@ begin
   except on Ex: Exception do
     begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
   ExpectError('alone check',
-    'Integrity checks are only supported by FORMAT_XZ');
+    'Integrity checks are only supported by FORMAT_XZ',
+    'EPyValueError');
 
   ResetCatch;
   try
@@ -288,16 +294,10 @@ begin
   ExpectError('check unsupported 3',
     'Unsupported integrity check');
 
-  ResetCatch;
-  try
-    F := MakeFilter(0, -1);
-    F.Id := FILTER_LZMA2;
-    F.Preset := 6;
-    Comp := TLzmaCompressor.Create(FORMAT_XZ, -1, -1, [F]);
-  except on Ex: Exception do
-    begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
-  ExpectError('xz with filters',
-    'Cannot specify filters except with FORMAT_RAW');
+  CheckStr('fd377a585a000004e6d6b4460200210116000000742fe5a3010000780000000045' +
+    'aeef83f8ee160a00011901a52c81cc1fb6f37d010000000004595a',
+    HexOf(Lzma.LzmaCompress(TextBytes('x'), FORMAT_XZ, -1, -1,
+      [Lzma.LzmaFilter(FILTER_LZMA2, 6)])), 'xz with filters golden');
 
   ResetCatch;
   try
@@ -309,7 +309,8 @@ begin
     begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
   ExpectError('alone lzma2 filter',
     'Invalid filter chain for FORMAT_ALONE - ' +
-    'must be a single LZMA1 filter');
+    'must be a single LZMA1 filter',
+    'EPyValueError');
 
   ResetCatch;
   try
@@ -318,7 +319,8 @@ begin
     LzmaCompress(TextBytes('x'), FORMAT_RAW, -1, -1, [F]);
   except on Ex: Exception do
     begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
-  ExpectError('raw bad filter id', 'Invalid filter ID: 12345');
+  ExpectError('raw bad filter id', 'Invalid filter ID: 12345',
+    'EPyValueError');
 
   { streaming compressor (probed chunks) }
   Comp := TLzmaCompressor.Create;
@@ -332,12 +334,14 @@ begin
   try Comp.Compress(TextBytes('x'));
   except on Ex: Exception do
     begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
-  ExpectError('comp after flush', 'Compressor has been flushed');
+  ExpectError('comp after flush', 'Compressor has been flushed',
+    'EPyValueError');
   ResetCatch;
   try Comp.Flush;
   except on Ex: Exception do
     begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
-  ExpectError('comp flush again', 'Repeated call to flush()');
+  ExpectError('comp flush again', 'Repeated call to flush()',
+    'EPyValueError');
   Comp.Free;
 
   { streaming decompressor state (probed) }
@@ -356,7 +360,8 @@ begin
   try Decomp.Decompress(TextBytes('extra'), -1);
   except on Ex: Exception do
     begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
-  ExpectError('decomp after eof', 'Already at end of stream');
+  ExpectError('decomp after eof', 'Already at end of stream',
+    'EPyEOFError');
   Decomp.Free;
 
   { max_length (probed) }
@@ -396,13 +401,15 @@ begin
   try LF.Read(-1);
   except on Ex: Exception do
     begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
-  ExpectError('file read on write', 'File not open for reading');
+  ExpectError('file read on write', 'File not open for reading',
+    'EPyUnsupportedOperation');
   ResetCatch;
   try LF.Seek(0, 0);
   except on Ex: Exception do
     begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
   ExpectError('file write seek',
-    'Seeking is only supported on files open for reading');
+    'Seeking is only supported on files open for reading',
+    'EPyUnsupportedOperation');
   LF.Close;
   LF.Free;
   CheckStr('hello file', BytesToText(
@@ -420,14 +427,16 @@ begin
   try LF.Write(TextBytes('x'));
   except on Ex: Exception do
     begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
-  ExpectError('file write on read', 'File not open for writing');
+  ExpectError('file write on read', 'File not open for writing',
+    'EPyUnsupportedOperation');
   LF.Close;
   Check(LF.Closed, 'file closed golden');
   ResetCatch;
   try LF.Read(-1);
   except on Ex: Exception do
     begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
-  ExpectError('file closed read', 'I/O operation on closed file');
+  ExpectError('file closed read', 'I/O operation on closed file',
+    'EPyValueError');
   LF.Free;
   MS.Free;
 
@@ -444,7 +453,8 @@ begin
     begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
   ExpectError('file truncated',
     'Compressed file ended before the ' +
-    'end-of-stream marker was reached');
+    'end-of-stream marker was reached',
+    'EPyEOFError');
   LF.Free;
   MS.Free;
 

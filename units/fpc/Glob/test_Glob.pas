@@ -11,7 +11,7 @@ program test_Glob;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, Glob {$IFDEF UNIX}, BaseUnix {$ENDIF};
+  SysUtils, Os, Classes, Glob {$IFDEF UNIX}, BaseUnix {$ENDIF};
 
 var
   PassCount, FailCount: Integer;
@@ -98,7 +98,7 @@ end;
 procedure TestGoldens;
 var
   GRoot, E, Flags, Pat, Got: string;
-  I, T: Integer;
+  I, T, Fd: Integer;
 begin
   GRoot := IncludeTrailingPathDelimiter(GetTempDir) + 'pytypes_glob_goldens';
   ForceDirectories(GRoot);
@@ -110,6 +110,7 @@ begin
     else
       Touch(GRoot + '/' + E);
   end;
+  Fd := Os.OsOpen(GRoot, O_RDONLY);
   for I := 0 to GlobCaseCount - 1 do
   begin
     T := Pos(#9, GlobCases[I]);
@@ -121,11 +122,16 @@ begin
       Got := StringReplace(SortedLines(Glob.Glob(GRoot + '/' + Pat, '',
         Flags[2] = 'R')), GRoot, '@', [rfReplaceAll])
     else
+    begin
       Got := SortedLines(Glob.Glob(Pat, GRoot, Flags[1] = 'R',
         Flags[2] = 'H'));
+      Check(SortedLines(Glob.Glob(Pat, '', Flags[1] = 'R', Flags[2] = 'H',
+        Fd)) = Got, Format('golden %d with dir_fd', [I]));
+    end;
     Check(Got = GlobExpected[I], Format('golden %d %s [%s]: expected [%s], got [%s]',
       [I, Flags, Pat, GlobExpected[I], Got]));
   end;
+  Os.OsClose(Fd);
   for I := GlobTreeCount - 1 downto 0 do
   begin
     E := GlobTree[I];

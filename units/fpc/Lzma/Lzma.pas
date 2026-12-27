@@ -1,37 +1,23 @@
 unit Lzma;
 
-{ Lzma - Pascal port of Python's lzma module (subset).
+{ Lzma - Free Pascal port of Python's lzma module.
 
-  Interface and behaviour follow CPython 3.12 lzma.py +
-  the _lzma C module (probed 2026-12-11), backed by a
-  dynamic binding to the system liblzma loaded at runtime
-  via DynLibs (no link-time dependency), like Sqlite3.
+  Translated from CPython 3.12 Lib/lzma.py and Modules/_lzmamodule.c. Like
+  Python's module this one calls liblzma, which is loaded when it is first
+  used; ELzmaError tells that it is missing.
 
-  Scope: FORMAT_XZ / FORMAT_ALONE / FORMAT_RAW / FORMAT_AUTO
-  (decoder), integrity checks NONE/CRC32/CRC64/SHA256,
-  presets 0-9 + PRESET_EXTREME, filter chains (DELTA, BCJ
-  x86/powerpc/ia64/arm/armthumb/sparc, LZMA1, LZMA2) for
-  FORMAT_RAW, LZMACompressor/LZMADecompressor streaming
-  classes, one-shot compress/decompress (incl. concatenated
-  streams), is_check_supported, and TLzmaFile sequential
-  read/write with emulated seek on read.
+    LZMACompressor, LZMADecompressor   TLzmaCompressor, TLzmaDecompressor
+    LZMAFile                           TLzmaFile, a stream of PyIO
+    open, compress, decompress         LzmaOpen, LzmaCompress,
+                                       LzmaDecompress
+    is_check_supported                 LzmaIsCheckSupported
+    LZMAError                          ELzmaError
+    _encode_filter_properties,         LzmaEncodeFilterProperties,
+    _decode_filter_properties          LzmaDecodeFilterProperties
 
-  Documented adaptations:
-  - Preset -1 (the Pascal default-argument sentinel) means
-    "not specified" (CPython default preset), where CPython
-    would raise OverflowError for an explicit preset=-1.
-  - CPython ValueError/TypeError conditions (invalid format,
-    filter validation, closed-file and mode errors) raise
-    ELzmaError with the CPython message text; EOFError from
-    LZMADecompressor after end-of-stream likewise maps to
-    ELzmaError('Already at end of stream').
-  - MemLimit 0 means unlimited (CPython None).
-  - TLzmaFile seek on reading is emulated by restarting
-    decompression and skipping; negative targets clamp to
-    0 (matching probed CPython behaviour via BufferedReader).
-  - lzma_stream is handled as an opaque zeroed buffer with
-    the public next_in/avail_in/total_in/next_out/
-    avail_out/total_out field offsets (LP64 layout). }
+  What stands for None: -1 for a preset and for a format of a file, 0 for a
+  memory limit, nil for a list of filters. A filter is a record instead of
+  a dictionary; LzmaFilter makes one in which no option is given. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -39,10 +25,14 @@ unit Lzma;
 interface
 
 uses
-  SysUtils, Classes, PyTypes;
+  SysUtils, Classes, PyTypes, PyErrors, PyIO, CompressIO;
 
 type
-  ELzmaError = class(Exception);
+  { LZMAError, and a library that cannot be loaded }
+  ELzmaError = class(EPyError)
+  public
+    function PyName: string; override;
+  end;
 
 const
   FORMAT_AUTO = 0;
@@ -79,124 +69,154 @@ const
   MODE_NORMAL = 2;
 
 type
+  { the specification of a filter; see LzmaFilter }
   TLzmaFilter = record
     Id: UInt64;
-    Preset: Integer; { -1 = unset (LZMA1/LZMA2) }
-    DictSize: UInt32; { 0 = preset default }
-    Lc: Integer; { -1 = unset }
-    Lp: Integer;
-    Pb: Integer;
-    Mode: Integer;
-    NiceLen: Integer;
-    Mf: Integer;
-    Depth: Integer; { 0 = unset }
-    Dist: UInt32; { DELTA }
-    StartOffset: UInt32; { BCJ filters }
+    { for LZMA1 and LZMA2, -1 if not given }
+    Preset: Int64;
+    DictSize: UInt32; { 0 if not given }
+    Lc, Lp, Pb, Mode, NiceLen, Mf: Integer;
+    Depth: Integer; { 0 if not given }
+    { for DELTA }
+    Dist: UInt32;
+    { for X86 and the others }
+    StartOffset: UInt32;
   end;
-
   TLzmaFilterArray = array of TLzmaFilter;
 
-  TLzmaCompressor = class
+  {$PUSH}{$PACKRECORDS C}
+  { lzma_stream }
+  TLzmaStream = record
+    NextIn: PByte;
+    AvailIn: SizeUInt;
+    TotalIn: UInt64;
+    NextOut: PByte;
+    AvailOut: SizeUInt;
+    TotalOut: UInt64;
+    Allocator, Internal: Pointer;
+    ReservedPtr: array[0..3] of Pointer;
+    SeekPos, Reserved2: UInt64;
+    Reserved3, Reserved4: SizeUInt;
+    ReservedEnum: array[0..1] of Integer;
+  end;
+  {$POP}
+
+  { LZMACompressor }
+  TLzmaCompressor = class(TStreamCompressor)
   private
-    FStreamBuf: array[0..255] of Byte;
-    FInitialized: Boolean;
+    FStream: TLzmaStream;
     FFlushed: Boolean;
-    FFilterBufs: array of TByteArray;
-    function Feed(const Data: TByteArray;
-      Action: Integer): TByteArray;
+    function Run(const Data: TByteArray; Action: Integer): TByteArray;
   public
-    constructor Create(Format: Integer = FORMAT_XZ;
-      Check: Integer = -1; Preset: Integer = -1;
-      Filters: TLzmaFilterArray = nil);
+    { Preset is 0 to 9, optionally together with PRESET_EXTREME. Check -1
+      is the usual one of the format. }
+    constructor Create(Format: Integer = FORMAT_XZ; Check: Integer = -1;
+      Preset: Int64 = -1; Filters: TLzmaFilterArray = nil);
     destructor Destroy; override;
-    function Compress(const Data: TByteArray): TByteArray;
-    function Flush: TByteArray;
+    function Compress(const Data: TByteArray): TByteArray; override;
+    function Flush: TByteArray; override;
   end;
 
-  TLzmaDecompressor = class
+  { LZMADecompressor: one stream. What follows its end is UnusedData. }
+  TLzmaDecompressor = class(TStreamDecompressor)
   private
-    FStreamBuf: array[0..255] of Byte;
-    FInitialized: Boolean;
-    FEof: Boolean;
-    FPending: TByteArray;
-    FUnusedData: TByteArray;
-    FFilterBufs: array of TByteArray;
+    FStream: TLzmaStream;
+    FEof, FNeedsInput: Boolean;
+    FCheck: Integer;
+    FPending, FUnused: TByteArray;
   public
-    constructor Create(Format: Integer = FORMAT_AUTO;
-      MemLimit: UInt64 = 0;
+    constructor Create(Format: Integer = FORMAT_AUTO; MemLimit: UInt64 = 0;
       Filters: TLzmaFilterArray = nil);
     destructor Destroy; override;
-    function Decompress(const Data: TByteArray;
-      MaxLength: Int64 = -1): TByteArray;
-    function Eof: Boolean;
-    function UnusedData: TByteArray;
-    function NeedsInput: Boolean;
+    function Decompress(const Data: TByteArray; MaxLength: Int64 = -1):
+      TByteArray; override;
+    function Eof: Boolean; override;
+    function NeedsInput: Boolean; override;
+    function UnusedData: TByteArray; override;
+    { the integrity check of the stream, CHECK_UNKNOWN before its header
+      was read }
+    property Check: Integer read FCheck;
   end;
 
-  TLzmaFile = class
+  { LZMAFile; modes r, w, x and a, each also with b }
+  TLzmaFile = class(TCompressedFile)
   private
-    FStream: TStream;
-    FOwnedStream: TStream;
-    FClosed: Boolean;
-    FReading: Boolean;
-    FCompressor: TLzmaCompressor;
-    FDecompressor: TLzmaDecompressor;
     FFormat: Integer;
     FMemLimit: UInt64;
     FFilters: TLzmaFilterArray;
-    FPos: Int64;
-    FBuffered: TByteArray;
-    FBufferedPos: Integer;
-    FSourceEof: Boolean;
-    FPending: TByteArray;
-    procedure InitRead;
-    procedure RestartRead;
-    function ReadRawOutput(Want: Integer): TByteArray;
-    procedure CheckOpen;
+    procedure Open(const FileName, AMode: string; FileObj: TBinaryIOBase;
+      AStream: TStream; Format, Check: Integer; Preset: Int64;
+      const Filters: TLzmaFilterArray);
+  protected
+    function NewDecompressor: TStreamDecompressor; override;
+    function TrailingError: ExceptClass; override;
   public
-    constructor CreateRead(Stream: TStream;
-      Format: Integer = FORMAT_AUTO; MemLimit: UInt64 = 0;
+    { Format -1 is FORMAT_AUTO for reading, else FORMAT_XZ }
+    constructor Create(const FileName: string; const AMode: string = 'r';
+      Format: Integer = -1; Check: Integer = -1; Preset: Int64 = -1;
       Filters: TLzmaFilterArray = nil);
+    { FileObj is left open }
+    constructor Create(FileObj: TBinaryIOBase; const AMode: string = 'r';
+      Format: Integer = -1; Check: Integer = -1; Preset: Int64 = -1;
+      Filters: TLzmaFilterArray = nil);
+    { Pascal additions: over a TStream, which is left open; for reading
+      with a limit of the memory }
+    constructor CreateRead(Stream: TStream; Format: Integer = FORMAT_AUTO;
+      MemLimit: UInt64 = 0; Filters: TLzmaFilterArray = nil);
     constructor CreateReadFromFile(const FileName: string;
       Format: Integer = FORMAT_AUTO; MemLimit: UInt64 = 0;
       Filters: TLzmaFilterArray = nil);
-    constructor CreateWrite(Stream: TStream;
-      Format: Integer = FORMAT_XZ; Check: Integer = -1;
-      Preset: Integer = -1;
+    constructor CreateWrite(Stream: TStream; Format: Integer = FORMAT_XZ;
+      Check: Integer = -1; Preset: Int64 = -1;
       Filters: TLzmaFilterArray = nil);
     constructor CreateWriteToFile(const FileName: string;
-      AppendMode: Boolean = False;
-      Format: Integer = FORMAT_XZ; Check: Integer = -1;
-      Preset: Integer = -1;
+      AppendMode: Boolean = False; Format: Integer = FORMAT_XZ;
+      Check: Integer = -1; Preset: Int64 = -1;
       Filters: TLzmaFilterArray = nil);
-    destructor Destroy; override;
-    procedure Close;
-    function Closed: Boolean;
-    function Readable: Boolean;
-    function Writable: Boolean;
-    function Read(Size: Int64 = -1): TByteArray;
-    function ReadLine(Size: Int64 = -1): TByteArray;
-    function Write(const Data: TByteArray): Int64;
-    function Seek(Offset: Int64; Whence: Integer = 0): Int64;
-    function Tell: Int64;
+    function PyClass: string; override;
   end;
 
-function LzmaCompress(const Data: TByteArray;
-  Format: Integer = FORMAT_XZ; Check: Integer = -1;
-  Preset: Integer = -1;
+{ open(): a TLzmaFile, or for a mode with t a TTextIOWrapper. The result is
+  the caller's. Encoding, Errors and Newline are for texts only. }
+function LzmaOpen(const FileName: string; const Mode: string = 'rb';
+  Format: Integer = -1; Check: Integer = -1; Preset: Int64 = -1;
+  Filters: TLzmaFilterArray = nil; const Encoding: string = '';
+  const Errors: string = ''; const Newline: string = NewlineNone): TIOBase;
+{ The same over a file object, which is left open }
+function LzmaOpen(FileObj: TBinaryIOBase; const Mode: string = 'rb';
+  Format: Integer = -1; Check: Integer = -1; Preset: Int64 = -1;
+  Filters: TLzmaFilterArray = nil; const Encoding: string = '';
+  const Errors: string = ''; const Newline: string = NewlineNone): TIOBase;
+
+function LzmaCompress(const Data: TByteArray; Format: Integer = FORMAT_XZ;
+  Check: Integer = -1; Preset: Int64 = -1;
   Filters: TLzmaFilterArray = nil): TByteArray;
+{ All the streams in Data }
 function LzmaDecompress(const Data: TByteArray;
   Format: Integer = FORMAT_AUTO; MemLimit: UInt64 = 0;
   Filters: TLzmaFilterArray = nil): TByteArray;
 function LzmaIsCheckSupported(Check: Integer): Boolean;
+
+{ a filter with this id, and maybe a preset; the options are those of the
+  preset, and of a DELTA filter the distance 1 }
+function LzmaFilter(Id: UInt64; Preset: Int64 = -1): TLzmaFilter;
+{ The options of a filter as bytes, without its id }
+function LzmaEncodeFilterProperties(const Filter: TLzmaFilter): TByteArray;
+{ and back; only the options that the bytes can hold are set }
+function LzmaDecodeFilterProperties(Id: UInt64; const Props: TByteArray):
+  TLzmaFilter;
+
+function LzmaAvailable: Boolean;
+{ the version of the library }
 function LzmaLibVersion: string;
 
 implementation
 
 uses
-  DynLibs;
+  DynLibs, StringX;
 
 const
+  { lzma_ret }
   LZMA_OK = 0;
   LZMA_STREAM_END = 1;
   LZMA_NO_CHECK = 2;
@@ -210,551 +230,596 @@ const
   LZMA_BUF_ERROR = 10;
   LZMA_PROG_ERROR = 11;
 
+  { lzma_action }
   LZMA_RUN = 0;
   LZMA_FINISH = 3;
 
-  StreamBufSize = 256;
+  { LZMA_TELL_NO_CHECK or LZMA_TELL_ANY_CHECK }
+  DECODER_FLAGS = 5;
+  FILTERS_MAX = 4;
+  { LZMA_VLI_UNKNOWN: the id after the last filter }
+  VLI_UNKNOWN = High(UInt64);
+
+  { the names on Linux, macOS and Windows }
+  LIBRARY_NAMES: array[0..4] of string = ('liblzma.so.5', 'liblzma.so',
+    'liblzma.5.dylib', 'liblzma.dylib', 'liblzma-5.dll');
 
 type
-  TLzmaCodeFunc = function(Strm: Pointer;
-    Action: Integer): Integer; cdecl;
-  TLzmaEndFunc = procedure(Strm: Pointer); cdecl;
-  TLzmaEasyEncoderFunc = function(Strm: Pointer;
-    Preset: UInt32; Check: Integer): Integer; cdecl;
-  TLzmaStreamEncoderFunc = function(Strm: Pointer;
-    Filters: Pointer; Check: Integer): Integer; cdecl;
-  TLzmaOptionsEncoderFunc = function(Strm: Pointer;
-    Options: Pointer): Integer; cdecl;
-  TLzmaFiltersEncoderFunc = function(Strm: Pointer;
-    Filters: Pointer): Integer; cdecl;
-  TLzmaStreamDecoderFunc = function(Strm: Pointer;
-    MemLimit: UInt64; Flags: UInt32): Integer; cdecl;
-  TLzmaMemDecoderFunc = function(Strm: Pointer;
-    MemLimit: UInt64): Integer; cdecl;
-  TLzmaPresetFunc = function(Options: Pointer;
-    Preset: UInt32): LongBool; cdecl;
-  TLzmaCheckSupportedFunc = function(Check: Integer): LongBool; cdecl;
-  TLzmaVersionFunc = function: PChar; cdecl;
-
-  TLzmaFilterEntry = record
+  {$PUSH}{$PACKRECORDS C}
+  { lzma_options_lzma; the last part is reserved, or for newer versions }
+  TOptionsLzma = record
+    DictSize: UInt32;
+    PresetDict: Pointer;
+    PresetDictSize, Lc, Lp, Pb: UInt32;
+    Mode: Integer;
+    NiceLen: UInt32;
+    Mf: Integer;
+    Depth: UInt32;
+    Reserved: array[0..23] of Pointer;
+  end;
+  { lzma_options_delta }
+  TOptionsDelta = record
+    DeltaType: Integer;
+    Dist: UInt32;
+    Reserved: array[0..7] of Pointer;
+  end;
+  { lzma_options_bcj }
+  TOptionsBcj = record
+    StartOffset: UInt32;
+  end;
+  { lzma_filter }
+  TFilterEntry = record
     Id: UInt64;
     Options: Pointer;
   end;
-
-var
-  LibHandle: TLibHandle = 0;
-  LibTried: Boolean = False;
-  fnCode: TLzmaCodeFunc;
-  fnEnd: TLzmaEndFunc;
-  fnEasyEncoder: TLzmaEasyEncoderFunc;
-  fnStreamEncoder: TLzmaStreamEncoderFunc;
-  fnAloneEncoder: TLzmaOptionsEncoderFunc;
-  fnRawEncoder: TLzmaFiltersEncoderFunc;
-  fnStreamDecoder: TLzmaStreamDecoderFunc;
-  fnAloneDecoder: TLzmaMemDecoderFunc;
-  fnRawDecoder: TLzmaFiltersEncoderFunc;
-  fnAutoDecoder: TLzmaStreamDecoderFunc;
-  fnLzmaPreset: TLzmaPresetFunc;
-  fnCheckSupported: TLzmaCheckSupportedFunc;
-  fnVersionString: TLzmaVersionFunc;
-
-procedure LoadLib;
-var
-  Names: array[0..4] of string;
-  I: Integer;
-  Found: Boolean;
-begin
-  { one try is enough }
-  if LibTried then
-    Exit;
-  LibTried := True;
-  { the names on Linux, macOS and Windows }
-  Names[0] := 'liblzma.so.5';
-  Names[1] := 'liblzma.so';
-  Names[2] := 'liblzma.5.dylib';
-  Names[3] := 'liblzma.dylib';
-  Names[4] := 'liblzma-5.dll';
-  Found := False;
-  for I := 0 to 4 do
-  begin
-    LibHandle := LoadLibrary(PChar(Names[I]));
-    if LibHandle <> 0 then
-    begin
-      Found := True;
-      Break;
-    end;
+  PFilterEntry = ^TFilterEntry;
+  { lzma_allocator }
+  TAllocator = record
+    Alloc, Free, Opaque: Pointer;
   end;
-  if not Found then
-    raise ELzmaError.Create(
-      'liblzma shared library not found');
-  { look up each routine by its name }
-  fnCode := TLzmaCodeFunc(GetProcAddress(LibHandle, 'lzma_code'));
-  fnEnd := TLzmaEndFunc(GetProcAddress(LibHandle, 'lzma_end'));
-  fnEasyEncoder := TLzmaEasyEncoderFunc(
-    GetProcAddress(LibHandle, 'lzma_easy_encoder'));
-  fnStreamEncoder := TLzmaStreamEncoderFunc(
-    GetProcAddress(LibHandle, 'lzma_stream_encoder'));
-  fnAloneEncoder := TLzmaOptionsEncoderFunc(
-    GetProcAddress(LibHandle, 'lzma_alone_encoder'));
-  fnRawEncoder := TLzmaFiltersEncoderFunc(
-    GetProcAddress(LibHandle, 'lzma_raw_encoder'));
-  fnStreamDecoder := TLzmaStreamDecoderFunc(
-    GetProcAddress(LibHandle, 'lzma_stream_decoder'));
-  fnAloneDecoder := TLzmaMemDecoderFunc(
-    GetProcAddress(LibHandle, 'lzma_alone_decoder'));
-  fnRawDecoder := TLzmaFiltersEncoderFunc(
-    GetProcAddress(LibHandle, 'lzma_raw_decoder'));
-  fnAutoDecoder := TLzmaStreamDecoderFunc(
-    GetProcAddress(LibHandle, 'lzma_auto_decoder'));
-  fnLzmaPreset := TLzmaPresetFunc(
-    GetProcAddress(LibHandle, 'lzma_lzma_preset'));
-  fnCheckSupported := TLzmaCheckSupportedFunc(
-    GetProcAddress(LibHandle, 'lzma_check_is_supported'));
-  fnVersionString := TLzmaVersionFunc(
-    GetProcAddress(LibHandle, 'lzma_version_string'));
-  { without these three nothing works }
-  if (@fnCode = nil) or (@fnEnd = nil) or
-    (@fnEasyEncoder = nil) then
-    raise ELzmaError.Create(
-      'liblzma shared library is missing required symbols');
+  {$POP}
+  { filters as liblzma wants them, with their options }
+  TOptions = record
+    case Integer of
+      0: (Lzma: TOptionsLzma);
+      1: (Delta: TOptionsDelta);
+      2: (Bcj: TOptionsBcj);
+  end;
+  TFilterChain = record
+    Entries: array[0..FILTERS_MAX] of TFilterEntry;
+    Options: array[0..FILTERS_MAX - 1] of TOptions;
+  end;
+
+{ the functions of the library, found when they are needed first }
+var
+  LibLock: TRTLCriticalSection;
+  LibHandle: TLibHandle = NilHandle;
+  LibTried: Boolean = False;
+  LibComplete: Boolean = False;
+  LzmaCode: function(var S: TLzmaStream; Action: Integer): Integer; cdecl;
+  LzmaEnd: procedure(var S: TLzmaStream); cdecl;
+  EasyEncoder: function(var S: TLzmaStream; Preset: UInt32;
+    Check: Integer): Integer; cdecl;
+  StreamEncoder: function(var S: TLzmaStream; Filters: PFilterEntry;
+    Check: Integer): Integer; cdecl;
+  AloneEncoder: function(var S: TLzmaStream; var Options: TOptionsLzma):
+    Integer; cdecl;
+  RawEncoder, RawDecoder: function(var S: TLzmaStream;
+    Filters: PFilterEntry): Integer; cdecl;
+  StreamDecoder, AutoDecoder: function(var S: TLzmaStream;
+    MemLimit: UInt64; Flags: UInt32): Integer; cdecl;
+  AloneDecoder: function(var S: TLzmaStream; MemLimit: UInt64): Integer;
+    cdecl;
+  { gives an lzma_bool, which is one byte }
+  LzmaPreset: function(var Options: TOptionsLzma; Preset: UInt32): Byte;
+    cdecl;
+  CheckIsSupported: function(Check: Integer): Byte; cdecl;
+  GetCheck: function(var S: TLzmaStream): Integer; cdecl;
+  VersionString: function: PChar; cdecl;
+  PropertiesSize: function(out Size: UInt32; var Filter: TFilterEntry):
+    Integer; cdecl;
+  PropertiesEncode: function(var Filter: TFilterEntry; Props: PByte):
+    Integer; cdecl;
+  PropertiesDecode: function(var Filter: TFilterEntry;
+    var Allocator: TAllocator; Props: PByte; Size: SizeUInt): Integer;
+    cdecl;
+
+function LzmaAvailable: Boolean;
+
+  { the address of a function; without it the library is of no use }
+  procedure Find(const Name: string; out Address);
+  begin
+    Pointer(Address) := GetProcAddress(LibHandle, Name);
+    if Pointer(Address) = nil then
+      LibComplete := False;
+  end;
+
+var
+  Name: string;
+begin
+  { only one thread may load it }
+  EnterCriticalSection(LibLock);
+  try
+    if not LibTried then
+    begin
+      { try only once, also when it fails }
+      LibTried := True;
+      for Name in LIBRARY_NAMES do
+        if LibHandle = NilHandle then
+          LibHandle := LoadLibrary(Name);
+      if LibHandle <> NilHandle then
+      begin
+        LibComplete := True;
+        Find('lzma_code', LzmaCode);
+        Find('lzma_end', LzmaEnd);
+        Find('lzma_easy_encoder', EasyEncoder);
+        Find('lzma_stream_encoder', StreamEncoder);
+        Find('lzma_alone_encoder', AloneEncoder);
+        Find('lzma_raw_encoder', RawEncoder);
+        Find('lzma_raw_decoder', RawDecoder);
+        Find('lzma_stream_decoder', StreamDecoder);
+        Find('lzma_auto_decoder', AutoDecoder);
+        Find('lzma_alone_decoder', AloneDecoder);
+        Find('lzma_lzma_preset', LzmaPreset);
+        Find('lzma_check_is_supported', CheckIsSupported);
+        Find('lzma_get_check', GetCheck);
+        Find('lzma_version_string', VersionString);
+        Find('lzma_properties_size', PropertiesSize);
+        Find('lzma_properties_encode', PropertiesEncode);
+        Find('lzma_properties_decode', PropertiesDecode);
+      end;
+    end;
+    Result := LibComplete;
+  finally
+    LeaveCriticalSection(LibLock);
+  end;
+end;
+
+procedure NeedLibrary;
+begin
+  if not LzmaAvailable then
+    raise ELzmaError.Create('liblzma shared library not found');
+end;
+
+function ELzmaError.PyName: string;
+begin
+  Result := 'LZMAError';
 end;
 
 function LzmaLibVersion: string;
 begin
-  LoadLib;
-  if @fnVersionString <> nil then
-    Result := StrPas(fnVersionString())
-  else
-    Result := '';
+  NeedLibrary;
+  Result := StrPas(VersionString());
 end;
 
 function LzmaIsCheckSupported(Check: Integer): Boolean;
 begin
-  LoadLib;
-  { an old library may not have it }
-  if @fnCheckSupported = nil then
-    Exit(False);
-  Result := fnCheckSupported(Check);
+  NeedLibrary;
+  Result := CheckIsSupported(Check) <> 0;
 end;
 
-function RetErrorMessage(Ret: Integer): string;
-begin
-  case Ret of
-    LZMA_MEM_ERROR: Result := 'Memory allocation failed';
-    LZMA_MEMLIMIT_ERROR: Result := 'Memory usage limit exceeded';
-    LZMA_FORMAT_ERROR:
-      Result := 'Input format not supported by decoder';
-    LZMA_OPTIONS_ERROR:
-      Result := 'Invalid or unsupported options';
-    LZMA_DATA_ERROR: Result := 'Corrupt input data';
-    LZMA_BUF_ERROR: Result := 'Buffer error';
-    LZMA_UNSUPPORTED_CHECK:
-      Result := 'Unsupported integrity check';
-    LZMA_PROG_ERROR: Result := 'Internal error';
-  else
-    Result := 'Internal error';
-  end;
-end;
-
-procedure CheckRet(Ret: Integer);
-begin
-  if (Ret <> LZMA_OK) and (Ret <> LZMA_STREAM_END) then
-    raise ELzmaError.Create(RetErrorMessage(Ret));
-end;
-
-{ stream field access at LP64 offsets }
-type
-  TStreamBuf = array[0..255] of Byte;
-
-procedure StreamSetPtr(var Buf: TStreamBuf;
-  Off: Integer; P: Pointer);
-{ the record of the library is only a block of bytes here }
-begin
-  Move(P, Buf[Off], SizeOf(Pointer));
-end;
-
-procedure StreamSetU64(var Buf: TStreamBuf;
-  Off: Integer; V: UInt64);
-begin
-  Move(V, Buf[Off], SizeOf(UInt64));
-end;
-
-function StreamGetU64(const Buf: TStreamBuf;
-  Off: Integer): UInt64;
-begin
-  Move(Buf[Off], Result, SizeOf(UInt64));
-end;
-
-procedure StreamInit(var Buf: TStreamBuf);
-begin
-  { the library wants all fields to be 0 at the start }
-  FillChar(Buf, SizeOf(Buf), 0);
-end;
-
-procedure AppendBytes(var Arr: TByteArray;
-  const Data: TByteArray);
+{ catch_lzma_error }
+procedure CheckCode(Code: Integer);
 var
-  I, Base: Integer;
+  Text: string;
 begin
-  Base := Length(Arr);
-  SetLength(Arr, Base + Length(Data));
-  for I := 0 to High(Data) do
-    Arr[Base + I] := Data[I];
+  case Code of
+    LZMA_OK, LZMA_GET_CHECK, LZMA_NO_CHECK, LZMA_STREAM_END: Exit;
+    LZMA_UNSUPPORTED_CHECK: Text := 'Unsupported integrity check';
+    LZMA_MEM_ERROR: raise EOutOfMemory.Create('');
+    LZMA_MEMLIMIT_ERROR: Text := 'Memory usage limit exceeded';
+    LZMA_FORMAT_ERROR: Text := 'Input format not supported by decoder';
+    LZMA_OPTIONS_ERROR: Text := 'Invalid or unsupported options';
+    LZMA_DATA_ERROR: Text := 'Corrupt input data';
+    LZMA_BUF_ERROR: Text := 'Insufficient buffer space';
+    LZMA_PROG_ERROR: Text := 'Internal error';
+  else
+    Text := 'Unrecognized error from liblzma: ' + IntToStr(Code);
+  end;
+  raise ELzmaError.Create(Text);
 end;
 
-function DefaultFilter: TLzmaFilter;
+{ ---- filters ---- }
+
+function LzmaFilter(Id: UInt64; Preset: Int64): TLzmaFilter;
 begin
-  FillChar(Result, SizeOf(Result), 0);
-  { -1 means not given }
-  Result.Preset := -1;
+  Result := Default(TLzmaFilter);
+  Result.Id := Id;
+  Result.Preset := Preset;
   Result.Lc := -1;
   Result.Lp := -1;
   Result.Pb := -1;
   Result.Mode := -1;
   Result.NiceLen := -1;
   Result.Mf := -1;
+  Result.Dist := 1;
 end;
 
-procedure ApplyLzmaOptions(const F: TLzmaFilter;
-  Buf: TByteArray);
-var
-  Preset: UInt32;
+{ -1 stands for the preset that is used without one }
+procedure SetPreset(var Options: TOptionsLzma; Preset: Int64);
 begin
-  if F.Preset >= 0 then
+  if Preset < 0 then
+    Preset := PRESET_DEFAULT;
+  if LzmaPreset(Options, UInt32(Preset and $FFFFFFFF)) <> 0 then
+    raise ELzmaError.CreateFmt('Invalid compression preset: %d', [Preset]);
+end;
+
+{ parse_filter_chain_spec: the options stay in Chain, which must not move
+  as long as it is used }
+procedure BuildChain(const Filters: TLzmaFilterArray;
+  out Chain: TFilterChain);
+var
+  I: Integer;
+
+  procedure SetLzma(const F: TLzmaFilter; var O: TOptionsLzma);
   begin
-    Preset := UInt32(F.Preset);
-    { lzma_lzma_preset returns true on unsupported preset }
-    if fnLzmaPreset(@Buf[0], Preset) then
-      raise ELzmaError.Create(
-        'Invalid or unsupported options');
+    { First, fill in default values for all the options using a preset.
+      Then, override the defaults with any values given by the caller. }
+    SetPreset(O, F.Preset);
+    if F.DictSize <> 0 then
+      O.DictSize := F.DictSize;
+    if F.Lc >= 0 then
+      O.Lc := F.Lc;
+    if F.Lp >= 0 then
+      O.Lp := F.Lp;
+    if F.Pb >= 0 then
+      O.Pb := F.Pb;
+    if F.Mode >= 0 then
+      O.Mode := F.Mode;
+    if F.NiceLen >= 0 then
+      O.NiceLen := F.NiceLen;
+    if F.Mf >= 0 then
+      O.Mf := F.Mf;
+    if F.Depth <> 0 then
+      O.Depth := F.Depth;
   end;
-  { lzma_options_lzma layout (LP64): dict_size@0,
-    preset_dict@8, preset_dict_size@16, lc@20, lp@24,
-    pb@28, mode@32, nice_len@36, mf@40, depth@44 }
-  if F.DictSize <> 0 then
-    Move(F.DictSize, Buf[0], 4);
-  if F.Lc >= 0 then
-    Move(F.Lc, Buf[20], 4);
-  if F.Lp >= 0 then
-    Move(F.Lp, Buf[24], 4);
-  if F.Pb >= 0 then
-    Move(F.Pb, Buf[28], 4);
-  if F.Mode >= 0 then
-    Move(F.Mode, Buf[32], 4);
-  if F.NiceLen >= 0 then
-    Move(F.NiceLen, Buf[36], 4);
-  if F.Mf >= 0 then
-    Move(F.Mf, Buf[40], 4);
-  if F.Depth <> 0 then
-    Move(F.Depth, Buf[44], 4);
-end;
 
-type
-  TByteArrayArray = array of TByteArray;
-
-function BuildFilterChain(const Filters: TLzmaFilterArray;
-  var KeepBufs: TByteArrayArray): TByteArray;
-var
-  I, EntrySize, Total: Integer;
-  Entries: array of TLzmaFilterEntry;
-  OptBuf: TByteArray;
-  Raw: TByteArray;
 begin
-  Result := nil;
-  KeepBufs := nil;
-  SetLength(Entries, Length(Filters) + 1);
+  Chain := Default(TFilterChain);
+  if Length(Filters) > FILTERS_MAX then
+    raise EPyValueError.CreateFmt('Too many filters - liblzma supports a ' +
+      'maximum of %d', [FILTERS_MAX]);
   for I := 0 to High(Filters) do
   begin
-    { one block with the settings of this filter }
-    SetLength(OptBuf, StreamBufSize);
-    FillChar(OptBuf[0], Length(OptBuf), 0);
+    Chain.Entries[I].Id := Filters[I].Id;
+    Chain.Entries[I].Options := @Chain.Options[I];
     case Filters[I].Id of
       FILTER_LZMA1, FILTER_LZMA2:
-        ApplyLzmaOptions(Filters[I], OptBuf);
+        SetLzma(Filters[I], Chain.Options[I].Lzma);
       FILTER_DELTA:
-        { lzma_options_delta: type enum@0 (0=byte), dist@4 }
-        Move(Filters[I].Dist, OptBuf[4], 4);
+        { the type is 0, LZMA_DELTA_TYPE_BYTE }
+        Chain.Options[I].Delta.Dist := Filters[I].Dist;
       FILTER_X86, FILTER_POWERPC, FILTER_IA64, FILTER_ARM,
       FILTER_ARMTHUMB, FILTER_SPARC:
-        Move(Filters[I].StartOffset, OptBuf[0], 4);
+        Chain.Options[I].Bcj.StartOffset := Filters[I].StartOffset;
     else
-      raise ELzmaError.Create(Format(
-        'Invalid filter ID: %d', [Filters[I].Id]));
+      raise EPyValueError.CreateFmt('Invalid filter ID: %u',
+        [Filters[I].Id]);
     end;
-    { the library only gets a pointer, so keep the block alive }
-    SetLength(KeepBufs, Length(KeepBufs) + 1);
-    KeepBufs[High(KeepBufs)] := OptBuf;
-    Entries[I].Id := Filters[I].Id;
-    Entries[I].Options := @KeepBufs[High(KeepBufs)][0];
   end;
-  { this number marks the end of the list }
-  Entries[High(Entries)].Id := UInt64($FFFFFFFFFFFFFFFF);
-  Entries[High(Entries)].Options := nil;
-  EntrySize := SizeOf(TLzmaFilterEntry);
-  Total := Length(Entries) * EntrySize;
-  SetLength(Raw, Total);
-  Move(Entries[0], Raw[0], Total);
-  Result := Raw;
+  Chain.Entries[Length(Filters)].Id := VLI_UNKNOWN;
 end;
 
-procedure ValidateFormat(Fmt: Integer);
+function LzmaEncodeFilterProperties(const Filter: TLzmaFilter): TByteArray;
+var
+  Chain: TFilterChain;
+  Size: UInt32;
+  { with room for one more, so that there is always an address }
+  Buffer: TByteArray;
 begin
-  if (Fmt <> FORMAT_XZ) and (Fmt <> FORMAT_ALONE) and
-    (Fmt <> FORMAT_RAW) and (Fmt <> FORMAT_AUTO) then
-    raise ELzmaError.Create(Format(
-      'Invalid container format: %d', [Fmt]));
+  NeedLibrary;
+  BuildChain([Filter], Chain);
+  CheckCode(PropertiesSize(Size, Chain.Entries[0]));
+  Buffer := nil;
+  SetLength(Buffer, Size + 1);
+  CheckCode(PropertiesEncode(Chain.Entries[0], @Buffer[0]));
+  Result := Copy(Buffer, 0, Size);
 end;
 
-function ResolveCheck(Format, Check: Integer): Integer;
+{ the memory of lzma_properties_decode comes from here }
+function AllocMemory(Opaque: Pointer; Count, Size: SizeUInt): Pointer; cdecl;
 begin
-  { -1 means the usual check of the format }
-  if Check = -1 then
-  begin
-    if Format = FORMAT_XZ then
-      Result := CHECK_CRC64
+  Assert(Opaque = nil);
+  Result := GetMem(Count * Size);
+end;
+
+procedure FreeMemory(Opaque, P: Pointer); cdecl;
+begin
+  Assert(Opaque = nil);
+  FreeMem(P);
+end;
+
+function LzmaDecodeFilterProperties(Id: UInt64; const Props: TByteArray):
+  TLzmaFilter;
+type
+  POptions = ^TOptions;
+var
+  Entry: TFilterEntry;
+  Allocator: TAllocator;
+  Data: PByte;
+begin
+  NeedLibrary;
+  Entry.Id := Id;
+  Entry.Options := nil;
+  Allocator.Alloc := @AllocMemory;
+  Allocator.Free := @FreeMemory;
+  Allocator.Opaque := nil;
+  Data := nil;
+  if Props <> nil then
+    Data := @Props[0];
+  CheckCode(PropertiesDecode(Entry, Allocator, Data, Length(Props)));
+  try
+    Result := LzmaFilter(Id);
+    { build_filter_spec }
+    case Id of
+      { For LZMA1 filters, only the lc, lp, pb, and dict_size fields are
+        there. For LZMA2 filters, only dict_size. }
+      FILTER_LZMA1:
+        with POptions(Entry.Options)^ do
+        begin
+          Result.Lc := Lzma.Lc;
+          Result.Lp := Lzma.Lp;
+          Result.Pb := Lzma.Pb;
+          Result.DictSize := Lzma.DictSize;
+        end;
+      FILTER_LZMA2:
+        Result.DictSize := POptions(Entry.Options)^.Lzma.DictSize;
+      FILTER_DELTA:
+        Result.Dist := POptions(Entry.Options)^.Delta.Dist;
+      FILTER_X86, FILTER_POWERPC, FILTER_IA64, FILTER_ARM,
+      FILTER_ARMTHUMB, FILTER_SPARC:
+        { no bytes stand for the offset 0 }
+        if Entry.Options <> nil then
+          Result.StartOffset := POptions(Entry.Options)^.Bcj.StartOffset;
     else
-      Result := CHECK_NONE;
-    Exit;
+      raise EPyValueError.CreateFmt('Invalid filter ID: %u', [Id]);
+    end;
+  finally
+    FreeMem(Entry.Options);
   end;
-  if (Format <> FORMAT_XZ) and (Check <> CHECK_NONE) then
-    raise ELzmaError.Create(
-      'Integrity checks are only supported by FORMAT_XZ');
-  Result := Check;
 end;
 
-{ ---- compressor ---- }
+{ ---- LZMACompressor ---- }
 
-constructor TLzmaCompressor.Create(Format: Integer;
-  Check: Integer; Preset: Integer;
+constructor TLzmaCompressor.Create(Format, Check: Integer; Preset: Int64;
   Filters: TLzmaFilterArray);
 var
-  Ret: Integer;
-  Chain: TByteArray;
-  OptBuf: TByteArray;
-  UsePreset: UInt32;
+  Chain: TFilterChain;
+  Options: TOptionsLzma;
+  Plain: UInt32;
 begin
   inherited Create;
-  LoadLib;
-  ValidateFormat(Format);
-  { this one is only for reading }
-  if Format = FORMAT_AUTO then
-    raise ELzmaError.Create(
-      'Invalid container format: 0');
-  { filters are only allowed for some formats }
-  if Length(Filters) > 0 then
-  begin
-    if Format = FORMAT_ALONE then
-    begin
-      { the old format has room for one filter only }
-      if (Length(Filters) <> 1) or
-        (Filters[0].Id <> FILTER_LZMA1) then
-        raise ELzmaError.Create(
-          'Invalid filter chain for FORMAT_ALONE - ' +
-          'must be a single LZMA1 filter');
-    end
-    else if Format <> FORMAT_RAW then
-      raise ELzmaError.Create(
-        'Cannot specify filters except with FORMAT_RAW');
-    if Preset >= 0 then
-      raise ELzmaError.Create(
-        'Cannot specify both preset and filter chain');
-  end;
-  if (Format = FORMAT_RAW) and (Filters = nil) then
-    raise ELzmaError.Create(
-      'Must specify filters for FORMAT_RAW');
-  { also refuses a check that the format cannot hold }
-  Check := ResolveCheck(Format, Check);
-  StreamInit(FStreamBuf);
-  FInitialized := False;
-  FFlushed := False;
-  { a filter chain and no preset, or neither of them }
-  if Preset < 0 then
-    UsePreset := PRESET_DEFAULT
-  else
-    UsePreset := UInt32(Preset);
+  if (Format <> FORMAT_XZ) and (Check <> -1) and (Check <> CHECK_NONE) then
+    raise EPyValueError.Create(
+      'Integrity checks are only supported by FORMAT_XZ');
+  if (Preset >= 0) and (Filters <> nil) then
+    raise EPyValueError.Create(
+      'Cannot specify both preset and filter chain');
+  if Preset > High(UInt32) then
+    raise EPyOverflowError.Create('Value too large for uint32_t type');
+  NeedLibrary;
+  Plain := PRESET_DEFAULT;
+  if Preset >= 0 then
+    Plain := UInt32(Preset);
   case Format of
     FORMAT_XZ:
-    begin
-      Ret := fnEasyEncoder(@FStreamBuf[0], UsePreset, Check);
-      CheckRet(Ret);
-    end;
-    FORMAT_ALONE:
-    begin
-      { the old format wants its settings in a block of their own }
-      if Length(Filters) > 0 then
       begin
-        if (Length(Filters) <> 1) or
-          (Filters[0].Id <> FILTER_LZMA1) then
-          raise ELzmaError.Create(
-            'Invalid filter chain for FORMAT_ALONE - ' +
-            'must be a single LZMA1 filter');
-        SetLength(OptBuf, StreamBufSize);
-        FillChar(OptBuf[0], Length(OptBuf), 0);
-        ApplyLzmaOptions(Filters[0], OptBuf);
+        if Check = -1 then
+          Check := CHECK_CRC64;
+        if Filters = nil then
+          CheckCode(EasyEncoder(FStream, Plain, Check))
+        else
+        begin
+          BuildChain(Filters, Chain);
+          CheckCode(StreamEncoder(FStream, @Chain.Entries[0], Check));
+        end;
+      end;
+    FORMAT_ALONE:
+      if Filters = nil then
+      begin
+        Options := Default(TOptionsLzma);
+        SetPreset(Options, Plain);
+        CheckCode(AloneEncoder(FStream, Options));
       end
       else
       begin
-        SetLength(OptBuf, StreamBufSize);
-        FillChar(OptBuf[0], Length(OptBuf), 0);
-        if fnLzmaPreset(@OptBuf[0], UsePreset) then
-          raise ELzmaError.Create(
-            'Invalid or unsupported options');
+        BuildChain(Filters, Chain);
+        if (Length(Filters) <> 1) or (Filters[0].Id <> FILTER_LZMA1) then
+          raise EPyValueError.Create('Invalid filter chain for ' +
+            'FORMAT_ALONE - must be a single LZMA1 filter');
+        CheckCode(AloneEncoder(FStream, Chain.Options[0].Lzma));
       end;
-      { keep it, as the library holds a pointer to it }
-      SetLength(FFilterBufs, 1);
-      FFilterBufs[0] := OptBuf;
-      Ret := fnAloneEncoder(@FStreamBuf[0],
-        @FFilterBufs[0][0]);
-      CheckRet(Ret);
-    end;
     FORMAT_RAW:
-    begin
-      Chain := BuildFilterChain(Filters, FFilterBufs);
-      Ret := fnRawEncoder(@FStreamBuf[0], @Chain[0]);
-      CheckRet(Ret);
-    end;
+      begin
+        if Filters = nil then
+          raise EPyValueError.Create('Must specify filters for FORMAT_RAW');
+        BuildChain(Filters, Chain);
+        CheckCode(RawEncoder(FStream, @Chain.Entries[0]));
+      end;
+  else
+    raise EPyValueError.CreateFmt('Invalid container format: %d', [Format]);
   end;
-  { only now there is something to free in the library }
-  FInitialized := True;
 end;
 
 destructor TLzmaCompressor.Destroy;
 begin
-  if FInitialized then
-    fnEnd(@FStreamBuf[0]);
-  FInitialized := False;
+  { a stream that was not begun has nothing to free }
+  if FStream.Internal <> nil then
+    LzmaEnd(FStream);
   inherited Destroy;
 end;
 
-function TLzmaCompressor.Feed(const Data: TByteArray;
-  Action: Integer): TByteArray;
+{ feed the data and collect what comes out }
+function TLzmaCompressor.Run(const Data: TByteArray; Action: Integer):
+  TByteArray;
 var
-  Chunk: TByteArray;
-  Produced: Integer;
-  Ret: Integer;
+  Used: SizeInt;
+  Code: Integer;
 begin
   Result := nil;
-  { the input: a pointer and its length }
-  StreamSetPtr(FStreamBuf, 0,
-    nil);
-  if Length(Data) > 0 then
-    StreamSetPtr(FStreamBuf, 0, @Data[0]);
-  StreamSetU64(FStreamBuf, 8, UInt64(Length(Data)));
-  SetLength(Chunk, 65536);
-  while True do
-  begin
-    { the output: a new block each round }
-    StreamSetPtr(FStreamBuf, 24, @Chunk[0]);
-    StreamSetU64(FStreamBuf, 32, UInt64(Length(Chunk)));
-    Ret := fnCode(@FStreamBuf[0], Action);
-    { no data twice in a row is not an error }
-    if (Ret = LZMA_BUF_ERROR) and (Data = nil) and
-      (StreamGetU64(FStreamBuf, 32) > 0) then
-      Ret := LZMA_OK;
-    CheckRet(Ret);
-    { the library counts down the free space }
-    Produced := Length(Chunk) -
-      Integer(StreamGetU64(FStreamBuf, 32));
-    if Produced > 0 then
-    begin
-      SetLength(Result, Length(Result) + Produced);
-      Move(Chunk[0], Result[Length(Result) - Produced],
-        Produced);
-    end;
-    { all has been written }
-    if Ret = LZMA_STREAM_END then
-      Break;
-    { all input is taken; the rest comes with later calls }
-    if (StreamGetU64(FStreamBuf, 8) = 0) and
-      (Action = LZMA_RUN) then
-      Break;
-    { nothing more comes }
-    if (Produced = 0) and (Action = LZMA_FINISH) and
-      (StreamGetU64(FStreamBuf, 8) = 0) then
-      Break;
-  end;
+  Used := 0;
+  FStream.NextIn := nil;
+  if Data <> nil then
+    FStream.NextIn := @Data[0];
+  FStream.AvailIn := Length(Data);
+  repeat
+    { the output is full: more than double it }
+    if Used = Length(Result) then
+      SetLength(Result, 2 * Length(Result) + 32768);
+    FStream.NextOut := @Result[Used];
+    FStream.AvailOut := Length(Result) - Used;
+    Code := LzmaCode(FStream, Action);
+    { That wasn't a real error }
+    if (Code = LZMA_BUF_ERROR) and (Data = nil) and
+      (FStream.AvailOut > 0) then
+      Code := LZMA_OK;
+    CheckCode(Code);
+    Used := Length(Result) - SizeInt(FStream.AvailOut);
+  until ((Action = LZMA_RUN) and (FStream.AvailIn = 0)) or
+    ((Action = LZMA_FINISH) and (Code = LZMA_STREAM_END));
+  SetLength(Result, Used);
 end;
 
-function TLzmaCompressor.Compress(
-  const Data: TByteArray): TByteArray;
+function TLzmaCompressor.Compress(const Data: TByteArray): TByteArray;
 begin
   if FFlushed then
-    raise ELzmaError.Create('Compressor has been flushed');
-  Result := Feed(Data, LZMA_RUN);
+    raise EPyValueError.Create('Compressor has been flushed');
+  Result := Run(Data, LZMA_RUN);
 end;
 
 function TLzmaCompressor.Flush: TByteArray;
 begin
   if FFlushed then
-    raise ELzmaError.Create('Repeated call to flush()');
-  { no data after this }
+    raise EPyValueError.Create('Repeated call to flush()');
   FFlushed := True;
-  Result := Feed(nil, LZMA_FINISH);
+  Result := Run(nil, LZMA_FINISH);
 end;
 
-{ ---- decompressor ---- }
+{ ---- LZMADecompressor ---- }
 
-constructor TLzmaDecompressor.Create(Format: Integer;
-  MemLimit: UInt64; Filters: TLzmaFilterArray);
+constructor TLzmaDecompressor.Create(Format: Integer; MemLimit: UInt64;
+  Filters: TLzmaFilterArray);
 var
-  Ret: Integer;
-  Chain: TByteArray;
-  UseMemLimit: UInt64;
+  Chain: TFilterChain;
 begin
   inherited Create;
-  LoadLib;
-  ValidateFormat(Format);
-  if Length(Filters) > 0 then
-  begin
-    if Format <> FORMAT_RAW then
-      raise ELzmaError.Create(
-        'Cannot specify filters except with FORMAT_RAW');
-  end;
-  if (Format = FORMAT_RAW) and (Filters = nil) then
-    raise ELzmaError.Create(
-      'Must specify filters for FORMAT_RAW');
-  StreamInit(FStreamBuf);
-  FInitialized := False;
-  FEof := False;
-  FPending := nil;
-  FUnusedData := nil;
-  { 0 means no limit }
   if MemLimit = 0 then
-    UseMemLimit := UInt64($FFFFFFFFFFFFFFFF)
-  else
-    UseMemLimit := MemLimit;
+    MemLimit := High(UInt64)
+  else if Format = FORMAT_RAW then
+    raise EPyValueError.Create(
+      'Cannot specify memory limit with FORMAT_RAW');
+  if (Format = FORMAT_RAW) and (Filters = nil) then
+    raise EPyValueError.Create('Must specify filters for FORMAT_RAW');
+  if (Format <> FORMAT_RAW) and (Filters <> nil) then
+    raise EPyValueError.Create(
+      'Cannot specify filters except with FORMAT_RAW');
+  NeedLibrary;
+  FCheck := CHECK_UNKNOWN;
+  FNeedsInput := True;
   case Format of
-    FORMAT_XZ:
-    begin
-      Ret := fnStreamDecoder(@FStreamBuf[0], UseMemLimit, 0);
-      CheckRet(Ret);
-    end;
-    FORMAT_ALONE:
-    begin
-      Ret := fnAloneDecoder(@FStreamBuf[0], UseMemLimit);
-      CheckRet(Ret);
-    end;
     FORMAT_AUTO:
-    begin
-      Ret := fnAutoDecoder(@FStreamBuf[0], UseMemLimit, 0);
-      CheckRet(Ret);
-    end;
+      CheckCode(AutoDecoder(FStream, MemLimit, DECODER_FLAGS));
+    FORMAT_XZ:
+      CheckCode(StreamDecoder(FStream, MemLimit, DECODER_FLAGS));
+    FORMAT_ALONE:
+      begin
+        FCheck := CHECK_NONE;
+        CheckCode(AloneDecoder(FStream, MemLimit));
+      end;
     FORMAT_RAW:
-    begin
-      Chain := BuildFilterChain(Filters, FFilterBufs);
-      Ret := fnRawDecoder(@FStreamBuf[0], @Chain[0]);
-      CheckRet(Ret);
-    end;
+      begin
+        FCheck := CHECK_NONE;
+        BuildChain(Filters, Chain);
+        CheckCode(RawDecoder(FStream, @Chain.Entries[0]));
+      end;
+  else
+    raise EPyValueError.CreateFmt('Invalid container format: %d', [Format]);
   end;
-  FInitialized := True;
 end;
 
 destructor TLzmaDecompressor.Destroy;
 begin
-  if FInitialized then
-    fnEnd(@FStreamBuf[0]);
-  FInitialized := False;
+  if FStream.Internal <> nil then
+    LzmaEnd(FStream);
   inherited Destroy;
+end;
+
+function TLzmaDecompressor.Decompress(const Data: TByteArray;
+  MaxLength: Int64): TByteArray;
+var
+  Used, Size, Old: SizeInt;
+  Code: Integer;
+  { room for no output still needs an address }
+  Nothing: Byte;
+begin
+  if FEof then
+    raise EPyEOFError.Create('Already at end of stream');
+  Result := nil;
+  { Prepend unconsumed input if necessary }
+  if Data <> nil then
+  begin
+    Old := Length(FPending);
+    SetLength(FPending, Old + Length(Data));
+    Move(Data[0], FPending[Old], Length(Data));
+  end;
+  FStream.NextIn := nil;
+  if FPending <> nil then
+    FStream.NextIn := @FPending[0];
+  FStream.AvailIn := Length(FPending);
+  Used := 0;
+  Size := 32768;
+  repeat
+    if (MaxLength >= 0) and (Size > MaxLength) then
+      Size := MaxLength;
+    SetLength(Result, Size);
+    FStream.NextOut := @Nothing;
+    if Size > Used then
+      FStream.NextOut := @Result[Used];
+    FStream.AvailOut := Size - Used;
+    Code := LzmaCode(FStream, LZMA_RUN);
+    { That wasn't a real error }
+    if (Code = LZMA_BUF_ERROR) and (FStream.AvailIn = 0) and
+      (FStream.AvailOut > 0) then
+      Code := LZMA_OK;
+    try
+      CheckCode(Code);
+    except
+      { the input of a failed step is not used again }
+      FPending := nil;
+      raise;
+    end;
+    if (Code = LZMA_GET_CHECK) or (Code = LZMA_NO_CHECK) then
+      FCheck := GetCheck(FStream);
+    Used := Size - SizeInt(FStream.AvailOut);
+    if Code = LZMA_STREAM_END then
+    begin
+      FEof := True;
+      Break;
+    end;
+    { The room is looked at before the input: the library may still have a
+      few bytes that did not fit }
+    if FStream.AvailOut = 0 then
+    begin
+      if Used = MaxLength then
+        Break;
+      Size := 2 * Size;
+    end
+    else if FStream.AvailIn = 0 then
+      Break;
+  until False;
+  SetLength(Result, Used);
+  { keep what was not used }
+  FPending := Copy(FPending, Length(FPending) - SizeInt(FStream.AvailIn),
+    FStream.AvailIn);
+  if FEof then
+  begin
+    { data behind the end does not belong to this stream }
+    FUnused := FPending;
+    FPending := nil;
+  end;
+  { Without input, but with no room left, there may still be output }
+  FNeedsInput := not FEof and (FStream.AvailIn = 0) and
+    (FStream.AvailOut > 0);
 end;
 
 function TLzmaDecompressor.Eof: Boolean;
@@ -762,544 +827,199 @@ begin
   Result := FEof;
 end;
 
-function TLzmaDecompressor.UnusedData: TByteArray;
-begin
-  { a copy, so that the caller cannot change it }
-  Result := Copy(FUnusedData);
-end;
-
 function TLzmaDecompressor.NeedsInput: Boolean;
 begin
-  { it could still give more without new data }
-  Result := (not FEof) and (Length(FPending) = 0);
+  Result := FNeedsInput;
 end;
 
-function TLzmaDecompressor.Decompress(const Data: TByteArray;
-  MaxLength: Int64): TByteArray;
-var
-  Chunk: TByteArray;
-  Quota, Produced, Ret: Integer;
-  ConsumedTotal, PendingLen: Integer;
+function TLzmaDecompressor.UnusedData: TByteArray;
 begin
-  Result := nil;
-  if FEof then
-    raise ELzmaError.Create('Already at end of stream');
-  { what was left over goes first }
-  if Length(Data) > 0 then
-    AppendBytes(FPending, Data);
-  if MaxLength = 0 then
-    Exit;
-  while True do
-  begin
-    PendingLen := Length(FPending);
-    { nothing to work on }
-    if PendingLen = 0 then
-      Break;
-    if MaxLength >= 0 then
-    begin
-      { no more than the caller wants }
-      Quota := Integer(MaxLength - Length(Result));
-      if Quota <= 0 then
-        Break;
-      if Quota > 65536 then
-        Quota := 65536;
-    end
-    else
-      Quota := 65536;
-    SetLength(Chunk, Quota);
-    StreamSetPtr(FStreamBuf, 0, @FPending[0]);
-    StreamSetU64(FStreamBuf, 8, UInt64(PendingLen));
-    StreamSetPtr(FStreamBuf, 24, @Chunk[0]);
-    StreamSetU64(FStreamBuf, 32, UInt64(Quota));
-    Ret := fnCode(@FStreamBuf[0], LZMA_RUN);
-    CheckRet(Ret);
-    { the library counts down the free space }
-    Produced := Quota - Integer(StreamGetU64(FStreamBuf, 32));
-    if Produced > 0 then
-    begin
-      SetLength(Result, Length(Result) + Produced);
-      Move(Chunk[0], Result[Length(Result) - Produced],
-        Produced);
-    end;
-    { how much of the input was used }
-    ConsumedTotal := PendingLen -
-      Integer(StreamGetU64(FStreamBuf, 8));
-    if ConsumedTotal > 0 then
-    begin
-      { move the rest to the front }
-      if ConsumedTotal < PendingLen then
-        Move(FPending[ConsumedTotal], FPending[0],
-          PendingLen - ConsumedTotal);
-      SetLength(FPending, PendingLen - ConsumedTotal);
-    end;
-    { what follows does not belong to this stream }
-    if Ret = LZMA_STREAM_END then
-    begin
-      FEof := True;
-      FUnusedData := Copy(FPending);
-      FPending := nil;
-      Break;
-    end;
-    if (Length(FPending) = 0) and (Produced = 0) then
-      Break;
-    if (MaxLength >= 0) and
-      (Length(Result) >= MaxLength) then
-      Break;
-    { no step forward, so it waits for more data }
-    if (ConsumedTotal = 0) and (Produced = 0) then
-      Break;
-  end;
+  Result := FUnused;
 end;
 
-function LzmaCompress(const Data: TByteArray;
-  Format: Integer; Check: Integer; Preset: Integer;
-  Filters: TLzmaFilterArray): TByteArray;
-var
-  Comp: TLzmaCompressor;
-begin
-  Comp := TLzmaCompressor.Create(Format, Check, Preset,
-    Filters);
-  try
-    Result := Comp.Compress(Data);
-    AppendBytes(Result, Comp.Flush);
-  finally
-    Comp.Free;
-  end;
-end;
+{ ---- LZMAFile ---- }
 
-function LzmaDecompress(const Data: TByteArray;
-  Format: Integer; MemLimit: UInt64;
-  Filters: TLzmaFilterArray): TByteArray;
+{ one of FileName, FileObj and AStream is what to open }
+procedure TLzmaFile.Open(const FileName, AMode: string;
+  FileObj: TBinaryIOBase; AStream: TStream; Format, Check: Integer;
+  Preset: Int64; const Filters: TLzmaFilterArray);
 var
-  Current: TByteArray;
-  Decomp: TLzmaDecompressor;
-  Res: TByteArray;
-  HadResults: Boolean;
+  Packer: TLzmaCompressor;
 begin
-  Result := nil;
-  Current := Copy(Data);
-  HadResults := False;
-  { several streams can stand one after the other }
-  while True do
-  begin
-    Decomp := TLzmaDecompressor.Create(Format, MemLimit,
-      Filters);
-    try
-      try
-        Res := Decomp.Decompress(Current, -1);
-      except
-        on E: ELzmaError do
-        begin
-          { anything after a good stream that is no stream is ignored }
-          if HadResults then
-            Break
-          else
-            raise;
-        end;
+  Packer := nil;
+  case AMode of
+    'r', 'rb':
+      begin
+        if Check <> -1 then
+          raise EPyValueError.Create('Cannot specify an integrity check ' +
+            'when opening a file for reading');
+        if Preset <> -1 then
+          raise EPyValueError.Create('Cannot specify a preset compression ' +
+            'level when opening a file for reading');
+        if Format = -1 then
+          Format := FORMAT_AUTO;
       end;
-      AppendBytes(Result, Res);
-      HadResults := True;
-      { the data was cut off }
-      if not Decomp.Eof then
-        raise ELzmaError.Create(
-          'Compressed data ended before the ' +
-          'end-of-stream marker was reached');
-      { go on with what follows }
-      Current := Decomp.UnusedData;
-      if Length(Current) = 0 then
-        Break;
-    finally
-      Decomp.Free;
-    end;
+    'w', 'wb', 'a', 'ab', 'x', 'xb':
+      begin
+        if Format = -1 then
+          Format := FORMAT_XZ;
+        Packer := TLzmaCompressor.Create(Format, Check, Preset, Filters);
+      end;
+  else
+    raise EPyValueError.Create('Invalid mode: ' +
+      StringX.PythonReprStr(AMode));
   end;
+  FFormat := Format;
+  FFilters := Filters;
+  if AStream <> nil then
+    StartStream(AStream, Packer)
+  else
+    Start(FileName, AMode[1] + 'b', FileObj, Packer);
 end;
 
-{ ---- TLzmaFile ---- }
-
-constructor TLzmaFile.CreateRead(Stream: TStream;
-  Format: Integer; MemLimit: UInt64;
-  Filters: TLzmaFilterArray);
+constructor TLzmaFile.Create(const FileName: string; const AMode: string;
+  Format, Check: Integer; Preset: Int64; Filters: TLzmaFilterArray);
 begin
   inherited Create;
-  FStream := Stream;
-  FOwnedStream := nil;
-  FClosed := False;
-  FReading := True;
-  FFormat := Format;
-  FMemLimit := MemLimit;
-  FFilters := Filters;
-  { this object only reads }
-  FCompressor := nil;
-  InitRead;
+  Open(FileName, AMode, nil, nil, Format, Check, Preset, Filters);
 end;
 
-constructor TLzmaFile.CreateReadFromFile(
-  const FileName: string; Format: Integer;
+constructor TLzmaFile.Create(FileObj: TBinaryIOBase; const AMode: string;
+  Format, Check: Integer; Preset: Int64; Filters: TLzmaFilterArray);
+begin
+  inherited Create;
+  Open('', AMode, FileObj, nil, Format, Check, Preset, Filters);
+end;
+
+constructor TLzmaFile.CreateRead(Stream: TStream; Format: Integer;
   MemLimit: UInt64; Filters: TLzmaFilterArray);
 begin
   inherited Create;
-  FOwnedStream := TFileStream.Create(FileName, fmOpenRead);
-  FStream := FOwnedStream;
-  FClosed := False;
-  FReading := True;
-  FFormat := Format;
   FMemLimit := MemLimit;
-  FFilters := Filters;
-  FCompressor := nil;
-  { close the file again when the start fails }
-  try
-    InitRead;
-  except
-    FOwnedStream.Free;
-    FOwnedStream := nil;
-    raise;
-  end;
+  Open('', 'r', nil, Stream, Format, -1, -1, Filters);
 end;
 
-constructor TLzmaFile.CreateWrite(Stream: TStream;
-  Format: Integer; Check: Integer; Preset: Integer;
-  Filters: TLzmaFilterArray);
+constructor TLzmaFile.CreateReadFromFile(const FileName: string;
+  Format: Integer; MemLimit: UInt64; Filters: TLzmaFilterArray);
 begin
   inherited Create;
-  FStream := Stream;
-  FOwnedStream := nil;
-  FClosed := False;
-  FReading := False;
-  FFormat := Format;
-  FMemLimit := 0;
-  FFilters := Filters;
-  FDecompressor := nil;
-  FCompressor := TLzmaCompressor.Create(Format, Check,
-    Preset, Filters);
-  { the place counts the bytes before they are packed }
-  FPos := 0;
+  FMemLimit := MemLimit;
+  Open(FileName, 'r', nil, nil, Format, -1, -1, Filters);
 end;
 
-constructor TLzmaFile.CreateWriteToFile(
-  const FileName: string; AppendMode: Boolean;
-  Format: Integer; Check: Integer; Preset: Integer;
-  Filters: TLzmaFilterArray);
-var
-  Mode: Word;
+constructor TLzmaFile.CreateWrite(Stream: TStream; Format, Check: Integer;
+  Preset: Int64; Filters: TLzmaFilterArray);
 begin
   inherited Create;
-  { a new stream goes behind the old ones }
-  if AppendMode then
-    Mode := fmOpenReadWrite
-  else
-    Mode := fmCreate;
-  FOwnedStream := TFileStream.Create(FileName, Mode);
-  if AppendMode then
-    FOwnedStream.Seek(0, soEnd);
-  FStream := FOwnedStream;
-  FClosed := False;
-  FReading := False;
-  FFormat := Format;
-  FMemLimit := 0;
-  FFilters := Filters;
-  FDecompressor := nil;
-  try
-    FCompressor := TLzmaCompressor.Create(Format, Check,
-      Preset, Filters);
-  except
-    FOwnedStream.Free;
-    FOwnedStream := nil;
-    raise;
-  end;
-  FPos := 0;
+  Open('', 'w', nil, Stream, Format, Check, Preset, Filters);
 end;
 
-destructor TLzmaFile.Destroy;
+constructor TLzmaFile.CreateWriteToFile(const FileName: string;
+  AppendMode: Boolean; Format, Check: Integer; Preset: Int64;
+  Filters: TLzmaFilterArray);
+const
+  MODES: array[Boolean] of string = ('w', 'a');
 begin
-  { an error here could not be told to anyone }
-  try
-    Close;
-  except
-  end;
-  inherited Destroy;
+  inherited Create;
+  Open(FileName, MODES[AppendMode], nil, nil, Format, Check, Preset,
+    Filters);
 end;
 
-procedure TLzmaFile.InitRead;
+function TLzmaFile.NewDecompressor: TStreamDecompressor;
 begin
-  FDecompressor := TLzmaDecompressor.Create(FFormat,
-    FMemLimit, FFilters);
-  FPos := 0;
-  FBuffered := nil;
-  FBufferedPos := 0;
-  FSourceEof := False;
-  FPending := nil;
+  Result := TLzmaDecompressor.Create(FFormat, FMemLimit, FFilters);
 end;
 
-procedure TLzmaFile.RestartRead;
+function TLzmaFile.TrailingError: ExceptClass;
 begin
-  FDecompressor.Free;
-  { restart underlying stream when seekable }
-  FStream.Seek(0, soBeginning);
-  InitRead;
+  Result := ELzmaError;
 end;
 
-procedure TLzmaFile.CheckOpen;
+function TLzmaFile.PyClass: string;
 begin
-  if FClosed then
-    raise ELzmaError.Create('I/O operation on closed file');
+  Result := 'lzma.LZMAFile';
 end;
 
-procedure TLzmaFile.Close;
+{ ---- functions ---- }
+
+function LzmaOpen(const FileName: string; const Mode: string;
+  Format, Check: Integer; Preset: Int64; Filters: TLzmaFilterArray;
+  const Encoding, Errors, Newline: string): TIOBase;
+begin
+  CompressIO.CheckOpenArguments(Mode, Encoding, Errors, Newline);
+  Result := CompressIO.WrapText(TLzmaFile.Create(FileName,
+    CompressIO.BinaryMode(Mode), Format, Check, Preset, Filters), Mode,
+    Encoding, Errors, Newline);
+end;
+
+function LzmaOpen(FileObj: TBinaryIOBase; const Mode: string;
+  Format, Check: Integer; Preset: Int64; Filters: TLzmaFilterArray;
+  const Encoding, Errors, Newline: string): TIOBase;
+begin
+  CompressIO.CheckOpenArguments(Mode, Encoding, Errors, Newline);
+  Result := CompressIO.WrapText(TLzmaFile.Create(FileObj,
+    CompressIO.BinaryMode(Mode), Format, Check, Preset, Filters), Mode,
+    Encoding, Errors, Newline);
+end;
+
+function LzmaCompress(const Data: TByteArray; Format, Check: Integer;
+  Preset: Int64; Filters: TLzmaFilterArray): TByteArray;
 var
-  Tail: TByteArray;
+  C: TLzmaCompressor;
 begin
-  { a second call does nothing }
-  if FClosed then
-    Exit;
-  { first, so that an error below does not bring us here again }
-  FClosed := True;
+  C := TLzmaCompressor.Create(Format, Check, Preset, Filters);
   try
-    if not FReading then
-    begin
-      if FCompressor <> nil then
-      begin
-        { the end of the stream is still inside of the packer }
-        Tail := FCompressor.Flush;
-        if Length(Tail) > 0 then
-          FStream.Write(Tail[0], Length(Tail));
-      end;
-    end;
-  { let go of all, also after an error }
+    { one after the other, as the order of arguments is not fixed }
+    Result := C.Compress(Data);
+    Result := Concat(Result, C.Flush);
   finally
-    if FCompressor <> nil then
-    begin
-      FCompressor.Free;
-      FCompressor := nil;
-    end;
-    if FDecompressor <> nil then
-    begin
-      FDecompressor.Free;
-      FDecompressor := nil;
-    end;
-    { only a file that was opened here }
-    if FOwnedStream <> nil then
-    begin
-      FOwnedStream.Free;
-      FOwnedStream := nil;
-    end;
-    FStream := nil;
+    C.Free;
   end;
 end;
 
-function TLzmaFile.Closed: Boolean;
-begin
-  Result := FClosed;
-end;
-
-function TLzmaFile.Readable: Boolean;
-begin
-  CheckOpen;
-  Result := FReading;
-end;
-
-function TLzmaFile.Writable: Boolean;
-begin
-  CheckOpen;
-  Result := not FReading;
-end;
-
-function TLzmaFile.ReadRawOutput(Want: Integer): TByteArray;
+function LzmaDecompress(const Data: TByteArray; Format: Integer;
+  MemLimit: UInt64; Filters: TLzmaFilterArray): TByteArray;
 var
-  ChunkIn: array[0..8191] of Byte;
-  Got: Integer;
-  OutData: TByteArray;
+  D: TLzmaDecompressor;
+  Rest, Part: TByteArray;
+  First: Boolean;
 begin
   Result := nil;
-  while Length(Result) < Want do
-  begin
-    if FDecompressor.Eof then
-      Break;
-    { it has more without new input }
-    if not FDecompressor.NeedsInput then
-    begin
-      OutData := FDecompressor.Decompress(nil,
-        Want - Length(Result));
-      AppendBytes(Result, OutData);
-      Continue;
-    end;
-    { the file is at its end }
-    if FSourceEof then
-      Break;
-    Got := FStream.Read(ChunkIn, SizeOf(ChunkIn));
-    if Got = 0 then
-    { 0 bytes means the end }
-    begin
-      FSourceEof := True;
-      Break;
-    end;
-    SetLength(FPending, Got);
-    Move(ChunkIn[0], FPending[0], Got);
-    { only as much as is wanted, the rest stays inside }
-    OutData := FDecompressor.Decompress(FPending,
-      Want - Length(Result));
-    FPending := nil;
-    AppendBytes(Result, OutData);
-  end;
-end;
-
-function TLzmaFile.Read(Size: Int64): TByteArray;
-var
-  Have, Take, WantChunk: Integer;
-  Chunk: TByteArray;
-begin
-  CheckOpen;
-  if not FReading then
-    raise ELzmaError.Create('File not open for reading');
-  Result := nil;
-  if Size = 0 then
-    Exit;
-  { drain buffered leftovers first }
-  Have := Length(FBuffered) - FBufferedPos;
-  if Have > 0 then
-  begin
-    { all, or no more than asked for }
-    if Size < 0 then
-      Take := Have
-    else if Have <= Size then
-      Take := Have
-    else
-      Take := Integer(Size);
-    SetLength(Result, Take);
-    Move(FBuffered[FBufferedPos], Result[0], Take);
-    FBufferedPos := FBufferedPos + Take;
-    FPos := FPos + Take;
-    if (Size >= 0) and (Length(Result) = Size) then
-      Exit;
-  end;
-  while (Size < 0) or (Length(Result) < Size) do
-  begin
-    { read all: one big block after the other }
-    if Size < 0 then
-      WantChunk := 65536
-    else
-      WantChunk := Integer(Size) - Length(Result);
-    Chunk := ReadRawOutput(WantChunk);
-    if Length(Chunk) = 0 then
-    begin
-      { the file ends in the middle of the stream }
-      if (not FDecompressor.Eof) and FSourceEof then
-        raise ELzmaError.Create(
-          'Compressed file ended before the ' +
+  Rest := Data;
+  First := True;
+  repeat
+    D := TLzmaDecompressor.Create(Format, MemLimit, Filters);
+    try
+      try
+        Part := D.Decompress(Rest);
+      except
+        on ELzmaError do
+        begin
+          { Error on the first iteration; bail out. }
+          if First then
+            raise;
+          { Leftover data is not a valid LZMA/XZ stream; ignore it. }
+          Break;
+        end;
+      end;
+      First := False;
+      Result := Concat(Result, Part);
+      if not D.Eof then
+        raise ELzmaError.Create('Compressed data ended before the ' +
           'end-of-stream marker was reached');
-      Break;
+      Rest := D.UnusedData;
+    finally
+      D.Free;
     end;
-    FPos := FPos + Length(Chunk);
-    AppendBytes(Result, Chunk);
-    FBuffered := nil;
-    FBufferedPos := 0;
-  end;
+  until Rest = nil;
 end;
 
-function TLzmaFile.ReadLine(Size: Int64): TByteArray;
-var
-  One: TByteArray;
-begin
-  Result := nil;
-  CheckOpen;
-  if not FReading then
-    raise ELzmaError.Create('File not open for reading');
-  while (Size < 0) or (Int64(Length(Result)) < Size) do
-  begin
-    One := Read(1);
-    { the end of the file }
-    if Length(One) = 0 then
-      Break;
-    AppendBytes(Result, One);
-    { the line end belongs to the line }
-    if One[0] = 10 then
-      Break;
-  end;
-end;
+initialization
+  InitCriticalSection(LibLock);
 
-function TLzmaFile.Write(const Data: TByteArray): Int64;
-var
-  OutData: TByteArray;
-begin
-  CheckOpen;
-  if FReading then
-    raise ELzmaError.Create('File not open for writing');
-  OutData := FCompressor.Compress(Data);
-  if Length(OutData) > 0 then
-    FStream.Write(OutData[0], Length(OutData));
-  { the place counts the bytes as they were given }
-  FPos := FPos + Length(Data);
-  Result := Length(Data);
-end;
-
-function TLzmaFile.Seek(Offset: Int64;
-  Whence: Integer): Int64;
-var
-  Target, ToSkip, Skipped, EndPos: Int64;
-  Chunk: TByteArray;
-begin
-  CheckOpen;
-  if not FReading then
-    raise ELzmaError.Create(
-      'Seeking is only supported on files open for reading');
-  if Whence = 2 then
-  begin
-    { read to end counting position, then restart/skip }
-    while True do
-    begin
-      Chunk := Read(65536);
-      if Length(Chunk) = 0 then
-        Break;
-    end;
-    EndPos := FPos;
-    Target := EndPos + Offset;
-    if Target < 0 then
-      Target := 0;
-    { packed data cannot go back, so begin again }
-    if Target < FPos then
-      RestartRead;
-    ToSkip := Target - FPos;
-  end
-  else if Whence = 0 then
-  begin
-    Target := Offset;
-    if Target < 0 then
-      Target := 0;
-    { packed data cannot go back, so begin again }
-    if Target < FPos then
-      RestartRead;
-    ToSkip := Target - FPos;
-  end
-  else if Whence = 1 then
-  begin
-    Target := FPos + Offset;
-    if Target < 0 then
-      Target := 0;
-    { packed data cannot go back, so begin again }
-    if Target < FPos then
-      RestartRead;
-    ToSkip := Target - FPos;
-  end
-  else
-    raise ELzmaError.Create('Invalid whence value');
-  { read and throw away until the place is reached }
-  while ToSkip > 0 do
-  begin
-    if ToSkip > 65536 then
-      Skipped := 65536
-    else
-      Skipped := ToSkip;
-    Chunk := Read(Skipped);
-    if Length(Chunk) = 0 then
-      Break;
-    ToSkip := ToSkip - Length(Chunk);
-  end;
-  Result := FPos;
-end;
-
-function TLzmaFile.Tell: Int64;
-begin
-  CheckOpen;
-  Result := FPos;
-end;
+finalization
+  if LibHandle <> NilHandle then
+    UnloadLibrary(LibHandle);
+  DoneCriticalSection(LibLock);
 
 end.

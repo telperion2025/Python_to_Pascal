@@ -8,7 +8,7 @@ program test_Stat;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, PyTypes, Stat{$IFDEF UNIX}, BaseUnix{$ENDIF};
+  SysUtils, Classes, PyTypes, Os, Stat{$IFDEF UNIX}, BaseUnix{$ENDIF};
 
 {$IFDEF WINDOWS}
 function CreateSymbolicLinkW(LinkName, Target: PWideChar;
@@ -147,6 +147,11 @@ begin
   Check(V.Nlink = 1, 'real nlink');
   {$ENDIF}
   Check(V.Mtime > 0, 'real mtime positive');
+  Os.OsUtimeNs('stattest_file', 1000000000500000000, 1234567890250000100);
+  V := Stat.StatFile('stattest_file');
+  Check(V.AtimeFloat = 1000000000.5, 'atime with a fraction');
+  Check(V.Mtime = 1234567890, 'mtime in whole seconds');
+  Check(V.MtimeNs = 1234567890250000100, 'mtime in nanoseconds');
   V2 := StatFile('stattest_file', False);
   Check(V2.Ino = V.Ino, 'lstat same ino');
 

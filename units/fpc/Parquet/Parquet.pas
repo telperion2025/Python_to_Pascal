@@ -89,7 +89,7 @@ function ParquetBytes(const T: TTable; Packing: TParquetPacking = ppSnappy;
 implementation
 
 uses
-  Classes, HashMap, Base64X, SnappyX, Lz4X, GzipX, Arrow;
+  Classes, HashMap, Base64X, SnappyX, Lz4X, GzipX, Arrow, PyErrors;
 
 { the mark at both ends of a file }
 const
@@ -1655,7 +1655,8 @@ begin
       on E: Exception do
         { of the units for the compressions, and of Arrow for a time that is
           too far away }
-        if (E is ESnappyError) or (E is ELz4Error) or (E is EGzipError) then
+        if (E is ESnappyError) or (E is ELz4Error) or
+          (E is EBadGzipFile) or (E is EZlibError) or (E is EPyEOFError) then
           Damaged
         else if E is EArrowError then
           Error(E.Message)

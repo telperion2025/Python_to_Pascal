@@ -1464,12 +1464,14 @@ begin
   SysStderr := Std[2];
   { from here on this unit reports exceptions that nobody caught }
   ExceptProc := @UnhandledException;
+  PyErrors.StderrHook := @WriteStderr;
 end;
 
 { Py_FinalizeEx }
 procedure Finish;
 begin
   Finalizing := True;
+  PyErrors.StderrHook := nil;
   { status 120 says that the last output was lost }
   if not FlushStdFiles then
     ExitCode := 120;

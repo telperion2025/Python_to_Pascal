@@ -15,8 +15,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| full | 51 | repo port documents complete in-scope API |
-| subset | 86 | partial repo port; documented gaps remain |
+| full | 68 | repo port documents complete in-scope API |
+| subset | 69 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 6 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 0 | portable core possible; OS/external backend needed |
@@ -51,7 +51,7 @@ Total inventoried public module names: **212**.
 | `binascii` | full | solid | Binascii | all 3.12 functions (uu/base64/qp/hex with sep/crc_hqx/crc32) + Error/Incomplete; bytes as TByteArray, str overloads; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `bisect` | full | solid | Bisect | Double core + generic veneer (any type, lo/hi, key= as T->K function) for all four functions; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `builtins` | out of scope | — | — | not currently targeted | curated scope |
-| `bz2` | subset | usable | Bz2X | compress, decompress, BZ2Compressor, BZ2Decompressor, BZ2File and open() with an encoding, over libbz2 | units/fpc + per-unit NOTICE/header |
+| `bz2` | full | usable | Bz2X | compress, decompress, BZ2Compressor, BZ2Decompressor, BZ2File and open(), over libbz2; CPython goldens | units/fpc + per-unit NOTICE/header |
 | `cProfile` | out of scope | — | — | not currently targeted | curated scope |
 | `calendar` | full | solid | Calendar/CalendarLocale | whole module incl. HTMLCalendar, year layouts, module state and errors (Calendar); Locale*Calendar, different_locale and main() (CalendarLocale) | units/fpc + per-unit NOTICE/header |
 | `cgi` | out of scope | — | — | not currently targeted | curated scope |
@@ -89,21 +89,21 @@ Total inventoried public module names: **212**.
 | `errno` | out of scope | — | — | not currently targeted | curated scope |
 | `faulthandler` | out of scope | — | — | not currently targeted | curated scope |
 | `fcntl` | out of scope | — | — | not currently targeted | curated scope |
-| `filecmp` | subset | solid | FileCmp | stat-signature cmp (float mtimes) + cache + dircmp phases/reports; 600 CPython tree-pair goldens; eager phases | units/fpc + per-unit NOTICE/header |
-| `fileinput` | subset | solid | FileInput | lazy iteration state machine + inplace + module state; hooks via GzipX; 800 scripted CPython goldens | units/fpc + per-unit NOTICE/header |
-| `fnmatch` | subset | solid | FnMatch | fnmatchcase/filter/translate byte-exact; flavour fnmatch via OsPath | units/fpc + per-unit NOTICE/header |
+| `filecmp` | full | solid | FileCmp | cmp with its cache, cmpfiles, dircmp with lists made at first use, reports, demo; 600 CPython tree-pair goldens | units/fpc + per-unit NOTICE/header |
+| `fileinput` | full | solid | FileInput | fileinput.py translated over PyIO: encodings, in-place filtering, both hooks, module state, the command line; 1300 CPython goldens | units/fpc + per-unit NOTICE/header |
+| `fnmatch` | full | solid | FnMatch | fnmatchcase/filter/translate byte-exact; flavour fnmatch via OsPath | units/fpc + per-unit NOTICE/header |
 | `fractions` | full | solid | Fractions | all constructors, operators, rounding, formatting, powers and hash over BigNum; 4000 CPython goldens; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `ftplib` | full | solid | Ftplib | FTP and FTP_TLS over real sockets, active and passive transfers, IPv4 and IPv6 | units/fpc + per-unit NOTICE/header |
 | `functools` | full | solid | FunctUtils | reduce, partial, partialmethod, lru_cache/cache (typed, cache_info, cache_parameters), cached_property, cmp_to_key, total_ordering, singledispatch with abstract classes, singledispatchmethod, update_wrapper over TJsonValue; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `gc` | subset | solid | Gc | collector for reference cycles of interfaced objects (TGcObject), from gcmodule.c: generations, finalizers, resurrection, weak references, callbacks, debug flags; see NOTICE for what it cannot see | units/fpc + per-unit NOTICE/header |
-| `genericpath` | subset | solid | GenericPath | exists/islink/times/commonprefix/samefile over BaseUnix stat; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `genericpath` | full | solid | GenericPath | all functions over the unit Os; strings only | units/fpc + per-unit NOTICE/header |
 | `getopt` | full | solid | GetOptX | getopt, gnu_getopt, GetoptError; 1500 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `getpass` | subset | solid | Getpass | getuser cascade + getpwuid; tty echo-off prompt with universal-newline stdin fallback; 1500 CPython goldens; win_getpass via _getwch | units/fpc + per-unit NOTICE/header |
 | `gettext` | RTL already | — | gettext | FPC shipped unit name match; API parity not claimed | curated FPC RTL/FCL |
-| `glob` | subset | solid | Glob | line-by-line _iglob translation: root_dir/recursive/hidden/escape, links that lead nowhere; 6814 CPython goldens; no dir_fd/bytes | units/fpc + per-unit NOTICE/header |
+| `glob` | full | solid | Glob | line-by-line _iglob translation: root_dir, dir_fd, recursive, hidden, escape; 6814 CPython goldens; strings only | units/fpc + per-unit NOTICE/header |
 | `graphlib` | full | solid | GraphLib | TopologicalSorter for any node type (generic, hash/eq/repr functions) + CycleError; materialized static_order; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `grp` | full | solid | GrpX | getgrgid, getgrnam, getgrall, struct_group; Unix, as in Python | units/fpc + per-unit NOTICE/header |
-| `gzip` | subset | solid | GzipX | compress/decompress + GzipFile; byte-identical via libz; 1500 CPython goldens | units/fpc + per-unit NOTICE/header |
+| `gzip` | full | solid | GzipX | gzip.py translated over PyIO: GzipFile, open, compress, decompress, the command line; byte-identical via libz; 3300 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `hashlib` | full | solid | HashLib | every digest that Python has with OpenSSL 3.5 (MD5/SHA family/SHA3/SHAKE/BLAKE2/RIPEMD-160/SM3) under all its names, pbkdf2, scrypt with maxmem, file_digest; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `heapq` | full | solid | Heap | Double core + generic veneer (any type, comparator for key=) incl. merge/nlargest/nsmallest; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `hmac` | full | solid | HashLib | new with a name or a function, digest, compare_digest, copy, name | units/fpc + per-unit NOTICE/header |
@@ -123,7 +123,7 @@ Total inventoried public module names: **212**.
 | `linecache` | subset | solid | LineCache | full module over a search path and source loaders, with detect_encoding of tokenize; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `locale` | subset | solid | Locale | full module over the C library, with number and currency formats, collation, langinfo and the alias tables; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `logging` | subset | solid | Logging | translation of logging/__init__.py; logging.handlers in LoggingHandlers and LoggingNet (no NTEventLogHandler); logging.config (dictConfig, fileConfig) in LoggingConfig, and listen in LoggingListen | units/fpc + per-unit NOTICE/header |
-| `lzma` | subset | solid | Lzma | XZ/ALONE/RAW/AUTO over dynamic liblzma; preset -1 sentinel adaptation; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `lzma` | full | solid | Lzma | all of lzma.py and _lzmamodule.c over dynamic liblzma: XZ, ALONE, RAW, AUTO, filters, LZMAFile, open(); CPython goldens | units/fpc + per-unit NOTICE/header |
 | `mailbox` | subset | solid | Mailbox | mailbox.py translated: Maildir, mbox, MMDF, MH, Babyl and all six message classes with their conversions, plus the compat32 parse/flatten mailbox relies on; messages with parts and as_string through Email; 900 CPython goldens; byte-string messages per NOTICE | units/fpc + per-unit NOTICE/header |
 | `mailcap` | out of scope | — | — | not currently targeted | curated scope |
 | `marshal` | out of scope | — | — | not currently targeted | curated scope |
@@ -139,7 +139,7 @@ Total inventoried public module names: **212**.
 | `nntplib` | full | solid | Nntplib | NNTP, NNTP_SSL and STARTTLS over real sockets, every command, overviews, posting, decode_header | units/fpc + per-unit NOTICE/header |
 | `nt` | out of scope | — | — | not currently targeted | curated scope |
 | `ntpath` | subset | solid | OsPath | pure path functions both flavours; host queries with realpath, ismount, islink; no bytes paths | units/fpc + per-unit NOTICE/header |
-| `nturl2path` | subset | solid | NtUrl2Path | url2pathname/pathname2url transliteration over UrlParser; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `nturl2path` | full | solid | NtUrl2Path | url2pathname/pathname2url transliteration over UrlParser; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `numbers` | subset | solid | Numbers | Lib/numbers.py itself run by the PyObjects model: the tower, docstrings, abstract methods, registrations; isinstance of values; 222 CPython steps; method bodies not run, no complex or Fraction values, per NOTICE | units/fpc + per-unit NOTICE/header |
 | `opcode` | out of scope | — | — | not currently targeted | curated scope |
 | `operator` | subset | solid | PyOperator | all operators incl. bitwise/in-place over TJsonValue; methodcaller via a method registry (list/dict/str built-ins); str % args; see NOTICE | units/fpc + per-unit NOTICE/header |
@@ -177,9 +177,9 @@ Total inventoried public module names: **212**.
 | `rlcompleter` | out of scope | — | — | not currently targeted | curated scope |
 | `runpy` | out of scope | — | — | not currently targeted | curated scope |
 | `sched` | full | solid | Sched | scheduler with injectable clock/delay (procedures or methods), RLock-equivalent lock; Pointer-arg actions; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `secrets` | subset | solid | Secrets | SystemRandom distributions + tokens over OS entropy; compare_digest via HashLib | units/fpc + per-unit NOTICE/header |
-| `select` | subset | solid | Select | select(), poll and epoll objects translated from selectmodule.c over libc (Winsock select on Windows); no kqueue/devpoll; fd ints only | units/fpc + per-unit NOTICE/header |
-| `selectors` | subset | solid | Selectors | selectors.py translated: SelectSelector, PollSelector, EpollSelector, DefaultSelector, _SelectorMapping; fd-based file objects; 900 CPython goldens; no kqueue/devpoll | units/fpc + per-unit NOTICE/header |
+| `secrets` | full | solid | Secrets | SystemRandom distributions and tokens over OS entropy, numbers of any size; compare_digest via HashLib | units/fpc + per-unit NOTICE/header |
+| `select` | full | solid | Select | select(), poll and epoll objects translated from selectmodule.c over libc (Winsock select on Windows); no kqueue/devpoll; fd ints only | units/fpc + per-unit NOTICE/header |
+| `selectors` | full | solid | Selectors | selectors.py translated: SelectSelector, PollSelector, EpollSelector, DefaultSelector, _SelectorMapping; fd-based file objects; 900 CPython goldens; no kqueue/devpoll | units/fpc + per-unit NOTICE/header |
 | `shelve` | subset | solid | Dbm | Shelf over dumb dbm + Pickle values, writeback cache; 300 CPython session goldens; no BsdDbShelf per NOTICE | units/fpc + per-unit NOTICE/header |
 | `shlex` | full | solid | Shlex | whole shlex class (streams, push_source/sourcehook, punctuation_chars, debug) + split/quote/join; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `shutil` | subset | solid | Shutil | shutil translated: copy*/copytree/rmtree(onexc)/move, make_archive/unpack_archive (tar, gz, bz2, xz, zip) + registries, chown, which, get_terminal_size; extended attributes on Linux; 1300 CPython goldens; no Windows symlink copies | units/fpc + per-unit NOTICE/header |
@@ -195,11 +195,11 @@ Total inventoried public module names: **212**.
 | `sre_constants` | out of scope | — | — | not currently targeted | curated scope |
 | `sre_parse` | out of scope | — | — | not currently targeted | curated scope |
 | `ssl` | subset | solid | Ssl | SSLContext, SSLSocket over SocketX, SSLObject and MemoryBIO, sessions, ALPN, SNI, client certificates, certificate decoding and the SSLError family over OpenSSL 1.1.1/3; needs its libraries at run time | units/fpc + per-unit NOTICE/header |
-| `stat` | subset | solid | Stat | mode constants/predicates/filemode + os.stat_result via FpStat; second-precision times per NOTICE | units/fpc + per-unit NOTICE/header |
+| `stat` | full | solid | Stat | mode constants, predicates and filemode; os.stat_result with nanoseconds | units/fpc + per-unit NOTICE/header |
 | `statistics` | full | solid | Statistics/StatisticsExact | every function, exact as in Python: over arrays of Double (Statistics), and over int, Fraction, Decimal and mixtures (StatisticsExact); NormalDist; 7600 CPython goldens; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `string` | subset | solid | StringX | constants + capwords + Template + Formatter (PEP 3101 over TJsonValue); see NOTICE | units/fpc + per-unit NOTICE/header |
-| `stringprep` | subset | solid | Stringprep | RFC3454 tables generated from unicodedata 3.2.0; codepoint API; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `struct` | subset | solid | Struct | binary pack/unpack; documented boundaries | units/fpc + per-unit NOTICE/header |
+| `stringprep` | full | solid | Stringprep | RFC3454 tables generated from unicodedata 3.2.0; codepoint API; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `struct` | full | solid | Struct | _struct.c translated: Struct, pack, unpack, pack_into, unpack_from, iter_unpack, calcsize, mixed records; native sizes of 64-bit Linux; 6113 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `subprocess` | subset | solid | Subprocess | Lib/subprocess.py translated with fork_exec (POSIX) and CreateProcess (Windows), users and groups by id or name; no posix_spawn/vfork or bytes args per NOTICE | units/fpc + per-unit NOTICE/header |
 | `sunau` | out of scope | — | — | not currently targeted | curated scope |
 | `symtable` | out of scope | — | — | not currently targeted | curated scope |
@@ -234,8 +234,8 @@ Total inventoried public module names: **212**.
 | `uu` | out of scope | — | — | not currently targeted | curated scope |
 | `uuid` | RTL already | — | UUID/SysUtils | FPC UUID + GUID helpers; not full Python uuid API | curated FPC RTL/FCL |
 | `venv` | out of scope | — | — | not currently targeted | curated scope |
-| `warnings` | subset | solid | Warnings | filter list + _warnings.c registries (versioned) + catch recording; explicit call-site params; 1500 CPython goldens | units/fpc + per-unit NOTICE/header |
-| `wave` | subset | solid | WaveX | Wave_read/Wave_write with nested _Chunk reads, extensible PCM, CPython exception kinds; little-endian hosts only; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `warnings` | full | solid | Warnings | filters, _warnings.c registries, -W options, catch_warnings, formatting; explicit call sites, no stacklevel; 2000 CPython goldens | units/fpc + per-unit NOTICE/header |
+| `wave` | full | solid | WaveX | Wave_read/Wave_write with nested _Chunk reads, extensible PCM, CPython exception kinds; little-endian hosts only; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `weakref` | subset | solid | Weakref | ref/proxy/WeakMethod, WeakKeyDictionary/WeakValueDictionary/WeakSet and finalize for any TObject, whose destruction is noticed through its method table; no forwarding of members by proxies | units/fpc + per-unit NOTICE/header |
 | `webbrowser` | out of scope | — | — | not currently targeted | curated scope |
 | `winreg` | out of scope | — | — | not currently targeted | curated scope |
@@ -258,6 +258,7 @@ Repo units that are not ports of a stdlib module.
 | --- | --- | --- |
 | PyTypes | internal | shared value model (TJsonValue), errors, Windows stat/error helpers |
 | PyAudit | internal | audit events (PEP 578): sys.audit and sys.addaudithook for the units that raise them |
+| CompressIO | usable | _compression: what the files of gzip, bz2 and lzma share: DecompressReader and the file object; 1593 CPython goldens |
 | PyErrors | internal | Python's built-in exception classes, OSError errno mapping |
 | NetX + NetXSockets | usable | portable address and connection model with an in-memory and a TCP transport |
 | TelnetX | usable | telnet protocol events and a VT100 screen, without a connection |

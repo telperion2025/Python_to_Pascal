@@ -2,7 +2,7 @@ program test_Struct;
 
 { Console test runner for the Struct unit.
   Golden values were generated from real CPython 3.12 (Modules/
-  _struct.c) on 2026-12-06. Exits 0 on success, 1 on failure. }
+  _struct.c) on 2026-12-06, and by src/struct_goldens.py. Exits 0 on success, 1 on failure. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -37,6 +37,178 @@ begin
         Ok := False;
   Check(Ok, What + Format(' (length %d, expected %d)',
     [Length(Actual), Length(Expected)]));
+end;
+
+{$I struct_goldens.inc}
+
+{ the bytes of hexadecimal digits }
+function FromHex(const S: string): TByteArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(S) div 2);
+  for I := 0 to High(Result) do
+    Result[I] := StrToInt('$' + Copy(S, 2 * I + 1, 2));
+end;
+
+function ToHex(const Data: TByteArray): string;
+var
+  B: Byte;
+begin
+  Result := '';
+  for B in Data do
+    Result := Result + LowerCase(HexStr(B, 2));
+end;
+
+function ToText(const Data: TByteArray): string;
+begin
+  Result := '';
+  SetLength(Result, Length(Data));
+  if Data <> nil then
+    Move(Data[0], Result[1], Length(Data));
+end;
+
+{ a value as src/struct_goldens.py writes it }
+function GoldenValue(const S: string): TStructValue;
+var
+  Rest: string;
+  Raw: UInt64;
+  D: Double;
+begin
+  Rest := Copy(S, 2, MaxInt);
+  case S[1] of
+    'i':
+      if S[2] = '-' then
+        Result := Struct.Int(StrToInt64(Rest))
+      else
+        Result := Struct.UInt(StrToQWord(Rest));
+    'f':
+      begin
+        Raw := StrToQWord('$' + Rest);
+        Move(Raw, D, SizeOf(D));
+        Result := Struct.Float(D);
+      end;
+    'b': Result := Struct.Bytes(FromHex(Rest));
+    'T', 'F': Result := Struct.Bool(S[1] = 'T');
+  else
+    Result := Default(TStructValue);
+    Result.Kind := skNone;
+  end;
+end;
+
+{ the result of one case, with a TStruct }
+function RunCase(const Part: TStringArray): string;
+var
+  S: TStruct = nil;
+  Records: TStructIterator = nil;
+  Item: TStructValues;
+  Values: TStructValues = nil;
+  Word: string;
+  Data: TByteArray;
+begin
+  for Word in Part[2].Split([' '], TStringSplitOptions.ExcludeEmpty) do
+    Insert(GoldenValue(Word), Values, Length(Values));
+  Data := FromHex(Part[3]);
+  Result := '';
+  try
+    try
+      S := TStruct.Create(ToText(FromHex(Part[1])));
+      case Part[0] of
+        'size': Result := IntToStr(S.Size);
+        'pack': Result := ToHex(S.PackValues(Values));
+        'pack_into':
+          begin
+            S.PackValuesInto(Data, StrToInt64(Part[4]), Values);
+            Result := ToHex(Data);
+          end;
+        'unpack': Result := Struct.ReprValues(S.Unpack(Data));
+        'unpack_from':
+          Result := Struct.ReprValues(
+            S.UnpackFrom(Data, StrToInt64(Part[4])));
+      else
+        Records := S.IterUnpack(Data);
+        Result := IntToStr(Records.LengthHint);
+        for Item in Records do
+          Result := Result + ' ' + Struct.ReprValues(Item);
+      end;
+    except
+      on E: EStructOverflow do
+        Result := 'OverflowError: ' + E.Message;
+      on E: EStructError do
+        Result := 'error: ' + E.Message;
+    end;
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TestGoldens;
+var
+  Line, Got: string;
+  Part: TStringArray;
+  I, Start: Integer;
+begin
+  for Line in CASES do
+  begin
+    Part := Line.Split(['|']);
+    Got := RunCase(Part);
+    { a result can have a bar, too }
+    Start := 1;
+    for I := 0 to 4 do
+      Inc(Start, Length(Part[I]) + 1);
+    Check(Got = Copy(Line, Start, MaxInt), Line + ' gives ' + Got);
+  end;
+end;
+
+{ the functions, and values as Python writes them }
+procedure TestFunctions;
+var
+  Data, Other: TByteArray;
+  Item: TStructValues;
+  Text: string;
+begin
+  Data := Struct.Pack('<ihd5s?c', [1, -2, 1.5, 'abc', True, 'x']);
+  Check(ToHex(Data) = '01000000feff000000000000f83f61626300000178',
+    'pack of mixed values');
+  Item := Struct.Unpack('<ihd5s?c', Data);
+  Check(Struct.ReprValues(Item) =
+    '(1, -2, 1.5, b''abc\x00\x00'', True, b''x'')', 'unpack');
+  Check(Struct.AsInt64(Item[1]) = -2, 'AsInt64');
+  Check(Struct.AsUInt64(Item[0]) = 1, 'AsUInt64');
+  Check(Struct.AsDouble(Item[2]) = 1.5, 'AsDouble');
+  Check(Length(Struct.AsBytes(Item[3])) = 5, 'AsBytes');
+  Check(Struct.AsBool(Item[4]), 'AsBool');
+  Check(Struct.ReprValues(Struct.UnpackFrom('<h', Data, 4)) = '(-2,)',
+    'unpack_from');
+  { the other array keeps its bytes }
+  Other := Data;
+  Struct.PackInto('<h', Data, -2, [513]);
+  Check((ToHex(Data) = '01000000feff000000000000f83f6162630000' + '0102')
+    and (Other[High(Other)] = Ord('x')), 'pack_into');
+  Text := '';
+  for Item in Struct.IterUnpack('>H', FromHex('00010002ffff')) do
+    Text := Text + Struct.ReprValues(Item);
+  Check(Text = '(1,)(2,)(65535,)', 'iter_unpack');
+  { a str and None are no bytes }
+  Text := '';
+  try
+    Struct.Pack('3s', [WideString('abc')]);
+  except
+    on E: EStructError do
+      Text := E.Message;
+  end;
+  Check(Text = 'argument for ''s'' must be a bytes object', 'str');
+  Text := '';
+  try
+    Struct.Pack('i', [nil]);
+  except
+    on E: EStructError do
+      Text := E.Message;
+  end;
+  Check(Text = 'required argument is not an integer', 'None');
+  Check(ToHex(Struct.PackValues('>IQ', [Struct.Int(7),
+    Struct.UInt(High(UInt64))])) = '00000007ffffffffffffffff', 'PackValues');
 end;
 
 { values from Python 3.12 for faults that were found while commenting }
@@ -323,6 +495,8 @@ begin
   end;
 
   TestLaterFixes;
+  TestGoldens;
+  TestFunctions;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then
