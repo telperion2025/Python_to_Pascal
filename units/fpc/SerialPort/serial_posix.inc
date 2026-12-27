@@ -8,6 +8,7 @@
 
 function c_ioctl(Fd: cint; Request: culong): cint; cdecl; varargs;
   external 'c' name 'ioctl';
+{$IFDEF DARWIN}
 function c_tcgetattr(Fd: cint; Attr: Pointer): cint; cdecl;
   external 'c' name 'tcgetattr';
 function c_tcsetattr(Fd, Action: cint; Attr: Pointer): cint; cdecl;
@@ -16,6 +17,7 @@ function c_cfsetispeed(Attr: Pointer; Speed: culong): cint; cdecl;
   external 'c' name 'cfsetispeed';
 function c_cfsetospeed(Attr: Pointer; Speed: culong): cint; cdecl;
   external 'c' name 'cfsetospeed';
+{$ENDIF}
 function c_tcdrain(Fd: cint): cint; cdecl; external 'c' name 'tcdrain';
 function c_tcflush(Fd, Queue: cint): cint; cdecl;
   external 'c' name 'tcflush';
@@ -75,6 +77,7 @@ const
   STICK_PARITY = $40000000;    { CMSPAR }
   SPEED_MASK = $100F;          { CBAUD }
   SPEED_ANY = $1000;           { BOTHER }
+  IN_SPEED_MASK = $100F0000;   { CIBAUD }
   UPPER_CASE = $200;           { IUCLC }
 
   RS485_ENABLED = 1;
@@ -115,6 +118,49 @@ type
     Chars: array[0..18] of Byte;
     InSpeed, OutSpeed: LongWord;
   end;
+{$ENDIF}
+
+{$IFDEF LINUX}
+{ The settings are read and written by the kernel's own calls. Those of the
+  C library mean another number by a speed since glibc 2.42, 9600 instead of
+  the code 13, and which of the two a program gets depends on the system it
+  was linked on. Both give 0, or -1 and an error number. }
+function GetAttributes(Fd: cint; out Attr: TermIO.Termios): cint;
+var
+  Raw: TTermios2;
+begin
+  Attr := Default(TermIO.Termios);
+  Raw := Default(TTermios2);
+  Result := c_ioctl(Fd, IO_GET_TERMIOS2, @Raw);
+  if Result <> 0 then
+    Exit;
+  Attr.c_iflag := Raw.InFlags;
+  Attr.c_oflag := Raw.OutFlags;
+  Attr.c_cflag := Raw.ControlFlags;
+  Attr.c_lflag := Raw.LocalFlags;
+  Attr.c_line := Char(Raw.Line);
+  System.Move(Raw.Chars, Attr.c_cc, SizeOf(Raw.Chars));
+end;
+
+{ Code is one of BAUD_CODES, or SPEED_ANY, and then Rate counts }
+function SetAttributes(Fd: cint; const Attr: TermIO.Termios;
+  Code, Rate: LongWord): cint;
+var
+  Raw: TTermios2;
+begin
+  Raw := Default(TTermios2);
+  Raw.InFlags := Attr.c_iflag;
+  Raw.OutFlags := Attr.c_oflag;
+  { without a speed for input of its own it is the same as for output }
+  Raw.ControlFlags := (Attr.c_cflag and
+    not LongWord(SPEED_MASK or IN_SPEED_MASK)) or Code;
+  Raw.LocalFlags := Attr.c_lflag;
+  Raw.Line := Byte(Attr.c_line);
+  System.Move(Attr.c_cc, Raw.Chars, SizeOf(Raw.Chars));
+  Raw.InSpeed := Rate;
+  Raw.OutSpeed := Rate;
+  Result := c_ioctl(Fd, IO_SET_TERMIOS2, @Raw);
+end;
 {$ENDIF}
 
 { the code that stands for a speed; False if there is none }
@@ -302,10 +348,10 @@ procedure TSerialPort.DoConfigure;
 var
   Attr: TermIO.Termios;
   Code: LongWord;
+  Status: cint;
   Known: Boolean;
   MinCount, MaxTime: Integer;
   {$IFDEF LINUX}
-  Attr2: TTermios2;
   Line: array[0..7] of LongInt;
   I: Integer;
   {$ELSE}
@@ -335,9 +381,14 @@ begin
     if MaxTime > 255 then
       raise EPyValueError.CreateFmt('Invalid vtime: %d', [MaxTime]);
   end;
-  Attr := Default(TermIO.Termios);
   { this fails for a device file without a device }
-  if c_tcgetattr(FFd, @Attr) <> 0 then
+  {$IFDEF LINUX}
+  Status := GetAttributes(FFd, Attr);
+  {$ELSE}
+  Attr := Default(TermIO.Termios);
+  Status := c_tcgetattr(FFd, @Attr);
+  {$ENDIF}
+  if Status <> 0 then
   begin
     Code := LibcErrno;
     raise ESerialError.CreateFmt('Could not configure port: (%d, ''%s'')',
@@ -357,8 +408,10 @@ begin
   {$ENDIF}
 
   Known := BaudCode(BaudRate, Code);
+  {$IFDEF DARWIN}
   c_cfsetispeed(@Attr, Code);
   c_cfsetospeed(@Attr, Code);
+  {$ENDIF}
 
   Attr.c_cflag := Attr.c_cflag and not CSIZE;
   case ByteSize of
@@ -399,35 +452,32 @@ begin
     Attr.c_cflag := Attr.c_cflag and not CRTSCTS;
   Attr.c_cc[VMIN] := MinCount;
   Attr.c_cc[VTIME] := MaxTime;
-  if c_tcsetattr(FFd, TCSANOW, @Attr) <> 0 then
+  {$IFDEF LINUX}
+  { any other speed goes with the rest of the settings }
+  Status := SetAttributes(FFd, Attr, Code, BaudRate);
+  if (Status <> 0) and not Known then
+    raise EPyValueError.CreateFmt('Failed to set custom baud rate (%d): %s',
+      [BaudRate, ErrnoText(LibcErrno)]);
+  {$ELSE}
+  Status := c_tcsetattr(FFd, TCSANOW, @Attr);
+  {$ENDIF}
+  if Status <> 0 then
   begin
     Code := LibcErrno;
     raise ESerialError.CreateFmt('Could not configure port: (%d, ''%s'')',
       [Code, PyErrors.PyStrError(Code)]);
   end;
 
+  {$IFNDEF LINUX}
   { _set_special_baudrate }
   if not Known then
   begin
-    {$IFDEF LINUX}
-    Attr2 := Default(TTermios2);
-    if c_ioctl(FFd, IO_GET_TERMIOS2, @Attr2) = 0 then
-    begin
-      Attr2.ControlFlags := (Attr2.ControlFlags and not LongWord(SPEED_MASK))
-        or SPEED_ANY;
-      Attr2.InSpeed := BaudRate;
-      Attr2.OutSpeed := BaudRate;
-      if c_ioctl(FFd, IO_SET_TERMIOS2, @Attr2) = 0 then
-        Known := True;
-    end;
-    {$ELSE}
     Speed := BaudRate;
-    Known := c_ioctl(FFd, IO_ANY_SPEED, @Speed) = 0;
-    {$ENDIF}
-    if not Known then
+    if c_ioctl(FFd, IO_ANY_SPEED, @Speed) <> 0 then
       raise EPyValueError.CreateFmt('Failed to set custom baud rate (%d): %s',
         [BaudRate, ErrnoText(LibcErrno)]);
   end;
+  {$ENDIF}
 
   if Rs485.Enabled then
   begin
