@@ -1443,5 +1443,5 @@ begin
   CheckStories;
   SetCurrentDir(Before);
   Check(RemoveDir(Folder), 'the folder is empty again');
-  TestFinish;
+  Halt(TestFinish);
 end.

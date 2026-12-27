@@ -2017,7 +2017,14 @@ begin
           StrError('unsupported EXRULE parm: ' + Parms[0]);
         Insert(Value, ExRules, Length(ExRules));
       end;
-      'EXDATE': Insert(DateValues(Value, Parms), ExDates, Length(ExDates));
+      'EXDATE':
+      begin
+        { not Insert of the whole array: FPC 3.2.4 for Windows makes an
+          access violation from it }
+        Values := DateValues(Value, Parms);
+        for J := 0 to High(Values) do
+          Insert(Values[J], ExDates, Length(ExDates));
+      end;
       'DTSTART':
       begin
         Values := DateValues(Value, Parms);

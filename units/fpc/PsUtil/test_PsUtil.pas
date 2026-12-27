@@ -1620,5 +1620,5 @@ begin
   {$IFDEF WINDOWS}
   TestServices;
   {$ENDIF}
-  TestFinish;
+  Halt(TestFinish);
 end.
