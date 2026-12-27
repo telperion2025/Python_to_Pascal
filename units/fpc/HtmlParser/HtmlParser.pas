@@ -184,10 +184,7 @@ function ParseHtmlDocument(const S: string): THtmlNode;
 implementation
 
 uses
-  StrUtils, Html, ReVM;
-
-type
-  TIntArrayH = array of Integer;
+  StrUtils, Html, PyStr;
 
 const
   CommentSuffixes: array[0..2] of string = ('--!', '--', '-');
@@ -199,133 +196,9 @@ const
 
 { ---- str helpers ---- }
 
-procedure DecodeUtf8(const S: string; out CPs: TIntArrayH);
-var
-  I, N, B, Need, CP: Integer;
-begin
-  CPs := nil;
-  { there are never more characters than bytes }
-  SetLength(CPs, Length(S));
-  N := 0;
-  I := 1;
-  while I <= Length(S) do
-  begin
-    B := Ord(S[I]);
-    if B < $80 then
-    begin
-      CP := B;
-      Need := 0;
-    end
-    { the first byte tells how many follow }
-    else if B >= $F0 then
-    begin
-      CP := B and $07;
-      Need := 3;
-    end
-    else if B >= $E0 then
-    begin
-      CP := B and $0F;
-      Need := 2;
-    end
-    else
-    begin
-      CP := B and $1F;
-      Need := 1;
-    end;
-    Inc(I);
-    { each following byte brings 6 bits }
-    while (Need > 0) and (I <= Length(S)) do
-    begin
-      CP := (CP shl 6) or (Ord(S[I]) and $3F);
-      Inc(I);
-      Dec(Need);
-    end;
-    CPs[N] := CP;
-    Inc(N);
-  end;
-  SetLength(CPs, N);
-end;
-
-function EncodeUtf8(CP: Integer): string;
-begin
-  if CP < $80 then
-    Result := Chr(CP)
-  else if CP < $800 then
-    Result := Chr($C0 or (CP shr 6)) + Chr($80 or (CP and $3F))
-  else if CP < $10000 then
-    Result := Chr($E0 or (CP shr 12)) + Chr($80 or ((CP shr 6) and $3F)) +
-      Chr($80 or (CP and $3F))
-  else
-    Result := Chr($F0 or (CP shr 18)) + Chr($80 or ((CP shr 12) and $3F)) +
-      Chr($80 or ((CP shr 6) and $3F)) + Chr($80 or (CP and $3F));
-end;
-
-function IsCasedCP(CP: Integer): Boolean;
-begin
-  { a letter with two forms is one of them now }
-  Result := (ReUniLower(CP) <> CP) or (ReUniUpper(CP) <> CP);
-end;
-
-function IsCaseIgnorableCP(CP: Integer): Boolean;
-begin
-  case CP of
-    $27, $2E, $3A, $5E, $60, $A8, $AD, $AF, $B4, $B7, $B8,
-    $2B0..$36F, $483..$489, $2018, $2019, $2024, $2027:
-      Result := True;
-  else
-    Result := False;
-  end;
-end;
-
 function PyStrLower(const S: string): string;
-var
-  CPs: TIntArrayH;
-  I, J, K, C: Integer;
-  Final: Boolean;
 begin
-  Result := '';
-  { only text beyond ASCII needs the slow way }
-  for I := 1 to Length(S) do
-    if Ord(S[I]) >= $80 then
-    begin
-      DecodeUtf8(S, CPs);
-      for J := 0 to High(CPs) do
-      begin
-        C := CPs[J];
-        { a capital I with a dot becomes two characters }
-        if C = $130 then
-          Result := Result + 'i' + EncodeUtf8($307)
-        { a capital sigma has another small form at the end of a word }
-        else if C = $3A3 then
-        begin
-          { unicodeobject.c handle_capital_sigma }
-          K := J - 1;
-          { what may stand inside a word does not count }
-          while (K >= 0) and IsCaseIgnorableCP(CPs[K]) do
-            Dec(K);
-          Final := (K >= 0) and IsCasedCP(CPs[K]);
-          { a letter before it, and none after it }
-          if Final then
-          begin
-            K := J + 1;
-            while (K <= High(CPs)) and IsCaseIgnorableCP(CPs[K]) do
-              Inc(K);
-            Final := (K > High(CPs)) or not IsCasedCP(CPs[K]);
-          end;
-          if Final then
-            Result := Result + EncodeUtf8($3C2)
-          else
-            Result := Result + EncodeUtf8($3C3);
-        end
-        else
-          Result := Result + EncodeUtf8(ReUniLower(C));
-      end;
-      Exit;
-    end;
-  Result := S;
-  for I := 1 to Length(Result) do
-    if Result[I] in ['A'..'Z'] then
-      Result[I] := Chr(Ord(Result[I]) + 32);
+  Result := PyStr.Lower(S);
 end;
 
 { str.strip() whitespace (str.isspace) }

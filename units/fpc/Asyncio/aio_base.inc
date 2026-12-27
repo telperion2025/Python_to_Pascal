@@ -69,61 +69,6 @@ begin
   Result := 'GeneratorExit';
 end;
 
-constructor EAsyncExceptionGroup.CreateGroup(const Msg: string;
-  const Items: TAsyncExcArray);
-var
-  Text_: string;
-begin
-  Text_ := Msg + ' (' + IntToStr(Length(Items)) + ' sub-exception';
-  if Length(Items) <> 1 then
-    Text_ := Text_ + 's';
-  inherited Create(Text_ + ')');
-  FText := Msg;
-  FItems := Copy(Items);
-{ a copy, so that later changes of the caller's array have no effect }
-end;
-
-function EAsyncExceptionGroup.GetItem(I: Integer): Exception;
-begin
-  Result := FItems[I].Exc;
-end;
-
-function EAsyncExceptionGroup.PyName: string;
-var
-  I: Integer;
-  Name: string;
-begin
-  { one exception that is no ordinary one changes the name of the whole group
-    }
-  Result := 'ExceptionGroup';
-  for I := 0 to High(FItems) do
-  begin
-    Name := AsyncExcName(FItems[I].Exc);
-    { these four are not descendants of Exception in Python }
-    if (Name = 'CancelledError') or (Name = 'KeyboardInterrupt') or
-      (Name = 'SystemExit') or (Name = 'BaseExceptionGroup') then
-      Result := 'BaseExceptionGroup';
-  end;
-end;
-
-function EAsyncExceptionGroup.Count: Integer;
-begin
-  Result := Length(FItems);
-end;
-
-function EAsyncExceptionGroup.CountOf(AClass: TClass): Integer;
-var
-  I: Integer;
-begin
-  Result := 0;
-  for I := 0 to High(FItems) do
-    { count the exceptions of the class here and in the groups inside }
-    if FItems[I].Exc is AClass then
-      Inc(Result)
-    else if FItems[I].Exc is EAsyncExceptionGroup then
-      Inc(Result, EAsyncExceptionGroup(FItems[I].Exc).CountOf(AClass));
-end;
-
 function AsyncExcName(E: Exception): string;
 begin
   { most exceptions know their Python name; the others are translated here }
@@ -190,34 +135,6 @@ end;
 function AsyncCopyExc(E: Exception): Exception;
 begin
   Result := PyErrors.CopyException(E);
-end;
-
-constructor TAsyncExc.Create(E: Exception);
-begin
-  inherited Create;
-  FExc := E;
-end;
-
-destructor TAsyncExc.Destroy;
-begin
-  FExc.Free;
-  inherited Destroy;
-end;
-
-function TAsyncExc.Exc: Exception;
-begin
-  Result := FExc;
-end;
-
-procedure TAsyncExc.RaiseIt;
-begin
-  { a copy is raised, because the handler frees what it catches }
-  raise AsyncCopyExc(FExc);
-end;
-
-function TAsyncExc.Repr: string;
-begin
-  Result := AsyncExcRepr(FExc);
 end;
 
 function AsyncCaptureExc: IAsyncExc;

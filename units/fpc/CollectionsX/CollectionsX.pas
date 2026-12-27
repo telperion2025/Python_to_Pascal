@@ -35,7 +35,7 @@ unit CollectionsX;
       Lib/collections/__init__.py. Nested namedtuples as field
       values are not supported.
     - UserDict(string keys -> Double values), UserList(Double) and
-      UserString(byte-oriented wrapper) transliterate the mapping/
+      UserString transliterate the mapping/
       sequence wrappers including MutableMapping/MutableSequence
       mixin operations (pop/setdefault/popitem/update/copy/...).
     - defaultdict and ChainMap exist in Double-key form (v0.1) and
@@ -45,10 +45,10 @@ unit CollectionsX;
       index-error messages) print integral Doubles as ints -
       documented adaptation matching CPython outputs for int
       inputs; non-integral values use Json.PythonFloatRepr.
-    - UserString is byte-oriented (UTF-8 opaque; indexing/len by
-      byte; ASCII case operations), consistent with the repo's
-      string handling. format/format_map are deferred (no
-      brace-format core yet); %-formatting delegates to FormatX.
+    - UserString has the methods of str through the unit PyStr, so
+      that indices and lengths count characters. format and
+      format_map are UserStringFormat, over the Formatter of StringX;
+      %-formatting delegates to FormatX.
     - Errors map to ECollectionsError with CPython 3.12 messages
       (TPyDeque: to the exceptions of PyErrors).
 
@@ -65,7 +65,8 @@ unit CollectionsX;
 interface
 
 uses
-  SysUtils, TypInfo, HashMap, PyTypes, FormatX, PyErrors, IterUtils;
+  SysUtils, TypInfo, HashMap, PyTypes, FormatX, PyErrors, IterUtils, Json,
+  PyStr;
 
 type
   ECollectionsError = class(EArgumentException);
@@ -479,7 +480,7 @@ function UserListEq(const A, B: TUserList): Boolean;
 function UserListRepr(const L: TUserList): string;
 function UserListContains(const L: TUserList; V: Double): Boolean;
 
-{ ---- UserString (byte-oriented string wrapper) ---- }
+{ ---- UserString, with the methods of the unit PyStr ---- }
 
 type
   TUserString = record
@@ -508,6 +509,12 @@ function UserStringLower(const U: TUserString): string;
 function UserStringUpper(const U: TUserString): string;
 function UserStringSwapcase(const U: TUserString): string;
 function UserStringTitle(const U: TUserString): string;
+function UserStringCasefold(const U: TUserString): string;
+{ with a table of PyStr.MakeTrans }
+function UserStringTranslate(const U: TUserString;
+  const Table: TStrTable): string;
+function UserStringSplitLines(const U: TUserString;
+  KeepEnds: Boolean = False): TStringArray;
 function UserStringCenter(const U: TUserString; Width: Integer;
   Fill: string = ' '): string;
 function UserStringLjust(const U: TUserString; Width: Integer;
@@ -583,6 +590,10 @@ function UserStringToInt(const U: TUserString): Int64;
 function UserStringToFloat(const U: TUserString): Double;
 function UserStringMod(const U: TUserString;
   const Args: array of FormatX.TFormatArg): string;
+{ format(), and with the mapping alone format_map() }
+function UserStringFormat(const U: TUserString;
+  const Args: array of TJsonValue; const Names: TStringArray;
+  const Values: array of TJsonValue): string;
 
 { ---- namedtuple (dynamic record analogue) ---- }
 
@@ -651,7 +662,7 @@ function NamedTupleRepr(const N: TNamedTuple): string;
 implementation
 
 uses
-  MathX, Json, StringX;
+  MathX, StringX, Csv;
 
 // ---- deque ----------------------------------------------------------------
 
@@ -1344,39 +1355,10 @@ end;
 
 // ---- shared helpers for the v0.2 additions --------------------------------
 
+{ repr(S) }
 function PyReprStr(const S: string): string;
-{ Python repr() for a string: double quotes when the string
-  contains a single quote but no double quote (CPython rule),
-  otherwise single quotes with escapes. }
-var
-  I, B: Integer;
-  Q: Char;
 begin
-  Q := Chr(39);
-  if (Pos(Chr(39), S) > 0) and (Pos(Chr(34), S) = 0) then
-    Q := Chr(34);
-  Result := Q;
-  for I := 1 to Length(S) do
-  begin
-    B := Byte(Ord(S[I]));
-    { a quote of the same kind needs a backslash }
-    if S[I] = Q then
-      Result := Result + Chr(92) + Q
-    else
-      case B of
-        92: Result := Result + Chr(92) + Chr(92);
-        10: Result := Result + Chr(92) + 'n';
-        13: Result := Result + Chr(92) + 'r';
-        9: Result := Result + Chr(92) + 't';
-      else
-        { other control characters as \xNN }
-        if (B < 32) or (B = 127) then
-          Result := Result + Format('\x%.2x', [B])
-        else
-          Result := Result + S[I];
-      end;
-  end;
-  Result := Result + Q;
+  Result := StringX.PythonReprStr(S);
 end;
 
 function NumRepr(V: Double): string;
@@ -3073,6 +3055,8 @@ end;
 
 // ---- UserString -------------------------------------------------------------------
 
+{ The methods are those of the unit PyStr. }
+
 function NewUserString(const S: string): TUserString;
 begin
   Result.Data := S;
@@ -3080,7 +3064,7 @@ end;
 
 function UserStringLen(const U: TUserString): Integer;
 begin
-  Result := Length(U.Data);
+  Result := PyStr.Len(U.Data);
 end;
 
 function UserStringData(const U: TUserString): string;
@@ -3096,6 +3080,7 @@ end;
 function UserStringCompare(const U: TUserString;
   const S: string): Integer;
 begin
+  { the bytes of UTF-8 have the order of the characters }
   Result := CompareStr(U.Data, S);
 end;
 
@@ -3105,72 +3090,36 @@ begin
   Result := U.Data = S;
 end;
 
-function USIsSpaceB(B: Byte): Boolean;
-begin
-  { the blank, and tab, line feed, vertical tab, form feed, return }
-  Result := (B = 32) or ((B >= 9) and (B <= 13));
-end;
-
-function USIsAlphaB(B: Byte): Boolean;
-begin
-  { A to Z and a to z only; bytes above 127 count as no letter }
-  Result := ((B >= 65) and (B <= 90)) or ((B >= 97) and (B <= 122));
-end;
-
-function USIsDigitB(B: Byte): Boolean;
-begin
-  Result := (B >= 48) and (B <= 57);
-end;
-
-function USLowerB(B: Byte): Byte;
-begin
-  if (B >= 65) and (B <= 90) then
-    Result := B + 32
-  else
-    Result := B;
-end;
-
-function USUpperB(B: Byte): Byte;
-begin
-  if (B >= 97) and (B <= 122) then
-    Result := B - 32
-  else
-    Result := B;
-end;
-
 function UserStringContains(const U: TUserString;
   const Sub: string): Boolean;
 begin
-  { an empty Sub is not found by Pos, while Python finds it }
-  Result := Pos(Sub, U.Data) > 0;
+  Result := PyStr.Find(U.Data, Sub) >= 0;
 end;
 
 function UserStringGetChar(const U: TUserString;
   Index: Integer): string;
-var
-  Idx: Integer;
 begin
-  Idx := Index;
-  { a negative index counts from the end }
-  if Idx < 0 then
-    Idx := Idx + Length(U.Data);
-  if (Idx < 0) or (Idx >= Length(U.Data)) then
-    raise ECollectionsError.Create('string index out of range');
-  { strings start at 1 in Pascal }
-  Result := U.Data[Idx + 1];
+  try
+    Result := PyStr.CharAt(U.Data, Index);
+  except
+    on E: EPyIndexError do
+      raise ECollectionsError.Create(E.Message);
+  end;
 end;
 
 function UserStringSlice(const U: TUserString; Start, Stop: Integer;
   Step: Integer = 1): TUserString;
 var
+  Chars: TStringArray;
   Idx: TIntArray;
   I: Integer;
 begin
+  Chars := PyStr.Chars(U.Data);
   { the places first, then the characters at them }
-  Idx := SliceIndices(Length(U.Data), Start, Stop, Step, True, True);
+  Idx := SliceIndices(Length(Chars), Start, Stop, Step, True, True);
   Result.Data := '';
   for I := 0 to High(Idx) do
-    Result.Data := Result.Data + U.Data[Idx[I] + 1];
+    Result.Data := Result.Data + Chars[Idx[I]];
 end;
 
 function UserStringAdd(const U: TUserString;
@@ -3190,244 +3139,114 @@ begin
 end;
 
 function UserStringLower(const U: TUserString): string;
-var
-  I: Integer;
 begin
-  Result := U.Data;
-  for I := 1 to Length(Result) do
-    { bytes above 127 are left alone }
-    Result[I] := Chr(USLowerB(Byte(Ord(Result[I]))));
+  Result := PyStr.Lower(U.Data);
 end;
 
 function UserStringUpper(const U: TUserString): string;
-var
-  I: Integer;
 begin
-  Result := U.Data;
-  for I := 1 to Length(Result) do
-    Result[I] := Chr(USUpperB(Byte(Ord(Result[I]))));
+  Result := PyStr.Upper(U.Data);
 end;
 
 function UserStringSwapcase(const U: TUserString): string;
-var
-  I: Integer;
-  B: Byte;
 begin
-  Result := U.Data;
-  for I := 1 to Length(Result) do
-  begin
-    B := Byte(Ord(Result[I]));
-    { upper case becomes lower case and the other way round }
-    if (B >= 65) and (B <= 90) then
-      Result[I] := Chr(B + 32)
-    else if (B >= 97) and (B <= 122) then
-      Result[I] := Chr(B - 32);
-  end;
+  Result := PyStr.SwapCase(U.Data);
 end;
 
 function UserStringCapitalize(const U: TUserString): string;
-var
-  I: Integer;
 begin
-  Result := U.Data;
-  for I := 1 to Length(Result) do
-  begin
-    { the first byte large, all others small }
-    if I = 1 then
-      Result[I] := Chr(USUpperB(Byte(Ord(Result[I]))))
-    else
-      Result[I] := Chr(USLowerB(Byte(Ord(Result[I]))));
-  end;
+  Result := PyStr.Capitalize(U.Data);
 end;
 
 function UserStringTitle(const U: TUserString): string;
-{ CPython str.title(): a letter is uppercased when the previous
-  character is not a letter, lowercased otherwise. }
-var
-  I: Integer;
-  B: Byte;
-  PrevLetter: Boolean;
 begin
-  Result := U.Data;
-  PrevLetter := False;
-  for I := 1 to Length(Result) do
-  begin
-    B := Byte(Ord(Result[I]));
-    if USIsAlphaB(B) then
-    begin
-      if PrevLetter then
-        Result[I] := Chr(USLowerB(B))
-      else
-        Result[I] := Chr(USUpperB(B));
-      PrevLetter := True;
-    end
-    else
-      PrevLetter := False;
-  end;
+  Result := PyStr.Title(U.Data);
 end;
 
-procedure USCheckFill(const Fill: string);
+function UserStringCasefold(const U: TUserString): string;
 begin
-  if Length(Fill) <> 1 then
-    raise ECollectionsError.Create(
-      'The fill character must be exactly one character long');
+  Result := PyStr.CaseFold(U.Data);
+end;
+
+function UserStringTranslate(const U: TUserString;
+  const Table: TStrTable): string;
+begin
+  Result := PyStr.Translate(U.Data, Table);
+end;
+
+function UserStringSplitLines(const U: TUserString;
+  KeepEnds: Boolean = False): TStringArray;
+begin
+  Result := PyStr.SplitLines(U.Data, KeepEnds);
 end;
 
 function UserStringCenter(const U: TUserString; Width: Integer;
   Fill: string = ' '): string;
-var
-  Marg, LeftPad: Integer;
 begin
-  USCheckFill(Fill);
-  if Width <= Length(U.Data) then
-    Exit(U.Data);
-  Marg := Width - Length(U.Data);
-  { CPython puts an odd blank on the left only if Width is odd }
-  LeftPad := Marg div 2 + (Marg and Width and 1);
-  Result := '';
-  while LeftPad > 0 do
-  begin
-    Result := Result + Fill;
-    Dec(LeftPad);
+  try
+    Result := PyStr.Center(U.Data, Width, Fill);
+  except
+    on E: EPyTypeError do
+      raise ECollectionsError.Create(E.Message);
   end;
-  Result := Result + U.Data;
-  { the rest goes to the right }
-  while Length(Result) < Width do
-    Result := Result + Fill;
 end;
 
 function UserStringLjust(const U: TUserString; Width: Integer;
   Fill: string = ' '): string;
 begin
-  USCheckFill(Fill);
-  Result := U.Data;
-  while Length(Result) < Width do
-    Result := Result + Fill;
+  try
+    Result := PyStr.LJust(U.Data, Width, Fill);
+  except
+    on E: EPyTypeError do
+      raise ECollectionsError.Create(E.Message);
+  end;
 end;
 
 function UserStringRjust(const U: TUserString; Width: Integer;
   Fill: string = ' '): string;
 begin
-  USCheckFill(Fill);
-  Result := U.Data;
-  while Length(Result) < Width do
-    Result := Fill + Result;
+  try
+    Result := PyStr.RJust(U.Data, Width, Fill);
+  except
+    on E: EPyTypeError do
+      raise ECollectionsError.Create(E.Message);
+  end;
 end;
 
 function UserStringZfill(const U: TUserString;
   Width: Integer): string;
-var
-  N: Integer;
 begin
-  Result := U.Data;
-  N := Width - Length(Result);
-  { long enough already }
-  if N <= 0 then
-    Exit;
-  { the zeros go behind a sign }
-  if (Length(Result) >= 1) and
-    ((Result[1] = '+') or (Result[1] = '-')) then
-    Result := Result[1] + StringOfChar('0', N) +
-      Copy(Result, 2, Length(Result) - 1)
-  else
-    Result := StringOfChar('0', N) + Result;
-end;
-
-procedure USNormRange2(const S: string; Start, Stop: Integer;
-  out Lo, Hi: Integer);
-begin
-  NormRange(Length(S), Start, Stop, Lo, Hi);
-end;
-
-function USFindIn(const S, Sub: string; Lo, Hi: Integer): Integer;
-{ 0-based index of first match fully inside [Lo,Hi), or -1. }
-var
-  I, Last: Integer;
-begin
-  Result := -1;
-  { an empty text is found right at the start of the range }
-  if Sub = '' then
-  begin
-    if Lo <= Hi then
-      Exit(Lo);
-    Exit;
-  end;
-  Last := Hi - Length(Sub);
-  for I := Lo to Last do
-    if Copy(S, I + 1, Length(Sub)) = Sub then
-      Exit(I);
-end;
-
-function USRFindIn(const S, Sub: string; Lo, Hi: Integer): Integer;
-var
-  I, Last: Integer;
-begin
-  Result := -1;
-  { an empty text is found right at the end of the range }
-  if Sub = '' then
-  begin
-    if Lo <= Hi then
-      Exit(Hi);
-    Exit;
-  end;
-  Last := Hi - Length(Sub);
-  { the same search from the back }
-  for I := Last downto Lo do
-    if Copy(S, I + 1, Length(Sub)) = Sub then
-      Exit(I);
+  Result := PyStr.ZFill(U.Data, Width);
 end;
 
 function UserStringCountRange(const U: TUserString;
   const Sub: string; Start, Stop: Integer): Integer;
-var
-  Lo, Hi, I: Integer;
 begin
-  USNormRange2(U.Data, Start, Stop, Lo, Hi);
-  Result := 0;
-  { an empty text fits before every character and at the end }
-  if Sub = '' then
-  begin
-    if Hi >= Lo then
-      Result := Hi - Lo + 1;
-    Exit;
-  end;
-  I := Lo;
-  while I <= Hi - Length(Sub) do
-  begin
-    if Copy(U.Data, I + 1, Length(Sub)) = Sub then
-    begin
-      Inc(Result);
-      { matches do not overlap }
-      I := I + Length(Sub);
-    end
-    else
-      Inc(I);
-  end;
+  Result := PyStr.Count(U.Data, Sub, Start, Stop);
 end;
 
 function UserStringCountSub(const U: TUserString;
   const Sub: string): Integer;
 begin
-  Result := UserStringCountRange(U, Sub, 0, Length(U.Data));
+  Result := PyStr.Count(U.Data, Sub);
 end;
 
 function UserStringFind(const U: TUserString;
   const Sub: string): Integer;
 begin
-  Result := USFindIn(U.Data, Sub, 0, Length(U.Data));
+  Result := PyStr.Find(U.Data, Sub);
 end;
 
 function UserStringRFind(const U: TUserString;
   const Sub: string): Integer;
 begin
-  Result := USRFindIn(U.Data, Sub, 0, Length(U.Data));
+  Result := PyStr.RFind(U.Data, Sub);
 end;
 
 function UserStringIndexSub(const U: TUserString;
   const Sub: string): Integer;
 begin
-  { the same search, but a miss is an error }
-  Result := UserStringFind(U, Sub);
+  Result := PyStr.Find(U.Data, Sub);
   if Result < 0 then
     raise ECollectionsError.Create('substring not found');
 end;
@@ -3435,7 +3254,7 @@ end;
 function UserStringRIndexSub(const U: TUserString;
   const Sub: string): Integer;
 begin
-  Result := UserStringRFind(U, Sub);
+  Result := PyStr.RFind(U.Data, Sub);
   if Result < 0 then
     raise ECollectionsError.Create('substring not found');
 end;
@@ -3443,579 +3262,185 @@ end;
 function UserStringStartswith(const U: TUserString;
   const Prefix: string): Boolean;
 begin
-  Result := UserStringStartswithAt(U, Prefix, 0, Length(U.Data));
+  Result := PyStr.StartsWith(U.Data, Prefix);
 end;
 
 function UserStringStartswithAt(const U: TUserString;
   const Prefix: string; Start, Stop: Integer): Boolean;
-var
-  Lo, Hi: Integer;
 begin
-  USNormRange2(U.Data, Start, Stop, Lo, Hi);
-  { the prefix has to fit into the range }
-  Result := (Length(Prefix) <= Hi - Lo) and
-    (Copy(U.Data, Lo + 1, Length(Prefix)) = Prefix);
+  Result := PyStr.StartsWith(U.Data, Prefix, Start, Stop);
 end;
 
 function UserStringStartswithAny(const U: TUserString;
   const Prefixes: TStringArray): Boolean;
-var
-  I: Integer;
 begin
-  Result := False;
-  for I := 0 to High(Prefixes) do
-    if UserStringStartswith(U, Prefixes[I]) then
-      Exit(True);
+  Result := PyStr.StartsWith(U.Data, Prefixes);
 end;
 
 function UserStringEndswith(const U: TUserString;
   const Suffix: string): Boolean;
 begin
-  Result := UserStringEndswithAt(U, Suffix, 0, Length(U.Data));
+  Result := PyStr.EndsWith(U.Data, Suffix);
 end;
 
 function UserStringEndswithAt(const U: TUserString;
   const Suffix: string; Start, Stop: Integer): Boolean;
-var
-  Lo, Hi: Integer;
 begin
-  USNormRange2(U.Data, Start, Stop, Lo, Hi);
-  { the suffix has to fit into the range }
-  Result := (Length(Suffix) <= Hi - Lo) and
-    (Copy(U.Data, Hi - Length(Suffix) + 1, Length(Suffix)) = Suffix);
+  Result := PyStr.EndsWith(U.Data, Suffix, Start, Stop);
 end;
 
-function USStripRange(const S: string; const Chars: string;
-  StripLeft, StripRight: Boolean): string;
-var
-  Lo, Hi: Integer;
-  B: Byte;
-  InSet: Boolean;
-  K: Integer;
-  UseWS: Boolean;
-begin
-  { without a set of characters, white space is removed }
-  UseWS := Chars = '';
-  Lo := 1;
-  Hi := Length(S);
-  if StripLeft then
-    while Lo <= Hi do
-    begin
-      B := Byte(Ord(S[Lo]));
-      if UseWS then
-        InSet := USIsSpaceB(B)
-      else
-      begin
-        InSet := False;
-        { Chars is a set, not a prefix }
-        for K := 1 to Length(Chars) do
-          if Byte(Ord(Chars[K])) = B then
-            InSet := True;
-      end;
-      if not InSet then
-        Break;
-      Inc(Lo);
-    end;
-  if StripRight then
-    while Hi >= Lo do
-    begin
-      B := Byte(Ord(S[Hi]));
-      if UseWS then
-        InSet := USIsSpaceB(B)
-      else
-      begin
-        InSet := False;
-        for K := 1 to Length(Chars) do
-          if Byte(Ord(Chars[K])) = B then
-            InSet := True;
-      end;
-      if not InSet then
-        Break;
-      Dec(Hi);
-    end;
-  { nothing left }
-  if Hi < Lo then
-    Result := ''
-  else
-    Result := Copy(S, Lo, Hi - Lo + 1);
-end;
-
+{ Chars = '' is strip() without an argument }
 function UserStringStrip(const U: TUserString;
   const Chars: string = ''): string;
 begin
-  Result := USStripRange(U.Data, Chars, True, True);
+  if Chars = '' then
+    Result := PyStr.Strip(U.Data)
+  else
+    Result := PyStr.Strip(U.Data, Chars);
 end;
 
 function UserStringLstrip(const U: TUserString;
   const Chars: string = ''): string;
 begin
-  Result := USStripRange(U.Data, Chars, True, False);
+  if Chars = '' then
+    Result := PyStr.LStrip(U.Data)
+  else
+    Result := PyStr.LStrip(U.Data, Chars);
 end;
 
 function UserStringRstrip(const U: TUserString;
   const Chars: string = ''): string;
 begin
-  Result := USStripRange(U.Data, Chars, False, True);
+  if Chars = '' then
+    Result := PyStr.RStrip(U.Data)
+  else
+    Result := PyStr.RStrip(U.Data, Chars);
 end;
 
 function UserStringRemoveprefix(const U: TUserString;
   const Prefix: string): string;
 begin
-  { at most one time, unlike lstrip() }
-  if Copy(U.Data, 1, Length(Prefix)) = Prefix then
-    Result := Copy(U.Data, Length(Prefix) + 1,
-      Length(U.Data) - Length(Prefix))
-  else
-    Result := U.Data;
+  Result := PyStr.RemovePrefix(U.Data, Prefix);
 end;
 
 function UserStringRemovesuffix(const U: TUserString;
   const Suffix: string): string;
 begin
-  { at most one time, unlike rstrip() }
-  if (Length(Suffix) <= Length(U.Data)) and
-    (Copy(U.Data, Length(U.Data) - Length(Suffix) + 1,
-      Length(Suffix)) = Suffix) then
-    Result := Copy(U.Data, 1, Length(U.Data) - Length(Suffix))
-  else
-    Result := U.Data;
+  Result := PyStr.RemoveSuffix(U.Data, Suffix);
 end;
 
 function UserStringReplace(const U: TUserString; const OldS,
   NewS: string; Count: Integer = -1): string;
-var
-  I, Done: Integer;
 begin
-  Result := '';
-  Done := 0;
-  if OldS = '' then
-  begin
-    { Insert NewS at every gap (before each char and at the end),
-      up to Count times. }
-    { one gap more than there are characters }
-    for I := 0 to Length(U.Data) do
-    begin
-      if (Count < 0) or (Done < Count) then
-      begin
-        Result := Result + NewS;
-        Inc(Done);
-      end;
-      if I < Length(U.Data) then
-        Result := Result + U.Data[I + 1];
-    end;
-    Exit;
-  end;
-  I := 1;
-  while I <= Length(U.Data) do
-  begin
-    { a negative Count means no limit }
-    if ((Count < 0) or (Done < Count)) and
-      (Copy(U.Data, I, Length(OldS)) = OldS) then
-    begin
-      Result := Result + NewS;
-      Inc(Done);
-      { go on behind the match, so that it is not searched again }
-      I := I + Length(OldS);
-    end
-    else
-    begin
-      Result := Result + U.Data[I];
-      Inc(I);
-    end;
-  end;
+  Result := PyStr.Replace(U.Data, OldS, NewS, Count);
+end;
+
+procedure USCheckSep(const Sep: string);
+begin
+  if Sep = '' then
+    raise ECollectionsError.Create('empty separator');
 end;
 
 procedure UserStringPartition(const U: TUserString;
   const Sep: string; out Before, SepOut, After: string);
-var
-  Idx: Integer;
 begin
-  { Python forbids an empty separator too }
-  if Sep = '' then
-    raise ECollectionsError.Create('empty separator');
-  Idx := UserStringFind(U, Sep);
-  if Idx < 0 then
-  begin
-    { not found: everything is in the first part }
-    Before := U.Data;
-    SepOut := '';
-    After := '';
-    Exit;
-  end;
-  { Idx starts at 0, so it is also the length of the first part }
-  Before := Copy(U.Data, 1, Idx);
-  SepOut := Sep;
-  After := Copy(U.Data, Idx + Length(Sep) + 1,
-    Length(U.Data) - Idx - Length(Sep));
+  USCheckSep(Sep);
+  PyStr.Partition(U.Data, Sep, Before, SepOut, After);
 end;
 
 procedure UserStringRPartition(const U: TUserString;
   const Sep: string; out Before, SepOut, After: string);
-var
-  Idx: Integer;
 begin
-  if Sep = '' then
-    raise ECollectionsError.Create('empty separator');
-  Idx := UserStringRFind(U, Sep);
-  if Idx < 0 then
-  begin
-    { not found: everything is in the last part }
-    Before := '';
-    SepOut := '';
-    After := U.Data;
-    Exit;
-  end;
-  Before := Copy(U.Data, 1, Idx);
-  SepOut := Sep;
-  After := Copy(U.Data, Idx + Length(Sep) + 1,
-    Length(U.Data) - Idx - Length(Sep));
-end;
-
-function UserStringSplitSep(const U: TUserString; const Sep: string;
-  Maxsplit: Integer = -1): TStringArray;
-var
-  I, Idx, Done: Integer;
-  StartPos: Integer;
-begin
-  if Sep = '' then
-    raise ECollectionsError.Create('empty separator');
-  Result := nil;
-  StartPos := 1;
-  Done := 0;
-  I := 1;
-  while I <= Length(U.Data) do
-  begin
-    { a negative Maxsplit means no limit }
-    if ((Maxsplit < 0) or (Done < Maxsplit)) and
-      (Copy(U.Data, I, Length(Sep)) = Sep) then
-    begin
-      SetLength(Result, Length(Result) + 1);
-      { the piece between the last separator and this one }
-      Result[High(Result)] := Copy(U.Data, StartPos, I - StartPos);
-      Inc(Done);
-      I := I + Length(Sep);
-      StartPos := I;
-      Idx := I;
-    end
-    else
-      Inc(I);
-  end;
-  { what is left, even when it is empty }
-  SetLength(Result, Length(Result) + 1);
-  Result[High(Result)] := Copy(U.Data, StartPos,
-    Length(U.Data) - StartPos + 1);
-  { no effect on the result }
-  Idx := 0;
-end;
-
-function UserStringRSplitSep(const U: TUserString; const Sep: string;
-  Maxsplit: Integer = -1): TStringArray;
-{ searched from the right, which matters for a separator that overlaps
-  itself: 'aaa'.rsplit('aa') is ['a', ''] }
-var
-  Parts: TStringArray;
-  I, EndPos: Integer;
-begin
-  if Sep = '' then
-    raise ECollectionsError.Create('empty separator');
-  Parts := nil;
-  EndPos := Length(U.Data);
-  I := EndPos - Length(Sep) + 1;
-  while (I >= 1) and ((Maxsplit < 0) or (Length(Parts) < Maxsplit)) do
-    if Copy(U.Data, I, Length(Sep)) = Sep then
-    begin
-      SetLength(Parts, Length(Parts) + 1);
-      Parts[High(Parts)] := Copy(U.Data, I + Length(Sep),
-        EndPos - I - Length(Sep) + 1);
-      EndPos := I - 1;
-      I := I - Length(Sep);
-    end
-    else
-      Dec(I);
-  { the head comes first, then the pieces from left to right }
-  Result := nil;
-  SetLength(Result, Length(Parts) + 1);
-  Result[0] := Copy(U.Data, 1, EndPos);
-  for I := 0 to High(Parts) do
-    Result[Length(Parts) - I] := Parts[I];
-end;
-
-procedure USWSBounds(const S: string; out Lo, Hi: Integer);
-begin
-  Lo := 0;
-  Hi := Length(S);
-  while (Lo < Hi) and USIsSpaceB(Byte(Ord(S[Lo + 1]))) do
-    Inc(Lo);
-  while (Hi > Lo) and USIsSpaceB(Byte(Ord(S[Hi]))) do
-    Dec(Hi);
+  USCheckSep(Sep);
+  PyStr.RPartition(U.Data, Sep, Before, SepOut, After);
 end;
 
 function UserStringSplitWS(const U: TUserString;
   Maxsplit: Integer = -1): TStringArray;
-var
-  Lo, Hi, I, J, Done: Integer;
 begin
-  Result := nil;
-  Lo := 0;
-  Done := 0;
-  while Lo < Length(U.Data) do
-  begin
-    { runs of white space separate once, and none counts at the ends }
-    while (Lo < Length(U.Data)) and
-      USIsSpaceB(Byte(Ord(U.Data[Lo + 1]))) do
-      Inc(Lo);
-    if Lo >= Length(U.Data) then
-      Break;
-    { the limit is reached: the rest is one piece }
-    if (Maxsplit >= 0) and (Done >= Maxsplit) then
-    begin
-      SetLength(Result, Length(Result) + 1);
-      { remainder: exact rest (leading whitespace already skipped) }
-      Result[High(Result)] := Copy(U.Data, Lo + 1,
-        Length(U.Data) - Lo);
-      Exit;
-    end;
-    { the next word ends at white space }
-    I := Lo;
-    while (I < Length(U.Data)) and
-      not USIsSpaceB(Byte(Ord(U.Data[I + 1]))) do
-      Inc(I);
-    SetLength(Result, Length(Result) + 1);
-    Result[High(Result)] := Copy(U.Data, Lo + 1, I - Lo);
-    Inc(Done);
-    Lo := I;
-    J := Lo;
-  end;
-  { no effect on the result }
-  Hi := Lo;
-  Lo := Hi;
+  Result := PyStr.Split(U.Data, Maxsplit);
 end;
 
 function UserStringRSplitWS(const U: TUserString;
   Maxsplit: Integer = -1): TStringArray;
-{ Mirror of the split scan from the right: the unsplit head
-  remainder keeps its leading whitespace (CPython semantics). }
-var
-  Words: TStringArray;
-  I, WEnd, Done: Integer;
-  HasRest: Boolean;
-  Rest: string;
-  J: Integer;
 begin
-  Result := nil;
-  Words := nil;
-  HasRest := False;
-  Rest := '';
-  I := Length(U.Data);
-  Done := 0;
-  while I > 0 do
-  begin
-    { skip the white space behind the word }
-    while (I > 0) and USIsSpaceB(Byte(Ord(U.Data[I]))) do
-      Dec(I);
-    if I = 0 then
-      Break;
-    WEnd := I;
-    { back to the beginning of the word }
-    while (I > 0) and
-      not USIsSpaceB(Byte(Ord(U.Data[I]))) do
-      Dec(I);
-    { the limit is reached: everything up to here is one piece }
-    if (Maxsplit >= 0) and (Done >= Maxsplit) then
-    begin
-      Rest := Copy(U.Data, 1, WEnd);
-      HasRest := True;
-      Break;
-    end;
-    SetLength(Words, Length(Words) + 1);
-    Words[High(Words)] := Copy(U.Data, I + 1, WEnd - I);
-    Inc(Done);
-  end;
-  { the words came from the back, so turn them round }
-  if HasRest then
-  begin
-    SetLength(Result, Length(Words) + 1);
-    Result[0] := Rest;
-    for J := 0 to High(Words) do
-      Result[J + 1] := Words[High(Words) - J];
-  end
-  else
-  begin
-    SetLength(Result, Length(Words));
-    for J := 0 to High(Words) do
-      Result[J] := Words[High(Words) - J];
-  end;
+  Result := PyStr.RSplit(U.Data, Maxsplit);
+end;
+
+function UserStringSplitSep(const U: TUserString; const Sep: string;
+  Maxsplit: Integer = -1): TStringArray;
+begin
+  USCheckSep(Sep);
+  Result := PyStr.Split(U.Data, Sep, Maxsplit);
+end;
+
+function UserStringRSplitSep(const U: TUserString; const Sep: string;
+  Maxsplit: Integer = -1): TStringArray;
+begin
+  USCheckSep(Sep);
+  Result := PyStr.RSplit(U.Data, Sep, Maxsplit);
 end;
 
 function UserStringJoin(const U: TUserString;
   const Items: TStringArray): string;
-var
-  I: Integer;
 begin
-  Result := '';
-  for I := 0 to High(Items) do
-  begin
-    { the string itself stands between the items }
-    if I > 0 then
-      Result := Result + U.Data;
-    Result := Result + Items[I];
-  end;
+  Result := PyStr.Join(U.Data, Items);
 end;
 
 function UserStringExpandTabs(const U: TUserString;
   TabSize: Integer = 8): string;
-var
-  I, Col, N: Integer;
 begin
-  Result := '';
-  Col := 0;
-  for I := 1 to Length(U.Data) do
-  begin
-    { fill up to the next multiple of TabSize }
-    if U.Data[I] = Chr(9) then
-    begin
-      { with 0 or less a tab simply vanishes }
-      if TabSize > 0 then
-      begin
-        N := TabSize - (Col mod TabSize);
-        Result := Result + StringOfChar(' ', N);
-        Col := Col + N;
-      end;
-    end
-    else
-    begin
-      Result := Result + U.Data[I];
-      { the count of columns starts again on a new line }
-      if (U.Data[I] = Chr(10)) or (U.Data[I] = Chr(13)) then
-        Col := 0
-      else
-        Inc(Col);
-    end;
-  end;
-end;
-
-function USAllChars(const U: TUserString;
-  Mode: Integer): Boolean;
-{ Mode: 0 alpha, 1 digit, 2 alnum, 3 space, 4 ascii }
-var
-  I: Integer;
-  B: Byte;
-  Ok: Boolean;
-begin
-  Result := False;
-  { an empty string is never "all of a kind" }
-  if Length(U.Data) = 0 then
-    Exit;
-  for I := 1 to Length(U.Data) do
-  begin
-    B := Byte(Ord(U.Data[I]));
-    case Mode of
-      0: Ok := USIsAlphaB(B);
-      1: Ok := USIsDigitB(B);
-      2: Ok := USIsAlphaB(B) or USIsDigitB(B);
-      3: Ok := USIsSpaceB(B);
-      else
-        Ok := B < 128;
-    end;
-    if not Ok then
-      Exit;
-  end;
-  Result := True;
+  Result := PyStr.ExpandTabs(U.Data, TabSize);
 end;
 
 function UserStringIsAlpha(const U: TUserString): Boolean;
 begin
-  Result := USAllChars(U, 0);
+  Result := PyStr.IsAlpha(U.Data);
 end;
 
 function UserStringIsDigit(const U: TUserString): Boolean;
 begin
-  Result := USAllChars(U, 1);
+  Result := PyStr.IsDigit(U.Data);
 end;
 
 function UserStringIsDecimal(const U: TUserString): Boolean;
 begin
-  { the same as isdigit(), as only ASCII digits are known here }
-  Result := USAllChars(U, 1);
+  Result := PyStr.IsDecimal(U.Data);
 end;
 
 function UserStringIsNumeric(const U: TUserString): Boolean;
 begin
-  { the same as isdigit(), as only ASCII digits are known here }
-  Result := USAllChars(U, 1);
+  Result := PyStr.IsNumeric(U.Data);
 end;
 
 function UserStringIsAlnum(const U: TUserString): Boolean;
 begin
-  Result := USAllChars(U, 2);
+  Result := PyStr.IsAlnum(U.Data);
 end;
 
 function UserStringIsSpace(const U: TUserString): Boolean;
 begin
-  Result := USAllChars(U, 3);
+  Result := PyStr.IsSpace(U.Data);
 end;
 
 function UserStringIsAscii(const U: TUserString): Boolean;
 begin
-  { isascii() is True for an empty string, unlike the others }
-  Result := USAllChars(U, 4) or (Length(U.Data) = 0);
+  Result := PyStr.IsAscii(U.Data);
 end;
 
 function UserStringIsLower(const U: TUserString): Boolean;
-var
-  I: Integer;
-  B: Byte;
-  HasCased: Boolean;
 begin
-  Result := False;
-  HasCased := False;
-  for I := 1 to Length(U.Data) do
-  begin
-    B := Byte(Ord(U.Data[I]));
-    { one upper case letter spoils it }
-    if (B >= 65) and (B <= 90) then
-      Exit(False);
-    { and at least one lower case letter is needed }
-    if (B >= 97) and (B <= 122) then
-      HasCased := True;
-  end;
-  Result := HasCased;
+  Result := PyStr.IsLower(U.Data);
 end;
 
 function UserStringIsUpper(const U: TUserString): Boolean;
-var
-  I: Integer;
-  B: Byte;
-  HasCased: Boolean;
 begin
-  Result := False;
-  HasCased := False;
-  for I := 1 to Length(U.Data) do
-  begin
-    B := Byte(Ord(U.Data[I]));
-    { one lower case letter spoils it }
-    if (B >= 97) and (B <= 122) then
-      Exit(False);
-    { and at least one upper case letter is needed }
-    if (B >= 65) and (B <= 90) then
-      HasCased := True;
-  end;
-  Result := HasCased;
+  Result := PyStr.IsUpper(U.Data);
 end;
 
 function UserStringIsPrintable(const U: TUserString): Boolean;
-var
-  I: Integer;
-  B: Byte;
 begin
-  Result := True;
-  for I := 1 to Length(U.Data) do
-  begin
-    B := Byte(Ord(U.Data[I]));
-    { control characters and DEL }
-    if (B < 32) or (B = 127) then
-      Exit(False);
-  end;
+  Result := PyStr.IsPrintable(U.Data);
 end;
 
 function UserStringIsIdentifier(const U: TUserString): Boolean;
@@ -4024,20 +3449,8 @@ begin
 end;
 
 function UserStringIsTitle(const U: TUserString): Boolean;
-var
-  I: Integer;
-  HasLetter: Boolean;
 begin
-  Result := False;
-  HasLetter := False;
-  { without any letter the answer is False }
-  for I := 1 to Length(U.Data) do
-    if USIsAlphaB(Byte(Ord(U.Data[I]))) then
-      HasLetter := True;
-  if not HasLetter then
-    Exit;
-  { title case is what title() leaves unchanged }
-  Result := UserStringTitle(U) = U.Data;
+  Result := PyStr.IsTitle(U.Data);
 end;
 
 function UserStringEncode(const U: TUserString): TByteArray;
@@ -4051,112 +3464,22 @@ begin
     Result[I - 1] := Byte(Ord(U.Data[I]));
 end;
 
-function USStripWS(const S: string): string;
-var
-  Lo, Hi: Integer;
-begin
-  Lo := 1;
-  Hi := Length(S);
-  while (Lo <= Hi) and USIsSpaceB(Byte(Ord(S[Lo]))) do
-    Inc(Lo);
-  while (Hi >= Lo) and USIsSpaceB(Byte(Ord(S[Hi]))) do
-    Dec(Hi);
-  if Hi < Lo then
-    Result := ''
-  else
-    Result := Copy(S, Lo, Hi - Lo + 1);
-end;
-
 function UserStringToInt(const U: TUserString): Int64;
-var
-  S: string;
-  I: Integer;
-  Neg: Boolean;
-  Acc: UInt64;
-  B: Byte;
-  PrevDigit: Boolean;
 begin
-  { white space around the number is allowed }
-  S := USStripWS(U.Data);
-  Neg := False;
-  I := 1;
-  if (Length(S) >= 1) and ((S[1] = '+') or (S[1] = '-')) then
-  begin
-    Neg := S[1] = '-';
-    I := 2;
-  end;
-  Acc := 0;
-  PrevDigit := False;
-  { nothing but a sign, or nothing at all }
-  if I > Length(S) then
+  if not StringX.PythonIntOfStr(U.Data, Result) then
     raise ECollectionsError.Create(Format(
       'invalid literal for int() with base 10: %s',
       [PyReprStr(U.Data)]));
-  while I <= Length(S) do
-  begin
-    B := Byte(Ord(S[I]));
-    if USIsDigitB(B) then
-    begin
-      Acc := Acc * 10 + UInt64(B - 48);
-      PrevDigit := True;
-    end
-    { one underscore is allowed between two digits }
-    else if (S[I] = '_') and PrevDigit and (I < Length(S)) and
-      USIsDigitB(Byte(Ord(S[I + 1]))) then
-      PrevDigit := False
-    else
-      raise ECollectionsError.Create(Format(
-        'invalid literal for int() with base 10: %s',
-        [PyReprStr(U.Data)]));
-    Inc(I);
-  end;
-  if Neg then
-    { the digits were read without a sign, so apply it at the end }
-    Result := -Int64(Acc)
-  else
-    Result := Int64(Acc);
-end;
-
-function USDoubleFromBits(Bits: UInt64): Double;
-begin
-  Move(Bits, Result, SizeOf(Result));
 end;
 
 function UserStringToFloat(const U: TUserString): Double;
-var
-  S, T: string;
-  I: Integer;
-  FS: TFormatSettings;
 begin
-  S := USStripWS(U.Data);
-  T := '';
-  { the special names are compared in lower case }
-  for I := 1 to Length(S) do
-    if S[I] <> '_' then
-      T := T + Chr(USLowerB(Byte(Ord(S[I]))))
-    else
-      T := T + S[I];
-  if (T = 'inf') or (T = '+inf') or (T = 'infinity') or
-    (T = '+infinity') then
-    { the bits of infinity }
-    Exit(USDoubleFromBits(UInt64($7FF0000000000000)));
-  if (T = '-inf') or (T = '-infinity') then
-    Exit(USDoubleFromBits(UInt64($FFF0000000000000)));
-  if (T = 'nan') or (T = '+nan') or (T = '-nan') then
-    { a quiet NaN; its sign is not kept }
-    Exit(USDoubleFromBits(UInt64($7FF8000000000000)));
-  { remove underscores (int()-style validation approximated) }
-  T := '';
-  for I := 1 to Length(S) do
-    if S[I] <> '_' then
-      T := T + S[I];
-  { always a full stop as decimal point, whatever the system uses }
-  FS := PyTypes.InvariantFloatSettings;
-  if (Length(T) > 0) and TryStrToFloat(T, Result, FS) then
-    Exit;
-  raise ECollectionsError.Create(Format(
-    'could not convert string to float: %s',
-    [PyReprStr(U.Data)]));
+  try
+    Result := Csv.PyFloatFromStr(U.Data);
+  except
+    on E: EArgumentException do
+      raise ECollectionsError.Create(E.Message);
+  end;
 end;
 
 function UserStringMod(const U: TUserString;
@@ -4164,6 +3487,20 @@ function UserStringMod(const U: TUserString;
 begin
   { the same rules as for "%" with a plain string }
   Result := FormatX.FormatPercent(U.Data, Args);
+end;
+
+function UserStringFormat(const U: TUserString;
+  const Args: array of TJsonValue; const Names: TStringArray;
+  const Values: array of TJsonValue): string;
+var
+  F: StringX.TStringFormatter;
+begin
+  F := StringX.TStringFormatter.Create;
+  try
+    Result := F.Format(U.Data, Args, Names, Values);
+  finally
+    F.Free;
+  end;
 end;
 
 // ---- namedtuple ---------------------------------------------------------------------
@@ -4305,34 +3642,10 @@ function NamedTupleTypeFromFieldString(const TypeName: string;
   const FieldString: string;
   const Defaults: TNamedValueArray; Rename: Boolean): TNamedTupleType;
 var
-  S: string;
   Fields: TStringArray;
-  I, StartPos: Integer;
 begin
   { field_names.replace(',', ' ').split() }
-  S := '';
-  { commas count as white space }
-  for I := 1 to Length(FieldString) do
-    if FieldString[I] = ',' then
-      S := S + ' '
-    else
-      S := S + FieldString[I];
-  Fields := nil;
-  I := 1;
-  while I <= Length(S) do
-  begin
-    { split at runs of white space }
-    while (I <= Length(S)) and USIsSpaceB(Byte(Ord(S[I]))) do
-      Inc(I);
-    if I > Length(S) then
-      Break;
-    StartPos := I;
-    while (I <= Length(S)) and
-      not USIsSpaceB(Byte(Ord(S[I]))) do
-      Inc(I);
-    SetLength(Fields, Length(Fields) + 1);
-    Fields[High(Fields)] := Copy(S, StartPos, I - StartPos);
-  end;
+  Fields := PyStr.Split(PyStr.Replace(FieldString, ',', ' '));
   Result := NamedTupleTypeOf(TypeName, Fields, Defaults, Rename);
 end;
 

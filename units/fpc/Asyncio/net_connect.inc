@@ -1221,7 +1221,7 @@ begin
   begin
     Box := TAsyncExc.Create(PyOSError(Err, PythonReprStr(Path)));
     LogGetLogger('asyncio').Error('Unable to check or remove stale UNIX ' +
-      'socket ' + PythonReprStr(Path) + ': ' + Box.Repr);
+      'socket ' + PythonReprStr(Path) + ': ' + AsyncExcRepr(Box.Exc));
   end;
 end;
 

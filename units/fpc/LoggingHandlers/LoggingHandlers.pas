@@ -33,8 +33,12 @@ unit LoggingHandlers;
     not seen by handlers called after the MemoryHandler.
   - The QueueListener thread is a TThread.
   - SocketHandler, DatagramHandler, SysLogHandler, SMTPHandler and
-    HTTPHandler are in the unit LoggingNet. NTEventLogHandler is not
-    ported.
+    HTTPHandler are in the unit LoggingNet.
+  - NTEventLogHandler needs the package pywin32 in Python, whose file
+    win32service.pyd holds the text of its message 1. Here the event log is
+    used directly, and the default for DllName is EventCreate.exe of
+    Windows, whose message 1 is the text too. On other systems it says, in
+    Python's words, that the log is not there, and does nothing.
 
   Verification: CPython 3.12.13 goldens (src/logging_handlers_goldens.py):
   computeRollover over random times, kinds and zones, and scripted
@@ -222,6 +226,37 @@ type
     procedure Stop;
   end;
 
+const
+  { kinds of events }
+  EVENTLOG_ERROR_TYPE = 1;
+  EVENTLOG_WARNING_TYPE = 2;
+  EVENTLOG_INFORMATION_TYPE = 4;
+
+type
+  { sends the records to the event log of Windows. A name in the registry
+    tells Windows about the program; to make it takes an administrator, and
+    without it the events are still written }
+  TLogNTEventLogHandler = class(TLogHandler)
+  protected
+    { False without an event log }
+    function Available: Boolean; virtual;
+  public
+    AppName: string;
+    { a file with the texts of the messages }
+    DllName: string;
+    LogType: string;
+    constructor CreateEventLog(const AAppName: string;
+      const ADllName: string = ''; const ALogType: string = 'Application');
+    { in the registry }
+    procedure AddSource; virtual;
+    procedure ReportEvent(EventId, Category: LongWord; Kind: Word;
+      const Text: string); virtual;
+    function GetMessageID(const Rec: TLogRecord): LongWord; virtual;
+    function GetEventCategory(const Rec: TLogRecord): LongWord; virtual;
+    function GetEventType(const Rec: TLogRecord): Word; virtual;
+    procedure Emit(var Rec: TLogRecord); override;
+  end;
+
 function LogAtTime(AHour, AMinute: Integer; ASecond: Integer = 0): TLogAtTime;
 function LogNoAtTime: TLogAtTime;
 function LogQueueRecord(const Rec: TLogRecord): TLogQueueItem;
@@ -230,7 +265,7 @@ function LogQueueSentinel: TLogQueueItem;
 implementation
 
 uses
-  DateUtils, DateTimeX, StringX
+  DateUtils, DateTimeX, StringX, PyErrors
   {$IFDEF UNIX}, BaseUnix{$ENDIF}
   {$IFDEF WINDOWS}, Windows{$ENDIF};
 
@@ -1458,6 +1493,181 @@ begin
     PyRaise('AttributeError', '''NoneType'' object has no attribute ''join''');
   FThread.WaitFor;
   FreeAndNil(FThread);
+end;
+
+{ ---- NTEventLogHandler ---- }
+
+{$IFDEF WINDOWS}
+const
+  EVENT_KEY = 'SYSTEM\CurrentControlSet\Services\EventLog\';
+
+function EV_RegisterEventSourceW(Server, Source: PWideChar): THandle;
+  stdcall; external 'advapi32.dll' name 'RegisterEventSourceW';
+function EV_DeregisterEventSource(Log: THandle): LongBool;
+  stdcall; external 'advapi32.dll' name 'DeregisterEventSource';
+function EV_ReportEventW(Log: THandle; Kind, Category: Word;
+  EventId: DWORD; Sid: Pointer; NumStrings: Word; DataSize: DWORD;
+  Strings: PPWideChar; Data: Pointer): LongBool;
+  stdcall; external 'advapi32.dll' name 'ReportEventW';
+function EV_RegCreateKeyExW(Key: PtrUInt; SubKey: PWideChar;
+  Reserved: DWORD; AClass: PWideChar; Options, Sam: DWORD; Sec: Pointer;
+  out NewKey: PtrUInt; Disposition: Pointer): LongInt;
+  stdcall; external 'advapi32.dll' name 'RegCreateKeyExW';
+function EV_RegSetValueExW(Key: PtrUInt; ValueName: PWideChar;
+  Reserved, Kind: DWORD; Data: Pointer; Size: DWORD): LongInt;
+  stdcall; external 'advapi32.dll' name 'RegSetValueExW';
+function EV_RegCloseKey(Key: PtrUInt): LongInt;
+  stdcall; external 'advapi32.dll' name 'RegCloseKey';
+
+{ the strings hold UTF-8, whatever their code page says }
+function EventWide(const S: string): UnicodeString;
+begin
+  Result := UTF8Decode(S);
+end;
+
+procedure CheckEventCode(Code: DWORD);
+begin
+  if Code <> 0 then
+    raise PyErrors.PyWindowsError(Code);
+end;
+{$ENDIF}
+
+constructor TLogNTEventLogHandler.CreateEventLog(const AAppName, ADllName,
+  ALogType: string);
+begin
+  inherited Create;
+  AppName := AAppName;
+  LogType := ALogType;
+  DllName := ADllName;
+  if DllName = '' then
+    { its messages 1 to 1000 are the text that comes with them }
+    DllName := '%SystemRoot%\System32\EventCreate.exe';
+  if not Available then
+  begin
+    WriteLn('The Python Win32 extensions for NT (service, event ' +
+      'logging) appear not to be available.');
+    Exit;
+  end;
+  { Administrative privileges are required to add a source to the registry.
+    This may not be available for a user that just wants to add to an
+    existing source - handle this specific case. }
+  try
+    AddSource;
+  except
+    on E: EPyOSError do
+      { not access denied }
+      if E.WinError <> 5 then
+        raise;
+  end;
+end;
+
+function TLogNTEventLogHandler.Available: Boolean;
+begin
+  Result := {$IFDEF WINDOWS}True{$ELSE}False{$ENDIF};
+end;
+
+{ win32evtlogutil.AddSourceToRegistry }
+procedure TLogNTEventLogHandler.AddSource;
+{$IFDEF WINDOWS}
+const
+  { HKEY_LOCAL_MACHINE, KEY_SET_VALUE, REG_EXPAND_SZ and REG_DWORD }
+  MACHINE = PtrUInt(PtrInt(LongInt($80000002)));
+  SET_VALUE = 2;
+  KIND_EXPAND = 2;
+  KIND_DWORD = 4;
+var
+  Key: PtrUInt;
+  Path: UnicodeString;
+  Types: DWORD;
+begin
+  CheckEventCode(EV_RegCreateKeyExW(MACHINE,
+    PWideChar(EventWide(EVENT_KEY + LogType + '\' + AppName)), 0, nil, 0,
+    SET_VALUE, nil, Key, nil));
+  try
+    Path := EventWide(DllName);
+    { its size in bytes, with the zero at the end }
+    CheckEventCode(EV_RegSetValueExW(Key, 'EventMessageFile', 0, KIND_EXPAND,
+      PWideChar(Path), (Length(Path) + 1) * 2));
+    Types := EVENTLOG_ERROR_TYPE or EVENTLOG_WARNING_TYPE or
+      EVENTLOG_INFORMATION_TYPE;
+    CheckEventCode(EV_RegSetValueExW(Key, 'TypesSupported', 0, KIND_DWORD,
+      @Types, SizeOf(Types)));
+  finally
+    EV_RegCloseKey(Key);
+  end;
+end;
+{$ELSE}
+begin
+end;
+{$ENDIF}
+
+{ win32evtlogutil.ReportEvent }
+procedure TLogNTEventLogHandler.ReportEvent(EventId, Category: LongWord;
+  Kind: Word; const Text: string);
+{$IFDEF WINDOWS}
+var
+  Log: THandle;
+  Wide: UnicodeString;
+  Strings: array[0..0] of PWideChar;
+begin
+  Log := EV_RegisterEventSourceW(nil, PWideChar(EventWide(AppName)));
+  if Log = 0 then
+    raise PyErrors.PyWindowsError(GetLastError);
+  try
+    Wide := EventWide(Text);
+    Strings[0] := PWideChar(Wide);
+    if not EV_ReportEventW(Log, Kind, Category, EventId, nil, 1, 0,
+      @Strings[0], nil) then
+      raise PyErrors.PyWindowsError(GetLastError);
+  finally
+    EV_DeregisterEventSource(Log);
+  end;
+end;
+{$ELSE}
+begin
+end;
+{$ENDIF}
+
+{ Return the message ID for the event record: 1 is the message that is the
+  text alone. A program with messages of its own can override it. }
+function TLogNTEventLogHandler.GetMessageID(const Rec: TLogRecord): LongWord;
+begin
+  Result := 1;
+end;
+
+function TLogNTEventLogHandler.GetEventCategory(const Rec: TLogRecord):
+  LongWord;
+begin
+  Result := 0;
+end;
+
+function TLogNTEventLogHandler.GetEventType(const Rec: TLogRecord): Word;
+begin
+  { the typemap; levels of a program's own count as errors }
+  case Rec.LevelNo of
+    LOG_DEBUG, LOG_INFO: Result := EVENTLOG_INFORMATION_TYPE;
+    LOG_WARNING: Result := EVENTLOG_WARNING_TYPE;
+  else
+    Result := EVENTLOG_ERROR_TYPE;
+  end;
+end;
+
+procedure TLogNTEventLogHandler.Emit(var Rec: TLogRecord);
+var
+  Id, Category: LongWord;
+  Kind: Word;
+begin
+  if not Available then
+    Exit;
+  try
+    Id := GetMessageID(Rec);
+    Category := GetEventCategory(Rec);
+    Kind := GetEventType(Rec);
+    ReportEvent(Id, Category, Kind, FormatRecord(Rec));
+  except
+    on Exception do
+      HandleError(Rec);
+  end;
 end;
 
 end.

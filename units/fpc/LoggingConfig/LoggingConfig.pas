@@ -26,7 +26,8 @@ unit LoggingConfig;
     report ModuleNotFoundError with CPython's messages. The registry
     holds logging, logging.handlers, logging.config, sys (stdout,
     stderr), queue (Queue, SimpleQueue) and the classes of Logging and
-    LoggingHandlers; programs register their own factories.
+    LoggingHandlers; the unit LoggingNetConfig adds those of LoggingNet,
+    and programs register their own factories.
   - Callables are TLogCfgCallable: a parameter list, bound the way
     CPython binds arguments (with its TypeError messages for unexpected,
     repeated and missing arguments), and a factory function.
@@ -847,8 +848,8 @@ var
   N: Integer;
 begin
   Result := nil;
-  { only modules have a list of what is in them }
-  if not IsModuleValue(Found) then
+  { only modules and classes have a list of what is in them }
+  if not IsModuleValue(Found) and not IsClassValue(Found) then
     Exit;
   N := FindIn(FAttrNames, Used + '.' + Frag);
   if N >= 0 then
@@ -3187,6 +3188,12 @@ begin
     ArgInt(A[1], LOG_ERROR), Target, ArgBool(A[3], True)));
 end;
 
+function MakeEventLog(const A, Extra: TLogCfgValueArray): TLogCfgValue;
+begin
+  Result := LogCfgObject(TLogNTEventLogHandler.CreateEventLog(
+    ArgStr(A[0], ''), ArgStr(A[1], ''), ArgStr(A[2], 'Application')));
+end;
+
 function MakeQueueHandler(const A, Extra: TLogCfgValueArray): TLogCfgValue;
 begin
   if not IsQueueLike(A[0]) then
@@ -3275,6 +3282,10 @@ begin
     LogConfigCallable('MemoryHandler', 'MemoryHandler.__init__',
     ['capacity', 'flushLevel', 'target', 'flushOnClose'], 1, [], False, True,
     TLogMemoryHandler, @MakeMemory));
+  LogConfigRegister('logging.handlers.NTEventLogHandler',
+    LogConfigCallable('NTEventLogHandler', 'NTEventLogHandler.__init__',
+    ['appname', 'dllname', 'logtype'], 1, [], False, True,
+    TLogNTEventLogHandler, @MakeEventLog));
   LogConfigRegister('logging.handlers.QueueHandler',
     LogConfigCallable('QueueHandler', 'QueueHandler.__init__', ['queue'], 1,
     [], False, True, TLogQueueHandler, @MakeQueueHandler));

@@ -3,7 +3,7 @@
   from src/fpc_coverage.py and CPython 3.12.13. Do not edit. }
 
 const
-  PORTED_MODULES: array[0..139] of TPortedModule = (
+  PORTED_MODULES: array[0..140] of TPortedModule = (
     (Name: 'abc'; UnitName: 'Abc'; IsPackage: False),
     (Name: 'argparse'; UnitName: 'ArgParse'; IsPackage: False),
     (Name: 'array'; UnitName: 'ArrayX'; IsPackage: False),
@@ -90,6 +90,7 @@ const
     (Name: 'posixpath'; UnitName: 'OsPath'; IsPackage: False),
     (Name: 'pprint'; UnitName: 'PPrint'; IsPackage: False),
     (Name: 'pwd'; UnitName: 'PwdX'; IsPackage: False),
+    (Name: 'py_compile'; UnitName: 'PyCompile'; IsPackage: False),
     (Name: 'pyexpat'; UnitName: 'Expat'; IsPackage: False),
     (Name: 'queue'; UnitName: 'QueueX'; IsPackage: False),
     (Name: 'quopri'; UnitName: 'Quopri'; IsPackage: False),

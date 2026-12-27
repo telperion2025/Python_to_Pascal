@@ -1764,6 +1764,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   the unit Fdlibm, shared with cmath. zoneinfo has the warning for
   PYTHONTZPATH and the package tzdata. mmap, linecache and traceback were
   complete already and are marked so.
+- **string, contextlib, os.path, pathlib, shutil, logging, zipfile, tarfile,
+  pprint and contextvars** (2026-12-27), against CPython 3.12.13: complete
+  now. New are the units PyStr (the methods of str with all of Unicode),
+  StringTemplate, ExceptionGroups (shared by asyncio and contextlib), PyCompile (py_compile), PyZipFileX and LoggingNetConfig. On
+  Windows, links, junctions and inodes are real in pathlib, shutil and
+  tarfile, and logging can write to the event log.
 
 ## Roadmap priorities (2026-12-11 review)
 

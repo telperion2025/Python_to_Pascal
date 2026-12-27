@@ -29,13 +29,10 @@ unit StringX;
       byte-wise). Widths above 16777216 raise OverflowError
       text instead of allocating (CPython would attempt the
       allocation).
-    - CPython Template subclasses customize delimiter/idpattern/
-      braceidpattern/flags as class attributes with a compiled
-      regex; here Delimiter is an instance property (any string)
-      and identifier syntax is fixed to the CPython default
-      idpattern (?a:[_a-z][_a-z0-9]* with IGNORECASE, i.e. ASCII
-      letters, underscore, digits). Custom regex idpatterns are
-      not supported.
+    - A Template has the attribute delimiter as a property. A subclass
+      with idpattern, braceidpattern, flags or a pattern of its own is
+      TPatternTemplate in the unit StringTemplate, which uses the unit
+      Re.
     - Mappings are parallel TStringArray.of names/values instead of
       dicts; Substitute's mapping-then-kwargs form searches the
       kwargs arrays first (ChainMap order). Values are already
@@ -43,8 +40,6 @@ unit StringX;
     - static_order-style laziness does not arise here; an empty
       Delimiter raises EStringTemplateError (documented
       precondition, where CPython's compiled pattern degenerates).
-    - capwords whitespace splitting/capitalization is ASCII-based
-      (CPython str.split()/capitalize() are Unicode-aware).
     - Whitespace/Printable are module variables assigned once at
       initialization (typed string constants cannot be built by
       concatenation in FPC); treat them as constants. }
@@ -84,18 +79,29 @@ type
   end;
 
   TTemplate = class
+  protected
+    type
+      { with a pattern of its own there are two more. mkEmpty: the name is
+        empty; mkUnknown: none of the groups matched }
+      TMatchKind = (mkEscaped, mkNamed, mkBraced, mkInvalid, mkEmpty,
+        mkUnknown);
+    var
+      { where the group "invalid" of the last match is, from 1; 0: it has
+        none }
+      FInvalidAt: Integer;
+    { finds the next placeholder at or after Cursor, which begins with 1,
+      and moves Cursor past it. MatchStart and MatchEnd are its first and
+      last byte. }
+    function NextMatch(var Cursor: Integer; out Kind: TMatchKind;
+      out Name: string; out MatchStart, MatchEnd: Integer): Boolean; virtual;
+    procedure ValidateDelimiter; virtual;
   private
     FTemplate: string;
     FDelimiter: string;
-    type
-      TMatchKind = (mkEscaped, mkNamed, mkBraced, mkInvalid);
     function ByteAt(Pos: Integer): Byte;
     function StartsWithAt(Pos: Integer; const Sub: string): Boolean;
     function IsIdStartAt(Pos: Integer): Boolean;
     function IsIdCharAt(Pos: Integer): Boolean;
-    function NextMatch(var Cursor: Integer; out Kind: TMatchKind;
-      out Name: string; out MatchStart, MatchEnd: Integer): Boolean;
-    procedure ValidateDelimiter;
     function SubstituteCore(Safe: Boolean;
       const MapNames, MapValues, KwNames, KwValues: TStringArray): string;
   public
@@ -207,7 +213,7 @@ function PercentFormat(const Fmt: string; const Args: TJsonValue): string;
 implementation
 
 uses
-  Math, FormatX, PyErrors;
+  Math, FormatX, PyErrors, PyStr;
 
 { a simple repr() for the keys in messages; it always uses single quotes }
 function ReprStr(const S: string): string;
@@ -237,98 +243,36 @@ end;
 
 { ---- capwords ---- }
 
-{ the first letter in upper case, the rest in lower case, ASCII letters only }
-function CapitalizeWord(const W: string): string;
-var
-  I, B: Integer;
-begin
-  Result := W;
-  for I := 1 to Length(Result) do
-  begin
-    B := Byte(Ord(Result[I]));
-    if I = 1 then
-    begin
-      if (B >= Ord('a')) and (B <= Ord('z')) then
-        Result[I] := Chr(B - 32);
-    end
-    else if (B >= Ord('A')) and (B <= Ord('Z')) then
-      Result[I] := Chr(B + 32);
-  end;
-end;
-
-function IsAsciiSpaceByte(B: Byte): Boolean;
-begin
-  Result := (B = 32) or (B = 9) or (B = 10) or (B = 13) or (B = 11) or (B = 12);
-end;
-
 { without a separator: split at runs of white space, join with one space }
 function Capwords(const S: string): string;
 var
   Words: TStringArray;
-  I, J: Integer;
+  I: Integer;
 begin
-  Words := nil;
-  I := 1;
-  { skip the white space, then take the word up to the next }
-  while I <= Length(S) do
-  begin
-    while (I <= Length(S)) and IsAsciiSpaceByte(Byte(Ord(S[I]))) do
-      Inc(I);
-    if I > Length(S) then
-      Break;
-    J := I;
-    while (J <= Length(S)) and not IsAsciiSpaceByte(Byte(Ord(S[J]))) do
-      Inc(J);
-    SetLength(Words, Length(Words) + 1);
-    Words[High(Words)] := Copy(S, I, J - I);
-    I := J;
-  end;
-  Result := '';
+  Words := PyStr.Split(S);
   for I := 0 to High(Words) do
-  begin
-    if I > 0 then
-      Result := Result + ' ';
-    Result := Result + CapitalizeWord(Words[I]);
-  end;
+    Words[I] := PyStr.Capitalize(Words[I]);
+  Result := PyStr.Join(' ', Words);
 end;
 
 { with a separator: split at each one, so empty pieces are kept }
 function Capwords(const S: string; const Sep: string): string;
 var
-  Pieces: TStringArray;
-  I, Start: Integer;
+  Words: TStringArray;
+  I: Integer;
 begin
   if Sep = '' then
     raise EStringTemplateError.Create('empty separator');
-  Pieces := nil;
-  Start := 1;
-  I := 1;
-  { no match can start in the last Length(Sep) - 1 bytes }
-  while I <= Length(S) - Length(Sep) + 1 do
-  begin
-    if Copy(S, I, Length(Sep)) = Sep then
-    begin
-      SetLength(Pieces, Length(Pieces) + 1);
-      Pieces[High(Pieces)] := Copy(S, Start, I - Start);
-      I := I + Length(Sep);
-      Start := I;
-    end
-    else
-      Inc(I);
-  end;
-  { what follows the last separator, perhaps nothing }
-  SetLength(Pieces, Length(Pieces) + 1);
-  Pieces[High(Pieces)] := Copy(S, Start, Length(S) - Start + 1);
-  Result := '';
-  for I := 0 to High(Pieces) do
-  begin
-    if I > 0 then
-      Result := Result + Sep;
-    Result := Result + CapitalizeWord(Pieces[I]);
-  end;
+  Words := PyStr.Split(S, Sep);
+  for I := 0 to High(Words) do
+    Words[I] := PyStr.Capitalize(Words[I]);
+  Result := PyStr.Join(Sep, Words);
 end;
 
 { ---- Template ---- }
+
+const
+  UNKNOWN_GROUP = 'Unrecognized named group in pattern';
 
 constructor TTemplate.Create(const ATemplate: string);
 begin
@@ -378,7 +322,6 @@ begin
   Result := IsIdStartAt(Pos) or ((B >= Ord('0')) and (B <= Ord('9')));
 end;
 
-{ finds the next placeholder at or after Cursor and moves Cursor past it }
 function TTemplate.NextMatch(var Cursor: Integer; out Kind: TMatchKind;
   out Name: string; out MatchStart, MatchEnd: Integer): Boolean;
 var
@@ -389,6 +332,7 @@ begin
   Name := '';
   MatchStart := 0;
   MatchEnd := 0;
+  FInvalidAt := 0;
   DelimLen := Length(FDelimiter);
   while Cursor <= Length(FTemplate) do
   begin
@@ -438,6 +382,7 @@ begin
       { invalid: bare delimiter }
       Kind := mkInvalid;
       MatchEnd := AfterDelim - 1;
+      FInvalidAt := AfterDelim;
       Cursor := AfterDelim;
       Result := True;
       Exit;
@@ -659,14 +604,15 @@ begin
             raise KeyErr;
           end;
         end;
+      mkEmpty, mkUnknown:
+        raise EStringTemplateError.Create(UNKNOWN_GROUP);
     else { mkInvalid }
       if Safe then
         Result := Result +
           Copy(FTemplate, MatchStart, MatchEnd - MatchStart + 1)
       else
       begin
-        { MatchEnd + 1 is just after the delimiter }
-        InvalidLineCol(FTemplate, MatchEnd + 1, LineNo, ColNo);
+        InvalidLineCol(FTemplate, FInvalidAt, LineNo, ColNo);
         raise EStringTemplateError.Create(Format(
           'Invalid placeholder in string: line %d, col %d',
           [LineNo, ColNo]));
@@ -711,8 +657,10 @@ begin
   Cursor := 1;
   while NextMatch(Cursor, Kind, Name, MatchStart, MatchEnd) do
     { one bad delimiter is enough }
-    if Kind = mkInvalid then
-      Exit(False);
+    if FInvalidAt > 0 then
+      Exit(False)
+    else if Kind = mkUnknown then
+      raise EStringTemplateError.Create(UNKNOWN_GROUP);
 end;
 
 function TTemplate.GetIdentifiers: TStringArray;
@@ -727,6 +675,8 @@ begin
   Cursor := 1;
   while NextMatch(Cursor, Kind, Name, MatchStart, MatchEnd) do
   begin
+    if Kind in [mkEmpty, mkUnknown] then
+      raise EStringTemplateError.Create(UNKNOWN_GROUP);
     { escaped and invalid ones have no name }
     if (Kind = mkNamed) or (Kind = mkBraced) then
     begin

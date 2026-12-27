@@ -10,7 +10,7 @@ program test_OsPath;
 
 uses
   SysUtils, PyErrors, OsPath{$IFDEF UNIX}, BaseUnix{$ENDIF}
-  {$IFDEF WINDOWS}, Windows{$ENDIF};
+  {$IFDEF WINDOWS}, Os, Windows{$ENDIF};
 
 {$IFDEF UNIX}
 function setenv(name, value: PChar; overwrite: Integer): Integer; cdecl; external 'c';
@@ -126,7 +126,7 @@ end;
 procedure TestWindowsPaths;
 var
   Lib: TPathLib;
-  Folder, Full: string;
+  Folder, Full, Link: string;
 begin
   Lib := OsPath.NtPathLib;
   Folder := ExcludeTrailingPathDelimiter(GetTempDir);
@@ -148,6 +148,26 @@ begin
     'lexists');
   Check(not Lib.IsLink(Full) and not Lib.IsJunction(Full), 'no links');
   Check(not Lib.IsMount(Full), 'ismount of TEMP');
+  { links that lead nowhere, which Windows does not resolve }
+  Link := Full + '\ospath_' + IntToStr(GetCurrentProcessId);
+  try
+    Os.OsSymlink('no such\file', Link);
+    CheckStr(Full + '\no such\file', Lib.RealPath(Link), 'a link to nothing');
+    CheckStr(Full + '\no such\file\x', Lib.RealPath(Link + '\x'),
+      'below a link to nothing');
+    Os.OsRemove(Link);
+    Os.OsSymlink(Link, Link);
+    CheckStr(Link, Lib.RealPath(Link), 'a link to itself');
+    Os.OsRemove(Link);
+  except
+    on E: EPyOSError do
+      { ERROR_PRIVILEGE_NOT_HELD }
+      if E.WinError <> 1314 then
+        raise;
+  end;
+  Windows.SetEnvironmentVariable('OSPATH_EMPTY', '');
+  CheckStr('ab%OSPATH_NONE%', Lib.ExpandVars('a%OSPATH_EMPTY%b%OSPATH_NONE%'),
+    'an empty variable');
 end;
 {$ENDIF}
 
@@ -279,6 +299,15 @@ begin
   CheckStr('C:', Pair.Head, 'nt splitdrive drive');
   CheckStr('/foo', Pair.Tail, 'nt splitdrive path');
   CheckStr('ab\cd', Nt.NormCase('Ab/Cd'), 'nt normcase');
+  { letters outside ASCII: GROESSE with O umlaut, A umlaut and B }
+  CheckStr('c:\gr'#$C3#$B6'sse', Nt.NormCase('C:/GR'#$C3#$96'SSE'),
+    'nt normcase umlaut');
+  CheckStr('C:\'#$C3#$84'B', Nt.CommonPath(['C:\'#$C3#$84'B\x',
+    'c:\'#$C3#$A4'b\y']), 'nt commonpath umlaut');
+  CheckStr('C:\a\B', Nt.CommonPath(['C:/a/./B/c', 'c:\A\b\D']),
+    'nt commonpath case');
+  CheckStr('..\x', Nt.RelPathCwd('C:\'#$C3#$84'B\x', 'c:\'#$C3#$A4'b\y',
+    'C:\'), 'nt relpath umlaut');
   Check(not Nt.IsAbs('C:foo'), 'nt isabs drive-relative false');
   Check(Nt.IsAbs('C:\foo'), 'nt isabs drive-absolute true');
   Check(Nt.IsAbs('\foo'), 'nt isabs root-relative true');

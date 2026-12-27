@@ -9,9 +9,9 @@ program test_Shutil;
 {$MINFPCONSTPREC 64}
 
 uses
-  {$IFDEF LINUX} PyErrors, OsPosix, {$ENDIF}
-  SysUtils, Classes, StrUtils, PyTypes, TestKit, PathLib, Shutil, md5,
-  OsPath, TarFileX, ZipFileX, Bz2X
+  {$IFDEF LINUX} OsPosix, {$ENDIF}
+  SysUtils, Classes, StrUtils, PyTypes, PyErrors, TestKit, PathLib, Os,
+  Shutil, md5, OsPath, TarFileX, ZipFileX, Bz2X
   {$IFDEF UNIX}, BaseUnix, Unix{$ENDIF};
 
 {$IFDEF UNIX}
@@ -886,6 +886,105 @@ begin
   CloseFile(F);
 end;
 
+type
+  TLogged = class
+    Text: string;
+    procedure Add(Debug: Boolean; const Line: string);
+  end;
+
+procedure TLogged.Add(Debug: Boolean; const Line: string);
+begin
+  if Debug then
+    Text := Text + 'debug '
+  else
+    Text := Text + 'info ';
+  Text := Text + StringReplace(Line, '\', '/', [rfReplaceAll]) + '|';
+end;
+
+function NoArchive(const BaseName, BaseDir: string;
+  const Kw: TShutilArchiveKw): string;
+begin
+  Result := BaseDir;
+end;
+
+{ the logger of make_archive; the texts are what CPython 3.12.13 gives }
+procedure TestLogger;
+var
+  Log: TLogged;
+  Home: string;
+
+  procedure Archive(const Name, Format: string; HasRoot: Boolean;
+    const Root: string; HasBase, DryRun: Boolean; const Expected: string);
+  begin
+    Log.Text := '';
+    Shutil.MakeArchive(Name, Format, Root, HasRoot, 'src', HasBase, DryRun,
+      '', False, '', False, @Log.Add);
+    CheckStr(Expected, Log.Text, 'make_archive logs ' + Format);
+  end;
+
+begin
+  Home := GetCurrentDir;
+  CreateDir(Scratch + '/log');
+  ChDir(Scratch + '/log');
+  CreateDir('src');
+  CreateDir('src/sub');
+  WriteScratch('log/src/one.txt', '1');
+  WriteScratch('log/src/sub/two.txt', '2');
+  Log := TLogged.Create;
+  Archive('out/z', 'zip', True, '.', True, False, 'info creating out|' +
+    'info creating ''out/z.zip'' and adding ''src'' to it|' +
+    'info adding ''src''|info adding ''src/sub''|' +
+    'info adding ''src/one.txt''|info adding ''src/sub/two.txt''|');
+  Archive('out2/t', 'tar', False, '', True, False,
+    'info creating out2|info Creating tar archive|');
+  Archive('out3/t', 'gztar', True, 'src', False, True,
+    'info creating out3|info Creating tar archive|');
+  Shutil.RegisterArchiveFormat('own', @NoArchive, nil);
+  Archive('q', 'own', True, 'src', False, False,
+    'debug changing into ''src''|debug changing back to ''' +
+    StringReplace(GetCurrentDir, '\', '/', [rfReplaceAll]) + '''|');
+  Shutil.UnregisterArchiveFormat('own');
+  Log.Free;
+  ChDir(Home);
+end;
+
+{ links, on Windows as elsewhere }
+procedure TestLinks;
+var
+  Dir: string;
+begin
+  Dir := Scratch + '/linked';
+  CreateDir(Dir);
+  WriteScratch('linked/file.txt', 'text');
+  try
+    Os.OsSymlink('file.txt', Dir + '/link');
+    Os.OsSymlink('gone', Dir + '/dangling');
+  except
+    on E: EPyOSError do
+    begin
+      { ERROR_PRIVILEGE_NOT_HELD }
+      if E.WinError <> 1314 then
+        raise;
+      WriteLn('note: this user may not make links; checks skipped');
+      Exit;
+    end;
+  end;
+  Shutil.CopyTreeEx(Dir, Scratch + '/linked2', True, nil, @Shutil.Copy2, False,
+    False);
+  CheckStr('file.txt', Os.OsReadlink(Scratch + '/linked2/link'),
+    'copytree copies a link');
+  CheckStr('gone', Os.OsReadlink(Scratch + '/linked2/dangling'),
+    'copytree copies a link to nothing');
+  Shutil.CopyFile(Dir + '/link', Scratch + '/linked2/again', False);
+  CheckStr('file.txt', Os.OsReadlink(Scratch + '/linked2/again'),
+    'copyfile copies a link');
+  { rmtree does not enter links to directories }
+  Os.OsSymlink(ExpandFileName(Dir), Scratch + '/linked2/dir', True);
+  Shutil.RmTree(Scratch + '/linked2');
+  Check(FileExists(Dir + '/file.txt') and
+    not DirectoryExists(Scratch + '/linked2'), 'rmtree and links');
+end;
+
 function ReadScratch(const Name: string): string;
 var
   SL: TStringList;
@@ -1279,6 +1378,8 @@ begin
   {$IFDEF LINUX}
   TestXattrs;
   {$ENDIF}
+  TestLinks;
+  TestLogger;
 
   RmTree(Scratch, False);
   Check(not DirectoryExists(Scratch), 'cleanup golden');

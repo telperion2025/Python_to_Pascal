@@ -13,8 +13,7 @@ unit LoggingNet;
     Logging.LogRoot.AddHandler(H);
 
   Here are SocketHandler, DatagramHandler, SysLogHandler, SMTPHandler and
-  HTTPHandler. NTEventLogHandler is left out: Python gets the event log from
-  the pywin32 package, which is not in its standard library.
+  HTTPHandler. NTEventLogHandler is in LoggingHandlers.
 
   Adaptations:
   - An address that Python takes as a (host, port) tuple is two arguments.
@@ -30,8 +29,8 @@ unit LoggingNet;
     of the record are the same object.
   - HTTPHandler.mapLogRecord gives names and values. An SSL context stays the
     caller's.
-  - LoggingConfig does not know these classes. A configuration that names one
-    needs a factory from the program (LogConfigRegister).
+  - LoggingConfig knows these classes in a program that also uses the unit
+    LoggingNetConfig.
   - HTTPHandler and SMTPHandler close their connections also after an
     error. }
 

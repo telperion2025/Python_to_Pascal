@@ -513,13 +513,15 @@ begin
     nkLost: if Exc = nil then
         Result := Protocol.Impl.ClassName + '.ConnectionLost(None)'
       else
-        Result := Protocol.Impl.ClassName + '.ConnectionLost(' + Exc.Repr +
+        Result := Protocol.Impl.ClassName + '.ConnectionLost(' +
+          AsyncExcRepr(Exc.Exc) +
           ')';
     nkEof: Result := Protocol.Impl.ClassName + '.EofReceived()';
     nkWaiter: Result := '_set_result_unless_cancelled(' + Waiter.Repr +
       ', None)';
   else
-    Result := Protocol.Impl.ClassName + '.ErrorReceived(' + Exc.Repr + ')';
+    Result := Protocol.Impl.ClassName + '.ErrorReceived(' +
+      AsyncExcRepr(Exc.Exc) + ')';
   end;
 end;
 

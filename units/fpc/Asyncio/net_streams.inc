@@ -445,7 +445,7 @@ begin
   if FWaiter <> nil then
     Result := Result + ' waiter=' + FWaiter.Repr;
   if FExc <> nil then
-    Result := Result + ' exception=' + FExc.Repr;
+    Result := Result + ' exception=' + AsyncExcRepr(FExc.Exc);
   if FTransport <> nil then
     Result := Result + ' transport=' + FTransport.Repr;
   if FPaused then

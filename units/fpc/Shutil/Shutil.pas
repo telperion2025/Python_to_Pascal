@@ -29,8 +29,8 @@ unit Shutil;
       are name/value string pairs (TShutilArg); None is IsNone.
     - The bztar format is there when libbz2 can be loaded (unit Bz2X),
       as in a CPython with the bz2 module.
-    - make_archive's logger is not ported; verbose is ignored as in
-      CPython.
+    - make_archive's logger is a method that gets the level and the
+      finished text (TShutilLog); verbose is ignored as in CPython.
     - st_flags/chflags do not exist on the supported hosts.
     - copyfile copies with read/write (no sendfile/fcopyfile; the
       result is the same file content).
@@ -40,9 +40,7 @@ unit Shutil;
       moved onto itself).
     - On Windows the os calls report CPython's [WinError n] texts for
       the cases the tests cover and C-runtime errno texts for
-      open(); chown raises the AttributeError CPython raises there;
-      os.readlink of a Windows symlink is not ported ([WinError 50]),
-      so copytree/move cannot recreate symlinks there.
+      open(); chown raises the AttributeError CPython raises there.
     - The earlier entry points (CopyTree, CopyTreeIgnore with a
       TIgnoreFunc, RmTree, Which(Cmd, PathEnv), DiskUsage, SameFile)
       are kept. }
@@ -145,6 +143,9 @@ type
   end;
   TShutilArgs = array of TShutilArg;
 
+  { logger.info(Text), or logger.debug(Text) if Debug }
+  TShutilLog = procedure(Debug: Boolean; const Text: string) of object;
+
   { the keyword arguments make_archive passes to an archiver }
   TShutilArchiveKw = record
     DryRun: Boolean;
@@ -154,6 +155,7 @@ type
     HasGroup: Boolean;
     RootDir: string;
     HasRootDir: Boolean;
+    Logger: TShutilLog;
     Extra: TShutilArgs;
   end;
 
@@ -240,7 +242,7 @@ function MakeArchive(const BaseName, Format: string;
   const BaseDir: string = ''; HasBaseDir: Boolean = False;
   DryRun: Boolean = False; const Owner: string = '';
   HasOwner: Boolean = False; const Group: string = '';
-  HasGroup: Boolean = False): string;
+  HasGroup: Boolean = False; Logger: TShutilLog = nil): string;
 function GetUnpackFormats: TShutilFormatInfos;
 procedure RegisterUnpackFormat(const Name: string;
   const Extensions: array of string; Func: TShutilUnpackFunc;
@@ -281,7 +283,7 @@ uses
   StrUtils, Math, PyAudit, OsPath, FnMatch, TarFileX, ZipFileX, Bz2X
   {$IFDEF UNIX}, BaseUnix, Unix, TermIO{$ENDIF}
   {$IFDEF LINUX}, PyErrors, OsPosix{$ENDIF}
-  {$IFDEF WINDOWS}, Windows{$ENDIF};
+  {$IFDEF WINDOWS}, PyErrors, Os, Windows{$ENDIF};
 
 var
   { the path functions of this system }
@@ -1165,11 +1167,14 @@ begin
 end;
 {$ELSE}
 begin
-  { reading a reparse point's target is not ported on Windows }
-  Result := '';
-  if not PathIsLink(P) then
-    raise WinErr(4390, P);
-  raise WinErr(50, P);
+  try
+    Result := Os.OsReadlink(P);
+  except
+    on E: EPyOSError do
+      raise WinErr(E.WinError, P);
+    on E: EPyValueError do
+      raise EShutilValueError.Create(E.Message);
+  end;
 end;
 {$ENDIF}
 
@@ -1254,6 +1259,23 @@ begin
   end;
 end;
 {$ENDIF}
+
+{ _rmtree_islink: a link, or a junction of Windows, which rmtree must not
+  enter either }
+function RmIsLink(const P: string): Boolean;
+begin
+  Result := PathIsLink(P);
+  {$IFDEF WINDOWS}
+  try
+    Result := Result or
+      { IO_REPARSE_TAG_MOUNT_POINT }
+      (Os.OsLstat(P).st_reparse_tag = LongWord($A0000003));
+  except
+    on EPyOSError do
+      ;
+  end;
+  {$ENDIF}
+end;
 
 function EntryIsSymlink(const E: TOsDirEntry): Boolean;
 begin
@@ -2025,8 +2047,14 @@ procedure RmTreeUnsafeWalk(const Top: string; const Ctx: TRmCtx);
 var
   Entries: TOsDirEntries;
   I: Integer;
-  IsDir: Boolean;
   Full: string;
+
+  { a junction counts as a file: _walk_symlinks_as_files }
+  function IsRealDir(const E: TOsDirEntry): Boolean;
+  begin
+    Result := EntryIsDir(E, False) and not RmIsLink(E.Path);
+  end;
+
 begin
   try
     Entries := OsScandir(Top);
@@ -2040,16 +2068,13 @@ begin
   end;
   { walk into real directories first (bottom-up) }
   for I := 0 to High(Entries) do
-    if (Entries[I].Kind = 1) or ((Entries[I].Kind = 0) and
-      PathIsDir(Entries[I].Path) and not PathIsLink(Entries[I].Path)) then
+    if IsRealDir(Entries[I]) then
       RmTreeUnsafeWalk(Entries[I].Path, Ctx);
   for I := 0 to High(Entries) do
   begin
     Full := HostPath.Join([Top, Entries[I].Name]);
-    IsDir := (Entries[I].Kind = 1) or ((Entries[I].Kind = 0) and
-      PathIsDir(Full) and not PathIsLink(Full));
     { the directories are empty now }
-    if IsDir then
+    if IsRealDir(Entries[I]) then
       try
         OsRmdir(Full);
       except
@@ -2061,10 +2086,8 @@ begin
   for I := 0 to High(Entries) do
   begin
     Full := HostPath.Join([Top, Entries[I].Name]);
-    IsDir := (Entries[I].Kind = 1) or ((Entries[I].Kind = 0) and
-      PathIsDir(Full) and not PathIsLink(Full));
     { then the files and the links }
-    if not IsDir then
+    if not IsRealDir(Entries[I]) then
       try
         OsUnlink(Full);
       except
@@ -2119,7 +2142,7 @@ begin
   {$ELSE}
   try
     { the target of a link must not be emptied }
-    if PathIsLink(Path) then
+    if RmIsLink(Path) then
       raise OsErrMsg('Cannot call rmtree on a symbolic link');
   except
     on E: EShutilOSError do
@@ -2364,6 +2387,13 @@ begin
   Result := Info;
 end;
 
+{ nothing without a logger }
+procedure LogTo(Logger: TShutilLog; Debug: Boolean; const Text: string);
+begin
+  if Assigned(Logger) then
+    Logger(Debug, Text);
+end;
+
 function MakeTarball(const BaseName, BaseDir: string;
   const Kw: TShutilArchiveKw): string;
 var
@@ -2393,8 +2423,12 @@ begin
   ArchiveDir := HostPath.DirName(ArchiveName);
   { make the directory for the archive }
   if (ArchiveDir <> '') and not PathExists(ArchiveDir) then
+  begin
+    LogTo(Kw.Logger, False, 'creating ' + ArchiveDir);
     if not Kw.DryRun then
       OsMakedirs(ArchiveDir, False);
+  end;
+  LogTo(Kw.Logger, False, 'Creating tar archive');
   { a name that is not known leaves the owner as it is }
   TarUidSet := Kw.HasOwner and GetUid(Kw.Owner, TarUid);
   TarGidSet := Kw.HasGroup and GetGid(Kw.Group, TarGid);
@@ -2507,8 +2541,13 @@ begin
   ZipFilename := BaseName + '.zip';
   ArchiveDir := HostPath.DirName(BaseName);
   if (ArchiveDir <> '') and not PathExists(ArchiveDir) then
+  begin
+    LogTo(Kw.Logger, False, 'creating ' + ArchiveDir);
     if not Kw.DryRun then
       OsMakedirs(ArchiveDir, False);
+  end;
+  LogTo(Kw.Logger, False, 'creating ''' + ZipFilename + ''' and adding ''' +
+    BaseDir + ''' to it');
   if not Kw.DryRun then
   begin
     Zf := TZipFile.Create(ZipFilename, 'w', ZIP_DEFLATED);
@@ -2521,7 +2560,10 @@ begin
         BD := HostPath.NormPath(BD);
         { the directory itself, unless it is the current one }
         if ArcName <> HostPath.CurDirStr then
+        begin
           Zf.Write(BD, ArcName);
+          LogTo(Kw.Logger, False, 'adding ''' + BD + '''');
+        end;
         Items := nil;
         OsWalk(BD, Items);
         for I := 0 to High(Items) do
@@ -2537,6 +2579,7 @@ begin
           begin
             P := HostPath.Join([Items[I].DirPath, Names[J]]);
             Zf.Write(P, HostPath.Join([ArcDirPath, Names[J]]));
+            LogTo(Kw.Logger, False, 'adding ''' + P + '''');
           end;
           for J := 0 to High(Items[I].FileNames) do
           begin
@@ -2544,8 +2587,11 @@ begin
               Items[I].FileNames[J]]));
             { only real files }
             if PathIsFile(P) then
+            begin
               Zf.Write(P, HostPath.Join([ArcDirPath,
                 Items[I].FileNames[J]]));
+              LogTo(Kw.Logger, False, 'adding ''' + P + '''');
+            end;
           end;
         end;
       finally
@@ -2679,7 +2725,7 @@ function MakeArchive(const BaseName, Format: string;
   const BaseDir: string = ''; HasBaseDir: Boolean = False;
   DryRun: Boolean = False; const Owner: string = '';
   HasOwner: Boolean = False; const Group: string = '';
-  HasGroup: Boolean = False): string;
+  HasGroup: Boolean = False; Logger: TShutilLog = nil): string;
 var
   I: Integer;
   Kw: TShutilArchiveKw;
@@ -2703,6 +2749,7 @@ begin
   Kw.HasOwner := HasOwner;
   Kw.Group := Group;
   Kw.HasGroup := HasGroup;
+  Kw.Logger := Logger;
   Kw.Extra := System.Copy(ArchiveFormats[I].Extra);
   if HasBaseDir then BD := BaseDir else BD := HostPath.CurDirStr;
   BN := BaseName;
@@ -2726,6 +2773,7 @@ begin
       { an old function needs the current directory changed }
       SaveCwd := OsGetcwd;
       HasSave := True;
+      LogTo(Logger, True, 'changing into ''' + RootDir + '''');
       { the target must not move with it }
       BN := HostPath.AbsPath(BN);
       if not DryRun then
@@ -2736,8 +2784,11 @@ begin
     Result := ArchiveFormats[I].Func(BN, BD, Kw);
   finally
     if HasSave then
+    begin
       { also after an error }
+      LogTo(Logger, True, 'changing back to ''' + SaveCwd + '''');
       OsChdir(SaveCwd);
+    end;
   end;
 end;
 

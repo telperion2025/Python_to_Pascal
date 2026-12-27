@@ -29,12 +29,9 @@ unit OsPath;
       which uses it), which sets UserHomeHook. Without it the path is
       returned unchanged, as Python does without its pwd module.
     - RealPath of the Windows rules follows the links on Windows only;
-      elsewhere it is abspath(), as in Python. On Windows Python also reads
-      a link that leads nowhere by itself, to resolve the part before it;
-      here such a link stays in the result.
+      elsewhere it is abspath(), as in Python.
     - An error of realpath(strict=True) is the EPyOSError of PyErrors.
     - Host queries decode with the host separator regardless of flavour.
-    - expandvars treats an empty environment value as unset.
 
   Layers: portable FPC core; SysUtils only for host queries + cwd/env. }
 
@@ -107,6 +104,9 @@ type
     { the path without links and dots; Strict raises an error for a file
       that is not there and for links in a circle }
     function RealPath(const P: string; Strict: Boolean = False): string;
+    { realpath(P, strict=ALLOW_MISSING): what is not there is no error, but
+      all else is }
+    function RealPathAllowMissing(const P: string): string;
     function IsFile(const P: string): Boolean;
     function IsDir(const P: string): Boolean;
     function GetSize(const P: string): Int64;
@@ -123,6 +123,8 @@ type
   belongs to this unit; calling Free on it does nothing }
 function PosixPathLib: TPathLib;
 function NtPathLib: TPathLib;
+{ the one of this system: os.path }
+function HostPathLib: TPathLib;
 
 var
   { set by the PwdX unit on Unix }
@@ -131,8 +133,8 @@ var
 implementation
 
 uses
-  Classes, PyErrors, GenericPath{$IFDEF UNIX}, BaseUnix{$ENDIF}
-  {$IFDEF WINDOWS}, Windows{$ENDIF};
+  Classes, PyErrors, PyStr, GenericPath{$IFDEF UNIX}, BaseUnix{$ENDIF}
+  {$IFDEF WINDOWS}, Os, Windows{$ENDIF};
 
 { used before they are written }
 function FilterEmpty(const A: array of string): TStringArray; forward;
@@ -171,6 +173,11 @@ end;
 function NtPathLib: TPathLib;
 begin
   Result := SharedNt;
+end;
+
+function HostPathLib: TPathLib;
+begin
+  Result := {$IFDEF WINDOWS}NtPathLib{$ELSE}PosixPathLib{$ENDIF};
 end;
 
 constructor TPathLib.Create(Flavor: TPathFlavor);
@@ -310,9 +317,15 @@ begin
 end;
 {$ELSE}
 begin
-  { Windows cannot tell an empty value from a missing one here }
   Value := SysUtils.GetEnvironmentVariable(Name);
   Result := Value <> '';
+  if not Result then
+  begin
+    { an empty value and a missing one differ in the error only }
+    Windows.SetLastError(0);
+    Result := (GetEnvironmentVariableW(PWideChar(UnicodeString(Name)), nil,
+      0) <> 0) or (GetLastError = 0);
+  end;
 end;
 {$ENDIF}
 
@@ -322,7 +335,7 @@ begin
     Result := S
   else
     { small letters and one kind of slash make paths equal }
-    Result := AnsiLowerCase(ReplaceChar(S, '/', '\'));
+    Result := PyStr.Lower(ReplaceChar(S, '/', '\'));
 end;
 
 function TPathLib.IsAbs(const S: string): Boolean;
@@ -378,7 +391,7 @@ begin
     begin
       if (Length(NormP) >= 8) and
          { the long form of the same thing }
-         (AnsiUpperCase(Copy(NormP, 1, 8)) = '\\?\UNC\') then
+         (PyStr.Upper(Copy(NormP, 1, 8)) = '\\?\UNC\') then
         Start0 := 8
       else
         Start0 := 2;
@@ -507,7 +520,7 @@ begin
     else if (PDrive <> '') and (PDrive <> RDrive) then
     begin
       { really another one, so forget all before }
-      if AnsiLowerCase(PDrive) <> AnsiLowerCase(RDrive) then
+      if PyStr.Lower(PDrive) <> PyStr.Lower(RDrive) then
       begin
         RDrive := PDrive;
         RRoot := PRoot;
@@ -1082,7 +1095,7 @@ var
   P0: string;
   SplitPaths: array of TStringArray;
   S1, S2, Common: TStringArray;
-  IsAbsAll: Boolean;
+  IsAbsAll, SameDrive: Boolean;
   Drive0: string;
   RootAll: string;
   R: TStringTriple;
@@ -1120,44 +1133,34 @@ begin
   P0 := ReplaceChar(Paths[0], '/', '\');
   SetLength(SplitPaths, Length(Paths));
   RootAll := '';
-  Drive0 := NormCase(SplitRoot(P0).Drive);
-  { the same checks as above, and the same drive }
+  Drive0 := '';
+  SameDrive := True;
+  { small and capital letters are the same, and so are both slashes }
   for I := 0 to High(Paths) do
   begin
-    R := SplitRoot(ReplaceChar(Paths[I], '/', '\'));
+    R := SplitRoot(PyStr.Lower(ReplaceChar(Paths[I], '/', '\')));
     if I = 0 then
-      RootAll := R.Root
+    begin
+      RootAll := R.Root;
+      Drive0 := R.Drive;
+    end
     else if R.Root <> RootAll then
       raise EOsPathError.Create('Can''t mix absolute and relative paths');
-    if NormCase(R.Drive) <> Drive0 then
-      raise EOsPathError.Create('Paths don''t have the same drive');
+    if R.Drive <> Drive0 then
+      SameDrive := False;
     SplitPaths[I] := FilterEmpty(FilterDot(SplitOnChar(R.Tail, '\')));
   end;
+  if not SameDrive then
+    raise EOsPathError.Create('Paths don''t have the same drive');
+  { the result has the letters of the first path }
   R := SplitRoot(P0);
   Common := FilterEmpty(FilterDot(SplitOnChar(R.Tail, '\')));
   S1 := MinStrArray(SplitPaths);
   S2 := MaxStrArray(SplitPaths);
-  for Idx := 0 to High(S1) do
-    if S1[Idx] <> S2[Idx] then
-    begin
-      SetLength(Common, Idx);
-      Break;
-    end;
-  { not longer than the shortest one }
-  if High(S1) < Length(Common) then
-    SetLength(Common, Length(S1));
-  { CPython: common = first path components truncated to common length }
-  if Length(S1) = 0 then
-    Common := nil
-  else
-  begin
-    { recompute common prefix length from S1/S2 }
-    Idx := 0;
-    while (Idx <= High(S1)) and (Idx <= High(S2)) and (S1[Idx] = S2[Idx]) do
-      Inc(Idx);
-    if Idx < Length(Common) then
-      SetLength(Common, Idx);
-  end;
+  Idx := 0;
+  while (Idx <= High(S1)) and (S1[Idx] = S2[Idx]) do
+    Inc(Idx);
+  SetLength(Common, Idx);
   Result := R.Drive + R.Root + JoinWithChar(Common, '\');
 end;
 
@@ -1320,16 +1323,23 @@ begin
   Result := Quote + Result + Quote;
 end;
 
+type
+  { strict=False, True and ALLOW_MISSING }
+  TStrictness = (stLoose, stStrict, stAllowMissing);
+
 { _joinrealpath: Path is without links already, Rest is to be added. Ok is
   False for a circle of links. Seen has each link with its place, or with
   #0 while that is not known }
-function JoinRealPath(Lib: TPathLib; Path, Rest: string; Strict: Boolean;
-  Seen: TStringList; out Ok: Boolean): string;
+function JoinRealPath(Lib: TPathLib; Path, Rest: string;
+  Strict: TStrictness; Seen: TStringList; out Ok: Boolean): string;
 var
   Name, NewPath, Target: string;
   P, I: Integer;
   Pair: TStringPair;
   Link: Boolean;
+  {$IFDEF UNIX}
+  Code: Integer;
+  {$ENDIF}
 begin
   Ok := True;
   if Lib.IsAbs(Rest) then
@@ -1366,8 +1376,12 @@ begin
     Link := Lib.IsLink(NewPath);
     { DOWNPORT: raise -> error code }
     {$IFDEF UNIX}
-    if Strict and not Link and not Lib.Lexists(NewPath) then
-      raise PyErrors.PyOSError(FpGetErrno, PathRepr(NewPath));
+    if (Strict <> stLoose) and not Link and not Lib.Lexists(NewPath) then
+    begin
+      Code := FpGetErrno;
+      if (Strict = stStrict) or (Code <> ESysENOENT) then
+        raise PyErrors.PyOSError(Code, PathRepr(NewPath));
+    end;
     {$ENDIF}
     if not Link then
     begin
@@ -1381,7 +1395,7 @@ begin
       if Path <> #0 then
         Continue;
       { it leads to itself }
-      if Strict then
+      if Strict <> stLoose then
         raise PyErrors.PyOSError({$IFDEF UNIX}ESysELOOP{$ELSE}40{$ENDIF},
           PathRepr(NewPath));
       Ok := False;
@@ -1437,8 +1451,67 @@ begin
   end;
 end;
 
+{ _readlink_deep: follows links that lead nowhere as far as they go }
+function ReadLinkDeep(Lib: TPathLib; Path: string; Strict: TStrictness):
+  string;
+var
+  Seen: TStringList;
+  Old: string;
+begin
+  Seen := TStringList.Create;
+  try
+    Seen.CaseSensitive := True;
+    while Seen.IndexOf(Lib.NormCase(Path)) < 0 do
+    begin
+      Seen.Add(Lib.NormCase(Path));
+      Old := Path;
+      try
+        Path := Os.OsReadlink(Path);
+      except
+        on E: EPyOSError do
+        begin
+          if (Strict = stAllowMissing) and
+            not (E is EPyFileNotFoundError) then
+            raise;
+          case E.WinError of
+            1, 2, 3, 5, 21, 32, 50, 67, 87, 4390, 4392, 4393:
+              Break;
+          else
+            raise;
+          end;
+        end;
+        { no link at all }
+        on EPyValueError do
+          Break;
+      end;
+      { links may be relative, to their own directory }
+      if not Lib.IsAbs(Path) then
+      begin
+        { for other things than links nobody knows to what }
+        if not GenericPath.GenericIsLink(Old) then
+          Exit(Old);
+        Path := Lib.NormPath(Lib.Join([Lib.DirName(Old), Path]));
+      end;
+    end;
+  finally
+    Seen.Free;
+  end;
+  Result := Path;
+end;
+
+{ is it a FileNotFoundError? }
+function Missing(Err: DWORD): Boolean;
+var
+  E: EPyOSError;
+begin
+  E := PyErrors.PyWindowsError(Err);
+  Result := E is EPyFileNotFoundError;
+  E.Free;
+end;
+
 { _getfinalpathname_nonstrict: as much of the path as there is }
-function FinalPathNonStrict(Lib: TPathLib; Path: string): string;
+function FinalPathNonStrict(Lib: TPathLib; Path: string;
+  Strict: TStrictness): string;
 var
   Tail, Final: string;
   Pair: TStringPair;
@@ -1458,8 +1531,25 @@ begin
     Allowed := False;
     for I := 0 to High(OP_ALLOWED_ERRORS) do
       Allowed := Allowed or (OP_ALLOWED_ERRORS[I] = Err);
-    if not Allowed then
+    if not Allowed or ((Strict = stAllowMissing) and not Missing(Err)) then
       raise PyErrors.PyWindowsError(Err, PathRepr(Path));
+    { Windows could not follow it to the end, but perhaps we can }
+    try
+      Final := ReadLinkDeep(Lib, Path, Strict);
+    except
+      on E: EPyOSError do
+      begin
+        if (Strict = stAllowMissing) and not (E is EPyFileNotFoundError) then
+          raise;
+        Final := Path;
+      end;
+    end;
+    if Final <> Path then
+    begin
+      if Tail = '' then
+        Exit(Final);
+      Exit(Lib.Join([Final, Tail]));
+    end;
     Pair := Lib.Split(Path);
     Path := Pair.Head;
     if (Path <> '') and (Pair.Tail = '') then
@@ -1474,7 +1564,7 @@ end;
 
 { ntpath.realpath }
 function WinRealPath(Lib: TPathLib; const FileName: string;
-  Strict: Boolean): string;
+  Strict: TStrictness): string;
 const
   PREFIX = '\\?\';
   UNC_PREFIX = '\\?\UNC\';
@@ -1493,9 +1583,10 @@ begin
   FirstErr := 0;
   if not FinalPathName(Again, Path, FirstErr) then
   begin
-    if Strict then
+    if (Strict = stStrict) or
+      ((Strict = stAllowMissing) and not Missing(FirstErr)) then
       raise PyErrors.PyWindowsError(FirstErr, PathRepr(Again));
-    Path := FinalPathNonStrict(Lib, Again);
+    Path := FinalPathNonStrict(Lib, Again, Strict);
   end;
   if HadPrefix or (Copy(Path, 1, 4) <> PREFIX) then
     Exit(Path);
@@ -1515,28 +1606,42 @@ begin
 end;
 {$ENDIF}
 
-function TPathLib.RealPath(const P: string; Strict: Boolean): string;
+function RealPathOf(Lib: TPathLib; const P: string; Strict: TStrictness):
+  string;
 var
   Seen: TStringList;
   Ok: Boolean;
 begin
-  if FFlavor = pfNt then
+  if Lib.FFlavor = pfNt then
   begin
     {$IFDEF WINDOWS}
-    Exit(WinRealPath(Self, P, Strict));
+    Exit(WinRealPath(Lib, P, Strict));
     {$ELSE}
-    Exit(AbsPath(P));
+    Exit(Lib.AbsPath(P));
     {$ENDIF}
   end;
   Seen := TStringList.Create;
   try
     Seen.NameValueSeparator := #1;
     Seen.CaseSensitive := True;
-    Result := JoinRealPath(Self, '', P, Strict, Seen, Ok);
+    Result := JoinRealPath(Lib, '', P, Strict, Seen, Ok);
   finally
     Seen.Free;
   end;
-  Result := AbsPath(Result);
+  Result := Lib.AbsPath(Result);
+end;
+
+function TPathLib.RealPath(const P: string; Strict: Boolean): string;
+begin
+  if Strict then
+    Result := RealPathOf(Self, P, stStrict)
+  else
+    Result := RealPathOf(Self, P, stLoose);
+end;
+
+function TPathLib.RealPathAllowMissing(const P: string): string;
+begin
+  Result := RealPathOf(Self, P, stAllowMissing);
 end;
 
 function TPathLib.IsMount(const P: string): Boolean;

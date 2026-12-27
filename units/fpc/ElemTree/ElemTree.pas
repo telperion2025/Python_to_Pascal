@@ -497,7 +497,7 @@ function CanonicalizeFile(const FileName: string;
 implementation
 
 uses
-  contnrs, Warnings, StringX, Re;
+  contnrs, Warnings, StringX, PyStr, Re;
 
 { ---- errors ---- }
 
@@ -2479,12 +2479,6 @@ begin
   Result := False;
 end;
 
-function PyLower(const S: string): string;
-begin
-  { str.lower of the ASCII letters; others stay }
-  Result := LowerCase(S);
-end;
-
 procedure TSerializer.SerializeHtml(Elem: TElement; WithNs: Boolean);
 var
   ATag, LTag: string;
@@ -2522,7 +2516,7 @@ begin
           EscapeAttribHtml(Elem.FValues[I]) + '"');
     end;
     Write('>');
-    LTag := PyLower(ATag);
+    LTag := PyStr.Lower(ATag);
     if Elem.FText.S <> '' then
     begin
       { the contents of these two are no HTML }

@@ -9,8 +9,8 @@ program test_CollectionsX;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Math, HashMap, PyTypes, PyErrors, IterUtils, CollectionsX,
-  FormatX;
+  SysUtils, Math, HashMap, PyTypes, PyErrors, PyStr, IterUtils,
+  CollectionsX, FormatX;
 
 var
   PassCount, FailCount: Integer;
@@ -386,6 +386,60 @@ begin
   Check(Floats.Count(Floats[1]) = 0, 'nan is not equal to itself');
   Check(Floats.Repr = 'deque([3.5, nan], maxlen=2)', 'deque of floats');
   Floats.Free;
+end;
+
+{ letters outside ASCII; the answers are from CPython 3.12.13 }
+procedure TestUserStringLetters;
+const
+  { o and u with two dots, the capitals, the sharp s and a dot }
+  OE = #$C3#$B6;
+  UE = #$C3#$BC;
+  OE_UP = #$C3#$96;
+  UE_UP = #$C3#$9C;
+  SZ = #$C3#$9F;
+  DOT = #$C2#$B7;
+  TEXT = 'Gr' + OE + SZ + 'e ' + UE + 'ber Stra' + SZ + 'e';
+var
+  U: TUserString;
+  Lines: TStringArray;
+
+  procedure Same(const Expected, Actual, What: string);
+  begin
+    CheckStrEq(Expected, Actual, 'UserString ' + What);
+  end;
+
+begin
+  U := CollectionsX.NewUserString(TEXT);
+  Same('17', IntToStr(CollectionsX.UserStringLen(U)), 'len');
+  Same(OE, CollectionsX.UserStringGetChar(U, 2), '[2]');
+  Same(UE + 'ber', CollectionsX.UserStringData(
+    CollectionsX.UserStringSlice(U, 6, 10)), '[6:10]');
+  Same('GR' + OE_UP + 'SSE ' + UE_UP + 'BER STRASSE',
+    CollectionsX.UserStringUpper(U), 'upper');
+  Same('gr' + OE + 'sse ' + UE + 'ber strasse',
+    CollectionsX.UserStringCasefold(U), 'casefold');
+  Same('gR' + OE_UP + 'SSE ' + UE_UP + 'BER sTRASSE',
+    CollectionsX.UserStringSwapcase(U), 'swapcase');
+  Same('Gr' + OE + SZ + 'e ' + UE_UP + 'ber Stra' + SZ + 'e',
+    CollectionsX.UserStringTitle(U), 'title');
+  Same(DOT + DOT + TEXT + DOT + DOT,
+    CollectionsX.UserStringCenter(U, 21, DOT), 'center');
+  Same('00' + TEXT, CollectionsX.UserStringZfill(U, 19), 'zfill');
+  Same('2', IntToStr(CollectionsX.UserStringCountSub(U, SZ)), 'count');
+  Same('11', IntToStr(CollectionsX.UserStringIndexSub(U, 'Str')), 'index');
+  Same('Gr' + OE + SZ + 'E ' + UE + 'bEr Stra' + SZ + 'E',
+    CollectionsX.UserStringTranslate(U, PyStr.MakeTrans('e', 'E')),
+    'translate');
+  { the line separator }
+  Lines := CollectionsX.UserStringSplitLines(
+    CollectionsX.NewUserString('a'#$E2#$80#$A8'b'));
+  Same('2 a b', IntToStr(Length(Lines)) + ' ' + Lines[0] + ' ' + Lines[1],
+    'splitlines');
+  { a small 2 and a half }
+  Check(CollectionsX.UserStringIsDigit(
+    CollectionsX.NewUserString(#$C2#$B2)), 'UserString isdigit');
+  Check(CollectionsX.UserStringIsNumeric(
+    CollectionsX.NewUserString(#$C2#$BD)), 'UserString isnumeric');
 end;
 
 var
@@ -1185,6 +1239,7 @@ begin
 
   TestDequeGoldens;
   TestDequeTypes;
+  TestUserStringLetters;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

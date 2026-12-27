@@ -52,8 +52,8 @@ unit Asyncio;
 interface
 
 uses
-  SysUtils, Classes, PyTypes, PyErrors, Json, ContextVars, Threading,
-  Futures, Selectors, SocketX, Fibers;
+  SysUtils, Classes, PyTypes, PyErrors, ExceptionGroups, Json, ContextVars,
+  Threading, Futures, Selectors, SocketX, Fibers;
 
 const
   ASYNC_NONE = THR_NONE;
@@ -101,30 +101,12 @@ type
   end;
 
   { a stored exception; it belongs to the object }
-  IAsyncExc = interface
-    function Exc: Exception;
-    { raises a copy }
-    procedure RaiseIt;
-    function Repr: string;
-  end;
-  TAsyncExcArray = array of IAsyncExc;
+  IAsyncExc = ExceptionGroups.IExceptionBox;
+  TAsyncExc = ExceptionGroups.TExceptionBox;
+  TAsyncExcArray = ExceptionGroups.TExceptionBoxArray;
 
   { ExceptionGroup, or BaseExceptionGroup with a CancelledError in it }
-  EAsyncExceptionGroup = class(EPyError)
-  private
-    FItems: TAsyncExcArray;
-    FText: string;
-    function GetItem(I: Integer): Exception;
-  public
-    constructor CreateGroup(const Msg: string; const Items: TAsyncExcArray);
-    function PyName: string; override;
-    function Count: Integer;
-    { the exceptions of the class in it and in the groups in it }
-    function CountOf(AClass: TClass): Integer;
-    property Text: string read FText;
-    property Items[I: Integer]: Exception read GetItem; default;
-    property Boxes: TAsyncExcArray read FItems;
-  end;
+  EAsyncExceptionGroup = ExceptionGroups.EExceptionGroup;
 
   { ---- what can be called ---- }
 
@@ -234,17 +216,6 @@ type
   end;
 
   { ---- implementations ---- }
-
-  TAsyncExc = class(TInterfacedObject, IAsyncExc)
-  private
-    FExc: Exception;
-  public
-    constructor Create(E: Exception);
-    destructor Destroy; override;
-    function Exc: Exception;
-    procedure RaiseIt;
-    function Repr: string;
-  end;
 
   TAsyncCallable = class(TInterfacedObject, IAsyncCallable)
   public
@@ -963,6 +934,7 @@ uses
 
 initialization
   InitCriticalSection(RefLock);
+  ExceptionGroups.ExceptionNameHook := @AsyncExcName;
 
 finalization
   DoneCriticalSection(RefLock);
