@@ -53,7 +53,7 @@ function KitStrList(const A: TStringArray): string;
 implementation
 
 uses
-  StringX, PyErrors, SocketX, Ssl, TestKit;
+  StringX, PyErrors, PyAudit, SocketX, Ssl, TestKit;
 
 {$I servercerts.inc}
 
@@ -703,6 +703,60 @@ begin
   FreeAndNil(Server);
 end;
 
+{ ---- audit events ---- }
+
+var
+  { the events whose names begin with this are recorded }
+  AuditPrefix, AuditVeto, AuditLog: string;
+  AuditOn, AuditHooked: Boolean;
+  MainThread: TThreadID;
+
+procedure AuditHook(const Event: string; const Args: array of const);
+var
+  Line: string;
+  P: Integer;
+begin
+  if not AuditOn or (Copy(Event, 1, Length(AuditPrefix)) <> AuditPrefix) or
+    (GetCurrentThreadId <> MainThread) then
+    Exit;
+  Line := PyAudit.AuditArgsRepr(Args);
+  { the client itself }
+  if Copy(Line, 1, 2) = '(<' then
+  begin
+    P := Pos('>', Line);
+    Line := '(self' + Copy(Line, P + 1, MaxInt);
+  end;
+  if AuditLog <> '' then
+    AuditLog := AuditLog + #10;
+  AuditLog := AuditLog + Event + Line;
+  if Event = AuditVeto then
+    raise EPyValueError.Create('veto');
+end;
+
+procedure AuditStart(const Prefix: string);
+begin
+  if not AuditHooked then
+  begin
+    MainThread := GetCurrentThreadId;
+    PyAudit.AuditAddHook(@AuditHook);
+    AuditHooked := True;
+  end;
+  AuditPrefix := Prefix;
+  AuditVeto := '';
+  AuditLog := '';
+  AuditOn := True;
+end;
+
+function AuditStop: string;
+begin
+  AuditOn := False;
+  AuditVeto := '';
+  Result := StringReplace(AuditLog, IntToStr(KitPort), '<port>',
+    [rfReplaceAll]);
+end;
+
+{ ---- steps ---- }
+
 function KitRunStep(const Step: string; Handler: TKitHandler;
   ErrorText: TKitErrorText): string;
 var
@@ -729,6 +783,12 @@ begin
   end
   else if Verb = 'end' then
     Result := EndServer(Handler)
+  else if Verb = 'audit' then
+    AuditStart(Rest)
+  else if Verb = 'audited' then
+    Result := AuditStop
+  else if Verb = 'veto' then
+    AuditVeto := Rest
   else
   begin
     { a verb without a bar gets no arguments at all }

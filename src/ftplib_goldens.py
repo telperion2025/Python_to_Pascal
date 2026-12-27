@@ -1254,6 +1254,30 @@ parse257|257  "/a"
 parse257|257 /a
 parse257|257 "/é" x
 parse257|250 "/a"
+= Audit events
+server
+ send 220 hello\r\n
+ line
+ send 331 password\r\n
+ line
+ send 230 in\r\n
+ line
+ send 221 bye\r\n
+audit|ftplib.
+connect
+login|bob|it's
+veto|ftplib.sendcmd
+login|eve|x
+audited
+quit
+end
+= Audit events, a refusal
+server
+audit|ftplib.
+veto|ftplib.connect
+connect
+audited
+end
 '''
 for _short, _long in (
         ('@I', 'line\n send 200 binary\\r\\n'),

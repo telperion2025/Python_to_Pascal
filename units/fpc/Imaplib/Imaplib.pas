@@ -12,9 +12,8 @@ unit Imaplib;
     A further argument sets the prefix of the tags, which is random
     otherwise.
   - Create(Stream) talks over any TStream instead, which the client then
-    owns. It stands for IMAP4_stream(command) too, given a stream over
-    the pipes of the command. Open, Read, ReadLine, Send and Shutdown can
-    be overridden as in Python.
+    owns. IMAP4_stream(command) is TIMAP4StreamClient. Open, Read,
+    ReadLine, Send and Shutdown can be overridden as in Python.
   - A result (typ, data) is a TImapResult. An item of data is bytes, a
     tuple of an envelope and a literal, None, or for GetQuotaRoot a list;
     bytes are strings as they came.
@@ -33,7 +32,7 @@ unit Imaplib;
     ImapDefaultDebug.
   - What the debug levels print goes to OnDebug, or to the standard error
     stream without one.
-  - The audit events are not there. }
+  - Text and bytes are the same in the audit events. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -41,7 +40,7 @@ unit Imaplib;
 interface
 
 uses
-  SysUtils, Classes, PyTypes, PyErrors, PyIO, SocketX, Ssl;
+  SysUtils, Classes, PyTypes, PyErrors, PyAudit, PyIO, SocketX, Ssl, Subprocess;
 
 type
   { IMAP4.error: logical errors - debug required }
@@ -308,6 +307,25 @@ type
       APort: Integer = IMAP4_SSL_PORT; AContext: TSSLContext = nil;
       const Timeout: Double = TimeoutDefault; const TagPrefix: string = '');
     property Context: TSSLContext read FContext;
+  end;
+
+  { imaplib.IMAP4_stream: talks to a command, which the shell runs }
+  TIMAP4StreamClient = class(TIMAP4Client)
+  private
+    FCommand: string;
+    FProcess: TPopen;
+  protected
+    procedure Open(const AHost: string; APort: Integer;
+      const Timeout: Double); override;
+    function Read(Size: Int64): string; override;
+    function ReadLine: string; override;
+    procedure Send(const Data: string); override;
+  public
+    constructor Create(const ACommand: string; const TagPrefix: string = '');
+    destructor Destroy; override;
+    { closes the pipes and waits for the command }
+    procedure Shutdown; override;
+    property Process: TPopen read FProcess;
   end;
 
 var
@@ -629,6 +647,7 @@ begin
   if Timeout = 0 then
     raise EPyValueError.Create(
       'Non-blocking socket (timeout=0) is not supported');
+  PyAudit.AuditEvent('imaplib.open', [Self, FHost, FPort]);
   { Python gives getaddrinfo() None for an empty host, the loopback
     addresses }
   Name := FHost;
@@ -681,6 +700,7 @@ end;
 
 procedure TIMAP4Client.Send(const Data: string);
 begin
+  PyAudit.AuditEvent('imaplib.send', [Self, Data]);
   FSock.SendAllStr(Data);
 end;
 
@@ -1778,6 +1798,11 @@ begin
   { Discard received state before TLS was established since data could
     have been injected by a MITM. The old file goes too. }
   FUntagged := nil;
+  if FSock = nil then
+    { the pipes of a command cannot be encrypted }
+    { DOWNPORT: raise -> error code }
+    raise EPyAttributeError.Create(
+      '''NoneType'' object has no attribute ''getsockopt''');
   { the same line, from now on encrypted }
   Wrapped := Context.WrapSocket(FSock, False, FHost);
   FreeAndNil(FFile);
@@ -1895,6 +1920,68 @@ begin
   finally
     Plain.Free;
   end;
+end;
+
+{ ---- IMAP4_stream ---- }
+
+constructor TIMAP4StreamClient.Create(const ACommand: string;
+  const TagPrefix: string);
+begin
+  { Open needs it }
+  FCommand := ACommand;
+  inherited Create('', IMAP4_PORT, TimeoutDefault, TagPrefix);
+end;
+
+destructor TIMAP4StreamClient.Destroy;
+begin
+  if FProcess <> nil then
+    try
+      Shutdown;
+    except
+      on E: EPyOSError do
+        { a destructor does not raise };
+    end;
+  FProcess.Free;
+  inherited Destroy;
+end;
+
+procedure TIMAP4StreamClient.Open(const AHost: string; APort: Integer;
+  const Timeout: Double);
+var
+  Opt: TPopenOptions;
+begin
+  Opt := Subprocess.PopenOptions;
+  Opt.BufSize := DEFAULT_BUFFER_SIZE;
+  Opt.Stdin := Subprocess.StdPipe;
+  Opt.Stdout := Subprocess.StdPipe;
+  Opt.Shell := True;
+  Opt.CloseFds := True;
+  FProcess := TPopen.Create(Subprocess.ArgsOf(FCommand), Opt);
+end;
+
+function TIMAP4StreamClient.Read(Size: Int64): string;
+begin
+  Result := StrOf((FProcess.Stdout as TBinaryIOBase).Read(Size));
+end;
+
+function TIMAP4StreamClient.ReadLine: string;
+begin
+  Result := StrOf((FProcess.Stdout as TBinaryIOBase).ReadLine);
+end;
+
+procedure TIMAP4StreamClient.Send(const Data: string);
+begin
+  (FProcess.Stdin as TBinaryIOBase).WriteStr(Data);
+  FProcess.Stdin.Flush;
+end;
+
+procedure TIMAP4StreamClient.Shutdown;
+begin
+  if FProcess.Stdout.Closed then
+    Exit;
+  FProcess.Stdout.Close;
+  FProcess.Stdin.Close;
+  FProcess.Wait;
 end;
 
 { ---- functions ---- }

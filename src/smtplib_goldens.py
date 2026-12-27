@@ -1318,6 +1318,32 @@ end
 new|lmtp|0
 dialraw|/no/such/socket
 end
+= audit events
+server
+ send 220 hi\r\n
+ line
+ send 250 hello\r\n
+ line
+ send 250 ok\r\n
+ line
+ send 250 ok\r\n
+ line
+ send 354 go on\r\n
+ dot
+ send 250 queued\r\n
+ line
+ send 221 bye\r\n
+audit|smtplib.
+connect
+helo|me
+mail|a@b
+rcpt|c@d
+data|text's\r\n
+veto|smtplib.send
+noop
+audited
+quit
+end
 '''
 for _n in 1, 2, 3, 4, 5:
     SCRIPT = SCRIPT.replace('@ACCEPT%d@' % _n, accept(_n))

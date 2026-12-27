@@ -1032,6 +1032,17 @@ unparsedate|1|2024|2|3
 unparsedate|1|1999|12|31|1|2|3
 unparsedate|0|999|12|31|11|12|13
 unparsedate|1|2000|1|1
+@ Audit events
+server
+ @HELLO
+ > 111 20240102030405
+audit|nntplib.
+connect
+date
+veto|nntplib.putline
+date
+audited
+end
 '''
 SCRIPT = re.sub('(?m)^@ ', '= ', SCRIPT)
 SCRIPT = SCRIPT.replace(' @HELLO\n', ''' + 200 ready

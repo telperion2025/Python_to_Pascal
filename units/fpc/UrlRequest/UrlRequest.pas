@@ -48,10 +48,14 @@ unit UrlRequest;
     no jar of its own without one.
   - The SSL context of an HTTPS handler is made at the first use, so
     programs without OpenSSL can use http.
-  - No audit event is raised. On macOS, proxies come from the environment
+  - The audit event urllib.Request has the headers as the repr() of their
+    dict. On macOS, proxies come from the environment
     only, not from the system settings.
-  - Left out: URLopener and FancyURLopener, which are deprecated and gone in
-    Python 3.14, and request handlers written for other protocols' errors
+  - URLopener and FancyURLopener, which are deprecated and gone in Python
+    3.14, are TUrlOpener and TFancyUrlOpener. What getattr() finds there by
+    the name (open_http, http_error_404) is asked of OpenMethod and
+    ErrorMethod. A data: URL gives a text there; here it is in UTF-8.
+  - Left out: request handlers written for other protocols' errors
     (ftp_error and such), which no handler of the module has. }
 
 {$mode objfpc}{$H+}
@@ -61,7 +65,8 @@ unit UrlRequest;
 interface
 
 uses
-  SysUtils, PyTypes, PyErrors, PyIO, SocketX, Ssl, HttpClient, Ftplib, Re;
+  SysUtils, PyTypes, PyErrors, PyAudit, PyIO, SocketX, Ssl, HttpClient,
+  Ftplib, Re;
 
 const
   { for AddError }
@@ -679,6 +684,175 @@ type
   TReportHook = procedure(BlockNum: Integer; BlockSize, TotalSize: Int64) of
     object;
 
+  { ---- URLopener ---- }
+
+  { what the open methods of an opener get: the URL without its type, or
+    (host, fullurl) when a proxy is asked }
+  TOpenerUrl = record
+    IsProxy: Boolean;
+    { the proxy; HasHost is False for None }
+    HasHost: Boolean;
+    Host: string;
+    { the rest of the URL, or all of it for a proxy }
+    Url: string;
+  end;
+  TOpenerMethod = function(const Url: TOpenerUrl; const Data: THTTPBody):
+    TUrlResponse of object;
+  { Fp gives what the server sends after the headers. It belongs to the
+    opener, unless the method returns a response made from it. }
+  TOpenerErrorMethod = function(const Url: string; Fp: TBinaryIOBase;
+    ErrCode: Integer; const ErrMsg: string; Headers: THTTPMessage;
+    const Data: THTTPBody): TUrlResponse of object;
+
+  { the connections of open_ftp, for more files of the same folder }
+  TFtpCache = class
+  private
+    FKeys: TStringArray;
+    FConns: array of IFtpWrapper;
+    procedure Drop(I: Integer);
+    function GetCount: Integer;
+  public
+    destructor Destroy; override;
+    { closes the connections }
+    procedure Clear;
+    property Count: Integer read GetCount;
+  end;
+
+  { URLopener: deprecated in Python since 3.3; UrlOpen is better }
+  TUrlOpener = class
+  private
+    FTempFiles: TStringArray;
+    FCacheUrls, FCacheFiles: TStringArray;
+    FCacheHeaders: array of THTTPMessage;
+    FKind: string;
+    procedure Init;
+    function CacheIndex(const Url: string): Integer;
+    function OpenRest(const Url: TOpenerUrl; const Data: THTTPBody):
+      TUrlResponse;
+    function OpenGenericHttp(Secure: Boolean; const Url: TOpenerUrl;
+      const Data: THTTPBody): TUrlResponse;
+    procedure SplitGenericUrl(const Url: TOpenerUrl; out Host, Selector,
+      Rest, RealHost, Auth, ProxyAuth: string);
+  protected
+    { getattr(self, 'open_' + type): nil if this type is not known. A
+      subclass that adds a type answers for it, and calls the inherited
+      method for the others. '-' in a type is '_' here. }
+    function OpenMethod(const AType: string): TOpenerMethod; virtual;
+    { getattr(self, 'http_error_404') and so on: nil without a method }
+    function ErrorMethod(ErrCode: Integer): TOpenerErrorMethod; virtual;
+    { the name that the warning of the constructor shows }
+    function StyleName: string; virtual;
+    { _https_connection }
+    function HttpsConnection(const Host: string): THTTPConnection; virtual;
+  public
+    { type -> URL of the proxy }
+    Proxies: TUrlDict;
+    KeyFile, CertFile: string;
+    { addheaders: a later one replaces one of the same name }
+    AddHeaders: TUrlDict;
+    { tempcache is a dict: Retrieve remembers its files }
+    UseTempCache: Boolean;
+    { shared by all openers, unless another one is set; the caller frees
+      that }
+    FtpCache: TFtpCache;
+    constructor Create;
+    constructor Create(const AProxies: TUrlDict;
+      const AKeyFile: string = ''; const ACertFile: string = '');
+    destructor Destroy; override;
+    procedure Close;
+    { deletes the temporary files of Retrieve }
+    procedure Cleanup;
+    procedure AddHeader(const Name, Value: string);
+    { the caller frees the response }
+    function Open(const FullUrl: string): TUrlResponse;
+    function Open(const FullUrl: string; const Data: THTTPBody):
+      TUrlResponse; virtual;
+    function OpenUnknown(const FullUrl: string; const Data: THTTPBody):
+      TUrlResponse; virtual;
+    function OpenUnknownProxy(const Proxy, FullUrl: string;
+      const Data: THTTPBody): TUrlResponse; virtual;
+    { the name of the file with the data; without FileName that is a
+      temporary one, or for a file: URL the file itself. The caller frees
+      Headers. }
+    function Retrieve(const Url, FileName: string; ReportHook: TReportHook;
+      const Data: THTTPBody; out Headers: THTTPMessage): string;
+    function Retrieve(const Url: string; const FileName: string = '';
+      ReportHook: TReportHook = nil): string;
+    function OpenHttp(const Url: TOpenerUrl; const Data: THTTPBody):
+      TUrlResponse; virtual;
+    function OpenHttps(const Url: TOpenerUrl; const Data: THTTPBody):
+      TUrlResponse; virtual;
+    function OpenFile(const Url: TOpenerUrl; const Data: THTTPBody):
+      TUrlResponse; virtual;
+    function OpenLocalFile(const Url: string): TUrlResponse; virtual;
+    function OpenFtp(const Url: TOpenerUrl; const Data: THTTPBody):
+      TUrlResponse; virtual;
+    { the response holds the headers and the data, as a text }
+    function OpenData(const Url: TOpenerUrl; const Data: THTTPBody):
+      TUrlResponse; virtual;
+    { calls the method for this code, or HttpErrorDefault }
+    function HttpError(const Url: string; Fp: TBinaryIOBase;
+      ErrCode: Integer; const ErrMsg: string; Headers: THTTPMessage;
+      const Data: THTTPBody): TUrlResponse; virtual;
+    { raises EHTTPError }
+    function HttpErrorDefault(const Url: string; Fp: TBinaryIOBase;
+      ErrCode: Integer; const ErrMsg: string; Headers: THTTPMessage;
+      const Data: THTTPBody): TUrlResponse; virtual;
+    { type: of the URL that was opened last }
+    property Kind: string read FKind;
+  end;
+
+  { FancyURLopener: follows redirects, and knows basic logins }
+  TFancyUrlOpener = class(TUrlOpener)
+  private
+    FAuthKeys, FAuthUsers, FAuthPasswds: TStringArray;
+    function RetryAuth401(const Scheme, Url, Realm: string;
+      const Data: THTTPBody): TUrlResponse;
+    function RetryProxyAuth(const Scheme, Url, Realm: string;
+      const Data: THTTPBody): TUrlResponse;
+    function AuthRealm(const AHeader, Url: string; Fp: TBinaryIOBase;
+      ErrCode: Integer; const ErrMsg: string; Headers: THTTPMessage):
+      string;
+  protected
+    function ErrorMethod(ErrCode: Integer): TOpenerErrorMethod; override;
+    function StyleName: string; override;
+  public
+    Tries, MaxTries: Integer;
+    { the argument retry of http_error_401 and http_error_407, which in
+      Python only a subclass can give: a login is tried }
+    RetryAuth: Boolean;
+    constructor Create;
+    constructor Create(const AProxies: TUrlDict;
+      const AKeyFile: string = ''; const ACertFile: string = '');
+    { no exception, but a response with the code and the headers. As in
+      Python its file is closed already. }
+    function HttpErrorDefault(const Url: string; Fp: TBinaryIOBase;
+      ErrCode: Integer; const ErrMsg: string; Headers: THTTPMessage;
+      const Data: THTTPBody): TUrlResponse; override;
+    { 301, 302 and 303 }
+    function HttpError302(const Url: string; Fp: TBinaryIOBase;
+      ErrCode: Integer; const ErrMsg: string; Headers: THTTPMessage;
+      const Data: THTTPBody): TUrlResponse; virtual;
+    { 307 and 308: with data they are errors }
+    function HttpError307(const Url: string; Fp: TBinaryIOBase;
+      ErrCode: Integer; const ErrMsg: string; Headers: THTTPMessage;
+      const Data: THTTPBody): TUrlResponse; virtual;
+    function RedirectInternal(const Url: string; Fp: TBinaryIOBase;
+      ErrCode: Integer; const ErrMsg: string; Headers: THTTPMessage;
+      const Data: THTTPBody): TUrlResponse; virtual;
+    function HttpError401(const Url: string; Fp: TBinaryIOBase;
+      ErrCode: Integer; const ErrMsg: string; Headers: THTTPMessage;
+      const Data: THTTPBody): TUrlResponse; virtual;
+    function HttpError407(const Url: string; Fp: TBinaryIOBase;
+      ErrCode: Integer; const ErrMsg: string; Headers: THTTPMessage;
+      const Data: THTTPBody): TUrlResponse; virtual;
+    procedure GetUserPasswd(const Host, Realm: string; ClearCache: Boolean;
+      out User, Passwd: string);
+    { asks on the terminal; a subclass can do it in another way }
+    procedure PromptUserPasswd(const Host, Realm: string; out User,
+      Passwd: string); virtual;
+  end;
+
 { ---- functions ---- }
 
 { The caller frees the response. A status that is no success raises
@@ -740,7 +914,8 @@ uses
   Windows, NtUrl2Path,
 {$ENDIF}
   StringX, UrlParser, HtmlParser, Base64X, Binascii, HashLib, Codecs,
-  Mimetypes, FnMatch, IpAddress, OsPath, Os, Tempfile, Warnings, TimeX;
+  Mimetypes, FnMatch, IpAddress, OsPath, Os, Tempfile, Warnings, TimeX,
+  Getpass;
 
 const
   URLLIB_VERSION = '3.12';
@@ -1598,6 +1773,41 @@ begin
     Result := CallOpen('unknown', Req);
 end;
 
+{ the event urllib.Request, before a request goes out }
+procedure AuditRequest(Req: TUrlRequest);
+var
+  I: Integer;
+  Headers: string;
+begin
+  Headers := '';
+  for I := 0 to Req.Headers.Count - 1 do
+  begin
+    if I > 0 then
+      Headers := Headers + ', ';
+    Headers := Headers + StringX.PythonReprStr(Req.Headers.KeyAt(I)) + ': ' +
+      StringX.PythonReprStr(Req.Headers.ValueAt(I));
+  end;
+  Headers := '{' + Headers + '}';
+  case Req.Data.Kind of
+    bkNone:
+      { None }
+      PyAudit.AuditEvent('urllib.Request', [Req.FullUrl, nil, Headers,
+        Req.GetMethod]);
+    bkBytes, bkText:
+      PyAudit.AuditEvent('urllib.Request', [Req.FullUrl, Req.Data.Data,
+        Headers, Req.GetMethod]);
+    bkFile:
+      PyAudit.AuditEvent('urllib.Request', [Req.FullUrl,
+        Req.Data.BinaryFile, Headers, Req.GetMethod]);
+    bkTextFile:
+      PyAudit.AuditEvent('urllib.Request', [Req.FullUrl, Req.Data.TextFile,
+        Headers, Req.GetMethod]);
+    bkChunks:
+      PyAudit.AuditEvent('urllib.Request', [Req.FullUrl,
+        HttpClient.BodyRepr(Req.Data), Headers, Req.GetMethod]);
+  end;
+end;
+
 function TOpenerDirector.Open(Req: TUrlRequest; const Timeout: Double):
   TUrlResponse;
 var
@@ -1624,6 +1834,8 @@ begin
         Current := NextReq;
       end;
 
+    if PyAudit.Auditing then
+      AuditRequest(Current);
     Resp := InnerOpen(Current);
 
     { post-process response }
@@ -3796,6 +4008,1160 @@ begin
     IntToStr(Length(Data))]), Url);
 end;
 
+{ ---- URLopener ---- }
+
+type
+  { response.fp of an answer that is an error: the bytes after the headers,
+    just as they come }
+  TRawBody = class(TBufferedIOBase)
+  private
+    FResp: THTTPResponse;
+    function NeedFp(const What: string): TBinaryIOBase;
+  protected
+    function GetClosed: Boolean; override;
+  public
+    { takes over AResp }
+    constructor Create(AResp: THTTPResponse);
+    destructor Destroy; override;
+    function PyClass: string; override;
+    function TryRead(Size: Int64; out Data: TByteArray): Boolean; override;
+    function ReadInto(Buf: PByte; Count: SizeInt): SizeInt; override;
+    function ReadLine(Limit: Int64 = -1): TByteArray; override;
+    function Readable: Boolean; override;
+    procedure Close; override;
+  end;
+
+  { the io.StringIO of open_data }
+  TDataText = class(TBytesIO);
+
+const
+  { how many connections the cache of open_ftp may have before it is
+    pruned }
+  MAXFTPCACHE = 10;
+
+var
+  { ftpcache }
+  SharedFtpCache: TFtpCache = nil;
+
+constructor TRawBody.Create(AResp: THTTPResponse);
+begin
+  inherited Create;
+  FResp := AResp;
+end;
+
+destructor TRawBody.Destroy;
+begin
+  FResp.Free;
+  inherited Destroy;
+end;
+
+function TRawBody.PyClass: string;
+begin
+  Result := '_io.BufferedReader';
+end;
+
+function TRawBody.GetClosed: Boolean;
+begin
+  Result := (FResp = nil) or (FResp.Fp = nil);
+end;
+
+function TRawBody.NeedFp(const What: string): TBinaryIOBase;
+begin
+  if GetClosed then
+    { DOWNPORT: raise -> error code }
+    raise EPyValueError.Create(What + ' of closed file');
+  Result := FResp.Fp;
+end;
+
+function TRawBody.TryRead(Size: Int64; out Data: TByteArray): Boolean;
+begin
+  Result := NeedFp('read').TryRead(Size, Data);
+end;
+
+function TRawBody.ReadInto(Buf: PByte; Count: SizeInt): SizeInt;
+begin
+  Result := NeedFp('readinto').ReadInto(Buf, Count);
+end;
+
+function TRawBody.ReadLine(Limit: Int64): TByteArray;
+begin
+  Result := NeedFp('readline').ReadLine(Limit);
+end;
+
+function TRawBody.Readable: Boolean;
+begin
+  Result := True;
+end;
+
+procedure TRawBody.Close;
+begin
+  if FResp <> nil then
+    FResp.Close;
+end;
+
+destructor TFtpCache.Destroy;
+begin
+  Clear;
+  inherited Destroy;
+end;
+
+function TFtpCache.GetCount: Integer;
+begin
+  Result := Length(FKeys);
+end;
+
+procedure TFtpCache.Drop(I: Integer);
+begin
+  FConns[I].CloseConnection;
+  Delete(FConns, I, 1);
+  Delete(FKeys, I, 1);
+end;
+
+procedure TFtpCache.Clear;
+begin
+  while FKeys <> nil do
+    Drop(High(FKeys));
+end;
+
+{ OSError(kind, text, filename), where kind is a text and no number }
+function OpenerError(const Kind, Text: string; const FileRepr: string = ''):
+  EPyOSError;
+var
+  Msg: string;
+begin
+  Msg := '[Errno ' + Kind + '] ' + Text;
+  if FileRepr <> '' then
+    Msg := Msg + ': ' + FileRepr;
+  Result := EPyOSError.Create(Msg);
+  Result.StrError := Text;
+  Result.HasFilename := FileRepr <> '';
+  Result.Filename := FileRepr;
+end;
+
+{ for a method of Python that has no parameter for data }
+procedure NoDataFor(const Method: string; const Data: THTTPBody);
+begin
+  if Data.Kind <> bkNone then
+    { DOWNPORT: raise -> error code }
+    raise EPyTypeError.Create('URLopener.' + Method +
+      '() takes 2 positional arguments but 3 were given');
+end;
+
+{ base64 of a login, which is quoted in the URL }
+function BasicLogin(const Quoted: string): string;
+begin
+  Result := Base64X.B64Encode(PyIO.BytesOf(UrlParser.Unquote(Quoted)));
+end;
+
+{ unwrap(_to_bytes(url)) }
+function UnwrapAscii(const Url: string): string;
+begin
+  try
+    Result := UrlParser.Unwrap(UrlParser.ToBytes(Url));
+  except
+    on E: EUrlParseError do
+      { DOWNPORT: raise -> error code }
+      raise EPyUnicodeError.Create(E.Message);
+  end;
+end;
+
+procedure TUrlOpener.Init;
+begin
+  Warnings.Warn(StyleName + ' style of invoking requests is deprecated. ' +
+    'Use newer urlopen functions/methods', EDeprecationWarning);
+  AddHeaders.SetItem('User-Agent', 'Python-urllib/' + URLLIB_VERSION);
+  AddHeaders.SetItem('Accept', '*/*');
+  if SharedFtpCache = nil then
+    SharedFtpCache := TFtpCache.Create;
+  FtpCache := SharedFtpCache;
+end;
+
+constructor TUrlOpener.Create;
+begin
+  Create(GetProxies);
+end;
+
+constructor TUrlOpener.Create(const AProxies: TUrlDict; const AKeyFile,
+  ACertFile: string);
+begin
+  inherited Create;
+  Proxies := AProxies;
+  KeyFile := AKeyFile;
+  CertFile := ACertFile;
+  Init;
+end;
+
+destructor TUrlOpener.Destroy;
+begin
+  Close;
+  inherited Destroy;
+end;
+
+function TUrlOpener.StyleName: string;
+begin
+  Result := 'URLopener';
+end;
+
+procedure TUrlOpener.Close;
+begin
+  Cleanup;
+end;
+
+procedure TUrlOpener.Cleanup;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FTempFiles) do
+    try
+      Os.OsUnlink(FTempFiles[I]);
+    except
+      on E: EPyOSError do
+        { it is gone already };
+    end;
+  FTempFiles := nil;
+  for I := 0 to High(FCacheHeaders) do
+    FCacheHeaders[I].Free;
+  FCacheHeaders := nil;
+  FCacheFiles := nil;
+  FCacheUrls := nil;
+end;
+
+procedure TUrlOpener.AddHeader(const Name, Value: string);
+begin
+  AddHeaders.SetItem(Name, Value);
+end;
+
+function TUrlOpener.CacheIndex(const Url: string): Integer;
+begin
+  Result := High(FCacheUrls);
+  while (Result >= 0) and (FCacheUrls[Result] <> Url) do
+    Dec(Result);
+end;
+
+function TUrlOpener.OpenMethod(const AType: string): TOpenerMethod;
+begin
+  case AType of
+    'http': Result := @OpenHttp;
+    'https': Result := @OpenHttps;
+    'file': Result := @OpenFile;
+    'ftp': Result := @OpenFtp;
+    'data': Result := @OpenData;
+    { Python finds a method of this name, too }
+    'unknown': Result := @OpenRest;
+  else
+    Result := nil;
+  end;
+end;
+
+function TUrlOpener.OpenRest(const Url: TOpenerUrl; const Data: THTTPBody):
+  TUrlResponse;
+begin
+  Result := OpenUnknown(Url.Url, Data);
+end;
+
+function TUrlOpener.ErrorMethod(ErrCode: Integer): TOpenerErrorMethod;
+begin
+  Result := nil;
+end;
+
+function TUrlOpener.Open(const FullUrl: string): TUrlResponse;
+begin
+  Result := Open(FullUrl, NoBody);
+end;
+
+function TUrlOpener.Open(const FullUrl: string; const Data: THTTPBody):
+  TUrlResponse;
+var
+  Url, UrlType, Rest, Proxy, ProxyHost, Selector: string;
+  Found, HasProxy: Boolean;
+  Target: TOpenerUrl;
+  Method: TOpenerMethod;
+  I: Integer;
+begin
+  Url := UnwrapAscii(FullUrl);
+  Url := UrlParser.Quote(Url, '%/:=&?~#+!$,;''@()*[]|');
+  { Retrieve has it already }
+  I := CacheIndex(Url);
+  if I >= 0 then
+    Exit(TUrlResponse.Create(TBinaryIOBase(PyIO.IoOpen(FCacheFiles[I],
+      'rb')), CopyHeaders(FCacheHeaders[I]), Url));
+  Target := Default(TOpenerUrl);
+  UrlParser.SplitType(Url, UrlType, Rest, Found);
+  if not Found then
+    UrlType := 'file';
+  Target.Url := Rest;
+  HasProxy := Proxies.TryGet(UrlType, Proxy);
+  if HasProxy then
+  begin
+    UrlParser.SplitType(Proxy, UrlType, ProxyHost, Found);
+    if not Found then
+      { DOWNPORT: raise -> error code }
+      raise EPyTypeError.Create(
+        'can only concatenate str (not "NoneType") to str');
+    { the methods see that a proxy is meant }
+    Target.IsProxy := True;
+    UrlParser.SplitHost(ProxyHost, Target.Host, Selector, Target.HasHost);
+    Target.Url := Url;
+  end;
+  FKind := UrlType;
+  Method := OpenMethod(StringReplace(UrlType, '-', '_', [rfReplaceAll]));
+  if not Assigned(Method) then
+  begin
+    if HasProxy and (Proxy <> '') then
+      Exit(OpenUnknownProxy(Proxy, Url, Data));
+    Exit(OpenUnknown(Url, Data));
+  end;
+  try
+    Result := Method(Target, Data);
+  except
+    on E: EURLError do
+      raise;
+    on E: EPyOSError do
+      { DOWNPORT: raise -> error code }
+      raise OpenerError('socket error', E.Message);
+  end;
+end;
+
+{ Overridable interface to open unknown URL type. }
+function TUrlOpener.OpenUnknown(const FullUrl: string;
+  const Data: THTTPBody): TUrlResponse;
+var
+  UrlType, Rest: string;
+  Found: Boolean;
+begin
+  Result := nil;
+  UrlParser.SplitType(FullUrl, UrlType, Rest, Found);
+  if Found then
+    UrlType := StringX.PythonReprStr(UrlType);
+  { DOWNPORT: raise -> error code }
+  raise OpenerError('url error', 'unknown url type', UrlType);
+end;
+
+{ Overridable interface to open unknown URL type. }
+function TUrlOpener.OpenUnknownProxy(const Proxy, FullUrl: string;
+  const Data: THTTPBody): TUrlResponse;
+var
+  UrlType, Rest: string;
+  Found: Boolean;
+begin
+  Result := nil;
+  UrlParser.SplitType(FullUrl, UrlType, Rest, Found);
+  if not Found then
+    UrlType := 'None';
+  { DOWNPORT: raise -> error code }
+  raise OpenerError('url error', 'invalid proxy for ' + UrlType,
+    StringX.PythonReprStr(Proxy));
+end;
+
+{ os.path.splitext(path)[1] }
+function ExtensionOf(const Path: string): string;
+var
+  Lib: TPathLib;
+begin
+{$IFDEF WINDOWS}
+  Lib := OsPath.NtPathLib;
+{$ELSE}
+  Lib := OsPath.PosixPathLib;
+{$ENDIF}
+  try
+    Result := Lib.SplitExt(Path).Tail;
+  finally
+    Lib.Free;
+  end;
+end;
+
+{ External interface }
+function TUrlOpener.Retrieve(const Url, FileName: string;
+  ReportHook: TReportHook; const Data: THTTPBody; out Headers:
+  THTTPMessage): string;
+const
+  BLOCK = 1024 * 8;
+var
+  Address, UrlType, Rest, Host, Path, Query, Value: string;
+  Attrs: TStringArray;
+  Found: Boolean;
+  Resp: TUrlResponse;
+  Tfp: TBinaryIOBase;
+  Chunk: TByteArray;
+  Size, Got: Int64;
+  BlockNum, I: Integer;
+begin
+  Headers := nil;
+  Address := UnwrapAscii(Url);
+  I := CacheIndex(Address);
+  if I >= 0 then
+  begin
+    Headers := CopyHeaders(FCacheHeaders[I]);
+    Exit(FCacheFiles[I]);
+  end;
+  UrlParser.SplitType(Address, UrlType, Rest, Found);
+  if (FileName = '') and (not Found or (UrlType = 'file')) then
+    try
+      { a local file needs no copy }
+      Resp := OpenLocalFile(Rest);
+      try
+        Headers := CopyHeaders(Resp.Info);
+      finally
+        Resp.Free;
+      end;
+      UrlParser.SplitHost(Rest, Host, Path, Found);
+      Exit(Url2Pathname(Path));
+    except
+      on E: EPyOSError do
+        { Open tells what is wrong with it };
+    end;
+  Resp := Open(Address, Data);
+  try
+    Result := FileName;
+    if Result = '' then
+    begin
+      { the temporary file ends as the one of the URL does }
+      UrlParser.SplitHost(Rest, Host, Path, Found);
+      UrlParser.SplitQuery(Path, Rest, Query, Found);
+      UrlParser.SplitAttr(Rest, Path, Attrs);
+      Result := Tempfile.MkstempPath(ExtensionOf(Path));
+      { Cleanup deletes it }
+      AppendStr(FTempFiles, Result);
+    end;
+    Tfp := TBinaryIOBase(PyIO.IoOpen(Result, 'wb'));
+    try
+      if UseTempCache then
+      begin
+        AppendStr(FCacheUrls, Address);
+        AppendStr(FCacheFiles, Result);
+        SetLength(FCacheHeaders, Length(FCacheUrls));
+        FCacheHeaders[High(FCacheHeaders)] := CopyHeaders(Resp.Info);
+      end;
+      { the size is not known }
+      Size := -1;
+      Got := 0;
+      BlockNum := 0;
+      if Resp.Info.TryGet('Content-Length', Value) then
+        Size := ParseInt(Value);
+      if Assigned(ReportHook) then
+        ReportHook(BlockNum, BLOCK, Size);
+      repeat
+        Chunk := Resp.Read(BLOCK);
+        if Chunk = nil then
+          Break;
+        if Resp.Fp is TDataText then
+          { DOWNPORT: raise -> error code }
+          raise EPyTypeError.Create(
+            'a bytes-like object is required, not ''str''');
+        Inc(Got, Length(Chunk));
+        Tfp.Write(Chunk);
+        Inc(BlockNum);
+        if Assigned(ReportHook) then
+          ReportHook(BlockNum, BLOCK, Size);
+      until False;
+      Tfp.Close;
+    finally
+      Tfp.Free;
+    end;
+    { raise exception if actual size does not match content-length header }
+    if (Size >= 0) and (Got < Size) then
+      { DOWNPORT: raise -> error code }
+      raise EContentTooShortError.Create(Format('retrieval incomplete: ' +
+        'got only %d out of %d bytes', [Got, Size]), Result);
+    Headers := CopyHeaders(Resp.Info);
+  finally
+    Resp.Free;
+  end;
+end;
+
+function TUrlOpener.Retrieve(const Url, FileName: string;
+  ReportHook: TReportHook): string;
+var
+  Headers: THTTPMessage;
+begin
+  Result := Retrieve(Url, FileName, ReportHook, NoBody, Headers);
+  Headers.Free;
+end;
+
+{ Each method named Open<Type> knows how to open that type of URL }
+
+{ the first half of _open_generic_http. Auth and ProxyAuth are the logins in
+  base64, RealHost goes into the header Host; '' stands for None. }
+procedure TUrlOpener.SplitGenericUrl(const Url: TOpenerUrl; out Host,
+  Selector, Rest, RealHost, Auth, ProxyAuth: string);
+var
+  UrlType, Login, ProxyLogin, Name: string;
+  Found: Boolean;
+begin
+  Login := '';
+  ProxyLogin := '';
+  RealHost := '';
+  if not Url.IsProxy then
+  begin
+    Rest := Url.Url;
+    UrlParser.SplitHost(Rest, Host, Selector, Found);
+    if Host <> '' then
+    begin
+      UrlParser.SplitUser(Host, Login, Name, Found);
+      Host := UrlParser.Unquote(Name);
+    end;
+    RealHost := Host;
+  end
+  else
+  begin
+    if not Url.HasHost then
+      { DOWNPORT: raise -> error code }
+      raise EPyAttributeError.Create(
+        '''NoneType'' object has no attribute ''rpartition''');
+    Selector := Url.Url;
+    { check whether the proxy contains authorization information }
+    UrlParser.SplitUser(Url.Host, ProxyLogin, Host, Found);
+    { now we proceed with the url we want to obtain }
+    UrlParser.SplitType(Selector, UrlType, Rest, Found);
+    if UrlType = 'http' then
+    begin
+      UrlParser.SplitHost(Rest, RealHost, Name, Found);
+      { the login must not go to the proxy }
+      if RealHost <> '' then
+      begin
+        UrlType := RealHost;
+        UrlParser.SplitUser(UrlType, Login, RealHost, Found);
+      end;
+      if Login <> '' then
+        Selector := 'http://' + RealHost + Name;
+      if ProxyBypass(RealHost) then
+        Host := RealHost;
+    end;
+  end;
+  if Host = '' then
+    { DOWNPORT: raise -> error code }
+    raise OpenerError('http error', 'no host given');
+  Auth := '';
+  ProxyAuth := '';
+  if ProxyLogin <> '' then
+    ProxyAuth := BasicLogin(ProxyLogin);
+  if Login <> '' then
+    Auth := BasicLogin(Login);
+end;
+
+{ Make an HTTP connection using connection_class. Url is the url to
+  retrieval or a host, relative-path pair. Data is payload for a POST
+  request or NoBody. }
+function TUrlOpener.OpenGenericHttp(Secure: Boolean; const Url: TOpenerUrl;
+  const Data: THTTPBody): TUrlResponse;
+var
+  Host, Selector, Rest, RealHost, Auth, ProxyAuth: string;
+  Conn: THTTPConnection;
+  Resp: THTTPResponse;
+  Fields: TUrlDict;
+  Headers: array of THTTPHeader;
+  Raw: TRawBody;
+  I: Integer;
+begin
+  SplitGenericUrl(Url, Host, Selector, Rest, RealHost, Auth, ProxyAuth);
+  if Secure then
+    Conn := HttpsConnection(Host)
+  else
+    Conn := THTTPConnection.Create(Host);
+  try
+    Fields := Default(TUrlDict);
+    if ProxyAuth <> '' then
+      Fields.SetItem('Proxy-Authorization', 'Basic ' + ProxyAuth);
+    if Auth <> '' then
+      Fields.SetItem('Authorization', 'Basic ' + Auth);
+    if RealHost <> '' then
+      Fields.SetItem('Host', RealHost);
+    { Add Connection:close as we don't support persistent connections yet.
+      This helps in closing the socket and avoiding ResourceWarning }
+    Fields.SetItem('Connection', 'close');
+    for I := 0 to AddHeaders.Count - 1 do
+      Fields.SetItem(AddHeaders.KeyAt(I), AddHeaders.ValueAt(I));
+    if Data.Kind <> bkNone then
+      Fields.SetItem('Content-Type', 'application/x-www-form-urlencoded');
+    Headers := nil;
+    SetLength(Headers, Fields.Count);
+    for I := 0 to Fields.Count - 1 do
+      Headers[I] := HttpClient.Header(Fields.KeyAt(I), Fields.ValueAt(I));
+    if Data.Kind <> bkNone then
+      Conn.Request('POST', Selector, Data, Headers)
+    else
+      Conn.Request('GET', Selector, NoBody, Headers);
+    try
+      Resp := Conn.GetResponse;
+    except
+      on E: Exception do
+        if HttpClient.IsBadStatusLine(E) then
+          { something went wrong with the HTTP status line }
+          { DOWNPORT: raise -> error code }
+          raise EURLError.Create('http protocol error: bad status line')
+        else
+          raise;
+    end;
+  finally
+    Conn.Free;
+  end;
+
+  { According to RFC 2616, "2xx" code indicates that the client's request
+    was successfully received, understood, and accepted. }
+  if (Resp.Status >= 200) and (Resp.Status < 300) then
+    Exit(TUrlResponse.CreateHttp(Resp, 'http:' + Rest));
+  Result := nil;
+  Raw := TRawBody.Create(Resp);
+  try
+    Result := HttpError(Rest, Raw, Resp.Status, Resp.Reason, Resp.Msg,
+      Data);
+  finally
+    if (Result <> nil) and (Result.Fp = Raw) then
+      { Python closes it when the HTTPResponse goes away }
+      Raw.Close
+    else
+      Raw.Free;
+  end;
+end;
+
+{ Use HTTP protocol. }
+function TUrlOpener.OpenHttp(const Url: TOpenerUrl; const Data: THTTPBody):
+  TUrlResponse;
+begin
+  Result := OpenGenericHttp(False, Url, Data);
+end;
+
+function TUrlOpener.HttpError(const Url: string; Fp: TBinaryIOBase;
+  ErrCode: Integer; const ErrMsg: string; Headers: THTTPMessage;
+  const Data: THTTPBody): TUrlResponse;
+var
+  Method: TOpenerErrorMethod;
+begin
+  { First check if there's a specific handler for this error }
+  Method := ErrorMethod(ErrCode);
+  if Assigned(Method) then
+  begin
+    Result := Method(Url, Fp, ErrCode, ErrMsg, Headers, Data);
+    if Result <> nil then
+      Exit;
+  end;
+  Result := HttpErrorDefault(Url, Fp, ErrCode, ErrMsg, Headers, Data);
+end;
+
+{ URLopener.http_error_default: closes the connection and raises }
+procedure RaiseHttpError(const Url: string; Fp: TBinaryIOBase;
+  ErrCode: Integer; const ErrMsg: string; Headers: THTTPMessage);
+begin
+  Fp.Close;
+  { DOWNPORT: raise -> error code }
+  raise EHTTPError.Create(Url, ErrCode, ErrMsg, Headers, nil);
+end;
+
+function TUrlOpener.HttpErrorDefault(const Url: string; Fp: TBinaryIOBase;
+  ErrCode: Integer; const ErrMsg: string; Headers: THTTPMessage;
+  const Data: THTTPBody): TUrlResponse;
+begin
+  Result := nil;
+  RaiseHttpError(Url, Fp, ErrCode, ErrMsg, Headers);
+end;
+
+type
+  { frees its SSL context, too }
+  TOwnHttpsConnection = class(THTTPSConnection)
+  private
+    FOwn: TSSLContext;
+  public
+    destructor Destroy; override;
+  end;
+
+destructor TOwnHttpsConnection.Destroy;
+begin
+  inherited Destroy;
+  FOwn.Free;
+end;
+
+function TUrlOpener.HttpsConnection(const Host: string): THTTPConnection;
+var
+  Context: TSSLContext;
+begin
+  { 11 is HTTP/1.1 }
+  Context := HttpClient.CreateHttpsContext(11);
+  try
+    { cert and key file means the user wants to authenticate }
+    if (KeyFile <> '') or (CertFile <> '') then
+      Context.LoadCertChain(CertFile, KeyFile);
+    Result := TOwnHttpsConnection.Create(Host, -1, TimeoutDefault, Context);
+  except
+    Context.Free;
+    raise;
+  end;
+  TOwnHttpsConnection(Result).FOwn := Context;
+end;
+
+{ Use HTTPS protocol. }
+function TUrlOpener.OpenHttps(const Url: TOpenerUrl; const Data: THTTPBody):
+  TUrlResponse;
+begin
+  Result := OpenGenericHttp(True, Url, Data);
+end;
+
+{ Use local file or FTP depending on form of URL. }
+function TUrlOpener.OpenFile(const Url: TOpenerUrl; const Data: THTTPBody):
+  TUrlResponse;
+begin
+  NoDataFor('open_file', Data);
+  if Url.IsProxy then
+    { DOWNPORT: raise -> error code }
+    raise EURLError.Create('file error: proxy support for file protocol ' +
+      'currently not implemented');
+  if (Copy(Url.Url, 1, 2) = '//') and (Copy(Url.Url, 3, 1) <> '/') and
+    (LowerCase(Copy(Url.Url, 3, 10)) <> 'localhost/') then
+    { DOWNPORT: raise -> error code }
+    raise EPyValueError.Create(
+      'file:// scheme is supported only on localhost');
+  Result := OpenLocalFile(Url.Url);
+end;
+
+{ localhost() and thishost() }
+function IsThisHost(const Address: string): Boolean;
+var
+  Names: TStringArray;
+begin
+  if Address = SocketX.GetHostByName('localhost') then
+    Exit(True);
+  try
+    Names := SocketX.GetHostByNameEx(SocketX.GetHostName).Addresses;
+  except
+    on E: EPyGaiError do
+      Names := SocketX.GetHostByNameEx('localhost').Addresses;
+  end;
+  Result := InStrings(Address, Names);
+end;
+
+{ Use local file. }
+function TUrlOpener.OpenLocalFile(const Url: string): TUrlResponse;
+var
+  Host, FileName, LocalName, MType, UrlFile, Name, Port: string;
+  Stats: TOsStatResult;
+  Found: Boolean;
+  Headers: THTTPMessage;
+begin
+  UrlParser.SplitHost(Url, Host, FileName, Found);
+  LocalName := Url2Pathname(FileName);
+  try
+    Stats := Os.OsStat(LocalName);
+  except
+    on E: EPyOSError do
+      { DOWNPORT: raise -> error code }
+      raise EURLError.Create(E.StrError);
+  end;
+  MType := Mimetypes.GuessTypeOnly(Url);
+  if MType = '' then
+    MType := 'text/plain';
+  UrlFile := FileName;
+  if Copy(FileName, 1, 1) = '/' then
+    UrlFile := 'file://' + FileName;
+  if Host <> '' then
+  begin
+    UrlParser.SplitPort(Host, Name, Port, Found);
+    if (Port <> '') or not IsThisHost(SocketX.GetHostByName(Name)) then
+      { DOWNPORT: raise -> error code }
+      raise EURLError.Create('local file error: not on local host');
+  end;
+  Headers := HeadersOf(['Content-Type', 'Content-Length', 'Last-modified'],
+    [MType, IntToStr(Stats.st_size), HttpDate(Stats.st_mtime)]);
+  try
+    Result := TUrlResponse.Create(TBinaryIOBase(PyIO.IoOpen(LocalName,
+      'rb')), Headers, UrlFile);
+  except
+    Headers.Free;
+    raise;
+  end;
+end;
+
+{ Use FTP protocol. }
+function TUrlOpener.OpenFtp(const Url: TOpenerUrl; const Data: THTTPBody):
+  TUrlResponse;
+var
+  Host, Name, PortText, User, Passwd, Login, Path, FileName, FileType, Attr,
+    Value, MType, Key: string;
+  Port, I: Integer;
+  Found: Boolean;
+  Attrs, Dirs: TStringArray;
+  Fp: TBinaryIOBase;
+  Len: Int64;
+  Headers: THTTPMessage;
+  Conn: IFtpWrapper;
+begin
+  NoDataFor('open_ftp', Data);
+  if Url.IsProxy then
+    { DOWNPORT: raise -> error code }
+    raise EURLError.Create('ftp error: proxy support for ftp protocol ' +
+      'currently not implemented');
+  UrlParser.SplitHost(Url.Url, Name, Path, Found);
+  if Name = '' then
+    { DOWNPORT: raise -> error code }
+    raise EURLError.Create('ftp error: no host given');
+  UrlParser.SplitPort(Name, Host, PortText, Found);
+  UrlParser.SplitUser(Host, Login, Name, Found);
+  User := '';
+  Passwd := '';
+  if Login <> '' then
+  begin
+    UrlParser.SplitPasswd(Login, User, Passwd, Found);
+    if not Found then
+      Passwd := '';
+  end;
+  User := UrlParser.Unquote(User);
+  Passwd := UrlParser.Unquote(Passwd);
+  Host := SocketX.GetHostByName(UrlParser.Unquote(Name));
+  if PortText = '' then
+    Port := FTP_PORT
+  else
+    Port := ParseInt(PortText);
+  UrlParser.SplitAttr(Path, Value, Attrs);
+  Dirs := SplitOn(UrlParser.Unquote(Value), '/');
+  FileName := Dirs[High(Dirs)];
+  SetLength(Dirs, Length(Dirs) - 1);
+  { the path begins with a slash; with two, it starts at the root }
+  if (Dirs <> nil) and (Dirs[0] = '') then
+    Delete(Dirs, 0, 1);
+  if (Dirs <> nil) and (Dirs[0] = '') then
+    Dirs[0] := '/';
+  Key := User + #0 + Host + #0 + IntToStr(Port) + #0 + JoinDirs(Dirs);
+  { XXX thread unsafe! }
+  if FtpCache.Count > MAXFTPCACHE then
+    { Prune the cache, rather arbitrarily }
+    for I := FtpCache.Count - 1 downto 0 do
+      if FtpCache.FKeys[I] <> Key then
+        FtpCache.Drop(I);
+  try
+    I := FtpCache.Count - 1;
+    while (I >= 0) and (FtpCache.FKeys[I] <> Key) do
+      Dec(I);
+    if I >= 0 then
+      Conn := FtpCache.FConns[I]
+    else
+    begin
+      Conn := TFtpWrapper.Create(User, Passwd, Host, Port, Dirs,
+        TimeoutNone, True);
+      AppendStr(FtpCache.FKeys, Key);
+      SetLength(FtpCache.FConns, FtpCache.Count);
+      FtpCache.FConns[High(FtpCache.FConns)] := Conn;
+    end;
+    if FileName = '' then
+      FileType := 'D'
+    else
+      FileType := 'I';
+    for I := 0 to High(Attrs) do
+    begin
+      UrlParser.SplitValue(Attrs[I], Attr, Value, Found);
+      if (LowerCase(Attr) = 'type') and Found and
+        InStrings(Value, ['a', 'A', 'i', 'I', 'd', 'D']) then
+        FileType := UpperCase(Value);
+    end;
+    Fp := Conn.RetrFile(FileName, FileType, Len);
+    Headers := THTTPMessage.Create;
+    MType := Mimetypes.GuessTypeOnly('ftp:' + Url.Url);
+    if MType <> '' then
+      Headers.SetRaw('Content-Type', MType);
+    if Len >= 0 then
+      Headers.SetRaw('Content-Length', IntToStr(Len));
+    Result := TUrlResponse.Create(Fp, Headers, 'ftp:' + Url.Url);
+    Result.SetCloseHook(Conn.FileCloser, Conn);
+  except
+    on E: Exception do
+    begin
+      if not Ftplib.FtpAllErrors(E) then
+        raise;
+      { DOWNPORT: raise -> error code }
+      raise EURLError.Create('ftp error: ' + E.Message);
+    end;
+  end;
+end;
+
+{ Use "data" URL. Ignores POSTed data; see TDataHandler.DataOpen for the
+  syntax. }
+function TUrlOpener.OpenData(const Url: TOpenerUrl; const Data: THTTPBody):
+  TUrlResponse;
+var
+  MediaType, Text, Date, Size: string;
+  I, Semi: Integer;
+  IsBase64: Boolean;
+begin
+  if Url.IsProxy then
+    { DOWNPORT: raise -> error code }
+    raise EURLError.Create('data error: proxy support for data protocol ' +
+      'currently not implemented');
+  I := Pos(',', Url.Url);
+  if I = 0 then
+    { DOWNPORT: raise -> error code }
+    raise OpenerError('data error', 'bad data URL');
+  MediaType := Copy(Url.Url, 1, I - 1);
+  Text := Copy(Url.Url, I + 1, MaxInt);
+  if MediaType = '' then
+    MediaType := 'text/plain;charset=US-ASCII';
+  Semi := Length(MediaType);
+  while (Semi > 0) and (MediaType[Semi] <> ';') do
+    Dec(Semi);
+  IsBase64 := False;
+  if (Semi > 0) and (Pos('=', Copy(MediaType, Semi, MaxInt)) = 0) then
+  begin
+    { other names than base64 are dropped }
+    IsBase64 := Copy(MediaType, Semi + 1, MaxInt) = 'base64';
+    MediaType := Copy(MediaType, 1, Semi - 1);
+  end;
+  if IsBase64 then
+    { XXX is this encoding/decoding ok? }
+    Text := HttpClient.Latin1Text(PyIO.BytesToRaw(Binascii.A2bBase64(
+      PyIO.BytesOf(Text))))
+  else
+    Text := UrlParser.Unquote(Text);
+  Date := HttpDate(TimeX.PyTime);
+  Size := IntToStr(Length(HttpClient.CodePoints(Text)));
+  { the text begins with the headers }
+  Text := 'Date: ' + Date + #10'Content-type: ' + MediaType +
+    #10'Content-Length: ' + Size + #10#10 + Text;
+  Result := TUrlResponse.Create(TDataText.Create(PyIO.BytesOf(Text)),
+    HeadersOf(['Date', 'Content-type', 'Content-Length'],
+    [Date, MediaType, Size]), Url.Url);
+end;
+
+{ ---- FancyURLopener ---- }
+
+constructor TFancyUrlOpener.Create;
+begin
+  Create(GetProxies);
+end;
+
+constructor TFancyUrlOpener.Create(const AProxies: TUrlDict; const AKeyFile,
+  ACertFile: string);
+begin
+  inherited Create(AProxies, AKeyFile, ACertFile);
+  MaxTries := 10;
+end;
+
+function TFancyUrlOpener.StyleName: string;
+begin
+  Result := 'FancyURLopener';
+end;
+
+function TFancyUrlOpener.ErrorMethod(ErrCode: Integer): TOpenerErrorMethod;
+begin
+  case ErrCode of
+    301, 302, 303: Result := @HttpError302;
+    307, 308: Result := @HttpError307;
+    401: Result := @HttpError401;
+    407: Result := @HttpError407;
+  else
+    Result := inherited ErrorMethod(ErrCode);
+  end;
+end;
+
+{ Default error handling -- don't raise an exception. }
+function TFancyUrlOpener.HttpErrorDefault(const Url: string;
+  Fp: TBinaryIOBase; ErrCode: Integer; const ErrMsg: string;
+  Headers: THTTPMessage; const Data: THTTPBody): TUrlResponse;
+begin
+  Result := TUrlResponse.Create(Fp, CopyHeaders(Headers), 'http:' + Url,
+    ErrCode);
+end;
+
+{ Error 302 -- relocated (temporarily). }
+function TFancyUrlOpener.HttpError302(const Url: string; Fp: TBinaryIOBase;
+  ErrCode: Integer; const ErrMsg: string; Headers: THTTPMessage;
+  const Data: THTTPBody): TUrlResponse;
+const
+  RECURSION = 'Internal Server Error: Redirect Recursion';
+var
+  Method: TOpenerErrorMethod;
+begin
+  Inc(Tries);
+  try
+    if (MaxTries <> 0) and (Tries >= MaxTries) then
+    begin
+      Method := ErrorMethod(500);
+      if not Assigned(Method) then
+        Method := @HttpErrorDefault;
+      Exit(Method(Url, Fp, 500, RECURSION, Headers, NoBody));
+    end;
+    Result := RedirectInternal(Url, Fp, ErrCode, ErrMsg, Headers, Data);
+  finally
+    Tries := 0;
+  end;
+end;
+
+function TFancyUrlOpener.RedirectInternal(const Url: string;
+  Fp: TBinaryIOBase; ErrCode: Integer; const ErrMsg: string;
+  Headers: THTTPMessage; const Data: THTTPBody): TUrlResponse;
+var
+  NewUrl, Scheme: string;
+  Empty: TUrlResponse;
+begin
+  if not Headers.TryGet('location', NewUrl) and
+    not Headers.TryGet('uri', NewUrl) then
+    Exit(nil);
+  Fp.Close;
+
+  { In case the server sent a relative URL, join with original: }
+  NewUrl := UrlParser.UrlJoin(FKind + ':' + Url, NewUrl);
+
+  { For security reasons, we don't allow redirection to anything other than
+    http, https and ftp. }
+  Scheme := UrlParser.UrlParse(NewUrl).Scheme;
+  if not InStrings(Scheme, ['http', 'https', 'ftp', '']) then
+  begin
+    { the error has a file, but a closed one }
+    Empty := TUrlResponse.Create(TBytesIO.Create, CopyHeaders(Headers),
+      NewUrl, ErrCode);
+    Empty.Close;
+    { DOWNPORT: raise -> error code }
+    raise EHTTPError.Create(NewUrl, ErrCode, ErrMsg +
+      ' Redirection to url ''' + NewUrl + ''' is not allowed.', Headers,
+      Empty);
+  end;
+
+  Result := Open(NewUrl);
+end;
+
+{ Error 307 and 308 -- relocated, but turn POST into error. }
+function TFancyUrlOpener.HttpError307(const Url: string; Fp: TBinaryIOBase;
+  ErrCode: Integer; const ErrMsg: string; Headers: THTTPMessage;
+  const Data: THTTPBody): TUrlResponse;
+begin
+  if Data.Kind = bkNone then
+    Result := HttpError302(Url, Fp, ErrCode, ErrMsg, Headers, Data)
+  else
+    Result := HttpErrorDefault(Url, Fp, ErrCode, ErrMsg, Headers, Data);
+end;
+
+{ the realm of the header that asks for a login; everything that is not a
+  basic login raises }
+function TFancyUrlOpener.AuthRealm(const AHeader, Url: string;
+  Fp: TBinaryIOBase; ErrCode: Integer; const ErrMsg: string;
+  Headers: THTTPMessage): string;
+var
+  Stuff, Scheme: string;
+  M: TReMatch;
+begin
+  if not Headers.TryGet(AHeader, Stuff) then
+    RaiseHttpError(Url, Fp, ErrCode, ErrMsg, Headers);
+  M := Re.ReMatch('[ \t]*([^ \t]+)[ \t]+realm="([^"]*)"', Stuff);
+  if M = nil then
+    RaiseHttpError(Url, Fp, ErrCode, ErrMsg, Headers);
+  Scheme := M.Group(1);
+  Result := M.Group(2);
+  M.Free;
+  if (LowerCase(Scheme) <> 'basic') or not RetryAuth then
+    RaiseHttpError(Url, Fp, ErrCode, ErrMsg, Headers);
+end;
+
+{ Error 401 -- authentication required.
+  This function supports Basic authentication only. }
+function TFancyUrlOpener.HttpError401(const Url: string; Fp: TBinaryIOBase;
+  ErrCode: Integer; const ErrMsg: string; Headers: THTTPMessage;
+  const Data: THTTPBody): TUrlResponse;
+begin
+  Result := RetryAuth401(FKind, Url, AuthRealm('www-authenticate', Url, Fp,
+    ErrCode, ErrMsg, Headers), Data);
+end;
+
+{ Error 407 -- proxy authentication required.
+  This function supports Basic authentication only. }
+function TFancyUrlOpener.HttpError407(const Url: string; Fp: TBinaryIOBase;
+  ErrCode: Integer; const ErrMsg: string; Headers: THTTPMessage;
+  const Data: THTTPBody): TUrlResponse;
+begin
+  Result := RetryProxyAuth(FKind, Url, AuthRealm('proxy-authenticate', Url,
+    Fp, ErrCode, ErrMsg, Headers), Data);
+end;
+
+{ host with this login }
+function WithLogin(const User, Passwd, Host: string): string;
+begin
+  Result := UrlParser.Quote(User, '') + ':' + UrlParser.Quote(Passwd, '') +
+    '@' + Host;
+end;
+
+{ retry_proxy_http_basic_auth and retry_proxy_https_basic_auth }
+function TFancyUrlOpener.RetryProxyAuth(const Scheme, Url, Realm: string;
+  const Data: THTTPBody): TUrlResponse;
+var
+  Host, Selector, UrlType, ProxyHost, ProxySelector, Proxy, User, Passwd:
+    string;
+  Found: Boolean;
+  I: Integer;
+begin
+  UrlParser.SplitHost(Url, Host, Selector, Found);
+  if not Proxies.TryGet(Scheme, Proxy) then
+    { DOWNPORT: raise -> error code }
+    raise EPyKeyError.Create('''' + Scheme + '''');
+  UrlParser.SplitType(Proxy, UrlType, ProxySelector, Found);
+  UrlParser.SplitHost(ProxySelector, ProxyHost, Proxy, Found);
+  I := Pos('@', ProxyHost);
+  ProxyHost := Copy(ProxyHost, I + 1, MaxInt);
+  GetUserPasswd(ProxyHost, Realm, I > 0, User, Passwd);
+  if (User = '') and (Passwd = '') then
+    Exit(nil);
+  Proxies.SetItem(Scheme, Scheme + '://' + WithLogin(User, Passwd,
+    ProxyHost) + Proxy);
+  Result := Open(Scheme + '://' + Host + Selector, Data);
+end;
+
+{ retry_http_basic_auth and retry_https_basic_auth }
+function TFancyUrlOpener.RetryAuth401(const Scheme, Url, Realm: string;
+  const Data: THTTPBody): TUrlResponse;
+var
+  Host, Selector, User, Passwd: string;
+  Found: Boolean;
+  I: Integer;
+begin
+  UrlParser.SplitHost(Url, Host, Selector, Found);
+  I := Pos('@', Host);
+  Host := Copy(Host, I + 1, MaxInt);
+  { a login that is there already was wrong }
+  GetUserPasswd(Host, Realm, I > 0, User, Passwd);
+  if (User = '') and (Passwd = '') then
+    Exit(nil);
+  Result := Open(Scheme + '://' + WithLogin(User, Passwd, Host) + Selector,
+    Data);
+end;
+
+procedure TFancyUrlOpener.GetUserPasswd(const Host, Realm: string;
+  ClearCache: Boolean; out User, Passwd: string);
+var
+  Key: string;
+  I: Integer;
+begin
+  Key := Realm + '@' + LowerCase(Host);
+  I := High(FAuthKeys);
+  while (I >= 0) and (FAuthKeys[I] <> Key) do
+    Dec(I);
+  if I >= 0 then
+  begin
+    if not ClearCache then
+    begin
+      User := FAuthUsers[I];
+      Passwd := FAuthPasswds[I];
+      Exit;
+    end;
+    Delete(FAuthKeys, I, 1);
+    Delete(FAuthUsers, I, 1);
+    Delete(FAuthPasswds, I, 1);
+  end;
+  PromptUserPasswd(Host, Realm, User, Passwd);
+  if (User <> '') or (Passwd <> '') then
+  begin
+    AppendStr(FAuthKeys, Key);
+    AppendStr(FAuthUsers, User);
+    AppendStr(FAuthPasswds, Passwd);
+  end;
+end;
+
+{ Override this in a GUI environment! }
+procedure TFancyUrlOpener.PromptUserPasswd(const Host, Realm: string;
+  out User, Passwd: string);
+begin
+  Write('Enter username for ', Realm, ' at ', Host, ': ');
+  Flush(Output);
+  if Eof(Input) then
+    { DOWNPORT: raise -> error code }
+    raise EPyEOFError.Create('EOF when reading a line');
+  ReadLn(User);
+  Passwd := Getpass.GetPass('Enter password for ' + User + ' in ' + Realm +
+    ' at ' + Host + ': ');
+end;
+
 { ---- proxy settings ---- }
 
 function GetProxiesEnvironment: TUrlDict;
@@ -4126,4 +5492,5 @@ end;
 
 finalization
   FreeAndNil(GlobalOpener);
+  FreeAndNil(SharedFtpCache);
 end.

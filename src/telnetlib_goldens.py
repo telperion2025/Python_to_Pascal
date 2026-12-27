@@ -430,6 +430,18 @@ end
 new
 interact
 end
+= Audit events
+server
+ line
+ bytes 4
+audit|telnetlib.
+connect
+write|bob\n
+write|a\tb'
+veto|telnetlib.Telnet.write
+write|c
+audited
+end
 '''
 
 if __name__ == '__main__':

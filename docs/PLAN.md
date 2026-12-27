@@ -1743,6 +1743,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   FunctUtils has the key objects of cmp_to_key, and IterUtils accumulate
   without a function. BigNum has Python's operators on bits, and StringX
   formats integers of any size.
+- **the network modules** (2026-12-27), against CPython 3.12.13: ftplib,
+  http, imaplib, nntplib, poplib, smtplib, socketserver, telnetlib, urllib
+  and wsgiref are complete now. New are the audit events of all of them and
+  of socket, subprocess, shutil, glob and tempfile (unit PyAudit), IMAP over
+  a command (IMAP4_stream), URLopener and FancyURLopener, the debug output
+  of http.cookiejar and the tracebacks of socketserver.
 
 ## Roadmap priorities (2026-12-11 review)
 

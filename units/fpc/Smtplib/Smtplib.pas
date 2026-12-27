@@ -31,7 +31,7 @@ unit Smtplib;
   - What set_debuglevel() prints goes to OnDebug, or to the standard
     error stream without one. A level above 1 puts the time before it.
   - Without OpenSSL, TLS raises the error of the Ssl unit.
-  - The audit events are not there. }
+  - Text and bytes are the same in the audit events. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -39,7 +39,7 @@ unit Smtplib;
 interface
 
 uses
-  SysUtils, Classes, PyTypes, PyErrors, PyIO, SocketX, Ssl, Mailbox,
+  SysUtils, Classes, PyTypes, PyErrors, PyAudit, PyIO, SocketX, Ssl, Mailbox,
   Email;
 
 type
@@ -706,6 +706,7 @@ begin
   end;
   if Port = 0 then
     Port := DefaultPort;
+  PyAudit.AuditEvent('smtplib.connect', [Self, Host, Port]);
   { Python drops the old socket without closing it, which closes it }
   Close;
   FSock := GetSocket(Host, Port, FTimeout);
@@ -802,6 +803,7 @@ end;
 
 procedure TSMTPClient.SendRaw(const S: RawByteString);
 begin
+  PyAudit.AuditEvent('smtplib.send', [Self, S]);
   try
     FSock.SendAllStr(S);
   except

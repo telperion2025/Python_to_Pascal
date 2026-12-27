@@ -269,6 +269,18 @@ begin
   end;
 end;
 
+{ leaves out the lines of the traceback }
+function NoFrames(const Text: string): string;
+var
+  Line: string;
+begin
+  Result := '';
+  for Line in Text.Split([#10]) do
+    if (Pos('Traceback ', Line) <> 1) and (Pos('  ', Line) <> 1) then
+      Result := Result + Line + #10;
+  SetLength(Result, Length(Result) - 1);
+end;
+
 procedure Log(const Text: string);
 begin
   Lock.Acquire;
@@ -923,12 +935,14 @@ begin
   while not Eof(F) do
   begin
     ReadLn(F, Line);
-    S := S + Line + '|';
+    if Pos('  ', Line) <> 1 then
+      S := S + Line + '|';
   end;
   Close(F);
   DeleteFile(Name);
   CheckStr(StringOfChar('-', 40) + '|Exception occurred during processing ' +
-    'of request from (''127.0.0.1'', 80)|ValueError: boom|' +
+    'of request from (''127.0.0.1'', 80)|' +
+    'Traceback (most recent call last):|ValueError: boom|' +
     StringOfChar('-', 40) + '|', S, 'HandleError');
 end;
 

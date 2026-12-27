@@ -322,7 +322,7 @@ begin
   case Verb of
     '':
       DropClient;
-    'connect', 'connectany', 'connectssl', 'connectdebug':
+    'connect', 'connectany', 'connectssl', 'connectdebug', 'stream':
       begin
         DropClient;
         case Verb of
@@ -331,6 +331,7 @@ begin
               StrToFloat(KitArg(A, 1, '20')), Tags);
           'connectany':
             Client := TIMAP4Client.Create('', KitPort, TimeoutDefault, Tags);
+          'stream': Client := TIMAP4StreamClient.Create(A[0], Tags);
           'connectssl':
             Client := TIMAP4SSLClient.Create(KitArg(A, 0, '127.0.0.1'),
               KitPort, ContextOf(KitArg(A, 2)),

@@ -29,9 +29,11 @@ unit SocketX;
     significant bits). Exceptions are PyErrors classes plus EPyGaiError
     and EPyHError.
   - TStreamSocket, which Python does not have, is a socket over a TStream.
-  - The audit events and the ResourceWarning of an unclosed socket are
-    not there. CPython ignores SIGPIPE for the process; this unit
-    suppresses it for its own calls instead.
+  - An address in an audit event is the text of AddrRepr, or the path of a
+    Unix socket.
+  - The ResourceWarning of an unclosed socket is not there. CPython ignores
+    SIGPIPE for the process; this unit suppresses it for its own calls
+    instead.
 
   Not ported: address families other than AF_INET, AF_INET6 and AF_UNIX
   (netlink, packet, CAN, Bluetooth, vsock, ALG, TIPC, Hyper-V); the
@@ -47,7 +49,7 @@ unit SocketX;
 interface
 
 uses
-  SysUtils, Classes, PyTypes, PyErrors, PyIO;
+  SysUtils, Classes, PyTypes, PyErrors, PyAudit, PyIO;
 
 const
 {$IFDEF WINDOWS}
@@ -1881,6 +1883,21 @@ begin
 end;
 {$ENDIF}
 
+{ an address as an argument of an audit event: a tuple as its repr(), a path
+  as it is, None for no address }
+procedure AuditAddr(const Event: string; Sock: TPySocket;
+  const Addr: TSockAddress);
+begin
+  if not PyAudit.Auditing then
+    Exit;
+  case Addr.Shape of
+    asNone: PyAudit.AuditEvent(Event, [Sock, nil]);
+    asUnix: PyAudit.AuditEvent(Event, [Sock, Addr.Path]);
+  else
+    PyAudit.AuditEvent(Event, [Sock, AddrRepr(Addr)]);
+  end;
+end;
+
 function DupSocketFd(Fd: Integer): Integer;
 {$IFDEF WINDOWS}
 var
@@ -1934,6 +1951,7 @@ begin
   { use a descriptor that is open already }
   if HasFileno then
   begin
+    PyAudit.AuditEvent('socket.__new__', [Self, AFamily, AKind, AProto]);
     Fd := AFileno;
     if Fd < 0 then
       raise EPyValueError.Create('negative file descriptor');
@@ -1987,6 +2005,7 @@ begin
       AKind := SOCK_STREAM;
     if AProto = -1 then
       AProto := 0;
+    PyAudit.AuditEvent('socket.__new__', [Self, AFamily, AKind, AProto]);
     {$IFDEF WINDOWS}
     H := c_WSASocketW(AFamily, AKind, AProto, nil, 0,
       WSA_FLAG_OVERLAPPED or WSA_FLAG_NO_HANDLE_INHERIT);
@@ -2302,6 +2321,7 @@ var
   Len: LongInt;
 begin
   GetSockAddrArg(FFamily, Addr, S, Len, 'bind');
+  AuditAddr('socket.bind', Self, Addr);
   if c_bind(TCSock(PtrInt(FFd)), @S, Len) < 0 then
     SetError;
 end;
@@ -2319,6 +2339,7 @@ var
   Call: TConnectCall;
 begin
   GetSockAddrArg(FFamily, Addr, S, Len, Callers[Raising]);
+  AuditAddr('socket.connect', Self, Addr);
   { often done at once }
   if c_connect(TCSock(PtrInt(FFd)), @S, Len) = 0 then
     Exit(0);
@@ -2835,6 +2856,7 @@ var
 begin
   { the address in the form of the system }
   GetSockAddrArg(FFamily, Addr, S, Len, 'sendto');
+  AuditAddr('socket.sendto', Self, Addr);
   Call := TSendToCall.Create;
   try
     Call.Buf := Buf;
@@ -2918,6 +2940,7 @@ begin
     Msg.Name := @S;
     Msg.NameLen := Len;
   end;
+  AuditAddr('socket.sendmsg', Self, Addr);
   Iov := nil;
   Control := nil;
   SetLength(Iov, Length(Buffers));
@@ -3738,6 +3761,7 @@ var
   Buf: UnicodeString;
   Size: LongWord;
 begin
+  PyAudit.AuditEvent('socket.gethostname', []);
   Buf := '';
   SetLength(Buf, 1024);
   Size := 1024;
@@ -3752,6 +3776,7 @@ end;
 var
   Buf: array[0..1023] of AnsiChar;
 begin
+  PyAudit.AuditEvent('socket.gethostname', []);
   Buf[0] := #0;
   if c_gethostname(@Buf[0], SizeOf(Buf) - 1) < 0 then
     SetError;
@@ -3762,6 +3787,7 @@ end;
 
 procedure SetHostName(const Name: string);
 begin
+  PyAudit.AuditEvent('socket.sethostname', [Name]);
   if c_sethostname(PAnsiChar(Name), Length(Name)) <> 0 then
     SetError;
 end;
@@ -3782,6 +3808,7 @@ var
   N: RawByteString;
 begin
   N := IdnaArg(Name, 'gethostbyname');
+  PyAudit.AuditEvent('socket.gethostbyname', [Name]);
   { only the first address }
   SetIpAddr(N, S, 16, AF_INET);
   Result := AddrText(AF_INET, @S.InAddr);
@@ -3844,6 +3871,7 @@ var
   {$ENDIF}
 begin
   N := IdnaArg(Name, 'gethostbyname_ex');
+  PyAudit.AuditEvent('socket.gethostbyname', [Name]);
   SetIpAddr(N, S, SizeOf(S), AF_INET);
   {$IFDEF LINUX}
   H := nil;
@@ -3870,6 +3898,7 @@ var
   {$ENDIF}
 begin
   N := IdnaArg(Name, 'gethostbyaddr');
+  PyAudit.AuditEvent('socket.gethostbyaddr', [Name]);
   { the text becomes a number first }
   SetIpAddr(N, S, SizeOf(S), AF_UNSPEC);
   if S.Family = AF_INET then
@@ -3930,6 +3959,11 @@ function GetServByName(const Name: string; const Proto: string): Integer;
 var
   P: PServEntRec;
 begin
+  if Proto = '' then
+    { None }
+    PyAudit.AuditEvent('socket.getservbyname', [Name, nil])
+  else
+    PyAudit.AuditEvent('socket.getservbyname', [Name, Proto]);
   P := c_getservbyname(PAnsiChar(Name), OptPtr(Proto));
   if P = nil then
     raise EPyOSError.Create('service/proto not found');
@@ -3943,6 +3977,10 @@ var
 begin
   if (Port < 0) or (Port > $FFFF) then
     raise EPyOverflowError.Create('getservbyport: port must be 0-65535.');
+  if Proto = '' then
+    PyAudit.AuditEvent('socket.getservbyport', [Port, nil])
+  else
+    PyAudit.AuditEvent('socket.getservbyport', [Port, Proto]);
   { 0 is allowed here and will not be found }
   P := c_getservbyport(NtoS(Word(Port)), OptPtr(Proto));
   if P = nil then
@@ -4005,8 +4043,9 @@ begin
   end;
 end;
 
-function GetAddrInfo(const Host, Service: string; Family: Integer;
-  Kind: Integer; Proto: Integer; Flags: Integer): TAddrInfoArray;
+{ PortIsText: the caller gave the port as a str }
+function NamedAddrInfo(const Host, Service: string; PortIsText: Boolean;
+  Family, Kind, Proto, Flags: Integer): TAddrInfoArray;
 var
   H: RawByteString;
 begin
@@ -4014,20 +4053,35 @@ begin
   if Pos(#0, H) > 0 then
     raise EPyValueError.Create(
       'getaddrinfo() host must not contain null characters');
+  if PortIsText then
+    PyAudit.AuditEvent('socket.getaddrinfo', [Host, Service, Family, Kind,
+      Proto])
+  else
+    PyAudit.AuditEvent('socket.getaddrinfo', [Host, StrToInt(Service),
+      Family, Kind, Proto]);
   Result := DoGetAddrInfo(PAnsiChar(H), Service, Family, Kind, Proto, Flags);
+end;
+
+function GetAddrInfo(const Host, Service: string; Family: Integer;
+  Kind: Integer; Proto: Integer; Flags: Integer): TAddrInfoArray;
+begin
+  Result := NamedAddrInfo(Host, Service, True, Family, Kind, Proto, Flags);
 end;
 
 function GetAddrInfo(const Host: string; Port: Integer; Family: Integer;
   Kind: Integer; Proto: Integer; Flags: Integer): TAddrInfoArray;
 begin
   { the port as text, as the library wants it }
-  Result := GetAddrInfo(Host, IntToStr(Port), Family, Kind, Proto, Flags);
+  Result := NamedAddrInfo(Host, IntToStr(Port), False, Family, Kind, Proto,
+    Flags);
 end;
 
 function GetAddrInfoAny(const Service: string; Family: Integer;
   Kind: Integer; Proto: Integer; Flags: Integer): TAddrInfoArray;
 begin
   { without a host: any address of this computer }
+  PyAudit.AuditEvent('socket.getaddrinfo', [nil, Service, Family, Kind,
+    Proto]);
   Result := DoGetAddrInfo(nil, Service, Family, Kind, Proto, Flags);
 end;
 
@@ -4046,6 +4100,8 @@ begin
   if Addr.FlowInfo > $FFFFF then
     raise EPyOverflowError.Create(
       'getnameinfo(): flowinfo must be 0-1048575.');
+  if PyAudit.Auditing then
+    PyAudit.AuditEvent('socket.getnameinfo', [AddrRepr(Addr)]);
   P := IntToStr(Addr.Port);
   FillChar(Hints, SizeOf(Hints), 0);
   Hints.SockType := SOCK_DGRAM;

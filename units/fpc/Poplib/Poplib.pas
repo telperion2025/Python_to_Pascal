@@ -21,7 +21,7 @@ unit Poplib;
     TPOP3SSLClient the error of the Ssl unit.
   - What set_debuglevel() prints goes to OnDebug, or to the standard
     output without one.
-  - The audit events are not there. }
+  - Text and bytes are the same in the audit events. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -29,7 +29,7 @@ unit Poplib;
 interface
 
 uses
-  SysUtils, Classes, PyTypes, PyErrors, PyIO, SocketX, Ssl;
+  SysUtils, Classes, PyTypes, PyErrors, PyAudit, PyIO, SocketX, Ssl;
 
 type
   { poplib.error_proto }
@@ -167,6 +167,7 @@ begin
   FEncoding := 'UTF-8';
   FHost := AHost;
   FPort := APort;
+  PyAudit.AuditEvent('poplib.connect', [Self, FHost, FPort]);
   FSock := CreateSocket(Timeout);
   FFile := FSock.MakeBinary('rb');
   { the server speaks first }
@@ -256,6 +257,7 @@ begin
   { level 1 shows the commands only, level 2 all lines }
   if FDebugging > 1 then
     Debug('*put* ' + PythonReprBytes(Line));
+  PyAudit.AuditEvent('poplib.putline', [Self, Line]);
   if FSock = nil then
     raise EPyAttributeError.Create(
       '''NoneType'' object has no attribute ''sendall''');

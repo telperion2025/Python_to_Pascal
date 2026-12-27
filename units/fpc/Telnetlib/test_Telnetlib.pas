@@ -139,7 +139,10 @@ begin
   FpDup2(Ends[0], StdInputHandle);
   FpClose(Ends[0]);
   try
-    Client.Interact;
+    if CloseIt then
+      Client.MtInteract
+    else
+      Client.Interact;
   finally
     FpDup2(Old, StdInputHandle);
     FpClose(Old);

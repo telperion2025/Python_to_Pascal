@@ -23,7 +23,8 @@ unit SocketServer;
   - __exit__ is ServerClose, which Destroy also calls. The server must
     outlive the threads of its requests: ServerClose waits for them unless
     DaemonThreads or not BlockOnClose.
-  - HandleError gets the exception and shows no lines of a traceback.
+  - HandleError gets the exception. The traceback that it prints has the
+    frames that the unit Traceback finds.
     EAbort does what an exception of Python does that is no Exception: it
     ends the request and goes on to the caller of the server.
   - Servers with processes and for Unix sockets are not on Windows, as in
@@ -321,7 +322,7 @@ type
 implementation
 
 uses
-  Selectors;
+  Selectors, Traceback;
 
 type
   { poll/select have the advantage of not requiring any extra file
@@ -716,7 +717,7 @@ end;
 procedure TBaseServer.HandleError(Request: TServerRequest;
   const ClientAddress: TSockAddress; E: Exception);
 var
-  Name, Rule, Client: string;
+  Trace, Rule, Client: string;
 begin
   Rule := StringOfChar('-', 40);
   { print() shows a path as it is }
@@ -725,16 +726,12 @@ begin
     (Copy(ClientAddress.Path, 1, 1) <> #0) then
     { a path without quotes }
     Client := ClientAddress.Path;
-  Name := E.ClassName;
-  { the name of the Python class if there is one }
-  if E is EPyError then
-    Name := EPyError(E).PyName;
-  if E.Message <> '' then
-    Name := Name + ': ' + E.Message;
+  { print_exc(); its last line has its end already }
+  Trace := string.Join('', Traceback.FormatException(E));
   { one write, so that the lines of two threads do not mix }
   PrintError(Rule + LineEnding +
     'Exception occurred during processing of request from ' + Client +
-    LineEnding + Name + LineEnding + Rule);
+    LineEnding + AdjustLineBreaks(Trace) + Rule);
 end;
 
 procedure TBaseServer.ServerClose;

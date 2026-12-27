@@ -9,8 +9,8 @@ program test_CookieJar;
 
 uses
   {$IFDEF UNIX}cthreads, BaseUnix,{$ENDIF}
-  SysUtils, Classes, PyTypes, PyErrors, PyIO, HttpClient, UrlRequest,
-  StringX, Warnings, TestKit, CookieJar;
+  SysUtils, Classes, Math, PyTypes, PyErrors, PyIO, HttpClient, UrlRequest,
+  StringX, Warnings, TestKit, Binascii, CookieJar;
 
 {$I cookiejar_goldens.inc}
 
@@ -25,10 +25,26 @@ type
 var
   Folder: string;
   LastCookie: string;
+  DebugText: string;
 
 function FixedTime: Double;
 begin
   Result := 1700000000.5;
+end;
+
+procedure KeepDebug(const Line: string);
+var
+  C: Char;
+begin
+  { Python shows a header that is not ASCII as an encoded word }
+  if Line.StartsWith('extract_cookies') then
+    for C in Line do
+      if C > #127 then
+      begin
+        DebugText := DebugText + 'extract_cookies'#10;
+        Exit;
+      end;
+  DebugText := DebugText + Line + #10;
 end;
 
 function Unescape(const S: string): string;
@@ -400,10 +416,18 @@ begin
   begin
     Runner := TRunner.Create;
     try
+      DebugText := '';
       Text := Runner.Run(JAR_GOLDENS[I, 0]);
     finally
       Runner.Free;
     end;
+    { what CookieDebugHook got, without the last line end }
+    SetLength(DebugText, Max(Length(DebugText) - 1, 0));
+    if Binascii.Crc32(SysUtils.BytesOf(DebugText)) = JAR_DEBUG[I] then
+      Inc(PassCount)
+    else
+      Check(False, Format('debug output of golden %d:'#10'%s', [I,
+        DebugText]));
     if Text = JAR_GOLDENS[I, 1] then
     begin
       Inc(PassCount);
@@ -567,6 +591,7 @@ var
   Quiet: TCatchWarnings;
 begin
   CookieTimeHook := @FixedTime;
+  CookieDebugHook := @KeepDebug;
   Folder := IncludeTrailingPathDelimiter(GetTempDir) + 'fpc_cookiejar_' +
     IntToStr(GetProcessID) + PathDelim;
   ForceDirectories(Folder);

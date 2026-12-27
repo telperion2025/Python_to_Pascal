@@ -519,6 +519,34 @@ tlsserver
  send -ERR no\r\n
 connectssl|localhost
 end
+= audit events
+server
+ send +OK ready\r\n
+ line
+ send +OK\r\n
+ line
+ send +OK in\r\n
+ line
+ send +OK 2 320\r\n
+ line
+ send +OK bye\r\n
+audit|poplib.
+connect
+user|bob
+pass_|it's
+stat
+veto|poplib.putline
+noop
+audited
+quit
+end
+= a connection that is refused
+server
+audit|poplib.
+veto|poplib.connect
+connect
+audited
+end
 '''
 
 if __name__ == '__main__':

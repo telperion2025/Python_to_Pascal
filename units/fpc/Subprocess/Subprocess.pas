@@ -35,8 +35,9 @@ unit Subprocess;
     (the initialization sets SIG_IGN where the action is SIG_DFL);
     restore_signals gives the child SIG_DFL again.
   - _text_encoding() is PyIO's DefaultEncoding (locale.getencoding()); the
-    EncodingWarning is not there. KeyboardInterrupt handling and the audit
-    events are not there either.
+    EncodingWarning is not there, nor is KeyboardInterrupt handling.
+  - The audit event subprocess.Popen has the environment as the repr() of
+    its dict.
   - check_output(input=None) cannot be told from no input: the empty
     input it gives in that case is not given.
   - Timeouts are Doubles, shown as Python shows a float: 5 seconds is
@@ -51,7 +52,7 @@ interface
 
 uses
   {$IFDEF UNIX} BaseUnix, {$ENDIF} {$IFDEF WINDOWS} Windows, {$ENDIF}
-  SysUtils, Classes, PyTypes, PyErrors, PyIO;
+  SysUtils, Classes, PyTypes, PyErrors, PyAudit, PyIO;
 
 const
   PIPE = -1;
@@ -528,6 +529,31 @@ begin
     Result := Result + PythonReprStr(A.List[I]);
   end;
   Result := Result + ']';
+end;
+
+{ the event subprocess.Popen. The arguments and the environment are repr()
+  of the list and the dict. }
+procedure AuditPopen(const Executable: string; HasExecutable: Boolean;
+  const Args: string; const Opt: TPopenOptions);
+var
+  I: Integer;
+  Env: string;
+begin
+  if not PyAudit.Auditing then
+    Exit;
+  Env := '';
+  for I := 0 to High(Opt.EnvNames) do
+  begin
+    if I > 0 then
+      Env := Env + ', ';
+    Env := Env + StringX.PythonReprStr(Opt.EnvNames[I]) + ': ' +
+      StringX.PythonReprStr(Opt.EnvValues[I]);
+  end;
+  Env := '{' + Env + '}';
+  PyAudit.AuditEvent('subprocess.Popen', PyAudit.TAuditArgs.Create(
+    PyAudit.AuditText(Executable, HasExecutable), PyAudit.AuditText(Args),
+    PyAudit.AuditText(Opt.Cwd, Opt.HasCwd),
+    PyAudit.AuditText(Env, Opt.HasEnv)));
 end;
 
 { str() of it, as the messages show it }
@@ -2128,6 +2154,8 @@ begin
     CmdLine := Format('%s /c "%s"', [Comspec, CmdLine]);
   end;
 
+  AuditPopen(Executable, HasExecutable, CmdLine, Opt);
+
   { Start the process }
   AttrList := nil;
   try
@@ -2543,6 +2571,8 @@ begin
     Executable := Opt.Executable
   else
     Executable := ArgList[0];
+
+  AuditPopen(Executable, True, ArgsRepr(ArgsOf(ArgList)), Opt);
 
   OrigExecutable := Executable;
 
