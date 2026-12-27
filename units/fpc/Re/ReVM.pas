@@ -64,12 +64,42 @@ function ReVMMatchRangeWS(Prog: TReProgram;
   var Saves: TIntArray; out EndPos: Integer;
   out LastGroup: Integer; var WS: TReVMWorkspace): Boolean;
 
+type
+  TReByteTable = array[Byte] of Byte;
+
+var
+  { isalnum, tolower and toupper of the C locale, for patterns with the flag
+    LOCALE. They begin with ASCII; the unit Locale sets them when a program
+    calls its SetLocale }
+  ReLocaleAlnum: set of Byte = [48..57, 65..90, 97..122];
+  ReLocaleLower: TReByteTable;
+  ReLocaleUpper: TReByteTable;
+
+{ the tables of the locale C }
+procedure ReResetLocale;
 function ReUniLower(CP: Integer): Integer;
 function ReUniUpper(CP: Integer): Integer;
 function ReCharsetMatch(const CS: TReCharset; CP: Integer): Boolean;
 function ReFoldEq(PatCP, SubjCP, Mode: Integer): Boolean;
 
 implementation
+
+procedure ReResetLocale;
+var
+  I: Integer;
+begin
+  ReLocaleAlnum := [48..57, 65..90, 97..122];
+  for I := 0 to 255 do
+  begin
+    ReLocaleLower[I] := I;
+    ReLocaleUpper[I] := I;
+  end;
+  for I := Ord('A') to Ord('Z') do
+  begin
+    ReLocaleLower[I] := I + 32;
+    ReLocaleUpper[I + 32] := I;
+  end;
+end;
 
 { the small letter of a character }
 function ReUniLower(CP: Integer): Integer;
@@ -154,6 +184,22 @@ begin
     Result := False
   else
     Result := InRanges(RE_WORD_RANGES, CP);
+end;
+
+{ what \w matches with the flag LOCALE; its subjects are bytes }
+function IsLocaleWord(CP: Integer): Boolean;
+begin
+  Result := (CP = Ord('_')) or ((CP < 256) and (Byte(CP) in ReLocaleAlnum));
+end;
+
+{ the letters that \b looks for; Kind is 0 for Unicode, 1 for ASCII and 2 for
+  the locale }
+function IsBoundaryWord(CP, Kind: Integer): Boolean;
+begin
+  if Kind = 2 then
+    Result := IsLocaleWord(CP)
+  else
+    Result := IsWordCP(CP, Kind <> 0);
 end;
 
 { what \d matches }
@@ -244,6 +290,10 @@ var
 begin
   if Mode = 0 then
     Exit(PatCP = SubjCP);
+  { char_loc_ignore: the character of the pattern as it is }
+  if Mode = LITMODE_LOCALE then
+    Exit((SubjCP = PatCP) or (ReLocaleLower[SubjCP and 255] = PatCP) or
+      (ReLocaleUpper[SubjCP and 255] = PatCP));
   { A to Z only }
   if Mode = 2 then
     Exit(AsciiLower(PatCP) = AsciiLower(SubjCP));
@@ -262,6 +312,8 @@ function BackrefEq(GroupCP, SubjCP, Mode: Integer): Boolean;
 begin
   if Mode = 1 then
     Exit(ReUniLower(GroupCP) = ReUniLower(SubjCP));
+  if Mode = LITMODE_LOCALE then
+    Exit(ReLocaleLower[GroupCP and 255] = ReLocaleLower[SubjCP and 255]);
   Result := FoldEq(GroupCP, SubjCP, Mode);
 end;
 
@@ -328,12 +380,51 @@ begin
   Result := False;
 end;
 
+{ SRE(charset) for the flag LOCALE, with [^...] but without case }
+function LocaleCharset(const CS: TReCharset; CP: Integer): Boolean;
+var
+  I: Integer;
+  Found: Boolean;
+begin
+  Found := CharsetHasLetter(CS, CP);
+  if not Found then
+    for I := 0 to High(CS.Cats) do
+    begin
+      { 4 is \w and 5 is \W }
+      if CS.Cats[I] = 4 then
+        Found := IsLocaleWord(CP)
+      else if CS.Cats[I] = 5 then
+        Found := not IsLocaleWord(CP)
+      else
+        Found := CatMatches(CS.Cats[I], CP, True);
+      if Found then
+        Break;
+    end;
+  Result := Found <> CS.Negate;
+end;
+
+{ SRE(charset_loc_ignore): the small or the capital letter is in the set }
+function LocaleCharsetMatch(const CS: TReCharset; CP: Integer): Boolean;
+var
+  Lo, Up: Integer;
+begin
+  if not CS.IgnoreCase then
+    Exit(LocaleCharset(CS, CP));
+  Lo := ReLocaleLower[CP and 255];
+  if LocaleCharset(CS, Lo) then
+    Exit(True);
+  Up := ReLocaleUpper[CP and 255];
+  Result := (Up <> Lo) and LocaleCharset(CS, Up);
+end;
+
 { the full answer for one character }
 function CharsetMatch(const CS: TReCharset; CP: Integer): Boolean;
 var
   J, Key, Low: Integer;
   Found: Boolean;
 begin
+  if CS.Locale then
+    Exit(LocaleCharsetMatch(CS, CP));
   if CP < 128 then
   begin
     { Inline bitmap test (same bits CharsetRawMatch checks): the
@@ -734,11 +825,11 @@ begin
                   end;
                   Ok := False;
                   { turned round for each side that has a letter }
-                  if (Cur.SP > 0) and IsWordCP(Subject[Cur.SP - 1],
-                    Prog.Code[Cur.PC].Y <> 0) then
+                  if (Cur.SP > 0) and IsBoundaryWord(Subject[Cur.SP - 1],
+                    Prog.Code[Cur.PC].Y) then
                     Ok := not Ok;
-                  if (Cur.SP < Limit) and IsWordCP(Subject[Cur.SP],
-                    Prog.Code[Cur.PC].Y <> 0) then
+                  if (Cur.SP < Limit) and IsBoundaryWord(Subject[Cur.SP],
+                    Prog.Code[Cur.PC].Y) then
                     Ok := not Ok;
                   { \B is the opposite }
                   if Prog.Code[Cur.PC].X = 4 then
@@ -1005,4 +1096,6 @@ begin
 end;
 
 
+initialization
+  ReResetLocale;
 end.

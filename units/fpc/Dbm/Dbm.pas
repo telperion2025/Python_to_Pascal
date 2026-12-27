@@ -3,17 +3,19 @@ unit Dbm;
 { Dbm - Pascal port of CPython 3.12 Lib/dbm/dumb.py (the
   dumbdbm format: .dir text index of "%r, (pos, siz)" lines
   plus .dat data at _BLOCKSIZE-aligned offsets), the generic
-  dbm.open/whichdb dispatch of Lib/dbm/__init__.py limited
-  to the dumb backend, and Lib/shelve.py Shelf over it
-  (values via the Pickle unit).
+  dbm.open/whichdb dispatch of Lib/dbm/__init__.py, and
+  Lib/shelve.py Shelf over them (values via the Pickle
+  unit). dbm.gnu and dbm.ndbm are the units DbmGnu and
+  DbmNdbm, over the libraries of the system.
 
   Documented gaps:
-  - Only the dumb backend is implemented: existing gnu/ndbm
-    databases are recognized by whichdb but open raises
-    EDbmError like CPython without those modules; new
-    databases are always dumb format (CPython picks its
-    available default backend, which is ndbm on some
-    systems - file formats differ).
+  - A program has the modules dbm.gnu and dbm.ndbm when the
+    units DbmGnu and DbmNdbm are in its uses clause and find
+    their libraries. DbmOpen chooses among the modules that
+    are there, as CPython: gnu, ndbm, dumb for a new
+    database. Without them a new database is dumb, and
+    opening one of the other kinds raises EDbmError.
+  - DbmOpenFile knows only the dumb kind.
   - Keys/values are byte strings (Pascal string); the
     TypeError paths for non-string keys/values in
     dbm.dumb are unreachable through this API.
@@ -40,6 +42,8 @@ type
   EDbmError = class(Exception);
   EDbmOSError = class(Exception);
   EDbmValueError = class(Exception);
+  { DbmGnu or DbmNdbm without its library }
+  EDbmImportError = class(Exception);
   EDbmKeyError = class(Exception)
   public
     Key: string;
@@ -131,12 +135,25 @@ type
     function Count: Integer; override;
   end;
 
+  { the function open of a module of the package }
+  TDbmOpener = function(const Filename, Flag: string;
+    Mode: Integer): TDbmStore;
+
 function DumbOpen(const Filename: string;
   const Flag: string = 'c';
-  Mode: Integer = $1A6): TDumbDbm;
+  Mode: Integer = $1B6): TDumbDbm;
+{ dbm.open: a database of the kind that is there, a new one of
+  the first kind that the program has }
+function DbmOpen(const Filename: string;
+  const Flag: string = 'r';
+  Mode: Integer = $1B6): TDbmStore;
+{ tells DbmOpen of a module, 'dbm.gnu' or 'dbm.ndbm' }
+procedure DbmRegisterModule(const Name: string;
+  Opener: TDbmOpener);
+{ dbm.open for a program that has only dbm.dumb }
 function DbmOpenFile(const Filename: string;
   const Flag: string = 'r';
-  Mode: Integer = $1A6): TDumbDbm;
+  Mode: Integer = $1B6): TDumbDbm;
 
 type
   { an entry of a shelf }
@@ -425,6 +442,40 @@ begin
   end;
 end;
 
+{ the first Count bytes of a file, less if it is shorter. The
+  RTL's TFileStream asks for a lock, which it does not get when
+  a program has the file open as a database of GNU dbm }
+function ReadStart(const Path: string;
+  Count: Integer): TByteArray;
+var
+  {$IFDEF UNIX}
+  Handle: cint;
+  {$ELSE}
+  FS: TFileStream;
+  {$ENDIF}
+begin
+  Result := nil;
+  SetLength(Result, Count);
+  {$IFDEF UNIX}
+  Handle := BaseUnix.fpOpen(Path, O_RDONLY);
+  { DOWNPORT: raise -> error code }
+  if Handle < 0 then
+    raise EDbmOSError.Create('cannot open ' + Path);
+  Count := BaseUnix.fpRead(Handle, Result[0], Count);
+  BaseUnix.fpClose(Handle);
+  if Count < 0 then
+    raise EDbmOSError.Create('cannot read ' + Path);
+  {$ELSE}
+  FS := TFileStream.Create(Path, fmOpenRead or fmShareDenyNone);
+  try
+    Count := FS.Read(Result[0], Count);
+  finally
+    FS.Free;
+  end;
+  {$ENDIF}
+  SetLength(Result, Count);
+end;
+
 function FileSizeDbm(const Path: string;
   out Size: Int64): Boolean;
 var
@@ -493,6 +544,23 @@ end;
 
 { ---- whichdb ---- }
 
+var
+  { the modules that a unit of the program has registered }
+  OpenGnu: TDbmOpener = nil;
+  OpenNdbm: TDbmOpener = nil;
+
+procedure DbmRegisterModule(const Name: string;
+  Opener: TDbmOpener);
+begin
+  { DOWNPORT: raise -> error code }
+  case Name of
+    'dbm.gnu': OpenGnu := Opener;
+    'dbm.ndbm': OpenNdbm := Opener;
+  else
+    raise EDbmValueError.Create('unknown module ' + Name);
+  end;
+end;
+
 function DbmWhichDb(const Filename: string;
   out Known: Boolean): string;
 var
@@ -513,8 +581,16 @@ begin
   if SysUtils.FileExists(FPag) and
     SysUtils.FileExists(FDir) then
     Exit('dbm.ndbm');
-  { .db (Berkeley/ndbm): ndbm backend unavailable here,
-    CPython falls through when ndbm cannot open it }
+  { a file .db may be of ndbm over Berkeley DB: to be sure,
+    open it }
+  if Assigned(OpenNdbm) and SysUtils.FileExists(FDb) then
+    try
+      OpenNdbm(Filename, 'r', $1B6).Free;
+      Exit('dbm.ndbm');
+    except
+      on E: EDbmOSError do
+        ;
+    end;
   if SysUtils.FileExists(FDat) then
   begin
     { the dumb kind has an index next to the data }
@@ -525,7 +601,7 @@ begin
         Exit('dbm.dumb');
       try
         { each line of the index begins with the repr of a key }
-        Data := ReadAllBytes(FDir);
+        Data := ReadStart(FDir, 1);
       except
         Data := nil;
       end;
@@ -541,7 +617,7 @@ begin
   end;
   { one file with exactly this name: look at its first bytes }
   try
-    Data := ReadAllBytes(Filename);
+    Data := ReadStart(Filename, 16);
   except
     Known := False;
     Exit('');
@@ -1025,7 +1101,7 @@ end;
 
 function DumbOpen(const Filename: string;
   const Flag: string = 'c';
-  Mode: Integer = $1A6): TDumbDbm;
+  Mode: Integer = $1B6): TDumbDbm;
 begin
   { only the first letter would count elsewhere; here it must be exact }
   if (Flag <> 'r') and (Flag <> 'w') and
@@ -1036,38 +1112,77 @@ begin
     AdjustedMode(Mode), Flag);
 end;
 
-function DbmOpenFile(const Filename: string;
-  const Flag: string = 'r';
-  Mode: Integer = $1A6): TDumbDbm;
+{ the kind of the database, checked as in dbm.open; '' for a new
+  one of the default kind }
+function KindToOpen(const Filename, Flag: string): string;
 var
   Known: Boolean;
-  Res: string;
 begin
   { 'n' does not look at what is there }
   if Pos('n', Flag) > 0 then
-    Res := ''
-  else
-    Res := DbmWhichDb(Filename, Known);
-  if Pos('n', Flag) > 0 then
-    Known := False;
-  { no database under this name }
+    Exit('');
+  Result := DbmWhichDb(Filename, Known);
+  { DOWNPORT: raise -> error code }
   if not Known then
   begin
-    if (Pos('c', Flag) > 0) or (Pos('n', Flag) > 0) then
-      Result := DumbOpen(Filename, Flag, Mode)
-    else
-      raise EDbmError.Create(
-        'db file doesn''t exist; use ''c'' or ''n'' flag to create a new db');
-    Exit;
+    { no database under this name }
+    if Pos('c', Flag) > 0 then
+      Exit('');
+    raise EDbmError.Create(
+      'db file doesn''t exist; use ''c'' or ''n'' flag to create a new db');
   end;
   { there is a file, but of no known kind }
-  if Res = '' then
+  if Result = '' then
     raise EDbmError.Create(
       'db type could not be determined');
-  { a kind that needs a library }
-  if Res <> 'dbm.dumb' then
-    raise EDbmError.Create(Format(
-      'db type is %s, but the module is not available', [Res]));
+end;
+
+function MissingModule(const Kind: string): EDbmError;
+begin
+  Result := EDbmError.Create(Format(
+    'db type is %s, but the module is not available', [Kind]));
+end;
+
+function DbmOpen(const Filename: string;
+  const Flag: string = 'r';
+  Mode: Integer = $1B6): TDbmStore;
+var
+  Kind: string;
+  Opener: TDbmOpener;
+begin
+  Kind := KindToOpen(Filename, Flag);
+  if Kind = '' then
+  begin
+    { the first module that there is }
+    if Assigned(OpenGnu) then
+      Kind := 'dbm.gnu'
+    else if Assigned(OpenNdbm) then
+      Kind := 'dbm.ndbm'
+    else
+      Kind := 'dbm.dumb';
+  end;
+  if Kind = 'dbm.dumb' then
+    Exit(DumbOpen(Filename, Flag, Mode));
+  if Kind = 'dbm.gnu' then
+    Opener := OpenGnu
+  else
+    Opener := OpenNdbm;
+  { DOWNPORT: raise -> error code }
+  if not Assigned(Opener) then
+    raise MissingModule(Kind);
+  Result := Opener(Filename, Flag, Mode);
+end;
+
+function DbmOpenFile(const Filename: string;
+  const Flag: string = 'r';
+  Mode: Integer = $1B6): TDumbDbm;
+var
+  Kind: string;
+begin
+  Kind := KindToOpen(Filename, Flag);
+  { DOWNPORT: raise -> error code }
+  if (Kind <> '') and (Kind <> 'dbm.dumb') then
+    raise MissingModule(Kind);
   Result := DumbOpen(Filename, Flag, Mode);
 end;
 
@@ -1504,10 +1619,10 @@ function ShelfOpen(const Filename: string;
   Protocol: Integer = 4;
   Writeback: Boolean = False): TShelf;
 var
-  D: TDumbDbm;
+  D: TDbmStore;
 begin
   { finds out the kind of the database, or makes a new one }
-  D := DbmOpenFile(Filename, Flag);
+  D := DbmOpen(Filename, Flag);
   Result := TShelf.Create(D, Protocol, Writeback);
 end;
 

@@ -35,10 +35,15 @@ unit SocketX;
     SIGPIPE for the process; this unit suppresses it for its own calls
     instead.
 
-  Not ported: address families other than AF_INET, AF_INET6 and AF_UNIX
-  (netlink, packet, CAN, Bluetooth, vsock, ALG, TIPC, Hyper-V); the
-  ExceptionGroup of create_connection(all_errors=True), whose errors
-  come as one text; Unix systems other than Linux.
+  - The other address families have constructors of their own: on Linux
+    netlink, packet, vsock, QIPCRTR, TIPC, CAN, ALG, RDS and Bluetooth, on
+    Windows Bluetooth (RFCOMM) and Hyper-V. As text is bytes here, a
+    Bluetooth SCO address is the text itself, where Python takes bytes and
+    gives str. AF_ALG has SendMsgAfAlg.
+  - SockAddrBytes and SockAddrFromBytes, which Python does not have, turn
+    an address into the C record of a socket's family and back.
+
+  Not ported: Unix systems other than Linux.
 
   On Linux, Shutdown from another thread ends a blocking call, as in
   Python. }
@@ -185,6 +190,28 @@ const
   RCVALL_OFF = 0;
   RCVALL_ON = 1;
   RCVALL_SOCKETLEVELONLY = 2;
+  AF_APPLETALK = 16;
+  AF_DECnet = 12;
+  AF_IPX = 6;
+  AF_IRDA = 26;
+  AF_LINK = 33;
+  AF_SNA = 11;
+  AF_BLUETOOTH = 32;
+  BTPROTO_RFCOMM = 3;
+  BDADDR_ANY = '00:00:00:00:00:00';
+  BDADDR_LOCAL = '00:00:00:FF:FF:FF';
+  AF_HYPERV = 34;
+  HV_PROTOCOL_RAW = 1;
+  HVSOCKET_CONNECT_TIMEOUT = 1;
+  HVSOCKET_CONNECT_TIMEOUT_MAX = 300000;
+  HVSOCKET_CONNECTED_SUSPEND = 4;
+  HVSOCKET_ADDRESS_FLAG_PASSTHRU = 1;
+  HV_GUID_ZERO = '00000000-0000-0000-0000-000000000000';
+  HV_GUID_WILDCARD = '00000000-0000-0000-0000-000000000000';
+  HV_GUID_BROADCAST = 'FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF';
+  HV_GUID_CHILDREN = '90DB8B89-0D35-4F79-8CE9-49EA0AC8B7CD';
+  HV_GUID_LOOPBACK = 'E0E16197-DD56-4A10-9195-5EE7A155A838';
+  HV_GUID_PARENT = 'A42E7CDA-D03F-480C-9CC2-A4DE20ABB878';
 {$ELSE}
   AF_UNSPEC = 0;
   AF_INET = 2;
@@ -360,6 +387,201 @@ const
   NI_NOFQDN = 4;
   NI_NAMEREQD = 8;
   NI_DGRAM = 16;
+  AF_ALG = 38;
+  AF_APPLETALK = 5;
+  AF_ASH = 18;
+  AF_ATMPVC = 8;
+  AF_ATMSVC = 20;
+  AF_AX25 = 3;
+  AF_BLUETOOTH = 31;
+  AF_BRIDGE = 7;
+  AF_CAN = 29;
+  AF_DECnet = 12;
+  AF_ECONET = 19;
+  AF_IPX = 4;
+  AF_IRDA = 23;
+  AF_KEY = 15;
+  AF_LLC = 26;
+  AF_NETBEUI = 13;
+  AF_NETROM = 6;
+  AF_PPPOX = 24;
+  AF_QIPCRTR = 42;
+  AF_RDS = 21;
+  AF_ROSE = 11;
+  AF_ROUTE = 16;
+  AF_SECURITY = 14;
+  AF_SNA = 22;
+  AF_TIPC = 30;
+  AF_VSOCK = 40;
+  AF_WANPIPE = 25;
+  AF_X25 = 9;
+  ALG_OP_DECRYPT = 0;
+  ALG_OP_ENCRYPT = 1;
+  ALG_OP_SIGN = 2;
+  ALG_OP_VERIFY = 3;
+  ALG_SET_AEAD_ASSOCLEN = 4;
+  ALG_SET_AEAD_AUTHSIZE = 5;
+  ALG_SET_IV = 2;
+  ALG_SET_KEY = 1;
+  ALG_SET_OP = 3;
+  ALG_SET_PUBKEY = 6;
+  BDADDR_ANY = '00:00:00:00:00:00';
+  BDADDR_LOCAL = '00:00:00:FF:FF:FF';
+  BTPROTO_HCI = 1;
+  BTPROTO_L2CAP = 0;
+  BTPROTO_RFCOMM = 3;
+  BTPROTO_SCO = 2;
+  CAN_BCM = 2;
+  CAN_BCM_CAN_FD_FRAME = 2048;
+  CAN_BCM_RX_ANNOUNCE_RESUME = 256;
+  CAN_BCM_RX_CHANGED = 12;
+  CAN_BCM_RX_CHECK_DLC = 64;
+  CAN_BCM_RX_DELETE = 6;
+  CAN_BCM_RX_FILTER_ID = 32;
+  CAN_BCM_RX_NO_AUTOTIMER = 128;
+  CAN_BCM_RX_READ = 7;
+  CAN_BCM_RX_RTR_FRAME = 1024;
+  CAN_BCM_RX_SETUP = 5;
+  CAN_BCM_RX_STATUS = 10;
+  CAN_BCM_RX_TIMEOUT = 11;
+  CAN_BCM_SETTIMER = 1;
+  CAN_BCM_STARTTIMER = 2;
+  CAN_BCM_TX_ANNOUNCE = 8;
+  CAN_BCM_TX_COUNTEVT = 4;
+  CAN_BCM_TX_CP_CAN_ID = 16;
+  CAN_BCM_TX_DELETE = 2;
+  CAN_BCM_TX_EXPIRED = 9;
+  CAN_BCM_TX_READ = 3;
+  CAN_BCM_TX_RESET_MULTI_IDX = 512;
+  CAN_BCM_TX_SEND = 4;
+  CAN_BCM_TX_SETUP = 1;
+  CAN_BCM_TX_STATUS = 8;
+  CAN_EFF_FLAG = LongWord($80000000);
+  CAN_EFF_MASK = 536870911;
+  CAN_ERR_FLAG = 536870912;
+  CAN_ERR_MASK = 536870911;
+  CAN_ISOTP = 6;
+  CAN_J1939 = 7;
+  CAN_RAW = 1;
+  CAN_RAW_FD_FRAMES = 5;
+  CAN_RAW_FILTER = 1;
+  CAN_RAW_JOIN_FILTERS = 6;
+  CAN_RAW_LOOPBACK = 3;
+  CAN_RAW_RECV_OWN_MSGS = 4;
+  CAN_RTR_FLAG = 1073741824;
+  CAN_SFF_MASK = 2047;
+  ETHERTYPE_ARP = 2054;
+  ETHERTYPE_IP = 2048;
+  ETHERTYPE_IPV6 = 34525;
+  ETHERTYPE_VLAN = 33024;
+  ETH_P_ALL = 3;
+  HCI_DATA_DIR = 1;
+  HCI_FILTER = 2;
+  HCI_TIME_STAMP = 3;
+  IOCTL_VM_SOCKETS_GET_LOCAL_CID = 1977;
+  IPV6_RTHDR_TYPE_0 = 0;
+  IP_DEFAULT_MULTICAST_LOOP = 1;
+  IP_DEFAULT_MULTICAST_TTL = 1;
+  IP_MAX_MEMBERSHIPS = 20;
+  J1939_EE_INFO_NONE = 0;
+  J1939_EE_INFO_TX_ABORT = 1;
+  J1939_FILTER_MAX = 512;
+  J1939_IDLE_ADDR = 254;
+  J1939_MAX_UNICAST_ADDR = 253;
+  J1939_NLA_BYTES_ACKED = 1;
+  J1939_NLA_PAD = 0;
+  J1939_NO_ADDR = 255;
+  J1939_NO_NAME = 0;
+  J1939_NO_PGN = 262144;
+  J1939_PGN_ADDRESS_CLAIMED = 60928;
+  J1939_PGN_ADDRESS_COMMANDED = 65240;
+  J1939_PGN_MAX = 262143;
+  J1939_PGN_PDU1_MAX = 261888;
+  J1939_PGN_REQUEST = 59904;
+  NETLINK_CRYPTO = 21;
+  NETLINK_DNRTMSG = 14;
+  NETLINK_FIREWALL = 3;
+  NETLINK_IP6_FW = 13;
+  NETLINK_NFLOG = 5;
+  NETLINK_ROUTE = 0;
+  NETLINK_USERSOCK = 2;
+  NETLINK_XFRM = 6;
+  PACKET_BROADCAST = 1;
+  PACKET_FASTROUTE = 6;
+  PACKET_HOST = 0;
+  PACKET_LOOPBACK = 5;
+  PACKET_MULTICAST = 2;
+  PACKET_OTHERHOST = 3;
+  PACKET_OUTGOING = 4;
+  PF_CAN = 29;
+  PF_PACKET = 17;
+  PF_RDS = 21;
+  SCM_J1939_DEST_ADDR = 1;
+  SCM_J1939_DEST_NAME = 2;
+  SCM_J1939_ERRQUEUE = 4;
+  SCM_J1939_PRIO = 3;
+  SOL_ALG = 279;
+  SOL_CAN_BASE = 100;
+  SOL_CAN_RAW = 101;
+  SOL_HCI = 0;
+  SOL_RDS = 276;
+  SOL_TIPC = 271;
+  SO_J1939_ERRQUEUE = 4;
+  SO_J1939_FILTER = 1;
+  SO_J1939_PROMISC = 2;
+  SO_J1939_SEND_PRIO = 3;
+  SO_VM_SOCKETS_BUFFER_MAX_SIZE = 2;
+  SO_VM_SOCKETS_BUFFER_MIN_SIZE = 1;
+  SO_VM_SOCKETS_BUFFER_SIZE = 0;
+  TCP_CC_INFO = 26;
+  TCP_FASTOPEN_CONNECT = 30;
+  TCP_FASTOPEN_KEY = 33;
+  TCP_FASTOPEN_NO_COOKIE = 34;
+  TCP_INQ = 36;
+  TCP_MD5SIG = 14;
+  TCP_MD5SIG_EXT = 32;
+  TCP_QUEUE_SEQ = 21;
+  TCP_REPAIR = 19;
+  TCP_REPAIR_OPTIONS = 22;
+  TCP_REPAIR_QUEUE = 20;
+  TCP_REPAIR_WINDOW = 29;
+  TCP_SAVED_SYN = 28;
+  TCP_SAVE_SYN = 27;
+  TCP_THIN_DUPACK = 17;
+  TCP_THIN_LINEAR_TIMEOUTS = 16;
+  TCP_TIMESTAMP = 24;
+  TCP_TX_DELAY = 37;
+  TCP_ULP = 31;
+  TCP_ZEROCOPY_RECEIVE = 35;
+  TIPC_ADDR_ID = 3;
+  TIPC_ADDR_NAME = 2;
+  TIPC_ADDR_NAMESEQ = 1;
+  TIPC_CFG_SRV = 0;
+  TIPC_CLUSTER_SCOPE = 2;
+  TIPC_CONN_TIMEOUT = 130;
+  TIPC_CRITICAL_IMPORTANCE = 3;
+  TIPC_DEST_DROPPABLE = 129;
+  TIPC_HIGH_IMPORTANCE = 2;
+  TIPC_IMPORTANCE = 127;
+  TIPC_LOW_IMPORTANCE = 0;
+  TIPC_MEDIUM_IMPORTANCE = 1;
+  TIPC_NODE_SCOPE = 3;
+  TIPC_PUBLISHED = 1;
+  TIPC_SRC_DROPPABLE = 128;
+  TIPC_SUBSCR_TIMEOUT = 3;
+  TIPC_SUB_CANCEL = 4;
+  TIPC_SUB_PORTS = 1;
+  TIPC_SUB_SERVICE = 2;
+  TIPC_TOP_SRV = 1;
+  TIPC_WAIT_FOREVER = -1;
+  TIPC_WITHDRAWN = 2;
+  TIPC_ZONE_SCOPE = 1;
+  UDPLITE_RECV_CSCOV = 11;
+  UDPLITE_SEND_CSCOV = 10;
+  VMADDR_CID_ANY = LongWord($FFFFFFFF);
+  VMADDR_CID_HOST = 2;
+  VMADDR_PORT_ANY = LongWord($FFFFFFFF);
+  VM_SOCKETS_INVALID_VERSION = LongWord($FFFFFFFF);
 {$ENDIF}
   INADDR_ANY = LongWord(0);
   INADDR_BROADCAST = LongWord($FFFFFFFF);
@@ -381,6 +603,8 @@ const
   { count=None of SendFile, backlog=None of Listen and CreateServer }
   CountNone = Low(Int64);
   BacklogDefault = Low(Integer);
+  { assoclen=None of SendMsgAfAlg }
+  AssocLenNone = Low(Integer);
 
 type
   { socket.gaierror and socket.herror }
@@ -391,11 +615,20 @@ type
     function PyName: string; override;
   end;
 
-  TAddrShape = (asNone, asInet, asInet6, asUnix, asOther);
+  { SystemError, for an address of the wrong kind }
+  EPySockSystemError = class(EPyError)
+    function PyName: string; override;
+  end;
+
+  TAddrShape = (asNone, asInet, asInet6, asUnix, asOther, asPair, asPacket,
+    asTipc, asCan, asCanIsoTp, asCanJ1939, asAlg, asHci, asHyperV);
 
   { A Python address value. asInet is the pair (host, port), asInet6 the
     tuple of three or four; asOther is what makesockaddr gives for a
-    family it does not know, (family, bytes). }
+    family it does not know, (family, bytes). asPair is a pair of numbers
+    (netlink, vsock, QIPCRTR), asHci the number of a Bluetooth device. The
+    other shapes belong to the family in their name; see the functions
+    that make them. }
   TSockAddress = record
     Shape: TAddrShape;
     Host: string;
@@ -405,6 +638,8 @@ type
       Linux's abstract namespace }
     Path: RawByteString;
     Family: Integer;           { asOther }
+    { the numbers of the shapes from asPair on, in Python's order }
+    Nums: array[0..4] of Int64;
   end;
 
   TAddrInfo = record
@@ -455,7 +690,6 @@ type
     FStreams: array of TSocketIO;
     procedure InitSock(AFamily, AKind, AProto, AFileno: Integer;
       HasFileno: Boolean);
-    procedure InitObject(AFd, AFamily, AKind, AProto: Integer);
     procedure InternalSetBlocking(Block: Boolean);
     procedure CallEx(Writing: Boolean; Call: TSockCall;
       Connecting: Boolean; ATimeout: Int64);
@@ -476,6 +710,8 @@ type
     {$ENDIF}
     procedure CheckSendFileParams(AFile: TIOBase; Count: Int64);
   protected
+    { init_sockobject }
+    procedure InitObject(AFd, AFamily, AKind, AProto: Integer);
     { _socket.socket.close, once no stream uses the socket }
     procedure RealClose; virtual;
     { the class name repr() shows }
@@ -563,6 +799,11 @@ type
       const AncData: array of TControlMessage; Flags: Integer;
       const Addr: TSockAddress): SizeInt; virtual;
     function SendMsg(const Buffers: array of TByteArray): SizeInt;
+    { sendmsg_afalg([msg], op=, iv=, assoclen=, flags=); an empty Iv
+      counts as none }
+    function SendMsgAfAlg(const Buffers: array of TByteArray; Op: Integer;
+      const Iv: TByteArray = nil; AssocLen: Integer = AssocLenNone;
+      Flags: Integer = 0): SizeInt;
     function RecvMsg(BufSize, AncBufSize: SizeInt; Flags: Integer;
       out AncData: TControlMessages; out MsgFlags: Integer;
       out Addr: TSockAddress): TByteArray; virtual;
@@ -659,6 +900,40 @@ function InetAddr(const Host: string; Port: Integer): TSockAddress;
 function Inet6Addr(const Host: string; Port: Integer;
   FlowInfo: LongWord = 0; ScopeId: LongWord = 0): TSockAddress;
 function UnixAddr(const Path: RawByteString): TSockAddress;
+{ (pid, groups) of AF_NETLINK }
+function NetlinkAddr(Pid, Groups: LongWord): TSockAddress;
+{ (CID, port) of AF_VSOCK }
+function VsockAddr(Cid, Port: LongWord): TSockAddress;
+{ (node, port) of AF_QIPCRTR }
+function QrtrAddr(Node, Port: LongWord): TSockAddress;
+{ (ifname, proto, pkttype, hatype, addr) of AF_PACKET }
+function PacketAddr(const IfName: string; Proto: Integer;
+  PktType: Integer = 0; HaType: Integer = 0;
+  const HwAddr: RawByteString = ''): TSockAddress;
+{ (addr_type, v1, v2, v3, scope) of AF_TIPC; 2 is TIPC_CLUSTER_SCOPE }
+function TipcAddr(AddrType, V1, V2, V3: LongWord; Scope: LongWord = 2):
+  TSockAddress;
+{ (interface, ) of AF_CAN, with CAN_RAW and CAN_BCM }
+function CanAddr(const IfName: string): TSockAddress;
+{ (interface, rx_addr, tx_addr) with CAN_ISOTP }
+function CanIsoTpAddr(const IfName: string; RxId, TxId: LongWord):
+  TSockAddress;
+{ (interface, name, pgn, addr) with CAN_J1939 }
+function CanJ1939Addr(const IfName: string; const Name: QWord;
+  Pgn: LongWord; Addr: Byte): TSockAddress;
+{ (type, name, feat, mask) of AF_ALG }
+function AlgAddr(const AlgType, Name: string; Feat: Word = 0;
+  Mask: Word = 0): TSockAddress;
+{ (bdaddr, psm) with BTPROTO_L2CAP, (bdaddr, channel) with
+  BTPROTO_RFCOMM; in Python the same kind of value as (host, port) }
+function BluetoothAddr(const BdAddr: string; PsmOrChannel: Integer):
+  TSockAddress;
+{ bdaddr with BTPROTO_SCO }
+function ScoAddr(const BdAddr: string): TSockAddress;
+{ the device with BTPROTO_HCI }
+function HciAddr(Device: Word): TSockAddress;
+{ (vm_id, service_id) of AF_HYPERV }
+function HyperVAddr(const VmId, ServiceId: string): TSockAddress;
 function NoAddr: TSockAddress;
 function AddrRepr(const Addr: TSockAddress): string;
 function SameAddr(const A, B: TSockAddress): Boolean;
@@ -729,7 +1004,17 @@ function HasDualstackIPv6: Boolean;
 function CreateServer(const Addr: TSockAddress; Family: Integer = AF_INET;
   Backlog: Integer = BacklogDefault; ReusePort: Boolean = False;
   DualstackIPv6: Boolean = False): TPySocket;
+{ FPC addition: the C record (sockaddr) that bind() passes to the system
+  for an address of the socket's family and protocol, and the other way
+  round. Caller is the name in the messages. }
+function SockAddrBytes(Sock: TPySocket; const Addr: TSockAddress;
+  const Caller: string = 'bind'): RawByteString;
+function SockAddrFromBytes(Sock: TPySocket; const Bytes: RawByteString):
+  TSockAddress;
 {$IFDEF LINUX}
+{ FPC addition: the ancillary data that SendMsgAfAlg sends }
+function AfAlgControl(Op: Integer; const Iv: TByteArray;
+  AssocLen: Integer = AssocLenNone): TByteArray;
 function CmsgLen(Length: Int64): Int64;
 function CmsgSpace(Length: Int64): Int64;
 function SendFds(Sock: TPySocket; const Buffers: array of TByteArray;
@@ -745,7 +1030,7 @@ uses
   {$IFDEF LINUX}
   BaseUnix,
   {$ENDIF}
-  Math, Codecs, Encodings, StringX;
+  Math, Codecs, Encodings, StringX, ExceptionGroups;
 
 type
   { room for any address: sockaddr_storage }
@@ -758,6 +1043,28 @@ type
           In6Addr: array[0..15] of Byte; In6Scope: LongWord);
       3: (UnFamily: Word; UnPath: array[0..107] of AnsiChar);
       4: (Align_: array[0..15] of QWord);
+      { sockaddr_nl, and sockaddr_qrtr, which has the same form }
+      5: (NlFamily, NlPad: Word; NlPid, NlGroups: LongWord);
+      { sockaddr_vm }
+      6: (VmFamily, VmReserved: Word; VmPort, VmCid: LongWord);
+      { sockaddr_ll }
+      7: (LlFamily, LlProtocol: Word; LlIfIndex: LongInt; LlHaType: Word;
+          LlPktType, LlHaLen: Byte; LlAddr: array[0..115] of Byte);
+      { sockaddr_tipc }
+      8: (TpFamily: Word; TpAddrType: Byte; TpScope: ShortInt;
+          TpValues: array[0..2] of LongWord);
+      { sockaddr_can }
+      9: (CanFamily: Word; CanIfIndex: LongInt;
+          CanRxId, CanTxId: LongWord);
+      10: (JFamily: Word; JIfIndex: LongInt; JName: QWord;
+          JPgn: LongWord; JAddr: Byte);
+      { sockaddr_alg }
+      11: (AlgFamily: Word; AlgType: array[0..13] of AnsiChar;
+          AlgFeat, AlgMask: LongWord; AlgName: array[0..63] of AnsiChar);
+      { sockaddr_l2, sockaddr_rc, sockaddr_hci and sockaddr_sco }
+      12: (L2Family, L2Psm: Word; L2BdAddr: array[0..5] of Byte);
+      13: (RcFamily: Word; RcBdAddr: array[0..5] of Byte; RcChannel: Byte);
+      14: (HciFamily, HciDev, HciChannel: Word);
   end;
   PStorage = ^TStorage;
   {$IFDEF WINDOWS}
@@ -1330,6 +1637,32 @@ begin
   Result := Result + Quote;
 end;
 
+{$IFDEF LINUX}
+const
+  SIOCGIFNAME = $8910;
+  SIOCGIFINDEX = $8933;
+  IFNAMSIZ = 16;
+
+type
+  { struct ifreq }
+  TIfReq = record
+    Name: array[0..IFNAMSIZ - 1] of AnsiChar;
+    case Integer of
+      0: (Index: LongInt);
+      1: (Room: array[0..23] of Byte);
+  end;
+{$ENDIF}
+{$IFDEF WINDOWS}
+type
+  TBdAddr = array[0..5] of Byte;
+  PBdAddr = ^TBdAddr;
+{$ENDIF}
+
+function EPySockSystemError.PyName: string;
+begin
+  Result := 'SystemError';
+end;
+
 function NoAddr: TSockAddress;
 begin
   { no address at all, like None in Python }
@@ -1340,6 +1673,7 @@ begin
   Result.ScopeId := 0;
   Result.Path := '';
   Result.Family := AF_UNSPEC;
+  FillChar(Result.Nums, SizeOf(Result.Nums), 0);
 end;
 
 function InetAddr(const Host: string; Port: Integer): TSockAddress;
@@ -1374,6 +1708,8 @@ begin
 end;
 
 function AddrRepr(const Addr: TSockAddress): string;
+var
+  Name: QWord;
 begin
   case Addr.Shape of
     asInet: Result := '(' + PythonReprStr(Addr.Host) + ', ' +
@@ -1389,6 +1725,31 @@ begin
         Result := PythonReprStr(Addr.Path);
     asOther: Result := '(' + IntToStr(Addr.Family) + ', ' +
       BytesReprOf(Addr.Path) + ')';
+    asPair: Result := '(' + IntToStr(Addr.Nums[0]) + ', ' +
+      IntToStr(Addr.Nums[1]) + ')';
+    asPacket: Result := '(' + StringX.PythonReprStr(Addr.Host) + ', ' +
+      IntToStr(Addr.Nums[0]) + ', ' + IntToStr(Addr.Nums[1]) + ', ' +
+      IntToStr(Addr.Nums[2]) + ', ' + BytesReprOf(Addr.Path) + ')';
+    asTipc: Result := '(' + IntToStr(Addr.Nums[0]) + ', ' +
+      IntToStr(Addr.Nums[1]) + ', ' + IntToStr(Addr.Nums[2]) + ', ' +
+      IntToStr(Addr.Nums[3]) + ', ' + IntToStr(Addr.Nums[4]) + ')';
+    asCan: Result := '(' + StringX.PythonReprStr(Addr.Host) + ',)';
+    asCanIsoTp: Result := '(' + StringX.PythonReprStr(Addr.Host) + ', ' +
+      IntToStr(Addr.Nums[0]) + ', ' + IntToStr(Addr.Nums[1]) + ')';
+    asCanJ1939:
+      begin
+        { the name has 64 bits and no sign }
+        Move(Addr.Nums[0], Name, SizeOf(Name));
+        Result := '(' + StringX.PythonReprStr(Addr.Host) + ', ' +
+          IntToStr(Name) + ', ' + IntToStr(Addr.Nums[1]) + ', ' +
+          IntToStr(Addr.Nums[2]) + ')';
+      end;
+    asAlg: Result := '(' + StringX.PythonReprStr(Addr.Host) + ', ' +
+      StringX.PythonReprStr(Addr.Path) + ', ' + IntToStr(Addr.Nums[0]) +
+      ', ' + IntToStr(Addr.Nums[1]) + ')';
+    asHci: Result := IntToStr(Addr.Nums[0]);
+    asHyperV: Result := '(' + StringX.PythonReprStr(Addr.Host) + ', ' +
+      StringX.PythonReprStr(Addr.Path) + ')';
   else
     Result := 'None';
   end;
@@ -1408,7 +1769,8 @@ begin
   Result := (A.Shape = B.Shape) and (A.Host = B.Host) and
     (A.Port = B.Port) and (A.FlowInfo = B.FlowInfo) and
     (A.ScopeId = B.ScopeId) and (A.Path = B.Path) and
-    (A.Family = B.Family);
+    (A.Family = B.Family) and
+    CompareMem(@A.Nums, @B.Nums, SizeOf(A.Nums));
 end;
 
 function NtoS(X: Word): Word; inline;
@@ -1416,6 +1778,253 @@ begin
   { the network sends the high byte first }
   Result := BEtoN(X);
 end;
+
+function PairAddr(A, B: LongWord): TSockAddress;
+begin
+  Result := NoAddr;
+  Result.Shape := asPair;
+  Result.Nums[0] := A;
+  Result.Nums[1] := B;
+end;
+
+function NetlinkAddr(Pid, Groups: LongWord): TSockAddress;
+begin
+  Result := PairAddr(Pid, Groups);
+end;
+
+function VsockAddr(Cid, Port: LongWord): TSockAddress;
+begin
+  Result := PairAddr(Cid, Port);
+end;
+
+function QrtrAddr(Node, Port: LongWord): TSockAddress;
+begin
+  Result := PairAddr(Node, Port);
+end;
+
+function PacketAddr(const IfName: string; Proto: Integer;
+  PktType: Integer; HaType: Integer; const HwAddr: RawByteString):
+  TSockAddress;
+begin
+  Result := NoAddr;
+  Result.Shape := asPacket;
+  Result.Host := IfName;
+  Result.Nums[0] := Proto;
+  Result.Nums[1] := PktType;
+  Result.Nums[2] := HaType;
+  Result.Path := HwAddr;
+end;
+
+function TipcAddr(AddrType, V1, V2, V3: LongWord; Scope: LongWord):
+  TSockAddress;
+begin
+  Result := NoAddr;
+  Result.Shape := asTipc;
+  Result.Nums[0] := AddrType;
+  Result.Nums[1] := V1;
+  Result.Nums[2] := V2;
+  Result.Nums[3] := V3;
+  Result.Nums[4] := Scope;
+end;
+
+function CanAddr(const IfName: string): TSockAddress;
+begin
+  Result := NoAddr;
+  Result.Shape := asCan;
+  Result.Host := IfName;
+end;
+
+function CanIsoTpAddr(const IfName: string; RxId, TxId: LongWord):
+  TSockAddress;
+begin
+  Result := NoAddr;
+  Result.Shape := asCanIsoTp;
+  Result.Host := IfName;
+  Result.Nums[0] := RxId;
+  Result.Nums[1] := TxId;
+end;
+
+function CanJ1939Addr(const IfName: string; const Name: QWord;
+  Pgn: LongWord; Addr: Byte): TSockAddress;
+begin
+  Result := NoAddr;
+  Result.Shape := asCanJ1939;
+  Result.Host := IfName;
+  { all 64 bits of the name count; AddrRepr shows them without a sign }
+  Move(Name, Result.Nums[0], SizeOf(Name));
+  Result.Nums[1] := Pgn;
+  Result.Nums[2] := Addr;
+end;
+
+function AlgAddr(const AlgType, Name: string; Feat: Word; Mask: Word):
+  TSockAddress;
+begin
+  Result := NoAddr;
+  Result.Shape := asAlg;
+  Result.Host := AlgType;
+  Result.Path := Name;
+  Result.Nums[0] := Feat;
+  Result.Nums[1] := Mask;
+end;
+
+function BluetoothAddr(const BdAddr: string; PsmOrChannel: Integer):
+  TSockAddress;
+begin
+  Result := InetAddr(BdAddr, PsmOrChannel);
+end;
+
+function ScoAddr(const BdAddr: string): TSockAddress;
+begin
+  Result := UnixAddr(BdAddr);
+end;
+
+function HciAddr(Device: Word): TSockAddress;
+begin
+  Result := NoAddr;
+  Result.Shape := asHci;
+  Result.Nums[0] := Device;
+end;
+
+function HyperVAddr(const VmId, ServiceId: string): TSockAddress;
+begin
+  Result := NoAddr;
+  Result.Shape := asHyperV;
+  Result.Host := VmId;
+  Result.Path := ServiceId;
+end;
+
+{$IFDEF LINUX}
+{ the name of a network interface, or nothing when there is none }
+function InterfaceName(Fd, Index: Integer): string;
+var
+  R: TIfReq;
+begin
+  Result := '';
+  if Index = 0 then
+    Exit;
+  FillChar(R, SizeOf(R), 0);
+  R.Index := Index;
+  if c_ioctl(Fd, SIOCGIFNAME, @R) = 0 then
+    Result := string(AnsiString(PAnsiChar(@R.Name[0])));
+end;
+
+{ and its number }
+function InterfaceIndex(Fd: Integer; const Name: RawByteString): Integer;
+var
+  R: TIfReq;
+  N: Integer;
+begin
+  FillChar(R, SizeOf(R), 0);
+  { a longer name is cut, as strncpy does }
+  N := Min(Length(Name), High(R.Name));
+  if N > 0 then
+    Move(Name[1], R.Name[0], N);
+  if c_ioctl(Fd, SIOCGIFINDEX, @R) < 0 then
+    SetError;
+  Result := R.Index;
+end;
+{$ENDIF}
+
+{ makebdaddr }
+function MakeBdAddr(const B: array of Byte): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  { the last byte comes first }
+  for I := 5 downto 0 do
+  begin
+    Result := Result + IntToHex(B[I], 2);
+    if I > 0 then
+      Result := Result + ':';
+  end;
+end;
+
+{ setbdaddr: what sscanf reads with six times %X between colons }
+procedure SetBdAddr(const Name: RawByteString; out B: array of Byte);
+var
+  I, P: Integer;
+  Value: QWord;
+  Ok, Negative, Full: Boolean;
+
+  function At(Index: Integer): AnsiChar;
+  begin
+    { a C string ends with a zero byte }
+    if Index <= Length(Name) then
+      Result := Name[Index]
+    else
+      Result := #0;
+  end;
+
+  function Digit(C: AnsiChar): Integer;
+  begin
+    case C of
+      '0'..'9': Result := Ord(C) - Ord('0');
+      'A'..'F': Result := Ord(C) - Ord('A') + 10;
+      'a'..'f': Result := Ord(C) - Ord('a') + 10;
+    else
+      Result := -1;
+    end;
+  end;
+
+begin
+  FillChar(B, SizeOf(B), 0);
+  P := 1;
+  Ok := True;
+  for I := 5 downto 0 do
+  begin
+    { spaces, a sign and 0x may stand before the digits }
+    while At(P) in [' ', #9..#13] do
+      Inc(P);
+    Negative := At(P) = '-';
+    if At(P) in ['+', '-'] then
+      Inc(P);
+    if (At(P) = '0') and (At(P + 1) in ['x', 'X']) and
+      (Digit(At(P + 2)) >= 0) then
+      Inc(P, 2);
+    Ok := Ok and (Digit(At(P)) >= 0);
+    Value := 0;
+    Full := False;
+    while Digit(At(P)) >= 0 do
+    begin
+      Full := Full or (Value >= QWord(1) shl 60);
+      Value := ((Value and (QWord(High(QWord)) shr 4)) shl 4) or
+        QWord(Digit(At(P)));
+      Inc(P);
+    end;
+    { strtoul stops at the largest number, and only 32 bits are kept }
+    if Full then
+      Value := High(QWord)
+    else if Negative and (Value <> 0) then
+      Value := High(QWord) - Value + 1;
+    Value := Value and $FFFFFFFF;
+    Ok := Ok and (Value < 256);
+    if Ok then
+      B[I] := Byte(Value);
+    if I > 0 then
+    begin
+      Ok := Ok and (At(P) = ':');
+      Inc(P);
+    end;
+  end;
+  { nothing may follow }
+  if not Ok or (At(P) <> #0) then
+    raise EPyOSError.Create('bad bluetooth address');
+end;
+
+{$IFDEF WINDOWS}
+{ the text form of a GUID, and back }
+function GuidText(const G: TGuid): string;
+begin
+  { without the braces }
+  Result := LowerCase(Copy(GUIDToString(G), 2, 36));
+end;
+
+function TextToGuid(const S: string; out G: TGuid): Boolean;
+begin
+  Result := (Length(S) = 36) and TryStringToGUID('{' + S + '}', G);
+end;
+{$ENDIF}
 
 function AddrText(Family: Integer; Bytes: Pointer): string;
 var
@@ -1429,11 +2038,25 @@ begin
 end;
 
 { makesockaddr }
-function MakeSockAddr(const S: TStorage; Len: LongInt): TSockAddress;
+function MakeSockAddr(const S: TStorage; Len: LongInt; Fd: Integer;
+  Proto: Integer): TSockAddress;
 {$IFDEF LINUX}
 var
   N: LongInt;
+  Name: string;
+
+  function CharsOf(P: PAnsiChar; Size: Integer): RawByteString;
+  var
+    L: Integer;
+  begin
+    { strnlen }
+    L := 0;
+    while (L < Size) and (P[L] <> #0) do
+      Inc(L);
+    SetString(Result, P, L);
+  end;
 {$ENDIF}
+
 begin
   { the system gave no address }
   if Len = 0 then
@@ -1460,6 +2083,71 @@ begin
           SetString(Result.Path, PAnsiChar(@S.UnPath[0]), N);
         end;
       end;
+    AF_NETLINK, AF_QIPCRTR: Result := PairAddr(S.NlPid, S.NlGroups);
+    AF_VSOCK: Result := VsockAddr(S.VmCid, S.VmPort);
+    AF_BLUETOOTH:
+      case Proto of
+        BTPROTO_L2CAP: Result := BluetoothAddr(MakeBdAddr(S.L2BdAddr),
+          S.L2Psm);
+        BTPROTO_RFCOMM: Result := BluetoothAddr(MakeBdAddr(S.RcBdAddr),
+          S.RcChannel);
+        BTPROTO_HCI: Result := HciAddr(S.HciDev);
+        BTPROTO_SCO: Result := ScoAddr(MakeBdAddr(S.RcBdAddr));
+      else
+        raise EPyValueError.Create('Unknown Bluetooth protocol');
+      end;
+    AF_PACKET:
+      begin
+        Name := InterfaceName(Fd, S.LlIfIndex);
+        { no more than the record can hold }
+        N := Min(Integer(S.LlHaLen), SizeOf(S.LlAddr));
+        Result := PacketAddr(Name, NtoS(S.LlProtocol), S.LlPktType,
+          S.LlHaType);
+        SetString(Result.Path, PAnsiChar(@S.LlAddr[0]), N);
+      end;
+    AF_TIPC:
+      case S.TpAddrType of
+        TIPC_ADDR_NAMESEQ: Result := TipcAddr(S.TpAddrType, S.TpValues[0],
+          S.TpValues[1], S.TpValues[2], LongWord(LongInt(S.TpScope)));
+        { the instance counts for both ends of the range }
+        TIPC_ADDR_NAME: Result := TipcAddr(S.TpAddrType, S.TpValues[0],
+          S.TpValues[1], S.TpValues[1], LongWord(LongInt(S.TpScope)));
+        { struct tipc_portid has the reference first }
+        TIPC_ADDR_ID: Result := TipcAddr(S.TpAddrType, S.TpValues[1],
+          S.TpValues[0], 0, LongWord(LongInt(S.TpScope)));
+      else
+        raise EPyValueError.Create('Invalid address type');
+      end;
+    AF_CAN:
+      begin
+        Name := InterfaceName(Fd, S.CanIfIndex);
+        case Proto of
+          CAN_ISOTP: Result := CanIsoTpAddr(Name, S.CanRxId, S.CanTxId);
+          CAN_J1939: Result := CanJ1939Addr(Name, S.JName, S.JPgn,
+            S.JAddr);
+        else
+          Result := CanAddr(Name);
+        end;
+      end;
+    AF_ALG:
+      begin
+        Result := AlgAddr(CharsOf(@S.AlgType[0], SizeOf(S.AlgType)),
+          CharsOf(@S.AlgName[0], SizeOf(S.AlgName)));
+        { all 32 bits are shown, but only 16 can be given }
+        Result.Nums[0] := S.AlgFeat;
+        Result.Nums[1] := S.AlgMask;
+      end;
+    {$ENDIF}
+    {$IFDEF WINDOWS}
+    AF_BLUETOOTH:
+      if Proto = BTPROTO_RFCOMM then
+        { sockaddr_bth is packed: the address starts at byte 2 }
+        Result := BluetoothAddr(MakeBdAddr(PBdAddr(@S.Rest[0])^),
+          Integer(PLongWord(@S.Rest[24])^))
+      else
+        raise EPyValueError.Create('Unknown Bluetooth protocol');
+    AF_HYPERV: Result := HyperVAddr(GuidText(PGuid(@S.Rest[2])^),
+      GuidText(PGuid(@S.Rest[18])^));
     {$ENDIF}
   else
     Result := NoAddr;
@@ -1597,31 +2285,269 @@ begin
     raise EPyOSError.Create('unknown address family');
 end;
 
-{ getsockaddrarg }
-procedure GetSockAddrArg(Family: Integer; const Addr: TSockAddress;
-  out S: TStorage; out Len: LongInt; const Caller: string);
+type
+  { one element of the tuple that an address is in Python }
+  TAddrItem = record
+    Kind: (aiStr, aiBytes, aiInt);
+    Text: RawByteString;
+    Num: Int64;
+  end;
+  TAddrItems = array of TAddrItem;
+
+{ the tuple; False when the address is none }
+function AddrItems(const Addr: TSockAddress; out Items: TAddrItems):
+  Boolean;
+
+  procedure Add(const Kind: Integer; const Text: RawByteString;
+    const Num: Int64);
+  begin
+    SetLength(Items, Length(Items) + 1);
+    case Kind of
+      0: Items[High(Items)].Kind := aiStr;
+      1: Items[High(Items)].Kind := aiBytes;
+    else
+      Items[High(Items)].Kind := aiInt;
+    end;
+    Items[High(Items)].Text := Text;
+    Items[High(Items)].Num := Num;
+  end;
+
+  procedure Numbers(First, Last: Integer);
+  var
+    I: Integer;
+  begin
+    for I := First to Last do
+      Add(2, '', Addr.Nums[I]);
+  end;
+
+begin
+  Items := nil;
+  Result := not (Addr.Shape in [asNone, asUnix]);
+  case Addr.Shape of
+    asInet, asInet6:
+      begin
+        Add(0, Addr.Host, 0);
+        Add(2, '', Addr.Port);
+        if Addr.Shape = asInet6 then
+        begin
+          Add(2, '', Addr.FlowInfo);
+          Add(2, '', Addr.ScopeId);
+        end;
+      end;
+    asOther:
+      begin
+        Add(2, '', Addr.Family);
+        Add(1, Addr.Path, 0);
+      end;
+    asPair: Numbers(0, 1);
+    asPacket:
+      begin
+        Add(0, Addr.Host, 0);
+        Numbers(0, 2);
+        Add(1, Addr.Path, 0);
+      end;
+    asTipc: Numbers(0, 4);
+    asCan: Add(0, Addr.Host, 0);
+    asCanIsoTp, asCanJ1939:
+      begin
+        Add(0, Addr.Host, 0);
+        Numbers(0, Ord(Addr.Shape) - Ord(asCanIsoTp) + 1);
+      end;
+    asAlg:
+      begin
+        Add(0, Addr.Host, 0);
+        Add(0, Addr.Path, 0);
+        Numbers(0, 1);
+      end;
+    asHci: Numbers(0, 0);
+    asHyperV:
+      begin
+        Add(0, Addr.Host, 0);
+        Add(0, Addr.Path, 0);
+      end;
+  end;
+end;
+
+{ PyArg_ParseTuple. Format has a letter for each element: a for a host
+  name, f for a file name, s for text, y for bytes, i for a C int and I for
+  an unsigned number, of which only the low bits count; k is the same with
+  another message. Optional elements follow the bar. Message is the text
+  after the semicolon or, with a colon at its end, the name of the
+  function. }
+function ParseItems(const Addr: TSockAddress; const Format: string;
+  const Message: string): TAddrItems;
 const
-  TypeNames: array[TAddrShape] of string = ('NoneType', 'tuple', 'tuple',
-    'str', 'tuple');
+  KindNames: array[0..2] of string = ('str', 'bytes', 'int');
+var
+  I, Least, Most, N: Integer;
+  Letters, TypeName, Name, How: string;
+begin
+  if not AddrItems(Addr, Result) then
+    raise EPySockSystemError.Create(
+      'new style getargs format but argument is not a tuple');
+  Letters := StringReplace(Format, '|', '', []);
+  Most := Length(Letters);
+  Least := Most;
+  if Pos('|', Format) > 0 then
+    Least := Pos('|', Format) - 1;
+  if (Length(Result) < Least) or (Length(Result) > Most) then
+  begin
+    if (Message <> '') and (Message[Length(Message)] <> ':') then
+      raise EPyTypeError.Create(Message);
+    Name := 'function';
+    if Message <> '' then
+      Name := Copy(Message, 1, Length(Message) - 1) + '()';
+    { how many there should be }
+    N := Most;
+    How := 'exactly';
+    if (Least <> Most) and (Length(Result) < Least) then
+    begin
+      N := Least;
+      How := 'at least';
+    end
+    else if Least <> Most then
+      How := 'at most';
+    How := How + ' ' + IntToStr(N) + ' argument';
+    if N <> 1 then
+      How := How + 's';
+    raise EPyTypeError.CreateFmt('%s takes %s (%d given)', [Name, How,
+      Length(Result)]);
+  end;
+  for I := 0 to High(Result) do
+  begin
+    TypeName := KindNames[Ord(Result[I].Kind)];
+    case Letters[I + 1] of
+      'a':
+        begin
+          if Result[I].Kind = aiInt then
+            raise EPyTypeError.Create(
+              'str, bytes or bytearray expected, not int');
+          Result[I].Text := IdnaConvert(Result[I].Text);
+        end;
+      'f':
+        begin
+          if Result[I].Kind = aiInt then
+            raise EPyTypeError.Create('expected str, bytes or os.PathLike ' +
+              'object, not int');
+          if Pos(#0, Result[I].Text) > 0 then
+            raise EPyValueError.Create('embedded null byte');
+        end;
+      's':
+        begin
+          if Result[I].Kind <> aiStr then
+            raise EPyTypeError.Create(Message);
+          if Pos(#0, Result[I].Text) > 0 then
+            raise EPyValueError.Create('embedded null character');
+        end;
+      'y':
+        if Result[I].Kind <> aiBytes then
+          raise EPyTypeError.Create('a bytes-like object is required, not ''' +
+            TypeName + '''');
+      'k':
+        if Result[I].Kind <> aiInt then
+          raise EPyTypeError.CreateFmt('argument %d must be int, not %s',
+            [I + 1, TypeName]);
+    else
+      if Result[I].Kind <> aiInt then
+        raise EPyTypeError.Create('''' + TypeName +
+          ''' object cannot be interpreted as an integer');
+      if (Letters[I + 1] = 'i') and ((Result[I].Num < Low(LongInt)) or
+        (Result[I].Num > High(LongInt))) then
+        raise EPyOverflowError.Create('Python int too large');
+    end;
+  end;
+end;
+
+{ the low 32 bits of a number }
+function Low32(const Num: Int64): LongWord;
+begin
+  Result := LongWord(Num and $FFFFFFFF);
+end;
+
+{ getsockaddrarg }
+procedure GetSockAddrArg(Sock: TPySocket; const Addr: TSockAddress;
+  out S: TStorage; out Len: LongInt; const Caller: string);
 var
   TypeName: string;
-  Host: RawByteString;
+  Items: TAddrItems;
+  Flow: LongWord;
+  {$IFDEF LINUX}
+  I: Integer;
+  {$ENDIF}
+
+  procedure NeedTuple(const Family: string; const Where: string = '');
+  begin
+    if Addr.Shape in [asNone, asUnix] then
+      if Where <> '' then
+        raise EPyTypeError.Create(Where + ' ' + Family +
+          ' address must be tuple, not ' + TypeName)
+      else
+        raise EPyTypeError.Create(Caller + '(): ' + Family +
+          ' address must be tuple, not ' + TypeName);
+  end;
+
+  { with another message for a number that is too large }
+  function ParseChecked(const Format, Message, TooLarge: string):
+    TAddrItems;
+  begin
+    Result := nil;
+    try
+      Result := ParseItems(Addr, Format, Message);
+    except
+      on E: EPyOverflowError do
+        raise EPyOverflowError.Create(Caller + TooLarge);
+    end;
+  end;
+
+  { a Bluetooth address has one message for all errors }
+  function ParseBluetooth(const Format: string): TAddrItems;
+  begin
+    Result := nil;
+    try
+      Result := ParseItems(Addr, Format, 'x');
+    except
+      on E: EPyError do
+        raise EPyOSError.Create(Caller + '(): wrong format');
+    end;
+  end;
+
+  {$IFDEF LINUX}
+  { the interface of a CAN address }
+  procedure NeedInterface(const Name: RawByteString);
+  begin
+    if Length(Name) >= IFNAMSIZ then
+      raise EPyOSError.Create('AF_CAN interface name too long');
+    FillChar(S, SizeOf(S), 0);
+    S.CanFamily := AF_CAN;
+    { no name stands for all interfaces }
+    if Name <> '' then
+      S.CanIfIndex := InterfaceIndex(Sock.FFd, Name);
+    Len := 24;
+  end;
+  {$ENDIF}
 
   procedure NeedPort;
   begin
     { the port has 16 bits }
-    if (Addr.Port < 0) or (Addr.Port > $FFFF) then
+    if (Items[1].Num < 0) or (Items[1].Num > $FFFF) then
       raise EPyOverflowError.Create(Caller + '(): port must be 0-65535.');
   end;
 
 begin
   Len := 0;
   FillChar(S, SizeOf(S), 0);
-  TypeName := TypeNames[Addr.Shape];
   { only for the message }
-  if (Addr.Shape = asUnix) and (Copy(Addr.Path, 1, 1) = #0) then
-    TypeName := 'bytes';
-  case Family of
+  case Addr.Shape of
+    asNone: TypeName := 'NoneType';
+    asUnix:
+      if Copy(Addr.Path, 1, 1) = #0 then
+        TypeName := 'bytes'
+      else
+        TypeName := 'str';
+  else
+    TypeName := 'tuple';
+  end;
+  case Sock.FFamily of
     {$IFDEF LINUX}
     AF_UNIX:
       begin
@@ -1646,40 +2572,240 @@ begin
         if Addr.Path <> '' then
           Move(Addr.Path[1], S.UnPath[0], Length(Addr.Path));
       end;
+    AF_NETLINK:
+      begin
+        NeedTuple('AF_NETLINK');
+        Items := ParseItems(Addr, 'II',
+          'AF_NETLINK address must be a pair (pid, groups)');
+        S.NlFamily := AF_NETLINK;
+        S.NlPid := Low32(Items[0].Num);
+        S.NlGroups := Low32(Items[1].Num);
+        Len := 12;
+      end;
+    AF_QIPCRTR:
+      begin
+        NeedTuple('AF_QIPCRTR', 'getsockaddrarg:');
+        Items := ParseItems(Addr, 'II', 'getsockaddrarg:');
+        S.NlFamily := AF_QIPCRTR;
+        S.NlPid := Low32(Items[0].Num);
+        S.NlGroups := Low32(Items[1].Num);
+        Len := 12;
+      end;
+    AF_VSOCK:
+      begin
+        NeedTuple('AF_VSOCK', 'getsockaddrarg:');
+        Items := ParseItems(Addr, 'II', 'getsockaddrarg:');
+        S.VmFamily := AF_VSOCK;
+        S.VmCid := Low32(Items[0].Num);
+        S.VmPort := Low32(Items[1].Num);
+        Len := 16;
+      end;
+    AF_BLUETOOTH:
+      case Sock.FProto of
+        BTPROTO_L2CAP:
+          begin
+            Items := ParseBluetooth('sI');
+            S.L2Psm := Word(Items[1].Num and $FFFF);
+            SetBdAddr(Items[0].Text, S.L2BdAddr);
+            S.L2Family := AF_BLUETOOTH;
+            Len := 14;
+          end;
+        BTPROTO_RFCOMM:
+          begin
+            Items := ParseBluetooth('sI');
+            SetBdAddr(Items[0].Text, S.RcBdAddr);
+            S.RcFamily := AF_BLUETOOTH;
+            S.RcChannel := Byte(Items[1].Num and $FF);
+            Len := 10;
+          end;
+        BTPROTO_HCI:
+          begin
+            Items := ParseBluetooth('I');
+            S.HciFamily := AF_BLUETOOTH;
+            S.HciDev := Word(Items[0].Num and $FFFF);
+            Len := 6;
+          end;
+        BTPROTO_SCO:
+          begin
+            if Addr.Shape <> asUnix then
+              raise EPyOSError.Create(Caller + '(): wrong format');
+            SetBdAddr(Addr.Path, S.RcBdAddr);
+            S.RcFamily := AF_BLUETOOTH;
+            Len := 8;
+          end;
+      else
+        raise EPyOSError.Create(Caller + '(): unknown Bluetooth protocol');
+      end;
+    AF_PACKET:
+      begin
+        NeedTuple('AF_PACKET');
+        Items := ParseChecked('si|iiy', 'AF_PACKET address must be a ' +
+          'tuple of two to five elements',
+          '(): address argument out of range');
+        S.LlIfIndex := InterfaceIndex(Sock.FFd, Items[0].Text);
+        if (Length(Items) > 4) and (Length(Items[4].Text) > 8) then
+          raise EPyValueError.Create(
+            'Hardware address must be 8 bytes or less');
+        if (Items[1].Num < 0) or (Items[1].Num > $FFFF) then
+          raise EPyOverflowError.Create(Caller +
+            '(): proto must be 0-65535.');
+        S.LlFamily := AF_PACKET;
+        S.LlProtocol := NtoBE(Word(Items[1].Num));
+        if Length(Items) > 2 then
+          S.LlPktType := Byte(Items[2].Num and $FF);
+        if Length(Items) > 3 then
+          S.LlHaType := Word(Items[3].Num and $FFFF);
+        if (Length(Items) > 4) and (Items[4].Text <> '') then
+        begin
+          S.LlHaLen := Byte(Length(Items[4].Text));
+          Move(Items[4].Text[1], S.LlAddr[0], Length(Items[4].Text));
+        end;
+        Len := 20;
+      end;
+    AF_TIPC:
+      begin
+        NeedTuple('AF_TIPC');
+        Items := ParseItems(Addr, 'IIII|I', 'AF_TIPC address must be a ' +
+          'tuple (addr_type, v1, v2, v3[, scope])');
+        S.TpFamily := AF_TIPC;
+        S.TpAddrType := Byte(Items[0].Num and $FF);
+        S.TpScope := TIPC_CLUSTER_SCOPE;
+        if Length(Items) > 4 then
+          { the low 8 bits, as a number with a sign }
+          Byte(S.TpScope) := Byte(Items[4].Num and $FF);
+        case Low32(Items[0].Num) of
+          TIPC_ADDR_NAMESEQ:
+            for I := 0 to 2 do
+              S.TpValues[I] := Low32(Items[I + 1].Num);
+          TIPC_ADDR_NAME:
+            for I := 0 to 1 do
+              S.TpValues[I] := Low32(Items[I + 1].Num);
+          TIPC_ADDR_ID:
+            begin
+              { struct tipc_portid has the reference first }
+              S.TpValues[1] := Low32(Items[1].Num);
+              S.TpValues[0] := Low32(Items[2].Num);
+            end;
+        else
+          raise EPyTypeError.Create('Invalid address type');
+        end;
+        Len := 16;
+      end;
+    AF_CAN:
+      case Sock.FProto of
+        CAN_RAW, CAN_BCM:
+          begin
+            NeedTuple('AF_CAN');
+            Items := ParseItems(Addr, 'f',
+              'AF_CAN address must be a tuple (interface, )');
+            NeedInterface(Items[0].Text);
+          end;
+        CAN_ISOTP:
+          begin
+            Items := ParseItems(Addr, 'fkk', '');
+            NeedInterface(Items[0].Text);
+            S.CanRxId := Low32(Items[1].Num);
+            S.CanTxId := Low32(Items[2].Num);
+          end;
+        CAN_J1939:
+          begin
+            Items := ParseItems(Addr, 'fkII', '');
+            NeedInterface(Items[0].Text);
+            { all 64 bits }
+            Move(Items[1].Num, S.JName, SizeOf(S.JName));
+            S.JPgn := Low32(Items[2].Num);
+            S.JAddr := Byte(Items[3].Num and $FF);
+          end;
+      else
+        raise EPyOSError.Create(Caller + '(): unsupported CAN protocol');
+      end;
+    AF_ALG:
+      begin
+        NeedTuple('AF_ALG');
+        Items := ParseItems(Addr, 'ss|II',
+          'AF_ALG address must be a tuple (type, name[, feat[, mask]])');
+        { both end with a zero byte }
+        if Length(Items[0].Text) >= SizeOf(S.AlgType) then
+          raise EPyValueError.Create('AF_ALG type too long.');
+        if Length(Items[1].Text) >= SizeOf(S.AlgName) then
+          raise EPyValueError.Create('AF_ALG name too long.');
+        S.AlgFamily := AF_ALG;
+        if Items[0].Text <> '' then
+          Move(Items[0].Text[1], S.AlgType[0], Length(Items[0].Text));
+        if Items[1].Text <> '' then
+          Move(Items[1].Text[1], S.AlgName[0], Length(Items[1].Text));
+        if Length(Items) > 2 then
+          S.AlgFeat := LongWord(Items[2].Num and $FFFF);
+        if Length(Items) > 3 then
+          S.AlgMask := LongWord(Items[3].Num and $FFFF);
+        Len := 88;
+      end;
     {$ENDIF}
+    {$IFDEF WINDOWS}
+    AF_BLUETOOTH:
+      if Sock.FProto = BTPROTO_RFCOMM then
+      begin
+        Items := ParseBluetooth('sI');
+        { sockaddr_bth is packed: the address starts at byte 2 }
+        SetBdAddr(Items[0].Text, PBdAddr(@S.Rest[0])^);
+        S.Family := AF_BLUETOOTH;
+        PLongWord(@S.Rest[24])^ := LongWord(Items[1].Num and $FFFFFFFF);
+        Len := 30;
+      end
+      else
+        raise EPyOSError.Create(Caller + '(): unknown Bluetooth protocol');
+    AF_HYPERV:
+      begin
+        if Sock.FProto <> HV_PROTOCOL_RAW then
+          raise EPyOSError.Create(Caller +
+            '(): unsupported AF_HYPERV protocol: ' + IntToStr(Sock.FProto));
+        NeedTuple('AF_HYPERV');
+        Items := ParseItems(Addr, 'ss', 'AF_HYPERV address must be a str ' +
+          'tuple (vm_id, service_id)');
+        S.Family := AF_HYPERV;
+        if not TextToGuid(Items[0].Text, PGuid(@S.Rest[2])^) then
+          raise EPyValueError.Create(Caller +
+            '(): AF_HYPERV address vm_id is not a valid UUID string');
+        if not TextToGuid(Items[1].Text, PGuid(@S.Rest[18])^) then
+          raise EPyValueError.Create(Caller +
+            '(): AF_HYPERV address service_id is not a valid UUID string');
+        Len := 36;
+      end;
+    {$ENDIF}
+    { sockets of AF_RDS have the addresses of AF_INET }
+    {$IFDEF LINUX}AF_RDS,{$ENDIF}
     AF_INET:
       begin
-        { any tuple is accepted here, so that the next message fits }
-        if not (Addr.Shape in [asInet, asInet6, asOther]) then
-          raise EPyTypeError.Create(Caller +
-            '(): AF_INET address must be tuple, not ' + TypeName);
-        { the length of the tuple is wrong }
-        if Addr.Shape <> asInet then
-          raise EPyTypeError.Create(
-            'AF_INET address must be a pair (host, port)');
-        Host := IdnaConvert(Addr.Host);
-        SetIpAddr(Host, S, 16, AF_INET);
+        NeedTuple('AF_INET');
+        Items := ParseChecked('ai',
+          'AF_INET address must be a pair (host, port)',
+          '(): port must be 0-65535.');
+        SetIpAddr(Items[0].Text, S, 16, AF_INET);
         NeedPort;
         S.InFamily := AF_INET;
-        S.InPort := NtoBE(Word(Addr.Port));
+        S.InPort := NtoBE(Word(Items[1].Num));
         Len := 16;
       end;
     AF_INET6:
       begin
-        if not (Addr.Shape in [asInet, asInet6, asOther]) then
-          raise EPyTypeError.Create(Caller +
-            '(): AF_INET6 address must be tuple, not ' + TypeName);
-        Host := IdnaConvert(Addr.Host);
-        SetIpAddr(Host, S, 28, AF_INET6);
+        NeedTuple('AF_INET6');
+        Items := ParseChecked('ai|II', 'AF_INET6 address must be a tuple ' +
+          '(host, port[, flowinfo[, scopeid]])',
+          '(): port must be 0-65535.');
+        SetIpAddr(Items[0].Text, S, 28, AF_INET6);
         NeedPort;
         { the flow number has 20 bits }
-        if Addr.FlowInfo > $FFFFF then
+        Flow := 0;
+        if Length(Items) > 2 then
+          Flow := Low32(Items[2].Num);
+        if Flow > $FFFFF then
           raise EPyOverflowError.Create(Caller +
             '(): flowinfo must be 0-1048575.');
         S.In6Family := AF_INET6;
-        S.In6Port := NtoBE(Word(Addr.Port));
-        S.In6Flow := NtoBE(Addr.FlowInfo);
-        S.In6Scope := Addr.ScopeId;
+        S.In6Port := NtoBE(Word(Items[1].Num));
+        S.In6Flow := NtoBE(Flow);
+        if Length(Items) > 3 then
+          S.In6Scope := Low32(Items[3].Num);
         Len := 28;
       end;
   else
@@ -1688,12 +2814,34 @@ begin
 end;
 
 { getsockaddrlen }
-function SockAddrLen(Family: Integer): LongInt;
+function SockAddrLen(Sock: TPySocket): LongInt;
 begin
-  case Family of
+  case Sock.FFamily of
     {$IFDEF LINUX}
     { the size of the record for each family }
     AF_UNIX: Result := 110;
+    AF_NETLINK, AF_QIPCRTR: Result := 12;
+    AF_VSOCK, AF_TIPC, AF_RDS: Result := 16;
+    AF_BLUETOOTH:
+      case Sock.FProto of
+        BTPROTO_L2CAP: Result := 14;
+        BTPROTO_RFCOMM: Result := 10;
+        BTPROTO_HCI: Result := 6;
+        BTPROTO_SCO: Result := 8;
+      else
+        raise EPyOSError.Create('getsockaddrlen: unknown BT protocol');
+      end;
+    AF_PACKET: Result := 20;
+    AF_CAN: Result := 24;
+    AF_ALG: Result := 88;
+    {$ENDIF}
+    {$IFDEF WINDOWS}
+    AF_BLUETOOTH:
+      if Sock.FProto = BTPROTO_RFCOMM then
+        Result := 30
+      else
+        raise EPyOSError.Create('getsockaddrlen: unknown BT protocol');
+    AF_HYPERV: Result := 36;
     {$ENDIF}
     AF_INET: Result := 16;
     AF_INET6: Result := 28;
@@ -1757,7 +2905,10 @@ end;
 {$ELSE}
 begin
   { the new socket is closed in programs that this one starts }
-  ResultValue := c_accept4(Fd, Addr, @AddrLen, SOCK_CLOEXEC);
+  if AddrLen = 0 then
+    ResultValue := c_accept4(Fd, nil, nil, SOCK_CLOEXEC)
+  else
+    ResultValue := c_accept4(Fd, Addr, @AddrLen, SOCK_CLOEXEC);
   Result := ResultValue >= 0;
 end;
 {$ENDIF}
@@ -2265,7 +3416,30 @@ end;
 procedure TPySocket.NeedKnownFamily;
 begin
   { raises an error for a family that is not known }
-  SockAddrLen(FFamily);
+  SockAddrLen(Self);
+end;
+
+function SockAddrBytes(Sock: TPySocket; const Addr: TSockAddress;
+  const Caller: string): RawByteString;
+var
+  S: TStorage;
+  Len: LongInt;
+begin
+  GetSockAddrArg(Sock, Addr, S, Len, Caller);
+  SetString(Result, PAnsiChar(@S), Len);
+end;
+
+function SockAddrFromBytes(Sock: TPySocket; const Bytes: RawByteString):
+  TSockAddress;
+var
+  S: TStorage;
+  Len: LongInt;
+begin
+  FillChar(S, SizeOf(S), 0);
+  Len := Min(Length(Bytes), SizeOf(S));
+  if Len > 0 then
+    Move(Bytes[1], S, Len);
+  Result := MakeSockAddr(S, Len, Sock.FFd, Sock.FProto);
 end;
 
 function TPySocket.AcceptFd(out Addr: TSockAddress): Integer;
@@ -2276,7 +3450,12 @@ begin
   FillChar(S, SizeOf(S), 0);
   Call := TAcceptCall.Create;
   try
-    Call.AddrLen := SockAddrLen(FFamily);
+    Call.AddrLen := SockAddrLen(Self);
+    {$IFDEF LINUX}
+    { the system would refuse to give the address }
+    if FFamily = AF_ALG then
+      Call.AddrLen := 0;
+    {$ENDIF}
     Call.Addr := @S;
     { wait for a client }
     CallEx(False, Call, False, FTimeout);
@@ -2284,7 +3463,7 @@ begin
     {$IFDEF WINDOWS}
     NoInherit(Result);
     {$ENDIF}
-    Addr := MakeSockAddr(S, Call.AddrLen);
+    Addr := MakeSockAddr(S, Call.AddrLen, FFd, FProto);
   finally
     Call.Free;
   end;
@@ -2320,7 +3499,7 @@ var
   S: TStorage;
   Len: LongInt;
 begin
-  GetSockAddrArg(FFamily, Addr, S, Len, 'bind');
+  GetSockAddrArg(Self, Addr, S, Len, 'bind');
   AuditAddr('socket.bind', Self, Addr);
   if c_bind(TCSock(PtrInt(FFd)), @S, Len) < 0 then
     SetError;
@@ -2338,7 +3517,7 @@ var
   Wait: Boolean;
   Call: TConnectCall;
 begin
-  GetSockAddrArg(FFamily, Addr, S, Len, Callers[Raising]);
+  GetSockAddrArg(Self, Addr, S, Len, Callers[Raising]);
   AuditAddr('socket.connect', Self, Addr);
   { often done at once }
   if c_connect(TCSock(PtrInt(FFd)), @S, Len) = 0 then
@@ -2521,11 +3700,11 @@ var
   S: TStorage;
   Len: LongInt;
 begin
-  Len := SockAddrLen(FFamily);
+  Len := SockAddrLen(Self);
   FillChar(S, SizeOf(S), 0);
   if c_getsockname(TCSock(PtrInt(FFd)), @S, @Len) < 0 then
     SetError;
-  Result := MakeSockAddr(S, Len);
+  Result := MakeSockAddr(S, Len, FFd, FProto);
 end;
 
 function TPySocket.GetPeerName: TSockAddress;
@@ -2533,11 +3712,11 @@ var
   S: TStorage;
   Len: LongInt;
 begin
-  Len := SockAddrLen(FFamily);
+  Len := SockAddrLen(Self);
   FillChar(S, SizeOf(S), 0);
   if c_getpeername(TCSock(PtrInt(FFd)), @S, @Len) < 0 then
     SetError;
-  Result := MakeSockAddr(S, Len);
+  Result := MakeSockAddr(S, Len, FFd, FProto);
 end;
 
 function TPySocket.GetSockOpt(Level, OptName: Integer): Integer;
@@ -2702,13 +3881,13 @@ var
 begin
   Call := TRecvFromCall.Create;
   try
-    Call.AddrLen := SockAddrLen(FFamily);
+    Call.AddrLen := SockAddrLen(Self);
     Call.Addr := @S;
     Call.Buf := Buf;
     Call.Count := Count;
     Call.Flags := Flags;
     CallEx(False, Call, False, FTimeout);
-    Addr := MakeSockAddr(S, Call.AddrLen);
+    Addr := MakeSockAddr(S, Call.AddrLen, FFd, FProto);
     Result := Call.ResultValue;
   finally
     Call.Free;
@@ -2855,7 +4034,7 @@ var
   Len: LongInt;
 begin
   { the address in the form of the system }
-  GetSockAddrArg(FFamily, Addr, S, Len, 'sendto');
+  GetSockAddrArg(Self, Addr, S, Len, 'sendto');
   AuditAddr('socket.sendto', Self, Addr);
   Call := TSendToCall.Create;
   try
@@ -2936,7 +4115,7 @@ begin
   FillChar(Msg, SizeOf(Msg), 0);
   if Addr.Shape <> asNone then
   begin
-    GetSockAddrArg(FFamily, Addr, S, Len, 'sendmsg');
+    GetSockAddrArg(Self, Addr, S, Len, 'sendmsg');
     Msg.Name := @S;
     Msg.NameLen := Len;
   end;
@@ -2999,6 +4178,85 @@ begin
   Result := SendMsg(Buffers, [], 0, NoAddr);
 end;
 
+function AfAlgControl(Op: Integer; const Iv: TByteArray;
+  AssocLen: Integer): TByteArray;
+var
+  P: PByte;
+
+  procedure Put(Kind: Integer; Len, Space: Int64);
+  begin
+    PCmsgHdr(P)^.Len := Len;
+    PCmsgHdr(P)^.Level := SOL_ALG;
+    PCmsgHdr(P)^.Kind := Kind;
+    Inc(P, Space);
+  end;
+
+begin
+  if Op < 0 then
+    raise EPyTypeError.Create('Invalid or missing argument ''op''');
+  if (AssocLen < 0) and (AssocLen <> AssocLenNone) then
+    raise EPyTypeError.Create('assoclen must be positive');
+  Result := nil;
+  SetLength(Result, 3 * CmsgSpace(4) + CmsgSpace(4 + Length(Iv)));
+  FillChar(Result[0], Length(Result), 0);
+  P := @Result[0];
+  { to encrypt or to decrypt }
+  PLongWord(P + CMSG_HDR)^ := LongWord(Op);
+  Put(ALG_SET_OP, CmsgLen(4), CmsgSpace(4));
+  if Length(Iv) > 0 then
+  begin
+    { the length of the vector, then its bytes }
+    PLongWord(P + CMSG_HDR)^ := LongWord(Length(Iv));
+    Move(Iv[0], (P + CMSG_HDR + 4)^, Length(Iv));
+    { CPython gives the length with the padding }
+    Put(ALG_SET_IV, CmsgSpace(4 + Length(Iv)), CmsgSpace(4 + Length(Iv)));
+  end;
+  if AssocLen >= 0 then
+  begin
+    PLongWord(P + CMSG_HDR)^ := LongWord(AssocLen);
+    Put(ALG_SET_AEAD_ASSOCLEN, CmsgLen(4), CmsgSpace(4));
+  end;
+  SetLength(Result, P - PByte(@Result[0]));
+end;
+
+function TPySocket.SendMsgAfAlg(const Buffers: array of TByteArray;
+  Op: Integer; const Iv: TByteArray; AssocLen: Integer; Flags: Integer):
+  SizeInt;
+var
+  Msg: TMsgHdr;
+  Iov: array of TIoVec;
+  Control: TByteArray;
+  I: Integer;
+  Call: TMsgCall;
+begin
+  if FFamily <> AF_ALG then
+    raise EPyOSError.Create('algset is only supported for AF_ALG');
+  Control := AfAlgControl(Op, Iv, AssocLen);
+  FillChar(Msg, SizeOf(Msg), 0);
+  Msg.Control := @Control[0];
+  Msg.ControlLen := Length(Control);
+  Iov := nil;
+  SetLength(Iov, Length(Buffers));
+  for I := 0 to High(Buffers) do
+  begin
+    Iov[I].Base := DataPtr(Buffers[I]);
+    Iov[I].Len := Length(Buffers[I]);
+  end;
+  Msg.IovLen := Length(Iov);
+  if Length(Iov) > 0 then
+    Msg.Iov := @Iov[0];
+  Call := TMsgCall.Create;
+  try
+    Call.Msg := @Msg;
+    Call.Flags := Flags;
+    Call.Sending := True;
+    CallEx(True, Call, False, FTimeout);
+    Result := Call.ResultValue;
+  finally
+    Call.Free;
+  end;
+end;
+
 { sock_recvmsg_guts }
 function TPySocket.DoRecvMsg(Iov: Pointer; IovCount: Integer;
   AncSize: SizeInt; Flags: Integer; out Anc: TControlMessages;
@@ -3012,7 +4270,7 @@ var
   Hdr: PCmsgHdr;
   Call: TMsgCall;
 begin
-  Room := SockAddrLen(FFamily);
+  Room := SockAddrLen(Self);
   FillChar(S, SizeOf(S), 0);
   FillChar(Msg, SizeOf(Msg), 0);
   if (AncSize < 0) or (AncSize > SOCKLEN_T_LIMIT) then
@@ -3063,7 +4321,7 @@ begin
   { an address of another kind may be shorter }
   if LongInt(Msg.NameLen) < Room then
     Room := Msg.NameLen;
-  Addr := MakeSockAddr(S, Room);
+  Addr := MakeSockAddr(S, Room, FFd, FProto);
 end;
 
 function TPySocket.RecvMsg(BufSize, AncBufSize: SizeInt; Flags: Integer;
@@ -4035,7 +5293,7 @@ begin
       FillChar(S, SizeOf(S), 0);
       { a copy, as the list is freed below }
       Move(P^.Addr^, S, P^.AddrLen);
-      Result[N].Addr := MakeSockAddr(S, P^.AddrLen);
+      Result[N].Addr := MakeSockAddr(S, P^.AddrLen, -1, P^.Protocol);
       P := P^.Next;
     end;
   finally
@@ -4470,16 +5728,23 @@ function CreateConnectionFrom(const Host: string; Port: Integer;
   TPySocket;
 var
   List: TAddrInfoArray;
-  I, N: Integer;
+  I: Integer;
   S: TPySocket;
-  Last: Exception;
-  All: string;
+  All: array of Exception;
+
+  procedure Forget;
+  var
+    K: Integer;
+  begin
+    for K := 0 to High(All) do
+      All[K].Free;
+    All := nil;
+  end;
+
 begin
   { a name can have several addresses }
   List := GetAddrInfo(Host, Port, 0, SOCK_STREAM);
-  Last := nil;
-  All := '';
-  N := 0;
+  All := nil;
   { take the first one that answers }
   for I := 0 to High(List) do
   begin
@@ -4492,40 +5757,33 @@ begin
         S.Bind(Source);
       S.Connect(List[I].Addr);
       { the errors before it do not matter any more }
-      Last.Free;
+      Forget;
       Exit(S);
     except
       on E: EPyOSError do
       begin
         S.Free;
-        Last.Free;
-        { keep the error for the end }
-        Last := Exception(AcquireExceptionObject);
-        Inc(N);
-        All := All + #10 + EPyError(Last).PyName + ': ' + Last.Message;
+        { only the last error is raised at the end }
+        if not AllErrors then
+          Forget;
+        SetLength(All, Length(All) + 1);
+        All[High(All)] := Exception(AcquireExceptionObject);
       end;
       { another kind of error ends the search }
       on E: Exception do
       begin
         S.Free;
-        Last.Free;
+        Forget;
         raise;
       end;
     end;
   end;
-  if Last = nil then
+  if Length(All) = 0 then
     raise EPyOSError.Create('getaddrinfo returns an empty list');
-  { all errors in one message }
+  { all errors together; the group owns them }
   if AllErrors then
-  begin
-    Last.Free;
-    if N = 1 then
-      raise EPyOSError.Create(
-        'create_connection failed (1 sub-exception)' + All);
-    raise EPyOSError.Create('create_connection failed (' + IntToStr(N) +
-      ' sub-exceptions)' + All);
-  end;
-  raise Last;
+    raise EExceptionGroup.CreateOf('create_connection failed', All);
+  raise All[0];
 end;
 
 function HasDualstackIPv6: Boolean;
