@@ -77,7 +77,9 @@ uses
   InvokeX, JsonSchemaX, LisaLook, MarkdownX, PlotX, Postgres, PostgresTables,
   RedisX, RequestsX, SoupSelect, SoupX, TerminalX, TorchX, WebServerX, YamlX,
   DateUtilX, DateUtilTz, DateParser, RRule, ICalTz, PsUtil, PsTypes,
-  PsLinux, PsWindows;
+  PsLinux, PsWindows, PdfBasics, PdfColors, PdfObjects, PdfFonts,
+  PdfPictures, PdfPageSizes, PdfCanvas, PdfStyles, PdfLayout, PdfParagraphs,
+  PdfTables, PdfContents;
 
 var
   PassCount: Integer = 0;

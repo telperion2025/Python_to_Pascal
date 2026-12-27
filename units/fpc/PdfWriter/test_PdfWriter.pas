@@ -7,9 +7,10 @@ program test_PdfWriter;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, PyTypes, PyErrors, PyStr, TestKit, PdfBasics,
+  SysUtils, Classes, PyTypes, PyErrors, PyStr, Json, TestKit, PdfBasics,
   PdfColors, PdfObjects, PdfFonts, PdfPictures, PdfPageSizes, PdfCanvas,
-  PdfStyles, PdfLayout, PdfParagraphs, PdfTables;
+  PdfStyles, PdfLayout, PdfParagraphs, PdfTables,
+  PdfContents;
 
 {$I pdfwriter_goldens.inc}
 {$I pdflayout_goldens.inc}
@@ -488,11 +489,24 @@ end;
 { ---- whole documents ---- }
 
 type
+  { a paragraph for the table of contents }
+  THeading = class(TParagraph)
+  public
+    Level: Integer;
+    Title, Key: string;
+  end;
+
+  TTestDoc = class(TSimpleDoc)
+  protected
+    procedure AfterFlowable(F: TFlowable); override;
+  end;
+
   { builds the documents of src/reportlab_layout_goldens.py }
   TStoryReader = class
   private
     FLines: TStringArray;
     FAt: Integer;
+    FMulti: Boolean;
     procedure OnPage(C: TPdfCanvas; Doc: TDocTemplate);
     procedure Dot(C: TPdfCanvas; const Kind, Name, ALabel: string;
       X, Y: Double);
@@ -506,6 +520,23 @@ type
     constructor Create(const Spec: string);
     function Build: string;
   end;
+
+procedure TTestDoc.AfterFlowable(F: TFlowable);
+var
+  H: THeading;
+begin
+  if not (F is THeading) then
+    Exit;
+  H := THeading(F);
+  if H.Key <> '' then
+    Canvas.BookmarkPage(H.Key);
+  Notify('TOCEntry', H.Level, H.Title, Page, H.Key);
+end;
+
+function PageWithP(Page: Integer): string;
+begin
+  Result := 'p. ' + IntToStr(Page);
+end;
 
 constructor TStoryReader.Create(const Spec: string);
 begin
@@ -896,9 +927,33 @@ var
   I: Integer;
   M: TOverflowMode;
   Inside: TFlowables;
+  H: THeading;
+  C: TTableOfContents;
+  P: TStringArray;
 begin
   Result := nil;
   case F[0] of
+    'h':
+      begin
+        H := THeading.Create(F[2], PStyle(F[3]));
+        H.Level := StrToInt(F[1]);
+        H.Title := F[2];
+        H.Key := F[4];
+        Result := H;
+      end;
+    'toc':
+      begin
+        C := TTableOfContents.Create;
+        C.DotsMinLevel := StrToInt(F[1]);
+        if F[2] <> '' then
+          C.PageFormat := @PageWithP;
+        P := PyStr.Split(F[3], '/');
+        SetLength(C.LevelStyles, Length(P));
+        for I := 0 to High(P) do
+          C.LevelStyles[I] := PStyle(P[I]);
+        FMulti := True;
+        Result := C;
+      end;
     'p': Result := TParagraph.Create(F[3], PStyle(F[1]), F[2]);
     'pre': Result := TPreformatted.Create(StringReplace(F[2], '~', #10,
       [rfReplaceAll]), PStyle(F[1]));
@@ -1006,7 +1061,7 @@ begin
       Doc := TDocTemplate.Create
     else
     begin
-      Simple := TSimpleDoc.Create;
+      Simple := TTestDoc.Create;
       Simple.OnFirstPage := @OnPage;
       Simple.OnLaterPages := @OnPage;
       Doc := Simple;
@@ -1021,7 +1076,10 @@ begin
     L := Block;
     for I := 0 to High(L) do
       Story.Add(L[I]);
-    Doc.Build(Story);
+    if FMulti then
+      Doc.MultiBuild(Story)
+    else
+      Doc.Build(Story);
     Result := Doc.Data;
   finally
     Story.Free;
@@ -1091,6 +1149,234 @@ begin
   end;
 end;
 
+var
+  Counters: TSequencer;
+  Sheet: TStyleSheet;
+
+function SampleColor(I: Integer): TPdfColor;
+begin
+  case I of
+    0: Result := PdfColors.Rgb(0.2, 0.4, 0.6);
+    1: Result := PdfColors.Rgb(1, 0, 0, 0.5);
+    2: Result := PdfColors.Rgb(0.3, 0.3, 0.3);
+    3: Result := PdfColors.Cmyk(0.1, 0.2, 0.3, 0.4);
+    4: Result := PdfColors.Cmyk(0, 1, 0, 0, 'Hot', 0.7);
+    5: Result := PdfColors.PCmyk(100, 65, 0, 30);
+    6: Result := PdfColors.PCmyk(10, 20, 30, 40, 50, 'S');
+    7: Result := PdfColors.CmykSep(0, 0.5, 1, 0, 'Gold', 0.5);
+  else
+    Result := PdfColors.PCmykSep(0, 50, 100, 0, 'Gold');
+  end;
+end;
+
+function RuleOf(const Name: string): TColorSpaceRule;
+begin
+  case Name of
+    'RGB': Result := csRgb;
+    'CMYK': Result := csCmyk;
+    'SEP': Result := csSep;
+    'SEP_BLACK': Result := csSepBlack;
+  else
+    Result := csSepCmyk;
+  end;
+end;
+
+{ one result as a text; the rows with several numbers give them with tabs
+  in between }
+function SmallResult(const F: TStringArray): string;
+var
+  C, D: TPdfColor;
+  Many: TPdfColorArray;
+  X, Y, Z, W: Double;
+  S: TParagraphStyle;
+  P: TPageSize;
+  I: Integer;
+
+  function Join4(const Texts: array of string): string;
+  var
+    K: Integer;
+  begin
+    Result := '';
+    for K := 0 to High(Texts) do
+    begin
+      if K > 0 then
+        Result := Result + #9;
+      Result := Result + Texts[K];
+    end;
+  end;
+
+  function N(V: Double): string;
+  begin
+    Result := Json.PythonFloatRepr(V);
+  end;
+
+begin
+  Result := '';
+  C := PdfColors.NoColor;
+  D := C;
+  case F[0] of
+    'repr', 'hexval', 'bw', 'alpha', 'whiter', 'blacker', 'mix', 'dist',
+    'same', 'cdist', 'fader', 'enforce':
+      C := SampleColor(StrToInt(F[1]));
+  end;
+  case F[0] of
+    'mix', 'dist', 'same', 'cdist': D := SampleColor(StrToInt(F[2]));
+  end;
+  case F[0] of
+    'color': Result := PdfColors.ColorRepr(PdfColors.ToColor(F[1]));
+    'hex': Result := PdfColors.ColorRepr(
+      PdfColors.HexColor(StrToInt64(F[1]), F[2] = '1'));
+    'repr': Result := PdfColors.ColorRepr(C);
+    'hexval': Result := PdfColors.HexVal(C) + #9 + PdfColors.HexValA(C);
+    'bw': Result := PdfColors.ColorRepr(PdfColors.BlackAndWhite(C));
+    'alpha': Result := PdfColors.ColorRepr(PdfColors.WithAlpha(C, 0.25));
+    'whiter': Result := PdfColors.ColorRepr(PdfColors.Whiter(C, 0.3));
+    'blacker': Result := PdfColors.ColorRepr(PdfColors.Blacker(C, 0.3));
+    'mix': Result := PdfColors.ColorRepr(
+      PdfColors.LinearlyInterpolated(C, D, 1, 5, 2));
+    'dist': Result := N(PdfColors.ColorDistance(C, D));
+    'cdist': Result := N(PdfColors.CmykDistance(C, D));
+    'same': Result := IntToStr(Ord(PdfColors.SameColor(C, D)));
+    'fader':
+      begin
+        Many := PdfColors.Fader(C, 4, F[2] = '1');
+        for I := 0 to High(Many) do
+        begin
+          if I > 0 then
+            Result := Result + '/';
+          Result := Result + PdfColors.ColorRepr(Many[I]);
+        end;
+      end;
+    'enforce': Result := PdfColors.ColorRepr(
+      PdfColors.Enforce(RuleOf(F[2]), C));
+    'rgb2cmyk':
+      begin
+        PdfColors.RgbToCmyk(Num(F[1]), Num(F[2]), Num(F[3]), X, Y, Z, W);
+        Result := Join4([N(X), N(Y), N(Z), N(W)]);
+      end;
+    'hsl2rgb':
+      begin
+        PdfColors.HslToRgb(Num(F[1]), Num(F[2]), Num(F[3]), X, Y, Z);
+        Result := Join4([N(X), N(Y), N(Z)]);
+      end;
+    'cmyk2rgb':
+      begin
+        PdfColors.CmykToRgb(Num(F[1]), Num(F[2]), Num(F[3]), Num(F[4]),
+          X, Y, Z);
+        Result := Join4([N(X), N(Y), N(Z)]);
+      end;
+    'describe': Result := PdfColors.Describe(
+      PdfColors.Rgb(Num(F[1]), Num(F[2]), Num(F[3])));
+    'size':
+      begin
+        P := PdfPageSizes.SizeByName(F[1]);
+        if F[2] = 'landscape' then
+          P := PdfPageSizes.Landscape(P)
+        else
+          P := PdfPageSizes.Portrait(P);
+        Result := N(P.Width) + #9 + N(P.Height);
+      end;
+    'length': Result := N(PdfPageSizes.ToLength(F[1]));
+    'number': Result := PdfStyles.FormatNumber(F[1], StrToInt(F[2]));
+    'sheet':
+      begin
+        S := Sheet[F[1]];
+        Result := Join4([S.Name, S.FontName, N(S.FontSize), N(S.Leading),
+          N(S.LeftIndent), N(S.FirstLineIndent),
+          IntToStr(Ord(S.Alignment = alCenter)),
+          N(S.SpaceBefore), N(S.SpaceAfter), N(S.BulletIndent),
+          N(S.BulletFontSize)]);
+      end;
+  end;
+end;
+
+{ the counters go on from row to row }
+function CounterResult(const Op, A: string): string;
+var
+  V: TStringArray;
+begin
+  Result := '';
+  V := PyStr.Split(A, ',');
+  case Op of
+    'n': Result := IntToStr(Counters.Next(A));
+    't': Result := IntToStr(Counters.This(A));
+    'N': Result := Counters.NextText(A);
+    'T': Result := Counters.ThisText(A);
+    'd': Counters.SetDefaultCounter(A);
+    'f': Counters.SetFormat(V[0], V[1]);
+    'c': Counters.Chain(V[0], V[1]);
+    'r':
+      if Length(V) > 1 then
+        Counters.Reset(V[0], StrToInt(V[1]))
+      else
+        Counters.Reset(A);
+    'F': Result := Counters.Format(A);
+  end;
+end;
+
+procedure CheckSmall(const F: TStringArray);
+var
+  Got, Want, What: string;
+  I, First: Integer;
+begin
+  case F[0] of
+    'color', 'repr', 'hexval', 'bw', 'alpha', 'whiter', 'blacker',
+    'length', 'sheet': First := 2;
+    'hex', 'mix', 'dist', 'cdist', 'same', 'fader', 'enforce', 'size',
+    'number': First := 3;
+    'rgb2cmyk', 'hsl2rgb', 'describe': First := 4;
+    'cmyk2rgb': First := 5;
+  else
+    Check(False, 'unknown row ' + F[0]);
+    Exit;
+  end;
+  What := '';
+  for I := 0 to First - 1 do
+    What := What + F[I] + ' ';
+  Want := '';
+  for I := First to High(F) do
+  begin
+    if I > First then
+      Want := Want + #9;
+    Want := Want + F[I];
+  end;
+  try
+    Got := SmallResult(F);
+  except
+    on E: Exception do
+    begin
+      { the kinds of the errors are not all the same }
+      Got := 'error';
+      if PyStr.StartsWith(Want, 'error: ') then
+        Want := 'error';
+    end;
+  end;
+  { an int or a float there }
+  Want := PyStr.Replace(Want, 'alpha=1.0)', 'alpha=1)');
+  CheckStr(Want, Got, What);
+end;
+
+procedure CheckNames(const Expected: string);
+var
+  L: TStringList;
+  Names: TStringArray;
+  I: Integer;
+begin
+  L := TStringList.Create;
+  try
+    L.CaseSensitive := True;
+    L.UseLocale := False;
+    Names := PdfColors.ColorNames;
+    for I := 0 to High(Names) do
+      L.Add(Names[I]);
+    L.Sort;
+    L.Delimiter := ' ';
+    CheckStr(Expected, L.DelimitedText, 'the names of the colours');
+  finally
+    L.Free;
+  end;
+end;
+
 procedure CheckRows;
 var
   I: Integer;
@@ -1109,8 +1395,11 @@ begin
           CheckNear(Num(F[1]), TextX, 'x of the text', 1E-9);
           CheckNear(Num(F[2]), TextY, 'y of the text', 1E-9);
         end;
+      'names': CheckNames(F[1]);
+      'seq': CheckStr(F[3], CounterResult(F[1], F[2]),
+        'counter ' + F[1] + ' ' + F[2]);
     else
-      Check(False, 'unknown row ' + F[0]);
+      CheckSmall(F);
     end;
   end;
 end;
@@ -1129,7 +1418,16 @@ begin
     Bytes(FONT_HEX_12)));
 end;
 
+{ The names of the pictures are in the files, so they cannot change; a
+  folder of its own lets several of these tests run at the same time. }
+var
+  Before, Folder: string;
+
 begin
+  Before := GetCurrentDir;
+  Folder := GetTempFileName(GetTempDir, 'pdfwriter');
+  DeleteFile(Folder);
+  Check(CreateDir(Folder) and SetCurrentDir(Folder), 'a folder');
   PdfObjects.ProducerName := 'ReportLab PDF Library - (opensource)';
   PdfObjects.HeaderRemark :=
     'ReportLab Generated PDF document (opensource)';
@@ -1137,7 +1435,13 @@ begin
     'ReportLab generated PDF document -- digest (opensource)';
   RegisterFonts;
   CheckFiles;
+  Counters := TSequencer.Create;
+  Sheet := TStyleSheet.CreateSample;
   CheckRows;
+  Sheet.Free;
+  Counters.Free;
   CheckStories;
+  SetCurrentDir(Before);
+  Check(RemoveDir(Folder), 'the folder is empty again');
   TestFinish;
 end.

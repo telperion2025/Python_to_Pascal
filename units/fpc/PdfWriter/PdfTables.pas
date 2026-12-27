@@ -42,10 +42,9 @@ unit PdfTables;
   - When a row is cut in which several joined cells end, they are taken
     from the left to the right, where reportlab goes through a set.
 
-  Not here: the pieces of a table for readers of the blind (tagged PDF),
-  the empty table actions other than the error, repeatCols (reportlab does
-  nothing with it), shaping and direction, positions of gradients (they are
-  not used by reportlab either). }
+  Not here: tagged PDF, which screen readers use, the empty table
+  actions other than the error, repeatCols and the positions of gradients
+  (reportlab does nothing with them), shaping and direction. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}

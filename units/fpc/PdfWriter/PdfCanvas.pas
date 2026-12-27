@@ -19,8 +19,12 @@ unit PdfCanvas;
   of an inch. The units of PdfWriter:
 
     PdfCanvas      the pages
-    PdfLayout      paragraphs, tables and lists that fill pages by
-                   themselves
+    PdfLayout      documents that fill their pages by themselves, with
+                   pictures and lists
+    PdfParagraphs  texts with marks in them, broken into lines
+    PdfTables      tables
+    PdfContents    a table of contents
+    PdfStyles      the looks of paragraphs, and counters
     PdfColors      colours
     PdfFonts       fonts and the widths of texts
     PdfPictures    JPEG and PNG pictures
@@ -2089,7 +2093,15 @@ end;
 
 procedure TPdfCanvas.SetNamedCallback(const Name: string;
   Proc: TNamedCallback);
+var
+  I: Integer;
 begin
+  for I := 0 to High(FCallbacks) do
+    if FCallbacks[I].Name = Name then
+    begin
+      FCallbacks[I].Proc := Proc;
+      Exit;
+    end;
   SetLength(FCallbacks, Length(FCallbacks) + 1);
   FCallbacks[High(FCallbacks)].Name := Name;
   FCallbacks[High(FCallbacks)].Proc := Proc;

@@ -12,7 +12,7 @@ const
     '0000001449444154789c63646064628601161e1e1eec1c000bf500a60b38bd2100' +
     '00000049454e44ae426082';
 
-  STORIES: array[0..333] of TGoldStory = (
+  STORIES: array[0..353] of TGoldStory = (
     (Name: 'empty'; Spec:
     'doc|300|300|72,72,72,72|0';
     Sum: 'f60f002ee7b17ea416031c6b52278ae0'),
@@ -11456,4 +11456,1659 @@ const
     ' 0~  line 1~    line 2~      line 3~        line 4~          line ' +
     '5~            line 6'#10'}'#10'c|3|1|an'#10'c|3|2|x'#10'c|4|0|20.2' +
     #10'c|4|1|a dog.~&lt;tag&gt;'#10'c|4|2|2.2'#10'}';
-    Sum: 'a694af7aabb72c087aec502676b4aa56'));
+    Sum: 'a694af7aabb72c087aec502676b4aa56'),
+    (Name: 'toc0'; Spec:
+    'doc|300|250|30,30,20,20|0'#10'toc|0|1|fontSize=12;leading=14;space' +
+    'Before=4/fontSize=9;leading=11;leftIndent=12'#10'pb|'#10'h|0|is in' +
+    '|fontSize=14;leading=17;keepWithNext=1|'#10'p|fontSize=10;leading=' +
+    '12.0;backColor=blue;endDots= .||<i>brown fox</i> over a over table' +
+    ' it Quick lines<a href="pdf:other.pdf" color="red">dog.</a> <b>hy'#194 +
+    #173'phen'#194#173'ation internationalisation</b> <strong><em>table' +
+    ' it lazy in is over</em></strong> <b>letters Quick document paper ' +
+    'an</b> ';
+    Sum: '83adfaeaeb143a962624ce7d0533f35b'),
+    (Name: 'toc1'; Spec:
+    'doc|300|250|30,30,20,20|0'#10'toc|-1||fontSize=10;leading=12'#10'p' +
+    'b|'#10'h|1|na'#195#175've Quick &amp; caf'#195#169' Typography let' +
+    'ters||'#10'p|fontSize=10;leading=12.0||a &amp; reportlab fox and&a' +
+    'lpha;&nbsp;&#65;&#x42;&nosuch;'#10'h|0|lazy|fontSize=14;leading=17' +
+    ';keepWithNext=1|k1'#10'p|fontSize=12;leading=14.399999999999999||Q' +
+    'uick it internationalisation brown hy'#194#173'phen'#194#173'ation' +
+    ' un'#194#173'be'#194#173'liev'#194#173'able page lazy document int' +
+    'ernationalisation reportlab un'#194#173'be'#194#173'liev'#194#173'a' +
+    'ble paper paper and over &amp; Typography internationalisation it'#10 +
+    'h|3|is||'#10'p|fontSize=10;leading=12.0||<super>and Typography bro' +
+    'wn</super> '#10'h|1|the reportlab||k3'#10'p|fontSize=10;leading=12' +
+    '.0;alignment=center;textColor=red;allowWidows=0||an an hy'#194#173 +
+    'phen'#194#173'ation'#10'h|1|paragraph||k4'#10'p|fontSize=15;leadin' +
+    'g=18.0||<link href="#here" underline="1" ucolor="rgb(10,200,30)"><' +
+    'span backColor="green">&lt;tag&gt;</span> is</link> <u><nobr>in le' +
+    'tters letters &amp; caf'#195#169' justification,</nobr> it</u>of T' +
+    'ypography over a reportlab justification, brown brown an words '#226 +
+    #130#172'5<img src="pygold.png" width="10%" height="50%"/> page and' +
+    ' hy'#194#173'phen'#194#173'ation '#10'h|1|letters||k5'#10'p|fontSi' +
+    'ze=12;leading=14.399999999999999;alignment=right||Quick &amp; word' +
+    's<img src="pygold.png"/>paper lazy of words and and<link href="#he' +
+    're" underline="1" ucolor="green">reportlab</link> no'#194#160'brea' +
+    'k na'#195#175've is fox words lazy '#226#130#172'5table a letters ' +
+    'of brown document the hy'#194#173'phen'#194#173'ation in<img src="' +
+    'pygold.png"/> '#10'h|0|caf'#195#169'|fontSize=14;leading=17;keepWi' +
+    'thNext=1|k6'#10'p|fontSize=8;leading=9.6;fontName=Helvetica||split' +
+    'ting no'#194#160'break and of '#226#130#172'5 is and &amp; a lette' +
+    'rs of &lt;tag&gt; table in 3.14 to of na'#195#175've '#226#130#172 +
+    '5 to'#10'h|3|&lt;tag&gt; fox||k7'#10'p|fontSize=12;leading=14.3999' +
+    '99999999999||is splitting paper a'#10'h|3|document is splitting ta' +
+    'ble '#226#130#172'5 it||'#10'p|fontSize=8;leading=9.6;leftIndent=2' +
+    '5;spaceBefore=12||&amp; un'#194#173'be'#194#173'liev'#194#173'able' +
+    ' justification,'#10'h|1|of|fontSize=14;leading=17;keepWithNext=1|k' +
+    '9'#10'p|fontSize=10;leading=12.0||<u color="rgb(10,200,30)" width=' +
+    '"0.1*F" offset="-0.2*f" kind="double" gap="1">dog. it '#226#130#172 +
+    '5</u> '#10'h|1|&lt;tag&gt;||k10'#10'p|fontSize=8;leading=9.6;autoL' +
+    'eading=min||a in over jumps table is Quick a paper hy'#194#173'phe' +
+    'n'#194#173'ation un'#194#173'be'#194#173'liev'#194#173'able Typogr' +
+    'aphy a paper over hy'#194#173'phen'#194#173'ation document dog. un' +
+    #194#173'be'#194#173'liev'#194#173'able document'#10'h|3|brown is||' +
+    #10'p|fontSize=10;leading=12.0;borderColor=red;borderWidth=1;border' +
+    'Radius=3||words the &amp; '#226#130#172'5 table a document dog. un' +
+    #194#173'be'#194#173'liev'#194#173'able na'#195#175've fox caf'#195 +
+    #169' table Quick table browndog. jumpslines Quick the dog. lazy'#10 +
+    'h|2|lazy|fontSize=14;leading=17;keepWithNext=1|k12'#10'p|fontSize=' +
+    '10;leading=12.0;alignment=justify;autoLeading=off||paper caf'#195#169 +
+    ' justification, na'#195#175've Quick un'#194#173'be'#194#173'liev'#194 +
+    #173'able table pagepaper '#226#130#172'5 paragraph no'#194#160'bre' +
+    'ak &lt;tag&gt; brown na'#195#175've document page caf'#195#169' '#226 +
+    #130#172'5 3.14 splitting hy'#194#173'phen'#194#173'ation an letter' +
+    's is na'#195#175've '#10'h|1|Quick un'#194#173'be'#194#173'liev'#194 +
+    #173'able||k13'#10'p|fontSize=12;leading=14.399999999999999||<bulle' +
+    't color="red" indent="3">a<b>b</b></bullet>document dog. reportlab' +
+    ' of'#10'h|3|is|fontSize=14;leading=17;keepWithNext=1|'#10'p|fontSi' +
+    'ze=15;leading=18.0;rightIndent=15;spaceBefore=5;textColor=navy;jus' +
+    'tifyBreaks=1||to of &amp; the jumps an lines jumps '#10'h|1|and fo' +
+    'x over a over in|fontSize=14;leading=17;keepWithNext=1|'#10'p|font' +
+    'Size=15;leading=18.0||words no'#194#160'break 3.14 it the '#226#130 +
+    #172'5 lazy '#226#130#172'5 reportlab na'#195#175've jumps paragrap' +
+    'h words xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' +
+    'xx the the internationalisation reportlab an to internationalisati' +
+    'on'#10'h|2|table letters brown justification, of na'#195#175've|fo' +
+    'ntSize=14;leading=17;keepWithNext=1|k16'#10'p|fontSize=10;leading=' +
+    '12.0;alignment=justify;underlineOffset=-1||document table an no'#194 +
+    #160'break table<span backColor="navy">lazy internationalisation it' +
+    ' and table jumps page document</span> fox hy'#194#173'phen'#194#173 +
+    'ation page over table internationalisation paragraph '#10'h|2|and ' +
+    'Quick|fontSize=14;leading=17;keepWithNext=1|k17'#10'p|fontSize=10;' +
+    'leading=12.0;fontName=Helvetica-Bold||<nobr>&amp; page caf'#195#169 +
+    '</nobr> Quick letters reportlab lazy brown to justification, Quick' +
+    ' <nobr>splitting words to is &lt;tag&gt; &amp; brown a</nobr> to u' +
+    'n'#194#173'be'#194#173'liev'#194#173'able document 3.14<unichar co' +
+    'de="0x20ac"/> '#10'h|0|Quick|fontSize=14;leading=17;keepWithNext=1' +
+    '|'#10'p|fontSize=10;leading=12.0||table brown fox of hy'#194#173'p' +
+    'hen'#194#173'ation<img src="pygold.png"/> '#10'h|1|caf'#195#169' '#226 +
+    #130#172'5||k19'#10'p|fontSize=8;leading=9.6;autoLeading=max||<bull' +
+    'et color="red" indent="3">a<b>b</b></bullet>splitting splitting Qu' +
+    'ick'#10'h|2|the|fontSize=14;leading=17;keepWithNext=1|'#10'p|fontS' +
+    'ize=10;leading=12.0;alignment=right;spaceBefore=12||dog. un'#194#173 +
+    'be'#194#173'liev'#194#173'able table and Quick a in '#10'h|2|dog.|' +
+    '|k21'#10'p|fontSize=12;leading=14.399999999999999;strikeWidth=1;st' +
+    'rikeOffset=2;strikeGap=2;bulletIndent=4;bulletAnchor=middle;leftIn' +
+    'dent=20|-|page justification, reportlab lazy brown an Quick caf'#195 +
+    #169' Quick table lazy it it dog. na'#195#175've internationalisati' +
+    'on Typography splitting reportlab na'#195#175've'#10'h|0|Quick||k2' +
+    '2'#10'p|fontSize=8;leading=9.6||&amp; splitting <a href="pdf:other' +
+    '.pdf" color="red"><strong><em>letters</em></strong> un'#194#173'be' +
+    #194#173'liev'#194#173'able</a> <nobr>a and na'#195#175've &lt;tag&' +
+    'gt; no'#194#160'break in</nobr> paragraph a reportlab un'#194#173'b' +
+    'e'#194#173'liev'#194#173'able the<br/>table document caf'#195#169' ' +
+    'table splitting un'#194#173'be'#194#173'liev'#194#173'able over<im' +
+    'g src="pygold.png" width="10%" height="50%"/> '#10'h|0|internation' +
+    'alisation Typography|fontSize=14;leading=17;keepWithNext=1|'#10'p|' +
+    'fontSize=12;leading=14.399999999999999;underlineOffset=-1||na'#195 +
+    #175've brown Typography a internationalisation page the<onDraw nam' +
+    'e="dot" label="ab"/> the Quick justification, page and lazy it <li' +
+    'nk href="#here" underline="1" ucolor="rgb(10,200,30)">'#226#130#172 +
+    '5 no'#194#160'break in</link> <font color="blue" size="14">paper d' +
+    'ocument caf'#195#169'</font> '#10'h|3|an it document paragraph tab' +
+    'le and|fontSize=14;leading=17;keepWithNext=1|'#10'p|fontSize=10;le' +
+    'ading=12.0;fontName=Times-Roman;allowWidows=0||<para align="right"' +
+    ' fg="blue" size="9" lindent="+5">WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW' +
+    ' to the splitting</para>'#10'h|1|it|fontSize=14;leading=17;keepWit' +
+    'hNext=1|'#10'p|fontSize=10;leading=12.0||paragraph reportlab fox';
+    Sum: 'f56848f6edd052483165ee173b938301'),
+    (Name: 'toc2'; Spec:
+    'doc|300|250|30,30,20,20|0'#10'toc|-1||fontSize=15;leading=18.0'#10 +
+    'pb|'#10'h|2|of|fontSize=14;leading=17;keepWithNext=1|'#10'p|fontSi' +
+    'ze=12;leading=14.399999999999999;autoLeading=min;textColor=rgb(10,' +
+    '200,30);backColor=green||un'#194#173'be'#194#173'liev'#194#173'abl' +
+    'e jumps document and and of to dog.page<unichar code="0x20ac"/> th' +
+    'e brown &amp; the a Quick paper paragraph it to Typography &amp; p' +
+    'aper &lt;tag&gt; in '#10'h|3|Quick it|fontSize=14;leading=17;keepW' +
+    'ithNext=1|k1'#10'p|fontSize=8;leading=9.6||na'#195#175've caf'#195 +
+    #169' reportlab'#10'h|2|&lt;tag&gt; the||'#10'p|fontSize=15;leading' +
+    '=18.0||xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' +
+    'x justification, fox reportlab'#10'h|0|&amp; letters|fontSize=14;l' +
+    'eading=17;keepWithNext=1|k3'#10'p|fontSize=15;leading=18.0||&lt;ta' +
+    'g&gt; is Quick page';
+    Sum: 'ea898ae184414b49c8acccb9f22d4541'),
+    (Name: 'toc3'; Spec:
+    'doc|300|250|30,30,20,20|0'#10'toc|0|1|fontSize=10;leading=12'#10'p' +
+    'b|'#10'h|2|page|fontSize=14;leading=17;keepWithNext=1|k0'#10'p|fon' +
+    'tSize=15;leading=18.0;bulletIndent=4;bulletAnchor=numeric;leftInde' +
+    'nt=20|12.5|is &lt;tag&gt; document page<a name="here"/> na'#195#175 +
+    've of hy'#194#173'phen'#194#173'ation it is of a<a name="here"/><a' +
+    ' href="#here" color="green">lazy hy'#194#173'phen'#194#173'ation i' +
+    's</a><b>hy'#194#173'phen'#194#173'ation &amp; Quick it &amp;</b> t' +
+    'he fox it Typography caf'#195#169' no'#194#160'break fox '#10'h|3|' +
+    'no'#194#160'break|fontSize=14;leading=17;keepWithNext=1|k1'#10'p|f' +
+    'ontSize=8;leading=9.6||an un'#194#173'be'#194#173'liev'#194#173'ab' +
+    'le Quick caf'#195#169' table un'#194#173'be'#194#173'liev'#194#173 +
+    'able in '#10'h|1|Quick page||'#10'p|fontSize=15;leading=18.0||jump' +
+    's reportlab words jumps table it dog. &amp; Typography of over WWW' +
+    'WWWWWWWWWWWWWWWWWWWWWWWWWWWWWW splitting Typography paragraph page' +
+    ' table Quick letters paragraph and'#10'h|1|caf'#195#169' fox words' +
+    ' caf'#195#169' fox justification,||'#10'p|fontSize=12;leading=14.3' +
+    '99999999999999;spaceBefore=12||<span backColor="blue">paragraph in' +
+    'ternationalisation over and &lt;tag&gt; an in</span><b>Quick</b> r' +
+    'eportlab reportlab reportlab caf'#195#169' dog. no'#194#160'break ' +
+    'to<i>'#226#130#172'5 3.14 the table dog. to</i> '#10'h|2|splitting' +
+    ' Typography|fontSize=14;leading=17;keepWithNext=1|'#10'p|fontSize=' +
+    '12;leading=14.399999999999999;alignment=center;spaceAfter=9||<nobr' +
+    '>'#226#130#172'5 internationalisation internationalisation paragra' +
+    'ph fox '#226#130#172'5 3.14</nobr> '#10'h|0|page un'#194#173'be'#194 +
+    #173'liev'#194#173'able||k5'#10'p|fontSize=10;leading=12.0||<bullet' +
+    ' color="red" indent="3">a<b>b</b></bullet>is reportlab internation' +
+    'alisation'#10'h|0|to reportlab splitting document un'#194#173'be'#194 +
+    #173'liev'#194#173'able hy'#194#173'phen'#194#173'ation|fontSize=14' +
+    ';leading=17;keepWithNext=1|k6'#10'p|fontSize=15;leading=18.0;bulle' +
+    'tIndent=4;bulletAnchor=end;leftIndent=20|12.5|and fox in words wor' +
+    'ds Quick table splitting Quick Typography and fox lines caf'#195#169 +
+    ' paragraph no'#194#160'break words over lazy lazy'#10'h|3|paper do' +
+    'g.|fontSize=14;leading=17;keepWithNext=1|'#10'p|fontSize=10;leadin' +
+    'g=12.0;alignment=justify||no'#194#160'break to dog. xxxxxxxxxxxxxx' +
+    'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'#10'h|1|jumps||k8'#10 +
+    'p|fontSize=15;leading=18.0||and &lt;tag&gt; 3.14 to it page &lt;ta' +
+    'g&gt; '#10'h|1|of of|fontSize=14;leading=17;keepWithNext=1|k9'#10'p' +
+    '|fontSize=10;leading=12.0||<para align="right" fg="blue" size="9" ' +
+    'lindent="+5">caf'#195#169'<b><i>letters is caf'#195#169' an words ' +
+    'words na'#195#175've</i> fox</b></para>'#10'h|1|paper &lt;tag&gt;|' +
+    '|k10'#10'p|fontSize=12;leading=14.399999999999999;alignment=justif' +
+    'y;fontName=Times-Roman;bulletIndent=0;bulletAnchor=numeric;leftInd' +
+    'ent=20|-|the <font color="rgb(10,200,30)" size="7">justification, ' +
+    'fox lazy no'#194#160'break Typography na'#195#175've un'#194#173'b' +
+    'e'#194#173'liev'#194#173'able letters</font> lazy un'#194#173'be'#194 +
+    #173'liev'#194#173'able is an 3.14 no'#194#160'break '#226#130#172'5' +
+    ' caf'#195#169' Quick un'#194#173'be'#194#173'liev'#194#173'able hy' +
+    #194#173'phen'#194#173'ation Typography &amp; hy'#194#173'phen'#194 +
+    #173'ation '#10'h|1|jumps document &amp; &lt;tag&gt; an 3.14|fontSi' +
+    'ze=14;leading=17;keepWithNext=1|'#10'p|fontSize=10;leading=12.0;al' +
+    'ignment=left;backColor=red;underlineOffset=-0.3*L;bulletIndent=0;b' +
+    'ulletAnchor=start;leftIndent=20|'#226#128#162'|fox and '#226#130#172 +
+    '5 lines na'#195#175've brown &lt;tag&gt; to brown a a paper justif' +
+    'ication, 3.14 an reportlab na'#195#175've lazy table no'#194#160'b' +
+    'reak'#10'h|3|words letters|fontSize=14;leading=17;keepWithNext=1|k' +
+    '12'#10'p|fontSize=10;leading=12.0||hy'#194#173'phen'#194#173'ation' +
+    ' Quick 3.14'#10'h|0|reportlab||k13'#10'p|fontSize=8;leading=9.6||<' +
+    'u>jumps</u><strong><em>dog. internationalisation &amp; over docume' +
+    'nt dog.</em></strong> of jumps splitting &amp; &lt;tag&gt; na'#195 +
+    #175've un'#194#173'be'#194#173'liev'#194#173'able<seq/>paper lazy ' +
+    'justification, '#226#130#172'5 lines reportlab is &lt;tag&gt; jump' +
+    's<seq id="x"/> '#10'h|0|Quick fox reportlab 3.14 splitting in|font' +
+    'Size=14;leading=17;keepWithNext=1|k14'#10'p|fontSize=15;leading=18' +
+    '.0||page splitting brown'#10'h|0|brown no'#194#160'break|fontSize=' +
+    '14;leading=17;keepWithNext=1|'#10'p|fontSize=10;leading=12.0;autoL' +
+    'eading=min;spaceShrinkage=0.1||page lazy xxxxxxxxxxxxxxxxxxxxxxxxx' +
+    'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx of'#10'h|3|and|fontSize=14;lea' +
+    'ding=17;keepWithNext=1|'#10'p|fontSize=8;leading=9.6||the the word' +
+    's Typography '#226#130#172'5 dog. of fox<i>of lines lines internat' +
+    'ionalisation fox un'#194#173'be'#194#173'liev'#194#173'able paragr' +
+    'aph paragraph</i>splitting jumps a dog. paragraph<unichar name="gr' +
+    'eek small letter alpha"/>'#10'h|1|lazy page|fontSize=14;leading=17' +
+    ';keepWithNext=1|'#10'p|fontSize=10;leading=12.0;spaceAfter=6||no'#194 +
+    #160'break un'#194#173'be'#194#173'liev'#194#173'able over table no' +
+    #194#160'break &lt;tag&gt; letters un'#194#173'be'#194#173'liev'#194 +
+    #173'able'#10'h|1|justification, of is na'#195#175've page of|fontS' +
+    'ize=14;leading=17;keepWithNext=1|'#10'p|fontSize=10;leading=12.0;l' +
+    'eftIndent=25||<para align="right" fg="blue" size="9" lindent="+5">' +
+    'abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdef' +
+    'ghijabcdefghijabcdefghij page an &amp;</para>'#10'h|0|of paper no'#194 +
+    #160'break '#226#130#172'5 is and|fontSize=14;leading=17;keepWithNe' +
+    'xt=1|k19'#10'p|fontSize=8;leading=9.6;alignment=justify;bulletInde' +
+    'nt=4;bulletAnchor=start;leftIndent=20|'#226#128#162'|na'#195#175'v' +
+    'e to letters Typography hy'#194#173'phen'#194#173'ation of Typogra' +
+    'phy lazy page &amp; reportlab splitting xxxxxxxxxxxxxxxxxxxxxxxxxx' +
+    'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx na'#195#175've na'#195#175've s' +
+    'plitting 3.14 reportlab '#226#130#172'5 splitting to'#10'h|2|&amp;' +
+    '|fontSize=14;leading=17;keepWithNext=1|k20'#10'p|fontSize=12;leadi' +
+    'ng=14.399999999999999;bulletIndent=4;bulletAnchor=numeric;leftInde' +
+    'nt=20|12.5|dog. 3.14 letters page page &amp; lines na'#195#175've ' +
+    'document document it letters paragraph over caf'#195#169' lines &a' +
+    'mp; reportlab Typography reportlab'#10'h|2|jumps||'#10'p|fontSize=' +
+    '15;leading=18.0;allowWidows=0;bulletIndent=4;bulletAnchor=middle;l' +
+    'eftIndent=20|12.5|hy'#194#173'phen'#194#173'ation is paper caf'#195 +
+    #169' caf'#195#169' brown brown of it un'#194#173'be'#194#173'liev'#194 +
+    #173'able reportlab and the lines table letters lines over it lines' +
+    #10'h|2|an|fontSize=14;leading=17;keepWithNext=1|'#10'p|fontSize=12' +
+    ';leading=14.399999999999999;leftIndent=10;underlineWidth=2;bulletI' +
+    'ndent=4;bulletAnchor=middle;leftIndent=20|12.5|3.14 xxxxxxxxxxxxxx' +
+    'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx fox over';
+    Sum: '422d3295892358e71fecda5728fbd86e'),
+    (Name: 'toc4'; Spec:
+    'doc|300|250|30,30,20,20|0'#10'toc|0|1|fontSize=10;leading=12.0;fir' +
+    'stLineIndent=12'#10'pb|'#10'h|3|the table||k0'#10'p|fontSize=15;le' +
+    'ading=18.0;alignment=center;bulletIndent=4;bulletAnchor=end;leftIn' +
+    'dent=20|-|to internationalisation Quick abcdefghijabcdefghijabcdef' +
+    'ghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij f' +
+    'ox words page paper lines hy'#194#173'phen'#194#173'ation paper pa' +
+    'per caf'#195#169' the '#226#130#172'5 paper in paragraph paragraph' +
+    ' lines reportlab'#10'h|1|justification,||'#10'p|fontSize=10;leadin' +
+    'g=12.0;bulletIndent=0;bulletAnchor=start;leftIndent=20|-|&amp; fox' +
+    ' is fox the justification, and paragraph a lines hy'#194#173'phen'#194 +
+    #173'ation paper letters document hy'#194#173'phen'#194#173'ation l' +
+    'etters lines a an splitting xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' +
+    'xxxxxxxxxxxxxxxxxxxxxx'#10'h|3|justification, over paragraph fox &' +
+    'amp; table||'#10'p|fontSize=10;leading=12.0;spaceAfter=9;bulletInd' +
+    'ent=4;bulletAnchor=start;leftIndent=20|-|<link href="#here" underl' +
+    'ine="1" ucolor="blue"><link href="#here" underline="1" ucolor="blu' +
+    'e">Typography an lines no'#194#160'break document is lazy</link> &' +
+    'lt;tag&gt;</link><sub rise="3" size="70%">na'#195#175've a jumps</' +
+    'sub> reportlab paper splitting the na'#195#175've '#226#130#172'5 ' +
+    'jumps table a '#226#130#172'5 letters fox lazy over letters'#10'h|' +
+    '0|reportlab|fontSize=14;leading=17;keepWithNext=1|'#10'p|fontSize=' +
+    '8;leading=9.6||reportlab Quick document caf'#195#169' justificatio' +
+    'n,<onDraw name="dot" label="ab"/> hy'#194#173'phen'#194#173'ation ' +
+    '&lt;tag&gt; letters<font face="Courier"><super>na'#195#175've jump' +
+    's words</super> paper</font>jumps jumps jumps over Quick an Typogr' +
+    'aphy &amp; paragraph to '#10'h|0|jumps jumps lazy fox splitting in' +
+    '|fontSize=14;leading=17;keepWithNext=1|'#10'p|fontSize=8;leading=9' +
+    '.6;strikeWidth=1;strikeOffset=2;strikeGap=2||in a paper';
+    Sum: 'dd6b23b8c43912ae33d557a4590524fd'),
+    (Name: 'toc5'; Spec:
+    'doc|300|250|30,30,20,20|0'#10'toc|-1|1|fontSize=10;leading=12'#10'h' +
+    '|3|dog.|fontSize=14;leading=17;keepWithNext=1|'#10'p|fontSize=12;l' +
+    'eading=14.399999999999999;leftIndent=25;allowOrphans=1||3.14 page ' +
+    'jumps splitting in justification, splitting '#10'h|0|to Typography' +
+    '||'#10'p|fontSize=10;leading=12.0;fontName=Times-Roman||<para alig' +
+    'n="right" fg="blue" size="9" lindent="+5">the '#226#130#172'5 tabl' +
+    'e jumps brown jumps page internationalisation letters splitting ju' +
+    'stification, reportlab hy'#194#173'phen'#194#173'ation of fox lett' +
+    'ers Typography in fox over</para>'#10'h|2|is dog. caf'#195#169' no' +
+    #194#160'break &amp; it|fontSize=14;leading=17;keepWithNext=1|k2'#10 +
+    'p|fontSize=10;leading=12.0||<a href="https://example.com/a" color=' +
+    '"red"><super>&amp;</super> internationalisation</a> paragraph tabl' +
+    'e hy'#194#173'phen'#194#173'ation is an and na'#195#175've &lt;tag' +
+    '&gt;'#10'h|2|of||'#10'p|fontSize=8;leading=9.6||<i><a href="pdf:ot' +
+    'her.pdf" color="#336699">fox Quick</a> fox</i> reportlab dog. lazy' +
+    ' an table <b>un'#194#173'be'#194#173'liev'#194#173'able Typography' +
+    ' a words jumps an</b> to na'#195#175've fox page caf'#195#169' and' +
+    ' and document 3.14 fox lines jumps a<img src="pygold.png"/> '#10'h' +
+    '|0|of|fontSize=14;leading=17;keepWithNext=1|k4'#10'p|fontSize=10;l' +
+    'eading=12.0;spaceAfter=6||<b>3.14 justification,</b> 3.14 lazy and' +
+    ' internationalisation un'#194#173'be'#194#173'liev'#194#173'able p' +
+    'age lines hy'#194#173'phen'#194#173'ation '#226#130#172'5 3.14<u c' +
+    'olor="rgb(10,200,30)" width="0.1*F" offset="-0.2*f" kind="double" ' +
+    'gap="1">reportlab an splitting brown reportlab</u> <span backColor' +
+    '="blue">Typography caf'#195#169' caf'#195#169' and over in a</span' +
+    '> '#10'h|1|'#226#130#172'5 reportlab it is un'#194#173'be'#194#173 +
+    'liev'#194#173'able over||k5'#10'p|fontSize=8;leading=9.6;alignment' +
+    '=justify||internationalisation &lt;tag&gt; paper <b>words is lette' +
+    'rs dog. is</b>an na'#195#175've lines justification, <strike>and h' +
+    'y'#194#173'phen'#194#173'ation Typography lazy dog. &lt;tag&gt; 3.' +
+    '14</strike> of over fox na'#195#175've paper lines '#10'h|3|the ov' +
+    'er '#226#130#172'5 letters table lines||'#10'p|fontSize=10;leading' +
+    '=12.0;firstLineIndent=12||<i>justification, Quick the paper words ' +
+    'page lazy</i> <span backColor="blue">3.14</span> fox paragraph &am' +
+    'p; paragraph jumps '#226#130#172'5to 3.14 a words un'#194#173'be'#194 +
+    #173'liev'#194#173'able brown Typography Typography words &amp;'#10 +
+    'h|3|lazy &lt;tag&gt; no'#194#160'break brown document is||'#10'p|f' +
+    'ontSize=12;leading=14.399999999999999;endDots= .||<i>of &amp; of s' +
+    'plitting and</i> '#10'h|2|brown and fox lazy un'#194#173'be'#194#173 +
+    'liev'#194#173'able is|fontSize=14;leading=17;keepWithNext=1|'#10'p' +
+    '|fontSize=12;leading=14.399999999999999;allowWidows=0;allowOrphans' +
+    '=1||paragraph splitting<seq id="x"/> letters and wordsdocument a o' +
+    'ver Typography the reportlab letters lazy<font color="green" size=' +
+    '"-2">document lazy fox</font> of brown page splitting dog. paragra' +
+    'ph<onDraw name="dot" label="ab"/> '#10'h|0|paragraph over|fontSize' +
+    '=14;leading=17;keepWithNext=1|k9'#10'p|fontSize=8;leading=9.6;alig' +
+    'nment=right;linkUnderline=1||the brown Quick an to of '#10'h|3|spl' +
+    'itting caf'#195#169'||'#10'p|fontSize=12;leading=14.39999999999999' +
+    '9||<bullet color="red" indent="3">a<b>b</b></bullet><strike>report' +
+    'lab no'#194#160'break</strike> a words words and it &lt;tag&gt; <f' +
+    'ont color="navy" size="7"><font color="green" size="+3">the</font>' +
+    ' of</font> <a href="pdf:other.pdf" color="green">it Typography and' +
+    ' caf'#195#169' to justification, &amp; page</a> <i>fox</i> fox caf' +
+    #195#169' &lt;tag&gt; document internationalisation<img src="pygold' +
+    '.png" width="10%" height="50%"/> '#10'h|2|it un'#194#173'be'#194#173 +
+    'liev'#194#173'able||k11'#10'p|fontSize=10;leading=12.0;textTransfo' +
+    'rm=uppercase||<font face="times">hy'#194#173'phen'#194#173'ation l' +
+    'ines brown</font> <sub rise="3" size="70%">caf'#195#169' paper is<' +
+    '/sub>splitting no'#194#160'break page un'#194#173'be'#194#173'liev' +
+    #194#173'able an <nobr>letters over lazy</nobr> page hy'#194#173'ph' +
+    'en'#194#173'ation paper to reportlab lazy letters is letters page<' +
+    'onDraw name="dot" label="ab"/> '#10'h|2|'#226#130#172'5 brown|font' +
+    'Size=14;leading=17;keepWithNext=1|k12'#10'p|fontSize=12;leading=14' +
+    '.399999999999999||<u>table Quick un'#194#173'be'#194#173'liev'#194 +
+    #173'able a</u> '#10'h|1|in lines justification, reportlab fox is||' +
+    'k13'#10'p|fontSize=8;leading=9.6;textTransform=lowercase||letters ' +
+    'jumps letters'#10'h|3|na'#195#175've jumps caf'#195#169' &amp; pap' +
+    'er no'#194#160'break||'#10'p|fontSize=8;leading=9.6||<bullet color' +
+    '="red" indent="3">a<b>b</b></bullet>justification, page document t' +
+    'o lazy justification,<seq id="x"/> '#10'h|0|caf'#195#169'|fontSize' +
+    '=14;leading=17;keepWithNext=1|k15'#10'p|fontSize=12;leading=14.399' +
+    '999999999999||<strike><nobr>over of '#226#130#172'5 &lt;tag&gt; ta' +
+    'ble it hy'#194#173'phen'#194#173'ation a</nobr> letters</strike> ';
+    Sum: 'bd560d4a04c3ea0f02aac840c73d0686'),
+    (Name: 'toc6'; Spec:
+    'doc|300|250|30,30,20,20|0'#10'toc|1|1|fontSize=10;leading=12.0;jus' +
+    'tifyBreaks=1'#10'pb|'#10'h|2|lazy||k0'#10'p|fontSize=10;leading=12' +
+    '.0||<bullet color="red" indent="3">a<b>b</b></bullet>international' +
+    'isation &lt;tag&gt; and '#10'h|0|3.14 Quick||'#10'p|fontSize=15;le' +
+    'ading=18.0;justifyBreaks=1||<span backColor="red">dog. reportlab</' +
+    'span> Quick the a un'#194#173'be'#194#173'liev'#194#173'able table' +
+    ' <b><a href="pdf:other.pdf" color="navy">dog. Typography</a> split' +
+    'ting</b> <super><font face="times">a &lt;tag&gt; un'#194#173'be'#194 +
+    #173'liev'#194#173'able 3.14 jumps</font> words</super> document no' +
+    #194#160'break Typography table dog. to na'#195#175've &amp; over j' +
+    'ustification, over '#10'h|3|internationalisation and|fontSize=14;l' +
+    'eading=17;keepWithNext=1|k2'#10'p|fontSize=15;leading=18.0;spaceAf' +
+    'ter=6||<u color="blue" width="0.1*F" offset="-0.2*f" kind="double"' +
+    ' gap="1">lines &amp; caf'#195#169' is splitting</u> '#10'h|3|lines' +
+    '|fontSize=14;leading=17;keepWithNext=1|'#10'p|fontSize=10;leading=' +
+    '12.0||the Quick hy'#194#173'phen'#194#173'ation an hy'#194#173'phe' +
+    'n'#194#173'ation na'#195#175've splitting brown brown lazy abcdefg' +
+    'hijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabc' +
+    'defghijabcdefghij justification, is splitting splitting in documen' +
+    't '#226#130#172'5 caf'#195#169' paragraph &lt;tag&gt;'#10'h|2|brow' +
+    'n|fontSize=14;leading=17;keepWithNext=1|'#10'p|fontSize=10;leading' +
+    '=12.0;spaceBefore=12;borderColor=red;borderWidth=1;borderRadius=3|' +
+    '|in justification, paragraph WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW'#10 +
+    'h|3|it 3.14 dog. &amp; over 3.14|fontSize=14;leading=17;keepWithNe' +
+    'xt=1|k5'#10'p|fontSize=10;leading=12.0||to reportlab WWWWWWWWWWWWW' +
+    'WWWWWWWWWWWWWWWWWWWW an'#10'h|1|paper words|fontSize=14;leading=17' +
+    ';keepWithNext=1|'#10'p|fontSize=8;leading=9.6||<font face="Helveti' +
+    'ca-Bold">an</font> <font color="red" size="+3">letters paper parag' +
+    'raph and a</font>'#10'h|2|3.14 brown|fontSize=14;leading=17;keepWi' +
+    'thNext=1|k7'#10'p|fontSize=15;leading=18.0||<super>Quick letters &' +
+    'amp; Typography</super> page<greek>abc</greek> <i>words fox fox is' +
+    ' an</i> <b>letters un'#194#173'be'#194#173'liev'#194#173'able is p' +
+    'aper and dog. brown</b> Quick in internationalisation caf'#195#169 +
+    ' fox un'#194#173'be'#194#173'liev'#194#173'able<unichar code="0x20' +
+    'ac"/> '#10'h|2|letters paper '#226#130#172'5 table page un'#194#173 +
+    'be'#194#173'liev'#194#173'able||k8'#10'p|fontSize=12;leading=14.39' +
+    '9999999999999||3.14 letters &lt;tag&gt; letters letters lazy caf'#195 +
+    #169' in <font face="Symbol">lazy</font> <strong><em><strong><em>&a' +
+    'mp; jumps justification, words 3.14 justification, Quick reportlab' +
+    '</em></strong> dog.</em></strong> <font color="#336699" size="-2">' +
+    'it</font> <i>splitting &lt;tag&gt; the reportlab letters</i>'#10'h' +
+    '|2|jumps letters||'#10'p|fontSize=15;leading=18.0;autoLeading=max|' +
+    '|letters 3.14 Typography to jumps<img src="pygold.png" width="20" ' +
+    'height="15" valign="top"/> '#10'h|0|hy'#194#173'phen'#194#173'atio' +
+    'n un'#194#173'be'#194#173'liev'#194#173'able||k10'#10'p|fontSize=1' +
+    '5;leading=18.0||<bullet color="red" indent="3">a<b>b</b></bullet><' +
+    'font face="times">paragraph</font><font color="blue" size="+3"><st' +
+    'rike>page Typography justification, words '#226#130#172'5 in</stri' +
+    'ke> paragraph</font> '#10'h|0|a|fontSize=14;leading=17;keepWithNex' +
+    't=1|k11'#10'p|fontSize=12;leading=14.399999999999999;endDots= .||3' +
+    '.14 page lazy internationalisation page it un'#194#173'be'#194#173 +
+    'liev'#194#173'able page paper Typography justification, to &amp; n' +
+    'o'#194#160'break internationalisation a it reportlab WWWWWWWWWWWWW' +
+    'WWWWWWWWWWWWWWWWWWWW over words'#10'h|0|lines||'#10'p|fontSize=10;' +
+    'leading=12.0;alignment=justify;allowWidows=0;endDots=.;linkUnderli' +
+    'ne=1||<bullet color="red" indent="3">a<b>b</b></bullet>&amp; fox a' +
+    'nd splitting &amp; internationalisation fox paragraph lines &lt;ta' +
+    'g&gt; justification, page it '#226#130#172'5 internationalisation ' +
+    'letters caf'#195#169' lazy over an abcdefghijabcdefghijabcdefghija' +
+    'bcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij'#10'h|' +
+    '0|is lines lazy document the reportlab|fontSize=14;leading=17;keep' +
+    'WithNext=1|k13'#10'p|fontSize=10;leading=12.0;splitLongWords=0;str' +
+    'ikeWidth=1;strikeOffset=2;strikeGap=2||document reportlab hy'#194#173 +
+    'phen'#194#173'ation '#10'h|3|fox and fox &lt;tag&gt; lazy brown||k' +
+    '14'#10'p|fontSize=8;leading=9.6||a WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW' +
+    'WW an splitting';
+    Sum: '73b1a0dd880baf565e3661bc0977a7bb'),
+    (Name: 'toc7'; Spec:
+    'doc|300|250|30,30,20,20|0'#10'toc|-1||fontSize=12;leading=14;space' +
+    'Before=4/fontSize=9;leading=11;leftIndent=12'#10'h|3|table||k0'#10 +
+    'p|fontSize=12;leading=14.399999999999999;alignment=justify;underli' +
+    'neColor=green;strikeColor=red||document brown no'#194#160'break Ty' +
+    'pography paragraph dog. an &lt;tag&gt; lazy fox '#226#130#172'5 ju' +
+    'stification, lines paper paper internationalisation is of in repor' +
+    'tlab'#10'h|1|&lt;tag&gt;|fontSize=14;leading=17;keepWithNext=1|k1'#10 +
+    'p|fontSize=8;leading=9.6;fontName=Courier||<nobr>of and words para' +
+    'graph table the</nobr> '#10'h|3|of a an document caf'#195#169' in|' +
+    'fontSize=14;leading=17;keepWithNext=1|k2'#10'p|fontSize=10;leading' +
+    '=12.0;borderPadding=2 5||<strike><super>is Quick fox brown</super>' +
+    ' reportlab</strike> '#10'h|0|of||'#10'p|fontSize=8;leading=9.6||<b' +
+    'ullet color="red" indent="3">a<b>b</b></bullet>no'#194#160'break i' +
+    't reportlab to over reportlab <b>na'#195#175've</b> lines hy'#194#173 +
+    'phen'#194#173'ation and lazy to page page the<super>paper caf'#195 +
+    #169' un'#194#173'be'#194#173'liev'#194#173'able '#226#130#172'5</s' +
+    'uper>a un'#194#173'be'#194#173'liev'#194#173'able an '#10'h|3|is||' +
+    'k4'#10'p|fontSize=8;leading=9.6;justifyLastLine=3||&lt;tag&gt; un'#194 +
+    #173'be'#194#173'liev'#194#173'able na'#195#175've an '#226#130#172 +
+    '5 lazy WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW 3.14 and table justificat' +
+    'ion, na'#195#175've na'#195#175've of fox &lt;tag&gt; lines table ' +
+    'paragraph justification, of'#10'h|2|dog. '#226#130#172'5 of the in' +
+    ' in||k5'#10'p|fontSize=10;leading=12.0||brown page document hy'#194 +
+    #173'phen'#194#173'ation internationalisation document na'#195#175'v' +
+    'e words in reportlab reportlab internationalisation fox hy'#194#173 +
+    'phen'#194#173'ation it caf'#195#169' lazy brown dog. Quick'#10'h|3' +
+    '|no'#194#160'break|fontSize=14;leading=17;keepWithNext=1|'#10'p|fo' +
+    'ntSize=10;leading=12.0;linkUnderline=1||to<strong><em>letters</em>' +
+    '</strong>a table fox na'#195#175've'#10'h|3|caf'#195#169' page|fon' +
+    'tSize=14;leading=17;keepWithNext=1|'#10'p|fontSize=8;leading=9.6||' +
+    'hy'#194#173'phen'#194#173'ation&alpha;&nbsp;&#65;&#x42;&nosuch;<fo' +
+    'nt face="Helvetica-Bold">an dog. a brown over</font> paper <strong' +
+    '><em>to</em></strong> '#226#130#172'5 caf'#195#169' Typography jus' +
+    'tification, words Quick dog. brown<span backColor="navy">no'#194#160 +
+    'break a document no'#194#160'break the</span> '#10'h|3|jumps over|' +
+    '|'#10'p|fontSize=8;leading=9.6;alignment=justify;spaceAfter=9;bord' +
+    'erColor=red;borderWidth=1;borderRadius=3||splitting jumps to jumps' +
+    ' justification, lines no'#194#160'break paper table internationali' +
+    'sation and internationalisation un'#194#173'be'#194#173'liev'#194#173 +
+    'able paragraph lazy is justification, fox Typography the'#10'h|1|o' +
+    'f||k9'#10'p|fontSize=15;leading=18.0;alignment=justify;autoLeading' +
+    '=min||&amp;<seq id="x"/> <a href="https://example.com/a" color="rg' +
+    'b(10,200,30)"><b>dog. Typography hy'#194#173'phen'#194#173'ation d' +
+    'ocument and no'#194#160'break lazy</b> reportlab</a> <i>letters wo' +
+    'rds &lt;tag&gt;</i> <i>dog. paragraph Typography splitting page fo' +
+    'x</i> dog. a of Quick brown hy'#194#173'phen'#194#173'ation dog. d' +
+    'ocument'#10'h|1|in and||k10'#10'p|fontSize=12;leading=14.399999999' +
+    '999999;borderColor=#336699;borderWidth=1.5||document justification' +
+    ', lazy'#10'h|0|in justification, un'#194#173'be'#194#173'liev'#194 +
+    #173'able a document jumps||'#10'p|fontSize=15;leading=18.0;rightIn' +
+    'dent=15;spaceBefore=12||'#226#130#172'5 in the abcdefghijabcdefghi' +
+    'jabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcde' +
+    'fghij'#10'h|1|paragraph|fontSize=14;leading=17;keepWithNext=1|'#10 +
+    'p|fontSize=12;leading=14.399999999999999;backColor=navy||<sub rise' +
+    '="3" size="70%">words dog. of an</sub> '#10'h|3|page||k13'#10'p|fo' +
+    'ntSize=10;leading=12.0;fontName=Times-Roman;spaceShrinkage=0.1;bul' +
+    'letIndent=0;bulletAnchor=end;leftIndent=20|'#226#128#162'|paper ov' +
+    'er fox fox to caf'#195#169' over Quick page reportlab a words na'#195 +
+    #175've document jumps internationalisation no'#194#160'break to la' +
+    'zy lazy'#10'h|1|lazy over||'#10'p|fontSize=12;leading=14.399999999' +
+    '999999||fox brown '#226#130#172'5<br/> table an Quick Typography i' +
+    'nternationalisation &lt;tag&gt; lazy '#226#130#172'5 it &amp; in p' +
+    'aragraph Quick to Typography fox<unichar name="greek small letter ' +
+    'alpha"/>document letters a<seq id="x"/> '#10'h|2|it caf'#195#169' ' +
+    'is of hy'#194#173'phen'#194#173'ation caf'#195#169'|fontSize=14;le' +
+    'ading=17;keepWithNext=1|'#10'p|fontSize=10;leading=12.0;fontName=T' +
+    'imes-Roman||it reportlab an paper Quick words brown<onDraw name="d' +
+    'ot" label="ab"/>'#10'h|0|letters fox||'#10'p|fontSize=8;leading=9.' +
+    '6;borderColor=red;borderWidth=1;borderRadius=3;justifyBreaks=1;bul' +
+    'letIndent=4;bulletAnchor=end;leftIndent=20|12.5|no'#194#160'break ' +
+    'of page no'#194#160'break Quick hy'#194#173'phen'#194#173'ation <b' +
+    '><font face="Symbol">splitting justification,</font> Quick</b> <st' +
+    'rong><em><sub rise="3" size="70%">document a</sub> un'#194#173'be'#194 +
+    #173'liev'#194#173'able</em></strong>table Quick hy'#194#173'phen'#194 +
+    #173'ation letters un'#194#173'be'#194#173'liev'#194#173'able and d' +
+    'og. lines &amp; na'#195#175've '#10'h|1|over paper it internationa' +
+    'lisation no'#194#160'break an||'#10'p|fontSize=8;leading=9.6;endDo' +
+    'ts= .||paper to words splitting table table na'#195#175've no'#194 +
+    #160'break '#10'h|3|na'#195#175've|fontSize=14;leading=17;keepWithN' +
+    'ext=1|'#10'p|fontSize=10;leading=12.0;bulletIndent=0;bulletAnchor=' +
+    'numeric;leftIndent=20|-|document Quick letters'#10'h|1|of|fontSize' +
+    '=14;leading=17;keepWithNext=1|k19'#10'p|fontSize=10;leading=12.0||' +
+    'a of hy'#194#173'phen'#194#173'ation paper an &amp; reportlab a Ty' +
+    'pography in it justification, page dog. Typography the reportlab b' +
+    'rown page dog.'#10'h|3|lines|fontSize=14;leading=17;keepWithNext=1' +
+    '|'#10'p|fontSize=10;leading=12.0;firstLineIndent=12;spaceAfter=6||' +
+    'Typography an of<br/> the of Quick lazy over un'#194#173'be'#194#173 +
+    'liev'#194#173'able letters jumps<a name="here"/> 3.14 of reportlab' +
+    ' dog. table fox hy'#194#173'phen'#194#173'ation over hy'#194#173'p' +
+    'hen'#194#173'ation jumps letters the in Quick'#10'h|3|lines|fontSi' +
+    'ze=14;leading=17;keepWithNext=1|'#10'p|fontSize=10;leading=12.0||l' +
+    'etters a words'#10'h|0|lazy|fontSize=14;leading=17;keepWithNext=1|' +
+    #10'p|fontSize=10;leading=12.0;textColor=#336699||splitting dog. pa' +
+    'per it and jumps a paper to hy'#194#173'phen'#194#173'ation paper ' +
+    'is Quick words 3.14 words hy'#194#173'phen'#194#173'ation &lt;tag&' +
+    'gt; table &lt;tag&gt;'#10'h|2|jumps of|fontSize=14;leading=17;keep' +
+    'WithNext=1|k23'#10'p|fontSize=10;leading=12.0||no'#194#160'break t' +
+    'he splitting words to &lt;tag&gt;'#10'h|3|in||k24'#10'p|fontSize=1' +
+    '0;leading=12.0;spaceBefore=5||<a href="document:here" color="navy"' +
+    '>brown caf'#195#169' of over</a> <a href="mailto:a@example.com" co' +
+    'lor="green">jumps letters hy'#194#173'phen'#194#173'ation of fox n' +
+    'o'#194#160'break</a> paragraph over page lazy reportlab na'#195#175 +
+    've brown is a splitting<seq/> '#10'h|0|caf'#195#169' 3.14|fontSize' +
+    '=14;leading=17;keepWithNext=1|k25'#10'p|fontSize=15;leading=18.0;a' +
+    'lignment=justify;bulletIndent=4;bulletAnchor=end;leftIndent=20|-|t' +
+    'able un'#194#173'be'#194#173'liev'#194#173'able an paper lines lin' +
+    'es'#10'h|0|an the|fontSize=14;leading=17;keepWithNext=1|k26'#10'p|' +
+    'fontSize=10;leading=12.0;alignment=center;fontName=Courier||page l' +
+    'etters<onDraw name="dot" label="ab"/>jumps'#10'h|3|splitting||'#10 +
+    'p|fontSize=10;leading=12.0||<bullet color="red" indent="3">a<b>b</' +
+    'b></bullet>Typography in abcdefghijabcdefghijabcdefghijabcdefghija' +
+    'bcdefghijabcdefghijabcdefghijabcdefghijabcdefghij 3.14';
+    Sum: '7afc3f65b1062a8d4e5e2a5b30cefc2a'),
+    (Name: 'toc8'; Spec:
+    'doc|300|250|30,30,20,20|0'#10'toc|0|1|fontSize=12;leading=14;space' +
+    'Before=4/fontSize=9;leading=11;leftIndent=12'#10'h|2|to||k0'#10'p|' +
+    'fontSize=10;leading=12.0||hy'#194#173'phen'#194#173'ation caf'#195 +
+    #169' it document brown '#226#130#172'5 table WWWWWWWWWWWWWWWWWWWWW' +
+    'WWWWWWWWWWWW table justification, the paragraph lazy a justificati' +
+    'on, paragraph of letters in fox over'#10'h|3|splitting internation' +
+    'alisation reportlab Typography letters over||'#10'p|fontSize=15;le' +
+    'ading=18.0||brown an '#226#130#172'5 splitting words paper dog. 3.' +
+    '14 it an fox paper &amp; table an Quick letters page &amp; WWWWWWW' +
+    'WWWWWWWWWWWWWWWWWWWWWWWWWW of'#10'h|1|na'#195#175've brown jumps 3' +
+    '.14 paragraph Quick|fontSize=14;leading=17;keepWithNext=1|'#10'p|f' +
+    'ontSize=10;leading=12.0||over table 3.14 Typography Typography let' +
+    'ters &lt;tag&gt; Quick un'#194#173'be'#194#173'liev'#194#173'able ' +
+    'a document an words fox page in &lt;tag&gt; na'#195#175've splitti' +
+    'ng '#226#130#172'5'#10'h|1|page justification, paragraph letters l' +
+    'etters in|fontSize=14;leading=17;keepWithNext=1|k3'#10'p|fontSize=' +
+    '15;leading=18.0||<para align="right" fg="blue" size="9" lindent="+' +
+    '5">caf'#195#169' document na'#195#175've lines '#226#130#172'5 rep' +
+    'ortlab fox reportlab &amp; brown to <sub rise="3" size="70%">no'#194 +
+    #160'break the Quick splitting in table '#226#130#172'5</sub> Typog' +
+    'raphy jumps paragraph splitting lines page brown </para>'#10'h|3|b' +
+    'rown document internationalisation splitting page words||'#10'p|fo' +
+    'ntSize=12;leading=14.399999999999999;bulletIndent=4;bulletAnchor=m' +
+    'iddle;leftIndent=20|'#226#128#162'|splitting in words WWWWWWWWWWWW' +
+    'WWWWWWWWWWWWWWWWWWWWW '#226#130#172'5 '#226#130#172'5 to table dog' +
+    '. un'#194#173'be'#194#173'liev'#194#173'able justification, in is ' +
+    'a paragraph fox of over splitting &lt;tag&gt; letters'#10'h|1|of &' +
+    'lt;tag&gt;|fontSize=14;leading=17;keepWithNext=1|k5'#10'p|fontSize' +
+    '=10;leading=12.0||<i>lines words</i>document '#10'h|2|na'#195#175'v' +
+    'e na'#195#175've|fontSize=14;leading=17;keepWithNext=1|'#10'p|font' +
+    'Size=8;leading=9.6;allowOrphans=1;justifyBreaks=1;underlineOffset=' +
+    '-1||<bullet color="red" indent="3">a<b>b</b></bullet>page to words' +
+    ' xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx in Q' +
+    'uick fox Typography reportlab of Quick internationalisation paper ' +
+    'to it un'#194#173'be'#194#173'liev'#194#173'able to &lt;tag&gt; ov' +
+    'er table dog.'#10'h|1|words hy'#194#173'phen'#194#173'ation Quick ' +
+    'justification, paragraph lazy|fontSize=14;leading=17;keepWithNext=' +
+    '1|k7'#10'p|fontSize=10;leading=12.0;fontName=Courier||<para align=' +
+    '"right" fg="blue" size="9" lindent="+5">and an letters WWWWWWWWWWW' +
+    'WWWWWWWWWWWWWWWWWWWWWW</para>'#10'h|1|dog.|fontSize=14;leading=17;' +
+    'keepWithNext=1|'#10'p|fontSize=12;leading=14.399999999999999;fontN' +
+    'ame=Helvetica||over hy'#194#173'phen'#194#173'ation &amp; hy'#194#173 +
+    'phen'#194#173'ation table paper '#10'h|3|internationalisation||k9'#10 +
+    'p|fontSize=10;leading=12.0||document table and lazy reportlab hy'#194 +
+    #173'phen'#194#173'ation '#10'h|3|justification, hy'#194#173'phen'#194 +
+    #173'ation paper lines splitting and||'#10'p|fontSize=10;leading=12' +
+    '.0;fontName=Courier||<super>'#226#130#172'5 it Typography brown no' +
+    #194#160'break brown</super> un'#194#173'be'#194#173'liev'#194#173'a' +
+    'ble no'#194#160'break justification, Quick dog. and<onDraw name="d' +
+    'ot" label="ab"/> <i>brown it &lt;tag&gt; letters caf'#195#169'</i>' +
+    'paper to to Quick table na'#195#175've it to<unichar name="greek s' +
+    'mall letter alpha"/> '#10'h|1|fox a paper fox Typography an|fontSi' +
+    'ze=14;leading=17;keepWithNext=1|k11'#10'p|fontSize=12;leading=14.3' +
+    '99999999999999;bulletIndent=0;bulletAnchor=middle;leftIndent=20|-|' +
+    'splitting paragraph is jumps to splitting fox brown internationali' +
+    'sation page to<b>brown</b> lines a letters paper fox hy'#194#173'p' +
+    'hen'#194#173'ation &amp; Typography '#10'h|0|brown and words to do' +
+    'cument table||k12'#10'p|fontSize=15;leading=18.0;alignment=justify' +
+    ';bulletIndent=0;bulletAnchor=start;leftIndent=20|'#226#128#162'|sp' +
+    'litting un'#194#173'be'#194#173'liev'#194#173'able na'#195#175've ' +
+    'table in hy'#194#173'phen'#194#173'ation to dog. an table Quick fo' +
+    'x Typography internationalisation &lt;tag&gt; letters Quick un'#194 +
+    #173'be'#194#173'liev'#194#173'able table table'#10'h|0|caf'#195#169 +
+    ' un'#194#173'be'#194#173'liev'#194#173'able|fontSize=14;leading=17' +
+    ';keepWithNext=1|'#10'p|fontSize=10;leading=12.0;fontName=Helvetica' +
+    '-Bold;borderColor=red;borderWidth=1;borderRadius=3||<b>lines caf'#195 +
+    #169' it un'#194#173'be'#194#173'liev'#194#173'able</b><super>na'#195 +
+    #175've '#226#130#172'5 lazy jumps splitting letters</super> jumps ' +
+    'page to Typography the reportlab fox Quick in <i>over is caf'#195#169 +
+    ' brown letters caf'#195#169' it</i> '#10'h|3|letters||k14'#10'p|fo' +
+    'ntSize=10;leading=12.0;firstLineIndent=12;spaceShrinkage=0;bulletI' +
+    'ndent=4;bulletAnchor=start;leftIndent=20|-|page lazy &lt;tag&gt;'#10 +
+    'h|0|it fox lines internationalisation paragraph page||k15'#10'p|fo' +
+    'ntSize=12;leading=14.399999999999999||no'#194#160'break in lazy of' +
+    ' lazy to to lines &amp; fox<unichar name="greek small letter alpha' +
+    '"/> na'#195#175've dog. caf'#195#169' no'#194#160'break &lt;tag&gt' +
+    '; a document paper <a href="document:here" color="rgb(10,200,30)">' +
+    '3.14 it lines '#226#130#172'5 hy'#194#173'phen'#194#173'ation over' +
+    ' words</a> '#10'h|0|the it|fontSize=14;leading=17;keepWithNext=1|'#10 +
+    'p|fontSize=10;leading=12.0;rightIndent=15;underlineOffset=-1||<b>t' +
+    'o it lazy no'#194#160'break fox a paper</b>document justification,' +
+    ' brown and &amp; <font color="navy" size="14">justification, to th' +
+    'e to</font> <i>table it paragraph to</i> '#10'h|2|internationalisa' +
+    'tion it it internationalisation na'#195#175've brown|fontSize=14;l' +
+    'eading=17;keepWithNext=1|'#10'p|fontSize=10;leading=12.0;justifyBr' +
+    'eaks=1||<super>letters and jumps reportlab lines to Typography</su' +
+    'per> '#10'h|1|letters an a of fox &lt;tag&gt;|fontSize=14;leading=' +
+    '17;keepWithNext=1|'#10'p|fontSize=12;leading=14.399999999999999||t' +
+    'able document '#226#130#172'5 document to dog. an<a name="here"/>'#10 +
+    'h|2|document||k19'#10'p|fontSize=10;leading=12.0||<super><u color=' +
+    '"navy" width="0.1*F" offset="-0.2*f" kind="double" gap="1">Typogra' +
+    'phy over page no'#194#160'break</u> hy'#194#173'phen'#194#173'atio' +
+    'n</super> na'#195#175've no'#194#160'break over&alpha;&nbsp;&#65;&' +
+    '#x42;&nosuch; table lines to fox paragraph an un'#194#173'be'#194#173 +
+    'liev'#194#173'able '#226#130#172'5 no'#194#160'break un'#194#173'b' +
+    'e'#194#173'liev'#194#173'able 3.14 &lt;tag&gt; document reportlab ' +
+    'no'#194#160'break '#10'h|1|na'#195#175've internationalisation let' +
+    'ters &lt;tag&gt; is Typography||'#10'p|fontSize=15;leading=18.0;le' +
+    'ftIndent=25;underlineColor=red;strikeColor=red||<i><a href="mailto' +
+    ':a@example.com" color="navy">and hy'#194#173'phen'#194#173'ation 3' +
+    '.14 na'#195#175've is Typography fox</a> un'#194#173'be'#194#173'l' +
+    'iev'#194#173'able</i>'#10'h|1|hy'#194#173'phen'#194#173'ation lett' +
+    'ers words dog. brown over||'#10'p|fontSize=12;leading=14.399999999' +
+    '999999;alignment=left||<para align="right" fg="blue" size="9" lind' +
+    'ent="+5"><font face="Symbol">an table page</font> <font color="blu' +
+    'e" size="14">jumps table</font> internationalisation &amp; splitti' +
+    'ng internationalisation of to Typography <nobr>reportlab it letter' +
+    's letters words hy'#194#173'phen'#194#173'ation</nobr> <font color' +
+    '="red" size="7">of 3.14</font> </para>'#10'h|2|is hy'#194#173'phen' +
+    #194#173'ation over 3.14 lines of|fontSize=14;leading=17;keepWithNe' +
+    'xt=1|'#10'p|fontSize=10;leading=12.0||paragraph na'#195#175've &am' +
+    'p; splitting &amp; paragraph internationalisation '#10'h|2|fox &lt' +
+    ';tag&gt; &lt;tag&gt; no'#194#160'break in na'#195#175've|fontSize=' +
+    '14;leading=17;keepWithNext=1|'#10'p|fontSize=10;leading=12.0||<b>&' +
+    'amp; document 3.14 splitting the 3.14 letters na'#195#175've</b> '#10 +
+    'h|0|justification,||'#10'p|fontSize=10;leading=12.0;fontName=Helve' +
+    'tica-Bold||splitting page justification, paragraph<onDraw name="do' +
+    't" label="ab"/><span backColor="#336699">table in hy'#194#173'phen' +
+    #194#173'ation lazy</span> of in &amp; paper and<b>lines na'#195#175 +
+    've &amp; an lines</b><u color="blue" width="0.1*F" offset="-0.2*f"' +
+    ' kind="double" gap="1">a over '#226#130#172'5 reportlab un'#194#173 +
+    'be'#194#173'liev'#194#173'able Typography a</u> '#10'h|0|internati' +
+    'onalisation justification, brown 3.14 &lt;tag&gt; &lt;tag&gt;||k25' +
+    #10'p|fontSize=12;leading=14.399999999999999;fontName=Courier||in o' +
+    'ver letters'#10'h|2|internationalisation na'#195#175've 3.14 Typog' +
+    'raphy is no'#194#160'break|fontSize=14;leading=17;keepWithNext=1|k' +
+    '26'#10'p|fontSize=12;leading=14.399999999999999;textColor=green;li' +
+    'nkUnderline=1||abcdefghijabcdefghijabcdefghijabcdefghijabcdefghija' +
+    'bcdefghijabcdefghijabcdefghijabcdefghij reportlab reportlab to jus' +
+    'tification, justification, fox &amp; fox to justification, lazy a ' +
+    'paper caf'#195#169' paper brown na'#195#175've a dog. document'#10 +
+    'h|3|no'#194#160'break splitting paper brown no'#194#160'break is||' +
+    'k27'#10'p|fontSize=8;leading=9.6;allowWidows=0||<font color="green' +
+    '" size="0.2in">of table caf'#195#169' of</font> <font color="#3366' +
+    '99" size="-2">fox Quick Quick hy'#194#173'phen'#194#173'ation inte' +
+    'rnationalisation paragraph</font> <i>&amp; page</i> <nobr>paper un' +
+    #194#173'be'#194#173'liev'#194#173'able document un'#194#173'be'#194 +
+    #173'liev'#194#173'able fox reportlab</nobr> jumps in and it caf'#195 +
+    #169' paper<img src="pygold.png" width="20" height="15" valign="3"/' +
+    '> ';
+    Sum: '167af053a1a7dc2245a03b0e5c84d792'),
+    (Name: 'toc9'; Spec:
+    'doc|300|250|30,30,20,20|0'#10'toc|0|1|fontSize=10;leading=12.0;bor' +
+    'derColor=red;borderWidth=1;borderRadius=3'#10'h|2|brown brown hy'#194 +
+    #173'phen'#194#173'ation internationalisation letters in||k0'#10'p|' +
+    'fontSize=10;leading=12.0;spaceAfter=9||justification, reportlab ca' +
+    'f'#195#169' Typography letters of Typography no'#194#160'break dog' +
+    '. an 3.14 it &amp; lines paper is words caf'#195#169' abcdefghijab' +
+    'cdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefgh' +
+    'ijabcdefghij table 3.14'#10'h|3|no'#194#160'break||'#10'p|fontSize' +
+    '=12;leading=14.399999999999999;fontName=Times-Roman||<para align="' +
+    'right" fg="blue" size="9" lindent="+5">Typography over caf'#195#169 +
+    '</para>'#10'h|0|justification, of|fontSize=14;leading=17;keepWithN' +
+    'ext=1|'#10'p|fontSize=15;leading=18.0||<b>is over it an brown pape' +
+    'r</b> '#10'h|1|internationalisation Typography|fontSize=14;leading' +
+    '=17;keepWithNext=1|'#10'p|fontSize=10;leading=12.0;alignment=left;' +
+    'spaceBefore=5;justifyBreaks=1||dog. words over 3.14 &amp; internat' +
+    'ionalisation na'#195#175've and over page internationalisation an ' +
+    '&lt;tag&gt; it hy'#194#173'phen'#194#173'ation it an &amp; fox bro' +
+    'wn'#10'h|0|a||k4'#10'p|fontSize=10;leading=12.0;borderColor=red;bo' +
+    'rderWidth=1;borderRadius=3;allowWidows=0||<strong><em>dog. an Typo' +
+    'graphy na'#195#175've &lt;tag&gt; paper lazy it</em></strong> <nob' +
+    'r>a page</nobr> <b>&lt;tag&gt; &amp;</b> caf'#195#169' over lazy<o' +
+    'nDraw name="dot" label="ab"/>and is in it<seq/> splitting Quick is' +
+    ' reportlab jumps words fox dog. '#10'h|3|to words|fontSize=14;lead' +
+    'ing=17;keepWithNext=1|'#10'p|fontSize=10;leading=12.0;spaceBefore=' +
+    '12||<bullet color="red" indent="3">a<b>b</b></bullet>table words c' +
+    'af'#195#169' page na'#195#175've<img src="pygold.png" width="20" h' +
+    'eight="15" valign="middle"/> no'#194#160'break<span backColor="gre' +
+    'en">lines</span> letters hy'#194#173'phen'#194#173'ation letters d' +
+    'ocument it is internationalisation<b>na'#195#175've table</b> <fon' +
+    't face="times">it Typography page un'#194#173'be'#194#173'liev'#194 +
+    #173'able an and</font> '#10'h|3|in &amp; na'#195#175've an 3.14 ju' +
+    'stification,||'#10'p|fontSize=8;leading=9.6;alignment=justify||int' +
+    'ernationalisation jumps the &amp; brown paragraph over hy'#194#173 +
+    'phen'#194#173'ation it fox document caf'#195#169' paper un'#194#173 +
+    'be'#194#173'liev'#194#173'able table WWWWWWWWWWWWWWWWWWWWWWWWWWWWW' +
+    'WWWW to letters Quick page over'#10'h|1|document to 3.14 it report' +
+    'lab letters||'#10'p|fontSize=15;leading=18.0;fontName=Helvetica-Bo' +
+    'ld;spaceBefore=5||jumps<unichar name="greek small letter alpha"/> ' +
+    'no'#194#160'break 3.14 '#226#130#172'5 fox justification, table pa' +
+    'per na'#195#175've<unichar code="0x20ac"/> a dog.<greek>abc</greek' +
+    '> <i><i>splitting page</i> '#226#130#172'5</i> 3.14 Typography of ' +
+    'letters Quick Typography <sub rise="3" size="70%">document to</sub' +
+    '> '#10'h|2|paragraph is to in it paper|fontSize=14;leading=17;keep' +
+    'WithNext=1|k8'#10'p|fontSize=10;leading=12.0;spaceBefore=5;linkUnd' +
+    'erline=1||a '#226#130#172'5 a '#10'h|0|is lines|fontSize=14;leadin' +
+    'g=17;keepWithNext=1|'#10'p|fontSize=8;leading=9.6||page words spli' +
+    'tting table words Typography jumps letters<u color="#336699" width' +
+    '="0.1*F" offset="-0.2*f" kind="double" gap="1"><i>splitting paper ' +
+    'un'#194#173'be'#194#173'liev'#194#173'able reportlab Typography</i' +
+    '> in</u> <b>caf'#195#169' 3.14 jumps</b> paper dog. caf'#195#169' ' +
+    'Quick '#10'h|2|jumps words paper na'#195#175've in &lt;tag&gt;||k1' +
+    '0'#10'p|fontSize=8;leading=9.6;alignment=justify;fontName=Helvetic' +
+    'a;backColor=blue||<b>caf'#195#169' page and</b> <b>table reportlab' +
+    ' jumps reportlab Typography hy'#194#173'phen'#194#173'ation un'#194 +
+    #173'be'#194#173'liev'#194#173'able 3.14</b> <sub rise="3" size="70' +
+    '%">3.14 lazy '#226#130#172'5 the dog. reportlab splitting</sub> <u' +
+    '>the fox na'#195#175've</u>'#10'h|2|Typography to &lt;tag&gt; un'#194 +
+    #173'be'#194#173'liev'#194#173'able a splitting|fontSize=14;leading' +
+    '=17;keepWithNext=1|'#10'p|fontSize=12;leading=14.399999999999999;a' +
+    'lignment=right||reportlab words caf'#195#169' paper paragraph para' +
+    'graph na'#195#175've hy'#194#173'phen'#194#173'ation over Quick re' +
+    'portlab in an reportlab paper justification, table splitting 3.14 ' +
+    'hy'#194#173'phen'#194#173'ation'#10'h|2|document|fontSize=14;leadi' +
+    'ng=17;keepWithNext=1|k12'#10'p|fontSize=12;leading=14.399999999999' +
+    '999;spaceAfter=6||WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW 3.14 3.14 just' +
+    'ification,'#10'h|2|&lt;tag&gt; in|fontSize=14;leading=17;keepWithN' +
+    'ext=1|k13'#10'p|fontSize=15;leading=18.0||Typography dog. WWWWWWWW' +
+    'WWWWWWWWWWWWWWWWWWWWWWWWW no'#194#160'break'#10'h|1|lines||k14'#10 +
+    'p|fontSize=10;leading=12.0||an dog. reportlab paper '#10'h|1|jumps' +
+    '|fontSize=14;leading=17;keepWithNext=1|'#10'p|fontSize=8;leading=9' +
+    '.6||<strong><em>justification, reportlab lazy it &amp; letters of ' +
+    'to</em></strong><i>caf'#195#169' splitting page &amp; letters fox ' +
+    'splitting</i> <link href="#here" underline="1" ucolor="red"><link ' +
+    'href="#here" underline="1" ucolor="blue">Typography a lazy justifi' +
+    'cation, un'#194#173'be'#194#173'liev'#194#173'able</link> jumps</l' +
+    'ink> '#10'h|0|hy'#194#173'phen'#194#173'ation jumps|fontSize=14;le' +
+    'ading=17;keepWithNext=1|k16'#10'p|fontSize=10;leading=12.0||<a hre' +
+    'f="document:here" color="rgb(10,200,30)"><i>no'#194#160'break dog.' +
+    ' hy'#194#173'phen'#194#173'ation table &lt;tag&gt; in</i> justific' +
+    'ation,</a> <i>letters caf'#195#169' un'#194#173'be'#194#173'liev'#194 +
+    #173'able</i> <u>dog. over in the caf'#195#169'</u> <strike>to</str' +
+    'ike>no'#194#160'break Typography 3.14 &lt;tag&gt; letters and page' +
+    ' it '#10'h|3|letters|fontSize=14;leading=17;keepWithNext=1|'#10'p|' +
+    'fontSize=10;leading=12.0;firstLineIndent=12||table 3.14 caf'#195#169 +
+    ' reportlab Quick fox justification, a and the and &lt;tag&gt; page' +
+    ' reportlab un'#194#173'be'#194#173'liev'#194#173'able justificatio' +
+    'n, an it fox of'#10'h|3|letters lazy document no'#194#160'break th' +
+    'e to||k18'#10'p|fontSize=10;leading=12.0;justifyBreaks=1||of<img s' +
+    'rc="pygold.png"/> hy'#194#173'phen'#194#173'ation fox hy'#194#173'p' +
+    'hen'#194#173'ation hy'#194#173'phen'#194#173'ation the table 3.14 ' +
+    'Quick<img src="pygold.png" width="10%" height="50%"/> '#10'h|0|rep' +
+    'ortlab an||k19'#10'p|fontSize=10;leading=12.0;bulletIndent=4;bulle' +
+    'tAnchor=numeric;leftIndent=20|'#226#128#162'|of words 3.14 &amp; o' +
+    'ver'#10'h|1|table||k20'#10'p|fontSize=12;leading=14.39999999999999' +
+    '9||<a href="https://example.com/a" color="navy">letters document i' +
+    'n brown fox brown</a>'#10'h|0|in letters|fontSize=14;leading=17;ke' +
+    'epWithNext=1|k21'#10'p|fontSize=10;leading=12.0||<para align="righ' +
+    't" fg="blue" size="9" lindent="+5"><super><font face="Helvetica-Bo' +
+    'ld">lines over it</font> letters</super> dog. dog. document jumps ' +
+    'over <a href="#here" color="rgb(10,200,30)">un'#194#173'be'#194#173 +
+    'liev'#194#173'able caf'#195#169' document a a it over</a> <link hr' +
+    'ef="#here" underline="1" ucolor="#336699"><i>the &lt;tag&gt; Quick' +
+    ' splitting in paragraph</i> hy'#194#173'phen'#194#173'ation</link>' +
+    ' </para>'#10'h|0|reportlab||'#10'p|fontSize=10;leading=12.0;bullet' +
+    'Indent=4;bulletAnchor=numeric;leftIndent=20|-|fox over document la' +
+    'zy is '#10'h|3|na'#195#175've|fontSize=14;leading=17;keepWithNext=' +
+    '1|'#10'p|fontSize=8;leading=9.6||dog. internationalisation the xxx' +
+    'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx internat' +
+    'ionalisation a justification, brown in &amp; splitting a paragraph' +
+    ' a &amp; is internationalisation &amp; document Typography Quick';
+    Sum: '7aa06c535b3c3d40871f116d55d283e0'),
+    (Name: 'toc10'; Spec:
+    'doc|300|250|30,30,20,20|0'#10'toc|0|1|fontSize=10;leading=12'#10'p' +
+    'b|'#10'h|2|caf'#195#169'||k0'#10'p|fontSize=12;leading=14.39999999' +
+    '9999999||paragraph abcdefghijabcdefghijabcdefghijabcdefghijabcdefg' +
+    'hijabcdefghijabcdefghijabcdefghijabcdefghij dog. Typography'#10'h|' +
+    '1|lazy|fontSize=14;leading=17;keepWithNext=1|k1'#10'p|fontSize=8;l' +
+    'eading=9.6;alignment=center;bulletIndent=0;bulletAnchor=middle;lef' +
+    'tIndent=20|'#226#128#162'|internationalisation letters 3.14 &lt;ta' +
+    'g&gt; '#226#130#172'5 fox table an hy'#194#173'phen'#194#173'ation' +
+    ' brown &amp; page to it the lazy words over words WWWWWWWWWWWWWWWW' +
+    'WWWWWWWWWWWWWWWWW internationalisation'#10'h|0|no'#194#160'break r' +
+    'eportlab internationalisation dog. in splitting||'#10'p|fontSize=1' +
+    '5;leading=18.0;spaceBefore=5;underlineColor=#336699;strikeColor=re' +
+    'd||<u color="red" width="0.1*F" offset="-0.2*f" kind="double" gap=' +
+    '"1"><span backColor="rgb(10,200,30)">splitting and splitting is na' +
+    #195#175've &lt;tag&gt; Quick page</span> Typography</u> '#10'h|1|i' +
+    'n|fontSize=14;leading=17;keepWithNext=1|k3'#10'p|fontSize=10;leadi' +
+    'ng=12.0||<nobr>table un'#194#173'be'#194#173'liev'#194#173'able</n' +
+    'obr> <span backColor="green">&amp; dog. lines to in fox paper</spa' +
+    'n> <sub rise="3" size="70%"><super>hy'#194#173'phen'#194#173'ation' +
+    ' internationalisation hy'#194#173'phen'#194#173'ation lazy na'#195 +
+    #175've is</super> is</sub> <super>paragraph</super><font face="Hel' +
+    'vetica-Bold"><font color="red" size="0.2in">letters</font> Typogra' +
+    'phy</font> <u color="#336699" width="0.1*F" offset="-0.2*f" kind="' +
+    'double" gap="1">na'#195#175've it</u> <b>a</b> '#10'h|1|no'#194#160 +
+    'break over no'#194#160'break in na'#195#175've Quick|fontSize=14;l' +
+    'eading=17;keepWithNext=1|k4'#10'p|fontSize=12;leading=14.399999999' +
+    '999999;alignment=justify;bulletIndent=4;bulletAnchor=numeric;leftI' +
+    'ndent=20|12.5|Quick<unichar code="0x20ac"/> splitting paper words ' +
+    '3.14 internationalisation to it to justification, and splitting th' +
+    'e words Typographylines lines paragraph over of dog. is jumps the ' +
+    'over of'#10'h|1|&lt;tag&gt;||k5'#10'p|fontSize=10;leading=12.0;lef' +
+    'tIndent=10||na'#195#175've Typography the'#10'h|1|letters paragrap' +
+    'h is &lt;tag&gt; 3.14 3.14|fontSize=14;leading=17;keepWithNext=1|'#10 +
+    'p|fontSize=15;leading=18.0||<link href="#here" underline="1" ucolo' +
+    'r="blue">lines '#226#130#172'5 an over of</link><link href="#here"' +
+    ' underline="1" ucolor="green">an dog.</link><span backColor="navy"' +
+    '><font color="red" size="0.2in">Quick of un'#194#173'be'#194#173'l' +
+    'iev'#194#173'able lines fox</font> splitting</span><sub rise="3" s' +
+    'ize="70%"><font color="#336699" size="-2">table</font> an</sub> <s' +
+    'trong><em><strike>in</strike> na'#195#175've</em></strong> un'#194 +
+    #173'be'#194#173'liev'#194#173'able over letters justification, is ' +
+    'lazy lines 3.14 Quick &lt;tag&gt; '#10'h|2|jumps no'#194#160'break' +
+    ' lazy no'#194#160'break a dog.|fontSize=14;leading=17;keepWithNext' +
+    '=1|'#10'p|fontSize=8;leading=9.6;rightIndent=10;endDots= .;bulletI' +
+    'ndent=4;bulletAnchor=end;leftIndent=20|12.5|brownto Typography wor' +
+    'ds an letters brown<font color="rgb(10,200,30)" size="14">document' +
+    ' hy'#194#173'phen'#194#173'ation</font> <u><i>reportlab</i> fox</u' +
+    '> <a href="pdf:other.pdf" color="navy">is un'#194#173'be'#194#173'l' +
+    'iev'#194#173'able</a> <b><b>in</b> lazy</b>lazy<sub rise="3" size=' +
+    '"70%">'#226#130#172'5</sub> <b><i>&lt;tag&gt; &lt;tag&gt; hy'#194#173 +
+    'phen'#194#173'ation in dog. na'#195#175've</i> over</b> '#10'h|0|T' +
+    'ypography over it and internationalisation paragraph||k8'#10'p|fon' +
+    'tSize=12;leading=14.399999999999999||un'#194#173'be'#194#173'liev'#194 +
+    #173'able to of table'#10'h|0|'#226#130#172'5|fontSize=14;leading=1' +
+    '7;keepWithNext=1|k9'#10'p|fontSize=10;leading=12.0;bulletIndent=4;' +
+    'bulletAnchor=middle;leftIndent=20|'#226#128#162'|justification, fo' +
+    'x caf'#195#169#10'h|1|reportlab 3.14|fontSize=14;leading=17;keepWi' +
+    'thNext=1|k10'#10'p|fontSize=12;leading=14.399999999999999||reportl' +
+    'ab Quick is abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcd' +
+    'efghijabcdefghijabcdefghijabcdefghij'#10'h|1|jumps '#226#130#172'5' +
+    ' is Quick &lt;tag&gt; Quick||'#10'p|fontSize=8;leading=9.6;spaceAf' +
+    'ter=9||reportlab lines a'#10'h|0|and Quick||'#10'p|fontSize=12;lea' +
+    'ding=14.399999999999999;fontName=Helvetica;underlineColor=rgb(10,2' +
+    '00,30);strikeColor=red||paragraph Quick an 3.14words Typography Qu' +
+    'ick is and words hy'#194#173'phen'#194#173'ation lines 3.14 Typogr' +
+    'aphy the caf'#195#169' it fox '#226#130#172'5 it brown hy'#194#173 +
+    'phen'#194#173'ation justification, is page '#226#130#172'5 the '#10 +
+    'h|2|and caf'#195#169'||'#10'p|fontSize=8;leading=9.6||an letters p' +
+    'age page justification, the words <font face="times">'#226#130#172 +
+    '5</font> <u><strong><em>reportlab un'#194#173'be'#194#173'liev'#194 +
+    #173'able reportlab over to</em></strong> a</u> no'#194#160'break t' +
+    'o an internationalisation in an and<img src="pygold.png" width="10' +
+    '%" height="50%"/> '#10'h|2|an internationalisation na'#195#175've ' +
+    'table and in|fontSize=14;leading=17;keepWithNext=1|'#10'p|fontSize' +
+    '=10;leading=12.0;leftIndent=25;spaceAfter=9||3.14 page jumps docum' +
+    'ent lines<br/> '#10'h|2|dog. over||k15'#10'p|fontSize=15;leading=1' +
+    '8.0;bulletIndent=4;bulletAnchor=middle;leftIndent=20|'#226#128#162 +
+    '|an of lines'#10'h|1|the un'#194#173'be'#194#173'liev'#194#173'abl' +
+    'e paper hy'#194#173'phen'#194#173'ation jumps page||'#10'p|fontSiz' +
+    'e=10;leading=12.0;fontName=Courier||<span backColor="rgb(10,200,30' +
+    ')">reportlab it un'#194#173'be'#194#173'liev'#194#173'able &amp; l' +
+    'etters the hy'#194#173'phen'#194#173'ation</span> over '#226#130#172 +
+    '5 justification, splitting in lines<unichar code="0x20ac"/> <u col' +
+    'or="#336699" width="0.1*F" offset="-0.2*f" kind="double" gap="1">l' +
+    'azy &amp; document</u> of internationalisation internationalisatio' +
+    'n un'#194#173'be'#194#173'liev'#194#173'able internationalisation<' +
+    'unichar code="0x20ac"/> '#10'h|1|paper|fontSize=14;leading=17;keep' +
+    'WithNext=1|k17'#10'p|fontSize=12;leading=14.399999999999999;bullet' +
+    'Indent=4;bulletAnchor=middle;leftIndent=20|-|letters justification' +
+    ', hy'#194#173'phen'#194#173'ation'#10'h|2|letters table||k18'#10'p' +
+    '|fontSize=12;leading=14.399999999999999||Typography '#226#130#172'5' +
+    ' and';
+    Sum: 'f9283a638137c9ef82ab5f55889d969e'),
+    (Name: 'toc11'; Spec:
+    'doc|300|250|30,30,20,20|0'#10'toc|-1|1|fontSize=10;leading=12'#10'p' +
+    'b|'#10'h|0|lines an||'#10'p|fontSize=15;leading=18.0;alignment=jus' +
+    'tify;spaceAfter=9||words it na'#195#175've reportlab un'#194#173'b' +
+    'e'#194#173'liev'#194#173'able words to paragraph dog. is paper doc' +
+    'ument jumps internationalisation a Quick dog. internationalisation' +
+    ' splitting words'#10'h|0|Quick na'#195#175've un'#194#173'be'#194#173 +
+    'liev'#194#173'able and brown 3.14|fontSize=14;leading=17;keepWithN' +
+    'ext=1|k1'#10'p|fontSize=12;leading=14.399999999999999||<para align' +
+    '="right" fg="blue" size="9" lindent="+5">in page justification, pa' +
+    'ge page a na'#195#175've an over over dog. an caf'#195#169' dog. a' +
+    'n a is paragraph caf'#195#169' internationalisation</para>'#10'h|1' +
+    '|to words splitting paper splitting brown||k2'#10'p|fontSize=10;le' +
+    'ading=12.0;endDots=.||Typography hy'#194#173'phen'#194#173'ation h' +
+    'y'#194#173'phen'#194#173'ation the 3.14 jumps a words'#10'h|1|line' +
+    's|fontSize=14;leading=17;keepWithNext=1|'#10'p|fontSize=10;leading' +
+    '=12.0||table Typography of caf'#195#169' caf'#195#169' 3.14<img sr' +
+    'c="pygold.png" width="10%" height="50%"/> paper an and splitting r' +
+    'eportlab paper<font color="navy" size="-2"><font color="green" siz' +
+    'e="14">to splitting in the</font> is</font> '#226#130#172'5 words ' +
+    'page the document '#226#130#172'5 is hy'#194#173'phen'#194#173'ati' +
+    'on justification, '#10'h|0|Typography letters splitting Typography' +
+    ' paper is|fontSize=14;leading=17;keepWithNext=1|k4'#10'p|fontSize=' +
+    '8;leading=9.6;alignment=center;rightIndent=10||reportlab dog. pape' +
+    'r an fox 3.14 internationalisation justification, <font face="Helv' +
+    'etica-Bold">of internationalisation letters letters table letters ' +
+    'words jumps</font> <sub rise="3" size="70%">brown fox</sub> <nobr>' +
+    'over letters and caf'#195#169' splitting</nobr> '#10'h|2|the fox|f' +
+    'ontSize=14;leading=17;keepWithNext=1|'#10'p|fontSize=8;leading=9.6' +
+    ';backColor=red||<u>brown table document</u> '#10'h|1|letters inter' +
+    'nationalisation of over table document|fontSize=14;leading=17;keep' +
+    'WithNext=1|'#10'p|fontSize=12;leading=14.399999999999999;alignment' +
+    '=right||<font face="Courier">justification, document</font><u>lett' +
+    'ers and dog. caf'#195#169' hy'#194#173'phen'#194#173'ation un'#194 +
+    #173'be'#194#173'liev'#194#173'able</u> <link href="#here" underlin' +
+    'e="1" ucolor="#336699"><strong><em>&lt;tag&gt; and '#226#130#172'5' +
+    ' justification, lines</em></strong> a</link> fox un'#194#173'be'#194 +
+    #173'liev'#194#173'able fox fox splitting of justification, words r' +
+    'eportlab na'#195#175've&alpha;&nbsp;&#65;&#x42;&nosuch; '#10'h|3|d' +
+    'ocument &lt;tag&gt; words is paragraph is||k7'#10'p|fontSize=10;le' +
+    'ading=12.0;bulletIndent=0;bulletAnchor=end;leftIndent=20|-|xxxxxxx' +
+    'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx letters just' +
+    'ification, brown'#10'h|2|the|fontSize=14;leading=17;keepWithNext=1' +
+    '|'#10'p|fontSize=10;leading=12.0||words Quick '#226#130#172'5 &amp' +
+    '; over in letters it '#10'h|1|is is||'#10'p|fontSize=15;leading=18' +
+    '.0;autoLeading=off||Typography a is document paper justification, ' +
+    'brown in na'#195#175've dog. hy'#194#173'phen'#194#173'ation is 3.' +
+    '14 Quick table brown to to words the abcdefghijabcdefghijabcdefghi' +
+    'jabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij'#10'h' +
+    '|0|it Typography paper jumps over splitting|fontSize=14;leading=17' +
+    ';keepWithNext=1|k10'#10'p|fontSize=10;leading=12.0||<super><i>spli' +
+    'tting document jumps lines the jumps in</i> paper</super> reportla' +
+    'b dog. justification, hy'#194#173'phen'#194#173'ation in<seq id="x' +
+    '"/> <b>paper an justification, Typography &amp;</b> <nobr>Quick li' +
+    'nes 3.14 &lt;tag&gt;</nobr> '#10'h|1|an and document table it inte' +
+    'rnationalisation|fontSize=14;leading=17;keepWithNext=1|k11'#10'p|f' +
+    'ontSize=15;leading=18.0;bulletIndent=4;bulletAnchor=start;leftInde' +
+    'nt=20|'#226#128#162'|paragraph lines dog. letters no'#194#160'brea' +
+    'k of 3.14 paper it&alpha;&nbsp;&#65;&#x42;&nosuch; <strike>paragra' +
+    'ph lazy jumps is the</strike>letters is <strike><font face="Courie' +
+    'r">Typography</font> un'#194#173'be'#194#173'liev'#194#173'able</s' +
+    'trike>Quick lines caf'#195#169' Quick page reportlab '#10'h|1|line' +
+    's splitting no'#194#160'break 3.14 splitting 3.14||'#10'p|fontSize' +
+    '=10;leading=12.0;leftIndent=10||<sub rise="3" size="70%"><u>brown ' +
+    'dog. caf'#195#169' splitting table</u> it</sub> '#10'h|0|reportlab' +
+    ' document||'#10'p|fontSize=10;leading=12.0||xxxxxxxxxxxxxxxxxxxxxx' +
+    'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx hy'#194#173'phen'#194#173'a' +
+    'tion and words'#10'h|1|lines|fontSize=14;leading=17;keepWithNext=1' +
+    '|k14'#10'p|fontSize=12;leading=14.399999999999999;textColor=blue;b' +
+    'ulletIndent=0;bulletAnchor=numeric;leftIndent=20|-|browna and Typo' +
+    'graphy page &lt;tag&gt; words dog. page is no'#194#160'break a it ' +
+    'an a &amp; table<sub rise="3" size="70%"><strong><em>international' +
+    'isation the na'#195#175've table un'#194#173'be'#194#173'liev'#194 +
+    #173'able</em></strong> and</sub>'#10'h|3|a|fontSize=14;leading=17;' +
+    'keepWithNext=1|'#10'p|fontSize=12;leading=14.399999999999999;right' +
+    'Indent=15||words caf'#195#169' a paper<u color="blue" width="0.1*F' +
+    '" offset="-0.2*f" kind="double" gap="1">caf'#195#169' is</u>lines ' +
+    'to Quick jumps <font face="times"><strike>words brown an dog. just' +
+    'ification, na'#195#175've fox Typography</strike> &amp;</font> laz' +
+    'y<onDraw name="dot" label="ab"/>hy'#194#173'phen'#194#173'ation to' +
+    ' &amp; hy'#194#173'phen'#194#173'ation splitting<onDraw name="dot"' +
+    ' label="ab"/>'#10'h|2|3.14|fontSize=14;leading=17;keepWithNext=1|k' +
+    '16'#10'p|fontSize=12;leading=14.399999999999999;firstLineIndent=-8' +
+    ';spaceAfter=9;underlineOffset=-1||<para align="right" fg="blue" si' +
+    'ze="9" lindent="+5">reportlab in Quick WWWWWWWWWWWWWWWWWWWWWWWWWWW' +
+    'WWWWWW</para>'#10'h|0|and lines lazy words is the|fontSize=14;lead' +
+    'ing=17;keepWithNext=1|k17'#10'p|fontSize=15;leading=18.0;alignment' +
+    '=center||<span backColor="#336699">hy'#194#173'phen'#194#173'ation' +
+    ' the '#226#130#172'5 &amp; over page dog.</span>'#10'h|0|&lt;tag&g' +
+    't; the lazy is an caf'#195#169'||k18'#10'p|fontSize=8;leading=9.6;' +
+    'alignment=justify||Typography words page dog. and no'#194#160'brea' +
+    'k un'#194#173'be'#194#173'liev'#194#173'able in Typography &lt;tag' +
+    '&gt; to and reportlab an 3.14 to '#226#130#172'5 and na'#195#175'v' +
+    'e na'#195#175've'#10'h|2|dog. an internationalisation the un'#194#173 +
+    'be'#194#173'liev'#194#173'able no'#194#160'break||k19'#10'p|fontSi' +
+    'ze=10;leading=12.0||<u color="blue" width="0.1*F" offset="-0.2*f" ' +
+    'kind="double" gap="1"><font color="blue" size="-2">letters of tabl' +
+    'e table lines justification,</font> reportlab</u> wordspaper it fo' +
+    'x words<img src="pygold.png" width="10%" height="50%"/> <u>un'#194 +
+    #173'be'#194#173'liev'#194#173'able</u> no'#194#160'break an Quick ' +
+    'in<greek>abc</greek> <strong><em>letters and is hy'#194#173'phen'#194 +
+    #173'ation no'#194#160'break Typography Typography</em></strong>'#10 +
+    'h|2|and the||k20'#10'p|fontSize=12;leading=14.399999999999999||int' +
+    'ernationalisation dog. table paper dog. of words no'#194#160'break' +
+    ' '#226#130#172'5 an caf'#195#169' lazy 3.14 table of caf'#195#169' ' +
+    'na'#195#175've internationalisation page justification,'#10'h|2|an' +
+    '||'#10'p|fontSize=10;leading=12.0;firstLineIndent=-8;bulletIndent=' +
+    '0;bulletAnchor=middle;leftIndent=20|-|WWWWWWWWWWWWWWWWWWWWWWWWWWWW' +
+    'WWWWW justification, reportlab 3.14'#10'h|3|reportlab||k22'#10'p|f' +
+    'ontSize=10;leading=12.0;leftIndent=10||<strike><u>na'#195#175've u' +
+    'n'#194#173'be'#194#173'liev'#194#173'able lines Typography lines</' +
+    'u> internationalisation</strike>'#10'h|2|of||'#10'p|fontSize=8;lea' +
+    'ding=9.6;firstLineIndent=-8||reportlab document internationalisati' +
+    'on fox and letters<unichar code="0x20ac"/> is un'#194#173'be'#194#173 +
+    'liev'#194#173'able an caf'#195#169' splitting &lt;tag&gt; an jumps' +
+    ' <i>lazy paragraph is na'#195#175've table</i> jumps '#10'h|2|line' +
+    's|fontSize=14;leading=17;keepWithNext=1|'#10'p|fontSize=10;leading' +
+    '=12.0||document an paper dog. the lazy reportlab of reportlab is b' +
+    'rown Quick paper to splitting paragraph and &lt;tag&gt; an hy'#194 +
+    #173'phen'#194#173'ation'#10'h|1|un'#194#173'be'#194#173'liev'#194#173 +
+    'able brown|fontSize=14;leading=17;keepWithNext=1|k25'#10'p|fontSiz' +
+    'e=10;leading=12.0;firstLineIndent=-8||dog. &amp; internationalisat' +
+    'ion hy'#194#173'phen'#194#173'ation dog. Quick dog.document lines ' +
+    'an and<greek>abc</greek> <i>paragraph reportlab</i> letters na'#195 +
+    #175've fox<img src="pygold.png"/> in lines <font face="Helvetica-B' +
+    'old">words over words in no'#194#160'break fox</font>'#10'h|2|para' +
+    'graph paragraph Typography an Quick 3.14||'#10'p|fontSize=8;leadin' +
+    'g=9.6||<nobr>hy'#194#173'phen'#194#173'ation a document dog. dog.<' +
+    '/nobr>';
+    Sum: '1183fdb2595ca0d585dc952f5914d4b3'),
+    (Name: 'toc12'; Spec:
+    'doc|300|250|30,30,20,20|0'#10'toc|1|1|fontSize=15;leading=18.0;ali' +
+    'gnment=justify;textColor=navy'#10'pb|'#10'h|1|paragraph||k0'#10'p|' +
+    'fontSize=10;leading=12.0;fontName=Helvetica||jumps '#226#130#172'5' +
+    ' fox table paragraph lazy '#10'h|3|jumps justification,|fontSize=1' +
+    '4;leading=17;keepWithNext=1|k1'#10'p|fontSize=15;leading=18.0||an ' +
+    'lazy '#226#130#172'5 it the <nobr><i>words to caf'#195#169'</i> is' +
+    '</nobr> it internationalisationthe un'#194#173'be'#194#173'liev'#194 +
+    #173'able Quick is<seq id="x"/><b>jumps dog. table and 3.14</b> doc' +
+    'ument un'#194#173'be'#194#173'liev'#194#173'able un'#194#173'be'#194 +
+    #173'liev'#194#173'able un'#194#173'be'#194#173'liev'#194#173'able ' +
+    'Quick brown caf'#195#169' splitting '#10'h|0|words|fontSize=14;lea' +
+    'ding=17;keepWithNext=1|'#10'p|fontSize=15;leading=18.0;allowWidows' +
+    '=0;underlineWidth=0.05*F||<b>na'#195#175've jumps reportlab Quick<' +
+    '/b><link href="#here" underline="1" ucolor="navy">a hy'#194#173'ph' +
+    'en'#194#173'ation words page un'#194#173'be'#194#173'liev'#194#173 +
+    'able caf'#195#169' letters lazy</link> <strike>lines table paragra' +
+    'ph over na'#195#175've an an is</strike>'#10'h|2|fox|fontSize=14;l' +
+    'eading=17;keepWithNext=1|'#10'p|fontSize=15;leading=18.0;underline' +
+    'Width=2||splitting in a reportlab fox na'#195#175've '#226#130#172 +
+    '5<br/> 3.14 and it dog. it Quick jumps un'#194#173'be'#194#173'lie' +
+    'v'#194#173'able <u>lines hy'#194#173'phen'#194#173'ation un'#194#173 +
+    'be'#194#173'liev'#194#173'able paragraph</u> <link href="#here" un' +
+    'derline="1" ucolor="green">a in no'#194#160'break hy'#194#173'phen' +
+    #194#173'ation jumps &lt;tag&gt; jumps</link> '#10'h|2|brown of laz' +
+    'y letters paper document|fontSize=14;leading=17;keepWithNext=1|'#10 +
+    'p|fontSize=8;leading=9.6||page fox na'#195#175've caf'#195#169' &a' +
+    'mp; Quick dog. paragraph document justification, lazy Quick page T' +
+    'ypography page is &amp; Typography document a'#10'h|0|paper|fontSi' +
+    'ze=14;leading=17;keepWithNext=1|'#10'p|fontSize=10;leading=12.0;bu' +
+    'lletIndent=0;bulletAnchor=middle;leftIndent=20|12.5|<a href="docum' +
+    'ent:here" color="green">in justification, in internationalisation ' +
+    'lines document</a>a Typography <link href="#here" underline="1" uc' +
+    'olor="#336699">&lt;tag&gt; to the un'#194#173'be'#194#173'liev'#194 +
+    #173'able jumps</link> and the paragraph Typography to words fox le' +
+    'tters<seq/> '#10'h|3|an||k6'#10'p|fontSize=15;leading=18.0||a '#226 +
+    #130#172'5 a'#10'h|2|dog. un'#194#173'be'#194#173'liev'#194#173'abl' +
+    'e|fontSize=14;leading=17;keepWithNext=1|'#10'p|fontSize=8;leading=' +
+    '9.6;alignment=left;spaceAfter=9||<bullet color="red" indent="3">a<' +
+    'b>b</b></bullet>reportlab paragraph an table document of page it'#10 +
+    'h|1|'#226#130#172'5|fontSize=14;leading=17;keepWithNext=1|'#10'p|f' +
+    'ontSize=12;leading=14.399999999999999||'#226#130#172'5 fox &lt;tag' +
+    '&gt;'#10'h|1|no'#194#160'break|fontSize=14;leading=17;keepWithNext' +
+    '=1|k9'#10'p|fontSize=12;leading=14.399999999999999;allowWidows=0||' +
+    'paragraph splitting na'#195#175've lazy paragraph &amp; paragraph ' +
+    #226#130#172'5<unichar name="greek small letter alpha"/> '#10'h|0|t' +
+    'able||'#10'p|fontSize=15;leading=18.0||<link href="#here" underlin' +
+    'e="1" ucolor="green">un'#194#173'be'#194#173'liev'#194#173'able hy' +
+    #194#173'phen'#194#173'ation</link> reportlab page brown is no'#194 +
+    #160'break na'#195#175've &lt;tag&gt; paper paper paragraph paper j' +
+    'ustification, splitting &lt;tag&gt; letters justification,a &amp; ' +
+    'caf'#195#169' justification, page of '#226#130#172'5 '#10'h|0|lett' +
+    'ers an||k11'#10'p|fontSize=8;leading=9.6||<b>internationalisation ' +
+    'an</b> pagewords paragraph <u>over &lt;tag&gt; splitting internati' +
+    'onalisation in in it</u> <nobr>of page in fox</nobr> <link href="#' +
+    'here" underline="1" ucolor="blue">letters page and</link><i>&lt;ta' +
+    'g&gt; fox jumps brown brown page &lt;tag&gt;</i> '#10'h|2|jumps wo' +
+    'rds||k12'#10'p|fontSize=15;leading=18.0;spaceShrinkage=0.1||3.14 &' +
+    'amp; jumps Quick 3.14 reportlab na'#195#175've table reportlab no'#194 +
+    #160'break lines table it reportlab words abcdefghijabcdefghijabcde' +
+    'fghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij ' +
+    'justification, page justification, letters and'#10'h|1|brown fox||' +
+    'k13'#10'p|fontSize=10;leading=12.0;firstLineIndent=-8||<link href=' +
+    '"#here" underline="1" ucolor="rgb(10,200,30)"><i>hy'#194#173'phen'#194 +
+    #173'ation Typography</i> the</link>splitting paper splitting is hy' +
+    #194#173'phen'#194#173'ation paper words the splitting hy'#194#173'p' +
+    'hen'#194#173'ation splitting un'#194#173'be'#194#173'liev'#194#173 +
+    'able letters caf'#195#169' brown and to <span backColor="red"><nob' +
+    'r>&amp;</nobr> table</span> '#10'h|2|a justification, paragraph li' +
+    'nes words internationalisation|fontSize=14;leading=17;keepWithNext' +
+    '=1|'#10'p|fontSize=10;leading=12.0;spaceBefore=5||Typography &amp;' +
+    ' na'#195#175've words reportlab justification, 3.14 brown splittin' +
+    'g un'#194#173'be'#194#173'liev'#194#173'able lines brown paper lin' +
+    'es Typography in is hy'#194#173'phen'#194#173'ation 3.14 page'#10'h' +
+    '|0|in over it Quick hy'#194#173'phen'#194#173'ation and||'#10'p|fo' +
+    'ntSize=12;leading=14.399999999999999;alignment=justify;autoLeading' +
+    '=max;backColor=green;spaceShrinkage=0;bulletIndent=4;bulletAnchor=' +
+    'end;leftIndent=20|'#226#128#162'|the splitting caf'#195#169' paper' +
+    ' paragraph na'#195#175've Typography paperthe words an caf'#195#169 +
+    ' &lt;tag&gt; a lines<seq id="x"/> <strike>over</strike> 3.14 dog. ' +
+    'no'#194#160'break 3.14'#10'h|2|lines|fontSize=14;leading=17;keepWi' +
+    'thNext=1|'#10'p|fontSize=12;leading=14.399999999999999;fontName=He' +
+    'lvetica;leftIndent=25||<super><strike>lazy &amp; '#226#130#172'5</' +
+    'strike> Quick</super> '#10'h|2|na'#195#175've||k17'#10'p|fontSize=' +
+    '10;leading=12.0;spaceAfter=9;bulletIndent=0;bulletAnchor=middle;le' +
+    'ftIndent=20|12.5|a lines no'#194#160'break jumps a dog. page &amp;' +
+    ' paragraph a letters brown caf'#195#169' <b>paragraph</b> caf'#195 +
+    #169' it internationalisation internationalisation and hy'#194#173'p' +
+    'hen'#194#173'ation '#10'h|0|hy'#194#173'phen'#194#173'ation hy'#194 +
+    #173'phen'#194#173'ation||k18'#10'p|fontSize=8;leading=9.6||<u colo' +
+    'r="#336699" width="0.1*F" offset="-0.2*f" kind="double" gap="1">ta' +
+    'ble</u><nobr>words</nobr><strike><a href="#here" color="#336699">a' +
+    'nd words 3.14 no'#194#160'break no'#194#160'break the</a> justific' +
+    'ation,</strike>'#10'h|1|dog. words reportlab letters the internati' +
+    'onalisation||'#10'p|fontSize=15;leading=18.0;textTransform=none;bu' +
+    'lletIndent=4;bulletAnchor=middle;leftIndent=20|-|to an jumps jumps' +
+    '<super>internationalisation &amp; of Quick &amp;</super> &amp; 3.1' +
+    '4 paragraph page splitting &lt;tag&gt; hy'#194#173'phen'#194#173'a' +
+    'tion is<seq/> fox 3.14 &amp; &lt;tag&gt; lazy splitting over split' +
+    'ting '#10'h|3|words||k20'#10'p|fontSize=12;leading=14.399999999999' +
+    '999;alignment=justify;allowWidows=0||un'#194#173'be'#194#173'liev'#194 +
+    #173'able jumps fox page fox it document 3.14 lines dog. paragraph ' +
+    'Quick an over splitting it splitting justification, no'#194#160'br' +
+    'eak words'#10'h|0|Quick &lt;tag&gt; internationalisation &amp; and' +
+    ' 3.14||'#10'p|fontSize=12;leading=14.399999999999999;alignment=jus' +
+    'tify;bulletIndent=0;bulletAnchor=end;leftIndent=20|'#226#128#162'|' +
+    '<link href="#here" underline="1" ucolor="#336699">Quick it the na'#195 +
+    #175've table internationalisation over caf'#195#169'</link> caf'#195 +
+    #169' lazy paper <i>caf'#195#169'</i> Typography the internationali' +
+    'sation the an it &amp; is'#10'h|1|paper '#226#130#172'5 internatio' +
+    'nalisation it internationalisation table||'#10'p|fontSize=10;leadi' +
+    'ng=12.0;spaceBefore=5||caf'#195#169' an &lt;tag&gt;'#10'h|3|the Qu' +
+    'ick letters an a internationalisation|fontSize=14;leading=17;keepW' +
+    'ithNext=1|k23'#10'p|fontSize=10;leading=12.0;rightIndent=15||<bull' +
+    'et color="red" indent="3">a<b>b</b></bullet>fox jumps Typography b' +
+    'rown is caf'#195#169' internationalisation<br/>no'#194#160'break p' +
+    'aper lines in to paragraph <link href="#here" underline="1" ucolor' +
+    '="green"><strong><em>paper table '#226#130#172'5</em></strong> is<' +
+    '/link> hy'#194#173'phen'#194#173'ation <sub rise="3" size="70%">br' +
+    'own dog. &amp; &amp; '#226#130#172'5 page</sub> '#10'h|1|and inter' +
+    'nationalisation||'#10'p|fontSize=10;leading=12.0||lazy justificati' +
+    'on, to the un'#194#173'be'#194#173'liev'#194#173'able letters dog.' +
+    ' &amp; words hy'#194#173'phen'#194#173'ation the table &amp; and i' +
+    'nternationalisation in and abcdefghijabcdefghijabcdefghijabcdefghi' +
+    'jabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij na'#195#175've' +
+    ' 3.14 and'#10'h|1|&amp; in lines table brown is||k25'#10'p|fontSiz' +
+    'e=12;leading=14.399999999999999;rightIndent=10||<link href="#here"' +
+    ' underline="1" ucolor="green">dog. words lines 3.14 '#226#130#172'5' +
+    ' &lt;tag&gt;</link> to justification, <nobr><u>letters na'#195#175 +
+    've lazy</u> Typography</nobr> 3.14 lazy a Typography the na'#195#175 +
+    've caf'#195#169' paper internationalisation &lt;tag&gt; brown<a na' +
+    'me="here"/> '#10'h|3|paper letters|fontSize=14;leading=17;keepWith' +
+    'Next=1|'#10'p|fontSize=10;leading=12.0;strikeWidth=1;strikeOffset=' +
+    '2;strikeGap=2||internationalisation reportlab hy'#194#173'phen'#194 +
+    #173'ation in jumps of lazy internationalisation an paper caf'#195#169 +
+    ' and over internationalisation it table jumps brown page &amp;'#10 +
+    'h|0|fox the '#226#130#172'5 dog. words over|fontSize=14;leading=17' +
+    ';keepWithNext=1|k27'#10'p|fontSize=10;leading=12.0;firstLineIndent' +
+    '=12||table fox &amp;';
+    Sum: 'd16e30286c9426cfd70efbe431b9d1a7'),
+    (Name: 'toc13'; Spec:
+    'doc|300|250|30,30,20,20|0'#10'toc|-1|1|fontSize=8;leading=9.6'#10'p' +
+    'b|'#10'h|1|Quick hy'#194#173'phen'#194#173'ation 3.14 paper an a||' +
+    'k0'#10'p|fontSize=12;leading=14.399999999999999;fontName=Helvetica' +
+    '-Bold||document<br/> <u color="red" width="0.1*F" offset="-0.2*f" ' +
+    'kind="double" gap="1">paper</u> letters paper and &amp; Quick Quic' +
+    'k is '#10'h|1|the|fontSize=14;leading=17;keepWithNext=1|k1'#10'p|f' +
+    'ontSize=15;leading=18.0;alignment=justify;textColor=red;allowOrpha' +
+    'ns=1||&amp; lazy justification,'#10'h|1|internationalisation Typog' +
+    'raphy|fontSize=14;leading=17;keepWithNext=1|k2'#10'p|fontSize=8;le' +
+    'ading=9.6||over caf'#195#169' &amp; of justification, in&alpha;&nb' +
+    'sp;&#65;&#x42;&nosuch; brown over it it lines&alpha;&nbsp;&#65;&#x' +
+    '42;&nosuch; <i>no'#194#160'break the paragraph Quick</i>lines an d' +
+    'ocument internationalisation internationalisation words over justi' +
+    'fication,<img src="pygold.png" width="20" height="15" valign="-20%' +
+    '"/> '#10'h|3|words|fontSize=14;leading=17;keepWithNext=1|k3'#10'p|' +
+    'fontSize=15;leading=18.0||it WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW fox' +
+    ' words'#10'h|2|jumps Quick||k4'#10'p|fontSize=10;leading=12.0;bull' +
+    'etIndent=0;bulletAnchor=end;leftIndent=20|-|of &lt;tag&gt;is in le' +
+    'tters <nobr><link href="#here" underline="1" ucolor="rgb(10,200,30' +
+    ')">an and na'#195#175've</link> table</nobr> <a href="https://exam' +
+    'ple.com/a" color="#336699">Quick internationalisation letters no'#194 +
+    #160'break caf'#195#169'</a> <super>dog. reportlab brown is caf'#195 +
+    #169' un'#194#173'be'#194#173'liev'#194#173'able</super>&lt;tag&gt;' +
+    ' na'#195#175've &lt;tag&gt;'#10'h|0|words|fontSize=14;leading=17;k' +
+    'eepWithNext=1|'#10'p|fontSize=15;leading=18.0||<bullet color="red"' +
+    ' indent="3">a<b>b</b></bullet>is in splitting caf'#195#169' intern' +
+    'ationalisation words '#10'h|1|&amp; page over words in is||k6'#10'p' +
+    '|fontSize=15;leading=18.0;textTransform=none||abcdefghijabcdefghij' +
+    'abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdef' +
+    'ghij an jumps Typography'#10'h|0|paragraph||'#10'p|fontSize=10;lea' +
+    'ding=12.0;firstLineIndent=-8||and to document letters dog. dog. wo' +
+    'rds reportlab WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW lazy &amp; and &am' +
+    'p; and Quick justification, of over paragraph Quick internationali' +
+    'sation'#10'h|0|brown document fox reportlab letters jumps||k8'#10'p' +
+    '|fontSize=10;leading=12.0;alignment=center;allowWidows=0||dog. &am' +
+    'p; to Typography fox &amp;<b>of fox splitting paper no'#194#160'br' +
+    'eak na'#195#175've</b> na'#195#175've&alpha;&nbsp;&#65;&#x42;&nosu' +
+    'ch; <a href="pdf:other.pdf" color="#336699"><font face="Helvetica-' +
+    'Bold">hy'#194#173'phen'#194#173'ation lines</font> &lt;tag&gt;</a>' +
+    ' na'#195#175've table jumps document lines internationalisation do' +
+    'g.<seq/> '#10'h|0|over|fontSize=14;leading=17;keepWithNext=1|k9'#10 +
+    'p|fontSize=12;leading=14.399999999999999;borderColor=red;borderWid' +
+    'th=1;borderRadius=3||<b><b>the</b> table</b> <font face="times">ov' +
+    'er splitting brown un'#194#173'be'#194#173'liev'#194#173'able over' +
+    ' brown table is</font> '#10'h|3|&lt;tag&gt; the no'#194#160'break ' +
+    #226#130#172'5 to hy'#194#173'phen'#194#173'ation|fontSize=14;leadi' +
+    'ng=17;keepWithNext=1|k10'#10'p|fontSize=12;leading=14.399999999999' +
+    '999;spaceBefore=12||<b>paper in lazy '#226#130#172'5 reportlab spl' +
+    'itting</b> <u><i>caf'#195#169' is</i> no'#194#160'break</u> un'#194 +
+    #173'be'#194#173'liev'#194#173'able letters <u color="navy" width="' +
+    '0.1*F" offset="-0.2*f" kind="double" gap="1"><u color="navy" width' +
+    '="0.1*F" offset="-0.2*f" kind="double" gap="1">&lt;tag&gt; brown</' +
+    'u> Typography</u> <u><nobr>no'#194#160'break paragraph a</nobr> do' +
+    'cument</u>table<img src="pygold.png" width="20" height="15" valign' +
+    '="baseline"/> caf'#195#169' page na'#195#175've page is ';
+    Sum: '5ba93b59132428c690db2561fcc0df33'),
+    (Name: 'toc14'; Spec:
+    'doc|300|250|30,30,20,20|0'#10'toc|0|1|fontSize=10;leading=12'#10'p' +
+    'b|'#10'h|3|to caf'#195#169' lazy a letters justification,|fontSize' +
+    '=14;leading=17;keepWithNext=1|k0'#10'p|fontSize=15;leading=18.0;ba' +
+    'ckColor=rgb(10,200,30)||fox document a &amp; fox fox caf'#195#169' ' +
+    'splitting to fox '#226#130#172'5 jumps reportlab hy'#194#173'phen'#194 +
+    #173'ation paragraph justification, lines &amp; na'#195#175've hy'#194 +
+    #173'phen'#194#173'ation'#10'h|0|paragraph||'#10'p|fontSize=15;lead' +
+    'ing=18.0;borderPadding=1 2 3 4||un'#194#173'be'#194#173'liev'#194#173 +
+    'able lines words page<img src="pygold.png" width="20" height="15" ' +
+    'valign="3"/><font color="red" size="14">paper &lt;tag&gt; an split' +
+    'ting</font> <font color="green" size="0.2in"><sub rise="3" size="7' +
+    '0%">hy'#194#173'phen'#194#173'ation caf'#195#169' lazy</sub> the</' +
+    'font> &lt;tag&gt; page over reportlab Quick dog. '#226#130#172'5 r' +
+    'eportlab &lt;tag&gt; is lines letters Typography document page '#10 +
+    'h|3|hy'#194#173'phen'#194#173'ation to Quick Typography words '#226 +
+    #130#172'5||'#10'p|fontSize=10;leading=12.0;bulletIndent=0;bulletAn' +
+    'chor=middle;leftIndent=20|-|lazy Quick words justification,<unicha' +
+    'r name="greek small letter alpha"/> '#10'h|1|and justification, pa' +
+    'ge is page is|fontSize=14;leading=17;keepWithNext=1|'#10'p|fontSiz' +
+    'e=12;leading=14.399999999999999||the Typography lazy <nobr>paragra' +
+    'ph paper it words of</nobr> <u>justification, a no'#194#160'break ' +
+    'document lines no'#194#160'break</u> Typography brown paragraph 3.' +
+    '14 Typography <u>Quick table Quick</u> '#10'h|2|page and|fontSize=' +
+    '14;leading=17;keepWithNext=1|k4'#10'p|fontSize=12;leading=14.39999' +
+    '9999999999;alignment=justify||page no'#194#160'break over fox '#10 +
+    'h|2|caf'#195#169'||k5'#10'p|fontSize=10;leading=12.0;endDots= .||t' +
+    'o is table&alpha;&nbsp;&#65;&#x42;&nosuch; '#10'h|3|reportlab Quic' +
+    'k||k6'#10'p|fontSize=8;leading=9.6||jumps document Quick paragraph' +
+    ' <font color="green" size="14"><u>&lt;tag&gt; brown of paragraph u' +
+    'n'#194#173'be'#194#173'liev'#194#173'able the Typography caf'#195#169 +
+    '</u> fox</font> <link href="#here" underline="1" ucolor="red">line' +
+    's splitting and 3.14 internationalisation</link> <font face="times' +
+    '"><link href="#here" underline="1" ucolor="navy">paper reportlab n' +
+    'o'#194#160'break lines no'#194#160'break words words paper</link> ' +
+    'internationalisation</font> '#10'h|3|of|fontSize=14;leading=17;kee' +
+    'pWithNext=1|'#10'p|fontSize=12;leading=14.399999999999999;alignmen' +
+    't=justify;allowOrphans=1||na'#195#175've na'#195#175've table hy'#194 +
+    #173'phen'#194#173'ation hy'#194#173'phen'#194#173'ation '#226#130#172 +
+    '5 internationalisation jumps splitting the and brown document jump' +
+    's &amp; paper letters the splitting 3.14'#10'h|1|fox dog. '#226#130 +
+    #172'5 letters Quick reportlab|fontSize=14;leading=17;keepWithNext=' +
+    '1|'#10'p|fontSize=10;leading=12.0||<para align="right" fg="blue" s' +
+    'ize="9" lindent="+5"><font color="rgb(10,200,30)" size="0.2in">the' +
+    ' hy'#194#173'phen'#194#173'ation Quick brown Typography document</' +
+    'font> </para>'#10'h|3|of||k9'#10'p|fontSize=10;leading=12.0;underl' +
+    'ineOffset=-1||splitting reportlab '#226#130#172'5 &lt;tag&gt; Typo' +
+    'graphyit Typography a internationalisation <nobr>over</nobr><span ' +
+    'backColor="navy">splitting no'#194#160'break paragraph caf'#195#169 +
+    '</span> <strike><u>Quick internationalisation brown Quick</u> caf'#195 +
+    #169'</strike>caf'#195#169' brown lines fox is reportlab is '#10'h|' +
+    '2|brown is|fontSize=14;leading=17;keepWithNext=1|k10'#10'p|fontSiz' +
+    'e=10;leading=12.0;spaceBefore=12;borderColor=red;borderWidth=1;bor' +
+    'derRadius=3||<sub rise="3" size="70%">dog. paper</sub> <u><b>&lt;t' +
+    'ag&gt; reportlab jumps na'#195#175've words an is brown</b> justif' +
+    'ication,</u>and dog. table lines splitting document '#226#130#172'5' +
+    ' and <strike><b>internationalisation in splitting it words over</b' +
+    '> no'#194#160'break</strike> '#10'h|3|document the||k11'#10'p|font' +
+    'Size=10;leading=12.0;spaceAfter=9||<a href="#here" color="blue"><s' +
+    'ub rise="3" size="70%">un'#194#173'be'#194#173'liev'#194#173'able ' +
+    'fox page '#226#130#172'5</sub> justification,</a> '#10'h|2|&amp; n' +
+    'a'#195#175've|fontSize=14;leading=17;keepWithNext=1|'#10'p|fontSiz' +
+    'e=12;leading=14.399999999999999||<bullet color="red" indent="3">a<' +
+    'b>b</b></bullet>paragraph letters justification,'#10'h|1|a|fontSiz' +
+    'e=14;leading=17;keepWithNext=1|'#10'p|fontSize=15;leading=18.0;ali' +
+    'gnment=justify;borderColor=red;borderWidth=1;borderRadius=3||caf'#195 +
+    #169' in &lt;tag&gt; '#10'h|3|no'#194#160'break is|fontSize=14;lead' +
+    'ing=17;keepWithNext=1|'#10'p|fontSize=12;leading=14.39999999999999' +
+    '9;linkUnderline=1||3.14 lazy brown'#10'h|1|letters '#226#130#172'5' +
+    '|fontSize=14;leading=17;keepWithNext=1|'#10'p|fontSize=10;leading=' +
+    '12.0;spaceAfter=6||fox abcdefghijabcdefghijabcdefghijabcdefghijabc' +
+    'defghijabcdefghijabcdefghijabcdefghijabcdefghij lines in';
+    Sum: 'd6645e5098e39ae8ef80bdf54b719de3'),
+    (Name: 'toc15'; Spec:
+    'doc|300|250|30,30,20,20|0'#10'toc|-1||fontSize=10;leading=12'#10'h' +
+    '|2|the||'#10'p|fontSize=15;leading=18.0;spaceBefore=12||internatio' +
+    'nalisation &amp;&lt;tag&gt; splitting no'#194#160'break a and an c' +
+    'af'#195#169' '#10'h|2|hy'#194#173'phen'#194#173'ation paragraph||k' +
+    '1'#10'p|fontSize=10;leading=12.0||table page fox no'#194#160'break' +
+    ' &amp; un'#194#173'be'#194#173'liev'#194#173'able table words spli' +
+    'tting un'#194#173'be'#194#173'liev'#194#173'able page internationa' +
+    'lisation &amp; &amp; of document to paper lines to'#10'h|3|jumps p' +
+    'aragraph justification, reportlab lazy of||'#10'p|fontSize=10;lead' +
+    'ing=12.0;borderColor=red;borderWidth=1;borderRadius=3;bulletIndent' +
+    '=0;bulletAnchor=end;leftIndent=20|'#226#128#162'|splitting Typogra' +
+    'phy an words over over jumps brown un'#194#173'be'#194#173'liev'#194 +
+    #173'able an caf'#195#169' to paper is Quick &amp; brown un'#194#173 +
+    'be'#194#173'liev'#194#173'able in and'#10'h|2|in internationalisat' +
+    'ion|fontSize=14;leading=17;keepWithNext=1|'#10'p|fontSize=10;leadi' +
+    'ng=12.0||internationalisation paragraph letters'#10'h|1|brown in u' +
+    'n'#194#173'be'#194#173'liev'#194#173'able and the an|fontSize=14;l' +
+    'eading=17;keepWithNext=1|'#10'p|fontSize=10;leading=12.0||<font co' +
+    'lor="#336699" size="-2">3.14 no'#194#160'break table splitting</fo' +
+    'nt> justification, is and over justification,reportlab is splittin' +
+    'g splitting page Quick<unichar name="greek small letter alpha"/> n' +
+    'a'#195#175've caf'#195#169' Typography an <span backColor="#336699' +
+    '">document &lt;tag&gt; words document to</span> '#10'h|2|is||'#10'p' +
+    '|fontSize=12;leading=14.399999999999999;alignment=right||table na'#195 +
+    #175've is paragraph an letters justification, dog. the Typography ' +
+    'over the justification, of &amp; paper words to na'#195#175've is'#10 +
+    'h|3|internationalisation|fontSize=14;leading=17;keepWithNext=1|'#10 +
+    'p|fontSize=15;leading=18.0;underlineWidth=2;underlineOffset=-1||<s' +
+    'pan backColor="rgb(10,200,30)">'#226#130#172'5 of is to 3.14</span' +
+    '> '#10'h|1|document table a jumps paper un'#194#173'be'#194#173'li' +
+    'ev'#194#173'able||'#10'p|fontSize=15;leading=18.0;leftIndent=10;sp' +
+    'aceAfter=6;textTransform=none||document un'#194#173'be'#194#173'li' +
+    'ev'#194#173'able<onDraw name="dot" label="ab"/>internationalisatio' +
+    'n in splitting '#10'h|3|justification, paragraph|fontSize=14;leadi' +
+    'ng=17;keepWithNext=1|k8'#10'p|fontSize=10;leading=12.0;alignment=j' +
+    'ustify;firstLineIndent=12||<bullet color="red" indent="3">a<b>b</b' +
+    '></bullet>&lt;tag&gt; xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' +
+    'xxxxxxxxxxxxxxxx caf'#195#169' to'#10'h|2|over table||'#10'p|fontS' +
+    'ize=15;leading=18.0||<i><nobr>'#226#130#172'5 letters internationa' +
+    'lisation paper table lazy brown '#226#130#172'5</nobr> lazy</i> '#10 +
+    'h|0|brown|fontSize=14;leading=17;keepWithNext=1|'#10'p|fontSize=12' +
+    ';leading=14.399999999999999;allowWidows=0||no'#194#160'break 3.14 ' +
+    'in Typography and ofletters jumps letters &lt;tag&gt;<link href="#' +
+    'here" underline="1" ucolor="rgb(10,200,30)"><b>paragraph '#226#130 +
+    #172'5 over caf'#195#169' hy'#194#173'phen'#194#173'ation lines jus' +
+    'tification,</b> no'#194#160'break</link> document page is it<unich' +
+    'ar name="greek small letter alpha"/> '#10'h|2|page page na'#195#175 +
+    've an caf'#195#169' Typography|fontSize=14;leading=17;keepWithNext' +
+    '=1|'#10'p|fontSize=8;leading=9.6;underlineColor=navy;strikeColor=r' +
+    'ed||reportlab no'#194#160'break hy'#194#173'phen'#194#173'ation ju' +
+    'stification, paragraph to un'#194#173'be'#194#173'liev'#194#173'ab' +
+    'le Typography &lt;tag&gt; brown lazy document &lt;tag&gt; &amp; &l' +
+    't;tag&gt; abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdef' +
+    'ghijabcdefghijabcdefghijabcdefghij caf'#195#169' no'#194#160'break' +
+    ' lazy in splitting'#10'h|0|fox dog.|fontSize=14;leading=17;keepWit' +
+    'hNext=1|k12'#10'p|fontSize=8;leading=9.6||it Typography it documen' +
+    't it &lt;tag&gt; in a page of &lt;tag&gt; abcdefghijabcdefghijabcd' +
+    'efghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij' +
+    ' fox caf'#195#169' caf'#195#169' Typography un'#194#173'be'#194#173 +
+    'liev'#194#173'able over of fox the'#10'h|2|Typography||k13'#10'p|f' +
+    'ontSize=12;leading=14.399999999999999;alignment=justify||document ' +
+    'in paper<greek>abc</greek> <i>paper</i><nobr><font color="green" s' +
+    'ize="-2">page</font> and</nobr> <u color="#336699" width="0.1*F" o' +
+    'ffset="-0.2*f" kind="double" gap="1">lazy</u> <nobr>&lt;tag&gt; wo' +
+    'rds &lt;tag&gt; na'#195#175've document dog. in</nobr> <i>lines it' +
+    ' dog. no'#194#160'break</i>un'#194#173'be'#194#173'liev'#194#173'a' +
+    'ble hy'#194#173'phen'#194#173'ation internationalisation page &lt;' +
+    'tag&gt; na'#195#175've<img src="pygold.png" width="10%" height="50' +
+    '%"/>'#10'h|0|the &amp;|fontSize=14;leading=17;keepWithNext=1|'#10'p' +
+    '|fontSize=12;leading=14.399999999999999||page dog. reportlab an no' +
+    #194#160'break page '#10'h|1|document||k15'#10'p|fontSize=10;leadin' +
+    'g=12.0;endDots=.||<para align="right" fg="blue" size="9" lindent="' +
+    '+5">an xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' +
+    'x reportlab letters</para>'#10'h|0|3.14 Quick a table page no'#194 +
+    #160'break||'#10'p|fontSize=10;leading=12.0||lines internationalisa' +
+    'tion paper to paper and a na'#195#175've to dog. justification, in' +
+    'ternationalisation brown fox no'#194#160'break table caf'#195#169' ' +
+    '3.14 hy'#194#173'phen'#194#173'ation &lt;tag&gt;'#10'h|2|an|fontSi' +
+    'ze=14;leading=17;keepWithNext=1|'#10'p|fontSize=15;leading=18.0;au' +
+    'toLeading=off||document splitting document table of un'#194#173'be' +
+    #194#173'liev'#194#173'able it to jumps '#226#130#172'5 &lt;tag&gt;' +
+    ' to '#226#130#172'5 dog. paragraph '#226#130#172'5 hy'#194#173'phe' +
+    'n'#194#173'ation justification, the abcdefghijabcdefghijabcdefghij' +
+    'abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij caf'#195 +
+    #169#10'h|3|brown Quick Quick paper justification, letters||'#10'p|' +
+    'fontSize=12;leading=14.399999999999999||hy'#194#173'phen'#194#173'a' +
+    'tion a brown'#10'h|1|Typography||k19'#10'p|fontSize=8;leading=9.6;' +
+    'alignment=right;fontName=Helvetica;linkUnderline=1||<strike><nobr>' +
+    'of it un'#194#173'be'#194#173'liev'#194#173'able internationalisat' +
+    'ion lazy paragraph fox</nobr> internationalisation</strike>over no' +
+    #194#160'break internationalisation page &lt;tag&gt;<seq/> <strike>' +
+    '<super>it na'#195#175've &lt;tag&gt; hy'#194#173'phen'#194#173'ati' +
+    'on</super> 3.14</strike><b>to words splitting na'#195#175've repor' +
+    'tlab na'#195#175've Typography internationalisation</b> '#10'h|2|j' +
+    'ustification,|fontSize=14;leading=17;keepWithNext=1|k20'#10'p|font' +
+    'Size=10;leading=12.0;alignment=justify;fontName=Times-Roman;backCo' +
+    'lor=rgb(10,200,30)||to Quick paper lazy &lt;tag&gt; paragraph dog.' +
+    ' no'#194#160'break internationalisation paragraph to un'#194#173'b' +
+    'e'#194#173'liev'#194#173'able and '#226#130#172'5 splitting over h' +
+    'y'#194#173'phen'#194#173'ation words is &lt;tag&gt;'#10'h|1|Quick ' +
+    'lines na'#195#175've &amp; paper hy'#194#173'phen'#194#173'ation|f' +
+    'ontSize=14;leading=17;keepWithNext=1|'#10'p|fontSize=10;leading=12' +
+    '.0||<para align="right" fg="blue" size="9" lindent="+5">'#226#130#172 +
+    '5 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcd' +
+    'efghijabcdefghijabcdefghij &lt;tag&gt; Quick</para>'#10'h|0|over l' +
+    'azy||k22'#10'p|fontSize=10;leading=12.0;autoLeading=off;bulletInde' +
+    'nt=0;bulletAnchor=middle;leftIndent=20|12.5|&amp; hy'#194#173'phen' +
+    #194#173'ation hy'#194#173'phen'#194#173'ation document in<unichar ' +
+    'code="0x20ac"/> <b>&amp; fox paper table</b>splitting a Quick and ' +
+    '<a href="pdf:other.pdf" color="#336699"><super>3.14 reportlab un'#194 +
+    #173'be'#194#173'liev'#194#173'able fox justification,</super> lazy' +
+    '</a> &lt;tag&gt; fox it Typography '#10'h|2|&amp;||k23'#10'p|fontS' +
+    'ize=8;leading=9.6||an brown un'#194#173'be'#194#173'liev'#194#173'a' +
+    'ble is words '#10'h|3|Quick in jumps page of un'#194#173'be'#194#173 +
+    'liev'#194#173'able||'#10'p|fontSize=12;leading=14.399999999999999;' +
+    'alignment=justify||an &lt;tag&gt; hy'#194#173'phen'#194#173'ation ' +
+    'Typography '#226#130#172'5 no'#194#160'break Quick dog. &lt;tag&gt' +
+    '; the letters a splitting justification, is 3.14 lazy to hy'#194#173 +
+    'phen'#194#173'ation caf'#195#169#10'h|1|over|fontSize=14;leading=1' +
+    '7;keepWithNext=1|k25'#10'p|fontSize=10;leading=12.0||'#226#130#172 +
+    '5 words over of words it hy'#194#173'phen'#194#173'ation reportlab' +
+    ' paragraph internationalisation is reportlab brown Quick words to ' +
+    'brown Typography jumps lazy';
+    Sum: '6db1d9a047550acdfbdacff9038f5285'),
+    (Name: 'toc16'; Spec:
+    'doc|300|250|30,30,20,20|0'#10'toc|1||fontSize=15;leading=18.0;spac' +
+    'eAfter=9;splitLongWords=0'#10'h|1|table|fontSize=14;leading=17;kee' +
+    'pWithNext=1|k0'#10'p|fontSize=15;leading=18.0;firstLineIndent=-8||' +
+    '<b>un'#194#173'be'#194#173'liev'#194#173'able Typography Quick pap' +
+    'er fox</b> in words fox &lt;tag&gt; 3.14 reportlab lines <super>do' +
+    'cument</super> <font color="blue" size="-2">justification, it para' +
+    'graph 3.14</font><b>in letters and of</b> '#10'h|2|Typography|font' +
+    'Size=14;leading=17;keepWithNext=1|k1'#10'p|fontSize=8;leading=9.6;' +
+    'alignment=center;bulletIndent=0;bulletAnchor=end;leftIndent=20|'#226 +
+    #128#162'|and lines reportlab 3.14 jumps brown words letters fox ov' +
+    'er lazy &amp; document Quick document lines to the 3.14 dog. it &a' +
+    'mp; na'#195#175've fox'#10'h|2|paper|fontSize=14;leading=17;keepWi' +
+    'thNext=1|k2'#10'p|fontSize=10;leading=12.0;borderPadding=3;justify' +
+    'LastLine=3||letters hy'#194#173'phen'#194#173'ation hy'#194#173'ph' +
+    'en'#194#173'ation to Typography words hy'#194#173'phen'#194#173'at' +
+    'ion a &lt;tag&gt; '#10'h|2|internationalisation||k3'#10'p|fontSize' +
+    '=8;leading=9.6||<i>&lt;tag&gt; internationalisation</i> 3.14 page ' +
+    'jumps 3.14<unichar code="0x20ac"/> &amp; &amp; a of and <sub rise=' +
+    '"3" size="70%">internationalisation table is letters and fox</sub>' +
+    ' <u>Quick &amp; internationalisation lines is na'#195#175've inter' +
+    'nationalisation</u> '#10'h|0|fox hy'#194#173'phen'#194#173'ation a' +
+    ' no'#194#160'break fox jumps||k4'#10'p|fontSize=12;leading=14.3999' +
+    '99999999999;bulletIndent=4;bulletAnchor=numeric;leftIndent=20|-|pa' +
+    'ge an of'#10'h|0|no'#194#160'break paragraph||k5'#10'p|fontSize=8;' +
+    'leading=9.6||internationalisation page xxxxxxxxxxxxxxxxxxxxxxxxxxx' +
+    'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx and'#10'h|2|&lt;tag&gt; of||k6'#10 +
+    'p|fontSize=12;leading=14.399999999999999;spaceAfter=9;spaceShrinka' +
+    'ge=0.1||WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW table reportlab the'#10'h' +
+    '|2|hy'#194#173'phen'#194#173'ation lines|fontSize=14;leading=17;ke' +
+    'epWithNext=1|'#10'p|fontSize=10;leading=12.0;allowWidows=0||of laz' +
+    'y un'#194#173'be'#194#173'liev'#194#173'able is jumps caf'#195#169 +
+    ' internationalisation un'#194#173'be'#194#173'liev'#194#173'able a' +
+    ' no'#194#160'break paragraph no'#194#160'break document to na'#195 +
+    #175've table in Typography lines the'#10'h|0|to||'#10'p|fontSize=1' +
+    '0;leading=12.0||hy'#194#173'phen'#194#173'ation caf'#195#169' is l' +
+    'etters 3.14<super>internationalisation hy'#194#173'phen'#194#173'a' +
+    'tion to</super> document justification, over a brown reportlab<uni' +
+    'char name="greek small letter alpha"/> <link href="#here" underlin' +
+    'e="1" ucolor="navy">Typography it jumps the in to in</link> '#10'h' +
+    '|3|letters &amp; fox jumps paper page||'#10'p|fontSize=10;leading=' +
+    '12.0;allowWidows=0||lines caf'#195#169' abcdefghijabcdefghijabcdef' +
+    'ghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij &' +
+    'lt;tag&gt;'#10'h|3|document jumps|fontSize=14;leading=17;keepWithN' +
+    'ext=1|k10'#10'p|fontSize=15;leading=18.0||<sub rise="3" size="70%"' +
+    '>a in na'#195#175've</sub>'#10'h|0|internationalisation||k11'#10'p' +
+    '|fontSize=10;leading=12.0||abcdefghijabcdefghijabcdefghijabcdefghi' +
+    'jabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij brown fox to'#10 +
+    'h|2|no'#194#160'break lines hy'#194#173'phen'#194#173'ation the wo' +
+    'rds Quick|fontSize=14;leading=17;keepWithNext=1|'#10'p|fontSize=8;' +
+    'leading=9.6;firstLineIndent=12;autoLeading=max||<b>no'#194#160'bre' +
+    'ak the caf'#195#169' &lt;tag&gt; is</b> '#10'h|2|justification, ju' +
+    'mps|fontSize=14;leading=17;keepWithNext=1|'#10'p|fontSize=12;leadi' +
+    'ng=14.399999999999999;spaceBefore=5;backColor=rgb(10,200,30)||hy'#194 +
+    #173'phen'#194#173'ation caf'#195#169' &lt;tag&gt;'#10'h|2|brown||k' +
+    '14'#10'p|fontSize=10;leading=12.0||in brown reportlab xxxxxxxxxxxx' +
+    'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'#10'h|3|the na'#195 +
+    #175've is paper dog. is||k15'#10'p|fontSize=10;leading=12.0||&amp;' +
+    ' letters it na'#195#175've letters paragraph document '#10'h|3|fox' +
+    ' words||k16'#10'p|fontSize=10;leading=12.0;alignment=justify;space' +
+    'Shrinkage=0||jumps the paper';
+    Sum: 'cd5fa2f888bfe71989bfe3319864edad'),
+    (Name: 'toc17'; Spec:
+    'doc|300|250|30,30,20,20|0'#10'toc|1||fontSize=12;leading=14;spaceB' +
+    'efore=4/fontSize=9;leading=11;leftIndent=12'#10'pb|'#10'h|1|lines ' +
+    'reportlab|fontSize=14;leading=17;keepWithNext=1|k0'#10'p|fontSize=' +
+    '10;leading=12.0;textColor=green||Typography no'#194#160'break dog.' +
+    ' lazy splitting of in lines it Typography document <i>jumps a no'#194 +
+    #160'break Typography '#226#130#172'5 in reportlab</i> reportlab na' +
+    #195#175've Typography hy'#194#173'phen'#194#173'ation is reportlab' +
+    ' &lt;tag&gt; '#10'h|1|justification, 3.14 is paragraph Typography ' +
+    'is||'#10'p|fontSize=15;leading=18.0;spaceAfter=9;endDots= .||inter' +
+    'nationalisation the lazy'#10'h|3|un'#194#173'be'#194#173'liev'#194 +
+    #173'able||k2'#10'p|fontSize=10;leading=12.0;bulletIndent=0;bulletA' +
+    'nchor=start;leftIndent=20|-|un'#194#173'be'#194#173'liev'#194#173'a' +
+    'ble and caf'#195#169#10'h|0|splitting brown|fontSize=14;leading=17' +
+    ';keepWithNext=1|k3'#10'p|fontSize=10;leading=12.0;alignment=right;' +
+    'spaceShrinkage=0.1||internationalisation abcdefghijabcdefghijabcde' +
+    'fghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij ' +
+    'splitting un'#194#173'be'#194#173'liev'#194#173'able'#10'h|0|justi' +
+    'fication, Quick|fontSize=14;leading=17;keepWithNext=1|'#10'p|fontS' +
+    'ize=10;leading=12.0||letters fox brown is the letters hy'#194#173'p' +
+    'hen'#194#173'ation 3.14 fox and of no'#194#160'break &lt;tag&gt; l' +
+    'azy paper 3.14 WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW reportlab an fox ' +
+    'hy'#194#173'phen'#194#173'ation'#10'h|2|paper over '#226#130#172'5' +
+    ' brown page to||'#10'p|fontSize=8;leading=9.6;leftIndent=25;spaceS' +
+    'hrinkage=0.1||'#226#130#172'5 Typography no'#194#160'break un'#194 +
+    #173'be'#194#173'liev'#194#173'able Typography justification, parag' +
+    'raph na'#195#175've and lazy splitting no'#194#160'break na'#195#175 +
+    've jumps un'#194#173'be'#194#173'liev'#194#173'able lines internat' +
+    'ionalisation na'#195#175've and an'#10'h|0|the of to &lt;tag&gt; w' +
+    'ords hy'#194#173'phen'#194#173'ation||'#10'p|fontSize=10;leading=1' +
+    '2.0;rightIndent=10;textColor=navy||<span backColor="#336699"><b>ov' +
+    'er paragraph in no'#194#160'break the caf'#195#169' lazy is</b> ta' +
+    'ble</span>internationalisation Typography page paper words over Qu' +
+    'ick reportlab<u>Typography Typography lazy letters</u> '#10'h|1|is' +
+    ' page||'#10'p|fontSize=15;leading=18.0;spaceBefore=12||a to '#226#130 +
+    #172'5 an no'#194#160'break Typography &lt;tag&gt; internationalisa' +
+    'tion justification, &amp; brown no'#194#160'break a in dog. abcdef' +
+    'ghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijab' +
+    'cdefghijabcdefghij table hy'#194#173'phen'#194#173'ation it brown ' +
+    'paper'#10'h|2|paragraph|fontSize=14;leading=17;keepWithNext=1|'#10 +
+    'p|fontSize=15;leading=18.0||<link href="#here" underline="1" ucolo' +
+    'r="green"><link href="#here" underline="1" ucolor="rgb(10,200,30)"' +
+    '>internationalisation over '#226#130#172'5 to a page splitting</li' +
+    'nk> caf'#195#169'</link> a table<unichar code="0x20ac"/> internati' +
+    'onalisation Typography jumps document Quick<strike>letters lines f' +
+    'ox to paper na'#195#175've lazy</strike> '#10'h|1|jumps|fontSize=1' +
+    '4;leading=17;keepWithNext=1|k9'#10'p|fontSize=8;leading=9.6||'#226 +
+    #130#172'5 Quick in';
+    Sum: '3d551a9e830b2f9c15dc800d6ad9fac4'),
+    (Name: 'toc18'; Spec:
+    'doc|300|250|30,30,20,20|0'#10'toc|0|1|fontSize=10;leading=12.0;spa' +
+    'ceShrinkage=0'#10'h|3|in &lt;tag&gt;||k0'#10'p|fontSize=10;leading' +
+    '=12.0||lines of caf'#195#169' in to &lt;tag&gt; reportlab no'#194#160 +
+    'break reportlab an Quick table caf'#195#169' over paper and to '#226 +
+    #130#172'5 brown WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW '#226#130#172'5'#10 +
+    'h|2|&amp;||'#10'p|fontSize=10;leading=12.0;autoLeading=off||intern' +
+    'ationalisation justification, lines'#10'h|1|'#226#130#172'5 docume' +
+    'nt over no'#194#160'break document paper|fontSize=14;leading=17;ke' +
+    'epWithNext=1|'#10'p|fontSize=12;leading=14.399999999999999;textCol' +
+    'or=blue;splitLongWords=0;strikeWidth=1;strikeOffset=2;strikeGap=2|' +
+    '|words lazy of to abcdefghijabcdefghijabcdefghijabcdefghijabcdefgh' +
+    'ijabcdefghijabcdefghijabcdefghijabcdefghij an reportlab paper &lt;' +
+    'tag&gt; of is is a internationalisation hy'#194#173'phen'#194#173'a' +
+    'tion document fox justification, 3.14 the table'#10'h|3|of hy'#194 +
+    #173'phen'#194#173'ation||'#10'p|fontSize=10;leading=12.0||lines na' +
+    #195#175've lines justification, jumps no'#194#160'break<greek>abc<' +
+    '/greek> a words &lt;tag&gt; letters it is hy'#194#173'phen'#194#173 +
+    'ation Typography hy'#194#173'phen'#194#173'ation<link href="#here"' +
+    ' underline="1" ucolor="navy">an words &lt;tag&gt; jumps un'#194#173 +
+    'be'#194#173'liev'#194#173'able splitting lazy table</link> '#10'h|' +
+    '1|&lt;tag&gt;|fontSize=14;leading=17;keepWithNext=1|k4'#10'p|fontS' +
+    'ize=10;leading=12.0;fontName=Courier;leftIndent=25;bulletIndent=4;' +
+    'bulletAnchor=end;leftIndent=20|12.5|<super>paper hy'#194#173'phen'#194 +
+    #173'ation Typography page</super> '#10'h|3|&amp;|fontSize=14;leadi' +
+    'ng=17;keepWithNext=1|k5'#10'p|fontSize=15;leading=18.0;spaceAfter=' +
+    '6;bulletIndent=0;bulletAnchor=middle;leftIndent=20|12.5|<i>Quick n' +
+    'o'#194#160'break internationalisation no'#194#160'break</i> fox in' +
+    ' no'#194#160'break is <font face="Courier">words reportlab paper c' +
+    'af'#195#169' words over no'#194#160'break</font>in<seq id="x"/> <s' +
+    'uper>over Quick dog. lines</super> ';
+    Sum: '857f2dbe70a7fb64e729666d002b06f9'),
+    (Name: 'toc19'; Spec:
+    'doc|300|250|30,30,20,20|0'#10'toc|-1||fontSize=12;leading=14.39999' +
+    '9999999999;rightIndent=10;linkUnderline=1'#10'pb|'#10'h|3|of dog. ' +
+    'page Typography fox reportlab|fontSize=14;leading=17;keepWithNext=' +
+    '1|'#10'p|fontSize=12;leading=14.399999999999999||it hy'#194#173'ph' +
+    'en'#194#173'ation dog. words '#226#130#172'5 hy'#194#173'phen'#194 +
+    #173'ation page it it na'#195#175've hy'#194#173'phen'#194#173'atio' +
+    'n over reportlab to splitting table words jumps jumps &amp;'#10'h|' +
+    '3|brown it|fontSize=14;leading=17;keepWithNext=1|'#10'p|fontSize=1' +
+    '5;leading=18.0;firstLineIndent=-8;strikeWidth=1;strikeOffset=2;str' +
+    'ikeGap=2||<b><b>to of brown brown</b> lines</b> <u color="green" w' +
+    'idth="0.1*F" offset="-0.2*f" kind="double" gap="1">page</u> <u>ove' +
+    'r justification, 3.14 reportlab to in &amp;</u>paper Typography Ty' +
+    'pography lazy Quick <font face="Symbol">un'#194#173'be'#194#173'li' +
+    'ev'#194#173'able &lt;tag&gt; na'#195#175've</font> '#10'h|0|an caf' +
+    #195#169'||k2'#10'p|fontSize=12;leading=14.399999999999999;autoLead' +
+    'ing=off;splitLongWords=0||table no'#194#160'break xxxxxxxxxxxxxxxx' +
+    'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx jumps'#10'h|1|caf'#195 +
+    #169'||k3'#10'p|fontSize=12;leading=14.399999999999999||hy'#194#173 +
+    'phen'#194#173'ation justification, lazy in jumps an reportlab spli' +
+    'tting splitting is &lt;tag&gt; the an is jumps table reportlab '#226 +
+    #130#172'5 fox of'#10'h|2|internationalisation an no'#194#160'break' +
+    ' to splitting un'#194#173'be'#194#173'liev'#194#173'able|fontSize=' +
+    '14;leading=17;keepWithNext=1|k4'#10'p|fontSize=15;leading=18.0||<n' +
+    'obr><font color="green" size="0.2in">splitting is words</font> an<' +
+    '/nobr> '#10'h|3|no'#194#160'break lines reportlab Quick dog. 3.14|' +
+    'fontSize=14;leading=17;keepWithNext=1|k5'#10'p|fontSize=10;leading' +
+    '=12.0;fontName=Helvetica||table Quick is to to paper<seq/> '#10'h|' +
+    '3|no'#194#160'break words|fontSize=14;leading=17;keepWithNext=1|'#10 +
+    'p|fontSize=12;leading=14.399999999999999||caf'#195#169' an justifi' +
+    'cation,'#10'h|1|is document justification, &lt;tag&gt; paper Typog' +
+    'raphy||'#10'p|fontSize=10;leading=12.0;spaceAfter=6||the caf'#195#169 +
+    ' of <nobr>is an an</nobr>of a page caf'#195#169' '#226#130#172'5 n' +
+    'o'#194#160'break an un'#194#173'be'#194#173'liev'#194#173'able<onD' +
+    'raw name="dot" label="ab"/>3.14 in internationalisation an paper j' +
+    'umps dog.<seq id="x"/>'#10'h|1|&lt;tag&gt; na'#195#175've of lette' +
+    'rs internationalisation over|fontSize=14;leading=17;keepWithNext=1' +
+    '|k8'#10'p|fontSize=8;leading=9.6;spaceAfter=9||Quick hy'#194#173'p' +
+    'hen'#194#173'ation caf'#195#169' &amp; and reportlab &amp; the 3.1' +
+    '4 to &amp; caf'#195#169' paper a splitting letters Typography na'#195 +
+    #175've justification, the'#10'h|2|the paragraph a the jumps lines|' +
+    '|k9'#10'p|fontSize=8;leading=9.6;firstLineIndent=-8;spaceBefore=5;' +
+    'borderColor=rgb(10,200,30);borderWidth=1.5;borderPadding=3;justify' +
+    'LastLine=3||<span backColor="red"><b>and no'#194#160'break &lt;tag' +
+    '&gt; page paper jumps is letters</b> &amp;</span> '#10'h|3|un'#194 +
+    #173'be'#194#173'liev'#194#173'able|fontSize=14;leading=17;keepWith' +
+    'Next=1|k10'#10'p|fontSize=8;leading=9.6;leftIndent=10;borderColor=' +
+    'blue;borderWidth=1.5||&amp; document dog. '#10'h|1|un'#194#173'be'#194 +
+    #173'liev'#194#173'able|fontSize=14;leading=17;keepWithNext=1|k11'#10 +
+    'p|fontSize=12;leading=14.399999999999999||dog. the and of it it Qu' +
+    'ick <b><u>reportlab an over the document splitting fox</u> 3.14</b' +
+    '><span backColor="navy">in a 3.14</span> <u color="#336699" width=' +
+    '"0.1*F" offset="-0.2*f" kind="double" gap="1"><i>Typography no'#194 +
+    #160'break reportlab table</i> Typography</u> '#10'h|2|table the|fo' +
+    'ntSize=14;leading=17;keepWithNext=1|'#10'p|fontSize=10;leading=12.' +
+    '0;alignment=right;firstLineIndent=-8;borderColor=#336699;borderWid' +
+    'th=1.5;endDots=.;underlineWidth=2||<para align="right" fg="blue" s' +
+    'ize="9" lindent="+5">&amp; and reportlab</para>'#10'h|0|un'#194#173 +
+    'be'#194#173'liev'#194#173'able words lazy table lines '#226#130#172 +
+    '5|fontSize=14;leading=17;keepWithNext=1|'#10'p|fontSize=12;leading' +
+    '=14.399999999999999;leftIndent=10||<super><b>of paragraph justific' +
+    'ation, it 3.14 over over</b> Quick</super> '#226#130#172'5 table p' +
+    'aper paper it page jumps letters<onDraw name="dot" label="ab"/> <b' +
+    '>table it</b> over the it in caf'#195#169'<unichar name="greek sma' +
+    'll letter alpha"/> '#10'h|2|lines 3.14 letters jumps a dog.|fontSi' +
+    'ze=14;leading=17;keepWithNext=1|k14'#10'p|fontSize=12;leading=14.3' +
+    '99999999999999;bulletIndent=0;bulletAnchor=middle;leftIndent=20|12' +
+    '.5|<strike>lines and jumps hy'#194#173'phen'#194#173'ation 3.14 na' +
+    #195#175've no'#194#160'break is</strike>'#10'h|2|the un'#194#173'b' +
+    'e'#194#173'liev'#194#173'able||k15'#10'p|fontSize=10;leading=12.0;' +
+    'alignment=justify;fontName=Times-Roman||<para align="right" fg="bl' +
+    'ue" size="9" lindent="+5">hy'#194#173'phen'#194#173'ation over jus' +
+    'tification, &lt;tag&gt; justification, splitting letters &amp; let' +
+    'ters justification, na'#195#175've over un'#194#173'be'#194#173'li' +
+    'ev'#194#173'able lazy in splitting paragraph letters international' +
+    'isation &amp;</para>'#10'h|3|lines||'#10'p|fontSize=10;leading=12.' +
+    '0;spaceShrinkage=0.1||<i>the &amp; letters fox document reportlab<' +
+    '/i>'#10'h|1|over|fontSize=14;leading=17;keepWithNext=1|'#10'p|font' +
+    'Size=8;leading=9.6;leftIndent=25;textTransform=lowercase||hy'#194#173 +
+    'phen'#194#173'ation page words'#10'h|1|the fox in reportlab '#226#130 +
+    #172'5 the|fontSize=14;leading=17;keepWithNext=1|k18'#10'p|fontSize' +
+    '=10;leading=12.0||<font color="#336699" size="14">words '#226#130#172 +
+    '5 brown it</font>'#10'h|3|to||'#10'p|fontSize=12;leading=14.399999' +
+    '999999999;rightIndent=10||Quick hy'#194#173'phen'#194#173'ation in' +
+    #10'h|2|internationalisation caf'#195#169' the lazy &lt;tag&gt; of|' +
+    '|'#10'p|fontSize=12;leading=14.399999999999999;borderColor=red;bor' +
+    'derWidth=1;borderRadius=3||<i><u>3.14 un'#194#173'be'#194#173'liev' +
+    #194#173'able na'#195#175've Quick fox na'#195#175've paragraph</u>' +
+    ' an</i> <super><i>the internationalisation of it '#226#130#172'5 o' +
+    'f</i> '#226#130#172'5</super> <link href="#here" underline="1" uco' +
+    'lor="#336699">Typography letters the</link>table fox reportlab '#226 +
+    #130#172'5 justification, 3.14 hy'#194#173'phen'#194#173'ation&alph' +
+    'a;&nbsp;&#65;&#x42;&nosuch;'#10'h|3|paragraph table||k21'#10'p|fon' +
+    'tSize=10;leading=12.0||<bullet color="red" indent="3">a<b>b</b></b' +
+    'ullet><super>over no'#194#160'break</super> is fox over an to word' +
+    's in<onDraw name="dot" label="ab"/><font face="Symbol">splitting</' +
+    'font> words an &amp; to jumps internationalisation justification, ' +
+    'is it paragraph &lt;tag&gt; paragraph '#10'h|0|brown lines &amp; p' +
+    'aper paragraph reportlab||k22'#10'p|fontSize=8;leading=9.6;alignme' +
+    'nt=justify||a xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' +
+    'xxxxxxxx un'#194#173'be'#194#173'liev'#194#173'able reportlab'#10'h' +
+    '|3|words splitting dog. paper of &lt;tag&gt;||k23'#10'p|fontSize=1' +
+    '0;leading=12.0||no'#194#160'break a jumps splitting letters caf'#195 +
+    #169' letters Quick Quick WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW hy'#194 +
+    #173'phen'#194#173'ation un'#194#173'be'#194#173'liev'#194#173'able' +
+    ' lazy the words lines an to 3.14 is &amp;'#10'h|1|in splitting no'#194 +
+    #160'break no'#194#160'break fox to||k24'#10'p|fontSize=10;leading=' +
+    '12.0;borderPadding=2 5;bulletIndent=0;bulletAnchor=numeric;leftInd' +
+    'ent=20|-|<span backColor="rgb(10,200,30)">page &amp;</span> no'#194 +
+    #160'break justification, a into to un'#194#173'be'#194#173'liev'#194 +
+    #173'able <i>lines &lt;tag&gt; justification, page letters internat' +
+    'ionalisation &lt;tag&gt; letters</i> no'#194#160'break 3.14 over<i' +
+    'mg src="pygold.png" width="10%" height="50%"/>'#10'h|2|the|fontSiz' +
+    'e=14;leading=17;keepWithNext=1|'#10'p|fontSize=12;leading=14.39999' +
+    '9999999999;bulletIndent=0;bulletAnchor=end;leftIndent=20|-|lazy in' +
+    'ternationalisation brown '#10'h|2|no'#194#160'break|fontSize=14;le' +
+    'ading=17;keepWithNext=1|k26'#10'p|fontSize=12;leading=14.399999999' +
+    '999999;splitLongWords=0||letters 3.14 3.14';
+    Sum: '36363e7b27de053e0aafa054e2641058'));

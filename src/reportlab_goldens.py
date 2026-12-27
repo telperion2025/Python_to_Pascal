@@ -506,10 +506,117 @@ def _(c):
                     anchorAtXY=True)
 
 
+# ---- small functions ----
+
+
+def attempt(fn):
+    try:
+        r = fn()
+    except Exception as e:
+        return "error: " + type(e).__name__
+    return r
+
+
+def small():
+    from reportlab.lib import colors, pagesizes, styles, units, sequencer
+    row("names", " ".join(sorted(
+        n for n in colors.getAllNamedColors() if n[0] != "_")))
+    texts = """red RED Red navy ReportLabBlue reportlabbluepcmyk #336699 #369
+        0x336699 336699 #33669980 0x33669980 rgb(255,0,0) rgb(100%,50%,0%)
+        rgba(255,0,0,0.5) rgba(10,20,30,50%) hsl(120,100%,50%)
+        hsl(200,30%,70%) hsla(120,100%,50%,0.3) cmyk(0,0,1,0)
+        cmyk(10%,20%,30%,40%) pcmyk(100,65,0,30) cmyka(0,1,0,0,0.5)
+        Whiter(red,0.5) Blacker(red,0.5) Whiter(red) nosuch rgb(1,2)
+        rgb(a,b,c) #12 #xyz hsl(120,100,50) transparent
+        Color(1,0,0) CMYKColor(0,1,0,0)""".split()
+    for t in texts:
+        row("color", t, attempt(lambda: repr(colors.toColor(t))))
+    for v, a in ((0x336699, 0), (0x33669980, 1), (0, 0), (0xffffff, 0)):
+        row("hex", v, a, repr(colors.HexColor(v, hasAlpha=a)))
+    make = [colors.Color(.2, .4, .6), colors.Color(1, 0, 0, .5),
+            colors.Color(.3, .3, .3), colors.CMYKColor(.1, .2, .3, .4),
+            colors.CMYKColor(0, 1, 0, 0, spotName="Hot", density=.7),
+            colors.PCMYKColor(100, 65, 0, 30),
+            colors.PCMYKColor(10, 20, 30, 40, density=50, spotName="S"),
+            colors.CMYKColorSep(0, .5, 1, 0, spotName="Gold", density=.5),
+            colors.PCMYKColorSep(0, 50, 100, 0, spotName="Gold")]
+    for i, c in enumerate(make):
+        row("repr", i, repr(c))
+        row("hexval", i, c.hexval(), c.hexvala())
+        row("bw", i, attempt(lambda: repr(colors.color2bw(c))))
+        # in percent for the PCMYK colours
+        row("alpha", i, attempt(lambda: repr(c.clone(
+            alpha=25 if isinstance(c, colors.PCMYKColor) else .25))))
+        row("whiter", i, attempt(lambda: repr(colors.Whiter(c, .3))))
+        row("blacker", i, attempt(lambda: repr(colors.Blacker(c, .3))))
+        for j, d in enumerate(make):
+            row("mix", i, j, attempt(lambda: repr(
+                colors.linearlyInterpolatedColor(c, d, 1, 5, 2))))
+            row("dist", i, j, attempt(
+                lambda: num(colors.colorDistance(c, d))))
+            row("same", i, j, int(c == d))
+            row("cdist", i, j, attempt(
+                lambda: num(colors.cmykDistance(c, d))))
+        if isinstance(c, colors.CMYKColor):
+            for r in (0, 1):
+                row("fader", i, r, "/".join(
+                    repr(x) for x in c.fader(4, reverse=r)))
+        for rule in "RGB CMYK SEP SEP_BLACK SEP_CMYK".split():
+            fn = getattr(colors, "_enforce" + rule)
+            row("enforce", i, rule, attempt(lambda: repr(fn(c))))
+    for v in ((.1, .2, .3), (0, 0, 0), (1, 1, 1), (1, .5, 0)):
+        row("rgb2cmyk", *map(num, v), *map(num, colors.rgb2cmyk(*v)))
+        row("hsl2rgb", *map(num, v), *map(num, colors.hsl2rgb(*v)))
+    for v in ((.1, .2, .3, .4), (0, 0, 0, 1), (1, 1, 0, .5)):
+        row("cmyk2rgb", *map(num, v), *map(num, colors.cmyk2rgb(v)))
+    for v in ((1, 0, 0), (.21, .4, .59), (0, 0, .1)):
+        row("describe", *map(num, v),
+            colors.describe(colors.Color(*v), mode=1))
+    for t in ("A4 A0 letter LETTER legal B5 C6 TABLOID LEDGER "
+              "ELEVENSEVENTEEN").split():
+        for f in ("landscape", "portrait"):
+            row("size", t, f, *map(num, getattr(pagesizes, f)(
+                getattr(pagesizes, t))))
+    for t in ("2.5cm", "1in", "10mm", "3pica", "12pt", "12", " 7 mm ",
+              "1 inch", "-2cm", "3em", "x", "", "1i", "2.5 CM"):
+        row("length", t, attempt(lambda: num(units.toLength(t))))
+    for k in "1aAiI":
+        for n in (0, 1, 4, 9, 26, 27, 52, 53, 703, 1994, 3999, -3):
+            row("number", k, n, attempt(
+                lambda: sequencer._type2formatter[k](n)))
+    sheet = styles.getSampleStyleSheet()
+    for n in ("Normal BodyText Italic Heading1 Heading2 Heading3 Heading4 "
+              "Heading5 Heading6 Title Bullet Definition Code h1 title "
+              "bu").split():
+        s = sheet[n]
+        row("sheet", n, s.name, s.fontName, num(s.fontSize),
+            num(s.leading), num(s.leftIndent), num(s.firstLineIndent),
+            s.alignment, num(s.spaceBefore), num(s.spaceAfter),
+            num(s.bulletIndent), num(s.bulletFontSize))
+    q = sequencer.Sequencer()
+    ops = """n:|n:|n:Fig|t:Fig|d:Fig|n:|n:|d:|t:|f:Fig,A|N:Fig|T:Fig|
+        f:Fig,i|N:Fig|f:Ch,I|c:Ch,Sec|n:Ch|n:Sec|n:Sec|N:Ch|t:Sec|n:Sec|
+        r:Fig,7|n:Fig|r:Fig|n:Fig|F:%(Ch)s.%(Sec+)s|F:%(Ch+)s-%(Sec)s|
+        F:%(New+)s %(New)s 100%%|F:none|r:|n:""".split("|")
+    for op in ops:
+        k, _, a = op.strip().partition(":")
+        v = a.split(",")
+        r = {
+            "n": lambda: q.next(a or None), "t": lambda: q._this(a or None),
+            "N": lambda: q.nextf(a or None),
+            "T": lambda: q.thisf(a or None),
+            "d": lambda: q.setDefaultCounter(a or None),
+            "f": lambda: q.setFormat(*v), "c": lambda: q.chain(*v),
+            "r": lambda: q.reset(v[0] or None, *map(int, v[1:])),
+            "F": lambda: q.format(a)}[k]()
+        row("seq", k, a, "" if r is None else r)
+
+
 # ---- write ----
 
 
 def main():
+    small()
     out = ["{ Made by src/reportlab_goldens.py from reportlab 5.2.0. }", ""]
     out.append("const")
     for name, value in blobs:

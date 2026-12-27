@@ -1960,7 +1960,7 @@ begin
         begin
           { a part of it may fit into the next line }
           NextMax := Widths[Min(High(Widths), LineNo)];
-          if (W.Shortest + Hyphen + 1E-8 <= NextMax) and
+          if (W.Shortest + Hyphen + Double(1E-8) <= NextMax) and
             SplitSoft(W, F.FontName, F.FontSize, Hyphen - Double(1E-8),
             NextMax, A, B) then
           begin
@@ -2544,7 +2544,7 @@ var
       if Done.Count > 1 then
       begin
         NextMax := Widths[Min(High(Widths), LineNo)];
-        if (W.Shortest + 1E-8 <= NextMax) and
+        if (W.Shortest + Double(1E-8) <= NextMax) and
           HyphenateWord(W, W.Width, NextMax, A, B) then
         begin
           Todo.Insert(At, W);
@@ -2945,7 +2945,7 @@ begin
       Next := FLines[I].Ascent - FLines[I].Descent;
       if Auto = 'max' then
         Next := Max(Next, Leading);
-      if High1 + Next > AvailHeight + 1E-8 then
+      if High1 + Next > AvailHeight + Double(1E-8) then
         Break;
       High1 := High1 + Next;
       S := I + 1;

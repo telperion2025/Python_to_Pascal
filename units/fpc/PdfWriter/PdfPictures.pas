@@ -620,8 +620,8 @@ begin
       Factor := Height / PicHeight;
     OldW := Width;
     OldH := Height;
-    Width := Factor * PicWidth - 1E-8;
-    Height := Factor * PicHeight - 1E-8;
+    Width := Factor * PicWidth - Double(1E-8);
+    Height := Factor * PicHeight - Double(1E-8);
     if not AnchorAtXY then
     begin
       Dx := OldW - Width;

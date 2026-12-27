@@ -218,6 +218,18 @@ units=units/fpc/Abc/Abc \
     units/fpc/PascalModules/PascalModules \
     units/fpc/PathLib/PathLib \
     units/fpc/PdfReader/PdfReader \
+    units/fpc/PdfWriter/PdfBasics \
+    units/fpc/PdfWriter/PdfCanvas \
+    units/fpc/PdfWriter/PdfColors \
+    units/fpc/PdfWriter/PdfContents \
+    units/fpc/PdfWriter/PdfFonts \
+    units/fpc/PdfWriter/PdfLayout \
+    units/fpc/PdfWriter/PdfObjects \
+    units/fpc/PdfWriter/PdfPageSizes \
+    units/fpc/PdfWriter/PdfParagraphs \
+    units/fpc/PdfWriter/PdfPictures \
+    units/fpc/PdfWriter/PdfStyles \
+    units/fpc/PdfWriter/PdfTables \
     units/fpc/PiRemote/PiRemote \
     units/fpc/Pickle/Pickle \
     units/fpc/PickleTools/PickleTools \
@@ -530,6 +542,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/PascalModules \
     -Fu./units/fpc/PathLib \
     -Fu./units/fpc/PdfReader \
+    -Fu./units/fpc/PdfWriter \
     -Fu./units/fpc/PiRemote \
     -Fu./units/fpc/Pickle \
     -Fu./units/fpc/PickleTools \

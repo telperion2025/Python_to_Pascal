@@ -28,6 +28,7 @@ from reportlab.platypus import (
     PageBreak, PageBreakIfNotEmpty, PageTemplate, Paragraph, Preformatted,
     SimpleDocTemplate, Spacer, Table)
 from reportlab.platypus import tables
+from reportlab.platypus.tableofcontents import TableOfContents
 
 from pascal_literals import pas
 
@@ -173,6 +174,17 @@ class Reader:
         k = f[0]
         if k == "p":
             return Paragraph(f[3], style(f[1]), bulletText=f[2] or None)
+        if k == "h":
+            p = Paragraph(f[2], style(f[3]))
+            p.entry = (int(f[1]), f[2], f[4])
+            return p
+        if k == "toc":
+            kw = {}
+            if f[2]:
+                kw["formatter"] = "p. %d".__mod__
+            return TableOfContents(
+                dotsMinLevel=int(f[1]), levelStyles=[
+                    style(x) for x in f[3].split("/")], **kw)
         if k == "pre":
             return Preformatted(f[2].replace("~", "\n"), style(f[1]))
         if k == "sp":
@@ -284,6 +296,17 @@ def on_page(c, doc):
     c.drawString(5, 5, "Page %d" % doc.page)
 
 
+def after_flowable(doc, f):
+    e = getattr(f, "entry", None)
+    if e:
+        if e[2]:
+            doc.canv.bookmarkPage(e[2])
+        doc.notify("TOCEntry", (e[0], e[1], doc.page, e[2] or None))
+
+
+BaseDocTemplate.afterFlowable = after_flowable
+
+
 def build(spec):
     sequencer._sequencer = None
     lines = spec.split("\n")
@@ -309,10 +332,11 @@ def build(spec):
         if templates:
             doc = BaseDocTemplate(b, **kw)
             doc.addPageTemplates(templates)
-            doc.build(story)
+            (doc.multiBuild if "\ntoc|" in spec else doc.build)(story)
         else:
             doc = SimpleDocTemplate(b, **kw)
-            doc.build(story, onFirstPage=on_page, onLaterPages=on_page)
+            run = doc.multiBuild if "\ntoc|" in spec else doc.build
+            run(story, onFirstPage=on_page, onLaterPages=on_page)
     except Exception as e:  # whatever it is, the port has it too
         if isinstance(e, (TypeError, AttributeError, RecursionError)):
             # The text of a LayoutError for a table can have an error of
@@ -802,6 +826,23 @@ for i in range(150):
     if rnd.random() < .5:
         spec.append(para(pstyle(.2), 4))
     story("table%d" % i, "\n".join(spec))
+for i in range(20):
+    spec = ["doc|300|250|30,30,20,20|0",
+            "toc|%d|%s|%s" % (rnd.choice([1, 0, -1]), rnd.choice(["", "1"]),
+                              rnd.choice([
+                                  "fontSize=10;leading=12",
+                                  "fontSize=12;leading=14;spaceBefore=4/"
+                                  "fontSize=9;leading=11;leftIndent=12",
+                                  pstyle(.3)]))]
+    if rnd.random() < .5:
+        spec.append("pb|")
+    for j in range(rnd.randrange(30)):
+        spec.append("h|%d|%s|%s|%s" % (
+            rnd.randrange(4), words(rnd.choice([1, 2, 6])),
+            rnd.choice(["", "fontSize=14;leading=17;keepWithNext=1"]),
+            rnd.choice(["", "k%d" % j])))
+        spec.append(para(pstyle(.2), rnd.choice([3, 20])))
+    story("toc%d" % i, "\n".join(spec))
 
 
 def main():

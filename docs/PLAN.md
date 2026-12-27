@@ -1605,6 +1605,10 @@ required before breadth elsewhere but may be revisited when scheduled.
 - **PsUtil** (2026-12-27): port of psutil 7.2.2: processes, processors,
   memory, disks, network, sensors and users, on Linux and Windows. 1,061
   checks on Linux.
+- **PdfWriter** (2026-12-27): port of reportlab 5.2.0, which makes PDF
+  files: drawing on pages, fonts, pictures, and documents of paragraphs,
+  tables and lists that fill their pages by themselves. 1,124 checks,
+  among them 369 whole files that are the same as those of reportlab.
 - **SerialPort, Firmata, MicroPython, PiRemote, LinuxGpio, Boards**
   (2026-12-27): Arduino, ESP32, micro:bit, Pico, Raspberry Pi and STM32
   controlled from this computer. Boards is the common way, the others are

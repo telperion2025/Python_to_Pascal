@@ -101,7 +101,8 @@ function ColorRepr(const C: TPdfColor): string;
 { hexval() and hexvala(): '0xff0000' }
 function HexVal(const C: TPdfColor): string;
 function HexValA(const C: TPdfColor): string;
-{ clone(alpha=...) and clone(density=...) }
+{ clone(alpha=...) and clone(density=...); 0 to 1, for PCMYK colours
+  too }
 function WithAlpha(const C: TPdfColor; Alpha: Double): TPdfColor;
 function WithDensity(const C: TPdfColor; Density: Double): TPdfColor;
 
@@ -837,6 +838,9 @@ end;
 
 function CmykDistance(const A, B: TPdfColor): Double;
 begin
+  if not (IsCmyk(A) and IsCmyk(B)) then
+    { DOWNPORT: raise -> error code }
+    raise EPyAttributeError.Create('not a CMYK colour');
   Result := Sqrt(Sqr(A.Cyan - B.Cyan) + Sqr(A.Magenta - B.Magenta) +
     Sqr(A.Yellow - B.Yellow) + Sqr(A.Black - B.Black));
 end;
@@ -1005,19 +1009,27 @@ end;
 function Describe(const C: TPdfColor): string;
 var
   I: Integer;
-  Best, D: Double;
-begin
-  Best := 10;
-  Result := '';
-  for I := 0 to High(NAMED) do
+  Best: Double;
+
+  procedure Compare(const Name: string; const Other: TPdfColor);
+  var
+    D: Double;
   begin
-    D := ColorDistance(C, NAMED[I].Target^);
+    D := ColorDistance(C, Other);
     if D < Best then
     begin
       Best := D;
-      Result := NAMED[I].Name;
+      Result := Name;
     end;
   end;
+
+begin
+  Best := 10;
+  Result := '';
+  Compare('transparent', clTransparent);
+  for I := 0 to High(NAMED) do
+    Compare(NAMED[I].Name, NAMED[I].Target^);
+  Compare('ReportLabBluePCMYK', clReportLabBluePCMYK);
   Result := 'best match is ' + Result + ', distance ' +
     Format('%.4f', [Best], InvariantFloatSettings);
 end;
