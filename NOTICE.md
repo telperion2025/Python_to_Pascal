@@ -52,6 +52,8 @@ units/fpc/PiRemote follows the Python module rgpio, which is in the public
 domain (the Unlicense).
 units/fpc/DateUtilX is translated from python-dateutil (Apache-2.0 or
 BSD-3-Clause, see `LICENSE-dateutil.txt`).
+units/fpc/PsUtil is translated from psutil (BSD-3-Clause, see
+`LICENSE-psutil.txt`).
 Rule of thumb for any file: its header (and the table below) names a
 CPython module → PSF-2.0 derivative; no Python source named → original
 to this project, MIT.
@@ -439,3 +441,4 @@ this tree. FPC rows describe the current `main` units.
 | units/fpc/LinuxGpio | (none) | original code, from linux/gpio.h, linux/i2c-dev.h, linux/spi/spidev.h | FPC-only (2026-12-27). Pins, edges, I2C, SPI and hardware PWM of the computer itself, by the kernel alone. Tried with Linux 6.8 and the modules gpio-sim and i2c-stub; SPI and PWM only against a made-up kernel. 54 checks pass plain and -Cr -Co -Sew. |
 | units/fpc/Boards | (none) | original code on top of the five units above | FPC-only (2026-12-27). One class for the pins of all boards, and OpenBoard, which finds out what is plugged in. 89 checks, replayed from simulated boards with their real programs (src/boards), pass plain and -Cr -Co -Sew. |
 | units/fpc/DateUtilX | python-dateutil 4.0.0 | dateutil/relativedelta.py, easter.py, utils.py, parser/_parser.py, parser/isoparser.py, rrule.py, tz/*.py | FPC-only (2026-12-27). DateUtilX: relativedelta, Easter and the utils; DateParser: parse, with fuzzy texts, parserinfo and isoparse; RRule: rrule, rruleset and rrulestr; DateUtilTz: the zones and gettz, over the unit ZoneInfo; ICalTz: tzical. None is cNone or nil, zones belong to the units. Not here: the zones of the Windows registry (tzwin). 5826 rows of src/dateutil_goldens.py; 18360 checks pass plain and -Cr -Co -Sew. |
+| units/fpc/PsUtil | psutil 7.2.2 | psutil/__init__.py, _common.py, _ntuples.py, _pslinux.py, _psposix.py, _pswindows.py, arch/linux/*.c, arch/posix/*.c, arch/windows/*.c and *.h | FPC-only (2026-12-27). PsUtil: the functions and TPsProcess; PsTypes: results, errors, constants; PsLinux and PsWindows: the parts for the two systems, with the Windows services. Not here: macOS and the BSD systems, as_dict, Popen, heap_info and heap_trim. 1293 rows of src/psutil_goldens.py, which records /proc and /sys folders and the answers of psutil; 1061 checks pass on Linux plain and -Cr -Co -Sew, 526 on Windows. |

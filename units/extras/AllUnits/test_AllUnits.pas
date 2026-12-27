@@ -76,7 +76,7 @@ uses
   TkCharts, ZipImport, ZoneInfo, ZoneInfoTz, DataModels, FakerX, ImageX,
   InvokeX, JsonSchemaX, LisaLook, MarkdownX, PlotX, Postgres, PostgresTables,
   RedisX, RequestsX, SoupSelect, SoupX, TerminalX, TorchX, WebServerX, YamlX,
-  DateUtilX, DateUtilTz, DateParser, RRule, ICalTz;
+  DateUtilX, DateUtilTz, DateParser, RRule, ICalTz, PsUtil, PsTypes;
 
 var
   PassCount: Integer = 0;

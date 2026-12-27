@@ -1602,6 +1602,9 @@ required before breadth elsewhere but may be revisited when scheduled.
 - **DateUtilX** (2026-12-27): port of python-dateutil 4.0.0: dates that
   people write, relative dates, Easter, rules for dates that repeat, time
   zones and those of calendar files. 18,360 checks.
+- **PsUtil** (2026-12-27): port of psutil 7.2.2: processes, processors,
+  memory, disks, network, sensors and users, on Linux and Windows. 1,061
+  checks on Linux.
 - **SerialPort, Firmata, MicroPython, PiRemote, LinuxGpio, Boards**
   (2026-12-27): Arduino, ESP32, micro:bit, Pico, Raspberry Pi and STM32
   controlled from this computer. Boards is the common way, the others are
