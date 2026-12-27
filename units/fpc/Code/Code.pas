@@ -55,7 +55,8 @@ unit Code;
     ECodeKeyboardInterrupt; the EOFError of input() is EPyEOFError.
   - None for interact()'s banner and exitmsg is the constant NoneStr;
     interact()'s local is a second overload.
-  - InteractiveConsole.interact does not import readline. }
+  - Without streams of its own a console reads with Readline.PyInput, so
+    that its lines can be edited where the library readline is. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -242,7 +243,7 @@ var
 implementation
 
 uses
-  Platform;
+  Platform, Readline, Signal;
 
 { ---- the compiler's SyntaxErrors (future.c, symtable.c, compile.c) ---- }
 
@@ -2929,6 +2930,19 @@ var
   C: Char;
   Got: Boolean;
 begin
+  { the program's own input, with line editing on a terminal }
+  if (Input = nil) and (Output = nil) then
+  begin
+    Flush(System.Output);
+    try
+      Exit(Readline.PyInput(Prompt));
+    except
+      { the unit Signal has a class of its own for it }
+      on ESignalKeyboardInterrupt do
+        { DOWNPORT: raise -> error code }
+        raise ECodeKeyboardInterrupt.Create('');
+    end;
+  end;
   if Prompt <> '' then
   begin
     if Output <> nil then
