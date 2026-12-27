@@ -917,7 +917,62 @@ begin
     RangeError;
 end;
 
+{ vector_norm of mathmodule.c: the root of the sum of the squares. Vec holds
+  absolute values and Largest is the largest of them. The squares and their
+  sum are kept in two parts, and a last step corrects the root. }
+function VectorNorm(var Vec: array of Double; Largest: Double): Double;
+const
+  SmallestNormal = 2.2250738585072014e-308;
+var
+  X, H, Scale, CSum, Frac1, Frac2: Double;
+  Mant: Math.Float;
+  Pr: TDoubleLength;
+  I, MaxE: Integer;
+
+  { dl_fast_sum(csum, b), with the rest added to Frac2 }
+  procedure AddUp(B: Double);
+  var
+    Sum: Double;
+  begin
+    Sum := CSum + B;
+    Frac2 := Frac2 + ((CSum - Sum) + B);
+    CSum := Sum;
+  end;
+
+begin
+  if (Largest = 0.0) or (Length(Vec) <= 1) then
+    Exit(Largest);
+  Math.Frexp(Largest, Mant, MaxE);
+  if MaxE < -1023 then
+  begin
+    { the scale would overflow: make normal numbers of subnormal ones }
+    for I := 0 to High(Vec) do
+      Vec[I] := Vec[I] / SmallestNormal;
+    Exit(SmallestNormal * VectorNorm(Vec, Largest / SmallestNormal));
+  end;
+  Scale := Math.Ldexp(1.0, -MaxE);
+  CSum := 1.0;
+  Frac1 := 0.0;
+  Frac2 := 0.0;
+  for I := 0 to High(Vec) do
+  begin
+    X := Vec[I] * Scale;               { lossless scaling }
+    Pr := DlMul(X, X);                 { lossless squaring }
+    AddUp(Pr.Hi);                      { lossless addition }
+    Frac1 := Frac1 + Pr.Lo;            { lossy addition }
+  end;
+  H := System.Sqrt(CSum - 1.0 + (Frac1 + Frac2));
+  Pr := DlMul(-H, H);
+  AddUp(Pr.Hi);
+  Frac1 := Frac1 + Pr.Lo;
+  X := CSum - 1.0 + (Frac1 + Frac2);
+  H := H + X / (2.0 * H);              { differential correction }
+  Result := H / Scale;
+end;
+
 function HypotImpl(X, Y: Double): Double;
+var
+  Vec: array[0..1] of Double;
 begin
   { infinity wins even against NaN }
   if Math.IsInfinite(X) or Math.IsInfinite(Y) then
@@ -930,14 +985,9 @@ begin
     Result := MakeNaN;
     Exit;
   end;
-  try
-    Result := Math.Hypot(X, Y);
-  except
-    on EOverflow do
-      Result := PosInf;
-    on EInvalidOp do
-      Result := MakeNaN;
-  end;
+  Vec[0] := System.Abs(X);
+  Vec[1] := System.Abs(Y);
+  Result := VectorNorm(Vec, Math.Max(Vec[0], Vec[1]));
 end;
 
 function Fabs(X: Double): Double;
@@ -1884,7 +1934,7 @@ end;
 function DistImpl(const P, Q: array of Double): Double;
 var
   Diffs: TDoubleArray = nil;
-  MaxD, Sum: Double;
+  MaxD: Double;
   I: Integer;
   FoundNaN: Boolean;
 begin
@@ -1919,25 +1969,7 @@ begin
     Result := PosInf;
     Exit;
   end;
-  { all differences are zero }
-  if MaxD = 0.0 then
-  begin
-    Result := 0.0;
-    Exit;
-  end;
-  Sum := 0.0;
-  { divided by the biggest one, so the squares stay small }
-  for I := 0 to High(Diffs) do
-  begin
-    Diffs[I] := Diffs[I] / MaxD;
-    Sum := Sum + Diffs[I] * Diffs[I];
-  end;
-  try
-    Result := MaxD * System.Sqrt(Sum);
-  except
-    on EOverflow do
-      Result := PosInf;
-  end;
+  Result := VectorNorm(Diffs, MaxD);
 end;
 
 

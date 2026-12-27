@@ -185,12 +185,13 @@ begin
     Result := E.ClassName + ': ' + E.Message;
 end;
 
-{ the last digit of a power depends on the C library }
+{ the last digits of a power depend on the platform: on Windows, Free Pascal
+  computes them with Double and not with Extended }
 function SamePower(const G: TGolden; const Got: string): Boolean;
 begin
   Result := ((G.Kind = 'pwf') or (G.Kind = 'pwr')) and
     (Pos('Error', G.R + Got) = 0) and (Pos('n', G.R + Got) = 0) and
-    (Abs(ParseFloat(Got) / ParseFloat(G.R) - 1) < 4e-16);
+    (Abs(ParseFloat(Got) / ParseFloat(G.R) - 1) < 1e-14);
 end;
 
 procedure TestGoldens;
