@@ -12,7 +12,8 @@ uses
   {$IFDEF UNIX}
   cthreads, BaseUnix,
   {$ENDIF}
-  SysUtils, Classes, Math, PyTypes, PyErrors, PyIO, SocketX, TestKit;
+  SysUtils, Classes, Math, PyTypes, PyErrors, ExceptionGroups, PyIO,
+  SocketX, TestKit;
 
 {$I socket_goldens.inc}
 
@@ -1300,10 +1301,18 @@ begin
     ErrorOf(@NanTimeout), 'NaN timeout');
   S := ErrorOf(@RefusedConnection);
   CheckStr('ConnectionRefusedError', Copy(S, 1, 22), 'refused: ' + S);
-  S := ErrorOf(@RefusedGroup);
-  CheckBool(True, Pos('create_connection failed (1 sub-exception)', S) > 0,
-    'all_errors: ' + S);
-  CheckBool(True, Pos('ConnectionRefusedError', S) > 0, 'with the error');
+  try
+    RefusedGroup;
+    TestKit.CheckBool(True, False, 'all_errors raises');
+  except
+    on E: EExceptionGroup do
+    begin
+      TestKit.CheckStr('create_connection failed (1 sub-exception)',
+        E.Message, 'all_errors');
+      TestKit.Check((E.Count = 1) and (E[0] is EPyConnectionRefusedError),
+        'with the error');
+    end;
+  end;
   S := ErrorOf(@DualstackIPv4);
   CheckBool(True, (S = 'ValueError: dualstack_ipv6 requires AF_INET6 family')
     or (S = 'ValueError: dualstack_ipv6 not supported on this platform'),

@@ -219,8 +219,8 @@ function WindowsLocale(Id: Integer): string;
 implementation
 
 uses
-  {$IFDEF WINDOWS} Windows, {$ENDIF} StringX, Csv, Re, Logging, HtmlParser,
-  Warnings;
+  {$IFDEF WINDOWS} Windows, {$ENDIF} StringX, Csv, Re, ReVM, Logging,
+  HtmlParser, Warnings;
 
 type
   TLocaleAlias = record
@@ -298,6 +298,9 @@ type
 
 function c_setlocale(Category: LongInt; Loc: PChar): PChar; cdecl;
   external LIBC name 'setlocale';
+function c_isalnum(Ch: LongInt): LongInt; cdecl; external LIBC name 'isalnum';
+function c_tolower(Ch: LongInt): LongInt; cdecl; external LIBC name 'tolower';
+function c_toupper(Ch: LongInt): LongInt; cdecl; external LIBC name 'toupper';
 function c_localeconv: PLConv; cdecl; external LIBC name 'localeconv';
 function c_wcscoll(A, B: PWChar_): LongInt; cdecl;
   external LIBC name 'wcscoll';
@@ -447,6 +450,21 @@ begin
   Result := {$IFDEF WINDOWS} FromWideZ {$ELSE} DecodeLocale {$ENDIF} (P);
 end;
 
+{ the letters of the new locale for patterns with the flag LOCALE }
+procedure TellRe;
+var
+  I: Integer;
+begin
+  ReVM.ReLocaleAlnum := [];
+  for I := 0 to 255 do
+  begin
+    if c_isalnum(I) <> 0 then
+      Include(ReVM.ReLocaleAlnum, Byte(I));
+    ReVM.ReLocaleLower[I] := Byte(c_tolower(I));
+    ReVM.ReLocaleUpper[I] := Byte(c_toupper(I));
+  end;
+end;
+
 function SetLocale(Category: Integer; const Loc: string): string;
 begin
   {$IFDEF WINDOWS}
@@ -458,6 +476,8 @@ begin
   if c_setlocale(Category, PChar(Loc)) = nil then
     { operation failed, no setting was changed }
     raise ELocaleError.Create('unsupported locale setting');
+  if (Category = LC_ALL) or (Category = LC_CTYPE) then
+    TellRe;
   Result := SetLocale(Category);
 end;
 

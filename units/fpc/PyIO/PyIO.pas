@@ -12,6 +12,7 @@ unit PyIO;
       TBinaryIOBase         (what raw and buffered bytes streams share)
         TRawIOBase          RawIOBase
           TFileIO           FileIO
+          TWindowsConsoleIO _WindowsConsoleIO (on Windows)
           TStreamRawIO      raw stream over a Free Pascal TStream
         TBufferedIOBase     BufferedIOBase
           TBytesIO          BytesIO
@@ -54,8 +55,9 @@ unit PyIO;
     left out. Exceptions carry no __context__: when both flush() and
     close() fail, close()'s error is the one raised, as in CPython.
   - On Windows a file descriptor is the Win32 handle (0, 1 and 2 stand
-    for the standard handles) and the console is a plain byte stream:
-    WindowsConsoleIO is not ported.
+    for the standard handles). Ctrl-C while the console is read ends the
+    read with nothing, after a tenth of a second for the handler; the
+    environment variable PYTHONLEGACYWINDOWSSTDIO is not asked.
   - The default ("locale") encoding is taken from LC_ALL, LC_CTYPE and
     LANG on Unix, without asking the C library; the C and POSIX locales
     give utf-8, as Python's UTF-8 mode does. On Windows it is the ANSI
@@ -242,6 +244,53 @@ type
     { _blksize }
     property BlkSize: Integer read FBlkSize;
   end;
+
+  {$IFDEF WINDOWS}
+  { _WindowsConsoleIO: the console as a stream of UTF-8 bytes. IoOpen makes
+    one for the names CONIN$, CONOUT$ and CON and for a descriptor of the
+    console. }
+  TWindowsConsoleIO = class(TRawIOBase)
+  private
+    FFd: PtrInt;
+    FReadable, FWritable, FCloseFd: Boolean;
+    FBlkSize: Integer;
+    FHasName: Boolean;
+    FName, FNameRepr: string;
+    { the bytes of one character, for reads that are too small for it }
+    FBuf: array[0..3] of Byte;
+    procedure Init(const AName, ANameRepr: string; ByName: Boolean;
+      Fd: PtrInt; const AMode: string; ACloseFd: Boolean);
+    procedure InternalClose;
+    procedure ErrClosed;
+    function BufLen: Integer;
+    function CopyFromBuf(Buf: PByte; Count: SizeInt): SizeInt;
+  protected
+    function GetClosed: Boolean; override;
+    function TryName(out AName, ARepr: string): Boolean; override;
+    function TryMode(out AMode: string): Boolean; override;
+  public
+    constructor Create(const FileName: string; const AMode: string = 'r';
+      ACloseFd: Boolean = True);
+    { a descriptor is never closed }
+    constructor CreateFd(Fd: PtrInt; const AMode: string = 'r');
+    function PyClass: string; override;
+    procedure Close; override;
+    function Readable: Boolean; override;
+    function Writable: Boolean; override;
+    function Fileno: PtrInt; override;
+    function IsATTY: Boolean; override;
+    function TryRead(Size: Int64; out Data: TByteArray): Boolean; override;
+    function TryReadAll(out Data: TByteArray): Boolean; override;
+    function ReadInto(Buf: PByte; Count: SizeInt): SizeInt; override;
+    function WriteBuf(Buf: PByte; Count: SizeInt): SizeInt; override;
+    function Repr: string; override;
+    { sets the name attribute }
+    procedure SetName(const AName: string);
+    property CloseFd: Boolean read FCloseFd;
+    { _blksize }
+    property BlkSize: Integer read FBlkSize;
+  end;
+  {$ENDIF}
 
   { Pascal addition: a TStream seen as a raw stream. }
   TStreamRawIO = class(TRawIOBase)
@@ -706,7 +755,7 @@ function CookieToStr(const C: TTextCookie): string;
 function StrToCookie(const S: string): TTextCookie;
 
 { open(): a TFileIO, a buffered stream or a TTextIOWrapper depending on
-  Mode and Buffering }
+  Mode and Buffering; on Windows a TWindowsConsoleIO for the console }
 function IoOpen(const FileName: string; const Mode: string = 'r';
   Buffering: Integer = -1; const Encoding: string = '';
   const Errors: string = ''; const Newline: string = NewlineNone;
@@ -2177,6 +2226,620 @@ begin
   Result := '<_io.FileIO name=' + FNameRepr + ' mode=''' + Mode +
     ''' closefd=' + BoolText[FCloseFd] + '>';
 end;
+
+{$IFDEF WINDOWS}
+{ ---- WindowsConsoleIO ---- }
+
+const
+  { how many bytes can be read in one go }
+  BUFMAX = 32 * 1024 * 1024;
+  { how many characters can be typed before the console blocks }
+  BUFSIZ = 512;
+  { half of a character beyond U+FFFF }
+  HIGH_FIRST = $D800;
+  HIGH_LAST = $DBFF;
+
+function PI_ReadConsoleW(H: THandle; Buf: Pointer; Count: DWORD;
+  Done: PDWORD; Control: Pointer): LongBool; stdcall;
+  external 'kernel32.dll' name 'ReadConsoleW';
+function PI_WriteConsoleW(H: THandle; Buf: Pointer; Count: DWORD;
+  Done: PDWORD; Reserved: Pointer): LongBool; stdcall;
+  external 'kernel32.dll' name 'WriteConsoleW';
+function PI_GetConsoleMode(H: THandle; Mode: PDWORD): LongBool; stdcall;
+  external 'kernel32.dll' name 'GetConsoleMode';
+function PI_GetNumberOfConsoleInputEvents(H: THandle; Count: PDWORD):
+  LongBool; stdcall;
+  external 'kernel32.dll' name 'GetNumberOfConsoleInputEvents';
+
+{ _get_console_type: r for the keyboard, w for the screen, else a zero }
+function ConsoleTypeOf(H: THandle): AnsiChar;
+var
+  Mode, Count: DWORD;
+begin
+  if H = INVALID_HANDLE_VALUE then
+    Exit(#0);
+  Mode := 0;
+  Count := 0;
+  if not PI_GetConsoleMode(H, @Mode) then
+    Exit(#0);
+  { only the keyboard has events }
+  if PI_GetNumberOfConsoleInputEvents(H, @Count) then
+    Result := 'r'
+  else
+    Result := 'w';
+end;
+
+{ _PyIO_get_console_type for a name; x stands for both }
+function ConsoleTypeOfName(const Name: string): AnsiChar;
+
+  function Known(const S: string): AnsiChar;
+  begin
+    case UpperCase(S) of
+      'CONIN$': Result := 'r';
+      'CONOUT$': Result := 'w';
+      'CON': Result := 'x';
+    else
+      Result := #0;
+    end;
+  end;
+
+var
+  W, Full: UnicodeString;
+  Rest: PWideChar;
+  Len: DWORD;
+  S: string;
+begin
+  Result := Known(Name);
+  if Result <> #0 then
+    Exit;
+  { Windows knows other spellings, such as C:\CON }
+  W := UTF8Decode(Name);
+  Full := '';
+  SetLength(Full, MAX_PATH);
+  Rest := nil;
+  Len := Windows.GetFullPathNameW(PWideChar(W), MAX_PATH, PWideChar(Full),
+    Rest);
+  if Len > MAX_PATH then
+  begin
+    SetLength(Full, Len);
+    Len := Windows.GetFullPathNameW(PWideChar(W), Len, PWideChar(Full),
+      Rest);
+  end;
+  if Len = 0 then
+    Exit;
+  SetLength(Full, Len);
+  S := UTF8Encode(Full);
+  { without the start that means a device }
+  if (Copy(S, 1, 4) = '\\.\') or (Copy(S, 1, 4) = '\\?\') then
+    Delete(S, 1, 4);
+  Result := Known(S);
+end;
+
+{ _find_last_utf8_boundary: without an incomplete character at the end }
+function LastUtf8Boundary(Buf: PByte; Len: Integer): Integer;
+var
+  Count, Need: Integer;
+  C: Byte;
+begin
+  for Count := 1 to Min(3, Len) do
+  begin
+    C := Buf[Len - Count];
+    { no starting byte }
+    if C < $80 then
+      Exit(Len);
+    if C >= $C0 then
+    begin
+      if C < $E0 then
+        Need := 2
+      else if C < $F0 then
+        Need := 3
+      else if C < $F8 then
+        Need := 4
+      else
+        Need := 0;
+      if Count < Need then
+        Exit(Len - Count);
+      { complete or invalid }
+      Exit(Len);
+    end;
+  end;
+  Result := Len;
+end;
+
+function WideCount(Buf: PByte; Len: Integer): Integer;
+begin
+  Result := Windows.MultiByteToWideChar(CP_UTF8, 0, PAnsiChar(Buf), Len,
+    nil, 0);
+end;
+
+{ _wchar_to_utf8_count: how many bytes stand for the first N characters }
+function WideToUtf8Count(S: PByte; Len, N: Integer): Integer;
+var
+  Mid, I, Wide: Integer;
+begin
+  Result := 0;
+  while True do
+  begin
+    Mid := 0;
+    for I := Len div 2 to Len do
+    begin
+      Mid := LastUtf8Boundary(S, I);
+      { the middle can split the first character }
+      if Mid <> 0 then
+        Break;
+    end;
+    if Mid = Len then
+      Exit(Result + Len);
+    if Mid = 0 then
+      Mid := Max(Len - 1, 1);
+    Wide := WideCount(S, Mid);
+    if Wide <= N then
+    begin
+      Inc(S, Mid);
+      Inc(Result, Mid);
+      Dec(Len, Mid);
+      Dec(N, Wide);
+    end
+    else if Mid >= Len then
+      { a wrong byte that was not written; CPython would not end here }
+      Exit
+    else
+      Len := Mid;
+  end;
+end;
+
+{ read_console_w }
+function ReadConsoleText(H: THandle; MaxLen: DWORD): UnicodeString;
+var
+  Off, Done, N, Len, E: DWORD;
+  Last: Word;
+begin
+  Result := '';
+  SetLength(Result, MaxLen);
+  Off := 0;
+  Done := 0;
+  E := 0;
+  while Off < MaxLen do
+  begin
+    N := High(DWORD);
+    Len := Min(Int64(MaxLen) - Off, BUFSIZ);
+    Windows.SetLastError(0);
+    if not PI_ReadConsoleW(H, @Result[Off + 1], Len, @N, nil) then
+    begin
+      E := Windows.GetLastError;
+      Break;
+    end;
+    if N = High(DWORD) then
+    begin
+      E := Windows.GetLastError;
+      if E = ERROR_OPERATION_ABORTED then
+        Break;
+      N := 0;
+    end;
+    if N = 0 then
+    begin
+      E := Windows.GetLastError;
+      if E <> ERROR_OPERATION_ABORTED then
+        Break;
+      E := 0;
+      { Ctrl-C: let the handler run }
+      Sleep(100);
+    end;
+    Inc(Done, N);
+    { less than there is room for: a second time would block }
+    if N < Len then
+      Break;
+    if Result[Done] = #10 then
+      Break;
+    { half a character at the end: read the other half as well }
+    Last := Word(Result[Done]);
+    if (Off + BUFSIZ >= MaxLen) and (Last >= HIGH_FIRST) and
+      (Last <= HIGH_LAST) then
+    begin
+      Inc(MaxLen);
+      SetLength(Result, MaxLen);
+      Inc(Off, N);
+      Continue;
+    end;
+    Inc(Off, BUFSIZ);
+  end;
+  if E <> 0 then
+    raise PyErrors.PyWindowsError(Integer(E));
+  SetLength(Result, Done);
+  { Ctrl-Z at the start of a line is the end }
+  if (Done > 0) and (Result[1] = #26) then
+    Result := '';
+end;
+
+{ WideCharToMultiByte with CP_UTF8 }
+function WideToBytes(const W: UnicodeString): TByteArray;
+var
+  N: Integer;
+begin
+  Result := nil;
+  if W = '' then
+    Exit;
+  N := Windows.WideCharToMultiByte(CP_UTF8, 0, PWideChar(W), Length(W), nil,
+    0, nil, nil);
+  if N > 0 then
+  begin
+    SetLength(Result, N);
+    N := Windows.WideCharToMultiByte(CP_UTF8, 0, PWideChar(W), Length(W),
+      PAnsiChar(@Result[0]), N, nil, nil);
+  end;
+  if N = 0 then
+    raise PyErrors.PyWindowsError(Integer(Windows.GetLastError));
+end;
+
+constructor TWindowsConsoleIO.Create(const FileName: string;
+  const AMode: string; ACloseFd: Boolean);
+begin
+  inherited Create;
+  FFd := -1;
+  Init(FileName, StringX.PythonReprStr(FileName), True, -1, AMode, ACloseFd);
+end;
+
+constructor TWindowsConsoleIO.CreateFd(Fd: PtrInt; const AMode: string);
+begin
+  inherited Create;
+  FFd := -1;
+  if Fd < 0 then
+    raise EPyValueError.Create('negative file descriptor');
+  Init(IntToStr(Fd), IntToStr(Fd), False, Fd, AMode, False);
+end;
+
+procedure TWindowsConsoleIO.Init(const AName, ANameRepr: string;
+  ByName: Boolean; Fd: PtrInt; const AMode: string; ACloseFd: Boolean);
+var
+  I: Integer;
+  Kind: AnsiChar;
+  Rwa: Boolean;
+  W: UnicodeString;
+  H: THandle;
+  Access, E: DWORD;
+
+  procedure BadMode;
+  begin
+    raise EPyValueError.Create(
+      'Must have exactly one of read or write mode');
+  end;
+
+begin
+  Kind := #0;
+  Rwa := False;
+  if ByName then
+  begin
+    if Pos(#0, AName) > 0 then
+      raise EPyValueError.Create('embedded null character');
+    Kind := ConsoleTypeOfName(AName);
+  end;
+  for I := 1 to Length(AMode) do
+    case AMode[I] of
+      { these mean nothing here }
+      '+', 'a', 'b', 'x':
+        ;
+      'r', 'w':
+        begin
+          if Rwa then
+            BadMode;
+          Rwa := True;
+          FReadable := AMode[I] = 'r';
+          FWritable := not FReadable;
+          { the name CON is both }
+          if Kind = 'x' then
+            Kind := AMode[I];
+        end;
+    else
+      raise EPyValueError.Create('invalid mode: ' + AMode);
+    end;
+  if not Rwa then
+    BadMode;
+  if not ByName then
+  begin
+    H := OsHandle(Fd);
+    FFd := Fd;
+  end
+  else
+  begin
+    if not ACloseFd then
+      raise EPyValueError.Create('Cannot use closefd=False with file name');
+    FCloseFd := True;
+    W := UTF8Decode(AName);
+    { the state of the console can be read and written, so ask for both }
+    H := Windows.CreateFileW(PWideChar(W), GENERIC_READ or GENERIC_WRITE,
+      FILE_SHARE_READ or FILE_SHARE_WRITE, nil, OPEN_EXISTING, 0, 0);
+    if H = INVALID_HANDLE_VALUE then
+    begin
+      Access := GENERIC_READ;
+      if FWritable then
+        Access := GENERIC_WRITE;
+      H := Windows.CreateFileW(PWideChar(W), Access,
+        FILE_SHARE_READ or FILE_SHARE_WRITE, nil, OPEN_EXISTING, 0, 0);
+    end;
+    if H = INVALID_HANDLE_VALUE then
+    begin
+      E := Windows.GetLastError;
+      raise PyErrors.PyWindowsError(Integer(E), ANameRepr);
+    end;
+    FFd := PtrInt(H);
+  end;
+  try
+    if Kind = #0 then
+      Kind := ConsoleTypeOf(H);
+    if FWritable and (Kind <> 'w') then
+      raise EPyValueError.Create(
+        'Cannot open console input buffer for writing');
+    if FReadable and (Kind <> 'r') then
+      raise EPyValueError.Create(
+        'Cannot open console output buffer for reading');
+  except
+    InternalClose;
+    raise;
+  end;
+  FBlkSize := DEFAULT_BUFFER_SIZE;
+  FHasName := True;
+  FName := AName;
+  FNameRepr := ANameRepr;
+end;
+
+procedure TWindowsConsoleIO.InternalClose;
+var
+  Err: Integer;
+begin
+  { errors are ignored }
+  if (FFd >= 0) and FCloseFd then
+    OsClose(FFd, Err);
+  FFd := -1;
+end;
+
+procedure TWindowsConsoleIO.Close;
+begin
+  try
+    inherited Close;
+  finally
+    InternalClose;
+  end;
+end;
+
+procedure TWindowsConsoleIO.ErrClosed;
+begin
+  if FFd < 0 then
+    raise EPyValueError.Create('I/O operation on closed file');
+end;
+
+function TWindowsConsoleIO.GetClosed: Boolean;
+begin
+  Result := FFd < 0;
+end;
+
+function TWindowsConsoleIO.PyClass: string;
+begin
+  Result := '_io._WindowsConsoleIO';
+end;
+
+function TWindowsConsoleIO.TryName(out AName, ARepr: string): Boolean;
+begin
+  AName := FName;
+  ARepr := FNameRepr;
+  Result := FHasName;
+end;
+
+procedure TWindowsConsoleIO.SetName(const AName: string);
+begin
+  FHasName := True;
+  FName := AName;
+  FNameRepr := StringX.PythonReprStr(AName);
+end;
+
+function TWindowsConsoleIO.TryMode(out AMode: string): Boolean;
+begin
+  if FReadable then
+    AMode := 'rb'
+  else
+    AMode := 'wb';
+  Result := True;
+end;
+
+function TWindowsConsoleIO.Repr: string;
+const
+  BoolText: array[Boolean] of string = ('False', 'True');
+begin
+  if FFd < 0 then
+    Exit('<_io._WindowsConsoleIO [closed]>');
+  Result := '<_io._WindowsConsoleIO mode=''' + Mode + ''' closefd=' +
+    BoolText[FCloseFd] + '>';
+end;
+
+function TWindowsConsoleIO.Fileno: PtrInt;
+begin
+  ErrClosed;
+  Result := FFd;
+end;
+
+function TWindowsConsoleIO.Readable: Boolean;
+begin
+  ErrClosed;
+  Result := FReadable;
+end;
+
+function TWindowsConsoleIO.Writable: Boolean;
+begin
+  ErrClosed;
+  Result := FWritable;
+end;
+
+function TWindowsConsoleIO.IsATTY: Boolean;
+begin
+  ErrClosed;
+  Result := True;
+end;
+
+{ _buflen: a zero byte ends what is kept }
+function TWindowsConsoleIO.BufLen: Integer;
+begin
+  Result := 0;
+  while (Result < Length(FBuf)) and (FBuf[Result] <> 0) do
+    Inc(Result);
+end;
+
+function TWindowsConsoleIO.CopyFromBuf(Buf: PByte; Count: SizeInt): SizeInt;
+var
+  I: Integer;
+begin
+  Result := 0;
+  while (FBuf[0] <> 0) and (Result < Count) do
+  begin
+    Buf[Result] := FBuf[0];
+    Inc(Result);
+    for I := 1 to High(FBuf) do
+      FBuf[I - 1] := FBuf[I];
+    FBuf[High(FBuf)] := 0;
+  end;
+end;
+
+function TWindowsConsoleIO.ReadInto(Buf: PByte; Count: SizeInt): SizeInt;
+var
+  WLen: SizeInt;
+  Data: TByteArray;
+begin
+  ErrClosed;
+  if not FReadable then
+    Unsupported('Console buffer does not support reading');
+  if Count = 0 then
+    Exit(0);
+  if Count > BUFMAX then
+    raise EPyValueError.CreateFmt('cannot read more than %d bytes',
+      [BUFMAX]);
+  { a character can need 4 bytes; for smaller reads one is kept }
+  WLen := Count div 4;
+  if WLen = 0 then
+    WLen := 1;
+  Result := CopyFromBuf(Buf, Count);
+  if Result > 0 then
+  begin
+    Inc(Buf, Result);
+    Dec(Count, Result);
+    Dec(WLen);
+  end;
+  if (Count = Result) or (WLen = 0) then
+    Exit;
+  Data := WideToBytes(ReadConsoleText(OsHandle(FFd), DWORD(WLen)));
+  if Data = nil then
+    Exit;
+  if Count < 4 then
+  begin
+    FillChar(FBuf, SizeOf(FBuf), 0);
+    Move(Data[0], FBuf, Min(Length(Data), SizeOf(FBuf)));
+    Inc(Result, CopyFromBuf(Buf, Count));
+  end
+  else
+  begin
+    { cannot happen: there is room for 4 bytes for each character }
+    if Length(Data) > Count then
+      raise PyErrors.PyWindowsError(ERROR_INSUFFICIENT_BUFFER);
+    Move(Data[0], Buf^, Length(Data));
+    Inc(Result, Length(Data));
+  end;
+end;
+
+function TWindowsConsoleIO.TryReadAll(out Data: TByteArray): Boolean;
+var
+  All, Part: UnicodeString;
+  Room, Kept: Integer;
+  Bytes: TByteArray;
+begin
+  Data := nil;
+  Result := True;
+  ErrClosed;
+  All := '';
+  Room := BUFSIZ;
+  while True do
+  begin
+    if Length(All) >= Room then
+    begin
+      { new_buffersize }
+      if Length(All) > 65536 then
+        Room := Length(All) + Max(Length(All) shr 3, SMALLCHUNK)
+      else
+        Room := Length(All) + Max(256 + Length(All), SMALLCHUNK);
+      if Room > BUFMAX then
+        Break;
+    end;
+    Part := ReadConsoleText(OsHandle(FFd), DWORD(Room - Length(All)));
+    { nothing: the end }
+    if Part = '' then
+      Break;
+    All := All + Part;
+  end;
+  Bytes := WideToBytes(All);
+  { what an earlier read left comes first }
+  Kept := BufLen;
+  SetLength(Data, Kept + Length(Bytes));
+  if Kept > 0 then
+    CopyFromBuf(@Data[0], Kept);
+  if Length(Bytes) > 0 then
+    Move(Bytes[0], Data[Kept], Length(Bytes));
+end;
+
+function TWindowsConsoleIO.TryRead(Size: Int64; out Data: TByteArray):
+  Boolean;
+begin
+  Data := nil;
+  Result := True;
+  ErrClosed;
+  if not FReadable then
+    Unsupported('Console buffer does not support reading');
+  if Size < 0 then
+    Exit(TryReadAll(Data));
+  if Size > BUFMAX then
+    raise EPyValueError.CreateFmt('cannot read more than %d bytes',
+      [BUFMAX]);
+  SetLength(Data, Size);
+  SetLength(Data, ReadInto(PByte(Data), Size));
+end;
+
+function TWindowsConsoleIO.WriteBuf(Buf: PByte; Count: SizeInt): SizeInt;
+const
+  { half of the 32 kilobytes that the console takes at once }
+  MAX_WIDE = 32766 div 2;
+var
+  Len, Wide: Integer;
+  Done: DWORD;
+  W: UnicodeString;
+begin
+  ErrClosed;
+  if not FWritable then
+    Unsupported('Console buffer does not support writing');
+  if Count = 0 then
+    Exit(0);
+  { at most three bytes make one unit of UTF-16 }
+  Len := Min(Count, MAX_WIDE * 3);
+  while True do
+  begin
+    Len := LastUtf8Boundary(Buf, Len);
+    Wide := 0;
+    if Len > 0 then
+      Wide := WideCount(Buf, Len);
+    if Wide <= MAX_WIDE then
+      Break;
+    Len := Len div 2;
+  end;
+  if Wide = 0 then
+    Exit(0);
+  W := '';
+  SetLength(W, Wide);
+  Wide := Windows.MultiByteToWideChar(CP_UTF8, 0, PAnsiChar(Buf), Len,
+    PWideChar(W), Wide);
+  Done := 0;
+  if (Wide = 0) or not PI_WriteConsoleW(OsHandle(FFd), PWideChar(W),
+    DWORD(Wide), @Done, nil) then
+    raise PyErrors.PyWindowsError(Integer(Windows.GetLastError));
+  { fewer characters than expected: count their bytes }
+  if Done < DWORD(Wide) then
+    Len := WideToUtf8Count(Buf, Len, Integer(Done));
+  Result := Len;
+end;
+{$ENDIF}
 
 { ---- a TStream as a raw stream ---- }
 
@@ -5955,8 +6618,9 @@ var
   I: Integer;
   Creating, Reading, Writing, Appending, Updating: Boolean;
   Text, Binary, LineBuffering, IsATTY: Boolean;
-  RawMode: string;
-  Raw: TFileIO;
+  RawMode, TextEncoding: string;
+  Raw: TRawIOBase;
+  Block: Integer;
   Buffer: TBinaryIOBase;
   Wrapper: TTextIOWrapper;
 
@@ -6013,10 +6677,26 @@ begin
     Invalid('binary mode doesn''t take an errors argument');
   if Binary and (Newline <> NewlineNone) then
     Invalid('binary mode doesn''t take a newline argument');
-  if ByName then
-    Raw := TFileIO.Create(FileName, RawMode, CloseFd, Opener)
-  else
-    Raw := TFileIO.CreateFd(Fd, RawMode, CloseFd);
+  TextEncoding := Encoding;
+  Raw := nil;
+  {$IFDEF WINDOWS}
+  { the console has a class of its own and is always UTF-8 }
+  if ByName and (ConsoleTypeOfName(FileName) <> #0) then
+    Raw := TWindowsConsoleIO.Create(FileName, RawMode, CloseFd)
+  else if not ByName and (Fd >= 0) and (ConsoleTypeOf(OsHandle(Fd)) <> #0)
+  then
+    Raw := TWindowsConsoleIO.CreateFd(Fd, RawMode);
+  if Raw <> nil then
+    TextEncoding := 'utf-8';
+  {$ENDIF}
+  if Raw = nil then
+    if ByName then
+      Raw := TFileIO.Create(FileName, RawMode, CloseFd, Opener)
+    else
+      Raw := TFileIO.CreateFd(Fd, RawMode, CloseFd);
+  Block := DEFAULT_BUFFER_SIZE;
+  if Raw is TFileIO then
+    Block := TFileIO(Raw).BlkSize;
   { what has to be closed and freed on failure }
   Result := Raw;
   try
@@ -6026,7 +6706,7 @@ begin
     if LineBuffering then
       Buffering := -1;
     if Buffering < 0 then
-      Buffering := Raw.BlkSize;
+      Buffering := Block;
     { 0 means without a buffer }
     if Buffering = 0 then
     begin
@@ -6045,7 +6725,7 @@ begin
     Result := Buffer;
     if Binary then
       Exit;
-    Wrapper := TTextIOWrapper.Create(Buffer, Encoding, Errors, Newline,
+    Wrapper := TTextIOWrapper.Create(Buffer, TextEncoding, Errors, Newline,
       LineBuffering);
     Result := Wrapper;
     Wrapper.SetMode(Mode);

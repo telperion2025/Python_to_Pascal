@@ -1,6 +1,6 @@
 unit Re;
 
-{ Re - Free Pascal port of Python's re module (core subset).
+{ Re - Free Pascal port of Python's re module.
 
   Full-port structure after CPython 3.12 (SHA 40533a4):
   ReParser (Lib/re/_parser.py transliteration) -> ReCompiler
@@ -15,9 +15,12 @@ unit Re;
       match spans are codepoint indices as in CPython str.
     - A bytes pattern is made by ReCompileBytes. Its pattern, subjects,
       replacements and results are strings of any bytes, and its places
-      count bytes. \d, \w, \s and IGNORECASE know only ASCII then, also
-      with the LOCALE flag: Python asks the C locale, which has no other
-      letters unless the program sets a locale with one byte a character.
+      count bytes. \d, \w, \s and IGNORECASE know only ASCII then. With
+      the flag LOCALE, \w, \b and IGNORECASE know the letters of the C
+      locale, those of the tables in ReVM. The unit Locale fills the
+      tables when the program calls its SetLocale; a program that has
+      not done so gets ASCII, where Python has already taken over the
+      user's locale (the same unless it has one byte a character).
     - EndPos = -1 is the Pascal default meaning end-of-string
       (CPython explicit -1 means 0; other negatives clamp to 0 in both).
     - Match spans are codepoint indices (as in CPython); use

@@ -50,12 +50,15 @@ const
   LITMODE_NONE = 0;
   LITMODE_UNI = 1;
   LITMODE_ASCII = 2;
+  LITMODE_LOCALE = 3;
 
 type
   TReCharset = record
     Negate: Boolean;
     IgnoreCase: Boolean;
     AsciiOnly: Boolean;
+    { the letters are those of the locale, see ReVM }
+    Locale: Boolean;
     RangesLo: TIntArray;
     RangesHi: TIntArray;
     Cats: TIntArray;
@@ -153,6 +156,8 @@ function TCompiler.IgnoreMode(Flags: Integer): Integer;
 begin
   if (Flags and RE_FLAG_IGNORECASE) = 0 then
     Result := LITMODE_NONE
+  else if (Flags and RE_FLAG_LOCALE) <> 0 then
+    Result := LITMODE_LOCALE
   { a bytes pattern has neither of the two flags }
   else if (Flags and RE_FLAG_UNICODE) = 0 then
     Result := LITMODE_ASCII
@@ -200,6 +205,7 @@ begin
   FillChar(CS, SizeOf(CS), 0);
   CS.IgnoreCase := (Flags and RE_FLAG_IGNORECASE) <> 0;
   CS.AsciiOnly := (Flags and RE_FLAG_UNICODE) = 0;
+  CS.Locale := (Flags and RE_FLAG_LOCALE) <> 0;
   { the parser puts the mark for [^...] first }
   if (Length(Node.Items) > 0) and (Node.Items[0].Op = ReParser.OP_NEGATE) then
     CS.Negate := True;
@@ -411,7 +417,9 @@ begin
           ((Flags and RE_FLAG_MULTILINE) <> 0) then
           Prog.Code[High(Prog.Code)].X := AT_END_LINE;
         { Y tells \b which letters count }
-        if (Flags and RE_FLAG_UNICODE) = 0 then
+        if (Flags and RE_FLAG_LOCALE) <> 0 then
+          Prog.Code[High(Prog.Code)].Y := 2
+        else if (Flags and RE_FLAG_UNICODE) = 0 then
           Prog.Code[High(Prog.Code)].Y := 1;
       end;
     { a|b|c: each split tries its branch, then the next one }
