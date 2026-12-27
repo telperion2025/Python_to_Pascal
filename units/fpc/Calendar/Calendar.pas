@@ -36,7 +36,8 @@ unit Calendar;
     - LocaleTextCalendar, LocaleHTMLCalendar, different_locale and
       main(), the command line, are in the CalendarLocale unit, for
       they need the C library. The deprecated module attributes
-      January and February are not ported.
+      January and February are the constants JANUARY and FEBRUARY,
+      as Pascal does not tell them apart.
     - IllegalMonthError derives from both ValueError and IndexError
       in CPython; ECalendarIllegalMonthError derives from
       ECalendarError (ValueError) only.

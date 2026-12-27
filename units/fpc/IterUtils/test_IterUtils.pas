@@ -870,6 +870,7 @@ end;
 
 procedure TestIterTypes;
 var
+  Text: string;
   Calls: TCallbacks;
   Objs: array[0..2] of TObject;
   O: TObject;
@@ -957,6 +958,30 @@ begin
   end;
   Check(S = '9223372036854775806 9223372036854775807 !',
     'count past Int64');
+
+  { accumulate without a function, and filterfalse(None) }
+  S := '';
+  for N in TIntSumTools.Accumulate(TIntIterTools.Iter([1, 2, 3, 4])) do
+    S := S + IntToStr(N) + ' ';
+  for N in TIntSumTools.Accumulate(TIntIterTools.Iter([1, 2]), 100) do
+    S := S + IntToStr(N) + ' ';
+  Check(S = '1 3 6 10 100 101 103 ', 'accumulate of ints');
+  S := '';
+  for Text in TStrSumTools.Accumulate(TStrIterTools.Iter(['a', 'b', 'c'])) do
+    S := S + Text + ' ';
+  for D in TFloatSumTools.Accumulate(TFloatIterTools.Iter([0.1, 0.2, 0.3])) do
+    S := S + Json.PythonFloatRepr(D) + ' ';
+  Check(S = 'a ab abc 0.1 0.30000000000000004 0.6000000000000001 ',
+    'accumulate of strings and floats');
+  S := '';
+  for N in TIntIterTools.FilterFalse(TIntIterTools.Iter([0, 1, 0, -2])) do
+    S := S + IntToStr(N) + ' ';
+  for Text in TStrIterTools.FilterFalse(TStrIterTools.Iter(['', 'x', ''])) do
+    S := S + '<' + Text + '> ';
+  for D in TFloatIterTools.FilterFalse(TFloatIterTools.Iter(
+    [-0.0, MathX.NaN, 1.5, 0.0])) do
+    S := S + Json.PythonFloatRepr(D) + ' ';
+  Check(S = '0 0 <> <> -0.0 0.0 ', 'filterfalse(None)');
 
   { a tee whose iterators are far apart }
   Ts := TIntIterTools.Tee(TIntIterTools.Islice(CountInt, 300000));

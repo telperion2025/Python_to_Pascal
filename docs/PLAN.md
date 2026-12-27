@@ -1735,6 +1735,14 @@ required before breadth elsewhere but may be revisited when scheduled.
   same functions for whole numbers, Fractions, Decimals and mixtures.
   ContextGen makes a context manager of a procedure that yields, which is
   Python's contextmanager, and ContextAsync does this for coroutines.
+- **enum, ipaddress, functools, itertools and calendar** (2026-12-27),
+  against CPython 3.12.13; all five are complete now. Enum has the four
+  boundaries of flags, every operator, integers of any size, enums mixed with
+  a data type, own rules for unknown values and automatic ones, and verify.
+  IpAddress has format() and treats interfaces like the other objects.
+  FunctUtils has the key objects of cmp_to_key, and IterUtils accumulate
+  without a function. BigNum has Python's operators on bits, and StringX
+  formats integers of any size.
 
 ## Roadmap priorities (2026-12-11 review)
 

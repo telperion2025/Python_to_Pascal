@@ -21,6 +21,17 @@ A case is fields joined with '`':
     c`NET,NET,...          collapse_addresses(networks)
     m`ITEM,ITEM,...        sorted(items, key=get_mixed_type_key) of
                            addresses, and networks with a '/'
+    f`OBJ`SPEC             format(OBJ, SPEC)
+    x`OBJ                  repr, exploded, reverse_pointer and, of an
+                           interface, its masks and properties
+    y`OBJ`OBJ              ==, < and > of two interfaces, or
+                           compare_networks of two networks
+    D`N`V                  ip_address(N), or IPv<V>Address(N)
+    k`ADDR`MASK`S          ip_network((ADDR, MASK), strict=S) and
+                           ip_interface((ADDR, MASK))
+    M`ITEM,... / C`ITEM,.. m and c with interfaces, too
+In the last six kinds an OBJ or ITEM is an address, a network with a '/',
+or an interface with an 'I' before it.
 i, h and n expect a JSON list of the strings taken, followed by true
 when the iterator was exhausted. The others expect the str() of the
 result (JSON list of str for r, c and m). An exception gives
@@ -218,6 +229,120 @@ for _ in range(60):
     add(['m', ','.join(map(str, items))],
         lambda: dump([str(x)
                       for x in sorted(items, key=ip.get_mixed_type_key)]))
+
+
+def riface(v=None):
+    n = rnet(v)
+    a = random.choice([n[0], n[-1], n[random.randrange(min(n.num_addresses, 1 << 62))]])
+    return ip.ip_interface((a, n.prefixlen))
+
+
+def mark(x):
+    return ('I' if hasattr(x, 'ip') else '') + str(x)
+
+
+LOW = [ip.ip_interface(x) for x in (
+    '::/128', '::/0', '::1/128', '::1/64', '0.0.0.0/0', '127.0.0.1/8',
+    '127.0.0.1/0', '::ffff:1.2.3.4/96', '::ffff:0:0/128', '10.1.2.3/8',
+    'fe80::1/64', '224.0.0.1/4', '169.254.3.4/16', '2001:db8::1/32')]
+SCOPE_IF = [ip.ip_interface(x) for x in ('fe80::1%eth0/64', '::%x/0')]
+SPECS = ['', 's', '>50', '>50s', '*^50s', 'b', 'x', 'X', 'n', '#b', '#x', '#X',
+         '#n', '_b', '_x', '_X', '_n', '#_b', '#_x', '#_X', '#_n', '_#x', 'd',
+         '.5s', '+s', '10', '#s', 'xx', '_', '#']
+
+for _ in range(500):
+    x = random.choice([raddr, riface, lambda: random.choice(LOW)])()
+    spec = random.choice(SPECS)
+    add(['f', mark(x), spec], lambda: format(x, spec))
+
+
+def describe(x):
+    out = [repr(x), x.exploded, x.reverse_pointer]
+    if hasattr(x, 'ip'):
+        out += [str(x.netmask), str(x.hostmask), x.is_unspecified, x.is_loopback,
+                str(x.network), str(x.ip), x.with_prefixlen]
+    return dump(out)
+
+
+for x in LOW + SCOPE_IF + [ip.ip_address(a) for a in SCOPED] + \
+        [ip.ip_network('fe80::%1/64'), ip.ip_network('::ffff:0:0/96')] + \
+        [random.choice([raddr, rnet, riface])() for _ in range(300)]:
+    add(['x', mark(x)], lambda: describe(x))
+
+for _ in range(500):
+    if random.random() < 0.3:
+        a, b = rnet(), rnet()
+        if random.random() < 0.3:
+            b = ip.ip_network((a[0], random.choice([a.prefixlen, a.max_prefixlen])))
+        add(['y', mark(a), mark(b)], lambda: str(a.compare_networks(b)))
+        continue
+    a = random.choice(LOW) if random.random() < 0.3 else riface()
+    r = random.random()
+    b = riface(a.version) if r < 0.3 else riface() if r < 0.4 else \
+        ip.ip_interface((a.ip, random.randint(0, a.max_prefixlen))) if r < 0.6 else \
+        ip.ip_interface((a.network[random.choice([0, -1])], a.network.prefixlen))
+    add(['y', mark(a), mark(b)], lambda: dump([a == b, a < b, a > b]))
+
+for _ in range(200):
+    v = random.choice([0, 0, 4, 6])
+    x = random.choice([0, 1, -1, 1 << 32, (1 << 32) - 1, 1 << 128, (1 << 128) - 1,
+                       random.getrandbits(32), random.getrandbits(100),
+                       -random.getrandbits(80), random.getrandbits(140)])
+    fn = {0: ip.ip_address, 4: ip.IPv4Address, 6: ip.IPv6Address}[v]
+    add(['D', x, v], lambda: str(fn(x)))
+
+MASKS4 = ['0', '8', '24', '32', '33', '255.255.0.0', '0.0.0.255', '255.0.255.0',
+          '0.0.0.0', '-1', 'x', '', '255.255.255.255', '1.2.3', '024']
+MASKS6 = ['0', '64', '128', '129', 'ffff::', '', '-1', '010']
+for _ in range(250):
+    n = rnet()
+    a = n[0] if random.random() < 0.6 else raddr(n.version)
+    mask = str(n.prefixlen) if random.random() < 0.3 else \
+        random.choice(MASKS4 if n.version == 4 else MASKS6)
+    strict = random.random() < 0.5
+    neta = ip.IPv4Network if n.version == 4 else ip.IPv6Network
+    ifa = ip.IPv4Interface if n.version == 4 else ip.IPv6Interface
+    add(['k', a, mask, int(strict)],
+        lambda: dump([str(ifa((a, mask))), str(neta((a, mask), strict))]))
+
+for _ in range(300):
+    items = []
+    v = random.choice([4, 6, None])
+    for _ in range(random.randint(0, 5)):
+        n = rnet(v)
+        items.append(n)
+        for _ in range(random.randint(0, 3)):
+            a = random.choice([n[0], n[-1]])
+            items.append(random.choice([
+                a, ip.ip_interface((a, n.prefixlen)),
+                ip.ip_interface((a, random.randint(0, n.max_prefixlen)))]))
+    random.shuffle(items)
+    add(['M', ','.join(map(mark, items))],
+        lambda: dump([mark(x)
+                      for x in sorted(items, key=ip.get_mixed_type_key)]))
+
+for _ in range(500):
+    v = random.choice([4, 6])
+    bits = 32 if v == 4 else 128
+    base = random.getrandbits(bits)
+    items = []
+    for _ in range(random.randint(0, 9)):
+        a = (ip.IPv4Address if v == 4 else ip.IPv6Address)(
+            (base + random.randint(0, 20)) % (1 << bits))
+        r = random.random()
+        if r < 0.4:
+            items.append(a)
+        elif r < 0.7:
+            items.append(ip.ip_interface((a, random.choice([bits, bits - 1, bits - 4, 8]))))
+        else:
+            items.append(ip.ip_network((a, random.randint(bits - 6, bits)), strict=False))
+    if random.random() < 0.1 and len({type(x) for x in items}) == 1:
+        # only then is it clear which two are named
+        items.insert(random.randint(0, len(items)), getattr(
+            ip, type(items[0]).__name__.replace(str(v), str(10 - v)))(
+            '1.2.3.4' if v == 6 else '::5'))
+    add(['C', ','.join(map(mark, items))],
+        lambda: dump([str(x) for x in ip.collapse_addresses(items)]))
 
 
 def lit(s, indent='    '):

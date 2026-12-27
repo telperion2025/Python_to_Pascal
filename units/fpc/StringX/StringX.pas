@@ -20,10 +20,9 @@ unit StringX;
   Objects/unicodeobject.c (CPython 3.12.13).
 
   Documented gaps/adaptations:
-    - Formatter values are TJsonValue trees: ints are Int64
-      (CPython arbitrary precision unsupported), attribute
-      access supports dict keys and int/float real/imag/
-      numerator/denominator only (methods such as str.upper
+    - Formatter values are TJsonValue trees: ints have any
+      size, attribute access supports dict keys and int/float
+      real/imag/numerator/denominator only (methods such as str.upper
       are not values), and strings are byte strings with
       UTF-8 decoding for repr/ascii purposes (lone surrogates
       from %c format as CESU-8, invalid UTF-8 bytes escape
@@ -2302,6 +2301,9 @@ end;
 
 function FormatFloatValue(V: Double;
   const SP: TFormatSpecRec): string;
+const
+  { the largest number that is still finite after * 100 }
+  LargestShare: Double = 1.7976931348623157e306;
 var
   Typ: Char;
   IsInf, IsNaN, NegSign: Boolean;
@@ -2344,15 +2346,9 @@ begin
   { a percentage: the value times 100, which may overflow to infinity }
   if Typ = '%' then
   begin
-    if FloatClassify(V * 100.0, IsInf, IsNaN, NegSign) then
-    begin
-      if IsNaN then
-        Body := 'nan'
-      else
-        Body := 'inf';
-      Exit(AssembleNumeric(SignFor(SP, NegSign), '', Body,
-        '%', SP, 3));
-    end;
+    { asked before, as the product itself may be an error }
+    if Abs(V) > LargestShare then
+      Exit(AssembleNumeric(SignFor(SP, NegSign), '', 'inf', '%', SP, 3));
     E100 := ExactFromDouble(V * 100.0);
     Exit(FormatExactPresentation(E100, 'f', SP, '%'));
   end;
@@ -2423,12 +2419,14 @@ begin
 end;
 
 { TypeName is int or bool, for the messages }
-function FormatIntValue(V: Int64;
+function FormatIntValue(const V: TBigNum;
   const TypeName: string; const SP: TFormatSpecRec): string;
 var
   Typ, Eff: Char;
   E: TExactDec;
-  Mag: UInt64;
+  D: Double;
+  Code: Int64;
+  IsInf, IsNaN, NegSign: Boolean;
   Digits, Prefix: string;
   Base, GroupSize: Integer;
   Upper: Boolean;
@@ -2459,15 +2457,17 @@ begin
     raise EFormatterValueError.Create(
       'Precision not allowed in integer format specifier');
   { the float types take the integer as a double }
-  if Pos(Eff, 'eEfFgG') > 0 then
+  if Pos(Eff, 'eEfFgG%') > 0 then
   begin
-    E := ExactFromDouble(Double(V));
+    D := BigNum.BigToDouble(V);
+    if FloatClassify(D, IsInf, IsNaN, NegSign) then
+      raise EFormatterOverflowError.Create(
+        'int too large to convert to float');
+    { a percentage may be too large yet, and is inf then }
+    if Eff = '%' then
+      Exit(FormatFloatValue(D, SP));
+    E := ExactFromDouble(D);
     Exit(FormatExactPresentation(E, Eff, SP, ''));
-  end;
-  if Eff = '%' then
-  begin
-    E := ExactFromDouble(Double(V) * 100.0);
-    Exit(FormatExactPresentation(E, 'f', SP, '%'));
   end;
   { c: the character with this code }
   if Eff = 'c' then
@@ -2479,17 +2479,15 @@ begin
       raise EFormatterValueError.Create(
         'Alternate form (#) not allowed with integer format ' +
         'specifier ''c''');
-    if (V < 0) or (V > $10FFFF) then
+    if not BigNum.BigTryToInt64(V, Code) then
+      raise EFormatterOverflowError.Create(
+        'Python int too large to convert to C long');
+    if (Code < 0) or (Code > $10FFFF) then
       raise EFormatterOverflowError.Create(
         '%c arg not in range(0x110000)');
-    Exit(FmtPad('', '', Utf8EncodeCp(Integer(V)), '', SP, True));
+    Exit(FmtPad('', '', Utf8EncodeCp(Integer(Code)), '', SP, True));
   end;
   { integral presentations }
-  { the size without the sign; the detour is for the lowest Int64 }
-  if V < 0 then
-    Mag := UInt64(-(V + 1)) + 1
-  else
-    Mag := UInt64(V);
   Prefix := '';
   Upper := False;
   case Eff of
@@ -2512,10 +2510,8 @@ begin
     else if Eff = 'X' then
       Prefix := '0X';
   end;
-  if Base = 10 then
-    Digits := BigToString(BigFromUInt64(Mag))
-  else
-    Digits := BigToStringBase(BigFromUInt64(Mag), Base);
+  { the size without the sign }
+  Digits := BigNum.BigToStringBase(BigNum.BigAbs(V), Base);
   if Upper then
     Digits := UpperCase(Digits);
   { the underscore groups decimal digits by 3, others by 4 }
@@ -2528,7 +2524,7 @@ begin
   end
   else
     GroupSize := 3;
-  Result := AssembleNumeric(SignFor(SP, V < 0), Prefix,
+  Result := AssembleNumeric(SignFor(SP, V.Negative), Prefix,
     Digits, '', SP, GroupSize);
 end;
 
@@ -2616,16 +2612,25 @@ begin
       begin
         SP := ParseFormatSpec(FormatSpec, 'bool');
         if Value.BoolValue then
-          Exit(FormatIntValue(1, 'bool', SP))
+          Exit(FormatIntValue(BigNum.BigFromInt64(1), 'bool',
+            SP))
         else
-          Exit(FormatIntValue(0, 'bool', SP));
+          Exit(FormatIntValue(BigNum.BigZero, 'bool', SP));
       end;
     jkNumber:
       begin
         if Value.IsInt then
         begin
           SP := ParseFormatSpec(FormatSpec, 'int');
-          Exit(FormatIntValue(Value.IntValue, 'int', SP));
+          Exit(FormatIntValue(BigNum.BigFromInt64(Value.IntValue),
+            'int', SP));
+        end
+        { an integer that Int64 cannot hold }
+        else if Value.IntText <> '' then
+        begin
+          SP := ParseFormatSpec(FormatSpec, 'int');
+          Exit(FormatIntValue(BigNum.BigFromString(Value.IntText),
+            'int', SP));
         end
         else
         begin

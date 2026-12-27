@@ -15,8 +15,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| full | 36 | repo port documents complete in-scope API |
-| subset | 101 | partial repo port; documented gaps remain |
+| full | 41 | repo port documents complete in-scope API |
+| subset | 96 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 6 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 0 | portable core possible; OS/external backend needed |
@@ -53,7 +53,7 @@ Total inventoried public module names: **212**.
 | `builtins` | out of scope | — | — | not currently targeted | curated scope |
 | `bz2` | subset | usable | Bz2X | compress, decompress, BZ2Compressor, BZ2Decompressor, BZ2File and open() with an encoding, over libbz2 | units/fpc + per-unit NOTICE/header |
 | `cProfile` | out of scope | — | — | not currently targeted | curated scope |
-| `calendar` | subset | solid | Calendar/CalendarLocale | whole module incl. HTMLCalendar, year layouts, module state and errors (Calendar); Locale*Calendar, different_locale and main() (CalendarLocale) | units/fpc + per-unit NOTICE/header |
+| `calendar` | full | solid | Calendar/CalendarLocale | whole module incl. HTMLCalendar, year layouts, module state and errors (Calendar); Locale*Calendar, different_locale and main() (CalendarLocale) | units/fpc + per-unit NOTICE/header |
 | `cgi` | out of scope | — | — | not currently targeted | curated scope |
 | `cgitb` | out of scope | — | — | not currently targeted | curated scope |
 | `chunk` | out of scope | — | — | not currently targeted | curated scope |
@@ -85,7 +85,7 @@ Total inventoried public module names: **212**.
 | `email` | subset | solid | Email | Lib/email translated: Message/EmailMessage/MIMEPart, feedparser/parser, generators, header, charset, utils, _header_value_parser, headerregistry, contentmanager, policy, mime/*; 1492 CPython steps; adaptations per NOTICE | units/fpc + per-unit NOTICE/header |
 | `encodings` | subset | solid | Encodings | in Encodings, CjkCodecs and Codecs: all 68 charmaps, all 24 CJK codecs (CjkCodecs, a translation of Modules/cjkcodecs with its tables), punycode, idna (NFKC 3.2.0) with incremental forms, and every alias; 7400 CPython goldens, 2100 CJK sessions and digests over all characters; not mbcs and oem (Windows) | units/fpc + per-unit NOTICE/header |
 | `ensurepip` | out of scope | — | — | not currently targeted | curated scope |
-| `enum` | subset | solid | Enum | Enum/IntEnum/StrEnum/Flag/IntFlag translated from 3.12 enum.py (auto, aliases, Flag _missing_/boundaries/iteration); explicit Define API; 1500 CPython goldens | units/fpc + per-unit NOTICE/header |
+| `enum` | full | solid | Enum | Enum/IntEnum/StrEnum/Flag/IntFlag and enums mixed with int, str or float; aliases, auto, the four boundaries, all operators, _missing_, verify, unique, global_enum, format; members are defined by calls, as Pascal has no class bodies to read; 3000 CPython goldens; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `errno` | out of scope | — | — | not currently targeted | curated scope |
 | `faulthandler` | out of scope | — | — | not currently targeted | curated scope |
 | `fcntl` | out of scope | — | — | not currently targeted | curated scope |
@@ -94,7 +94,7 @@ Total inventoried public module names: **212**.
 | `fnmatch` | subset | solid | FnMatch | fnmatchcase/filter/translate byte-exact; flavour fnmatch via OsPath | units/fpc + per-unit NOTICE/header |
 | `fractions` | full | solid | Fractions | all constructors, operators, rounding, formatting, powers and hash over BigNum; 4000 CPython goldens; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `ftplib` | subset | solid | Ftplib | FTP and FTP_TLS over real sockets, active and passive transfers, IPv4 and IPv6 | units/fpc + per-unit NOTICE/header |
-| `functools` | subset | solid | FunctUtils | reduce, partial, partialmethod, lru_cache/cache (typed, cache_info), cached_property, cmp_to_key, total_ordering, singledispatch with abstract classes, singledispatchmethod, update_wrapper over TJsonValue; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `functools` | full | solid | FunctUtils | reduce, partial, partialmethod, lru_cache/cache (typed, cache_info, cache_parameters), cached_property, cmp_to_key, total_ordering, singledispatch with abstract classes, singledispatchmethod, update_wrapper over TJsonValue; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `gc` | subset | solid | Gc | collector for reference cycles of interfaced objects (TGcObject), from gcmodule.c: generations, finalizers, resurrection, weak references, callbacks, debug flags; see NOTICE for what it cannot see | units/fpc + per-unit NOTICE/header |
 | `genericpath` | subset | solid | GenericPath | exists/islink/times/commonprefix/samefile over BaseUnix stat; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `getopt` | full | solid | GetOptX | getopt, gnu_getopt, GetoptError; 1500 CPython goldens | units/fpc + per-unit NOTICE/header |
@@ -115,8 +115,8 @@ Total inventoried public module names: **212**.
 | `importlib` | subset | usable | Importlib | the import system of Lib/importlib translated: specs, modules, loaders, finders, path hooks and caches, .pyc headers, LazyLoader, import_module, reload; running code needs the hooks ImportCompile and ImportExec | units/fpc + per-unit NOTICE/header |
 | `inspect` | subset | solid | Inspect | inspect.py translated over a model of Python objects built from module source: signature machinery, Parameter/Signature/BoundArguments, getfullargspec, getcallargs, predicates, getsource/getblock, getdoc, getmodule, get_annotations; 684 CPython steps; no frames, getmembers or getattr_static per NOTICE | units/fpc + per-unit NOTICE/header |
 | `io` | subset | solid | PyIO | translation of Modules/_io: FileIO, BytesIO, StringIO, Buffered*, TextIOWrapper, open(); 24185 CPython results; no WindowsConsoleIO | units/fpc + per-unit NOTICE/header |
-| `ipaddress` | subset | solid | IpAddress | addresses, networks, interfaces; lazy iter/hosts/subnets, indexing, address arithmetic, collapse/summarize, get_mixed_type_key; Hi/Lo ints; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `itertools` | subset | solid | IterUtils | every function as a lazy iterator over any element type (TIterTools<T>), 3000 CPython traces; plus eager routines over Double arrays, 3000 CPython goldens; no default accumulate function; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `ipaddress` | full | solid | IpAddress | addresses, networks, interfaces with all their properties; lazy iter/hosts/subnets, indexing, arithmetic, format, collapse/summarize, get_mixed_type_key; 8600 CPython goldens; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `itertools` | full | solid | IterUtils | every function as a lazy iterator over any element type (TIterTools<T>), 3000 CPython traces; plus eager routines over Double arrays, 3000 CPython goldens; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `json` | full | solid | Json/JsonTool | JSONDecoder with all hooks, JSONEncoder, load/loads/dump/dumps, bytes input, integers of any size, json.tool; 2431 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `keyword` | out of scope | — | — | not currently targeted | curated scope |
 | `lib2to3` | out of scope | — | — | not currently targeted | curated scope |

@@ -60,6 +60,13 @@ function BigPow(const A: TBigNum; E: UInt64): TBigNum;
 { math.isqrt: the largest number whose square is not above A }
 function BigISqrt(const A: TBigNum): TBigNum;
 
+{ &, |, ^ and ~ of Python: a negative number is in two's complement, with
+  no end of ones at its top }
+function BigAnd(const A, B: TBigNum): TBigNum;
+function BigOr(const A, B: TBigNum): TBigNum;
+function BigXor(const A, B: TBigNum): TBigNum;
+function BigNot(const A: TBigNum): TBigNum;
+
 function BigTryToInt64(const A: TBigNum; out V: Int64): Boolean;
 function BigToInt64(const A: TBigNum): Int64;
 
@@ -962,6 +969,86 @@ begin
       Exit;
     Result := Next;
   end;
+end;
+
+{ the number in N limbs of two's complement }
+function ToComplement(const A: TBigNum; N: Integer): TMag;
+var
+  I: Integer;
+  Carry: UInt64;
+begin
+  Result := nil;
+  SetLength(Result, N);
+  for I := 0 to High(A.Limbs) do
+    Result[I] := A.Limbs[I];
+  if not A.Negative then
+    Exit;
+  { turn all bits round and add 1 }
+  Carry := 1;
+  for I := 0 to N - 1 do
+  begin
+    Carry := Carry + (Result[I] xor $FFFFFFFF);
+    Result[I] := UInt32(Carry and $FFFFFFFF);
+    Carry := Carry shr 32;
+  end;
+end;
+
+{ Op is one of the signs that Python uses }
+function BigBitOp(const A, B: TBigNum; Op: Char): TBigNum;
+var
+  X, Y: TMag;
+  I, N: Integer;
+  Carry: UInt64;
+begin
+  { one limb more than the longer number, for the sign }
+  N := Length(A.Limbs);
+  if Length(B.Limbs) > N then
+    N := Length(B.Limbs);
+  Inc(N);
+  X := ToComplement(A, N);
+  Y := ToComplement(B, N);
+  for I := 0 to N - 1 do
+    case Op of
+      '&': X[I] := X[I] and Y[I];
+      '|': X[I] := X[I] or Y[I];
+    else
+      X[I] := X[I] xor Y[I];
+    end;
+  Result.Negative := (X[N - 1] and $80000000) <> 0;
+  if Result.Negative then
+  begin
+    { back to the amount, by the same steps }
+    Carry := 1;
+    for I := 0 to N - 1 do
+    begin
+      Carry := Carry + (X[I] xor $FFFFFFFF);
+      X[I] := UInt32(Carry and $FFFFFFFF);
+      Carry := Carry shr 32;
+    end;
+  end;
+  Normalize(X);
+  Result.Limbs := X;
+end;
+
+function BigAnd(const A, B: TBigNum): TBigNum;
+begin
+  Result := BigBitOp(A, B, '&');
+end;
+
+function BigOr(const A, B: TBigNum): TBigNum;
+begin
+  Result := BigBitOp(A, B, '|');
+end;
+
+function BigXor(const A, B: TBigNum): TBigNum;
+begin
+  Result := BigBitOp(A, B, '^');
+end;
+
+function BigNot(const A: TBigNum): TBigNum;
+begin
+  { ~x is -x - 1 }
+  Result := BigSub(BigNeg(A), BigFromInt64(1));
 end;
 
 function BigTryToInt64(const A: TBigNum; out V: Int64): Boolean;

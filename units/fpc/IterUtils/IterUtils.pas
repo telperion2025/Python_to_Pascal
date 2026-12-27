@@ -22,7 +22,7 @@ unit IterUtils;
     - Tuples are arrays of T, so product, zip_longest and chain take
       inputs of one element type, and starmap returns T.
     - Functions are given as plain functions or as methods. accumulate
-      has no default function, and filterfalse no None.
+      without a function is TSumTools<T>, for types that have +.
     - None as an argument is IterNone, or an overload without the
       argument; count is CountInt (an EPyOverflowError past Int64) and
       CountFloat; groupby is in TGroupByTools<T, K>, K the type of the
@@ -250,6 +250,8 @@ type
     class function Equal(const A, B: T): Boolean; static;
     { below 0 for A < B, over 0 for A > B; strings by their bytes }
     class function Compare(const A, B: T): Integer; static;
+    { bool(X): not 0, '', False or nil }
+    class function Truth(const X: T): Boolean; static;
   end;
 
   generic TAccumulateIter<T> = class(specialize TPyIterator<T>)
@@ -533,7 +535,7 @@ type
     class function RepeatValue(const Element: T; Times: Int64): IIter;
       static; overload;
 
-    { accumulate; Python's default function, addition, has to be given }
+    { accumulate with a function; TSumTools has the one without }
     class function Accumulate(const It: IIter; Func: TBinary): IIter;
       static; overload;
     class function Accumulate(const It: IIter; Func: TBinaryMethod): IIter;
@@ -573,6 +575,9 @@ type
       static; overload;
     class function FilterFalse(Pred: TPredicateMethod;
       const It: IIter): IIter; static; overload;
+    { filterfalse(None, It): the elements that are false, which are 0, '',
+      False and nil }
+    class function FilterFalse(const It: IIter): IIter; static; overload;
 
     { islice(it, stop) and islice(it, start, stop[, step]), with IterNone
       for None }
@@ -591,6 +596,19 @@ type
       const FillValue: T): IRowIter; static;
   end;
 
+  { accumulate(It) and accumulate(It, initial=...), whose function is the
+    addition. T is a type with the operator +: numbers, strings, and
+    records that have one of their own }
+  generic TSumTools<T> = class
+  private
+    class function Add(const A, B: T): T; static;
+  public
+    class function Accumulate(const It: specialize IPyIterator<T>):
+      specialize IPyIterator<T>; static; overload;
+    class function Accumulate(const It: specialize IPyIterator<T>;
+      const Initial: T): specialize IPyIterator<T>; static; overload;
+  end;
+
   { groupby for elements of type T and keys of type K }
   generic TGroupByTools<T, K> = class
   public type
@@ -606,6 +624,10 @@ type
     class function GroupBy(const It: specialize IPyIterator<T>;
       Key: TKeyMethod; Equal: TEqual = nil): IGroupIter; static; overload;
   end;
+
+  TStrSumTools = specialize TSumTools<string>;
+  TIntSumTools = specialize TSumTools<Int64>;
+  TFloatSumTools = specialize TSumTools<Double>;
 
   TStrIterTools = specialize TIterTools<string>;
   TIntIterTools = specialize TIterTools<Int64>;
@@ -1332,6 +1354,11 @@ begin
     Result := False
   else
     Result := specialize TEqualityComparer<T>.Default.Equals(A, B);
+end;
+
+class function TIterDefault.Truth(const X: T): Boolean;
+begin
+  Result := not Equal(X, Default(T));
 end;
 
 class function TIterDefault.Compare(const A, B: T): Integer;
@@ -2441,6 +2468,15 @@ begin
   Result := specialize TPredicateIter<T>.Create(ipkFilterFalse, P, It);
 end;
 
+class function TIterTools.FilterFalse(const It: IIter): IIter;
+var
+  P: specialize TIterPredicate<T>;
+begin
+  P.Func := @specialize TIterDefault<T>.Truth;
+  P.Method := nil;
+  Result := specialize TPredicateIter<T>.Create(ipkFilterFalse, P, It);
+end;
+
 class function TIterTools.MakeIslice(const It: IIter; Start, Stop,
   Step: Int64): IIter;
 begin
@@ -2518,6 +2554,31 @@ class function TIterTools.ZipLongest(const Its: array of IIter;
   const FillValue: T): IRowIter;
 begin
   Result := specialize TZipLongestIter<T>.Create(Its, FillValue);
+end;
+
+class function TSumTools.Add(const A, B: T): T;
+begin
+  Result := A + B;
+end;
+
+class function TSumTools.Accumulate(
+  const It: specialize IPyIterator<T>): specialize IPyIterator<T>;
+var
+  F: specialize TIterBinary<T>;
+begin
+  F.Func := @Add;
+  F.Method := nil;
+  Result := specialize TAccumulateIter<T>.Create(It, F);
+end;
+
+class function TSumTools.Accumulate(const It: specialize IPyIterator<T>;
+  const Initial: T): specialize IPyIterator<T>;
+var
+  F: specialize TIterBinary<T>;
+begin
+  F.Func := @Add;
+  F.Method := nil;
+  Result := specialize TAccumulateIter<T>.CreateInitial(It, F, Initial);
 end;
 
 class function TGroupByTools.GroupBy(

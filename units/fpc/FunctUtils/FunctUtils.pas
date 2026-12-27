@@ -1,6 +1,6 @@
 unit FunctUtils;
 
-{ FunctUtils - Free Pascal port of Python's functools (core subset).
+{ FunctUtils - Free Pascal port of Python's functools.
 
   Translated from CPython Lib/functools.py (3.12 branch, SHA 40533a4):
   reduce, partial (as records + call helpers) and cmp_to_key (as the
@@ -22,6 +22,9 @@ unit FunctUtils;
   singledispatch's choice among abstract classes (_c3_mro, _compose_mro
   and _find_impl over collections.abc and numbers). These classes are
   called with the object that Python's descriptor protocol would find.
+  Since 2026-12-27: the key objects of cmp_to_key (TCmpKey),
+  cache_parameters(), and .registry and unions of classes for
+  singledispatch.
   The reduce messages now say
   'empty iterable', as CPython 3.12 does (the v0.1 text and its test
   said 'empty sequence', which is the pre-3.12 wording).
@@ -55,6 +58,7 @@ unit FunctUtils;
     - exceptions -> error codes (raise sites are marked) }
 
 {$mode objfpc}{$H+}
+{$modeswitch advancedrecords}
 {$MINFPCONSTPREC 64}
 
 interface
@@ -233,6 +237,8 @@ type
     function CacheInfo: TPyCacheInfo;
     procedure CacheClear;
     function Typed: Boolean;
+    { cache_parameters(): a dict with maxsize and typed }
+    function CacheParameters: TJsonValue;
   end;
 
 { functools.cache(func) = lru_cache(maxsize=None)(func). }
@@ -242,6 +248,24 @@ function CacheV(AFunc: TPyCallable): TLRUCacheV;
   (negative = A first), as list.sort(key=cmp_to_key(cmp)). }
 procedure SortWithComparatorV(const Items: array of TJsonValue;
   Cmp: TPyCompare; out Sorted: TJsonValueArray);
+
+type
+  { cmp_to_key(mycmp)(obj): a value whose comparisons ask Cmp. Compare is
+    the answer of Cmp itself, and = and the others look at its sign.
+    Python refuses hash() of it }
+  TCmpKey = record
+    Obj: TJsonValue;
+    Cmp: TPyCompare;
+    function Compare(const Other: TCmpKey): Integer;
+    class operator = (const A, B: TCmpKey): Boolean;
+    class operator <> (const A, B: TCmpKey): Boolean;
+    class operator < (const A, B: TCmpKey): Boolean;
+    class operator > (const A, B: TCmpKey): Boolean;
+    class operator <= (const A, B: TCmpKey): Boolean;
+    class operator >= (const A, B: TCmpKey): Boolean;
+  end;
+
+function CmpToKey(Cmp: TPyCompare; const Obj: TJsonValue): TCmpKey;
 
 type
   { functools.total_ordering. A comparison returns False, True or
@@ -283,6 +307,10 @@ type
   public
     constructor Create(const FuncName: string; Default: TPyCallable);
     procedure Register(const TypeName: string; Fn: TPyCallable);
+    { register(A | B, Fn), a union of classes }
+    procedure Register(const TypeNames: array of string; Fn: TPyCallable);
+    { the classes in .registry, in the order in which they came }
+    function Registry: TStringArray;
     function DispatchFor(const TypeName: string): TPyCallable;
     function Call(const Args: array of TJsonValue;
       const Kw: TPyKwArgs): TJsonValue;
@@ -879,6 +907,19 @@ begin
   Result := TLRUCacheV.CreateUnbounded(AFunc, False);
 end;
 
+function TLRUCacheV.CacheParameters: TJsonValue;
+var
+  Size, IsTyped: TJsonValue;
+begin
+  Size := Json.JsonNull;
+  { -1 stands for None }
+  if FMaxSize >= 0 then
+    Size := Json.JsonInt(FMaxSize);
+  IsTyped := Json.JsonBool(FTyped);
+  Result := Json.JsonObject(TStringArray.Create('maxsize', 'typed'),
+    [Size, IsTyped]);
+end;
+
 function TLRUCacheV.Typed: Boolean;
 begin
   Result := FTyped;
@@ -1157,6 +1198,51 @@ begin
     { work on a copy }
     Sorted[I] := Items[I];
   MergeSort(0, Length(Sorted));
+end;
+
+{ ---- cmp_to_key ---- }
+
+function CmpToKey(Cmp: TPyCompare; const Obj: TJsonValue): TCmpKey;
+begin
+  if not Assigned(Cmp) then
+    raise EFunctError.Create('comparator must not be nil');
+  Result.Cmp := Cmp;
+  Result.Obj := Obj;
+end;
+
+function TCmpKey.Compare(const Other: TCmpKey): Integer;
+begin
+  Result := Cmp(Obj, Other.Obj);
+end;
+
+class operator TCmpKey.= (const A, B: TCmpKey): Boolean;
+begin
+  Result := A.Compare(B) = 0;
+end;
+
+class operator TCmpKey.<> (const A, B: TCmpKey): Boolean;
+begin
+  Result := A.Compare(B) <> 0;
+end;
+
+class operator TCmpKey.< (const A, B: TCmpKey): Boolean;
+begin
+  Result := A.Compare(B) < 0;
+end;
+
+class operator TCmpKey.> (const A, B: TCmpKey): Boolean;
+begin
+  Result := A.Compare(B) > 0;
+end;
+
+class operator TCmpKey.<= (const A, B: TCmpKey): Boolean;
+begin
+  Result := A.Compare(B) <= 0;
+end;
+
+class operator TCmpKey.>= (const A, B: TCmpKey): Boolean;
+begin
+  Result := A.Compare(B) >= 0;
 end;
 
 // ---- total_ordering ----
@@ -1567,6 +1653,20 @@ begin
   SetLength(FFuncs, Length(FFuncs) + 1);
   FTypes[High(FTypes)] := TypeName;
   FFuncs[High(FFuncs)] := Fn;
+end;
+
+procedure TSingleDispatch.Register(const TypeNames: array of string;
+  Fn: TPyCallable);
+var
+  I: Integer;
+begin
+  for I := 0 to High(TypeNames) do
+    Register(TypeNames[I], Fn);
+end;
+
+function TSingleDispatch.Registry: TStringArray;
+begin
+  Result := System.Copy(FTypes);
 end;
 
 function TSingleDispatch.DispatchFor(const TypeName: string): TPyCallable;

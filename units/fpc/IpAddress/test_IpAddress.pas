@@ -187,6 +187,132 @@ begin
   Result := '[' + Result + ']';
 end;
 
+{ an address, a network or, with an I before it, an interface }
+function KeyOf(const S: string): TIpMixedKey;
+begin
+  if Copy(S, 1, 1) = 'I' then
+    Result := IpAddress.GetMixedTypeKey(IpAddress.ParseIpInterfaceStr(
+      Copy(S, 2, Length(S))))
+  else if Pos('/', S) > 0 then
+    Result := IpAddress.GetMixedTypeKey(IpAddress.ParseIpNetworkStr(S))
+  else
+    Result := IpAddress.GetMixedTypeKey(IpAddress.ParseIpAddressStr(S));
+end;
+
+function KeyIface(const K: TIpMixedKey): TIpInterface;
+begin
+  Result.Addr := K.Addr;
+  Result.PrefixLen := K.PrefixLen;
+end;
+
+function KeyNet(const K: TIpMixedKey): TIpNetwork;
+begin
+  Result.Addr := K.Addr;
+  Result.PrefixLen := K.PrefixLen;
+end;
+
+function KeysJson(const F: TStringArray; Collapse: Boolean): string;
+var
+  Keys: array of TIpMixedKey;
+  Parts: TStringArray;
+  I: Integer;
+  J, Mark: string;
+begin
+  Parts := nil;
+  if (Length(F) > 1) and (F[1] <> '') then
+    Parts := F[1].Split([',']);
+  Keys := nil;
+  SetLength(Keys, Length(Parts));
+  for I := 0 to High(Parts) do
+    Keys[I] := KeyOf(Parts[I]);
+  if Collapse then
+    Exit(NetsJson(IpAddress.CollapseAddresses(Keys)));
+  IpAddress.IpMixedSort(Keys);
+  J := '';
+  for I := 0 to High(Keys) do
+  begin
+    Mark := '';
+    if Keys[I].IsInterface then
+      Mark := 'I';
+    JAdd(J, Mark + IpAddress.IpMixedToString(Keys[I]));
+  end;
+  Result := JList(J);
+end;
+
+function BoolJson(B: Boolean): string;
+begin
+  if B then
+    Result := 'true'
+  else
+    Result := 'false';
+end;
+
+{ repr, exploded and so on }
+function DescribeKey(const K: TIpMixedKey): string;
+var
+  N: TIpNetwork;
+  I: TIpInterface;
+begin
+  Result := '';
+  if K.IsInterface then
+  begin
+    I := KeyIface(K);
+    JAdd(Result, IpAddress.IfaceRepr(I));
+    JAdd(Result, IpAddress.IfaceExploded(I));
+    JAdd(Result, IpAddress.IfaceReversePointer(I));
+    JAdd(Result, IpAddress.IpToString(IpAddress.IfaceNetmask(I)));
+    JAdd(Result, IpAddress.IpToString(IpAddress.IfaceHostmask(I)));
+    Result := Result + ',' + BoolJson(IpAddress.IfaceIsUnspecified(I)) +
+      ',' + BoolJson(IpAddress.IfaceIsLoopback(I));
+    JAdd(Result, IpAddress.IpNetworkToString(IpAddress.IfaceNetwork(I)));
+    JAdd(Result, IpAddress.IpToString(IpAddress.IfaceIp(I)));
+    JAdd(Result, IpAddress.IfaceWithPrefixlen(I));
+  end
+  else if K.IsNetwork then
+  begin
+    N := KeyNet(K);
+    JAdd(Result, IpAddress.NetRepr(N));
+    JAdd(Result, IpAddress.NetExploded(N));
+    JAdd(Result, IpAddress.NetReversePointer(N));
+  end
+  else
+  begin
+    JAdd(Result, IpAddress.IpRepr(K.Addr));
+    JAdd(Result, IpAddress.IpExploded(K.Addr));
+    JAdd(Result, IpAddress.IpReversePointer(K.Addr));
+  end;
+  Result := JList(Result);
+end;
+
+function ComparedKeys(const A, B: TIpMixedKey): string;
+var
+  C: Integer;
+begin
+  if A.IsNetwork then
+    Exit(IntToStr(IpAddress.NetCompareNetworks(KeyNet(A), KeyNet(B))));
+  C := IpAddress.IfaceCompare(KeyIface(A), KeyIface(B));
+  Result := '[' + BoolJson(IpAddress.IfaceEqual(KeyIface(A),
+    KeyIface(B))) + ',' + BoolJson(C < 0) + ',' + BoolJson(C > 0) + ']';
+end;
+
+function MaskedJson(const A: TIpAddress; const Mask: string;
+  Strict: Boolean): string;
+begin
+  Result := '';
+  JAdd(Result, IpAddress.IfaceToString(IpAddress.IfaceFromMask(A, Mask)));
+  JAdd(Result, IpAddress.IpNetworkToString(
+    IpAddress.NetFromMask(A, Mask, Strict)));
+  Result := JList(Result);
+end;
+
+function FormattedKey(const K: TIpMixedKey; const Spec: string): string;
+begin
+  if K.IsInterface then
+    Result := IpAddress.IfaceFormat(KeyIface(K), Spec)
+  else
+    Result := IpAddress.IpFormat(K.Addr, Spec);
+end;
+
 function RunIpCase(const C: string): string;
 var
   F, Parts: TStringArray;
@@ -252,6 +378,21 @@ begin
           Result := NetsJson(CollapseAddresses(Nets));
         end;
       'm': Result := MixedJson(F);
+      'M', 'C': Result := KeysJson(F, F[0] = 'C');
+      'x': Result := DescribeKey(KeyOf(F[1]));
+      'y': Result := ComparedKeys(KeyOf(F[1]), KeyOf(F[2]));
+      'f':
+        begin
+          Parts := F;
+          SetLength(Parts, 3);
+          Result := FormattedKey(KeyOf(F[1]), Parts[2]);
+        end;
+      'D':
+        Result := IpAddress.IpToString(IpAddress.IpFromDecimal(F[1],
+          StrToInt(F[2])));
+      'k':
+        Result := MaskedJson(IpAddress.ParseIpAddressStr(F[1]), F[2],
+          F[3] = '1');
     else
       Result := 'unknown case kind ' + F[0];
     end;
