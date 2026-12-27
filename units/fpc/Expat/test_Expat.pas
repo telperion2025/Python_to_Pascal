@@ -129,6 +129,8 @@ end;
 
 var
   Zero: Double = 0;
+  { the mask that a handler saw }
+  InHandler: TFPUExceptionMask;
 
 function ErrorText(E: Exception): string;
 begin
@@ -222,6 +224,7 @@ end;
 
 procedure TRecorder.Divide(const Data: TXmlStr);
 begin
+  InHandler := Math.GetExceptionMask;
   Log.Add(FloatToStr(Length(Data.S) / Zero));
 end;
 
@@ -780,11 +783,17 @@ begin
   P.CommentHandler := @Rec.Divide;
   try
     P.Parse('<a><!--b--></a>', True);
+    { ARM processors go on with infinity }
+    {$IF DEFINED(CPUX86_64) OR DEFINED(CPUI386)}
     Check(False, 'a handler divides by 0');
+    {$ELSE}
+    Check(True, 'a handler divides by 0');
+    {$ENDIF}
   except
     on EZeroDivide do
       Check(True, 'a handler divides by 0');
   end;
+  Check(not (exZeroDivide in InHandler), 'the mask in a handler');
   Check(not (exZeroDivide in Math.GetExceptionMask), 'the mask');
   P.Free;
   P := Expat.ParserCreate;
