@@ -52,10 +52,8 @@ def dump(v):
 
 def fits(v):
     """Results the value model can hold exactly."""
-    if isinstance(v, bool) or v is None:
+    if isinstance(v, (bool, int)) or v is None:
         return True
-    if isinstance(v, int):
-        return -(2 ** 63) <= v < 2 ** 63
     if isinstance(v, float):
         return v == v and abs(v) != float('inf')
     if isinstance(v, (list, tuple)):
@@ -350,6 +348,86 @@ for _ in range(1500):
     if random.random() < 0.05:
         args = args[:-1]
     percent(fmt, 'T', args)
+
+
+# whole numbers of any size, and their meeting with floats
+rng = random.Random(20261227)
+sys.set_int_max_str_digits(0)
+BIG = [10 ** 30, -10 ** 30, 2 ** 63, 2 ** 63 - 1, -2 ** 63, -2 ** 63 - 1,
+       2 ** 64, 2 ** 53 + 1, 10 ** 400, -10 ** 400, 2 ** 1024 - 2 ** 970,
+       2 ** 1024 - 2 ** 970 - 1, 3 ** 80, -7 ** 50, 0, 1, -1, 2, 3, -5, 64,
+       True, False, 10 ** 16 + 1]
+REAL = [0.0, -0.0, 1.0, -1.0, 0.5, 2.0, 2.0 ** 63, -2.0 ** 63, 1e30, -1e30,
+        1e308, 5e-324, 1e-300, float('inf'), float('-inf'), float('nan'), 3.7,
+        2.0 ** 1023]
+
+
+def number():
+    r = rng.random()
+    if r < 0.45:
+        return rng.choice(BIG)
+    if r < 0.65:
+        return rng.choice(REAL)
+    v = rng.getrandbits(rng.choice([5, 40, 63, 64, 65, 130, 300]))
+    return -v if rng.random() < 0.5 else v
+
+
+def record(kind, name, *args):
+    if name == 'pow' and isinstance(args[0], int) and \
+            isinstance(args[1], int) and args[1] > 60 and abs(args[0]) > 1:
+        return
+    f = operator.attrgetter(name[1:]) if name[0] == '.' else \
+        getattr(operator, name)
+    case = '`'.join([kind, name] + [dump(a) for a in args])
+    try:
+        r = f(*args)
+        if isinstance(r, complex):
+            return
+        exp = dump(r)
+    except MemoryError:
+        return
+    except Exception as e:
+        exp = err(e)
+    if len(exp) > 1500:
+        return
+    add(case, exp)
+
+
+for v in BIG:
+    for name in ('not_', 'truth', 'pos', 'neg', 'abs', 'invert', 'index',
+                 '.real', '.imag', '.numerator', '.denominator'):
+        record('u', name, v)
+for name in ('add', 'sub', 'mul', 'truediv', 'floordiv', 'mod', 'pow', 'and_',
+             'or_', 'xor', 'lshift', 'rshift', 'eq', 'ne', 'lt', 'le', 'gt',
+             'ge'):
+    for _ in range(40 if name in ('eq', 'ne', 'lt', 'le', 'gt', 'ge')
+                   else 170):
+        a, b = number(), number()
+        if name in ('lshift', 'rshift', 'pow') and rng.random() < 0.6:
+            b = rng.choice([0, 1, 2, 5, 13, 31, 32, 63, 64, 65, 100, 127])
+        record('b', name, a, b)
+for a, b in (('ab', 10 ** 30), ([], -10 ** 30), (2 ** 64, 'x'), (2 ** 70, [])):
+    record('b', 'mul', a, b)
+    record('b', 'eq', a, b)
+    record('b', 'lt', a, b)
+record('b', 'contains', [1, 2 ** 70], 2 ** 70)
+record('b', 'contains', [1, 2.0 ** 70], 2 ** 70)
+record('b', 'contains', {'a': 1}, 2 ** 70)
+for name, args, obj in (
+        ('find', ['c', 10 ** 30], 'abc'), ('find', ['c', -10 ** 30], 'abc'),
+        ('count', ['c', 0, 10 ** 30], 'abc'), ('split', [',', 10 ** 30], 'a'),
+        ('replace', ['a', 'b', 10 ** 30], 'a'), ('insert', [2 ** 63, 1], [1]),
+        ('insert', [-2 ** 70, 1], [1]), ('pop', [2 ** 63], [1]),
+        ('index', [1, 2 ** 64], [1]), ('index', [1, -2 ** 64], [1]),
+        ('index', [2 ** 64], [1, 2 ** 64]), ('count', [2 ** 64], [2 ** 64]),
+        ('remove', [2 ** 64], [2 ** 64, 1])):
+    o0 = dump(obj)
+    try:
+        r = operator.methodcaller(name, *args)(obj)
+        exp = dump(r) + '`' + dump(obj)
+    except Exception as e:
+        exp = err(e)
+    add('m`%s`%s`{}`%s' % (name, dump(args), o0), exp)
 
 
 def lit(s, indent='    '):

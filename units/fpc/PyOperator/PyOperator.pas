@@ -26,8 +26,7 @@ unit PyOperator;
     xor (dict | dict merge included), lshift/rshift, matmul,
     concat, delitem and every in-place operator (iadd ...
     iconcat; list +=/*= and dict |= mutate the var operand
-    as CPython mutates the object) are ported. A left shift
-    past Int64 falls back to Double like the other int ops.
+    as CPython mutates the object) are ported.
   - methodcaller: the value model has no methods, so
     TMethodCaller looks the name up in a registry keyed by
     type name (RegisterOpMethod). Registered at start-up:
@@ -48,8 +47,12 @@ unit PyOperator;
   - Float floordiv/mod follow _float_div_mod with an exact
     fmod (2026-12-17 fix: Math.Floor returned a 32-bit
     Integer and Math.FMod rounds). Float powers use MathX.Pow.
-  - Int64 overflow in int arithmetic falls back to a
-    Double result (CPython would produce a bigint).
+  - Whole numbers have any size: one that does not fit in 64
+    bits is a TJsonValue with its digits in IntText (2026-12-27;
+    such a result was a Double before). Division of two ints is
+    rounded once. A power or shift with a result of more than
+    100 million bytes raises EOperatorError.
+  - A power with a complex result raises EOperatorError.
   - Sequence repetition counts above 100000000 raise
     EOperatorError instead of attempting the allocation.
   - is_ for scalars is value equality (CPython identity
@@ -58,17 +61,14 @@ unit PyOperator;
     non-identical.
   - The unit initialization masks FP exceptions so inf/nan
     arithmetic follows IEEE/Python semantics instead of
-    raising FPC EInvalidOp/EOverflow: MXCSR directly on
-    x86_64, Math.SetExceptionMask elsewhere (FPC on
-    Apple-silicon macOS traps by default: comparing a NaN
-    died with EXC_BAD_INSTRUCTION). A side effect is
+    raising FPC EInvalidOp/EOverflow (Math.SetExceptionMask).
+    A side effect is
     process-wide once this unit is initialized.
   - countOf/indexOf on strings and dicts follow
     PySequence_Count/Index (element/key-wise equality),
     as in CPython's operator module. }
 
 {$mode objfpc}{$H+}
-{$ifdef cpux86_64}{$asmmode intel}{$endif}
 {$MINFPCONSTPREC 64}
 
 interface
@@ -142,6 +142,9 @@ function OpGt(A, B: TJsonValue): Boolean;
 function OpGe(A, B: TJsonValue): Boolean;
 function OpContains(A, B: TJsonValue): Boolean;
 function OpIndex(const V: TJsonValue): Int64;
+{ operator.index for a number of any size; OpIndex raises
+  EOperatorOverflowError for one that does not fit in 64 bits }
+function OpIndexNumber(const V: TJsonValue): TJsonValue;
 function OpCountOf(Seq, V: TJsonValue): Int64;
 function OpIndexOf(Seq, V: TJsonValue): Int64;
 function OpLengthHint(const V: TJsonValue;
@@ -173,6 +176,19 @@ function OpRShift(A, B: TJsonValue): TJsonValue;
 function OpMatMul(A, B: TJsonValue): TJsonValue;
 function OpConcat(A, B: TJsonValue): TJsonValue;
 procedure OpDelItem(var Obj: TJsonValue; const Key: TItemKey);
+
+type
+  { something that can be called with values }
+  TOpCallable = function(const Args: array of TJsonValue;
+    const KwNames: TStringArray;
+    const KwValues: array of TJsonValue): TJsonValue;
+
+{ operator.call: Fn(*Args, **kwargs) }
+function OpCall(Fn: TOpCallable;
+  const Args: array of TJsonValue): TJsonValue;
+function OpCallKw(Fn: TOpCallable; const Args: array of TJsonValue;
+  const KwNames: TStringArray;
+  const KwValues: array of TJsonValue): TJsonValue;
 
 { In-place operators (a op= b). A list or dict operand A is mutated
   in place, as in CPython (list +=, *=, dict |=); for every other
@@ -223,7 +239,11 @@ procedure RegisterOpMethod(const TypeName, Name: string; Fn: TOpMethod);
 implementation
 
 uses
-  Math, MathX, StringX;
+  Math, BigNum, MathX, StringX;
+
+const
+  { a whole number of more bits than this is refused (100 million bytes) }
+  cMaxBits = 800000000;
 
 { the name Python gives the type of a value, for messages }
 function OpTypeName(const V: TJsonValue): string;
@@ -232,7 +252,7 @@ begin
     jkNull: Result := 'NoneType';
     jkBool: Result := 'bool';
     jkNumber:
-      if V.IsInt then
+      if V.IsInt or (V.IntText <> '') then
         Result := 'int'
       else
         Result := 'float';
@@ -248,23 +268,63 @@ end;
 function IsIntLike(const V: TJsonValue): Boolean;
 begin
   Result := (V.Kind = jkBool) or
-    ((V.Kind = jkNumber) and V.IsInt);
+    ((V.Kind = jkNumber) and (V.IsInt or (V.IntText <> '')));
 end;
 
-{ True is 1 and False is 0 }
+{ a float: a number that is no int }
+function IsFloat(const V: TJsonValue): Boolean;
+begin
+  Result := (V.Kind = jkNumber) and not V.IsInt and (V.IntText = '');
+end;
+
+{ an int that does not fit in 64 bits }
+function IsLarge(const V: TJsonValue): Boolean;
+begin
+  Result := (V.Kind = jkNumber) and not V.IsInt and (V.IntText <> '');
+end;
+
+{ True is 1 and False is 0; a large number cannot be a length or a place }
 function IntLikeVal(const V: TJsonValue): Int64;
 begin
+  if IsLarge(V) then
+    raise EOperatorOverflowError.Create(
+      'Python int too large to convert to C ssize_t');
   if V.Kind = jkBool then
     Result := Ord(V.BoolValue)
   else
     Result := V.IntValue;
 end;
 
+{ an int or a bool of any size }
+function IntBig(const V: TJsonValue): TBigNum;
+begin
+  if IsLarge(V) then
+    Result := BigNum.BigFromString(V.IntText)
+  else
+    Result := BigNum.BigFromInt64(IntLikeVal(V));
+end;
+
+{ and back again }
+function FromBig(const B: TBigNum): TJsonValue;
+begin
+  Result := Json.JsonBigInt(BigNum.BigToString(B));
+end;
+
+{ an int as the end of a part, where a large one means the last place }
+function IntClamped(const V: TJsonValue): Int64;
+begin
+  if not IsLarge(V) then
+    Result := IntLikeVal(V)
+  else if V.IntText[1] = '-' then
+    Result := -High(Int64)
+  else
+    Result := High(Int64);
+end;
+
 { an int, a bool or a float }
 function IsNumeric(const V: TJsonValue): Boolean;
 begin
-  Result := IsIntLike(V) or
-    ((V.Kind = jkNumber) and not V.IsInt);
+  Result := (V.Kind = jkNumber) or (V.Kind = jkBool);
 end;
 
 { any of the three as a Double }
@@ -275,7 +335,12 @@ begin
   else if V.IsInt then
     Result := Double(V.IntValue)
   else
+  begin
     Result := V.NumberValue;
+    if (V.IntText <> '') and Math.IsInfinite(Result) then
+      raise EOperatorOverflowError.Create(
+        'int too large to convert to float');
+  end;
 end;
 
 { slice(None, None, None) }
@@ -742,6 +807,7 @@ begin
       if V.IsInt then
         Result := V.IntValue <> 0
       else
+        { a large int is never zero }
         Result := V.NumberValue <> 0.0;
     jkString: Result := Length(V.StringValue) > 0;
     jkArray: Result := Length(V.Items) > 0;
@@ -775,6 +841,35 @@ begin
     Result := 0;
 end;
 
+{ the same for an int or bool V of any size }
+function CompareToFloat(const V: TJsonValue; D: Double): Integer;
+begin
+  if not IsLarge(V) then
+    Exit(CompareIntFloat(IntLikeVal(V), D));
+  { a float below 2 to the power of 63 is nearer to zero than V is; a larger
+    one has no fraction }
+  if Math.IsInfinite(D) then
+  begin
+    if D > 0 then
+      Result := -1
+    else
+      Result := 1;
+  end
+  else if Abs(D) < 9223372036854775808.0 then
+    Result := BigNum.BigSign(IntBig(V))
+  else
+    Result := BigNum.BigCompare(IntBig(V), BigNum.BigFromDoubleExact(D));
+end;
+
+{ compare two ints or bools of any size: -1, 0 or 1 }
+function CompareInts(const A, B: TJsonValue): Integer;
+begin
+  if IsLarge(A) or IsLarge(B) then
+    Result := BigNum.BigCompare(IntBig(A), IntBig(B))
+  else
+    Result := Math.CompareValue(IntLikeVal(A), IntLikeVal(B));
+end;
+
 { Python's ==: numbers by value, lists and dicts by their content }
 function ValuesEqual(A, B: TJsonValue): Boolean;
 var
@@ -785,11 +880,15 @@ begin
   if IsNumeric(A) and IsNumeric(B) then
   begin
     if IsIntLike(A) and IsIntLike(B) then
-      Exit(IntLikeVal(A) = IntLikeVal(B));
-    if IsIntLike(A) and not IsNan(B.NumberValue) then
-      Exit(CompareIntFloat(IntLikeVal(A), B.NumberValue) = 0);
-    if IsIntLike(B) and not IsNan(A.NumberValue) then
-      Exit(CompareIntFloat(IntLikeVal(B), A.NumberValue) = 0);
+      Exit(CompareInts(A, B) = 0);
+    { NaN is equal to nothing }
+    if (IsFloat(A) and IsNan(A.NumberValue)) or
+      (IsFloat(B) and IsNan(B.NumberValue)) then
+      Exit(False);
+    if IsIntLike(A) then
+      Exit(CompareToFloat(A, B.NumberValue) = 0);
+    if IsIntLike(B) then
+      Exit(CompareToFloat(B, A.NumberValue) = 0);
     Exit(NumAsDouble(A) = NumAsDouble(B));
   end;
   { values of two different types are never equal }
@@ -860,24 +959,30 @@ begin
     { ints are compared exactly }
     if IsIntLike(A) and IsIntLike(B) then
     begin
-      if IntLikeVal(A) < IntLikeVal(B) then
+      C := CompareInts(A, B);
+      if C < 0 then
         Exit(cmpLess)
-      else if IntLikeVal(A) > IntLikeVal(B) then
+      else if C > 0 then
         Exit(cmpGreater)
       else
         Exit(cmpEqual);
     end;
-    DA := NumAsDouble(A);
-    DB := NumAsDouble(B);
+    { only the floats are used, so a large int needs no conversion }
+    DA := 0.0;
+    DB := 0.0;
+    if IsFloat(A) then
+      DA := A.NumberValue;
+    if IsFloat(B) then
+      DB := B.NumberValue;
     { only NaN is not equal to itself }
     if (DA <> DA) or (DB <> DB) then
       Exit(cmpUnordered);
     { a whole number and a float are compared exactly too }
     C := 0;
     if IsIntLike(A) then
-      C := CompareIntFloat(IntLikeVal(A), DB)
+      C := CompareToFloat(A, DB)
     else if IsIntLike(B) then
-      C := -CompareIntFloat(IntLikeVal(B), DA)
+      C := -CompareToFloat(B, DA)
     else if DA < DB then
       C := -1
     else if DA > DB then
@@ -1014,6 +1119,15 @@ begin
       [OpTypeName(V)]));
 end;
 
+{ the same for a number of any size }
+function OpIndexNumber(const V: TJsonValue): TJsonValue;
+begin
+  if IsLarge(V) then
+    Result := V
+  else
+    Result := Json.JsonInt(PyOperator.OpIndex(V));
+end;
+
 { how many items are equal to V }
 function OpCountOf(Seq, V: TJsonValue): Int64;
 var
@@ -1138,23 +1252,6 @@ end;
 
 { ---- arithmetic ---- }
 
-{$ifdef cpux86_64}
-{ let floating point give inf or NaN instead of stopping the program }
-procedure MaskFPExceptions;
-var
-  Mxcsr: LongWord;
-begin
-  asm
-    { the bits 7 to 12 of MXCSR switch the exceptions off }
-    stmxcsr Mxcsr
-    or Mxcsr, $1F80
-    { the lowest six are the flags of past ones: clear them }
-    and Mxcsr, not $3F
-    ldmxcsr Mxcsr
-  end;
-end;
-{$endif}
-
 { the message for two types that do not fit the operator }
 function UnsupportedOp(const Op: string;
   A, B: TJsonValue): string;
@@ -1186,12 +1283,12 @@ end;
 function CheckedAddInt(A, B: Int64;
   out Res: Int64): Boolean;
 begin
-  Result := True;
-  Res := A + B;
+  Res := 0;
   { the limits are tested by subtracting, which cannot overflow }
-  if ((B > 0) and (A > High(Int64) - B)) or
-    ((B < 0) and (A < Low(Int64) - B)) then
-    Result := False;
+  Result := not (((B > 0) and (A > High(Int64) - B)) or
+    ((B < 0) and (A < Low(Int64) - B)));
+  if Result then
+    Res := A + B;
 end;
 
 { A - B in the same way; adding -B would fail for the smallest number }
@@ -1230,6 +1327,15 @@ begin
   Result := N;
 end;
 
+{ the count in a repetition, which must fit in 64 bits }
+function RepeatCount(const V: TJsonValue; const What: string): Int64;
+begin
+  if IsLarge(V) then
+    raise EOperatorOverflowError.Create(
+      'cannot fit ''int'' into an index-sized integer');
+  Result := RepeatLimitCheck(IntLikeVal(V), What);
+end;
+
 { A + B: numbers, two texts or two lists }
 function BinAdd(A, B: TJsonValue; const Sym: string): TJsonValue;
 var
@@ -1240,10 +1346,11 @@ begin
   begin
     if IsIntLike(A) and IsIntLike(B) then
     begin
-      if CheckedAddInt(IntLikeVal(A), IntLikeVal(B), R) then
+      if not (IsLarge(A) or IsLarge(B)) and
+        CheckedAddInt(IntLikeVal(A), IntLikeVal(B), R) then
         Exit(JsonInt(R));
-      { too big for Int64: go on as a float, where Python has big ints }
-      Exit(JsonNumber(NumAsDouble(A) + NumAsDouble(B)));
+      { more than 64 bits }
+      Exit(FromBig(BigNum.BigAdd(IntBig(A), IntBig(B))));
     end;
     Exit(JsonNumber(NumAsDouble(A) + NumAsDouble(B)));
   end;
@@ -1287,9 +1394,10 @@ begin
   begin
     if IsIntLike(A) and IsIntLike(B) then
     begin
-      if CheckedSubInt(IntLikeVal(A), IntLikeVal(B), R) then
+      if not (IsLarge(A) or IsLarge(B)) and
+        CheckedSubInt(IntLikeVal(A), IntLikeVal(B), R) then
         Exit(JsonInt(R));
-      Exit(JsonNumber(NumAsDouble(A) - NumAsDouble(B)));
+      Exit(FromBig(BigNum.BigSub(IntBig(A), IntBig(B))));
     end;
     Exit(JsonNumber(NumAsDouble(A) - NumAsDouble(B)));
   end;
@@ -1317,12 +1425,13 @@ begin
     if IsIntLike(A) and IsIntLike(B) then
     begin
       { test before multiplying whether the product would fit }
-      if ProductFits(IntLikeVal(A), IntLikeVal(B)) then
+      if not (IsLarge(A) or IsLarge(B)) and
+        ProductFits(IntLikeVal(A), IntLikeVal(B)) then
       begin
         R := IntLikeVal(A) * IntLikeVal(B);
         Exit(JsonInt(R));
       end;
-      Exit(JsonNumber(NumAsDouble(A) * NumAsDouble(B)));
+      Exit(FromBig(BigNum.BigMul(IntBig(A), IntBig(B))));
     end;
     Exit(JsonNumber(NumAsDouble(A) * NumAsDouble(B)));
   end;
@@ -1330,18 +1439,18 @@ begin
   { text * n and n * text }
   if (A.Kind = jkString) and IsIntLike(B) then
   begin
-    N := RepeatLimitCheck(IntLikeVal(B), 'string repeat');
+    N := RepeatCount(B, 'string repeat');
     Exit(JsonString(RepeatString(A.StringValue, N)));
   end;
   if IsIntLike(A) and (B.Kind = jkString) then
   begin
-    N := RepeatLimitCheck(IntLikeVal(A), 'string repeat');
+    N := RepeatCount(A, 'string repeat');
     Exit(JsonString(RepeatString(B.StringValue, N)));
   end;
   { list * n and n * list, always a new list }
   if (A.Kind = jkArray) and IsIntLike(B) then
   begin
-    N := RepeatLimitCheck(IntLikeVal(B), 'list repeat');
+    N := RepeatCount(B, 'list repeat');
     Result := JsonArray([]);
     for K := 1 to N do
       for I := 0 to High(A.Items) do
@@ -1353,7 +1462,7 @@ begin
   end;
   if IsIntLike(A) and (B.Kind = jkArray) then
   begin
-    N := RepeatLimitCheck(IntLikeVal(A), 'list repeat');
+    N := RepeatCount(A, 'list repeat');
     Result := JsonArray([]);
     for K := 1 to N do
       for I := 0 to High(B.Items) do
@@ -1397,20 +1506,70 @@ begin
   Result := Q;
 end;
 
+{ A / B for two ints, rounded once; B is not zero (long_true_divide in
+  Objects/longobject.c) }
+function DivideInts(const A, B: TJsonValue): Double;
+var
+  X, Y, Q, R: TBigNum;
+  Shift: Integer;
+  Neg: Boolean;
+begin
+  X := IntBig(A);
+  Y := IntBig(B);
+  { both are exact as floats: the processor rounds once }
+  if (BigNum.BigBitLength(X) <= 53) and (BigNum.BigBitLength(Y) <= 53) then
+    Exit(BigNum.BigToDouble(X) / BigNum.BigToDouble(Y));
+  if BigNum.BigIsZero(X) then
+  begin
+    { 0 divided by a negative number is -0.0 }
+    if BigNum.BigSign(Y) < 0 then
+      Exit(-0.0);
+    Exit(0.0);
+  end;
+  Neg := BigNum.BigSign(X) * BigNum.BigSign(Y) < 0;
+  X := BigNum.BigAbs(X);
+  Y := BigNum.BigAbs(Y);
+  { scale them so that the quotient has some 66 bits }
+  Shift := BigNum.BigBitLength(Y) - BigNum.BigBitLength(X) + 66;
+  if Shift >= 0 then
+    X := BigNum.BigShl(X, UInt32(Shift))
+  else
+    Y := BigNum.BigShl(Y, UInt32(-Shift));
+  BigNum.BigFloorDivMod(X, Y, Q, R);
+  { one more bit tells that there was a rest }
+  if not BigNum.BigIsZero(R) then
+  begin
+    Q := BigNum.BigAdd(BigNum.BigShl(Q, 1), BigNum.BigFromInt64(1));
+    Inc(Shift);
+  end;
+  Result := BigNum.BigScaleToDouble(Q, -Shift);
+  if Math.IsInfinite(Result) then
+    raise EOperatorOverflowError.Create(
+      'integer division result too large for a float');
+  if Neg then
+    Result := -Result;
+end;
+
 { A / B, a float even for two ints }
 function BinTrueDiv(A, B: TJsonValue; const Sym: string): TJsonValue;
+var
+  DA, DB: Double;
 begin
   if IsNumeric(A) and IsNumeric(B) then
   begin
-    if NumAsDouble(B) = 0.0 then
+    { ints and floats have different messages }
+    if IsIntLike(A) and IsIntLike(B) then
     begin
-      { ints and floats have different messages }
-      if IsIntLike(A) and IsIntLike(B) then
+      if not PyOperator.OpTruth(B) then
         raise EOperatorZeroDivisionError.Create('division by zero');
+      Exit(JsonNumber(DivideInts(A, B)));
+    end;
+    DA := NumAsDouble(A);
+    DB := NumAsDouble(B);
+    if DB = 0.0 then
       raise EOperatorZeroDivisionError.Create(
         'float division by zero');
-    end;
-    Exit(JsonNumber(NumAsDouble(A) / NumAsDouble(B)));
+    Exit(JsonNumber(DA / DB));
   end;
   raise EOperatorTypeError.Create(UnsupportedOp(Sym, A, B));
 end;
@@ -1486,27 +1645,33 @@ end;
 function BinFloorDiv(A, B: TJsonValue; const Sym: string): TJsonValue;
 var
   Q, F, VX, WX, M: Double;
+  BQ, BR: TBigNum;
 begin
   if IsNumeric(A) and IsNumeric(B) then
   begin
     if IsIntLike(A) and IsIntLike(B) then
     begin
-      if IntLikeVal(B) = 0 then
+      if not PyOperator.OpTruth(B) then
         raise EOperatorZeroDivisionError.Create(
           'integer division or modulo by zero');
-      { the one quotient that does not fit; the processor would stop here }
-      if (IntLikeVal(A) = Low(Int64)) and (IntLikeVal(B) = -1) then
-        Exit(JsonNumber(-NumAsDouble(A)));
+      { also for the one small quotient that needs more than 64 bits, where
+        the processor would stop }
+      if IsLarge(A) or IsLarge(B) or
+        ((IntLikeVal(A) = Low(Int64)) and (IntLikeVal(B) = -1)) then
+      begin
+        BigNum.BigFloorDivMod(IntBig(A), IntBig(B), BQ, BR);
+        Exit(FromBig(BQ));
+      end;
       Exit(JsonInt(FloorDivInt64(IntLikeVal(A), IntLikeVal(B))));
     end;
-    if NumAsDouble(B) = 0.0 then
+    VX := NumAsDouble(A);
+    WX := NumAsDouble(B);
+    if WX = 0.0 then
       raise EOperatorZeroDivisionError.Create(
         'float floor division by zero');
     { _float_div_mod in Objects/floatobject.c (Math.Floor returns a
       32-bit Integer, which broke large quotients; ExactFMod is C's
       fmod, Math.FMod is not exact). }
-    VX := NumAsDouble(A);
-    WX := NumAsDouble(B);
     { the quotient is found from the exact rest }
     M := ExactFMod(VX, WX);
     Q := (VX - M) / WX;
@@ -1556,8 +1721,9 @@ end;
 { A % B; the result has the sign of B }
 function BinMod(A, B: TJsonValue; const Sym: string): TJsonValue;
 var
-  Q, R: Double;
-  IA, IB, IQ: Int64;
+  R, DA, DB: Double;
+  IA, IB: Int64;
+  BQ, BR: TBigNum;
 begin
   if A.Kind = jkString then
     Exit(Json.JsonString(TextPercent(A.StringValue, B)));
@@ -1565,31 +1731,40 @@ begin
   begin
     if IsIntLike(A) and IsIntLike(B) then
     begin
-      IA := IntLikeVal(A);
-      IB := IntLikeVal(B);
-      if IB = 0 then
+      if not PyOperator.OpTruth(B) then
         raise EOperatorZeroDivisionError.Create(
           'integer modulo by zero');
+      if IsLarge(A) or IsLarge(B) then
+      begin
+        BigNum.BigFloorDivMod(IntBig(A), IntBig(B), BQ, BR);
+        Exit(FromBig(BR));
+      end;
+      IA := IntLikeVal(A);
+      IB := IntLikeVal(B);
       { no rest; the processor would stop at the smallest number }
       if IB = -1 then
         Exit(JsonInt(0));
-      IQ := FloorDivInt64(IA, IB);
       { the rest that belongs to the quotient rounded down }
-      Exit(JsonInt(IA - IQ * IB));
+      IA := IA mod IB;
+      if (IA <> 0) and ((IA < 0) <> (IB < 0)) then
+        IA := IA + IB;
+      Exit(JsonInt(IA));
     end;
-    if NumAsDouble(B) = 0.0 then
+    DA := NumAsDouble(A);
+    DB := NumAsDouble(B);
+    if DB = 0.0 then
       raise EOperatorZeroDivisionError.Create('float modulo');
-    R := ExactFMod(NumAsDouble(A), NumAsDouble(B));
+    R := ExactFMod(DA, DB);
     { move the rest to the side of the divisor }
     if R <> 0.0 then
     begin
-      if (NumAsDouble(B) < 0) <> (R < 0) then
-        R := R + NumAsDouble(B);
+      if (DB < 0) <> (R < 0) then
+        R := R + DB;
     end
     else
     begin
       { a zero gets the sign of the divisor too }
-      if SignBitDouble(NumAsDouble(B)) then
+      if SignBitDouble(DB) then
         R := -0.0
       else
         R := 0.0;
@@ -1597,18 +1772,6 @@ begin
     Exit(JsonNumber(R));
   end;
   raise EOperatorTypeError.Create(UnsupportedOp(Sym, A, B));
-end;
-
-{ infinity from its bits: exponent all ones, fraction zero }
-function InfWithSign(Neg: Boolean): Double;
-var
-  Bits: UInt64;
-begin
-  if Neg then
-    Bits := UInt64($FFF0000000000000)
-  else
-    Bits := UInt64($7FF0000000000000);
-  Move(Bits, Result, SizeOf(Result));
 end;
 
 { X to the power Y as floats }
@@ -1621,10 +1784,18 @@ begin
   try
     Result := MathX.Pow(X, Y);
   except
-    { too large: infinity, negative for an odd power of a negative number }
     on EMathError do
-      Result := InfWithSign((X < 0) and (Frac(Y * 0.5) <> 0));
+      raise EOperatorOverflowError.Create(
+        '(34, ''Numerical result out of range'')');
   end;
+end;
+
+{ Base to the power Exp, unless that needs too much memory }
+function PowerOf(const Base: TBigNum; Exp: Int64): TBigNum;
+begin
+  if Exp > cMaxBits div BigNum.BigBitLength(Base) then
+    raise EOperatorError.Create('pow: result too large');
+  Result := BigNum.BigPow(Base, UInt64(Exp));
 end;
 
 { A ** B }
@@ -1632,20 +1803,29 @@ function BinPow(A, B: TJsonValue; const Sym: string): TJsonValue;
 var
   Base, Exp: Int64;
   Acc: Int64;
+  DA, DB: Double;
   Overflow: Boolean;
+  Big: TBigNum;
 begin
   if IsNumeric(A) and IsNumeric(B) then
   begin
     { two ints give an int, as long as it fits }
     if IsIntLike(A) and IsIntLike(B) then
     begin
-      Base := IntLikeVal(A);
-      Exp := IntLikeVal(B);
-      if (Base = 0) and (Exp < 0) then
-        raise EOperatorZeroDivisionError.Create(
-          '0.0 cannot be raised to a negative power');
-      if Exp >= 0 then
+      Big := IntBig(B);
+      if BigNum.BigSign(Big) >= 0 then
       begin
+        { only a small base can have an exponent of more than 64 bits; then
+          the last two digits tell all that matters }
+        if not BigNum.BigTryToInt64(Big, Exp) then
+        begin
+          if IsLarge(A) or (Mag64(IntLikeVal(A)) > 1) then
+            raise EOperatorError.Create('pow: result too large');
+          Exp := 100 + StrToInt(Copy(B.IntText, Length(B.IntText) - 1, 2));
+        end;
+        if IsLarge(A) then
+          Exit(FromBig(PowerOf(IntBig(A), Exp)));
+        Base := IntLikeVal(A);
         Acc := 1;
         Overflow := False;
         { with -1, 0 and 1 the exponent may be huge; only whether it is odd
@@ -1663,15 +1843,16 @@ begin
         end;
         if not Overflow then
           Exit(JsonInt(Acc));
-        { too big: a float }
-        Exit(JsonNumber(FloatPow(NumAsDouble(A), NumAsDouble(B))));
+        Exit(FromBig(PowerOf(BigNum.BigFromInt64(Base), IntLikeVal(B))));
       end;
     end;
     { this would be a division by zero }
-    if (NumAsDouble(A) = 0.0) and (NumAsDouble(B) < 0) then
+    DA := NumAsDouble(A);
+    DB := NumAsDouble(B);
+    if (DA = 0.0) and (DB < 0) then
       raise EOperatorZeroDivisionError.Create(
         '0.0 cannot be raised to a negative power');
-    Exit(JsonNumber(FloatPow(NumAsDouble(A), NumAsDouble(B))));
+    Exit(JsonNumber(FloatPow(DA, DB)));
   end;
   raise EOperatorTypeError.Create(UnsupportedOp(Sym, A, B));
 end;
@@ -1717,12 +1898,12 @@ function OpNeg(const V: TJsonValue): TJsonValue;
 begin
   if IsIntLike(V) then
   begin
-    { the positive number does not fit, so it becomes a float }
-    if IntLikeVal(V) = Low(Int64) then
-      Exit(JsonNumber(-NumAsDouble(V)));
+    { the positive number needs more than 64 bits }
+    if IsLarge(V) or (IntLikeVal(V) = Low(Int64)) then
+      Exit(FromBig(BigNum.BigNeg(IntBig(V))));
     Exit(JsonInt(-IntLikeVal(V)));
   end;
-  if (V.Kind = jkNumber) and not V.IsInt then
+  if IsFloat(V) then
     Exit(JsonNumber(-V.NumberValue));
   raise EOperatorTypeError.Create(Format(
     'bad operand type for unary -: ''%s''', [OpTypeName(V)]));
@@ -1734,11 +1915,11 @@ begin
   if IsIntLike(V) then
   begin
     { the same here }
-    if IntLikeVal(V) = Low(Int64) then
-      Exit(JsonNumber(NumAsDouble(V)));
+    if IsLarge(V) or (IntLikeVal(V) = Low(Int64)) then
+      Exit(FromBig(BigNum.BigAbs(IntBig(V))));
     Exit(JsonInt(Abs64(IntLikeVal(V))));
   end;
-  if (V.Kind = jkNumber) and not V.IsInt then
+  if IsFloat(V) then
     Exit(JsonNumber(Abs(V.NumberValue)));
   raise EOperatorTypeError.Create(Format(
     'bad operand type for abs(): ''%s''', [OpTypeName(V)]));
@@ -1758,9 +1939,11 @@ end;
 { +V: a number stays, True becomes 1 }
 function OpPos(const V: TJsonValue): TJsonValue;
 begin
+  if IsLarge(V) then
+    Exit(V);
   if IsIntLike(V) then
     Exit(JsonInt(IntLikeVal(V)));
-  if (V.Kind = jkNumber) and not V.IsInt then
+  if IsFloat(V) then
     Exit(JsonNumber(V.NumberValue));
   raise EOperatorTypeError.Create(Format(
     'bad operand type for unary +: ''%s''', [OpTypeName(V)]));
@@ -1769,6 +1952,8 @@ end;
 { ~V: every bit turned over, which is -V - 1 }
 function OpInvert(const V: TJsonValue): TJsonValue;
 begin
+  if IsLarge(V) then
+    Exit(FromBig(BigNum.BigNot(IntBig(V))));
   if IsIntLike(V) then
     Exit(JsonInt(not IntLikeVal(V)));
   raise EOperatorTypeError.Create(Format(
@@ -1836,6 +2021,13 @@ begin
     end;
   if IsIntLike(A) and IsIntLike(B) then
   begin
+    if IsLarge(A) or IsLarge(B) then
+      case Op of
+        '&': Exit(FromBig(BigNum.BigAnd(IntBig(A), IntBig(B))));
+        '|': Exit(FromBig(BigNum.BigOr(IntBig(A), IntBig(B))));
+      else
+        Exit(FromBig(BigNum.BigXor(IntBig(A), IntBig(B))));
+      end;
     X := IntLikeVal(A);
     Y := IntLikeVal(B);
     case Op of
@@ -1872,8 +2064,7 @@ begin
   Result := BitOp(A, B, '^', '^');
 end;
 
-{ x << n and x >> n. A left shift past Int64 falls back to a Double
-  result, like the other int operations here (CPython: a bigint). }
+{ x << n and x >> n }
 function ShiftOp(A, B: TJsonValue; Left: Boolean;
   const Sym: string): TJsonValue;
 var
@@ -1882,21 +2073,31 @@ begin
   { only ints can be shifted }
   if not (IsIntLike(A) and IsIntLike(B)) then
     raise EOperatorTypeError.Create(UnsupportedOp(Sym, A, B));
-  X := IntLikeVal(A);
-  N := IntLikeVal(B);
-  if N < 0 then
+  if CompareInts(B, Json.JsonInt(0)) < 0 then
     raise EOperatorValueError.Create('negative shift count');
   if Left then
   begin
-    if X = 0 then
+    if not PyOperator.OpTruth(A) then
       Exit(JsonInt(0));
+    if IsLarge(B) then
+      raise EOperatorOverflowError.Create('too many digits in integer');
+    N := IntLikeVal(B);
+    if N > cMaxBits then
+      raise EOperatorError.Create('left shift: result too large');
+    if IsLarge(A) then
+      Exit(FromBig(BigNum.BigShl(IntBig(A), UInt32(N))));
+    X := IntLikeVal(A);
     { it fits when shifting back gives the same limits }
     if (N <= 63) and (X <= (High(Int64) shr N)) and
       (X >= SarInt64(Low(Int64), Byte(N))) then
       Exit(JsonInt(Int64(QWord(X) shl N)));
-    { a huge count is cut, the result is infinity anyway }
-    Exit(JsonNumber(Math.Ldexp(Double(X), Integer(Min(N, 100000)))));
+    Exit(FromBig(BigNum.BigShl(IntBig(A), UInt32(N))));
   end;
+  { a count above the number of bits gives the same as one just above it }
+  N := Min(IntClamped(B), Int64(BigNum.BigBitLength(IntBig(A))) + 1);
+  if IsLarge(A) then
+    Exit(FromBig(BigNum.BigShr(IntBig(A), UInt32(N))));
+  X := IntLikeVal(A);
   { all bits are gone: 0, or -1 for a negative number }
   if N >= 63 then
   begin
@@ -2251,7 +2452,7 @@ begin
       raise EOperatorTypeError.Create(Format(
         'can''t multiply sequence by non-int of type ''%s''',
         [OpTypeName(B)]));
-    N := RepeatLimitCheck(IntLikeVal(B), 'list repeat');
+    N := RepeatCount(B, 'list repeat');
     { remember the items, then write them N times }
     Orig := Copy(A.Items, 0, Length(A.Items));
     SetLength(A.Items, 0);
@@ -2444,14 +2645,14 @@ begin
     if not IsIntLike(Args[First]) then
       raise EOperatorTypeError.Create('slice indices must be integers or ' +
         'None or have an __index__ method');
-    Start := IntLikeVal(Args[First]);
+    Start := IntClamped(Args[First]);
   end;
   if (Length(Args) > First + 1) and (Args[First + 1].Kind <> jkNull) then
   begin
     if not IsIntLike(Args[First + 1]) then
       raise EOperatorTypeError.Create('slice indices must be integers or ' +
         'None or have an __index__ method');
-    Stop := IntLikeVal(Args[First + 1]);
+    Stop := IntClamped(Args[First + 1]);
   end;
   { ADJUST_INDICES }
   if Stop > Len then
@@ -2584,14 +2785,14 @@ begin
     if not IsIntLike(Args[1]) then
       raise EOperatorTypeError.Create(
         'slice indices must be integers or have an __index__ method');
-    Start := IntLikeVal(Args[1]);
+    Start := IntClamped(Args[1]);
   end;
   if Length(Args) > 2 then
   begin
     if not IsIntLike(Args[2]) then
       raise EOperatorTypeError.Create(
         'slice indices must be integers or have an __index__ method');
-    Stop := IntLikeVal(Args[2]);
+    Stop := IntClamped(Args[2]);
   end;
   { negative numbers count from the end }
   if Start < 0 then
@@ -3544,20 +3745,33 @@ begin
   FMultiple := True;
 end;
 
+function OpCall(Fn: TOpCallable;
+  const Args: array of TJsonValue): TJsonValue;
+begin
+  Result := Fn(Args, nil, []);
+end;
+
+function OpCallKw(Fn: TOpCallable; const Args: array of TJsonValue;
+  const KwNames: TStringArray;
+  const KwValues: array of TJsonValue): TJsonValue;
+begin
+  Result := Fn(Args, KwNames, KwValues);
+end;
+
 { the attributes that numbers have; other values have none here }
 function GetAttrValue(const Obj: TJsonValue;
   const Name: string): TJsonValue;
 begin
   case Obj.Kind of
     jkNumber:
-      if Obj.IsInt then
+      if IsIntLike(Obj) then
       begin
         if Name = 'real' then
-          Exit(JsonInt(Obj.IntValue));
+          Exit(Obj);
         if Name = 'imag' then
           Exit(JsonInt(0));
         if Name = 'numerator' then
-          Exit(JsonInt(Obj.IntValue));
+          Exit(Obj);
         if Name = 'denominator' then
           Exit(JsonInt(1));
       end
@@ -3645,11 +3859,9 @@ end;
 initialization
   { fill the table when the program starts }
   RegisterBuiltinMethods;
-{$ifdef cpux86_64}
-  MaskFPExceptions;
-{$else}
-  SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide,
+  { inf and NaN are results here and must not stop the program. Through Math,
+    so that a unit that restores the mask it found restores this one }
+  Math.SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide,
     exOverflow, exUnderflow, exPrecision]);
-{$endif}
 
 end.

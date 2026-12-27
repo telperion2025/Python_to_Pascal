@@ -138,6 +138,7 @@ var
   F: TStringArray;
   A, B, R, ArgsV, KwV: TJsonValue;
   MC: TMethodCaller;
+  G: TAttrGetter;
   KwNames: TStringArray;
   I: Integer;
 begin
@@ -151,8 +152,21 @@ begin
             'not_': R := JsonBool(OpNot(A));
             'pos': R := OpPos(A);
             'invert': R := OpInvert(A);
+            'inv': R := OpInv(A);
+            'truth': R := JsonBool(OpTruth(A));
+            'neg': R := OpNeg(A);
+            'abs': R := OpAbs(A);
+            'index': R := OpIndexNumber(A);
           else
-            R := OpInv(A);
+            begin
+              { .name for attrgetter }
+              G := PyOperator.TAttrGetter.CreateOne(Copy(F[1], 2, MaxInt));
+              try
+                R := G.Get(A);
+              finally
+                G.Free;
+              end;
+            end;
           end;
           Result := JsonDump(R, -1, True);
         end;
@@ -169,6 +183,18 @@ begin
             'matmul': R := OpMatMul(A, B);
             'floordiv': R := OpFloorDiv(A, B);
             'mod': R := OpMod(A, B);
+            'add': R := OpAdd(A, B);
+            'sub': R := OpSub(A, B);
+            'mul': R := OpMul(A, B);
+            'truediv': R := OpTrueDiv(A, B);
+            'pow': R := OpPow(A, B);
+            'eq': R := JsonBool(OpEq(A, B));
+            'ne': R := JsonBool(OpNe(A, B));
+            'lt': R := JsonBool(OpLt(A, B));
+            'le': R := JsonBool(OpLe(A, B));
+            'gt': R := JsonBool(OpGt(A, B));
+            'ge': R := JsonBool(OpGe(A, B));
+            'contains': R := JsonBool(OpContains(A, B));
           else
             R := OpConcat(A, B);
           end;
@@ -262,11 +288,11 @@ const
 var
   L: TJsonValue;
 begin
-  { the result does not fit in 64 bits, so it becomes a float }
-  Same('9.223372036854776e+18', PyOperator.OpSub(P('0'), P(Lowest)),
+  { the result needs more than 64 bits }
+  Same('9223372036854775808', PyOperator.OpSub(P('0'), P(Lowest)),
     '0 - lowest');
   Same('0', PyOperator.OpSub(P(Lowest), P(Lowest)), 'lowest - lowest');
-  Same('9.223372036854776e+18', PyOperator.OpFloorDiv(P(Lowest),
+  Same('9223372036854775808', PyOperator.OpFloorDiv(P(Lowest),
     P('-1')), 'lowest // -1');
   Same('0', PyOperator.OpMod(P(Lowest), P('-1')), 'lowest % -1');
   Same('5e-324', PyOperator.OpMod(P('3.5e-323'), P('1.5e-323')),
@@ -294,6 +320,52 @@ begin
     PyOperator.SliceRange(3, 1)), P('[9]'));
   Check(Json.JsonDump(L) = Json.JsonDump(P('[0,1,2,9,3]')),
     'slice with the end before the start');
+end;
+
+{ a function for OpCall: how many values it got, and the names }
+function Counted(const Args: array of TJsonValue;
+  const KwNames: TStringArray;
+  const KwValues: array of TJsonValue): TJsonValue;
+var
+  I: Integer;
+begin
+  Result := Json.JsonArray([Json.JsonInt(Length(Args)),
+    Json.JsonInt(Length(KwValues))]);
+  SetLength(Result.Items, 2 + Length(KwNames));
+  for I := 0 to High(KwNames) do
+    Result.Items[2 + I] := Json.JsonString(KwNames[I]);
+end;
+
+{ operator.call, and results that would be too large to build }
+procedure TestCallAndLimits;
+
+  procedure Limit(const Expected: string; Shift: Boolean; const A, B: string);
+  var
+    Got: string;
+  begin
+    Got := 'no error';
+    try
+      if Shift then
+        PyOperator.OpLShift(Json.JsonParse(A), Json.JsonParse(B))
+      else
+        PyOperator.OpPow(Json.JsonParse(A), Json.JsonParse(B));
+    except
+      on E: EOperatorError do
+        Got := E.Message;
+    end;
+    CheckStr(Expected, Got, A + ' and ' + B);
+  end;
+
+begin
+  CheckStr('[2, 0]', Json.JsonDump(PyOperator.OpCall(@Counted,
+    [Json.JsonInt(5), Json.JsonNull])), 'call');
+  CheckStr('[0, 1, "key"]', Json.JsonDump(PyOperator.OpCallKw(@Counted, [],
+    SA(['key']), [Json.JsonInt(5)])), 'call with a keyword');
+  Limit('pow: result too large', False, '2', '9223372036854775807');
+  Limit('pow: result too large', False, '10', '1' + StringOfChar('0', 40));
+  Limit('pow: result too large', False, '1' + StringOfChar('0', 40),
+    '1000000000');
+  Limit('left shift: result too large', True, '1', '9223372036854775807');
 end;
 
 begin
@@ -462,6 +534,7 @@ begin
   TestGoldens;
 
   TestLaterFixes;
+  TestCallAndLimits;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then
