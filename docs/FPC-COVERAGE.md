@@ -309,6 +309,7 @@ Repo units that are not ports of a stdlib module.
 | Arrow | usable | Feather and Arrow files: tables in and out |
 | Parquet | usable | Parquet files: tables in and out |
 | DeltaLake | usable | tables with versions in a folder |
+| DateUtilX | usable | port of python-dateutil 4.0.0: texts to dates, relative dates, Easter, rules for dates that repeat, time zones |
 | SerialPort | usable | serial ports in the shape of pySerial 3.5, with the list of ports, socket:// and loop:// |
 | Firmata | usable | the pins of an Arduino with StandardFirmata, after pyFirmata |
 | MicroPython | usable | Python code run on ESP32, Pico, micro:bit and STM32, and files copied there, after mpremote |

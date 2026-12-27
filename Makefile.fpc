@@ -55,6 +55,11 @@ units=units/fpc/Abc/Abc \
     units/fpc/DateTimeTz/DateTimeTz \
     units/fpc/DateTimeTz/ZoneInfoTz \
     units/fpc/DateTimeX/DateTimeX \
+    units/fpc/DateUtilX/DateParser \
+    units/fpc/DateUtilX/DateUtilTz \
+    units/fpc/DateUtilX/DateUtilX \
+    units/fpc/DateUtilX/ICalTz \
+    units/fpc/DateUtilX/RRule \
     units/fpc/Dbm/Dbm \
     units/fpc/DecimalX/DecimalX \
     units/fpc/DeltaLake/DeltaLake \
@@ -414,6 +419,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/DateTimeLocal \
     -Fu./units/fpc/DateTimeTz \
     -Fu./units/fpc/DateTimeX \
+    -Fu./units/fpc/DateUtilX \
     -Fu./units/fpc/Dbm \
     -Fu./units/fpc/DecimalX \
     -Fu./units/fpc/DeltaLake \

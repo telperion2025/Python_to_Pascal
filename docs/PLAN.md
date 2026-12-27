@@ -1599,6 +1599,9 @@ required before breadth elsewhere but may be revisited when scheduled.
   functions are left out on purpose.
 - **Snmp** (2026-12-25): SNMP versions 1 and 2c, client and agent, in the
   shape of pysnmp. 303 checks; the agent was also asked by Net-SNMP.
+- **DateUtilX** (2026-12-27): port of python-dateutil 4.0.0: dates that
+  people write, relative dates, Easter, rules for dates that repeat, time
+  zones and those of calendar files. 18,360 checks.
 - **SerialPort, Firmata, MicroPython, PiRemote, LinuxGpio, Boards**
   (2026-12-27): Arduino, ESP32, micro:bit, Pico, Raspberry Pi and STM32
   controlled from this computer. Boards is the common way, the others are

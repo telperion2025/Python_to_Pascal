@@ -50,6 +50,8 @@ MicroPython project (MIT, see `LICENSE-micropython.txt`) and
 units/fpc/Firmata follows pyFirmata (MIT, see `LICENSE-pyfirmata.txt`).
 units/fpc/PiRemote follows the Python module rgpio, which is in the public
 domain (the Unlicense).
+units/fpc/DateUtilX is translated from python-dateutil (Apache-2.0 or
+BSD-3-Clause, see `LICENSE-dateutil.txt`).
 Rule of thumb for any file: its header (and the table below) names a
 CPython module → PSF-2.0 derivative; no Python source named → original
 to this project, MIT.
@@ -436,3 +438,4 @@ this tree. FPC rows describe the current `main` units.
 | units/fpc/PiRemote | rgpio 0.2.2 | rgpio.py | FPC-only (2026-12-27). Client of rgpiod on a Raspberry Pi: pins, alerts, PWM, servos, I2C, SPI, serial lines and the login. Alerts are read instead of called. Not here: groups of pins, waves, scripts, files, shell commands. Recorded with the real rgpiod 0.2.0 on Linux 6.8 with simulated pins; 48 checks pass plain and -Cr -Co -Sew. |
 | units/fpc/LinuxGpio | (none) | original code, from linux/gpio.h, linux/i2c-dev.h, linux/spi/spidev.h | FPC-only (2026-12-27). Pins, edges, I2C, SPI and hardware PWM of the computer itself, by the kernel alone. Tried with Linux 6.8 and the modules gpio-sim and i2c-stub; SPI and PWM only against a made-up kernel. 54 checks pass plain and -Cr -Co -Sew. |
 | units/fpc/Boards | (none) | original code on top of the five units above | FPC-only (2026-12-27). One class for the pins of all boards, and OpenBoard, which finds out what is plugged in. 89 checks, replayed from simulated boards with their real programs (src/boards), pass plain and -Cr -Co -Sew. |
+| units/fpc/DateUtilX | python-dateutil 4.0.0 | dateutil/relativedelta.py, easter.py, utils.py, parser/_parser.py, parser/isoparser.py, rrule.py, tz/*.py | FPC-only (2026-12-27). DateUtilX: relativedelta, Easter and the utils; DateParser: parse, with fuzzy texts, parserinfo and isoparse; RRule: rrule, rruleset and rrulestr; DateUtilTz: the zones and gettz, over the unit ZoneInfo; ICalTz: tzical. None is cNone or nil, zones belong to the units. Not here: the zones of the Windows registry (tzwin). 5826 rows of src/dateutil_goldens.py; 18360 checks pass plain and -Cr -Co -Sew. |

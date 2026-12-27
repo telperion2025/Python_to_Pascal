@@ -75,7 +75,8 @@ uses
   Parquet, DeltaLake, Neighbors, DataPrep, StatsChecks, StatsCharts, TkForms,
   TkCharts, ZipImport, ZoneInfo, ZoneInfoTz, DataModels, FakerX, ImageX,
   InvokeX, JsonSchemaX, LisaLook, MarkdownX, PlotX, Postgres, PostgresTables,
-  RedisX, RequestsX, SoupSelect, SoupX, TerminalX, TorchX, WebServerX, YamlX;
+  RedisX, RequestsX, SoupSelect, SoupX, TerminalX, TorchX, WebServerX, YamlX,
+  DateUtilX, DateUtilTz, DateParser, RRule, ICalTz;
 
 var
   PassCount: Integer = 0;
