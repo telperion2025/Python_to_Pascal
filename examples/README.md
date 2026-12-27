@@ -72,6 +72,7 @@ Notes:
 | `ssh_demo.pas` | `Ssh`, `SshKeys` | An SSH server and a client in one program: the check of the host key, a login, two commands, and which algorithms the server offers (needs libcrypto) |
 | `packets_demo.pas` | `Packets`, `Pcap`, `Capture`, `Dns` | A small conversation written to a capture file, read again, filtered, taken apart, and a case of ARP spoofing noticed |
 | `monitoring_demo.pas` | `Snmp`, `NetFlow`, `Graphviz` | A made-up router asked over SNMP, the load of its interfaces, the busiest hosts from NetFlow records, and its neighbours as a graph |
+| `boards_demo.pas` | `Boards` | A lamp, a button and a dimmer on a board that is only made up; `boards_demo auto`, a port or `pi://raspberrypi` uses a real Arduino, ESP32, micro:bit, Pico, STM32 or Raspberry Pi |
 | `automation_demo.pas` | `NetDevices`, `Templates`, `Netconf` | An inventory and a template give the configuration of made-up routers, which take it over SSH at the same time; one more is asked over NETCONF |
 | `web_api_demo.pas` | `ApiClient`, `Jwt`, `WebAuth`, `DeviceApi`, `Cvss` | A web service with a login and signed tokens, and a client that asks it for devices and gives one of them commands |
 | `metadata_demo.pas` | `Exif`, `PdfReader`, `Sqlite3`, `Charts` | What a photo, a PDF and the history of a browser tell, and how to clean a photo; the traffic as a pie |

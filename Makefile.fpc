@@ -19,6 +19,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/BigNum/BigNum \
     units/fpc/Binascii/Binascii \
     units/fpc/Bisect/Bisect \
+    units/fpc/Boards/Boards \
     units/fpc/Bz2X/Bz2X \
     units/fpc/CMath/CMath \
     units/fpc/Calendar/Calendar \
@@ -67,6 +68,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Expat/Expat \
     units/fpc/FileCmp/FileCmp \
     units/fpc/FileInput/FileInput \
+    units/fpc/Firmata/Firmata \
     units/fpc/FnMatch/FnMatch \
     units/fpc/Forecast/Forecast \
     units/fpc/Forecast/ForecastArima \
@@ -130,6 +132,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/LLMClient/LLMClient \
     units/fpc/LLMClient/LLMTransport \
     units/fpc/LineCache/LineCache \
+    units/fpc/LinuxGpio/LinuxGpio \
     units/fpc/Locale/Locale \
     units/fpc/Logging/Logging \
     units/fpc/LoggingConfig/LoggingConfig \
@@ -151,6 +154,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/MachineX/MachineX \
     units/fpc/Mailbox/Mailbox \
     units/fpc/MathX/MathX \
+    units/fpc/MicroPython/MicroPython \
     units/fpc/Mimetypes/Mimetypes \
     units/fpc/Minidom/Minidom \
     units/fpc/Mmap/Mmap \
@@ -201,6 +205,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/PascalModules/PascalModules \
     units/fpc/PathLib/PathLib \
     units/fpc/PdfReader/PdfReader \
+    units/fpc/PiRemote/PiRemote \
     units/fpc/Pickle/Pickle \
     units/fpc/PickleTools/PickleTools \
     units/fpc/Platform/Platform \
@@ -238,6 +243,8 @@ units=units/fpc/Abc/Abc \
     units/fpc/Secrets/Secrets \
     units/fpc/Selectors/Select \
     units/fpc/Selectors/Selectors \
+    units/fpc/SerialPort/SerialPort \
+    units/fpc/SerialPort/SerialReplay \
     units/fpc/ServerKit/ServerKit \
     units/fpc/Shlex/Shlex \
     units/fpc/Shutil/Shutil \
@@ -358,6 +365,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/BigNum \
     -Fu./units/fpc/Binascii \
     -Fu./units/fpc/Bisect \
+    -Fu./units/fpc/Boards \
     -Fu./units/fpc/Bz2X \
     -Fu./units/fpc/CMath \
     -Fu./units/fpc/Calendar \
@@ -401,6 +409,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Expat \
     -Fu./units/fpc/FileCmp \
     -Fu./units/fpc/FileInput \
+    -Fu./units/fpc/Firmata \
     -Fu./units/fpc/FnMatch \
     -Fu./units/fpc/Forecast \
     -Fu./units/fpc/ForecastTools \
@@ -441,6 +450,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Jwt \
     -Fu./units/fpc/LLMClient \
     -Fu./units/fpc/LineCache \
+    -Fu./units/fpc/LinuxGpio \
     -Fu./units/fpc/Locale \
     -Fu./units/fpc/Logging \
     -Fu./units/fpc/LoggingConfig \
@@ -453,6 +463,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/MachineX \
     -Fu./units/fpc/Mailbox \
     -Fu./units/fpc/MathX \
+    -Fu./units/fpc/MicroPython \
     -Fu./units/fpc/Mimetypes \
     -Fu./units/fpc/Minidom \
     -Fu./units/fpc/Mmap \
@@ -487,6 +498,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/PascalModules \
     -Fu./units/fpc/PathLib \
     -Fu./units/fpc/PdfReader \
+    -Fu./units/fpc/PiRemote \
     -Fu./units/fpc/Pickle \
     -Fu./units/fpc/PickleTools \
     -Fu./units/fpc/Platform \
@@ -512,6 +524,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Sched \
     -Fu./units/fpc/Secrets \
     -Fu./units/fpc/Selectors \
+    -Fu./units/fpc/SerialPort \
     -Fu./units/fpc/ServerKit \
     -Fu./units/fpc/Shlex \
     -Fu./units/fpc/Shutil \
@@ -591,7 +604,9 @@ options=-Fu./units/fpc/Abc \
     -Fu$(UNITSDIR)/fcl-image \
     -Fu$(UNITSDIR)/fcl-net \
     -Fu$(UNITSDIR)/fcl-process \
+    -Fu$(UNITSDIR)/fcl-registry \
     -Fu$(UNITSDIR)/fcl-web \
+    -Fu$(UNITSDIR)/hash \
     -Fu$(UNITSDIR)/openssl \
     -Fu$(UNITSDIR)/paszlib \
     -Fu$(UNITSDIR)/rtl-extra \

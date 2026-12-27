@@ -1,0 +1,16 @@
+This is a made-up board.
+  (pin 13 becomes pmOutput)
+  (pin 2 becomes pmInputPullUp)
+The button is up.
+  (pin A0 becomes pmAnalog)
+The dimmer stands at 20%.
+The button is pressed, so the lamp goes on.
+  (pin 13 is now TRUE)
+  (pin 13 is now FALSE)
+The dimmer stands at 40%.
+The button is up.
+The dimmer stands at 60%.
+The button is pressed, so the lamp goes on.
+  (pin 13 is now TRUE)
+  (pin 13 is now FALSE)
+The dimmer stands at 80%.

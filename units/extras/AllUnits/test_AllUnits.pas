@@ -71,6 +71,7 @@ uses
   NeuralFusion,
   Asn1, Cryptography, Fernet, Sftp, Ssh, SshKeys,
   Capture, Dns, Packets, Pcap,
+  SerialPort, SerialReplay, Firmata, MicroPython, PiRemote, LinuxGpio, Boards,
   Graphviz, NetFlow, Nmap, SFlow, Snmp,
   Netconf, NetDevices, PExpect, Templates,
   ApiClient, Cvss, DeviceApi, Jwt, Nvd, WebAuth,
