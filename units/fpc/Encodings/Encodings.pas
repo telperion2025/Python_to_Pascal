@@ -1,7 +1,7 @@
 unit Encodings;
 
 { Encodings - Pascal port of Python's encodings package
-  (all but mbcs and oem, which are for Windows).
+  (mbcs and oem, which are for Windows, are in CodePages).
 
   Ported from CPython 3.12 Lib/encodings/: all 68
   single-byte charmap codecs of the standard library
@@ -48,7 +48,7 @@ procedure RegisterEncodings;
 implementation
 
 uses
-  Stringprep, StringX, CjkCodecs;
+  Stringprep, StringX, CjkCodecs, CodePages;
 
 { ---- small UTF-8 helpers (text is UTF-8 byte strings) ---- }
 
@@ -1394,5 +1394,6 @@ end;
 initialization
   { done when the program starts, so the names are always known }
   RegisterEncodings;
+  CodePages.RegisterCodePages;
 
 end.
