@@ -8,7 +8,7 @@
 # included, and shows only the names that begin with pasmp_, so a finished
 # program needs no further files.
 #
-# CC, OBJCOPY  the tools (default: gcc, or cc; objcopy)
+# CC, OBJCOPY  the tools (default: the first gcc or cc that will do)
 # TARGET       x86_64-linux, aarch64-linux, x86_64-win64, aarch64-darwin,
 #              x86_64-darwin (default: the one CC compiles for)
 # CFLAGS_EXTRA more options for the compiler
@@ -16,22 +16,53 @@
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SRC="$ROOT/units/fpc/PyEngine/micropython"
-CC="${CC:-$(command -v gcc || command -v cc || true)}"
+
+# the <cpu>-<os> that a compiler makes programs for, or nothing
+target_of() {
+    case "$("$1" -dumpmachine 2>/dev/null)" in
+        x86_64*linux*) echo x86_64-linux ;;
+        aarch64*linux*) echo aarch64-linux ;;
+        x86_64*mingw*|x86_64*windows-gnu*) echo x86_64-win64 ;;
+        aarch64*darwin*|arm64*darwin*) echo aarch64-darwin ;;
+        x86_64*darwin*) echo x86_64-darwin ;;
+    esac
+}
+
+# the first compiler in PATH that will do: Free Pascal for Windows comes
+# with an old gcc for 32 bits, which may stand before the right one
+find_cc() {
+    for name in gcc x86_64-w64-mingw32-gcc cc; do
+        for dir in $(echo "$PATH" | tr ' :' '?\n'); do
+            for file in $dir/$name $dir/$name.exe; do
+                if [ -f "$file" ] && [ -x "$file" ] &&
+                    [ -n "$(target_of "$file")" ]; then
+                    echo "$file"
+                    return
+                fi
+            done
+        done
+    done
+}
+
+CC="${CC:-$(find_cc)}"
 if [ -z "$CC" ]; then
-    echo "build_micropython.sh: no C compiler (gcc or cc) found" >&2
+    echo "build_micropython.sh: no C compiler (gcc or cc) for x86-64 or" \
+        "AArch64 found; on Windows install MinGW-w64" >&2
     exit 1
 fi
-MACHINE=$("$CC" -dumpmachine)
-if [ -z "${TARGET:-}" ]; then
-    case "$MACHINE" in
-        x86_64*linux*) TARGET=x86_64-linux ;;
-        aarch64*linux*) TARGET=aarch64-linux ;;
-        x86_64*mingw*|x86_64*windows-gnu*) TARGET=x86_64-win64 ;;
-        aarch64*darwin*|arm64*darwin*) TARGET=aarch64-darwin ;;
-        x86_64*darwin*) TARGET=x86_64-darwin ;;
-        *) echo "build_micropython.sh: $MACHINE is not supported" >&2; exit 1 ;;
-    esac
+TARGET="${TARGET:-$(target_of "$CC")}"
+if [ -z "$TARGET" ]; then
+    echo "build_micropython.sh: $("$CC" -dumpmachine) is not supported" >&2
+    exit 1
 fi
+# the assembler and the linker that belong to it, not those of Free Pascal
+case "$CC" in
+    */*) PATH="$(dirname "$CC"):$PATH"; export PATH ;;
+esac
+if [ -z "${OBJCOPY:-}" ]; then
+    OBJCOPY=$("$CC" -print-prog-name=objcopy)
+fi
+echo "compiler: $CC ($TARGET)"
 OUT="$ROOT/units/fpc/PyEngine/lib/$TARGET"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -80,7 +111,7 @@ case "$TARGET" in
     *)
         # libgcc has the stack probe of Windows
         "$CC" -r -nostdlib $LINK -o "$WORK/all.obj" "$WORK"/*.o -lgcc
-        "${OBJCOPY:-objcopy}" --strip-debug --strip-unneeded --wildcard \
+        "$OBJCOPY" --strip-debug --strip-unneeded --wildcard \
             --strip-symbol=_pei386_runtime_relocator --strip-symbol=atoi \
             --keep-global-symbol='pasmp_*' "$WORK/all.obj" "$OUT/micropython.o" ;;
 esac
