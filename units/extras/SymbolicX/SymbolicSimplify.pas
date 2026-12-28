@@ -6,7 +6,7 @@ unit SymbolicSimplify;
 
     SymbolicSimplify.Simplify(ParseExpr('sin(x)**2 + cos(x)**2'))    1
     SymbolicSimplify.Simplify(ParseExpr('(x**2 - 1)/(x - 1)'))       x + 1
-    SymbolicSimplify.RadSimp(ParseExpr('1/(1 + sqrt(2))'))           -1 + sqrt(2)
+    SymbolicSimplify.RadSimp(ParseExpr('1/(1 + sqrt(2))'))      -1 + sqrt(2)
 
   Simplify goes the way of sympy's simplify(): it makes several forms and
   keeps the one with the fewest operations. TrigSimp works another way than
@@ -357,7 +357,8 @@ begin
   for K := 0 to High(Bases) do
   begin
     { 1/2**x is 2**(-x) }
-    if (Bases[K].Kind = ekNumber) and (BigNum.BigBitLength(Bases[K].Value.Num) = 1) and
+    if (Bases[K].Kind = ekNumber) and (BigNum.BigBitLength(
+      Bases[K].Value.Num) = 1) and
       not Bases[K].Value.Num.Negative and
       not Bases[K].IsOne and not Exps[K].IsInteger then
     begin

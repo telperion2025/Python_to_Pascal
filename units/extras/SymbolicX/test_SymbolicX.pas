@@ -109,8 +109,9 @@ begin
       sympy, so that the text may be another }
     if (TEXT_GOLDENS[I].Op = 'parse') and (Pos('zoo', Found) = 0) and
       (Pos('nan', Found) = 0) then
-      TestKit.Check((P(Found) = P(TEXT_GOLDENS[I].Text)) or SymbolicPolys.Expand(P(Found) - P(TEXT_GOLDENS[I].Text)).
-        IsZero, 'again ' + Found);
+      TestKit.Check((P(Found) = P(TEXT_GOLDENS[I].Text)) or
+        SymbolicPolys.Expand(P(Found) - P(TEXT_GOLDENS[I].Text)).IsZero,
+        'again ' + Found);
   end;
 end;
 
@@ -313,8 +314,8 @@ begin
   { numbers }
   TestKit.CheckNear(3.0591165396459534, SymbolicIntegrals.NIntegrate(
     P('exp(x)/x'), X, 1, 2), 'exp(x)/x in numbers', 1e-10);
-  TestKit.CheckNear(System.Sqrt(System.Pi), SymbolicIntegrals.NIntegrate(P('exp(-x**2)'),
-    X, SymbolicX.NegativeInfinity, SymbolicX.Infinity), 'exp(-x**2)', 1e-9);
+  TestKit.CheckNear(System.Sqrt(System.Pi), SymbolicIntegrals.
+    NIntegrate(P('exp(-x**2)'), X, SymbolicX.NegativeInfinity, SymbolicX.Infinity), 'exp(-x**2)', 1e-9);
   try
     SymbolicIntegrals.NIntegrate(F, X, 0, 1);
     TestKit.Check(False, 'no error for 1/x from 0');

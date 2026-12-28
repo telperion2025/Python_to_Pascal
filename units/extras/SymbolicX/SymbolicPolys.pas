@@ -1141,8 +1141,8 @@ begin
 end;
 
 { the lemma of Hensel: from F = product of the List modulo P (all with 1 in
-  front) to the same modulo Modulus, a power of P. Two halves at a time, the power
-  doubles with each step }
+  front) to the same modulo Modulus, a power of P. Two halves at a time, the
+  power doubles with each step }
 procedure HenselLift(const F: TBigPoly; const List: TModPolys; P: UInt64;
   const Modulus: TBigNum; var Lifted: TBigPolys);
 var
