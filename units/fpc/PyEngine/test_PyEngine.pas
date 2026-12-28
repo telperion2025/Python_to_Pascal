@@ -290,18 +290,33 @@ begin
     Exc := Engine.Builtin('ArithmeticError').Call(['by the hook']);
 end;
 
-{ 1 / 0 with the exceptions of the program }
-function Divides(A: TPyArgs): TPyValue;
 var
-  Zero: Double;
+  { what 1 / 0 does in this program before there is an engine: EZeroDivide
+    on x86-64, inf on the many Arm processors that raise no exceptions for
+    floating-point numbers }
+  Division: string;
+
+function Divide: string;
+var
+  Zero, R: Double;
 begin
   Zero := 0;
   try
-    Result := 1 / Zero;
+    R := 1 / Zero;
+    if R > 1e308 then
+      Result := 'inf'
+    else
+      Result := 'a number';
   except
-    on E: EZeroDivide do
-      Result := 'raised';
+    on E: Exception do
+      Result := E.ClassName;
   end;
+end;
+
+{ 1 / 0 in a function that Python calls }
+function Divides(A: TPyArgs): TPyValue;
+begin
+  Result := Divide;
 end;
 
 { ---- helpers ---- }
@@ -752,8 +767,6 @@ begin
 end;
 
 procedure TestLimits;
-var
-  Zero: Double;
 begin
   Prints('recursion', 'def r(n): return r(n + 1)'#10 +
     'try: r(0)'#10'except RuntimeError: print("too deep")', 'too deep');
@@ -763,25 +776,18 @@ begin
     'bytearray(100000))'#10'except MemoryError:'#10'  a = None'#10 +
     '  print("full")', 'full');
   Prints('works on', 'print(len([0] * 1000))', '1000');
-  { Python computes without exceptions of the processor; Pascal has them }
+  { Python computes without exceptions of the processor; Pascal keeps its }
   Prints('infinity', 'print(1e308 * 10, float("inf") - float("inf"))',
     'inf nan');
   Py.Func('divides', @Divides);
-  Prints('in a function', 'print(divides())', 'raised');
-  Zero := 0;
+  Prints('in a function', 'print(divides())', Division);
   try
     Py.Exec('1/0');
   except
     on E: EPythonError do
       ;
   end;
-  try
-    if 1 / Zero > 0 then
-      TestKit.Check(False, 'afterwards');
-  except
-    on E: EZeroDivide do
-      TestKit.Check(True, 'afterwards');
-  end;
+  TestKit.CheckStr(Division, Divide, 'afterwards');
 end;
 
 procedure TestEngines;
@@ -827,6 +833,10 @@ begin
 end;
 
 begin
+  Division := Divide;
+{$IFDEF CPUX86_64}
+  TestKit.CheckStr('EZeroDivide', Division, 'division in Pascal');
+{$ENDIF}
   Out_ := TOutput.Create;
   Py := TMicroPyEngine.Create(65536, 16 * 1024 * 1024);
   Py.OnOutput := @Out_.Take;

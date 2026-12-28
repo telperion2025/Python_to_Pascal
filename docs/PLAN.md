@@ -1637,7 +1637,7 @@ required before breadth elsewhere but may be revisited when scheduled.
   compiled from its C sources (src/build_micropython.sh) into one object
   file that is linked into the program. Values, functions, classes and
   exceptions pass both ways, and Re, Sqlite3 and DecimalX are the modules
-  re, sqlite3 and decimal of the Python code. 129 checks of the bridge and
+  re, sqlite3 and decimal of the Python code. 130 checks of the bridge and
   133 statements compared with CPython 3.12, on Linux and Windows. PyEngine
   does not depend on the interpreter. Still to do: more units as modules
   (json, datetime, random, ...), an engine for the real Python, a try on
