@@ -79,7 +79,13 @@ uses
   TkCharts, ZipImport, ZlibCore, ZlibX, ZoneInfo, ZoneInfoTz, DataModels,
   FakerX, ImageX,
   InvokeX, JsonSchemaX, LisaLook, MarkdownX, PlotX, Postgres, PostgresTables,
-  RedisX, RequestsX, SoupSelect, SoupX, TerminalX, TorchX, WebServerX, YamlX;
+  RedisX, RequestsX, SoupSelect, SoupX, TerminalX, TorchX, WebServerX, YamlX,
+  DateUtilX, DateUtilTz, DateParser, RRule, ICalTz, PsUtil, PsTypes,
+  PsLinux, PsWindows, PdfBasics, PdfColors, PdfObjects, PdfFonts,
+  PdfPictures, PdfPageSizes, PdfCanvas, PdfStyles, PdfLayout, PdfParagraphs,
+  PdfTables, PdfContents, WordXml, WordImages, WordPackage, WordX, WsCommon,
+  WsDeflate, WsProtocol, WebSockets, ZstdDecoder, ZstdLib, Zstandard,
+  BrotliDecoder, BrotliLib, Brotli;
 
 var
   PassCount: Integer = 0;

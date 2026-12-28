@@ -829,7 +829,11 @@ begin
   PatternStr := APattern;
   IsBytes := AIsBytes;
   SubPat := ReParsePattern(APattern, AFlags, State, AIsBytes);
-  SetProgram(SubPat, State);
+  try
+    SetProgram(SubPat, State);
+  finally
+    State.Free;
+  end;
 end;
 
 destructor TRePattern.Destroy;
@@ -1445,43 +1449,53 @@ end;
 constructor TReScanner.Create(const Lexicon: array of TReLexiconItem;
   Flags: Integer);
 var
-  State, PhraseState: TReParseState;
+  State: TReParseState;
+  Phrases: array of TReParseState;
   Whole, Part: TReSubPattern;
   Branch, Node: TReNode;
   I, Gid, Most: Integer;
 begin
   inherited Create;
   SetLength(FLexicon, Length(Lexicon));
+  Phrases := nil;
+  SetLength(Phrases, Length(Lexicon));
   State := TReParseState.Create;
-  State.Flags := Flags;
-  Branch := Default(TReNode);
-  Branch.Op := ReParser.OP_BRANCH;
-  SetLength(Branch.Branches, Length(Lexicon));
-  Most := 0;
-  for I := 0 to High(Lexicon) do
-  begin
-    FLexicon[I] := Lexicon[I];
-    Gid := State.OpenGroup('');
-    Node := Default(TReNode);
-    Node.Op := ReParser.OP_SUBPATTERN;
-    Node.Group := Gid;
-    Node.Child := ReParsePattern(Lexicon[I].Phrase, Flags, PhraseState);
-    { the groups of a phrase have numbers of their own, which begin at 1
-      again }
-    if PhraseState.GroupsCount - 1 > Most then
-      Most := PhraseState.GroupsCount - 1;
-    Part := TReSubPattern.Create(State);
-    Part.Append(Node);
-    State.CloseGroup(Gid, Part);
-    Branch.Branches[I] := Part;
+  try
+    State.Flags := Flags;
+    Branch := Default(TReNode);
+    Branch.Op := ReParser.OP_BRANCH;
+    SetLength(Branch.Branches, Length(Lexicon));
+    Most := 0;
+    for I := 0 to High(Lexicon) do
+    begin
+      FLexicon[I] := Lexicon[I];
+      Gid := State.OpenGroup('');
+      Node := Default(TReNode);
+      Node.Op := ReParser.OP_SUBPATTERN;
+      Node.Group := Gid;
+      Node.Child := ReParsePattern(Lexicon[I].Phrase, Flags, Phrases[I]);
+      { the groups of a phrase have numbers of their own, which begin at 1
+        again }
+      if Phrases[I].GroupsCount - 1 > Most then
+        Most := Phrases[I].GroupsCount - 1;
+      Part := TReSubPattern.Create(State);
+      Part.Append(Node);
+      State.CloseGroup(Gid, Part);
+      Branch.Branches[I] := Part;
+    end;
+    { DOWNPORT: raise -> error code }
+    if Most > Length(Lexicon) then
+      raise EReError.Create('invalid SRE code', '', -1);
+    Whole := TReSubPattern.Create(State);
+    Whole.Append(Branch);
+    FPattern := TRePattern.Create('', 0);
+    FPattern.SetProgram(Whole, State);
+  finally
+    { with the trees }
+    for I := 0 to High(Phrases) do
+      Phrases[I].Free;
+    State.Free;
   end;
-  { DOWNPORT: raise -> error code }
-  if Most > Length(Lexicon) then
-    raise EReError.Create('invalid SRE code', '', -1);
-  Whole := TReSubPattern.Create(State);
-  Whole.Append(Branch);
-  FPattern := TRePattern.Create('', 0);
-  FPattern.SetProgram(Whole, State);
 end;
 
 destructor TReScanner.Destroy;
