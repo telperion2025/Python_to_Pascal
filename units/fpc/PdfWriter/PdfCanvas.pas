@@ -35,7 +35,7 @@ unit PdfCanvas;
   pdfgen/pathobject.py and pdfgen/pdfgeom.py of the package reportlab 5.2.0
   (BSD; see NOTICE.md and LICENSE-reportlab.txt). With the same calls the
   file is the same, byte for byte, except for what it says about its
-  maker; and compressed parts may differ a little if zlib is another one.
+  maker.
 
   Adaptations:
   - The arguments of Canvas() are the record TCanvasOptions.

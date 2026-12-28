@@ -693,7 +693,6 @@ options=-Fu./units/fpc/Abc \
     -Fu$(UNITSDIR)/fcl-web \
     -Fu$(UNITSDIR)/hash \
     -Fu$(UNITSDIR)/openssl \
-    -Fu$(UNITSDIR)/paszlib \
     -Fu$(UNITSDIR)/rtl-extra \
     -Fu$(UNITSDIR)/rtl-generics \
     -Fu$(UNITSDIR)/rtl-objpas

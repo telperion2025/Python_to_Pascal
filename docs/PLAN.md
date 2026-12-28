@@ -1843,10 +1843,10 @@ required before breadth elsewhere but may be revisited when scheduled.
 
 - **zlib** (2026-12-28), against CPython 3.12.3 and zlib 1.3: new are the
   units ZlibCore, the library itself in Pascal, and ZlibX, Python's module.
-  gzip, zipfile, tarfile, zipimport, codecs, xmlrpc, PdfReader, StatFiles
-  and ImageX use ZlibCore now, so none of them needs a C library
-  (zlib1.dll on Windows), and none uses Free Pascal's paszlib, which
-  accepts some damaged data. The speed is in bench/README.md.
+  gzip, zipfile, tarfile, zipimport, codecs, xmlrpc, PdfReader, StatFiles,
+  ImageX, PdfWriter, Brotli and WebSockets use ZlibCore now, so none of
+  them needs a C library (zlib1.dll on Windows), and none uses Free
+  Pascal's paszlib, which accepts some damaged data. The speed is in bench/README.md.
 
 ## Roadmap priorities (2026-12-11 review)
 
