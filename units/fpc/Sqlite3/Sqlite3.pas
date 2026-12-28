@@ -168,6 +168,8 @@ type
   TSqlConformable = class
   public
     function Conform(out Adapted: TSqlValue): Boolean; virtual; abstract;
+    { the type in the text of an error: the class if it is not overridden }
+    function TypeName: string; virtual;
   end;
 
   TSqlFunction = function(const Args: TSqlValue): TSqlValue of object;
@@ -183,6 +185,8 @@ type
     procedure Inverse(const Args: TSqlValue); virtual;
   end;
   TSqlAggregateClass = class of TSqlAggregate;
+  { makes the aggregate for a group, where a class is not enough }
+  TSqlAggregateFactory = function: TSqlAggregate of object;
   TSqlCollation = function(const A, B: string): TSqlValue of object;
   { authorizer(action, arg1, arg2, dbname, source): None arguments are
     sqNone }
@@ -224,6 +228,7 @@ type
     Conn: TSqliteConnection;
     Func: TSqlFunction;
     AggClass: TSqlAggregateClass;
+    AggFactory: TSqlAggregateFactory;
     Collation: TSqlCollation;
     Authorizer: TSqlAuthorizer;
     Progress: TSqlProgress;
@@ -263,6 +268,10 @@ type
     procedure SetAutocommit(const V: TSqlValue);
     procedure ExecStmt(const Sql: string);
     function NewContext: TCallbackContext;
+    procedure AddWindowFunction(const Name: string; NumParams: Integer;
+      Ctx: TCallbackContext);
+    procedure AddAggregate(const Name: string; NArg: Integer;
+      Ctx: TCallbackContext);
     procedure SetCallbackContext(var Ctx: TCallbackContext;
       NewCtx: TCallbackContext);
     procedure DoClose;
@@ -289,9 +298,13 @@ type
     procedure CreateFunction(const Name: string; NArg: Integer;
       Func: TSqlFunction; Deterministic: Boolean = False);
     procedure CreateWindowFunction(const Name: string; NumParams: Integer;
-      AggregateClass: TSqlAggregateClass);
+      AggregateClass: TSqlAggregateClass); overload;
+    procedure CreateWindowFunction(const Name: string; NumParams: Integer;
+      Factory: TSqlAggregateFactory); overload;
     procedure CreateAggregate(const Name: string; NArg: Integer;
-      AggregateClass: TSqlAggregateClass);
+      AggregateClass: TSqlAggregateClass); overload;
+    procedure CreateAggregate(const Name: string; NArg: Integer;
+      Factory: TSqlAggregateFactory); overload;
     procedure SetAuthorizer(Callable: TSqlAuthorizer);
     procedure SetProgressHandler(Callable: TSqlProgress; N: Integer);
     procedure SetTraceCallback(Callable: TSqlTrace);
@@ -1024,6 +1037,11 @@ begin
     Result := SqlTypeOfKind(V.Kind);
 end;
 
+function TSqlConformable.TypeName: string;
+begin
+  Result := ClassName;
+end;
+
 function SqlTypeName(const V: TSqlValue): string;
 begin
   case V.Kind of
@@ -1040,7 +1058,10 @@ begin
     sqDate: Result := 'datetime.date';
     sqDateTime: Result := 'datetime.datetime';
   else
-    Result := V.Obj.ClassName;
+    if V.Obj is TSqlConformable then
+      Result := TSqlConformable(V.Obj).TypeName
+    else
+      Result := V.Obj.ClassName;
   end;
 end;
 
@@ -2867,7 +2888,10 @@ begin
   { the first row of the group }
   if Instance^ = nil then
     try
-      Instance^ := Ctx.AggClass.Create;
+      if Assigned(Ctx.AggFactory) then
+        Instance^ := Ctx.AggFactory()
+      else
+        Instance^ := Ctx.AggClass.Create;
     except
       on E: Exception do
       begin
@@ -3022,26 +3046,17 @@ begin
   end;
 end;
 
-procedure TSqliteConnection.CreateWindowFunction(const Name: string;
-  NumParams: Integer; AggregateClass: TSqlAggregateClass);
+{ nil for Ctx: takes the function away }
+procedure TSqliteConnection.AddWindowFunction(const Name: string;
+  NumParams: Integer; Ctx: TCallbackContext);
 var
   Rc: Integer;
-  Ctx: TCallbackContext;
 begin
-  if (sqlite3_libversion_number() < 3025000) or
-    (Pointer(sqlite3_create_window_function) = nil) then
-    raise ENotSupportedError.Create('create_window_function() requires ' +
-      'SQLite 3.25.0 or higher');
-  CheckThread;
-  CheckConnection;
-  { nothing removes the function }
-  if AggregateClass = nil then
+  if Ctx = nil then
     Rc := sqlite3_create_window_function(FDb, PChar(Name), NumParams,
       SQLITE_UTF8, nil, nil, nil, nil, nil, nil)
   else
   begin
-    Ctx := NewContext;
-    Ctx.AggClass := AggregateClass;
     Ctx.Where := 'user-defined aggregate';
     Rc := sqlite3_create_window_function(FDb, PChar(Name), NumParams,
       SQLITE_UTF8, Ctx, @StepCallback, @FinalCallback, @ValueCallback,
@@ -3053,21 +3068,79 @@ begin
     raise EProgrammingError.Create(string(sqlite3_errstr(Rc)));
 end;
 
+procedure CheckWindowFunctions;
+begin
+  if (sqlite3_libversion_number() < 3025000) or
+    (Pointer(sqlite3_create_window_function) = nil) then
+    raise ENotSupportedError.Create('create_window_function() requires ' +
+      'SQLite 3.25.0 or higher');
+end;
+
+procedure TSqliteConnection.CreateWindowFunction(const Name: string;
+  NumParams: Integer; AggregateClass: TSqlAggregateClass);
+var
+  Ctx: TCallbackContext;
+begin
+  CheckWindowFunctions;
+  CheckThread;
+  CheckConnection;
+  Ctx := nil;
+  { nothing removes the function }
+  if AggregateClass <> nil then
+  begin
+    Ctx := NewContext;
+    Ctx.AggClass := AggregateClass;
+  end;
+  AddWindowFunction(Name, NumParams, Ctx);
+end;
+
+procedure TSqliteConnection.CreateWindowFunction(const Name: string;
+  NumParams: Integer; Factory: TSqlAggregateFactory);
+var
+  Ctx: TCallbackContext;
+begin
+  CheckWindowFunctions;
+  CheckThread;
+  CheckConnection;
+  Ctx := NewContext;
+  Ctx.AggFactory := Factory;
+  AddWindowFunction(Name, NumParams, Ctx);
+end;
+
+procedure TSqliteConnection.AddAggregate(const Name: string; NArg: Integer;
+  Ctx: TCallbackContext);
+var
+  Rc: Integer;
+begin
+  Ctx.Where := 'user-defined aggregate';
+  Rc := sqlite3_create_function_v2(FDb, PChar(Name), NArg, SQLITE_UTF8, Ctx,
+    nil, @StepCallback, @FinalCallback, @DestructorCallback);
+  if Rc <> SQLITE_OK then
+    raise EOperationalError.Create('Error creating aggregate');
+end;
+
 procedure TSqliteConnection.CreateAggregate(const Name: string;
   NArg: Integer; AggregateClass: TSqlAggregateClass);
 var
-  Rc: Integer;
   Ctx: TCallbackContext;
 begin
   CheckThread;
   CheckConnection;
   Ctx := NewContext;
   Ctx.AggClass := AggregateClass;
-  Ctx.Where := 'user-defined aggregate';
-  Rc := sqlite3_create_function_v2(FDb, PChar(Name), NArg, SQLITE_UTF8, Ctx,
-    nil, @StepCallback, @FinalCallback, @DestructorCallback);
-  if Rc <> SQLITE_OK then
-    raise EOperationalError.Create('Error creating aggregate');
+  AddAggregate(Name, NArg, Ctx);
+end;
+
+procedure TSqliteConnection.CreateAggregate(const Name: string;
+  NArg: Integer; Factory: TSqlAggregateFactory);
+var
+  Ctx: TCallbackContext;
+begin
+  CheckThread;
+  CheckConnection;
+  Ctx := NewContext;
+  Ctx.AggFactory := Factory;
+  AddAggregate(Name, NArg, Ctx);
 end;
 
 function StrOrNone(P: PChar): TSqlValue;
