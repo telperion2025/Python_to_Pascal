@@ -1,0 +1,9 @@
+ 13 apple        4.55
+  2 melon        5.60
+total in Pascal: 10.15
+with discount:   9.14
+Python caught: no kiwi in the shop
+Pascal caught StockError:
+Traceback (most recent call last):
+  File "job.py", line 1, in <module>
+StockError: no pear in the shop

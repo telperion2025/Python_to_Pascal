@@ -137,6 +137,7 @@ CI tests on Linux (x64 and arm64) and Windows. macOS is tested locally:
 
 ```sh
 sh src/provision_onnxruntime.sh                  # ONNX Runtime for this platform (SHA-256 pinned)
+sh src/build_micropython.sh                      # MicroPython for MicroPyEngine (needs gcc or clang)
 sh .github/scripts/run_fpc_suite.sh units/fpc     # every unit; ends with "FAIL flag = 0"
 FPC_DEP_FLAGS="-Fu../../fpc/*/" sh .github/scripts/run_fpc_suite.sh units/extras
 sh examples/run_examples.sh
