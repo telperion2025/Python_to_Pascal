@@ -34,8 +34,8 @@ unit UnitTestAsync;
   - "await f(x)" is just a call in the unit Asyncio, so TAsyncMock.Call
     calls the mock and awaits the result. Start only calls it, and gives an
     object to await later.
-  - A mock that a TAsyncMock makes for a name of its spec is a TMock, as in
-    Python.
+  - A mock that a TAsyncMock makes for a name of its spec is a TMagicMock,
+    as in Python.
   - Programs using this unit must list cthreads first in their uses clause
     on Unix. }
 
@@ -103,7 +103,7 @@ type
     property Value: TPickleValue read FValue;
   end;
 
-  TAsyncMock = class(TMock)
+  TAsyncMock = class(TMagicMock)
   private
     FAwaits: TMockCalls;
     FStarted: TFPList;
@@ -345,8 +345,9 @@ end;
 
 function TAsyncMock.ChildClass(const AName: string): TMockClass;
 begin
-  if (AName <> '') and SpecHas(AName) then
-    Result := TMock
+  if (AName <> '') and (SpecHas(AName) or IsSyncMagic(AName)) then
+    { as in Python, whose MagicMock it is }
+    Result := TMagicMock
   else
     Result := TAsyncMock;
 end;
@@ -371,6 +372,8 @@ begin
   FStarted.Add(Result);
   Result.FMock := Self;
   Result.FCall := Mock.MockCall(Args, Kwargs);
+  { the arguments are checked now, not when it is awaited }
+  CheckCall(Result.FCall);
   { the call counts even if nobody awaits it }
   IncrementCall(Result.FCall);
 end;
@@ -439,7 +442,7 @@ begin
   if FAwaits = nil then
     Refuse('Expected await: ' + Signature(Expected) + #10'Not awaited');
   { the last await counts }
-  if not Mock.MockCallsEqual(AwaitArgs, Expected) then
+  if not SameCall(AwaitArgs, Expected) then
     Refuse('expected await not found.'#10'Expected: ' + Signature(Expected) +
       #10'  Actual: ' + Signature(AwaitArgs));
 end;
@@ -469,7 +472,7 @@ var
 begin
   Expected := Mock.MockCall(Args, Kwargs);
   for C in FAwaits do
-    if Mock.MockCallsEqual(C, Expected) then
+    if SameCall(C, Expected) then
       Exit;
   Refuse(Signature(Expected) + ' await not found');
 end;
@@ -482,50 +485,27 @@ end;
 procedure TAsyncMock.AssertHasAwaits(const Calls: array of TMockCall;
   AnyOrder: Boolean);
 var
-  I, J: Integer;
-  Left, Wanted: TMockCalls;
-  Missing: string;
-  Count: Integer;
+  Errors, Missing, Others, Problem: string;
+  Wanted: TMockCalls;
+  I: Integer;
 begin
+  if FindCalls(FAwaits, Calls, AnyOrder, Errors, Missing, Others) then
+    Exit;
+  if AnyOrder then
+    Refuse('(' + Missing + ') not all found in await list');
   Wanted := nil;
   SetLength(Wanted, Length(Calls));
   for I := 0 to High(Calls) do
     Wanted[I] := Calls[I];
-  { one after the other, without others between them }
-  if not AnyOrder then
-  begin
-    for I := 0 to Length(FAwaits) - Length(Calls) do
-      if Mock.MockCallListsEqual(Copy(FAwaits, I, Length(Calls)), Calls) then
-        Exit;
-    Refuse('Awaits not found.'#10'Expected: ' + Mock.MockCallsRepr(Wanted) +
-      #10'Actual: ' + Mock.MockCallsRepr(FAwaits));
-  end;
-  { a copy, from which each await found is taken away }
-  Left := Copy(FAwaits);
-  Missing := '';
-  Count := 0;
-  for I := 0 to High(Wanted) do
-  begin
-    J := 0;
-    while (J < Length(Left)) and
-      not Mock.MockCallsEqual(Left[J], Wanted[I]) do
-      Inc(J);
-    if J < Length(Left) then
-      System.Delete(Left, J, 1)
-    else
-    begin
-      if Count > 0 then
-        Missing := Missing + ', ';
-      Missing := Missing + Mock.MockCallRepr(Wanted[I]);
-      Inc(Count);
-    end;
-  end;
-  if Count = 0 then
-    Exit;
-  { a tuple with one item }
-  if Count = 1 then
-    Missing := Missing + ',';
-  Refuse('(' + Missing + ') not all found in await list');
+  Problem := 'Awaits not found.';
+  if Errors <> '' then
+    Problem := 'Error processing expected awaits.'#10'Errors: [' + Errors +
+      ']';
+  Refuse(Problem + #10'Expected: ' + Mock.MockCallsRepr(Wanted) +
+    #10'Actual: ' + Mock.MockCallsRepr(FAwaits));
 end;
+
+initialization
+  Mock.AsyncMockClass := TAsyncMock;
 
 end.

@@ -15,8 +15,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| full | 110 | repo port documents complete in-scope API |
-| subset | 29 | partial repo port; documented gaps remain |
+| full | 111 | repo port documents complete in-scope API |
+| subset | 28 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 6 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 0 | portable core possible; OS/external backend needed |
@@ -229,7 +229,7 @@ Total inventoried public module names: **212**.
 | `types` | subset | solid | TypesX | Lib/types.py over the PyObjects model: every name of the module, new_class/prepare_class/resolve_bases/get_original_bases, coroutine, DynamicClassAttribute, SimpleNamespace, MappingProxyType and the other constructors; metaclass hooks and exec_body in Pascal; no code, frame or generator objects; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `typing` | subset | solid | Typing | typing.py on the object model: forms, TypeVar, ParamSpec/Concatenate, TypeVarTuple/Unpack, Generic, runtime-checkable Protocol, TypedDict, NamedTuple, overload, override, no_type_check, NewType, TypeAliasType and the type statement, dataclass_transform, get_origin/get_args/get_type_hints, plus a TExpr data model; no type parameters of functions and classes; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `unicodedata` | full | solid | UnicodeDataX | whole module with character names, normalization and ucd_3_2_0; tables from CPython 3.12.13 | units/fpc + per-unit NOTICE/header |
-| `unittest` | subset | usable | UnitTest | TestCase with all assertions, suites, results, the text runner and its command line, IsolatedAsyncioTestCase and unittest.mock with AsyncMock (units UnitTest, Mock and UnitTestAsync); 1037 CPython results; no discovery by file, no create_autospec | units/fpc + per-unit NOTICE/header |
+| `unittest` | full | usable | UnitTest/Mock/MockSpec | TestCase with all assertions, suites, results, the text runner and its command line, IsolatedAsyncioTestCase (UnitTest, UnitTestAsync); unittest.mock with MagicMock, AsyncMock, PropertyMock, signatures (Mock), create_autospec for Python source and Pascal interfaces (MockSpec), patch.dict of os.environ (MockPatch); 5450 CPython results; no discovery by file, for a program cannot load source | units/fpc + per-unit NOTICE/header |
 | `urllib` | full | solid | UrlParser/UrlRequest/RobotParser | urllib.parse with every encoding, quote_via and bytes queries, 3400 CPython goldens; urllib.request, error and response with every handler, URLopener and FancyURLopener, against 646 CPython steps; urllib.robotparser (RobotParser), 400 CPython files | units/fpc + per-unit NOTICE/header |
 | `uu` | out of scope | — | — | not currently targeted | curated scope |
 | `uuid` | RTL already | — | UUID/SysUtils | FPC UUID + GUID helpers; not full Python uuid API | curated FPC RTL/FCL |

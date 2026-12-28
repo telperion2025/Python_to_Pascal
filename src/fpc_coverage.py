@@ -117,7 +117,7 @@ REPO_MODULES = {
     "telnetlib": ("Telnetlib", "full", "the client over a real socket: every read method, option negotiation, expect, interact"),
     "textwrap": ("TextWrap", "full", "TextWrapper wrap/fill + wrap/fill/shorten/dedent/indent on code points with Unicode 15 classes; see NOTICE"),
     "token": ("Tokenize", "full", "token.py: the token numbers, tok_name, EXACT_TOKEN_TYPES, ISTERMINAL, ISNONTERMINAL, ISEOF; checked against CPython 3.12"),
-    "unittest": ("UnitTest", "subset", "TestCase with all assertions, suites, results, the text runner and its command line, IsolatedAsyncioTestCase and unittest.mock with AsyncMock (units UnitTest, Mock and UnitTestAsync); 1037 CPython results; no discovery by file, no create_autospec"),
+    "unittest": ("UnitTest/Mock/MockSpec", "full", "TestCase with all assertions, suites, results, the text runner and its command line, IsolatedAsyncioTestCase (UnitTest, UnitTestAsync); unittest.mock with MagicMock, AsyncMock, PropertyMock, signatures (Mock), create_autospec for Python source and Pascal interfaces (MockSpec), patch.dict of os.environ (MockPatch); 5450 CPython results; no discovery by file, for a program cannot load source"),
     "queue": ("QueueX", "full", "Queue, LifoQueue, PriorityQueue and SimpleQueue as generic classes, with timeouts, task_done and join"),
     "bz2": ("Bz2X", "full", "compress, decompress, BZ2Compressor, BZ2Decompressor, BZ2File and open(), over libbz2; CPython goldens"),
     "tokenize": ("Tokenize", "full", "generate_tokens translated from Parser/tokenizer.c in its extra-token mode, with tokenize.py's untokenize (both modes), detect_encoding, tokenize over bytes, open, the command line, and token.py; 2164 CPython steps; see NOTICE"),

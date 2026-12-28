@@ -360,6 +360,8 @@ units=units/fpc/Abc/Abc \
     units/fpc/Typing/Typing \
     units/fpc/UnicodeDataX/UnicodeDataX \
     units/fpc/UnitTest/Mock \
+    units/fpc/UnitTest/MockPatch \
+    units/fpc/UnitTest/MockSpec \
     units/fpc/UnitTest/PyArgs \
     units/fpc/UnitTest/UnitTest \
     units/fpc/UnitTest/UnitTestAsync \
