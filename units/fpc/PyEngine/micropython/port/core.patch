@@ -1,0 +1,74 @@
+--- a/py/objstr.c
++++ b/py/objstr.c
+@@ -1326,6 +1326,14 @@
+             (*arg_i)++;
+         }
+         if (!format_spec && !conversion) {
++            mp_obj_t made = pasmp_format(arg, "", 0);
++            if (made != MP_OBJ_NULL) {
++                // the object has done it
++                size_t made_len;
++                const char *made_str = mp_obj_str_get_data(made, &made_len);
++                vstr_add_strn(&vstr, made_str, made_len);
++                continue;
++            }
+             conversion = 's';
+         }
+         if (conversion) {
+@@ -1366,6 +1374,15 @@
+             vstr_t format_spec_vstr = mp_obj_str_format_helper(format_spec, str, arg_i, n_args, args, kwargs);
+             const char *s = vstr_null_terminated_str(&format_spec_vstr);
+             const char *stop = s + format_spec_vstr.len;
++            mp_obj_t made = pasmp_format(arg, s, format_spec_vstr.len);
++            if (made != MP_OBJ_NULL) {
++                // the object has done it
++                size_t made_len;
++                const char *made_str = mp_obj_str_get_data(made, &made_len);
++                vstr_add_strn(&vstr, made_str, made_len);
++                vstr_clear(&format_spec_vstr);
++                continue;
++            }
+             if (isalignment(*s)) {
+                 align = *s++;
+             } else if (*s && isalignment(s[1])) {
+--- a/py/runtime.c
++++ b/py/runtime.c
+@@ -662,6 +662,15 @@
+     }
+     #endif
+ 
++    // 1 < x is x > 1 for a class that says so
++    if (op == MP_BINARY_OP_LESS || op == MP_BINARY_OP_MORE
++        || op == MP_BINARY_OP_LESS_EQUAL || op == MP_BINARY_OP_MORE_EQUAL) {
++        mp_obj_t reflected = pasmp_reflected(op, lhs, rhs);
++        if (reflected != MP_OBJ_NULL) {
++            return reflected;
++        }
++    }
++
+     if (op == MP_BINARY_OP_CONTAINS) {
+         // If type didn't support containment then explicitly walk the iterator.
+         // mp_getiter will raise the appropriate exception if lhs is not iterable.
+--- a/py/objtype.c
++++ b/py/objtype.c
+@@ -1288,7 +1288,7 @@
+ 
+     const mp_obj_type_t *native_base;
+     size_t num_native_bases = instance_count_native_bases(o, &native_base);
+-    if (num_native_bases > 1) {
++    if (num_native_bases > 1 && !pasmp_exceptions_only(o)) {
+         mp_raise_TypeError(MP_ERROR_TEXT("multiple bases have instance lay-out conflict"));
+     }
+ 
+--- a/py/runtime.h
++++ b/py/runtime.h
+@@ -316,4 +316,9 @@
+ #define mp_warning(...)
+ #endif
+ 
++// port/pasmp.c
++mp_obj_t pasmp_format(mp_obj_t obj, const char *spec, size_t len);
++mp_obj_t pasmp_reflected(mp_binary_op_t op, mp_obj_t lhs, mp_obj_t rhs);
++bool pasmp_exceptions_only(const mp_obj_type_t *t);
++
+ #endif // MICROPY_INCLUDED_PY_RUNTIME_H
