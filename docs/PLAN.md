@@ -1805,6 +1805,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   with its forms. importlib.resources was looked at too: what it lacks
   needs the caller's stack.
 
+- **collections** (2026-12-28), against CPython 3.12.13: the unit PyDicts
+  has dict, defaultdict, OrderedDict, Counter, ChainMap, UserDict and
+  UserList for keys and values of any type; namedtuples can hold other
+  namedtuples.
+
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations
