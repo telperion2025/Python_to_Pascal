@@ -347,6 +347,11 @@ function PyClassDict(Cls: TPyObj): TPyNamespace;
 { vars(M) of a module, without __builtins__, __cached__, __loader__ and
   __spec__, which the model does not have }
 function PyModuleDict(M: TPyObj): TPyNamespace;
+{ a class that is C code in CPython, such as collections.deque, put into
+  its module M, and its attribute Name, an object of the class Kind }
+function PyAddCClass(M: TPyObj; const Name, TextSig: string;
+  Base: TPyObj): TPyObj;
+procedure PyAddCMember(Cls: TPyObj; const Name, Kind, TextSig: string);
 { Cls.__doc__ = V }
 procedure PySetClassDoc(Cls, V: TPyObj);
 { whether the instances of Cls have a __dict__ }
@@ -384,7 +389,7 @@ function InObjs(const A: TPyObjArray; O: TPyObj): Boolean;
 implementation
 
 uses
-  Re, Tokenize;
+  StrUtils, Re, Tokenize;
 
 { true for a class of the model }
 function IsClass(O: TPyObj): Boolean;
@@ -1040,6 +1045,21 @@ begin
   NsSet(Owner.Dict, Name, O);
 end;
 
+function PyAddCClass(M: TPyObj; const Name, TextSig: string;
+  Base: TPyObj): TPyObj;
+begin
+  Result := NewClass(Name, Name, M.Name);
+  Result.Builtin := True;
+  Result.TextSig := TextSig;
+  Result.Bases := TPyObjArray.Create(Base);
+  NsSet(M.Dict, Name, Result);
+end;
+
+procedure PyAddCMember(Cls: TPyObj; const Name, Kind, TextSig: string);
+begin
+  AddMember(Cls, Name, Kind, TextSig);
+end;
+
 { the classes that are no names of the builtins }
 procedure MakeKindClasses;
 var
@@ -1137,6 +1157,18 @@ const
     ('__vectorcalloffset__', 'member_descriptor', ''),
     ('__dict__', 'getset_descriptor', ''));
 
+{ type(X); the form with three arguments is PyNewClass }
+function TypeCall(const Args: TPyObjArray; const Kwargs: TPyNamespace)
+  : TPyObj;
+begin
+  if (Length(Args) = 1) and (Length(Kwargs.Names) = 0) then
+    Exit(PyTypeOf(Args[0]));
+  if (Length(Args) <> 3) then
+    raise EPyTypeError.Create('type() takes 1 or 3 arguments');
+  raise EPyObjectsError.Create('the model does not call type() with three ' +
+    'arguments');
+end;
+
 { build the builtins module and the small models of other modules }
 procedure MakeBuiltins;
 var
@@ -1182,6 +1214,7 @@ begin
   { keep the two classes that are used all the time }
   NsFind(BuiltinsMod.Dict, 'object', ObjectCls);
   NsFind(BuiltinsMod.Dict, 'type', TypeCls);
+  TypeCls.Native := @TypeCall;
   { type(None) has no name in the builtins module }
   NoneTypeCls := NewClass('NoneType', 'NoneType', 'builtins');
   NoneTypeCls.Builtin := True;
@@ -1322,7 +1355,8 @@ end;
 
 function PyModule(const Name: string): TPyObj;
 var
-  I: Integer;
+  I, J, P: Integer;
+  Package: TPyObj;
 begin
   { makes sure the modelled modules are there }
   PyBuiltins;
@@ -1338,6 +1372,15 @@ begin
       { let the unit that gave the source add its own objects }
       if Assigned(ModuleSources[I].AfterLoad) then
         ModuleSources[I].AfterLoad(Result);
+      { a module is an attribute of its package }
+      for J := 0 to High(Modules.Names) do
+      begin
+        P := StrUtils.RPos('.', Modules.Names[J]);
+        if (P > 0) and NsFind(Modules, Copy(Modules.Names[J], 1, P - 1),
+          Package) then
+          NsSet(Package.Dict, Copy(Modules.Names[J], P + 1, MaxInt),
+            Modules.Objs[J]);
+      end;
       Exit;
     end;
 end;
@@ -1509,7 +1552,8 @@ end;
 function BuiltinHasDict(C: TPyObj): Boolean;
 begin
   Result := InStrs(['type', 'BaseException', 'function', 'module',
-    'staticmethod', 'classmethod', 'partial', 'SimpleNamespace'],
+    'staticmethod', 'classmethod', 'partial', 'SimpleNamespace',
+    'OrderedDict'],
     C.Name);
 end;
 
@@ -1519,7 +1563,7 @@ begin
   Result := InStrs(['type', 'function', 'module', 'method', 'set',
     'frozenset', 'memoryview', 'partial', 'code', 'generator',
     'coroutine', 'async_generator', 'GenericAlias', 'ExceptionGroup',
-    'builtin_function_or_method'], C.Name);
+    'builtin_function_or_method', 'deque', 'OrderedDict', 'Pattern'], C.Name);
 end;
 
 { one whose objects differ in size (tp_itemsize) }
@@ -1595,7 +1639,8 @@ begin
     Own := (Base = ObjectCls) or InStrs(['BaseExceptionGroup', 'SystemExit',
       'NameError', 'AttributeError', 'ImportError', 'OSError',
       'StopIteration', 'SyntaxError', 'UnicodeEncodeError',
-      'UnicodeDecodeError', 'UnicodeTranslateError'], C.Name)
+      'UnicodeDecodeError', 'UnicodeTranslateError', 'defaultdict',
+      'OrderedDict'], C.Name)
   else if IsStaticClass(C) then
     Own := C.Name = 'partial'
   else
@@ -1644,7 +1689,8 @@ begin
     if B.Builtin and InStrs(['bool', 'range', 'slice', 'memoryview',
       'NoneType', 'ellipsis', 'NotImplementedType', 'function', 'method',
       'builtin_function_or_method', 'code', 'frame', 'traceback', 'cell',
-      'generator', 'coroutine', 'async_generator', 'mappingproxy'],
+      'generator', 'coroutine', 'async_generator', 'mappingproxy',
+      'Pattern', 'Match'],
       B.Name) then
       raise EPyTypeError.CreateFmt('type ''%s'' is not an acceptable ' +
         'base type', [B.Name]);
@@ -2065,19 +2111,42 @@ end;
 
 { the class that has the __weakref__ descriptor of Cls }
 function WeakRefOwner(Cls: TPyObj; out Owner: TPyObj): Boolean;
+var
+  V: TPyObj;
 begin
   for Owner in ComputeMro(Cls) do
+  begin
     if AddsWeakRef(Owner) then
       Exit(True);
+    { ExceptionGroup has it in its namespace }
+    if NsFind(Owner.Dict, '__weakref__', V) then
+      Break;
+  end;
   Owner := nil;
   Result := False;
+end;
+
+{ typing._is_dunder }
+function IsDunder(const Name: string): Boolean;
+begin
+  Result := (Length(Name) > 4) and (Copy(Name, 1, 2) = '__') and
+    (Copy(Name, Length(Name) - 1, 2) = '__');
 end;
 
 { the error for a missing attribute, in the words of CPython }
 function AttrError(Obj: TPyObj; const Name: string): EPyAttributeError;
 begin
+  { these raise it with the name alone }
+  if (Obj.Kind = okClass) and (Name = '__abstractmethods__') or
+    (Obj.Kind = okTyping) and (Obj.TypingForm <> '') and
+    ((Obj.Name <> 'Any') or (Name = '__abstractmethods__')) then
+    Result := EPyAttributeError.Create(Name)
   { a class and a module are named, other objects give their type }
-  if Obj.Kind = okClass then
+  else if Obj.Kind = okClass then
+    Result := EPyAttributeError.CreateFmt(
+      'type object ''%s'' has no attribute ''%s''', [PyTpName(Obj), Name])
+  { typing.Any is a class }
+  else if (Obj.Kind = okTyping) and (Obj.TypingForm <> '') then
     Result := EPyAttributeError.CreateFmt(
       'type object ''%s'' has no attribute ''%s''', [Obj.Name, Name])
   else if Obj.Kind = okModule then
@@ -2212,7 +2281,13 @@ begin
         else if MroLookup(Obj, Name, V) then
           R := DescriptorGet(V, nil, Obj)
         else if MroLookup(PyTypeOf(Obj), Name, V) then
+        begin
           R := DescriptorGet(V, Obj, PyTypeOf(Obj));
+          { an attribute of type that the model has no value for }
+          if (R = V) and (R.Kind in [okGetSetDescriptor,
+            okMemberDescriptor]) then
+            R := nil;
+        end;
         if R <> nil then
           Exit;
       end;
@@ -2418,8 +2493,23 @@ begin
           (Obj.TypingForm <> 'specialgeneric') then
           R := PyTupleOf(Obj.Items)
         else if (Obj.TypingForm <> '') and (Name = '__parameters__') and
-          (Obj.TypingForm <> 'special') then
+          (Obj.TypingForm <> 'special') and
+          (Obj.TypingForm <> 'specialgeneric') then
           R := PyTupleOf(Obj.Params)
+        { _BaseGenericAlias.__getattr__ and _SpecialForm.__getattr__ }
+        else if (Obj.Kind = okTyping) and (Obj.TypingForm <> '') and
+          ((Name = '__name__') or (Name = '__qualname__')) then
+        begin
+          R := PyStr(Obj.Name);
+          if (Obj.Name = '') and (Obj.Func <> nil) then
+            R := PyGetAttr(Obj.Func, '__name__');
+        end
+        else if (Obj.Kind = okTyping) and (Obj.TypingForm <> '') and
+          (Obj.Func <> nil) and not IsDunder(Name) then
+        begin
+          R := PyGetAttr(Obj.Func, Name);
+          Exit;
+        end
         else if (Obj.TypingForm = 'annotated') and (Name = '__metadata__') then
           R := PyTupleOf(Obj.Metadata)
         else if (Obj.TypingForm = 'ga') and (Name = '__unpacked__') then
@@ -2737,6 +2827,7 @@ var
   Parts: TStringArray;
   I: Integer;
   Nones: Integer;
+  M: TPyObj;
   NonNone: TPyObjArray;
 begin
   Parts := nil;
@@ -2783,6 +2874,11 @@ begin
     Result.Text := Base.Name + '[' + JoinStr(Parts, ', ') + ']';
     Exit;
   end;
+  { neither the class nor its metaclass has a method for it }
+  if IsClass(Base) and not MroLookup(Base, '__class_getitem__', M) and not
+    MroLookup(PyTypeOf(Base), '__getitem__', M) then
+    raise EPyTypeError.CreateFmt('type ''%s'' is not subscriptable',
+      [PyTpName(Base)]);
   raise EPyObjectsError.CreateFmt('the model cannot subscript %s',
     [PyRepr(Base)]);
 end;
@@ -3066,7 +3162,8 @@ begin
       Items := TPyObjArray.Create(Sl);
     { a __class_getitem__ written in Pascal }
     if IsClass(L) and MroLookup(L, '__class_getitem__', R) and
-      ((R.Kind = okClassMethod) and PyIsNative(R.Func) or
+      ((R.Kind = okClassMethod) and (PyIsNative(R.Func) or
+      IsClass(R.Func) and Assigned(R.Func.Native)) or
       (R.Kind = okClassMethodDescriptor) and Assigned(R.Native)) then
       Exit(PyCall(DescriptorGet(R, nil, L), TPyObjArray.Create(Sl),
         Default(TPyNamespace)));
@@ -3901,7 +3998,7 @@ procedure ImportNames(const S: TJsonValue; Target: TPyObj);
 var
   T, ModName, AsName, Name: string;
   Names: TJsonValue;
-  I: Integer;
+  I, P: Integer;
   M, V: TPyObj;
 begin
   T := AstNodeType(S);
@@ -3919,7 +4016,20 @@ begin
         raise EPyObjectsError.CreateFmt('the model has no module %s',
           [ModName]);
       if AsName = '' then
+      begin
         AsName := ModName;
+        { import a.b makes the name a, when the model has that module }
+        P := Pos('.', ModName);
+        if P > 0 then
+        begin
+          V := PyModule(Copy(ModName, 1, P - 1));
+          if V <> nil then
+          begin
+            AsName := V.Name;
+            M := V;
+          end;
+        end;
+      end;
       NsSet(Target.Dict, AsName, M);
     end;
     Exit;
@@ -4347,7 +4457,8 @@ begin
     Exit(F.Native(Args, Kwargs));
   end;
   { a bound method: self goes before the arguments }
-  if (F.Kind = okMethod) and PyIsNative(F.Func) then
+  if (F.Kind = okMethod) and (PyIsNative(F.Func) or
+    IsClass(F.Func) and Assigned(F.Func.Native)) then
     Exit(PyCall(F.Func, Concat(TPyObjArray.Create(F.SelfObj), Args),
       Kwargs));
   { functools.partial of one: its arguments first, its keywords updated }

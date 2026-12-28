@@ -356,6 +356,7 @@ class IntC(IntA, IntB): __slots__ = ()
 class Error(Exception): pass
 class KeyOs(KeyError, OSError): pass
 class Group(ExceptionGroup, abc.ABC): a = 1
+class GroupPlain(ExceptionGroup, Plain): pass
 class Gen[T]: b: int
 class GenSub(Gen[int], Slot, metaclass=abc.ABCMeta): pass
 '''
@@ -395,7 +396,8 @@ def build():
 
     title('the best base')
     for c in ['Plain', 'WithDoc', 'PlainDict', 'Slot', 'SlotSub', 'Empty',
-              'EmptyPlain', 'IntA', 'IntC', 'Error', 'KeyOs', 'Group', 'Gen',
+              'EmptyPlain', 'IntA', 'IntC', 'Error', 'KeyOs', 'Group',
+              'GroupPlain', 'Gen',
               'GenSub']:
         step('base', 'mm4.' + c)
         step('members', 'mm4.' + c)
@@ -403,6 +405,16 @@ def build():
         step('dir', 'mm4.' + c)
     for c in ['object', 'bool', 'KeyError', 'ExceptionGroup']:
         step('base', 'builtins.' + c)
+
+    title('classes in C of other modules')
+    step('module', 'mm5', 'import collections, contextlib, re, typing\\n')
+    for c in ['collections.deque', 'collections.defaultdict',
+              'collections.OrderedDict', 're.Pattern', 're.Match',
+              'contextlib.AbstractContextManager', 'typing.SupportsAbs',
+              'collections.ChainMap']:
+        step('base', 'mm5.' + c)
+        step('dir', 'mm5.' + c)
+        step('classify', 'mm5.' + c)
 
     title('dir')
     for p in ['mm1', 'mm1.func', 'mm1.part', 'mm1.A().m', 'mm1.func.__code__',

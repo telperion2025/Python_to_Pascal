@@ -34,9 +34,10 @@ unit Inspect;
   Python source raises EInspectError. type.__basicsize__ and the other
   numbers of a class, and __closure__ of a function, have no value. A
   property of a metaclass in Python source does not hide the class's own
-  attribute of that name, since it cannot be called. The sets of getclosurevars are
-  sorted; a module that uses the name super outside of functions makes
-  CPython compile super().x differently, which is not looked at.
+  attribute of that name, since it cannot be called. The sets of
+  getclosurevars are sorted; a module that uses the name super outside
+  of functions makes CPython compile super().x differently, which is
+  not looked at.
 
   Not translated: frames, tracebacks, coroutine and generator objects
   (currentframe, stack, getframeinfo, getouterframes, getinnerframes,

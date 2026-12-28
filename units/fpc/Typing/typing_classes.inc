@@ -1110,7 +1110,7 @@ end;
   _ProtocolMeta.__init__ }
 procedure ProtocolInitSubclass(Cls: TPyObj);
 var
-  Base, V: TPyObj;
+  Base, V, Hook: TPyObj;
   Allowed: Boolean;
 begin
   { a new protocol: look at its bases }
@@ -1133,7 +1133,13 @@ begin
     NsSet(Cls.Dict, '_is_protocol', TyBool(InObjs(Cls.Bases, ProtocolCls)));
   { Set (or override) the protocol subclass hook. }
   if NsIndex(Cls.Dict, '__subclasshook__') < 0 then
-    AbcSetSubclassHook(Cls, @ProtoHook_);
+    begin
+      Hook := PyObjects.NewObj(okClassMethod);
+      Hook.Func := PyObjects.PyMakeNative(
+        'def _proto_hook(cls, other):'#10'    pass'#10, TyMod, '',
+        @ProtoHook_);
+      PyObjects.NsSet(Cls.Dict, '__subclasshook__', Hook);
+    end;
   { Prohibit instantiation for protocol classes }
   if IsProtocolClass(Cls) and PyObjects.MroLookup(Cls, '__init__', V) and
     (V.Kind <> okFunction) then

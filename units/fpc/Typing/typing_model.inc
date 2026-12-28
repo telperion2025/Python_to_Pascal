@@ -599,6 +599,12 @@ begin
   Parts := nil;
   for I := 0 to High(O.Items) do
     AddStr(Parts, GaItemRepr(O.Items[I]));
+  { _CallableGenericAlias of collections.abc }
+  if (O.Func = CallableAbc) and not ((Length(O.Items) = 2) and
+    IsParamExpr(O.Items[0])) then
+    Exit(Format('collections.abc.Callable[[%s], %s]', [
+      PyObjects.JoinStr(Copy(Parts, 0, High(Parts)), ', '),
+      Parts[High(Parts)]]));
   { as in tuple[()] }
   if Length(O.Items) = 0 then
     Result := GaItemRepr(O.Func) + '[()]'
@@ -720,6 +726,15 @@ begin
   Result.Params := CollectParameters(Args);
   Result.Starred := Starred;
   Result.Text := GaRepr(Result);
+end;
+
+{ types.GenericAlias(Origin, Item): X[a, b] has two arguments }
+function GenericAliasOf(Origin, Item: TPyObj): TPyObj;
+begin
+  if IsTupleObj(Item) then
+    Result := GANew(Origin, SeqItems(Item))
+  else
+    Result := GANew(Origin, TPyObjArray.Create(Item));
 end;
 
 { types.UnionType }
@@ -1544,31 +1559,19 @@ end;
 
 { X[...] }
 function TypingSubscript(Base, Item: TPyObj): TPyObj;
-const
-  GA_CLASSES: array[0..5] of string = ('list', 'dict', 'set', 'frozenset',
-    'tuple', 'type');
 var
-  I: Integer;
-  Owner, D: TPyObj;
+  D: TPyObj;
 begin
   { may be the first use of the module }
   TyEnsure;
   if Base.Kind = okClass then
   begin
-    { only these classes have it built in }
-    { a built-in class: types.GenericAlias(cls, item); Python code can
-      only inherit it }
-    Owner := Base;
-    if not Base.Builtin and PyObjects.MroLookup(Base,
-      '__class_getitem__', D) and (D.Cls <> nil) then
-      Owner := D.Cls;
-    for I := 0 to High(GA_CLASSES) do
-      if Owner.Name = GA_CLASSES[I] then
-      begin
-        if IsTupleObj(Item) then
-          Exit(GANew(Base, SeqItems(Item)));
-        Exit(GANew(Base, TPyObjArray.Create(Item)));
-      end;
+    { a __class_getitem__ in C is types.GenericAlias(cls, item); type
+      has it without a method }
+    if (Base = PyObjects.PyTypeClass) or
+      PyObjects.MroLookup(Base, '__class_getitem__', D) and
+      (D.Kind = okClassMethodDescriptor) then
+      Exit(GenericAliasOf(Base, Item));
     raise TyTypeErr(Format('type ''%s'' is not subscriptable', [Base.Name]));
   end;
   if IsSpecialForm(Base) then
@@ -1652,6 +1655,8 @@ begin
     Cls := '_SpecialGenericAlias';
     if O.Name = 'Tuple' then
       Cls := '_TupleType'
+    else if O.Name = 'ByteString' then
+      Cls := '_DeprecatedGenericAlias'
     else if O.Name = 'Callable' then
       Cls := '_CallableType';
   end;
@@ -2840,11 +2845,255 @@ end;
 
 {$I typing_classes.inc}
 
+{ isinstance(Obj, Form) and issubclass(Obj, Form) for the forms that are
+  no classes; False when Form is another object }
+function TypingFormCheck(Obj, Form: TPyObj; IsInstance: Boolean;
+  out Answer: Boolean): Boolean;
+const
+  FUNCS: array[Boolean] of string = ('issubclass()', 'isinstance()');
+var
+  Arg, Cls: TPyObj;
+begin
+  Answer := False;
+  Result := True;
+  if Form.TypingForm = TF_SPECIAL then
+  begin
+    { Any is a class: only its metaclass's __instancecheck__ raises }
+    if (Form.Name = 'Any') and not IsInstance then
+    begin
+      if (Obj <> Form) and (Obj.Kind <> okClass) then
+        raise TyTypeErr('issubclass() arg 1 must be a class');
+      Answer := Obj = Form;
+    end
+    else
+      raise TyTypeErr(Format('%s cannot be used with %s',
+        [PyObjects.PyRepr(Form), FUNCS[IsInstance]]));
+    Exit;
+  end;
+  if IsGA(Form) then
+    raise TyTypeErr(FUNCS[IsInstance] + ' argument 2 cannot be a ' +
+      'parameterized generic');
+  Cls := Obj;
+  if IsInstance then
+    Cls := PyObjects.PyTypeOf(Obj);
+  if (Form.Kind = okTyping) and (Form.TypingForm = TF_SPECIAL_GENERIC) then
+  begin
+    { List against Sequence: their origins }
+    if (Cls.Kind = okTyping) and (Cls.TypingForm = TF_SPECIAL_GENERIC) then
+      Cls := Cls.Func;
+    if not IsGenericAliasT(Cls) then
+    begin
+      Answer := Abc.PyIsSubclass(Cls, Form.Func);
+      Exit;
+    end;
+  end
+  else if (Form.Kind = okTyping) and (Form.TypingForm = TF_UNION) or
+    IsUnionType(Form) then
+  begin
+    for Arg in Form.Items do
+      if IsUnionType(Form) and IsInstance and Abc.PyIsInstance(Obj, Arg) or
+        not (IsUnionType(Form) and IsInstance) and
+        Abc.PyIsSubclass(Cls, Arg) then
+      begin
+        Answer := True;
+        Exit;
+      end;
+    Exit;
+  end
+  else if not IsGenericAliasT(Form) then
+    Exit(False);
+  raise TyTypeErr('Subscripted generics cannot be used with class and ' +
+    'instance checks');
+end;
+
+{ the __subclasshook__ of a class of collections.abc: whether C has the
+  methods (_check_methods); only for the class itself, not its subclasses }
+function AbcHook_(const Args: TPyObjArray; const Kwargs: TPyNamespace)
+  : TPyObj;
+const
+  METHODS: array[0..14, 0..1] of string = (
+    ('Hashable', '__hash__'), ('Awaitable', '__await__'),
+    ('Coroutine', '__await__ send throw close'),
+    ('AsyncIterable', '__aiter__'),
+    ('AsyncIterator', '__anext__ __aiter__'),
+    ('AsyncGenerator', '__aiter__ __anext__ asend athrow aclose'),
+    ('Iterable', '__iter__'), ('Iterator', '__iter__ __next__'),
+    ('Reversible', '__reversed__ __iter__'),
+    ('Generator', '__iter__ __next__ send throw close'),
+    ('Sized', '__len__'), ('Container', '__contains__'),
+    ('Collection', '__len__ __iter__ __contains__'),
+    ('Buffer', '__buffer__'), ('Callable', '__call__'));
+var
+  I: Integer;
+  Name: string;
+  V: TPyObj;
+begin
+  Result := PyObjects.PyNotImplemented;
+  if Args[0].ModuleName <> 'collections.abc' then
+    Exit;
+  for I := 0 to High(METHODS) do
+    if METHODS[I, 0] = Args[0].Name then
+    begin
+      for Name in METHODS[I, 1].Split([' ']) do
+        if not PyObjects.MroLookup(Args[1], Name, V) or
+          PyObjects.IsNone(V) then
+          Exit;
+      Exit(PyObjects.PyData(Json.JsonBool(True)));
+    end;
+end;
+
+{ classmethod(GenericAlias), the __class_getitem__ of a class }
+function GaClassGetItem_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  TyEnsure;
+  Result := GenericAliasOf(Args[0], Args[1]);
+end;
+
+{ the same for collections.abc.Callable: _CallableGenericAlias }
+function CallableClassGetItem_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+var
+  Items: TPyObjArray;
+begin
+  TyEnsure;
+  if not IsTupleObj(Args[1]) or (Length(SeqItems(Args[1])) <> 2) then
+    raise TyTypeErr('Callable must be used as Callable[[arg, ...], ' +
+      'result].');
+  Items := SeqItems(Args[1]);
+  { its arguments and the result in one row }
+  if IsTupleObj(Items[0]) or IsListObj(Items[0]) then
+    Items := Concat(SeqItems(Items[0]), TPyObjArray.Create(Items[1]))
+  else if not IsParamExpr(Items[0]) then
+    raise TyTypeErr('Expected a list of types, an ellipsis, ParamSpec, ' +
+      'or Concatenate. Got ' + PyObjects.PyRepr(Items[0]));
+  Result := GANew(Args[0], Items);
+end;
+
+{ gives the class Name of the module M such a __class_getitem__; Func is
+  nil for GenericAlias itself }
+procedure SetGenericAlias(M: TPyObj; const Name: string;
+  Func: TPyNativeFunc);
+var
+  CM, Cls: TPyObj;
+begin
+  Cls := PyObjects.PyGetAttr(M, Name);
+  CM := PyObjects.NewObj(okClassMethod);
+  CM.Func := PyObjects.PyKindClass('GenericAlias');
+  if Func <> nil then
+    CM.Func := PyObjects.PyMakeNative(
+      'def _CallableGenericAlias(origin, args):'#10'    pass'#10, M, '',
+      Func)
+  { the TypesX unit gives it a constructor too }
+  else if not Assigned(CM.Func.Native) then
+    CM.Func.Native := @GaClassGetItem_;
+  PyObjects.NsSet(Cls.Dict, '__class_getitem__', CM);
+end;
+
+{ called when the source of collections.abc has been run }
+procedure AbcAfterLoad(M: TPyObj);
+const
+  { the types that have no name in the builtins }
+  KINDS: array[0..3, 0..1] of string = (('Coroutine', 'coroutine'),
+    ('AsyncGenerator', 'async_generator'), ('Generator', 'generator'),
+    ('Mapping', 'mappingproxy'));
+  GENERICS: array[0..4] of string = ('Awaitable', 'AsyncIterable',
+    'Iterable', 'Container', 'MappingView');
+var
+  I: Integer;
+  Hook: TPyObj;
+begin
+  for I := 0 to High(M.Dict.Objs) do
+    if (M.Dict.Objs[I].Kind = okClass) and
+      PyObjects.NsFind(M.Dict.Objs[I].Dict, '__subclasshook__', Hook) then
+      Hook.Func.Native := @AbcHook_;
+  for I := 0 to High(GENERICS) do
+    SetGenericAlias(M, GENERICS[I], nil);
+  SetGenericAlias(M, 'Callable', @CallableClassGetItem_);
+  { these call the hooks }
+  PyObjects.PyExecIn(COLLECTIONS_ABC_REGISTER, M);
+  for I := 0 to High(KINDS) do
+    Abc.AbcRegister(PyObjects.PyGetAttr(M, KINDS[I, 0]),
+      PyObjects.PyKindClass(KINDS[I, 1]));
+end;
+
+{ the classes in C that the module M has }
+procedure AddCClasses(M: TPyObj);
+var
+  Row: TCClassRow;
+  Cls: TPyObj;
+  P: Integer;
+begin
+  Cls := nil;
+  for Row in C_CLASS_ROWS do
+    if Row.Kind = 'class' then
+    begin
+      Cls := nil;
+      if Row.Module = M.Name then
+        Cls := PyObjects.PyAddCClass(M, Row.Path, Row.TextSig,
+          PyObjects.PyGetAttr(PyObjects.PyBuiltins, Row.Base));
+    end
+    else if Cls <> nil then
+    begin
+      P := Pos('.', Row.Path);
+      if Copy(Row.Path, P + 1, MaxInt) = '__doc__' then
+        PyObjects.PySetClassDoc(Cls, PyObjects.PyStr(Row.TextSig))
+      else
+        PyObjects.PyAddCMember(Cls, Copy(Row.Path, P + 1, MaxInt), Row.Kind,
+          Row.TextSig);
+    end;
+end;
+
+procedure CollectionsAfterLoad(M: TPyObj);
+begin
+  AddCClasses(M);
+  PyObjects.PyExecIn('MutableSequence.register(deque)', M);
+end;
+
+{ __subclasshook__ of the two classes of contextlib }
+function ContextHook_(const Args: TPyObjArray; const Kwargs: TPyNamespace)
+  : TPyObj;
+var
+  Names: array[0..1] of string;
+  Name: string;
+  V: TPyObj;
+begin
+  Result := PyObjects.PyNotImplemented;
+  if Args[0].ModuleName <> 'contextlib' then
+    Exit;
+  Names[0] := '__enter__';
+  Names[1] := '__exit__';
+  if Args[0].Name = 'AbstractAsyncContextManager' then
+  begin
+    Names[0] := '__aenter__';
+    Names[1] := '__aexit__';
+  end;
+  for Name in Names do
+    if not PyObjects.MroLookup(Args[1], Name, V) or
+      PyObjects.IsNone(V) then
+      Exit;
+  Result := PyObjects.PyData(Json.JsonBool(True));
+end;
+
+procedure ContextlibAfterLoad(M: TPyObj);
+var
+  I: Integer;
+  Hook: TPyObj;
+begin
+  for I := 0 to High(M.Dict.Objs) do
+    if (M.Dict.Objs[I].Kind = okClass) and
+      PyObjects.NsFind(M.Dict.Objs[I].Dict, '__subclasshook__', Hook) then
+      Hook.Func.Native := @ContextHook_;
+  SetGenericAlias(M, 'AbstractContextManager', nil);
+  SetGenericAlias(M, 'AbstractAsyncContextManager', nil);
+end;
+
 { called when the source of the module has been run }
 procedure TypingAfterLoad(M: TPyObj);
 var
-  Abc, B: TPyObj;
+  Abc, B, Other: TPyObj;
   ABCMeta, Check: TPyObj;
+  Ns: TPyNamespace;
 begin
   TyMod := M;
   TyGeneration := PyObjectsGeneration;
@@ -2902,6 +3151,28 @@ begin
   NewSpecialGeneric(M, 'Generator', PyGetAttr(Abc, 'Generator'), 3);
   NewSpecialGeneric(M, 'AsyncGenerator', PyGetAttr(Abc, 'AsyncGenerator'),
     2);
+  NewSpecialGeneric(M, 'ByteString', PyObjects.PyGetAttr(Abc,
+    'ByteString'), 0);
+  { those of other modules }
+  Other := PyObjects.PyModule('collections');
+  NewSpecialGeneric(M, 'Deque', PyObjects.PyGetAttr(Other, 'deque'), 1);
+  NewSpecialGeneric(M, 'DefaultDict', PyObjects.PyGetAttr(Other,
+    'defaultdict'), 2);
+  NewSpecialGeneric(M, 'OrderedDict', PyObjects.PyGetAttr(Other,
+    'OrderedDict'), 2);
+  NewSpecialGeneric(M, 'Counter', PyObjects.PyGetAttr(Other, 'Counter'),
+    1);
+  NewSpecialGeneric(M, 'ChainMap', PyObjects.PyGetAttr(Other, 'ChainMap'),
+    2);
+  Other := PyObjects.PyModule('contextlib');
+  NewSpecialGeneric(M, 'ContextManager', PyObjects.PyGetAttr(Other,
+    'AbstractContextManager'), 1);
+  NewSpecialGeneric(M, 'AsyncContextManager', PyObjects.PyGetAttr(Other,
+    'AbstractAsyncContextManager'), 1);
+  Other := PyObjects.PyModule('re');
+  NewSpecialGeneric(M, 'Pattern', PyObjects.PyGetAttr(Other, 'Pattern'),
+    1);
+  NewSpecialGeneric(M, 'Match', PyObjects.PyGetAttr(Other, 'Match'), 1);
   { the classes }
   GenericCls := NewTypingClass('Generic', nil);
   SetBuiltinClassMethod(GenericCls, '__class_getitem__',
@@ -2924,8 +3195,10 @@ begin
   NoInitFunc := PyObjects.PyMakeNative('def _no_init_or_replace_init(' +
     'self, *args, **kwargs): pass', M, '', @NoInitOrReplaceInit_);
   PyObjects.NsSet(M.Dict, NoInitFunc.Name, NoInitFunc);
-  ProtocolCls := PyNewClass('Protocol', TPyObjArray.Create(GenericCls),
-    Default(TPyNamespace), 'typing', ProtocolMetaCls);
+  Ns := Default(TPyNamespace);
+  PyObjects.NsSet(Ns, '__slots__', PyObjects.PyTupleOf(nil));
+  ProtocolCls := PyObjects.PyNewClass('Protocol',
+    TPyObjArray.Create(GenericCls), Ns, 'typing', ProtocolMetaCls);
   NsSet(M.Dict, 'Protocol', ProtocolCls);
   NsSet(ProtocolCls.Dict, '_is_protocol', PyData(JsonBool(True)));
   NsSet(ProtocolCls.Dict, '_is_runtime_protocol', PyData(JsonBool(False)));
@@ -3078,6 +3351,8 @@ begin
     'frozen_default: bool = False, field_specifiers: ' +
     'tuple[type[Any] | Callable[..., Any], ...] = (), **kwargs: Any) -> ' +
     '_IdentityCallable');
+  { the protocols and the classes of files }
+  PyObjects.PyExecIn(TYPING_CLASSES_SOURCE, M);
 end;
 
 { the Pascal API of the model half }
@@ -3101,11 +3376,7 @@ end;
 function TypingGenericAlias(Origin, Args: TPyObj): TPyObj;
 begin
   TyEnsure;
-  { X[a, b] has two arguments, X[a] has one }
-  if IsTupleObj(Args) then
-    Result := GANew(Origin, SeqItems(Args))
-  else
-    Result := GANew(Origin, TPyObjArray.Create(Args));
+  Result := GenericAliasOf(Origin, Args);
 end;
 
 function TypingEq(A, B: TPyObj): Boolean;
