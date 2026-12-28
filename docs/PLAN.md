@@ -1793,6 +1793,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   compiler and folds constants (the new unit AstOpt), operator has complex
   numbers and tuples, and copy calls hooks written in Pascal.
 
+- **unittest** (2026-12-28), against CPython 3.12.13: complete now. Mocks
+  check their calls against a signature; new are MagicMock, PropertyMock,
+  create_autospec (the unit MockSpec, also for Pascal interfaces) and
+  patch.dict of the environment (MockPatch).
+
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

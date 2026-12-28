@@ -28,9 +28,15 @@ unit Mock;
   - A mock used as a value is held as its repr. ReturnMock is the mock that
     a call returns when nothing else was set.
   - An attribute that is a plain value is set and read with Attr.
-  - create_autospec and patch by an import path need Python's run time,
-    and are left out. MockSpecOf gives the published names of a class as a
-    spec. AsyncMock is in the unit UnitTestAsync. }
+  - MockSpecOf gives the published names of a class as a spec. For
+    create_autospec see the unit MockSpec, for patch.dict of os.environ
+    the unit MockPatch, and for AsyncMock the unit UnitTestAsync. Patch by
+    an import path needs Python's run time and is left out.
+  - SetSignature has the calls checked as those of a function with these
+    parameters, which are written as in Python: '(to, text, *, cc=None)'.
+  - The magic methods of a TMagicMock are called by their names, as in
+    M['__len__'].Call([]). An iterator is given as a list, and
+    NotImplemented as its repr. }
 
 {$mode objfpc}{$H+}
 {$modeswitch nestedprocvars}
@@ -57,11 +63,41 @@ type
   end;
   TMockCalls = array of TMockCall;
 
+  TMockParamKind = (mpPositionalOnly, mpPositionalOrKeyword,
+    mpVarPositional, mpKeywordOnly, mpVarKeyword);
+  TMockParam = record
+    Name: string;
+    Kind: TMockParamKind;
+    HasDefault: Boolean;
+  end;
+  { inspect.Signature, as far as a call is checked against it }
+  TMockSignature = array of TMockParam;
+
   TMockFunction = function(const ACall: TMockCall): TPickleValue is nested;
   TMockMethod = function(const ACall: TMockCall): TPickleValue of object;
 
   TMock = class;
   TMockClass = class of TMock;
+
+  { Makes the attributes that a specification describes, at first use.
+    Its mock frees it. }
+  TMockMaker = class
+  public
+    { nil if the specification has no such attribute }
+    function Make(Parent: TMock; const AttrName: string): TMock;
+      virtual; abstract;
+    { the names that it knows }
+    function Names: TStringArray; virtual; abstract;
+  end;
+
+  { a call as the assertions compare it: _call_matcher }
+  TMockMatched = record
+    Call: TMockCall;
+    { the TypeError of a call that does not fit the signature }
+    Error: string;
+  end;
+
+  TPropertyMock = class;
 
   TMock = class
   private
@@ -85,6 +121,18 @@ type
     FMethod: TMockMethod;
     FCallArgsList, FMockCalls, FMethodCalls: TMockCalls;
     FOwned: TFPList;
+    FSpecName: string;
+    FSpecAsyncs: TStringArray;
+    FUnsafe: Boolean;
+    FShownKind: string;
+    FMaker: TMockMaker;
+    { what the assertions compare with, and what a call is checked with }
+    FHasSignature, FHasCheck: Boolean;
+    FSignature, FCheck: TMockSignature;
+    FWrapsFunction: TMockFunction;
+    FWrapsMethod: TMockMethod;
+    FPropNames: TStringArray;
+    FProps: array of TPropertyMock;
     function NewChild(const AName, ANewName: string): TMock;
     procedure CheckName(const AttrName: string);
     procedure CheckCanSet(const AttrName: string);
@@ -101,7 +149,19 @@ type
     function FullName: string;
     function CallsRepr(const Prefix: string): string;
     procedure DropEffects;
+    function IsWaiting(const AttrName: string): Boolean;
+    procedure RemoveAttr(const AttrName: string);
+    procedure AddChild(const AttrName: string; AMock: TMock);
+    function FindProp(const AttrName: string): Integer;
+    function Matched(const ACall: TMockCall): TMockMatched;
+    function SignatureFor(const CallName: string;
+      out Sig: TMockSignature): Boolean;
+    function HasMagicName(const AttrName: string): Boolean;
   protected
+    { EPyTypeError for a call that does not fit the signature }
+    procedure CheckCall(const ACall: TMockCall); virtual;
+    { the mock of a magic method, nil if this kind of mock has none }
+    function MakeMagic(const AttrName: string): TMock; virtual;
     { a call is noted first and then carried out }
     procedure IncrementCall(const ACall: TMockCall);
     function ExecuteCall(const ACall: TMockCall): TPickleValue; virtual;
@@ -109,9 +169,19 @@ type
     function ChildClass(const AName: string): TMockClass; virtual;
     { the name of the class in Repr }
     function KindName: string; virtual;
+    { two calls are the same, by the parameters if there is a signature }
+    function SameCall(const Actual, Expected: TMockCall): Boolean;
+    { Looks for Calls in Actual. Errors has the calls that do not fit the
+      signature, Missing (for AnyOrder) those that are not there, and
+      Others what Actual has besides }
+    function FindCalls(const Actual: TMockCalls;
+      const Calls: array of TMockCall; AnyOrder: Boolean;
+      out Errors, Missing, Others: string): Boolean;
     { what ResetMock does with this mock alone }
     procedure ForgetCalls; virtual;
     function SpecHas(const AName: string): Boolean;
+    { a magic method that is not awaited }
+    class function IsSyncMagic(const AName: string): Boolean;
     function Signature(const ACall: TMockCall): string;
     property MockName: string read FName;
   public
@@ -119,7 +189,30 @@ type
     { SpecSet: only the names of the spec can be set, too }
     constructor CreateSpec(const ASpec: array of string;
       const AName: string = ''; SpecSet: Boolean = False);
+    { For the unit MockSpec: a mock with the given place in the tree of
+      mocks. PutChild makes the parent own it }
+    constructor CreateLinked(const AName, ANewName: string;
+      AParent, ANewParent: TMock);
     destructor Destroy; override;
+
+    { A spec given later. SpecName is the class for Repr. The names in
+      Asyncs become a TAsyncMock (unit UnitTestAsync) }
+    procedure MockAddSpec(const ASpec: array of string;
+      SpecSet: Boolean = False; const SpecName: string = ''); overload;
+    procedure MockAddSpec(const ASpec: array of string; SpecSet: Boolean;
+      const SpecName: string; const Asyncs: array of string); overload;
+    { The parameters of the function that the mock stands for. A call that
+      does not fit raises EPyTypeError, and the assertions know that
+      f(1, b=2) and f(1, 2) are the same. }
+    procedure SetSignature(const Text: string); overload;
+    { ForCalls: calls are checked; ForAssertions: arguments are compared
+      by their parameters }
+    procedure SetSignature(const Sig: TMockSignature;
+      ForCalls, ForAssertions: Boolean); overload;
+    { Repr calls the mock by this name, not by that of its class }
+    procedure SetShownKind(const Kind: string);
+    procedure SetMaker(AMaker: TMockMaker);
+    procedure PutChild(const AttrName: string; AMock: TMock);
 
     function Call(const Args: array of TPickleValue): TPickleValue; overload;
     function Call(const Args, Kwargs: array of TPickleValue): TPickleValue;
@@ -148,6 +241,15 @@ type
     procedure SetSideEffect(Func: TMockMethod); overload;
     { side_effect = None }
     procedure ClearSideEffect;
+    { wraps: calls go on to it while no return value and no side effect is
+      set }
+    procedure SetWraps(Func: TMockFunction); overload;
+    procedure SetWraps(Func: TMockMethod); overload;
+    { type(mock).name = PropertyMock(): reading Attr calls it, and setting
+      Attr calls it with the value. Takes the property over }
+    procedure SetProperty(const AttrName: string; Prop: TPropertyMock);
+    { Allows names such as assert_something and called_once }
+    property Unsafe: Boolean read FUnsafe write FUnsafe;
 
     { Dotted names and values: ['send.return_value', 3, 'port', 25] }
     procedure ConfigureMock(const NamesAndValues: array of TPickleValue);
@@ -185,6 +287,37 @@ type
       AnyOrder: Boolean = False);
 
     function Repr: string;
+  end;
+
+  { A mock that cannot be called }
+  TNonCallableMock = class(TMock)
+  protected
+    procedure CheckCall(const ACall: TMockCall); override;
+    function ChildClass(const AName: string): TMockClass; override;
+    function KindName: string; override;
+  end;
+
+  { A mock whose magic methods have an answer: __len__ gives 0, __bool__
+    gives True, __iter__ nothing, and so on. With a spec it has only those
+    of the spec. }
+  TMagicMock = class(TMock)
+  protected
+    function MakeMagic(const AttrName: string): TMock; override;
+    function ChildClass(const AName: string): TMockClass; override;
+    function KindName: string; override;
+  end;
+
+  TNonCallableMagicMock = class(TMagicMock)
+  protected
+    procedure CheckCall(const ACall: TMockCall); override;
+    function KindName: string; override;
+  end;
+
+  { A mock that stands for a property; see TMock.SetProperty }
+  TPropertyMock = class(TMock)
+  protected
+    function ChildClass(const AName: string): TMockClass; override;
+    function KindName: string; override;
   end;
 
   { patch.object(place, name, value): the variable holds the new value until
@@ -226,6 +359,15 @@ function MockCallOf(const Name: string;
 function MockCallsEqual(const Actual, Expected: TMockCall): Boolean;
 function MockCallListsEqual(const Actual: TMockCalls;
   const Expected: array of TMockCall): Boolean;
+{ call.a(1).b(2).call_list(): each call goes on from the result of the
+  one before }
+function MockCallList(const Chain: array of TMockCall): TMockCalls;
+{ The parameters '(a, b=1, /, *args, c, **kwargs)' }
+function MockSignature(const Text: string): TMockSignature;
+{ Signature.bind: the arguments in the order of the parameters; EPyTypeError
+  if the call does not fit }
+function MockBind(const Sig: TMockSignature;
+  const ACall: TMockCall): TMockCall;
 { The value of a keyword argument, or Default }
 function MockKwarg(const ACall: TMockCall; const Name: string;
   const Default: TPickleValue): TPickleValue;
@@ -240,6 +382,10 @@ function MockSpecOf(AClass: TClass): TStringArray;
   whose read, readline and readlines give the data, from the start again
   after each call, and whose write records. }
 function MockOpen(const ReadData: string = ''): TMock;
+
+var
+  { the class for async functions; the unit UnitTestAsync sets it }
+  AsyncMockClass: TMockClass = nil;
 
 implementation
 
@@ -260,6 +406,19 @@ const
     'called_once_with', 'any_call', 'has_calls', 'not_called', 'has_awaits');
   cTypos: array[0..4] of string = ('assert', 'assret', 'asert', 'aseert',
     'assrt');
+
+  { _magics with the asynchronous ones: the names without underscores }
+  cMagics = ' lt le gt ge eq ne getitem setitem delitem len contains iter ' +
+    'hash str sizeof enter exit divmod rdivmod neg pos abs invert complex ' +
+    'int float index round trunc floor ceil bool next fspath aiter ' +
+    'add sub mul matmul truediv floordiv mod lshift rshift and xor or pow ' +
+    'iadd isub imul imatmul itruediv ifloordiv imod ilshift irshift iand ' +
+    'ixor ior ipow radd rsub rmul rmatmul rtruediv rfloordiv rmod rlshift ' +
+    'rrshift rand rxor ror rpow aenter aexit anext ';
+  { _non_defaults: a mock has them only when the program sets them }
+  cOtherMagics = ' get set delete reversed missing reduce reduce_ex ' +
+    'getinitargs getnewargs getstate setstate getformat repr dir ' +
+    'subclasses format getnewargs_ex ';
 
 type
   TMockRaise = record
@@ -540,6 +699,13 @@ begin
     AnsiEndsStr('__', Name);
 end;
 
+{ the name without its underscores stands in the list }
+function InMagics(const Name, List: string): Boolean;
+begin
+  Result := IsMagic(Name) and
+    (Pos(' ' + Copy(Name, 3, Length(Name) - 4) + ' ', List) > 0);
+end;
+
 constructor TMock.Create(const AName: string);
 begin
   inherited Create;
@@ -549,15 +715,73 @@ end;
 
 constructor TMock.CreateSpec(const ASpec: array of string;
   const AName: string; SpecSet: Boolean);
+begin
+  Create(AName);
+  MockAddSpec(ASpec, SpecSet);
+end;
+
+constructor TMock.CreateLinked(const AName, ANewName: string;
+  AParent, ANewParent: TMock);
+begin
+  Create(AName);
+  FNewName := ANewName;
+  FParent := AParent;
+  FNewParent := ANewParent;
+end;
+
+function Strings(const Items: array of string): TStringArray;
 var
   I: Integer;
 begin
-  Create(AName);
+  Result := nil;
+  SetLength(Result, Length(Items));
+  for I := 0 to High(Items) do
+    Result[I] := Items[I];
+end;
+
+procedure TMock.MockAddSpec(const ASpec: array of string; SpecSet: Boolean;
+  const SpecName: string);
+begin
+  MockAddSpec(ASpec, SpecSet, SpecName, []);
+end;
+
+procedure TMock.MockAddSpec(const ASpec: array of string; SpecSet: Boolean;
+  const SpecName: string; const Asyncs: array of string);
+begin
   FHasSpec := True;
   FSpecSet := SpecSet;
-  SetLength(FSpec, Length(ASpec));
-  for I := 0 to High(ASpec) do
-    FSpec[I] := ASpec[I];
+  FSpecName := SpecName;
+  FSpec := Strings(ASpec);
+  FSpecAsyncs := Strings(Asyncs);
+  { a new spec brings its own signature }
+  FHasSignature := False;
+end;
+
+procedure TMock.SetSignature(const Text: string);
+begin
+  SetSignature(MockSignature(Text), True, True);
+end;
+
+procedure TMock.SetSignature(const Sig: TMockSignature;
+  ForCalls, ForAssertions: Boolean);
+begin
+  if ForCalls then
+    FCheck := Sig;
+  FHasCheck := FHasCheck or ForCalls;
+  if ForAssertions then
+    FSignature := Sig;
+  FHasSignature := FHasSignature or ForAssertions;
+end;
+
+procedure TMock.SetShownKind(const Kind: string);
+begin
+  FShownKind := Kind;
+end;
+
+procedure TMock.SetMaker(AMaker: TMockMaker);
+begin
+  FMaker.Free;
+  FMaker := AMaker;
 end;
 
 destructor TMock.Destroy;
@@ -569,6 +793,7 @@ begin
     for I := 0 to FOwned.Count - 1 do
       TObject(FOwned[I]).Free;
   FOwned.Free;
+  FMaker.Free;
   inherited Destroy;
 end;
 
@@ -595,14 +820,49 @@ begin
   Result := AnsiMatchStr(AName, FSpec);
 end;
 
+function TMock.MakeMagic(const AttrName: string): TMock;
+begin
+  Result := nil;
+end;
+
+{ dir(type(self)) has it, or the program has set it }
+function TMock.HasMagicName(const AttrName: string): Boolean;
+begin
+  Result := InMagics(AttrName, cMagics) or InMagics(AttrName, cOtherMagics);
+end;
+
+procedure TMock.CheckCall(const ACall: TMockCall);
+begin
+  if FHasCheck then
+    MockBind(FCheck, ACall);
+end;
+
+class function TMock.IsSyncMagic(const AName: string): Boolean;
+begin
+  Result := (InMagics(AName, cMagics) or InMagics(AName, cOtherMagics)) and
+    not InMagics(AName, ' aenter aexit anext ');
+end;
+
 { _get_child_mock }
 function TMock.NewChild(const AName, ANewName: string): TMock;
+var
+  Kind: TMockClass;
 begin
   { a sealed mock makes no new ones }
   if FSealed then
     raise EPyAttributeError.Create(FullName +
       IfThen(AName <> '', '.' + AName, cReturnName));
-  Result := ChildClass(AName).Create(AName);
+  Kind := ChildClass(AName);
+  { an async function, or a magic method that is awaited }
+  if AnsiMatchStr(AName, FSpecAsyncs) or ((Self is TMagicMock) and
+    InMagics(AName, ' aenter aexit anext ')) then
+  begin
+    Kind := AsyncMockClass;
+    if Kind = nil then
+      raise EPyTypeError.Create(AName + ' is an async function: this ' +
+        'needs the unit UnitTestAsync in the program');
+  end;
+  Result := Kind.Create(AName);
   { the name in the chain of the parent }
   Result.FNewName := ANewName;
   Result.FNewParent := Self;
@@ -630,10 +890,10 @@ begin
   InSpec := AnsiMatchStr(AttrName, FSpec);
   Quoted := PPrint.PpReprStr(AttrName);
   { a name that the real class does not have }
-  if FHasSpec and not InSpec then
+  if FHasSpec and (not InSpec or HasMagicName(AttrName)) then
     raise EPyAttributeError.Create('Mock object has no attribute ' + Quoted);
   { a typing mistake in an assertion would otherwise pass silently }
-  if not InSpec then
+  if not (InSpec or FUnsafe) then
   begin
     Wrong := AnsiMatchStr(AttrName, cDenied);
     for I := 0 to High(cTypos) do
@@ -672,39 +932,97 @@ begin
   if AnsiMatchStr(AttrName, FAttrNames) then
     raise EPyAttributeError.Create(PPrint.PpReprStr(AttrName) +
       ' is a value, not a mock');
-  { raises if this name is not allowed }
-  CheckName(AttrName);
-  Result := NewChild(AttrName, AttrName);
+  Result := nil;
+  { a specification knows what the attribute is }
+  if (FMaker <> nil) and not AnsiMatchStr(AttrName, FDeleted) then
+    Result := FMaker.Make(Self, AttrName);
+  if Result <> nil then
+  begin
+    PutChild(AttrName, Result);
+    Exit;
+  end;
+  if IsMagic(AttrName) and not AnsiMatchStr(AttrName, FDeleted) then
+    Result := MakeMagic(AttrName);
+  if Result = nil then
+  begin
+    { raises if this name is not allowed }
+    CheckName(AttrName);
+    Result := NewChild(AttrName, AttrName);
+  end;
   if IsMagic(AttrName) then
     { Magic methods are in mock_calls but not in method_calls }
     Result.FParent := nil;
   { the same mock comes back the next time }
+  AddChild(AttrName, Result);
+end;
+
+procedure TMock.AddChild(const AttrName: string; AMock: TMock);
+var
+  N: Integer;
+begin
   N := Length(FChildNames);
   SetLength(FChildNames, N + 1);
   SetLength(FChildren, N + 1);
   FChildNames[N] := AttrName;
-  FChildren[N] := Result;
+  FChildren[N] := AMock;
+end;
+
+procedure TMock.PutChild(const AttrName: string; AMock: TMock);
+begin
+  if (AMock <> Self) and (FOwned.IndexOf(AMock) < 0) then
+    FOwned.Add(AMock);
+  AddChild(AttrName, AMock);
+end;
+
+function TMock.FindProp(const AttrName: string): Integer;
+begin
+  { -1 if there is no property with this name }
+  Result := High(FPropNames);
+  while (Result >= 0) and (FPropNames[Result] <> AttrName) do
+    Dec(Result);
+end;
+
+procedure TMock.SetProperty(const AttrName: string; Prop: TPropertyMock);
+var
+  N: Integer;
+begin
+  N := FindProp(AttrName);
+  { a new one, or in the place of the former }
+  if N < 0 then
+  begin
+    N := Length(FPropNames);
+    SetLength(FPropNames, N + 1);
+    SetLength(FProps, N + 1);
+  end;
+  FPropNames[N] := AttrName;
+  FProps[N] := Prop;
+  if FOwned.IndexOf(Prop) < 0 then
+    FOwned.Add(Prop);
 end;
 
 function TMock.HasAttr(const AttrName: string): Boolean;
 begin
-  if (FindChild(AttrName) >= 0) or AnsiMatchStr(AttrName, FAttrNames) then
+  if (FindChild(AttrName) >= 0) or (FindProp(AttrName) >= 0) or
+    AnsiMatchStr(AttrName, FAttrNames) then
     Exit(True);
-  { any allowed name would be made on demand }
-  Result := not FSealed;
-  if Result then
-    try
-      CheckName(AttrName);
-    except
-      on EPyAttributeError do
-        Result := False;
-    end;
+  { as hasattr does it: the attribute is made, if that is possible }
+  try
+    GetChild(AttrName);
+    Result := True;
+  except
+    on EPyAttributeError do
+      Result := False;
+  end;
 end;
 
 function TMock.GetAttr(const AttrName: string): TPickleValue;
 var
   I: Integer;
 begin
+  { reading a property is a call }
+  I := FindProp(AttrName);
+  if I >= 0 then
+    Exit(FProps[I].Call([]));
   for I := 0 to High(FAttrNames) do
     if FAttrNames[I] = AttrName then
       Exit(FAttrValues[I]);
@@ -732,9 +1050,15 @@ var
   I: Integer;
 begin
   CheckCanSet(AttrName);
+  { a property gets the value as the argument of a call }
+  I := FindProp(AttrName);
+  if I >= 0 then
+  begin
+    FProps[I].Call([Value]);
+    Exit;
+  end;
   { a mock or value with this name goes first }
-  DeleteAttr(AttrName);
-  { which DeleteAttr has just noted as deleted }
+  RemoveAttr(AttrName);
   RemoveName(FDeleted, AttrName);
   I := Length(FAttrNames);
   SetLength(FAttrNames, I + 1);
@@ -744,6 +1068,16 @@ begin
 end;
 
 procedure TMock.DeleteAttr(const AttrName: string);
+begin
+  { it can be deleted only once, until it is set again }
+  if AnsiMatchStr(AttrName, FDeleted) then
+    raise EPyAttributeError.Create(AttrName);
+  RemoveAttr(AttrName);
+  SetLength(FDeleted, Length(FDeleted) + 1);
+  FDeleted[High(FDeleted)] := AttrName;
+end;
+
+procedure TMock.RemoveAttr(const AttrName: string);
 var
   I, N: Integer;
 begin
@@ -767,11 +1101,6 @@ begin
     end;
   SetLength(FAttrNames, N);
   SetLength(FAttrValues, N);
-  { noted only once }
-  RemoveName(FDeleted, AttrName);
-  N := Length(FDeleted);
-  SetLength(FDeleted, N + 1);
-  FDeleted[N] := AttrName;
 end;
 
 function TMock.GetReturnMock: TMock;
@@ -779,6 +1108,13 @@ begin
   { made at the first use }
   if FReturnMock = nil then
   begin
+    { in Python the property return_value fails first, and then the
+      attribute of this name is looked for }
+    if FSealed then
+    begin
+      CheckName('return_value');
+      raise EPyAttributeError.Create(FullName + '.return_value');
+    end;
     FReturnMock := NewChild('', cReturnName);
     FReturnSet := False;
   end;
@@ -789,6 +1125,10 @@ function TMock.GetReturnValue: TPickleValue;
 begin
   if FReturnSet then
     Result := FReturnValue
+  else if (FReturnMock = nil) and
+    ((FWrapsFunction <> nil) or (FWrapsMethod <> nil)) then
+    { no mock is made that would hide the real function }
+    Result := MockDefault
   else
     Result := Pickle.PickleGlobal(cReprModule, GetReturnMock.Repr);
 end;
@@ -880,6 +1220,18 @@ begin
   FMethod := Func;
 end;
 
+procedure TMock.SetWraps(Func: TMockFunction);
+begin
+  FWrapsFunction := Func;
+  FWrapsMethod := nil;
+end;
+
+procedure TMock.SetWraps(Func: TMockMethod);
+begin
+  FWrapsMethod := Func;
+  FWrapsFunction := nil;
+end;
+
 procedure TMock.ConfigureMock(const NamesAndValues: array of TPickleValue);
 var
   Depth, MaxDepth, I, J: Integer;
@@ -938,12 +1290,10 @@ begin
 end;
 
 procedure TMock.AttachMock(AMock: TMock; const AttrName: string);
-var
-  N: Integer;
 begin
   CheckCanSet(AttrName);
   if FindChild(AttrName) >= 0 then
-    DeleteAttr(AttrName);
+    RemoveAttr(AttrName);
   RemoveName(FDeleted, AttrName);
   { take it from its former parent }
   if AMock.FNewParent <> nil then
@@ -961,26 +1311,36 @@ begin
     AMock.FParent := Self;
     AMock.FName := AttrName;
   end;
-  if (AMock <> Self) and (FOwned.IndexOf(AMock) < 0) then
-    FOwned.Add(AMock);
-  N := Length(FChildNames);
-  SetLength(FChildNames, N + 1);
-  SetLength(FChildren, N + 1);
-  FChildNames[N] := AttrName;
-  FChildren[N] := AMock;
+  PutChild(AttrName, AMock);
+end;
+
+{ the specification has an attribute that nobody has asked for yet }
+function TMock.IsWaiting(const AttrName: string): Boolean;
+begin
+  Result := (FMaker <> nil) and (FindChild(AttrName) < 0) and
+    AnsiMatchStr(AttrName, FMaker.Names);
 end;
 
 procedure TMock.Seal;
 var
+  Name: string;
   I: Integer;
 begin
   if FSealed then
     Exit;
   { set first, as mocks may refer to each other }
   FSealed := True;
+  { what the specification has is made now }
+  if FMaker <> nil then
+    for Name in FMaker.Names do
+      if (FindChild(Name) < 0) and not AnsiMatchStr(Name, FDeleted) and
+        not AnsiMatchStr(Name, FAttrNames) then
+        GetChild(Name);
   for I := 0 to High(FChildren) do
-    { only its own mocks, not those that were put in }
-    if FChildren[I].FNewParent = Self then
+    { only its own mocks, not those that were put in; and as in Python not
+      one that has the same name waiting, such as real of an int }
+    if (FChildren[I].FNewParent = Self) and
+      not FChildren[I].IsWaiting(FChildNames[I]) then
       FChildren[I].Seal;
   if (FReturnMock <> nil) and (FReturnMock.FNewParent = Self) then
     FReturnMock.Seal;
@@ -997,7 +1357,8 @@ procedure TMock.ResetMock(AReturnValue, ASideEffect: Boolean);
       Exit;
     Visited.Add(M);
     M.ForgetCalls;
-    if ReturnToo then
+    { the answer of a magic method stays }
+    if ReturnToo and not ((M is TMagicMock) and IsMagic(M.FName)) then
     begin
       M.FReturnSet := False;
       M.FReturnMock := nil;
@@ -1080,6 +1441,7 @@ var
   C: TMockCall;
 begin
   C := MockCallOf('', Args, Kwargs);
+  CheckCall(C);
   IncrementCall(C);
   Result := ExecuteCall(C);
 end;
@@ -1115,6 +1477,14 @@ begin
     Result := FMethod(ACall);
     if not IsDefault(Result) then
       Exit;
+  end;
+  { the real function, when no answer was set }
+  if not FReturnSet and (FReturnMock = nil) then
+  begin
+    if FWrapsFunction <> nil then
+      Exit(FWrapsFunction(ACall));
+    if FWrapsMethod <> nil then
+      Exit(FWrapsMethod(ACall));
   end;
   Result := GetReturnValue;
 end;
@@ -1195,7 +1565,11 @@ begin
     Name := ''
   else
     Name := ' name=' + PPrint.PpReprStr(Name);
-  Result := '<' + KindName + Name + ' id=''' + IntToStr(PtrUInt(Self)) + '''>';
+  if FSpecName <> '' then
+    Name := Name + IfThen(FSpecSet, ' spec_set=', ' spec=') +
+      PPrint.PpReprStr(FSpecName);
+  Result := '<' + IfThen(FShownKind <> '', FShownKind, KindName) + Name +
+    ' id=''' + IntToStr(PtrUInt(Self)) + '''>';
 end;
 
 function TMock.Signature(const ACall: TMockCall): string;
@@ -1214,6 +1588,84 @@ end;
 procedure Refuse(const Msg: string);
 begin
   raise EPyAssertionError.Create(Msg);
+end;
+
+{ ---- Calls and signatures ---- }
+
+{ _get_call_signature_from_name }
+function TMock.SignatureFor(const CallName: string;
+  out Sig: TMockSignature): Boolean;
+var
+  Part: string;
+  M: TMock;
+  N: Integer;
+begin
+  Sig := FSignature;
+  if CallName = '' then
+    Exit(FHasSignature);
+  { follow the names as far as there are mocks for them }
+  Result := False;
+  M := Self;
+  for Part in StringReplace(CallName, cReturnName, '',
+    [rfReplaceAll]).Split(['.']) do
+  begin
+    N := M.FindChild(Part);
+    if N < 0 then
+      Break;
+    M := M.FChildren[N];
+    Result := M.FHasSignature;
+    Sig := M.FSignature;
+  end;
+end;
+
+function TMock.Matched(const ACall: TMockCall): TMockMatched;
+var
+  Sig: TMockSignature;
+  Bound: TMockCall;
+  Pairs: TPyValueArray;
+  I: Integer;
+begin
+  Result.Call := ACall;
+  Result.Error := '';
+  if not SignatureFor(ACall.Name, Sig) then
+    Exit;
+  try
+    Bound := MockBind(Sig, ACall);
+  except
+    on E: EPyTypeError do
+    begin
+      Result.Error := E.Message;
+      Exit;
+    end;
+  end;
+  { call(name, args, kwargs), a call with three arguments }
+  Pairs := nil;
+  SetLength(Pairs, 2 * Length(Bound.KwNames));
+  for I := 0 to High(Bound.KwNames) do
+  begin
+    Pairs[2 * I] := Pickle.PickleStr(Bound.KwNames[I]);
+    Pairs[2 * I + 1] := Bound.KwValues[I];
+  end;
+  Result.Call := Default(TMockCall);
+  SetLength(Result.Call.Args, 3);
+  Result.Call.Args[0] := Pickle.PickleStr(ACall.Name);
+  Result.Call.Args[1] := PyArgs.PyTuple(Bound.Args);
+  Result.Call.Args[2] := PyArgs.PyDict(Pairs);
+end;
+
+{ two errors are never the same exception }
+function SameMatched(const Actual, Expected: TMockMatched): Boolean;
+begin
+  Result := (Actual.Error = '') and (Expected.Error = '') and
+    MockCallsEqual(Actual.Call, Expected.Call);
+end;
+
+function MatchedRepr(const M: TMockMatched): string;
+begin
+  if M.Error <> '' then
+    Result := 'TypeError(' + PPrint.PpReprStr(M.Error) + ')'
+  else
+    Result := MockCallRepr(M.Call);
 end;
 
 procedure TMock.AssertCalled;
@@ -1243,7 +1695,7 @@ var
 begin
   Expected := MockCallOf('', Args, Kwargs);
   { the last call counts }
-  if Called and SameArguments(CallArgs, Expected) then
+  if Called and SameMatched(Matched(CallArgs), Matched(Expected)) then
     Exit;
   Actual := 'not called.';
   if Called then
@@ -1275,11 +1727,13 @@ end;
 procedure TMock.AssertAnyCall(const Args, Kwargs: array of TPickleValue);
 var
   Expected: TMockCall;
+  Wanted: TMockMatched;
   I: Integer;
 begin
   Expected := MockCallOf('', Args, Kwargs);
+  Wanted := Matched(Expected);
   for I := 0 to High(FCallArgsList) do
-    if SameArguments(FCallArgsList[I], Expected) then
+    if SameMatched(Matched(FCallArgsList[I]), Wanted) then
       Exit;
   Refuse(Signature(Expected) + ' call not found');
 end;
@@ -1289,34 +1743,63 @@ begin
   AssertAnyCall(Args, []);
 end;
 
-procedure TMock.AssertHasCalls(const Calls: array of TMockCall;
-  AnyOrder: Boolean);
+function TMock.SameCall(const Actual, Expected: TMockCall): Boolean;
+begin
+  Result := SameMatched(Matched(Actual), Matched(Expected));
+end;
+
+function TMock.FindCalls(const Actual: TMockCalls;
+  const Calls: array of TMockCall; AnyOrder: Boolean;
+  out Errors, Missing, Others: string): Boolean;
 var
   I, J, N: Integer;
-  Left: TMockCalls;
-  Missing, Actual: string;
+  Wanted, Left: array of TMockMatched;
+  HasErrors: Boolean;
 begin
+  Wanted := nil;
+  SetLength(Wanted, Length(Calls));
+  Missing := '';
+  Others := '';
+  { None for a call that fits, and the errors of the others }
+  Errors := '';
+  HasErrors := False;
+  for I := 0 to High(Calls) do
+  begin
+    Wanted[I] := Matched(Calls[I]);
+    HasErrors := HasErrors or (Wanted[I].Error <> '');
+    if I > 0 then
+      Errors := Errors + ', ';
+    if Wanted[I].Error = '' then
+      Errors := Errors + 'None'
+    else
+      Errors := Errors + MatchedRepr(Wanted[I]);
+  end;
+  if not HasErrors then
+    Errors := '';
+  Left := nil;
+  SetLength(Left, Length(Actual));
+  for I := 0 to High(Left) do
+    Left[I] := Matched(Actual[I]);
   { one after the other, without others between them }
   if not AnyOrder then
   begin
-    for I := 0 to Length(FMockCalls) - Length(Calls) do
-      if SameSlice(FMockCalls, I, Calls) then
-        Exit;
-    Actual := CallsRepr('  Actual');
-    { without the point at the end }
-    while (Actual <> '') and (Actual[Length(Actual)] = '.') do
-      SetLength(Actual, Length(Actual) - 1);
-    Refuse('Calls not found.'#10'Expected: ' + CallListRepr(Calls) + Actual);
+    for I := 0 to Length(Left) - Length(Wanted) do
+    begin
+      J := 0;
+      while (J < Length(Wanted)) and SameMatched(Left[I + J], Wanted[J]) do
+        Inc(J);
+      if J = Length(Wanted) then
+        Exit(True);
+    end;
+    Exit(False);
   end;
-  { a copy, from which each call found is taken away }
-  Left := Copy(FMockCalls);
-  Missing := '';
+  { each call that is found is taken away }
   N := 0;
   for I := 0 to High(Calls) do
   begin
     J := 0;
     { the first call that fits }
-    while (J < Length(Left)) and not MockCallsEqual(Left[J], Calls[I]) do
+    while (J < Length(Left)) and not SameMatched(Left[J], Wanted[I]) do
       Inc(J);
     if J < Length(Left) then
       Delete(Left, J, 1)
@@ -1324,24 +1807,411 @@ begin
     begin
       if N > 0 then
         Missing := Missing + ', ';
-      Missing := Missing + MockCallRepr(Calls[I]);
+      Missing := Missing + MatchedRepr(Wanted[I]);
       Inc(N);
     end;
   end;
-  if N = 0 then
-    Exit;
   { a tuple with one item }
   if N = 1 then
     Missing := Missing + ',';
-  Actual := '';
   for I := 0 to High(Left) do
   begin
     if I > 0 then
-      Actual := Actual + ', ';
-    Actual := Actual + MockCallRepr(Left[I]);
+      Others := Others + ', ';
+    Others := Others + MatchedRepr(Left[I]);
   end;
-  Refuse(PPrint.PpReprStr(ShownName) + ' does not contain all of (' +
-    Missing + ') in its call list, found [' + Actual + '] instead');
+  Result := N = 0;
+end;
+
+procedure TMock.AssertHasCalls(const Calls: array of TMockCall;
+  AnyOrder: Boolean);
+var
+  Errors, Missing, Others, Problem, Actual: string;
+begin
+  if FindCalls(FMockCalls, Calls, AnyOrder, Errors, Missing, Others) then
+    Exit;
+  if AnyOrder then
+    Refuse(PPrint.PpReprStr(ShownName) + ' does not contain all of (' +
+      Missing + ') in its call list, found [' + Others + '] instead');
+  Problem := 'Calls not found.';
+  if Errors <> '' then
+    Problem := 'Error processing expected calls.'#10'Errors: [' + Errors +
+      ']';
+  Actual := CallsRepr('  Actual');
+  { without the point at the end }
+  while (Actual <> '') and (Actual[Length(Actual)] = '.') do
+    SetLength(Actual, Length(Actual) - 1);
+  Refuse(Problem + #10'Expected: ' + CallListRepr(Calls) + Actual);
+end;
+
+function MockCallList(const Chain: array of TMockCall): TMockCalls;
+var
+  I: Integer;
+  Before: string;
+begin
+  Result := nil;
+  SetLength(Result, Length(Chain));
+  { 'a', then 'a().b', then 'a().b().c' }
+  Before := '';
+  for I := 0 to High(Chain) do
+  begin
+    Result[I] := Chain[I];
+    if I > 0 then
+      { a call without a name calls the result itself }
+      if Chain[I].Name = '' then
+        Result[I].Name := Before
+      else
+        Result[I].Name := Before + '.' + Chain[I].Name;
+    Before := Result[I].Name + cReturnName;
+  end;
+end;
+
+{ Goes from Start to the next of the signs in Stops that is not inside of
+  brackets or a string; behind the end of S if there is none }
+function NextSign(const S: string; Start: Integer;
+  const Stops: TSysCharSet): Integer;
+var
+  Depth: Integer;
+  Quote: Char;
+begin
+  Result := Start;
+  Depth := 0;
+  Quote := #0;
+  while Result <= Length(S) do
+  begin
+    if Quote <> #0 then
+    begin
+      if S[Result] = '\' then
+        Inc(Result)
+      else if S[Result] = Quote then
+        Quote := #0;
+    end
+    else if (Depth = 0) and (S[Result] in Stops) then
+      Exit
+    else if S[Result] in [#39, '"'] then
+      Quote := S[Result]
+    else if S[Result] in ['(', '[', '{'] then
+      Inc(Depth)
+    else if S[Result] in [')', ']', '}'] then
+      Dec(Depth);
+    Inc(Result);
+  end;
+  Result := Length(S) + 1;
+end;
+
+function MockSignature(const Text: string): TMockSignature;
+var
+  S, Item: string;
+  I, J, N: Integer;
+  Param: TMockParam;
+  OnlyKeywords: Boolean;
+begin
+  S := Trim(Text);
+  { '(a, b) -> int': what is inside of the brackets }
+  if AnsiStartsStr('(', S) then
+    S := Copy(S, 2, NextSign(S, 2, [')']) - 2);
+  Result := nil;
+  OnlyKeywords := False;
+  I := 1;
+  while I <= Length(S) do
+  begin
+    J := NextSign(S, I, [',']);
+    Item := Trim(Copy(S, I, J - I));
+    I := J + 1;
+    if Item = '' then
+      Continue;
+    if Item = '/' then
+    begin
+      { all before it are positional only }
+      for N := 0 to High(Result) do
+        Result[N].Kind := mpPositionalOnly;
+      Continue;
+    end;
+    if Item = '*' then
+    begin
+      OnlyKeywords := True;
+      Continue;
+    end;
+    Param := Default(TMockParam);
+    Param.Kind := mpPositionalOrKeyword;
+    if OnlyKeywords then
+      Param.Kind := mpKeywordOnly;
+    if AnsiStartsStr('**', Item) then
+    begin
+      Param.Kind := mpVarKeyword;
+      Delete(Item, 1, 2);
+    end
+    else if AnsiStartsStr('*', Item) then
+    begin
+      Param.Kind := mpVarPositional;
+      OnlyKeywords := True;
+      Delete(Item, 1, 1);
+    end;
+    { 'name: type = default' }
+    Param.HasDefault := NextSign(Item, 1, ['=']) <= Length(Item);
+    Param.Name := Trim(Copy(Item, 1, NextSign(Item, 1, [':', '=']) - 1));
+    if not IsValidIdent(Param.Name) then
+      raise EPyValueError.Create(PPrint.PpReprStr(Text) +
+        ' has invalid signature');
+    N := Length(Result);
+    SetLength(Result, N + 1);
+    Result[N] := Param;
+  end;
+end;
+
+{ Signature._bind, and BoundArguments.args and kwargs }
+function MockBind(const Sig: TMockSignature;
+  const ACall: TMockCall): TMockCall;
+var
+  { the value of each parameter, if it has one }
+  Values: TPyValueArray;
+  HasValue, KwUsed: array of Boolean;
+  Rest, P, A, I, KwParam: Integer;
+  WrongKind: string;
+  AsKeyword: Boolean;
+
+  procedure Wrong(const Msg, Name: string);
+  begin
+    raise EPyTypeError.Create(Msg + PPrint.PpReprStr(Name));
+  end;
+
+  { the number of the keyword argument, -1 without it }
+  function Keyword(const Name: string): Integer;
+  begin
+    Result := High(ACall.KwNames);
+    while (Result >= 0) and (ACall.KwNames[Result] <> Name) do
+      Dec(Result);
+  end;
+
+  procedure PutKeyword(const Name: string; const V: TPickleValue);
+  var
+    N: Integer;
+  begin
+    N := Length(Result.KwNames);
+    SetLength(Result.KwNames, N + 1);
+    SetLength(Result.KwValues, N + 1);
+    Result.KwNames[N] := Name;
+    Result.KwValues[N] := V;
+  end;
+
+  procedure PutArg(const V: TPickleValue);
+  begin
+    SetLength(Result.Args, Length(Result.Args) + 1);
+    Result.Args[High(Result.Args)] := V;
+  end;
+
+begin
+  Values := nil;
+  HasValue := nil;
+  KwUsed := nil;
+  SetLength(Values, Length(Sig));
+  SetLength(HasValue, Length(Sig));
+  SetLength(KwUsed, Length(ACall.KwNames));
+  WrongKind := '';
+  { the positional arguments that *args takes start here }
+  Rest := Length(ACall.Args);
+  P := 0;
+  A := 0;
+  while True do
+  begin
+    if A > High(ACall.Args) then
+    begin
+      { no more positional arguments }
+      if P > High(Sig) then
+        Break;
+      if Sig[P].Kind = mpVarPositional then
+      begin
+        Inc(P);
+        Break;
+      end;
+      if Keyword(Sig[P].Name) >= 0 then
+      begin
+        if Sig[P].Kind <> mpPositionalOnly then
+          Break;
+        if not Sig[P].HasDefault then
+          Wrong('missing a required positional-only argument: ',
+            Sig[P].Name);
+        { an error only if there is no **kwargs }
+        if WrongKind <> '' then
+          WrongKind := WrongKind + ', ';
+        WrongKind := WrongKind + Sig[P].Name;
+        Inc(P);
+        Continue;
+      end;
+      if (Sig[P].Kind = mpVarKeyword) or Sig[P].HasDefault then
+        Break;
+      if Sig[P].Kind = mpKeywordOnly then
+        Wrong('missing a required keyword-only argument: ', Sig[P].Name);
+      Wrong('missing a required argument: ', Sig[P].Name);
+    end;
+    if (P > High(Sig)) or (Sig[P].Kind in [mpVarKeyword, mpKeywordOnly]) then
+      raise EPyTypeError.Create('too many positional arguments');
+    if Sig[P].Kind = mpVarPositional then
+    begin
+      HasValue[P] := True;
+      Rest := A;
+      Inc(P);
+      Break;
+    end;
+    if (Sig[P].Kind <> mpPositionalOnly) and
+      (Keyword(Sig[P].Name) >= 0) then
+      Wrong('multiple values for argument ', Sig[P].Name);
+    Values[P] := ACall.Args[A];
+    HasValue[P] := True;
+    Inc(P);
+    Inc(A);
+  end;
+  { the other parameters take the keyword arguments }
+  KwParam := -1;
+  while P <= High(Sig) do
+  begin
+    if Sig[P].Kind = mpVarKeyword then
+      KwParam := P
+    else if Sig[P].Kind <> mpVarPositional then
+    begin
+      I := Keyword(Sig[P].Name);
+      if I >= 0 then
+      begin
+        Values[P] := ACall.KwValues[I];
+        HasValue[P] := True;
+        KwUsed[I] := True;
+      end
+      else if not Sig[P].HasDefault then
+        Wrong('missing a required argument: ', Sig[P].Name);
+    end;
+    Inc(P);
+  end;
+  { nobody has asked for these }
+  if KwParam < 0 then
+    for I := 0 to High(KwUsed) do
+      if not KwUsed[I] then
+      begin
+        if WrongKind <> '' then
+          Wrong('got some positional-only arguments passed as keyword ' +
+            'arguments: ', WrongKind);
+        Wrong('got an unexpected keyword argument ', ACall.KwNames[I]);
+      end;
+  { from the first parameter without a value on, by name }
+  Result := Default(TMockCall);
+  Result.Name := ACall.Name;
+  AsKeyword := False;
+  for P := 0 to High(Sig) do
+    if Sig[P].Kind = mpVarKeyword then
+    begin
+      for I := 0 to High(KwUsed) do
+        if not KwUsed[I] then
+          PutKeyword(ACall.KwNames[I], ACall.KwValues[I]);
+    end
+    else
+    begin
+      AsKeyword := AsKeyword or (Sig[P].Kind = mpKeywordOnly) or
+        not HasValue[P];
+      if not HasValue[P] then
+        Continue;
+      if Sig[P].Kind = mpVarPositional then
+        for I := Rest to High(ACall.Args) do
+          PutArg(ACall.Args[I])
+      else if AsKeyword then
+        PutKeyword(Sig[P].Name, Values[P])
+      else
+        PutArg(Values[P]);
+    end;
+end;
+
+{ ---- The other kinds of mocks ---- }
+
+{ a mock without __call__ }
+procedure NotCallable(const Kind: string);
+begin
+  raise EPyTypeError.Create(#39 + Kind + #39' object is not callable');
+end;
+
+procedure TNonCallableMock.CheckCall(const ACall: TMockCall);
+begin
+  NotCallable(KindName);
+end;
+
+function TNonCallableMock.ChildClass(const AName: string): TMockClass;
+begin
+  { its attributes can be called }
+  Result := TMock;
+end;
+
+function TNonCallableMock.KindName: string;
+begin
+  Result := 'NonCallableMock';
+end;
+
+procedure TNonCallableMagicMock.CheckCall(const ACall: TMockCall);
+begin
+  NotCallable(KindName);
+end;
+
+function TNonCallableMagicMock.KindName: string;
+begin
+  Result := 'NonCallableMagicMock';
+end;
+
+function TPropertyMock.ChildClass(const AName: string): TMockClass;
+begin
+  Result := TMagicMock;
+end;
+
+function TPropertyMock.KindName: string;
+begin
+  Result := 'PropertyMock';
+end;
+
+function TMagicMock.ChildClass(const AName: string): TMockClass;
+begin
+  Result := TMagicMock;
+end;
+
+function TMagicMock.KindName: string;
+begin
+  Result := 'MagicMock';
+end;
+
+{ MagicProxy.create_mock with _set_return_value }
+function TMagicMock.MakeMagic(const AttrName: string): TMock;
+begin
+  if not InMagics(AttrName, cMagics) or
+    (FHasSpec and not SpecHas(AttrName)) then
+  begin
+    { the usual error for a name that the spec does not have }
+    if not FHasSpec then
+      raise EPyAttributeError.Create(AttrName);
+    Exit(nil);
+  end;
+  Result := NewChild(AttrName, AttrName);
+  case AttrName of
+    '__lt__', '__gt__', '__le__', '__ge__', '__eq__', '__ne__':
+      Result.ReturnValue := Pickle.PickleGlobal(cReprModule,
+        'NotImplemented');
+    '__int__', '__index__':
+      Result.ReturnValue := Pickle.PickleInt(1);
+    '__contains__', '__exit__', '__aexit__':
+      Result.ReturnValue := Pickle.PickleBool(False);
+    '__len__':
+      Result.ReturnValue := Pickle.PickleInt(0);
+    '__complex__':
+      Result.ReturnValue := Pickle.PickleGlobal(cReprModule, '1j');
+    '__float__':
+      Result.ReturnValue := Pickle.PickleFloat(1.0);
+    '__bool__':
+      Result.ReturnValue := Pickle.PickleBool(True);
+    '__iter__', '__aiter__':
+      Result.ReturnValue := PyArgs.PyList([]);
+    '__hash__':
+      Result.ReturnValue := Pickle.PickleInt(PtrUInt(Self) shr 4);
+    '__sizeof__':
+      Result.ReturnValue := Pickle.PickleInt(InstanceSize);
+    '__str__':
+      Result.ReturnValue := Pickle.PickleStr(Repr);
+    '__fspath__':
+      Result.ReturnValue := Pickle.PickleStr(KindName + '/' + FullName +
+        '/' + IntToStr(PtrUInt(Self)));
+  end;
 end;
 
 { ---- TPatch ---- }
