@@ -28,7 +28,7 @@ var
   TyMod: TPyObj = nil;
   TyGeneration: Integer = -1;
   { the objects that the functions below compare with }
-  GenericCls, ProtocolCls, TypeVarCls, ForwardRefCls, AnnotatedCls,
+  NoInitFunc, GenericCls, ProtocolCls, TypeVarCls, ForwardRefCls, AnnotatedCls,
     NewTypeCls, TypeAliasTypeCls, TupleCls: TPyObj;
   AnyForm, UnionForm, OptionalForm, ClassVarForm, FinalForm, LiteralForm,
     NoReturnForm, NeverForm, SelfForm, LiteralStringForm, TypeAliasForm,
@@ -1751,29 +1751,59 @@ begin
   NsSet(Result.Dict, '__forward_module__', Module);
 end;
 
-function EvalType(T, GlobalNs, LocalNs: TPyObj): TPyObj; forward;
+type
+  { type_params of _eval_type; ClassNs is the namespace of the class whose
+    annotations they are, nil for a function }
+  TEvalParams = record
+    Params: TPyObjArray;
+    ClassNs: TPyObj;
+  end;
+
+function EvalType(T, GlobalNs, LocalNs: TPyObj;
+  const TP: TEvalParams): TPyObj; forward;
 
 { ForwardRef._evaluate }
 { the type that the text stands for }
-function ForwardRefEvaluate(F, GlobalNs, LocalNs: TPyObj): TPyObj;
+function ForwardRefEvaluate(F, GlobalNs, LocalNs: TPyObj;
+  const TP: TEvalParams): TPyObj;
 var
-  Arg: string;
-  V: TPyObj;
+  Arg, Name: string;
+  V, P, Ns: TPyObj;
+  I: Integer;
+  IsClass: Boolean;
 begin
   Arg := PyGetAttr(F, '__forward_arg__').Value.StringValue;
   { a module given with the reference wins }
   V := PyGetAttr(F, '__forward_module__');
   if IsStrObj(V) and (PyModule(V.Value.StringValue) <> nil) then
     GlobalNs := PyModule(V.Value.StringValue);
+  IsClass := PyObjects.PyGetAttr(F, '__forward_is_class__').Value.BoolValue;
+  { type parameters hide the names of the module, and are hidden by those
+    of the class }
+  if Length(TP.Params) > 0 then
+  begin
+    Ns := PyObjects.NewObj(okDict);
+    if LocalNs <> nil then
+      for I := 0 to High(LocalNs.Dict.Names) do
+        PyObjects.NsSet(Ns.Dict, LocalNs.Dict.Names[I],
+          LocalNs.Dict.Objs[I]);
+    for P in TP.Params do
+    begin
+      Name := StrOf(PyObjects.PyGetAttr(P, '__name__'));
+      if not IsClass or (TP.ClassNs = nil) or
+        (PyObjects.NsIndex(TP.ClassNs.Dict, Name) < 0) then
+        PyObjects.NsSet(Ns.Dict, Name, P);
+    end;
+    LocalNs := Ns;
+  end;
   if Copy(Arg, 1, 1) = '*' then
     V := SeqItems(PyObjects.PyEvalIn('(' + Arg + ',)', GlobalNs, LocalNs))[0]
   else
     V := PyObjects.PyEvalIn(Arg, GlobalNs, LocalNs);
   V := TypeCheck(V, 'Forward references must evaluate to types.',
-    PyGetAttr(F, '__forward_is_argument__').Value.BoolValue,
-    PyGetAttr(F, '__forward_is_class__').Value.BoolValue);
+    PyObjects.PyGetAttr(F, '__forward_is_argument__').Value.BoolValue, IsClass);
   { the result can contain further references }
-  Result := EvalType(V, GlobalNs, LocalNs);
+  Result := EvalType(V, GlobalNs, LocalNs, TP);
   { remembered, as in Python }
   NsSet(F.Dict, '__forward_value__', Result);
   NsSet(F.Dict, '__forward_evaluated__', PyData(JsonBool(True)));
@@ -1781,13 +1811,14 @@ end;
 
 { replaces all references within a type }
 { _eval_type }
-function EvalType(T, GlobalNs, LocalNs: TPyObj): TPyObj;
+function EvalType(T, GlobalNs, LocalNs: TPyObj;
+  const TP: TEvalParams): TPyObj;
 var
   Ev: TPyObjArray;
   I: Integer;
 begin
   if IsForwardRef(T) then
-    Exit(ForwardRefEvaluate(T, GlobalNs, LocalNs));
+    Exit(ForwardRefEvaluate(T, GlobalNs, LocalNs, TP));
   if IsGenericAliasT(T) or IsGA(T) or IsUnionType(T) then
   begin
     { list['X'] keeps its text until now }
@@ -1806,7 +1837,7 @@ begin
     end;
     Ev := nil;
     for I := 0 to High(T.Items) do
-      AddObj(Ev, EvalType(T.Items[I], GlobalNs, LocalNs));
+      PyObjects.AddObj(Ev, EvalType(T.Items[I], GlobalNs, LocalNs, TP));
     { nothing has changed: keep the object }
     if SeqEq(Ev, T.Items) then
       Exit(T);
@@ -1878,9 +1909,11 @@ var
   Mro: TPyObjArray;
   I, J: Integer;
   Base, Ann, BaseGlobals, Locals, Value, M: TPyObj;
+  TP: TEvalParams;
 begin
   TyEnsure;
   Hints := Default(TPyNamespace);
+  TP := Default(TEvalParams);
   { marked by no_type_check; a class can inherit the mark }
   if ((Obj.Kind = okClass) and
     PyObjects.MroLookup(Obj, '__no_type_check__', Ann)) or
@@ -1906,6 +1939,8 @@ begin
         Locals := MergedNs(Default(TPyNamespace), Base.Dict)
       else
         Locals := MergedNs(BaseGlobals.Dict, Base.Dict);
+      TP.Params := PyObjects.PyGetAttr(Base, '__type_params__').Items;
+      TP.ClassNs := Base;
       for J := 0 to High(Ann.Dict.Names) do
       begin
         Value := Ann.Dict.Objs[J];
@@ -1914,7 +1949,8 @@ begin
           Value := NoneTypeCls;
         if IsStrObj(Value) then
           Value := ForwardRefNew(Value.Value.StringValue, False, PyNone, True);
-        NsSet(Hints, Ann.Dict.Names[J], EvalType(Value, BaseGlobals, Locals));
+        PyObjects.NsSet(Hints, Ann.Dict.Names[J], EvalType(Value, BaseGlobals,
+          Locals, TP));
       end;
     end;
   end
@@ -1924,6 +1960,7 @@ begin
     if Obj.Kind = okMethod then
       Obj := Obj.Func;
     M := PyModule(Obj.ModuleName);
+    TP.Params := Obj.Params;
     Ann := Obj.Annotations;
     if Ann <> nil then
       for J := 0 to High(Ann.Dict.Names) do
@@ -1934,7 +1971,7 @@ begin
         if IsStrObj(Value) then
           Value := ForwardRefNew(Value.Value.StringValue, True, PyNone,
             False);
-        NsSet(Hints, Ann.Dict.Names[J], EvalType(Value, M, nil));
+        PyObjects.NsSet(Hints, Ann.Dict.Names[J], EvalType(Value, M, nil, TP));
       end;
   end
   { the variables of a module }
@@ -1949,7 +1986,8 @@ begin
         if IsStrObj(Value) then
           Value := ForwardRefNew(Value.Value.StringValue, False, PyNone,
             False);
-        NsSet(Hints, Ann.Dict.Names[J], EvalType(Value, Obj, nil));
+        PyObjects.NsSet(Hints, Ann.Dict.Names[J],
+          EvalType(Value, Obj, nil, TP));
       end;
   end
   else if Obj.Kind in [okBuiltin, okWrapperDescriptor, okMethodWrapper,
@@ -2114,7 +2152,10 @@ const
 { An alias keeps its type parameters in Items, its __parameters__ in
   Params and its value in Func. For one of the statement type X = ...,
   Func is nil until the value is asked for: Node is the expression,
-  CodeObj the module and SelfObj the class or the locals around it. }
+  CodeObj the module, SelfObj the class or the locals around it and
+  Keywords the type parameters of the generic definitions around it. The
+  type parameters of a def or class statement have an owner of the same
+  shape. }
 
 { the evaluation of an expression of the statement, in the scope of the
   type parameters }
@@ -2125,6 +2166,9 @@ var
   I: Integer;
 begin
   Scope := PyObjects.NewObj(okDict);
+  for I := 0 to High(Owner.Keywords.Names) do
+    PyObjects.NsSet(Scope.Dict, Owner.Keywords.Names[I],
+      Owner.Keywords.Objs[I]);
   for P in TypeParams do
     PyObjects.NsSet(Scope.Dict, StrOf(PyObjects.PyGetAttr(P, '__name__')),
       P);
@@ -2325,7 +2369,7 @@ end;
 
 { the statement type X[T] = ... }
 function TypingTypeAlias(const Node: TJsonValue;
-  Globals, Local: TPyObj): TPyObj;
+  Globals, Local: TPyObj; const Outer: TPyNamespace): TPyObj;
 var
   Params: TJsonValue;
   Vars: TPyObjArray;
@@ -2344,6 +2388,41 @@ begin
   Result.Node := Ast.AstGetField(Node, 'value');
   Result.CodeObj := Globals;
   Result.SelfObj := Local;
+  Result.Keywords := Outer;
+end;
+
+{ the type parameters of def f[T] and class C[T] }
+function TypingTypeParams(const Params: TJsonValue;
+  Globals, Local: TPyObj; const Outer: TPyNamespace): TPyObjArray;
+var
+  Owner: TPyObj;
+  I: Integer;
+begin
+  TyEnsure;
+  Result := nil;
+  { only the bounds ask for it }
+  Owner := PyObjects.NewObj(okDict);
+  Owner.CodeObj := Globals;
+  Owner.SelfObj := Local;
+  Owner.Keywords := Outer;
+  for I := 0 to High(Params.Items) do
+    PyObjects.AddObj(Result, TypeParamNew(Params.Items[I], Owner));
+  Owner.Items := Result;
+end;
+
+{ the base Generic[T] of class C[T] (_Py_subscript_generic) }
+function TypingGenericBase(const Params: TPyObjArray): TPyObj;
+var
+  Unpacked: TPyObjArray;
+  P: TPyObj;
+begin
+  Unpacked := nil;
+  for P in Params do
+    if IsTypeVarTuple(P) then
+      PyObjects.AddObj(Unpacked, SpecialFormGetItem(UnpackForm, P))
+    else
+      PyObjects.AddObj(Unpacked, P);
+  Result := GenericAliasNew(GenericCls, Unpacked, '');
 end;
 
 { an attribute of a C class whose getter is Func }
@@ -2641,6 +2720,18 @@ end;
 { ---- the module ---- }
 
 { puts a Pascal function in the place of a def of the source }
+{ the annotations and type parameters of the function Name of typing, from
+  the head of its def }
+procedure Annotate(M: TPyObj; const Name, Head: string);
+var
+  F, G: TPyObj;
+begin
+  PyObjects.NsFind(M.Dict, Name, F);
+  G := PyObjects.PyExecDef('def ' + Name + Head + ': pass', M, nil, '');
+  F.Annotations := G.Annotations;
+  F.Params := G.Params;
+end;
+
 procedure TySetNative(Owner: TPyObj; const Name: string;
   Func: TPyNativeFunc);
 var
@@ -2693,6 +2784,21 @@ begin
   CM := NewObj(okClassMethod);
   CM.Func := MethodNative(Cls, Def, Func);
   NsSet(Cls.Dict, Name, CM);
+end;
+
+{ the same for a class that is C code: its class methods are descriptors
+  without a signature }
+procedure SetBuiltinClassMethod(Cls: TPyObj; const Name, Def: string;
+  Func: TPyNativeFunc);
+var
+  D: TPyObj;
+begin
+  D := PyObjects.NewObj(okClassMethodDescriptor);
+  D.Name := Name;
+  D.QualName := Cls.Name + '.' + Name;
+  D.Cls := Cls;
+  D.Native := MethodNative(Cls, Def, Func).Native;
+  PyObjects.NsSet(Cls.Dict, Name, D);
 end;
 
 procedure SetStaticMethod(Cls: TPyObj; const Name, Def: string;
@@ -2798,10 +2904,10 @@ begin
     2);
   { the classes }
   GenericCls := NewTypingClass('Generic', nil);
-  SetClassMethod(GenericCls, '__class_getitem__',
+  SetBuiltinClassMethod(GenericCls, '__class_getitem__',
     'def __class_getitem__(cls, params):' + #10 + '    pass' + #10,
     @GenericClassGetItem_);
-  SetClassMethod(GenericCls, '__init_subclass__',
+  SetBuiltinClassMethod(GenericCls, '__init_subclass__',
     'def __init_subclass__(cls, *args, **kwargs):' + #10 + '    pass' + #10,
     @GenericInitSubclass_);
   { class _ProtocolMeta(ABCMeta) and class Protocol(Generic,
@@ -2815,6 +2921,9 @@ begin
   NsSet(ProtocolMetaCls.Dict, '__subclasscheck__', MethodNative(
     ProtocolMetaCls, 'def __subclasscheck__(cls, other):' + #10 +
     '    pass' + #10, @ProtocolMetaSubclassCheck_));
+  NoInitFunc := PyObjects.PyMakeNative('def _no_init_or_replace_init(' +
+    'self, *args, **kwargs): pass', M, '', @NoInitOrReplaceInit_);
+  PyObjects.NsSet(M.Dict, NoInitFunc.Name, NoInitFunc);
   ProtocolCls := PyNewClass('Protocol', TPyObjArray.Create(GenericCls),
     Default(TPyNamespace), 'typing', ProtocolMetaCls);
   NsSet(M.Dict, 'Protocol', ProtocolCls);
@@ -2956,6 +3065,19 @@ begin
   TySetNative(M, 'is_typeddict', @IsTypedDict_);
   TySetNative(M, 'NamedTuple', @NamedTuple_);
   TySetNative(M, 'TypedDict', @TypedDict_);
+  { the types in the heads of the defs, now that the forms are there }
+  PyObjects.PyExecIn(
+    'class _IdentityCallable(Protocol):'#10 +
+    '    def __call__[T](self, arg: T, /) -> T: ...'#10 +
+    'type _Func = Callable[..., Any]'#10, M);
+  Annotate(M, 'assert_never', '(arg: Never, /) -> Never');
+  Annotate(M, 'reveal_type', '[T](obj: T, /) -> T');
+  Annotate(M, 'override', '[F: _Func](method: F, /) -> F');
+  Annotate(M, 'dataclass_transform', '(*, eq_default: bool = True, ' +
+    'order_default: bool = False, kw_only_default: bool = False, ' +
+    'frozen_default: bool = False, field_specifiers: ' +
+    'tuple[type[Any] | Callable[..., Any], ...] = (), **kwargs: Any) -> ' +
+    '_IdentityCallable');
 end;
 
 { the Pascal API of the model half }

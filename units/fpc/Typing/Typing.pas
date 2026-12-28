@@ -14,8 +14,10 @@ unit Typing;
   is_typeddict), NamedTuple (NamedTupleMeta and the namedtuple it makes),
   overload, get_overloads, clear_overloads, TypeVarTuple with Unpack and
   *Ts, override, no_type_check, assert_never, reveal_type, ForwardRef,
-  NewType, get_origin, get_args, get_type_hints, cast, assert_type and final
-  (typing_classes.inc has ParamSpec, TypedDict, NamedTuple, the protocol
+  NewType, the statement type X[T] = ..., type parameters of functions
+  and classes (def f[T: int, *Ts, **P], class C[T]: __type_params__, the
+  base Generic[T] and the scopes of PEP 695), get_origin, get_args,
+  get_type_hints, cast, assert_type and final (typing_classes.inc has ParamSpec, TypedDict, NamedTuple, the protocol
   checks and overload). typing_source.inc is the docstring and
   those defs of typing.py, collections_abc_source.inc the classes of
   Lib/_collections_abc.py the aliases need (both written by
@@ -31,8 +33,7 @@ unit Typing;
   - the metaclasses _TypedDictMeta and NamedTupleMeta make the classes
     of class statements through the model's hook for a metaclass's
     native __new__; _ProtocolMeta.__new__'s check and __init__ (the
-    __protocol_attrs__) run in Protocol.__init_subclass__, and a
-    protocol's __init__ is not replaced (the model runs no __init__);
+    __protocol_attrs__) run in Protocol.__init_subclass__;
   - _allow_reckless_class_checks is true while an ABCMeta subclass check
     runs (Abc's AbcInCheck), where CPython looks at the caller's module;
     getattr_static looks into the instance's dict, then along the MRO;
@@ -42,12 +43,9 @@ unit Typing;
     gives no DeprecationWarning;
   - P.args and P.kwargs are made once with P (CPython makes them at each
     access; they compare equal either way);
-  - override, assert_never and reveal_type have no annotations and no
-    type parameters in their signatures, dataclass_transform has no
-    annotations;
-  - the statement type X[T] = ... is run (the value and the bounds are
-    evaluated when they are asked for), but the model has no type
-    parameters of functions and classes.
+  - of two objects with the same name, a type parameter of a function in
+    a class hides the class's own name; CPython can take the latter when
+    the function's body uses the parameter too.
 
   The TTypeExpr data model below (from the 2026-12-13 port):
 
@@ -943,6 +941,8 @@ initialization
   PyTypingIter := @TypingIter;
   PyMroEntries := @TypingMroEntries;
   PyTypingTypeAlias := @TypingTypeAlias;
+  PyTypingTypeParams := @TypingTypeParams;
+  PyTypingGenericBase := @TypingGenericBase;
   GAny := nil;
   GNever := nil;
   GNone := nil;

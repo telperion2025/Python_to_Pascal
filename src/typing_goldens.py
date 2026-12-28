@@ -869,6 +869,20 @@ def build():
     step('issub', 'int', 'A')
     step('hints', 'K')
     step('hints', 'uses')
+    title('type parameters of functions and classes')
+    step('module', 'generics', GENERICS)
+    for e in GENERIC_EVALS.splitlines():
+        step('eval', e)
+    for e in ['Box', 'Box.put', 'Box.conv', 'Pair', 'Own', 'Own.m', 'first',
+              'many', 'text', 'Sub', 'Outer.In', 'Outer.In.m', 'Rec', 'Data',
+              'Nt', 'Td', 'wrapped']:
+        step('hints', e)
+        step('attr', e, '__type_params__')
+    for i, src in enumerate(BAD_GENERICS):
+        step('module', 'bad_gen%d' % i,
+             'from typing import Generic, Protocol, TypeVar\n\n'
+             'S = TypeVar("S")\n\n\n' + src)
+    title('wrong uses of TypeVarTuple')
     step('module', 'bad_ts1',
          'from typing import Generic, List, TypeVar, TypeVarTuple, Unpack'
          '\n\nT = TypeVar("T")\n'
@@ -880,6 +894,235 @@ def build():
          'class B(Unpack[Ts]):\n    pass\n')
     return '\n'.join(out) + '\n'
 
+
+# type parameters of functions and classes (PEP 695)
+GENERICS = '''import functools
+import typing
+from typing import (Annotated, Callable, Generic, List, NamedTuple, Optional,
+                    Protocol, TypedDict, TypeVar, Union, get_overloads,
+                    overload, runtime_checkable)
+
+S = TypeVar('S')
+T = str
+Other = int
+
+
+def first[T](items: list[T], default: 'T' = None) -> T:
+    pass
+
+
+def many[T: Later, *Ts, **P, U: (int, str), V: list[T]](
+        f: Callable[P, T], *args: *Ts, u: U, v: 'V') -> tuple[*Ts, T]:
+    pass
+
+
+def text[Other](x: 'Other', y: 'list[T]', z: 'Later') -> 'Optional[Other]':
+    pass
+
+
+class Later:
+    pass
+
+
+class Box[T]:
+    item: T
+    other: 'T'
+    named: 'List[Other]'
+
+    def put(self, x: T, y: 'T') -> 'Box[T]':
+        pass
+
+    def conv[V](self, f: Callable[[T], V]) -> V:
+        pass
+
+    type Alias = dict[T, T]
+    type Alias2[W: T] = dict[T, W]
+
+
+class Pair[K, V: (int, str)](Box[K]):
+    k: K
+    v: 'V'
+
+
+class Own[T]:
+    T = int
+    a: 'T'
+    b: T
+
+    def m(self, x: T) -> 'T':
+        pass
+
+
+class Sub[A](Pair[A, int], List[A]):
+    pass
+
+
+class Outer[T]:
+    class In[U](Box[U]):
+        u: U
+        t: T
+
+        def m[W](self, t: T, u: U, w: W): pass
+
+
+class Rec[T: 'Rec']:
+    r: 'Rec[T]'
+
+
+class Var[*Ts]:
+    pass
+
+
+class Spec[**P]:
+    pass
+
+
+class Mix[T, *Ts, **P](Box[T]):
+    pass
+
+
+@runtime_checkable
+class Pro[T](Protocol):
+    def run(self) -> T: ...
+
+
+class Impl(Pro[int]):
+    def run(self): pass
+
+
+class Meth(Pro[int]):
+    def __init__(self, x: int): pass
+
+
+class Data[T]: pass
+
+
+class Nt[T](NamedTuple):
+    x: T
+    y: int = 3
+
+
+class Td[T](TypedDict):
+    x: T
+    y: 'T'
+
+
+@functools.wraps(first)
+def wrapped(x): pass
+
+
+class Plain:
+    pass
+'''
+
+GENERIC_EVALS = '''first.__type_params__
+first.__annotations__
+many.__type_params__
+many.__annotations__
+many.__type_params__[0].__bound__
+many.__type_params__[0].__constraints__
+many.__type_params__[3].__constraints__
+many.__type_params__[4].__bound__
+many.__type_params__[0].__infer_variance__
+many.__type_params__[0].__module__
+text.__annotations__
+Box.__type_params__
+Box.__parameters__
+Box.__orig_bases__
+Box.__bases__
+Box.__mro__
+Box.__annotations__
+Box[int]
+Box[int].__origin__
+Box[int, str]
+Box[()]
+Box[S]
+Box[S][int]
+Box.Alias
+Box.Alias.__value__
+Box.Alias2[int]
+Box.Alias2.__type_params__
+Box.Alias2.__type_params__[0].__bound__
+Box.conv.__type_params__
+Box.conv.__annotations__
+Box.put.__type_params__
+Pair.__type_params__
+Pair.__parameters__
+Pair.__orig_bases__
+Pair.__mro__
+Pair[int, str]
+Pair[int]
+Own.__annotations__
+Own.T
+Own.m.__annotations__
+Sub.__parameters__
+Sub.__orig_bases__
+Sub.__mro__
+Sub[int]
+Outer.In.__annotations__
+Outer.In.__parameters__
+Outer.In.__orig_bases__
+Outer.In.m.__annotations__
+Rec.__type_params__[0].__bound__
+Rec[int]
+Var.__parameters__
+Var.__type_params__
+Var.__orig_bases__
+Var[int, str]
+Var[()]
+Spec.__orig_bases__
+Spec[int, str]
+Spec[[int]]
+Mix.__orig_bases__
+Mix[int, str, bool, [int]]
+Pro.__type_params__
+Pro.__parameters__
+Pro.__orig_bases__
+Pro[int]
+Pro._is_protocol
+Pro.__init__
+Pro()
+Impl()
+Impl(1)
+Impl.__init__
+Meth.__init__
+Pro.__protocol_attrs__
+Nt.__parameters__
+Nt.__orig_bases__
+Nt.__bases__
+Nt[int]
+Td.__parameters__
+Td.__orig_bases__
+Td[int]
+Plain.__type_params__
+int.__type_params__
+Plain.__annotations__
+Impl.__type_params__
+wrapped.__type_params__
+wrapped.__annotations__
+first.__annotations__['items'][int]
+list[first.__type_params__[0]]
+Optional[first.__type_params__[0]]
+Union[first.__type_params__[0], int]
+first.__type_params__[0] | None
+typing.override.__annotations__
+typing.override.__type_params__
+typing.override.__type_params__[0].__bound__
+typing.reveal_type.__annotations__
+typing.reveal_type.__type_params__
+typing.assert_never.__annotations__
+typing.dataclass_transform.__annotations__
+typing.dataclass_transform.__kwdefaults__'''
+
+BAD_GENERICS = ['class C[T](Generic[T]):\n    pass\n',
+                'class C[T](Generic[S]):\n    pass\n',
+                'class C[T](Protocol[T]):\n    pass\n',
+                'class C[T](Generic):\n    pass\n',
+                'class C[T](Protocol):\n    pass\n',
+                'class B(Generic[S]):\n    pass\n\n\n'
+                'class C[T](B[S]):\n    pass\n',
+                'class B[T]:\n    pass\n\n\nclass O[T]:\n'
+                '    class C[U](B[T]):\n        pass\n']
 
 # the statement type X = ..., TypeAliasType and two decorators
 ALIASES = '''from typing import (Annotated, Callable, ClassVar, Generic, List,
@@ -1055,8 +1298,8 @@ TYPING_DEFS = ('cast', 'assert_type', 'get_type_hints', 'get_origin',
                'no_type_check', 'no_type_check_decorator', 'assert_never',
                'reveal_type', 'dataclass_transform')
 
-# the model has no type parameters of functions, and the defs run before
-# the forms are made: these two parts of the heads are left out
+# the defs run before the forms are made: the annotations and type
+# parameters of these heads are added afterwards (Annotate)
 HEADS = {
     'def assert_never(arg: Never, /) -> Never:':
         'def assert_never(arg, /):',

@@ -15,20 +15,33 @@ unit Inspect;
   _signature_get_partial, _signature_bound_method, _signature_is_builtin,
   _signature_is_functionlike, _signature_strip_non_python_syntax,
   _signature_fromstr, _signature_from_builtin, _signature_from_function,
-  _signature_from_callable, Parameter, BoundArguments and Signature.
+  _signature_from_callable, Parameter, BoundArguments and Signature;
+  getmembers, getmembers_static, classify_class_attrs, getattr_static,
+  getclosurevars (the CodeNames unit finds the names that the bytecode
+  would load), getargs, formatargvalues and BufferFlags.
 
   The objects are those of the PyObjects unit (an adaptation; Pascal
   has no Python objects), whose header says what the model holds and
   what PyLoadModule runs; InspectLoadModule, InspectModule and
   InspectReset are its earlier names. An instance attribute that is a
-  property raises AttributeError, as properties are not called.
+  property raises AttributeError, as properties are not called, unless
+  the getter is written in Pascal; getmembers leaves such an attribute
+  out.
+
+  What the members show is what the model holds: a module has no
+  __builtins__, __cached__, __loader__ and __spec__, the docstrings of
+  built-in classes are None, and an object of a class with a __dir__ in
+  Python source raises EInspectError. type.__basicsize__ and the other
+  numbers of a class, and __closure__ of a function, have no value. A
+  property of a metaclass in Python source does not hide the class's own
+  attribute of that name, since it cannot be called. The sets of getclosurevars are
+  sorted; a module that uses the name super outside of functions makes
+  CPython compile super().x differently, which is not looked at.
 
   Not translated: frames, tracebacks, coroutine and generator objects
   (currentframe, stack, getframeinfo, getouterframes, getinnerframes,
-  trace, getgeneratorstate, getcoroutinestate, getasyncgenstate and
-  their locals), getmembers, getmembers_static, classify_class_attrs,
-  getattr_static, getclosurevars, formatargvalues, getargvalues and
-  the command line. }
+  trace, getargvalues, getgeneratorstate, getcoroutinestate,
+  getasyncgenstate and their locals) and the command line. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -76,7 +89,57 @@ type
     Annotations: TPyObj;        { okDict }
   end;
 
+  { inspect.Arguments }
+  TArguments = record
+    Args: TStringArray;
+    VarArgs, VarKw: string;     { '' for None }
+  end;
+
+  { inspect.Attribute }
+  TClassAttribute = record
+    Name: string;
+    Kind: string;               { 'class method', 'static method',
+                                  'property', 'method' or 'data' }
+    DefiningClass: TPyObj;
+    Obj: TPyObj;
+  end;
+
+  TClassAttributeArray = array of TClassAttribute;
+
+  { inspect.ClosureVars }
+  TClosureVars = record
+    Nonlocals, Globals, Builtins: TPyNamespace;
+    Unbound: TStringArray;
+  end;
+
+  TPredicate = function(O: TPyObj): Boolean;
+  { the formatting functions of formatargvalues }
+  TFormatName = function(const Name: string): string;
+  TFormatValue = function(Value: TPyObj): string;
+
   TStopFunc = function(F: TPyObj): Boolean;
+
+const
+  { inspect.BufferFlags }
+  BUFFER_SIMPLE = $0;
+  BUFFER_WRITABLE = $1;
+  BUFFER_FORMAT = $4;
+  BUFFER_ND = $8;
+  BUFFER_STRIDES = $10 or BUFFER_ND;
+  BUFFER_C_CONTIGUOUS = $20 or BUFFER_STRIDES;
+  BUFFER_F_CONTIGUOUS = $40 or BUFFER_STRIDES;
+  BUFFER_ANY_CONTIGUOUS = $80 or BUFFER_STRIDES;
+  BUFFER_INDIRECT = $100 or BUFFER_STRIDES;
+  BUFFER_CONTIG = BUFFER_ND or BUFFER_WRITABLE;
+  BUFFER_CONTIG_RO = BUFFER_ND;
+  BUFFER_STRIDED = BUFFER_STRIDES or BUFFER_WRITABLE;
+  BUFFER_STRIDED_RO = BUFFER_STRIDES;
+  BUFFER_RECORDS = BUFFER_STRIDES or BUFFER_WRITABLE or BUFFER_FORMAT;
+  BUFFER_RECORDS_RO = BUFFER_STRIDES or BUFFER_FORMAT;
+  BUFFER_FULL = BUFFER_INDIRECT or BUFFER_WRITABLE or BUFFER_FORMAT;
+  BUFFER_FULL_RO = BUFFER_INDIRECT or BUFFER_FORMAT;
+  BUFFER_READ = $100;
+  BUFFER_WRITE = $200;
 
 { the names of the object model before it moved to the PyObjects unit:
   PyModule, PyBuiltins, PyLoadModule and PyObjectsReset }
@@ -103,6 +166,12 @@ function IsBuiltin(O: TPyObj): Boolean;
 function IsMethodWrapper(O: TPyObj): Boolean;
 function IsRoutine(O: TPyObj): Boolean;
 function IsAbstract(O: TPyObj): Boolean;
+{ getmembers and getmembers_static: the attributes that Predicate accepts
+  (nil: all of them), sorted by name; a name can come twice }
+function GetMembers(O: TPyObj; Predicate: TPredicate = nil): TPyNamespace;
+function GetMembersStatic(O: TPyObj;
+  Predicate: TPredicate = nil): TPyNamespace;
+function ClassifyClassAttrs(Cls: TPyObj): TClassAttributeArray;
 function GetMro(Cls: TPyObj): TPyObjArray;
 function Unwrap(Func: TPyObj; Stop: TStopFunc = nil): TPyObj;
 function IndentSize(const Line: string): Integer;
@@ -134,6 +203,18 @@ function FormatAnnotationRelativeTo(Obj, Annotation: TPyObj): string;
 { getcallargs: an okDict of the values }
 function GetCallArgs(Func: TPyObj; const Positional: TPyObjArray;
   const Named: TPyNamespace): TPyObj;
+function GetArgs(Co: TPyObj): TArguments;
+{ formatargvalues: nil stands for the default of a formatting function }
+function FormatArgValues(const Args: TStringArray;
+  const VarArgs, VarKw: string; const Locals: TPyNamespace;
+  FormatArg: TFormatName = nil; FormatVarArgs: TFormatName = nil;
+  FormatVarKw: TFormatName = nil;
+  FormatValue: TFormatValue = nil): string;
+function GetClosureVars(Func: TPyObj): TClosureVars;
+{ getattr_static: raises EPyAttributeError, or gives Default when it is
+  not nil }
+function GetAttrStatic(Obj: TPyObj; const Attr: string;
+  Default: TPyObj = nil): TPyObj;
 { get_annotations: an okDict }
 function GetAnnotations(Obj: TPyObj; EvalStr: Boolean = False): TPyObj;
 
@@ -181,7 +262,7 @@ function BoundRepr(const BA: TBoundArguments): string;
 implementation
 
 uses
-  Re;
+  Re, CodeNames;
 
 function InspectModule(const Name: string): TPyObj;
 begin
@@ -326,6 +407,253 @@ begin
     Exit(False);
   { a class is abstract while methods wait to be written }
   Result := O.HasAbstractMethods and (Length(O.AbstractMethods) > 0);
+end;
+
+type
+  TAttrGetter = function(O: TPyObj; const Name: string): TPyObj;
+
+{ isinstance(V, types.DynamicClassAttribute) }
+function IsDynamicClassAttribute(V: TPyObj): Boolean;
+var
+  C: TPyObj;
+begin
+  if V.Kind = okInstance then
+    for C in PyObjects.ComputeMro(V.Cls) do
+      if (C.Name = 'DynamicClassAttribute') and (C.ModuleName = 'types') then
+        Exit(True);
+  Result := False;
+end;
+
+{ _getmembers }
+function GetMembersWith(O: TPyObj; Predicate: TPredicate;
+  Getter: TAttrGetter): TPyNamespace;
+var
+  Names, Processed: TStringArray;
+  Mro: TPyObjArray;
+  Base, Value: TPyObj;
+  NS: TPyNamespace;
+  Key: string;
+  I, J: Integer;
+  Found: Boolean;
+begin
+  Result.Names := nil;
+  Result.Objs := nil;
+  Processed := nil;
+  Names := PyObjects.PyDir(O);
+  Mro := nil;
+  if IsClass(O) then
+  begin
+    Mro := GetMro(O);
+    { add any DynamicClassAttributes to the list of names if object is a
+      class; this may result in duplicate entries if, for example, a
+      virtual attribute with the same name as a DynamicClassAttribute
+      exists }
+    for Base in O.Bases do
+      for I := 0 to High(Base.Dict.Names) do
+        if IsDynamicClassAttribute(Base.Dict.Objs[I]) then
+          PyObjects.AddStr(Names, Base.Dict.Names[I]);
+  end;
+  for Key in Names do
+  begin
+    { First try to get the value via getattr. Some descriptors don't like
+      calling their __get__, so fall back to looking in the __dict__. }
+    try
+      Value := Getter(O, Key);
+      { handle the duplicate key }
+      Found := not PyObjects.InStrs(Processed, Key);
+    except
+      on EPyAttributeError do
+        Found := False;
+    end;
+    if not Found then
+      for Base in Mro do
+      begin
+        NS := PyObjects.PyClassDict(Base);
+        if PyObjects.NsFind(NS, Key, Value) then
+        begin
+          Found := True;
+          Break;
+        end;
+      end;
+    { could be a (currently) missing slot member, or a buggy __dir__;
+      discard and move on }
+    if not Found then
+      Continue;
+    if (Predicate = nil) or Predicate(Value) then
+    begin
+      PyObjects.AddStr(Result.Names, Key);
+      PyObjects.AddObj(Result.Objs, Value);
+    end;
+    PyObjects.AddStr(Processed, Key);
+  end;
+  { a stable sort by name: nearly all of them are in order }
+  for I := 1 to High(Result.Names) do
+  begin
+    Key := Result.Names[I];
+    Value := Result.Objs[I];
+    J := I - 1;
+    while (J >= 0) and (CompareStr(Result.Names[J], Key) > 0) do
+    begin
+      Result.Names[J + 1] := Result.Names[J];
+      Result.Objs[J + 1] := Result.Objs[J];
+      Dec(J);
+    end;
+    Result.Names[J + 1] := Key;
+    Result.Objs[J + 1] := Value;
+  end;
+end;
+
+function DynamicGetter(O: TPyObj; const Name: string): TPyObj;
+begin
+  Result := PyObjects.PyGetAttr(O, Name);
+end;
+
+function StaticGetter(O: TPyObj; const Name: string): TPyObj;
+begin
+  Result := GetAttrStatic(O, Name);
+end;
+
+function GetMembers(O: TPyObj; Predicate: TPredicate): TPyNamespace;
+begin
+  Result := GetMembersWith(O, Predicate, @DynamicGetter);
+end;
+
+function GetMembersStatic(O: TPyObj;
+  Predicate: TPredicate): TPyNamespace;
+begin
+  Result := GetMembersWith(O, Predicate, @StaticGetter);
+end;
+
+function ClassifyClassAttrs(Cls: TPyObj): TClassAttributeArray;
+var
+  Mro, MetaMro, ClassBases, AllBases: TPyObjArray;
+  Dicts: array of TPyNamespace;
+  Names, Processed: TStringArray;
+  C, Base, HomeCls, LastCls, GetObj, DictObj, O, V: TPyObj;
+  Name, Kind: string;
+  I, N: Integer;
+begin
+  Result := nil;
+  Mro := GetMro(Cls);
+  { for attributes stored in the metaclass }
+  MetaMro := nil;
+  for C in GetMro(PyObjects.PyTypeOf(Cls)) do
+    if (C <> PyTypeClass) and (C <> PyObjects.PyObjectClass) then
+      PyObjects.AddObj(MetaMro, C);
+  ClassBases := nil;
+  PyObjects.AddObj(ClassBases, Cls);
+  for C in Mro do
+    PyObjects.AddObj(ClassBases, C);
+  AllBases := Copy(ClassBases);
+  for C in MetaMro do
+    PyObjects.AddObj(AllBases, C);
+  Dicts := nil;
+  SetLength(Dicts, Length(AllBases));
+  for I := 0 to High(AllBases) do
+    Dicts[I] := PyObjects.PyClassDict(AllBases[I]);
+  Names := PyObjects.PyDir(Cls);
+  { add any DynamicClassAttributes to the list of names; this may result
+    in duplicate entries if, for example, a virtual attribute with the
+    same name as a DynamicClassAttribute exists. }
+  for Base in Mro do
+    for I := 0 to High(Base.Dict.Names) do
+    begin
+      V := Base.Dict.Objs[I];
+      if IsDynamicClassAttribute(V) and
+        not PyObjects.IsNone(PyObjects.PyGetAttrDef(V, 'fget',
+          PyObjects.PyNone)) then
+        PyObjects.AddStr(Names, Base.Dict.Names[I]);
+    end;
+  Processed := nil;
+  for Name in Names do
+  begin
+    { Get the object associated with the name, and where it was defined.
+      Normal objects will be looked up with both getattr and directly in
+      its class' dict (in case getattr fails [bug #1785], and also to look
+      for a docstring). For DynamicClassAttributes on the second pass we
+      only look in the class's dict.
+
+      Getting an obj from the __dict__ sometimes reveals more than using
+      getattr. Static and class methods are dramatic examples. }
+    HomeCls := nil;
+    GetObj := nil;
+    DictObj := nil;
+    if not PyObjects.InStrs(Processed, Name) and (Name <> '__dict__') then
+    begin
+      { __dict__ is special, don't want the proxy }
+      try
+        GetObj := PyObjects.PyGetAttr(Cls, Name);
+      except
+        on EPyError do
+          GetObj := nil;
+      end;
+      { asking for __annotations__ makes them }
+      if Name = '__annotations__' then
+        Dicts[0] := PyObjects.PyClassDict(Cls);
+      if GetObj <> nil then
+      begin
+        HomeCls := PyObjects.PyGetAttrDef(GetObj, '__objclass__', nil);
+        if (HomeCls = nil) or not PyObjects.InObjs(ClassBases, HomeCls) then
+        begin
+          { if the resulting object does not live somewhere in the mro,
+            drop it and search the mro manually }
+          HomeCls := nil;
+          LastCls := nil;
+          { first look in the classes }
+          for C in ClassBases do
+            if PyObjects.PyGetAttrDef(C, Name, nil) = GetObj then
+              LastCls := C;
+          { then check the metaclasses: a __getattr__ in Python source is
+            not run }
+          if LastCls <> nil then
+            HomeCls := LastCls;
+        end;
+      end;
+    end;
+    for I := 0 to High(AllBases) do
+      if PyObjects.NsFind(Dicts[I], Name, V) then
+      begin
+        DictObj := V;
+        if (HomeCls = nil) or not PyObjects.InObjs(MetaMro, HomeCls) then
+          HomeCls := AllBases[I];
+        Break;
+      end;
+    { unable to locate the attribute anywhere, most likely due to buggy
+      custom __dir__; discard and move on }
+    if HomeCls = nil then
+      Continue;
+    O := GetObj;
+    if O = nil then
+      O := DictObj;
+    { Classify the object or its descriptor. }
+    if (DictObj <> nil) and (DictObj.Kind in [okStaticMethod, okBuiltin]) then
+    begin
+      Kind := 'static method';
+      O := DictObj;
+    end
+    else if (DictObj <> nil) and
+      (DictObj.Kind in [okClassMethod, okClassMethodDescriptor]) then
+    begin
+      Kind := 'class method';
+      O := DictObj;
+    end
+    else if (DictObj <> nil) and (DictObj.Kind = okProperty) then
+    begin
+      Kind := 'property';
+      O := DictObj;
+    end
+    else if IsRoutine(O) then
+      Kind := 'method'
+    else
+      Kind := 'data';
+    N := Length(Result);
+    SetLength(Result, N + 1);
+    Result[N].Name := Name;
+    Result[N].Kind := Kind;
+    Result[N].DefiningClass := HomeCls;
+    Result[N].Obj := O;
+    PyObjects.AddStr(Processed, Name);
+  end;
 end;
 
 function GetMro(Cls: TPyObj): TPyObjArray;
@@ -1570,8 +1898,224 @@ begin
   Result := PyDictOf(Arg2Value);
 end;
 
+{ ---- argument lists ---- }
+
+function GetArgs(Co: TPyObj): TArguments;
+var
+  NArgs, NKwArgs, N: Integer;
+begin
+  if not IsCode(Co) then
+    raise TypeErr(Format('%s is not a code object', [PyObjects.PyRepr(Co)]));
+  NArgs := Co.ArgCount;
+  NKwArgs := Co.KwOnlyCount;
+  { the keyword-only ones follow the others }
+  Result.Args := Copy(Co.VarNames, 0, NArgs + NKwArgs);
+  Result.VarArgs := '';
+  Result.VarKw := '';
+  N := NArgs + NKwArgs;
+  if Co.Flags and CO_VARARGS <> 0 then
+  begin
+    Result.VarArgs := Co.VarNames[N];
+    Inc(N);
+  end;
+  if Co.Flags and CO_VARKEYWORDS <> 0 then
+    Result.VarKw := Co.VarNames[N];
+end;
+
+function FormatArgValues(const Args: TStringArray;
+  const VarArgs, VarKw: string; const Locals: TPyNamespace;
+  FormatArg, FormatVarArgs, FormatVarKw: TFormatName;
+  FormatValue: TFormatValue): string;
+var
+  Specs: TStringArray;
+  S: string;
+
+  { a name as F writes it, with Stars before it when F is nil, and its
+    value }
+  function Convert(const Name, Stars: string; F: TFormatName): string;
+  var
+    V: TPyObj;
+  begin
+    if F = nil then
+      Result := Stars + Name
+    else
+      Result := F(Name);
+    if not PyObjects.NsFind(Locals, Name, V) then
+      raise EPyKeyError.Create(StringX.PythonReprStr(Name));
+    if FormatValue = nil then
+      Result := Result + '=' + PyObjects.PyRepr(V)
+    else
+      Result := Result + FormatValue(V);
+  end;
+
+begin
+  Specs := nil;
+  for S in Args do
+    PyObjects.AddStr(Specs, Convert(S, '', FormatArg));
+  if VarArgs <> '' then
+    PyObjects.AddStr(Specs, Convert(VarArgs, '*', FormatVarArgs));
+  if VarKw <> '' then
+    PyObjects.AddStr(Specs, Convert(VarKw, '**', FormatVarKw));
+  Result := '(' + PyObjects.JoinStr(Specs, ', ') + ')';
+end;
+
+{ ---- getclosurevars ---- }
+
+function GetClosureVars(Func: TPyObj): TClosureVars;
+var
+  Enclosing: TStringArray;
+  Names: TCodeNames;
+  ClassName, Name: string;
+  GlobalNs: TPyNamespace;
+  V: TPyObj;
+begin
+  Result.Nonlocals := Default(TPyNamespace);
+  Result.Globals := Default(TPyNamespace);
+  Result.Builtins := Default(TPyNamespace);
+  Result.Unbound := nil;
+  if IsMethod(Func) then
+    Func := Func.Func;
+  if not IsFunction(Func) then
+    raise TypeErr(Format('%s is not a Python function',
+      [PyObjects.PyRepr(Func)]));
+  { the names of the functions around it, which its cells can hold: type
+    parameters, __class__ in a method, the locals of a decorator }
+  Enclosing := Copy(Func.Outer.Names);
+  ClassName := '';
+  if Func.Closure <> nil then
+    if IsClass(Func.Closure) then
+    begin
+      ClassName := Func.Closure.Name;
+      PyObjects.AddStr(Enclosing, '__class__');
+    end
+    else
+      for Name in Func.Closure.Dict.Names do
+        PyObjects.AddStr(Enclosing, Name);
+  Names := CodeNames.CodeNamesOf(Func.Node, Enclosing, ClassName,
+    Func.CodeObj.Flags and CO_FUTURE_ANNOTATIONS <> 0);
+  for Name in Names.FreeVars do
+  begin
+    { the function around it is nearer than the type parameters }
+    if (Name = '__class__') and (ClassName <> '') then
+      V := Func.Closure
+    else if (ClassName <> '') or (Func.Closure = nil) or
+      not PyObjects.NsFind(Func.Closure.Dict, Name, V) then
+      PyObjects.NsFind(Func.Outer, Name, V);
+    PyObjects.NsSet(Result.Nonlocals, Name, V);
+  end;
+  { Global and builtin references are resolved by looking them up in
+    __globals__ or __builtins__ }
+  GlobalNs := Default(TPyNamespace);
+  if Func.Globals <> nil then
+    GlobalNs := PyObjects.PyModuleDict(Func.Globals);
+  Result.Unbound := Copy(Names.Attributes);
+  for Name in Names.Globals do
+    if PyObjects.NsFind(GlobalNs, Name, V) then
+      PyObjects.NsSet(Result.Globals, Name, V)
+    else if PyObjects.NsFind(PyObjects.PyBuiltins.Dict, Name, V) then
+      PyObjects.NsSet(Result.Builtins, Name, V)
+    else if not PyObjects.InStrs(Result.Unbound, Name) then
+      PyObjects.AddStr(Result.Unbound, Name);
+  { a set in Python; here in order }
+  PyObjects.SortStrs(Result.Unbound);
+end;
+
+{ ---- getattr_static ---- }
+
+{ _check_instance: what the __dict__ of the object itself has }
+function CheckInstance(Obj: TPyObj; const Attr: string;
+  out V: TPyObj): Boolean;
+begin
+  V := nil;
+  case Obj.Kind of
+    okInstance:
+      Result := PyObjects.PyHasInstanceDict(Obj.Cls) and
+        PyObjects.NsFind(Obj.Dict, Attr, V);
+    okFunction, okPartial:
+      Result := PyObjects.NsFind(Obj.Dict, Attr, V);
+    okModule:
+      Result := PyObjects.NsFind(PyObjects.PyModuleDict(Obj), Attr, V);
+  else
+    Result := False;
+  end;
+end;
+
+{ _shadowed_dict: a __dict__ in the class that hides the real one }
+function ShadowedDict(Klass: TPyObj; out V: TPyObj): Boolean;
+var
+  C: TPyObj;
+begin
+  for C in PyObjects.ComputeMro(Klass) do
+    if PyObjects.NsFind(PyObjects.PyClassDict(C), '__dict__', V) and
+      not ((V.Kind = okGetSetDescriptor) and (V.Name = '__dict__') and
+      (V.Cls = C)) then
+      Exit(True);
+  V := nil;
+  Result := False;
+end;
+
+{ the namespace of a class along Mro }
+function CheckMro(const Mro: TPyObjArray; const Attr: string;
+  out V: TPyObj): Boolean;
+var
+  C, Shadow: TPyObj;
+begin
+  for C in Mro do
+    if not ShadowedDict(PyObjects.PyTypeOf(C), Shadow) and
+      PyObjects.NsFind(PyObjects.PyClassDict(C), Attr, V) then
+      Exit(True);
+  V := nil;
+  Result := False;
+end;
+
+{ _check_class }
+function CheckClass(Klass: TPyObj; const Attr: string;
+  out V: TPyObj): Boolean;
+begin
+  Result := CheckMro(PyObjects.ComputeMro(Klass), Attr, V);
+end;
+
+function GetAttrStatic(Obj: TPyObj; const Attr: string;
+  Default: TPyObj): TPyObj;
+var
+  ObjType, Klass, DictAttr, V, InstanceResult, KlassResult: TPyObj;
+  HasInstance, HasKlass: Boolean;
+begin
+  InstanceResult := nil;
+  HasInstance := False;
+  ObjType := PyObjects.PyTypeOf(Obj);
+  if not PyObjects.InObjs(PyObjects.ComputeMro(ObjType), PyTypeClass) then
+  begin
+    Klass := ObjType;
+    if not ShadowedDict(Klass, DictAttr) or
+      (DictAttr.Kind = okMemberDescriptor) then
+      HasInstance := CheckInstance(Obj, Attr, InstanceResult);
+  end
+  else
+    Klass := Obj;
+  HasKlass := CheckClass(Klass, Attr, KlassResult);
+  { a data descriptor of the class goes before the instance }
+  if HasInstance and HasKlass and
+    CheckClass(PyObjects.PyTypeOf(KlassResult), '__get__', V) and
+    (CheckClass(PyObjects.PyTypeOf(KlassResult), '__set__', V) or
+    CheckClass(PyObjects.PyTypeOf(KlassResult), '__delete__', V)) then
+    Exit(KlassResult);
+  if HasInstance then
+    Exit(InstanceResult);
+  if HasKlass then
+    Exit(KlassResult);
+  { for types we check the metaclass too }
+  if (Obj = Klass) and
+    CheckMro(PyObjects.ComputeMro(PyObjects.PyTypeOf(Klass)), Attr, V) then
+    Exit(V);
+  if Default <> nil then
+    Exit(Default);
+  raise EPyAttributeError.Create(Attr);
+end;
+
 function GetAnnotations(Obj: TPyObj; EvalStr: Boolean): TPyObj;
 var
+  TypeParams, P: TPyObj;
   Ann, Uw, ObjGlobals, ObjLocals: TPyObj;
   Res: TPyNamespace;
   I: Integer;
@@ -1631,6 +2175,22 @@ begin
     end;
     if Uw.Kind = okFunction then
       ObjGlobals := InspectModule(Uw.ModuleName);
+  end;
+  { "Inject" type parameters into the local namespace (unless they are
+    shadowed by assignments *in* the local namespace), as a way of
+    emulating annotation scopes when calling `eval()` }
+  TypeParams := PyObjects.PyGetAttrDef(Obj, '__type_params__', nil);
+  if (TypeParams <> nil) and (Length(TypeParams.Items) > 0) then
+  begin
+    V := PyObjects.NewObj(okDict);
+    for P in TypeParams.Items do
+      PyObjects.NsSet(V.Dict,
+        PyObjects.PyGetAttr(P, '__name__').Value.StringValue, P);
+    if ObjLocals <> nil then
+      for I := 0 to High(ObjLocals.Dict.Names) do
+        PyObjects.NsSet(V.Dict, ObjLocals.Dict.Names[I],
+          ObjLocals.Dict.Objs[I]);
+    ObjLocals := V;
   end;
   for I := 0 to High(Ann.Dict.Names) do
   begin

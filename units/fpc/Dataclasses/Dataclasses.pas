@@ -2500,7 +2500,7 @@ begin
       on EPyValueError do
         TextSig := '';
     end;
-    Cls.Doc := PyStr(Cls.Name + TextSig);
+    PyObjects.PySetClassDoc(Cls, PyObjects.PyStr(Cls.Name + TextSig));
   end;
   if MatchArgs then
   begin
