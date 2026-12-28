@@ -1095,14 +1095,10 @@ function TXmlRpcDispatcher.system_methodHelp(
   const Params: TXmlRpcValueArray): TXmlRpcValue;
 begin
   { a name that isn't a text is just not found, or can't be looked up }
-  case Params[0].Kind of
-    xrStr: Result := XrMkStr(SystemMethodHelp(Params[0].StrValue));
-    xrList, xrStruct, xrBinary, xrDateTime:
-      raise EPyTypeError.Create('unhashable type: ''' +
-        XrClassName(Params[0]) + '''');
-  else
-    Result := XrMkStr('');
-  end;
+  if Params[0].Kind = xrStr then
+    Exit(XmlRpc.XrMkStr(SystemMethodHelp(Params[0].StrValue)));
+  XmlRpc.XrCheckHashable(Params[0]);
+  Result := XmlRpc.XrMkStr('');
 end;
 
 { the elements of a value that is iterated over }
@@ -1114,13 +1110,13 @@ begin
   Result := nil;
   case V.Kind of
     { a list as it is, a struct by its keys, bytes as numbers, a text by }
-    xrList: Result := XrItems(V);
+    xrList, xrTuple: Result := XrItems(V);
     { its characters }
     xrStruct:
       begin
         SetLength(Result, Length(V.StructKeys));
         for I := 0 to High(Result) do
-          Result[I] := XrMkStr(V.StructKeys[I]);
+          Result[I] := XmlRpc.XrStructKey(V, I);
       end;
     xrBytes:
       begin

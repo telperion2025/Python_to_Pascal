@@ -6,11 +6,12 @@ CERTDIR is Lib/test/certdata of CPython. netscript.py explains the steps
 of a script. A value in a step is written much as in Python: N T F for
 None, True and False; numbers; '..' or ".." without escapes; b'..' bytes,
 B'..' Binary, D'..' DateTime, E'..' Decimal, O'19980717T14:08:55'
-datetime; [..] and {..}."""
+datetime; [..], (..) and {..}; a tuple of one is (x), without comma."""
 
 import datetime
 import decimal
 import importlib
+import os
 import random
 import re
 import ssl
@@ -24,19 +25,19 @@ client = importlib.import_module('xmlrpc.client')
 
 
 def value(s):
-    toks = re.findall(r"""[bBDEO]?'[^']*'|"[^"]*"|[][{},:]|[^][{},:\s]+""", s)
+    toks = re.findall(r"""[bBDEO]?'[^']*'|"[^"]*"|[][(){},:]|[^][(){},:\s]+""", s)
     toks.append('')
 
     def one():
         t = toks.pop(0)
-        if t == '[':
+        if t in '[(':
             r = []
-            while toks[0] != ']':
+            while toks[0] not in '])':
                 r.append(one())
                 if toks[0] == ',':
                     toks.pop(0)
             toks.pop(0)
-            return r
+            return r if t == '[' else tuple(r)
         if t == '{':
             r = {}
             while toks[0] != '}':
@@ -63,6 +64,50 @@ def value(s):
     r = one()
     assert toks == [''], s
     return r
+
+
+class Point:
+    """an object; test_XmlRpc.pas has the same classes"""
+    def __init__(self, x, name, next=None):
+        self.x = x
+        self.y = x / 4
+        self.name = name
+        self.ok = x > 0
+        self.big = x << 40
+        self.when = datetime.datetime(2001, 2, 3, 4, 5, 6)
+        self.next = next
+
+
+class Empty:
+    pass
+
+
+class Bag:
+    """an object with any attributes"""
+    def __init__(self, d):
+        self.__dict__ = d
+
+
+class Own:
+    """an object that writes itself"""
+    def encode(self, out):
+        out.write('<value><own/></value>\n')
+
+
+client.WRAPPERS += (Own,)
+
+
+def dump_int(self, value, write):
+    write('<value><i8>%d</i8></value>\n' % value)
+
+
+def dump_decimal(self, value, write):
+    write('<value><bigdecimal>%s</bigdecimal></value>\n' % value)
+
+
+def end_upper(self, data):
+    self.append(data.upper())
+    self._value = 0
 
 
 class Runner(netscript.Runner):
@@ -153,7 +198,58 @@ class Runner(netscript.Runner):
         time zone"""
         return client.DateTime(value(spec)).value[14:]
 
+    def do_datetime(self, spec):
+        return client.DateTime(value(spec)).value
+
     # ---- dumps and loads
+
+    def do_object(self, which, spec=''):
+        p = None
+        if which == 'point':
+            p = Point(5, '<a>', Point(-3, ''))
+            p.big = p.next.big = 7
+        elif which == 'big':
+            p = Point(5, 'a')
+        elif which == 'cycle':
+            p = Point(0, 'a')
+            p.next = [p]
+            p.next = Point(0, 'b', p)
+        elif which == 'empty':
+            p = Empty()
+        elif which == 'own':
+            p = Own()
+        elif which == 'bag':
+            p = Bag(value(spec))
+        s = client.dumps(([p, p],), allow_none=True)
+        return s + repr(client.loads(s.replace('own', 'nil'))[0])
+
+    def do_cycle(self, kind, spec=''):
+        """the last item of the value becomes the value itself"""
+        v = value(spec)
+        if kind == 'list':
+            v[-1] = v
+        elif kind == 'dict':
+            v[list(v)[-1]] = v
+        elif kind == 'inner':
+            v[-1] = (1, {'v': v})
+        print(repr(v))
+        print(v == v, v == value(spec))
+        return client.dumps((v,))
+
+    def do_extended(self, spec):
+        """with more types in the dispatch tables"""
+        out, inp = client.Marshaller.dispatch, client.Unmarshaller.dispatch
+        client.Marshaller.dispatch = {**out, int: dump_int,
+                                      decimal.Decimal: dump_decimal}
+        client.Unmarshaller.dispatch = {**inp, 'upper': end_upper}
+        try:
+            s = client.dumps(tuple(value(spec)))
+            print(s)
+            s = s.replace('string>', 'upper>')
+            return self.result(client.loads(s))
+        finally:
+            client.Marshaller.dispatch = out
+            client.Unmarshaller.dispatch = inp
 
     def do_escape(self, text=''):
         return client.escape(text)
@@ -349,7 +445,36 @@ int|1.0
 int|0x10
 int|1 2
 int|a\xe2\x82\xac'
+int|\xd9\xa1\xd9\xa2
+int|-\xef\xbc\x90\xef\xbc\x97_\xe0\xa5\xa9
+int|\xf0\x9d\x9f\x98\xf0\x9d\x9f\xa9
+int|\xe3\x80\x801\xc2\x85
+int|\xc2\xb2
+int|\xe2\x85\xa7
+int|1\xe3\x80\x801
+int|_\xd9\xa1
+value|()
+value|(1)
+value|(1, 'a', (), [(N)], {'k': (T, F)})
+value|{1: 2, 'a': 3, N: 4, 1.0: 5, T: 6, 'a': 7}
+value|{(1, 'x'): [], b'y': {}, E'1.5': 1, 1.5: 2, O'19980717T14:08:55': 3}
+value|{nan: 1, nan: 2, '': 3, 0: 4, F: 5, -0.0: 6, '0': 7}
+value|{'': 1, N: 2, '': 3}
+value|{[]: 1}
+value|{{}: 1}
+value|{D'1': 1}
+value|{B'1': 1}
+value|{1: 1, ('a', (1, [])): 1}
+datetime|'x y'
+datetime|(1998, 7, 17, 14, 8, 55)
+datetime|(1998, 7, 17, 14, 8, 55, 4, 198, 1)
+datetime|(1, 2, 3, 4.75, -5, T)
+datetime|(1, 2, 3)
+datetime|(1, 2, 3, 4, 5, 'x')
+datetime|(12345, 200, -3000, 4, 5, N)
+datetime|O'19980717T14:08:55'
 = Comparisons
+equal|[(), [], (1), [1], (1.0), (1, 2), ([1]), ([T]), {1: 1}, {T: 1.0}, {'1': 1}, {1: 1, 'a': 2}, {'a': 2, 1.0: 1}, {(1, 2): 3}, {(T, 2.0): 3}, {N: 1}, {'': 1}]
 equal|[N, F, T, 0, 1, 2, 0.0, 1.0, -0.0, 1.5, nan, inf, E'0', E'1.0', E'1.5', E'NaN', '', '1', b'', b'1', B'', B'1', [], [1], {}, {'a': 1}]
 equal|['20000101T00:00:00', D'20000101T00:00:00', O'20000101T00:00:00', D'20000101T00:00:01', O'20000101T00:00:01', '20000101T00:00:01', b'20000101T00:00:00', N, 1]
 equal|[9007199254740993, 9007199254740992.0, 9007199254740992, E'9007199254740993', 1e100, 10000000000000000159028911097599180468360808563945281389781327557747838772170381060813469985856815104, 0.1, E'0.1']
@@ -404,6 +529,26 @@ dumps|[1]|m||utf-8
 dumps|[1]|m||UTF-8
 dumps|['\xc3\xa9']|m||iso-8859-1
 dumps|['\xc3\xa9']||1|ascii
+dumps|[(), (1, (2, [])), {'a': ('b')}]
+dumps|[{1: 2}]
+dumps|[{'a': N, 1: 2}]
+dumps|[{'a': 1, 1: N}]
+dumps|[{'a': 1, N: 2}]|m|||1
+object|point
+object|big
+object|cycle
+object|empty
+object|own
+object|none
+object|bag|{}
+object|bag|{'a': 1, 'b': [T, (1)]}
+object|bag|{'a': E'1'}
+cycle|list|[1, 2]
+cycle|dict|{'a': 1, 'b': 2}
+cycle|dict|{'a': 1, 2: 3}
+cycle|inner|['a', 2]
+cycle|inner|[N, 2]
+extended|[1, 12345678901234567890, 'text', '', E'1.50', [2, ('b')], {'k': 3}]
 fault|1|'text'
 fault|1|'text'|m
 fault|-32700|'<&>'||iso-8859-1
@@ -497,6 +642,18 @@ LOADS = [
     '<value><struct><value><base64/></value><value/></struct></value>',
     '<value><struct><name>a</name><value>1</value><name>b</name>'
     '</struct></value>',
+    '<value><struct><int>1</int><int>2</int><nil/><nil/></struct></value>',
+    '<value><struct><int>1</int><int>2</int><double>1</double><nil/>'
+    '<boolean>1</boolean><int>3</int></struct></value>',
+    '<value><struct><dateTime.iso8601>19980717T14:08:55</dateTime.iso8601>'
+    '<nil/></struct></value>',
+    '<value><struct><base64>YQ==</base64><nil/><name>a</name><nil/></struct>'
+    '</value>',
+    '<value><struct><bigdecimal>1.0</bigdecimal><nil/><int>1</int><int>2'
+    '</int></struct></value>',
+    '<value><int>\u0661\uff12</int></value>',
+    '<value><double>\u0661.\u0662</double></value>',
+    '<value><bigdecimal>\u0661.\u0662</bigdecimal></value>',
     # base64
     '<value><base64>YWJj</base64></value>', '<value><base64/></value>',
     '<value><base64>\nYWJj\nZGVm\n</base64></value>',
@@ -550,7 +707,64 @@ FAULTS = [
     "{'faultCode': 1.5, 'faultString': [1, 'a', N]}",
     "{'faultCode': 1}", "{'faultString': 'x'}", "{}", "[]", "5", "'x'",
     "N", "D'x'", "B'x'",
+    "{'faultCode': 1, 'faultString': 'x', 'other': 2}",
 ]
+
+# with the events of a parser, for a key that is not a string
+FAULT_KEYS = ['1|>int|2|>int',
+              '<n|faultCode|>name|<i|1|>int|<i|1|>int|<i|2|>int',
+              '<n|faultCode|>name|<i|1|>int|<n|faultString|>name|>nil|>nil|'
+              '>nil']
+
+
+def random_value(rnd, depth):
+    k = rnd.randrange(20 if depth else 14)
+    if k > 13:
+        n = rnd.randrange(4)
+        if k > 17:
+            return '{%s}' % ', '.join(
+                '%s: %s' % (random_key(rnd), random_value(rnd, depth - 1))
+                for i in range(n))
+        return '[('[k % 2] + ', '.join(random_value(rnd, depth - 1)
+                                       for i in range(n)) + '])'[k % 2]
+    return rnd.choice([
+        'N', 'T', 'F', '0', '1', '-7', '2147483647', '2147483648', '0.0',
+        '1.0', '1e100', "''", "'a<b'", "'k'", "b''", "b'k'", "B'k'", "D'k'",
+        "E'1'", "O'20000101T00:00:00'"])
+
+
+def random_key(rnd):
+    while True:
+        s = random_value(rnd, rnd.randrange(2)) if rnd.random() < 0.2 else \
+            rnd.choice(["'a'", "'b'", "''", "'<'"])
+        if not re.search(r'[\[{BD]', s):
+            return s
+
+
+def random_events(rnd):
+    """events for the Unmarshaller, most of them in a sensible order"""
+    r = []
+
+    def one(depth):
+        t = rnd.choice(['int', 'string', 'name', 'nil', 'boolean', 'double',
+                        'base64', 'dateTime.iso8601', 'array', 'struct',
+                        'array', 'struct', 'x:i4', 'foo', 'value'])
+        if rnd.random() < 0.3:
+            r.append('<value')
+        r.append('<' + t)
+        if t in ('array', 'struct') and depth:
+            for i in range(rnd.randrange(3) * 2):
+                one(depth - 1)
+        elif rnd.random() < 0.95:
+            r.append(rnd.choice(['1', '1', '0', '1', '12', 'YQ==']))
+        r.append('>' + t)
+        if rnd.random() < 0.3:
+            r.append('>value')
+    one(3)
+    if rnd.random() < 0.2:
+        r.pop(rnd.randrange(len(r)))
+    r.append('>params')
+    return '|'.join(r)
 
 
 def events_docs(count):
@@ -787,8 +1001,7 @@ def script():
     s = [VALUES.strip('\n'), '= loads']
     for d in LOADS:
         s.append('param||' + text(d))
-        # a key that is bytes is an error in Pascal
-        if ('date' in d or 'base64' in d) and 'struct' not in d:
+        if 'date' in d or 'base64' in d:
             s.append('param|b|' + text(d))
             s.append('param|d|' + text(d))
     s.append('param||<value><int>%s</int></value>' % ('9' * 4300))
@@ -801,7 +1014,18 @@ def script():
         s.append('loads||<fault>%s</fault>' % client.dumps(
             (value(f),), allow_none=True).split('<param>\n')[1]
             .split('</param>')[0].replace('\n', '\\n'))
+    s.append('= Random values')
+    rnd = random.Random(26)
+    count = int(os.environ.get('COUNT', 150))
+    for i in range(count):
+        v = [random_value(rnd, 3) for j in range(4)]
+        s += ['value|' + v[0], 'equal|[%s]' % ', '.join(v),
+              'dumps|[%s]' % v[1], 'again|%s|[%s]' % (rnd.choice(
+                  ['', 'b', 'd']), v[2]),
+              'unmarshal|%s|%s' % (rnd.choice(['', 'b', 'd']),
+                                   random_events(rnd))]
     s.append('= Unmarshaller')
+    s += ['unmarshal||<struct|%s|>struct|>fault' % k for k in FAULT_KEYS]
     s += ['unmarshal|', 'unmarshal||<params|>params',
           'unmarshal||>array', 'unmarshal||>struct', 'unmarshal||<array',
           'unmarshal||<value|a|b|>value|>params',
