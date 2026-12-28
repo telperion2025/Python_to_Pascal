@@ -181,7 +181,7 @@ function PdfDate(const Text: string; out Time: TDateTime): Boolean;
 implementation
 
 uses
-  zlib;
+  ZlibCore;
 
 {$I pdf_tables.inc}
 
@@ -652,7 +652,7 @@ end;
 { what comes before a mistake is kept }
 function Inflated(const S: string): string;
 var
-  Z: z_stream;
+  Z: ZlibCore.TZStream;
   Code, Used: Integer;
   Chunk: array[0..32767] of Byte;
 begin
@@ -660,8 +660,8 @@ begin
   if S = '' then
     Exit;
   Used := 0;
-  Z := Default(z_stream);
-  if inflateInit(Z) <> Z_OK then
+  Z := Default(ZlibCore.TZStream);
+  if ZlibCore.InflateInit(Z) <> Z_OK then
     raise EPdf.Create('zlib does not work');
   try
     Z.next_in := @S[1];
@@ -671,25 +671,25 @@ begin
     repeat
       Z.next_out := @Chunk[0];
       Z.avail_out := SizeOf(Chunk);
-      Code := inflate(Z, Z_NO_FLUSH);
+      Code := ZlibCore.Inflate(Z, Z_NO_FLUSH);
       Append(Result, Used, Chunk, SizeOf(Chunk) - Integer(Z.avail_out));
     until Code <> Z_OK;
   finally
-    inflateEnd(Z);
+    ZlibCore.InflateEnd(Z);
   end;
   SetLength(Result, Used);
 end;
 
 function Deflated(const S: string): string;
 var
-  Z: z_stream;
+  Z: ZlibCore.TZStream;
   Code, Used: Integer;
   Chunk: array[0..32767] of Byte;
 begin
   Result := '';
   Used := 0;
-  Z := Default(z_stream);
-  if deflateInit(Z, 9) <> Z_OK then
+  Z := Default(ZlibCore.TZStream);
+  if ZlibCore.DeflateInit(Z, 9) <> Z_OK then
     raise EPdf.Create('zlib does not work');
   try
     if S <> '' then
@@ -700,11 +700,11 @@ begin
       Z.avail_out := SizeOf(Chunk);
       { all the input is there from the start, so zlib is told to finish; it
         answers Z_OK as long as more output waits }
-      Code := deflate(Z, Z_FINISH);
+      Code := ZlibCore.Deflate(Z, Z_FINISH);
       Append(Result, Used, Chunk, SizeOf(Chunk) - Integer(Z.avail_out));
     until Code <> Z_OK;
   finally
-    deflateEnd(Z);
+    ZlibCore.DeflateEnd(Z);
   end;
   SetLength(Result, Used);
 end;
