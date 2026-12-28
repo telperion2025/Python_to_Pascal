@@ -880,6 +880,7 @@ var
   Deadline: Int64;
   Left: Double;
 begin
+  Result := nil;
   Buffer := '';
   Deadline := SocketX.MonotonicNs + Round(FTimeout * Double(1e9));
   repeat
