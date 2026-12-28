@@ -109,7 +109,7 @@ function ZipDirectoryCacheKeys: TStringArray;
 implementation
 
 uses
-  zlib, StringX, Os, Codecs, Warnings;
+  ZlibCore, StringX, Os, Codecs, Warnings;
 
 const
   PathSep = {$IFDEF WINDOWS}'\'{$ELSE}'/'{$ENDIF};
@@ -531,7 +531,7 @@ end;
 { zlib.decompress(data, -15) }
 function Inflate15(const Data: RawByteString): RawByteString;
 var
-  Strm: z_stream;
+  Strm: ZlibCore.TZStream;
   Ret, Got: Integer;
   Msg: string;
   Chunk: array[0..16383] of Byte;
@@ -539,7 +539,7 @@ begin
   Result := '';
   { -15: data without a header }
   FillChar(Strm, SizeOf(Strm), 0);
-  Ret := inflateInit2_(Strm, -15, zlibVersion, SizeOf(Strm));
+  Ret := ZlibCore.InflateInit2(Strm, -15);
   if Ret <> Z_OK then
     raise EZipImportZlibError.CreateFmt(
       'Error %d while preparing to decompress data', [Ret]);
@@ -552,7 +552,7 @@ begin
     repeat
       Strm.next_out := @Chunk[0];
       Strm.avail_out := SizeOf(Chunk);
-      Ret := inflate(Strm, Z_NO_FLUSH);
+      Ret := ZlibCore.Inflate(Strm, Z_NO_FLUSH);
       Got := SizeOf(Chunk) - Strm.avail_out;
       if Got > 0 then
       begin
@@ -574,7 +574,7 @@ begin
     raise EZipImportZlibError.CreateFmt(
       'Error %d while decompressing data: %s', [Ret, Msg]);
   finally
-    inflateEnd(Strm);
+    ZlibCore.InflateEnd(Strm);
   end;
 end;
 

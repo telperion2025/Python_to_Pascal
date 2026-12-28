@@ -148,6 +148,7 @@ begin
     'E8'#31#10'labels'#10'cells'#31'0'#31'86399000000'#31'45000000000'#31 +
     '22028000000'#31'~');
   CheckDamage;
+  CheckSum;
   OpenFile('words.sav',
     'H4sIAAAAAAACA+1aT2/TMBRPWkZT8UccOOyCZAkOcBhJM4GmStUSKe1UqetQMlZ2dB' +
     'uvrbQmkGZD2wW+Ctz2HZCYtA+DOLHDriPYjl0yJIRgJ+L3i57q+Pf8np8T28lLH3V6' +

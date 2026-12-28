@@ -390,6 +390,8 @@ units=units/fpc/Abc/Abc \
     units/fpc/ZipFileX/ZipFileX \
     units/fpc/ZipImport/ZipImport \
     units/fpc/ZipPath/ZipPath \
+    units/fpc/ZlibX/ZlibCore \
+    units/fpc/ZlibX/ZlibX \
     units/fpc/ZoneInfo/ZoneInfo \
     units/fpc/Zstandard/Zstandard \
     units/fpc/Zstandard/ZstdDecoder \
@@ -657,6 +659,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/ZipFileX \
     -Fu./units/fpc/ZipImport \
     -Fu./units/fpc/ZipPath \
+    -Fu./units/fpc/ZlibX \
     -Fu./units/fpc/ZoneInfo \
     -Fu./units/fpc/Zstandard \
     -Fu./units/extras/DataModels \
@@ -687,5 +690,4 @@ options=-Fu./units/fpc/Abc \
     -Fu$(UNITSDIR)/paszlib \
     -Fu$(UNITSDIR)/rtl-extra \
     -Fu$(UNITSDIR)/rtl-generics \
-    -Fu$(UNITSDIR)/rtl-objpas \
-    -Fu$(UNITSDIR)/zlib
+    -Fu$(UNITSDIR)/rtl-objpas
