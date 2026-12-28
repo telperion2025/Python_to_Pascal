@@ -1355,7 +1355,7 @@ begin
       if V.KeyValues <> nil then
         Result := Result + ReprInside(V.KeyValues[I], @Here)
       else
-        Result := Result + PythonReprStr(V.StructKeys[I]);
+        Result := Result + StringX.PythonReprStr(V.StructKeys[I]);
       Result := Result + ': ' + ReprInside(V.StructValues[I], @Here);
     end;
     Result := Result + '}';
