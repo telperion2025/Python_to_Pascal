@@ -266,6 +266,11 @@ units=units/fpc/Abc/Abc \
     units/fpc/PyCompile/CompileKit \
     units/fpc/PyCompile/PyCompile \
     units/fpc/PyDicts/PyDicts \
+    units/fpc/PyEngine/MicroPyEngine \
+    units/fpc/PyEngine/PyEngine \
+    units/fpc/PyEngine/PyLibDecimal \
+    units/fpc/PyEngine/PyLibRe \
+    units/fpc/PyEngine/PyLibSqlite3 \
     units/fpc/PyErrors/ExceptionGroups \
     units/fpc/PyErrors/PyErrors \
     units/fpc/PyHash/PyHash \
@@ -587,6 +592,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/PyAudit \
     -Fu./units/fpc/PyCompile \
     -Fu./units/fpc/PyDicts \
+    -Fu./units/fpc/PyEngine \
     -Fu./units/fpc/PyErrors \
     -Fu./units/fpc/PyHash \
     -Fu./units/fpc/PyIO \

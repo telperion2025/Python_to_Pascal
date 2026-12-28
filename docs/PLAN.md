@@ -1639,6 +1639,16 @@ required before breadth elsewhere but may be revisited when scheduled.
   the prompt of MicroPython, rgpiod, and the Linux kernel. 150, 63, 65, 48,
   54 and 89 checks, against talks recorded from the real programs on
   simulated hardware (src/boards). Still to do: a try with real boards.
+- **PyEngine, MicroPyEngine, PyLibRe, PyLibSqlite3, PyLibDecimal**
+  (2026-12-28): Python code inside a Pascal program. MicroPython 1.29.0 is
+  compiled from its C sources (src/build_micropython.sh) into one object
+  file that is linked into the program. Values, functions, classes and
+  exceptions pass both ways, and Re, Sqlite3 and DecimalX are the modules
+  re, sqlite3 and decimal of the Python code. 130 checks of the bridge and
+  133 statements compared with CPython 3.12, on Linux and Windows. PyEngine
+  does not depend on the interpreter. Still to do: more units as modules
+  (json, datetime, random, ...), an engine for the real Python, a try on
+  macOS.
 - **NetFlow, SFlow** (2026-12-25): NetFlow 1, 5 and 9, IPFIX and sFlow 5
   read, collected and summed up. 926 checks against softflowd, nfdump, the
   netflow package and sflowtool.

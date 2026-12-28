@@ -22,6 +22,8 @@ jobs:
           echo "TKINTER_TEST_REQUIRED=1" >> "$GITHUB_ENV"
       - name: Provision ONNX Runtime 1.20.0 (pinned, SHA-256 verified)
         run: sh src/provision_onnxruntime.sh
+      - name: Compile MicroPython for the unit MicroPyEngine
+        run: sh src/build_micropython.sh
       - name: Build and run all FPC unit tests
         run: sh .github/scripts/run_fpc_suite.sh units/fpc
       - name: Build and run extras unit tests
@@ -53,6 +55,8 @@ jobs:
           echo "TKINTER_TEST_REQUIRED=1" >> "$GITHUB_ENV"
       - name: Provision ONNX Runtime 1.20.0 (pinned, SHA-256 verified)
         run: sh src/provision_onnxruntime.sh
+      - name: Compile MicroPython for the unit MicroPyEngine
+        run: sh src/build_micropython.sh
       - name: Build and run all FPC unit tests with range/overflow checks and -Sew
         env:
           FPC_EXTRA_FLAGS: "-Cr -Co -Sew"
@@ -93,6 +97,8 @@ jobs:
           echo "TKINTER_TEST_REQUIRED=1" >> "$GITHUB_ENV"
       - name: Provision ONNX Runtime 1.20.0 (pinned, SHA-256 verified)
         run: sh src/provision_onnxruntime.sh
+      - name: Compile MicroPython for the unit MicroPyEngine
+        run: sh src/build_micropython.sh
       - name: Build and run all FPC unit tests
         run: sh .github/scripts/run_fpc_suite.sh units/fpc
       - name: Build and run extras unit tests
@@ -128,6 +134,9 @@ jobs:
       - name: Provision ONNX Runtime 1.20.0 (pinned, SHA-256 verified)
         shell: bash
         run: sh src/provision_onnxruntime.sh
+      - name: Compile MicroPython for the unit MicroPyEngine
+        shell: bash
+        run: sh src/build_micropython.sh
       - name: Build and run all FPC unit tests (win64)
         shell: bash
         env:

@@ -4,6 +4,8 @@
 *.a
 lib/
 units/fpc/OnnxRuntime/lib/
+# C sources of MicroPython, not made here
+!units/fpc/PyEngine/micropython/lib/
 # test runner binaries only - sources are test_*.pas and must be tracked
 test_*
 !test_*.pas

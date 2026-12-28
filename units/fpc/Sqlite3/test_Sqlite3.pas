@@ -1765,6 +1765,100 @@ begin
   Result := Tidy(Result);
 end;
 
+type
+  { an aggregate made by a method of an object, which gives it a factor }
+  TScaledSum = class(TSqlAggregate)
+  public
+    Factor, Total: Int64;
+    procedure Step(const Args: TSqlValue); override;
+    procedure Inverse(const Args: TSqlValue); override;
+    function Value: TSqlValue; override;
+    function Finalize: TSqlValue; override;
+  end;
+
+  TScaledSums = class
+  public
+    Factor: Int64;
+    function New: TSqlAggregate;
+  end;
+
+  { an object with a name of its own for its type }
+  TNamed = class(TSqlConformable)
+  public
+    function Conform(out Adapted: TSqlValue): Boolean; override;
+    function TypeName: string; override;
+  end;
+
+procedure TScaledSum.Step(const Args: TSqlValue);
+begin
+  Inc(Total, Args.Items[0].I * Factor);
+end;
+
+procedure TScaledSum.Inverse(const Args: TSqlValue);
+begin
+  Dec(Total, Args.Items[0].I * Factor);
+end;
+
+function TScaledSum.Value: TSqlValue;
+begin
+  Result := SqlInt(Total);
+end;
+
+function TScaledSum.Finalize: TSqlValue;
+begin
+  Result := SqlInt(Total);
+end;
+
+function TScaledSums.New: TSqlAggregate;
+var
+  A: TScaledSum;
+begin
+  A := TScaledSum.Create;
+  A.Factor := Factor;
+  Result := A;
+end;
+
+function TNamed.Conform(out Adapted: TSqlValue): Boolean;
+begin
+  Adapted := SqlNone;
+  Result := False;
+end;
+
+function TNamed.TypeName: string;
+begin
+  Result := 'Named';
+end;
+
+{ aggregates made by a method and names of types, which Python code needs
+  that gets at this unit through PyLibSqlite3; not in the goldens }
+procedure TestFactories;
+var
+  C: TSqliteConnection;
+  Sums: TScaledSums;
+  Named: TNamed;
+begin
+  Sums := TScaledSums.Create;
+  Named := TNamed.Create;
+  C := Sqlite3.SqliteConnect(':memory:');
+  try
+    Sums.Factor := 10;
+    C.CreateAggregate('scaled', 1, @Sums.New);
+    C.CreateWindowFunction('moving', 1, @Sums.New);
+    C.ExecuteScript('create table t (x); insert into t values (1), (2), ' +
+      '(3);');
+    CheckStr('[(60,)]', SqlRepr(C.Execute('select scaled(x) from t')
+      .FetchAll), 'aggregate of a factory');
+    CheckStr('[(10,), (30,), (50,)]', SqlRepr(C.Execute('select moving(x)' +
+      ' over (order by x rows 1 preceding) from t').FetchAll),
+      'window function of a factory');
+    CheckStr('Named', SqlTypeName(SqlObject(Named)), 'TypeName');
+  finally
+    C.Free;
+    Named.Free;
+    Sums.Free;
+  end;
+end;
+
 var
   I: Integer;
 
@@ -1782,6 +1876,7 @@ begin
   DefaultWarnings.OnShowWarning := @Calls.ShowWarning;
   try
     KitRun(STEPS, @Step, @ErrorText);
+    TestFactories;
   finally
     Drop;
     DeleteFile(IncludeTrailingPathDelimiter(TmpDir) + 't1.db');

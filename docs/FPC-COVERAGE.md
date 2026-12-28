@@ -321,6 +321,7 @@ Repo units that are not ports of a stdlib module.
 | SerialPort | usable | serial ports in the shape of pySerial 3.5, with the list of ports, socket:// and loop:// |
 | Firmata | usable | the pins of an Arduino with StandardFirmata, after pyFirmata |
 | MicroPython | usable | Python code run on ESP32, Pico, micro:bit and STM32, and files copied there, after mpremote |
+| PyEngine | usable | Python code inside a Pascal program: values, functions, classes and exceptions both ways, with MicroPython 1.29 linked in (MicroPyEngine); Re, Sqlite3 and DecimalX as its modules re, sqlite3 and decimal |
 | PiRemote | usable | the pins of a Raspberry Pi with rgpiod, over the network, after rgpio |
 | LinuxGpio | usable | pins, I2C, SPI and PWM of the Linux computer itself, by the kernel alone |
 | Boards | usable | one way to use the pins of all these boards, and finding what is plugged in |
