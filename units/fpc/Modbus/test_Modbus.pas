@@ -1150,7 +1150,8 @@ var
   ForServer, ForClient: TSSLContext;
   Path: string;
 begin
-  Path := SysUtils.GetTempFileName('', 'modbus');
+  Path := SysUtils.GetTempFileName('', 'modbus'
+    + IntToStr(System.GetProcessID) + '_');
   WriteText(Path, PemOf('keycert3.pem'));
   ForServer := TSSLContext.Create(PROTOCOL_TLS_SERVER);
   ForServer.LoadCertChain(Path);

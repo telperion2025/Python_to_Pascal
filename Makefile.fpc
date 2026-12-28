@@ -178,6 +178,10 @@ units=units/fpc/Abc/Abc \
     units/fpc/Mimetypes/Mimetypes \
     units/fpc/Minidom/Minidom \
     units/fpc/Mmap/Mmap \
+    units/fpc/Modbus/Modbus \
+    units/fpc/Modbus/ModbusPdu \
+    units/fpc/Mqtt/Mqtt \
+    units/fpc/Mqtt/MqttTypes \
     units/fpc/MsgPack/MsgPack \
     units/fpc/Multiprocessing/Multiprocessing \
     units/fpc/NDArray/NDArray \
@@ -535,6 +539,8 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Mimetypes \
     -Fu./units/fpc/Minidom \
     -Fu./units/fpc/Mmap \
+    -Fu./units/fpc/Modbus \
+    -Fu./units/fpc/Mqtt \
     -Fu./units/fpc/MsgPack \
     -Fu./units/fpc/Multiprocessing \
     -Fu./units/fpc/NDArray \

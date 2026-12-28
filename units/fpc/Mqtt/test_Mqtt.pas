@@ -1589,6 +1589,13 @@ var
   ServerContext: TSSLContext;
   CaPath: string;
 
+{ with the number of the process, as the tests may run twice at a time }
+function TempName: string;
+begin
+  Result := SysUtils.GetTempFileName('', 'mqtt'
+    + IntToStr(System.GetProcessID) + '_');
+end;
+
 procedure WriteText(const Path, Text: string);
 var
   Stream: THandle;
@@ -1610,7 +1617,7 @@ end;
 
 procedure MakeContexts;
 begin
-  CaPath := SysUtils.GetTempFileName('', 'mqtt');
+  CaPath := TempName;
   WriteText(CaPath, PemOf('keycert3.pem'));
   ServerContext := TSSLContext.Create(PROTOCOL_TLS_SERVER);
   ServerContext.LoadCertChain(CaPath);
@@ -1634,7 +1641,7 @@ begin
   Transport := mtTcp;
   if Way = wyUnix then
   begin
-    Host := SysUtils.GetTempFileName('', 'mqtt');
+    Host := TempName;
     SysUtils.DeleteFile(Host);
     Transport := mtUnix;
     Broker := TBroker.Create(Host);

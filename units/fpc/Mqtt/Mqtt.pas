@@ -2072,7 +2072,14 @@ begin
   Wake;
   if not FThreadRunning and not Assigned(FOnSocketRegisterWrite)
     and CallbackIdle then
-    Exit(LoopWrite);
+  begin
+    Result := LoopWrite;
+    { a loop in a thread may have sent the last packet and ended since the
+      packet was queued }
+    if Result = MQTT_ERR_NO_CONN then
+      Result := MQTT_ERR_SUCCESS;
+    Exit;
+  end;
   RegisterWrite;
   Result := MQTT_ERR_SUCCESS;
 end;
