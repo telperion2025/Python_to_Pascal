@@ -105,6 +105,15 @@ procedure AbcSetSubclassHook(Cls: TPyObj; Hook: TPyNativeFunc);
 { the built-ins isinstance and issubclass; ClassInfo may be a tuple }
 function PyIsInstance(Obj, ClassInfo: TPyObj): Boolean;
 function PyIsSubclass(Cls, ClassInfo: TPyObj): Boolean;
+type
+  { isinstance(Obj, Form) or issubclass(Obj, Form) for a Form that is no
+    class; False when it does not know the Form }
+  TAbcFormCheck = function(Obj, Form: TPyObj; IsInstance: Boolean;
+    out Answer: Boolean): Boolean;
+var
+  { the forms of typing, set by the Typing unit }
+  AbcFormCheck: TAbcFormCheck = nil;
+
 { True while an ABCMeta.__subclasscheck__ runs: it calls issubclass on
   the registry and the subclasses (typing's _allow_reckless_class_checks
   sees the abc module as the caller then) }
@@ -249,6 +258,8 @@ begin
     raise EPyObjectsError.CreateFmt('the model cannot call %s',
       [PyRepr(Hook)]);
   Result := PyCall(Hook, TPyObjArray.Create(Subclass), Default(TPyNamespace));
+  if Result = PyObjects.PyNotImplemented then
+    Result := nil;
 end;
 
 function SubclassCheck(Cls, Subclass: TPyObj): Boolean; forward;
@@ -486,6 +497,9 @@ begin
         Exit(True);
     Exit(False);
   end;
+  if not IsType(ClassInfo) and Assigned(AbcFormCheck) and
+    AbcFormCheck(Obj, ClassInfo, True, Result) then
+    Exit;
   { the metaclass has its own check }
   if MetaCheck(ClassInfo, '__instancecheck__', F) then
     Exit(Truth(PyCall(F, TPyObjArray.Create(ClassInfo, Obj),
@@ -505,6 +519,13 @@ begin
         Exit(True);
     Exit(False);
   end;
+  { typing.Any is a class without anything of its own }
+  if (Cls.TypingForm = 'special') and (Cls.Name = 'Any') and
+    (Cls <> ClassInfo) then
+    Cls := PyObjects.PyObjectClass;
+  if not IsType(ClassInfo) and Assigned(AbcFormCheck) and
+    AbcFormCheck(Cls, ClassInfo, False, Result) then
+    Exit;
   if MetaCheck(ClassInfo, '__subclasscheck__', F) then
     Exit(Truth(PyCall(F, TPyObjArray.Create(ClassInfo, Cls),
       Default(TPyNamespace))));

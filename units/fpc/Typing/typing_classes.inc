@@ -78,7 +78,7 @@ begin
     if IsNone(V) then
       Cls.Doc := nil
     else
-      Cls.Doc := V;
+      PyObjects.PySetClassDoc(Cls, V);
   end
   else if Name = '__qualname__' then
     Cls.QualName := V.Value.StringValue
@@ -1070,11 +1070,47 @@ begin
   Result := TyBool(AbcSubclassCheck(Cls, Other));
 end;
 
+{ _no_init_or_replace_init: the __init__ of a protocol }
+function NoInitOrReplaceInit_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+var
+  Cls, Base, Init, V: TPyObj;
+begin
+  Result := PyObjects.PyNone;
+  Cls := PyObjects.PyTypeOf(Args[0]);
+  if IsProtocolClass(Cls) then
+    raise TyTypeErr('Protocols cannot be instantiated');
+  { Already using a custom `__init__`. No need to calculate correct
+    `__init__` to call. This can lead to RecursionError. See bpo-45121. }
+  if not PyObjects.MroLookup(Cls, '__init__', V) or (V <> NoInitFunc) then
+    Exit;
+  { Initially, `__init__` of a protocol subclass is set to
+    `_no_init_or_replace_init`. The first instantiation of the subclass
+    will call `_no_init_or_replace_init` which searches for a proper new
+    `__init__` in the MRO. The new `__init__` replaces the subclass' old
+    `__init__`. }
+  Init := nil;
+  for Base in PyObjects.ComputeMro(Cls) do
+    if PyObjects.NsFind(Base.Dict, '__init__', V) and (V <> NoInitFunc) then
+    begin
+      Init := V;
+      Break;
+    end;
+  PyObjects.NsSet(Cls.Dict, '__init__', Init);
+  if PyObjects.PyIsNative(Init) then
+    PyObjects.PyCall(Init, Args, Kwargs)
+  else if Init.Kind = okFunction then
+    raise TyModelErr('the model cannot call ' + PyObjects.PyRepr(Init))
+  else if (Length(Args) > 1) or (Length(Kwargs.Names) > 0) then
+    { object.__init__ }
+    raise TyTypeErr(Cls.Name + '() takes no arguments');
+end;
+
 { _ProtocolMeta.__new__'s check, Protocol.__init_subclass__ and
   _ProtocolMeta.__init__ }
 procedure ProtocolInitSubclass(Cls: TPyObj);
 var
-  Base, V: TPyObj;
+  Base, V, Hook: TPyObj;
   Allowed: Boolean;
 begin
   { a new protocol: look at its bases }
@@ -1097,7 +1133,17 @@ begin
     NsSet(Cls.Dict, '_is_protocol', TyBool(InObjs(Cls.Bases, ProtocolCls)));
   { Set (or override) the protocol subclass hook. }
   if NsIndex(Cls.Dict, '__subclasshook__') < 0 then
-    AbcSetSubclassHook(Cls, @ProtoHook_);
+    begin
+      Hook := PyObjects.NewObj(okClassMethod);
+      Hook.Func := PyObjects.PyMakeNative(
+        'def _proto_hook(cls, other):'#10'    pass'#10, TyMod, '',
+        @ProtoHook_);
+      PyObjects.NsSet(Cls.Dict, '__subclasshook__', Hook);
+    end;
+  { Prohibit instantiation for protocol classes }
+  if IsProtocolClass(Cls) and PyObjects.MroLookup(Cls, '__init__', V) and
+    (V.Kind <> okFunction) then
+    PyObjects.NsSet(Cls.Dict, '__init__', NoInitFunc);
   if IsProtocolClass(Cls) then
     NsSet(Cls.Dict, '__protocol_attrs__', StrSetOf(GetProtocolAttrs(Cls),
       False));
