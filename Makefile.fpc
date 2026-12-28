@@ -10,6 +10,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Arrow/Arrow \
     units/fpc/Asn1/Asn1 \
     units/fpc/Ast/Ast \
+    units/fpc/Ast/AstOpt \
     units/fpc/Asyncio/AsyncNet \
     units/fpc/Asyncio/Asyncio \
     units/fpc/Asyncio/Fibers \

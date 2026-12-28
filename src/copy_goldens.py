@@ -183,6 +183,157 @@ part = functools.partial(func, 1)
 '''
 
 
+# classes with hooks; the test gives them the same methods in Pascal
+H = '''class Copies:
+    def __copy__(self):
+        return self.tag
+
+    def __deepcopy__(self, memo):
+        return self.tag
+
+
+class State:
+    def __getstate__(self):
+        return ('state', self.x)
+
+    def __setstate__(self, state):
+        self.got = state
+
+
+class Args:
+    args = names = ()
+
+    def __new__(cls, *args, **kwargs):
+        self = object.__new__(cls)
+        if args:
+            self.args = args
+        if kwargs:
+            self.names = tuple(kwargs)
+        return self
+
+    def __getnewargs__(self):
+        return self.new
+
+
+class ArgsEx(Args):
+    def __getnewargs_ex__(self):
+        return self.newex
+
+
+class Reduces:
+    items = ()
+
+    def __reduce_ex__(self, protocol):
+        return self.rv
+
+    def append(self, item):
+        self.items += (item,)
+
+    def __setitem__(self, key, value):
+        self.items += ((key, value),)
+
+
+class Reduces0:
+    def __reduce__(self):
+        return self.rv
+
+
+class NoItems:
+    pass
+'''
+
+
+def build_hooks(title, step):
+    step('module', 'hk', esc(H))
+    title('__copy__ and __deepcopy__')
+    step('new', 'hc', 'hk.Copies')
+    step('set', 'hc', 'tag', '[1, [2]]')
+    step('copy', 'c', 'hc')
+    step('deep', 'd', 'hc')
+    step('new', 'ho', 'm.A')
+    step('setp', 'hc', 'tag', 'ho')
+    step('copy', 'c', 'hc')
+    step('same', 'c', 'ho')
+    step('tuple', 't', 'hc', 'hc')
+    step('deep', 'd', 't')
+    step('same', 'd.0', 'ho')
+    title('__getstate__ and __setstate__')
+    step('new', 'hs', 'hk.State')
+    step('set', 'hs', 'x', '[1]')
+    for verb in ('copy', 'deep'):
+        step(verb, 'c', 'hs')
+        step('get', 'c.got')
+        step('get', 'c.x')
+    step('reduce', 'hs', '4')
+    step('reduce', 'hs', '1')
+    title('__getnewargs__ and __getnewargs_ex__')
+    step('new', 'ha', 'hk.Args')
+    for lit in ("(1, [2], 'x')", '()', '[1]', 'None', "'ab'"):
+        step('set', 'ha', 'new', lit)
+        step('reduce', 'ha', '2')
+        for verb in ('copy', 'deep'):
+            step('lit', 'c', '0')
+            step(verb, 'c', 'ha')
+            step('get', 'c.args')
+            step('get', 'c.names')
+    step('new', 'hx', 'hk.ArgsEx')
+    step('set', 'hx', 'new', '(7,)')
+    for lit in ("((1, 2), {'k': 3, 'l': [4]})", '((1,), {})', '((), {})',
+                '[1]', '((1,),)', "([1], {'k': 1})", '((1,), None)',
+                '((), {}, 1)', "((1,), 'k')"):
+        step('set', 'hx', 'newex', lit)
+        step('reduce', 'hx', '4')
+        for verb in ('copy', 'deep'):
+            step('lit', 'c', '0')
+            step(verb, 'c', 'hx')
+            step('get', 'c.args')
+            step('get', 'c.names')
+    title('reductions')
+    for cls in ('Reduces', 'Reduces0'):
+        step('new', 'hr', 'hk.' + cls)
+        for lit in ("'name'", '()', '[]', '5', 'None', '(1,)', '(1, (), 2, '
+                    '3, 4, 5)'):
+            step('set', 'hr', 'rv', lit)
+            step('copy', 'c', 'hr')
+            step('deep', 'd', 'hr')
+        step('lit', 'none', 'None')
+        step('lit', 'empty', '()')
+        for args, state, items, pairs in [
+                ('()', 'None', 'None', 'None'),
+                ('[]', "{'a': [1]}", '[1, [2, 3]]', 'None'),
+                ('()', "(None, {'b': 2})", 'None',
+                 "[('k', [1]), (2, (3, [4]))]"),
+                ('()', "({'c': 1}, {'b': 2})", "(1, 'x')", '()'),
+                ('()', 'None', 'None', '[(1,)]'),
+                ('()', 'None', 'None', '[(1, 2, 3)]'),
+                ('()', 'None', '5', 'None'),
+                ('()', 'None', 'None', '[1]'),
+                ('(1,)', 'None', 'None', 'None')]:
+            step('lit', 'args', args)
+            step('lit', 'state', state)
+            step('lit', 'items', items)
+            step('lit', 'pairs', pairs)
+            for target in ('hk.Reduces', 'hk.NoItems'):
+                step('tuple', 'rv', target, 'args', 'state', 'items',
+                     'pairs')
+                step('setp', 'hr', 'rv', 'rv')
+                for verb in ('copy', 'deep'):
+                    step('lit', 'c', '0')
+                    step(verb, 'c', 'hr')
+                    step('get', 'c.items')
+                    step('get', 'c.a')
+                    step('get', 'c.b')
+        # an object of the model as an item, once shared and once copied
+        step('tuple', 'two', 'ho', 'ho')
+        step('tuple', 'rv', 'hk.Reduces', 'empty', 'none', 'two')
+        step('setp', 'hr', 'rv', 'rv')
+        step('copy', 'c', 'hr')
+        step('same', 'c.items.0', 'ho')
+        step('deep', 'd', 'hr')
+        step('same', 'd.items.0', 'ho')
+        step('same', 'd.items.0', 'd.items.1')
+
+
 def build():
     out = []
 
@@ -299,6 +450,7 @@ def build():
     step('same', 'd.bound.__self__', 'd')
     step('copy', 'c', 'm')
     step('deep', 'd', 'm')
+    build_hooks(title, step)
     title('arguments')
     for f, ns in [('copy', (0, 2)), ('deepcopy', (0, 4)),
                   ('_reconstruct', (0, 1, 3))]:

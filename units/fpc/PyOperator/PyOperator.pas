@@ -14,7 +14,10 @@ unit PyOperator;
   plus str/list concatenation and repetition.
 
   Documented gaps and adaptations:
-  - Multi-key getters return a JsonArray (tuple stand-in).
+  - The values are null, bool, int, float, str, list and dict of
+    the unit Json, tuples (StringX.PyTuple) and complex numbers
+    (StringX.PyComplex, or OpComplex here). An error message names
+    each type as Python does.
   - Dict keys are strings in the value model: integer keys
     in getitem/setitem/contains are handled as CPython
     would for a missing int key on a str-keyed dict
@@ -29,18 +32,14 @@ unit PyOperator;
     as CPython mutates the object) are ported.
   - methodcaller: the value model has no methods, so
     TMethodCaller looks the name up in a registry keyed by
-    type name (RegisterOpMethod). Registered at start-up:
-    list append/extend/insert/pop/remove/index/count/clear/
-    copy/reverse; dict get/keys/values/items/pop/popitem/
-    setdefault/copy/clear/update; str find/rfind/index/
-    rindex/count/startswith/endswith/replace/join/split/
-    rsplit/strip/lstrip/rstrip/partition/rpartition/
-    removeprefix/removesuffix (on code points; whitespace is
-    str.isspace). Dict views and tuples come back as lists.
-    Tuple arguments (startswith/endswith) do not exist in
-    the value model. Arity errors raise TypeError, but their
-    messages are not CPython's. Non-str dict keys in
-    setdefault/update/|= raise EOperatorTypeError.
+    type name (RegisterOpMethod). Registered at start-up are
+    all public methods of list, tuple, dict and str except
+    str.encode, maketrans and translate; of int bit_count,
+    bit_length, conjugate, as_integer_ratio and is_integer (a
+    bool has them too), of float the last three and of complex
+    conjugate. list.sort takes no key function. Dict views come
+    back as lists. Non-str dict keys in setdefault/fromkeys/
+    update/|= raise EOperatorTypeError.
   - A str on the left of % is formatted by StringX. A PyTuple
     of that unit brings several values; any other value,
     a list too, is one.
@@ -52,7 +51,6 @@ unit PyOperator;
     such a result was a Double before). Division of two ints is
     rounded once. A power or shift with a result of more than
     100 million bytes raises EOperatorError.
-  - A power with a complex result raises EOperatorError.
   - Sequence repetition counts above 100000000 raise
     EOperatorError instead of attempting the allocation.
   - is_ for scalars is value equality (CPython identity
@@ -162,6 +160,9 @@ function OpPow(A, B: TJsonValue): TJsonValue;
 function OpNeg(const V: TJsonValue): TJsonValue;
 function OpAbs(const V: TJsonValue): TJsonValue;
 
+{ a complex number as a value of this unit }
+function OpComplex(Re, Im: Double): TJsonValue;
+
 { ---- Depth pass 2026-12-17: the rest of operator ---- }
 
 function OpNot(const V: TJsonValue): Boolean;
@@ -239,7 +240,7 @@ procedure RegisterOpMethod(const TypeName, Name: string; Fn: TOpMethod);
 implementation
 
 uses
-  Math, BigNum, MathX, StringX;
+  Types, Math, BigNum, MathX, StringX, CMath, PyStr;
 
 const
   { a whole number of more bits than this is refused (100 million bytes) }
@@ -257,11 +258,40 @@ begin
       else
         Result := 'float';
     jkString: Result := 'str';
-    jkArray: Result := 'list';
-    jkObject: Result := 'dict';
+    jkArray:
+      if StringX.IsPyTuple(V) then
+        Result := 'tuple'
+      else
+        Result := 'list';
+    jkObject:
+      if StringX.IsPyComplex(V) then
+        Result := 'complex'
+      else
+        Result := 'dict';
   else
     Result := 'object';
   end;
+end;
+
+{ an object of the unit Json that is a dict, and not a complex number }
+function IsDict(const V: TJsonValue): Boolean;
+begin
+  Result := (V.Kind = jkObject) and not StringX.IsPyComplex(V);
+end;
+
+{ an array that is a list, and not a tuple }
+function IsList(const V: TJsonValue): Boolean;
+begin
+  Result := (V.Kind = jkArray) and not StringX.IsPyTuple(V);
+end;
+
+{ an empty list, or an empty tuple when V is one }
+function EmptyLike(const V: TJsonValue): TJsonValue;
+begin
+  if StringX.IsPyTuple(V) then
+    Result := StringX.PyTuple([])
+  else
+    Result := Json.JsonArray([]);
 end;
 
 { Python counts a bool as an int everywhere below }
@@ -341,6 +371,44 @@ begin
       raise EOperatorOverflowError.Create(
         'int too large to convert to float');
   end;
+end;
+
+function OpComplex(Re, Im: Double): TJsonValue;
+begin
+  Result := StringX.PyComplex(Re, Im);
+end;
+
+{ at least one of the two is complex and the other one is a number: then both
+  as complex numbers }
+function ComplexPair(const A, B: TJsonValue; out X, Y: TComplex): Boolean;
+
+  procedure Get(const V: TJsonValue; out Z: TComplex);
+  begin
+    Z.Im := 0.0;
+    if V.Kind = jkObject then
+      StringX.PyComplexParts(V, Z.Re, Z.Im)
+    else
+      Z.Re := NumAsDouble(V);
+  end;
+
+begin
+  X.Re := 0.0;
+  X.Im := 0.0;
+  Y := X;
+  Result := (StringX.IsPyComplex(A) and
+    (IsNumeric(B) or StringX.IsPyComplex(B))) or
+    (IsNumeric(A) and StringX.IsPyComplex(B));
+  if Result then
+  begin
+    Get(A, X);
+    Get(B, Y);
+  end;
+end;
+
+{ a number of the unit CMath as a value }
+function FromComplex(const Z: TComplex): TJsonValue;
+begin
+  Result := StringX.PyComplex(Z.Re, Z.Im);
 end;
 
 { slice(None, None, None) }
@@ -589,14 +657,14 @@ begin
           Idx := WrapIndex(Key.IntVal, Len);
           if (Idx < 0) or (Idx >= Len) then
             raise EOperatorIndexError.Create(
-              'list index out of range');
+              OpTypeName(Obj) + ' index out of range');
           Exit(Obj.Items[Integer(Idx)]);
         end
         else if Key.Kind = 2 then
         begin
-          { a slice gives a new list }
+          { a slice gives a new list or tuple }
           SliceIndices(Len, Key.Slice, Start, Stop, Step);
-          Result := JsonArray([]);
+          Result := EmptyLike(Obj);
           if Step > 0 then
           begin
             I := Start;
@@ -622,11 +690,14 @@ begin
           Exit;
         end
         else
-          raise EOperatorTypeError.Create(
-            'list indices must be integers or slices, not str');
+          raise EOperatorTypeError.Create(OpTypeName(Obj) +
+            ' indices must be integers or slices, not str');
       end;
     jkObject:
       begin
+        if not IsDict(Obj) then
+          raise EOperatorTypeError.Create(
+            '''complex'' object is not subscriptable');
         if Key.Kind = 1 then
         begin
           { the last match counts, though a key is there only once }
@@ -674,6 +745,8 @@ begin
   end;
 end;
 
+procedure ListExtend(var L: TJsonValue; const B: TJsonValue); forward;
+
 { Obj[Key] = Val; Obj itself is changed }
 procedure OpSetItem(var Obj: TJsonValue;
   const Key: TItemKey; const Val: TJsonValue);
@@ -683,7 +756,12 @@ var
   Found: Boolean;
   NewItems: array of TJsonValue;
   KStr: string;
+  Seq: TJsonValue;
 begin
+  if StringX.IsPyTuple(Obj) or StringX.IsPyComplex(Obj) then
+    raise EOperatorTypeError.Create(Format(
+      '''%s'' object does not support item assignment',
+      [OpTypeName(Obj)]));
   case Obj.Kind of
     jkArray:
       begin
@@ -699,11 +777,18 @@ begin
         end
         else if Key.Kind = 2 then
         begin
-          { a slice only takes a list here }
-          if Val.Kind <> jkArray then
+          SliceIndices(Len, Key.Slice, Start, Stop, Step);
+          { a slice takes everything that has items }
+          if not (Val.Kind in [jkArray, jkString]) and not IsDict(Val) then
+          begin
+            if Step = 1 then
+              raise EOperatorTypeError.Create(
+                'can only assign an iterable');
             raise EOperatorTypeError.Create(
               'must assign iterable to extended slice');
-          SliceIndices(Len, Key.Slice, Start, Stop, Step);
+          end;
+          Seq := Json.JsonArray([]);
+          ListExtend(Seq, Val);
           if Step = 1 then
           begin
             { nothing is replaced when the end lies before the start }
@@ -717,10 +802,10 @@ begin
               SetLength(NewItems, Length(NewItems) + 1);
               NewItems[High(NewItems)] := Obj.Items[Integer(I)];
             end;
-            for I := 0 to High(Val.Items) do
+            for I := 0 to High(Seq.Items) do
             begin
               SetLength(NewItems, Length(NewItems) + 1);
-              NewItems[High(NewItems)] := Val.Items[I];
+              NewItems[High(NewItems)] := Seq.Items[I];
             end;
             for I := Stop to Len - 1 do
             begin
@@ -738,11 +823,11 @@ begin
               while I < Stop do begin Inc(Count); Inc(I, Step); end
             else
               while I > Stop do begin Inc(Count); Inc(I, Step); end;
-            if Count <> Length(Val.Items) then
+            if Count <> Length(Seq.Items) then
               raise EOperatorValueError.Create(Format(
                 'attempt to assign sequence of size %d to ' +
                 'extended slice of size %d',
-                [Length(Val.Items), Count]));
+                [Length(Seq.Items), Count]));
             { then put the values into them, one by one }
             I := Start;
             J := 0;
@@ -799,7 +884,14 @@ end;
 
 { bool(V): empty things, zero and None are false }
 function OpTruth(const V: TJsonValue): Boolean;
+var
+  Re, Im: Double;
 begin
+  if StringX.IsPyComplex(V) then
+  begin
+    StringX.PyComplexParts(V, Re, Im);
+    Exit((Re <> 0.0) or (Im <> 0.0));
+  end;
   case V.Kind of
     jkNull: Result := False;
     jkBool: Result := V.BoolValue;
@@ -875,7 +967,21 @@ function ValuesEqual(A, B: TJsonValue): Boolean;
 var
   I, J: Integer;
   Found: Boolean;
+  Re, Im, DB, IB: Double;
 begin
+  if StringX.IsPyComplex(A) or StringX.IsPyComplex(B) then
+  begin
+    { the real part decides when the imaginary one is 0 }
+    if not StringX.IsPyComplex(A) then
+      Exit(ValuesEqual(B, A));
+    StringX.PyComplexParts(A, Re, Im);
+    if IsNumeric(B) then
+      Exit((Im = 0.0) and ValuesEqual(Json.JsonNumber(Re), B));
+    if not StringX.IsPyComplex(B) then
+      Exit(False);
+    StringX.PyComplexParts(B, DB, IB);
+    Exit((Re = DB) and (Im = IB));
+  end;
   { 1 == 1.0 == True }
   if IsNumeric(A) and IsNumeric(B) then
   begin
@@ -900,7 +1006,9 @@ begin
     jkString: Result := A.StringValue = B.StringValue;
     jkArray:
       begin
-        if Length(A.Items) <> Length(B.Items) then
+        { a list is never equal to a tuple }
+        if (StringX.IsPyTuple(A) <> StringX.IsPyTuple(B)) or
+          (Length(A.Items) <> Length(B.Items)) then
           Exit(False);
         for I := 0 to High(A.Items) do
           if not ValuesEqual(A.Items[I], B.Items[I]) then
@@ -1004,7 +1112,8 @@ begin
     else
       Exit(cmpEqual);
   end;
-  if (A.Kind = jkArray) and (B.Kind = jkArray) then
+  if (A.Kind = jkArray) and (B.Kind = jkArray) and
+    (StringX.IsPyTuple(A) = StringX.IsPyTuple(B)) then
   begin
     { the first pair that differs decides }
     I := 0;
@@ -1059,11 +1168,28 @@ begin
   Result := (C = cmpGreater) or (C = cmpEqual);
 end;
 
+{ an error for a value that cannot be the key of a dict }
+procedure NeedHashable(const V: TJsonValue);
+var
+  I: Integer;
+begin
+  if IsList(V) or IsDict(V) then
+    raise EOperatorTypeError.Create(Format('unhashable type: ''%s''',
+      [OpTypeName(V)]));
+  { a tuple can be one when all its items can }
+  if V.Kind = jkArray then
+    for I := 0 to High(V.Items) do
+      NeedHashable(V.Items[I]);
+end;
+
 { B in A; note the order of the arguments, as in operator.contains }
 function OpContains(A, B: TJsonValue): Boolean;
 var
   I: Integer;
 begin
+  if StringX.IsPyComplex(A) then
+    raise EOperatorTypeError.Create(
+      'argument of type ''complex'' is not iterable');
   case A.Kind of
     jkArray:
       begin
@@ -1075,12 +1201,7 @@ begin
     jkObject:
       { a dict looks at its keys, but only for a value that can be one }
       begin
-        if B.Kind = jkArray then
-          raise EOperatorTypeError.Create(
-            'unhashable type: ''list''');
-        if B.Kind = jkObject then
-          raise EOperatorTypeError.Create(
-            'unhashable type: ''dict''');
+        NeedHashable(B);
         { no key of another type can be in it }
         if B.Kind <> jkString then
           Exit(False);
@@ -1135,6 +1256,9 @@ var
   Elem: TJsonValue;
 begin
   Result := 0;
+  if StringX.IsPyComplex(Seq) then
+    raise EOperatorTypeError.Create(
+      'argument of type ''complex'' is not iterable');
   case Seq.Kind of
     jkArray:
       for I := 0 to High(Seq.Items) do
@@ -1168,6 +1292,9 @@ var
   I, Len: Integer;
   Elem: TJsonValue;
 begin
+  if StringX.IsPyComplex(Seq) then
+    raise EOperatorTypeError.Create(
+      'argument of type ''complex'' is not iterable');
   case Seq.Kind of
     jkArray:
       for I := 0 to High(Seq.Items) do
@@ -1200,6 +1327,8 @@ end;
 function OpLengthHint(const V: TJsonValue;
   DefaultVal: Int64): Int64;
 begin
+  if StringX.IsPyComplex(V) then
+    Exit(DefaultVal);
   case V.Kind of
     jkArray: Result := Length(V.Items);
     jkObject: Result := Length(V.Keys);
@@ -1230,11 +1359,11 @@ function OpIs(A, B: TJsonValue): Boolean;
 var
   PA, PB: Pointer;
 begin
-  if (A.Kind = jkArray) or (A.Kind = jkObject) or
-    (B.Kind = jkArray) or (B.Kind = jkObject) then
+  if (A.Kind = jkArray) or IsDict(A) or (B.Kind = jkArray) or
+    IsDict(B) then
   begin
     { different types are never the same object }
-    if A.Kind <> B.Kind then
+    if OpTypeName(A) <> OpTypeName(B) then
       Exit(False);
     PA := StoragePtr(A);
     PB := StoragePtr(B);
@@ -1327,12 +1456,16 @@ begin
   Result := N;
 end;
 
-{ the count in a repetition, which must fit in 64 bits }
-function RepeatCount(const V: TJsonValue; const What: string): Int64;
+{ the count in a repetition of Size items, which must fit in 64 bits }
+function RepeatCount(const V: TJsonValue; const What: string;
+  Size: SizeInt): Int64;
 begin
   if IsLarge(V) then
     raise EOperatorOverflowError.Create(
       'cannot fit ''int'' into an index-sized integer');
+  { nothing, however often, is still nothing }
+  if Size = 0 then
+    Exit(0);
   Result := RepeatLimitCheck(IntLikeVal(V), What);
 end;
 
@@ -1341,7 +1474,10 @@ function BinAdd(A, B: TJsonValue; const Sym: string): TJsonValue;
 var
   R: Int64;
   I: Integer;
+  X, Y: TComplex;
 begin
+  if ComplexPair(A, B, X, Y) then
+    Exit(FromComplex(CMath.CAdd(X, Y)));
   if IsNumeric(A) and IsNumeric(B) then
   begin
     if IsIntLike(A) and IsIntLike(B) then
@@ -1362,14 +1498,14 @@ begin
         [OpTypeName(B)]));
     Exit(JsonString(A.StringValue + B.StringValue));
   end;
-  { a new list with the items of both }
+  { a new list or tuple with the items of both }
   if A.Kind = jkArray then
   begin
-    if B.Kind <> jkArray then
+    if OpTypeName(A) <> OpTypeName(B) then
       raise EOperatorTypeError.Create(Format(
-        'can only concatenate list (not "%s") to list',
-        [OpTypeName(B)]));
-    Result := JsonArray([]);
+        'can only concatenate %0:s (not "%1:s") to %0:s',
+        [OpTypeName(A), OpTypeName(B)]));
+    Result := EmptyLike(A);
     for I := 0 to High(A.Items) do
     begin
       SetLength(Result.Items, Length(Result.Items) + 1);
@@ -1389,7 +1525,10 @@ end;
 function BinSub(A, B: TJsonValue; const Sym: string): TJsonValue;
 var
   R: Int64;
+  X, Y: TComplex;
 begin
+  if ComplexPair(A, B, X, Y) then
+    Exit(FromComplex(CMath.CSub(X, Y)));
   if IsNumeric(A) and IsNumeric(B) then
   begin
     if IsIntLike(A) and IsIntLike(B) then
@@ -1419,7 +1558,10 @@ function BinMul(A, B: TJsonValue; const Sym: string): TJsonValue;
 var
   N, I, K: Int64;
   R: Int64;
+  X, Y: TComplex;
 begin
+  if ComplexPair(A, B, X, Y) then
+    Exit(FromComplex(CMath.CMul(X, Y)));
   if IsNumeric(A) and IsNumeric(B) then
   begin
     if IsIntLike(A) and IsIntLike(B) then
@@ -1439,19 +1581,19 @@ begin
   { text * n and n * text }
   if (A.Kind = jkString) and IsIntLike(B) then
   begin
-    N := RepeatCount(B, 'string repeat');
+    N := RepeatCount(B, 'string repeat', Length(A.StringValue));
     Exit(JsonString(RepeatString(A.StringValue, N)));
   end;
   if IsIntLike(A) and (B.Kind = jkString) then
   begin
-    N := RepeatCount(A, 'string repeat');
+    N := RepeatCount(A, 'string repeat', Length(B.StringValue));
     Exit(JsonString(RepeatString(B.StringValue, N)));
   end;
   { list * n and n * list, always a new list }
   if (A.Kind = jkArray) and IsIntLike(B) then
   begin
-    N := RepeatCount(B, 'list repeat');
-    Result := JsonArray([]);
+    N := RepeatCount(B, 'list repeat', Length(A.Items));
+    Result := EmptyLike(A);
     for K := 1 to N do
       for I := 0 to High(A.Items) do
       begin
@@ -1462,8 +1604,8 @@ begin
   end;
   if IsIntLike(A) and (B.Kind = jkArray) then
   begin
-    N := RepeatCount(A, 'list repeat');
-    Result := JsonArray([]);
+    N := RepeatCount(A, 'list repeat', Length(B.Items));
+    Result := EmptyLike(B);
     for K := 1 to N do
       for I := 0 to High(B.Items) do
       begin
@@ -1554,7 +1696,15 @@ end;
 function BinTrueDiv(A, B: TJsonValue; const Sym: string): TJsonValue;
 var
   DA, DB: Double;
+  X, Y: TComplex;
 begin
+  if ComplexPair(A, B, X, Y) then
+    try
+      Exit(FromComplex(CMath.CDiv(X, Y)));
+    except
+      on E: ECMathZeroDivisionError do
+        raise EOperatorZeroDivisionError.Create(E.Message);
+    end;
   if IsNumeric(A) and IsNumeric(B) then
   begin
     { ints and floats have different messages }
@@ -1774,13 +1924,23 @@ begin
   raise EOperatorTypeError.Create(UnsupportedOp(Sym, A, B));
 end;
 
+{ X to the power Y as complex numbers }
+function ComplexPow(const X, Y: TComplex): TJsonValue;
+begin
+  Result := JsonNull;
+  try
+    Result := FromComplex(CMath.CPow(X, Y));
+  except
+    on E: ECMathZeroDivisionError do
+      raise EOperatorZeroDivisionError.Create(E.Message);
+    on E: ECMathOverflowError do
+      raise EOperatorOverflowError.Create(E.Message);
+  end;
+end;
+
 { X to the power Y as floats }
 function FloatPow(X, Y: Double): Double;
 begin
-  { the root of a negative number is complex }
-  if (X < 0) and not (IsInfinite(X) or IsInfinite(Y)) and (Frac(Y) <> 0) then
-    raise EOperatorError.Create(
-      'pow() complex result not representable');
   try
     Result := MathX.Pow(X, Y);
   except
@@ -1806,7 +1966,10 @@ var
   DA, DB: Double;
   Overflow: Boolean;
   Big: TBigNum;
+  X, Y: TComplex;
 begin
+  if ComplexPair(A, B, X, Y) then
+    Exit(ComplexPow(X, Y));
   if IsNumeric(A) and IsNumeric(B) then
   begin
     { two ints give an int, as long as it fits }
@@ -1852,6 +2015,14 @@ begin
     if (DA = 0.0) and (DB < 0) then
       raise EOperatorZeroDivisionError.Create(
         '0.0 cannot be raised to a negative power');
+    { the root of a negative number is complex }
+    if (DA < 0) and not (MathX.IsNan(DA) or MathX.IsNan(DB) or IsInfinite(DA) or
+      IsInfinite(DB)) and (Frac(DB) <> 0) then
+    begin
+      X := CMath.ComplexFrom(DA, 0.0);
+      Y := CMath.ComplexFrom(DB, 0.0);
+      Exit(ComplexPow(X, Y));
+    end;
     Exit(Json.JsonNumber(FloatPow(DA, DB)));
   end;
   raise EOperatorTypeError.Create(UnsupportedOp(Sym, A, B));
@@ -1895,7 +2066,14 @@ end;
 
 { -V }
 function OpNeg(const V: TJsonValue): TJsonValue;
+var
+  Z: TComplex;
 begin
+  if StringX.IsPyComplex(V) then
+  begin
+    StringX.PyComplexParts(V, Z.Re, Z.Im);
+    Exit(FromComplex(CMath.CNeg(Z)));
+  end;
   if IsIntLike(V) then
   begin
     { the positive number needs more than 64 bits }
@@ -1911,7 +2089,19 @@ end;
 
 { abs(V) }
 function OpAbs(const V: TJsonValue): TJsonValue;
+var
+  Z: TComplex;
 begin
+  if StringX.IsPyComplex(V) then
+  begin
+    StringX.PyComplexParts(V, Z.Re, Z.Im);
+    try
+      Exit(Json.JsonNumber(CMath.CAbs(Z)));
+    except
+      on E: ECMathOverflowError do
+        raise EOperatorOverflowError.Create(E.Message);
+    end;
+  end;
   if IsIntLike(V) then
   begin
     { the same here }
@@ -1943,8 +2133,8 @@ begin
     Exit(V);
   if IsIntLike(V) then
     Exit(JsonInt(IntLikeVal(V)));
-  if IsFloat(V) then
-    Exit(JsonNumber(V.NumberValue));
+  if IsFloat(V) or StringX.IsPyComplex(V) then
+    Exit(V);
   raise EOperatorTypeError.Create(Format(
     'bad operand type for unary +: ''%s''', [OpTypeName(V)]));
 end;
@@ -2038,7 +2228,7 @@ begin
     end;
   end;
   { A | B: the keys of A first, B wins for the values }
-  if (Op = '|') and (A.Kind = jkObject) and (B.Kind = jkObject) then
+  if (Op = '|') and IsDict(A) and IsDict(B) then
   begin
     Result := DictCopy(A);
     for I := 0 to High(B.Keys) do
@@ -2199,6 +2389,15 @@ var
   NewItems: array of TJsonValue;
   N, K: Integer;
 begin
+  if StringX.IsPyTuple(Obj) or StringX.IsPyComplex(Obj) then
+  begin
+    { a sequence has another message for an int }
+    if StringX.IsPyTuple(Obj) and (Key.Kind = 0) then
+      raise EOperatorTypeError.Create(
+        '''tuple'' object doesn''t support item deletion');
+    raise EOperatorTypeError.Create(Format(
+      '''%s'' object does not support item deletion', [OpTypeName(Obj)]));
+  end;
   case Obj.Kind of
     jkArray:
       begin
@@ -2289,6 +2488,8 @@ var
   I, N: Integer;
 begin
   Add := nil;
+  if StringX.IsPyComplex(B) then
+    raise EOperatorTypeError.Create('''complex'' object is not iterable');
   { collect first: B can be the list itself }
   case B.Kind of
     jkArray: Add := Copy(B.Items, 0, Length(B.Items));
@@ -2328,10 +2529,8 @@ begin
         S := K.StringValue;
         Result := True;
       end;
-    jkArray, jkObject:
-      raise EOperatorTypeError.Create(Format('unhashable type: ''%s''',
-        [OpTypeName(K)]));
   else
+    NeedHashable(K);
     Result := False;
   end;
 end;
@@ -2356,6 +2555,9 @@ begin
   case B.Kind of
     jkObject:
       begin
+        if not IsDict(B) then
+          raise EOperatorTypeError.Create(
+            '''complex'' object is not iterable');
         for I := 0 to High(B.Keys) do
           DictPut(D, B.Keys[I], B.Values[I]);
         Exit;
@@ -2408,6 +2610,9 @@ begin
       { and so are the two keys of a dict }
       jkObject:
         begin
+          if not IsDict(E) then
+            raise EOperatorTypeError.Create(Format('cannot convert ' +
+              'dictionary update sequence element #%d to a sequence', [I]));
           if Length(E.Keys) <> 2 then
             raise EOperatorValueError.Create(Format(
               'dictionary update sequence element #%d has length %d; ' +
@@ -2427,7 +2632,7 @@ end;
 { A += B: a list grows in place, anything else gives a new value }
 function OpIAdd(var A: TJsonValue; B: TJsonValue): TJsonValue;
 begin
-  if A.Kind = jkArray then
+  if IsList(A) then
   begin
     ListExtend(A, B);
     Exit(A);
@@ -2446,13 +2651,13 @@ var
   Orig: array of TJsonValue;
   I, Base: Integer;
 begin
-  if A.Kind = jkArray then
+  if IsList(A) then
   begin
     if not IsIntLike(B) then
       raise EOperatorTypeError.Create(Format(
         'can''t multiply sequence by non-int of type ''%s''',
         [OpTypeName(B)]));
-    N := RepeatCount(B, 'list repeat');
+    N := RepeatCount(B, 'list repeat', Length(A.Items));
     { remember the items, then write them N times }
     Orig := Copy(A.Items, 0, Length(A.Items));
     SetLength(A.Items, 0);
@@ -2467,7 +2672,7 @@ begin
   end;
   { PyNumber_InPlaceMultiply: a dict has sequence methods but no
     repeat, so the right operand is not tried. }
-  if A.Kind = jkObject then
+  if IsDict(A) then
     raise EOperatorTypeError.Create(UnsupportedOp('*=', A, B));
   Result := BinMul(A, B, '*=');
 end;
@@ -2501,7 +2706,7 @@ end;
 function OpIOr(var A: TJsonValue; B: TJsonValue): TJsonValue;
 begin
   { a dict takes over the pairs of B, which can also be a list of pairs }
-  if A.Kind = jkObject then
+  if IsDict(A) then
   begin
     DictUpdate(A, B);
     Exit(A);
@@ -2605,22 +2810,110 @@ begin
   for I := 0 to High(OpMethods) do
     if (OpMethods[I].TypeName = TN) and (OpMethods[I].Name = FName) then
       Exit(OpMethods[I].Fn(Obj, FArgs, FKwNames, FKwValues));
+  { a bool has all methods of an int }
+  if Obj.Kind = jkBool then
+    for I := 0 to High(OpMethods) do
+      if (OpMethods[I].TypeName = 'int') and (OpMethods[I].Name = FName) then
+        Exit(OpMethods[I].Fn(Obj, FArgs, FKwNames, FKwValues));
   raise EOperatorAttributeError.Create(Format(
     '''%s'' object has no attribute ''%s''', [TN, FName]));
 end;
 
 { ---- argument helpers for the built-in methods ---- }
 
-{ check the number of arguments; most methods take no keywords }
-procedure Arity(const Meth: string; const Args: array of TJsonValue;
-  const KwNames: TStringArray; MinN, MaxN: Integer);
+{ the plural of "argument" }
+function ArgumentS(N: Integer): string;
 begin
+  if N = 1 then
+    Result := IntToStr(N) + ' argument'
+  else
+    Result := IntToStr(N) + ' arguments';
+end;
+
+{ check the number of arguments of a method that takes no keywords. Meth is
+  type.name. CPython has three ways to count: for a method with no argument
+  or with one, for the methods that Argument Clinic wrote, and with Parsed
+  for those that call PyArg_ParseTuple. }
+procedure Arity(const Meth: string; const Args: array of TJsonValue;
+  const KwNames: TStringArray; MinN, MaxN: Integer;
+  Parsed: Boolean = False);
+var
+  N, Want: Integer;
+  Name, Bound: string;
+begin
+  Name := Copy(Meth, Pos('.', Meth) + 1, MaxInt);
   if Length(KwNames) > 0 then
-    raise EOperatorTypeError.Create(Meth + '() takes no keyword arguments');
-  if (Length(Args) < MinN) or (Length(Args) > MaxN) then
+  begin
+    if not Parsed then
+      Name := Meth;
+    raise EOperatorTypeError.Create(Name + '() takes no keyword arguments');
+  end;
+  N := Length(Args);
+  if (N >= MinN) and (N <= MaxN) then
+    Exit;
+  if MaxN = 0 then
     raise EOperatorTypeError.Create(Format(
-      '%s() takes from %d to %d arguments (%d given)',
-      [Meth, MinN, MaxN, Length(Args)]));
+      '%s() takes no arguments (%d given)', [Meth, N]));
+  if (MinN = 1) and (MaxN = 1) then
+    raise EOperatorTypeError.Create(Format(
+      '%s() takes exactly one argument (%d given)', [Meth, N]));
+  Want := MinN;
+  Bound := 'at least ';
+  if N > MaxN then
+  begin
+    Want := MaxN;
+    Bound := 'at most ';
+  end;
+  if MinN = MaxN then
+    Bound := '';
+  if Parsed then
+    raise EOperatorTypeError.Create(Format(
+      '%s() takes %s%s (%d given)', [Name, Bound, ArgumentS(Want), N]));
+  raise EOperatorTypeError.Create(Format(
+    '%s expected %s%s, got %d', [Name, Bound, ArgumentS(Want), N]));
+end;
+
+{ the arguments of a method that takes them by place or by name, in the order
+  of Names; False in Given for one that is missing }
+procedure NamedArgs(const Meth: string; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue;
+  const Names: array of string; out Values: TJsonValueArray;
+  out Given: TBooleanDynArray);
+var
+  I, J: Integer;
+  Found: Boolean;
+begin
+  Values := nil;
+  Given := nil;
+  SetLength(Values, Length(Names));
+  SetLength(Given, Length(Names));
+  if Length(Args) + Length(KwNames) > Length(Names) then
+    raise EOperatorTypeError.Create(Format(
+      '%s() takes at most %s (%d given)',
+      [Meth, ArgumentS(Length(Names)), Length(Args) + Length(KwNames)]));
+  for I := 0 to High(Args) do
+  begin
+    Values[I] := Args[I];
+    Given[I] := True;
+  end;
+  for J := 0 to High(KwNames) do
+  begin
+    Found := False;
+    for I := 0 to High(Names) do
+      if Names[I] = KwNames[J] then
+      begin
+        Found := True;
+        if Given[I] then
+          raise EOperatorTypeError.Create(Format('argument for %s() given ' +
+            'by name (''%s'') and position (%d)', [Meth, Names[I], I + 1]));
+        Values[I] := KwValues[J];
+        Given[I] := True;
+      end;
+    if not Found then
+      raise EOperatorTypeError.Create(Format(
+        '''%s'' is an invalid keyword argument for %s()',
+        [KwNames[J], Meth]));
+  end;
 end;
 
 { an int argument }
@@ -2713,7 +3006,7 @@ var
   I, N: Int64;
   K: Integer;
 begin
-  Arity('insert', Args, KwNames, 2, 2);
+  Arity('list.insert', Args, KwNames, 2, 2);
   I := AsIndex(Args[0]);
   N := Length(Self.Items);
   { insert never fails: the place is moved into the list }
@@ -2738,7 +3031,7 @@ function LmPop(var Self: TJsonValue; const Args: array of TJsonValue;
 var
   I, N: Int64;
 begin
-  Arity('pop', Args, KwNames, 0, 1);
+  Arity('list.pop', Args, KwNames, 0, 1);
   { without an argument: the last item }
   I := -1;
   if Length(Args) = 1 then
@@ -2775,7 +3068,7 @@ function LmIndex(var Self: TJsonValue; const Args: array of TJsonValue;
 var
   Start, Stop, N, I: Int64;
 begin
-  Arity('index', Args, KwNames, 1, 3);
+  Arity('list.index', Args, KwNames, 1, 3);
   N := Length(Self.Items);
   Start := 0;
   Stop := High(Int64);
@@ -2877,7 +3170,7 @@ var
   K: string;
   I: Integer;
 begin
-  Arity('get', Args, KwNames, 1, 2);
+  Arity('dict.get', Args, KwNames, 1, 2);
   { a key that is no str is just not there }
   if DictKeyOf(Args[0], K) then
   begin
@@ -2922,8 +3215,8 @@ begin
   Result := JsonArray([]);
   SetLength(Result.Items, Length(Self.Keys));
   for I := 0 to High(Self.Keys) do
-    { each pair is a list of two }
-    Result.Items[I] := JsonArray([JsonString(Self.Keys[I]), Self.Values[I]]);
+    Result.Items[I] := StringX.PyTuple([Json.JsonString(Self.Keys[I]),
+      Self.Values[I]]);
 end;
 
 { remove one key and its value }
@@ -2946,8 +3239,9 @@ var
   K: string;
   I: Integer;
 begin
-  Arity('pop', Args, KwNames, 1, 2);
-  if DictKeyOf(Args[0], K) then
+  Arity('dict.pop', Args, KwNames, 1, 2);
+  { an empty dict does not look at the key }
+  if (Length(Self.Keys) > 0) and DictKeyOf(Args[0], K) then
   begin
     I := DictFind(Self, K);
     if I >= 0 then
@@ -2973,7 +3267,7 @@ begin
     raise EOperatorKeyError.Create('''popitem(): dictionary is empty''');
   { the last pair goes }
   I := High(Self.Keys);
-  Result := JsonArray([JsonString(Self.Keys[I]), Self.Values[I]]);
+  Result := StringX.PyTuple([Json.JsonString(Self.Keys[I]), Self.Values[I]]);
   DictDeleteAt(Self, I);
 end;
 
@@ -2983,7 +3277,7 @@ var
   K: string;
   I: Integer;
 begin
-  Arity('setdefault', Args, KwNames, 1, 2);
+  Arity('dict.setdefault', Args, KwNames, 1, 2);
   K := NeedStrKey(Args[0]);
   { there already: its value; else put the default in }
   I := DictFind(Self, K);
@@ -3018,9 +3312,7 @@ var
   I: Integer;
 begin
   { at most one dict or list of pairs, then name=value }
-  if Length(Args) > 1 then
-    raise EOperatorTypeError.Create(Format(
-      'update expected at most 1 argument, got %d', [Length(Args)]));
+  Arity('dict.update', Args, nil, 0, 1);
   if Length(Args) = 1 then
     DictUpdate(Self, Args[0]);
   for I := 0 to High(KwNames) do
@@ -3104,7 +3396,7 @@ var
   C, Sub: TStringArray;
   Start, Stop, R: Int64;
 begin
-  Arity(Meth, Args, KwNames, 1, 3);
+  Arity('str.' + Meth, Args, KwNames, 1, 3, True);
   C := CpSplit(Self.StringValue);
   { the limits come after the text to look for }
   StrSliceArgs(Args, 1, Length(C), Start, Stop);
@@ -3146,7 +3438,7 @@ var
   C, Sub: TStringArray;
   Start, Stop, I, R: Int64;
 begin
-  Arity('count', Args, KwNames, 1, 3);
+  Arity('str.count', Args, KwNames, 1, 3, True);
   C := CpSplit(Self.StringValue);
   StrSliceArgs(Args, 1, Length(C), Start, Stop);
   Sub := CpSplit(NeedStr(Args[0], 'must be str, not %s'));
@@ -3173,30 +3465,48 @@ end;
 function StrTailMatch(const Self: TJsonValue; const Args: array of TJsonValue;
   const KwNames: TStringArray; const Meth: string; AtEnd: Boolean): TJsonValue;
 var
-  C, Sub: TStringArray;
-  Start, Stop, At: Int64;
-  J: Integer;
+  C: TStringArray;
+  Start, Stop: Int64;
+  I: Integer;
+
+  { tailmatch }
+  function Matches(const Sub: TStringArray): Boolean;
+  var
+    J: Integer;
+    Last, At: Int64;
+  begin
+    { the last place where Sub could begin }
+    Last := Stop - Length(Sub);
+    { no room for it }
+    if Last < Start then
+      Exit(False);
+    if Length(Sub) = 0 then
+      Exit(True);
+    if AtEnd then
+      At := Last
+    else
+      At := Start;
+    for J := 0 to High(Sub) do
+      if C[Integer(At) + J] <> Sub[J] then
+        Exit(False);
+    Result := True;
+  end;
+
 begin
-  Arity(Meth, Args, KwNames, 1, 3);
+  Arity('str.' + Meth, Args, KwNames, 1, 3, True);
   C := CpSplit(Self.StringValue);
   StrSliceArgs(Args, 1, Length(C), Start, Stop);
-  Sub := CpSplit(NeedStr(Args[0], Meth +
-    ' first arg must be str or a tuple of str, not %s'));
-  { the last place where Sub could begin }
-  Stop := Stop - Length(Sub);
-  { no room for it }
-  if Stop < Start then
-    Exit(JsonBool(False));
-  if Length(Sub) = 0 then
-    Exit(JsonBool(True));
-  if AtEnd then
-    At := Stop
-  else
-    At := Start;
-  for J := 0 to High(Sub) do
-    if C[Integer(At) + J] <> Sub[J] then
-      Exit(JsonBool(False));
-  Result := JsonBool(True);
+  { one of several texts }
+  if StringX.IsPyTuple(Args[0]) then
+  begin
+    for I := 0 to High(Args[0].Items) do
+      if Matches(CpSplit(NeedStr(Args[0].Items[I], 'tuple for ' + Meth +
+        ' must only contain str, not %s'))) then
+        Exit(Json.JsonBool(True));
+    Exit(Json.JsonBool(False));
+  end;
+  Result := Json.JsonBool(Matches(CpSplit(NeedStr(Args[0], Meth +
+    ' first arg must be str or a tuple of str, not %s'))));
 end;
 
 function SmStartsWith(var Self: TJsonValue; const Args: array of TJsonValue;
@@ -3218,7 +3528,7 @@ var
   NewS, R: string;
   Count, Done, I, P: Int64;
 begin
-  Arity('replace', Args, KwNames, 2, 3);
+  Arity('str.replace', Args, KwNames, 2, 3);
   OldC := CpSplit(NeedStrClinic(Args[0], 'replace() argument 1 must be str, not %s'));
   NewS := NeedStrClinic(Args[1], 'replace() argument 2 must be str, not %s');
   Count := -1;
@@ -3275,8 +3585,10 @@ var
   I: Integer;
   R: string;
 begin
-  Arity('join', Args, KwNames, 1, 1);
+  Arity('str.join', Args, KwNames, 1, 1);
   Parts := nil;
+  if StringX.IsPyComplex(Args[0]) then
+    raise EOperatorTypeError.Create('can only join an iterable');
   { what can be joined: a list, a text or the keys of a dict }
   case Args[0].Kind of
     jkArray:
@@ -3320,44 +3632,18 @@ procedure SplitArgs(const Meth: string; const Args: array of TJsonValue;
   const KwNames: TStringArray; const KwValues: array of TJsonValue;
   out HasSep: Boolean; out Sep: string; out MaxSplit: Int64);
 var
-  SepV, MaxV: TJsonValue;
-  HaveSep, HaveMax: Boolean;
-  I: Integer;
+  V: TJsonValueArray;
+  Given: TBooleanDynArray;
 begin
-  { collect both from positions and names }
-  if Length(Args) > 2 then
-    raise EOperatorTypeError.Create(Format(
-      '%s() takes at most 2 arguments (%d given)', [Meth, Length(Args)]));
-  SepV := JsonNull;
-  MaxV := JsonInt(-1);
-  HaveSep := Length(Args) > 0;
-  HaveMax := Length(Args) > 1;
-  if HaveSep then
-    SepV := Args[0];
-  if HaveMax then
-    MaxV := Args[1];
-  for I := 0 to High(KwNames) do
-    { a name given twice falls through to the error }
-    if (KwNames[I] = 'sep') and not HaveSep then
-    begin
-      SepV := KwValues[I];
-      HaveSep := True;
-    end
-    else if (KwNames[I] = 'maxsplit') and not HaveMax then
-    begin
-      MaxV := KwValues[I];
-      HaveMax := True;
-    end
-    else
-      raise EOperatorTypeError.Create(Format(
-        '%s() got an unexpected or repeated keyword argument ''%s''',
-        [Meth, KwNames[I]]));
+  NamedArgs(Meth, Args, KwNames, KwValues, ['sep', 'maxsplit'], V, Given);
   { Argument parsing converts maxsplit before the sep type check. }
-  MaxSplit := AsIndex(MaxV);
-  HasSep := SepV.Kind <> jkNull;
+  MaxSplit := -1;
+  if Given[1] then
+    MaxSplit := AsIndex(V[1]);
+  HasSep := Given[0] and (V[0].Kind <> jkNull);
   Sep := '';
   if HasSep then
-    Sep := NeedStr(SepV, 'must be str or None, not %s');
+    Sep := NeedStr(V[0], 'must be str or None, not %s');
   { a negative number means no limit }
   if MaxSplit < 0 then
     MaxSplit := High(Int64);
@@ -3520,7 +3806,7 @@ var
   end;
 
 begin
-  Arity(Meth, Args, KwNames, 0, 1);
+  Arity('str.' + Meth, Args, KwNames, 0, 1);
   { without an argument, or with None: white space }
   UseWs := (Length(Args) = 0) or (Args[0].Kind = jkNull);
   Chars := nil;
@@ -3570,7 +3856,7 @@ var
   C, SepC: TStringArray;
   P: Int64;
 begin
-  Arity(Meth, Args, KwNames, 1, 1);
+  Arity('str.' + Meth, Args, KwNames, 1, 1);
   SepC := CpSplit(NeedStr(Args[0], 'must be str, not %s'));
   if Length(SepC) = 0 then
     raise EOperatorValueError.Create('empty separator');
@@ -3583,13 +3869,13 @@ begin
   if P < 0 then
   begin
     if FromRight then
-      Exit(JsonArray([JsonString(''), JsonString(''),
+      Exit(StringX.PyTuple([Json.JsonString(''), Json.JsonString(''),
         JsonString(Self.StringValue)]));
-    Exit(JsonArray([JsonString(Self.StringValue), JsonString(''),
-      JsonString('')]));
+    Exit(StringX.PyTuple([Json.JsonString(Self.StringValue),
+      Json.JsonString(''), Json.JsonString('')]));
   end;
   { before, the separator, after }
-  Result := JsonArray([JsonString(CpJoin(C, 0, Integer(P))),
+  Result := StringX.PyTuple([Json.JsonString(CpJoin(C, 0, Integer(P))),
     JsonString(Args[0].StringValue),
     JsonString(CpJoin(C, Integer(P) + Length(SepC), Length(C)))]);
 end;
@@ -3612,7 +3898,7 @@ function SmRemovePrefix(var Self: TJsonValue; const Args: array of TJsonValue;
 var
   P: string;
 begin
-  Arity('removeprefix', Args, KwNames, 1, 1);
+  Arity('str.removeprefix', Args, KwNames, 1, 1);
   P := NeedStrClinic(Args[0], 'removeprefix() argument must be str, not %s');
   if (P <> '') and (Copy(Self.StringValue, 1, Length(P)) = P) then
     Result := JsonString(Copy(Self.StringValue, Length(P) + 1, MaxInt))
@@ -3626,7 +3912,7 @@ var
   P: string;
   N: Integer;
 begin
-  Arity('removesuffix', Args, KwNames, 1, 1);
+  Arity('str.removesuffix', Args, KwNames, 1, 1);
   P := NeedStrClinic(Args[0], 'removesuffix() argument must be str, not %s');
   N := Length(Self.StringValue);
   { it must fit, and be at the end }
@@ -3635,6 +3921,563 @@ begin
     Result := JsonString(Copy(Self.StringValue, 1, N - Length(P)))
   else
     Result := JsonString(Self.StringValue);
+end;
+
+{ ---- tuple methods ---- }
+
+function TmIndex(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+begin
+  Arity('tuple.index', Args, KwNames, 1, 3);
+  try
+    Result := LmIndex(Self, Args, KwNames, KwValues);
+  except
+    on EOperatorValueError do
+      raise EOperatorValueError.Create('tuple.index(x): x not in tuple');
+  end;
+end;
+
+function TmCount(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+begin
+  Arity('tuple.count', Args, KwNames, 1, 1);
+  Result := LmCount(Self, Args, KwNames, KwValues);
+end;
+
+{ ---- more methods of lists and dicts ---- }
+
+function LmSort(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+var
+  V: TJsonValueArray;
+  Given: TBooleanDynArray;
+  Buf: TJsonValueArray;
+  Rev: Boolean;
+
+  { a merge sort, so equal items keep their order }
+  procedure Sort(Lo, Hi: Integer);
+  var
+    Mid, I, J, K: Integer;
+  begin
+    if Hi - Lo < 1 then
+      Exit;
+    Mid := (Lo + Hi) div 2;
+    Sort(Lo, Mid);
+    Sort(Mid + 1, Hi);
+    I := Lo;
+    J := Mid + 1;
+    for K := Lo to Hi do
+      if (J > Hi) or ((I <= Mid) and
+        not PyOperator.OpLt(Self.Items[J], Self.Items[I])) then
+      begin
+        Buf[K] := Self.Items[I];
+        Inc(I);
+      end
+      else
+      begin
+        Buf[K] := Self.Items[J];
+        Inc(J);
+      end;
+    for K := Lo to Hi do
+      Self.Items[K] := Buf[K];
+  end;
+
+begin
+  if (Length(Args) > 0) and (Length(Args) + Length(KwNames) <= 2) then
+    raise EOperatorTypeError.Create('sort() takes no positional arguments');
+  NamedArgs('sort', Args, KwNames, KwValues, ['key', 'reverse'], V, Given);
+  if Given[0] and (V[0].Kind <> jkNull) then
+    raise EOperatorTypeError.Create(Format(
+      '''%s'' object is not callable', [OpTypeName(V[0])]));
+  Rev := Given[1] and PyOperator.OpTruth(V[1]);
+  { reversed before and after, so that equal items keep their order }
+  if Rev then
+    ReverseItems(Self);
+  Buf := nil;
+  SetLength(Buf, Length(Self.Items));
+  Sort(0, High(Self.Items));
+  if Rev then
+    ReverseItems(Self);
+  Result := JsonNull;
+end;
+
+function DmFromKeys(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+var
+  Keys, V: TJsonValue;
+  I: Integer;
+begin
+  Arity('dict.fromkeys', Args, KwNames, 1, 2);
+  Keys := Json.JsonArray([]);
+  ListExtend(Keys, Args[0]);
+  V := JsonNull;
+  if Length(Args) = 2 then
+    V := Args[1];
+  Result := Json.JsonObject(nil, []);
+  for I := 0 to High(Keys.Items) do
+    DictPut(Result, NeedStrKey(Keys.Items[I]), V);
+end;
+
+{ ---- the other str methods, with the functions of PyStr ---- }
+
+type
+  TTextFunc = function(const S: string): string;
+  TTestFunc = function(const S: string): Boolean;
+
+{ a method without arguments that gives a text }
+function TextMethod(Fn: TTextFunc; const Name: string;
+  const Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray): TJsonValue;
+begin
+  Arity('str.' + Name, Args, KwNames, 0, 0);
+  Result := Json.JsonString(Fn(Self.StringValue));
+end;
+
+{ and one that gives a bool }
+function TestMethod(Fn: TTestFunc; const Name: string;
+  const Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray): TJsonValue;
+begin
+  Arity('str.' + Name, Args, KwNames, 0, 0);
+  Result := Json.JsonBool(Fn(Self.StringValue));
+end;
+
+function SmCapitalize(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+begin
+  Result := TextMethod(@PyStr.Capitalize, 'capitalize', Self, Args, KwNames);
+end;
+
+function SmCaseFold(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+begin
+  Result := TextMethod(@PyStr.CaseFold, 'casefold', Self, Args, KwNames);
+end;
+
+function SmLower(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+begin
+  Result := TextMethod(@PyStr.Lower, 'lower', Self, Args, KwNames);
+end;
+
+function SmSwapCase(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+begin
+  Result := TextMethod(@PyStr.SwapCase, 'swapcase', Self, Args, KwNames);
+end;
+
+function SmTitle(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+begin
+  Result := TextMethod(@PyStr.Title, 'title', Self, Args, KwNames);
+end;
+
+function SmUpper(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+begin
+  Result := TextMethod(@PyStr.Upper, 'upper', Self, Args, KwNames);
+end;
+
+function SmIsAlnum(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+begin
+  Result := TestMethod(@PyStr.IsAlnum, 'isalnum', Self, Args, KwNames);
+end;
+
+function SmIsAlpha(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+begin
+  Result := TestMethod(@PyStr.IsAlpha, 'isalpha', Self, Args, KwNames);
+end;
+
+function SmIsAscii(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+begin
+  Result := TestMethod(@PyStr.IsAscii, 'isascii', Self, Args, KwNames);
+end;
+
+function SmIsDecimal(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+begin
+  Result := TestMethod(@PyStr.IsDecimal, 'isdecimal', Self, Args, KwNames);
+end;
+
+function SmIsDigit(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+begin
+  Result := TestMethod(@PyStr.IsDigit, 'isdigit', Self, Args, KwNames);
+end;
+
+function SmIsIdentifier(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+begin
+  Result := TestMethod(@StringX.PythonIsIdentifier, 'isidentifier', Self, Args,
+    KwNames);
+end;
+
+function SmIsLower(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+begin
+  Result := TestMethod(@PyStr.IsLower, 'islower', Self, Args, KwNames);
+end;
+
+function SmIsNumeric(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+begin
+  Result := TestMethod(@PyStr.IsNumeric, 'isnumeric', Self, Args, KwNames);
+end;
+
+function SmIsPrintable(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+begin
+  Result := TestMethod(@PyStr.IsPrintable, 'isprintable', Self, Args, KwNames);
+end;
+
+function SmIsSpace(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+begin
+  Result := TestMethod(@PyStr.IsSpace, 'isspace', Self, Args, KwNames);
+end;
+
+function SmIsTitle(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+begin
+  Result := TestMethod(@PyStr.IsTitle, 'istitle', Self, Args, KwNames);
+end;
+
+function SmIsUpper(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+begin
+  Result := TestMethod(@PyStr.IsUpper, 'isupper', Self, Args, KwNames);
+end;
+
+{ an argument that C keeps in an int }
+function AsCInt(const V: TJsonValue): Integer;
+var
+  N: Int64;
+begin
+  if IsLarge(V) then
+    raise EOperatorOverflowError.Create(
+      'Python int too large to convert to C int');
+  N := AsIndex(V);
+  if (N < Low(Integer)) or (N > High(Integer)) then
+    raise EOperatorOverflowError.Create(
+      'Python int too large to convert to C int');
+  Result := Integer(N);
+end;
+
+type
+  TPadFunc = function(const S: string; Width: Integer;
+    const Fill: string): string;
+
+{ center, ljust and rjust }
+function PadMethod(Fn: TPadFunc; const Name: string;
+  const Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray): TJsonValue;
+var
+  Width: Int64;
+  Fill: string;
+begin
+  Arity('str.' + Name, Args, KwNames, 1, 2);
+  Width := AsIndex(Args[0]);
+  Fill := ' ';
+  if Length(Args) = 2 then
+  begin
+    Fill := NeedStr(Args[1],
+      'The fill character must be a unicode character, not %s');
+    if CpLenOf(Fill) <> 1 then
+      raise EOperatorTypeError.Create(
+        'The fill character must be exactly one character long');
+  end;
+  if Width > 100000000 then
+    raise EOperatorError.Create(Name + ': result too large');
+  if Width < 0 then
+    Width := 0;
+  Result := Json.JsonString(Fn(Self.StringValue, Integer(Width), Fill));
+end;
+
+function SmCenter(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+begin
+  Result := PadMethod(@PyStr.Center, 'center', Self, Args, KwNames);
+end;
+
+function SmLJust(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+begin
+  Result := PadMethod(@PyStr.LJust, 'ljust', Self, Args, KwNames);
+end;
+
+function SmRJust(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+begin
+  Result := PadMethod(@PyStr.RJust, 'rjust', Self, Args, KwNames);
+end;
+
+function SmZFill(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+var
+  Width: Int64;
+begin
+  Arity('str.zfill', Args, KwNames, 1, 1);
+  Width := AsIndex(Args[0]);
+  if Width > 100000000 then
+    raise EOperatorError.Create('zfill: result too large');
+  if Width < 0 then
+    Width := 0;
+  Result := Json.JsonString(PyStr.ZFill(Self.StringValue, Integer(Width)));
+end;
+
+function SmExpandTabs(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+var
+  V: TJsonValueArray;
+  Given: TBooleanDynArray;
+  Size: Integer;
+begin
+  NamedArgs('expandtabs', Args, KwNames, KwValues, ['tabsize'], V, Given);
+  Size := 8;
+  if Given[0] then
+    Size := AsCInt(V[0]);
+  if Size > 100000000 then
+    raise EOperatorError.Create('expandtabs: result too large');
+  Result := Json.JsonString(PyStr.ExpandTabs(Self.StringValue, Size));
+end;
+
+function SmSplitLines(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+var
+  V: TJsonValueArray;
+  Given: TBooleanDynArray;
+  Lines: TStringArray;
+  I: Integer;
+begin
+  NamedArgs('splitlines', Args, KwNames, KwValues, ['keepends'], V, Given);
+  Lines := PyStr.SplitLines(Self.StringValue,
+    Given[0] and PyOperator.OpTruth(V[0]));
+  Result := Json.JsonArray([]);
+  for I := 0 to High(Lines) do
+    AddPart(Result, Lines[I]);
+end;
+
+{ Go through the fields of Fmt as str.format does and raise its errors about
+  the arguments: Count is their number, and for format_map (Map) Source is
+  its argument. Next counts the fields without a number. }
+procedure CheckFields(F: TStringFormatter; const Fmt: string;
+  Count: Integer; Map: Boolean; const Source: TJsonValue;
+  var Next: Integer);
+var
+  Items: TFormatParseArray;
+  Name: string;
+  I, P, Idx: Integer;
+begin
+  Items := F.Parse(Fmt);
+  for I := 0 to High(Items) do
+  begin
+    if not Items[I].HasField then
+      Continue;
+    { what comes before an attribute or an index }
+    Name := Items[I].FieldName;
+    P := 1;
+    while (P <= Length(Name)) and not (Name[P] in ['.', '[']) do
+      Inc(P);
+    SetLength(Name, P - 1);
+    Idx := -1;
+    if Name = '' then
+    begin
+      Idx := Next;
+      Inc(Next);
+    end
+    else if not TryStrToInt(Name, Idx) or not (Name[1] in ['0'..'9']) then
+      Idx := -1;
+    if Map and (Idx >= 0) then
+      raise EOperatorValueError.Create(
+        'Format string contains positional fields');
+    if Idx >= Count then
+      raise EOperatorIndexError.Create(Format('Replacement index %d out of ' +
+        'range for positional args tuple', [Idx]));
+    { gives the error of a value that has no such key }
+    if Map and not IsDict(Source) then
+      PyOperator.OpGetItem(Source, PyOperator.StrKeyOf(Name));
+    { a format can have fields of its own }
+    if Pos('{', Items[I].FormatSpec) > 0 then
+      CheckFields(F, Items[I].FormatSpec, Count, Map, Source, Next);
+  end;
+end;
+
+{ str.format, with the errors of this unit }
+function FormatText(const Fmt: string; const Args: array of TJsonValue;
+  const KwNames: TStringArray;
+  const KwValues: array of TJsonValue): TJsonValue;
+var
+  F: TStringFormatter;
+  Next: Integer;
+begin
+  Result := JsonNull;
+  F := TStringFormatter.Create;
+  try
+    try
+      Result := Json.JsonString(F.VFormat(Fmt, Args, KwNames, KwValues));
+    except
+      on E: EFormatterTypeError do
+        raise EOperatorTypeError.Create(E.Message);
+      on E: EFormatterKeyError do
+        raise EOperatorKeyError.Create(E.Message);
+      on E: EFormatterIndexError do
+      begin
+        { an argument, or an item of one }
+        Next := 0;
+        CheckFields(F, Fmt, Length(Args), False, JsonNull, Next);
+        raise EOperatorIndexError.Create(E.Message);
+      end;
+      on E: EFormatterAttributeError do
+        raise EOperatorAttributeError.Create(E.Message);
+      on E: EFormatterOverflowError do
+        raise EOperatorOverflowError.Create(E.Message);
+      on E: EFormatterValueError do
+        raise EOperatorValueError.Create(E.Message);
+    end;
+  finally
+    F.Free;
+  end;
+end;
+
+function SmFormat(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+begin
+  Result := FormatText(Self.StringValue, Args, KwNames, KwValues);
+end;
+
+function SmFormatMap(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+var
+  F: TStringFormatter;
+  Next: Integer;
+begin
+  Arity('str.format_map', Args, KwNames, 1, 1);
+  Next := 0;
+  F := TStringFormatter.Create;
+  try
+    try
+      CheckFields(F, Self.StringValue, 0, True, Args[0], Next);
+    except
+      on E: EFormatterValueError do
+        raise EOperatorValueError.Create(E.Message);
+    end;
+  finally
+    F.Free;
+  end;
+  { without a dict there are no fields now }
+  if IsDict(Args[0]) then
+    Result := FormatText(Self.StringValue, [], Args[0].Keys, Args[0].Values)
+  else
+    Result := FormatText(Self.StringValue, [], nil, []);
+end;
+
+{ ---- methods of numbers ---- }
+
+function ImBitLength(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+begin
+  Arity(OpTypeName(Self) + '.bit_length', Args, KwNames, 0, 0);
+  Result := Json.JsonInt(BigNum.BigBitLength(IntBig(Self)));
+end;
+
+function ImBitCount(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+var
+  B: TBigNum;
+  N: Int64;
+  Low32: Int64;
+begin
+  Arity(OpTypeName(Self) + '.bit_count', Args, KwNames, 0, 0);
+  B := BigNum.BigAbs(IntBig(Self));
+  N := 0;
+  while not BigNum.BigIsZero(B) do
+  begin
+    { 32 bits at a time }
+    Low32 := 0;
+    BigNum.BigTryToInt64(BigNum.BigAnd(B, BigNum.BigFromInt64($FFFFFFFF)),
+      Low32);
+    Inc(N, PopCnt(LongWord(Low32)));
+    B := BigNum.BigShr(B, 32);
+  end;
+  Result := Json.JsonInt(N);
+end;
+
+function ImConjugate(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+begin
+  Arity(OpTypeName(Self) + '.conjugate', Args, KwNames, 0, 0);
+  Result := PyOperator.OpPos(Self);
+end;
+
+function ImRatio(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+var
+  N: TJsonValue;
+begin
+  Arity(OpTypeName(Self) + '.as_integer_ratio', Args, KwNames, 0, 0);
+  N := PyOperator.OpPos(Self);
+  Result := StringX.PyTuple([N, Json.JsonInt(1)]);
+end;
+
+function ImIsInteger(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+begin
+  Arity(OpTypeName(Self) + '.is_integer', Args, KwNames, 0, 0);
+  Result := Json.JsonBool(True);
+end;
+
+function FmConjugate(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+begin
+  Arity('float.conjugate', Args, KwNames, 0, 0);
+  Result := Self;
+end;
+
+function FmIsInteger(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+begin
+  Arity('float.is_integer', Args, KwNames, 0, 0);
+  Result := Json.JsonBool(not (MathX.IsNan(Self.NumberValue) or
+    IsInfinite(Self.NumberValue)) and (Frac(Self.NumberValue) = 0.0));
+end;
+
+function FmRatio(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+var
+  X: Double;
+  Exp: Integer;
+  Num, Den: TJsonValue;
+begin
+  Arity('float.as_integer_ratio', Args, KwNames, 0, 0);
+  X := Self.NumberValue;
+  if MathX.IsNan(X) then
+    raise EOperatorValueError.Create('cannot convert NaN to integer ratio');
+  if IsInfinite(X) then
+    raise EOperatorOverflowError.Create(
+      'cannot convert Infinity to integer ratio');
+  { double it until it is whole }
+  Exp := 0;
+  while Frac(X) <> 0.0 do
+  begin
+    X := X * 2.0;
+    Inc(Exp);
+  end;
+  Num := FromBig(BigNum.BigFromDoubleExact(X));
+  Den := FromBig(BigNum.BigShl(BigNum.BigFromInt64(1), Exp));
+  Result := StringX.PyTuple([Num, Den]);
+end;
+
+function CmConjugate(var Self: TJsonValue; const Args: array of TJsonValue;
+  const KwNames: TStringArray; const KwValues: array of TJsonValue): TJsonValue;
+var
+  Z: TComplex;
+begin
+  Arity('complex.conjugate', Args, KwNames, 0, 0);
+  StringX.PyComplexParts(Self, Z.Re, Z.Im);
+  Result := FromComplex(CMath.CConj(Z));
 end;
 
 { all methods the unit knows; others can be added by programs }
@@ -3678,6 +4521,45 @@ begin
   RegisterOpMethod('str', 'rpartition', @SmRPartition);
   RegisterOpMethod('str', 'removeprefix', @SmRemovePrefix);
   RegisterOpMethod('str', 'removesuffix', @SmRemoveSuffix);
+  RegisterOpMethod('tuple', 'index', @TmIndex);
+  RegisterOpMethod('tuple', 'count', @TmCount);
+  RegisterOpMethod('list', 'sort', @LmSort);
+  RegisterOpMethod('dict', 'fromkeys', @DmFromKeys);
+  RegisterOpMethod('str', 'capitalize', @SmCapitalize);
+  RegisterOpMethod('str', 'casefold', @SmCaseFold);
+  RegisterOpMethod('str', 'lower', @SmLower);
+  RegisterOpMethod('str', 'swapcase', @SmSwapCase);
+  RegisterOpMethod('str', 'title', @SmTitle);
+  RegisterOpMethod('str', 'upper', @SmUpper);
+  RegisterOpMethod('str', 'isalnum', @SmIsAlnum);
+  RegisterOpMethod('str', 'isalpha', @SmIsAlpha);
+  RegisterOpMethod('str', 'isascii', @SmIsAscii);
+  RegisterOpMethod('str', 'isdecimal', @SmIsDecimal);
+  RegisterOpMethod('str', 'isdigit', @SmIsDigit);
+  RegisterOpMethod('str', 'isidentifier', @SmIsIdentifier);
+  RegisterOpMethod('str', 'islower', @SmIsLower);
+  RegisterOpMethod('str', 'isnumeric', @SmIsNumeric);
+  RegisterOpMethod('str', 'isprintable', @SmIsPrintable);
+  RegisterOpMethod('str', 'isspace', @SmIsSpace);
+  RegisterOpMethod('str', 'istitle', @SmIsTitle);
+  RegisterOpMethod('str', 'isupper', @SmIsUpper);
+  RegisterOpMethod('str', 'center', @SmCenter);
+  RegisterOpMethod('str', 'ljust', @SmLJust);
+  RegisterOpMethod('str', 'rjust', @SmRJust);
+  RegisterOpMethod('str', 'zfill', @SmZFill);
+  RegisterOpMethod('str', 'expandtabs', @SmExpandTabs);
+  RegisterOpMethod('str', 'splitlines', @SmSplitLines);
+  RegisterOpMethod('str', 'format', @SmFormat);
+  RegisterOpMethod('str', 'format_map', @SmFormatMap);
+  RegisterOpMethod('int', 'bit_length', @ImBitLength);
+  RegisterOpMethod('int', 'bit_count', @ImBitCount);
+  RegisterOpMethod('int', 'conjugate', @ImConjugate);
+  RegisterOpMethod('int', 'as_integer_ratio', @ImRatio);
+  RegisterOpMethod('int', 'is_integer', @ImIsInteger);
+  RegisterOpMethod('float', 'conjugate', @FmConjugate);
+  RegisterOpMethod('float', 'is_integer', @FmIsInteger);
+  RegisterOpMethod('float', 'as_integer_ratio', @FmRatio);
+  RegisterOpMethod('complex', 'conjugate', @CmConjugate);
 end;
 
 { ---- getters ---- }
@@ -3691,12 +4573,14 @@ begin
   FMultiple := False;
 end;
 
-{ several keys give a list, even when there is only one }
+{ several keys give a tuple, even when there is only one }
 constructor TItemGetter.CreateMany(const Keys: array of TItemKey);
 var
   I: Integer;
 begin
   inherited Create;
+  if Length(Keys) = 0 then
+    raise EOperatorTypeError.Create('itemgetter expected 1 argument, got 0');
   SetLength(FKeys, Length(Keys));
   for I := 0 to High(Keys) do
     FKeys[I] := Keys[I];
@@ -3716,7 +4600,7 @@ var
 begin
   if not FMultiple then
     Exit(GetOne(Item, FKeys[0]));
-  Result := JsonArray([]);
+  Result := StringX.PyTuple([]);
   for I := 0 to High(FKeys) do
   begin
     SetLength(Result.Items, Length(Result.Items) + 1);
@@ -3733,12 +4617,14 @@ begin
   FMultiple := False;
 end;
 
-{ several names give a list }
+{ several names give a tuple }
 constructor TAttrGetter.CreateMany(const Names: TStringArray);
 var
   I: Integer;
 begin
   inherited Create;
+  if Length(Names) = 0 then
+    raise EOperatorTypeError.Create('attrgetter expected 1 argument, got 0');
   SetLength(FNames, Length(Names));
   for I := 0 to High(Names) do
     FNames[I] := Names[I];
@@ -3761,7 +4647,16 @@ end;
 { the attributes that numbers have; other values have none here }
 function GetAttrValue(const Obj: TJsonValue;
   const Name: string): TJsonValue;
+var
+  Re, Im: Double;
 begin
+  if StringX.IsPyComplex(Obj) and ((Name = 'real') or (Name = 'imag')) then
+  begin
+    StringX.PyComplexParts(Obj, Re, Im);
+    if Name = 'imag' then
+      Re := Im;
+    Exit(Json.JsonNumber(Re));
+  end;
   case Obj.Kind of
     jkNumber:
       if IsIntLike(Obj) then
@@ -3829,7 +4724,7 @@ begin
       Cur := GetAttrValue(Cur, Parts[K]);
     Exit(Cur);
   end;
-  Result := JsonArray([]);
+  Result := StringX.PyTuple([]);
   { the same for each of the names }
   for K := 0 to High(FNames) do
   begin

@@ -69,6 +69,9 @@ var
 const
   { JSON arrays carrying this StringValue are Python tuples }
   PyTupleTag = #0'tuple';
+  { a JSON object whose first key is this one stands for a value that JSON
+    has no kind for; the unit Ast uses the same key for its literals }
+  PyValueTag = '_lit';
 
 type
   EStringTemplateError = class(EArgumentException);
@@ -176,6 +179,14 @@ function PythonStrOf(const V: TJsonValue): string;
 { FPC addition: tuples as tagged JSON arrays (see PyTupleTag) }
 function PyTuple(const Items: array of TJsonValue): TJsonValue;
 function IsPyTuple(const V: TJsonValue): Boolean;
+{ FPC addition: complex numbers as objects with the keys _lit, re and im,
+  as AstLiteralEval of the unit Ast gives them }
+function PyComplex(Re, Im: Double): TJsonValue;
+function IsPyComplex(const V: TJsonValue): Boolean;
+{ the two parts; V must be a PyComplex }
+procedure PyComplexParts(const V: TJsonValue; out Re, Im: Double);
+{ repr() of the complex number }
+function PythonComplexRepr(Re, Im: Double): string;
 function PythonReprOf(const V: TJsonValue): string;
 function PythonAsciiOf(const V: TJsonValue): string;
 function PythonReprStr(const S: string): string;
@@ -967,6 +978,49 @@ begin
   Result := (V.Kind = jkArray) and (V.StringValue = PyTupleTag);
 end;
 
+function PyComplex(Re, Im: Double): TJsonValue;
+var
+  R, I: TJsonValue; { see docs/STYLE.md, AArch64 temporaries }
+begin
+  R := Json.JsonNumber(Re);
+  I := Json.JsonNumber(Im);
+  Result := Json.JsonObject([PyValueTag, 're', 'im'],
+    [Json.JsonString('complex'), R, I]);
+end;
+
+function IsPyComplex(const V: TJsonValue): Boolean;
+begin
+  Result := (V.Kind = jkObject) and (Length(V.Keys) = 3) and
+    (V.Keys[0] = PyValueTag) and (V.Values[0].StringValue = 'complex');
+end;
+
+procedure PyComplexParts(const V: TJsonValue; out Re, Im: Double);
+begin
+  Re := V.Values[1].NumberValue;
+  Im := V.Values[2].NumberValue;
+end;
+
+{ one part: the repr of a float without its '.0' }
+function ComplexPart(F: Double; WithSign: Boolean): string;
+begin
+  Result := Json.PythonFloatRepr(F);
+  if (Length(Result) > 2) and
+    (Copy(Result, Length(Result) - 1, 2) = '.0') then
+    SetLength(Result, Length(Result) - 2);
+  if WithSign and (Result[1] <> '-') then
+    Result := '+' + Result;
+end;
+
+{ complex_repr in Objects/complexobject.c }
+function PythonComplexRepr(Re, Im: Double): string;
+begin
+  { a real part of 0 is left out, one of -0.0 is not }
+  if (Re = 0) and (PInt64(@Re)^ >= 0) then
+    Result := ComplexPart(Im, False) + 'j'
+  else
+    Result := '(' + ComplexPart(Re, False) + ComplexPart(Im, True) + 'j)';
+end;
+
 function SeqOpen(const V: TJsonValue): string;
 begin
   if IsPyTuple(V) then
@@ -990,6 +1044,7 @@ end;
 function PythonStrOf(const V: TJsonValue): string;
 var
   I: Integer;
+  Re, Im: Double;
 begin
   case V.Kind of
     jkNull: Result := 'None';
@@ -1020,6 +1075,11 @@ begin
       end;
     jkObject:
       begin
+        if IsPyComplex(V) then
+        begin
+          PyComplexParts(V, Re, Im);
+          Exit(PythonComplexRepr(Re, Im));
+        end;
         Result := '{';
         for I := 0 to High(V.Keys) do
         begin
@@ -1053,6 +1113,8 @@ begin
       end;
     jkObject:
       begin
+        if IsPyComplex(V) then
+          Exit(PythonStrOf(V));
         Result := '{';
         for I := 0 to High(V.Keys) do
         begin
@@ -1088,6 +1150,8 @@ begin
       end;
     jkObject:
       begin
+        if IsPyComplex(V) then
+          Exit(PythonStrOf(V));
         Result := '{';
         for I := 0 to High(V.Keys) do
         begin
@@ -1272,7 +1336,11 @@ begin
         Result := 'tuple'
       else
         Result := 'list';
-    jkObject: Result := 'dict';
+    jkObject:
+      if IsPyComplex(V) then
+        Result := 'complex'
+      else
+        Result := 'dict';
   else
     Result := 'object';
   end;
@@ -3676,7 +3744,7 @@ begin
     Ctx.ArgIdx := -2;
   end;
   { a list has a mapping's subscript too }
-  Ctx.HasDict := (Args.Kind = jkObject) or
+  Ctx.HasDict := ((Args.Kind = jkObject) and not IsPyComplex(Args)) or
     ((Args.Kind = jkArray) and not IsPyTuple(Args));
   if Ctx.HasDict then
     Ctx.Dict := Args;

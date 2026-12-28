@@ -1814,6 +1814,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   DbmLib, the console of Windows in PyIO, the address families of SocketX
   and the flag LOCALE of Re.
 
+- **signal, code, operator and copy** (2026-12-27), against CPython
+  3.12.13: signal is complete now. code gives the SyntaxWarnings of the
+  compiler and folds constants (the new unit AstOpt), operator has complex
+  numbers and tuples, and copy calls hooks written in Pascal.
+
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

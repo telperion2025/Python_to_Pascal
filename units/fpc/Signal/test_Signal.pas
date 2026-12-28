@@ -9,7 +9,11 @@ program test_Signal;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, PyTypes, TestKit, {$IFDEF LINUX}BaseUnix,{$ENDIF} Signal;
+  {$IFDEF UNIX}
+  cthreads,
+  {$ENDIF}
+  SysUtils, PyTypes, TestKit, {$IFDEF LINUX}BaseUnix,{$ENDIF} Os, Sys,
+  Signal;
 
 {$IFDEF LINUX}
 {$I signal_goldens.inc}
@@ -19,6 +23,7 @@ type
   EBoom = class(Exception);
 
   THandlers = class
+    procedure Unset(Signum: Integer);
     procedure H1(Signum: Integer);
     procedure H2(Signum: Integer);
     procedure H3(Signum: Integer);
@@ -33,6 +38,13 @@ begin
   if Log <> '' then
     Log := Log + ' ';
   Log := Log + S;
+end;
+
+{ takes the handler of SIGTERM away while that signal waits }
+procedure THandlers.Unset(Signum: Integer);
+begin
+  AddLog('unset:' + IntToStr(Signum));
+  Signal.SignalSetDefault(SIG_TERM);
 end;
 
 procedure THandlers.H1(Signum: Integer);
@@ -410,6 +422,127 @@ begin
 end;
 {$ENDIF}
 
+{ sys.unraisablehook }
+procedure LogUnraisable(const Args: TUnraisableHookArgs);
+begin
+  AddLog('[' + Args.Exc.TypeName + ': ' +
+    Exception(Args.Exc.Value).Message + ' (' + Args.ErrMsg + ')]');
+end;
+
+{ what a thread other than the main thread gets }
+function OtherThread(Parameter: Pointer): PtrInt;
+
+  procedure Refused(const What, Want: string; Wakeup: Boolean;
+    Signum: Integer);
+  var
+    Got: string;
+  begin
+    Got := 'nothing';
+    try
+      if Wakeup then
+        Signal.SignalSetWakeupFd(Signum)
+      else
+        Signal.SignalSetDefault(Signum);
+    except
+      on E: ESignalValueError do
+        Got := E.Message;
+    end;
+    AddLog(What + BoolToStr(Got = Want, '+', '-'));
+  end;
+
+const
+  MAIN_ONLY = ' only works in main thread of the main interpreter';
+begin
+  Refused('signal', 'signal' + MAIN_ONLY, False, SIG_TERM);
+  Refused('wakeup', 'set_wakeup_fd' + MAIN_ONLY, True, -1);
+  { the signal comes, but its handler does not run here }
+  Signal.RaiseSignal(SIG_TERM);
+  AddLog('raised');
+  Result := 0;
+end;
+
+{ the rules about the main thread; the reports are those of CPython }
+procedure TestThreads;
+var
+  Id: TThreadID;
+begin
+  Log := '';
+  Signal.SignalSetHandler(SIG_TERM, @Hs.H1);
+  Id := BeginThread(@OtherThread, nil);
+  WaitForThreadTerminate(Id, 0);
+  CloseThread(Id);
+  AddLog('joined');
+  SignalCheckSignals;
+  TestKit.CheckStr('signal+ wakeup+ raised joined h1:15', Log, 'threads');
+  Signal.SignalSetDefault(SIG_TERM);
+end;
+
+{ what sys.unraisablehook gets }
+procedure TestUnraisable;
+const
+  WRITING = 'Exception ignored when trying to write to the signal wakeup fd';
+var
+  Fds: array[0..1] of Integer;
+  Old: TUnraisableHook;
+  {$IFDEF LINUX}
+  Block: TByteArray;
+  Mask: TIntArray;
+  Warn: Boolean;
+  Want: string;
+  {$ENDIF}
+begin
+  Old := SysUnraisableHook;
+  SysUnraisableHook := @LogUnraisable;
+  Os.OsPipe(Fds[0], Fds[1]);
+  Signal.SignalSetHandler(SIG_TERM, @Hs.H1);
+  {$IFDEF LINUX}
+  Os.OsSetBlocking(Fds[1], False);
+  Block := nil;
+  SetLength(Block, 4096);
+  try
+    while True do
+      Os.OsWrite(Fds[1], Block);
+  except
+    on Exception do ;
+  end;
+  for Warn := False to True do
+  begin
+    Log := '';
+    Signal.SignalSetWakeupFd(Fds[1], Warn);
+    Signal.RaiseSignal(SIG_TERM);
+    Want := 'h1:15';
+    if Warn then
+      Want := '[BlockingIOError: [Errno 11] Resource temporarily ' +
+        'unavailable (' + WRITING + ')] ' + Want;
+    TestKit.CheckStr(Want, Log, 'a full pipe');
+  end;
+  {$ENDIF}
+  { a closed descriptor is always told }
+  Signal.SignalSetWakeupFd(Fds[1], False);
+  Os.OsClose(Fds[1]);
+  Log := '';
+  Signal.RaiseSignal(SIG_TERM);
+  TestKit.CheckStr('[OSError: [Errno 9] Bad file descriptor (' + WRITING +
+    ')] h1:15', Log, 'a closed pipe');
+  Signal.SignalSetWakeupFd(-1);
+  Os.OsClose(Fds[0]);
+  {$IFDEF LINUX}
+  { SIGUSR1 comes first and takes the handler of SIGTERM away }
+  Log := '';
+  Signal.SignalSetHandler(SIG_USR1, @Hs.Unset);
+  Mask := Signal.SignalPthreadSigmask(SIG_BLOCK, [SIG_USR1, SIG_TERM]);
+  FpKill(FpGetPid, SIG_USR1);
+  FpKill(FpGetPid, SIG_TERM);
+  Signal.SignalPthreadSigmask(SIG_SETMASK, Mask);
+  TestKit.CheckStr('unset:10 [OSError: Signal 15 ignored due to race ' +
+    'condition ()]',
+    Log, 'a handler that has gone');
+  Signal.SignalSetDefault(SIG_USR1);
+  {$ENDIF}
+  Signal.SignalSetDefault(SIG_TERM);
+  SysUnraisableHook := Old;
+end;
+
 procedure TestHost;
 var
   T: string;
@@ -467,6 +600,8 @@ begin
   TestGoldens;
   {$ENDIF}
   TestHost;
+  TestUnraisable;
+  TestThreads;
   Hs.Free;
   Halt(TestFinish);
 end.
