@@ -37,8 +37,7 @@ end;
 
 { ---- the files ---- }
 
-{ streams are written with zlib there and with paszlib here, which may
-  pack differently: the compressed ones are compared unpacked }
+{ the files are those of reportlab, byte for byte, the compressed one too }
 procedure CheckFile(const Name, Actual: string);
 var
   I, P, N: Integer;
@@ -1133,6 +1132,25 @@ end;
 
 { ---- the rows ---- }
 
+{ one byte of the packed pixels is wrong }
+procedure CheckDamagedPng;
+var
+  Data, Msg: string;
+begin
+  Data := Bytes(PNG_RGB);
+  { the first block after the name and the head of zlib }
+  Data[Pos('IDAT', Data) + 6] := #7;
+  Msg := '';
+  try
+    TPdfPicture.CreateFromData(Data).Free;
+  except
+    on E: EPdfError do
+      Msg := E.Message;
+  end;
+  CheckStr('Error -3 while decompressing data: invalid block type', Msg,
+    'a damaged PNG file');
+end;
+
 procedure CheckPng(const F: TStringArray);
 var
   Pic: TPdfPicture;
@@ -1424,6 +1442,7 @@ var
   Before, Folder: string;
 
 begin
+  CheckDamagedPng;
   Before := GetCurrentDir;
   Folder := GetTempFileName(GetTempDir, 'pdfwriter');
   DeleteFile(Folder);

@@ -70,7 +70,7 @@ uses
   LinuxGpio, Boards, Graphviz, NetFlow, Nmap, SFlow, Snmp, Netconf,
   NetDevices, PExpect, Templates, ApiClient, Cvss, DeviceApi, Jwt, Nvd,
   WebAuth, Exif, GeoIp, PdfReader, CalendarLocale, CookieJar, RobotParser,
-  Bz2X, CodeNames, Mock, MockPatch, MockSpec, PyArgs, QueueX, UnitTest,
+  Bz2X, CodeNames, PyDicts, Mock, MockPatch, MockSpec, PyArgs, QueueX, UnitTest,
   UnitTestAsync, UnicodeDataX, OsPosix,
   OsPopen, OsNt, CodecStreams, Wmi, LoggingListen, CjkCodecs, Algorithms,
   EventSourcing, Observables,

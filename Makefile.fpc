@@ -261,6 +261,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/PyAudit/PyAudit \
     units/fpc/PyCompile/CompileKit \
     units/fpc/PyCompile/PyCompile \
+    units/fpc/PyDicts/PyDicts \
     units/fpc/PyErrors/ExceptionGroups \
     units/fpc/PyErrors/PyErrors \
     units/fpc/PyHash/PyHash \
@@ -582,6 +583,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/PwdX \
     -Fu./units/fpc/PyAudit \
     -Fu./units/fpc/PyCompile \
+    -Fu./units/fpc/PyDicts \
     -Fu./units/fpc/PyErrors \
     -Fu./units/fpc/PyHash \
     -Fu./units/fpc/PyIO \
@@ -691,7 +693,6 @@ options=-Fu./units/fpc/Abc \
     -Fu$(UNITSDIR)/fcl-web \
     -Fu$(UNITSDIR)/hash \
     -Fu$(UNITSDIR)/openssl \
-    -Fu$(UNITSDIR)/paszlib \
     -Fu$(UNITSDIR)/rtl-extra \
     -Fu$(UNITSDIR)/rtl-generics \
     -Fu$(UNITSDIR)/rtl-objpas
