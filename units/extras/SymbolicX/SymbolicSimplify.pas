@@ -61,6 +61,8 @@ function IsZeroForm(const F: TExpr): Boolean;
 procedure SplitProduct(const F: TExpr; out Above, Below: TExpr);
 { sinh, cosh, tanh and coth written with exp }
 function HyperToExp(const F: TExpr): TExpr;
+{ tan, cot, sec, csc, tanh and coth written with sin, cos, sinh and cosh }
+function TrigToSine(const F: TExpr): TExpr;
 
 implementation
 
@@ -520,13 +522,13 @@ function DenestRule(const F: TExpr; out R: TExpr): Boolean;
 var
   Terms: TExprArray;
   A, B, C, D, S: TExpr;
+  Minus: Boolean;
 begin
   { sqrt(A + B), where A and D = sqrt(A**2 - B**2) are fractions, is
     sqrt((A + D)/2) + sqrt((A - D)/2), with - for a negative B }
   Result := False;
   if (F.Kind <> ekPow) or (F.Arg(1).Kind <> ekNumber) or
-    (F.Arg(0).Kind <> ekAdd) or SymbolicX.Has(F, SymbolicX.I) or
-    not SymbolicX.IsPositive(F.Arg(0)) or
+    (F.Arg(0).Kind <> ekAdd) or
     (BigNum.BigToString(F.Arg(1).Value.Den) <> '2') then
     Exit;
   Terms := SymbolicX.TermsOf(F.Arg(0));
@@ -534,6 +536,13 @@ begin
     Exit;
   A := Terms[0];
   B := Terms[1];
+  { B may be I*b: then it is the root of a complex number }
+  C := B;
+  if SymbolicX.Has(B, SymbolicX.I) then
+    C := -SymbolicX.I * B
+  else if not SymbolicX.IsPositive(F.Arg(0)) then
+    Exit;
+  Minus := SymbolicX.SignsOf(C) = [sgNegative];
   if (A.Kind <> ekNumber) or not (B * B).IsNumber then
     Exit;
   C := A * A - B * B;
@@ -544,7 +553,7 @@ begin
     Exit;
   S := SymbolicX.Sqrt((A + D) / SymbolicX.Whole(2));
   C := SymbolicX.Sqrt((A - D) / SymbolicX.Whole(2));
-  if SymbolicX.SignsOf(B) = [sgNegative] then
+  if Minus then
     C := -C;
   R := SymbolicPolys.Expand(SymbolicX.PowOf(S + C, SymbolicX.Whole(2) *
     F.Arg(1)));
@@ -682,6 +691,11 @@ begin
   else
     Result := False;
   end;
+end;
+
+function TrigToSine(const F: TExpr): TExpr;
+begin
+  Result := SymbolicX.MapExpr(F, @ToSineRule);
 end;
 
 { sin(x)/cos(x) is tan(x), cos(x)/sin(x) is 1/tan(x) }

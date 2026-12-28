@@ -67,6 +67,16 @@ function NRoots(const F, X: TExpr): TComplexArray;
   method }
 function FindRoot(const F, X: TExpr; Start: Double): Double;
 
+{ ---- for the units of this directory ---- }
+
+{ linear equations, one in each row: the numbers before the unknowns, and
+  last what they add up to. Empty when they cannot all be true }
+function SolveLinear(Rows: TSolutions; const Unknowns: array of TExpr):
+  TSolutions;
+{ the square root of a product, with the even powers taken out: a*sqrt(b)
+  for a**2*b, also when a may be negative }
+function RootOfProduct(const F: TExpr): TExpr;
+
 implementation
 
 const
@@ -147,7 +157,6 @@ begin
   Result := SymbolicX.Cos(A) + SymbolicX.I * SymbolicX.Sin(A);
 end;
 
-{ the factors with an even power come out of the square root }
 function RootOfProduct(const F: TExpr): TExpr;
 var
   Args, Outs, Rest: TExprArray;
@@ -1351,7 +1360,7 @@ begin
   Result := True;
 end;
 
-{ Gauss and Jordan. An unknown without an equation stands for itself }
+{ Gauss and Jordan }
 function SolveLinear(Rows: TSolutions; const Unknowns: array of TExpr):
   TSolutions;
 var

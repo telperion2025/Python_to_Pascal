@@ -247,8 +247,7 @@ function CouldExtractMinus(const F: TExpr): Boolean;
 function CompareExpr(const A, B: TExpr): Integer;
 function SortKeyCompare(const A, B: TExpr): Integer;
 procedure AppendExpr(var List: TExprArray; const F: TExpr);
-{ the exact sine and cosine rules etc. are off for a part of F: replaces every
-  part for which Map gives True }
+{ replaces every part of F for which Map gives True, the inner ones first }
 type
   TExprMap = function(const F: TExpr; out R: TExpr): Boolean;
 function MapExpr(const F: TExpr; Map: TExprMap): TExpr;
