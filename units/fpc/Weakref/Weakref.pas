@@ -23,15 +23,20 @@ unit Weakref;
     holds for references without a callback.
   - Python calls objects equal with __eq__ and __hash__; here they are the
     virtual methods Equals and GetHashCode of TObject.
-  - A proxy does not have the members of its referent: Target is the
-    referent, or raises ReferenceError when it is dead.
+  - A proxy does not have the members of its referent. Target is the
+    referent, or raises ReferenceError when it is dead; Members gives the
+    published properties by name, and MethodNamed the published methods.
+    With TWeakProxyOf<T> the compiler knows the class: P.Obj.Name. Objects
+    of Pascal are not callable, and so no proxy is.
   - A callback is a method or a plain procedure. An exception in it does not
     leave it; OnUnraisable gets it, or else its name and message go to the
     standard error stream.
   - The key and the value dictionary are generic in what they do not refer to
     weakly. They keep the order of insertion, and so does WeakSet, whose
     order is not defined in Python. Entries may die while a "for ... in"
-    loop goes over them. deepcopy is not there.
+    loop goes over them. deepcopy gets a function that copies one value or
+    key. After IntersectionUpdate a WeakSet still notices when its elements
+    die; that of Python counts the dead ones then.
   - What a finalizer calls has one argument, Data. FinalizeAtExit does what
     Python does at exit; it runs when this unit is finalized.
   - Threads: the references themselves can be used from any thread, but
@@ -84,6 +89,19 @@ type
     ['{7A0E5C3D-1F65-4B7C-9D0B-3B0E3A6D9F12}']
     { ReferenceError when it is dead }
     function Target: TObject;
+    { str(p): the ToString of the referent }
+    function Text: string;
+    { p == Obj }
+    function EqualToObject(Obj: TObject): Boolean;
+    { a published property of the referent, by its name; AttributeError when
+      it has none }
+    function GetMember(const Name: string): Variant;
+    procedure SetMember(const Name: string; const Value: Variant);
+    { a published method of the referent, bound to it; it is only good while
+      the referent lives }
+    function MethodNamed(const Name: string): TMethod;
+    property Members[const Name: string]: Variant read GetMember
+      write SetMember; default;
   end;
 
   { WeakMethod: a reference to a method of an object, which on its own keeps
@@ -94,8 +112,73 @@ type
     function Method: TMethod;
   end;
 
+  { PyWeakReference, the class of all references. A descendant can have more
+    fields and methods, as a subclass of ref: NewWeakRef makes one. }
+  TWeakReference = class(TObject, IUnknown, IWeakRef, IWeakProxy,
+    IWeakMethod)
+  private
+    FRefCount: LongInt;
+    FObj: TObject;
+    FPrev, FNext: TWeakReference;
+    FKind: Integer;
+    FMethodCallback: TWeakRefMethod;
+    FProcCallback: TWeakRefProc;
+    FCode: CodePointer;
+    FHash, FTag: PtrInt;
+    FHasHash: Boolean;
+    { a new strong reference, unless the last one has just gone }
+    function Revive: Boolean;
+    procedure Notify;
+  protected
+    function QueryInterface({$IFDEF FPC_HAS_CONSTREF} constref {$ELSE} const
+      {$ENDIF} IId: TGuid; out Obj): LongInt;
+      {$IFDEF WINDOWS} stdcall {$ELSE} cdecl {$ENDIF};
+    function _AddRef: LongInt;
+      {$IFDEF WINDOWS} stdcall {$ELSE} cdecl {$ENDIF};
+    function _Release: LongInt;
+      {$IFDEF WINDOWS} stdcall {$ELSE} cdecl {$ENDIF};
+  public
+    destructor Destroy; override;
+    function Call: TObject;
+    function HasCallback: Boolean;
+    function IsProxy: Boolean;
+    function HashCode: PtrInt;
+    function EqualTo(const Other: IWeakRef): Boolean;
+    function Repr: string; virtual;
+    function GetTag: PtrInt;
+    procedure SetTag(Value: PtrInt);
+    function Target: TObject;
+    function Text: string;
+    function EqualToObject(Obj: TObject): Boolean;
+    function GetMember(const Name: string): Variant;
+    procedure SetMember(const Name: string; const Value: Variant);
+    function MethodNamed(const Name: string): TMethod;
+    function Method: TMethod;
+    { __callback__: at most one of them is assigned, and none after the call }
+    property CallbackMethod: TWeakRefMethod read FMethodCallback;
+    property CallbackProc: TWeakRefProc read FProcCallback;
+  end;
+  TWeakReferenceClass = class of TWeakReference;
+
   TWeakRefArray = array of IWeakRef;
   TWeakObjectArray = array of TObject;
+
+  { a proxy whose referent has a known class: P.Obj.Name is Python's p.name,
+    with ReferenceError when it is dead }
+  generic TWeakProxyOf<T> = record
+  private
+    FProxy: IWeakProxy;
+  public
+    class function Create(Referent: T): TWeakProxyOf; static;
+    function Obj: T;
+    property Proxy: IWeakProxy read FProxy;
+  end;
+
+  { == of two values: that of Equals for objects }
+  generic TWeakValues<T> = class
+  public
+    class function Same(const A, B: T): Boolean; static;
+  end;
 
   { what a finalizer calls }
   TFinalizeMethod = procedure(Data: Pointer) of object;
@@ -196,6 +279,13 @@ type
     type
       TTable = specialize TWeakKeyTable<V>;
       TValues = array of V;
+      TPair = record
+        Key: TObject;
+        Value: V;
+      end;
+      TPairs = array of TPair;
+      TCopyValue = function(const Value: V): V;
+      TCopyValueMethod = function(const Value: V): V of object;
       TEnumerator = class
       private
         FTable: TTable;
@@ -227,10 +317,24 @@ type
     { the newest pair; KeyError when there is none }
     function PopItem(out Value: V): TObject;
     function SetDefault(Key: TObject; const ADefault: V): V;
-    procedure Update(Other: TWeakKeyDictionary);
+    procedure Update(Other: TWeakKeyDictionary); overload;
+    { from the pairs of another mapping }
+    procedure Update(const Other: array of TPair); overload;
     procedure Clear;
-    { the caller's }
+    { the caller's, like the two below }
     function Copy: TWeakKeyDictionary;
+    { d | other }
+    function Merged(Other: TWeakKeyDictionary): TWeakKeyDictionary;
+    { deepcopy: the same keys with copies of the values, which CopyValue
+      makes }
+    function DeepCopy(CopyValue: TCopyValue): TWeakKeyDictionary; overload;
+    function DeepCopy(CopyValue: TCopyValueMethod): TWeakKeyDictionary;
+      overload;
+    { ==: equal keys with equal values }
+    function SameAs(Other: TWeakKeyDictionary): Boolean;
+    function Repr: string;
+    { d.items() }
+    function Pairs: TPairs;
     function Keys: TWeakObjectArray;
     function Values: TValues;
     { Return a list of weak references to the keys. The references are not
@@ -265,6 +369,13 @@ type
     type
       TTable = specialize TWeakValueTable<K>;
       TKeys = array of K;
+      TPair = record
+        Key: K;
+        Value: TObject;
+      end;
+      TPairs = array of TPair;
+      TCopyKey = function(const Key: K): K;
+      TCopyKeyMethod = function(const Key: K): K of object;
       TEnumerator = class
       private
         FTable: TTable;
@@ -296,10 +407,24 @@ type
     { the newest pair; KeyError when there is none }
     function PopItem(out Key: K): TObject;
     function SetDefault(const Key: K; ADefault: TObject): TObject;
-    procedure Update(Other: TWeakValueDictionary);
+    procedure Update(Other: TWeakValueDictionary); overload;
+    { from the pairs of another mapping }
+    procedure Update(const Other: array of TPair); overload;
     procedure Clear;
-    { the caller's }
+    { the caller's, like the two below }
     function Copy: TWeakValueDictionary;
+    { d | other }
+    function Merged(Other: TWeakValueDictionary): TWeakValueDictionary;
+    { deepcopy: copies of the keys, which CopyKey makes, with the same
+      values }
+    function DeepCopy(CopyKey: TCopyKey): TWeakValueDictionary; overload;
+    function DeepCopy(CopyKey: TCopyKeyMethod): TWeakValueDictionary;
+      overload;
+    { ==: equal keys with equal values }
+    function SameAs(Other: TWeakValueDictionary): Boolean;
+    function Repr: string;
+    { d.items() }
+    function Pairs: TPairs;
     function Keys: TKeys;
     function Values: TWeakObjectArray;
     { Return a list of weak references to the values. }
@@ -358,6 +483,9 @@ type
     function SymmetricDifference(const Other: array of TObject): TWeakSet;
     function IsSubset(const Other: array of TObject): Boolean;
     function IsSuperset(const Other: array of TObject): Boolean;
+    { < and > }
+    function IsProperSubset(const Other: array of TObject): Boolean;
+    function IsProperSuperset(const Other: array of TObject): Boolean;
     function IsDisjoint(const Other: array of TObject): Boolean;
     { == }
     function SameAs(Other: TWeakSet): Boolean;
@@ -376,6 +504,12 @@ function WeakRefTo(Obj: TObject): IWeakRef;
 function WeakRefTo(Obj: TObject; Callback: TWeakRefMethod): IWeakRef;
   overload;
 function WeakRefTo(Obj: TObject; Callback: TWeakRefProc): IWeakRef; overload;
+{ a reference of a class of one's own; it is never shared }
+function NewWeakRef(AClass: TWeakReferenceClass; Obj: TObject): IWeakRef;
+function NewWeakRef(AClass: TWeakReferenceClass; Obj: TObject;
+  Callback: TWeakRefMethod): IWeakRef; overload;
+function NewWeakRef(AClass: TWeakReferenceClass; Obj: TObject;
+  Callback: TWeakRefProc): IWeakRef; overload;
 { proxy(object[, callback]) }
 function WeakProxyTo(Obj: TObject): IWeakProxy;
 function WeakProxyTo(Obj: TObject; Callback: TWeakRefMethod): IWeakProxy;
@@ -417,11 +551,13 @@ procedure CallForgotten(const Ref: IWeakRef);
 procedure WriteUnraisable(E: Exception);
 { repr() of a key: of a string, a number or a Boolean }
 function ReprOfValue(Info: PTypeInfo; const Value): string;
+{ repr() of a dictionary }
+function ReprOfDictionary(const Name: string; Dictionary: TObject): string;
 
 implementation
 
 uses
-  {$IFDEF UNIX} BaseUnix, {$ELSE} Windows, {$ENDIF} StringX;
+  {$IFDEF UNIX} BaseUnix, {$ELSE} Windows, {$ENDIF} Variants, StringX;
 
 { the kinds of reference that one class stands for }
 const
@@ -431,44 +567,6 @@ const
 
 type
   TDestruction = procedure(Obj: TObject);
-
-  { PyWeakReference }
-  TWeakReference = class(TObject, IUnknown, IWeakRef, IWeakProxy,
-    IWeakMethod)
-  private
-    FRefCount: LongInt;
-    FObj: TObject;
-    FPrev, FNext: TWeakReference;
-    FKind: Integer;
-    FMethodCallback: TWeakRefMethod;
-    FProcCallback: TWeakRefProc;
-    FCode: CodePointer;
-    FHash, FTag: PtrInt;
-    FHasHash: Boolean;
-    { a new strong reference, unless the last one has just gone }
-    function Revive: Boolean;
-    procedure Notify;
-  protected
-    function QueryInterface({$IFDEF FPC_HAS_CONSTREF} constref {$ELSE} const
-      {$ENDIF} IId: TGuid; out Obj): LongInt;
-      {$IFDEF WINDOWS} stdcall {$ELSE} cdecl {$ENDIF};
-    function _AddRef: LongInt;
-      {$IFDEF WINDOWS} stdcall {$ELSE} cdecl {$ENDIF};
-    function _Release: LongInt;
-      {$IFDEF WINDOWS} stdcall {$ELSE} cdecl {$ENDIF};
-  public
-    destructor Destroy; override;
-    function Call: TObject;
-    function HasCallback: Boolean;
-    function IsProxy: Boolean;
-    function HashCode: PtrInt;
-    function EqualTo(const Other: IWeakRef): Boolean;
-    function Repr: string;
-    function GetTag: PtrInt;
-    procedure SetTag(Value: PtrInt);
-    function Target: TObject;
-    function Method: TMethod;
-  end;
 
   { an object with weak references, or a class with the method that was
     replaced }
@@ -896,6 +994,67 @@ begin
       'weakly-referenced object no longer exists');
 end;
 
+{ str of the referent, which is not its Repr here }
+function TWeakReference.Text: string;
+begin
+  Result := Target.ToString;
+end;
+
+function TWeakReference.EqualToObject(Obj: TObject): Boolean;
+var
+  Mine: TObject;
+begin
+  { a reference that is no proxy equals only references }
+  if FKind <> ProxyKind then
+    Exit(False);
+  Mine := Target;
+  Result := (Mine = Obj) or Mine.Equals(Obj);
+end;
+
+{ what getattr says of a name that is not there }
+procedure NoAttribute(Obj: TObject; const Name: string);
+begin
+  raise EPyAttributeError.Create('''' + Obj.ClassName + ''' object has no ' +
+    'attribute ''' + Name + '''');
+end;
+
+function TWeakReference.GetMember(const Name: string): Variant;
+var
+  Obj: TObject;
+  Info: PPropInfo;
+begin
+  Obj := Target;
+  Info := TypInfo.GetPropInfo(Obj, Name);
+  if Info = nil then
+    NoAttribute(Obj, Name);
+  if Info^.GetProc = nil then
+    raise EPyAttributeError.Create('unreadable attribute');
+  Result := Variants.GetPropValue(Obj, Info, False);
+end;
+
+procedure TWeakReference.SetMember(const Name: string; const Value: Variant);
+var
+  Obj: TObject;
+  Info: PPropInfo;
+begin
+  Obj := Target;
+  Info := TypInfo.GetPropInfo(Obj, Name);
+  if Info = nil then
+    NoAttribute(Obj, Name);
+  if Info^.SetProc = nil then
+    raise EPyAttributeError.Create('property ''' + Name + ''' of ''' +
+      Obj.ClassName + ''' object has no setter');
+  Variants.SetPropValue(Obj, Info, Value);
+end;
+
+function TWeakReference.MethodNamed(const Name: string): TMethod;
+begin
+  Result.Data := Target;
+  Result.Code := TObject(Result.Data).MethodAddress(Name);
+  if Result.Code = nil then
+    NoAttribute(TObject(Result.Data), Name);
+end;
+
 { the method, or an empty one when its object is dead }
 function TWeakReference.Method: TMethod;
 begin
@@ -934,7 +1093,8 @@ begin
   Ref := nil;
   Proxy := nil;
   { the plain reference is always first, the plain proxy after it }
-  if (Head <> nil) and (Head.FKind = RefKind) and not Head.HasCallback then
+  if (Head <> nil) and (Head.FKind = RefKind) and not Head.HasCallback and
+    (Head.ClassType = TWeakReference) then
   begin
     Ref := Head;
     Head := Head.FNext;
@@ -945,8 +1105,8 @@ end;
 
 { holds a strong reference, for the caller }
 function NewReference(Obj: TObject; Kind: Integer;
-  MethodCallback: TWeakRefMethod; ProcCallback: TWeakRefProc):
-  TWeakReference;
+  MethodCallback: TWeakRefMethod; ProcCallback: TWeakRefProc;
+  AClass: TWeakReferenceClass = nil): TWeakReference;
 var
   P: PLink;
   Ref, Proxy, Before: TWeakReference;
@@ -955,9 +1115,11 @@ begin
   if Obj = nil then
     raise EPyTypeError.Create(
       'cannot create weak reference to ''NoneType'' object');
+  if AClass = nil then
+    AClass := TWeakReference;
   { without a callback one reference serves all callers }
-  Plain := (Kind <> MethodKind) and not Assigned(MethodCallback) and
-    not Assigned(ProcCallback);
+  Plain := (AClass = TWeakReference) and (Kind <> MethodKind) and
+    not Assigned(MethodCallback) and not Assigned(ProcCallback);
   EnterCriticalSection(Lock);
   try
     { make sure that the death of the object will be noticed }
@@ -977,7 +1139,7 @@ begin
         Exit;
     end;
     { make a new one, with the strong reference for the caller }
-    Result := TWeakReference.Create;
+    Result := AClass.Create;
     Result.FRefCount := 1;
     Result.FObj := Obj;
     Result.FKind := Kind;
@@ -1036,6 +1198,23 @@ end;
 function WeakRefTo(Obj: TObject; Callback: TWeakRefProc): IWeakRef;
 begin
   Result := AsRef(NewReference(Obj, RefKind, nil, Callback));
+end;
+
+function NewWeakRef(AClass: TWeakReferenceClass; Obj: TObject): IWeakRef;
+begin
+  Result := AsRef(NewReference(Obj, RefKind, nil, nil, AClass));
+end;
+
+function NewWeakRef(AClass: TWeakReferenceClass; Obj: TObject;
+  Callback: TWeakRefMethod): IWeakRef;
+begin
+  Result := AsRef(NewReference(Obj, RefKind, Callback, nil, AClass));
+end;
+
+function NewWeakRef(AClass: TWeakReferenceClass; Obj: TObject;
+  Callback: TWeakRefProc): IWeakRef;
+begin
+  Result := AsRef(NewReference(Obj, RefKind, nil, Callback, AClass));
 end;
 
 function WeakProxyTo(Obj: TObject): IWeakProxy;
@@ -1179,7 +1358,37 @@ begin
     CallForgotten(Refs[I]);
 end;
 
+{ ---- a proxy of a known class ---- }
+
+class function TWeakProxyOf.Create(Referent: T): TWeakProxyOf;
+begin
+  Result.FProxy := WeakProxyTo(Referent);
+end;
+
+function TWeakProxyOf.Obj: T;
+begin
+  Result := T(FProxy.Target);
+end;
+
 { ---- the table of the containers ---- }
+
+class function TWeakValues.Same(const A, B: T): Boolean;
+type
+  TComparer = specialize TEqualityComparer<T>;
+var
+  X, Y: TObject;
+begin
+  if PTypeInfo(TypeInfo(T))^.Kind <> tkClass then
+    Exit(TComparer.Default.Equals(A, B));
+  X := TObject((@A)^);
+  Y := TObject((@B)^);
+  Result := (X = Y) or (X <> nil) and X.Equals(Y);
+end;
+
+function ReprOfDictionary(const Name: string; Dictionary: TObject): string;
+begin
+  Result := '<' + Name + ' at ' + AddressText(Dictionary) + '>';
+end;
 
 { closes the holes and makes the table fit for more entries }
 procedure TWeakTable.Rebuild;
@@ -1621,6 +1830,94 @@ begin
   end;
 end;
 
+procedure TWeakKeyDictionary.Update(const Other: array of TPair);
+var
+  I: Integer;
+begin
+  for I := 0 to High(Other) do
+    SetItem(Other[I].Key, Other[I].Value);
+end;
+
+function TWeakKeyDictionary.Merged(Other: TWeakKeyDictionary):
+  TWeakKeyDictionary;
+begin
+  Result := Copy;
+  Result.Update(Other);
+end;
+
+function TWeakKeyDictionary.DeepCopy(CopyValue: TCopyValue):
+  TWeakKeyDictionary;
+var
+  Pair: TPair;
+begin
+  Result := TWeakKeyDictionary.Create;
+  try
+    for Pair in Pairs do
+      Result.SetItem(Pair.Key, CopyValue(Pair.Value));
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+function TWeakKeyDictionary.DeepCopy(CopyValue: TCopyValueMethod):
+  TWeakKeyDictionary;
+var
+  Pair: TPair;
+begin
+  Result := TWeakKeyDictionary.Create;
+  try
+    for Pair in Pairs do
+      Result.SetItem(Pair.Key, CopyValue(Pair.Value));
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+{ Mapping.__eq__ }
+function TWeakKeyDictionary.SameAs(Other: TWeakKeyDictionary): Boolean;
+type
+  TSame = specialize TWeakValues<V>;
+var
+  Mine: TPairs;
+  Theirs: V;
+  I: Integer;
+begin
+  Mine := Pairs;
+  Result := (Other <> nil) and (Length(Mine) = Length(Other.Pairs));
+  if Result then
+    for I := 0 to High(Mine) do
+      if not Other.TryGet(Mine[I].Key, Theirs) or
+        not TSame.Same(Mine[I].Value, Theirs) then
+        Exit(False);
+end;
+
+function TWeakKeyDictionary.Repr: string;
+begin
+  Result := ReprOfDictionary('WeakKeyDictionary', Self);
+end;
+
+{ the living keys with their values }
+function TWeakKeyDictionary.Pairs: TPairs;
+var
+  I, N: Integer;
+  Obj: TObject;
+begin
+  Result := nil;
+  SetLength(Result, Count);
+  N := 0;
+  I := 0;
+  while FTable.NextAlive(I, Obj) do
+  begin
+    Result[N].Key := Obj;
+    Result[N].Value := FTable.ValueOf(I);
+    Inc(N);
+    Inc(I);
+  end;
+  SetLength(Result, N);
+end;
+
 procedure TWeakKeyDictionary.Clear;
 begin
   FTable.Clear;
@@ -1842,6 +2139,95 @@ begin
   end;
 end;
 
+procedure TWeakValueDictionary.Update(const Other: array of TPair);
+var
+  I: Integer;
+begin
+  for I := 0 to High(Other) do
+    SetItem(Other[I].Key, Other[I].Value);
+end;
+
+function TWeakValueDictionary.Merged(Other: TWeakValueDictionary):
+  TWeakValueDictionary;
+begin
+  Result := Copy;
+  Result.Update(Other);
+end;
+
+function TWeakValueDictionary.DeepCopy(CopyKey: TCopyKey):
+  TWeakValueDictionary;
+var
+  Pair: TPair;
+begin
+  Result := TWeakValueDictionary.Create;
+  try
+    for Pair in Pairs do
+      Result.SetItem(CopyKey(Pair.Key), Pair.Value);
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+function TWeakValueDictionary.DeepCopy(CopyKey: TCopyKeyMethod):
+  TWeakValueDictionary;
+var
+  Pair: TPair;
+begin
+  Result := TWeakValueDictionary.Create;
+  try
+    for Pair in Pairs do
+      Result.SetItem(CopyKey(Pair.Key), Pair.Value);
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+{ Mapping.__eq__ }
+function TWeakValueDictionary.SameAs(Other: TWeakValueDictionary): Boolean;
+var
+  Mine: TPairs;
+  Theirs: TObject;
+  I: Integer;
+begin
+  Mine := Pairs;
+  Result := (Other <> nil) and (Length(Mine) = Length(Other.Pairs));
+  if Result then
+    for I := 0 to High(Mine) do
+    begin
+      Theirs := Other.Get(Mine[I].Key);
+      if (Theirs <> Mine[I].Value) and ((Theirs = nil) or
+        not Mine[I].Value.Equals(Theirs)) then
+        Exit(False);
+    end;
+end;
+
+function TWeakValueDictionary.Repr: string;
+begin
+  Result := ReprOfDictionary('WeakValueDictionary', Self);
+end;
+
+{ the keys of living values, with these }
+function TWeakValueDictionary.Pairs: TPairs;
+var
+  I, N: Integer;
+  Obj: TObject;
+begin
+  Result := nil;
+  SetLength(Result, Count);
+  N := 0;
+  I := 0;
+  while FTable.NextAlive(I, Obj) do
+  begin
+    Result[N].Key := FTable.KeyOf(I);
+    Result[N].Value := Obj;
+    Inc(N);
+    Inc(I);
+  end;
+  SetLength(Result, N);
+end;
+
 procedure TWeakValueDictionary.Clear;
 begin
   FTable.Clear;
@@ -2045,13 +2431,13 @@ var
   Both: TWeakSet;
   Item: TObject;
 begin
-  { a set of the others makes the test for each element fast }
-  Both := TWeakSet.Create(Other);
+  { what stays are the elements of Other, as in the C code, which matters
+    for equal objects }
+  Both := Intersection(Other);
   try
-    { ToArray is a copy, so the set may change in the loop }
-    for Item in ToArray do
-      if not Both.Contains(Item) then
-        Discard(Item);
+    Clear;
+    for Item in Both.ToArray do
+      Add(Item);
   finally
     Both.Free;
   end;
@@ -2131,6 +2517,31 @@ begin
     if not Contains(Other[I]) then
       Exit(False);
   Result := True;
+end;
+
+{ an element more than once in Other counts once }
+function TWeakSet.IsProperSubset(const Other: array of TObject): Boolean;
+var
+  Others: TWeakSet;
+begin
+  Others := TWeakSet.Create(Other);
+  try
+    Result := (Count < Others.Count) and IsSubset(Other);
+  finally
+    Others.Free;
+  end;
+end;
+
+function TWeakSet.IsProperSuperset(const Other: array of TObject): Boolean;
+var
+  Others: TWeakSet;
+begin
+  Others := TWeakSet.Create(Other);
+  try
+    Result := (Count > Others.Count) and IsSuperset(Other);
+  finally
+    Others.Free;
+  end;
 end;
 
 { no element of Other is in this set }

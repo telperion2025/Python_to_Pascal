@@ -15,8 +15,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| full | 114 | repo port documents complete in-scope API |
-| subset | 26 | partial repo port; documented gaps remain |
+| full | 115 | repo port documents complete in-scope API |
+| subset | 25 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 5 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 0 | portable core possible; OS/external backend needed |
@@ -236,7 +236,7 @@ Total inventoried public module names: **212**.
 | `venv` | out of scope | — | — | not currently targeted | curated scope |
 | `warnings` | full | solid | Warnings | filters, _warnings.c registries, -W options, catch_warnings, formatting; explicit call sites, no stacklevel; 2000 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `wave` | full | solid | WaveX | Wave_read/Wave_write with nested _Chunk reads, extensible PCM, CPython exception kinds; little-endian hosts only; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `weakref` | subset | solid | Weakref | ref/proxy/WeakMethod, WeakKeyDictionary/WeakValueDictionary/WeakSet and finalize for any TObject, whose destruction is noticed through its method table; no forwarding of members by proxies | units/fpc + per-unit NOTICE/header |
+| `weakref` | full | solid | Weakref | ref/proxy/WeakMethod, WeakKeyDictionary/WeakValueDictionary/WeakSet and finalize for any TObject, whose destruction is noticed through its method table; subclasses of ref, members of a proxy by name or with its class known; 1414 CPython steps | units/fpc + per-unit NOTICE/header |
 | `webbrowser` | out of scope | — | — | not currently targeted | curated scope |
 | `winreg` | out of scope | — | — | not currently targeted | curated scope |
 | `winsound` | out of scope | — | — | not currently targeted | curated scope |
