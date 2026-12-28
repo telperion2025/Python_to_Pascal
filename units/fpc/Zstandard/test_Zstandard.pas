@@ -1115,14 +1115,15 @@ begin
     Raw := TFileIO.Create(Name);
     Packed_ := Raw.ReadAll;
     Raw.Free;
-    CheckStr('one'#10'two'#10'three', PyIO.BytesToRaw(Unpacked(nil)),
-      'open and write');
+    { as in Python, a text file has the line ends of the system }
+    CheckStr('one' + LineEnding + 'two' + LineEnding + 'three',
+      PyIO.BytesToRaw(Unpacked(nil)), 'open and write');
     R := Zstandard.Open(Name, 'r');
     CheckStr('one'#10'two'#10'three', TTextIOWrapper(R).Read,
       'Read goes over all frames');
     R.Free;
     R := Zstandard.Open(Name);
-    CheckStr('one'#10'two'#10,
+    CheckStr('one' + LineEnding + 'two' + LineEnding,
       PyIO.BytesToRaw(TZstdDecompressionReader(R).Read(100)),
       'Read with a size stops after a frame');
     R.Free;
