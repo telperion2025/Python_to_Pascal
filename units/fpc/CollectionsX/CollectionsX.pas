@@ -8,6 +8,10 @@ unit CollectionsX;
   Python_to_Pascal doctrine. See NOTICE.md for attribution and the
   change summary (PSF-2.0; full license text in LICENSE-PSF.txt).
 
+  Counter, defaultdict, OrderedDict, ChainMap, UserDict and UserList for
+  keys and values of any type are in the unit PyDicts; the records here
+  hold Doubles and strings.
+
   v0.2 scope / adaptations:
     - deque comes in two forms. TPyDeque<T> (2026-12-23) holds elements
       of any type: Modules/_collectionsmodule.c translated as a class
@@ -32,8 +36,9 @@ unit CollectionsX;
       tuple subclass; validation, construction (_make/__new__/by
       name), _fields/_field_defaults/_replace/_asdict, indexing,
       count/index and repr messages transliterate namedtuple() in
-      Lib/collections/__init__.py. Nested namedtuples as field
-      values are not supported.
+      Lib/collections/__init__.py. Values can also be None, bool, int,
+      float, tuples, lists and other namedtuples (2026-12-28);
+      NamedTupleLess is their order.
     - UserDict(string keys -> Double values), UserList(Double) and
       UserString transliterate the mapping/
       sequence wrappers including MutableMapping/MutableSequence
@@ -130,6 +135,7 @@ type
     FItems: TItems;       { a ring: FCount items from FLeft on }
     FLeft, FCount, FMaxLen: SizeInt;
     FState: QWord;        { changes when an iterator becomes invalid }
+    FInRepr: Boolean;
     FOnEqual: TEqual;
     FOnCompare: TCompare;
     FOnRepr: TRepr;
@@ -197,6 +203,10 @@ type
     { list(d) }
     function ToArray: TItems;
     function Repr: string;
+    function ToString: ansistring; override;
+    function Equals(Obj: TObject): Boolean; override;
+    { raises EPyTypeError: a deque cannot be a key }
+    function GetHashCode: PtrInt; override;
 
     property Items[I: SizeInt]: T read GetItem write SetItem; default;
     property MaxLen: SizeInt read FMaxLen;
@@ -598,12 +608,21 @@ function UserStringFormat(const U: TUserString;
 { ---- namedtuple (dynamic record analogue) ---- }
 
 type
-  TNamedValueKind = (nvkDouble, nvkString);
+  { nvkDouble is printed as an int if it is a whole number, nvkFloat
+    always as a float }
+  TNamedValueKind = (nvkDouble, nvkString, nvkNone, nvkBool, nvkInt,
+    nvkFloat, nvkTuple, nvkList, nvkNamedTuple);
 
   TNamedValue = record
     Kind: TNamedValueKind;
-    D: Double;
-    S: string;
+    D: Double;                       { nvkDouble, nvkFloat }
+    S: string;                       { nvkString; the type's name }
+    I: Int64;                        { nvkInt; nvkBool as 0 or 1 }
+    { the last three kinds: their values, and for nvkNamedTuple also the
+      field names and the defaults of the type }
+    Items: array of TNamedValue;
+    Names: TStringArray;
+    Defaults: array of TNamedValue;
   end;
 
   TNamedValueArray = array of TNamedValue;
@@ -621,7 +640,20 @@ type
 
 function NamedDouble(V: Double): TNamedValue;
 function NamedString(const V: string): TNamedValue;
+function NamedNone: TNamedValue;
+function NamedBool(V: Boolean): TNamedValue;
+function NamedInt(V: Int64): TNamedValue;
+function NamedFloat(V: Double): TNamedValue;
+{ a tuple and a list as a value }
+function NamedPlainTuple(const Values: array of TNamedValue): TNamedValue;
+function NamedList(const Values: array of TNamedValue): TNamedValue;
+{ a namedtuple as a value of another one, and back }
+function NamedNested(const N: TNamedTuple): TNamedValue;
+function NamedTupleOfValue(const V: TNamedValue): TNamedTuple;
 function NamedValueRepr(const V: TNamedValue): string;
+function NamedValueEqual(const A, B: TNamedValue): Boolean;
+{ A < B; raises ECollectionsError for values without an order }
+function NamedValueLess(const A, B: TNamedValue): Boolean;
 function NamedTupleTypeOf(const TypeName: string;
   const FieldNames: TStringArray;
   const Defaults: TNamedValueArray; Rename: Boolean): TNamedTupleType;
@@ -657,12 +689,14 @@ function NamedTupleIndexRange(const N: TNamedTuple;
 function NamedTupleEqual(const A, B: TNamedTuple): Boolean;
 function NamedTupleEqualValues(const N: TNamedTuple;
   const Values: array of TNamedValue): Boolean;
+{ A < B, as tuples }
+function NamedTupleLess(const A, B: TNamedTuple): Boolean;
 function NamedTupleRepr(const N: TNamedTuple): string;
 
 implementation
 
 uses
-  MathX, StringX, Csv;
+  Math, MathX, StringX, Csv;
 
 // ---- deque ----------------------------------------------------------------
 
@@ -3505,39 +3539,250 @@ end;
 
 // ---- namedtuple ---------------------------------------------------------------------
 
+{ a value of a kind, in which the other fields are empty }
+function NewNamedValue(Kind: TNamedValueKind): TNamedValue;
+begin
+  Result := Default(TNamedValue);
+  Result.Kind := Kind;
+end;
+
 function NamedDouble(V: Double): TNamedValue;
 begin
-  Result.Kind := nvkDouble;
-  { the field that is not used gets a fixed value }
+  Result := NewNamedValue(nvkDouble);
   Result.D := V;
-  Result.S := '';
 end;
 
 function NamedString(const V: string): TNamedValue;
 begin
-  Result.Kind := nvkString;
-  Result.D := 0.0;
+  Result := NewNamedValue(nvkString);
   Result.S := V;
 end;
 
-function NamedValueRepr(const V: TNamedValue): string;
+function NamedNone: TNamedValue;
 begin
-  if V.Kind = nvkString then
-    Result := PyReprStr(V.S)
-  else
-    Result := NumRepr(V.D);
+  Result := NewNamedValue(nvkNone);
 end;
 
-function NamedValueEq(const A, B: TNamedValue): Boolean;
+function NamedBool(V: Boolean): TNamedValue;
 begin
-  Result := False;
-  { a number never equals a string }
-  if A.Kind <> B.Kind then
-    Exit;
-  if A.Kind = nvkString then
-    Result := A.S = B.S
+  Result := NewNamedValue(nvkBool);
+  Result.I := Ord(V);
+end;
+
+function NamedInt(V: Int64): TNamedValue;
+begin
+  Result := NewNamedValue(nvkInt);
+  Result.I := V;
+end;
+
+function NamedFloat(V: Double): TNamedValue;
+begin
+  Result := NewNamedValue(nvkFloat);
+  Result.D := V;
+end;
+
+function NamedPlainTuple(const Values: array of TNamedValue): TNamedValue;
+var
+  I: Integer;
+begin
+  Result := NewNamedValue(nvkTuple);
+  SetLength(Result.Items, Length(Values));
+  for I := 0 to High(Values) do
+    Result.Items[I] := Values[I];
+end;
+
+function NamedList(const Values: array of TNamedValue): TNamedValue;
+begin
+  Result := NamedPlainTuple(Values);
+  Result.Kind := nvkList;
+end;
+
+function NamedNested(const N: TNamedTuple): TNamedValue;
+var
+  I: Integer;
+begin
+  Result := NamedPlainTuple(N.Values);
+  Result.Kind := nvkNamedTuple;
+  Result.S := N.Typ.TypeName;
+  Result.Names := N.Typ.FieldNames;
+  SetLength(Result.Defaults, Length(N.Typ.Defaults));
+  for I := 0 to High(N.Typ.Defaults) do
+    Result.Defaults[I] := N.Typ.Defaults[I];
+end;
+
+function NamedTupleOfValue(const V: TNamedValue): TNamedTuple;
+var
+  I: Integer;
+begin
+  if V.Kind <> nvkNamedTuple then
+    raise ECollectionsError.Create('the value is not a namedtuple');
+  Result := Default(TNamedTuple);
+  Result.Typ.TypeName := V.S;
+  Result.Typ.FieldNames := V.Names;
+  SetLength(Result.Typ.Defaults, Length(V.Defaults));
+  for I := 0 to High(V.Defaults) do
+    Result.Typ.Defaults[I] := V.Defaults[I];
+  SetLength(Result.Values, Length(V.Items));
+  for I := 0 to High(V.Items) do
+    Result.Values[I] := V.Items[I];
+end;
+
+function NamedValueRepr(const V: TNamedValue): string;
+var
+  I: Integer;
+begin
+  case V.Kind of
+    nvkString: Result := PyReprStr(V.S);
+    nvkNone: Result := 'None';
+    nvkBool:
+      if V.I <> 0 then
+        Result := 'True'
+      else
+        Result := 'False';
+    nvkInt: Result := IntToStr(V.I);
+    nvkFloat: Result := Json.PythonFloatRepr(V.D);
+    nvkTuple, nvkList, nvkNamedTuple:
+      begin
+        Result := '';
+        for I := 0 to High(V.Items) do
+        begin
+          if I > 0 then
+            Result := Result + ', ';
+          if V.Kind = nvkNamedTuple then
+            Result := Result + V.Names[I] + '=';
+          Result := Result + NamedValueRepr(V.Items[I]);
+        end;
+        { a tuple of one item needs its comma }
+        if (V.Kind = nvkTuple) and (Length(V.Items) = 1) then
+          Result := Result + ',';
+        if V.Kind = nvkList then
+          Result := '[' + Result + ']'
+        else if V.Kind = nvkNamedTuple then
+          Result := V.S + '(' + Result + ')'
+        else
+          Result := '(' + Result + ')';
+      end;
   else
-    Result := A.D = B.D;
+    Result := NumRepr(V.D);
+  end;
+end;
+
+const
+  { the values that Python compares as numbers }
+  NamedNumbers = [nvkDouble, nvkFloat, nvkInt, nvkBool];
+
+{ below 0, 0 or over 0; 2 if one is a NaN }
+function CompareNamedNumbers(const A, B: TNamedValue): Integer;
+
+  { an Int64 with a Double, without a loss of digits }
+  function CompareMixed(I: Int64; D: Double): Integer;
+  begin
+    if MathX.IsNan(D) then
+      Result := 2
+    else if D >= 9223372036854775808.0 then
+      Result := -1
+    else if D < -9223372036854775808.0 then
+      Result := 1
+    else if I <> System.Trunc(D) then
+      Result := CompareValue(I, System.Trunc(D))
+    else
+      { the digits after the point decide }
+      Result := CompareValue(0.0, Frac(D), 0.0);
+  end;
+
+var
+  IntA, IntB: Boolean;
+begin
+  IntA := A.Kind in [nvkInt, nvkBool];
+  IntB := B.Kind in [nvkInt, nvkBool];
+  if IntA and IntB then
+    Result := CompareValue(A.I, B.I)
+  else if IntA then
+    Result := CompareMixed(A.I, B.D)
+  else if IntB then
+  begin
+    Result := CompareMixed(B.I, A.D);
+    if Result <> 2 then
+      Result := -Result;
+  end
+  else if MathX.IsNan(A.D) or MathX.IsNan(B.D) then
+    Result := 2
+  else
+    Result := CompareValue(A.D, B.D, 0.0);
+end;
+
+function NamedValueEqual(const A, B: TNamedValue): Boolean;
+var
+  I: Integer;
+begin
+  if (A.Kind in NamedNumbers) and (B.Kind in NamedNumbers) then
+    Exit(CompareNamedNumbers(A, B) = 0);
+  Result := False;
+  { a namedtuple is a tuple, whatever its type; a list is not }
+  if (A.Kind in [nvkTuple, nvkNamedTuple]) <>
+    (B.Kind in [nvkTuple, nvkNamedTuple]) then
+    Exit;
+  if (A.Kind <> B.Kind) and not (A.Kind in [nvkTuple, nvkNamedTuple]) then
+    Exit;
+  case A.Kind of
+    nvkString: Result := A.S = B.S;
+    nvkNone: Result := True;
+  else
+    if Length(A.Items) <> Length(B.Items) then
+      Exit;
+    for I := 0 to High(A.Items) do
+      if not NamedValueEqual(A.Items[I], B.Items[I]) then
+        Exit;
+    Result := True;
+  end;
+end;
+
+{ type(V).__name__ }
+function NamedKindName(const V: TNamedValue): string;
+begin
+  case V.Kind of
+    nvkString: Result := 'str';
+    nvkNone: Result := 'NoneType';
+    nvkBool: Result := 'bool';
+    nvkInt: Result := 'int';
+    nvkTuple: Result := 'tuple';
+    nvkList: Result := 'list';
+    nvkNamedTuple: Result := V.S;
+  else
+    Result := 'float';
+    { a whole number stands for an int }
+    if (V.Kind = nvkDouble) and (Pos('.', NumRepr(V.D)) = 0) then
+      Result := 'int';
+  end;
+end;
+
+function NamedValueLess(const A, B: TNamedValue): Boolean;
+var
+  I: Integer;
+  TupleA, TupleB: Boolean;
+begin
+  if (A.Kind in NamedNumbers) and (B.Kind in NamedNumbers) then
+    Exit(CompareNamedNumbers(A, B) < 0);
+  if (A.Kind = nvkString) and (B.Kind = nvkString) then
+    Exit(CompareStr(A.S, B.S) < 0);
+  TupleA := A.Kind in [nvkTuple, nvkNamedTuple];
+  TupleB := B.Kind in [nvkTuple, nvkNamedTuple];
+  if not ((TupleA and TupleB) or
+    ((A.Kind = nvkList) and (B.Kind = nvkList))) then
+    raise ECollectionsError.CreateFmt('''<'' not supported between ' +
+      'instances of ''%s'' and ''%s''',
+      [NamedKindName(A), NamedKindName(B)]);
+  { the first items that differ decide, and then the length }
+  for I := 0 to Min(High(A.Items), High(B.Items)) do
+    if not NamedValueEqual(A.Items[I], B.Items[I]) then
+      Exit(NamedValueLess(A.Items[I], B.Items[I]));
+  Result := Length(A.Items) < Length(B.Items);
+end;
+
+function NamedTupleLess(const A, B: TNamedTuple): Boolean;
+begin
+  Result := NamedValueLess(NamedPlainTuple(A.Values),
+    NamedPlainTuple(B.Values));
 end;
 
 function NTIsKeyword(const S: string): Boolean;
@@ -3923,7 +4168,7 @@ var
 begin
   Result := 0;
   for I := 0 to High(N.Values) do
-    if NamedValueEq(N.Values[I], V) then
+    if NamedValueEqual(N.Values[I], V) then
       Inc(Result);
 end;
 
@@ -3935,7 +4180,7 @@ begin
   { the range is brought within the tuple, never an error }
   NormRange(Length(N.Values), Start, Stop, Lo, Hi);
   for I := Lo to Hi - 1 do
-    if NamedValueEq(N.Values[I], V) then
+    if NamedValueEqual(N.Values[I], V) then
       Exit(I);
   raise ECollectionsError.Create('tuple.index(x): x not in tuple');
 end;
@@ -3955,7 +4200,7 @@ begin
   if Length(A.Values) <> Length(B.Values) then
     Exit;
   for I := 0 to High(A.Values) do
-    if not NamedValueEq(A.Values[I], B.Values[I]) then
+    if not NamedValueEqual(A.Values[I], B.Values[I]) then
       Exit;
   Result := True;
 end;
@@ -3969,7 +4214,7 @@ begin
   if Length(N.Values) <> Length(Values) then
     Exit;
   for I := 0 to High(Values) do
-    if not NamedValueEq(N.Values[I], Values[I]) then
+    if not NamedValueEqual(N.Values[I], Values[I]) then
       Exit;
   Result := True;
 end;
@@ -4598,18 +4843,44 @@ function TPyDeque.Repr: string;
 var
   I: SizeInt;
 begin
-  Result := 'deque([';
-  for I := 0 to FCount - 1 do
-  begin
-    if I > 0 then
-      Result := Result + ', ';
-    Result := Result + ItemRepr(FItems[Slot(I)]);
+  { a deque can be an item of itself }
+  if FInRepr then
+    Exit('[...]');
+  FInRepr := True;
+  try
+    Result := 'deque([';
+    for I := 0 to FCount - 1 do
+    begin
+      if I > 0 then
+        Result := Result + ', ';
+      Result := Result + ItemRepr(FItems[Slot(I)]);
+    end;
+    Result := Result + ']';
+    { a limit is part of what Python shows }
+    if FMaxLen >= 0 then
+      Result := Result + ', maxlen=' + IntToStr(FMaxLen);
+    Result := Result + ')';
+  finally
+    FInRepr := False;
   end;
-  Result := Result + ']';
-  { a limit is part of what Python shows }
-  if FMaxLen >= 0 then
-    Result := Result + ', maxlen=' + IntToStr(FMaxLen);
-  Result := Result + ')';
+end;
+
+function TPyDeque.ToString: ansistring;
+begin
+  Result := Repr;
+end;
+
+function TPyDeque.Equals(Obj: TObject): Boolean;
+begin
+  Result := (Obj = Self) or ((Obj is specialize TPyDeque<T>) and
+    Eq(specialize TPyDeque<T>(Obj)));
+end;
+
+function TPyDeque.GetHashCode: PtrInt;
+begin
+  Result := 0;
+  { DOWNPORT: raise -> error code }
+  raise EPyTypeError.Create('unhashable type: ''collections.deque''');
 end;
 
 constructor TDequeIterator.Create(ADeque: TDequeT; AReversed: Boolean);

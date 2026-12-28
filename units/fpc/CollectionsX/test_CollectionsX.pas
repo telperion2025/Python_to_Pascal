@@ -373,6 +373,25 @@ begin
     'deque of objects: remove');
   Check(Objs.Repr = 'deque([TObject, None, TObject])',
     'deque of objects: repr');
+  { deques as items: by their items, and one that contains itself }
+  More := TPointDeque.Create;
+  Points := TPointDeque.Create;
+  Check(More.Equals(Points) and not More.Equals(A), 'Equals of deques');
+  Points.Free;
+  Objs.Clear;
+  Objs.Append(More);
+  Objs.Append(Objs);
+  Check(Objs.ToString = 'deque([deque([]), [...]])',
+    'deque in itself: repr');
+  Msg := '';
+  try
+    Objs.GetHashCode;
+  except
+    on E: EPyTypeError do
+      Msg := E.Message;
+  end;
+  Check(Msg = 'unhashable type: ''collections.deque''', 'hash of a deque');
+  More.Free;
   Objs.Free;
   A.Free;
   B.Free;
@@ -386,6 +405,103 @@ begin
   Check(Floats.Count(Floats[1]) = 0, 'nan is not equal to itself');
   Check(Floats.Repr = 'deque([3.5, nan], maxlen=2)', 'deque of floats');
   Floats.Free;
+end;
+
+{ namedtuples with values of every kind; the answers are from CPython
+  3.12.13 }
+procedure TestNamedValues;
+var
+  Point, Node: TNamedTupleType;
+  P, N, M: TNamedTuple;
+  Names: TStringArray;
+  Values, Defaults: TNamedValueArray;
+  Plain, V: TNamedValue;
+
+  function LessText(const A, B: TNamedValue): string;
+  begin
+    try
+      Result := BoolToStr(CollectionsX.NamedValueLess(A, B), 'True', 'False');
+    except
+      on E: ECollectionsError do
+        Result := E.Message;
+    end;
+  end;
+
+begin
+  Point := CollectionsX.NamedTupleTypeOf('P', ['x', 'y'], nil, False);
+  Defaults := nil;
+  SetLength(Defaults, 1);
+  Defaults[0] := NamedNone;
+  Node := CollectionsX.NamedTupleTypeOf('N', ['p', 'q'], Defaults, False);
+  P := CollectionsX.NamedTupleNew(Point, [CollectionsX.NamedInt(1),
+    CollectionsX.NamedFloat(2.5)]);
+  Plain := CollectionsX.NamedPlainTuple([CollectionsX.NamedInt(1),
+    CollectionsX.NamedString('a'),
+    CollectionsX.NamedBool(True)]);
+  N := CollectionsX.NamedTupleNew(Node, [CollectionsX.NamedNested(P), Plain]);
+  CheckStrEq('N(p=P(x=1, y=2.5), q=(1, ''a'', True))',
+    CollectionsX.NamedTupleRepr(N),
+    'nested namedtuple');
+  M := CollectionsX.NamedTupleReplace(N, ['q'],
+    [CollectionsX.NamedList([CollectionsX.NamedInt(1),
+    CollectionsX.NamedPlainTuple([CollectionsX.NamedInt(2)])])]);
+  CheckStrEq('N(p=P(x=1, y=2.5), q=[1, (2,)])', CollectionsX.NamedTupleRepr(M),
+    'list and tuple of one item');
+  CheckStrEq('N(p=1, q=None)',
+    CollectionsX.NamedTupleRepr(CollectionsX.NamedTupleNew(Node,
+      [CollectionsX.NamedInt(1)])), 'default None');
+  CheckStrEq('N(p=1.0, q=())',
+    CollectionsX.NamedTupleRepr(CollectionsX.NamedTupleNew(Node,
+    [CollectionsX.NamedFloat(1), CollectionsX.NamedPlainTuple([])])),
+      'float and empty tuple');
+  V := CollectionsX.NamedPlainTuple([CollectionsX.NamedInt(1),
+    CollectionsX.NamedDouble(2.5)]);
+  Check((CollectionsX.NamedTupleCountValue(N, V) = 1) and
+    (CollectionsX.NamedTupleIndexValue(N, V) = 0),
+      'count and index of a nested one');
+  Check(CollectionsX.NamedTupleEqualValues(N, [V,
+    CollectionsX.NamedPlainTuple([CollectionsX.NamedFloat(1),
+    CollectionsX.NamedString('a'), CollectionsX.NamedInt(1)])]),
+      'equal to a tuple of tuples');
+  Check(not CollectionsX.NamedTupleEqual(N, M), 'not equal to one with a list');
+  Check(not CollectionsX.NamedValueEqual(Plain,
+    CollectionsX.NamedList([CollectionsX.NamedInt(1),
+    CollectionsX.NamedString('a'), CollectionsX.NamedBool(True)])),
+      'a list is not a tuple');
+  P := CollectionsX.NamedTupleOfValue(CollectionsX.NamedTupleGetField(N, 'p'));
+  Check(CollectionsX.NamedTupleGetField(P, 'y').D = 2.5,
+    'a field of the inner one');
+  CollectionsX.NamedTupleAsDict(N, Names, Values);
+  CheckStrEq('P(x=1, y=2.5)', CollectionsX.NamedValueRepr(Values[0]),
+    '_asdict');
+  { order }
+  M := CollectionsX.NamedTupleReplace(P, ['y'], [CollectionsX.NamedInt(3)]);
+  Check(CollectionsX.NamedTupleLess(P, M) and
+    not CollectionsX.NamedTupleLess(M, P) and
+    not CollectionsX.NamedTupleLess(P, P), 'namedtuple <');
+  CheckStrEq('True', LessText(CollectionsX.NamedPlainTuple([]), Plain),
+    '() < (1, ...)');
+  CheckStrEq('''<'' not supported between instances of ''int'' and ''str''',
+    LessText(CollectionsX.NamedPlainTuple([CollectionsX.NamedInt(1),
+      CollectionsX.NamedDouble(2)]), Plain),
+    'int < str');
+  CheckStrEq('''<'' not supported between instances of ''P'' and ''list''',
+    LessText(CollectionsX.NamedNested(P), CollectionsX.NamedList([])),
+      'P < list');
+  CheckStrEq('False', LessText(CollectionsX.NamedInt(High(Int64)),
+    CollectionsX.NamedFloat(9223372036854775807.0 / 2)), 'int < float');
+  CheckStrEq('True', LessText(CollectionsX.NamedInt(High(Int64)),
+    CollectionsX.NamedFloat(9223372036854775808.0)), '2**63-1 < 2.0**63');
+  CheckStrEq('True', LessText(CollectionsX.NamedInt(-3),
+    CollectionsX.NamedFloat(-2.5)),
+    '-3 < -2.5');
+  CheckStrEq('False', LessText(CollectionsX.NamedFloat(-2.5),
+    CollectionsX.NamedInt(-3)),
+    '-2.5 < -3');
+  CheckStrEq('False', LessText(CollectionsX.NamedFloat(NaN),
+    CollectionsX.NamedInt(1)), 'nan < 1');
+  Check(not CollectionsX.NamedValueEqual(CollectionsX.NamedFloat(NaN),
+    CollectionsX.NamedInt(1)), 'nan == 1');
 end;
 
 { letters outside ASCII; the answers are from CPython 3.12.13 }
@@ -1239,6 +1355,7 @@ begin
 
   TestDequeGoldens;
   TestDequeTypes;
+  TestNamedValues;
   TestUserStringLetters;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');

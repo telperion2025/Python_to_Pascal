@@ -3,7 +3,7 @@
   from src/fpc_coverage.py and CPython 3.12.13. Do not edit. }
 
 const
-  PORTED_MODULES: array[0..141] of TPortedModule = (
+  PORTED_MODULES: array[0..142] of TPortedModule = (
     (Name: 'abc'; UnitName: 'Abc'; IsPackage: False),
     (Name: 'argparse'; UnitName: 'ArgParse'; IsPackage: False),
     (Name: 'array'; UnitName: 'ArrayX'; IsPackage: False),
@@ -145,5 +145,6 @@ const
     (Name: 'zipapp'; UnitName: 'ZipApp'; IsPackage: False),
     (Name: 'zipfile'; UnitName: 'ZipFileX'; IsPackage: True),
     (Name: 'zipimport'; UnitName: 'ZipImport'; IsPackage: False),
+    (Name: 'zlib'; UnitName: 'ZlibX'; IsPackage: False),
     (Name: 'zoneinfo'; UnitName: 'ZoneInfo'; IsPackage: True)
   );
