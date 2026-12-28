@@ -91,6 +91,9 @@ procedure FitPicture(KeepRatio: Boolean; const Anchor: string;
 
 implementation
 
+uses
+  ZlibX;
+
 procedure Bad(const Text: string);
 begin
   { DOWNPORT: raise -> error code }
@@ -392,7 +395,13 @@ begin
   HasAlpha := (Kind >= 4) or ((Kind = 3) and (Trans <> ''));
   Bits := Channels * Depth;
   Step := (Bits + 7) div 8;
-  Raw := PdfBasics.Inflate(Zipped);
+  Raw := '';
+  try
+    Raw := PdfBasics.Inflate(Zipped);
+  except
+    on E: ZlibX.EZlibError do
+      Bad(E.Message);
+  end;
   SetLength(FPixels, FWidth * FHeight * OutBytes);
   FillChar(FPixels[1], Length(FPixels), 0);
   if HasAlpha then

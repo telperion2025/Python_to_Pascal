@@ -53,7 +53,7 @@ function Doubles(const V: array of Double): TDoubles;
 implementation
 
 uses
-  ZStream, PyStr, FormatX, HashLib;
+  PyIO, ZlibX, PyStr, FormatX, HashLib;
 
 function IsAuto(V: Double): Boolean;
 begin
@@ -288,53 +288,22 @@ begin
   end;
 end;
 
-function Deflate(const S: string): string;
-var
-  Mem: TStringStream;
-  Z: TCompressionStream;
+function TextOf(const Data: TByteArray): string;
 begin
-  Mem := TStringStream.Create('');
-  try
-    Z := TCompressionStream.Create(clDefault, Mem);
-    try
-      if S <> '' then
-        Z.WriteBuffer(S[1], Length(S));
-    finally
-      Z.Free;
-    end;
-    Result := Mem.DataString;
-  finally
-    Mem.Free;
-  end;
+  Result := '';
+  SetLength(Result, Length(Data));
+  if Data <> nil then
+    Move(Data[0], Result[1], Length(Data));
+end;
+
+function Deflate(const S: string): string;
+begin
+  Result := TextOf(ZlibX.Compress(PyIO.BytesOf(S)));
 end;
 
 function Inflate(const S: string): string;
-var
-  Mem: TStringStream;
-  Z: TDecompressionStream;
-  Buf: array[0..16383] of Char;
-  N, Have: Integer;
 begin
-  Result := '';
-  Mem := TStringStream.Create(S);
-  try
-    Z := TDecompressionStream.Create(Mem);
-    try
-      repeat
-        N := Z.Read(Buf, SizeOf(Buf));
-        if N > 0 then
-        begin
-          Have := Length(Result);
-          SetLength(Result, Have + N);
-          Move(Buf, Result[Have + 1], N);
-        end;
-      until N <= 0;
-    finally
-      Z.Free;
-    end;
-  finally
-    Mem.Free;
-  end;
+  Result := TextOf(ZlibX.Decompress(PyIO.BytesOf(S)));
 end;
 
 function Md5Bytes(const S: string): string;
