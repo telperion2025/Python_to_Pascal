@@ -250,6 +250,7 @@ SUPPORT_UNITS = [
     ("JsonSchemaX (extras)", "usable", "checks JSON against a JSON Schema, with the messages of jsonschema"),
     ("DataModels (extras)", "usable", "typed models that check and convert data, in the shape of pydantic"),
     ("InvokeX (extras)", "usable", "command line programs made of tasks, in the shape of invoke"),
+    ("ICalendar (extras)", "usable", "port of icalendar 7.3.3: calendar files (.ics) read and written, with events, to-dos, alarms, time zones and dates that repeat"),
     ("ExcelX", "usable", "Excel workbooks (.xlsx): cells, formats, formulas and tables in and out"),
     ("StatFiles", "usable", "files of Stata, SPSS and SAS into tables, with their labels"),
     ("RFiles", "usable", "files of R (.rds, .RData): tables in and out"),

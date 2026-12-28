@@ -1602,6 +1602,9 @@ required before breadth elsewhere but may be revisited when scheduled.
 - **DateUtilX** (2026-12-27): port of python-dateutil 4.0.0: dates that
   people write, relative dates, Easter, rules for dates that repeat, time
   zones and those of calendar files. 18,360 checks.
+- **ICalendar** (2026-12-28, extras): port of icalendar 7.3.3, which reads
+  and writes calendar files (.ics): events, to-dos, alarms, time zones and
+  the dates of events that repeat. 1,105 checks.
 - **PsUtil** (2026-12-27): port of psutil 7.2.2: processes, processors,
   memory, disks, network, sensors and users, on Linux and Windows. 1,061
   checks on Linux.
