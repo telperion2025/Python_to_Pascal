@@ -48,6 +48,7 @@ builder and Statistics insertion-sort fixes below were found this way).
   Python `re` (same LCG data).
 - `bench_hashlib` — HashLib unit (MD5/SHA-256/SHA-512 over 10 MB)
   vs Python `hashlib` (OpenSSL).
+- `bench_zlib` — ZlibX unit vs Python `zlib` (same LCG data).
 
 ## Float formatting (2026-12-11, development Mac, -O3)
 
@@ -66,3 +67,19 @@ The `%f` fast path uses Extended arithmetic with a wide tie margin
 and falls back to exact BigNum rounding near .5 boundaries and for
 large magnitudes, so output stays bit-identical to the exact path
 (verified: 224 random-double cases vs CPython `%`, 0 mismatches).
+
+## zlib (2026-12-28, Linux x86_64 in a cloud container, -O3)
+
+`bench_zlib` compresses and decompresses 10 MB of log lines with ZlibX and
+with Python's `zlib` (C library 1.3). The compressed bytes are identical.
+
+| Work | FPC (avg ms) | Python (avg ms) |
+| --- | ---: | ---: |
+| compress, level 1 | 107 | 78 |
+| compress, level 6 | 238 | 175 |
+| compress, level 9 | 767 | 667 |
+| decompress, level 1 | 52 | 36 |
+| decompress, level 6 | 36 | 27 |
+| decompress, level 9 | 37 | 22 |
+| crc32 | 6.8 | 3.6 |
+| adler32 | 3.8 | 3.0 |

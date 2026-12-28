@@ -234,7 +234,7 @@ function BomUtf32Be: TByteArray;
 implementation
 
 uses
-  StringX, zlib, DynLibs, ReTables;
+  StringX, ZlibCore, DynLibs, ReTables;
 
 function LowerHex2(V: Integer): string;
 const
@@ -3933,7 +3933,7 @@ end;
 function ZlibDeflateAll(const Data: TByteArray): TByteArray;
 var
   { the fields of the C library }
-  Strm: z_stream;
+  Strm: ZlibCore.TZStream;
   Ret: Integer;
   OutChunk: array[0..16383] of Byte;
   Produced: Integer;
@@ -3941,8 +3941,8 @@ begin
   Result := nil;
   FillChar(Strm, SizeOf(Strm), 0);
   { 15 is the usual window, with the header of zlib }
-  Ret := deflateInit2_(Strm, Z_DEFAULT_COMPRESSION, Z_DEFLATED,
-    15, 8, Z_DEFAULT_STRATEGY, zlibVersion, SizeOf(Strm));
+  Ret := ZlibCore.DeflateInit2(Strm, Z_DEFAULT_COMPRESSION, Z_DEFLATED,
+    15, 8, Z_DEFAULT_STRATEGY);
   if Ret <> 0 then
     raise ECodecsError.Create(Format(
       'deflateInit failed (%d)', [Ret]));
@@ -3956,7 +3956,7 @@ begin
     repeat
       Strm.next_out := @OutChunk[0];
       Strm.avail_out := SizeOf(OutChunk);
-      Ret := deflate(Strm, Z_FINISH);
+      Ret := ZlibCore.Deflate(Strm, Z_FINISH);
       { what the library has put into the buffer }
       Produced := SizeOf(OutChunk) - Strm.avail_out;
       if Produced > 0 then
@@ -3970,13 +3970,13 @@ begin
       raise ECodecsError.Create(Format(
         'deflate failed (%d)', [Ret]));
   finally
-    deflateEnd(Strm);
+    ZlibCore.DeflateEnd(Strm);
   end;
 end;
 
 function ZlibInflateAll(const Data: TByteArray): TByteArray;
 var
-  Strm: z_stream;
+  Strm: ZlibCore.TZStream;
   Ret: Integer;
   OutChunk: array[0..16383] of Byte;
   Produced: Integer;
@@ -3984,7 +3984,7 @@ var
 begin
   Result := nil;
   FillChar(Strm, SizeOf(Strm), 0);
-  Ret := inflateInit2_(Strm, 15, zlibVersion, SizeOf(Strm));
+  Ret := ZlibCore.InflateInit2(Strm, 15);
   if Ret <> 0 then
     raise ECodecsError.Create(Format(
       'inflateInit failed (%d)', [Ret]));
@@ -3997,7 +3997,7 @@ begin
     repeat
       Strm.next_out := @OutChunk[0];
       Strm.avail_out := SizeOf(OutChunk);
-      Ret := inflate(Strm, Z_NO_FLUSH);
+      Ret := ZlibCore.Inflate(Strm, Z_NO_FLUSH);
       Produced := SizeOf(OutChunk) - Strm.avail_out;
       if Produced > 0 then
       begin
@@ -4017,14 +4017,14 @@ begin
         else if Ret = -5 then
           Msg := 'incomplete or truncated stream'
         else
-          Msg := StrPas(zError(Ret));
+          Msg := StrPas(ZlibCore.ZError(Ret));
         raise ECodecsError.Create(Format(
           'Error %d while decompressing data: %s',
           [Ret, Msg]));
       end;
     until False;
   finally
-    inflateEnd(Strm);
+    ZlibCore.InflateEnd(Strm);
   end;
 end;
 

@@ -203,6 +203,25 @@ begin
   TestKit.Check(Refused >= 20, FileTitle + ' cut short');
 end;
 
+{ The sum at the end of a zlib block is wrong; the rest is whole.
+  pyreadstat 1.3.9 refuses such a file with this message. }
+procedure CheckSum;
+var
+  Meta: TStatMeta;
+begin
+  { one block, then the trailer of 48 bytes }
+  FileData[High(FileData) - 48] := FileData[High(FileData) - 48] xor 1;
+  try
+    StatFiles.ReadStatBytes(FileData, Meta, StatFiles.StatOptions);
+    TestKit.Check(False, 'no error for a wrong sum');
+  except
+    on E: EStatFile do
+      TestKit.CheckStr('Invalid file, or file has unsupported features',
+        E.Message, 'a wrong sum');
+  end;
+  FileData[High(FileData) - 48] := FileData[High(FileData) - 48] xor 1;
+end;
+
 {$I statfiles_goldens.inc}
 
 procedure TestSmall;

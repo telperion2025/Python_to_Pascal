@@ -241,7 +241,7 @@ function DictionaryWords: PByte;
 implementation
 
 uses
-  Classes, ZStream, Base64X;
+  Base64X, ZlibX;
 
 {$I brotli_tables.inc}
 
@@ -444,8 +444,6 @@ function DictionaryWords: PByte;
 var
   Text: string;
   Part: string[72];
-  Source: TBytesStream;
-  Inflater: TDecompressionStream;
   Data: TByteArray;
 begin
   EnterCriticalSection(WordsLock);
@@ -455,19 +453,7 @@ begin
       Text := '';
       for Part in DICTIONARY_DATA do
         Text := Text + Part;
-      Source := TBytesStream.Create;
-      Inflater := nil;
-      try
-        Data := Base64X.B64Decode(Text);
-        Source.WriteBuffer(Data[0], Length(Data));
-        Source.Position := 0;
-        Inflater := TDecompressionStream.Create(Source);
-        SetLength(Data, DICTIONARY_SIZE);
-        Inflater.ReadBuffer(Data[0], DICTIONARY_SIZE);
-      finally
-        Inflater.Free;
-        Source.Free;
-      end;
+      Data := ZlibX.Decompress(Base64X.B64Decode(Text));
       Words := Data;
     end;
     Result := @Words[0];
