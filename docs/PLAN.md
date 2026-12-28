@@ -383,7 +383,7 @@ required before breadth elsewhere but may be revisited when scheduled.
   Basic/Extended interpolation with CPython error messages,
   typed getters, writer), 61/61 tests plain + checked.
   **GzipX done 2026-12-11** (57th unit overall; see NOTICE.md):
-  gzip compress/decompress + GzipFile over the zlib unit
+  gzip compress/decompress + GzipFile
   (byte-identical mtime=0 output), 22/22 tests plain + checked.
   **ZipFileX done 2026-12-11** (58th unit overall; see NOTICE.md):
   zipfile subset (stored/deflated, zip64 reading, modes
@@ -1840,6 +1840,13 @@ required before breadth elsewhere but may be revisited when scheduled.
   __all__, type parameters of functions and classes, and isinstance
   with its forms. importlib.resources was looked at too: what it lacks
   needs the caller's stack.
+
+- **zlib** (2026-12-28), against CPython 3.12.3 and zlib 1.3: new are the
+  units ZlibCore, the library itself in Pascal, and ZlibX, Python's module.
+  gzip, zipfile, tarfile, zipimport, codecs, xmlrpc, PdfReader, StatFiles
+  and ImageX use ZlibCore now, so none of them needs a C library
+  (zlib1.dll on Windows), and none uses Free Pascal's paszlib, which
+  accepts some damaged data. The speed is in bench/README.md.
 
 ## Roadmap priorities (2026-12-11 review)
 

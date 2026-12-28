@@ -88,7 +88,7 @@ REPO_MODULES = {
     "subprocess": ("Subprocess", "full", "Lib/subprocess.py translated with fork_exec (POSIX) and CreateProcess (Windows), users and groups by id or name; always fork, never vfork or posix_spawn, which is a matter of speed; 243 CPython steps; see NOTICE"),
     "sqlite3": ("Sqlite3", "subset", "_sqlite3 and Lib/sqlite3 translated over dynamic libsqlite3: Connection, Cursor, Row, Blob, callbacks, adapters/converters, backup, serialize, iterdump; values are TSqlValue per NOTICE"),
     "configparser": ("ConfigParserX", "full", "configparser.py translated whole: ConfigParser and RawConfigParser, read_dict, converters, section proxies, all interpolations, numbers of any size; 450 CPython scripts"),
-    "gzip": ("GzipX", "full", "gzip.py translated over PyIO: GzipFile, open, compress, decompress, the command line; byte-identical via libz; 3300 CPython goldens"),
+    "gzip": ("GzipX", "full", "gzip.py translated over PyIO: GzipFile, open, compress, decompress, the command line; byte-identical; 3300 CPython goldens"),
     "zipfile": ("ZipFileX/ZipPath/PyZipFileX", "full", "ZipFile/ZipInfo/ZipExtFile translated: stored/deflated/bzip2/lzma, zip64 read+write, ZipCrypto reads, extract; CPython goldens; warnings, output that cannot seek; the command line; zipfile.Path (ZipPath); PyZipFile (PyZipFileX)"),
     "tarfile": ("TarFileX", "full", "TarFile/TarInfo/_Stream translated: USTAR/GNU/PAX, sparse, gz/bz2/xz/stream modes, filters, extract, add, the command line, links on Windows; CPython goldens; Int64 numbers"),
     "xml": ("ElemTree", "subset", "xml.etree.ElementTree and ElementPath translated over the Expat unit (xml.parsers.expat): Element, ElementTree, serializers, iterparse, XMLPullParser, TreeBuilder, XMLParser, C14N 2.0; 382 CPython steps; xml.sax translated over Expat (Sax unit: readers, handlers, saxutils, XMLGenerator, XMLFilterBase; 319 CPython steps); xml.dom.minidom translated over Expat (Minidom unit: the node tree, toxml, parse/parseString via expatbuilder; 486 CPython steps); xml.dom.pulldom translated over Sax and Minidom (PullDom unit: DOMEventStream, expandNode, SAX2DOM; 52 CPython steps); no xmlbuilder DOMBuilder, parseFragment or domreg"),
@@ -119,6 +119,7 @@ REPO_MODULES = {
     "token": ("Tokenize", "full", "token.py: the token numbers, tok_name, EXACT_TOKEN_TYPES, ISTERMINAL, ISNONTERMINAL, ISEOF; checked against CPython 3.12"),
     "unittest": ("UnitTest/Mock/MockSpec", "full", "TestCase with all assertions, suites, results, the text runner and its command line, IsolatedAsyncioTestCase (UnitTest, UnitTestAsync); unittest.mock with MagicMock, AsyncMock, PropertyMock, signatures (Mock), create_autospec for Python source and Pascal interfaces (MockSpec), patch.dict of os.environ (MockPatch); 5450 CPython results; no discovery by file, for a program cannot load source"),
     "queue": ("QueueX", "full", "Queue, LifoQueue, PriorityQueue and SimpleQueue as generic classes, with timeouts, task_done and join"),
+    "zlib": ("ZlibX", "full", "compress, decompress, compressobj, decompressobj, _ZlibDecompressor, adler32, crc32, over ZlibCore, which is zlib 1.3 in Pascal, no C library; 4077 CPython goldens"),
     "bz2": ("Bz2X", "full", "compress, decompress, BZ2Compressor, BZ2Decompressor, BZ2File and open(), over libbz2; CPython goldens"),
     "tokenize": ("Tokenize", "full", "generate_tokens translated from Parser/tokenizer.c in its extra-token mode, with tokenize.py's untokenize (both modes), detect_encoding, tokenize over bytes, open, the command line, and token.py; 2164 CPython steps; see NOTICE"),
     "tomllib": ("TomlLib", "full", "load and loads with parse_float, integers of any size, dates and times as text or DateTimeX records; 1958 CPython goldens; toml-test 208/208 valid and 509/509 invalid"),
@@ -189,7 +190,7 @@ REPO_MODULES = {
 MATURITIES = ["solid", "usable", "experimental"]
 MATURITY = {}
 for _label, _mods in {
-    "solid": """getopt readline pwd py_compile grp unicodedata argparse array base64 binascii bisect calendar cmath cmd codecs collections colorsys configparser contextlib contextvars csv datetime dbm difflib encodings enum filecmp fileinput fnmatch fractions
+    "solid": """zlib getopt readline pwd py_compile grp unicodedata argparse array base64 binascii bisect calendar cmath cmd codecs collections colorsys configparser contextlib contextvars csv datetime dbm difflib encodings enum filecmp fileinput fnmatch fractions
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
         decimal mailbox mmap pathlib platform select selectors shutil signal sys sysconfig stringprep struct tempfile textwrap time timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
@@ -303,10 +304,9 @@ SUPPORT_UNITS = [
 ]
 
 FPC_RTL_MODULES = {
-    # These four were found by the shipped-unit .ppu scan; curated here so the
+    # These were found by the shipped-unit .ppu scan; curated here so the
     # inventory does not change when regenerated on a machine without FPC.
     "gettext": ("gettext", "FPC shipped unit name match; API parity not claimed"),
-    "zlib": ("zlib", "FPC shipped unit name match; API parity not claimed"),
     "atexit": ("SysUtils", "AddExitProc; no Python atexit register/unregister API match"),
     "ctypes": ("DynLibs", "FPC native FFI + DynLibs; no Python ctypes API match"),
     "bz2": ("BZip2", "FPC BZip2 streams; no Python bz2 API match"),

@@ -3,7 +3,7 @@ unit GzipX;
 { GzipX - Free Pascal port of Python's gzip module.
 
   Translated from CPython Lib/gzip.py and Lib/_compression.py (3.12
-  branch, SHA 40533a4) over the low-level part of FPC's zlib unit:
+  branch, SHA 40533a4) over ZlibCore, a zlib in Pascal:
 
     compress, decompress   GzipCompressBytes, GzipDecompressBytes
     GzipFile               TGzipFile, a stream of PyIO
@@ -12,10 +12,10 @@ unit GzipX;
     _GzipReader            TGzipReader
     python -m gzip         GzipCommand
 
-  As in CPython, compress(mtime=0) leaves the header to libz and is
-  byte-identical when built against the same libz; other times, and
-  GzipFile, write the header (OS=255) as gzip.py does. A file is read and
-  written piece by piece, so it need not fit into memory.
+  As in CPython, compress(mtime=0) leaves the header to zlib, which writes
+  the system into it; other times, and GzipFile, write the header (OS=255) as
+  gzip.py does. A file is read and written piece by piece, so it need not fit
+  into memory.
 
   zlib.error is EZlibError, and a file that ends too early raises
   EPyEOFError. The repr of a GzipFile has no address, as an address says
@@ -27,7 +27,7 @@ unit GzipX;
 interface
 
 uses
-  SysUtils, Classes, PyTypes, PyErrors, PyIO;
+  SysUtils, Classes, PyTypes, PyErrors, PyIO, ZlibX;
 
 const
   { modes of a GzipFile }
@@ -43,10 +43,7 @@ type
     function PyName: string; override;
   end;
   { zlib.error (inflate failures), with zlib's own message text }
-  EZlibError = class(EPyError)
-  public
-    function PyName: string; override;
-  end;
+  EZlibError = ZlibX.EZlibError;
 
   TGzipReader = class;
 
@@ -60,7 +57,7 @@ type
     { a BufferedReader over FReader, or a BufferedWriter }
     FBuffer: TBufferedBase;
     FReader: TGzipReader;
-    { the write state: a z_stream, the sums and the time for the header }
+    { the write state: a TZStream, the sums and the time for the header }
     FStrm: Pointer;
     FCrc: LongWord;
     FSize, FOffset, FMtime: Int64;
@@ -132,7 +129,7 @@ type
     FFile: TBinaryIOBase;
     FPad: TByteArray;
     FPadPos: Integer;
-    { the decompressor: its z_stream, and what it was given too early }
+    { the decompressor: its TZStream, and what it was given too early }
     FStrm: Pointer;
     FInput, FUnused: TByteArray;
     FEof, FNeedsInput: Boolean;
@@ -187,10 +184,10 @@ function GzipCommand(const Args: array of string; Input, Output:
 implementation
 
 uses
-  zlib, StringX, Warnings, ArgParse, TimeX, CompressIO;
+  ZlibCore, StringX, Warnings, ArgParse, TimeX, CompressIO;
 
 type
-  PZStream = ^z_stream;
+  PZStream = ^ZlibCore.TZStream;
   { reaches the name of a file object }
   TNamedFile = class(TBinaryIOBase);
 
@@ -215,60 +212,15 @@ begin
   Result := 'BadGzipFile';
 end;
 
-function EZlibError.PyName: string;
-begin
-  Result := 'error';
-end;
-
-{ ---- CRC32 (IEEE, table-driven) ---- }
-
-var
-  CrcTable: array[0..255] of UInt32;
-  CrcTableReady: Boolean = False;
-
-procedure InitCrcTable;
-var
-  I, J: Integer;
-  C: UInt32;
-begin
-  for I := 0 to 255 do
-  begin
-    { what eight steps do to each byte, so that each needs one look only }
-    C := UInt32(I);
-    for J := 0 to 7 do
-      if (C and 1) <> 0 then
-        { the number of the usual CRC, with its bits in reverse }
-        C := $EDB88320 xor (C shr 1)
-      else
-        C := C shr 1;
-    CrcTable[I] := C;
-  end;
-  CrcTableReady := True;
-end;
-
-function Crc32Update(Crc: UInt32; const Data: TByteArray;
-  Start, Count: Integer): UInt32;
-var
-  I: Integer;
-begin
-  if not CrcTableReady then
-    { the table is made at the first use }
-    InitCrcTable;
-  { all bits are turned at the begin and at the end }
-  Result := Crc xor $FFFFFFFF;
-  for I := Start to Start + Count - 1 do
-    Result := CrcTable[(Result xor UInt32(Data[I])) and $FF] xor
-      (Result shr 8);
-  Result := Result xor $FFFFFFFF;
-end;
+{ ---- CRC32 ---- }
 
 function Crc32Of(const Data: TByteArray): UInt32;
 begin
-  Result := Crc32Update(0, Data, 0, Length(Data));
+  Result := ZlibCore.Crc32(0, PByte(Data), Length(Data));
 end;
 
 { the text of zlib.error for a failed inflate() }
-function ZlibErrorText(const Strm: z_stream; Ret: Integer): string;
+function ZlibErrorText(const Strm: ZlibCore.TZStream; Ret: Integer): string;
 var
   Reason: string;
 begin
@@ -312,15 +264,15 @@ end;
 function DeflateAll(const Data: TByteArray; Level: Integer;
   WindowBits: Integer): TByteArray;
 var
-  Strm: z_stream;
+  Strm: ZlibCore.TZStream;
   Ret, Block: Integer;
   Old: SizeInt;
 begin
   Result := nil;
   FillChar(Strm, SizeOf(Strm), 0);
   { the size of the window also tells which header is written }
-  Ret := deflateInit2_(Strm, Level, Z_DEFLATED, WindowBits, 8,
-    Z_DEFAULT_STRATEGY, zlibVersion, SizeOf(Strm));
+  Ret := ZlibCore.DeflateInit2(Strm, Level, Z_DEFLATED, WindowBits, 8,
+    Z_DEFAULT_STRATEGY);
   if Ret <> 0 then
     raise EZlibError.Create(Format(
       'deflateInit failed (%d)', [Ret]));
@@ -339,12 +291,12 @@ begin
       Inc(Block);
       Strm.next_out := @Result[Old];
       Strm.avail_out := Length(Result) - Old;
-      Ret := deflate(Strm, Z_FINISH);
+      Ret := ZlibCore.Deflate(Strm, Z_FINISH);
       SetLength(Result, Length(Result) - SizeInt(Strm.avail_out));
     { all is written }
     until Ret = Z_STREAM_END;
   finally
-    deflateEnd(Strm);
+    ZlibCore.DeflateEnd(Strm);
   end;
 end;
 
@@ -352,7 +304,7 @@ function InflateRawMember(const Data: TByteArray; Start: Integer;
   out Consumed: Integer; out OutData: TByteArray): Boolean;
 { True when the deflate stream ended; Consumed = input bytes used. }
 var
-  Strm: z_stream;
+  Strm: ZlibCore.TZStream;
   Ret: Integer;
   OutChunk: array[0..16383] of Byte;
   Produced: Integer;
@@ -362,7 +314,7 @@ begin
   OutData := nil;
   FillChar(Strm, SizeOf(Strm), 0);
   { -15 stands for data without a header }
-  Ret := inflateInit2_(Strm, -15, zlibVersion, SizeOf(Strm));
+  Ret := ZlibCore.InflateInit2(Strm, -15);
   if Ret <> 0 then
     raise EZlibError.Create(Format(
       'inflateInit failed (%d)', [Ret]));
@@ -382,7 +334,7 @@ begin
     begin
       Strm.next_out := @OutChunk[0];
       Strm.avail_out := SizeOf(OutChunk);
-      Ret := inflate(Strm, Z_NO_FLUSH);
+      Ret := ZlibCore.Inflate(Strm, Z_NO_FLUSH);
       Produced := SizeOf(OutChunk) - Strm.avail_out;
       if Produced > 0 then
       begin
@@ -411,7 +363,7 @@ begin
         Exit(False);
     end;
   finally
-    inflateEnd(Strm);
+    ZlibCore.InflateEnd(Strm);
   end;
 end;
 
@@ -480,7 +432,7 @@ begin
   { 31 stands for data with a gzip header }
   if Mtime = 0 then
   begin
-    { CPython delegates mtime=0 to libz's gzip wrapper }
+    { CPython delegates mtime=0 to zlib's gzip wrapper }
     Result := DeflateAll(Data, Level, 31);
     Exit;
   end;
@@ -617,7 +569,7 @@ procedure TGzipReader.EndDecompressor;
 begin
   if FStrm = nil then
     Exit;
-  inflateEnd(PZStream(FStrm)^);
+  ZlibCore.InflateEnd(PZStream(FStrm)^);
   FreeMem(FStrm);
   FStrm := nil;
 end;
@@ -627,9 +579,8 @@ var
   Ret: Integer;
 begin
   EndDecompressor;
-  FStrm := AllocMem(SizeOf(z_stream));
-  Ret := inflateInit2_(PZStream(FStrm)^, RAW_DEFLATE, zlibVersion,
-    SizeOf(z_stream));
+  FStrm := AllocMem(SizeOf(ZlibCore.TZStream));
+  Ret := ZlibCore.InflateInit2(PZStream(FStrm)^, RAW_DEFLATE);
   if Ret <> Z_OK then
   begin
     FreeMem(FStrm);
@@ -675,7 +626,7 @@ begin
     end;
     Strm^.next_out := @Result[Used];
     Strm^.avail_out := Length(Result) - Used;
-    Ret := inflate(Strm^, Z_SYNC_FLUSH);
+    Ret := ZlibCore.Inflate(Strm^, Z_SYNC_FLUSH);
     Used := Length(Result) - Int64(Strm^.avail_out);
     { a lack of input or of room is no error }
     if (Ret <> Z_OK) and (Ret <> Z_BUF_ERROR) and (Ret <> Z_STREAM_END) then
@@ -844,7 +795,7 @@ begin
     if FUnused <> nil then
       Prepend(FUnused);
   until Data <> nil;
-  FCrc := Crc32Update(FCrc, Data, 0, Length(Data));
+  FCrc := ZlibCore.Crc32(FCrc, PByte(Data), Length(Data));
   Inc(FStreamSize, Length(Data));
   Inc(FPos, Length(Data));
 end;
@@ -1000,7 +951,7 @@ begin
   begin
     FOwner.Deflate(Buf, Count, Z_NO_FLUSH);
     Inc(FOwner.FSize, Count);
-    FOwner.FCrc := crc32(FOwner.FCrc, Pointer(Buf), Count);
+    FOwner.FCrc := ZlibCore.Crc32(FOwner.FCrc, Pointer(Buf), Count);
     Inc(FOwner.FOffset, Count);
   end;
   Result := Count;
@@ -1119,9 +1070,9 @@ begin
   if (FLevel < -1) or (FLevel > 9) then
     { DOWNPORT: raise -> error code }
     raise EPyValueError.Create('Invalid initialization option');
-  FStrm := AllocMem(SizeOf(z_stream));
-  if deflateInit2_(PZStream(FStrm)^, FLevel, Z_DEFLATED, RAW_DEFLATE, 8,
-    Z_DEFAULT_STRATEGY, zlibVersion, SizeOf(z_stream)) <> Z_OK then
+  FStrm := AllocMem(SizeOf(ZlibCore.TZStream));
+  if ZlibCore.DeflateInit2(PZStream(FStrm)^, FLevel, Z_DEFLATED,
+    RAW_DEFLATE, 8, Z_DEFAULT_STRATEGY) <> Z_OK then
   begin
     FreeMem(FStrm);
     FStrm := nil;
@@ -1136,7 +1087,7 @@ begin
   FBuffer.Free;
   if FStrm <> nil then
   begin
-    deflateEnd(PZStream(FStrm)^);
+    ZlibCore.DeflateEnd(PZStream(FStrm)^);
     FreeMem(FStrm);
   end;
   FMyFileObj.Free;
@@ -1149,6 +1100,7 @@ end;
 function HeaderName(const Name: string): RawByteString;
 var
   Wide: UnicodeString;
+  Again: RawByteString;
   I: Integer;
 begin
   I := Length(Name);
@@ -1156,8 +1108,11 @@ begin
     ['/' {$IFDEF WINDOWS}, '\', ':'{$ENDIF}]) do
     Dec(I);
   Wide := UTF8Decode(Copy(Name, I + 1, MaxInt));
-  { a name that is not UTF-8 }
-  if UTF8Encode(Wide) <> Copy(Name, I + 1, MaxInt) then
+  { a name that is not UTF-8. With the same code page the bytes are compared;
+    with another one, as on Windows, both texts would be converted. }
+  Again := UTF8Encode(Wide);
+  SetCodePage(Again, CP_ACP, False);
+  if Again <> Copy(Name, I + 1, MaxInt) then
     Exit('');
   Result := '';
   for I := 1 to Length(Wide) do
@@ -1209,7 +1164,7 @@ begin
     Strm^.next_out := @Chunk[0];
     Strm^.avail_out := Length(Chunk);
     { fully named, as this method has the same name }
-    Ret := zlib.deflate(Strm^, ZFlush);
+    Ret := ZlibCore.Deflate(Strm^, ZFlush);
     if Ret = Z_STREAM_ERROR then
       { DOWNPORT: raise -> error code }
       raise EZlibError.CreateFmt('Error %d while %s: %s', [Ret,
@@ -1221,7 +1176,7 @@ begin
   until Strm^.avail_out > 0;
   { from here on each call is an error }
   if ZFlush = Z_FINISH then
-    deflateEnd(Strm^);
+    ZlibCore.DeflateEnd(Strm^);
 end;
 
 procedure TGzipFile.DropFiles;
