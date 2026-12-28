@@ -403,7 +403,7 @@ begin
     for I := 0 to 2 do
     begin
       Number := PLongInt(@Data[At + HEAD + 4 * I])^;
-      Move(Number, Bytes[1], 8);
+      System.Move(Number, Bytes[1], 8);
       Result := Result + Bytes;
     end;
     { the address and the unused rest, with 4 bytes to align it }
