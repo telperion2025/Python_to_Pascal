@@ -1392,6 +1392,9 @@ var
   Soft, Hard: Int64;
   Nice: TPsIoNice;
   {$ENDIF}
+  {$IFDEF WINDOWS}
+  Priority: Integer;
+  {$ENDIF}
 begin
   Child := StartChild('sleep');
   P := TPsProcess.Create(Child.Pid);
@@ -1474,7 +1477,14 @@ begin
     end;
     {$ENDIF}
     {$IFDEF WINDOWS}
-    CheckInt(NORMAL_PRIORITY_CLASS, P.Nice, 'nice');
+    { a new process has a low priority of its parent, but not a high one }
+    Priority := Me.Nice;
+    if (Priority <> IDLE_PRIORITY_CLASS) and
+      (Priority <> BELOW_NORMAL_PRIORITY_CLASS) then
+      Priority := NORMAL_PRIORITY_CLASS;
+    CheckInt(Priority, P.Nice, 'nice');
+    P.Nice(NORMAL_PRIORITY_CLASS);
+    CheckInt(NORMAL_PRIORITY_CLASS, P.Nice, 'nice is normal');
     P.Nice(BELOW_NORMAL_PRIORITY_CLASS);
     CheckInt(BELOW_NORMAL_PRIORITY_CLASS, P.Nice, 'nice is set');
     {$ENDIF}

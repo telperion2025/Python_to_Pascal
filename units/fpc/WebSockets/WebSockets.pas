@@ -1255,18 +1255,24 @@ begin
     end;
     { ends a call of another thread, which holds the mutex }
     if not (FSocket is TSSLSocket) then
+    begin
       try
         FSocket.Shutdown(SHUT_RDWR);
       except
         on EPyOSError do
           ;
       end;
-    try
-      FSocket.Close;
-    except
-      on EPyOSError do
-        ;
-    end;
+      { ReceiverMain closes it: a thread that is about to receive would wait
+        for ever for a closed socket, or read from a new one with the same
+        number }
+    end
+    else
+      try
+        FSocket.Close;
+      except
+        on EPyOSError do
+          ;
+      end;
   end;
   FCloseLock.Release;
   FMutex.Acquire;
@@ -1397,6 +1403,13 @@ begin
       CloseSocket;
       FPoller.Close;
       FreeAndNil(FPoller);
+      if not FSocket.Closed then
+        try
+          FSocket.Close;
+        except
+          on EPyOSError do
+            ;
+        end;
       FWatcher.Close;
     end;
   finally
@@ -1588,7 +1601,8 @@ begin
         SetLength(FPings, N + 1);
         FPings[N].Data := Op.Data;
         FPings[N].Pong := Op.Pong;
-        FPings[N].Time := TimeX.Monotonic;
+        { a ping can be faster than a step of Monotonic on Windows }
+        FPings[N].Time := TimeX.PerfCounter;
         FPings[N].AckOnClose := Op.AckOnClose;
         FProtocol.SendPing(Op.Data);
       end;
@@ -1879,7 +1893,7 @@ begin
     { nobody asked for it }
     if Found = -1 then
       Exit;
-    Now := TimeX.Monotonic;
+    Now := TimeX.PerfCounter;
     { first, for a thread that waits may ask for it }
     FLatency := Now - FPings[Found].Time;
     for I := 0 to Found do
@@ -3028,11 +3042,12 @@ begin
     begin
       if Poller.SelectNone = nil then
         Continue;
+      if FShut then
+        Break;
       try
         Sock := FSocket.Accept(Peer);
       except
         on EPyOSError do
-          { the socket was closed by Shutdown }
           Break;
       end;
       FreeThreads(False);
@@ -3093,7 +3108,6 @@ begin
   FShut := True;
   FLogger.Info('server closing', []);
   { no new connections }
-  FSocket.Close;
   try
     FNotifier.SendAllStr('x');
   except
@@ -3110,6 +3124,8 @@ begin
     FSocketClosed.Wait
   else
     FSocketClosed.SetEvent;
+  { not before, as ServeForever may be about to use it }
+  FSocket.Close;
   if CloseConnections then
     { connections that are opening get an answer 503, or their time runs
       out }
