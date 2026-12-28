@@ -124,6 +124,20 @@ begin
     end;
 end;
 
+{ The head of a gzip stream names the system; the goldens are from Linux }
+function AsOnLinux(const Data: TByteArray; const WBits: string): TByteArray;
+const
+  SYSTEM_AT = 9;
+  LINUX_SYSTEM = 3;
+begin
+  Result := Data;
+  if (StrToInt(WBits) > MAX_WBITS) and (Length(Data) > SYSTEM_AT) then
+  begin
+    Result := Copy(Data, 0, Length(Data));
+    Result[SYSTEM_AT] := LINUX_SYSTEM;
+  end;
+end;
+
 { The CRC is that of another unit }
 function Show(const Data: TByteArray): string;
 begin
@@ -213,13 +227,25 @@ end;
 function CompressorSteps(const A: TStringArray): string;
 var
   C, C2: TZlibCompress;
-  Data: TByteArray;
+  Data, Part: TByteArray;
   Step, R: string;
   Place, Count, Limit: Integer;
+  Begun: Boolean;
+
+  function ShowPart: string;
+  begin
+    { the head is in the first bytes that come }
+    if not Begun then
+      Part := AsOnLinux(Part, A[4]);
+    Begun := Begun or (Part <> nil);
+    Result := Show(Part);
+  end;
+
 begin
   Result := '';
   Data := Make(A[1]);
   Place := 0;
+  Begun := False;
   C := ZlibX.CompressObj(StrToInt(A[2]), StrToInt(A[3]), StrToInt(A[4]),
     StrToInt(A[5]), StrToInt(A[6]), Dictionary(A[7]));
   try
@@ -231,9 +257,14 @@ begin
           'c':
             begin
               Inc(Place, Count);
-              R := Show(C.Compress(Slice(Data, Place - Count, Count)));
+              Part := C.Compress(Slice(Data, Place - Count, Count));
+              R := ShowPart;
             end;
-          'f': R := Show(C.Flush(Count));
+          'f':
+            begin
+              Part := C.Flush(Count);
+              R := ShowPart;
+            end;
         else
           C2 := C.Copy;
           C.Free;
@@ -264,7 +295,8 @@ begin
   finally
     C.Free;
   end;
-  Result := Damage(Join(Data, Tail), A[5]);
+  Data := Join(Data, Tail);
+  Result := Damage(AsOnLinux(Data, A[3]), A[5]);
 end;
 
 function DecompressorSteps(const A: TStringArray): string;
@@ -358,12 +390,13 @@ begin
           Result := LowerCase(IntToHex(ZlibX.Adler32(Data, Start), 8) + ' ' +
             IntToHex(ZlibX.Crc32(Data, Start), 8));
         end;
-      'pack': Result := Show(ZlibX.Compress(Make(A[1]), StrToInt(A[2]),
-        StrToInt(A[3])));
+      'pack': Result := Show(AsOnLinux(ZlibX.Compress(Make(A[1]),
+        StrToInt(A[2]), StrToInt(A[3])), A[3]));
       'unpack':
         begin
-          Data := Damage(ZlibX.Compress(Make(A[1]), StrToInt(A[2]),
-            StrToInt(A[3])), A[4]);
+          Data := ZlibX.Compress(Make(A[1]), StrToInt(A[2]),
+            StrToInt(A[3]));
+          Data := Damage(AsOnLinux(Data, A[3]), A[4]);
           Result := Show(ZlibX.Decompress(Data, StrToInt(A[5]),
             StrToInt(A[6])));
         end;
@@ -415,6 +448,21 @@ begin
   finally
     D.Free;
   end;
+end;
+
+{ the byte that AsOnLinux hides }
+procedure TestSystem;
+const
+  {$IFDEF WINDOWS}
+  EXPECTED = 10;
+  {$ELSE}
+  EXPECTED = {$IFDEF DARWIN}19{$ELSE}3{$ENDIF};
+  {$ENDIF}
+var
+  Data: TByteArray;
+begin
+  Data := ZlibX.Compress(Bytes('a'), 6, 31);
+  CheckInt(EXPECTED, Data[9], 'the system in a gzip head');
 end;
 
 procedure TestCombine;
@@ -586,6 +634,7 @@ begin
   TestUncompress;
   TestGzipHeader;
   TestSync;
+  TestSystem;
   CheckStr('1.3', ZlibCore.ZlibVersion, 'version');
   CheckStr('data error', ZlibCore.ZError(Z_DATA_ERROR), 'ZError');
   Halt(TestFinish);

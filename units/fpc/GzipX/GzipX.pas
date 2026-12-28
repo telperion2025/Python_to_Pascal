@@ -1100,6 +1100,7 @@ end;
 function HeaderName(const Name: string): RawByteString;
 var
   Wide: UnicodeString;
+  Again: RawByteString;
   I: Integer;
 begin
   I := Length(Name);
@@ -1107,8 +1108,11 @@ begin
     ['/' {$IFDEF WINDOWS}, '\', ':'{$ENDIF}]) do
     Dec(I);
   Wide := UTF8Decode(Copy(Name, I + 1, MaxInt));
-  { a name that is not UTF-8 }
-  if UTF8Encode(Wide) <> Copy(Name, I + 1, MaxInt) then
+  { a name that is not UTF-8. With the same code page the bytes are compared;
+    with another one, as on Windows, both texts would be converted. }
+  Again := UTF8Encode(Wide);
+  SetCodePage(Again, CP_ACP, False);
+  if Again <> Copy(Name, I + 1, MaxInt) then
     Exit('');
   Result := '';
   for I := 1 to Length(Wide) do
