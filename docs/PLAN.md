@@ -1841,6 +1841,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   with its forms. importlib.resources was looked at too: what it lacks
   needs the caller's stack.
 
+- **collections** (2026-12-28), against CPython 3.12.13: the unit PyDicts
+  has dict, defaultdict, OrderedDict, Counter, ChainMap, UserDict and
+  UserList for keys and values of any type; namedtuples can hold other
+  namedtuples.
 - **zlib** (2026-12-28), against CPython 3.12.3 and zlib 1.3: new are the
   units ZlibCore, the library itself in Pascal, and ZlibX, Python's module.
   gzip, zipfile, tarfile, zipimport, codecs, xmlrpc, PdfReader, StatFiles,

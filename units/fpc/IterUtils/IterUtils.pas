@@ -1352,6 +1352,9 @@ begin
   if (TypeInfo(T) = TypeInfo(Double)) and
     (IsNan(PDouble(@A)^) or IsNan(PDouble(@B)^)) then
     Result := False
+  else if (GetTypeKind(T) = tkClass) and (PPointer(@A)^ <> nil) then
+    { __eq__: the object itself, unless its class overrides Equals }
+    Result := TObject(PPointer(@A)^).Equals(TObject(PPointer(@B)^))
   else
     Result := specialize TEqualityComparer<T>.Default.Equals(A, B);
 end;

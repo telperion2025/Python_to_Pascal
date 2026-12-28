@@ -261,6 +261,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/PyAudit/PyAudit \
     units/fpc/PyCompile/CompileKit \
     units/fpc/PyCompile/PyCompile \
+    units/fpc/PyDicts/PyDicts \
     units/fpc/PyEngine/MicroPyEngine \
     units/fpc/PyEngine/PyEngine \
     units/fpc/PyEngine/PyLibDecimal \
@@ -584,6 +585,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/PwdX \
     -Fu./units/fpc/PyAudit \
     -Fu./units/fpc/PyCompile \
+    -Fu./units/fpc/PyDicts \
     -Fu./units/fpc/PyEngine \
     -Fu./units/fpc/PyErrors \
     -Fu./units/fpc/PyHash \
