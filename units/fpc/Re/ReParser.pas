@@ -29,6 +29,11 @@ type
   end;
 
   TReParseState = class
+  private
+    { the trees that were made with it; they are freed with it }
+    FTrees: array of TObject;
+    FTreeCount: Integer;
+    procedure Own(Tree: TObject);
   public
     Flags: Integer;
     GroupDictNames: TStringArray;
@@ -40,6 +45,7 @@ type
     GroupRefPosNums: TIntArray;
     GroupRefPosVals: TIntArray;
     constructor Create;
+    destructor Destroy; override;
     function GroupsCount: Integer;
     function OpenGroup(const Name: string): Integer;
     procedure CloseGroup(Gid: Integer; Sub: TObject);
@@ -143,6 +149,7 @@ function ReEncodeCP(CP: Integer): string;
 function ReEncodeCPs(const CPs: array of Integer; StartIdx, Count: Integer): string;
 { IsBytes is for a bytes pattern: Pattern is any bytes then, each of them
   a character }
+{ The caller frees State, and the result with it }
 function ReParsePattern(const Pattern: string; Flags: Integer;
   out State: TReParseState; IsBytes: Boolean = False): TReSubPattern;
 function RePythonRepr(const S: string): string;
@@ -468,6 +475,23 @@ begin
   GroupRefPosVals := nil;
 end;
 
+destructor TReParseState.Destroy;
+var
+  I: Integer;
+begin
+  for I := 0 to FTreeCount - 1 do
+    FTrees[I].Free;
+  inherited Destroy;
+end;
+
+procedure TReParseState.Own(Tree: TObject);
+begin
+  if FTreeCount = Length(FTrees) then
+    SetLength(FTrees, 2 * FTreeCount + 4);
+  FTrees[FTreeCount] := Tree;
+  Inc(FTreeCount);
+end;
+
 { group 0 included }
 function TReParseState.GroupsCount: Integer;
 begin
@@ -539,6 +563,7 @@ begin
   inherited Create;
   State := AState;
   Data := nil;
+  State.Own(Self);
 end;
 
 procedure TReSubPattern.Append(const Node: TReNode);
@@ -2359,9 +2384,10 @@ var
   I: Integer;
   E: EReError;
 begin
-  Tok := TTokenizer.Create(Pattern, IsBytes);
+  State := TReParseState.Create;
+  Tok := nil;
   try
-    State := TReParseState.Create;
+    Tok := TTokenizer.Create(Pattern, IsBytes);
     State.Flags := Flags;
     Result := ParseSub(Tok, State,
       (Flags and RE_FLAG_VERBOSE) <> 0, 0);
@@ -2381,8 +2407,11 @@ begin
         E.PatternText := Pattern;
         raise E;
       end;
-  finally
+    FreeAndNil(Tok);
+  except
     Tok.Free;
+    FreeAndNil(State);
+    raise;
   end;
 end;
 

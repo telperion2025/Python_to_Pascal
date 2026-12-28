@@ -25,12 +25,14 @@ unit Parquet;
   microseconds.
 
   Read are pages of both versions, all encodings of the format but the
-  bit-packed levels of its first days, and the compressions Snappy, gzip and
-  LZ4. Not supported: Zstandard, Brotli, LZO, and encrypted files.
+  bit-packed levels of its first days, and the compressions Snappy, gzip,
+  LZ4, Zstandard and Brotli. Not supported: LZO and encrypted files.
 
   Written are pages of version 1, plain, with a dictionary for categories,
   and a copy of the schema for pyarrow, which gives pandas the categories and
-  durations back.
+  durations back. For ppZstd and ppBrotli the libraries libzstd and
+  libbrotlienc are needed (see the units Zstandard and Brotli); reading works
+  without them.
 
   Own code after the public description (parquet.thrift, Encodings.md, and
   the compact protocol of Apache Thrift).
@@ -48,7 +50,8 @@ uses
 type
   EParquetError = class(Exception);
 
-  TParquetPacking = (ppNone, ppSnappy, ppGzip, ppLz4);
+  TParquetPacking = (ppNone, ppSnappy, ppGzip, ppLz4, ppZstd,
+    ppBrotli);
 
   TParquetColumn = record
     { outer.inner for one in a group }
@@ -89,7 +92,8 @@ function ParquetBytes(const T: TTable; Packing: TParquetPacking = ppSnappy;
 implementation
 
 uses
-  Classes, HashMap, Base64X, SnappyX, Lz4X, GzipX, Arrow, PyErrors;
+  Classes, HashMap, Base64X, SnappyX, Lz4X, GzipX, ZstdDecoder, Zstandard,
+  BrotliDecoder, Brotli, Arrow, PyErrors;
 
 { the mark at both ends of a file }
 const
@@ -1108,6 +1112,10 @@ end;
 
 { Size: what the file says about the bytes after decompression }
 function TReader.Unpacked(First, Count, Size: Int64): TByteArray;
+var
+  Pressed: TByteArray;
+  Problem: string;
+  Room: Int64;
 begin
   if (Count < 0) or (Size < 0) or (Size > MaxInt) or
     (Count > Length(FData) - First) then
@@ -1124,6 +1132,23 @@ begin
         Result := SnappyX.SnappyDecompress(Result);
       end;
       2: Result := GzipX.GzipDecompressBytes(Result);
+      4:
+      begin
+        { how much to begin with; the file can promise anything }
+        Room := 1000 * Count;
+        if Room > Size then
+          Room := Size;
+        Pressed := Result;
+        if not BrotliDecoder.DecompressAll(Pressed, Result, Room) then
+          Damaged;
+      end;
+      6:
+      begin
+        Pressed := Result;
+        Result := ZstdDecoder.DecompressFrames(Pressed, Problem);
+        if Problem <> '' then
+          Damaged;
+      end;
       5, 7:
       begin
         { one byte of LZ4 never gives more than 255, so a larger size is a lie
@@ -1993,6 +2018,9 @@ begin
     ppSnappy: Result := SnappyX.SnappyCompress(Data);
     ppGzip: Result := GzipX.GzipCompressBytes(Data);
     ppLz4: Result := Lz4X.Lz4CompressBlock(Data);
+    { with the levels of pyarrow }
+    ppZstd: Result := Zstandard.Compress(Data, 1);
+    ppBrotli: Result := Brotli.Compress(Data, MODE_GENERIC, 8);
   else
     Result := Data;
   end;
@@ -2115,7 +2143,7 @@ end;
 procedure PutMeta(Output: TOutput; const C: TTableColumn;
   const Place: TChunkPlace; Packing: TParquetPacking);
 const
-  cCodec: array[TParquetPacking] of Integer = (0, 1, 2, 7);
+  cCodec: array[TParquetPacking] of Integer = (0, 1, 2, 7, 6, 4);
 begin
   Output.Open;
   Output.Int(2, Place.First, tkInt64);

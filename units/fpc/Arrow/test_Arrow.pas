@@ -7,7 +7,8 @@ program test_Arrow;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  SysUtils, PyTypes, Base64X, Json, Tempfile, Shutil, Tables, Arrow,
+  SysUtils, PyTypes, Base64X, Json, Tempfile, Shutil, Tables, Zstandard,
+  Arrow,
   TestKit;
 
 {$I table_text.inc}
@@ -85,6 +86,9 @@ begin
   { and once more through files of our own }
   for Packing in TArrowPacking do
   begin
+    { this needs a library, but only for writing }
+    if (Packing = apZstd) and not Zstandard.LibAvailable then
+      Continue;
     CheckTable(Arrow.ReadArrowBytes(Arrow.ArrowBytes(T, Packing), []),
       Expected, FileTitle + ' written');
     CheckTable(Arrow.ReadArrowBytes(Arrow.ArrowBytes(T, Packing, True), []),
@@ -108,8 +112,6 @@ end;
 
 procedure CheckErrors;
 begin
-  { the last file of the goldens }
-  CheckError([], 'Arrow files compressed with Zstandard are not supported');
   FileData := nil;
   CheckError([], 'This is not an Arrow file, or it is damaged');
   FileData := TByteArray.Create(Ord('F'), Ord('E'), Ord('A'), Ord('1'), 0);

@@ -1599,6 +1599,32 @@ required before breadth elsewhere but may be revisited when scheduled.
   functions are left out on purpose.
 - **Snmp** (2026-12-25): SNMP versions 1 and 2c, client and agent, in the
   shape of pysnmp. 303 checks; the agent was also asked by Net-SNMP.
+- **DateUtilX** (2026-12-27): port of python-dateutil 4.0.0: dates that
+  people write, relative dates, Easter, rules for dates that repeat, time
+  zones and those of calendar files. 18,360 checks.
+- **PsUtil** (2026-12-27): port of psutil 7.2.2: processes, processors,
+  memory, disks, network, sensors and users, on Linux and Windows. 1,061
+  checks on Linux.
+- **PdfWriter** (2026-12-27): port of reportlab 5.2.0, which makes PDF
+  files: drawing on pages, fonts, pictures, and documents of paragraphs,
+  tables and lists that fill their pages by themselves. 1,124 checks,
+  among them 369 whole files that are the same as those of reportlab.
+- **WordX** (2026-12-27): port of python-docx 1.2.0, which reads, makes
+  and changes Word documents (.docx): paragraphs, runs, styles, tables,
+  pictures, sections, headers, comments and properties. 411 checks; the
+  parts of the saved files are the same as those of python-docx.
+- **WebSockets** (2026-12-27): port of websockets 17.4: WebSocket clients
+  and servers with threads, TLS, compression, proxies, reconnecting and
+  broadcasts, and the protocol without input and output. 7,442 checks;
+  tried in both directions against the Python package.
+- **Zstandard** (2026-12-27): port of python-zstandard 0.26.0: one-shot,
+  streaming, dictionaries and parameters. The decoder needs no library,
+  compressing loads libzstd. 3,470 checks; the decoder agreed with the C
+  library on every valid frame of 2,000 random tests.
+- **Brotli** (2026-12-28): port of the Python package brotli 1.2.1. The
+  decoder needs no library, compressing loads libbrotlienc. 2,635 checks;
+  the decoder agreed with the C library on 36,000 random streams. Parquet
+  reads and writes Zstandard and Brotli now, Arrow Zstandard.
 - **SerialPort, Firmata, MicroPython, PiRemote, LinuxGpio, Boards**
   (2026-12-27): Arduino, ESP32, micro:bit, Pico, Raspberry Pi and STM32
   controlled from this computer. Boards is the common way, the others are

@@ -22,6 +22,9 @@ units=units/fpc/Abc/Abc \
     units/fpc/Binascii/Binascii \
     units/fpc/Bisect/Bisect \
     units/fpc/Boards/Boards \
+    units/fpc/Brotli/Brotli \
+    units/fpc/Brotli/BrotliDecoder \
+    units/fpc/Brotli/BrotliLib \
     units/fpc/Bz2X/Bz2X \
     units/fpc/CMath/CMath \
     units/fpc/Calendar/Calendar \
@@ -56,6 +59,11 @@ units=units/fpc/Abc/Abc \
     units/fpc/DateTimeTz/DateTimeTz \
     units/fpc/DateTimeTz/ZoneInfoTz \
     units/fpc/DateTimeX/DateTimeX \
+    units/fpc/DateUtilX/DateParser \
+    units/fpc/DateUtilX/DateUtilTz \
+    units/fpc/DateUtilX/DateUtilX \
+    units/fpc/DateUtilX/ICalTz \
+    units/fpc/DateUtilX/RRule \
     units/fpc/Dbm/Dbm \
     units/fpc/Dbm/DbmGnu \
     units/fpc/Dbm/DbmLib \
@@ -218,6 +226,18 @@ units=units/fpc/Abc/Abc \
     units/fpc/PascalModules/PascalModules \
     units/fpc/PathLib/PathLib \
     units/fpc/PdfReader/PdfReader \
+    units/fpc/PdfWriter/PdfBasics \
+    units/fpc/PdfWriter/PdfCanvas \
+    units/fpc/PdfWriter/PdfColors \
+    units/fpc/PdfWriter/PdfContents \
+    units/fpc/PdfWriter/PdfFonts \
+    units/fpc/PdfWriter/PdfLayout \
+    units/fpc/PdfWriter/PdfObjects \
+    units/fpc/PdfWriter/PdfPageSizes \
+    units/fpc/PdfWriter/PdfParagraphs \
+    units/fpc/PdfWriter/PdfPictures \
+    units/fpc/PdfWriter/PdfStyles \
+    units/fpc/PdfWriter/PdfTables \
     units/fpc/PiRemote/PiRemote \
     units/fpc/Pickle/Pickle \
     units/fpc/PickleTools/PickleTools \
@@ -232,6 +252,10 @@ units=units/fpc/Abc/Abc \
     units/fpc/Portfolio/Portfolio \
     units/fpc/Portfolio/PortfolioReport \
     units/fpc/Portfolio/TablesPortfolio \
+    units/fpc/PsUtil/PsLinux \
+    units/fpc/PsUtil/PsTypes \
+    units/fpc/PsUtil/PsUtil \
+    units/fpc/PsUtil/PsWindows \
     units/fpc/PullDom/PullDom \
     units/fpc/PwdX/PwdX \
     units/fpc/PyAudit/PyAudit \
@@ -353,6 +377,14 @@ units=units/fpc/Abc/Abc \
     units/fpc/WaveX/WaveX \
     units/fpc/Weakref/Weakref \
     units/fpc/WebAuth/WebAuth \
+    units/fpc/WebSockets/WebSockets \
+    units/fpc/WebSockets/WsCommon \
+    units/fpc/WebSockets/WsDeflate \
+    units/fpc/WebSockets/WsProtocol \
+    units/fpc/WordX/WordImages \
+    units/fpc/WordX/WordPackage \
+    units/fpc/WordX/WordX \
+    units/fpc/WordX/WordXml \
     units/fpc/Wsgiref/Wsgiref \
     units/fpc/XmlRpc/XmlEvents \
     units/fpc/XmlRpc/XmlRpc \
@@ -364,6 +396,9 @@ units=units/fpc/Abc/Abc \
     units/fpc/ZipImport/ZipImport \
     units/fpc/ZipPath/ZipPath \
     units/fpc/ZoneInfo/ZoneInfo \
+    units/fpc/Zstandard/Zstandard \
+    units/fpc/Zstandard/ZstdDecoder \
+    units/fpc/Zstandard/ZstdLib \
     units/extras/DataModels/DataModels \
     units/extras/FakerX/FakerX \
     units/extras/ImageX/ImageX \
@@ -399,6 +434,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Binascii \
     -Fu./units/fpc/Bisect \
     -Fu./units/fpc/Boards \
+    -Fu./units/fpc/Brotli \
     -Fu./units/fpc/Bz2X \
     -Fu./units/fpc/CMath \
     -Fu./units/fpc/Calendar \
@@ -426,6 +462,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/DateTimeLocal \
     -Fu./units/fpc/DateTimeTz \
     -Fu./units/fpc/DateTimeX \
+    -Fu./units/fpc/DateUtilX \
     -Fu./units/fpc/Dbm \
     -Fu./units/fpc/DecimalX \
     -Fu./units/fpc/DeltaLake \
@@ -532,6 +569,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/PascalModules \
     -Fu./units/fpc/PathLib \
     -Fu./units/fpc/PdfReader \
+    -Fu./units/fpc/PdfWriter \
     -Fu./units/fpc/PiRemote \
     -Fu./units/fpc/Pickle \
     -Fu./units/fpc/PickleTools \
@@ -539,6 +577,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/PlistLib \
     -Fu./units/fpc/Poplib \
     -Fu./units/fpc/Portfolio \
+    -Fu./units/fpc/PsUtil \
     -Fu./units/fpc/PullDom \
     -Fu./units/fpc/PwdX \
     -Fu./units/fpc/PyAudit \
@@ -615,6 +654,8 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/WaveX \
     -Fu./units/fpc/Weakref \
     -Fu./units/fpc/WebAuth \
+    -Fu./units/fpc/WebSockets \
+    -Fu./units/fpc/WordX \
     -Fu./units/fpc/Wsgiref \
     -Fu./units/fpc/XmlRpc \
     -Fu./units/fpc/XmlRpcServer \
@@ -623,6 +664,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/ZipImport \
     -Fu./units/fpc/ZipPath \
     -Fu./units/fpc/ZoneInfo \
+    -Fu./units/fpc/Zstandard \
     -Fu./units/extras/DataModels \
     -Fu./units/extras/FakerX \
     -Fu./units/extras/ImageX \

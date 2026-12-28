@@ -309,6 +309,13 @@ Repo units that are not ports of a stdlib module.
 | Arrow | usable | Feather and Arrow files: tables in and out |
 | Parquet | usable | Parquet files: tables in and out |
 | DeltaLake | usable | tables with versions in a folder |
+| DateUtilX | usable | port of python-dateutil 4.0.0: texts to dates, relative dates, Easter, rules for dates that repeat, time zones |
+| PsUtil | usable | port of psutil 7.2.2: processes, processors, memory, disks, network, sensors and users on Linux and Windows |
+| PdfWriter | usable | port of reportlab 5.2.0: makes PDF files, with drawings, fonts, pictures, paragraphs, tables, lists and a table of contents |
+| WordX | usable | port of python-docx 1.2.0: reads, makes and changes Word documents (.docx) with styles, tables, pictures, sections, headers and comments |
+| WebSockets | usable | port of websockets 17.4: WebSocket clients and servers with threads, TLS, compression, proxies and reconnecting |
+| Zstandard | usable | port of python-zstandard 0.26.0: Zstandard compressing by libzstd, and decompressing without a library |
+| Brotli | usable | port of brotli 1.2.1: Brotli compressing by libbrotlienc, and decompressing without a library |
 | SerialPort | usable | serial ports in the shape of pySerial 3.5, with the list of ports, socket:// and loop:// |
 | Firmata | usable | the pins of an Arduino with StandardFirmata, after pyFirmata |
 | MicroPython | usable | Python code run on ESP32, Pico, micro:bit and STM32, and files copied there, after mpremote |
