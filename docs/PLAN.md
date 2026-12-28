@@ -1621,6 +1621,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   streaming, dictionaries and parameters. The decoder needs no library,
   compressing loads libzstd. 3,470 checks; the decoder agreed with the C
   library on every valid frame of 2,000 random tests.
+- **Brotli** (2026-12-28): port of the Python package brotli 1.2.1. The
+  decoder needs no library, compressing loads libbrotlienc. 2,635 checks;
+  the decoder agreed with the C library on 36,000 random streams. Parquet
+  reads and writes Zstandard and Brotli now, Arrow Zstandard.
 - **SerialPort, Firmata, MicroPython, PiRemote, LinuxGpio, Boards**
   (2026-12-27): Arduino, ESP32, micro:bit, Pico, Raspberry Pi and STM32
   controlled from this computer. Boards is the common way, the others are

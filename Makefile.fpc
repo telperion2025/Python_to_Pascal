@@ -21,6 +21,9 @@ units=units/fpc/Abc/Abc \
     units/fpc/Binascii/Binascii \
     units/fpc/Bisect/Bisect \
     units/fpc/Boards/Boards \
+    units/fpc/Brotli/Brotli \
+    units/fpc/Brotli/BrotliDecoder \
+    units/fpc/Brotli/BrotliLib \
     units/fpc/Bz2X/Bz2X \
     units/fpc/CMath/CMath \
     units/fpc/Calendar/Calendar \
@@ -422,6 +425,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Binascii \
     -Fu./units/fpc/Bisect \
     -Fu./units/fpc/Boards \
+    -Fu./units/fpc/Brotli \
     -Fu./units/fpc/Bz2X \
     -Fu./units/fpc/CMath \
     -Fu./units/fpc/Calendar \

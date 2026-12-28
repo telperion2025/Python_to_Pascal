@@ -21,11 +21,12 @@ unit Arrow;
 
   Nanoseconds are cut to microseconds. Lists, maps and unions do not fit into
   a column: a file with them is read only when Columns names others. Not
-  supported: files compressed with Zstandard, files of the first version of
-  Feather, and big-endian files.
+  supported: files of the first version of Feather, and big-endian files.
 
   Written are whole numbers with 64 bits, double, string, bool, timestamp[us],
-  duration[us] and dictionary, with LZ4 as pyarrow does it, or plain.
+  duration[us] and dictionary, with LZ4 as pyarrow does it, with Zstandard,
+  or plain. For apZstd the library libzstd is needed (see the unit
+  Zstandard); reading works without it.
 
   Own code after the public descriptions (the Arrow columnar format,
   Schema.fbs, Message.fbs and File.fbs, and FlatBuffers).
@@ -74,7 +75,7 @@ type
   end;
   TArrowFields = array of TArrowField;
 
-  TArrowPacking = (apNone, apLz4);
+  TArrowPacking = (apNone, apLz4, apZstd);
 
 { Columns: only these, in this order; [] for all }
 function ReadFeather(const FileName: string): TTable; overload;
@@ -107,7 +108,7 @@ function ArrowDecimal(const Data: TByteArray; Pos, Count, Scale: Integer;
 implementation
 
 uses
-  Classes, HashMap, Lz4X;
+  Classes, HashMap, Lz4X, ZstdDecoder, Zstandard;
 
 { mark, rows in a batch when writing, and the number for version 5 of the
   metadata }
@@ -730,6 +731,8 @@ type
     FNodeCount, FBufferCount, FViewCount: Integer;
     FNode, FBuffer, FView: Integer;
     FPacked: Boolean;
+    { with Zstandard, not LZ4 }
+    FZstd: Boolean;
     function NextMessage: Boolean;
     procedure FindDictionaries(const Field: TArrowField);
     function DictionaryAt(Id: Int64): Integer;
@@ -893,6 +896,8 @@ end;
 function TReader.NextBuffer(Need: Int64; Wanted: Boolean): TByteArray;
 var
   Offset, Size, Plain: Int64;
+  Pressed: TByteArray;
+  Problem: string;
   View: TFlat;
 begin
   Result := nil;
@@ -916,11 +921,17 @@ begin
     View.Base := Offset;
     View.Stop := Offset + Size;
     Plain := View.Get(Offset, 8);
-    Result := Copy(FData, Offset + 8, Size - 8);
-    if Plain >= 0 then
+    Pressed := Copy(FData, Offset + 8, Size - 8);
+    if Plain < 0 then
+      Result := Pressed
+    else
     begin
-      Result := Lz4X.Lz4Decompress(Result);
-      if Length(Result) <> Plain then
+      Problem := '';
+      if FZstd then
+        Result := ZstdDecoder.DecompressFrames(Pressed, Problem)
+      else
+        Result := Lz4X.Lz4Decompress(Pressed);
+      if (Problem <> '') or (Length(Result) <> Plain) then
         Error(cDamaged);
     end;
   end
@@ -1293,8 +1304,13 @@ begin
   Packing := FFlat.SubTable(At, 3);
   FPacked := Packing <> 0;
   { 0 is LZ4, 1 is Zstandard }
-  if FPacked and (FFlat.Number(Packing, 0, 1, 0) <> 0) then
-    Error('Arrow files compressed with Zstandard are not supported');
+  if FPacked then
+    case FFlat.Number(Packing, 0, 1, 0) of
+      0: FZstd := False;
+      1: FZstd := True;
+    else
+      Error(cDamaged);
+    end;
 end;
 
 { the rows of one batch as a table of its own; they are joined at the end }
@@ -1895,9 +1911,13 @@ begin
   Small := Bytes;
   { -1 in front says "not compressed" }
   Plain := -1;
-  if (FPacking = apLz4) and (Size > 0) then
+  if (FPacking <> apNone) and (Size > 0) then
   begin
-    Small := Lz4X.Lz4Compress(Bytes);
+    if FPacking = apZstd then
+      { with the level of pyarrow }
+      Small := Zstandard.Compress(Bytes, 1)
+    else
+      Small := Lz4X.Lz4Compress(Bytes);
     if Length(Small) < Size then
       Plain := Size
     else
@@ -2059,11 +2079,13 @@ begin
       Flat.Put(At + 16 * I, 8, FParts[I].Offset);
       Flat.Put(At + 16 * I + 8, 8, FParts[I].Size);
     end;
-    { LZ4_FRAME and BUFFER are 0 }
-    { both fields are written although they are 0, since nothing needs them
-      otherwise }
+    { LZ4_FRAME and BUFFER are 0, ZSTD is 1. Both fields are written also
+      when they are 0, since nothing needs them otherwise }
     if FPacking <> apNone then
-      Flat.Table(Places[3], [1, 1]);
+    begin
+      Places := Flat.Table(Places[3], [1, 1]);
+      Flat.Put(Places[0], 1, Ord(FPacking = apZstd));
+    end;
     Head := Flat.Take;
   finally
     Flat.Free;
