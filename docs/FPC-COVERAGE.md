@@ -15,8 +15,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| full | 112 | repo port documents complete in-scope API |
-| subset | 28 | partial repo port; documented gaps remain |
+| full | 113 | repo port documents complete in-scope API |
+| subset | 27 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 5 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 0 | portable core possible; OS/external backend needed |
@@ -62,7 +62,7 @@ Total inventoried public module names: **212**.
 | `code` | subset | solid | Code | code.py and codeop.py translated over a compile() with the parser's incomplete-input flags, constant folding and the compiler's SyntaxErrors and SyntaxWarnings; code runs through an exec hook, for there is no interpreter; line editing through Readline, sys.last_exc in Traceback; 3600 CPython steps; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `codecs` | full | solid | Codecs/CodecStreams | every codec of the C core, the registry, error handlers, incremental codecs with state, and the streams: StreamReader, StreamWriter, StreamReaderWriter, StreamRecoder, open, EncodedFile, iterencode, iterdecode (CodecStreams); 7550 CPython goldens; no charmap_build | units/fpc + per-unit NOTICE/header |
 | `codeop` | out of scope | — | — | not currently targeted | curated scope |
-| `collections` | subset | solid | CollectionsX | deque of any type (TPyDeque<T>, 4005 CPython steps); Counter/defaultdict/ChainMap over numbers + namedtuple/UserDict/UserList, UserString with all of Unicode; see NOTICE for adaptations | units/fpc + per-unit NOTICE/header |
+| `collections` | full | solid | CollectionsX | deque of any type (TPyDeque<T>); dict, defaultdict, OrderedDict, Counter, ChainMap, UserDict and UserList of any type in the unit PyDicts (6009 CPython steps); namedtuple as a record with values of every kind; UserString with all of Unicode; no keyword arguments, pickling or dictionary views; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `colorsys` | full | solid | ColorSys | all six conversions + constants; out-param tuple returns | units/fpc + per-unit NOTICE/header |
 | `compileall` | out of scope | — | — | not currently targeted | curated scope |
 | `concurrent` | full | solid | Futures | translation of futures/_base.py, thread.py and process.py (unit FuturesProcess): Future, wait, as_completed, map, ThreadPoolExecutor, and ProcessPoolExecutor over Multiprocessing with fork and spawn; method callables; see NOTICE | units/fpc + per-unit NOTICE/header |
