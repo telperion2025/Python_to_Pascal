@@ -66,6 +66,7 @@ Notes:
 | `ndstats_demo.pas` | `NDArray`, `Statistics` | Array reductions and row means vs scalar statistics |
 | `torch_demo.pas` | `TorchX` (extras) | Fit `y = 2x + 1` with `TLinear`, MSE loss, SGD+momentum (deterministic, weights start at 0) |
 | `sqlite_demo.pas` | `Sqlite3` | In-memory database: create, parameterized insert, ordered select |
+| `micropython_demo.pas` | `PyEngine`, `MicroPyEngine`, `PyLibRe`, `PyLibSqlite3`, `PyLibDecimal` | Python code inside the program: values, functions and exceptions both ways, with the units Re, Sqlite3 and DecimalX as Python modules (needs `sh src/build_micropython.sh` first) |
 | `markdown_demo.pas` | `MarkdownX` (extras) | CommonMark document rendered to HTML |
 | `yaml_demo.pas` | `YamlX` (extras) | Parse YAML, look up values, canonical dump |
 | `crypto_demo.pas` | `Cryptography`, `Fernet` | A message sealed with Fernet and with AES-GCM under a password, an Ed25519 signature, a key agreed over X25519 (needs libcrypto) |
