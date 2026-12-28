@@ -1808,6 +1808,13 @@ required before breadth elsewhere but may be revisited when scheduled.
   create_autospec (the unit MockSpec, also for Pascal interfaces) and
   patch.dict of the environment (MockPatch).
 
+- **inspect and typing** (2026-12-28), against CPython 3.12.13: inspect
+  has getmembers, classify_class_attrs, getattr_static and
+  getclosurevars (the unit CodeNames); typing has every name of its
+  __all__, type parameters of functions and classes, and isinstance
+  with its forms. importlib.resources was looked at too: what it lacks
+  needs the caller's stack.
+
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

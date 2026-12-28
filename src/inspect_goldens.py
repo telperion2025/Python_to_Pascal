@@ -465,6 +465,14 @@ def builtins_table():
                'classmethod', 'BaseException', 'Exception', 'ValueError',
                'TypeError', 'AttributeError', 'memoryview', 'enumerate', 'zip', 'map',
                'filter', 'reversed', 'super']
+    # the other exceptions, in the order of their definition
+    aliases = []
+    for name, obj in vars(builtins).items():
+        if isinstance(obj, type) and name not in classes:
+            if obj.__name__ == name:
+                classes.append(name)
+            elif name != '__loader__':
+                aliases.append((name, 'alias', '', obj.__name__))
     for name in sorted(dir(builtins)):
         obj = getattr(builtins, name)
         if isinstance(obj, types.BuiltinFunctionType):
@@ -482,11 +490,14 @@ def builtins_table():
                 rows.append((name + '.' + attr, kind, ts, ''))
             elif v is None:
                 rows.append((name + '.' + attr, 'NoneType', '', ''))
+            elif attr == '__module__':
+                # ExceptionGroup is made like a class of Python code
+                rows.append((name + '.' + attr, 'str', v, ''))
             elif kind == 'staticmethod' and isinstance(
                     v.__func__, types.BuiltinFunctionType):
                 ts = v.__func__.__text_signature__ or ''
                 rows.append((name + '.' + attr, kind, ts, ''))
-    return rows
+    return rows + aliases
 
 
 def write_builtins():

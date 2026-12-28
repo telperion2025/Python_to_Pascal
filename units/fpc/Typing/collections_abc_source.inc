@@ -488,8 +488,24 @@ const
     '        ''S.count(value) -> integer -- return number of occur' +
     'rences of value'''#10 +
     '        return sum(1 for v in self if v is value or v == valu' +
-    'e)'#10#10#10'class MutableSequence(Sequence):'#10 +
-    '    """All the operations on a read-write sequence.'#10#10 +
+    'e)'#10#10#10'class _DeprecateByteStringMeta(ABCMeta):'#10 +
+    '    def __new__(cls, name, bases, namespace, **kwargs):'#10 +
+    '        if name != "ByteString":'#10 +
+    '            import warnings'#10#10 +
+    '            warnings._deprecated('#10 +
+    '                "collections.abc.ByteString",'#10 +
+    '                remove=(3, 14),'#10'            )'#10 +
+    '        return super().__new__(cls, name, bases, namespace, *' +
+    '*kwargs)'#10#10'    def __instancecheck__(cls, instance):'#10 +
+    '        import warnings'#10#10'        warnings._deprecated(' +
+    #10'            "collections.abc.ByteString",'#10 +
+    '            remove=(3, 14),'#10'        )'#10 +
+    '        return super().__instancecheck__(instance)'#10#10#10 +
+    'class ByteString(Sequence, metaclass=_DeprecateByteStringMeta' +
+    '):'#10'    """This unifies bytes and bytearray.'#10#10 +
+    '    XXX Should add all their methods.'#10'    """'#10#10 +
+    '    __slots__ = ()'#10#10#10'class MutableSequence(Sequence):' +
+    #10'    """All the operations on a read-write sequence.'#10#10 +
     '    Concrete subclasses must provide __new__ or __init__,'#10 +
     '    __getitem__, __setitem__, __delitem__, __len__, and inser' +
     't().'#10'    """'#10#10'    __slots__ = ()'#10#10 +
