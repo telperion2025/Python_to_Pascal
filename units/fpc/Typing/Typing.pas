@@ -14,25 +14,34 @@ unit Typing;
   is_typeddict), NamedTuple (NamedTupleMeta and the namedtuple it makes),
   overload, get_overloads, clear_overloads, TypeVarTuple with Unpack and
   *Ts, override, no_type_check, assert_never, reveal_type, ForwardRef,
-  NewType, get_origin, get_args, get_type_hints, cast, assert_type and final
-  (typing_classes.inc has ParamSpec, TypedDict, NamedTuple, the protocol
-  checks and overload). typing_source.inc is the docstring and
-  those defs of typing.py, collections_abc_source.inc the classes of
-  Lib/_collections_abc.py the aliases need (both written by
-  src/typing_goldens.py, without the __class_getitem__ and
-  __abc_tpflags__ assignments the model cannot run). Linking this unit
-  gives the model its typing module (PyTypingSubscript, PyTypingOr,
-  PyMroEntries). Deviations:
+  NewType, the statement type X[T] = ..., type parameters of functions
+  and classes (def f[T: int, *Ts, **P], class C[T]: __type_params__, the
+  base Generic[T] and the scopes of PEP 695), get_origin, get_args,
+  get_type_hints, cast, assert_type and final (typing_classes.inc has
+  ParamSpec, TypedDict, NamedTuple, the protocol checks and overload),
+  and isinstance and issubclass with a form. Every name of
+  typing.__all__ is there. src/typing_goldens.py writes the Python
+  source that the model runs: typing_source.inc is the docstring and
+  those defs of typing.py, typing_classes_source.inc its classes
+  SupportsInt ... SupportsRound, IO, BinaryIO and TextIO,
+  collections_abc_source.inc the classes of Lib/_collections_abc.py and
+  contextlib_source.inc and collections_source.inc those of contextlib
+  and collections that typing has aliases of. deque, defaultdict,
+  OrderedDict, re.Pattern and re.Match are C classes, whose attributes
+  typing_c_classes.inc lists. Linking this unit gives the model its
+  modules typing, collections.abc, and, with those classes only,
+  collections, contextlib and re. Deviations:
   - the forms are kinds of the model, not instances of typing's classes;
   - types.UnionType is the model's own class;
+  - the deprecated ByteString gives no DeprecationWarning, and
+    ChainMap.__repr__ is not wrapped by reprlib.recursive_repr;
   - a ForwardRef that is not an expression raises Ast's ESyntaxError;
   - get_type_hints takes no globalns or localns; it evaluates in the
     module first, then in the class's namespace, as CPython's swap does;
   - the metaclasses _TypedDictMeta and NamedTupleMeta make the classes
     of class statements through the model's hook for a metaclass's
     native __new__; _ProtocolMeta.__new__'s check and __init__ (the
-    __protocol_attrs__) run in Protocol.__init_subclass__, and a
-    protocol's __init__ is not replaced (the model runs no __init__);
+    __protocol_attrs__) run in Protocol.__init_subclass__;
   - _allow_reckless_class_checks is true while an ABCMeta subclass check
     runs (Abc's AbcInCheck), where CPython looks at the caller's module;
     getattr_static looks into the instance's dict, then along the MRO;
@@ -42,12 +51,9 @@ unit Typing;
     gives no DeprecationWarning;
   - P.args and P.kwargs are made once with P (CPython makes them at each
     access; they compare equal either way);
-  - override, assert_never and reveal_type have no annotations and no
-    type parameters in their signatures, dataclass_transform has no
-    annotations;
-  - the statement type X[T] = ... is run (the value and the bounds are
-    evaluated when they are asked for), but the model has no type
-    parameters of functions and classes.
+  - of two objects with the same name, a type parameter of a function in
+    a class hides the class's own name; CPython can take the latter when
+    the function's body uses the parameter too.
 
   The TTypeExpr data model below (from the 2026-12-13 port):
 
@@ -260,8 +266,13 @@ implementation
 uses
   StringX, Ast, Abc;
 
+{$I typing_classes_source.inc}
+{$I collections_abc_register.inc}
+{$I typing_c_classes.inc}
 {$I typing_model.inc}
 {$I collections_abc_source.inc}
+{$I collections_source.inc}
+{$I contextlib_source.inc}
 
 { the defaults: a plain type has neither origin nor arguments }
 function TTypeExpr.Origin: string;
@@ -934,7 +945,13 @@ end;
 { the source of both modules, loaded when first needed }
 initialization
   PyRegisterModuleSource('collections.abc', '_collections_abc.py',
-    COLLECTIONS_ABC_SOURCE);
+    COLLECTIONS_ABC_SOURCE, @AbcAfterLoad);
+  PyObjects.PyRegisterModuleSource('collections', 'collections/__init__.py',
+    COLLECTIONS_SOURCE, @CollectionsAfterLoad);
+  PyObjects.PyRegisterModuleSource('contextlib', 'contextlib.py',
+    CONTEXTLIB_SOURCE, @ContextlibAfterLoad);
+  PyObjects.PyRegisterModuleSource('re', 're/__init__.py', '',
+    @AddCClasses);
   PyRegisterModuleSource('typing', 'typing.py', TYPING_SOURCE,
     @TypingAfterLoad);
   { lets the object model handle X[...], X | Y and bases of classes }
@@ -943,6 +960,9 @@ initialization
   PyTypingIter := @TypingIter;
   PyMroEntries := @TypingMroEntries;
   PyTypingTypeAlias := @TypingTypeAlias;
+  PyTypingTypeParams := @TypingTypeParams;
+  PyTypingGenericBase := @TypingGenericBase;
+  Abc.AbcFormCheck := @TypingFormCheck;
   GAny := nil;
   GNever := nil;
   GNone := nil;

@@ -580,4 +580,55 @@ const
     '        # AttributeError happens if the object has __slots__ ' +
     'or a'#10 +
     '        # read-only property, TypeError if it''s a builtin cl' +
-    'ass.'#10'        pass'#10'    return method'#10#10;
+    'ass.'#10'        pass'#10'    return method'#10#10#10 +
+    'Text = str'#10#10'__all__ = ['#10 +
+    '    # Super-special typing primitives.'#10'    ''Annotated'',' +
+    #10'    ''Any'','#10'    ''Callable'','#10'    ''ClassVar'','#10 +
+    '    ''Concatenate'','#10'    ''Final'','#10 +
+    '    ''ForwardRef'','#10'    ''Generic'','#10'    ''Literal'',' +
+    #10'    ''Optional'','#10'    ''ParamSpec'','#10 +
+    '    ''Protocol'','#10'    ''Tuple'','#10'    ''Type'','#10 +
+    '    ''TypeVar'','#10'    ''TypeVarTuple'','#10'    ''Union'',' +
+    #10#10'    # ABCs (from collections.abc).'#10 +
+    '    ''AbstractSet'',  # collections.abc.Set.'#10 +
+    '    ''ByteString'','#10'    ''Container'','#10 +
+    '    ''ContextManager'','#10'    ''Hashable'','#10 +
+    '    ''ItemsView'','#10'    ''Iterable'','#10'    ''Iterator'',' +
+    #10'    ''KeysView'','#10'    ''Mapping'','#10 +
+    '    ''MappingView'','#10'    ''MutableMapping'','#10 +
+    '    ''MutableSequence'','#10'    ''MutableSet'','#10 +
+    '    ''Sequence'','#10'    ''Sized'','#10'    ''ValuesView'',' +
+    #10'    ''Awaitable'','#10'    ''AsyncIterator'','#10 +
+    '    ''AsyncIterable'','#10'    ''Coroutine'','#10 +
+    '    ''Collection'','#10'    ''AsyncGenerator'','#10 +
+    '    ''AsyncContextManager'','#10#10 +
+    '    # Structural checks, a.k.a. protocols.'#10 +
+    '    ''Reversible'','#10'    ''SupportsAbs'','#10 +
+    '    ''SupportsBytes'','#10'    ''SupportsComplex'','#10 +
+    '    ''SupportsFloat'','#10'    ''SupportsIndex'','#10 +
+    '    ''SupportsInt'','#10'    ''SupportsRound'','#10#10 +
+    '    # Concrete collection types.'#10'    ''ChainMap'','#10 +
+    '    ''Counter'','#10'    ''Deque'','#10'    ''Dict'','#10 +
+    '    ''DefaultDict'','#10'    ''List'','#10 +
+    '    ''OrderedDict'','#10'    ''Set'','#10'    ''FrozenSet'',' +
+    #10'    ''NamedTuple'',  # Not really a type.'#10 +
+    '    ''TypedDict'',  # Not really a type.'#10 +
+    '    ''Generator'','#10#10'    # Other concrete types.'#10 +
+    '    ''BinaryIO'','#10'    ''IO'','#10'    ''Match'','#10 +
+    '    ''Pattern'','#10'    ''TextIO'','#10#10 +
+    '    # One-off things.'#10'    ''AnyStr'','#10 +
+    '    ''assert_type'','#10'    ''assert_never'','#10 +
+    '    ''cast'','#10'    ''clear_overloads'','#10 +
+    '    ''dataclass_transform'','#10'    ''final'','#10 +
+    '    ''get_args'','#10'    ''get_origin'','#10 +
+    '    ''get_overloads'','#10'    ''get_type_hints'','#10 +
+    '    ''is_typeddict'','#10'    ''LiteralString'','#10 +
+    '    ''Never'','#10'    ''NewType'','#10'    ''no_type_check'',' +
+    #10'    ''no_type_check_decorator'','#10'    ''NoReturn'','#10 +
+    '    ''NotRequired'','#10'    ''overload'','#10 +
+    '    ''override'','#10'    ''ParamSpecArgs'','#10 +
+    '    ''ParamSpecKwargs'','#10'    ''Required'','#10 +
+    '    ''reveal_type'','#10'    ''runtime_checkable'','#10 +
+    '    ''Self'','#10'    ''Text'','#10'    ''TYPE_CHECKING'','#10 +
+    '    ''TypeAlias'','#10'    ''TypeGuard'','#10 +
+    '    ''TypeAliasType'','#10'    ''Unpack'','#10']'#10;

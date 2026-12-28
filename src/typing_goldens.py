@@ -25,7 +25,10 @@ Addresses in reprs are written 0x?. An error answers with its class name
 and str()."""
 
 import ast
+import builtins
+import collections
 import collections.abc
+import contextlib
 import importlib
 import os
 import re
@@ -869,6 +872,20 @@ def build():
     step('issub', 'int', 'A')
     step('hints', 'K')
     step('hints', 'uses')
+    title('type parameters of functions and classes')
+    step('module', 'generics', GENERICS)
+    for e in GENERIC_EVALS.splitlines():
+        step('eval', e)
+    for e in ['Box', 'Box.put', 'Box.conv', 'Pair', 'Own', 'Own.m', 'first',
+              'many', 'text', 'Sub', 'Outer.In', 'Outer.In.m', 'Rec', 'Data',
+              'Nt', 'Td', 'wrapped']:
+        step('hints', e)
+        step('attr', e, '__type_params__')
+    for i, src in enumerate(BAD_GENERICS):
+        step('module', 'bad_gen%d' % i,
+             'from typing import Generic, Protocol, TypeVar\n\n'
+             'S = TypeVar("S")\n\n\n' + src)
+    title('wrong uses of TypeVarTuple')
     step('module', 'bad_ts1',
          'from typing import Generic, List, TypeVar, TypeVarTuple, Unpack'
          '\n\nT = TypeVar("T")\n'
@@ -878,8 +895,239 @@ def build():
          'from typing import Unpack, TypeVarTuple\n\n'
          'Ts = TypeVarTuple("Ts")\n\n\n'
          'class B(Unpack[Ts]):\n    pass\n')
+    title('the names of typing.__all__')
+    names_steps(step)
     return '\n'.join(out) + '\n'
 
+
+# type parameters of functions and classes (PEP 695)
+GENERICS = '''import functools
+import typing
+from typing import (Annotated, Callable, Generic, List, NamedTuple, Optional,
+                    Protocol, TypedDict, TypeVar, Union, get_overloads,
+                    overload, runtime_checkable)
+
+S = TypeVar('S')
+T = str
+Other = int
+
+
+def first[T](items: list[T], default: 'T' = None) -> T:
+    pass
+
+
+def many[T: Later, *Ts, **P, U: (int, str), V: list[T]](
+        f: Callable[P, T], *args: *Ts, u: U, v: 'V') -> tuple[*Ts, T]:
+    pass
+
+
+def text[Other](x: 'Other', y: 'list[T]', z: 'Later') -> 'Optional[Other]':
+    pass
+
+
+class Later:
+    pass
+
+
+class Box[T]:
+    item: T
+    other: 'T'
+    named: 'List[Other]'
+
+    def put(self, x: T, y: 'T') -> 'Box[T]':
+        pass
+
+    def conv[V](self, f: Callable[[T], V]) -> V:
+        pass
+
+    type Alias = dict[T, T]
+    type Alias2[W: T] = dict[T, W]
+
+
+class Pair[K, V: (int, str)](Box[K]):
+    k: K
+    v: 'V'
+
+
+class Own[T]:
+    T = int
+    a: 'T'
+    b: T
+
+    def m(self, x: T) -> 'T':
+        pass
+
+
+class Sub[A](Pair[A, int], List[A]):
+    pass
+
+
+class Outer[T]:
+    class In[U](Box[U]):
+        u: U
+        t: T
+
+        def m[W](self, t: T, u: U, w: W): pass
+
+
+class Rec[T: 'Rec']:
+    r: 'Rec[T]'
+
+
+class Var[*Ts]:
+    pass
+
+
+class Spec[**P]:
+    pass
+
+
+class Mix[T, *Ts, **P](Box[T]):
+    pass
+
+
+@runtime_checkable
+class Pro[T](Protocol):
+    def run(self) -> T: ...
+
+
+class Impl(Pro[int]):
+    def run(self): pass
+
+
+class Meth(Pro[int]):
+    def __init__(self, x: int): pass
+
+
+class Data[T]: pass
+
+
+class Nt[T](NamedTuple):
+    x: T
+    y: int = 3
+
+
+class Td[T](TypedDict):
+    x: T
+    y: 'T'
+
+
+@functools.wraps(first)
+def wrapped(x): pass
+
+
+class Plain:
+    pass
+'''
+
+GENERIC_EVALS = '''first.__type_params__
+first.__annotations__
+many.__type_params__
+many.__annotations__
+many.__type_params__[0].__bound__
+many.__type_params__[0].__constraints__
+many.__type_params__[3].__constraints__
+many.__type_params__[4].__bound__
+many.__type_params__[0].__infer_variance__
+many.__type_params__[0].__module__
+text.__annotations__
+Box.__type_params__
+Box.__parameters__
+Box.__orig_bases__
+Box.__bases__
+Box.__mro__
+Box.__annotations__
+Box[int]
+Box[int].__origin__
+Box[int, str]
+Box[()]
+Box[S]
+Box[S][int]
+Box.Alias
+Box.Alias.__value__
+Box.Alias2[int]
+Box.Alias2.__type_params__
+Box.Alias2.__type_params__[0].__bound__
+Box.conv.__type_params__
+Box.conv.__annotations__
+Box.put.__type_params__
+Pair.__type_params__
+Pair.__parameters__
+Pair.__orig_bases__
+Pair.__mro__
+Pair[int, str]
+Pair[int]
+Own.__annotations__
+Own.T
+Own.m.__annotations__
+Sub.__parameters__
+Sub.__orig_bases__
+Sub.__mro__
+Sub[int]
+Outer.In.__annotations__
+Outer.In.__parameters__
+Outer.In.__orig_bases__
+Outer.In.m.__annotations__
+Rec.__type_params__[0].__bound__
+Rec[int]
+Var.__parameters__
+Var.__type_params__
+Var.__orig_bases__
+Var[int, str]
+Var[()]
+Spec.__orig_bases__
+Spec[int, str]
+Spec[[int]]
+Mix.__orig_bases__
+Mix[int, str, bool, [int]]
+Pro.__type_params__
+Pro.__parameters__
+Pro.__orig_bases__
+Pro[int]
+Pro._is_protocol
+Pro.__init__
+Pro()
+Impl()
+Impl(1)
+Impl.__init__
+Meth.__init__
+Pro.__protocol_attrs__
+Nt.__parameters__
+Nt.__orig_bases__
+Nt.__bases__
+Nt[int]
+Td.__parameters__
+Td.__orig_bases__
+Td[int]
+Plain.__type_params__
+int.__type_params__
+Plain.__annotations__
+Impl.__type_params__
+wrapped.__type_params__
+wrapped.__annotations__
+first.__annotations__['items'][int]
+list[first.__type_params__[0]]
+Optional[first.__type_params__[0]]
+Union[first.__type_params__[0], int]
+first.__type_params__[0] | None
+typing.override.__annotations__
+typing.override.__type_params__
+typing.override.__type_params__[0].__bound__
+typing.reveal_type.__annotations__
+typing.reveal_type.__type_params__
+typing.assert_never.__annotations__
+typing.dataclass_transform.__annotations__
+typing.dataclass_transform.__kwdefaults__'''
+
+BAD_GENERICS = ['class C[T](Generic[T]):\n    pass\n',
+                'class C[T](Generic[S]):\n    pass\n',
+                'class C[T](Protocol[T]):\n    pass\n',
+                'class C[T](Generic):\n    pass\n',
+                'class C[T](Protocol):\n    pass\n',
+                'class B(Generic[S]):\n    pass\n\n\n'
+                'class C[T](B[S]):\n    pass\n',
+                'class B[T]:\n    pass\n\n\nclass O[T]:\n'
+                '    class C[U](B[T]):\n        pass\n']
 
 # the statement type X = ..., TypeAliasType and two decorators
 ALIASES = '''from typing import (Annotated, Callable, ClassVar, Generic, List,
@@ -1048,6 +1296,192 @@ Plain.__dataclass_transform__
 Marked.__dataclass_transform__
 dataclass_transform.__doc__'''
 
+NAMES = '''import collections
+import collections.abc
+import contextlib
+import re
+import typing
+from typing import (AbstractSet, AnyStr, AsyncContextManager, Awaitable,
+    BinaryIO, ByteString, Callable, ChainMap, Collection, Container,
+    ContextManager, Counter, DefaultDict, Deque, Generator, Hashable, IO,
+    Iterable, Iterator, List, Mapping, Match, MutableMapping,
+    MutableSequence, MutableSet, OrderedDict, Pattern, Reversible,
+    Sequence, Sized, SupportsAbs, SupportsBytes, SupportsComplex,
+    SupportsFloat, SupportsIndex, SupportsInt, SupportsRound, Text, TextIO,
+    TypeVar)
+T = TypeVar('T')
+
+class Dequeish(Deque[int]): pass
+class Counts(Counter[str]): pass
+class Chain(ChainMap[str, int]): pass
+class Ordered(OrderedDict[str, int]): pass
+class Default(DefaultDict[str, List[int]]): pass
+class Ctx(ContextManager[int]):
+    def __exit__(self, *a): pass
+class Enters:
+    def __enter__(self): pass
+    def __exit__(self, *a): pass
+class ACtx:
+    async def __aenter__(self): pass
+    async def __aexit__(self, *a): pass
+class HasInt:
+    def __int__(self): return 1
+class HasAll:
+    def __float__(self): pass
+    def __complex__(self): pass
+    def __bytes__(self): pass
+    def __index__(self): pass
+    def __abs__(self): pass
+    def __round__(self, n=0): pass
+class NoIter:
+    __iter__ = None
+    def __len__(self): return 0
+class Seq:
+    def __len__(self): return 0
+    def __iter__(self): pass
+    def __contains__(self, x): pass
+    def __reversed__(self): pass
+class Gen:
+    def __iter__(self): pass
+    def __next__(self): pass
+    def send(self, v): pass
+    def throw(self, *a): pass
+    def close(self): pass
+class File(IO[str]): pass
+class Text2(TextIO): pass
+
+def f(a: Deque[int], b: 'DefaultDict[str, int]', c: IO[str], d: TextIO,
+      e: Pattern[str], g: Match[bytes], h: SupportsInt,
+      i: 'SupportsAbs[int]', j: Text) -> ContextManager[BinaryIO]: pass
+'''
+
+# the names that came with that module
+NEW_NAMES = ['ByteString', 'ContextManager', 'AsyncContextManager',
+             'ChainMap', 'Counter', 'Deque', 'DefaultDict', 'OrderedDict',
+             'Match', 'Pattern', 'Text', 'BinaryIO', 'IO', 'TextIO',
+             'SupportsAbs', 'SupportsBytes', 'SupportsComplex',
+             'SupportsFloat', 'SupportsIndex', 'SupportsInt',
+             'SupportsRound']
+
+
+CHECKS = ['typing.Any', 'typing.Union', 'typing.Union[int, str]',
+          'int | str', 'int | None', 'typing.Optional[str]', 'List[int]',
+          'list[int]', 'int | list[int]', 'typing.Union[int, List[int]]',
+          'typing.Literal[1]', 'typing.Annotated[int, 1]', 'typing.Literal',
+          'typing.Generic[T]', 'typing.Callable[[int], str]', 'typing.Tuple',
+          'typing.Callable', 'T', 'typing.Generic', 'ByteString',
+          'typing.Type', '(int, List)', '(int, List[int])', '1']
+ABC_ALIASES = ['collections.abc.Sequence[int]', 'collections.abc.Set[T]',
+               'collections.abc.Mapping[str, T]', 'collections.abc.Sized[int]',
+               'collections.abc.Hashable[int]', 'collections.abc.Iterator[()]',
+               'collections.abc.Awaitable[int]',
+               'collections.abc.Callable[[int, T], str]',
+               'collections.abc.Callable[..., T]',
+               'collections.abc.Callable[[], T]',
+               'collections.abc.Callable[int, str]',
+               'collections.abc.Callable[int]',
+               'collections.abc.Callable[[int], str, 1]',
+               'collections.abc.Callable[[int, T], T][bytes]',
+               'collections.abc.Mapping[str, T][List[int]]',
+               'collections.abc.KeysView[int]',
+               'contextlib.AbstractContextManager[int]',
+               'type[int]', 'enumerate[int]', 'int[int]', 'bool[int]',
+               'property[int]', 'BaseExceptionGroup[OSError]',
+               'ExceptionGroup[OSError]', 'staticmethod[int, str]']
+
+
+def names_steps(step):
+    step('module', 'names', NAMES)
+    step('eval', 'typing.__all__')
+    for n in typing.__all__:
+        step('eval', 'typing.' + n)
+    for n in NEW_NAMES:
+        step('origin', n)
+        step('args', n)
+        for a in ('__name__', '__module__', '__parameters__', '__mro__',
+                  '__doc__' if n.startswith('Supports') or
+                  n.endswith('IO') else '__origin__',
+                  '__abstractmethods__', '__type_params__'):
+            if a == '__abstractmethods__' and n.endswith('IO'):
+                step('sorted', n + '.' + a)
+            else:
+                step('attr', n, a)
+        for i in ('int', 'str, int', '()', 'T'):
+            step('eval', '%s[%s]' % (n, i))
+    for e in ['Deque[int]', 'Counter[str]', 'ChainMap[str, int]',
+              'DefaultDict[str, int]', 'OrderedDict[str, int]',
+              'Pattern[str]', 'Match[bytes]', 'ContextManager[int]',
+              'AsyncContextManager[int]', 'IO[str]', 'SupportsAbs[int]',
+              'SupportsRound[T]', 'collections.deque[int]',
+              'collections.defaultdict[int, str]', 're.Pattern[str]',
+              'collections.Counter[str]', 'collections.ChainMap[str, int]',
+              'collections.OrderedDict[int, int]', 're.Match[str]']:
+        step('eval', e)
+        step('origin', e)
+        step('args', e)
+    for c in ['Dequeish', 'Counts', 'Chain', 'Ordered', 'Default', 'Ctx',
+              'File', 'Text2', 'collections.deque', 'collections.Counter',
+              'collections.OrderedDict', 'collections.ChainMap',
+              'collections.defaultdict', 're.Pattern', 're.Match',
+              'contextlib.AbstractContextManager']:
+        step('eval', c)
+        step('attr', c, '__mro__')
+        step('attr', c, '__orig_bases__')
+        step('attr', c, '__module__')
+        step('attr', c, '__base__')
+    abcs = ['Hashable', 'Sized', 'Iterable', 'Iterator', 'Reversible',
+            'Container', 'Collection', 'Callable', 'AbstractSet',
+            'MutableSet', 'Mapping', 'MutableMapping', 'Sequence',
+            'MutableSequence', 'Generator', 'Awaitable', 'ContextManager',
+            'AsyncContextManager', 'SupportsInt', 'SupportsFloat',
+            'SupportsComplex', 'SupportsBytes', 'SupportsIndex',
+            'SupportsAbs', 'SupportsRound', 'Deque', 'Counter', 'ChainMap',
+            'collections.abc.Buffer', 'IO']
+    for c in ['int', 'str', 'bytes', 'bytearray', 'list', 'tuple', 'dict',
+              'set', 'frozenset', 'range', 'float', 'complex', 'bool',
+              'object', 'type', 'memoryview', 'collections.deque',
+              'collections.Counter', 'collections.ChainMap',
+              'collections.OrderedDict', 'Enters', 'ACtx', 'HasInt',
+              'HasAll', 'NoIter', 'Seq', 'Gen', 'Ctx', 'File', 'Chain',
+              'Dequeish']:
+        for a in abcs:
+            step('issub', c, a)
+    for v in ['1', "'s'", '[1]', '{}', '(1,)', '1.5', 'None', 'f', 'len',
+              'int', 'Enters()', 'HasInt()', 'Seq()', 'NoIter()']:
+        for a in abcs:
+            step('isinst', v, a)
+    for v in ['1', "'s'", 'None', '[1]']:
+        for a in CHECKS:
+            step('isinst', v, a)
+    for c in ['int', 'str', 'list', 'type(None)', 'List', 'List[int]',
+              'typing.Any', '1']:
+        for a in CHECKS + ['int', 'List']:
+            step('issub', c, a)
+    for e in ABC_ALIASES:
+        step('eval', e)
+        step('origin', e)
+        step('args', e)
+        step('attr', e, '__parameters__')
+    for n in ['typing.Any', 'typing.Union', 'List', 'List[int]',
+              'typing.Union[int, str]', 'collections.abc.Set[int]',
+              'typing.Callable[[int], str]', 'typing.Literal[1]',
+              'typing.Annotated[int, 1]', 'Deque[int]', 'Text2',
+              'typing.Generic[T]']:
+        for a in ['__name__', '__qualname__', '__module__', '__origin__',
+                  '__args__', '__parameters__', '__zz__', 'zz', 'append',
+                  '__abstractmethods__']:
+            # the order of a set changes from run to run
+            if n != 'collections.abc.Set[int]' or 'abs' not in a:
+                step('attr', n, a)
+    step('hints', 'f')
+    for c in ['IO.read', 'IO.write', 'IO.__enter__', 'BinaryIO.write',
+              'TextIO.__enter__', 'SupportsRound.__round__',
+              'SupportsAbs.__abs__', 'SupportsInt.__int__']:
+        step('hints', c)
+    for e in ['File()', 'Ctx()', 'SupportsInt()', 'IO()']:
+        step('eval', e)
+
+
 TYPING_DEFS = ('cast', 'assert_type', 'get_type_hints', 'get_origin',
                'get_args', 'final', 'overload', 'get_overloads',
                'clear_overloads', '_overload_dummy', 'runtime_checkable',
@@ -1055,8 +1489,8 @@ TYPING_DEFS = ('cast', 'assert_type', 'get_type_hints', 'get_origin',
                'no_type_check', 'no_type_check_decorator', 'assert_never',
                'reveal_type', 'dataclass_transform')
 
-# the model has no type parameters of functions, and the defs run before
-# the forms are made: these two parts of the heads are left out
+# the defs run before the forms are made: the annotations and type
+# parameters of these heads are added afterwards (Annotate)
 HEADS = {
     'def assert_never(arg: Never, /) -> Never:':
         'def assert_never(arg, /):',
@@ -1092,7 +1526,104 @@ def typing_source():
                         '                        field_specifiers=(), '
                         '**kwargs):')
             out.append(HEADS.get(head, head) + '\n' + rest)
-    return '\n\n'.join(out) + '\n'
+    return '\n\n'.join(out) + '\n\nText = str\n\n' + segment(
+        src, lambda n: isinstance(n, ast.Assign) and
+        ast.unparse(n.targets[0]) == '__all__')
+
+
+def segment(src, pred):
+    """the statements of src that pred takes, with their decorators,
+    without the __class_getitem__ assignments the model cannot run"""
+    lines = src.splitlines(keepends=True)
+    out = []
+    for node in ast.parse(src).body:
+        if pred(node):
+            first = min([node.lineno] + [d.lineno for d in getattr(
+                node, 'decorator_list', [])])
+            seg = [l for l in lines[first - 1:node.end_lineno]
+                   if '__class_getitem__ = classmethod(' not in l]
+            out.append(''.join(seg))
+    return '\n\n'.join(out)
+
+
+def classes(src, names):
+    return segment(src, lambda n: isinstance(n, ast.ClassDef) and
+                   n.name in names)
+
+
+def read(module):
+    with open(module.__file__, encoding='utf-8') as f:
+        return f.read()
+
+
+def typing_classes():
+    """the classes of Lib/typing.py that are run after the Typing unit
+    made the forms they use"""
+    return ('from abc import abstractmethod\n\n' + classes(read(typing), [
+        'SupportsInt', 'SupportsFloat', 'SupportsComplex', 'SupportsBytes',
+        'SupportsIndex', 'SupportsAbs', 'SupportsRound', 'IO', 'BinaryIO',
+        'TextIO']))
+
+
+def collections_source():
+    """the classes of Lib/collections/__init__.py that typing.py has
+    aliases of and that are Python code, without the decorator of
+    ChainMap.__repr__, which the model cannot run"""
+    return ('from collections.abc import MutableMapping, MutableSequence'
+            '\n\n' + classes(read(collections), ['Counter', 'ChainMap'])
+            .replace('_collections_abc.', '')
+            .replace('    @_recursive_repr()\n', ''))
+
+
+def contextlib_source():
+    return 'import abc\n\n' + classes(read(contextlib), [
+        'AbstractContextManager', 'AbstractAsyncContextManager'])
+
+
+def abc_registrations():
+    """the calls X.register(Y) of Lib/_collections_abc.py for the Y that
+    are names of the builtins"""
+    import _collections_abc
+    return segment(read(_collections_abc), lambda n: isinstance(
+        n, ast.Expr) and isinstance(n.value, ast.Call) and
+        n.value.func.attr == 'register' and
+        hasattr(builtins, n.value.args[0].id)).replace('\n\n', '\n')
+
+
+def c_class_rows():
+    """the classes in C that typing.py has aliases of: (path, kind, text
+    signature, module or value)"""
+    rows = []
+    for cls in (collections.deque, collections.defaultdict,
+                collections.OrderedDict, re.Pattern, re.Match):
+        name = cls.__name__
+        rows.append((name, 'class', cls.__text_signature__ or '',
+                     cls.__module__, cls.__bases__[0].__name__))
+        for attr, v in vars(cls).items():
+            kind = type(v).__name__
+            ts = v if kind == 'str' else getattr(
+                v, '__text_signature__', None) or ''
+            rows.append((name + '.' + attr, kind, ts, '', ''))
+    return rows
+
+
+def write_c_classes():
+    rows = c_class_rows()
+    path = os.path.join(netscript.UNITS, 'Typing', 'typing_c_classes.inc')
+    with open(path, 'w', encoding='utf-8', newline='\n') as f:
+        f.write('{ The classes in C of CPython %s that typing.py has '
+                'aliases of, with their\n  attributes, written by '
+                'src/typing_goldens.py }\n\n' % sys.version.split()[0])
+        f.write('type\n  TCClassRow = record\n    Path, Kind, TextSig, '
+                'Module, Base: string;\n  end;\n\nconst\n'
+                '  C_CLASS_ROWS: array[0..%d] of TCClassRow = (\n' % (
+                    len(rows) - 1))
+        f.write(',\n'.join(
+            "    (Path: '%s'; Kind: '%s';\n      TextSig: %s; "
+            "Module: '%s'; Base: '%s')" % (
+                r[:2] + (netscript.quote(r[2]) if r[2] else "''",) + r[3:])
+            for r in rows))
+        f.write(');\n')
 
 
 def abc_source():
@@ -1109,7 +1640,7 @@ def abc_source():
         if isinstance(node, ast.ClassDef):
             if node.decorator_list:
                 raise SystemExit('a decorator on ' + node.name)
-            if node.name.startswith('_') or node.name == 'ByteString':
+            if node.name == '_CallableGenericAlias':
                 continue
             seg = [l for l in lines[node.lineno - 1:node.end_lineno]
                    if '__class_getitem__ = classmethod(' not in l and
@@ -1126,7 +1657,21 @@ def write_sources():
             ('collections_abc_source.inc', 'COLLECTIONS_ABC_SOURCE',
              abc_source(),
              'The classes of Lib/_collections_abc.py of CPython %s, without '
-             'the __class_getitem__ and __abc_tpflags__ assignments')]:
+             'the __class_getitem__ and __abc_tpflags__ assignments'),
+            ('collections_abc_register.inc', 'COLLECTIONS_ABC_REGISTER',
+             abc_registrations(),
+             'The registrations of built-in classes in '
+             'Lib/_collections_abc.py of CPython %s'),
+            ('typing_classes_source.inc', 'TYPING_CLASSES_SOURCE',
+             typing_classes(),
+             'The classes of Lib/typing.py of CPython %s that need its '
+             'forms'),
+            ('collections_source.inc', 'COLLECTIONS_SOURCE',
+             collections_source(),
+             'Two classes of Lib/collections/__init__.py of CPython %s'),
+            ('contextlib_source.inc', 'CONTEXTLIB_SOURCE',
+             contextlib_source(),
+             'Two classes of Lib/contextlib.py of CPython %s')]:
         path = os.path.join(netscript.UNITS, 'Typing', name)
         with open(path, 'w', encoding='utf-8', newline='\n') as f:
             f.write('{ ' + what % sys.version.split()[0] +
@@ -1137,4 +1682,5 @@ def write_sources():
 
 if __name__ == '__main__':
     write_sources()
+    write_c_classes()
     netscript.generate('Typing', Runner(), build())

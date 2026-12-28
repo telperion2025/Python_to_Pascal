@@ -539,6 +539,9 @@ begin
         V := V.Func;
       if PyIsNative(V) then
         PyCall(V, TPyObjArray.Create(C), Kwds)
+      { that of a class in C, such as typing.Generic }
+      else if (V.Kind = okClassMethodDescriptor) and Assigned(V.Native) then
+        PyObjects.PyCall(PyObjects.DescriptorGet(V, nil, C), nil, Kwds)
       { object.__init_subclass__ takes none }
       else if (V.Kind = okClassMethodDescriptor) and
         (Length(Kwds.Names) > 0) then

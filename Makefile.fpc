@@ -140,6 +140,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/ImportlibResources/ImportlibResources \
     units/fpc/Indicators/Indicators \
     units/fpc/Indicators/TablesIndicators \
+    units/fpc/Inspect/CodeNames \
     units/fpc/Inspect/Inspect \
     units/fpc/IpAddress/IpAddress \
     units/fpc/IterUtils/IterUtils \
