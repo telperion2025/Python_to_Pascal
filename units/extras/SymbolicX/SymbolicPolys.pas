@@ -19,7 +19,8 @@ unit SymbolicPolys;
   with Hensel lifting for one variable, Kronecker's substitution for more).
 
   Differences: factors are looked for over the whole numbers only (no
-  extension=...). }
+  extension=...). Factors of a large polynomial in three variables or more
+  can take half a minute; what would take much longer raises EPolyLimit. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -1640,6 +1641,18 @@ begin
   Result := True;
 end;
 
+{ F with the whole number N for the variable V }
+function PutNumber(const F: TPoly; V: Integer; N: Int64): TPoly;
+var
+  C: TPolyArray;
+  K: Integer;
+begin
+  C := CoeffsIn(F, V);
+  Result := Default(TPoly);
+  for K := High(C) downto 0 do
+    Result := PolyAdd(PolyMul(Result, PolyFromInt(N)), C[K]);
+end;
+
 { a variable becomes 1, or comes back so that all degrees are the same }
 function SetOne(const F: TPoly; V: Integer): TPoly;
 var
@@ -1674,6 +1687,33 @@ begin
     T.Mons[0] := F.Mons[K];
     MonoSet(T.Mons[0], V, Top - Sums[K]);
     Result := PolyAdd(Result, T);
+  end;
+end;
+
+{ whether numbers for the other variables show that F has no factors: when
+  that leaves the power of V as it is and what remains has no factors, one
+  factor of F would have to be without V, and there is none (Hilbert).
+  False says nothing }
+function LooksPrime(const F: TPoly; const Vars: array of Integer;
+  V: Integer): Boolean;
+var
+  Try_, K, D: Integer;
+  T: TPoly;
+  List: TPolyFactors;
+begin
+  Result := False;
+  D := PolyDegree(F, V);
+  for Try_ := 1 to 6 do
+  begin
+    T := F;
+    for K := 0 to High(Vars) do
+      if Vars[K] <> V then
+        T := PutNumber(T, Vars[K], Try_ + 1 + K * (Try_ mod 3 + 1));
+    if PolyDegree(T, V) <> D then
+      Continue;
+    List := FactorPoly(T);
+    if (Length(List) = 1) and (List[0].Count = 1) then
+      Exit(True);
   end;
 end;
 
@@ -1749,6 +1789,11 @@ begin
     Sub := FactorSquareFree(PositiveLead(T));
     for J := 0 to High(Sub) do
       PutPoly(Result, PositiveLead(Homogenize(Sub[J], V)));
+    Exit;
+  end;
+  if LooksPrime(F, Vars, V) then
+  begin
+    PutPoly(Result, F);
     Exit;
   end;
   { the lowest powers last, where they are multiplied most }
@@ -2649,7 +2694,7 @@ end;
 function ExpandPower(const F: TExpr): TExpr;
 var
   B, X, W, R: TExpr;
-  Args: TExprArray;
+  Args, Rest: TExprArray;
   K: Integer;
   N: Int64;
 begin
@@ -2672,6 +2717,27 @@ begin
     Exit(SymbolicX.MulOf(Args));
   end;
   Result := F;
+  if B.Kind = ekMul then
+  begin
+    { (2*x)**y: what is positive has its own power }
+    Args := nil;
+    Rest := nil;
+    for K := 0 to B.ArgCount - 1 do
+      if SymbolicX.IsPositive(B.Arg(K)) then
+        SymbolicX.AppendExpr(Args, SymbolicX.PowOf(B.Arg(K), X))
+      else if (B.Arg(K).Kind = ekNumber) and
+        (B.Arg(K) <> SymbolicX.Whole(-1)) then
+      begin
+        SymbolicX.AppendExpr(Args, SymbolicX.PowOf(-B.Arg(K), X));
+        SymbolicX.AppendExpr(Rest, SymbolicX.Whole(-1));
+      end
+      else
+        SymbolicX.AppendExpr(Rest, B.Arg(K));
+    if (Length(Args) = 0) or (Length(Rest) = 0) then
+      Exit;
+    SymbolicX.AppendExpr(Args, SymbolicX.PowOf(SymbolicX.MulOf(Rest), X));
+    Exit(SymbolicX.MulOf(Args));
+  end;
   if (B.Kind <> ekAdd) or (X.Kind <> ekNumber) then
     Exit;
   if BigNum.BigSign(X.Value.Num) > 0 then
@@ -2892,11 +2958,31 @@ begin
   Result := ExpandMul(SymbolicX.MapExpr(F, @LogRule));
 end;
 
+{ the polynomial of Chebyshev in X, of the first kind (T) or the second }
+function Chebyshev(N: Integer; const X: TExpr; First: Boolean): TExpr;
+var
+  A, B, C: TExpr;
+  K: Integer;
+begin
+  A := SymbolicX.Whole(1);
+  B := X;
+  if not First then
+    B := SymbolicX.Whole(2) * X;
+  for K := 2 to N do
+  begin
+    C := Expand(SymbolicX.Whole(2) * X * B - A);
+    A := B;
+    B := C;
+  end;
+  Result := B;
+end;
+
 function TrigRule(const F: TExpr; out R: TExpr): Boolean;
 var
   X, A, B, C, T: TExpr;
   Hyper: Boolean;
   Name: string;
+  N: Integer;
 begin
   Result := False;
   if F.Kind <> ekFunction then
@@ -2919,6 +3005,22 @@ begin
     if not C.IsInteger or C.IsOne or C.IsZero or
       (BigNum.BigBitLength(C.Value.Num) > 6) then
       Exit;
+    N := Integer(BigNum.BigToInt64(C.Value.Num));
+    if (N > 1) and ((Name = 'sin') or (Name = 'cos')) then
+    begin
+      A := ExpandTrig(SymbolicX.Sin(T));
+      B := ExpandTrig(SymbolicX.Cos(T));
+      if Name = 'cos' then
+        R := Chebyshev(N, B, True)
+      else if Odd(N) then
+        R := Chebyshev(N, A, True)
+      else
+        R := B * Chebyshev(N - 1, A, False);
+      if (Name = 'sin') and (N mod 4 in [0, 3]) then
+        R := -R;
+      R := Expand(R);
+      Exit(True);
+    end;
     A := T;
     B := SymbolicX.MulOf([C - SymbolicX.Whole(1), T]);
   end;
@@ -2942,7 +3044,9 @@ begin
           R := (A + B) / (SymbolicX.Whole(1) + A * B)
         else
           R := (A + B) / (SymbolicX.Whole(1) - A * B);
-        R := Cancel(R);
+        if not A.IsFunction(Name) or not B.IsFunction(Name) then
+          R := Cancel(R);
+        Exit;
       end;
   end;
   R := Expand(R);
