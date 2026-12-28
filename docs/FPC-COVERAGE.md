@@ -15,16 +15,16 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| full | 112 | repo port documents complete in-scope API |
+| full | 113 | repo port documents complete in-scope API |
 | subset | 27 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
-| RTL already | 6 | FPC shipped unit exists; verify API/source compatibility |
+| RTL already | 5 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 0 | portable core possible; OS/external backend needed |
 | out of scope | 67 | not currently targeted |
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 134 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| solid | 135 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
 | usable | 8 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 0 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
@@ -103,7 +103,7 @@ Total inventoried public module names: **212**.
 | `glob` | full | solid | Glob | line-by-line _iglob translation: root_dir, dir_fd, recursive, hidden, escape; 6814 CPython goldens; strings only | units/fpc + per-unit NOTICE/header |
 | `graphlib` | full | solid | GraphLib | TopologicalSorter for any node type (generic, hash/eq/repr functions) + CycleError; materialized static_order; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `grp` | full | solid | GrpX | getgrgid, getgrnam, getgrall, struct_group; Unix, as in Python | units/fpc + per-unit NOTICE/header |
-| `gzip` | full | solid | GzipX | gzip.py translated over PyIO: GzipFile, open, compress, decompress, the command line; byte-identical via libz; 3300 CPython goldens | units/fpc + per-unit NOTICE/header |
+| `gzip` | full | solid | GzipX | gzip.py translated over PyIO: GzipFile, open, compress, decompress, the command line; byte-identical; 3300 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `hashlib` | full | solid | HashLib | every digest that Python has with OpenSSL 3.5 (MD5/SHA family/SHA3/SHAKE/BLAKE2/RIPEMD-160/SM3) under all its names, pbkdf2, scrypt with maxmem, file_digest; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `heapq` | full | solid | Heap | Double core + generic veneer (any type, comparator for key=) incl. merge/nlargest/nsmallest; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `hmac` | full | solid | HashLib | new with a name or a function, digest, compare_digest, copy, name | units/fpc + per-unit NOTICE/header |
@@ -247,7 +247,7 @@ Total inventoried public module names: **212**.
 | `zipapp` | full | solid | ZipApp | create_archive/get_interpreter over ZipFileX; PurePath member order; 600 CPython goldens; the command line | units/fpc + per-unit NOTICE/header |
 | `zipfile` | full | solid | ZipFileX/ZipPath/PyZipFileX | ZipFile/ZipInfo/ZipExtFile translated: stored/deflated/bzip2/lzma, zip64 read+write, ZipCrypto reads, extract; CPython goldens; warnings, output that cannot seek; the command line; zipfile.Path (ZipPath); PyZipFile (PyZipFileX) | units/fpc + per-unit NOTICE/header |
 | `zipimport` | subset | usable | ZipImport | Lib/zipimport.py translated: zipimporter as path hook, finder and loader, the directory cache, .pyc checks against the source; running code as in importlib | units/fpc + per-unit NOTICE/header |
-| `zlib` | RTL already | — | zlib | FPC shipped unit name match; API parity not claimed | curated FPC RTL/FCL |
+| `zlib` | full | solid | ZlibX | compress, decompress, compressobj, decompressobj, _ZlibDecompressor, adler32, crc32, over ZlibCore, which is zlib 1.3 in Pascal, no C library; 4077 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `zoneinfo` | full | solid | ZoneInfo | TZif parse + PEP 495 lookup + POSIX footer rules + ZoneInfo(key) cache, TZPATH and the package tzdata; 4800 CPython goldens; as a tzinfo in the unit ZoneInfoTz, pickled by DateTimePickle | units/fpc + per-unit NOTICE/header |
 
 ## Support units
@@ -309,6 +309,13 @@ Repo units that are not ports of a stdlib module.
 | Arrow | usable | Feather and Arrow files: tables in and out |
 | Parquet | usable | Parquet files: tables in and out |
 | DeltaLake | usable | tables with versions in a folder |
+| DateUtilX | usable | port of python-dateutil 4.0.0: texts to dates, relative dates, Easter, rules for dates that repeat, time zones |
+| PsUtil | usable | port of psutil 7.2.2: processes, processors, memory, disks, network, sensors and users on Linux and Windows |
+| PdfWriter | usable | port of reportlab 5.2.0: makes PDF files, with drawings, fonts, pictures, paragraphs, tables, lists and a table of contents |
+| WordX | usable | port of python-docx 1.2.0: reads, makes and changes Word documents (.docx) with styles, tables, pictures, sections, headers and comments |
+| WebSockets | usable | port of websockets 17.4: WebSocket clients and servers with threads, TLS, compression, proxies and reconnecting |
+| Zstandard | usable | port of python-zstandard 0.26.0: Zstandard compressing by libzstd, and decompressing without a library |
+| Brotli | usable | port of brotli 1.2.1: Brotli compressing by libbrotlienc, and decompressing without a library |
 | SerialPort | usable | serial ports in the shape of pySerial 3.5, with the list of ports, socket:// and loop:// |
 | Firmata | usable | the pins of an Arduino with StandardFirmata, after pyFirmata |
 | MicroPython | usable | Python code run on ESP32, Pico, micro:bit and STM32, and files copied there, after mpremote |

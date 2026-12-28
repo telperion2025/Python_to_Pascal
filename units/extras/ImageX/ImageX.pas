@@ -86,7 +86,7 @@ implementation
 
 uses
   fpimage, fpreadpng, fpreadjpeg, fpreadbmp, fpwritejpeg,
-  fpwritebmp, zlib, GzipX;
+  fpwritebmp, ZlibCore, GzipX;
 
 function LowerAsciiStr(const S: string): string;
 var
@@ -816,15 +816,15 @@ end;
 
 function DeflateZlib(const Data: TByteArray): TByteArray;
 var
-  Strm: z_stream;
+  Strm: ZlibCore.TZStream;
   Ret, Produced: Integer;
   Chunk: array[0..16383] of Byte;
 begin
   Result := nil;
   FillChar(Strm, SizeOf(Strm), 0);
   { level 6, window of 32 KB with a zlib head, as PNG wants it }
-  Ret := deflateInit2_(Strm, 6, Z_DEFLATED, 15, 8,
-    Z_DEFAULT_STRATEGY, zlibVersion, SizeOf(Strm));
+  Ret := ZlibCore.DeflateInit2(Strm, 6, Z_DEFLATED, 15, 8,
+    Z_DEFAULT_STRATEGY);
   if Ret <> 0 then
     raise EImageError.Create(Format(
       'deflateInit failed (%d)', [Ret]));
@@ -838,7 +838,7 @@ begin
       Strm.next_out := @Chunk[0];
       Strm.avail_out := SizeOf(Chunk);
       { all input is there already, so ask for the end at once }
-      Ret := deflate(Strm, Z_FINISH);
+      Ret := ZlibCore.Deflate(Strm, Z_FINISH);
       Produced := SizeOf(Chunk) - Strm.avail_out;
       if Produced > 0 then
       begin
@@ -848,7 +848,7 @@ begin
       end;
     until Ret = Z_STREAM_END;
   finally
-    deflateEnd(Strm);
+    ZlibCore.DeflateEnd(Strm);
   end;
 end;
 

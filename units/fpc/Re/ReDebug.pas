@@ -1354,14 +1354,15 @@ var
 begin
   Code := '';
   Sub := ReParser.ReParsePattern(Pattern, Flags, State, IsBytes);
-  Dump := DumpText(Sub, 0);
   Maker := TCodeMaker.Create;
   Dis := TDisassembler.Create;
   try
+    Dump := DumpText(Sub, 0);
     Code := #10 + Dis.Run(Maker.Run(Sub, State.Flags or Flags));
   finally
     Dis.Free;
     Maker.Free;
+    State.Free;
   end;
 end;
 

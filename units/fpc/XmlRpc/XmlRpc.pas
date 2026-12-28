@@ -431,7 +431,7 @@ type
 implementation
 
 uses
-  Math, StrUtils, zlib, Codecs, Binascii, StringX, Json, Csv, DateTimeX,
+  Math, StrUtils, ZlibCore, Codecs, Binascii, StringX, Json, Csv, DateTimeX,
   DecimalX, GzipX, SocketX, UrlParser;
 
 { ---- small texts ---- }
@@ -1842,13 +1842,13 @@ var
   { one deflate stream; False when the limit was reached }
   function Inflate: Boolean;
   var
-    Strm: z_stream;
+    Strm: ZlibCore.TZStream;
     Ret, Room: Integer;
     Text: string;
   begin
     FillChar(Strm, SizeOf(Strm), 0);
     { minus 15: raw data, without the header of zlib }
-    inflateInit2_(Strm, -15, zlibVersion, SizeOf(Strm));
+    ZlibCore.InflateInit2(Strm, -15);
     try
       Strm.next_in := Pointer(PChar(Data) + Position - 1);
       Strm.avail_in := Length(Data) - Position + 1;
@@ -1863,7 +1863,7 @@ var
           Exit(False);
         Strm.next_out := Pointer(PChar(Output) + Used);
         Strm.avail_out := Room;
-        Ret := zlib.inflate(Strm, Z_SYNC_FLUSH);
+        Ret := ZlibCore.Inflate(Strm, Z_SYNC_FLUSH);
         Inc(Used, Room - Integer(Strm.avail_out));
         if (Ret <> Z_OK) and (Ret <> Z_STREAM_END) and (Ret <> Z_BUF_ERROR)
         then
@@ -1883,7 +1883,7 @@ var
       Position := Length(Data) - Integer(Strm.avail_in) + 1;
       Result := True;
     finally
-      inflateEnd(Strm);
+      ZlibCore.InflateEnd(Strm);
     end;
   end;
 
@@ -1897,9 +1897,9 @@ var
     { the check sum and the length of this member }
     P := Exactly(8);
     Crc := LongAt(P);
-    Actual := zlib.crc32(0, nil, 0);
+    Actual := ZlibCore.Crc32(0, nil, 0);
     if Used > Start then
-      Actual := zlib.crc32(Actual, Pointer(PChar(Output) + Start),
+      Actual := ZlibCore.Crc32(Actual, Pointer(PChar(Output) + Start),
         Used - Start);
     if Crc <> Actual then
       raise EXmlRpcBadGzipFile.CreateFmt('CRC check failed 0x%s != 0x%s',

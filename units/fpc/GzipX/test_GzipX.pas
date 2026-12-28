@@ -54,8 +54,8 @@ begin
 end;
 
 function HexMaskOS(const H: string): string;
-{ gzip header byte 9 (OS) differs by platform libz (macOS 0x13,
-  Linux 0x03); mask it so goldens are portable. }
+{ gzip header byte 9 (OS) differs by system (macOS 0x13,
+  Linux 0x03, Windows 0x0A); mask it so goldens are portable. }
 begin
   Result := H;
   if Length(Result) >= 20 then
@@ -95,18 +95,27 @@ begin
 end;
 
 { CPython 3.12.13 goldens (src/gzip_goldens.py): gzip.compress bytes
-  (same zlib; UNIX hosts) and gzip.decompress outcomes. }
+  and gzip.decompress outcomes. }
 procedure TestGoldens;
 var
   I: Integer;
-  Got: string;
+  Got, Expected: string;
 begin
-  {$IFDEF UNIX}
   for I := 0 to GzCompCount - 1 do
-    CheckStr(GzCompExpected[I], HexOf(GzipCompressBytes(
-      GzUnhex(GzCompData[I]), GzCompLevel[I], GzCompMtime[I])),
-      Format('golden compress %d', [I]));
-  {$ENDIF}
+  begin
+    Expected := GzCompExpected[I];
+    Got := HexOf(GzipCompressBytes(GzUnhex(GzCompData[I]), GzCompLevel[I],
+      GzCompMtime[I]));
+    {$IFNDEF LINUX}
+    { zlib writes the system into its header }
+    if GzCompMtime[I] = 0 then
+    begin
+      Expected := HexMaskOS(Expected);
+      Got := HexMaskOS(Got);
+    end;
+    {$ENDIF}
+    CheckStr(Expected, Got, Format('golden compress %d', [I]));
+  end;
   for I := 0 to GzDecCount - 1 do
   begin
     try
@@ -493,11 +502,6 @@ begin
     for I := 0 to High(GzSteps) do
     begin
       Got := M.Outcome(GzSteps[I, 0]);
-      {$IFNDEF UNIX}
-      { another zlib may pack in another way }
-      if GzSteps[I, 0] = 'exact' then
-        Continue;
-      {$ENDIF}
       CheckStr(GzSteps[I, 1], Got, Format('step %d: %s', [I,
         Copy(GzSteps[I, 0], 1, 60)]));
     end;
@@ -519,7 +523,7 @@ begin
   CheckInt64($CBF43926, Crc32Of(StrBytes('123456789')),
     'crc32 check vector golden');
 
-  { byte-identical with CPython gzip.compress(mtime=0) (libz) }
+  { byte-identical with CPython gzip.compress(mtime=0) }
   Data := StrBytes('hello hello hello');
   CheckStr(HexMaskOS('1f8b0800000000000213cb48cdc9c957c84090008088f9e511000000'),
     HexMaskOS(HexOf(GzipCompressBytes(Data, 9, 0))), 'compress lvl9 mtime0 golden');

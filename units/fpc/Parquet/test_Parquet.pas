@@ -7,7 +7,8 @@ program test_Parquet;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  SysUtils, PyTypes, Base64X, Json, Tempfile, Shutil, Tables, Parquet,
+  SysUtils, PyTypes, Base64X, Json, Tempfile, Shutil, Tables, Zstandard,
+  Brotli, Parquet,
   TestKit;
 
 {$I ../Arrow/table_text.inc}
@@ -57,6 +58,17 @@ begin
   TestKit.Check(True, FileTitle + ' damaged');
 end;
 
+{ two compressions need a library, but only for writing }
+function CanWrite(Packing: TParquetPacking): Boolean;
+begin
+  case Packing of
+    ppZstd: Result := Zstandard.LibAvailable;
+    ppBrotli: Result := Brotli.LibAvailable;
+  else
+    Result := True;
+  end;
+end;
+
 procedure CheckFile(const Columns, Expected: string);
 var
   T: TTable;
@@ -70,7 +82,7 @@ begin
   CheckTable(T, Expected, FileTitle);
   { and once more through files of our own }
   for Packing in TParquetPacking do
-    if T.RowCount > 0 then
+    if (T.RowCount > 0) and CanWrite(Packing) then
       CheckTable(Parquet.ReadParquetBytes(Parquet.ParquetBytes(T, Packing),
         []), Expected, FileTitle + ' written');
   CheckDamage(40);

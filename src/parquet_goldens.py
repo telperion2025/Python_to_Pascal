@@ -122,10 +122,10 @@ def main():
     emit(out, 'pandas', data.getvalue())
     small = long.slice(0, 40)
     for name in ('zstd', 'brotli'):
-        text = base64.b64encode(pack(small, compression=name)).decode()
-        out.append(f"  OpenFile('{name}',\n    {pas(text)});")
-        out.append(f"  CheckError([], 'Parquet files compressed with "
-                   f"{name.upper()} are not supported');")
+        emit(out, name, pack(small, compression=name))
+        emit(out, name + ' long',
+             pack(long.select(['part', 'word', 'flag']), compression=name,
+                  use_dictionary=False, data_page_size=4096))
     out += ['end;', '']
     OUT.write_text('\n'.join(out), encoding='utf-8')
 

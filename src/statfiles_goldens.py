@@ -314,6 +314,8 @@ def main():
                              'version8.dta'):
                 out.append(f"  CheckLabels(\n    {pas(labelled(path))});")
             out.append('  CheckDamage;')
+            if path.name == 'zipped.zsav':
+                out.append('  CheckSum;')
         out += ['end;', '']
         OUT.write_text('\n'.join(out), encoding='utf-8')
 

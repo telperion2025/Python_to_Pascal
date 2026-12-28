@@ -253,8 +253,8 @@ def main():
     frame.to_feather(data)
     emit(out, 'pandas', data.getvalue(), feather.read_table(
         io.BytesIO(data.getvalue())))
-    zstd = base64.b64encode(feather_bytes(small, compression='zstd'))
-    out.append(f"  OpenFile('zstd',\n    {pas(zstd.decode())});")
+    emit(out, 'zstd', feather_bytes(small, compression='zstd'), small)
+    emit(out, 'zstd types', feather_bytes(types, compression='zstd'), types)
     out += ['end;', '']
     OUT.write_text('\n'.join(out), encoding='utf-8')
 
