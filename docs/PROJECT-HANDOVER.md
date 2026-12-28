@@ -63,6 +63,8 @@ Each port lives in `units/fpc/<Name>/` as `<Name>.pas` plus `test_<Name>.pas`. T
 | `src/fpc_coverage.py` | Generates the coverage doc; holds the maturity labels and refuses to write if any port is unlabelled |
 | `src/gen_package_files.py` | Generates `Makefile.fpc` and `PythonToPascal.lpk` (Lazarus package) |
 | `src/provision_onnxruntime.sh` | Downloads the pinned ONNX Runtime 1.20.0 for Linux x64/arm64, macOS or Windows and checks its SHA-256 |
+| `src/build_micropython.sh` | Compiles the MicroPython sources in `units/fpc/PyEngine/micropython` into the object file that `MicroPyEngine` links; needs gcc or clang (MinGW-w64 gcc on Windows) |
+| `src/micropython_package.sh` | Makes those sources again from a checkout of MicroPython, after a new release or a change in `port/` |
 | `src/golddump.py`, `src/goldens/` | Tools and stored output for recording CPython goldens |
 | `.github/scripts/run_fpc_suite.sh` | Builds and runs every `test_*.pas` in a folder; honours `FPC_EXTRA_FLAGS`, `FPC_DEP_FLAGS`, `FPC_SKIP_FILE` |
 | `.github/scripts/windows_skip.txt` | Units the Windows job skips; each line is a Windows to-do |
@@ -86,6 +88,7 @@ The macOS job was removed on 16 Dec 2026: GitHub's arm64 macOS runners were scar
 
 ```sh
 sh src/provision_onnxruntime.sh
+sh src/build_micropython.sh
 sh .github/scripts/run_fpc_suite.sh units/fpc        # ends with "FAIL flag = 0"
 FPC_DEP_FLAGS="-Fu../../fpc/*/" sh .github/scripts/run_fpc_suite.sh units/extras
 sh examples/run_examples.sh
