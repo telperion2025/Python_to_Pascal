@@ -146,7 +146,7 @@ procedure UseColumnLabels(var T: TTable; const Meta: TStatMeta);
 implementation
 
 uses
-  Classes, zstream, Codecs, Encodings, HashMap;
+  Classes, ZlibCore, Codecs, Encodings, HashMap;
 
 const
   { one day in microseconds, the unit of a table's dates }
@@ -2375,28 +2375,14 @@ end;
 procedure Inflate(const Data: TByteArray; Pos, Size: Int64;
   var Block: TByteArray);
 var
-  Source: TMemoryStream;
-  Unpack: TDecompressionStream;
+  PlainSize: QWord;
 begin
-  Source := TMemoryStream.Create;
-  try
-    Source.WriteBuffer(Data[Pos], Size);
-    Source.Position := 0;
-    Unpack := TDecompressionStream.Create(Source);
-    try
-      try
-        Unpack.ReadBuffer(Block[0], Length(Block));
-      except
-        on EStreamError do
-          { damaged data, or fewer than expected }
-          raise EStatFile.Create(cBadFile);
-      end;
-    finally
-      Unpack.Free;
-    end;
-  finally
-    Source.Free;
-  end;
+  PlainSize := Length(Block);
+  { damaged data, or not as many as expected }
+  if (ZlibCore.Uncompress(PByte(Block), PlainSize, @Data[Pos], Size) <>
+    ZlibCore.Z_OK) or (PlainSize <> QWord(Length(Block))) then
+    { DOWNPORT: raise -> error code }
+    raise EStatFile.Create(cBadFile);
 end;
 
 { zsav: blocks packed with zlib around the same bytecode }

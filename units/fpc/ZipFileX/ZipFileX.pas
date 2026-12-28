@@ -416,8 +416,8 @@ procedure ZipFileMain;
 implementation
 
 uses
-  Math, zlib, DateUtils, Codecs, Encodings, Lzma, Bz2X, PyErrors, OsPath, Stat,
-  ArgParse, StringX, Warnings
+  Math, ZlibCore, DateUtils, Codecs, Encodings, Lzma, Bz2X, PyErrors, OsPath,
+  Stat, ArgParse, StringX, Warnings
   {$IFDEF UNIX}, BaseUnix{$ENDIF};
 
 const
@@ -517,7 +517,7 @@ begin
   { a string without characters has no first one }
   if S = '' then
     Exit(Crc);
-  Result := UInt32(crc32(Crc, pBytef(@S[1]), Length(S)));
+  Result := UInt32(ZlibCore.Crc32(Crc, PByte(@S[1]), Length(S)));
 end;
 
 function StartsWith(const S, Prefix: string): Boolean;
@@ -1476,7 +1476,7 @@ type
   { zlib.compressobj(level, DEFLATED, -15) }
   TZipDeflateCompressor = class(TZipCompressor)
   private
-    FStrm: z_stream;
+    FStrm: ZlibCore.TZStream;
     function Run(const Data: string; FlushMode: Integer): string;
   public
     constructor Create(Level: Integer);
@@ -1488,7 +1488,7 @@ type
   { zlib.decompressobj(-15) }
   TZipDeflateDecompressor = class(TZipDecompressor)
   private
-    FStrm: z_stream;
+    FStrm: ZlibCore.TZStream;
     FTail: string;
     FUnused: string;
   public
@@ -1546,7 +1546,8 @@ type
   end;
 
 { zlib.error with the text of the library, or a text for the number }
-procedure RaiseZlib(Err: Integer; const Msg: string; const Strm: z_stream);
+procedure RaiseZlib(Err: Integer; const Msg: string;
+  const Strm: ZlibCore.TZStream);
 var
   ZMsg: string;
 begin
@@ -1575,8 +1576,8 @@ begin
   inherited Create;
   { the library wants all fields zero }
   FillChar(FStrm, SizeOf(FStrm), 0);
-  Err := deflateInit2_(FStrm, Level, Z_DEFLATED, -15, 8,
-    Z_DEFAULT_STRATEGY, zlibVersion, SizeOf(FStrm));
+  Err := ZlibCore.DeflateInit2(FStrm, Level, Z_DEFLATED, -15, 8,
+    Z_DEFAULT_STRATEGY);
   if Err = Z_STREAM_ERROR then
     raise EZipValueError.Create('Invalid initialization option');
   if Err <> Z_OK then
@@ -1585,7 +1586,7 @@ end;
 
 destructor TZipDeflateCompressor.Destroy;
 begin
-  deflateEnd(FStrm);
+  ZlibCore.DeflateEnd(FStrm);
   inherited Destroy;
 end;
 
@@ -1599,7 +1600,7 @@ begin
   Result := '';
   if Data <> '' then
   begin
-    FStrm.next_in := pBytef(@Data[1]);
+    FStrm.next_in := PByte(@Data[1]);
     FStrm.avail_in := Length(Data);
   end
   else
@@ -1611,7 +1612,7 @@ begin
   repeat
     FStrm.next_out := @Chunk[0];
     FStrm.avail_out := SizeOf(Chunk);
-    Err := deflate(FStrm, FlushMode);
+    Err := ZlibCore.Deflate(FStrm, FlushMode);
     if (Err <> Z_OK) and (Err <> Z_BUF_ERROR) and (Err <> Z_STREAM_END) then
       RaiseZlib(Err, 'while compressing data', FStrm);
     Produced := SizeOf(Chunk) - FStrm.avail_out;
@@ -1642,7 +1643,7 @@ var
 begin
   inherited Create;
   FillChar(FStrm, SizeOf(FStrm), 0);
-  Err := inflateInit2_(FStrm, -15, zlibVersion, SizeOf(FStrm));
+  Err := ZlibCore.InflateInit2(FStrm, -15);
   if Err <> Z_OK then
     RaiseZlib(Err, 'while creating decompression object', FStrm);
   FTail := '';
@@ -1651,7 +1652,7 @@ end;
 
 destructor TZipDeflateDecompressor.Destroy;
 begin
-  inflateEnd(FStrm);
+  ZlibCore.InflateEnd(FStrm);
   inherited Destroy;
 end;
 
@@ -1669,7 +1670,7 @@ begin
   InStr := Data;
   if InStr <> '' then
   begin
-    FStrm.next_in := pBytef(@InStr[1]);
+    FStrm.next_in := PByte(@InStr[1]);
     FStrm.avail_in := Length(InStr);
   end
   else
@@ -1689,9 +1690,9 @@ begin
     if Want <= 0 then
       Break;
     SetLength(Buf, Want);
-    FStrm.next_out := pBytef(@Buf[1]);
+    FStrm.next_out := PByte(@Buf[1]);
     FStrm.avail_out := Want;
-    Err := inflate(FStrm, Z_SYNC_FLUSH);
+    Err := ZlibCore.Inflate(FStrm, Z_SYNC_FLUSH);
     if (Err <> Z_OK) and (Err <> Z_BUF_ERROR) and (Err <> Z_STREAM_END) then
       RaiseZlib(Err, 'while decompressing data', FStrm);
     Want := Want - Integer(FStrm.avail_out);

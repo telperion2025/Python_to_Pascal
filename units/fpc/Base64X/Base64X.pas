@@ -1039,8 +1039,8 @@ end;
 
 { ---- main ---- }
 
-{ open(Path, 'rb'). Not with PyIO: that needs the Codecs unit, and so
-  zlib1.dll on Windows, in every program that uses base64 }
+{ open(Path, 'rb'). Not with PyIO: that needs the Codecs unit, a large one,
+  in every program that uses base64 }
 function OpenSource(const Path: string): THandle;
 const
   { of a directory: IsADirectoryError, PermissionError on Windows }
