@@ -555,8 +555,6 @@ const
   {$ENDIF}
   { close_range, for a quick close of many descriptors }
   SysCloseRange = 436;
-  { pidfd_open, which gives a descriptor for a process }
-  SysPidfdOpen = 434;
 
 { In the child between fork and exec: only system calls. Errors go to
   ErrFd as errno and a flag for chdir. }
@@ -898,6 +896,7 @@ type
       const Data: RawByteString = ''; const Exc: IAsyncExc = nil);
     procedure PipeLost(Fd: Integer; const Exc: IAsyncExc);
     procedure WatchChild;
+    procedure WatcherCallback(Pid, ReturnCode: Integer);
     procedure ChildReady(const Fut: IAsyncFuture);
     procedure Exited(const Fut: IAsyncFuture);
     procedure TryFinish;
@@ -1193,12 +1192,30 @@ begin
   TryFinish;
 end;
 
+{ _child_watcher_callback }
+procedure _UnixSubprocessTransport.WatcherCallback(Pid,
+  ReturnCode: Integer);
+begin
+  if FReaped or (FLoop = nil) then
+    Exit;
+  FReaped := True;
+  FReturnCode := ReturnCode;
+  FLoop.CallCallable(TAsyncMethodCallable.Create(@Exited,
+    'BaseSubprocessTransport._process_exited', Self as IAsyncTransport), nil);
+end;
+
 { PidfdChildWatcher }
 procedure _UnixSubprocessTransport.WatchChild;
 begin
+  if UserWatcher <> nil then
+  begin
+    UserWatcher.AddChildHandler(FPid, @WatcherCallback,
+      Self as IAsyncTransport);
+    Exit;
+  end;
   { the descriptor is ready to read as soon as the child has ended }
   {$IFDEF LINUX}
-  FPidFd := Do_SysCall(SysPidfdOpen, FPid, 0);
+  FPidFd := PidfdOpen(FPid);
   {$ENDIF}
   if FPidFd >= 0 then
     SetReader(FPidFd, @ChildReady)
@@ -1396,11 +1413,9 @@ procedure TAsyncNetLoop.SubprocessExec(const Factory: IAsyncFactory;
   const Args: array of string; const Opt: TAsyncProcOptions;
   out Transport: IAsyncProcessTransport; out Protocol: IAsyncProtocol);
 var
-  T: _UnixSubprocessTransport;
-  Waiter: IAsyncFuture;
   List: TStringArray;
   I: Integer;
-  Exc: IAsyncExc;
+  Watcher: TAsyncChildWatcher;
 begin
   Transport := nil;
   Protocol := Factory.Make;
@@ -1408,10 +1423,35 @@ begin
   SetLength(List, Length(Args));
   for I := 0 to High(Args) do
     List[I] := Args[I];
+  Watcher := UserWatcher;
+  if Watcher <> nil then
+  begin
+    Watcher.Enter;
+    try
+      if not Watcher.IsActive then
+        raise EPyRuntimeError.Create('asyncio.get_child_watcher() is not ' +
+          'activated, subprocess support is not installed.');
+      Transport := StartProcess(Protocol, List, Opt);
+    finally
+      Watcher.Leave;
+    end;
+  end
+  else
+    Transport := StartProcess(Protocol, List, Opt);
+end;
+
+function TAsyncNetLoop.StartProcess(const Protocol: IAsyncProtocol;
+  const List: TStringArray; const Opt: TAsyncProcOptions):
+  IAsyncProcessTransport;
+var
+  T: _UnixSubprocessTransport;
+  Waiter: IAsyncFuture;
+  Exc: IAsyncExc;
+begin
   Waiter := CreateFuture;
   T := _UnixSubprocessTransport.CreateProcess(Self, Protocol, List, Opt,
     Waiter);
-  Transport := T;
+  Result := T;
   try
     { until the pipes are connected }
     Await(Waiter);

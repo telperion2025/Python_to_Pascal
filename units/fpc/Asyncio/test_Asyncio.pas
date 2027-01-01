@@ -12,7 +12,7 @@ uses
   {$IFDEF UNIX}cthreads, BaseUnix,{$ENDIF}
   SysUtils, Classes, crc, PyTypes, PyErrors, PyIO, Json, StringX,
   ContextVars, Futures,
-  Selectors, Signal, Logging, Warnings, Threading, TestKit, ServerKit, SocketX, Ssl,
+  ContextLib, Selectors, Signal, Logging, Warnings, Threading, TestKit, ServerKit, SocketX, Ssl,
   Asyncio, AsyncNet;
 
 {$I asyncio_goldens.inc}

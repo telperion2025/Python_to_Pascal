@@ -126,12 +126,47 @@ begin
   Result := TVirtualLoop.Create;
 end;
 
-{ without the addresses }
+{ without the addresses and the places in the code }
 function Clean(const Text: string): string;
+const
+  Created = ' created at ';
+  Selector = 'Using selector: ';
 var
   I, J: Integer;
+  Lines: TStringList;
 begin
   Result := Text;
+  I := Pos(Created, Result);
+  while I > 0 do
+  begin
+    I := I + Length(Created);
+    J := I;
+    while (J <= Length(Result)) and not (Result[J] in [' ', '>']) do
+      Inc(J);
+    { "created at (most recent call last)" has another meaning }
+    if Result[I] <> '(' then
+      Result := Copy(Result, 1, I - 1) + 'X' + Copy(Result, J, MaxInt);
+    I := Pos(Created, Result, I);
+  end;
+  if Copy(Result, 7, Length(Selector)) = Selector then
+    Result := 'DEBUG ' + Selector + 'X';
+  Result := StringReplace(Result, '<TVirtualLoop ', '<Loop ', []);
+  if Pos(#10'  File "', Result) > 0 then
+  begin
+    Lines := TStringList.Create;
+    Lines.Text := Result;
+    for I := Lines.Count - 1 downto 0 do
+      if Copy(Lines[I], 1, 8) = '  File "' then
+        if Copy(Lines[I - 1], 1, 8) = '  File "' then
+          Lines.Delete(I)
+        else
+          Lines[I] := '  ...';
+    J := Ord(Result[Length(Result)]);
+    Result := Lines.Text;
+    if J <> 10 then
+      SetLength(Result, Length(Result) - 1);
+    Lines.Free;
+  end;
   I := Pos(' at 0x', Result);
   while I > 0 do
   begin
@@ -218,6 +253,7 @@ var
 begin
   Current := Self;
   AsyncTaskNameCounter := 0;
+  LogGetLogger('asyncio').SetLevel(LOG_NOTSET);
   DefaultWarnings.SimpleFilter(waAlways);
   DefaultWarnings.OnShowWarning := @Warned;
   Top := JsonArray([]);
@@ -1253,6 +1289,27 @@ begin
     'agen', 'gtask', 'anext', 'asend', 'athrow', 'aclose', 'grepr', 'afor':
       Result := GenStatement(S, Value);
     'drop': Drop(Name);
+    'debug':
+      begin
+        N := LOG_NOTSET;
+        if S.Items[1].BoolValue then
+          N := LOG_DEBUG;
+        LogGetLogger('asyncio').SetLevel(N);
+        Loop := AsyncRunningLoop;
+        if Find('loop') >= 0 then
+          Loop := TAsyncLoop(Get('loop').Obj);
+        if Loop <> nil then
+          Loop.Debug := S.Items[1].BoolValue;
+      end;
+    'tick': TVirtualLoop(AsyncGetRunningLoop).FNow := AsyncGetRunningLoop.Time
+      + S.Items[1].NumberValue;
+    'stack':
+      begin
+        N := -1;
+        if High(S.Items) > 1 then
+          N := S.Items[2].IntValue;
+        Log(TAsyncTask(Get(Name).Any.Obj).FormatStack(N));
+      end;
     'gens_off': AsyncGetRunningLoop.ShutdownAsyncGens;
     'yield':
       begin

@@ -266,10 +266,13 @@ end;
 function TAsyncGenerator.Throw(E: Exception; out Res: TJsonValue): Boolean;
 var
   Keep: IAsyncGenerator;
+  Box: IAsyncExc;
 begin
   Keep := Self;
+  { a variable, as a const parameter would not count as a reference }
+  Box := TAsyncExc.Create(E);
   InitHooks;
-  Result := FCore.Throw(TAsyncExc.Create(E), Res);
+  Result := FCore.Throw(Box, Res);
   Keep := nil;
 end;
 

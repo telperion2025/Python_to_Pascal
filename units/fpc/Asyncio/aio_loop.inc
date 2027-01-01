@@ -9,8 +9,6 @@ const
 threadvar
   { the loop that runs in this thread, or nil }
   RunningLoop: TAsyncLoop;
-  { the one set with AsyncSetEventLoop, running or not }
-  ThreadLoop: TAsyncLoop;
 
 function IsNone(T: Double): Boolean;
 begin
@@ -31,6 +29,8 @@ begin
   if FContext = nil then
     FContext := AsyncCopyContext;
   FWhen := ASYNC_NONE;
+  if ALoop.FDebug then
+    FSourceTraceback := CaptureFrames(1);
 end;
 
 procedure TAsyncHandle.Cancel;
@@ -92,6 +92,8 @@ begin
     Result := Result + ' when=' + PythonFloatRepr(FWhen);
   if FFn <> nil then
     Result := Result + ' ' + CallText(FFn, FFut);
+  if FSourceTraceback <> nil then
+    Result := Result + ' ' + CreatedAt(FSourceTraceback);
   Result := Result + '>';
 end;
 
@@ -126,6 +128,7 @@ begin
         Text := CallText(FFn, FFut);
       Context := AsyncErrorContext('Exception in callback ' + Text, E);
       AsyncAddText(Context, 'handle', Repr);
+      AddFrames(Context, 'source_traceback', FSourceTraceback);
       { any other exception is reported, and the loop goes on }
       FLoop.CallExceptionHandler(Context, FContext);
     end;
@@ -152,22 +155,18 @@ begin
   Result := RunningLoop;
   { the running loop comes first, then the one set for the thread }
   if Result = nil then
-    Result := ThreadLoop;
-  if Result = nil then
-    raise EPyRuntimeError.Create('There is no current event loop in ' +
-      'thread ' + PythonReprStr(ThreadingCurrentThread.Name) + '.');
+    Result := AsyncGetEventLoopPolicy.GetEventLoop;
 end;
 
 procedure AsyncSetEventLoop(Loop: TAsyncLoop);
 begin
   { the caller stays the owner of the loop }
-  ThreadLoop := Loop;
+  AsyncGetEventLoopPolicy.SetEventLoop(Loop);
 end;
 
 function AsyncNewEventLoop: TAsyncLoop;
 begin
-  { AsyncNet sets a class here that also knows connections }
-  Result := AsyncLoopClass.Create;
+  Result := AsyncGetEventLoopPolicy.NewEventLoop;
 end;
 
 { ---- TAsyncLoop ---- }
@@ -204,6 +203,46 @@ begin
   Result := '_run_until_complete_cb()';
 end;
 
+type
+  { set_debug while the loop runs, perhaps in another thread }
+  TTrackCallable = class(TAsyncCallable)
+  private
+    FOn: Boolean;
+  public
+    constructor Create(On_: Boolean);
+    procedure Invoke(const Fut: IAsyncFuture); override;
+    function Describe: string; override;
+  end;
+
+constructor TTrackCallable.Create(On_: Boolean);
+begin
+  inherited Create;
+  FOn := On_;
+end;
+
+procedure TTrackCallable.Invoke(const Fut: IAsyncFuture);
+begin
+  TrackOrigins := FOn;
+end;
+
+function TTrackCallable.Describe: string;
+const
+  Names: array[Boolean] of string = ('False', 'True');
+begin
+  Result := 'BaseEventLoop._set_coroutine_origin_tracking(' + Names[FOn] +
+    ')';
+end;
+
+{ _format_handle: a step of a task is shown as the task }
+function HandleText(const H: IAsyncHandle): string;
+begin
+  Result := '';
+  if H.Impl.FFn <> nil then
+    Result := H.Impl.FFn.TaskText;
+  if Result = '' then
+    Result := H.Repr;
+end;
+
 constructor TAsyncLoop.Create;
 begin
   inherited Create;
@@ -216,6 +255,8 @@ begin
   FOldExecutors := TList.Create;
   FAsyncGens := TFPList.Create;
   FSelector := TDefaultSelector.Create;
+  LogGetLogger('asyncio').Debug('Using selector: ' +
+    Copy(FSelector.ClassName, 2, MaxInt));
   { a byte written to one end wakes the select that watches the other }
   SocketPair(FSSock, FCSock);
   FSSock.SetBlocking(False);
@@ -247,8 +288,7 @@ begin
     { from here on nobody reaches the loop through the reference }
     FRef.Drop;
   FAsyncGens.Free;
-  if ThreadLoop = Self then
-    ThreadLoop := nil;
+  ForgetThreadLoop(Self);
   DoneCriticalSection(FLock);
   inherited Destroy;
 end;
@@ -481,9 +521,11 @@ begin
     else
       { nothing to do: wait for a descriptor or a byte from another thread }
       HasTimeout := False;
+  if AsyncUsesSignals and not FSignalWakes then
+    WakeForSignals;
   Events := SelectEvents(Timeout, HasTimeout);
   { run the signal handlers that became due during the wait }
-  if FUsesSignals then
+  if FUsesSignals or AsyncUsesSignals then
     SignalCheckSignals;
   { queue the callbacks of the ready descriptors }
   ProcessEvents(Events);
@@ -515,25 +557,47 @@ begin
         H.Impl.Run;
         T0 := Time - T0;
         if T0 >= SlowCallbackDuration then
-          LogGetLogger('asyncio').Warning('Executing ' + H.Repr + ' took ' +
+          LogGetLogger('asyncio').Warning('Executing ' + HandleText(H) + ' took ' +
             FloatToStrF(T0, ffFixed, 18, 3) + ' seconds');
       finally
         FCurrentHandle := nil;
       end;
     end;
-    if FUsesSignals then
+    if FUsesSignals or AsyncUsesSignals then
       SignalCheckSignals;
   end;
 end;
 
-procedure TAsyncLoop.RunForever;
+{ A wait goes on after a signal (PEP 475), and here no handler runs during
+  it, so the C handler writes to the socket of the loop }
+procedure TAsyncLoop.WakeForSignals;
+var
+  Old: Integer;
 begin
+  FSignalWakes := True;
+  if (FSignals <> nil) or (GetCurrentThreadId <> MainThreadID) then
+    Exit;
+  Old := SignalSetWakeupFd(FCSock.FileNo);
+  if Old <> -1 then
+    { the program has its own }
+    SignalSetWakeupFd(Old)
+  else
+    FWakeupSet := True;
+end;
+
+procedure TAsyncLoop.RunForever;
+var
+  Origins: Boolean;
+begin
+  Origins := False;
   CheckClosed;
   CheckRunning;
   try
     FThreadId := ThreadingGetIdent;
     { what is called in this thread finds the loop here }
     RunningLoop := Self;
+    Origins := TrackOrigins;
+    TrackOrigins := FDebug;
     repeat
       RunOnce;
     { Stop only sets a flag, so the callbacks of this round all run }
@@ -541,6 +605,12 @@ begin
   finally
     FStopping := False;
     FThreadId := 0;
+    if FWakeupSet and (FSignals = nil) then
+      SignalSetWakeupFd(-1);
+    FWakeupSet := False;
+    FSignalWakes := False;
+    if RunningLoop = Self then
+      TrackOrigins := Origins;
     RunningLoop := nil;
   end;
 end;
@@ -640,13 +710,20 @@ end;
 procedure TAsyncLoop.SetDebug(Value: Boolean);
 begin
   FDebug := Value;
+  if IsRunning then
+    CallCallable(TTrackCallable.Create(Value), nil);
 end;
 
 { ---- calls ---- }
 
 function TAsyncLoop.CallCallable(const Fn: IAsyncCallable;
   const Fut: IAsyncFuture; const Context: IAsyncContext): IAsyncHandle;
+var
+  Keep: IAsyncCallable;
 begin
+  { an object made in the call has no reference yet; without one it would
+    stay when this raises }
+  Keep := Fn;
   CheckClosed;
   Result := TAsyncHandle.Create(Self, Fn, Fut, Context);
   { the same queue for calls from this thread and from others }
@@ -655,7 +732,10 @@ end;
 
 function TAsyncLoop.CallCallableAt(AWhen: Double; const Fn: IAsyncCallable;
   const Fut: IAsyncFuture; const Context: IAsyncContext): IAsyncHandle;
+var
+  Keep: IAsyncCallable;
 begin
+  Keep := Fn;
   if IsNone(AWhen) then
     raise EPyTypeError.Create('when cannot be None');
   CheckClosed;
@@ -1351,8 +1431,28 @@ end;
 
 procedure TAsyncLoop.DefaultExceptionHandler(
   const Context: TAsyncErrorContext);
+var
+  Full: TAsyncErrorContext;
+  I: Integer;
 begin
-  LogErrorContext(Context);
+  if (FCurrentHandle = nil) or
+    (FCurrentHandle.Impl.FSourceTraceback = nil) then
+  begin
+    LogErrorContext(Context);
+    Exit;
+  end;
+  { no place known: at least say where the callback comes from }
+  Full := Context;
+  for I := 0 to High(Full.Names) do
+    if Full.Names[I] = 'source_traceback' then
+    begin
+      LogErrorContext(Full);
+      Exit;
+    end;
+  Full.Names := Copy(Full.Names);
+  Full.Texts := Copy(Full.Texts);
+  AddFrames(Full, 'handle_traceback', FCurrentHandle.Impl.FSourceTraceback);
+  LogErrorContext(Full);
 end;
 
 type

@@ -22,6 +22,7 @@ a set, its order is that of insertion here."""
 import contextvars
 import gc
 import inspect
+import io
 import json
 import logging
 import os
@@ -174,6 +175,12 @@ class Handler(logging.Handler):
 
 
 def clean(text):
+    """without addresses, and without places in the code: a program in
+    another language has others"""
+    text = re.sub(r' created at [^ >]+:\d+', ' created at X', text)
+    text = re.sub(r'Using selector: \w+', 'Using selector: X', text)
+    text = re.sub(r'(?:\n  File "[^\n]*(?:\n    [^\n]*)*)+', '\n  ...',
+                  text)
     return re.sub(r' at 0x[0-9a-f]+', ' at 0x', text)
 
 
@@ -217,6 +224,7 @@ class Program:
         Handler.program = self
         tasks._task_name_counter = tasks.itertools.count(1).__next__
         gc.disable()
+        logging.getLogger('asyncio').setLevel(logging.NOTSET)
         top = self.procs.get('top', [['run', 'main']])
         contextvars.copy_context().run(lambda: drive(self.block(top)))
         loop = self.env.get('loop')
@@ -481,6 +489,25 @@ class Program:
     async def do_eager(self, on):
         asyncio.get_running_loop().set_task_factory(
             asyncio.eager_task_factory if on else None)
+
+    # ---- debug mode
+
+    async def do_debug(self, on):
+        """also shows the messages for developers"""
+        logging.getLogger('asyncio').setLevel(
+            logging.DEBUG if on else logging.NOTSET)
+        loop = self.env.get('loop') or asyncio._get_running_loop()
+        if loop:
+            loop.set_debug(on)
+
+    async def do_tick(self, seconds):
+        """a slow callback"""
+        asyncio.get_running_loop().now += seconds
+
+    async def do_stack(self, name, limit=None):
+        f = io.StringIO()
+        self.get(name).print_stack(limit=limit, file=f)
+        self.log(f.getvalue())
 
     # ---- asynchronous generators
 
@@ -1411,6 +1438,50 @@ GENERATORS = [
                               ['log', 'late']]]]}),
 ]
 
+DEBUGGING = [
+    ('texts with places', {
+        'main': [['debug', True], ['new', 'f', 'Future'], ['show', 'f'],
+                 ['spawn', 't', 'p'], ['show', 't'],
+                 ['soon', 'h', 'cb', [['log', 'cb']]], ['show', 'h'],
+                 ['later', 'i', 5, 'cb', []], ['show', 'i'],
+                 ['m', 'i', 'cancel'], ['show', 'i'], ['sleep', 2],
+                 ['show', 't'], ['debug', False], ['new', 'g', 'Future'],
+                 ['show', 'g'], ['show', 'f']],
+        'p': [['sleep', 1]]}),
+    ('errors with places', {
+        'main': [['debug', True], ['new', 'f', 'Future'],
+                 ['m', 'f', 'set_exception', ['ValueError', 'f']],
+                 ['spawn', 't', 'p'],
+                 ['soon', 'h', 'cb', [['raise', 'KeyError', 'k']]],
+                 ['sleep', 1], ['coro', 'c', 'p'], ['drop', 'c']],
+        'p': [['raise', 'ValueError', 'p']]}),
+    ('slow callbacks', {
+        'main': [['debug', True], ['spawn', 't', 'p', 'slow'],
+                 ['soon', 'h', 'cb', [['tick', 2]]], ['sleep', 1],
+                 ['spawn', 'u', 'q', 'fast'], ['spawn', 'v', 'r', 'ends'],
+                 ['await', 'v'], ['debug', False], ['tick', 1],
+                 ['sleep', 1]],
+        'p': [['tick', 0.5], ['sleep', 0], ['tick', 0.25]],
+        'q': [['tick', 0.05]], 'r': [['tick', 0.1]]}),
+    ('loops in debug mode', {
+        'top': [['debug', True], ['make'], ['debug', True], ['until', 'p'],
+                ['lsoon', 'h', 'stop', [['stop']]], ['show', 'h'],
+                ['forever'], ['coro', 'c', 'p'], ['drop', 'c'],
+                ['until', 'q'], ['lspawn', 't', 'p'],
+                ['m', 'loop', 'close']],
+        'p': [['sleep', 1]], 'q': [['coro', 'c', 'p'], ['drop', 'c']]}),
+    ('stacks', {
+        'main': [['spawn', 'a', 'p'], ['stack', 'a'], ['sleep', 1],
+                 ['stack', 'a'], ['stack', 'a', 0], ['stack', 'a', 1],
+                 ['spawn', 'b', 'q'], ['sleep', 1], ['stack', 'b'],
+                 ['stack', 'b', 0], ['stack', 'b', 1], ['sleep', 3],
+                 ['stack', 'a'], ['spawn', 'c', 'r'], ['await', 'c'],
+                 ['spawn', 'd', 'p'], ['sleep', 1], ['m', 'd', 'cancel'],
+                 ['sleep', 0], ['stack', 'd']],
+        'p': [['sleep', 4]], 'q': [['raise', 'ValueError', 'bad']],
+        'r': [['stack', 'c'], ['stack', 'c', 1]]}),
+]
+
 
 # ---- random programs
 
@@ -1761,7 +1832,7 @@ def main():
         source = {'title': title, **source}
         steps.append((json.dumps(source, separators=(',', ':')), log))
     add_random(steps, seen, 'random programs', Maker, RANDOM_PROGRAMS)
-    for title, source in GENERATORS:
+    for title, source in GENERATORS + DEBUGGING:
         source = {'title': title, **source}
         log = run(source)
         assert log, title
