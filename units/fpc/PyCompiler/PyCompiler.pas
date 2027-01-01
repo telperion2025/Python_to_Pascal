@@ -45,8 +45,6 @@ uses
   Opcode, PyNodes, SymTables, FlowGraph, Code, AstOpt;
 
 const
-  PyCF_ALLOW_TOP_LEVEL_AWAIT = $2000;
-
   { more items than this are not all put on the stack }
   STACK_USE_GUIDELINE = 30;
 
@@ -542,7 +540,7 @@ end;
 
 function TCompiler.IsTopLevelAwait: Boolean;
 begin
-  Result := ((FFlags and PyCF_ALLOW_TOP_LEVEL_AWAIT) <> 0) and
+  Result := ((FFlags and Code.PyCF_ALLOW_TOP_LEVEL_AWAIT) <> 0) and
     (U.Ste.BlockType = btModule);
 end;
 
@@ -3996,7 +3994,8 @@ var
 begin
   Checked := Code.CompileSource(Source, Filename, Mode, Flags);
   try
-    Result := CompileTree(Checked.Tree, Filename, Checked.Flags, Optimize);
+    Result := CompileTree(Checked.Tree, Filename, Checked.Flags or
+      (Flags and Code.PyCF_ALLOW_TOP_LEVEL_AWAIT), Optimize);
   finally
     Checked.Free;
   end;

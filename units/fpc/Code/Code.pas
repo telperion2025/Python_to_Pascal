@@ -72,6 +72,7 @@ const
   PyCF_DONT_IMPLY_DEDENT = Ast.PyCF_DONT_IMPLY_DEDENT;
   PyCF_ONLY_AST = Ast.PyCF_ONLY_AST;
   PyCF_ALLOW_INCOMPLETE_INPUT = Ast.PyCF_ALLOW_INCOMPLETE_INPUT;
+  PyCF_ALLOW_TOP_LEVEL_AWAIT = $2000;
 
   { the compiler flags of Lib/__future__.py }
   CO_NESTED = $0010;
@@ -401,7 +402,10 @@ type
       Stores: TStringList);
     procedure CTry(const S: TJsonValue; Star: Boolean);
     function IsFunctionLike: Boolean;
+    function IsTopLevelAwait: Boolean;
   public
+    { PyCF_ALLOW_TOP_LEVEL_AWAIT }
+    TopLevelAwait: Boolean;
     constructor Create(const AFilename: string; InheritedFlags: Integer);
     destructor Destroy; override;
     procedure Check(const Source: TJsonValue);
@@ -1489,6 +1493,12 @@ begin
     Result := TSymEntry(FKeys.Objects[I]);
 end;
 
+{ IS_TOP_LEVEL_AWAIT }
+function TCompileChecker.IsTopLevelAwait: Boolean;
+begin
+  Result := TopLevelAwait and (FUnitKind = ukModule);
+end;
+
 function TCompileChecker.IsFunctionLike: Boolean;
 begin
   Result := FUnitKind in [ukFunction, ukAsyncFunction, ukLambda,
@@ -2053,7 +2063,8 @@ begin
   end
   else if (K = 'For') or (K = 'AsyncFor') then
   begin
-    if (K = 'AsyncFor') and (FUnitKind <> ukAsyncFunction) then
+    if (K = 'AsyncFor') and (FUnitKind <> ukAsyncFunction) and
+      not IsTopLevelAwait then
       raise Err('''async for'' outside async function', S);
     if K = 'AsyncFor' then
       CExpr(Fld(S, 'iter'));
@@ -2159,7 +2170,8 @@ begin
     CLoopControl(S, 'continue')
   else if (K = 'With') or (K = 'AsyncWith') then
   begin
-    if (K = 'AsyncWith') and (FUnitKind <> ukAsyncFunction) then
+    if (K = 'AsyncWith') and (FUnitKind <> ukAsyncFunction) and
+      not IsTopLevelAwait then
       raise Err('''async with'' outside async function', S);
     L := Fld(S, 'items');
     for I := 0 to High(L.Items) do
@@ -2231,9 +2243,10 @@ begin
   else if K = 'Await' then
   begin
     { "await" needs a function, and the right kind of one }
-    if not IsFunctionLike then
+    if not IsFunctionLike and not IsTopLevelAwait then
       raise Err('''await'' outside function', E);
-    if not (FUnitKind in [ukAsyncFunction, ukComprehension]) then
+    if not (FUnitKind in [ukAsyncFunction, ukComprehension]) and
+      not IsTopLevelAwait then
       raise Err('''await'' outside async function', E);
     CExpr(Fld(E, 'value'));
   end
@@ -2350,7 +2363,8 @@ begin
     CExpr(Fld(Gens.Items[0], 'iter'));
   { a comprehension that awaits needs an async function around it }
   if (Ste <> nil) and Ste.Coroutine and (not IsGenExp) and
-    not (FUnitKind in [ukAsyncFunction, ukComprehension]) then
+    not (FUnitKind in [ukAsyncFunction, ukComprehension]) and
+    not IsTopLevelAwait then
     raise Err('asynchronous comprehension outside of an asynchronous ' +
       'function', E);
   U := EnterUnit(ukComprehension, Ste);
@@ -2646,7 +2660,6 @@ end;
 { the flags of compile() that this unit knows }
 const
   PyCF_TYPE_COMMENTS = $1000;
-  PyCF_ALLOW_TOP_LEVEL_AWAIT = $2000;
   PyCF_COMPILE_MASK = PyCF_ONLY_AST or PyCF_ALLOW_TOP_LEVEL_AWAIT or
     PyCF_TYPE_COMMENTS or PyCF_DONT_IMPLY_DEDENT or
     PyCF_ALLOW_INCOMPLETE_INPUT;
@@ -2705,6 +2718,7 @@ begin
     Exit;
   end;
   Checker := TCompileChecker.Create(Filename, Flags and PyCF_MASK);
+  Checker.TopLevelAwait := (Flags and PyCF_ALLOW_TOP_LEVEL_AWAIT) <> 0;
   try
     Checker.Check(Tree);
     Result := TCodeObject.Create;
