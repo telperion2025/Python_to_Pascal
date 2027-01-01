@@ -61,6 +61,10 @@ C files named in its header, as far as a program can see them.
 | `VmMods` | sys, _abc, _collections, _functools, _operator, itertools, _weakref, _io, time, math, _struct, _thread, _typing, _sre, marshal, posix and the others that Lib needs | open |
 | `PyVm` | the unit that programs use: run a source, a code object or a module | open |
 
+The interfaces of the open units are fixed, as the units use each other
+through them: a routine may be added, but none changed or removed. Until a
+unit is written its routines only raise `SystemError('not written')`.
+
 Each open unit has one `procedure Init...` that fills its types and calls
 `ReadyType`, bases before subclasses. `PyVm` calls them in the order of the
 table.

@@ -2935,12 +2935,14 @@ end;
 
 function SlotNbFloorDiv(A, B: TVmObj): TRef;
 begin
-  Result := SlotBin(A, B, nbFloorDiv, @SlotNbFloorDiv, '__floordiv__', '__rfloordiv__');
+  Result := SlotBin(A, B, nbFloorDiv, @SlotNbFloorDiv,
+    '__floordiv__', '__rfloordiv__');
 end;
 
 function SlotNbTrueDiv(A, B: TVmObj): TRef;
 begin
-  Result := SlotBin(A, B, nbTrueDiv, @SlotNbTrueDiv, '__truediv__', '__rtruediv__');
+  Result := SlotBin(A, B, nbTrueDiv, @SlotNbTrueDiv,
+    '__truediv__', '__rtruediv__');
 end;
 
 function SlotNbMatMul(A, B: TVmObj): TRef;
