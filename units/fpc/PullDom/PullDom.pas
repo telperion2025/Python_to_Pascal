@@ -7,7 +7,8 @@ unit PullDom;
   content handler that makes minidom nodes and links the events), the
   ErrorHandler, DOMEventStream (getEvent, expandNode, iteration, reset,
   clear, the slurping fallback for a reader that cannot feed), SAX2DOM,
-  parse and parseString.
+  parse and parseString. Here are also parse and parseString of minidom
+  with a parser or a buffer size (_do_pulldom_parse).
 
   Adaptations:
   - An event is a TPullEvent record: Token and Node. A pending comment or
@@ -115,6 +116,8 @@ type
     procedure StartDocument; override;
     procedure EndDocument; override;
     procedure Clear;
+    { the document is the caller's from now on }
+    function TakeDocument: TDocument;
   end;
 
   TPullErrorHandler = class(TErrorHandler)
@@ -167,6 +170,16 @@ function Parse(const FileName: string; Parser: TXMLReader = nil;
   BufSize: Integer = 0): TDOMEventStream; overload;
 function ParseString(const S: string; Parser: TXMLReader = nil):
   TDOMEventStream;
+
+{ minidom.parse(file, parser, bufsize) and parseString(string, parser); the
+  caller owns the document. Without a parser and a size they are those of
+  the unit Minidom. }
+function ParseDocument(Stream: TIOBase; Parser: TXMLReader = nil;
+  BufSize: Integer = 0): TDocument; overload;
+function ParseDocument(const FileName: string; Parser: TXMLReader = nil;
+  BufSize: Integer = 0): TDocument; overload;
+function ParseDocumentString(const S: string; Parser: TXMLReader = nil):
+  TDocument;
 
 implementation
 
@@ -590,6 +603,12 @@ begin
   Document := nil;
 end;
 
+function TPullDOM.TakeDocument: TDocument;
+begin
+  Result := FOwnedDocument;
+  FOwnedDocument := nil;
+end;
+
 { TPullErrorHandler }
 
 procedure TPullErrorHandler.Warning(E: ESAXParseException);
@@ -863,6 +882,56 @@ begin
   end;
   Result := TDOMEventStream.Create(Buf, Parser, CpLen(S), True,
     Owns);
+end;
+
+{ _do_pulldom_parse; frees the events }
+function WholeDocument(Events: TDOMEventStream): TDocument;
+var
+  Root: TPullEvent;
+begin
+  try
+    if not Events.GetEvent(Root) then
+      raise EPyTypeError.Create('cannot unpack non-iterable NoneType object');
+    Events.ExpandNode(Root.Node);
+    Result := Events.PullDom.TakeDocument;
+    Events.Clear;
+  finally
+    Events.Free;
+  end;
+end;
+
+function ParseDocument(Stream: TIOBase; Parser: TXMLReader;
+  BufSize: Integer): TDocument;
+var
+  Source: TIOStream;
+begin
+  if (Parser <> nil) or (BufSize <> 0) then
+    Exit(WholeDocument(Parse(Stream, Parser, BufSize)));
+  if Stream is TTextIOBase then
+    Exit(Minidom.ParseString(TTextIOBase(Stream).Read));
+  Source := TIOStream.Create(Stream as TBinaryIOBase);
+  try
+    Result := Minidom.Parse(Source);
+  finally
+    Source.Free;
+  end;
+end;
+
+function ParseDocument(const FileName: string; Parser: TXMLReader;
+  BufSize: Integer): TDocument;
+begin
+  if (Parser <> nil) or (BufSize <> 0) then
+    Result := WholeDocument(Parse(FileName, Parser, BufSize))
+  else
+    Result := Minidom.Parse(FileName);
+end;
+
+function ParseDocumentString(const S: string; Parser: TXMLReader): TDocument;
+begin
+  if Parser <> nil then
+    Result := WholeDocument(ParseString(S, Parser))
+  else
+    Result := Minidom.ParseString(S);
 end;
 
 end.

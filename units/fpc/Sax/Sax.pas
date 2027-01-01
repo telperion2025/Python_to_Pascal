@@ -42,10 +42,10 @@ unit Sax;
     or a stream, and those that an entity resolver returns.
   - XMLFilterBase is a reader that hands its parent four handler
     objects which call its own virtual handler methods.
-  - prepare_input_source opens files; urlopen is not ported, so a system
-    id that is not a file raises the ValueError of urlopen for a string
-    with no scheme ("unknown url type"), and NotImplementedError for a
-    URL. os.PathLike sources are strings.
+  - prepare_input_source opens files, and a URL with the function in
+    UrlOpenHook, which the unit XmlBuilder sets to urlopen: a program
+    that reads no URLs needs no sockets. Without it a URL raises
+    NotImplementedError. os.PathLike sources are strings.
   - XMLGenerator without an output writes UTF-8 to the standard output.
   - make_parser knows the one driver, xml.sax.expatreader; another name
     is a module that cannot be imported and is skipped. }
@@ -619,6 +619,14 @@ function PrepareInputSource(Stream: TIOBase;
   const Base: string = ''): TInputSource; overload;
 function PrepareInputSource(Source: TInputSource;
   const Base: string = ''): TInputSource; overload;
+
+type
+  { urllib.request.urlopen; the source frees the stream }
+  TSaxUrlOpen = function(const Url: string): TBinaryIOBase;
+
+var
+  { set by the unit XmlBuilder }
+  UrlOpenHook: TSaxUrlOpen = nil;
 
 { ==== expatreader.py ==== }
 
@@ -2230,7 +2238,12 @@ begin
       { urllib.request.urlopen }
       if UrlSplit(Url).Scheme = '' then
         raise EPyValueError.Create('unknown url type: ' + PythonReprStr(Url));
-      raise EPyNotImplementedError.Create('urlopen is not ported: ' + Url);
+      if UrlOpenHook = nil then
+        raise EPyNotImplementedError.Create('a URL needs the unit ' +
+          'XmlBuilder: ' + Url);
+      Source.FOwnedFile.Free;
+      Source.FOwnedFile := nil;
+      Source.FOwnedFile := UrlOpenHook(Url);
     end;
     { the source frees the file }
     Source.SetByteStream(Source.FOwnedFile);
