@@ -22,13 +22,14 @@ unit Curses;
     LC_CTYPE from the environment at its start; here that happens when the
     library is loaded, if it is still "C".
   - The names of curses.ascii begin with Ascii and ASCII_, its functions
-    take numbers. resize_term() is ResizeTermOnly, textpad.rectangle() is
+    take a number or a str. resize_term() is ResizeTermOnly, textpad.rectangle() is
     TextRectangle.
   - Windows and panels are deleted by Free, not when the last reference has
     gone.
-  - The first library of ncurses 6 with wide characters is assumed: chtype
-    has 32 bits. The Python version of has_key() is left out, ncurses has
-    its own.
+  - The library is ncurses 6 with wide characters, whose chtype has 32
+    bits.
+  - has_key.has_key(), the emulation for a library without has_key(), is
+    HasKeyEmulated.
   - The library is not made for more than one thread.
   - TTerminfo takes the bytes of a compiled terminfo entry and has tigetstr,
     tigetnum and tigetflag of it without a library. Its TParm has texts as
@@ -331,6 +332,11 @@ function CursesAvailable: Boolean;
 { ncurses_version }
 procedure NCursesVersion(out Major, Minor, Patch: Integer);
 
+const
+  { curses.version and curses.panel.version }
+  CURSES_VERSION = '2.2';
+  CURSES_PANEL_VERSION = '2.1';
+
 { ---- the functions of the module, by their names ---- }
 
 { The caller frees the window, but that does not touch the screen. }
@@ -375,6 +381,9 @@ function HasExtendedColorSupport: Boolean;
 function HasIc: Boolean;
 function HasIl: Boolean;
 function HasKey(Key: Integer): Boolean;
+{ curses.has_key.has_key(): the emulation in Python, which asks the
+  description of the terminal and needs only SetupTerm }
+function HasKeyEmulated(Key: Integer): Boolean;
 procedure InitColor(ColorNumber, R, G, B: Integer);
 procedure InitPair(PairNumber, Fg, Bg: Integer);
 procedure IntrFlush(Flag: Boolean);
@@ -487,7 +496,7 @@ const
     'CAN', 'EM', 'SUB', 'ESC', 'FS', 'GS', 'RS', 'US',
     'SP');
 
-{ of a character's number: use Ord() for a Char }
+{ of a character's number }
 function AsciiIsAlnum(C: Int64): Boolean;
 function AsciiIsAlpha(C: Int64): Boolean;
 function AsciiIsAscii(C: Int64): Boolean;
@@ -508,6 +517,27 @@ function AsciiAscii(C: Int64): Int64;
 function AsciiCtrl(C: Int64): Int64;
 function AsciiAlt(C: Int64): Int64;
 function AsciiUnCtrl(C: Int64): string;
+{ the same of a str with one character; EPyTypeError for other lengths.
+  AsciiAscii, AsciiCtrl and AsciiAlt give a character then. }
+function AsciiIsAlnum(const C: string): Boolean;
+function AsciiIsAlpha(const C: string): Boolean;
+function AsciiIsAscii(const C: string): Boolean;
+function AsciiIsBlank(const C: string): Boolean;
+function AsciiIsCntrl(const C: string): Boolean;
+function AsciiIsCtrl(const C: string): Boolean;
+function AsciiIsDigit(const C: string): Boolean;
+function AsciiIsGraph(const C: string): Boolean;
+function AsciiIsLower(const C: string): Boolean;
+function AsciiIsMeta(const C: string): Boolean;
+function AsciiIsPrint(const C: string): Boolean;
+function AsciiIsPunct(const C: string): Boolean;
+function AsciiIsSpace(const C: string): Boolean;
+function AsciiIsUpper(const C: string): Boolean;
+function AsciiIsXDigit(const C: string): Boolean;
+function AsciiAscii(const C: string): string;
+function AsciiCtrl(const C: string): string;
+function AsciiAlt(const C: string): string;
+function AsciiUnCtrl(const C: string): string;
 
 { ---- terminfo without a library ---- }
 
@@ -547,7 +577,7 @@ function TParm(const Fmt: string;
 implementation
 
 uses
-  Math, DynLibs, StringX, Codecs, Locale;
+  Math, DynLibs, StringX, Codecs, Locale, PyStr;
 
 {$I curseslib.inc}
 

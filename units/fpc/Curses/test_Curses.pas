@@ -642,6 +642,46 @@ begin
   {$ENDIF}
 end;
 
+{ with a str instead of a number }
+function AsciiText(const Name, C: string): string;
+begin
+  case Name of
+    'isalnum': Result := KitBool(AsciiIsAlnum(C));
+    'isalpha': Result := KitBool(AsciiIsAlpha(C));
+    'isascii': Result := KitBool(AsciiIsAscii(C));
+    'isblank': Result := KitBool(AsciiIsBlank(C));
+    'iscntrl': Result := KitBool(AsciiIsCntrl(C));
+    'isctrl': Result := KitBool(AsciiIsCtrl(C));
+    'isdigit': Result := KitBool(AsciiIsDigit(C));
+    'isgraph': Result := KitBool(AsciiIsGraph(C));
+    'islower': Result := KitBool(AsciiIsLower(C));
+    'ismeta': Result := KitBool(AsciiIsMeta(C));
+    'isprint': Result := KitBool(AsciiIsPrint(C));
+    'ispunct': Result := KitBool(AsciiIsPunct(C));
+    'isspace': Result := KitBool(AsciiIsSpace(C));
+    'isupper': Result := KitBool(AsciiIsUpper(C));
+    'isxdigit': Result := KitBool(AsciiIsXDigit(C));
+    'ascii': Result := PythonReprStr(AsciiAscii(C));
+    'ctrl': Result := PythonReprStr(AsciiCtrl(C));
+    'alt': Result := PythonReprStr(AsciiAlt(C));
+    'unctrl': Result := PythonReprStr(AsciiUnCtrl(C));
+  else
+    Result := '?';
+  end;
+end;
+
+{ the keys that the emulation of has_key() finds }
+function EmulatedKeys: string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := -1 to 699 do
+    if HasKeyEmulated(I) then
+      Result := Result + ' ' + IntToStr(I);
+  Result := PythonReprStr(Copy(Result, 2, MaxInt));
+end;
+
 function CharBytes(C: Char): string;
 begin
   Result := PythonReprBytes(C);
@@ -674,6 +714,7 @@ begin
   case Verb of
     'type': DoType(Text);
     'get': Result := IntToStr(Variable(Text));
+    'ascii_text': Result := AsciiText(Text, KitArg(A, 1));
     'wrap': Result := DoWrap(Text);
     'copy': Made := CopyOf(Lookup(Copy(Text, 2, 10)) as TCursesWindow);
     'del': Keep(Text, nil);
@@ -755,6 +796,8 @@ begin
       'has_ic': Result := BoolText(HasIc);
       'has_il': Result := BoolText(HasIl);
       'has_key': Result := BoolText(HasKey(I0(0)));
+      'has_keys': Result := EmulatedKeys;
+      'has_key_emulated': Result := BoolText(HasKeyEmulated(I0(0)));
       'init_color': InitColor(I0(0), I0(1), I0(2), I0(3));
       'init_pair': InitPair(I0(0), I0(1), I0(2));
       'intrflush': IntrFlush(Flag);
@@ -909,6 +952,10 @@ var
   I: Integer;
 begin
   for I := 0 to High(STEPS) do
+    if Copy(STEPS[I].C, 1, 11) = 'ascii_text|' then
+      Compare('ASCII', STEPS[I].C, STEPS[I].R,
+        KitRunStep(STEPS[I].C, @LibraryStep, @LibraryError))
+    else
     if Copy(STEPS[I].C, 1, 6) = 'ascii|' then
       Compare('ASCII', STEPS[I].C, STEPS[I].R,
         AsciiStep(Copy(STEPS[I].C, 7, 100)));
@@ -1084,7 +1131,7 @@ begin
     if Title[Length(Title)] = ')' then
       Term := Copy(Title, Pos('(', Title) + 1,
         Length(Title) - Pos('(', Title) - 1);
-    if Title <> 'ASCII' then
+    if Copy(Title, 1, 5) <> 'ASCII' then
       RunScript(First, I - 1, Title, Term, Dir);
   end;
   for I := 0 to High(TERMINFO) do

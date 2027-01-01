@@ -359,7 +359,7 @@ const
     'kUP4'#0'kUP5'#0'kUP6'#0'kUP7'#0'ka2'#0'kb1'#0'kb3'#0'kc2'#0 +
     'kp5'#0'kpADD'#0'kpCMA'#0'kpDIV'#0'kpDOT'#0'kpMUL'#0'kpSUB'#0 +
     'kpZRO'#0'kxIN'#0'kxOUT'#0'rmxx'#0'rv'#0'smxx'#0'xm'#0'xr'#0));
-  STEPS: array[0..1003] of TKitStep = (
+  STEPS: array[0..1189] of TKitStep = (
   (C: ''; R: 'Before the start'),
   (C: 'beep';
     R: 'error: must call initscr() first'),
@@ -2873,4 +2873,383 @@ const
     ' !\\ !] !^ !_ !` !a !b !c !d !e !f !g !h !i !j !k !l !m !n !o' +
     ' !p !q !r !s !t !u !v !w !x !y !z !{ !| !} !~ !^\x9f ^@ ^A ^B' +
     ' ^C ^D ^E ^F ^G ^H ^I ^J ^K ^L ^M ^N ^O ^P ^Q ^R ^S ^T ^U ^V ' +
-    '^W ^X ^Y ^Z ^[ ^\\ ^] ^^ ^_   ! " # $ % & \'' ( ) * +'''));
+    '^W ^X ^Y ^Z ^[ ^\\ ^] ^^ ^_   ! " # $ % & \'' ( ) * +'''),
+  (C: ''; R: 'ASCII with texts'),
+  (C: 'ascii_text|isalnum|a';
+    R: 'True'),
+  (C: 'ascii_text|isalnum|Z';
+    R: 'True'),
+  (C: 'ascii_text|isalnum|5';
+    R: 'True'),
+  (C: 'ascii_text|isalnum| ';
+    R: 'False'),
+  (C: 'ascii_text|isalnum|\x01';
+    R: 'False'),
+  (C: 'ascii_text|isalnum|\x7f';
+    R: 'False'),
+  (C: 'ascii_text|isalnum|'#195#169;
+    R: 'False'),
+  (C: 'ascii_text|isalnum|'#226#130#172;
+    R: 'False'),
+  (C: 'ascii_text|isalnum|'#240#159#152#128;
+    R: 'False'),
+  (C: 'ascii_text|isalpha|a';
+    R: 'True'),
+  (C: 'ascii_text|isalpha|Z';
+    R: 'True'),
+  (C: 'ascii_text|isalpha|5';
+    R: 'False'),
+  (C: 'ascii_text|isalpha| ';
+    R: 'False'),
+  (C: 'ascii_text|isalpha|\x01';
+    R: 'False'),
+  (C: 'ascii_text|isalpha|\x7f';
+    R: 'False'),
+  (C: 'ascii_text|isalpha|'#195#169;
+    R: 'False'),
+  (C: 'ascii_text|isalpha|'#226#130#172;
+    R: 'False'),
+  (C: 'ascii_text|isalpha|'#240#159#152#128;
+    R: 'False'),
+  (C: 'ascii_text|isascii|a';
+    R: 'True'),
+  (C: 'ascii_text|isascii|Z';
+    R: 'True'),
+  (C: 'ascii_text|isascii|5';
+    R: 'True'),
+  (C: 'ascii_text|isascii| ';
+    R: 'True'),
+  (C: 'ascii_text|isascii|\x01';
+    R: 'True'),
+  (C: 'ascii_text|isascii|\x7f';
+    R: 'True'),
+  (C: 'ascii_text|isascii|'#195#169;
+    R: 'False'),
+  (C: 'ascii_text|isascii|'#226#130#172;
+    R: 'False'),
+  (C: 'ascii_text|isascii|'#240#159#152#128;
+    R: 'False'),
+  (C: 'ascii_text|isblank|a';
+    R: 'False'),
+  (C: 'ascii_text|isblank|Z';
+    R: 'False'),
+  (C: 'ascii_text|isblank|5';
+    R: 'False'),
+  (C: 'ascii_text|isblank| ';
+    R: 'True'),
+  (C: 'ascii_text|isblank|\x01';
+    R: 'False'),
+  (C: 'ascii_text|isblank|\x7f';
+    R: 'False'),
+  (C: 'ascii_text|isblank|'#195#169;
+    R: 'False'),
+  (C: 'ascii_text|isblank|'#226#130#172;
+    R: 'False'),
+  (C: 'ascii_text|isblank|'#240#159#152#128;
+    R: 'False'),
+  (C: 'ascii_text|iscntrl|a';
+    R: 'False'),
+  (C: 'ascii_text|iscntrl|Z';
+    R: 'False'),
+  (C: 'ascii_text|iscntrl|5';
+    R: 'False'),
+  (C: 'ascii_text|iscntrl| ';
+    R: 'False'),
+  (C: 'ascii_text|iscntrl|\x01';
+    R: 'True'),
+  (C: 'ascii_text|iscntrl|\x7f';
+    R: 'True'),
+  (C: 'ascii_text|iscntrl|'#195#169;
+    R: 'False'),
+  (C: 'ascii_text|iscntrl|'#226#130#172;
+    R: 'False'),
+  (C: 'ascii_text|iscntrl|'#240#159#152#128;
+    R: 'False'),
+  (C: 'ascii_text|isctrl|a';
+    R: 'False'),
+  (C: 'ascii_text|isctrl|Z';
+    R: 'False'),
+  (C: 'ascii_text|isctrl|5';
+    R: 'False'),
+  (C: 'ascii_text|isctrl| ';
+    R: 'False'),
+  (C: 'ascii_text|isctrl|\x01';
+    R: 'True'),
+  (C: 'ascii_text|isctrl|\x7f';
+    R: 'False'),
+  (C: 'ascii_text|isctrl|'#195#169;
+    R: 'False'),
+  (C: 'ascii_text|isctrl|'#226#130#172;
+    R: 'False'),
+  (C: 'ascii_text|isctrl|'#240#159#152#128;
+    R: 'False'),
+  (C: 'ascii_text|isdigit|a';
+    R: 'False'),
+  (C: 'ascii_text|isdigit|Z';
+    R: 'False'),
+  (C: 'ascii_text|isdigit|5';
+    R: 'True'),
+  (C: 'ascii_text|isdigit| ';
+    R: 'False'),
+  (C: 'ascii_text|isdigit|\x01';
+    R: 'False'),
+  (C: 'ascii_text|isdigit|\x7f';
+    R: 'False'),
+  (C: 'ascii_text|isdigit|'#195#169;
+    R: 'False'),
+  (C: 'ascii_text|isdigit|'#226#130#172;
+    R: 'False'),
+  (C: 'ascii_text|isdigit|'#240#159#152#128;
+    R: 'False'),
+  (C: 'ascii_text|isgraph|a';
+    R: 'True'),
+  (C: 'ascii_text|isgraph|Z';
+    R: 'True'),
+  (C: 'ascii_text|isgraph|5';
+    R: 'True'),
+  (C: 'ascii_text|isgraph| ';
+    R: 'False'),
+  (C: 'ascii_text|isgraph|\x01';
+    R: 'False'),
+  (C: 'ascii_text|isgraph|\x7f';
+    R: 'False'),
+  (C: 'ascii_text|isgraph|'#195#169;
+    R: 'False'),
+  (C: 'ascii_text|isgraph|'#226#130#172;
+    R: 'False'),
+  (C: 'ascii_text|isgraph|'#240#159#152#128;
+    R: 'False'),
+  (C: 'ascii_text|islower|a';
+    R: 'True'),
+  (C: 'ascii_text|islower|Z';
+    R: 'False'),
+  (C: 'ascii_text|islower|5';
+    R: 'False'),
+  (C: 'ascii_text|islower| ';
+    R: 'False'),
+  (C: 'ascii_text|islower|\x01';
+    R: 'False'),
+  (C: 'ascii_text|islower|\x7f';
+    R: 'False'),
+  (C: 'ascii_text|islower|'#195#169;
+    R: 'False'),
+  (C: 'ascii_text|islower|'#226#130#172;
+    R: 'False'),
+  (C: 'ascii_text|islower|'#240#159#152#128;
+    R: 'False'),
+  (C: 'ascii_text|ismeta|a';
+    R: 'False'),
+  (C: 'ascii_text|ismeta|Z';
+    R: 'False'),
+  (C: 'ascii_text|ismeta|5';
+    R: 'False'),
+  (C: 'ascii_text|ismeta| ';
+    R: 'False'),
+  (C: 'ascii_text|ismeta|\x01';
+    R: 'False'),
+  (C: 'ascii_text|ismeta|\x7f';
+    R: 'False'),
+  (C: 'ascii_text|ismeta|'#195#169;
+    R: 'True'),
+  (C: 'ascii_text|ismeta|'#226#130#172;
+    R: 'True'),
+  (C: 'ascii_text|ismeta|'#240#159#152#128;
+    R: 'True'),
+  (C: 'ascii_text|isprint|a';
+    R: 'True'),
+  (C: 'ascii_text|isprint|Z';
+    R: 'True'),
+  (C: 'ascii_text|isprint|5';
+    R: 'True'),
+  (C: 'ascii_text|isprint| ';
+    R: 'True'),
+  (C: 'ascii_text|isprint|\x01';
+    R: 'False'),
+  (C: 'ascii_text|isprint|\x7f';
+    R: 'False'),
+  (C: 'ascii_text|isprint|'#195#169;
+    R: 'False'),
+  (C: 'ascii_text|isprint|'#226#130#172;
+    R: 'False'),
+  (C: 'ascii_text|isprint|'#240#159#152#128;
+    R: 'False'),
+  (C: 'ascii_text|ispunct|a';
+    R: 'False'),
+  (C: 'ascii_text|ispunct|Z';
+    R: 'False'),
+  (C: 'ascii_text|ispunct|5';
+    R: 'False'),
+  (C: 'ascii_text|ispunct| ';
+    R: 'False'),
+  (C: 'ascii_text|ispunct|\x01';
+    R: 'False'),
+  (C: 'ascii_text|ispunct|\x7f';
+    R: 'False'),
+  (C: 'ascii_text|ispunct|'#195#169;
+    R: 'False'),
+  (C: 'ascii_text|ispunct|'#226#130#172;
+    R: 'False'),
+  (C: 'ascii_text|ispunct|'#240#159#152#128;
+    R: 'False'),
+  (C: 'ascii_text|isspace|a';
+    R: 'False'),
+  (C: 'ascii_text|isspace|Z';
+    R: 'False'),
+  (C: 'ascii_text|isspace|5';
+    R: 'False'),
+  (C: 'ascii_text|isspace| ';
+    R: 'True'),
+  (C: 'ascii_text|isspace|\x01';
+    R: 'False'),
+  (C: 'ascii_text|isspace|\x7f';
+    R: 'False'),
+  (C: 'ascii_text|isspace|'#195#169;
+    R: 'False'),
+  (C: 'ascii_text|isspace|'#226#130#172;
+    R: 'False'),
+  (C: 'ascii_text|isspace|'#240#159#152#128;
+    R: 'False'),
+  (C: 'ascii_text|isupper|a';
+    R: 'False'),
+  (C: 'ascii_text|isupper|Z';
+    R: 'True'),
+  (C: 'ascii_text|isupper|5';
+    R: 'False'),
+  (C: 'ascii_text|isupper| ';
+    R: 'False'),
+  (C: 'ascii_text|isupper|\x01';
+    R: 'False'),
+  (C: 'ascii_text|isupper|\x7f';
+    R: 'False'),
+  (C: 'ascii_text|isupper|'#195#169;
+    R: 'False'),
+  (C: 'ascii_text|isupper|'#226#130#172;
+    R: 'False'),
+  (C: 'ascii_text|isupper|'#240#159#152#128;
+    R: 'False'),
+  (C: 'ascii_text|isxdigit|a';
+    R: 'True'),
+  (C: 'ascii_text|isxdigit|Z';
+    R: 'False'),
+  (C: 'ascii_text|isxdigit|5';
+    R: 'True'),
+  (C: 'ascii_text|isxdigit| ';
+    R: 'False'),
+  (C: 'ascii_text|isxdigit|\x01';
+    R: 'False'),
+  (C: 'ascii_text|isxdigit|\x7f';
+    R: 'False'),
+  (C: 'ascii_text|isxdigit|'#195#169;
+    R: 'False'),
+  (C: 'ascii_text|isxdigit|'#226#130#172;
+    R: 'False'),
+  (C: 'ascii_text|isxdigit|'#240#159#152#128;
+    R: 'False'),
+  (C: 'ascii_text|ascii|a';
+    R: '''a'''),
+  (C: 'ascii_text|ascii|Z';
+    R: '''Z'''),
+  (C: 'ascii_text|ascii|5';
+    R: '''5'''),
+  (C: 'ascii_text|ascii| ';
+    R: ''' '''),
+  (C: 'ascii_text|ascii|\x01';
+    R: '''\x01'''),
+  (C: 'ascii_text|ascii|\x7f';
+    R: '''\x7f'''),
+  (C: 'ascii_text|ascii|'#195#169;
+    R: '''i'''),
+  (C: 'ascii_text|ascii|'#226#130#172;
+    R: ''','''),
+  (C: 'ascii_text|ascii|'#240#159#152#128;
+    R: '''\x00'''),
+  (C: 'ascii_text|ctrl|a';
+    R: '''\x01'''),
+  (C: 'ascii_text|ctrl|Z';
+    R: '''\x1a'''),
+  (C: 'ascii_text|ctrl|5';
+    R: '''\x15'''),
+  (C: 'ascii_text|ctrl| ';
+    R: '''\x00'''),
+  (C: 'ascii_text|ctrl|\x01';
+    R: '''\x01'''),
+  (C: 'ascii_text|ctrl|\x7f';
+    R: '''\x1f'''),
+  (C: 'ascii_text|ctrl|'#195#169;
+    R: '''\t'''),
+  (C: 'ascii_text|ctrl|'#226#130#172;
+    R: '''\x0c'''),
+  (C: 'ascii_text|ctrl|'#240#159#152#128;
+    R: '''\x00'''),
+  (C: 'ascii_text|alt|a';
+    R: ''''#195#161''''),
+  (C: 'ascii_text|alt|Z';
+    R: ''''#195#154''''),
+  (C: 'ascii_text|alt|5';
+    R: ''''#194#181''''),
+  (C: 'ascii_text|alt| ';
+    R: '''\xa0'''),
+  (C: 'ascii_text|alt|\x01';
+    R: '''\x81'''),
+  (C: 'ascii_text|alt|\x7f';
+    R: ''''#195#191''''),
+  (C: 'ascii_text|alt|'#195#169;
+    R: ''''#195#169''''),
+  (C: 'ascii_text|alt|'#226#130#172;
+    R: ''''#226#130#172''''),
+  (C: 'ascii_text|alt|'#240#159#152#128;
+    R: ''''#240#159#154#128''''),
+  (C: 'ascii_text|unctrl|a';
+    R: '''a'''),
+  (C: 'ascii_text|unctrl|Z';
+    R: '''Z'''),
+  (C: 'ascii_text|unctrl|5';
+    R: '''5'''),
+  (C: 'ascii_text|unctrl| ';
+    R: ''' '''),
+  (C: 'ascii_text|unctrl|\x01';
+    R: '''^A'''),
+  (C: 'ascii_text|unctrl|\x7f';
+    R: '''^?'''),
+  (C: 'ascii_text|unctrl|'#195#169;
+    R: '''!i'''),
+  (C: 'ascii_text|unctrl|'#226#130#172;
+    R: '''!,'''),
+  (C: 'ascii_text|unctrl|'#240#159#152#128;
+    R: '''^@'''),
+  (C: 'ascii_text|isalpha|';
+    R: 'TypeError: ord() expected a character, but string of length 0' +
+    ' found'),
+  (C: 'ascii_text|ctrl|ab';
+    R: 'TypeError: ord() expected a character, but string of length 2' +
+    ' found'),
+  (C: 'ascii_text|unctrl|'#195#169#195#169;
+    R: 'TypeError: ord() expected a character, but string of length 2' +
+    ' found'),
+  (C: 'ascii_text|ascii|';
+    R: 'TypeError: ord() expected a character, but string of length 0' +
+    ' found'),
+  (C: ''; R: 'The emulation of has_key before the start'),
+  (C: 'has_key_emulated|259';
+    R: 'error: must call (at least) setupterm() first'),
+  (C: ''; R: 'The emulation of has_key'),
+  (C: 'setupterm';
+    R: ''),
+  (C: 'has_key_emulated|259';
+    R: 'True'),
+  (C: 'has_keys';
+    R: '''258 259 260 261 262 263 265 266 267 268 269 270 271 272 273' +
+    ' 274 275 276 277 278 279 280 281 282 283 284 285 286 287 288 ' +
+    '289 290 291 292 293 294 295 296 297 298 299 300 301 302 303 3' +
+    '04 305 306 307 308 309 310 311 312 313 314 315 316 317 318 31' +
+    '9 320 321 322 323 324 325 326 327 330 331 336 337 338 339 343' +
+    ' 348 349 350 351 352 353 354 360 383 386 391 392 393 396 398 ' +
+    '402'''),
+  (C: ''; R: 'The emulation of has_key in a small terminal (vt100)'),
+  (C: 'setupterm';
+    R: ''),
+  (C: 'has_key_emulated|259';
+    R: 'True'),
+  (C: 'has_keys';
+    R: '''258 259 260 261 263 264 265 266 267 268 269 270 271 272 273' +
+    ' 274 343 348 349 350 351 352'''));

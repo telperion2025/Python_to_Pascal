@@ -26,6 +26,9 @@ can be added with +. More verbs:
     NEW=copy|@NAME            putwin() and getwin()
     get|NAME                  a variable of curses
     ascii|NAME                a function of curses.ascii for many numbers
+    ascii_text|NAME|TEXT      the same function for a str
+    has_key_emulated|KEY      curses.has_key.has_key()
+    has_keys                  the numbers of all keys for which it is True
     wrap|TEXT                 wrapper() with a function that reads a key and
                               raises ValueError(TEXT), unless that is ''"""
 
@@ -54,10 +57,16 @@ class Runner(netscript.Runner):
         self.names = {}
         self.curses = netscript.module('curses')
         import curses.ascii
+        # the submodule would take the place of the function
+        import _curses
+        from curses.has_key import has_key as emulated
+        self.curses.has_key = _curses.has_key
+        self.emulated = emulated
         import curses.panel
         import curses.textpad
         self.ascii = curses.ascii
         self.functions = {
+            'has_key_emulated': emulated,
             'new_panel': curses.panel.new_panel,
             'top_panel': curses.panel.top_panel,
             'bottom_panel': curses.panel.bottom_panel,
@@ -134,6 +143,13 @@ class Runner(netscript.Runner):
     def do_ascii(self, name):
         f = getattr(self.ascii, name)
         return ' '.join(str(f(i)) for i in range(-1, 300))
+
+    def do_ascii_text(self, name, text=''):
+        return getattr(self.ascii, name)(text)
+
+    def do_has_keys(self):
+        return ' '.join(str(i) for i in range(-1, 700)
+                        if self.emulated(i))
 
     def do_copy(self, name):
         f = io.BytesIO()
@@ -1220,13 +1236,199 @@ ascii|ascii
 ascii|ctrl
 ascii|alt
 ascii|unctrl
+= ASCII with texts
+ascii_text|isalnum|a
+ascii_text|isalnum|Z
+ascii_text|isalnum|5
+ascii_text|isalnum| 
+ascii_text|isalnum|\x01
+ascii_text|isalnum|\x7f
+ascii_text|isalnum|é
+ascii_text|isalnum|€
+ascii_text|isalnum|😀
+ascii_text|isalpha|a
+ascii_text|isalpha|Z
+ascii_text|isalpha|5
+ascii_text|isalpha| 
+ascii_text|isalpha|\x01
+ascii_text|isalpha|\x7f
+ascii_text|isalpha|é
+ascii_text|isalpha|€
+ascii_text|isalpha|😀
+ascii_text|isascii|a
+ascii_text|isascii|Z
+ascii_text|isascii|5
+ascii_text|isascii| 
+ascii_text|isascii|\x01
+ascii_text|isascii|\x7f
+ascii_text|isascii|é
+ascii_text|isascii|€
+ascii_text|isascii|😀
+ascii_text|isblank|a
+ascii_text|isblank|Z
+ascii_text|isblank|5
+ascii_text|isblank| 
+ascii_text|isblank|\x01
+ascii_text|isblank|\x7f
+ascii_text|isblank|é
+ascii_text|isblank|€
+ascii_text|isblank|😀
+ascii_text|iscntrl|a
+ascii_text|iscntrl|Z
+ascii_text|iscntrl|5
+ascii_text|iscntrl| 
+ascii_text|iscntrl|\x01
+ascii_text|iscntrl|\x7f
+ascii_text|iscntrl|é
+ascii_text|iscntrl|€
+ascii_text|iscntrl|😀
+ascii_text|isctrl|a
+ascii_text|isctrl|Z
+ascii_text|isctrl|5
+ascii_text|isctrl| 
+ascii_text|isctrl|\x01
+ascii_text|isctrl|\x7f
+ascii_text|isctrl|é
+ascii_text|isctrl|€
+ascii_text|isctrl|😀
+ascii_text|isdigit|a
+ascii_text|isdigit|Z
+ascii_text|isdigit|5
+ascii_text|isdigit| 
+ascii_text|isdigit|\x01
+ascii_text|isdigit|\x7f
+ascii_text|isdigit|é
+ascii_text|isdigit|€
+ascii_text|isdigit|😀
+ascii_text|isgraph|a
+ascii_text|isgraph|Z
+ascii_text|isgraph|5
+ascii_text|isgraph| 
+ascii_text|isgraph|\x01
+ascii_text|isgraph|\x7f
+ascii_text|isgraph|é
+ascii_text|isgraph|€
+ascii_text|isgraph|😀
+ascii_text|islower|a
+ascii_text|islower|Z
+ascii_text|islower|5
+ascii_text|islower| 
+ascii_text|islower|\x01
+ascii_text|islower|\x7f
+ascii_text|islower|é
+ascii_text|islower|€
+ascii_text|islower|😀
+ascii_text|ismeta|a
+ascii_text|ismeta|Z
+ascii_text|ismeta|5
+ascii_text|ismeta| 
+ascii_text|ismeta|\x01
+ascii_text|ismeta|\x7f
+ascii_text|ismeta|é
+ascii_text|ismeta|€
+ascii_text|ismeta|😀
+ascii_text|isprint|a
+ascii_text|isprint|Z
+ascii_text|isprint|5
+ascii_text|isprint| 
+ascii_text|isprint|\x01
+ascii_text|isprint|\x7f
+ascii_text|isprint|é
+ascii_text|isprint|€
+ascii_text|isprint|😀
+ascii_text|ispunct|a
+ascii_text|ispunct|Z
+ascii_text|ispunct|5
+ascii_text|ispunct| 
+ascii_text|ispunct|\x01
+ascii_text|ispunct|\x7f
+ascii_text|ispunct|é
+ascii_text|ispunct|€
+ascii_text|ispunct|😀
+ascii_text|isspace|a
+ascii_text|isspace|Z
+ascii_text|isspace|5
+ascii_text|isspace| 
+ascii_text|isspace|\x01
+ascii_text|isspace|\x7f
+ascii_text|isspace|é
+ascii_text|isspace|€
+ascii_text|isspace|😀
+ascii_text|isupper|a
+ascii_text|isupper|Z
+ascii_text|isupper|5
+ascii_text|isupper| 
+ascii_text|isupper|\x01
+ascii_text|isupper|\x7f
+ascii_text|isupper|é
+ascii_text|isupper|€
+ascii_text|isupper|😀
+ascii_text|isxdigit|a
+ascii_text|isxdigit|Z
+ascii_text|isxdigit|5
+ascii_text|isxdigit| 
+ascii_text|isxdigit|\x01
+ascii_text|isxdigit|\x7f
+ascii_text|isxdigit|é
+ascii_text|isxdigit|€
+ascii_text|isxdigit|😀
+ascii_text|ascii|a
+ascii_text|ascii|Z
+ascii_text|ascii|5
+ascii_text|ascii| 
+ascii_text|ascii|\x01
+ascii_text|ascii|\x7f
+ascii_text|ascii|é
+ascii_text|ascii|€
+ascii_text|ascii|😀
+ascii_text|ctrl|a
+ascii_text|ctrl|Z
+ascii_text|ctrl|5
+ascii_text|ctrl| 
+ascii_text|ctrl|\x01
+ascii_text|ctrl|\x7f
+ascii_text|ctrl|é
+ascii_text|ctrl|€
+ascii_text|ctrl|😀
+ascii_text|alt|a
+ascii_text|alt|Z
+ascii_text|alt|5
+ascii_text|alt| 
+ascii_text|alt|\x01
+ascii_text|alt|\x7f
+ascii_text|alt|é
+ascii_text|alt|€
+ascii_text|alt|😀
+ascii_text|unctrl|a
+ascii_text|unctrl|Z
+ascii_text|unctrl|5
+ascii_text|unctrl| 
+ascii_text|unctrl|\x01
+ascii_text|unctrl|\x7f
+ascii_text|unctrl|é
+ascii_text|unctrl|€
+ascii_text|unctrl|😀
+ascii_text|isalpha|
+ascii_text|ctrl|ab
+ascii_text|unctrl|éé
+ascii_text|ascii|
+= The emulation of has_key before the start
+has_key_emulated|KEY_UP
+= The emulation of has_key
+setupterm
+has_key_emulated|KEY_UP
+has_keys
+= The emulation of has_key in a small terminal (vt100)
+setupterm
+has_key_emulated|KEY_UP
+has_keys
 '''
 
 
 def numbers(cmd, curses):
     """the constants that are known before initscr() as numbers"""
     verb, *args = cmd.split('|')
-    if verb.split('=')[-1] in ('type', 'get', 'ascii', 'wrap'):
+    if verb.split('=')[-1] in ('type', 'get', 'ascii', 'ascii_text', 'wrap'):
         return cmd
     for i, a in enumerate(args):
         if a[:1].isalpha():
