@@ -73,29 +73,29 @@ const
     '","c","nobody",{}],["open","c","nobody",{"all_errors":true}],' +
     '["open","c","nobody",{"happy_eyeballs_delay":0.1}]]}';
     R: '[main]'#10 +
-    'open !ConnectionRefusedError(22, ''Connection refused'', None' +
-    ', 1225, None)'#10 +
-    'connect !ConnectionRefusedError(22, ''Connection refused'', N' +
-    'one, 1225, None)'#10 +
+    'open !ConnectionRefusedError(22, ''The remote computer refuse' +
+    'd the network connection'', None, 1225, None)'#10 +
+    'connect !ConnectionRefusedError(22, ''The remote computer ref' +
+    'used the network connection'', None, 1225, None)'#10 +
     'open !ExceptionGroup(''create_connection failed'', [Connectio' +
-    'nRefusedError(22, ''Connection refused'', None, 1225, None)])' +
-    #10 +
-    'open !ConnectionRefusedError(22, ''Connection refused'', None' +
-    ', 1225, None)'),
+    'nRefusedError(22, ''The remote computer refused the network c' +
+    'onnection'', None, 1225, None)])'#10 +
+    'open !ConnectionRefusedError(22, ''The remote computer refuse' +
+    'd the network connection'', None, 1225, None)'),
   (C: '{"title":"refused, debug","main":[["open","c","nobody",{}],["' +
     'connect","c","nobody",{}],["open","c","nobody",{"all_errors":' +
     'true}],["open","c","nobody",{"happy_eyeballs_delay":0.1}]],"d' +
     'ebug":1}';
     R: '[main]'#10 +
-    'open !ConnectionRefusedError(22, ''Connection refused'', None' +
-    ', 1225, None)'#10 +
-    'connect !ConnectionRefusedError(22, ''Connection refused'', N' +
-    'one, 1225, None)'#10 +
+    'open !ConnectionRefusedError(22, ''The remote computer refuse' +
+    'd the network connection'', None, 1225, None)'#10 +
+    'connect !ConnectionRefusedError(22, ''The remote computer ref' +
+    'used the network connection'', None, 1225, None)'#10 +
     'open !ExceptionGroup(''create_connection failed'', [Connectio' +
-    'nRefusedError(22, ''Connection refused'', None, 1225, None)])' +
-    #10 +
-    'open !ConnectionRefusedError(22, ''Connection refused'', None' +
-    ', 1225, None)'),
+    'nRefusedError(22, ''The remote computer refused the network c' +
+    'onnection'', None, 1225, None)])'#10 +
+    'open !ConnectionRefusedError(22, ''The remote computer refuse' +
+    'd the network connection'', None, 1225, None)'),
   (C: '{"title":"client callback fails","main":[["serve","s","h",{}]' +
     ',["open","c","s",{}],["rl","c.r"],["close","c.w"],["waitclose' +
     'd","c.w"],["sclose","s"],["swaitclosed","s"]],"h":[["w","w","' +
@@ -317,15 +317,17 @@ const
     'dy"}],["sendto","c","x",null],["wait","c.err"],["close","c"],' +
     '["wait","c.lost"],["udp","u",{}]]}';
     R: '[c]'#10'made'#10 +
-    'error ConnectionRefusedError(22, ''Connection refused'', None' +
-    ', 1225, None)'#10'lost None'#10'[main]'#10 +
+    'error OSError(22, ''No service is operating at the destinatio' +
+    'n network endpoint on the remote system'', None, 1234, None)' +
+    #10'lost None'#10'[main]'#10 +
     'udp !ValueError(''unexpected address family'')'),
   (C: '{"title":"datagram errors, debug","main":[["udp","c",{"remote' +
     '":"nobody"}],["sendto","c","x",null],["wait","c.err"],["close' +
     '","c"],["wait","c.lost"],["udp","u",{}]],"debug":1}';
     R: '[c]'#10'made'#10 +
-    'error ConnectionRefusedError(22, ''Connection refused'', None' +
-    ', 1225, None)'#10'lost None'#10'[debug]'#10 +
+    'error OSError(22, ''No service is operating at the destinatio' +
+    'n network endpoint on the remote system'', None, 1234, None)' +
+    #10'lost None'#10'[debug]'#10 +
     'DEBUG Datagram endpoint remote_addr=(''127.0.0.1'', PORT) cre' +
     'ated: (<_ProactorDatagramTransport fd=N>, <Log object at 0x>)' +
     #10'[main]'#10'udp !ValueError(''unexpected address family'')'),
@@ -356,13 +358,13 @@ const
   (C: '{"title":"socket refused","main":[["socks","c","client"],["sc' +
     'onnect","c","nobody"]]}';
     R: '[main]'#10 +
-    'sconnect !ConnectionRefusedError(22, ''Connection refused'', ' +
-    'None, 1225, None)'),
+    'sconnect !ConnectionRefusedError(22, ''The remote computer re' +
+    'fused the network connection'', None, 1225, None)'),
   (C: '{"title":"socket refused, debug","main":[["socks","c","client' +
     '"],["sconnect","c","nobody"]],"debug":1}';
     R: '[main]'#10 +
-    'sconnect !ConnectionRefusedError(22, ''Connection refused'', ' +
-    'None, 1225, None)'),
+    'sconnect !ConnectionRefusedError(22, ''The remote computer re' +
+    'fused the network connection'', None, 1225, None)'),
   (C: '{"title":"socket datagrams","main":[["socks","a","udp"],["soc' +
     'ks","b","udp"],["spawn","x","x"],["yield",2],["ssendto","a","' +
     'hello","b"],["join","x"],["ssendto","b","world","a"],["srecvf' +
@@ -510,8 +512,9 @@ const
     R: '[q]'#10'made'#10'eof'#10'lost None'#10'[q2]'#10'made'#10 +
     'lost None'#10'[r]'#10'made'#10'eof'#10'lost None'#10'[w]'#10 +
     'made'#10'lost None'#10'[x]'#10'made'#10'pause'#10 +
-    'lost BrokenPipeError(32, ''Broken pipe'', None, 109, None)'#10 +
-    '[z]'#10'made'#10'lost None'#10'[z2]'#10'made'#10'lost None'),
+    'lost BrokenPipeError(32, ''The pipe has been ended'', None, 1' +
+    '09, None)'#10'[z]'#10'made'#10'lost None'#10'[z2]'#10'made'#10 +
+    'lost None'),
   (C: '{"title":"pipe with an end, debug","main":[["pipes","","w",{}' +
     ',{}],["closeend","w"],["wait","w.lost"],["pipes","r","",{},{}' +
     '],["closeend","r"],["wait","r.lost"],["pipes","","x",{},{}],[' +
@@ -542,8 +545,9 @@ const
     'lost None'#10'[q2]'#10'made'#10'lost None'#10'[r]'#10'made'#10 +
     'eof'#10'lost None'#10'[w]'#10'made'#10'lost None'#10'[x]'#10 +
     'made'#10'pause'#10 +
-    'lost BrokenPipeError(32, ''Broken pipe'', None, 109, None)'#10 +
-    '[z]'#10'made'#10'lost None'#10'[z2]'#10'made'#10'lost None'),
+    'lost BrokenPipeError(32, ''The pipe has been ended'', None, 1' +
+    '09, None)'#10'[z]'#10'made'#10'lost None'#10'[z2]'#10'made'#10 +
+    'lost None'),
   (C: '{"title":"lines","main":[["serve","s","h",{}],["open","c","s"' +
     ',{}],["extra","c.w"],["caneof","c.w"],["getlimits","c.w"],["b' +
     'ufsize","c.w"],["w","c.w","first\n"],["drain","c.w"],["rl","c' +
@@ -778,16 +782,16 @@ const
     'rl b''ok\n'''#10 +
     'sendfile !RuntimeError(''Transport is closing'')'),
   (C: '{"title":"raise in made","main":[["listen","s",{"raise":"made' +
-    '"}],["connect","c","s",{}],["w","c.t","hello"],["eof","c.t"],' +
-    '["sleep",100],["close","c.t"],["sleep",100],["sclose","s"],["' +
-    'swaitclosed","s"]]}';
+    '"}],["connect","c","s",{}],["w","c.t","hello"],["sleep",50],[' +
+    '"eof","c.t"],["sleep",100],["close","c.t"],["sleep",100],["sc' +
+    'lose","s"],["swaitclosed","s"]]}';
     R: '[c]'#10'made'#10'eof'#10'lost None'#10'[loop]'#10 +
     'Exception in callback | ValueError(''raised in made'')'#10 +
     '[s#1]'#10'made'#10'data b''hello'''#10'eof'#10'lost None'),
   (C: '{"title":"raise in made, debug","main":[["listen","s",{"raise' +
-    '":"made"}],["connect","c","s",{}],["w","c.t","hello"],["eof",' +
-    '"c.t"],["sleep",100],["close","c.t"],["sleep",100],["sclose",' +
-    '"s"],["swaitclosed","s"]],"debug":1}';
+    '":"made"}],["connect","c","s",{}],["w","c.t","hello"],["sleep' +
+    '",50],["eof","c.t"],["sleep",100],["close","c.t"],["sleep",10' +
+    '0],["sclose","s"],["swaitclosed","s"]],"debug":1}';
     R: '[c]'#10'made'#10'eof'#10'lost None'#10'[debug]'#10 +
     'DEBUG <Server sockets=(<asyncio.TransportSocket fd=N, family=' +
     '2, type=1, proto=6, laddr=(''127.0.0.1'', PORT)>,)> got a new' +
@@ -806,16 +810,16 @@ const
     'Exception in callback | ValueError(''raised in made'')'#10 +
     '[s#1]'#10'made'#10'data b''hello'''#10'eof'#10'lost None'),
   (C: '{"title":"raise in data","main":[["listen","s",{"raise":"data' +
-    '"}],["connect","c","s",{}],["w","c.t","hello"],["eof","c.t"],' +
-    '["sleep",100],["close","c.t"],["sleep",100],["sclose","s"],["' +
-    'swaitclosed","s"]]}';
+    '"}],["connect","c","s",{}],["w","c.t","hello"],["sleep",50],[' +
+    '"eof","c.t"],["sleep",100],["close","c.t"],["sleep",100],["sc' +
+    'lose","s"],["swaitclosed","s"]]}';
     R: '[c]'#10'made'#10'eof'#10'lost None'#10'[loop]'#10 +
     'Exception in callback | ValueError(''raised in data'')'#10 +
     '[s#1]'#10'made'#10'data b''hello'''#10'eof'#10'lost None'),
   (C: '{"title":"raise in data, debug","main":[["listen","s",{"raise' +
-    '":"data"}],["connect","c","s",{}],["w","c.t","hello"],["eof",' +
-    '"c.t"],["sleep",100],["close","c.t"],["sleep",100],["sclose",' +
-    '"s"],["swaitclosed","s"]],"debug":1}';
+    '":"data"}],["connect","c","s",{}],["w","c.t","hello"],["sleep' +
+    '",50],["eof","c.t"],["sleep",100],["close","c.t"],["sleep",10' +
+    '0],["sclose","s"],["swaitclosed","s"]],"debug":1}';
     R: '[c]'#10'made'#10'eof'#10'lost None'#10'[debug]'#10 +
     'DEBUG <Server sockets=(<asyncio.TransportSocket fd=N, family=' +
     '2, type=1, proto=6, laddr=(''127.0.0.1'', PORT)>,)> got a new' +
@@ -834,17 +838,17 @@ const
     'Exception in callback | ValueError(''raised in data'')'#10 +
     '[s#1]'#10'made'#10'data b''hello'''#10'eof'#10'lost None'),
   (C: '{"title":"raise in eof","main":[["listen","s",{"raise":"eof"}' +
-    '],["connect","c","s",{}],["w","c.t","hello"],["eof","c.t"],["' +
-    'sleep",100],["close","c.t"],["sleep",100],["sclose","s"],["sw' +
-    'aitclosed","s"]]}';
+    '],["connect","c","s",{}],["w","c.t","hello"],["sleep",50],["e' +
+    'of","c.t"],["sleep",100],["close","c.t"],["sleep",100],["sclo' +
+    'se","s"],["swaitclosed","s"]]}';
     R: '[c]'#10'made'#10'eof'#10'lost None'#10'[loop]'#10 +
     'Fatal error: protocol.eof_received() call failed. | ValueErro' +
     'r(''raised in eof'')'#10'[s#1]'#10'made'#10'data b''hello'''#10 +
     'eof'#10'lost ValueError(''raised in eof'')'),
   (C: '{"title":"raise in eof, debug","main":[["listen","s",{"raise"' +
-    ':"eof"}],["connect","c","s",{}],["w","c.t","hello"],["eof","c' +
-    '.t"],["sleep",100],["close","c.t"],["sleep",100],["sclose","s' +
-    '"],["swaitclosed","s"]],"debug":1}';
+    ':"eof"}],["connect","c","s",{}],["w","c.t","hello"],["sleep",' +
+    '50],["eof","c.t"],["sleep",100],["close","c.t"],["sleep",100]' +
+    ',["sclose","s"],["swaitclosed","s"]],"debug":1}';
     R: '[c]'#10'made'#10'eof'#10'lost None'#10'[debug]'#10 +
     'DEBUG <Server sockets=(<asyncio.TransportSocket fd=N, family=' +
     '2, type=1, proto=6, laddr=(''127.0.0.1'', PORT)>,)> got a new' +
@@ -864,16 +868,16 @@ const
     'r(''raised in eof'')'#10'[s#1]'#10'made'#10'data b''hello'''#10 +
     'eof'#10'lost ValueError(''raised in eof'')'),
   (C: '{"title":"raise in lost","main":[["listen","s",{"raise":"lost' +
-    '"}],["connect","c","s",{}],["w","c.t","hello"],["eof","c.t"],' +
-    '["sleep",100],["close","c.t"],["sleep",100],["sclose","s"],["' +
-    'swaitclosed","s"]]}';
+    '"}],["connect","c","s",{}],["w","c.t","hello"],["sleep",50],[' +
+    '"eof","c.t"],["sleep",100],["close","c.t"],["sleep",100],["sc' +
+    'lose","s"],["swaitclosed","s"]]}';
     R: '[c]'#10'made'#10'eof'#10'lost None'#10'[loop]'#10 +
     'Exception in callback | ValueError(''raised in lost'')'#10 +
     '[s#1]'#10'made'#10'data b''hello'''#10'eof'#10'lost None'),
   (C: '{"title":"raise in lost, debug","main":[["listen","s",{"raise' +
-    '":"lost"}],["connect","c","s",{}],["w","c.t","hello"],["eof",' +
-    '"c.t"],["sleep",100],["close","c.t"],["sleep",100],["sclose",' +
-    '"s"],["swaitclosed","s"]],"debug":1}';
+    '":"lost"}],["connect","c","s",{}],["w","c.t","hello"],["sleep' +
+    '",50],["eof","c.t"],["sleep",100],["close","c.t"],["sleep",10' +
+    '0],["sclose","s"],["swaitclosed","s"]],"debug":1}';
     R: '[c]'#10'made'#10'eof'#10'lost None'#10'[debug]'#10 +
     'DEBUG <Server sockets=(<asyncio.TransportSocket fd=N, family=' +
     '2, type=1, proto=6, laddr=(''127.0.0.1'', PORT)>,)> got a new' +
@@ -893,25 +897,24 @@ const
     '[s#1]'#10'made'#10'data b''hello'''#10'eof'#10'lost None'),
   (C: '{"title":"raise in get_buffer","main":[["listen","s",{"raise"' +
     ':"get_buffer","buffered":9}],["connect","c","s",{}],["w","c.t' +
-    '","hello"],["eof","c.t"],["sleep",100],["close","c.t"],["slee' +
-    'p",100],["sclose","s"],["swaitclosed","s"]]}';
+    '","hello"],["sleep",50],["eof","c.t"],["sleep",100],["close",' +
+    '"c.t"],["sleep",100],["sclose","s"],["swaitclosed","s"]]}';
     R: '[c]'#10'made'#10'eof'#10'lost None'#10'[loop]'#10 +
     'Fatal error: protocol.buffer_updated() call failed. | ValueEr' +
-    'ror(''raised in get_buffer'')'#10'[s#1]'#10'made'#10'eof'#10 +
+    'ror(''raised in get_buffer'')'#10'[s#1]'#10'made'#10 +
     'lost ValueError(''raised in get_buffer'')'),
   (C: '{"title":"raise in get_buffer, debug","main":[["listen","s",{' +
     '"raise":"get_buffer","buffered":9}],["connect","c","s",{}],["' +
-    'w","c.t","hello"],["eof","c.t"],["sleep",100],["close","c.t"]' +
-    ',["sleep",100],["sclose","s"],["swaitclosed","s"]],"debug":1}';
+    'w","c.t","hello"],["sleep",50],["eof","c.t"],["sleep",100],["' +
+    'close","c.t"],["sleep",100],["sclose","s"],["swaitclosed","s"' +
+    ']],"debug":1}';
     R: '[c]'#10'made'#10'eof'#10'lost None'#10'[debug]'#10 +
     'DEBUG <Server sockets=(<asyncio.TransportSocket fd=N, family=' +
     '2, type=1, proto=6, laddr=(''127.0.0.1'', PORT)>,)> got a new' +
     ' connection from (''127.0.0.1'', PORT): <socket.socket fd=N, ' +
     'family=2, type=1, proto=0, laddr=(''127.0.0.1'', PORT), raddr' +
     '=(''127.0.0.1'', PORT)>'#10 +
-    'DEBUG <_ProactorSocketTransport closing fd=N> received EOF'#10 +
-    'DEBUG <_ProactorSocketTransport fd=N EOF written> received EO' +
-    'F'#10 +
+    'DEBUG <_ProactorSocketTransport fd=N> received EOF'#10 +
     'DEBUG <asyncio.TransportSocket fd=N, family=2, type=1, proto=' +
     '6, laddr=(''127.0.0.1'', PORT), raddr=(''127.0.0.1'', PORT)> ' +
     'connected to 127.0.0.1:PORT: (<_ProactorSocketTransport fd=N ' +
@@ -920,29 +923,28 @@ const
     ', type=1, proto=6, laddr=(''127.0.0.1'', PORT)>,)> is serving' +
     #10'[loop]'#10 +
     'Fatal error: protocol.buffer_updated() call failed. | ValueEr' +
-    'ror(''raised in get_buffer'')'#10'[s#1]'#10'made'#10'eof'#10 +
+    'ror(''raised in get_buffer'')'#10'[s#1]'#10'made'#10 +
     'lost ValueError(''raised in get_buffer'')'),
   (C: '{"title":"raise in data","main":[["listen","s",{"raise":"data' +
     '","buffered":9}],["connect","c","s",{}],["w","c.t","hello"],[' +
-    '"eof","c.t"],["sleep",100],["close","c.t"],["sleep",100],["sc' +
-    'lose","s"],["swaitclosed","s"]]}';
+    '"sleep",50],["eof","c.t"],["sleep",100],["close","c.t"],["sle' +
+    'ep",100],["sclose","s"],["swaitclosed","s"]]}';
     R: '[c]'#10'made'#10'eof'#10'lost None'#10'[loop]'#10 +
     'Fatal error: protocol.buffer_updated() call failed. | ValueEr' +
     'ror(''raised in data'')'#10'[s#1]'#10'made'#10'data b''hello''' +
-    #10'eof'#10'lost ValueError(''raised in data'')'),
+    #10'lost ValueError(''raised in data'')'),
   (C: '{"title":"raise in data, debug","main":[["listen","s",{"raise' +
     '":"data","buffered":9}],["connect","c","s",{}],["w","c.t","he' +
-    'llo"],["eof","c.t"],["sleep",100],["close","c.t"],["sleep",10' +
-    '0],["sclose","s"],["swaitclosed","s"]],"debug":1}';
+    'llo"],["sleep",50],["eof","c.t"],["sleep",100],["close","c.t"' +
+    '],["sleep",100],["sclose","s"],["swaitclosed","s"]],"debug":1' +
+    '}';
     R: '[c]'#10'made'#10'eof'#10'lost None'#10'[debug]'#10 +
     'DEBUG <Server sockets=(<asyncio.TransportSocket fd=N, family=' +
     '2, type=1, proto=6, laddr=(''127.0.0.1'', PORT)>,)> got a new' +
     ' connection from (''127.0.0.1'', PORT): <socket.socket fd=N, ' +
     'family=2, type=1, proto=0, laddr=(''127.0.0.1'', PORT), raddr' +
     '=(''127.0.0.1'', PORT)>'#10 +
-    'DEBUG <_ProactorSocketTransport closing fd=N> received EOF'#10 +
-    'DEBUG <_ProactorSocketTransport fd=N EOF written> received EO' +
-    'F'#10 +
+    'DEBUG <_ProactorSocketTransport fd=N> received EOF'#10 +
     'DEBUG <asyncio.TransportSocket fd=N, family=2, type=1, proto=' +
     '6, laddr=(''127.0.0.1'', PORT), raddr=(''127.0.0.1'', PORT)> ' +
     'connected to 127.0.0.1:PORT: (<_ProactorSocketTransport fd=N ' +
@@ -952,7 +954,7 @@ const
     #10'[loop]'#10 +
     'Fatal error: protocol.buffer_updated() call failed. | ValueEr' +
     'ror(''raised in data'')'#10'[s#1]'#10'made'#10'data b''hello''' +
-    #10'eof'#10'lost ValueError(''raised in data'')'),
+    #10'lost ValueError(''raised in data'')'),
   (C: '{"title":"lines tls","main":[["serve","s","h",{"tls":"1"}],["' +
     'open","c","s",{"tls":"1"}],["extra","c.w"],["caneof","c.w"],[' +
     '"getlimits","c.w"],["bufsize","c.w"],["w","c.w","first\n"],["' +
@@ -2043,9 +2045,9 @@ const
     'family=2, type=1, proto=0, laddr=(''127.0.0.1'', PORT), raddr' +
     '=(''127.0.0.1'', PORT)>'#10 +
     'DEBUG <_ProactorSocketTransport fd=N read=F write=<_Overlappe' +
-    'dFuture finished result=3>> pauses reading'#10 +
+    'dFuture finished result=N>> pauses reading'#10 +
     'DEBUG <_ProactorSocketTransport fd=N read=F write=<_Overlappe' +
-    'dFuture finished result=517>> resumes reading'#10 +
+    'dFuture finished result=N>> resumes reading'#10 +
     'DEBUG <_ProactorSocketTransport fd=N read=F> pauses reading'#10 +
     'DEBUG <_ProactorSocketTransport fd=N read=F> resumes reading' +
     #10 +
@@ -2091,7 +2093,7 @@ const
     'family=2, type=1, proto=0, laddr=(''127.0.0.1'', PORT), raddr' +
     '=(''127.0.0.1'', PORT)>'#10 +
     'DEBUG <_ProactorSocketTransport fd=N read=F write=<_Overlappe' +
-    'dFuture finished result=517>> resumes reading'#10 +
+    'dFuture finished result=N>> resumes reading'#10 +
     'DEBUG <_ProactorSocketTransport fd=N read=F> pauses reading'#10 +
     'DEBUG <_ProactorSocketTransport fd=N> received EOF'#10 +
     'DEBUG <asyncio.TransportSocket fd=N, family=2, type=1, proto=' +
@@ -2195,11 +2197,12 @@ const
     'comm b''some input'' b''err\n'''#10'pcode 3'#10'pwait 3'#10 +
     'repr <Process N>'#10'pterm !ProcessLookupError()'#10 +
     'exec None x None'#10'comm b''a b c"d \\ \n'' None'#10 +
-    'exec !FileNotFoundError(2, ''File not found'', None, 2, None)' +
-    #10 +
-    'exec !NotADirectoryError(20, ''Directory name invalid'', None' +
-    ', 267, None)'#10'exec x x None'#10'comm b''out\nerr\n'' None' +
-    #10'exec None None None'#10'pwait 7'#10'pcode 7'),
+    'exec !FileNotFoundError(2, ''The system cannot find the file ' +
+    'specified'', None, 2, None)'#10 +
+    'exec !NotADirectoryError(20, ''The directory name is invalid'',' +
+    ' None, 267, None)'#10'exec x x None'#10 +
+    'comm b''out\nerr\n'' None'#10'exec None None None'#10'pwait 7' +
+    #10'pcode 7'),
   (C: '{"title":"processes, debug","main":[["exec","p",["%child","bo' +
     'th"],{}],["pcode","p"],["comm","p","some input"],["pcode","p"' +
     '],["pwait","p"],["repr","p"],["sleep",200],["pterm","p"],["ex' +
@@ -2271,11 +2274,12 @@ const
     'comm b''some input'' b''err\n'''#10'pcode 3'#10'pwait 3'#10 +
     'repr <Process N>'#10'pterm !ProcessLookupError()'#10 +
     'exec None x None'#10'comm b''a b c"d \\ \n'' None'#10 +
-    'exec !FileNotFoundError(2, ''File not found'', None, 2, None)' +
-    #10 +
-    'exec !NotADirectoryError(20, ''Directory name invalid'', None' +
-    ', 267, None)'#10'exec x x None'#10'comm b''out\nerr\n'' None' +
-    #10'exec None None None'#10'pwait 7'#10'pcode 7'),
+    'exec !FileNotFoundError(2, ''The system cannot find the file ' +
+    'specified'', None, 2, None)'#10 +
+    'exec !NotADirectoryError(20, ''The directory name is invalid'',' +
+    ' None, 267, None)'#10'exec x x None'#10 +
+    'comm b''out\nerr\n'' None'#10'exec None None None'#10'pwait 7' +
+    #10'pcode 7'),
   (C: '{"title":"environment","main":[["exec","p",["%child","env"],{' +
     '"cwd":"C:\\","env":{"A":"1","B":"zwei"}}],["comm","p",null]]}';
     R: '[main]'#10'exec x x x'#10'comm b''C:\\\n1zwei\n'' b'''''),
@@ -2344,10 +2348,10 @@ const
     'in=<pipe> stdout=<pipe> stderr=<pipe>'#10 +
     'DEBUG run shell command ''nosuchprogram'' stdin=<pipe> stdout' +
     '=<pipe> stderr=-3'#10 +
+    'INFO <_WindowsSubprocessTransport> exited with return code 1' +
+    #10 +
     'INFO <_WindowsSubprocessTransport> exited with return code 7' +
     #10 +
-    'INFO <_WindowsSubprocessTransport> exited with return code 90' +
-    '09'#10 +
     'INFO run shell command ''echo out& echo err>&2& exit 7'': <_W' +
     'indowsSubprocessTransport>'#10 +
     'INFO run shell command ''nosuchprogram'': <_WindowsSubprocess' +
@@ -2566,8 +2570,8 @@ const
     'pipe lost None b'''''#10'[k fd 1]'#10'pipe lost None b'''''#10 +
     '[k fd 2]'#10'pipe lost None b'''''#10'[main]'#10 +
     'pinfo 1 True True True True False'#10 +
-    'pexec !FileNotFoundError(2, ''File not found'', None, 2, None' +
-    ')'),
+    'pexec !FileNotFoundError(2, ''The system cannot find the file' +
+    ' specified'', None, 2, None)'),
   (C: '{"title":"process protocol, closed, debug","main":[["pexec","' +
     'k",["%child","sleep","30"],{}],["close","k.t"],["close","k.t"' +
     '],["wait","k.lost"],["pinfo","k"],["pexec","n",["nosuchprogra' +
@@ -2597,8 +2601,8 @@ const
     'port closing fd=N> stdout=<_ProactorReadPipeTransport closing' +
     ' fd=N> stderr=<_ProactorReadPipeTransport closing fd=N>>'#10 +
     '[main]'#10'pinfo 1 True True True True False'#10 +
-    'pexec !FileNotFoundError(2, ''File not found'', None, 2, None' +
-    ')'),
+    'pexec !FileNotFoundError(2, ''The system cannot find the file' +
+    ' specified'', None, 2, None)'),
   (C: '{"title":"processes not closed","main":[["exec","p",["%child"' +
     ',"sleep","2"],{"stdin":"none","stdout":"none","stderr":"null"' +
     '}],["yield",3]]}';
@@ -2629,10 +2633,10 @@ const
     'trepr <_ProactorDuplexPipeTransport fd=N>'#10'caneof False'#10 +
     'reading True'#10'reading False'#10 +
     'trepr <_ProactorDuplexPipeTransport closed>'#10 +
-    'popen !FileNotFoundError(2, ''File not found'', None, 2, None' +
-    ')'#10'[s#1]'#10'made'#10'data b''hello again'''#10'eof'#10 +
-    'lost None'#10'[s#2]'#10'made'#10'data b''second'''#10'eof'#10 +
-    'lost None'),
+    'popen !FileNotFoundError(2, ''The system cannot find the file' +
+    ' specified'', None, 2, None)'#10'[s#1]'#10'made'#10 +
+    'data b''hello again'''#10'eof'#10'lost None'#10'[s#2]'#10'made' +
+    #10'data b''second'''#10'eof'#10'lost None'),
   (C: '{"title":"pipe server, debug","main":[["pserve","s",{"echo":1' +
     '}],["popen","c","s",{}],["trepr","c.t"],["w","c.t","hello"],[' +
     '"wait","c.data"],["clear","c.data"],["caneof","c.t"],["readin' +
@@ -2645,17 +2649,17 @@ const
     R: '[c]'#10'made'#10'data b''hello again'''#10'lost None'#10'[d]' +
     #10'made'#10'data b''second'''#10'lost None'#10'[debug]'#10 +
     'DEBUG <_ProactorDuplexPipeTransport fd=N read=F write=<_Overl' +
-    'appedFuture finished result=6>> resumes reading'#10 +
+    'appedFuture finished result=N>> resumes reading'#10 +
     'DEBUG <_ProactorDuplexPipeTransport fd=N read=F> pauses readi' +
     'ng'#10'DEBUG <_ProactorDuplexPipeTransport fd=N> received EOF' +
     #10'DEBUG <_ProactorDuplexPipeTransport fd=N> received EOF'#10 +
     '[main]'#10'trepr <_ProactorDuplexPipeTransport fd=N>'#10 +
     'caneof False'#10'reading True'#10'reading False'#10 +
     'trepr <_ProactorDuplexPipeTransport closed>'#10 +
-    'popen !FileNotFoundError(2, ''File not found'', None, 2, None' +
-    ')'#10'[s#1]'#10'made'#10'data b''hello again'''#10'eof'#10 +
-    'lost None'#10'[s#2]'#10'made'#10'data b''second'''#10'eof'#10 +
-    'lost None'),
+    'popen !FileNotFoundError(2, ''The system cannot find the file' +
+    ' specified'', None, 2, None)'#10'[s#1]'#10'made'#10 +
+    'data b''hello again'''#10'eof'#10'lost None'#10'[s#2]'#10'made' +
+    #10'data b''second'''#10'eof'#10'lost None'),
   (C: '{"title":"pipe server with a lot","main":[["pserve","s",{}],[' +
     '"popen","c","s",{}],["getlimits","c.t"],["w","c.t",["*","abcd' +
     'efgh",100000]],["close","c.t"],["wait","s#1.lost"],["wait","c' +
@@ -2668,8 +2672,8 @@ const
     't","c.lost"],["psclose","s"],["psclose","s"],["popen","e","no' +
     'body",{}]]}';
     R: '[c]'#10'made'#10'eof'#10'lost None'#10'[main]'#10 +
-    'popen !FileNotFoundError(2, ''File not found'', None, 2, None' +
-    ')'#10'[s#1]'#10'made'#10'lost None'),
+    'popen !FileNotFoundError(2, ''The system cannot find the file' +
+    ' specified'', None, 2, None)'#10'[s#1]'#10'made'#10'lost None'),
   (C: '{"title":"pipe server closes, debug","main":[["pserve","s",{"' +
     'eof":true}],["popen","c","s",{}],["yield",3],["abort","s#1.t"' +
     '],["wait","c.lost"],["psclose","s"],["psclose","s"],["popen",' +
@@ -2677,8 +2681,8 @@ const
     R: '[c]'#10'made'#10'eof'#10'lost None'#10'[debug]'#10 +
     'DEBUG <_ProactorDuplexPipeTransport fd=N> received EOF'#10 +
     '[main]'#10 +
-    'popen !FileNotFoundError(2, ''File not found'', None, 2, None' +
-    ')'#10'[s#1]'#10'made'#10'lost None'),
+    'popen !FileNotFoundError(2, ''The system cannot find the file' +
+    ' specified'', None, 2, None)'#10'[s#1]'#10'made'#10'lost None'),
   (C: '{"title":"not for this loop","main":[["sockpair","a","b"],["a' +
     'ddreader","a"],["removereader","a"],["listen","s",{"unix":1}]' +
     ']}';

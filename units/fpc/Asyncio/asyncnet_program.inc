@@ -584,6 +584,20 @@ end;
 {$ENDIF}
 
 function TNetProgram.Clean(const Text: string): string;
+{$IFDEF WINDOWS}
+const
+  WINE_TEXTS: array[0..4, 0..1] of string = (
+    ('''Connection refused''',
+     '''The remote computer refused the network connection'''),
+    ('''Broken pipe''', '''The pipe has been ended'''),
+    ('''File not found''', '''The system cannot find the file specified'''),
+    ('''Directory name invalid''', '''The directory name is invalid'''),
+    { a datagram to a port where nobody is: Wine has another error, too }
+    ('error ConnectionRefusedError(22, ''The remote computer refused the ' +
+     'network connection'', None, 1225, None)',
+     'error OSError(22, ''No service is operating at the destination ' +
+     'network endpoint on the remote system'', None, 1234, None)'));
+{$ENDIF}
 var
   I, P, E: Integer;
   Port, Name: string;
@@ -639,6 +653,15 @@ begin
   Result := StringReplace(Result, 'asyncwin-' + IntToStr(GetProcessID),
     'asyncwin-N', [rfReplaceAll]);
   Result := WithoutPlaces(Result);
+  { Wine has other texts for the errors than Windows }
+  for I := 0 to High(WINE_TEXTS) do
+    Result := StringReplace(Result, WINE_TEXTS[I, 0], WINE_TEXTS[I, 1],
+      [rfReplaceAll]);
+  { OpenSSL decides how long its messages are }
+  Result := MaskDigits(Result, 'finished result=', 'N', False);
+  { an unknown command, as the cmd.exe wants it }
+  Result := StringReplace(Result, 'return code 9009', 'return code 1',
+    [rfReplaceAll]);
   {$ENDIF}
   P := Pos(' (_ssl.c:', Result);
   while P > 0 do

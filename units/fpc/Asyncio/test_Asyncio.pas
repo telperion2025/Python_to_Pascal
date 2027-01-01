@@ -91,9 +91,6 @@ begin
     the stream is seen before or after the program closes }
   Result := StringReplace(Result, 'Transport closing fd=N> received EOF',
     'Transport fd=N> received EOF', [rfReplaceAll]);
-  { an unknown command gives 1 or 9009, as the cmd.exe wants it }
-  Result := StringReplace(Result, 'return code 9009', 'return code 1',
-    [rfReplaceAll]);
   {$ENDIF}
 end;
 

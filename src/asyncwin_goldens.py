@@ -22,6 +22,19 @@ import netscript                                             # noqa: E402
 
 RANDOM_STREAMS = 60
 
+# Wine has other texts for the errors than Windows
+TEXTS = (
+    ("'Connection refused'",
+     "'The remote computer refused the network connection'"),
+    ("'Broken pipe'", "'The pipe has been ended'"),
+    ("'File not found'", "'The system cannot find the file specified'"),
+    ("'Directory name invalid'", "'The directory name is invalid'"),
+    # a datagram to a port where nobody is: Wine has another error, too
+    ("error ConnectionRefusedError(22, 'The remote computer refused the "
+     "network connection', None, 1225, None)",
+     "error OSError(22, 'No service is operating at the destination network "
+     "endpoint on the remote system', None, 1234, None)"))
+
 CHILD = r'''
 import os, sys, time
 verb, args = sys.argv[1], sys.argv[2:]
@@ -158,6 +171,12 @@ def main():
             text = re.sub(r'PipeHandle handle=\d+',
                           'PipeHandle handle=N', text)
             text = text.replace('asyncwin-%d' % os.getpid(), 'asyncwin-N')
+            for wine, windows in TEXTS:
+                text = text.replace(wine, windows)
+            # OpenSSL decides how long its messages are
+            text = re.sub(r'finished result=\d+', 'finished result=N', text)
+            # an unknown command, as the cmd.exe wants it
+            text = text.replace('return code 9009', 'return code 1')
             return re.sub(r' created at [^ >]+:\d+(?=>)', '', text)
 
         def debug_line(self, text):
@@ -232,6 +251,11 @@ def main():
                 title == 'handshake with no TLS':
             # the last one: the server closes before or after the accept
             continue
+        if title.startswith('raise in') and ['eof', 'c.t'] in source['main']:
+            # the end of the stream comes when the error is over, or it
+            # would hang on the speed of the system which one is first
+            at = source['main'].index(['eof', 'c.t'])
+            source['main'].insert(at, ['sleep', 50])
         sources.append((title.strip(), source, 4))
         if title == 'not closed':
             # with debug the garbage collector gives the order of the end
