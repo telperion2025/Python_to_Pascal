@@ -19,7 +19,7 @@ unit AstOpt;
   - The recursion limit of the C stack is not modelled.
   - In CPython folding "~True" and "~False" gives a DeprecationWarning for
     the line of the program that called compile(). Here it gives none.
-  - sys.flags.optimize is 0, so __debug__ is always True. }
+  - sys.flags.optimize is not known here: Optimize is an argument. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -31,9 +31,10 @@ uses
 
 { _PyAST_Optimize: a copy of Tree with the constants folded; Tree itself is
   not changed. With FutureAnnotations (from __future__ import annotations)
-  annotations are left as they are. }
+  annotations are left as they are. Optimize is that of compile(): from 1
+  on __debug__ is False. }
 function AstOptimize(const Tree: TJsonValue;
-  FutureAnnotations: Boolean = False): TJsonValue;
+  FutureAnnotations: Boolean = False; Optimize: Integer = 0): TJsonValue;
 
 { the value of a Constant node, folded or not }
 function AstConstValue(const Node: TJsonValue): TJsonValue;
@@ -66,6 +67,7 @@ type
   TOptimizer = class
   private
     FFutureAnnotations: Boolean;
+    FOptimize: Integer;
     function FoldSeq(const V: TJsonValue): TJsonValue;
     procedure FoldBody(var Node: TJsonValue);
   public
@@ -804,7 +806,7 @@ begin
   begin
     if (Field(N, 'id').StringValue = '__debug__') and
       (KindOf(Field(N, 'ctx')) = 'Load') then
-      MakeConst(Result, Json.JsonBool(True));
+      MakeConst(Result, Json.JsonBool(FOptimize <= 0));
     Exit;
   end;
   { the parts first }
@@ -841,13 +843,14 @@ begin
 end;
 
 function AstOptimize(const Tree: TJsonValue;
-  FutureAnnotations: Boolean): TJsonValue;
+  FutureAnnotations: Boolean; Optimize: Integer): TJsonValue;
 var
   O: TOptimizer;
 begin
   O := TOptimizer.Create;
   try
     O.FFutureAnnotations := FutureAnnotations;
+    O.FOptimize := Optimize;
     Result := O.Fold(Tree);
   finally
     O.Free;
