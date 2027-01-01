@@ -72,6 +72,7 @@ const
   PyCF_DONT_IMPLY_DEDENT = Ast.PyCF_DONT_IMPLY_DEDENT;
   PyCF_ONLY_AST = Ast.PyCF_ONLY_AST;
   PyCF_ALLOW_INCOMPLETE_INPUT = Ast.PyCF_ALLOW_INCOMPLETE_INPUT;
+  PyCF_ALLOW_TOP_LEVEL_AWAIT = $2000;
 
   { the compiler flags of Lib/__future__.py }
   CO_NESTED = $0010;
@@ -106,6 +107,10 @@ type
   { compile(source, filename, mode, flags, dont_inherit=True) }
 function CompileSource(const Source, Filename, Mode: string;
   Flags: Integer = 0): TCodeObject;
+
+{ the same with only the checks that _symtable.symtable() makes: the code
+  does not have to be right in everything that it does }
+function CheckSymbols(const Source, Filename, Mode: string): TCodeObject;
 
 { str() of a SyntaxError: "msg (file, line N)" }
 function SyntaxErrorStr(E: ESyntaxError): string;
@@ -247,7 +252,7 @@ var
 implementation
 
 uses
-  ContextLib, Platform, Readline, Signal, Warnings, AstOpt;
+  ContextLib, Platform, Readline, Signal, SourceText, Warnings, AstOpt;
 
 { ---- the compiler's SyntaxErrors (future.c, symtable.c, compile.c) ---- }
 
@@ -401,7 +406,12 @@ type
       Stores: TStringList);
     procedure CTry(const S: TJsonValue; Star: Boolean);
     function IsFunctionLike: Boolean;
+    function IsTopLevelAwait: Boolean;
   public
+    { PyCF_ALLOW_TOP_LEVEL_AWAIT }
+    TopLevelAwait: Boolean;
+    { stop after the symbol table }
+    SymbolsOnly: Boolean;
     constructor Create(const AFilename: string; InheritedFlags: Integer);
     destructor Destroy; override;
     procedure Check(const Source: TJsonValue);
@@ -545,7 +555,7 @@ begin
   Result.Offset := C + 1;
   Result.EndLineno := EL;
   Result.EndOffset := EC + 1;
-  Result.SourceText := '';
+  Result.SourceText := SourceText.LineOfFile(FFilename, L);
   Result.Filename := FFilename;
 end;
 
@@ -1489,6 +1499,12 @@ begin
     Result := TSymEntry(FKeys.Objects[I]);
 end;
 
+{ IS_TOP_LEVEL_AWAIT }
+function TCompileChecker.IsTopLevelAwait: Boolean;
+begin
+  Result := TopLevelAwait and (FUnitKind = ukModule);
+end;
+
 function TCompileChecker.IsFunctionLike: Boolean;
 begin
   Result := FUnitKind in [ukFunction, ukAsyncFunction, ukLambda,
@@ -1786,7 +1802,7 @@ end;
 { compiler_function: the body is compiled in a unit of its own }
 procedure TCompileChecker.CFunction(const S: TJsonValue; IsAsync: Boolean);
 var
-  A, Returns: TJsonValue;
+  A, Returns, VarAnn: TJsonValue;
   Outer, U: TSavedUnit;
   Kind: TUnitKind;
   Generic: Boolean;
@@ -1818,7 +1834,14 @@ begin
     Ann(Fld(A, 'posonlyargs'));
     if (not IsNull(Fld(A, 'vararg'))) and
       not IsNull(Fld(Fld(A, 'vararg'), 'annotation')) then
-      CExpr(Fld(Fld(A, 'vararg'), 'annotation'));
+    begin
+      VarAnn := Fld(Fld(A, 'vararg'), 'annotation');
+      { "*args: *Ts" }
+      if NodeKind(VarAnn) = 'Starred' then
+        CExpr(Fld(VarAnn, 'value'))
+      else
+        CExpr(VarAnn);
+    end;
     Ann(Fld(A, 'kwonlyargs'));
     if (not IsNull(Fld(A, 'kwarg'))) and
       not IsNull(Fld(Fld(A, 'kwarg'), 'annotation')) then
@@ -1942,7 +1965,12 @@ begin
     LeaveUnit(U);
     { compiler_call_helper for the bases and keywords }
     ValidateKeywords(Fld(S, 'keywords'));
-    CSeq(Fld(S, 'bases'));
+    L := Fld(S, 'bases');
+    for I := 0 to High(L.Items) do
+      if NodeKind(L.Items[I]) = 'Starred' then
+        CExpr(Fld(L.Items[I], 'value'))
+      else
+        CExpr(L.Items[I]);
     L := Fld(S, 'keywords');
     for I := 0 to High(L.Items) do
       CExpr(Fld(L.Items[I], 'value'));
@@ -2041,7 +2069,8 @@ begin
   end
   else if (K = 'For') or (K = 'AsyncFor') then
   begin
-    if (K = 'AsyncFor') and (FUnitKind <> ukAsyncFunction) then
+    if (K = 'AsyncFor') and (FUnitKind <> ukAsyncFunction) and
+      not IsTopLevelAwait then
       raise Err('''async for'' outside async function', S);
     if K = 'AsyncFor' then
       CExpr(Fld(S, 'iter'));
@@ -2147,7 +2176,8 @@ begin
     CLoopControl(S, 'continue')
   else if (K = 'With') or (K = 'AsyncWith') then
   begin
-    if (K = 'AsyncWith') and (FUnitKind <> ukAsyncFunction) then
+    if (K = 'AsyncWith') and (FUnitKind <> ukAsyncFunction) and
+      not IsTopLevelAwait then
       raise Err('''async with'' outside async function', S);
     L := Fld(S, 'items');
     for I := 0 to High(L.Items) do
@@ -2219,9 +2249,10 @@ begin
   else if K = 'Await' then
   begin
     { "await" needs a function, and the right kind of one }
-    if not IsFunctionLike then
+    if not IsFunctionLike and not IsTopLevelAwait then
       raise Err('''await'' outside function', E);
-    if not (FUnitKind in [ukAsyncFunction, ukComprehension]) then
+    if not (FUnitKind in [ukAsyncFunction, ukComprehension]) and
+      not IsTopLevelAwait then
       raise Err('''await'' outside async function', E);
     CExpr(Fld(E, 'value'));
   end
@@ -2338,7 +2369,8 @@ begin
     CExpr(Fld(Gens.Items[0], 'iter'));
   { a comprehension that awaits needs an async function around it }
   if (Ste <> nil) and Ste.Coroutine and (not IsGenExp) and
-    not (FUnitKind in [ukAsyncFunction, ukComprehension]) then
+    not (FUnitKind in [ukAsyncFunction, ukComprehension]) and
+    not IsTopLevelAwait then
     raise Err('asynchronous comprehension outside of an asynchronous ' +
       'function', E);
   U := EnterUnit(ukComprehension, Ste);
@@ -2608,8 +2640,11 @@ begin
   if (K = 'Module') or (K = 'Interactive') then
     FutureParse(Fld(Source, 'body'));
   { the rest sees the tree with its constants folded }
-  Tree := AstOpt.AstOptimize(Source,
-    (FFutureFeatures and CO_FUTURE_ANNOTATIONS) <> 0);
+  if SymbolsOnly then
+    Tree := Source
+  else
+    Tree := AstOpt.AstOptimize(Source,
+      (FFutureFeatures and CO_FUTURE_ANNOTATIONS) <> 0);
   { _PySymtable_Build }
   { the first walk, over the names }
   EnterBlock(btModule, JsonNull);
@@ -2618,6 +2653,8 @@ begin
   else
     SymSeq(Fld(Tree, 'body'));
   Analyze(FTop, nil, nil);
+  if SymbolsOnly then
+    Exit;
   { compiler_codegen }
   { the second walk, over the rules of the compiler }
   FUnitKind := ukModule;
@@ -2634,14 +2671,13 @@ end;
 { the flags of compile() that this unit knows }
 const
   PyCF_TYPE_COMMENTS = $1000;
-  PyCF_ALLOW_TOP_LEVEL_AWAIT = $2000;
   PyCF_COMPILE_MASK = PyCF_ONLY_AST or PyCF_ALLOW_TOP_LEVEL_AWAIT or
     PyCF_TYPE_COMMENTS or PyCF_DONT_IMPLY_DEDENT or
     PyCF_ALLOW_INCOMPLETE_INPUT;
   PyCF_MASK_OBSOLETE = CO_NESTED;
 
-function CompileSource(const Source, Filename, Mode: string;
-  Flags: Integer): TCodeObject;
+function CompileChecked(const Source, Filename, Mode: string;
+  Flags: Integer; SymbolsOnly: Boolean): TCodeObject;
 var
   Tree: TJsonValue;
   Checker: TCompileChecker;
@@ -2693,6 +2729,8 @@ begin
     Exit;
   end;
   Checker := TCompileChecker.Create(Filename, Flags and PyCF_MASK);
+  Checker.SymbolsOnly := SymbolsOnly;
+  Checker.TopLevelAwait := (Flags and PyCF_ALLOW_TOP_LEVEL_AWAIT) <> 0;
   try
     Checker.Check(Tree);
     Result := TCodeObject.Create;
@@ -2704,6 +2742,20 @@ begin
   finally
     Checker.Free;
   end;
+end;
+
+function CompileSource(const Source, Filename, Mode: string;
+  Flags: Integer): TCodeObject;
+begin
+  Result := CompileChecked(Source, Filename, Mode, Flags, False);
+end;
+
+function CheckSymbols(const Source, Filename, Mode: string): TCodeObject;
+begin
+  if not ((Mode = 'exec') or (Mode = 'eval') or (Mode = 'single')) then
+    raise EValueError.Create('symtable() arg 3 must be ''exec'' or ' +
+      '''eval'' or ''single''');
+  Result := CompileChecked(Source, Filename, Mode, 0, True);
 end;
 
 { SyntaxError_str }

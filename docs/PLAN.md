@@ -1896,6 +1896,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   has forkserver, the resource tracker, connections that are sent,
   structures, SharedMemoryManager and the pool of a manager. Open: the
   proactor loop of asyncio, for pipes and subprocesses on Windows.
+- **Python's compiler** (2027-01-01): the unit PyCompiler turns a source into
+  the bytecode of CPython 3.12. Over it there are marshal, opcode, symtable,
+  dis and compileall, and py_compile writes .pyc files that Python reads.
+  Next: an interpreter for the bytecode, which code, importlib, zipimport and
+  others need.
 
 ## Roadmap priorities (2026-12-11 review)
 

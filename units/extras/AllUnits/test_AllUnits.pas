@@ -77,6 +77,8 @@ uses
   LoggingListen, CjkCodecs, Algorithms, EventSourcing, Observables,
   Resilience, ExcelX, StatFiles, RFiles, MsgPack, SnappyX, Lz4X, Arrow,
   Parquet, DeltaLake, Neighbors, DataPrep, StatsChecks, StatsCharts, TkForms,
+  CompileAll, Dis, FlowGraph, Marshal, Opcode, PyCodes, PyCompiler, PyNodes,
+  SourceText, SymTable, SymTables,
   TkCharts, ZipImport, ZlibCore, ZlibX, ZoneInfo, ZoneInfoTz, DataModels,
   FakerX, ICalAlarms, ICalendar, ICalZones, ImageX, InvokeX, JsonSchemaX,
   LisaLook, MarkdownX, PlotX, Postgres, PostgresTables, RedisX, RequestsX,
