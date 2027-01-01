@@ -1894,8 +1894,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   classes) and MpXmlRpc (the serializer xmlrpclib). asyncio has asynchronous
   generators, policies, debug mode and all child watchers; multiprocessing
   has forkserver, the resource tracker, connections that are sent,
-  structures, SharedMemoryManager and the pool of a manager. Open: the
-  proactor loop of asyncio, for pipes and subprocesses on Windows.
+  structures, SharedMemoryManager and the pool of a manager.
+- **asyncio on Windows** (2027-01-02): the proactor loop, which is the
+  default there, with named pipes and child processes, over the new unit
+  Overlapped (_overlapped of CPython).
 - **Python's compiler** (2027-01-01): the unit PyCompiler turns a source into
   the bytecode of CPython 3.12. Over it there are marshal, opcode, symtable,
   dis and compileall, and py_compile writes .pyc files that Python reads.

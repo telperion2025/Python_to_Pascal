@@ -62,7 +62,7 @@ def extra_programs(P):
     yield P('processes', [
         ['exec', 'p', ['%child', 'both'], {}], ['pcode', 'p'],
         ['comm', 'p', 'some input'], ['pcode', 'p'], ['pwait', 'p'],
-        ['repr', 'p'], ['pterm', 'p'],
+        ['repr', 'p'], ['sleep', 200], ['pterm', 'p'],
         ['exec', 'p', ['%child', 'echo', 'a b', 'c"d', '\\', ''], {
             'stdin': 'none', 'stderr': 'null'}],
         ['comm', 'p', None], ['exec', 'p', ['nosuchprogram'], {}],
@@ -97,7 +97,7 @@ def extra_programs(P):
         ['exec', 'p', ['%child', 'sleep', '30'], {}], ['pkill', 'p'],
         ['pwait', 'p'], ['exec', 'p', ['%child', 'sleep', '30'], {}],
         ['psignal', 'p', 1], ['psignal', 'p', 15], ['pwait', 'p'],
-        ['psignal', 'p', 15]])
+        ['sleep', 200], ['psignal', 'p', 15]])
     yield P('waiting for a process is cancelled', [
         ['exec', 'p', ['%child', 'sleep', '30'], {}], ['spawn', 'x', 'x'],
         ['yield', 2], ['cancel', 'x'], ['join', 'x'], ['pkill', 'p'],
