@@ -60,9 +60,11 @@
     FLength: Int64;          { -1 for a single value }
     FBuffer: TMpBuffer;
     procedure Allocate(ATypeCode: Char; ALength: Int64);
-    function GetData: Pointer;
-    function CName: string;
+    procedure AllocateBytes(N: Int64);
+    function ByteSize: Int64;
   protected
+    function GetData: Pointer; virtual;
+    function CName: string; virtual;
     function GetState: TPickleValue; override;
     procedure SetState(const State: TPickleValue); override;
   public
@@ -184,6 +186,7 @@
     FSize: Int64;
     FBuf: PByte;
     FHandle: TMpHandle;
+    FCreated: Boolean;
     function GetName: string;
     procedure Open(const AName: string; ACreate: Boolean; ASize: Int64);
   protected

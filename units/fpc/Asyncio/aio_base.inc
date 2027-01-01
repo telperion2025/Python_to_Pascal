@@ -64,6 +64,11 @@ begin
   Result := 'QueueFull';
 end;
 
+function EAsyncStopAsyncIteration.PyName: string;
+begin
+  Result := 'StopAsyncIteration';
+end;
+
 function EAsyncGeneratorExit.PyName: string;
 begin
   Result := 'GeneratorExit';
@@ -374,6 +379,11 @@ begin
   Result := ClassName + '()';
 end;
 
+function TAsyncCallable.TaskText: string;
+begin
+  Result := '';
+end;
+
 function TAsyncCallable.Obj: TObject;
 begin
   Result := Self;
@@ -451,6 +461,16 @@ begin
   Result := FName + '()';
 end;
 
+function TAsyncMethodCallable.TaskText: string;
+var
+  Owner: TObject;
+begin
+  Result := '';
+  Owner := TObject(TMethod(FFn).Data);
+  if Owner is TAsyncTask then
+    Result := TAsyncTask(Owner).Repr;
+end;
+
 constructor TNestedCallable.Create(Fn: TAsyncNestedDone);
 begin
   inherited Create;
@@ -513,17 +533,33 @@ begin
   Result := CurrentCoro <> nil;
 end;
 
+{ in aio_generators.inc }
+procedure PassToGenerator(const Step: IInterface; const Thrown: IAsyncExc);
+  forward;
+
 constructor TAsyncCoroutine.Create(const Fn: TAsyncFn);
 begin
   inherited Create;
   FFn := Fn;
+  if TrackOrigins then
+    FOrigin := CaptureFrames(1);
 end;
 
 destructor TAsyncCoroutine.Destroy;
+
+  { _warn_unawaited_coroutine }
+  function OriginText: string;
+  begin
+    Result := '';
+    if FOrigin <> nil then
+      Result := TrimRight(#10'Coroutine created at (most recent call ' +
+        'last)'#10 + AsyncFormatFrames(FOrigin));
+  end;
+
 begin
   { an object that was made and never used is almost always a mistake }
-  if (FState = csCreated) and (FFn.Kind <> fkNone) then
-    Warn('coroutine ''' + FFn.Name + ''' was never awaited',
+  if (FState = csCreated) and (FFn.Kind <> fkNone) and not FQuiet then
+    Warn('coroutine ''' + FFn.Name + ''' was never awaited' + OriginText,
       ERuntimeWarning);
   { Close must not free the object again }
   Inc(FRefCount);
@@ -545,6 +581,21 @@ begin
   inherited Destroy;
 end;
 
+{ where the exception that is being handled was raised, and its callers }
+function ErrorFrames: TAsyncFrames;
+var
+  Frames: PCodePointer;
+  I, N: Integer;
+begin
+  Result := nil;
+  N := ExceptFrameCount;
+  Frames := ExceptFrames;
+  SetLength(Result, N + 1);
+  Result[N] := ExceptAddr;
+  for I := 0 to N - 1 do
+    Result[N - 1 - I] := Frames[I];
+end;
+
 { runs on the stack of the fiber }
 procedure TAsyncCoroutine.Body;
 begin
@@ -552,6 +603,7 @@ begin
     { the result or the exception is kept for Step }
     FValue := AsyncCall(FFn);
   except
+    FFrames := ErrorFrames;
     FError := AsyncCaptureExc;
   end;
 end;
@@ -563,6 +615,7 @@ var
 begin
   { Step reads this after the switch }
   FYielded := Fut;
+  FFrames := CaptureFrames(2, 16);
   { the fiber stops here until the next Step }
   FFiber.Pause;
   { Step may have left an exception for this coroutine }
@@ -585,7 +638,10 @@ begin
       raise EPyRuntimeError.Create('cannot reuse already awaited coroutine');
     csCreated:
       begin
-        if Thrown <> nil then
+        if (Thrown <> nil) and FQuiet then
+          { a step of an asynchronous generator hands it on }
+          PassToGenerator(FFn.Keep, Thrown)
+        else if Thrown <> nil then
         begin
           { never starts }
           FState := csClosed;
@@ -597,7 +653,8 @@ begin
       end;
     csSuspended: ;
   end;
-  FThrown := Thrown;
+  if FState = csSuspended then
+    FThrown := Thrown;
   FState := csRunning;
   { coroutines may be stepped inside others, so remember the one before }
   Before := CurrentCoro;

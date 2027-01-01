@@ -48,10 +48,10 @@ type
   private
     { which kind of task, one of the constants above }
     FMode: Integer;
-    FFunc: TMpFunc;
+    FFunc: TMpCallable;
     { FPos counts the values, FIndex the tasks }
     FJob, FIndex, FPos, FChunk: Int64;
-    FArgs: TPickleValue;
+    FArgs, FKwds: TPickleValue;
     FSource: TMpSource;
     FEnded: Boolean;
     FIter: TMpIMapIterator;     { gets the number of tasks at the end }
@@ -629,7 +629,6 @@ begin
   Mode := FMode;
   if FMode = TASK_APPLY then
   begin
-    if FFunc = nil then ;
     { 0 marks a job with a single call }
     if FChunk = 0 then
     begin
@@ -675,19 +674,22 @@ begin
     Exit(FunctionName(Fn));
   if not IsCallable(Fn) then
     Exit(PickleNone);
-  { both pointers, of which one is nil }
+  { all pointers, of which one is not nil }
   Result := MpArgs([Int64(PtrUInt(Pointer(Fn.Func))),
-    Int64(PtrUInt(Pointer(Fn.Proc)))]);
+    Int64(PtrUInt(Pointer(Fn.Proc))), Int64(PtrUInt(Pointer(Fn.KwFunc))),
+    Int64(PtrUInt(Pointer(Fn.KwProc)))]);
 end;
 
 function RefToFunction(const V: TPickleValue; SameMemory: Boolean):
   TMpCallable;
 begin
-  { the pair of pointers, as made above }
+  { the pointers, as made above }
   if SameMemory and (V.Kind = pkTuple) then
   begin
     Result.Func := TMpFunc(Pointer(PtrInt(MpInt(V.Items[0]))));
     Result.Proc := TMpProc(Pointer(PtrInt(MpInt(V.Items[1]))));
+    Result.KwFunc := TMpKwFunc(Pointer(PtrInt(MpInt(V.Items[2]))));
+    Result.KwProc := TMpKwProc(Pointer(PtrInt(MpInt(V.Items[3]))));
   end
   else
     Result := FunctionOf(V);
@@ -704,7 +706,7 @@ begin
     Result := Result + Lines[I];
 end;
 
-{ does a task: (job, i, mode, function, args); the result is
+{ does a task: (job, i, mode, function, args, kwds); the result is
   (job, i, success, value) }
 function RunTask(const Task: TPickleValue; SameMemory: Boolean):
   TPickleValue;
@@ -721,19 +723,20 @@ begin
     Fn := RefToFunction(Task.Items[3], SameMemory);
     case MpInt(Task.Items[2]) of
       { one call with all arguments }
-      TASK_APPLY: V := CallIt(Fn, Args);
+      TASK_APPLY: V := CallIt(Fn, Args, Task.Items[5]);
       TASK_MAP:
         begin
           V := PickleList;
           for I := 0 to High(Args.Items) do
             { one call for each value }
-            PickleListAppend(V, CallIt(Fn, MpArgs([@Args.Items[I]])));
+            PickleListAppend(V, CallIt(Fn, MpArgs([
+              @Args.Items[I]]), PickleDict));
         end;
     else
       V := PickleList;
       for I := 0 to High(Args.Items) do
         { each value is itself a tuple of arguments }
-        PickleListAppend(V, CallIt(Fn, Args.Items[I]));
+        PickleListAppend(V, CallIt(Fn, Args.Items[I], PickleDict));
     end;
     Result := MpArgs([@Task.Items[0], @Task.Items[1], True, @V]);
   except
@@ -767,7 +770,7 @@ begin
   OutQ.FReader.Close;
   Init := RefToFunction(Args.Items[2], Args.Items[5].BoolValue);
   if IsCallable(Init) then
-    CallIt(Init, Args.Items[3]);
+    CallIt(Init, Args.Items[3], PickleDict);
   MaxTasks := MpInt(Args.Items[4]);
   Completed := 0;
   { 0 means without a limit }
@@ -829,6 +832,14 @@ constructor TMpPool.Create(Processes: Integer; Initializer: TMpProc;
   const InitArgs: array of const; MaxTasksPerChild: Integer;
   ACtx: TMpContext);
 begin
+  CreateTuple(Processes, ProcCallable(Initializer), MpArgs(InitArgs),
+    MaxTasksPerChild, ACtx);
+end;
+
+constructor TMpPool.CreateTuple(Processes: Integer;
+  const Initializer: TMpCallable; const InitArgs: TPickleValue;
+  MaxTasksPerChild: Integer; ACtx: TMpContext);
+begin
   inherited Create;
   FCtx := ACtx;
   if FCtx = nil then
@@ -842,7 +853,7 @@ begin
   FNotifier := TMpSimpleQueue.Create(FCtx);
   FMaxTasks := MaxTasksPerChild;
   FInitializer := Initializer;
-  FInitArgs := MpArgs(InitArgs);
+  FInitArgs := InitArgs;
   if Processes = MP_CPUS then
     Processes := MpCpuCount;
   if Processes < 1 then
@@ -946,9 +957,9 @@ begin
   FOutQueue.Put(V);
 end;
 
-function TMpPool.PoolRef(Func: TMpFunc): TPickleValue;
+function TMpPool.PoolRef(const Fn: TMpCallable): TPickleValue;
 begin
-  Result := FunctionRef(FuncCallable(Func), False);
+  Result := FunctionRef(Fn, False);
 end;
 
 function TMpPool.WorkerCount: Integer;
@@ -963,7 +974,7 @@ var
   Fork: Boolean;
 begin
   Fork := FCtx.StartMethod = 'fork';
-  Init := FunctionRef(ProcCallable(FInitializer), Fork);
+  Init := FunctionRef(FInitializer, Fork);
   { the same arguments as in PoolWorker }
   P := FCtx.NewProcess(@PoolWorker, [FInQueue, FOutQueue, @Init, @FInitArgs,
     FMaxTasks, Fork]);
@@ -1095,7 +1106,7 @@ var
           Ref := PickleNone
         else
           Ref := PoolRef(S.FFunc);
-        PutTask(MpArgs([S.FJob, S.FIndex, Mode, @Ref, @Args]));
+        PutTask(MpArgs([S.FJob, S.FIndex, Mode, @Ref, @Args, @S.FKwds]));
       except
         { the task cannot be sent, so its job fails }
         on E: Exception do
@@ -1238,33 +1249,50 @@ end;
 
 { ---- calls ---- }
 
-function TMpPool.GetSequence(Mode: Integer; Func: TMpFunc;
+function TMpPool.GetSequence(Mode: Integer; const Fn: TMpCallable;
   const Args: TPickleValue; ChunkSize: Int64): TObject;
 var
   S: TTaskSequence;
 begin
   S := TTaskSequence.Create;
   S.FMode := Mode;
-  S.FFunc := Func;
+  S.FFunc := Fn;
   S.FArgs := Args;
+  S.FKwds := PickleDict;
   S.FChunk := ChunkSize;
   Result := S;
 end;
 
-function TMpPool.ApplyAsync(Func: TMpFunc; const Args: TPickleValue;
-  Callback: TMpCallback; ErrorCallback: TMpErrorCallback): TMpAsyncResult;
+function TMpPool.DoApply(const Fn: TMpCallable; const Args,
+  Kwds: TPickleValue; Callback: TMpCallback;
+  ErrorCallback: TMpErrorCallback): TMpAsyncResult;
 var
   S: TTaskSequence;
 begin
   CheckRunning;
   Result := TMpAsyncResult.Create(FCache, Callback, ErrorCallback);
   { 0 marks a job with a single call }
-  S := TTaskSequence(GetSequence(TASK_APPLY, Func, Args, 0));
+  S := TTaskSequence(GetSequence(TASK_APPLY, Fn, Args, 0));
+  S.FKwds := Kwds;
   S.FJob := Result.FJob;
   TSequenceQueue(FTasks).Put(S);
 end;
 
-function TMpPool.DoMap(Mode: Integer; Func: TMpFunc;
+function TMpPool.ApplyAsync(Func: TMpFunc; const Args: TPickleValue;
+  Callback: TMpCallback; ErrorCallback: TMpErrorCallback): TMpAsyncResult;
+begin
+  Result := DoApply(FuncCallable(Func), Args, PickleDict, Callback,
+    ErrorCallback);
+end;
+
+function TMpPool.ApplyAsync(Func: TMpKwFunc; const Args,
+  Kwds: TPickleValue; Callback: TMpCallback;
+  ErrorCallback: TMpErrorCallback): TMpAsyncResult;
+begin
+  Result := DoApply(KwCallable(Func), Args, Kwds, Callback, ErrorCallback);
+end;
+
+function TMpPool.DoMap(Mode: Integer; const Fn: TMpCallable;
   const Items: TPickleValue; ChunkSize: Int64; Callback: TMpCallback;
   ErrorCallback: TMpErrorCallback): TMpAsyncResult;
 var
@@ -1289,12 +1317,12 @@ begin
     ChunkSize := 0;
   Result := TMpAsyncResult.CreateMap(FCache, ChunkSize, N, Callback,
     ErrorCallback);
-  S := TTaskSequence(GetSequence(Mode, Func, L, ChunkSize));
+  S := TTaskSequence(GetSequence(Mode, Fn, L, ChunkSize));
   S.FJob := Result.FJob;
   TSequenceQueue(FTasks).Put(S);
 end;
 
-function TMpPool.DoIMap(Func: TMpFunc; const Items: TPickleValue;
+function TMpPool.DoIMap(const Fn: TMpCallable; const Items: TPickleValue;
   Source: TMpSource; ChunkSize: Int64; Unordered: Boolean): TMpIMapIterator;
 var
   S: TTaskSequence;
@@ -1313,7 +1341,7 @@ begin
   if ChunkSize = 1 then
     Mode := TASK_APPLY;
   Result := TMpIMapIterator.Create(FCache, Unordered, ChunkSize > 1);
-  S := TTaskSequence(GetSequence(Mode, Func, L, ChunkSize));
+  S := TTaskSequence(GetSequence(Mode, Fn, L, ChunkSize));
   S.FJob := Result.FJob;
   S.FSource := Source;
   { it will hear how many tasks there were }
@@ -1336,6 +1364,12 @@ begin
   Result := WaitAndFree(ApplyAsync(Func, Args));
 end;
 
+function TMpPool.Apply(Func: TMpKwFunc; const Args, Kwds: TPickleValue):
+  TPickleValue;
+begin
+  Result := WaitAndFree(ApplyAsync(Func, Args, Kwds));
+end;
+
 function TMpPool.Map(Func: TMpFunc; const Items: TPickleValue;
   ChunkSize: Int64): TPickleValue;
 begin
@@ -1346,7 +1380,7 @@ function TMpPool.MapAsync(Func: TMpFunc; const Items: TPickleValue;
   ChunkSize: Int64; Callback: TMpCallback;
   ErrorCallback: TMpErrorCallback): TMpAsyncResult;
 begin
-  Result := DoMap(TASK_MAP, Func, Items, ChunkSize, Callback,
+  Result := DoMap(TASK_MAP, FuncCallable(Func), Items, ChunkSize, Callback,
     ErrorCallback);
 end;
 
@@ -1360,32 +1394,32 @@ function TMpPool.StarMapAsync(Func: TMpFunc; const Items: TPickleValue;
   ChunkSize: Int64; Callback: TMpCallback;
   ErrorCallback: TMpErrorCallback): TMpAsyncResult;
 begin
-  Result := DoMap(TASK_STARMAP, Func, Items, ChunkSize, Callback,
+  Result := DoMap(TASK_STARMAP, FuncCallable(Func), Items, ChunkSize, Callback,
     ErrorCallback);
 end;
 
 function TMpPool.IMap(Func: TMpFunc; const Items: TPickleValue;
   ChunkSize: Int64): TMpIMapIterator;
 begin
-  Result := DoIMap(Func, Items, nil, ChunkSize, False);
+  Result := DoIMap(FuncCallable(Func), Items, nil, ChunkSize, False);
 end;
 
 function TMpPool.IMap(Func: TMpFunc; Source: TMpSource; ChunkSize: Int64):
   TMpIMapIterator;
 begin
-  Result := DoIMap(Func, PickleNone, Source, ChunkSize, False);
+  Result := DoIMap(FuncCallable(Func), PickleNone, Source, ChunkSize, False);
 end;
 
 function TMpPool.IMapUnordered(Func: TMpFunc; const Items: TPickleValue;
   ChunkSize: Int64): TMpIMapIterator;
 begin
-  Result := DoIMap(Func, Items, nil, ChunkSize, True);
+  Result := DoIMap(FuncCallable(Func), Items, nil, ChunkSize, True);
 end;
 
 function TMpPool.IMapUnordered(Func: TMpFunc; Source: TMpSource;
   ChunkSize: Int64): TMpIMapIterator;
 begin
-  Result := DoIMap(Func, PickleNone, Source, ChunkSize, True);
+  Result := DoIMap(FuncCallable(Func), PickleNone, Source, ChunkSize, True);
 end;
 
 { ---- the end ---- }
@@ -1486,8 +1520,8 @@ var
   Completed: Int64;
 begin
   { each thread calls it, as each process would }
-  if Assigned(FPool.FInitializer) then
-    FPool.FInitializer(FPool.FInitArgs);
+  if IsCallable(FPool.FInitializer) then
+    CallIt(FPool.FInitializer, FPool.FInitArgs, PickleDict);
   Completed := 0;
   while (FPool.FMaxTasks = 0) or (Completed < FPool.FMaxTasks) do
   begin
@@ -1610,8 +1644,8 @@ begin
     FThreads[I].Join;
 end;
 
-function TMpThreadPool.PoolRef(Func: TMpFunc): TPickleValue;
+function TMpThreadPool.PoolRef(const Fn: TMpCallable): TPickleValue;
 begin
   { the address is enough here }
-  Result := FunctionRef(FuncCallable(Func), True);
+  Result := FunctionRef(Fn, True);
 end;

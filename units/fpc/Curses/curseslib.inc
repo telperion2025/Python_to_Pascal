@@ -1841,6 +1841,175 @@ begin
   Result := CallInt('has_key', [Key]) <> 0;
 end;
 
+{ ---- curses.has_key ---- }
+
+const
+  CapabilityNames: array[0..148] of record
+    Key: Integer;
+    Cap: string;
+  end = (
+    (Key: KEY_A1; Cap: 'ka1'),
+    (Key: KEY_A3; Cap: 'ka3'),
+    (Key: KEY_B2; Cap: 'kb2'),
+    (Key: KEY_BACKSPACE; Cap: 'kbs'),
+    (Key: KEY_BEG; Cap: 'kbeg'),
+    (Key: KEY_BTAB; Cap: 'kcbt'),
+    (Key: KEY_C1; Cap: 'kc1'),
+    (Key: KEY_C3; Cap: 'kc3'),
+    (Key: KEY_CANCEL; Cap: 'kcan'),
+    (Key: KEY_CATAB; Cap: 'ktbc'),
+    (Key: KEY_CLEAR; Cap: 'kclr'),
+    (Key: KEY_CLOSE; Cap: 'kclo'),
+    (Key: KEY_COMMAND; Cap: 'kcmd'),
+    (Key: KEY_COPY; Cap: 'kcpy'),
+    (Key: KEY_CREATE; Cap: 'kcrt'),
+    (Key: KEY_CTAB; Cap: 'kctab'),
+    (Key: KEY_DC; Cap: 'kdch1'),
+    (Key: KEY_DL; Cap: 'kdl1'),
+    (Key: KEY_DOWN; Cap: 'kcud1'),
+    (Key: KEY_EIC; Cap: 'krmir'),
+    (Key: KEY_END; Cap: 'kend'),
+    (Key: KEY_ENTER; Cap: 'kent'),
+    (Key: KEY_EOL; Cap: 'kel'),
+    (Key: KEY_EOS; Cap: 'ked'),
+    (Key: KEY_EXIT; Cap: 'kext'),
+    (Key: KEY_F0; Cap: 'kf0'),
+    (Key: KEY_F1; Cap: 'kf1'),
+    (Key: KEY_F10; Cap: 'kf10'),
+    (Key: KEY_F11; Cap: 'kf11'),
+    (Key: KEY_F12; Cap: 'kf12'),
+    (Key: KEY_F13; Cap: 'kf13'),
+    (Key: KEY_F14; Cap: 'kf14'),
+    (Key: KEY_F15; Cap: 'kf15'),
+    (Key: KEY_F16; Cap: 'kf16'),
+    (Key: KEY_F17; Cap: 'kf17'),
+    (Key: KEY_F18; Cap: 'kf18'),
+    (Key: KEY_F19; Cap: 'kf19'),
+    (Key: KEY_F2; Cap: 'kf2'),
+    (Key: KEY_F20; Cap: 'kf20'),
+    (Key: KEY_F21; Cap: 'kf21'),
+    (Key: KEY_F22; Cap: 'kf22'),
+    (Key: KEY_F23; Cap: 'kf23'),
+    (Key: KEY_F24; Cap: 'kf24'),
+    (Key: KEY_F25; Cap: 'kf25'),
+    (Key: KEY_F26; Cap: 'kf26'),
+    (Key: KEY_F27; Cap: 'kf27'),
+    (Key: KEY_F28; Cap: 'kf28'),
+    (Key: KEY_F29; Cap: 'kf29'),
+    (Key: KEY_F3; Cap: 'kf3'),
+    (Key: KEY_F30; Cap: 'kf30'),
+    (Key: KEY_F31; Cap: 'kf31'),
+    (Key: KEY_F32; Cap: 'kf32'),
+    (Key: KEY_F33; Cap: 'kf33'),
+    (Key: KEY_F34; Cap: 'kf34'),
+    (Key: KEY_F35; Cap: 'kf35'),
+    (Key: KEY_F36; Cap: 'kf36'),
+    (Key: KEY_F37; Cap: 'kf37'),
+    (Key: KEY_F38; Cap: 'kf38'),
+    (Key: KEY_F39; Cap: 'kf39'),
+    (Key: KEY_F4; Cap: 'kf4'),
+    (Key: KEY_F40; Cap: 'kf40'),
+    (Key: KEY_F41; Cap: 'kf41'),
+    (Key: KEY_F42; Cap: 'kf42'),
+    (Key: KEY_F43; Cap: 'kf43'),
+    (Key: KEY_F44; Cap: 'kf44'),
+    (Key: KEY_F45; Cap: 'kf45'),
+    (Key: KEY_F46; Cap: 'kf46'),
+    (Key: KEY_F47; Cap: 'kf47'),
+    (Key: KEY_F48; Cap: 'kf48'),
+    (Key: KEY_F49; Cap: 'kf49'),
+    (Key: KEY_F5; Cap: 'kf5'),
+    (Key: KEY_F50; Cap: 'kf50'),
+    (Key: KEY_F51; Cap: 'kf51'),
+    (Key: KEY_F52; Cap: 'kf52'),
+    (Key: KEY_F53; Cap: 'kf53'),
+    (Key: KEY_F54; Cap: 'kf54'),
+    (Key: KEY_F55; Cap: 'kf55'),
+    (Key: KEY_F56; Cap: 'kf56'),
+    (Key: KEY_F57; Cap: 'kf57'),
+    (Key: KEY_F58; Cap: 'kf58'),
+    (Key: KEY_F59; Cap: 'kf59'),
+    (Key: KEY_F6; Cap: 'kf6'),
+    (Key: KEY_F60; Cap: 'kf60'),
+    (Key: KEY_F61; Cap: 'kf61'),
+    (Key: KEY_F62; Cap: 'kf62'),
+    (Key: KEY_F63; Cap: 'kf63'),
+    (Key: KEY_F7; Cap: 'kf7'),
+    (Key: KEY_F8; Cap: 'kf8'),
+    (Key: KEY_F9; Cap: 'kf9'),
+    (Key: KEY_FIND; Cap: 'kfnd'),
+    (Key: KEY_HELP; Cap: 'khlp'),
+    (Key: KEY_HOME; Cap: 'khome'),
+    (Key: KEY_IC; Cap: 'kich1'),
+    (Key: KEY_IL; Cap: 'kil1'),
+    (Key: KEY_LEFT; Cap: 'kcub1'),
+    (Key: KEY_LL; Cap: 'kll'),
+    (Key: KEY_MARK; Cap: 'kmrk'),
+    (Key: KEY_MESSAGE; Cap: 'kmsg'),
+    (Key: KEY_MOVE; Cap: 'kmov'),
+    (Key: KEY_NEXT; Cap: 'knxt'),
+    (Key: KEY_NPAGE; Cap: 'knp'),
+    (Key: KEY_OPEN; Cap: 'kopn'),
+    (Key: KEY_OPTIONS; Cap: 'kopt'),
+    (Key: KEY_PPAGE; Cap: 'kpp'),
+    (Key: KEY_PREVIOUS; Cap: 'kprv'),
+    (Key: KEY_PRINT; Cap: 'kprt'),
+    (Key: KEY_REDO; Cap: 'krdo'),
+    (Key: KEY_REFERENCE; Cap: 'kref'),
+    (Key: KEY_REFRESH; Cap: 'krfr'),
+    (Key: KEY_REPLACE; Cap: 'krpl'),
+    (Key: KEY_RESTART; Cap: 'krst'),
+    (Key: KEY_RESUME; Cap: 'kres'),
+    (Key: KEY_RIGHT; Cap: 'kcuf1'),
+    (Key: KEY_SAVE; Cap: 'ksav'),
+    (Key: KEY_SBEG; Cap: 'kBEG'),
+    (Key: KEY_SCANCEL; Cap: 'kCAN'),
+    (Key: KEY_SCOMMAND; Cap: 'kCMD'),
+    (Key: KEY_SCOPY; Cap: 'kCPY'),
+    (Key: KEY_SCREATE; Cap: 'kCRT'),
+    (Key: KEY_SDC; Cap: 'kDC'),
+    (Key: KEY_SDL; Cap: 'kDL'),
+    (Key: KEY_SELECT; Cap: 'kslt'),
+    (Key: KEY_SEND; Cap: 'kEND'),
+    (Key: KEY_SEOL; Cap: 'kEOL'),
+    (Key: KEY_SEXIT; Cap: 'kEXT'),
+    (Key: KEY_SF; Cap: 'kind'),
+    (Key: KEY_SFIND; Cap: 'kFND'),
+    (Key: KEY_SHELP; Cap: 'kHLP'),
+    (Key: KEY_SHOME; Cap: 'kHOM'),
+    (Key: KEY_SIC; Cap: 'kIC'),
+    (Key: KEY_SLEFT; Cap: 'kLFT'),
+    (Key: KEY_SMESSAGE; Cap: 'kMSG'),
+    (Key: KEY_SMOVE; Cap: 'kMOV'),
+    (Key: KEY_SNEXT; Cap: 'kNXT'),
+    (Key: KEY_SOPTIONS; Cap: 'kOPT'),
+    (Key: KEY_SPREVIOUS; Cap: 'kPRV'),
+    (Key: KEY_SPRINT; Cap: 'kPRT'),
+    (Key: KEY_SR; Cap: 'kri'),
+    (Key: KEY_SREDO; Cap: 'kRDO'),
+    (Key: KEY_SREPLACE; Cap: 'kRPL'),
+    (Key: KEY_SRIGHT; Cap: 'kRIT'),
+    (Key: KEY_SRSUME; Cap: 'kRES'),
+    (Key: KEY_SSAVE; Cap: 'kSAV'),
+    (Key: KEY_SSUSPEND; Cap: 'kSPD'),
+    (Key: KEY_STAB; Cap: 'khts'),
+    (Key: KEY_SUNDO; Cap: 'kUND'),
+    (Key: KEY_SUSPEND; Cap: 'kspd'),
+    (Key: KEY_UNDO; Cap: 'kund'),
+    (Key: KEY_UP; Cap: 'kcuu1'));
+
+function HasKeyEmulated(Key: Integer): Boolean;
+var
+  I: Integer;
+  Value: string;
+begin
+  Result := False;
+  for I := 0 to High(CapabilityNames) do
+    if CapabilityNames[I].Key = Key then
+      { an empty string is false, too }
+      Exit(TigetStr(CapabilityNames[I].Cap, Value) and (Value <> ''));
+end;
+
 procedure InitColor(ColorNumber, R, G, B: Integer);
 var
   Name: string;
@@ -2741,4 +2910,121 @@ begin
   { a "!" stands for the highest bit }
   if (C and $80) <> 0 then
     Result := '!' + Result;
+end;
+
+{ _ctoi(): the number of the one character of a str }
+function CharToInt(const C: string): Int64;
+var
+  Cps: PyTypes.TIntArray;
+begin
+  Cps := PyStr.CodePoints(C);
+  if Length(Cps) <> 1 then
+    raise EPyTypeError.CreateFmt('ord() expected a character, but string ' +
+      'of length %d found', [Length(Cps)]);
+  Result := Cps[0];
+end;
+
+function CharOfInt(C: Int64): string;
+var
+  Cps: PyTypes.TIntArray;
+begin
+  Cps := nil;
+  SetLength(Cps, 1);
+  Cps[0] := C;
+  Result := PyStr.FromCodePoints(Cps);
+end;
+
+function AsciiIsAlnum(const C: string): Boolean;
+begin
+  Result := AsciiIsAlnum(CharToInt(C));
+end;
+
+function AsciiIsAlpha(const C: string): Boolean;
+begin
+  Result := AsciiIsAlpha(CharToInt(C));
+end;
+
+function AsciiIsAscii(const C: string): Boolean;
+begin
+  Result := AsciiIsAscii(CharToInt(C));
+end;
+
+function AsciiIsBlank(const C: string): Boolean;
+begin
+  Result := AsciiIsBlank(CharToInt(C));
+end;
+
+function AsciiIsCntrl(const C: string): Boolean;
+begin
+  Result := AsciiIsCntrl(CharToInt(C));
+end;
+
+function AsciiIsCtrl(const C: string): Boolean;
+begin
+  Result := AsciiIsCtrl(CharToInt(C));
+end;
+
+function AsciiIsDigit(const C: string): Boolean;
+begin
+  Result := AsciiIsDigit(CharToInt(C));
+end;
+
+function AsciiIsGraph(const C: string): Boolean;
+begin
+  Result := AsciiIsGraph(CharToInt(C));
+end;
+
+function AsciiIsLower(const C: string): Boolean;
+begin
+  Result := AsciiIsLower(CharToInt(C));
+end;
+
+function AsciiIsMeta(const C: string): Boolean;
+begin
+  Result := AsciiIsMeta(CharToInt(C));
+end;
+
+function AsciiIsPrint(const C: string): Boolean;
+begin
+  Result := AsciiIsPrint(CharToInt(C));
+end;
+
+function AsciiIsPunct(const C: string): Boolean;
+begin
+  Result := AsciiIsPunct(CharToInt(C));
+end;
+
+function AsciiIsSpace(const C: string): Boolean;
+begin
+  Result := AsciiIsSpace(CharToInt(C));
+end;
+
+function AsciiIsUpper(const C: string): Boolean;
+begin
+  Result := AsciiIsUpper(CharToInt(C));
+end;
+
+function AsciiIsXDigit(const C: string): Boolean;
+begin
+  Result := AsciiIsXDigit(CharToInt(C));
+end;
+
+function AsciiAscii(const C: string): string;
+begin
+  Result := CharOfInt(AsciiAscii(CharToInt(C)));
+end;
+
+function AsciiCtrl(const C: string): string;
+begin
+  Result := CharOfInt(AsciiCtrl(CharToInt(C)));
+end;
+
+function AsciiAlt(const C: string): string;
+begin
+  Result := CharOfInt(AsciiAlt(CharToInt(C)));
+end;
+
+function AsciiUnCtrl(const C: string): string;
+begin
+  Result := AsciiUnCtrl(CharToInt(C));
 end;

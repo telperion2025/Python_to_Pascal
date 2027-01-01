@@ -8,6 +8,7 @@ connection. An operation is ["verb", argument, ...]; each task has a log of
 its own, as the order between tasks depends on the kernel, and so has each
 protocol. units/fpc/Asyncio/asyncnet_program.inc runs the same programs."""
 
+import gc
 import json
 import logging
 import os
@@ -18,6 +19,7 @@ import socket
 import ssl
 import sys
 import tempfile
+import warnings
 import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -208,14 +210,32 @@ class Program:
                             '[SSL: WRONG_VERSION_NUMBER] wrong version number')
         text = re.sub(r'pid=\d+', 'pid=N', text)
         text = re.sub(r'<Process \d+>', '<Process N>', text)
+        text = re.sub(r'<__main__\.Log[A-Za-z]* object', '<Log object', text)
+        text = re.sub(r'(pid|pipe) \d+', r'\1 N', text)
+        text = re.sub(r'took [\d.]+ ?ms', 'took T ms', text)
         return re.sub(r' at 0x[0-9a-f]+', ' at 0x', text)
+
+    def debug_line(self, text):
+        # which pipes are still open when a child ends is a matter of luck
+        text = re.sub(r'^(INFO .*<_UnixSubprocessTransport) .*>',
+                      r'\1>', text)
+        return self.clean(text)
 
     def result(self):
         out = []
         for name in sorted(self.logs):
-            if self.logs[name]:
+            log = self.logs[name]
+            if name in ('debug', 'warnings'):
+                # tasks and transports come in any order
+                log = sorted(self.debug_line(text) for text in log
+                             if not text.startswith('DEBUG Close <') and
+                             # the child may have ended already
+                             'communicate: stdin got' not in text and
+                             not ('exec' in json.dumps(self.source) and
+                                  text.endswith(' was closed by peer')))
+            if log:
                 out.append('[%s]' % name)
-                out += self.logs[name]
+                out += log
         return self.clean('\n'.join(out))
 
     def signal(self, name):
@@ -236,6 +256,10 @@ class Program:
     async def main(self):
         self.loop = asyncio.get_running_loop()
         self.loop.set_exception_handler(self.handler)
+        if 'debug' in self.source:
+            self.loop.set_debug(True)
+            self.loop.slow_callback_duration = 1
+            logging.getLogger('asyncio').setLevel(logging.DEBUG)
         await self.run('main', 'main', {})
         for _ in range(5):
             await asyncio.sleep(0)
@@ -268,8 +292,15 @@ class Program:
             asyncio.run(limited())
         except Failed:
             self.failed = True
+        logging.getLogger('asyncio').setLevel(logging.NOTSET)
         for thing in self.owned:
             thing.close()
+        if 'debug' in self.source:
+            # what was not closed gives warnings
+            self.runner = self.loop = None
+            self.vars.clear()
+            self.events.clear()
+            gc.collect()
         return self.result()
 
     def get(self, scope, name):
@@ -585,6 +616,8 @@ class Program:
                 socket.SOCK_DGRAM if kind == 'dgram' else
                 socket.SOCK_STREAM)
             self.owned.append(s)
+        if 'family' in kw:
+            kw['family'] = socket.AddressFamily(kw['family'])
         for k in 'local_addr', 'remote_addr':
             if k in kw:
                 kw[k] = tuple(kw[k])
@@ -856,6 +889,24 @@ PROGRAMS = [
         ['wait', 'done'], ['sclose', 's'], ['swaitclosed', 's']],
       h=[['rl', 'r'], ['set', 'read'], ['rl', 'r'], ['close', 'w'],
          ['waitclosed', 'w'], ['set', 'done']]),
+    P('not closed', [
+        ['serve', 's', 'h', {}], ['open', 'c', 's', {}], ['rl', 'c.r'],
+        ['listen', 't', {}], ['connect', 'd', 't', {}],
+        ['udp', 'u', {'local': 1}]], h=[['w', 'w', 'hi\n'], ['sleep', 50]]),
+    P('not closed, TLS', [
+        ['listen', 't', {'tls': '1'}], ['connect', 'd', 't', {'tls': '1'}],
+        ['yield', 5]]),
+    P('pipes not closed', [
+        ['pipes', 'r', 'w', {}, {}], ['yield', 3]]),
+    P('processes not closed', [
+        ['exec', 'p', ['sleep', '5'], {
+            'stdin': 'none', 'stdout': 'none', 'stderr': 'null'}],
+        ['yield', 3]]),
+    P('writers dropped', [
+        ['serve', 's', 'h', {}], ['open', 'c', 's', {}],
+        ['drop', 'c.w'], ['drop', 'c.r'], ['drop', 'c.t'], ['sleep', 20],
+        ['sclose', 's']],
+      h=[['drop', 'r'], ['drop', 'w'], ['yield', 2]]),
     P('datagrams', [
         ['udp', 's', {'local': 1, 'echo': 1}],
         ['udp', 'c', {'remote': 's'}], ['repr', 'c'], ['sendto', 'c', 'hi',
@@ -1317,14 +1368,29 @@ class Handler(logging.Handler):
 
     def emit(self, record):
         if self.program:
-            self.program.logs.setdefault('loop', []).append(
-                record.levelname + ' ' + record.getMessage())
+            self.program.logs.setdefault(
+                'loop' if record.levelno >= logging.WARNING else 'debug',
+                []).append(record.levelname + ' ' + record.getMessage())
 
 
 def run(source):
     with tempfile.TemporaryDirectory() as tmp:
+        gc.collect()
         p = Handler.program = Program(source, tmp)
-        text = p.start()
+        with warnings.catch_warnings():
+            warnings.simplefilter('always')
+
+            def show(message, category, *a, **kw):
+                # the sockets and files below the transports have their own
+                if not re.match('unclosed (<socket|file)|subprocess',
+                                str(message)):
+                    p.logs.setdefault('warnings', []).append(
+                        '%s %s' % (category.__name__, message))
+
+            warnings.showwarning = show
+            if 'debug' not in source:
+                warnings.simplefilter('ignore')
+            text = p.start()
         Handler.program = None
         return None if p.failed else text
 
@@ -1334,8 +1400,11 @@ POSIX = re.compile(r"Errno|Error\(\d|unix|\"exec|pexec|pipes|filepipe|"
                    r'"title": ?"sendfile"')
 
 
+LONG = re.compile('lot|flow control|sendfile|reader$|reader |times out')
+
+
 def main():
-    logging.getLogger('asyncio').addHandler(Handler(logging.WARNING))
+    logging.getLogger('asyncio').addHandler(Handler())
     logging.getLogger('asyncio').propagate = False
     steps = []
 
@@ -1365,6 +1434,10 @@ def main():
         if '-t' in sys.argv and sys.argv[-1] not in title:
             continue
         add(title.strip(), json.loads(json.dumps(source)), 4)
+        if not LONG.search(title):
+            # the same once more, with the messages of debug mode
+            add(title.strip() + ', debug',
+                json.loads(json.dumps({**source, 'debug': 1})), 4)
     if '-t' in sys.argv:
         return
     for what, wanted in ('reader', RANDOM_READERS), ('streams',

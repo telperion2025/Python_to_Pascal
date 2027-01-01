@@ -15,8 +15,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| full | 124 | repo port documents complete in-scope API |
-| subset | 21 | partial repo port; documented gaps remain |
+| full | 129 | repo port documents complete in-scope API |
+| subset | 16 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 5 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 0 | portable core possible; OS/external backend needed |
@@ -43,7 +43,7 @@ Total inventoried public module names: **212**.
 | `argparse` | full | solid | ArgParse/ArgParseFiles | argparse translated whole: groups, sub-parsers, parents, formatters, intermixed parsing, argument files, own actions and types, registries, exit_on_error, FileType (ArgParseFiles); 409 CPython parsers; int is Int64, no gettext catalogues | units/fpc + per-unit NOTICE/header |
 | `array` | full | solid | ArrayX | all of arraymodule.c but for pickling: every typecode (u too), slices, concatenation, comparisons, repr, files; LP64 l/L=q/Q; 5000 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `ast` | subset | solid | Ast/AstOpt | Lib/ast.py translated over a parser of the full 3.12 grammar: parse (4 modes) with its SyntaxWarnings, dump, literal_eval, unparse, visitors, locations; nodes are TJsonValue objects; constant folding of the compiler (AstOpt); 1477 CPython steps; adaptations per NOTICE | units/fpc + per-unit NOTICE/header |
-| `asyncio` | subset | solid | Asyncio | event loop, coroutines, tasks, groups, timeouts, locks, queues, threads, signals, Runner; unit AsyncNet: transports, TLS, streams, datagrams, sock_ methods, pipes and subprocesses (Unix) | units/fpc + per-unit NOTICE/header |
+| `asyncio` | subset | solid | Asyncio | event loop, coroutines, asynchronous generators, tasks, groups, timeouts, locks, queues, threads, signals, policies, debug mode, Runner; unit AsyncNet: transports, TLS, streams, datagrams, sock_ methods, pipes, subprocesses and child watchers (Unix); not the proactor loop of Windows | units/fpc + per-unit NOTICE/header |
 | `atexit` | RTL already | — | SysUtils | AddExitProc; no Python atexit register/unregister API match | curated FPC RTL/FCL |
 | `audioop` | out of scope | — | — | not currently targeted | curated scope |
 | `base64` | full | solid | Base64X | b64/b32/b32hex/b16 + a85/b85, the legacy interface over streams and bytes, and the command line; 500 CPython goldens of it | units/fpc + per-unit NOTICE/header |
@@ -74,7 +74,7 @@ Total inventoried public module names: **212**.
 | `crypt` | out of scope | — | — | not currently targeted | curated scope |
 | `csv` | full | solid | Csv | reader/writer/Sniffer transliterated; value API with QUOTE_NONNUMERIC/STRINGS/NOTNULL; DictReader/Writer; in-memory strings; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `ctypes` | RTL already | — | DynLibs | FPC native FFI + DynLibs; no Python ctypes API match | curated FPC RTL/FCL |
-| `curses` | subset | solid | Curses | the module, panels, textpad and ascii, translated over the ncurses library of the system (none on Windows, as in Python); terminfo reader without a library | units/fpc + per-unit NOTICE/header |
+| `curses` | full | solid | Curses | the module, panels, textpad, ascii and has_key, translated over the ncurses library of the system (none on Windows, as in Python); terminfo reader without a library | units/fpc + per-unit NOTICE/header |
 | `dataclasses` | subset | solid | Dataclasses | _process_class and helpers translated over the PyObjects model, which runs dataclasses.py's definitions: @dataclass/field/fields/is_dataclass/make_dataclass with CPython's signatures, reprs, hash table, frozen/kw_only/slots and errors; 495 CPython steps; plus the TJsonValue instance API; instances of model classes not made, per NOTICE | units/fpc + per-unit NOTICE/header |
 | `datetime` | full | solid | DateTimeX/DateTimeTz/DateTimeLocal/DateTimePickle | date, time, datetime, timedelta to the microsecond over the whole range; fromisoformat, strptime, strftime with glibc's flags; isocalendar/ctime/combine; tzinfo subclasses, timezone with a name and folds (DateTimeTz); local time (DateTimeLocal); hash() with Python's values; pickle (DateTimePickle); 13700 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `dbm` | full | solid | Dbm/DbmGnu/DbmNdbm | dbm.dumb, dbm.gnu and dbm.ndbm over the libraries of the system, whichdb and open; 1098 CPython session goldens incl. file bytes | units/fpc + per-unit NOTICE/header |
@@ -133,7 +133,7 @@ Total inventoried public module names: **212**.
 | `modulefinder` | out of scope | — | — | not currently targeted | curated scope |
 | `msilib` | out of scope | — | — | not currently targeted | curated scope |
 | `msvcrt` | out of scope | — | — | not currently targeted | curated scope |
-| `multiprocessing` | subset | solid | Multiprocessing | processes by fork and spawn, locks, queues, pipes and listeners, shared memory, Pool/ThreadPool, managers with proxies | units/fpc + per-unit NOTICE/header |
+| `multiprocessing` | full | solid | Multiprocessing | processes by fork, spawn and forkserver, locks, queues, pipes and listeners, sending connections and sockets, shared memory, ctypes values and structures, Pool/ThreadPool, managers with proxies, resource tracker; unit MpXmlRpc: the xmlrpclib serializer | units/fpc + per-unit NOTICE/header |
 | `netrc` | full | solid | Netrc | lexer + machine/default/macdef + security check, and the retry in the encoding of the locale | units/fpc + per-unit NOTICE/header |
 | `nis` | out of scope | — | — | not currently targeted | curated scope |
 | `nntplib` | full | solid | Nntplib | NNTP, NNTP_SSL and STARTTLS over real sockets, every command, overviews, posting, decode_header | units/fpc + per-unit NOTICE/header |
@@ -148,7 +148,7 @@ Total inventoried public module names: **212**.
 | `ossaudiodev` | out of scope | — | — | not currently targeted | curated scope |
 | `pathlib` | full | solid | PathLib | pathlib.py translated: pure posix/windows paths, match, glob/rglob selectors, walk, stat/lstat and is_* tests, read/write, resolve, owner/group, chmod/lchmod, symlink_to/hardlink_to (Windows too), expanduser with ~user; 1500 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `pdb` | out of scope | — | — | not currently targeted | curated scope |
-| `pickle` | subset | solid | Pickle | protocols 0-5, both directions, byte-identical to the C pickler, for the built-in types and those of datetime and zoneinfo; tree values, REDUCE subset; 8331 checks against CPython; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `pickle` | full | solid | Pickle | protocols 0-5, both directions, byte-identical to the C pickler; plain values in the unit Pickle, and in PickleObjects shared and circular structures, objects of classes, persistent ids, buffers, Pickler and Unpickler; 21576 checks against CPython; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `pickletools` | full | solid | PickleTools | genops (lazy)/dis (indentlevel, memo, annotate)/optimize with generated opcode and stack tables; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `pipes` | out of scope | — | — | not currently targeted | curated scope |
 | `pkgutil` | out of scope | — | — | not currently targeted | curated scope |
@@ -194,7 +194,7 @@ Total inventoried public module names: **212**.
 | `sre_compile` | out of scope | — | — | not currently targeted | curated scope |
 | `sre_constants` | out of scope | — | — | not currently targeted | curated scope |
 | `sre_parse` | out of scope | — | — | not currently targeted | curated scope |
-| `ssl` | subset | solid | Ssl | SSLContext, SSLSocket over SocketX, SSLObject and MemoryBIO, sessions, ALPN, SNI, client certificates, certificate decoding and the SSLError family over OpenSSL 1.1.1/3; needs its libraries at run time | units/fpc + per-unit NOTICE/header |
+| `ssl` | full | solid | Ssl | SSLContext, SSLSocket over SocketX, SSLObject and MemoryBIO, sessions, ALPN, SNI, client certificates, certificate decoding and the SSLError family over OpenSSL 1.1.1/3, whose libraries it needs at run time; unit SslEnums: the enums | units/fpc + per-unit NOTICE/header |
 | `stat` | full | solid | Stat | mode constants, predicates and filemode; os.stat_result with nanoseconds | units/fpc + per-unit NOTICE/header |
 | `statistics` | full | solid | Statistics/StatisticsExact | every function, exact as in Python: over arrays of Double (Statistics), and over int, Fraction, Decimal and mixtures (StatisticsExact); NormalDist; 7600 CPython goldens; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `string` | full | solid | StringX/StringTemplate | constants, capwords, Template with patterns of its own (StringTemplate) and Formatter (PEP 3101 over TJsonValue); the methods of str are in the unit PyStr; see NOTICE | units/fpc + per-unit NOTICE/header |
@@ -216,7 +216,7 @@ Total inventoried public module names: **212**.
 | `threading` | full | solid | Threading | translation of threading.py over the _thread primitives (lock, RLock, _local), with its clean-up after a fork; method targets; no settrace/setprofile, for there is no interpreter; CPython sessions | units/fpc + per-unit NOTICE/header |
 | `time` | full | solid | TimeX | timemodule.c translated: every clock with get_clock_info, sleep, struct_time, gmtime/localtime/mktime/strftime over the C library, _strptime.py; 5941 CPython goldens; see NOTICE for the changed names | units/fpc + per-unit NOTICE/header |
 | `timeit` | full | solid | TimeIt | Timer, timeit, repeat, autorange, print_exc, the command line, the collector off while timing; statements are procedures, not strings; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `tkinter` | subset | usable | Tkinter | _tkinter and Lib/tkinter translated over the Tcl/Tk 8.6 libraries of the system: all widgets, ttk, font, the dialogs, scrolledtext, dnd; 890 steps recorded from CPython 3.12 on Linux; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `tkinter` | full | usable | Tkinter | _tkinter and Lib/tkinter translated over the Tcl/Tk 8.6 libraries of the system: all widgets, ttk, tix, font, the dialogs, scrolledtext, dnd; 976 and 494 checks against CPython 3.12 on Linux; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `token` | full | solid | Tokenize | token.py: the token numbers, tok_name, EXACT_TOKEN_TYPES, ISTERMINAL, ISNONTERMINAL, ISEOF; checked against CPython 3.12 | units/fpc + per-unit NOTICE/header |
 | `tokenize` | full | solid | Tokenize | generate_tokens translated from Parser/tokenizer.c in its extra-token mode, with tokenize.py's untokenize (both modes), detect_encoding, tokenize over bytes, open, the command line, and token.py; 2164 CPython steps; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `tomllib` | full | solid | TomlLib | load and loads with parse_float, integers of any size, dates and times as text or DateTimeX records; 1958 CPython goldens; toml-test 208/208 valid and 509/509 invalid | units/fpc + per-unit NOTICE/header |

@@ -573,45 +573,64 @@ begin
   Functions[I].Fn := Fn;
 end;
 
-procedure MpRegister(const Name: string; Func: TMpFunc);
-var
-  Fn: TMpCallable;
-begin
-  Fn.Func := Func;
-  Fn.Proc := nil;
-  AddFunction(Name, Fn);
-end;
-
-procedure MpRegister(const Name: string; Proc: TMpProc);
-var
-  Fn: TMpCallable;
-begin
-  Fn.Func := nil;
-  Fn.Proc := Proc;
-  AddFunction(Name, Fn);
-end;
-
 function NoCallable: TMpCallable;
 begin
-  Result.Func := nil;
-  Result.Proc := nil;
+  Result := Default(TMpCallable);
 end;
 
 function FuncCallable(Func: TMpFunc): TMpCallable;
 begin
+  Result := NoCallable;
   Result.Func := Func;
-  Result.Proc := nil;
 end;
 
 function ProcCallable(Proc: TMpProc): TMpCallable;
 begin
-  Result.Func := nil;
+  Result := NoCallable;
   Result.Proc := Proc;
+end;
+
+function KwCallable(Func: TMpKwFunc): TMpCallable;
+begin
+  Result := NoCallable;
+  Result.KwFunc := Func;
+end;
+
+procedure MpRegister(const Name: string; Func: TMpFunc);
+begin
+  AddFunction(Name, FuncCallable(Func));
+end;
+
+procedure MpRegister(const Name: string; Proc: TMpProc);
+begin
+  AddFunction(Name, ProcCallable(Proc));
+end;
+
+procedure MpRegister(const Name: string; Func: TMpKwFunc);
+begin
+  AddFunction(Name, KwCallable(Func));
+end;
+
+procedure MpRegister(const Name: string; Proc: TMpKwProc);
+var
+  Fn: TMpCallable;
+begin
+  Fn := NoCallable;
+  Fn.KwProc := Proc;
+  AddFunction(Name, Fn);
 end;
 
 function IsCallable(const Fn: TMpCallable): Boolean;
 begin
-  Result := Assigned(Fn.Func) or Assigned(Fn.Proc);
+  Result := Assigned(Fn.Func) or Assigned(Fn.Proc) or
+    Assigned(Fn.KwFunc) or Assigned(Fn.KwProc);
+end;
+
+function SameCallable(const A, B: TMpCallable): Boolean;
+begin
+  { only one of the fields is set, the others are nil }
+  Result := (A.Func = B.Func) and (A.Proc = B.Proc) and
+    (A.KwFunc = B.KwFunc) and (A.KwProc = B.KwProc);
 end;
 
 { the pickle of a function is its name }
@@ -622,9 +641,7 @@ begin
   if not IsCallable(Fn) then
     Exit(PickleNone);
   for I := 0 to High(Functions) do
-    { only one of the two fields is set, the other is nil }
-    if (Functions[I].Fn.Func = Fn.Func) and (Functions[I].Fn.Proc = Fn.Proc)
-      then
+    if SameCallable(Functions[I].Fn, Fn) then
       Exit(PickleStr(Functions[I].Name));
   raise EMpPicklingError.Create('Can''t pickle a function that was not ' +
     'given to MpRegister');
@@ -645,17 +662,25 @@ begin
 { the text that Python shows for a missing function }
 end;
 
-function CallIt(const Fn: TMpCallable; const Args: TPickleValue):
+function CallIt(const Fn: TMpCallable; const Args, Kwds: TPickleValue):
   TPickleValue;
 begin
+  { a procedure gives None, as in Python }
+  Result := PickleNone;
+  if Assigned(Fn.KwFunc) then
+    Exit(Fn.KwFunc(Args, Kwds));
+  if Assigned(Fn.KwProc) then
+  begin
+    Fn.KwProc(Args, Kwds);
+    Exit;
+  end;
+  if Kwds.Keys <> nil then
+    raise EPyTypeError.Create('the function got an unexpected keyword ' +
+      'argument ' + MpRepr(Kwds.Keys[0]));
   if Assigned(Fn.Func) then
     Result := Fn.Func(Args)
   else
-  begin
-    { a procedure gives None, as in Python }
     Fn.Proc(Args);
-    Result := PickleNone;
-  end;
 end;
 
 procedure MpRegisterClass(AClass: TMpObjectClass);
@@ -685,6 +710,19 @@ end;
 threadvar
   { the process that is being started by "spawn" }
   SpawningPopen: TMpPopen;
+
+var
+  { what the process of a fork server got from its parent; an index into
+    this stands for a descriptor }
+  InheritedFds: array of LongInt;
+
+{ DupFd.detach: the handle for a number that DuplicateForChild gave }
+function InheritedHandle(N: TMpHandle): TMpHandle;
+begin
+  Result := N;
+  if InheritedFds <> nil then
+    Result := InheritedFds[N];
+end;
 
 function HasGlobal(const V: TPickleValue; const Module: string): Boolean;
 var
@@ -828,6 +866,32 @@ begin
   finally
     Seen.Free;
   end;
+end;
+
+{ ---- other ways to send values ---- }
+
+var
+  Serializers: array of TMpSerializer;
+
+procedure MpRegisterSerializer(const Name: string; Dumps: TMpDumps;
+  Loads: TMpLoads);
+var
+  S: TMpSerializer;
+begin
+  S.Name := Name;
+  S.Dumps := Dumps;
+  S.Loads := Loads;
+  Insert(S, Serializers, 0);
+end;
+
+function SerializerOf(const Name: string): TMpSerializer;
+var
+  I: Integer;
+begin
+  for I := 0 to High(Serializers) do
+    if Serializers[I].Name = Name then
+      Exit(Serializers[I]);
+  raise EPyKeyError.Create(PythonReprStr(Name));
 end;
 
 { ---- the list of objects that notice a fork ---- }

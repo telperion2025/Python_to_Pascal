@@ -492,7 +492,7 @@ end;
 function TQueryDialog.Validate: Boolean;
 const
   ErrorMessage: array[TQueryKind] of string = ('Not an integer.',
-    'Not a floating point value.', '');
+    'Not a floating-point value.', '');
 var
   Res: TTkValue;
 begin

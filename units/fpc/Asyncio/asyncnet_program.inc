@@ -157,6 +157,8 @@ type
   public
     constructor Create(const Source: string);
     destructor Destroy; override;
+    procedure OnWarning(const Rec: TWarningRecord);
+    procedure SortLog(const Name: string);
     function Run: string;
   end;
 
@@ -455,8 +457,13 @@ end;
 
 procedure TNetLogHandler.Emit(var Rec: TLogRecord);
 begin
-  if (CurrentNet <> nil) and (Rec.LevelNo >= LOG_WARNING) then
+  if CurrentNet = nil then
+    Exit;
+  if Rec.LevelNo >= LOG_WARNING then
     CurrentNet.LogOf('loop').Add(Rec.LevelName + ' ' +
+      LogRecordGetMessage(Rec))
+  else
+    CurrentNet.LogOf('debug').Add(Rec.LevelName + ' ' +
       LogRecordGetMessage(Rec));
 end;
 
@@ -533,7 +540,7 @@ end;
 function TNetProgram.Clean(const Text: string): string;
 var
   I, P, E: Integer;
-  Port: string;
+  Port, Name: string;
 begin
   Result := StringReplace(Text, FTmp, 'DIR', [rfReplaceAll]);
   for I := 0 to High(FPorts) do
@@ -562,6 +569,22 @@ begin
     '[SSL: WRONG_VERSION_NUMBER] wrong version number', [rfReplaceAll]);
   Result := MaskDigits(Result, 'pid=', 'N', False);
   Result := MaskDigits(Result, '<Process ', 'N', False);
+  Result := MaskDigits(Result, 'pid ', 'N', False);
+  Result := MaskDigits(Result, 'pipe ', 'N', False);
+  P := Pos(' took ', Result);
+  while P > 0 do
+  begin
+    E := P + 6;
+    while (E <= Length(Result)) and (Result[E] in ['0'..'9', '.', ' ']) do
+      Inc(E);
+    if Copy(Result, E, 2) = 'ms' then
+      Result := Copy(Result, 1, P + 5) + 'T ' + Copy(Result, E, MaxInt);
+    P := Pos(' took ', Result, P + 1);
+  end;
+  for Name in TStringArray.Create('Protocol', 'Buffered', 'Datagram',
+    'Process') do
+    Result := StringReplace(Result, '<TLog' + Name + ' object',
+      '<Log object', [rfReplaceAll]);
   Result := MaskDigits(Result, ' at 0x', '', True);
   P := Pos(' (_ssl.c:', Result);
   while P > 0 do
@@ -653,6 +676,12 @@ var
   I: Integer;
 begin
   FLoop.ExceptionHandler := @OnError;
+  if Has(FSource, 'debug') then
+  begin
+    FLoop.Debug := True;
+    FLoop.SlowCallbackDuration := 1;
+    LogGetLogger('asyncio').SetLevel(LOG_DEBUG);
+  end;
   RunProc('main', 'main', Default(TNetScope));
   for I := 1 to 5 do
     AsyncSleep(0);
@@ -664,14 +693,63 @@ begin
   AsyncWaitFor(Coro(@Main), 20);
 end;
 
+procedure TNetProgram.OnWarning(const Rec: TWarningRecord);
+begin
+  LogOf('warnings').Add(Rec.CategoryName + ' ' + Rec.Message);
+end;
+
+procedure TNetProgram.SortLog(const Name: string);
+const
+  Child = '<_UnixSubprocessTransport';
+var
+  Log: TStringList;
+  I, J, P: Integer;
+  Processes: Boolean;
+begin
+  Log := LogOf(Name);
+  Processes := Pos('exec"', Json.JsonDump(FSource)) > 0;
+  for I := Log.Count - 1 downto 0 do
+    if (Copy(Log[I], 1, 13) = 'DEBUG Close <') or
+      (Pos('communicate: stdin got', Log[I]) > 0) or (Processes and
+      (Copy(Log[I], Length(Log[I]) - 18, 19) = ' was closed by peer')) then
+      Log.Delete(I)
+    else
+    begin
+      { which pipes are still open when a child ends is a matter of luck }
+      P := Pos(Child, Log[I]);
+      if (P > 0) and (Copy(Log[I], 1, 5) = 'INFO ') then
+        Log[I] := Copy(Log[I], 1, P + Length(Child) - 1) +
+          Copy(Log[I], RPos('>', Log[I]), MaxInt);
+      Log[I] := Clean(Log[I]);
+    end;
+  for I := 1 to Log.Count - 1 do
+  begin
+    J := I;
+    while (J > 0) and (CompareStr(Log[J - 1], Log[J]) > 0) do
+    begin
+      Log.Exchange(J - 1, J);
+      Dec(J);
+    end;
+  end;
+end;
+
 function TNetProgram.Run: string;
 var
   Names: TStringArray;
   I, J, Best: Integer;
   Log: TStringList;
   Swap: string;
+  Keep: TCatchWarnings;
 begin
   CurrentNet := Self;
+  Keep := nil;
+  if Has(FSource, 'debug') then
+  begin
+    Keep := TCatchWarnings.Create(DefaultWarnings);
+    Keep.Enter;
+    DefaultWarnings.SimpleFilterStr('always');
+    DefaultWarnings.OnShowWarning := @OnWarning;
+  end;
   try
     AsyncRun(Coro(@Limited));
   except
@@ -679,6 +757,18 @@ begin
       LogOf('main').Add('- ' + AsyncExcRepr(E));
   end;
   FLoop := nil;
+  LogGetLogger('asyncio').SetLevel(LOG_NOTSET);
+  if Keep <> nil then
+  begin
+    { what was not closed gives warnings }
+    FVars.Clear;
+    FEvents.Clear;
+    Keep.Exit(Default(TContextExcInfo));
+    Keep.Free;
+    { tasks and transports come in any order }
+    SortLog('debug');
+    SortLog('warnings');
+  end;
   CurrentNet := nil;
   Names := nil;
   SetLength(Names, FLogs.Count);

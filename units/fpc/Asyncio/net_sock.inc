@@ -217,9 +217,13 @@ end;
 
 destructor TAsyncNetLoop.Destroy;
 var
+  I: Integer;
   T: TNetTransport;
   Keep: IAsyncTransport;
 begin
+  if FTransports <> nil then
+    for I := 0 to FTransports.Count - 1 do
+      TNetTransport(FTransports[I]).WarnOpen;
   { end the connections that are left, the newest first }
   while (FTransports <> nil) and (FTransports.Count > 0) do
   begin
@@ -283,13 +287,34 @@ begin
     raise EPyValueError.Create('the socket must be non-blocking');
 end;
 
+function AddrInfoRepr(const Infos: TAddrInfoArray): string;
+var
+  I: Integer;
+begin
+  Result := '[';
+  for I := 0 to High(Infos) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + '(' + FamilyRepr(Infos[I].Family) + ', ' +
+      KindRepr(Infos[I].Kind) + ', ' + IntToStr(Infos[I].Proto) + ', ' +
+      PythonReprStr(Infos[I].CanonName) + ', ' + AddrRepr(Infos[I].Addr) +
+      ')';
+  end;
+  Result := Result + ']';
+end;
+
 function TAsyncNetLoop.GetAddrInfo(const Host, Service: string;
   Family: Integer; Kind: Integer; Proto: Integer; Flags: Integer):
   TAddrInfoArray;
 var
   Job: TNetJob;
   Keep: IInterface;
+  Info: string;
+  Start: Double;
 begin
+  Info := '';
+  Start := 0;
   Job := TNetJob.Create;
   Keep := Job;
   Job.Kind := njAddrInfo;
@@ -299,9 +324,34 @@ begin
   Job.SockKind := Kind;
   Job.Proto := Proto;
   Job.Flags := Flags;
+  if Debug then
+  begin
+    Info := HostText(Host) + ':' + PortRepr(Service);
+    if Family <> 0 then
+      Info := Info + ', family=' + FamilyRepr(Family);
+    if Kind <> 0 then
+      Info := Info + ', type=' + KindRepr(Kind);
+    if Proto <> 0 then
+      Info := Info + ', proto=' + IntToStr(Proto);
+    if Flags <> 0 then
+      Info := Info + ', flags=' + FlagsRepr(Flags);
+    LogDebug('Get address info ' + Info);
+    Start := Time;
+  end;
   { waits for the thread }
   Job.Run(Self);
   Result := Job.Infos;
+  if Info <> '' then
+  begin
+    Start := Time - Start;
+    Info := 'Getting address info ' + Info + ' took ' +
+      FloatToStrF(Start * 1000, ffFixed, 18, 3) + 'ms: ' +
+      AddrInfoRepr(Result);
+    if Start >= SlowCallbackDuration then
+      LogInfo(Info)
+    else
+      LogDebug(Info);
+  end;
   Keep := nil;
 end;
 

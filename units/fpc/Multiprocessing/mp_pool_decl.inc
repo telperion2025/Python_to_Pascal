@@ -78,7 +78,7 @@
     FState, FWorkersState, FTasksState, FResultsState: TMpPoolState;
     FCtx: TMpContext;
     FCount, FMaxTasks: Integer;
-    FInitializer: TMpProc;
+    FInitializer: TMpCallable;
     FInitArgs: TPickleValue;
     FWorkers: array of TMpProcess;
     FInQueue, FOutQueue, FNotifier: TMpSimpleQueue;
@@ -91,12 +91,15 @@
     procedure HandleTasks;
     procedure HandleResults;
     procedure DoTerminate;
-    function GetSequence(Mode: Integer; Func: TMpFunc;
+    function GetSequence(Mode: Integer; const Fn: TMpCallable;
       const Args: TPickleValue; ChunkSize: Int64): TObject;
-    function DoMap(Mode: Integer; Func: TMpFunc; const Items: TPickleValue;
-      ChunkSize: Int64; Callback: TMpCallback;
+    function DoApply(const Fn: TMpCallable; const Args, Kwds: TPickleValue;
+      Callback: TMpCallback; ErrorCallback: TMpErrorCallback):
+      TMpAsyncResult;
+    function DoMap(Mode: Integer; const Fn: TMpCallable;
+      const Items: TPickleValue; ChunkSize: Int64; Callback: TMpCallback;
       ErrorCallback: TMpErrorCallback): TMpAsyncResult;
-    function DoIMap(Func: TMpFunc; const Items: TPickleValue;
+    function DoIMap(const Fn: TMpCallable; const Items: TPickleValue;
       Source: TMpSource; ChunkSize: Int64; Unordered: Boolean):
       TMpIMapIterator;
     function WaitAndFree(R: TMpAsyncResult): TPickleValue;
@@ -115,7 +118,7 @@
     procedure WaitForUpdates; virtual;
     procedure TerminateWorkers; virtual;
     procedure JoinWorkers; virtual;
-    function PoolRef(Func: TMpFunc): TPickleValue; virtual;
+    function PoolRef(const Fn: TMpCallable): TPickleValue; virtual;
     function PyType: string; virtual;
   public
     { MaxTasksPerChild 0 is None }
@@ -124,11 +127,21 @@
     constructor Create(Processes: Integer; Initializer: TMpProc;
       const InitArgs: array of const; MaxTasksPerChild: Integer = 0;
       ACtx: TMpContext = nil);
+    { used by this unit: the initializer with a tuple for it }
+    constructor CreateTuple(Processes: Integer;
+      const Initializer: TMpCallable; const InitArgs: TPickleValue;
+      MaxTasksPerChild: Integer; ACtx: TMpContext);
     { terminates it, if it still runs }
     destructor Destroy; override;
     { Func(*Args) }
     function Apply(Func: TMpFunc; const Args: TPickleValue): TPickleValue;
     function ApplyAsync(Func: TMpFunc; const Args: TPickleValue;
+      Callback: TMpCallback = nil; ErrorCallback: TMpErrorCallback = nil):
+      TMpAsyncResult;
+    { Func(*Args, **Kwds) }
+    function Apply(Func: TMpKwFunc; const Args, Kwds: TPickleValue):
+      TPickleValue;
+    function ApplyAsync(Func: TMpKwFunc; const Args, Kwds: TPickleValue;
       Callback: TMpCallback = nil; ErrorCallback: TMpErrorCallback = nil):
       TMpAsyncResult;
     { Func(Item) for all items; ChunkSize 0 is None }
@@ -178,7 +191,7 @@
     procedure WaitForUpdates; override;
     procedure TerminateWorkers; override;
     procedure JoinWorkers; override;
-    function PoolRef(Func: TMpFunc): TPickleValue; override;
+    function PoolRef(const Fn: TMpCallable): TPickleValue; override;
     function PyType: string; override;
   public
     destructor Destroy; override;

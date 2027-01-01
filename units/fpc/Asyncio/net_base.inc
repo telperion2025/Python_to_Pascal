@@ -26,6 +26,35 @@ begin
   LogGetLogger('asyncio').Warning(Text);
 end;
 
+procedure LogDebug(const Text: string);
+begin
+  LogGetLogger('asyncio').Debug(Text);
+end;
+
+procedure LogInfo(const Text: string);
+begin
+  LogGetLogger('asyncio').Info(Text);
+end;
+
+{ "%r: %s" with exc_info=True }
+procedure LogDebugExc(const Text: string; const Exc: IAsyncExc);
+begin
+  LogGetLogger('asyncio').Debug(Text, [], LogKwExcInfo(LogExcInfo(
+    AsyncExcName(Exc.Exc), Exc.Exc.Message)));
+end;
+
+{ a ResourceWarning of a destructor, which must not raise }
+procedure WarnUnclosed(const Text: string);
+begin
+  try
+    Warn(Text, EResourceWarning);
+  except
+    on E: Exception do
+      { the program turns warnings into errors: "Exception ignored in" }
+      LogGetLogger('asyncio').Error('Exception ignored: ' + E.Message);
+  end;
+end;
+
 { ---- a queue of bytes ---- }
 
 type
@@ -571,6 +600,59 @@ end;
 
 { ---- sockets as texts ---- }
 
+{ repr() of socket.AddressFamily }
+function FamilyRepr(Family: Integer): string;
+begin
+  if Family = AF_INET then
+    Result := '<AddressFamily.AF_INET: '
+  else if Family = AF_INET6 then
+    Result := '<AddressFamily.AF_INET6: '
+  else
+    Exit(IntToStr(Family));
+  Result := Result + IntToStr(Family) + '>';
+end;
+
+function KindRepr(Kind: Integer): string;
+begin
+  if Kind = SOCK_STREAM then
+    Result := '<SocketKind.SOCK_STREAM: '
+  else if Kind = SOCK_DGRAM then
+    Result := '<SocketKind.SOCK_DGRAM: '
+  else
+    Exit(IntToStr(Kind));
+  Result := Result + IntToStr(Kind) + '>';
+end;
+
+{ repr() of socket.AddressInfo, or of a number with other bits }
+function FlagsRepr(Flags: Integer): string;
+begin
+  Result := IntToStr(Flags);
+  if Flags = AI_PASSIVE then
+    Result := '<AddressInfo.AI_PASSIVE: ' + Result + '>';
+end;
+
+{ str() of a host }
+function HostText(const Host: string): string;
+begin
+  Result := Host;
+  if Host = '' then
+    Result := 'None';
+end;
+
+{ repr() of a port }
+function PortRepr(const Service: string): string;
+var
+  Port, Code: Integer;
+begin
+  if Service = '' then
+    Exit('None');
+  Val(Service, Port, Code);
+  if Code = 0 then
+    Result := IntToStr(Port)
+  else
+    Result := PythonReprStr(Service);
+end;
+
 function AsyncSocketRepr(Sock: TPySocket): string;
 var
   A: TSockAddress;
@@ -579,7 +661,11 @@ var
   begin
     { an address that does not exist or is empty is left out }
     if (A.Shape <> asNone) and not ((A.Shape = asUnix) and (A.Path = '')) then
-      Result := Result + ', ' + Name + '=' + AddrRepr(A);
+      { str() of the address }
+      if A.Shape = asUnix then
+        Result := Result + ', ' + Name + '=' + A.Path
+      else
+        Result := Result + ', ' + Name + '=' + AddrRepr(A);
   end;
 
 begin

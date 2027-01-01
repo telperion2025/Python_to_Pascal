@@ -31,6 +31,8 @@ from tkinter.ttk import Style
 HERE = os.path.dirname(os.path.abspath(__file__))
 STEPS = os.path.join(HERE, 'goldens', 'tkinter_steps.txt')
 UNITS = os.path.join(HERE, '..', 'units', 'fpc', 'Tkinter')
+STEPS_INC = 'tkinter_steps.inc'
+PROGRAMS = ('test_Tkinter', 'src/tkinter_goldens.py')
 RECORDER = r'''
 set log {}
 set quiet 0
@@ -379,10 +381,9 @@ def main():
                 source, _, pascal = line.partition(' ## ')
                 sections[-1].add(source, pascal, answer(source))
     root.destroy()
-    path = os.path.join(UNITS, 'tkinter_steps.inc')
+    path = os.path.join(UNITS, STEPS_INC)
     with open(path, 'w', newline='\n') as f:
-        f.write('{ Steps of test_Tkinter, written by '
-                'src/tkinter_goldens.py from CPython\n'
+        f.write('{ Steps of %s, written by %s from CPython\n' % PROGRAMS +
                 f'  {".".join(map(str, sys.version_info[:3]))} and Tk '
                 f'{tkinter.Tcl().eval("info patchlevel")}. Do not edit. }}'
                 '\n\nconst\n  { writes down the commands that come from '

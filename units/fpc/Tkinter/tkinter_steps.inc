@@ -1,5 +1,5 @@
 { Steps of test_Tkinter, written by src/tkinter_goldens.py from CPython
-  3.12.3 and Tk 8.6.14. Do not edit. }
+  3.12.13 and Tk 8.6.14. Do not edit. }
 
 const
   { writes down the commands that come from outside of Tcl }
@@ -624,6 +624,219 @@ begin
   end;
   Step('i.get()',
     ' => !_tkinter.TclError: expected floating-point number but got "no"');
+  V.SetValue(TkTuple(['a', 'b c']));
+  Step('v.set((''a'', ''b c''))', ' => None');
+  R(V.Get);
+  Step('v.get()', ' => (''a'', ''b c'')');
+  V.SetValue(TkTuple(['a']));
+  Step('v.set((''a'',))', ' => None');
+  R(V.Get);
+  Step('v.get()', ' => (''a'',)');
+  V.SetValue(TkTuple([1, 2.5, TkTuple(['x', 'it''s']), True, #$C3#$A9#10]));
+  Step('v.set((1, 2.5, (''x'', "it''s"), True, ''\u00e9\n''))', ' => None');
+  R(V.Get);
+  Step('v.get()', ' => (1, 2.5, (''x'', "it''s"), 1, '''#$C3#$A9'\\n'')');
+  V.SetValue(TkTuple([]));
+  Step('v.set(())', ' => None');
+  R(V.Get);
+  Step('v.get()', ' => ''''');
+  V.SetValue(12);
+  Step('v.set(12)', ' => None');
+  R(V.Get);
+  Step('v.get()', ' => 12');
+  V.SetValue(1.5);
+  Step('v.set(1.5)', ' => None');
+  R(V.Get);
+  Step('v.get()', ' => 1.5');
+end;
+
+procedure TestTracing;
+begin
+  Open('Tracing');
+  R(Root.Tk.GetTrace);
+  Step('root.tk.gettrace()', ' => None');
+  Root.Tk.SetTrace(@CbArgs);
+  Step('root.tk.settrace(cbargs)',
+    'cbargs ((eval, set quiet 1; set x $log; set log {}; set quiet 0; set' +
+      ' x)) => None');
+  Root.Title('A title');
+  Step('root.title(''A title'')',
+    'cbargs ((wm, title, ., A title)); cbargs ((eval, set quiet 1; set x ' +
+      '$log; set log {}; set quiet 0; set x)); wm title . {A title} => ''''');
+  R(Root.Tk.Eval('set a {b c}'));
+  Step('root.tk.eval(''set a {b c}'')',
+    'cbargs ((eval, set a {b c})); cbargs ((eval, set quiet 1; set x $log' +
+      '; set log {}; set quiet 0; set x)) => b c');
+  R(Root.Tk.RecordScript('set a 5'));
+  Step('root.tk.record(''set a 5'')',
+    'cbargs ((history, add, set a 5, exec)); cbargs ((eval, set quiet 1; ' +
+      'set x $log; set log {}; set quiet 0; set x)) => ''''');
+  R(Root.Tk.ExprString('1 + 2'));
+  Step('root.tk.exprstring(''1 + 2'')',
+    'cbargs ((expr, 1 + 2)); cbargs ((eval, set quiet 1; set x $log; set ' +
+      'log {}; set quiet 0; set x)) => 3');
+  R(Root.Tk.ExprLong('1 + 2'));
+  Step('root.tk.exprlong(''1 + 2'')',
+    'cbargs ((expr, 1 + 2)); cbargs ((eval, set quiet 1; set x $log; set ' +
+      'log {}; set quiet 0; set x)) => 3');
+  R(Root.Tk.ExprDouble('1 + 2'));
+  Step('root.tk.exprdouble(''1 + 2'')',
+    'cbargs ((expr, 1 + 2)); cbargs ((eval, set quiet 1; set x $log; set ' +
+      'log {}; set quiet 0; set x)) => 3.0');
+  R(Root.Tk.ExprBoolean('1 + 2'));
+  Step('root.tk.exprboolean(''1 + 2'')',
+    'cbargs ((expr, 1 + 2)); cbargs ((eval, set quiet 1; set x $log; set ' +
+      'log {}; set quiet 0; set x)) => 1');
+  Root.Tk.SetVar('b', 'x y');
+  Step('root.tk.setvar(''b'', ''x y'')',
+    'cbargs ((set, b, x y)); cbargs ((eval, set quiet 1; set x $log; set ' +
+      'log {}; set quiet 0; set x)) => None');
+  Root.Tk.SetVar('arr', 'k', TkTuple([1, 'z']));
+  Step('root.tk.setvar(''arr'', ''k'', (1, ''z''))',
+    'cbargs ((set, arr(k), (1, z))); cbargs ((eval, set quiet 1; set x $l' +
+      'og; set log {}; set quiet 0; set x)) => None');
+  R(Root.Tk.GetVar('arr', 'k'));
+  Step('root.tk.getvar(''arr'', ''k'')',
+    'cbargs ((eval, set quiet 1; set x $log; set log {}; set quiet 0; set' +
+      ' x)) => (1, z)');
+  Root.Tk.UnsetVar('arr', 'k');
+  Step('root.tk.unsetvar(''arr'', ''k'')',
+    'cbargs ((unset, arr(k))); cbargs ((eval, set quiet 1; set x $log; se' +
+      't log {}; set quiet 0; set x)) => None');
+  Root.Tk.UnsetVar('b');
+  Step('root.tk.unsetvar(''b'')',
+    'cbargs ((unset, b)); cbargs ((eval, set quiet 1; set x $log; set log' +
+      ' {}; set quiet 0; set x)) => None');
+  Root.Tk.GlobalSetVar('b', 3);
+  Step('root.tk.globalsetvar(''b'', 3)',
+    'cbargs ((uplevel, #0, set, b, 3)); cbargs ((eval, set quiet 1; set x' +
+      ' $log; set log {}; set quiet 0; set x)) => None');
+  Root.Tk.GlobalSetVar('arr', 'k', 2.5);
+  Step('root.tk.globalsetvar(''arr'', ''k'', 2.5)',
+    'cbargs ((uplevel, #0, set, arr(k), 2.5)); cbargs ((eval, set quiet 1' +
+      '; set x $log; set log {}; set quiet 0; set x)) => None');
+  Root.Tk.GlobalUnsetVar('arr', 'k');
+  Step('root.tk.globalunsetvar(''arr'', ''k'')',
+    'cbargs ((uplevel, #0, unset, arr(k))); cbargs ((eval, set quiet 1; s' +
+      'et x $log; set log {}; set quiet 0; set x)) => None');
+  Root.Tk.GlobalUnsetVar('b');
+  Step('root.tk.globalunsetvar(''b'')',
+    'cbargs ((uplevel, #0, unset, b)); cbargs ((eval, set quiet 1; set x ' +
+      '$log; set log {}; set quiet 0; set x)) => None');
+  try
+    Root.Tk.UnsetVar('b');
+  except
+    on E: Exception do Err(E);
+  end;
+  Step('root.tk.unsetvar(''b'')',
+    'cbargs ((unset, b)); cbargs ((eval, set quiet 1; set x $log; set log' +
+      ' {}; set quiet 0; set x)) => !_tkinter.TclError: can''t unset "b": no' +
+      ' such variable');
+  try
+    Root.Tk.DeleteCommand('nosuch');
+  except
+    on E: Exception do Err(E);
+  end;
+  Step('root.tk.deletecommand(''nosuch'')',
+    'cbargs ((rename, nosuch, '''')); cbargs ((eval, set quiet 1; set x $l' +
+      'og; set log {}; set quiet 0; set x)) => !_tkinter.TclError: can''t de' +
+      'lete Tcl command');
+  try
+    R(Root.Tk.EvalFile('/nosuch'));
+  except
+    on E: Exception do Err(E);
+  end;
+  Step('root.tk.evalfile(''/nosuch'')',
+    'cbargs ((source, /nosuch)); cbargs ((eval, set quiet 1; set x $log; ' +
+      'set log {}; set quiet 0; set x)) => !_tkinter.TclError: couldn''t rea' +
+      'd file "/nosuch": no such file or directory');
+  Root.Tk.SetTrace(TkNone);
+  Step('root.tk.settrace(None)', ' => None');
+  Root.Title('B');
+  Step('root.title(''B'')', 'wm title . B => ''''');
+  R(Root.Title);
+  Step('root.title()', 'wm title . => B');
+end;
+
+procedure TestNullCharacters;
+begin
+  Open('Null characters');
+  try
+    R(Root.Tk.Eval('string length "a'#0'b"'));
+  except
+    on E: Exception do Err(E);
+  end;
+  Step('root.tk.eval(''string length "a\0b"'')',
+    ' => !ValueError: embedded null character');
+  R(Root.Tk.Call(['string', 'length', 'a'#0'b']));
+  Step('root.tk.call(''string'', ''length'', ''a\0b'')', ' => 3');
+  Root.Tk.SetVar('n', 'x'#0'y');
+  Step('root.tk.setvar(''n'', ''x\0y'')', ' => None');
+  R(Root.Tk.Eval('string length $n'));
+  Step('root.tk.eval(''string length $n'')', ' => 3');
+  try
+    Root.Tk.SetVar('n'#0, 1);
+  except
+    on E: Exception do Err(E);
+  end;
+  Step('root.tk.setvar(''n\0'', 1)',
+    ' => !ValueError: embedded null character');
+  try
+    R(Root.Tk.ExprLong('1'#0));
+  except
+    on E: Exception do Err(E);
+  end;
+  Step('root.tk.exprlong(''1\0'')',
+    ' => !ValueError: embedded null character');
+  try
+    Root.Tk.DeleteCommand('a'#0);
+  except
+    on E: Exception do Err(E);
+  end;
+  Step('root.tk.deletecommand(''a\0'')',
+    ' => !ValueError: embedded null character');
+  R(Root.Tk.Call(['string', 'index', 'a'#0'b', 2]));
+  Step('root.tk.call(''string'', ''index'', ''a\0b'', 2)', ' => b');
+end;
+
+procedure TestClassesAsOptions;
+var
+  A: Tkinter.TLabel;
+  B: Tkinter.TButton;
+  C: Tkinter.TFrame;
+  D: Tkinter.TEntry;
+begin
+  Open('Classes as options');
+  A := Tkinter.TLabel.Create(Root, ['text', 'A', 'Pack', TkDict(['side',
+    'left', 'padx', 3])]);
+  Step('a = Label(root, {''text'': ''A'', Pack: {''side'': ''left'', ''padx'': ' +
+    '3}})',
+    'label .!label -text A; pack configure .!label -side left -padx 3 => ' +
+      'None');
+  R(A.PackInfo);
+  Step('a.pack_info()',
+    'pack info .!label => {in: ., anchor: center, expand: 0, fill: none, ' +
+      'ipadx: 0, ipady: 0, padx: 3, pady: 0, side: left}');
+  B := Tkinter.TButton.Create(Root, ['Place', TkDict(['x', 5, 'y', 6])]);
+  Step('b = Button(root, {Place: {''x'': 5, ''y'': 6}})',
+    'button .!button; place configure .!button -x 5 -y 6 => None');
+  R(B.PlaceInfo);
+  Step('b.place_info()',
+    'place info .!button => {in: ., x: 5, relx: 0, y: 6, rely: 0, width: ' +
+      ''''', relwidth: '''', height: '''', relheight: '''', anchor: nw, bord' +
+      'ermode: inside}');
+  C := Tkinter.TFrame.Create(Root);
+  Step('c = Frame(root)', 'frame .!frame => None');
+  D := Tkinter.TEntry.Create(C, ['Grid', TkDict(['row', 2, 'column', 1]),
+    'width', 4]);
+  Step('d = Entry(c, {Grid: {''row'': 2, ''column'': 1}, ''width'': 4})',
+    'entry .!frame.!entry -width 4; grid configure .!frame.!entry -row 2 ' +
+      '-column 1 => None');
+  R(D.GridInfo);
+  Step('d.grid_info()',
+    'grid info .!frame.!entry => {in: .!frame, column: 1, row: 2, columns' +
+      'pan: 1, rowspan: 1, ipadx: 0, ipady: 0, padx: 0, pady: 0, sticky: ''' +
+      '''}');
 end;
 
 procedure TestSimpleWidgets;
@@ -2215,11 +2428,11 @@ begin
       'onfigure .!labeledscale.!scale -side bottom -fill x; ttk::label .!la' +
       'beledscale.!label2; pack configure .!labeledscale.!label2 -side top;' +
       ' lower .!labeledscale.!label2; place configure .!labeledscale.!label' +
-      ' -anchor n; trace variable PY_VAR10 w <cb>; bind .!labeledscale <Con' +
-      'figure> {if {"[<cb> %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T ' +
-      '%X %Y %D]" == "break"} break\n}; bind .!labeledscale <Map> {if {"[<c' +
-      'b> %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]" == "br' +
-      'eak"} break\n} => None');
+      ' -anchor n; trace add variable PY_VAR10 write <cb>; bind .!labeledsc' +
+      'ale <Configure> {if {"[<cb> %# %b %f %h %k %s %t %w %x %y %A %E %K %' +
+      'N %W %T %X %Y %D]" == "break"} break\n}; bind .!labeledscale <Map> {' +
+      'if {"[<cb> %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]' +
+      '" == "break"} break\n} => None');
   Ls.Pack;
   Step('ls.pack()', 'pack configure .!labeledscale => None');
   Root.Update;
@@ -2253,9 +2466,9 @@ begin
   Step('ls.value', ' => 4');
   Ls.DestroyWidget;
   Step('ls.destroy()',
-    'trace vdelete PY_VAR10 w <cb>; trace info variable PY_VAR10; destroy' +
-      ' .!labeledscale.!label; destroy .!labeledscale.!scale; destroy .!lab' +
-      'eledscale.!label2; destroy .!labeledscale => None');
+    'trace remove variable PY_VAR10 write <cb>; trace info variable PY_VA' +
+      'R10; destroy .!labeledscale.!label; destroy .!labeledscale.!scale; d' +
+      'estroy .!labeledscale.!label2; destroy .!labeledscale => None');
   V := Tkinter.TStringVar.Create(Root);
   Step('v = StringVar(root)', ' => None');
   Qom := TkTtk.TOptionMenu.Create(Root, V, 'b', ['a', 'b'], ['command',
@@ -2662,8 +2875,9 @@ begin
 end;
 
 const
-  StepProcs: array[0..12] of TStepProc = (
-    @TestCore, @TestBindings, @TestLayout, @TestVariables,
-      @TestSimpleWidgets, @TestEntrySpinboxListbox, @TestText, @TestCanvas,
+  StepProcs: array[0..15] of TStepProc = (
+    @TestCore, @TestBindings, @TestLayout, @TestVariables, @TestTracing,
+      @TestNullCharacters, @TestClassesAsOptions, @TestSimpleWidgets,
+      @TestEntrySpinboxListbox, @TestText, @TestCanvas,
       @TestMenuPanedwindowImages, @TestThemed,
       @TestNotebookPanedwindowTreeview, @TestFontsAndDialogs, @TestTclValues);

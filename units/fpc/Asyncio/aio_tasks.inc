@@ -50,6 +50,7 @@ type
     constructor Create(const Task: IAsyncTask; const Exc: IAsyncExc);
     procedure Invoke(const Fut: IAsyncFuture); override;
     function Describe: string; override;
+    function TaskText: string; override;
   end;
 
 constructor TTaskStep.Create(const Task: IAsyncTask; const Exc: IAsyncExc);
@@ -70,6 +71,11 @@ begin
   Result := 'Task.__step()';
   if FExc <> nil then
     Result := 'Task.__step(' + ShortRepr(AsyncExcRepr(FExc.Exc)) + ')';
+end;
+
+function TTaskStep.TaskText: string;
+begin
+  Result := FTask.Repr;
 end;
 
 constructor TAsyncTask.CreateTask(ALoop: TAsyncLoop; const ACoro: ICoroutine;
@@ -112,6 +118,7 @@ begin
     Context := AsyncErrorContext(
       'Task was destroyed but it is pending!', nil);
     AsyncAddText(Context, 'task', Repr);
+    AddFrames(Context, 'source_traceback', FSourceTraceback);
     GetLoop.CallExceptionHandler(Context);
   end;
   Unlink;
@@ -149,6 +156,7 @@ begin
     Context := AsyncErrorContext(
       'Task was destroyed but it is pending!', nil);
     AsyncAddText(Context, 'task', Repr);
+    AddFrames(Context, 'source_traceback', FSourceTraceback);
     GetLoop.CallExceptionHandler(Context);
   end;
   Waiter := FFutWaiter;
@@ -192,6 +200,9 @@ begin
     Text := ' running';
     if FCoro.Impl.State = csClosed then
       Text := ' done';
+    { a step of an asynchronous generator has no code to tell it by }
+    if FCoro.Name[1] = '<' then
+      Text := '';
     Insert('coro=<' + FCoro.Name + '()' + Text + '>', Result, 1);
   end;
   Insert('name=' + PythonReprStr(FName), Result, 1);
@@ -256,6 +267,72 @@ begin
   if FCancelsRequested > 0 then
     Dec(FCancelsRequested);
   Result := FCancelsRequested;
+end;
+
+{ where the code of a function begins }
+function FnCode(const Fn: TAsyncFn): CodePointer;
+begin
+  Result := nil;
+  case Fn.Kind of
+    fkProc: Result := TMethod(Fn.Proc).Code;
+    fkFunc: Result := TMethod(Fn.Func).Code;
+    { a nested procedure is a record of its code and its frame }
+    fkNestedProc: Result := PCodePointer(@Fn.NestedProc)^;
+    fkNestedFunc: Result := PCodePointer(@Fn.NestedFunc)^;
+    fkNone: ;
+  end;
+end;
+
+function TAsyncTask.GetStack(Limit: Integer): TAsyncFrames;
+begin
+  Result := nil;
+  if (FCoro = nil) or (Done and (FExc = nil)) then
+    Exit;
+  case FCoro.Impl.FState of
+    csCreated:
+      begin
+        { its first line }
+        SetLength(Result, 1);
+        Result[0] := FnCode(FCoro.Impl.FFn);
+      end;
+    csRunning: Result := CaptureFrames(1, 64);
+  else
+    Result := FCoro.Impl.FFrames;
+  end;
+  { of a coroutine that waits Python leaves out the outer frames, of an
+    error the inner ones }
+  if (Limit >= 0) and (Length(Result) > Limit) then
+    if Done then
+      Result := Copy(Result, 0, Limit)
+    else
+      Result := Copy(Result, Length(Result) - Limit, Limit);
+end;
+
+function TAsyncTask.FormatStack(Limit: Integer): string;
+var
+  Frames: TAsyncFrames;
+begin
+  Frames := GetStack(Limit);
+  if Frames = nil then
+    Result := 'No stack for ' + Repr + #10
+  else if FExc <> nil then
+    Result := 'Traceback for ' + Repr + ' (most recent call last):'#10
+  else
+    Result := 'Stack for ' + Repr + ' (most recent call last):'#10;
+  Result := Result + AsyncFormatFrames(Frames);
+  if FExc = nil then
+    Exit;
+  { format_exception_only }
+  Result := Result + AsyncExcName(FExc.Exc);
+  if FExc.Exc.Message <> '' then
+    Result := Result + ': ' + FExc.Exc.Message;
+  Result := Result + #10;
+end;
+
+procedure TAsyncTask.PrintStack(Limit: Integer);
+begin
+  Write(StdErr, FormatStack(Limit));
+  Flush(StdErr);
 end;
 
 function TAsyncTask.TaskImpl: TAsyncTask;

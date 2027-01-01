@@ -569,6 +569,194 @@ program('pool with proxies', [
     ['r=p.apply_async', 'sq', [3]], ['r.get'], ['q.put', 1], ['q.get'],
     ['p.close'], ['p.join']])
 
+# ---- arguments ----
+
+program('keyword arguments', [
+    ['p=KwProcess', 'w', d(x=1, y=[2, None])], ['p.start'], ['p.join'],
+    ['argv'], ['p=Process', 'a'], ['p.start'], ['p.join']],
+    w=[['log', v('x'), v('y')]], a=[['argv']])
+for kind in ('Pool', 'ThreadPool'):
+    program('keyword arguments, ' + kind, [
+        ['p=' + kind, 2], ['p.apply', 'kw', t(1, 2), d(b=3, a=[4])],
+        ['p.apply', 'kw', t(), d(z=None)],
+        ['r=p.apply_async', 'kw', t('x'), d(k='v')], ['r.get'],
+        ['p.close'], ['p.join']])
+
+# ---- connections and sockets on the way ----
+
+program('a connection through a pipe', [
+    ['a,b=Pipe'], ['p=Process', 'w', ['b']], ['p.start'], ['c,d=Pipe'],
+    ['a.send', v('d')], ['d.close'], ['c.recv'], ['c.send', 'answer'],
+    ['c.recv'], ['c.close'], ['r,w=Pipe', False], ['a.send', v('r')],
+    ['w.send', 'one way'], ['a.recv'], ['p.join'], ['p.exitcode']],
+    w=[['x=b.recv'], ['x.readable'], ['x.writable'], ['x.send', 'hello'],
+       ['x.recv'], ['x.close'], ['y=b.recv'], ['y.readable'],
+       ['y.writable'], ['y.recv'], ['b.send', 'end']])
+program('a connection through a queue', [
+    ['q=Queue'], ['s=SimpleQueue'], ['p=Process', 'w', ['q', 's']],
+    ['p.start'], ['x=q.get'], ['x.recv'], ['x.send', 1], ['y=s.get'],
+    ['y.recv'], ['p.join'], ['x.recv']],
+    w=[['a,b=Pipe'], ['q.put', v('b')], ['a.send', 'from w'], ['a.recv'],
+       ['s.put', v('b')], ['a.send', 'again'], ['sleep', 0.3],
+       ['b.close'], ['a.close']])
+program('a connection to itself', [
+    ['a,b=Pipe'], ['c,d=Pipe'], ['a.send', v('c')], ['x=b.recv'],
+    ['x.send', 5], ['d.recv'], ['stopsharer'], ['stopsharer'],
+    ['a.send', v('c')], ['y=b.recv'], ['y.send', 6], ['d.recv']])
+program('connections that nobody fetches', [
+    ['a,b=Pipe'], ['c,d=Pipe'], ['a.send', v('c')], ['a.send', v('d')],
+    ['c.close'], ['d.poll'], ['stopsharer'], ['d.poll'], ['d.recv']],
+    posix=1)
+program('a connection for a pool', [
+    ['a,b=Pipe'], ['p=Pool', 1], ['p.apply', 'sendto', [v('b'), 'hi']],
+    ['a.recv'], ['p.close'], ['p.join']])
+program('sockets', [
+    ['s,u=SocketPair'], ['p=Process', 'w', ['u']], ['p.start'],
+    ['u.close'], ['s.send', b('hello')], ['s.recv', 10], ['s.recv', 10],
+    ['p.join'], ['s.proto'], ['s.close']],
+    w=[['u.recv', 10], ['u.send', b('answer')], ['u.close']])
+program('sockets through a pipe', [
+    ['a,b=Pipe'], ['p=Process', 'w', ['b']], ['p.start'],
+    ['s,u=SocketPair'], ['a.send', v('u')], ['s.recv', 10], ['u.close'],
+    ['s.send', b('x')], ['a.recv'], ['p.join'], ['s.recv', 10]],
+    w=[['x=b.recv'], ['x.send', b('there')], ['y=x.recv', 10],
+       ['x.close'], ['b.send', v('y')]])
+program('handles', [
+    ['a,b=Pipe'], ['p=Process', 'w', ['b']], ['p.start'], ['c,d=Pipe'],
+    ['send_handle', 'a', 'd', 'p'], ['d.close'], ['c.recv'], ['p.join'],
+    ['c.recv']],
+    w=[['x=recv_handle', 'b'], ['x.send', [1]], ['x.close']], posix=1)
+
+# ---- shared memory of a manager ----
+
+program('shared memory manager', [
+    ['m=SharedMemoryManager'], ['children'], ['segments', 'm'],
+    ['x=m.SharedMemory', 20], ['l=m.ShareableList', [1, 'two', None, 2.5]],
+    ['segments', 'm'], ['write', 'x', 0, b('hello')],
+    ['p=Process', 'w', ['x', 'l']], ['p.start'], ['p.join'],
+    ['bytes', 'x', 0, 6], ['list', 'l'], ['n=x.name'],
+    ['y=SharedMemory', v('n'), False, 0], ['bytes', 'y', 0, 6],
+    ['y.close'], ['release', 'm', v('n')], ['segments', 'm'],
+    ['x.close'],
+    ['s=l.shm'], ['s.close'], ['m.start'], ['m.get_server'],
+    ['m.shutdown'], ['m.SharedMemory', 5], ['m.start'], ['m.get_server']],
+    w=[['bytes', 'x', 0, 5], ['write', 'x', 5, b('!')], ['l[]!', 1, 'TWO'],
+       ['list', 'l']], posix=1)
+program('shared memory manager at the end', [
+    ['m=SharedMemoryManager'], ['x=m.SharedMemory', 10], ['x.close'],
+    ['m.SharedMemory', 0], ['m.SharedMemory', -1],
+    ['m.ShareableList', [[1]]], ['segments', 'm']], posix=1)
+program('shared memory manager before its start', [
+    ['m=SharedMemoryManager', False], ['m.SharedMemory', 10],
+    ['m.ShareableList', [1]], ['m.list'], ['m.Queue'],
+    ['s=m.get_server'], ['children']], posix=1)
+
+# ---- pools of a manager ----
+
+program('pool of a manager', [
+    ['m=Manager'], ['p=m.Pool', 2], ['p.apply', 'add', t(1, 2, 3)],
+    ['p.apply', 'kw', t(1), d(a=2)], ['p.apply', 'div', t(1, 0)],
+    ['p.map', 'sq', [1, 2, 3]], ['p.map', 'sq', [1, 2, 3, 4, 5], 2],
+    ['p.starmap', 'div', [t(9, 2), t(8, 4)]], ['p.map', 'fail', ['x']],
+    ['r=p.apply_async', 'sq', t(7)], ['r.get'], ['r.ready'],
+    ['r.successful'], ['r.wait'], ['r.get', 1],
+    ['r=p.apply_async', 'kw', t(), d(k=1)], ['r.get'],
+    ['r=p.apply_async', 'slow', t(0.5, 'late')], ['r.ready'],
+    ['r.successful'], ['r.get', 0.01], ['r.wait', 0.01], ['r.get'],
+    ['r=p.map_async', 'sq', [3, 4]], ['r.get'],
+    ['r=p.map_async', 'fail', ['y']], ['r.wait'], ['r.successful'],
+    ['r.get'], ['r=p.starmap_async', 'div', [t(6, 3)], 1], ['r.get'],
+    ['i=p.imap', 'sq', [1, 2, 3]], ['all', 'i'],
+    ['i=p.imap', 'sq', [1, 2, 3], 2], ['all', 'i'],
+    ['i=p.imap_unordered', 'sq', [1, 2, 3], 2], ['sorted', 'i'],
+    ['i=p.imap', 'fail', ['z']], ['all', 'i'], ['children'],
+    ['p.close'], ['p.join'], ['p.map', 'sq', [1]], ['free', 'p'],
+    ['sleep', 0.2], ['m.shutdown']])
+program('pool of a manager with an initializer', [
+    ['m=Manager'], ['p=ManagerPool', 'm', 1, 'init', t(5)],
+    ['p.apply', 'getinit', t(0)],
+    ['q=ManagerPool', 'm', 1, None, [], 1], ['x=q.map', 'pid', [1, 2, 3], 1],
+    ['distinct', 'x'], ['p.terminate'], ['p.join'],
+    ['p.apply', 'sq', t(1)], ['m.Pool', 0]])
+
+# ---- the other serializer ----
+
+program('xmlrpclib', [
+    ['m=Manager', None, None, None, 'xmlrpclib'],
+    ['l=m.list', [1, 'two', None, 2.5, True]], ['l.append', 3],
+    ['l.append', [4, [5]]], ['l[]', 1], ['l[]', -1], ['l[]!', 0, 'x'],
+    ['len', 'l'], ['str', 'l'], ['l.pop'], ['l.append', t(1, 2)],
+    ['l[]', -1],
+    ['l.append', 2147483648], ['l.append', -2147483648],
+    ['d=m.dict', d(a=1)], ['d.update', d(b=[2])], ['d.get', 'b'],
+    ['d.copy'], ['d[]!', 'c', d(x=None)], ['d[]', 'c'],
+    ['str', 'd'],
+    ['n=m.Namespace'], ['n.x!', 5], ['n.x'],
+    ['q=m.Queue'], ['q.put', 'a<b&c'], ['q.get'], ['q.empty'],
+    ['k=m.Lock'], ['k.acquire'], ['k.release'],
+    ['v=m.Value', 'i', 7], ['v.value!', 8], ['v.value'],
+    ['p=Process', 'w', ['l', 'd']], ['p.start'], ['p.join'], ['l[]', 0],
+    ['d.get', 'w'], ['children']],
+    w=[['l[]!', 0, 'from w'], ['d[]!', 'w', [1]], ['len', 'l']])
+program('a serializer that is not there', [
+    ['Manager', None, None, None, 'json']])
+
+# ---- structures ----
+
+program('structures', [
+    ['sizeof', 'Point'], ['sizeof', 'Mixed'], ['sizeof', 'Nested'],
+    ['sizeof', 'Either'],
+    ['s=Struct', 'Value', 'Point', [1, 2.5]], ['repr', 's'],
+    ['s.x'], ['s.y'], ['s.x!', 7], ['s.x'], ['s.z'],
+    ['s.x!', 'text'], ['s.acquire'], ['s.y!', -1], ['s.release'],
+    ['field', 's', 'y'], ['p=Process', 'w', ['s']], ['p.start'],
+    ['p.join'], ['s.x'],
+    ['r=Struct', 'RawValue', 'Point', [3]], ['r.x'], ['r.y'],
+    ['r.y!', None], ['r.nothing'],
+    ['c=structcopy', 'r'], ['c.x!', 9], ['r.x'], ['c.x'],
+    ['Struct', 'RawValue', 'Point', [1, 2, 3]],
+    ['Struct', 'RawValue', 'Point', ['a']]],
+    w=[['s.x'], ['s.x!', 100], ['field', 's', 'y']])
+program('fields', [
+    ['s=Struct', 'Value', 'Mixed', [b('q'), -5, 300, 2**40, t(1, 2),
+                                   b('abc'), 0.1]],
+    ['s.a'], ['s.b'], ['s.c'], ['s.d'], ['field', 's', 'e'],
+    ['s.f'], ['s.g'], ['s.f!', b('12345')], ['s.f'],
+    ['s.f!', b('123456')], ['s.f!', b('x')], ['s.f'], ['s.f!', 'text'],
+    ['s.e!', t('a')], ['s.e!', 5], ['s.a!', b('ab')], ['s.a!', b('')], ['s.b!', 1.5], ['s.b!', 2**33 + 1],
+    ['s.b'], ['s.e!', t(7, 8, 9)], ['field', 's', 'e'],
+    ['s.e!', t(6)], ['field', 's', 'e'], ['s.e!', t(7, 8)],
+    ['s.e!', t(1, 2, 3, 4)], ['field', 's', 'e', 1],
+    ['n=Struct', 'RawValue', 'Nested', [1, t(2, 3), t(t(4, 5), t(6)), 7]],
+    ['field', 'n'], ['setfield', 50, 'n', 'p', 'y'],
+    ['setfield', 60, 'n', 'q', 1, 'x'], ['field', 'n'],
+    ['p=Process', 'w', ['n', 's']], ['p.start'], ['p.join'],
+    ['field', 'n'], ['s.b'],
+    ['u=Struct', 'RawValue', 'Either', [0x01020304]],
+    ['setfield', t(1, 2, 3), 'n', 'p'],
+    ['setfield', t(t(1), 5), 'n', 'q'], ['setfield', 5, 'n', 'p'],
+    ['setfield', t(t('a')), 'n', 'q'], ['field', 'n', 'q'],
+    ['field', 'u', 'b'], ['u.h'], ['u.h!', -1], ['u.i']],
+    w=[['field', 'n'], ['setfield', -1, 'n', 'n'],
+       ['setfield', t(0.5, 0.25), 'n', 'p'], ['s.f'], ['s.b!', 77]])
+program('arrays of structures', [
+    ['l=StructArray', 'Array', 'Point', [t(1, 2), t(3), t()]],
+    ['len', 'l'], ['structs', 'l'], ['field', 'l', 0, 'x'],
+    ['setfield', 9, 'l', 2, 'y'], ['p=Process', 'w', ['l']], ['p.start'],
+    ['p.join'], ['structs', 'l'],
+    ['r=StructArray', 'RawArray', 'Mixed', 2], ['len', 'r'],
+    ['structs', 'r'], ['setfield', b('z'), 'r', 1, 'f'],
+    ['structs', 'r'], ['c=structcopy', 'r'],
+    ['setfield', 5, 'c', 0, 'b'], ['structs', 'r'], ['structs', 'c'],
+    ['field', 'r', 5], ['StructArray', 'RawArray', 'Point', [t(1, 2, 3)]]],
+    w=[['repeat', 2, [['structs', 'l'], ['setfield', -4, 'l', 1, 'x']]]])
+
+# ---- a program that dies ----
+
+program('leaks', [
+    ['l=Lock'], ['e=Event'], ['x=SharedMemory', None, True, 10], ['kill']],
+    posix=1)
+
 
 # ---- random programs ----
 

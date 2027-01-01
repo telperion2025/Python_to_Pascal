@@ -31,7 +31,10 @@ end;
 
 function TLoopRef.Post(const Fn: IAsyncCallable; const Fut: IAsyncFuture):
   Boolean;
+var
+  Keep: IAsyncCallable;
 begin
+  Keep := Fn;
   { the lock keeps the loop from being freed in the meantime }
   EnterCriticalSection(RefLock);
   try
@@ -90,6 +93,8 @@ begin
   { the future holds a reference that outlives the loop }
   FRef := ALoop.FRef;
   FResult := JsonNull;
+  if ALoop.FDebug then
+    FSourceTraceback := CaptureFrames(1);
 end;
 
 destructor TAsyncFuture.Destroy;
@@ -102,6 +107,7 @@ begin
     Context := AsyncErrorContext(ClassText + ' exception was never retrieved',
       FExc.Exc);
     AsyncAddText(Context, 'future', Repr);
+    AddFrames(Context, 'source_traceback', FSourceTraceback);
     { the loop may be gone already; then write to the log }
     if FRef.Loop <> nil then
       FRef.Loop.CallExceptionHandler(Context)
@@ -143,6 +149,8 @@ begin
       Text := Text + ', ' + FCallbacks[N - 1].Fn.Describe;
     AddString(Result, 'cb=[' + Text + ']');
   end;
+  if FSourceTraceback <> nil then
+    AddString(Result, CreatedAt(FSourceTraceback));
 end;
 
 function TAsyncFuture.Repr: string;

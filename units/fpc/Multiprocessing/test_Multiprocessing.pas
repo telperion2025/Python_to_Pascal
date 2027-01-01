@@ -3,7 +3,7 @@
   programs. Each one runs in a process of its own, which is this program
   with the arguments: program number method directory.
 
-    test_Multiprocessing [number [fork | spawn]]
+    test_Multiprocessing [number [fork | spawn | forkserver]]
 
   shows the logs of one program. }
 program test_Multiprocessing;
@@ -13,14 +13,20 @@ program test_Multiprocessing;
 
 uses
   {$IFDEF UNIX} cthreads, BaseUnix, {$ELSE} Windows, {$ENDIF}
-  SysUtils, Classes, Process, PyTypes, PyErrors, BigNum, Pickle, Json,
-  Threading, TestKit, Multiprocessing;
+  SysUtils, Classes, Math, Process, PyTypes, PyErrors, BigNum, Pickle, Json,
+  Threading, SocketX, TestKit, Multiprocessing, MpXmlRpc;
 
 {$I multiprocessing_goldens.inc}
 
 const
   TIME_LIMIT = 90000;     { ms for one program }
   SLOTS = 4;              { programs at a time }
+
+type
+  TStartMethod = (smFork, smSpawn, smForkserver);
+
+const
+  METHODS: array[TStartMethod] of string = ('fork', 'spawn', 'forkserver');
 
 type
   TVar = record
@@ -54,6 +60,11 @@ type
       const How: string): TRes;
     function Method(Obj: TObject; const Name: string;
       const Args: TPickleValue): TRes;
+    function PoolProxyMethod(P: TMpPoolProxy; const Name: string;
+      const A: TJsonValue): TRes;
+    { a part of a structure; with Store it gets the value X }
+    function Field(O: TObject; const Path, X: TPickleValue;
+      Store: Boolean): TPickleValue;
     function PoolMethod(P: TMpPool; const Name: string;
       const A: TJsonValue): TRes;
     procedure Step(const S: TJsonValue);
@@ -195,6 +206,35 @@ begin
   end;
 end;
 
+function KwOf(const Args, Kwds: TPickleValue): TPickleValue;
+var
+  I, J: Integer;
+  T, Pairs: TPickleValue;
+begin
+  Pairs := PickleList;
+  for I := 0 to High(Kwds.Keys) do
+    PickleListAppend(Pairs, MpArgs([@Kwds.Keys[I], @Kwds.DictValues[I]]));
+  for I := 1 to High(Pairs.Items) do
+    for J := I downto 1 do
+      if MpLess(Pairs.Items[J], Pairs.Items[J - 1]) then
+      begin
+        T := Pairs.Items[J];
+        Pairs.Items[J] := Pairs.Items[J - 1];
+        Pairs.Items[J - 1] := T;
+      end;
+  Result := MpArgs([@Args, @Pairs]);
+end;
+
+function SendTo(const Args: TPickleValue): TPickleValue;
+var
+  C: TMpConnection;
+begin
+  C := TMpConnection(MpObj(Args.Items[0]));
+  C.Send(Args.Items[1]);
+  C.Free;
+  Result := PickleNone;
+end;
+
 procedure Action(const Args: TPickleValue);
 begin
   Assert(Args.Items = nil);
@@ -277,6 +317,7 @@ begin
     'getinit': Result := @GetInit;
     'quit': Result := @Quit;
     'nested': Result := @Nested;
+    'sendto': Result := @SendTo;
   else
     raise EProgram.Create('function ' + Name);
   end;
@@ -294,6 +335,73 @@ begin
 end;
 
 { ---- the programs ---- }
+
+procedure Section(const Args: TPickleValue); forward;
+
+var
+  Point, Mixed, Nested_, Either: TMpStructType;
+
+procedure MakeTypes;
+begin
+  Point := TMpStructType.Create('Point').Field('x', 'd').Field('y', 'd');
+  Mixed := TMpStructType.Create('Mixed').Field('a', 'c').Field('b', 'i')
+    .Field('c', 'b').Field('d', 'q').Field('e', 'H', 3)
+    .Field('f', 'c', 5).Field('g', 'f');
+  Nested_ := TMpStructType.Create('Nested').Field('n', 'h')
+    .Field('p', Point).Field('q', Point, 2).Field('z', 'B');
+  Either := TMpStructType.Create('Either', True).Field('i', 'I')
+    .Field('b', 'B', 4).Field('h', 'h');
+end;
+
+procedure FreeTypes;
+begin
+  Point.Free;
+  Mixed.Free;
+  Nested_.Free;
+  Either.Free;
+end;
+
+function TypeNamed(const Name: string): TMpStructType;
+begin
+  case Name of
+    'Point': Result := Point;
+    'Mixed': Result := Mixed;
+    'Nested': Result := Nested_;
+  else
+    Result := Either;
+  end;
+end;
+
+{ the structure of a value, and that of an element of an array }
+function StructIn(O: TObject; const Path: TPickleValue;
+  out First: Integer): TMpRawStruct;
+begin
+  First := 1;
+  if O is TMpStruct then
+    Exit(TMpStruct(O).Obj);
+  if O is TMpRawStruct then
+    Exit(TMpRawStruct(O));
+  First := 2;
+  if O is TMpStructArray then
+    Result := TMpStructArray(O)[MpInt(Path.Items[1])]
+  else
+    Result := TMpRawStructArray(O)[MpInt(Path.Items[1])];
+end;
+
+{ the target with keyword arguments: directory, program, section }
+procedure KwSection(const Args, Kwds: TPickleValue);
+var
+  A, Names: TPickleValue;
+  I: Integer;
+begin
+  A := Args;
+  Names := PickleList;
+  Names.Items := Kwds.Keys;
+  PickleListAppend(A, Names);
+  for I := 0 to High(Kwds.DictValues) do
+    PickleListAppend(A, Kwds.DictValues[I]);
+  Section(A);
+end;
 
 { the target of the processes: directory, program, section, names, values }
 procedure Section(const Args: TPickleValue);
@@ -678,8 +786,94 @@ begin
   O := FVars[VarOf(Name)].Obj;
   if (O is TMpPool) and (A.Items <> nil) then
     Result := PoolMethod(TMpPool(O), How, A)
+  else if (O is TMpPoolProxy) and (A.Items <> nil) then
+    Result := PoolProxyMethod(TMpPoolProxy(O), How, A)
   else
     Result := Method(O, How, Value(A));
+end;
+
+function TProgram.PoolProxyMethod(P: TMpPoolProxy; const Name: string;
+  const A: TJsonValue): TRes;
+var
+  F: TMpFunc;
+  Args, Kwds: TPickleValue;
+  Chunk: Int64;
+begin
+  Args := Value(A.Items[1]);
+  if A.Items[0].StringValue = 'kw' then
+  begin
+    Kwds := Value(A.Items[2]);
+    if Name = 'apply' then
+      Exit(Val(P.Apply(@KwOf, Args, Kwds)));
+    Exit(Obj_(P.ApplyAsync(@KwOf, Args, Kwds)));
+  end;
+  F := FuncOf(A.Items[0].StringValue);
+  Chunk := 0;
+  if Length(A.Items) > 2 then
+    Chunk := A.Items[2].IntValue;
+  case Name of
+    'apply': Result := Val(P.Apply(F, Args));
+    'map': Result := Val(P.Map(F, Args, Chunk));
+    'starmap': Result := Val(P.StarMap(F, Args, Chunk));
+    'apply_async': Result := Obj_(P.ApplyAsync(F, Args));
+    'map_async': Result := Obj_(P.MapAsync(F, Args, Chunk));
+    'starmap_async': Result := Obj_(P.StarMapAsync(F, Args, Chunk));
+    'imap': Result := Obj_(P.IMap(F, Args, Max(Chunk, 1)));
+    'imap_unordered':
+      Result := Obj_(P.IMapUnordered(F, Args, Max(Chunk, 1)));
+  end;
+end;
+
+function TProgram.Field(O: TObject; const Path, X: TPickleValue;
+  Store: Boolean): TPickleValue;
+var
+  S, Next: TMpRawStruct;
+  Owned: Boolean;
+  I, N: Integer;
+  Name: string;
+  T: TPickleValue;
+begin
+  S := StructIn(O, Path, I);
+  Owned := False;
+  Result := PickleNone;
+  try
+    while I <= High(Path.Items) do
+    begin
+      Name := Path.Items[I].StringValue;
+      Inc(I);
+      if I > High(Path.Items) then
+      begin
+        if Store then
+          S[Name] := X
+        else
+          Result := S[Name];
+        Exit;
+      end;
+      N := 0;
+      if Path.Items[I].Kind = pkInt then
+      begin
+        N := MpInt(Path.Items[I]);
+        Inc(I);
+        if I > High(Path.Items) then
+        begin
+          T := S[Name];
+          Exit(T.Items[N]);
+        end;
+      end;
+      Next := S.Part(Name, N);
+      if Owned then
+        S.Free;
+      S := Next;
+      Owned := True;
+    end;
+    { the whole }
+    Result := PickleTuple;
+    for I := 0 to High(S.StructType.FieldNames) do
+      PickleListAppend(Result, S[S.StructType.FieldNames[I]]);
+  finally
+    if Owned then
+      S.Free;
+  end;
 end;
 
 function TProgram.PoolMethod(P: TMpPool; const Name: string;
@@ -687,8 +881,17 @@ function TProgram.PoolMethod(P: TMpPool; const Name: string;
 var
   F: TMpFunc;
   Args: TPickleValue;
+  Kwds: TPickleValue;
   Chunk: Int64;
 begin
+  if A.Items[0].StringValue = 'kw' then
+  begin
+    Args := Value(A.Items[1]);
+    Kwds := Value(A.Items[2]);
+    if Name = 'apply' then
+      Exit(Val(P.Apply(@KwOf, Args, Kwds)));
+    Exit(Obj_(P.ApplyAsync(@KwOf, Args, Kwds)));
+  end;
   F := FuncOf(A.Items[0].StringValue);
   Args := PickleTuple;
   if Length(A.Items) > 1 then
@@ -798,6 +1001,13 @@ begin
     raise EProgram.Create('item of ' + MpRepr(V));
 end;
 
+procedure KillMe;
+begin
+  {$IFDEF UNIX}
+  fpKill(fpGetPid, SIGKILL);
+  {$ENDIF}
+end;
+
 function TProgram.Func(const Op: string; const A: TJsonValue): TRes;
 var
   Args, V: TPickleValue;
@@ -814,6 +1024,7 @@ var
   L: TMpSemLock;
   C: TMpProc;
   Data: TByteArray;
+  S, U: TPySocket;
 
   function Named(K: Integer): TObject;
   begin
@@ -860,6 +1071,95 @@ begin
         Result := Obj_(TMpProcess.CreateTuple(@Section, V,
           TextArg(Args, 2), D));
       end;
+    'KwProcess':
+      Result := Obj_(TMpProcess.Create(@KwSection, MpArgs([LogDir, FSource,
+        @Args.Items[0]]), Args.Items[1]));
+    'argv': Result := Str(MpArgv[3]);
+    'SocketPair':
+      begin
+        SocketX.SocketPair(S, U);
+        Put('s', Obj_(TMpSocket.Create(S, True)));
+        Put('u', Obj_(TMpSocket.Create(U, True)));
+      end;
+    'send_handle':
+      MpSendHandle(TMpConnection(Named(0)), TMpConnection(Named(1)).Fileno,
+        TMpProcess(Named(2)).Pid);
+    'recv_handle':
+      Result := Obj_(TMpStreamConnection.Create(MpRecvHandle(
+        TMpConnection(Named(0)))));
+    'stopsharer': MpStopSharer;
+    'kill': KillMe;
+    'ManagerPool':
+      if Arg(Args, 2).Kind = pkNone then
+        Result := Obj_(TMpManager(Named(0)).NewPool(MpInt(Args.Items[1]),
+          nil, [], IntArg(Args, 4, 0)))
+      else
+        Result := Obj_(TMpManager(Named(0)).NewPool(MpInt(Args.Items[1]),
+          InitOf(TextArg(Args, 2)), [@Args.Items[3].Items[0]],
+          IntArg(Args, 4, 0)));
+    'SharedMemoryManager':
+      begin
+        M := TMpSharedMemoryManager.Create(PickleNone);
+        if BoolArg(Args, 0) then
+          M.Start;
+        Result := Obj_(M);
+      end;
+    'segments':
+      Result := Int(Length(TMpSharedMemoryManager(Named(0)).ListSegments));
+    'release': TMpSharedMemoryManager(Named(0)).ReleaseSegment(
+        TextArg(Args, 1));
+    'Struct':
+      begin
+        V := Args.Items[2];
+        if MpText(Args.Items[0]) = 'Value' then
+          Result := Obj_(TMpStruct.Create(TypeNamed(MpText(Args.Items[1])),
+            []))
+        else
+          Result := Obj_(TMpRawStruct.Create(TypeNamed(
+            MpText(Args.Items[1])), []));
+        try
+          if Result.Obj is TMpStruct then
+            TMpStruct(Result.Obj).Obj.Assign(V)
+          else
+            TMpRawStruct(Result.Obj).Assign(V);
+        except
+          Result.Obj.Free;
+          raise;
+        end;
+      end;
+    'StructArray':
+      if Args.Items[2].Kind = pkInt then
+        Result := Obj_(TMpRawStructArray.Create(TypeNamed(
+          MpText(Args.Items[1])), MpInt(Args.Items[2])))
+      else if MpText(Args.Items[0]) = 'Array' then
+        Result := Obj_(TMpStructArray.Create(TypeNamed(
+          MpText(Args.Items[1])), Args.Items[2]))
+      else
+        Result := Obj_(TMpRawStructArray.Create(TypeNamed(
+          MpText(Args.Items[1])), Args.Items[2]));
+    'sizeof':
+      with TypeNamed(MpText(Args.Items[0])) do
+        Result := Val(MpArgs([Size, Alignment]));
+    'field': Result := Val(Field(Named(0), Args, PickleNone, False));
+    'setfield':
+      begin
+        V := PickleList;
+        for I := 1 to High(Args.Items) do
+          PickleListAppend(V, Args.Items[I]);
+        Field(Named(1), V, Args.Items[0], True);
+      end;
+    'structs':
+      begin
+        V := PickleList;
+        O := Named(0);
+        if O is TMpStructArray then
+          O := TMpStructArray(O).Obj;
+        for I := 0 to TMpRawStructArray(O).Len - 1 do
+          PickleListAppend(V, Field(TMpRawStructArray(O)[I], Args,
+            PickleNone, False));
+        Result := Val(V);
+      end;
+    'structcopy': Result := Obj_(MpCopyRaw(TMpRaw(Named(0))));
     'Pipe':
       begin
         MpPipe(P, Q, BoolArg(Args, 0));
@@ -935,7 +1235,11 @@ begin
           InitOf(TextArg(Args, 1)), [@Args.Items[2].Items[0]]));
     'Manager':
       begin
-        M := TMpManager.Create(Arg(Args, 0), TextArg(Args, 1));
+        V := Arg(Args, 3);
+        if V.Kind = pkNone then
+          V := PickleStr('pickle');
+        M := TMpManager.Create(Arg(Args, 0), TextArg(Args, 1), nil, 1.0,
+          MpText(V));
         try
           if Arg(Args, 2).Kind = pkStr then
             M.Start(InitOf(TextArg(Args, 2)), [5])
@@ -1048,6 +1352,10 @@ begin
           Result := Int(TMpArrayProxy(O).Len)
         else if O is TMpArray then
           Result := Int(TMpArray(O).Len)
+        else if O is TMpStructArray then
+          Result := Int(TMpStructArray(O).Len)
+        else if O is TMpRawStructArray then
+          Result := Int(TMpRawStructArray(O).Len)
         else if O is TMpShareableList then
           Result := Int(TMpShareableList(O).Len)
         else
@@ -1094,8 +1402,12 @@ begin
         O := Named(0);
         V := PickleList;
         try
-          while TMpIMapIterator(O).Next(Args) do
-            PickleListAppend(V, Args);
+          if O is TMpIteratorProxy then
+            while TMpIteratorProxy(O).Next(Args) do
+              PickleListAppend(V, Args)
+          else
+            while TMpIMapIterator(O).Next(Args) do
+              PickleListAppend(V, Args);
         except
           on E: Exception do
             PickleListAppend(V, PickleStr(MpExcRepr(E)));
@@ -1312,7 +1624,21 @@ function SharedMethod(O: TObject; const Name: string;
   const Args: TPickleValue): TRes;
 begin
   Result := None;
-  if (O is TMpSynchronized) and (Name = 'acquire') then
+  if (O is TMpStruct) and (Name <> 'acquire') and (Name <> 'release') then
+  begin
+    if Name[Length(Name)] = '!' then
+      TMpStruct(O)[Copy(Name, 1, Length(Name) - 1)] := Args.Items[0]
+    else
+      Result := Val(TMpStruct(O)[Name]);
+  end
+  else if O is TMpRawStruct then
+  begin
+    if Name[Length(Name)] = '!' then
+      TMpRawStruct(O)[Copy(Name, 1, Length(Name) - 1)] := Args.Items[0]
+    else
+      Result := Val(TMpRawStruct(O)[Name]);
+  end
+  else if (O is TMpSynchronized) and (Name = 'acquire') then
   begin
     TMpSynchronized(O).Acquire;
     Result := Bool(True);
@@ -1387,6 +1713,13 @@ function ManagerMethod(M: TMpManager; const Name: string;
   const Args: TPickleValue): TRes;
 begin
   Result := None;
+  if M is TMpSharedMemoryManager then
+    case Name of
+      'SharedMemory': Exit(Obj_(TMpSharedMemoryManager(M).SharedMemory(
+          MpInt(Args.Items[0]))));
+      'ShareableList': Exit(Obj_(TMpSharedMemoryManager(M).ShareableList(
+          Args.Items[0])));
+    end;
   case Name of
     'start': M.Start;
     'connect': M.Connect;
@@ -1420,6 +1753,7 @@ begin
     'Event': Result := Obj_(M.NewEvent);
     'Condition': Result := Obj_(M.NewCondition);
     'Barrier': Result := Obj_(M.NewBarrier(MpInt(Args.Items[0])));
+    'Pool': Result := Obj_(M.NewPool(MpInt(Args.Items[0])));
   else
     Result := Obj_(M.NewTuple(Name, Args, PickleDict));
   end;
@@ -1546,6 +1880,30 @@ begin
     Result := Val(TMpProxy(O).CallMethod(Name, Args, PickleDict));
 end;
 
+function ResultProxyMethod(R: TMpAsyncResultProxy; const Name: string;
+  const Args: TPickleValue): TRes;
+begin
+  Result := None;
+  case Name of
+    'get': Result := Val(R.Get(FloatArg(Args, 0)));
+    'wait': R.Wait(FloatArg(Args, 0));
+    'ready': Result := Bool(R.Ready);
+    'successful': Result := Bool(R.Successful);
+  end;
+end;
+
+function SocketMethod(S: TPySocket; const Name: string;
+  const Args: TPickleValue): TRes;
+begin
+  Result := None;
+  case Name of
+    'send': Result := Int(S.Send(Args.Items[0].DataValue));
+    'recv': Result := Val(PickleBytes(S.Recv(MpInt(Args.Items[0]))));
+    'proto': Result := Int(S.Proto);
+    'close': S.Close;
+  end;
+end;
+
 function TProgram.Method(Obj: TObject; const Name: string;
   const Args: TPickleValue): TRes;
 var
@@ -1559,6 +1917,16 @@ begin
     Result := ProcessMethod(TMpProcess(Obj), Name, Args)
   else if Obj is TMpQueue then
     Result := QueueMethod(TMpQueue(Obj), Name, Args)
+  else if Obj is TMpSocket then
+    Result := SocketMethod(TMpSocket(Obj).Socket, Name, Args)
+  else if Obj is TMpAsyncResultProxy then
+    Result := ResultProxyMethod(TMpAsyncResultProxy(Obj), Name, Args)
+  else if Obj is TMpPoolProxy then
+    case Name of
+      'close': TMpPoolProxy(Obj).Close;
+      'terminate': TMpPoolProxy(Obj).Terminate;
+      'join': TMpPoolProxy(Obj).Join;
+    end
   else if Obj is TMpProxy then
     Result := ProxyMethod(Obj, Name, Args)
   else if Obj is TMpManager then
@@ -1607,7 +1975,7 @@ type
   TJob = record
     P: TProcess;
     Number: Integer;
-    Spawn: Boolean;
+    Method: TStartMethod;
     Dir: string;
     Errors: string;
     Deadline: QWord;
@@ -1677,15 +2045,15 @@ begin
   end;
 end;
 
-procedure StartJob(Number: Integer; Spawn: Boolean);
+procedure StartJob(Number: Integer; Method: TStartMethod);
 var
   J: TJob;
 begin
   J := Default(TJob);
   J.Number := Number;
-  J.Spawn := Spawn;
+  J.Method := Method;
   J.Dir := IncludeTrailingPathDelimiter(GetTempDir) + Format(
-    'mptest_%d_%d_%d', [GetProcessID, Number, Ord(Spawn)]);
+    'mptest_%d_%d_%d', [GetProcessID, Number, Ord(Method)]);
   { a folder of its own to run in: a program can make a socket there, and
     the same program runs next to it with the other start method }
   ForceDirectories(J.Dir + DirectorySeparator + 'cwd');
@@ -1694,16 +2062,49 @@ begin
   J.P.CurrentDirectory := J.Dir + DirectorySeparator + 'cwd';
   J.P.Parameters.Add('program');
   J.P.Parameters.Add(IntToStr(Number));
-  if Spawn then
-    J.P.Parameters.Add('spawn')
-  else
-    J.P.Parameters.Add('fork');
+  J.P.Parameters.Add(METHODS[Method]);
   J.P.Parameters.Add(J.Dir);
   J.P.Options := [poUsePipes];
   J.P.Execute;
   J.Deadline := GetTickCount64 + TIME_LIMIT;
   Jobs[JobCount] := J;
   Inc(JobCount);
+end;
+
+{ what others of its processes still write; a program is over when they all
+  are }
+procedure ReadRest(var J: TJob);
+{$IFDEF UNIX}
+var
+  P: TPollFd;
+  Limit: QWord;
+begin
+  Limit := GetTickCount64 + 10000;
+  P.fd := J.P.Stderr.Handle;
+  P.events := POLLIN;
+  while GetTickCount64 < Limit do
+  begin
+    P.revents := 0;
+    fpPoll(@P, 1, 100);
+    ReadErrors(J);
+    if P.revents = POLLHUP then
+      Exit;
+  end;
+end;
+{$ELSE}
+begin
+  ReadErrors(J);
+end;
+{$ENDIF}
+
+{ the exit code, or a signal with a minus }
+function CodeOf(P: TProcess): Integer;
+begin
+  Result := P.ExitCode;
+  {$IFDEF UNIX}
+  if P.ExitStatus and $7F <> 0 then
+    Result := -(P.ExitStatus and $7F);
+  {$ENDIF}
 end;
 
 { the answer of the program that has ended }
@@ -1713,7 +2114,7 @@ var
   R: TSearchRec;
   I: Integer;
 begin
-  ReadErrors(J);
+  ReadRest(J);
   Names := TStringList.Create;
   L := TStringList.Create;
   Names.CaseSensitive := True;
@@ -1744,7 +2145,7 @@ begin
       J.Errors := J.Errors + L[I] + #10;
   if J.Errors <> '' then
     Result := Result + '== stderr'#10 + J.Errors;
-  Result := Neutral(Result) + 'exit ' + IntToStr(J.P.ExitCode);
+  Result := Neutral(Result) + 'exit ' + IntToStr(CodeOf(J.P));
   L.Free;
   Names.Free;
 end;
@@ -1753,6 +2154,9 @@ end;
 procedure WaitJobs(Limit: Integer);
 var
   I: Integer;
+  {$IFNDEF UNIX}
+  J: Integer;
+  {$ENDIF}
   Got, Want, Title: string;
 begin
   while JobCount >= Limit do
@@ -1770,15 +2174,21 @@ begin
       end;
       Got := Collect(Jobs[I]);
       Want := STEPS[Jobs[I].Number].F;
-      Title := IntToStr(Jobs[I].Number) + ' fork ';
-      if Jobs[I].Spawn then
-      begin
-        Title := IntToStr(Jobs[I].Number) + ' spawn ';
-        if STEPS[Jobs[I].Number].S <> '' then
-          Want := STEPS[Jobs[I].Number].S;
-      end;
+      Title := IntToStr(Jobs[I].Number) + ' ' + METHODS[Jobs[I].Method] +
+        ' ';
+      if (Jobs[I].Method <> smFork) and (STEPS[Jobs[I].Number].S <> '') then
+        Want := STEPS[Jobs[I].Number].S;
+      if (Jobs[I].Method = smForkserver) and
+        (STEPS[Jobs[I].Number].K <> '') then
+        Want := STEPS[Jobs[I].Number].K;
       if ParamCount > 0 then
         WriteLn(STEPS[Jobs[I].Number].C, #10, Got);
+      {$IFNDEF UNIX}
+      { only Unix has the resource tracker }
+      J := Pos(#10'== stderr'#10'resource_tracker.py:', Want);
+      if J > 0 then
+        Delete(Want, J, Pos(#10'exit ', Want) - J);
+      {$ENDIF}
       CheckStr(Want, Got, Title + Copy(STEPS[Jobs[I].Number].C, 1, 60));
       Jobs[I].P.Free;
       Dec(JobCount);
@@ -1790,21 +2200,25 @@ end;
 procedure RunAll;
 var
   I: Integer;
-  Spawn: Boolean;
+  Method: TStartMethod;
 begin
   for I := 0 to High(STEPS) do
-    for Spawn := False to True do
+    for Method := Low(Method) to High(Method) do
     begin
       if (ParamCount > 0) and (IntToStr(I) <> ParamStr(1)) then
         Continue;
-      if (ParamCount > 1) and ((ParamStr(2) = 'spawn') <> Spawn) then
+      if (ParamCount > 1) and (ParamStr(2) <> METHODS[Method]) then
         Continue;
       {$IFNDEF UNIX}
-      if not Spawn or (Pos('"posix":1', STEPS[I].C) > 0) then
+      if (Method <> smSpawn) or (Pos('"posix":1', STEPS[I].C) > 0) then
+        Continue;
+      {$ENDIF}
+      {$IFNDEF LINUX}
+      if Method = smForkserver then
         Continue;
       {$ENDIF}
       WaitJobs(SLOTS);
-      StartJob(I, Spawn);
+      StartJob(I, Method);
     end;
   WaitJobs(1);
 end;
@@ -1822,6 +2236,9 @@ begin
   MpRegister('getinit', @GetInit);
   MpRegister('quit', @Quit);
   MpRegister('nested', @Nested);
+  MpRegister('sendto', @SendTo);
+  MpRegister('kw', @KwOf);
+  MpRegister('kwsection', @KwSection);
   MpRegister('init', @Init);
   MpRegister('badinit', @BadInit);
   MpRegister('action', @Action);
@@ -1831,6 +2248,7 @@ begin
 end;
 
 begin
+  MakeTypes;
   Started := PickleInt(0);
   RegisterAll;
   MpFreezeSupport;
@@ -1842,8 +2260,12 @@ begin
     Current.Run('main');
     if Pos('"keep":1', Current.FSource) = 0 then
       Current.FreeVars;
+    Current.FSteps := Default(TJsonValue);
+    FreeAndNil(Current);
+    FreeTypes;
     Halt(0);
   end;
   RunAll;
+  FreeTypes;
   Halt(TestFinish);
 end.

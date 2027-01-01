@@ -1242,8 +1242,8 @@ begin
   Call := TShutdownCall.Create;
   try
     CancelAllTasks(FLoop);
-    { the task of shutdown_asyncgens(), which has nothing to do here }
-    InterlockedIncrement(AsyncTaskNameCounter);
+    FLoop.RunUntilComplete(Coro(@FLoop.ShutdownAsyncGens,
+      'BaseEventLoop.shutdown_asyncgens'));
     Call.Loop := FLoop;
     FLoop.RunUntilComplete(Coro(@Call.Run,
       'BaseEventLoop.shutdown_default_executor'));

@@ -27,8 +27,9 @@ unit AsyncNet;
     then on, a socket also when the call fails.
   - The callback of a stream server always runs as a coroutine, in a task.
   - create_server keeps the order of the addresses that getaddrinfo gives.
-  - The messages of the logger at the levels debug and info, and the
-    ResourceWarnings about what was not closed, are left out.
+  - The ResourceWarnings about transports that were not closed come when the
+    loop is freed, as an object has no __del__ of its own here. A child that
+    still runs is ended then; Python leaves it running.
   - A TLS transport that was closed twice, which a stream does by itself,
     still answers; in Python 3.12 its methods raise AttributeError. What is
     written to it is dropped.
@@ -47,7 +48,7 @@ interface
 
 uses
   SysUtils, Classes, PyTypes, PyErrors, Json, Asyncio, SocketX, Ssl, PyIO,
-  Threading;
+  Threading, Signal;
 
 const
   NO_PORT = -1;
@@ -186,6 +187,9 @@ type
   { Transport and its relatives: what a kind of transport does not have
     raises NotImplementedError }
   TAsyncTransport = class(TInterfacedObject, IAsyncTransport)
+  private
+    { the loop went away before it was closed; a writer has warned of it }
+    FAbandoned, FWarned: Boolean;
   protected
     procedure ForceClose(const Exc: IAsyncExc); virtual;
     function StartTlsCompatible: Boolean; virtual;
@@ -285,6 +289,14 @@ type
   private
     FTransports: TFPList;
     function FdTransport(Fd: Integer): TAsyncTransport;
+    {$IFDEF UNIX}
+    function StartLogged(const Protocol: IAsyncProtocol;
+      const List: TStringArray; const Opt: TAsyncProcOptions;
+      const Text, Name: string): IAsyncProcessTransport;
+    function StartProcess(const Protocol: IAsyncProtocol;
+      const List: TStringArray; const Opt: TAsyncProcOptions;
+      const Name: string): IAsyncProcessTransport;
+    {$ENDIF}
     procedure CheckSock(Sock: TPySocket);
     procedure DoSockConnect(Sock: TPySocket; const Addr: TSockAddress);
     procedure WaitWritable(Fd: Integer);
@@ -451,6 +463,141 @@ type
     property Stderr: IAsyncStreamReader read GetStderr;
   end;
 
+  {$IFDEF UNIX}
+  { ---- watchers of child processes ---- }
+
+  TAsyncChildCallback = procedure(Pid, ReturnCode: Integer) of object;
+
+  { AbstractChildWatcher. Without one of these a loop watches its children
+    itself, as PidfdChildWatcher does. }
+  TAsyncChildWatcher = class
+  public
+    { calls Callback when the child has ended. Keep lives as long. }
+    procedure AddChildHandler(Pid: Integer; Callback: TAsyncChildCallback;
+      const Keep: IInterface = nil); virtual; abstract;
+    { False when there was none }
+    function RemoveChildHandler(Pid: Integer): Boolean; virtual; abstract;
+    { nil detaches it }
+    procedure AttachLoop(Loop: TAsyncLoop); virtual; abstract;
+    procedure Close; virtual; abstract;
+    function IsActive: Boolean; virtual; abstract;
+    { "with watcher", around the start of a process }
+    procedure Enter; virtual;
+    procedure Leave; virtual;
+  end;
+
+  { a descriptor for each child; Linux 5.3 and later }
+  TAsyncPidfdChildWatcher = class(TAsyncChildWatcher)
+  public
+    procedure AddChildHandler(Pid: Integer; Callback: TAsyncChildCallback;
+      const Keep: IInterface = nil); override;
+    function RemoveChildHandler(Pid: Integer): Boolean; override;
+    procedure AttachLoop(Loop: TAsyncLoop); override;
+    procedure Close; override;
+    function IsActive: Boolean; override;
+  end;
+
+  { a thread for each child }
+  TAsyncThreadedChildWatcher = class(TAsyncChildWatcher)
+  private
+    FCounter: Integer;
+    FThreads: IInterface;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    procedure AddChildHandler(Pid: Integer; Callback: TAsyncChildCallback;
+      const Keep: IInterface = nil); override;
+    function RemoveChildHandler(Pid: Integer): Boolean; override;
+    procedure AttachLoop(Loop: TAsyncLoop); override;
+    procedure Close; override;
+    function IsActive: Boolean; override;
+  end;
+
+  TAsyncChildEntry = record
+    Pid: Integer;
+    Callback: TAsyncChildCallback;
+    Keep: IInterface;
+    Ref: IAsyncLoopRef;
+  end;
+
+  { the three below hear of an end by the signal SIGCHLD }
+  TAsyncSignalChildWatcher = class(TAsyncChildWatcher)
+  private
+    FEntries: array of TAsyncChildEntry;
+    function Find(Pid: Integer): Integer;
+    procedure Put(Pid: Integer; Callback: TAsyncChildCallback;
+      const Keep: IInterface; const Ref: IAsyncLoopRef);
+    function Take(Pid: Integer; out Entry: TAsyncChildEntry): Boolean;
+    procedure WaitAll; virtual; abstract;
+  public
+    function RemoveChildHandler(Pid: Integer): Boolean; override;
+  end;
+
+  { BaseChildWatcher: the loop it is attached to gets the signal }
+  TAsyncBaseChildWatcher = class(TAsyncSignalChildWatcher)
+  private
+    FLoop: TAsyncLoop;
+    procedure ChildSignal;
+  public
+    destructor Destroy; override;
+    procedure AttachLoop(Loop: TAsyncLoop); override;
+    procedure Close; override;
+    function IsActive: Boolean; override;
+  end;
+
+  { asks for each child that it knows }
+  TAsyncSafeChildWatcher = class(TAsyncBaseChildWatcher)
+  private
+    procedure WaitAll; override;
+    procedure WaitFor(Expected: Integer);
+  public
+    constructor Create;
+    procedure AddChildHandler(Pid: Integer; Callback: TAsyncChildCallback;
+      const Keep: IInterface = nil); override;
+  end;
+
+  { takes the end of any child, also of those that others have started }
+  TAsyncFastChildWatcher = class(TAsyncBaseChildWatcher)
+  private
+    FForks: Integer;
+    FZombies: array of array[0..1] of Integer;
+    procedure WaitAll; override;
+  public
+    constructor Create;
+    procedure AddChildHandler(Pid: Integer; Callback: TAsyncChildCallback;
+      const Keep: IInterface = nil); override;
+    procedure Close; override;
+    procedure Enter; override;
+    procedure Leave; override;
+  end;
+
+  { for loops in several threads. The main thread has to run a loop, or to
+    call SignalCheckSignals. }
+  TAsyncMultiLoopChildWatcher = class(TAsyncSignalChildWatcher)
+  private
+    FSaved: TSignalDisposition;
+    FAttached: Boolean;
+    procedure WaitAll; override;
+    procedure WaitFor(Expected: Integer);
+    procedure ChildSignal(Signum: Integer);
+  public
+    constructor Create;
+    destructor Destroy; override;
+    procedure AddChildHandler(Pid: Integer; Callback: TAsyncChildCallback;
+      const Keep: IInterface = nil); override;
+    procedure AttachLoop(Loop: TAsyncLoop); override;
+    procedure Close; override;
+    function IsActive: Boolean; override;
+  end;
+
+{ of the policy; the first call makes one of the two that Python prefers }
+function AsyncGetChildWatcher: TAsyncChildWatcher;
+{ closes the one before. The program frees what it gives here, after another
+  call with nil. }
+procedure AsyncSetChildWatcher(Watcher: TAsyncChildWatcher);
+function AsyncCanUsePidfd: Boolean;
+  {$ENDIF}
+
 { Repr of TransportSocket }
 function AsyncSocketRepr(Sock: TPySocket): string;
 
@@ -509,7 +656,7 @@ implementation
 
 uses
   {$IFDEF UNIX}BaseUnix, {$ENDIF}{$IFDEF LINUX}Syscall, {$ENDIF}
-  StringX, ReprLib, Logging, Selectors;
+  StringX, ReprLib, Logging, Selectors, Warnings;
 
 {$I net_base.inc}
 {$I net_selector.inc}
@@ -517,9 +664,18 @@ uses
 {$I net_sock.inc}
 {$I net_connect.inc}
 {$I net_streams.inc}
+{$I net_watchers.inc}
 {$I net_process.inc}
 
 initialization
   { loading this unit is enough: every new loop knows connections }
   AsyncLoopClass := TAsyncNetLoop;
+  {$IFDEF UNIX}
+  InitCriticalSection(WatcherLock);
+  AsyncAttachWatcher := @AttachWatcher;
+
+finalization
+  MadeWatcher.Free;
+  DoneCriticalSection(WatcherLock);
+  {$ENDIF}
 end.

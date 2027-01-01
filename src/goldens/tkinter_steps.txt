@@ -218,6 +218,60 @@ v.get()
 v.trace_vdelete('r', t) ## !
 i.set('no') ## !
 i.get()
+v.set(('a', 'b c')) ## !
+v.get()
+v.set(('a',)) ## !
+v.get()
+v.set((1, 2.5, ('x', "it's"), True, '\u00e9\n')) ## !
+v.get()
+v.set(()) ## !
+v.get()
+v.set(12) ## !
+v.get()
+v.set(1.5) ## !
+v.get()
+%% Tracing
+root.tk.gettrace()
+root.tk.settrace(cbargs) ## !Root.Tk.SetTrace(@CbArgs)
+root.title('A title') ## !
+root.tk.eval('set a {b c}')
+root.tk.record('set a 5') ## Root.Tk.RecordScript('set a 5')
+root.tk.exprstring('1 + 2') ## Root.Tk.ExprString('1 + 2')
+root.tk.exprlong('1 + 2')
+root.tk.exprdouble('1 + 2')
+root.tk.exprboolean('1 + 2')
+root.tk.setvar('b', 'x y') ## !
+root.tk.setvar('arr', 'k', (1, 'z')) ## !Root.Tk.SetVar('arr', 'k', TkTuple([1, 'z']))
+root.tk.getvar('arr', 'k')
+root.tk.unsetvar('arr', 'k') ## !
+root.tk.unsetvar('b') ## !
+root.tk.globalsetvar('b', 3) ## !
+root.tk.globalsetvar('arr', 'k', 2.5) ## !
+root.tk.globalunsetvar('arr', 'k') ## !
+root.tk.globalunsetvar('b') ## !
+root.tk.unsetvar('b') ## !
+root.tk.deletecommand('nosuch') ## !
+root.tk.evalfile('/nosuch') ## Root.Tk.EvalFile('/nosuch')
+root.tk.settrace(None) ## !Root.Tk.SetTrace(TkNone)
+root.title('B') ## !
+root.title()
+%% Null characters
+root.tk.eval('string length "a\0b"')
+root.tk.call('string', 'length', 'a\0b') ## Root.Tk.Call(['string', 'length', 'a'#0'b'])
+root.tk.setvar('n', 'x\0y') ## !
+root.tk.eval('string length $n')
+root.tk.setvar('n\0', 1) ## !
+root.tk.exprlong('1\0')
+root.tk.deletecommand('a\0') ## !
+root.tk.call('string', 'index', 'a\0b', 2) ## Root.Tk.Call(['string', 'index', 'a'#0'b', 2])
+%% Classes as options
+a = Label(root, {'text': 'A', Pack: {'side': 'left', 'padx': 3}}) ## A := Tkinter.TLabel.Create(Root, ['text', 'A', 'Pack', TkDict(['side', 'left', 'padx', 3])])
+a.pack_info()
+b = Button(root, {Place: {'x': 5, 'y': 6}}) ## B := Tkinter.TButton.Create(Root, ['Place', TkDict(['x', 5, 'y', 6])])
+b.place_info()
+c = Frame(root)
+d = Entry(c, {Grid: {'row': 2, 'column': 1}, 'width': 4}) ## D := Tkinter.TEntry.Create(C, ['Grid', TkDict(['row', 2, 'column', 1]), 'width', 4])
+d.grid_info()
 %% Simple widgets
 l = Label(root, text='Label', bd=2, relief='sunken')
 l['text']

@@ -26,7 +26,8 @@ sys.modules['_asyncio'] = None
 asyncio = netscript.module('asyncio')
 
 LOG = []
-POSIX = 'signals', 'interrupt', 'interrupted_twice', 'interrupt_caught'
+POSIX = ('signals', 'interrupt', 'interrupted_twice', 'interrupt_caught',
+         'watchers', 'handlers_of_children')
 
 
 def log(*args):
@@ -62,6 +63,7 @@ def clean(text):
     text = re.sub(r' created\b', '', text)
     text = re.sub(r'\w+_scene\.<locals>\.(run\.<locals>\.)?', '', text)
     text = re.sub(r'when=[0-9.]*', 'when=T', text)
+    text = re.sub(r'(pids?:?|process) \{?\d+', r'\1 N', text)
     return re.sub(r'took \d\.\d*', 'took T', text)
 
 
@@ -600,6 +602,185 @@ def runner_scene():
     r.close()
     log('unused', r.get_loop().is_closed())
     r.close()
+
+
+def shown(body):
+    """runs it and logs its warnings"""
+    with warnings.catch_warnings():
+        warnings.simplefilter('always')
+        warnings.showwarning = lambda m, cat, *a, **kw: \
+            log(cat.__name__, re.sub(r'pid \d+', 'pid N', str(m)))
+        return body()
+
+
+def policies_scene():
+    first = asyncio.get_event_loop_policy()
+    log(first is asyncio.get_event_loop_policy())
+    asyncio.set_event_loop(None)
+    attempt('none', asyncio.get_event_loop)
+
+    class Mine(asyncio.DefaultEventLoopPolicy):
+        def new_event_loop(self):
+            log('new')
+            return super().new_event_loop()
+
+        def get_event_loop(self):
+            log('get')
+            return super().get_event_loop()
+
+        def set_event_loop(self, loop):
+            log('set', loop is None)
+            super().set_event_loop(loop)
+
+    mine = Mine()
+    asyncio.set_event_loop_policy(mine)
+    log(mine is asyncio.get_event_loop_policy())
+    loop = shown(asyncio.get_event_loop)
+    log(loop is asyncio.get_event_loop())
+
+    def thread():
+        attempt('thread', asyncio.get_event_loop)
+        mine = asyncio.new_event_loop()
+        asyncio.set_event_loop(mine)
+        log(mine is asyncio.get_event_loop())
+        asyncio.set_event_loop(None)
+        mine.close()
+        attempt('thread', asyncio.get_event_loop)
+
+    t = threading.Thread(target=thread, name='other')
+    t.start()
+    t.join()
+    log(loop is asyncio.get_event_loop())
+    loop.close()
+
+    async def run():
+        log(asyncio.get_event_loop() is asyncio.get_running_loop())
+        await asyncio.sleep(0)
+
+    asyncio.run(run())
+    attempt('after', asyncio.get_event_loop)
+    asyncio.set_event_loop_policy(None)
+    log(mine is asyncio.get_event_loop_policy())
+    asyncio.run(run())
+    attempt('after', asyncio.get_event_loop)
+
+
+def watcher_class(cls, attach):
+    w = shown(cls)
+    log(type(w).__name__, w.is_active())
+    shown(lambda: asyncio.set_child_watcher(w))
+
+    async def run():
+        log('active', w.is_active())
+        p = await asyncio.create_subprocess_exec('/bin/sh', '-c', 'exit 3')
+        log('one', await p.wait(), p.returncode)
+        ps = [await asyncio.create_subprocess_exec(
+            '/bin/sh', '-c', 'sleep 0.0%d; exit %d' % (5 - i, i))
+            for i in range(1, 4)]
+        log('more', await asyncio.gather(*[p.wait() for p in ps]))
+        p = await asyncio.create_subprocess_exec('sleep', '5')
+        p.kill()
+        log('killed', await p.wait())
+        p = await asyncio.create_subprocess_shell(
+            'echo text; exit 4', stdout=asyncio.subprocess.PIPE)
+        log('output', *await p.communicate(), p.returncode)
+
+    if attach:
+        try:
+            asyncio.run(run(), loop_factory=asyncio.new_event_loop)
+        except RuntimeError as e:
+            log(repr(e))
+    asyncio.run(run())
+    log('after', w.is_active())
+    shown(lambda: asyncio.set_child_watcher(None))
+    log('closed', w.is_active())
+
+
+def watchers_scene():
+    watcher_class(asyncio.PidfdChildWatcher, False)
+    watcher_class(asyncio.ThreadedChildWatcher, False)
+    watcher_class(asyncio.SafeChildWatcher, True)
+    watcher_class(asyncio.FastChildWatcher, True)
+    watcher_class(asyncio.MultiLoopChildWatcher, False)
+    w = shown(asyncio.get_child_watcher)
+    log(type(w).__name__)
+    shown(lambda: asyncio.set_child_watcher(None))
+
+
+def spawn(code):
+    return os.posix_spawn('/bin/sh', ['sh', '-c', code], {})
+
+
+def handlers_of_children_scene():
+    """the methods of watchers, by hand"""
+    def ended(pid, code):
+        log('ended', codes.pop(pid, 'no pid'), code)
+
+    codes = {}
+
+    def child(w, title, code):
+        pid = spawn(code)
+        codes[pid] = title
+        w.add_child_handler(pid, ended)
+        return pid
+
+    async def run(w):
+        with w:
+            a = child(w, 'a', 'exit 1')
+            b = child(w, 'b', 'sleep 0.03; exit 2')
+            await asyncio.sleep(0.1)
+            log('removed', w.remove_child_handler(a),
+                w.remove_child_handler(b))
+            pid = spawn('exit 5')
+            os.waitpid(pid, 0)
+            codes[pid] = 'gone'
+            if not isinstance(w, (asyncio.FastChildWatcher,
+                                  asyncio.PidfdChildWatcher)):
+                w.add_child_handler(pid, ended)
+            await asyncio.sleep(0.05)
+            if isinstance(w, asyncio.FastChildWatcher):
+                early = spawn('exit 6')
+                codes[early] = 'early'
+                await asyncio.sleep(0.05)
+                w.add_child_handler(early, ended)
+                spawn('exit 7')
+                await asyncio.sleep(0.05)
+        if isinstance(w, asyncio.FastChildWatcher):
+            try:
+                child(w, 'x', 'exit 0')
+            except AssertionError as e:
+                log(repr(e))
+            await asyncio.sleep(0.05)
+        if isinstance(w, (asyncio.SafeChildWatcher,
+                          asyncio.FastChildWatcher)):
+            with w:
+                child(w, 'late', 'sleep 0.05')
+                shown(lambda: w.attach_loop(None))
+                w.attach_loop(asyncio.get_running_loop())
+                await asyncio.sleep(0.1)
+
+    async def debugged(w):
+        logger = logging.getLogger('asyncio')
+        logger.setLevel(logging.DEBUG)
+        logger.handlers[0].setLevel(logging.DEBUG)
+        asyncio.get_running_loop().set_debug(True)
+        asyncio.get_running_loop().slow_callback_duration = 9
+        with w:
+            child(w, 'd', 'sleep 0.02; exit 8')
+            await asyncio.sleep(0.08)
+        asyncio.get_running_loop().set_debug(False)
+        logger.handlers[0].setLevel(logging.WARNING)
+        logger.setLevel(logging.NOTSET)
+
+    for cls in (asyncio.PidfdChildWatcher, asyncio.ThreadedChildWatcher,
+                asyncio.SafeChildWatcher, asyncio.FastChildWatcher,
+                asyncio.MultiLoopChildWatcher):
+        w = cls()
+        log(cls.__name__)
+        asyncio.set_child_watcher(w)
+        asyncio.run(run(w))
+        asyncio.run(debugged(w))
+        asyncio.set_child_watcher(None)
 
 
 def main():

@@ -24,6 +24,7 @@ type
     Any: IAwaitable;       { a coroutine, future or task }
     Handle: IAsyncHandle;
     Callback: IAsyncCallable;
+    Gen: IAsyncGenerator;
   end;
 
   TProgram = class
@@ -61,6 +62,9 @@ type
     function WithBlock(const S: TJsonValue; out Value: TJsonValue):
       TFlowKind;
     procedure NewObject(const S: TJsonValue);
+    procedure Drop(const Name: string);
+    function GenStatement(const S: TJsonValue; out Value: TJsonValue):
+      TFlowKind;
     procedure DoWait(const S: TJsonValue);
     procedure DoCompleted(const S: TJsonValue);
     procedure DoRace(const S: TJsonValue);
@@ -122,12 +126,48 @@ begin
   Result := TVirtualLoop.Create;
 end;
 
-{ without the addresses }
+{ without the addresses and the places in the code }
 function Clean(const Text: string): string;
+const
+  Created = ' created at ';
+  Selector = 'Using selector: ';
 var
   I, J: Integer;
+  Lines: TStringList;
 begin
   Result := Text;
+  I := Pos(Created, Result);
+  while I > 0 do
+  begin
+    I := I + Length(Created);
+    J := I;
+    while (J <= Length(Result)) and not (Result[J] in [' ', '>']) do
+      Inc(J);
+    { "created at (most recent call last)" has another meaning }
+    if Result[I] <> '(' then
+      Result := Copy(Result, 1, I - 1) + 'X' + Copy(Result, J, MaxInt);
+    I := Pos(Created, Result, I);
+  end;
+  if Copy(Result, 7, Length(Selector)) = Selector then
+    Result := 'DEBUG ' + Selector + 'X';
+  Result := StringReplace(Result, '<TVirtualLoop ', '<Loop ', []);
+  if Pos(#10'  File "', Result) > 0 then
+  begin
+    Lines := TStringList.Create;
+    Lines.LineBreak := #10;
+    Lines.Text := Result;
+    for I := Lines.Count - 1 downto 0 do
+      if Copy(Lines[I], 1, 8) = '  File "' then
+        if Copy(Lines[I - 1], 1, 8) = '  File "' then
+          Lines.Delete(I)
+        else
+          Lines[I] := '  ...';
+    J := Ord(Result[Length(Result)]);
+    Result := Lines.Text;
+    if J <> 10 then
+      SetLength(Result, Length(Result) - 1);
+    Lines.Free;
+  end;
   I := Pos(' at 0x', Result);
   while I > 0 do
   begin
@@ -214,6 +254,7 @@ var
 begin
   Current := Self;
   AsyncTaskNameCounter := 0;
+  LogGetLogger('asyncio').SetLevel(LOG_NOTSET);
   DefaultWarnings.SimpleFilter(waAlways);
   DefaultWarnings.OnShowWarning := @Warned;
   Top := JsonArray([]);
@@ -249,7 +290,7 @@ end;
 
 procedure TProgram.Warned(const Rec: TWarningRecord);
 begin
-  FLate.Add(CategoryDisplayName(Rec.Category) + ' ' + Rec.Message);
+  FLate.Add(Clean(CategoryDisplayName(Rec.Category) + ' ' + Rec.Message));
 end;
 
 procedure TProgram.Log(const Text: string);
@@ -417,6 +458,8 @@ begin
   if Length(A) > 1 then
     Text := A[1].StringValue;
   case Name of
+    'GeneratorExit': Result := EAsyncGeneratorExit.Create(Text);
+    'StopAsyncIteration': Result := EAsyncStopAsyncIteration.Create(Text);
     'ValueError': Result := EPyValueError.Create(Text);
     'RuntimeError': Result := EPyRuntimeError.Create(Text);
     'TimeoutError': Result := EPyTimeoutError.Create(Text);
@@ -625,6 +668,97 @@ begin
   end;
   if Obj <> nil then
     PutObj(Name, Obj);
+end;
+
+procedure TProgram.Drop(const Name: string);
+var
+  I: Integer;
+  Old: TThing;
+begin
+  I := Find(Name);
+  if I < 0 then
+    Exit;
+  Old := FThings[I];
+  Delete(FThings, I, 1);
+  Old := Default(TThing);
+end;
+
+{ the statements for asynchronous generators }
+function TProgram.GenStatement(const S: TJsonValue; out Value: TJsonValue):
+  TFlowKind;
+var
+  Name: string;
+  T: TThing;
+  Gen: IAsyncGenerator;
+  V: TJsonValue;
+  More: Boolean;
+  Item: ICoroutine;
+begin
+  Result := flNext;
+  Value := JsonNull;
+  Name := S.Items[1].StringValue;
+  case S.Items[0].StringValue of
+    'agen':
+      begin
+        T := Default(TThing);
+        T.Gen := AsyncGen(@ProcFn, [S.Items[2].StringValue],
+          S.Items[2].StringValue);
+        Put(Name, T);
+        Exit;
+      end;
+    'gtask':
+      begin
+        Gen := Get(S.Items[2].StringValue).Gen;
+        case S.Items[3].StringValue of
+          '__anext__': Item := Gen.NextCoro;
+          'asend': Item := Gen.SendCoro(S.Items[4]);
+          'athrow': Item := Gen.ThrowCoro(MakeError(Copy(S.Items, 4, 2)));
+        else
+          Item := Gen.CloseCoro;
+        end;
+        Gen := nil;
+        PutAny(Name, AsyncEnsureFuture(Item));
+        Exit;
+      end;
+  end;
+  Gen := Get(Name).Gen;
+  More := False;
+  case S.Items[0].StringValue of
+    'anext': More := Gen.Next(V);
+    'asend': More := Gen.Send(S.Items[2], V);
+    'athrow': More := Gen.Throw(MakeError(Copy(S.Items, 2, 2)), V);
+    'aclose':
+      begin
+        try
+          Gen.Close;
+          Log(Name + ' closed');
+        except
+          on E: EAsyncStopAsyncIteration do
+            Log(Name + ' was closed');
+        end;
+        Exit;
+      end;
+    'grepr':
+      begin
+        Log(Gen.Repr + ' ' + BoolText(Gen.Running));
+        Exit;
+      end;
+    'afor':
+      begin
+        while Gen.Next(V) do
+        begin
+          Log(Name + ' has ' + AsyncValueRepr(V));
+          Result := Block(S.Items[2], Value);
+          if Result <> flNext then
+            Exit;
+        end;
+        Exit;
+      end;
+  end;
+  if More then
+    Log(Name + ' gave ' + AsyncValueRepr(V))
+  else
+    Log(Name + ' ended');
 end;
 
 procedure TProgram.DoWait(const S: TJsonValue);
@@ -1153,6 +1287,37 @@ begin
           nil));
       end;
     'stop': AsyncGetRunningLoop.Stop;
+    'agen', 'gtask', 'anext', 'asend', 'athrow', 'aclose', 'grepr', 'afor':
+      Result := GenStatement(S, Value);
+    'drop': Drop(Name);
+    'debug':
+      begin
+        N := LOG_NOTSET;
+        if S.Items[1].BoolValue then
+          N := LOG_DEBUG;
+        LogGetLogger('asyncio').SetLevel(N);
+        Loop := AsyncRunningLoop;
+        if Find('loop') >= 0 then
+          Loop := TAsyncLoop(Get('loop').Obj);
+        if Loop <> nil then
+          Loop.Debug := S.Items[1].BoolValue;
+      end;
+    'tick': TVirtualLoop(AsyncGetRunningLoop).FNow := AsyncGetRunningLoop.Time
+      + S.Items[1].NumberValue;
+    'stack':
+      begin
+        N := -1;
+        if High(S.Items) > 1 then
+          N := S.Items[2].IntValue;
+        Log(TAsyncTask(Get(Name).Any.Obj).FormatStack(N));
+      end;
+    'gens_off': AsyncGetRunningLoop.ShutdownAsyncGens;
+    'yield':
+      begin
+        Args := AsyncYield(Literal(S.Items[1]));
+        if Args.Kind <> jkNull then
+          Log('got ' + AsyncValueRepr(Args));
+      end;
   else
     raise Exception.Create('unknown statement ' + S.Items[0].StringValue);
   end;

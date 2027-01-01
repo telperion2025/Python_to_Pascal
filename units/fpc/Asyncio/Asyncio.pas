@@ -38,10 +38,14 @@ unit Asyncio;
     SelectEvents.
   - The current thread's handler for SIGINT is put back after Runner.Run as
     it was found.
-  - Left out: asynchronous generators, source_traceback and the origin of
-    coroutines in debug mode, policies (AsyncLoopClass is the class of new
-    loops), Task.get_stack, the C accelerator. The texts of tasks and
-    callbacks have no file and line.
+  - "yield" of an asynchronous generator is a call of AsyncYield, at any
+    depth in its procedure. One that is left in the middle without a loop
+    that could close it gets its GeneratorExit at once.
+  - Places in the code, as debug mode and Task.PrintStack show them, are
+    addresses, and files and lines in a program compiled with -gl. GetStack
+    gives all calls down to the one that waits, where Python has only the
+    first. The texts of coroutines and callbacks have no place.
+  - Left out: the C accelerator, and python -m asyncio, which reads Python.
   - Programs using this unit must list cthreads first in their uses clause on
     Unix. }
 
@@ -100,6 +104,11 @@ type
     function PyName: string; override;
   end;
 
+  { the end of an asynchronous generator, where a coroutine has to tell it }
+  EAsyncStopAsyncIteration = class(EPyError)
+    function PyName: string; override;
+  end;
+
   { a stored exception; it belongs to the object }
   IAsyncExc = ExceptionGroups.IExceptionBox;
   TAsyncExc = ExceptionGroups.TExceptionBox;
@@ -109,6 +118,10 @@ type
   EAsyncExceptionGroup = ExceptionGroups.EExceptionGroup;
 
   { ---- what can be called ---- }
+
+  { places in the program, as extract_stack() gives them: the newest call is
+    the last one }
+  TAsyncFrames = array of CodePointer;
 
   TAsyncProc = procedure of object;
   TAsyncNestedProc = procedure is nested;
@@ -149,6 +162,30 @@ type
     function Impl: TAsyncCoroutine;
   end;
 
+  { An asynchronous generator: a procedure that gives values with AsyncYield,
+    and may await in between. When the program lets go of one in the middle,
+    the loop closes it. }
+  IAsyncGenerator = interface
+    { __anext__: False at the end. "async for" is while Gen.Next(V) do }
+    function Next(out V: TJsonValue): Boolean;
+    { asend: V is the result of the AsyncYield that waits }
+    function Send(const V: TJsonValue; out Res: TJsonValue): Boolean;
+    { athrow: raises E, which it takes over, at the AsyncYield that waits }
+    function Throw(E: Exception; out Res: TJsonValue): Boolean;
+    { aclose: runs the finally blocks }
+    procedure Close;
+    { the same as coroutines, for tasks; at the end they raise
+      EAsyncStopAsyncIteration }
+    function NextCoro: ICoroutine;
+    function SendCoro(const V: TJsonValue): ICoroutine;
+    function ThrowCoro(E: Exception): ICoroutine;
+    function CloseCoro: ICoroutine;
+    function Name: string;
+    function Running: Boolean;
+    function Repr: string;
+    function Impl: TObject;
+  end;
+
   { a context of ContextVars that is freed with its last user }
   IAsyncContext = interface
     function Context: TContext;
@@ -161,6 +198,8 @@ type
     procedure Invoke(const Fut: IAsyncFuture);
     function Same(const Other: IAsyncCallable): Boolean;
     function Describe: string;
+    { repr() of the task when this is a step of one, else '' }
+    function TaskText: string;
     function Obj: TObject;
   end;
 
@@ -201,6 +240,13 @@ type
     function GetContext: IAsyncContext;
     function Cancelling: Integer;
     function Uncancel: Integer;
+    { where the coroutine waits, or where it failed; the newest call is the
+      last one. Limit -1 is no limit. }
+    function GetStack(Limit: Integer = -1): TAsyncFrames;
+    { what print_stack() writes }
+    function FormatStack(Limit: Integer = -1): string;
+    { to standard error }
+    procedure PrintStack(Limit: Integer = -1);
     function TaskImpl: TAsyncTask;
   end;
   TAsyncTaskArray = array of IAsyncTask;
@@ -222,6 +268,7 @@ type
     procedure Invoke(const Fut: IAsyncFuture); virtual; abstract;
     function Same(const Other: IAsyncCallable): Boolean; virtual;
     function Describe: string; virtual;
+    function TaskText: string; virtual;
     function Obj: TObject;
   end;
 
@@ -237,6 +284,7 @@ type
     procedure Invoke(const Fut: IAsyncFuture); override;
     function Same(const Other: IAsyncCallable): Boolean; override;
     function Describe: string; override;
+    function TaskText: string; override;
   end;
 
   TAsyncCoroState = (csCreated, csSuspended, csRunning, csClosed);
@@ -251,6 +299,10 @@ type
     FThrown: IAsyncExc;
     FValue: TJsonValue;
     FError: IAsyncExc;
+    FGenerator: TObject;    { a TAsyncGenCore when this is its body }
+    FQuiet: Boolean;        { no warning when nobody awaits it }
+    FOrigin: TAsyncFrames;  { where it was made, in debug mode }
+    FFrames: TAsyncFrames;  { where it waits, or where it failed }
     procedure Body;
     procedure Suspend(const Fut: IAsyncFuture);
   public
@@ -265,6 +317,8 @@ type
     function Name: string;
     procedure Close;
     function Impl: TAsyncCoroutine;
+    { cr_origin }
+    property Origin: TAsyncFrames read FOrigin;
     property State: TAsyncCoroState read FState;
     property Value: TJsonValue read FValue;
     property Error: IAsyncExc read FError;
@@ -277,6 +331,54 @@ type
     function Post(const Fn: IAsyncCallable; const Fut: IAsyncFuture):
       Boolean;
     procedure Drop;
+  end;
+
+  TAsyncGenResult = (grValue, grEnded, grRaised);
+
+  { the generator itself }
+  TAsyncGenCore = class(TInterfacedObject)
+  private
+    FCoro: TAsyncCoroutine;
+    FKeepCoro: ICoroutine;
+    FRef: IAsyncLoopRef;    { the loop it was first used in }
+    FSent, FValue: TJsonValue;
+    FHasValue, FRunning, FClosed, FHooksDone, FFinalized: Boolean;
+    function Go(Thrown: IAsyncExc): TAsyncGenResult;
+    function Unwrap(Res: TAsyncGenResult; out V: TJsonValue): Boolean;
+    procedure RaiseError;
+    function Send(const V: TJsonValue; IsSend: Boolean;
+      out Res: TJsonValue): Boolean;
+    function Throw(const E: IAsyncExc; out Res: TJsonValue): Boolean;
+    function ThrowEarly(const E: IAsyncExc; Kind: Integer;
+      out Res: TJsonValue): Boolean;
+    procedure Close;
+  public
+    constructor Create(const Fn: TAsyncFn);
+    destructor Destroy; override;
+  end;
+
+  { what the program holds; the generator lives longer when it has to be
+    closed after that }
+  TAsyncGenerator = class(TInterfacedObject, IAsyncGenerator)
+  private
+    FCore: TAsyncGenCore;
+    FKeepCore: IInterface;
+    procedure InitHooks;
+  public
+    constructor Create(ACore: TAsyncGenCore);
+    destructor Destroy; override;
+    function Next(out V: TJsonValue): Boolean;
+    function Send(const V: TJsonValue; out Res: TJsonValue): Boolean;
+    function Throw(E: Exception; out Res: TJsonValue): Boolean;
+    procedure Close;
+    function NextCoro: ICoroutine;
+    function SendCoro(const V: TJsonValue): ICoroutine;
+    function ThrowCoro(E: Exception): ICoroutine;
+    function CloseCoro: ICoroutine;
+    function Name: string;
+    function Running: Boolean;
+    function Repr: string;
+    function Impl: TObject;
   end;
 
   TAsyncFutureState = (fsPending, fsCancelled, fsFinished);
@@ -297,6 +399,7 @@ type
     FHasCancelMessage: Boolean;
     FCancelledExc: IAsyncExc;
     FLogTraceback: Boolean;
+    FSourceTraceback: TAsyncFrames;
     procedure ScheduleCallbacks;
     procedure CheckPending;
   protected
@@ -331,6 +434,8 @@ type
     function Repr: string;
     function Impl: TAsyncFuture;
     function MakeCancelledError: IAsyncExc;
+    { where the future was made, in debug mode }
+    property SourceTraceback: TAsyncFrames read FSourceTraceback;
     { False stops the message about an exception nobody looked at }
     property LogTraceback: Boolean read FLogTraceback write FLogTraceback;
   end;
@@ -372,6 +477,9 @@ type
     function GetContext: IAsyncContext;
     function Cancelling: Integer;
     function Uncancel: Integer;
+    function GetStack(Limit: Integer = -1): TAsyncFrames;
+    function FormatStack(Limit: Integer = -1): string;
+    procedure PrintStack(Limit: Integer = -1);
     function TaskImpl: TAsyncTask;
   end;
 
@@ -385,6 +493,7 @@ type
     FIsTimer, FScheduled: Boolean;
     FWhen: Double;
     FRepr: string;
+    FSourceTraceback: TAsyncFrames;
     procedure RunIn(Arg: Pointer);
     procedure Run;
   public
@@ -396,6 +505,7 @@ type
     function Repr: string;
     function When: Double;
     function Impl: TAsyncHandle;
+    property SourceTraceback: TAsyncFrames read FSourceTraceback;
   end;
 
   { the argument of an exception handler: message, exception (nil for none)
@@ -438,8 +548,12 @@ type
     FSelector: TBaseSelectorImpl;
     FSSock, FCSock: TPySocket;
     FSignals: array of TAsyncSignalHandler;
-    FUsesSignals: Boolean;
+    FUsesSignals, FSignalWakes, FWakeupSet: Boolean;
     FShutdownJob: TObject;
+    FAsyncGens: TFPList;    { of TAsyncGenerator, in the order of first use }
+    FAsyncGensShutdown: Boolean;
+    procedure NoteGenerator(Gen: TAsyncGenerator);
+    procedure ForgetGenerator(Gen: TAsyncGenerator);
     procedure Append(const H: IAsyncHandle);
     function PopReady: IAsyncHandle;
     procedure CheckRunning;
@@ -449,6 +563,7 @@ type
     procedure HandleSignal(Signum: Integer);
     procedure IgnoreSignal(Signum: Integer);
     procedure ProcessEvents(const Events: TSelectorReadyArray);
+    procedure WakeForSignals;
     procedure SetDebug(Value: Boolean);
     function StartJob(Executor: TThreadPoolExecutor; const Fn: TAsyncFn;
       const Context: IAsyncContext): IAsyncFuture;
@@ -525,6 +640,9 @@ type
     { awaits }
     procedure ShutdownDefaultExecutor(Timeout: Double = ASYNC_NONE);
 
+    { awaits: closes the asynchronous generators that are left }
+    procedure ShutdownAsyncGens;
+
     procedure CallExceptionHandler(const Context: TAsyncErrorContext;
       const RunIn_: IAsyncContext = nil);
     procedure DefaultExceptionHandler(const Context: TAsyncErrorContext);
@@ -535,6 +653,24 @@ type
   end;
   TAsyncLoopClass = class of TAsyncLoop;
   TAsyncLoopFactory = function: TAsyncLoop;
+
+  { which loop a thread has, and what a new one is. The program frees a
+    policy of its own, after AsyncSetEventLoopPolicy(nil). }
+  TAsyncPolicy = class
+  private
+    FNumber: LongInt;
+    FOwned: TFPList;
+  public
+    { the watcher of child processes that the program set; see AsyncNet }
+    Watcher: TObject;
+    constructor Create;
+    destructor Destroy; override;
+    { makes a loop in the main thread when none was ever set, with a
+      DeprecationWarning; the policy frees that one }
+    function GetEventLoop: TAsyncLoop; virtual;
+    procedure SetEventLoop(Loop: TAsyncLoop); virtual;
+    function NewEventLoop: TAsyncLoop; virtual;
+  end;
 
   { ---- locks ---- }
 
@@ -813,6 +949,10 @@ var
   AsyncLoopClass: TAsyncLoopClass = TAsyncLoop;
   { the number in the name of the last task without a name of its own }
   AsyncTaskNameCounter: LongInt = 0;
+  { set by what has signal handlers that loops have to call }
+  AsyncUsesSignals: Boolean = False;
+  { attach_loop() of a watcher of child processes }
+  AsyncAttachWatcher: procedure(Watcher: TObject; Loop: TAsyncLoop) = nil;
 
 { ---- functions with their arguments ---- }
 
@@ -841,6 +981,22 @@ function Coro(Func: TAsyncNestedFunc; const Args: array of const;
 
 { waits for a coroutine, future or task and returns its result }
 function Await(const What: IAwaitable): TJsonValue;
+{ ---- asynchronous generators ---- }
+
+{ a generator object; nothing runs before the first Next }
+function AsyncGen(const Fn: TAsyncFn): IAsyncGenerator; overload;
+function AsyncGen(Proc: TAsyncProc; const Name: string = ''):
+  IAsyncGenerator; overload;
+function AsyncGen(Proc: TAsyncNestedProc; const Name: string = ''):
+  IAsyncGenerator; overload;
+function AsyncGen(Func: TAsyncFunc; const Args: array of const;
+  const Name: string = ''): IAsyncGenerator; overload;
+function AsyncGen(Func: TAsyncNestedFunc; const Args: array of const;
+  const Name: string = ''): IAsyncGenerator; overload;
+{ yield, in the procedure of a generator: gives V and waits for the next
+  value to be asked for. The result is what Send brings, else null. }
+function AsyncYield(const V: TJsonValue): TJsonValue;
+
 { True inside a coroutine }
 function AsyncInCoroutine: Boolean;
 
@@ -851,6 +1007,9 @@ function AsyncGetRunningLoop: TAsyncLoop;
 function AsyncRunningLoop: TAsyncLoop;
 function AsyncGetEventLoop: TAsyncLoop;
 procedure AsyncSetEventLoop(Loop: TAsyncLoop);
+function AsyncGetEventLoopPolicy: TAsyncPolicy;
+{ nil for the default one }
+procedure AsyncSetEventLoopPolicy(Policy: TAsyncPolicy);
 function AsyncNewEventLoop: TAsyncLoop;
 function AsyncCopyContext: IAsyncContext;
 
@@ -908,6 +1067,8 @@ function AsyncIsBaseError(E: Exception): Boolean;
 
 { the exception that is being handled; the box takes it over }
 function AsyncCaptureExc: IAsyncExc;
+{ the text of some frames, a line for each }
+function AsyncFormatFrames(const Frames: TAsyncFrames): string;
 { a copy of E }
 function AsyncCopyExc(E: Exception): Exception;
 function AsyncBoxCopy(E: Exception): IAsyncExc;
@@ -926,10 +1087,13 @@ uses
   Math, StringX, ReprLib, Logging, Warnings, Signal,
   PyOperator, FormatX;
 
+{$I aio_debug.inc}
 {$I aio_base.inc}
 {$I aio_futures.inc}
+{$I aio_policy.inc}
 {$I aio_loop.inc}
 {$I aio_tasks.inc}
+{$I aio_generators.inc}
 {$I aio_sync.inc}
 
 initialization
@@ -937,5 +1101,6 @@ initialization
   ExceptionGroups.ExceptionNameHook := @AsyncExcName;
 
 finalization
+  FreeAndNil(DefaultPolicy);
   DoneCriticalSection(RefLock);
 end.

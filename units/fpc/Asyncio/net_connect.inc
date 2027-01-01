@@ -2,18 +2,6 @@
   selector_events.py and unix_events.py }
 
 { _ipaddr_info; False for None }
-{ repr() of socket.AddressFamily }
-function FamilyRepr(Family: Integer): string;
-begin
-  if Family = AF_INET then
-    Result := '<AddressFamily.AF_INET: '
-  else if Family = AF_INET6 then
-    Result := '<AddressFamily.AF_INET6: '
-  else
-    Exit(IntToStr(Family));
-  Result := Result + IntToStr(Family) + '>';
-end;
-
 function IpAddrInfo(const Host, Service: string; Family, Kind,
   Proto: Integer; FlowInfo, ScopeId: LongWord; out Info: TAddrInfo): Boolean;
 var
@@ -512,6 +500,10 @@ begin
     end;
     MakeConnection(Sock, Factory, Opt, UseSsl, False, Name, Transport,
       Protocol);
+    if Debug then
+      LogDebug(AsyncSocketRepr(Transport.GetSocket) + ' connected to ' +
+        HostText(Host) + ':' + PortRepr(Service) + ': (' + Transport.Repr +
+        ', ' + Protocol.Repr + ')');
   { nil when a transport has taken it }
   finally
     Sock.Free;
@@ -533,6 +525,9 @@ begin
     CheckSslSocket(Sock);
     MakeConnection(Sock, Factory, Opt, UseSsl, True, '', Transport,
       Protocol);
+    if Debug then
+      LogDebug(AsyncSocketRepr(Transport.GetSocket) + ' handled: (' +
+        Transport.Repr + ', ' + Protocol.Repr + ')');
   finally
     { also closed when an option was wrong }
     Sock.Free;
@@ -813,6 +808,9 @@ begin
     Conn := nil;
     try
       Conn := Sock.Accept(Addr);
+      if Loop.Debug then
+        LogDebug(Repr + ' got a new connection from ' + AddrRepr(Addr) +
+          ': ' + Conn.Repr);
       Conn.SetBlocking(False);
     except
       { nobody is waiting any more }
@@ -1089,7 +1087,10 @@ begin
         raise EPyValueError.Create(
           'Neither host/port nor sock were specified');
       CheckStream(Opt.Sock);
-      Exit(StartServer(Self, Socks, Factory, Opt));
+      Result := StartServer(Self, Socks, Factory, Opt);
+      if Debug then
+        LogInfo(Result.Repr + ' is serving');
+      Exit;
     end;
     if Opt.Sock <> nil then
       raise EPyValueError.Create('host/port and sock can not be specified ' +
@@ -1149,7 +1150,14 @@ begin
           Infos[I].Proto);
       except
         { the system may lack this family }
-        on E: EPyOSError do Continue;
+        on E: EPyOSError do
+        begin
+          if Debug then
+            LogWarning('create_server() failed to create socket.socket(' +
+              FamilyRepr(Infos[I].Family) + ', ' + KindRepr(Infos[I].Kind) +
+              ', ' + IntToStr(Infos[I].Proto) + ')');
+          Continue;
+        end;
       end;
       SetLength(Socks, Length(Socks) + 1);
       Socks[High(Socks)] := Sock;
@@ -1171,6 +1179,13 @@ begin
           begin
             Sock.Free;
             SetLength(Socks, High(Socks));
+            if Debug then
+            begin
+              Err := BindError(E, Infos[I].Addr);
+              { str() of an OSError with two arguments has the number }
+              LogWarning(Err.StrError);
+              FreeAndNil(Err);
+            end;
           end
           else
             Err := BindError(E, Infos[I].Addr);
@@ -1193,6 +1208,8 @@ begin
         Text + ']');
     end;
     Result := StartServer(Self, Socks, Factory, Opt);
+    if Debug then
+      LogInfo(Result.Repr + ' is serving');
   finally
     { nil when the server has them }
     FreeSockets(Socks);
@@ -1354,6 +1371,14 @@ end;
 {$ENDIF}
 
 { ---- datagrams ---- }
+
+function AddrOrNone(const A: TSockAddress): string;
+begin
+  if A.Shape = asNone then
+    Result := 'None'
+  else
+    Result := AddrRepr(A);
+end;
 
 procedure TAsyncNetLoop.CreateDatagramEndpoint(const Factory: IAsyncFactory;
   const Local, Remote: TSockAddress; const Opt: TAsyncNetOptions;
@@ -1539,6 +1564,15 @@ begin
       Protocol, Remote_, Waiter);
   finally
     Sock.Free;
+  end;
+  if Debug then
+  begin
+    Text := ' created: (' + Transport.Repr + ', ' + Protocol.Repr + ')';
+    Text := 'remote_addr=' + AddrOrNone(Remote) + Text;
+    if Local.Shape <> asNone then
+      LogInfo('Datagram endpoint local_addr=' + AddrOrNone(Local) + ' ' + Text)
+    else
+      LogDebug('Datagram endpoint ' + Text);
   end;
   try
     Await(Waiter);

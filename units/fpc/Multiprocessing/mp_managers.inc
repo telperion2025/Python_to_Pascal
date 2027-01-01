@@ -27,6 +27,8 @@ type
 var
   ManagedTypes: array of TManagedType;
   LocalStates: array of TLocalState;
+  { those of SyncManager come first }
+  SyncTypes: Integer = 0;
   NextSerial: Int64 = 1;
   { of this process }
   CurrentServer: TMpServer = nil;
@@ -145,14 +147,22 @@ begin
   Result := Reply.Items[1];
 end;
 
+{ a connection on which both sides use the serializer }
+function ManagerClient(const Address: TPickleValue;
+  const Authkey: RawByteString; const Serializer: string): TMpConnection;
+begin
+  Result := MpClient(Address, '', Authkey);
+  Result.FSerializer := Serializer;
+end;
+
 { with a connection for this request alone }
 function AskServer(const Address: TPickleValue;
-  const Authkey: RawByteString; const Name: string; const Args,
+  const Authkey: RawByteString; const Serializer, Name: string; const Args,
   Kwds: TPickleValue): TPickleValue;
 var
   C: TMpConnection;
 begin
-  C := MpClient(Address, '', Authkey);
+  C := ManagerClient(Address, Authkey, Serializer);
   try
     Result := DispatchCall(C, Name, Args, Kwds);
   finally
@@ -538,8 +548,6 @@ begin
     if V.Kind in [pkList, pkTuple, pkDict, pkSet, pkFrozenSet, pkStr,
       pkBytes, pkByteArray] then
       New := ItemsOf(V)
-    else if Step = 1 then
-      raise EPyTypeError.Create('can only assign an iterable')
     else
       raise EPyTypeError.Create('must assign iterable to extended slice');
   { with a step each element gets one new value }
@@ -2091,6 +2099,7 @@ begin
     { both sides must know the key }
     MpDeliverChallenge(C, FAuthkey);
     MpAnswerChallenge(C, FAuthkey);
+    C.FSerializer := FSerializer;
     Request := C.Recv;
     Reply := PublicCall(C, MpText(Request.Items[1]), Request.Items[2],
       { the first item is not used }
@@ -2336,7 +2345,7 @@ begin
   { the main thread is not named }
   if ThreadingCurrentThread.Name <> 'MainThread' then
     Name := Name + '|' + ThreadingCurrentThread.Name;
-  C := MpClient(FAddress, '', FAuthkey);
+  C := ManagerClient(FAddress, FAuthkey, FSerializer);
   try
     { from now on the connection serves only this thread }
     DispatchCall(C, 'accept_connection', MpArgs([Name]), PickleDict);
@@ -2357,12 +2366,13 @@ end;
 
 procedure TMpProxy.Init(const ATypeId, AId: string;
   const AAddress: TPickleValue; const AAuthkey: RawByteString;
-  AState: TMpManagerState; AIncRef: Boolean);
+  const ASerializer: string; AState: TMpManagerState; AIncRef: Boolean);
 begin
   FTypeId := ATypeId;
   FId := AId;
   FAddress := AAddress;
   FAuthkey := AAuthkey;
+  FSerializer := ASerializer;
   FState := AState;
   { the state lives as long as a proxy needs it }
   if FState <> nil then
@@ -2382,7 +2392,7 @@ var
   S: TLocalState;
 begin
   { the server counts one more }
-  AskServer(FAddress, FAuthkey, 'incref', MpArgs([FId]), PickleDict);
+  AskServer(FAddress, FAuthkey, FSerializer, 'incref', MpArgs([FId]), PickleDict);
   Debug('INCREF ' + PythonReprStr(FId));
   EnterCriticalSection(BaseLock);
   S := StateOf(FAddress);
@@ -2410,7 +2420,7 @@ begin
   if (FState = nil) or (FState.FValue = msStarted) then
     try
       Debug('DECREF ' + PythonReprStr(FId));
-      AskServer(FAddress, FAuthkey, 'decref', MpArgs([FId]), PickleDict);
+      AskServer(FAddress, FAuthkey, FSerializer, 'decref', MpArgs([FId]), PickleDict);
     except
       { too late for an error; the server may be gone }
       on E: Exception do
@@ -2476,7 +2486,7 @@ begin
   { the key may only go to a new process }
   if SpawningPopen <> nil then
     Key := MpBytes(FAuthkey);
-  Result := MpArgs([FTypeId, FId, @FAddress, @Key]);
+  Result := MpArgs([FTypeId, FId, @FAddress, @Key, FSerializer]);
 end;
 
 { RebuildProxy }
@@ -2502,13 +2512,14 @@ begin
     CurrentServer.Finish(Obj);
     { no counting, as this would be a call to ourselves }
     FCounted := True;
-    Init(MpText(State.Items[0]), Id_, State.Items[2], Key, nil, False);
+    Init(MpText(State.Items[0]), Id_, State.Items[2], Key,
+      State.Items[4].StringValue, nil, False);
   end
   else
     { the parent keeps its proxy as long as this process gets its
       arguments }
-    Init(MpText(State.Items[0]), Id_, State.Items[2], Key, nil,
-      not Inheriting);
+    Init(MpText(State.Items[0]), Id_, State.Items[2], Key,
+      State.Items[4].StringValue, nil, not Inheriting);
 end;
 
 function TMpProxy.CallMethod(const Method: string; const Args,
@@ -2538,9 +2549,9 @@ begin
   { the method gave a new object, so make a proxy for it }
   Proxy := TMpProxy(ProxyClassOf(MpText(Reply.Items[2])).CreateBare);
   Proxy.Init(MpText(Reply.Items[2]), MpText(Reply.Items[3]), FAddress,
-    FAuthkey, FState, True);
+    FAuthkey, FSerializer, FState, True);
   { the server had counted one for the way to here }
-  AskServer(FAddress, FAuthkey, 'decref', MpArgs([Proxy.FId]),
+  AskServer(FAddress, FAuthkey, FSerializer, 'decref', MpArgs([Proxy.FId]),
     PickleDict);
   Result := MpRef(Proxy);
 end;
@@ -3120,11 +3131,13 @@ end;
 
 { ---- the manager ---- }
 
-{ the arguments: address, authkey, writer, initializer, its arguments and
-  whether the memory is that of the parent }
+{ the arguments: address, authkey, writer, initializer, its arguments,
+  whether the memory is that of the parent, the serializer and whether it
+  is the server for shared memory }
 procedure RunServer(const Args: TPickleValue);
 var
   Init: TMpCallable;
+  Kind: TMpServerClass;
   Server: TMpServer;
   Writer: TMpConnection;
 begin
@@ -3137,8 +3150,12 @@ begin
   { what the caller wants to run first in the new process }
   Init := RefToFunction(Args.Items[3], Args.Items[5].BoolValue);
   if IsCallable(Init) then
-    CallIt(Init, Args.Items[4]);
-  Server := TMpServer.Create(Args.Items[0], MpText(Args.Items[1]));
+    CallIt(Init, Args.Items[4], PickleDict);
+  Kind := TMpServer;
+  if Args.Items[7].BoolValue then
+    Kind := TMpSharedMemoryServer;
+  Server := Kind.Create(Args.Items[0], MpText(Args.Items[1]));
+  Server.FSerializer := Args.Items[6].StringValue;
   Writer := TMpConnection(MpObj(Args.Items[2]));
   { now the parent knows the address }
   Writer.Send(Server.Address);
@@ -3150,9 +3167,12 @@ end;
 
 constructor TMpManager.Create(const AAddress: TPickleValue;
   const AAuthkey: RawByteString; ACtx: TMpContext;
-  ShutdownTimeout: Double);
+  ShutdownTimeout: Double; const ASerializer: string);
 begin
   inherited Create;
+  { '' stands for pickles here }
+  if ASerializer <> 'pickle' then
+    FSerializer := SerializerOf(ASerializer).Name;
   FAddress := AAddress;
   FAuthkey := AAuthkey;
   { without a key take that of the process }
@@ -3183,13 +3203,31 @@ end;
 
 function TMpManager.Repr: string;
 begin
-  Result := '<multiprocessing.managers.SyncManager object at 0x' +
+  Result := '<multiprocessing.managers.' + PyType + ' object at 0x' +
     LowerCase(HexStr(PtrUInt(Self), 12)) + '>';
 end;
 
-procedure TMpManager.NeedInitial;
+function TMpManager.PyType: string;
 begin
-  { start only once }
+  Result := 'SyncManager';
+end;
+
+function TMpManager.ServerClass: TMpServerClass;
+begin
+  Result := TMpServer;
+end;
+
+function TMpManager.HasType(const TypeId: string): Boolean;
+begin
+  { the server knows better }
+  Result := TypeId <> '';
+end;
+
+procedure TMpManager.NeedInitial(ForServer: Boolean);
+begin
+  { start only once; a descendant has other words for a server }
+  if ForServer and (FState = nil) then
+    Exit;
   if FState.FValue = msStarted then
     raise EMpProcessError.Create('Already started server');
   if FState.FValue = msShutdown then
@@ -3198,14 +3236,15 @@ end;
 
 function TMpManager.GetServer: TMpServer;
 begin
-  NeedInitial;
-  Result := TMpServer.Create(FAddress, FAuthkey);
+  NeedInitial(True);
+  Result := ServerClass.Create(FAddress, FAuthkey);
+  Result.FSerializer := FSerializer;
 end;
 
 procedure TMpManager.Connect;
 begin
   { only to see that it is there and knows the key }
-  AskServer(FAddress, FAuthkey, 'dummy', PickleTuple, PickleDict);
+  AskServer(FAddress, FAuthkey, FSerializer, 'dummy', PickleTuple, PickleDict);
   FState.FValue := msStarted;
 end;
 
@@ -3221,7 +3260,7 @@ var
   Key, Init, Args: TPickleValue;
   Fork: Boolean;
 begin
-  NeedInitial;
+  NeedInitial(False);
   Fork := FCtx.StartMethod = 'fork';
   { to learn the address from the new process }
   MpPipe(R, W, False);
@@ -3231,9 +3270,9 @@ begin
     Args := MpArgs(InitArgs);
     FProcess := FCtx.NewProcess(@RunServer, [@FAddress, @Key, W, @Init,
       { the arguments that RunServer expects }
-      @Args, Fork]);
+      @Args, Fork, FSerializer, ServerClass <> TMpServer]);
     { the number of the process, with a better name }
-    FProcess.Name := 'SyncManager-' + Copy(FProcess.Name,
+    FProcess.Name := PyType + '-' + Copy(FProcess.Name,
       Pos('-', FProcess.Name) + 1, MaxInt);
     FProcess.Start;
     W.Close;
@@ -3255,7 +3294,7 @@ begin
   begin
     Info('sending shutdown message to manager');
     try
-      AskServer(FAddress, FAuthkey, 'shutdown', PickleTuple, PickleDict);
+      AskServer(FAddress, FAuthkey, FSerializer, 'shutdown', PickleTuple, PickleDict);
     except
       on Exception do
         ;
@@ -3301,7 +3340,7 @@ end;
 function TMpManager.Ask(const Name: string; const Args: array of const):
   TPickleValue;
 begin
-  Result := AskServer(FAddress, FAuthkey, Name, MpArgs(Args), PickleDict);
+  Result := AskServer(FAddress, FAuthkey, FSerializer, Name, MpArgs(Args), PickleDict);
 end;
 
 function TMpManager.NumberOfObjects: Integer;
@@ -3319,6 +3358,9 @@ function TMpManager.NewTuple(const TypeId: string; const Args,
 var
   A, R: TPickleValue;
 begin
+  if not HasType(TypeId) then
+    raise EPyAttributeError.Create('''' + PyType + ''' object has no ' +
+      'attribute ' + PythonReprStr(TypeId));
   Debug('requesting creation of a shared ' + PythonReprStr(TypeId) +
     ' object');
   { without a server there is nobody to ask }
@@ -3328,10 +3370,10 @@ begin
   PickleListAppend(A, PickleStr(TypeId));
   { the type first, then the arguments of the object }
   A.Items := Concat(A.Items, Args.Items);
-  R := AskServer(FAddress, FAuthkey, 'create', A, Kwds);
+  R := AskServer(FAddress, FAuthkey, FSerializer, 'create', A, Kwds);
   Result := TMpProxy(ProxyClassOf(TypeId).CreateBare);
-  Result.Init(TypeId, MpText(R.Items[0]), FAddress, FAuthkey, FState,
-    True);
+  Result.Init(TypeId, MpText(R.Items[0]), FAddress, FAuthkey, FSerializer,
+    FState, True);
   { the server had counted one for the way to here }
   Ask('decref', [Result.FId]);
 end;
@@ -3437,6 +3479,30 @@ begin
   Result := TMpBarrierProxy(New('Barrier', [Parties, nil, @T]));
 end;
 
+function TMpManager.NewPool(Processes: Integer; Initializer: TMpProc):
+  TMpPoolProxy;
+begin
+  Result := NewPool(Processes, Initializer, []);
+end;
+
+function TMpManager.NewPool(Processes: Integer; Initializer: TMpProc;
+  const InitArgs: array of const; MaxTasksPerChild: Integer): TMpPoolProxy;
+var
+  N, Init, Args, Tasks: TPickleValue;
+begin
+  N := PickleNone;
+  if Processes <> MP_CPUS then
+    N := PickleInt(Processes);
+  Init := FunctionName(ProcCallable(Initializer));
+  Args := MpArgs(InitArgs);
+  Tasks := PickleNone;
+  if MaxTasksPerChild <> 0 then
+    Tasks := PickleInt(MaxTasksPerChild);
+  Result := TMpPoolProxy(New('Pool', [@N, @Init, @Args, @Tasks]));
+end;
+
+procedure InitManaged; forward;
+
 procedure InitManagers;
 begin
   MpRegister('_run_server', @RunServer);
@@ -3458,4 +3524,5 @@ begin
   { no class: these are only made by __iter__ }
   MpRegisterManaged('Iterator', TMpManagedClass(nil), TMpIteratorProxy);
   MpRegisterClass(TMpProxy);
+  InitManaged;
 end;

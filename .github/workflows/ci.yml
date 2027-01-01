@@ -16,10 +16,11 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y fpc libsqlite3-0 liblzma5
       - name: Start a display for the window tests
         run: |
-          sudo apt-get install -y tk8.6 xvfb
+          sudo apt-get install -y tk8.6 tix xvfb
           Xvfb :99 -screen 0 1280x1024x24 -nolisten tcp > /dev/null 2>&1 &
           echo "DISPLAY=:99" >> "$GITHUB_ENV"
           echo "TKINTER_TEST_REQUIRED=1" >> "$GITHUB_ENV"
+          echo "TIX_TEST_REQUIRED=1" >> "$GITHUB_ENV"
       - name: Provision ONNX Runtime 1.20.0 (pinned, SHA-256 verified)
         run: sh src/provision_onnxruntime.sh
       - name: Compile MicroPython for the unit MicroPyEngine
@@ -49,10 +50,11 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y fpc libsqlite3-0 liblzma5
       - name: Start a display for the window tests
         run: |
-          sudo apt-get install -y tk8.6 xvfb
+          sudo apt-get install -y tk8.6 tix xvfb
           Xvfb :99 -screen 0 1280x1024x24 -nolisten tcp > /dev/null 2>&1 &
           echo "DISPLAY=:99" >> "$GITHUB_ENV"
           echo "TKINTER_TEST_REQUIRED=1" >> "$GITHUB_ENV"
+          echo "TIX_TEST_REQUIRED=1" >> "$GITHUB_ENV"
       - name: Provision ONNX Runtime 1.20.0 (pinned, SHA-256 verified)
         run: sh src/provision_onnxruntime.sh
       - name: Compile MicroPython for the unit MicroPyEngine
@@ -91,10 +93,11 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y fpc libsqlite3-0 liblzma5
       - name: Start a display for the window tests
         run: |
-          sudo apt-get install -y tk8.6 xvfb
+          sudo apt-get install -y tk8.6 tix xvfb
           Xvfb :99 -screen 0 1280x1024x24 -nolisten tcp > /dev/null 2>&1 &
           echo "DISPLAY=:99" >> "$GITHUB_ENV"
           echo "TKINTER_TEST_REQUIRED=1" >> "$GITHUB_ENV"
+          echo "TIX_TEST_REQUIRED=1" >> "$GITHUB_ENV"
       - name: Provision ONNX Runtime 1.20.0 (pinned, SHA-256 verified)
         run: sh src/provision_onnxruntime.sh
       - name: Compile MicroPython for the unit MicroPyEngine

@@ -186,6 +186,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Mqtt/Mqtt \
     units/fpc/Mqtt/MqttTypes \
     units/fpc/MsgPack/MsgPack \
+    units/fpc/Multiprocessing/MpXmlRpc \
     units/fpc/Multiprocessing/Multiprocessing \
     units/fpc/NDArray/NDArray \
     units/fpc/Neighbors/Neighbors \
@@ -248,6 +249,9 @@ units=units/fpc/Abc/Abc \
     units/fpc/PdfWriter/PdfTables \
     units/fpc/PiRemote/PiRemote \
     units/fpc/Pickle/Pickle \
+    units/fpc/Pickle/PickleCodec \
+    units/fpc/Pickle/PickleCopyReg \
+    units/fpc/Pickle/PickleObjects \
     units/fpc/PickleTools/PickleTools \
     units/fpc/Platform/Platform \
     units/fpc/Platform/Wmi \
@@ -325,6 +329,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Ssh/Ssh \
     units/fpc/Ssh/SshKeys \
     units/fpc/Ssl/Ssl \
+    units/fpc/Ssl/SslEnums \
     units/fpc/Stat/Stat \
     units/fpc/StatFiles/StatFiles \
     units/fpc/Statistics/Statistics \
@@ -373,6 +378,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Tkinter/TkMessageBox \
     units/fpc/Tkinter/TkScrolledText \
     units/fpc/Tkinter/TkSimpleDialog \
+    units/fpc/Tkinter/TkTix \
     units/fpc/Tkinter/TkTtk \
     units/fpc/Tkinter/Tkinter \
     units/fpc/Tokenize/Tokenize \

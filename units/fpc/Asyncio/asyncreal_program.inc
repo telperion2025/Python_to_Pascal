@@ -69,7 +69,7 @@ function SClean(const Text: string): string;
 var
   P, J: Integer;
 
-  procedure Mask(const Prefix: string);
+  procedure Mask(const Prefix: string; const Letter: string = 'T');
   begin
     P := Pos(Prefix, Result);
     if P = 0 then
@@ -78,13 +78,28 @@ var
     J := P;
     while (J <= Length(Result)) and (Result[J] in ['0'..'9', '.']) do
       Inc(J);
-    Result := Copy(Result, 1, P - 1) + 'T' + Copy(Result, J, MaxInt);
+    if J = P then
+      Exit;
+    Result := Copy(Result, 1, P - 1) + Letter + Copy(Result, J, MaxInt);
   end;
 
 begin
   Result := Text;
   Mask('when=');
   Mask('took ');
+  Mask('process ', 'N');
+  Mask('pid ', 'N');
+  Mask('pid: ', 'N');
+  Result := StringReplace(Result, 'pids: {', 'pids: ', []);
+  Mask('pids: ', 'N');
+  P := Pos(' created at ', Result);
+  if P > 0 then
+  begin
+    J := P + 12;
+    while (J <= Length(Result)) and not (Result[J] in [' ', '>']) do
+      Inc(J);
+    Delete(Result, P, J - P);
+  end;
 end;
 
 procedure TSceneLog.Emit(var Rec: TLogRecord);
@@ -692,7 +707,7 @@ var
     SLog(SClean(H.Repr), [H.Cancelled]);
     H := Loop.CallSoon(AsyncFn(@Soon, 'soon'));
     H.Cancel;
-    SLog(H.Repr);
+    SLog(SClean(H.Repr));
     T := TSceneThread.Create(@Thread);
     T.WaitFor;
     T.Free;
@@ -1080,6 +1095,398 @@ begin
   V.Free;
 end;
 
+{ runs it and logs its warnings }
+procedure SShown(Body: TSceneBody);
+var
+  Keep: TCatchWarnings;
+begin
+  Keep := TCatchWarnings.Create(DefaultWarnings);
+  Keep.Enter;
+  try
+    DefaultWarnings.SimpleFilterStr('always');
+    DefaultWarnings.OnShowWarning := @SceneErrors.Warned;
+    Body();
+  finally
+    Keep.Exit(Default(TContextExcInfo));
+    Keep.Free;
+  end;
+end;
+
+type
+  TScenePolicy = class(TAsyncPolicy)
+  public
+    function GetEventLoop: TAsyncLoop; override;
+    procedure SetEventLoop(Loop: TAsyncLoop); override;
+    function NewEventLoop: TAsyncLoop; override;
+  end;
+
+function TScenePolicy.GetEventLoop: TAsyncLoop;
+begin
+  SLog('get');
+  Result := inherited GetEventLoop;
+end;
+
+procedure TScenePolicy.SetEventLoop(Loop: TAsyncLoop);
+begin
+  SLog('set', [Loop = nil]);
+  inherited SetEventLoop(Loop);
+end;
+
+function TScenePolicy.NewEventLoop: TAsyncLoop;
+begin
+  SLog('new');
+  Result := inherited NewEventLoop;
+end;
+
+procedure ScenePolicies;
+var
+  First: TAsyncPolicy;
+  Mine: TScenePolicy;
+  Loop: TAsyncLoop;
+  T: TSceneThread;
+
+  procedure Get;
+  begin
+    AsyncGetEventLoop;
+  end;
+
+  procedure GetFirst;
+  begin
+    Loop := AsyncGetEventLoop;
+  end;
+
+  procedure Thread;
+  var
+    Own: TAsyncLoop;
+  begin
+    ThreadingCurrentThread.Name := 'other';
+    STry('thread', @Get);
+    Own := AsyncNewEventLoop;
+    AsyncSetEventLoop(Own);
+    SLog('', [Own = AsyncGetEventLoop]);
+    AsyncSetEventLoop(nil);
+    Own.Close;
+    Own.Free;
+    STry('thread', @Get);
+  end;
+
+  procedure Run;
+  begin
+    SLog('', [AsyncGetEventLoop = AsyncGetRunningLoop]);
+    AsyncSleep(0);
+  end;
+
+begin
+  First := AsyncGetEventLoopPolicy;
+  SLog('', [First = AsyncGetEventLoopPolicy]);
+  AsyncSetEventLoop(nil);
+  STry('none', @Get);
+  Mine := TScenePolicy.Create;
+  AsyncSetEventLoopPolicy(Mine);
+  SLog('', [Mine = AsyncGetEventLoopPolicy]);
+  SShown(@GetFirst);
+  SLog('', [Loop = AsyncGetEventLoop]);
+  T := TSceneThread.Create(@Thread);
+  T.WaitFor;
+  T.Free;
+  SLog('', [Loop = AsyncGetEventLoop]);
+  Loop.Close;
+  AsyncRun(Coro(@Run));
+  STry('after', @Get);
+  AsyncSetEventLoopPolicy(nil);
+  SLog('', [Mine = AsyncGetEventLoopPolicy]);
+  Mine.Free;
+  AsyncRun(Coro(@Run));
+  STry('after', @Get);
+end;
+
+{$IFDEF UNIX}
+type
+  TWatcherClass = (wcPidfd, wcThreaded, wcSafe, wcFast, wcMulti);
+
+const
+  WATCHER_NAMES: array[TWatcherClass] of string = ('PidfdChildWatcher',
+    'ThreadedChildWatcher', 'SafeChildWatcher', 'FastChildWatcher',
+    'MultiLoopChildWatcher');
+
+function MakeWatcher(Which: TWatcherClass): TAsyncChildWatcher;
+begin
+  case Which of
+    wcPidfd: Result := TAsyncPidfdChildWatcher.Create;
+    wcThreaded: Result := TAsyncThreadedChildWatcher.Create;
+    wcSafe: Result := TAsyncSafeChildWatcher.Create;
+    wcFast: Result := TAsyncFastChildWatcher.Create;
+  else
+    Result := TAsyncMultiLoopChildWatcher.Create;
+  end;
+end;
+
+procedure SceneWatcherClass(Which: TWatcherClass; Attach: Boolean);
+var
+  W: TAsyncChildWatcher;
+
+  procedure Make;
+  begin
+    W := MakeWatcher(Which);
+  end;
+
+  procedure Install;
+  begin
+    AsyncSetChildWatcher(W);
+  end;
+
+  procedure Uninstall;
+  begin
+    AsyncSetChildWatcher(nil);
+  end;
+
+  function WaitFor(const Args: TJsonValue): TJsonValue;
+  begin
+    AsyncSleep(0);
+    Result := JsonInt(0);
+  end;
+
+  procedure Run;
+  var
+    P: IAsyncProcess;
+    Ps: array[1..3] of IAsyncProcess;
+    I, Code, Waited: Integer;
+    Text: string;
+    Opt: TAsyncProcOptions;
+    OutData, ErrData: RawByteString;
+  begin
+    SLog('active', [W.IsActive]);
+    Opt := AsyncProcOptions(ASYNC_INHERIT, ASYNC_INHERIT, ASYNC_INHERIT);
+    P := AsyncCreateSubprocessExec(['/bin/sh', '-c', 'exit 3'], Opt);
+    Waited := P.Wait;
+    P.GetReturnCode(Code);
+    SLog(Format('one %d %d', [Waited, Code]));
+    for I := 1 to 3 do
+      Ps[I] := AsyncCreateSubprocessExec(['/bin/sh', '-c',
+        Format('sleep 0.0%d; exit %d', [5 - I, I])], Opt);
+    Text := '';
+    for I := 1 to 3 do
+    begin
+      if Text <> '' then
+        Text := Text + ', ';
+      Text := Text + IntToStr(Ps[I].Wait);
+    end;
+    SLog('more [' + Text + ']');
+    P := AsyncCreateSubprocessExec(['sleep', '5'], Opt);
+    P.Kill;
+    SLog('killed ' + IntToStr(P.Wait));
+    Opt.Stdout := ASYNC_PIPE;
+    P := AsyncCreateSubprocessShell('echo text; exit 4', Opt);
+    P.Communicate('', False, OutData, ErrData);
+    P.GetReturnCode(Code);
+    SLog(Format('output %s None %d', [Fmt(OutData), Code]));
+  end;
+
+begin
+  SShown(@Make);
+  SLog(WATCHER_NAMES[Which], [W.IsActive]);
+  SShown(@Install);
+  if Attach then
+    try
+      AsyncRun(Coro(@Run), adDefault, @AsyncNewEventLoop);
+    except
+      on E: EPyRuntimeError do
+        SLog(AsyncExcRepr(E));
+    end;
+  AsyncRun(Coro(@Run));
+  SLog('after', [W.IsActive]);
+  SShown(@Uninstall);
+  SLog('closed', [W.IsActive]);
+  W.Free;
+end;
+
+procedure SceneWatchers;
+var
+  W: TAsyncChildWatcher;
+
+  procedure Get;
+  begin
+    W := AsyncGetChildWatcher;
+  end;
+
+  procedure Uninstall;
+  begin
+    AsyncSetChildWatcher(nil);
+  end;
+
+begin
+  SceneWatcherClass(wcPidfd, False);
+  SceneWatcherClass(wcThreaded, False);
+  SceneWatcherClass(wcSafe, True);
+  SceneWatcherClass(wcFast, True);
+  SceneWatcherClass(wcMulti, False);
+  SShown(@Get);
+  SLog(Copy(W.ClassName, 7, MaxInt));
+  SShown(@Uninstall);
+end;
+
+type
+  TSceneChildren = class
+  public
+    Names: array of record
+      Pid: Integer;
+      Name: string;
+    end;
+    procedure Put(Pid: Integer; const Name: string);
+    procedure Ended(Pid, ReturnCode: Integer);
+  end;
+
+procedure TSceneChildren.Put(Pid: Integer; const Name: string);
+begin
+  SetLength(Names, Length(Names) + 1);
+  Names[High(Names)].Pid := Pid;
+  Names[High(Names)].Name := Name;
+end;
+
+procedure TSceneChildren.Ended(Pid, ReturnCode: Integer);
+var
+  I: Integer;
+  Name: string;
+begin
+  Name := 'no pid';
+  for I := 0 to High(Names) do
+    if Names[I].Pid = Pid then
+    begin
+      Name := Names[I].Name;
+      Names[I].Pid := 0;
+    end;
+  SLog('ended ' + Name + ' ' + IntToStr(ReturnCode));
+end;
+
+function SpawnChild(const Code: string): Integer;
+var
+  Args: array[0..3] of PChar;
+begin
+  Args[0] := 'sh';
+  Args[1] := '-c';
+  Args[2] := PChar(Code);
+  Args[3] := nil;
+  Result := fpFork;
+  if Result = 0 then
+  begin
+    fpExecv('/bin/sh', @Args[0]);
+    fpExit(127);
+  end;
+end;
+
+procedure SceneHandlersOf(Which: TWatcherClass);
+var
+  W: TAsyncChildWatcher;
+  Children: TSceneChildren;
+
+  function Child(const Name, Code: string): Integer;
+  begin
+    Result := SpawnChild(Code);
+    Children.Put(Result, Name);
+    W.AddChildHandler(Result, @Children.Ended);
+  end;
+
+  procedure Detach;
+  begin
+    W.AttachLoop(nil);
+  end;
+
+  procedure Run;
+  var
+    A, B, Pid: Integer;
+    Removed: Boolean;
+  begin
+    W.Enter;
+    try
+      A := Child('a', 'exit 1');
+      B := Child('b', 'sleep 0.03; exit 2');
+      AsyncSleep(0.1);
+      Removed := W.RemoveChildHandler(A);
+      SLog('removed', [Removed, W.RemoveChildHandler(B)]);
+      Pid := SpawnChild('exit 5');
+      fpWaitPid(Pid, nil, 0);
+      Children.Put(Pid, 'gone');
+      if not (Which in [wcFast, wcPidfd]) then
+        W.AddChildHandler(Pid, @Children.Ended);
+      AsyncSleep(0.05);
+      if Which = wcFast then
+      begin
+        Pid := SpawnChild('exit 6');
+        Children.Put(Pid, 'early');
+        AsyncSleep(0.05);
+        W.AddChildHandler(Pid, @Children.Ended);
+        SpawnChild('exit 7');
+        AsyncSleep(0.05);
+      end;
+    finally
+      W.Leave;
+    end;
+    if Which = wcFast then
+    begin
+      try
+        Child('x', 'exit 0');
+      except
+        on E: EPyAssertionError do
+          SLog(AsyncExcRepr(E));
+      end;
+      AsyncSleep(0.05);
+    end;
+    if Which in [wcSafe, wcFast] then
+    begin
+      W.Enter;
+      try
+        Child('late', 'sleep 0.05');
+        SShown(@Detach);
+        W.AttachLoop(AsyncGetRunningLoop);
+        AsyncSleep(0.1);
+      finally
+        W.Leave;
+      end;
+    end;
+  end;
+
+  procedure Debugged;
+  var
+    Logger: TLogLogger;
+    Loop: TAsyncLoop;
+  begin
+    Logger := LogGetLogger('asyncio');
+    Logger.SetLevel(LOG_DEBUG);
+    Loop := AsyncGetRunningLoop;
+    Loop.Debug := True;
+    Loop.SlowCallbackDuration := 9;
+    W.Enter;
+    try
+      Child('d', 'sleep 0.02; exit 8');
+      AsyncSleep(0.08);
+    finally
+      W.Leave;
+    end;
+    Loop.Debug := False;
+    Logger.SetLevel(LOG_NOTSET);
+  end;
+
+begin
+  W := MakeWatcher(Which);
+  Children := TSceneChildren.Create;
+  SLog(WATCHER_NAMES[Which]);
+  AsyncSetChildWatcher(W);
+  AsyncRun(Coro(@Run));
+  AsyncRun(Coro(@Debugged));
+  AsyncSetChildWatcher(nil);
+  W.Free;
+  Children.Free;
+end;
+
+procedure SceneHandlersOfChildren;
+var
+  Which: TWatcherClass;
+begin
+  for Which := Low(Which) to High(Which) do
+    SceneHandlersOf(Which);
+end;
+{$ENDIF}
+
 type
   TScene = record
     Name: string;
@@ -1087,7 +1494,7 @@ type
   end;
 
 const
-  SCENE_PROCS: array[0..{$IFDEF UNIX}16{$ELSE}12{$ENDIF}] of TScene = (
+  SCENE_PROCS: array[0..{$IFDEF UNIX}19{$ELSE}13{$ENDIF}] of TScene = (
     (Name: 'to_thread'; Proc: @SceneToThread),
     (Name: 'executor'; Proc: @SceneExecutor),
     (Name: 'default_executor'; Proc: @SceneDefaultExecutor),
@@ -1106,7 +1513,12 @@ const
     (Name: 'leftovers'; Proc: @SceneLeftovers),
     (Name: 'loops'; Proc: @SceneLoops),
     (Name: 'clock'; Proc: @SceneClock),
-    (Name: 'runner'; Proc: @SceneRunner));
+    (Name: 'runner'; Proc: @SceneRunner),
+    {$IFDEF UNIX}
+    (Name: 'watchers posix'; Proc: @SceneWatchers),
+    (Name: 'handlers_of_children posix'; Proc: @SceneHandlersOfChildren),
+    {$ENDIF}
+    (Name: 'policies'; Proc: @ScenePolicies));
 
 procedure TestScenes;
 var
