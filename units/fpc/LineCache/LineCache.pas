@@ -99,7 +99,8 @@ begin
   begin
     { in nanoseconds, as whole seconds are too coarse }
     Size := S.st_size;
-    MTime := Int64(S.st_mtime) * 1000000000 + Int64(S.st_mtime_nsec);
+    MTime := Int64(S.st_mtime) * 1000000000 +
+      Int64(S.{$IFDEF DARWIN}st_mtimensec{$ELSE}st_mtime_nsec{$ENDIF});
   end;
 end;
 {$ELSE}
