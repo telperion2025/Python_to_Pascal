@@ -46,13 +46,34 @@ begin
   until (Piece = '') or (Line and (Piece = #10));
 end;
 
+function c_CommandLineToArgvW(Line: PWideChar; out Count: LongInt): PPWideChar;
+  stdcall; external 'shell32.dll' name 'CommandLineToArgvW';
+function c_GetCommandLineW: PWideChar;
+  stdcall; external 'kernel32.dll' name 'GetCommandLineW';
+
+{ the arguments; ParamStr does not know that \" is a quote }
+function ChildArgs: TStringArray;
+var
+  Args: PPWideChar;
+  I, N: LongInt;
+begin
+  Result := nil;
+  { Windows frees the list when the child ends }
+  Args := c_CommandLineToArgvW(c_GetCommandLineW, N);
+  SetLength(Result, N);
+  for I := 0 to N - 1 do
+    Result[I] := UTF8Encode(UnicodeString(Args[I]));
+end;
+
 procedure RunChild;
 var
+  Args: TStringArray;
   Piece: RawByteString;
   I, Code: Integer;
 begin
   Code := 0;
-  case ParamStr(2) of
+  Args := ChildArgs;
+  case Args[2] of
     'cat':
       repeat
         Piece := GetPiece(65536);
@@ -61,11 +82,11 @@ begin
     'echo':
       begin
         Piece := '';
-        for I := 3 to ParamCount do
+        for I := 3 to High(Args) do
         begin
           if I > 3 then
             Piece := Piece + ' ';
-          Piece := Piece + ParamStr(I);
+          Piece := Piece + Args[I];
         end;
         PutText(StdOutputHandle, Piece + #10);
       end;
@@ -84,9 +105,9 @@ begin
       PutText(StdOutputHandle, GetCurrentDir + #10 +
         GetEnvironmentVariable('A') + GetEnvironmentVariable('B') + #10);
     'exit':
-      Code := StrToInt(ParamStr(3));
+      Code := StrToInt(Args[3]);
     'sleep':
-      Sleep(1000 * StrToInt(ParamStr(3)));
+      Sleep(1000 * StrToInt(Args[3]));
     'read':
       begin
         PutText(StdOutputHandle, GetInput(True));

@@ -77,8 +77,9 @@ def extra_programs(P):
     yield P('shell', [
         ['exec', 'p', 'echo out& echo err>&2& exit 7', {}],
         ['comm', 'p', None], ['pcode', 'p'],
+        # its return code is 1 or 9009, as the cmd.exe wants it
         ['exec', 'p', 'nosuchprogram', {'stderr': 'null'}],
-        ['comm', 'p', None], ['pcode', 'p']])
+        ['comm', 'p', None]])
     yield P('process with a lot', [
         ['exec', 'p', ['%child', 'cat'], {}],
         ['comm', 'p', ['*', '0123456789', 100000]],
