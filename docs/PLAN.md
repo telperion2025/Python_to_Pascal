@@ -1571,6 +1571,15 @@ required before breadth elsewhere but may be revisited when scheduled.
   and errors as in CPython 3.12 on X11. Labelled usable: the goldens do
   not apply on Windows and macOS. On a Mac Andrew has confirmed that
   examples/lisa_form.pas works; on Windows nobody has tried the windows.
+- **SymbolicX** (2026-12-28): symbolic algebra after sympy 1.14.0 in
+  units/extras, five units. SymbolicX (expressions, text in and out,
+  derivatives, substitution, values), SymbolicPolys (expand, factor, cancel,
+  together, apart, greatest common divisor), SymbolicSimplify,
+  SymbolicSolvers (equations, systems, roots as numbers) and
+  SymbolicIntegrals (each result checked by its derivative; what is not
+  found stays an Integral). 2578 assertions with the answers of sympy.
+  Left out: limits, series, matrices, sums, differential equations, RootOf,
+  LambertW, sets of solutions with a period.
 - **LisaLook** (2026-12-23): an original unit in units/extras that gives
   Tkinter programs the look of the Apple Lisa at the resolution of the
   screen, with a desktop of overlapping windows. examples/lisa_form.pas is
@@ -1602,6 +1611,9 @@ required before breadth elsewhere but may be revisited when scheduled.
 - **DateUtilX** (2026-12-27): port of python-dateutil 4.0.0: dates that
   people write, relative dates, Easter, rules for dates that repeat, time
   zones and those of calendar files. 18,360 checks.
+- **ICalendar** (2026-12-28, extras): port of icalendar 7.3.3, which reads
+  and writes calendar files (.ics): events, to-dos, alarms, time zones and
+  the dates of events that repeat. 1,105 checks.
 - **PsUtil** (2026-12-27): port of psutil 7.2.2: processes, processors,
   memory, disks, network, sensors and users, on Linux and Windows. 1,061
   checks on Linux.
@@ -1617,6 +1629,13 @@ required before breadth elsewhere but may be revisited when scheduled.
   and servers with threads, TLS, compression, proxies, reconnecting and
   broadcasts, and the protocol without input and output. 7,442 checks;
   tried in both directions against the Python package.
+- **Modbus** (2026-12-28): port of pymodbus 3.17.0: clients and servers
+  for PLCs, meters and inverters over TCP, TLS, UDP and serial lines, with
+  simulated devices. 28,771 checks; tried in both directions against the
+  Python package. Still to do: a try with a real device.
+- **Mqtt** (2026-12-28): port of paho-mqtt 2.2.0: a client for MQTT 3.1,
+  3.1.1 and 5 over TCP, TLS, WebSockets and Unix sockets. 10,246 checks;
+  tried against the broker mosquitto 2.0.18 on every way and version.
 - **Zstandard** (2026-12-27): port of python-zstandard 0.26.0: one-shot,
   streaming, dictionaries and parameters. The decoder needs no library,
   compressing loads libzstd. 3,470 checks; the decoder agreed with the C

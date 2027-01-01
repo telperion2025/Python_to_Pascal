@@ -262,6 +262,36 @@ begin
   end;
 end;
 
+{ copytree() takes the files as the disk lists them, and that order is not
+  the same on every disk. Want has the file f before the folder sub; if this
+  disk lists sub first, its lines go before those of f. }
+function AsListed(const Want: string): string;
+const
+  cFile = 'shutil.copyfile(''tree/f'', ';
+  cFolder = 'shutil.copytree(''tree/sub'', ';
+  cEnd = 'shutil.copystat(''tree'', ';
+var
+  Found: TSearchRec;
+  First: string;
+  F, D, E: Integer;
+begin
+  Result := Want;
+  First := '';
+  if FindFirst('tree' + PathDelim + '*', faAnyFile, Found) = 0 then
+    repeat
+      if (First = '') and (Found.Name <> '.') and (Found.Name <> '..') then
+        First := Found.Name;
+    until FindNext(Found) <> 0;
+  FindClose(Found);
+  F := Pos(cFile, Want);
+  D := Pos(cFolder, Want);
+  E := Pos(cEnd, Want);
+  TestKit.Check((0 < F) and (F < D) and (D < E), 'the lines of copytree');
+  if First = 'sub' then
+    Result := System.Copy(Want, 1, F - 1) + System.Copy(Want, D, E - D) +
+      System.Copy(Want, F, D - F) + System.Copy(Want, E, Length(Want));
+end;
+
 procedure TestEvents;
 var
   Top, Old, Want: string;
@@ -298,6 +328,8 @@ begin
       Want := StringReplace(Want, ', 2, 1, 6)', ', 2, 1, 0)',
         [rfReplaceAll]);
     {$ENDIF}
+    if GOLDENS[I][0] = 'copytree' then
+      Want := AsListed(Want);
     TestKit.CheckStr(Want, HidePorts(Log), GOLDENS[I][0]);
   end;
   SetCurrentDir(Old);

@@ -79,15 +79,17 @@ uses
   Resilience, ExcelX, StatFiles, RFiles, MsgPack, SnappyX, Lz4X, Arrow,
   Parquet, DeltaLake, Neighbors, DataPrep, StatsChecks, StatsCharts, TkForms,
   TkCharts, ZipImport, ZlibCore, ZlibX, ZoneInfo, ZoneInfoTz, DataModels,
-  FakerX, ImageX,
+  FakerX, ICalAlarms, ICalendar, ICalZones, ImageX,
   InvokeX, JsonSchemaX, LisaLook, MarkdownX, PlotX, Postgres, PostgresTables,
-  RedisX, RequestsX, SoupSelect, SoupX, TerminalX, TorchX, WebServerX, YamlX,
+  RedisX, RequestsX, SoupSelect, SoupX, SymbolicX, SymbolicPolys,
+  SymbolicSimplify, SymbolicSolvers, SymbolicIntegrals, TerminalX, TorchX,
+  WebServerX, YamlX,
   DateUtilX, DateUtilTz, DateParser, RRule, ICalTz, PsUtil, PsTypes,
   PsLinux, PsWindows, PdfBasics, PdfColors, PdfObjects, PdfFonts,
   PdfPictures, PdfPageSizes, PdfCanvas, PdfStyles, PdfLayout, PdfParagraphs,
   PdfTables, PdfContents, WordXml, WordImages, WordPackage, WordX, WsCommon,
   WsDeflate, WsProtocol, WebSockets, ZstdDecoder, ZstdLib, Zstandard,
-  BrotliDecoder, BrotliLib, Brotli;
+  BrotliDecoder, BrotliLib, Brotli, ModbusPdu, Modbus, MqttTypes, Mqtt;
 
 var
   PassCount: Integer = 0;

@@ -64,10 +64,12 @@ Notes:
 | `charts_demo.pas` | `Charts`, `ChartData`, `Options`, `Indicators` | Ten charts of made-up markets on one page, `charts.html`: prices with bands, returns, box plots, a joint plot, a scatter matrix, correlations, a bootstrap plot, a volatility surface and a moving yield curve |
 | `dashboard_demo.pas` | `Charts`, `FactorModels`, `WebServerX` + `RequestsX` (extras) | A web page with a form and three charts of the principal components of returns; `dashboard_demo serve` keeps it running for a browser |
 | `ndstats_demo.pas` | `NDArray`, `Statistics` | Array reductions and row means vs scalar statistics |
+| `symbolic_demo.pas` | `SymbolicX`, `SymbolicPolys`, `SymbolicSimplify`, `SymbolicSolvers`, `SymbolicIntegrals` (extras) | Algebra with letters: factors, partial fractions, the flat places of a curve, a circle and a line, integrals with limits |
 | `torch_demo.pas` | `TorchX` (extras) | Fit `y = 2x + 1` with `TLinear`, MSE loss, SGD+momentum (deterministic, weights start at 0) |
 | `sqlite_demo.pas` | `Sqlite3` | In-memory database: create, parameterized insert, ordered select |
 | `micropython_demo.pas` | `PyEngine`, `MicroPyEngine`, `PyLibRe`, `PyLibSqlite3`, `PyLibDecimal` | Python code inside the program: values, functions and exceptions both ways, with the units Re, Sqlite3 and DecimalX as Python modules (needs `sh src/build_micropython.sh` first) |
 | `markdown_demo.pas` | `MarkdownX` (extras) | CommonMark document rendered to HTML |
+| `calendar_demo.pas` | `ICalendar`, `ICalAlarms` (extras), `RRule` | Read a calendar file (.ics) with a weekly event, list its dates, and make a new event with an alarm |
 | `yaml_demo.pas` | `YamlX` (extras) | Parse YAML, look up values, canonical dump |
 | `crypto_demo.pas` | `Cryptography`, `Fernet` | A message sealed with Fernet and with AES-GCM under a password, an Ed25519 signature, a key agreed over X25519 (needs libcrypto) |
 | `ssh_demo.pas` | `Ssh`, `SshKeys` | An SSH server and a client in one program: the check of the host key, a login, two commands, and which algorithms the server offers (needs libcrypto) |
