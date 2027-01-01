@@ -5,17 +5,35 @@ unit VmText;
 
   A translation of Objects/unicodeobject.c, bytesobject.c, bytes_methods.c,
   bytearrayobject.c, memoryobject.c, Python/formatter_unicode.c and
-  Objects/stringlib/unicode_format.h of CPython v3.12.13. The texts are in
+  Objects/stringlib/unicode_format.h of CPython v3.12.15. The texts are in
   UTF-8; the units PyStr, StringX and Codecs do the work where they can.
 
   Adaptations:
-  - This part writes the type str. InitBytes, InitByteArray, InitMemoryView
-    and InitFormat are empty for now, and the routines of those parts keep
-    their "not written" bodies. str.format and str.format_map belong to the
-    format part and are not registered yet; __format__ with a non-empty spec
-    and the % operator call FormatStrSpec and PercentStr, which raise
-    SystemError('not written') until that part is written, as an unwritten
-    unit does.
+  - This part writes the type str and the whole format part. InitBytes,
+    InitByteArray and InitMemoryView are empty for now, and the routines of
+    those parts keep their "not written" bodies.
+  - The format part translates Python/formatter_unicode.c, the
+    PyOS_double_to_string of Python/pystrtod.c, the % formatting of
+    Objects/unicodeobject.c and Objects/bytesobject.c and
+    Objects/stringlib/unicode_format.h. The digits of a float are computed
+    exactly with BigNum (round-half-even on the exact binary value), as
+    _Py_dg_dtoa does; the shortest digits of the 'r' format are parsed out
+    of Json.PythonFloatRepr, which is PyOS_double_to_string with 'r' and
+    Py_DTSF_ADD_DOT_0. The 'n' type uses the C locale, the locale CPython
+    keeps unless a program calls locale.setlocale; this machine has no
+    locale module, so the decimal point is '.' and there is no grouping.
+    PyErr_BadInternalCall of pystrtod.c (a format code or precision that
+    the callers never pass) raises SystemError. The guard "int too large
+    to format" of long_format_binary needs 2**60 bits and is unreachable.
+  - str.format and str.format_map are registered by InitFormat, which also
+    sets the FormatIntHook, FormatFloatHook and FormatComplexHook of VmNum.
+    _string.formatter_parser and _string.formatter_field_name_split are
+    the public functions FormatterParser and FormatterFieldNameSplit; their
+    iterator types formatteriterator and fieldnameiterator are made here,
+    and VmMods can put the functions into its _string module.
+  - While VmSeq has not registered the subscript slot of dict, a TVmDict
+    is read with its own Get and counts as a mapping, as in str.translate
+    of the first part; the seam switches itself off when the slot exists.
   - A text is a Pascal string of UTF-8, and a surrogate is the three bytes
     that "surrogatepass" gives, as VmCore.TVmStr holds it. Indexes and
     lengths count code points. Comparison is byte-wise on the UTF-8 text,
@@ -102,6 +120,9 @@ function FormatStrSpec(const S, Spec: string): string;
 { Fmt % Args of a str, and of bytes }
 function PercentStr(const Fmt: string; Args: TVmObj): TRef;
 function PercentBytes(const Fmt: RawByteString; Args: TVmObj): RawByteString;
+{ _string.formatter_parser and _string.formatter_field_name_split }
+function FormatterParser(S: TVmObj): TRef;
+function FormatterFieldNameSplit(S: TVmObj): TRef;
 { repr() of a str and ascii() of any object }
 function StrRepr(const S: string): string;
 function AsciiOf(O: TVmObj): TRef;
@@ -128,11 +149,17 @@ procedure InitText;
 implementation
 
 uses
-  StrUtils, PyErrors, PyStr, StringX, Codecs, VmTypes, VmSeq;
+  StrUtils, PyErrors, PyStr, StringX, Codecs, VmTypes, VmSeq, VmNum, Json,
+  MathX, BigNum, UnicodeDataX;
 
 const
   { the highest code point }
   MaxCp = $10FFFF;
+
+{ the format part, whose body is at the end of the unit; str.__format__ of
+  the first part calls it with the object, so that an error names the type
+  of a subclass }
+function FormatStrSpecOf(S: TVmObj; const Spec: string): string; forward;
 
 { ---- small helpers ---- }
 
@@ -1862,7 +1889,7 @@ begin
       Copy(Spec.Typ.Name, 1, 50));
   if TVmStr(Spec).Len = 0 then
     Exit(VmCore.Str(S));
-  Result := NewStrOf(FormatStrSpec(TextOf(S), TextOf(Spec)));
+  Result := NewStrOf(FormatStrSpecOf(S, TextOf(Spec)));
 end;
 
 { str.maketrans, a static method }
@@ -2091,11 +2118,6 @@ begin
   { the next part }
 end;
 
-procedure InitFormat;
-begin
-  { the next part }
-end;
-
 procedure InitText;
 begin
   InitStr;
@@ -2118,46 +2140,3642 @@ begin
   raise VmCore.SystemErr('not written');
 end;
 
+{ ---- the format part ---- }
+
+{ the flags of PyOS_double_to_string, pystrtod.h }
+const
+  cDtsfAlt = 1;
+  cDtsfAddDot0 = 2;
+  cDtsfNoNeg0 = 4;
+  { the locale kinds of formatter_unicode.c; the first two values are
+    their characters, as the C enum has them }
+  LT_NONE = 0;
+  LT_DEFAULT = Ord(',');
+  LT_UNDERSCORE = Ord('_');
+  LT_UNDER_FOUR = 96;
+  LT_CURRENT = 97;
+  { the largest precision of PyOS_double_to_string: INT_MAX - 1024 }
+  DtoStrPrecMax = High(Integer) - 1024;
+
+{ ---- small helpers ---- }
+
+{ Py_UNICODE_TODECIMAL: the decimal value of a code point, or -1 }
+function CpDecimal(Cp: Integer): Integer;
+begin
+  if (Cp < 0) or ((Cp >= $D800) and (Cp <= $DFFF)) then
+    Exit(-1);
+  Result := UnicodeDataX.Decimal(CpText(Cp), -1);
+end;
+
+{ the text of Count code points of Cps from Start }
+function CpRange(const Cps: TIntArray; Start, Count: Int64): string;
+var
+  Sub: TIntArray;
+  I: Int64;
+begin
+  if Count <= 0 then
+    Exit('');
+  SetLength(Sub, Count);
+  for I := 0 to Count - 1 do
+    Sub[I] := Cps[Start + I];
+  Result := PyStr.FromCodePoints(Sub);
+end;
+
+{ trailing zeros gone, but at least one digit stays }
+function StripZeros(const D: string): string;
+var
+  I: Integer;
+begin
+  I := Length(D);
+  while (I > 1) and (D[I] = '0') do
+    Dec(I);
+  Result := Copy(D, 1, I);
+end;
+
+{ the bits of a double }
+function BitsOf(V: Double): UInt64;
+begin
+  Move(V, Result, SizeOf(Result));
+end;
+
+{ the sign bit, which sees -0.0 }
+function SignBitOf(V: Double): Boolean;
+begin
+  Result := (BitsOf(V) shr 63) <> 0;
+end;
+
+function IsNanOf(V: Double): Boolean;
+var
+  B: UInt64;
+begin
+  B := BitsOf(V);
+  Result := (((B shr 52) and $7FF) = $7FF) and
+    ((B and $FFFFFFFFFFFFF) <> 0);
+end;
+
+function IsInfOf(V: Double): Boolean;
+var
+  B: UInt64;
+begin
+  B := BitsOf(V);
+  Result := (((B shr 52) and $7FF) = $7FF) and
+    ((B and $FFFFFFFFFFFFF) = 0);
+end;
+
+{ the %x of a code point, as C prints an unsigned int }
+function HexOfCp(Cp: Integer): string;
+begin
+  Result := LowerCase(IntToHex(Cp and $FFFFFFFF, 1));
+end;
+
+function MaxI64(A, B: Int64): Int64;
+begin
+  if A > B then
+    Result := A
+  else
+    Result := B;
+end;
+
+function MinI64(A, B: Int64): Int64;
+begin
+  if A < B then
+    Result := A
+  else
+    Result := B;
+end;
+
+{ the exponent of PyOS_double_to_string: a sign and at least 2 digits }
+function ExpText(E: Int64): string;
+var
+  A: Int64;
+begin
+  if E < 0 then
+  begin
+    Result := '-';
+    A := -E;
+  end
+  else
+  begin
+    Result := '+';
+    A := E;
+  end;
+  if A < 10 then
+    Result := Result + '0';
+  Result := Result + IntToStr(A);
+end;
+
+{ ---- the digits of a double, as _Py_dg_dtoa gives them ---- }
+
+{ round(A * 10^Scale) half-even, exactly, as a decimal text; A is
+  positive and finite, Scale is between -308 and 1100 }
+function RoundScaledText(A: Double; Scale: Int64): string;
+var
+  B, Mant: UInt64;
+  E2: Integer;
+  Num, Den, Q, R, TwoR, Q2, R2: TBigNum;
+  Cmp: Integer;
+begin
+  { A = Mant * 2^E2 }
+  B := BitsOf(A);
+  if ((B shr 52) and $7FF) = 0 then
+  begin
+    Mant := B and $FFFFFFFFFFFFF;
+    E2 := -1074;
+  end
+  else
+  begin
+    Mant := (B and $FFFFFFFFFFFFF) or (UInt64(1) shl 52);
+    E2 := Integer((B shr 52) and $7FF) - 1075;
+  end;
+  Num := BigNum.BigFromUInt64(Mant);
+  Den := BigNum.BigFromInt64(1);
+  if E2 >= 0 then
+    Num := BigNum.BigShl(Num, UInt32(E2))
+  else
+    Den := BigNum.BigShl(Den, UInt32(-E2));
+  if Scale >= 0 then
+    Num := BigNum.BigMul(Num,
+      BigNum.BigPow(BigNum.BigFromInt64(10), UInt64(Scale)))
+  else
+    Den := BigNum.BigMul(Den,
+      BigNum.BigPow(BigNum.BigFromInt64(10), UInt64(-Scale)));
+  BigNum.BigFloorDivMod(Num, Den, Q, R);
+  TwoR := BigNum.BigAdd(R, R);
+  Cmp := BigNum.BigCompare(TwoR, Den);
+  if Cmp > 0 then
+    Q := BigNum.BigAdd(Q, BigNum.BigFromInt64(1))
+  else if Cmp = 0 then
+  begin
+    { a tie goes to the even digit }
+    BigNum.BigFloorDivMod(Q, BigNum.BigFromInt64(2), Q2, R2);
+    if not BigNum.BigIsZero(R2) then
+      Q := BigNum.BigAdd(Q, BigNum.BigFromInt64(1));
+  end;
+  Result := BigNum.BigToString(Q);
+end;
+
+{ -1/0/1: A compared with 10^P, exactly; A is positive and finite }
+function ComparePow10(A: Double; P: Int64): Integer;
+var
+  B, Mant: UInt64;
+  E2: Integer;
+  NumA, DenA, NumP, DenP, L, R: TBigNum;
+  PP: Int64;
+begin
+  { outside the range of a double the answer is clear }
+  if P >= 309 then
+    Exit(-1);
+  if P <= -324 then
+    Exit(1);
+  B := BitsOf(A);
+  if ((B shr 52) and $7FF) = 0 then
+  begin
+    Mant := B and $FFFFFFFFFFFFF;
+    E2 := -1074;
+  end
+  else
+  begin
+    Mant := (B and $FFFFFFFFFFFFF) or (UInt64(1) shl 52);
+    E2 := Integer((B shr 52) and $7FF) - 1075;
+  end;
+  NumA := BigNum.BigFromUInt64(Mant);
+  DenA := BigNum.BigFromInt64(1);
+  if E2 >= 0 then
+    NumA := BigNum.BigShl(NumA, UInt32(E2))
+  else
+    DenA := BigNum.BigShl(DenA, UInt32(-E2));
+  NumP := BigNum.BigFromInt64(1);
+  DenP := BigNum.BigFromInt64(1);
+  if P >= 0 then
+  begin
+    NumP := BigNum.BigMul(NumP,
+      BigNum.BigPow(BigNum.BigFromInt64(5), UInt64(P)));
+    NumP := BigNum.BigShl(NumP, UInt32(P));
+  end
+  else
+  begin
+    PP := -P;
+    DenP := BigNum.BigMul(DenP,
+      BigNum.BigPow(BigNum.BigFromInt64(5), UInt64(PP)));
+    DenP := BigNum.BigShl(DenP, UInt32(PP));
+  end;
+  L := BigNum.BigMul(NumA, DenP);
+  R := BigNum.BigMul(NumP, DenA);
+  Result := BigNum.BigCompare(L, R);
+end;
+
+{ floor(log10(A)), exactly; A is positive and finite }
+function FloorLog10(A: Double): Int64;
+var
+  M: Double;
+  E, T, Q: Integer;
+begin
+  MathX.Frexp(A, M, E);
+  { log10(2) is about 1233/4096; the loops correct the estimate }
+  T := E * 1233;
+  Q := T div 4096;
+  if (T < 0) and ((T mod 4096) <> 0) then
+    Dec(Q);
+  Result := Q - 1;
+  while ComparePow10(A, Result + 1) >= 0 do
+    Inc(Result);
+  while ComparePow10(A, Result) < 0 do
+    Dec(Result);
+end;
+
+{ the N significant digits of A, rounded half-even, trailing zeros
+  suppressed; DecPt is so that A = 0.Digits * 10^DecPt; A is positive
+  and finite, N >= 1 }
+procedure SignifDigits(A: Double; N: Int64; out Digits: string;
+  out DecPt: Int64);
+var
+  E10, Scale: Int64;
+  D: string;
+begin
+  E10 := FloorLog10(A);
+  DecPt := E10 + 1;
+  Scale := N - 1 - E10;
+  if Scale > 1100 then
+  begin
+    { A * 10^Scale is an exact integer; its significant digits are
+      those of A * 10^1100, the decimal expansion of a double ending
+      within 1074 places }
+    D := RoundScaledText(A, 1100);
+    Digits := StripZeros(D);
+    Exit;
+  end;
+  D := RoundScaledText(A, Scale);
+  if Int64(Length(D)) > N then
+  begin
+    { rounded up to a power of ten }
+    DecPt := DecPt + 1;
+    Digits := '1';
+    Exit;
+  end;
+  Digits := StripZeros(D);
+end;
+
+{ the N digits of A past the decimal point, rounded half-even,
+  trailing zeros suppressed; DecPt is so that A = 0.Digits * 10^DecPt;
+  A is positive and finite, N >= 0 }
+procedure PastPointDigits(A: Double; N: Int64; out Digits: string;
+  out DecPt: Int64);
+var
+  D: string;
+begin
+  if N > 1100 then
+  begin
+    { A * 10^N is an exact integer }
+    D := RoundScaledText(A, 1100);
+    DecPt := Length(D) - 1100;
+    Digits := StripZeros(D);
+    Exit;
+  end;
+  D := RoundScaledText(A, N);
+  if D = '0' then
+  begin
+    { rounded to zero; any DecPt in [1-N, 0] gives the same text }
+    Digits := '0';
+    DecPt := 1 - N;
+    Exit;
+  end;
+  DecPt := Length(D) - N;
+  Digits := StripZeros(D);
+end;
+
+{ the shortest digits of V, as dtoa mode 0 gives them, parsed out of
+  Json.PythonFloatRepr, which is PyOS_double_to_string with 'r' and
+  Py_DTSF_ADD_DOT_0; V is finite and not zero }
+procedure ReprDigits(V: Double; out Neg: Boolean; out Digits: string;
+  out DecPt: Int64);
+var
+  R, Mant: string;
+  P, I, E, Sg: Int64;
+begin
+  R := Json.PythonFloatRepr(V);
+  Neg := False;
+  if (R <> '') and (R[1] = '-') then
+  begin
+    Neg := True;
+    R := Copy(R, 2, Length(R));
+  end;
+  P := Pos('e', R);
+  if P > 0 then
+  begin
+    { the exponent form: the point stands after the first digit }
+    Mant := Copy(R, 1, P - 1);
+    I := P + 1;
+    Sg := 1;
+    if R[I] = '+' then
+      Inc(I)
+    else if R[I] = '-' then
+    begin
+      Sg := -1;
+      Inc(I);
+    end;
+    E := 0;
+    while I <= Length(R) do
+    begin
+      E := E * 10 + (Ord(R[I]) - Ord('0'));
+      Inc(I);
+    end;
+    DecPt := Sg * E + 1;
+  end
+  else
+  begin
+    P := Pos('.', R);
+    Mant := R;
+    DecPt := P - 1;
+  end;
+  Digits := '';
+  for I := 1 to Length(Mant) do
+    if Mant[I] <> '.' then
+      Digits := Digits + Mant[I];
+  Digits := StripZeros(Digits);
+end;
+
+{ PyOS_double_to_string: the text of V with the format code Code and
+  the precision Prec; Flags are cDtsfAlt, cDtsfAddDot0, cDtsfNoNeg0 }
+function DoubleToStr(V: Double; Code: Char; Prec: Int64;
+  Flags: Integer): string;
+var
+  Neg, UseExp, Alt, AddDot0, Upper: Boolean;
+  Digits, S: string;
+  DecPt, L, VStart, VEnd, Exp, P: Int64;
+  Mode: Integer;
+begin
+  if (Prec > DtoStrPrecMax) or (Prec < -DtoStrPrecMax) then
+    raise VmCore.ValueErr('precision too big');
+  Upper := Code in ['E', 'F', 'G'];
+  Alt := (Flags and cDtsfAlt) <> 0;
+  AddDot0 := (Flags and cDtsfAddDot0) <> 0;
+  { infinity and NaN have no digits; the sign of a NaN is ignored }
+  if IsNanOf(V) or IsInfOf(V) then
+  begin
+    if IsNanOf(V) then
+      Result := 'nan'
+    else if SignBitOf(V) then
+      Result := '-inf'
+    else
+      Result := 'inf';
+    if Upper then
+      Result := UpperCase(Result);
+    Exit;
+  end;
+  Neg := SignBitOf(V);
+  P := Prec;
+  case Code of
+    'e', 'E':
+      begin
+        Mode := 2;
+        P := Prec + 1;
+      end;
+    'f', 'F':
+      Mode := 3;
+    'g', 'G':
+      begin
+        Mode := 2;
+        if P = 0 then
+          P := 1;
+      end;
+    'r':
+      begin
+        Mode := 0;
+        if Prec <> 0 then
+          raise VmCore.SystemErr('bad argument to internal function');
+      end;
+  else
+    raise VmCore.SystemErr('bad argument to internal function');
+  end;
+  if V = 0.0 then
+  begin
+    Digits := '0';
+    DecPt := 1;
+  end
+  else
+    case Mode of
+      0:
+        ReprDigits(V, Neg, Digits, DecPt);
+      2:
+        SignifDigits(Abs(V), P, Digits, DecPt);
+    else
+      PastPointDigits(Abs(V), P, Digits, DecPt);
+    end;
+  if ((Flags and cDtsfNoNeg0) <> 0) and Neg and (Digits = '0') then
+    Neg := False;
+  { the assembly of format_float_short }
+  L := Length(Digits);
+  UseExp := False;
+  VEnd := L;
+  case Code of
+    'e', 'E':
+      begin
+        UseExp := True;
+        VEnd := P;
+      end;
+    'f', 'F':
+      VEnd := DecPt + P;
+    'g', 'G':
+      begin
+        if AddDot0 then
+        begin
+          if (DecPt <= -4) or (DecPt > P - 1) then
+            UseExp := True;
+        end
+        else if (DecPt <= -4) or (DecPt > P) then
+          UseExp := True;
+        if Alt then
+          VEnd := P;
+      end;
+    'r':
+      if (DecPt <= -4) or (DecPt > 16) then
+        UseExp := True;
+  end;
+  Exp := 0;
+  if UseExp then
+  begin
+    Exp := DecPt - 1;
+    DecPt := 1;
+  end;
+  if DecPt <= 0 then
+    VStart := DecPt - 1
+  else
+    VStart := 0;
+  if (not UseExp) and AddDot0 then
+  begin
+    if VEnd < DecPt + 1 then
+      VEnd := DecPt + 1;
+  end
+  else if VEnd < DecPt then
+    VEnd := DecPt;
+  S := '';
+  if Neg then
+    S := '-';
+  if DecPt <= 0 then
+    S := S + RepeatText('0', DecPt - VStart) + '.' +
+      RepeatText('0', -DecPt)
+  else
+    S := S + RepeatText('0', -VStart);
+  if (DecPt > 0) and (DecPt <= L) then
+    S := S + Copy(Digits, 1, Integer(DecPt)) + '.' +
+      Copy(Digits, Integer(DecPt) + 1, Integer(L - DecPt))
+  else
+    S := S + Digits;
+  if L < DecPt then
+    S := S + RepeatText('0', DecPt - L) + '.' +
+      RepeatText('0', VEnd - DecPt)
+  else
+    S := S + RepeatText('0', VEnd - L);
+  if (S <> '') and (S[Length(S)] = '.') and not Alt then
+    SetLength(S, Length(S) - 1);
+  if UseExp then
+  begin
+    if Upper then
+      S := S + 'E'
+    else
+      S := S + 'e';
+    S := S + ExpText(Exp);
+  end;
+  Result := S;
+end;
+
+{ ---- the format specifier of formatter_unicode.c ---- }
+
+type
+  { InternalFormatSpec }
+  TFmtSpec = record
+    FillCp: Integer;
+    Align: Integer;
+    Alternate: Boolean;
+    NoNeg0: Boolean;
+    Sign: Integer;
+    Width: Int64;
+    Thousands: Integer;
+    Precision: Int64;
+    Typ: Integer;
+  end;
+
+function IsAlignToken(C: Integer): Boolean;
+begin
+  Result := (C = Ord('<')) or (C = Ord('>')) or (C = Ord('=')) or
+    (C = Ord('^'));
+end;
+
+function IsSignElement(C: Integer): Boolean;
+begin
+  Result := (C = Ord(' ')) or (C = Ord('+')) or (C = Ord('-'));
+end;
+
+{ unknown_presentation_type }
+procedure UnknownPresentationType(Typ: Integer; const TypeName: string);
+var
+  Name: string;
+begin
+  Name := Copy(TypeName, 1, 200);
+  if (Typ > 32) and (Typ < 128) then
+    raise VmCore.ValueErr('Unknown format code ''' + CpText(Typ) +
+      ''' for object of type ''' + Name + '''')
+  else
+    raise VmCore.ValueErr('Unknown format code ''\x' + HexOfCp(Typ) +
+      ''' for object of type ''' + Name + '''');
+end;
+
+{ invalid_thousands_separator_type }
+procedure InvalidThousandsType(Sep, Typ: Integer);
+begin
+  if (Typ > 32) and (Typ < 128) then
+    raise VmCore.ValueErr('Cannot specify ''' + CpText(Sep) +
+      ''' with ''' + CpText(Typ) + '''.')
+  else
+    raise VmCore.ValueErr('Cannot specify ''' + CpText(Sep) +
+      ''' with ''\x' + HexOfCp(Typ) + '''.');
+end;
+
+{ get_integer of formatter_unicode.c: the decimal digits at Pos, which
+  it advances; returns how many it consumed }
+function GetSpecInteger(const Cps: TIntArray; var Pos: Int64;
+  EndPos: Int64; out Value: Int64): Int64;
+var
+  Acc, Digit: Int64;
+begin
+  Acc := 0;
+  Result := 0;
+  while Pos < EndPos do
+  begin
+    Digit := CpDecimal(Cps[Pos]);
+    if Digit < 0 then
+      Break;
+    if Acc > (High(Int64) - Digit) div 10 then
+      raise VmCore.ValueErr('Too many decimal digits in format string');
+    Acc := Acc * 10 + Digit;
+    Inc(Pos);
+    Inc(Result);
+  end;
+  Value := Acc;
+end;
+
+{ parse_internal_render_format_spec }
+procedure ParseFmtSpec(const Spec: string; DefaultTyp, DefaultAlign: Integer;
+  const TypeName: string; out Fmt: TFmtSpec);
+var
+  Cps: TIntArray;
+  Pos, EndPos, Consumed: Int64;
+  AlignSpecified, FillSpecified: Boolean;
+begin
+  Cps := PyStr.CodePoints(Spec);
+  EndPos := Length(Cps);
+  Pos := 0;
+  AlignSpecified := False;
+  FillSpecified := False;
+  Fmt.FillCp := Ord(' ');
+  Fmt.Align := DefaultAlign;
+  Fmt.Alternate := False;
+  Fmt.NoNeg0 := False;
+  Fmt.Sign := 0;
+  Fmt.Width := -1;
+  Fmt.Thousands := LT_NONE;
+  Fmt.Precision := -1;
+  Fmt.Typ := DefaultTyp;
+  { the fill character and the alignment }
+  if (EndPos - Pos >= 2) and IsAlignToken(Cps[Pos + 1]) then
+  begin
+    Fmt.Align := Cps[Pos + 1];
+    Fmt.FillCp := Cps[Pos];
+    FillSpecified := True;
+    AlignSpecified := True;
+    Inc(Pos, 2);
+  end
+  else if (EndPos - Pos >= 1) and IsAlignToken(Cps[Pos]) then
+  begin
+    Fmt.Align := Cps[Pos];
+    AlignSpecified := True;
+    Inc(Pos);
+  end;
+  { the sign }
+  if (EndPos - Pos >= 1) and IsSignElement(Cps[Pos]) then
+  begin
+    Fmt.Sign := Cps[Pos];
+    Inc(Pos);
+  end;
+  { z }
+  if (EndPos - Pos >= 1) and (Cps[Pos] = Ord('z')) then
+  begin
+    Fmt.NoNeg0 := True;
+    Inc(Pos);
+  end;
+  { # }
+  if (EndPos - Pos >= 1) and (Cps[Pos] = Ord('#')) then
+  begin
+    Fmt.Alternate := True;
+    Inc(Pos);
+  end;
+  { the 0 of 0-padding }
+  if (not FillSpecified) and (EndPos - Pos >= 1) and
+    (Cps[Pos] = Ord('0')) then
+  begin
+    Fmt.FillCp := Ord('0');
+    if (not AlignSpecified) and (DefaultAlign = Ord('>')) then
+      Fmt.Align := Ord('=');
+    Inc(Pos);
+  end;
+  { the width }
+  Consumed := GetSpecInteger(Cps, Pos, EndPos, Fmt.Width);
+  if Consumed = 0 then
+    Fmt.Width := -1;
+  { the thousands separators }
+  if (EndPos - Pos > 0) and (Cps[Pos] = Ord(',')) then
+  begin
+    Fmt.Thousands := LT_DEFAULT;
+    Inc(Pos);
+  end;
+  if (EndPos - Pos > 0) and (Cps[Pos] = Ord('_')) then
+  begin
+    if Fmt.Thousands <> LT_NONE then
+      raise VmCore.ValueErr('Cannot specify both '','' and ''_''.');
+    Fmt.Thousands := LT_UNDERSCORE;
+    Inc(Pos);
+  end;
+  if (EndPos - Pos > 0) and (Cps[Pos] = Ord(',')) then
+    if Fmt.Thousands = LT_UNDERSCORE then
+      raise VmCore.ValueErr('Cannot specify both '','' and ''_''.');
+  { the precision }
+  if (EndPos - Pos > 0) and (Cps[Pos] = Ord('.')) then
+  begin
+    Inc(Pos);
+    Consumed := GetSpecInteger(Cps, Pos, EndPos, Fmt.Precision);
+    if Consumed = 0 then
+      raise VmCore.ValueErr('Format specifier missing precision');
+  end;
+  { the type }
+  if EndPos - Pos > 1 then
+    raise VmCore.ValueErr('Invalid format specifier ''' + Spec +
+      ''' for object of type ''' + Copy(TypeName, 1, 200) + '''');
+  if EndPos - Pos = 1 then
+  begin
+    Fmt.Typ := Cps[Pos];
+    Inc(Pos);
+  end;
+  { what the thousands separator may stand with }
+  if Fmt.Thousands <> LT_NONE then
+    case Fmt.Typ of
+      Ord('d'), Ord('e'), Ord('f'), Ord('g'), Ord('E'), Ord('G'),
+        Ord('%'), Ord('F'), 0:
+        { these are allowed, see PEP 378 }
+        ;
+      Ord('b'), Ord('o'), Ord('x'), Ord('X'):
+        if Fmt.Thousands = LT_UNDERSCORE then
+          { every four digits, not every three, in bin/oct/hex }
+          Fmt.Thousands := LT_UNDER_FOUR
+        else
+          InvalidThousandsType(Fmt.Thousands, Fmt.Typ);
+    else
+      InvalidThousandsType(Fmt.Thousands, Fmt.Typ);
+    end;
+end;
+
+{ ---- the locale and the grouping of numbers ---- }
+
+type
+  { LocaleInfo }
+  TLocaleInfo = record
+    DecimalPoint: string;
+    ThousandsSep: string;
+    { the grouping bytes: #0 repeats the previous, #127 stops }
+    Grouping: string;
+  end;
+
+{ get_locale_info; the current locale is the C locale, which CPython
+  keeps unless a program calls locale.setlocale }
+procedure GetLocaleInfo(Kind: Integer; out Loc: TLocaleInfo);
+begin
+  case Kind of
+    LT_DEFAULT:
+      begin
+        Loc.DecimalPoint := '.';
+        Loc.ThousandsSep := ',';
+        Loc.Grouping := Chr(3) + Chr(0);
+      end;
+    LT_UNDERSCORE:
+      begin
+        Loc.DecimalPoint := '.';
+        Loc.ThousandsSep := '_';
+        Loc.Grouping := Chr(3) + Chr(0);
+      end;
+    LT_UNDER_FOUR:
+      begin
+        Loc.DecimalPoint := '.';
+        Loc.ThousandsSep := '_';
+        Loc.Grouping := Chr(4) + Chr(0);
+      end;
+    LT_CURRENT:
+      begin
+        Loc.DecimalPoint := '.';
+        Loc.ThousandsSep := '';
+        Loc.Grouping := Chr(0);
+      end;
+  else
+    begin
+      Loc.DecimalPoint := '.';
+      Loc.ThousandsSep := '';
+      Loc.Grouping := Chr(127);
+    end;
+  end;
+end;
+
+{ GroupGenerator of localeutil.h }
+type
+  TGroupGen = record
+    Grp: string;
+    Prev: Integer;
+    I: Integer;
+  end;
+
+procedure GroupGenInit(var G: TGroupGen; const Grp: string);
+begin
+  G.Grp := Grp;
+  G.Prev := 0;
+  G.I := 1;
+end;
+
+{ the next grouping width, or 0 at the end }
+function GroupGenNext(var G: TGroupGen): Int64;
+var
+  C: Integer;
+begin
+  C := Ord(G.Grp[G.I]);
+  if C = 0 then
+    Result := G.Prev
+  else if C = 127 then
+    Result := 0
+  else
+  begin
+    G.Prev := C;
+    Inc(G.I);
+    Result := C;
+  end;
+end;
+
+{ the number of characters the grouped digits take }
+function GroupCount(NDigits, MinWidth: Int64;
+  const Loc: TLocaleInfo): Int64;
+var
+  G: TGroupGen;
+  Remaining, MinW, Len, NZeros, NChars, SepLen: Int64;
+  UseSep, Broken: Boolean;
+begin
+  MinW := MinWidth;
+  if MinW < 0 then
+    MinW := 0;
+  SepLen := Length(Loc.ThousandsSep);
+  Remaining := NDigits;
+  UseSep := False;
+  Broken := False;
+  Result := 0;
+  GroupGenInit(G, Loc.Grouping);
+  Len := GroupGenNext(G);
+  while Len > 0 do
+  begin
+    Len := MinI64(Len, MaxI64(MaxI64(Remaining, MinW), 1));
+    NZeros := MaxI64(0, Len - Remaining);
+    NChars := MaxI64(0, MinI64(Remaining, Len));
+    if UseSep then
+      Result := Result + SepLen;
+    Result := Result + NZeros + NChars;
+    UseSep := True;
+    Remaining := Remaining - NChars;
+    MinW := MinW - Len;
+    if (Remaining <= 0) and (MinW <= 0) then
+    begin
+      Broken := True;
+      Break;
+    end;
+    MinW := MinW - SepLen;
+    Len := GroupGenNext(G);
+  end;
+  if not Broken then
+  begin
+    Len := MaxI64(MaxI64(Remaining, MinW), 1);
+    NZeros := MaxI64(0, Len - Remaining);
+    NChars := MaxI64(0, MinI64(Remaining, Len));
+    if UseSep then
+      Result := Result + SepLen;
+    Result := Result + NZeros + NChars;
+  end;
+end;
+
+{ the digits with the grouping characters inserted }
+function GroupText(const Digits: string; NDigits, MinWidth: Int64;
+  const Loc: TLocaleInfo): string;
+var
+  G: TGroupGen;
+  Remaining, MinW, Len, NZeros, NChars, SepLen, Pos: Int64;
+  UseSep, Broken: Boolean;
+  Parts: array of string;
+  NParts, I: Integer;
+  Piece: string;
+begin
+  MinW := MinWidth;
+  if MinW < 0 then
+    MinW := 0;
+  SepLen := Length(Loc.ThousandsSep);
+  Remaining := NDigits;
+  Pos := NDigits;
+  UseSep := False;
+  Broken := False;
+  NParts := 0;
+  Parts := nil;
+  GroupGenInit(G, Loc.Grouping);
+  Len := GroupGenNext(G);
+  while Len > 0 do
+  begin
+    Len := MinI64(Len, MaxI64(MaxI64(Remaining, MinW), 1));
+    NZeros := MaxI64(0, Len - Remaining);
+    NChars := MaxI64(0, MinI64(Remaining, Len));
+    Piece := RepeatText('0', NZeros) +
+      Copy(Digits, Integer(Pos - NChars + 1), Integer(NChars));
+    if UseSep then
+      Piece := Piece + Loc.ThousandsSep;
+    SetLength(Parts, NParts + 1);
+    Parts[NParts] := Piece;
+    Inc(NParts);
+    UseSep := True;
+    Remaining := Remaining - NChars;
+    Pos := Pos - NChars;
+    MinW := MinW - Len;
+    if (Remaining <= 0) and (MinW <= 0) then
+    begin
+      Broken := True;
+      Break;
+    end;
+    MinW := MinW - SepLen;
+    Len := GroupGenNext(G);
+  end;
+  if not Broken then
+  begin
+    Len := MaxI64(MaxI64(Remaining, MinW), 1);
+    NZeros := MaxI64(0, Len - Remaining);
+    NChars := MaxI64(0, MinI64(Remaining, Len));
+    Piece := RepeatText('0', NZeros) +
+      Copy(Digits, Integer(Pos - NChars + 1), Integer(NChars));
+    if UseSep then
+      Piece := Piece + Loc.ThousandsSep;
+    SetLength(Parts, NParts + 1);
+    Parts[NParts] := Piece;
+    Inc(NParts);
+  end;
+  Result := '';
+  for I := NParts - 1 downto 0 do
+    Result := Result + Parts[I];
+end;
+
+{ ---- the widths of a number ---- }
+
+type
+  { NumberFieldWidths }
+  TNumWidths = record
+    NLPadding, NPrefix, NSPadding, NRPadding: Int64;
+    Sign: Integer;
+    NSign: Int64;
+    NGrouped, NDecimal, NRemainder: Int64;
+    NDigits, NMinWidth: Int64;
+  end;
+
+{ calc_number_widths; returns the total width }
+function CalcNumberWidths(NPrefix: Int64; SignCp: Integer;
+  NStart, NEnd, NRemainder: Int64; HasDecimal: Boolean;
+  const Loc: TLocaleInfo; const Fmt: TFmtSpec;
+  out W: TNumWidths): Int64;
+var
+  NNonDigit, NPadding: Int64;
+begin
+  W.NDigits := NEnd - NStart - NRemainder;
+  if HasDecimal then
+    Dec(W.NDigits);
+  W.NLPadding := 0;
+  W.NPrefix := NPrefix;
+  if HasDecimal then
+    W.NDecimal := Length(Loc.DecimalPoint)
+  else
+    W.NDecimal := 0;
+  W.NRemainder := NRemainder;
+  W.NSPadding := 0;
+  W.NRPadding := 0;
+  W.Sign := 0;
+  W.NSign := 0;
+  case Fmt.Sign of
+    Ord('+'):
+      begin
+        W.NSign := 1;
+        if SignCp = Ord('-') then
+          W.Sign := Ord('-')
+        else
+          W.Sign := Ord('+');
+      end;
+    Ord(' '):
+      begin
+        W.NSign := 1;
+        if SignCp = Ord('-') then
+          W.Sign := Ord('-')
+        else
+          W.Sign := Ord(' ');
+      end;
+  else
+    if SignCp = Ord('-') then
+    begin
+      W.NSign := 1;
+      W.Sign := Ord('-');
+    end;
+  end;
+  NNonDigit := W.NSign + W.NPrefix + W.NDecimal + W.NRemainder;
+  if (Fmt.FillCp = Ord('0')) and (Fmt.Align = Ord('=')) then
+    W.NMinWidth := Fmt.Width - NNonDigit
+  else
+    W.NMinWidth := 0;
+  if W.NDigits = 0 then
+    W.NGrouped := 0
+  else
+    W.NGrouped := GroupCount(W.NDigits, W.NMinWidth, Loc);
+  NPadding := Fmt.Width - (NNonDigit + W.NGrouped);
+  if NPadding > 0 then
+    case Fmt.Align of
+      Ord('<'):
+        W.NRPadding := NPadding;
+      Ord('^'):
+        begin
+          W.NLPadding := NPadding div 2;
+          W.NRPadding := NPadding - W.NLPadding;
+        end;
+      Ord('='):
+        W.NSPadding := NPadding;
+      Ord('>'):
+        W.NLPadding := NPadding;
+    end;
+  Result := W.NLPadding + W.NSign + W.NPrefix + W.NSPadding +
+    W.NGrouped + W.NDecimal + W.NRemainder + W.NRPadding;
+end;
+
+{ calc_padding }
+procedure CalcPadding(NChars, Width: Int64; Align: Integer;
+  out LPad, RPad, Total: Int64);
+begin
+  if Width >= 0 then
+  begin
+    if NChars > Width then
+      Total := NChars
+    else
+      Total := Width;
+  end
+  else
+    Total := NChars;
+  case Align of
+    Ord('>'):
+      LPad := Total - NChars;
+    Ord('^'):
+      LPad := (Total - NChars) div 2;
+  else
+    LPad := 0;
+  end;
+  RPad := Total - NChars - LPad;
+end;
+
+{ fill_number: the composed text of a number }
+function FillNumber(const W: TNumWidths; const Digits: string;
+  DPos: Int64; const Prefix: string; PPos: Int64; const Fill: string;
+  const Loc: TLocaleInfo; ToUpper, HasDecimal: Boolean): string;
+var
+  Out, Piece, Grouped: string;
+  RemStart: Int64;
+begin
+  Out := '';
+  if W.NLPadding > 0 then
+    Out := RepeatText(Fill, W.NLPadding);
+  if W.NSign = 1 then
+    Out := Out + CpText(W.Sign);
+  if W.NPrefix > 0 then
+  begin
+    Piece := Copy(Prefix, Integer(PPos) + 1, Integer(W.NPrefix));
+    if ToUpper then
+      Piece := UpperCase(Piece);
+    Out := Out + Piece;
+  end;
+  if W.NSPadding > 0 then
+    Out := Out + RepeatText(Fill, W.NSPadding);
+  if W.NDigits <> 0 then
+  begin
+    Grouped := GroupText(Copy(Digits, Integer(DPos) + 1,
+      Integer(W.NDigits)), W.NDigits, W.NMinWidth, Loc);
+    if ToUpper then
+      Grouped := UpperCase(Grouped);
+    Out := Out + Grouped;
+  end;
+  if W.NDecimal > 0 then
+    Out := Out + Loc.DecimalPoint;
+  if W.NRemainder > 0 then
+  begin
+    RemStart := DPos + W.NDigits;
+    if HasDecimal then
+      Inc(RemStart);
+    Out := Out + PyStr.Slice(Digits, Integer(RemStart),
+      Integer(RemStart + W.NRemainder));
+  end;
+  if W.NRPadding > 0 then
+    Out := Out + RepeatText(Fill, W.NRPadding);
+  Result := Out;
+end;
+
+{ parse_number: where the digits end, and what follows them }
+procedure ParseNumber(const Buf: string; Index, NDigits: Int64;
+  out NRemainder: Int64; out HasDecimal: Boolean);
+var
+  Pos, EndPos, RemStart: Int64;
+begin
+  Pos := Index;
+  EndPos := Index + NDigits;
+  while (Pos < EndPos) and (Buf[Pos + 1] >= '0') and
+    (Buf[Pos + 1] <= '9') do
+    Inc(Pos);
+  HasDecimal := (Pos < EndPos) and (Buf[Pos + 1] = '.');
+  RemStart := Pos;
+  if HasDecimal then
+    Inc(RemStart);
+  NRemainder := EndPos - RemStart;
+end;
+
+{ ---- the text of an int ---- }
+
+{ long_to_decimal_string_internal: the decimal text, with the digit
+  limit of sys.set_int_max_str_digits }
+function IntTextOf(O: TVmObj): string;
+var
+  I: TVmInt;
+  Nd: Integer;
+begin
+  I := TVmInt(O);
+  if I.IsBig then
+    Result := BigNum.BigToString(I.Big)
+  else
+    Result := IntToStr(I.V);
+  Nd := Length(Result);
+  if (Nd > 0) and (Result[1] = '-') then
+    Dec(Nd);
+  if (Nd > 640) and (VmNum.IntMaxStrDigits > 0) and
+    (Nd > VmNum.IntMaxStrDigits) then
+    raise VmCore.ValueErr(Format('Exceeds the limit (%d digits) for ' +
+      'integer string conversion; use sys.set_int_max_str_digits() ' +
+      'to increase the limit', [VmNum.IntMaxStrDigits]));
+end;
+
+{ the prefix of a binary base }
+function BasePrefix(Base: Integer): string;
+begin
+  case Base of
+    2:
+      Result := '0b';
+    8:
+      Result := '0o';
+  else
+    Result := '0x';
+  end;
+end;
+
+{ _PyLong_Format: the text of an int in a base; the binary bases
+  always carry their prefix, as long_format_binary writes it with
+  alternate = 1 }
+function LongFormatBase(V: TVmObj; Base: Integer;
+  Alternate: Boolean): string;
+var
+  I: TVmInt;
+  B: TBigNum;
+  S: string;
+begin
+  if Base = 10 then
+    Exit(IntTextOf(V));
+  I := TVmInt(V);
+  if I.IsBig then
+    B := I.Big
+  else
+    B := BigNum.BigFromInt64(I.V);
+  S := BigNum.BigToStringBase(B, Base);
+  if Alternate then
+  begin
+    if (S <> '') and (S[1] = '-') then
+      S := '-' + BasePrefix(Base) + Copy(S, 2, Length(S))
+    else
+      S := BasePrefix(Base) + S;
+  end;
+  Result := S;
+end;
+
+{ PyObject_Format }
 function FormatValue(O: TVmObj; const Spec: string): TRef;
+var
+  M, R, SRef: TRef;
 begin
-  raise VmCore.SystemErr('not written');
-  Result := nil;
+  try
+    { the fast path for the common types }
+    if Spec = '' then
+    begin
+      if O.Typ = tyStr then
+        Exit(O);
+      if O.Typ = tyInt then
+        Exit(VmCore.Str(O));
+    end;
+    M := VmCore.LookupSpecial(O, '__format__');
+    if M = nil then
+      raise VmCore.TypeErr('Type ' + Copy(O.Typ.Name, 1, 100) +
+        ' doesn''t define __format__');
+    SRef := VmCore.NewStr(Spec);
+    R := VmCore.Call1(Ob(M), Ob(SRef));
+    if not VmCore.IsStr(Ob(R)) then
+      raise VmCore.TypeErr('__format__ must return a str, not ' +
+        Copy(Ob(R).Typ.Name, 1, 200));
+    Result := R;
+  except
+    on EOutOfMemory do
+      raise VmCore.ErrOf(VmCore.exMemoryError, '');
+  end;
 end;
 
-function FormatIntSpec(O: TVmObj; const Spec: string): string;
+{ ---- the internals of formatter_unicode.c ---- }
+
+{ format_string_internal }
+function FormatStringInternal(const Value: string;
+  const Fmt: TFmtSpec): string;
+var
+  Len, LPad, RPad, Total: Int64;
+  Fill: string;
 begin
-  raise VmCore.SystemErr('not written');
+  if Fmt.Sign <> 0 then
+  begin
+    if Fmt.Sign = Ord(' ') then
+      raise VmCore.ValueErr('Space not allowed in string format ' +
+        'specifier')
+    else
+      raise VmCore.ValueErr('Sign not allowed in string format ' +
+        'specifier');
+  end;
+  if Fmt.NoNeg0 then
+    raise VmCore.ValueErr('Negative zero coercion (z) not allowed in ' +
+      'string format specifier');
+  if Fmt.Alternate then
+    raise VmCore.ValueErr('Alternate form (#) not allowed in string ' +
+      'format specifier');
+  if Fmt.Align = Ord('=') then
+    raise VmCore.ValueErr('''='' alignment not allowed in string ' +
+      'format specifier');
+  Len := PyStr.Len(Value);
+  if ((Fmt.Width = -1) or (Fmt.Width <= Len)) and
+    ((Fmt.Precision = -1) or (Fmt.Precision >= Len)) then
+    Exit(Value);
+  if (Fmt.Precision >= 0) and (Len > Fmt.Precision) then
+    Len := Fmt.Precision;
+  CalcPadding(Len, Fmt.Width, Fmt.Align, LPad, RPad, Total);
+  CheckBig(Total);
+  Fill := CpText(Fmt.FillCp);
+  Result := RepeatText(Fill, LPad) + PyStr.Slice(Value, 0, Integer(Len)) +
+    RepeatText(Fill, RPad);
+end;
+
+{ format_long_internal }
+function FormatLongInternal(V: TVmObj; const Fmt: TFmtSpec): string;
+var
+  Loc: TLocaleInfo;
+  W: TNumWidths;
+  Tmp, Fill: string;
+  INumChars, NDigits, NPrefix, Prefix, NRemainder, NTotal: Int64;
+  SignCp, Base, Skip: Integer;
+  X: Int64;
+  I: TVmInt;
+begin
+  if Fmt.Precision <> -1 then
+    raise VmCore.ValueErr('Precision not allowed in integer format ' +
+      'specifier');
+  if Fmt.NoNeg0 then
+    raise VmCore.ValueErr('Negative zero coercion (z) not allowed in ' +
+      'integer format specifier');
+  SignCp := 0;
+  NPrefix := 0;
+  Prefix := 0;
+  INumChars := 0;
+  NRemainder := 0;
+  NDigits := 0;
+  Tmp := '';
+  if Fmt.Typ = Ord('c') then
+  begin
+    if Fmt.Sign <> 0 then
+      raise VmCore.ValueErr('Sign not allowed with integer format ' +
+        'specifier ''c''');
+    if Fmt.Alternate then
+      raise VmCore.ValueErr('Alternate form (#) not allowed with ' +
+        'integer format specifier ''c''');
+    { PyLong_AsLong, read directly }
+    I := TVmInt(V);
+    if I.IsBig then
+      raise VmCore.OverflowErr('Python int too large to convert to C ' +
+        'long');
+    X := I.V;
+    if (X < 0) or (X > MaxCp) then
+      raise VmCore.OverflowErr('%c arg not in range(0x110000)');
+    Tmp := CpText(Integer(X));
+    NDigits := 1;
+    NRemainder := 1;
+  end
+  else
+  begin
+    case Fmt.Typ of
+      Ord('b'):
+        begin
+          Base := 2;
+          Skip := 2;
+        end;
+      Ord('o'):
+        begin
+          Base := 8;
+          Skip := 2;
+        end;
+      Ord('x'), Ord('X'):
+        begin
+          Base := 16;
+          Skip := 2;
+        end;
+    else
+      Base := 10;
+      Skip := 0;
+    end;
+    if Fmt.Alternate then
+      NPrefix := Skip;
+    Tmp := LongFormatBase(V, Base, True);
+    NDigits := Length(Tmp);
+    if (Tmp <> '') and (Tmp[1] = '-') then
+    begin
+      SignCp := Ord('-');
+      Prefix := 1;
+      Inc(Skip);
+    end;
+    NDigits := NDigits - Skip;
+    INumChars := Skip;
+  end;
+  if Fmt.Typ = Ord('n') then
+    GetLocaleInfo(LT_CURRENT, Loc)
+  else
+    GetLocaleInfo(Fmt.Thousands, Loc);
+  NTotal := CalcNumberWidths(NPrefix, SignCp, INumChars,
+    INumChars + NDigits, NRemainder, False, Loc, Fmt, W);
+  CheckBig(NTotal);
+  Fill := CpText(Fmt.FillCp);
+  Result := FillNumber(W, Tmp, INumChars, Tmp, Prefix, Fill, Loc,
+    Fmt.Typ = Ord('X'), False);
+end;
+
+{ format_float_internal }
+function FormatFloatInternal(V: Double; const Fmt: TFmtSpec): string;
+var
+  Loc: TLocaleInfo;
+  W: TNumWidths;
+  Buf, Fill: string;
+  Prec, DefaultPrec, NDigits, Index, NRemainder, NTotal: Int64;
+  HasDecimal, AddPct: Boolean;
+  SignCp, Typ, Flags: Integer;
+  Val: Double;
+begin
+  if Fmt.Precision > High(Integer) then
+    raise VmCore.ValueErr('precision too big');
+  Prec := Fmt.Precision;
+  Flags := 0;
+  if Fmt.Alternate then
+    Flags := Flags or cDtsfAlt;
+  if Fmt.NoNeg0 then
+    Flags := Flags or cDtsfNoNeg0;
+  Typ := Fmt.Typ;
+  DefaultPrec := 6;
+  if Typ = 0 then
+  begin
+    { omitted type: like repr, else like 'g' with a point }
+    Flags := Flags or cDtsfAddDot0;
+    Typ := Ord('r');
+    DefaultPrec := 0;
+  end;
+  if Typ = Ord('n') then
+    Typ := Ord('g');
+  Val := V;
+  AddPct := False;
+  if Typ = Ord('%') then
+  begin
+    Typ := Ord('f');
+    Val := V * 100.0;
+    AddPct := True;
+  end;
+  if Prec < 0 then
+    Prec := DefaultPrec
+  else if Typ = Ord('r') then
+    Typ := Ord('g');
+  Buf := DoubleToStr(Val, Chr(Typ), Prec, Flags);
+  NDigits := Length(Buf);
+  if AddPct then
+  begin
+    Buf := Buf + '%';
+    Inc(NDigits);
+  end;
+  if (Fmt.Sign <> Ord('+')) and (Fmt.Sign <> Ord(' ')) and
+    (Fmt.Width = -1) and (Fmt.Typ <> Ord('n')) and
+    (Fmt.Thousands = LT_NONE) then
+    Exit(Buf);
+  Index := 0;
+  SignCp := 0;
+  if (Buf <> '') and (Buf[1] = '-') then
+  begin
+    SignCp := Ord('-');
+    Index := 1;
+    Dec(NDigits);
+  end;
+  ParseNumber(Buf, Index, NDigits, NRemainder, HasDecimal);
+  if Fmt.Typ = Ord('n') then
+    GetLocaleInfo(LT_CURRENT, Loc)
+  else
+    GetLocaleInfo(Fmt.Thousands, Loc);
+  NTotal := CalcNumberWidths(0, SignCp, Index, Index + NDigits,
+    NRemainder, HasDecimal, Loc, Fmt, W);
+  CheckBig(NTotal);
+  Fill := CpText(Fmt.FillCp);
+  Result := FillNumber(W, Buf, Index, '', 0, Fill, Loc, False,
+    HasDecimal);
+end;
+
+{ format_complex_internal }
+function FormatComplexInternal(Re, Im: Double;
+  const Fmt: TFmtSpec): string;
+var
+  Loc: TLocaleInfo;
+  ReW, ImW: TNumWidths;
+  ReBuf, ImBuf, Fill: string;
+  Prec, DefaultPrec: Int64;
+  ReDigits, ImDigits, ReRem, ImRem: Int64;
+  ReTotal, ImTotal, N, LPad, RPad, Total: Int64;
+  ReHasDec, ImHasDec, AddParens, SkipRe: Boolean;
+  Typ, Flags, ReIndex, ImIndex, ReSign, ImSign: Integer;
+  TmpFmt: TFmtSpec;
+begin
+  if Fmt.Precision > High(Integer) then
+    raise VmCore.ValueErr('precision too big');
+  Prec := Fmt.Precision;
+  if Fmt.FillCp = Ord('0') then
+    raise VmCore.ValueErr('Zero padding is not allowed in complex ' +
+      'format specifier');
+  if Fmt.Align = Ord('=') then
+    raise VmCore.ValueErr('''='' alignment flag is not allowed in ' +
+      'complex format specifier');
+  Flags := 0;
+  if Fmt.Alternate then
+    Flags := Flags or cDtsfAlt;
+  if Fmt.NoNeg0 then
+    Flags := Flags or cDtsfNoNeg0;
+  Typ := Fmt.Typ;
+  DefaultPrec := 6;
+  AddParens := False;
+  SkipRe := False;
+  if Typ = 0 then
+  begin
+    { omitted type: like str(self) }
+    Typ := Ord('r');
+    DefaultPrec := 0;
+    if (Re = 0.0) and not SignBitOf(Re) then
+      SkipRe := True
+    else
+      AddParens := True;
+  end;
+  if Typ = Ord('n') then
+    Typ := Ord('g');
+  if Prec < 0 then
+    Prec := DefaultPrec
+  else if Typ = Ord('r') then
+    Typ := Ord('g');
+  ReBuf := DoubleToStr(Re, Chr(Typ), Prec, Flags);
+  ImBuf := DoubleToStr(Im, Chr(Typ), Prec, Flags);
+  ReDigits := Length(ReBuf);
+  ImDigits := Length(ImBuf);
+  ReIndex := 0;
+  ImIndex := 0;
+  ReSign := 0;
+  ImSign := 0;
+  if (ReBuf <> '') and (ReBuf[1] = '-') then
+  begin
+    ReSign := Ord('-');
+    ReIndex := 1;
+    Dec(ReDigits);
+  end;
+  if (ImBuf <> '') and (ImBuf[1] = '-') then
+  begin
+    ImSign := Ord('-');
+    ImIndex := 1;
+    Dec(ImDigits);
+  end;
+  ParseNumber(ReBuf, ReIndex, ReDigits, ReRem, ReHasDec);
+  ParseNumber(ImBuf, ImIndex, ImDigits, ImRem, ImHasDec);
+  if Fmt.Typ = Ord('n') then
+    GetLocaleInfo(LT_CURRENT, Loc)
+  else
+    GetLocaleInfo(Fmt.Thousands, Loc);
+  { the padding is done later, around the whole number }
+  TmpFmt := Fmt;
+  TmpFmt.FillCp := 0;
+  TmpFmt.Align := Ord('<');
+  TmpFmt.Width := -1;
+  ReTotal := CalcNumberWidths(0, ReSign, ReIndex, ReIndex + ReDigits,
+    ReRem, ReHasDec, Loc, TmpFmt, ReW);
+  if not SkipRe then
+    TmpFmt.Sign := Ord('+');
+  ImTotal := CalcNumberWidths(0, ImSign, ImIndex, ImIndex + ImDigits,
+    ImRem, ImHasDec, Loc, TmpFmt, ImW);
+  if SkipRe then
+    ReTotal := 0;
+  N := ReTotal + ImTotal + 1;
+  if AddParens then
+    N := N + 2;
+  CalcPadding(N, Fmt.Width, Fmt.Align, LPad, RPad, Total);
+  CheckBig(Total);
+  Fill := CpText(Fmt.FillCp);
+  Result := RepeatText(Fill, LPad);
+  if AddParens then
+    Result := Result + '(';
+  if not SkipRe then
+    Result := Result + FillNumber(ReW, ReBuf, ReIndex, '', 0, '', Loc,
+      False, ReHasDec);
+  Result := Result + FillNumber(ImW, ImBuf, ImIndex, '', 0, '', Loc,
+    False, ImHasDec);
+  Result := Result + 'j';
+  if AddParens then
+    Result := Result + ')';
+  Result := Result + RepeatText(Fill, RPad);
+end;
+
+{ ---- the __format__ entry points of formatter_unicode.c ---- }
+
+{ _PyUnicode_FormatAdvancedWriter, with the type name for the errors }
+function FormatStrWork(const S, Spec: string;
+  const TypeName: string): string;
+var
+  Fmt: TFmtSpec;
+begin
+  if Spec = '' then
+    Exit(S);
+  ParseFmtSpec(Spec, Ord('s'), Ord('<'), TypeName, Fmt);
+  if Fmt.Typ = Ord('s') then
+    Exit(FormatStringInternal(S, Fmt));
+  UnknownPresentationType(Fmt.Typ, TypeName);
   Result := '';
 end;
 
-function FormatFloatSpec(V: Double; const Spec: string): string;
+{ the same with the object, so that an error names a subclass }
+function FormatStrSpecOf(S: TVmObj; const Spec: string): string;
 begin
-  raise VmCore.SystemErr('not written');
-  Result := '';
+  try
+    if Spec = '' then
+    begin
+      if S.Typ = tyStr then
+        Exit(TextOf(S));
+      Exit(VmCore.StrS(S));
+    end;
+    if S.Typ = tyStr then
+      Result := FormatStrWork(TextOf(S), Spec, 'str')
+    else
+      Result := FormatStrWork(TextOf(S), Spec, S.Typ.Name);
+  except
+    on EOutOfMemory do
+      raise VmCore.ErrOf(VmCore.exMemoryError, '');
+  end;
 end;
 
-function FormatComplexSpec(Re, Im: Double; const Spec: string): string;
-begin
-  raise VmCore.SystemErr('not written');
-  Result := '';
-end;
-
+{ _PyUnicode_FormatAdvancedWriter }
 function FormatStrSpec(const S, Spec: string): string;
 begin
-  raise VmCore.SystemErr('not written');
-  Result := '';
+  try
+    Result := FormatStrWork(S, Spec, 'str');
+  except
+    on EOutOfMemory do
+      raise VmCore.ErrOf(VmCore.exMemoryError, '');
+  end;
 end;
 
+{ _PyLong_FormatAdvancedWriter }
+function FormatIntWork(O: TVmObj; const Spec: string): string;
+var
+  Fmt: TFmtSpec;
+  Val: Double;
+begin
+  if Spec = '' then
+  begin
+    if O.Typ = tyInt then
+      Exit(IntTextOf(O));
+    Exit(VmCore.StrS(O));
+  end;
+  ParseFmtSpec(Spec, Ord('d'), Ord('>'), O.Typ.Name, Fmt);
+  case Fmt.Typ of
+    Ord('b'), Ord('c'), Ord('d'), Ord('o'), Ord('x'), Ord('X'),
+      Ord('n'):
+      Result := FormatLongInternal(O, Fmt);
+    Ord('e'), Ord('E'), Ord('f'), Ord('F'), Ord('g'), Ord('G'),
+      Ord('%'):
+      begin
+        { convert to float }
+        Val := VmCore.FloatVal(O);
+        Result := FormatFloatInternal(Val, Fmt);
+      end;
+  else
+    UnknownPresentationType(Fmt.Typ, O.Typ.Name);
+    Result := '';
+  end;
+end;
+
+{ int.__format__ and the FormatIntHook of VmNum }
+function FormatIntSpec(O: TVmObj; const Spec: string): string;
+begin
+  try
+    Result := FormatIntWork(O, Spec);
+  except
+    on EOutOfMemory do
+      raise VmCore.ErrOf(VmCore.exMemoryError, '');
+  end;
+end;
+
+{ _PyFloat_FormatAdvancedWriter }
+function FormatFloatWork(V: Double; const Spec: string;
+  const TypeName: string): string;
+var
+  Fmt: TFmtSpec;
+begin
+  if Spec = '' then
+    Exit(Json.PythonFloatRepr(V));
+  ParseFmtSpec(Spec, 0, Ord('>'), TypeName, Fmt);
+  case Fmt.Typ of
+    0, Ord('e'), Ord('E'), Ord('f'), Ord('F'), Ord('g'), Ord('G'),
+      Ord('n'), Ord('%'):
+      Result := FormatFloatInternal(V, Fmt);
+  else
+    UnknownPresentationType(Fmt.Typ, TypeName);
+    Result := '';
+  end;
+end;
+
+{ float.__format__ }
+function FormatFloatSpec(V: Double; const Spec: string): string;
+begin
+  try
+    Result := FormatFloatWork(V, Spec, 'float');
+  except
+    on EOutOfMemory do
+      raise VmCore.ErrOf(VmCore.exMemoryError, '');
+  end;
+end;
+
+{ the FormatFloatHook of VmNum, with the object for the errors }
+function FloatHook(O: TVmObj; const Spec: string): string;
+begin
+  try
+    Result := FormatFloatWork(TVmFloat(O).V, Spec, O.Typ.Name);
+  except
+    on EOutOfMemory do
+      raise VmCore.ErrOf(VmCore.exMemoryError, '');
+  end;
+end;
+
+{ _PyComplex_FormatAdvancedWriter }
+function FormatComplexWork(Re, Im: Double; const Spec: string;
+  const TypeName: string): string;
+var
+  Fmt: TFmtSpec;
+begin
+  if Spec = '' then
+    Exit(VmNum.ComplexText(Re, Im));
+  ParseFmtSpec(Spec, 0, Ord('>'), TypeName, Fmt);
+  case Fmt.Typ of
+    0, Ord('e'), Ord('E'), Ord('f'), Ord('F'), Ord('g'), Ord('G'),
+      Ord('n'):
+      Result := FormatComplexInternal(Re, Im, Fmt);
+  else
+    UnknownPresentationType(Fmt.Typ, TypeName);
+    Result := '';
+  end;
+end;
+
+{ complex.__format__ }
+function FormatComplexSpec(Re, Im: Double; const Spec: string): string;
+begin
+  try
+    Result := FormatComplexWork(Re, Im, Spec, 'complex');
+  except
+    on EOutOfMemory do
+      raise VmCore.ErrOf(VmCore.exMemoryError, '');
+  end;
+end;
+
+{ the FormatComplexHook of VmNum, with the object for the errors }
+function ComplexHook(O: TVmObj; const Spec: string): string;
+var
+  C: TVmComplex;
+begin
+  C := TVmComplex(O);
+  try
+    Result := FormatComplexWork(C.Re, C.Im, Spec, O.Typ.Name);
+  except
+    on EOutOfMemory do
+      raise VmCore.ErrOf(VmCore.exMemoryError, '');
+  end;
+end;
+
+{ ---- the % formatting of a str, PyUnicode_Format ---- }
+
+const
+  { the flags of the % formatting, pycore_format.h }
+  cFLeft = 1;
+  cFSign = 2;
+  cFBlank = 4;
+  cFAlt = 8;
+  cFZero = 16;
+
+type
+  { the state of PyUnicode_Format }
+  TPctCtx = record
+    Args: TVmObj;
+    ArgsRef: TRef;
+    ArgLen: Int64;
+    ArgIdx: Int64;
+    Dict: TVmObj;
+    Cps: TIntArray;
+    Len: Int64;
+    Pos: Int64;
+    Exhausted: Boolean;
+    Out: string;
+  end;
+
+{ PyMapping_Check, with the seam for a dict whose subscript slot VmSeq
+  has not registered yet }
+function IsMappingSeam(O: TVmObj): Boolean;
+begin
+  if O is TVmDict then
+    Exit(True);
+  Result := O.Typ.S[mpSub] <> nil;
+end;
+
+{ PyObject_GetItem, with the same seam }
+function GetItemSeam(O, K: TVmObj): TRef;
+var
+  V: TVmObj;
+begin
+  if (O is TVmDict) and (O.Typ.S[mpSub] = nil) then
+  begin
+    V := TVmDict(O).Get(K);
+    if V = nil then
+      raise VmCore.KeyErr(K);
+    Result := V;
+    Exit;
+  end;
+  Result := VmCore.GetItem(O, K);
+end;
+
+{ a read of the format; -1 when it is exhausted }
+function PctRead(var C: TPctCtx): Integer;
+begin
+  if C.Pos >= C.Len then
+  begin
+    C.Exhausted := True;
+    Exit(-1);
+  end;
+  Result := C.Cps[C.Pos];
+  Inc(C.Pos);
+end;
+
+{ the char after '%', without consuming it }
+function PctPeek(const C: TPctCtx): Integer;
+begin
+  if C.Pos >= C.Len then
+    Exit(-1);
+  Result := C.Cps[C.Pos];
+end;
+
+{ unicode_format_getnextarg }
+function PctNextArg(var C: TPctCtx): TVmObj;
+var
+  I: Int64;
+begin
+  if C.ArgIdx < C.ArgLen then
+  begin
+    I := C.ArgIdx;
+    Inc(C.ArgIdx);
+    if C.ArgLen < 0 then
+      Exit(C.Args);
+    Exit(TVmTuple(C.Args).Item(Integer(I)));
+  end;
+  raise VmCore.TypeErr('not enough arguments for format string');
+end;
+
+{ the width of '*': PyLong_AsSsize_t, read directly from the int }
+function PctWidthOf(V: TVmObj): Int64;
+var
+  I: TVmInt;
+begin
+  I := TVmInt(V);
+  if I.IsBig then
+    raise VmCore.OverflowErr('Python int too large to convert to C ' +
+      'ssize_t');
+  Result := I.V;
+end;
+
+{ the precision of '*': _PyLong_AsInt, read directly from the int }
+function PctPrecOf(V: TVmObj): Integer;
+var
+  I: TVmInt;
+  X: Int64;
+begin
+  I := TVmInt(V);
+  if I.IsBig then
+    raise VmCore.OverflowErr('Python int too large to convert to C int');
+  X := I.V;
+  if (X < Low(Integer)) or (X > High(Integer)) then
+    raise VmCore.OverflowErr('Python int too large to convert to C int');
+  Result := Integer(X);
+end;
+
+{ unicode_format_arg_parse }
+procedure PctParseArg(var C: TPctCtx; out Ch: Integer; out Flags: Integer;
+  out Width: Int64; out Prec: Integer);
+var
+  KeyStart, KeyLen, PCount: Int64;
+  KeyRef: TRef;
+  V: TVmObj;
+  D: Integer;
+begin
+  Flags := 0;
+  Width := -1;
+  Prec := -1;
+  Ch := PctPeek(C);
+  if Ch = Ord('(') then
+  begin
+    { the argument comes from a mapping: "%(name)s" }
+    if C.Dict = nil then
+      raise VmCore.TypeErr('format requires a mapping');
+    Inc(C.Pos);
+    KeyStart := C.Pos;
+    PCount := 1;
+    while (PCount > 0) and (C.Pos < C.Len) do
+    begin
+      Ch := C.Cps[C.Pos];
+      Inc(C.Pos);
+      if Ch = Ord(')') then
+        Dec(PCount)
+      else if Ch = Ord('(') then
+        Inc(PCount);
+    end;
+    KeyLen := C.Pos - KeyStart - 1;
+    if PCount > 0 then
+      raise VmCore.ValueErr('incomplete format key');
+    KeyRef := NewStrOf(CpRange(C.Cps, KeyStart, KeyLen));
+    C.ArgsRef := GetItemSeam(C.Dict, Ob(KeyRef));
+    C.Args := Ob(C.ArgsRef);
+    C.ArgLen := -1;
+    C.ArgIdx := -2;
+  end;
+  { the flags }
+  while True do
+  begin
+    Ch := PctRead(C);
+    if C.Exhausted then
+      Break;
+    case Ch of
+      Ord('-'):
+        Flags := Flags or cFLeft;
+      Ord('+'):
+        Flags := Flags or cFSign;
+      Ord(' '):
+        Flags := Flags or cFBlank;
+      Ord('#'):
+        Flags := Flags or cFAlt;
+      Ord('0'):
+        Flags := Flags or cFZero;
+    else
+      Break;
+    end;
+  end;
+  { the width }
+  if Ch = Ord('*') then
+  begin
+    V := PctNextArg(C);
+    if not (V is TVmInt) then
+      raise VmCore.TypeErr('* wants int');
+    Width := PctWidthOf(V);
+    if Width < 0 then
+    begin
+      Flags := Flags or cFLeft;
+      Width := -Width;
+    end;
+    Ch := PctRead(C);
+  end
+  else if (Ch >= Ord('0')) and (Ch <= Ord('9')) then
+  begin
+    Width := Ch - Ord('0');
+    while True do
+    begin
+      Ch := PctRead(C);
+      if C.Exhausted then
+        Break;
+      if (Ch < Ord('0')) or (Ch > Ord('9')) then
+        Break;
+      D := Ch - Ord('0');
+      if Width > (High(Int64) - D) div 10 then
+        raise VmCore.ValueErr('width too big');
+      Width := Width * 10 + D;
+    end;
+  end;
+  { the precision }
+  if Ch = Ord('.') then
+  begin
+    Prec := 0;
+    Ch := PctRead(C);
+    if Ch = Ord('*') then
+    begin
+      V := PctNextArg(C);
+      if not (V is TVmInt) then
+        raise VmCore.TypeErr('* wants int');
+      Prec := PctPrecOf(V);
+      if Prec < 0 then
+        Prec := 0;
+      Ch := PctRead(C);
+    end
+    else if (Ch >= Ord('0')) and (Ch <= Ord('9')) then
+    begin
+      Prec := Ch - Ord('0');
+      while True do
+      begin
+        Ch := PctRead(C);
+        if C.Exhausted then
+          Break;
+        if (Ch < Ord('0')) or (Ch > Ord('9')) then
+          Break;
+        D := Ch - Ord('0');
+        if Prec > (High(Integer) - D) div 10 then
+          raise VmCore.ValueErr('precision too big');
+        Prec := Prec * 10 + D;
+      end;
+    end;
+  end;
+  { "h", "l" and "L" are ignored }
+  if not C.Exhausted then
+    if (Ch = Ord('h')) or (Ch = Ord('l')) or (Ch = Ord('L')) then
+      Ch := PctRead(C);
+  if C.Exhausted then
+    raise VmCore.ValueErr('incomplete format');
+end;
+
+{ PyNumber_Check }
+function IsNumberObj(O: TVmObj): Boolean;
+begin
+  Result := (O.Typ.S[nbIndex] <> nil) or (O.Typ.S[nbInt] <> nil) or
+    (O.Typ.S[nbFloat] <> nil) or (O is TVmComplex);
+end;
+
+{ PyNumber_Long, as far as the % formatting can reach it: the operand
+  has passed PyNumber_Check }
+function NumberLongOf(O: TVmObj): TRef;
+var
+  R, F: TRef;
+  Fn: CodePointer;
+  C: TVmInt;
+begin
+  if O is TVmInt then
+  begin
+    C := TVmInt(O);
+    if O.Typ = tyInt then
+      Exit(O);
+    { long___int__ of a subclass gives an exact int }
+    if C.IsBig then
+      Exit(VmCore.NewBig(C.Big))
+    else
+      Exit(VmCore.NewInt(C.V));
+  end;
+  Fn := O.Typ.S[nbInt];
+  if Fn <> nil then
+  begin
+    R := TUnaryFn(Fn)(O);
+    if Ob(R).Typ = tyInt then
+      Exit(R);
+    if not (Ob(R) is TVmInt) then
+      raise VmCore.TypeErr('__int__ returned non-int (type ' +
+        Ob(R).Typ.Name + ')');
+    if VmTypes.WarnHook <> nil then
+      VmTypes.WarnHook(VmCore.exDeprecationWarning,
+        '__int__ returned non-int (type ' + Ob(R).Typ.Name + ').  ' +
+        'The ability to return an instance of a strict subclass of ' +
+        'int is deprecated, and may be removed in a future version ' +
+        'of Python.');
+    C := TVmInt(Ob(R));
+    if C.IsBig then
+      Exit(VmCore.NewBig(C.Big))
+    else
+      Exit(VmCore.NewInt(C.V));
+  end;
+  if VmCore.HasIndex(O) then
+  begin
+    R := VmCore.Index(O);
+    if Ob(R).Typ = tyInt then
+      Exit(R);
+    C := TVmInt(Ob(R));
+    if C.IsBig then
+      Exit(VmCore.NewBig(C.Big))
+    else
+      Exit(VmCore.NewInt(C.V));
+  end;
+  F := VmCore.LookupSpecial(O, '__trunc__');
+  if F <> nil then
+  begin
+    if VmTypes.WarnHook <> nil then
+      VmTypes.WarnHook(VmCore.exDeprecationWarning,
+        'The delegation of int() to __trunc__ is deprecated.');
+    R := VmCore.Call0(Ob(F));
+    if Ob(R).Typ = tyInt then
+      Exit(R);
+    if Ob(R) is TVmInt then
+    begin
+      C := TVmInt(Ob(R));
+      if C.IsBig then
+        Exit(VmCore.NewBig(C.Big))
+      else
+        Exit(VmCore.NewInt(C.V));
+    end;
+    if not VmCore.HasIndex(Ob(R)) then
+      raise VmCore.TypeErr('__trunc__ returned non-Integral (type ' +
+        Ob(R).Typ.Name + ')');
+    Result := NumberLongOf(Ob(R));
+    Exit;
+  end;
+  raise VmCore.TypeErr('int() argument must be a string, a bytes-like ' +
+    'object or a real number, not ''' + O.Typ.Name + '''');
+end;
+
+{ the wrongtype error of mainformatlong }
+procedure PctWrongType(V: TVmObj; Ch: Integer);
+begin
+  if (Ch = Ord('o')) or (Ch = Ord('x')) or (Ch = Ord('X')) then
+    raise VmCore.TypeErr('%' + CpText(Ch) + ' format: an integer is ' +
+      'required, not ' + Copy(V.Typ.Name, 1, 200))
+  else
+    raise VmCore.TypeErr('%' + CpText(Ch) + ' format: a real number ' +
+      'is required, not ' + Copy(V.Typ.Name, 1, 200));
+end;
+
+{ _PyUnicode_FormatLong }
+function FormatLongPct(V: TVmObj; Alt: Boolean; Prec: Integer;
+  Typ: Char): string;
+var
+  T: string;
+  R: TRef;
+  IdxObj: TVmObj;
+  Sign: Boolean;
+  NumNon, NumDig, I: Integer;
+begin
+  if Prec > High(Integer) - 3 then
+    raise VmCore.OverflowErr('precision too large');
+  { PyNumber_ToBase: the index, then _PyLong_Format with the prefix }
+  if V is TVmInt then
+    IdxObj := V
+  else
+  begin
+    R := VmCore.Index(V);
+    IdxObj := Ob(R);
+  end;
+  case Typ of
+    'o':
+      T := LongFormatBase(IdxObj, 8, True);
+    'x', 'X':
+      T := LongFormatBase(IdxObj, 16, True);
+  else
+    T := LongFormatBase(IdxObj, 10, True);
+  end;
+  Sign := (T <> '') and (T[1] = '-');
+  NumNon := 0;
+  if Typ in ['o', 'x', 'X'] then
+    NumNon := 2;
+  if Sign then
+    Inc(NumNon);
+  NumDig := Length(T) - NumNon;
+  if not Alt and (Typ in ['o', 'x', 'X']) then
+  begin
+    { the base marker goes unless # was given }
+    Dec(NumNon, 2);
+    if Sign then
+      T := '-' + Copy(T, 4, Length(T))
+    else
+      T := Copy(T, 3, Length(T));
+  end;
+  if Prec > NumDig then
+  begin
+    { leading zeros to meet the precision }
+    if Sign then
+      T := '-' + Copy(T, 2, NumNon - 1) +
+        RepeatText('0', Prec - NumDig) +
+        Copy(T, NumNon + 1, Length(T))
+    else
+      T := Copy(T, 1, NumNon) + RepeatText('0', Prec - NumDig) +
+        Copy(T, NumNon + 1, Length(T));
+  end;
+  if Typ = 'X' then
+    for I := 1 to Length(T) do
+      if (T[I] >= 'a') and (T[I] <= 'x') then
+        T[I] := Chr(Ord(T[I]) - Ord('a') + Ord('A'));
+  Result := T;
+end;
+
+{ mainformatlong }
+procedure MainFormatLong(V: TVmObj; Ch, Flags: Integer; Width: Int64;
+  Prec: Integer; out Str: string; out Written: Boolean; var Out: string);
+var
+  Base: Integer;
+  R: TRef;
+  IdxObj: TVmObj;
+begin
+  Written := False;
+  Str := '';
+  if not IsNumberObj(V) then
+    PctWrongType(V, Ch);
+  if V is TVmInt then
+    IdxObj := V
+  else
+  begin
+    try
+      if (Ch = Ord('o')) or (Ch = Ord('x')) or (Ch = Ord('X')) then
+        R := VmCore.Index(V)
+      else
+        R := NumberLongOf(V);
+    except
+      on E: EVmError do
+      begin
+        if VmCore.ErrIs(E, VmCore.exTypeError) then
+          PctWrongType(V, Ch);
+        raise;
+      end;
+    end;
+    IdxObj := Ob(R);
+  end;
+  if (V.Typ = tyInt) and (Width = -1) and (Prec = -1) and
+    ((Flags and (cFSign or cFBlank)) = 0) and (Ch <> Ord('X')) then
+  begin
+    { the fast path: _PyLong_FormatWriter }
+    case Ch of
+      Ord('o'):
+        Base := 8;
+      Ord('x'), Ord('X'):
+        Base := 16;
+    else
+      Base := 10;
+    end;
+    Out := Out + LongFormatBase(V, Base, (Flags and cFAlt) <> 0);
+    Written := True;
+    Exit;
+  end;
+  Str := FormatLongPct(IdxObj, (Flags and cFAlt) <> 0, Prec, Chr(Ch));
+end;
+
+{ formatfloat of unicodeobject.c }
+function FormatFloatPct(V: TVmObj; Code: Char; Flags: Integer;
+  Prec: Integer): string;
+var
+  X: Double;
+  P, F: Integer;
+begin
+  X := VmCore.FloatVal(V);
+  P := Prec;
+  if P < 0 then
+    P := 6;
+  F := 0;
+  if (Flags and cFAlt) <> 0 then
+    F := cDtsfAlt;
+  Result := DoubleToStr(X, Code, P, F);
+end;
+
+{ formatchar of unicodeobject.c: the code point of '%c' }
+function FormatCharPct(V: TVmObj): Integer;
+var
+  R: TRef;
+  I: TVmInt;
+  X: Int64;
+begin
+  if VmCore.IsStr(V) then
+  begin
+    if TVmStr(V).Len = 1 then
+      Exit(TVmStr(V).Cps[0]);
+    raise VmCore.TypeErr('%c requires int or char');
+  end;
+  if V is TVmInt then
+    I := TVmInt(V)
+  else
+  begin
+    try
+      R := VmCore.Index(V);
+    except
+      on E: EVmError do
+      begin
+        if VmCore.ErrIs(E, VmCore.exTypeError) then
+          raise VmCore.TypeErr('%c requires int or char');
+        raise;
+      end;
+    end;
+    I := TVmInt(Ob(R));
+  end;
+  if I.IsBig then
+    raise VmCore.OverflowErr('%c arg not in range(0x110000)');
+  X := I.V;
+  if (X < 0) or (X > MaxCp) then
+    raise VmCore.OverflowErr('%c arg not in range(0x110000)');
+  Result := Integer(X);
+end;
+
+{ unicode_format_arg_output }
+procedure PctOutput(var C: TPctCtx; const Str: string; Ch, Flags: Integer;
+  Width: Int64; Prec: Integer; Sign: Boolean);
+var
+  Len, PIndex, SubLen: Int64;
+  SignCp, FillCp: Integer;
+  Fill: string;
+begin
+  FillCp := Ord(' ');
+  if Sign and ((Flags and cFZero) <> 0) then
+    FillCp := Ord('0');
+  Fill := Chr(FillCp);
+  Len := PyStr.Len(Str);
+  if ((Width = -1) or (Width <= Len)) and
+    ((Prec = -1) or (Prec >= Len)) and
+    ((Flags and (cFSign or cFBlank)) = 0) then
+  begin
+    C.Out := C.Out + Str;
+    Exit;
+  end;
+  CheckBig(Width);
+  { the precision truncates "s", "r" and "a" }
+  if ((Ch = Ord('s')) or (Ch = Ord('r')) or (Ch = Ord('a'))) and
+    (Prec >= 0) and (Len > Prec) then
+    Len := Prec;
+  PIndex := 0;
+  SignCp := 0;
+  if Sign then
+  begin
+    if (Str <> '') and ((Str[1] = '-') or (Str[1] = '+')) then
+    begin
+      SignCp := Ord(Str[1]);
+      Dec(Len);
+      PIndex := 1;
+    end
+    else if (Flags and cFSign) <> 0 then
+      SignCp := Ord('+')
+    else if (Flags and cFBlank) <> 0 then
+      SignCp := Ord(' ')
+    else
+      Sign := False;
+  end;
+  if Width < Len then
+    Width := Len;
+  { the sign }
+  if Sign then
+  begin
+    if FillCp <> Ord(' ') then
+      C.Out := C.Out + Chr(SignCp);
+    if Width > Len then
+      Dec(Width);
+  end;
+  { the numeric prefix of "x", "X" and "o" with # }
+  if ((Flags and cFAlt) <> 0) and ((Ch = Ord('x')) or
+    (Ch = Ord('X')) or (Ch = Ord('o'))) then
+  begin
+    if FillCp <> Ord(' ') then
+    begin
+      C.Out := C.Out + '0' + Chr(Ch);
+      Inc(PIndex, 2);
+    end;
+    Dec(Width, 2);
+    if Width < 0 then
+      Width := 0;
+    Dec(Len, 2);
+  end;
+  { pad left }
+  if (Width > Len) and ((Flags and cFLeft) = 0) then
+  begin
+    SubLen := Width - Len;
+    C.Out := C.Out + RepeatText(Fill, SubLen);
+    Width := Len;
+  end;
+  { with spaces the sign and the prefix come after the padding }
+  if FillCp = Ord(' ') then
+  begin
+    if Sign then
+      C.Out := C.Out + Chr(SignCp);
+    if ((Flags and cFAlt) <> 0) and ((Ch = Ord('x')) or
+      (Ch = Ord('X')) or (Ch = Ord('o'))) then
+    begin
+      C.Out := C.Out + '0' + Chr(Ch);
+      Inc(PIndex, 2);
+    end;
+  end;
+  { the characters }
+  if Len > 0 then
+    C.Out := C.Out + PyStr.Slice(Str, Integer(PIndex),
+      Integer(PIndex + Len));
+  { pad right }
+  if Width > Len then
+    C.Out := C.Out + RepeatText(' ', Width - Len);
+end;
+
+{ unicode_format_arg_format and unicode_format_arg }
+procedure PctFormatOne(var C: TPctCtx);
+var
+  Ch, Flags, Prec, Cp: Integer;
+  Width: Int64;
+  V: TVmObj;
+  Str: string;
+  Sign, Written: Boolean;
+begin
+  Ch := PctPeek(C);
+  if Ch = Ord('%') then
+  begin
+    Inc(C.Pos);
+    C.Out := C.Out + '%';
+    Exit;
+  end;
+  PctParseArg(C, Ch, Flags, Width, Prec);
+  V := PctNextArg(C);
+  Sign := False;
+  Written := False;
+  Str := '';
+  case Ch of
+    Ord('s'), Ord('r'), Ord('a'):
+      begin
+        if (V.Typ = tyInt) and (Width = -1) and (Prec = -1) then
+        begin
+          { the fast path: _PyLong_FormatWriter }
+          C.Out := C.Out + LongFormatBase(V, 10,
+            (Flags and cFAlt) <> 0);
+          Written := True;
+        end
+        else if (V.Typ = tyStr) and (Ch = Ord('s')) then
+          Str := TextOf(V)
+        else if Ch = Ord('s') then
+          Str := VmCore.StrS(V)
+        else if Ch = Ord('r') then
+          Str := VmCore.ReprS(V)
+        else
+          Str := TextOf(Ob(AsciiOf(V)));
+      end;
+    Ord('i'), Ord('d'), Ord('u'), Ord('o'), Ord('x'), Ord('X'):
+      begin
+        MainFormatLong(V, Ch, Flags, Width, Prec, Str, Written, C.Out);
+        Sign := True;
+      end;
+    Ord('e'), Ord('E'), Ord('f'), Ord('F'), Ord('g'), Ord('G'):
+      begin
+        if (Width = -1) and (Prec = -1) and
+          ((Flags and (cFSign or cFBlank)) = 0) then
+        begin
+          { the fast path }
+          C.Out := C.Out + FormatFloatPct(V, Chr(Ch), Flags, Prec);
+          Written := True;
+        end
+        else
+        begin
+          Sign := True;
+          Str := FormatFloatPct(V, Chr(Ch), Flags, Prec);
+        end;
+      end;
+    Ord('c'):
+      begin
+        Cp := FormatCharPct(V);
+        if (Width = -1) and (Prec = -1) then
+        begin
+          { the fast path }
+          C.Out := C.Out + CpText(Cp);
+          Written := True;
+        end
+        else
+          Str := CpText(Cp);
+      end;
+  else
+    if (Ch >= 31) and (Ch <= 126) then
+      raise VmCore.ValueErr('unsupported format character ''' +
+        CpText(Ch) + ''' (0x' + HexOfCp(Ch) + ') at index ' +
+        IntToStr(C.Pos - 1))
+    else
+      raise VmCore.ValueErr('unsupported format character ''?'' (0x' +
+        HexOfCp(Ch) + ') at index ' + IntToStr(C.Pos - 1));
+  end;
+  if not Written then
+    PctOutput(C, Str, Ch, Flags, Width, Prec, Sign);
+  if (C.Dict <> nil) and (C.ArgIdx < C.ArgLen) then
+    raise VmCore.TypeErr('not all arguments converted during string ' +
+      'formatting');
+end;
+
+{ PyUnicode_Format }
 function PercentStr(const Fmt: string; Args: TVmObj): TRef;
+var
+  C: TPctCtx;
+  Start: Int64;
 begin
-  raise VmCore.SystemErr('not written');
-  Result := nil;
+  try
+    C.Args := Args;
+    C.ArgsRef := nil;
+    C.Dict := nil;
+    C.Out := '';
+    C.Exhausted := False;
+    C.Cps := PyStr.CodePoints(Fmt);
+    C.Len := Length(C.Cps);
+    C.Pos := 0;
+    if Args is TVmTuple then
+    begin
+      C.ArgLen := TVmTuple(Args).Count;
+      C.ArgIdx := 0;
+    end
+    else
+    begin
+      C.ArgLen := -1;
+      C.ArgIdx := -2;
+    end;
+    if IsMappingSeam(Args) and not (Args is TVmTuple) and
+      not VmCore.IsStr(Args) then
+      C.Dict := Args;
+    while C.Pos < C.Len do
+    begin
+      if C.Cps[C.Pos] <> Ord('%') then
+      begin
+        Start := C.Pos;
+        while (C.Pos < C.Len) and (C.Cps[C.Pos] <> Ord('%')) do
+          Inc(C.Pos);
+        C.Out := C.Out + CpRange(C.Cps, Start, C.Pos - Start);
+      end
+      else
+      begin
+        Inc(C.Pos);
+        PctFormatOne(C);
+      end;
+    end;
+    if (C.ArgIdx < C.ArgLen) and (C.Dict = nil) then
+      raise VmCore.TypeErr('not all arguments converted during string ' +
+        'formatting');
+    Result := NewStrOf(C.Out);
+  except
+    on EOutOfMemory do
+      raise VmCore.ErrOf(VmCore.exMemoryError, '');
+  end;
 end;
 
-function PercentBytes(const Fmt: RawByteString; Args: TVmObj): RawByteString;
+{ ---- the % formatting of bytes, _PyBytes_FormatEx ---- }
+
+type
+  { the state of _PyBytes_FormatEx }
+  TPctBCtx = record
+    Args: TVmObj;
+    ArgsRef: TRef;
+    ArgLen: Int64;
+    ArgIdx: Int64;
+    Dict: TVmObj;
+    Fmt: RawByteString;
+    Len: Int64;
+    Pos: Int64;
+    Exhausted: Boolean;
+    Out: RawByteString;
+  end;
+
+{ a read of the format as a signed char, as C reads it }
+function BRead(var C: TPctBCtx): Integer;
+var
+  B: Integer;
 begin
-  raise VmCore.SystemErr('not written');
-  Result := '';
+  if C.Pos >= C.Len then
+  begin
+    C.Exhausted := True;
+    Exit(-1);
+  end;
+  B := Byte(C.Fmt[C.Pos + 1]);
+  Inc(C.Pos);
+  if B >= 128 then
+    Result := B - 256
+  else
+    Result := B;
+end;
+
+{ the byte after '%', without consuming it }
+function BPeek(const C: TPctBCtx): Integer;
+var
+  B: Integer;
+begin
+  if C.Pos >= C.Len then
+    Exit(-1);
+  B := Byte(C.Fmt[C.Pos + 1]);
+  if B >= 128 then
+    Result := B - 256
+  else
+    Result := B;
+end;
+
+{ getnextarg of bytesobject.c }
+function BNextArg(var C: TPctBCtx): TVmObj;
+var
+  I: Int64;
+begin
+  if C.ArgIdx < C.ArgLen then
+  begin
+    I := C.ArgIdx;
+    Inc(C.ArgIdx);
+    if C.ArgLen < 0 then
+      Exit(C.Args);
+    Exit(TVmTuple(C.Args).Item(Integer(I)));
+  end;
+  raise VmCore.TypeErr('not enough arguments for format string');
+end;
+
+{ is the object a bytearray }
+function IsByteArrayObj(O: TVmObj): Boolean;
+begin
+  Result := (O is TVmBytes) and (O.Typ.Name = 'bytearray');
+end;
+
+{ format_obj of bytesobject.c: the bytes of v for '%s' and '%b' }
+function BFormatObj(V: TVmObj): RawByteString;
+var
+  F, R: TRef;
+  Buf: TBufInfo;
+begin
+  if VmCore.IsBytes(V) then
+    Exit(TVmBytes(V).S);
+  if IsByteArrayObj(V) then
+    Exit(TVmBytes(V).S);
+  F := VmCore.LookupSpecial(V, '__bytes__');
+  if F <> nil then
+  begin
+    R := VmCore.Call0(Ob(F));
+    if not VmCore.IsBytes(Ob(R)) then
+      raise VmCore.TypeErr('__bytes__ returned non-bytes (type ' +
+        Copy(Ob(R).Typ.Name, 1, 200) + ')');
+    Exit(TVmBytes(Ob(R)).S);
+  end;
+  if VmCore.GetBuffer(V, Buf) then
+  begin
+    SetLength(Result, Buf.Len);
+    if Buf.Len > 0 then
+      Move(Buf.P^, Result[1], Buf.Len);
+    Exit;
+  end;
+  raise VmCore.TypeErr('%b requires a bytes-like object, or an object ' +
+    'that implements __bytes__, not ''' + Copy(V.Typ.Name, 1, 100) +
+    '''');
+end;
+
+{ byte_converter of bytesobject.c: the byte of '%c' }
+function BByteConv(V: TVmObj): Byte;
+var
+  R: TRef;
+  I: TVmInt;
+  X: Int64;
+begin
+  if VmCore.IsBytes(V) and (Length(TVmBytes(V).S) = 1) then
+    Exit(Byte(TVmBytes(V).S[1]));
+  if IsByteArrayObj(V) and (Length(TVmBytes(V).S) = 1) then
+    Exit(Byte(TVmBytes(V).S[1]));
+  if V is TVmInt then
+    I := TVmInt(V)
+  else
+  begin
+    try
+      R := VmCore.Index(V);
+    except
+      on EVmError do
+        raise VmCore.TypeErr('%c requires an integer in range(256) ' +
+          'or a single byte');
+    end;
+    I := TVmInt(Ob(R));
+  end;
+  if I.IsBig then
+    raise VmCore.OverflowErr('%c arg not in range(256)');
+  X := I.V;
+  if (X < 0) or (X > 255) then
+    raise VmCore.OverflowErr('%c arg not in range(256)');
+  Result := Byte(X);
+end;
+
+{ formatlong of bytesobject.c }
+function BFormatLong(V: TVmObj; Flags: Integer; Prec: Integer;
+  Typ: Char): string;
+var
+  R: TRef;
+begin
+  if Typ = 'i' then
+    Typ := 'd';
+  if V is TVmInt then
+    Exit(FormatLongPct(V, (Flags and cFAlt) <> 0, Prec, Typ));
+  if IsNumberObj(V) then
+  begin
+    R := nil;
+    try
+      if (Typ = 'o') or (Typ = 'x') or (Typ = 'X') then
+        R := VmCore.Index(V)
+      else
+        R := NumberLongOf(V);
+    except
+      on E: EVmError do
+        if not VmCore.ErrIs(E, VmCore.exTypeError) then
+          raise;
+    end;
+    if R <> nil then
+      Exit(FormatLongPct(Ob(R), (Flags and cFAlt) <> 0, Prec, Typ));
+  end;
+  if (Typ = 'o') or (Typ = 'x') or (Typ = 'X') then
+    raise VmCore.TypeErr('%' + Typ + ' format: an integer is required, ' +
+      'not ' + Copy(V.Typ.Name, 1, 200))
+  else
+    raise VmCore.TypeErr('%' + Typ + ' format: a real number is ' +
+      'required, not ' + Copy(V.Typ.Name, 1, 200));
+end;
+
+{ formatfloat of bytesobject.c }
+function BFormatFloat(V: TVmObj; Flags: Integer; Prec: Integer;
+  Typ: Char): string;
+var
+  X: Double;
+  P, F: Integer;
+begin
+  try
+    X := VmCore.FloatVal(V);
+  except
+    on EVmError do
+      raise VmCore.TypeErr('float argument required, not ' +
+        Copy(V.Typ.Name, 1, 200));
+  end;
+  P := Prec;
+  if P < 0 then
+    P := 6;
+  F := 0;
+  if (Flags and cFAlt) <> 0 then
+    F := cDtsfAlt;
+  Result := DoubleToStr(X, Typ, P, F);
+end;
+
+{ the parse of one argument of _PyBytes_FormatEx }
+procedure BParseArg(var C: TPctBCtx; out Ch: Integer; out Flags: Integer;
+  out Width: Int64; out Prec: Integer);
+var
+  KeyStart, KeyLen, PCount: Int64;
+  KeyRef: TRef;
+  V: TVmObj;
+  D: Integer;
+begin
+  Flags := 0;
+  Width := -1;
+  Prec := -1;
+  Ch := BPeek(C);
+  if Ch = Ord('(') then
+  begin
+    if C.Dict = nil then
+      raise VmCore.TypeErr('format requires a mapping');
+    Inc(C.Pos);
+    KeyStart := C.Pos;
+    PCount := 1;
+    while (PCount > 0) and (C.Pos < C.Len) do
+    begin
+      Ch := BRead(C);
+      if Ch = Ord(')') then
+        Dec(PCount)
+      else if Ch = Ord('(') then
+        Inc(PCount);
+    end;
+    KeyLen := C.Pos - KeyStart - 1;
+    if PCount > 0 then
+      raise VmCore.ValueErr('incomplete format key');
+    { the key is a bytes object }
+    KeyRef := VmCore.NewBytes(Copy(C.Fmt, KeyStart + 1,
+      Integer(KeyLen)));
+    C.ArgsRef := GetItemSeam(C.Dict, Ob(KeyRef));
+    C.Args := Ob(C.ArgsRef);
+    C.ArgLen := -1;
+    C.ArgIdx := -2;
+  end;
+  { the flags }
+  while True do
+  begin
+    Ch := BRead(C);
+    if C.Exhausted then
+      Break;
+    case Ch of
+      Ord('-'):
+        Flags := Flags or cFLeft;
+      Ord('+'):
+        Flags := Flags or cFSign;
+      Ord(' '):
+        Flags := Flags or cFBlank;
+      Ord('#'):
+        Flags := Flags or cFAlt;
+      Ord('0'):
+        Flags := Flags or cFZero;
+    else
+      Break;
+    end;
+  end;
+  { the width }
+  if Ch = Ord('*') then
+  begin
+    V := BNextArg(C);
+    if not (V is TVmInt) then
+      raise VmCore.TypeErr('* wants int');
+    Width := PctWidthOf(V);
+    if Width < 0 then
+    begin
+      Flags := Flags or cFLeft;
+      Width := -Width;
+    end;
+    Ch := BRead(C);
+  end
+  else if (Ch >= Ord('0')) and (Ch <= Ord('9')) then
+  begin
+    Width := Ch - Ord('0');
+    while True do
+    begin
+      Ch := BRead(C);
+      if C.Exhausted then
+        Break;
+      if (Ch < Ord('0')) or (Ch > Ord('9')) then
+        Break;
+      D := Ch - Ord('0');
+      if Width > (High(Int64) - D) div 10 then
+        raise VmCore.ValueErr('width too big');
+      Width := Width * 10 + D;
+    end;
+  end;
+  { the precision }
+  if Ch = Ord('.') then
+  begin
+    Prec := 0;
+    Ch := BRead(C);
+    if Ch = Ord('*') then
+    begin
+      V := BNextArg(C);
+      if not (V is TVmInt) then
+        raise VmCore.TypeErr('* wants int');
+      Prec := PctPrecOf(V);
+      if Prec < 0 then
+        Prec := 0;
+      Ch := BRead(C);
+    end
+    else if (Ch >= Ord('0')) and (Ch <= Ord('9')) then
+    begin
+      Prec := Ch - Ord('0');
+      while True do
+      begin
+        Ch := BRead(C);
+        if C.Exhausted then
+          Break;
+        if (Ch < Ord('0')) or (Ch > Ord('9')) then
+          Break;
+        D := Ch - Ord('0');
+        if Prec > (High(Integer) - D) div 10 then
+          raise VmCore.ValueErr('prec too big');
+        Prec := Prec * 10 + D;
+      end;
+    end;
+  end;
+  { "h", "l" and "L" are ignored }
+  if not C.Exhausted then
+    if (Ch = Ord('h')) or (Ch = Ord('l')) or (Ch = Ord('L')) then
+      Ch := BRead(C);
+  if C.Exhausted then
+    raise VmCore.ValueErr('incomplete format');
+end;
+
+{ one argument of _PyBytes_FormatEx, with its output }
+procedure BFormatOne(var C: TPctBCtx);
+var
+  Ch, Flags, Prec, Sign, Base: Integer;
+  Width: Int64;
+  V: TVmObj;
+  PBuf: RawByteString;
+  PIndex, PLen, SubLen: Int64;
+  Fill: Char;
+  B: Byte;
+  R: TRef;
+begin
+  Ch := BPeek(C);
+  if Ch = Ord('%') then
+  begin
+    Inc(C.Pos);
+    C.Out := C.Out + '%';
+    Exit;
+  end;
+  BParseArg(C, Ch, Flags, Width, Prec);
+  V := BNextArg(C);
+  Sign := 0;
+  Fill := ' ';
+  PBuf := '';
+  PIndex := 0;
+  PLen := 0;
+  case Ch of
+    Ord('r'), Ord('a'):
+      begin
+        R := AsciiOf(V);
+        PBuf := TextOf(Ob(R));
+        PLen := Length(PBuf);
+        if (Prec >= 0) and (PLen > Prec) then
+          PLen := Prec;
+      end;
+    Ord('s'), Ord('b'):
+      begin
+        PBuf := BFormatObj(V);
+        PLen := Length(PBuf);
+        if (Prec >= 0) and (PLen > Prec) then
+          PLen := Prec;
+      end;
+    Ord('i'), Ord('d'), Ord('u'), Ord('o'), Ord('x'), Ord('X'):
+      begin
+        if (V.Typ = tyInt) and (Width = -1) and (Prec = -1) and
+          ((Flags and (cFSign or cFBlank)) = 0) and
+          (Ch <> Ord('X')) then
+        begin
+          { the fast path: _PyLong_FormatBytesWriter }
+          case Ch of
+            Ord('o'):
+              Base := 8;
+            Ord('x'), Ord('X'):
+              Base := 16;
+          else
+            Base := 10;
+          end;
+          C.Out := C.Out + LongFormatBase(V, Base,
+            (Flags and cFAlt) <> 0);
+          Exit;
+        end;
+        PBuf := BFormatLong(V, Flags, Prec, Chr(Ch));
+        PLen := Length(PBuf);
+        Sign := 1;
+        if (Flags and cFZero) <> 0 then
+          Fill := '0';
+      end;
+    Ord('e'), Ord('E'), Ord('f'), Ord('F'), Ord('g'), Ord('G'):
+      begin
+        if (Width = -1) and (Prec = -1) and
+          ((Flags and (cFSign or cFBlank)) = 0) then
+        begin
+          { the fast path }
+          C.Out := C.Out + BFormatFloat(V, Flags, Prec, Chr(Ch));
+          Exit;
+        end;
+        PBuf := BFormatFloat(V, Flags, Prec, Chr(Ch));
+        PLen := Length(PBuf);
+        Sign := 1;
+        if (Flags and cFZero) <> 0 then
+          Fill := '0';
+      end;
+    Ord('c'):
+      begin
+        B := BByteConv(V);
+        if Width = -1 then
+        begin
+          { the fast path }
+          C.Out := C.Out + Chr(B);
+          Exit;
+        end;
+        PBuf := Chr(B);
+        PLen := 1;
+      end;
+  else
+    if Ch < 0 then
+      { a byte >= $80 is negative in the signed char of the C code, and
+        the %c of the PyErr_Format that builds the message cannot take a
+        negative ordinal: its OverflowError replaces the ValueError }
+      raise VmCore.OverflowErr('character argument not in ' +
+        'range(0x110000)')
+    else
+      raise VmCore.ValueErr('unsupported format character ''' +
+        Chr(Ch) + ''' (0x' + HexOfCp(Ch) + ') at index ' +
+        IntToStr(C.Pos - 1));
+  end;
+  { the sign }
+  if Sign <> 0 then
+  begin
+    if (PLen > 0) and ((PBuf[PIndex + 1] = '-') or
+      (PBuf[PIndex + 1] = '+')) then
+    begin
+      Sign := Ord(PBuf[PIndex + 1]);
+      Inc(PIndex);
+      Dec(PLen);
+    end
+    else if (Flags and cFSign) <> 0 then
+      Sign := Ord('+')
+    else if (Flags and cFBlank) <> 0 then
+      Sign := Ord(' ')
+    else
+      Sign := 0;
+  end;
+  if Width < PLen then
+    Width := PLen;
+  CheckBig(Width);
+  { the sign }
+  if Sign <> 0 then
+  begin
+    if Fill <> ' ' then
+      C.Out := C.Out + Chr(Sign);
+    if Width > PLen then
+      Dec(Width);
+  end;
+  { the numeric prefix of "o", "x" and "X" with # }
+  if ((Flags and cFAlt) <> 0) and ((Ch = Ord('o')) or
+    (Ch = Ord('x')) or (Ch = Ord('X'))) then
+  begin
+    if Fill <> ' ' then
+    begin
+      C.Out := C.Out + PBuf[PIndex + 1] + PBuf[PIndex + 2];
+      Inc(PIndex, 2);
+    end;
+    Dec(Width, 2);
+    if Width < 0 then
+      Width := 0;
+    Dec(PLen, 2);
+  end;
+  { pad left }
+  if (Width > PLen) and ((Flags and cFLeft) = 0) then
+  begin
+    SubLen := Width - PLen;
+    C.Out := C.Out + RepeatText(Fill, SubLen);
+    Width := PLen;
+  end;
+  { with spaces the sign and the prefix come after the padding }
+  if Fill = ' ' then
+  begin
+    if Sign <> 0 then
+      C.Out := C.Out + Chr(Sign);
+    if ((Flags and cFAlt) <> 0) and ((Ch = Ord('o')) or
+      (Ch = Ord('x')) or (Ch = Ord('X'))) then
+    begin
+      C.Out := C.Out + PBuf[PIndex + 1] + PBuf[PIndex + 2];
+      Inc(PIndex, 2);
+    end;
+  end;
+  { the bytes }
+  if PLen > 0 then
+    C.Out := C.Out + Copy(PBuf, PIndex + 1, Integer(PLen));
+  { pad right }
+  if Width > PLen then
+    C.Out := C.Out + RepeatText(' ', Width - PLen);
+  if (C.Dict <> nil) and (C.ArgIdx < C.ArgLen) then
+    raise VmCore.TypeErr('not all arguments converted during bytes ' +
+      'formatting');
+end;
+
+{ _PyBytes_FormatEx with use_bytearray = 0 }
+function PercentBytes(const Fmt: RawByteString; Args: TVmObj):
+  RawByteString;
+var
+  C: TPctBCtx;
+  Start: Int64;
+begin
+  try
+    C.Args := Args;
+    C.ArgsRef := nil;
+    C.Dict := nil;
+    C.Out := '';
+    C.Exhausted := False;
+    C.Fmt := Fmt;
+    C.Len := Length(Fmt);
+    C.Pos := 0;
+    if Args is TVmTuple then
+    begin
+      C.ArgLen := TVmTuple(Args).Count;
+      C.ArgIdx := 0;
+    end
+    else
+    begin
+      C.ArgLen := -1;
+      C.ArgIdx := -2;
+    end;
+    if IsMappingSeam(Args) and not (Args is TVmTuple) and
+      not VmCore.IsBytes(Args) and not VmCore.IsStr(Args) and
+      not IsByteArrayObj(Args) then
+      C.Dict := Args;
+    while C.Pos < C.Len do
+    begin
+      if C.Fmt[C.Pos + 1] <> '%' then
+      begin
+        Start := C.Pos;
+        while (C.Pos < C.Len) and (C.Fmt[C.Pos + 1] <> '%') do
+          Inc(C.Pos);
+        C.Out := C.Out + Copy(C.Fmt, Start + 1,
+          Integer(C.Pos - Start));
+      end
+      else
+      begin
+        Inc(C.Pos);
+        BFormatOne(C);
+      end;
+    end;
+    if (C.ArgIdx < C.ArgLen) and (C.Dict = nil) then
+      raise VmCore.TypeErr('not all arguments converted during bytes ' +
+        'formatting');
+    Result := C.Out;
+  except
+    on EOutOfMemory do
+      raise VmCore.ErrOf(VmCore.exMemoryError, '');
+  end;
+end;
+
+{ ---- str.format and the _string functions, unicode_format.h ---- }
+
+const
+  { the auto numbering states }
+  ANS_INIT = 0;
+  ANS_AUTO = 1;
+  ANS_MANUAL = 2;
+
+type
+  { keeps track of the auto numbering, and which number field we're on }
+  TAutoNumber = record
+    State: Integer;
+    FieldNumber: Int64;
+  end;
+  PAutoNumber = ^TAutoNumber;
+
+  { what MarkupIterator_next gives: ranges into the code points }
+  TMarkupItem = record
+    LitFirst, LitLast: Int64;
+    FieldPresent: Boolean;
+    NameFirst, NameLast: Int64;
+    HasSpec: Boolean;
+    SpecFirst, SpecLast: Int64;
+    Conversion: Integer;
+    SpecExpanding: Boolean;
+  end;
+
+  { formatteriterobject }
+  TVmFormatIter = class(TVmObj)
+  public
+    Str: TRef;
+    Pos: Int64;
+    procedure Traverse(V: TVisit); override;
+    procedure ClearRefs; override;
+  end;
+
+  { fieldnameiterobject }
+  TVmFieldNameIter = class(TVmObj)
+  public
+    Str: TRef;
+    Index: Int64;
+    procedure Traverse(V: TVisit); override;
+    procedure ClearRefs; override;
+  end;
+
+var
+  tyFormatterIter, tyFieldNameIter: TVmType;
+
+procedure TVmFormatIter.Traverse(V: TVisit);
+begin
+  inherited Traverse(V);
+  V(Ob(Str));
+end;
+
+procedure TVmFormatIter.ClearRefs;
+begin
+  inherited ClearRefs;
+  Str := nil;
+end;
+
+procedure TVmFieldNameIter.Traverse(V: TVisit);
+begin
+  inherited Traverse(V);
+  V(Ob(Str));
+end;
+
+procedure TVmFieldNameIter.ClearRefs;
+begin
+  inherited ClearRefs;
+  Str := nil;
+end;
+
+{ get_integer: the value of the code points [First, Last), or -1 when
+  they are not a decimal number }
+function GetFieldInteger(const Cps: TIntArray; First, Last: Int64): Int64;
+var
+  Acc, Digit: Int64;
+  I: Int64;
+begin
+  if First >= Last then
+    Exit(-1);
+  Acc := 0;
+  for I := First to Last - 1 do
+  begin
+    Digit := CpDecimal(Cps[I]);
+    if Digit < 0 then
+      Exit(-1);
+    if Acc > (High(Int64) - Digit) div 10 then
+      raise VmCore.ValueErr('Too many decimal digits in format string');
+    Acc := Acc * 10 + Digit;
+  end;
+  Result := Acc;
+end;
+
+{ autonumber_state_error }
+procedure AutoNumberStateError(State: Integer; FieldNameIsEmpty: Boolean);
+begin
+  if State = ANS_MANUAL then
+  begin
+    if FieldNameIsEmpty then
+      raise VmCore.ValueErr('cannot switch from manual field ' +
+        'specification to automatic field numbering');
+  end
+  else if not FieldNameIsEmpty then
+    raise VmCore.ValueErr('cannot switch from automatic field numbering ' +
+      'to manual field specification');
+end;
+
+{ parse_field: the field name, the conversion and the format spec;
+  Pos is left after the closing brace }
+procedure ParseField(const Cps: TIntArray; var Pos: Int64; Last: Int64;
+  var Item: TMarkupItem);
+var
+  C: Integer;
+  Count: Int64;
+begin
+  Item.NameFirst := Pos;
+  C := 0;
+  { the field name, until the end or a ':' or '!' }
+  while Pos < Last do
+  begin
+    C := Cps[Pos];
+    Inc(Pos);
+    case C of
+      Ord('{'):
+        raise VmCore.ValueErr('unexpected ''{'' in field name');
+      Ord('['):
+        while (Pos < Last) and (Cps[Pos] <> Ord(']')) do
+          Inc(Pos);
+      Ord('}'), Ord(':'), Ord('!'):
+        Break;
+    end;
+  end;
+  Item.NameLast := Pos - 1;
+  if (C = Ord('!')) or (C = Ord(':')) then
+  begin
+    { a conversion specifier and/or a format spec }
+    if C = Ord('!') then
+    begin
+      if Pos >= Last then
+        raise VmCore.ValueErr('end of string while looking for ' +
+          'conversion specifier');
+      Item.Conversion := Cps[Pos];
+      Inc(Pos);
+      if Pos < Last then
+      begin
+        C := Cps[Pos];
+        Inc(Pos);
+        if C = Ord('}') then
+          Exit;
+        if C <> Ord(':') then
+          raise VmCore.ValueErr('expected '':'' after conversion ' +
+            'specifier');
+      end;
+    end;
+    Item.HasSpec := True;
+    Item.SpecFirst := Pos;
+    Count := 1;
+    while Pos < Last do
+    begin
+      C := Cps[Pos];
+      Inc(Pos);
+      if C = Ord('{') then
+      begin
+        Item.SpecExpanding := True;
+        Inc(Count);
+      end
+      else if C = Ord('}') then
+      begin
+        Dec(Count);
+        if Count = 0 then
+        begin
+          Item.SpecLast := Pos - 1;
+          Exit;
+        end;
+      end;
+    end;
+    raise VmCore.ValueErr('unmatched ''{'' in format spec');
+  end
+  else if C <> Ord('}') then
+    raise VmCore.ValueErr('expected ''}'' before end of string');
+end;
+
+{ MarkupIterator_next: 1 at the end, 2 with an item }
+function MarkupNext(const Cps: TIntArray; var Pos: Int64; Last: Int64;
+  out Item: TMarkupItem): Integer;
+var
+  Start, Len: Int64;
+  C: Integer;
+  AtEnd, MarkupFollows: Boolean;
+begin
+  Item.LitFirst := 0;
+  Item.LitLast := 0;
+  Item.FieldPresent := False;
+  Item.NameFirst := 0;
+  Item.NameLast := 0;
+  Item.HasSpec := False;
+  Item.SpecFirst := 0;
+  Item.SpecLast := 0;
+  Item.Conversion := 0;
+  Item.SpecExpanding := False;
+  if Pos >= Last then
+    Exit(1);
+  Start := Pos;
+  C := 0;
+  MarkupFollows := False;
+  { the literal text, until a brace }
+  while Pos < Last do
+  begin
+    C := Cps[Pos];
+    Inc(Pos);
+    if (C = Ord('{')) or (C = Ord('}')) then
+    begin
+      MarkupFollows := True;
+      Break;
+    end;
+  end;
+  AtEnd := Pos >= Last;
+  Len := Pos - Start;
+  if C = Ord('}') then
+  begin
+    if AtEnd then
+      raise VmCore.ValueErr('Single ''}'' encountered in format string');
+    if Cps[Pos] <> Ord('}') then
+      raise VmCore.ValueErr('Single ''}'' encountered in format string');
+  end;
+  if AtEnd and (C = Ord('{')) then
+    raise VmCore.ValueErr('Single ''{'' encountered in format string');
+  if not AtEnd then
+  begin
+    if Cps[Pos] = C then
+    begin
+      { an escaped brace: the literal keeps one of them }
+      Inc(Pos);
+      MarkupFollows := False;
+    end
+    else
+      { the brace begins the markup and is not literal }
+      Dec(Len);
+  end;
+  Item.LitFirst := Start;
+  Item.LitLast := Start + Len;
+  if not MarkupFollows then
+    Exit(2);
+  Item.FieldPresent := True;
+  ParseField(Cps, Pos, Last, Item);
+  Result := 2;
+end;
+
+{ field_name_split: PartFirst/PartLast are the part before the first
+  '.' or '[', FirstIdx its value as an integer or -1, RestIndex where
+  the iterator of the rest starts }
+procedure FieldNameSplitF(const Cps: TIntArray; First, Last: Int64;
+  out PartFirst, PartLast, FirstIdx, RestIndex: Int64;
+  AutoNumber: PAutoNumber);
+var
+  I: Int64;
+  C: Integer;
+  FieldNameIsEmpty, UsingNumeric: Boolean;
+begin
+  { the part up to the first '.' or '[' }
+  I := First;
+  while I < Last do
+  begin
+    C := Cps[I];
+    Inc(I);
+    if (C = Ord('[')) or (C = Ord('.')) then
+    begin
+      Dec(I);
+      Break;
+    end;
+  end;
+  PartFirst := First;
+  PartLast := I;
+  RestIndex := I;
+  FirstIdx := GetFieldInteger(Cps, PartFirst, PartLast);
+  FieldNameIsEmpty := PartFirst >= PartLast;
+  UsingNumeric := FieldNameIsEmpty or (FirstIdx <> -1);
+  if AutoNumber <> nil then
+  begin
+    if (AutoNumber^.State = ANS_INIT) and UsingNumeric then
+      if FieldNameIsEmpty then
+        AutoNumber^.State := ANS_AUTO
+      else
+        AutoNumber^.State := ANS_MANUAL;
+    if UsingNumeric then
+      AutoNumberStateError(AutoNumber^.State, FieldNameIsEmpty);
+    if FieldNameIsEmpty then
+    begin
+      FirstIdx := AutoNumber^.FieldNumber;
+      AutoNumber^.FieldNumber := AutoNumber^.FieldNumber + 1;
+    end;
+  end;
+end;
+
+{ FieldNameIterator_next: 1 at the end, 2 with a value }
+function FieldNext(const Cps: TIntArray; var Index: Int64; Last: Int64;
+  out IsAttr: Boolean; out NameIdx: Int64;
+  out NameFirst, NameLast: Int64): Integer;
+var
+  C: Integer;
+  BracketSeen: Boolean;
+begin
+  if Index >= Last then
+    Exit(1);
+  C := Cps[Index];
+  Inc(Index);
+  case C of
+    Ord('.'):
+      begin
+        { an attribute: everything until '.' or '[' }
+        IsAttr := True;
+        NameFirst := Index;
+        while Index < Last do
+        begin
+          C := Cps[Index];
+          Inc(Index);
+          if (C = Ord('[')) or (C = Ord('.')) then
+          begin
+            Dec(Index);
+            Break;
+          end;
+        end;
+        NameLast := Index;
+        NameIdx := -1;
+      end;
+    Ord('['):
+      begin
+        { an item: everything until ']' }
+        IsAttr := False;
+        NameFirst := Index;
+        BracketSeen := False;
+        while Index < Last do
+        begin
+          C := Cps[Index];
+          Inc(Index);
+          if C = Ord(']') then
+          begin
+            BracketSeen := True;
+            Break;
+          end;
+        end;
+        if not BracketSeen then
+          raise VmCore.ValueErr('Missing '']'' in format string');
+        NameLast := Index - 1;
+        NameIdx := GetFieldInteger(Cps, NameFirst, NameLast);
+      end;
+  else
+    raise VmCore.ValueErr('Only ''.'' or ''['' may follow '']'' in ' +
+      'format field specifier');
+  end;
+  if NameFirst = NameLast then
+    raise VmCore.ValueErr('Empty attribute in format string');
+  Result := 2;
+end;
+
+{ get_field_object: the object inside the braces, before the format
+  spec }
+function GetFieldObject(const Cps: TIntArray; First, Last: Int64;
+  Args, Kwargs: TVmObj; AutoNumber: PAutoNumber): TRef;
+var
+  PartFirst, PartLast, FirstIdx, RestIndex: Int64;
+  Index, NameIdx, NameFirst, NameLast: Int64;
+  IsAttr: Boolean;
+  Obj, Tmp, Key: TRef;
+  Ok: Integer;
+  O: TVmObj;
+begin
+  FieldNameSplitF(Cps, First, Last, PartFirst, PartLast, FirstIdx,
+    RestIndex, AutoNumber);
+  if FirstIdx = -1 then
+  begin
+    { look up in kwargs }
+    Key := NewStrOf(CpRange(Cps, PartFirst, PartLast - PartFirst));
+    if Kwargs = nil then
+      raise VmCore.KeyErr(Ob(Key));
+    Obj := GetItemSeam(Kwargs, Ob(Key));
+  end
+  else
+  begin
+    { look up in args }
+    if Args = nil then
+      raise VmCore.ValueErr('Format string contains positional fields');
+    try
+      Obj := VmCore.SeqItem(Args, FirstIdx);
+    except
+      on EVmError do
+        raise VmCore.IndexErr(Format('Replacement index %d out of ' +
+          'range for positional args tuple', [FirstIdx]));
+    end;
+  end;
+  { the rest of the field name }
+  Index := RestIndex;
+  while True do
+  begin
+    Ok := FieldNext(Cps, Index, Last, IsAttr, NameIdx, NameFirst,
+      NameLast);
+    if Ok = 1 then
+      Break;
+    O := Ob(Obj);
+    Key := NewStrOf(CpRange(Cps, NameFirst, NameLast - NameFirst));
+    if IsAttr then
+      Tmp := VmCore.GetAttr(O, Ob(Key))
+    else if NameIdx = -1 then
+      Tmp := GetItemSeam(O, Ob(Key))
+    else if not (O is TVmDict) and (O.Typ.S[sqItem] <> nil) then
+      Tmp := VmCore.SeqItem(O, NameIdx)
+    else
+      Tmp := GetItemSeam(O, Ob(VmCore.NewInt(NameIdx)));
+    Obj := Tmp;
+  end;
+  Result := Obj;
+end;
+
+{ do_conversion: the !r, !s and !a conversions }
+function DoConversion(Obj: TVmObj; Conversion: Integer): TRef;
+begin
+  case Conversion of
+    Ord('r'):
+      Result := VmCore.Repr(Obj);
+    Ord('s'):
+      Result := VmCore.Str(Obj);
+    Ord('a'):
+      Result := AsciiOf(Obj);
+  else
+    if (Conversion > 32) and (Conversion < 127) then
+      raise VmCore.ValueErr('Unknown conversion specifier ' +
+        CpText(Conversion))
+    else
+      raise VmCore.ValueErr('Unknown conversion specifier \x' +
+        HexOfCp(Conversion));
+  end;
+end;
+
+{ render_field: fieldobj.__format__(format_spec), with the fast path
+  for the types whose formatter is known exactly }
+function RenderField(FieldObj: TVmObj; const Spec: string): string;
+var
+  R: TRef;
+  C: VmNum.TVmComplex;
+begin
+  if FieldObj.Typ = tyStr then
+    Exit(FormatStrSpec(TextOf(FieldObj), Spec));
+  if FieldObj.Typ = tyInt then
+    Exit(FormatIntSpec(FieldObj, Spec));
+  if FieldObj.Typ = tyFloat then
+    Exit(FormatFloatSpec(TVmFloat(FieldObj).V, Spec));
+  if FieldObj.Typ = VmNum.tyComplex then
+  begin
+    C := VmNum.TVmComplex(FieldObj);
+    Exit(FormatComplexSpec(C.Re, C.Im, Spec));
+  end;
+  R := FormatValue(FieldObj, Spec);
+  Result := TextOf(Ob(R));
+end;
+
+{ output_markup }
+function OutputMarkup(const Cps: TIntArray; const Item: TMarkupItem;
+  Args, Kwargs: TVmObj; Depth: Integer;
+  AutoNumber: PAutoNumber): string; forward;
+
+{ build_string }
+function BuildString(const Cps: TIntArray; First, Last: Int64;
+  Args, Kwargs: TVmObj; Depth: Integer;
+  AutoNumber: PAutoNumber): string;
+var
+  Pos: Int64;
+  Item: TMarkupItem;
+  R: Integer;
+  Acc: string;
+begin
+  if Depth <= 0 then
+    raise VmCore.ValueErr('Max string recursion exceeded');
+  Acc := '';
+  Pos := First;
+  while True do
+  begin
+    R := MarkupNext(Cps, Pos, Last, Item);
+    if R = 1 then
+      Break;
+    if Item.LitLast > Item.LitFirst then
+      Acc := Acc + CpRange(Cps, Item.LitFirst,
+        Item.LitLast - Item.LitFirst);
+    if Item.FieldPresent then
+      Acc := Acc + OutputMarkup(Cps, Item, Args, Kwargs, Depth,
+        AutoNumber);
+  end;
+  Result := Acc;
+end;
+
+{ output_markup: one field with its conversion and format spec }
+function OutputMarkup(const Cps: TIntArray; const Item: TMarkupItem;
+  Args, Kwargs: TVmObj; Depth: Integer;
+  AutoNumber: PAutoNumber): string;
+var
+  FieldObj, Tmp: TRef;
+  Spec: string;
+begin
+  FieldObj := GetFieldObject(Cps, Item.NameFirst, Item.NameLast, Args,
+    Kwargs, AutoNumber);
+  if Item.Conversion <> 0 then
+  begin
+    Tmp := DoConversion(Ob(FieldObj), Item.Conversion);
+    FieldObj := Tmp;
+  end;
+  if Item.SpecExpanding then
+    { the format spec is itself a format string }
+    Spec := BuildString(Cps, Item.SpecFirst, Item.SpecLast, Args, Kwargs,
+      Depth - 1, AutoNumber)
+  else if Item.HasSpec then
+    Spec := CpRange(Cps, Item.SpecFirst, Item.SpecLast - Item.SpecFirst)
+  else
+    Spec := '';
+  Result := RenderField(Ob(FieldObj), Spec);
+end;
+
+{ do_string_format }
+function DoStringFormat(S: TVmObj; Args, Kwargs: TVmObj): TRef;
+var
+  Cps: TIntArray;
+  AutoNumber: TAutoNumber;
+begin
+  try
+    Cps := TVmStr(S).Cps;
+    AutoNumber.State := ANS_INIT;
+    AutoNumber.FieldNumber := 0;
+    Result := NewStrOf(BuildString(Cps, 0, Length(Cps), Args, Kwargs, 2,
+      @AutoNumber));
+  except
+    on EOutOfMemory do
+      raise VmCore.ErrOf(VmCore.exMemoryError, '');
+  end;
+end;
+
+{ str.format }
+function StrFormatMethod(S: TVmObj; const A: TArgs): TRef;
+var
+  Refs: TRefs;
+  I: Integer;
+  ArgsRef, KwRef: TRef;
+  D: TVmDict;
+begin
+  SetLength(Refs, A.N);
+  for I := 0 to A.N - 1 do
+    Refs[I] := A.Arg(I);
+  ArgsRef := VmCore.NewTuple(Refs);
+  KwRef := nil;
+  if A.NKw > 0 then
+  begin
+    KwRef := VmCore.NewDict;
+    D := VmCore.DictOf(KwRef);
+    for I := 0 to A.NKw - 1 do
+      D.Put(A.Kw.Item(I), A.Arg(A.N + I));
+  end;
+  Result := DoStringFormat(S, Ob(ArgsRef), Ob(KwRef));
+end;
+
+{ str.format_map }
+function StrFormatMapMethod(S: TVmObj; const A: TArgs): TRef;
+begin
+  Result := DoStringFormat(S, nil, A.Arg(0));
+end;
+
+{ formatteriter_next: (literal, field_name, format_spec, conversion) }
+function FormatIterNext(S: TVmObj): TRef;
+var
+  It: TVmFormatIter;
+  Cps: TIntArray;
+  Item: TMarkupItem;
+  R: Integer;
+  Lit, Name, Spec, Conv: TRef;
+  Refs: TRefs;
+begin
+  It := TVmFormatIter(S);
+  Cps := TVmStr(Ob(It.Str)).Cps;
+  R := MarkupNext(Cps, It.Pos, Length(Cps), Item);
+  if R = 1 then
+    Exit(nil);
+  Lit := NewStrOf(CpRange(Cps, Item.LitFirst,
+    Item.LitLast - Item.LitFirst));
+  if Item.FieldPresent then
+    Name := NewStrOf(CpRange(Cps, Item.NameFirst,
+      Item.NameLast - Item.NameFirst))
+  else
+    Name := VmCore.None;
+  if Item.FieldPresent then
+  begin
+    if Item.HasSpec then
+      Spec := NewStrOf(CpRange(Cps, Item.SpecFirst,
+        Item.SpecLast - Item.SpecFirst))
+    else
+      Spec := VmCore.NewStr('');
+  end
+  else
+    Spec := VmCore.None;
+  if Item.Conversion = 0 then
+    Conv := VmCore.None
+  else
+    Conv := NewStrOf(CpText(Item.Conversion));
+  SetLength(Refs, 4);
+  Refs[0] := Lit;
+  Refs[1] := Name;
+  Refs[2] := Spec;
+  Refs[3] := Conv;
+  Result := VmCore.NewTuple(Refs);
+end;
+
+{ fieldnameiter_next: (is_attr, value) }
+function FieldNameIterNext(S: TVmObj): TRef;
+var
+  It: TVmFieldNameIter;
+  Cps: TIntArray;
+  IsAttr: Boolean;
+  NameIdx, NameFirst, NameLast: Int64;
+  R: Integer;
+  Refs: TRefs;
+begin
+  It := TVmFieldNameIter(S);
+  Cps := TVmStr(Ob(It.Str)).Cps;
+  R := FieldNext(Cps, It.Index, Length(Cps), IsAttr, NameIdx, NameFirst,
+    NameLast);
+  if R = 1 then
+    Exit(nil);
+  SetLength(Refs, 2);
+  Refs[0] := VmCore.NewBool(IsAttr);
+  if NameIdx <> -1 then
+    Refs[1] := VmCore.NewInt(NameIdx)
+  else
+    Refs[1] := NewStrOf(CpRange(Cps, NameFirst, NameLast - NameFirst));
+  Result := VmCore.NewTuple(Refs);
+end;
+
+{ formatter_parser of the _string module }
+function FormatterParser(S: TVmObj): TRef;
+var
+  It: TVmFormatIter;
+begin
+  if not VmCore.IsStr(S) then
+    raise VmCore.TypeErr('expected str, got ' + S.Typ.Name);
+  It := TVmFormatIter.Create(tyFormatterIter);
+  It.Str := S;
+  It.Pos := 0;
+  Result := It;
+  It.Track;
+end;
+
+{ formatter_field_name_split of the _string module }
+function FormatterFieldNameSplit(S: TVmObj): TRef;
+var
+  Cps: TIntArray;
+  PartFirst, PartLast, FirstIdx, RestIndex: Int64;
+  It: TVmFieldNameIter;
+  Refs: TRefs;
+begin
+  if not VmCore.IsStr(S) then
+    raise VmCore.TypeErr('expected str, got ' + S.Typ.Name);
+  Cps := TVmStr(S).Cps;
+  FieldNameSplitF(Cps, 0, Length(Cps), PartFirst, PartLast, FirstIdx,
+    RestIndex, nil);
+  It := TVmFieldNameIter.Create(tyFieldNameIter);
+  It.Str := S;
+  It.Index := RestIndex;
+  SetLength(Refs, 2);
+  if FirstIdx <> -1 then
+    Refs[0] := VmCore.NewInt(FirstIdx)
+  else
+    Refs[0] := NewStrOf(CpRange(Cps, PartFirst, PartLast - PartFirst));
+  Refs[1] := It;
+  Result := VmCore.NewTuple(Refs);
+  It.Track;
+end;
+
+{ ---- the beginning of the format part ---- }
+
+procedure InitFormat;
+var
+  T: TVmType;
+begin
+  { str.format and str.format_map }
+  VmCore.AddMethod(tyStr, 'format', @StrFormatMethod, mkAny);
+  VmCore.AddMethod(tyStr, 'format_map', @StrFormatMapMethod, mkOne);
+  VmCore.TypeModified(tyStr);
+  { the hooks of VmNum }
+  VmNum.FormatIntHook := @FormatIntSpec;
+  VmNum.FormatFloatHook := @FloatHook;
+  VmNum.FormatComplexHook := @ComplexHook;
+  { the iterators of the _string functions }
+  tyFormatterIter := VmCore.NewStatic('formatteriterator', nil,
+    TVmFormatIter, []);
+  T := tyFormatterIter;
+  T.S[sIter] := @VmTypes.MakeSelfIter;
+  T.S[sNext] := @FormatIterNext;
+  VmCore.ReadyType(T);
+  tyFieldNameIter := VmCore.NewStatic('fieldnameiterator', nil,
+    TVmFieldNameIter, []);
+  T := tyFieldNameIter;
+  T.S[sIter] := @VmTypes.MakeSelfIter;
+  T.S[sNext] := @FieldNameIterNext;
+  VmCore.ReadyType(T);
 end;
 
 function BytesRepr(const S: RawByteString): string;
