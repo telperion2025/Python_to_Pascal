@@ -58,7 +58,8 @@ unit Code;
   - None for interact()'s banner and exitmsg is the constant NoneStr;
     interact()'s local is a second overload.
   - Without streams of its own a console reads with Readline.PyInput, so
-    that its lines can be edited where the library readline is. }
+    that its lines can be edited where the library readline is; on macOS,
+    where the units Readline and Signal do not exist, it reads plain lines. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -252,7 +253,8 @@ var
 implementation
 
 uses
-  ContextLib, Platform, Readline, Signal, SourceText, Warnings, AstOpt;
+  ContextLib, Platform, {$IFNDEF DARWIN}Readline, Signal,{$ENDIF}
+  SourceText, Warnings, AstOpt;
 
 { ---- the compiler's SyntaxErrors (future.c, symtable.c, compile.c) ---- }
 
@@ -3374,6 +3376,7 @@ var
   C: Char;
   Got: Boolean;
 begin
+  {$IFNDEF DARWIN}
   { the program's own input, with line editing on a terminal }
   if (Input = nil) and (Output = nil) then
   begin
@@ -3387,6 +3390,7 @@ begin
         raise ECodeKeyboardInterrupt.Create('');
     end;
   end;
+  {$ENDIF}
   if Prompt <> '' then
   begin
     if Output <> nil then
