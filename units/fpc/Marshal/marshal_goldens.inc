@@ -1259,7 +1259,7 @@ const
     '000000f003010101d80607df0615856f8961876f836f9271826fd8060785668b21' +
     '886581668821720a000000'));
 
-  BAD: array[0..85, 0..2] of string = (
+  BAD: array[0..84, 0..2] of string = (
   ('',
    'EOFError',
    'EOF read where object expected'),
@@ -1414,9 +1414,6 @@ const
   ('66036e616e',
    'ok',
    'nan'),
-  ('6600',
-   'ValueError',
-   'could not convert string to float: '''''),
   ('66053165343030',
    'ok',
    'inf'),

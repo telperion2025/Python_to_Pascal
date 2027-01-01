@@ -13,6 +13,7 @@ unit PyCompiler;
   - PyNodes turns the tree into nodes, and SymTables finds out what the
     names are (Python/symtable.c).
   - This unit writes the instructions of each block.
+  - SourceText finds the encoding of the bytes of a source file.
   - FlowGraph makes them better and assembles the code object
     (Python/flowgraph.c and Python/assemble.c).
 
@@ -34,6 +35,11 @@ uses
   docstrings either); -1 is 0 }
 function CompileCode(const Source, Filename, Mode: string;
   Flags: Integer = 0; Optimize: Integer = -1): TPyCode;
+{ the same from the bytes of a source file, in the encoding that the file
+  names }
+function CompileBytes(const Source: RawByteString; const Filename: string;
+  const Mode: string = 'exec'; Flags: Integer = 0; Optimize: Integer = -1):
+  TPyCode;
 { the same from a tree that Code.CompileSource has checked: Flags are those
   of the future features }
 function CompileTree(const Tree: TJsonValue; const Filename: string;
@@ -42,7 +48,7 @@ function CompileTree(const Tree: TJsonValue; const Filename: string;
 implementation
 
 uses
-  Opcode, PyNodes, SymTables, FlowGraph, Code, AstOpt;
+  Opcode, PyNodes, SymTables, FlowGraph, Code, AstOpt, SourceText;
 
 const
   { more items than this are not all put on the stack }
@@ -4018,6 +4024,13 @@ begin
   finally
     Checked.Free;
   end;
+end;
+
+function CompileBytes(const Source: RawByteString; const Filename: string;
+  const Mode: string; Flags: Integer; Optimize: Integer): TPyCode;
+begin
+  Result := CompileCode(SourceText.ReadSource(Source, Filename, Mode, Flags),
+    Filename, Mode, Flags, Optimize);
 end;
 
 end.

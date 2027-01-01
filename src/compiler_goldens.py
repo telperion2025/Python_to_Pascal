@@ -356,6 +356,70 @@ def write(path, name, rows, more=''):
         f.write(');\n')
 
 
+# sources as bytes, with encodings and with bytes that do not fit them
+SOURCES = [
+    b'# coding: foo\nx=1',
+    b'\n# -*- coding: foo-bar -*-\nx=1',
+    b'x=1\n# coding: foo',
+    b'\xff',
+    b'x = "\xff"',
+    b'# \xff',
+    b'x = 1\n# \xff\n',
+    b'a\xff = 1',
+    b"b'\xff'",
+    b'# coding: latin-1\nx = "\xe9"',
+    b'\xef\xbb\xbfx=1',
+    b'\xef\xbb\xbf# coding: latin-1\nx=1',
+    b'\xef\xbb\xbf# coding: utf-8\nx=1',
+    b'# coding: ascii\nx="\xe9"',
+    b'# coding: utf-16\nx=1',
+    b'# coding: rot13\nx=1',
+    b'# coding: cp1252\nx="\x81"',
+    b'# coding: utf-8-sig\nx=1',
+    b'# coding: UTF_8\nx="\xff"',
+    b'x=1\x00',
+    b'# coding: base64\n',
+    b'x = 1 \xff',
+    b"f'\xff'",
+    b'"""\n\xff"""',
+    b'\r\nx=1\ry=2',
+    b'# coding: utf8\nx="\xff"',
+    b'# coding: iso-8859-15\nx="\xa4"',
+    b"x='a\xe9b' + c\ny = 1",
+    b'\xed\xa0\x80=1',
+    b"'\xed\xa0\x80'",
+    b'#!/x\n#coding=latin-1\nx="\xe9',
+    b'   # coding: latin-1\nx="\xe9"',
+    b'# coding: hex',
+    b"x = '\\x41\xff'",
+    b'(\xff',
+    b'a b\n\xff = 1',
+    b'x = (1\n\xff)',
+    b'  \xff = 1',
+    b')\xff',
+    b'x = 1)\n\xff',
+    b"'a' '\xff'",
+    b'def f():\n    return "\xff"',
+    b'# \xff\na b',
+    b'',
+    b'\xef\xbb\xbf']
+
+
+def source_case(source):
+    def text(s):
+        return (s or '').encode('utf-8', 'surrogatepass').hex()
+
+    try:
+        code = compile(source, '<c>', 'exec')
+    except SyntaxError as e:
+        return ' '.join(map(str, (
+            type(e).__name__, text(e.msg), e.lineno or 0, e.offset or 0,
+            text(e.text), e.end_lineno or 0, e.end_offset or 0)))
+    except UnicodeDecodeError as e:
+        return 'UnicodeDecodeError ' + text(str(e))
+    return 'ok ' + repr(code.co_consts)
+
+
 def main():
     warnings.simplefilter('ignore')
     cases = list(CASES)
@@ -383,6 +447,8 @@ def main():
                          places(code.co_positions()),
                          ' '.join(repr(i) for i in constants)))
     write('PyCompiler/codes_goldens.inc', 'PLACES', rows)
+    write('PyCompiler/codes_goldens.inc', 'SOURCES',
+          [(source.hex(), source_case(source)) for source in SOURCES], '\n')
     write('PyCompiler/codes_goldens.inc', 'PAIRS',
           [(a, b, str(compile(a, '<c>', 'exec') == compile(b, '<c>', 'exec')))
            for a, b in PAIRS], '\n')

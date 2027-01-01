@@ -9,7 +9,7 @@ program test_PyCompiler;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, Math, PyTypes, PyErrors, Ast, Code, PyCodes, PyNodes,
+  SysUtils, Classes, Math, PyTypes, PyErrors, Ast, Code, Codecs, PyCodes, PyNodes,
   SymTables, PyCompiler, Warnings, TestKit;
 
 {$I compiler_goldens.inc}
@@ -279,6 +279,36 @@ begin
   end;
 end;
 
+{ sources as bytes, in the encoding that they name }
+procedure TestSources;
+var
+  I, K: Integer;
+  Source: RawByteString;
+  Got: string;
+  C: TPyCode;
+begin
+  for I := 0 to High(SOURCES) do
+  begin
+    Source := '';
+    for K := 0 to Length(SOURCES[I, 0]) div 2 - 1 do
+      Source := Source +
+        AnsiChar(Chr(StrToInt('$' + Copy(SOURCES[I, 0], 2 * K + 1, 2))));
+    try
+      C := PyCompiler.CompileBytes(Source, '<c>');
+      Got := 'ok ' + PyCodes.ConstRepr(PyCodes.ConstTuple(C.Consts));
+      C.Free;
+    except
+      on E: ESyntaxError do
+        Got := Format('%s %s %d %d %s %d %d', [Copy(E.ClassName, 2, MaxInt),
+          Hex(E.Msg), E.Lineno, E.Offset, Hex(E.SourceText), E.EndLineno,
+          E.EndOffset]);
+      on E: ECodecsUnicodeDecodeError do
+        Got := 'UnicodeDecodeError ' + Hex(E.Message);
+    end;
+    TestKit.CheckStr(SOURCES[I, 1], Got, 'the bytes ' + SOURCES[I, 0]);
+  end;
+end;
+
 procedure TestErrors;
 
   procedure Refused(const Source, Want: string);
@@ -310,6 +340,7 @@ begin
   TestPlaces;
   TestEqual;
   TestTables;
+  TestSources;
   TestErrors;
   Halt(TestKit.TestFinish);
 end.

@@ -7,9 +7,10 @@ unit PyCompile;
   Python_to_Pascal doctrine. See NOTICE.md for attribution and the change
   summary (PSF-2.0; full license text in LICENSE-PSF.txt).
 
-  This is all of the module but the compiler, because there is no Python
-  here: compile() is ImportCompile of the unit Importlib, whose code object
-  must have its marshalled bytes. Without them NotImplementedError is raised.
+  The compiler is the unit PyCompiler, and the .pyc files have the bytes that
+  Python writes. A program that has a compile() of its own in ImportCompile
+  of the unit Importlib gets that one; its code object must have its
+  marshalled bytes. Without them NotImplementedError is raised.
 
   Adaptations:
   - A path of '' is None. CompileFile gives '' where compile() gives None.
@@ -25,7 +26,7 @@ unit PyCompile;
 interface
 
 uses
-  SysUtils, PyTypes, PyErrors;
+  SysUtils, PyTypes, PyErrors, Importlib;
 
 type
   { PyCompileError: an error occurred while attempting to compile the file }
@@ -62,6 +63,11 @@ function CompileFile(const FileName: string; const CFile: string = '';
   const DFile: string = ''; DoRaise: Boolean = False;
   Optimize: Integer = -1; InvalidationMode: TPycInvalidationMode = pimNone;
   Quiet: Integer = 0): string;
+{ compile(source, path, 'exec', optimize=CompileOptimize): a TCompileHook.
+  Importlib.ImportCompile := @PyCompile.SourceToCode lets the loaders of
+  Importlib write .pyc files and find the errors in a source }
+function SourceToCode(const Source: TByteArray; const Filename: string):
+  ICode;
 { main(), the command line: the result is the exit status, and ErrorText what
   goes to standard error. A single '-' stands for the names in Input, one in
   each line. EArgParseHelp for -h, EArgumentError for a mistake in Args. }
@@ -71,8 +77,8 @@ function PyCompileCommand(const Args: array of string; const Input: string;
 implementation
 
 uses
-  Classes, Ast, ArgParse, GenericPath, Importlib, Os, OsPath, PyStr,
-  Sys, Traceback;
+  Classes, Ast, ArgParse, Code, GenericPath, Marshal, Os, OsPath, PyCodes,
+  PyCompiler, PyStr, Sys, Traceback;
 
 { exc_type.__name__ }
 function ExcTypeNameOf(E: Exception): string;
@@ -83,6 +89,15 @@ begin
     Result := Copy(E.ClassName, 2, MaxInt);
 end;
 
+{ str(exc_value) }
+function ExcText(E: Exception): string;
+begin
+  if E is ESyntaxError then
+    Result := Code.SyntaxErrorStr(ESyntaxError(E))
+  else
+    Result := E.Message;
+end;
+
 constructor EPyCompileError.CreateOf(Exc: Exception; const AFile,
   AMsg: string);
 begin
@@ -91,7 +106,7 @@ begin
   else
     inherited Create(AMsg);
   ExcTypeName := ExcTypeNameOf(Exc);
-  ExcValue := Exc.Message;
+  ExcValue := ExcText(Exc);
   FileName := AFile;
 end;
 
@@ -104,12 +119,36 @@ begin
       Traceback.FormatExceptionOnly(Exc)), 'File "<string>"',
       'File "' + AFile + '"', [rfReplaceAll])
   else
-    Result := 'Sorry: ' + ExcTypeNameOf(Exc) + ': ' + Exc.Message;
+    Result := 'Sorry: ' + ExcTypeNameOf(Exc) + ': ' + ExcText(Exc);
 end;
 
 function EPyCompileError.PyName: string;
 begin
   Result := 'PyCompileError';
+end;
+
+function SourceToCode(const Source: TByteArray; const Filename: string):
+  ICode;
+var
+  Text, Data: RawByteString;
+  Code: PyCodes.TPyCode;
+  Level: Integer;
+begin
+  Text := '';
+  SetString(Text, PAnsiChar(Source), Length(Source));
+  Level := CompileOptimize;
+  if Level < 0 then
+    Level := Importlib.SysOptimize;
+  if Level > 2 then
+    { compile() has this check }
+    raise EPyValueError.Create('compile(): invalid optimize value');
+  Code := PyCompiler.CompileBytes(Text, Filename, 'exec', 0, Level);
+  try
+    Data := Marshal.Dumps(Code);
+  finally
+    Code.Free;
+  end;
+  Result := Importlib.TPyCode.Create(Filename, Source, BytesOf(Data));
 end;
 
 { loader.source_to_code(source_bytes, path, _optimize=optimize) }
@@ -121,7 +160,10 @@ begin
   Before := CompileOptimize;
   CompileOptimize := Optimize;
   try
-    Result := Importlib.CompileSource(Source, Path);
+    if Assigned(Importlib.ImportCompile) then
+      Result := Importlib.CompileSource(Source, Path)
+    else
+      Result := SourceToCode(Source, Path);
   finally
     CompileOptimize := Before;
   end;

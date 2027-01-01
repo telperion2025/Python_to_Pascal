@@ -1,7 +1,6 @@
 unit CompileKit;
 
-{ CompileKit - what the tests of PyCompile and PyZipFileX share: a stand-in
-  for compile(), and the sources of src/py_compile_goldens.py. Not a part of
+{ CompileKit - what the tests of PyCompile and PyZipFileX share: the sources of src/py_compile_goldens.py. Not a part of
   the port. }
 
 {$mode objfpc}{$H+}
@@ -11,7 +10,7 @@ interface
 
 { makes the file with the directories above it; its time is Mtime }
 procedure WriteFileAt(const Path, Text: string; Mtime: Int64);
-{ of the kinds good, syntax and indent }
+{ of the kinds of SOURCES in src/py_compile_goldens.py }
 function SourceOf(const Kind: string): string;
 { goes into a new directory, and back }
 procedure EnterScratch;
@@ -25,10 +24,7 @@ const
 implementation
 
 uses
-  SysUtils, PyTypes, Ast, Importlib, Os, OsPath, Shutil, Tempfile;
-
-type
-  EIndentationError = class(Exception);
+  SysUtils, Os, OsPath, Shutil, Tempfile;
 
 var
   Home, Temp: string;
@@ -38,35 +34,14 @@ begin
   case Kind of
     'syntax': Result := 'x = ('#10;
     'indent': Result := 'if x:'#10'y = 1'#10;
+    'null': Result := 'a = 1'#0#10;
+    'latin': Result := '# coding: latin-1'#10'x = "'#$E9'"'#10;
+    'bytes': Result := 'x = "'#$E9'"'#10;
+    'coding': Result := '# coding: nothing'#10;
   else
-    Result := 'a = 1'#10;
+    Result := '"Doc."'#10'def f(x=1):'#10'  "Inner."'#10 +
+      '  assert x'#10'  return x + 1'#10;
   end;
-end;
-
-{ knows the three sources, with the errors of CPython 3.12 }
-function Compile(const Source: TByteArray; const Filename: string): ICode;
-var
-  Text: string;
-  E: ESyntaxError;
-begin
-  SetString(Text, PChar(Source), Length(Source));
-  if Text = SourceOf('syntax') then
-  begin
-    E := ESyntaxError.Create('');
-    E.Msg := '''('' was never closed';
-    E.Lineno := 1;
-    E.Offset := 5;
-    E.EndLineno := 1;
-    E.EndOffset := 0;
-    E.SourceText := 'x = ('#10;
-    E.Filename := Filename;
-    raise E;
-  end;
-  if Text = SourceOf('indent') then
-    raise EIndentationError.Create('expected an indented block after ' +
-      '''if'' statement on line 1 (' +
-      ExtractFileName(Filename) + ', line 2)');
-  Result := TPyCode.Create(Filename, Source, Source);
 end;
 
 procedure WriteFileAt(const Path, Text: string; Mtime: Int64);
@@ -109,6 +84,4 @@ begin
   {$ENDIF}
 end;
 
-initialization
-  ImportCompile := @Compile;
 end.

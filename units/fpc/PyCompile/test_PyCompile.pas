@@ -8,7 +8,7 @@ program test_PyCompile;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, PyTypes, PyErrors, PyIO, TestKit, Sys, Os, Importlib, ArgParse,
+  SysUtils, md5, PyTypes, PyErrors, PyIO, TestKit, Sys, Os, Importlib, ArgParse,
   PyCompile, CompileKit;
 
 {$I py_compile_goldens.inc}
@@ -22,8 +22,7 @@ begin
   Result := '';
   for I := 0 to 15 do
     Result := Result + LowerCase(HexStr(Data[I], 2));
-  { what follows is the code object }
-  CheckInt(6, Length(Data) - 16, 'the code of ' + Path);
+  Result := Result + ' ' + MD5Print(MD5Buffer(Data[16], Length(Data) - 16));
 end;
 
 procedure TestCase(N: Integer);
@@ -75,7 +74,7 @@ begin
     {$IFDEF UNIX}
     Header := Header + ' ' + OctStr(Os.OsStat(Got).st_mode and $1FF, 3);
     {$ELSE}
-    Header := Header + Copy(COMPILE_CASES[N][11], 33, 10);
+    Header := Header + Copy(COMPILE_CASES[N][11], 66, 10);
     {$ENDIF}
   end;
   CheckStr(COMPILE_CASES[N][11], Header, What + ' header');

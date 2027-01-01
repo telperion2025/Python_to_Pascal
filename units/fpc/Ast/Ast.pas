@@ -1372,6 +1372,13 @@ begin
     FBufStart := LineStart;
     Exit;
   end;
+  { a backslash in the indentation must end the line }
+  if (Rest = '\') and (P < Length(Src)) and (Src[P + 1] <> #10) and
+    (Copy(Src, P + 1, 2) <> #13#10) then
+  begin
+    Pos := P;
+    LineContError;
+  end;
   if Col = Indents[High(Indents)] then
   begin
     { the same level: both ways of counting must agree }
@@ -2408,9 +2415,7 @@ begin
   L := S;
   { lowercase }
   Result := (L = 'r') or (L = 'u') or (L = 'b') or (L = 'f') or
-    (L = 'rb') or (L = 'br') or (L = 'rf') or (L = 'fr') or
-    (L = 'bf') or (L = 'fb') or (L = 'rbf') or (L = 'frb') or
-    (L = 'brf') or (L = 'fbr');
+    (L = 'rb') or (L = 'br') or (L = 'rf') or (L = 'fr');
 end;
 
 { verify_identifier: every character of a name must be one that a name may
@@ -9201,6 +9206,11 @@ begin
   end;
   { no better error was found }
   LexError := not IsDoneCodeError(LexErr) and not LexInFString;
+  { syntaxerror() of the tokenizer shows the line without its end }
+  if not IsDoneCodeError(LexErr) and (LexErr.SourceText <> '') and
+    (LexErr.SourceText[Length(LexErr.SourceText)] = #10) then
+    LexErr.SourceText := Copy(LexErr.SourceText, 1,
+      Length(LexErr.SourceText) - 1);
   raise LexErr;
 end;
 
