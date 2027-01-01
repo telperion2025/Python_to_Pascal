@@ -80,25 +80,6 @@ begin
   Result := 'multiprocessing.connection';
 end;
 
-function TMpConnection.GetState: TPickleValue;
-begin
-  { a handle has no meaning in another process, so it cannot just be sent }
-  if SpawningPopen = nil then
-    raise EPyNotImplementedError.Create('a connection can only be given to ' +
-      'a new process');
-  CheckClosed;
-  { the child gets its own number for it }
-  Result := MpArgs([Int64(SpawningPopen.DuplicateForChild(FHandle)),
-    FReadable, FWritable]);
-end;
-
-procedure TMpConnection.SetState(const State: TPickleValue);
-begin
-  FHandle := MpInt(State.Items[0]);
-  FReadable := State.Items[1].BoolValue;
-  FWritable := State.Items[2].BoolValue;
-end;
-
 procedure TMpConnection.CheckClosed;
 begin
   if FClosed then
@@ -174,8 +155,12 @@ var
 begin
   CheckClosed;
   CheckWritable;
-  { a value travels as its pickle }
-  Data := MpDumps(V);
+  { a value travels as its pickle, or as the serializer of a manager wants
+    it }
+  if FSerializer = '' then
+    Data := MpDumps(V)
+  else
+    Data := SerializerOf(FSerializer).Dumps(V);
   DoSend(PByte(Data), Length(Data));
 end;
 
@@ -230,6 +215,8 @@ end;
 
 function TMpConnection.Recv: TPickleValue;
 begin
+  if FSerializer <> '' then
+    Exit(SerializerOf(FSerializer).Loads(RecvBytes));
   Result := MpLoads(RecvBytes);
 end;
 
@@ -1233,24 +1220,6 @@ end;
 { ---- pipe ---- }
 
 {$IFDEF UNIX}
-procedure SetCloseOnExec(Fd: LongInt);
-begin
-  { other programs started from here do not get it }
-  fpFcntl(Fd, F_SETFD, 1 { FD_CLOEXEC });
-end;
-
-procedure OpenPipe(out R, W: LongInt);
-var
-  Fds: TFilDes;
-begin
-  if fpPipe(Fds) < 0 then
-    raise PyOSError(fpGetErrno);
-  R := Fds[0];
-  W := Fds[1];
-  SetCloseOnExec(R);
-  SetCloseOnExec(W);
-end;
-
 procedure MpPipe(out A, B: TMpConnection; Duplex: Boolean);
 var
   S1, S2: TPySocket;
@@ -1448,6 +1417,8 @@ begin
     Result := TMpConnection(O).Fileno
   else if O is TPySocket then
     Result := TPySocket(O).Fileno
+  else if O is TMpSocket then
+    Result := TMpSocket(O).Socket.Fileno
   else
   begin
     Direct := True;

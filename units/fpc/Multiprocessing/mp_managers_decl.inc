@@ -39,13 +39,14 @@
     FTypeId, FId: string;
     FAddress: TPickleValue;
     FAuthkey: RawByteString;
+    FSerializer: string;
     FState: TMpManagerState;
     FSerial: Int64;
     FCounted: Boolean;
     FFinal: TObject;
     procedure Init(const ATypeId, AId: string;
       const AAddress: TPickleValue; const AAuthkey: RawByteString;
-      AState: TMpManagerState; AIncRef: Boolean);
+      const ASerializer: string; AState: TMpManagerState; AIncRef: Boolean);
     procedure IncRef;
     procedure DecRef;
     function GetConnection: TMpConnection;
@@ -71,6 +72,8 @@
     property Id: string read FId;
   end;
   TMpProxyClass = class of TMpProxy;
+
+  TMpPoolProxy = class;
 
   { gives the keys of a dict one by one }
   TMpIteratorProxy = class(TMpProxy)
@@ -252,6 +255,7 @@
   private
     FListener: TMpListener;
     FAuthkey: RawByteString;
+    FSerializer: string;
     FLock: TThrLock;
     FStop: TThrEvent;
     FObjects: TStringList;
@@ -265,20 +269,23 @@
     function Find(const Id: string): TMpManaged;
     procedure Finish(Obj: TMpManaged);
     function DebugInfo: string;
-    function PublicCall(C: TMpConnection; const Name: string; const Args,
-      Kwds: TPickleValue): TPickleValue;
     procedure HandleRequest(C: TMpConnection);
     procedure ServeClient(C: TMpConnection);
     function Answer(const Request: TPickleValue): TPickleValue;
     function GetAddress: TPickleValue;
+  protected
+    { what a client asks the server itself }
+    function PublicCall(C: TMpConnection; const Name: string; const Args,
+      Kwds: TPickleValue): TPickleValue; virtual;
   public
     constructor Create(const AAddress: TPickleValue;
-      const AAuthkey: RawByteString);
+      const AAuthkey: RawByteString); virtual;
     destructor Destroy; override;
     { returns when a client shuts it down }
     procedure ServeForever;
     property Address: TPickleValue read GetAddress;
   end;
+  TMpServerClass = class of TMpServer;
 
   { SyncManager }
   TMpManager = class
@@ -290,15 +297,22 @@
     FTimeout: Double;
     FProcess: TMpProcess;
     FFinal: TObject;
-    procedure NeedInitial;
+    FSerializer: string;
     procedure DoShutdown;
     function Ask(const Name: string; const Args: array of const):
       TPickleValue;
+  protected
+    function PyType: string; virtual;
+    function ServerClass: TMpServerClass; virtual;
+    function HasType(const TypeId: string): Boolean; virtual;
+    procedure NeedInitial(ForServer: Boolean); virtual;
   public
-    { Address None lets it choose, Authkey '' is that of the process }
+    { Address None lets it choose, Authkey '' is that of the process. The
+      Serializer 'xmlrpclib' needs the unit MpXmlRpc. }
     constructor Create(const AAddress: TPickleValue;
       const AAuthkey: RawByteString = ''; ACtx: TMpContext = nil;
-      ShutdownTimeout: Double = 1.0);
+      ShutdownTimeout: Double = 1.0; const ASerializer: string = 'pickle');
+      virtual;
     constructor Create;
     { shuts it down }
     destructor Destroy; override;
@@ -337,6 +351,11 @@
     function NewCondition: TMpConditionProxy;
     function NewBarrier(Parties: Integer; Timeout: Double = MP_NONE):
       TMpBarrierProxy;
+    function NewPool(Processes: Integer = MP_CPUS;
+      Initializer: TMpProc = nil): TMpPoolProxy;
+    function NewPool(Processes: Integer; Initializer: TMpProc;
+      const InitArgs: array of const; MaxTasksPerChild: Integer = 0):
+      TMpPoolProxy;
     function NumberOfObjects: Integer;
     function DebugInfo: string;
     function Repr: string;

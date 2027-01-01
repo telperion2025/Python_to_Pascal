@@ -1,10 +1,10 @@
 """Generate units/fpc/Multiprocessing/multiprocessing_goldens.inc from
-CPython 3.12.
+CPython 3.12.13.
 
-    LIB=<Lib of the 3.12 branch> python3.12 src/multiprocessing_goldens.py
+    python3.12 src/multiprocessing_goldens.py
 
 A step is a program written as JSON, and what its processes logged in CPython
-with the start methods fork and spawn. The class Program below runs the
+with the start methods fork, spawn and forkserver. The class Program below runs the
 programs here, and test_Multiprocessing.pas runs them there; each in a new
 process with a time limit.
 
@@ -28,12 +28,14 @@ Of the text of a RemoteError only the last line is there.
 Process ids and addresses are written as N."""
 
 import builtins
+import ctypes
 import json
 import os
 import random
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -41,15 +43,17 @@ import time
 
 import netscript
 
-mp = netscript.module('multiprocessing')
-import multiprocessing.connection  # noqa: E402
-import multiprocessing.managers  # noqa: E402
-import multiprocessing.pool  # noqa: E402
-import multiprocessing.shared_memory  # noqa: E402
-import multiprocessing.sharedctypes  # noqa: E402
-from multiprocessing.reduction import ForkingPickler  # noqa: E402
+import multiprocessing as mp
+import multiprocessing.connection
+import multiprocessing.managers
+import multiprocessing.pool
+import multiprocessing.shared_memory
+import multiprocessing.sharedctypes
+from multiprocessing import reduction, resource_sharer
+from multiprocessing.reduction import ForkingPickler
 
 RANDOM_PROGRAMS = 110
+METHODS = ('fork', 'spawn', 'forkserver')
 current = None              # the program of this process
 
 
@@ -113,12 +117,21 @@ def nested(x):
         return str(e)
 
 
+def sendto(conn, x):
+    conn.send(x)
+
+
+def kw(*args, **kwds):
+    return args, sorted(kwds.items())
+
+
 def action():
     current.log('action')
 
 
 FUNCTIONS = {f.__name__: f for f in (
-    sq, div, fail, slow, pid, daemon, add, init, badinit, getinit, nested)}
+    sq, div, fail, slow, pid, daemon, add, init, badinit, getinit, nested,
+    kw, sendto)}
 FUNCTIONS['quit'] = quit_
 
 
@@ -148,6 +161,39 @@ def the_counter():
     return THE_COUNTER
 
 
+class Point(ctypes.Structure):
+    _fields_ = [('x', ctypes.c_double), ('y', ctypes.c_double)]
+
+
+class Mixed(ctypes.Structure):
+    _fields_ = [('a', ctypes.c_char), ('b', ctypes.c_int),
+                ('c', ctypes.c_byte), ('d', ctypes.c_longlong),
+                ('e', ctypes.c_ushort * 3), ('f', ctypes.c_char * 5),
+                ('g', ctypes.c_float)]
+
+
+class Nested(ctypes.Structure):
+    _fields_ = [('n', ctypes.c_short), ('p', Point), ('q', Point * 2),
+                ('z', ctypes.c_ubyte)]
+
+
+class Either(ctypes.Union):
+    _fields_ = [('i', ctypes.c_uint), ('b', ctypes.c_ubyte * 4),
+                ('h', ctypes.c_short)]
+
+
+TYPES = {c.__name__: c for c in (Point, Mixed, Nested, Either)}
+
+
+def plain(x):
+    """arrays as lists and structures as tuples"""
+    if isinstance(x, ctypes.Array):
+        return [plain(i) for i in x]
+    if isinstance(x, (ctypes.Structure, ctypes.Union)):
+        return tuple(plain(getattr(x, n)) for n, _ in x._fields_)
+    return x
+
+
 class SyncManager(mp.managers.SyncManager):
     pass
 
@@ -163,6 +209,10 @@ def section(source, name, names, *values):
     current = Program(source)
     current.vars = dict(zip(names, values))
     current.run(name)
+
+
+def kwsection(source, name, /, **vars):
+    section(source, name, list(vars), *vars.values())
 
 
 class Text(str):
@@ -251,12 +301,12 @@ class Program:
             return None
         name, method = op.split('.')
         obj = self.vars[name]
-        if isinstance(obj, multiprocessing.pool.Pool) and method not in (
+        if isinstance(obj, (multiprocessing.pool.Pool,
+                            mp.managers.PoolProxy)) and method not in (
                 'close', 'terminate', 'join'):
             func = FUNCTIONS[args[0]]
             args = [self.value(a) for a in args[1:]]
-            r = getattr(obj, method)(func, *args)
-            return list(r) if method[:4] == 'imap' and args[2:] else r
+            return getattr(obj, method)(func, *args)
         args = [self.value(a) for a in args]
         if method[-1] == '!':
             setattr(obj, method[:-1], *args)
@@ -271,6 +321,80 @@ class Program:
         return ctx.Process(target=section, args=(
             self.source, name, names, *(self.vars[n] for n in names)),
             name=title, daemon=daemon)
+
+    def f_KwProcess(self, name, kwds):
+        return ctx.Process(target=kwsection, args=(self.source, name),
+                           kwargs=self.value(kwds))
+
+    def f_argv(self):
+        """the start method is an argument of the program"""
+        return sys.argv[1]
+
+    def f_SocketPair(self):
+        return socket.socketpair()
+
+    def f_send_handle(self, conn, name, process):
+        reduction.send_handle(self.vars[conn], self.vars[name].fileno(),
+                              self.vars[process].pid)
+
+    def f_recv_handle(self, conn):
+        return mp.connection.Connection(
+            reduction.recv_handle(self.vars[conn]))
+
+    def f_stopsharer(self):
+        resource_sharer.stop()
+
+    def f_kill(self):
+        os.kill(os.getpid(), signal.SIGKILL)
+
+    def f_ManagerPool(self, name, n, initializer=None, initargs=(),
+                      maxtasks=None):
+        return self.vars[name].Pool(n, FUNCTIONS.get(initializer),
+                                    self.value(initargs), maxtasks)
+
+    def f_SharedMemoryManager(self, start=True):
+        m = mp.managers.SharedMemoryManager(ctx=ctx)
+        if start:
+            m.start()
+        return m
+
+    def f_segments(self, name):
+        m = self.vars[name]
+        with m._Client(m._address, authkey=m._authkey) as conn:
+            return len(mp.managers.dispatch(conn, None, 'list_segments'))
+
+    def f_release(self, name, segment):
+        m = self.vars[name]
+        with m._Client(m._address, authkey=m._authkey) as conn:
+            mp.managers.dispatch(conn, None, 'release_segment',
+                                 (self.value(segment),))
+
+    def f_Struct(self, kind, name, values):
+        return getattr(ctx, kind)(TYPES[name], *self.value(values))
+
+    def f_StructArray(self, kind, name, values):
+        return getattr(ctx, kind)(TYPES[name], self.value(values))
+
+    def f_sizeof(self, name):
+        return ctypes.sizeof(TYPES[name]), ctypes.alignment(TYPES[name])
+
+    def part(self, name, path):
+        obj = self.vars[name]
+        for p in path:
+            obj = getattr(obj, p) if type(p) is str else obj[p]
+        return obj
+
+    def f_field(self, name, *path):
+        return plain(self.part(name, path))
+
+    def f_setfield(self, x, name, *path):
+        setattr(self.part(name, path[:-1]), path[-1], self.value(x))
+
+    def f_structs(self, name):
+        return [plain(x) for x in self.vars[name]]
+
+    def f_structcopy(self, name):
+        return mp.sharedctypes.copy(self.vars[name])
 
     def f_Pipe(self, duplex=True):
         return ctx.Pipe(duplex)
@@ -287,9 +411,11 @@ class Program:
     def f_ThreadPool(self, n, initializer=None, initargs=()):
         return mp.pool.ThreadPool(n, FUNCTIONS.get(initializer), initargs)
 
-    def f_Manager(self, address=None, key=None, initializer=None):
+    def f_Manager(self, address=None, key=None, initializer=None,
+                  serializer='pickle'):
         m = SyncManager(address=address and self.value(address),
-                      authkey=key and key.encode(), ctx=ctx)
+                        authkey=key and key.encode(), serializer=serializer,
+                        ctx=ctx)
         if initializer is not False:
             m.start(FUNCTIONS.get(initializer), (5,) if initializer else ())
         return m
@@ -449,7 +575,7 @@ def run(source, method):
     path = os.path.join(logs, '.program')
     with open(path, 'w') as file:
         file.write(source)
-    env = dict(os.environ, MP_LOG=logs, PYTHONWARNINGS='ignore',
+    env = dict(os.environ, MP_LOG=logs, PYTHONWARNINGS='ignore,default::UserWarning',
                PYTHONPATH=os.path.dirname(os.path.abspath(__file__)))
     p = subprocess.Popen([sys.executable, __file__, method, path],
                          env=env, stderr=subprocess.PIPE, text=True,
@@ -467,6 +593,7 @@ def run(source, method):
     # noise of the interpreter's end
     err = re.sub(r'Exception ignored in: .*\n(Traceback.*\n)?(  .*\n)*'
                  r'(\w.*\n)?', '', err)
+    err = re.sub(r'(?m)^.*(?=resource_tracker\.py:\d+: )', '', err)
     err = [i for i in err.split('\n') if i and not i.startswith('  ')]
     if err:
         out.append('== stderr\n' + '\n'.join(err) + '\n')
@@ -499,20 +626,23 @@ def main():
                 for p in random_programs(RANDOM_PROGRAMS)]
     if only:
         sources = [s for s in sources if any(o in s for o in only)]
-    methods = ('fork', 'spawn')
-    with ThreadPoolExecutor(4) as pool:
-        jobs = [[pool.submit(run, s, m) for m in methods for _ in 'ab']
+    with ThreadPoolExecutor(8) as pool:
+        jobs = [[pool.submit(run, s, m) for m in METHODS for _ in 'ab']
                 for s in sources]
         steps = []
         for s, job in zip(sources, jobs):
-            a, b, c, d = [j.result() for j in job]
-            if show or a != b or c != d or 'TIMEOUT' in a + c:
+            got = [j.result() for j in job]
+            a, c, e = got[::2]
+            unstable = [(x, y) for x, y in zip(got[::2], got[1::2]) if x != y]
+            if show or unstable or 'TIMEOUT' in a + c + e:
                 print('=' * 20, s, a, sep='\n')
                 if c != a:
                     print('--- spawn', c, sep='\n')
-            if a != b or c != d:
-                print('*** UNSTABLE', b if a != b else d, sep='\n')
-            steps.append((s, a, '' if a == c else c))
+                if e != c:
+                    print('--- forkserver', e, sep='\n')
+            for x, y in unstable:
+                print('*** UNSTABLE', x, '--- and', y, sep='\n')
+            steps.append((s, a, '' if a == c else c, '' if c == e else e))
     if only:
         return
     path = os.path.join(netscript.UNITS, 'Multiprocessing',
@@ -520,17 +650,19 @@ def main():
     quote = netscript.quote
     with open(path, 'w', newline='\n') as file:
         file.write('{ Generated by src/multiprocessing_goldens.py from '
-                   'CPython 3.12. Do not edit. }\nconst\n')
-        file.write('  { S is what spawn gives, where it is different }\n')
-        file.write('  STEPS: array[0..%d] of record\n    C, F, S: string;\n'
+                   'CPython 3.12.13. Do not edit. }\nconst\n')
+        file.write('  { S is what spawn gives, and K what forkserver gives; '
+                   'empty if it is\n    the same as the one before }\n')
+        file.write('  STEPS: array[0..%d] of record\n    C, F, S, K: string;\n'
                    '  end = (\n' % (len(steps) - 1))
-        file.write(',\n'.join('  (C: %s;\n    F: %s;\n    S: %s)' % tuple(
-            quote(i) for i in s) for s in steps) + ');\n')
+        file.write(',\n'.join(
+            '  (C: %s;\n    F: %s;\n    S: %s;\n    K: %s)' % tuple(
+                quote(i) for i in s) for s in steps) + ');\n')
     print(len(steps), 'programs')
 
 
 if __name__ == '__main__':
-    if len(sys.argv) == 3 and sys.argv[1] in ('fork', 'spawn'):
+    if len(sys.argv) == 3 and sys.argv[1] in METHODS:
         start(*sys.argv[1:])
     else:
         main()

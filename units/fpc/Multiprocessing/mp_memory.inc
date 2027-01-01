@@ -134,7 +134,7 @@ end;
 procedure TArena.SetState(const State: TPickleValue);
 begin
   FSize := MpInt(State.Items[0]);
-  FHandle := MpInt(State.Items[1]);
+  FHandle := InheritedHandle(MpInt(State.Items[1]));
   Map;
 end;
 {$ELSE}
@@ -850,9 +850,19 @@ begin
   { a single value has the length -1 }
   if ALength >= 0 then
     N := N * ALength;
+  AllocateBytes(N);
+end;
+
+procedure TMpRaw.AllocateBytes(N: Int64);
+begin
   FBuffer := TMpBuffer.Create(N);
   { the block can have old data in it }
   FillChar(FBuffer.Memory^, N, 0);
+end;
+
+function TMpRaw.ByteSize: Int64;
+begin
+  Result := FBuffer.Size;
 end;
 
 destructor TMpRaw.Destroy;
@@ -1422,6 +1432,19 @@ function c_shm_open(Name: PChar; Flags: Integer; Mode: Cardinal): Integer;
 function c_shm_unlink(Name: PChar): Integer; cdecl;
   external SHM_LIB name 'shm_unlink';
 
+{ what the resource tracker does with a name that is left }
+procedure RemoveResource(Kind: Integer; const Name: string);
+begin
+  case RESOURCE_KINDS[Kind] of
+    'semaphore':
+      if c_sem_unlink(PChar(Name)) < 0 then
+        raise PyOSError(fpGetCErrno);
+    'shared_memory':
+      if c_shm_unlink(PChar(Name)) < 0 then
+        raise PyOSError(fpGetCErrno, PythonReprStr(Name));
+  end;
+end;
+
 { -1 with an errno }
 function ShmOpen(const Name: string; Flags: Integer): LongInt;
 begin
@@ -1470,6 +1493,11 @@ begin
     raise PyOSError(fpGetErrno);
   FSize := Info_.st_size;
   FBuf := MapShared(Fd, FSize);
+  { only by the one that has made it: Python also does it for the others,
+    and so removes the memory of another program at the end of this one }
+  FCreated := ACreate;
+  if ACreate then
+    MpTrackerRegister(FName, 'shared_memory');
 end;
 
 procedure TMpSharedMemory.Close;
@@ -1490,9 +1518,15 @@ end;
 
 procedure TMpSharedMemory.Unlink;
 begin
+  if FName = '' then
+    Exit;
   { the memory stays until all have closed it }
-  if (FName <> '') and (c_shm_unlink(PChar(FName)) < 0) then
+  if c_shm_unlink(PChar(FName)) < 0 then
     raise PyOSError(fpGetCErrno, PythonReprStr(FName));
+  if not FCreated then
+    { it may belong to a program with another tracker }
+    MpTrackerRegister(FName, 'shared_memory');
+  MpTrackerUnregister(FName, 'shared_memory');
 end;
 
 function TMpSharedMemory.GetName: string;
@@ -1735,8 +1769,11 @@ begin
     for I := 0 to High(L.Items) do
       SetPacking(I, Formats[I], L.Items[I]);
   except
-    { in Python the resource tracker does it at the end }
-    FShm.Unlink;
+    {$IFDEF UNIX}
+    { else the resource tracker does it at the end }
+    if not HasTracker then
+      FShm.Unlink;
+    {$ENDIF}
     raise;
   end;
 end;
@@ -1988,6 +2025,9 @@ begin
   raise EPyValueError.Create(MpRepr(V) + ' not in this container');
 end;
 
+procedure InitStructs; forward;
+procedure DoneStructs; forward;
+
 procedure InitMemory;
 begin
   SharedHeap := TSharedHeap.Create;
@@ -2000,6 +2040,7 @@ begin
   MpRegisterClass(TMpArray);
   MpRegisterClass(TMpSharedMemory);
   MpRegisterClass(TMpShareableList);
+  InitStructs;
 end;
 
 procedure DoneMemory;
@@ -2010,4 +2051,5 @@ begin
     { forked children have none of their own yet }
     SharedHeap.FArenas[I].Free;
   FreeAndNil(SharedHeap);
+  DoneStructs;
 end;

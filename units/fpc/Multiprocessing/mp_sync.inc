@@ -70,6 +70,7 @@ type
 procedure TSemName.Unlink;
 begin
   c_sem_unlink(PChar(Name));
+  MpTrackerUnregister(Name, 'semaphore');
   Free;
 end;
 {$ENDIF}
@@ -127,6 +128,8 @@ begin
   begin
     { a new process needs the name to open it }
     FHasName := True;
+    { so that it does not stay when this process is killed }
+    MpTrackerRegister(FName, 'semaphore');
     N := TSemName.Create;
     N.Name := FName;
     FCleanup := TFinalizer.Create(@N.Unlink, 0);

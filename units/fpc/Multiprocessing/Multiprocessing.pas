@@ -4,8 +4,9 @@ unit Multiprocessing;
 
   Translated from CPython 3.12 (PSF-2.0; see NOTICE.md and LICENSE-PSF.txt):
   Lib/multiprocessing process, context, popen_fork, popen_spawn_posix,
-  popen_spawn_win32, spawn, util, synchronize, queues, connection, heap,
-  sharedctypes, shared_memory, pool and managers, and
+  popen_forkserver, popen_spawn_win32, spawn, forkserver, util,
+  resource_tracker, synchronize, queues, connection, reduction,
+  resource_sharer, heap, sharedctypes, shared_memory, pool and managers, and
   Modules/_multiprocessing/semaphore.c.
 
   A function that runs in another process is a plain Pascal function that
@@ -21,9 +22,9 @@ unit Multiprocessing;
 
   Python finds the function in the new process by its name. This port does so
   too where the new process does not share memory with the old one, which are
-  the start method "spawn" (the only one on Windows) and all calls through a
-  pool or a manager. Such functions are made known with
-  MpRegister('Work', @Work), and with "spawn" the program starts with these
+  the start methods "spawn" (the only one on Windows) and "forkserver" (on
+  Linux), and all calls through a pool or a manager. Such functions are made known with
+  MpRegister('Work', @Work), and with these two the program starts with these
   calls and then with MpFreezeSupport, like a frozen Python program.
 
   Adaptations:
@@ -33,30 +34,39 @@ unit Multiprocessing;
   - None as a timeout is MP_NONE. A key or name '' is None, and so are 0 for
     MaxTasksPerChild and ChunkSize. An Initial value None is one that is
     left out.
-  - Keyword arguments of targets are left out, and sys.argv is not passed on.
+  - Functions with keyword arguments have a parameter more, a dict. MpArgv
+    has the arguments of the main program, also in its children.
   - A class with a Run of its own can only be started with "fork".
   - An exception from another process is raised as the class of the same name
     (EPyValueError for ValueError), or as EMpOtherError with the name. It has
     a text and no other arguments.
-  - An object that is not given to a new process, but sent through a queue or
-    pipe, has to be a proxy or shared memory.
+  - A connection, a proxy, shared memory or a socket (as TMpSocket) can go
+    through a queue or pipe to a process that runs already, on Linux and
+    Windows. Locks, queues and values can only be given to a new process, as
+    in Python.
+  - The structures of ctypes are described at run time (TMpStructType), with
+    the gaps that C has. A list does where ctypes wants a tuple. Pointers and
+    bit fields are not there.
   - An exception in a callback of a pool is printed. In Python it ends the
     thread for the results, so that the pool hangs.
   - A function without a registered name is an error of its task.
   - An index of a TMpShareableList before its start raises IndexError; Python
     reads other parts of the memory then.
   - Managers: a type of their own is a descendant of TMpManaged or a function
-    that gives one, and names its methods in Exposed. Pools and iterators of
-    users are not offered as types. The objects of managers understand each
+    that gives one, and names its methods in Exposed. The objects of managers understand each
     other only in programs with this unit: Python sends slices and
     exceptions as objects of its own. Pipes, listeners and clients work
     between the two for all values that the unit Pickle has.
-  - The names of semaphores and shared memory that a killed process leaves
-    behind are not removed, because there is no resource tracker process.
+  - The resource tracker and the fork server are this program, which starts
+    itself with an option that no program should use (--multiprocessing-...);
+    the initialization of this unit and MpFreezeSupport see it. Instead of
+    modules, the fork server preloads by calling registered functions.
+  - The tracker only keeps shared memory for the program that has made it. In
+    Python 3.12 a program that attaches to the memory of another one removes
+    it when it ends.
+  - A library (not a program) has no tracker.
+  - The serializer "xmlrpclib" of managers is in the unit MpXmlRpc.
   - SIGPIPE is ignored from the first pipe on, as in Python.
-  - Not ported: the start method "forkserver", sending connections and
-    sockets between running processes, ctypes structures, the
-    xmlrpclib serializer, SharedMemoryManager.
   - After a fork in a program with threads the child gets its memory from the
     C library, because the heap of Free Pascal may be locked.
   - Programs using this unit must list cthreads first in their uses clause on
@@ -141,9 +151,15 @@ type
 
   TMpFunc = function(const Args: TPickleValue): TPickleValue;
   TMpProc = procedure(const Args: TPickleValue);
+  { with keyword arguments, which are a dict }
+  TMpKwFunc = function(const Args, Kwds: TPickleValue): TPickleValue;
+  TMpKwProc = procedure(const Args, Kwds: TPickleValue);
+  { one of these }
   TMpCallable = record
     Func: TMpFunc;
     Proc: TMpProc;
+    KwFunc: TMpKwFunc;
+    KwProc: TMpKwProc;
   end;
 
   TMpContext = class;
@@ -188,16 +204,22 @@ type
     FSentinel, FOther: TMpHandle;
     {$IFDEF UNIX}
     FFds: array of LongInt;
+    { it is not a child of this process }
+    FForkserver: Boolean;
     procedure SendSignal(Sig: Integer);
     procedure LaunchFork(P: TMpProcess);
     procedure LaunchSpawn(P: TMpProcess);
+    {$IFDEF LINUX}
+    procedure LaunchForkserver(P: TMpProcess);
+    function WaitForkserver(Timeout: Double): Boolean;
+    {$ENDIF}
     function PollFlag(Flag: Integer): Boolean;
     {$ELSE}
     procedure Launch(P: TMpProcess);
     {$ENDIF}
     function DuplicateForChild(H: TMpHandle): TMpHandle;
   public
-    constructor Create(P: TMpProcess; Fork: Boolean);
+    constructor Create(P: TMpProcess; const Method: string);
     destructor Destroy; override;
     { these give False for None }
     function Poll: Boolean;
@@ -210,8 +232,8 @@ type
 
   TMpProcess = class(TMpObject)
   private
-    FTarget: TMpProc;
-    FArgs: TPickleValue;
+    FTarget: TMpCallable;
+    FArgs, FKwargs: TPickleValue;
     FIdentity: array of Integer;
     FAuthkey: RawByteString;
     FDaemon: Boolean;
@@ -242,6 +264,10 @@ type
     constructor CreateTuple(ATarget: TMpProc; const AArgs: TPickleValue;
       const AName: string = ''; ADaemon: TMpDaemon = mdInherit;
       ACtx: TMpContext = nil);
+    { with a tuple and a dict of keyword arguments }
+    constructor Create(ATarget: TMpKwProc; const AArgs,
+      AKwargs: TPickleValue; const AName: string = '';
+      ADaemon: TMpDaemon = mdInherit; ACtx: TMpContext = nil);
     { closes; does not wait for a running process }
     destructor Destroy; override;
     procedure Run; virtual;
@@ -407,6 +433,7 @@ type
   private
     FHandle: TMpHandle;
     FClosed, FReadable, FWritable: Boolean;
+    FSerializer: string;
     procedure CheckClosed;
     procedure CheckReadable;
     procedure CheckWritable;
@@ -451,6 +478,10 @@ type
     procedure WriteAll(Buf: PByte; Size: Int64);
     procedure ReadAll(Buf: PByte; Size: Int64);
   protected
+    {$IFDEF WINDOWS}
+    function GetState: TPickleValue; override;
+    procedure SetState(const State: TPickleValue); override;
+    {$ENDIF}
     procedure DoClose; override;
     procedure DoSend(Buf: PByte; Size: Int64); override;
     function DoRecv(MaxSize: Int64; out Data: TByteArray): Boolean;
@@ -471,6 +502,27 @@ type
     function PyType: string; override;
   end;
   {$ENDIF}
+
+  { a socket as an argument, or for a queue or a pipe }
+  TMpSocket = class(TMpObject)
+  private
+    FSocket: TPySocket;
+    FOwned: Boolean;
+  protected
+    {$IF DEFINED(LINUX) OR DEFINED(WINDOWS)}
+    function GetState: TPickleValue; override;
+    procedure SetState(const State: TPickleValue); override;
+    {$ENDIF}
+    function PyType: string; override;
+  public
+    { if Owned, it frees the socket }
+    constructor Create(ASocket: TPySocket; AOwned: Boolean = False);
+    destructor Destroy; override;
+    { the socket, which then belongs to the caller }
+    function Detach: TPySocket;
+    function Repr: string; override;
+    property Socket: TPySocket read FSocket;
+  end;
 
   TMpListenerImpl = class;
 
@@ -605,8 +657,10 @@ type
   end;
 
   {$I mp_memory_decl.inc}
+  {$I mp_struct_decl.inc}
   {$I mp_pool_decl.inc}
   {$I mp_managers_decl.inc}
+  {$I mp_managed_decl.inc}
 
   { ---- contexts ---- }
 
@@ -638,7 +692,7 @@ type
       TMpArray;
     { started }
     function NewManager: TMpManager;
-    { 'fork' or 'spawn' }
+    { 'fork', 'spawn' or 'forkserver' }
     property StartMethod: string read GetStartMethod;
   end;
 
@@ -672,6 +726,8 @@ function MpLoads(const Data: TByteArray): TPickleValue;
 
 procedure MpRegister(const Name: string; Func: TMpFunc); overload;
 procedure MpRegister(const Name: string; Proc: TMpProc); overload;
+procedure MpRegister(const Name: string; Func: TMpKwFunc); overload;
+procedure MpRegister(const Name: string; Proc: TMpKwProc); overload;
 { a class of the program; the name is that of the class }
 procedure MpRegisterClass(AClass: TMpObjectClass);
 { in a process that was spawned: does its work and ends it }
@@ -684,6 +740,8 @@ function MpCurrentProcess: TMpProcess;
 function MpParentProcess: TMpParentProcess;
 function MpActiveChildren: TMpProcessArray;
 function MpCpuCount: Integer;
+{ sys.argv: the arguments of the first process, also in all others }
+function MpArgv: TStringArray;
 { sys.exit() for a target: with a number, or with a text for stderr }
 procedure MpExit(Code: Integer = 0);
 procedure MpExit(const Text: string);
@@ -699,6 +757,24 @@ function MpGetAllStartMethods: TStringArray;
 { the program for "spawn", which is this one by default }
 procedure MpSetExecutable(const Path: string);
 function MpGetExecutable: string;
+{ functions that the fork server calls once, before it forks the first
+  process, by their names; unknown ones are left out }
+procedure MpSetForkserverPreload(const Names: array of string);
+
+{$IFDEF UNIX}
+{ ---- the resource tracker ---- }
+
+{ It is a process that removes the semaphores and shared memory that killed
+  processes leave behind, and starts by itself when it is needed. RType is
+  'semaphore' or 'shared_memory'. }
+procedure MpTrackerEnsureRunning;
+function MpTrackerGetFd: LongInt;
+procedure MpTrackerRegister(const Name, RType: string);
+procedure MpTrackerUnregister(const Name, RType: string);
+{$ENDIF}
+{$IFDEF LINUX}
+procedure MpForkserverEnsureRunning;
+{$ENDIF}
 
 { ---- connections ---- }
 
@@ -715,6 +791,32 @@ function MpWait(const Objects: array of TObject; Timeout: Double = MP_NONE):
 procedure MpDeliverChallenge(C: TMpConnection; const Authkey: RawByteString;
   const DigestName: string = 'sha256');
 procedure MpAnswerChallenge(C: TMpConnection; const Authkey: RawByteString);
+
+{ a handle for another process, over a connection to it: on Unix a socket,
+  that is a pipe with Duplex }
+procedure MpSendHandle(C: TMpConnection; Handle: TMpHandle;
+  DestinationPid: Integer);
+function MpRecvHandle(C: TMpConnection): TMpHandle;
+{ ends the thread that hands out connections and sockets which were sent,
+  and closes those that nobody has fetched }
+procedure MpStopSharer(Timeout: Double = MP_NONE);
+
+{ sharedctypes.copy: a new object with the same contents }
+function MpCopyRaw(Obj: TMpRaw): TMpRaw;
+
+{ another form than pickles for what a manager and its clients send; the
+  unit MpXmlRpc has the one named xmlrpclib }
+type
+  TMpDumps = function(const V: TPickleValue): TByteArray;
+  TMpLoads = function(const Data: TByteArray): TPickleValue;
+  TMpSerializer = record
+    Name: string;
+    Dumps: TMpDumps;
+    Loads: TMpLoads;
+  end;
+
+procedure MpRegisterSerializer(const Name: string; Dumps: TMpDumps;
+  Loads: TMpLoads);
 
 { ---- util ---- }
 
@@ -738,19 +840,29 @@ implementation
 uses
   {$IFDEF UNIX}InitC, Os, {$ENDIF}{$IFDEF LINUX}Syscall, {$ENDIF}
   Math, BigNum, StringX, Json, HashLib, Signal, Logging, Traceback,
-  Tempfile, Secrets;
+  Tempfile, Secrets, Warnings;
 
 {$I mp_base.inc}
+{$I mp_tracker.inc}
 {$I mp_sync.inc}
 {$I mp_connection.inc}
 {$I mp_queues.inc}
 {$I mp_process.inc}
+{$I mp_forkserver.inc}
+{$I mp_reduction.inc}
 {$I mp_memory.inc}
+{$I mp_struct.inc}
 {$I mp_pool.inc}
 {$I mp_managers.inc}
+{$I mp_managed.inc}
 
 initialization
   InitBase;
+  {$IFDEF UNIX}
+  if (ParamStr(1) = TRACKER_OPTION) and (ParamCount = 2) then
+    { does not come back }
+    RunTracker(StrToInt(ParamStr(2)));
+  {$ENDIF}
   InitProcess;
   InitMemory;
   InitManagers;
@@ -759,5 +871,8 @@ finalization
   DoneProcess;
   DropStates(PickleNone);
   DoneMemory;
+  {$IFDEF UNIX}
+  StopTracker;
+  {$ENDIF}
   DoneBase;
 end.

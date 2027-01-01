@@ -2,6 +2,9 @@
 
 const
   SPAWN_OPTION = '--multiprocessing-fork';
+  {$IFDEF LINUX}
+  FORKSERVER_OPTION = '--multiprocessing-forkserver';
+  {$ENDIF}
 
 type
   { _children; a process whose object was freed is still joined at the end }
@@ -20,12 +23,28 @@ var
   { a spawned process that has not got its work yet }
   Inheriting: Boolean = False;
   InForkedChild: Boolean = False;
-  ForkContext, SpawnContext, DefaultContext: TMpContext;
+  ForkContext, SpawnContext, ForkserverContext, DefaultContext: TMpContext;
+  { the arguments of the first process }
+  Argv: TStringArray;
   { the name of the start method of the default context, '' if not chosen }
   ActualMethod: string = '';
   Executable: string = '';
+  SharerLock: TRTLCriticalSection;
+  {$IFDEF LINUX}
+  ForkServerLock: TRTLCriticalSection;
+  ForkServerAddress: string = '';
+  { the server lives until all copies of this one are closed }
+  ForkServerAlive: LongInt = -1;
+  { 0 if another process has started it }
+  ForkServerPid: TPid = 0;
+  { what the server calls once, before it forks }
+  Preload: array of string;
+  {$ENDIF}
 
 procedure PoolWorker(const Args: TPickleValue); forward;
+{$IFDEF LINUX}
+procedure RunForkServer; forward;
+{$ENDIF}
 procedure DropStates(const Address: TPickleValue); forward;
 
 { ---- contexts ---- }
@@ -50,6 +69,10 @@ begin
   {$IFDEF UNIX}
   if Method = 'fork' then
     Exit(ForkContext);
+  {$ENDIF}
+  {$IFDEF LINUX}
+  if Method = 'forkserver' then
+    Exit(ForkserverContext);
   {$ENDIF}
   raise EPyValueError.Create('cannot find context for ' +
     PythonReprStr(Method));
@@ -80,7 +103,7 @@ begin
   {$ELSE}
   { the default comes first }
   if PlatformMethod = 'fork' then
-    Result := ['fork', 'spawn']
+    Result := ['fork', 'spawn'{$IFDEF LINUX}, 'forkserver'{$ENDIF}]
   else
     Result := ['spawn', 'fork'];
   {$ENDIF}
@@ -271,6 +294,11 @@ begin
   LeaveCriticalSection(BaseLock);
 end;
 
+function MpArgv: TStringArray;
+begin
+  Result := Argv;
+end;
+
 function MpCurrentProcess: TMpProcess;
 begin
   Result := CurrentProcess;
@@ -334,6 +362,8 @@ begin
   {$POP}
 end;
 
+procedure SettleSharer; forward;
+
 procedure ExitFunction;
 var
   I: Integer;
@@ -364,6 +394,7 @@ begin
     List[I].Popen.Wait;
   end;
   CleanupChildren;
+  SettleSharer;
   Debug('running the remaining "atexit" finalizers');
   RunFinalizers(Low(Integer));
 end;
@@ -421,8 +452,21 @@ constructor TMpProcess.CreateTuple(ATarget: TMpProc;
 begin
   inherited Create;
   Init(AName, ADaemon, ACtx);
-  FTarget := ATarget;
+  FTarget := ProcCallable(ATarget);
   FArgs := AArgs;
+  FKwargs := PickleDict;
+end;
+
+constructor TMpProcess.Create(ATarget: TMpKwProc; const AArgs,
+  AKwargs: TPickleValue; const AName: string; ADaemon: TMpDaemon;
+  ACtx: TMpContext);
+begin
+  inherited Create;
+  Init(AName, ADaemon, ACtx);
+  FTarget := NoCallable;
+  FTarget.KwProc := ATarget;
+  FArgs := AArgs;
+  FKwargs := AKwargs;
 end;
 
 destructor TMpProcess.Destroy;
@@ -462,6 +506,8 @@ begin
     Result := 'ForkProcess'
   else if FStartMethod = 'spawn' then
     Result := 'SpawnProcess'
+  else if FStartMethod = 'forkserver' then
+    Result := 'ForkServerProcess'
   else
     Result := 'Process';
 end;
@@ -497,8 +543,9 @@ begin
   PickleListAppend(Result, PickleInt(FParentPid));
   PickleListAppend(Result, PickleStr(FParentName));
   PickleListAppend(Result, PickleStr(FStartMethod));
-  PickleListAppend(Result, FunctionName(ProcCallable(FTarget)));
+  PickleListAppend(Result, FunctionName(FTarget));
   PickleListAppend(Result, FArgs);
+  PickleListAppend(Result, FKwargs);
 end;
 
 procedure TMpProcess.SetState(const State: TPickleValue);
@@ -515,8 +562,9 @@ begin
   FParentPid := MpInt(State.Items[4]);
   FParentName := State.Items[5].StringValue;
   FStartMethod := State.Items[6].StringValue;
-  FTarget := FunctionOf(State.Items[7]).Proc;
+  FTarget := FunctionOf(State.Items[7]);
   FArgs := State.Items[8];
+  FKwargs := State.Items[9];
 end;
 
 procedure TMpProcess.CheckClosed;
@@ -528,8 +576,8 @@ end;
 procedure TMpProcess.Run;
 begin
   { a class of the program can do something else here }
-  if Assigned(FTarget) then
-    FTarget(FArgs);
+  if IsCallable(FTarget) then
+    CallIt(FTarget, FArgs, FKwargs);
 end;
 
 procedure CheckNotInheriting;
@@ -548,8 +596,6 @@ begin
 end;
 
 procedure TMpProcess.Start;
-var
-  Fork: Boolean;
 begin
   { all these are the rules of Python }
   CheckClosed;
@@ -563,12 +609,12 @@ begin
       'have children');
   { a good moment to look after those that have ended }
   CleanupChildren;
-  Fork := Method = 'fork';
-  if not Fork then
+  if Method <> 'fork' then
     CheckNotInheriting;
-  FPopen := TMpPopen.Create(Self, Fork);
+  FPopen := TMpPopen.Create(Self, Method);
   { not needed any more }
   FArgs := PickleTuple;
+  FKwargs := PickleDict;
   FStarted := True;
   AddChild(Self);
 end;
@@ -749,6 +795,16 @@ begin
 end;
 {$ENDIF}
 
+{ what was copied from the parent must not run in its child }
+procedure ForgetParent;
+begin
+  InForkedChild := False;
+  Exiting := False;
+  Finalizers := nil;
+  { the connections of the parent }
+  DropStates(PickleNone);
+end;
+
 function TMpProcess.Bootstrap(ParentSentinel: TMpHandle): Integer;
 var
   Watched: TMpObject;
@@ -770,19 +826,13 @@ begin
       ParentProcess.FPid := FParentPid;
       ParentProcess.FSentinel := ParentSentinel;
       if InForkedChild then
-      { what was copied from the parent must not run here }
+        ForgetParent;
+      { tell all objects that they live in a new process now }
+      Watched := FirstWatched;
+      while Watched <> nil do
       begin
-        Exiting := False;
-        Finalizers := nil;
-        { the connections of the parent }
-        DropStates(PickleNone);
-        { tell all objects that they live in a new process now }
-        Watched := FirstWatched;
-        while Watched <> nil do
-        begin
-          Watched.AfterFork;
-          Watched := Watched.FNext;
-        end;
+        Watched.AfterFork;
+        Watched := Watched.FNext;
       end;
       Info('child process calling self.run()');
       try
@@ -857,19 +907,24 @@ end;
 { get_preparation_data, and the process }
 function SpawnData(P: TMpProcess): TPickleValue;
 var
-  Level: Integer;
+  Level, I: Integer;
+  Arguments: TPickleValue;
 begin
   { -1 stands for no logger }
   Level := -1;
   if Logger <> nil then
     Level := Logger.GetEffectiveLevel;
+  Arguments := PickleList;
+  for I := 0 to High(Argv) do
+    PickleListAppend(Arguments, PickleStr(Argv[I]));
   Result := MpArgs([LoggingToStderr, Level, MpGetStartMethod,
-    GetCurrentDir, TempDirectory, P]);
+    GetCurrentDir, TempDirectory, P, @Arguments]);
 end;
 
 function PrepareSpawned(const Data: TByteArray): TMpProcess;
 var
   V: TPickleValue;
+  I: Integer;
 begin
   { the logger first, so that it sees the objects being made }
   V := PickleLoads(Data);
@@ -883,6 +938,9 @@ begin
   ActualMethod := V.Items[2].StringValue;
   SetCurrentDir(V.Items[3].StringValue);
   TempDirectory := V.Items[4].StringValue;
+  SetLength(Argv, Length(V.Items[6].Items));
+  for I := 0 to High(Argv) do
+    Argv[I] := V.Items[6].Items[I].StringValue;
   { now again, with the objects }
   V := MpLoads(Data);
   Result := TMpProcess(MpObj(V.Items[5]));
@@ -890,7 +948,7 @@ end;
 
 { ---- popen ---- }
 
-constructor TMpPopen.Create(P: TMpProcess; Fork: Boolean);
+constructor TMpPopen.Create(P: TMpProcess; const Method: string);
 begin
   inherited Create;
   { else a forked child would write it once more }
@@ -898,13 +956,18 @@ begin
   FSentinel := -1;
   FOther := -1;
   {$IFDEF UNIX}
-  if Fork then
-    LaunchFork(P)
+  case Method of
+    'fork': LaunchFork(P);
+    {$IFDEF LINUX}
+    'forkserver': LaunchForkserver(P);
+    {$ENDIF}
   else
     LaunchSpawn(P);
+  end;
   {$ELSE}
-  if Fork then
-    raise EPyValueError.Create('cannot find context for ''fork''');
+  if Method <> 'spawn' then
+    raise EPyValueError.Create('cannot find context for ' +
+      PythonReprStr(Method));
   Launch(P);
   {$ENDIF}
 end;
@@ -912,6 +975,10 @@ end;
 function TMpPopen.Poll: Boolean;
 begin
   {$IFDEF UNIX}
+  {$IFDEF LINUX}
+  if FForkserver then
+    Exit(WaitForkserver(0));
+  {$ENDIF}
   Result := FHasReturnCode or PollFlag(WNOHANG);
   {$ELSE}
   Result := Wait(0);
@@ -919,7 +986,6 @@ begin
 end;
 
 {$IFDEF UNIX}
-procedure c_exit(Code: LongInt); cdecl; external 'c' name '_exit';
 {$ENDIF}
 
 { Threads that still run must not see the units go away, which a program
@@ -975,6 +1041,10 @@ begin
   { a process can only be asked once }
   if FHasReturnCode then
     Exit(True);
+  {$IFDEF LINUX}
+  if FForkserver then
+    Exit(WaitForkserver(Timeout));
+  {$ENDIF}
   if not IsNone(Timeout) then
   begin
     Box := TMpHandleBox.Create(FSentinel);
@@ -1023,45 +1093,70 @@ begin
   FFds[High(FFds)] := H;
   { the number stays the same there }
   Result := H;
+  { but the system chooses a new one when it goes through a socket }
+  if FForkserver then
+    Result := High(FFds);
 end;
 
-function c_fork: LongInt; cdecl; external 'c' name 'fork';
-function c_execv(Path: PChar; Argv: PPChar): LongInt; cdecl;
-  external 'c' name 'execv';
-
-procedure TMpPopen.LaunchFork(P: TMpProcess);
+{ fork, with all units told about it; Err is the error, if it fails }
+function ForkHere(out Err: Integer): TPid;
 var
-  ParentR, ChildW, ChildR, ParentW: LongInt;
-  Code: Integer;
   Threads: Boolean;
 begin
-  IgnoreSigPipe;
-  { closes when the child has gone }
-  OpenPipe(ParentR, ChildW);
-  { closes when the parent has gone }
-  OpenPipe(ChildR, ParentW);
-  Code := 1;
   { the functions of os.register_at_fork }
   Os.OsBeforeFork;
   { only then another thread can be inside of the heap }
   Threads := IsMultiThread;
   { no other thread may be in our lists or in the log now }
   EnterCriticalSection(BaseLock);
+  EnterCriticalSection(TrackerLock);
   LogBeforeFork;
-  FPid := c_fork;
+  Result := c_fork;
   { from here on the child }
-  if FPid = 0 then
+  if Result = 0 then
   begin
     { before anything takes memory }
     if Threads then
       UseCHeap;
-    { the thread that could hold it does not exist here }
+    { the thread that could hold them does not exist here }
     InitCriticalSection(BaseLock);
+    InitCriticalSection(TrackerLock);
+    {$IFDEF LINUX}
+    InitCriticalSection(ForkServerLock);
+    { these are children of the parent }
+    ForkServerPid := 0;
+    {$ENDIF}
+    TrackerPid := 0;
     LogAfterFork(True);
     InForkedChild := True;
+    ThreadingAfterFork;
+    Os.OsAfterForkInChild;
+    Err := 0;
+    Exit;
+  end;
+  { the parent goes on here }
+  Err := fpGetCErrno;
+  LogAfterFork(False);
+  LeaveCriticalSection(TrackerLock);
+  LeaveCriticalSection(BaseLock);
+  Os.OsAfterForkInParent;
+end;
+
+procedure TMpPopen.LaunchFork(P: TMpProcess);
+var
+  ParentR, ChildW, ChildR, ParentW: LongInt;
+  Code: Integer;
+begin
+  IgnoreSigPipe;
+  { closes when the child has gone }
+  OpenPipe(ParentR, ChildW);
+  { closes when the parent has gone }
+  OpenPipe(ChildR, ParentW);
+  FPid := ForkHere(Code);
+  if FPid = 0 then
+  begin
+    Code := 1;
     try
-      ThreadingAfterFork;
-      Os.OsAfterForkInChild;
       fpClose(ParentR);
       fpClose(ParentW);
       Code := P.Bootstrap(ChildR);
@@ -1071,11 +1166,6 @@ begin
     { without the end of the units, which belong to the parent }
     c_exit(Code);
   end;
-  { the parent goes on here }
-  Code := fpGetCErrno;
-  LogAfterFork(False);
-  LeaveCriticalSection(BaseLock);
-  Os.OsAfterForkInParent;
   { these belong to the child }
   fpClose(ChildW);
   fpClose(ChildR);
@@ -1086,110 +1176,10 @@ begin
     raise PyOSError(Code);
 end;
 
-{ closes the descriptors from First to Last }
-procedure CloseRange(First, Last: LongInt);
-var
-  I: LongInt;
-begin
-  if First > Last then
-    Exit;
-  {$IFDEF LINUX}
-  { close_range, which old systems do not have }
-  if do_syscall(436, First, Last, 0) = 0 then
-    Exit;
-  {$ENDIF}
-  { one by one that would take too long }
-  if Last > 65535 then
-    Last := 65535;
-  for I := First to Last do
-    fpClose(I);
-end;
-
-{ Starts the program with the descriptors Fds and nothing else. After the
-  fork only system calls are made. }
-function SpawnPassFds(const Path: string; const Args: array of string;
-  Fds: array of LongInt): Integer;
-var
-  Argv: array of PChar;
-  I, J, T, First, Err: LongInt;
-  ErrR, ErrW: LongInt;
-begin
-  Argv := nil;
-  { one more for the pointer nil at the end }
-  SetLength(Argv, Length(Args) + 1);
-  for I := 0 to High(Args) do
-    Argv[I] := PChar(Args[I]);
-  OpenPipe(ErrR, ErrW);
-  Result := c_fork;
-  if Result = 0 then
-  begin
-    { these must stay open in the new program }
-    for I := 0 to High(Fds) do
-      fpFcntl(Fds[I], F_SETFD, 0);
-    { sort them, with the pipe for the error }
-    for I := 0 to High(Fds) - 1 do
-      for J := I + 1 to High(Fds) do
-        if Fds[J] < Fds[I] then
-        begin
-          T := Fds[I];
-          Fds[I] := Fds[J];
-          Fds[J] := T;
-        end;
-    { 0 to 2 are the streams, which stay }
-    First := 3;
-    for I := 0 to High(Fds) do
-    begin
-      { the pipe for the error lies in the gap, so leave it }
-      if (ErrW >= First) and (ErrW < Fds[I]) then
-      begin
-        CloseRange(First, ErrW - 1);
-        First := ErrW + 1;
-      end;
-      CloseRange(First, Fds[I] - 1);
-      if Fds[I] >= First then
-        First := Fds[I] + 1;
-    end;
-    { it can also lie behind all others }
-    if ErrW >= First then
-    begin
-      CloseRange(First, ErrW - 1);
-      First := ErrW + 1;
-    end;
-    { all the rest }
-    CloseRange(First, High(LongInt));
-    { comes back only when it fails }
-    c_execv(PChar(Path), @Argv[0]);
-    Err := fpGetCErrno;
-    { the parent reads it from the pipe }
-    fpWrite(ErrW, Err, SizeOf(Err));
-    c_exit(255);
-  end;
-  Err := 0;
-  if Result < 0 then
-    Err := fpGetCErrno;
-  { so the read ends when the child has closed its end }
-  fpClose(ErrW);
-  if Result > 0 then
-  begin
-    repeat
-      I := fpRead(ErrR, Err, SizeOf(Err));
-    until (I >= 0) or (fpGetErrno <> ESysEINTR);
-    { closed without a word, so the program runs }
-    if I <> SizeOf(Err) then
-      Err := 0
-    else
-      { the child has ended already }
-      fpWaitPid(Result, J, 0);
-  end;
-  fpClose(ErrR);
-  if Err <> 0 then
-    raise PyOSError(Err, PythonReprBytes(Path));
-end;
-
 procedure TMpPopen.LaunchSpawn(P: TMpProcess);
 var
   Data: TByteArray;
-  ParentR, ChildW, ChildR, ParentW: LongInt;
+  ParentR, ChildW, ChildR, ParentW, Tracker: LongInt;
   Pipe: TMpStreamConnection;
   Exe: string;
 begin
@@ -1210,8 +1200,12 @@ begin
     { the two ends that the child needs }
     DuplicateForChild(ChildR);
     DuplicateForChild(ChildW);
-    FPid := SpawnPassFds(Exe, [Exe, SPAWN_OPTION, 'pipe_handle=' +
-      IntToStr(ChildR)], FFds);
+    { all processes of a program have the same tracker }
+    Tracker := MpTrackerGetFd;
+    if Tracker >= 0 then
+      DuplicateForChild(Tracker);
+    FPid := SpawnPassFds(Exe, [Exe, SPAWN_OPTION, 'tracker_fd=' +
+      IntToStr(Tracker), 'pipe_handle=' + IntToStr(ChildR)], FFds);
   finally
     fpClose(ChildR);
     fpClose(ChildW);
@@ -1430,6 +1424,11 @@ var
   S: string;
   PipeHandle, ParentPid: Int64;
 begin
+  {$IFDEF LINUX}
+  if ParamStr(1) = FORKSERVER_OPTION then
+    { does not come back }
+    RunForkServer;
+  {$ENDIF}
   { a normal start of the program }
   if ParamStr(1) <> SPAWN_OPTION then
     Exit;
@@ -1442,7 +1441,15 @@ begin
     if Copy(S, 1, 12) = 'pipe_handle=' then
       PipeHandle := StrToInt64(Copy(S, 13, MaxInt))
     else if Copy(S, 1, 11) = 'parent_pid=' then
-      ParentPid := StrToInt64(Copy(S, 12, MaxInt));
+      ParentPid := StrToInt64(Copy(S, 12, MaxInt))
+    {$IFDEF UNIX}
+    else if Copy(S, 1, 11) = 'tracker_fd=' then
+    begin
+      TrackerFd := StrToInt(Copy(S, 12, MaxInt));
+      if TrackerFd >= 0 then
+        SetCloseOnExec(TrackerFd);
+    end
+    {$ENDIF};
   end;
   { does not come back }
   RunSpawned(PipeHandle, ParentPid);
@@ -1456,7 +1463,16 @@ begin
 end;
 
 procedure InitProcess;
+var
+  I: Integer;
 begin
+  InitCriticalSection(SharerLock);
+  {$IFDEF UNIX}
+  InitCriticalSection(TrackerLock);
+  {$IFDEF LINUX}
+  InitCriticalSection(ForkServerLock);
+  {$ENDIF}
+  {$ENDIF}
   { the process that runs this program }
   CurrentProcess := TMpProcess.CreateBare;
   CurrentProcess.FIsMain := True;
@@ -1467,9 +1483,15 @@ begin
   ForkContext.FName := 'fork';
   SpawnContext := TMpContext.Create;
   SpawnContext.FName := 'spawn';
+  ForkserverContext := TMpContext.Create;
+  ForkserverContext.FName := 'forkserver';
   DefaultContext := TMpContext.Create;
   { True in a process made by us, until it has its work }
-  Inheriting := ParamStr(1) = SPAWN_OPTION;
+  Inheriting := (ParamStr(1) = SPAWN_OPTION)
+    {$IFDEF LINUX}or (ParamStr(1) = FORKSERVER_OPTION){$ENDIF};
+  SetLength(Argv, ParamCount + 1);
+  for I := 0 to ParamCount do
+    Argv[I] := ParamStr(I);
   { so the log can show it }
   LogCurrentProcessName := @CurrentProcessName;
   { all classes that can come in a pickle }
@@ -1488,6 +1510,7 @@ begin
   MpRegisterClass(TMpQueue);
   MpRegisterClass(TMpJoinableQueue);
   MpRegisterClass(TMpSimpleQueue);
+  MpRegisterClass(TMpSocket);
 end;
 
 procedure DoneProcess;
@@ -1501,5 +1524,6 @@ begin
     FreeAndNil(CurrentProcess);
   ForkContext.Free;
   SpawnContext.Free;
+  ForkserverContext.Free;
   DefaultContext.Free;
 end;
