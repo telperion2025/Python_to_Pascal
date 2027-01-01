@@ -5,6 +5,9 @@
 netscript.py explains the steps. They work on objects, references and
 containers with names; units/fpc/Weakref/test_Weakref.pas has the same."""
 
+import copy
+import os
+import random
 import re
 import sys
 
@@ -23,6 +26,13 @@ class TNode:
     def bye(self):
         return 'bye ' + self.name
 
+    def __str__(self):
+        return 'node ' + self.name
+
+    @property
+    def size(self):
+        return len(self.name)
+
 
 class TValue(TNode):
     """equal when the names have the same first letter"""
@@ -38,6 +48,18 @@ class TDying(TNode):
 
     def __del__(self):
         print('__del__', self.name, self.runner.alive(self.name))
+
+
+class Labelled(weakref.ref):
+    """a subclass of ref"""
+    __slots__ = 'label',
+
+    def __new__(cls, obj, callback, label):
+        return super().__new__(cls, obj, callback)
+
+    def __init__(self, obj, callback, label):
+        super().__init__(obj, callback)
+        self.label = label
 
 
 KINDS = {'node': TNode, 'value': TValue, 'dying': TDying}
@@ -114,6 +136,25 @@ class Runner(netscript.Runner):
 
     def do_proxy(self, r, obj, cb=''):
         self.refs[r] = weakref.proxy(self.obj(obj), self.callback(cb))
+
+    def do_labelled(self, r, obj, label, cb=''):
+        self.refs[r] = Labelled(self.obj(obj), self.callback(cb), label)
+
+    def do_label(self, r):
+        return self.refs[r].label
+
+    def do_text(self, r):
+        return str(self.refs[r])
+
+    def do_eqobj(self, r, obj):
+        return self.refs[r] == self.obj(obj)
+
+    def do_member(self, r, name, new=''):
+        """an attribute of the referent, through its proxy"""
+        if new:
+            setattr(self.refs[r], name, new)
+        v = getattr(self.refs[r], name)
+        return v() if callable(v) else v
 
     def do_method(self, r, obj, name, cb=''):
         self.refs[r] = weakref.WeakMethod(
@@ -215,6 +256,16 @@ class Runner(netscript.Runner):
             return self.names(r() for r in d.keyrefs())
         elif verb == 'copy':
             self.boxes[a[0]] = d.copy()
+        elif verb == 'or':
+            self.boxes[a[0]] = d | self.boxes[a[1]]
+        elif verb == 'pairs':
+            d.update({self.obj(k): v for k, v in zip(a[::2], a[1::2])})
+        elif verb == 'eq':
+            return d == self.boxes[a[0]]
+        elif verb == 'deepcopy':
+            self.boxes[a[0]] = copy.deepcopy(d)
+        elif verb == 'repr':
+            return repr(d)
         else:
             raise AssertionError(verb)
 
@@ -256,6 +307,18 @@ class Runner(netscript.Runner):
             return self.names(r() for r in d.valuerefs())
         elif verb == 'copy':
             self.boxes[k] = d.copy()
+        elif verb == 'or':
+            self.boxes[k] = d | self.boxes[a[1]]
+        elif verb == 'pairs':
+            d.update({k: self.obj(v) for k, v in zip(a[::2], a[1::2])})
+        elif verb == 'items':
+            return ' '.join('%s=%s' % (k, v.name) for k, v in d.items())
+        elif verb == 'eq':
+            return d == self.boxes[k]
+        elif verb == 'deepcopy':
+            self.boxes[k] = copy.deepcopy(d)
+        elif verb == 'repr':
+            return repr(d)
         else:
             raise AssertionError(verb)
 
@@ -285,6 +348,10 @@ class Runner(netscript.Runner):
             self.boxes[a[0]] = s.copy()
         elif verb == 'eq':
             return s == self.boxes[a[0]]
+        elif verb == 'lt':
+            return s < set(other)
+        elif verb == 'gt':
+            return s > set(other)
         elif verb == 'repr':
             return repr(s)
         elif verb.endswith('update'):
@@ -482,6 +549,82 @@ target|p
 repr|p
 eq|p|q
 end
+new|a
+new|a2|value
+new|a3|value
+new|b|value
+proxy|p|a
+proxy|v|a2
+proxy|w|a3
+ref|r|a
+text|p
+member|p|name
+member|p|size
+member|p|hello
+member|p|nope
+member|p|size|4
+member|p|name|abc
+member|p|size
+member|p|bye
+text|p
+eqobj|p|a
+eqobj|p|b
+eqobj|p|none
+eqobj|v|a3
+eqobj|v|b
+eqobj|r|a
+eq|v|w
+del|a
+text|p
+member|p|name
+member|p|name|x
+member|p|hello
+eqobj|p|a2
+eqobj|r|a
+end
+= Subclasses of ref
+new|a
+labelled|l|a|one
+labelled|m|a|two
+same|l|m
+eq|l|m
+samehash|l|m
+label|l
+label|m
+count|a
+refs|a
+hascallback|l
+ref|r|a
+proxy|p|a
+refs|a
+labelled|n|a|three|cb
+ref|s|a|s
+refs|a
+ref|q|a
+same|q|r
+eq|q|n
+repr|l
+call|l
+drop|m
+refs|a
+del|a
+call|l
+label|l
+repr|l
+eq|l|l
+eq|l|n
+end
+labelled|l|none|x
+new|a
+labelled|l|a|x
+ref|r|a
+refs|a
+proxy|p|a
+refs|a
+drop|r
+ref|r|a
+refs|a
+end
 = Methods
 new|a|value
 new|a2|value
@@ -639,6 +782,83 @@ del|a
 len|f
 len|e
 end
+= More of the dictionaries
+new|a
+new|b
+new|c
+new|x1|value
+new|x2|value
+keydict|d
+k|d|repr
+k|d|pairs|a|1|b|2|a|3
+k|d|items
+keydict|e
+k|d|eq|e
+k|e|pairs|b|2|a|3
+k|d|eq|e
+k|e|put|b|4
+k|d|eq|e
+k|e|put|c|5
+k|d|or|f|e
+k|f|items
+k|e|or|g|d
+k|g|items
+k|d|items
+k|f|eq|g
+k|f|deepcopy|h
+k|h|items
+k|f|eq|h
+del|b
+k|h|items
+k|f|eq|h
+k|d|or|d|d
+k|d|items
+k|d|pairs|none|1
+dropbox|e
+keydict|e
+k|d|clear
+k|d|put|x1|1
+k|e|put|x2|1
+k|d|eq|e
+k|d|or|f|e
+k|f|items
+del|x2
+k|f|items
+k|d|eq|e
+end
+new|a
+new|b
+new|x1|value
+new|x2|value
+valuedict|d
+v|d|repr
+v|d|pairs|k|a|l|b|k|b
+v|d|items
+valuedict|e
+v|d|eq|e
+v|e|pairs|l|b|k|b
+v|d|eq|e
+v|e|put|k|a
+v|d|eq|e
+v|e|put|m|x1
+v|d|or|f|e
+v|f|items
+v|e|or|g|d
+v|g|items
+v|f|eq|g
+v|f|deepcopy|h
+v|h|items
+v|h|eq|f
+v|h|put|m|x2
+v|h|eq|f
+del|b
+v|d|items
+v|f|items
+v|f|eq|h
+del|x1
+v|f|eq|h
+v|d|pairs|z|none
+end
 = Sets
 new|a
 new|b
@@ -672,6 +892,16 @@ s|s|issubset|a|b|c
 s|s|issubset|a
 s|s|issuperset|a
 s|s|issuperset|a|d
+s|s|lt|a
+s|s|lt|a|b
+s|s|lt|a|b|b
+s|s|lt|a|b|c
+s|s|lt|a|c|d
+s|s|gt|a
+s|s|gt|a|a
+s|s|gt
+s|s|gt|a|b
+s|s|gt|c
 s|s|isdisjoint|c|d
 s|s|isdisjoint|b|c
 s|s|update|c|d
@@ -796,5 +1026,90 @@ del|a
 end
 '''
 
+
+def random_script(rnd, count):
+    """steps on six objects, two containers of each kind and references"""
+    out = []
+    objs = ['a1', 'a2', 'b1', 'b2', 'n', 'm']
+    alive = set()
+
+    def new(o):
+        out.append('new|%s|%s' % (o, rnd.choice(['node', 'value'])))
+        alive.add(o)
+    for o in objs:
+        new(o)
+    for d in 'KL':
+        out.append('keydict|' + d)
+    for d in 'VW':
+        out.append('valuedict|' + d)
+    for d in 'ST':
+        out.append('set|' + d)
+    refs = {}
+    for i in range(count):
+        o, o2, o3 = (rnd.choice(objs) for j in range(3))
+        v = str(rnd.randrange(3))
+        d, e = rnd.choice(['KL', 'LK', 'KK'])
+        v1, v2 = rnd.choice(['VW', 'WV', 'VV'])
+        s, t = rnd.choice(['ST', 'TS', 'SS'])
+        k = rnd.choice('xyz')
+        kind = rnd.randrange(10)
+        if kind == 0:
+            if o in alive and rnd.random() < 0.6:
+                out.append('del|' + o)
+                alive.discard(o)
+            else:
+                new(o)
+        elif kind < 4:
+            out.append('k|%s|%s' % (d, rnd.choice([
+                'put|%s|%s' % (o, v), 'put|%s|%s' % (o2, v), 'at|' + o,
+                'del|' + o, 'popd|' + o, 'setdefault|%s|%s' % (o, v),
+                'popitem', 'update|' + e, 'copy|' + e, 'eq|' + e,
+                'or|%s|%s' % (d, e), 'deepcopy|' + e, 'in|' + o,
+                'pairs|%s|%s|%s|%s' % (o, v, o2, v)])))
+            if o in alive or 'del|' not in out[-1]:
+                out.append('k|%s|items' % d)
+        elif kind < 7:
+            out.append('v|%s|%s' % (v1, rnd.choice([
+                'put|%s|%s' % (k, o), 'put|%s|%s' % (k, o2), 'get|' + k,
+                'del|' + k, 'pop|' + k, 'setdefault|%s|%s' % (k, o),
+                'popitem', 'update|' + v2, 'copy|' + v2, 'eq|' + v2,
+                'or|%s|%s' % (v1, v2), 'deepcopy|' + v2, 'in|' + k,
+                'pairs|%s|%s|%s|%s' % (k, o, 'w', o2)])))
+            out.append('v|%s|items' % v1)
+        elif kind < 9:
+            others = '|'.join(x for x in (o, o2, o3) if x in alive)
+            if others:
+                others = '|' + others
+            out.append('s|%s|%s' % (s, rnd.choice([
+                'add|' + o, 'remove|' + o, 'copy|' + t, 'eq|' + t,
+                *[x + others for x in (
+                    'update', 'difference_update', 'intersection_update',
+                    'symmetric_difference_update', 'union', 'difference',
+                    'intersection', 'symmetric_difference', 'issubset',
+                    'issuperset', 'isdisjoint', 'lt', 'gt')]])))
+            if 'intersection_update' in out[-1]:
+                # that of CPython leaves references without a callback in
+                # the set, and the dead ones stay
+                out.append('s|%s|copy|%s' % (s, s))
+            out.append('s|%s|show' % s)
+        else:
+            r = rnd.choice(['r1', 'r2', 'r3', 'r4'])
+            if o in alive:
+                verb = rnd.choice(['ref|%s|%s', 'ref|%s|%s|cb', 'proxy|%s|%s',
+                                   'labelled|%s|%s|x'])
+                out.append(verb % (r, o))
+                refs[r] = verb
+                out.append('refs|' + o)
+            elif r in refs and 'proxy' not in refs[r]:
+                out.append('hascallback|' + r)
+    out.append('end')
+    return '\n'.join(out)
+
+
 if __name__ == '__main__':
+    COUNT = int(os.environ.get('COUNT', 400))
+    SEED = int(os.environ.get('SEED', 1))
+    SCRIPT += '= Random steps\n' + '\n'.join(
+        random_script(random.Random(SEED + i), 100)
+        for i in range(COUNT // 100)) + '\n'
     netscript.generate('Weakref', Runner(), SCRIPT)

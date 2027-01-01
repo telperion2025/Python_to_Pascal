@@ -13,14 +13,22 @@ uses
   Threading, Weakref;
 
 type
+  {$M+}
   TNode = class
   private
     FName: string;
+    function GetSize: Integer;
   public
     constructor Create(const AName: string); virtual;
+    function ToString: string; override;
+    property Plain: string read FName;
+  published
     function Hello: string;
     function Bye: string;
+    property Name: string read FName write FName;
+    property Size: Integer read GetSize;
   end;
+  {$M-}
   TNodeClass = class of TNode;
 
   { equal when the names have the same first letter }
@@ -36,6 +44,12 @@ type
     procedure BeforeDestruction; override;
   end;
 
+  { a subclass of ref }
+  TLabelled = class(TWeakReference)
+  public
+    LabelText: string;
+  end;
+
   TNodeText = function: string of object;
 
   { a callback: What is a label, or boom, or kill:object, or
@@ -49,6 +63,8 @@ type
 
   TKeyDict = specialize TWeakKeyDictionary<string>;
   TValueDict = specialize TWeakValueDictionary<string>;
+  TObjectDict = specialize TWeakKeyDictionary<TValue>;
+  TNodeProxy = specialize TWeakProxyOf<TNode>;
   TNumberDict = specialize TWeakValueDictionary<Integer>;
 
 {$I weakref_goldens.inc}
@@ -78,6 +94,16 @@ end;
 function TNode.Bye: string;
 begin
   Result := 'bye ' + FName;
+end;
+
+function TNode.GetSize: Integer;
+begin
+  Result := Length(FName);
+end;
+
+function TNode.ToString: string;
+begin
+  Result := 'node ' + FName;
 end;
 
 function TValue.Equals(Obj: TObject): Boolean;
@@ -319,6 +345,37 @@ begin
     PutRef(A[0], WeakProxyTo(Obj, @NewCallback(A[2]).Called));
 end;
 
+procedure MakeLabelled(const A: TStringArray);
+var
+  Obj: TObject;
+  Ref: IWeakRef;
+begin
+  Obj := Find(Objs, A[1]);
+  if KitArg(A, 3) = '' then
+    Ref := Weakref.NewWeakRef(TLabelled, Obj)
+  else
+    Ref := Weakref.NewWeakRef(TLabelled, Obj, @NewCallback(A[3]).Called);
+  (Ref as TLabelled).LabelText := A[2];
+  PutRef(A[0], Ref);
+end;
+
+{ an attribute of the referent, through its proxy }
+function MemberText(const A: TStringArray): string;
+var
+  P: IWeakProxy;
+  M: TMethod;
+begin
+  P := RefOf(A[0]) as IWeakProxy;
+  if (A[1] = 'hello') or (A[1] = 'bye') then
+  begin
+    M := P.MethodNamed(A[1]);
+    Exit(TNodeText(M)());
+  end;
+  if KitArg(A, 2) <> '' then
+    P[A[1]] := A[2];
+  Result := P[A[1]];
+end;
+
 procedure MakeMethod(const A: TStringArray);
 var
   Obj: TNode;
@@ -335,6 +392,15 @@ begin
     PutRef(A[0], WeakMethodTo(TMethod(Text), @NewCallback(A[3]).Called));
 end;
 
+{ str(): a reference has its repr }
+function RefText(const Ref: IWeakRef): string;
+begin
+  if Ref.IsProxy then
+    Result := (Ref as IWeakProxy).Text
+  else
+    Result := Ref.Repr;
+end;
+
 function CallMethod(const Ref: IWeakRef): string;
 var
   M: TMethod;
@@ -346,6 +412,39 @@ begin
 end;
 
 { ---- containers ---- }
+
+{ a copy that does not share the text }
+function CopyText(const S: string): string;
+begin
+  Result := S;
+  UniqueString(Result);
+end;
+
+function KeyPairs(const A: TStringArray): TKeyDict.TPairs;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, (Length(A) - 2) div 2);
+  for I := 0 to High(Result) do
+  begin
+    Result[I].Key := Find(Objs, A[I * 2 + 2]);
+    Result[I].Value := A[I * 2 + 3];
+  end;
+end;
+
+function ValuePairs(const A: TStringArray): TValueDict.TPairs;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, (Length(A) - 2) div 2);
+  for I := 0 to High(Result) do
+  begin
+    Result[I].Key := A[I * 2 + 2];
+    Result[I].Value := Find(Objs, A[I * 2 + 3]);
+  end;
+end;
 
 function KeyText(const A: TStringArray): string;
 var
@@ -383,6 +482,11 @@ begin
     end;
     'keyrefs': Result := NamesOf(D.KeyRefs);
     'copy': Put(Boxes, A[2], D.Copy);
+    'or': Put(Boxes, A[2], D.Merged(Find(Boxes, A[3]) as TKeyDict));
+    'pairs': D.Update(KeyPairs(A));
+    'eq': Result := KitBool(D.SameAs(Find(Boxes, A[2]) as TKeyDict));
+    'deepcopy': Put(Boxes, A[2], D.DeepCopy(@CopyText));
+    'repr': Result := D.Repr;
   else
     Result := 'unknown verb';
   end;
@@ -390,6 +494,7 @@ end;
 
 function ValueText(const A: TStringArray): string;
 var
+  Pair: TValueDict.TPair;
   D: TValueDict;
   O: TObject;
   K: string;
@@ -419,6 +524,18 @@ begin
     'values': Result := NamesOf(D.Values);
     'valuerefs': Result := NamesOf(D.ValueRefs);
     'copy': Put(Boxes, K, D.Copy);
+    'or': Put(Boxes, K, D.Merged(Find(Boxes, A[3]) as TValueDict));
+    'pairs': D.Update(ValuePairs(A));
+    'items':
+    begin
+      Result := '';
+      for Pair in D.Pairs do
+        Result := Result + ' ' + Pair.Key + '=' + NameOf(Pair.Value);
+      Delete(Result, 1, 1);
+    end;
+    'eq': Result := KitBool(D.SameAs(Find(Boxes, K) as TValueDict));
+    'deepcopy': Put(Boxes, K, D.DeepCopy(@CopyText));
+    'repr': Result := D.Repr;
   else
     Result := 'unknown verb';
   end;
@@ -448,6 +565,8 @@ begin
     'show': Result := SortedNames(S.ToArray);
     'copy': Put(Boxes, A[2], S.Copy);
     'eq': Result := KitBool(S.SameAs(Find(Boxes, A[2]) as TWeakSet));
+    'lt': Result := KitBool(S.IsProperSubset(Other));
+    'gt': Result := KitBool(S.IsProperSuperset(Other));
     'repr': Result := S.Repr;
     'update': S.Update(Other);
     'difference_update': S.DifferenceUpdate(Other);
@@ -602,6 +721,12 @@ begin
     'del': Drop(Objs, Name);
     'ref': MakeRef(A);
     'proxy': MakeProxy(A);
+    'labelled': MakeLabelled(A);
+    'label': Result := (RefOf(Name) as TLabelled).LabelText;
+    'text': Result := RefText(RefOf(Name));
+    'eqobj': Result := KitBool((RefOf(Name) as IWeakProxy).EqualToObject(
+      Find(Objs, A[1])));
+    'member': Result := MemberText(A);
     'method': MakeMethod(A);
     'drop': Drop(Refs, Name);
     'call': Result := NameOf(RefOf(Name).Call);
@@ -760,6 +885,103 @@ begin
   Numbers.Free;
 end;
 
+type
+  TDoubler = class
+  public
+    Count: Integer;
+    function CopyValue(const Value: TValue): TValue;
+    function CopyKey(const Key: string): string;
+  end;
+
+function TDoubler.CopyValue(const Value: TValue): TValue;
+begin
+  Inc(Count);
+  if Count > 2 then
+    raise EPyValueError.Create('no copy');
+  Result := TValue.Create(Value.Name);
+end;
+
+function TDoubler.CopyKey(const Key: string): string;
+begin
+  Inc(Count);
+  Result := Key + Key;
+end;
+
+{ what the steps cannot say }
+procedure TestMembers;
+var
+  Node: TNode;
+  Old, Copied: TValue;
+  P: TNodeProxy;
+  D, E: TObjectDict;
+  V, W: TValueDict;
+  Doubler: TDoubler;
+  Ref: IWeakRef;
+  Text: string;
+begin
+  Node := TNode.Create('n');
+  P := TNodeProxy.Create(Node);
+  TestKit.CheckStr(P.Obj.Hello, 'hello n', 'a proxy of a known class');
+  P.Obj.Name := 'm';
+  TestKit.CheckStr(Node.Name, 'm', 'a field through the proxy');
+  TestKit.Check(P.Proxy.Target = Node, 'the proxy inside');
+  Ref := Weakref.WeakRefTo(Node, @CountDeath);
+  TestKit.Check((Ref as TWeakReference).CallbackProc = @CountDeath,
+    '__callback__');
+  try
+    Text := P.Proxy['Plain'];
+    TestKit.Check(False, 'a property that is not published');
+  except
+    on E: EPyAttributeError do
+      TestKit.CheckStr(E.Message, '''TNode'' object has no attribute ''Plain''',
+        'a property that is not published');
+  end;
+
+  { objects as values are equal by Equals, and are copied by a method }
+  D := TObjectDict.Create;
+  Old := TValue.Create('v');
+  Doubler := TDoubler.Create;
+  D[Node] := Old;
+  E := D.DeepCopy(@Doubler.CopyValue);
+  Copied := E[Node];
+  TestKit.Check((Copied <> Old) and D.SameAs(E), 'deepcopy with objects');
+  Copied.Name := 'w';
+  TestKit.Check(not D.SameAs(E), 'another value');
+  E[Node] := nil;
+  TestKit.Check(not D.SameAs(E) and not E.SameAs(D), 'nil as a value');
+  E.Free;
+  Doubler.Count := 2;
+  try
+    D.DeepCopy(@Doubler.CopyValue);
+    TestKit.Check(False, 'a copy that fails');
+  except
+    on EPyValueError do
+      TestKit.Check(True, 'a copy that fails');
+  end;
+  D.Free;
+  Copied.Free;
+  Old.Free;
+
+  V := TValueDict.Create;
+  V['k'] := Node;
+  W := V.DeepCopy(@Doubler.CopyKey);
+  TestKit.Check(W['kk'] = Node, 'the keys are copied');
+  TestKit.Check(not W.SameAs(nil), 'no other');
+  W.Free;
+  Node.Free;
+  TestKit.CheckInt(V.Count, 0, 'the value has gone');
+  V.Free;
+  Doubler.Free;
+  try
+    P.Obj.Hello;
+    TestKit.Check(False, 'a dead proxy');
+  except
+    on E: EPyReferenceError do
+      TestKit.CheckStr(E.Message, 'weakly-referenced object no longer exists',
+        'a dead proxy');
+  end;
+end;
+
 { adding and removing many times }
 procedure TestGrowth;
 var
@@ -845,6 +1067,7 @@ begin
   Refs := NewList;
   Fins := NewList;
   TestClasses;
+  TestMembers;
   TestGrowth;
   TestThreads;
   KitRun(STEPS, @Handle);
