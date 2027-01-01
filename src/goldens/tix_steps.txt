@@ -1,0 +1,512 @@
+%% Commands
+root.tix_cget('-binding')
+root.tix_configure('scheme') ## Root.TixConfigure('scheme')
+root.tix_configure(debug=0) ## !Root.TixConfigure(['debug', 0])
+root.tix_cget('-debug')
+root.tix_cget('-nothing')
+root.tix_getbitmap('nobitmap')
+root.tix_getimage('folder') != '' ## Root.TixGetImage('folder') <> ''
+root.tix_option_get('fixed_font')
+root.tix_option_get('bg')
+bool(root.tix_addbitmapdir('/tmp')) and None ## !Root.TixAddBitmapDir('/tmp')
+root.tix_filedialog()
+root.tix_filedialog('tixFileSelectDialog')
+root.tix_resetoptions('TixGray', 'TK')
+root.tix_resetoptions('TixGray', 'TK', '70')
+tix.OptionName(root) ## OptionName(Root)
+root.tk.call('tix', 'nosuch') ## Root.Tk.Call(['tix', 'nosuch'])
+%% Form
+f = Frame(root, width=300, height=200)
+f.pack()
+a = Button(f, text='a')
+b = Button(f, text='b')
+a.form(top=0, left=0) ## !A.Form(['top', 0, 'left', 0])
+b.form(top=a, left='%50', right='%100', bottom=-5) ## !B.Form(['top', A, 'left', '%50', 'right', '%100', 'bottom', -5])
+b.winfo_manager()
+tix.Form.info(b) ## B.FormInfo
+tix.Form.info(b, 'left') ## B.FormInfo('left')
+tix.Form.info(b, '-top') ## B.FormInfo('-top')
+tix.Form.slaves(f) ## F.FormSlaves
+tix.Form.grid(f) ## F.FormGrid
+tix.Form.grid(f, 10, 20) ## !F.FormGrid(10, 20)
+tix.Form.grid(f) ## F.FormGrid
+not int(tix.Form.check(f)) ## F.FormCheck
+a.form(left=b) ## !A.Form(['left', B])
+b.form(left=a) ## !B.Form(['left', A])
+not int(tix.Form.check(f)) ## F.FormCheck
+tix.Form.forget(b) ## !B.FormForget
+b.winfo_manager()
+tix.Form.slaves(f) ## F.FormSlaves
+a.form(nothing=1) ## !A.Form(['nothing', 1])
+%% Balloon
+s = Label(root, text='status')
+s.pack()
+w = tix.Balloon(root, statusbar=s, initwait=10)
+str(w) ## W
+w['state']
+w['state'] = 'status' ## W['state'] := 'status'
+w.bind_widget(s, balloonmsg='balloon', statusmsg='status')
+w.subwidget('message')
+str(w.message) ## W.Subs['message']
+str(w.label) ## W.Subs['label']
+w.nothing ## W.Subs['nothing']
+w.subwidgets_all()
+w.subwidget('nothing')
+w.unbind_widget(s)
+w.destroy()
+%% Button boxes
+w = tix.ButtonBox(root, orientation='horizontal', padx=3)
+w.pack()
+w.add('one', text='One', command=cb)
+w.add('two', text='Two', underline=0, width=8)
+w.invoke('one')
+w.invoke('three')
+str(w.one) ## W.Subs['one']
+w.one['text'] ## W.Subs['one']['text']
+w.subwidget('two')
+w.subwidgets_all()
+w.config_all('width', 9)
+w.config_all('fg', 'red')
+w.config_all('', 'red')
+w.two.cget('width') ## W.Subs['two'].CGet('width')
+w.add('one') ## W.Add('one', [])
+s = tix.StdButtonBox(root)
+s.pack()
+s.ok['text'] ## S.Subs['ok']['text']
+s.ok['command'] = cb ## S.Subs['ok']['command'] := @Cb
+s.invoke('ok')
+s.invoke('nothing')
+s.subwidgets_all()
+s.set_silent(1)
+s.destroy()
+w.destroy()
+%% Combobox
+v = StringVar(root, 'b')
+c = tix.ComboBox(root, label='Month:', dropdown=1, editable=1, options='entry.width 7 label.width 9', command=cbargs, variable=v)
+c.pack()
+c.insert('end', 'January')
+c.insert(0, 'December')
+c.add_history('May')
+c.append_history('June')
+c.pick(1)
+v.get()
+c['value']
+c['value'] = 'March' ## C['value'] := 'March'
+c.cget('label')
+c.subwidget('entry')
+c.entry.get() ## (C.Subs['entry'] as Tkinter.TEntry).Get
+c.entry['width'] ## C.Subs['entry']['width']
+str(c.slistbox) ## C.Subs['slistbox']
+c.slistbox.listbox.get(0, 'end') ## ((C.Subs['slistbox'] as TScrolledListBox).Subs['listbox'] as Tkinter.TListbox).Get(0, 'end')
+c.subwidgets_all()
+c.winfo_children()
+str(c.tick) ## C.Subs['tick']
+f = tix.ComboBox(root, name='fancy', fancy=1, dropdown=0, history=1)
+f.pack()
+str(f.cross) ## F.Subs['cross']
+f.subwidget('cross')
+f.subwidgets_all()
+f.destroy()
+c.configure(nothing=1) ## !C.Configure(['nothing', 1])
+c.destroy()
+%% Control
+c = tix.Control(root, label='Number', integer=1, max=5, min=0, value=3)
+c.pack()
+c.increment()
+c['value']
+c.increment()
+c.increment()
+c['value']
+c.decrement()
+c['value']
+c.entry.insert(0, '1') ## (C.Subs['entry'] as Tkinter.TEntry).Insert(0, '1')
+c.update()
+c.invoke()
+c['value']
+c.subwidgets_all()
+c.label['text'] ## C.Subs['label']['text']
+%% Lists of files
+d = tix.DirList(root, value='/usr/share')
+d.pack()
+d.chdir('/usr')
+d['value']
+str(d.hlist) ## D.Subs['hlist']
+d.hlist.info_exists('/usr') ## (D.Subs['hlist'] as THList).InfoExists('/usr')
+d.subwidgets_all()
+t = tix.DirTree(root, value='/')
+t.chdir('/usr')
+t['value']
+t.subwidgets_all()
+b = tix.DirSelectBox(root)
+b.subwidgets_all()
+str(b.dircbx) ## B.Subs['dircbx']
+str(b.dirlist.hlist) ## (B.Subs['dirlist'] as TDirList).Subs['hlist']
+g = tix.DirSelectDialog(root)
+g.popup()
+g.popdown()
+g.dirbox['disablecallback'] ## G.Subs['dirbox']['disablecallback']
+g.subwidgets_all()
+g.destroy()
+%% File boxes
+b = tix.FileSelectBox(root, directory='/usr', pattern='*.none')
+b.pack()
+b['directory']
+b.apply_filter()
+b['pattern']
+b.subwidgets_all()
+str(b.filelist.listbox) ## (B.Subs['filelist'] as TScrolledListBox).Subs['listbox']
+d = tix.FileSelectDialog(root)
+d.popup()
+d.popdown()
+d.subwidgets_all()
+str(d.btns.apply) ## (D.Subs['btns'] as TStdButtonBox).Subs['apply']
+d.fsbox['pattern'] ## D.Subs['fsbox']['pattern']
+x = tix.ExFileSelectBox(root, directory='/usr')
+x.filter()
+x['directory']
+x.subwidgets_all()
+x.hidden.select() ## (X.Subs['hidden'] as Tkinter.TCheckbutton).Select
+e = tix.ExFileSelectDialog(root)
+e.popup()
+e.popdown()
+str(e.fsbox.dirlist) ## (E.Subs['fsbox'] as TExFileSelectBox).Subs['dirlist']
+e.subwidgets_all()
+f = tix.FileEntry(root, label='File:', dialogtype='tixFileSelectDialog', variable='name')
+f.pack()
+f.entry.insert(0, '/tmp/x') ## (F.Subs['entry'] as Tkinter.TEntry).Insert(0, '/tmp/x')
+f.invoke()
+root.getvar('name')
+f.subwidgets_all()
+%% Hlist
+h = tix.HList(root, columns=3, header=1, separator='.', width=40, height=10, browsecmd=cbargs)
+h.pack()
+h.add('a', text='first')
+h.add('a.b', itemtype='text', text='second', data='my data')
+h.add('a.c')
+h.add('a') ## H.Add('a')
+h.add_child('a', text='child') ## H.AddChild('a', ['text', 'child'])
+h.add_child(text='top') ## H.AddChild('', ['text', 'top'])
+h.add('x.y.z') ## H.Add('x.y.z')
+h.info_children() ## H.InfoChildren
+h.info_children('a')
+h.info_data('a.b')
+h.info_exists('a.b')
+h.info_exists('q')
+h.info_parent('a.b')
+h.info_next('a')
+h.info_prev('a.b')
+h.info_prev('a')
+h.info_hidden('a.b')
+h.hide_entry('a.b')
+h.info_hidden('a.b')
+h.show_entry('a.b')
+h.entrycget('a', '-text') ## H.EntryCGet('a', '-text')
+h.entryconfigure('a', text='changed') ## !H.EntryConfigure('a', ['text', 'changed'])
+h.entryconfigure('a', None)['text'] ## H.EntryConfigure('a')['text']
+h.item_create('a', 1, text='second column')
+h.item_exists('a', 1)
+h.item_exists('a', 2)
+h.item_cget('a', 1, '-text') ## H.ItemCGet('a', 1, '-text')
+h.item_configure('a', 1, text='other') ## !H.ItemConfigure('a', 1, ['text', 'other'])
+h.item_configure('a', 1, None)['text'] ## H.ItemConfigure('a', 1)['text']
+h.item_delete('a', 1)
+h.item_exists('a', 1)
+h.header_create(0, text='Name')
+h.header_exists(0)
+h.header_exist(1)
+h.header_configure(0, text='Names') ## !H.HeaderConfigure(0, ['text', 'Names'])
+h.header_configure(0, None)['text'] ## H.HeaderConfigure(0)['text']
+h.header_cget(0, '-text') ## H.HeaderCGet(0, '-text')
+h.header_delete(0)
+h.header_cget(0, '-text') ## H.HeaderCGet(0, '-text')
+h.indicator_create('a', itemtype='text', text='+')
+h.indicator_exists('a')
+h.indicator_exists('a.b')
+h.indicator_configure('a', text='-') ## !H.IndicatorConfigure('a', ['text', '-'])
+h.indicator_configure('a', None)['text'] ## H.IndicatorConfigure('a')['text']
+h.indicator_cget('a', '-text') ## H.IndicatorCGet('a', '-text')
+h.indicator_delete('a')
+h.column_width(0, 100) ## !H.ColumnWidth(0, 100)
+h.column_width(0) ## H.ColumnWidth(0)
+h.column_width(0, chars=5) ## !H.ColumnWidthChars(0, 5)
+h.column_width(0, '') ## !H.ColumnWidth(0, '')
+h.anchor_set('a')
+h.info_anchor()
+h.anchor_clear()
+h.info_anchor()
+h.dragsite_set('a')
+h.info_dragsite()
+h.dragsite_clear()
+h.dropsite_set('a.b')
+h.info_dropsite()
+h.dropsite_clear()
+h.info_dropsite()
+h.selection_set('a')
+h.info_selection()
+h.selection_set('a', 'a.c')
+h.info_selection()
+h.selection_includes('a.b')
+h.tk.call(h, 'selection', 'clear', 'a') ## !H.SelectionClear('a')
+h.info_selection()
+h.selection_clear()
+h.info_selection()
+root.update()
+h.info_bbox('a') is not None ## Length(H.InfoBBox('a')) = 4
+h.nearest(30) ## H.Nearest(30)
+h.see('a.c')
+h.yview_moveto(0.5)
+h.delete_entry('a.b')
+h.delete_siblings('a.c')
+h.info_children('a')
+h.delete_offsprings('a')
+h.info_children('a')
+h.delete_all()
+h.info_children() ## H.InfoChildren
+h.delete_entry('a')
+%% Tlist
+t = tix.TList(root, height=5, orient='vertical', selectmode='extended')
+t.pack()
+t.insert('end', text='zero')
+t.insert('end', itemtype='text', text='one')
+t.insert(0, text='first')
+t.insert('end', text='last')
+t.info_size()
+t.info_active() or -1 ## T.InfoActive
+t.active_set(1)
+t.info_active()
+t.active_clear()
+t.anchor_set(2)
+t.info_anchor()
+t.anchor_clear()
+t.info_down(0)
+t.info_up(1)
+t.info_left(1)
+t.info_right(1)
+t.dragsite_set(0)
+t.dragsite_clear()
+t.dropsite_set(0)
+t.dropsite_clear()
+t.selection_set(0)
+t.selection_set(1, 2)
+t.info_selection()
+t.selection_includes(1)
+t.selection_clear()
+t.info_selection()
+root.update()
+t.nearest(5, 5)
+t.see(3)
+t.delete(0)
+t.delete(1, 2)
+t.info_size()
+t.insert('nowhere', text='x')
+%% Display styles
+h = tix.HList(root)
+d = tix.DisplayStyle('text', refwindow=h, bg='red', padx=3)
+d['padx']
+d['padx'] = 4 ## D['padx'] := 4
+d['padx']
+h.add('a', text='styled', style=d)
+h.entrycget('a', '-style') == str(d) ## H.EntryCGet('a', '-style').AsStr = D.TclName
+d['nothing']
+tix.DisplayStyle('text', refwindow=h, nothing=1)
+tix.DisplayStyle('nokind', master=h) ## TDisplayStyle.Create('nokind', [], H)
+d.delete()
+h.entrycget('a', '-style') ## H.EntryCGet('a', '-style')
+%% Notebooks
+n = tix.NoteBook(root, name='nb', options='tagPadX 6', ipadx=2)
+n.pack()
+pg = n.add('one', label='One', createcmd=cb) ## Pg := N.Add('one', ['label', 'One', 'createcmd', @Cb])
+str(pg) ## Pg
+b = Button(pg, text='in the page')
+str(b) ## B
+n.add('two', label='Two', underline=0)
+n.add('three') ## N.Add('three', [])
+n.pages()
+n.page('two')
+n.page('four')
+n.raised()
+n.raise_page('two')
+n.raised()
+str(n.nbframe) ## N.Subs['nbframe']
+str(n.one) ## N.Subs['one']
+n.delete('two')
+n.pages()
+n.raised()
+n.raise_page('two')
+n.subwidgets_all()
+l = tix.ListNoteBook(root)
+l.add('x') ## L.Add('x', [])
+l.hlist.add('x', text='X') ## (L.Subs['hlist'] as THList).Add('x', ['text', 'X'])
+l.raise_page('x')
+l.pages()
+l.page('x')
+l.subwidgets_all()
+n.destroy()
+%% Paned windows
+w = tix.PanedWindow(root, orientation='horizontal', width=300)
+w.pack()
+pg = w.add('left', size=70, min=20) ## Pg := W.Add('left', ['size', 70, 'min', 20])
+str(pg) ## Pg
+w.add('right', expand=0.5)
+w.panes()
+w.panecget('left', '-size') ## W.PaneCGet('left', '-size')
+w.paneconfigure('left', size=80) ## !W.PaneConfigure('left', ['size', 80])
+w.paneconfigure('left', None)['size'] ## W.PaneConfigure('left')['size']
+w.forget('right')
+w.panes()
+%% Menus
+m = tix.OptionMenu(root, label='Choose:', command=cbargs)
+m.pack()
+m.add_command('open', label='Open')
+m.add_separator('line') ## M.AddSeparator('line', [])
+m.add_command('close', label='Close')
+m['value']
+m['value'] = 'close' ## M['value'] := 'close'
+m.disable('open')
+m.enable('open')
+m.delete('line')
+m.subwidgets_all()
+str(m.menu) ## M.Subs['menu']
+m.menu.index('end') ## (M.Subs['menu'] as Tkinter.TMenu).Index('end')
+p = tix.PopupMenu(root, title='Popup')
+p.menu.add_command(label='one') ## (P.Subs['menu'] as Tkinter.TMenu).AddCommand(['label', 'one'])
+p.bind_widget(m)
+p.unbind_widget(m)
+p.post_widget(m, 5, 5)
+p.menu.unpost() ## (P.Subs['menu'] as Tkinter.TMenu).Unpost
+p.subwidgets_all()
+%% Simple widgets
+i = tix.InputOnly(root, width=20, height=10, cursor='hand2')
+i['width']
+e = tix.LabelEntry(root, label='Name', labelside='top', options='entry.width 20')
+e.entry['width'] ## E.Subs['entry']['width']
+e.subwidgets_all()
+f = tix.LabelFrame(root, label='Group')
+str(f.frame) ## F.Subs['frame']
+b = Button(f.frame, text='inside') ## B := Tkinter.TButton.Create(F.Subs['frame'], ['text', 'inside'])
+str(b) ## B
+m = tix.Meter(root, value=0.5, width=100)
+m['value']
+m['text']
+m['value'] = 0.25 ## M['value'] := 0.25
+c = tix.Canvas(root, width=50) ## C := Tkinter.TCanvas.Create(Root, ['width', 50])
+r = tix.ResizeHandle(root, handlesize=5) ## Rh := TkTix.TResizeHandle.Create(Root, ['handlesize', 5])
+r.attach_widget(c) ## Rh.AttachWidget(C)
+r.hide(c) ## Rh.Hide(C)
+r.show(c) ## Rh.Show(C)
+r.detach_widget(c) ## Rh.DetachWidget(C)
+s = tix.Select(root, label='Style:', allowzero=1, radio=0, orientation='horizontal', command=cbargs)
+s.add('bold', text='B')
+s.add('italic', text='I')
+s.invoke('bold')
+s.invoke('italic')
+s['value']
+s.subwidgets_all()
+s.bold['text'] ## S.Subs['bold']['text']
+x = tix.Shell(root, title='A shell')
+x['title']
+d = tix.DialogShell(root, title='A dialog', minwidth=50, transient=0)
+d.popup()
+d.center()
+d.popdown()
+d['title']
+%% Scrolled widgets
+a = tix.ScrolledHList(root, scrollbar='both')
+a.pack()
+a['scrollbar']
+a.hlist.add('x', text='x') ## (A.Subs['hlist'] as THList).Add('x', ['text', 'x'])
+a.subwidgets_all()
+b = tix.ScrolledListBox(root, scrollbar='auto +y')
+b.listbox.insert(0, 'one', 'two') ## (B.Subs['listbox'] as Tkinter.TListbox).Insert(0, ['one', 'two'])
+b.listbox.size() ## (B.Subs['listbox'] as Tkinter.TListbox).Size
+b.subwidgets_all()
+c = tix.ScrolledText(root)
+c.text.insert('end', 'text') ## (C.Subs['text'] as Tkinter.TText).Insert('end', 'text')
+c.text.get('1.0', 'end') ## (C.Subs['text'] as Tkinter.TText).Get('1.0', 'end')
+c.subwidgets_all()
+d = tix.ScrolledTList(root, name='tl')
+d.tlist.insert(0, text='x') ## (D.Subs['tlist'] as TTList).Insert(0, ['text', 'x'])
+d.subwidgets_all()
+e = tix.ScrolledWindow(root, scrollbar='y')
+f = Label(e.window, text='x') ## F := Tkinter.TLabel.Create(E.Subs['window'], ['text', 'x'])
+str(f) ## F
+e.subwidgets_all()
+%% Trees
+t = tix.Tree(root, options='separator "/"', opencmd=cbargs, closecmd=cbargs)
+t.pack()
+t.hlist.add('a', text='a') ## (T.Subs['hlist'] as THList).Add('a', ['text', 'a'])
+t.hlist.add('a.b', text='b') ## (T.Subs['hlist'] as THList).Add('a.b', ['text', 'b'])
+t.hlist.add('a.b.c', text='c') ## (T.Subs['hlist'] as THList).Add('a.b.c', ['text', 'c'])
+t.autosetmode()
+t.getmode('a')
+t.getmode('a.b.c')
+t.close('a')
+t.getmode('a')
+t.open('a')
+t.setmode('a.b', 'none')
+t.getmode('a.b')
+t.setmode('a.b') ## T.SetMode('a.b')
+t.setmode('a.b', 'wrong')
+t.subwidgets_all()
+c = tix.CheckList(root, radio=0, command=cbargs)
+c.pack()
+c.hlist.add('x', itemtype='imagetext', text='x') ## (C.Subs['hlist'] as THList).Add('x', ['itemtype', 'imagetext', 'text', 'x'])
+c.hlist.add('y', itemtype='imagetext', text='y') ## (C.Subs['hlist'] as THList).Add('y', ['itemtype', 'imagetext', 'text', 'y'])
+c.setstatus('x', 'on')
+c.setstatus('y', 'off')
+c.getstatus('x')
+c.getstatus('y')
+c.getselection()
+c.getselection('off')
+c.setstatus('y') ## C.SetStatus('y')
+c.getselection()
+c.autosetmode()
+c.getmode('x')
+c.open('x')
+c.close('x')
+%% Grids
+g = tix.Grid(root, name='g', width=5, height=5, selectunit='cell')
+g.pack()
+g.set(0, 0, text='corner') ## G.SetValue(0, 0, '', ['text', 'corner'])
+g.set(1, 2, itemtype='text', text='cell') ## G.SetValue(1, 2, 'text', ['text', 'cell'])
+g.set(1, 2, itemtype='nothing') ## G.SetValue(1, 2, 'nothing', [])
+g.info_exists(1, 2)
+g.info_exists(2, 2)
+g.entrycget(1, 2, 'text')
+g.entrycget(1, 2, '-text')
+g.entryconfigure(1, 2, text='other') ## !G.EntryConfigure(1, 2, ['text', 'other'])
+g.entryconfigure(1, 2)['text'] ## G.EntryConfigure(1, 2, [])['text']
+g.entryconfigure(1, 2, 'text') ## G.EntryConfigure(1, 2, ['text'])
+g.anchor_set(1, 1)
+g.anchor_get()
+g.anchor_clear()
+g.anchor_get()
+g.size_column(0, size=50)
+g.size_column(0) ## G.SizeColumn(0, [])
+g.size_row('default', size='auto', pad0=3)
+g.size_row('default') ## G.SizeRow('default', [])
+g.move_row(2, 2, 1)
+g.info_exists(1, 3)
+g.move_column(1, 1, 1)
+g.info_exists(2, 3)
+root.update()
+g.nearest(3, 3)
+g.edit_set(0, 0)
+g.edit_apply()
+g.unset(0, 0)
+g.info_exists(0, 0)
+g.delete_row(3)
+g.info_exists(2, 3)
+g.set(4, 4, text='x') ## G.SetValue(4, 4, '', ['text', 'x'])
+g.delete_column(3, 4)
+g.delete_row(0, 9)
+s = tix.ScrolledGrid(root, scrollbar='both', name='sg')
+s['scrollbar']
+s.subwidget('grid')
+%% Images
+w = tix.ButtonBox(root)
+w.image_create('compound', window=w, name='x')
+i = w.image_create('photo', width=3) ## It := W.ImageCreate('photo', ['width', 3])
+root.tk.call('image', 'width', i) ## Root.Tk.Call(['image', 'width', It])
+w.image_delete(i) ## W.ImageDelete(It)
+w.image_delete(i) ## W.ImageDelete(It)

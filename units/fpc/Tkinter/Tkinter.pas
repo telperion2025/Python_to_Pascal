@@ -506,7 +506,7 @@ type
     function LayoutName: string; virtual;
     { closes the window without calling overridden methods }
     procedure CloseWindow; virtual;
-    procedure ForgetChild(Child: TMisc);
+    procedure ForgetChild(Child: TMisc); virtual;
     procedure FreeOwned;
   public
     constructor CreateBare;
@@ -710,12 +710,15 @@ type
   end;
 
   TMiscClass = class of TMisc;
+  TBaseWidgetClass = class of TBaseWidget;
 
   { tkinter.BaseWidget }
   TBaseWidget = class(TMisc)
   private
     FName: string;
     FWidgetName: string;
+    { the window belongs to Tcl, and closing this object leaves it }
+    FBorrowed: Boolean;
   protected
     procedure Setup(AMaster: TMisc; var Cnf: TTkValue); virtual;
     { BaseWidget.__init__ }
@@ -725,6 +728,11 @@ type
       Cnf: TTkValue; const Extra: TTkValueArray);
     procedure CloseWindow; override;
   public
+    { an object for a window that is there already, such as the part of a
+      widget that a Tcl script has made. AName is its name in the window
+      AMaster. Without OwnsWindow, DestroyWidget and Free leave it. }
+    constructor CreateAttached(AMaster: TMisc; const AName: string;
+      OwnsWindow: Boolean = True);
     procedure DestroyWidget; override;
     { the last part of the path name, and the Tk command that made it }
     property Name: string read FName;
@@ -5992,6 +6000,18 @@ begin
       OptionsOf(Classes.ValueAt(N))));
 end;
 
+constructor TBaseWidget.CreateAttached(AMaster: TMisc; const AName: string;
+  OwnsWindow: Boolean);
+var
+  Cnf: TTkValue;
+begin
+  CreateBare;
+  FBorrowed := not OwnsWindow;
+  Cnf := TkDict(['name', AName]);
+  Setup(AMaster, Cnf);
+  FAlive := True;
+end;
+
 procedure TBaseWidget.Build(AMaster: TMisc; const AWidgetName: string;
   const Pairs: array of TTkValue);
 begin
@@ -6004,7 +6024,8 @@ begin
     Exit;
   { the children go before their master }
   CloseChildren;
-  FTk.Call(['destroy', FW]);
+  if not FBorrowed then
+    FTk.Call(['destroy', FW]);
   if FMaster <> nil then
     FMaster.ForgetChild(Self);
   { no event can call them any more }
