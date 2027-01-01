@@ -1879,6 +1879,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   containers.
 - **email** (2027-01-01), against CPython 3.12.13: parsing at each feed(),
   letters and digits of all scripts, and the local time zone.
+- **xml** (2027-01-01): the new unit XmlBuilder (DOMBuilder, the resolver
+  and the input source of xml.dom.xmlbuilder), and in Minidom the filters,
+  parseFragment, DocumentLS and domreg. xml.sax opens URLs, minidom parses
+  with a parser of xml.sax, and ElemTree writes QName values.
 
 ## Roadmap priorities (2026-12-11 review)
 
