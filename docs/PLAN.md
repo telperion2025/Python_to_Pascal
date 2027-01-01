@@ -1874,6 +1874,9 @@ required before breadth elsewhere but may be revisited when scheduled.
   any type, objects as structs of their attributes, values that contain
   themselves, and own classes for the marshaller, the unmarshaller and the
   parser.
+- **weakref** (2026-12-28), against CPython 3.12.13: the members of a proxy,
+  subclasses of ref, and deepcopy, merging and comparison of the
+  containers.
 
 ## Roadmap priorities (2026-12-11 review)
 
