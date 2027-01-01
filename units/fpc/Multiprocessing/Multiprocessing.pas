@@ -23,9 +23,10 @@ unit Multiprocessing;
   Python finds the function in the new process by its name. This port does so
   too where the new process does not share memory with the old one, which are
   the start methods "spawn" (the only one on Windows) and "forkserver" (on
-  Linux), and all calls through a pool or a manager. Such functions are made known with
-  MpRegister('Work', @Work), and with these two the program starts with these
-  calls and then with MpFreezeSupport, like a frozen Python program.
+  Linux), and all calls through a pool or a manager. Such functions are made
+  known with MpRegister('Work', @Work), and with these two the program starts
+  with these calls and then with MpFreezeSupport, like a frozen Python
+  program.
 
   Adaptations:
   - Objects are freed by their owner. Freeing a queue waits for its feeder
@@ -53,9 +54,9 @@ unit Multiprocessing;
   - An index of a TMpShareableList before its start raises IndexError; Python
     reads other parts of the memory then.
   - Managers: a type of their own is a descendant of TMpManaged or a function
-    that gives one, and names its methods in Exposed. The objects of managers understand each
-    other only in programs with this unit: Python sends slices and
-    exceptions as objects of its own. Pipes, listeners and clients work
+    that gives one, and names its methods in Exposed. The objects of managers
+    understand each other only in programs with this unit: Python sends slices
+    and exceptions as objects of its own. Pipes, listeners and clients work
     between the two for all values that the unit Pickle has.
   - The resource tracker and the fork server are this program, which starts
     itself with an option that no program should use (--multiprocessing-...);

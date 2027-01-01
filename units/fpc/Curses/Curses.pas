@@ -22,8 +22,8 @@ unit Curses;
     LC_CTYPE from the environment at its start; here that happens when the
     library is loaded, if it is still "C".
   - The names of curses.ascii begin with Ascii and ASCII_, its functions
-    take a number or a str. resize_term() is ResizeTermOnly, textpad.rectangle() is
-    TextRectangle.
+    take a number or a str. resize_term() is ResizeTermOnly, and
+    textpad.rectangle() is TextRectangle.
   - Windows and panels are deleted by Free, not when the last reference has
     gone.
   - The library is ncurses 6 with wide characters, whose chtype has 32
