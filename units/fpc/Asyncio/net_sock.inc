@@ -890,12 +890,34 @@ begin
   Keep := nil;
 end;
 
-function TAsyncNetLoop.SendFile(const Transport: IAsyncTransport;
-  AFile: TBinaryIOBase; Offset: Int64; Count: Int64; Fallback: Boolean):
-  Int64;
+{ _sendfile_native of the selector loop }
+function TAsyncNetLoop.SendfileTransport(const Transport: IAsyncTransport;
+  AFile: TBinaryIOBase; Offset, Count: Int64): Int64;
 var
   T: _SelectorSocketTransport;
   Reading: Boolean;
+begin
+  T := Transport.Impl as _SelectorSocketTransport;
+  { the transport must not stand in the way of its own socket }
+  T.FHidden := True;
+  Reading := T.IsReading;
+  T.PauseReading;
+  try
+    { first what is waiting already, or the order would be wrong }
+    Await(T.MakeEmptyWaiter);
+    Result := SockSendFile(T.FSock, AFile, Offset, Count, False);
+  finally
+    { also when it failed or was cancelled }
+    T.ResetEmptyWaiter;
+    if Reading then
+      T.ResumeReading;
+    T.FHidden := False;
+  end;
+end;
+
+function TAsyncNetLoop.SendFile(const Transport: IAsyncTransport;
+  AFile: TBinaryIOBase; Offset: Int64; Count: Int64; Fallback: Boolean):
+  Int64;
 begin
   if Transport.IsClosing then
     raise EPyRuntimeError.Create('Transport is closing');
@@ -903,30 +925,13 @@ begin
     raise EPyRuntimeError.Create('sendfile is not supported for transport ' +
       Transport.Repr);
   if Transport.Impl.SendfileCompatible = smTryNative then
-  begin
-    T := Transport.Impl as _SelectorSocketTransport;
     try
-      { the transport must not stand in the way of its own socket }
-      T.FHidden := True;
-      Reading := T.IsReading;
-      T.PauseReading;
-      try
-        { first what is waiting already, or the order would be wrong }
-        Await(T.MakeEmptyWaiter);
-        Exit(SockSendFile(T.FSock, AFile, Offset, Count, False));
-      finally
-        { also when it failed or was cancelled }
-        T.ResetEmptyWaiter;
-        if Reading then
-          T.ResumeReading;
-        T.FHidden := False;
-      end;
+      Exit(SendfileTransport(Transport, AFile, Offset, Count));
     except
       on E: EAsyncSendfileNotAvailableError do
         if not Fallback then
           raise;
     end;
-  end;
   if not Fallback then
     raise EPyRuntimeError.Create('fallback is disabled and native ' +
       'sendfile is not supported for transport ' + Transport.Repr);

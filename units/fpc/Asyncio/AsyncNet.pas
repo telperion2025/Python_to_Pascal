@@ -318,6 +318,23 @@ type
       const Opt: TAsyncNetOptions): TPySocket;
   protected
     procedure CheckFd(Fd: Integer); override;
+    { the transports and the listening; the proactor loop gives its
+      own. Server is nil or the server of the connection }
+    function MakeSocketTransport(Sock: TPySocket;
+      const Protocol: IAsyncProtocol; const Waiter: IAsyncFuture;
+      const PeerName: TSockAddress; Server: TObject): IAsyncTransport;
+      virtual;
+    function MakeDatagramTransport(Sock: TPySocket;
+      const Protocol: IAsyncProtocol; const Address: TSockAddress;
+      const Waiter: IAsyncFuture): IAsyncTransport; virtual;
+    function MakePipeTransport(Fd: Integer; Reading: Boolean;
+      const Protocol: IAsyncProtocol; const Waiter: IAsyncFuture):
+      IAsyncTransport; virtual;
+    procedure StartListening(Server: TObject; Sock: TPySocket); virtual;
+    procedure StopListening(Sock: TPySocket); virtual;
+    { _sendfile_native }
+    function SendfileTransport(const Transport: IAsyncTransport;
+      AFile: TBinaryIOBase; Offset, Count: Int64): Int64; virtual;
   public
     constructor Create; override;
     destructor Destroy; override;
@@ -405,11 +422,18 @@ type
   {$IFDEF WINDOWS}
   { ---- the proactor loop of Windows ---- }
 
-  { a server of pipes; the pipes themselves are the next task }
+  { a server of pipes }
   IAsyncPipeServer = interface
     ['{6B0C2C1E-5D0B-4B53-9B35-1B5C5E4B8A03}']
     procedure Close;
   end;
+
+  { a listening socket and the future of its running accept }
+  TAcceptFuture = record
+    Fd: Integer;
+    Fut: IAsyncFuture;
+  end;
+  TAcceptFutureArray = array of TAcceptFuture;
 
   { ProactorEventLoop with BaseProactorEventLoop }
   TAsyncProactorLoop = class(TAsyncNetLoop)
@@ -418,7 +442,7 @@ type
     FSelfReadingFuture: IAsyncFuture;
     FSelfReadOp: TObject;
     FSelfReadKeep: IInterface;
-    FAcceptFutures: TAsyncFutureArray;
+    FAcceptFutures: TAcceptFutureArray;
     procedure LoopSelfReading(const Fut: IAsyncFuture);
     procedure CloseSelfPipe;
     procedure StopAcceptFutures;
@@ -432,6 +456,20 @@ type
       TSelectorReadyArray; override;
     function SetEvents(Fd, Event: Integer; const Fn: IAsyncCallable):
       IAsyncHandle; override;
+    function MakeSocketTransport(Sock: TPySocket;
+      const Protocol: IAsyncProtocol; const Waiter: IAsyncFuture;
+      const PeerName: TSockAddress; Server: TObject): IAsyncTransport;
+      override;
+    function MakeDatagramTransport(Sock: TPySocket;
+      const Protocol: IAsyncProtocol; const Address: TSockAddress;
+      const Waiter: IAsyncFuture): IAsyncTransport; override;
+    function MakePipeTransport(Fd: Integer; Reading: Boolean;
+      const Protocol: IAsyncProtocol; const Waiter: IAsyncFuture):
+      IAsyncTransport; override;
+    procedure StartListening(Server: TObject; Sock: TPySocket); override;
+    procedure StopListening(Sock: TPySocket); override;
+    function SendfileTransport(const Transport: IAsyncTransport;
+      AFile: TBinaryIOBase; Offset, Count: Int64): Int64; override;
   public
     constructor Create; override;
     destructor Destroy; override;
@@ -459,7 +497,7 @@ type
       override;
     function SockAccept(Sock: TPySocket; out Addr: TSockAddress): TPySocket;
       override;
-    { pipes; the next task fills them in }
+    { pipes }
     function StartServingPipe(const Factory: IAsyncFactory;
       const Address: string): IAsyncPipeServer;
     procedure CreatePipeConnection(const Factory: IAsyncFactory;
@@ -670,7 +708,7 @@ function AsyncCanUsePidfd: Boolean;
   {$ENDIF}
 
   {$IFDEF WINDOWS}
-{ two pipe handles, as windows_utils.pipe; the next task fills it in }
+{ two pipe handles, as windows_utils.pipe }
 procedure AsyncWinPipe(out ReadEnd, WriteEnd: Integer; OverlappedRead,
   OverlappedWrite, Duplex: Boolean);
   {$ENDIF}
@@ -733,8 +771,8 @@ implementation
 
 uses
   {$IFDEF UNIX}BaseUnix, {$ENDIF}{$IFDEF LINUX}Syscall, {$ENDIF}
-  StringX, ReprLib, Logging, Warnings, FormatX{$IFDEF WINDOWS},
-  Overlapped{$ENDIF};
+  StringX, ReprLib, Logging, Warnings, FormatX, Tempfile
+  {$IFDEF WINDOWS}, Overlapped{$ENDIF};
 
 {$I net_base.inc}
 {$I net_selector.inc}
@@ -742,6 +780,7 @@ uses
 {$I net_sock.inc}
 {$I net_proactor.inc}
 {$I net_connect.inc}
+{$I net_proactor_pipes.inc}
 {$I net_streams.inc}
 {$I net_watchers.inc}
 {$I net_process.inc}

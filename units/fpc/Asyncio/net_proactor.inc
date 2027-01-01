@@ -20,10 +20,15 @@
     the cache that work on that handle.
   - When an accept future is cancelled Python closes the accepted
     socket in a task; here the op closes it in its destructor.
-  - The futures carry a TJsonValue, so the typed results live in the
-    op and the callers read them from there after the await. As in
-    Python, SetResult lets the future go of its op, and the caller
-    holds its own reference.
+  - There is no _repr_info of the futures: the Future of CPython is
+    written in C and its repr does not call it, so the recorded
+    texts do not show the overlapped or the handle.
+  - The futures carry a TJsonValue: the result of a socket operation
+    is the number of bytes transferred, as finish_socket_func gives
+    it. The data and the address of a receive live in the op, and the
+    callers read them from there after the await. As in Python,
+    SetResult lets the future go of its op, and the caller holds its
+    own reference.
   - The bytes that the read of the self pipe brings are handled as
     ReadFromSelf handles them; CPython discards them.
   - The timeout of the listener for Accept travels in the op, and
@@ -120,7 +125,6 @@ type
     procedure CancelOverlapped;
   protected
     function ClassText: string; override;
-    function ReprInfo: TStringArray; override;
   public
     constructor CreateOp(ALoop: TAsyncLoop; AOp: TProactorOp);
     function Cancel(const Msg: string = ''): Boolean; override;
@@ -136,12 +140,10 @@ type
     FHandle: THandle;
     FWaitHandle: THandle;
     FRegistered: Boolean;
-    function PollHandle: Boolean;
   protected
     procedure UnregisterWaitCb(const Fut: IAsyncFuture); virtual;
     procedure UnregisterWait; virtual;
     function ClassText: string; override;
-    function ReprInfo: TStringArray; override;
   public
     constructor CreateWait(ALoop: TAsyncLoop; AOp: TProactorOp;
       AHandle, AWaitHandle: THandle);
@@ -259,12 +261,6 @@ begin
     Inc(Result);
 end;
 
-procedure AddInfo(var List: TStringArray; const S: string);
-begin
-  SetLength(List, Length(List) + 1);
-  List[High(List)] := S;
-end;
-
 { setsockopt on a handle; the error is raised as Python raises it }
 procedure SetSockOptHandle(Handle: THandle; Level, Name: LongInt;
   Value: Pointer; Len: LongInt);
@@ -311,28 +307,6 @@ end;
 function TOverlappedFuture.ClassText: string;
 begin
   Result := '_OverlappedFuture';
-end;
-
-function TOverlappedFuture.ReprInfo: TStringArray;
-var
-  Base: TStringArray;
-  State: string;
-  I: Integer;
-begin
-  Base := inherited ReprInfo;
-  if (FOp = nil) or (Length(Base) = 0) then
-    Exit(Base);
-  if FOp.Ov.Pending then
-    State := 'pending'
-  else
-    State := 'completed';
-  { insert at index 1, as list.insert(1, ...) does }
-  SetLength(Result, Length(Base) + 1);
-  Result[0] := Base[0];
-  Result[1] := 'overlapped=<' + State + ', 0x' +
-    LowerCase(IntToHex(Int64(FOp.Ov.Address), 1)) + '>';
-  for I := 2 to High(Result) do
-    Result[I] := Base[I - 1];
 end;
 
 procedure TOverlappedFuture.CancelOverlapped;
@@ -392,30 +366,9 @@ begin
   FRegistered := True;
 end;
 
-function TBaseWaitHandleFuture.PollHandle: Boolean;
-begin
-  { a wait that does not block }
-  Result := c_WaitForSingleObject(FHandle, 0) = WAIT_OBJECT_0_;
-end;
-
 function TBaseWaitHandleFuture.ClassText: string;
 begin
   Result := '_BaseWaitHandleFuture';
-end;
-
-function TBaseWaitHandleFuture.ReprInfo: TStringArray;
-begin
-  Result := inherited ReprInfo;
-  AddInfo(Result, 'handle=0x' +
-    LowerCase(IntToHex(Int64(FHandle), 1)));
-  if FHandle <> 0 then
-    if PollHandle then
-      AddInfo(Result, 'signaled')
-    else
-      AddInfo(Result, 'waiting');
-  if FWaitHandle <> 0 then
-    AddInfo(Result, 'wait_handle=0x' +
-      LowerCase(IntToHex(Int64(FWaitHandle), 1)));
 end;
 
 procedure TBaseWaitHandleFuture.UnregisterWaitCb(const Fut: IAsyncFuture);
@@ -717,7 +670,9 @@ begin
         Res := FinishSocketResult(Op);
         Op.Data := Res.Data;
         Op.Count := Res.Transferred;
-        Result := Json.JsonNull;
+        { the result is the number of bytes transferred, as
+          finish_socket_func gives it }
+        Result := Json.JsonInt(Res.Transferred);
       end;
     pkRecvFrom:
       begin
@@ -1551,7 +1506,7 @@ var
   I: Integer;
 begin
   for I := 0 to High(FAcceptFutures) do
-    FAcceptFutures[I].Cancel;
+    FAcceptFutures[I].Fut.Cancel;
   FAcceptFutures := nil;
 end;
 
@@ -1779,31 +1734,5 @@ begin
       AFile.Seek(Offset);
   end;
 end;
-
-{$PUSH}{$WARN 5024 OFF}{$WARN 5033 OFF}
-function TAsyncProactorLoop.StartServingPipe(const Factory: IAsyncFactory;
-  const Address: string): IAsyncPipeServer;
-begin
-  Result := nil;
-  NotImplemented;
-end;
-
-procedure TAsyncProactorLoop.CreatePipeConnection(
-  const Factory: IAsyncFactory; const Address: string;
-  out Transport: IAsyncTransport; out Protocol: IAsyncProtocol);
-begin
-  Transport := nil;
-  Protocol := nil;
-  NotImplemented;
-end;
-
-procedure AsyncWinPipe(out ReadEnd, WriteEnd: Integer; OverlappedRead,
-  OverlappedWrite, Duplex: Boolean);
-begin
-  ReadEnd := 0;
-  WriteEnd := 0;
-  NotImplemented;
-end;
-{$POP}
 
 {$ENDIF}

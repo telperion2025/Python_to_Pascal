@@ -1,5 +1,34 @@
 { pipes of unix_events.py, base_subprocess.py and subprocess.py }
 
+{ ConnectPipe and LogPipe stand here, before the Unix part, because the
+  Unix subprocess transport calls them; MakePipeTransport and the
+  methods of the loop stand below, after the Unix part }
+procedure ConnectPipe(Loop: TAsyncNetLoop; const Factory: IAsyncFactory;
+  Fd: Integer; Reading: Boolean; out Transport: IAsyncTransport;
+  out Protocol: IAsyncProtocol);
+var
+  Waiter: IAsyncFuture;
+begin
+  Transport := nil;
+  Protocol := Factory.Make;
+  Waiter := Loop.CreateFuture;
+  Transport := Loop.MakePipeTransport(Fd, Reading, Protocol, Waiter);
+  try
+    { until ConnectionMade was called }
+    Await(Waiter);
+  except
+    Transport.Close;
+    raise;
+  end;
+end;
+
+procedure LogPipe(const Name: string; Fd: Integer;
+  const Transport: IAsyncTransport; const Protocol: IAsyncProtocol);
+begin
+  LogDebug(Name + ' pipe ' + IntToStr(Fd) + ' connected: (' +
+    Transport.Repr + ', ' + Protocol.Repr + ')');
+end;
+
 {$IFDEF UNIX}
 type
   { what the two pipe transports of unix_events.py share }
@@ -516,55 +545,6 @@ begin
     RemoveWriter(FFileno);
   QueueClear(FBuffer);
   inherited CloseWith(Exc);
-end;
-
-procedure ConnectPipe(Loop: TAsyncNetLoop; const Factory: IAsyncFactory;
-  Fd: Integer; Reading: Boolean; out Transport: IAsyncTransport;
-  out Protocol: IAsyncProtocol);
-var
-  Waiter: IAsyncFuture;
-begin
-  Transport := nil;
-  Protocol := Factory.Make;
-  Waiter := Loop.CreateFuture;
-  if Reading then
-    Transport := _UnixReadPipeTransport.CreatePipe(Loop, Fd, Protocol,
-      Waiter)
-  else
-    Transport := _UnixWritePipeTransport.CreatePipe(Loop, Fd, Protocol,
-      Waiter);
-  try
-    { until ConnectionMade was called }
-    Await(Waiter);
-  except
-    Transport.Close;
-    raise;
-  end;
-end;
-
-procedure LogPipe(const Name: string; Fd: Integer;
-  const Transport: IAsyncTransport; const Protocol: IAsyncProtocol);
-begin
-  LogDebug(Name + ' pipe ' + IntToStr(Fd) + ' connected: (' +
-    Transport.Repr + ', ' + Protocol.Repr + ')');
-end;
-
-procedure TAsyncNetLoop.ConnectReadPipe(const Factory: IAsyncFactory;
-  Fd: Integer; out Transport: IAsyncTransport;
-  out Protocol: IAsyncProtocol);
-begin
-  ConnectPipe(Self, Factory, Fd, True, Transport, Protocol);
-  if Debug then
-    LogPipe('Read', Fd, Transport, Protocol);
-end;
-
-procedure TAsyncNetLoop.ConnectWritePipe(const Factory: IAsyncFactory;
-  Fd: Integer; out Transport: IAsyncTransport;
-  out Protocol: IAsyncProtocol);
-begin
-  ConnectPipe(Self, Factory, Fd, False, Transport, Protocol);
-  if Debug then
-    LogPipe('Write', Fd, Transport, Protocol);
 end;
 
 { the Subprocess unit is not used, as it waits in its own way }
@@ -1634,24 +1614,6 @@ begin
 end;
 {$ELSE}
 {$PUSH}{$WARN 5024 OFF}
-procedure TAsyncNetLoop.ConnectReadPipe(const Factory: IAsyncFactory;
-  Fd: Integer; out Transport: IAsyncTransport;
-  out Protocol: IAsyncProtocol);
-begin
-  Transport := nil;
-  Protocol := nil;
-  NotImplemented;
-end;
-
-procedure TAsyncNetLoop.ConnectWritePipe(const Factory: IAsyncFactory;
-  Fd: Integer; out Transport: IAsyncTransport;
-  out Protocol: IAsyncProtocol);
-begin
-  Transport := nil;
-  Protocol := nil;
-  NotImplemented;
-end;
-
 procedure TAsyncNetLoop.SubprocessExec(const Factory: IAsyncFactory;
   const Args: array of string; const Opt: TAsyncProcOptions;
   out Transport: IAsyncProcessTransport; out Protocol: IAsyncProtocol);
@@ -1671,6 +1633,46 @@ begin
 end;
 {$POP}
 {$ENDIF}
+
+{ ---- pipes, on every system ---- }
+
+{ _make_read_pipe_transport and _make_write_pipe_transport; on Unix the
+  two Unix transports, elsewhere NotImplementedError, as the selector
+  loop of Python raises it on Windows }
+function TAsyncNetLoop.MakePipeTransport(Fd: Integer; Reading: Boolean;
+  const Protocol: IAsyncProtocol; const Waiter: IAsyncFuture):
+  IAsyncTransport;
+begin
+  {$IFDEF UNIX}
+  if Reading then
+    Result := _UnixReadPipeTransport.CreatePipe(Self, Fd, Protocol,
+      Waiter)
+  else
+    Result := _UnixWritePipeTransport.CreatePipe(Self, Fd, Protocol,
+      Waiter);
+  {$ELSE}
+  Result := nil;
+  NotImplemented;
+  {$ENDIF}
+end;
+
+procedure TAsyncNetLoop.ConnectReadPipe(const Factory: IAsyncFactory;
+  Fd: Integer; out Transport: IAsyncTransport;
+  out Protocol: IAsyncProtocol);
+begin
+  ConnectPipe(Self, Factory, Fd, True, Transport, Protocol);
+  if Debug then
+    LogPipe('Read', Fd, Transport, Protocol);
+end;
+
+procedure TAsyncNetLoop.ConnectWritePipe(const Factory: IAsyncFactory;
+  Fd: Integer; out Transport: IAsyncTransport;
+  out Protocol: IAsyncProtocol);
+begin
+  ConnectPipe(Self, Factory, Fd, False, Transport, Protocol);
+  if Debug then
+    LogPipe('Write', Fd, Transport, Protocol);
+end;
 
 { ---- subprocess.py ---- }
 
