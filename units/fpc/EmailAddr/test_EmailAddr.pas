@@ -37,6 +37,33 @@ begin
   Result := Result + ']';
 end;
 
+{ what an operator of AddressList gives }
+function OperatorText(const What: string; const A: TStringArray): string;
+var
+  X, Y, Z: TAddressList;
+begin
+  X := TAddressList.Create(A[0]);
+  Y := TAddressList.Create(A[1]);
+  Z := nil;
+  try
+    case What of
+      'union': Z := X.Union(Y);
+      'difference': Z := X.Difference(Y);
+      'iunion': X.UnionUpdate(Y);
+      'idifference': X.DifferenceUpdate(Y);
+      'itself': X.DifferenceUpdate(X);
+    end;
+    if Z <> nil then
+      Result := ListText(Z.Addresses)
+    else
+      Result := ListText(X.Addresses);
+  finally
+    X.Free;
+    Y.Free;
+    Z.Free;
+  end;
+end;
+
 procedure RunCase(const C: TCase);
 var
   Args: TStringArray;
@@ -63,6 +90,8 @@ begin
     'get': Got := ListText(GetAddresses(Args));
     'getloose': Got := ListText(GetAddresses(Args, False));
     'format': Got := PythonReprStr(FormatAddr(Args[0], Args[1]));
+    'union', 'difference', 'iunion', 'idifference', 'itself':
+      Got := OperatorText(C.What, Args);
   else
     Got := 'unknown case';
   end;
@@ -71,17 +100,26 @@ end;
 
 procedure TestOwn;
 var
+  L: TAddressList;
   Got: string;
 begin
   CheckStr('[]', ListText(GetAddresses([])), 'no fields');
-  Got := '';
+  L := TAddressList.Create('a@b, C <c@d>');
   try
-    FormatAddr(#$C3#$A9, 'a@b');
-  except
-    on E: EPyNotImplementedError do
-      Got := E.Message;
+    TestKit.CheckInt(2, L.Count, 'len');
+    TestKit.CheckStr('C', L[-1].RealName, 'last');
+    TestKit.Check(L.Contains(L[0]), 'in');
+    Got := '';
+    try
+      L[2];
+    except
+      on E: EPyIndexError do
+        Got := E.Message;
+    end;
+    TestKit.CheckStr('list index out of range', Got, 'index');
+  finally
+    L.Free;
   end;
-  CheckStr('formataddr() of a name that is not ASCII', Got, 'name');
   Got := '';
   try
     FormatAddr('a', 'a@'#$C3#$A9);

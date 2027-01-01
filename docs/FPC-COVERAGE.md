@@ -15,8 +15,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| full | 115 | repo port documents complete in-scope API |
-| subset | 25 | partial repo port; documented gaps remain |
+| full | 116 | repo port documents complete in-scope API |
+| subset | 24 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 5 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 0 | portable core possible; OS/external backend needed |
@@ -82,7 +82,7 @@ Total inventoried public module names: **212**.
 | `difflib` | full | solid | DiffLib | SequenceMatcher, get_close_matches, Differ/ndiff/restore, unified/context_diff, diff_bytes, HtmlDiff; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `dis` | out of scope | — | — | not currently targeted | curated scope |
 | `doctest` | out of scope | — | — | not currently targeted | curated scope |
-| `email` | subset | solid | Email | Lib/email translated: Message/EmailMessage/MIMEPart, feedparser/parser, generators, header, charset, utils, _header_value_parser, headerregistry, contentmanager, policy, mime/*; 1492 CPython steps; adaptations per NOTICE | units/fpc + per-unit NOTICE/header |
+| `email` | full | solid | Email | Lib/email translated: Message/EmailMessage/MIMEPart, feedparser/parser, generators, header, charset, utils, _header_value_parser, headerregistry, contentmanager, policy, mime/*; 2475 CPython steps; adaptations per NOTICE | units/fpc + per-unit NOTICE/header |
 | `encodings` | full | solid | Encodings/CjkCodecs/CodePages | all 68 charmaps, all 24 CJK codecs (CjkCodecs, a translation of Modules/cjkcodecs with its tables), punycode, idna (NFKC 3.2.0) with incremental forms, mbcs and oem on Windows (CodePages), and every alias; 7400 CPython goldens, 2100 CJK sessions and digests over all characters | units/fpc + per-unit NOTICE/header |
 | `ensurepip` | out of scope | — | — | not currently targeted | curated scope |
 | `enum` | full | solid | Enum | Enum/IntEnum/StrEnum/Flag/IntFlag and enums mixed with int, str or float; aliases, auto, the four boundaries, all operators, _missing_, verify, unique, global_enum, format; members are defined by calls, as Pascal has no class bodies to read; 3000 CPython goldens; see NOTICE | units/fpc + per-unit NOTICE/header |

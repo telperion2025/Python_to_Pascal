@@ -7,6 +7,8 @@ real CPython. An argument is a str (its bytes decoded from UTF-8 with
 surrogateescape) unless the verb says bytes. "-" stands for None. A
 defect is shown by its class name."""
 
+import os
+import random
 import re
 
 import netscript
@@ -384,6 +386,28 @@ class Runner(netscript.Runner):
         self.m = fp.close()
         self.path = ''
         return dump(self.m)
+
+    def do_feeds(self, kind='', *chunks):
+        # what each feed() does, and then close()
+        cls = (feedparser.BytesFeedParser if 'b' in kind
+               else feedparser.FeedParser)
+        fp = cls(policy=self.pol)
+        if 'h' in kind:
+            fp._set_headersonly()
+        out = []
+        for c in chunks:
+            try:
+                fp.feed(data_of(c) if 'b' in kind else c)
+                out.append('fed')
+            except Exception as e:
+                out.append(self.error(e))
+        try:
+            self.m = fp.close()
+            self.path = ''
+            out.append(dump(self.m))
+        except Exception as e:
+            out.append(self.error(e))
+        return '; '.join(out)
 
     def do_feedb(self, *chunks):
         fp = feedparser.BytesFeedParser(policy=self.pol)
@@ -2438,5 +2462,143 @@ mkbnd|some text
 '''
 
 
+class RandomSteps:
+    '''steps that are made of random pieces'''
+
+    LINES = ['', '', '', '--A', '--A', '--A', '--A--', '--A-- ', '--A\t',
+             '--B', '--B', '--B--', 'Content-Type: multipart/mixed; boundary=A',
+             'Content-Type: multipart/mixed; boundary=B',
+             'Content-Type: multipart/digest; boundary=B',
+             'Content-Type: multipart/mixed',
+             'Content-Type: message/rfc822', 'Content-Type: text/plain',
+             'Content-Type: message/delivery-status', 'Subject: x',
+             'Subject: caf\u00e9', ' folded', '\tfolded', 'text', 'some text',
+             'From a@b', 'From a@b', ': no name', 'To: a@b',
+             'Content-Transfer-Encoding: base64', 'X: \xff']
+    LETTERS = ['\u00c9', '\u0130', '\u03a3', '\u1e9e', '\u212a', '\u0661',
+               '\u00b2', '\u0967', '\uff11', '\u01c5', '\u0345', 'A', 'b',
+               '1', '0', 'K', '-', '\U0001d7ce', '\U00010400', '\u00a0',
+               '\u3000']
+
+    def __init__(self):
+        self.rnd = random.Random(int(os.environ.get('SEED', 29)))
+        self.count = int(os.environ.get('COUNT', 300))
+
+    def quoted(self, s):
+        for old, new in (('\\', '\\\\'), ('\r', '\\r'), ('\n', '\\n'),
+                         ('\t', '\\t'), ('\xa0', '\\xc2\\xa0'),
+                         ('\u3000', '\\xe3\\x80\\x80'), ('\xff', '\\xff')):
+            s = s.replace(old, new)
+        return s
+
+    def message(self):
+        rnd = self.rnd
+        out = []
+        if rnd.random() < 0.7:
+            out = [rnd.choice(self.LINES[12:19]), '']
+        out += rnd.choices(self.LINES, k=rnd.randint(1, 22))
+        if rnd.random() < 0.5:
+            sep = ['\n']
+        else:
+            sep = ['\n', '\n', '\r\n', '\r']
+        return ''.join(s + rnd.choice(sep) for s in out[:-1]) + out[-1]
+
+    def feeds(self):
+        rnd = self.rnd
+        s = self.message()
+        cuts = sorted(rnd.randint(0, len(s))
+                      for _ in range(rnd.randint(0, 6)))
+        parts = [s[a:b] for a, b in zip([0] + cuts, cuts + [len(s)])]
+        kind = rnd.choice(['-', '-', '-', 'b', 'h'])
+        return 'feeds|%s|%s' % (kind, '|'.join(map(self.quoted, parts)))
+
+    def word(self, n=4):
+        return ''.join(self.rnd.choices(self.LETTERS,
+                                        k=self.rnd.randint(1, n)))
+
+    def number(self):
+        rnd = self.rnd
+        return rnd.choice(['1', '0', '12', '\u0661', '\u0967\u0660',
+                           '\u00b2', '99999999999999999999', '01',
+                           '\u00b9\u0661', '9223372036854775806',
+                           self.word(2)])
+
+    def letters(self):
+        rnd = self.rnd
+        q = self.quoted
+        kind = rnd.randrange(10)
+        if kind == 0:
+            return 'hvp|parse_mime_version|' + q(
+                rnd.choice(['', ' ']) + self.number() + rnd.choice(
+                    ['.', ' . ', '']) + self.number())
+        if kind == 1:
+            return 'hvp|parse_content_type_header|text/plain' + q(''.join(
+                '; %s*%s%s=v%d' % (rnd.choice('xX'), self.number(),
+                                   rnd.choice(['', '*']), i)
+                for i in range(rnd.randint(1, 4))))
+        if kind == 2:
+            return 'hdr|MIME-Version|' + q('%s.%s' % (self.number(),
+                                                      self.number()))
+        if kind == 3:
+            fn = rnd.choice(['parse_content_type_header',
+                             'parse_content_disposition_header',
+                             'parse_content_transfer_encoding_header'])
+            s = self.word()
+            if fn == 'parse_content_type_header':
+                s += '/' + self.word()
+            return 'hvp|%s|%s' % (fn, q(s + '; %s=1' % self.word()))
+        if kind == 4:
+            verb = rnd.choice(['pdtz', 'pd', 'p2dt', 'hdr|Date'])
+            line = q('|%s, %s %s %s %s:%s %s' % (
+                rnd.choice(['Mon', 'MON', '\u212aon']), self.number(),
+                rnd.choice(['Jan', '\u017fep', 'MAY', 'mar']),
+                rnd.choice(['1999', '\u0661\u0669\u0669\u0669', '\u00b2000',
+                            self.number()]), self.number(), self.number(),
+                rnd.choice(['GMT', 'e\u017ft', '+0100', '-2400',
+                            '+2359', self.number(), '+9999999999',
+                            '+999999999999', '+9999999999999999999',
+                            '-\u0661\u0660\u0660',
+                            '', 'E\u0455T'])))
+            # the unit has no larger numbers in the tuple of a date
+            if verb[0:2] == 'pd':
+                line = line.replace('99999999999999999999', '999999999999')
+                line = line.replace('9999999999999999999', '999999999999')
+            return verb + line
+        if kind == 5:
+            name = self.word()
+            other = rnd.choice([name.lower(), name.upper(), self.word()])
+            return 'new\nset|%s|v\nget|%s\nhas|%s\ndel|%s\ndump' % (
+                (q(name),) + (q(other),) * 3)
+        if kind == 6:
+            name = self.word()
+            other = rnd.choice([name.lower(), name.upper(), self.word()])
+            return ('parse|Content-Type: %s/x; %s=1; b=2\\n\\n\nctype\nparams\n'
+                    'param|%s\nsetparam|%s|v\ndelparam|%s\ndump' % (
+                        (q(self.word()), q(name)) + (q(other),) * 3))
+        if kind == 7:
+            return 'charset|' + q(self.word())
+        if kind == 8:
+            name = rnd.choice(['x', 'X_1', self.word(2)])
+            return 'decparams|text/plain|' + q('|'.join(
+                '%s*%s%s=v%d' % (name, rnd.choice(
+                    ['', '0', '1', '2', '01', '99999999999999999999',
+                     '99999999999999999998', '9223372036854775807']),
+                                 rnd.choice(['', '*']), i)
+                for i in range(rnd.randint(1, 5))))
+        return 'dechdr|=?%s?%s?QUJD?=' % (q(self.word()),
+                                          rnd.choice('bBqQ'))
+
+    def text(self):
+        out = ['= feeding random messages piece by piece']
+        for i in range(self.count):
+            if i % 10 == 0:
+                out.append('pol|raise_on_defect|%s' % (i % 20 == 10))
+            out.append(self.feeds())
+        out += ['pol', '= letters and digits beyond ASCII']
+        for _ in range(self.count):
+            out.append(self.letters())
+        return '\n' + '\n'.join(out) + '\n'
+
+
 if __name__ == '__main__':
-    netscript.generate('Email', Runner(), SCRIPTS)
+    netscript.generate('Email', Runner(), SCRIPTS + RandomSteps().text())

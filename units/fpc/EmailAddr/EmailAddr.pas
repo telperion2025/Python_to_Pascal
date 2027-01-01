@@ -2,15 +2,17 @@ unit EmailAddr;
 
 { EmailAddr - parseaddr() and getaddresses() of Python's email.utils.
 
-  Translated from the CPython 3.12 branch: AddrlistClass of
+  Translated from the CPython 3.12 branch: AddrlistClass and AddressList of
   Lib/email/_parseaddr.py, and from Lib/email/utils.py parseaddr,
-  getaddresses, formataddr (for ASCII names) and the checks of strict
-  parsing, which 3.12.5 and later have.
+  getaddresses, formataddr and the checks of strict parsing, which 3.12.5
+  and later have.
 
   Adaptations:
   - A pair (realname, address) is a TEmailPair.
-  - formataddr() with a name that is not ASCII, which would need the
-    charset tables of the email package, raises a NotImplementedError. }
+  - formataddr() writes a name that is not ASCII in UTF-8, its default.
+    The FormatAddr of the Email unit takes any character set.
+  - AddressList + other, += other, - other and -= other are Union,
+    UnionUpdate, Difference and DifferenceUpdate. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -50,6 +52,28 @@ type
     function GetAddress: TEmailPairs;
   end;
 
+  { email._parseaddr.AddressList }
+  TAddressList = class(TAddrListParser)
+  private
+    function GetItem(Index: Integer): TEmailPair;
+  public
+    Addresses: TEmailPairs;
+    { an empty Field is also None }
+    constructor Create(const Field: string);
+    { len(a) }
+    function Count: Integer;
+    { pair in a }
+    function Contains(const Pair: TEmailPair): Boolean;
+    { new lists, which the caller owns }
+    function Union(Other: TAddressList): TAddressList;
+    function Difference(Other: TAddressList): TAddressList;
+    { change this list }
+    procedure UnionUpdate(Other: TAddressList);
+    procedure DifferenceUpdate(Other: TAddressList);
+    { a[Index]; a negative Index counts from the end }
+    property Items[Index: Integer]: TEmailPair read GetItem; default;
+  end;
+
 { parseaddr(addr, strict=Strict); ('', '') when it cannot be parsed }
 function ParseAddr(const Addr: string; Strict: Boolean = True): TEmailPair;
 function GetAddresses(const FieldValues: array of string;
@@ -59,7 +83,7 @@ function FormatAddr(const RealName, Address: string): string;
 implementation
 
 uses
-  StringX;
+  StringX, Base64X;
 
 const
   { white space within a line, and with line ends }
@@ -586,6 +610,133 @@ begin
     Result := OnePair('', '');
 end;
 
+{ ---- AddressList ---- }
+
+constructor TAddressList.Create(const Field: string);
+begin
+  inherited Create(Field);
+  Addresses := nil;
+  if Field <> '' then
+    Addresses := GetAddrList;
+end;
+
+function TAddressList.GetItem(Index: Integer): TEmailPair;
+begin
+  if Index < 0 then
+    Index := Index + Length(Addresses);
+  if (Index < 0) or (Index >= Length(Addresses)) then
+    raise EPyIndexError.Create('list index out of range');
+  Result := Addresses[Index];
+end;
+
+function TAddressList.Count: Integer;
+begin
+  Result := Length(Addresses);
+end;
+
+function TAddressList.Contains(const Pair: TEmailPair): Boolean;
+var
+  I: Integer;
+begin
+  { both parts must be the same }
+  for I := 0 to High(Addresses) do
+    if (Addresses[I].RealName = Pair.RealName) and
+      (Addresses[I].Address = Pair.Address) then
+      Exit(True);
+  Result := False;
+end;
+
+procedure PushPair(var A: TEmailPairs; const Pair: TEmailPair);
+begin
+  SetLength(A, Length(A) + 1);
+  A[High(A)] := Pair;
+end;
+
+function TAddressList.Union(Other: TAddressList): TAddressList;
+var
+  I: Integer;
+begin
+  Result := TAddressList.Create('');
+  Result.Addresses := Copy(Addresses);
+  { what Other has twice comes twice, as in Python }
+  for I := 0 to High(Other.Addresses) do
+    if not Contains(Other.Addresses[I]) then
+      PushPair(Result.Addresses, Other.Addresses[I]);
+end;
+
+procedure TAddressList.UnionUpdate(Other: TAddressList);
+var
+  I: Integer;
+begin
+  for I := 0 to High(Other.Addresses) do
+    if not Contains(Other.Addresses[I]) then
+      PushPair(Addresses, Other.Addresses[I]);
+end;
+
+function TAddressList.Difference(Other: TAddressList): TAddressList;
+var
+  I: Integer;
+begin
+  Result := TAddressList.Create('');
+  for I := 0 to High(Addresses) do
+    if not Other.Contains(Addresses[I]) then
+      PushPair(Result.Addresses, Addresses[I]);
+end;
+
+procedure TAddressList.DifferenceUpdate(Other: TAddressList);
+var
+  I, J: Integer;
+  Pair: TEmailPair;
+begin
+  I := 0;
+  { Other may be this list, which gets shorter on the way }
+  while I < Length(Other.Addresses) do
+  begin
+    Pair := Other.Addresses[I];
+    { only the first one that is the same goes }
+    for J := 0 to High(Addresses) do
+      if (Addresses[J].RealName = Pair.RealName) and
+        (Addresses[J].Address = Pair.Address) then
+      begin
+        Delete(Addresses, J, 1);
+        Break;
+      end;
+    Inc(I);
+  end;
+end;
+
+{ Charset('utf-8').header_encode(Name) }
+function EncodedName(const Name: string): string;
+const
+  SAFE = ['A'..'Z', 'a'..'z', '0'..'9', '-', '!', '*', '+', '/', ' '];
+var
+  I: Integer;
+  Quoted: string;
+  Data: TByteArray;
+begin
+  Quoted := '';
+  Data := nil;
+  SetLength(Data, Length(Name));
+  for I := 1 to Length(Name) do
+  begin
+    Data[I - 1] := Ord(Name[I]);
+    { half of a surrogate pair has no UTF-8 }
+    if (Name[I] = #$ED) and (I < Length(Name)) and (Name[I + 1] >= #$A0) then
+      raise EPyUnicodeError.Create('surrogates not allowed');
+    if Name[I] = ' ' then
+      Quoted := Quoted + '_'
+    else if Name[I] in SAFE then
+      Quoted := Quoted + Name[I]
+    else
+      Quoted := Quoted + '=' + IntToHex(Ord(Name[I]), 2);
+  end;
+  { the shorter form }
+  if (Length(Name) + 2) div 3 * 4 < Length(Quoted) then
+    Result := '=?utf-8?b?' + Base64X.B64Encode(Data) + '?='
+  else
+    Result := '=?utf-8?q?' + Quoted + '?=';
+end;
+
 function FormatAddr(const RealName, Address: string): string;
 var
   C: Char;
@@ -609,8 +760,7 @@ begin
   for C in RealName do
   begin
     if C >= #128 then
-      raise EPyNotImplementedError.Create(
-        'formataddr() of a name that is not ASCII');
+      Exit(EncodedName(RealName) + ' <' + Address + '>');
     { characters that need quotes around the name }
     if C in ['[', ']', '\', '(', ')', '<', '>', '@', ',', ':', ';', '"', '.']
     then
