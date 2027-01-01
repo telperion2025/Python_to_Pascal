@@ -54,7 +54,7 @@ C files named in its header, as far as a program can see them.
 | `VmTypes` | methods of object and type, descrobject.c, method, super, property, module, mappingproxy, namespace, GenericAlias, UnionType, weakref | written |
 | `VmNum` | longobject.c, boolobject.c, floatobject.c, complexobject.c | open |
 | `VmText` | unicodeobject.c, bytesobject.c, bytes_methods.c, bytearrayobject.c, memoryobject.c, formatter_unicode.c, unicode_format.h | open |
-| `VmSeq` | tupleobject.c, listobject.c (with its sort), dictobject.c (methods, views), setobject.c (same table order), sliceobject.c, rangeobject.c, iterobject.c, enumobject.c, and map, filter, zip, reversed | open |
+| `VmSeq` | tupleobject.c, listobject.c (with its sort), dictobject.c (methods, views), setobject.c (same table order), sliceobject.c, rangeobject.c, iterobject.c, enumobject.c, and map, filter, zip, reversed | written |
 | `VmExc` | exceptions.c, traceback.c | open |
 | `VmFunc` | codeobject.c, funcobject.c, frameobject.c, genobject.c | open |
 | `VmEval` | ceval.c, bytecodes.c, bltinmodule.c, intrinsics.c, import.c | open |
@@ -71,7 +71,7 @@ table.
 
 ## Tests
 
-The cases are Python scripts. CPython 3.12.13 runs them, and what they print
+The cases are Python scripts. CPython v3.12.13 runs them, and what they print
 is the expected output; `test_PyVm` runs the same scripts on the machine and
 compares the text. Beside these, the files of `Lib/test` of CPython are run
 when `unittest` can be imported.

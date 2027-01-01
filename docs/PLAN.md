@@ -1891,6 +1891,22 @@ required before breadth elsewhere but may be revisited when scheduled.
   dis and compileall, and py_compile writes .pyc files that Python reads.
   Next: an interpreter for the bytecode, which code, importlib, zipimport and
   others need.
+- **Python's VM** (2027-01-01, docs/PYVM-DESIGN.md): the interpreter track
+  over PyCompiler. VmCore and VmTypes are written; VmSeq is written
+  (2027-01-01): tuple, list with its sort, dict with its methods, views and
+  iterators, set and frozenset with the table order of CPython, slice,
+  range, the sequence iterators, enumerate, reversed, map, filter and zip;
+  258/258 checks of test_VmSeq pass plain and -Cr -Co -Sew against goldens
+  of CPython 3.12.16 (python3.12 -V) with PYTHONHASHSEED=0
+  (src/pyvmseq_goldens.py). Repairs the same day: the sort takes the items
+  out of the list (empty while it sorts, "list modified during sort" only
+  at the end, items back in every case, key called also for one element,
+  compare state in the merge state), EnterCall guards the native stack
+  with StackLimit from InitCore, list __sizeof__ is 40 + 8 * allocated
+  with the growth pattern of list_resize, the iterator __reduce__
+  shapes match 3.12.16, and HasIndex accepts TVmInt directly as Index
+  already did. Still open: VmNum, VmText, VmExc, VmFunc, VmEval,
+  VmMods and the PyVm unit itself.
 
 ## Roadmap priorities (2026-12-11 review)
 
