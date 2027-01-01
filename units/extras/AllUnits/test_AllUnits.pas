@@ -89,7 +89,7 @@ uses
   PdfPictures, PdfPageSizes, PdfCanvas, PdfStyles, PdfLayout, PdfParagraphs,
   PdfTables, PdfContents, WordXml, WordImages, WordPackage, WordX, WsCommon,
   WsDeflate, WsProtocol, WebSockets, ZstdDecoder, ZstdLib, Zstandard,
-  BrotliDecoder, BrotliLib, Brotli;
+  BrotliDecoder, BrotliLib, Brotli, ModbusPdu, Modbus, MqttTypes, Mqtt;
 
 var
   PassCount: Integer = 0;

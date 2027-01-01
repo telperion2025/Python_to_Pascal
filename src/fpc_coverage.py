@@ -266,6 +266,8 @@ SUPPORT_UNITS = [
     ("PdfWriter", "usable", "port of reportlab 5.2.0: makes PDF files, with drawings, fonts, pictures, paragraphs, tables, lists and a table of contents"),
     ("WordX", "usable", "port of python-docx 1.2.0: reads, makes and changes Word documents (.docx) with styles, tables, pictures, sections, headers and comments"),
     ("WebSockets", "usable", "port of websockets 17.4: WebSocket clients and servers with threads, TLS, compression, proxies and reconnecting"),
+    ("Modbus", "usable", "port of pymodbus 3.17.0: Modbus clients and servers over TCP, TLS, UDP and serial lines, with simulated devices"),
+    ("Mqtt", "usable", "port of paho-mqtt 2.2.0: a client for MQTT 3.1, 3.1.1 and 5 over TCP, TLS, WebSockets and Unix sockets"),
     ("Zstandard", "usable", "port of python-zstandard 0.26.0: Zstandard compressing by libzstd, and decompressing without a library"),
     ("Brotli", "usable", "port of brotli 1.2.1: Brotli compressing by libbrotlienc, and decompressing without a library"),
     ("SerialPort", "usable", "serial ports in the shape of pySerial 3.5, with the list of ports, socket:// and loop://"),

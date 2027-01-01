@@ -1629,6 +1629,13 @@ required before breadth elsewhere but may be revisited when scheduled.
   and servers with threads, TLS, compression, proxies, reconnecting and
   broadcasts, and the protocol without input and output. 7,442 checks;
   tried in both directions against the Python package.
+- **Modbus** (2026-12-28): port of pymodbus 3.17.0: clients and servers
+  for PLCs, meters and inverters over TCP, TLS, UDP and serial lines, with
+  simulated devices. 28,771 checks; tried in both directions against the
+  Python package. Still to do: a try with a real device.
+- **Mqtt** (2026-12-28): port of paho-mqtt 2.2.0: a client for MQTT 3.1,
+  3.1.1 and 5 over TCP, TLS, WebSockets and Unix sockets. 10,246 checks;
+  tried against the broker mosquitto 2.0.18 on every way and version.
 - **Zstandard** (2026-12-27): port of python-zstandard 0.26.0: one-shot,
   streaming, dictionaries and parameters. The decoder needs no library,
   compressing loads libzstd. 3,470 checks; the decoder agreed with the C
