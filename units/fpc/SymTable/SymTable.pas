@@ -291,7 +291,7 @@ begin
   if FSymbols.Find(Name, I) then
     Exit(TSymbol(FSymbols.Objects[I]));
   if not FTable.Symbols.Has(Name) then
-    raise EPyKeyError.Create(PythonReprStr(Name));
+    raise EPyKeyError.Create(StringX.PythonReprStr(Name));
   Result := TSymbol.Create;
   Result.FName := Name;
   Result.FFlags := FTable.Symbols.Get(Name);
@@ -446,7 +446,7 @@ end;
 
 function TSymbol.ToString: string;
 begin
-  Result := '<symbol ' + PythonReprStr(FName) + '>';
+  Result := '<symbol ' + StringX.PythonReprStr(FName) + '>';
 end;
 
 function TSymbol.IsReferenced: Boolean;

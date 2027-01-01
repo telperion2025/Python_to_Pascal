@@ -1,6 +1,7 @@
 unit CompileKit;
 
-{ CompileKit - what the tests of PyCompile and PyZipFileX share: the sources of src/py_compile_goldens.py. Not a part of
+{ CompileKit - what the tests of PyCompile and PyZipFileX share: the sources
+  of src/py_compile_goldens.py. Not a part of
   the port. }
 
 {$mode objfpc}{$H+}

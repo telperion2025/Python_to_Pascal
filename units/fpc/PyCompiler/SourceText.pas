@@ -26,10 +26,14 @@ uses
 function ReadSource(const Source: RawByteString; const Filename: string;
   const Mode: string = 'exec'; Flags: Integer = 0): string;
 
+{ PyErr_ProgramTextObject: a line of a source file with its end, for the text
+  of an error; '' if there is no such file or line }
+function LineOfFile(const Filename: string; LineNo: Integer): string;
+
 implementation
 
 uses
-  PyErrors, Codecs, Tokenize;
+  Classes, PyErrors, PyIO, Codecs, Tokenize;
 
 const
   BOM = #$EF#$BB#$BF;
@@ -131,7 +135,7 @@ begin
     (Codecs.LookupCodec(Encoding).ClassName = 'TRot13Codec') then
     raise EPyLookupError.Create('''' + Encoding + ''' is not a text ' +
       'encoding; use codecs.decode() to handle arbitrary codecs');
-  Result := Codecs.CodecDecodeBytes(BytesOf(S), Encoding, Errors);
+  Result := Codecs.CodecDecodeBytes(PyIO.BytesOf(S), Encoding, Errors);
 end;
 
 { ---- bytes that are not UTF-8 ---- }
@@ -538,6 +542,61 @@ begin
   end;
   if Found <> nil then
     raise Found;
+end;
+
+function LineOfFile(const Filename: string; LineNo: Integer): string;
+const
+  { Python reads no more of a line }
+  MAX_LINE = 999;
+var
+  Stream: TBinaryIOBase;
+  Data: TByteArray;
+  Text: RawByteString;
+  Encoding: string;
+  Start, Stop: Integer;
+begin
+  Result := '';
+  if (LineNo < 1) or (Filename = '') then
+    Exit;
+  Data := nil;
+  try
+    Stream := PyIO.OpenBinary(Filename);
+    try
+      Data := Stream.Read;
+    finally
+      Stream.Free;
+    end;
+  except
+    on EPyError do ;
+  end;
+  if Data = nil then
+    Exit;
+  Text := '';
+  SetString(Text, PAnsiChar(Data), Length(Data));
+  Text := StringReplace(Text, #13#10, #10, [rfReplaceAll]);
+  Text := StringReplace(Text, #13, #10, [rfReplaceAll]);
+  if Copy(Text, 1, 3) = BOM then
+    Delete(Text, 1, 3);
+  Encoding := FindEncoding(Text);
+  if Encoding = '' then
+    Encoding := 'utf-8';
+  Start := 1;
+  while (LineNo > 1) and (Start <= Length(Text)) do
+  begin
+    if Text[Start] = #10 then
+      Dec(LineNo);
+    Inc(Start);
+  end;
+  Stop := Start;
+  while (Stop < Length(Text)) and (Text[Stop] <> #10) do
+    Inc(Stop);
+  Text := Copy(Text, Start, Stop - Start + 1);
+  try
+    Result := Decode(Copy(Text, 1, MAX_LINE), Encoding, 'replace');
+  except
+    { an encoding that is not there }
+    on Exception do ;
+  end;
 end;
 
 function ReadSource(const Source: RawByteString; const Filename: string;

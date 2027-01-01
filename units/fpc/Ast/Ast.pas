@@ -5025,7 +5025,7 @@ begin
     (PeekTok(1).Kind = tkOp) and (PeekTok(1).Text = ':=') then
   begin
     Target := MkNode('Name', ['id', 'ctx'],
-      [JsonString(IdentOf(Cur)), CtxNode('Store')],
+      [Json.JsonString(IdentOf(Cur)), CtxNode('Store')],
       Cur.Line, Cur.Col, Cur.EndLine, Cur.EndCol);
     { past the name and the ":=" }
     Advance;
@@ -5682,7 +5682,7 @@ begin
       SetLength(Keywords, Length(Keywords) + 1);
       Keywords[High(Keywords)] := MkNodeSpan('keyword',
         ['arg', 'value'],
-        [JsonString(IdentOf(ArgTok)), Item], ArgTok);
+        [Json.JsonString(IdentOf(ArgTok)), Item], ArgTok);
       SawKeyword := True;
     end
     else
@@ -6214,18 +6214,18 @@ begin
         J := I;
         while (J < N) and IsConst(Flat[J]) do
         begin
-          Concat := Concat + JsonGet(Flat[J], 'value').StringValue;
+          Concat := Concat + Json.JsonGet(Flat[J], 'value').StringValue;
           LastElem := Flat[J];
           Inc(J);
         end;
         { the last one that was used; the loop adds one }
         I := J - 1;
         SpanTok := Tok;
-        SpanTok.Line := JsonGet(FirstElem, '_lineno').IntValue;
-        SpanTok.Col := JsonGet(FirstElem, '_col').IntValue;
-        SpanTok.EndLine := JsonGet(LastElem, '_endlineno').IntValue;
-        SpanTok.EndCol := JsonGet(LastElem, '_endcol').IntValue;
-        Elem := ConstNode(JsonString(Concat), CKindOfNode(FirstElem),
+        SpanTok.Line := Json.JsonGet(FirstElem, '_lineno').IntValue;
+        SpanTok.Col := Json.JsonGet(FirstElem, '_col').IntValue;
+        SpanTok.EndLine := Json.JsonGet(LastElem, '_endlineno').IntValue;
+        SpanTok.EndCol := Json.JsonGet(LastElem, '_endcol').IntValue;
+        Elem := ConstNode(Json.JsonString(Concat), CKindOfNode(FirstElem),
           SpanTok);
       end;
       if FStringFound and IsEmptyStr(Elem) then
@@ -6434,7 +6434,7 @@ begin
     if Tok.Text = 'None' then
       Exit(ConstNode(JsonNull, '', Tok));
     Exit(MkNode('Name', ['id', 'ctx'],
-      [JsonString(IdentOf(Tok)), CtxNode('Load')],
+      [Json.JsonString(IdentOf(Tok)), CtxNode('Load')],
       Tok.Line, Tok.Col, Tok.EndLine, Tok.EndCol));
   end;
   if AcceptOp('...') then
@@ -7235,7 +7235,7 @@ begin
   { a dotted name as nested attribute nodes, the first name innermost }
   StartTok := Cur;
   Node := MkNode('Name', ['id', 'ctx'],
-    [JsonString(IdentOf(Cur)), CtxNode('Load')],
+    [Json.JsonString(IdentOf(Cur)), CtxNode('Load')],
     Cur.Line, Cur.Col, Cur.EndLine, Cur.EndCol);
   Advance;
   while AtOp('.') do
@@ -7246,7 +7246,7 @@ begin
     Advance;
     { each node starts at the first name and wraps the one before }
     Node := MkNodeSpan('Attribute', ['value', 'attr', 'ctx'],
-      [Node, JsonString(IdentOf(Prev)), CtxNode('Load')],
+      [Node, Json.JsonString(IdentOf(Prev)), CtxNode('Load')],
       StartTok);
   end;
   Result := Node;
@@ -8084,7 +8084,7 @@ begin
         begin
           if not AtIdent then
             raise ErrHere('invalid syntax');
-          Exc := JsonString(IdentOf(Cur));
+          Exc := Json.JsonString(IdentOf(Cur));
           Advance;
         end;
         SetLength(Targets, Length(Targets) + 1);
@@ -8176,7 +8176,7 @@ begin
       Exit(MkNodeSpan('TypeAlias',
         ['name', 'type_params', 'value'],
         [MkNode('Name', ['id', 'ctx'],
-          [JsonString(IdentOf(AliasNameTok)),
+          [Json.JsonString(IdentOf(AliasNameTok)),
           CtxNode('Store')],
           AliasNameTok.Line, AliasNameTok.Col,
           AliasNameTok.EndLine, AliasNameTok.EndCol),
@@ -8325,7 +8325,7 @@ begin
     begin
       if not AtIdent then
         raise ErrHere('invalid syntax');
-      AliasNode := JsonString(IdentOf(Cur));
+      AliasNode := Json.JsonString(IdentOf(Cur));
       Advance;
       AsName := AsName;
     end;
@@ -8535,7 +8535,7 @@ begin
         begin
           if not AtIdent then
             raise ErrHere('invalid syntax');
-          HandlerName := JsonString(IdentOf(Cur));
+          HandlerName := Json.JsonString(IdentOf(Cur));
           Advance;
         end;
       end;
@@ -10404,7 +10404,8 @@ begin
       F := Math.Infinity
     else
       F := Json.PythonFloatParse(S);
-    Exit(LitObj('complex', ['re', 'im'], [JsonNumber(0.0), JsonNumber(F)]));
+    Exit(LitObj('complex', ['re', 'im'], [Json.JsonNumber(0.0),
+      Json.JsonNumber(F)]));
   end;
   Result := V;
 end;

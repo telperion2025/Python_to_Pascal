@@ -18,6 +18,11 @@ unit Marshal;
     that nothing else refers to, except for small ints, empty tuples, empty
     bytes, and texts of one Latin-1 character or none, which Python has only
     once.
+    Two things cannot be known from the code alone, and there the bytes can
+    differ from Python's, though they mean the same: whether two equal
+    frozensets of names are one object, which depends on the names that the
+    running interpreter already had, and a name with letters outside of ASCII
+    that is also the text of a constant.
   - What is a reference in the bytes is a copy in the value that Loads gives.
     A container that is in itself cannot be read: ValueError.
   - The items of a set keep the order of the bytes.

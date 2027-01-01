@@ -15,16 +15,16 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| full | 118 | repo port documents complete in-scope API |
-| subset | 22 | partial repo port; documented gaps remain |
+| full | 124 | repo port documents complete in-scope API |
+| subset | 21 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 5 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 0 | portable core possible; OS/external backend needed |
-| out of scope | 67 | not currently targeted |
+| out of scope | 62 | not currently targeted |
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 135 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| solid | 140 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
 | usable | 8 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 0 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
@@ -64,7 +64,7 @@ Total inventoried public module names: **212**.
 | `codeop` | out of scope | — | — | not currently targeted | curated scope |
 | `collections` | full | solid | CollectionsX | deque of any type (TPyDeque<T>); dict, defaultdict, OrderedDict, Counter, ChainMap, UserDict and UserList of any type in the unit PyDicts (6009 CPython steps); namedtuple as a record with values of every kind; UserString with all of Unicode; no keyword arguments, pickling or dictionary views; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `colorsys` | full | solid | ColorSys | all six conversions + constants; out-param tuple returns | units/fpc + per-unit NOTICE/header |
-| `compileall` | out of scope | — | — | not currently targeted | curated scope |
+| `compileall` | full | solid | CompileAll | Lib/compileall.py translated with its command line; 596 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `concurrent` | full | solid | Futures | translation of futures/_base.py, thread.py and process.py (unit FuturesProcess): Future, wait, as_completed, map, ThreadPoolExecutor, and ProcessPoolExecutor over Multiprocessing with fork and spawn; method callables; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `configparser` | full | solid | ConfigParserX | configparser.py translated whole: ConfigParser and RawConfigParser, read_dict, converters, section proxies, all interpolations, numbers of any size; 450 CPython scripts | units/fpc + per-unit NOTICE/header |
 | `contextlib` | full | solid | ContextLib/ContextGen/ContextAsync | ExitStack/closing/suppress (exception groups too)/nullcontext/chdir/redirect_stdout/redirect_stderr/ContextDecorator; contextmanager (ContextGen); asynccontextmanager, AsyncExitStack, aclosing (ContextAsync); 2400 CPython goldens | units/fpc + per-unit NOTICE/header |
@@ -80,7 +80,7 @@ Total inventoried public module names: **212**.
 | `dbm` | full | solid | Dbm/DbmGnu/DbmNdbm | dbm.dumb, dbm.gnu and dbm.ndbm over the libraries of the system, whichdb and open; 1098 CPython session goldens incl. file bytes | units/fpc + per-unit NOTICE/header |
 | `decimal` | full | solid | DecimalX | translation of Lib/_pydecimal.py: every Decimal and Context method, signals/flags/traps, exp/ln/log10/power, formatting; 9054 CPython goldens; typed operands per NOTICE | units/fpc + per-unit NOTICE/header |
 | `difflib` | full | solid | DiffLib | SequenceMatcher, get_close_matches, Differ/ndiff/restore, unified/context_diff, diff_bytes, HtmlDiff; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `dis` | out of scope | — | — | not currently targeted | curated scope |
+| `dis` | full | solid | Dis | Lib/dis.py translated for code objects, sources and raw bytecode; 998 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `doctest` | out of scope | — | — | not currently targeted | curated scope |
 | `email` | full | solid | Email | Lib/email translated: Message/EmailMessage/MIMEPart, feedparser/parser, generators, header, charset, utils, _header_value_parser, headerregistry, contentmanager, policy, mime/*; 2475 CPython steps; adaptations per NOTICE | units/fpc + per-unit NOTICE/header |
 | `encodings` | full | solid | Encodings/CjkCodecs/CodePages | all 68 charmaps, all 24 CJK codecs (CjkCodecs, a translation of Modules/cjkcodecs with its tables), punycode, idna (NFKC 3.2.0) with incremental forms, mbcs and oem on Windows (CodePages), and every alias; 7400 CPython goldens, 2100 CJK sessions and digests over all characters | units/fpc + per-unit NOTICE/header |
@@ -126,7 +126,7 @@ Total inventoried public module names: **212**.
 | `lzma` | full | solid | Lzma | all of lzma.py and _lzmamodule.c over dynamic liblzma: XZ, ALONE, RAW, AUTO, filters, LZMAFile, open(); CPython goldens | units/fpc + per-unit NOTICE/header |
 | `mailbox` | full | solid | Mailbox | mailbox.py translated: Maildir, mbox, MMDF, MH, Babyl and all six message classes with their conversions, plus the compat32 parse/flatten mailbox relies on; messages with parts and as_string through Email; 900 CPython goldens; byte-string messages per NOTICE | units/fpc + per-unit NOTICE/header |
 | `mailcap` | out of scope | — | — | not currently targeted | curated scope |
-| `marshal` | out of scope | — | — | not currently targeted | curated scope |
+| `marshal` | full | solid | Marshal | Python/marshal.c translated for every type it knows and every version of the format; the .pyc bytes of the standard library; 2281 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `math` | full | solid | MathX | every function, with whole numbers of any size; exact argument reduction, Python's own gamma, fdlibm for the rest; 11400 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `mimetypes` | full | solid | Mimetypes | CPython 3.12 tables, guess/add/read, the Windows registry and the command line; 1400 CPython goldens; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `mmap` | full | solid | Mmap | mmapmodule.c translated with POSIX and Windows backends: find/rfind, flush, madvise, move, read*, resize, seek, size, write*, slicing, buffer exports; 1300 CPython goldens | units/fpc + per-unit NOTICE/header |
@@ -141,7 +141,7 @@ Total inventoried public module names: **212**.
 | `ntpath` | full | solid | OsPath | every function of both flavours, with the letters of Unicode; host queries with realpath, ismount, islink; texts, no bytes paths | units/fpc + per-unit NOTICE/header |
 | `nturl2path` | full | solid | NtUrl2Path | url2pathname/pathname2url transliteration over UrlParser; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `numbers` | subset | solid | Numbers | Lib/numbers.py itself run by the PyObjects model: the tower, docstrings, abstract methods, registrations; isinstance of values; 222 CPython steps; method bodies not run, no complex or Fraction values, per NOTICE | units/fpc + per-unit NOTICE/header |
-| `opcode` | out of scope | — | — | not currently targeted | curated scope |
+| `opcode` | full | solid | Opcode | every table of Lib/opcode.py, and stack_effect; 1491 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `operator` | subset | solid | PyOperator | all operators incl. bitwise/in-place over TJsonValue, with ints of any size, complex numbers and tuples; methodcaller via a method registry (list/tuple/dict/str/number built-ins); call; str % args; dict keys are strings; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `optparse` | RTL already | — | CustApp/GetOpts | short/long option scanning; no Python optparse OptionParser match | curated FPC RTL/FCL |
 | `os` | full | solid | Os/OsPosix/OsPopen/OsNt | os.py and posixmodule.c translated, POSIX and Windows: environ, makedirs/walk/renames, stat/scandir/links/chmod/utime, fd I/O, fork/exec/spawn/wait, register_at_fork, system, urandom (Os); dir_fd, fwalk, posix_spawn, statvfs, xattrs, terminals, sessions, sched_*, sysconf, copy_file_range (OsPosix); popen, fdopen, device_encoding (OsPopen); startfile, add_dll_directory, drives and volumes (OsNt); a name is one string for str and bytes; CPython sessions per OS | units/fpc + per-unit NOTICE/header |
@@ -162,7 +162,7 @@ Total inventoried public module names: **212**.
 | `pstats` | out of scope | — | — | not currently targeted | curated scope |
 | `pty` | out of scope | — | — | not currently targeted | curated scope |
 | `pwd` | full | solid | PwdX | getpwuid, getpwnam, getpwall, struct_passwd; Unix, as in Python | units/fpc + per-unit NOTICE/header |
-| `py_compile` | subset | solid | PyCompile | Lib/py_compile.py translated: compile, the modes of invalidation, PyCompileError, the command line; the compiler is the hook ImportCompile of Importlib | units/fpc + per-unit NOTICE/header |
+| `py_compile` | full | solid | PyCompile | Lib/py_compile.py translated: compile, the modes of invalidation, PyCompileError, the command line; the compiler is PyCompiler, and the .pyc files have the bytes of CPython's | units/fpc + per-unit NOTICE/header |
 | `pyclbr` | out of scope | — | — | not currently targeted | curated scope |
 | `pydoc` | out of scope | — | — | not currently targeted | curated scope |
 | `pydoc_data` | out of scope | — | — | not currently targeted | curated scope |
@@ -202,7 +202,7 @@ Total inventoried public module names: **212**.
 | `struct` | full | solid | Struct | _struct.c translated: Struct, pack, unpack, pack_into, unpack_from, iter_unpack, calcsize, mixed records; native sizes of 64-bit Linux; 6113 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `subprocess` | full | solid | Subprocess | Lib/subprocess.py translated with fork_exec (POSIX) and CreateProcess (Windows), users and groups by id or name; always fork, never vfork or posix_spawn, which is a matter of speed; 243 CPython steps; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `sunau` | out of scope | — | — | not currently targeted | curated scope |
-| `symtable` | out of scope | — | — | not currently targeted | curated scope |
+| `symtable` | full | solid | SymTable | Lib/symtable.py translated over the symbol tables of the compiler (SymTables) | units/fpc + per-unit NOTICE/header |
 | `sys` | subset | solid | Sys | argv, exit and SystemExit, the standard streams, exc_info, excepthook, unraisablehook, audit hooks, recursion limit, intern, version_info/implementation/float_info/flags and their kin; a program ends as in Python; nothing about the interpreter (settrace, frames, monitoring); see NOTICE | units/fpc + per-unit NOTICE/header |
 | `sysconfig` | full | solid | Sysconfig | sysconfig.py translated: install schemes, get_paths/get_path, config vars with _init_posix/_init_non_posix, get_platform (macOS with OsxSupport, AIX with AixSupport), _parse_makefile, parse_config_h, expand_makefile_vars; interpreter state behind host variables and hooks; 879 CPython sessions | units/fpc + per-unit NOTICE/header |
 | `syslog` | out of scope | — | — | not currently targeted | curated scope |
@@ -257,6 +257,7 @@ Repo units that are not ports of a stdlib module.
 | Unit | Maturity | Role |
 | --- | --- | --- |
 | PyTypes | internal | shared value model (TJsonValue), errors, Windows stat/error helpers |
+| PyCompiler | usable | Python's compiler: from a source to the bytecode of CPython 3.12, the same as CPython's for its whole standard library |
 | PyAudit | internal | audit events (PEP 578): sys.audit and sys.addaudithook for the units that raise them |
 | CompressIO | usable | _compression: what the files of gzip, bz2 and lzma share: DecompressReader and the file object; 1593 CPython goldens |
 | PyErrors | internal | Python's built-in exception classes, OSError errno mapping |

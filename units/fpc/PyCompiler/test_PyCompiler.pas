@@ -9,8 +9,8 @@ program test_PyCompiler;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, Math, PyTypes, PyErrors, Ast, Code, Codecs, PyCodes, PyNodes,
-  SymTables, PyCompiler, Warnings, TestKit;
+  SysUtils, Classes, Math, PyTypes, PyErrors, Ast, Code, Codecs, PyCodes,
+  PyNodes,  SymTables, PyCompiler, Warnings, TestKit;
 
 {$I compiler_goldens.inc}
 {$I codes_goldens.inc}

@@ -219,6 +219,7 @@ begin
   { it frees the loader }
   Loader := Files;
   Source := Files.GetData(FileName);
+  Code := nil;
   Shown := DFile;
   if Shown = '' then
     Shown := FileName;
@@ -233,9 +234,11 @@ begin
           raise EPyCompileError.CreateOf(E, Shown);
         Sys.SysStderr.Write(EPyCompileError.TextOf(E, Shown) + #10);
       end;
-      Exit;
+      Code := nil;
     end;
   end;
+  if Code = nil then
+    Exit;
   if Length(Code.Marshalled) = 0 then
     raise EPyNotImplementedError.Create(
       'ImportCompile gave a code object without its marshalled bytes');

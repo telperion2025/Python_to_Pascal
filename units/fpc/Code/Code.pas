@@ -252,7 +252,7 @@ var
 implementation
 
 uses
-  ContextLib, Platform, Readline, Signal, Warnings, AstOpt;
+  ContextLib, Platform, Readline, Signal, SourceText, Warnings, AstOpt;
 
 { ---- the compiler's SyntaxErrors (future.c, symtable.c, compile.c) ---- }
 
@@ -555,7 +555,7 @@ begin
   Result.Offset := C + 1;
   Result.EndLineno := EL;
   Result.EndOffset := EC + 1;
-  Result.SourceText := '';
+  Result.SourceText := SourceText.LineOfFile(FFilename, L);
   Result.Filename := FFilename;
 end;
 

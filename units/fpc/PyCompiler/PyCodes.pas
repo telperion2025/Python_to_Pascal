@@ -832,8 +832,8 @@ begin
   if L = 0 then
     L := -1;
   Result := '<code object ' + Name + ' at 0x' +
-    LowerCase(IntToHex(Int64(PtrUInt(Pointer(Self))), 1)) + ', file "' + Filename + '", line ' +
-    IntToStr(L) + '>';
+    LowerCase(IntToHex(Int64(PtrUInt(Pointer(Self))), 1)) + ', file "' +
+    Filename + '", line ' + IntToStr(L) + '>';
 end;
 
 end.

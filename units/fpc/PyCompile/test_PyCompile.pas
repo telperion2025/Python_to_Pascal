@@ -15,10 +15,16 @@ uses
 
 function HeaderOf(const Path: string): string;
 var
+  Loader: ILoader;
+  Files: TSourceFileLoader;
   Data: TByteArray;
   I: Integer;
 begin
-  Data := TSourceFileLoader.Create('', Path).GetData(Path);
+  Files := TSourceFileLoader.Create('', Path);
+  { it frees the loader }
+  Loader := Files;
+  Data := Files.GetData(Path);
+  Loader := nil;
   Result := '';
   for I := 0 to 15 do
     Result := Result + LowerCase(HexStr(Data[I], 2));

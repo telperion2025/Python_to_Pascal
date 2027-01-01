@@ -8,8 +8,8 @@ program test_Marshal;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, PyTypes, PyErrors, Codecs, PyCodes, PyCompiler, Marshal, Sys,
-  TestKit;
+  SysUtils, Classes, PyTypes, PyErrors, Codecs, PyCodes, PyCompiler, Marshal,
+  Sys,  TestKit;
 
 {$I marshal_goldens.inc}
 
