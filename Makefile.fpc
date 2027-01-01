@@ -408,6 +408,9 @@ units=units/fpc/Abc/Abc \
     units/fpc/Zstandard/ZstdLib \
     units/extras/DataModels/DataModels \
     units/extras/FakerX/FakerX \
+    units/extras/ICalendar/ICalAlarms \
+    units/extras/ICalendar/ICalZones \
+    units/extras/ICalendar/ICalendar \
     units/extras/ImageX/ImageX \
     units/extras/InvokeX/InvokeX \
     units/extras/JsonSchemaX/JsonSchemaX \
@@ -420,6 +423,11 @@ units=units/fpc/Abc/Abc \
     units/extras/RequestsX/RequestsX \
     units/extras/SoupX/SoupSelect \
     units/extras/SoupX/SoupX \
+    units/extras/SymbolicX/SymbolicIntegrals \
+    units/extras/SymbolicX/SymbolicPolys \
+    units/extras/SymbolicX/SymbolicSimplify \
+    units/extras/SymbolicX/SymbolicSolvers \
+    units/extras/SymbolicX/SymbolicX \
     units/extras/TerminalX/TerminalX \
     units/extras/TorchX/TorchX \
     units/extras/WebServerX/WebServerX \
@@ -678,6 +686,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Zstandard \
     -Fu./units/extras/DataModels \
     -Fu./units/extras/FakerX \
+    -Fu./units/extras/ICalendar \
     -Fu./units/extras/ImageX \
     -Fu./units/extras/InvokeX \
     -Fu./units/extras/JsonSchemaX \
@@ -688,6 +697,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/extras/RedisX \
     -Fu./units/extras/RequestsX \
     -Fu./units/extras/SoupX \
+    -Fu./units/extras/SymbolicX \
     -Fu./units/extras/TerminalX \
     -Fu./units/extras/TorchX \
     -Fu./units/extras/WebServerX \
