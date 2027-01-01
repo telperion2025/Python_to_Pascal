@@ -404,6 +404,9 @@ units=units/fpc/Abc/Abc \
     units/fpc/Zstandard/ZstdLib \
     units/extras/DataModels/DataModels \
     units/extras/FakerX/FakerX \
+    units/extras/ICalendar/ICalAlarms \
+    units/extras/ICalendar/ICalZones \
+    units/extras/ICalendar/ICalendar \
     units/extras/ImageX/ImageX \
     units/extras/InvokeX/InvokeX \
     units/extras/JsonSchemaX/JsonSchemaX \
@@ -677,6 +680,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Zstandard \
     -Fu./units/extras/DataModels \
     -Fu./units/extras/FakerX \
+    -Fu./units/extras/ICalendar \
     -Fu./units/extras/ImageX \
     -Fu./units/extras/InvokeX \
     -Fu./units/extras/JsonSchemaX \

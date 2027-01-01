@@ -59,6 +59,8 @@ type
     function Dst(DT: PDateTimeTz; out Offset: TTimedelta): Boolean; override;
     function TzName(DT: PDateTimeTz; out Name: string): Boolean; override;
     function Repr: string; override;
+    { the name that the file gives the zone }
+    property TzId: string read FTzId;
   end;
 
   TTzICal = class

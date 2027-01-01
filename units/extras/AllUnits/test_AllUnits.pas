@@ -79,7 +79,7 @@ uses
   Resilience, ExcelX, StatFiles, RFiles, MsgPack, SnappyX, Lz4X, Arrow,
   Parquet, DeltaLake, Neighbors, DataPrep, StatsChecks, StatsCharts, TkForms,
   TkCharts, ZipImport, ZlibCore, ZlibX, ZoneInfo, ZoneInfoTz, DataModels,
-  FakerX, ImageX,
+  FakerX, ICalAlarms, ICalendar, ICalZones, ImageX,
   InvokeX, JsonSchemaX, LisaLook, MarkdownX, PlotX, Postgres, PostgresTables,
   RedisX, RequestsX, SoupSelect, SoupX, SymbolicX, SymbolicPolys,
   SymbolicSimplify, SymbolicSolvers, SymbolicIntegrals, TerminalX, TorchX,

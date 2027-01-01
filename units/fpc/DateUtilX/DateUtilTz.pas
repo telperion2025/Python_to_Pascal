@@ -151,6 +151,8 @@ type
   public
     constructor Create(const S: string; PosixOffset: Boolean = False);
     function Repr: string; override;
+    { the text that the zone was made of }
+    property Source: string read FText;
   end;
 
   TTzFile = class(TDateUtilZone)
