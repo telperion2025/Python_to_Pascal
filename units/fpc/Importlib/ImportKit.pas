@@ -589,17 +589,17 @@ end;
 { shutil.rmtree }
 procedure RemoveTree(const Dir: string);
 var
-  L: TStringArray;
+  L: TOsDirEntryArray;
   I: Integer;
 begin
-  L := OsListdir(Dir);
+  L := Os.OsScandir(Dir);
   for I := 0 to High(L) do
-    if DirectoryExists(Dir + '/' + L[I]) then
-      RemoveTree(Dir + '/' + L[I])
+    if Os.OsEntryIsDir(L[I]) then
+      RemoveTree(Dir + '/' + L[I].Name)
     else
       { a folder must be empty before it can go }
-      OsRemove(Dir + '/' + L[I]);
-  OsRmdir(Dir);
+      Os.OsRemove(Dir + '/' + L[I].Name);
+  Os.OsRmdir(Dir);
 end;
 
 { ---- the verbs ---- }
@@ -710,16 +710,29 @@ end;
 
 procedure WriteTempFile(const Path: string; const Data: RawByteString);
 var
-  F: TFileStream;
   Full: string;
+  Fd, Flags, Done: Integer;
+  Rest: TByteArray;
 begin
   Full := Temp + '/' + Path;
-  { make the folders on the way too }
-  ForceDirectories(ExtractFileDir(Full));
-  F := TFileStream.Create(Full, fmCreate);
-  if Data <> '' then
-    F.WriteBuffer(Data[1], Length(Data));
-  F.Free;
+  { make the folders on the way too. By the unit Os, which takes names of
+    all scripts on Windows }
+  Os.OsMakedirs(ExtractFileDir(Full), $1FF, True);
+  Flags := O_WRONLY or O_CREAT or O_TRUNC;
+  {$IFDEF WINDOWS}
+  Flags := Flags or O_BINARY;
+  {$ENDIF}
+  Fd := Os.OsOpen(Full, Flags, $1B6);
+  try
+    Rest := Bytes(Data);
+    while Length(Rest) > 0 do
+    begin
+      Done := Os.OsWrite(Fd, Rest);
+      Rest := Copy(Rest, Done, MaxInt);
+    end;
+  finally
+    Os.OsClose(Fd);
+  end;
 end;
 
 function ReadBytes(const Path: string; Count: Integer): RawByteString;

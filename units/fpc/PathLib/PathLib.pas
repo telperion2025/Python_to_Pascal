@@ -285,6 +285,14 @@ const
   ENOTDIR_ = 20;
   ELOOP_ = 40;
 
+{$IFDEF WINDOWS}
+{ a name for Windows. Texts are UTF-8, whatever the code page is }
+function WideName(const F: string): UnicodeString;
+begin
+  Result := UTF8Decode(F);
+end;
+{$ENDIF}
+
 { ---- exceptions ---- }
 
 function EPathLibError.PyName: string;
@@ -1421,32 +1429,21 @@ begin
 end;
 {$ELSE}
 var
-  SR: TSearchRec;
-  R: LongInt;
   Dir: string;
 begin
-  Result := nil;
   Dir := F;
   { an empty path means the current directory }
   if (Dir = '') then
     Dir := '.';
-  if not DirectoryExists(Dir) then
+  if not SysUtils.DirectoryExists(WideName(Dir)) then
   { make the error that Python would give }
   begin
-    if FileExists(Dir) then
+    if SysUtils.FileExists(WideName(Dir)) then
       raise WinErr(267, F)
     else
       raise WinErr(3, F);
   end;
-  R := FindFirst(IncludeTrailingPathDelimiter(Dir) + '*', faAnyFile, SR);
-  if R = 0 then
-  begin
-    repeat
-      if (SR.Name <> '.') and (SR.Name <> '..') then
-        Result := Append(Result, SR.Name);
-    until FindNext(SR) <> 0;
-    SysUtils.FindClose(SR);
-  end;
+  Result := Os.OsListdir(Dir);
 end;
 {$ENDIF}
 
@@ -1808,7 +1805,8 @@ var
   N: TSsize;
   L: Integer;
 {$ELSE}
-  FS: TFileStream;
+  H: THandle;
+  FS: THandleStream;
 {$ENDIF}
 begin
   F := PathStr(P);
@@ -1835,15 +1833,13 @@ begin
     FpClose(Fd);
   end;
   {$ELSE}
-  if DirectoryExists(F) then
+  if SysUtils.DirectoryExists(WideName(F)) then
     { what Windows says for a directory }
     raise WinErr2(5, F, '') ;
-  try
-    FS := TFileStream.Create(F, fmOpenRead or fmShareDenyNone);
-  except
-    on E: EFOpenError do
-      raise WinErr(GetLastError, F);
-  end;
+  H := SysUtils.FileOpen(WideName(F), fmOpenRead or fmShareDenyNone);
+  if H = THandle(-1) then
+    raise WinErr(GetLastError, F);
+  FS := THandleStream.Create(H);
   try
     { all in one go }
     SetLength(Result, FS.Size);
@@ -1851,6 +1847,7 @@ begin
       FS.ReadBuffer(Result[0], FS.Size);
   finally
     FS.Free;
+    FileClose(H);
   end;
   {$ENDIF}
 end;
@@ -1965,7 +1962,8 @@ var
   Done: Integer;
   N: TSsize;
 {$ELSE}
-  FS: TFileStream;
+  H: THandle;
+  FS: THandleStream;
 {$ENDIF}
 begin
   F := PathStr(P);
@@ -1986,20 +1984,19 @@ begin
     FpClose(Fd);
   end;
   {$ELSE}
-  if DirectoryExists(F) then
+  if SysUtils.DirectoryExists(WideName(F)) then
     raise WinErr(5, F);
-  try
-    { makes the file, or empties it }
-    FS := TFileStream.Create(F, fmCreate);
-  except
-    on E: EFCreateError do
-      raise WinErr(GetLastError, F);
-  end;
+  { makes the file, or empties it }
+  H := SysUtils.FileCreate(WideName(F));
+  if H = THandle(-1) then
+    raise WinErr(GetLastError, F);
+  FS := THandleStream.Create(H);
   try
     if Length(Data) > 0 then
       FS.WriteBuffer(Data[0], Length(Data));
   finally
     FS.Free;
+    FileClose(H);
   end;
   {$ENDIF}
   Result := Length(Data);
@@ -2433,7 +2430,11 @@ end;
 
 function HostGetCwd: string;
 begin
+  {$IFDEF WINDOWS}
+  Result := Os.OsGetcwd;
+  {$ELSE}
   Result := GetCurrentDir;
+  {$ENDIF}
 end;
 
 function PathAbsolute(const P: TPath): TPath;
@@ -2601,6 +2602,7 @@ var
   Fd, Flags: LongInt;
 {$ELSE}
   H: THandle;
+  Exists: Boolean;
 {$ENDIF}
 begin
   F := PathStr(P);
@@ -2616,15 +2618,17 @@ begin
   Fd := OsOpen(F, Flags, Mode);
   FpClose(Fd);
   {$ELSE}
-  if ExistOk and (FileExists(F) or DirectoryExists(F)) then
+  Exists := SysUtils.FileExists(WideName(F)) or
+    SysUtils.DirectoryExists(WideName(F));
+  if ExistOk and Exists then
   begin
     { only the time changes }
-    FileSetDate(F, DateTimeToFileDate(Now));
+    SysUtils.FileSetDate(WideName(F), DateTimeToFileDate(Now));
     Exit;
   end;
-  if (not ExistOk) and (FileExists(F) or DirectoryExists(F)) then
+  if Exists then
     raise WinErr(80, F);
-  H := FileCreate(F);
+  H := SysUtils.FileCreate(WideName(F));
   if H = THandle(-1) then
     raise WinErr(GetLastError, F);
   FileClose(H);
@@ -2638,7 +2642,7 @@ begin
   if FpMkdir(F, Mode) <> 0 then
     raise OsErr(fpgeterrno, F);
   {$ELSE}
-  if not CreateDirectoryW(PWideChar(UnicodeString(F)), nil) then
+  if not CreateDirectoryW(PWideChar(WideName(F)), nil) then
     raise WinErr(GetLastError, F);
   {$ENDIF}
 end;
@@ -2703,9 +2707,11 @@ begin
   OsStat(F, True);
   { the right to write is all that counts here }
   if (Mode and $80) <> 0 then
-    FileSetAttr(F, FileGetAttr(F) and not faReadOnly)
+    SysUtils.FileSetAttr(WideName(F),
+      SysUtils.FileGetAttr(WideName(F)) and not faReadOnly)
   else
-    FileSetAttr(F, FileGetAttr(F) or faReadOnly);
+    SysUtils.FileSetAttr(WideName(F),
+      SysUtils.FileGetAttr(WideName(F)) or faReadOnly);
   {$ENDIF}
 end;
 
@@ -2749,7 +2755,7 @@ begin
   if FpRmdir(F) <> 0 then
     raise OsErr(fpgeterrno, F);
   {$ELSE}
-  if not RemoveDirectoryW(PWideChar(UnicodeString(F))) then
+  if not RemoveDirectoryW(PWideChar(WideName(F))) then
     raise WinErr(GetLastError, F);
   {$ENDIF}
 end;
@@ -2763,12 +2769,12 @@ begin
   { as on Unix, the old file goes away }
   if ReplaceExisting then
   begin
-    if not MoveFileExW(PWideChar(UnicodeString(Src)),
-      PWideChar(UnicodeString(Dst)), MOVEFILE_REPLACE_EXISTING) then
+    if not MoveFileExW(PWideChar(WideName(Src)),
+      PWideChar(WideName(Dst)), MOVEFILE_REPLACE_EXISTING) then
       raise WinErr2(GetLastError, Src, Dst);
   end
-  else if not MoveFileW(PWideChar(UnicodeString(Src)),
-    PWideChar(UnicodeString(Dst))) then
+  else if not MoveFileW(PWideChar(WideName(Src)),
+    PWideChar(WideName(Dst))) then
     raise WinErr2(GetLastError, Src, Dst);
   {$ENDIF}
 end;

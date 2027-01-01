@@ -35,8 +35,8 @@ unit Sqlite3;
     connection, which frees them. A Row that TSqliteRow.Factory makes
     belongs to the caller. Statements are reference-counted, as the C
     objects are: the cache and each cursor that uses one hold a
-    reference. Connection.__call__ (a bare Statement) is not ported, nor
-    are the audit hooks.
+    reference. Connection.__call__ is NewStatement: the caller Releases
+    the Statement, which can do nothing else in Python either.
   - The exception that a collation raises is kept, as PyErr_Occurred()
     is, until the step ends; the PyErr_Print of a failed step after a
     callback's exception goes to SqliteUnraisableHook too. A slice of a
@@ -53,8 +53,8 @@ unit Sqlite3;
   - iterdump returns the lines of the dump in an array; register_adapter
     of the base types (int, float, str, bytearray) makes every value go
     through adapt(), as BaseTypeAdapted does.
-  - Connection.cursor(factory) takes a class of TSqliteCursor. connect()
-    with a factory: see SqliteConnect's AFactory.
+  - Connection.cursor(factory) takes a class of TSqliteCursor. The factory
+    of connect() is a class too, or a function: see SqliteConnect.
   - check_same_thread compares GetCurrentThreadId.
   - The deprecated adapters and converters of dbapi2 (date, datetime,
     "date" and "timestamp") warn through Warnings, as CPython does. }
@@ -286,6 +286,8 @@ type
       CheckSameThread: Boolean; CachedStatements: Integer; Uri: Boolean;
       const Autocommit: TSqlValue); virtual;
     destructor Destroy; override;
+    { connection(sql): a new statement, which the caller Releases }
+    function NewStatement(const Sql: string): TSqliteStatement;
     { the statement cache: statement_cache(sql) }
     function GetStatement(const Sql: string): TSqliteStatement;
     function Cursor(Factory: TSqliteCursorClass = nil): TSqliteCursor;
@@ -465,6 +467,27 @@ type
 
 { ---- the module ---- }
 
+type
+  { the arguments of connect() }
+  TSqliteConnectArgs = record
+    Database: string;
+    Timeout: Double;
+    DetectTypes: Integer;
+    IsolationLevel: TSqlValue;
+    CheckSameThread: Boolean;
+    CachedStatements: Integer;
+    Uri: Boolean;
+    Autocommit: TSqlValue;
+  end;
+  { a function as the factory of connect() }
+  TSqliteFactory = function(const Args: TSqliteConnectArgs):
+    TSqliteConnection of object;
+
+{ the arguments with Python's default values }
+function SqliteConnectArgs(const Database: string): TSqliteConnectArgs;
+{ connect() with a function as the factory; nil is the usual class }
+function SqliteConnect(const Args: TSqliteConnectArgs;
+  AFactory: TSqliteFactory = nil): TSqliteConnection; overload;
 { connect(): a TSqliteConnection, or AFactory's class }
 function SqliteConnect(const Database: string; Timeout: Double = 5.0;
   DetectTypes: Integer = 0): TSqliteConnection; overload;
@@ -536,7 +559,7 @@ function Binary(const Data: RawByteString): TSqlValue;
 implementation
 
 uses
-  DynLibs, Math, Warnings, Json, Codecs;
+  DynLibs, Math, Warnings, Json, Codecs, PyAudit;
 
 { ---- libsqlite3 ---- }
 
@@ -2467,6 +2490,7 @@ begin
   LoadLib;
   Level := IsolationLevelConverter(IsolationLevel);
   Mode := AutocommitConverter(Autocommit);
+  PyAudit.AuditEvent('sqlite3.connect', [Database]);
   if Pos(#0, Database) > 0 then
     raise EPyValueError.Create('embedded null byte');
 
@@ -2505,6 +2529,7 @@ begin
   FContexts := TList.Create;
   RowFactory := nil;
   TextFactoryKind := tfStr;
+  PyAudit.AuditEvent('sqlite3.connect/handle', [Self]);
   FInitialized := True;
 
   { in this mode there is always a transaction }
@@ -2571,6 +2596,14 @@ begin
   end;
   if Rc <> SQLITE_OK then
     SetError(FDb);
+end;
+
+function TSqliteConnection.NewStatement(const Sql: string):
+  TSqliteStatement;
+begin
+  CheckThread;
+  CheckConnection;
+  Result := StatementCreate(Self, Sql);
 end;
 
 function TSqliteConnection.GetStatement(const Sql: string):
@@ -3328,6 +3361,7 @@ begin
   if Pointer(sqlite3_enable_load_extension) = nil then
     raise EPyAttributeError.Create('''sqlite3.Connection'' object has no ' +
       'attribute ''enable_load_extension''');
+  PyAudit.AuditEvent('sqlite3.enable_load_extension', [Self, OnOff]);
   CheckThread;
   CheckConnection;
   if sqlite3_enable_load_extension(FDb, Ord(OnOff)) <> SQLITE_OK then
@@ -3342,6 +3376,7 @@ begin
   if Pointer(sqlite3_load_extension) = nil then
     raise EPyAttributeError.Create('''sqlite3.Connection'' object has no ' +
       'attribute ''load_extension''');
+  PyAudit.AuditEvent('sqlite3.load_extension', [Self, Name]);
   CheckThread;
   CheckConnection;
   ErrMsg := nil;
@@ -4369,6 +4404,29 @@ begin
 end;
 
 { ---- module.c ---- }
+
+function SqliteConnectArgs(const Database: string): TSqliteConnectArgs;
+begin
+  Result.Database := Database;
+  Result.Timeout := 5.0;
+  Result.DetectTypes := 0;
+  Result.IsolationLevel := SqlStr('');
+  Result.CheckSameThread := True;
+  Result.CachedStatements := 128;
+  Result.Uri := False;
+  Result.Autocommit := SqlInt(LEGACY_TRANSACTION_CONTROL);
+end;
+
+function SqliteConnect(const Args: TSqliteConnectArgs;
+  AFactory: TSqliteFactory): TSqliteConnection;
+begin
+  if Assigned(AFactory) then
+    Result := AFactory(Args)
+  else
+    Result := TSqliteConnection.Create(Args.Database, Args.Timeout,
+      Args.DetectTypes, Args.IsolationLevel, Args.CheckSameThread,
+      Args.CachedStatements, Args.Uri, Args.Autocommit);
+end;
 
 function SqliteConnect(const Database: string; Timeout: Double;
   DetectTypes: Integer): TSqliteConnection;

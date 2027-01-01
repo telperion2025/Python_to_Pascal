@@ -453,6 +453,24 @@ reqtext|
 fhash|sha256=abc
 fhash|md5
 fhash|a=b=c
+norm|\xc3\x89t\xc3\x89-\xce\xa3\xce\xa3
+legacy|\xc3\x89.\xd0\x96-\xc4\xb0
+stem|\xc3\x89-3.0.egg-info
+
+= Names with other letters
+reset
+file|greek/\xce\x91\xce\xa3-1.0.dist-info/METADATA|Name: \xce\x91\xce\xa3\nVersion: 1.0\nKeywords: \xc3\x89t\xc3\xa9,b\n\xc3\x89x: 1\n
+file|greek/\xce\x91\xce\xa3-1.0.dist-info/entry_points.txt|[\xc3\x89]\n\xc3\xa9 = \xce\x94:\xce\xb4 [\xc3\xa9x]\n
+path|<T>/greek
+dist|d|\xce\xb1\xcf\x82
+dist|d|\xce\xb1\xcf\x83
+dist|d|\xce\x91\xce\xa3
+dname|d
+dnorm|d
+djson|d
+dget|d|\xc3\xa9X
+deps|d
+eps|group=\xc3\x89
 '''
 
 if __name__ == '__main__':
