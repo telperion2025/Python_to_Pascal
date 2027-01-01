@@ -1108,8 +1108,14 @@ begin
 end;
 
 function TCombobox.Current: Integer;
+var
+  Res: TTkValue;
 begin
-  Result := FTk.GetInt(WCall(['current']));
+  Res := WCall(['current']);
+  { Tk 9 has an empty text where there is no item }
+  if Res.AsStr = '' then
+    Exit(-1);
+  Result := FTk.GetInt(Res);
 end;
 
 procedure TCombobox.Current(NewIndex: Integer);
@@ -1819,7 +1825,7 @@ begin
   else
     FLabel.Place(['anchor', 's']);
   { three reasons to move the label: a new value, size or window }
-  FTraceCb := FVariable.TraceVariable('w', @Adjust);
+  FTraceCb := FVariable.TraceAdd('write', @Adjust);
   Bind('<Configure>', @Adjust);
   Bind('<Map>', @Adjust);
 end;
@@ -1828,7 +1834,7 @@ procedure TLabeledScale.DropTrace;
 begin
   { only once }
   if FTraceCb <> '' then
-    FVariable.TraceVDelete('w', FTraceCb);
+    FVariable.TraceRemove('write', FTraceCb);
   FTraceCb := '';
 end;
 

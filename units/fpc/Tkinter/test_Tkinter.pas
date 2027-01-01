@@ -26,6 +26,7 @@ program test_Tkinter;
 
 uses
   {$ifdef unix}cthreads,{$endif}
+  {$ifdef unix}BaseUnix,{$endif}
   Classes, SysUtils, PyTypes, PyErrors, Json, TestKit, TclTk, Tkinter,
   TkTtk, TkConstants, TkFont, TkCommonDialog, TkMessageBox, TkColorChooser,
   TkDialog, TkFileDialog, TkSimpleDialog, TkScrolledText, TkDnd;
@@ -617,6 +618,80 @@ begin
   end;
 end;
 
+var
+  Profiles: string = '';
+
+procedure Profile(ARoot: TTk; const AFileName: string);
+begin
+  Check(ARoot.Alive, 'the window exists when a profile runs');
+  Profiles := Profiles + ExtractFileName(AFileName) + ' ';
+end;
+
+{ a profile in Python, next to those in Tcl }
+procedure TestProfile;
+var
+  Name: string;
+  R: TTk;
+begin
+  Name := IncludeTrailingPathDelimiter(GetEnvironmentVariable('HOME'));
+  if Name = PathDelim then
+    Name := '';
+  Name := Name + '.Pythontopascaltest' + IntToStr(GetProcessID) + '.py';
+  with TStringList.Create do
+    try
+      try
+        SaveToFile(Name);
+      except
+        { the folder can't be written to }
+        on EStreamError do
+          Exit;
+      end;
+    finally
+      Free;
+    end;
+  try
+    TkProfileHook := @Profile;
+    R := TTk.Create('', 'test', ChangeFileExt(Copy(ExtractFileName(Name),
+      2, MaxInt), ''));
+    R.Free;
+    CheckStr(ExtractFileName(Name) + ' ', Profiles, 'TkProfileHook');
+  finally
+    TkProfileHook := nil;
+    SysUtils.DeleteFile(Name);
+  end;
+end;
+
+{$ifdef unix}
+var
+  Ends: TFilDes;
+
+procedure TypeLine;
+const
+  LINE: string = 'typed'#10;
+begin
+  FpWrite(Ends[1], PAnsiChar(LINE)^, Length(LINE));
+end;
+
+{ a program that waits for a line still answers its windows }
+procedure TestInput;
+var
+  Old: LongInt;
+begin
+  FpPipe(Ends);
+  Old := FpDup(0);
+  FpDup2(Ends[0], 0);
+  Root.After(50, @TypeLine);
+  CheckStr('typed', TkInput, 'TkInput');
+  { at the end of the input }
+  FpClose(Ends[1]);
+  TkEventHook;
+  Check(EOF(Input), 'TkEventHook returns at the end of the input');
+  FpDup2(Old, 0);
+  FpClose(Old);
+  FpClose(Ends[0]);
+end;
+{$endif}
+
 procedure TestWindows;
 var
   C: TClicker;
@@ -680,7 +755,11 @@ begin
     'Measure of a font');
   if Root.WindowingSystem = 'x11' then
     TestDnd;
+  {$ifdef unix}
+  TestInput;
+  {$endif}
   FreeAndNil(Root);
+  TestProfile;
   C.Free;
 end;
 

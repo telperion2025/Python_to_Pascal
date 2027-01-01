@@ -65,13 +65,20 @@ unit Tkinter;
   - Fields of an event that Tk does not know are 0 or '', where Python has
     the text '??'; Defined tells. EventRepr is repr(event).
   - An int outside Int64 comes from Tcl as its digits (tvBigInt).
-  - StringVar.get() of a variable that holds a tuple gives the text of the
-    Tcl list ('a b'), not Python's repr of the tuple.
+  - AsStr of a tuple is the text of the Tcl list ('a b'), and Repr is
+    repr(). StringVar.get() gives the repr of a tuple, as in Python.
   - Names of Tcl commands are a number and "callback", for Pascal has no
     names of routines at run time.
-  - readprofile reads .Tk.tcl files, but no .py files. A dict for the class
-    Pack as an option, NoDefaultRoot's removal of the name, and the event
-    hook for the interactive prompt are left out.
+  - readprofile reads .Tk.tcl files itself, and hands .Tk.py files to
+    TkProfileHook, because running Python is not the work of this unit.
+  - The classes Pack, Place and Grid as options of a new widget are the
+    options 'Pack', 'Place' and 'Grid': ['text', 'A', 'Pack',
+    TkDict(['side', 'left'])].
+  - The event hook, which keeps windows alive while Python waits for a line
+    at its prompt, is TkEventHook; TkInput reads a line with it.
+  - Where Python has two names for a method, the longer one is here:
+    SelectionSet, PaneConfigure, WindowConfigure, PackPropagate. SendTo is
+    send(), and wm_title() and the like are Title.
   - The mixin classes Wm, Pack, Place, Grid, XView and YView are bases:
     TWm for TTk and TToplevel, TWidget for the three layouts,
     TXViewWidget and TXYViewWidget.
@@ -166,6 +173,8 @@ type
     { tvObject }
     O: TTkObject;
     function IsNone: Boolean;
+    { repr() }
+    function Repr: string;
     { str() }
     function AsStr: string;
     { int(), float(), bool() }
@@ -240,6 +249,8 @@ type
     FWantObjects: Boolean;
     FDispatching: Boolean;
     FTimers: TFPList;
+    FTrace: ITkCallback;
+    procedure Trace(const Command: array of TTkValue);
     procedure AppInit(WithTk: Boolean);
     function FromObj(Value: PTclObj): TTkValue;
     function AsObj(const V: TTkValue): PTclObj;
@@ -302,6 +313,11 @@ type
     function InterpAddr: Pointer;
     procedure LoadTk;
     procedure WillDispatch;
+    { Func gets each Tcl command as a tuple before it runs. TkNone ends
+      that. }
+    procedure SetTrace(const Func: TTkValue);
+    { TkNone, or what SetTrace got }
+    function GetTrace: TTkValue;
     property WantObjects: Boolean read FWantObjects write FWantObjects;
   end;
 
@@ -1419,13 +1435,33 @@ function Tcl(const ScreenName: string = ''; const BaseName: string = '';
   const AClassName: string = 'Tk'; UseTk: Boolean = False): TTk;
 function ImageNames: TStringArray;
 function ImageTypes: TStringArray;
+{ EventHook of _tkinter: handles events until there is something to read on
+  the standard input. An exception of a handler is written to the standard
+  error. }
+procedure TkEventHook;
+{ input(): a line of the standard input, while the windows stay alive.
+  EPyEOFError at the end of the input }
+function TkInput(const Prompt: string = ''): string;
+
+type
+  TTkProfileHook = procedure(ARoot: TTk; const AFileName: string);
+
+var
+  { gets the files .Tk.py and .NAME.py that readprofile finds in the home
+    directory, which Python runs }
+  TkProfileHook: TTkProfileHook = nil;
+
+  { tkinter._debug: a TTk that is made while it is True prints the Tcl
+    commands to the standard error }
+  TkDebug: Boolean = False;
+
 { sys.getbusywaitinterval's namesakes in _tkinter are left out: every Tcl
   of today is threaded and waits for events. }
 
 implementation
 
 uses
-  Json, Csv;
+  StrUtils, Json, Csv, StringX;
 
 const
   AllMasked: TFPUExceptionMask = [exInvalidOp, exDenormalized, exZeroDivide,
@@ -2067,6 +2103,50 @@ begin
   Result := Kind = tvNone;
 end;
 
+function TTkValue.Repr: string;
+var
+  N: Integer;
+begin
+  case Kind of
+    tvNone:
+      Result := 'None';
+    tvStr:
+      Result := StringX.PythonReprStr(S);
+    tvBytes:
+      Result := StringX.PythonReprBytes(S);
+    tvTuple:
+      begin
+        Result := '';
+        for N := 0 to High(Items) do
+        begin
+          if N > 0 then
+            Result := Result + ', ';
+          Result := Result + Items[N].Repr;
+        end;
+        { one item: ('a',) }
+        if Length(Items) = 1 then
+          Result := Result + ',';
+        Result := '(' + Result + ')';
+      end;
+    tvDict:
+      begin
+        Result := '';
+        for N := 0 to Count - 1 do
+        begin
+          if N > 0 then
+            Result := Result + ', ';
+          Result := Result + StringX.PythonReprStr(KeyAt(N)) + ': ' + ValueAt(N).Repr;
+        end;
+        Result := '{' + Result + '}';
+      end;
+    tvObj:
+      Result := '<' + (Intf as ITclObj).TypeName + ' object: ' +
+        StringX.PythonReprStr((Intf as ITclObj).Text) + '>';
+  else
+    Result := AsStr;
+  end;
+end;
+
 function TTkValue.AsStr: string;
 begin
   case Kind of
@@ -2515,11 +2595,28 @@ begin
   Result := ObjText(Value);
 end;
 
+{ a Tcl_Obj of a text; Tcl writes a null character as two bytes }
+function NewText(const S: string): PTclObj;
+var
+  T: string;
+begin
+  T := S;
+  if Pos(#0, T) > 0 then
+    T := StringReplace(T, #0, #$C0#$80, [rfReplaceAll]);
+  Result := Tcl_NewStringObj(PAnsiChar(T), Length(T));
+end;
+
+{ the routines that take a C string }
+procedure CheckText(const S: string);
+begin
+  if Pos(#0, S) > 0 then
+    raise EPyValueError.Create('embedded null character');
+end;
+
 function TTkApp.AsObj(const V: TTkValue): PTclObj;
 var
   Objv: array of PTclObj;
   N: Integer;
-  T: string;
 begin
   case V.Kind of
     tvBytes:
@@ -2543,8 +2640,7 @@ begin
       { only inside a list; as an argument None ends the call }
       Result := Tcl_NewStringObj('None', 4);
   else
-    T := V.AsStr;
-    Result := Tcl_NewStringObj(PAnsiChar(T), Length(T));
+    Result := NewText(V.AsStr);
   end;
 end;
 
@@ -2779,6 +2875,42 @@ begin
   FDispatching := True;
 end;
 
+{ ---- TTkApp: tracing ---- }
+
+procedure TTkApp.SetTrace(const Func: TTkValue);
+begin
+  if Func.IsNone then
+    FTrace := nil
+  else if Func.Kind = tvCallback then
+    FTrace := Func.Intf as ITkCallback
+  else
+    { Python finds out at the next command }
+    raise EPyTypeError.Create('the trace function is not callable');
+end;
+
+function TTkApp.GetTrace: TTkValue;
+begin
+  if FTrace = nil then
+    Result := TkNone
+  else
+    Result := MakeCallback(FTrace);
+end;
+
+{ TRACE: an error of the function stops the command }
+procedure TTkApp.Trace(const Command: array of TTkValue);
+begin
+  if FTrace <> nil then
+    FTrace.Invoke(TkArray([TkTuple(Command)]));
+end;
+
+function Element(const Name1, Name2: string): string;
+begin
+  { an item of an array }
+  Result := Name1;
+  if Name2 <> '' then
+    Result := Name1 + '(' + Name2 + ')';
+end;
+
 { ---- TTkApp: commands ---- }
 
 { Tkapp_Call: the arguments end at the first None }
@@ -2793,6 +2925,7 @@ begin
   { one more, so that the array is never empty }
   SetLength(Objv, Length(Args) + 1);
   Objc := 0;
+  Trace(Args);
   Saved := EnterTcl;
   try
     while (Objc < Length(Args)) and not Args[Objc].IsNone do
@@ -2858,10 +2991,11 @@ var
   Saved: TFPUExceptionMask;
   Code: LongInt;
 begin
+  CheckText(Script);
   CheckThread;
+  Trace(['eval', Script]);
   Saved := EnterTcl;
-  { a script may have null characters }
-  Obj := Tcl_NewStringObj(PAnsiChar(Script), Length(Script));
+  Obj := NewText(Script);
   { needed until the script has ended }
   IncrRef(Obj);
   Code := Tcl_EvalObjEx(FInterp, Obj, 0);
@@ -2873,7 +3007,9 @@ function TTkApp.EvalFile(const FileName: string): string;
 var
   Saved: TFPUExceptionMask;
 begin
+  CheckText(FileName);
   CheckThread;
+  Trace(['source', FileName]);
   Saved := EnterTcl;
   Result := EvalResult(Tcl_EvalFile(FInterp, PAnsiChar(FileName)), Saved);
 end;
@@ -2882,18 +3018,21 @@ function TTkApp.RecordScript(const Script: string): string;
 var
   Saved: TFPUExceptionMask;
 begin
+  CheckText(Script);
   CheckThread;
+  Trace(['history', 'add', Script, 'exec']);
   Saved := EnterTcl;
-  Result := EvalResult(Tcl_RecordAndEval(FInterp, PAnsiChar(Script), 0),
-    Saved);
+  Result := EvalResult(Tcl_RecordAndEval(FInterp, PAnsiChar(Script),
+    TCL_NO_EVAL), Saved);
 end;
 
 procedure TTkApp.AddErrorInfo(const Msg: string);
 var
   Obj: PTclObj;
 begin
+  CheckText(Msg);
   CheckThread;
-  Obj := Tcl_NewStringObj(PAnsiChar(Msg), Length(Msg));
+  Obj := NewText(Msg);
   IncrRef(Obj);
   Tcl_AppendObjToErrorInfo(FInterp, Obj);
   DecrRef(Obj);
@@ -2903,7 +3042,9 @@ function TTkApp.ExprString(const S: string): string;
 var
   Saved: TFPUExceptionMask;
 begin
+  CheckText(S);
   CheckThread;
+  Trace(['expr', S]);
   Saved := EnterTcl;
   Result := EvalResult(Tcl_ExprString(FInterp, PAnsiChar(S)), Saved);
 end;
@@ -2915,7 +3056,9 @@ var
   { a C long: 32 bits on Windows }
   V: {$IFDEF WINDOWS}LongInt{$ELSE}NativeInt{$ENDIF};
 begin
+  CheckText(S);
   CheckThread;
+  Trace(['expr', S]);
   V := 0;
   Saved := EnterTcl;
   Code := Tcl_ExprLong(FInterp, PAnsiChar(S), @V);
@@ -2929,7 +3072,9 @@ var
   Saved: TFPUExceptionMask;
   Code: LongInt;
 begin
+  CheckText(S);
   CheckThread;
+  Trace(['expr', S]);
   Result := 0;
   Saved := EnterTcl;
   Code := Tcl_ExprDouble(FInterp, PAnsiChar(S), @Result);
@@ -2941,7 +3086,9 @@ var
   Saved: TFPUExceptionMask;
   Code, V: LongInt;
 begin
+  CheckText(S);
   CheckThread;
+  Trace(['expr', S]);
   V := 0;
   Saved := EnterTcl;
   Code := Tcl_ExprBoolean(FInterp, PAnsiChar(S), @V);
@@ -3027,8 +3174,10 @@ procedure TTkApp.CreateCommand(const Name: string; const Func: TTkValue);
 var
   Job: TJob;
 begin
+  CheckText(Name);
   if Func.Kind <> tvCallback then
     raise EPyTypeError.Create('command not callable');
+  Trace(['proc', Name, TkTuple([]), Func]);
   { the same choice of the thread as in CallArray }
   if not Elsewhere then
   begin
@@ -3063,6 +3212,8 @@ procedure TTkApp.DeleteCommand(const Name: string);
 var
   Job: TJob;
 begin
+  CheckText(Name);
+  Trace(['rename', Name, '']);
   if not Elsewhere then
   begin
     DoDeleteCommand(Name);
@@ -3115,6 +3266,10 @@ procedure TTkApp.DoSetVar(const Name1, Name2: string;
 var
   Saved: TFPUExceptionMask;
 begin
+  if Flags and TCL_GLOBAL_ONLY <> 0 then
+    Trace(['uplevel', '#0', 'set', Element(Name1, Name2), Value])
+  else
+    Trace(['set', Element(Name1, Name2), Value]);
   Saved := EnterTcl;
   try
     if Tcl_SetVar2Ex(FInterp, PAnsiChar(Name1), PartName(Name2),
@@ -3129,6 +3284,10 @@ procedure TTkApp.DoUnsetVar(const Name1, Name2: string; Flags: Integer);
 var
   Saved: TFPUExceptionMask;
 begin
+  if Flags and TCL_GLOBAL_ONLY <> 0 then
+    Trace(['uplevel', '#0', 'unset', Element(Name1, Name2)])
+  else
+    Trace(['unset', Element(Name1, Name2)]);
   Saved := EnterTcl;
   try
     if Tcl_UnsetVar2(FInterp, PAnsiChar(Name1), PartName(Name2), Flags) =
@@ -3145,6 +3304,8 @@ function VarJob(App: TTkApp; Kind: TJobKind; const Name1, Name2: string;
 var
   Job: TJob;
 begin
+  CheckText(Name1);
+  CheckText(Name2);
   Job := TJob.Create;
   try
     Job.Kind := Kind;
@@ -3226,8 +3387,7 @@ begin
       Result := (V.Intf as ITclObj).Obj;
     tvStr, tvBigInt, tvBytes, tvObject:
       begin
-        T := V.AsStr;
-        Result := Tcl_NewStringObj(PAnsiChar(T), Length(T));
+        Result := NewText(V.AsStr);
       end;
   else
     raise EPyTypeError.Create(What + '() argument must be str');
@@ -3369,6 +3529,7 @@ begin
   { not on Windows }
   if not Assigned(Tcl_CreateFileHandler) then
     raise EPyNotImplementedError.Create('Tcl has no file handlers here');
+  Trace(['#', 'createfilehandler', Fd, Mask, Func]);
   Data := TFileData.Create;
   Data.Func := Func.Intf as ITkCallback;
   Data.Fd := Fd;
@@ -3383,6 +3544,7 @@ begin
   CheckThread;
   if not Assigned(Tcl_DeleteFileHandler) then
     raise EPyNotImplementedError.Create('Tcl has no file handlers here');
+  Trace(['#', 'deletefilehandler', Fd]);
   Tcl_DeleteFileHandler(Fd);
   DropFileData(Fd);
 end;
@@ -3413,6 +3575,7 @@ begin
   CheckThread;
   if Func.Kind <> tvCallback then
     raise EPyTypeError.Create('bad argument list');
+  Trace(['after', Milliseconds, Func]);
   Result := TTkTimerToken.Create;
   Result.FApp := Self;
   Result.FFunc := Func.Intf as ITkCallback;
@@ -3881,6 +4044,81 @@ begin
   Result := TTk.Create(ScreenName, BaseName, AClassName, UseTk);
 end;
 
+var
+  StdinReady: Boolean = False;
+
+{$IFDEF WINDOWS}
+function KbHit: LongInt; cdecl; external 'msvcrt' name '_kbhit';
+{$ENDIF}
+
+{ MyFileProc }
+procedure StdinProc(Data: Pointer; Mask: LongInt); cdecl;
+begin
+  StdinReady := True;
+  if (Data <> nil) or (Mask = 0) then ;
+end;
+
+procedure TkEventHook;
+var
+  Saved: TFPUExceptionMask;
+  Got: LongInt;
+  E: TObject;
+  Name: string;
+begin
+  StdinReady := False;
+  ErrorInCmd := False;
+  Saved := EnterTcl;
+  {$IFDEF UNIX}
+  Tcl_CreateFileHandler(StdInputHandle, TCL_READABLE, @StdinProc, nil);
+  {$ENDIF}
+  while not ErrorInCmd and not StdinReady do
+  begin
+    {$IFDEF WINDOWS}
+    if KbHit() <> 0 then
+      Break;
+    {$ENDIF}
+    Got := Tcl_DoOneEvent(TCL_DONT_WAIT);
+    if Got < 0 then
+      Break;
+    { nothing to do: 20 milliseconds, as in Python }
+    if Got = 0 then
+      Sleep(20);
+  end;
+  {$IFDEF UNIX}
+  Tcl_DeleteFileHandler(StdInputHandle);
+  {$ENDIF}
+  LeaveTcl(Saved);
+  if not ErrorInCmd then
+    Exit;
+  { PyErr_Print() }
+  ErrorInCmd := False;
+  E := ExcInCmd;
+  ExcInCmd := nil;
+  if E = nil then
+    Exit;
+  Name := E.ClassName;
+  if E is EPyError then
+    Name := EPyError(E).PyName;
+  if (E is Exception) and (Exception(E).Message <> '') then
+    Name := Name + ': ' + Exception(E).Message;
+  WriteLn(StdErr, Name);
+  Flush(StdErr);
+  E.Free;
+end;
+
+function TkInput(const Prompt: string): string;
+begin
+  Write(Output, Prompt);
+  Flush(Output);
+  { no hook without a window, or if the last reading got more lines }
+  if (TextRec(Input).BufPos >= TextRec(Input).BufEnd) and
+    Assigned(Tk_GetNumMainWindows) and (Tk_GetNumMainWindows() > 0) then
+    TkEventHook;
+  if EOF(Input) then
+    raise EPyEOFError.Create('EOF when reading a line');
+  ReadLn(Input, Result);
+end;
+
 function ImageNames: TStringArray;
 begin
   Result := GetDefaultRoot('use image_names()').ImageNames;
@@ -4065,8 +4303,15 @@ begin
 end;
 
 function TStringVar.Get: string;
+var
+  V: TTkValue;
 begin
-  Result := FTk.GlobalGetVar(FName).AsStr;
+  V := FTk.GlobalGetVar(FName);
+  { str(value), which for a tuple is its repr }
+  if V.Kind = tvTuple then
+    Result := V.Repr
+  else
+    Result := V.AsStr;
 end;
 
 procedure TStringVar.Put(const AValue: string);
@@ -5693,6 +5938,9 @@ begin
     FName := LowerCase(ClassName);
     if FName[1] = 't' then
       System.Delete(FName, 1, 1);
+    { a class Entry2 must not give the name of the second Entry }
+    if FName[Length(FName)] in ['0'..'9'] then
+      FName := FName + '!';
     Place := AMaster.FLastChildIds.IndexOf(FName);
     if Place < 0 then
       Place := AMaster.FLastChildIds.Add(FName);
@@ -5719,14 +5967,29 @@ end;
 
 procedure TBaseWidget.BuildExtra(AMaster: TMisc; const AWidgetName: string;
   Cnf: TTkValue; const Extra: TTkValueArray);
+const
+  MANAGERS: array[0..2] of string = ('Pack', 'Place', 'Grid');
+var
+  Classes: TTkValue;
+  N: Integer;
 begin
   FWidgetName := AWidgetName;
   Setup(AMaster, Cnf);
+  { the options that are classes, for after the creation }
+  Classes := TkDict([]);
+  for N := 0 to Cnf.Count - 1 do
+    if IndexStr(Cnf.KeyAt(N), MANAGERS) >= 0 then
+      Classes.Put(Cnf.KeyAt(N), Cnf.ValueAt(N));
+  for N := 0 to Classes.Count - 1 do
+    Cnf.Remove(Classes.KeyAt(N));
   { before the call, so that an error still cleans up }
   FAlive := True;
   { Extra are options that only work at the creation }
   FTk.CallArray(TkConcat(TkConcat([AWidgetName, FW], Extra),
     OptionsOf(Cnf)));
+  for N := 0 to Classes.Count - 1 do
+    FTk.CallArray(TkConcat([LowerCase(Classes.KeyAt(N)), 'configure', FW],
+      OptionsOf(Classes.ValueAt(N))));
 end;
 
 procedure TBaseWidget.Build(AMaster: TMisc; const AWidgetName: string;
@@ -6029,6 +6292,13 @@ end;
 
 { ---- Tk ---- }
 
+{ _print_command }
+procedure PrintCommand(const Args: array of TTkValue);
+begin
+  WriteLn(StdErr, TkJoin(Args[0]));
+  Flush(StdErr);
+end;
+
 constructor TTk.Create;
 begin
   Create('', '');
@@ -6047,6 +6317,8 @@ begin
     Base := ExtractFileName(ParamStr(0));
   FTk := TTkApp.Create(ScreenName, Base, AClassName, False, True, UseTk,
     Sync, Use);
+  if TkDebug then
+    FTk.SetTrace(@PrintCommand);
   if UseTk then
     FinishLoad;
   { the scripts of the user for this program }
@@ -6135,9 +6407,11 @@ begin
       Text := AClassName
     else
       Text := BaseName;
-    Text := Home + '/.' + Text + '.tcl';
-    if FileExists(Text) then
-      FTk.Call(['source', Text]);
+    Text := Home + '/.' + Text;
+    if FileExists(Text + '.tcl') then
+      FTk.Call(['source', Text + '.tcl']);
+    if FileExists(Text + '.py') and Assigned(TkProfileHook) then
+      TkProfileHook(Self, Text + '.py');
   end;
 end;
 
