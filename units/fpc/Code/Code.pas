@@ -108,6 +108,10 @@ type
 function CompileSource(const Source, Filename, Mode: string;
   Flags: Integer = 0): TCodeObject;
 
+{ the same with only the checks that _symtable.symtable() makes: the code
+  does not have to be right in everything that it does }
+function CheckSymbols(const Source, Filename, Mode: string): TCodeObject;
+
 { str() of a SyntaxError: "msg (file, line N)" }
 function SyntaxErrorStr(E: ESyntaxError): string;
 
@@ -406,6 +410,8 @@ type
   public
     { PyCF_ALLOW_TOP_LEVEL_AWAIT }
     TopLevelAwait: Boolean;
+    { stop after the symbol table }
+    SymbolsOnly: Boolean;
     constructor Create(const AFilename: string; InheritedFlags: Integer);
     destructor Destroy; override;
     procedure Check(const Source: TJsonValue);
@@ -2634,8 +2640,11 @@ begin
   if (K = 'Module') or (K = 'Interactive') then
     FutureParse(Fld(Source, 'body'));
   { the rest sees the tree with its constants folded }
-  Tree := AstOpt.AstOptimize(Source,
-    (FFutureFeatures and CO_FUTURE_ANNOTATIONS) <> 0);
+  if SymbolsOnly then
+    Tree := Source
+  else
+    Tree := AstOpt.AstOptimize(Source,
+      (FFutureFeatures and CO_FUTURE_ANNOTATIONS) <> 0);
   { _PySymtable_Build }
   { the first walk, over the names }
   EnterBlock(btModule, JsonNull);
@@ -2644,6 +2653,8 @@ begin
   else
     SymSeq(Fld(Tree, 'body'));
   Analyze(FTop, nil, nil);
+  if SymbolsOnly then
+    Exit;
   { compiler_codegen }
   { the second walk, over the rules of the compiler }
   FUnitKind := ukModule;
@@ -2665,8 +2676,8 @@ const
     PyCF_ALLOW_INCOMPLETE_INPUT;
   PyCF_MASK_OBSOLETE = CO_NESTED;
 
-function CompileSource(const Source, Filename, Mode: string;
-  Flags: Integer): TCodeObject;
+function CompileChecked(const Source, Filename, Mode: string;
+  Flags: Integer; SymbolsOnly: Boolean): TCodeObject;
 var
   Tree: TJsonValue;
   Checker: TCompileChecker;
@@ -2718,6 +2729,7 @@ begin
     Exit;
   end;
   Checker := TCompileChecker.Create(Filename, Flags and PyCF_MASK);
+  Checker.SymbolsOnly := SymbolsOnly;
   Checker.TopLevelAwait := (Flags and PyCF_ALLOW_TOP_LEVEL_AWAIT) <> 0;
   try
     Checker.Check(Tree);
@@ -2730,6 +2742,20 @@ begin
   finally
     Checker.Free;
   end;
+end;
+
+function CompileSource(const Source, Filename, Mode: string;
+  Flags: Integer): TCodeObject;
+begin
+  Result := CompileChecked(Source, Filename, Mode, Flags, False);
+end;
+
+function CheckSymbols(const Source, Filename, Mode: string): TCodeObject;
+begin
+  if not ((Mode = 'exec') or (Mode = 'eval') or (Mode = 'single')) then
+    raise EValueError.Create('symtable() arg 3 must be ''exec'' or ' +
+      '''eval'' or ''single''');
+  Result := CompileChecked(Source, Filename, Mode, 0, True);
 end;
 
 { SyntaxError_str }
