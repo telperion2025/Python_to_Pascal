@@ -20,7 +20,17 @@ unit VmCore;
     exception in Val.
   - tp_iternext returns nil at the end, and what StopIteration would carry
     is in StopValue.
-  - There is one thread. References are counted without locks. }
+  - There is one thread. References are counted without locks.
+  - EnterCall guards the native stack with StackLimit, the lowest
+    address a call may reach, which InitCore computes. On Darwin the
+    RTL reports StackLength = 256KB and a StackBottom that is not
+    the bottom of the 8MB main-thread stack, so StackLimit is the
+    address of a local of InitCore minus 7MB; elsewhere it is
+    StackBottom + 400000, or StackBottom + StackLength div 4 when
+    StackLength is smaller than 1.6MB.
+  - HasIndex returns True for a TVmInt directly, as Index already
+    did, so RepeatSeq and GetItem accept plain ints without an
+    nbIndex slot. }
 
 {$mode objfpc}{$H+}
 {$modeswitch advancedrecords}
@@ -230,6 +240,9 @@ type
 
   TVmList = class(TVmObj)
   public
+    { the items, and how many of the capacity are used; the capacity
+      is the allocated of CPython and follows the growth pattern of
+      list_resize, so __sizeof__ can be 40 + 8 * capacity }
     A: TRefs;
     Count: Integer;
     { the list is being sorted }
@@ -1307,10 +1320,28 @@ begin
   Result := Ob(A[I]);
 end;
 
+{ list_resize: the capacity of A is the allocated of CPython and
+  follows its growth pattern; the size itself is set by the caller }
+procedure ListResize(L: TVmList; NewSize: Int64);
+var
+  Alloc, NewAlloc: Int64;
+begin
+  Alloc := System.Length(L.A);
+  if (Alloc >= NewSize) and (NewSize >= Alloc div 2) then
+    Exit; { bypass: a previous overallocation is large enough }
+  NewAlloc := (NewSize + (NewSize div 8) + 6) and not 3;
+  { do not overallocate if the new size is closer to the overallocated
+    size than to the old size }
+  if NewSize - L.Count > NewAlloc - NewSize then
+    NewAlloc := (NewSize + 3) and not 3;
+  if NewSize = 0 then
+    NewAlloc := 0;
+  SetLength(L.A, NewAlloc);
+end;
+
 procedure TVmList.Append(X: TVmObj);
 begin
-  if Count = System.Length(A) then
-    SetLength(A, Count + Count div 2 + 4);
+  ListResize(Self, Count + 1);
   A[Count] := X;
   Inc(Count);
   Changed := True;
@@ -1320,8 +1351,7 @@ procedure TVmList.Insert(I: Integer; X: TVmObj);
 var
   P: Pointer;
 begin
-  if Count = System.Length(A) then
-    SetLength(A, Count + Count div 2 + 4);
+  ListResize(Self, Count + 1);
   P := Pointer(A[Count]);
   if I < Count then
   begin
@@ -1348,8 +1378,7 @@ begin
     Pointer(A[J]) := nil;
   Dec(Count, N);
   Changed := True;
-  if System.Length(A) > Count * 2 + 16 then
-    SetLength(A, Count + 4);
+  ListResize(Self, Count);
   Old := nil;
 end;
 
@@ -2206,15 +2235,18 @@ begin
   Result.Kw := Kw;
 end;
 
+{ the lowest stack address a call may reach, computed by InitCore;
+  EnterCall compares the stack pointer only with it }
+var
+  StackLimit: PtrUInt = 0;
+
 procedure EnterCall(const Where: string);
 var
   Here: PtrUInt;
 begin
   Inc(Depth);
   Here := PtrUInt(@Here);
-  if (Depth > RecursionLimit) or
-    ((Here > PtrUInt(StackBottom)) and
-    (Here < PtrUInt(StackBottom) + 400000)) then
+  if (Depth > RecursionLimit) or (Here < StackLimit) then
   begin
     Dec(Depth);
     { the exception itself needs some room }
@@ -5887,6 +5919,8 @@ end;
 
 function HasIndex(O: TVmObj): Boolean;
 begin
+  if O is TVmInt then
+    Exit(True);
   Result := O.FTyp.S[nbIndex] <> nil;
 end;
 
@@ -6039,6 +6073,20 @@ var
   O: TVmStr;
   N: TVmInt;
 begin
+  { the lowest stack address a call may reach. On Darwin the RTL
+    says StackLength = 256KB while the main thread has 8MB and
+    StackBottom is not the bottom of it, so take the address of a
+    local here minus 7MB. Elsewhere StackBottom is the bottom: keep
+    400000 bytes above it, or a quarter of StackLength when the RTL
+    reports less than 1.6MB }
+  {$IFDEF DARWIN}
+  StackLimit := PtrUInt(@I) - 7 * 1024 * 1024;
+  {$ELSE}
+  if StackLength < 1600000 then
+    StackLimit := PtrUInt(StackBottom) + StackLength div 4
+  else
+    StackLimit := PtrUInt(StackBottom) + 400000;
+  {$ENDIF}
   T := TVmObj.Create(nil);
   R := T;
   RefOffset := PtrUInt(Pointer(R)) - PtrUInt(T);
