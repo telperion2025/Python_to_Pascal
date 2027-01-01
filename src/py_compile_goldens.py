@@ -4,10 +4,11 @@ of real CPython 3.12.
 
     python3.12 src/py_compile_goldens.py
 
-Paths are below a temporary directory, which is the current one. The bytes
-of code objects are not shown, only the header of a .pyc file."""
+Paths are below a temporary directory, which is the current one. Of a
+.pyc file there are the header and the MD5 of the code object."""
 
 import contextlib
+import hashlib
 import io
 import os
 import py_compile
@@ -21,7 +22,10 @@ from pascal_literals import pas
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SOURCES = {
-    'good': 'a = 1\n',
+    'good': '"Doc."\ndef f(x=1):\n  "Inner."\n  assert x\n  return x + 1\n',
+    'latin': '# coding: latin-1\nx = "\xe9"\n',
+    'bytes': 'x = "\xe9"\n',
+    'coding': '# coding: nothing\n',
     'syntax': 'x = (\n',
     'indent': 'if x:\ny = 1\n',
     'null': 'a = 1\0\n',
@@ -33,7 +37,8 @@ rnd = random.Random(19121227)
 
 def write(path, text, mtime=MTIME):
     os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
-    with open(path, 'w', newline='') as f:
+    with open(path, 'w', newline='',
+              encoding='latin-1') as f:
         f.write(text)
     os.utime(path, (mtime, mtime))
 
@@ -41,7 +46,7 @@ def write(path, text, mtime=MTIME):
 @contextlib.contextmanager
 def scratch():
     home = os.getcwd()
-    temp = tempfile.mkdtemp()
+    temp = os.path.realpath(tempfile.mkdtemp())
     os.chdir(temp)
     try:
         yield
@@ -72,6 +77,7 @@ def compile_case(kind, cfile, dfile, doraise, optimize, mode, quiet, epoch):
         if got:
             with open(got, 'rb') as f:
                 header = f.read(16).hex()
+                header += ' ' + hashlib.md5(f.read()).hexdigest()
             header += ' %o' % (os.stat(got).st_mode & 0o777)
         return [str(got), err.getvalue(), error, header]
 
@@ -79,7 +85,7 @@ def compile_case(kind, cfile, dfile, doraise, optimize, mode, quiet, epoch):
 def compile_cases():
     cases = []
     for _ in range(250):
-        case = (rnd.choice(['good', 'good', 'good', 'syntax', 'indent']),
+        case = (rnd.choice(['good', 'good', 'good', 'latin', *SOURCES]),
                 rnd.choice(['', '', 'x.pyc', 'a/b/x.pyc', 'link', 'dir']),
                 rnd.choice(['', '', 'shown.py']), rnd.random() < .5,
                 rnd.randrange(-1, 3), rnd.randrange(4), rnd.randrange(3),

@@ -833,33 +833,34 @@ var
 begin
   Dir := PathLib.PathJoin(Tmp, GREEK);
   PathLib.PathMkDir(Dir);
-  Check(PathLib.PathIsDir(Dir), 'other letters: mkdir');
+  TestKit.Check(PathLib.PathIsDir(Dir), 'other letters: mkdir');
   Sub := PathLib.PathJoin(Dir, ACUTE + '.txt');
-  CheckInt(5, PathLib.PathWriteText(Sub, 'hello'),
+  TestKit.CheckInt(5, PathLib.PathWriteText(Sub, 'hello'),
     'other letters: write_text');
-  CheckStr('hello', PathLib.PathReadText(Sub), 'other letters: read_text');
+  TestKit.CheckStr('hello', PathLib.PathReadText(Sub),
+    'other letters: read_text');
   Names := PathLib.PathIterDir(Dir);
-  CheckInt(1, Length(Names), 'other letters: iterdir');
-  CheckStr(ACUTE + '.txt', PathLib.PurePathName(Names[0].Pure),
+  TestKit.CheckInt(1, Length(Names), 'other letters: iterdir');
+  TestKit.CheckStr(ACUTE + '.txt', PathLib.PurePathName(Names[0].Pure),
     'other letters: iterdir name');
   Names := PathLib.PathIterDir(Tmp);
-  CheckInt(1, Length(Names), 'other letters: one folder');
-  CheckStr(GREEK, PathLib.PurePathName(Names[0].Pure),
+  TestKit.CheckInt(1, Length(Names), 'other letters: one folder');
+  TestKit.CheckStr(GREEK, PathLib.PurePathName(Names[0].Pure),
     'other letters: its name');
   PathLib.PathTouch(Sub);
-  CheckInt64(5, PathLib.PathStatSize(Sub), 'other letters: touch');
+  TestKit.CheckInt64(5, PathLib.PathStatSize(Sub), 'other letters: touch');
   PathLib.PathChmod(Sub, $124);
-  CheckInt(0, PathLib.PathStat(Sub).Mode and $80,
+  TestKit.CheckInt(0, PathLib.PathStat(Sub).Mode and $80,
     'other letters: read-only');
   PathLib.PathChmod(Sub, $1B6);
-  CheckInt($80, PathLib.PathStat(Sub).Mode and $80,
+  TestKit.CheckInt($80, PathLib.PathStat(Sub).Mode and $80,
     'other letters: writable again');
   Moved := PathLib.PathJoin(Dir, GREEK + '.txt');
   PathLib.PathRename(Sub, PathLib.PathStr(Moved));
-  Check(PathLib.PathExists(Moved), 'other letters: rename');
+  TestKit.Check(PathLib.PathExists(Moved), 'other letters: rename');
   PathLib.PathUnlink(Moved);
   PathLib.PathRmDir(Dir);
-  Check(not PathLib.PathExists(Dir), 'other letters: rmdir');
+  TestKit.Check(not PathLib.PathExists(Dir), 'other letters: rmdir');
 end;
 
 procedure TestHost;

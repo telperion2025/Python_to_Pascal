@@ -45,6 +45,9 @@ PARSER = [
 
 # what the compiler says about names, blocks and types
 COMPILER = [
+    'def f(*a: *T): pass', 'def f(*a: *T, b: *T = 1): pass',
+    'class A(*b, **c): pass', 'class A[T](*b, c=1, **d): pass',
+    'class A(G[*b]): x: G[*b]; x[*b] = 1',
     "match a:\n case f'z' if a: pass", "match a:\n case {f'z': 1}: pass",
     'match a:\n case {1: a, 1.0: b}: pass',
     'match a:\n case {-0.0: a, 0: b}: pass',

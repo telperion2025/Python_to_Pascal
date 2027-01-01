@@ -1049,6 +1049,12 @@ begin
     Exc.EndOffset := S.EndOffset;
     Exc.Source := S.SourceText;
     Exc.HasSource := S.SourceText <> '';
+    { an error without a place, such as that for null bytes: both are None }
+    if (S.Filename = '') and (S.Lineno = 0) then
+    begin
+      Exc.FileName := '';
+      Exc.LineNo := NoLine;
+    end;
   end;
 end;
 
