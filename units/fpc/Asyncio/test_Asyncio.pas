@@ -56,10 +56,29 @@ begin
 end;
 
 { Windows takes a write of any length at once when it can, so whether a
-  protocol is asked to pause depends on the system }
+  protocol is asked to pause depends on the system. So do the addresses of
+  localhost, which debug mode writes down. }
 function Portable(const Log: string): string;
+const
+  LOCAL = 'Getting address info localhost:';
+  TOOK = ' took T ms: ';
+var
+  P, E: Integer;
 begin
   Result := Log;
+  P := Pos(LOCAL, Result);
+  while P > 0 do
+  begin
+    P := Pos(TOOK, Result, P);
+    if P = 0 then
+      Break;
+    P := P + Length(TOOK);
+    E := Pos(#10, Result, P);
+    if E = 0 then
+      E := Length(Result) + 1;
+    Delete(Result, P, E - P);
+    P := Pos(LOCAL, Result, P);
+  end;
   {$IFNDEF UNIX}
   Result := StringReplace(Result, #10'pause'#10'resume'#10, #10,
     [rfReplaceAll]);
