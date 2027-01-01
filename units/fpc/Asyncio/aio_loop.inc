@@ -254,15 +254,44 @@ begin
   FDebug := GetEnvironmentVariable('PYTHONASYNCIODEBUG') <> '';
   FOldExecutors := TList.Create;
   FAsyncGens := TFPList.Create;
-  FSelector := TDefaultSelector.Create;
-  LogGetLogger('asyncio').Debug('Using selector: ' +
-    Copy(FSelector.ClassName, 2, MaxInt));
-  { a byte written to one end wakes the select that watches the other }
+  MakeSelector;
+  { a byte written to one end wakes the loop that watches the other }
   SocketPair(FSSock, FCSock);
   FSSock.SetBlocking(False);
   FCSock.SetBlocking(False);
+  WatchSelf;
+end;
+
+function TAsyncLoop.ClassText: string;
+begin
+  Result := ClassName;
+end;
+
+{ the selector loop has a selector; the proactor loop does not }
+procedure TAsyncLoop.MakeSelector;
+begin
+  FSelector := TDefaultSelector.Create;
+  LogGetLogger('asyncio').Debug('Using selector: ' +
+    Copy(FSelector.ClassName, 2, MaxInt));
+end;
+
+{ watch the self pipe; the proactor loop reads it through the proactor }
+procedure TAsyncLoop.WatchSelf;
+begin
   SetEvents(FSSock.FileNo, EVENT_READ,
     TFnCallable.Create(AsyncFn(@ReadFromSelf)));
+end;
+
+{ close the self pipe; other threads may be writing to it just now }
+procedure TAsyncLoop.CloseSelfSockets;
+begin
+  EnterCriticalSection(RefLock);
+  try
+    FreeAndNil(FSSock);
+    FreeAndNil(FCSock);
+  finally
+    LeaveCriticalSection(RefLock);
+  end;
 end;
 
 destructor TAsyncLoop.Destroy;
@@ -297,7 +326,7 @@ function TAsyncLoop.Repr: string;
 const
   Names: array[Boolean] of string = ('False', 'True');
 begin
-  Result := '<' + ClassName + ' running=' + Names[IsRunning] + ' closed=' +
+  Result := '<' + ClassText + ' running=' + Names[IsRunning] + ' closed=' +
     Names[FClosed] + ' debug=' + Names[FDebug] + '>';
 end;
 
@@ -558,7 +587,7 @@ begin
         T0 := Time - T0;
         if T0 >= SlowCallbackDuration then
           LogGetLogger('asyncio').Warning('Executing ' + HandleText(H) + ' took ' +
-            FloatToStrF(T0, ffFixed, 18, 3) + ' seconds');
+            FormatX.FormatFloatFixed(T0, 3, False) + ' seconds');
       finally
         FCurrentHandle := nil;
       end;
@@ -680,11 +709,15 @@ begin
   for I := High(FSignals) downto 0 do
     RemoveSignalHandler(FSignals[I].Signum);
   { a copy, as the map changes in the loop }
-  Keys := FSelector.GetMap.Keys;
-  for I := 0 to High(Keys) do
+  Keys := nil;
+  if FSelector <> nil then
   begin
-    ClearEvents(Keys[I], EVENT_READ);
-    ClearEvents(Keys[I], EVENT_WRITE);
+    Keys := FSelector.GetMap.Keys;
+    for I := 0 to High(Keys) do
+    begin
+      ClearEvents(Keys[I], EVENT_READ);
+      ClearEvents(Keys[I], EVENT_WRITE);
+    end;
   end;
   if FDebug then
     LogGetLogger('asyncio').Debug('Close ' + Repr);
@@ -703,8 +736,11 @@ begin
     FOldExecutors.Add(FDefaultExecutor);
     FDefaultExecutor := nil;
   end;
-  FSelector.Close;
-  FreeAndNil(FSelector);
+  if FSelector <> nil then
+  begin
+    FSelector.Close;
+    FreeAndNil(FSelector);
+  end;
 end;
 
 procedure TAsyncLoop.SetDebug(Value: Boolean);
@@ -836,6 +872,9 @@ var
   Old: IAsyncHandle;
 begin
   CheckClosed;
+  { the proactor loop has no selector }
+  if FSelector = nil then
+    raise EPyNotImplementedError.Create('');
   Result := TAsyncHandle.Create(Self, Fn, nil, nil);
   { a descriptor is in the selector once, with one entry for both directions }
   Known := FSelector.GetMap.Contains(Fd);
@@ -880,7 +919,7 @@ var
   Mask: Integer;
 begin
   Result := False;
-  if FClosed or not FSelector.GetMap.Contains(Fd) then
+  if FClosed or (FSelector = nil) or not FSelector.GetMap.Contains(Fd) then
     Exit;
   { forget only the direction that was asked for }
   Key := FSelector.GetKey(Fd);
@@ -936,7 +975,8 @@ end;
 
 function TAsyncLoop.HasEvent(Fd, Event: Integer): Boolean;
 begin
-  Result := not FClosed and FSelector.GetMap.Contains(Fd) and
+  Result := not FClosed and (FSelector <> nil) and
+    FSelector.GetMap.Contains(Fd) and
     (FSelector.GetKey(Fd).Events and Event <> 0);
 end;
 
@@ -1121,6 +1161,7 @@ begin
 end;
 {$ELSE}
 begin
+  Result := False;
   raise EPyNotImplementedError.Create('');
 end;
 {$ENDIF}

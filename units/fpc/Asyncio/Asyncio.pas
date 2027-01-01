@@ -560,7 +560,6 @@ type
     procedure CheckThread;
     procedure ClearQueues;
     procedure ReadFromSelf;
-    procedure HandleSignal(Signum: Integer);
     procedure IgnoreSignal(Signum: Integer);
     procedure ProcessEvents(const Events: TSelectorReadyArray);
     procedure WakeForSignals;
@@ -569,20 +568,33 @@ type
       const Context: IAsyncContext): IAsyncFuture;
   protected
     ClockResolution: Double;
+    { the name in Repr; the proactor loop gives ProactorEventLoop }
+    function ClassText: string; virtual;
     { select() of the selector }
     function SelectEvents(Timeout: Double; HasTimeout: Boolean):
       TSelectorReadyArray; virtual;
     procedure WriteToSelf;
     procedure CheckClosed;
     procedure RunOnce; virtual;
+    { make the selector and log it; the proactor loop has none }
+    procedure MakeSelector; virtual;
+    { watch the self pipe; the proactor loop reads it otherwise }
+    procedure WatchSelf; virtual;
+    { close the self pipe sockets under the lock that WriteToSelf uses }
+    procedure CloseSelfSockets;
+    { a byte that is not zero is the number of a signal }
+    procedure HandleSignal(Signum: Integer);
     { _add_reader and _add_writer with EVENT_READ or EVENT_WRITE }
     function SetEvents(Fd, Event: Integer; const Fn: IAsyncCallable):
-      IAsyncHandle;
+      IAsyncHandle; virtual;
     function ClearEvents(Fd, Event: Integer): Boolean;
     function HasEvent(Fd, Event: Integer): Boolean;
     { raises when a transport uses Fd }
     procedure CheckFd(Fd: Integer); virtual;
     property Selector: TBaseSelectorImpl read FSelector;
+    { the self pipe, for a descendant that reads it otherwise }
+    property SSock: TPySocket read FSSock;
+    property CSock: TPySocket read FCSock;
   public
     { seconds; a slower callback is reported in debug mode }
     SlowCallbackDuration: Double;
@@ -590,7 +602,7 @@ type
     destructor Destroy; override;
     function Repr: string;
     function Time: Double; virtual;
-    procedure RunForever;
+    procedure RunForever; virtual;
     { a coroutine, future or task }
     function RunUntilComplete(const What: IAwaitable): TJsonValue;
     procedure Stop;
@@ -624,9 +636,11 @@ type
 
     { file descriptors; on Windows sockets }
     function AddReader(Fd: Integer; const Fn: TAsyncFn): IAsyncHandle;
-    function RemoveReader(Fd: Integer): Boolean;
+      virtual;
+    function RemoveReader(Fd: Integer): Boolean; virtual;
     function AddWriter(Fd: Integer; const Fn: TAsyncFn): IAsyncHandle;
-    function RemoveWriter(Fd: Integer): Boolean;
+      virtual;
+    function RemoveWriter(Fd: Integer): Boolean; virtual;
 
     { Unix, in the main thread }
     procedure AddSignalHandler(Signum: Integer; const Fn: TAsyncFn);

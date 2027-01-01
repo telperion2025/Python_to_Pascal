@@ -614,8 +614,9 @@ begin
   end;
   FHandshaken := True;
   if FLoop.Debug and not IsNone(FHandshakeStart) then
-    LogDebug(Repr + ': SSL handshake took ' + FloatToStrF((FLoop.Time -
-      FHandshakeStart) * 1000, ffFixed, 18, 1) + ' ms');
+    LogDebug(Repr + ': SSL handshake took ' +
+      FormatX.FormatFloatFixed((FLoop.Time - FHandshakeStart) * 1000, 1,
+      False) + ' ms');
   if FAppState = saInit then
   begin
     { now the program can use the connection }

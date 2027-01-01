@@ -1722,7 +1722,7 @@ begin
     {$IFDEF WINDOWS}
     'pserve':
       Variable(Name).PipeServer := (FLoop as TAsyncProactorLoop)
-        .StartServingPipe(Factory(Name, Arg(2)), PipeAddress(Name));
+        .StartServingPipe(Factory(Name, Arg(2), True), PipeAddress(Name));
     'popen':
       begin
         (FLoop as TAsyncProactorLoop).CreatePipeConnection(Factory(Name,

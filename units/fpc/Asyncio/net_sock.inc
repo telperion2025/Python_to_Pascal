@@ -345,7 +345,7 @@ begin
   begin
     Start := Time - Start;
     Info := 'Getting address info ' + Info + ' took ' +
-      FloatToStrF(Start * 1000, ffFixed, 18, 3) + 'ms: ' +
+      FormatX.FormatFloatFixed(Start * 1000, 3, False) + 'ms: ' +
       AddrInfoRepr(Result);
     if Start >= SlowCallbackDuration then
       LogInfo(Info)
