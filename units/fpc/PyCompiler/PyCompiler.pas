@@ -130,6 +130,8 @@ type
   private
     FTree: TSyntaxTree;
     FSymbols: TSymbolTable;
+    { the constant texts with a period }
+    FDotted: TNameDict;
     FFilename: string;
     FFlags, FOptimize: Integer;
     FInteractive: Boolean;
@@ -142,6 +144,7 @@ type
     procedure UseLabel(Lbl: Integer);
     procedure Op(const Loc: TSourceLocation; Code: Integer;
       Arg: Integer = 0);
+    procedure NoteDotted(const C: TPyConst);
     function AddConst(const C: TPyConst): Integer;
     procedure LoadConst(const Loc: TSourceLocation; const C: TPyConst);
     procedure LoadNone(const Loc: TSourceLocation);
@@ -348,6 +351,7 @@ begin
   FFlags := Flags;
   FOptimize := Optimize;
   FTree := TSyntaxTree.Create(Tree);
+  FDotted := TNameDict.Create;
   FSymbols := TSymbolTable.Create(FTree,
     (Flags and Code.CO_FUTURE_ANNOTATIONS) <> 0);
 end;
@@ -360,6 +364,7 @@ begin
   U.Free;
   for I := 0 to High(FStack) do
     FStack[I].Free;
+  FDotted.Free;
   FSymbols.Free;
   FTree.Free;
   inherited Destroy;
@@ -383,11 +388,23 @@ begin
   U.Seq.AddOp(Code, Arg, Loc);
 end;
 
+{ keeps the texts with a period, of all the units }
+procedure TCompiler.NoteDotted(const C: TPyConst);
+var
+  I: Integer;
+begin
+  if (C.Kind = pcStr) and (Pos('.', C.Text) > 0) then
+    FDotted.Include(C.Text);
+  for I := 0 to High(C.Items) do
+    NoteDotted(C.Items[I]);
+end;
+
 { compiler_add_const: the number of a constant }
 function TCompiler.AddConst(const C: TPyConst): Integer;
 var
   Key: string;
 begin
+  NoteDotted(C);
   Key := PyCodes.ConstKey(C);
   Result := U.Meta.ConstKeys.Get(Key, -1);
   if Result < 0 then
@@ -1243,6 +1260,8 @@ begin
   { __module__ = __name__ }
   NameOp(Loc, '__name__', ecLoad);
   NameOp(Loc, '__module__', ecStore);
+  { the name itself becomes a constant, unless there is an equal one }
+  U.Meta.QualNameShared := not FDotted.Has(U.Meta.QualName);
   LoadConst(Loc, PyCodes.ConstStr(U.Meta.QualName));
   NameOp(Loc, '__qualname__', ecStore);
   if Length(S.TypeParams) > 0 then

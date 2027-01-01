@@ -197,7 +197,7 @@ function ExprAsText(E: TSyntaxNode): string;
 implementation
 
 uses
-  Math, PyErrors, Ast, AstOpt, StringX;
+  PyErrors, Ast, AstOpt, StringX;
 
 const
   { the names of the Ast unit, in the order of TNodeKind }
@@ -226,8 +226,6 @@ const
 var
   { the names of the kinds, sorted, with the kind as the object }
   KindIndex: TStringList;
-  { how many constants that are not numbers were made }
-  NanCount: LongInt = 0;
 
 function KindOfName(const S: string): TNodeKind;
 var
@@ -249,14 +247,6 @@ begin
 end;
 
 { ---- constants ---- }
-
-{ a constant that is not a number gets a text of its own }
-function Marked(const C: TPyConst): TPyConst;
-begin
-  Result := C;
-  if Math.IsNan(C.Num) or Math.IsNan(C.Imag) then
-    Result.Text := '#' + IntToStr(InterlockedIncrement(NanCount));
-end;
 
 function ConstOfJson(const V: TJsonValue): TPyConst;
 var
@@ -287,7 +277,7 @@ begin
         if V.IsInt then
           Exit(PyCodes.ConstInt(V.IntValue));
         if V.IntText = '' then
-          Exit(Marked(PyCodes.ConstFloat(V.NumberValue)));
+          Exit(PyCodes.ConstFloat(V.NumberValue));
         Result := PyCodes.ConstInt(0);
         Result.Text := V.IntText;
         Exit;
@@ -311,8 +301,8 @@ begin
     Exit;
   end;
   if Tag = 'complex' then
-    Exit(Marked(PyCodes.ConstComplex(V.Values[1].NumberValue,
-      V.Values[2].NumberValue)));
+    Exit(PyCodes.ConstComplex(V.Values[1].NumberValue,
+      V.Values[2].NumberValue));
   if Tag = 'frozenset' then
   begin
     ReadItems(V.Values[1]);

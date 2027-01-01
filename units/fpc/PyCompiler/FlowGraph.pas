@@ -66,6 +66,7 @@ type
     Consts: TPyConstArray;
     { the key of each constant, with its place }
     ConstKeys: TNameDict;
+    QualNameShared: Boolean;
     Names, VarNames, CellVars, FreeVars: TNameDict;
     { names that are fast locals only within an inlined comprehension; 1
       while it is compiled }
@@ -2250,6 +2251,7 @@ begin
   { makecode }
   Result.Name := Meta.Name;
   Result.QualName := Meta.QualName;
+  Result.QualNameShared := Meta.QualNameShared;
   if Result.QualName = '' then
     Result.QualName := Meta.Name;
   Result.Filename := Filename;

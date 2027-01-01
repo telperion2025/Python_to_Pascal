@@ -50,7 +50,10 @@ type
   TPyCode = class;
 
   TPyConstKind = (pcNone, pcEllipsis, pcBool, pcInt, pcFloat, pcComplex,
-    pcStr, pcBytes, pcTuple, pcFrozenSet, pcCode);
+    pcStr, pcBytes, pcTuple, pcFrozenSet, pcCode,
+    { these are no constants of a program, but marshal has them: a dict has a
+      key and its value in turn in Items }
+    pcList, pcSet, pcDict, pcStopIteration);
 
   TPyConst = record
     Kind: TPyConstKind;
@@ -62,7 +65,7 @@ type
       or a complex that is not a number a text that tells it from others, as
       such a constant is only equal to itself }
     Text: string;
-    { of a tuple or a frozenset }
+    { of a tuple, a frozenset, a list, a set or a dict }
     Items: array of TPyConst;
     Code: TPyCode;
   end;
@@ -99,7 +102,12 @@ type
     LocalsPlusKinds: array of Byte;
     LineTable: RawByteString;
     ExceptionTable: RawByteString;
+    { co_qualname is the same object as one of the constants, which shows in
+      the bytes of marshal.dumps() }
+    QualNameShared: Boolean;
     destructor Destroy; override;
+    { the same code object again, with its constants }
+    function Clone: TPyCode;
     { co_varnames, co_cellvars and co_freevars }
     function VarNames: TStringArray;
     function CellVars: TStringArray;
@@ -131,10 +139,20 @@ function ConstTuple(const Items: array of TPyConst): TPyConst;
 function ConstStrTuple(const Items: array of string): TPyConst;
 function ConstFrozenSet(const Items: array of TPyConst): TPyConst;
 function ConstCode(Code: TPyCode): TPyConst;
+{ a list, a set or a dict }
+function ConstItems(Kind: TPyConstKind;
+  const Items: array of TPyConst): TPyConst;
+{ the constant with copies of the code objects in it }
+function ConstClone(const C: TPyConst): TPyConst;
+{ frees the code objects in a constant }
+procedure ConstFree(const C: TPyConst);
 
 { _PyCode_ConstantKey: a text that is the same for two constants only if
   they have the same type and value }
 function ConstKey(const C: TPyConst): string;
+{ a text that is the same for two constants if they are equal with ==, such
+  as 1, 1.0 and True }
+function ConstEqualKey(const C: TPyConst): string;
 { repr() of a constant }
 function ConstRepr(const C: TPyConst): string;
 { the name of its type }
@@ -180,11 +198,23 @@ begin
   Result.Text := IntToStr(V);
 end;
 
+var
+  { how many constants that are not numbers were made }
+  NanCount: LongInt = 0;
+
+{ a constant that is not a number gets a text of its own }
+procedure Mark(var C: TPyConst);
+begin
+  if Math.IsNan(C.Num) or Math.IsNan(C.Imag) then
+    C.Text := '#' + IntToStr(InterlockedIncrement(NanCount));
+end;
+
 function ConstFloat(V: Double): TPyConst;
 begin
   Result := ConstNone;
   Result.Kind := pcFloat;
   Result.Num := V;
+  Mark(Result);
 end;
 
 function ConstComplex(Re, Im: Double): TPyConst;
@@ -193,6 +223,7 @@ begin
   Result.Kind := pcComplex;
   Result.Num := Re;
   Result.Imag := Im;
+  Mark(Result);
 end;
 
 function ConstStr(const S: string): TPyConst;
@@ -243,9 +274,7 @@ begin
   Result := BigNum.BigToString(BigNum.BigFromDoubleExact(V));
 end;
 
-{ a text that is the same for constants that are equal with ==, such as 1, 1.0
-  and True }
-function EqualKey(const C: TPyConst): string;
+function ConstEqualKey(const C: TPyConst): string;
 var
   I: Integer;
 begin
@@ -259,6 +288,7 @@ begin
         if C.Text <> '' then
           Result := ConstKey(C)
         else
+          { a complex that is equal to another has equal bits now }
           Result := ConstKey(ConstComplex(C.Num + 0.0, C.Imag));
       end
       else if Math.IsInfinite(C.Num) or (Frac(C.Num) <> 0) then
@@ -269,7 +299,7 @@ begin
       begin
         Result := 't' + IntToStr(Length(C.Items)) + '(';
         for I := 0 to High(C.Items) do
-          Result := Result + Sized(EqualKey(C.Items[I]));
+          Result := Result + Sized(ConstEqualKey(C.Items[I]));
       end;
   else
     Result := ConstKey(C);
@@ -292,7 +322,7 @@ begin
   { an item that is there already is left out }
   for I := 0 to High(Items) do
   begin
-    K := EqualKey(Items[I]);
+    K := ConstEqualKey(Items[I]);
     Seen := False;
     for J := 0 to N - 1 do
       Seen := Seen or (Keys[J] = K);
@@ -310,6 +340,34 @@ begin
   Result := ConstNone;
   Result.Kind := pcCode;
   Result.Code := Code;
+end;
+
+function ConstItems(Kind: TPyConstKind;
+  const Items: array of TPyConst): TPyConst;
+begin
+  Result := ConstTuple(Items);
+  Result.Kind := Kind;
+end;
+
+function ConstClone(const C: TPyConst): TPyConst;
+var
+  I: Integer;
+begin
+  Result := C;
+  if C.Code <> nil then
+    Result.Code := C.Code.Clone;
+  Result.Items := Copy(C.Items);
+  for I := 0 to High(Result.Items) do
+    Result.Items[I] := ConstClone(C.Items[I]);
+end;
+
+procedure ConstFree(const C: TPyConst);
+var
+  I: Integer;
+begin
+  C.Code.Free;
+  for I := 0 to High(C.Items) do
+    ConstFree(C.Items[I]);
 end;
 
 { the bits of a float, so that 0.0 and -0.0 differ }
@@ -384,13 +442,20 @@ begin
       Result := 's' + C.Text;
     pcBytes:
       Result := 'b' + C.Text;
-    pcTuple:
+    pcTuple, pcList, pcDict:
       begin
-        Result := 't' + IntToStr(Length(C.Items)) + '(';
+        Result := 't';
+        if C.Kind = pcList then
+          Result := 'l'
+        else if C.Kind = pcDict then
+          Result := 'd';
+        Result := Result + IntToStr(Length(C.Items)) + '(';
         for I := 0 to High(C.Items) do
           Result := Result + Sized(ConstKey(C.Items[I]));
       end;
-    pcFrozenSet:
+    pcStopIteration:
+      Result := 'X';
+    pcFrozenSet, pcSet:
       begin
         { the order of the items does not matter }
         Keys := nil;
@@ -399,6 +464,8 @@ begin
           Keys[I] := ConstKey(C.Items[I]);
         SortStrings(Keys);
         Result := 'z' + KeyOfNames(Keys);
+        if C.Kind = pcSet then
+          Result[1] := 'y';
       end;
     pcCode:
       Result := KeyOfCode(C.Code);
@@ -447,6 +514,25 @@ begin
         Result := 'frozenset({' + PyStr.Join(', ', Items) + '})';
     pcCode:
       Result := C.Code.ToString;
+    pcList:
+      Result := '[' + PyStr.Join(', ', Items) + ']';
+    pcSet:
+      if Length(Items) = 0 then
+        Result := 'set()'
+      else
+        Result := '{' + PyStr.Join(', ', Items) + '}';
+    pcDict:
+      begin
+        for I := 0 to Length(Items) div 2 - 1 do
+        begin
+          if I > 0 then
+            Result := Result + ', ';
+          Result := Result + Items[2 * I] + ': ' + Items[2 * I + 1];
+        end;
+        Result := '{' + Result + '}';
+      end;
+    pcStopIteration:
+      Result := '<class ''StopIteration''>';
   end;
 end;
 
@@ -454,7 +540,7 @@ function ConstTypeName(const C: TPyConst): string;
 const
   NAMES: array[TPyConstKind] of string = ('NoneType', 'ellipsis', 'bool',
     'int', 'float', 'complex', 'str', 'bytes', 'tuple', 'frozenset',
-    'code');
+    'code', 'list', 'set', 'dict', 'type');
 begin
   Result := NAMES[C.Kind];
 end;
@@ -479,7 +565,7 @@ begin
         (BitsOf(C.Imag)[1] in ['1'..'7', '9', 'A'..'F']);
     pcStr, pcBytes:
       Result := C.Text <> '';
-    pcTuple, pcFrozenSet:
+    pcTuple, pcFrozenSet, pcList, pcSet, pcDict:
       Result := Length(C.Items) > 0;
   else
     Result := True;
@@ -604,9 +690,34 @@ var
   I: Integer;
 begin
   for I := 0 to High(Consts) do
-    if Consts[I].Kind = pcCode then
-      Consts[I].Code.Free;
+    ConstFree(Consts[I]);
   inherited Destroy;
+end;
+
+function TPyCode.Clone: TPyCode;
+var
+  I: Integer;
+begin
+  Result := TPyCode.Create;
+  Result.Name := Name;
+  Result.QualName := QualName;
+  Result.Filename := Filename;
+  Result.Flags := Flags;
+  Result.ArgCount := ArgCount;
+  Result.PosOnlyArgCount := PosOnlyArgCount;
+  Result.KwOnlyArgCount := KwOnlyArgCount;
+  Result.StackSize := StackSize;
+  Result.FirstLineNo := FirstLineNo;
+  Result.Code := Code;
+  Result.Names := Names;
+  Result.LocalsPlusNames := LocalsPlusNames;
+  Result.LocalsPlusKinds := LocalsPlusKinds;
+  Result.LineTable := LineTable;
+  Result.ExceptionTable := ExceptionTable;
+  Result.QualNameShared := QualNameShared;
+  SetLength(Result.Consts, Length(Consts));
+  for I := 0 to High(Consts) do
+    Result.Consts[I] := ConstClone(Consts[I]);
 end;
 
 function TPyCode.NamesOf(Kind: Byte): TStringArray;
