@@ -421,6 +421,14 @@ function OsStrerror(Code: Integer): string;
 
 implementation
 
+{$IFDEF DARWIN}
+{ the nanoseconds have other names in BaseUnix.TStat there }
+{$MACRO ON}
+{$DEFINE st_atime_nsec := st_atimensec}
+{$DEFINE st_mtime_nsec := st_mtimensec}
+{$DEFINE st_ctime_nsec := st_ctimensec}
+{$ENDIF}
+
 uses
   {$IFDEF WINDOWS}Windows,{$ELSE}BaseUnix, Unix,{$ENDIF}
   Math, StringX, OsPath;
@@ -839,30 +847,57 @@ function libc_times(Buf: Pointer): clong; cdecl;
 function raw_utimensat(DirFd: Integer; Path: PChar; Times: Pointer;
   Flags: Integer): Integer; cdecl;
   external 'c' name 'utimensat';
+{$IFDEF DARWIN}
+function raw_pipe(Fds: PInteger): Integer; cdecl;
+  external 'c' name 'pipe';
+function raw_dup2(Fd, Fd2: Integer): Integer; cdecl;
+  external 'c' name 'dup2';
+{ macOS has no pipe2 and dup3: the flag is set afterwards, as os.pipe and
+  os.dup2 of CPython do it there; O_CLOEXEC is the only flag used }
+function raw_pipe2(Fds: PInteger; Flags: Integer): Integer;
+begin
+  Result := raw_pipe(Fds);
+  if (Result = 0) and (Flags and O_CLOEXEC <> 0) then
+  begin
+    FpFcntl(Fds[0], F_SETFD, 1);
+    FpFcntl(Fds[1], F_SETFD, 1);
+  end;
+end;
+
+function raw_dup3(Fd, Fd2, Flags: Integer): Integer;
+begin
+  Result := raw_dup2(Fd, Fd2);
+  if (Result >= 0) and (Flags and O_CLOEXEC <> 0) then
+    FpFcntl(Result, F_SETFD, 1);
+end;
+
+{$ELSE}
 function raw_pipe2(Fds: PInteger; Flags: Integer): Integer; cdecl;
   external 'c' name 'pipe2';
 function raw_dup3(Fd, Fd2, Flags: Integer): Integer; cdecl;
   external 'c' name 'dup3';
+{$ENDIF}
 function raw_pread(Fd: Integer; Buf: Pointer; Count: SizeUInt;
   Offset: Int64): SizeInt; cdecl;
-  external 'c' name 'pread64';
+  external 'c' name {$IFDEF DARWIN}'pread'{$ELSE}'pread64'{$ENDIF};
 function raw_pwrite(Fd: Integer; Buf: Pointer; Count: SizeUInt;
   Offset: Int64): SizeInt; cdecl;
-  external 'c' name 'pwrite64';
+  external 'c' name {$IFDEF DARWIN}'pwrite'{$ELSE}'pwrite64'{$ENDIF};
 function raw_getgroups(Size: Integer; List: PInteger): Integer; cdecl;
   external 'c' name 'getgroups';
 procedure libc_exit(Code: Integer); cdecl; external 'c' name '_exit';
 function libc_lchmod(Path: PChar; Mode: Integer): Integer; cdecl;
   external 'c' name 'chmod';
 function raw_truncate(Path: PChar; Len: Int64): Integer; cdecl;
-  external 'c' name 'truncate64';
+  external 'c' name {$IFDEF DARWIN}'truncate'{$ELSE}'truncate64'{$ENDIF};
 function libc_isatty(Fd: Integer): Integer; cdecl;
   external 'c' name 'isatty';
 function libc_clock_gettime(Clk: Integer; Ts: Pointer): Integer; cdecl;
   external 'c' name 'clock_gettime';
 
 function libc_errno_location: PInteger; cdecl;
-  external 'c' name '__errno_location';
+  external 'c' name
+  {$IFDEF DARWIN}'__error'{$ELSE}'__errno_location'{$ENDIF};
 
 { libc calls set the C errno; the RTL's fpgeterrno is another variable }
 function libc_setenv(Name, Value: PChar; Overwrite: Integer): Integer;
@@ -934,11 +969,11 @@ end;
 
 const
   { paths start in the current directory }
-  AT_FDCWD = -100;
+  AT_FDCWD = {$IFDEF DARWIN}-2{$ELSE}-100{$ENDIF};
   { the link itself, not what it points to }
-  AT_SYMLINK_NOFOLLOW = $100;
-  UTIME_NOW = (1 shl 30) - 1;
-  F_DUPFD_CLOEXEC = 1030;
+  AT_SYMLINK_NOFOLLOW = {$IFDEF DARWIN}$20{$ELSE}$100{$ENDIF};
+  UTIME_NOW = {$IFDEF DARWIN}-1{$ELSE}(1 shl 30) - 1{$ENDIF};
+  F_DUPFD_CLOEXEC = {$IFDEF DARWIN}67{$ELSE}1030{$ENDIF};
   FD_CLOEXEC = 1;
   {$IFDEF LINUX}
   SC_CLK_TCK = 2;
