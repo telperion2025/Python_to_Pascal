@@ -280,12 +280,6 @@ begin
   Result := True;
 end;
 
-function PyIsDigitCh(const C: string): Boolean;
-begin
-  { str.isdigit of ASCII digits; other Unicode digits are not treated }
-  Result := (Length(C) = 1) and (C[1] in ['0'..'9']);
-end;
-
 function PyLStrip(const S: string): string;
 var
   I, N: Integer;
@@ -341,12 +335,12 @@ end;
 { str.lower()/upper() of ASCII letters; other letters are kept }
 function PyLower(const S: string): string;
 begin
-  Result := LowerCase(S);
+  Result := PyStr.Lower(S);
 end;
 
 function PyUpper(const S: string): string;
 begin
-  Result := UpperCase(S);
+  Result := PyStr.Upper(S);
 end;
 
 function StartsWith(const S, P: string): Boolean; inline;

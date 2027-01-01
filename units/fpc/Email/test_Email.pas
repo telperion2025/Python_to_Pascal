@@ -9,7 +9,7 @@ program test_Email;
 
 uses
   SysUtils, Classes, contnrs, PyTypes, PyErrors, PyIO, StringX, TestKit,
-  ServerKit, Codecs, Binascii, DateTimeX, EmailAddr, Re, Email;
+  ServerKit, Codecs, Binascii, DateTimeX, EmailAddr, Re, TimeX, Email;
 
 {$I email_goldens.inc}
 
@@ -673,6 +673,45 @@ begin
   end;
 end;
 
+{ what each feed() does, and then close() }
+function DoFeeds(const A: TStringArray): string;
+var
+  FP: TFeedParser;
+  Kind: string;
+  I: Integer;
+begin
+  Result := '';
+  Kind := KitArg(A, 0, '');
+  if Kind = 'b' then
+    FP := TBytesFeedParser.Create(nil, Pol)
+  else
+    FP := TFeedParser.Create(nil, Pol);
+  try
+    if Kind = 'h' then
+      FP.SetHeadersOnly;
+    for I := 1 to High(A) do
+      try
+        if Kind = 'b' then
+          TBytesFeedParser(FP).FeedBytes(B(A, I))
+        else
+          FP.Feed(S(A, I));
+        Result := Result + 'fed; ';
+      except
+        on E: Exception do
+          Result := Result + ErrorText(E) + '; ';
+      end;
+    try
+      SetRoot(FP.Close);
+      Result := Result + Dump(M);
+    except
+      on E: Exception do
+        Result := Result + ErrorText(E);
+    end;
+  finally
+    FP.Free;
+  end;
+end;
+
 function Step2(const Verb: string; const A: TStringArray;
   out Handled: Boolean): string;
 var
@@ -765,6 +804,8 @@ begin
     end;
     Result := Dump(M);
   end
+  else if Verb = 'feeds' then
+    Result := DoFeeds(A)
   else if (Verb = 'feed') or (Verb = 'feedb') then
   begin
     if Verb = 'feed' then
@@ -2266,11 +2307,136 @@ begin
   Result := ReSub('={15}\d{19}==', '=====BOUNDARY==', Step(Verb, A));
 end;
 
+{$IFDEF UNIX}
+function c_setenv(Name, Value: PAnsiChar; Overwrite: LongInt): LongInt;
+  cdecl; external 'c' name 'setenv';
+
+{ the answers of CPython in a time zone that the C library reads from TZ }
+procedure TestLocalZone;
+
+  procedure CheckMkTime(Want: Int64; const Data: string);
+  var
+    D: TParsedDate;
+  begin
+    TestKit.Check(Email.ParseDateTz(Data, D), Data);
+    TestKit.CheckInt(Want, Email.MkTimeTz(D), 'mktime_tz ' + Data);
+  end;
+
+  procedure CheckLocal(const Want: string; const Dt: TDateTimeRec;
+    Fold: Integer);
+  var
+    Got: TDateTimeRec;
+  begin
+    Got := Email.LocalTime(Dt, Fold);
+    TestKit.CheckStr(Want, DateTimeX.DateTimeIsoFormat(Got),
+      'localtime ' + Want);
+  end;
+
+begin
+  c_setenv('TZ', 'CET-1CEST,M3.5.0,M10.5.0/3', 1);
+  TimeX.TzSet;
+  TestKit.CheckStr('Thu, 01 Jan 1970 01:00:00 +0100', Email.FormatDate(0, True),
+    'formatdate in winter');
+  TestKit.CheckStr('Sun, 09 Sep 2001 03:46:40 +0200',
+    Email.FormatDate(1000000000, True), 'formatdate in summer');
+  TestKit.CheckStr('Mon, 01 Jul 2024 02:00:00 +0200',
+    Email.FormatDate(1719792000.5, True), 'formatdate with a fraction');
+  CheckMkTime(1719835200, 'Mon, 1 Jul 2024 12:00:00');
+  CheckMkTime(1704110400, 'Mon, 1 Jan 2024 12:00:00');
+  CheckMkTime(1719889321, 'Mon, 1 Jul 2024 26:61:61');
+  CheckLocal('2024-07-01T12:00:00+02:00',
+    DateTimeX.DateTimeCreate(2024, 7, 1, 12, 0, 0, 0), 0);
+  CheckLocal('2024-01-01T12:00:00+01:00',
+    DateTimeX.DateTimeCreate(2024, 1, 1, 12, 0, 0, 0), 0);
+  CheckLocal('2024-10-27T02:30:00+02:00',
+    DateTimeX.DateTimeCreate(2024, 10, 27, 2, 30, 0, 0), 0);
+  CheckLocal('2024-10-27T02:30:00+01:00',
+    DateTimeX.DateTimeCreate(2024, 10, 27, 2, 30, 0, 0), 1);
+  CheckLocal('2024-07-01T14:00:00+02:00',
+    DateTimeX.DateTimeWithOffset(2024, 7, 1, 12, 0, 0, 0, 0), 0);
+end;
+{$ENDIF}
+
+{ what holds in every time zone }
+procedure TestNow;
+var
+  Dt: TDateTimeRec;
+  Began: Double;
+  Id: string;
+begin
+  Began := Int(TimeX.PyTime);
+  Dt := Email.ParsedateToDatetime(Email.FormatDate(True));
+  TestKit.Check(DateTimeX.DateTimeTimestamp(Dt) >= Began, 'formatdate now');
+  TestKit.Check(DateTimeX.DateTimeTimestamp(Dt) < Began + 60,
+    'formatdate not late');
+  Dt := Email.LocalTime;
+  TestKit.Check(Dt.HasTz, 'localtime has a zone');
+  TestKit.Check(Abs(DateTimeX.DateTimeTimestamp(Dt) - Began) < 60,
+    'localtime now');
+  Id := Email.MakeMsgid(ONone, OS('x'));
+  TestKit.Check(Id <> Email.MakeMsgid(ONone, OS('x')), 'message ids');
+end;
+
+{ pprint() writes to the standard output, here to a file }
+procedure TestPPrint;
+const
+  WANT: array[0..5] of string = (
+    'MIMEVersion/mime-version(',
+    '    ValueTerminal/digits(''1'')',
+    '    ValueTerminal/version-separator(''.'')',
+    '    ValueTerminal/digits(''0'')', ')',
+    '  MIMEVersion/mime-version(');
+var
+  Pool: TTokenPool;
+  Tree: TTkMIMEVersion;
+  Name, Line: string;
+  Saved: Text;
+  I: Integer;
+begin
+  Name := SysUtils.GetTempFileName;
+  Pool := TTokenPool.Create;
+  Pool.Enter;
+  try
+    Tree := Email.ParseMimeVersion('1.0');
+    Saved := Output;
+    Assign(Output, Name);
+    Rewrite(Output);
+    try
+      Tree.PPrint;
+      Tree.PPrint('  ');
+      Tree[0].PPrint('  ');
+    finally
+      Close(Output);
+      Output := Saved;
+    end;
+    Assign(Saved, Name);
+    Reset(Saved);
+    for I := 0 to 10 do
+    begin
+      ReadLn(Saved, Line);
+      if I <= 5 then
+        TestKit.CheckStr(WANT[I], Line, 'pprint line ' + IntToStr(I))
+      else if I = 10 then
+        TestKit.CheckStr('ValueTerminal/digits', Line, 'pprint of a terminal');
+    end;
+    Close(Saved);
+  finally
+    Pool.Leave;
+    Pool.Free;
+    SysUtils.DeleteFile(Name);
+  end;
+end;
+
 begin
   Policies := TObjectList.Create(True);
   Pol := compat32;
   try
     KitRun(STEPS, @StepAll, @ErrorText);
+    TestNow;
+    TestPPrint;
+{$IFDEF UNIX}
+    TestLocalZone;
+{$ENDIF}
   finally
     H.Free;
     M.Free;

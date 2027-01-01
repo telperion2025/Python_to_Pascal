@@ -15,9 +15,10 @@ unit Email;
   Adaptations:
   - str is a UTF-8 Pascal string of code points (a lone surrogate, as
     surrogateescape makes them, in its three-byte form); bytes are
-    RawByteString. str.lower() and upper() map ASCII letters only, and
-    isdigit() knows ASCII digits only.
-  - A str that can be None is a TOptStr, an int a TOptInt.
+    RawByteString.
+  - A str that can be None is a TOptStr, an int a TOptInt. A number of a
+    date, a MIME version or a parameter section that is beyond Int64 is
+    High(Int64) or Low(Int64), and a zone stops at +-10**17.
   - The defects are exceptions (EMessageDefect and its subclasses, with
     CharsetError among them as in _encoded_words); a list of defects owns
     them. MultipartConversionError is a MessageError only (not also a
@@ -39,10 +40,10 @@ unit Email;
     walk, iter_parts and iter_attachments return arrays.
   - as_string's default maxheaderlen is AS_DEFAULT (0 for Message, None
     for MIMEPart, which overrides it); -1 is None.
-  - FeedParser keeps what feed() gets and parses it at close(), so a
-    policy with raise_on_defect raises from close(). The boundary and
-    header regular expressions of feedparser are matched by hand-written
-    scanners with the same results.
+  - FeedParser parses what feed() gets at once, as in Python; the places
+    where its generator stops are the states of a TParseState. The
+    boundary and header regular expressions of feedparser are matched by
+    hand-written scanners with the same results.
   - _header_value_parser: the token classes are TTk* (TokenList is
     TTokenList, the terminals TTerminal and its subclasses), and
     PyClassName gives the Python class name. Every token belongs to the
@@ -56,9 +57,10 @@ unit Email;
     TUniqueUnstructuredHeader and so on), and PyTypeName gives the name of
     the class HeaderRegistry makes ('_UniqueUnstructuredHeader'). The
     registry maps names to these classes (MapToType takes a THeaderClass);
-    base_class is always BaseHeader. A header owns the tokens of its parse
-    tree, and Group and AddressHeader keep copies of the Address objects
-    they are given. params is a list of name/value pairs in dict order.
+    base_class is always BaseHeader, as a Pascal class has one parent: a
+    class of your own goes into the registry instead. A header owns the
+    tokens of its parse tree, and Group and AddressHeader keep copies of
+    the Address objects they are given. params is a list of name/value pairs in dict order.
   - policy: default, strict, SMTP, HTTP and SMTPUTF8 are policy_default,
     policy_strict, policy_SMTP, policy_HTTP and policy_SMTPUTF8 (default
     is an intrinsic in Pascal). header_factory and content_manager are
@@ -298,6 +300,11 @@ function FormatDate(LocalTime: Boolean = False;
   UseGmt: Boolean = False): string; overload;
 function FormatDatetime(const Dt: TDateTimeRec; UseGmt: Boolean = False):
   string;
+{ localtime(): now, or Dt, as an aware datetime in the zone of the computer.
+  A Dt without a zone is local time; Fold is its dt.fold. }
+function LocalTime: TDateTimeRec; overload;
+function LocalTime(const Dt: TDateTimeRec; Fold: Integer = 0): TDateTimeRec;
+  overload;
 function MakeMsgid(const IdString: TOptStr; const Domain: TOptStr): string;
 function ParsedateToDatetime(const Data: string): TDateTimeRec;
 function Unquote(const S: string): string;
@@ -713,16 +720,28 @@ type
     procedure PushEofMatcher(const Pred: TEofMatcher);
     function PopEofMatcher: TEofMatcher;
     procedure Close;
-    { '' at the end; the parse runs after close, so NeedMoreData is never
-      returned }
-    function ReadLine: string;
+    { False is NeedMoreData; Line is '' at the end }
+    function ReadLine(out Line: string): Boolean;
     procedure UnreadLine(const Line: string);
     procedure Push(const Data: string);
     procedure PushLines(const Lines: TStringArray);
   end;
 
+  { where _parsegen() stops and goes on: each state is a place in it }
+  TParseState = (psNew, psHeaders, psText, psBlock, psBlockEnd, psBlank,
+    psNextBlock, psMessageEnd, psParts, psBoundaries, psPartEnd, psSkip,
+    psEpilogue);
+  { a message that is not complete yet: a generator of _parsegen() }
+  TParseFrame = record
+    State: TParseState;
+    Lines: TStringArray;
+    Separator, LineSep: string;
+    CapturingPreamble, CloseBoundarySeen: Boolean;
+  end;
+
   TFeedParser = class
   private
+    FFrames: array of TParseFrame;
     FFactory: TMessageClass;
     FInput: TBufferedSubFile;
     FMsgStack: TMessageArray;
@@ -731,7 +750,14 @@ type
     FRoot: TMessage;
     procedure NewMessage;
     function PopMessage: TMessage;
-    procedure ParseGen;
+    procedure PushFrame;
+    procedure PopFrame;
+    function TakeLines(var Lines: TStringArray): Boolean;
+    procedure StartBody(T: Integer);
+    function ScanParts(T: Integer): Boolean;
+    procedure EndPart;
+    function ParseStep: Boolean;
+    procedure CallParse;
     procedure ParseHeaders(const Lines: TStringArray);
   public
     Policy: TPolicy;
@@ -941,6 +967,8 @@ type
     function HasEncode: Boolean; virtual;
     function Pp(const Indent: string): TStringArray; virtual; abstract;
     function PpStr(const Indent: string = ''): string;
+    { pprint(): writes the tree to the standard output }
+    procedure PPrint(const Indent: string = ''); virtual;
   end;
   TTokenClass = class of TToken;
 
@@ -1204,7 +1232,9 @@ type
   end;
   TTkMIMEVersion = class(TTokenList)
   public
+    { a number beyond Int64 is High(Int64) here; the texts have all of it }
     Major, Minor: TOptInt;
+    MajorText, MinorText: string;
     constructor Create; override;
     class function PyClassName: string; override;
   end;
@@ -1215,7 +1245,7 @@ type
     Lang: TOptStr;
     constructor Create; override;
     class function PyClassName: string; override;
-    function SectionNumber: Integer;
+    function SectionNumber: Int64;
     function ParamValue: string;
   end;
   TTkInvalidParameter = class(TTkParameter)
@@ -1230,7 +1260,9 @@ type
   end;
   TTkSection = class(TTokenList)
   public
-    Number: Integer;
+    { a number beyond Int64 is High(Int64) here; NumberText has all of it }
+    Number: Int64;
+    NumberText: string;
     constructor Create; override;
     class function PyClassName: string; override;
   end;
@@ -1325,6 +1357,8 @@ type
     function Comments: TStringArray; override;
     function HasEncode: Boolean; override;
     function Pp(const Indent: string): TStringArray; override;
+    { only the class and the type, whatever Indent is }
+    procedure PPrint(const Indent: string = ''); override;
   end;
   TWhiteSpaceTerminal = class(TTerminal)
   public
@@ -1949,7 +1983,7 @@ function AudioWhat(const Data: RawByteString): TOptStr;
 implementation
 
 uses
-  Re, Base64X, SocketX, Quopri;
+  Re, Base64X, SocketX, Quopri, BigNum, PyStr, TimeX, DateTimeLocal;
 
 {$I EmailBase.inc}
 
@@ -3185,13 +3219,62 @@ begin
   Result := -1;
 end;
 
-{ int(s) of Python: False for the ValueError }
+{ int(s) of Python: False for the ValueError. A number beyond Int64 is the
+  largest or the smallest one. }
 function PyIntOf(const S: string; out V: Int64): Boolean;
+var
+  Big: TBigNum;
 begin
-  Result := PythonInt(S, V);
+  V := 0;
+  try
+    if not StringX.PythonBigOfStr(S, Big) then
+      Exit(False);
+  except
+    { too many digits }
+    on EPyValueError do
+      Exit(False);
+  end;
+  Result := True;
+  if BigNum.BigCompare(Big, BigNum.BigFromInt64(High(Int64))) > 0 then
+    V := High(Int64)
+  else if BigNum.BigCompare(Big, BigNum.BigFromInt64(Low(Int64))) < 0 then
+    V := Low(Int64)
+  else
+    V := BigNum.BigToInt64(Big);
+end;
+
+{ int(Digits) of a text for which isdigit() is True: the result is the number
+  as text, and V is High(Int64) for one that is larger }
+function IntOfDigits(const Digits: string; out V: Int64): string;
+var
+  Big: TBigNum;
+begin
+  { digits such as a superscript are no number for int() }
+  if not StringX.PythonBigOfStr(Digits, Big) then
+    raise EPyValueError.Create('invalid literal for int() with base 10: ' +
+      StringX.PythonReprStr(Digits));
+  Result := BigNum.BigToString(Big);
+  if BigNum.BigCompare(Big, BigNum.BigFromInt64(High(Int64))) > 0 then
+    V := High(Int64)
+  else
+    V := BigNum.BigToInt64(Big);
+end;
+
+{ A < B of two such numbers }
+function NumberLess(VA, VB: Int64; const TextA, TextB: string): Boolean;
+begin
+  if (VA <> VB) or (VA < High(Int64)) then
+    Exit(VA < VB);
+  { only the texts tell numbers beyond Int64 apart }
+  if Length(TextA) <> Length(TextB) then
+    Exit(Length(TextA) < Length(TextB));
+  Result := TextA < TextB;
 end;
 
 function ParseDateTzRaw(const Data: string; out D: TParsedDate): Boolean;
+const
+  { as seconds it still is an Int64, and far beyond any zone }
+  MAX_ZONE = Int64(100000000000000000);
 var
   Parts, Stuff, Tm: TStringArray;
   S, Dd, Mm, Yy, TmS, Tz, Thh, Tmm, Tss, T: string;
@@ -3293,7 +3376,7 @@ begin
       Exit;
   end;
   { no year here, so year and zone may have changed places }
-  if not PyIsDigitCh(CpFirst(Yy)) then
+  if not PyStr.IsDigit(CpFirst(Yy)) then
   begin
     T := Yy;
     Yy := Tz;
@@ -3366,6 +3449,10 @@ begin
     { -0000 means that the zone is not known }
     if HasTz and (TzOffset = 0) and StartsWith(Tz, '-') then
       HasTz := False;
+    if TzOffset > MAX_ZONE then
+      TzOffset := MAX_ZONE
+    else if TzOffset < -MAX_ZONE then
+      TzOffset := -MAX_ZONE;
   end;
   { from hours and minutes to seconds }
   if HasTz and (TzOffset <> 0) then
@@ -3423,13 +3510,38 @@ begin
   Result := DateOrdinal(DateCreate(Y, M, 1)) - 719163 + Dd - 1;
 end;
 
+{ a number as mktime() takes it }
+function CInt(V: Int64): Integer;
+begin
+  if (V = High(Int64)) or (V = Low(Int64)) then
+    raise EPyOverflowError.Create('Python int too large to convert to C long');
+  if V > High(Integer) then
+    raise EPyOverflowError.Create('signed integer is greater than maximum');
+  if V < Low(Integer) then
+    raise EPyOverflowError.Create('signed integer is less than minimum');
+  Result := V;
+end;
+
 function MkTimeTz(const D: TParsedDate): Int64;
 var
   T: Int64;
+  Local: TStructTime;
 begin
+  { without a zone it is taken as local time }
   if not D.TzOffset.Has then
-    raise EPyNotImplementedError.Create('mktime_tz of a local time is ' +
-      'not supported');
+  begin
+    Local := Default(TStructTime);
+    Local.TmYear := CInt(D.Year);
+    Local.TmMon := CInt(D.Month);
+    Local.TmMday := CInt(D.Day);
+    Local.TmHour := CInt(D.Hour);
+    Local.TmMin := CInt(D.Minute);
+    Local.TmSec := CInt(D.Second);
+    Local.TmWday := CInt(D.Weekday);
+    Local.TmYday := CInt(D.Yearday);
+    Local.TmIsdst := -1;
+    Exit(Round(TimeX.MkTime(Local)));
+  end;
   { calendar.timegm }
   T := DaysFromCivil(D.Year, D.Month, D.Day) * 86400 + D.Hour * 3600 +
     D.Minute * 60 + D.Second;
@@ -3445,6 +3557,26 @@ begin
 end;
 
 { ==== utils.py ==== }
+
+var
+  RandomBitsState: QWord = 0;
+
+{ random.getrandbits(64), splitmix64 seeded by the clock }
+{$PUSH}{$Q-}{$R-}
+function RandomBits: QWord;
+begin
+  { set once, never to zero }
+  if RandomBitsState = 0 then
+    RandomBitsState := QWord(Trunc(Now * 86400000.0)) xor
+      (QWord(GetProcessID) shl 32) or 1;
+  { one step of the generator, then the bits are mixed }
+  RandomBitsState := RandomBitsState + QWord($9E3779B97F4A7C15);
+  Result := RandomBitsState;
+  Result := (Result xor (Result shr 30)) * QWord($BF58476D1CE4E5B9);
+  Result := (Result xor (Result shr 27)) * QWord($94D049BB133111EB);
+  Result := Result xor (Result shr 31);
+end;
+{$POP}
 
 function HasSurrogates(const S: string): Boolean;
 begin
@@ -3616,39 +3748,16 @@ begin
   Result := FormatTimetupleAndZone(Dt, Zone);
 end;
 
-function LocalOffsetSeconds(TimeVal: Double): Integer;
-begin
-  { the local zone of the RTL; UTC where it has none }
-  { the RTL counts minutes to the west, Python to the east }
-  Result := -GetLocalTimeOffset * 60;
-  { the time has no use here; this keeps the compiler quiet }
-  if TimeVal = 0 then ;
-end;
-
 function FormatDate(TimeVal: Double; LocalTime: Boolean; UseGmt: Boolean):
   string;
 var
   Dt: TDateTimeRec;
-  Off: Integer;
-  Td: TTimedelta;
 begin
   Dt := UtcFromTimestamp(TimeVal);
+  { the same moment in the zone of the computer, as it was then }
   if LocalTime then
-  { move the time by the offset of the zone }
   begin
-    Off := LocalOffsetSeconds(TimeVal);
-    Td.Days := 0;
-    Td.Seconds := Off;
-    Td.Microseconds := 0;
-    { the seconds of a difference are never negative }
-    if Off < 0 then
-    begin
-      Td.Days := -1;
-      Td.Seconds := 86400 + Off;
-    end;
-    Dt := DateTimeAddTimedelta(Dt, Td);
-    Dt.HasTz := True;
-    Dt.OffsetSeconds := Off;
+    Dt := DateTimeLocal.AsLocalTimezone(Dt);
     UseGmt := False;
   end
   { without a zone it ends with -0000 }
@@ -3659,9 +3768,18 @@ end;
 
 function FormatDate(LocalTime: Boolean; UseGmt: Boolean): string;
 begin
-  { 25569 is the first of January 1970 as a TDateTime }
-  Result := FormatDate((Now - 25569) * 86400 + GetLocalTimeOffset * 60,
-    LocalTime, UseGmt);
+  Result := FormatDate(TimeX.PyTime, LocalTime, UseGmt);
+end;
+
+function LocalTime: TDateTimeRec;
+begin
+  Result := LocalTime(DateTimeX.DateTimeNow);
+end;
+
+function LocalTime(const Dt: TDateTimeRec; Fold: Integer): TDateTimeRec;
+begin
+  { dt.astimezone() }
+  Result := DateTimeLocal.AsLocalTimezone(Dt, Fold);
 end;
 
 function MakeMsgid(const IdString: TOptStr; const Domain: TOptStr): string;
@@ -3671,10 +3789,8 @@ var
   R: QWord;
 begin
   { hundredths of a second }
-  TimeVal := Trunc(((Now - 25569) * 86400 + GetLocalTimeOffset * 60) * 100);
-  { 64 random bits from three smaller numbers }
-  R := (QWord(Random($7FFFFFFF)) shl 33) xor (QWord(Random($7FFFFFFF)) shl 2)
-    xor QWord(Random(4));
+  TimeVal := Trunc(TimeX.PyTime * 100);
+  R := RandomBits;
   if not IdString.Has then
     Id := ''
   else
@@ -3687,20 +3803,61 @@ begin
     UIntToStr(R) + Id + '@' + Dom + '>';
 end;
 
+{ timezone(timedelta(seconds=V)) as its offset }
+function ZoneOffset(V: Int64): Integer;
+var
+  Days, Seconds: Int64;
+  Text: string;
+begin
+  Days := V div 86400;
+  Seconds := V mod 86400;
+  { the seconds of a timedelta are never negative }
+  if Seconds < 0 then
+  begin
+    Dec(Days);
+    Inc(Seconds, 86400);
+  end;
+  if (Days > High(Integer)) or (Days < Low(Integer)) then
+    raise EPyOverflowError.Create('Python int too large to convert to C int');
+  if Abs(Days) > 999999999 then
+    raise EPyOverflowError.Create('days=' + IntToStr(Days) +
+      '; must have magnitude <= 999999999');
+  if Abs(V) >= 86400 then
+  begin
+    Text := 'days=' + IntToStr(Days);
+    if Seconds <> 0 then
+      Text := Text + ', seconds=' + IntToStr(Seconds);
+    raise EPyValueError.Create('offset must be a timedelta strictly between ' +
+      '-timedelta(hours=24) and timedelta(hours=24), not ' +
+      'datetime.timedelta(' + Text + ').');
+  end;
+  Result := V;
+end;
+
 function ParsedateToDatetime(const Data: string): TDateTimeRec;
 var
+  Zone, Year, Month, Day, Hour, Minute, Second: Integer;
   D: TParsedDate;
 begin
   { no date in it }
   if not ParseDateTzRaw(Data, D) then
     raise EPyValueError.Create('Invalid date value or format "' + Data + '"');
+  Zone := 0;
+  if D.TzOffset.Has then
+    Zone := ZoneOffset(D.TzOffset.V);
   try
-    { the zone is not known, so leave it open }
-    if not D.TzOffset.Has then
-      Exit(DateTimeCreate(D.Year, D.Month, D.Day, D.Hour, D.Minute, D.Second,
-        0));
-    Result := DateTimeWithOffset(D.Year, D.Month, D.Day, D.Hour, D.Minute,
-      D.Second, 0, D.TzOffset.V);
+    { one after the other, as the first that is too large raises }
+    Year := CInt(D.Year);
+    Month := CInt(D.Month);
+    Day := CInt(D.Day);
+    Hour := CInt(D.Hour);
+    Minute := CInt(D.Minute);
+    Second := CInt(D.Second);
+    Result := DateTimeX.DateTimeCreate(Year, Month, Day, Hour, Minute,
+      Second, 0);
+    { without a zone in the text it stays open }
+    Result.HasTz := D.TzOffset.Has;
+    Result.OffsetSeconds := Zone;
   except
     { datetime's ValueError }
     on E: EDateTimeError do
@@ -3851,7 +4008,7 @@ end;
 type
   TContinuation = record
     Num: TOptInt;
-    Value: string;
+    NumText, Value: string;
     Encoded: Boolean;
   end;
   TContinuations = array of TContinuation;
@@ -3860,12 +4017,15 @@ function ContLess(const A, B: TContinuation): Boolean;
 begin
   { tuple comparison of (num, value, encoded); None < int raises in
     Python 3, so a mixed list is a TypeError }
-  if A.Num.Has <> B.Num.Has then
+  if A.Num.Has and not B.Num.Has then
     raise EPyTypeError.Create('''<'' not supported between instances of ' +
       '''int'' and ''NoneType''');
-  if A.Num.Has and (A.Num.V <> B.Num.V) then
+  if B.Num.Has and not A.Num.Has then
+    raise EPyTypeError.Create('''<'' not supported between instances of ' +
+      '''NoneType'' and ''int''');
+  if A.Num.Has and (A.NumText <> B.NumText) then
     { by number first }
-    Exit(A.Num.V < B.Num.V);
+    Exit(NumberLess(A.Num.V, B.Num.V, A.NumText, B.NumText));
   if A.Value <> B.Value then
     { then by the text }
     Exit(A.Value < B.Value);
@@ -3892,18 +4052,15 @@ begin
   end;
 end;
 
-function IsWordChar(C: Char): Boolean; inline;
-begin
-  Result := C in ['A'..'Z', 'a'..'z', '0'..'9', '_'];
-end;
-
 { rfc2231_continuation.match(name): ^(?P<name>\w+)\*((?P<num>[0-9]+)\*?)?$ }
 function MatchContinuation(const Name: string; out BaseName: string;
-  out Num: TOptInt): Boolean;
+  out Num: TOptInt; out NumText: string): Boolean;
 var
   I, J, L: Integer;
   S: string;
 begin
+  BaseName := '';
+  NumText := '';
   Result := False;
   Num.Has := False;
   Num.V := 0;
@@ -3913,13 +4070,15 @@ begin
     S := System.Copy(S, 1, Length(S) - 1);
   L := Length(S);
   { \w+ is greedy and backtracks, but \* ends it }
-  I := 1;
-  while (I <= L) and IsWordChar(S[I]) do
-    Inc(I);
+  I := Pos('*', S);
   { a name and a star are needed }
-  if (I = 1) or (I > L) or (S[I] <> '*') then
+  if I < 2 then
     Exit;
   BaseName := System.Copy(S, 1, I - 1);
+  { re.ASCII: only its letters and digits }
+  for J := 1 to Length(BaseName) do
+    if not (BaseName[J] in ['A'..'Z', 'a'..'z', '0'..'9', '_']) then
+      Exit;
   Inc(I);
   { the star alone is fine }
   if I > L then
@@ -3937,7 +4096,8 @@ begin
     Exit(False);
   Num.Has := True;
   { the star at the end is no part of the number }
-  Num.V := StrToInt64(System.Copy(S, I, J - I - Ord(S[J - 1] = '*')));
+  NumText := IntOfDigits(System.Copy(S, I, J - I - Ord(S[J - 1] = '*')),
+    Num.V);
   Result := True;
 end;
 
@@ -3947,7 +4107,7 @@ var
   Names: TStringList;
   Conts: array of TContinuations;
   I, K, N: Integer;
-  Name, Value, BaseName, S, Joined: string;
+  Name, Value, BaseName, NumText, S, Joined: string;
   Encoded, Extended: Boolean;
   Num: TOptInt;
   R: TRfc2231;
@@ -3975,7 +4135,7 @@ begin
       { a star at the end: the text is encoded }
       Encoded := EndsWith(Name, '*');
       Value := Unquote(Params[I].Value.Value);
-      if MatchContinuation(Name, BaseName, Num) then
+      if MatchContinuation(Name, BaseName, Num, NumText) then
       begin
         { parts of the same parameter are collected }
         K := Names.IndexOf(BaseName);
@@ -3987,6 +4147,7 @@ begin
         N := Length(Conts[K]);
         SetLength(Conts[K], N + 1);
         Conts[K][N].Num := Num;
+        Conts[K][N].NumText := NumText;
         Conts[K][N].Value := Value;
         Conts[K][N].Encoded := Encoded;
       end
@@ -7205,22 +7366,25 @@ begin
     Result := NLMatch(Line);
 end;
 
-function TBufferedSubFile.ReadLine: string;
+function TBufferedSubFile.ReadLine(out Line: string): Boolean;
 var
   I: Integer;
 begin
-  { nothing left for now }
+  Line := '';
+  { nothing left for now; after close() this is the end }
   if FHead >= FLines.Count then
-    Exit('');
-  Result := FLines[FHead];
+    Exit(FClosed);
+  Result := True;
+  Line := FLines[FHead];
   Inc(FHead);
   { also the end of an outer part ends this one }
   for I := High(FEofStack) downto 0 do
-    if Matches(FEofStack[I], Result) then
+    if Matches(FEofStack[I], Line) then
     begin
       { the outer part has to see this line too }
-      UnreadLine(Result);
-      Exit('');
+      UnreadLine(Line);
+      Line := '';
+      Exit;
     end;
 end;
 
@@ -7259,6 +7423,12 @@ procedure TBufferedSubFile.PushLines(const Lines: TStringArray);
 var
   I: Integer;
 begin
+  { all lines were read, so their room is free }
+  if FHead >= FLines.Count then
+  begin
+    FLines.Clear;
+    FHead := 0;
+  end;
   for I := 0 to High(Lines) do
     FLines.Add(Lines[I]);
 end;
@@ -7297,6 +7467,7 @@ begin
   FLast := nil;
   FHeadersOnly := False;
   FRoot := nil;
+  PushFrame;
 end;
 
 destructor TFeedParser.Destroy;
@@ -7314,14 +7485,13 @@ end;
 procedure TFeedParser.Feed(const Data: string);
 begin
   FInput.Push(Data);
+  CallParse;
 end;
 
 function TFeedParser.Close: TMessage;
 begin
   FInput.Close;
-  { all text is there, so parse it now }
-  if FRoot = nil then
-    ParseGen;
+  CallParse;
   Result := PopMessage;
   if Length(FMsgStack) <> 0 then
     raise EPyAssertionError.Create('');
@@ -7376,237 +7546,328 @@ begin
   A[High(A)] := Line;
 end;
 
-procedure TFeedParser.ParseGen;
-var
-  Headers, Lines, PreambleL, EpilogueL: TStringArray;
-  Line, Boundary, Separator, LineSep, LastLine, Payload: string;
-  B: TOptStr;
-  CapturingPreamble, CloseBoundarySeen, IsEnd: Boolean;
-  BLineSep, Dummy: string;
-  N: Integer;
+procedure TFeedParser.PushFrame;
 begin
-  NewMessage;
-  Headers := nil;
-  while True do
+  { one more message begins: a call of _parsegen() }
+  SetLength(FFrames, Length(FFrames) + 1);
+  FFrames[High(FFrames)] := Default(TParseFrame);
+  FFrames[High(FFrames)].State := psNew;
+end;
+
+procedure TFeedParser.PopFrame;
+begin
+  { _parsegen() returns }
+  SetLength(FFrames, Length(FFrames) - 1);
+end;
+
+{ takes the lines up to the end of the part into Lines; False when more data
+  is needed }
+function TFeedParser.TakeLines(var Lines: TStringArray): Boolean;
+var
+  Line: string;
+begin
+  while FInput.ReadLine(Line) do
   begin
-    { first collect the lines of the header }
-    Line := FInput.ReadLine;
     if Line = '' then
-      Break;
-    if not HeaderREMatch(Line) then
-    begin
-      { an empty line must follow, but this is text already }
-      if not NLMatch(Line) then
-      begin
-        Policy.HandleDefect(FCur, EMissingHeaderBodySeparatorDefect.Create);
-        FInput.UnreadLine(Line);
-      end;
-      Break;
-    end;
-    AppendLine(Headers, Line);
+      Exit(True);
+    AppendLine(Lines, Line);
   end;
-  ParseHeaders(Headers);
+  Result := False;
+end;
+
+{ the headers of message T are complete: what follows them }
+procedure TFeedParser.StartBody(T: Integer);
+var
+  B: TOptStr;
+  Cte: string;
+begin
+  ParseHeaders(FFrames[T].Lines);
+  FFrames[T].Lines := nil;
+  { anything that is not treated below is a plain text }
+  FFrames[T].State := psText;
   { all that follows is kept as it is }
   if FHeadersOnly then
-  begin
-    Lines := nil;
-    while True do
-    begin
-      Line := FInput.ReadLine;
-      if Line = '' then
-        Break;
-      AppendLine(Lines, Line);
-    end;
-    FCur.SetPayload(OS(JoinStr('', Lines)));
     Exit;
-  end;
   { several blocks of headers, parted by empty lines }
   if FCur.GetContentType = 'message/delivery-status' then
-  begin
-    while True do
-    begin
-      FInput.PushEofMatcher(NLMatcher);
-      ParseGen;
-      PopMessage;
-      FInput.PopEofMatcher;
-      { the empty line between two blocks }
-      FInput.ReadLine;
-      Line := FInput.ReadLine;
-      if Line = '' then
-        Break;
-      { there is one more block }
-      FInput.UnreadLine(Line);
-    end;
-    Exit;
-  end;
+    FFrames[T].State := psBlock
   { another message lies inside this one }
-  if FCur.GetContentMaintype = 'message' then
+  else if FCur.GetContentMaintype = 'message' then
   begin
-    ParseGen;
-    PopMessage;
-    Exit;
-  end;
-  if FCur.GetContentMaintype = 'multipart' then
+    FFrames[T].State := psMessageEnd;
+    PushFrame;
+  end
+  else if FCur.GetContentMaintype = 'multipart' then
   begin
     B := FCur.GetBoundary;
     { without a boundary the parts cannot be told apart }
     if not B.Has then
     begin
       Policy.HandleDefect(FCur, ENoBoundaryInMultipartDefect.Create);
-      Lines := nil;
-      while True do
-      begin
-        Line := FInput.ReadLine;
-        if Line = '' then
-          Break;
-        AppendLine(Lines, Line);
-      end;
-      FCur.SetPayload(OS(JoinStr('', Lines)));
       Exit;
     end;
-    Boundary := B.S;
-    Dummy := PyLower(FVText(FCur.Get('content-transfer-encoding',
+    Cte := PyLower(FVText(FCur.Get('content-transfer-encoding',
       FVStr('8bit'))));
     { the parts are encoded, but never the whole }
-    if (Dummy <> '7bit') and (Dummy <> '8bit') and (Dummy <> 'binary') then
+    if (Cte <> '7bit') and (Cte <> '8bit') and (Cte <> 'binary') then
       Policy.HandleDefect(FCur,
         EInvalidMultipartContentTransferEncodingDefect.Create);
-    Separator := '--' + Boundary;
+    FFrames[T].Separator := '--' + B.S;
     { text before the first boundary belongs to no part }
-    CapturingPreamble := True;
-    PreambleL := nil;
-    LineSep := '';
-    CloseBoundarySeen := False;
-    while True do
-    begin
-      Line := FInput.ReadLine;
-      if Line = '' then
-        Break;
-      if BoundaryMatch(Separator, Line, IsEnd, BLineSep) then
-      begin
-        { the last boundary }
-        if IsEnd then
-        begin
-          CloseBoundarySeen := True;
-          LineSep := BLineSep;
-          Break;
-        end;
-        { the first boundary ends the text before the parts }
-        if CapturingPreamble then
-        begin
-          if Length(PreambleL) > 0 then
-          begin
-            LastLine := PreambleL[High(PreambleL)];
-            { the end of the line belongs to the boundary }
-            N := NLEolLen(LastLine);
-            if N > 0 then
-              PreambleL[High(PreambleL)] := Copy(LastLine, 1,
-                Length(LastLine) - N);
-            FCur.Preamble := OS(JoinStr('', PreambleL));
-          end;
-          CapturingPreamble := False;
-          FInput.UnreadLine(Line);
-          Continue;
-        end;
-        { several boundaries in a row count as one }
-        while True do
-        begin
-          Line := FInput.ReadLine;
-          if not BoundaryMatch(Separator, Line, IsEnd, BLineSep) then
-          begin
-            FInput.UnreadLine(Line);
-            Break;
-          end;
-        end;
-        { the part ends where the boundary comes again }
-        FInput.PushEofMatcher(BoundaryMatcher(Separator));
-        ParseGen;
-        { the end of the line before the boundary is no part of the text }
-        if FLast.GetContentMaintype = 'multipart' then
-        begin
-          if FLast.Epilogue.Has then
-          begin
-            if FLast.Epilogue.S = '' then
-              FLast.Epilogue := ONone
-            else
-            begin
-              N := NLEolLen(FLast.Epilogue.S);
-              if N > 0 then
-                FLast.Epilogue := OS(Copy(FLast.Epilogue.S, 1,
-                  Length(FLast.Epilogue.S) - N));
-            end;
-          end;
-        end
-        else
-        begin
-          if FLast.FPayloadKind = pkStr then
-          begin
-            Payload := FLast.FPayload;
-            N := NLEolLen(Payload);
-            if N > 0 then
-              FLast.FPayload := Copy(Payload, 1, Length(Payload) - N);
-          end;
-        end;
-        FInput.PopEofMatcher;
-        PopMessage;
-        { back to this message }
-        FLast := FCur;
-      end
-      else
-      begin
-        if not CapturingPreamble then
-          raise EPyAssertionError.Create('');
-        AppendLine(PreambleL, Line);
-      end;
-    end;
-    { no boundary came at all, so all of it is plain text }
-    if CapturingPreamble then
-    begin
-      Policy.HandleDefect(FCur, EStartBoundaryNotFoundDefect.Create);
-      FCur.SetPayload(OS(JoinStr('', PreambleL)));
-      { read what is left }
-      while FInput.ReadLine <> '' do
-        ;
-      FCur.Epilogue := OS('');
-      Exit;
-    end;
-    { the text ended without the last boundary }
-    if not CloseBoundarySeen then
-    begin
-      Policy.HandleDefect(FCur, ECloseBoundaryNotFoundDefect.Create);
-      Exit;
-    end;
-    EpilogueL := nil;
-    { the line of the boundary was complete, so an empty line may follow }
-    if LineSep <> '' then
-      AppendLine(EpilogueL, '');
-    while True do
-    begin
-      Line := FInput.ReadLine;
-      if Line = '' then
-        Break;
-      AppendLine(EpilogueL, Line);
-    end;
-    if Length(EpilogueL) > 0 then
-    begin
-      { the end of the line belongs to the boundary }
-      N := NLBolLen(EpilogueL[0]);
-      if N > 0 then
-        EpilogueL[0] := Copy(EpilogueL[0], N + 1, MaxInt);
-    end;
-    FCur.Epilogue := OS(JoinStr('', EpilogueL));
-    Exit;
+    FFrames[T].CapturingPreamble := True;
+    FFrames[T].State := psParts;
   end;
-  { anything else is a plain text }
-  Lines := nil;
+end;
+
+{ the lines between the parts of multipart message T; False when more data is
+  needed }
+function TFeedParser.ScanParts(T: Integer): Boolean;
+var
+  Line, LastLine, LineSep: string;
+  IsEnd: Boolean;
+  N: Integer;
+begin
   while True do
   begin
-    Line := FInput.ReadLine;
+    if not FInput.ReadLine(Line) then
+      Exit(False);
     if Line = '' then
       Break;
-    AppendLine(Lines, Line);
+    if BoundaryMatch(FFrames[T].Separator, Line, IsEnd, LineSep) then
+    begin
+      { the last boundary }
+      if IsEnd then
+      begin
+        FFrames[T].CloseBoundarySeen := True;
+        FFrames[T].LineSep := LineSep;
+        Break;
+      end;
+      { a part begins }
+      if not FFrames[T].CapturingPreamble then
+      begin
+        FFrames[T].State := psBoundaries;
+        Exit(True);
+      end;
+      { the first boundary ends the text before the parts }
+      if Length(FFrames[T].Lines) > 0 then
+      begin
+        LastLine := FFrames[T].Lines[High(FFrames[T].Lines)];
+        { the end of the line belongs to the boundary }
+        N := NLEolLen(LastLine);
+        if N > 0 then
+          FFrames[T].Lines[High(FFrames[T].Lines)] := Copy(LastLine, 1,
+            Length(LastLine) - N);
+        FCur.Preamble := OS(JoinStr('', FFrames[T].Lines));
+      end;
+      FFrames[T].CapturingPreamble := False;
+      FInput.UnreadLine(Line);
+    end
+    else
+    begin
+      if not FFrames[T].CapturingPreamble then
+        raise EPyAssertionError.Create('');
+      AppendLine(FFrames[T].Lines, Line);
+    end;
   end;
-  FCur.SetPayload(OS(JoinStr('', Lines)));
+  Result := True;
+  { no boundary came at all, so all of it is plain text }
+  if FFrames[T].CapturingPreamble then
+  begin
+    Policy.HandleDefect(FCur, EStartBoundaryNotFoundDefect.Create);
+    FCur.SetPayload(OS(JoinStr('', FFrames[T].Lines)));
+    FFrames[T].State := psSkip;
+  end
+  { the text ended without the last boundary }
+  else if not FFrames[T].CloseBoundarySeen then
+  begin
+    Policy.HandleDefect(FCur, ECloseBoundaryNotFoundDefect.Create);
+    PopFrame;
+  end
+  else
+  begin
+    FFrames[T].Lines := nil;
+    { the line of the boundary was complete, so an empty line may follow }
+    if FFrames[T].LineSep <> '' then
+      AppendLine(FFrames[T].Lines, '');
+    FFrames[T].State := psEpilogue;
+  end;
+end;
+
+{ a part has been read; the end of the line before the boundary is no part of
+  its text }
+procedure TFeedParser.EndPart;
+var
+  N: Integer;
+begin
+  if FLast.GetContentMaintype = 'multipart' then
+  begin
+    if FLast.Epilogue.Has then
+    begin
+      if FLast.Epilogue.S = '' then
+        FLast.Epilogue := ONone
+      else
+      begin
+        N := NLEolLen(FLast.Epilogue.S);
+        if N > 0 then
+          FLast.Epilogue := OS(Copy(FLast.Epilogue.S, 1,
+            Length(FLast.Epilogue.S) - N));
+      end;
+    end;
+  end
+  else if FLast.FPayloadKind = pkStr then
+  begin
+    N := NLEolLen(FLast.FPayload);
+    if N > 0 then
+      SetLength(FLast.FPayload, Length(FLast.FPayload) - N);
+  end;
+  FInput.PopEofMatcher;
+  PopMessage;
+  { back to this message }
+  FLast := FCur;
+end;
+
+{ goes on with the innermost message up to its next state; False when more
+  data is needed }
+function TFeedParser.ParseStep: Boolean;
+var
+  T, N: Integer;
+  Line, LineSep: string;
+  IsEnd: Boolean;
+begin
+  Result := True;
+  T := High(FFrames);
+  case FFrames[T].State of
+    psNew:
+      begin
+        NewMessage;
+        FFrames[T].State := psHeaders;
+      end;
+    psHeaders:
+      begin
+        { first collect the lines of the header }
+        while True do
+        begin
+          if not FInput.ReadLine(Line) then
+            Exit(False);
+          if Line = '' then
+            Break;
+          if not HeaderREMatch(Line) then
+          begin
+            { an empty line must follow, but this is text already }
+            if not NLMatch(Line) then
+            begin
+              Policy.HandleDefect(FCur,
+                EMissingHeaderBodySeparatorDefect.Create);
+              FInput.UnreadLine(Line);
+            end;
+            Break;
+          end;
+          AppendLine(FFrames[T].Lines, Line);
+        end;
+        StartBody(T);
+      end;
+    psText:
+      begin
+        if not TakeLines(FFrames[T].Lines) then
+          Exit(False);
+        FCur.SetPayload(OS(JoinStr('', FFrames[T].Lines)));
+        PopFrame;
+      end;
+    psBlock:
+      begin
+        FInput.PushEofMatcher(NLMatcher);
+        FFrames[T].State := psBlockEnd;
+        PushFrame;
+      end;
+    psBlockEnd:
+      begin
+        PopMessage;
+        FInput.PopEofMatcher;
+        FFrames[T].State := psBlank;
+      end;
+    psBlank:
+      begin
+        { the empty line between two blocks }
+        if not FInput.ReadLine(Line) then
+          Exit(False);
+        FFrames[T].State := psNextBlock;
+      end;
+    psNextBlock:
+      begin
+        if not FInput.ReadLine(Line) then
+          Exit(False);
+        if Line = '' then
+          PopFrame
+        else
+        begin
+          { there is one more block }
+          FInput.UnreadLine(Line);
+          FFrames[T].State := psBlock;
+        end;
+      end;
+    psMessageEnd:
+      begin
+        PopMessage;
+        PopFrame;
+      end;
+    psParts:
+      Result := ScanParts(T);
+    psBoundaries:
+      begin
+        { several boundaries in a row count as one }
+        repeat
+          if not FInput.ReadLine(Line) then
+            Exit(False);
+        until not BoundaryMatch(FFrames[T].Separator, Line, IsEnd, LineSep);
+        FInput.UnreadLine(Line);
+        { the part ends where the boundary comes again }
+        FInput.PushEofMatcher(BoundaryMatcher(FFrames[T].Separator));
+        FFrames[T].State := psPartEnd;
+        PushFrame;
+      end;
+    psPartEnd:
+      begin
+        EndPart;
+        FFrames[T].State := psParts;
+      end;
+    psSkip:
+      begin
+        { read what is left }
+        repeat
+          if not FInput.ReadLine(Line) then
+            Exit(False);
+        until Line = '';
+        FCur.Epilogue := OS('');
+        PopFrame;
+      end;
+    psEpilogue:
+      begin
+        if not TakeLines(FFrames[T].Lines) then
+          Exit(False);
+        if Length(FFrames[T].Lines) > 0 then
+        begin
+          { the end of the line belongs to the boundary }
+          N := NLBolLen(FFrames[T].Lines[0]);
+          if N > 0 then
+            FFrames[T].Lines[0] := Copy(FFrames[T].Lines[0], N + 1, MaxInt);
+        end;
+        FCur.Epilogue := OS(JoinStr('', FFrames[T].Lines));
+        PopFrame;
+      end;
+  end;
+end;
+
+procedure TFeedParser.CallParse;
+begin
+  try
+    while Length(FFrames) > 0 do
+      if not ParseStep then
+        Break;
+  except
+    { like a generator, it does not go on after an exception }
+    FFrames := nil;
+    raise;
+  end;
 end;
 
 procedure TFeedParser.ParseHeaders(const Lines: TStringArray);
@@ -7860,33 +8121,17 @@ const
   DECODED_FMT = '[Non-text (%(type)s) part of message omitted, ' +
     'filename %(filename)s]';
 
-var
-  BoundaryRandState: QWord = 0;
-
-{ random.randrange(sys.maxsize), from a SplitMix64 generator seeded from
-  the clock }
-{$PUSH}{$Q-}{$R-}
+{ random.randrange(sys.maxsize) }
 function RandomToken: Int64;
 var
   Z: QWord;
 begin
-  { set once, never to zero }
-  if BoundaryRandState = 0 then
-    BoundaryRandState := QWord(Trunc(Now * 86400000.0)) xor
-      (QWord(GetProcessID) shl 32) or 1;
   repeat
-    { one step of the generator, then the bits are mixed }
-    BoundaryRandState := BoundaryRandState + QWord($9E3779B97F4A7C15);
-    Z := BoundaryRandState;
-    Z := (Z xor (Z shr 30)) * QWord($BF58476D1CE4E5B9);
-    Z := (Z xor (Z shr 27)) * QWord($94D049BB133111EB);
-    Z := Z xor (Z shr 31);
-    Z := Z shr 1;
+    Z := RandomBits shr 1;
   { the highest value is left out, as in Python }
   until Z < QWord(High(Int64));
   Result := Int64(Z);
 end;
-{$POP}
 
 { time.ctime(time.time()) }
 function CTimeNow: string;
@@ -9051,6 +9296,11 @@ end;
 function TToken.PpStr(const Indent: string): string;
 begin
   Result := JoinStr(#10, Pp(Indent));
+end;
+
+procedure TToken.PPrint(const Indent: string);
+begin
+  WriteLn(PpStr(Indent));
 end;
 
 { ---- TTokenList }
@@ -10407,7 +10657,7 @@ begin
   Result := 'Parameter';
 end;
 
-function TTkParameter.SectionNumber: Integer;
+function TTkParameter.SectionNumber: Int64;
 begin
   if Sectioned then
     Result := TTkSection(Items[1]).Number
@@ -10608,9 +10858,11 @@ end;
 function TTkMimeParameters.Params: TMimeParams;
 type
   TPart = record
-    Section: Integer;
+    Section: Int64;
+    SectionText: string;
     Param: TTkParameter;
   end;
+
 var
   Names: TStringList;
   Parts: array of array of TPart;
@@ -10647,6 +10899,9 @@ begin
       N := Length(Parts[Idx]);
       SetLength(Parts[Idx], N + 1);
       Parts[Idx][N].Section := TTkParameter(T).SectionNumber;
+      Parts[Idx][N].SectionText := '0';
+      if TTkParameter(T).Sectioned then
+        Parts[Idx][N].SectionText := TTkSection(TTokenList(T)[1]).NumberText;
       Parts[Idx][N].Param := TTkParameter(T);
     end;
     for Idx := 0 to Names.Count - 1 do
@@ -10656,7 +10911,8 @@ begin
       begin
         Tmp := Parts[Idx][J];
         K := J - 1;
-        while (K >= 0) and (Parts[Idx][K].Section > Tmp.Section) do
+        while (K >= 0) and NumberLess(Tmp.Section, Parts[Idx][K].Section,
+          Tmp.SectionText, Parts[Idx][K].SectionText) do
         begin
           Parts[Idx][K + 1] := Parts[Idx][K];
           Dec(K);
@@ -10958,6 +11214,11 @@ end;
 function TTerminal.HasEncode: Boolean;
 begin
   Result := True;
+end;
+
+procedure TTerminal.PPrint(const Indent: string);
+begin
+  WriteLn(PyClassName + '/' + TokenType);
 end;
 
 function TTerminal.Pp(const Indent: string): TStringArray;
@@ -12801,25 +13062,6 @@ begin
       PythonReprStr(R)));
 end;
 
-function IsDigits(const S: string): Boolean;
-var
-  I: Integer;
-begin
-  { no digits at all is also False in Python }
-  if S = '' then
-    Exit(False);
-  for I := 1 to Length(S) do
-    if not (S[I] in ['0'..'9']) then
-      Exit(False);
-  Result := True;
-end;
-
-function OptI(V: Int64): TOptInt;
-begin
-  Result.Has := True;
-  Result.V := V;
-end;
-
 function ParseMimeVersion(const Value: string): TTkMIMEVersion;
 var
   Mv: TTkMIMEVersion;
@@ -12850,7 +13092,7 @@ begin
     Digits := Digits + CpFirst(V);
     V := CpRest(V);
   end;
-  if not IsDigits(Digits) then
+  if not PyStr.IsDigit(Digits) then
   begin
     Mv.Defects.Add(EInvalidHeaderDefect.Create('Expected MIME major version ' +
       'number but found ' + PythonReprStr(Digits)));
@@ -12858,7 +13100,8 @@ begin
   end
   else
   begin
-    Mv.Major := OptI(StrToInt64(Digits));
+    Mv.Major.Has := True;
+    Mv.MajorText := IntOfDigits(Digits, Mv.Major.V);
     Mv.Append(VT(Digits, 'digits'));
   end;
   if StartsIn(V, CFWS_LEADER) then
@@ -12898,7 +13141,7 @@ begin
     Digits := Digits + CpFirst(V);
     V := CpRest(V);
   end;
-  if not IsDigits(Digits) then
+  if not PyStr.IsDigit(Digits) then
   begin
     Mv.Defects.Add(EInvalidHeaderDefect.Create('Expected MIME minor version ' +
       'number but found ' + PythonReprStr(Digits)));
@@ -12906,7 +13149,8 @@ begin
   end
   else
   begin
-    Mv.Minor := OptI(StrToInt64(Digits));
+    Mv.Minor.Has := True;
+    Mv.MinorText := IntOfDigits(Digits, Mv.Minor.V);
     Mv.Append(VT(Digits, 'digits'));
   end;
   if StartsIn(V, CFWS_LEADER) then
@@ -13072,19 +13316,19 @@ begin
     raise HPE('Expected section but found ' + Value);
   Section.Append(VT('*', 'section-marker'));
   V := Copy(Value, 2, MaxInt);
-  if (V = '') or not (V[1] in ['0'..'9']) then
+  if not PyStr.IsDigit(CpFirst(V)) then
     raise HPE('Expected section number but found ' + V);
   Digits := '';
-  while StartsIn(V, ['0'..'9']) do
+  while PyStr.IsDigit(CpFirst(V)) do
   begin
-    Digits := Digits + V[1];
-    V := Copy(V, 2, MaxInt);
+    Digits := Digits + CpFirst(V);
+    V := CpRest(V);
   end;
   { a single 0 is right }
   if (Digits[1] = '0') and (Digits <> '0') then
     Section.Defects.Add(EInvalidHeaderDefect.Create(
       'section number has an invalid leading 0'));
-  Section.Number := StrToInt(Digits);
+  Section.NumberText := IntOfDigits(Digits, Section.Number);
   Section.Append(VT(Digits, 'digits'));
   Rest := V;
   Result := Section;
@@ -14835,6 +15079,15 @@ begin
   Result := 1;
 end;
 
+function VersionNumber(const V: TOptInt; const Text: string): string;
+begin
+  { the first number may be missing }
+  if V.Has then
+    Result := Text
+  else
+    Result := 'None';
+end;
+
 procedure TMIMEVersionHeader.Parse(const Value: TFieldValue);
 var
   Tree: TTkMIMEVersion;
@@ -14850,7 +15103,8 @@ begin
     FMajor.Has := False;
   FMinor := Tree.Minor;
   if Tree.Minor.Has then
-    FVersion := OS(IntToStr(FMajor.V) + '.' + IntToStr(FMinor.V))
+    FVersion := OS(VersionNumber(FMajor, Tree.MajorText) + '.' +
+      VersionNumber(FMinor, Tree.MinorText))
   else
     FVersion := ONone;
 end;
@@ -15016,6 +15270,7 @@ begin
   { the one who made it holds it }
   FRefCount := 1;
   FRegistry := TStringList.Create;
+  FRegistry.CaseSensitive := True;
   { plain text for all names that are not known }
   if ADefaultClass = nil then
     ADefaultClass := TUnstructuredHeader;
