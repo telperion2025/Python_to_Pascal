@@ -38,7 +38,10 @@ unit Asyncio;
     SelectEvents.
   - The current thread's handler for SIGINT is put back after Runner.Run as
     it was found.
-  - Left out: asynchronous generators, source_traceback and the origin of
+  - "yield" of an asynchronous generator is a call of AsyncYield, at any
+    depth in its procedure. One that is left in the middle without a loop
+    that could close it gets its GeneratorExit at once.
+  - Left out: source_traceback and the origin of
     coroutines in debug mode, policies (AsyncLoopClass is the class of new
     loops), Task.get_stack, the C accelerator. The texts of tasks and
     callbacks have no file and line.
@@ -100,6 +103,11 @@ type
     function PyName: string; override;
   end;
 
+  { the end of an asynchronous generator, where a coroutine has to tell it }
+  EAsyncStopAsyncIteration = class(EPyError)
+    function PyName: string; override;
+  end;
+
   { a stored exception; it belongs to the object }
   IAsyncExc = ExceptionGroups.IExceptionBox;
   TAsyncExc = ExceptionGroups.TExceptionBox;
@@ -147,6 +155,30 @@ type
     function Name: string;
     procedure Close;
     function Impl: TAsyncCoroutine;
+  end;
+
+  { An asynchronous generator: a procedure that gives values with AsyncYield,
+    and may await in between. When the program lets go of one in the middle,
+    the loop closes it. }
+  IAsyncGenerator = interface
+    { __anext__: False at the end. "async for" is while Gen.Next(V) do }
+    function Next(out V: TJsonValue): Boolean;
+    { asend: V is the result of the AsyncYield that waits }
+    function Send(const V: TJsonValue; out Res: TJsonValue): Boolean;
+    { athrow: raises E, which it takes over, at the AsyncYield that waits }
+    function Throw(E: Exception; out Res: TJsonValue): Boolean;
+    { aclose: runs the finally blocks }
+    procedure Close;
+    { the same as coroutines, for tasks; at the end they raise
+      EAsyncStopAsyncIteration }
+    function NextCoro: ICoroutine;
+    function SendCoro(const V: TJsonValue): ICoroutine;
+    function ThrowCoro(E: Exception): ICoroutine;
+    function CloseCoro: ICoroutine;
+    function Name: string;
+    function Running: Boolean;
+    function Repr: string;
+    function Impl: TObject;
   end;
 
   { a context of ContextVars that is freed with its last user }
@@ -251,6 +283,8 @@ type
     FThrown: IAsyncExc;
     FValue: TJsonValue;
     FError: IAsyncExc;
+    FGenerator: TObject;    { a TAsyncGenCore when this is its body }
+    FQuiet: Boolean;        { no warning when nobody awaits it }
     procedure Body;
     procedure Suspend(const Fut: IAsyncFuture);
   public
@@ -277,6 +311,54 @@ type
     function Post(const Fn: IAsyncCallable; const Fut: IAsyncFuture):
       Boolean;
     procedure Drop;
+  end;
+
+  TAsyncGenResult = (grValue, grEnded, grRaised);
+
+  { the generator itself }
+  TAsyncGenCore = class(TInterfacedObject)
+  private
+    FCoro: TAsyncCoroutine;
+    FKeepCoro: ICoroutine;
+    FRef: IAsyncLoopRef;    { the loop it was first used in }
+    FSent, FValue: TJsonValue;
+    FHasValue, FRunning, FClosed, FHooksDone, FFinalized: Boolean;
+    function Go(Thrown: IAsyncExc): TAsyncGenResult;
+    function Unwrap(Res: TAsyncGenResult; out V: TJsonValue): Boolean;
+    procedure RaiseError;
+    function Send(const V: TJsonValue; IsSend: Boolean;
+      out Res: TJsonValue): Boolean;
+    function Throw(const E: IAsyncExc; out Res: TJsonValue): Boolean;
+    function ThrowEarly(const E: IAsyncExc; Kind: Integer;
+      out Res: TJsonValue): Boolean;
+    procedure Close;
+  public
+    constructor Create(const Fn: TAsyncFn);
+    destructor Destroy; override;
+  end;
+
+  { what the program holds; the generator lives longer when it has to be
+    closed after that }
+  TAsyncGenerator = class(TInterfacedObject, IAsyncGenerator)
+  private
+    FCore: TAsyncGenCore;
+    FKeepCore: IInterface;
+    procedure InitHooks;
+  public
+    constructor Create(ACore: TAsyncGenCore);
+    destructor Destroy; override;
+    function Next(out V: TJsonValue): Boolean;
+    function Send(const V: TJsonValue; out Res: TJsonValue): Boolean;
+    function Throw(E: Exception; out Res: TJsonValue): Boolean;
+    procedure Close;
+    function NextCoro: ICoroutine;
+    function SendCoro(const V: TJsonValue): ICoroutine;
+    function ThrowCoro(E: Exception): ICoroutine;
+    function CloseCoro: ICoroutine;
+    function Name: string;
+    function Running: Boolean;
+    function Repr: string;
+    function Impl: TObject;
   end;
 
   TAsyncFutureState = (fsPending, fsCancelled, fsFinished);
@@ -440,6 +522,10 @@ type
     FSignals: array of TAsyncSignalHandler;
     FUsesSignals: Boolean;
     FShutdownJob: TObject;
+    FAsyncGens: TFPList;    { of TAsyncGenerator, in the order of first use }
+    FAsyncGensShutdown: Boolean;
+    procedure NoteGenerator(Gen: TAsyncGenerator);
+    procedure ForgetGenerator(Gen: TAsyncGenerator);
     procedure Append(const H: IAsyncHandle);
     function PopReady: IAsyncHandle;
     procedure CheckRunning;
@@ -524,6 +610,9 @@ type
     procedure SetDefaultExecutor(Executor: TThreadPoolExecutor);
     { awaits }
     procedure ShutdownDefaultExecutor(Timeout: Double = ASYNC_NONE);
+
+    { awaits: closes the asynchronous generators that are left }
+    procedure ShutdownAsyncGens;
 
     procedure CallExceptionHandler(const Context: TAsyncErrorContext;
       const RunIn_: IAsyncContext = nil);
@@ -841,6 +930,22 @@ function Coro(Func: TAsyncNestedFunc; const Args: array of const;
 
 { waits for a coroutine, future or task and returns its result }
 function Await(const What: IAwaitable): TJsonValue;
+{ ---- asynchronous generators ---- }
+
+{ a generator object; nothing runs before the first Next }
+function AsyncGen(const Fn: TAsyncFn): IAsyncGenerator; overload;
+function AsyncGen(Proc: TAsyncProc; const Name: string = ''):
+  IAsyncGenerator; overload;
+function AsyncGen(Proc: TAsyncNestedProc; const Name: string = ''):
+  IAsyncGenerator; overload;
+function AsyncGen(Func: TAsyncFunc; const Args: array of const;
+  const Name: string = ''): IAsyncGenerator; overload;
+function AsyncGen(Func: TAsyncNestedFunc; const Args: array of const;
+  const Name: string = ''): IAsyncGenerator; overload;
+{ yield, in the procedure of a generator: gives V and waits for the next
+  value to be asked for. The result is what Send brings, else null. }
+function AsyncYield(const V: TJsonValue): TJsonValue;
+
 { True inside a coroutine }
 function AsyncInCoroutine: Boolean;
 
@@ -930,6 +1035,7 @@ uses
 {$I aio_futures.inc}
 {$I aio_loop.inc}
 {$I aio_tasks.inc}
+{$I aio_generators.inc}
 {$I aio_sync.inc}
 
 initialization

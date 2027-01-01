@@ -64,6 +64,11 @@ begin
   Result := 'QueueFull';
 end;
 
+function EAsyncStopAsyncIteration.PyName: string;
+begin
+  Result := 'StopAsyncIteration';
+end;
+
 function EAsyncGeneratorExit.PyName: string;
 begin
   Result := 'GeneratorExit';
@@ -513,6 +518,10 @@ begin
   Result := CurrentCoro <> nil;
 end;
 
+{ in aio_generators.inc }
+procedure PassToGenerator(const Step: IInterface; const Thrown: IAsyncExc);
+  forward;
+
 constructor TAsyncCoroutine.Create(const Fn: TAsyncFn);
 begin
   inherited Create;
@@ -522,7 +531,7 @@ end;
 destructor TAsyncCoroutine.Destroy;
 begin
   { an object that was made and never used is almost always a mistake }
-  if (FState = csCreated) and (FFn.Kind <> fkNone) then
+  if (FState = csCreated) and (FFn.Kind <> fkNone) and not FQuiet then
     Warn('coroutine ''' + FFn.Name + ''' was never awaited',
       ERuntimeWarning);
   { Close must not free the object again }
@@ -585,7 +594,10 @@ begin
       raise EPyRuntimeError.Create('cannot reuse already awaited coroutine');
     csCreated:
       begin
-        if Thrown <> nil then
+        if (Thrown <> nil) and FQuiet then
+          { a step of an asynchronous generator hands it on }
+          PassToGenerator(FFn.Keep, Thrown)
+        else if Thrown <> nil then
         begin
           { never starts }
           FState := csClosed;
@@ -597,7 +609,8 @@ begin
       end;
     csSuspended: ;
   end;
-  FThrown := Thrown;
+  if FState = csSuspended then
+    FThrown := Thrown;
   FState := csRunning;
   { coroutines may be stepped inside others, so remember the one before }
   Before := CurrentCoro;

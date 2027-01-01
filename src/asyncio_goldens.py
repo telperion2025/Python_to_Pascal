@@ -29,6 +29,7 @@ import random
 import re
 import sys
 import warnings
+import weakref
 
 import netscript
 
@@ -38,6 +39,7 @@ from asyncio import base_futures, coroutines, format_helpers, tasks, \
     taskgroups, staggered  # noqa: E402
 
 RANDOM_PROGRAMS = 420
+RANDOM_GENERATORS = 250
 
 
 class OrderedSet(dict):
@@ -79,7 +81,31 @@ def all_tasks(loop=None):
                       if t.get_loop() is loop and not t.done())
 
 
+class WeakGenerators:
+    """for _asyncgens of a loop; in the order of their first use"""
+    def __init__(self):
+        self.items = []
+
+    def add(self, gen):
+        self.items.append(weakref.ref(gen))
+
+    def discard(self, gen):
+        self.items = [r for r in self.items if r() not in (gen, None)]
+
+    def __len__(self):
+        return len(list(iter(self)))
+
+    def __iter__(self):
+        return iter([r() for r in self.items if r()])
+
+    def clear(self):
+        self.items = []
+
+
 def format_coroutine(coro):
+    if not hasattr(coro, 'cr_frame'):
+        # a step of an asynchronous generator
+        return '<%s without __name__>()' % type(coro).__name__
     name = coro.__qualname__ + '()'
     return name + (' running' if coro.cr_frame else ' done')
 
@@ -110,6 +136,7 @@ class Loop(asyncio.SelectorEventLoop):
     def __init__(self):
         super().__init__()
         self.now = 0.0
+        self._asyncgens = WeakGenerators()
         self._clock_resolution = 1e-9
         select = self._selector.select
 
@@ -161,6 +188,19 @@ def drive(coro):
 
 class Missing(Exception):
     """a statement for an object that does not exist does nothing"""
+
+
+class Mark:
+    """Python frees a generator that was closed before, or whose loop is
+    closed, without its finally blocks. Pascal runs them, so such a program
+    can't be compared."""
+    def __init__(self, program):
+        self.program = program
+        self.done = False
+
+    def __del__(self):
+        if not self.done:
+            self.program.failed = True
 
 
 class Program:
@@ -240,6 +280,8 @@ class Program:
         cls = {'ValueError': ValueError, 'RuntimeError': RuntimeError,
                'KeyboardInterrupt': KeyboardInterrupt,
                'TimeoutError': TimeoutError, 'KeyError': KeyError,
+               'GeneratorExit': GeneratorExit,
+               'StopAsyncIteration': StopAsyncIteration,
                'CancelledError': asyncio.CancelledError}[name]
         return cls() if msg is None else cls(msg)
 
@@ -439,6 +481,117 @@ class Program:
     async def do_eager(self, on):
         asyncio.get_running_loop().set_task_factory(
             asyncio.eager_task_factory if on else None)
+
+    # ---- asynchronous generators
+
+    def gen_source(self, statements, indent, lines):
+        """the Python code of a generator: a yield can't be in a procedure
+        that the generator calls"""
+        pad = '    ' * indent
+        for s in statements or [['pass']]:
+            if s[0] == 'pass':
+                lines.append(pad + 'pass')
+            elif s[0] == 'yield':
+                lines += [pad + 'r = yield self.value(%r)' % (s[1],),
+                          pad + 'if r is not None:',
+                          pad + "    self.log('got %r' % (r,))"]
+            elif s[0] == 'return':
+                lines.append(pad + 'return')
+            elif s[0] == 'reraise':
+                lines.append(pad + 'raise')
+            elif s[0] == 'loop':
+                lines.append(pad + 'for i%d in range(%d):' % (indent, s[1]))
+                self.gen_source(s[2], indent + 1, lines)
+            elif s[0] == 'timeout':
+                lines.append(pad + 'async with asyncio.timeout(%r) as '
+                             'self.env[%r]:' % (s[2], s[1]))
+                self.gen_source(s[3], indent + 1, lines)
+            elif s[0] == 'try':
+                lines += [pad + 'try:', pad + '    try:']
+                self.gen_source(s[1], indent + 2, lines)
+                e = 'e%d' % indent
+                lines += [pad + '    except BaseException as %s:' % e,
+                          pad + '        n = self.names_of(%s)' % e]
+                word = 'if'
+                for cls, body in s[2]:
+                    lines += [pad + '        %s %r in n:' % (word, cls),
+                              pad + "            self.log('except ' + "
+                              'repr(%s))' % e]
+                    self.gen_source(body, indent + 3, lines)
+                    word = 'elif'
+                lines += [pad + '        else:', pad + '            raise'] \
+                    if s[2] else [pad + '        raise']
+                lines.append(pad + 'finally:')
+                self.gen_source(s[3] if len(s) > 3 else [], indent + 1,
+                                lines)
+            else:
+                lines += [pad + 'try:', pad + '    await self.do_%s(*%r)' %
+                          (s[0], s[1:]), pad + 'except Missing:',
+                          pad + '    pass']
+
+    @staticmethod
+    def names_of(e):
+        return [c.__name__ for c in type(e).__mro__] + ['*']
+
+    async def do_agen(self, name, proc):
+        lines = ['async def generator(self):', '    if 0: yield',
+                 '    mark = Mark(self)', '    try:']
+        self.gen_source(self.procs[proc], 2, lines)
+        lines += ['    finally:', '        mark.done = True']
+        space = {'asyncio': asyncio, 'Missing': Missing, 'Mark': Mark}
+        exec('\n'.join(lines), space)
+        g = space['generator'](self)
+        g.__name__ = g.__qualname__ = proc
+        self.env[name] = g
+
+    async def step(self, name, awaitable):
+        try:
+            self.log('%s gave %r' % (name, await awaitable))
+        except StopAsyncIteration:
+            self.log(name + ' ended')
+        finally:
+            # a traceback would keep the generator alive
+            del awaitable
+
+    async def do_anext(self, name):
+        await self.step(name, self.get(name).__anext__())
+
+    async def do_asend(self, name, v):
+        await self.step(name, self.get(name).asend(v))
+
+    async def do_athrow(self, name, *exc):
+        await self.step(name, self.get(name).athrow(self.error(*exc)))
+
+    async def do_aclose(self, name):
+        try:
+            await self.get(name).aclose()
+            self.log(name + ' closed')
+        except StopAsyncIteration:
+            self.log(name + ' was closed')
+
+    async def do_afor(self, name, body):
+        async for v in self.get(name):
+            self.log('%s has %r' % (name, v))
+            r = await self.block(body)
+            if r is not None:
+                return r
+
+    async def do_gtask(self, name, gen, method, *args):
+        """a task for one step"""
+        if method == 'athrow':
+            args = [self.error(*args)]
+        self.env[name] = asyncio.ensure_future(
+            getattr(self.get(gen), method)(*args))
+
+    async def do_grepr(self, name):
+        g = self.get(name)
+        self.log('%r %s' % (g, g.ag_running))
+
+    async def do_drop(self, name):
+        self.env.pop(name, None)
+
+    async def do_gens_off(self):
+        await asyncio.get_running_loop().shutdown_asyncgens()
 
     # ---- outside of a loop
 
@@ -1129,6 +1282,135 @@ PROGRAMS = [
         'q': [['m', 'l', 'acquire']]}),
 ]
 
+Y = [['yield', 1], ['sleep', 1], ['yield', 2], ['yield', 3]]
+GENERATORS = [
+    ('async for', {
+        'main': [['agen', 'g', 'p'], ['grepr', 'g'],
+                 ['afor', 'g', [['log', 'x']]], ['anext', 'g'],
+                 ['asend', 'g', 5], ['athrow', 'g', 'ValueError', 'v'],
+                 ['aclose', 'g'], ['aclose', 'g'], ['anext', 'g']],
+        'p': Y}),
+    ('asend', {
+        'main': [['agen', 'g', 'p'], ['asend', 'g', None],
+                 ['asend', 'g', 'a'], ['asend', 'g', [1, 2]], ['anext', 'g'],
+                 ['asend', 'g', 5]],
+        'p': Y}),
+    ('asend before the start', {
+        'main': [['agen', 'g', 'p'],
+                 ['try', [['asend', 'g', 1]], [['TypeError', []]]],
+                 ['anext', 'g'], ['aclose', 'g']],
+        'p': Y}),
+    ('athrow', {
+        'main': [['agen', 'g', 'p'], ['anext', 'g'],
+                 ['athrow', 'g', 'ValueError', 'v'],
+                 ['athrow', 'g', 'ValueError', 'w'],
+                 ['try', [['athrow', 'g', 'KeyError', 'k']],
+                  [['KeyError', []]]], ['anext', 'g'],
+                 ['athrow', 'g', 'KeyError', 'k']],
+        'p': [['loop', 3, [['try', [['yield', 1]], [['ValueError', [
+            ['sleep', 1], ['yield', 2]]]]]]]]}),
+    ('athrow before the start', {
+        'main': [['agen', 'g', 'p'],
+                 ['try', [['athrow', 'g', 'ValueError', 'v']],
+                  [['ValueError', []]]], ['anext', 'g'],
+                 ['athrow', 'g', 'ValueError', 'v'], ['aclose', 'g']],
+        'p': Y}),
+    ('athrow that ends the generator', {
+        'main': [['agen', 'g', 'p'], ['anext', 'g'],
+                 ['athrow', 'g', 'ValueError', 'v'], ['anext', 'g'],
+                 ['agen', 'h', 'q'], ['anext', 'h'],
+                 ['try', [['athrow', 'h', 'GeneratorExit']],
+                  [['GeneratorExit', []]]],
+                 ['athrow', 'h', 'ValueError', 'v'], ['anext', 'h']],
+        'p': [['try', Y, [['ValueError', [['return']]]]]], 'q': Y}),
+    ('aclose', {
+        'main': [['agen', 'g', 'p'], ['anext', 'g'], ['aclose', 'g'],
+                 ['anext', 'g'], ['athrow', 'g', 'ValueError', 'v'],
+                 ['agen', 'g', 'p'], ['aclose', 'g'], ['anext', 'g']],
+        'p': [['try', Y, [], [['log', 'final'], ['sleep', 2],
+                              ['log', 'late']]]]}),
+    ('aclose of one that goes on', {
+        'main': [['agen', 'g', 'p'], ['anext', 'g'],
+                 ['try', [['aclose', 'g']], [['RuntimeError', []]]],
+                 ['grepr', 'g'], ['aclose', 'g'], ['athrow', 'g',
+                                                   'ValueError', 'v'],
+                 ['anext', 'g'], ['anext', 'g'], ['aclose', 'g']],
+        'p': [['try', Y, [['GeneratorExit', [['yield', 'no']]]]],
+              ['yield', 'more']]}),
+    ('aclose with an error', {
+        'main': [['agen', 'g', 'p'], ['anext', 'g'],
+                 ['try', [['aclose', 'g']], [['ValueError', []]]],
+                 ['aclose', 'g'], ['anext', 'g']],
+        'p': [['try', Y, [], [['raise', 'ValueError', 'in finally']]]]}),
+    ('errors in a generator', {
+        'main': [['agen', 'g', 'p'], ['anext', 'g'],
+                 ['try', [['anext', 'g']], [['ValueError', []]]],
+                 ['anext', 'g'], ['aclose', 'g'],
+                 ['agen', 'g', 'q'], ['anext', 'g'],
+                 ['try', [['anext', 'g']], [['RuntimeError', []]]],
+                 ['anext', 'g']],
+        'p': [['yield', 1], ['raise', 'ValueError', 'x']],
+        'q': [['yield', 1], ['raise', 'StopAsyncIteration']]}),
+    ('two at once', {
+        'main': [['agen', 'g', 'p'], ['gtask', 'a', 'g', '__anext__'],
+                 ['gtask', 'b', 'g', '__anext__'],
+                 ['gtask', 'c', 'g', 'aclose'],
+                 ['gtask', 'd', 'g', 'athrow', 'ValueError', 'v'],
+                 ['show', 'a'], ['sleep', 0.5], ['grepr', 'g'],
+                 ['show', 'a'], ['show', 'b'], ['show', 'c'], ['show', 'd'],
+                 ['await', 'a'], ['gtask', 'e', 'g', 'asend', 7],
+                 ['await', 'e'], ['gtask', 'f', 'g', '__anext__'],
+                 ['gtask', 'h', 'g', '__anext__'], ['sleep', 2],
+                 ['show', 'f'], ['show', 'h']],
+        'p': [['sleep', 1], *Y]}),
+    ('cancelled while it waits', {
+        'main': [['agen', 'g', 'p'], ['gtask', 'a', 'g', '__anext__'],
+                 ['sleep', 0.5], ['m', 'a', 'cancel', ['stop']],
+                 ['sleep', 0], ['show', 'a'], ['anext', 'g'],
+                 ['agen', 'h', 'q'], ['gtask', 'b', 'h', '__anext__'],
+                 ['sleep', 0.5], ['m', 'b', 'cancel'],
+                 ['try', [['await', 'b']], [['CancelledError', []]]],
+                 ['anext', 'h']],
+        'p': [['try', [['sleep', 1]], [['CancelledError', [
+            ['yield', 'caught']]]]], ['yield', 2]], 'q': [['sleep', 1], *Y]}),
+    ('timeouts', {
+        'main': [['agen', 'g', 'p'],
+                 ['try', [['timeout', 't', 1, [['afor', 'g', []]]]],
+                  [['TimeoutError', []]]], ['anext', 'g'],
+                 ['agen', 'h', 'q'], ['afor', 'h', []]],
+        'p': [['yield', 1], ['sleep', 3], ['yield', 2]],
+        'q': [['try', [['timeout', 'u', 1, [['yield', 1], ['sleep', 3]]]],
+               [['TimeoutError', [['yield', 'late']]]]]]}),
+    ('left in the middle', {
+        'main': [['agen', 'g', 'p'], ['anext', 'g'], ['drop', 'g'],
+                 ['log', 'dropped'], ['tasks'], ['sleep', 0], ['tasks'],
+                 ['sleep', 3], ['agen', 'g', 'p'], ['drop', 'g'],
+                 ['agen', 'g', 'p'], ['anext', 'g'], ['aclose', 'g'],
+                 ['drop', 'g'], ['sleep', 1], ['agen', 'g', 'q'],
+                 ['anext', 'g'], ['drop', 'g'], ['sleep', 1]],
+        'p': [['try', Y, [], [['log', 'final'], ['sleep', 1],
+                              ['log', 'late']]]],
+        'q': [['try', Y, [], [['raise', 'ValueError', 'nobody sees it']]]]}),
+    ('left to the end of the run', {
+        'main': [['agen', 'g', 'p'], ['agen', 'h', 'q'], ['agen', 'i', 'r'],
+                 ['agen', 'j', 'p'], ['agen', 'k', 'p'], ['anext', 'h'],
+                 ['anext', 'g'], ['anext', 'i'], ['anext', 'k'],
+                 ['aclose', 'k'], ['log', 'end']],
+        'p': [['try', Y, [], [['log', 'final'], ['sleep', 1],
+                              ['log', 'late']]]],
+        'q': [['try', Y, [], [['raise', 'ValueError', 'q']]]],
+        'r': [['try', Y, [['GeneratorExit', [['yield', 5]]]]]]}),
+    ('after the loop has closed its generators', {
+        'main': [['gens_off'], ['agen', 'g', 'p'], ['anext', 'g'],
+                 ['gens_off'], ['anext', 'g']], 'p': Y}),
+    ('dropped after the run', {
+        'top': [['make'], ['agen', 'g', 'p'], ['until', 'q'], ['drop', 'g'],
+                ['log', 'dropped'], ['until', 'r'], ['until', 'r']],
+        'q': [['anext', 'g']], 'r': [['sleep', 1]],
+        'p': [['try', Y, [], [['log', 'final'], ['sleep', 1],
+                              ['log', 'late']]]]}),
+]
+
 
 # ---- random programs
 
@@ -1372,12 +1654,89 @@ class Maker:
         return ['loop', self.r.randint(2, 3), self.block(depth + 1, 2)]
 
 
+class GeneratorMaker(Maker):
+    """g1... are generators, that the procedures use"""
+    def make(self):
+        self.generators = self.r.randint(1, 3)
+        procs = super().make()
+        self.count += 1
+        main = [['agen', 'n%d' % i, 'g%d' % i]
+                for i in range(1, self.generators + 1)]
+        procs['main'] = main + procs['main']
+        for i in range(1, self.generators + 1):
+            procs['g%d' % i] = self.body(0)
+        return procs
+
+    def body(self, depth):
+        r = self.r
+        out = []
+        for i in range(r.randint(2, 4)):
+            kind = r.choice(['yield'] * 6 + ['sleep'] * 3 + [
+                'log', 'raise', 'return'] + ['try', 'try', 'try', 'loop',
+                                             'timeout'] * (depth < 2))
+            if kind == 'yield':
+                out.append(['yield', r.randint(1, 99)])
+            elif kind == 'sleep':
+                out.append(['sleep', r.choice(DELAYS)])
+            elif kind == 'log':
+                out.append(self.a_log(depth))
+            elif kind == 'raise':
+                out.append(['raise', r.choice(['ValueError', 'RuntimeError',
+                                               'CancelledError']), 'gen'])
+                if depth:
+                    break
+                out.pop()
+            elif kind == 'return' and depth:
+                out.append(['return'])
+                break
+            elif kind == 'loop':
+                out.append(['loop', 2, self.body(depth + 1)])
+            elif kind == 'timeout':
+                out.append(['timeout', self.name('o'), r.choice(DELAYS[1:]),
+                            self.body(depth + 1)])
+            elif kind == 'try':
+                handlers = [[cls, self.body(depth + 1)
+                             if r.random() < 0.6 else []] for cls in (
+                    'ValueError', 'CancelledError', 'GeneratorExit',
+                    'Exception') if r.random() < 0.35]
+                out.append(['try', self.body(depth + 1), handlers,
+                            [['log', 'final'], ['sleep', r.choice(DELAYS)]]
+                            if r.random() < 0.5 else []])
+        return out
+
+    def statement(self, depth, handler):
+        r = self.r
+        if r.random() > 0.5:
+            return super().statement(depth, handler)
+        g = 'n%d' % r.randint(1, self.generators)
+        kind = r.choice(['anext'] * 5 + ['asend', 'athrow', 'aclose', 'afor',
+                                         'afor', 'gtask', 'gtask', 'drop',
+                                         'again'])
+        if kind == 'asend':
+            s = [kind, g, r.choice([None, 1, 'x'])]
+        elif kind == 'athrow':
+            s = [kind, g, r.choice(['ValueError', 'CancelledError',
+                                    'GeneratorExit']), 'thrown']
+        elif kind == 'afor':
+            s = [kind, g, self.block(3, 1)]
+        elif kind == 'gtask':
+            method = r.choice(['__anext__'] * 3 + ['aclose'])
+            return [kind, self.name(), g, method]
+        elif kind == 'again':
+            return ['agen', g, 'g' + g[1:]]
+        else:
+            s = [kind, g]
+        if r.random() < 0.5 and kind != 'drop':
+            return ['try', [s], [[r.choice(['Exception', '*']), []]]]
+        return s
+
+
 def run(source):
     program = Program(json.loads(json.dumps(source)))
     hooked = warnings.showwarning
     warnings.simplefilter('always')
     warnings.showwarning = lambda message, category, *a, **kw: \
-        program.late.append('%s %s' % (category.__name__, message))
+        program.late.append(clean('%s %s' % (category.__name__, message)))
     hook = sys.unraisablehook
     sys.unraisablehook = lambda u: program.late.append('unraisable')
     try:
@@ -1401,11 +1760,31 @@ def main():
             print('=', title, '\n' + log)
         source = {'title': title, **source}
         steps.append((json.dumps(source, separators=(',', ':')), log))
-    steps.append(('', 'random programs'))
+    add_random(steps, seen, 'random programs', Maker, RANDOM_PROGRAMS)
+    for title, source in GENERATORS:
+        source = {'title': title, **source}
+        log = run(source)
+        assert log, title
+        steps.append((json.dumps(source, separators=(',', ':')), log))
+    add_random(steps, seen, 'random programs with generators',
+               GeneratorMaker, RANDOM_GENERATORS)
+    path = os.path.join(netscript.UNITS, 'Asyncio', 'asyncio_goldens.inc')
+    quote = netscript.quote
+    with open(path, 'w', newline='\n') as f:
+        f.write('{ Generated by src/asyncio_goldens.py from CPython 3.12. '
+                'Do not edit. }\nconst\n')
+        f.write('  STEPS: array[0..%d] of TKitStep = (\n' % (len(steps) - 1))
+        f.write(',\n'.join('  (C: %s;\n    R: %s)' % (quote(c), quote(r))
+                           for c, r in steps) + ');\n')
+    print(len(steps), 'steps')
+
+
+def add_random(steps, seen, title, maker, wanted):
+    steps.append(('', title))
     seed = count = 0
-    while count < RANDOM_PROGRAMS:
+    while count < wanted:
         seed += 1
-        source = Maker(seed).make()
+        source = maker(seed).make()
         text = json.dumps(source, separators=(',', ':'))
         log = run(source)
         # objects in cycles are freed at an unknown time, and short programs
@@ -1418,15 +1797,6 @@ def main():
         seen.add(log)
         count += 1
         steps.append((text, log))
-    path = os.path.join(netscript.UNITS, 'Asyncio', 'asyncio_goldens.inc')
-    quote = netscript.quote
-    with open(path, 'w', newline='\n') as f:
-        f.write('{ Generated by src/asyncio_goldens.py from CPython 3.12. '
-                'Do not edit. }\nconst\n')
-        f.write('  STEPS: array[0..%d] of TKitStep = (\n' % (len(steps) - 1))
-        f.write(',\n'.join('  (C: %s;\n    R: %s)' % (quote(c), quote(r))
-                           for c, r in steps) + ');\n')
-    print(len(steps), 'steps,', seed, 'seeds')
 
 
 if __name__ == '__main__':

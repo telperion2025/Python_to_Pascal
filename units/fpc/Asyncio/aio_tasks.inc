@@ -192,6 +192,9 @@ begin
     Text := ' running';
     if FCoro.Impl.State = csClosed then
       Text := ' done';
+    { a step of an asynchronous generator has no code to tell it by }
+    if FCoro.Name[1] = '<' then
+      Text := '';
     Insert('coro=<' + FCoro.Name + '()' + Text + '>', Result, 1);
   end;
   Insert('name=' + PythonReprStr(FName), Result, 1);

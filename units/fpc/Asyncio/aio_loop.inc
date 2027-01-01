@@ -214,6 +214,7 @@ begin
   SlowCallbackDuration := 0.1;
   FDebug := GetEnvironmentVariable('PYTHONASYNCIODEBUG') <> '';
   FOldExecutors := TList.Create;
+  FAsyncGens := TFPList.Create;
   FSelector := TDefaultSelector.Create;
   { a byte written to one end wakes the select that watches the other }
   SocketPair(FSSock, FCSock);
@@ -245,6 +246,7 @@ begin
   if FRef <> nil then
     { from here on nobody reaches the loop through the reference }
     FRef.Drop;
+  FAsyncGens.Free;
   if ThreadLoop = Self then
     ThreadLoop := nil;
   DoneCriticalSection(FLock);
