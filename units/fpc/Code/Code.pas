@@ -1786,7 +1786,7 @@ end;
 { compiler_function: the body is compiled in a unit of its own }
 procedure TCompileChecker.CFunction(const S: TJsonValue; IsAsync: Boolean);
 var
-  A, Returns: TJsonValue;
+  A, Returns, VarAnn: TJsonValue;
   Outer, U: TSavedUnit;
   Kind: TUnitKind;
   Generic: Boolean;
@@ -1818,7 +1818,14 @@ begin
     Ann(Fld(A, 'posonlyargs'));
     if (not IsNull(Fld(A, 'vararg'))) and
       not IsNull(Fld(Fld(A, 'vararg'), 'annotation')) then
-      CExpr(Fld(Fld(A, 'vararg'), 'annotation'));
+    begin
+      VarAnn := Fld(Fld(A, 'vararg'), 'annotation');
+      { "*args: *Ts" }
+      if NodeKind(VarAnn) = 'Starred' then
+        CExpr(Fld(VarAnn, 'value'))
+      else
+        CExpr(VarAnn);
+    end;
     Ann(Fld(A, 'kwonlyargs'));
     if (not IsNull(Fld(A, 'kwarg'))) and
       not IsNull(Fld(Fld(A, 'kwarg'), 'annotation')) then
@@ -1942,7 +1949,12 @@ begin
     LeaveUnit(U);
     { compiler_call_helper for the bases and keywords }
     ValidateKeywords(Fld(S, 'keywords'));
-    CSeq(Fld(S, 'bases'));
+    L := Fld(S, 'bases');
+    for I := 0 to High(L.Items) do
+      if NodeKind(L.Items[I]) = 'Starred' then
+        CExpr(Fld(L.Items[I], 'value'))
+      else
+        CExpr(L.Items[I]);
     L := Fld(S, 'keywords');
     for I := 0 to High(L.Items) do
       CExpr(Fld(L.Items[I], 'value'));

@@ -865,7 +865,9 @@ begin
   VisitExprs(S.DecoratorList);
   if Length(S.TypeParams) > 0 then
   begin
-    EnterTypeParamBlock(S, Length(S.Args.Defaults) > 0,
+    { the list of defaults is never NULL in CPython, so ".defaults" is a
+      name even without defaults }
+    EnterTypeParamBlock(S, True,
       HasKwOnlyDefaults(S.Args));
     VisitTypeParams(S.TypeParams);
   end;

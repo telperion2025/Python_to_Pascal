@@ -58,7 +58,9 @@ type
     Bool: Boolean;
     { a float, and the two parts of a complex }
     Num, Imag: Double;
-    { the digits of an int, the text of a str in UTF-8, the bytes }
+    { the digits of an int, the text of a str in UTF-8, the bytes; for a float
+      or a complex that is not a number a text that tells it from others, as
+      such a constant is only equal to itself }
     Text: string;
     { of a tuple or a frozenset }
     Items: array of TPyConst;
@@ -143,7 +145,7 @@ function ConstTruth(const C: TPyConst): Boolean;
 implementation
 
 uses
-  StringX, PyStr, Json;
+  Math, BigNum, StringX, PyStr, Json;
 
 { ---- constants ---- }
 
@@ -229,6 +231,51 @@ begin
     Result.Items[I] := ConstStr(Items[I]);
 end;
 
+{ a text with its length before it, so that texts can stand in a row }
+function Sized(const S: string): string;
+begin
+  Result := IntToStr(Length(S)) + ':' + S;
+end;
+
+{ the digits of a float that is a whole number }
+function DigitsOfWhole(V: Double): string;
+begin
+  Result := BigNum.BigToString(BigNum.BigFromDoubleExact(V));
+end;
+
+{ a text that is the same for constants that are equal with ==, such as 1, 1.0
+  and True }
+function EqualKey(const C: TPyConst): string;
+var
+  I: Integer;
+begin
+  case C.Kind of
+    pcBool:
+      Result := 'i' + IntToStr(Ord(C.Bool));
+    pcFloat, pcComplex:
+      if Math.IsNan(C.Num) or Math.IsNan(C.Imag) or (C.Imag <> 0) then
+      begin
+        { adding zero makes 0.0 of -0.0 }
+        if C.Text <> '' then
+          Result := ConstKey(C)
+        else
+          Result := ConstKey(ConstComplex(C.Num + 0.0, C.Imag));
+      end
+      else if Math.IsInfinite(C.Num) or (Frac(C.Num) <> 0) then
+        Result := ConstKey(ConstFloat(C.Num))
+      else
+        Result := 'i' + DigitsOfWhole(C.Num);
+    pcTuple:
+      begin
+        Result := 't' + IntToStr(Length(C.Items)) + '(';
+        for I := 0 to High(C.Items) do
+          Result := Result + Sized(EqualKey(C.Items[I]));
+      end;
+  else
+    Result := ConstKey(C);
+  end;
+end;
+
 function ConstFrozenSet(const Items: array of TPyConst): TPyConst;
 var
   I, J, N: Integer;
@@ -245,7 +292,7 @@ begin
   { an item that is there already is left out }
   for I := 0 to High(Items) do
   begin
-    K := ConstKey(Items[I]);
+    K := EqualKey(Items[I]);
     Seen := False;
     for J := 0 to N - 1 do
       Seen := Seen or (Keys[J] = K);
@@ -291,12 +338,6 @@ begin
   end;
 end;
 
-{ a text with its length before it, so that texts can stand in a row }
-function Sized(const S: string): string;
-begin
-  Result := IntToStr(Length(S)) + ':' + S;
-end;
-
 function KeyOfNames(const A: array of string): string;
 var
   I: Integer;
@@ -336,9 +377,9 @@ begin
     pcInt:
       Result := 'i' + C.Text;
     pcFloat:
-      Result := 'f' + BitsOf(C.Num);
+      Result := 'f' + BitsOf(C.Num) + C.Text;
     pcComplex:
-      Result := 'j' + BitsOf(C.Num) + BitsOf(C.Imag);
+      Result := 'j' + BitsOf(C.Num) + BitsOf(C.Imag) + C.Text;
     pcStr:
       Result := 's' + C.Text;
     pcBytes:

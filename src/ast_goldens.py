@@ -555,6 +555,33 @@ x = 1;
 ESCAPES = [
     "'\\n\\t\\r\\x00\\x7f'", "'\\a\\b\\f\\v\\0'", "b'\\n\\x80'",
     "'''a\\\nb'''", "f'\\n{x}\\t'", "'\\\nx'",
+    # comments, quotes and newlines in the fields of f-strings
+    "f'{a # it\\'s {\n}'", "f'{a # b\n = }'", "f'{a = # b\n!r:>{5 # c\n}}'",
+    "f'''{ # a\n b # {c}\n}'''", "f'{d[\"#\"]=}'", 'f"{x:\'}"', "f'{x:\"}'",
+    "f'{x:\\'}'", 'f"{x:{y=}}"', "f'{x = !s:>{y=}}'", "f'{x=:a{y=}b}'",
+    "f\"\"\"{'''it's }'''}\"\"\"", 'f"{f"{x!r:{"a}"}}"}"', "f'{x:a\n}'",
+    "f'{x:{5\n}}'",
+    # names with letters outside ASCII are normalized
+    '\uff57\uff49 = \u00b5.\uff41 + f(\uff4b=1)',
+    'class \ufb01:\n    def \uff46(self, \uff41, *\uff42, \uff43=1, '
+    '**\uff44): global \uff47',
+    'import \uff4f.p as \uff51\nfrom \uff41.b import \uff43 as d',
+    'try: pass\nexcept E as \uff45: nonlocal \uff45',
+    'match x:\n    case \uff4e: pass\n    case {1: 2, **\uff52}: pass\n'
+    '    case C(\uff41=1, b=[*\uff53]): pass',
+    'def f[\uff34, *\uff35, **\uff36](): pass\ntype \uff37[\uff34] = 1',
+    '\U0001d522lse = 1',
+]
+
+
+# sources that are refused, written as string literals
+REFUSED = [
+    'a\u20ac = 1', 'x = b\u20acc + 1', '\u20ac', '\u00b2', 'a\u00b2',
+    '1\u00b2', 'x\u200b = 1', 'x = \u00a01', '\U0001f600',
+    'if 1:\n  \u03b1\u2019 = 1', '\u0300a', 'x = \x01', 'a\x02b', '\x7f',
+    "f'{\u20ac}'", "f'{a\u20ac}'", "f'{a # b}'", "f'{a # b'",
+    "f'{ # b\n}'", "f'{a # b\n c}'", "f'{x:{y}\n}'", "f'{x:{y}\n'",
+    "f'{x:\n'", "f'''{a # b'''", "f'{a!r # b\n c}'", "f'{#}'",
 ]
 
 
@@ -1174,6 +1201,8 @@ def build():
     title('syntax and tokenizer errors')
     for s in ERRORS.strip('\n').split('\n'):
         s = src_of(s).replace('\\t', '\t').replace('\\x0c', '\x0c')
+        step('parse', 'exec', '', esc(s))
+    for s in REFUSED:
         step('parse', 'exec', '', esc(s))
     title('literal_eval')
     for s in LEVAL.strip('\n').split('\n'):
