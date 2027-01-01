@@ -87,6 +87,10 @@ begin
   {$IFNDEF UNIX}
   Result := StringReplace(Result, #10'pause'#10'resume'#10, #10,
     [rfReplaceAll]);
+  { a connect can be over at once or a round later, and with it the end of
+    the stream is seen before or after the program closes }
+  Result := StringReplace(Result, 'Transport closing fd=N> received EOF',
+    'Transport fd=N> received EOF', [rfReplaceAll]);
   {$ENDIF}
 end;
 

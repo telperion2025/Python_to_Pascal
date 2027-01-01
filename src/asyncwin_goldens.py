@@ -227,9 +227,14 @@ def main():
             'exit 7' not in text
         if mine or '"unix"' in text and 'not for' not in title or \
                 'cat; echo' in text or 'not closed' in title and \
-                '"sleep", "5"' in text or title.startswith('files are'):
+                '"sleep", "5"' in text or title.startswith('files are') or \
+                title == 'handshake with no TLS':
+            # the last one: the server closes before or after the accept
             continue
         sources.append((title.strip(), source, 4))
+        if title == 'not closed':
+            # with debug the garbage collector gives the order of the end
+            continue
         if not g.LONG.search(title):
             sources.append((title.strip() + ', debug',
                             {**source, 'debug': 1}, 4))
