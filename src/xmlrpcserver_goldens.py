@@ -401,6 +401,9 @@ call|system.multicall|[N]
 call|system.multicall|[[]]
 call|system.multicall|[[{'methodName': 'add', 'params': [1, 2]}, {'methodName': 'add', 'params': [1]}, {'methodName': 'nope', 'params': []}, {'methodName': 'boom', 'params': ['fault']}]]
 call|system.multicall|[[{'methodName': 'rest', 'params': 'abc'}, {'methodName': 'rest', 'params': {'k': 1}}]]
+marshaled|<methodCall><methodName>system.multicall</methodName><params><param><value><array><data><value><struct><member><name>methodName</name><value>rest</value></member><member><name>params</name><value><struct><int>1</int><int>2</int><name>k</name><nil/><double>1.5</double><value/></struct></value></member></struct></value></data></array></value></param></params></methodCall>
+marshaled|<methodCall><methodName>system.multicall</methodName><params><param><value><struct><int>1</int><nil/></struct></value></param></params></methodCall>
+marshaled|<methodCall><methodName>same</methodName><params><param><value><struct><int>1</int><nil/></struct></value></param></params></methodCall>
 call|system.multicall|[[{'methodName': 'add'}]]
 call|system.multicall|[[{'params': []}]]
 call|system.multicall|[[{}]]

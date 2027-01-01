@@ -61,34 +61,34 @@ var
   Kind: Char;
   Start: Integer;
   Key: string;
-  V: TXmlRpcValue;
+  K, V: TXmlRpcValue;
 begin
   { separators mean nothing }
   while S[P] in [' ', ',', ':'] do
     Inc(P);
   Kind := S[P];
-  if Kind in ['[', '{'] then
+  if Kind in ['[', '(', '{'] then
   begin
     Inc(P);
-    if Kind = '[' then
-      Result := XrMkList
+    case Kind of
+      '[': Result := XmlRpc.XrMkList;
+      '(': Result := XmlRpc.XrMkTuple([]);
     else
-      Result := XrMkStruct;
+      Result := XmlRpc.XrMkStruct;
+    end;
     { items up to the closing bracket }
-    while not (S[P] in [']', '}']) do
-      if Kind = '[' then
+    while not (S[P] in [']', ')', '}']) do
+      if Kind <> '{' then
       begin
         V := One();
         XrListAppend(Result, V);
       end
       else
       begin
-        { a struct has a quoted key before each value }
-        while S[P] in [' ', ','] do
-          Inc(P);
-        Key := Quoted;
+        { a struct has a key before each value }
+        K := One();
         V := One();
-        XrStructSet(Result, Key, V);
+        XmlRpc.XrStructSet(Result, K, V);
       end;
     Inc(P);
     Exit;
@@ -113,7 +113,7 @@ begin
   end;
   { a word: a constant or a number }
   Start := P;
-  while (P <= Length(S)) and not (S[P] in [' ', ',', ':', ']', '}']) do
+  while (P <= Length(S)) and not (S[P] in [' ', ',', ':', ']', ')', '}']) do
     Inc(P);
   Key := Copy(S, Start, P - Start);
   case Key of

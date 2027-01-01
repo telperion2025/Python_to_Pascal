@@ -11,25 +11,38 @@ unit XmlRpc;
     Names := Proxy['system']['listMethods'].Call([]);
 
   Python values are TXmlRpcValue records: None, bool, int (any size, as
-  decimal digits), float, str (UTF-8), bytes, list or tuple, dict,
-  Decimal, datetime.datetime and the wrappers of this module.
+  decimal digits), float, str (UTF-8), bytes, list, tuple, dict, Decimal,
+  datetime.datetime (without microseconds and time zone, which are never
+  sent), the wrappers of this module, and objects.
+
+  An object is sent as a struct of its attributes, as in CPython. Those are
+  its published properties, or what its method GetAttributes returns when it
+  has the interface IXmlRpcAttributes. One with IXmlRpcWrapper writes itself
+  (WRAPPERS). The interfaces are of the CORBA style, without reference
+  counts; an object stays the caller's.
+
+  Marshaller.dispatch and Unmarshaller.dispatch, to which programs add
+  types, are virtual methods: DumpInt and its kin, Dispatches and
+  HandleEnd. The class to use goes into XmlRpcMarshallerClass or
+  XmlRpcUnmarshallerClass, which also stand for FastMarshaller and
+  FastUnmarshaller, as XmlRpcParserClass does for FastParser.
 
   Differences from CPython:
   - Attribute access is spelled as an index: Proxy['a']['b'] or Proxy['a.b']
     for proxy.a.b. ServerProxy("close") and ("transport") are the method
     Close and the property Transport.
-  - A tuple is a list here. An object of a class of one's own, which CPython
-    sends as a struct of its attributes, has to be made a struct first.
-    A value cannot contain itself, so "cannot marshal recursive ..." does
-    not arise.
-  - The keys of a struct are strings. CPython takes another value as a key
-    from a malformed document; here that is TypeError "dictionary key must
-    be string".
-  - int() accepts the digits 0 to 9 only and not those of other scripts.
+  - The keys of a struct are in StructKeys. A malformed document can have
+    others than strings; then KeyValues holds all the keys. XrStructKey
+    gives the key in both cases.
+  - A list or struct holds itself when it is assigned to one of its own
+    elements, whose dynamic array it shares. Such a cycle is not freed
+    until an element is cleared.
   - loads takes a str (XmlRpcLoads: the text is UTF-8 whatever it says of
     its encoding) or bytes (XmlRpcLoadsBytes).
   - What is printed with Verbose goes to OnVerbose when that is set.
-  - The FastParser hooks and the __main__ demonstration are not ported.
+  - The attributes of the tags are not passed to Unmarshaller.start, which
+    ignores them. The unit Expat has the whole parser.
+  - The example under __main__ is not ported.
 
   Exceptions: Python's own as in the unit PyErrors, EXpatError of the unit
   XmlEvents for a document that is not well-formed, and those below. The
@@ -37,6 +50,7 @@ unit XmlRpc;
 
 {$mode objfpc}{$H+}
 {$modeswitch advancedrecords}
+{$interfaces corba}
 {$MINFPCONSTPREC 64}
 
 interface
@@ -48,7 +62,7 @@ type
   { how the values of Python are held }
   TXmlRpcValueKind = (xrNone, xrBool, xrInt, xrFloat, xrStr,
     xrBytes, xrList, xrStruct, xrDateTime, xrDateTimeObj,
-    xrBinary, xrDecimal);
+    xrBinary, xrDecimal, xrTuple, xrObject);
 
   TXmlRpcValue = record
     Kind: TXmlRpcValueKind;
@@ -57,13 +71,16 @@ type
     FloatValue: Double;
     StrValue: string;
     BytesValue: TByteArray;    { xrBytes, xrBinary }
-    Items: array of TXmlRpcValue;
+    Items: array of TXmlRpcValue;    { xrList, xrTuple }
     StructKeys: TStringArray;
     StructValues: array of TXmlRpcValue;
+    { the keys when one of them is no str, otherwise nil }
+    KeyValues: array of TXmlRpcValue;
     DateTimeValue: string;     { xrDateTime: DateTime.value }
     DecimalValue: string;      { xrDecimal: str() of it }
     { xrDateTimeObj, a datetime.datetime }
     DTYear, DTMonth, DTDay, DTHour, DTMinute, DTSecond: Integer;
+    Obj: TObject;              { xrObject }
     function AsInt: Int64;
     function AsStr: string;
     function AsBool: Boolean;
@@ -173,22 +190,36 @@ function XrBytesStr(const V: RawByteString): TXmlRpcValue;
 function XrMkList: TXmlRpcValue; overload;
 function XrMkList(const Items: array of TXmlRpcValue): TXmlRpcValue;
   overload;
+function XrMkTuple(const Items: array of TXmlRpcValue): TXmlRpcValue;
+{ None for nil }
+function XrMkObject(Obj: TObject): TXmlRpcValue;
 function XrMkStruct: TXmlRpcValue; overload;
 function XrMkStruct(const Keys: array of string;
   const Values: array of TXmlRpcValue): TXmlRpcValue; overload;
 { DateTime(value): a str, or seconds since the epoch in local time, 0 for
   now }
 function XrDateTimeStr(const V: string): TXmlRpcValue;
-function XrMkDateTime(Seconds: Double = 0): TXmlRpcValue;
+function XrMkDateTime(Seconds: Double = 0): TXmlRpcValue; overload;
+{ DateTime(value) of a str, a datetime, a time tuple or a number }
+function XrMkDateTime(const V: TXmlRpcValue): TXmlRpcValue; overload;
 function XrMkDateTimeObj(Y, Mo, D, H, Mi, S: Integer): TXmlRpcValue;
 { Binary(data) }
 function XrMkBinary(const V: TByteArray): TXmlRpcValue;
 function XrDecimalStr(const V: string): TXmlRpcValue;
 procedure XrListAppend(var V: TXmlRpcValue; const Item: TXmlRpcValue);
 procedure XrStructSet(var V: TXmlRpcValue; const Key: string;
-  const Val: TXmlRpcValue);
+  const Val: TXmlRpcValue); overload;
+{ a key of any type; TypeError when it is unhashable }
+procedure XrStructSet(var V: TXmlRpcValue; const Key, Val: TXmlRpcValue);
+  overload;
+{ TypeError for a value that cannot be a key }
+procedure XrCheckHashable(const V: TXmlRpcValue);
+{ the key at place I }
+function XrStructKey(const V: TXmlRpcValue; I: Integer): TXmlRpcValue;
 function XrStructGet(const V: TXmlRpcValue; const Key: string;
-  out Val: TXmlRpcValue): Boolean;
+  out Val: TXmlRpcValue): Boolean; overload;
+function XrStructGet(const V, Key: TXmlRpcValue; out Val: TXmlRpcValue):
+  Boolean; overload;
 { value[key], with KeyError or TypeError }
 function XrStructItem(const V: TXmlRpcValue; const Key: string):
   TXmlRpcValue;
@@ -224,6 +255,56 @@ function XmlRpcDumps(Fault: EXmlRpcFault; const MethodName: string = '';
   const Encoding: string = ''; AllowNone: Boolean = False): string; overload;
 
 type
+  { an object that says what its attributes are, as a struct }
+  IXmlRpcAttributes = interface
+    ['XmlRpcAttributes']
+    function GetAttributes: TXmlRpcValue;
+  end;
+
+  { Generate an XML-RPC params chunk from values. A descendant can write a
+    type in another way. }
+  TXmlRpcMarshaller = class
+  private
+    FEncoding: string;
+    FAllowNone: Boolean;
+    FText: string;
+    FUsed: Integer;
+    FMemo: array of Pointer;    { the containers that are being written }
+    FMemoCount: Integer;
+    procedure Enter(Container: Pointer; const What: string);
+  protected
+    { adds to the text of the packet }
+    procedure Write(const S: string);
+    { one value with all that it contains }
+    procedure Dump(const V: TXmlRpcValue);
+    procedure DumpNil(const V: TXmlRpcValue); virtual;
+    procedure DumpBool(const V: TXmlRpcValue); virtual;
+    procedure DumpInt(const V: TXmlRpcValue); virtual;
+    procedure DumpDouble(const V: TXmlRpcValue); virtual;
+    procedure DumpStr(const V: TXmlRpcValue); virtual;
+    procedure DumpBytes(const V: TXmlRpcValue); virtual;
+    procedure DumpArray(const V: TXmlRpcValue); virtual;
+    procedure DumpStruct(const V: TXmlRpcValue); virtual;
+    procedure DumpDateTime(const V: TXmlRpcValue); virtual;
+    procedure DumpDecimal(const V: TXmlRpcValue); virtual;
+    procedure DumpInstance(const V: TXmlRpcValue); virtual;
+  public
+    constructor Create(const AEncoding: string = '';
+      AAllowNone: Boolean = False); virtual;
+    function Dumps(const Values: array of TXmlRpcValue): string; overload;
+    function Dumps(Fault: EXmlRpcFault): string; overload;
+    property Encoding: string read FEncoding;
+    property AllowNone: Boolean read FAllowNone;
+  end;
+  TXmlRpcMarshallerClass = class of TXmlRpcMarshaller;
+
+  { an object that writes itself, with what it gets as Put }
+  TXmlRpcWrite = procedure(const S: string) of object;
+  IXmlRpcWrapper = interface
+    ['XmlRpcWrapper']
+    procedure Encode(Put: TXmlRpcWrite);
+  end;
+
   { unpacks the events of an XML-RPC packet }
   TXmlRpcUnmarshaller = class
   private
@@ -239,15 +320,23 @@ type
     FHasMethodName: Boolean;
     FUseDateTime: Boolean;
     FUseBytes: Boolean;
-    procedure Append(const V: TXmlRpcValue);
     function PopMark: Integer;
     procedure EndArray;
     procedure EndStruct;
     procedure EndBase64(const Data: string);
     procedure EndDateTime(const Data: string);
+  protected
+    { puts a value on the stack }
+    procedure Append(const V: TXmlRpcValue);
+    { whether there is an end handler for this element }
+    function Dispatches(const Tag: string): Boolean; virtual;
+    { the end handler: Text is what the element contains }
+    procedure HandleEnd(const Tag, Text: string); virtual;
+    { whether a value element is open that had no element in it }
+    property InValue: Boolean read FValue write FValue;
   public
     constructor Create(UseDateTime: Boolean = False;
-      UseBuiltinTypes: Boolean = False);
+      UseBuiltinTypes: Boolean = False); virtual;
     { event handlers }
     procedure Start(const Tag: string); virtual;
     procedure Data(const Text: string); virtual;
@@ -257,12 +346,21 @@ type
     property MethodName: string read FMethodName;
     property HasMethodName: Boolean read FHasMethodName;
   end;
+  TXmlRpcUnmarshallerClass = class of TXmlRpcUnmarshaller;
 
   { ExpatParser: feeds a target. IsText: what is fed is a str }
   TXmlRpcParser = class(TXmlEventParser)
   public
     constructor Create(Target: TXmlRpcUnmarshaller; IsText: Boolean = False);
+      virtual;
   end;
+  TXmlRpcParserClass = class of TXmlRpcParser;
+
+var
+  { the classes that dumps, loads and the transports use }
+  XmlRpcMarshallerClass: TXmlRpcMarshallerClass = TXmlRpcMarshaller;
+  XmlRpcUnmarshallerClass: TXmlRpcUnmarshallerClass = TXmlRpcUnmarshaller;
+  XmlRpcParserClass: TXmlRpcParserClass = TXmlRpcParser;
 
 { Convert an XML-RPC packet to unmarshalled data plus a method name (None if
   not present). If the XML-RPC packet represents a fault condition, this
@@ -431,8 +529,8 @@ type
 implementation
 
 uses
-  Math, StrUtils, ZlibCore, Codecs, Binascii, StringX, Json, Csv, DateTimeX,
-  DecimalX, GzipX, SocketX, UrlParser;
+  Math, StrUtils, TypInfo, ZlibCore, Codecs, Binascii, StringX, Json, Csv,
+  DateTimeX, DecimalX, GzipX, SocketX, UrlParser;
 
 { ---- small texts ---- }
 
@@ -641,7 +739,7 @@ begin
     xrFloat: Result := IsNan(FloatValue) or (FloatValue <> 0);
     xrStr: Result := StrValue <> '';
     xrBytes: Result := BytesValue <> nil;
-    xrList: Result := Items <> nil;
+    xrList, xrTuple: Result := Items <> nil;
     xrStruct: Result := StructKeys <> nil;
     xrDecimal: Result := Decimal(DecimalValue).IsTrue;
   else
@@ -668,7 +766,7 @@ var
   C: Char;
 begin
   case Kind of
-    xrList: Result := Length(Items);
+    xrList, xrTuple: Result := Length(Items);
     xrStruct: Result := Length(StructKeys);
     xrBytes: Result := Length(BytesValue);
     xrStr:
@@ -703,7 +801,8 @@ begin
 end;
 
 { int(text) }
-{ the rules of int(): sign, digits, single underscores between digits }
+{ the rules of int(): sign, digits of any script, single underscores
+  between digits }
 function XrIntStr(const V: string): TXmlRpcValue;
 const
   MaxDigits = 4300;
@@ -719,7 +818,8 @@ var
   end;
 
 begin
-  S := Strip(V, True);
+  { blanks beyond ASCII are spaces after this, those from FS to US stay }
+  S := Strip(StringX.PythonAsciiDecimal(V), True);
   First := 1;
   Negative := False;
   if (S <> '') and (S[1] in ['+', '-']) then
@@ -797,6 +897,20 @@ begin
   SetLength(Result.Items, Length(Items));
   for I := 0 to High(Items) do
     Result.Items[I] := Items[I];
+end;
+
+function XrMkTuple(const Items: array of TXmlRpcValue): TXmlRpcValue;
+begin
+  Result := XrMkList(Items);
+  Result.Kind := xrTuple;
+end;
+
+function XrMkObject(Obj: TObject): TXmlRpcValue;
+begin
+  if Obj = nil then
+    Exit(XrMkNone);
+  Result := Blank(xrObject);
+  Result.Obj := Obj;
 end;
 
 function XrMkStruct: TXmlRpcValue;
@@ -878,6 +992,58 @@ begin
   Result := XrDateTimeStr(DateTimeText(Result));
 end;
 
+{ "%0*d": the sign counts for the width }
+function ZeroPadded(Value: Int64; Width: Integer): string;
+begin
+  Result := IntToStr(Abs(Value));
+  if Value < 0 then
+    Dec(Width);
+  while Length(Result) < Width do
+    Result := '0' + Result;
+  if Value < 0 then
+    Result := '-' + Result;
+end;
+
+{ _strftime(value) }
+function XrMkDateTime(const V: TXmlRpcValue): TXmlRpcValue;
+var
+  Fields: array[0..5] of Int64;
+  I: Integer;
+begin
+  case V.Kind of
+    xrStr: Result := XrDateTimeStr(V.StrValue);
+    xrDateTimeObj: Result := XrDateTimeStr(DateTimeText(V));
+    xrTuple:
+      { "%04d%02d%02dT%02d:%02d:%02d" % value[:6] }
+      begin
+        for I := 0 to High(Fields) do
+        begin
+          if I > High(V.Items) then
+            raise EPyTypeError.Create('not enough arguments for format ' +
+              'string');
+          case V.Items[I].Kind of
+            xrBool, xrInt: Fields[I] := V.Items[I].AsInt;
+            xrFloat, xrDecimal: Fields[I] := System.Trunc(
+              V.Items[I].AsFloat);
+          else
+            raise EPyTypeError.Create('%d format: a real number is ' +
+              'required, not ' + XrClassName(V.Items[I]));
+          end;
+        end;
+        Result := XrDateTimeStr(ZeroPadded(Fields[0], 4) +
+          ZeroPadded(Fields[1], 2) + ZeroPadded(Fields[2], 2) + 'T' +
+          ZeroPadded(Fields[3], 2) + ':' + ZeroPadded(Fields[4], 2) + ':' +
+          ZeroPadded(Fields[5], 2));
+      end;
+    { time.localtime(None) is now }
+    xrNone: Result := XrMkDateTime(0);
+    xrBool, xrInt, xrFloat, xrDecimal: Result := XrMkDateTime(V.AsFloat);
+  else
+    raise EPyTypeError.Create('''' + XrClassName(V) + ''' object cannot ' +
+      'be interpreted as an integer');
+  end;
+end;
+
 { a datetime.datetime rather than a DateTime of xmlrpc }
 function XrMkDateTimeObj(Y, Mo, D, H, Mi, S: Integer): TXmlRpcValue;
 begin
@@ -916,23 +1082,110 @@ begin
   V.Items[High(V.Items)] := Item;
 end;
 
-{ dict[key] = value: a known key keeps its place }
-procedure XrStructSet(var V: TXmlRpcValue; const Key: string;
+{ the place of a str among the keys, or -1 }
+function KeyIndex(const V: TXmlRpcValue; const Key: string): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to High(V.StructKeys) do
+    if (V.StructKeys[I] = Key) and ((V.KeyValues = nil) or
+      (V.KeyValues[I].Kind = xrStr)) then
+      Exit(I);
+  Result := -1;
+end;
+
+procedure XrCheckHashable(const V: TXmlRpcValue);
+var
+  I: Integer;
+begin
+  case V.Kind of
+    { the wrappers define __eq__ and so lose their hash }
+    xrList, xrStruct, xrDateTime, xrBinary:
+      raise EPyTypeError.Create('unhashable type: ''' + XrClassName(V) +
+        '''');
+    xrTuple:
+      for I := 0 to High(V.Items) do
+        XrCheckHashable(V.Items[I]);
+  end;
+end;
+
+{ the same for a key of any type: 1, 1.0 and True are one key }
+function KeyIndex(const V, Key: TXmlRpcValue): Integer;
+var
+  I: Integer;
+begin
+  XrCheckHashable(Key);
+  if Key.Kind = xrStr then
+    Exit(KeyIndex(V, Key.StrValue));
+  for I := 0 to High(V.KeyValues) do
+    if XrEqual(V.KeyValues[I], Key) then
+      Exit(I);
+  Result := -1;
+end;
+
+{ makes room for one more item with this key }
+procedure AddItem(var V: TXmlRpcValue; const Key: string;
   const Val: TXmlRpcValue);
 var
-  I, N: Integer;
+  N: Integer;
 begin
   N := Length(V.StructKeys);
-  for I := 0 to N - 1 do
-    if V.StructKeys[I] = Key then
-    begin
-      V.StructValues[I] := Val;
-      Exit;
-    end;
   SetLength(V.StructKeys, N + 1);
   SetLength(V.StructValues, N + 1);
   V.StructKeys[N] := Key;
   V.StructValues[N] := Val;
+end;
+
+{ dict[key] = value: a known key keeps its place }
+procedure XrStructSet(var V: TXmlRpcValue; const Key: string;
+  const Val: TXmlRpcValue);
+var
+  I: Integer;
+begin
+  I := KeyIndex(V, Key);
+  if I >= 0 then
+    V.StructValues[I] := Val
+  else
+  begin
+    AddItem(V, Key, Val);
+    if V.KeyValues <> nil then
+    begin
+      SetLength(V.KeyValues, Length(V.StructKeys));
+      V.KeyValues[High(V.KeyValues)] := XrMkStr(Key);
+    end;
+  end;
+end;
+
+procedure XrStructSet(var V: TXmlRpcValue; const Key, Val: TXmlRpcValue);
+var
+  I, N: Integer;
+begin
+  if Key.Kind = xrStr then
+  begin
+    XrStructSet(V, Key.StrValue, Val);
+    Exit;
+  end;
+  I := KeyIndex(V, Key);
+  if I >= 0 then
+  begin
+    V.StructValues[I] := Val;
+    Exit;
+  end;
+  AddItem(V, '', Val);
+  { with the first such key all keys are kept as values }
+  N := Length(V.KeyValues);
+  SetLength(V.KeyValues, Length(V.StructKeys));
+  for I := N to High(V.KeyValues) - 1 do
+    V.KeyValues[I] := XrMkStr(V.StructKeys[I]);
+  V.KeyValues[High(V.KeyValues)] := Key;
+end;
+
+function XrStructKey(const V: TXmlRpcValue; I: Integer): TXmlRpcValue;
+begin
+  if V.KeyValues <> nil then
+    Result := V.KeyValues[I]
+  else
+    Result := XrMkStr(V.StructKeys[I]);
 end;
 
 { False when there is no such key }
@@ -941,14 +1194,25 @@ function XrStructGet(const V: TXmlRpcValue; const Key: string;
 var
   I: Integer;
 begin
-  Result := False;
-  Val := XrMkNone;
-  for I := 0 to High(V.StructKeys) do
-    if V.StructKeys[I] = Key then
-    begin
-      Val := V.StructValues[I];
-      Exit(True);
-    end;
+  I := KeyIndex(V, Key);
+  Result := I >= 0;
+  if Result then
+    Val := V.StructValues[I]
+  else
+    Val := XrMkNone;
+end;
+
+function XrStructGet(const V, Key: TXmlRpcValue; out Val: TXmlRpcValue):
+  Boolean;
+var
+  I: Integer;
+begin
+  I := KeyIndex(V, Key);
+  Result := I >= 0;
+  if Result then
+    Val := V.StructValues[I]
+  else
+    Val := XrMkNone;
 end;
 
 { v['key'] with the error that each kind of value gives }
@@ -959,8 +1223,8 @@ begin
     xrStruct:
       if not XrStructGet(V, Key, Result) then
         raise EPyKeyError.Create(PythonReprStr(Key));
-    xrList: raise EPyTypeError.Create('list indices must be integers or ' +
-      'slices, not str');
+    xrList, xrTuple: raise EPyTypeError.Create(XrClassName(V) + ' indices ' +
+      'must be integers or slices, not str');
     xrStr: raise EPyTypeError.Create('string indices must be integers, ' +
       'not ''str''');
     xrBytes: raise EPyTypeError.Create('byte indices must be integers or ' +
@@ -986,9 +1250,12 @@ function XrClassName(const V: TXmlRpcValue): string;
 const
   Names: array[TXmlRpcValueKind] of string = ('NoneType', 'bool', 'int',
     'float', 'str', 'bytes', 'list', 'dict', 'DateTime',
-    'datetime.datetime', 'Binary', 'decimal.Decimal');
+    'datetime.datetime', 'Binary', 'decimal.Decimal', 'tuple', 'object');
 begin
-  Result := Names[V.Kind];
+  if V.Kind = xrObject then
+    Result := V.Obj.ClassName
+  else
+    Result := Names[V.Kind];
 end;
 
 { str(type(v)), as the message of the marshaller shows it }
@@ -1001,11 +1268,40 @@ begin
   Result := '<class ''' + Result + '''>';
 end;
 
-{ repr(v), with lists and structs inside each other }
-function XrRepr(const V: TXmlRpcValue): string;
+{ whether A and B are the same dynamic array, which is not empty }
+function SameArray(A, B: Pointer): Boolean;
+begin
+  Result := (A <> nil) and (A = B);
+end;
+
+type
+  { the containers around a value }
+  PContainer = ^TContainer;
+  TContainer = record
+    Address: Pointer;
+    Outer: PContainer;
+  end;
+
+{ whether the container is one of those }
+function IsInside(Address: Pointer; Outer: PContainer): Boolean;
+begin
+  while Outer <> nil do
+  begin
+    if SameArray(Address, Outer^.Address) then
+      Exit(True);
+    Outer := Outer^.Outer;
+  end;
+  Result := False;
+end;
+
+{ repr(v), with lists and structs inside each other; one inside itself is
+  shown as dots }
+function ReprInside(const V: TXmlRpcValue; Outer: PContainer): string;
 var
   I: Integer;
+  Here: TContainer;
 begin
+  Here.Outer := Outer;
   case V.Kind of
     xrNone: Result := 'None';
     xrBool: Result := BoolToStr(V.BoolValue, 'True', 'False');
@@ -1017,6 +1313,7 @@ begin
       Result := '<DateTime ' + PythonReprStr(V.DateTimeValue) + '>';
     xrBinary: Result := '<xmlrpc.client.Binary object>';
     xrDecimal: Result := 'Decimal(''' + V.DecimalValue + ''')';
+    xrObject: Result := '<' + XrClassName(V) + ' object>';
     xrDateTimeObj:
       begin
         Result := Format('datetime.datetime(%d, %d, %d, %d, %d', [V.DTYear,
@@ -1026,28 +1323,48 @@ begin
           Result := Result + ', ' + IntToStr(V.DTSecond);
         Result := Result + ')';
       end;
-    xrList:
+    xrList, xrTuple:
       begin
-        Result := '[';
-        for I := 0 to High(V.Items) do
-        begin
-          if I > 0 then
-            Result := Result + ', ';
-          Result := Result + XrRepr(V.Items[I]);
-        end;
-        Result := Result + ']';
+        Here.Address := Pointer(V.Items);
+        Result := '';
+        if IsInside(Here.Address, Outer) then
+          Result := '...'
+        else
+          for I := 0 to High(V.Items) do
+          begin
+            if I > 0 then
+              Result := Result + ', ';
+            Result := Result + ReprInside(V.Items[I], @Here);
+          end;
+        if V.Kind = xrList then
+          Result := '[' + Result + ']'
+        else if (Length(V.Items) = 1) and (Result <> '...') then
+          Result := '(' + Result + ',)'
+        else
+          Result := '(' + Result + ')';
       end;
   else
+    Here.Address := Pointer(V.StructValues);
+    if IsInside(Here.Address, Outer) then
+      Exit('{...}');
     Result := '{';
     for I := 0 to High(V.StructKeys) do
     begin
       if I > 0 then
         Result := Result + ', ';
-      Result := Result + PythonReprStr(V.StructKeys[I]) + ': ' +
-        XrRepr(V.StructValues[I]);
+      if V.KeyValues <> nil then
+        Result := Result + ReprInside(V.KeyValues[I], @Here)
+      else
+        Result := Result + StringX.PythonReprStr(V.StructKeys[I]);
+      Result := Result + ': ' + ReprInside(V.StructValues[I], @Here);
     end;
     Result := Result + '}';
   end;
+end;
+
+function XrRepr(const V: TXmlRpcValue): string;
+begin
+  Result := ReprInside(V, nil);
 end;
 
 { str(v): most kinds look the same as with repr }
@@ -1141,8 +1458,12 @@ begin
     xrStr: Result := A.StrValue = B.StrValue;
     xrDateTime: Result := A.DateTimeValue = B.DateTimeValue;
     xrDateTimeObj: Result := DateTimeText(A) = DateTimeText(B);
-    xrList:
+    xrObject: Result := A.Obj = B.Obj;
+    xrList, xrTuple:
       begin
+        { a value is the same as itself, even if it is inside itself }
+        if SameArray(Pointer(A.Items), Pointer(B.Items)) then
+          Exit(True);
         { lists need the same items in the same order }
         if Length(A.Items) <> Length(B.Items) then
           Exit(False);
@@ -1152,11 +1473,13 @@ begin
       end;
     xrStruct:
       begin
+        if SameArray(Pointer(A.StructValues), Pointer(B.StructValues)) then
+          Exit(True);
         { structs need the same keys, in any order }
         if Length(A.StructKeys) <> Length(B.StructKeys) then
           Exit(False);
         for I := 0 to High(A.StructKeys) do
-          if not XrStructGet(B, A.StructKeys[I], V) or
+          if not XrStructGet(B, XrStructKey(A, I), V) or
             not XrEqual(A.StructValues[I], V) then
             Exit(False);
       end;
@@ -1205,8 +1528,6 @@ begin
   Result := ParseDateTime(V.DateTimeValue);
 end;
 
-{ ---- Marshaller ---- }
-
 { escape(): only the three characters that matter in text }
 function XmlRpcEscape(const S: string): string;
 var
@@ -1244,31 +1565,76 @@ begin
     end;
 end;
 
-type
-  { collects the text of a packet }
-  TWriter = record
-    Text: string;
-    Used: Integer;
-    AllowNone: Boolean;
-    procedure Write(const S: string);
-    procedure Dump(const V: TXmlRpcValue);
-    function Done: string;
-  end;
+{ ---- Marshaller ---- }
+
+constructor TXmlRpcMarshaller.Create(const AEncoding: string;
+  AAllowNone: Boolean);
+begin
+  inherited Create;
+  FEncoding := AEncoding;
+  FAllowNone := AAllowNone;
+end;
 
 { the buffer grows by doubling, so that long packets stay fast }
-procedure TWriter.Write(const S: string);
+procedure TXmlRpcMarshaller.Write(const S: string);
 begin
   if S = '' then
     Exit;
-  if Used + Length(S) > Length(Text) then
-    SetLength(Text, (Used + Length(S)) * 2 + 256);
-  Move(S[1], Text[Used + 1], Length(S));
-  Inc(Used, Length(S));
+  if FUsed + Length(S) > Length(FText) then
+    SetLength(FText, (FUsed + Length(S)) * 2 + 256);
+  Move(S[1], FText[FUsed + 1], Length(S));
+  Inc(FUsed, Length(S));
 end;
 
-function TWriter.Done: string;
+{ remembers a container until its end is written; an empty one has no
+  address and cannot be inside itself }
+procedure TXmlRpcMarshaller.Enter(Container: Pointer; const What: string);
+var
+  I: Integer;
 begin
-  Result := Copy(Text, 1, Used);
+  if Container <> nil then
+    for I := 0 to FMemoCount - 1 do
+      if FMemo[I] = Container then
+        raise EPyTypeError.Create('cannot marshal recursive ' + What);
+  if FMemoCount = Length(FMemo) then
+    SetLength(FMemo, FMemoCount * 2 + 8);
+  FMemo[FMemoCount] := Container;
+  Inc(FMemoCount);
+end;
+
+{ parameter block }
+function TXmlRpcMarshaller.Dumps(const Values: array of TXmlRpcValue):
+  string;
+var
+  I: Integer;
+begin
+  FUsed := 0;
+  FMemoCount := 0;
+  Write('<params>'#10);
+  for I := 0 to High(Values) do
+  begin
+    Write('<param>'#10);
+    Dump(Values[I]);
+    Write('</param>'#10);
+  end;
+  Write('</params>'#10);
+  Result := Copy(FText, 1, FUsed);
+end;
+
+{ fault instance: a struct with these two members }
+function TXmlRpcMarshaller.Dumps(Fault: EXmlRpcFault): string;
+var
+  V: TXmlRpcValue;
+begin
+  FUsed := 0;
+  FMemoCount := 0;
+  V := XrMkStruct;
+  XrStructSet(V, 'faultCode', Fault.FaultCode);
+  XrStructSet(V, 'faultString', Fault.FaultString);
+  Write('<fault>'#10);
+  Dump(V);
+  Write('</fault>'#10);
+  Result := Copy(FText, 1, FUsed);
 end;
 
 { base64.encodebytes }
@@ -1288,82 +1654,206 @@ begin
   end;
 end;
 
-{ one value with all that it contains }
-procedure TWriter.Dump(const V: TXmlRpcValue);
+procedure TXmlRpcMarshaller.Dump(const V: TXmlRpcValue);
+begin
+  case V.Kind of
+    xrNone: DumpNil(V);
+    xrBool: DumpBool(V);
+    xrInt: DumpInt(V);
+    xrFloat: DumpDouble(V);
+    xrStr: DumpStr(V);
+    xrBytes, xrBinary: DumpBytes(V);
+    xrList, xrTuple: DumpArray(V);
+    xrStruct: DumpStruct(V);
+    xrDateTime, xrDateTimeObj: DumpDateTime(V);
+    xrDecimal: DumpDecimal(V);
+    xrObject: DumpInstance(V);
+  end;
+end;
+
+{ None is an extension that both sides must know }
+procedure TXmlRpcMarshaller.DumpNil(const V: TXmlRpcValue);
+begin
+  if not FAllowNone then
+    raise EPyTypeError.Create('cannot marshal None unless allow_none is ' +
+      'enabled');
+  Write('<value><nil/></value>');
+end;
+
+procedure TXmlRpcMarshaller.DumpBool(const V: TXmlRpcValue);
+begin
+  if V.BoolValue then
+    Write('<value><boolean>1</boolean></value>'#10)
+  else
+    Write('<value><boolean>0</boolean></value>'#10);
+end;
+
+{ the format has only integers of 32 bits }
+procedure TXmlRpcMarshaller.DumpInt(const V: TXmlRpcValue);
+begin
+  { a long text can't be in range, and AsInt might refuse it }
+  if (Length(V.IntValue) > 11) or (V.AsInt > XmlRpcMaxInt) or
+    (V.AsInt < XmlRpcMinInt) then
+    raise EPyOverflowError.Create('int exceeds XML-RPC limits');
+  Write('<value><int>' + V.IntValue + '</int></value>'#10);
+end;
+
+procedure TXmlRpcMarshaller.DumpDouble(const V: TXmlRpcValue);
+begin
+  Write('<value><double>' + Json.PythonFloatRepr(V.FloatValue) +
+    '</double></value>'#10);
+end;
+
+{ written in pieces, to save a copy of long texts }
+procedure TXmlRpcMarshaller.DumpStr(const V: TXmlRpcValue);
+begin
+  Write('<value><string>');
+  Write(XmlRpcEscape(V.StrValue));
+  Write('</string></value>'#10);
+end;
+
+procedure TXmlRpcMarshaller.DumpBytes(const V: TXmlRpcValue);
+begin
+  Write('<value><base64>'#10);
+  Write(EncodeBase64(V.BytesValue));
+  Write('</base64></value>'#10);
+end;
+
+procedure TXmlRpcMarshaller.DumpArray(const V: TXmlRpcValue);
 var
   I: Integer;
 begin
-  case V.Kind of
-    xrNone:
-      begin
-        { None is an extension that both sides must know }
-        if not AllowNone then
-          raise EPyTypeError.Create('cannot marshal None unless allow_none ' +
-            'is enabled');
-        Write('<value><nil/></value>');
-      end;
-    xrBool:
-      if V.BoolValue then
-        Write('<value><boolean>1</boolean></value>'#10)
-      else
-        Write('<value><boolean>0</boolean></value>'#10);
-    { the format has only integers of 32 bits }
-    xrInt:
-      begin
-        { a long text can't be in range, and AsInt might refuse it }
-        if (Length(V.IntValue) > 11) or (V.AsInt > XmlRpcMaxInt) or
-          (V.AsInt < XmlRpcMinInt) then
-          raise EPyOverflowError.Create('int exceeds XML-RPC limits');
-        Write('<value><int>' + V.IntValue + '</int></value>'#10);
-      end;
-    xrFloat:
-      Write('<value><double>' + PythonFloatRepr(V.FloatValue) +
-        '</double></value>'#10);
-    { written in pieces, to save a copy of long texts }
-    xrStr:
-      begin
-        Write('<value><string>');
-        Write(XmlRpcEscape(V.StrValue));
-        Write('</string></value>'#10);
-      end;
-    xrBytes, xrBinary:
-      begin
-        Write('<value><base64>'#10);
-        Write(EncodeBase64(V.BytesValue));
-        Write('</base64></value>'#10);
-      end;
-    xrList:
-      begin
-        Write('<value><array><data>'#10);
-        for I := 0 to High(V.Items) do
-          Dump(V.Items[I]);
-        Write('</data></array></value>'#10);
-      end;
-    xrStruct:
-      begin
-        Write('<value><struct>'#10);
-        for I := 0 to High(V.StructKeys) do
-        begin
-          Write('<member>'#10'<name>' + XmlRpcEscape(V.StructKeys[I]) +
-            '</name>'#10);
-          Dump(V.StructValues[I]);
-          Write('</member>'#10);
-        end;
-        Write('</struct></value>'#10);
-      end;
-    xrDateTime, xrDateTimeObj:
-      begin
-        Write('<value><dateTime.iso8601>');
-        if V.Kind = xrDateTime then
-          Write(V.DateTimeValue)
-        else
-          Write(DateTimeText(V));
-        Write('</dateTime.iso8601></value>'#10);
-      end;
-    xrDecimal:
-      raise EPyTypeError.Create('cannot marshal ' + XrTypeName(V) +
-        ' objects');
+  Enter(Pointer(V.Items), 'sequences');
+  Write('<value><array><data>'#10);
+  for I := 0 to High(V.Items) do
+    Dump(V.Items[I]);
+  Write('</data></array></value>'#10);
+  Dec(FMemoCount);
+end;
+
+procedure TXmlRpcMarshaller.DumpStruct(const V: TXmlRpcValue);
+var
+  I: Integer;
+begin
+  Enter(Pointer(V.StructValues), 'dictionaries');
+  Write('<value><struct>'#10);
+  for I := 0 to High(V.StructKeys) do
+  begin
+    if (V.KeyValues <> nil) and (V.KeyValues[I].Kind <> xrStr) then
+      raise EPyTypeError.Create('dictionary key must be string');
+    Write('<member>'#10'<name>' + XmlRpcEscape(V.StructKeys[I]) +
+      '</name>'#10);
+    Dump(V.StructValues[I]);
+    Write('</member>'#10);
   end;
+  Write('</struct></value>'#10);
+  Dec(FMemoCount);
+end;
+
+procedure TXmlRpcMarshaller.DumpDateTime(const V: TXmlRpcValue);
+begin
+  Write('<value><dateTime.iso8601>');
+  if V.Kind = xrDateTime then
+    Write(V.DateTimeValue)
+  else
+    Write(DateTimeText(V));
+  Write('</dateTime.iso8601></value>'#10);
+end;
+
+{ a descendant can write bigdecimal, which loads understands }
+procedure TXmlRpcMarshaller.DumpDecimal(const V: TXmlRpcValue);
+begin
+  raise EPyTypeError.Create('cannot marshal ' + XrTypeName(V) +
+    ' objects');
+end;
+
+{ a TDateTime, rounded down to seconds }
+function FromTDateTime(Value: TDateTime): TXmlRpcValue;
+var
+  Y, Mo, D, H, Mi, S, Ms: Word;
+begin
+  SysUtils.DecodeDate(Value, Y, Mo, D);
+  SysUtils.DecodeTime(Value, H, Mi, S, Ms);
+  Result := XrMkDateTimeObj(Y, Mo, D, H, Mi, S);
+end;
+
+{ the value of a published property }
+function PropertyValue(Obj: TObject; Info: PPropInfo): TXmlRpcValue;
+var
+  F: Extended;
+begin
+  case Info^.PropType^.Kind of
+    tkInteger: Result := XrMkInt(TypInfo.GetOrdProp(Obj, Info));
+    tkInt64: Result := XrMkInt(TypInfo.GetInt64Prop(Obj, Info));
+    tkQWord: Result := XrIntStr(UIntToStr(QWord(
+      TypInfo.GetInt64Prop(Obj, Info))));
+    tkBool: Result := XrMkBool(TypInfo.GetOrdProp(Obj, Info) <> 0);
+    tkEnumeration: Result := XrMkStr(TypInfo.GetEnumProp(Obj, Info));
+    tkSet: Result := XrMkStr(TypInfo.GetSetProp(Obj, Info, True));
+    tkChar: Result := XrMkStr(Chr(TypInfo.GetOrdProp(Obj, Info)));
+    tkWChar: Result := XrMkStr(UTF8Encode(UnicodeString(
+      WideChar(TypInfo.GetOrdProp(Obj, Info)))));
+    tkSString, tkLString, tkAString:
+      Result := XrMkStr(TypInfo.GetStrProp(Obj, Info));
+    tkWString, tkUString:
+      Result := XrMkStr(UTF8Encode(TypInfo.GetUnicodeStrProp(Obj, Info)));
+    tkFloat:
+      begin
+        F := TypInfo.GetFloatProp(Obj, Info);
+        if Info^.PropType = TypeInfo(TDateTime) then
+          Result := FromTDateTime(F)
+        else
+          Result := XrMkFloat(F);
+      end;
+    tkClass: Result := XrMkObject(TypInfo.GetObjectProp(Obj, Info));
+  else
+    raise EPyTypeError.Create('cannot marshal <class ''' +
+      string(Info^.PropType^.Name) + '''> objects');
+  end;
+end;
+
+{ the published properties in the order of their declaration }
+function PublishedProperties(Obj: TObject): TXmlRpcValue;
+var
+  List: PPropList;
+  I, Count: Integer;
+begin
+  Result := XrMkStruct;
+  if Obj.ClassInfo = nil then
+    Exit;
+  Count := TypInfo.GetPropList(PTypeInfo(Obj.ClassInfo), List);
+  if Count = 0 then
+    Exit;
+  try
+    for I := 0 to Count - 1 do
+      if List^[I]^.GetProc <> nil then
+        XrStructSet(Result, string(List^[I]^.Name),
+          PropertyValue(Obj, List^[I]));
+  finally
+    FreeMem(List);
+  end;
+end;
+
+{ store instance attributes as a struct (really?) }
+procedure TXmlRpcMarshaller.DumpInstance(const V: TXmlRpcValue);
+var
+  Wrapper: IXmlRpcWrapper;
+  Attributes: IXmlRpcAttributes;
+begin
+  { check for special wrappers }
+  if V.Obj.GetInterface('XmlRpcWrapper', Wrapper) then
+  begin
+    Wrapper.Encode(@Write);
+    Exit;
+  end;
+  { the attributes are made anew each time, so it is the object that tells
+    whether it is inside itself }
+  Enter(Pointer(V.Obj), 'dictionaries');
+  if V.Obj.GetInterface('XmlRpcAttributes', Attributes) then
+    DumpStruct(Attributes.GetAttributes)
+  else
+    DumpStruct(PublishedProperties(V.Obj));
+  Dec(FMemoCount);
 end;
 
 { the packet around the parameters or the fault }
@@ -1391,41 +1881,30 @@ function XmlRpcDumps(const Params: array of TXmlRpcValue;
   const MethodName: string; MethodResponse: Boolean; const Encoding: string;
   AllowNone: Boolean): string;
 var
-  W: TWriter;
-  I: Integer;
+  M: TXmlRpcMarshaller;
 begin
   { a response has exactly one value }
   if MethodResponse and (Length(Params) <> 1) then
     raise EPyAssertionError.Create('response tuple must be a singleton');
-  W := Default(TWriter);
-  W.AllowNone := AllowNone;
-  W.Write('<params>'#10);
-  for I := 0 to High(Params) do
-  begin
-    W.Write('<param>'#10);
-    W.Dump(Params[I]);
-    W.Write('</param>'#10);
+  M := XmlRpcMarshallerClass.Create(Encoding, AllowNone);
+  try
+    Result := Wrap(M.Dumps(Params), MethodName, MethodResponse, Encoding);
+  finally
+    M.Free;
   end;
-  W.Write('</params>'#10);
-  Result := Wrap(W.Done, MethodName, MethodResponse, Encoding);
 end;
 
-{ a fault is a struct with these two members }
 function XmlRpcDumps(Fault: EXmlRpcFault; const MethodName: string;
   const Encoding: string; AllowNone: Boolean): string;
 var
-  W: TWriter;
-  V: TXmlRpcValue;
+  M: TXmlRpcMarshaller;
 begin
-  W := Default(TWriter);
-  W.AllowNone := AllowNone;
-  V := XrMkStruct;
-  XrStructSet(V, 'faultCode', Fault.FaultCode);
-  XrStructSet(V, 'faultString', Fault.FaultString);
-  W.Write('<fault>'#10);
-  W.Dump(V);
-  W.Write('</fault>'#10);
-  Result := Wrap(W.Done, MethodName, True, Encoding);
+  M := XmlRpcMarshallerClass.Create(Encoding, AllowNone);
+  try
+    Result := Wrap(M.Dumps(Fault), MethodName, True, Encoding);
+  finally
+    M.Free;
+  end;
 end;
 
 { ---- Unmarshaller ---- }
@@ -1468,6 +1947,9 @@ begin
     if FStack[0].Kind <> xrStruct then
       raise EPyTypeError.Create('xmlrpc.client.Fault() argument after ** ' +
         'must be a mapping, not ' + XrClassName(FStack[0]));
+    for I := 0 to High(FStack[0].KeyValues) do
+      if FStack[0].KeyValues[I].Kind <> xrStr then
+        raise EPyTypeError.Create('keywords must be strings');
     HasCode := XrStructGet(FStack[0], 'faultCode', Code);
     HasText := XrStructGet(FStack[0], 'faultString', Text);
     { Python calls Fault with the members as arguments; so do its errors }
@@ -1488,8 +1970,7 @@ begin
     Result[I] := FStack[I];
 end;
 
-{ whether the element is one that has an end handler }
-function Dispatches(const Tag: string): Boolean;
+function TXmlRpcUnmarshaller.Dispatches(const Tag: string): Boolean;
 begin
   case Tag of
     'nil', 'boolean', 'i1', 'i2', 'i4', 'i8', 'int', 'biginteger', 'double',
@@ -1579,15 +2060,7 @@ begin
     if I + 1 >= FCount then
       raise EPyIndexError.Create('list index out of range');
     { any value can stand where the name should be }
-    case FStack[I].Kind of
-      xrStr: ;
-      xrList, xrStruct, xrDateTime, xrBinary:
-        raise EPyTypeError.Create('unhashable type: ''' +
-          XrClassName(FStack[I]) + '''');
-    else
-      raise EPyTypeError.Create('dictionary key must be string');
-    end;
-    XrStructSet(V, FStack[I].StrValue, FStack[I + 1]);
+    XrStructSet(V, FStack[I], FStack[I + 1]);
     Inc(I, 2);
   end;
   for I := Mark to FCount - 1 do
@@ -1631,8 +2104,7 @@ end;
 { call the appropriate end tag handler }
 procedure TXmlRpcUnmarshaller.EndTag(const Tag: string);
 var
-  Name, Text: string;
-  F: Double;
+  Name: string;
 begin
   { names are tried as they are first, then without the prefix }
   Name := Tag;
@@ -1640,8 +2112,14 @@ begin
     Name := Copy(Tag, RPos(':', Tag) + 1, MaxInt);
   if not Dispatches(Name) then
     Exit; { unknown tag ? }
-  Text := Copy(FData, 1, FDataLength);
-  case Name of
+  HandleEnd(Name, Copy(FData, 1, FDataLength));
+end;
+
+procedure TXmlRpcUnmarshaller.HandleEnd(const Tag, Text: string);
+var
+  F: Double;
+begin
+  case Tag of
     'nil': Append(XrMkNone);
     { only these two digits }
     'boolean':
@@ -1681,14 +2159,14 @@ begin
       end;
     'params', 'fault':
       begin
-        FType := Name;
+        FType := Tag;
         Exit;
       end;
     'methodName':
       begin
         FMethodName := Text;
         FHasMethodName := True;
-        FType := Name; { no params }
+        FType := Tag; { no params }
         Exit;
       end;
   end;
@@ -1713,8 +2191,8 @@ var
   Target: TXmlRpcUnmarshaller;
   Parser: TXmlRpcParser;
 begin
-  Target := TXmlRpcUnmarshaller.Create(UseDateTime, UseBuiltinTypes);
-  Parser := TXmlRpcParser.Create(Target, IsText);
+  Target := XmlRpcUnmarshallerClass.Create(UseDateTime, UseBuiltinTypes);
+  Parser := XmlRpcParserClass.Create(Target, IsText);
   try
     Parser.Feed(Data);
     Parser.Close;
@@ -2077,8 +2555,8 @@ end;
 procedure TXmlRpcTransport.GetParser(out Parser: TXmlRpcParser;
   out Target: TXmlRpcUnmarshaller);
 begin
-  Target := TXmlRpcUnmarshaller.Create(FUseDateTime, FUseBuiltinTypes);
-  Parser := TXmlRpcParser.Create(Target);
+  Target := XmlRpcUnmarshallerClass.Create(FUseDateTime, FUseBuiltinTypes);
+  Parser := XmlRpcParserClass.Create(Target);
 end;
 
 { splits "user:password@host" and makes the header for it }

@@ -6,6 +6,7 @@ program test_XmlRpc;
   Exits 0 on success, 1 on failure. }
 
 {$mode objfpc}{$H+}
+{$interfaces corba}
 {$MINFPCONSTPREC 64}
 
 uses
@@ -25,6 +26,198 @@ begin
     Result := Result + PythonReprStr(Method)
   else
     Result := Result + 'None';
+end;
+
+{ ---- the objects of the steps ---- }
+
+type
+  TBig = Int64;
+
+  {$M+}
+  TPoint = class
+  private
+    FX: Integer;
+    FName: string;
+    FNext: TPoint;
+    FBig: TBig;
+    function GetY: Double;
+    function GetOk: Boolean;
+    function GetWhen: TDateTime;
+  public
+    constructor Create(AX: Integer; const AName: string; ANext: TPoint);
+  published
+    property x: Integer read FX;
+    property y: Double read GetY;
+    property name: string read FName;
+    property ok: Boolean read GetOk;
+    property big: TBig read FBig write FBig;
+    property when: TDateTime read GetWhen;
+    property next: TPoint read FNext write FNext;
+  end;
+  TEmpty = class
+  end;
+  {$M-}
+
+  { an object with any attributes }
+  TBag = class(TObject, IXmlRpcAttributes)
+  public
+    Attributes: TXmlRpcValue;
+    function GetAttributes: TXmlRpcValue;
+  end;
+
+  { an object that writes itself }
+  TOwn = class(TObject, IXmlRpcWrapper)
+  public
+    procedure Encode(Put: TXmlRpcWrite);
+  end;
+
+  { more types in the dispatch tables }
+  TMoreMarshaller = class(TXmlRpcMarshaller)
+  protected
+    procedure DumpInt(const V: TXmlRpcValue); override;
+    procedure DumpDecimal(const V: TXmlRpcValue); override;
+  end;
+  TMoreUnmarshaller = class(TXmlRpcUnmarshaller)
+  protected
+    function Dispatches(const Tag: string): Boolean; override;
+    procedure HandleEnd(const Tag, Text: string); override;
+  end;
+
+constructor TPoint.Create(AX: Integer; const AName: string; ANext: TPoint);
+begin
+  inherited Create;
+  FX := AX;
+  FName := AName;
+  FNext := ANext;
+  FBig := TBig(AX) shl 40;
+end;
+
+function TPoint.GetY: Double;
+begin
+  Result := FX / 4;
+end;
+
+function TPoint.GetOk: Boolean;
+begin
+  Result := FX > 0;
+end;
+
+function TPoint.GetWhen: TDateTime;
+begin
+  Result := EncodeDate(2001, 2, 3) + EncodeTime(4, 5, 6, 0);
+end;
+
+function TBag.GetAttributes: TXmlRpcValue;
+begin
+  Result := Attributes;
+end;
+
+procedure TOwn.Encode(Put: TXmlRpcWrite);
+begin
+  Put('<value><own/></value>'#10);
+end;
+
+procedure TMoreMarshaller.DumpInt(const V: TXmlRpcValue);
+begin
+  Write('<value><i8>' + V.IntValue + '</i8></value>'#10);
+end;
+
+procedure TMoreMarshaller.DumpDecimal(const V: TXmlRpcValue);
+begin
+  Write('<value><bigdecimal>' + V.DecimalValue + '</bigdecimal></value>'#10);
+end;
+
+function TMoreUnmarshaller.Dispatches(const Tag: string): Boolean;
+begin
+  Result := (Tag = 'upper') or inherited Dispatches(Tag);
+end;
+
+procedure TMoreUnmarshaller.HandleEnd(const Tag, Text: string);
+begin
+  if Tag = 'upper' then
+  begin
+    Append(XmlRpc.XrMkStr(UpperCase(Text)));
+    InValue := False;
+  end
+  else
+    inherited HandleEnd(Tag, Text);
+end;
+
+function ObjectText(const A: TStringArray): string;
+var
+  First, Second: TObject;
+  V, Loaded: TXmlRpcValue;
+begin
+  First := nil;
+  Second := nil;
+  case A[0] of
+    'point', 'cycle':
+      begin
+        if A[0] = 'point' then
+        begin
+          Second := TPoint.Create(-3, '', nil);
+          First := TPoint.Create(5, '<a>', TPoint(Second));
+          TPoint(First).big := 7;
+          TPoint(Second).big := 7;
+        end
+        else
+        begin
+          First := TPoint.Create(0, 'a', nil);
+          Second := TPoint.Create(0, 'b', TPoint(First));
+          TPoint(First).next := TPoint(Second);
+        end;
+      end;
+    'big': First := TPoint.Create(5, 'a', nil);
+    'empty': First := TEmpty.Create;
+    'own': First := TOwn.Create;
+    'bag':
+      begin
+        First := TBag.Create;
+        TBag(First).Attributes := XmlRpcValues.XrValue(A[1]);
+      end;
+  end;
+  try
+    V := XmlRpc.XrMkObject(First);
+    V := XmlRpc.XrMkList([V, V]);
+    Result := XmlRpc.XmlRpcDumps([V], '', False, '', True);
+    Loaded := XmlRpc.XrMkTuple(XmlRpc.XmlRpcLoads(StringReplace(Result,
+      'own', 'nil', [rfReplaceAll])));
+    Result := Result + XmlRpc.XrRepr(Loaded);
+  finally
+    First.Free;
+    Second.Free;
+  end;
+end;
+
+{ the last item of the value becomes the value itself }
+function CycleText(const Kind, Spec: string): string;
+var
+  V, Other, Inner, Item: TXmlRpcValue;
+begin
+  V := XmlRpcValues.XrValue(Spec);
+  Other := XmlRpcValues.XrValue(Spec);
+  if Kind = 'dict' then
+    V.StructValues[High(V.StructValues)] := V
+  else if Kind = 'list' then
+    V.Items[High(V.Items)] := V
+  else
+  begin
+    Inner := XmlRpc.XrMkStruct(['v'], [V]);
+    Item := XmlRpc.XrMkInt(1);
+    V.Items[High(V.Items)] := XmlRpc.XrMkTuple([Item, Inner]);
+  end;
+  try
+    ServerKit.KitPrint(XmlRpc.XrRepr(V));
+    ServerKit.KitPrint(ServerKit.KitBool(XmlRpc.XrEqual(V, V)) + ' ' +
+      ServerKit.KitBool(XmlRpc.XrEqual(V, Other)));
+    Result := XmlRpc.XmlRpcDumps([V]);
+  finally
+    { so that it can be freed }
+    if Kind = 'dict' then
+      V.StructValues[High(V.StructValues)] := XmlRpc.XrMkNone
+    else
+      V.Items[High(V.Items)] := XmlRpc.XrMkNone;
+  end;
 end;
 
 { ---- the events of the XML parser ---- }
@@ -211,7 +404,8 @@ var
   I: Integer;
   R: TXmlRpcValueArray;
 begin
-  U := TXmlRpcUnmarshaller.Create;
+  U := TXmlRpcUnmarshaller.Create(Pos('d', ServerKit.KitArg(A, 0)) > 0,
+    Pos('b', ServerKit.KitArg(A, 0)) > 0);
   try
     for I := 1 to High(A) do
       case A[I][1] of
@@ -243,6 +437,22 @@ begin
     Back := XmlRpcGzipDecode(Z);
   Result := PythonReprBytes(Copy(Z, 1, 4) + Copy(Z, 9, 2)) + ' ' +
     KitBool(Back = Data);
+end;
+
+{ dumps and loads with the classes of this test }
+function ExtendedText(const Spec: string): string;
+begin
+  XmlRpcMarshallerClass := TMoreMarshaller;
+  XmlRpcUnmarshallerClass := TMoreUnmarshaller;
+  try
+    Result := XmlRpc.XmlRpcDumps(XmlRpcValues.XrValues(Spec));
+    ServerKit.KitPrint(Result);
+    Result := LoadsText('', StringReplace(Result, 'string>', 'upper>',
+      [rfReplaceAll]));
+  finally
+    XmlRpcMarshallerClass := TXmlRpcMarshaller;
+    XmlRpcUnmarshallerClass := TXmlRpcUnmarshaller;
+  end;
 end;
 
 { ---- a client ---- }
@@ -384,6 +594,11 @@ begin
     'tuple': Result := TupleText(XrValue(Text));
     'seconds': Result := Copy(XrMkDateTime(PyFloatFromStr(Text))
       .DateTimeValue, 15, MaxInt);
+    'datetime': Result := XmlRpc.XrMkDateTime(XmlRpcValues.XrValue(Text))
+      .DateTimeValue;
+    'object': Result := ObjectText(A);
+    'cycle': Result := CycleText(Text, A[1]);
+    'extended': Result := ExtendedText(Text);
     'escape': Result := XmlRpcEscape(Text);
     'dumps': Result := XmlRpcDumps(XrValues(Text), KitArg(A, 1),
       KitArg(A, 2) = '1', KitArg(A, 3), KitArg(A, 4) = '1');

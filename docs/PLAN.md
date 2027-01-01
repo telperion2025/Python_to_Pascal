@@ -1870,6 +1870,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   ImageX, PdfWriter, Brotli and WebSockets use ZlibCore now, so none of
   them needs a C library (zlib1.dll on Windows), and none uses Free
   Pascal's paszlib, which accepts some damaged data. The speed is in bench/README.md.
+- **xmlrpc** (2026-12-28), against CPython 3.12.13: tuples, struct keys of
+  any type, objects as structs of their attributes, values that contain
+  themselves, and own classes for the marshaller, the unmarshaller and the
+  parser.
 
 ## Roadmap priorities (2026-12-11 review)
 
