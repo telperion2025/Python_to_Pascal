@@ -363,7 +363,7 @@ class Runner:
             Audit.start(rest)
             return ''
         if verb == 'audited':
-            return Audit.stop(self.server.port)
+            return Audit.stop(self.server.port if self.server else -1)
         if verb == 'veto':
             Audit.veto = rest
             return ''

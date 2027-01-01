@@ -351,6 +351,38 @@ class Runner(netscript.Runner):
 
     # -- connections --
 
+    def do_loadable(self, on):
+        self.con.enable_load_extension(on == '1')
+        return ''
+
+    def do_extension(self, name):
+        try:
+            self.con.load_extension(name)
+        except sqlite3.OperationalError:
+            # its text is that of the dynamic loader
+            return 'OperationalError'
+        return ''
+
+    def do_statement(self, sql=''):
+        return type(self.con(sql)).__name__
+
+    def do_maker(self, db, timeout, detect, iso="''"):
+        """connect with a function as the factory"""
+        got = []
+
+        def factory(*args, factory=None, **kw):
+            got.append(args)
+            got.append(sorted(kw.items()))
+            return sqlite3.Connection(*args, **kw)
+        try:
+            sqlite3.connect(db, timeout=float(timeout),
+                            detect_types=int(detect), factory=factory,
+                            isolation_level=lit(iso)).close()
+            r = ''
+        except Exception as e:
+            r = ' ' + self.error(e)
+        return '%s %s' % (got[0], [v for k, v in got[1]]) + r
+
     def do_connect(self, *opts):
         """connect|name=value...: db (a file in a temporary directory, or
         :memory:), detect, iso (a literal), ac (a literal), cache, uri,
@@ -1626,6 +1658,43 @@ q|select ?|('abc',)
 adapter|Plain|raise
 q|select ?|(Plain(),)
 adapt|5
+end
+
+= statements and audit events
+audit|sqlite3.
+connect
+loadable|1
+loadable|0
+extension|nothing-here
+audited
+audit|sqlite3.
+veto|sqlite3.connect
+connect
+veto|sqlite3.connect/handle
+connect
+audited
+connect
+audit|sqlite3.
+veto|sqlite3.enable_load_extension
+loadable|1
+veto|sqlite3.load_extension
+extension|nothing-here
+audited
+connect
+statement|select 1
+statement|select
+statement|select 1; select 2
+statement|select 1; -- more
+statement|
+statement|insert into nothing values(1)
+close
+statement|select 1
+loadable|1
+extension|nothing-here
+connect
+maker|:memory:|1.5|1
+maker|:memory:|0|0|'DEFERRED'
+maker|:memory:|0|0|'WRONG'
 end
 
 '''
