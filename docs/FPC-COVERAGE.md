@@ -298,6 +298,7 @@ Repo units that are not ports of a stdlib module.
 | TablesSql | usable | pandas to_sql and read_sql for Tables, over Sqlite3 and over the sqldb connections of Free Pascal such as PostgreSQL |
 | SoupX (extras) | usable | reads, searches and changes HTML in the shape of Beautiful Soup, with CSS selectors |
 | JsonSchemaX (extras) | usable | checks JSON against a JSON Schema, with the messages of jsonschema |
+| SymbolicX (extras) | usable | symbolic algebra after sympy 1.14.0: simplify, factor, solve, differentiate and integrate formulas |
 | DataModels (extras) | usable | typed models that check and convert data, in the shape of pydantic |
 | InvokeX (extras) | usable | command line programs made of tasks, in the shape of invoke |
 | ICalendar (extras) | usable | port of icalendar 7.3.3: calendar files (.ics) read and written, with events, to-dos, alarms, time zones and dates that repeat |

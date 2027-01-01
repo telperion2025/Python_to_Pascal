@@ -1571,6 +1571,15 @@ required before breadth elsewhere but may be revisited when scheduled.
   and errors as in CPython 3.12 on X11. Labelled usable: the goldens do
   not apply on Windows and macOS. On a Mac Andrew has confirmed that
   examples/lisa_form.pas works; on Windows nobody has tried the windows.
+- **SymbolicX** (2026-12-28): symbolic algebra after sympy 1.14.0 in
+  units/extras, five units. SymbolicX (expressions, text in and out,
+  derivatives, substitution, values), SymbolicPolys (expand, factor, cancel,
+  together, apart, greatest common divisor), SymbolicSimplify,
+  SymbolicSolvers (equations, systems, roots as numbers) and
+  SymbolicIntegrals (each result checked by its derivative; what is not
+  found stays an Integral). 2578 assertions with the answers of sympy.
+  Left out: limits, series, matrices, sums, differential equations, RootOf,
+  LambertW, sets of solutions with a period.
 - **LisaLook** (2026-12-23): an original unit in units/extras that gives
   Tkinter programs the look of the Apple Lisa at the resolution of the
   screen, with a desktop of overlapping windows. examples/lisa_form.pas is
