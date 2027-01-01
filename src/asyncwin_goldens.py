@@ -154,6 +154,8 @@ def main():
             text = text.replace(repr(sys.executable), "'EXE'")
             text = text.replace(repr(CHILD), "'CHILD'")
             text = re.sub(r' at 0x[0-9a-fA-F]+', ' at 0x', text)
+            text = re.sub(r'PipeHandle handle=\d+',
+                          'PipeHandle handle=N', text)
             text = text.replace('asyncwin-%d' % os.getpid(), 'asyncwin-N')
             return re.sub(r' created at [^ >]+:\d+(?=>)', '', text)
 
@@ -234,7 +236,11 @@ def main():
     count = seed = 0
     while count < RANDOM_STREAMS:
         seed += 1
-        sources.append(('streams %d' % seed, g.Maker(seed).streams(), 2))
+        source = g.Maker(seed).streams()
+        if '"unix"' in json.dumps(source):
+            # asyncio has no start_unix_server on Windows
+            continue
+        sources.append(('streams %d' % seed, source, 2))
         count += 1
     part, parts = 0, 1
     if '-j' in sys.argv:

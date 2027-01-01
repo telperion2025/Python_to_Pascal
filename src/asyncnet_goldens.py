@@ -210,7 +210,7 @@ class Program:
                             '[SSL: WRONG_VERSION_NUMBER] wrong version number')
         text = re.sub(r'pid=\d+', 'pid=N', text)
         text = re.sub(r'<Process \d+>', '<Process N>', text)
-        text = re.sub(r'<__main__\.Log[A-Za-z]* object', '<Log object', text)
+        text = re.sub(r'<\w+\.Log[A-Za-z]* object', '<Log object', text)
         text = re.sub(r'(pid|pipe) \d+', r'\1 N', text)
         text = re.sub(r'took [\d.]+ ?ms', 'took T ms', text)
         return re.sub(r' at 0x[0-9a-f]+', ' at 0x', text)
@@ -704,6 +704,8 @@ class Program:
         try:
             self.loop.add_reader(s.fileno(), ready)
         except RuntimeError as e:
+            if not str(e):
+                raise
             raise RuntimeError(str(e).replace(str(s.fileno()), 'N', 1))
 
     async def do_removereader(self, scope, name):

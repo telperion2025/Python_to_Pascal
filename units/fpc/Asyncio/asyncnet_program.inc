@@ -615,6 +615,7 @@ begin
     '[SSL: WRONG_VERSION_NUMBER] wrong version number', [rfReplaceAll]);
   Result := MaskDigits(Result, 'pid=', 'N', False);
   Result := MaskDigits(Result, '<Process ', 'N', False);
+  Result := MaskDigits(Result, '<PipeHandle handle=', 'N', False);
   Result := MaskDigits(Result, 'pid ', 'N', False);
   Result := MaskDigits(Result, 'pipe ', 'N', False);
   P := Pos(' took ', Result);
@@ -1336,8 +1337,12 @@ begin
           FLoop.AddReader(S.Fileno, AsyncFn(@R.Ready, 'ready'));
         except
           on E: EPyRuntimeError do
+          begin
+            if E.Message = '' then
+              raise;
             raise EPyRuntimeError.Create(StringReplace(E.Message,
               IntToStr(S.Fileno), 'N', []));
+          end;
         end;
       end;
     'removereader':
