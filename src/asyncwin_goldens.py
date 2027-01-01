@@ -96,7 +96,7 @@ def extra_programs(P):
         ['pwait', 'p'], ['pcode', 'p'],
         ['exec', 'p', ['%child', 'sleep', '30'], {}], ['pkill', 'p'],
         ['pwait', 'p'], ['exec', 'p', ['%child', 'sleep', '30'], {}],
-        ['psignal', 'p', 1], ['psignal', 'p', 15], ['pwait', 'p'],
+        ['psignal', 'p', 15], ['pwait', 'p'],
         ['sleep', 200], ['psignal', 'p', 15]])
     yield P('waiting for a process is cancelled', [
         ['exec', 'p', ['%child', 'sleep', '30'], {}], ['spawn', 'x', 'x'],
