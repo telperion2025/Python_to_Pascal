@@ -12,9 +12,10 @@ unit Minidom;
   _nssplit, parse, parseString, getDOMImplementation) and expatbuilder.py
   (ElementInfo, ExpatBuilder and ExpatBuilderNS with the namespaces
   mixin, InternalSubsetExtractor, parse, parseString) with the defaults of
-  xmlbuilder.Options. Not ported: the DOM Level 3 xmlbuilder
-  (DOMBuilder, DOMInputSource, DOMEntityResolver) and its builder
-  filters, FragmentBuilder (parseFragment), pulldom and domreg.
+  xmlbuilder.Options, the filters of a builder, FragmentBuilder and
+  parseFragment; of xmlbuilder.py Options, DOMBuilderFilter and
+  DocumentLS; NodeFilter.py and domreg.py. DOMBuilder and the rest of
+  xmlbuilder.py are in the unit XmlBuilder, pulldom is in PullDom.
 
   Adaptations:
   - Python's dynamic attributes are fields of TDomNode; a string that can
@@ -28,8 +29,11 @@ unit Minidom;
   - repr() of a node has no address: '<DOM Element: a>'.
   - parse and parseString take a file name, a TStream, a string or a
     byte string (ParseStringBytes); the parser argument is not taken.
-    The caller owns the document. The Options of the builder are a
-    record with the fields that change what it does.
+    The caller owns the document. The unit PullDom has the two with a
+    parser of xml.sax. The Options of the builder are a record.
+  - A fragment of parseFragment belongs to the document of its context.
+  - getDOMImplementation of xml.dom is FindDOMImplementation;
+    GetDOMImplementation is that of minidom. A factory is a function.
   - An attribute whose value is None (xmlns="" from the namespace
     builder) has ValueNone: its nodeValue is None, and its value,
     getAttribute and its Text child read ''.
@@ -75,6 +79,25 @@ const
   NAMESPACE_ERR = 14;
   INVALID_ACCESS_ERR = 15;
   VALIDATION_ERR = 16;
+
+  { NodeFilter; the bit of a node type N is 1 shl (N - 1) }
+  FILTER_ACCEPT = 1;
+  FILTER_REJECT = 2;
+  FILTER_SKIP = 3;
+  FILTER_INTERRUPT = 4;
+  SHOW_ALL = LongWord($FFFFFFFF);
+  SHOW_ELEMENT = $00000001;
+  SHOW_ATTRIBUTE = $00000002;
+  SHOW_TEXT = $00000004;
+  SHOW_CDATA_SECTION = $00000008;
+  SHOW_ENTITY_REFERENCE = $00000010;
+  SHOW_ENTITY = $00000020;
+  SHOW_PROCESSING_INSTRUCTION = $00000040;
+  SHOW_COMMENT = $00000080;
+  SHOW_DOCUMENT = $00000100;
+  SHOW_DOCUMENT_TYPE = $00000200;
+  SHOW_DOCUMENT_FRAGMENT = $00000400;
+  SHOW_NOTATION = $00000800;
 
   { UserDataHandler }
   NODE_CLONED = 1;
@@ -531,7 +554,7 @@ type
   TDOMImplementation = class
   public
     function HasFeature(const Feature: string; const AVersion: TXmlStr):
-      Boolean;
+      Boolean; virtual;
     { the caller owns the document }
     function CreateDocument(const ANamespaceURI, QualifiedName: TXmlStr;
       Doctype: TDocumentType): TDocument;
@@ -599,19 +622,75 @@ type
       const AddIndent: string = ''; const Newl: string = ''); override;
     function RenameNode(N: TDomNode; const ANamespaceURI: TXmlStr;
       const Name: string): TDomNode;
+    { DocumentLS of xmlbuilder.py: async_ is always False, and abort(),
+      load() and loadXML() raise the NotImplementedError }
+    function GetAsync: Boolean;
+    procedure SetAsync(Flag: Boolean);
+    procedure Abort;
+    procedure Load(const Uri: string);
+    procedure LoadXML(const Source: string);
+    { the text of a node of this document; nil is the document }
+    function SaveXML(Snode: TDomNode): string;
   end;
 
 function XStr(const S: string): TXmlStr;
 function XNone: TXmlStr;
 function NsSplit(const QualifiedName: string; out APrefix: TXmlStr): string;
-function GetDOMImplementation: TDOMImplementation;
+function GetDOMImplementation: TDOMImplementation; overload;
+
+type
+  { a feature and its version, which can be None }
+  TDomFeature = record
+    Name: string;
+    Version: TXmlStr;
+  end;
+  TDomFeatures = array of TDomFeature;
+  TDOMFactory = function: TDOMImplementation;
+
+{ nil when one of the features is not there }
+function GetDOMImplementation(const Features: TDomFeatures):
+  TDOMImplementation; overload;
+function GetDOMImplementation(const Features: string): TDOMImplementation;
+  overload;
+
+{ ==== domreg.py ==== }
+
+{ 'XML 1.0 Traversal' as the features XML with 1.0, and Traversal }
+function ParseFeatureString(const S: string): TDomFeatures;
+procedure RegisterDOMImplementation(const Name: string;
+  Factory: TDOMFactory);
+{ xml.dom.getDOMImplementation(name, features); '' is None }
+function FindDOMImplementation(const Name: string;
+  const Features: TDomFeatures): TDOMImplementation; overload;
+function FindDOMImplementation(const Name: string = '';
+  const Features: string = ''): TDOMImplementation; overload;
+
 function CloneNodeTo(Node: TDomNode; Deep: Boolean;
   NewOwnerDocument: TDocument): TDomNode;
 
 { ==== expatbuilder.py ==== }
 
 type
-  { xmlbuilder.Options, with its defaults }
+  { NodeFilter.NodeFilter }
+  TNodeFilter = class
+  public
+    { raises the NotImplementedError }
+    function AcceptNode(Node: TDomNode): Integer; virtual;
+  end;
+
+  { xmlbuilder.DOMBuilderFilter: both give one of the FILTER_ constants }
+  TDOMBuilderFilter = class
+  public
+    WhatToShow: LongWord;
+    constructor Create;
+    { an element is complete }
+    function AcceptNode(Element: TDomNode): Integer; virtual;
+    { an element begins; asked only without namespaces, as in Python }
+    function StartContainer(Element: TDomNode): Integer; virtual;
+  end;
+
+  { xmlbuilder.Options, with its defaults. Only those of the first group
+    change what the builder does, as in Python. }
   TBuilderOptions = record
     Namespaces: Boolean;
     NamespaceDeclarations: Boolean;
@@ -619,6 +698,20 @@ type
     WhitespaceInElementContent: Boolean;
     CdataSections: Boolean;
     Comments: Boolean;
+    { nil is None; the caller owns it }
+    Filter: TDOMBuilderFilter;
+
+    Validation: Boolean;
+    ExternalParameterEntities: Boolean;
+    ExternalGeneralEntities: Boolean;
+    ExternalDtdSubset: Boolean;
+    ValidateIfSchema: Boolean;
+    Validate: Boolean;
+    DatatypeNormalization: Boolean;
+    CreateEntityRefNodes: Boolean;
+    CharsetOverridesXmlEncoding: Boolean;
+    Infoset: Boolean;
+    SupportedMediatypesOnly: Boolean;
   end;
 
   { expatbuilder.ElementInfo }
@@ -653,13 +746,23 @@ type
     FOptions: TBuilderOptions;
     FParser: TExpatParser;
     FCdata, FCdataContinue: Boolean;
+    { _elem_info: of the document that the builder made }
+    FElemInfo: TStringList;
+    { _finish_end_element = id: nothing is to be done at the end }
+    FNoFinishEnd: Boolean;
+    FCrutches: TObjectList;
     FNsOrderedPrefixes: array of record
       Prefix, Uri: TXmlStr;
     end;
+    { FilterVisibilityController }
+    function FilterResult(Value: Integer; const What: string): Integer;
+    function FilterStartContainer(Node: TDomNode): Integer;
+    function FilterAcceptNode(Node: TDomNode): Integer;
+    procedure FinishStartElement(Node: TDomNode);
     function CreateParser: TExpatParser; virtual;
     procedure Install(Parser: TExpatParser); virtual;
     procedure SetupSubset(const Buffer: RawByteString; IsStr: Boolean);
-    procedure FinishEndElement(CurNode: TDomNode);
+    procedure FinishEndElement(Node: TDomNode);
     procedure HandleWhiteTextNodes(Node: TDomNode; Info: TElementInfo);
     { the handlers }
     procedure StartDoctypeDeclHandler(const DoctypeName, SystemId,
@@ -677,7 +780,7 @@ type
     procedure StartCdataSectionHandler;
     procedure EndCdataSectionHandler;
     function ExternalEntityRefHandler(const Context, Base, SystemId,
-      PublicId: TXmlStr): Integer;
+      PublicId: TXmlStr): Integer; virtual;
     procedure FirstElementHandler(const Name: string;
       const Attributes: TStringArray);
     procedure StartElementHandler(const Name: string;
@@ -723,7 +826,42 @@ type
     function ParseStringBytes(const S: RawByteString): TDocument; override;
   end;
 
+  { FragmentBuilder, and FragmentBuilderNS when Options.Namespaces }
+  TFragmentBuilder = class(TExpatBuilder)
+  private
+    FSource: RawByteString;
+    FSourceIsStr: Boolean;
+    function GetDeclarations: string;
+    function DoParse(const S: RawByteString; IsStr: Boolean):
+      TDocumentFragment;
+  protected
+    function ExternalEntityRefHandler(const AContext, Base, SystemId,
+      PublicId: TXmlStr): Integer; override;
+  public
+    OriginalDocument: TDocument;
+    Context: TDomNode;
+    { borrowed from OriginalDocument }
+    Fragment: TDocumentFragment;
+    constructor CreateFragment(AContext: TDomNode); overload;
+    constructor CreateFragment(AContext: TDomNode;
+      const Options: TBuilderOptions); overload;
+    procedure Reset; override;
+    { the fragment belongs to the document of the context }
+    function ParseFragmentFile(F: TStream): TDocumentFragment;
+    function ParseFragmentString(const S: string): TDocumentFragment;
+    function ParseFragmentBytes(const S: RawByteString): TDocumentFragment;
+  end;
+
 function DefaultBuilderOptions: TBuilderOptions;
+{ expatbuilder.parseFragment and parseFragmentString }
+function ParseFragment(const FileName: string; Context: TDomNode;
+  Namespaces: Boolean = True): TDocumentFragment; overload;
+function ParseFragment(F: TStream; Context: TDomNode;
+  Namespaces: Boolean = True): TDocumentFragment; overload;
+function ParseFragmentString(const S: string; Context: TDomNode;
+  Namespaces: Boolean = True): TDocumentFragment;
+function ParseFragmentBytes(const S: RawByteString; Context: TDomNode;
+  Namespaces: Boolean = True): TDocumentFragment;
 { expatbuilder.parse and parseString; the caller owns the document }
 function ExpatParse(const FileName: string; Namespaces: Boolean = True):
   TDocument; overload;
@@ -743,7 +881,7 @@ function ParseStringBytes(const S: RawByteString): TDocument;
 implementation
 
 uses
-  StringX;
+  StringX, PyStr;
 
 var
   GImplementation: TDOMImplementation;
@@ -3161,6 +3299,44 @@ begin
   inherited Unlink;
 end;
 
+function TDocument.GetAsync: Boolean;
+begin
+  Result := False;
+end;
+
+procedure TDocument.SetAsync(Flag: Boolean);
+begin
+  if Flag then
+    raise ENotSupportedErr.Create(
+      'asynchronous document loading is not supported');
+end;
+
+procedure TDocument.Abort;
+begin
+  raise EPyNotImplementedError.Create(
+    'haven''t figured out what this means yet');
+end;
+
+procedure TDocument.Load(const Uri: string);
+begin
+  raise EPyNotImplementedError.Create('haven''t written this yet');
+end;
+
+procedure TDocument.LoadXML(const Source: string);
+begin
+  raise EPyNotImplementedError.Create('haven''t written this yet');
+end;
+
+function TDocument.SaveXML(Snode: TDomNode): string;
+begin
+  if Snode = nil then
+    Snode := Self
+  { the document itself has no ownerDocument either }
+  else if Snode.OwnerDocument <> Self then
+    raise EWrongDocumentErr.Create('');
+  Result := Snode.ToXml;
+end;
+
 function TDocument.CloneNode(Deep: Boolean): TDomNode;
 var
   Clone: TDocument;
@@ -3642,6 +3818,18 @@ begin
   Result := Clone;
 end;
 
+{ _good_enough }
+function HasFeatures(Dom: TDOMImplementation;
+  const Features: TDomFeatures): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(Features) do
+    if not Dom.HasFeature(Features[I].Name, Features[I].Version) then
+      Exit(False);
+  Result := True;
+end;
+
 function NsSplit(const QualifiedName: string; out APrefix: TXmlStr): string;
 var
   P: Integer;
@@ -3665,6 +3853,119 @@ begin
   Result := GImplementation;
 end;
 
+function GetDOMImplementation(const Features: TDomFeatures):
+  TDOMImplementation;
+begin
+  if HasFeatures(GImplementation, Features) then
+    Result := GImplementation
+  else
+    Result := nil;
+end;
+
+function GetDOMImplementation(const Features: string): TDOMImplementation;
+begin
+  Result := GetDOMImplementation(ParseFeatureString(Features));
+end;
+
+{ ==== domreg.py ==== }
+
+type
+  TRegisteredFactory = record
+    Name: string;
+    Factory: TDOMFactory;
+  end;
+
+var
+  Registered: array of TRegisteredFactory;
+
+function ParseFeatureString(const S: string): TDomFeatures;
+var
+  Parts: TStringArray;
+  I, N: Integer;
+begin
+  Result := nil;
+  Parts := PyStr.Split(S);
+  I := 0;
+  while I < Length(Parts) do
+  begin
+    if Parts[I][1] in ['0'..'9'] then
+      raise EPyValueError.Create('bad feature name: ' +
+        StringX.PythonReprStr(Parts[I]));
+    N := Length(Result);
+    SetLength(Result, N + 1);
+    Result[N].Name := Parts[I];
+    Result[N].Version := XNone;
+    Inc(I);
+    { a word that begins with a digit is the version }
+    if (I < Length(Parts)) and (Parts[I][1] in ['0'..'9']) then
+    begin
+      Result[N].Version := XStr(Parts[I]);
+      Inc(I);
+    end;
+  end;
+end;
+
+procedure RegisterDOMImplementation(const Name: string;
+  Factory: TDOMFactory);
+var
+  I: Integer;
+begin
+  { the same name again replaces the factory, and keeps its place }
+  for I := 0 to High(Registered) do
+    if Registered[I].Name = Name then
+    begin
+      Registered[I].Factory := Factory;
+      Exit;
+    end;
+  SetLength(Registered, Length(Registered) + 1);
+  Registered[High(Registered)].Name := Name;
+  Registered[High(Registered)].Factory := Factory;
+end;
+
+function FindDOMImplementation(const Name: string;
+  const Features: TDomFeatures): TDOMImplementation;
+var
+  I: Integer;
+begin
+  { the two names that are well known }
+  if Name = 'minidom' then
+    Exit(GImplementation);
+  if Name = '4DOM' then
+    raise EPyModuleNotFoundError.Create(
+      'No module named ''xml.dom.DOMImplementation''');
+  if Name <> '' then
+  begin
+    for I := 0 to High(Registered) do
+      if Registered[I].Name = Name then
+        Exit(Registered[I].Factory());
+    raise EPyKeyError.Create(StringX.PythonReprStr(Name));
+  end;
+  if SysUtils.GetEnvironmentVariable('PYTHON_DOM') <> '' then
+    Exit(FindDOMImplementation(
+      SysUtils.GetEnvironmentVariable('PYTHON_DOM'), nil));
+  { the first one that has all the features }
+  for I := 0 to High(Registered) do
+  begin
+    Result := Registered[I].Factory();
+    if HasFeatures(Result, Features) then
+      Exit;
+  end;
+  if HasFeatures(GImplementation, Features) then
+    Exit(GImplementation);
+  raise EPyImportError.Create('no suitable DOM implementation found');
+end;
+
+function FindDOMImplementation(const Name: string;
+  const Features: string): TDOMImplementation;
+begin
+  { with a name the features are not even read }
+  if (Name <> '') or
+    (SysUtils.GetEnvironmentVariable('PYTHON_DOM') <> '') then
+    Result := FindDOMImplementation(Name, TDomFeatures(nil))
+  else
+    Result := FindDOMImplementation(Name, ParseFeatureString(Features));
+end;
+
 { ==== expatbuilder.py ==== }
 
 var
@@ -3682,12 +3983,41 @@ end;
 
 function DefaultBuilderOptions: TBuilderOptions;
 begin
+  Result := Default(TBuilderOptions);
+  { the others are False and None }
   Result.Namespaces := True;
   Result.NamespaceDeclarations := True;
   Result.Entities := True;
   Result.WhitespaceInElementContent := True;
   Result.CdataSections := True;
   Result.Comments := True;
+  Result.ExternalParameterEntities := True;
+  Result.ExternalGeneralEntities := True;
+  Result.ExternalDtdSubset := True;
+  Result.CreateEntityRefNodes := True;
+  Result.CharsetOverridesXmlEncoding := True;
+end;
+
+function TNodeFilter.AcceptNode(Node: TDomNode): Integer;
+begin
+  raise EPyNotImplementedError.Create('');
+  Result := 0;
+end;
+
+constructor TDOMBuilderFilter.Create;
+begin
+  inherited Create;
+  WhatToShow := SHOW_ALL;
+end;
+
+function TDOMBuilderFilter.AcceptNode(Element: TDomNode): Integer;
+begin
+  Result := FILTER_ACCEPT;
+end;
+
+function TDOMBuilderFilter.StartContainer(Element: TDomNode): Integer;
+begin
+  Result := FILTER_ACCEPT;
 end;
 
 constructor TBuilderElementInfo.CreateInfo(const AName: string;
@@ -3800,12 +4130,14 @@ begin
   inherited Create;
   FOptions := Options;
   FParser := nil;
+  FCrutches := TObjectList.Create(True);
   Reset;
 end;
 
 destructor TExpatBuilder.Destroy;
 begin
   FParser.Free;
+  FCrutches.Free;
   Document.Free;
   inherited Destroy;
 end;
@@ -3843,6 +4175,7 @@ begin
   Document.Free;
   Document := GImplementation.CreateDocument(XNone, XNone, nil);
   CurNode := Document;
+  FElemInfo := Document.ElemInfo;
   FCdata := False;
   FNsOrderedPrefixes := nil;
 end;
@@ -3981,11 +4314,23 @@ begin
   Doctype.OwnerDocument := Document;
   AppendChildRaw(Document, Doctype);
   Document.Doctype := Doctype;
+  if (FOptions.Filter <> nil) and
+    (FilterAcceptNode(Doctype) = FILTER_REJECT) then
+  begin
+    Document.Doctype := nil;
+    Document.ChildNodes.Delete(Document.ChildNodes.Count - 1);
+    Doctype := nil;
+    FParser.EntityDeclHandler := nil;
+    FParser.NotationDeclHandler := nil;
+  end;
   { no comments and instructions while the rules are read }
   if HasInternalSubset <> 0 then
   begin
-    Doctype.Entities.Seq.Clear;
-    Doctype.Notations.Seq.Clear;
+    if Doctype <> nil then
+    begin
+      Doctype.Entities.Seq.Clear;
+      Doctype.Notations.Seq.Clear;
+    end;
     FParser.CommentHandler := nil;
     FParser.ProcessingInstructionHandler := nil;
     FParser.EndDoctypeDeclHandler := @EndDoctypeDeclHandler;
@@ -4005,6 +4350,9 @@ var
 begin
   Node := Document.CreateProcessingInstruction(Target, Data.S);
   AppendChildRaw(CurNode, Node);
+  if (FOptions.Filter <> nil) and
+    (FilterAcceptNode(Node) = FILTER_REJECT) then
+    CurNode.RemoveChild(Node);
 end;
 
 procedure TExpatBuilder.CharacterDataHandlerCdata(const Data: string);
@@ -4085,6 +4433,10 @@ begin
     Node.ChildNodes.Add(Child);
   end;
   Document.Doctype.Entities.Seq.Add(Node);
+  if (FOptions.Filter <> nil) and
+    (FilterAcceptNode(Node) = FILTER_REJECT) then
+    Document.Doctype.Entities.Seq.Delete(
+      Document.Doctype.Entities.Seq.Count - 1);
 end;
 
 procedure TExpatBuilder.NotationDeclHandler(const NotationName, Base,
@@ -4094,6 +4446,11 @@ var
 begin
   Node := Document.CreateNotation(NotationName.S, PublicId, SystemId);
   Document.Doctype.Notations.Seq.Add(Node);
+  { FILTER_ACCEPT takes the notation away: so it stands in Python }
+  if (FOptions.Filter <> nil) and
+    (FilterAcceptNode(Node) = FILTER_ACCEPT) then
+    Document.Doctype.Notations.Seq.Delete(
+      Document.Doctype.Notations.Seq.Count - 1);
 end;
 
 procedure TExpatBuilder.CommentHandler(const Data: TXmlStr);
@@ -4102,6 +4459,9 @@ var
 begin
   Node := Document.CreateComment(Data.S);
   AppendChildRaw(CurNode, Node);
+  if (FOptions.Filter <> nil) and
+    (FilterAcceptNode(Node) = FILTER_REJECT) then
+    CurNode.RemoveChild(Node);
 end;
 
 procedure TExpatBuilder.StartCdataSectionHandler;
@@ -4127,6 +4487,9 @@ end;
 procedure TExpatBuilder.FirstElementHandler(const Name: string;
   const Attributes: TStringArray);
 begin
+  { without rules for elements there is nothing to do at their ends }
+  if (FOptions.Filter = nil) and (FElemInfo.Count = 0) then
+    FNoFinishEnd := True;
   { only the first element is special }
   GetParser.StartElementHandler := @StartElementHandler;
   StartElementHandler(Name, Attributes);
@@ -4157,6 +4520,9 @@ begin
       SetAttributeNodeRaw(Node, A);
       Inc(I, 2);
     end;
+    { _finish_start_element, which Python's namespace builder leaves out }
+    if Node <> Document.DocumentElement then
+      FinishStartElement(Node);
     Exit;
   end;
   { Namespaces.start_element_handler }
@@ -4234,17 +4600,206 @@ begin
   Cur := CurNode;
   { back to the element above }
   CurNode := Cur.ParentNode;
-  FinishEndElement(Cur);
+  if not FNoFinishEnd then
+    FinishEndElement(Cur);
 end;
 
-procedure TExpatBuilder.FinishEndElement(CurNode: TDomNode);
+procedure TExpatBuilder.FinishEndElement(Node: TDomNode);
 var
   I: Integer;
 begin
   { only elements with rules can have white space to remove }
-  I := Document.ElemInfo.IndexOf(TElement(CurNode).TagName);
+  I := FElemInfo.IndexOf(TElement(Node).TagName);
   if I >= 0 then
-    HandleWhiteTextNodes(CurNode, TElementInfo(Document.ElemInfo.Objects[I]));
+    HandleWhiteTextNodes(Node, TElementInfo(FElemInfo.Objects[I]));
+  if FOptions.Filter = nil then
+    Exit;
+  { the root always stays }
+  if Node = Document.DocumentElement then
+    Exit;
+  if FilterAcceptNode(Node) = FILTER_REJECT then
+  begin
+    CurNode.RemoveChild(Node);
+    Node.Unlink;
+  end;
+end;
+
+{ ---- the filters }
+
+function TExpatBuilder.FilterResult(Value: Integer; const What: string):
+  Integer;
+begin
+  { the rest of the file is not read }
+  if Value = FILTER_INTERRUPT then
+    raise EParseEscape.Create('');
+  if (Value < FILTER_ACCEPT) or (Value > FILTER_SKIP) then
+    raise EPyValueError.Create(What + '() returned illegal value: ' +
+      IntToStr(Value));
+  Result := Value;
+end;
+
+function TExpatBuilder.FilterStartContainer(Node: TDomNode): Integer;
+begin
+  { only the kinds of nodes that the filter wants to see }
+  if FOptions.Filter.WhatToShow and
+    (LongWord(1) shl (Node.NodeType - 1)) = 0 then
+    Exit(FILTER_ACCEPT);
+  Result := FilterResult(FOptions.Filter.StartContainer(Node),
+    'startContainer');
+end;
+
+function TExpatBuilder.FilterAcceptNode(Node: TDomNode): Integer;
+var
+  Children: TFPList;
+  Parent: TDomNode;
+  I: Integer;
+begin
+  if FOptions.Filter.WhatToShow and
+    (LongWord(1) shl (Node.NodeType - 1)) = 0 then
+    Exit(FILTER_ACCEPT);
+  Result := FilterResult(FOptions.Filter.AcceptNode(Node), 'acceptNode');
+  if Result <> FILTER_SKIP then
+    Exit;
+  { the children go to the parent, and the node itself away }
+  Result := FILTER_REJECT;
+  { a comment or a notation has no list of children }
+  if Node.ChildNodes = nil then
+    Exit;
+  Parent := Node.ParentNode;
+  if (Parent = nil) and (Node.ChildNodes.Count > 0) then
+    { the text of an entity }
+    raise EPyAttributeError.Create(
+      '''NoneType'' object has no attribute ''appendChild''');
+  Children := TFPList.Create;
+  try
+    for I := 0 to Node.ChildNodes.Count - 1 do
+      Children.Add(Node.ChildNodes[I]);
+    for I := 0 to Children.Count - 1 do
+      Parent.AppendChild(TDomNode(Children[I]));
+  finally
+    Children.Free;
+  end;
+end;
+
+type
+  { FilterCrutch: takes over the two handlers of elements }
+  TFilterCrutch = class
+  protected
+    FBuilder: TExpatBuilder;
+    FLevel: Integer;
+    FOldStart: TStartElementHandler;
+    FOldEnd: TEndElementHandler;
+    procedure StartElement(const Name: string;
+      const Attributes: TStringArray); virtual; abstract;
+    procedure EndElement(const Name: string); virtual; abstract;
+  public
+    constructor Create(ABuilder: TExpatBuilder);
+  end;
+
+  { leaves out all up to the end of the element }
+  TRejecter = class(TFilterCrutch)
+  protected
+    procedure StartElement(const Name: string;
+      const Attributes: TStringArray); override;
+    procedure EndElement(const Name: string); override;
+  public
+    constructor Create(ABuilder: TExpatBuilder);
+  end;
+
+  { waits for the end of an element that is not there }
+  TSkipper = class(TFilterCrutch)
+  protected
+    procedure StartElement(const Name: string;
+      const Attributes: TStringArray); override;
+    procedure EndElement(const Name: string); override;
+  end;
+
+constructor TFilterCrutch.Create(ABuilder: TExpatBuilder);
+begin
+  inherited Create;
+  FBuilder := ABuilder;
+  FBuilder.FCrutches.Add(Self);
+  FOldStart := FBuilder.FParser.StartElementHandler;
+  FOldEnd := FBuilder.FParser.EndElementHandler;
+  FBuilder.FParser.StartElementHandler := @StartElement;
+  FBuilder.FParser.EndElementHandler := @EndElement;
+end;
+
+constructor TRejecter.Create(ABuilder: TExpatBuilder);
+var
+  Parser: TExpatParser;
+begin
+  inherited Create(ABuilder);
+  Parser := ABuilder.FParser;
+  Parser.ProcessingInstructionHandler := nil;
+  Parser.CommentHandler := nil;
+  Parser.CharacterDataHandler := nil;
+  Parser.StartCdataSectionHandler := nil;
+  Parser.EndCdataSectionHandler := nil;
+  Parser.ExternalEntityRefHandler := nil;
+end;
+
+procedure TRejecter.StartElement(const Name: string;
+  const Attributes: TStringArray);
+begin
+  Inc(FLevel);
+end;
+
+procedure TRejecter.EndElement(const Name: string);
+var
+  Parser: TExpatParser;
+begin
+  if FLevel <> 0 then
+  begin
+    Dec(FLevel);
+    Exit;
+  end;
+  { all handlers as they were }
+  Parser := FBuilder.FParser;
+  FBuilder.Install(Parser);
+  Parser.StartElementHandler := FOldStart;
+  Parser.EndElementHandler := FOldEnd;
+end;
+
+procedure TSkipper.StartElement(const Name: string;
+  const Attributes: TStringArray);
+var
+  Node: TDomNode;
+begin
+  Node := FBuilder.CurNode;
+  FOldStart(Name, Attributes);
+  if FBuilder.CurNode <> Node then
+    Inc(FLevel);
+end;
+
+procedure TSkipper.EndElement(const Name: string);
+begin
+  if FLevel = 0 then
+  begin
+    { the end of the element that was skipped }
+    FBuilder.FParser.StartElementHandler := FOldStart;
+    FBuilder.FParser.EndElementHandler := FOldEnd;
+  end
+  else
+  begin
+    Dec(FLevel);
+    FOldEnd(Name);
+  end;
+end;
+
+procedure TExpatBuilder.FinishStartElement(Node: TDomNode);
+begin
+  if FOptions.Filter = nil then
+    Exit;
+  case FilterStartContainer(Node) of
+    FILTER_REJECT: TRejecter.Create(Self);
+    FILTER_SKIP: TSkipper.Create(Self);
+  else
+    Exit;
+  end;
+  CurNode := Node.ParentNode;
+  Node.ParentNode.RemoveChild(Node);
+  Node.Unlink;
 end;
 
 procedure TExpatBuilder.HandleWhiteTextNodes(Node: TDomNode;
@@ -4279,13 +4834,13 @@ var
   Info: TBuilderElementInfo;
 begin
   { the rule for the attributes may have come first }
-  I := Document.ElemInfo.IndexOf(Name.S);
+  I := FElemInfo.IndexOf(Name.S);
   if I < 0 then
-    Document.ElemInfo.AddObject(Name.S, TBuilderElementInfo.CreateInfo(
+    FElemInfo.AddObject(Name.S, TBuilderElementInfo.CreateInfo(
       Name.S, True, Model))
   else
   begin
-    Info := TBuilderElementInfo(Document.ElemInfo.Objects[I]);
+    Info := TBuilderElementInfo(FElemInfo.Objects[I]);
     Info.HasModel := True;
     Info.Model := Model;
   end;
@@ -4298,16 +4853,16 @@ var
   Info: TBuilderElementInfo;
   Empty: TXmlContent;
 begin
-  I := Document.ElemInfo.IndexOf(Elem.S);
+  I := FElemInfo.IndexOf(Elem.S);
   { the rule for the element may come later }
   if I < 0 then
   begin
     Empty := Default(TXmlContent);
     Info := TBuilderElementInfo.CreateInfo(Elem.S, False, Empty);
-    Document.ElemInfo.AddObject(Elem.S, Info);
+    FElemInfo.AddObject(Elem.S, Info);
   end
   else
-    Info := TBuilderElementInfo(Document.ElemInfo.Objects[I]);
+    Info := TBuilderElementInfo(FElemInfo.Objects[I]);
   N := Length(Info.AttrInfo);
   SetLength(Info.AttrInfo, N + 1);
   Info.AttrInfo[N].Name := Name;
@@ -4341,6 +4896,203 @@ begin
   SetLength(FNsOrderedPrefixes, N + 1);
   FNsOrderedPrefixes[N].Prefix := Prefix;
   FNsOrderedPrefixes[N].Uri := Uri;
+end;
+
+{ ---- FragmentBuilder }
+
+const
+  FRAGMENT_SYSTEM_ID =
+    'http://xml.python.org/entities/fragment-builder/internal';
+
+constructor TFragmentBuilder.CreateFragment(AContext: TDomNode);
+begin
+  CreateFragment(AContext, DefaultBuilderOptions);
+end;
+
+constructor TFragmentBuilder.CreateFragment(AContext: TDomNode;
+  const Options: TBuilderOptions);
+begin
+  if AContext = nil then
+    raise EPyAttributeError.Create(
+      '''NoneType'' object has no attribute ''nodeType''');
+  if AContext.NodeType = DOCUMENT_NODE then
+    OriginalDocument := TDocument(AContext)
+  else
+    OriginalDocument := AContext.OwnerDocument;
+  Context := AContext;
+  inherited Create(Options);
+end;
+
+procedure TFragmentBuilder.Reset;
+begin
+  inherited Reset;
+  Fragment := nil;
+end;
+
+function TFragmentBuilder.ParseFragmentFile(F: TStream): TDocumentFragment;
+var
+  Buffer, Data: RawByteString;
+  N: Integer;
+begin
+  Data := '';
+  Buffer := '';
+  repeat
+    SetLength(Buffer, 16 * 1024);
+    N := F.Read(Buffer[1], Length(Buffer));
+    if N > 0 then
+      Data := Data + System.Copy(Buffer, 1, N);
+  until N <= 0;
+  Result := DoParse(Data, False);
+end;
+
+function TFragmentBuilder.ParseFragmentString(const S: string):
+  TDocumentFragment;
+begin
+  Result := DoParse(S, True);
+end;
+
+function TFragmentBuilder.ParseFragmentBytes(const S: RawByteString):
+  TDocumentFragment;
+begin
+  Result := DoParse(S, False);
+end;
+
+function NoneText(const V: TXmlStr): string;
+begin
+  if V.Has then
+    Result := V.S
+  else
+    Result := 'None';
+end;
+
+function TFragmentBuilder.DoParse(const S: RawByteString; IsStr: Boolean):
+  TDocumentFragment;
+var
+  Parser: TExpatParser;
+  Doctype: TDocumentType;
+  Ident, Subset: string;
+begin
+  FSource := S;
+  FSourceIsStr := IsStr;
+  Parser := GetParser;
+  Doctype := OriginalDocument.Doctype;
+  Ident := '';
+  Subset := '';
+  { the rules of the document hold for the fragment too }
+  if Doctype <> nil then
+  begin
+    if Truthy(Doctype.InternalSubset) then
+      Subset := Doctype.InternalSubset.S
+    else
+      Subset := GetDeclarations;
+    if Truthy(Doctype.PublicId) then
+      Ident := 'PUBLIC "' + Doctype.PublicId.S + '" "' +
+        NoneText(Doctype.SystemId) + '"'
+    else if Truthy(Doctype.SystemId) then
+      Ident := 'SYSTEM "' + Doctype.SystemId.S + '"';
+  end;
+  { _getNSattrs finds nothing, for no node of minidom has the attribute
+    that it looks for }
+  try
+    Parser.Parse('<!DOCTYPE wrapper'#10'  ' + Ident + ' ['#10 +
+      '  <!ENTITY fragment-builder-internal'#10 +
+      '    SYSTEM "' + FRAGMENT_SYSTEM_ID + '">'#10 + Subset + #10 +
+      ']>'#10'<wrapper '#10'>&fragment-builder-internal;</wrapper>', True);
+  except
+    Reset;
+    raise;
+  end;
+  Result := Fragment;
+  Reset;
+end;
+
+{ _getDeclarations: the rules, written anew from the DocumentType }
+function TFragmentBuilder.GetDeclarations: string;
+var
+  Doctype: TDocumentType;
+  Owner: TDocument;
+  Notation: TNotation;
+  Entity: TEntity;
+  I: Integer;
+begin
+  Result := '';
+  { a document has no ownerDocument }
+  Owner := Context.OwnerDocument;
+  if Owner = nil then
+    raise EPyAttributeError.Create(
+      '''NoneType'' object has no attribute ''doctype''');
+  Doctype := Owner.Doctype;
+  if Doctype = nil then
+    Exit;
+  for I := 0 to Doctype.Notations.Length - 1 do
+  begin
+    Notation := TNotation(Doctype.Notations.Item(I));
+    if Result <> '' then
+      Result := Result + #10'  ';
+    Result := Result + '<!NOTATION ' + Notation.NodeName.S;
+    if Truthy(Notation.PublicId) then
+      Result := Result + ' PUBLIC "' + Notation.PublicId.S +
+        '"'#10'             "' + NoneText(Notation.SystemId) + '">'
+    else
+      Result := Result + ' SYSTEM "' + NoneText(Notation.SystemId) + '">';
+  end;
+  for I := 0 to Doctype.Entities.Length - 1 do
+  begin
+    Entity := TEntity(Doctype.Entities.Item(I));
+    if Result <> '' then
+      Result := Result + #10'  ';
+    Result := Result + '<!ENTITY ' + Entity.NodeName.S;
+    if Truthy(Entity.PublicId) then
+      Result := Result + ' PUBLIC "' + Entity.PublicId.S +
+        '"'#10'             "' + NoneText(Entity.SystemId) + '"'
+    else if Truthy(Entity.SystemId) then
+      Result := Result + ' SYSTEM "' + Entity.SystemId.S + '"'
+    else
+    begin
+      if Entity.FirstChild = nil then
+        raise EPyAttributeError.Create(
+          '''NoneType'' object has no attribute ''data''');
+      Result := Result + ' "' + TText(Entity.FirstChild).Data + '"';
+    end;
+    if Truthy(Entity.NotationName) then
+      Result := Result + ' NOTATION ' + Entity.NotationName.S;
+    Result := Result + '>';
+  end;
+end;
+
+function TFragmentBuilder.ExternalEntityRefHandler(const AContext, Base,
+  SystemId, PublicId: TXmlStr): Integer;
+var
+  OldDocument: TDocument;
+  OldCurNode: TDomNode;
+  Parser: TExpatParser;
+begin
+  if SystemId.S <> FRAGMENT_SYSTEM_ID then
+    Exit(inherited ExternalEntityRefHandler(AContext, Base, SystemId,
+      PublicId));
+  { the text of the fragment stands here, and goes into a fragment of the
+    real document }
+  OldDocument := Document;
+  OldCurNode := CurNode;
+  Parser := FParser.ExternalEntityParserCreate(AContext);
+  try
+    Document := OriginalDocument;
+    Fragment := Document.CreateDocumentFragment;
+    CurNode := Fragment;
+    try
+      if FSourceIsStr then
+        Parser.Parse(FSource, True)
+      else
+        Parser.ParseBytes(FSource, True);
+    finally
+      CurNode := OldCurNode;
+      Document := OldDocument;
+      FSource := '';
+    end;
+  finally
+    Parser.Free;
+  end;
+  Result := -1;
 end;
 
 { InternalSubsetExtractor }
@@ -4514,6 +5266,68 @@ end;
 function ParseStringBytes(const S: RawByteString): TDocument;
 begin
   Result := ExpatParseStringBytes(S);
+end;
+
+function NewFragmentBuilder(Context: TDomNode; Namespaces: Boolean):
+  TFragmentBuilder;
+var
+  O: TBuilderOptions;
+begin
+  O := DefaultBuilderOptions;
+  O.Namespaces := Namespaces;
+  Result := TFragmentBuilder.CreateFragment(Context, O);
+end;
+
+function ParseFragment(const FileName: string; Context: TDomNode;
+  Namespaces: Boolean): TDocumentFragment;
+var
+  F: TFileStream;
+begin
+  F := TFileStream.Create(FileName, fmOpenRead or fmShareDenyWrite);
+  try
+    Result := ParseFragment(F, Context, Namespaces);
+  finally
+    F.Free;
+  end;
+end;
+
+function ParseFragment(F: TStream; Context: TDomNode;
+  Namespaces: Boolean): TDocumentFragment;
+var
+  B: TFragmentBuilder;
+begin
+  B := NewFragmentBuilder(Context, Namespaces);
+  try
+    Result := B.ParseFragmentFile(F);
+  finally
+    B.Free;
+  end;
+end;
+
+function ParseFragmentString(const S: string; Context: TDomNode;
+  Namespaces: Boolean): TDocumentFragment;
+var
+  B: TFragmentBuilder;
+begin
+  B := NewFragmentBuilder(Context, Namespaces);
+  try
+    Result := B.ParseFragmentString(S);
+  finally
+    B.Free;
+  end;
+end;
+
+function ParseFragmentBytes(const S: RawByteString; Context: TDomNode;
+  Namespaces: Boolean): TDocumentFragment;
+var
+  B: TFragmentBuilder;
+begin
+  B := NewFragmentBuilder(Context, Namespaces);
+  try
+    Result := B.ParseFragmentBytes(S);
+  finally
+    B.Free;
+  end;
 end;
 
 procedure InitTypeInfoMap;

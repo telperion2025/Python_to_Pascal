@@ -391,6 +391,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/WordX/WordX \
     units/fpc/WordX/WordXml \
     units/fpc/Wsgiref/Wsgiref \
+    units/fpc/XmlBuilder/XmlBuilder \
     units/fpc/XmlRpc/XmlEvents \
     units/fpc/XmlRpc/XmlRpc \
     units/fpc/XmlRpc/XmlRpcValues \
@@ -675,6 +676,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/WebSockets \
     -Fu./units/fpc/WordX \
     -Fu./units/fpc/Wsgiref \
+    -Fu./units/fpc/XmlBuilder \
     -Fu./units/fpc/XmlRpc \
     -Fu./units/fpc/XmlRpcServer \
     -Fu./units/fpc/ZipApp \

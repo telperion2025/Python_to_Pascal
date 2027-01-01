@@ -41,8 +41,7 @@ unit ImportlibMetadata;
   - The cache of FastPath objects and of their lookups has no size limit
     (lru_cache keeps 128).
   - DeprecatedNonAbstract's warning for a Distribution with abstract
-    methods is not there: a Pascal class cannot be made without them.
-  - Names are lower-cased in ASCII. }
+    methods is not there: a Pascal class cannot be made without them. }
 
 {$mode objfpc}{$H+}
 {$modeswitch arrayoperators}
@@ -324,7 +323,7 @@ procedure PackagesDistributions(out Packages: TStringArray;
 implementation
 
 uses
-  StringX, Os, OsPath, Re, TextWrap, Warnings, Inspect,
+  StringX, PyStr, Os, OsPath, Re, TextWrap, Warnings, Inspect,
   ZipFileX, ImportlibResources;
 
 { ---- helpers ---- }
@@ -1165,7 +1164,7 @@ var
 begin
   for I := 0 to High(FNames) do
     { case does not matter in the names of headers }
-    if LowerCase(FNames[I]) = LowerCase(Item) then
+    if PyStr.Lower(FNames[I]) = PyStr.Lower(Item) then
       Exit(True);
   Result := False;
 end;
@@ -1177,7 +1176,7 @@ var
   I: Integer;
 begin
   for I := 0 to High(FNames) do
-    if LowerCase(FNames[I]) = LowerCase(Key) then
+    if PyStr.Lower(FNames[I]) = PyStr.Lower(Key) then
       Exit(OptStr(FValues[I]));
   Warn('Implicit None on return values is deprecated and will raise ' +
     'KeyErrors.', EDeprecationWarning);
@@ -1196,7 +1195,7 @@ var
 begin
   Values := nil;
   for I := 0 to High(FNames) do
-    if LowerCase(FNames[I]) = LowerCase(Name) then
+    if PyStr.Lower(FNames[I]) = PyStr.Lower(Name) then
       Values := Values + [FValues[I]];
   { False stands for None }
   Result := Values <> nil;
@@ -1207,7 +1206,7 @@ var
   I: Integer;
 begin
   for I := 0 to High(MULTIPLE_USE_KEYS) do
-    if LowerCase(MULTIPLE_USE_KEYS[I]) = LowerCase(Key) then
+    if PyStr.Lower(MULTIPLE_USE_KEYS[I]) = PyStr.Lower(Key) then
       Exit(True);
   Result := False;
 end;
@@ -1253,7 +1252,7 @@ begin
         V := JsonString(Item.S);
     end;
     { the names in JSON have small letters and underscores }
-    TK := StringReplace(LowerCase(Key), '-', '_', [rfReplaceAll]);
+    TK := StringReplace(PyStr.Lower(Key), '-', '_', [rfReplaceAll]);
     { dict(...): a later key replaces the value in its place }
     J := IndexOfStr(Result.Keys, TK);
     if J >= 0 then
@@ -1672,23 +1671,24 @@ begin
   begin
     if Name[I] in ['-', '_', '.'] then
     begin
-      { a run of signs becomes one underscore }
+      { a run of signs becomes one }
       while (I <= Length(Name)) and (Name[I] in ['-', '_', '.']) do
         Inc(I);
-      Result := Result + '_';
+      Result := Result + '-';
     end
     else
     begin
-      Result := Result + LowerCase(Name[I]);
+      Result := Result + Name[I];
       Inc(I);
     end;
   end;
+  Result := StringReplace(PyStr.Lower(Result), '-', '_', [rfReplaceAll]);
 end;
 
 function PreparedLegacyNormalize(const Name: string): string;
 begin
   { old eggs keep the dots }
-  Result := StringReplace(LowerCase(Name), '-', '_', [rfReplaceAll]);
+  Result := StringReplace(PyStr.Lower(Name), '-', '_', [rfReplaceAll]);
 end;
 
 function Prepare(const Name: string; HasName: Boolean): TPrepared;
@@ -1830,12 +1830,12 @@ begin
   inherited Create;
   FP := TFastPath(Path);
   { the path itself can be an egg }
-  Base := LowerCase(HostOsPath.BaseName(FP.Root));
+  Base := PyStr.Lower(HostOsPath.BaseName(FP.Root));
   BaseIsEgg := EndsWith(Base, '.egg');
   Children := FP.Children;
   for I := 0 to High(Children) do
   begin
-    Low := LowerCase(Children[I]);
+    Low := PyStr.Lower(Children[I]);
     { metadata next to the packages }
     if EndsWith(Low, '.dist-info') or EndsWith(Low, '.egg-info') then
     begin

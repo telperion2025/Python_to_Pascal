@@ -821,6 +821,47 @@ begin
   PathUnlink(Target);
 end;
 
+{ names that the code page of Windows may not have }
+procedure TestOtherLetters(const Tmp: TPath);
+const
+  { the Greek letters Alpha and Sigma, and e with an acute accent }
+  GREEK = #$CE#$91#$CE#$A3;
+  ACUTE = #$C3#$A9;
+var
+  Dir, Sub, Moved: TPath;
+  Names: TPathArray;
+begin
+  Dir := PathLib.PathJoin(Tmp, GREEK);
+  PathLib.PathMkDir(Dir);
+  Check(PathLib.PathIsDir(Dir), 'other letters: mkdir');
+  Sub := PathLib.PathJoin(Dir, ACUTE + '.txt');
+  CheckInt(5, PathLib.PathWriteText(Sub, 'hello'),
+    'other letters: write_text');
+  CheckStr('hello', PathLib.PathReadText(Sub), 'other letters: read_text');
+  Names := PathLib.PathIterDir(Dir);
+  CheckInt(1, Length(Names), 'other letters: iterdir');
+  CheckStr(ACUTE + '.txt', PathLib.PurePathName(Names[0].Pure),
+    'other letters: iterdir name');
+  Names := PathLib.PathIterDir(Tmp);
+  CheckInt(1, Length(Names), 'other letters: one folder');
+  CheckStr(GREEK, PathLib.PurePathName(Names[0].Pure),
+    'other letters: its name');
+  PathLib.PathTouch(Sub);
+  CheckInt64(5, PathLib.PathStatSize(Sub), 'other letters: touch');
+  PathLib.PathChmod(Sub, $124);
+  CheckInt(0, PathLib.PathStat(Sub).Mode and $80,
+    'other letters: read-only');
+  PathLib.PathChmod(Sub, $1B6);
+  CheckInt($80, PathLib.PathStat(Sub).Mode and $80,
+    'other letters: writable again');
+  Moved := PathLib.PathJoin(Dir, GREEK + '.txt');
+  PathLib.PathRename(Sub, PathLib.PathStr(Moved));
+  Check(PathLib.PathExists(Moved), 'other letters: rename');
+  PathLib.PathUnlink(Moved);
+  PathLib.PathRmDir(Dir);
+  Check(not PathLib.PathExists(Dir), 'other letters: rmdir');
+end;
+
 procedure TestHost;
 var
   Tmp, Sub: TPath;
@@ -863,6 +904,7 @@ begin
   PathTouch(Sub);
   Check(PathExists(Sub), 'host touch');
   PathUnlink(Sub);
+  TestOtherLetters(Tmp);
   TestLinks(Tmp);
   PathRmDir(Tmp);
   Check(not PathExists(Tmp), 'host rmdir');

@@ -26,7 +26,9 @@ unit ElemTree;
     Comment or ProcessingInstruction in Python; here the element's Kind
     says so (ekComment, ekPI), and ekNone is the tag None. A QName is
     its text: a tag or an attribute name given as a QName is the same as
-    its str, and a QName attribute value or text is not supported.
+    its str. A QName as the value of an attribute is set with SetQName,
+    and reads as its text; one as the text of an element, which Python
+    cannot serialize, is not supported.
   - text and tail are strings that can be None: Text reads '' for None,
     HasText says which, and TextValue is the TXmlStr.
   - attrib is an ordered list of name/value pairs with the dict
@@ -81,6 +83,8 @@ type
     FTag: string;
     FText, FTail: TXmlStr;
     FNames, FValues: TStringArray;
+    { the values that are QNames }
+    FValueIsQName: array of Boolean;
     FChildren: TElementArray;
     FCount: Integer;
     function GetText: string;
@@ -148,6 +152,11 @@ type
     function HasAttr(const Key: string): Boolean;
     { set(key, value) }
     procedure SetAttr(const Key, Value: string);
+    { set(key, QName(TextOrUri, ATag)) }
+    procedure SetQName(const Key, TextOrUri: string;
+      const ATag: string = '');
+    { whether the value of Key is a QName }
+    function IsQName(const Key: string): Boolean;
     { del elem.attrib[key] }
     procedure AttribDelete(const Key: string);
     procedure AttribClear;
@@ -1579,6 +1588,7 @@ begin
   Result.FKind := FKind;
   Result.FNames := System.Copy(FNames);
   Result.FValues := System.Copy(FValues);
+  Result.FValueIsQName := System.Copy(FValueIsQName);
   Result.FText := FText;
   Result.FTail := FTail;
   SetLength(Result.FChildren, FCount);
@@ -1599,6 +1609,7 @@ begin
   Result.FKind := FKind;
   Result.FNames := System.Copy(FNames);
   Result.FValues := System.Copy(FValues);
+  Result.FValueIsQName := System.Copy(FValueIsQName);
   Result.FText := FText;
   Result.FTail := FTail;
   SetLength(Result.FChildren, FCount);
@@ -1862,6 +1873,7 @@ var
 begin
   FNames := nil;
   FValues := nil;
+  FValueIsQName := nil;
   { the children are given back at the end }
   Old := System.Copy(FChildren, 0, FCount);
   FChildren := nil;
@@ -1916,14 +1928,34 @@ begin
   I := AttrIndex(Key);
   { a known name keeps its place }
   if I >= 0 then
-    FValues[I] := Value
+  begin
+    FValues[I] := Value;
+    FValueIsQName[I] := False;
+  end
   else
   begin
     SetLength(FNames, Length(FNames) + 1);
     SetLength(FValues, Length(FValues) + 1);
     FNames[High(FNames)] := Key;
     FValues[High(FValues)] := Value;
+    SetLength(FValueIsQName, Length(FNames));
+    FValueIsQName[High(FNames)] := False;
   end;
+end;
+
+procedure TElement.SetQName(const Key, TextOrUri: string;
+  const ATag: string);
+begin
+  SetAttr(Key, QName(TextOrUri, ATag));
+  FValueIsQName[AttrIndex(Key)] := True;
+end;
+
+function TElement.IsQName(const Key: string): Boolean;
+var
+  I: Integer;
+begin
+  I := AttrIndex(Key);
+  Result := (I >= 0) and FValueIsQName[I];
 end;
 
 procedure TElement.AttribDelete(const Key: string);
@@ -1935,12 +1967,14 @@ begin
     raise EPyKeyError.Create(PythonReprStr(Key));
   System.Delete(FNames, I, 1);
   System.Delete(FValues, I, 1);
+  System.Delete(FValueIsQName, I, 1);
 end;
 
 procedure TElement.AttribClear;
 begin
   FNames := nil;
   FValues := nil;
+  FValueIsQName := nil;
 end;
 
 function TElement.Keys: TStringArray;
@@ -2363,8 +2397,12 @@ begin
       if not HasQName(E.FTag) then
         AddQName(E.FTag, DefaultNamespace);
     for I := 0 to High(E.FNames) do
+    begin
       if not HasQName(E.FNames[I]) then
         AddQName(E.FNames[I], DefaultNamespace);
+      if E.FValueIsQName[I] and not HasQName(E.FValues[I]) then
+        AddQName(E.FValues[I], DefaultNamespace);
+    end;
   end;
 end;
 
@@ -2405,7 +2443,7 @@ procedure TSerializer.SerializeXml(Elem: TElement; WithNs: Boolean);
 var
   ATag: string;
   I: Integer;
-  TextStr: string;
+  TextStr, Value: string;
 begin
   if Elem.FKind = ekComment then
   begin
@@ -2442,8 +2480,14 @@ begin
       if WithNs and (Length(NsUris) > 0) then
         WriteNamespaces;
       for I := 0 to High(Elem.FNames) do
-        Write(' ' + QName(Elem.FNames[I]) + '="' +
-          EscapeAttrib(Elem.FValues[I]) + '"');
+      begin
+        { the value of a QName is not escaped, as in Python }
+        if Elem.FValueIsQName[I] then
+          Value := QName(Elem.FValues[I])
+        else
+          Value := EscapeAttrib(Elem.FValues[I]);
+        Write(' ' + QName(Elem.FNames[I]) + '="' + Value + '"');
+      end;
     end;
     { with contents there is a start and an end }
     if (Elem.FText.S <> '') or (Elem.FCount > 0) or not ShortEmpty then
@@ -2481,7 +2525,7 @@ end;
 
 procedure TSerializer.SerializeHtml(Elem: TElement; WithNs: Boolean);
 var
-  ATag, LTag: string;
+  ATag, LTag, Value: string;
   I: Integer;
 begin
   if Elem.FKind = ekComment then
@@ -2512,8 +2556,14 @@ begin
       if WithNs and (Length(NsUris) > 0) then
         WriteNamespaces;
       for I := 0 to High(Elem.FNames) do
-        Write(' ' + QName(Elem.FNames[I]) + '="' +
-          EscapeAttribHtml(Elem.FValues[I]) + '"');
+      begin
+        { the value of a QName is not escaped, as in Python }
+        if Elem.FValueIsQName[I] then
+          Value := QName(Elem.FValues[I])
+        else
+          Value := EscapeAttribHtml(Elem.FValues[I]);
+        Write(' ' + QName(Elem.FNames[I]) + '="' + Value + '"');
+      end;
     end;
     Write('>');
     LTag := PyStr.Lower(ATag);

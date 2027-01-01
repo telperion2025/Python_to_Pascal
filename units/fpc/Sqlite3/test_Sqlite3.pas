@@ -1064,6 +1064,59 @@ begin
     Result := IncludeTrailingPathDelimiter(TmpDir) + Name;
 end;
 
+type
+  { a function as the factory of connect() }
+  TMaker = class
+  private
+    FGot: string;
+  public
+    function Make(const Args: TSqliteConnectArgs): TSqliteConnection;
+  end;
+
+function TMaker.Make(const Args: TSqliteConnectArgs): TSqliteConnection;
+begin
+  FGot := Sqlite3.SqlRepr(SqlTuple([SqlStr(Args.Database)])) + ' ' +
+    Sqlite3.SqlRepr(SqlList([SqlInt(Args.DetectTypes), Args.IsolationLevel,
+    SqlFloat(Args.Timeout)]));
+  Result := Sqlite3.SqliteConnect(Args);
+end;
+
+function DoMaker(const A: TStringArray): string;
+var
+  Maker: TMaker;
+  Args: TSqliteConnectArgs;
+begin
+  Maker := TMaker.Create;
+  try
+    Args := Sqlite3.SqliteConnectArgs(A[0]);
+    Args.Timeout := StrToFloat(A[1]);
+    Args.DetectTypes := StrToInt(A[2]);
+    Args.IsolationLevel := Lit(ServerKit.KitArg(A, 3, ''''''));
+    Result := '';
+    try
+      Sqlite3.SqliteConnect(Args, @Maker.Make).Free;
+    except
+      on E: Exception do
+        Result := ' ' + ErrorText(E);
+    end;
+    Result := Maker.FGot + Result;
+  finally
+    Maker.Free;
+  end;
+end;
+
+function DoExtension(const Name: string): string;
+begin
+  Result := '';
+  try
+    Con.LoadExtension(Name);
+  except
+    { its text is that of the dynamic loader }
+    on E: EOperationalError do
+      Result := 'OperationalError';
+  end;
+end;
+
 function DoConnect(const A: TStringArray): string;
 var
   I: Integer;
@@ -1504,6 +1557,17 @@ begin
     Result := DoConnect(A)
   else if Verb = 'close' then
     Con.Close
+  else if Verb = 'loadable' then
+    Con.EnableLoadExtension(A[0] = '1')
+  else if Verb = 'extension' then
+    Result := DoExtension(A[0])
+  else if Verb = 'statement' then
+  begin
+    Con.NewStatement(ServerKit.KitArg(A, 0)).Release;
+    Result := 'Statement';
+  end
+  else if Verb = 'maker' then
+    Result := DoMaker(A)
   else if Verb = 'commit' then
     Con.Commit
   else if Verb = 'rollback' then
