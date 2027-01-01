@@ -2154,6 +2154,9 @@ end;
 procedure WaitJobs(Limit: Integer);
 var
   I: Integer;
+  {$IFNDEF UNIX}
+  J: Integer;
+  {$ENDIF}
   Got, Want, Title: string;
 begin
   while JobCount >= Limit do
@@ -2180,6 +2183,12 @@ begin
         Want := STEPS[Jobs[I].Number].K;
       if ParamCount > 0 then
         WriteLn(STEPS[Jobs[I].Number].C, #10, Got);
+      {$IFNDEF UNIX}
+      { only Unix has the resource tracker }
+      J := Pos(#10'== stderr'#10'resource_tracker.py:', Want);
+      if J > 0 then
+        Delete(Want, J, Pos(#10'exit ', Want) - J);
+      {$ENDIF}
       CheckStr(Want, Got, Title + Copy(STEPS[Jobs[I].Number].C, 1, 60));
       Jobs[I].P.Free;
       Dec(JobCount);

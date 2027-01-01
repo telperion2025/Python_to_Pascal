@@ -908,8 +908,9 @@ end;
 function SpawnData(P: TMpProcess): TPickleValue;
 var
   Level, I: Integer;
-  Arguments: TPickleValue;
+  Arguments, Key: TPickleValue;
 begin
+  Key := MpBytes(P.FAuthkey);
   { -1 stands for no logger }
   Level := -1;
   if Logger <> nil then
@@ -918,7 +919,7 @@ begin
   for I := 0 to High(Argv) do
     PickleListAppend(Arguments, PickleStr(Argv[I]));
   Result := MpArgs([LoggingToStderr, Level, MpGetStartMethod,
-    GetCurrentDir, TempDirectory, P, @Arguments]);
+    GetCurrentDir, TempDirectory, P, @Arguments, @Key]);
 end;
 
 function PrepareSpawned(const Data: TByteArray): TMpProcess;
@@ -941,6 +942,8 @@ begin
   SetLength(Argv, Length(V.Items[6].Items));
   for I := 0 to High(Argv) do
     Argv[I] := V.Items[6].Items[I].StringValue;
+  { connections and sockets in the arguments are fetched with the key }
+  CurrentProcess.FAuthkey := MpText(V.Items[7]);
   { now again, with the objects }
   V := MpLoads(Data);
   Result := TMpProcess(MpObj(V.Items[5]));

@@ -154,6 +154,7 @@ begin
   if Pos(#10'  File "', Result) > 0 then
   begin
     Lines := TStringList.Create;
+    Lines.LineBreak := #10;
     Lines.Text := Result;
     for I := Lines.Count - 1 downto 0 do
       if Copy(Lines[I], 1, 8) = '  File "' then
